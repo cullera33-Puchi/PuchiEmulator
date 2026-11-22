@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.49.1",
+    "fecha": "22/11/2026",
+    "cambios": [
+      "En vertical, la imagen del juego baja un poco para que iOS no difumine la parte de arriba."
+    ]
+  },
+  {
     "version": "0.49.0",
     "fecha": "21/11/2026",
     "cambios": [

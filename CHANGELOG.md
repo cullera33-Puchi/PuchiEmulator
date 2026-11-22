@@ -1,5 +1,9 @@
 # Cambios
 
+## 0.49.1 (22/11/2026)
+
+- En vertical, la imagen del juego empieza 20 puntos bajo la zona segura y no 8 (`--aire-pantalla` en `.juego`): iOS 26 difumina la franja de debajo de la hora en las apps de la pantalla de inicio y la parte de arriba de la imagen se veía borrosa (captura del usuario con GBA). La fila de herramientas y el tope de L y R bajan lo mismo. La DS en vertical no cambia: sus pantallas siguen pegadas a la zona segura para no perder alto.
+
 ## 0.49.0 (21/11/2026)
 
 A partir del registro del usuario con Game Boy Advance: el núcleo va sobrado (menos de 1 ms por fotograma), pero el juego perdía de 16 a 61 fotogramas cada 30 s (57,6 a 59,3 por segundo en lugar de 59,7) y el sonido se cortaba, más con el modo de bajo consumo (pantalla a 30 Hz).
