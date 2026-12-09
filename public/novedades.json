@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.50.0",
+    "fecha": "09/12/2026",
+    "cambios": [
+      "Nintendo 64 y PlayStation con más resolución: N64 de x1 a x3 y PlayStation al doble en 3D, en Menú, Pantalla.",
+      "Mando Bluetooth: Select y Start abren el menú, y con la cruceta, A y B te mueves por él.",
+      "Select y L guarda rápido, Select y R carga y Select y el gatillo derecho pone el avance rápido.",
+      "Al usar el mando se ocultan los botones de la pantalla; vuelven al tocarla.",
+      "En Ajustes, Mando: A y B por su sitio o por su nombre, y configurar los botones pulsándolos."
+    ]
+  },
+  {
     "version": "0.49.1",
     "fecha": "22/11/2026",
     "cambios": [

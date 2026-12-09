@@ -1,5 +1,5 @@
 /**
- * Comprobación en el iPhone (v0.44.0, mejora 20; la DS en vertical, revisada en la v0.45.0, el avance rápido, en la v0.46.0, los discos de PlayStation, en la v0.47.0, y los trucos, en la v0.48.0): una lista de unos 15 minutos con lo que queda por
+ * Comprobación en el iPhone (v0.44.0, mejora 20; la DS en vertical, revisada en la v0.45.0, el avance rápido, en la v0.46.0, los discos de PlayStation, en la v0.47.0, los trucos, en la v0.48.0, y la resolución y el mando Bluetooth, en la v0.50.0): una lista de unos 15 minutos con lo que queda por
  * confirmar de las últimas versiones. El usuario marca cada punto como «Bien» o «Falla» mientras juega
  * y manda los resultados con el registro de ese rato. Se guarda en localStorage (no son datos de juego).
  */
@@ -47,6 +47,7 @@ export const COMPROBACION: GrupoComprobacion[] = [
       { id: 'psx', texto: 'PlayStation: juega un minuto. La imagen no se encoge y el juego va a su velocidad.' },
       { id: 'psx-discos', texto: 'PlayStation con varios discos, si tienes alguno: añade un disco otro día y se junta con su juego; un estado guardado en el disco 2 lo vuelve a poner al cargarlo.' },
       { id: 'n64', texto: 'Nintendo 64, si tienes alguno: juega un minuto. ¿Va fluido, sin parones?' },
+      { id: 'resolucion', texto: 'Nintendo 64 o PlayStation: en Menú, Pantalla, sube la resolución (N64 a x3, PlayStation a x2) y vuelve a abrir el juego. Se ve más fino y va a su velocidad, sin tirones ni cortes de sonido.' },
       { id: 'ds-seguir', texto: 'Nintendo DS: abre donde lo dejaste y no sale «El emulador ha fallado».' },
       { id: 'gba-fluido', texto: 'Game Boy Advance: juega cinco minutos, uno de ellos con el modo de bajo consumo del iPhone. Se mueve fluido y el sonido va limpio, sin cortes.' },
     ],
@@ -59,7 +60,8 @@ export const COMPROBACION: GrupoComprobacion[] = [
       { id: 'salir', texto: 'Sal de un juego desde el menú: sale «Guardando…» y vuelves a la biblioteca.' },
       { id: 'volver-abrir', texto: 'Vuelve a abrir ese juego: sigue donde lo dejaste.' },
       { id: 'parpadeo', texto: 'Vuelve atrás deslizando desde el borde: la pantalla no parpadea.' },
-      { id: 'cabeceras', texto: 'Los títulos de arriba se ven nítidos, no borrosos bajo la hora.' },
+      { id: 'nitido-arriba', texto: 'Los títulos de arriba y, en vertical, la parte de arriba de la imagen del juego se ven nítidos, no borrosos bajo la hora.' },
+      { id: 'mando-bt', texto: 'Mando Bluetooth, si tienes uno: al pulsar un botón se ocultan los de la pantalla; Select y Start abren el menú, y con la cruceta, A y B te mueves por él; Select y L guarda; Select y R carga.' },
     ],
   },
 ]

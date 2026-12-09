@@ -118,17 +118,50 @@ export function palancaDeMando(mando: Gamepad, lado: 0 | 1 = 0): [number, number
 }
 
 /**
+ * Cómo se lee un mando físico (v0.50.0):
+ * - `tabla`: para cada botón de la distribución estándar (0 el de abajo, 1 el de la derecha, 2 el de la
+ *   izquierda, 3 el de arriba, 4 y 5 L1 y R1, 6 y 7 los gatillos, 8 Select, 9 Start, 10 y 11 las
+ *   palancas pulsadas, 12 a 15 la cruceta, 16 el central), el botón del mando que hace de él. Sirve
+ *   para los mandos que iOS no reconoce del todo y salen con los botones cambiados.
+ * - `porEtiqueta`: en las consolas de Nintendo, los cuatro botones por su nombre (A el de abajo, como
+ *   en Xbox) y no por su sitio (A el de la derecha, como en Nintendo).
+ */
+export interface LecturaMando {
+  tabla?: readonly number[]
+  porEtiqueta?: boolean
+}
+
+/** Botones de la distribución estándar pulsados, como bits (el bit i, el botón i) */
+export function pulsadosMando(mando: Gamepad, tabla?: readonly number[]): number {
+  let m = 0
+  for (let i = 0; i <= 16; i++) if (mando.buttons[tabla?.[i] ?? i]?.pressed) m |= 1 << i
+  return m
+}
+
+/** Bits de `pulsadosMando` */
+export const MANDO = { ABAJO: 1 << 0, DERECHA: 1 << 1, IZQUIERDA: 1 << 2, ARRIBA: 1 << 3, L1: 1 << 4, R1: 1 << 5, L2: 1 << 6, R2: 1 << 7, SELECT: 1 << 8, START: 1 << 9, L3: 1 << 10, R3: 1 << 11, CENTRAL: 1 << 16 } as const
+
+/**
  * Mando físico con la distribución estándar (PlayStation, Xbox o MFi). En Nintendo 64 (v0.32.0), la
  * palanca izquierda va aparte (`palancaDeMando`), la derecha da los botones C y el gatillo izquierdo es Z.
  */
-export function botonesDeMando(mando: Gamepad, n64 = false, psx = false, palancas = false): number {
-  const p = (i: number) => mando.buttons[i]?.pressed ?? false
+export function botonesDeMando(mando: Gamepad, n64 = false, psx = false, palancas = false, lectura: LecturaMando = {}): number {
+  const { tabla, porEtiqueta } = lectura
+  const p = (i: number) => mando.buttons[tabla?.[i] ?? i]?.pressed ?? false
   let m = 0
-  // Distribución de Nintendo: el botón de abajo es B y el de la derecha es A
-  if (p(0)) m |= bit('B')
-  if (p(1)) m |= bit('A')
-  if (p(2)) m |= bit('Y')
-  if (p(3)) m |= bit('X')
+  if (porEtiqueta) {
+    // Por su nombre, como en Xbox: A el de abajo, B el de la derecha, X el de la izquierda, Y el de arriba
+    if (p(0)) m |= bit('A')
+    if (p(1)) m |= bit('B')
+    if (p(2)) m |= bit('X')
+    if (p(3)) m |= bit('Y')
+  } else {
+    // Distribución de Nintendo: el botón de abajo es B y el de la derecha es A
+    if (p(0)) m |= bit('B')
+    if (p(1)) m |= bit('A')
+    if (p(2)) m |= bit('Y')
+    if (p(3)) m |= bit('X')
+  }
   if (n64) {
     if (p(4)) m |= bit('L')
     if (p(6)) m |= bit('Z')
@@ -164,6 +197,26 @@ export function botonesDeMando(mando: Gamepad, n64 = false, psx = false, palanca
   const [x = 0, y = 0] = mando.axes
   if (Math.hypot(x, y) > 0.5) m |= direccionCruceta(x, y)
   return m
+}
+
+/** Atajos del mando (v0.50.0): Select con otro botón, que no llegan al juego */
+export type AtajoMando = 'menu' | 'guardar' | 'cargar' | 'avance'
+export const ATAJOS: readonly [number, AtajoMando][] = [
+  [MANDO.START, 'menu'],
+  [MANDO.L1, 'guardar'],
+  [MANDO.R1, 'cargar'],
+  [MANDO.R2, 'avance'],
+]
+
+/**
+ * Atajo que empieza ahora (Select con Start, L, R o el gatillo derecho; o el botón central, si iOS lo
+ * deja pasar), comparando lo pulsado con lo de antes. Solo cuenta al pulsar el segundo botón.
+ */
+export function atajoDe(ahora: number, antes: number): AtajoMando | null {
+  if (ahora & MANDO.CENTRAL && !(antes & MANDO.CENTRAL)) return 'menu'
+  if (!(ahora & MANDO.SELECT)) return null
+  for (const [b, atajo] of ATAJOS) if (ahora & b && !(antes & b)) return atajo
+  return null
 }
 
 /** Palanca táctil de Nintendo 64 (v0.33.0): zona muerta, en fracción del recorrido */

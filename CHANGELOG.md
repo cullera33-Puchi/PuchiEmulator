@@ -1,5 +1,26 @@
 # Cambios
 
+## 0.50.0 (09/12/2026)
+
+Peticiones del usuario: revisar todo lo pendiente para jugar con un mando Bluetooth y aplicarlo, y poder subir la resolución en Nintendo 64 y PlayStation.
+
+**Resolución** (`src/lib/resolucion.ts`, Menú, Pantalla de cada juego o Ajustes, Pantalla):
+- Nintendo 64: x1, x1,25, x1,5, x2 y x3 sobre los 320 x 240 de la consola (de 320 x 240 a 960 x 720). GLideN64 acepta cualquier medida (`mupen64plus-43screensize`, leída con `sscanf`) y el lienzo se crea a esa medida. Lo guardado como «alta» se lee como x2 y «normal», como x1 (`factorN64`). x2 sigue siendo la de por defecto.
+- PlayStation: x1 o x2. El dibujo de PCSX ReARMed (psx_gpu) solo sabe dibujar al doble (`pcsx_rearmed_neon_enhancement_enable`) y solo en las escenas en 3D a la resolución normal. Va por software: cuesta en el procesador.
+- Medido en el navegador de pruebas: PlayStation de 5,6 a 6,4 ms por fotograma con el disco de prueba. La N64 aquí dibuja por software y no sirve para saber cómo irá en el iPhone: x3 hay que probarlo allí.
+- «Juego abierto» lleva `resolucion`.
+
+**Mando Bluetooth** (puntos 1, 2, 3, 4, 6, 7 y 9 de la revisión):
+- Atajos (`atajoDe` en `botones.ts`): Select con Start abre el menú del juego; con L, guardado rápido; con R, cargar rápido; con el gatillo derecho, avance rápido. El botón central también abre el menú si iOS lo deja pasar (iOS 26 suele quedárselo para su app Juegos). Mientras se mantiene el atajo, esos botones no llegan al juego. «Atajo del mando» en el registro.
+- Menú con el mando (`useNavegarConMando` en `src/lib/navegarMando.ts`): con el menú abierto, la cruceta o la palanca recorre lo que se puede tocar de la hoja de arriba (marcado con `.foco-mando`), A lo pulsa, B la cierra como tocar el fondo y Start cierra el menú; a los lados, los controles segmentados cambian de opción y el volumen se mueve. «Menú con el mando» en el registro.
+- Al seguir jugando, lo que siga pulsado (la A que cerró el menú) no llega al juego hasta soltarlo (`mandoBloqueado`).
+- Botones de la pantalla ocultos al usar el mando (`.juego.con-mando`), con un aviso de los atajos la primera vez; vuelven al tocar la pantalla. La táctil de la DS y la fila de guardar, cargar y menú se quedan. Se puede desactivar.
+- Ajustes, Mando, Mando Bluetooth (`MandoBluetooth.tsx`): A y B en las consolas de Nintendo por su sitio (como hasta ahora) o por su nombre (A el de abajo, como en Xbox; `porEtiqueta`); configurar los botones pulsándolos uno a uno, para los mandos que iOS no reconoce del todo (`tabla` en `ajustes.mandoFisico`, `LecturaMando`), con «Restablecer»; y «Pulsado ahora», para probar el mando.
+- Palancas pulsadas, donde el juego no las usa: L3 sopla en la DS mientras se mantiene; R3 cambia la pantalla grande de la DS en «grande y pequeña» o pone y quita «Correr» en el mando para juegos de rol.
+- «Mando conectado» (modelo, si iOS lo reconoce como estándar, botones y ejes) y «Mando desconectado» en el registro.
+- Comprobación en el iPhone con tres puntos nuevos: resolución, mando Bluetooth y la parte de arriba de la imagen nítida (v0.49.1).
+- Quedan en la hoja de ruta: moverse por toda la app con el mando (inicio y biblioteca) y la vibración.
+
 ## 0.49.1 (22/11/2026)
 
 - En vertical, la imagen del juego empieza 20 puntos bajo la zona segura y no 8 (`--aire-pantalla` en `.juego`): iOS 26 difumina la franja de debajo de la hora en las apps de la pantalla de inicio y la parte de arriba de la imagen se veía borrosa (captura del usuario con GBA). La fila de herramientas y el tope de L y R bajan lo mismo. La DS en vertical no cambia: sus pantallas siguen pegadas a la zona segura para no perder alto.

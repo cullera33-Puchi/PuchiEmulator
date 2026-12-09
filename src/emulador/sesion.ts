@@ -18,7 +18,7 @@ import { envios } from '../lib/trucos'
 import { registrar } from '../lib/registro'
 import { SISTEMAS } from '../lib/sistemas'
 import { altavoz } from './audio'
-import { bit, botonesDeMando, palancaDeMando } from './botones'
+import { atajoDe, bit, botonesDeMando, MANDO, palancaDeMando, pulsadosMando, type AtajoMando } from './botones'
 import type { EntradaRitmo, EventoRitmo } from './ritmoPropio'
 import { Historial } from './historial'
 import { limitarRecuperacion, planRitmo, Refresco, refrescosPasados } from './ritmo'
@@ -65,7 +65,15 @@ export interface OpcionesSesion {
   alInactividad?: () => void
   /** El núcleo ha fallado: la sesión se para y ya no guarda nada (para no estropear la partida) */
   alFallar?: (mensaje: string) => void
+  /** Mando físico (v0.50.0): atajos, palancas pulsadas (L3 y R3, donde el juego no las usa) y uso */
+  alMando?: (e: EventoMando) => void
 }
+
+/** Lo que el mando físico pide a la pantalla del juego (v0.50.0) */
+export type EventoMando = { tipo: 'atajo'; atajo: AtajoMando } | { tipo: 'l3'; pulsado: boolean } | { tipo: 'r3' } | { tipo: 'uso' }
+
+/** Consolas de Nintendo: en ellas se puede leer el mando por el nombre de los botones (v0.50.0) */
+const DE_NINTENDO = new Set(['gb', 'gbc', 'gba', 'nes', 'snes', 'nds'])
 
 /**
  * Marca de «cargando el punto donde se dejó». Se pone antes de cargarlo y se quita a los dos
@@ -391,6 +399,8 @@ export class Sesion {
     void this.altavoz.activar(sonarEnSilencio)
     if (this.corriendo) return
     this.corriendo = true
+    // Lo que siga pulsado en el mando al seguir (la A que cerró el menú) no llega al juego hasta soltarlo
+    this.mandoBloqueado = true
     this.ultimaActividad = Date.now()
     this.inicioSesion ||= Date.now()
     this.ultimo = performance.now()
@@ -922,14 +932,58 @@ export class Sesion {
     this.enviarEntrada()
   }
 
+  /** Lo pulsado en el mando la vez anterior (botones estándar, `pulsadosMando`) y si hay un atajo en curso */
+  private mandoAntes = 0
+  private atajoEnCurso = false
+  private mandoBloqueado = false
+
   private botonesMandos(): number {
     let m = 0
+    let pulsados = 0
     try {
-      for (const mando of navigator.getGamepads?.() ?? []) if (mando) m |= botonesDeMando(mando, this.n64, !!SISTEMAS[this.o.juego.sistema].psx, this.palancasPsx)
+      // Cómo se lee el mando (Ajustes, Mando): botones reasignados y, en las de Nintendo, por su nombre
+      const fisico = leerAjustes().mandoFisico
+      const lectura = { tabla: fisico?.tabla, porEtiqueta: !!fisico?.porEtiqueta && DE_NINTENDO.has(this.o.juego.sistema) }
+      for (const mando of navigator.getGamepads?.() ?? []) {
+        if (!mando) continue
+        m |= botonesDeMando(mando, this.n64, !!SISTEMAS[this.o.juego.sistema].psx, this.palancasPsx, lectura)
+        pulsados |= pulsadosMando(mando, fisico?.tabla)
+      }
     } catch {
       // sin mandos
     }
-    return m
+    if (this.mandoBloqueado) {
+      if (pulsados) {
+        this.mandoAntes = pulsados
+        return 0
+      }
+      this.mandoBloqueado = false
+    }
+    const antes = this.mandoAntes
+    if (pulsados === antes) return this.atajoEnCurso ? this.sinAtajo(m) : m
+    this.mandoAntes = pulsados
+    if (pulsados && !antes) this.o.alMando?.({ tipo: 'uso' })
+    // Atajos (v0.50.0): Select con Start, L, R o el gatillo derecho. Mientras se mantienen, esos botones
+    // no llegan al juego
+    const atajo = atajoDe(pulsados, antes)
+    if (atajo) {
+      this.atajoEnCurso = true
+      registrar('info', 'Atajo del mando', { atajo })
+      this.o.alMando?.({ tipo: 'atajo', atajo })
+    }
+    if (this.atajoEnCurso && !(pulsados & (MANDO.SELECT | MANDO.START | MANDO.L1 | MANDO.R1 | MANDO.R2 | MANDO.CENTRAL))) this.atajoEnCurso = false
+    // Las palancas pulsadas, donde el juego no las usa: soplar en la DS (L3) y cambiar de pantalla o
+    // correr (R3)
+    if (!this.palancasPsx) {
+      if ((pulsados ^ antes) & MANDO.L3) this.o.alMando?.({ tipo: 'l3', pulsado: !!(pulsados & MANDO.L3) })
+      if (pulsados & MANDO.R3 && !(antes & MANDO.R3)) this.o.alMando?.({ tipo: 'r3' })
+    }
+    return this.atajoEnCurso ? this.sinAtajo(m) : m
+  }
+
+  /** Los botones de los atajos, fuera de lo que llega al juego */
+  private sinAtajo(m: number): number {
+    return m & ~(bit('SELECT') | bit('START') | bit('L') | bit('R') | bit('R2') | bit('L2'))
   }
 
   /**

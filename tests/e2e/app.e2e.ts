@@ -288,7 +288,7 @@ test('comprobación en el iPhone: marcar, recordar y enviar con el registro (v0.
   // Se recuerda al volver a abrir la app
   await page.reload()
   await page.getByRole('button', { name: 'Ajustes', exact: true }).click()
-  await expect(page.getByRole('button', { name: /^Comprobación en el iPhone/ })).toContainText('2 de 18')
+  await expect(page.getByRole('button', { name: /^Comprobación en el iPhone/ })).toContainText('2 de 20')
   await page.getByRole('button', { name: /^Comprobación en el iPhone/ }).click()
   await expect(page.getByRole('radiogroup', { name: /^Abre un juego donde lo dejaste/ }).getByRole('radio', { name: 'Bien' })).toHaveAttribute('aria-checked', 'true')
   await expect(page.getByRole('textbox', { name: 'Notas de la comprobación' })).toHaveValue('Se para a los 3 segundos')
@@ -2093,6 +2093,36 @@ test('Nintendo 64: resolución normal (320 x 240) por juego, y el RDP dibuja igu
   await page.mouse.up()
 })
 
+test('Nintendo 64 a x3 (960 x 720) y PlayStation al doble en 3D, por juego (v0.50.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(120_000)
+  await page.addInitScript(() => localStorage.setItem('puchiemulator-ajustes', JSON.stringify({ bienvenidaVista: true, coloresConsola: false, ultimaCopia: Date.now(), resolucionN64: '3', resolucionPsx: '2' })))
+  await page.goto('/')
+  await anadir(page, 'prueba.z64')
+  await page.getByRole('button', { name: /prueba, Nintendo 64/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
+  await expect.poll(() => page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => `${c.width}x${c.height}`), { timeout: 15_000 }).toBe('960x720')
+  await expect.poll(() => tono(page), { timeout: 30_000 }).toBe('azul')
+  // En el menú del juego, Pantalla: los factores, con la medida debajo
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: /^Pantalla/ }).click()
+  const grupo = page.getByRole('radiogroup', { name: 'Resolución de Nintendo 64' })
+  for (const f of ['x1', 'x1,25', 'x1,5', 'x2', 'x3']) await expect(grupo.getByRole('radio', { name: f, exact: true })).toBeVisible()
+  await expect(grupo.getByRole('radio', { name: 'x3', exact: true })).toHaveAttribute('aria-checked', 'true')
+  await expect(page.getByText('960 x 720')).toBeVisible()
+  await grupo.getByRole('radio', { name: 'x1,5', exact: true }).click()
+  await expect(page.getByText('480 x 360')).toBeVisible()
+  await page.goto('/')
+  await selector(page).setInputFiles(rom('prueba-psx.chd'))
+  await expect(page.getByText(/añadido|ya estaba/i)).toBeVisible({ timeout: 15_000 })
+  await entrar(page, 'PlayStation')
+  await page.getByRole('button', { name: /prueba-psx, PlayStation/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
+  await expect.poll(() => page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => c.width), { timeout: 15_000 }).toBeGreaterThanOrEqual(640)
+  const abierto = await page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Juego abierto').pop())
+  expect(abierto?.x).toContain('"resolucion":"x2"')
+})
+
 test('Nintendo 64: la lista de sombreadores se guarda por juego y se prepara al abrir (v0.40.0)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
   await page.goto('/')
@@ -2672,4 +2702,96 @@ test('ahorrar batería en todos los juegos, y el avance rápido en el registro (
   expect(r.avanceSeg).toBeGreaterThanOrEqual(3)
   const cerrado = JSON.parse((await registro()).filter((e) => e.m === 'Juego cerrado').at(-1)!.x!)
   expect(cerrado.avanceSeg).toBeGreaterThanOrEqual(3)
+})
+
+test('mando Bluetooth: oculta los botones, atajos, menú con el mando y Ajustes (v0.50.0)', async ({ page }) => {
+  // Un mando simulado: lo pulsado está en window.__pulsados (botones estándar)
+  await page.addInitScript(() => {
+    const w = window as unknown as { __pulsados: number[] }
+    w.__pulsados = []
+    Object.defineProperty(navigator, 'getGamepads', {
+      configurable: true,
+      value: () => [
+        {
+          id: 'Mando de prueba',
+          index: 0,
+          connected: true,
+          mapping: 'standard',
+          timestamp: performance.now(),
+          axes: [0, 0, 0, 0],
+          buttons: Array.from({ length: 17 }, (_, i) => ({ pressed: w.__pulsados.includes(i), touched: false, value: w.__pulsados.includes(i) ? 1 : 0 })),
+        },
+      ],
+    })
+  })
+  const pulsar = async (...b: number[]) => {
+    await page.evaluate((x) => ((window as unknown as { __pulsados: number[] }).__pulsados = x), b)
+    await page.waitForTimeout(150)
+    await page.evaluate(() => ((window as unknown as { __pulsados: number[] }).__pulsados = []))
+    await page.waitForTimeout(150)
+  }
+  await page.goto('/')
+  await anadir(page, 'prueba.gba')
+  await page.getByRole('button', { name: /prueba, Game Boy Advance/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
+  const juego = page.getByTestId('juego')
+  // Al usar el mando, los botones de la pantalla se ocultan y sale el aviso con los atajos
+  await pulsar(1)
+  await expect(juego).toHaveClass(/con-mando/)
+  await expect(page.getByTestId('mando').getByLabel('Cruceta')).toBeHidden()
+  await expect(page.getByText(/Mando conectado/)).toBeVisible()
+  // Select y L: guardado rápido
+  await page.evaluate(() => ((window as unknown as { __pulsados: number[] }).__pulsados = [8]))
+  await page.waitForTimeout(100)
+  await pulsar(8, 4)
+  await expect(page.getByText('Guardado rápido', { exact: true })).toBeVisible()
+  // Select y Start: el menú del juego; la cruceta lo recorre y Start lo cierra
+  await page.evaluate(() => ((window as unknown as { __pulsados: number[] }).__pulsados = [8]))
+  await page.waitForTimeout(100)
+  await pulsar(8, 9)
+  await expect(page.getByRole('button', { name: 'Salir' })).toBeVisible()
+  await pulsar(13)
+  await expect(page.locator('.foco-mando')).toHaveCount(1)
+  await pulsar(13)
+  await expect(page.locator('.foco-mando')).toHaveCount(1)
+  await pulsar(9)
+  await expect(page.getByRole('button', { name: 'Salir' })).toBeHidden()
+  // Otra vez el menú: B (el de abajo, por su sitio) lo cierra como tocar el fondo
+  await page.evaluate(() => ((window as unknown as { __pulsados: number[] }).__pulsados = [8]))
+  await page.waitForTimeout(100)
+  await pulsar(8, 9)
+  await expect(page.getByRole('button', { name: 'Salir' })).toBeVisible()
+  await page.waitForTimeout(500)
+  await pulsar(0)
+  await expect(page.getByRole('button', { name: 'Salir' })).toBeHidden()
+  // Al tocar la pantalla vuelven los botones
+  const caja = (await page.getByTestId('pantalla').boundingBox())!
+  await page.mouse.click(caja.x + caja.width / 2, caja.y + caja.height / 2)
+  await expect(juego).not.toHaveClass(/con-mando/)
+  await expect(page.getByTestId('mando').getByLabel('Cruceta')).toBeVisible()
+  const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
+  expect(registro).toContain('Atajo del mando')
+  expect(registro).toContain('Menú con el mando')
+  // Ajustes, Mando: el apartado del mando Bluetooth, la prueba y configurar los botones
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: 'Salir' }).click()
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Ajustes', exact: true }).click()
+  await page.getByRole('button', { name: /^Mando/ }).click()
+  await expect(page.getByRole('radiogroup', { name: 'A y B en las consolas de Nintendo' })).toBeVisible()
+  await page.evaluate(() => ((window as unknown as { __pulsados: number[] }).__pulsados = [4]))
+  await expect(page.getByTestId('prueba-mando')).toHaveText('L1')
+  await page.evaluate(() => ((window as unknown as { __pulsados: number[] }).__pulsados = []))
+  await page.getByRole('button', { name: /^Configurar los botones/ }).click()
+  await expect(page.getByTestId('paso-mando')).toContainText('botón de abajo')
+  // El mando de prueba tiene el de abajo en el 2
+  await pulsar(2)
+  await expect(page.getByTestId('paso-mando')).toContainText('botón de la derecha')
+  for (let i = 1; i < 10; i++) await page.getByRole('button', { name: 'Saltar' }).click()
+  await page.getByRole('button', { name: 'Guardar', exact: true }).click()
+  await expect(page.getByText('Configurados')).toBeVisible()
+  const tabla = await page.evaluate(() => JSON.parse(localStorage.getItem('puchiemulator-ajustes') ?? '{}').mandoFisico?.tabla?.[0])
+  expect(tabla).toBe(2)
+  await page.getByRole('button', { name: 'Restablecer los botones' }).click()
+  await expect(page.getByText('Configurados')).toBeHidden()
 })

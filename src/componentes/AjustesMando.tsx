@@ -17,6 +17,7 @@ import {
 import { SISTEMAS, type Sistema } from '../lib/sistemas'
 import type { NombreBoton } from '../emulador/botones'
 import { Interruptor, Segmentado } from './Interfaz'
+import { MandoBluetooth } from './MandoBluetooth'
 
 export const ESCALAS: [number, string][] = [
   [0.8, 'Pequeños'],
@@ -163,6 +164,7 @@ export function AjustesMando({ juego, alEditar }: { juego?: { id: string; sistem
         </div>
       </div>
       {juego && <Turbo id={juego.id} sistema={juego.sistema} />}
+      {!juego && <MandoBluetooth />}
       {juego && tieneControlesPropios(ajustes, juego.id, CLAVES_MANDO) && (
         <div className="lista mt-3">
           <button className="fila text-acento dark:text-acento-oscuro" onClick={() => usarControlesGenerales(juego.id, CLAVES_MANDO)}>

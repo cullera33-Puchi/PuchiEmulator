@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bit, botonesDeMando, direccionCruceta, palancaDeMando, vectorPalanca } from './botones'
+import { atajoDe, bit, botonesDeMando, direccionCruceta, MANDO, palancaDeMando, pulsadosMando, vectorPalanca } from './botones'
 import { aN64, funcionesDelFallo } from './nucleo'
 
 describe('direccionCruceta', () => {
@@ -133,5 +133,37 @@ describe('vectorPalanca', () => {
     expect(angulo(8.5)).toBeLessThan(1.5)
     expect(angulo(22.5)).toBeCloseTo(22.5)
     for (let g = 0; g < 90; g += 0.5) expect(Math.abs(angulo(g + 0.5) - angulo(g))).toBeLessThan(2)
+  })
+})
+
+
+describe('mando Bluetooth (v0.50.0)', () => {
+  const mando = (pulsados: number[], axes: number[] = [0, 0, 0, 0]) =>
+    ({ buttons: Array.from({ length: 17 }, (_, i) => ({ pressed: pulsados.includes(i), value: pulsados.includes(i) ? 1 : 0 })), axes }) as unknown as Gamepad
+
+  it('por su nombre, en las de Nintendo: A el de abajo y B el de la derecha', () => {
+    expect(botonesDeMando(mando([0]), false, false, false, { porEtiqueta: true })).toBe(bit('A'))
+    expect(botonesDeMando(mando([1]), false, false, false, { porEtiqueta: true })).toBe(bit('B'))
+    expect(botonesDeMando(mando([2]), false, false, false, { porEtiqueta: true })).toBe(bit('X'))
+    expect(botonesDeMando(mando([3]), false, false, false, { porEtiqueta: true })).toBe(bit('Y'))
+  })
+
+  it('con los botones configurados, cada botón estándar lo hace el del mando que se eligió', () => {
+    // Un mando que da Select en el 6 y L2 en el 8
+    const tabla = Array.from({ length: 17 }, (_, i) => (i === 8 ? 6 : i === 6 ? 8 : i))
+    expect(botonesDeMando(mando([6]), false, false, false, { tabla })).toBe(bit('SELECT'))
+    expect(pulsadosMando(mando([6]), tabla)).toBe(MANDO.SELECT)
+  })
+
+  it('atajos: Select con Start, L, R o el gatillo derecho, al pulsar el segundo; el botón central abre el menú', () => {
+    expect(atajoDe(MANDO.SELECT | MANDO.START, MANDO.SELECT)).toBe('menu')
+    expect(atajoDe(MANDO.SELECT | MANDO.L1, MANDO.SELECT)).toBe('guardar')
+    expect(atajoDe(MANDO.SELECT | MANDO.R1, MANDO.SELECT)).toBe('cargar')
+    expect(atajoDe(MANDO.SELECT | MANDO.R2, MANDO.SELECT)).toBe('avance')
+    // Ya estaba pulsado: no se repite
+    expect(atajoDe(MANDO.SELECT | MANDO.START, MANDO.SELECT | MANDO.START)).toBeNull()
+    // Sin Select, Start es Start
+    expect(atajoDe(MANDO.START, 0)).toBeNull()
+    expect(atajoDe(MANDO.CENTRAL, 0)).toBe('menu')
   })
 })

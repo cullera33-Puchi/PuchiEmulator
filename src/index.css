@@ -1548,3 +1548,17 @@ body.en-juego .aviso {
   padding-top: calc(env(safe-area-inset-top) + var(--aire-arriba));
   height: calc(env(safe-area-inset-top) + var(--aire-arriba) + 44px);
 }
+
+/* Mando Bluetooth (v0.50.0): al usarlo, los botones de la pantalla se ocultan (la táctil de la DS
+   sigue); vuelven al tocar la pantalla. La fila de guardar, cargar y menú se queda */
+.juego.con-mando .mando > [data-pieza] {
+  display: none;
+}
+
+/* Lo elegido con el mando en las hojas (v0.50.0) */
+.foco-mando {
+  outline: 3px solid var(--color-acento, #0a84ff);
+  outline-offset: 2px;
+  border-radius: 10px;
+  scroll-margin: 12px;
+}

@@ -7,8 +7,10 @@ import { BedDouble, BookOpen, Check, ChevronRight, Disc, RotateCw, Wind, FastFor
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Mando } from '../componentes/Mando'
 import { Hoja, Interruptor, Segmentado, useInterfaz } from '../componentes/Interfaz'
+import { medidaN64, opcionesPsx } from '../lib/resolucion'
 import { bit, TECLAS } from '../emulador/botones'
-import { cargaAutoFallida, MANDO_DUALSHOCK, Sesion } from '../emulador/sesion'
+import { cargaAutoFallida, MANDO_DUALSHOCK, Sesion, type EventoMando } from '../emulador/sesion'
+import { useNavegarConMando } from '../lib/navegarMando'
 import { aplicarTema, cambiarAjustes, COLOR_NOCHE, leerAjustes, useAjustes } from '../lib/ajustes'
 import { nombreBiosPsx } from '../lib/bios'
 import { actualizarJuego, hayEstado, leerBiosPsx, leerJuego, leerRomGuardada, leerTrucos, RANURAS_USUARIO, renombrarEstado, resumenEstados, type Ranura, type ResumenEstado } from '../lib/almacen'
@@ -178,13 +180,17 @@ export function Juego({ id, reanudar, alSalir }: Props) {
               mgba_gb_colors: paletaPara(temaJuego, ajustesRef.current.paletaGb),
               mgba_color_correction: controlesDe(ajustesRef.current, juego.id).coloresConsola ? 'Auto' : 'OFF',
               // Nintendo 64 (v0.34.0): resolución con la que dibuja; el lienzo del núcleo se crea a esa medida
-              ...(juego.sistema === 'n64' ? { 'mupen64plus-43screensize': controlesDe(ajustesRef.current, juego.id).resolucionN64 === 'normal' ? '320x240' : '640x480' } : {}),
-              // PlayStation (v0.38.0): L1, R1 y Select a la vez hacen de botón ANALOG del DualShock
-              ...(juego.sistema === 'psx' ? { pcsx_rearmed_analog_combo: 'l1+r1+select' } : {}),
+              // (desde la v0.50.0, de x1 a x3)
+              ...(juego.sistema === 'n64' ? { 'mupen64plus-43screensize': medidaN64(controlesDe(ajustesRef.current, juego.id).resolucionN64) } : {}),
+              // PlayStation (v0.38.0): L1, R1 y Select a la vez hacen de botón ANALOG del DualShock; y la
+              // resolución, la de la consola o el doble en 3D (v0.50.0)
+              ...(juego.sistema === 'psx' ? { pcsx_rearmed_analog_combo: 'l1+r1+select', ...opcionesPsx(controlesDe(ajustesRef.current, juego.id).resolucionPsx) } : {}),
             },
             // Palancas analógicas de PlayStation, si el juego las tiene activadas (v0.38.0): mando DualShock
             mando: juego.sistema === 'psx' && mandoDe(ajustesRef.current.mandos, juego.id, juego.sistema).palancas ? MANDO_DUALSHOCK : undefined,
             alCambiarTamano: (ancho, alto) => setNativo({ ancho, alto }),
+            // Mando Bluetooth (v0.50.0): atajos, L3 y R3, y ocultar los botones de la pantalla al usarlo
+            alMando: (e) => alMandoRef.current(e),
             alInactividad: () => {
               if (cancelado) return
               setMotivoPausa('inactividad')
@@ -230,6 +236,9 @@ export function Juego({ id, reanudar, alSalir }: Props) {
           ...(creada.motivoLocal ? { motivo: creada.motivoLocal } : {}),
           // Nintendo 64: si había lista de sombreadores de la vez anterior (v0.40.0)
           ...(creada.juego.sistema === 'n64' ? { sombreadores: creada.sombreadoresAlAbrir > 0 } : {}),
+          // Resolución de N64 y PlayStation (v0.50.0)
+          ...(juego.sistema === 'n64' ? { resolucion: medidaN64(controlesDe(ajustesRef.current, juego.id).resolucionN64) } : {}),
+          ...(juego.sistema === 'psx' ? { resolucion: controlesDe(ajustesRef.current, juego.id).resolucionPsx === '2' ? 'x2' : 'x1' } : {}),
           ms: { leer: msLeer, ...creada.tiempos, total: Math.round(performance.now() - t0) },
         })
         if (creada.motivoLocal && ajustesRef.current.emulacionEnHilo !== false) registrar('aviso', 'La emulación va en el hilo principal', creada.motivoLocal)
@@ -569,6 +578,58 @@ export function Juego({ id, reanudar, alSalir }: Props) {
     sesion.current?.ponerVelocidad(siguiente)
   }
 
+  // Mando Bluetooth (v0.50.0). Al usarlo, los botones de la pantalla se ocultan (si está activado en
+  // Ajustes, Mando) y vuelven al tocar la pantalla
+  const [mandoEnUso, setMandoEnUso] = useState(false)
+  const avisoMando = useRef(false)
+  const conMando = mandoEnUso && ajustes.mandoFisico?.ocultarBotones !== false
+  const alMandoRef = useRef<(e: EventoMando) => void>(() => undefined)
+  alMandoRef.current = (e) => {
+    if (e.tipo === 'uso') {
+      setMandoEnUso(true)
+      if (!avisoMando.current) {
+        avisoMando.current = true
+        avisar('Mando conectado. Select y Start: menú; Select y L: guardar; Select y R: cargar')
+      }
+    } else if (e.tipo === 'atajo') {
+      if (editandoRef.current) return
+      if (e.atajo === 'menu') abrirMenu()
+      else if (e.atajo === 'guardar') void guardarRapido()
+      else if (e.atajo === 'cargar') {
+        if (hayRapido) void cargarRapido()
+        else avisar('Aún no hay guardado rápido')
+      } else cambiarVelocidad()
+    } else if (e.tipo === 'l3') {
+      // DS: soplar al micrófono mientras se mantiene la palanca izquierda pulsada
+      if (sistema === 'nds') soplar(e.pulsado)
+    } else if (sistema === 'nds' && pantallas === 'grande') {
+      cambiarMandoJuego(id, { principalDS: principal === 'abajo' ? 'arriba' : 'abajo' })
+    } else if (mando.jrpg) cambiarCorrer()
+  }
+  // Conectar y desconectar, al registro
+  useEffect(() => {
+    const conectado = (e: GamepadEvent) =>
+      registrar('info', 'Mando conectado', { modelo: e.gamepad.id.slice(0, 80), estandar: e.gamepad.mapping === 'standard', botones: e.gamepad.buttons.length, ejes: e.gamepad.axes.length })
+    const desconectado = () => {
+      registrar('info', 'Mando desconectado')
+      let quedan = false
+      try {
+        quedan = (navigator.getGamepads?.() ?? []).some(Boolean)
+      } catch {
+        // sin mandos
+      }
+      if (!quedan) setMandoEnUso(false)
+    }
+    window.addEventListener('gamepadconnected', conectado)
+    window.addEventListener('gamepaddisconnected', desconectado)
+    return () => {
+      window.removeEventListener('gamepadconnected', conectado)
+      window.removeEventListener('gamepaddisconnected', desconectado)
+    }
+  }, [])
+  // Con el menú abierto, el mando lo maneja: cruceta, A, B y Start
+  useNavegarConMando(menu, seguir)
+
   const rebobinar = (activo: boolean) => {
     setRebobinando(activo)
     sesion.current?.rebobinar(activo)
@@ -625,7 +686,8 @@ export function Juego({ id, reanudar, alSalir }: Props) {
   return (
     <div className={`giro ${girada ? `girada ${ajustes.girarPantalla}` : ''}`} data-giro={girada ? (ajustes.girarPantalla === 'derecha' ? 90 : -90) : 0}>
     <div
-      className={`juego ${controles.nitido ? '' : 'suave'} ${unaMano ? 'una-mano' : ''} ${controles.pantallaGrande ? 'grande' : ''} ${mando.jrpg ? 'jrpg' : ''}`}
+      className={`juego ${controles.nitido ? '' : 'suave'} ${unaMano ? 'una-mano' : ''} ${controles.pantallaGrande ? 'grande' : ''} ${mando.jrpg ? 'jrpg' : ''} ${conMando ? 'con-mando' : ''}`}
+      onPointerDownCapture={() => conMando && setMandoEnUso(false)}
       data-tema={tema.id}
       data-mano={mano}
       data-sistema={sistema}

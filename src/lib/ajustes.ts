@@ -2,6 +2,7 @@
  * Preferencias del usuario. Son comodidades de este iPhone, así que van en localStorage; si no
  * está disponible, la app funciona con los valores por defecto.
  */
+import type { ResolucionN64, ResolucionPsx } from './resolucion'
 import { useSyncExternalStore } from 'react'
 import type { Sistema } from './sistemas'
 import type { IdTema, PaletaGb } from './temas'
@@ -50,10 +51,18 @@ export interface Ajustes {
   /** Imagen de Super Nintendo: como en la televisión (4:3) o píxel exacto (8:7) */
   snesAspecto: 'tv' | 'pixel'
   /**
-   * Resolución con la que dibuja la Nintendo 64 (v0.34.0): alta (640 x 480, el doble) o normal
-   * (320 x 240, la de la consola: la tarjeta gráfica trabaja la cuarta parte). Al volver a abrir el juego
+   * Resolución con la que dibuja la Nintendo 64: desde la v0.50.0, un factor sobre la de la consola
+   * (320 x 240) de x1 a x3; antes, «alta» (x2) o «normal» (x1). Al volver a abrir el juego (`resolucion.ts`)
    */
-  resolucionN64: 'alta' | 'normal'
+  resolucionN64: ResolucionN64
+  /** Resolución de PlayStation (v0.50.0): la de la consola o el doble en 3D. Al volver a abrir el juego */
+  resolucionPsx: ResolucionPsx
+  /**
+   * Mando Bluetooth (v0.50.0): en las consolas de Nintendo, los botones por su nombre (A el de abajo,
+   * como en Xbox) o por su sitio (A el de la derecha, como en Nintendo); botones reasignados para mandos
+   * que iOS no reconoce del todo (`tabla`, ver `LecturaMando`); y ocultar los de la pantalla al usarlo
+   */
+  mandoFisico: { porEtiqueta: boolean; tabla?: number[]; ocultarBotones: boolean }
   /** Filtro de imagen (v0.15.0): ninguno, el de la consola (rejilla en las portátiles, líneas en la tele), rejilla LCD o líneas de TV */
   filtro: 'ninguno' | 'consola' | 'lcd' | 'tv'
   /** Emulación en un hilo aparte (v0.31.0). Solo para descartar problemas: desactivada, va en el principal */
@@ -123,7 +132,9 @@ export const POR_DEFECTO: Ajustes = {
   caratulasAuto: true,
   pantallaGrande: true,
   snesAspecto: 'tv',
-  resolucionN64: 'alta',
+  resolucionN64: '2',
+  resolucionPsx: '1',
+  mandoFisico: { porEtiqueta: false, ocultarBotones: true },
   filtro: 'ninguno',
   limite30: false,
   ahorroTodos: false,
