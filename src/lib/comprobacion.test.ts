@@ -6,7 +6,7 @@ vi.stubGlobal('localStorage', {
   setItem: (k: string, v: string) => void almacen.set(k, v),
 })
 
-const { COMPROBACION, TOTAL_PUNTOS, guardarComprobacion, leerComprobacion, marcar, recuento, textoComprobacion } = await import('./comprobacion')
+const { COMPROBACION, FIRMA_LISTA, TOTAL_PUNTOS, guardarComprobacion, leerComprobacion, marcar, recuento, textoComprobacion } = await import('./comprobacion')
 
 describe('comprobación en el iPhone (v0.44.0)', () => {
   it('unos 15 minutos y puntos sin repetir', () => {
@@ -18,7 +18,7 @@ describe('comprobación en el iPhone (v0.44.0)', () => {
 
   it('el primer punto marcado pone el inicio; se guarda y se recupera', () => {
     let e = leerComprobacion()
-    expect(e).toEqual({ resultados: {}, notas: '', inicio: undefined })
+    expect(e).toEqual({ resultados: {}, notas: '', inicio: undefined, lista: FIRMA_LISTA })
     e = marcar(e, 'snes-seguir', 'bien', 1000)
     e = marcar(e, 'snes-cargar', 'falla', 2000)
     expect(e.inicio).toBe(1000)
@@ -29,5 +29,12 @@ describe('comprobación en el iPhone (v0.44.0)', () => {
     expect(texto).toContain(`1 bien, 1 fallan, ${TOTAL_PUNTOS - 2} sin probar`)
     expect(texto).toContain('[FALLA] Guarda rápido')
     expect(texto).toContain('Notas: Se para en el castillo')
+  })
+
+  it('lo marcado con otra lista no vale: se empieza de nuevo y se conservan las notas (v0.51.8)', () => {
+    localStorage.setItem('puchiemulator-comprobacion', JSON.stringify({ inicio: 5, resultados: { salir: 'bien' }, notas: 'De antes' }))
+    expect(leerComprobacion()).toEqual({ inicio: undefined, resultados: {}, notas: 'De antes', lista: FIRMA_LISTA })
+    localStorage.setItem('puchiemulator-comprobacion', JSON.stringify({ inicio: 5, resultados: { salir: 'bien' }, notas: '', lista: 'otra' }))
+    expect(recuento(leerComprobacion()).hechos).toBe(0)
   })
 })

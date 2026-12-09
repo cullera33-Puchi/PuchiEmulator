@@ -478,6 +478,7 @@
   bottom: 0;
   left: 32%;
   background: var(--boton-b, var(--ab, rgb(255 255 255 / 0.1)));
+  color: var(--boton-b-texto, var(--ab-texto, rgb(255 255 255 / 0.75)));
 }
 .botones-accion.cuatro .y {
   top: 32%;
@@ -509,6 +510,7 @@
   left: 18%;
   bottom: 0;
   background: var(--boton-b, var(--ab, rgb(255 255 255 / 0.1)));
+  color: var(--boton-b-texto, var(--ab-texto, rgb(255 255 255 / 0.75)));
 }
 .botones-accion.jrpg .menu {
   width: 30%;
@@ -608,6 +610,7 @@
   left: 0;
   bottom: 32%;
   background: var(--boton-b, var(--ab, rgb(255 255 255 / 0.1)));
+  color: var(--boton-b-texto, var(--ab-texto, rgb(255 255 255 / 0.75)));
 }
 .botones-accion.n64 .c {
   width: 22%;
@@ -1556,9 +1559,10 @@ body.en-juego .aviso {
 }
 
 /* Lo elegido con el mando en las hojas (v0.50.0) */
+/* Sin cambiar la forma del elemento (v0.51.8): el contorno sigue sus esquinas, y con un radio propio los
+   interruptores y los botones redondos se volvían cuadrados al recibir el foco */
 .foco-mando {
   outline: 3px solid var(--color-acento, #0a84ff);
   outline-offset: 2px;
-  border-radius: 10px;
   scroll-margin: 12px;
 }

@@ -48,7 +48,7 @@ export const COMPROBACION: GrupoComprobacion[] = [
       { id: 'psx-juntar', texto: 'PlayStation: en la biblioteca, «Juntar los discos» deja Koudelka y Parasite Eve como un juego cada uno; en el menú del juego, «Disco» cambia de disco.' },
       { id: 'psx-libcrypt', texto: 'PlayStation, Final Fantasy IX: añade con «+» los ficheros .sbi de sus discos, con el mismo nombre que cada disco. ¿Arranca y pasa de la primera pantalla?' },
       { id: 'n64-efectos', texto: 'Nintendo 64: tus juegos vuelven a abrir con «Con todos los efectos». ¿Arrancan todos? Si alguno va lento, prueba x1 en Menú, Pantalla.' },
-      { id: 'resolucion-al-momento', texto: 'Nintendo 64 o PlayStation: en Menú, Pantalla, cambia la resolución y cierra el menú. El juego se vuelve a abrir solo y sigue en el mismo punto. ¿Se nota el cambio y va a su velocidad?' },
+      { id: 'psx-intermedia', texto: 'PlayStation: en Menú, Pantalla, pon x1,5 y juega un rato en 3D. ¿Va más fluida que con x2 y se ve más fina que con x1? Si va bien, prueba x1,75.' },
       { id: 'ds-seguir', texto: 'Nintendo DS: abre donde lo dejaste y no sale «El emulador ha fallado».' },
       { id: 'gba-fluido', texto: 'Game Boy Advance: juega cinco minutos, uno de ellos con el modo de bajo consumo del iPhone. Se mueve fluido y el sonido va limpio, sin cortes.' },
     ],
@@ -69,11 +69,25 @@ export const COMPROBACION: GrupoComprobacion[] = [
 
 export const TOTAL_PUNTOS = COMPROBACION.reduce((n, g) => n + g.puntos.length, 0)
 
+/**
+ * Firma de la lista (v0.51.8): si cambia algún punto, lo marcado con la lista anterior no vale para esta
+ * versión y se empieza de nuevo (antes se mandaban resultados de semanas atrás como si fueran de ahora).
+ * Las notas se conservan.
+ */
+export const FIRMA_LISTA = (() => {
+  const t = COMPROBACION.flatMap((g) => g.puntos.map((p) => `${p.id}:${p.texto}`)).join('\n')
+  let h = 2166136261
+  for (let i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 16777619)
+  return (h >>> 0).toString(36)
+})()
+
 export interface EstadoComprobacion {
   /** Cuándo se marcó el primer punto (ms): el registro que se manda empieza ahí */
   inicio?: number
   resultados: Record<string, Resultado>
   notas: string
+  /** La lista con que se marcó (`FIRMA_LISTA`) */
+  lista?: string
 }
 
 const CLAVE = 'puchiemulator-comprobacion'
@@ -81,15 +95,17 @@ const CLAVE = 'puchiemulator-comprobacion'
 export function leerComprobacion(): EstadoComprobacion {
   try {
     const v = JSON.parse(localStorage.getItem(CLAVE) ?? 'null') as Partial<EstadoComprobacion> | null
-    return { inicio: v?.inicio, resultados: v?.resultados ?? {}, notas: v?.notas ?? '' }
+    // Con otra lista, se empieza de nuevo (v0.51.8)
+    if (v?.lista !== FIRMA_LISTA) return { inicio: undefined, resultados: {}, notas: v?.notas ?? '', lista: FIRMA_LISTA }
+    return { inicio: v.inicio, resultados: v.resultados ?? {}, notas: v.notas ?? '', lista: FIRMA_LISTA }
   } catch {
-    return { resultados: {}, notas: '' }
+    return { resultados: {}, notas: '', lista: FIRMA_LISTA }
   }
 }
 
 export function guardarComprobacion(e: EstadoComprobacion): void {
   try {
-    localStorage.setItem(CLAVE, JSON.stringify(e))
+    localStorage.setItem(CLAVE, JSON.stringify({ ...e, lista: FIRMA_LISTA }))
   } catch {
     // sin almacenamiento: vale para esta vez
   }

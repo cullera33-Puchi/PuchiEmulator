@@ -43,10 +43,13 @@ export function botonesHoja(porEtiqueta: boolean): { aceptar: number; volver: nu
   return porEtiqueta ? { aceptar: MANDO.ABAJO, volver: MANDO.DERECHA } : { aceptar: MANDO.DERECHA, volver: MANDO.ABAJO }
 }
 
-/** La capa de arriba: una confirmación o la última hoja abierta */
+/**
+ * La capa de arriba: una confirmación o la última hoja abierta. La confirmación va siempre delante (v0.51.8):
+ * una hoja abierta después queda al final de la página, pero se ve detrás
+ */
 function capaDeArriba(): HTMLElement | null {
-  const capas = Array.from(document.querySelectorAll<HTMLElement>('[role="alertdialog"], .hoja-capa'))
-  return capas.at(-1) ?? null
+  const dialogo = Array.from(document.querySelectorAll<HTMLElement>('[role="alertdialog"]')).at(-1)
+  return dialogo ?? Array.from(document.querySelectorAll<HTMLElement>('.hoja-capa')).at(-1) ?? null
 }
 
 function elegibles(capa: HTMLElement): HTMLElement[] {
@@ -125,9 +128,12 @@ export function useNavegarConMando(activo: boolean, alCerrar: () => void): void 
         registrar('info', 'Menú con el mando')
       }
       const { aceptar, volver } = botonesHoja(!!fisico?.porEtiqueta)
+      const confirmacion = capa.matches('[role="alertdialog"]')
       if (nuevos & MANDO.START) {
         marcar(null)
-        alCerrarRef.current()
+        // Con una confirmación delante, Start la cancela (v0.51.8): antes cerraba el menú y la dejaba
+        if (confirmacion) cerrarCapa(capa)
+        else alCerrarRef.current()
         return
       }
       if (nuevos & volver) {
@@ -137,11 +143,13 @@ export function useNavegarConMando(activo: boolean, alCerrar: () => void): void 
       }
       const lista = elegibles(capa)
       if (!lista.length) return
-      // El foco de antes, si sigue en la hoja de arriba; si no, el primero
+      // El foco de antes, si sigue en la hoja de arriba. Si no, el primero, o «Cancelar» en una
+      // confirmación; esa pulsación solo lo marca (v0.51.8: la A siguiente a la de «Reiniciar» aceptaba
+      // la confirmación sin haberla visto)
       if (!foco || !lista.includes(foco)) {
-        foco = lista[0]
+        foco = confirmacion ? lista[lista.length - 1] : lista[0]
         marcar(foco)
-        if (!(nuevos & aceptar)) return
+        return
       }
       if (nuevos & aceptar) {
         foco.click()

@@ -32,6 +32,18 @@ export interface Imagenes {
 /** Si el fotograma es de DS (dos pantallas apiladas) y hay que recolocarlo. */
 const recolocar = (ancho: number, alto: number, d: Disposicion) => d.pantallas !== 'apiladas' && alto === ancho * 1.5
 
+/**
+ * Medida de la imagen que se manda a la pantalla con la PlayStation de x1,25 a x1,75 (v0.51.8): la
+ * consola dibuja al doble y aquí se reduce (`reduccion`, entre 0 y 1). Solo las imágenes de más de 256
+ * líneas y 512 puntos de ancho o más, que son las que dibuja al doble: las de la consola llegan hasta
+ * 256 líneas y el vídeo (a 24 bits) nunca va al doble. Las de 480 líneas de verdad a 512 o 640 de ancho
+ * (pocos juegos) no se distinguen de las dobles y también se reducen.
+ */
+export function tamanoReducido(ancho: number, alto: number, reduccion: number): { ancho: number; alto: number } {
+  if (!(reduccion > 0 && reduccion < 1) || alto <= 256 || ancho < 512) return { ancho, alto }
+  return { ancho: Math.round(ancho * reduccion), alto: Math.round(alto * reduccion) }
+}
+
 export abstract class Pintor {
   abstract readonly tipo: TipoPintor
   protected salida: OffscreenCanvas
@@ -44,8 +56,8 @@ export abstract class Pintor {
   }
 
   /** Pinta el fotograma (RGBA, ancho x alto) y devuelve las imágenes para enseñar. */
-  pintar(datos: Uint8Array, ancho: number, alto: number, d: Disposicion): Imagenes {
-    const { ancho: w, alto: h } = recolocar(ancho, alto, d) ? tamanoSalida(d.pantallas) : { ancho, alto }
+  pintar(datos: Uint8Array, ancho: number, alto: number, d: Disposicion, reduccion = 1): Imagenes {
+    const { ancho: w, alto: h } = recolocar(ancho, alto, d) ? tamanoSalida(d.pantallas) : tamanoReducido(ancho, alto, reduccion)
     if (this.salida.width !== w || this.salida.height !== h) {
       this.salida.width = w
       this.salida.height = h
@@ -115,16 +127,24 @@ export class Pintor2D extends Pintor {
     this.contexto = c
   }
 
-  protected dibujar(datos: Uint8Array, ancho: number, alto: number, d: Disposicion): void {
+  protected dibujar(datos: Uint8Array, ancho: number, alto: number, d: Disposicion, w: number, h: number): void {
     if (!this.imagen || this.imagen.width !== ancho || this.imagen.height !== alto) this.imagen = new ImageData(ancho, alto)
     this.imagen.data.set(datos)
-    if (!recolocar(ancho, alto, d)) {
+    const reducida = w !== ancho || h !== alto
+    if (!recolocar(ancho, alto, d) && !reducida) {
       this.contexto.putImageData(this.imagen, 0, 0)
       return
     }
     if (!this.fuente || this.fuente.width !== ancho || this.fuente.height !== alto) this.fuente = new OffscreenCanvas(ancho, alto)
     this.fuente.getContext('2d')!.putImageData(this.imagen, 0, 0)
-    componer(this.contexto, this.fuente, d.pantallas, d.principal, null)
+    if (recolocar(ancho, alto, d)) {
+      componer(this.contexto, this.fuente, d.pantallas, d.principal, null)
+      return
+    }
+    // PlayStation de x1,25 a x1,75: la imagen doble, reducida con suavizado (v0.51.8)
+    this.contexto.imageSmoothingEnabled = true
+    this.contexto.imageSmoothingQuality = 'high'
+    this.contexto.drawImage(this.fuente, 0, 0, ancho, alto, 0, 0, w, h)
   }
 }
 
@@ -154,6 +174,8 @@ export class PintorGL extends Pintor {
   private readonly bufer: WebGLBuffer
   private texturaAncho = 0
   private texturaAlto = 0
+  /** Filtro lineal de la textura: solo al reducir la imagen doble de PlayStation (v0.51.8) */
+  private lineal = false
   private readonly vertices = new Float32Array(2 * 6 * 4)
 
   constructor(salida = new OffscreenCanvas(240, 160)) {
@@ -202,7 +224,16 @@ export class PintorGL extends Pintor {
     } else {
       gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, ancho, alto, gl.RGBA, gl.UNSIGNED_BYTE, datos)
     }
-    const cuadros = cuadrosDS(recolocar(ancho, alto, d) ? d.pantallas : null, d.principal, ancho, alto)
+    // Sin recolocar, un rectángulo a la medida de la salida: la del fotograma o, en la PlayStation de
+    // x1,25 a x1,75, la reducida (v0.51.8), que se muestrea con filtro lineal
+    const reducida = !recolocar(ancho, alto, d) && (w !== ancho || h !== alto)
+    if (reducida !== this.lineal) {
+      const filtro = reducida ? gl.LINEAR : gl.NEAREST
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filtro)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filtro)
+      this.lineal = reducida
+    }
+    const cuadros = recolocar(ancho, alto, d) ? cuadrosDS(d.pantallas, d.principal, ancho, alto) : cuadrosDS(null, d.principal, w, h)
     const v = this.vertices
     let i = 0
     // Dos triángulos por rectángulo, con la posición en coordenadas de la tarjeta (de -1 a 1)
@@ -239,9 +270,13 @@ export class PintorGL extends Pintor {
  */
 export function elegirPintor(
   preferencia: PreferenciaPintor,
-  v: { datos: Uint8Array; ancho: number; alto: number } | null,
+  primero: { datos: Uint8Array; ancho: number; alto: number } | null,
+  reduccion = 1,
 ): { pintor: Pintor; ms?: Record<TipoPintor, number> } {
-  if (preferencia !== 'auto' || !v) return { pintor: crearPintor(preferencia === 'auto' ? 'webgl' : preferencia) }
+  if (preferencia !== 'auto' || !primero) return { pintor: crearPintor(preferencia === 'auto' ? 'webgl' : preferencia) }
+  // Con la imagen doble reducida (PlayStation de x1,25 a x1,75, v0.51.8), se mide con una imagen doble:
+  // el primer fotograma suele ser de la medida de la consola y no se reduce
+  const v = reduccion < 1 ? { datos: new Uint8Array(640 * 480 * 4), ancho: 640, alto: 480 } : primero
   let gl: Pintor
   try {
     gl = new PintorGL()
@@ -251,9 +286,9 @@ export function elegirPintor(
   const p2 = new Pintor2D()
   const d: Disposicion = { pantallas: 'apiladas', principal: 'abajo', conMini: false }
   const medir = (p: Pintor) => {
-    for (let i = 0; i < 3; i++) p.pintar(v.datos, v.ancho, v.alto, d).imagen.close()
+    for (let i = 0; i < 3; i++) p.pintar(v.datos, v.ancho, v.alto, d, reduccion).imagen.close()
     const t0 = performance.now()
-    for (let i = 0; i < 12; i++) p.pintar(v.datos, v.ancho, v.alto, d).imagen.close()
+    for (let i = 0; i < 12; i++) p.pintar(v.datos, v.ancho, v.alto, d, reduccion).imagen.close()
     return (performance.now() - t0) / 12
   }
   try {

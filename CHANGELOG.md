@@ -1,5 +1,48 @@
 # Cambios
 
+## 0.51.8 (09/12/2026)
+
+Petición del usuario: escalones intermedios de resolución en PlayStation, como en Nintendo 64, y una revisión a fondo de lo hecho en los últimos días (de la v0.50.0 a la v0.51.7), con su registro de la v0.51.6 y la v0.51.7.
+
+Registro: con todos los efectos, la N64 va a 60 imágenes por segundo a x1,5 y a x1, de 21 a 30 a x2 (la página a 22 a 40 refrescos) y de 50 a 55 a x1,25 tras una hora de juego (el iPhone, probablemente caliente). En PlayStation (SLUS00662), a x1 llegan las 30 imágenes por segundo del juego con la pantalla a 60; a x2, unas 21, con el núcleo a unos 4 ms por fotograma. Las 50 cargas rápidas de estado, bien. El ahorro automático se encendía y apagaba en N64 y PlayStation (38 veces): ya estaba quitado en la v0.51.7.
+
+- PlayStation x1,25, x1,5 y x1,75 (`FACTORES_PSX`, `reduccionPsx`). PCSX ReARMed solo dibuja a x1 o al doble, así que con estos el núcleo dibuja a x2 y el pintor del hilo reduce la imagen doble antes de mandarla (`ConfigMotor.reduccion`, `tamanoReducido`; filtro lineal en WebGL y suavizado en 2D; el pintor se elige midiendo con una imagen doble). En el iPhone, lo que frenaba x2 no era dibujar sino llevar a la pantalla una imagen de 640 x 480: la N64 a esa medida también se queda en 21 a 30 imágenes por segundo y a 480 x 360 llega a 60. Solo se reducen las imágenes de más de 256 líneas y 512 puntos de ancho; las de 480 líneas de verdad a 512 o 640 de ancho (pocos juegos) no se distinguen de las dobles sin tocar el núcleo y también se reducen. La medida, debajo de la opción y en el registro («Juego abierto», `resolucion`).
+- Nintendo 64 x1,75 (560 x 420), entre x1,5 y x2.
+
+Revisión en tres partes independientes (motor, sesión y sonido; discos, trucos y LibCrypt; pantalla de juego y ajustes). Corregido:
+
+- Punto donde se dejó perdido tras un fallo (lo encontraron dos revisiones por separado). Si el núcleo fallaba al reabrir con el dibujo rápido, o en los primeros 5 minutos de una partida seguida, la marca de «cargando el punto donde se dejó» se quedaba puesta: la apertura siguiente se lo saltaba y el cierre lo pisaba con lo jugado desde la partida guardada. Ahora la marca solo queda si el fallo llega en los primeros 3 s después de seguir donde se dejó, nunca al reabrir con otra imagen, y con el dibujo rápido se quita (`olvidarCargaAuto`), porque el fallo es del dibujo.
+- Mando Bluetooth (`AtajosMando`, con pruebas):
+  - Select y L (guardar) y Select y R (cargar) se lanzan al soltar; si mientras se suma otro botón, la combinación es del juego y le llega entera. L1, R1 y Select es el botón ANALOG de PlayStation, que guardaba encima del guardado rápido sin «Deshacer».
+  - Select solo no llega al juego los primeros 200 ms, por si empieza un atajo; suelto antes, el juego recibe un toque corto. Antes el juego recibía Select antes del atajo (en Pokémon, el objeto registrado).
+  - Al seguir, solo se bloquean los botones que siguen pulsados, no todo el mando hasta soltarlo todo (con la cruceta mantenida, A y B no respondían).
+  - La suelta de L3 con el menú abierto se perdía y la DS seguía oyendo soplar.
+  - Un error al atender un botón ya no se toma por un fallo del núcleo.
+- Menús con el mando: en una confirmación recién abierta, la primera pulsación solo marca, y marca «Cancelar» (la A siguiente a la de «Reiniciar» aceptaba sin haberlo visto); Start con una confirmación delante la cancela; la confirmación va siempre delante de las hojas.
+- Reabrir con otra imagen:
+  - Sin el estado del momento (sin memoria, o el motor no contesta en 8 s) o con el juego que parece parado, no se reabre y el cambio vale la próxima vez. Antes se volvía sin avisar al punto donde se dejó, que podía ser de otra partida.
+  - Un segundo «Seguir» (doble toque en una ranura) ya no reanuda la sesión vieja bajo «Cargando…».
+  - El avance rápido y «Correr» vuelven a x1 y sin correr: se veían puestos sin estarlo.
+  - Con «Hora de dormir» o un error delante, la sesión nueva no arranca por detrás.
+  - El tiempo sigue en la misma partida de Estadísticas (`continuar`, `tiempoSesion`).
+  - La clave se calcula con la misma lectura de los ajustes que las opciones del núcleo, y por el factor: con «normal» o «alta» de antes, tocar la opción marcada reabría a la misma resolución.
+- PlayStation, discos y .sbi:
+  - Los .sbi elegidos junto con discos que ya estaban en la biblioteca se descartaban sin avisar (justo lo natural con los de Final Fantasy IX): ahora van a su disco.
+  - «Juntar los discos» se dejaba fuera el .sbi de cada disco suelto.
+  - Los estados guardados cuando el juego tenía un solo disco, y después juntado con otros, se cargan con ese disco (`discoDelEstado`); antes, con el que estuviera puesto.
+  - Los discos sueltos se juntan también con el juego que ya tiene varios, y un disco nuevo va al juego con más discos: «Juego (Disc 1)» y «(Disc 2)» juntos y «Juego CD3» suelto quedaban en dos juegos con tarjetas distintas.
+  - Número de disco: sin nombre de juego («CD1.cue») va solo; sin paréntesis, solo una cifra del 1 al 9 («Demo Disc 01» es un recopilatorio); el « 2» de Archivos se quita también detrás de «of N» y de otras etiquetas; el nombre del juego se toma del fichero y no del que guardó una versión anterior.
+  - Aviso de LibCrypt: mira todos los discos del juego, no se repite al reabrir, no sale con un PBP (la app aún no sabe ponerle su .sbi) y dice «si se queda en negro o se cuelga», porque un CHD con el subcanal no lo necesita.
+  - La ficha del juego se lee y se escribe en una sola transacción al añadir un .sbi, al buscar carátulas y al elegir una (`modificarJuego`): dos escrituras a la vez se pisaban.
+  - Los motivos de un .sbi sin disco se dicen aparte: antes salía «no es un juego que se pueda abrir».
+- Rendimiento: el inicio y la biblioteca leían enteros los estados guardados solo para saber si existen (16 MB cada uno en N64 y unos 4 MB en PlayStation), y «Juntar los discos» leía todos los de PlayStation en cada recarga. Ahora se cuentan sin leerlos (`hayEstado`, `contarEstados`, `hayPartida`).
+- Temas: la B de Jungla con letra oscura (contraste de 2 a 7,4) y los botones de Blanca en gris medio (la cruceta y los hombros casi no se distinguían del fondo). El foco del mando ya no cambia la forma de los interruptores ni de los botones redondos.
+- Comprobación en el iPhone: con otra lista, lo marcado antes no vale y se empieza de nuevo (`FIRMA_LISTA`; las notas se quedan). Punto nuevo `psx-intermedia` en lugar de `resolucion-al-momento`, que el registro ya confirma.
+- Ahorro automático: la pantalla lenta se vuelve a medir al seguir; con lo de antes del menú saltaba en el primer refresco.
+- En la DS con mando, tocar la pantalla táctil ya no vuelve a sacar los botones.
+- Limpieza: comentarios desplazados, campos sin uso, el búfer de los estados en una función y el tipo de los ficheros del hilo de los discos importado.
+- Quedan en la hoja de ruta: un juego juntado no recupera su identificador si se quita y se vuelven a añadir todos sus discos a la vez; el .sbi de un PBP con varios discos; la reapertura serializa el estado dos veces (en N64, dos veces 16 MB). Sin cambiar: `DE_NINTENDO` deja fuera la N64 a propósito (tiene su propia distribución) y la marca del punto donde se dejó se sigue quitando a los 3 s de juego.
+
 ## 0.51.7 (09/12/2026)
 
 Registro del usuario con la v0.51.6, unos 45 minutos de un juego de N64 con todos los efectos: a x2, de 20 a 30 imágenes por segundo, la página a unos 25 refrescos y cortes de sonido; a x1,5 y a x1, 60 constantes y sin cortes. A x2, el ahorro automático se encendió a los 32 refrescos y se quedó 20 minutos (la página no volvía a 45), con el juego a 22 imágenes por segundo; sin él, a 28 o 30.

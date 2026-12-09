@@ -129,6 +129,8 @@ export function palancaDeMando(mando: Gamepad, lado: 0 | 1 = 0): [number, number
 export interface LecturaMando {
   tabla?: readonly number[]
   porEtiqueta?: boolean
+  /** Botones (bits de `pulsadosMando`) que no cuentan: los que seguían pulsados al seguir (v0.51.8) */
+  ignorar?: number
 }
 
 /** Botones de la distribución estándar pulsados, como bits (el bit i, el botón i) */
@@ -146,8 +148,8 @@ export const MANDO = { ABAJO: 1 << 0, DERECHA: 1 << 1, IZQUIERDA: 1 << 2, ARRIBA
  * palanca izquierda va aparte (`palancaDeMando`), la derecha da los botones C y el gatillo izquierdo es Z.
  */
 export function botonesDeMando(mando: Gamepad, n64 = false, psx = false, palancas = false, lectura: LecturaMando = {}): number {
-  const { tabla, porEtiqueta } = lectura
-  const p = (i: number) => mando.buttons[tabla?.[i] ?? i]?.pressed ?? false
+  const { tabla, porEtiqueta, ignorar = 0 } = lectura
+  const p = (i: number) => !(ignorar & (1 << i)) && (mando.buttons[tabla?.[i] ?? i]?.pressed ?? false)
   let m = 0
   if (porEtiqueta) {
     // Por su nombre, como en Xbox: A el de abajo, B el de la derecha, X el de la izquierda, Y el de arriba
@@ -217,6 +219,104 @@ export function atajoDe(ahora: number, antes: number): AtajoMando | null {
   if (!(ahora & MANDO.SELECT)) return null
   for (const [b, atajo] of ATAJOS) if (ahora & b && !(antes & b)) return atajo
   return null
+}
+
+/** Botones de los atajos (bits de `pulsadosMando`): mientras se mantienen, no llegan al juego */
+const BOTONES_ATAJO = MANDO.SELECT | MANDO.START | MANDO.L1 | MANDO.R1 | MANDO.R2 | MANDO.CENTRAL
+/** Select solo: lo que se retiene por si es el principio de un atajo, y el toque que llega si se suelta antes */
+export const MS_SELECT_SOLO = 200
+export const MS_TOQUE_SELECT = 70
+
+export interface LecturaAtajos {
+  /** Atajos que se lanzan en esta lectura */
+  atajos: AtajoMando[]
+  /** Los botones de los atajos no llegan al juego (hay uno en curso) */
+  retener: boolean
+  /** Select no llega todavía al juego */
+  retenerSelect: boolean
+  /** Select llega al juego aunque ya no esté pulsado: el toque corto de un Select solo y breve */
+  toqueSelect: boolean
+}
+
+/**
+ * Atajos del mando con Select (v0.50.0; desde la v0.51.8, revisión del código). En cada lectura recibe lo
+ * pulsado (bits de `pulsadosMando`, sin lo que seguía pulsado al seguir) y dice qué atajos lanzar y qué
+ * no debe llegar al juego:
+ * - Select con Start o con el gatillo derecho, y el botón central: al momento.
+ * - Select con L o con R (guardar y cargar): al soltar. Si mientras se suma otro botón, era una
+ *   combinación del juego y le llega entera: L1, R1 y Select es el botón ANALOG de PlayStation. Con L1 y
+ *   R1 a la vez tampoco es un atajo.
+ * - Select solo: los primeros 200 ms no llega al juego, por si es el principio de un atajo. Si se suelta
+ *   antes, el juego recibe un toque corto; mantenido más, o con otro botón del juego, llega como siempre.
+ */
+export class AtajosMando {
+  private antes = 0
+  private enCurso = false
+  private pendiente: { atajo: 'guardar' | 'cargar'; base: number } | null = null
+  /** Desde cuándo está pulsado Select (null, suelto) */
+  private selectDesde: number | null = null
+  private selectLibre = false
+  private toqueHasta = 0
+
+  /** Al seguir: lo de antes ya no cuenta */
+  reiniciar(): void {
+    this.antes = 0
+    this.enCurso = false
+    this.pendiente = null
+    this.selectDesde = null
+    this.selectLibre = false
+    this.toqueHasta = 0
+  }
+
+  leer(pulsados: number, ahora: number): LecturaAtajos {
+    const atajos: AtajoMando[] = []
+    const antes = this.antes
+    if (pulsados !== antes) {
+      this.antes = pulsados
+      const nuevos = pulsados & ~antes
+      if (nuevos & MANDO.SELECT) {
+        this.selectDesde = ahora
+        this.selectLibre = true
+      }
+      // Select con un botón del juego: es del juego, que lo recibe ya
+      if (nuevos & ~BOTONES_ATAJO) this.selectLibre = false
+      const p = this.pendiente
+      if (p) {
+        if (nuevos) {
+          // Se ha sumado otro botón: era una combinación del juego, que la recibe entera
+          this.pendiente = null
+          this.enCurso = false
+          this.selectLibre = false
+        } else if (!(pulsados & MANDO.SELECT) || !(pulsados & (p.atajo === 'guardar' ? MANDO.L1 : MANDO.R1))) {
+          this.pendiente = null
+          atajos.push(p.atajo)
+        }
+      } else {
+        const atajo = atajoDe(pulsados, antes)
+        if (atajo === 'guardar' || atajo === 'cargar') {
+          if (!(pulsados & MANDO.L1 && pulsados & MANDO.R1)) {
+            this.pendiente = { atajo, base: pulsados }
+            this.enCurso = true
+            this.selectLibre = false
+          }
+        } else if (atajo) {
+          atajos.push(atajo)
+          this.enCurso = true
+          this.selectLibre = false
+        }
+      }
+      if (this.enCurso && !this.pendiente && !(pulsados & BOTONES_ATAJO)) this.enCurso = false
+    }
+    let retenerSelect = false
+    if (pulsados & MANDO.SELECT) {
+      retenerSelect = this.selectLibre && this.selectDesde !== null && ahora - this.selectDesde < MS_SELECT_SOLO
+    } else if (this.selectDesde !== null) {
+      if (this.selectLibre && ahora - this.selectDesde < MS_SELECT_SOLO) this.toqueHasta = ahora + MS_TOQUE_SELECT
+      this.selectDesde = null
+      this.selectLibre = false
+    }
+    return { atajos, retener: this.enCurso, retenerSelect, toqueSelect: ahora < this.toqueHasta }
+  }
 }
 
 /** Palanca táctil de Nintendo 64 (v0.33.0): zona muerta, en fracción del recorrido */

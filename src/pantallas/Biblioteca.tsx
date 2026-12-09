@@ -22,6 +22,7 @@ import {
   borrarSoloPartida,
   estadosDe,
   guardarPartida,
+  hayEstado,
   importarProgreso,
   leerCaratula,
   leerEstado,
@@ -163,7 +164,8 @@ export function Biblioteca({ consola, alJugar, alVolver }: Props) {
 
   const recargar = useCallback(async () => {
     const lista = (await listarJuegos()).filter((j) => info.sistemas.includes(j.sistema))
-    const [estados, imagenes, sesiones] = await Promise.all([Promise.all(lista.map((j) => leerEstado(j.id, 'auto'))), listarCaratulas(), listarSesiones()])
+    // Sin leer los estados (v0.51.8): cada uno de N64 ocupa 16 MB y se leían todos en cada recarga
+    const [estados, imagenes, sesiones] = await Promise.all([Promise.all(lista.map((j) => hayEstado(j.id, 'auto'))), listarCaratulas(), listarSesiones()])
     setTiempos(new Map(porJuego(sesiones).map((f) => [f.juegoId, { ms: f.ms, sesiones: f.sesiones }])))
     setConEstado(new Set(lista.filter((_, i) => estados[i]).map((j) => j.id)))
     setCaratulas((antes) => {

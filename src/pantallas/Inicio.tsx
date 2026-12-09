@@ -11,7 +11,7 @@ import { DibujoConsola } from '../componentes/Consolas'
 import { Hoja, useInterfaz } from '../componentes/Interfaz'
 import { altavoz } from '../emulador/audio'
 import { leerAjustes, useAjustes } from '../lib/ajustes'
-import { borrarCaratula, contarPartidas, guardarCaratula, leerCaratula, leerEstado, listarCaratulas, listarJuegos, listarSesiones, type Juego } from '../lib/almacen'
+import { borrarCaratula, contarPartidas, guardarCaratula, hayEstado, leerCaratula, listarCaratulas, listarJuegos, listarSesiones, type Juego } from '../lib/almacen'
 import { duracion, type SesionJuego } from '../lib/estadisticas'
 import { reducirImagen } from '../lib/caratulas'
 import { limpiarDiscosQuitados, ordenarConsolas, prepararBiblioteca, seguirJugando } from '../lib/biblioteca'
@@ -70,7 +70,8 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alJugar,
     setFotos(urls)
     setJuegos(lista)
     const ultimos = seguirJugando(lista)
-    const autos = await Promise.all(ultimos.map((j) => leerEstado(j.id, 'auto')))
+    // Sin leer los estados (v0.51.8): solo hace falta saber si hay
+    const autos = await Promise.all(ultimos.map((j) => hayEstado(j.id, 'auto')))
     if (llamada !== ultimaRecarga.current) return
     setRecientes(ultimos.map((j, i) => ({ juego: j, caratula: urls.get(j.id), reanudar: !!autos[i] })))
   }, [])
@@ -257,7 +258,7 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alJugar,
                       aria-label={`${j.nombre}, ${SISTEMAS[j.sistema].nombre}: jugar`}
                       onClick={() => {
                         void altavoz.activar(leerAjustes().sonarEnSilencio)
-                        void leerEstado(j.id, 'auto').then((e) => alJugar(j, !!e))
+                        void hayEstado(j.id, 'auto').then((hay) => alJugar(j, hay))
                       }}
                     >
                       <span className="size-11 shrink-0 overflow-hidden rounded-lg" style={{ background: SISTEMAS[j.sistema].color }}>

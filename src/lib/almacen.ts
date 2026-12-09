@@ -207,6 +207,27 @@ export function actualizarJuego(juego: Juego): Promise<void> {
 }
 
 /**
+ * Cambia la ficha de un juego leyéndola y escribiéndola en una sola transacción (v0.51.8): con leer y
+ * después escribir, dos cambios a la vez (un .sbi añadido y las carátulas automáticas) se pisaban. Si el
+ * juego ya no está, no hace nada y devuelve undefined.
+ */
+export async function modificarJuego(id: string, cambio: (j: Juego) => Juego): Promise<Juego | undefined> {
+  const bd = await abrir()
+  const tx = bd.transaction('juegos', 'readwrite')
+  const almacen = tx.objectStore('juegos')
+  let nueva: Juego | undefined
+  const peticion = almacen.get(id)
+  peticion.onsuccess = () => {
+    const j = peticion.result as Juego | undefined
+    if (!j) return
+    nueva = cambio(j)
+    almacen.put(nueva)
+  }
+  await terminar(tx)
+  return nueva
+}
+
+/**
  * BIOS de PlayStation del usuario (v0.37.0): en el almacén de las ROM, con su propia clave. Nunca va
  * en las copias de partidas (como las ROM).
  */
@@ -319,6 +340,12 @@ export function listarPartidas(): Promise<Partida[]> {
   return todos<Partida>('partidas')
 }
 
+/** Si un juego tiene partida guardada, sin leerla (v0.51.8) */
+export async function hayPartida(id: string): Promise<boolean> {
+  const bd = await abrir()
+  return ((await esperar(bd.transaction('partidas').objectStore('partidas').count(id))) as number) > 0
+}
+
 /** Cuántas partidas hay guardadas, sin leerlas. */
 export async function contarPartidas(): Promise<number> {
   const bd = await abrir()
@@ -389,6 +416,12 @@ export async function resumenEstados(id: string): Promise<ResumenEstado[]> {
       cursor.continue()
     }
   })
+}
+
+/** Cuántos estados tiene un juego, sin leerlos (v0.51.8): cada uno de PlayStation ocupa unos 4 MB */
+export async function contarEstados(id: string): Promise<number> {
+  const bd = await abrir()
+  return (await esperar(bd.transaction('estados').objectStore('estados').index('id').count(IDBKeyRange.only(id)))) as number
 }
 
 /** Si hay un estado en esa ranura, sin leerlo (v0.43.2) */

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { agruparDiscos, destinoSbi, tieneSbi, cueParaBin, discosQueFaltan, esChd, esPbp, esSectorCd, ficherosDeGrupo, ficherosDelCue, listaDeDiscos, numeroDeDisco, numerosDeDisco, pareceDePlayStation, planJuntar, reescribirCue, seLeeEntero, type Disco } from './discos'
+import { agruparDiscos, destinoSbi, discoDelEstado, tieneSbi, cueParaBin, discosQueFaltan, esChd, esPbp, esSectorCd, ficherosDeGrupo, ficherosDelCue, listaDeDiscos, numeroDeDisco, numerosDeDisco, pareceDePlayStation, planJuntar, reescribirCue, seLeeEntero, type Disco } from './discos'
 import { Sha1 } from './sha1'
 
 const fixture = (n: string) => new Uint8Array(readFileSync(new URL(`../../tests/fixtures/${n}`, import.meta.url)))
@@ -260,5 +260,42 @@ describe('LibCrypt: el .sbi junto a su disco (v0.51.5)', () => {
     expect(destinoSbi(juegos, 'Otro.sbi')).toBeNull()
     expect(tieneSbi({ ...varios, ficheros: [...varios.ficheros, 'disco2.sbi'] }, 'disco2.chd')).toBe(true)
     expect(tieneSbi(varios, 'disco1.cue')).toBe(false)
+  })
+})
+
+describe('discos de PlayStation: revisión de la v0.51.8', () => {
+  it('sin nombre de juego, sin número de disco', () => {
+    expect(numeroDeDisco('CD1.cue')).toEqual({ base: 'CD1', numero: null })
+    expect(numeroDeDisco('Disc 2.chd')).toEqual({ base: 'Disc 2', numero: null })
+  })
+
+  it('sin paréntesis, solo una cifra del 1 al 9: los recopilatorios no son discos de un juego', () => {
+    expect(numeroDeDisco('Official U.S. PlayStation Magazine Demo Disc 01 (USA).chd').numero).toBeNull()
+    expect(numeroDeDisco('Official U.S. PlayStation Magazine Demo Disc 54 (USA).chd').numero).toBeNull()
+    expect(numeroDeDisco('Juego CD 2.chd')).toEqual({ base: 'Juego', numero: 2 })
+    // Entre paréntesis, como siempre
+    expect(numeroDeDisco('Juego (Disc 10).chd')).toEqual({ base: 'Juego', numero: 10 })
+  })
+
+  it('el « 2» de Archivos también detrás de «of N» y de otras etiquetas', () => {
+    expect(numeroDeDisco('Juego (Disc 1 of 2) 2.chd')).toEqual({ base: 'Juego', numero: 1, de: 2 })
+    expect(numeroDeDisco('Juego (Disc 1) (Rev 1) 2.chd')).toEqual({ base: 'Juego (Rev 1)', numero: 1 })
+    expect(numeroDeDisco('Juego CD1 (Europe) 2.chd')).toEqual({ base: 'Juego (Europe)', numero: 1 })
+    expect(numeroDeDisco('Tekken 2.chd')).toEqual({ base: 'Tekken 2', numero: null })
+  })
+
+  it('el nombre del juego, del fichero aunque se guardara otro', () => {
+    const viejo: Disco = { carpeta: 'd', principal: 'disco.chd', ficheros: ['disco.chd'], numeros: [2], base: 'juego 2' }
+    expect(numerosDeDisco(viejo, 'Juego (Disc 2) 2.chd')).toEqual({ base: 'juego', numeros: [2] })
+  })
+
+  it('los estados de antes de juntar los discos son del disco que ya tenía el juego', () => {
+    const juntado: Disco = { carpeta: 'd', principal: 'discos.m3u', ficheros: ['disco.chd', 'disco-n2.chd', 'discos.m3u'], discos: 2, lista: ['disco.chd', 'disco-n2.chd'] }
+    expect(discoDelEstado(juntado, undefined)).toBe('disco.chd')
+    expect(discoDelEstado(juntado, 'disco-n2.chd')).toBe('disco-n2.chd')
+    // Añadidos a la vez: no se sabe
+    const juntos: Disco = { carpeta: 'd', principal: 'discos.m3u', ficheros: ['disco1.chd', 'disco2.chd', 'discos.m3u'], discos: 2, lista: ['disco1.chd', 'disco2.chd'] }
+    expect(discoDelEstado(juntos, undefined)).toBeUndefined()
+    expect(discoDelEstado({ carpeta: 'd', principal: 'disco.chd', ficheros: ['disco.chd'] }, undefined)).toBeUndefined()
   })
 })

@@ -118,10 +118,26 @@ const NUMERO = '(\\d{1,2}|one|two|three|four|uno|dos|tres|cuatro)'
 const PALABRA_DISCO = '(?:disc|disco|disk|cd)'
 /** Entre paréntesis o corchetes: «(Disc 2)», «(Disco 2 de 3)», «[CD2]» (v0.38.0) */
 const DISCO_ENTRE = new RegExp(`\\s*[([]\\s*${PALABRA_DISCO}\\s*${NUMERO}(?:\\s*(?:of|de|/)\\s*(\\d{1,2}))?\\s*[)\\]]`, 'i')
-/** Suelto: «Juego CD1», «Juego - Disc 2», «Juego_CD3», «Juego Disco 2 de 3» (v0.50.0) */
-const DISCO_SUELTO = new RegExp(`(?:^|[\\s_\\-.])${PALABRA_DISCO}[\\s_\\-]*${NUMERO}(?:\\s*(?:of|de|/)\\s*(\\d{1,2}))?(?=$|[\\s_\\-.([])`, 'i')
-/** « 2» que añade Archivos al copiar un fichero que ya estaba, justo detrás del número de disco */
-const COPIA_DE_ARCHIVOS = new RegExp(`(${PALABRA_DISCO}[\\s_\\-]*${NUMERO}\\s*[)\\]]?)\\s+\\d{1,2}$`, 'i')
+/**
+ * Suelto: «Juego CD1», «Juego - Disc 2», «Juego_CD3», «Juego Disco 2 de 3» (v0.50.0). Solo con una cifra
+ * del 1 al 9 o con letra (v0.51.8): «Demo Disc 01» o «Demo Disc 54» son recopilatorios, no discos de un juego
+ */
+const DISCO_SUELTO = new RegExp(`(?:^|[\\s_\\-.])${PALABRA_DISCO}[\\s_\\-]*([1-9]|one|two|three|four|uno|dos|tres|cuatro)(?:\\s*(?:of|de|/)\\s*(\\d{1,2}))?(?=$|[\\s_\\-.([])`, 'i')
+/** Número de disco al final del nombre, sin paréntesis («Juego CD2») */
+const DISCO_AL_FINAL = new RegExp(`${PALABRA_DISCO}[\\s_\\-]*${NUMERO}$`, 'i')
+
+/**
+ * Quita el « 2» que añade Archivos al copiar un fichero que ya estaba (v0.50.0): solo en los nombres con
+ * número de disco, detrás de un paréntesis o corchete («Juego (Disc 1 of 2) 2», «Juego CD1 (Europe) 2»,
+ * desde la v0.51.8) o del número de disco («Juego CD2 2»). «Tekken 2» o «Juego CD 2» se quedan igual.
+ */
+function sinCopiaDeArchivos(nombre: string): string {
+  const m = /\s+\d{1,2}$/.exec(nombre)
+  if (!m) return nombre
+  const sin = nombre.slice(0, m.index)
+  if (!/[)\]]$/.test(sin) && !DISCO_AL_FINAL.test(sin)) return nombre
+  return DISCO_ENTRE.test(sin) || DISCO_SUELTO.test(sin) ? sin : nombre
+}
 
 /**
  * Número de disco en el nombre y el nombre sin él, para juntar los discos de un mismo juego (v0.38.0):
@@ -130,13 +146,15 @@ const COPIA_DE_ARCHIVOS = new RegExp(`(${PALABRA_DISCO}[\\s_\\-]*${NUMERO}\\s*[)
  * («Juego CD2 2») no cuenta: sin quitarlo, ese disco era otro juego (captura del usuario).
  */
 export function numeroDeDisco(nombre: string): { base: string; numero: number | null; de?: number } {
-  const sinExtension = nombre.replace(/\.[^.]+$/, '').replace(COPIA_DE_ARCHIVOS, '$1')
+  const sinExtension = sinCopiaDeArchivos(nombre.replace(/\.[^.]+$/, ''))
   const m = DISCO_ENTRE.exec(sinExtension) ?? DISCO_SUELTO.exec(sinExtension)
   if (!m) return { base: sinExtension.trim(), numero: null }
   const base = (sinExtension.slice(0, m.index) + ' ' + sinExtension.slice(m.index + m[0].length))
     .replace(/\s+/g, ' ')
     .replace(/^[\s_\-.]+|[\s_\-.]+$/g, '')
     .replace(/\s+[_\-]+\s+(?=\()/g, ' ')
+  // Sin nombre del juego («CD1.cue», «Disc 2.chd»): no se sabe de qué juego es y va solo (v0.51.8)
+  if (!base) return { base: sinExtension.trim(), numero: null }
   const numero = NUMEROS[m[1].toLowerCase()] ?? Number(m[1])
   return m[2] ? { base, numero, de: Number(m[2]) } : { base, numero }
 }
@@ -160,7 +178,8 @@ export interface DiscoSuelto {
 
 /** Los ficheros con que se guarda un disco suelto y el que se abre, con un prefijo («disco2») */
 function nombresDeParte(p: DiscoSuelto, prefijo: string, conPrefijoEnPistas: boolean): { datos: File[]; nombres: string[]; texto?: FicheroEscrito; sbi?: FicheroEscrito; principal: string } {
-  // El núcleo busca el .sbi junto al fichero que abre, con su mismo nombre (v0.51.5; el PBP, no)
+  // El núcleo busca el .sbi junto al fichero que abre, con su mismo nombre (v0.51.5). En un PBP con
+  // varios discos dentro lo busca como «disco_N.sbi», y la app aún no lo pone: sin él
   const sbi = p.sbi && p.tipo !== 'pbp' ? { nombre: `${prefijo}.sbi`, contenido: p.sbi } : undefined
   if (p.tipo !== 'cue') return { datos: [p.datos[0]], nombres: [`${prefijo}.${p.tipo}`], sbi, principal: `${prefijo}.${p.tipo}` }
   const pistas = p.datos.map((_, n) => (conPrefijoEnPistas ? `${prefijo}-pista${n + 1}.bin` : `pista${n + 1}.bin`))
@@ -360,10 +379,27 @@ export function listaDeDiscos(d: Disco): string[] {
  * se cuentan seguidos.
  */
 export function numerosDeDisco(d: Disco, nombreFichero: string): { base: string; numeros: number[] } | null {
-  if (d.base && d.numeros?.length) return { base: d.base, numeros: d.numeros }
   const { base, numero } = numeroDeDisco(nombreFichero)
+  if (d.numeros?.length) {
+    // El nombre del juego, del fichero si lleva número (v0.51.8): el guardado pudo salir de un
+    // reconocimiento anterior («Juego (Disc 2) 2» guardó «juego 2» y sus otros discos no se juntaban)
+    const b = numero !== null ? claveBase(base) : d.base
+    return b ? { base: b, numeros: d.numeros } : null
+  }
   if (numero === null) return null
   return { base: claveBase(base), numeros: listaDeDiscos(d).map((_, i) => numero + i) }
+}
+
+/**
+ * El fichero del disco con que se guardó un estado (v0.47.0). Los guardados cuando el juego tenía un
+ * solo disco no lo llevan: si después se le juntaron otros (añadidos otro día o con «Juntar los
+ * discos»), son del disco que ya tenía, que en su carpeta se sigue llamando «disco.cue» o «disco.chd»
+ * (v0.51.8; antes se cargaban con el disco que estuviera puesto).
+ */
+export function discoDelEstado(d: Disco, marcado: string | undefined): string | undefined {
+  if (marcado) return marcado
+  const lista = listaDeDiscos(d)
+  return lista.length > 1 ? lista.find((f) => /^disco\.[^.]+$/i.test(f)) : undefined
 }
 
 /** Lo que hay que copiar y cómo queda el disco al añadir discos a un juego que ya está (v0.47.0) */
@@ -476,10 +512,6 @@ type Respuesta = { progreso: number } | { hecho: { sha1: string; tam: number } }
 /** Carpeta nueva para un disco: no depende del SHA-1, que se sabe al terminar de copiar */
 const carpetaNueva = () => `d${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`
 
-/**
- * Copia un disco a su carpeta, con el SHA-1 de sus datos (los BIN o el CHD, no la hoja). Si falla a
- * medias, no deja la carpeta.
- */
 /** Copia ficheros a una carpeta de discos por el hilo de los discos, con el SHA-1 de los datos */
 async function copiarEnCarpeta(
   carpeta: string,
@@ -505,6 +537,10 @@ async function copiarEnCarpeta(
   }
 }
 
+/**
+ * Copia un disco a su carpeta, con el SHA-1 de sus datos (los BIN o el CHD, no la hoja). Si falla a
+ * medias, no deja la carpeta.
+ */
 export async function copiarDisco(g: GrupoDisco, alProgreso?: (fraccion: number) => void): Promise<{ disco: Disco; sha1: string; tam: number }> {
   const carpeta = carpetaNueva()
   const { nombres, principal } = ficherosDeGrupo(g)

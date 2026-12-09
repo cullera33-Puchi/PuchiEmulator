@@ -3,7 +3,7 @@
  * índice de libretro y se pone solo si la coincidencia es segura (`elegirAutomatica`). Cada juego se
  * busca una vez (`caratulaBuscada`); si falla la red, se reintenta la próxima vez.
  */
-import { actualizarJuego, guardarCaratula, leerCaratula, leerJuego, listarCaratulas, listarJuegos, type Juego } from './almacen'
+import { guardarCaratula, leerCaratula, leerJuego, listarCaratulas, listarJuegos, modificarJuego, type Juego } from './almacen'
 import { buscarCaratulas, descargarCaratula, elegirAutomatica, urlCaratula } from './caratulas'
 import { registrar } from './registro'
 
@@ -25,7 +25,7 @@ async function una(j: Juego): Promise<'puesta' | 'sin' | 'fallo'> {
     const actual = await leerJuego(j.id)
     if (!actual) return 'sin'
     if (datos && !(await leerCaratula(j.id))) await guardarCaratula({ id: j.id, datos, origen: 'libretro', fecha: Date.now() })
-    await actualizarJuego({ ...actual, caratulaBuscada: true })
+    await modificarJuego(j.id, (f) => ({ ...f, caratulaBuscada: true }))
     return datos ? 'puesta' : 'sin'
   } catch {
     // Sin conexión o la imagen no está: se reintenta la próxima vez

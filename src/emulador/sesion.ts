@@ -13,12 +13,12 @@
  * - Al salir o al pasar la app a segundo plano se guarda un estado «auto» para seguir donde se dejó.
  */
 import { actualizarJuego, guardarEstado, guardarPartida, guardarSesionJuego, guardarSombreadores, leerEstado, leerJuego, leerPartida, leerRomGuardada, leerSombreadores, type Juego, type Ranura, type Truco } from '../lib/almacen'
-import { listaDeDiscos } from '../lib/discos'
+import { discoDelEstado, listaDeDiscos } from '../lib/discos'
 import { envios } from '../lib/trucos'
 import { registrar } from '../lib/registro'
 import { SISTEMAS } from '../lib/sistemas'
 import { altavoz } from './audio'
-import { atajoDe, bit, botonesDeMando, MANDO, palancaDeMando, pulsadosMando, type AtajoMando } from './botones'
+import { AtajosMando, bit, botonesDeMando, MANDO, palancaDeMando, pulsadosMando, type AtajoMando, type LecturaMando } from './botones'
 import type { EntradaRitmo, EventoRitmo } from './ritmoPropio'
 import { Historial } from './historial'
 import { limitarRecuperacion, planRitmo, Refresco, refrescosPasados } from './ritmo'
@@ -51,6 +51,10 @@ export interface OpcionesSesion {
   mando?: number
   /** Ficheros para el núcleo antes de cargar (la BIOS de PlayStation del usuario, v0.37.0) */
   sistema?: { nombre: string; datos: ArrayBuffer }[]
+  /** PlayStation de x1,25 a x1,75 (v0.51.8): la imagen doble se reduce en el hilo a esta fracción */
+  reduccion?: number
+  /** Al reabrir con otra imagen (v0.51.8): el tiempo sigue en la misma partida de las estadísticas */
+  continuar?: TiempoSesion
   lienzo: HTMLCanvasElement
   /** Seguir desde el estado «auto» si existe */
   reanudar: boolean
@@ -74,6 +78,13 @@ export interface OpcionesSesion {
   alMando?: (e: EventoMando) => void
 }
 
+/** La partida de las estadísticas en curso: su registro, cuándo empezó y lo jugado (v0.51.8) */
+export interface TiempoSesion {
+  id?: number
+  inicio: number
+  ms: number
+}
+
 /** Lo que el mando físico pide a la pantalla del juego (v0.50.0) */
 export type EventoMando = { tipo: 'atajo'; atajo: AtajoMando } | { tipo: 'l3'; pulsado: boolean } | { tipo: 'r3' } | { tipo: 'uso' }
 
@@ -81,9 +92,10 @@ export type EventoMando = { tipo: 'atajo'; atajo: AtajoMando } | { tipo: 'l3'; p
 const DE_NINTENDO = new Set(['gb', 'gbc', 'gba', 'nes', 'snes', 'nds'])
 
 /**
- * Marca de «cargando el punto donde se dejó». Se pone antes de cargarlo y se quita a los dos
- * segundos de juego o al cerrar bien. Si el punto está estropeado y tumba la página (no hay error
- * que recoger), la marca sigue ahí en la siguiente apertura y el juego se abre sin ese punto.
+ * Marca de «cargando el punto donde se dejó». Se pone antes de cargarlo y se quita a los 3 s de juego
+ * (o con 120 imágenes) o al cerrar bien. Si el punto está estropeado y tumba la página (no hay error que
+ * recoger), o el núcleo falla en esos primeros segundos, la marca sigue ahí en la siguiente apertura y
+ * el juego se abre sin ese punto.
  */
 const CLAVE_CARGA_AUTO = 'puchiemulator-cargando-auto'
 
@@ -93,6 +105,14 @@ export function cargaAutoFallida(juegoId: string): boolean {
   } catch {
     return false
   }
+}
+
+/**
+ * Quita la marca de este juego (v0.51.8): el fallo no venía del punto donde se dejó (el dibujo rápido de
+ * N64 hace fallar al núcleo en algunos juegos), y saltárselo haría que el siguiente cierre lo pisara.
+ */
+export function olvidarCargaAuto(juegoId: string): void {
+  if (cargaAutoFallida(juegoId)) marcarCargaAuto(null)
 }
 
 function marcarCargaAuto(juegoId: string | null): void {
@@ -140,6 +160,11 @@ function ensenar(c: ImageBitmapRenderingContext | CanvasRenderingContext2D, imag
   // A la medida del lienzo: la miniatura de la DS es de 256 x 192 y la imagen, la misma
   c.drawImage(imagen, 0, 0, c.canvas.width, c.canvas.height)
   imagen.close()
+}
+
+/** Los datos de un estado como ArrayBuffer: llegan del hilo con su propio búfer y no hace falta copiarlos (16 MB en N64) */
+function buferDe(d: Uint8Array): ArrayBuffer {
+  return d.byteOffset === 0 && d.byteLength === d.buffer.byteLength ? (d.buffer as ArrayBuffer) : (d.slice().buffer as ArrayBuffer)
 }
 
 /** Pintor: el más rápido en este aparato; «puchiemulator-pintor» en localStorage fuerza uno (para medir) */
@@ -262,6 +287,8 @@ export class Sesion {
   private ultimaActividad = 0
   private ultimaMascara = 0
   private idSesion: number | undefined
+  /** Lo jugado en la misma partida antes de reabrir con otra imagen (v0.51.8), solo para las estadísticas */
+  private msAntes = 0
   private ultimoGuardadoTiempo = 0
   private guardandoTiempo: Promise<void> = Promise.resolve()
 
@@ -281,6 +308,11 @@ export class Sesion {
     this.palancasPsx = !!SISTEMAS[o.juego.sistema].psx && o.mando === MANDO_DUALSHOCK
     this.pantallas = o.pantallas ?? 'apiladas'
     this.principal = o.principal ?? 'abajo'
+    if (o.continuar) {
+      this.idSesion = o.continuar.id
+      this.inicioSesion = o.continuar.inicio
+      this.msAntes = o.continuar.ms
+    }
   }
 
   static async iniciar(o: OpcionesSesion): Promise<Sesion> {
@@ -339,6 +371,7 @@ export class Sesion {
         conRebobinado,
         disposicion: { pantallas: this.pantallas, principal: this.principal, conMini: false },
         pintor: pintorElegido(),
+        reduccion: this.o.reduccion,
       },
       leerAjustes().emulacionEnHilo !== false,
       releerRom,
@@ -350,7 +383,6 @@ export class Sesion {
     this.motivoLocal = motivoLocal
     this.tiempos = m.tiempos
     this.cargaAutoPendiente = m.autoCargado
-    this.desdeAuto = m.autoCargado
     this.ponerTiempos(m.fps, m.frecuencia)
     this.mostrar(m.imagenes)
     // Ritmo propio (v0.33.0 en N64; v0.37.0, PlayStation; v0.41.0, todas): el hilo lleva el ritmo. Rebobinar
@@ -407,8 +439,14 @@ export class Sesion {
     void this.altavoz.activar(sonarEnSilencio)
     if (this.corriendo) return
     this.corriendo = true
-    // Lo que siga pulsado en el mando al seguir (la A que cerró el menú) no llega al juego hasta soltarlo
-    this.mandoBloqueado = true
+    // Lo que siga pulsado en el mando al seguir (la A que cerró el menú) no llega al juego hasta soltarlo,
+    // botón a botón (v0.51.8); los atajos empiezan de nuevo
+    this.bloquearAlLeer = true
+    this.mandoAntes = 0
+    this.atajos.reiniciar()
+    // La pantalla lenta se vuelve a medir desde ahora: con lo de antes del menú, el ahorro automático
+    // saltaba en el primer refresco (v0.51.8)
+    this.cambioLentaDesde = 0
     this.ultimaActividad = Date.now()
     this.inicioSesion ||= Date.now()
     this.ultimo = performance.now()
@@ -489,6 +527,12 @@ export class Sesion {
     cancelAnimationFrame(this.peticion)
     if (this.propio) this.motor.ritmo?.parar()
     this.altavoz.pausar()
+    // Soplar de la DS con L3: al parar se suelta (v0.51.8). Si se soltaba con el menú abierto, la suelta
+    // se perdía y el juego seguía oyendo soplar
+    if (this.mandoAntes & MANDO.L3) {
+      this.mandoAntes &= ~MANDO.L3
+      this.avisarMando({ tipo: 'l3', pulsado: false })
+    }
     void this.guardarTiempo()
   }
 
@@ -533,6 +577,11 @@ export class Sesion {
     return false
   }
 
+  /** La partida de las estadísticas en curso, para seguirla al reabrir con otra imagen (v0.51.8) */
+  get tiempoSesion(): TiempoSesion {
+    return { id: this.idSesion, inicio: this.inicioSesion || Date.now(), ms: Math.round(this.msAntes + this.msJugados) }
+  }
+
   /** Guarda (o actualiza) la sesión de juego con el tiempo jugado hasta ahora. */
   guardarTiempo(): Promise<void> {
     if (this.msJugados < 1000 || !this.inicioSesion) return this.guardandoTiempo
@@ -547,7 +596,7 @@ export class Sesion {
           sistema: juego.sistema,
           inicio: this.inicioSesion,
           fin: Date.now(),
-          ms: Math.round(this.msJugados),
+          ms: Math.round(this.msAntes + this.msJugados),
         })
       })
       .catch((e) => registrar('error', 'No se pudo guardar el tiempo jugado', (e as Error)?.message))
@@ -968,53 +1017,74 @@ export class Sesion {
     this.enviarEntrada()
   }
 
-  /** Lo pulsado en el mando la vez anterior (botones estándar, `pulsadosMando`) y si hay un atajo en curso */
+  /** Lo pulsado en el mando la vez anterior (botones estándar, `pulsadosMando`, sin lo bloqueado) */
   private mandoAntes = 0
-  private atajoEnCurso = false
-  private mandoBloqueado = false
+  /** Atajos con Select (v0.50.0; guardar y cargar al soltar, y Select retenido, desde la v0.51.8) */
+  private readonly atajos = new AtajosMando()
+  /**
+   * Al seguir, lo que siga pulsado en el mando no llega al juego hasta soltarlo (v0.50.0). Botón a botón
+   * desde la v0.51.8: antes no llegaba nada del mando hasta soltarlo todo (con la cruceta mantenida, A y
+   * B no respondían).
+   */
+  private bloquearAlLeer = false
+  private bloqueados = 0
 
   private botonesMandos(): number {
-    let m = 0
+    const mandos: Gamepad[] = []
     let pulsados = 0
+    let lectura: LecturaMando = {}
     try {
       // Cómo se lee el mando (Ajustes, Mando): botones reasignados y, en las de Nintendo, por su nombre
       const fisico = leerAjustes().mandoFisico
-      const lectura = { tabla: fisico?.tabla, porEtiqueta: !!fisico?.porEtiqueta && DE_NINTENDO.has(this.o.juego.sistema) }
+      lectura = { tabla: fisico?.tabla, porEtiqueta: !!fisico?.porEtiqueta && DE_NINTENDO.has(this.o.juego.sistema) }
       for (const mando of navigator.getGamepads?.() ?? []) {
         if (!mando) continue
-        m |= botonesDeMando(mando, this.n64, !!SISTEMAS[this.o.juego.sistema].psx, this.palancasPsx, lectura)
+        mandos.push(mando)
         pulsados |= pulsadosMando(mando, fisico?.tabla)
       }
     } catch {
       // sin mandos
     }
-    if (this.mandoBloqueado) {
-      if (pulsados) {
-        this.mandoAntes = pulsados
-        return 0
-      }
-      this.mandoBloqueado = false
+    if (this.bloquearAlLeer) {
+      this.bloquearAlLeer = false
+      this.bloqueados = pulsados
     }
+    this.bloqueados &= pulsados
+    let m = 0
+    const psx = !!SISTEMAS[this.o.juego.sistema].psx
+    for (const mando of mandos) m |= botonesDeMando(mando, this.n64, psx, this.palancasPsx, { ...lectura, ignorar: this.bloqueados })
+    const libres = pulsados & ~this.bloqueados
     const antes = this.mandoAntes
-    if (pulsados === antes) return this.atajoEnCurso ? this.sinAtajo(m) : m
-    this.mandoAntes = pulsados
-    if (pulsados && !antes) this.o.alMando?.({ tipo: 'uso' })
+    if (libres !== antes) {
+      this.mandoAntes = libres
+      if (libres && !antes) this.avisarMando({ tipo: 'uso' })
+      // Las palancas pulsadas, donde el juego no las usa: soplar en la DS (L3) y cambiar de pantalla o
+      // correr (R3)
+      if (!this.palancasPsx) {
+        if ((libres ^ antes) & MANDO.L3) this.avisarMando({ tipo: 'l3', pulsado: !!(libres & MANDO.L3) })
+        if (libres & MANDO.R3 && !(antes & MANDO.R3)) this.avisarMando({ tipo: 'r3' })
+      }
+    }
     // Atajos (v0.50.0): Select con Start, L, R o el gatillo derecho. Mientras se mantienen, esos botones
     // no llegan al juego
-    const atajo = atajoDe(pulsados, antes)
-    if (atajo) {
-      this.atajoEnCurso = true
+    const a = this.atajos.leer(libres, performance.now())
+    for (const atajo of a.atajos) {
       registrar('info', 'Atajo del mando', { atajo })
-      this.o.alMando?.({ tipo: 'atajo', atajo })
+      this.avisarMando({ tipo: 'atajo', atajo })
     }
-    if (this.atajoEnCurso && !(pulsados & (MANDO.SELECT | MANDO.START | MANDO.L1 | MANDO.R1 | MANDO.R2 | MANDO.CENTRAL))) this.atajoEnCurso = false
-    // Las palancas pulsadas, donde el juego no las usa: soplar en la DS (L3) y cambiar de pantalla o
-    // correr (R3)
-    if (!this.palancasPsx) {
-      if ((pulsados ^ antes) & MANDO.L3) this.o.alMando?.({ tipo: 'l3', pulsado: !!(pulsados & MANDO.L3) })
-      if (pulsados & MANDO.R3 && !(antes & MANDO.R3)) this.o.alMando?.({ tipo: 'r3' })
+    if (a.retener) m = this.sinAtajo(m)
+    if (a.retenerSelect) m &= ~bit('SELECT')
+    if (a.toqueSelect) m |= bit('SELECT')
+    return m
+  }
+
+  /** Lo que pide el mando a la pantalla del juego; si algo falla ahí, no se toma por un fallo del núcleo (v0.51.8) */
+  private avisarMando(e: EventoMando): void {
+    try {
+      this.o.alMando?.(e)
+    } catch (error) {
+      registrar('error', 'Mando: fallo al atender un botón', { tipo: e.tipo, mensaje: (error as Error)?.message })
     }
-    return this.atajoEnCurso ? this.sinAtajo(m) : m
   }
 
   /** Los botones de los atajos, fuera de lo que llega al juego */
@@ -1181,12 +1251,10 @@ export class Sesion {
     // Nintendo 64: el motor no tiene la imagen (la dibuja el núcleo), se toma la que se ve. No en el
     // estado «auto», que no se enseña: al pasar a segundo plano, iOS da poco tiempo (v0.36.0)
     const captura = r.captura ?? (ranura === 'auto' ? undefined : await capturaDelLienzo(this.o.lienzo))
-    // Llega del hilo con su propio búfer: no hace falta copiarlo (16 MB en N64)
-    const datos = r.datos.byteOffset === 0 && r.datos.byteLength === r.datos.buffer.byteLength ? (r.datos.buffer as ArrayBuffer) : (r.datos.slice().buffer as ArrayBuffer)
+    const datos = buferDe(r.datos)
     // PlayStation con varios discos (v0.47.0): el disco puesto va con el estado
     const disco = this.discoPuesto
     await guardarEstado({ id: this.o.juego.id, ranura, datos, fecha: Date.now(), captura, ...(disco ? { disco } : {}) })
-    if (ranura === 'auto') this.autoGuardado = true
     return true
   }
 
@@ -1198,7 +1266,7 @@ export class Sesion {
     if (this.roto || this.cerrada || this.cierre || !this.motor) return null
     const r = await this.motor.guardarEstado().catch(() => null)
     if (!r || this.roto) return null
-    return r.datos.byteOffset === 0 && r.datos.byteLength === r.datos.buffer.byteLength ? (r.datos.buffer as ArrayBuffer) : (r.datos.slice().buffer as ArrayBuffer)
+    return buferDe(r.datos)
   }
 
   async cargarEstado(ranura: Ranura): Promise<boolean> {
@@ -1206,9 +1274,12 @@ export class Sesion {
     const estado = await leerEstado(this.o.juego.id, ranura)
     if (!estado) return false
     // El disco del estado se pone antes de cargarlo (v0.47.0); con «Deshacer», vuelve el de antes
-    const lista = this.o.juego.disco ? listaDeDiscos(this.o.juego.disco) : []
-    const antes = this.o.juego.disco?.actual ?? 0
-    const delEstado = estado.disco ? lista.indexOf(estado.disco) : -1
+    const d = this.o.juego.disco
+    const lista = d ? listaDeDiscos(d) : []
+    const antes = d?.actual ?? 0
+    // Los de antes de juntar los discos, del disco que ya tenía el juego (v0.51.8)
+    const fichero = d ? discoDelEstado(d, estado.disco) : undefined
+    const delEstado = fichero ? lista.indexOf(fichero) : -1
     this.discoAntesDeCargar = undefined
     if (lista.length > 1 && delEstado >= 0 && delEstado !== antes) {
       if (await this.cambiarDisco(delEstado)) this.discoAntesDeCargar = antes
@@ -1265,10 +1336,6 @@ export class Sesion {
   }
 
   /** Error dentro del núcleo: se para, se anota y no se vuelve a guardar nada de esta sesión. */
-  /** Se abrió donde se dejó, y se ha guardado otro punto desde entonces (v0.43.0) */
-  private desdeAuto = false
-  private autoGuardado = false
-
   private fallar(e: unknown): void {
     if (this.roto || this.cerrada) return
     this.roto = true
@@ -1278,9 +1345,11 @@ export class Sesion {
     clearInterval(this.temporizadorGuardado)
     this.altavoz.pausar()
     const mensaje = (e as Error)?.message ?? String(e)
-    // Si se abrió donde se dejó y aún no se ha guardado otro punto, la próxima vez se abre sin él
-    // (v0.43.0): si el fallo viene de ese punto, se repetiría cada vez que se siguiera desde ahí
-    if (this.desdeAuto && !this.autoGuardado) marcarCargaAuto(this.o.juego.id)
+    // Si falla en los primeros segundos después de seguir donde se dejó, la próxima vez se abre sin ese
+    // punto (v0.43.0): si el fallo viene de él, se repetiría cada vez. Solo entonces (v0.51.8): un fallo
+    // posterior, o al reabrir con otra imagen, no tiene que ver con el punto, y saltárselo hacía que el
+    // siguiente cierre lo pisara con lo jugado desde la partida guardada
+    if (this.cargaAutoPendiente && this.o.reanudar) marcarCargaAuto(this.o.juego.id)
     registrar('error', 'El emulador ha fallado; no se guarda nada después del fallo', { sistema: this.o.juego.sistema, hilo: this.enHilo, mensaje })
     this.o.alFallar?.(mensaje)
   }
@@ -1332,9 +1401,10 @@ export class Sesion {
   /** El número del disco de un estado («Disco 2»), si el juego tiene varios (v0.47.0) */
   numeroDelDisco(fichero?: string): number | null {
     const d = this.o.juego.disco
-    if (!d || !fichero) return null
+    if (!d) return null
     const lista = listaDeDiscos(d)
-    const i = lista.indexOf(fichero)
+    const del = discoDelEstado(d, fichero)
+    const i = del ? lista.indexOf(del) : -1
     return lista.length > 1 && i >= 0 ? i + 1 : null
   }
 

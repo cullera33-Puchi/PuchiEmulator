@@ -3,7 +3,7 @@
  * los cambios son solo para ese juego y solo salen las opciones de su consola; en Ajustes, son los
  * de por defecto para los juegos que no tienen los suyos.
  */
-import { etiquetaFactor, FACTORES_N64, factorN64, medidaN64, type FactorN64 } from '../lib/resolucion'
+import { etiquetaFactor, FACTORES_N64, FACTORES_PSX, factorN64, factorPsx, medidaN64, medidaPsx, type FactorN64, type ResolucionPsx } from '../lib/resolucion'
 import { cambiarAjustes, useAjustes } from '../lib/ajustes'
 import { CLAVES_PANTALLA, cambiarMandoJuego, controlesDe, tieneControlesPropios, usarControlesGenerales, type ControlesMando } from '../lib/mandoJuego'
 import type { Sistema } from '../lib/sistemas'
@@ -104,13 +104,11 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
               <span>Resolución de PlayStation</span>
               <Segmentado
                 etiqueta="Resolución de PlayStation"
-                valor={a.resolucionPsx === '2' ? '2' : '1'}
-                opciones={[
-                  ['1', 'x1, la de la consola'],
-                  ['2', 'x2 en 3D'],
-                ]}
+                valor={factorPsx(a.resolucionPsx)}
+                opciones={FACTORES_PSX.map((f) => [f, etiquetaFactor(f)] as [ResolucionPsx, string])}
                 alCambiar={(v) => cambiar({ resolucionPsx: v })}
               />
+              <span className="text-[13px] text-zinc-500">{medidaPsx(a.resolucionPsx)}</span>
             </div>
           </>
         )}
@@ -223,7 +221,7 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
         Lo más grande posible: sin margen ni marco, de borde a borde en vertical y a toda la altura en horizontal.
         {verColores && ' Colores como en la consola: la GBA y la Game Boy Color tenían pantallas apagadas y los juegos se pintaron con colores muy vivos para compensarlo; así se ven como en la consola.'}
         {verN64 && ' Resolución de Nintendo 64: x1 es la de la consola (320 x 240) y x1,5, la de por defecto, que en el iPhone va a 60 imágenes por segundo. Más alta se ve más fina, pero la tarjeta gráfica trabaja más: con x2, casi el doble que con x1,5. Si el juego da tirones, bájala. Dibujo: «Rápido» (en pruebas) va mucho más fluido en algunos juegos, pero otros pierden efectos, se quedan en negro o fallan; si pasa, la app vuelve sola a «Con todos los efectos» en ese juego. Dentro de un juego, se aplica al cerrar el menú: el juego se vuelve a abrir solo y sigue en el mismo punto.'}
-        {verPsx && ' Resolución de PlayStation: x2 dibuja al doble las escenas en 3D (el 2D y los menús no cambian) y cuesta más al procesador. Si el juego va lento o el sonido se corta, vuelve a x1. Dentro de un juego, se aplica al cerrar el menú: el juego se vuelve a abrir solo y sigue en el mismo punto.'}
+        {verPsx && ' Resolución de PlayStation: la consola solo sabe dibujar al doble las escenas en 3D (el 2D, los menús y los vídeos no cambian). x2 se ve más fina, pero en el iPhone pierde imágenes: llevar a la pantalla una imagen tan grande cuesta. De x1,25 a x1,75, la consola dibuja a x2 y la imagen se reduce antes, más ligera que x2 y más fina que x1. Si el juego da tirones, baja un escalón. Dentro de un juego, se aplica al cerrar el menú: el juego se vuelve a abrir solo y sigue en el mismo punto.'}
         {verDS && ' Pantallas de DS: «Libro» es para los juegos que se juegan con la consola de lado (Hotel Dusk, Last Window, Brain Training): gira el iPhone y elige el lado de la táctil como en el juego. En «Grande y pequeña», arrastra la miniatura para moverla y tócala para cambiar cuál va grande. «Lado a lado» se ve mejor con el iPhone en horizontal.'}
         {' Filtro «Consola»: la rejilla de la pantalla LCD en las portátiles y las líneas de la tele en Super Nintendo.'}
         {' Ahorrar batería: el juego va a su velocidad, pero la imagen se actualiza 30 veces por segundo en lugar de 60. Se ve algo menos fluido y el iPhone dibuja la mitad de veces; la emulación cuesta lo mismo.'}

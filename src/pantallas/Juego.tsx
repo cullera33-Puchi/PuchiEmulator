@@ -7,9 +7,9 @@ import { BedDouble, BookOpen, Check, ChevronRight, Disc, RotateCw, Wind, FastFor
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Mando } from '../componentes/Mando'
 import { Hoja, Interruptor, Segmentado, useInterfaz } from '../componentes/Interfaz'
-import { medidaN64, opcionesDibujoN64, opcionesPsx } from '../lib/resolucion'
+import { etiquetaFactor, factorPsx, medidaN64, opcionesDibujoN64, opcionesPsx, reduccionPsx } from '../lib/resolucion'
 import { bit, TECLAS } from '../emulador/botones'
-import { cargaAutoFallida, MANDO_DUALSHOCK, Sesion, type EventoMando } from '../emulador/sesion'
+import { cargaAutoFallida, MANDO_DUALSHOCK, olvidarCargaAuto, Sesion, type EventoMando, type TiempoSesion } from '../emulador/sesion'
 import { useNavegarConMando } from '../lib/navegarMando'
 import { altavoz } from '../emulador/audio'
 import { aplicarTema, cambiarAjustes, COLOR_NOCHE, leerAjustes, useAjustes } from '../lib/ajustes'
@@ -57,8 +57,11 @@ export function Juego({ id, reanudar, alSalir }: Props) {
   const sesion = useRef<Sesion | null>(null)
   // Reabrir con otra resolución o dibujo (v0.51.2): el estado del momento, lo que se abrió y cuántas veces
   const [reapertura, setReapertura] = useState(0)
-  const estadoReabrir = useRef<{ datos: ArrayBuffer | null } | null>(null)
-  const abiertoCon = useRef<{ sistema: Sistema; clave: string } | null>(null)
+  const estadoReabrir = useRef<{ datos: ArrayBuffer; sesion?: TiempoSesion } | null>(null)
+  /** Con qué se abrió el juego: la clave de la imagen y si va con el dibujo rápido de N64 */
+  const abiertoCon = useRef<{ sistema: Sistema; clave: string; rapido: boolean } | null>(null)
+  /** Mientras se reabre (v0.51.8): un segundo «Seguir» reanudaba la sesión vieja bajo «Cargando…» */
+  const reabriendo = useRef(false)
   const [nombre, setNombre] = useState('')
   const [hombros, setHombros] = useState(false)
   const [cuatro, setCuatro] = useState(false)
@@ -66,6 +69,8 @@ export function Juego({ id, reanudar, alSalir }: Props) {
   const [esTactil, setEsTactil] = useState(false)
   const [nativo, setNativo] = useState({ ancho: 240, alto: 160 })
   const [error, setError] = useState<string | null>(null)
+  const errorRef = useRef(error)
+  errorRef.current = error
   const [cargando, setCargando] = useState(true)
   const [menu, setMenu] = useState(false)
   const [pausaFondo, setPausaFondo] = useState(false)
@@ -78,6 +83,8 @@ export function Juego({ id, reanudar, alSalir }: Props) {
   const avisadoSueno = useRef(false)
   const [hora, setHora] = useState(() => Date.now())
   const [dormir, setDormir] = useState(false)
+  const dormirRef = useRef(dormir)
+  dormirRef.current = dormir
   const [verSueno, setVerSueno] = useState(false)
   // Varios discos (PlayStation, v0.38.0): cuántos hay y cuál está puesto; se lee al abrir el menú
   const [discos, setDiscos] = useState<{ total: number; actual: number } | null>(null)
@@ -135,7 +142,7 @@ export function Juego({ id, reanudar, alSalir }: Props) {
   // ni desde el aviso del temporizador
   const editandoRef = useRef(false)
   const seguir = useCallback(() => {
-    if (editandoRef.current) return
+    if (editandoRef.current || reabriendo.current) return
     setMenu(false)
     setVerNotas(false)
     setVerPantalla(false)
@@ -162,7 +169,7 @@ export function Juego({ id, reanudar, alSalir }: Props) {
   /** N64 con el dibujo rápido sin ninguna imagen en ese tiempo de juego (v0.51.3) */
   function sinImagenRapido(s: Sesion, ms: number): boolean {
     const abierto = abiertoCon.current
-    return !!abierto && abierto.sistema === 'n64' && abierto.clave.endsWith('|rapido') && s.tiempoJugado >= ms && s.imagenesVistas <= 2
+    return !!abierto && abierto.rapido && s.tiempoJugado >= ms && s.imagenesVistas <= 2
   }
 
   /** Ese juego pasa al dibujo con todos los efectos, para esta vez y las siguientes (v0.51.3) */
@@ -175,13 +182,35 @@ export function Juego({ id, reanudar, alSalir }: Props) {
   function reabrirEnElMismoPunto() {
     const s = sesion.current
     const abierto = abiertoCon.current
-    if (!s || !abierto) return
+    if (!s || !abierto || reabriendo.current) return
+    const ahora = claveImagen(ajustesRef.current, id, abierto.sistema)
+    // Sin el estado del momento, no se reabre (v0.51.8): antes se volvía sin avisar al punto donde se
+    // dejó, que podía ser de antes o de otra partida. El juego sigue como estaba y lo nuevo vale la
+    // próxima vez que se abra. Tampoco con el juego que parece parado: su estado pisaría el bueno
+    const seguirSinReabrir = (motivo: string) => {
+      registrar('aviso', 'No se reabre con otra imagen; vale la próxima vez', { sistema: abierto.sistema, motivo })
+      reabriendo.current = false
+      abiertoCon.current = { ...abierto, clave: ahora, rapido: false }
+      setCargando(false)
+      avisar('El cambio se aplicará la próxima vez que abras el juego')
+      if (!dormirRef.current) void s.jugar(ajustesRef.current.sonido, ajustesRef.current.sonarEnSilencio)
+    }
+    if (s.pareceParado) return seguirSinReabrir('parado')
+    reabriendo.current = true
     abiertoCon.current = null
     s.pausar()
     setCargando(true)
-    void s.estadoActual().then((datos) => {
-      estadoReabrir.current = { datos }
-      registrar('info', 'Juego reabierto con otra imagen', { sistema: abierto.sistema, antes: abierto.clave, ahora: claveImagen(ajustesRef.current, id, abierto.sistema), conEstado: !!datos })
+    // Con un límite (v0.51.8): si el motor no contesta, «Cargando…» se quedaba para siempre
+    const limite = new Promise<null>((resolver) => setTimeout(() => resolver(null), 8000))
+    void Promise.race([s.estadoActual(), limite]).then(async (datos) => {
+      if (!datos) return seguirSinReabrir('sin estado')
+      // El tiempo jugado sigue en la misma partida de las estadísticas (v0.51.8)
+      await s.guardarTiempo()
+      estadoReabrir.current = { datos, sesion: s.tiempoSesion }
+      registrar('info', 'Juego reabierto con otra imagen', { sistema: abierto.sistema, antes: abierto.clave, ahora, conEstado: true })
+      // La sesión nueva empieza a velocidad normal y sin correr (v0.51.8): se veían puestos sin estarlo
+      setVelocidad(1)
+      setCorriendo(false)
       setReapertura((n) => n + 1)
     })
   }
@@ -195,7 +224,7 @@ export function Juego({ id, reanudar, alSalir }: Props) {
     const t = setInterval(() => {
       const s = sesion.current
       const abierto = abiertoCon.current
-      if (!s || !abierto || !abierto.clave.endsWith('|rapido') || !s.enMarcha || menuRef.current) return
+      if (!s || !abierto || !abierto.rapido || !s.enMarcha || menuRef.current) return
       if (!sinImagenRapido(s, 3000)) return
       clearInterval(t)
       pasarATodosLosEfectos(s)
@@ -209,12 +238,12 @@ export function Juego({ id, reanudar, alSalir }: Props) {
   useEffect(() => {
     let cancelado = false
     let creada: Sesion | null = null
-    // Al reabrir con otra resolución o dibujo (v0.51.2): el estado del momento o, si no se pudo tomar,
-    // el punto donde se dejó, que guarda el cierre
+    // Al reabrir con otra resolución o dibujo (v0.51.2): el estado del momento (sin él, desde la v0.51.8
+    // no se reabre)
     const reabrir = estadoReabrir.current
     estadoReabrir.current = null
-    const inicial = reabrir?.datos ?? undefined
-    const desdeAutoAlAbrir = reanudar || (!!reabrir && !inicial)
+    const inicial = reabrir?.datos
+    const desdeAutoAlAbrir = reanudar
     ;(async () => {
       try {
         const t0 = performance.now()
@@ -232,6 +261,11 @@ export function Juego({ id, reanudar, alSalir }: Props) {
         setConRebobinado(SISTEMAS[juego.sistema].rebobinado && ajustesRef.current.rebobinado)
         setEsTactil(SISTEMAS[juego.sistema].tactil)
         const temaJuego = temaPara(juego.sistema, ajustesRef.current.temas[juego.sistema])
+        // Una sola lectura de los ajustes para las opciones del núcleo y la clave con que se abre (v0.51.8):
+        // la clave se calculaba después de abrir, y abrir puede esperar al cierre del anterior
+        const alAbrirAjustes = ajustesRef.current
+        const c = controlesDe(alAbrirAjustes, juego.id)
+        const clave = claveImagen(alAbrirAjustes, juego.id, juego.sistema)
         const abrir = (desdeAuto: boolean, estadoInicial?: ArrayBuffer) =>
           Sesion.iniciar({
             juego,
@@ -241,21 +275,25 @@ export function Juego({ id, reanudar, alSalir }: Props) {
             sistema: juego.sistema === 'psx' && bios ? [{ nombre: nombreBiosPsx(ajustesRef.current.biosPsx?.nombre), datos: bios }] : undefined,
             lienzo: lienzo.current!,
             reanudar: desdeAuto,
+            // Al reabrir, el tiempo sigue en la misma partida de las estadísticas (v0.51.8)
+            continuar: estadoInicial ? reabrir?.sesion : undefined,
             opciones: {
               // Van a todos los núcleos, aunque solo las lee mGBA: quitarlas en los demás (v0.43.0) cambia
               // la disposición de la memoria del de N64 y su carga de estados falla (fallo latente del
               // núcleo, que depende de esa disposición; ver CHANGELOG). Se dejan como estaban
               mgba_gb_colors: paletaPara(temaJuego, ajustesRef.current.paletaGb),
-              mgba_color_correction: controlesDe(ajustesRef.current, juego.id).coloresConsola ? 'Auto' : 'OFF',
+              mgba_color_correction: c.coloresConsola ? 'Auto' : 'OFF',
               // Nintendo 64 (v0.34.0): resolución con la que dibuja; el lienzo del núcleo se crea a esa medida
               // (desde la v0.50.0, de x1 a x3)
               ...(juego.sistema === 'n64'
-                ? { 'mupen64plus-43screensize': medidaN64(controlesDe(ajustesRef.current, juego.id).resolucionN64), ...opcionesDibujoN64(controlesDe(ajustesRef.current, juego.id).dibujoN64) }
+                ? { 'mupen64plus-43screensize': medidaN64(c.resolucionN64), ...opcionesDibujoN64(c.dibujoN64) }
                 : {}),
               // PlayStation (v0.38.0): L1, R1 y Select a la vez hacen de botón ANALOG del DualShock; y la
               // resolución, la de la consola o el doble en 3D (v0.50.0)
-              ...(juego.sistema === 'psx' ? { pcsx_rearmed_analog_combo: 'l1+r1+select', ...opcionesPsx(controlesDe(ajustesRef.current, juego.id).resolucionPsx) } : {}),
+              ...(juego.sistema === 'psx' ? { pcsx_rearmed_analog_combo: 'l1+r1+select', ...opcionesPsx(c.resolucionPsx) } : {}),
             },
+            // PlayStation de x1,25 a x1,75 (v0.51.8): dibuja al doble y el hilo reduce la imagen
+            reduccion: juego.sistema === 'psx' ? reduccionPsx(c.resolucionPsx) : undefined,
             // Palancas analógicas de PlayStation, si el juego las tiene activadas (v0.38.0): mando DualShock
             mando: juego.sistema === 'psx' && mandoDe(ajustesRef.current.mandos, juego.id, juego.sistema).palancas ? MANDO_DUALSHOCK : undefined,
             alCambiarTamano: (ancho, alto) => setNativo({ ancho, alto }),
@@ -269,10 +307,13 @@ export function Juego({ id, reanudar, alSalir }: Props) {
             alFallar: () => {
               // Con el dibujo rápido de N64, algunos juegos hacen fallar al núcleo (v0.51.6): ese juego
               // pasa a todos los efectos para la próxima vez
-              const rapido = abiertoCon.current?.sistema === 'n64' && abiertoCon.current.clave.endsWith('|rapido')
+              const rapido = !!abiertoCon.current?.rapido
               if (rapido) {
                 registrar('aviso', 'Fallo con el dibujo rápido: el juego pasa a todos los efectos')
                 cambiarMandoJuego(juego.id, { dibujoN64: 'completo' })
+                // El fallo es del dibujo, no del punto donde se dejó: la próxima vez se sigue desde él
+                // (v0.51.8; si no, el siguiente cierre lo pisaba)
+                olvidarCargaAuto(juego.id)
               }
               if (!cancelado)
                 setError(
@@ -310,7 +351,8 @@ export function Juego({ id, reanudar, alSalir }: Props) {
           return
         }
         sesion.current = creada
-        abiertoCon.current = { sistema: juego.sistema, clave: claveImagen(ajustesRef.current, juego.id, juego.sistema) }
+        abiertoCon.current = { sistema: juego.sistema, clave, rapido: juego.sistema === 'n64' && c.dibujoN64 === 'rapido' }
+        reabriendo.current = false
         // Lo que ha tardado en abrirse (v0.28.0): leer la ROM, el núcleo (compilarlo si no estaba
         // preparado), cargar el juego y su partida, y el estado donde se dejó
         // «Menos retraso» del sonido (v0.50.2), antes de que se cree el canal del sonido del hilo
@@ -330,8 +372,8 @@ export function Juego({ id, reanudar, alSalir }: Props) {
           // Nintendo 64: si había lista de sombreadores de la vez anterior (v0.40.0)
           ...(creada.juego.sistema === 'n64' ? { sombreadores: creada.sombreadoresAlAbrir > 0 } : {}),
           // Resolución de N64 y PlayStation (v0.50.0)
-          ...(juego.sistema === 'n64' ? { resolucion: medidaN64(controlesDe(ajustesRef.current, juego.id).resolucionN64), dibujo: controlesDe(ajustesRef.current, juego.id).dibujoN64 === 'rapido' ? 'rapido' : 'completo' } : {}),
-          ...(juego.sistema === 'psx' ? { resolucion: controlesDe(ajustesRef.current, juego.id).resolucionPsx === '2' ? 'x2' : 'x1' } : {}),
+          ...(juego.sistema === 'n64' ? { resolucion: medidaN64(c.resolucionN64), dibujo: c.dibujoN64 === 'rapido' ? 'rapido' : 'completo' } : {}),
+          ...(juego.sistema === 'psx' ? { resolucion: etiquetaFactor(factorPsx(c.resolucionPsx)) } : {}),
           ms: { leer: msLeer, ...creada.tiempos, total: Math.round(performance.now() - t0) },
           // Retraso del sonido: la cola de la app y la salida del iPhone (v0.50.1)
           ...(altavoz.latencias() ? { sonidoMs: altavoz.latencias() } : {}),
@@ -343,11 +385,19 @@ export function Juego({ id, reanudar, alSalir }: Props) {
             if (cancelado) return
             if (serie) setSerie(serie)
             registrar('info', 'Código del disco', { serie: serie || 'ninguno' })
-            // Disco con LibCrypt sin su .sbi (v0.51.5): no arranca o se cuelga, y la pantalla se queda negra
-            const fichero = juego.disco ? listaDeDiscos(juego.disco)[juego.disco.actual ?? 0] : undefined
-            if (conLibCrypt(serie) && juego.disco && fichero && !tieneSbi(juego.disco, fichero)) {
-              registrar('aviso', 'Disco con LibCrypt sin su .sbi', { serie })
-              avisar('Este disco lleva protección LibCrypt y le falta su fichero .sbi: sin él no arranca o se cuelga. Añádelo con «+» en la biblioteca, con el mismo nombre que el disco.', { texto: 'Vale', fn: () => undefined })
+            // Disco con LibCrypt sin su .sbi (v0.51.5): no arranca o se cuelga, y la pantalla se queda negra.
+            // Desde la v0.51.8, se miran todos los discos del juego (los protegidos lo están en todos), no
+            // se repite al reabrir con otra imagen y no se pide en un PBP, que la app aún no sabe completar
+            const d = juego.disco
+            const sinSbi = d && !reabrir && !d.principal.endsWith('.pbp') && conLibCrypt(serie) ? listaDeDiscos(d).filter((f) => !tieneSbi(d, f)).length : 0
+            if (sinSbi) {
+              registrar('aviso', 'Disco con LibCrypt sin su .sbi', { serie, discos: sinSbi })
+              avisar(
+                listaDeDiscos(d!).length === 1
+                  ? 'Este disco lleva protección LibCrypt. Si se queda en negro o se cuelga, le falta su fichero .sbi: añádelo con «+» en la biblioteca, con el mismo nombre que el disco.'
+                  : `Este juego lleva protección LibCrypt. Si se queda en negro o se cuelga, ${sinSbi === 1 ? 'a uno de sus discos le falta su fichero .sbi' : `a ${sinSbi} de sus discos les falta su fichero .sbi`}: añádelos con «+» en la biblioteca, con el mismo nombre que cada disco.`,
+                { texto: 'Vale', fn: () => undefined },
+              )
             }
             return actualizarJuego({ ...alAbrir(juego), ...(serie ? { serie } : {}) })
           })
@@ -367,8 +417,11 @@ export function Juego({ id, reanudar, alSalir }: Props) {
         if (document.visibilityState === 'hidden') {
           setMotivoPausa('fondo')
           setPausaFondo(true)
-        } else await creada.jugar(ajustesRef.current.sonido, ajustesRef.current.sonarEnSilencio)
+          // Con «Hora de dormir» (que pudo saltar mientras se reabría) o un error delante, no arranca
+          // por detrás (v0.51.8)
+        } else if (!dormirRef.current && !errorRef.current) await creada.jugar(ajustesRef.current.sonido, ajustesRef.current.sonarEnSilencio)
       } catch (e) {
+        reabriendo.current = false
         registrar('error', 'No se pudo abrir el juego', (e as Error).message)
         if (!cancelado) setError((e as Error).message || 'No se ha podido abrir el juego.')
       }
@@ -801,7 +854,10 @@ export function Juego({ id, reanudar, alSalir }: Props) {
     <div className={`giro ${girada ? `girada ${ajustes.girarPantalla}` : ''}`} data-giro={girada ? (ajustes.girarPantalla === 'derecha' ? 90 : -90) : 0}>
     <div
       className={`juego ${controles.nitido ? '' : 'suave'} ${unaMano ? 'una-mano' : ''} ${controles.pantallaGrande ? 'grande' : ''} ${mando.jrpg ? 'jrpg' : ''} ${conMando ? 'con-mando' : ''}`}
-      onPointerDownCapture={() => conMando && setMandoEnUso(false)}
+      onPointerDownCapture={(e) => {
+        // En la DS, la imagen es la pantalla táctil y se toca para jugar (v0.51.8): solo fuera de ella
+        if (conMando && !(esTactil && e.target instanceof HTMLCanvasElement)) setMandoEnUso(false)
+      }}
       data-tema={tema.id}
       data-mano={mano}
       data-sistema={sistema}

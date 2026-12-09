@@ -2256,7 +2256,7 @@ test('Nintendo 64 a x3 (960 x 720) y PlayStation al doble en 3D, por juego (v0.5
   await page.getByRole('button', { name: 'Menú' }).click()
   await page.getByRole('button', { name: /^Pantalla/ }).click()
   const grupo = page.getByRole('radiogroup', { name: 'Resolución de Nintendo 64' })
-  for (const f of ['x1', 'x1,25', 'x1,5', 'x2', 'x3']) await expect(grupo.getByRole('radio', { name: f, exact: true })).toBeVisible()
+  for (const f of ['x1', 'x1,25', 'x1,5', 'x1,75', 'x2', 'x3']) await expect(grupo.getByRole('radio', { name: f, exact: true })).toBeVisible()
   await expect(grupo.getByRole('radio', { name: 'x3', exact: true })).toHaveAttribute('aria-checked', 'true')
   await expect(page.getByText('960 x 720')).toBeVisible()
   await grupo.getByRole('radio', { name: 'x1,5', exact: true }).click()
@@ -2405,16 +2405,52 @@ test('PlayStation: la resolución se aplica al cerrar el menú (v0.51.2)', async
   expect(ultimo).toContain('"resolucion":"x2"')
 })
 
+test('PlayStation de x1,25 a x1,75: dibuja al doble y el hilo reduce la imagen (v0.51.8)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_OPFS)
+  test.setTimeout(90_000)
+  await page.addInitScript(() => localStorage.setItem('puchiemulator-ajustes', JSON.stringify({ bienvenidaVista: true, coloresConsola: false, ultimaCopia: Date.now(), resolucionPsx: '1.5' })))
+  await page.goto('/')
+  await selector(page).setInputFiles(rom('prueba-psx.chd'))
+  await expect(page.getByText(/añadido|ya estaba/i)).toBeVisible({ timeout: 15_000 })
+  await entrar(page, 'PlayStation')
+  await page.getByRole('button', { name: /prueba-psx, PlayStation/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
+  // La escena en 3D del disco de prueba, dibujada a 640 x 480 y reducida a 480 x 360
+  const medida = () => page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => `${c.width}x${c.height}`)
+  await expect.poll(medida, { timeout: 15_000 }).toBe('480x360')
+  // Reducida con suavizado, el color sigue entero (el disco pinta toda la pantalla de azul al arrancar)
+  await expect.poll(() => tono(page), { timeout: 15_000 }).toBe('azul')
+  const abierto = () => page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Juego abierto').pop()?.x ?? '')
+  expect(await abierto()).toContain('"resolucion":"x1,5"')
+  // En el menú, los cinco escalones con la medida debajo; x1,75 se aplica al cerrar el menú
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: /^Pantalla/ }).click()
+  const grupo = page.getByRole('radiogroup', { name: 'Resolución de PlayStation' })
+  for (const f of ['x1', 'x1,25', 'x1,5', 'x1,75', 'x2']) await expect(grupo.getByRole('radio', { name: f, exact: true })).toBeVisible()
+  await expect(page.getByText('480 x 360 en 3D (dibujada a x2 y reducida)')).toBeVisible()
+  await grupo.getByRole('radio', { name: 'x1,75', exact: true }).click()
+  await expect(page.getByText('560 x 420 en 3D (dibujada a x2 y reducida)')).toBeVisible()
+  await page.getByRole('button', { name: 'Volver al menú' }).click()
+  await page.getByRole('button', { name: 'Seguir jugando' }).click()
+  await expect.poll(medida, { timeout: 30_000 }).toBe('560x420')
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
+  expect(await abierto()).toContain('"resolucion":"x1,75"')
+  expect(await abierto()).toContain('"reabierto":true')
+})
+
 test('PlayStation: el .sbi de LibCrypt va con su disco, también añadido después (v0.51.5)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_OPFS)
   await page.goto('/')
   // El disco, solo
   await selector(page).setInputFiles({ name: 'Juego Protegido (Spain).chd', mimeType: 'application/octet-stream', buffer: readFileSync(rom('prueba-psx.chd')) })
   await expect(page.getByText(/añadido/i)).toBeVisible({ timeout: 15_000 })
-  // Su .sbi, otro día: va a ese juego
+  // Su .sbi otro día, elegido junto con el disco que ya estaba (v0.51.8: se descartaba sin avisar)
   await page.waitForTimeout(500)
-  await selector(page).setInputFiles({ name: 'Juego Protegido (Spain).sbi', mimeType: 'application/octet-stream', buffer: Buffer.from('SBI\0', 'latin1') })
-  await expect(page.getByText(/protección del disco añadida a «Juego Protegido/i)).toBeVisible({ timeout: 15_000 })
+  await selector(page).setInputFiles([
+    { name: 'Juego Protegido (Spain).chd', mimeType: 'application/octet-stream', buffer: readFileSync(rom('prueba-psx.chd')) },
+    { name: 'Juego Protegido (Spain).sbi', mimeType: 'application/octet-stream', buffer: Buffer.from('SBI\0', 'latin1') },
+  ])
+  await expect(page.getByText(/protección del disco añadida a «Juego Protegido.*ya estaba en la biblioteca/i)).toBeVisible({ timeout: 15_000 })
   const disco = await page.evaluate(
     () =>
       new Promise<{ ficheros: string[] } | undefined>((resolver) => {
@@ -2431,12 +2467,12 @@ test('PlayStation: el .sbi de LibCrypt va con su disco, también añadido despu�
   await page.getByRole('button', { name: /Juego Protegido.*PlayStation/ }).first().click()
   await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
   await expect.poll(() => colorCentral(page), { timeout: 15_000 }).not.toEqual([0, 0, 0])
-  // Un .sbi sin disco con su nombre no se añade
+  // Un .sbi sin disco con su nombre no se añade, y se dice por qué
   await page.getByRole('button', { name: 'Menú' }).click()
   await page.getByRole('button', { name: 'Salir' }).click()
   await page.waitForTimeout(500)
   await selector(page).setInputFiles({ name: 'Otro Juego (Spain).sbi', mimeType: 'application/octet-stream', buffer: Buffer.from('SBI\0', 'latin1') })
-  await expect(page.getByText(/Otro Juego \(Spain\)\.sbi/)).toBeVisible({ timeout: 15_000 })
+  await expect(page.getByText(/Otro Juego \(Spain\)\.sbi» no se ha podido añadir: no hay ningún disco/)).toBeVisible({ timeout: 15_000 })
 })
 
 test('PlayStation: CHD, BIN suelto y CUE sin su BIN (v0.37.0)', async ({ page, browserName }) => {

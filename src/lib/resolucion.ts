@@ -7,13 +7,15 @@
  * - PlayStation: el dibujo de PCSX ReARMed (psx_gpu) solo sabe dibujar al doble (`neon_enhancement`), y
  *   solo lo hace en las escenas en 3D a la resolución normal de la consola: el 2D y los juegos que ya
  *   van a 480 líneas se quedan igual. Es por software: cuesta en el procesador, no en la tarjeta gráfica.
+ *   Los escalones de x1,25 a x1,75 (v0.51.8, petición del usuario) dibujan a x2 y el hilo reduce la
+ *   imagen antes de mandarla a la pantalla (`reduccionPsx`).
  */
-export const FACTORES_N64 = ['1', '1.25', '1.5', '2', '3'] as const
+export const FACTORES_N64 = ['1', '1.25', '1.5', '1.75', '2', '3'] as const
 export type FactorN64 = (typeof FACTORES_N64)[number]
 /** Lo que se guarda: un factor o, de antes de la v0.50.0, «alta» (x2) y «normal» (x1) */
 export type ResolucionN64 = FactorN64 | 'alta' | 'normal'
 
-export const FACTORES_PSX = ['1', '2'] as const
+export const FACTORES_PSX = ['1', '1.25', '1.5', '1.75', '2'] as const
 export type ResolucionPsx = (typeof FACTORES_PSX)[number]
 
 /** El factor de lo guardado (lo que no se reconoce, x2, el de por defecto) */
@@ -31,9 +33,32 @@ export function medidaN64(v: ResolucionN64 | string | undefined): string {
   return `${Math.round(320 * f)}x${Math.round(240 * f)}`
 }
 
-/** Opción del núcleo de PlayStation para la resolución */
+/** El factor de PlayStation de lo guardado (lo que no se reconoce, x1, el de por defecto) */
+export function factorPsx(v: ResolucionPsx | string | undefined): ResolucionPsx {
+  return (FACTORES_PSX as readonly string[]).includes(v ?? '') ? (v as ResolucionPsx) : '1'
+}
+
+/** Opción del núcleo de PlayStation para la resolución: de x1,25 en adelante dibuja al doble */
 export function opcionesPsx(v: ResolucionPsx | string | undefined): Record<string, string> {
-  return { pcsx_rearmed_neon_enhancement_enable: v === '2' ? 'enabled' : 'disabled' }
+  return { pcsx_rearmed_neon_enhancement_enable: factorPsx(v) === '1' ? 'disabled' : 'enabled' }
+}
+
+/**
+ * Cuánto reduce el hilo la imagen doble de PlayStation antes de mandarla a la pantalla (v0.51.8): 1 con
+ * x1 y x2; con x1,5, 0,75 (640 x 480 queda en 480 x 360). En el iPhone, lo que
+ * frenaba x2 no era dibujar (unos 4 ms por fotograma) sino llevar a la pantalla una imagen de 640 x 480:
+ * unas 21 imágenes por segundo de las 30 del juego, igual que la N64 a esa medida, y 60 a 480 x 360.
+ */
+export function reduccionPsx(v: ResolucionPsx | string | undefined): number {
+  const f = Number(factorPsx(v))
+  return f > 1 && f < 2 ? f / 2 : 1
+}
+
+/** La medida de la imagen de PlayStation, para Ajustes */
+export function medidaPsx(v: ResolucionPsx | string | undefined): string {
+  const f = Number(factorPsx(v))
+  if (f === 1) return '320 x 240, la de la consola'
+  return `${Math.round(320 * f)} x ${Math.round(240 * f)} en 3D${f < 2 ? ' (dibujada a x2 y reducida)' : ''}`
 }
 
 /**

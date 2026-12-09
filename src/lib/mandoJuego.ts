@@ -5,6 +5,7 @@
  */
 import { cambiarAjustes, leerAjustes, type Ajustes } from './ajustes'
 import { SISTEMAS, type Sistema } from './sistemas'
+import { factorN64, factorPsx } from './resolucion'
 import { bit, type NombreBoton } from '../emulador/botones'
 import type { PrincipalDS } from '../emulador/pantallasDS'
 import type { DisposicionPiezas, Orientacion } from './disposicionMando'
@@ -63,8 +64,10 @@ export function controlesDe(a: Ajustes, juegoId: string): ControlesMando {
  */
 export function claveImagen(a: Ajustes, juegoId: string, sistema: Sistema): string {
   const c = controlesDe(a, juegoId)
-  if (sistema === 'n64') return `${c.resolucionN64}|${c.dibujoN64 === 'rapido' ? 'rapido' : 'completo'}`
-  if (sistema === 'psx') return `${c.resolucionPsx}`
+  // Por el factor (v0.51.8): con «normal» o «alta» guardados de antes, tocar la opción ya marcada
+  // reabría el juego a la misma resolución
+  if (sistema === 'n64') return `${factorN64(c.resolucionN64)}|${c.dibujoN64 === 'rapido' ? 'rapido' : 'completo'}`
+  if (sistema === 'psx') return factorPsx(c.resolucionPsx)
   return ''
 }
 

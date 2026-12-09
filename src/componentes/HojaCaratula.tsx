@@ -4,7 +4,7 @@
  */
 import { Search } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { actualizarJuego, borrarCaratula, guardarCaratula, leerCaratula, leerJuego, type Caratula, type Juego } from '../lib/almacen'
+import { borrarCaratula, guardarCaratula, leerCaratula, modificarJuego, type Caratula, type Juego } from '../lib/almacen'
 import { buscarCaratulas, descargarCaratula, nombreVisible, reducirImagen, urlCaratula, type Candidato } from '../lib/caratulas'
 import { registrar } from '../lib/registro'
 import { Hoja, useInterfaz } from './Interfaz'
@@ -49,8 +49,7 @@ export function HojaCaratula({ juego, alCerrar, alCambiar }: Props) {
 
   /** Lo que elige el usuario manda: la búsqueda automática ya no toca este juego. */
   const marcarElegida = async () => {
-    const j = await leerJuego(juego.id)
-    if (j && !j.caratulaBuscada) await actualizarJuego({ ...j, caratulaBuscada: true })
+    await modificarJuego(juego.id, (j) => (j.caratulaBuscada ? j : { ...j, caratulaBuscada: true }))
   }
 
   const poner = async (c: Omit<Caratula, 'fecha'>, anterior: Caratula | undefined) => {

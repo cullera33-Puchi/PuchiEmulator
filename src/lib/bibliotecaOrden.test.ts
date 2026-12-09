@@ -120,4 +120,13 @@ describe('discos sueltos de PlayStation (v0.50.0)', () => {
   it('sin discos sueltos, nada', () => {
     expect(buscarDiscosSueltos([disco('a', 'Juego (Disc 1).chd'), disco('b', 'Otro (Disc 2).chd')], new Set())).toEqual([])
   })
+
+  it('los sueltos van al juego que ya tiene varios discos, también uno solo (v0.51.8)', () => {
+    const varios = { ...disco('j12', 'Juego (Disc 1).chd', 2), disco: { carpeta: 'j12', principal: 'discos.m3u', ficheros: ['disco1.chd', 'disco2.chd', 'discos.m3u'], discos: 2, lista: ['disco1.chd', 'disco2.chd'], numeros: [1, 2], base: 'juego' } } as Juego
+    const r = buscarDiscosSueltos([varios, disco('j3', 'Juego CD3.chd'), disco('j4', 'Juego CD4.chd')], new Set())
+    expect(r.map((g) => [g.destino.id, g.sueltos.map((j) => j.id)])).toEqual([['j12', ['j3', 'j4']]])
+    expect(buscarDiscosSueltos([varios, disco('j3', 'Juego CD3.chd')], new Set()).map((g) => g.sueltos.map((j) => j.id))).toEqual([['j3']])
+    // Sin nombre de juego («CD1»), no se agrupa con nada
+    expect(buscarDiscosSueltos([disco('x1', 'CD1.chd'), disco('x2', 'CD2.chd')], new Set())).toEqual([])
+  })
 })

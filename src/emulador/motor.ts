@@ -47,6 +47,8 @@ export interface ConfigMotor {
   conRebobinado: boolean
   disposicion: Disposicion
   pintor: PreferenciaPintor
+  /** PlayStation de x1,25 a x1,75 (v0.51.8): la imagen doble se reduce en el hilo a esta fracción */
+  reduccion?: number
 }
 
 export interface InfoMotor {
@@ -112,6 +114,7 @@ export class Motor {
   private readonly nucleo: Nucleo
   private pintor: Pintor
   private disposicion: Disposicion
+  private readonly reduccion: number
   private readonly conRebobinado: boolean
   private fotogramaTurbo = 0
   private huecoCorrer = 0
@@ -130,6 +133,7 @@ export class Motor {
     this.nucleo = nucleo
     this.pintor = pintor
     this.disposicion = c.disposicion
+    this.reduccion = c.reduccion ?? 1
     this.conRebobinado = c.conRebobinado
   }
 
@@ -172,7 +176,7 @@ export class Motor {
     // El primer fotograma aplica la partida guardada; después se puede cargar el estado
     nucleo.fotograma()
     // Nintendo 64 dibuja en su propio lienzo: el pintor no se usa y no se gasta otro contexto de WebGL
-    const { pintor, ms: pintorMs } = nucleo.lienzoGL ? { pintor: new Pintor2D(), ms: undefined } : elegirPintor(c.pintor, nucleo.video())
+    const { pintor, ms: pintorMs } = nucleo.lienzoGL ? { pintor: new Pintor2D(), ms: undefined } : elegirPintor(c.pintor, nucleo.video(), c.reduccion)
     const motor = new Motor(nucleo, pintor, c)
     motor.glNuevo = true
     paso('juego')
@@ -255,11 +259,11 @@ export class Motor {
     const v = this.nucleo.video()
     if (!v) return null
     try {
-      return this.pintor.pintar(v.datos, v.ancho, v.alto, this.disposicion)
+      return this.pintor.pintar(v.datos, v.ancho, v.alto, this.disposicion, this.reduccion)
     } catch {
       if (this.pintor.tipo === '2d') throw new Error('No se puede pintar la imagen')
       this.pintor = new Pintor2D()
-      return this.pintor.pintar(v.datos, v.ancho, v.alto, this.disposicion)
+      return this.pintor.pintar(v.datos, v.ancho, v.alto, this.disposicion, this.reduccion)
     }
   }
 
@@ -383,11 +387,12 @@ export class Motor {
     return { ok, imagenes: this.imagenTrasCargar() }
   }
 
-  /** Discos del juego (v0.38.0) */
+  /** Código del disco que ha cargado el núcleo (PlayStation, v0.51.0) */
   idDisco(): string {
     return this.nucleo.idDisco()
   }
 
+  /** Discos del juego (v0.38.0) */
   discos(): { total: number; actual: number } {
     return this.nucleo.discos()
   }

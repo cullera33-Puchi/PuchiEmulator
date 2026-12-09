@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.51.8",
+    "fecha": "09/12/2026",
+    "cambios": [
+      "PlayStation: resolución x1,25, x1,5 y x1,75. La consola dibuja a x2 y la imagen se reduce antes de llegar a la pantalla: más fina que x1 y más ligera que x2. Prueba x1,5.",
+      "Nintendo 64: nuevo escalón x1,75, entre x1,5 y x2.",
+      "Mando Bluetooth: Select y L guarda, y Select y R carga, al soltar. L1, R1 y Select vuelve a ser el botón ANALOG de PlayStation, y Select ya no llega al juego antes de un atajo.",
+      "Los .sbi de PlayStation se pueden elegir junto con sus discos aunque ya estén en la biblioteca.",
+      "Revisión a fondo con unos 40 fallos corregidos. El más importante: tras un fallo del emulador se podía perder el punto donde lo dejaste."
+    ]
+  },
+  {
     "version": "0.51.7",
     "fecha": "09/12/2026",
     "cambios": [

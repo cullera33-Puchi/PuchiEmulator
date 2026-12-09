@@ -65,7 +65,7 @@ const BOTONES_OSCUROS = {
  * Temas de Nintendo 64 (v0.51.3): fondo de la carcasa, botones del color del cuerpo y, como en el mando,
  * A azul, B verde, botones C amarillos y Start rojo.
  */
-function tema64(id: IdTema, nombre: string, arriba: string, abajo: string, o: { marco: string; boton: string; pulsado: string; claro?: boolean; a?: string; b?: string }): Tema {
+function tema64(id: IdTema, nombre: string, arriba: string, abajo: string, o: { marco: string; boton: string; pulsado: string; claro?: boolean; a?: string; b?: string; bTexto?: string }): Tema {
   const texto = o.claro ? '#26262c' : 'rgb(255 255 255 / 0.88)'
   return {
     id,
@@ -81,6 +81,8 @@ function tema64(id: IdTema, nombre: string, arriba: string, abajo: string, o: { 
       '--ab': o.boton,
       '--boton-a': o.a ?? '#2f5fc4',
       '--boton-b': o.b ?? '#2f9a52',
+      // La letra de la B, oscura si el verde es claro (v0.51.8: en Jungla, blanca sobre verde claro no se leía)
+      ...(o.bTexto ? { '--boton-b-texto': o.bTexto } : {}),
       '--boton-c': '#e6b41e',
       '--boton-c-texto': '#3a2c00',
       '--ab-texto': 'rgb(255 255 255 / 0.92)',
@@ -330,13 +332,14 @@ export const TEMAS: Tema[] = [
   // Nintendo 64 (v0.51.3): el gris del mando y cuatro carcasas translúcidas o de color, diseños propios
   tema64('mando-gris', 'Mando gris', '#c6c6cc', '#a6a6ae', { marco: '#2a2a30', boton: '#5c5c66', pulsado: '#7e7e8a', claro: true }),
   tema64('humo', 'Humo', '#34363e', '#141519', { marco: '#08080a', boton: 'rgb(255 255 255 / 0.14)', pulsado: 'rgb(255 255 255 / 0.3)' }),
-  tema64('jungla', 'Jungla', '#3c8a5c', '#1f5a3a', { marco: '#0f2b1c', boton: '#1d4a31', pulsado: '#2f6c4a', b: '#8cc63f' }),
+  tema64('jungla', 'Jungla', '#3c8a5c', '#1f5a3a', { marco: '#0f2b1c', boton: '#1d4a31', pulsado: '#2f6c4a', b: '#8cc63f', bTexto: '#1a2a0a' }),
   tema64('fuego', 'Fuego', '#ea7a32', '#b9461a', { marco: '#3a1608', boton: '#7a2c10', pulsado: '#a03e1a' }),
   tema64('hielo', 'Hielo', '#a9d3ee', '#6fa8d2', { marco: '#183652', boton: '#2c5378', pulsado: '#3f6e98', a: '#1b3f9c', claro: true }),
   // PlayStation (v0.51.3): el gris de la consola, negro, blanco, el azul de las de pruebas y verde
   temaPsx('gris-original', 'Gris original', '#d2cfc8', '#b4b0a8', { marco: '#2e2e33', boton: '#6b6a70', pulsado: '#8b8a92', simbolo: 'rgb(255 255 255 / 0.92)', claro: true }),
   temaPsx('medianoche', 'Medianoche', '#23232b', '#0b0b10', { marco: '#000000', boton: '#3a3a44', pulsado: '#5c5c68', simbolo: 'rgb(255 255 255 / 0.9)' }),
-  temaPsx('blanca', 'Blanca', '#f0f0f3', '#d6d6dc', { marco: '#3a3a42', boton: '#c4c4cc', pulsado: '#e2e2e8', simbolo: '#3a3a44', claro: true }),
+  // Botones en gris medio (v0.51.8): en gris claro, la cruceta y los hombros casi no se distinguían del fondo
+  temaPsx('blanca', 'Blanca', '#f0f0f3', '#d6d6dc', { marco: '#3a3a42', boton: '#8e8e98', pulsado: '#7a7a84', simbolo: '#26262c', claro: true }),
   temaPsx('azul-pruebas', 'Azul de pruebas', '#4a6bb4', '#2c4588', { marco: '#121f3e', boton: '#22386e', pulsado: '#3a559a', simbolo: 'rgb(255 255 255 / 0.92)' }),
   temaPsx('esmeralda', 'Esmeralda', '#27917e', '#145e52', { marco: '#06241f', boton: '#0f4a40', pulsado: '#1f6d5e', simbolo: 'rgb(255 255 255 / 0.92)' }),
   color('baya', 'Baya', '#c8265e', '#a51a4b'),

@@ -3,7 +3,7 @@
  * por trozos de 8 MB, sin tenerlo entero en memoria, y con el SHA-1 de los datos a la vez. Escribe
  * con el acceso síncrono de OPFS (createSyncAccessHandle), que solo existe en los hilos.
  */
-import { CARPETA_DISCOS } from './discos'
+import { CARPETA_DISCOS, type FicheroEscrito } from './discos'
 import { Sha1 } from './sha1'
 
 const TROZO = 8 * 1024 * 1024
@@ -20,7 +20,7 @@ interface Orden {
   carpeta: string
   ficheros: { fichero: File; nombre: string }[]
   /** Hojas de texto y, desde la v0.51.5, el .sbi: sin SHA-1 */
-  textos: { nombre: string; contenido: string | Uint8Array }[]
+  textos: FicheroEscrito[]
 }
 
 async function escribir(carpeta: FileSystemDirectoryHandle, nombre: string, trozos: AsyncIterable<Uint8Array>): Promise<void> {

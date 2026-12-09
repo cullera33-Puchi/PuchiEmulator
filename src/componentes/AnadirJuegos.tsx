@@ -5,7 +5,7 @@
 import { useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { leerAjustes } from '../lib/ajustes'
-import { actualizarJuego, leerJuego, listarJuegos, pedirPersistencia } from '../lib/almacen'
+import { listarJuegos, modificarJuego, pedirPersistencia } from '../lib/almacen'
 import { anadirDisco, anadirFichero, type ResultadoAnadir } from '../lib/biblioteca'
 import { agruparDiscos, anadirSbi, destinoSbi, seLeeEntero, type GrupoDisco } from '../lib/discos'
 import { buscarCaratulasPendientes } from '../lib/caratulasAuto'
@@ -29,6 +29,7 @@ export function useAnadirJuegos(alTerminar: () => void | Promise<void>, desde?: 
 
   const alElegir = async (ficheros: FileList | null) => {
     if (!ficheros?.length) return
+    const inicio = Date.now()
     let nuevos = 0
     let repetidos = 0
     const fallidos: string[] = []
@@ -99,31 +100,47 @@ export function useAnadirJuegos(alTerminar: () => void | Promise<void>, desde?: 
         fallidos.push(g.nombreFichero)
       }
     }
-    // Ficheros .sbi elegidos solos (v0.51.5): van al disco del mismo nombre de un juego que ya está
-    if (sbis.length) {
+    // Ficheros .sbi (v0.51.5): van al disco del mismo nombre de un juego que ya está. Todos los elegidos,
+    // también los que venían con un disco que ya estaba en la biblioteca (v0.51.8): esos se descartaban
+    // sin avisar, y elegir los discos de un juego con sus .sbi es lo natural. Los de un disco recién
+    // añadido ya van con él
+    const todosSbi = Array.from(ficheros).filter((f) => /\.sbi$/i.test(f.name))
+    if (todosSbi.length) {
       const juegos = (await listarJuegos()).filter((j) => j.sistema === 'psx')
       const porJuego = new Map<string, number>()
-      for (const f of sbis) {
+      const noEncontrados: string[] = []
+      for (const f of todosSbi) {
         const destino = destinoSbi(juegos, f.name)
         if (!destino?.juego.disco) {
-          fallidos.push(`${f.name} (no hay ningún disco de PlayStation con ese nombre: llámalo como el disco)`)
+          // Los que venían con un disco que no se ha podido añadir ya salen con él
+          if (sbis.includes(f)) noEncontrados.push(f.name)
           continue
         }
+        if (!sbis.includes(f) && destino.juego.disco.ficheros.includes(destino.sbi) && destino.juego.anadido >= inicio) continue
         try {
-          const ficha = (await leerJuego(destino.juego.id)) ?? destino.juego
-          const disco = await anadirSbi(ficha.disco ?? destino.juego.disco, destino.sbi, f)
-          const nueva = { ...ficha, disco }
-          await actualizarJuego(nueva)
+          // Primero el fichero y después la ficha, leída y escrita de una vez
+          await anadirSbi(destino.juego.disco, destino.sbi, f)
+          const nueva = await modificarJuego(destino.juego.id, (j) =>
+            j.disco && !j.disco.ficheros.includes(destino.sbi) ? { ...j, disco: { ...j.disco, ficheros: [...j.disco.ficheros, destino.sbi] } } : j,
+          )
+          if (!nueva) continue
           // Con varios .sbi del mismo juego, el siguiente parte de este
           juegos.splice(juegos.indexOf(destino.juego), 1, nueva)
           porJuego.set(destino.juego.nombre, (porJuego.get(destino.juego.nombre) ?? 0) + 1)
-          registrar('info', 'Fichero .sbi añadido', { discos: disco.discos ?? 1 })
+          registrar('info', 'Fichero .sbi añadido', { discos: nueva.disco?.discos ?? 1 })
         } catch (e) {
           registrar('error', 'No se pudo añadir un .sbi', (e as Error)?.message)
-          fallidos.push(f.name)
+          noEncontrados.push(f.name)
         }
       }
       for (const [nombre, n] of porJuego) juntados.push(`${n === 1 ? 'protección del disco añadida' : `protección de ${n} discos añadida`} a «${nombre}»`)
+      // Dicho aparte: con el texto de un juego que no se abre, el motivo se perdía (v0.51.8)
+      if (noEncontrados.length)
+        juntados.push(
+          noEncontrados.length === 1
+            ? `«${noEncontrados[0]}» no se ha podido añadir: no hay ningún disco de PlayStation con ese nombre (llámalo como el disco)`
+            : `${noEncontrados.length} ficheros .sbi no se han podido añadir: no hay ningún disco de PlayStation con su nombre (llámalos como el disco)`,
+        )
     }
     for (const [i, f] of resto.entries()) {
       setAnadiendo(total > 1 ? `Añadiendo ${discos.length + i + 1} de ${total}…` : 'Añadiendo…')

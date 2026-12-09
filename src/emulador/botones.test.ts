@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { atajoDe, bit, botonesDeMando, direccionCruceta, MANDO, palancaDeMando, pulsadosMando, vectorPalanca } from './botones'
+import { atajoDe, AtajosMando, bit, botonesDeMando, direccionCruceta, MANDO, MS_SELECT_SOLO, MS_TOQUE_SELECT, palancaDeMando, pulsadosMando, vectorPalanca } from './botones'
 import { aN64, funcionesDelFallo } from './nucleo'
 
 describe('direccionCruceta', () => {
@@ -165,5 +165,97 @@ describe('mando Bluetooth (v0.50.0)', () => {
     // Sin Select, Start es Start
     expect(atajoDe(MANDO.START, 0)).toBeNull()
     expect(atajoDe(MANDO.CENTRAL, 0)).toBe('menu')
+  })
+})
+
+describe('atajos del mando al soltar y Select retenido (v0.51.8)', () => {
+  const { SELECT, START, L1, R1, R2, ABAJO } = MANDO
+
+  it('Select y L guarda al soltar, sin que Select llegue antes al juego', () => {
+    const a = new AtajosMando()
+    let r = a.leer(SELECT, 0)
+    expect(r.retenerSelect).toBe(true)
+    r = a.leer(SELECT | L1, 50)
+    expect(r.atajos).toEqual([])
+    expect(r.retener).toBe(true)
+    r = a.leer(SELECT | L1, 400)
+    expect(r.atajos).toEqual([])
+    r = a.leer(0, 450)
+    expect(r.atajos).toEqual(['guardar'])
+    expect(r.toqueSelect).toBe(false)
+    expect(a.leer(0, 500).retener).toBe(false)
+  })
+
+  it('L1, R1 y Select juntos es del juego (el ANALOG de PlayStation): no guarda ni carga y le llega entero', () => {
+    const a = new AtajosMando()
+    a.leer(SELECT, 0)
+    a.leer(SELECT | L1, 20)
+    let r = a.leer(SELECT | L1 | R1, 40)
+    expect(r.atajos).toEqual([])
+    expect(r.retener).toBe(false)
+    expect(r.retenerSelect).toBe(false)
+    r = a.leer(0, 600)
+    expect(r.atajos).toEqual([])
+    expect(r.toqueSelect).toBe(false)
+    // Los tres en la misma lectura, o L1 antes: tampoco
+    const b = new AtajosMando()
+    expect(b.leer(SELECT | L1 | R1, 0).atajos).toEqual([])
+    expect(b.leer(0, 100).atajos).toEqual([])
+    const c = new AtajosMando()
+    c.leer(L1, 0)
+    expect(c.leer(L1 | R1 | SELECT, 30).atajos).toEqual([])
+    expect(c.leer(0, 100).atajos).toEqual([])
+  })
+
+  it('Select y Start, y Select y el gatillo derecho, al momento', () => {
+    const a = new AtajosMando()
+    a.leer(SELECT, 0)
+    expect(a.leer(SELECT | START, 30).atajos).toEqual(['menu'])
+    const b = new AtajosMando()
+    b.leer(SELECT, 0)
+    expect(b.leer(SELECT | R2, 30).atajos).toEqual(['avance'])
+  })
+
+  it('Select solo y corto llega como un toque al soltarlo; mantenido, llega como siempre', () => {
+    const a = new AtajosMando()
+    expect(a.leer(SELECT, 0).retenerSelect).toBe(true)
+    let r = a.leer(0, 100)
+    expect(r.toqueSelect).toBe(true)
+    expect(a.leer(0, 100 + MS_TOQUE_SELECT + 1).toqueSelect).toBe(false)
+    const b = new AtajosMando()
+    b.leer(SELECT, 0)
+    expect(b.leer(SELECT, MS_SELECT_SOLO + 1).retenerSelect).toBe(false)
+    r = b.leer(0, 1000)
+    expect(r.toqueSelect).toBe(false)
+  })
+
+  it('Select con un botón del juego llega enseguida, sin toque de más al soltar', () => {
+    const a = new AtajosMando()
+    a.leer(SELECT, 0)
+    const r = a.leer(SELECT | ABAJO, 30)
+    expect(r.retenerSelect).toBe(false)
+    expect(r.retener).toBe(false)
+    expect(a.leer(0, 60).toqueSelect).toBe(false)
+    // A la vez en la misma lectura
+    const b = new AtajosMando()
+    expect(b.leer(SELECT | ABAJO, 0).retenerSelect).toBe(false)
+  })
+
+  it('al seguir, lo de antes no cuenta', () => {
+    const a = new AtajosMando()
+    a.leer(SELECT, 0)
+    a.leer(SELECT | L1, 20)
+    a.reiniciar()
+    expect(a.leer(0, 40)).toEqual({ atajos: [], retener: false, retenerSelect: false, toqueSelect: false })
+  })
+})
+
+describe('botones que siguen pulsados al seguir (v0.51.8)', () => {
+  const mando = (pulsados: number[]) => ({ buttons: Array.from({ length: 17 }, (_, i) => ({ pressed: pulsados.includes(i), value: 0 })), axes: [0, 0, 0, 0] }) as unknown as Gamepad
+
+  it('no cuentan los que se ignoran, y el resto sí', () => {
+    // La derecha de la cruceta (15) sigue pulsada; la A (1, a la derecha) responde
+    expect(botonesDeMando(mando([15, 1]), false, false, false, { ignorar: 1 << 15 })).toBe(bit('A'))
+    expect(botonesDeMando(mando([15, 1]))).toBe(bit('A') | bit('DERECHA'))
   })
 })

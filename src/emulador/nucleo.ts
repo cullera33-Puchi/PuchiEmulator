@@ -389,7 +389,6 @@ export class Nucleo {
     return ok
   }
 
-  /** Discos del juego (v0.38.0): cuántos y cuál está puesto (desde 0); 0 si el núcleo no tiene */
   /** Código del disco que ha cargado el núcleo (PlayStation, v0.51.0), o '' */
   idDisco(): string {
     const p = this.m._pf_id_disco?.()
@@ -399,6 +398,7 @@ export class Nucleo {
     return t.trim()
   }
 
+  /** Discos del juego (v0.38.0): cuántos y cuál está puesto (desde 0); 0 si el núcleo no tiene */
   discos(): { total: number; actual: number } {
     return { total: this.m._pf_discos?.() ?? 0, actual: this.m._pf_disco_actual?.() ?? 0 }
   }
