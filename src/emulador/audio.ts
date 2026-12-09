@@ -58,6 +58,17 @@ export class Altavoz {
     return this.listo ?? Promise.resolve()
   }
 
+  /**
+   * Retrasos del sonido en ms (v0.50.1): la cola que busca la app y lo que tarda la salida del iPhone
+   * (`baseLatency` y `outputLatency`; con auriculares Bluetooth, mucho más), para el registro
+   */
+  latencias(): { cola: number; base?: number; salida?: number } | null {
+    const c = this.contexto
+    if (!c) return null
+    const ms = (s: number | undefined) => (typeof s === 'number' && s > 0 ? Math.round(s * 1000) : undefined)
+    return { cola: Math.round((this.objetivo / c.sampleRate) * 1000), base: ms(c.baseLatency), salida: ms((c as AudioContext & { outputLatency?: number }).outputLatency) }
+  }
+
   get activo(): boolean {
     return this.contexto?.state === 'running' && !!this.nodo
   }

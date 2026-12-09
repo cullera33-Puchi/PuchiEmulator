@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Juego } from './almacen'
-import { alAbrir, conEstado, estadoDe, ordenarConsolas, prepararBiblioteca, resumenEstados, seguirJugando, terminados } from './biblioteca'
+import { alAbrir, buscarDiscosSueltos, conEstado, estadoDe, ordenarConsolas, prepararBiblioteca, resumenEstados, seguirJugando, terminados } from './biblioteca'
 
 const juego = (id: string, nombre: string, extra: Partial<Juego> = {}): Juego => ({ id, nombre, sistema: 'gba', titulo: '', nombreFichero: '', tam: 0, anadido: 0, ...extra })
 
@@ -91,5 +91,33 @@ describe('ordenarConsolas', () => {
 
   it('el tiempo de un juego quitado sigue contando, pero una consola sin juegos no sube', () => {
     expect(ordenarConsolas(juegos, [{ sistema: 'snes', ms: 9_000 }, { sistema: 'md', ms: 10 }]).conJuegos[0]).toBe('md')
+  })
+})
+
+describe('discos sueltos de PlayStation (v0.50.0)', () => {
+  const disco = (id: string, nombreFichero: string, discos = 1): Juego =>
+    ({ id, nombre: nombreFichero, sistema: 'psx', titulo: '', nombreFichero, tam: 1, anadido: 0, disco: { carpeta: id, principal: 'disco.chd', ficheros: ['disco.chd'], discos } }) as Juego
+
+  it('agrupa los juegos que son discos de otro y deja aparte los jugados y los repetidos', () => {
+    const juegos = [
+      disco('k1', 'KOUDELKA CD1.chd'),
+      disco('k2', 'KOUDELKA CD2.chd'),
+      disco('k3', 'Koudelka CD3.chd'),
+      disco('k3b', 'KOUDELKA CD3 2.chd'),
+      disco('p1', 'PARASITE EVE CD1.chd'),
+      disco('p2', 'PARASITE EVE CD2 2.chd'),
+      disco('pe2', 'Parasite Eve 2.chd'),
+      disco('ff', 'Final Fantasy IX.chd', 4),
+    ]
+    const r = buscarDiscosSueltos(juegos, new Set(['p2']))
+    expect(r.map((g) => [g.nombre, g.destino.id, g.sueltos.map((j) => j.id), g.jugados.map((j) => j.id)])).toEqual([
+      ['KOUDELKA', 'k1', ['k2', 'k3'], []],
+      // El jugado se queda como destino y el otro se le junta
+      ['PARASITE EVE', 'p2', ['p1'], []],
+    ])
+  })
+
+  it('sin discos sueltos, nada', () => {
+    expect(buscarDiscosSueltos([disco('a', 'Juego (Disc 1).chd'), disco('b', 'Otro (Disc 2).chd')], new Set())).toEqual([])
   })
 })

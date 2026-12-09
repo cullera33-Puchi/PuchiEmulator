@@ -1,5 +1,14 @@
 # Cambios
 
+## 0.50.1 (09/12/2026)
+
+Captura del usuario: Koudelka y Parasite Eve salían en la biblioteca con cada disco como un juego aparte («KOUDELKA CD1», «PARASITE EVE CD2 2»).
+
+- Número de disco en el nombre (`numeroDeDisco`): además de entre paréntesis o corchetes («(Disc 2)», «[CD2]»), ahora también suelto («Juego CD1», «Juego - Disc 2», «Juego_CD3», «Juego Disco 2 de 3») y con letra («Disc One»). El « 2» que añade Archivos a un fichero repetido, justo detrás del número de disco, no cuenta. Un número que no va detrás de «CD», «Disc», «Disco» o «Disk» sigue siendo parte del nombre («Parasite Eve 2» es otro juego).
+- Discos que ya estaban como juegos aparte (`buscarDiscosSueltos`, `juntarDiscosSueltos` en `biblioteca.ts`): la biblioteca de PlayStation avisa y ofrece «Juntar los discos». Cada disco suelto se copia a la carpeta de su juego como si se añadiera otro día (el juego conserva su tarjeta de memoria y sus estados) y después se quita el suelto con su copia. Se queda el juego jugado o, si no hay, el del disco más bajo; un disco suelto que ya tiene partida o estados se deja aparte para no perder nada. «Discos sueltos juntados» en el registro.
+- «Juego abierto» lleva `sonidoMs`: la cola de sonido de la app y lo que tarda la salida del iPhone (`baseLatency` y `outputLatency`), para ver de dónde sale el retraso del sonido que nota el usuario en PlayStation.
+- Comprobación en el iPhone: el punto de varios discos pasa a «Juntar los discos» (`psx-juntar`).
+
 ## 0.50.0 (09/12/2026)
 
 Peticiones del usuario: revisar todo lo pendiente para jugar con un mando Bluetooth y aplicarlo, y poder subir la resolución en Nintendo 64 y PlayStation.

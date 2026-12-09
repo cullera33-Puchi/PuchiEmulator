@@ -7,6 +7,7 @@
  */
 import { Check, ChevronLeft, ChevronRight, Ellipsis, Gamepad2, NotebookPen, Plus, Search, Star, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type PointerEvent as EventoPuntero } from 'react'
+import { createPortal } from 'react-dom'
 import { useAnadirJuegos } from '../componentes/AnadirJuegos'
 import { useVolverDeslizando } from '../componentes/gestos'
 import { HojaCaratula } from '../componentes/HojaCaratula'
@@ -32,7 +33,7 @@ import {
   type EstadoJuego,
   type Juego,
 } from '../lib/almacen'
-import { conEstado as estadoNuevo, ESTADOS, estadoDe, NOMBRE_ESTADO, prepararBiblioteca, quitarDeLaBiblioteca, resumenEstados, type OrdenBiblioteca } from '../lib/biblioteca'
+import { buscarDiscosSueltos, conEstado as estadoNuevo, ESTADOS, estadoDe, juegosJugados, juntarDiscosSueltos, NOMBRE_ESTADO, prepararBiblioteca, quitarDeLaBiblioteca, resumenEstados, type DiscosSueltos, type OrdenBiblioteca } from '../lib/biblioteca'
 import { duracion, porJuego } from '../lib/estadisticas'
 import { cuando, cuandoCorto, plural, tamano } from '../lib/formato'
 import { vibrar } from '../lib/vibracion'
@@ -144,6 +145,9 @@ function Ficha({ juego, caratula, tiempo, alJugar, alOpciones }: { juego: Juego;
 export function Biblioteca({ consola, alJugar, alVolver }: Props) {
   const { avisar, confirmar } = useInterfaz()
   const [juegos, setJuegos] = useState<Juego[] | null>(null)
+  // Discos de un juego de PlayStation que están como juegos aparte (v0.50.0)
+  const [sueltos, setSueltos] = useState<DiscosSueltos[]>([])
+  const [juntando, setJuntando] = useState<string | null>(null)
   const [conEstado, setConEstado] = useState<Set<string>>(new Set())
   const [caratulas, setCaratulas] = useState<Map<string, string>>(new Map())
   const [tiempos, setTiempos] = useState<Map<string, Tiempo>>(new Map())
@@ -167,7 +171,35 @@ export function Biblioteca({ consola, alJugar, alVolver }: Props) {
       return new Map(imagenes.map((c) => [c.id, URL.createObjectURL(new Blob([c.datos], { type: 'image/jpeg' }))]))
     })
     setJuegos(lista)
+    if (info.sistemas.includes('psx')) setSueltos(buscarDiscosSueltos(lista, await juegosJugados(lista)))
   }, [info])
+
+  const juntarSueltos = async () => {
+    const resumen = sueltos.map((g) => `${g.nombre}: ${g.sueltos.length === 1 ? 'un disco' : `${g.sueltos.length} discos`}`).join('; ')
+    const jugados = sueltos.flatMap((g) => g.jugados)
+    const ok = await confirmar({
+      titulo: '¿Juntar los discos?',
+      mensaje: `${resumen}. Cada juego queda con todos sus discos y se cambian desde el menú del juego. Se copian dentro del iPhone: puede tardar unos minutos.${jugados.length ? ` ${jugados.length === 1 ? 'Un disco que ya has jugado se queda aparte' : `${jugados.length} discos que ya has jugado se quedan aparte`}, para no perder su partida.` : ''}`,
+      aceptar: 'Juntar',
+    })
+    if (!ok) return
+    let juntados = 0
+    try {
+      for (const [i, g] of sueltos.entries()) {
+        const cual = sueltos.length > 1 ? `${i + 1} de ${sueltos.length}: ` : ''
+        setJuntando(`${cual}juntando los discos…`)
+        juntados += await juntarDiscosSueltos(g, (f) => setJuntando(`${cual}juntando los discos, ${Math.floor(f * 100)} %`))
+      }
+      avisar(juntados === 1 ? 'Disco juntado con su juego' : `${juntados} discos juntados con su juego`)
+    } catch (e) {
+      const mensaje = (e as Error)?.message ?? ''
+      registrar('error', 'No se pudieron juntar los discos', mensaje)
+      avisar(/no cabe/i.test(mensaje) ? 'No queda espacio en el iPhone para juntar los discos' : 'No se han podido juntar todos los discos')
+    } finally {
+      setJuntando(null)
+      await recargar()
+    }
+  }
 
   useEffect(() => {
     void recargar()
@@ -338,6 +370,27 @@ export function Biblioteca({ consola, alJugar, alVolver }: Props) {
           </button>
         </div>
       )}
+
+      {sueltos.length > 0 && (
+        <div className="lista mb-4" data-testid="discos-sueltos">
+          <div className="fila flex-col items-stretch gap-2 py-3">
+            <span>
+              {sueltos.length === 1 ? `Los discos de «${sueltos[0].nombre}» están por separado` : `Los discos de ${sueltos.length} juegos están por separado`}
+            </span>
+            <span className="text-[13px] text-zinc-500">{sueltos.map((g) => g.nombre).join(', ')}</span>
+            <button className="boton-lleno" onClick={() => void juntarSueltos()}>
+              Juntar los discos
+            </button>
+          </div>
+        </div>
+      )}
+      {juntando &&
+        createPortal(
+          <div className="velo fixed inset-0 z-50 grid place-items-center bg-black/40">
+            <p className="rounded-2xl bg-white px-6 py-4 text-[15px] dark:bg-zinc-800">{juntando}</p>
+          </div>,
+          document.body,
+        )}
 
       {juegos && juegos.length > 0 && vista && (
         <>

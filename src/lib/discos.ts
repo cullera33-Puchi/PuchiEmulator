@@ -103,16 +103,33 @@ export function cueParaBin(nombre: string, modo: number): string {
   return `FILE "${nombre}" BINARY\r\n  TRACK 01 MODE${modo === 1 ? 1 : 2}/2352\r\n    INDEX 01 00:00:00\r\n`
 }
 
+/** Números escritos con letra que salen en los nombres de los discos */
+const NUMEROS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, uno: 1, dos: 2, tres: 3, cuatro: 4 }
+const NUMERO = '(\\d{1,2}|one|two|three|four|uno|dos|tres|cuatro)'
+const PALABRA_DISCO = '(?:disc|disco|disk|cd)'
+/** Entre paréntesis o corchetes: «(Disc 2)», «(Disco 2 de 3)», «[CD2]» (v0.38.0) */
+const DISCO_ENTRE = new RegExp(`\\s*[([]\\s*${PALABRA_DISCO}\\s*${NUMERO}(?:\\s*(?:of|de|/)\\s*(\\d{1,2}))?\\s*[)\\]]`, 'i')
+/** Suelto: «Juego CD1», «Juego - Disc 2», «Juego_CD3», «Juego Disco 2 de 3» (v0.50.0) */
+const DISCO_SUELTO = new RegExp(`(?:^|[\\s_\\-.])${PALABRA_DISCO}[\\s_\\-]*${NUMERO}(?:\\s*(?:of|de|/)\\s*(\\d{1,2}))?(?=$|[\\s_\\-.([])`, 'i')
+/** « 2» que añade Archivos al copiar un fichero que ya estaba, justo detrás del número de disco */
+const COPIA_DE_ARCHIVOS = new RegExp(`(${PALABRA_DISCO}[\\s_\\-]*${NUMERO}\\s*[)\\]]?)\\s+\\d{1,2}$`, 'i')
+
 /**
- * Número de disco en el nombre («Juego (Disc 2)», «(Disco 2 de 3)», «[CD2]») y el nombre sin él, para
- * juntar los discos de un mismo juego (v0.38.0).
+ * Número de disco en el nombre y el nombre sin él, para juntar los discos de un mismo juego (v0.38.0):
+ * «Juego (Disc 2)», «(Disco 2 de 3)», «[CD2]» y, desde la v0.50.0, sin paréntesis: «Juego CD1»,
+ * «Juego - Disc 2», «Juego_CD3» o «Juego Disc One». El « 2» que añade Archivos a un fichero repetido
+ * («Juego CD2 2») no cuenta: sin quitarlo, ese disco era otro juego (captura del usuario).
  */
 export function numeroDeDisco(nombre: string): { base: string; numero: number | null; de?: number } {
-  const sinExtension = nombre.replace(/\.[^.]+$/, '')
-  const m = /\s*[([]\s*(?:disc|disco|disk|cd)\s*(\d+)(?:\s*(?:of|de|\/)\s*(\d+))?\s*[)\]]/i.exec(sinExtension)
+  const sinExtension = nombre.replace(/\.[^.]+$/, '').replace(COPIA_DE_ARCHIVOS, '$1')
+  const m = DISCO_ENTRE.exec(sinExtension) ?? DISCO_SUELTO.exec(sinExtension)
   if (!m) return { base: sinExtension.trim(), numero: null }
-  const base = (sinExtension.slice(0, m.index) + sinExtension.slice(m.index + m[0].length)).replace(/\s+/g, ' ').trim()
-  return m[2] ? { base, numero: Number(m[1]), de: Number(m[2]) } : { base, numero: Number(m[1]) }
+  const base = (sinExtension.slice(0, m.index) + ' ' + sinExtension.slice(m.index + m[0].length))
+    .replace(/\s+/g, ' ')
+    .replace(/^[\s_\-.]+|[\s_\-.]+$/g, '')
+    .replace(/\s+[_\-]+\s+(?=\()/g, ' ')
+  const numero = NUMEROS[m[1].toLowerCase()] ?? Number(m[1])
+  return m[2] ? { base, numero, de: Number(m[2]) } : { base, numero }
 }
 
 /** Nombre del juego sin el número de disco, para compararlo (sin mayúsculas y con las tildes iguales) */

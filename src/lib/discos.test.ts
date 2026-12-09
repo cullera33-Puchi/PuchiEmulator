@@ -112,6 +112,21 @@ describe('discos de PlayStation', () => {
     expect(numeroDeDisco('Juego (Spain) (Disco 3 de 4).chd')).toEqual({ base: 'Juego (Spain)', numero: 3, de: 4 })
     expect(numeroDeDisco('Juego [CD1].bin')).toEqual({ base: 'Juego', numero: 1 })
     expect(numeroDeDisco('Juego (Spain).chd')).toEqual({ base: 'Juego (Spain)', numero: null })
+    // v0.50.0: sin paréntesis, con letra y con el « 2» que añade Archivos a un fichero repetido
+    expect(numeroDeDisco('KOUDELKA CD1.chd')).toEqual({ base: 'KOUDELKA', numero: 1 })
+    expect(numeroDeDisco('PARASITE EVE CD2 2.chd')).toEqual({ base: 'PARASITE EVE', numero: 2 })
+    expect(numeroDeDisco('Koudelka - Disc 3.cue')).toEqual({ base: 'Koudelka', numero: 3 })
+    expect(numeroDeDisco('Koudelka_CD4.bin')).toEqual({ base: 'Koudelka', numero: 4 })
+    expect(numeroDeDisco('Koudelka CD1 (Europe).chd')).toEqual({ base: 'Koudelka (Europe)', numero: 1 })
+    expect(numeroDeDisco('Koudelka - CD 2 (Spain).chd')).toEqual({ base: 'Koudelka (Spain)', numero: 2 })
+    expect(numeroDeDisco('Game Disc One.chd')).toEqual({ base: 'Game', numero: 1 })
+    expect(numeroDeDisco('Juego Disco 2 de 3.chd')).toEqual({ base: 'Juego', numero: 2, de: 3 })
+    expect(numeroDeDisco('Juego (Disc 2) 2.chd')).toEqual({ base: 'Juego', numero: 2 })
+    expect(numeroDeDisco('Metal Gear Solid (Spain) (Disc 1) (v1.1).chd')).toEqual({ base: 'Metal Gear Solid (Spain) (v1.1)', numero: 1 })
+    // Lo que no es un número de disco se queda en el nombre: «Parasite Eve 2» es otro juego
+    expect(numeroDeDisco('Parasite Eve 2.chd')).toEqual({ base: 'Parasite Eve 2', numero: null })
+    expect(numeroDeDisco('Abcd1 Racing.chd')).toEqual({ base: 'Abcd1 Racing', numero: null })
+    expect(numeroDeDisco('Ridge Racer.chd')).toEqual({ base: 'Ridge Racer', numero: null })
   })
 
   it('reconoce un PBP', () => {

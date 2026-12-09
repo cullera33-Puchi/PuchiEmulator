@@ -2795,3 +2795,58 @@ test('mando Bluetooth: oculta los botones, atajos, menú con el mando y Ajustes 
   await page.getByRole('button', { name: 'Restablecer los botones' }).click()
   await expect(page.getByText('Configurados')).toBeHidden()
 })
+
+test('PlayStation: discos que entraron como juegos aparte («CD1», «CD2 2») se juntan desde la biblioteca (v0.50.1)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_OPFS)
+  test.setTimeout(90_000)
+  await page.goto('/')
+  // Dos discos que la app de antes no reconocía como del mismo juego: dos juegos
+  for (const f of ['prueba-psx.bin', 'prueba-psx-2.bin']) {
+    await selector(page).setInputFiles(rom(f))
+    await expect(page.getByText(/añadido/i)).toBeVisible({ timeout: 15_000 })
+    await page.waitForTimeout(500)
+  }
+  // Con los nombres que traía el usuario
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolver) => {
+        const r = indexedDB.open('puchiemulator')
+        r.onsuccess = () => {
+          const t = r.result.transaction('juegos', 'readwrite')
+          const almacen = t.objectStore('juegos')
+          const todos = almacen.getAll()
+          todos.onsuccess = () => {
+            for (const j of todos.result as { nombreFichero: string; nombre: string }[]) {
+              const segundo = j.nombreFichero.includes('-2')
+              j.nombreFichero = segundo ? 'KOUDELKA CD2 2.bin' : 'KOUDELKA CD1.bin'
+              j.nombre = segundo ? 'KOUDELKA CD2 2' : 'KOUDELKA CD1'
+              almacen.put(j)
+            }
+          }
+          t.oncomplete = () => resolver()
+        }
+      }),
+  )
+  await page.reload()
+  await entrar(page, 'PlayStation')
+  await expect(page.getByTestId('discos-sueltos')).toContainText('KOUDELKA')
+  await page.getByRole('button', { name: 'Juntar los discos' }).click()
+  await expect(page.getByRole('alertdialog')).toContainText('KOUDELKA: un disco')
+  await page.waitForTimeout(600)
+  await page.getByRole('button', { name: 'Juntar', exact: true }).click()
+  await expect(page.getByText('Disco juntado con su juego')).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByTestId('discos-sueltos')).toBeHidden()
+  const juegos = await page.evaluate(
+    () =>
+      new Promise<{ nombre: string; disco?: { discos?: number } }[]>((resolver) => {
+        const r = indexedDB.open('puchiemulator')
+        r.onsuccess = () => {
+          const g = r.result.transaction('juegos').objectStore('juegos').getAll()
+          g.onsuccess = () => resolver(g.result)
+        }
+      }),
+  )
+  expect(juegos.length).toBe(1)
+  expect(juegos[0].disco?.discos).toBe(2)
+  expect(juegos[0].nombre).toBe('KOUDELKA')
+})

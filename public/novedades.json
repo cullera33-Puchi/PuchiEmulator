@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.50.1",
+    "fecha": "09/12/2026",
+    "cambios": [
+      "PlayStation: los discos con «CD1», «CD2» o «Disc 2» en el nombre se juntan en un solo juego.",
+      "Si ya tenías discos por separado, en la biblioteca de PlayStation sale «Juntar los discos».",
+      "El registro dice cuánto tarda en salir el sonido, para afinar el retraso."
+    ]
+  },
+  {
     "version": "0.50.0",
     "fecha": "09/12/2026",
     "cambios": [

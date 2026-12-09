@@ -45,7 +45,7 @@ export const COMPROBACION: GrupoComprobacion[] = [
     minutos: 4,
     puntos: [
       { id: 'psx', texto: 'PlayStation: juega un minuto. La imagen no se encoge y el juego va a su velocidad.' },
-      { id: 'psx-discos', texto: 'PlayStation con varios discos, si tienes alguno: añade un disco otro día y se junta con su juego; un estado guardado en el disco 2 lo vuelve a poner al cargarlo.' },
+      { id: 'psx-juntar', texto: 'PlayStation: en la biblioteca, «Juntar los discos» deja Koudelka y Parasite Eve como un juego cada uno; en el menú del juego, «Disco» cambia de disco.' },
       { id: 'n64', texto: 'Nintendo 64, si tienes alguno: juega un minuto. ¿Va fluido, sin parones?' },
       { id: 'resolucion', texto: 'Nintendo 64 o PlayStation: en Menú, Pantalla, sube la resolución (N64 a x3, PlayStation a x2) y vuelve a abrir el juego. Se ve más fino y va a su velocidad, sin tirones ni cortes de sonido.' },
       { id: 'ds-seguir', texto: 'Nintendo DS: abre donde lo dejaste y no sale «El emulador ha fallado».' },

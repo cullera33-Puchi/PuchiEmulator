@@ -11,6 +11,7 @@ import { medidaN64, opcionesPsx } from '../lib/resolucion'
 import { bit, TECLAS } from '../emulador/botones'
 import { cargaAutoFallida, MANDO_DUALSHOCK, Sesion, type EventoMando } from '../emulador/sesion'
 import { useNavegarConMando } from '../lib/navegarMando'
+import { altavoz } from '../emulador/audio'
 import { aplicarTema, cambiarAjustes, COLOR_NOCHE, leerAjustes, useAjustes } from '../lib/ajustes'
 import { nombreBiosPsx } from '../lib/bios'
 import { actualizarJuego, hayEstado, leerBiosPsx, leerJuego, leerRomGuardada, leerTrucos, RANURAS_USUARIO, renombrarEstado, resumenEstados, type Ranura, type ResumenEstado } from '../lib/almacen'
@@ -240,6 +241,8 @@ export function Juego({ id, reanudar, alSalir }: Props) {
           ...(juego.sistema === 'n64' ? { resolucion: medidaN64(controlesDe(ajustesRef.current, juego.id).resolucionN64) } : {}),
           ...(juego.sistema === 'psx' ? { resolucion: controlesDe(ajustesRef.current, juego.id).resolucionPsx === '2' ? 'x2' : 'x1' } : {}),
           ms: { leer: msLeer, ...creada.tiempos, total: Math.round(performance.now() - t0) },
+          // Retraso del sonido: la cola de la app y la salida del iPhone (v0.50.1)
+          ...(altavoz.latencias() ? { sonidoMs: altavoz.latencias() } : {}),
         })
         if (creada.motivoLocal && ajustesRef.current.emulacionEnHilo !== false) registrar('aviso', 'La emulación va en el hilo principal', creada.motivoLocal)
         void actualizarJuego(alAbrir(juego))
