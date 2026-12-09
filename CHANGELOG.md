@@ -1,5 +1,13 @@
 # Cambios
 
+## 0.51.2 (09/12/2026)
+
+El usuario no notaba el cambio al subir la resolución. Comprobado con la ROM de prueba: la resolución sube de verdad (a x1 los bordes del triángulo del RDP salen en escalera y a x3, lisos, con los dos modos de dibujo), pero el núcleo solo la lee al abrir el juego, y cambiarla dentro del juego no hacía nada hasta salir y volver a entrar.
+
+- Al cerrar el menú, si ha cambiado la resolución de N64 o de PlayStation o el dibujo de N64 (`claveImagen` en `src/lib/mandoJuego.ts`), el juego se vuelve a abrir solo con la opción nueva y sigue en el mismo punto: se toma el estado del momento sin guardarlo (`Sesion.estadoActual`, vale aunque el juego parezca parado) y se abre con él (`estadoInicial` en `OpcionesSesion`). Si no se pudo tomar o no carga, sigue desde el punto donde se dejó, que guarda el cierre. «Juego reabierto con otra imagen» en el registro y `reabierto` en «Juego abierto».
+- Los textos de las opciones lo explican y el punto de la comprobación pasa a `resolucion-al-momento`.
+- Pruebas: N64 de x1 a x3 sin perder el punto (la ROM sigue en verde tras pulsar A) y después a dibujo rápido, sin reabrir si no cambia nada; PlayStation de x1 a x2.
+
 ## 0.51.1 (09/12/2026)
 
 Registro del usuario con un juego real de Nintendo 64 (v0.50.2, resolución x2): el núcleo va sobrado (unos 3 ms por fotograma), pero cada tanda tardaba de 11 a 13 ms, el juego enseñaba unas 15 imágenes por segundo, la página se quedaba a unos 20 refrescos (con medidas de 15 a 181 Hz), el ahorro automático se encendía y apagaba y el sonido se cortaba de 18 a 52 veces cada 30 s. El cuello de botella es la tarjeta gráfica: en el Safari del iPhone cada orden de WebGL pasa al proceso de la GPU, y la emulación del framebuffer de GLideN64 dibuja cada fotograma en una imagen intermedia y la copia.

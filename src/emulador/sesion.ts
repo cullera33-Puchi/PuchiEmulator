@@ -54,6 +54,11 @@ export interface OpcionesSesion {
   lienzo: HTMLCanvasElement
   /** Seguir desde el estado «auto» si existe */
   reanudar: boolean
+  /**
+   * Estado con el que abrir, en lugar del «auto» (v0.51.2): al reabrir el juego con otra resolución o
+   * dibujo, el momento exacto en que estaba
+   */
+  estadoInicial?: ArrayBuffer
   /** Opciones del núcleo que dependen de los ajustes (por ejemplo, la paleta de Game Boy) */
   opciones?: Record<string, string>
   /** Disposición de las pantallas de DS al abrir */
@@ -313,8 +318,9 @@ export class Sesion {
     // Nintendo 64: la lista de sombreadores de la vez anterior, para prepararlos al abrir (v0.40.0)
     const sombreadores = info.n64 ? await leerSombreadores(juego.id).catch(() => undefined) : undefined
     this.sombreadoresAlAbrir = sombreadores?.length ?? 0
-    const estadoAuto = this.o.reanudar ? await leerEstado(juego.id, 'auto') : undefined
-    if (estadoAuto) marcarCargaAuto(juego.id)
+    const estadoAuto = this.o.estadoInicial ? { datos: this.o.estadoInicial } : this.o.reanudar ? await leerEstado(juego.id, 'auto') : undefined
+    this.o.estadoInicial = undefined
+    if (estadoAuto && this.o.reanudar) marcarCargaAuto(juego.id)
     else if (cargaAutoFallida(juego.id)) marcarCargaAuto(null)
     // Rebobinar, desactivado salvo que se active en los ajustes (v0.37.3)
     const conRebobinado = info.rebobinado && leerAjustes().rebobinado
@@ -1157,6 +1163,17 @@ export class Sesion {
     await guardarEstado({ id: this.o.juego.id, ranura, datos, fecha: Date.now(), captura, ...(disco ? { disco } : {}) })
     if (ranura === 'auto') this.autoGuardado = true
     return true
+  }
+
+  /**
+   * El estado del juego en este momento, sin guardarlo (v0.51.2): para reabrirlo con otra resolución o
+   * dibujo y seguir en el mismo punto. Vale aunque el juego parezca parado.
+   */
+  async estadoActual(): Promise<ArrayBuffer | null> {
+    if (this.roto || this.cerrada || this.cierre || !this.motor) return null
+    const r = await this.motor.guardarEstado().catch(() => null)
+    if (!r || this.roto) return null
+    return r.datos.byteOffset === 0 && r.datos.byteLength === r.datos.buffer.byteLength ? (r.datos.buffer as ArrayBuffer) : (r.datos.slice().buffer as ArrayBuffer)
   }
 
   async cargarEstado(ranura: Ranura): Promise<boolean> {

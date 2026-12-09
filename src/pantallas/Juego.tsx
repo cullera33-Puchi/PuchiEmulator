@@ -30,7 +30,7 @@ import { AjustesMando, ESCALAS } from '../componentes/AjustesMando'
 import { AjustesPantalla } from '../componentes/AjustesPantalla'
 import { EditorMando } from '../componentes/EditorMando'
 import { estiloPieza, type DisposicionPiezas, type Orientacion, type Pieza } from '../lib/disposicionMando'
-import { bitCorrer, cambiarMandoJuego, controlesDe, extrasJrpg, mandoDe, mascaraTurbo } from '../lib/mandoJuego'
+import { bitCorrer, cambiarMandoJuego, claveImagen, controlesDe, extrasJrpg, mandoDe, mascaraTurbo } from '../lib/mandoJuego'
 import { esLibro, type PrincipalDS } from '../emulador/pantallasDS'
 import { MiniaturaDS } from '../componentes/MiniaturaDS'
 import { alAbrir } from '../lib/biblioteca'
@@ -53,6 +53,10 @@ export function Juego({ id, reanudar, alSalir }: Props) {
   const zona = useRef<HTMLDivElement>(null)
   const imagen = useRef<HTMLSpanElement>(null)
   const sesion = useRef<Sesion | null>(null)
+  // Reabrir con otra resolución o dibujo (v0.51.2): el estado del momento, lo que se abrió y cuántas veces
+  const [reapertura, setReapertura] = useState(0)
+  const estadoReabrir = useRef<{ datos: ArrayBuffer | null } | null>(null)
+  const abiertoCon = useRef<{ sistema: Sistema; clave: string } | null>(null)
   const [nombre, setNombre] = useState('')
   const [hombros, setHombros] = useState(false)
   const [cuatro, setCuatro] = useState(false)
@@ -142,13 +146,34 @@ export function Juego({ id, reanudar, alSalir }: Props) {
     setVerMando(false)
     setVerDiscos(false)
     setVerTrucos(false)
-    void sesion.current?.jugar(ajustesRef.current.sonido, ajustesRef.current.sonarEnSilencio)
-  }, [])
+    const s = sesion.current
+    // La resolución o el dibujo han cambiado con el juego abierto (v0.51.2): se reabre con la opción
+    // nueva y sigue en el mismo punto
+    const abierto = abiertoCon.current
+    if (s && abierto && claveImagen(ajustesRef.current, id, abierto.sistema) !== abierto.clave) {
+      abiertoCon.current = null
+      s.pausar()
+      setCargando(true)
+      void s.estadoActual().then((datos) => {
+        estadoReabrir.current = { datos }
+        registrar('info', 'Juego reabierto con otra imagen', { sistema: abierto.sistema, antes: abierto.clave, ahora: claveImagen(ajustesRef.current, id, abierto.sistema), conEstado: !!datos })
+        setReapertura((n) => n + 1)
+      })
+      return
+    }
+    void s?.jugar(ajustesRef.current.sonido, ajustesRef.current.sonarEnSilencio)
+  }, [id])
 
   // Arranque
   useEffect(() => {
     let cancelado = false
     let creada: Sesion | null = null
+    // Al reabrir con otra resolución o dibujo (v0.51.2): el estado del momento o, si no se pudo tomar,
+    // el punto donde se dejó, que guarda el cierre
+    const reabrir = estadoReabrir.current
+    estadoReabrir.current = null
+    const inicial = reabrir?.datos ?? undefined
+    const desdeAutoAlAbrir = reanudar || (!!reabrir && !inicial)
     ;(async () => {
       try {
         const t0 = performance.now()
@@ -166,10 +191,11 @@ export function Juego({ id, reanudar, alSalir }: Props) {
         setConRebobinado(SISTEMAS[juego.sistema].rebobinado && ajustesRef.current.rebobinado)
         setEsTactil(SISTEMAS[juego.sistema].tactil)
         const temaJuego = temaPara(juego.sistema, ajustesRef.current.temas[juego.sistema])
-        const abrir = (desdeAuto: boolean) =>
+        const abrir = (desdeAuto: boolean, estadoInicial?: ArrayBuffer) =>
           Sesion.iniciar({
             juego,
             rom,
+            estadoInicial,
             // BIOS de PlayStation del usuario, si la ha añadido (v0.37.0); si no, la libre del núcleo
             sistema: juego.sistema === 'psx' && bios ? [{ nombre: nombreBiosPsx(ajustesRef.current.biosPsx?.nombre), datos: bios }] : undefined,
             lienzo: lienzo.current!,
@@ -204,26 +230,34 @@ export function Juego({ id, reanudar, alSalir }: Props) {
             },
           })
         // La última vez que se intentó seguir donde se dejó, la página se cayó: sin ese punto
-        const saltarAuto = reanudar && cargaAutoFallida(juego.id)
+        const saltarAuto = desdeAutoAlAbrir && !inicial && cargaAutoFallida(juego.id)
         if (saltarAuto) {
           registrar('aviso', 'La última vez no se pudo seguir donde se dejó; se abre con la partida guardada')
           avisar('No se ha podido seguir donde lo dejaste: se abre con la partida guardada')
         }
         try {
-          creada = await abrir(reanudar && !saltarAuto)
+          creada = await abrir(!inicial && desdeAutoAlAbrir && !saltarAuto, inicial)
         } catch (e) {
-          // Si no carga el punto donde se dejó (por ejemplo, guardado justo después de un fallo), se
-          // abre con la partida guardada del juego, sin ese punto
-          if (!reanudar || saltarAuto || cancelado) throw e
-          registrar('aviso', 'No se pudo seguir donde se dejó; se abre con la partida guardada', (e as Error)?.message)
-          creada = await abrir(false)
-          avisar('No se ha podido seguir donde lo dejaste: se abre con la partida guardada')
+          if (inicial && !cancelado) {
+            // Si no carga el estado del momento al reabrir (v0.51.2), se sigue desde el punto donde se
+            // dejó, que guardó el cierre
+            registrar('aviso', 'No se pudo reabrir en el mismo punto; se sigue donde se dejó', (e as Error)?.message)
+            creada = await abrir(true)
+          } else {
+            // Si no carga el punto donde se dejó (por ejemplo, guardado justo después de un fallo), se
+            // abre con la partida guardada del juego, sin ese punto
+            if (!desdeAutoAlAbrir || saltarAuto || cancelado) throw e
+            registrar('aviso', 'No se pudo seguir donde se dejó; se abre con la partida guardada', (e as Error)?.message)
+            creada = await abrir(false)
+            avisar('No se ha podido seguir donde lo dejaste: se abre con la partida guardada')
+          }
         }
         if (cancelado) {
           void creada.cerrar()
           return
         }
         sesion.current = creada
+        abiertoCon.current = { sistema: juego.sistema, clave: claveImagen(ajustesRef.current, juego.id, juego.sistema) }
         // Lo que ha tardado en abrirse (v0.28.0): leer la ROM, el núcleo (compilarlo si no estaba
         // preparado), cargar el juego y su partida, y el estado donde se dejó
         // «Menos retraso» del sonido (v0.50.2), antes de que se cree el canal del sonido del hilo
@@ -231,6 +265,7 @@ export function Juego({ id, reanudar, alSalir }: Props) {
         registrar('info', 'Juego abierto', {
           sistema: juego.sistema,
           reanudar,
+          ...(reabrir ? { reabierto: true } : {}),
           nucleoPreparado: preparado,
           // Dónde va la emulación y con qué se pinta (v0.31.0)
           hilo: creada.enHilo,
@@ -284,7 +319,7 @@ export function Juego({ id, reanudar, alSalir }: Props) {
       sesion.current = null
       void creada?.cerrar()
     }
-  }, [id, reanudar])
+  }, [id, reanudar, reapertura])
 
   // Los avisos van arriba para no tapar los botones
   useEffect(() => {

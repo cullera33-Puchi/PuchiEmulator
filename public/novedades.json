@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.51.2",
+    "fecha": "09/12/2026",
+    "cambios": [
+      "Nintendo 64 y PlayStation: la resolución y el dibujo se aplican al cerrar el menú, sin salir del juego.",
+      "El juego se vuelve a abrir solo y sigue en el mismo punto."
+    ]
+  },
+  {
     "version": "0.51.1",
     "fecha": "09/12/2026",
     "cambios": [

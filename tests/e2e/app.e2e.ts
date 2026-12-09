@@ -2131,6 +2131,54 @@ test('Nintendo 64: dibujo rápido por defecto, sin lo que pinta el procesador, y
   await expect(grupo.getByRole('radio', { name: 'Con todos los efectos' })).toHaveAttribute('aria-checked', 'true')
 })
 
+test('La resolución y el dibujo se aplican al cerrar el menú, en el mismo punto (v0.51.2)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(120_000)
+  const abiertos = () => page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Juego abierto').map((e) => e.x ?? ''))
+  // Nintendo 64 a x1, con todos los efectos: la ROM pinta azul con el procesador
+  await page.addInitScript(() => localStorage.setItem('puchiemulator-ajustes', JSON.stringify({ bienvenidaVista: true, coloresConsola: false, ultimaCopia: Date.now(), resolucionN64: '1', dibujoN64: 'completo' })))
+  await page.goto('/')
+  await anadir(page, 'prueba.z64')
+  await page.getByRole('button', { name: /prueba, Nintendo 64/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
+  await expect.poll(() => page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => c.width)).toBe(320)
+  await expect.poll(() => tono(page), { timeout: 15_000 }).toBe('azul')
+  // Con A, la ROM pasa a verde y se queda: es el punto en el que tiene que seguir
+  await pulsar(page, 'A')
+  await page.mouse.up()
+  await expect.poll(() => tono(page), { timeout: 15_000 }).toBe('verde')
+  await page.waitForTimeout(500)
+  const cambiar = async (grupo: string, opcion: string) => {
+    await page.getByRole('button', { name: 'Menú' }).click()
+    await page.getByRole('button', { name: /^Pantalla/ }).click()
+    await page.getByRole('radiogroup', { name: grupo }).getByRole('radio', { name: opcion, exact: true }).click()
+    await page.getByRole('button', { name: 'Volver al menú' }).click()
+    await page.getByRole('button', { name: 'Seguir jugando' }).click()
+  }
+  // x3: se reabre solo, a 960 x 720, y sigue en verde (desde el principio sería azul)
+  await cambiar('Resolución de Nintendo 64', 'x3')
+  await expect.poll(() => page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => c.width), { timeout: 30_000 }).toBe(960)
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
+  await expect.poll(async () => (await abiertos()).length).toBe(2)
+  expect((await abiertos())[1]).toContain('"reabierto":true')
+  expect((await abiertos())[1]).toContain('"resolucion":"960x720"')
+  await expect.poll(() => tono(page), { timeout: 15_000 }).toBe('verde')
+  // Dibujo rápido: otra vez, sin emular el framebuffer
+  await cambiar('Dibujo de Nintendo 64', 'Rápido')
+  await expect.poll(async () => (await abiertos()).length, { timeout: 30_000 }).toBe(3)
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
+  expect((await abiertos())[2]).toContain('"dibujo":"rapido"')
+  // El juego sigue: el RDP dibuja
+  await pulsar(page, 'B')
+  await expect.poll(() => tono(page), { timeout: 15_000 }).toBe('cian')
+  await page.mouse.up()
+  // Sin cambios, cerrar el menú no reabre
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: 'Seguir jugando' }).click()
+  await page.waitForTimeout(1500)
+  expect(await abiertos()).toHaveLength(3)
+})
+
 test('Nintendo 64 a x3 (960 x 720) y PlayStation al doble en 3D, por juego (v0.50.0)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
   test.setTimeout(120_000)
@@ -2271,6 +2319,27 @@ test('PlayStation (en pruebas): disco en BIN y CUE, botones, tarjeta de memoria,
   await page.getByRole('button', { name: /^(Jugar|Arrancar el juego desde el principio)$/ }).click()
   await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
   await expect.poll(() => tono(page), { timeout: 15_000 }).toBe('rojo')
+})
+
+test('PlayStation: la resolución se aplica al cerrar el menú (v0.51.2)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_OPFS)
+  await page.goto('/')
+  await selector(page).setInputFiles(rom('prueba-psx.chd'))
+  await expect(page.getByText(/añadido|ya estaba/i)).toBeVisible({ timeout: 15_000 })
+  await entrar(page, 'PlayStation')
+  await page.getByRole('button', { name: /prueba-psx, PlayStation/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
+  await expect.poll(() => page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => c.width), { timeout: 15_000 }).toBeLessThan(640)
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: /^Pantalla/ }).click()
+  await page.getByRole('radiogroup', { name: 'Resolución de PlayStation' }).getByRole('radio', { name: /x2/ }).click()
+  await page.getByRole('button', { name: 'Volver al menú' }).click()
+  await page.getByRole('button', { name: 'Seguir jugando' }).click()
+  await expect.poll(() => page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => c.width), { timeout: 30_000 }).toBeGreaterThanOrEqual(640)
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
+  const ultimo = await page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Juego abierto').pop()?.x ?? '')
+  expect(ultimo).toContain('"reabierto":true')
+  expect(ultimo).toContain('"resolucion":"x2"')
 })
 
 test('PlayStation: CHD, BIN suelto y CUE sin su BIN (v0.37.0)', async ({ page, browserName }) => {

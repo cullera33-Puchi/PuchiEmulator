@@ -57,6 +57,17 @@ export function controlesDe(a: Ajustes, juegoId: string): ControlesMando {
   return r as ControlesMando
 }
 
+/**
+ * Lo que el núcleo solo lee al abrir el juego (v0.51.2): resolución de N64 y PlayStation y dibujo de
+ * N64. Si cambia con el juego abierto, se reabre en el mismo punto al cerrar el menú.
+ */
+export function claveImagen(a: Ajustes, juegoId: string, sistema: Sistema): string {
+  const c = controlesDe(a, juegoId)
+  if (sistema === 'n64') return `${c.resolucionN64}|${c.dibujoN64 ?? 'rapido'}`
+  if (sistema === 'psx') return `${c.resolucionPsx}`
+  return ''
+}
+
 /** El juego tiene algún ajuste propio de esas claves (por defecto, de pantalla o de botones). */
 export function tieneControlesPropios(a: Ajustes, juegoId: string, claves: readonly ClaveControl[] = CLAVES_CONTROL): boolean {
   const propios = a.mandos[juegoId] ?? {}
