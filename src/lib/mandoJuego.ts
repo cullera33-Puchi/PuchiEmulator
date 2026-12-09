@@ -63,7 +63,7 @@ export function controlesDe(a: Ajustes, juegoId: string): ControlesMando {
  */
 export function claveImagen(a: Ajustes, juegoId: string, sistema: Sistema): string {
   const c = controlesDe(a, juegoId)
-  if (sistema === 'n64') return `${c.resolucionN64}|${c.dibujoN64 ?? 'rapido'}`
+  if (sistema === 'n64') return `${c.resolucionN64}|${c.dibujoN64 === 'rapido' ? 'rapido' : 'completo'}`
   if (sistema === 'psx') return `${c.resolucionPsx}`
   return ''
 }

@@ -1,5 +1,14 @@
 # Cambios
 
+## 0.51.6 (09/12/2026)
+
+Registro del usuario con la v0.51.3: un juego de N64 hace fallar al núcleo al arrancar con el dibujo rápido («call_indirect to a signature that does not match» en `GraphicsDrawer::_prepareDrawTriangle`, dentro de `gln64ProcessDList`): sin la emulación del framebuffer, GLideN64 llama a una función de un objeto que no existe en ese modo. Con otro juego, pantalla negra; con otros, bien. El dibujo rápido no es seguro para todos los juegos.
+
+- «Con todos los efectos» vuelve a ser el dibujo por defecto. Los ajustes se guardan enteros, así que lo guardado con la v0.51.1 a v0.51.5 se pasa una vez a «completo» (`migradoDibujo` en `cargar`); lo elegido para un juego se respeta. «Rápido (en pruebas)» sigue en Menú, Pantalla.
+- Si el núcleo falla con el dibujo rápido, ese juego pasa a todos los efectos y el aviso lo dice (`alFallar` en `Juego`). Siguen el cambio sin imagen a los 3 s y al salir en negro.
+- Corregida la prueba de la comprobación en el iPhone, que contaba 20 puntos (la v0.51.5 añadió el de LibCrypt; por eso su publicación falló).
+- Pruebas: los ajustes con el rápido de antes abren con todos los efectos; las del dibujo rápido lo eligen a mano. Comprobación en el iPhone: `n64-efectos`.
+
 ## 0.51.5 (09/12/2026)
 
 Registro del usuario: un juego de PlayStation no arranca (`imagenesSeg` 0, 10 ms por fotograma). El código del disco es SLES02969, Final Fantasy IX en español, que lleva la protección LibCrypt de algunos discos europeos: sin los datos de la protección (un fichero .sbi, de unos KB, junto al disco) no arranca o se cuelga. PCSX ReARMed lo detecta (`check_unsatisfied_libcrypt`) y sabe leer el .sbi que esté junto al fichero que abre, con su mismo nombre, en CUE, CHD o BIN; la app no lo aceptaba.

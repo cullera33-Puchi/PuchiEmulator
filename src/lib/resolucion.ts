@@ -46,7 +46,7 @@ export function opcionesDibujoN64(v: DibujoN64 | string | undefined): Record<str
   // Con todos los efectos no se manda nada: el núcleo emula el framebuffer por defecto, y así la memoria
   // del núcleo queda como antes (con la opción puesta, la imagen que la ROM de prueba pinta con el
   // procesador se quedaba parada tras cargar un estado; el juego seguía)
-  return v === 'completo' ? {} : { 'mupen64plus-EnableFBEmulation': 'False' }
+  return v === 'rapido' ? { 'mupen64plus-EnableFBEmulation': 'False' } : {}
 }
 
 /** «x1,25» para la pantalla */

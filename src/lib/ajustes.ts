@@ -62,6 +62,11 @@ export interface Ajustes {
   /** Dibujo de Nintendo 64 (v0.51.1): rápido (sin la emulación del framebuffer) o completo. Al volver a abrir el juego */
   dibujoN64: DibujoN64
   /**
+   * v0.51.6: el dibujo rápido deja de ser el de por defecto (en algunos juegos no se ve nada o el núcleo
+   * falla). Sin esta marca, lo guardado se pasa una vez a «completo»
+   */
+  migradoDibujo?: boolean
+  /**
    * Mando Bluetooth (v0.50.0): en las consolas de Nintendo, los botones por su nombre (A el de abajo,
    * como en Xbox) o por su sitio (A el de la derecha, como en Nintendo); botones reasignados para mandos
    * que iOS no reconoce del todo (`tabla`, ver `LecturaMando`); y ocultar los de la pantalla al usarlo
@@ -139,7 +144,8 @@ export const POR_DEFECTO: Ajustes = {
   snesAspecto: 'tv',
   resolucionN64: '2',
   resolucionPsx: '1',
-  dibujoN64: 'rapido',
+  dibujoN64: 'completo',
+  migradoDibujo: true,
   mandoFisico: { porEtiqueta: false, ocultarBotones: true },
   filtro: 'ninguno',
   limite30: false,
@@ -159,7 +165,12 @@ const oyentes = new Set<() => void>()
 function cargar(): Ajustes {
   try {
     const t = localStorage.getItem(CLAVE)
-    if (t) return { ...POR_DEFECTO, ...(JSON.parse(t) as Partial<Ajustes>) }
+    if (t) {
+      const leidos = JSON.parse(t) as Partial<Ajustes>
+      // v0.51.6: lo guardado con el dibujo rápido por defecto (v0.51.1 a v0.51.5) vuelve a «completo»
+      if (!leidos.migradoDibujo) Object.assign(leidos, { dibujoN64: 'completo', migradoDibujo: true })
+      return { ...POR_DEFECTO, ...leidos }
+    }
   } catch {
     // sin almacenamiento
   }

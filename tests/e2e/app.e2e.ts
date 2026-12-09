@@ -288,7 +288,7 @@ test('comprobación en el iPhone: marcar, recordar y enviar con el registro (v0.
   // Se recuerda al volver a abrir la app
   await page.reload()
   await page.getByRole('button', { name: 'Ajustes', exact: true }).click()
-  await expect(page.getByRole('button', { name: /^Comprobación en el iPhone/ })).toContainText('2 de 20')
+  await expect(page.getByRole('button', { name: /^Comprobación en el iPhone/ })).toContainText('2 de 21')
   await page.getByRole('button', { name: /^Comprobación en el iPhone/ }).click()
   await expect(page.getByRole('radiogroup', { name: /^Abre un juego donde lo dejaste/ }).getByRole('radio', { name: 'Bien' })).toHaveAttribute('aria-checked', 'true')
   await expect(page.getByRole('textbox', { name: 'Notas de la comprobación' })).toHaveValue('Se para a los 3 segundos')
@@ -2001,6 +2001,14 @@ async function tono(page: Page): Promise<string> {
   return `otro (${r}, ${g}, ${b})`
 }
 
+/** Dibujo rápido de N64, que desde la v0.51.6 no es el de por defecto */
+async function n64Rapido(page: Page) {
+  await page.addInitScript(() => {
+    const a = JSON.parse(localStorage.getItem('puchiemulator-ajustes') ?? '{}')
+    localStorage.setItem('puchiemulator-ajustes', JSON.stringify({ ...a, dibujoN64: 'rapido', migradoDibujo: true }))
+  })
+}
+
 /** La ROM de prueba de N64 dibuja casi todo con el procesador, que solo se ve con todos los efectos (v0.51.1) */
 async function n64Completo(page: Page) {
   await page.addInitScript(() => {
@@ -2102,8 +2110,9 @@ test('Nintendo 64: resolución normal (320 x 240) por juego, y el RDP dibuja igu
   await page.mouse.up()
 })
 
-test('Nintendo 64: dibujo rápido por defecto, sin lo que pinta el procesador, y con todos los efectos en el menú (v0.51.1)', async ({ page, browserName }) => {
+test('Nintendo 64: dibujo rápido, sin lo que pinta el procesador, y con todos los efectos en el menú (v0.51.1)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  await n64Rapido(page)
   await page.goto('/')
   await anadir(page, 'prueba.z64')
   await page.getByRole('button', { name: /prueba, Nintendo 64/ }).first().click()
@@ -2134,6 +2143,7 @@ test('Nintendo 64: dibujo rápido por defecto, sin lo que pinta el procesador, y
 
 test('Nintendo 64: si el dibujo rápido no da imagen, el juego pasa solo a todos los efectos (v0.51.3)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  await n64Rapido(page)
   test.setTimeout(90_000)
   await page.goto('/')
   await anadir(page, 'prueba.z64')
@@ -2154,6 +2164,7 @@ test('Nintendo 64: si el dibujo rápido no da imagen, el juego pasa solo a todos
 
 test('Nintendo 64: si se sale en negro antes del cambio, la próxima vez abre con todos los efectos (v0.51.4)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  await n64Rapido(page)
   test.setTimeout(90_000)
   await page.goto('/')
   await anadir(page, 'prueba.z64')
@@ -2166,6 +2177,19 @@ test('Nintendo 64: si se sale en negro antes del cambio, la próxima vez abre co
   await page.getByRole('button', { name: /prueba, Nintendo 64/ }).first().click()
   await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
   await expect.poll(() => tono(page), { timeout: 30_000 }).toBe('azul')
+  const abierto = await page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Juego abierto').pop()?.x ?? '')
+  expect(abierto).toContain('"dibujo":"completo"')
+})
+
+test('Nintendo 64: con todos los efectos por defecto, también si estaba guardado el rápido de antes (v0.51.6)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  // Ajustes guardados con la v0.51.5: el dibujo rápido de por defecto, sin la marca de la migración
+  await page.addInitScript(() => localStorage.setItem('puchiemulator-ajustes', JSON.stringify({ bienvenidaVista: true, coloresConsola: false, ultimaCopia: Date.now(), dibujoN64: 'rapido' })))
+  await page.goto('/')
+  await anadir(page, 'prueba.z64')
+  await page.getByRole('button', { name: /prueba, Nintendo 64/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
+  await expect.poll(() => tono(page), { timeout: 15_000 }).toBe('azul')
   const abierto = await page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Juego abierto').pop()?.x ?? '')
   expect(abierto).toContain('"dibujo":"completo"')
 })
@@ -2203,7 +2227,7 @@ test('La resolución y el dibujo se aplican al cerrar el menú, en el mismo punt
   expect((await abiertos())[1]).toContain('"resolucion":"960x720"')
   await expect.poll(() => tono(page), { timeout: 15_000 }).toBe('verde')
   // Dibujo rápido: otra vez, sin emular el framebuffer
-  await cambiar('Dibujo de Nintendo 64', 'Rápido')
+  await cambiar('Dibujo de Nintendo 64', 'Rápido (en pruebas)')
   await expect.poll(async () => (await abiertos()).length, { timeout: 30_000 }).toBe(3)
   await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
   expect((await abiertos())[2]).toContain('"dibujo":"rapido"')

@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.51.6",
+    "fecha": "09/12/2026",
+    "cambios": [
+      "Nintendo 64: vuelve «Con todos los efectos» por defecto, también en lo que ya tenías. El dibujo rápido hacía fallar o dejaba en negro algunos juegos.",
+      "«Rápido» sigue en Menú, Pantalla, en pruebas: si un juego falla o no se ve con él, vuelve solo a todos los efectos.",
+      "Si un juego de N64 va lento, prueba la resolución x1."
+    ]
+  },
+  {
     "version": "0.51.5",
     "fecha": "09/12/2026",
     "cambios": [

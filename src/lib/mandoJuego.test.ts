@@ -121,9 +121,9 @@ describe('turbo', () => {
 describe('claveImagen (v0.51.2)', () => {
   it('cambia con la resolución y el dibujo de N64 y la resolución de PlayStation, y no en las demás', () => {
     const a = { ...POR_DEFECTO, mandos: {} }
-    expect(claveImagen(a, 'j', 'n64')).toBe('2|rapido')
-    expect(claveImagen({ ...a, mandos: { j: { resolucionN64: '3' } } }, 'j', 'n64')).toBe('3|rapido')
-    expect(claveImagen({ ...a, mandos: { j: { dibujoN64: 'completo' } } }, 'j', 'n64')).toBe('2|completo')
+    expect(claveImagen(a, 'j', 'n64')).toBe('2|completo')
+    expect(claveImagen({ ...a, mandos: { j: { resolucionN64: '3' } } }, 'j', 'n64')).toBe('3|completo')
+    expect(claveImagen({ ...a, mandos: { j: { dibujoN64: 'rapido' } } }, 'j', 'n64')).toBe('2|rapido')
     expect(claveImagen(a, 'j', 'psx')).not.toBe(claveImagen({ ...a, mandos: { j: { resolucionPsx: '2' } } }, 'j', 'psx'))
     expect(claveImagen({ ...a, mandos: { j: { resolucionN64: '3' } } }, 'j', 'snes')).toBe('')
   })

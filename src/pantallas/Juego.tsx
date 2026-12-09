@@ -267,7 +267,19 @@ export function Juego({ id, reanudar, alSalir }: Props) {
               setPausaFondo(true)
             },
             alFallar: () => {
-              if (!cancelado) setError('El emulador ha fallado. Lo guardado antes del fallo está a salvo: vuelve a abrir el juego.')
+              // Con el dibujo rápido de N64, algunos juegos hacen fallar al núcleo (v0.51.6): ese juego
+              // pasa a todos los efectos para la próxima vez
+              const rapido = abiertoCon.current?.sistema === 'n64' && abiertoCon.current.clave.endsWith('|rapido')
+              if (rapido) {
+                registrar('aviso', 'Fallo con el dibujo rápido: el juego pasa a todos los efectos')
+                cambiarMandoJuego(juego.id, { dibujoN64: 'completo' })
+              }
+              if (!cancelado)
+                setError(
+                  rapido
+                    ? 'El emulador ha fallado con el dibujo rápido. Lo guardado antes del fallo está a salvo: vuelve a abrir el juego, ya con todos los efectos.'
+                    : 'El emulador ha fallado. Lo guardado antes del fallo está a salvo: vuelve a abrir el juego.',
+                )
             },
           })
         // La última vez que se intentó seguir donde se dejó, la página se cayó: sin ese punto
@@ -318,7 +330,7 @@ export function Juego({ id, reanudar, alSalir }: Props) {
           // Nintendo 64: si había lista de sombreadores de la vez anterior (v0.40.0)
           ...(creada.juego.sistema === 'n64' ? { sombreadores: creada.sombreadoresAlAbrir > 0 } : {}),
           // Resolución de N64 y PlayStation (v0.50.0)
-          ...(juego.sistema === 'n64' ? { resolucion: medidaN64(controlesDe(ajustesRef.current, juego.id).resolucionN64), dibujo: controlesDe(ajustesRef.current, juego.id).dibujoN64 ?? 'rapido' } : {}),
+          ...(juego.sistema === 'n64' ? { resolucion: medidaN64(controlesDe(ajustesRef.current, juego.id).resolucionN64), dibujo: controlesDe(ajustesRef.current, juego.id).dibujoN64 === 'rapido' ? 'rapido' : 'completo' } : {}),
           ...(juego.sistema === 'psx' ? { resolucion: controlesDe(ajustesRef.current, juego.id).resolucionPsx === '2' ? 'x2' : 'x1' } : {}),
           ms: { leer: msLeer, ...creada.tiempos, total: Math.round(performance.now() - t0) },
           // Retraso del sonido: la cola de la app y la salida del iPhone (v0.50.1)
