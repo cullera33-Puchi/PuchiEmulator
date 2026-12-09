@@ -34,5 +34,20 @@ export function opcionesPsx(v: ResolucionPsx | string | undefined): Record<strin
   return { pcsx_rearmed_neon_enhancement_enable: v === '2' ? 'enabled' : 'disabled' }
 }
 
+/**
+ * Dibujo de Nintendo 64 (v0.51.1): «rápido» sin la emulación del framebuffer de GLideN64 (cada
+ * fotograma se dibujaba en una imagen intermedia y se copiaba a la pantalla; en el Safari del iPhone
+ * cada orden de WebGL pasa por otro proceso, y eso dejaba la página a unos 20 refrescos y el juego a
+ * 15 imágenes por segundo) o «completo», con todos los efectos (menús de pausa con el juego de fondo,
+ * fotos dentro del juego, algunas transiciones). Al volver a abrir el juego.
+ */
+export type DibujoN64 = 'rapido' | 'completo'
+export function opcionesDibujoN64(v: DibujoN64 | string | undefined): Record<string, string> {
+  // Con todos los efectos no se manda nada: el núcleo emula el framebuffer por defecto, y así la memoria
+  // del núcleo queda como antes (con la opción puesta, la imagen que la ROM de prueba pinta con el
+  // procesador se quedaba parada tras cargar un estado; el juego seguía)
+  return v === 'completo' ? {} : { 'mupen64plus-EnableFBEmulation': 'False' }
+}
+
 /** «x1,25» para la pantalla */
 export const etiquetaFactor = (f: string) => `x${f.replace('.', ',')}`

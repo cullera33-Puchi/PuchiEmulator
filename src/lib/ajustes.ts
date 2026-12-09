@@ -2,7 +2,7 @@
  * Preferencias del usuario. Son comodidades de este iPhone, así que van en localStorage; si no
  * está disponible, la app funciona con los valores por defecto.
  */
-import type { ResolucionN64, ResolucionPsx } from './resolucion'
+import type { DibujoN64, ResolucionN64, ResolucionPsx } from './resolucion'
 import { useSyncExternalStore } from 'react'
 import type { Sistema } from './sistemas'
 import type { IdTema, PaletaGb } from './temas'
@@ -59,6 +59,8 @@ export interface Ajustes {
   resolucionN64: ResolucionN64
   /** Resolución de PlayStation (v0.50.0): la de la consola o el doble en 3D. Al volver a abrir el juego */
   resolucionPsx: ResolucionPsx
+  /** Dibujo de Nintendo 64 (v0.51.1): rápido (sin la emulación del framebuffer) o completo. Al volver a abrir el juego */
+  dibujoN64: DibujoN64
   /**
    * Mando Bluetooth (v0.50.0): en las consolas de Nintendo, los botones por su nombre (A el de abajo,
    * como en Xbox) o por su sitio (A el de la derecha, como en Nintendo); botones reasignados para mandos
@@ -137,6 +139,7 @@ export const POR_DEFECTO: Ajustes = {
   snesAspecto: 'tv',
   resolucionN64: '2',
   resolucionPsx: '1',
+  dibujoN64: 'rapido',
   mandoFisico: { porEtiqueta: false, ocultarBotones: true },
   filtro: 'ninguno',
   limite30: false,

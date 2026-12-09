@@ -7,7 +7,7 @@ import { BedDouble, BookOpen, Check, ChevronRight, Disc, RotateCw, Wind, FastFor
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Mando } from '../componentes/Mando'
 import { Hoja, Interruptor, Segmentado, useInterfaz } from '../componentes/Interfaz'
-import { medidaN64, opcionesPsx } from '../lib/resolucion'
+import { medidaN64, opcionesDibujoN64, opcionesPsx } from '../lib/resolucion'
 import { bit, TECLAS } from '../emulador/botones'
 import { cargaAutoFallida, MANDO_DUALSHOCK, Sesion, type EventoMando } from '../emulador/sesion'
 import { useNavegarConMando } from '../lib/navegarMando'
@@ -182,7 +182,9 @@ export function Juego({ id, reanudar, alSalir }: Props) {
               mgba_color_correction: controlesDe(ajustesRef.current, juego.id).coloresConsola ? 'Auto' : 'OFF',
               // Nintendo 64 (v0.34.0): resolución con la que dibuja; el lienzo del núcleo se crea a esa medida
               // (desde la v0.50.0, de x1 a x3)
-              ...(juego.sistema === 'n64' ? { 'mupen64plus-43screensize': medidaN64(controlesDe(ajustesRef.current, juego.id).resolucionN64) } : {}),
+              ...(juego.sistema === 'n64'
+                ? { 'mupen64plus-43screensize': medidaN64(controlesDe(ajustesRef.current, juego.id).resolucionN64), ...opcionesDibujoN64(controlesDe(ajustesRef.current, juego.id).dibujoN64) }
+                : {}),
               // PlayStation (v0.38.0): L1, R1 y Select a la vez hacen de botón ANALOG del DualShock; y la
               // resolución, la de la consola o el doble en 3D (v0.50.0)
               ...(juego.sistema === 'psx' ? { pcsx_rearmed_analog_combo: 'l1+r1+select', ...opcionesPsx(controlesDe(ajustesRef.current, juego.id).resolucionPsx) } : {}),
@@ -240,7 +242,7 @@ export function Juego({ id, reanudar, alSalir }: Props) {
           // Nintendo 64: si había lista de sombreadores de la vez anterior (v0.40.0)
           ...(creada.juego.sistema === 'n64' ? { sombreadores: creada.sombreadoresAlAbrir > 0 } : {}),
           // Resolución de N64 y PlayStation (v0.50.0)
-          ...(juego.sistema === 'n64' ? { resolucion: medidaN64(controlesDe(ajustesRef.current, juego.id).resolucionN64) } : {}),
+          ...(juego.sistema === 'n64' ? { resolucion: medidaN64(controlesDe(ajustesRef.current, juego.id).resolucionN64), dibujo: controlesDe(ajustesRef.current, juego.id).dibujoN64 ?? 'rapido' } : {}),
           ...(juego.sistema === 'psx' ? { resolucion: controlesDe(ajustesRef.current, juego.id).resolucionPsx === '2' ? 'x2' : 'x1' } : {}),
           ms: { leer: msLeer, ...creada.tiempos, total: Math.round(performance.now() - t0) },
           // Retraso del sonido: la cola de la app y la salida del iPhone (v0.50.1)

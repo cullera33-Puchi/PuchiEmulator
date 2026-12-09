@@ -553,7 +553,9 @@ export class Sesion {
     // al volver a 45 o más. Con margen (v0.42.3): con 40 se encendía y apagaba cada segundo en la DS,
     // con la pantalla del iPhone entre 40 y 80
     const hz = this.refresco.ms ? 1000 / this.refresco.ms : 60
-    const lenta = this.pantallaLenta ? hz < 45 : hz <= 32
+    // Solo cuando la pantalla va de verdad a unos 30 Hz (v0.51.1): con la N64, la página se quedaba a 15
+    // o 22 refrescos por la tarjeta gráfica y el ahorro se encendía y apagaba sin ser el modo de bajo consumo
+    const lenta = this.pantallaLenta ? hz < 45 : hz >= 27 && hz <= 32
     if (lenta !== this.pantallaLenta) {
       this.pantallaLenta = lenta
       registrar('info', 'Ahorro automático', { activo: lenta, pantallaHz: Math.round(1000 / (this.refresco.ms || 1000 / 60)) })
@@ -858,6 +860,8 @@ export class Sesion {
           sinPulso: m.sinPulso,
           viejos: h.viejos,
           relevos: h.relevos,
+          // El mayor hueco del hilo entre tandas (v0.51.1)
+          huecoMax: Math.round(h.huecoMax),
           cortesSonido: h.cortesSonido + this.tomarCortes(),
           colaMs: h.colaMs,
           entradas: m.entradas,

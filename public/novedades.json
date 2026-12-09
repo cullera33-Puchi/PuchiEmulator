@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.51.1",
+    "fecha": "09/12/2026",
+    "cambios": [
+      "Nintendo 64 más fluida: dibujo «Rápido» por defecto, que pide la mitad a la tarjeta gráfica.",
+      "Si en un juego ves algo en negro o falta un efecto, pon «Con todos los efectos» en Menú, Pantalla.",
+      "El ahorro de batería automático ya no se enciende solo con la Nintendo 64."
+    ]
+  },
+  {
     "version": "0.51.0",
     "fecha": "09/12/2026",
     "cambios": [

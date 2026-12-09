@@ -56,6 +56,12 @@ export interface MedidaRitmo {
   /** Veces que la cola del sonido se ha quedado vacía y lo que tenía de media, en ms (v0.49.0) */
   cortesSonido: number
   colaMs: number
+  /**
+   * El mayor hueco entre el final de una tanda y el principio de la siguiente, en ms (v0.51.1). Si es
+   * mucho mayor que el ritmo de la consola, el hilo está parado fuera de los fotogramas (con la N64,
+   * esperando a la tarjeta gráfica)
+   */
+  huecoMax: number
 }
 
 /** Una tanda que tarda más que esto se nota como un parón */
@@ -156,7 +162,7 @@ export class SonidoHilo {
   }
 }
 
-const medidaVacia = (): MedidaRitmo => ({ ms: 0, tandas: 0, fotogramas: 0, imagenes: 0, trabajo: 0, pintar: 0, maximo: 0, largos: 0, parones: 0, perdidos: 0, pulsos: 0, distintas: 0, conSonido: 0, relevos: 0, viejos: 0, cortesSonido: 0, colaMs: 0 })
+const medidaVacia = (): MedidaRitmo => ({ ms: 0, tandas: 0, fotogramas: 0, imagenes: 0, trabajo: 0, pintar: 0, maximo: 0, largos: 0, parones: 0, perdidos: 0, pulsos: 0, distintas: 0, conSonido: 0, relevos: 0, viejos: 0, cortesSonido: 0, colaMs: 0, huecoMax: 0 })
 
 export class RitmoPropio {
   private activo = false
@@ -218,6 +224,7 @@ export class RitmoPropio {
   }
 
   parar(): void {
+    this.finTanda = 0
     if (this.activo) this.msActivos += performance.now() - this.desdeActivo
     this.activo = false
     this.ultimoPulso = -Infinity
@@ -380,7 +387,20 @@ export class RitmoPropio {
     this.temporizador = setTimeout(this.tick, Math.max(0, siguiente - performance.now()))
   }
 
+  /** Cuándo acabó la última tanda (v0.51.1) */
+  private finTanda = 0
+
   private hacer(n: number, paso: number, porPulso: boolean): void {
+    const inicio = performance.now()
+    if (this.finTanda && inicio - this.finTanda > this.medida.huecoMax) this.medida.huecoMax = inicio - this.finTanda
+    try {
+      this.hacerTanda(n, paso, porPulso)
+    } finally {
+      this.finTanda = performance.now()
+    }
+  }
+
+  private hacerTanda(n: number, paso: number, porPulso: boolean): void {
     // Ahorrar batería: si aún no toca imagen, no se pinta ni se saca del lienzo (v0.36.0). Tampoco si la
     // página no ha recibido las anteriores (v0.43.0); si en un segundo no confirma ninguna, se prueba otra
     const ahora = performance.now()

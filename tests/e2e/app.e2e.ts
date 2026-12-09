@@ -2001,8 +2001,17 @@ async function tono(page: Page): Promise<string> {
   return `otro (${r}, ${g}, ${b})`
 }
 
+/** La ROM de prueba de N64 dibuja casi todo con el procesador, que solo se ve con todos los efectos (v0.51.1) */
+async function n64Completo(page: Page) {
+  await page.addInitScript(() => {
+    const a = JSON.parse(localStorage.getItem('puchiemulator-ajustes') ?? '{}')
+    localStorage.setItem('puchiemulator-ajustes', JSON.stringify({ ...a, dibujoN64: 'completo' }))
+  })
+}
+
 test('Nintendo 64 (en pruebas): palanca, A, botones C, Z, estados y partida guardada (v0.32.0)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  await n64Completo(page)
   await page.goto('/')
   await anadir(page, 'prueba.z64')
   await expect(page.getByRole('heading', { name: 'Nintendo 64' })).toBeVisible()
@@ -2081,7 +2090,7 @@ test('Nintendo 64 (en pruebas): palanca, A, botones C, Z, estados y partida guar
 
 test('Nintendo 64: resolución normal (320 x 240) por juego, y el RDP dibuja igual (v0.34.0)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
-  await page.addInitScript(() => localStorage.setItem('puchiemulator-ajustes', JSON.stringify({ bienvenidaVista: true, coloresConsola: false, ultimaCopia: Date.now(), resolucionN64: 'normal' })))
+  await page.addInitScript(() => localStorage.setItem('puchiemulator-ajustes', JSON.stringify({ bienvenidaVista: true, coloresConsola: false, ultimaCopia: Date.now(), resolucionN64: 'normal', dibujoN64: 'completo' })))
   await page.goto('/')
   await anadir(page, 'prueba.z64')
   await page.getByRole('button', { name: /prueba, Nintendo 64/ }).first().click()
@@ -2093,10 +2102,39 @@ test('Nintendo 64: resolución normal (320 x 240) por juego, y el RDP dibuja igu
   await page.mouse.up()
 })
 
+test('Nintendo 64: dibujo rápido por defecto, sin lo que pinta el procesador, y con todos los efectos en el menú (v0.51.1)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  await page.goto('/')
+  await anadir(page, 'prueba.z64')
+  await page.getByRole('button', { name: /prueba, Nintendo 64/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
+  const abierto = await page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Juego abierto').pop())
+  expect(abierto?.x).toContain('"dibujo":"rapido"')
+  // Lo que la ROM pinta con el procesador no se ve; lo del RDP, sí
+  await page.waitForTimeout(1500)
+  expect(await tono(page)).toBe('negro')
+  // Guardar y cargar un estado antes de dibujar: el juego sigue y el RDP dibuja después
+  await page.getByRole('button', { name: 'Guardar rápido' }).click()
+  await expect(page.getByText(/Guardado rápido/)).toBeVisible({ timeout: 15_000 })
+  await page.getByRole('button', { name: 'Cargar rápido' }).click()
+  await expect(page.getByText('Guardado rápido cargado')).toBeVisible({ timeout: 15_000 })
+  await page.waitForTimeout(1000)
+  await pulsar(page, 'B')
+  await expect.poll(() => tono(page), { timeout: 15_000 }).toBe('cian')
+  await page.mouse.up()
+  // En el menú del juego, Pantalla: «Con todos los efectos» vuelve a enseñar lo del procesador
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: /^Pantalla/ }).click()
+  const grupo = page.getByRole('radiogroup', { name: 'Dibujo de Nintendo 64' })
+  await expect(grupo.getByRole('radio', { name: 'Rápido' })).toHaveAttribute('aria-checked', 'true')
+  await grupo.getByRole('radio', { name: 'Con todos los efectos' }).click()
+  await expect(grupo.getByRole('radio', { name: 'Con todos los efectos' })).toHaveAttribute('aria-checked', 'true')
+})
+
 test('Nintendo 64 a x3 (960 x 720) y PlayStation al doble en 3D, por juego (v0.50.0)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
   test.setTimeout(120_000)
-  await page.addInitScript(() => localStorage.setItem('puchiemulator-ajustes', JSON.stringify({ bienvenidaVista: true, coloresConsola: false, ultimaCopia: Date.now(), resolucionN64: '3', resolucionPsx: '2' })))
+  await page.addInitScript(() => localStorage.setItem('puchiemulator-ajustes', JSON.stringify({ bienvenidaVista: true, coloresConsola: false, ultimaCopia: Date.now(), resolucionN64: '3', resolucionPsx: '2', dibujoN64: 'completo' })))
   await page.goto('/')
   await anadir(page, 'prueba.z64')
   await page.getByRole('button', { name: /prueba, Nintendo 64/ }).first().click()
@@ -2125,6 +2163,7 @@ test('Nintendo 64 a x3 (960 x 720) y PlayStation al doble en 3D, por juego (v0.5
 
 test('Nintendo 64: la lista de sombreadores se guarda por juego y se prepara al abrir (v0.40.0)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  await n64Completo(page)
   await page.goto('/')
   await anadir(page, 'prueba.z64')
   await page.getByRole('button', { name: /prueba, Nintendo 64/ }).first().click()

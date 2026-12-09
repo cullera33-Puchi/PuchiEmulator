@@ -1,5 +1,15 @@
 # Cambios
 
+## 0.51.1 (09/12/2026)
+
+Registro del usuario con un juego real de Nintendo 64 (v0.50.2, resolución x2): el núcleo va sobrado (unos 3 ms por fotograma), pero cada tanda tardaba de 11 a 13 ms, el juego enseñaba unas 15 imágenes por segundo, la página se quedaba a unos 20 refrescos (con medidas de 15 a 181 Hz), el ahorro automático se encendía y apagaba y el sonido se cortaba de 18 a 52 veces cada 30 s. El cuello de botella es la tarjeta gráfica: en el Safari del iPhone cada orden de WebGL pasa al proceso de la GPU, y la emulación del framebuffer de GLideN64 dibuja cada fotograma en una imagen intermedia y la copia.
+
+- Dibujo de Nintendo 64 por juego (`dibujoN64` en `CLAVES_PANTALLA`, `opcionesDibujoN64` en `src/lib/resolucion.ts`): «Rápido», por defecto, sin la emulación del framebuffer (`mupen64plus-EnableFBEmulation` a False), o «Con todos los efectos», como hasta ahora (no se manda la opción). Medido con la ROM de prueba dibujando con el RDP: 9,7 ms por fotograma frente a 14,6, la mitad de tiempo de pintar (6,2 frente a 13,6 ms) y 2 fotogramas perdidos frente a 46 cada 10 s. Lo que el juego pinta con el procesador no se ve en «Rápido» (algunas pantallas de inicio y vídeos) y se pierden efectos que leen la imagen (el fondo de un menú de pausa, fotos dentro del juego, alguna transición). Se aplica al volver a abrir el juego. «Juego abierto» lleva `dibujo`.
+- Ahorro automático solo con la pantalla entre 27 y 32 refrescos (el modo de bajo consumo del iPhone): con la N64, la página bajaba a 15 o 22 por la tarjeta gráfica y lo encendía sin serlo.
+- «Rendimiento» lleva `huecoMax`: el mayor hueco del hilo entre tandas, para ver si se queda esperando fuera de los fotogramas.
+- Fila 34 de la hoja de ruta (estados de N64 que no cargan según la memoria del núcleo): tras cargar el estado, el juego sigue y el RDP dibuja; lo que se queda parado es la imagen que la ROM de prueba pinta con el procesador, con la emulación del framebuffer. Los juegos reales dibujan con el RDP. Por eso «Con todos los efectos» no manda la opción: con ella, la prueba de siempre falla.
+- Pruebas: dibujo rápido por defecto, con un estado guardado y cargado antes de dibujar con el RDP, y «Con todos los efectos» en el menú; las pruebas de N64 que miran lo que pinta el procesador van con todos los efectos. Comprobación en el iPhone: punto `n64-rapido`.
+
 ## 0.51.0 (09/12/2026)
 
 Trucos en PlayStation, pedidos por el usuario antes de la Neo Geo, con prioridad para los juegos de rol.
