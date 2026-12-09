@@ -46,6 +46,7 @@ export const COMPROBACION: GrupoComprobacion[] = [
     puntos: [
       { id: 'psx', texto: 'PlayStation: juega un minuto. La imagen no se encoge y el juego va a su velocidad.' },
       { id: 'psx-juntar', texto: 'PlayStation: en la biblioteca, «Juntar los discos» deja Koudelka y Parasite Eve como un juego cada uno; en el menú del juego, «Disco» cambia de disco.' },
+      { id: 'psx-libcrypt', texto: 'PlayStation, Final Fantasy IX: añade con «+» los ficheros .sbi de sus discos, con el mismo nombre que cada disco. ¿Arranca y pasa de la primera pantalla?' },
       { id: 'n64-sin-imagen', texto: 'Nintendo 64: abre el juego que se quedaba parpadeando. A los pocos segundos debe avisar y verse con «Con todos los efectos». En el otro, ¿va más fluido con «Rápido»? ¿Falta algún efecto?' },
       { id: 'resolucion-al-momento', texto: 'Nintendo 64 o PlayStation: en Menú, Pantalla, cambia la resolución y cierra el menú. El juego se vuelve a abrir solo y sigue en el mismo punto. ¿Se nota el cambio y va a su velocidad?' },
       { id: 'ds-seguir', texto: 'Nintendo DS: abre donde lo dejaste y no sale «El emulador ha fallado».' },

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { agruparDiscos, cueParaBin, discosQueFaltan, esChd, esPbp, esSectorCd, ficherosDeGrupo, ficherosDelCue, listaDeDiscos, numeroDeDisco, numerosDeDisco, pareceDePlayStation, planJuntar, reescribirCue, seLeeEntero, type Disco } from './discos'
+import { agruparDiscos, destinoSbi, tieneSbi, cueParaBin, discosQueFaltan, esChd, esPbp, esSectorCd, ficherosDeGrupo, ficherosDelCue, listaDeDiscos, numeroDeDisco, numerosDeDisco, pareceDePlayStation, planJuntar, reescribirCue, seLeeEntero, type Disco } from './discos'
 import { Sha1 } from './sha1'
 
 const fixture = (n: string) => new Uint8Array(readFileSync(new URL(`../../tests/fixtures/${n}`, import.meta.url)))
@@ -216,5 +216,49 @@ describe('discos de PlayStation', () => {
     expect(plan.disco.ficheros).toEqual(['pista1.bin', 'disco.cue', 'disco-n1-pista1.bin', 'disco-n3-pista1.bin', 'disco-n1.cue', 'disco-n3.cue', 'discos.m3u'])
     // Con todo ya dentro, no hay nada que hacer
     expect(planJuntar(plan.disco, 'Juego (Disc 2).cue', discos[0])).toBeNull()
+  })
+})
+
+describe('LibCrypt: el .sbi junto a su disco (v0.51.5)', () => {
+  const sbi = (n: string) => fichero(n, new Uint8Array([0x53, 0x42, 0x49, 0, 1, 2, 3]))
+  const cue = (n: string, bin: string) => fichero(n, `FILE "${bin}" BINARY\r\n  TRACK 01 MODE2/2352\r\n    INDEX 01 00:00:00\r\n`)
+
+  it('va con el disco del mismo nombre, con el nombre del fichero que abre el núcleo, y no cambia el SHA-1', async () => {
+    const bin = fichero('Juego (Spain).bin', fixture('prueba-psx.bin'))
+    const sin = await agruparDiscos([cue('Juego (Spain).cue', 'Juego (Spain).bin'), bin])
+    const con = await agruparDiscos([cue('Juego (Spain).cue', 'Juego (Spain).bin'), bin, sbi('Juego (Spain).sbi')])
+    expect(con.sbis).toEqual([])
+    const g = con.discos[0]
+    const escrito = g.textos.find((t) => t.nombre === 'disco.sbi')
+    expect(escrito?.contenido).toBeInstanceOf(Uint8Array)
+    expect(ficherosDeGrupo(g).nombres).toContain('disco.sbi')
+    // Los datos del disco (lo que forma el identificador) son los mismos
+    expect(g.datos).toEqual(sin.discos[0].datos)
+  })
+
+  it('con varios discos, cada uno el suyo; un .sbi sin disco queda aparte', async () => {
+    const d1 = fichero('FF (Disc 1).chd', fixture('prueba-psx.chd'))
+    const d2 = fichero('FF (Disc 2).chd', fixture('prueba-psx.chd'))
+    const r = await agruparDiscos([d1, d2, sbi('FF (Disc 2).sbi'), sbi('Otro (Disc 1).sbi')])
+    expect(r.discos).toHaveLength(1)
+    expect(r.discos[0].textos.map((t) => t.nombre)).toContain('disco2.sbi')
+    expect(r.discos[0].textos.map((t) => t.nombre)).not.toContain('disco1.sbi')
+    expect(r.sbis.map((f) => f.name)).toEqual(['Otro (Disc 1).sbi'])
+  })
+
+  it('un .sbi elegido solo va al disco de su número del juego de ese nombre', () => {
+    const varios: Disco = { carpeta: 'a', principal: 'discos.m3u', ficheros: ['disco1.cue', 'disco2.chd', 'discos.m3u'], discos: 2, actual: 0, lista: ['disco1.cue', 'disco2.chd'], numeros: [1, 2], base: 'final fantasy ix (spain)' }
+    const uno: Disco = { carpeta: 'b', principal: 'disco.chd', ficheros: ['disco.chd'] }
+    const juegos = [
+      { id: 'x', nombreFichero: 'Final Fantasy IX (Spain) (Disc 1).cue', disco: varios },
+      { id: 'y', nombreFichero: 'Vagrant Story (Europe).chd', disco: uno },
+    ]
+    expect(destinoSbi(juegos, 'Final Fantasy IX (Spain) (Disc 2).sbi')).toEqual({ juego: juegos[0], sbi: 'disco2.sbi' })
+    expect(destinoSbi(juegos, 'final fantasy ix (spain) (disc 1).sbi')).toEqual({ juego: juegos[0], sbi: 'disco1.sbi' })
+    expect(destinoSbi(juegos, 'Vagrant Story (Europe).sbi')).toEqual({ juego: juegos[1], sbi: 'disco.sbi' })
+    expect(destinoSbi(juegos, 'Final Fantasy IX (Spain) (Disc 3).sbi')).toBeNull()
+    expect(destinoSbi(juegos, 'Otro.sbi')).toBeNull()
+    expect(tieneSbi({ ...varios, ficheros: [...varios.ficheros, 'disco2.sbi'] }, 'disco2.chd')).toBe(true)
+    expect(tieneSbi(varios, 'disco1.cue')).toBe(false)
   })
 })

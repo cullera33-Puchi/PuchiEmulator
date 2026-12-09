@@ -5,9 +5,9 @@
 import { useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { leerAjustes } from '../lib/ajustes'
-import { pedirPersistencia } from '../lib/almacen'
+import { actualizarJuego, leerJuego, listarJuegos, pedirPersistencia } from '../lib/almacen'
 import { anadirDisco, anadirFichero, type ResultadoAnadir } from '../lib/biblioteca'
-import { agruparDiscos, seLeeEntero, type GrupoDisco } from '../lib/discos'
+import { agruparDiscos, anadirSbi, destinoSbi, seLeeEntero, type GrupoDisco } from '../lib/discos'
 import { buscarCaratulasPendientes } from '../lib/caratulasAuto'
 import { plural } from '../lib/formato'
 import { registrar } from '../lib/registro'
@@ -51,12 +51,14 @@ export function useAnadirJuegos(alTerminar: () => void | Promise<void>, desde?: 
     setAnadiendo('Añadiendo…')
     let discos: GrupoDisco[] = []
     let resto: File[] = []
+    let sbis: File[] = []
     try {
       // Discos de PlayStation (v0.37.0): el CUE con sus BIN, el CHD o un BIN suelto. Se copian al iPhone
       // por trozos, sin leerlos enteros a la memoria
       const grupos = await agruparDiscos(Array.from(ficheros))
       discos = grupos.discos
       resto = grupos.resto
+      sbis = grupos.sbis
       for (const n of grupos.incompletos) fallidos.push(`${n} (falta su .bin: elígelos juntos)`)
       for (const n of grupos.sinHoja) fallidos.push(`${n} (falta su .cue: elígelos juntos)`)
     } catch (e) {
@@ -96,6 +98,32 @@ export function useAnadirJuegos(alTerminar: () => void | Promise<void>, desde?: 
         if (/no cabe/i.test(mensaje)) sinEspacio = true
         fallidos.push(g.nombreFichero)
       }
+    }
+    // Ficheros .sbi elegidos solos (v0.51.5): van al disco del mismo nombre de un juego que ya está
+    if (sbis.length) {
+      const juegos = (await listarJuegos()).filter((j) => j.sistema === 'psx')
+      const porJuego = new Map<string, number>()
+      for (const f of sbis) {
+        const destino = destinoSbi(juegos, f.name)
+        if (!destino?.juego.disco) {
+          fallidos.push(`${f.name} (no hay ningún disco de PlayStation con ese nombre: llámalo como el disco)`)
+          continue
+        }
+        try {
+          const ficha = (await leerJuego(destino.juego.id)) ?? destino.juego
+          const disco = await anadirSbi(ficha.disco ?? destino.juego.disco, destino.sbi, f)
+          const nueva = { ...ficha, disco }
+          await actualizarJuego(nueva)
+          // Con varios .sbi del mismo juego, el siguiente parte de este
+          juegos.splice(juegos.indexOf(destino.juego), 1, nueva)
+          porJuego.set(destino.juego.nombre, (porJuego.get(destino.juego.nombre) ?? 0) + 1)
+          registrar('info', 'Fichero .sbi añadido', { discos: disco.discos ?? 1 })
+        } catch (e) {
+          registrar('error', 'No se pudo añadir un .sbi', (e as Error)?.message)
+          fallidos.push(f.name)
+        }
+      }
+      for (const [nombre, n] of porJuego) juntados.push(`${n === 1 ? 'protección del disco añadida' : `protección de ${n} discos añadida`} a «${nombre}»`)
     }
     for (const [i, f] of resto.entries()) {
       setAnadiendo(total > 1 ? `Añadiendo ${discos.length + i + 1} de ${total}…` : 'Añadiendo…')

@@ -1,5 +1,13 @@
 # Cambios
 
+## 0.51.5 (09/12/2026)
+
+Registro del usuario: un juego de PlayStation no arranca (`imagenesSeg` 0, 10 ms por fotograma). El código del disco es SLES02969, Final Fantasy IX en español, que lleva la protección LibCrypt de algunos discos europeos: sin los datos de la protección (un fichero .sbi, de unos KB, junto al disco) no arranca o se cuelga. PCSX ReARMed lo detecta (`check_unsatisfied_libcrypt`) y sabe leer el .sbi que esté junto al fichero que abre, con su mismo nombre, en CUE, CHD o BIN; la app no lo aceptaba.
+
+- Los .sbi se eligen con «+» como los discos. Con su disco a la vez, van con él (`DiscoSuelto.sbi`, por el nombre sin extensión) y se guardan como el fichero que abre el núcleo con .sbi («disco.sbi», «disco2.sbi», «disco-n2.sbi»). Solos, van al disco con su número del juego de ese nombre, o al juego de un disco con ese nombre (`destinoSbi`, `anadirSbi`); si no hay ninguno, se dice. No forman parte del SHA-1: el juego conserva su identificador, su tarjeta y sus estados. El hilo de los discos escribe datos además de textos (`FicheroEscrito`).
+- Aviso al abrir un disco con LibCrypt sin su .sbi (`src/lib/libcrypt.ts`, la lista de PCSX ReARMed; «Disco con LibCrypt sin su .sbi» en el registro).
+- Pruebas: .sbi con su disco y sin cambiar el SHA-1, con varios discos, elegido solo, sin disco de ese nombre, y el juego abre con él; la lista de LibCrypt. Comprobación en el iPhone: `psx-libcrypt`.
+
 ## 0.51.4 (09/12/2026)
 
 Registro del usuario con la v0.51.3: probó varios juegos de N64 abriéndolos y cerrándolos a los 6 u 8 s. Con el dibujo rápido, uno va a 37 imágenes por segundo y otro sigue en negro (`imagenesSeg` 0), pero el cambio automático no saltaba porque el juego se cerraba antes de los 6 s. Además, la vez siguiente la app se saltó el punto donde se dejó («La última vez no se pudo seguir donde se dejó»): la marca de «cargando el punto donde se dejó» se quitaba al llegar 120 imágenes y, sin imágenes, se quedaba puesta si el cierre no llegaba a quitarla.

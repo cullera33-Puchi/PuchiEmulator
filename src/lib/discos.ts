@@ -35,8 +35,11 @@ export interface GrupoDisco {
   datos: File[]
   /** Nombre con el que se guarda cada uno de `datos` */
   nombres: string[]
-  /** Hojas que escribe la app: los CUE con los nombres nuevos y, con varios discos, la lista .m3u */
-  textos: { nombre: string; contenido: string }[]
+  /**
+   * Lo que escribe la app: los CUE con los nombres nuevos, con varios discos la lista .m3u y, desde la
+   * v0.51.5, el .sbi de los discos con LibCrypt. No forma el SHA-1
+   */
+  textos: FicheroEscrito[]
   /** El fichero que abre el núcleo */
   principal: string
   discos: number
@@ -54,6 +57,12 @@ export interface GrupoDisco {
 }
 
 export const CARPETA_DISCOS = 'discos'
+
+/** Un fichero que escribe la app en la carpeta del disco: una hoja (texto) o un .sbi (datos, v0.51.5) */
+export interface FicheroEscrito {
+  nombre: string
+  contenido: string | Uint8Array
+}
 
 /** Inicio de un sector de CD en bruto (2352 bytes): 00, diez FF y 00 */
 export function esSectorCd(b: Uint8Array): boolean {
@@ -145,14 +154,18 @@ export interface DiscoSuelto {
   nombresCue?: string[]
   /** No parece de PlayStation (v0.47.0) */
   noPsx?: boolean
+  /** Su .sbi (v0.51.5): los datos de la protección LibCrypt de algunos discos europeos */
+  sbi?: Uint8Array
 }
 
 /** Los ficheros con que se guarda un disco suelto y el que se abre, con un prefijo («disco2») */
-function nombresDeParte(p: DiscoSuelto, prefijo: string, conPrefijoEnPistas: boolean): { datos: File[]; nombres: string[]; texto?: { nombre: string; contenido: string }; principal: string } {
-  if (p.tipo !== 'cue') return { datos: [p.datos[0]], nombres: [`${prefijo}.${p.tipo}`], principal: `${prefijo}.${p.tipo}` }
+function nombresDeParte(p: DiscoSuelto, prefijo: string, conPrefijoEnPistas: boolean): { datos: File[]; nombres: string[]; texto?: FicheroEscrito; sbi?: FicheroEscrito; principal: string } {
+  // El núcleo busca el .sbi junto al fichero que abre, con su mismo nombre (v0.51.5; el PBP, no)
+  const sbi = p.sbi && p.tipo !== 'pbp' ? { nombre: `${prefijo}.sbi`, contenido: p.sbi } : undefined
+  if (p.tipo !== 'cue') return { datos: [p.datos[0]], nombres: [`${prefijo}.${p.tipo}`], sbi, principal: `${prefijo}.${p.tipo}` }
   const pistas = p.datos.map((_, n) => (conPrefijoEnPistas ? `${prefijo}-pista${n + 1}.bin` : `pista${n + 1}.bin`))
   const cambios = new Map(p.nombresCue!.map((n, k) => [n.toLowerCase(), pistas[k]]))
-  return { datos: p.datos, nombres: pistas, texto: { nombre: `${prefijo}.cue`, contenido: reescribirCue(p.cue!, cambios) }, principal: `${prefijo}.cue` }
+  return { datos: p.datos, nombres: pistas, texto: { nombre: `${prefijo}.cue`, contenido: reescribirCue(p.cue!, cambios) }, sbi, principal: `${prefijo}.cue` }
 }
 
 /**
@@ -186,13 +199,14 @@ function montarGrupo(partes: { numero: number | null; suelto: DiscoSuelto }[]): 
   const varios = partes.length > 1
   const datos: File[] = []
   const nombres: string[] = []
-  const textos: { nombre: string; contenido: string }[] = []
+  const textos: FicheroEscrito[] = []
   const principales: string[] = []
   partes.forEach(({ suelto: p }, i) => {
     const r = nombresDeParte(p, varios ? `disco${i + 1}` : 'disco', varios)
     datos.push(...r.datos)
     nombres.push(...r.nombres)
     if (r.texto) textos.push(r.texto)
+    if (r.sbi) textos.push(r.sbi)
     principales.push(r.principal)
   })
   if (varios) textos.push({ nombre: 'discos.m3u', contenido: principales.join('\n') + '\n' })
@@ -221,11 +235,15 @@ function montarGrupo(partes: { numero: number | null; suelto: DiscoSuelto }[]): 
  * disco si empieza como un sector de CD (si no, puede ser un juego de Mega Drive). Los discos de un
  * mismo juego («(Disc 1)», «(Disc 2)»…) se juntan en uno (v0.38.0).
  */
-export async function agruparDiscos(ficheros: File[]): Promise<{ discos: GrupoDisco[]; resto: File[]; incompletos: string[]; sinHoja: string[] }> {
+export async function agruparDiscos(ficheros: File[]): Promise<{ discos: GrupoDisco[]; resto: File[]; incompletos: string[]; sinHoja: string[]; sbis: File[] }> {
   const sueltos: DiscoSuelto[] = []
   const incompletos: string[] = []
   const sinHoja: string[] = []
   const usados = new Set<File>()
+  // Los .sbi (v0.51.5) van con el disco del mismo nombre; los que no tienen disco aquí, aparte, para
+  // añadirlos a un juego que ya está
+  const sbis = ficheros.filter((f) => extensionDe(f.name) === 'sbi')
+  sbis.forEach((f) => usados.add(f))
   // Sin mayúsculas y con las tildes en la misma forma (v0.43.2): Archivos da «é» en dos caracteres y
   // la hoja suele llevarla en uno, y el BIN de «Pokémon» no se encontraba
   const clave = (n: string) => n.normalize('NFC').toLowerCase()
@@ -276,6 +294,13 @@ export async function agruparDiscos(ficheros: File[]): Promise<{ discos: GrupoDi
     }
     resto.push(f)
   }
+  const sinExtension = (n: string) => n.normalize('NFC').toLowerCase().replace(/\.[^.]+$/, '')
+  const sbisSueltos: File[] = []
+  for (const f of sbis) {
+    const d = sueltos.find((x) => sinExtension(x.nombreFichero) === sinExtension(f.name))
+    if (d) d.sbi = new Uint8Array(await f.arrayBuffer())
+    else sbisSueltos.push(f)
+  }
   // Los discos con número y el mismo nombre de juego van juntos, en orden; el resto, cada uno solo
   const juntos = new Map<string, { numero: number; disco: DiscoSuelto }[]>()
   const discos: GrupoDisco[] = []
@@ -294,7 +319,7 @@ export async function agruparDiscos(ficheros: File[]): Promise<{ discos: GrupoDi
     const unicos = lista.sort((a, b) => a.numero - b.numero).filter((x, k, l) => k === 0 || l[k - 1].numero !== x.numero)
     discos.push(montarGrupo(unicos.map((x) => ({ numero: x.numero, suelto: x.disco }))))
   }
-  return { discos, resto, incompletos, sinHoja }
+  return { discos, resto, incompletos, sinHoja, sbis: sbisSueltos }
 }
 
 /**
@@ -345,7 +370,7 @@ export function numerosDeDisco(d: Disco, nombreFichero: string): { base: string;
 export interface PlanJuntar {
   datos: File[]
   nombres: string[]
-  textos: { nombre: string; contenido: string }[]
+  textos: FicheroEscrito[]
   /** El disco del juego con los nuevos dentro (sin cambiar de carpeta) */
   disco: Disco
   /** Los números de disco que se añaden y los que ya estaban (no se copian) */
@@ -368,7 +393,7 @@ export function planJuntar(d: Disco, nombreFichero: string, g: GrupoDisco): Plan
   const ocupados = new Set(d.ficheros)
   const datos: File[] = []
   const nombres: string[] = []
-  const textos: { nombre: string; contenido: string }[] = []
+  const textos: FicheroEscrito[] = []
   const anadidos: number[] = []
   const yaEstaban: number[] = []
   for (const { numero, suelto } of g.partes) {
@@ -383,6 +408,7 @@ export function planJuntar(d: Disco, nombreFichero: string, g: GrupoDisco): Plan
     datos.push(...r.datos)
     nombres.push(...r.nombres)
     if (r.texto) textos.push(r.texto)
+    if (r.sbi) textos.push(r.sbi)
     entradas.push({ numero, fichero: r.principal })
     anadidos.push(numero)
   }
@@ -411,6 +437,38 @@ export function planJuntar(d: Disco, nombreFichero: string, g: GrupoDisco): Plan
   }
 }
 
+/**
+ * A qué juego y disco va un .sbi elegido solo (v0.51.5): al disco con su mismo nombre. Con número
+ * («Juego (Disc 2).sbi»), al disco 2 del juego con ese nombre; sin número, al juego de un disco con ese
+ * nombre. Devuelve el nombre con que se guarda: el del fichero que abre el núcleo, con .sbi.
+ */
+export function destinoSbi<J extends { disco?: Disco; nombreFichero: string }>(juegos: J[], nombre: string): { juego: J; sbi: string } | null {
+  const { base, numero } = numeroDeDisco(nombre)
+  const clave = claveBase(base)
+  const conSbi = (juego: J, fichero: string | undefined) => (fichero && !fichero.endsWith('.pbp') ? { juego, sbi: fichero.replace(/\.[^.]+$/, '.sbi') } : null)
+  for (const j of juegos) {
+    if (!j.disco) continue
+    const nd = numerosDeDisco(j.disco, j.nombreFichero)
+    if (numero !== null && nd?.base === clave) {
+      const i = nd.numeros.indexOf(numero)
+      if (i >= 0) return conSbi(j, listaDeDiscos(j.disco)[i])
+    }
+    if (listaDeDiscos(j.disco).length === 1 && claveBase(j.nombreFichero.replace(/\.[^.]+$/, '')) === claveBase(nombre.replace(/\.[^.]+$/, ''))) return conSbi(j, listaDeDiscos(j.disco)[0])
+  }
+  return null
+}
+
+/** Si el disco de ese fichero lleva su .sbi (v0.51.5) */
+export function tieneSbi(d: Disco, fichero: string): boolean {
+  return d.ficheros.includes(fichero.replace(/\.[^.]+$/, '.sbi'))
+}
+
+/** Guarda un .sbi en la carpeta de un disco y devuelve el disco con él (v0.51.5) */
+export async function anadirSbi(d: Disco, nombre: string, f: File): Promise<Disco> {
+  await copiarEnCarpeta(d.carpeta, [], [], [{ nombre, contenido: new Uint8Array(await f.arrayBuffer()) }])
+  return { ...d, ficheros: d.ficheros.includes(nombre) ? d.ficheros : [...d.ficheros, nombre] }
+}
+
 /* ---- Copia en el iPhone, por el hilo de los discos ---- */
 
 type Respuesta = { progreso: number } | { hecho: { sha1: string; tam: number } } | { error: string }
@@ -427,7 +485,7 @@ async function copiarEnCarpeta(
   carpeta: string,
   datos: File[],
   nombres: string[],
-  textos: { nombre: string; contenido: string }[],
+  textos: FicheroEscrito[],
   alProgreso?: (fraccion: number) => void,
 ): Promise<{ sha1: string; tam: number }> {
   const total = datos.reduce((s, f) => s + f.size, 0)

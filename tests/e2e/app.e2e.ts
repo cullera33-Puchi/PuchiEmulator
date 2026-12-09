@@ -2381,6 +2381,40 @@ test('PlayStation: la resolución se aplica al cerrar el menú (v0.51.2)', async
   expect(ultimo).toContain('"resolucion":"x2"')
 })
 
+test('PlayStation: el .sbi de LibCrypt va con su disco, también añadido después (v0.51.5)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_OPFS)
+  await page.goto('/')
+  // El disco, solo
+  await selector(page).setInputFiles({ name: 'Juego Protegido (Spain).chd', mimeType: 'application/octet-stream', buffer: readFileSync(rom('prueba-psx.chd')) })
+  await expect(page.getByText(/añadido/i)).toBeVisible({ timeout: 15_000 })
+  // Su .sbi, otro día: va a ese juego
+  await page.waitForTimeout(500)
+  await selector(page).setInputFiles({ name: 'Juego Protegido (Spain).sbi', mimeType: 'application/octet-stream', buffer: Buffer.from('SBI\0', 'latin1') })
+  await expect(page.getByText(/protección del disco añadida a «Juego Protegido/i)).toBeVisible({ timeout: 15_000 })
+  const disco = await page.evaluate(
+    () =>
+      new Promise<{ ficheros: string[] } | undefined>((resolver) => {
+        const r = indexedDB.open('puchiemulator')
+        r.onsuccess = () => {
+          const g = r.result.transaction('juegos').objectStore('juegos').getAll()
+          g.onsuccess = () => resolver((g.result as { disco?: { ficheros: string[] } }[]).find((j) => j.disco)?.disco)
+        }
+      }),
+  )
+  expect(disco?.ficheros).toEqual(['disco.chd', 'disco.sbi'])
+  // El juego abre con su .sbi al lado
+  await entrar(page, 'PlayStation')
+  await page.getByRole('button', { name: /Juego Protegido.*PlayStation/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
+  await expect.poll(() => colorCentral(page), { timeout: 15_000 }).not.toEqual([0, 0, 0])
+  // Un .sbi sin disco con su nombre no se añade
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: 'Salir' }).click()
+  await page.waitForTimeout(500)
+  await selector(page).setInputFiles({ name: 'Otro Juego (Spain).sbi', mimeType: 'application/octet-stream', buffer: Buffer.from('SBI\0', 'latin1') })
+  await expect(page.getByText(/Otro Juego \(Spain\)\.sbi/)).toBeVisible({ timeout: 15_000 })
+})
+
 test('PlayStation: CHD, BIN suelto y CUE sin su BIN (v0.37.0)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_OPFS)
   await page.goto('/')

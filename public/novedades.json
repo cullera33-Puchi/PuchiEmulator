@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.51.5",
+    "fecha": "09/12/2026",
+    "cambios": [
+      "PlayStation: los discos europeos con protección LibCrypt (como Final Fantasy IX) necesitan su fichero .sbi. Ahora se pueden añadir.",
+      "Añade el .sbi con «+» junto al disco o después, con el mismo nombre que el disco: se une a su juego.",
+      "Si a un disco protegido le falta su .sbi, la app te avisa al abrirlo."
+    ]
+  },
+  {
     "version": "0.51.4",
     "fecha": "09/12/2026",
     "cambios": [

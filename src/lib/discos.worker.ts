@@ -19,7 +19,8 @@ interface Orden {
   orden: 'copiar'
   carpeta: string
   ficheros: { fichero: File; nombre: string }[]
-  textos: { nombre: string; contenido: string }[]
+  /** Hojas de texto y, desde la v0.51.5, el .sbi: sin SHA-1 */
+  textos: { nombre: string; contenido: string | Uint8Array }[]
 }
 
 async function escribir(carpeta: FileSystemDirectoryHandle, nombre: string, trozos: AsyncIterable<Uint8Array>): Promise<void> {
@@ -63,7 +64,7 @@ self.onmessage = async (e: MessageEvent<Orden>) => {
       )
     }
     for (const t of o.textos) {
-      const contenido = new TextEncoder().encode(t.contenido)
+      const contenido = typeof t.contenido === 'string' ? new TextEncoder().encode(t.contenido) : t.contenido
       await escribir(carpeta, t.nombre, (async function* () { yield contenido })())
     }
     self.postMessage({ hecho: { sha1: resumen.resumen(), tam: hecho } })

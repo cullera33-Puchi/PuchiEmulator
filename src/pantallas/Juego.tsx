@@ -16,6 +16,8 @@ import { aplicarTema, cambiarAjustes, COLOR_NOCHE, leerAjustes, useAjustes } fro
 import { nombreBiosPsx } from '../lib/bios'
 import { actualizarJuego, hayEstado, leerBiosPsx, leerJuego, leerRomGuardada, leerTrucos, RANURAS_USUARIO, renombrarEstado, resumenEstados, type Ranura, type ResumenEstado } from '../lib/almacen'
 import { cuando } from '../lib/formato'
+import { conLibCrypt } from '../lib/libcrypt'
+import { listaDeDiscos, tieneSbi } from '../lib/discos'
 import { duracion } from '../lib/estadisticas'
 import { enviarTexto, registrar, textoRegistro } from '../lib/registro'
 import { SISTEMAS, type Sistema } from '../lib/sistemas'
@@ -329,6 +331,12 @@ export function Juego({ id, reanudar, alSalir }: Props) {
             if (cancelado) return
             if (serie) setSerie(serie)
             registrar('info', 'Código del disco', { serie: serie || 'ninguno' })
+            // Disco con LibCrypt sin su .sbi (v0.51.5): no arranca o se cuelga, y la pantalla se queda negra
+            const fichero = juego.disco ? listaDeDiscos(juego.disco)[juego.disco.actual ?? 0] : undefined
+            if (conLibCrypt(serie) && juego.disco && fichero && !tieneSbi(juego.disco, fichero)) {
+              registrar('aviso', 'Disco con LibCrypt sin su .sbi', { serie })
+              avisar('Este disco lleva protección LibCrypt y le falta su fichero .sbi: sin él no arranca o se cuelga. Añádelo con «+» en la biblioteca, con el mismo nombre que el disco.', { texto: 'Vale', fn: () => undefined })
+            }
             return actualizarJuego({ ...alAbrir(juego), ...(serie ? { serie } : {}) })
           })
         else void actualizarJuego(alAbrir(juego))
