@@ -56,7 +56,7 @@ export const COMPROBACION: GrupoComprobacion[] = [
     titulo: 'Partidas y app',
     minutos: 4,
     puntos: [
-      { id: 'trucos', texto: 'Trucos: en un juego de rol, Menú, Trucos. Sale su lista (o eliges el juego); pon uno y comprueba que hace efecto.' },
+      { id: 'trucos-psx', texto: 'Trucos de PlayStation: en Final Fantasy VII (o Koudelka), Menú, Trucos. Sale el de tu versión, con los de juegos de rol arriba; pon uno (por ejemplo, dinero) y comprueba que hace efecto.' },
       { id: 'salir', texto: 'Sal de un juego desde el menú: sale «Guardando…» y vuelves a la biblioteca.' },
       { id: 'volver-abrir', texto: 'Vuelve a abrir ese juego: sigue donde lo dejaste.' },
       { id: 'parpadeo', texto: 'Vuelve atrás deslizando desde el borde: la pantalla no parpadea.' },

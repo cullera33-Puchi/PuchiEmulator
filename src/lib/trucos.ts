@@ -11,7 +11,7 @@ import { buscarEn, elegirAutomatica, palabras, type Candidato } from './caratula
 import type { Truco } from './almacen'
 import type { Sistema } from './sistemas'
 
-/** Consolas con trucos y su carpeta en el archivo. La DS aplica cada truco una sola vez y no deja quitarlo; N64 y PlayStation, más adelante */
+/** Consolas con trucos y su carpeta en el archivo. La DS aplica cada truco una sola vez y no deja quitarlo; N64, más adelante */
 export const CARPETAS_TRUCOS: Partial<Record<Sistema, string>> = {
   gb: 'Nintendo - Game Boy',
   gbc: 'Nintendo - Game Boy Color',
@@ -21,6 +21,8 @@ export const CARPETAS_TRUCOS: Partial<Record<Sistema, string>> = {
   md: 'Sega - Mega Drive - Genesis',
   sms: 'Sega - Master System - Mark III',
   gg: 'Sega - Game Gear',
+  // PlayStation (v0.51.0): códigos de GameShark, Game Buster y Xploder, por la versión exacta del disco
+  psx: 'Sony - PlayStation',
 }
 
 export const tieneTrucos = (s: Sistema) => s in CARPETAS_TRUCOS
@@ -121,6 +123,8 @@ interface Indice {
   carpeta: string
   nombres: string[]
   normalizados: string[][]
+  /** PlayStation (v0.51.0): código del disco («SLES02965») y su juego sin el disco («Final Fantasy IX (Europe)») */
+  series?: Record<string, string>
 }
 
 const indices = new Map<Sistema, Promise<Indice>>()
@@ -131,9 +135,9 @@ function cargarIndice(sistema: Sistema): Promise<Indice> {
     p = fetch(`${import.meta.env.BASE_URL}trucos/${sistema}.json`)
       .then((r) => {
         if (!r.ok) throw new Error('Sin índice de trucos')
-        return r.json() as Promise<{ carpeta: string; nombres: string[] }>
+        return r.json() as Promise<{ carpeta: string; nombres: string[]; series?: Record<string, string> }>
       })
-      .then(({ carpeta, nombres }) => ({ carpeta, nombres, normalizados: nombres.map(palabras) }))
+      .then(({ carpeta, nombres, series }) => ({ carpeta, nombres, normalizados: nombres.map(palabras), series }))
     p.catch(() => indices.delete(sistema))
     indices.set(sistema, p)
   }
@@ -163,6 +167,72 @@ export async function buscarTrucos(sistema: Sistema, consulta: string): Promise<
 /** El fichero del juego sin preguntar, solo si la coincidencia es segura (como las carátulas) */
 export function elegirTrucos(consulta: string, ficheros: FicheroTrucos[]): FicheroTrucos | null {
   return (elegirAutomatica(consulta, ficheros) as FicheroTrucos | null) ?? null
+}
+
+/* ---- PlayStation: por el código del disco (v0.51.0) ---- */
+
+const DISCO = /\s*\(Disc \d+(?: of \d+)?\)/i
+const APARATO = /\s*\((GameShark|Game Buster|Xploder|Action Replay|Pro Action Replay|Code Breaker|Caetla|Equalizer)\)$/i
+const REGION = /\s*\((?:USA|Europe|Japan|Spain|France|Germany|Italy|Asia|Australia|Canada|Korea|Netherlands|Sweden|Brazil|UK|World)[^)]*\)/g
+
+/** El nombre de un fichero de trucos sin el disco ni el aparato: «Final Fantasy IX (Europe)» */
+export const baseTrucos = (nombre: string) => nombre.replace(APARATO, '').replace(DISCO, '').trim()
+/** Sin la región: «final fantasy ix» */
+export const tituloTrucos = (nombre: string) => baseTrucos(nombre).replace(REGION, '').trim().toLowerCase()
+
+/**
+ * Qué aparato de trucos se prefiere cuando hay varios ficheros del mismo juego: los de GameShark y
+ * Game Buster van en el formato que entiende el núcleo; los de Xploder, a veces no.
+ */
+function ordenAparato(nombre: string): number {
+  const m = APARATO.exec(nombre)?.[1]?.toLowerCase() ?? ''
+  return ['gameshark', 'game buster', 'action replay', 'pro action replay', 'code breaker', 'caetla', 'equalizer', 'xploder'].indexOf(m) >>> 0
+}
+
+/** Preferencia de región si no hay trucos de la versión exacta: la de España, la europea y luego el resto */
+function ordenRegion(nombre: string): number {
+  if (/\(Spain\)/i.test(nombre)) return 0
+  if (/\(Europe/i.test(nombre)) return 1
+  if (/\(USA/i.test(nombre)) return 2
+  return 3
+}
+
+/** Código del disco como lo escribe el núcleo: letras y números, nueve como mucho */
+export const normalizarSerie = (serie: string) => serie.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 9)
+
+/**
+ * Ficheros de trucos de un disco de PlayStation por su código (v0.51.0). `exactos`: los de esa misma
+ * versión (región e idioma), del aparato preferido al menos; `parecidos`: los del mismo juego en otras
+ * regiones, por si no hay de la exacta (pueden no funcionar: cambian las direcciones de memoria).
+ */
+export function trucosPorSerie(serie: string, nombres: string[], series: Record<string, string>, carpeta: string): { juego: string | null; exactos: FicheroTrucos[]; parecidos: FicheroTrucos[] } {
+  const juego = series[normalizarSerie(serie)] ?? null
+  if (!juego) return { juego: null, exactos: [], parecidos: [] }
+  const fichero = (nombre: string): FicheroTrucos => ({ nombre, carpeta, puntos: 1, exacto: true })
+  const exactos = nombres.filter((n) => baseTrucos(n) === juego).sort((a, b) => ordenAparato(a) - ordenAparato(b) || a.localeCompare(b))
+  const titulo = tituloTrucos(juego)
+  const parecidos = exactos.length
+    ? []
+    : nombres.filter((n) => tituloTrucos(n) === titulo).sort((a, b) => ordenRegion(a) - ordenRegion(b) || ordenAparato(a) - ordenAparato(b) || a.localeCompare(b))
+  return { juego, exactos: exactos.map(fichero), parecidos: parecidos.map((n) => ({ ...fichero(n), exacto: false })) }
+}
+
+/** Lo mismo, con el índice de la app */
+export async function buscarPorSerie(serie: string): Promise<{ juego: string | null; exactos: FicheroTrucos[]; parecidos: FicheroTrucos[] }> {
+  const indice = await cargarIndice('psx')
+  return trucosPorSerie(serie, indice.nombres, indice.series ?? {}, indice.carpeta)
+}
+
+/* ---- Juegos de rol: lo más usado, primero (v0.51.0) ---- */
+
+/**
+ * Los trucos que más se usan en los juegos de rol (dinero, experiencia y nivel, vida y magia, objetos,
+ * sin combates), por su nombre en inglés, que es como vienen en el archivo, o en español. Van arriba.
+ */
+const DE_ROL = /\b(money|gil|gold|cash|zenny|dinero|oro|exp|experience|experiencia|levels?|lvl?|nivel|max hp|max mp|infinite hp|infinite mp|hp|mp|vida|magia|items?|objetos?|all items|no (random )?(encounters?|battles?)|encuentros?)\b/i
+
+export function esDeRol(nombre: string): boolean {
+  return DE_ROL.test(nombre)
 }
 
 export function urlTrucos(f: { carpeta: string; nombre: string }): string {

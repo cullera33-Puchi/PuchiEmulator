@@ -34,6 +34,8 @@ export interface Juego {
    * Al quitar el juego, la carpeta se queda hasta la siguiente apertura (para «Deshacer»)
    */
   disco?: Disco
+  /** Código del disco de PlayStation que dice el núcleo al cargarlo («SLES02965», v0.51.0): la versión exacta, para sus trucos */
+  serie?: string
 }
 
 export type EstadoJuego = 'pendiente' | 'jugando' | 'terminado' | 'abandonado'

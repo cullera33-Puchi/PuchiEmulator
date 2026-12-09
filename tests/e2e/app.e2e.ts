@@ -2863,3 +2863,45 @@ test('Ajustes, Sonido: «Menos retraso», activado por defecto y en el registro 
   const abierto = await page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Juego abierto').pop())
   expect(abierto?.x).toContain('"cola":40')
 })
+
+test('PlayStation: trucos por el código del disco, los de juegos de rol primero, y el truco se aplica (v0.51.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_OPFS)
+  test.setTimeout(90_000)
+  // El código del disco de prueba lo saca el núcleo de su SYSTEM.CNF («PSX.EXE»). El truco cambia la
+  // instrucción que elige el color de fondo del programa de prueba (en 0x80010128) para que pinte rojo
+  await page.route('**/trucos/psx.json', (r) =>
+    r.fulfill({ json: { carpeta: 'Sony - PlayStation', nombres: ['Prueba (USA) (GameShark)', 'Prueba (Spain) (Disc 1) (Game Buster)'], series: { PSXEXE: 'Prueba (Spain)' } } }),
+  )
+  let pedido = ''
+  const cht = 'cheats = 2\n\ncheat0_desc = "Walk Through Walls"\ncheat0_code = "80010000 0000"\ncheat0_enable = false\n\ncheat1_desc = "Max Gil"\ncheat1_code = "80010128 00FF+8001012A 3419"\ncheat1_enable = false\n'
+  await page.route('https://raw.githubusercontent.com/libretro/libretro-database/**', (r) => {
+    pedido = decodeURIComponent(r.request().url())
+    return r.fulfill({ body: cht, contentType: 'text/plain', headers: { 'access-control-allow-origin': '*' } })
+  })
+  await page.goto('/')
+  await selector(page).setInputFiles(rom('prueba-psx.chd'))
+  await expect(page.getByText(/añadido|ya estaba/i)).toBeVisible({ timeout: 15_000 })
+  await entrar(page, 'PlayStation')
+  await page.getByRole('button', { name: /prueba-psx, PlayStation/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
+  await expect.poll(() => tono(page), { timeout: 15_000 }).toBe('azul')
+  await expect
+    .poll(() => page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? ''))
+    .toMatch(/Código del disco.*PSXEXE/)
+
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: /^Trucos/ }).click()
+  // El de su versión exacta (España), no el americano
+  await expect(page.getByText('De «Prueba (Spain) (Disc 1) (Game Buster)».')).toBeVisible()
+  expect(pedido).toContain('Prueba (Spain) (Disc 1) (Game Buster).cht')
+  // Los de juegos de rol, en su grupo y primero
+  await expect(page.getByTestId('trucos-rol')).toContainText('Max Gil')
+  await expect(page.getByTestId('trucos-rol')).not.toContainText('Walk Through Walls')
+  await page.getByRole('switch', { name: 'Max Gil' }).click()
+  await page.waitForTimeout(500)
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Poner el truco' }).click()
+  await expect(page.getByRole('switch', { name: 'Max Gil' })).toHaveAttribute('aria-checked', 'true')
+  await page.getByRole('button', { name: 'Volver al menú' }).click()
+  await page.getByRole('button', { name: 'Seguir jugando' }).click()
+  await expect.poll(() => tono(page), { timeout: 10_000 }).toBe('rojo')
+})

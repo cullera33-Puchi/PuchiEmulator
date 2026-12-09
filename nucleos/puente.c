@@ -110,8 +110,16 @@ static int resultado = 0;
 
 /* ---- Registro ---- */
 
+/*
+ * Código del disco (v0.51.0): PCSX ReARMed escribe en su registro «CD-ROM ID: SLES02965» al cargar.
+ * Se guarda para que la app sepa la versión exacta del juego (región e idioma) y elija sus trucos.
+ */
+static char idDisco[16] = "";
+
+EMSCRIPTEN_KEEPALIVE const char *pf_id_disco(void) { return idDisco; }
+
 static void registro(enum retro_log_level nivel, const char *fmt, ...) {
-	if (nivel < RETRO_LOG_WARN) {
+	if (nivel < RETRO_LOG_INFO) {
 		return;
 	}
 	char texto[512];
@@ -119,6 +127,15 @@ static void registro(enum retro_log_level nivel, const char *fmt, ...) {
 	va_start(args, fmt);
 	vsnprintf(texto, sizeof(texto), fmt, args);
 	va_end(args);
+	const char *prefijo = "CD-ROM ID: ";
+	if (strncmp(texto, prefijo, strlen(prefijo)) == 0) {
+		size_t n = 0;
+		for (const char *c = texto + strlen(prefijo); *c && *c != '\n' && n < sizeof(idDisco) - 1; ++c) idDisco[n++] = *c;
+		idDisco[n] = 0;
+	}
+	if (nivel < RETRO_LOG_WARN) {
+		return;
+	}
 	fprintf(stderr, "[núcleo] %s", texto);
 }
 

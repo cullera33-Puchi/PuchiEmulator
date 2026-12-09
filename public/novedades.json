@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.51.0",
+    "fecha": "09/12/2026",
+    "cambios": [
+      "Trucos en PlayStation: Menú, Trucos.",
+      "Se eligen los de tu versión exacta del disco (española, europea o americana), para que funcionen.",
+      "Los más usados en juegos de rol van primero: dinero, experiencia, vida, objetos y sin combates."
+    ]
+  },
+  {
     "version": "0.50.2",
     "fecha": "09/12/2026",
     "cambios": [

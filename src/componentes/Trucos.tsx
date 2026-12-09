@@ -11,7 +11,7 @@ import { nombreVisible } from '../lib/caratulas'
 import { normalizar } from '../lib/biblioteca'
 import { registrar } from '../lib/registro'
 import type { Sistema } from '../lib/sistemas'
-import { buscarTrucos, descargarTrucos, elegirTrucos, juntarTrucos, limpiarCodigo, type FicheroTrucos } from '../lib/trucos'
+import { buscarPorSerie, buscarTrucos, descargarTrucos, elegirTrucos, esDeRol, juntarTrucos, limpiarCodigo, type FicheroTrucos } from '../lib/trucos'
 import { Interruptor, useInterfaz } from './Interfaz'
 
 /** Cuántos trucos se pintan como mucho a la vez: un fichero puede traer más de mil */
@@ -19,7 +19,8 @@ const MAX_VISIBLES = 60
 const CLAVE_AVISO = 'puchiemulator-aviso-trucos'
 
 interface Props {
-  juego: { id: string; nombre: string; sistema: Sistema }
+  /** `serie`: el código del disco de PlayStation (v0.51.0), para buscar los trucos de esa versión */
+  juego: { id: string; nombre: string; sistema: Sistema; serie?: string }
   /** Manda los trucos al juego en marcha; devuelve los que no caben en esta consola */
   alPoner: (trucos: Truco[]) => Promise<{ fuera: Truco[] }>
   alVolver: () => void
@@ -38,6 +39,8 @@ export function Trucos({ juego, alPoner, alVolver }: Props) {
   const [filtro, setFiltro] = useState('')
   const [nuevo, setNuevo] = useState<{ nombre: string; codigo: string } | null>(null)
   const [ocupado, setOcupado] = useState(false)
+  // PlayStation (v0.51.0): no hay trucos de la versión exacta del disco y los que se ofrecen son de otra
+  const [otraVersion, setOtraVersion] = useState<string | null>(null)
 
   const guardar = async (d: TrucosJuego) => {
     setDatos(d)
@@ -66,9 +69,23 @@ export function Trucos({ juego, alPoner, alVolver }: Props) {
 
   const buscar = async (texto: string, base: TrucosJuego, automatica: boolean) => {
     setFase('buscando')
+    setOtraVersion(null)
     try {
+      // PlayStation (v0.51.0): primero por el código del disco, que dice la versión exacta (región e idioma)
+      if (automatica && juego.serie) {
+        const r = await buscarPorSerie(juego.serie)
+        registrar('info', 'Trucos por el código del disco', { exactos: r.exactos.length, parecidos: r.parecidos.length })
+        if (r.exactos.length) return usarFichero(r.exactos[0], base)
+        if (r.parecidos.length) {
+          setOtraVersion(r.juego)
+          setCandidatos(r.parecidos)
+          setFase('elegir')
+          return
+        }
+      }
       const lista = await buscarTrucos(juego.sistema, texto)
-      const segura = automatica ? elegirTrucos(texto, lista) : null
+      // En PlayStation, por el nombre no se elige solo: cada región tiene sus direcciones (v0.51.0)
+      const segura = automatica && juego.sistema !== 'psx' ? elegirTrucos(texto, lista) : null
       if (segura) return usarFichero(segura, base)
       setCandidatos(lista)
       setFase('elegir')
@@ -165,7 +182,10 @@ export function Trucos({ juego, alPoner, alVolver }: Props) {
     const todos = datos.trucos.map((t, i) => ({ t, i }))
     const palabras = normalizar(filtro).split(/\s+/).filter(Boolean)
     const encajan = todos.filter(({ t }) => !t.activo && palabras.every((p) => normalizar(`${t.nombre} ${t.codigo}`).includes(p)))
-    return { puestos: todos.filter(({ t }) => t.activo), visibles: encajan.slice(0, MAX_VISIBLES), coinciden: encajan.length }
+    // Los de juegos de rol (dinero, experiencia, vida, objetos…), primero (v0.51.0)
+    const ordenados = [...encajan.filter(({ t }) => esDeRol(t.nombre)), ...encajan.filter(({ t }) => !esDeRol(t.nombre))]
+    const visibles = ordenados.slice(0, MAX_VISIBLES)
+    return { puestos: todos.filter(({ t }) => t.activo), visibles, coinciden: encajan.length }
   }, [datos.trucos, filtro])
 
   const fila = ({ t, i }: { t: Truco; i: number }, primera: boolean) => (
@@ -201,7 +221,13 @@ export function Trucos({ juego, alPoner, alVolver }: Props) {
 
       {fase === 'elegir' && (
         <div className="mb-4">
-          <p className="pie-grupo mb-2">{candidatos.length ? 'No está claro cuál es este juego. Elige su fichero de trucos o busca con otro nombre.' : 'No se han encontrado trucos con ese nombre. Prueba con otro.'}</p>
+          <p className="pie-grupo mb-2">
+            {otraVersion
+              ? `No hay trucos de tu versión (${otraVersion}). Estos son de otra región: pueden no funcionar o hacer cosas raras, porque cada versión guarda los datos en otro sitio. Prueba uno y, si no va, quítalo.`
+              : candidatos.length
+                ? 'No está claro cuál es este juego. Elige su fichero de trucos o busca con otro nombre.'
+                : 'No se han encontrado trucos con ese nombre. Prueba con otro.'}
+          </p>
           <form
             className="mb-3 flex gap-2"
             onSubmit={(e) => {
@@ -261,10 +287,18 @@ export function Trucos({ juego, alPoner, alVolver }: Props) {
               <div className="lista mb-4">{puestos.map((x, k) => fila(x, k === 0))}</div>
             </>
           )}
-          {visibles.length > 0 && (
+          {visibles.some(({ t }) => esDeRol(t.nombre)) && (
             <>
-              <p className="cabecera-grupo">{puestos.length ? 'El resto' : 'Trucos'}</p>
-              <div className="lista">{visibles.map((x, k) => fila(x, k === 0))}</div>
+              <p className="cabecera-grupo">Los más usados en juegos de rol</p>
+              <div className="lista mb-4" data-testid="trucos-rol">
+                {visibles.filter(({ t }) => esDeRol(t.nombre)).map((x, k) => fila(x, k === 0))}
+              </div>
+            </>
+          )}
+          {visibles.some(({ t }) => !esDeRol(t.nombre)) && (
+            <>
+              <p className="cabecera-grupo">{puestos.length || visibles.some(({ t }) => esDeRol(t.nombre)) ? 'El resto' : 'Trucos'}</p>
+              <div className="lista">{visibles.filter(({ t }) => !esDeRol(t.nombre)).map((x, k) => fila(x, k === 0))}</div>
             </>
           )}
           {coinciden > MAX_VISIBLES && <p className="pie-grupo">Y {coinciden - MAX_VISIBLES} más: escribe arriba para encontrarlos.</p>}

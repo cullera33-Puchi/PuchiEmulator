@@ -1292,6 +1292,12 @@ export class Sesion {
     return lista.length > 1 && i >= 0 ? i + 1 : null
   }
 
+  /** Código del disco (PlayStation, v0.51.0): la versión exacta del juego, para sus trucos */
+  async idDisco(): Promise<string> {
+    if (!this.motor || this.cerrada) return ''
+    return this.motor.idDisco().catch(() => '')
+  }
+
   /** Discos del juego (PlayStation, v0.38.0): cuántos y cuál está puesto */
   async discos(): Promise<{ total: number; actual: number }> {
     if (!this.motor || this.cerrada) return { total: 0, actual: 0 }

@@ -46,6 +46,8 @@ interface Modulo {
   _pf_disco_inicial?(indice: number, ruta: number): number
   _pf_mando?(tipo: number): void
   _pf_trucos_vaciar?(): void
+  // Desde la v0.51.0 (PlayStation): el código del disco («SLES02965»)
+  _pf_id_disco?(): number
   _pf_truco?(indice: number, codigo: number): number
   specialHTMLTargets?: Record<string, unknown>
   /** Nintendo 64 (v0.32.1): el error original de un fallo dentro del núcleo, con su pila */
@@ -388,6 +390,15 @@ export class Nucleo {
   }
 
   /** Discos del juego (v0.38.0): cuántos y cuál está puesto (desde 0); 0 si el núcleo no tiene */
+  /** Código del disco que ha cargado el núcleo (PlayStation, v0.51.0), o '' */
+  idDisco(): string {
+    const p = this.m._pf_id_disco?.()
+    if (!p) return ''
+    let t = ''
+    for (let i = p; i < p + 15 && this.m.HEAPU8[i]; i++) t += String.fromCharCode(this.m.HEAPU8[i])
+    return t.trim()
+  }
+
   discos(): { total: number; actual: number } {
     return { total: this.m._pf_discos?.() ?? 0, actual: this.m._pf_disco_actual?.() ?? 0 }
   }

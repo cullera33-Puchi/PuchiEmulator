@@ -72,4 +72,6 @@ Sin memoria (v0.43.0): si `malloc` no puede agrandar el búfer de la imagen (al 
 
 Trucos (v0.48.0): `pf_trucos_vaciar` y `pf_truco` llaman a `retro_cheat_reset` y `retro_cheat_set` del núcleo. La app vacía la lista y manda solo los trucos activos, uno por llamada, porque mGBA no mira `enabled`; Snes9x y Genesis Plus GX copian el código en 256 bytes sin comprobar el largo, así que la app parte los largos por sus partes (`envios` en `src/lib/trucos.ts`) y el puente rechaza los de más de 4000 caracteres. melonDS aplica cada truco una sola vez y no los quita al vaciar: la DS no tiene trucos en la app. Todos los núcleos recompilados.
 
+Código del disco (v0.51.0): el registro del puente deja pasar los mensajes de información solo para guardar «CD-ROM ID: SLES02965», que escribe PCSX ReARMed al cargar (el código sale del nombre del ejecutable de SYSTEM.CNF, solo letras y números), y `pf_id_disco` lo devuelve. Con él, la app elige los trucos de esa versión exacta. Solo se ha vuelto a enlazar el núcleo de PlayStation (el resto no tiene `pf_id_disco` y la app lo trata como «sin código»).
+
 `libretro.h` es la cabecera pública de la API de libretro (licencia MIT).

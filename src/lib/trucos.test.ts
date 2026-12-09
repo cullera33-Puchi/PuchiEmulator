@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Truco } from './almacen'
-import { elegirTrucos, envios, juntarTrucos, leerCht, limpiarCodigo, urlTrucos, type FicheroTrucos } from './trucos'
+import { baseTrucos, elegirTrucos, envios, esDeRol, juntarTrucos, leerCht, limpiarCodigo, normalizarSerie, trucosPorSerie, urlTrucos, type FicheroTrucos } from './trucos'
 
 const truco = (codigo: string, activo = true, nombre = 'T'): Truco => ({ nombre, codigo, activo })
 
@@ -79,5 +79,45 @@ describe('trucos (v0.48.0)', () => {
       { nombre: 'Rojo', codigo: '7E00001F', activo: true },
       { nombre: 'Nuevo', codigo: '7E000300', activo: false },
     ])
+  })
+})
+
+describe('trucos de PlayStation por el código del disco (v0.51.0)', () => {
+  const nombres = [
+    'Final Fantasy VII (Europe) (Disc 1) (Game Buster)',
+    'Final Fantasy VII (Spain) (Disc 1) (Game Buster)',
+    'Final Fantasy VII (USA) (GameShark)',
+    'Final Fantasy IX (Europe) (Disc 1) (Game Buster)',
+    'Final Fantasy IX (Italy) (Disc 1) (Game Buster)',
+    'Final Fantasy IX (USA, Canada) (GameShark)',
+    'Koudelka (Spain) (Disc 1) (Xploder)',
+    'Koudelka (Spain) (Disc 1) (Game Buster)',
+  ]
+  const series = { SCES00900: 'Final Fantasy VII (Spain)', SLES02969: 'Final Fantasy IX (Spain)', SLES02901: 'Koudelka (Spain)' }
+
+  it('con la versión exacta, su fichero; entre varios aparatos, Game Buster antes que Xploder', () => {
+    expect(trucosPorSerie('SCES00900', nombres, series, 'Sony - PlayStation').exactos.map((f) => f.nombre)).toEqual(['Final Fantasy VII (Spain) (Disc 1) (Game Buster)'])
+    expect(trucosPorSerie('SLES_029.01', nombres, series, 'Sony - PlayStation').exactos.map((f) => f.nombre)).toEqual(['Koudelka (Spain) (Disc 1) (Game Buster)', 'Koudelka (Spain) (Disc 1) (Xploder)'])
+  })
+
+  it('sin trucos de la versión exacta, los del mismo juego de otras regiones: la europea primero', () => {
+    const r = trucosPorSerie('SLES02969', nombres, series, 'Sony - PlayStation')
+    expect(r.juego).toBe('Final Fantasy IX (Spain)')
+    expect(r.exactos).toEqual([])
+    expect(r.parecidos.map((f) => f.nombre)).toEqual(['Final Fantasy IX (Europe) (Disc 1) (Game Buster)', 'Final Fantasy IX (USA, Canada) (GameShark)', 'Final Fantasy IX (Italy) (Disc 1) (Game Buster)'])
+  })
+
+  it('un disco que no está en el índice, nada', () => {
+    expect(trucosPorSerie('SLUS99999', nombres, series, 'Sony - PlayStation')).toEqual({ juego: null, exactos: [], parecidos: [] })
+  })
+
+  it('el nombre sin disco ni aparato, y el código como lo escribe el núcleo', () => {
+    expect(baseTrucos('Final Fantasy IX (Europe) (Disc 1) (Game Buster)')).toBe('Final Fantasy IX (Europe)')
+    expect(normalizarSerie('SLES-02965-0')).toBe('SLES02965')
+  })
+
+  it('reconoce los trucos de juegos de rol, en inglés y en español', () => {
+    for (const n of ['Max Gil', 'Infinite HP', 'Max EXP', 'Level 99', 'All Items', 'No Random Battles', 'Dinero al máximo', 'Have All Items']) expect(esDeRol(n), n).toBe(true)
+    for (const n of ['Walk Through Walls', 'Moon Jump', 'Unlock All Characters']) expect(esDeRol(n), n).toBe(false)
   })
 })

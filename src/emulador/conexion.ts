@@ -39,6 +39,7 @@ export interface ConexionMotor {
   reiniciar(): Promise<void>
   /** Discos del juego y cambiar de disco (PlayStation, v0.38.0) */
   discos(): Promise<{ total: number; actual: number }>
+  idDisco(): Promise<string>
   cambiarDisco(indice: number): Promise<boolean>
   ponerTrucos(codigos: string[]): Promise<number>
   ponerMando(tipo: number): Promise<void>
@@ -95,6 +96,7 @@ class ConexionLocal implements ConexionMotor {
   opcion = async (clave: string, valor: string) => this.usar().opcion(clave, valor)
   reiniciar = async () => this.usar().reiniciar()
   discos = async () => this.usar().discos()
+  idDisco = async () => this.usar().idDisco()
   cambiarDisco = async (indice: number) => this.usar().cambiarDisco(indice)
   ponerTrucos = async (codigos: string[]) => this.usar().ponerTrucos(codigos)
   ponerMando = async (tipo: number) => this.usar().ponerMando(tipo)
@@ -223,6 +225,7 @@ class ConexionHilo implements ConexionMotor {
   opcion = (clave: string, valor: string) => this.h.llamar<void>('opcion', [clave, valor])
   reiniciar = () => this.h.llamar<void>('reiniciar')
   discos = () => this.h.llamar<{ total: number; actual: number }>('discos')
+  idDisco = () => this.h.llamar<string>('idDisco')
   cambiarDisco = (indice: number) => this.h.llamar<boolean>('cambiarDisco', [indice])
   ponerTrucos = (codigos: string[]) => this.h.llamar<number>('ponerTrucos', [codigos])
   ponerMando = (tipo: number) => this.h.llamar<void>('ponerMando', [tipo])

@@ -1,5 +1,16 @@
 # Cambios
 
+## 0.51.0 (09/12/2026)
+
+Trucos en PlayStation, pedidos por el usuario antes de la Neo Geo, con prioridad para los juegos de rol.
+
+- PlayStation en `CARPETAS_TRUCOS` (carpeta «Sony - PlayStation» del archivo de libretro, 2736 ficheros). PCSX ReARMed entiende los códigos de GameShark, Game Buster y Action Replay (`80XXXXXX YYYY`, condicionales `D0`, etc.); el código de varias líneas va con «+» y el núcleo lo parte. Sin tope de largo.
+- Versión exacta del disco: cada región guarda los datos en otro sitio, así que un truco de la versión americana no vale en la española. El puente guarda el código del disco que escribe el núcleo al cargar («CD-ROM ID: SCES00900», `pf_id_disco`; solo se ha vuelto a enlazar el núcleo de PlayStation), la partida lo pasa a la ficha del juego (`Juego.serie`, «Código del disco» en el registro) y el índice lleva, para los juegos con trucos, el código de cada disco con su juego y región (`series` en `public/trucos/psx.json`, 3304 discos, sacados de la base de datos de Redump de libretro-database; `npm run indice:trucos psx`).
+- Búsqueda (`buscarPorSerie`, `trucosPorSerie`): con el código, el fichero de esa versión, del aparato preferido (GameShark y Game Buster antes que Xploder). Si no hay de la versión exacta (por ejemplo, Final Fantasy IX en español), se ofrecen los de otras regiones, la europea primero, con un aviso de que pueden no funcionar. Por el nombre, en PlayStation no se elige solo.
+- Juegos de rol: en la lista, «Los más usados en juegos de rol» va primero (dinero, experiencia y nivel, vida y magia, objetos, sin combates; `esDeRol`, en inglés y en español). Vale también para las demás consolas.
+- Prueba de navegador con el disco de prueba: el truco cambia la instrucción que elige el color de fondo y la pantalla pasa de azul a rojo.
+- Comprobación en el iPhone: el punto de los trucos pasa a PlayStation (`trucos-psx`).
+
 ## 0.50.2 (09/12/2026)
 
 El usuario nota el sonido de PlayStation con algo de retraso, por el altavoz del iPhone (no son unos auriculares Bluetooth).

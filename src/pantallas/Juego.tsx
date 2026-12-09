@@ -247,7 +247,15 @@ export function Juego({ id, reanudar, alSalir }: Props) {
           ...(altavoz.latencias() ? { sonidoMs: altavoz.latencias() } : {}),
         })
         if (creada.motivoLocal && ajustesRef.current.emulacionEnHilo !== false) registrar('aviso', 'La emulación va en el hilo principal', creada.motivoLocal)
-        void actualizarJuego(alAbrir(juego))
+        // PlayStation (v0.51.0): el código del disco, para elegir los trucos de esa versión
+        if (juego.sistema === 'psx')
+          void creada.idDisco().then((serie) => {
+            if (cancelado) return
+            if (serie) setSerie(serie)
+            registrar('info', 'Código del disco', { serie: serie || 'ninguno' })
+            return actualizarJuego({ ...alAbrir(juego), ...(serie ? { serie } : {}) })
+          })
+        else void actualizarJuego(alAbrir(juego))
         void hayEstado(juego.id, 'rapida').then((hay) => !cancelado && setHayRapido(hay))
         // Los trucos que estaban puestos la vez anterior (v0.48.0)
         if (tieneTrucos(juego.sistema)) {
@@ -586,6 +594,8 @@ export function Juego({ id, reanudar, alSalir }: Props) {
   // Mando Bluetooth (v0.50.0). Al usarlo, los botones de la pantalla se ocultan (si está activado en
   // Ajustes, Mando) y vuelven al tocar la pantalla
   const [mandoEnUso, setMandoEnUso] = useState(false)
+  // Código del disco de PlayStation (v0.51.0), para sus trucos
+  const [serie, setSerie] = useState<string | undefined>(undefined)
   const avisoMando = useRef(false)
   const conMando = mandoEnUso && ajustes.mandoFisico?.ocultarBotones !== false
   const alMandoRef = useRef<(e: EventoMando) => void>(() => undefined)
@@ -887,7 +897,7 @@ export function Juego({ id, reanudar, alSalir }: Props) {
       <Hoja oscura abierta={menu && verTrucos} alCerrar={() => setVerTrucos(false)} titulo="Trucos">
         {menu && verTrucos && (
           <Trucos
-            juego={{ id, nombre: sesion.current?.juego.nombre ?? '', sistema }}
+            juego={{ id, nombre: sesion.current?.juego.nombre ?? '', sistema, serie: serie ?? sesion.current?.juego.serie }}
             alPoner={async (t) => {
               const r = (await sesion.current?.ponerTrucos(t)) ?? { puestos: 0, fuera: [] }
               setTrucosPuestos(t.filter((x) => x.activo && !r.fuera.includes(x)).length)

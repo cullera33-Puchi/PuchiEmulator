@@ -384,6 +384,10 @@ export class Motor {
   }
 
   /** Discos del juego (v0.38.0) */
+  idDisco(): string {
+    return this.nucleo.idDisco()
+  }
+
   discos(): { total: number; actual: number } {
     return this.nucleo.discos()
   }
