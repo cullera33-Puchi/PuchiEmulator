@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.51.7",
+    "fecha": "09/12/2026",
+    "cambios": [
+      "Nintendo 64: resolución x1,5 por defecto, que va a 60 imágenes por segundo. Los juegos con una resolución elegida a mano la conservan.",
+      "El ahorro de batería automático ya no se enciende solo en Nintendo 64 ni en PlayStation."
+    ]
+  },
+  {
     "version": "0.51.6",
     "fecha": "09/12/2026",
     "cambios": [

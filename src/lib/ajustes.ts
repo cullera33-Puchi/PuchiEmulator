@@ -67,6 +67,12 @@ export interface Ajustes {
    */
   migradoDibujo?: boolean
   /**
+   * v0.51.7: la resolución de N64 por defecto pasa de x2 a x1,5 (con todos los efectos, x2 no llega a 60
+   * imágenes por segundo en el iPhone del usuario y x1,5 sí). Sin esta marca, la general guardada (x2 o
+   * «alta») se pasa una vez a x1,5; la elegida en cada juego se respeta
+   */
+  migradoResolucion?: boolean
+  /**
    * Mando Bluetooth (v0.50.0): en las consolas de Nintendo, los botones por su nombre (A el de abajo,
    * como en Xbox) o por su sitio (A el de la derecha, como en Nintendo); botones reasignados para mandos
    * que iOS no reconoce del todo (`tabla`, ver `LecturaMando`); y ocultar los de la pantalla al usarlo
@@ -142,7 +148,8 @@ export const POR_DEFECTO: Ajustes = {
   caratulasAuto: true,
   pantallaGrande: true,
   snesAspecto: 'tv',
-  resolucionN64: '2',
+  resolucionN64: '1.5',
+  migradoResolucion: true,
   resolucionPsx: '1',
   dibujoN64: 'completo',
   migradoDibujo: true,
@@ -169,6 +176,11 @@ function cargar(): Ajustes {
       const leidos = JSON.parse(t) as Partial<Ajustes>
       // v0.51.6: lo guardado con el dibujo rápido por defecto (v0.51.1 a v0.51.5) vuelve a «completo»
       if (!leidos.migradoDibujo) Object.assign(leidos, { dibujoN64: 'completo', migradoDibujo: true })
+      // v0.51.7: la resolución general de N64 de antes (x2 o «alta») pasa a x1,5
+      if (!leidos.migradoResolucion) {
+        if (leidos.resolucionN64 === undefined || leidos.resolucionN64 === '2' || leidos.resolucionN64 === 'alta') leidos.resolucionN64 = '1.5'
+        leidos.migradoResolucion = true
+      }
       return { ...POR_DEFECTO, ...leidos }
     }
   } catch {

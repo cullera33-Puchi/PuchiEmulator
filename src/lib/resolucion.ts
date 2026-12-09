@@ -19,8 +19,10 @@ export type ResolucionPsx = (typeof FACTORES_PSX)[number]
 /** El factor de lo guardado (lo que no se reconoce, x2, el de por defecto) */
 export function factorN64(v: ResolucionN64 | string | undefined): FactorN64 {
   if (v === 'normal') return '1'
-  if (v === 'alta' || v === undefined) return '2'
-  return (FACTORES_N64 as readonly string[]).includes(v) ? (v as FactorN64) : '2'
+  if (v === 'alta') return '2'
+  // Sin dato, x1,5 desde la v0.51.7 (antes, x2)
+  if (v === undefined) return '1.5'
+  return (FACTORES_N64 as readonly string[]).includes(v) ? (v as FactorN64) : '1.5'
 }
 
 /** «ancho x alto» con el que dibuja la N64, para la opción del núcleo y el lienzo */

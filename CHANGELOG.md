@@ -1,5 +1,13 @@
 # Cambios
 
+## 0.51.7 (09/12/2026)
+
+Registro del usuario con la v0.51.6, unos 45 minutos de un juego de N64 con todos los efectos: a x2, de 20 a 30 imágenes por segundo, la página a unos 25 refrescos y cortes de sonido; a x1,5 y a x1, 60 constantes y sin cortes. A x2, el ahorro automático se encendió a los 32 refrescos y se quedó 20 minutos (la página no volvía a 45), con el juego a 22 imágenes por segundo; sin él, a 28 o 30.
+
+- Resolución de N64 por defecto x1,5 (antes, x2), elegida por el usuario. Lo guardado como general (x2 o «alta») pasa una vez a x1,5 (`migradoResolucion` en `cargar`); lo elegido en cada juego se respeta. `factorN64` sin dato da x1,5.
+- Sin ahorro automático en N64 y PlayStation (`relojHilo`): con ellas, la pantalla baja por el trabajo de la tarjeta gráfica y no por el modo de bajo consumo.
+- Pruebas unitarias de los ajustes guardados de antes (dibujo y resolución, una sola vez, lo de cada juego respetado).
+
 ## 0.51.6 (09/12/2026)
 
 Registro del usuario con la v0.51.3: un juego de N64 hace fallar al núcleo al arrancar con el dibujo rápido («call_indirect to a signature that does not match» en `GraphicsDrawer::_prepareDrawTriangle`, dentro de `gln64ProcessDList`): sin la emulación del framebuffer, GLideN64 llama a una función de un objeto que no existe en ese modo. Con otro juego, pantalla negra; con otros, bien. El dibujo rápido no es seguro para todos los juegos.

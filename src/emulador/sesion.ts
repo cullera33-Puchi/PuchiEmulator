@@ -578,7 +578,10 @@ export class Sesion {
     const hz = this.refresco.ms ? 1000 / this.refresco.ms : 60
     // Solo cuando la pantalla va de verdad a unos 30 Hz (v0.51.1): con la N64, la página se quedaba a 15
     // o 22 refrescos por la tarjeta gráfica y el ahorro se encendía y apagaba sin ser el modo de bajo consumo
-    const lenta = this.pantallaLenta ? hz < 45 : hz >= 27 && hz <= 32
+    // N64 y PlayStation, nunca (v0.51.7): con ellas la pantalla baja por el trabajo de la tarjeta gráfica
+    // y no por el modo de bajo consumo, y el ahorro dejaba la N64 a 22 imágenes por segundo durante 20
+    // minutos (sin él, 28 a 30)
+    const lenta = SISTEMAS[this.o.juego.sistema].relojHilo ? false : this.pantallaLenta ? hz < 45 : hz >= 27 && hz <= 32
     // Solo si dura (v0.51.3): al reabrir PlayStation a x2, la medida bajaba a 30 un momento y el ahorro
     // se encendía y apagaba cada segundo. Tres segundos seguidos para encenderlo y uno para apagarlo
     if (lenta === this.pantallaLenta) this.cambioLentaDesde = 0
