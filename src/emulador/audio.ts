@@ -33,8 +33,8 @@ export class Altavoz {
       const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
       this.contexto = new Ctor({ latencyHint: 'interactive' })
       const ctx = this.contexto
-      // Unos 70 ms en la cola: sin cortes y sin retraso que se note
-      this.objetivo = Math.round(ctx.sampleRate * 0.07)
+      // Unos 70 ms en la cola, o 40 con «Menos retraso» (v0.50.2)
+      this.objetivo = Math.round(ctx.sampleRate * this.segundosCola)
       this.ritmo = new ControlRitmo(ctx.sampleRate, this.objetivo)
       this.listo = ctx.audioWorklet
         .addModule(`${import.meta.env.BASE_URL}procesador-audio.js`)
@@ -45,7 +45,7 @@ export class Altavoz {
             this.ritmo?.aviso(lleno, performance.now())
             this.cortes += cortes
           }
-          this.nodo.port.postMessage({ tipo: 'maximo', pares: this.objetivo * 4 })
+          this.nodo.port.postMessage({ tipo: 'maximo', pares: Math.round(ctx.sampleRate * 0.28) })
           this.ganancia = ctx.createGain()
           this.ganancia.gain.value = this.silenciado ? 0 : this.volumen
           this.nodo.connect(this.ganancia).connect(ctx.destination)
@@ -56,6 +56,24 @@ export class Altavoz {
     }
     if (this.contexto.state !== 'running') this.contexto.resume().catch(() => undefined)
     return this.listo ?? Promise.resolve()
+  }
+
+  /** Cola de sonido que se busca, en segundos: 0,07 o 0,04 con «Menos retraso» (v0.50.2) */
+  private segundosCola = 0.07
+
+  /**
+   * «Menos retraso» (v0.50.2, Ajustes, Sonido): la cola baja de unos 70 a unos 40 ms. El sonido va
+   * más pegado a la imagen, a cambio de algún corte más si el iPhone va cargado. Vale desde la próxima
+   * partida (el canal del hilo se crea al empezar cada una).
+   */
+  ponerMenosRetraso(activo: boolean): void {
+    const segundos = activo ? 0.04 : 0.07
+    if (segundos === this.segundosCola) return
+    this.segundosCola = segundos
+    const c = this.contexto
+    if (!c) return
+    this.objetivo = Math.round(c.sampleRate * segundos)
+    this.ritmo = new ControlRitmo(c.sampleRate, this.objetivo)
   }
 
   /**

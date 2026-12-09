@@ -418,8 +418,13 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
                 <span>Sonar con el iPhone en silencio</span>
                 <Interruptor etiqueta="Sonar con el iPhone en silencio" activo={a.sonarEnSilencio} alCambiar={(v) => cambiar({ sonarEnSilencio: v })} />
               </div>
+              <div className="separador" />
+              <div className="fila justify-between">
+                <span>Menos retraso</span>
+                <Interruptor etiqueta="Menos retraso del sonido" activo={a.sonidoRapido !== false} alCambiar={(v) => cambiar({ sonidoRapido: v })} />
+              </div>
             </div>
-            <p className="pie-grupo">Si está desactivado, el juego no suena con el interruptor de silencio puesto, como el resto de juegos del iPhone. El volumen del juego se cambia en el menú de cada partida.</p>
+            <p className="pie-grupo">Si «Sonar con el iPhone en silencio» está desactivado, el juego no suena con el interruptor de silencio puesto, como el resto de juegos del iPhone. «Menos retraso»: el sonido va más pegado a la imagen; si notas cortes, desactívalo. Se aplica al abrir el siguiente juego. Con auriculares Bluetooth el retraso es suyo y no cambia. El volumen del juego se cambia en el menú de cada partida.</p>
           </>
         )
       case 'pantalla':

@@ -14,6 +14,8 @@ export interface Ajustes {
   sonido: boolean
   /** Suena aunque el interruptor de silencio del iPhone esté activado */
   sonarEnSilencio: boolean
+  /** «Menos retraso» del sonido (v0.50.2): cola de unos 40 ms en lugar de 70 */
+  sonidoRapido: boolean
   /** Píxeles nítidos (true) o imagen suavizada */
   nitido: boolean
   /** Colores como en la pantalla de la consola (corrección de color de mGBA en GBA y Color) */
@@ -113,6 +115,7 @@ export function vibracionActiva(a: Ajustes = actuales): boolean {
 export const POR_DEFECTO: Ajustes = {
   sonido: true,
   sonarEnSilencio: false,
+  sonidoRapido: true,
   nitido: true,
   coloresConsola: true,
   opacidadMando: 0.6,

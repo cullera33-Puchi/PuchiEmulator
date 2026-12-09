@@ -2850,3 +2850,16 @@ test('PlayStation: discos que entraron como juegos aparte («CD1», «CD2 2») s
   expect(juegos[0].disco?.discos).toBe(2)
   expect(juegos[0].nombre).toBe('KOUDELKA')
 })
+
+test('Ajustes, Sonido: «Menos retraso», activado por defecto y en el registro al abrir un juego (v0.50.2)', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Ajustes', exact: true }).click()
+  await page.getByRole('button', { name: /^Sonido/ }).click()
+  await expect(page.getByRole('switch', { name: 'Menos retraso del sonido' })).toHaveAttribute('aria-checked', 'true')
+  await page.goto('/')
+  await anadir(page, 'prueba.gba')
+  await page.getByRole('button', { name: /prueba, Game Boy Advance/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
+  const abierto = await page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Juego abierto').pop())
+  expect(abierto?.x).toContain('"cola":40')
+})

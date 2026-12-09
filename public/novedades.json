@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.50.2",
+    "fecha": "09/12/2026",
+    "cambios": [
+      "Sonido con menos retraso, más pegado a la imagen.",
+      "Si notas cortes, desactiva «Menos retraso» en Ajustes, Sonido."
+    ]
+  },
+  {
     "version": "0.50.1",
     "fecha": "09/12/2026",
     "cambios": [

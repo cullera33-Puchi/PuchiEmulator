@@ -224,6 +224,8 @@ export function Juego({ id, reanudar, alSalir }: Props) {
         sesion.current = creada
         // Lo que ha tardado en abrirse (v0.28.0): leer la ROM, el núcleo (compilarlo si no estaba
         // preparado), cargar el juego y su partida, y el estado donde se dejó
+        // «Menos retraso» del sonido (v0.50.2), antes de que se cree el canal del sonido del hilo
+        altavoz.ponerMenosRetraso(ajustesRef.current.sonidoRapido !== false)
         registrar('info', 'Juego abierto', {
           sistema: juego.sistema,
           reanudar,

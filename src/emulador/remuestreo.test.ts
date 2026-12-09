@@ -154,6 +154,13 @@ describe('ControlRitmo', () => {
     expect(c.objetivoActual).toBeGreaterThan(base * 1.3)
   })
 
+  it('con «Menos retraso» (base de 40 ms), sin margen: 40 ms a 60 y a 50 Hz, y dos intervalos a 30 Hz (v0.50.2)', () => {
+    const base = Math.round(48000 * 0.04)
+    expect(objetivoCola(base, 1000 / 60, 48000)).toBe(base)
+    expect(objetivoCola(base, 1000 / 50, 48000)).toBe(base)
+    expect(objetivoCola(base, 1000 / 30, 48000)).toBe(Math.round(48000 * (66.67 / 1000)))
+  })
+
   it('lee el aviso del procesador, el de antes (solo la cola) y el nuevo con los cortes (v0.49.0)', () => {
     expect(leerAviso(3000)).toEqual({ lleno: 3000, cortes: 0 })
     expect(leerAviso([2500, 2])).toEqual({ lleno: 2500, cortes: 2 })

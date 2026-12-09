@@ -396,6 +396,7 @@ export class Sesion {
     // «Seguir» en ese rato dejaba el bucle en marcha mandando pulsos al juego siguiente
     if (this.cerrada || this.roto || this.cierre) return
     this.altavoz.silenciar(!sonido)
+    this.altavoz.ponerMenosRetraso(leerAjustes().sonidoRapido !== false)
     void this.altavoz.activar(sonarEnSilencio)
     if (this.corriendo) return
     this.corriendo = true

@@ -1,5 +1,14 @@
 # Cambios
 
+## 0.50.2 (09/12/2026)
+
+El usuario nota el sonido de PlayStation con algo de retraso, por el altavoz del iPhone (no son unos auriculares Bluetooth).
+
+- «Menos retraso» en Ajustes, Sonido, activado por defecto (`sonidoRapido`, `Altavoz.ponerMenosRetraso`): la cola de sonido que se busca baja de unos 70 a unos 40 ms. Se aplica al abrir el siguiente juego.
+- `objetivoCola`: el margen sobre dos intervalos de llegada es lo que la base pasa de 40 ms (30 con la de 70, nada con la de 40). Antes, con la PlayStation a 50 Hz, la cola se quedaba en 70 ms aunque la base fuera menor.
+- El tope de la cola del procesador queda fijo en 280 ms.
+- Si salen más cortes (`cortesSonido` en «Rendimiento»), se desactiva en Ajustes.
+
 ## 0.50.1 (09/12/2026)
 
 Captura del usuario: Koudelka y Parasite Eve salían en la biblioteca con cada disco como un juego aparte («KOUDELKA CD1», «PARASITE EVE CD2 2»).

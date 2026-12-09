@@ -151,11 +151,14 @@ export function leerAviso(d: unknown): { lleno: number; cortes: number } {
 /**
  * Cola que se busca según cada cuánto llegan las muestras (v0.49.0): con la pantalla a 30 Hz (modo
  * de bajo consumo) llegan cada 33 ms y un refresco perdido son 33 ms más sin muestras; con los 70 ms
- * de siempre se quedaba vacía y sonaba raro. Al menos la base; si no, dos intervalos más 30 ms.
+ * de siempre se quedaba vacía y sonaba raro. Al menos la base; si no, dos intervalos más un margen:
+ * 30 ms con la base de 70 y nada con la de 40 de «Menos retraso» (v0.50.2: el margen es lo que pasa la
+ * base de 40 ms; antes, con la PlayStation a 50 Hz, la cola se quedaba en 70 aunque la base fuera menor).
  */
 export function objetivoCola(base: number, intervaloMs: number, frecuenciaSalida: number): number {
   if (!(intervaloMs > 0)) return base
-  return Math.max(base, Math.round(((intervaloMs * 2 + 30) / 1000) * frecuenciaSalida))
+  const margenMs = Math.max(0, (base / frecuenciaSalida) * 1000 - 40)
+  return Math.max(base, Math.round(((intervaloMs * 2 + margenMs) / 1000) * frecuenciaSalida))
 }
 
 /**
