@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.51.4",
+    "fecha": "09/12/2026",
+    "cambios": [
+      "Nintendo 64: si un juego no se ve con el dibujo rápido, cambia a los 3 segundos, y si sales antes, la próxima vez ya se abre bien.",
+      "Ya no se pierde el punto donde lo dejaste en los juegos que se quedaban en negro."
+    ]
+  },
+  {
     "version": "0.51.3",
     "fecha": "09/12/2026",
     "cambios": [

@@ -157,6 +157,18 @@ export function Juego({ id, reanudar, alSalir }: Props) {
     void s?.jugar(ajustesRef.current.sonido, ajustesRef.current.sonarEnSilencio)
   }, [id])
 
+  /** N64 con el dibujo rápido sin ninguna imagen en ese tiempo de juego (v0.51.3) */
+  function sinImagenRapido(s: Sesion, ms: number): boolean {
+    const abierto = abiertoCon.current
+    return !!abierto && abierto.sistema === 'n64' && abierto.clave.endsWith('|rapido') && s.tiempoJugado >= ms && s.imagenesVistas <= 2
+  }
+
+  /** Ese juego pasa al dibujo con todos los efectos, para esta vez y las siguientes (v0.51.3) */
+  function pasarATodosLosEfectos(s: Sesion) {
+    registrar('aviso', 'Dibujo rápido sin imagen: el juego pasa a todos los efectos', { segundos: Math.round(s.tiempoJugado / 1000), imagenes: s.imagenesVistas })
+    cambiarMandoJuego(id, { dibujoN64: 'completo' })
+  }
+
   /** Cierra el juego y lo vuelve a abrir con los ajustes de ahora, en el mismo punto (v0.51.2) */
   function reabrirEnElMismoPunto() {
     const s = sesion.current
@@ -173,18 +185,18 @@ export function Juego({ id, reanudar, alSalir }: Props) {
   }
 
   // Dibujo rápido de N64 sin imagen (v0.51.3): algunos juegos no entregan ninguna sin la emulación del
-  // framebuffer y la pantalla se queda en negro o parpadea. Si en 6 s de juego no ha llegado ninguna, ese
-  // juego pasa a «Con todos los efectos» y se reabre en el mismo punto
+  // framebuffer y la pantalla se queda en negro o parpadea. Si en 3 s de juego (6 hasta la v0.51.4: el
+  // usuario cerraba antes) no ha llegado ninguna, ese juego pasa a «Con todos los efectos» y se reabre en
+  // el mismo punto
   useEffect(() => {
     if (cargando || sistema !== 'n64') return
     const t = setInterval(() => {
       const s = sesion.current
       const abierto = abiertoCon.current
       if (!s || !abierto || !abierto.clave.endsWith('|rapido') || !s.enMarcha || menuRef.current) return
-      if (s.tiempoJugado < 6000 || s.imagenesVistas > 2) return
+      if (!sinImagenRapido(s, 3000)) return
       clearInterval(t)
-      registrar('aviso', 'Dibujo rápido sin imagen: el juego pasa a todos los efectos', { segundos: Math.round(s.tiempoJugado / 1000), imagenes: s.imagenesVistas })
-      cambiarMandoJuego(id, { dibujoN64: 'completo' })
+      pasarATodosLosEfectos(s)
       avisar('Este juego no se ve con el dibujo rápido: se pasa a «Con todos los efectos»')
       reabrirEnElMismoPunto()
     }, 1000)
@@ -722,6 +734,9 @@ export function Juego({ id, reanudar, alSalir }: Props) {
     // hilo no contesta, se sale igual (la partida ya se guardó al abrir el menú)
     setSaliendo(true)
     const s = sesion.current
+    // Si se sale con la N64 en negro antes del cambio automático (v0.51.4), la próxima vez ya abre con
+    // todos los efectos
+    if (s && sinImagenRapido(s, 1500)) pasarATodosLosEfectos(s)
     sesion.current = null
     await Promise.race([s?.cerrar().catch(() => undefined), new Promise((r) => setTimeout(r, 8000))])
     alSalir()

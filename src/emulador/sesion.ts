@@ -514,6 +514,13 @@ export class Sesion {
     }
     // Con el juego abierto pero sin tocarlo un buen rato (por ejemplo, el iPhone en la mesa), no cuenta
     if (ahora - this.ultimaActividad < INACTIVIDAD_MS) this.msJugados += dt
+    // El punto donde se dejó ha cargado y el juego lleva 3 s en marcha (v0.51.4): la marca de «cargando» se
+    // quita aunque no lleguen imágenes. Con la N64 en negro no se quitaba y la vez siguiente se saltaba el
+    // punto donde se dejó
+    if (this.cargaAutoPendiente && this.msJugados >= 3000) {
+      this.cargaAutoPendiente = false
+      marcarCargaAuto(null)
+    }
     if (ahora - this.ultimoGuardadoTiempo > GUARDAR_TIEMPO_MS) void this.guardarTiempo()
     // Te has dormido con el juego en marcha: se pausa y se guarda (v0.19.0)
     if (tocaPausar(leerAjustes().pausaSinTocar, this.ultimaActividad, ahora)) {

@@ -2142,7 +2142,7 @@ test('Nintendo 64: si el dibujo rápido no da imagen, el juego pasa solo a todos
   // La ROM de prueba pinta con el procesador: con el dibujo rápido no llega ninguna imagen
   await page.waitForTimeout(1000)
   expect(await tono(page)).toBe('negro')
-  // A los 6 s de juego, aviso, ese juego con todos los efectos y la imagen del procesador a la vista
+  // A los 3 s de juego, aviso, ese juego con todos los efectos y la imagen del procesador a la vista
   await expect(page.getByText(/no se ve con el dibujo rápido/)).toBeVisible({ timeout: 20_000 })
   await expect.poll(() => tono(page), { timeout: 30_000 }).toBe('azul')
   const registro = await page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).map((e) => `${e.m} ${e.x ?? ''}`))
@@ -2150,6 +2150,24 @@ test('Nintendo 64: si el dibujo rápido no da imagen, el juego pasa solo a todos
   expect(registro.filter((l) => l.startsWith('Juego abierto')).pop()).toContain('"dibujo":"completo"')
   const mandos = await page.evaluate(() => JSON.parse(localStorage.getItem('puchiemulator-ajustes') ?? '{}').mandos as Record<string, { dibujoN64?: string }>)
   expect(Object.values(mandos).some((m) => m.dibujoN64 === 'completo')).toBe(true)
+})
+
+test('Nintendo 64: si se sale en negro antes del cambio, la próxima vez abre con todos los efectos (v0.51.4)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(90_000)
+  await page.goto('/')
+  await anadir(page, 'prueba.z64')
+  await page.getByRole('button', { name: /prueba, Nintendo 64/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
+  await page.waitForTimeout(2000)
+  expect(await tono(page)).toBe('negro')
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: 'Salir' }).click()
+  await page.getByRole('button', { name: /prueba, Nintendo 64/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
+  await expect.poll(() => tono(page), { timeout: 30_000 }).toBe('azul')
+  const abierto = await page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Juego abierto').pop()?.x ?? '')
+  expect(abierto).toContain('"dibujo":"completo"')
 })
 
 test('La resolución y el dibujo se aplican al cerrar el menú, en el mismo punto (v0.51.2)', async ({ page, browserName }) => {

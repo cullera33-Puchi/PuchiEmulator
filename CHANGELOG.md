@@ -1,5 +1,14 @@
 # Cambios
 
+## 0.51.4 (09/12/2026)
+
+Registro del usuario con la v0.51.3: probó varios juegos de N64 abriéndolos y cerrándolos a los 6 u 8 s. Con el dibujo rápido, uno va a 37 imágenes por segundo y otro sigue en negro (`imagenesSeg` 0), pero el cambio automático no saltaba porque el juego se cerraba antes de los 6 s. Además, la vez siguiente la app se saltó el punto donde se dejó («La última vez no se pudo seguir donde se dejó»): la marca de «cargando el punto donde se dejó» se quitaba al llegar 120 imágenes y, sin imágenes, se quedaba puesta si el cierre no llegaba a quitarla.
+
+- El cambio automático a «Con todos los efectos» salta a los 3 s de juego sin imágenes (antes, 6), y si se sale del juego en negro con más de 1,5 s de juego, ese juego también pasa a todos los efectos para la próxima vez (`sinImagenRapido`, `pasarATodosLosEfectos` en `Juego`).
+- La marca del punto donde se dejó se quita también a los 3 s de juego, aunque no lleguen imágenes (`contarTiempo` en `Sesion`).
+- En el mismo registro, con todos los efectos a x2 la página baja a unos 24 refrescos y el juego enseña de 20 a 32 imágenes por segundo, con cortes de sonido; a x1, 46. Recomendado x1 en los juegos que necesitan todos los efectos.
+- Prueba: salir en negro antes del cambio y volver a entrar, que abre con todos los efectos.
+
 ## 0.51.3 (09/12/2026)
 
 Registro del usuario con la v0.51.2: con dos juegos de N64, el dibujo rápido va bien en uno (30 imágenes por segundo tras cargar un estado, frente a unas 15 antes) y en el otro no entrega ninguna imagen, ni siquiera arrancando desde el principio (`imagenesSeg` 0 y 0,6 ms por fotograma): la pantalla parpadea y parece que no carga. Los estados no los borró la app: «Partida borrada» es «Borrar partida y estados» de la biblioteca (1 estado), con su «Deshacer» y la copia diaria de las partidas.
