@@ -380,6 +380,7 @@ export class Sesion {
     }
     const lienzo = this.o.lienzo
     this.medida.mostradas++
+    this.imagenesVistas++
     if (this.tamano.ancho !== imagenes.ancho || this.tamano.alto !== imagenes.alto) {
       this.medida.cambiosTamano++
       this.tamano = { ancho: imagenes.ancho, alto: imagenes.alto }
@@ -491,6 +492,12 @@ export class Sesion {
     void this.guardarTiempo()
   }
 
+  /**
+   * Imágenes enseñadas desde que se abrió (v0.51.3): con el dibujo rápido de N64, algunos juegos no
+   * entregan ninguna y la pantalla se queda en negro
+   */
+  imagenesVistas = 0
+
   /** Tiempo jugado en esta sesión, en ms. */
   get tiempoJugado(): number {
     return this.msJugados
@@ -540,6 +547,9 @@ export class Sesion {
     return this.guardandoTiempo
   }
 
+  /** Desde cuándo la pantalla parece haber cambiado de ritmo, para el ahorro automático (v0.51.3) */
+  private cambioLentaDesde = 0
+
   private bucle = (ahora: number) => {
     if (!this.corriendo || this.cerrada) return
     this.peticion = requestAnimationFrame(this.bucle)
@@ -562,7 +572,12 @@ export class Sesion {
     // Solo cuando la pantalla va de verdad a unos 30 Hz (v0.51.1): con la N64, la página se quedaba a 15
     // o 22 refrescos por la tarjeta gráfica y el ahorro se encendía y apagaba sin ser el modo de bajo consumo
     const lenta = this.pantallaLenta ? hz < 45 : hz >= 27 && hz <= 32
-    if (lenta !== this.pantallaLenta) {
+    // Solo si dura (v0.51.3): al reabrir PlayStation a x2, la medida bajaba a 30 un momento y el ahorro
+    // se encendía y apagaba cada segundo. Tres segundos seguidos para encenderlo y uno para apagarlo
+    if (lenta === this.pantallaLenta) this.cambioLentaDesde = 0
+    else if (!this.cambioLentaDesde) this.cambioLentaDesde = ahora
+    if (lenta !== this.pantallaLenta && ahora - this.cambioLentaDesde >= (lenta ? 3000 : 1000)) {
+      this.cambioLentaDesde = 0
       this.pantallaLenta = lenta
       registrar('info', 'Ahorro automático', { activo: lenta, pantallaHz: Math.round(1000 / (this.refresco.ms || 1000 / 60)) })
       this.aplicarLimite()

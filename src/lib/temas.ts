@@ -5,7 +5,32 @@
  */
 import type { Sistema } from './sistemas'
 
-export type IdTema = 'oscuro' | 'clasica' | 'advance' | 'ochobits' | 'super' | 'negra' | 'carbon' | 'plata' | 'baya' | 'kiwi' | 'turquesa' | 'amarilla' | 'uva'
+export type IdTema =
+  | 'oscuro'
+  | 'clasica'
+  | 'advance'
+  | 'ochobits'
+  | 'super'
+  | 'negra'
+  | 'carbon'
+  | 'plata'
+  | 'baya'
+  | 'kiwi'
+  | 'turquesa'
+  | 'amarilla'
+  | 'uva'
+  // Nintendo 64 (v0.51.3)
+  | 'mando-gris'
+  | 'humo'
+  | 'jungla'
+  | 'fuego'
+  | 'hielo'
+  // PlayStation (v0.51.3)
+  | 'gris-original'
+  | 'medianoche'
+  | 'blanca'
+  | 'azul-pruebas'
+  | 'esmeralda'
 
 export interface Tema {
   id: IdTema
@@ -15,6 +40,8 @@ export interface Tema {
   /** Color de abajo del fondo: también para el fondo de la página (franja de iOS) */
   abajo: string
   vars: Record<string, string>
+  /** Pensado para estas consolas: en su selector va primero (v0.51.3) */
+  consolas?: Sistema[]
 }
 
 const BOTONES_OSCUROS = {
@@ -32,6 +59,75 @@ const BOTONES_OSCUROS = {
   '--borde': 'transparent',
   '--marco': '#3a3a44',
   '--marco-relleno': '10px',
+}
+
+/**
+ * Temas de Nintendo 64 (v0.51.3): fondo de la carcasa, botones del color del cuerpo y, como en el mando,
+ * A azul, B verde, botones C amarillos y Start rojo.
+ */
+function tema64(id: IdTema, nombre: string, arriba: string, abajo: string, o: { marco: string; boton: string; pulsado: string; claro?: boolean; a?: string; b?: string }): Tema {
+  const texto = o.claro ? '#26262c' : 'rgb(255 255 255 / 0.88)'
+  return {
+    id,
+    nombre,
+    arriba,
+    abajo,
+    consolas: ['n64'],
+    vars: {
+      '--fondo': `linear-gradient(180deg, ${arriba}, ${abajo})`,
+      '--marco': o.marco,
+      '--marco-relleno': '10px',
+      '--marco-radio': '12px',
+      '--ab': o.boton,
+      '--boton-a': o.a ?? '#2f5fc4',
+      '--boton-b': o.b ?? '#2f9a52',
+      '--boton-c': '#e6b41e',
+      '--boton-c-texto': '#3a2c00',
+      '--ab-texto': 'rgb(255 255 255 / 0.92)',
+      '--ab-pulsado': o.pulsado,
+      '--cruceta': o.boton,
+      '--cruceta-pulsado': o.pulsado,
+      '--pequeno': '#b8282f',
+      '--pequeno-texto': 'rgb(255 255 255 / 0.92)',
+      '--hombro': o.boton,
+      '--hombro-texto': 'rgb(255 255 255 / 0.88)',
+      '--herramienta': o.claro ? 'rgb(0 0 0 / 0.1)' : 'rgb(255 255 255 / 0.1)',
+      '--herramienta-texto': texto,
+      '--borde': o.claro ? 'rgb(0 0 0 / 0.12)' : 'rgb(255 255 255 / 0.12)',
+    },
+  }
+}
+
+/**
+ * Temas de PlayStation (v0.51.3): carcasa y botones con los símbolos en trazo, sin los colores de la
+ * consola, como el tema Plata.
+ */
+function temaPsx(id: IdTema, nombre: string, arriba: string, abajo: string, o: { marco: string; boton: string; pulsado: string; simbolo: string; claro?: boolean }): Tema {
+  return {
+    id,
+    nombre,
+    arriba,
+    abajo,
+    consolas: ['psx'],
+    vars: {
+      '--fondo': `linear-gradient(180deg, ${arriba}, ${abajo})`,
+      '--marco': o.marco,
+      '--marco-relleno': '10px',
+      '--marco-radio': '10px',
+      '--ab': o.boton,
+      '--ab-texto': o.simbolo,
+      '--ab-pulsado': o.pulsado,
+      '--cruceta': o.boton,
+      '--cruceta-pulsado': o.pulsado,
+      '--pequeno': o.boton,
+      '--pequeno-texto': o.simbolo,
+      '--hombro': o.boton,
+      '--hombro-texto': o.simbolo,
+      '--herramienta': o.claro ? 'rgb(0 0 0 / 0.12)' : 'rgb(255 255 255 / 0.1)',
+      '--herramienta-texto': o.claro ? 'rgb(0 0 0 / 0.7)' : 'rgb(255 255 255 / 0.88)',
+      '--borde': o.claro ? 'rgb(0 0 0 / 0.12)' : 'rgb(255 255 255 / 0.12)',
+    },
+  }
 }
 
 const color = (id: IdTema, nombre: string, arriba: string, abajo: string): Tema => ({
@@ -179,6 +275,7 @@ export const TEMAS: Tema[] = [
     // Nintendo 64 (v0.32.0): gris carbón, A azul, B verde y botones C amarillos
     id: 'carbon',
     nombre: 'Carbón',
+    consolas: ['n64'],
     arriba: '#3a3a40',
     abajo: '#232327',
     vars: {
@@ -208,6 +305,7 @@ export const TEMAS: Tema[] = [
     // PlayStation (v0.37.0): gris plata, con los botones grises oscuros y los símbolos en blanco
     id: 'plata',
     nombre: 'Plata',
+    consolas: ['psx'],
     arriba: '#c4c4cb',
     abajo: '#a3a3ac',
     vars: {
@@ -229,6 +327,18 @@ export const TEMAS: Tema[] = [
       '--borde': 'rgb(0 0 0 / 0.12)',
     },
   },
+  // Nintendo 64 (v0.51.3): el gris del mando y cuatro carcasas translúcidas o de color, diseños propios
+  tema64('mando-gris', 'Mando gris', '#c6c6cc', '#a6a6ae', { marco: '#2a2a30', boton: '#5c5c66', pulsado: '#7e7e8a', claro: true }),
+  tema64('humo', 'Humo', '#34363e', '#141519', { marco: '#08080a', boton: 'rgb(255 255 255 / 0.14)', pulsado: 'rgb(255 255 255 / 0.3)' }),
+  tema64('jungla', 'Jungla', '#3c8a5c', '#1f5a3a', { marco: '#0f2b1c', boton: '#1d4a31', pulsado: '#2f6c4a', b: '#8cc63f' }),
+  tema64('fuego', 'Fuego', '#ea7a32', '#b9461a', { marco: '#3a1608', boton: '#7a2c10', pulsado: '#a03e1a' }),
+  tema64('hielo', 'Hielo', '#a9d3ee', '#6fa8d2', { marco: '#183652', boton: '#2c5378', pulsado: '#3f6e98', a: '#1b3f9c', claro: true }),
+  // PlayStation (v0.51.3): el gris de la consola, negro, blanco, el azul de las de pruebas y verde
+  temaPsx('gris-original', 'Gris original', '#d2cfc8', '#b4b0a8', { marco: '#2e2e33', boton: '#6b6a70', pulsado: '#8b8a92', simbolo: 'rgb(255 255 255 / 0.92)', claro: true }),
+  temaPsx('medianoche', 'Medianoche', '#23232b', '#0b0b10', { marco: '#000000', boton: '#3a3a44', pulsado: '#5c5c68', simbolo: 'rgb(255 255 255 / 0.9)' }),
+  temaPsx('blanca', 'Blanca', '#f0f0f3', '#d6d6dc', { marco: '#3a3a42', boton: '#c4c4cc', pulsado: '#e2e2e8', simbolo: '#3a3a44', claro: true }),
+  temaPsx('azul-pruebas', 'Azul de pruebas', '#4a6bb4', '#2c4588', { marco: '#121f3e', boton: '#22386e', pulsado: '#3a559a', simbolo: 'rgb(255 255 255 / 0.92)' }),
+  temaPsx('esmeralda', 'Esmeralda', '#27917e', '#145e52', { marco: '#06241f', boton: '#0f4a40', pulsado: '#1f6d5e', simbolo: 'rgb(255 255 255 / 0.92)' }),
   color('baya', 'Baya', '#c8265e', '#a51a4b'),
   color('kiwi', 'Kiwi', '#9fc93f', '#84ab2d'),
   color('turquesa', 'Turquesa', '#25aaa3', '#1a8b86'),
@@ -238,6 +348,11 @@ export const TEMAS: Tema[] = [
 
 /** Tema que se usa con «Según la consola». */
 export const TEMA_DE_CONSOLA: Record<Sistema, IdTema> = { gb: 'clasica', gbc: 'uva', gba: 'advance', nes: 'ochobits', snes: 'super', n64: 'carbon', psx: 'plata', nds: 'oscuro', sms: 'negra', gg: 'negra', md: 'negra' }
+
+/** Temas en el orden del selector de una consola: primero los pensados para ella (v0.51.3) */
+export function temasPara(sistema: Sistema): Tema[] {
+  return [...TEMAS.filter((t) => t.consolas?.includes(sistema)), ...TEMAS.filter((t) => !t.consolas?.includes(sistema))]
+}
 
 export function temaPorId(id: IdTema): Tema {
   return TEMAS.find((t) => t.id === id) ?? TEMAS[0]

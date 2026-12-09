@@ -160,7 +160,7 @@ test('Game Boy: sin L ni R, tema Clásica con el verde original y la pantalla re
   await page.getByRole('button', { name: 'Menú' }).click()
   await page.getByRole('button', { name: /^Tema/ }).click()
   await page.getByRole('radio', { name: 'Turquesa' }).click()
-  await page.getByRole('radio', { name: 'Gris' }).click()
+  await page.getByRole('radio', { name: 'Gris', exact: true }).click()
   await expect(page.getByTestId('juego')).toHaveAttribute('data-tema', 'turquesa')
   // Pasada la guardia contra toques fantasma (450 ms), tocar el fondo cierra la hoja
   await page.waitForTimeout(500)
@@ -2113,15 +2113,16 @@ test('Nintendo 64: dibujo rápido por defecto, sin lo que pinta el procesador, y
   // Lo que la ROM pinta con el procesador no se ve; lo del RDP, sí
   await page.waitForTimeout(1500)
   expect(await tono(page)).toBe('negro')
-  // Guardar y cargar un estado antes de dibujar: el juego sigue y el RDP dibuja después
+  await pulsar(page, 'B')
+  await expect.poll(() => tono(page), { timeout: 15_000 }).toBe('cian')
+  await page.mouse.up()
+  // Guardar y cargar un estado: el juego sigue y la imagen del RDP sigue llegando
   await page.getByRole('button', { name: 'Guardar rápido' }).click()
   await expect(page.getByText(/Guardado rápido/)).toBeVisible({ timeout: 15_000 })
   await page.getByRole('button', { name: 'Cargar rápido' }).click()
   await expect(page.getByText('Guardado rápido cargado')).toBeVisible({ timeout: 15_000 })
   await page.waitForTimeout(1000)
-  await pulsar(page, 'B')
-  await expect.poll(() => tono(page), { timeout: 15_000 }).toBe('cian')
-  await page.mouse.up()
+  expect(await tono(page)).toBe('cian')
   // En el menú del juego, Pantalla: «Con todos los efectos» vuelve a enseñar lo del procesador
   await page.getByRole('button', { name: 'Menú' }).click()
   await page.getByRole('button', { name: /^Pantalla/ }).click()
@@ -2129,6 +2130,26 @@ test('Nintendo 64: dibujo rápido por defecto, sin lo que pinta el procesador, y
   await expect(grupo.getByRole('radio', { name: 'Rápido' })).toHaveAttribute('aria-checked', 'true')
   await grupo.getByRole('radio', { name: 'Con todos los efectos' }).click()
   await expect(grupo.getByRole('radio', { name: 'Con todos los efectos' })).toHaveAttribute('aria-checked', 'true')
+})
+
+test('Nintendo 64: si el dibujo rápido no da imagen, el juego pasa solo a todos los efectos (v0.51.3)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(90_000)
+  await page.goto('/')
+  await anadir(page, 'prueba.z64')
+  await page.getByRole('button', { name: /prueba, Nintendo 64/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
+  // La ROM de prueba pinta con el procesador: con el dibujo rápido no llega ninguna imagen
+  await page.waitForTimeout(1000)
+  expect(await tono(page)).toBe('negro')
+  // A los 6 s de juego, aviso, ese juego con todos los efectos y la imagen del procesador a la vista
+  await expect(page.getByText(/no se ve con el dibujo rápido/)).toBeVisible({ timeout: 20_000 })
+  await expect.poll(() => tono(page), { timeout: 30_000 }).toBe('azul')
+  const registro = await page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).map((e) => `${e.m} ${e.x ?? ''}`))
+  expect(registro.some((l) => l.startsWith('Dibujo rápido sin imagen'))).toBe(true)
+  expect(registro.filter((l) => l.startsWith('Juego abierto')).pop()).toContain('"dibujo":"completo"')
+  const mandos = await page.evaluate(() => JSON.parse(localStorage.getItem('puchiemulator-ajustes') ?? '{}').mandos as Record<string, { dibujoN64?: string }>)
+  expect(Object.values(mandos).some((m) => m.dibujoN64 === 'completo')).toBe(true)
 })
 
 test('La resolución y el dibujo se aplican al cerrar el menú, en el mismo punto (v0.51.2)', async ({ page, browserName }) => {

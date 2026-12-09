@@ -1,5 +1,14 @@
 # Cambios
 
+## 0.51.3 (09/12/2026)
+
+Registro del usuario con la v0.51.2: con dos juegos de N64, el dibujo rápido va bien en uno (30 imágenes por segundo tras cargar un estado, frente a unas 15 antes) y en el otro no entrega ninguna imagen, ni siquiera arrancando desde el principio (`imagenesSeg` 0 y 0,6 ms por fotograma): la pantalla parpadea y parece que no carga. Los estados no los borró la app: «Partida borrada» es «Borrar partida y estados» de la biblioteca (1 estado), con su «Deshacer» y la copia diaria de las partidas.
+
+- Dibujo rápido sin imagen: si con «Rápido» no llegan más de 2 imágenes en 6 s de juego, ese juego pasa a «Con todos los efectos» (`dibujoN64` del juego), se avisa y se reabre en el mismo punto (`imagenesVistas` en `Sesion`, `reabrirEnElMismoPunto` en `Juego`). «Dibujo rápido sin imagen» en el registro.
+- Temas de Nintendo 64 (Mando gris, Humo, Jungla, Fuego y Hielo, `tema64`) y de PlayStation (Gris original, Medianoche, Blanca, Azul de pruebas y Esmeralda, `temaPsx`, con los símbolos en trazo y sin los colores de la consola), pedidos por el usuario. Diseños propios. `Tema.consolas` y `temasPara`: en el selector, los de la consola van primero.
+- Ahorro automático solo si la pantalla lenta dura 3 s seguidos (y 1 s para quitarlo): al reabrir PlayStation a x2 se encendía y apagaba seis veces en ocho segundos (`cambioLentaDesde`).
+- Pruebas: el paso solo a todos los efectos con la ROM de prueba (pinta con el procesador), los temas por consola y la prueba de la paleta con nombre exacto. Comprobación en el iPhone: `n64-sin-imagen`.
+
 ## 0.51.2 (09/12/2026)
 
 El usuario no notaba el cambio al subir la resolución. Comprobado con la ROM de prueba: la resolución sube de verdad (a x1 los bordes del triángulo del RDP salen en escalera y a x3, lisos, con los dos modos de dibujo), pero el núcleo solo la lee al abrir el juego, y cambiarla dentro del juego no hacía nada hasta salir y volver a entrar.

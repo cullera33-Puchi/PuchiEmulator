@@ -46,7 +46,7 @@ export const COMPROBACION: GrupoComprobacion[] = [
     puntos: [
       { id: 'psx', texto: 'PlayStation: juega un minuto. La imagen no se encoge y el juego va a su velocidad.' },
       { id: 'psx-juntar', texto: 'PlayStation: en la biblioteca, «Juntar los discos» deja Koudelka y Parasite Eve como un juego cada uno; en el menú del juego, «Disco» cambia de disco.' },
-      { id: 'n64-rapido', texto: 'Nintendo 64: juega unos minutos con el dibujo «Rápido» (el de por defecto). ¿Va más fluido que antes? ¿Ves algo en negro o algún efecto que falte? Si es así, prueba «Con todos los efectos» en Menú, Pantalla.' },
+      { id: 'n64-sin-imagen', texto: 'Nintendo 64: abre el juego que se quedaba parpadeando. A los pocos segundos debe avisar y verse con «Con todos los efectos». En el otro, ¿va más fluido con «Rápido»? ¿Falta algún efecto?' },
       { id: 'resolucion-al-momento', texto: 'Nintendo 64 o PlayStation: en Menú, Pantalla, cambia la resolución y cierra el menú. El juego se vuelve a abrir solo y sigue en el mismo punto. ¿Se nota el cambio y va a su velocidad?' },
       { id: 'ds-seguir', texto: 'Nintendo DS: abre donde lo dejaste y no sale «El emulador ha fallado».' },
       { id: 'gba-fluido', texto: 'Game Boy Advance: juega cinco minutos, uno de ellos con el modo de bajo consumo del iPhone. Se mueve fluido y el sonido va limpio, sin cortes.' },

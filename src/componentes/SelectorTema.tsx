@@ -2,7 +2,7 @@
 import { Check } from 'lucide-react'
 import { cambiarAjustes, useAjustes } from '../lib/ajustes'
 import { SISTEMAS, type Sistema } from '../lib/sistemas'
-import { PALETAS, TEMA_DE_CONSOLA, TEMAS, temaPorId, type IdTema, type Tema } from '../lib/temas'
+import { PALETAS, TEMA_DE_CONSOLA, temaPorId, temasPara, type IdTema, type Tema } from '../lib/temas'
 import { Hoja, Segmentado } from './Interfaz'
 
 function Muestra({ tema }: { tema: Tema }) {
@@ -28,7 +28,7 @@ export function SelectorTema({ sistema, alCerrar, oscura, alCambiarPaleta }: { s
   const elegir = (id: IdTema | 'auto') => cambiarAjustes({ temas: { ...a.temas, [sistema]: id } })
   const opciones: [IdTema | 'auto', string, Tema][] = [
     ['auto', `Según la consola (${temaPorId(TEMA_DE_CONSOLA[sistema]).nombre})`, temaPorId(TEMA_DE_CONSOLA[sistema])],
-    ...TEMAS.map((t): [IdTema, string, Tema] => [t.id, t.nombre, t]),
+    ...temasPara(sistema).map((t): [IdTema, string, Tema] => [t.id, t.nombre, t]),
   ]
   return (
     <Hoja abierta oscura={oscura} alCerrar={alCerrar} titulo={`Tema de ${SISTEMAS[sistema].nombre}`}>
