@@ -178,6 +178,8 @@ Pedido por el usuario, con prioridad para el rendimiento y la usabilidad y el ma
 
 GameCube (consulta del usuario del 17/11/2026): descartada por ahora. Sin recompilador, el intérprete de WebAssembly no da el rendimiento (la N64 ya usa unos 4,5 ms de 20 por fotograma y la GameCube pide varias veces más), y necesitaría varios hilos, WebGPU y discos de 1,4 GB.
 
+Horas de HowLongToBeat (consulta del usuario del 10/12/2026): descartadas por el usuario. No tiene API pública, desde el iPhone su web no se puede leer sin un servidor intermedio y copiar sus datos al repositorio sería publicar contenido suyo; la alternativa manual (enlace y horas apuntadas a mano) tampoco la quiso.
+
 Orden de las consolas nuevas acordado con el usuario el 15/11/2026: NES; Mega Drive, Master System y Game Gear; PC Engine; PlayStation 1; Nintendo 64. Descartadas por rendimiento (necesitan varios hilos): Saturn, Dreamcast, PSP y 3DS.
 
 Las licencias de Snes9x y Genesis Plus GX solo permiten uso no comercial; FCEUmm (GPLv2), Beetle PCE Fast, PCSX ReARMed y Mupen64Plus-Next son GPL. Encajan con una app personal, gratuita y de código público. Cada núcleo va en su propio módulo WebAssembly.
