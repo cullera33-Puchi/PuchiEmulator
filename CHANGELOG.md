@@ -1,5 +1,15 @@
 # Cambios
 
+## 0.51.9 (10/12/2026)
+
+Los tres pendientes que dejó la revisión de la v0.51.8, pedidos por el usuario:
+
+- Un juego de PlayStation con discos juntados (añadidos otro día o con «Juntar los discos») se queda con el identificador de su primer disco. Si se quitaba y se volvían a añadir todos sus discos a la vez, o se recuperaba la copia de partidas en otro iPhone, salía otro identificador (el de todos los discos) y su tarjeta y sus estados se quedaban sin juego. El hilo de los discos calcula ahora también el SHA-1 de cada disco (`porDisco` en `GrupoDisco` y en la orden de copia) y, si el de alguno tiene partida o estados sin juego, el juego nuevo se queda con ese identificador (`idDeAntes` en `biblioteca.ts`; «Disco con su partida de antes» en el registro).
+- PBP con LibCrypt: el núcleo busca el .sbi como «disco.sbi» con un disco y «disco_N.sbi» con varios dentro del PBP (`opensbifile`). La app lo pone con ese nombre (`nombreSbiPbp`; en `destinoSbi`, el .sbi con el nombre del PBP o con su número de disco) y el aviso de LibCrypt mira el disco puesto del PBP (`Sesion.discos`).
+- Al reabrir con otra imagen, el cierre guarda como punto donde se dejó el estado ya tomado (`estadoTomado` en `Sesion`) en lugar de pedirlo otra vez al núcleo: la reapertura serializaba dos veces (en N64, dos veces 16 MB) y ahora el punto guardado es exactamente el mismo con que se reabre.
+- La ficha del juego al abrirlo se lee y se escribe en una transacción (`modificarJuego`).
+- Pruebas: SHA-1 por disco y .sbi de PBP (unitarias); juego juntado que vuelve con su tarjeta (navegador).
+
 ## 0.51.8 (09/12/2026)
 
 Petición del usuario: escalones intermedios de resolución en PlayStation, como en Nintendo 64, y una revisión a fondo de lo hecho en los últimos días (de la v0.50.0 a la v0.51.7), con su registro de la v0.51.6 y la v0.51.7.

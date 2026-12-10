@@ -2677,6 +2677,51 @@ test('PlayStation: los discos de otro día se juntan con su juego y cada estado 
   await expect.poll(() => tono(page), { timeout: 15_000 }).toBe('amarillo')
 })
 
+test('PlayStation: un juego juntado conserva su tarjeta al volver a añadir todos sus discos a la vez (v0.51.9)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_OPFS)
+  await page.goto('/')
+  const disco1 = { name: 'Vuelta (Disc 1 of 2).bin', mimeType: 'application/octet-stream', buffer: readFileSync(rom('prueba-psx.bin')) }
+  const disco2 = { name: 'Vuelta (Disc 2 of 2).bin', mimeType: 'application/octet-stream', buffer: readFileSync(rom('prueba-psx-2.bin')) }
+  await selector(page).setInputFiles(disco1)
+  await expect(page.getByText(/a «Vuelta» le falta el disco 2/)).toBeVisible({ timeout: 15_000 })
+  await page.getByRole('button', { name: 'Vale' }).click()
+  await selector(page).setInputFiles(disco2)
+  await expect(page.getByText('Disco 2 añadido a «Vuelta»')).toBeVisible({ timeout: 15_000 })
+  // Su tarjeta de memoria y, después, se quita el juego (la tarjeta se queda)
+  const idAntes = await page.evaluate(
+    () =>
+      new Promise<string>((resolver) => {
+        const r = indexedDB.open('puchiemulator')
+        r.onsuccess = () => {
+          const bd = r.result
+          const g = bd.transaction('juegos').objectStore('juegos').getAll()
+          g.onsuccess = () => {
+            const id = (g.result as { id: string; disco?: unknown }[]).find((j) => j.disco)!.id
+            const t = bd.transaction(['partidas', 'juegos'], 'readwrite')
+            t.objectStore('partidas').put({ id, datos: new ArrayBuffer(128 * 1024), fecha: Date.now() })
+            t.objectStore('juegos').delete(id)
+            t.oncomplete = () => resolver(id)
+          }
+        }
+      }),
+  )
+  await page.reload()
+  // Los dos discos a la vez: el juego vuelve con su identificador, y con él su tarjeta
+  await selector(page).setInputFiles([disco1, disco2])
+  await expect(page.getByText('Juego añadido a PlayStation')).toBeVisible({ timeout: 15_000 })
+  const idAhora = await page.evaluate(
+    () =>
+      new Promise<string | undefined>((resolver) => {
+        const r = indexedDB.open('puchiemulator')
+        r.onsuccess = () => {
+          const g = r.result.transaction('juegos').objectStore('juegos').getAll()
+          g.onsuccess = () => resolver((g.result as { id: string; disco?: unknown }[]).find((j) => j.disco)?.id)
+        }
+      }),
+  )
+  expect(idAhora).toBe(idAntes)
+})
+
 test('PlayStation: un disco que no parece de PlayStation se pregunta antes de copiarlo (v0.47.0)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_OPFS)
   await page.goto('/')

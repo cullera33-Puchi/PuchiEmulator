@@ -51,12 +51,13 @@ export async function anadirDisco(g: GrupoDisco, alProgreso?: (fraccion: number)
   const candidatos = g.base ? (await listarJuegos()).filter((j) => j.disco && !j.disco.principal.endsWith('.pbp') && numerosDeDisco(j.disco, j.nombreFichero)?.base === g.base) : []
   const mismoJuego = candidatos.sort((a, b) => listaDeDiscos(b.disco!).length - listaDeDiscos(a.disco!).length)[0]
   if (mismoJuego && !g.datos.some((f) => /\.pbp$/i.test(f.name))) return juntarDiscos(mismoJuego, g, alProgreso)
-  const { disco, sha1: id, tam } = await copiarDisco(g, alProgreso)
-  const existente = await leerJuego(id)
+  const { disco, sha1, tam, porDisco } = await copiarDisco(g, alProgreso)
+  const existente = await leerJuego(sha1)
   if (existente) {
     await borrarCarpetaDisco(disco.carpeta).catch(() => undefined)
     return { tipo: 'repetido', juego: existente }
   }
+  const id = (await idDeAntes(porDisco)) ?? sha1
   const juego: Juego = { id, nombre: g.nombre, sistema: 'psx', titulo: '', nombreFichero: g.nombreFichero, tam, anadido: Date.now(), disco }
   try {
     await guardarJuego(juego)
@@ -66,6 +67,24 @@ export async function anadirDisco(g: GrupoDisco, alProgreso?: (fraccion: number)
   }
   const faltan = g.base ? discosQueFaltan(g.numeros, g.total) : []
   return faltan.length ? { tipo: 'nuevo', juego, faltan } : { tipo: 'nuevo', juego }
+}
+
+/**
+ * Un juego de varios discos que vuelve (v0.51.9): un juego juntado (discos añadidos otro día o «Juntar
+ * los discos») se queda con el identificador de su primer disco, y si se quitaba y se volvían a añadir
+ * todos a la vez, o se recuperaba la copia en otro iPhone, salía otro (el de todos) y su tarjeta y sus
+ * estados se quedaban sin juego. Si el de alguno de los discos tiene partida o estados y no tiene juego,
+ * el juego nuevo se queda con él.
+ */
+export async function idDeAntes(porDisco: string[] | undefined): Promise<string | undefined> {
+  for (const sha of porDisco ?? []) {
+    if (await leerJuego(sha)) continue
+    if ((await hayPartida(sha)) || (await contarEstados(sha)) > 0) {
+      registrar('info', 'Disco con su partida de antes: el juego conserva su tarjeta y sus estados')
+      return sha
+    }
+  }
+  return undefined
 }
 
 /**

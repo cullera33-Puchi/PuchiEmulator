@@ -14,10 +14,10 @@ import { useNavegarConMando } from '../lib/navegarMando'
 import { altavoz } from '../emulador/audio'
 import { aplicarTema, cambiarAjustes, COLOR_NOCHE, leerAjustes, useAjustes } from '../lib/ajustes'
 import { nombreBiosPsx } from '../lib/bios'
-import { actualizarJuego, hayEstado, leerBiosPsx, leerJuego, leerRomGuardada, leerTrucos, RANURAS_USUARIO, renombrarEstado, resumenEstados, type Ranura, type ResumenEstado } from '../lib/almacen'
+import { hayEstado, modificarJuego, leerBiosPsx, leerJuego, leerRomGuardada, leerTrucos, RANURAS_USUARIO, renombrarEstado, resumenEstados, type Ranura, type ResumenEstado } from '../lib/almacen'
 import { cuando } from '../lib/formato'
 import { conLibCrypt } from '../lib/libcrypt'
-import { listaDeDiscos, tieneSbi } from '../lib/discos'
+import { listaDeDiscos, nombreSbiPbp, tieneSbi } from '../lib/discos'
 import { duracion } from '../lib/estadisticas'
 import { enviarTexto, registrar, textoRegistro } from '../lib/registro'
 import { SISTEMAS, type Sistema } from '../lib/sistemas'
@@ -381,27 +381,40 @@ export function Juego({ id, reanudar, alSalir }: Props) {
         if (creada.motivoLocal && ajustesRef.current.emulacionEnHilo !== false) registrar('aviso', 'La emulación va en el hilo principal', creada.motivoLocal)
         // PlayStation (v0.51.0): el código del disco, para elegir los trucos de esa versión
         if (juego.sistema === 'psx')
-          void creada.idDisco().then((serie) => {
+          void creada.idDisco().then(async (serie) => {
             if (cancelado) return
             if (serie) setSerie(serie)
             registrar('info', 'Código del disco', { serie: serie || 'ninguno' })
             // Disco con LibCrypt sin su .sbi (v0.51.5): no arranca o se cuelga, y la pantalla se queda negra.
-            // Desde la v0.51.8, se miran todos los discos del juego (los protegidos lo están en todos), no
-            // se repite al reabrir con otra imagen y no se pide en un PBP, que la app aún no sabe completar
+            // Desde la v0.51.8, se miran todos los discos del juego (los protegidos lo están en todos) y no
+            // se repite al reabrir con otra imagen. En un PBP (v0.51.9), el del disco puesto, con el nombre
+            // que busca el núcleo («disco.sbi» o «disco_N.sbi»)
             const d = juego.disco
-            const sinSbi = d && !reabrir && !d.principal.endsWith('.pbp') && conLibCrypt(serie) ? listaDeDiscos(d).filter((f) => !tieneSbi(d, f)).length : 0
-            if (sinSbi) {
+            let sinSbi = 0
+            let varios = false
+            if (d && !reabrir && conLibCrypt(serie)) {
+              if (d.principal.endsWith('.pbp')) {
+                const { total, actual } = await creada!.discos().catch(() => ({ total: 1, actual: 0 }))
+                varios = total > 1
+                sinSbi = d.ficheros.includes(nombreSbiPbp(d.principal, total, actual)) ? 0 : 1
+              } else {
+                varios = listaDeDiscos(d).length > 1
+                sinSbi = listaDeDiscos(d).filter((f) => !tieneSbi(d, f)).length
+              }
+            }
+            if (sinSbi && !cancelado) {
               registrar('aviso', 'Disco con LibCrypt sin su .sbi', { serie, discos: sinSbi })
               avisar(
-                listaDeDiscos(d!).length === 1
+                !varios
                   ? 'Este disco lleva protección LibCrypt. Si se queda en negro o se cuelga, le falta su fichero .sbi: añádelo con «+» en la biblioteca, con el mismo nombre que el disco.'
-                  : `Este juego lleva protección LibCrypt. Si se queda en negro o se cuelga, ${sinSbi === 1 ? 'a uno de sus discos le falta su fichero .sbi' : `a ${sinSbi} de sus discos les falta su fichero .sbi`}: añádelos con «+» en la biblioteca, con el mismo nombre que cada disco.`,
+                  : `Este juego lleva protección LibCrypt. Si se queda en negro o se cuelga, ${sinSbi === 1 ? 'a uno de sus discos le falta su fichero .sbi' : `a ${sinSbi} de sus discos les falta su fichero .sbi`}: añádelos con «+» en la biblioteca, con el nombre del juego y el número de cada disco.`,
                 { texto: 'Vale', fn: () => undefined },
               )
             }
-            return actualizarJuego({ ...alAbrir(juego), ...(serie ? { serie } : {}) })
+            // Leída y escrita de una vez (v0.51.9): con la ficha del arranque se podían pisar cambios de en medio
+            await modificarJuego(juego.id, (j) => ({ ...alAbrir(j), ...(serie ? { serie } : {}) }))
           })
-        else void actualizarJuego(alAbrir(juego))
+        else void modificarJuego(juego.id, alAbrir)
         void hayEstado(juego.id, 'rapida').then((hay) => !cancelado && setHayRapido(hay))
         // Los trucos que estaban puestos la vez anterior (v0.48.0)
         if (tieneTrucos(juego.sistema)) {

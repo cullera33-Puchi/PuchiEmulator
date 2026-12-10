@@ -54,6 +54,8 @@ export interface GrupoDisco {
   noPsx: string[]
   /** Los discos, sueltos: para añadirlos a un juego que ya está (v0.47.0) */
   partes: { numero: number; suelto: DiscoSuelto }[]
+  /** Cuántos de `datos` son de cada disco, en orden (v0.51.9): para el SHA-1 de cada uno */
+  porDisco: number[]
 }
 
 export const CARPETA_DISCOS = 'discos'
@@ -178,9 +180,9 @@ export interface DiscoSuelto {
 
 /** Los ficheros con que se guarda un disco suelto y el que se abre, con un prefijo («disco2») */
 function nombresDeParte(p: DiscoSuelto, prefijo: string, conPrefijoEnPistas: boolean): { datos: File[]; nombres: string[]; texto?: FicheroEscrito; sbi?: FicheroEscrito; principal: string } {
-  // El núcleo busca el .sbi junto al fichero que abre, con su mismo nombre (v0.51.5). En un PBP con
-  // varios discos dentro lo busca como «disco_N.sbi», y la app aún no lo pone: sin él
-  const sbi = p.sbi && p.tipo !== 'pbp' ? { nombre: `${prefijo}.sbi`, contenido: p.sbi } : undefined
+  // El núcleo busca el .sbi junto al fichero que abre, con su mismo nombre (v0.51.5), también en un PBP
+  // de un disco (v0.51.9); los de un PBP con varios discos, «disco_N.sbi», van por `destinoSbi`
+  const sbi = p.sbi ? { nombre: `${prefijo}.sbi`, contenido: p.sbi } : undefined
   if (p.tipo !== 'cue') return { datos: [p.datos[0]], nombres: [`${prefijo}.${p.tipo}`], sbi, principal: `${prefijo}.${p.tipo}` }
   const pistas = p.datos.map((_, n) => (conPrefijoEnPistas ? `${prefijo}-pista${n + 1}.bin` : `pista${n + 1}.bin`))
   const cambios = new Map(p.nombresCue!.map((n, k) => [n.toLowerCase(), pistas[k]]))
@@ -220,8 +222,10 @@ function montarGrupo(partes: { numero: number | null; suelto: DiscoSuelto }[]): 
   const nombres: string[] = []
   const textos: FicheroEscrito[] = []
   const principales: string[] = []
+  const porDisco: number[] = []
   partes.forEach(({ suelto: p }, i) => {
     const r = nombresDeParte(p, varios ? `disco${i + 1}` : 'disco', varios)
+    porDisco.push(r.datos.length)
     datos.push(...r.datos)
     nombres.push(...r.nombres)
     if (r.texto) textos.push(r.texto)
@@ -245,6 +249,7 @@ function montarGrupo(partes: { numero: number | null; suelto: DiscoSuelto }[]): 
     total: Math.max(0, ...partes.map((p) => numeroDeDisco(p.suelto.nombreFichero).de ?? 0)) || null,
     noPsx: partes.filter((p) => p.suelto.noPsx).map((p) => p.suelto.nombreFichero),
     partes: numerados ? partes.map((p) => ({ numero: p.numero!, suelto: p.suelto })) : [],
+    porDisco,
   }
 }
 
@@ -481,9 +486,17 @@ export function planJuntar(d: Disco, nombreFichero: string, g: GrupoDisco): Plan
 export function destinoSbi<J extends { disco?: Disco; nombreFichero: string }>(juegos: J[], nombre: string): { juego: J; sbi: string } | null {
   const { base, numero } = numeroDeDisco(nombre)
   const clave = claveBase(base)
-  const conSbi = (juego: J, fichero: string | undefined) => (fichero && !fichero.endsWith('.pbp') ? { juego, sbi: fichero.replace(/\.[^.]+$/, '.sbi') } : null)
+  const conSbi = (juego: J, fichero: string | undefined) => (fichero ? { juego, sbi: fichero.replace(/\.[^.]+$/, '.sbi') } : null)
+  const sinExtension = (n: string) => claveBase(n.replace(/\.[^.]+$/, ''))
   for (const j of juegos) {
     if (!j.disco) continue
+    // PBP (v0.51.9): con su mismo nombre, el de un disco («disco.sbi»); con número de disco y el nombre
+    // del PBP, el de ese disco dentro del PBP («disco_2.sbi»), como lo busca el núcleo
+    if (j.disco.principal.endsWith('.pbp')) {
+      if (sinExtension(j.nombreFichero) === sinExtension(nombre)) return { juego: j, sbi: nombreSbiPbp(j.disco.principal, 1, 0) }
+      if (numero !== null && claveBase(numeroDeDisco(j.nombreFichero).base) === clave) return { juego: j, sbi: j.disco.principal.replace(/\.pbp$/i, `_${numero}.sbi`) }
+      continue
+    }
     const nd = numerosDeDisco(j.disco, j.nombreFichero)
     if (numero !== null && nd?.base === clave) {
       const i = nd.numeros.indexOf(numero)
@@ -492,6 +505,14 @@ export function destinoSbi<J extends { disco?: Disco; nombreFichero: string }>(j
     if (listaDeDiscos(j.disco).length === 1 && claveBase(j.nombreFichero.replace(/\.[^.]+$/, '')) === claveBase(nombre.replace(/\.[^.]+$/, ''))) return conSbi(j, listaDeDiscos(j.disco)[0])
   }
   return null
+}
+
+/**
+ * El .sbi que busca el núcleo para el disco puesto de un PBP (v0.51.9): «disco.sbi» con un disco y
+ * «disco_N.sbi» con varios dentro del mismo PBP (`opensbifile` de PCSX ReARMed)
+ */
+export function nombreSbiPbp(principal: string, total: number, actual: number): string {
+  return principal.replace(/\.pbp$/i, total > 1 ? `_${actual + 1}.sbi` : '.sbi')
 }
 
 /** Si el disco de ese fichero lleva su .sbi (v0.51.5) */
@@ -507,7 +528,7 @@ export async function anadirSbi(d: Disco, nombre: string, f: File): Promise<Disc
 
 /* ---- Copia en el iPhone, por el hilo de los discos ---- */
 
-type Respuesta = { progreso: number } | { hecho: { sha1: string; tam: number } } | { error: string }
+type Respuesta = { progreso: number } | { hecho: { sha1: string; tam: number; porDisco?: string[] } } | { error: string }
 
 /** Carpeta nueva para un disco: no depende del SHA-1, que se sabe al terminar de copiar */
 const carpetaNueva = () => `d${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`
@@ -519,18 +540,19 @@ async function copiarEnCarpeta(
   nombres: string[],
   textos: FicheroEscrito[],
   alProgreso?: (fraccion: number) => void,
-): Promise<{ sha1: string; tam: number }> {
+  porDisco?: number[],
+): Promise<{ sha1: string; tam: number; porDisco?: string[] }> {
   const total = datos.reduce((s, f) => s + f.size, 0)
   const hilo = new Worker(new URL('./discos.worker.ts', import.meta.url), { type: 'module' })
   try {
-    return await new Promise<{ sha1: string; tam: number }>((resolver, rechazar) => {
+    return await new Promise<{ sha1: string; tam: number; porDisco?: string[] }>((resolver, rechazar) => {
       hilo.onmessage = (e: MessageEvent<Respuesta>) => {
         if ('progreso' in e.data) alProgreso?.(total ? e.data.progreso / total : 1)
         else if ('hecho' in e.data) resolver(e.data.hecho)
         else rechazar(new Error(e.data.error))
       }
       hilo.onerror = (e) => rechazar(new Error(e.message || 'El hilo de los discos no ha arrancado'))
-      hilo.postMessage({ orden: 'copiar', carpeta, ficheros: datos.map((f, i) => ({ fichero: f, nombre: nombres[i] })), textos })
+      hilo.postMessage({ orden: 'copiar', carpeta, ficheros: datos.map((f, i) => ({ fichero: f, nombre: nombres[i] })), textos, porDisco })
     })
   } finally {
     hilo.terminate()
@@ -541,11 +563,12 @@ async function copiarEnCarpeta(
  * Copia un disco a su carpeta, con el SHA-1 de sus datos (los BIN o el CHD, no la hoja). Si falla a
  * medias, no deja la carpeta.
  */
-export async function copiarDisco(g: GrupoDisco, alProgreso?: (fraccion: number) => void): Promise<{ disco: Disco; sha1: string; tam: number }> {
+export async function copiarDisco(g: GrupoDisco, alProgreso?: (fraccion: number) => void): Promise<{ disco: Disco; sha1: string; tam: number; porDisco?: string[] }> {
   const carpeta = carpetaNueva()
   const { nombres, principal } = ficherosDeGrupo(g)
   try {
-    const r = await copiarEnCarpeta(carpeta, g.datos, g.nombres, g.textos, alProgreso)
+    // Con varios discos, también el SHA-1 de cada uno (v0.51.9): el de un juego juntado es el de su primer disco
+    const r = await copiarEnCarpeta(carpeta, g.datos, g.nombres, g.textos, alProgreso, g.porDisco.length > 1 ? g.porDisco : undefined)
     const disco: Disco = { carpeta, principal, ficheros: nombres, ...(g.discos > 1 ? { discos: g.discos, actual: 0, lista: g.lista } : {}) }
     if (g.base) Object.assign(disco, { numeros: g.numeros, base: g.base })
     return { disco, ...r }

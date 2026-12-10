@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { agruparDiscos, destinoSbi, discoDelEstado, tieneSbi, cueParaBin, discosQueFaltan, esChd, esPbp, esSectorCd, ficherosDeGrupo, ficherosDelCue, listaDeDiscos, numeroDeDisco, numerosDeDisco, pareceDePlayStation, planJuntar, reescribirCue, seLeeEntero, type Disco } from './discos'
+import { agruparDiscos, destinoSbi, discoDelEstado, nombreSbiPbp, tieneSbi, cueParaBin, discosQueFaltan, esChd, esPbp, esSectorCd, ficherosDeGrupo, ficherosDelCue, listaDeDiscos, numeroDeDisco, numerosDeDisco, pareceDePlayStation, planJuntar, reescribirCue, seLeeEntero, type Disco } from './discos'
 import { Sha1 } from './sha1'
 
 const fixture = (n: string) => new Uint8Array(readFileSync(new URL(`../../tests/fixtures/${n}`, import.meta.url)))
@@ -297,5 +297,24 @@ describe('discos de PlayStation: revisión de la v0.51.8', () => {
     const juntos: Disco = { carpeta: 'd', principal: 'discos.m3u', ficheros: ['disco1.chd', 'disco2.chd', 'discos.m3u'], discos: 2, lista: ['disco1.chd', 'disco2.chd'] }
     expect(discoDelEstado(juntos, undefined)).toBeUndefined()
     expect(discoDelEstado({ carpeta: 'd', principal: 'disco.chd', ficheros: ['disco.chd'] }, undefined)).toBeUndefined()
+  })
+})
+
+describe('pendientes de la revisión (v0.51.9)', () => {
+  it('cuántos ficheros son de cada disco, para el SHA-1 de cada uno', async () => {
+    const d1 = fichero('Juego (Disc 1).chd', fixture('prueba-psx.chd'))
+    const d2 = fichero('Juego (Disc 2).bin', fixture('prueba-psx-2.bin'))
+    const { discos } = await agruparDiscos([d1, d2])
+    expect(discos).toHaveLength(1)
+    expect(discos[0].porDisco).toEqual([1, 1])
+  })
+
+  it('el .sbi de un PBP: con un disco, «disco.sbi»; con varios dentro, «disco_N.sbi»', () => {
+    expect(nombreSbiPbp('disco.pbp', 1, 0)).toBe('disco.sbi')
+    expect(nombreSbiPbp('disco.pbp', 3, 1)).toBe('disco_2.sbi')
+    const pbp = { nombreFichero: 'Juego (Spain).pbp', disco: { carpeta: 'p', principal: 'disco.pbp', ficheros: ['disco.pbp'] } }
+    expect(destinoSbi([pbp], 'Juego (Spain).sbi')?.sbi).toBe('disco.sbi')
+    expect(destinoSbi([pbp], 'Juego (Spain) (Disc 3).sbi')?.sbi).toBe('disco_3.sbi')
+    expect(destinoSbi([pbp], 'Otro (Spain).sbi')).toBeNull()
   })
 })

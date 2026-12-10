@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.51.9",
+    "fecha": "10/12/2026",
+    "cambios": [
+      "PlayStation: un juego con discos juntados conserva su tarjeta de memoria y sus estados aunque lo quites y vuelvas a añadir todos sus discos a la vez, también en otro iPhone con la copia de partidas.",
+      "PlayStation: los ficheros .sbi de LibCrypt también valen para los juegos en formato PBP.",
+      "Cambiar la resolución con el juego abierto es algo más rápido, sobre todo en Nintendo 64."
+    ]
+  },
+  {
     "version": "0.51.8",
     "fecha": "09/12/2026",
     "cambios": [

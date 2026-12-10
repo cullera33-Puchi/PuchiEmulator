@@ -21,6 +21,8 @@ interface Orden {
   ficheros: { fichero: File; nombre: string }[]
   /** Hojas de texto y, desde la v0.51.5, el .sbi: sin SHA-1 */
   textos: FicheroEscrito[]
+  /** Cuántos de `ficheros` son de cada disco (v0.51.9): con varios, también el SHA-1 de cada uno */
+  porDisco?: number[]
 }
 
 async function escribir(carpeta: FileSystemDirectoryHandle, nombre: string, trozos: AsyncIterable<Uint8Array>): Promise<void> {
@@ -47,8 +49,13 @@ self.onmessage = async (e: MessageEvent<Orden>) => {
     const raiz = await (await navigator.storage.getDirectory()).getDirectoryHandle(CARPETA_DISCOS, { create: true })
     const carpeta = await raiz.getDirectoryHandle(o.carpeta, { create: true })
     const resumen = new Sha1()
+    // El SHA-1 de cada disco, a la vez que el de todos (v0.51.9)
+    const deDisco = o.porDisco?.map(() => new Sha1()) ?? []
+    const discoDe: number[] = []
+    o.porDisco?.forEach((n, d) => discoDe.push(...Array<number>(n).fill(d)))
     let hecho = 0
-    for (const { fichero, nombre } of o.ficheros) {
+    for (const [k, { fichero, nombre }] of o.ficheros.entries()) {
+      const propio = deDisco[discoDe[k]]
       await escribir(
         carpeta,
         nombre,
@@ -56,6 +63,7 @@ self.onmessage = async (e: MessageEvent<Orden>) => {
           for (let desde = 0; desde < fichero.size; desde += TROZO) {
             const t = new Uint8Array(await fichero.slice(desde, desde + TROZO).arrayBuffer())
             resumen.actualizar(t)
+            propio?.actualizar(t)
             hecho += t.length
             self.postMessage({ progreso: hecho })
             yield t
@@ -67,7 +75,7 @@ self.onmessage = async (e: MessageEvent<Orden>) => {
       const contenido = typeof t.contenido === 'string' ? new TextEncoder().encode(t.contenido) : t.contenido
       await escribir(carpeta, t.nombre, (async function* () { yield contenido })())
     }
-    self.postMessage({ hecho: { sha1: resumen.resumen(), tam: hecho } })
+    self.postMessage({ hecho: { sha1: resumen.resumen(), tam: hecho, ...(deDisco.length ? { porDisco: deDisco.map((r) => r.resumen()) } : {}) } })
   } catch (err) {
     const error = err as DOMException
     self.postMessage({ error: error?.name === 'QuotaExceededError' ? 'No cabe en el iPhone: libera espacio y vuelve a intentarlo.' : (error?.message ?? String(err)) })

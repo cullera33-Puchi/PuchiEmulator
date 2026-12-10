@@ -443,6 +443,8 @@ export class Sesion {
     // botón a botón (v0.51.8); los atajos empiezan de nuevo
     this.bloquearAlLeer = true
     this.mandoAntes = 0
+    // Si sigue después de tomar el estado para reabrir, ese estado ya no es el de ahora
+    this.estadoTomado = null
     this.atajos.reiniciar()
     // La pantalla lenta se vuelve a medir desde ahora: con lo de antes del menú, el ahorro automático
     // saltaba en el primer refresco (v0.51.8)
@@ -1246,6 +1248,14 @@ export class Sesion {
       this.autoDescartado = true
       return false
     }
+    // Al cerrar para reabrir con otra imagen, el estado que ya se tomó (v0.51.9). Si ya no está (pasado al
+    // hilo de la sesión nueva), se pide al núcleo como siempre
+    const tomado = ranura === 'auto' ? this.estadoTomado : null
+    if (tomado?.byteLength) {
+      const disco = this.discoPuesto
+      await guardarEstado({ id: this.o.juego.id, ranura, datos: tomado, fecha: Date.now(), ...(disco ? { disco } : {}) })
+      return true
+    }
     const r = await this.motor.guardarEstado()
     if (!r || this.roto) return false
     // Nintendo 64: el motor no tiene la imagen (la dibuja el núcleo), se toma la que se ve. No en el
@@ -1266,8 +1276,14 @@ export class Sesion {
     if (this.roto || this.cerrada || this.cierre || !this.motor) return null
     const r = await this.motor.guardarEstado().catch(() => null)
     if (!r || this.roto) return null
-    return buferDe(r.datos)
+    // El cierre lo guarda como el punto donde se dejó, sin volver a pedirlo al núcleo (v0.51.9: eran dos
+    // veces 16 MB en N64, y así es exactamente el mismo punto con que se reabre)
+    this.estadoTomado = buferDe(r.datos)
+    return this.estadoTomado
   }
+
+  /** El estado tomado para reabrir con otra imagen, que guarda el cierre como «auto» (v0.51.9) */
+  private estadoTomado: ArrayBuffer | null = null
 
   async cargarEstado(ranura: Ranura): Promise<boolean> {
     if (this.roto || this.cerrada || this.cierre || !this.motor) return false
