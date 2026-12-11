@@ -1,5 +1,15 @@
 # Cambios
 
+## 0.52.0 (11/12/2026)
+
+Petición del usuario, que se ha comprado un GameSir Pocket Taco (le llega el domingo): un mando que se engancha abajo del iPhone en vertical y tapa más o menos la mitad de la pantalla. Decisiones del usuario: se activa con un interruptor (tiene también un mando normal), la imagen nunca bajo la Dynamic Island y un botón pequeño de menú en la esquina de la imagen.
+
+- «Mando que tapa la pantalla» en Ajustes, Mando, y en el menú del juego, Mando (`MandoQueTapa`, `mandoFisico.tapa`). Con el iPhone en vertical y sin «Girar la pantalla», la pantalla del juego (`.juego.tapado`) va a todo lo ancho, sin marco, entre la zona segura de arriba y el borde del mando (`--limite-tapa`), y se ocultan los botones de la pantalla, L y R y la fila de guardar, cargar y menú, que tapa el mando. Manda sobre las disposiciones de cada consola y del modo una mano.
+- Menú en la esquina de la imagen (`menu-esquina`), por encima de la capa de los botones; los atajos del mando siguen igual (Select y Start, Select y L, Select y R).
+- «Ajustar la zona tapada»: con el mando puesto, se arrastra una línea hasta su borde de arriba; se guarda como fracción del alto de la pantalla en vertical (`limiteTapa`, `src/lib/tapa.ts`), por defecto la mitad, calculada sobre las fotos del mando. Los botones del ajuste van arriba, porque abajo los tapa el mando. Registro: «Mando que tapa la pantalla» y «Zona tapada por el mando ajustada».
+- En un iPhone de 402 x 874 con la zona por defecto: GBA a 402 x 268, Super Nintendo y PlayStation a 402 x 301 y DS (dos pantallas) a unos 278 x 417 en la prueba (en el iPhone, algo menos por la isla).
+- Pruebas: la zona tapada (unitarias) y el modo con la imagen, los botones ocultos, el menú de la esquina y el ajuste (navegador). Comprobación en el iPhone: `mando-tapa`.
+
 ## 0.51.9 (10/12/2026)
 
 Los tres pendientes que dejó la revisión de la v0.51.8, pedidos por el usuario:

@@ -77,7 +77,11 @@ export interface Ajustes {
    * como en Xbox) o por su sitio (A el de la derecha, como en Nintendo); botones reasignados para mandos
    * que iOS no reconoce del todo (`tabla`, ver `LecturaMando`); y ocultar los de la pantalla al usarlo
    */
-  mandoFisico: { porEtiqueta: boolean; tabla?: number[]; ocultarBotones: boolean }
+  /**
+   * Mando Bluetooth (v0.50.0). `tapa` y `limiteTapa` (v0.52.0): mando que se engancha abajo del iPhone en
+   * vertical y tapa la pantalla (GameSir Pocket Taco), y dónde empieza, en fracción del alto (`src/lib/tapa.ts`)
+   */
+  mandoFisico: { porEtiqueta: boolean; tabla?: number[]; ocultarBotones: boolean; tapa?: boolean; limiteTapa?: number }
   /** Filtro de imagen (v0.15.0): ninguno, el de la consola (rejilla en las portátiles, líneas en la tele), rejilla LCD o líneas de TV */
   filtro: 'ninguno' | 'consola' | 'lcd' | 'tv'
   /** Emulación en un hilo aparte (v0.31.0). Solo para descartar problemas: desactivada, va en el principal */

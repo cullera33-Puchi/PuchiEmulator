@@ -1558,6 +1558,48 @@ body.en-juego .aviso {
   display: none;
 }
 
+/* Mando que tapa la parte de abajo de la pantalla (v0.52.0, GameSir Pocket Taco), en vertical: la imagen a
+   todo lo ancho, sin marco, entre la isla (por debajo, sin taparla) y el borde del mando (--limite-tapa,
+   desde arriba), y nada debajo: lo que hubiera lo tapa el mando. Manda sobre las disposiciones de cada
+   consola y del modo una mano */
+@container juego (orientation: portrait) {
+  .juego.tapado .zona-pantalla {
+    top: calc(var(--seguro-arriba) + var(--aire-pantalla)) !important;
+    bottom: auto !important;
+    left: 0 !important;
+    right: 0 !important;
+    width: auto !important;
+    height: max(80px, calc(var(--limite-tapa) - var(--seguro-arriba) - var(--aire-pantalla))) !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    transform: none !important;
+    align-items: center !important;
+    justify-content: center !important;
+  }
+  .juego.tapado .mando > [data-pieza],
+  .juego.tapado .herramientas,
+  .juego.tapado .boton-menu {
+    display: none !important;
+  }
+}
+/* El menú en la esquina de la imagen, discreto y por encima de la capa del mando */
+.juego .menu-esquina {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 6;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 9999px;
+  line-height: 1;
+  color: rgb(255 255 255 / 0.9);
+  background: rgb(0 0 0 / 0.35);
+}
+
 /* Lo elegido con el mando en las hojas (v0.50.0) */
 /* Sin cambiar la forma del elemento (v0.51.8): el contorno sigue sus esquinas, y con un radio propio los
    interruptores y los botones redondos se volvían cuadrados al recibir el foco */

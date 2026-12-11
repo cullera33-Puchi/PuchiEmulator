@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.52.0",
+    "fecha": "11/12/2026",
+    "cambios": [
+      "Modo para mandos que se enganchan abajo del iPhone, como el GameSir Pocket Taco: Ajustes, Mando, «Mando que tapa la pantalla».",
+      "En vertical, la imagen ocupa a todo lo ancho lo que deja libre el mando, sin tapar la isla, y los botones de la pantalla se ocultan.",
+      "El menú se abre con el botón pequeño de la esquina de la imagen o con Select y Start.",
+      "Con el mando puesto, ajusta una vez dónde empieza en «Ajustar la zona tapada». También está en el menú del juego, Mando, para cambiar rápido de mando."
+    ]
+  },
+  {
     "version": "0.51.9",
     "fecha": "10/12/2026",
     "cambios": [

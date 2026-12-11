@@ -17,6 +17,7 @@ import { nombreBiosPsx } from '../lib/bios'
 import { hayEstado, modificarJuego, leerBiosPsx, leerJuego, leerRomGuardada, leerTrucos, RANURAS_USUARIO, renombrarEstado, resumenEstados, type Ranura, type ResumenEstado } from '../lib/almacen'
 import { cuando } from '../lib/formato'
 import { conLibCrypt } from '../lib/libcrypt'
+import { limiteTapaPx } from '../lib/tapa'
 import { listaDeDiscos, nombreSbiPbp, tieneSbi } from '../lib/discos'
 import { duracion } from '../lib/estadisticas'
 import { enviarTexto, registrar, textoRegistro } from '../lib/registro'
@@ -760,6 +761,9 @@ export function Juego({ id, reanudar, alSalir }: Props) {
   const [serie, setSerie] = useState<string | undefined>(undefined)
   const avisoMando = useRef(false)
   const conMando = mandoEnUso && ajustes.mandoFisico?.ocultarBotones !== false
+  // Mando que tapa la parte de abajo de la pantalla (v0.52.0, GameSir Pocket Taco): solo con el iPhone en
+  // vertical y sin «Girar la pantalla». La imagen va a todo lo ancho entre la isla y el mando
+  const tapado = !!ajustes.mandoFisico?.tapa && orientacionIPhone === 'vertical' && !girada
   const alMandoRef = useRef<(e: EventoMando) => void>(() => undefined)
   alMandoRef.current = (e) => {
     if (e.tipo === 'uso') {
@@ -866,7 +870,7 @@ export function Juego({ id, reanudar, alSalir }: Props) {
   return (
     <div className={`giro ${girada ? `girada ${ajustes.girarPantalla}` : ''}`} data-giro={girada ? (ajustes.girarPantalla === 'derecha' ? 90 : -90) : 0}>
     <div
-      className={`juego ${controles.nitido ? '' : 'suave'} ${unaMano ? 'una-mano' : ''} ${controles.pantallaGrande ? 'grande' : ''} ${mando.jrpg ? 'jrpg' : ''} ${conMando ? 'con-mando' : ''}`}
+      className={`juego ${controles.nitido ? '' : 'suave'} ${unaMano ? 'una-mano' : ''} ${controles.pantallaGrande ? 'grande' : ''} ${mando.jrpg ? 'jrpg' : ''} ${conMando ? 'con-mando' : ''} ${tapado ? 'tapado' : ''}`}
       onPointerDownCapture={(e) => {
         // En la DS, la imagen es la pantalla táctil y se toca para jugar (v0.51.8): solo fuera de ella
         if (conMando && !(esTactil && e.target instanceof HTMLCanvasElement)) setMandoEnUso(false)
@@ -875,7 +879,7 @@ export function Juego({ id, reanudar, alSalir }: Props) {
       data-mano={mano}
       data-sistema={sistema}
       data-disposicion={pantallas}
-      style={{ ...tema.vars, '--proporcion': proporcion, '--opacidad-horizontal': controles.opacidadMando, '--escala': controles.escalaMando } as React.CSSProperties}
+      style={{ ...tema.vars, '--proporcion': proporcion, '--opacidad-horizontal': controles.opacidadMando, '--escala': controles.escalaMando, '--limite-tapa': `${limiteTapaPx(ajustes.mandoFisico?.limiteTapa)}px` } as React.CSSProperties}
       data-testid="juego"
     >
       <div ref={zona} className="zona-pantalla">
@@ -883,6 +887,12 @@ export function Juego({ id, reanudar, alSalir }: Props) {
           <canvas ref={lienzo} width={240} height={160} aria-label="Pantalla del juego" data-testid="pantalla" />
           {filtro !== 'ninguno' && <span className={`filtro ${filtro}`} data-testid="filtro" aria-hidden />}
           {/* Avance rápido a la vista (v0.46.0): con ratos largos, que no se quede puesto sin darse cuenta */}
+          {/* Con el mando que tapa la pantalla, el menú en la esquina de la imagen (v0.52.0) */}
+          {tapado && (
+            <button className="menu-esquina" aria-label="Menú" data-testid="menu-esquina" onClick={abrirMenu}>
+              <Menu size={18} />
+            </button>
+          )}
           {velocidad > 1 && (
             <span className="marca-avance" data-testid="marca-avance" aria-hidden>
               <FastForward size={13} fill="currentColor" />x{velocidad}

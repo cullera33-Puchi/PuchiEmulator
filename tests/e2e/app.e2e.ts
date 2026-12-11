@@ -288,7 +288,7 @@ test('comprobación en el iPhone: marcar, recordar y enviar con el registro (v0.
   // Se recuerda al volver a abrir la app
   await page.reload()
   await page.getByRole('button', { name: 'Ajustes', exact: true }).click()
-  await expect(page.getByRole('button', { name: /^Comprobación en el iPhone/ })).toContainText('2 de 21')
+  await expect(page.getByRole('button', { name: /^Comprobación en el iPhone/ })).toContainText('2 de 22')
   await page.getByRole('button', { name: /^Comprobación en el iPhone/ }).click()
   await expect(page.getByRole('radiogroup', { name: /^Abre un juego donde lo dejaste/ }).getByRole('radio', { name: 'Bien' })).toHaveAttribute('aria-checked', 'true')
   await expect(page.getByRole('textbox', { name: 'Notas de la comprobación' })).toHaveValue('Se para a los 3 segundos')
@@ -2988,6 +2988,43 @@ test('ahorrar batería en todos los juegos, y el avance rápido en el registro (
   expect(r.avanceSeg).toBeGreaterThanOrEqual(3)
   const cerrado = JSON.parse((await registro()).filter((e) => e.m === 'Juego cerrado').at(-1)!.x!)
   expect(cerrado.avanceSeg).toBeGreaterThanOrEqual(3)
+})
+
+test('mando que tapa la pantalla: imagen a todo lo ancho hasta el mando, sin botones y con el menú en la esquina (v0.52.0)', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('puchiemulator-ajustes', JSON.stringify({ bienvenidaVista: true, ultimaCopia: Date.now(), mandoFisico: { porEtiqueta: false, ocultarBotones: true, tapa: true, limiteTapa: 0.5 } })))
+  await page.goto('/')
+  await anadir(page, 'prueba.gba')
+  await page.getByRole('button', { name: /prueba, Game Boy Advance/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
+  const medidas = () =>
+    page.evaluate(() => {
+      const c = document.querySelector('[data-testid="pantalla"]')!.getBoundingClientRect()
+      return { ancho: innerWidth, limite: Math.max(screen.width, screen.height) * 0.5, izq: c.left, der: c.right, arriba: c.top, abajo: c.bottom }
+    })
+  await expect.poll(async () => (await medidas()).der - (await medidas()).izq, { timeout: 10_000 }).toBeGreaterThan(0)
+  const m = await medidas()
+  // A todo lo ancho y por encima del borde del mando
+  expect(m.izq).toBeLessThanOrEqual(1)
+  expect(m.der).toBeGreaterThanOrEqual(m.ancho - 1)
+  expect(m.abajo).toBeLessThanOrEqual(m.limite + 1)
+  // Sin los botones de la pantalla ni la fila de herramientas
+  await expect(page.getByTestId('mando').getByLabel('Cruceta')).toBeHidden()
+  await expect(page.getByRole('button', { name: 'Guardar rápido' })).toBeHidden()
+  // El menú, desde la esquina de la imagen
+  await page.getByTestId('menu-esquina').click()
+  await expect(page.getByRole('button', { name: 'Salir' })).toBeVisible()
+  // En el menú del juego, Mando: el interruptor y el ajuste de la zona tapada
+  await page.getByRole('button', { name: /^Mando/ }).click()
+  await expect(page.getByRole('switch', { name: 'Mando que tapa la parte de abajo de la pantalla' })).toHaveAttribute('aria-checked', 'true')
+  await page.getByRole('button', { name: /^Ajustar la zona tapada/ }).click()
+  await expect(page.getByTestId('ajuste-tapa')).toBeVisible()
+  const alto = await page.evaluate(() => Math.max(screen.width, screen.height))
+  const caja = (await page.getByTestId('ajuste-tapa').boundingBox())!
+  await page.mouse.click(caja.x + caja.width / 2, Math.round(alto * 0.6))
+  await page.getByRole('button', { name: 'Guardar' }).click()
+  await expect(page.getByTestId('ajuste-tapa')).toBeHidden()
+  const guardado = await page.evaluate(() => JSON.parse(localStorage.getItem('puchiemulator-ajustes') ?? '{}').mandoFisico?.limiteTapa)
+  expect(guardado).toBeCloseTo(0.6, 2)
 })
 
 test('mando Bluetooth: oculta los botones, atajos, menú con el mando y Ajustes (v0.50.0)', async ({ page }) => {

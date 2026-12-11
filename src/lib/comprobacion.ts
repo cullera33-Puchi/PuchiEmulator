@@ -63,6 +63,7 @@ export const COMPROBACION: GrupoComprobacion[] = [
       { id: 'parpadeo', texto: 'Vuelve atrás deslizando desde el borde: la pantalla no parpadea.' },
       { id: 'nitido-arriba', texto: 'Los títulos de arriba y, en vertical, la parte de arriba de la imagen del juego se ven nítidos, no borrosos bajo la hora.' },
       { id: 'mando-bt', texto: 'Mando Bluetooth, si tienes uno: al pulsar un botón se ocultan los de la pantalla; Select y Start abren el menú, y con la cruceta, A y B te mueves por él; Select y L guarda; Select y R carga.' },
+      { id: 'mando-tapa', texto: 'Mando que tapa la pantalla (GameSir Pocket Taco), cuando lo tengas: en Ajustes, Mando, actívalo y ajusta la zona tapada con el mando puesto. En vertical, la imagen ocupa a todo lo ancho lo que deja libre el mando, sin tapar la isla, y el botón de la esquina abre el menú.' },
     ],
   },
 ]

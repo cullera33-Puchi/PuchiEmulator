@@ -7,6 +7,7 @@ import { useEffect, useState } from 'react'
 import { cambiarAjustes, leerAjustes, useAjustes } from '../lib/ajustes'
 import { registrar } from '../lib/registro'
 import { Hoja, Interruptor, Segmentado } from './Interfaz'
+import { MandoQueTapa, TEXTO_TAPA } from './MandoQueTapa'
 
 /** Los botones que se configuran, en la distribución estándar, con cómo se llaman en cada mando */
 export const PASOS: [indice: number, texto: string][] = [
@@ -200,6 +201,10 @@ export function MandoBluetooth() {
       <p className="pie-grupo">
         Para todos los juegos. «Por su sitio»: A es el botón de la derecha, como en los mandos de Nintendo. «Por su nombre»: A es el de abajo, como en Xbox. En el resto de consolas, los botones van siempre por su sitio. Si al probar el mando un botón sale con otro nombre, configúralos pulsándolos uno a uno. Atajos: Select y Start abren el menú del juego, donde la cruceta se mueve, A elige, B vuelve y Start lo cierra; Select y L guardan rápido; Select y R cargan; Select y el gatillo derecho, avance rápido. Palanca izquierda pulsada: soplar en la DS. Palanca derecha pulsada: cambiar la pantalla grande de la DS o correr, en el mando para juegos de rol. Al tocar la pantalla vuelven sus botones.
       </p>
+      <div className="lista mt-3">
+        <MandoQueTapa />
+      </div>
+      <p className="pie-grupo">{TEXTO_TAPA}</p>
       <Hoja abierta={configurando} alCerrar={() => setConfigurando(false)} titulo="Configurar los botones">
         <Configurar alTerminar={() => setConfigurando(false)} />
       </Hoja>

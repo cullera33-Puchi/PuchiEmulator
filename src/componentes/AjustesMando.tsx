@@ -18,6 +18,7 @@ import { SISTEMAS, type Sistema } from '../lib/sistemas'
 import type { NombreBoton } from '../emulador/botones'
 import { Interruptor, Segmentado } from './Interfaz'
 import { MandoBluetooth } from './MandoBluetooth'
+import { MandoQueTapa, TEXTO_TAPA } from './MandoQueTapa'
 
 export const ESCALAS: [number, string][] = [
   [0.8, 'Pequeños'],
@@ -165,6 +166,16 @@ export function AjustesMando({ juego, alEditar }: { juego?: { id: string; sistem
       </div>
       {juego && <Turbo id={juego.id} sistema={juego.sistema} />}
       {!juego && <MandoBluetooth />}
+      {/* Dentro del juego, también aquí (v0.52.0): para cambiar rápido entre un mando que tapa y otro normal */}
+      {juego && (
+        <>
+          <p className="cabecera-grupo mt-5">Mando Bluetooth</p>
+          <div className="lista">
+            <MandoQueTapa />
+          </div>
+          <p className="pie-grupo">{TEXTO_TAPA}</p>
+        </>
+      )}
       {juego && tieneControlesPropios(ajustes, juego.id, CLAVES_MANDO) && (
         <div className="lista mt-3">
           <button className="fila text-acento dark:text-acento-oscuro" onClick={() => usarControlesGenerales(juego.id, CLAVES_MANDO)}>
