@@ -70,6 +70,10 @@ enlazar() { # nombre enlazador (emcc, o em++ si el núcleo es C++) bibliotecas..
 
 compilar_mgba() {
 	traer "$MGBA_REPO" "$MGBA_COMMIT" "$TRABAJO/mgba"
+	# Parche de los trucos (v0.52.1, nucleos/mgba_trucos.patch): al vaciar la lista, mGBA liberaba los
+	# trucos sin deshacer los parches de la ROM ni quitar el enganche de GBA. Se aplica cada vez
+	git -C "$TRABAJO/mgba" checkout -q -- .
+	git -C "$TRABAJO/mgba" apply "$RAIZ/nucleos/mgba_trucos.patch"
 	# Desde limpio: si cambian las opciones, Make y CMake no lo detectan
 	rm -rf "$TRABAJO/mgba/build-wasm"
 	mkdir -p "$TRABAJO/mgba/build-wasm"
@@ -233,6 +237,9 @@ compilar_psx() {
 	traer "$ZLIB_REPO" "$ZLIB_COMMIT" "$TRABAJO/zlib"
 	# Su receta pide el zlib de los «ports» de Emscripten, que se descarga aparte: se usa el nuestro
 	git -C "$TRABAJO/psx" checkout -q -- .
+	# Parche de los trucos (v0.52.1, nucleos/psx_trucos.patch): al vaciar la lista, PCSX borraba los
+	# trucos sin devolver los valores que habían escrito, y el truco seguía haciendo efecto
+	git -C "$TRABAJO/psx" apply "$RAIZ/nucleos/psx_trucos.patch"
 	sed -i "s|^\(\s*\)CFLAGS += -sUSE_ZLIB=1|\1CFLAGS += -I$TRABAJO/zlib|; s|^\(\s*\)EXTRA_LDFLAGS += -sUSE_ZLIB=1||" "$TRABAJO/psx/Makefile.libretro"
 	(cd "$TRABAJO/psx" && emmake make -f Makefile.libretro platform=emscripten clean >/dev/null &&
 		emmake make -f Makefile.libretro platform=emscripten CFLAGS_OPT="-O3 $OPTIMIZACION" -j"$(nproc)" >/dev/null)

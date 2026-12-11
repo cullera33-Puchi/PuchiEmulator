@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.52.1",
+    "fecha": "11/12/2026",
+    "cambios": [
+      "Trucos de PlayStation: al apagar uno, deja de hacer efecto y vuelve el valor que había antes de ponerlo.",
+      "También funcionan los trucos que cambian el propio juego, que a veces no se notaban al ponerlos.",
+      "Game Boy y Game Boy Advance: los códigos Game Genie y los de ROM se deshacen al apagarlos."
+    ]
+  },
+  {
     "version": "0.52.0",
     "fecha": "11/12/2026",
     "cambios": [

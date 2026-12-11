@@ -2816,6 +2816,48 @@ test('trucos: sin fichero para el juego, un código propio en NES (v0.48.0)', as
   await expect.poll(() => tono(page), { timeout: 5000 }).toBe('rojo')
 })
 
+test('trucos: un Game Genie de Game Boy cambia la ROM y se deshace al quitarlo (v0.52.1)', async ({ page }) => {
+  // mGBA vaciaba la lista sin deshacer los parches de la ROM: el truco seguía puesto tras apagarlo.
+  // «181-5AF» cambia el salto de $015A de la ROM de prueba (jr z por jr): pantalla oscura sin pulsar A
+  await page.route('**/trucos/gb.json', (r) => r.fulfill({ json: { carpeta: 'Nintendo - Game Boy', nombres: ['Otra cosa (USA)'] } }))
+  await page.goto('/')
+  await anadir(page, 'prueba.gb')
+  await page.getByRole('button', { name: /prueba.*Game Boy/i }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden()
+  const suma = async () => (await colorCentral(page)).reduce((a, b) => a + b)
+  await expect.poll(() => colorCentral(page)).toEqual([140, 162, 74])
+
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: /^Trucos/ }).click()
+  await page.getByRole('button', { name: 'Ninguno: solo mis códigos' }).click()
+  await page.getByRole('button', { name: 'Escribir un código' }).click()
+  await page.getByRole('textbox', { name: 'Código del truco' }).fill('181-5AF')
+  await page.getByRole('button', { name: 'Añadir y poner' }).click()
+  await page.waitForTimeout(500)
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Poner el truco' }).click()
+  await expect(page.getByRole('switch', { name: 'Mi código' })).toHaveAttribute('aria-checked', 'true')
+  await page.getByRole('button', { name: 'Volver al menú' }).click()
+  await page.getByRole('button', { name: 'Seguir jugando' }).click()
+  await expect.poll(suma, { timeout: 5000 }).toBeLessThan(150)
+
+  // Apagado: la ROM vuelve a ser la original y la pantalla, clara
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: /^Trucos/ }).click()
+  await page.getByRole('switch', { name: 'Mi código' }).click()
+  await expect(page.getByRole('switch', { name: 'Mi código' })).toHaveAttribute('aria-checked', 'false')
+  await page.getByRole('button', { name: 'Volver al menú' }).click()
+  await page.getByRole('button', { name: 'Seguir jugando' }).click()
+  await expect.poll(() => colorCentral(page), { timeout: 5000 }).toEqual([140, 162, 74])
+
+  // Y otra vez puesto, para ver que encender y apagar va las veces que haga falta
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: /^Trucos/ }).click()
+  await page.getByRole('switch', { name: 'Mi código' }).click()
+  await page.getByRole('button', { name: 'Volver al menú' }).click()
+  await page.getByRole('button', { name: 'Seguir jugando' }).click()
+  await expect.poll(suma, { timeout: 5000 }).toBeLessThan(150)
+})
+
 test('PlayStation: palancas analógicas por juego, con L3 al tocar la palanca (v0.38.0)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_OPFS)
   await page.goto('/')
@@ -3227,4 +3269,31 @@ test('PlayStation: trucos por el código del disco, los de juegos de rol primero
   await page.getByRole('button', { name: 'Volver al menú' }).click()
   await page.getByRole('button', { name: 'Seguir jugando' }).click()
   await expect.poll(() => tono(page), { timeout: 10_000 }).toBe('rojo')
+
+  // Apagado (v0.52.1): el núcleo devuelve lo que había antes del truco y el fondo vuelve a azul.
+  // Antes, la instrucción cambiada se quedaba en la memoria y seguía en rojo
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: /^Trucos/ }).click()
+  await page.getByRole('switch', { name: 'Max Gil' }).click()
+  await expect(page.getByRole('switch', { name: 'Max Gil' })).toHaveAttribute('aria-checked', 'false')
+  await page.getByRole('button', { name: 'Volver al menú' }).click()
+  await page.getByRole('button', { name: 'Seguir jugando' }).click()
+  await expect.poll(() => tono(page), { timeout: 10_000 }).toBe('azul')
+
+  // Encender y apagar las veces que haga falta, también con otro truco puesto a la vez
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: /^Trucos/ }).click()
+  await page.getByRole('switch', { name: 'Max Gil' }).click()
+  await page.getByRole('switch', { name: 'Walk Through Walls' }).click()
+  await expect(page.getByRole('switch', { name: 'Walk Through Walls' })).toHaveAttribute('aria-checked', 'true')
+  await page.getByRole('button', { name: 'Volver al menú' }).click()
+  await page.getByRole('button', { name: 'Seguir jugando' }).click()
+  await expect.poll(() => tono(page), { timeout: 10_000 }).toBe('rojo')
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: /^Trucos/ }).click()
+  await page.getByRole('switch', { name: 'Max Gil' }).click()
+  await expect(page.getByRole('switch', { name: 'Max Gil' })).toHaveAttribute('aria-checked', 'false')
+  await page.getByRole('button', { name: 'Volver al menú' }).click()
+  await page.getByRole('button', { name: 'Seguir jugando' }).click()
+  await expect.poll(() => tono(page), { timeout: 10_000 }).toBe('azul')
 })

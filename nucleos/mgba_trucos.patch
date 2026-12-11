@@ -1,0 +1,24 @@
+diff --git a/src/platform/libretro/libretro.c b/src/platform/libretro/libretro.c
+index abed4cc..63694ce 100644
+--- a/src/platform/libretro/libretro.c
++++ b/src/platform/libretro/libretro.c
+@@ -2172,7 +2172,18 @@ bool retro_unserialize(const void* data, size_t size) {
+ }
+ 
+ void retro_cheat_reset(void) {
+-	mCheatDeviceClear(core->cheatDevice(core));
++	/* PuchiEmulator (nucleos/mgba_trucos.patch): mCheatDeviceClear libera los trucos sin deshacerlos.
++	 * Los parches de la ROM (Game Genie, códigos de ROM de GBA) se quedaban puestos y, en GBA, el punto
++	 * de enganche seguía en la CPU apuntando a memoria liberada. Se apaga cada lista (deshace los
++	 * parches), se quita del dispositivo (quita el enganche) y después se libera. */
++	struct mCheatDevice* device = core->cheatDevice(core);
++	while (mCheatSetsSize(&device->cheats)) {
++		struct mCheatSet* set = *mCheatSetsGetPointer(&device->cheats, 0);
++		set->enabled = false;
++		mCheatRefresh(device, set);
++		mCheatRemoveSet(device, set);
++		mCheatSetDeinit(set);
++	}
+ }
+ 
+ void retro_cheat_set(unsigned index, bool enabled, const char* code) {

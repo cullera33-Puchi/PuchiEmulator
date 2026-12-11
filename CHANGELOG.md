@@ -1,5 +1,15 @@
 # Cambios
 
+## 0.52.1 (11/12/2026)
+
+Informado por el usuario: en PlayStation, al apagar un truco no se desactivaba. La app hacía lo correcto (vacía la lista del núcleo y vuelve a mandar solo los activos); el fallo estaba en los núcleos.
+
+- PlayStation (`nucleos/psx_trucos.patch`, núcleo recompilado): `retro_cheat_reset` borraba los trucos sin devolver lo que habían escrito los códigos de valor fijo (80 y 30), y el truco seguía haciendo efecto. Ahora los apaga y hace una pasada de `ApplyCheats`, que devuelve los valores que había antes de ponerlos (como al apagar uno en PCSX). Además, `ApplyCheats` vacía la caché de instrucciones del intérprete cuando un truco se pone o se quita: con la caché activada (por defecto en el núcleo), un truco que cambia el código del juego no se notaba o se seguía notando, según lo que hubiera en ella.
+- Game Boy, Color y GBA (`nucleos/mgba_trucos.patch`, núcleo recompilado): `mCheatDeviceClear` liberaba los trucos sin deshacer los parches de la ROM (Game Genie y códigos de ROM de GBA) ni quitar el enganche de GBA de la CPU, que quedaba apuntando a memoria liberada. Ahora se apaga cada lista, se quita y se libera.
+- Revisados Snes9x, FCEUmm y Genesis Plus GX: ya deshacen sus trucos al vaciar la lista. La DS sigue sin trucos (melonDS no los quita).
+- Al apagar un truco de valor fijo, vuelve el valor de antes de ponerlo (por ejemplo, el dinero que había), como ya hacía Super Nintendo.
+- Pruebas (navegador): el truco de PlayStation se pone, se quita y se vuelve a poner, también con otro a la vez; un Game Genie de Game Boy se deshace al apagarlo. Las dos fallan con los núcleos anteriores.
+
 ## 0.52.0 (11/12/2026)
 
 Petición del usuario, que se ha comprado un GameSir Pocket Taco (le llega el domingo): un mando que se engancha abajo del iPhone en vertical y tapa más o menos la mitad de la pantalla. Decisiones del usuario: se activa con un interruptor (tiene también un mando normal), la imagen nunca bajo la Dynamic Island y un botón pequeño de menú en la esquina de la imagen.

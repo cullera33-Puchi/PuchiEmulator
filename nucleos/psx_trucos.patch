@@ -1,0 +1,56 @@
+diff --git a/frontend/libretro.c b/frontend/libretro.c
+index 734fc30..ebbd7b4 100644
+--- a/frontend/libretro.c
++++ b/frontend/libretro.c
+@@ -1367,6 +1367,15 @@ bool retro_unserialize(const void *data, size_t size)
+ /* cheats */
+ void retro_cheat_reset(void)
+ {
++   /* PuchiEmulator (nucleos/psx_trucos.patch): ClearAllCheats borraba los trucos sin deshacerlos, así
++    * que lo que habían escrito los códigos fijos (80 y 30) se quedaba en la memoria y el truco seguía
++    * haciendo efecto tras apagarlo. Se apagan todos y se hace una pasada de ApplyCheats, que devuelve
++    * los valores que había antes de ponerlos, como cuando se apaga uno en PCSX (y vacía la caché de
++    * instrucciones, por si el truco cambiaba el código del juego). */
++   int i;
++   for (i = 0; i < NumCheats; i++)
++      Cheats[i].Enabled = 0;
++   ApplyCheats();
+    ClearAllCheats();
+ }
+ 
+diff --git a/libpcsxcore/cheat.c b/libpcsxcore/cheat.c
+index e78195e..a4e85cd 100644
+--- a/libpcsxcore/cheat.c
++++ b/libpcsxcore/cheat.c
+@@ -183,6 +183,7 @@ void SaveCheats(const char *filename) {
+ void ApplyCheats() {
+ 	int		i, j, k, endindex;
+ 	int		was_enabled;
++	int		cambio = 0; /* PuchiEmulator: algún truco se pone o se quita en esta pasada */
+ 
+ 	for (i = 0; i < NumCheats; i++) {
+ 		was_enabled = Cheats[i].WasEnabled;
+@@ -190,6 +191,8 @@ void ApplyCheats() {
+ 			if (!Cheats[i].WasEnabled)
+ 				continue;
+ 		}
++		if (was_enabled != Cheats[i].Enabled)
++			cambio = 1;
+ 		Cheats[i].WasEnabled = Cheats[i].Enabled;
+ 
+ 		// process all cheat codes
+@@ -338,6 +341,14 @@ void ApplyCheats() {
+ 			}
+ 		}
+ 	}
++
++	/* PuchiEmulator (nucleos/psx_trucos.patch): un truco que cambia el código del juego no se notaba
++	 * (o se seguía notando tras quitarlo) mientras el intérprete tuviera esas instrucciones en su caché.
++	 * Al poner o quitar un truco se vacía, como hace la consola con la caché aislada. */
++	if (cambio && psxCpu) {
++		psxCpu->Clear(0, 0x200000 / 4);
++		psxCpu->Notify(R3000ACPU_NOTIFY_CACHE_ISOLATED, NULL);
++	}
+ }
+ 
+ int AddCheat(const char *descr, char *code) {
