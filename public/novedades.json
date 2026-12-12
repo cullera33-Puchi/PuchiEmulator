@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.59.1",
+    "fecha": "12/12/2026",
+    "cambios": [
+      "PlayStation 2: las tarjetas de memoria vuelven a su sitio de siempre, por si eran la causa de que Kingdom Hearts se quedara en negro.",
+      "La prueba de PS2 mide también lo que se lee del disco cada segundo."
+    ]
+  },
+  {
     "version": "0.59.0",
     "fecha": "12/12/2026",
     "cambios": [

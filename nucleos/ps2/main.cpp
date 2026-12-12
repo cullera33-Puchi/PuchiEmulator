@@ -73,6 +73,9 @@ EM_JS(int, puchi_disco_leer, (const char* nombre, double pos, uint8_t* destino, 
 	return hecho;
 });
 
+// Bytes leídos del disco desde la última vez (v0.59.1): para ver si un juego en negro espera datos del disco
+static std::atomic<uint64> bytesDisco{0};
+
 class CDiscoPuchi : public Framework::CStream
 {
 public:
@@ -114,6 +117,7 @@ public:
 			m_pos += r;
 		}
 		if(leidos < cuantos) m_fin = true;
+		bytesDisco += leidos;
 		return leidos;
 	}
 	uint64 Write(const void*, uint64) override
@@ -317,11 +321,6 @@ static void crearMaquina(const std::string& ruta)
 		dibujos += llamadas;
 	});
 	CAppConfig::GetInstance().SetPreferencePath(PREF_PS2_CDROM0_PATH, ruta);
-	// Tarjetas de memoria (v0.59.0): carpetas en /tarjeta, que la app guarda como la partida del juego
-	CAppConfig::GetInstance().SetPreferencePath(PREF_PS2_MC0_DIRECTORY, "/tarjeta/mc0");
-	CAppConfig::GetInstance().SetPreferencePath(PREF_PS2_MC1_DIRECTORY, "/tarjeta/mc1");
-	fs::create_directories("/tarjeta/mc0");
-	fs::create_directories("/tarjeta/mc1");
 	maquina->Reset();
 	maquina->m_ee->m_os->BootFromCDROM();
 	maquina->Resume();
@@ -701,6 +700,22 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ps2_contadores(uint32* destino)
 {
 	for(int i = 0; i < 0x81; i++) destino[i] = g_puchiSyscalls[i].exchange(0);
 	for(int i = 0; i < 16; i++) destino[0x81 + i] = g_puchiInterrupts[i].exchange(0);
+}
+
+// Carpeta de las tarjetas de memoria de Play! (v0.59.1): la de siempre (en la v0.59.0 se cambió a /tarjeta y
+// Kingdom Hearts se quedó en negro al empezar la partida, como antes de la v0.58.3; por si acaso, la de Play!).
+// La app guarda sus carpetas mc0 y mc1 como la partida del juego
+static std::string carpetaTarjetas;
+extern "C" EMSCRIPTEN_KEEPALIVE const char* ps2_carpeta_tarjetas()
+{
+	carpetaTarjetas = CAppConfig::GetInstance().GetPreferencePath(PREF_PS2_MC0_DIRECTORY).parent_path().string();
+	return carpetaTarjetas.c_str();
+}
+
+// KB leídos del disco desde la última vez (v0.59.1)
+extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_disco_kb()
+{
+	return static_cast<uint32>(bytesDisco.exchange(0) / 1024);
 }
 
 // Imágenes que la GS ha dibujado en el lienzo desde la última vez (v0.59.0): la app solo se lleva la

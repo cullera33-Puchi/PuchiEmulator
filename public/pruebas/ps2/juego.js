@@ -260,10 +260,10 @@ function textoMedidas() {
     const lentos = utiles.filter((m) => m.fotogramasSeg < m.hz * 0.95).length
     lineas.push(`Segundos por debajo del 95 %: ${lentos} de ${utiles.length}; cortes de sonido: ${utiles[utiles.length - 1].cortes}`)
   }
-  lineas.push('', 's | velocidad | ms (peor) | ms GS | dibujos por imagen | WebGL por imagen | bloques (ms) | perdidos | sonido | cola ms | tamaño | EE % | IOP % | VU1 ms | espera ms | código | PC del EE | PC del IOP | llamadas al sistema por segundo | interrupciones por segundo')
+  lineas.push('', 's | velocidad | ms (peor) | ms GS | dibujos por imagen | WebGL por imagen | bloques (ms) | perdidos | sonido | cola ms | tamaño | EE % | IOP % | VU1 ms | espera ms | código | PC del EE | PC del IOP | llamadas al sistema por segundo | interrupciones por segundo | disco KB/s')
   medidas.forEach((m, i) => {
     lineas.push(
-      `${i + 1} | ${es((100 * m.fotogramasSeg) / m.hz, 0)} % | ${es(m.msFotograma)} (${es(m.peor, 0)}) | ${es(m.msGs)} | ${es(m.dibujosSeg / Math.max(m.fotogramasSeg, 1), 0)} | ${es(m.gl, 0)} | ${m.bloques} (${es(m.msBloques, 0)}) | ${m.perdidos} | ${es(m.sonidoSeg, 0)} | ${es(m.colaMs, 0)} | ${m.ancho}x${m.alto} | ${es(m.eeOcupado, 0)} | ${es(m.iopOcupado, 0)} | ${es(m.msVu1)} | ${es(m.msEspera)} | ${m.codigo} | ${hex(m.pcEe)} | ${hex(m.pcIop)} | ${m.llamadas || ''} | ${m.interrupciones || ''}`,
+      `${i + 1} | ${es((100 * m.fotogramasSeg) / m.hz, 0)} % | ${es(m.msFotograma)} (${es(m.peor, 0)}) | ${es(m.msGs)} | ${es(m.dibujosSeg / Math.max(m.fotogramasSeg, 1), 0)} | ${es(m.gl, 0)} | ${m.bloques} (${es(m.msBloques, 0)}) | ${m.perdidos} | ${es(m.sonidoSeg, 0)} | ${es(m.colaMs, 0)} | ${m.ancho}x${m.alto} | ${es(m.eeOcupado, 0)} | ${es(m.iopOcupado, 0)} | ${es(m.msVu1)} | ${es(m.msEspera)} | ${m.codigo} | ${hex(m.pcEe)} | ${hex(m.pcIop)} | ${m.llamadas || ''} | ${m.interrupciones || ''} | ${es(m.discoKb ?? 0, 0)}`,
     )
   })
   if (estados.length) lineas.push('', 'Estados', ...estados)

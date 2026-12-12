@@ -224,6 +224,7 @@ function enviarMedida(ahora) {
     msVu1: (vu1 - vu1Antes) / Math.max(medida.fotogramas, 1),
     llamadas,
     interrupciones,
+    discoKb: play._ps2_disco_kb() / s,
     pcEe: play._ps2_pc(0) >>> 0,
     pcIop: play._ps2_pc(1) >>> 0,
     ancho: tam >>> 16,

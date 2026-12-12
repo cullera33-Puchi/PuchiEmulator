@@ -7,8 +7,9 @@
  *   transferToImageBitmap, solo cuando Play! ha dibujado una nueva (`ps2_presentadas`).
  * - El disco se lee por su ruta desde los ficheros de la app (OPFS) con FileReaderSync: solo en el hilo
  *   del motor.
- * - La partida son las tarjetas de memoria, que Play! guarda como carpetas en /tarjeta: se empaquetan en
- *   un solo bloque de bytes (`empaquetarTarjeta`) para guardarlas como la partida del juego.
+ * - La partida son las tarjetas de memoria, que Play! guarda como carpetas (mc0 y mc1, en su carpeta de
+ *   siempre, `ps2_carpeta_tarjetas`): se empaquetan en un solo bloque de bytes (`empaquetarTarjeta`) para
+ *   guardarlas como la partida del juego.
  * - Los estados los escribe y lee Play! en su sistema de ficheros.
  */
 import type { NombreNucleo } from '../lib/sistemas'
@@ -45,6 +46,7 @@ interface ModuloPlay {
   _ps2_presentadas(): number
   _ps2_estado_resultado(): number
   _ps2_error(): number
+  _ps2_carpeta_tarjetas(): number
 }
 
 /** Lienzo donde dibuja la GS: 640 x 480, y Play! encaja dentro la imagen de la consola */
@@ -53,7 +55,8 @@ const ALTO = 480
 /** Valores de sonido (estéreo intercalado) que se recogen como mucho por fotograma */
 const MAX_SONIDO = 96_000
 const RUTA_ESTADO = '/estado.p2s'
-const CARPETA_TARJETA = '/tarjeta'
+/** Las dos tarjetas, dentro de la carpeta de Play! */
+const TARJETAS = ['mc0', 'mc1']
 
 /**
  * Botones de la app (bits de libretro, ver `BOTON` en botones.ts) a los de Play! (`PS2::CControllerInfo`:
@@ -160,9 +163,12 @@ export class NucleoPlay implements NucleoMotor {
   private hz = 60
   private frecuencia = 44_100
   private contextoPerdido = false
+  /** Carpeta de Play! con las tarjetas de memoria (mc0 y mc1) */
+  private readonly carpeta: string
 
   private constructor(m: ModuloPlay, lienzo: OffscreenCanvas) {
     this.m = m
+    this.carpeta = m.UTF8ToString(m._ps2_carpeta_tarjetas())
     this.lienzoGL = lienzo
     this.sonidoPtr = m._malloc(MAX_SONIDO * 2)
     if (!this.sonidoPtr) throw new Error('No hay memoria para abrir el juego.')
@@ -273,7 +279,6 @@ export class NucleoPlay implements NucleoMotor {
   /** Las tarjetas de memoria en un bloque, o null si el juego aún no ha guardado nada. */
   leerPartida(): { datos: Uint8Array } | null {
     const fs = this.m.FS
-    if (!fs.analyzePath(CARPETA_TARJETA).exists) return null
     const entradas: { ruta: string; datos?: Uint8Array }[] = []
     const recorrer = (carpeta: string, relativa: string) => {
       for (const nombre of fs.readdir(carpeta).sort()) {
@@ -287,7 +292,12 @@ export class NucleoPlay implements NucleoMotor {
       }
     }
     try {
-      recorrer(CARPETA_TARJETA, '')
+      for (const t of TARJETAS) {
+        const ruta = `${this.carpeta}/${t}`
+        if (!fs.analyzePath(ruta).exists) continue
+        entradas.push({ ruta: t })
+        recorrer(ruta, t)
+      }
     } catch {
       return null
     }
@@ -295,11 +305,13 @@ export class NucleoPlay implements NucleoMotor {
     return datos ? { datos } : null
   }
 
-  /** Deja las tarjetas de memoria guardadas en /tarjeta. Antes del primer fotograma. */
+  /** Deja las tarjetas de memoria guardadas en la carpeta de Play!. Antes del primer fotograma. */
   escribirPartida(datos: Uint8Array): void {
     const fs = this.m.FS
     for (const e of desempaquetarTarjeta(datos)) {
-      const ruta = `${CARPETA_TARJETA}/${e.ruta}`
+      // Solo dentro de mc0 y mc1
+      if (!TARJETAS.includes(e.ruta.split('/')[0])) continue
+      const ruta = `${this.carpeta}/${e.ruta}`
       if (e.datos) {
         fs.mkdirTree(ruta.slice(0, ruta.lastIndexOf('/')))
         fs.writeFile(ruta, e.datos)

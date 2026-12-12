@@ -1,5 +1,12 @@
 # Cambios
 
+## 0.59.1 (12/12/2026)
+
+Kingdom Hearts se volvió a quedar en negro al empezar la partida con la v0.59.0 (en la página de prueba, con dos hilos), aunque de otra forma que antes de la v0.58.3: el procesador de la consola está parado (EE al 0 %, IOP al 4 %), esperando en semáforos (WaitSema, unas 100 por segundo), con 1 o 2 dibujos por imagen, y solo 4 páginas de código invalidadas (en la partida buena de la v0.58.3, 14).
+
+- Tarjetas de memoria: vuelven a la carpeta de siempre de Play! (en la v0.59.0 se fijaron en `/tarjeta`, el único cambio de esas versiones que no era de medida). `ps2_carpeta_tarjetas` dice dónde están y la app guarda sus carpetas mc0 y mc1 como la partida del juego.
+- Medida nueva en la página de prueba: los KB leídos del disco por segundo (`ps2_disco_kb`, en el lector propio), para ver si un juego en negro está esperando datos del disco.
+
 ## 0.59.0 (12/12/2026)
 
 PlayStation 2 en pruebas en la app (fase 2), pedida por el usuario para tener carga rápida y probar sus juegos sin ver la intro cada vez.
