@@ -1857,7 +1857,8 @@ test('ahorrar batería: 30 imágenes por segundo con el juego a su velocidad, po
   // Los fotogramas los hace el hilo, casi todos al pulso de la pantalla
   expect(r.ritmo).toBe('propio')
   // En el WebKit sin pantalla de las pruebas, el refresco no es regular y el hilo va con su reloj
-  if (browserName !== 'webkit') expect(r.pulsos).toBeGreaterThan(r.tandas * 0.8)
+  // Margen del 75 % (v0.53.1): con el equipo de pruebas cargado, en paralelo, bajaba a veces al 80 %
+  if (browserName !== 'webkit') expect(r.pulsos).toBeGreaterThan(r.tandas * 0.75)
   // Es solo de este juego: el ajuste general sigue apagado
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('puchiemulator-ajustes') ?? '{}').limite30 ?? false)).toBe(false)
 })
@@ -3398,6 +3399,18 @@ test('Neo Geo: BIOS desde la biblioteca, juego por el nombre del ZIP, A, B, C y 
   expect(c.y).toBeLessThan(b.y)
   expect(b.y).toBeLessThan(a.y)
   await expect(mando.getByRole('button', { name: 'L', exact: true })).toHaveCount(0)
+  // v0.53.1: en vertical, de unos 59 puntos (antes 44, «muy pequeños») y sin pisarse entre ellos. Se mide
+  // cuando la disposición ya está quieta: justo al abrir, el recuadro aún se coloca
+  const separados = async () => {
+    const cajas = [await caja('A'), await caja('B'), await caja('C'), await caja('D')]
+    const centro = (x: { x: number; y: number; width: number }) => [x.x + x.width / 2, x.y + x.width / 2]
+    const huecos = cajas.slice(1).map((q, i) => {
+      const [[px, py], [qx, qy]] = [centro(cajas[i]), centro(q)]
+      return Math.hypot(px - qx, py - qy) - cajas[i].width
+    })
+    return Math.min(...cajas.map((x) => x.width)) > 55 && huecos.every((h) => h >= 0)
+  }
+  await expect.poll(separados).toBe(true)
 
   // Azul al arrancar; con A, verde y la marca en la tarjeta de memoria
   await expect.poll(() => tono(page), { timeout: 10_000 }).toBe('azul')

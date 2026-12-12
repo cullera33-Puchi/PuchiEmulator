@@ -1,5 +1,13 @@
 # Cambios
 
+## 0.53.1 (12/12/2026)
+
+Primer juego real de Neo Geo del usuario: «ya funciona la Neo Geo, los botones son muy pequeños».
+
+- A, B, C y D más grandes. Medían un 26 % del grupo, unos 44 puntos. En vertical con las dos manos, el grupo es un 25 % más ancho que alto y cada botón mide un 35 % del alto (unos 59 puntos), en un arco más abierto; A va en la parte de abajo del grupo, donde la cruceta no tiene brazo. En horizontal, con una mano y con el mando que tapa la pantalla, el grupo sigue siendo cuadrado y van en diagonal al 30 % (unos 48 puntos en horizontal).
+- En su registro, la pantalla daba 30 refrescos por segundo (probable modo de bajo consumo) y el ahorro automático se puso solo: el juego fue a su velocidad (60 fotogramas por segundo) con unas 30 imágenes por segundo. El núcleo, a 0,8 ms por fotograma.
+- Prueba de navegador: en vertical, cada botón de más de 55 puntos y sin pisarse entre ellos, medido con la disposición ya quieta. La prueba de «Ahorrar batería» pide ahora que el 75 % de las tandas vayan al pulso de la pantalla (antes, el 80 %): con el equipo de pruebas cargado, en paralelo, bajaba a veces del 80 %, también con la cuenta de refrescos de antes de la v0.52.2 (comprobado: 0,87 de media con las dos).
+
 ## 0.53.0 (12/12/2026)
 
 Neo Geo, pedida por el usuario, con sus decisiones (12/12/2026): FinalBurn Neo solo con Neo Geo, juegos en ZIP de FinalBurn Neo o MAME con su nombre, BIOS del usuario, la consola de casa (AES) por defecto y A, B, C y D en arco.

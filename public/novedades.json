@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.53.1",
+    "fecha": "12/12/2026",
+    "cambios": [
+      "Neo Geo: A, B, C y D más grandes. En vertical miden un tercio más y el arco es más abierto, sin tocar la cruceta.",
+      "En horizontal también crecen, algo menos, porque el hueco al lado de la imagen es estrecho.",
+      "Si aún te parecen pequeños, en Menú, Mando, «Tamaño de los botones» los agranda en ese juego."
+    ]
+  },
+  {
     "version": "0.53.0",
     "fecha": "12/12/2026",
     "cambios": [
