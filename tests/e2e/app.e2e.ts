@@ -4,7 +4,7 @@
  */
 import { expect, test, type Page } from '@playwright/test'
 import { createHash } from 'node:crypto'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, statSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { zipSync } from 'fflate'
 
@@ -297,6 +297,123 @@ test('comprobación en el iPhone: marcar, recordar y enviar con el registro (v0.
   await expect(page.getByText(/Resultados copiados|No se ha podido enviar/)).toBeVisible()
   const registro = await page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string }[]).map((e) => e.m))
   expect(registro).toContain('Comprobación enviada')
+})
+
+test('copia de partidas con muchos megas de estados: se guarda, se recupera y el estado carga (v0.59.5)', async ({ page }, info) => {
+  test.setTimeout(120_000)
+  await page.goto('/')
+  await anadir(page, 'prueba.gba')
+  await page.getByRole('button', { name: /prueba.*Game Boy Advance/i }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden()
+  // Una partida guardada y un guardado rápido
+  await pulsar(page, 'A')
+  await page.mouse.up()
+  await page.waitForTimeout(1500)
+  await page.getByRole('button', { name: 'Guardar rápido', exact: true }).click()
+  await expect(page.getByText('Guardado rápido', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: 'Salir a la biblioteca' }).click()
+  // Treinta estados de 16 MB como los de N64 (480 MB) de juegos que no están: la copia de antes los
+  // juntaba en un solo texto y el iPhone se quedaba sin memoria
+  await page.evaluate(async () => {
+    const bd = await new Promise<IDBDatabase>((r) => {
+      const p = indexedDB.open('puchiemulator')
+      p.onsuccess = () => r(p.result)
+    })
+    for (let i = 0; i < 30; i++) {
+      const datos = new Uint8Array(16 * 1024 * 1024)
+      for (let j = 0; j < datos.length; j += 4096) datos[j] = (i * 7 + j) & 255
+      const id = (i + 1).toString(16).padStart(40, 'a')
+      await new Promise<void>((r) => {
+        const tx = bd.transaction('estados', 'readwrite')
+        tx.objectStore('estados').put({ clave: `${id}:auto`, id, ranura: 'auto', datos: datos.buffer, fecha: i })
+        tx.oncomplete = () => r()
+      })
+    }
+    bd.close()
+  })
+
+  await page.getByRole('button', { name: 'Consolas' }).click()
+  await page.getByRole('button', { name: 'Ajustes' }).click()
+  await page.getByRole('button', { name: /^Guardar y recuperar partidas/ }).click()
+  const descarga = page.waitForEvent('download', { timeout: 60_000 })
+  await page.getByRole('button', { name: 'Guardar las partidas en Archivos' }).click()
+  // Mientras se prepara, se ve cómo va y los botones esperan
+  await expect(page.getByTestId('progreso-copia')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Recuperar partidas desde Archivos' })).toBeDisabled()
+  const d = await descarga
+  expect(d.suggestedFilename()).toMatch(/^PuchiEmulator-partidas-\d{4}-\d\d-\d\d\.puchicopia$/)
+  const ruta = info.outputPath('copia.puchicopia')
+  await d.saveAs(ruta)
+  await expect(page.getByText('Copia lista: 1 partida y 32 estados')).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByTestId('progreso-copia')).toHaveCount(0)
+  // Comprimida: mucho menos que los 480 MB
+  expect(statSync(ruta).size).toBeLessThan(60 * 1024 * 1024)
+
+  // Se borra lo guardado y se recupera desde el fichero
+  await page.evaluate(async () => {
+    const bd = await new Promise<IDBDatabase>((r) => {
+      const p = indexedDB.open('puchiemulator')
+      p.onsuccess = () => r(p.result)
+    })
+    await new Promise<void>((r) => {
+      const tx = bd.transaction(['estados', 'partidas'], 'readwrite')
+      tx.objectStore('estados').clear()
+      tx.objectStore('partidas').clear()
+      tx.oncomplete = () => r()
+    })
+    bd.close()
+  })
+  await page.getByTestId('selector-copia').setInputFiles(ruta)
+  await expect(page.getByText('Recuperadas 1 partida y 32 estados')).toBeVisible({ timeout: 60_000 })
+  const recuperados = await page.evaluate(async () => {
+    const bd = await new Promise<IDBDatabase>((r) => {
+      const p = indexedDB.open('puchiemulator')
+      p.onsuccess = () => r(p.result)
+    })
+    const id = (17).toString(16).padStart(40, 'a')
+    const e = await new Promise<{ datos: ArrayBuffer }>((r) => {
+      const p = bd.transaction('estados').objectStore('estados').get(`${id}:auto`)
+      p.onsuccess = () => r(p.result)
+    })
+    const n = await new Promise<number>((r) => {
+      const p = bd.transaction('estados').objectStore('estados').count()
+      p.onsuccess = () => r(p.result)
+    })
+    bd.close()
+    const v = new Uint8Array(e.datos)
+    return { n, tam: v.length, muestra: [v[0], v[4096], v[8192 * 100]] }
+  })
+  expect(recuperados).toEqual({ n: 32, tam: 16 * 1024 * 1024, muestra: [(16 * 7) & 255, (16 * 7 + 4096) & 255, (16 * 7 + 819200) & 255] })
+
+  // Si el iPhone no deja abrir la hoja (pasó mucho desde el toque), se guarda con otro toque
+  await page.evaluate(() => {
+    let veces = 0
+    Object.defineProperty(navigator, 'canShare', { configurable: true, value: () => true })
+    Object.defineProperty(navigator, 'share', {
+      configurable: true,
+      value: async (d: { files: File[] }) => {
+        if (veces++ === 0) throw new DOMException('Sin toque', 'NotAllowedError')
+        ;(window as unknown as { compartida: string }).compartida = `${d.files[0].name} ${d.files[0].size}`
+      },
+    })
+  })
+  await page.getByRole('switch', { name: 'Incluir los estados guardados' }).click()
+  await page.getByRole('button', { name: 'Guardar las partidas en Archivos' }).click()
+  await page.getByRole('button', { name: 'Guardar', exact: true }).click()
+  await expect(page.getByText('Copia lista: 1 partida', { exact: true })).toBeVisible()
+  expect(await page.evaluate(() => (window as unknown as { compartida: string }).compartida)).toMatch(/\.puchicopia \d+$/)
+
+  // El guardado rápido recuperado carga
+  await page.getByRole('button', { name: 'Ajustes', exact: true }).click()
+  await page.getByRole('button', { name: 'Consolas' }).click()
+  await entrar(page, 'Game Boy Advance')
+  await page.getByRole('button', { name: /prueba.*Game Boy Advance/i }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden()
+  await expect(page.getByRole('button', { name: 'Cargar rápido' })).toBeEnabled()
+  await page.getByRole('button', { name: 'Cargar rápido' }).click()
+  await expect(page.getByText('Guardado rápido cargado')).toBeVisible()
+  await expect.poll(() => colorCentral(page)).toEqual([0, 0, 255])
 })
 
 test('guardar y cargar rápido, con Deshacer', async ({ page }) => {

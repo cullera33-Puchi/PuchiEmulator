@@ -1,20 +1,32 @@
 /**
  * Copia de las partidas en un archivo, para guardarla en Archivos o iCloud Drive y recuperarla en
  * otro iPhone. Lleva las partidas guardadas y, si se pide, los estados. Nunca lleva las ROMs.
+ *
+ * Desde la v0.60.0 (formato 5) es un fichero binario: los datos de cada partida y de cada estado,
+ * comprimidos, uno detrás de otro, y al final un índice en JSON. Se escribe y se lee de uno en uno, sin
+ * tener toda la copia en memoria: con muchos juegos, los estados juntos pasan de cientos de megas, y
+ * la copia en un solo JSON con base64 (formato 1 a 4) agotaba la memoria del iPhone y la app se
+ * cerraba. Las copias de antes se siguen recuperando.
  */
 import {
   aplicarFichas,
+  borrarEstado,
+  borrarSoloPartida,
+  guardarPartida,
   guardarNota,
   importarNotas,
   importarProgreso,
   importarSesiones,
   leerEstado,
   leerNota,
+  leerPartida,
+  listarClavesEstados,
   listarEstados,
   listarJuegos,
   listarNotas,
   listarPartidas,
   listarSesiones,
+  ponerEstado,
   type Estado,
   type EstadoJuego,
   type FichaJuego,
@@ -22,7 +34,6 @@ import {
   type Partida,
   RANURAS,
   type Ranura,
-  restaurarEstados,
 } from './almacen'
 import type { SesionJuego } from './estadisticas'
 import { cambiarAjustes } from './ajustes'
@@ -30,8 +41,16 @@ import { registrar } from './registro'
 import { SISTEMAS, type Sistema } from './sistemas'
 
 export const FORMATO = 'puchiemulator-partidas'
-/** 1: partidas, estados y sesiones. 2: notas de los juegos (v0.14.0). 3: favorito y estado de cada juego (v0.15.0). 4: nueve ranuras y su nombre (v0.19.0). */
-export const VERSION_FORMATO = 4
+/**
+ * 1: partidas, estados y sesiones. 2: notas de los juegos (v0.14.0). 3: favorito y estado de cada
+ * juego (v0.15.0). 4: nueve ranuras y su nombre (v0.19.0). 5: binario con índice al final (v0.60.0).
+ */
+export const VERSION_FORMATO = 5
+/** Las copias en JSON (formato 1 a 4); se siguen leyendo */
+const VERSION_JSON = 4
+
+/** Avance de una copia: cuántos estados lleva hechos de cuántos */
+export type Avance = (hechos: number, total: number) => void
 
 interface PartidaArchivo {
   id: string
@@ -53,6 +72,7 @@ interface EstadoArchivo {
   disco?: string
 }
 
+/** Una copia en JSON, formato 1 a 4 (hasta la v0.59.4) */
 export interface ArchivoPartidas {
   formato: typeof FORMATO
   version: number
@@ -67,6 +87,33 @@ export interface ArchivoPartidas {
   /** Favorito y estado de cada juego (desde la v0.15.0) */
   fichas?: FichaJuego[]
 }
+
+/** Un trozo del fichero binario: desde dónde y cuántos bytes, y si va comprimido con gzip */
+interface Trozo {
+  o: number
+  n: number
+  z?: 1
+}
+
+/** El índice del formato 5: lo mismo que el JSON de antes, con trozos del fichero en lugar de base64 */
+interface IndiceCopia {
+  formato: typeof FORMATO
+  version: number
+  fecha: number
+  app: string
+  partidas: { id: string; nombre?: string; sistema?: Sistema; datos: Trozo; rtc?: Trozo; fecha: number }[]
+  estados: { id: string; ranura: Ranura; datos: Trozo; captura?: Trozo; fecha: number; nombre?: string; disco?: string }[]
+  sesiones: SesionJuego[]
+  notas: Nota[]
+  fichas: FichaJuego[]
+}
+
+/** Principio y final del fichero binario (8 bytes cada uno); antes del final, el tamaño del índice */
+const MAGIA = 'PUCHICP5'
+const MAGIA_FIN = 'PUCHIFIN'
+const COLA = 16
+/** Un índice de más de esto no es nuestro: sin datos, ocupa unos cientos de bytes por estado */
+const MAXIMO_INDICE = 64 * 1024 * 1024
 
 export function aBase64(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer)
@@ -84,6 +131,30 @@ export function deBase64(texto: string): ArrayBuffer {
   return bytes.buffer
 }
 
+const hayCompresion = () => typeof CompressionStream === 'function' && typeof DecompressionStream === 'function'
+
+/**
+ * Los bytes en un Blob, comprimidos con gzip si sirve de algo. En el iPhone, un Blob guarda sus datos
+ * fuera de la memoria del juego, así que la copia y lo que guarda «Deshacer» no se acumulan en ella.
+ */
+async function aBlob(datos: ArrayBuffer, comprimir = true): Promise<{ blob: Blob; z?: 1 }> {
+  const crudo = new Blob([datos])
+  if (!comprimir || datos.byteLength < 512 || !hayCompresion()) return { blob: crudo }
+  const comprimido = await new Response(crudo.stream().pipeThrough(new CompressionStream('gzip'))).blob()
+  return comprimido.size < crudo.size ? { blob: comprimido, z: 1 } : { blob: crudo }
+}
+
+async function deBlob(blob: Blob, z?: 1): Promise<ArrayBuffer> {
+  if (!z) return blob.arrayBuffer()
+  if (!hayCompresion()) throw new ErrorArchivo('Este iPhone no puede abrir la copia: actualiza iOS y vuelve a intentarlo.')
+  try {
+    return await new Response(blob.stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
+  } catch {
+    throw new ErrorArchivo('La copia está dañada.')
+  }
+}
+
+/** Copia en JSON (formato 4), la de hasta la v0.59.4. La app ya no la crea; queda para las pruebas. */
 export async function crearArchivo(conEstados: boolean, version: string): Promise<ArchivoPartidas> {
   const [juegos, partidas, estados, sesiones, notas] = await Promise.all([
     listarJuegos(),
@@ -95,7 +166,7 @@ export async function crearArchivo(conEstados: boolean, version: string): Promis
   const porId = new Map(juegos.map((j) => [j.id, j]))
   return {
     formato: FORMATO,
-    version: VERSION_FORMATO,
+    version: VERSION_JSON,
     fecha: Date.now(),
     app: version,
     partidas: partidas.map((p) => ({
@@ -121,12 +192,124 @@ export async function crearArchivo(conEstados: boolean, version: string): Promis
   }
 }
 
+/** Una copia lista para guardar en Archivos */
+export interface CopiaPreparada {
+  fichero: File
+  partidas: number
+  estados: number
+  /** Lo que ha tardado en prepararse */
+  ms: number
+}
+
+/**
+ * Prepara la copia (formato 5) leyendo los estados de uno en uno. Devuelve null si no hay nada que
+ * copiar.
+ */
+export async function prepararCopia(conEstados: boolean, version: string, alAvanzar?: Avance): Promise<CopiaPreparada | null> {
+  const t0 = performance.now()
+  const [juegos, partidas, claves, sesiones, notas] = await Promise.all([
+    listarJuegos(),
+    listarPartidas(),
+    conEstados ? listarClavesEstados() : Promise.resolve([]),
+    listarSesiones(),
+    listarNotas(),
+  ])
+  if (!partidas.length && !claves.length) return null
+  const porId = new Map(juegos.map((j) => [j.id, j]))
+  const partes: BlobPart[] = [MAGIA]
+  let pos = MAGIA.length
+  const anadir = async (datos: ArrayBuffer, comprimir = true): Promise<Trozo> => {
+    const { blob, z } = await aBlob(datos, comprimir)
+    const t: Trozo = z ? { o: pos, n: blob.size, z } : { o: pos, n: blob.size }
+    partes.push(blob)
+    pos += blob.size
+    return t
+  }
+  const indice: IndiceCopia = {
+    formato: FORMATO,
+    version: VERSION_FORMATO,
+    fecha: Date.now(),
+    app: version,
+    partidas: [],
+    estados: [],
+    sesiones: sesiones.map(({ id: _id, ...s }) => s),
+    notas,
+    fichas: juegos.filter((j) => j.favorito || j.estado).map((j) => ({ id: j.id, favorito: j.favorito, estado: j.estado, terminado: j.terminado })),
+  }
+  for (const p of partidas) {
+    indice.partidas.push({
+      id: p.id,
+      nombre: porId.get(p.id)?.nombre,
+      sistema: porId.get(p.id)?.sistema,
+      datos: await anadir(p.datos),
+      rtc: p.rtc ? await anadir(p.rtc) : undefined,
+      fecha: p.fecha,
+    })
+  }
+  alAvanzar?.(0, claves.length)
+  for (const [i, c] of claves.entries()) {
+    // De uno en uno: el estado se suelta en cuanto pasa al Blob
+    const e = await leerEstado(c.id, c.ranura)
+    if (e) {
+      indice.estados.push({
+        id: e.id,
+        ranura: e.ranura,
+        datos: await anadir(e.datos),
+        // La captura ya va comprimida (PNG o JPEG)
+        captura: e.captura ? await anadir(e.captura, false) : undefined,
+        fecha: e.fecha,
+        nombre: e.nombre,
+        disco: e.disco,
+      })
+    }
+    alAvanzar?.(i + 1, claves.length)
+  }
+  const json = new TextEncoder().encode(JSON.stringify(indice))
+  const cola = new Uint8Array(COLA)
+  new DataView(cola.buffer).setUint32(0, json.length, true)
+  cola.set(new TextEncoder().encode(MAGIA_FIN), 8)
+  partes.push(json, cola)
+  const fichero = new File(partes, nombreArchivo(), { type: 'application/octet-stream' })
+  return { fichero, partidas: indice.partidas.length, estados: indice.estados.length, ms: Math.round(performance.now() - t0) }
+}
+
 export class ErrorArchivo extends Error {}
 
-
-/** Comprueba y convierte un archivo leído. Lanza ErrorArchivo con un mensaje para el usuario. */
 const ESTADOS_JUEGO: EstadoJuego[] = ['pendiente', 'jugando', 'terminado', 'abandonado']
+const idValido = (id: unknown): id is string => typeof id === 'string' && /^[0-9a-f]{40}$/.test(id)
+const danada = () => new ErrorArchivo('La copia está dañada.')
 
+/** Lo común a los dos formatos: sesiones, notas y fichas, comprobadas */
+function leerResto(a: { sesiones?: unknown; notas?: unknown; fichas?: unknown }): { sesiones: SesionJuego[]; notas: Nota[]; fichas: FichaJuego[] } {
+  const sesiones: SesionJuego[] = []
+  for (const x of (a.sesiones as SesionJuego[] | undefined) ?? []) {
+    if (!idValido(x?.juegoId) || !Number.isFinite(x.inicio) || !Number.isFinite(x.fin) || !Number.isFinite(x.ms) || x.ms < 0 || !(x.sistema in SISTEMAS)) throw danada()
+    sesiones.push({ juegoId: x.juegoId, nombre: String(x.nombre ?? ''), sistema: x.sistema, inicio: x.inicio, fin: x.fin, ms: x.ms })
+  }
+  const notas: Nota[] = []
+  for (const n of (a.notas as Nota[] | undefined) ?? []) {
+    if (!idValido(n?.id) || typeof n.texto !== 'string') throw danada()
+    notas.push({ id: n.id, texto: n.texto, fecha: Number(n.fecha) || Date.now() })
+  }
+  const fichas: FichaJuego[] = []
+  for (const f of Array.isArray(a.fichas) ? (a.fichas as FichaJuego[]) : []) {
+    if (!idValido(f?.id) || (f.estado !== undefined && !ESTADOS_JUEGO.includes(f.estado))) throw danada()
+    fichas.push({ id: f.id, favorito: f.favorito === true ? true : undefined, estado: f.estado, terminado: Number.isFinite(f.terminado) ? f.terminado : undefined })
+  }
+  return { sesiones, notas, fichas }
+}
+
+const nombreEstado = (v: unknown) => (typeof v === 'string' && v.trim() ? v.slice(0, 60) : undefined)
+const discoEstado = (v: unknown) => (typeof v === 'string' && /^[\w.-]{1,80}$/.test(v) ? v : undefined)
+
+/** Comprueba la cabecera común a los dos formatos */
+function comprobarCabecera(a: Partial<ArchivoPartidas> | Partial<IndiceCopia> | null, maximo: number): void {
+  const lista = (v: unknown) => v === undefined || Array.isArray(v)
+  if (a?.formato !== FORMATO || !Array.isArray(a.partidas) || !lista(a.notas) || !lista(a.estados) || !lista(a.sesiones)) throw new ErrorArchivo('El archivo no es una copia de partidas de PuchiEmulator.')
+  if ((a.version ?? 0) > maximo) throw new ErrorArchivo('La copia es de una versión más nueva de la app. Actualiza la app y vuelve a intentarlo.')
+}
+
+/** Comprueba y convierte una copia en JSON (formato 1 a 4). Lanza ErrorArchivo con un mensaje para el usuario. */
 export function leerArchivo(texto: string): { partidas: Partida[]; estados: Estado[]; sesiones: SesionJuego[]; notas: Nota[]; fichas: FichaJuego[] } {
   let datos: unknown
   try {
@@ -135,18 +318,15 @@ export function leerArchivo(texto: string): { partidas: Partida[]; estados: Esta
     throw new ErrorArchivo('El archivo no es una copia de partidas.')
   }
   const a = datos as Partial<ArchivoPartidas>
-  const lista = (v: unknown) => v === undefined || Array.isArray(v)
-  if (a?.formato !== FORMATO || !Array.isArray(a.partidas) || !lista(a.notas) || !lista(a.estados) || !lista(a.sesiones)) throw new ErrorArchivo('El archivo no es una copia de partidas de PuchiEmulator.')
-  if ((a.version ?? 0) > VERSION_FORMATO) throw new ErrorArchivo('La copia es de una versión más nueva de la app. Actualiza la app y vuelve a intentarlo.')
-  const valido = (id: unknown) => typeof id === 'string' && /^[0-9a-f]{40}$/.test(id)
+  comprobarCabecera(a, VERSION_JSON)
   const partidas: Partida[] = []
-  for (const p of a.partidas) {
-    if (!valido(p.id) || typeof p.datos !== 'string') throw new ErrorArchivo('La copia está dañada.')
+  for (const p of a.partidas!) {
+    if (!idValido(p?.id) || typeof p.datos !== 'string') throw danada()
     partidas.push({ id: p.id, datos: deBase64(p.datos), rtc: p.rtc ? deBase64(p.rtc) : undefined, fecha: Number(p.fecha) || Date.now() })
   }
   const estados: Estado[] = []
   for (const e of a.estados ?? []) {
-    if (!valido(e.id) || typeof e.datos !== 'string' || !RANURAS.includes(e.ranura)) throw new ErrorArchivo('La copia está dañada.')
+    if (!idValido(e?.id) || typeof e.datos !== 'string' || !RANURAS.includes(e.ranura)) throw danada()
     estados.push({
       clave: `${e.id}:${e.ranura}`,
       id: e.id,
@@ -154,46 +334,109 @@ export function leerArchivo(texto: string): { partidas: Partida[]; estados: Esta
       datos: deBase64(e.datos),
       fecha: Number(e.fecha) || Date.now(),
       captura: e.captura ? deBase64(e.captura) : undefined,
-      nombre: typeof e.nombre === 'string' && e.nombre.trim() ? e.nombre.slice(0, 60) : undefined,
-      disco: typeof e.disco === 'string' && /^[\w.-]{1,80}$/.test(e.disco) ? e.disco : undefined,
+      nombre: nombreEstado(e.nombre),
+      disco: discoEstado(e.disco),
     })
   }
-  const sesiones: SesionJuego[] = []
-  for (const x of a.sesiones ?? []) {
-    if (!valido(x.juegoId) || !Number.isFinite(x.inicio) || !Number.isFinite(x.fin) || !Number.isFinite(x.ms) || x.ms < 0 || !(x.sistema in SISTEMAS)) throw new ErrorArchivo('La copia está dañada.')
-    sesiones.push({ juegoId: x.juegoId, nombre: String(x.nombre ?? ''), sistema: x.sistema, inicio: x.inicio, fin: x.fin, ms: x.ms })
-  }
-  const notas: Nota[] = []
-  for (const n of a.notas ?? []) {
-    if (!valido(n?.id) || typeof n.texto !== 'string') throw new ErrorArchivo('La copia está dañada.')
-    notas.push({ id: n.id, texto: n.texto, fecha: Number(n.fecha) || Date.now() })
-  }
-  const fichas: FichaJuego[] = []
-  for (const f of Array.isArray(a.fichas) ? a.fichas : []) {
-    if (!valido(f?.id) || (f.estado !== undefined && !ESTADOS_JUEGO.includes(f.estado))) throw new ErrorArchivo('La copia está dañada.')
-    fichas.push({ id: f.id, favorito: f.favorito === true ? true : undefined, estado: f.estado, terminado: Number.isFinite(f.terminado) ? f.terminado : undefined })
-  }
-  return { partidas, estados, sesiones, notas, fichas }
+  return { partidas, estados, ...leerResto(a) }
 }
 
-/** Importa una copia: sustituye la partida y los estados de los juegos que vienen en ella. */
-export async function importarArchivo(
-  texto: string,
-): Promise<{ partidas: number; estados: number; sesiones: number; notas: number; deshacerEstadosYNotas: () => Promise<void> }> {
-  const { partidas, estados, sesiones, notas, fichas } = leerArchivo(texto)
-  // Lo que la copia va a sustituir, para «Deshacer» (v0.30.0): antes solo se devolvían las partidas y
-  // se perdían los estados (con su nombre) y las notas de esos juegos
-  const previos = await Promise.all(estados.map((e) => leerEstado(e.id, e.ranura)))
+/** Un estado de la copia, que se lee del fichero cuando toca guardarlo */
+interface EstadoEntrante {
+  id: string
+  ranura: Ranura
+  fecha: number
+  nombre?: string
+  disco?: string
+  leer: () => Promise<{ datos: ArrayBuffer; captura?: ArrayBuffer }>
+}
+
+/** Lo que había antes en una ranura que la copia sustituye, para «Deshacer», fuera de la memoria del juego */
+interface EstadoPrevio {
+  base: Omit<Estado, 'datos' | 'captura'>
+  datos: { blob: Blob; z?: 1 }
+  captura?: Blob
+}
+
+function mismosBytes(a: ArrayBuffer | undefined, b: ArrayBuffer | undefined): boolean {
+  if (!a || !b) return !a && !b
+  if (a.byteLength !== b.byteLength) return false
+  const x = new Uint8Array(a)
+  const y = new Uint8Array(b)
+  for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return false
+  return true
+}
+
+const mismoEstado = (a: Estado, b: Estado) =>
+  a.fecha === b.fecha && a.nombre === b.nombre && a.disco === b.disco && mismosBytes(a.datos, b.datos) && mismosBytes(a.captura, b.captura)
+
+export interface Recuperada {
+  partidas: number
+  estados: number
+  sesiones: number
+  notas: number
+  deshacerEstadosYNotas: () => Promise<void>
+}
+
+/**
+ * Recupera lo que trae la copia: sustituye la partida y los estados de los juegos que vienen en ella.
+ * Los estados se guardan de uno en uno; los que ya están igual no se tocan.
+ */
+async function aplicar(
+  partidas: Partida[],
+  estados: EstadoEntrante[],
+  resto: { sesiones: SesionJuego[]; notas: Nota[]; fichas: FichaJuego[] },
+  alAvanzar?: Avance,
+): Promise<Recuperada> {
+  const { sesiones, notas, fichas } = resto
+  // Lo que la copia va a sustituir, para «Deshacer» (v0.30.0): los estados (con su nombre) y las notas
   const notasPrevias = await Promise.all(notas.map((n) => leerNota(n.id)))
+  const previos: EstadoPrevio[] = []
+  const nuevos: (readonly [string, Ranura])[] = []
+  const deshacerEstados = async () => {
+    for (const [id, ranura] of nuevos) await borrarEstado(id, ranura)
+    for (const p of previos) {
+      const datos = await deBlob(p.datos.blob, p.datos.z)
+      await ponerEstado({ ...p.base, datos, captura: p.captura ? await p.captura.arrayBuffer() : undefined })
+    }
+  }
+  // Si algo falla a medias (un estado dañado al final de la copia, el iPhone sin espacio), todo queda
+  // como estaba: las partidas de esos juegos (pesan poco) y los estados ya puestos
+  const partidasPrevias = await Promise.all(partidas.map((p) => leerPartida(p.id)))
+  try {
+    await importarProgreso(partidas, [])
+    alAvanzar?.(0, estados.length)
+    for (const [i, e] of estados.entries()) {
+      const { datos, captura } = await e.leer()
+      const estado: Estado = { clave: `${e.id}:${e.ranura}`, id: e.id, ranura: e.ranura, datos, fecha: e.fecha, captura, nombre: e.nombre, disco: e.disco }
+      const antes = await leerEstado(e.id, e.ranura)
+      if (!antes || !mismoEstado(antes, estado)) {
+        if (antes) {
+          const { datos: d, captura: c, ...base } = antes
+          previos.push({ base, datos: await aBlob(d), captura: c ? new Blob([c]) : undefined })
+        } else nuevos.push([e.id, e.ranura] as const)
+        await ponerEstado(estado)
+      }
+      alAvanzar?.(i + 1, estados.length)
+    }
+  } catch (e) {
+    try {
+      await deshacerEstados()
+      for (const [i, p] of partidas.entries()) {
+        const antes = partidasPrevias[i]
+        if (antes) await guardarPartida(antes)
+        else await borrarSoloPartida(p.id)
+      }
+    } catch (e2) {
+      registrar('error', 'No se pudo dejar como estaba tras fallar la copia', (e2 as Error).message)
+    }
+    throw e
+  }
   const deshacerEstadosYNotas = async () => {
-    await restaurarEstados(
-      previos.filter((e): e is Estado => !!e),
-      estados.filter((_, i) => !previos[i]).map((e) => [e.id, e.ranura] as const),
-    )
+    await deshacerEstados()
     await importarNotas(notasPrevias.filter((n): n is Nota => !!n))
     for (const [i, n] of notas.entries()) if (!notasPrevias[i]) await guardarNota(n.id, '')
   }
-  await importarProgreso(partidas, estados)
   await importarNotas(notas)
   // Favorito y estado, en los juegos que ya están en la biblioteca
   await aplicarFichas(fichas)
@@ -201,25 +444,98 @@ export async function importarArchivo(
   return { partidas: partidas.length, estados: estados.length, sesiones: nuevas, notas: notas.length, deshacerEstadosYNotas }
 }
 
+/** Importa una copia en JSON (formato 1 a 4). */
+export async function importarArchivo(texto: string, alAvanzar?: Avance): Promise<Recuperada> {
+  const { partidas, estados, ...resto } = leerArchivo(texto)
+  const entrantes: EstadoEntrante[] = estados.map(({ datos, captura, ...e }) => ({ ...e, leer: async () => ({ datos, captura }) }))
+  return aplicar(partidas, entrantes, resto, alAvanzar)
+}
+
+const texto8 = (b: ArrayBuffer) => String.fromCharCode(...new Uint8Array(b))
+
+/** Lee y comprueba el índice de una copia binaria (formato 5). */
+async function leerIndice(f: Blob): Promise<{ indice: IndiceCopia; finDatos: number }> {
+  if (f.size < MAGIA.length + COLA + 2) throw danada()
+  const cola = await f.slice(f.size - COLA).arrayBuffer()
+  if (texto8(cola.slice(8)) !== MAGIA_FIN) throw danada()
+  const largo = new DataView(cola).getUint32(0, true)
+  const finDatos = f.size - COLA - largo
+  if (largo < 2 || largo > MAXIMO_INDICE || finDatos < MAGIA.length) throw danada()
+  let indice: IndiceCopia
+  try {
+    indice = JSON.parse(new TextDecoder().decode(await f.slice(finDatos, f.size - COLA).arrayBuffer())) as IndiceCopia
+  } catch {
+    throw danada()
+  }
+  comprobarCabecera(indice, VERSION_FORMATO)
+  return { indice, finDatos }
+}
+
+/**
+ * Recupera una copia elegida en Archivos: la binaria (formato 5) de trozo en trozo y la de antes, en
+ * JSON, entera.
+ */
+export async function importarCopia(f: Blob, alAvanzar?: Avance): Promise<Recuperada> {
+  const cabeza = texto8(await f.slice(0, MAGIA.length).arrayBuffer())
+  if (cabeza !== MAGIA) {
+    // La de antes es un JSON: empieza por «{» (quizá con espacios o la marca de UTF-8). Cualquier otra
+    // cosa no se lee entera, que puede ser un disco de varios gigas elegido sin querer
+    if (!/^(\uFEFF|\u00EF\u00BB\u00BF)?\s*\{/.test(cabeza)) throw new ErrorArchivo('El archivo no es una copia de partidas.')
+    return importarArchivo(await f.text(), alAvanzar)
+  }
+  const { indice, finDatos } = await leerIndice(f)
+  const trozoValido = (t: unknown): t is Trozo => {
+    const x = t as Trozo
+    return !!x && Number.isSafeInteger(x.o) && Number.isSafeInteger(x.n) && x.o >= MAGIA.length && x.n >= 0 && x.o + x.n <= finDatos && (x.z === undefined || x.z === 1)
+  }
+  const trozo = (t: Trozo) => deBlob(f.slice(t.o, t.o + t.n), t.z)
+  // Primero se comprueba todo el índice, para no dejar la copia a medias por un dato mal
+  for (const p of indice.partidas) if (!idValido(p?.id) || !trozoValido(p.datos) || (p.rtc !== undefined && !trozoValido(p.rtc))) throw danada()
+  for (const e of indice.estados ?? []) {
+    if (!idValido(e?.id) || !RANURAS.includes(e.ranura) || !trozoValido(e.datos) || (e.captura !== undefined && !trozoValido(e.captura))) throw danada()
+  }
+  const resto = leerResto(indice)
+  const partidas: Partida[] = []
+  for (const p of indice.partidas) {
+    partidas.push({ id: p.id, datos: await trozo(p.datos), rtc: p.rtc ? await trozo(p.rtc) : undefined, fecha: Number(p.fecha) || Date.now() })
+  }
+  const estados: EstadoEntrante[] = (indice.estados ?? []).map((e) => ({
+    id: e.id,
+    ranura: e.ranura,
+    fecha: Number(e.fecha) || Date.now(),
+    nombre: nombreEstado(e.nombre),
+    disco: discoEstado(e.disco),
+    leer: async () => ({ datos: await trozo(e.datos), captura: e.captura ? await trozo(e.captura) : undefined }),
+  }))
+  return aplicar(partidas, estados, resto, alAvanzar)
+}
+
 export function nombreArchivo(fecha = new Date()): string {
   const d = (n: number) => String(n).padStart(2, '0')
-  return `PuchiEmulator-partidas-${fecha.getFullYear()}-${d(fecha.getMonth() + 1)}-${d(fecha.getDate())}.json`
+  return `PuchiEmulator-partidas-${fecha.getFullYear()}-${d(fecha.getMonth() + 1)}-${d(fecha.getDate())}.puchicopia`
 }
 
-/** Comparte el archivo con la hoja de compartir del iPhone (Guardar en Archivos) o lo descarga. */
-export function compartirArchivo(contenido: string, nombre: string): Promise<'compartido' | 'descargado' | 'cancelado'> {
-  return compartirFichero(contenido, nombre, 'application/json')
-}
-
-/** Cualquier fichero (v0.38.0: la partida de un juego, en binario) por la hoja de compartir o descargado. */
-export async function compartirFichero(contenido: BlobPart, nombre: string, tipo: string): Promise<'compartido' | 'descargado' | 'cancelado'> {
-  const fichero = new File([contenido], nombre, { type: tipo })
+/**
+ * Cualquier fichero (v0.38.0: la partida de un juego, en binario) por la hoja de compartir o descargado.
+ * Con `sinPermiso` (v0.60.0), si el iPhone no deja abrir la hoja porque ha pasado demasiado tiempo desde
+ * el toque (una copia grande tarda en prepararse), devuelve 'sin-permiso' en lugar de descargarlo, para
+ * pedir otro toque.
+ */
+export async function compartirFichero(
+  contenido: BlobPart,
+  nombre: string,
+  tipo: string,
+  opciones: { sinPermiso?: boolean } = {},
+): Promise<'compartido' | 'descargado' | 'cancelado' | 'sin-permiso'> {
+  const fichero = contenido instanceof File && contenido.name === nombre ? contenido : new File([contenido], nombre, { type: tipo })
   if (navigator.canShare?.({ files: [fichero] })) {
     try {
       await navigator.share({ files: [fichero], title: nombre })
       return 'compartido'
     } catch (e) {
-      if ((e as DOMException)?.name === 'AbortError') return 'cancelado'
+      const n = (e as DOMException)?.name
+      if (n === 'AbortError') return 'cancelado'
+      if (n === 'NotAllowedError' && opciones.sinPermiso) return 'sin-permiso'
     }
   }
   const url = URL.createObjectURL(fichero)
@@ -256,14 +572,27 @@ export function aplazarCopia(ahora = Date.now()): void {
 }
 
 /**
- * Crea la copia y la comparte. Si llega a guardarse (compartida o descargada), anota la fecha para
- * el aviso. Devuelve qué ha pasado y cuántas partidas y estados lleva.
+ * Guarda en Archivos una copia ya preparada. Si llega a guardarse (compartida o descargada), anota la
+ * fecha para el aviso.
  */
-export async function exportarCopia(conEstados: boolean, version: string): Promise<{ resultado: 'compartido' | 'descargado' | 'cancelado' | 'vacia'; partidas: number; estados: number }> {
-  const archivo = await crearArchivo(conEstados, version)
-  if (!archivo.partidas.length && !archivo.estados.length) return { resultado: 'vacia', partidas: 0, estados: 0 }
-  const resultado = await compartirArchivo(JSON.stringify(archivo), nombreArchivo())
-  registrar('info', 'Copia de partidas exportada', { partidas: archivo.partidas.length, estados: archivo.estados.length, resultado })
-  if (resultado !== 'cancelado') cambiarAjustes({ ultimaCopia: Date.now(), copiaAplazada: undefined })
-  return { resultado, partidas: archivo.partidas.length, estados: archivo.estados.length }
+export async function guardarCopia(c: CopiaPreparada): Promise<'compartido' | 'descargado' | 'cancelado' | 'sin-permiso'> {
+  const resultado = await compartirFichero(c.fichero, c.fichero.name, c.fichero.type, { sinPermiso: true })
+  registrar('info', 'Copia de partidas exportada', { partidas: c.partidas, estados: c.estados, mb: Math.round(c.fichero.size / 1e5) / 10, ms: c.ms, resultado })
+  if (resultado === 'compartido' || resultado === 'descargado') cambiarAjustes({ ultimaCopia: Date.now(), copiaAplazada: undefined })
+  return resultado
+}
+
+export interface CopiaExportada {
+  resultado: 'compartido' | 'descargado' | 'cancelado' | 'vacia' | 'sin-permiso'
+  partidas: number
+  estados: number
+  /** La copia preparada, para guardarla con otro toque si el iPhone no dejó abrir la hoja ('sin-permiso') */
+  copia?: CopiaPreparada
+}
+
+/** Prepara la copia y la guarda en Archivos. Devuelve qué ha pasado y cuántas partidas y estados lleva. */
+export async function exportarCopia(conEstados: boolean, version: string, alAvanzar?: Avance): Promise<CopiaExportada> {
+  const copia = await prepararCopia(conEstados, version, alAvanzar)
+  if (!copia) return { resultado: 'vacia', partidas: 0, estados: 0 }
+  return { resultado: await guardarCopia(copia), partidas: copia.partidas, estados: copia.estados, copia }
 }

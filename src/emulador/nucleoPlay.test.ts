@@ -102,3 +102,90 @@ describe('PlayStation 2: medidas para el registro (v0.59.3)', () => {
     vi.restoreAllMocks()
   })
 })
+
+describe('PlayStation 2: tarjetas de memoria (v0.59.5)', () => {
+  /** Un sistema de ficheros mínimo, como el de Emscripten */
+  function sistemaFicheros() {
+    const ficheros = new Map<string, Uint8Array>()
+    const carpetas = new Set<string>(['/'])
+    const padre = (r: string) => r.slice(0, r.lastIndexOf('/')) || '/'
+    const fs = {
+      mkdirTree: (r: string) => {
+        for (let p = r; p && p !== '/'; p = padre(p)) carpetas.add(p)
+      },
+      writeFile: (r: string, d: Uint8Array) => {
+        if (!carpetas.has(padre(r))) throw new Error(`sin carpeta ${padre(r)}`)
+        ficheros.set(r, d.slice())
+      },
+      readFile: (r: string) => ficheros.get(r)!,
+      readdir: (r: string) => ['.', '..', ...[...carpetas, ...ficheros.keys()].filter((x) => x !== r && padre(x) === r).map((x) => x.slice(r.length + 1))],
+      unlink: (r: string) => void ficheros.delete(r),
+      analyzePath: (r: string) => ({ exists: carpetas.has(r) || ficheros.has(r) }),
+      stat: (r: string) => ({ mode: carpetas.has(r) ? 1 : 0 }),
+      isDir: (modo: number) => modo === 1,
+    }
+    return { fs, ficheros, carpetas }
+  }
+
+  it('la partida va a la carpeta que Play! da al arrancar, y lo que el juego guarda vuelve a la app', () => {
+    const { fs, ficheros, carpetas } = sistemaFicheros()
+    // Play! registra la carpeta al crear la consola, al arrancar el disco: antes la da vacía
+    let carpeta = ''
+    const m = {
+      HEAPU8: new Uint8Array(16),
+      FS: fs,
+      _malloc: () => 8,
+      _free: () => undefined,
+      UTF8ToString: (p: number) => (p === 1 ? carpeta : ''),
+      _ps2_carpeta_tarjetas: () => 1,
+      puchiDiscos: () => undefined,
+      ccall: () => {
+        carpeta = '/home/web_user/vfs'
+        carpetas.add('/home/web_user/vfs/mc0').add('/home/web_user/vfs/mc1')
+        return 0
+      },
+      _ps2_hz: () => 50,
+      _ps2_frecuencia: () => 48_000,
+      _ps2_bloques: () => 0,
+      _ps2_us_bloques: () => 0,
+      _ps2_ms_vu1: () => 0,
+      _ps2_descargar: () => undefined,
+    }
+    const lienzo = { addEventListener: () => undefined, removeEventListener: () => undefined, getContext: () => null }
+    const Clase = NucleoPlay as unknown as new (m: unknown, lienzo: unknown, filtroGl: boolean) => NucleoPlay
+    vi.stubGlobal('FileReaderSync', class {})
+    const n = new Clase(m, lienzo, false)
+    // Antes de arrancar no hay carpeta: ni se lee ni se escribe en otro sitio
+    expect(n.leerPartida()).toBeNull()
+    const guardada = empaquetarTarjeta([{ ruta: 'mc0' }, { ruta: 'mc0/BESLES-1' }, { ruta: 'mc0/BESLES-1/partida', datos: new Uint8Array([1, 2]) }, { ruta: 'mc1' }])!
+    expect(() => n.escribirPartida(guardada)).toThrow()
+    n.cargarDisco([], 'juego.iso')
+    n.escribirPartida(guardada)
+    expect([...ficheros.keys()]).toEqual(['/home/web_user/vfs/mc0/BESLES-1/partida'])
+    expect(n.leerPartida()?.datos).toEqual(guardada)
+    // El juego guarda otra partida en su tarjeta: la app la lee
+    fs.mkdirTree('/home/web_user/vfs/mc0/BESLES-2')
+    fs.writeFile('/home/web_user/vfs/mc0/BESLES-2/partida', new Uint8Array([3]))
+    expect(desempaquetarTarjeta(n.leerPartida()!.datos).filter((e) => e.datos).map((e) => e.ruta)).toEqual(['mc0/BESLES-1/partida', 'mc0/BESLES-2/partida'])
+    // Y si borra todas desde el juego, la tarjeta vacía también se guarda (no vuelven al abrirlo)
+    ficheros.clear()
+    expect(desempaquetarTarjeta(n.leerPartida()!.datos).some((e) => e.datos)).toBe(false)
+    vi.unstubAllGlobals()
+  })
+
+  it('sin la carpeta de Play!, el juego no se abre (no se perderían las partidas en silencio)', () => {
+    const m = {
+      HEAPU8: new Uint8Array(16),
+      _malloc: () => 8,
+      UTF8ToString: () => '',
+      _ps2_carpeta_tarjetas: () => 0,
+      puchiDiscos: () => undefined,
+      ccall: () => 0,
+    }
+    const lienzo = { addEventListener: () => undefined, getContext: () => null }
+    const Clase = NucleoPlay as unknown as new (m: unknown, lienzo: unknown, filtroGl: boolean) => NucleoPlay
+    vi.stubGlobal('FileReaderSync', class {})
+    expect(() => new Clase(m, lienzo, false).cargarDisco([], 'juego.iso')).toThrow(/tarjetas de memoria/)
+    vi.unstubAllGlobals()
+  })
+})

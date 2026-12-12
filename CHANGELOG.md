@@ -1,5 +1,15 @@
 # Cambios
 
+## 0.59.5 (13/12/2026)
+
+El usuario informa de que la app se cierra al guardar y al recuperar la copia de partidas (Ajustes, Guardar y recuperar partidas). Tiene 98 juegos y 29 partidas, y la copia incluye los estados por defecto. Además, la revisión de las v0.59.x encuentra que las partidas guardadas dentro de los juegos de PS2 no llegaban a la app.
+
+- Copia de partidas, formato 5 (`src/lib/copias.ts`): la copia de antes leía todos los estados a la vez, los pasaba a base64 y los juntaba en un solo texto JSON. Con estados de 4 a 16 MB (PlayStation, N64, PS2), eran cientos de megas repetidos tres veces en memoria, y el iPhone cerraba la app. Ahora es un fichero binario (`.puchicopia`): cada partida y cada estado, comprimido con gzip, uno detrás de otro, leídos de uno en uno (`listarClavesEstados`, `prepararCopia`), y al final un índice en JSON. Recuperar lee el índice, lo comprueba entero y guarda los estados de uno en uno (`importarCopia`, `ponerEstado`); los que ya están igual no se tocan, y lo que se sustituye se guarda comprimido para «Deshacer», fuera de la memoria del juego. Si algo falla a medias, todo queda como estaba. Las copias en JSON de antes se siguen recuperando; un fichero que no es una copia se rechaza sin leerlo entero.
+- Mientras se prepara o se recupera, Ajustes enseña cómo va («Preparando la copia: 12 de 80 estados») y los botones esperan. Si la copia tarda y el iPhone ya no deja abrir la hoja de compartir, el aviso ofrece «Guardar» para abrirla con otro toque (`guardarCopia`, `sin-permiso` en `compartirFichero`). El registro lleva el tamaño y lo que ha tardado.
+- PlayStation 2, tarjetas de memoria: `NucleoPlay` pedía la carpeta de las tarjetas a Play! antes de arrancar el disco, cuando Play! aún no la tenía (la registra al crear la consola) y la daba vacía. La app dejaba las tarjetas en `/mc0` y las leía de ahí, y lo que el juego guardaba en su carpeta de verdad se perdía al cerrarlo, desde la v0.59.1. Ahora la carpeta se pide al arrancar el disco, y sin ella el juego no se abre. Los guardados rápidos y los estados no estaban afectados.
+- Una tarjeta en la que se han borrado todas las partidas desde el juego también se guarda (antes volvían al abrirlo).
+- Pruebas: unitarias de la copia (ida y vuelta, 48 MB de estados, «Deshacer», la misma copia dos veces, copias en JSON, ficheros dañados y fallo a medias) y de las tarjetas de PS2 con un sistema de ficheros de prueba; de navegador, una copia con 480 MB de estados que se guarda, se recupera y carga, y el «Guardar» con otro toque.
+
 ## 0.59.4 (12/12/2026)
 
 Decisión del usuario: no quiere tener que empezar de cero en la página de prueba de PS2, con otros botones y sin sus partidas. Sus ajustes pasan a la app, con interruptores para activarlos y desactivarlos, y la página de prueba se quita. Además, Rayman 2 con la v0.59.2 va mejor, pero la sombra de Rayman sigue saliendo como una raya negra larga desde los pies; puede venir de la geometría, que calculan los microprogramas de la VU1, donde la v0.59.2 dejó el redondeo al más cercano.

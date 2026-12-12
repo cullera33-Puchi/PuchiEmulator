@@ -464,6 +464,27 @@ export function listarEstados(): Promise<Estado[]> {
   return todos<Estado>('estados')
 }
 
+/**
+ * Las claves de todos los estados, sin leerlos (v0.60.0, copia de partidas): con muchos juegos, los
+ * estados juntos ocupan cientos de megas y la copia los lee de uno en uno.
+ */
+export async function listarClavesEstados(): Promise<{ id: string; ranura: Ranura }[]> {
+  const bd = await abrir()
+  const claves = (await esperar(bd.transaction('estados').objectStore('estados').getAllKeys())) as string[]
+  const lista: { id: string; ranura: Ranura }[] = []
+  for (const c of claves) {
+    const i = c.lastIndexOf(':')
+    const ranura = c.slice(i + 1) as Ranura
+    if (i > 0 && RANURAS.includes(ranura)) lista.push({ id: c.slice(0, i), ranura })
+  }
+  return lista
+}
+
+/** Pone un estado tal cual, con su clave (v0.60.0, recuperar una copia estado a estado). */
+export function ponerEstado(estado: Estado): Promise<void> {
+  return poner('estados', estado)
+}
+
 export async function borrarEstado(id: string, ranura: Ranura): Promise<void> {
   const bd = await abrir()
   const tx = bd.transaction('estados', 'readwrite')

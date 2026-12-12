@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.59.5",
+    "fecha": "13/12/2026",
+    "cambios": [
+      "Guardar y recuperar partidas ya no cierra la app: la copia se hace estado a estado y comprimida, y ves cómo va.",
+      "La copia nueva es un fichero .puchicopia. Las copias de antes se siguen recuperando.",
+      "PlayStation 2: las partidas que guardas dentro del juego (tarjeta de memoria) no se conservaban al cerrarlo desde la v0.59.1. Ya se guardan; las de estos días no se pueden recuperar, pero los guardados rápidos y los estados sí estaban bien."
+    ]
+  },
+  {
     "version": "0.59.4",
     "fecha": "12/12/2026",
     "cambios": [

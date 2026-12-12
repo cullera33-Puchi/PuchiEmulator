@@ -15,7 +15,7 @@ import { borrarCaratula, contarPartidas, guardarCaratula, hayEstado, leerCaratul
 import { duracion, type SesionJuego } from '../lib/estadisticas'
 import { reducirImagen } from '../lib/caratulas'
 import { limpiarDiscosQuitados, ordenarConsolas, prepararBiblioteca, seguirJugando } from '../lib/biblioteca'
-import { aplazarCopia, diasSinCopia, exportarCopia, necesitaCopia } from '../lib/copias'
+import { aplazarCopia, diasSinCopia, exportarCopia, guardarCopia, necesitaCopia } from '../lib/copias'
 import { APP_VERSION } from '../lib/version'
 import { buscarCaratulasPendientes } from '../lib/caratulasAuto'
 import { cuando, plural } from '../lib/formato'
@@ -291,7 +291,11 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alJugar,
           alGuardar={async () => {
             try {
               const r = await exportarCopia(false, APP_VERSION)
-              if (r.resultado !== 'cancelado' && r.resultado !== 'vacia') avisar(`Copia lista: ${plural(r.partidas, 'partida', 'partidas')}`)
+              const copia = r.copia
+              // Si el iPhone no deja abrir la hoja, se guarda con otro toque (v0.60.0)
+              if (r.resultado === 'sin-permiso' && copia)
+                avisar(`Copia preparada: ${plural(r.partidas, 'partida', 'partidas')}`, { texto: 'Guardar', fn: () => void guardarCopia(copia) })
+              else if (r.resultado !== 'cancelado' && r.resultado !== 'vacia') avisar(`Copia lista: ${plural(r.partidas, 'partida', 'partidas')}`)
             } catch (e) {
               registrar('error', 'No se pudo exportar la copia', (e as Error).message)
               avisar('No se ha podido crear la copia')

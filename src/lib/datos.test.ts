@@ -19,7 +19,7 @@ import {
   renombrarEstado,
 } from './almacen'
 import { anadirFichero, sha1 } from './biblioteca'
-import { crearArchivo, ErrorArchivo, importarArchivo, leerArchivo } from './copias'
+import { crearArchivo, ErrorArchivo, importarArchivo, importarCopia, leerArchivo, prepararCopia } from './copias'
 
 const fichero = (n: string) => {
   const b = readFileSync(new URL(`../../tests/fixtures/${n}`, import.meta.url))
@@ -201,5 +201,189 @@ describe('copia de partidas', () => {
     expect(() => leerArchivo('{"formato":"otro"}')).toThrow(ErrorArchivo)
     expect(() => leerArchivo(JSON.stringify({ formato: 'puchiemulator-partidas', version: 1, partidas: [{ id: '../x', datos: '' }] }))).toThrow(ErrorArchivo)
     expect(() => leerArchivo(JSON.stringify({ formato: 'puchiemulator-partidas', version: 99, partidas: [] }))).toThrow(/más nueva/)
+  })
+})
+
+describe('copia de partidas binaria (formato 5, v0.60.0)', () => {
+  const id = 'b'.repeat(40)
+  const otro = 'c'.repeat(40)
+  const borrarTodo = async () => {
+    _reiniciarConexion()
+    await new Promise<void>((r) => {
+      const p = indexedDB.deleteDatabase('puchiemulator')
+      p.onsuccess = () => r()
+    })
+  }
+  /** Datos que se comprimen poco, como la memoria de un juego en marcha */
+  const ruido = (n: number, semilla: number) => {
+    const b = new Uint8Array(n)
+    let x = semilla
+    for (let i = 0; i < n; i++) {
+      x = (x * 1103515245 + 12345) >>> 0
+      b[i] = i % 4 === 0 ? x >>> 24 : 0
+    }
+    return b.buffer
+  }
+
+  it('ida y vuelta: partidas, estados con captura, nombre y disco, notas, fichas y tiempo jugado', async () => {
+    const r = await anadirFichero('prueba.gba', fichero('prueba.gba'))
+    if (r.tipo !== 'nuevo') throw new Error('no se añadió')
+    const j = r.juego
+    await actualizarJuego({ ...j, favorito: true, estado: 'jugando' })
+    await guardarPartida({ id: j.id, datos: new Uint8Array([9, 8, 7]).buffer, rtc: new Uint8Array([1]).buffer, fecha: 10 })
+    await guardarEstado({ id: j.id, ranura: '4', datos: ruido(300_000, 1), captura: new Uint8Array([0x89, 0x50, 0x4e, 0x47]).buffer, fecha: 20, disco: 'disco-n2.cue' })
+    await renombrarEstado(j.id, '4', 'Antes del jefe')
+    await guardarEstado({ id: otro, ranura: 'auto', datos: new Uint8Array(1_000_000).fill(3).buffer, fecha: 30 })
+    await guardarNota(j.id, 'Voy por la tercera mazmorra')
+    await guardarSesionJuego({ juegoId: j.id, nombre: 'Prueba', sistema: 'gba', inicio: 1000, fin: 61000, ms: 60000 })
+    const avance: number[][] = []
+    const c = await prepararCopia(true, '0.60.0', (h, t) => avance.push([h, t]))
+    expect(c).toMatchObject({ partidas: 1, estados: 2 })
+    expect(c!.fichero.name).toMatch(/\.puchicopia$/)
+    expect(avance.at(-1)).toEqual([2, 2])
+    // El estado de 1 MB lleno de lo mismo va comprimido: la copia ocupa mucho menos que los datos
+    expect(c!.fichero.size).toBeLessThan(400_000)
+
+    await borrarTodo()
+    await anadirFichero('prueba.gba', fichero('prueba.gba'))
+    const vuelta: number[][] = []
+    expect(await importarCopia(c!.fichero, (h, t) => vuelta.push([h, t]))).toMatchObject({ partidas: 1, estados: 2, sesiones: 1, notas: 1 })
+    expect(vuelta.at(-1)).toEqual([2, 2])
+    const p = await leerPartida(j.id)
+    expect(new Uint8Array(p!.datos)).toEqual(new Uint8Array([9, 8, 7]))
+    expect(new Uint8Array(p!.rtc!)).toEqual(new Uint8Array([1]))
+    const e = await leerEstado(j.id, '4')
+    expect(new Uint8Array(e!.datos)).toEqual(new Uint8Array(ruido(300_000, 1)))
+    expect(new Uint8Array(e!.captura!)).toEqual(new Uint8Array([0x89, 0x50, 0x4e, 0x47]))
+    expect(e).toMatchObject({ nombre: 'Antes del jefe', disco: 'disco-n2.cue', fecha: 20 })
+    expect(new Uint8Array((await leerEstado(otro, 'auto'))!.datos)[999_999]).toBe(3)
+    expect((await leerNota(j.id))?.texto).toBe('Voy por la tercera mazmorra')
+    expect(await leerJuego(j.id)).toMatchObject({ favorito: true, estado: 'jugando' })
+    expect(await listarSesiones()).toHaveLength(1)
+  })
+
+  it('sin estados, la copia solo lleva las partidas; sin nada que copiar, no hay copia', async () => {
+    expect(await prepararCopia(true, '0.60.0')).toBeNull()
+    await guardarEstado({ id, ranura: 'auto', datos: new Uint8Array([2]).buffer, fecha: 1 })
+    expect(await prepararCopia(false, '0.60.0')).toBeNull()
+    await guardarPartida({ id, datos: new Uint8Array([1]).buffer, fecha: 1 })
+    expect(await prepararCopia(false, '0.60.0')).toMatchObject({ partidas: 1, estados: 0 })
+  })
+
+  it('muchos estados grandes: se leen y se recuperan de uno en uno', async () => {
+    // 24 estados de 2 MB (48 MB): la copia en JSON los tenía todos a la vez, y además en base64
+    for (let i = 0; i < 24; i++) await guardarEstado({ id: i.toString(16).padStart(40, '0'), ranura: 'rapida', datos: ruido(2_000_000, i + 1), fecha: i })
+    const c = await prepararCopia(true, '0.60.0')
+    expect(c?.estados).toBe(24)
+    await borrarTodo()
+    const r = await importarCopia(c!.fichero)
+    expect(r.estados).toBe(24)
+    for (const i of [0, 11, 23]) {
+      const e = await leerEstado(i.toString(16).padStart(40, '0'), 'rapida')
+      expect(new Uint8Array(e!.datos)).toEqual(new Uint8Array(ruido(2_000_000, i + 1)))
+    }
+  })
+
+  it('«Deshacer» devuelve los estados y notas de antes y borra los que la copia trajo nuevos', async () => {
+    await guardarEstado({ id, ranura: '3', datos: ruido(100_000, 7), fecha: 1 })
+    await guardarEstado({ id, ranura: '6', datos: new Uint8Array([6]).buffer, fecha: 1 })
+    await guardarNota(id, 'Nota vieja')
+    const c = await prepararCopia(true, '0.60.0')
+    // Después de la copia: el 3 cambia y se renombra, el 6 se borra (la copia lo trae nuevo) y otra nota
+    await guardarEstado({ id, ranura: '3', datos: ruido(120_000, 8), fecha: 2 })
+    await renombrarEstado(id, '3', 'Antes del jefe')
+    const { borrarEstado } = await import('./almacen')
+    await borrarEstado(id, '6')
+    await guardarNota(id, 'Nota nueva')
+    const r = await importarCopia(c!.fichero)
+    expect(new Uint8Array((await leerEstado(id, '3'))!.datos)).toEqual(new Uint8Array(ruido(100_000, 7)))
+    expect(await leerEstado(id, '6')).toBeDefined()
+    await r.deshacerEstadosYNotas()
+    const e = await leerEstado(id, '3')
+    expect(new Uint8Array(e!.datos)).toEqual(new Uint8Array(ruido(120_000, 8)))
+    expect(e).toMatchObject({ nombre: 'Antes del jefe', fecha: 2 })
+    expect(await leerEstado(id, '6')).toBeUndefined()
+    expect((await leerNota(id))?.texto).toBe('Nota nueva')
+  })
+
+  it('recuperar la misma copia otra vez no reescribe los estados que ya están iguales', async () => {
+    await guardarEstado({ id, ranura: '1', datos: ruido(50_000, 3), fecha: 5 })
+    const c = await prepararCopia(true, '0.60.0')
+    const r = await importarCopia(c!.fichero)
+    // Con todo igual, «Deshacer» no tiene nada que devolver ni que borrar
+    await r.deshacerEstadosYNotas()
+    expect(new Uint8Array((await leerEstado(id, '1'))!.datos)).toEqual(new Uint8Array(ruido(50_000, 3)))
+  })
+
+  it('las copias en JSON de antes se siguen recuperando desde el fichero', async () => {
+    await guardarPartida({ id, datos: new Uint8Array([4, 5]).buffer, fecha: 3 })
+    await guardarEstado({ id, ranura: '2', datos: new Uint8Array(70000).fill(5).buffer, fecha: 20 })
+    const json = JSON.stringify(await crearArchivo(true, '0.59.4'))
+    await borrarTodo()
+    expect(await importarCopia(new Blob(['\uFEFF' + json]))).toMatchObject({ partidas: 1, estados: 1 })
+    expect(new Uint8Array((await leerPartida(id))!.datos)).toEqual(new Uint8Array([4, 5]))
+    expect((await leerEstado(id, '2'))?.datos.byteLength).toBe(70000)
+  })
+
+  it('un fichero que no es una copia se rechaza sin leerlo entero; una copia dañada, sin tocar nada', async () => {
+    const disco = new Blob([new Uint8Array(4096).fill(0x41)])
+    disco.text = () => Promise.reject(new Error('no debería leerse entero'))
+    await expect(importarCopia(disco)).rejects.toThrow(ErrorArchivo)
+
+    await guardarPartida({ id, datos: new Uint8Array([1, 2, 3]).buffer, fecha: 1 })
+    await guardarEstado({ id, ranura: '7', datos: ruido(10_000, 2), fecha: 1 })
+    const c = (await prepararCopia(true, '0.60.0'))!.fichero
+    const bytes = new Uint8Array(await c.arrayBuffer())
+    // Cortada a medias
+    await expect(importarCopia(new Blob([bytes.slice(0, bytes.length - 40)]))).rejects.toThrow(ErrorArchivo)
+    // Con un índice cambiado: el estado se sale del fichero, o un id que no es de un juego
+    const largo = new DataView(bytes.buffer).getUint32(bytes.length - 16, true)
+    const inicio = bytes.length - 16 - largo
+    const indice = JSON.parse(new TextDecoder().decode(bytes.slice(inicio, bytes.length - 16)))
+    const conIndice = (cambio: (i: typeof indice) => void) => {
+      const copia = structuredClone(indice)
+      cambio(copia)
+      const json = new TextEncoder().encode(JSON.stringify(copia))
+      const cola = bytes.slice(bytes.length - 16)
+      new DataView(cola.buffer).setUint32(0, json.length, true)
+      return new Blob([bytes.slice(0, inicio), json, cola])
+    }
+    await borrarTodo()
+    await expect(importarCopia(conIndice((i) => (i.estados[0].datos.o = 1e12)))).rejects.toThrow(ErrorArchivo)
+    await expect(importarCopia(conIndice((i) => (i.estados[0].id = '../../x')))).rejects.toThrow(ErrorArchivo)
+    await expect(importarCopia(conIndice((i) => (i.estados[0].ranura = 'otra')))).rejects.toThrow(ErrorArchivo)
+    await expect(importarCopia(conIndice((i) => (i.version = 99)))).rejects.toThrow(/más nueva/)
+    // Datos comprimidos estropeados
+    const rotos = bytes.slice()
+    const t = indice.estados[0].datos
+    expect(t.z).toBe(1)
+    rotos.fill(0x55, t.o + 10, t.o + t.n - 10)
+    await expect(importarCopia(new Blob([rotos]))).rejects.toThrow(ErrorArchivo)
+    // No se ha guardado nada a medias
+    expect(await leerPartida(id)).toBeUndefined()
+    expect(await leerEstado(id, '7')).toBeUndefined()
+    // La buena sí entra
+    expect((await importarCopia(c)).estados).toBe(1)
+  })
+
+  it('si un estado falla a medias, todo queda como estaba', async () => {
+    await guardarPartida({ id, datos: new Uint8Array([1]).buffer, fecha: 1 })
+    await guardarEstado({ id, ranura: '1', datos: ruido(20_000, 1), fecha: 1 })
+    await guardarEstado({ id, ranura: '2', datos: ruido(20_000, 2), fecha: 1 })
+    const bytes = new Uint8Array(await (await prepararCopia(true, '0.60.0'))!.fichero.arrayBuffer())
+    // Lo de ahora, distinto de la copia
+    await guardarPartida({ id, datos: new Uint8Array([7]).buffer, fecha: 2 })
+    await guardarEstado({ id, ranura: '1', datos: ruido(20_000, 11), fecha: 2 })
+    const { borrarEstado } = await import('./almacen')
+    await borrarEstado(id, '2')
+    // El segundo estado de la copia, estropeado
+    const largo = new DataView(bytes.buffer).getUint32(bytes.length - 16, true)
+    const indice = JSON.parse(new TextDecoder().decode(bytes.slice(bytes.length - 16 - largo, bytes.length - 16)))
+    const t = indice.estados[1].datos
+    bytes.fill(0x55, t.o + 10, t.o + t.n - 10)
+    await expect(importarCopia(new Blob([bytes]))).rejects.toThrow(ErrorArchivo)
+    expect(new Uint8Array((await leerPartida(id))!.datos)).toEqual(new Uint8Array([7]))
+    expect(new Uint8Array((await leerEstado(id, '1'))!.datos)).toEqual(new Uint8Array(ruido(20_000, 11)))
+    expect(await leerEstado(id, '2')).toBeUndefined()
   })
 })

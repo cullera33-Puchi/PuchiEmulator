@@ -17,7 +17,7 @@ import { problemaBiosNeoGeo, problemaBiosPsx, validarBiosSaturn } from '../lib/b
 import { quitarDeLaBiblioteca } from '../lib/biblioteca'
 import { guardadoSinJuego, ocupacionPorJuego, type OcupacionJuego } from '../lib/ocupacion'
 import { borrarEstadosDe, espacioUsado, guardarBiosNeoGeo, guardarBiosPsx, guardarBiosSaturn, listarJuegos, ocupacionGuardada, restaurarEstados, listarPartidas, pedirPersistencia, sustituirPartidas } from '../lib/almacen'
-import { ErrorArchivo, exportarCopia, importarArchivo } from '../lib/copias'
+import { ErrorArchivo, exportarCopia, guardarCopia, importarCopia, type CopiaPreparada } from '../lib/copias'
 import { cuando, plural, tamano } from '../lib/formato'
 import { borrarRegistro, copiarTexto, enviarTexto, leerRegistro, registrar, suscribirRegistro, textoRegistro } from '../lib/registro'
 import { buscarCaratulasPendientes } from '../lib/caratulasAuto'
@@ -75,6 +75,8 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
   const { avisar, confirmar } = useInterfaz()
   const pantalla = useRef<HTMLDivElement>(null)
   const [conEstados, setConEstados] = useState(true)
+  // Copia de partidas en marcha (v0.60.0): con muchos estados tarda, y se enseña cómo va
+  const [progresoCopia, setProgresoCopia] = useState<string | null>(null)
   const [espacio, setEspacio] = useState<{ usado: number; cuota: number } | null>(null)
   const [persistente, setPersistente] = useState<boolean | null>(null)
   const [copias, setCopias] = useState<MetaCopia[] | null>(null)
@@ -166,40 +168,59 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
 
   /* ---- Datos ---- */
 
+  const resumenCopia = (partidas: number, estados: number) => `${plural(partidas, 'partida', 'partidas')}${estados ? ` y ${plural(estados, 'estado', 'estados')}` : ''}`
+  // Guardar con otro toque (v0.60.0): si la copia tardó en prepararse, el iPhone ya no deja abrir la hoja
+  const ofrecerGuardar = (c: CopiaPreparada) =>
+    avisar(`Copia preparada: ${resumenCopia(c.partidas, c.estados)}, ${tamano(c.fichero.size)}`, {
+      texto: 'Guardar',
+      fn: () =>
+        void guardarCopia(c).then(
+          (r) => {
+            if (r === 'sin-permiso') ofrecerGuardar(c)
+            else if (r !== 'cancelado') avisar(`Copia lista: ${resumenCopia(c.partidas, c.estados)}`)
+          },
+          () => avisar('No se ha podido guardar la copia'),
+        ),
+    })
+
   const exportar = async () => {
+    if (progresoCopia) return
+    setProgresoCopia('Preparando la copia…')
     try {
-      const r = await exportarCopia(conEstados, APP_VERSION)
+      const r = await exportarCopia(conEstados, APP_VERSION, (hechos, total) => total && setProgresoCopia(`Preparando la copia: ${hechos} de ${plural(total, 'estado', 'estados')}`))
       if (r.resultado === 'vacia') avisar('Aún no hay partidas que copiar')
-      else if (r.resultado !== 'cancelado') avisar(`Copia lista: ${plural(r.partidas, 'partida', 'partidas')}${r.estados ? ` y ${plural(r.estados, 'estado', 'estados')}` : ''}`)
+      else if (r.resultado === 'sin-permiso' && r.copia) ofrecerGuardar(r.copia)
+      else if (r.resultado !== 'cancelado') avisar(`Copia lista: ${resumenCopia(r.partidas, r.estados)}`)
     } catch (e) {
       registrar('error', 'No se pudo exportar la copia', (e as Error).message)
       avisar('No se ha podido crear la copia')
+    } finally {
+      setProgresoCopia(null)
     }
   }
 
   const alElegirCopia = async (f: File | undefined) => {
     if (selector.current) selector.current.value = ''
-    if (!f) return
-    let texto: string
-    try {
-      texto = await f.text()
-    } catch {
-      avisar('No se ha podido leer el archivo')
-      return
-    }
+    if (!f || progresoCopia) return
+    setProgresoCopia('Recuperando la copia…')
     try {
       const antes = await listarPartidas()
       await crearCopia('previa')
-      const r = await importarArchivo(texto)
-      registrar('info', 'Copia de partidas recuperada', { partidas: r.partidas, estados: r.estados, sesiones: r.sesiones, notas: r.notas })
+      const r = await importarCopia(f, (hechos, total) => total && setProgresoCopia(`Recuperando la copia: ${hechos} de ${plural(total, 'estado', 'estados')}`))
+      registrar('info', 'Copia de partidas recuperada', { partidas: r.partidas, estados: r.estados, sesiones: r.sesiones, notas: r.notas, mb: Math.round(f.size / 1e5) / 10 })
       recargarCopias()
-      avisar(`Recuperadas ${plural(r.partidas, 'partida', 'partidas')}${r.estados ? ` y ${plural(r.estados, 'estado', 'estados')}` : ''}`, {
+      avisar(`Recuperadas ${resumenCopia(r.partidas, r.estados)}`, {
         fn: () =>
-          void Promise.all([sustituirPartidas(antes), r.deshacerEstadosYNotas()]).then(() => registrar('info', 'Recuperar copia deshecho')),
+          void Promise.all([sustituirPartidas(antes), r.deshacerEstadosYNotas()]).then(
+            () => registrar('info', 'Recuperar copia deshecho'),
+            (e) => registrar('error', 'No se pudo deshacer la copia recuperada', (e as Error).message),
+          ),
       })
     } catch (e) {
       registrar('aviso', 'Copia de partidas no válida', (e as Error).message)
       avisar(e instanceof ErrorArchivo ? e.message : 'No se ha podido leer la copia')
+    } finally {
+      setProgresoCopia(null)
     }
   }
 
@@ -657,13 +678,21 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
                 <Interruptor etiqueta="Incluir los estados guardados" activo={conEstados} alCambiar={setConEstados} />
               </div>
               <div className="separador" />
-              <button className="fila text-acento dark:text-acento-oscuro" onClick={() => void exportar()}>
+              <button className="fila text-acento disabled:opacity-40 dark:text-acento-oscuro" disabled={!!progresoCopia} onClick={() => void exportar()}>
                 Guardar las partidas en Archivos
               </button>
               <div className="separador" />
-              <button className="fila text-acento dark:text-acento-oscuro" onClick={() => selector.current?.click()}>
+              <button className="fila text-acento disabled:opacity-40 dark:text-acento-oscuro" disabled={!!progresoCopia} onClick={() => selector.current?.click()}>
                 Recuperar partidas desde Archivos
               </button>
+              {progresoCopia && (
+                <>
+                  <div className="separador" />
+                  <p className="fila text-zinc-500" role="status" data-testid="progreso-copia">
+                    {progresoCopia}
+                  </p>
+                </>
+              )}
             </div>
             <p className="pie-grupo">Sirve para no perder las partidas si borras la app o para pasarlas a otro iPhone. No lleva los juegos. Recuperar sustituye la partida de los juegos que vienen en el archivo; el resto no cambia.</p>
           </>

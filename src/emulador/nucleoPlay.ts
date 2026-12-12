@@ -144,11 +144,12 @@ const DIRECTORIO = 1
 const FICHERO = 2
 
 /**
- * Las tarjetas de memoria (carpetas de Play! en /tarjeta) en un solo bloque: «P2MC», versión y, por cada
- * carpeta o fichero, su tipo, su ruta y, los ficheros, sus datos. Null si no hay nada guardado.
+ * Las tarjetas de memoria (carpetas mc0 y mc1 de Play!) en un solo bloque: «P2MC», versión y, por cada
+ * carpeta o fichero, su tipo, su ruta y, los ficheros, sus datos. Null si no hay nada guardado, salvo con
+ * `aunqueVacia` (v0.59.5): el juego tenía partida y se han borrado sus datos desde el propio juego.
  */
-export function empaquetarTarjeta(entradas: { ruta: string; datos?: Uint8Array }[]): Uint8Array | null {
-  if (!entradas.some((e) => e.datos)) return null
+export function empaquetarTarjeta(entradas: { ruta: string; datos?: Uint8Array }[], aunqueVacia = false): Uint8Array | null {
+  if (!entradas.some((e) => e.datos) && !(aunqueVacia && entradas.length)) return null
   const texto = new TextEncoder()
   const partes = entradas.map((e) => ({ ruta: texto.encode(e.ruta), datos: e.datos }))
   const tam = 8 + partes.reduce((s, p) => s + 1 + 2 + p.ruta.length + (p.datos ? 4 + p.datos.length : 0), 0)
@@ -210,8 +211,14 @@ export class NucleoPlay implements NucleoMotor {
   private hz = 60
   private frecuencia = 44_100
   private contextoPerdido = false
-  /** Carpeta de Play! con las tarjetas de memoria (mc0 y mc1) */
-  private readonly carpeta: string
+  /**
+   * Carpeta de Play! con las tarjetas de memoria (mc0 y mc1). Play! la da al crear la consola, al arrancar
+   * el disco (v0.59.5: hasta entonces se pedía antes, llegaba vacía y las partidas guardadas dentro del
+   * juego no pasaban a la app)
+   */
+  private carpeta = ''
+  /** Si el juego tenía partida al abrirlo: entonces una tarjeta sin datos también se guarda */
+  private conPartida = false
   /** Medidas para el registro (v0.59.3) */
   private cuentas = cuentasVacias()
   private vu1Antes = 0
@@ -219,7 +226,6 @@ export class NucleoPlay implements NucleoMotor {
 
   private constructor(m: ModuloPlay, lienzo: OffscreenCanvas, filtroGl = false) {
     this.m = m
-    this.carpeta = m.UTF8ToString(m._ps2_carpeta_tarjetas())
     this.lienzoGL = lienzo
     this.sonidoPtr = m._malloc(MAX_SONIDO * 2)
     if (!this.sonidoPtr) throw new Error('No hay memoria para abrir el juego.')
@@ -360,6 +366,9 @@ export class NucleoPlay implements NucleoMotor {
     for (const f of ficheros) discos[f.name] = f
     this.m.puchiDiscos(discos)
     if (this.m.ccall('ps2_arrancar', 'number', ['string'], [`/puchi/${principal}`]) !== 0) throw new Error(`Play! no ha podido arrancar el disco: ${this.error()}`)
+    this.carpeta = this.m.UTF8ToString(this.m._ps2_carpeta_tarjetas())
+    // Sin ella, las partidas del juego se perderían al cerrarlo: mejor no abrirlo
+    if (!this.carpeta) throw new Error('Play! no dice dónde guarda las tarjetas de memoria.')
     this.hz = this.m._ps2_hz() || 60
     this.frecuencia = this.m._ps2_frecuencia() || 44_100
     return true
@@ -437,6 +446,7 @@ export class NucleoPlay implements NucleoMotor {
 
   /** Las tarjetas de memoria en un bloque, o null si el juego aún no ha guardado nada. */
   leerPartida(): { datos: Uint8Array } | null {
+    if (!this.carpeta) return null
     const fs = this.m.FS
     const entradas: { ruta: string; datos?: Uint8Array }[] = []
     const recorrer = (carpeta: string, relativa: string) => {
@@ -460,12 +470,14 @@ export class NucleoPlay implements NucleoMotor {
     } catch {
       return null
     }
-    const datos = empaquetarTarjeta(entradas)
+    const datos = empaquetarTarjeta(entradas, this.conPartida)
     return datos ? { datos } : null
   }
 
   /** Deja las tarjetas de memoria guardadas en la carpeta de Play!. Antes del primer fotograma. */
   escribirPartida(datos: Uint8Array): void {
+    if (!this.carpeta) throw new Error('Las tarjetas de memoria van después de arrancar el disco.')
+    this.conPartida = true
     const fs = this.m.FS
     for (const e of desempaquetarTarjeta(datos)) {
       // Solo dentro de mc0 y mc1
