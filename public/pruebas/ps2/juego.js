@@ -162,7 +162,7 @@ function empezar(fichero) {
       medidas.push(d)
       if (medidas.length > 600) medidas.shift()
       const velocidad = (100 * d.fotogramasSeg) / d.hz
-      $('medidas').textContent = `${es(velocidad, 0)} %  ${es(d.msFotograma)} ms (peor ${es(d.peor, 0)})  juego ${es(d.imagenesSeg, 0)} img/s  ${d.ancho}x${d.alto}`
+      $('medidas').textContent = `${es(velocidad, 0)} %  ${es(d.msFotograma)} ms (GS ${es(d.msGs)})  ${es(d.dibujosSeg / Math.max(d.fotogramasSeg, 1), 0)} dibujos  ${es(d.gl, 0)} WebGL`
     } else if (d.tipo === 'error') {
       error = d.texto
       lineasPlay = d.lineas || []
@@ -209,18 +209,18 @@ function textoMedidas() {
   if (utiles.length) {
     const hz = utiles[utiles.length - 1].hz
     lineas.push(
-      `Media de ${utiles.length} s: velocidad ${es((100 * media(utiles, 'fotogramasSeg')) / hz, 0)} % (${es(media(utiles, 'fotogramasSeg'))} de ${hz} fotogramas por segundo), ${es(media(utiles, 'msFotograma'))} ms por fotograma, juego ${es(media(utiles, 'imagenesSeg'))} imágenes por segundo, ${es(media(utiles, 'bloques'), 0)} bloques nuevos por segundo`,
+      `Media de ${utiles.length} s: velocidad ${es((100 * media(utiles, 'fotogramasSeg')) / hz, 0)} % (${es(media(utiles, 'fotogramasSeg'))} de ${hz} fotogramas por segundo), ${es(media(utiles, 'msFotograma'))} ms por fotograma, de ellos ${es(media(utiles, 'msGs'))} de la GS, ${es(media(utiles, 'gl'), 0)} llamadas a WebGL por imagen, ${es(media(utiles, 'bloques'), 0)} bloques nuevos por segundo`,
     )
     const lentos = utiles.filter((m) => m.fotogramasSeg < m.hz * 0.95).length
     lineas.push(`Segundos por debajo del 95 %: ${lentos} de ${utiles.length}; cortes de sonido: ${utiles[utiles.length - 1].cortes}`)
   }
-  lineas.push('', 's | velocidad | ms (peor) | img juego | dibujos | bloques (ms) | perdidos | sonido | cola ms | tamaño')
+  lineas.push('', 's | velocidad | ms (peor) | ms GS | dibujos por imagen | WebGL por imagen | bloques (ms) | perdidos | sonido | cola ms | tamaño')
   medidas.forEach((m, i) => {
     lineas.push(
-      `${i + 1} | ${es((100 * m.fotogramasSeg) / m.hz, 0)} % | ${es(m.msFotograma)} (${es(m.peor, 0)}) | ${es(m.imagenesSeg, 0)} | ${es(m.dibujosSeg, 0)} | ${m.bloques} (${es(m.msBloques, 0)}) | ${m.perdidos} | ${es(m.sonidoSeg, 0)} | ${es(m.colaMs, 0)} | ${m.ancho}x${m.alto}`,
+      `${i + 1} | ${es((100 * m.fotogramasSeg) / m.hz, 0)} % | ${es(m.msFotograma)} (${es(m.peor, 0)}) | ${es(m.msGs)} | ${es(m.dibujosSeg / Math.max(m.fotogramasSeg, 1), 0)} | ${es(m.gl, 0)} | ${m.bloques} (${es(m.msBloques, 0)}) | ${m.perdidos} | ${es(m.sonidoSeg, 0)} | ${es(m.colaMs, 0)} | ${m.ancho}x${m.alto}`,
     )
   })
-  if (lineasPlay.length) lineas.push('', 'Últimas líneas de Play!', ...lineasPlay.slice(-40))
+  if (lineasPlay.length) lineas.push('', 'Últimas líneas y avisos de Play!', ...lineasPlay.slice(-120))
   return lineas.join('\n')
 }
 

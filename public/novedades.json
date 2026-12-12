@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.57.1",
+    "fecha": "12/12/2026",
+    "cambios": [
+      "Prueba de PlayStation 2: arriba se ve cuánto tarda el dibujo en cada imagen, los dibujos y las llamadas a la tarjeta gráfica.",
+      "«Copiar medidas» incluye los avisos de Play!, para saber por qué un juego se queda en negro.",
+      "Sonido con algo más de margen para que corte menos."
+    ]
+  },
+  {
     "version": "0.57.0",
     "fecha": "12/12/2026",
     "cambios": [

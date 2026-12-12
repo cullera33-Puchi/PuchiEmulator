@@ -117,6 +117,8 @@ static CGSHandler::NewFrameEvent::Connection conexionImagen;
 static uint32 imagenes = 0;
 static uint32 dibujos = 0;
 static std::string ultimoError;
+// Tiempo de la GS (dibujo y transferencias a su memoria), que mide el parche en CGSHandler::SendGSCall
+extern double g_puchiMsGs;
 
 static int fallo(const char* donde, const std::exception& ex)
 {
@@ -259,6 +261,14 @@ extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_tamano()
 {
 	if(!maquina || !maquina->m_ee->m_gs) return 0;
 	return (maquina->m_ee->m_gs->GetCrtWidth() << 16) | (maquina->m_ee->m_gs->GetCrtHeight() & 0xFFFF);
+}
+
+// ms de trabajo de la GS desde la última vez
+extern "C" EMSCRIPTEN_KEEPALIVE double ps2_ms_gs()
+{
+	double ms = g_puchiMsGs;
+	g_puchiMsGs = 0;
+	return ms;
 }
 
 extern "C" EMSCRIPTEN_KEEPALIVE const char* ps2_error()

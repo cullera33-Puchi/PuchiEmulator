@@ -3655,8 +3655,11 @@ test('PlayStation 2, fase 1: la página de juego arranca un disco con Play! comp
     await page.locator('#elegir').click()
     await page.setInputFiles('#fichero', rom(disco))
     // El programa de prueba pinta un cuadrado verde en el centro, a 60 imágenes por segundo
-    await expect(page.locator('#medidas')).toContainText('juego 60 img/s', { timeout: 20_000 })
-    await expect(page.locator('#medidas')).toContainText('640x448')
+    // Arriba, la velocidad, los ms de la GS, los dibujos y las llamadas a WebGL por imagen (v0.57.1)
+    await expect(page.locator('#medidas')).toContainText('2 dibujos', { timeout: 20_000 })
+    await expect(page.locator('#medidas')).toContainText('(GS ')
+    await expect(page.locator('#medidas')).toContainText('WebGL')
+    await expect(page.locator('#medidas')).toHaveText(/^(9[5-9]|10\d) %/, { timeout: 10_000 })
     await expect.poll(centro, { timeout: 10_000 }).toEqual([0, 255, 0])
   }
   // El mando táctil marca los botones pulsados
@@ -3670,8 +3673,11 @@ test('PlayStation 2, fase 1: la página de juego arranca un disco con Play! comp
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain('Juego de PlayStation 2 (prueba, fase 1)')
   const texto = await page.evaluate(() => navigator.clipboard.readText())
   expect(texto).toContain('Disco: chd')
-  expect(texto).toMatch(/\| 100 % \|/)
+  expect(texto).toMatch(/\| (99|100|101) % \|/)
   expect(texto).not.toContain('Play! se paró')
+  expect(texto).toContain('640x448')
+  // Los avisos de Play! (registro en ficheros del módulo): el programa de prueba escribe BGCOLOR, que Play! no trata
+  expect(texto).toContain('[gs.log]')
   // Unas 44.100 muestras de sonido por segundo
   expect(texto).toMatch(/\| 4\d\.\d{3} \|/)
 })

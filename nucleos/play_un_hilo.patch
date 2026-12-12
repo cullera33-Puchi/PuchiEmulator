@@ -125,7 +125,7 @@ index c4f8be0..fca9078 100644
  	void StepEe();
  	void StepIop();
 diff --git a/Source/gs/GSHandler.cpp b/Source/gs/GSHandler.cpp
-index 57e58ba..6e7b15c 100644
+index 57e58ba..c04f79e 100644
 --- a/Source/gs/GSHandler.cpp
 +++ b/Source/gs/GSHandler.cpp
 @@ -60,7 +60,11 @@
@@ -140,6 +140,44 @@ index 57e58ba..6e7b15c 100644
  {
  	RegisterPreferences();
  
+@@ -2183,6 +2187,12 @@ void CGSHandler::ThreadProc()
+ 	}
+ }
+ 
++#ifdef PLAY_SINGLE_THREAD
++#include <emscripten.h>
++//PuchiEmulator: time spent in GS work (it runs inline in the single-threaded build), read by the frontend
++double g_puchiMsGs = 0;
++#endif
++
+ void CGSHandler::SendGSCall(const CMailBox::FunctionType& function, bool waitForCompletion, bool forceWaitForCompletion)
+ {
+ 	if(!m_gsThreaded)
+@@ -2190,12 +2200,24 @@ void CGSHandler::SendGSCall(const CMailBox::FunctionType& function, bool waitFor
+ 		waitForCompletion = false;
+ 	}
+ 	waitForCompletion |= forceWaitForCompletion;
++#ifdef PLAY_SINGLE_THREAD
++	double start = emscripten_get_now();
++	m_mailBox.SendCall(function, waitForCompletion);
++	g_puchiMsGs += emscripten_get_now() - start;
++#else
+ 	m_mailBox.SendCall(function, waitForCompletion);
++#endif
+ }
+ 
+ void CGSHandler::SendGSCall(CMailBox::FunctionType&& function)
+ {
++#ifdef PLAY_SINGLE_THREAD
++	double start = emscripten_get_now();
++	m_mailBox.SendCall(std::move(function));
++	g_puchiMsGs += emscripten_get_now() - start;
++#else
+ 	m_mailBox.SendCall(std::move(function));
++#endif
+ }
+ 
+ void CGSHandler::ProcessSingleFrame()
 diff --git a/Source/ui_js/CMakeLists.txt b/Source/ui_js/CMakeLists.txt
 index cf3518e..3388db5 100644
 --- a/Source/ui_js/CMakeLists.txt

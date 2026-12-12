@@ -13,7 +13,7 @@ const lineas = []
 // Medidas de cada segundo
 let medida = nuevaMedida()
 function nuevaMedida() {
-  return { desde: performance.now(), fotogramas: 0, ms: 0, peor: 0, perdidos: 0, bloques: 0, msBloques: 0, muestras: 0 }
+  return { desde: performance.now(), fotogramas: 0, ms: 0, peor: 0, perdidos: 0, bloques: 0, msBloques: 0, muestras: 0, msGs: 0, gl: 0 }
 }
 
 // Bloques de código traducidos por Play!: cada uno es un módulo de WebAssembly nuevo
@@ -30,6 +30,40 @@ ModuloContado.exports = Modulo.exports
 ModuloContado.imports = Modulo.imports
 ModuloContado.customSections = Modulo.customSections
 
+// Llamadas a WebGL (v0.57.1): cada función del contexto cuenta una más. En Safari, cada llamada pasa al
+// proceso de la tarjeta gráfica, así que cuántas hay por imagen es lo que más pesa en el dibujo
+function contarWebGl() {
+  const proto = self.WebGL2RenderingContext?.prototype
+  if (!proto) return
+  for (const nombre of Object.getOwnPropertyNames(proto)) {
+    const d = Object.getOwnPropertyDescriptor(proto, nombre)
+    if (!d || typeof d.value !== 'function' || nombre === 'constructor') continue
+    const original = d.value
+    proto[nombre] = function (...args) {
+      medida.gl++
+      return original.apply(this, args)
+    }
+  }
+}
+contarWebGl()
+
+// Avisos de Play! (registro en ficheros del módulo): las últimas líneas de cada uno
+const CARPETA_AVISOS = '/home/web_user/.local/share/Play Data Files/logs'
+function avisosPlay() {
+  const salida = []
+  try {
+    for (const nombre of play.FS.readdir(CARPETA_AVISOS)) {
+      if (!nombre.endsWith('.log')) continue
+      const texto = play.FS.readFile(`${CARPETA_AVISOS}/${nombre}`, { encoding: 'utf8' })
+      const filas = texto.split('\n').filter(Boolean)
+      salida.push(`[${nombre}] ${filas.length} líneas`, ...filas.slice(-15))
+    }
+  } catch {
+    // sin avisos
+  }
+  return salida
+}
+
 function anotar(texto) {
   if (texto.startsWith('Registered function') || texto.startsWith('Creating import table')) return
   lineas.push(texto)
@@ -38,7 +72,7 @@ function anotar(texto) {
 
 function fallo(texto) {
   corriendo = false
-  self.postMessage({ tipo: 'error', texto, lineas: lineas.slice(-60) })
+  self.postMessage({ tipo: 'error', texto, lineas: [...lineas.slice(-40), ...avisosPlay()] })
 }
 
 // Un relevo de fotogramas: hace los que tocan por el reloj (como mucho 2 seguidos; si va más atrasado,
@@ -78,6 +112,9 @@ function relevo() {
       hz,
       fotogramasSeg: medida.fotogramas / s,
       imagenesSeg: play._ps2_imagenes() / s,
+      // Por fotograma: ms de la GS (dibujo y transferencias) y llamadas a WebGL
+      msGs: play._ps2_ms_gs() / Math.max(medida.fotogramas, 1),
+      gl: medida.gl / Math.max(medida.fotogramas, 1),
       dibujosSeg: play._ps2_dibujos() / s,
       msFotograma: medida.fotogramas ? medida.ms / medida.fotogramas : 0,
       peor: medida.peor,
@@ -130,7 +167,7 @@ self.onmessage = async (e) => {
         programar()
       }
     } else if (d.tipo === 'lineas') {
-      self.postMessage({ tipo: 'lineas', lineas: lineas.slice(-80) })
+      self.postMessage({ tipo: 'lineas', lineas: [...lineas.slice(-40), ...avisosPlay()] })
     }
   } catch (error) {
     fallo(String(error && error.message ? error.message : error))

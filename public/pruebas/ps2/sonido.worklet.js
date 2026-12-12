@@ -1,6 +1,6 @@
 // Prueba de PlayStation 2: suena lo que manda el núcleo (estéreo de 16 bits a su frecuencia), con una
-// cola de unos 80 ms y paso a la frecuencia del iPhone por interpolación lineal. Si la cola se pasa de
-// 250 ms, se descarta lo más viejo; si se vacía, silencio y se cuenta el corte.
+// cola de unos 120 ms y paso a la frecuencia del iPhone por interpolación lineal. Si la cola se pasa de
+// 300 ms, se descarta lo más viejo; si se vacía, silencio y se cuenta el corte.
 class SonidoPs2 extends AudioWorkletProcessor {
   constructor() {
     super()
@@ -15,7 +15,7 @@ class SonidoPs2 extends AudioWorkletProcessor {
       this.paso = frecuencia / sampleRate
       this.trozos.push(sonido)
       this.cola += sonido.length / 2
-      while (this.cola > frecuencia * 0.25 && this.trozos.length > 1) {
+      while (this.cola > frecuencia * 0.3 && this.trozos.length > 1) {
         this.cola -= (this.trozos.shift().length - this.pos * 2) / 2
         this.pos = 0
       }
@@ -33,7 +33,7 @@ class SonidoPs2 extends AudioWorkletProcessor {
   }
   process(_entradas, salidas) {
     const [izq, der] = salidas[0]
-    const minimo = (sampleRate * 0.08) * this.paso
+    const minimo = (sampleRate * 0.12) * this.paso
     if (!this.sonando && this.cola >= minimo) this.sonando = true
     let fraccion = this.fraccion || 0
     for (let i = 0; i < izq.length; i++) {

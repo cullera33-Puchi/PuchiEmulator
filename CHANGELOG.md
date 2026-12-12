@@ -1,5 +1,14 @@
 # Cambios
 
+## 0.57.1 (12/12/2026)
+
+Primeras medidas del usuario con la fase 1 en su iPhone. Half-Life (europeo, 50 Hz): 100 % en menús (5 a 8 ms por fotograma) y del 75 al 103 % en la partida (13 a 25 ms de 20), con el tiempo creciendo con las llamadas de dibujo (de 550 a 1.900 por imagen); 172 cortes de sonido por los bajones. Kingdom Hearts: al 100 % con 4 a 7 ms, tirones al traducir hasta 3.000 bloques por segundo, y se queda en negro al empezar la partida tras elegir la dificultad (la consola sigue en marcha, pero el juego deja de dibujar). El usuario eligió optimizar el dibujo antes de meter la PS2 en la app.
+
+- Medida del dibujo: el parche cuenta el tiempo de la GS (`g_puchiMsGs` en `CGSHandler::SendGSCall`, que en un solo hilo ejecuta el trabajo al momento) y el núcleo lo da con `ps2_ms_gs`; el hilo cuenta las llamadas a WebGL (envuelve las funciones de `WebGL2RenderingContext`). Arriba se ven los ms por fotograma con los de la GS, los dibujos y las llamadas a WebGL por imagen; la columna «img juego», que contaba los refrescos de la consola y no las imágenes del juego, se quita.
+- Avisos de Play! (`LOGGING_ENABLED`, solo en el núcleo de juego): Play! escribe en ficheros del módulo lo que no sabe tratar (llamadas al sistema, módulos del IOP, registros de la GS) y «Copiar medidas» lleva las últimas líneas de cada fichero, para buscar por qué Kingdom Hearts se queda en negro.
+- Sonido: cola de unos 120 ms (antes 80) y como mucho 300 (antes 250).
+- Pruebas: la de la página de juego comprueba las medidas nuevas y los avisos de Play!.
+
 ## 0.57.0 (12/12/2026)
 
 PlayStation 2 con Play! (camino A), pedida por el usuario («vamos a por la opción A, a tope») tras los resultados de la prueba en su iPhone (EE al 300 % en código sencillo y al 50 % con 3.000 bloques). Decisiones del usuario: primero un juego real en una página de prueba, discos en ISO y CHD, dos palancas siempre y Half-Life como juego de referencia. Fase 1 de tres (juego real, consola en la app y optimización).
