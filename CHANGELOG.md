@@ -1,5 +1,15 @@
 # Cambios
 
+## 0.59.4 (12/12/2026)
+
+Decisión del usuario: no quiere tener que empezar de cero en la página de prueba de PS2, con otros botones y sin sus partidas. Sus ajustes pasan a la app, con interruptores para activarlos y desactivarlos, y la página de prueba se quita. Además, Rayman 2 con la v0.59.2 va mejor, pero la sombra de Rayman sigue saliendo como una raya negra larga desde los pies; puede venir de la geometría, que calculan los microprogramas de la VU1, donde la v0.59.2 dejó el redondeo al más cercano.
+
+- PlayStation 2, ajustes de emulación por juego (menú del juego, Pantalla; también los de por defecto en Ajustes): «Redondear como la consola» (activado), «Redondear también la geometría» (apagado; solo con el anterior activado) y «Saltar dibujos repetidos» (activado). Al cambiarlos dentro del juego, se reabre en el mismo punto al cerrar el menú (`claveImagen`). Van al núcleo como opciones (`opcionesPs2`, `play-redondeo`, `play-redondeo-vu` y `play-filtro-gl`), que `NucleoPlay.cargar` aplica antes de arrancar el disco; «Juego abierto» las lleva en `ps2`.
+- Redondeo en la geometría: el parche aplica el redondeo hacia cero también a los microprogramas del VU0 y la VU1 si se pide (`CVuBasicBlock::UsesFpTruncate`, `ps2_ajuste(3, …)`). Disco de prueba propio `prueba-ps2-redondeo-vu.iso`: las mismas sumas y productos de vectores en un microprograma del VU0, llamado con VCALLMS.
+- Filtro de llamadas a WebGL en la app (antes, solo en la página de prueba, donde en Rayman 2 se ahorraba unas 12.000 llamadas por imagen): `src/emulador/filtroWebgl.ts`, puesto solo en el contexto de la GS de Play! (el resto de consolas y el pintor no cambian). «Rendimiento» lleva las llamadas ahorradas por fotograma (`glEvitadas`).
+- Fuera la página de prueba de PS2 (`public/pruebas/ps2`, su acceso en Ajustes, Acerca de, el arnés `nucleos/ps2_prueba` y los programas `scripts/ps2_prueba`). `nucleos/compilar_ps2.sh` sustituye a `compilar_ps2_prueba.sh` y compila solo el núcleo de la app; el de dos hilos (`-DPUCHI_HILOS=ON`) sigue en el CMakeLists, sin compilar.
+- Pruebas: las de la página de prueba pasan a la app (código reescrito, discos de carga y de texturas con el filtro, redondeo por defecto, la geometría al activarla y reiniciar, y sin redondear al quitarlo); unitarias del filtro (solo en su contexto) y de los ajustes.
+
 ## 0.59.3 (12/12/2026)
 
 Registros del usuario en la app con la v0.59.0: Half-Life va al 93 % (46 o 47 fotogramas de 50) y rasca la imagen y el sonido, con 15 a 17 ms por fotograma de media pero parones sueltos de hasta 670 ms. Antes de decidir si hacen falta dos hilos en la app, el registro dice qué causa esos parones (decisión del usuario).

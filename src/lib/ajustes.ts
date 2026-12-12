@@ -62,6 +62,14 @@ export interface Ajustes {
   /** Dibujo de Nintendo 64 (v0.51.1): rápido (sin la emulación del framebuffer) o completo. Al volver a abrir el juego */
   dibujoN64: DibujoN64
   /**
+   * PlayStation 2 (v0.59.4, traídos de la página de prueba): redondear hacia cero como la consola en el
+   * código del procesador; también en la geometría (microprogramas de las unidades vectoriales, apagado);
+   * y saltarse las llamadas a WebGL que repiten lo que ya está puesto. Al volver a abrir el juego
+   */
+  redondeoPs2: boolean
+  redondeoVuPs2: boolean
+  filtroGlPs2: boolean
+  /**
    * v0.51.6: el dibujo rápido deja de ser el de por defecto (en algunos juegos no se ve nada o el núcleo
    * falla). Sin esta marca, lo guardado se pasa una vez a «completo»
    */
@@ -167,6 +175,9 @@ export const POR_DEFECTO: Ajustes = {
   resolucionPsx: '1',
   dibujoN64: 'completo',
   migradoDibujo: true,
+  redondeoPs2: true,
+  redondeoVuPs2: false,
+  filtroGlPs2: true,
   mandoFisico: { porEtiqueta: false, ocultarBotones: true },
   filtro: 'ninguno',
   intensidadFiltro: 'media',

@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.59.4",
+    "fecha": "12/12/2026",
+    "cambios": [
+      "PlayStation 2: en el menú de cada juego, Pantalla, tienes tres interruptores: redondear como la consola, redondear también la geometría y saltar dibujos repetidos.",
+      "«Redondear también la geometría» es una prueba para sombras y polígonos que salen estirados, como la sombra de Rayman.",
+      "«Saltar dibujos repetidos», que antes solo estaba en la prueba, ahora va en la app: debería ir más fluido.",
+      "Al cambiarlos, el juego se vuelve a abrir en el mismo punto. La página de prueba de PS2 ya no está."
+    ]
+  },
+  {
     "version": "0.59.3",
     "fecha": "12/12/2026",
     "cambios": [

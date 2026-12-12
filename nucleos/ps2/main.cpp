@@ -158,12 +158,15 @@ static void prepararLectorDisco()
 extern bool g_puchiStreamVertices;
 // Redondeo hacia cero en el código del EE (v0.59.2), en Source/BasicBlock.cpp del parche
 extern bool g_puchiRedondeoCero;
+extern bool g_puchiRedondeoVu;
 
 extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 {
 	if(clave == 1) g_puchiStreamVertices = valor != 0;
 	// Antes de arrancar: lo ya traducido no cambia
 	if(clave == 2) g_puchiRedondeoCero = valor != 0;
+	// También en los microprogramas de la VU0 y la VU1 (v0.59.4, prueba)
+	if(clave == 3) g_puchiRedondeoVu = valor != 0;
 }
 
 extern "C" uint32 LWL_Proxy(uint32, uint32, CMIPS*);

@@ -149,7 +149,7 @@ export class Motor {
       t = ahora
     }
     // PlayStation 2 (v0.59.0): Play!, con su adaptador; el resto, núcleos de libretro
-    const nucleo: NucleoMotor = c.nucleo === 'play' ? await NucleoPlay.cargar() : await Nucleo.cargar(c.nucleo, c.opciones)
+    const nucleo: NucleoMotor = c.nucleo === 'play' ? await NucleoPlay.cargar(c.opciones) : await Nucleo.cargar(c.nucleo, c.opciones)
     paso('nucleo')
     // Si algo falla a partir de aquí, el núcleo no se queda en memoria (v0.43.0): la página vuelve a
     // intentarlo enseguida con otro y se juntaban dos

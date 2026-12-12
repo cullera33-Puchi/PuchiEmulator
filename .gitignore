@@ -62,10 +62,6 @@ playwright-report
 !tests/fixtures/prueba-saturn-carga.cue
 juegos_locales/
 
-# Programas de prueba de PS2 generados (scripts/ps2_prueba)
-scripts/ps2_prueba/*.o
-scripts/ps2_prueba/*.elf
-scripts/ps2_prueba/ee_blocks.s
 # PlayStation 2 (v0.57.0): el DVD de prueba propio
 !tests/fixtures/prueba-ps2.iso
 !tests/fixtures/prueba-ps2.chd
@@ -73,3 +69,4 @@ scripts/ps2_prueba/ee_blocks.s
 !tests/fixtures/prueba-ps2-texturas.iso
 !tests/fixtures/prueba-ps2-codigo.iso
 !tests/fixtures/prueba-ps2-redondeo.iso
+!tests/fixtures/prueba-ps2-redondeo-vu.iso

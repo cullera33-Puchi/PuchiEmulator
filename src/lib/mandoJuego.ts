@@ -32,7 +32,7 @@ export interface MandoJuego {
  * Ajustes son los de por defecto para los juegos que no tienen los suyos.
  */
 /** Apartado «Pantalla» (v0.18.0): imagen, por juego. */
-export const CLAVES_PANTALLA = ['pantallaGrande', 'nitido', 'coloresConsola', 'snesAspecto', 'resolucionN64', 'resolucionPsx', 'dibujoN64', 'pantallasDS', 'tamanoMiniDS', 'filtro', 'intensidadFiltro', 'limite30'] as const
+export const CLAVES_PANTALLA = ['pantallaGrande', 'nitido', 'coloresConsola', 'snesAspecto', 'resolucionN64', 'resolucionPsx', 'dibujoN64', 'redondeoPs2', 'redondeoVuPs2', 'filtroGlPs2', 'pantallasDS', 'tamanoMiniDS', 'filtro', 'intensidadFiltro', 'limite30'] as const
 /** Apartado «Mando»: botones, por juego. */
 export const CLAVES_MANDO = ['escalaMando', 'modoMando', 'mano', 'opacidadMando'] as const
 export const CLAVES_CONTROL = [...CLAVES_PANTALLA, ...CLAVES_MANDO] as const
@@ -70,7 +70,21 @@ export function claveImagen(a: Ajustes, juegoId: string, sistema: Sistema): stri
   // reabría el juego a la misma resolución
   if (sistema === 'n64') return `${factorN64(c.resolucionN64)}|${c.dibujoN64 === 'rapido' ? 'rapido' : 'completo'}`
   if (sistema === 'psx') return factorPsx(c.resolucionPsx)
+  // PlayStation 2 (v0.59.4): Play! solo los lee al arrancar el disco
+  if (sistema === 'ps2') return Object.values(opcionesPs2(c)).join('|')
   return ''
+}
+
+/**
+ * Ajustes de emulación de PlayStation 2 (v0.59.4) para el núcleo. La geometría solo se redondea si también
+ * se redondea el código del procesador.
+ */
+export function opcionesPs2(c: Pick<ControlesMando, 'redondeoPs2' | 'redondeoVuPs2' | 'filtroGlPs2'>): Record<string, string> {
+  return {
+    'play-redondeo': c.redondeoPs2 === false ? 'no' : 'si',
+    'play-redondeo-vu': c.redondeoPs2 !== false && c.redondeoVuPs2 === true ? 'si' : 'no',
+    'play-filtro-gl': c.filtroGlPs2 === false ? 'no' : 'si',
+  }
 }
 
 /** El juego tiene algún ajuste propio de esas claves (por defecto, de pantalla o de botones). */

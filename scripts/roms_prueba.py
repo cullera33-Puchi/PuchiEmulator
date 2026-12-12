@@ -1040,7 +1040,40 @@ PS2_REDONDEO = [
 ]
 
 
-def _ps2_redondeo() -> list:
+# Lo mismo con un microprograma del VU0 (v0.59.4): las mismas sumas y productos de vectores que en modo
+# macro, pero en el código de las unidades vectoriales, que es el de la VU1. Play! lo ejecuta entero al
+# llamarlo (VCALLMS). Cada instrucción del VU son dos palabras: la de abajo y la de arriba.
+PS2_VU_NOP = (0x8000033C, 0x000002FF)
+
+
+def _ps2_redondeo_micro(rojo: int) -> list:
+    micro = [
+        (PS2_VU_NOP[0], 0xF << 21 | 2 << 16 | 1 << 11 | 3 << 6 | 0x28),            # ADD.xyzw vf3, vf1, vf2
+        (PS2_VU_NOP[0], 1 << 30 | 0xF << 21 | 2 << 16 | 1 << 11 | 4 << 6 | 0x2A),  # MUL.xyzw vf4, vf1, vf2 y fin
+        PS2_VU_NOP,
+    ]
+    programa = [('lui', 't0', 0x1100)]
+    for i, (abajo, arriba) in enumerate(micro):
+        programa += [*_li('t1', abajo), ('sw', 't1', i * 8, 't0'), *_li('t1', arriba), ('sw', 't1', i * 8 + 4, 't0')]
+    programa += [
+        _cop_mem(0x36, 1, 0x80), _cop_mem(0x36, 2, 0x90),
+        ('.word', 0x12 << 26 | 1 << 25 | 0x38),                                     # VCALLMS 0
+        'micro:', ('.word', 0x12 << 26 | 0x02 << 21 | _R['t1'] << 16 | 29 << 11),   # CFC2 t1, VPU-STAT
+        ('andi', 't1', 't1', 1), ('bne', 't1', 'zero', 'micro'), ('nop',),
+        _cop_mem(0x3E, 3, 0xA0), _cop_mem(0x3E, 4, 0xB0),
+        ('lw', 't1', 0xB4, 's3'), ('sw', 't1', 0xA4, 's3'),
+    ]
+    for desp, hacia_cero, _ in PS2_REDONDEO[4:]:
+        programa += [('lw', 't1', desp, 's3'), *_li('t2', hacia_cero), ('bne', 't1', 't2', 'redondeo_mal'), ('nop',)]
+    programa += [
+        ('j', 'redondeo_bien'), ('nop',),
+        'redondeo_mal:', *_li('t0', rojo), *_li('t1', 0x800000FF), ('sw', 't1', 0, 't0'),
+        'redondeo_bien:',
+    ]
+    return programa
+
+
+def _ps2_redondeo(vu: bool = False) -> list:
     rojo = PS2_PAQUETE + 16 * (1 + PS2_VERDE)
     datos = {
         0x00: 0x3F800000, 0x04: 0x40400000, 0x08: 0x33C00000, 0x0C: 0x3FAAAAAB, 0x10: 0x40A00000,
@@ -1051,6 +1084,8 @@ def _ps2_redondeo() -> list:
     programa = [*_li('s3', PS2_DATOS)]
     for desp, valor in datos.items():
         programa += [*_li('t1', valor), ('sw', 't1', desp, 's3')]
+    if vu:
+        return programa + _ps2_redondeo_micro(rojo)
     programa += [
         _cop_mem(0x31, 1, 0x00), _cop_mem(0x31, 2, 0x04), _fpu(0x03, 3, 1, 2), _cop_mem(0x39, 3, 0x40),
         _cop_mem(0x31, 4, 0x08), _fpu(0x00, 5, 1, 4), _cop_mem(0x39, 5, 0x44),
@@ -1072,7 +1107,7 @@ def _ps2_redondeo() -> list:
     return programa
 
 
-def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo: bool = False) -> bytes:
+def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo: bool | str = False) -> bytes:
     # Con carga, el TEST_1 vuelve a su valor antes del cuadrado verde (el último sprite deja la prueba de alfa)
     if texturas:
         # El cuadrado verde vuelve a ser un sprite sin textura
@@ -1103,7 +1138,7 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
            'subida:', ('lw', 't1', 0x00, 't0'), ('andi', 't1', 't1', 0x100), ('bne', 't1', 'zero', 'subida'), ('nop',)]
           if subida else []),
         *(_ps2_codigo_reescrito() if codigo else []),
-        *(_ps2_redondeo() if redondeo else []),
+        *(_ps2_redondeo(redondeo == 'vu') if redondeo else []),
         ('addu', 's0', 'zero', 'zero'),
         ('lui', 's1', 0x0020),                                       # contador en 0x00200000
         *_li('s2', color),
@@ -1136,7 +1171,7 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
     return elf + bytes(0x80 - len(elf)) + segmento
 
 
-def ps2_iso(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo: bool = False) -> bytes:
+def ps2_iso(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo: bool | str = False) -> bytes:
     """DVD en ISO 9660 (sectores de 2 KB) con SYSTEM.CNF y el programa en la raíz. Con dibujos, el de la
     prueba de carga (v0.58.0); con texturas, el de los lotes con textura (v0.58.2); con código, el que se
     reescribe a sí mismo (v0.58.3)."""
@@ -1229,6 +1264,7 @@ def main() -> None:
     # Con código que se reescribe, con el procesador y por DMA, como al cargar otra parte de un juego (v0.58.3)
     (SALIDA / 'prueba-ps2-codigo.iso').write_bytes(ps2_iso(codigo=True))
     (SALIDA / 'prueba-ps2-redondeo.iso').write_bytes(ps2_iso(redondeo=True))
+    (SALIDA / 'prueba-ps2-redondeo-vu.iso').write_bytes(ps2_iso(redondeo='vu'))
     if shutil.which('chdman'):
         chd = SALIDA / 'prueba-ps2.chd'
         chd.unlink(missing_ok=True)

@@ -1,13 +1,20 @@
-// Prueba de PlayStation 2 (v0.58.0): filtro entre Play! y WebGL 2. El dibujo de Play! vuelve a poner en
-// cada dibujo estados que ya estaban puestos (el mismo programa, búfer, recorte, máscaras, parámetros de
-// textura...) y vuelve a subir los parámetros aunque no hayan cambiado. En Safari cada llamada a WebGL
-// viaja al proceso de la tarjeta gráfica, así que se salta aquí lo que no cambia nada:
-// - llamadas de estado con los mismos valores que ya tiene el contexto;
-// - bufferData de un búfer de parámetros (UNIFORM_BUFFER) con los mismos bytes que la última vez;
-// - bindBuffer de UNIFORM_BUFFER, que se aplica solo cuando algo lo usa.
-// Lo que borra un objeto deja de darse por sabido. Si una llamada no está en la lista, pasa tal cual.
-
-export function filtrarWebGl(proto) {
+/* eslint-disable @typescript-eslint/no-explicit-any */
+// @ts-nocheck: traído tal cual de la página de prueba (JavaScript), probado allí con los juegos del usuario
+/**
+ * Filtro entre Play! y WebGL 2 (v0.58.0 en la página de prueba; en la app desde la v0.59.4). El dibujo de
+ * Play! vuelve a poner en cada dibujo estados que ya estaban puestos (el mismo programa, búfer, recorte,
+ * máscaras, parámetros de textura...) y vuelve a subir los parámetros aunque no hayan cambiado. En Safari
+ * cada llamada a WebGL viaja al proceso de la tarjeta gráfica, así que se salta aquí lo que no cambia nada:
+ * - llamadas de estado con los mismos valores que ya tiene el contexto;
+ * - bufferData de un búfer de parámetros (UNIFORM_BUFFER) con los mismos bytes que la última vez;
+ * - bindBuffer de UNIFORM_BUFFER, que se aplica solo cuando algo lo usa.
+ * Lo que borra un objeto deja de darse por sabido. Si una llamada no está en la lista, pasa tal cual.
+ * Devuelve cuántas llamadas se ha saltado desde el principio.
+ */
+export function filtrarWebGl(gl: WebGL2RenderingContext): () => number {
+  // Cada llamada se envuelve en el propio contexto: el resto de la app (otras consolas, el pintor) no cambia
+  const proto = gl as unknown as Record<string, unknown>
+  const base = Object.getPrototypeOf(gl) as object
   const estados = new WeakMap()
   const de = (gl) => {
     let e = estados.get(gl)
@@ -39,9 +46,9 @@ export function filtrarWebGl(proto) {
     }
     return e
   }
-  const original = {}
-  for (const n of Object.getOwnPropertyNames(proto)) {
-    const d = Object.getOwnPropertyDescriptor(proto, n)
+  const original: Record<string, (...a: any[]) => any> = {}
+  for (const n of Object.getOwnPropertyNames(base)) {
+    const d = Object.getOwnPropertyDescriptor(base, n)
     if (d && typeof d.value === 'function') original[n] = d.value
   }
   const UNIFORM = 0x8a11
@@ -58,7 +65,7 @@ export function filtrarWebGl(proto) {
       e.uniformReal = e.uniformDeseado
     }
   }
-  const envolver = (n, f) => {
+  const envolver = (n: string, f: (this: any, ...a: any[]) => any) => {
     if (original[n]) proto[n] = f
   }
   const igual = (valor, e, campo) => {

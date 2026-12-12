@@ -28,6 +28,7 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
   const verDS = !s || s === 'nds'
   const verN64 = !s || s === 'n64'
   const verPsx = !s || s === 'psx'
+  const verPs2 = !s || s === 'ps2'
   // La corrección de color es de mGBA: Game Boy Color y GBA
   const verColores = !s || s === 'gb' || s === 'gbc' || s === 'gba'
   return (
@@ -109,6 +110,29 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
                 alCambiar={(v) => cambiar({ resolucionPsx: v })}
               />
               <span className="text-[13px] text-zinc-500">{medidaPsx(a.resolucionPsx)}</span>
+            </div>
+          </>
+        )}
+        {verPs2 && (
+          <>
+            <div className="separador" />
+            <div className="fila justify-between">
+              <span>{juego ? 'Redondear como la consola' : 'PS2: redondear como la consola'}</span>
+              <Interruptor etiqueta="Redondear como la consola" activo={a.redondeoPs2 !== false} alCambiar={(v) => cambiar({ redondeoPs2: v })} />
+            </div>
+            {a.redondeoPs2 !== false && (
+              <>
+                <div className="separador" />
+                <div className="fila justify-between">
+                  <span>{juego ? 'Redondear también la geometría' : 'PS2: redondear también la geometría'}</span>
+                  <Interruptor etiqueta="Redondear también la geometría" activo={a.redondeoVuPs2 === true} alCambiar={(v) => cambiar({ redondeoVuPs2: v })} />
+                </div>
+              </>
+            )}
+            <div className="separador" />
+            <div className="fila justify-between">
+              <span>{juego ? 'Saltar dibujos repetidos' : 'PS2: saltar dibujos repetidos'}</span>
+              <Interruptor etiqueta="Saltar dibujos repetidos" activo={a.filtroGlPs2 !== false} alCambiar={(v) => cambiar({ filtroGlPs2: v })} />
             </div>
           </>
         )}
@@ -236,6 +260,8 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
         {verColores && ' Colores como en la consola: la GBA y la Game Boy Color tenían pantallas apagadas y los juegos se pintaron con colores muy vivos para compensarlo; así se ven como en la consola.'}
         {verN64 && ' Resolución de Nintendo 64: x1 es la de la consola (320 x 240) y x1,5, la de por defecto, que en el iPhone va a 60 imágenes por segundo. Más alta se ve más fina, pero la tarjeta gráfica trabaja más: con x2, casi el doble que con x1,5. Si el juego da tirones, bájala. Dibujo: «Rápido» (en pruebas) va mucho más fluido en algunos juegos, pero otros pierden efectos, se quedan en negro o fallan; si pasa, la app vuelve sola a «Con todos los efectos» en ese juego. Dentro de un juego, se aplica al cerrar el menú: el juego se vuelve a abrir solo y sigue en el mismo punto.'}
         {verPsx && ' Resolución de PlayStation: la consola solo sabe dibujar al doble las escenas en 3D (el 2D, los menús y los vídeos no cambian). x2 se ve más fina, pero en el iPhone pierde imágenes: llevar a la pantalla una imagen tan grande cuesta. De x1,25 a x1,75, la consola dibuja a x2 y la imagen se reduce antes, más ligera que x2 y más fina que x1. Si el juego da tirones, baja un escalón. Dentro de un juego, se aplica al cerrar el menú: el juego se vuelve a abrir solo y sigue en el mismo punto.'}
+        {verPs2 &&
+          ' PlayStation 2 (en pruebas): «Redondear como la consola» hace las cuentas con decimales como la PS2; sin él, algunos juegos atraviesan paredes o suelos. «Redondear también la geometría» lo aplica a las figuras en 3D: prueba para sombras y polígonos que salen estirados, y puede frenar algo. «Saltar dibujos repetidos» no manda a la tarjeta gráfica lo que ya tiene puesto: va más fluido; quítalo si algo se ve mal. Dentro de un juego, se aplica al cerrar el menú: el juego se vuelve a abrir solo y sigue en el mismo punto.'}
         {verDS && ' Pantallas de DS: «Libro» es para los juegos que se juegan con la consola de lado (Hotel Dusk, Last Window, Brain Training): gira el iPhone y elige el lado de la táctil como en el juego. En «Grande y pequeña», arrastra la miniatura para moverla y tócala para cambiar cuál va grande. «Lado a lado» se ve mejor con el iPhone en horizontal.'}
         {' Filtro «Consola»: la rejilla de la pantalla LCD en las portátiles y las líneas de la tele en Super Nintendo.'}
         {' Ahorrar batería: el juego va a su velocidad, pero la imagen se actualiza 30 veces por segundo en lugar de 60. Se ve algo menos fluido y el iPhone dibuja la mitad de veces; la emulación cuesta lo mismo.'}

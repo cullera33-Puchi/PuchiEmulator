@@ -15,6 +15,7 @@ import {
   mandoDe,
   mascaraConCorrer,
   menusDe,
+  opcionesPs2,
   tieneControlesPropios,
   usarControlesGenerales,
 } from './mandoJuego'
@@ -140,5 +141,22 @@ describe('claveImagen (v0.51.2)', () => {
     expect(claveImagen({ ...a, mandos: { j: { dibujoN64: 'rapido' } } }, 'j', 'n64')).toBe('1.5|rapido')
     expect(claveImagen(a, 'j', 'psx')).not.toBe(claveImagen({ ...a, mandos: { j: { resolucionPsx: '2' } } }, 'j', 'psx'))
     expect(claveImagen({ ...a, mandos: { j: { resolucionN64: '3' } } }, 'j', 'snes')).toBe('')
+  })
+})
+
+describe('ajustes de emulación de PlayStation 2 (v0.59.4)', () => {
+  it('por defecto, redondeo como la consola y filtro de WebGL; la geometría, solo si se pide y con el redondeo puesto', () => {
+    expect(opcionesPs2(POR_DEFECTO)).toEqual({ 'play-redondeo': 'si', 'play-redondeo-vu': 'no', 'play-filtro-gl': 'si' })
+    expect(opcionesPs2({ redondeoPs2: true, redondeoVuPs2: true, filtroGlPs2: false })).toEqual({ 'play-redondeo': 'si', 'play-redondeo-vu': 'si', 'play-filtro-gl': 'no' })
+    expect(opcionesPs2({ redondeoPs2: false, redondeoVuPs2: true, filtroGlPs2: true })['play-redondeo-vu']).toBe('no')
+  })
+
+  it('cambiarlos con el juego abierto lo reabre en el mismo punto (claveImagen cambia)', () => {
+    const a = { ...POR_DEFECTO, mandos: {} }
+    const antes = claveImagen(a, 'j', 'ps2')
+    const despues = claveImagen({ ...a, mandos: { j: { redondeoVuPs2: true } } }, 'j', 'ps2')
+    expect(antes).not.toBe(despues)
+    expect(claveImagen({ ...a, mandos: { j: { filtroGlPs2: false } } }, 'j', 'ps2')).not.toBe(antes)
+    expect(CLAVES_PANTALLA).toContain('redondeoPs2')
   })
 })

@@ -15,6 +15,7 @@
 import type { NombreNucleo } from '../lib/sistemas'
 import type { FicheroSombreadores, NucleoMotor } from './nucleo'
 import { prepararNucleo } from './nucleo'
+import { filtrarWebGl } from './filtroWebgl'
 
 interface SistemaFicheros {
   mkdirTree(ruta: string): void
@@ -52,6 +53,7 @@ interface ModuloPlay {
   _ps2_ciclos(cual: number): number
   _ps2_ms_vu1(): number
   _ps2_disco_kb(): number
+  _ps2_ajuste(clave: number, valor: number): void
 }
 
 /** Un fotograma que tarda más que esto se cuenta como parón (dos fotogramas de 60 Hz) */
@@ -215,7 +217,7 @@ export class NucleoPlay implements NucleoMotor {
   private vu1Antes = 0
   private readonly moduloOriginal = WebAssembly.Module
 
-  private constructor(m: ModuloPlay, lienzo: OffscreenCanvas) {
+  private constructor(m: ModuloPlay, lienzo: OffscreenCanvas, filtroGl = false) {
     this.m = m
     this.carpeta = m.UTF8ToString(m._ps2_carpeta_tarjetas())
     this.lienzoGL = lienzo
@@ -223,7 +225,14 @@ export class NucleoPlay implements NucleoMotor {
     if (!this.sonidoPtr) throw new Error('No hay memoria para abrir el juego.')
     lienzo.addEventListener('webglcontextlost', this.alPerderContexto)
     this.contarCodigoYGraficos()
+    // Llamadas a WebGL repetidas (v0.59.4, de la página de prueba): solo en el contexto de la GS
+    const gl = lienzo.getContext('webgl2') as WebGL2RenderingContext | null
+    if (filtroGl && gl) this.saltadas = filtrarWebGl(gl)
   }
+
+  /** Llamadas a WebGL que se ha saltado el filtro, desde el principio y en la última medida */
+  private saltadas: () => number = () => 0
+  private saltadasAntes = 0
 
   /**
    * Cuenta los bloques de código que traduce Play! (cada uno, un `new WebAssembly.Module`) y los programas
@@ -272,6 +281,8 @@ export class NucleoPlay implements NucleoMotor {
     this.m._ps2_ciclos(2)
     this.m._ps2_ciclos(3)
     const vu1 = this.m._ps2_ms_vu1()
+    const saltadasAntes = this.saltadasAntes
+    this.saltadasAntes = this.saltadas()
     const msVu1 = vu1 - this.vu1Antes
     this.vu1Antes = vu1
     return {
@@ -286,6 +297,8 @@ export class NucleoPlay implements NucleoMotor {
       dibujos: Math.round(this.m._ps2_dibujos() / f),
       eeOcupado: ee ? Math.round((100 * Math.max(ee - eeLibre, 0)) / ee) : 0,
       discoKb: c.discoKb,
+      // Llamadas a WebGL que se ha ahorrado el filtro, por fotograma
+      glEvitadas: Math.round((this.saltadas() - saltadasAntes) / f),
       // Fotogramas de más de 33 ms y qué ha pasado en ellos: código nuevo, gráficos nuevos, lectura del
       // disco u otra cosa (un fotograma con mucho que dibujar)
       paronCodigo: c.paronCodigo,
@@ -296,7 +309,13 @@ export class NucleoPlay implements NucleoMotor {
     }
   }
 
-  static async cargar(): Promise<NucleoPlay> {
+  /**
+   * Carga Play!. Las opciones (v0.59.4) son los ajustes de emulación del juego: `play-redondeo` y
+   * `play-redondeo-vu` («si» o «no», el redondeo hacia cero en el código del procesador y en el de las
+   * unidades vectoriales) y `play-filtro-gl` (saltarse las llamadas a WebGL repetidas). Play! los lee al
+   * arrancar el disco.
+   */
+  static async cargar(opciones: Record<string, string> = {}): Promise<NucleoPlay> {
     if (typeof OffscreenCanvas === 'undefined') throw new Error('Este aparato no puede dibujar la PlayStation 2 (sin OffscreenCanvas).')
     if (!new OffscreenCanvas(1, 1).getContext('webgl2')) throw new Error('Este aparato no puede dibujar la PlayStation 2 (sin WebGL 2 en el hilo del juego; hace falta una versión más reciente de iOS).')
     const raiz = `${import.meta.env.BASE_URL}nucleos/`
@@ -317,7 +336,9 @@ export class NucleoPlay implements NucleoMotor {
     const lienzo = new OffscreenCanvas(ANCHO, ALTO)
     m.specialHTMLTargets['!lienzo'] = lienzo
     if (m._ps2_iniciar(ANCHO, ALTO) !== 0) throw new Error(`Play! no puede dibujar: ${m.UTF8ToString(m._ps2_error())}`)
-    return new NucleoPlay(m, lienzo)
+    m._ps2_ajuste(2, opciones['play-redondeo'] === 'no' ? 0 : 1)
+    m._ps2_ajuste(3, opciones['play-redondeo-vu'] === 'si' ? 1 : 0)
+    return new NucleoPlay(m, lienzo, opciones['play-filtro-gl'] !== 'no')
   }
 
   private readonly alPerderContexto = () => {

@@ -3641,305 +3641,82 @@ test('Neo Geo: BIOS desde la biblioteca, juego por el nombre del ZIP, A, B, C y 
   await expect.poll(() => tono(page)).toBe('rojo')
 })
 
-test('prueba de PlayStation 2: se abre desde Acerca de, se aísla con su service worker, mide Play! y comprueba el camino B (v0.56.0)', async ({ page, browserName }) => {
-  test.skip(browserName === 'webkit', 'El WebKit de Linux no tiene WebGPU ni la misma compilación de WebAssembly que el iPhone')
-  test.setTimeout(120_000)
+test('PlayStation 2 en la app: código reescrito, redondeo como la consola, dibujos repetidos saltados y sus ajustes por juego (v0.59.4)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(240_000)
   await page.goto('/')
-  await page.getByRole('button', { name: 'Ajustes', exact: true }).click()
-  await page.getByRole('button', { name: /^Acerca de/ }).click()
-  // El service worker de la app no se queda con la página de prueba (la abre la red)
-  await page.getByRole('link', { name: 'Prueba de PlayStation 2' }).click()
-  await expect(page.getByRole('heading', { name: 'Prueba de PlayStation 2' })).toBeVisible()
-  // La primera vez registra su service worker y se recarga sola: se espera a que termine
-  await expect(page.locator('body[data-listo="1"]')).toBeAttached({ timeout: 30_000 })
-  await page.goto('/pruebas/ps2/?rapida')
-  await expect(page.locator('body[data-listo="1"]')).toBeAttached({ timeout: 30_000 })
-  // Con su propio service worker (cabeceras COOP y COEP), la página queda aislada y hay hilos con memoria compartida
-  expect(await page.evaluate(() => crossOriginIsolated)).toBe(true)
-  await expect(page.locator('#aislamiento .valor')).toHaveText('Sí')
-  await expect(page.locator('#hilos .valor')).toHaveText('Sí')
-  await expect(page.locator('#simd .valor')).toHaveText('Sí')
-  await expect(page.locator('#veredicto-b .valor')).toHaveText(/Arrancaría|No arrancaría/)
-  // Camino A: Play! arranca cada programa de prueba y el EE avanza
-  await page.getByRole('button', { name: /Medir el camino A/ }).click()
-  await expect(page.getByRole('button', { name: 'Medir otra vez' })).toBeVisible({ timeout: 90_000 })
-  for (const id of ['a-bucle', 'a-mezcla', 'a-sin-llamadas', 'a-500', 'a-3000']) {
-    await expect(page.locator(`#${id} .valor`)).toHaveText(/^\d+ %$/)
-    await expect(page.locator(`#${id} .detalle`)).toContainText('bloques traducidos')
+  const abierto = () => page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Juego abierto').pop()?.x ?? '')
+  const abrir = async (nombre: string) => {
+    await page.getByRole('button', { name: new RegExp(`^${nombre}, PlayStation 2`) }).first().click()
+    await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
   }
-  const bucle = Number((await page.locator('#a-bucle .valor').textContent())?.replace(/\D/g, ''))
-  expect(bucle).toBeGreaterThan(20)
-  // Pruebas largas: un módulo de código grande y un fichero en el almacenamiento, que se borra
-  await page.getByRole('button', { name: 'Compilar un módulo de código de 20 MB' }).click()
-  await expect(page.locator('#modulo .valor')).toHaveText(/\d+ (ms|s)$/, { timeout: 30_000 })
-  await page.getByRole('button', { name: 'Escribir 1 GB en el almacenamiento' }).click()
-  await expect(page.locator('#escribir-1 .valor')).toHaveText('Bien', { timeout: 30_000 })
-  expect(await page.evaluate(async () => {
-    const nombres: string[] = []
-    // @ts-expect-error: values() del directorio de OPFS
-    for await (const f of (await navigator.storage.getDirectory()).values()) nombres.push(f.name)
-    return nombres
-  })).not.toContain('prueba-ps2-espacio.bin')
-  // Los resultados se copian en texto para el chat
-  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
-  await page.getByRole('button', { name: 'Copiar resultados' }).click()
-  const texto = await page.evaluate(() => navigator.clipboard.readText())
-  expect(texto).toContain('Camino A (Play!)')
-  expect(texto).toContain('Camino B (ps2-web-recomp)')
-})
+  const salir = async () => {
+    await page.getByRole('button', { name: 'Menú' }).click()
+    await page.getByRole('button', { name: 'Salir a la biblioteca' }).click()
+    await expect(page.getByRole('heading', { name: 'PlayStation 2' })).toBeVisible()
+  }
+  // Los cinco discos de una vez: cada disco de PS2 es un juego
+  const discos = ['codigo', 'redondeo', 'redondeo-vu', 'carga', 'texturas'].map((n) => `prueba-ps2-${n}`)
+  await selector(page).setInputFiles(discos.map((n) => rom(`${n}.iso`)))
+  await entrar(page, 'PlayStation 2')
+  for (const n of discos) await expect(page.getByRole('button', { name: new RegExp(`^${n}, PlayStation 2`) })).toBeVisible({ timeout: 30_000 })
 
-test('PlayStation 2, fase 1: la página de juego arranca un disco con Play! completo, dibuja con WebGL en su hilo, suena y copia las medidas (v0.57.0)', async ({ page, browserName }) => {
-  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
-  test.setTimeout(90_000)
-  // El color del centro de la imagen, desde una captura del lienzo (el lienzo lo pinta el hilo de Play!)
-  const centro = async () => {
-    const png = (await page.locator('#lienzo').screenshot()).toString('base64')
-    return page.evaluate(async (datos) => {
-      const img = new Image()
-      img.src = `data:image/png;base64,${datos}`
-      await img.decode()
-      const c = document.createElement('canvas')
-      c.width = img.width
-      c.height = img.height
-      const g = c.getContext('2d')!
-      g.drawImage(img, 0, 0)
-      return Array.from(g.getImageData(img.width >> 1, img.height >> 1, 1, 1).data.slice(0, 3))
-    }, png)
+  // Código que el juego reescribe (v0.58.3): se vuelve a traducir y el centro sale verde
+  await abrir('prueba-ps2-codigo')
+  await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
+  expect(await abierto()).toContain('"ps2":{"play-redondeo":"si","play-redondeo-vu":"no","play-filtro-gl":"si"}')
+  await salir()
+  // Con los dibujos repetidos saltados (por defecto): 1.500 dibujos por imagen y los lotes con textura se ven bien
+  for (const n of ['prueba-ps2-carga', 'prueba-ps2-texturas']) {
+    await abrir(n)
+    await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
+    await salir()
   }
-  // ISO con lo de por defecto (dos hilos y filtro de WebGL, v0.58.0); CHD con un hilo y sin filtro
-  for (const [disco, dosHilos] of [['prueba-ps2.iso', true], ['prueba-ps2.chd', false]] as const) {
-    await page.goto('/pruebas/ps2/juego.html')
-    // La primera vez registra su service worker (página aislada) y se recarga sola
-    await expect.poll(() => page.evaluate(() => crossOriginIsolated), { timeout: 15_000 }).toBe(true)
-    await expect(page.locator('#hilos')).toBeChecked()
-    await expect(page.locator('#filtro')).toBeChecked()
-    if (!dosHilos) {
-      await page.locator('#hilos').uncheck()
-      await page.locator('#filtro').uncheck()
-    }
-    await page.locator('#elegir').click()
-    await page.setInputFiles('#fichero', rom(disco))
-    // El programa de prueba pinta un cuadrado verde en el centro, a 60 imágenes por segundo
-    // Arriba, la velocidad, los ms de la GS, los dibujos y las llamadas a WebGL por imagen (v0.57.1)
-    await expect(page.locator('#medidas')).toContainText('dibujos ', { timeout: 20_000 })
-    await expect(page.locator('#medidas')).toContainText(dosHilos ? 'CPU ' : '(GS ')
-    await expect(page.locator('#medidas')).toHaveText(/^(9[5-9]|10\d) %/, { timeout: 10_000 })
-    await expect.poll(centro, { timeout: 10_000 }).toEqual([0, 255, 0])
-  }
-  // El mando táctil marca los botones pulsados
-  const equis = page.locator('#equis')
-  const caja = (await equis.boundingBox())!
-  await page.touchscreen.tap(caja.x + caja.width / 2, caja.y + caja.height / 2)
-  // Al salir, las medidas se copian en texto para el chat, con el sonido de la consola
-  await page.locator('#salir').click()
-  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
-  await page.locator('#copiar-inicio').click()
-  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain('Juego de PlayStation 2 (prueba, fase 1)')
-  const texto = await page.evaluate(() => navigator.clipboard.readText())
-  expect(texto).toContain('Disco: chd')
-  expect(texto).toContain('un hilo (los ms son del fotograma entero, con la GS); filtro de WebGL: no')
-  expect(texto).toContain('(0 evitadas)')
-  // Al menos un segundo a buena velocidad (en GitHub, el primero suele quedarse en el 95 %)
-  expect(texto).toMatch(/\| (9\d|10\d) % \|/)
-  expect(texto).not.toContain('Play! se paró')
-  expect(texto).toContain('640x448')
-  // Los avisos de Play! (registro en ficheros del módulo): el programa de prueba escribe BGCOLOR, que Play! no trata
-  expect(texto).toContain('[gs.log]')
-  // Unas 44.100 muestras de sonido por segundo
-  expect(texto).toMatch(/\| 4\d\.\d{3} \|/)
-})
+  // Redondeo como la consola, por defecto (v0.59.2); la geometría (microprogramas), no
+  await abrir('prueba-ps2-redondeo')
+  await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
+  await salir()
+  await abrir('prueba-ps2-redondeo-vu')
+  await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('rojo')
 
-test('PlayStation 2: el código que el juego reescribe, con el procesador o por DMA, se vuelve a traducir, con uno y con dos hilos (v0.58.3)', async ({ page, browserName }) => {
-  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
-  test.setTimeout(90_000)
-  const centro = async () => {
-    const png = (await page.locator('#lienzo').screenshot()).toString('base64')
-    return page.evaluate(async (datos) => {
-      const img = new Image()
-      img.src = `data:image/png;base64,${datos}`
-      await img.decode()
-      const c = document.createElement('canvas')
-      c.width = img.width
-      c.height = img.height
-      const g = c.getContext('2d')!
-      g.drawImage(img, 0, 0)
-      return Array.from(g.getImageData(img.width >> 1, img.height >> 1, 1, 1).data.slice(0, 3))
-    }, png)
-  }
-  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
-  for (const dosHilos of [true, false]) {
-    await page.goto('/pruebas/ps2/juego.html')
-    await expect.poll(() => page.evaluate(() => crossOriginIsolated), { timeout: 15_000 }).toBe(true)
-    if (!dosHilos) await page.locator('#hilos').uncheck()
-    await page.locator('#elegir').click()
-    // El programa llama a una función, la reescribe y la vuelve a llamar: si Play! ejecuta la traducción
-    // vieja (como hacía la versión web, sin protección de memoria), el cuadrado del centro sale rojo
-    await page.setInputFiles('#fichero', rom('prueba-ps2-codigo.iso'))
-    await expect(page.locator('#medidas')).toContainText('dibujos ', { timeout: 20_000 })
-    await expect.poll(centro, { timeout: 10_000 }).toEqual([0, 255, 0])
-    await page.waitForTimeout(2500)
-    await page.locator('#salir').click()
-    await page.locator('#copiar-inicio').click()
-    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain(dosHilos ? 'dos hilos' : 'un hilo')
-    const texto = await page.evaluate(() => navigator.clipboard.readText())
-    // Las dos reescrituras invalidan la página de la función
-    const paginas = Number(/código reescrito: (\d+) páginas invalidadas/.exec(texto)?.[1])
-    expect(paginas).toBeGreaterThanOrEqual(2)
-    expect(texto).toContain('| EE % | IOP % | VU1 ms | espera ms | código | PC del EE | PC del IOP')
-    expect(texto).toMatch(/Procesador de la consola \(EE\) ocupado \d+ %/)
-  }
-})
+  // Activarla en el menú del juego lo reabre en el mismo punto; al reiniciar, el programa vuelve a hacer
+  // las cuentas, ya con la geometría redondeada
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: /^Pantalla/ }).click()
+  await page.getByRole('switch', { name: 'Redondear también la geometría' }).click()
+  await page.getByRole('button', { name: 'Volver al menú' }).click()
+  await page.getByRole('button', { name: 'Seguir jugando' }).click()
+  await expect.poll(abierto, { timeout: 30_000 }).toContain('"play-redondeo-vu":"si"')
+  expect(await abierto()).toContain('"reabierto":true')
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: 'Reiniciar' }).click()
+  // La confirmación ignora los toques del primer medio segundo (guía de usabilidad)
+  await expect(page.getByText('¿Reiniciar el juego?')).toBeVisible()
+  await page.waitForTimeout(600)
+  await page.getByRole('button', { name: 'Reiniciar', exact: true }).last().click()
+  await expect(page.getByText('¿Reiniciar el juego?')).toBeHidden()
+  await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
+  await salir()
 
-test('PlayStation 2: las cuentas con decimales se redondean hacia cero, como en la consola, con uno y con dos hilos; sin el ajuste, como antes (v0.59.2)', async ({ page, browserName }) => {
-  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
-  test.setTimeout(120_000)
-  const centro = async () => {
-    const png = (await page.locator('#lienzo').screenshot()).toString('base64')
-    return page.evaluate(async (datos) => {
-      const img = new Image()
-      img.src = `data:image/png;base64,${datos}`
-      await img.decode()
-      const c = document.createElement('canvas')
-      c.width = img.width
-      c.height = img.height
-      const g = c.getContext('2d')!
-      g.drawImage(img, 0, 0)
-      return Array.from(g.getImageData(img.width >> 1, img.height >> 1, 1, 1).data.slice(0, 3))
-    }, png)
-  }
-  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
-  // El programa divide, suma, multiplica y saca raíces con la FPU y suma y multiplica vectores con el VU0;
-  // si algún resultado sale redondeado al más cercano (lo único que sabe WebAssembly), pinta rojo
-  for (const [dosHilos, redondeo] of [[true, true], [false, true], [false, false]]) {
-    await page.goto('/pruebas/ps2/juego.html')
-    await expect.poll(() => page.evaluate(() => crossOriginIsolated), { timeout: 15_000 }).toBe(true)
-    await expect(page.locator('#redondeo')).toBeChecked()
-    if (!dosHilos) await page.locator('#hilos').uncheck()
-    if (!redondeo) await page.locator('#redondeo').uncheck()
-    await page.locator('#elegir').click()
-    await page.setInputFiles('#fichero', rom('prueba-ps2-redondeo.iso'))
-    await expect(page.locator('#medidas')).toContainText('dibujos ', { timeout: 20_000 })
-    await expect.poll(centro, { timeout: 10_000 }).toEqual(redondeo ? [0, 255, 0] : [255, 0, 0])
-    await page.locator('#salir').click()
-    await page.locator('#copiar-inicio').click()
-    await expect
-      .poll(() => page.evaluate(() => navigator.clipboard.readText()))
-      .toContain(`redondeo como la consola: ${redondeo ? 'sí' : 'no'}`)
-  }
-})
-
-test('PlayStation 2: guardar estado y cargarlo otro día, con dos hilos y con uno (v0.58.4)', async ({ page, browserName }) => {
-  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
-  test.setTimeout(120_000)
-  const centro = async () => {
-    const png = (await page.locator('#lienzo').screenshot()).toString('base64')
-    return page.evaluate(async (datos) => {
-      const img = new Image()
-      img.src = `data:image/png;base64,${datos}`
-      await img.decode()
-      const c = document.createElement('canvas')
-      c.width = img.width
-      c.height = img.height
-      const g = c.getContext('2d')!
-      g.drawImage(img, 0, 0)
-      return Array.from(g.getImageData(img.width >> 1, img.height >> 1, 1, 1).data.slice(0, 3))
-    }, png)
-  }
-  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
-  const abrir = async (dosHilos: boolean, limpiar = false) => {
-    await page.goto('/pruebas/ps2/juego.html')
-    await expect.poll(() => page.evaluate(() => crossOriginIsolated), { timeout: 15_000 }).toBe(true)
-    // Sin estados guardados de antes
-    if (limpiar) {
-      await page.evaluate(async () => {
-        const raiz = await navigator.storage.getDirectory()
-        await raiz.removeEntry('ps2-estados', { recursive: true }).catch(() => {})
-      })
-    }
-    if (!dosHilos) await page.locator('#hilos').uncheck()
-    await page.locator('#elegir').click()
-    await page.setInputFiles('#fichero', rom('prueba-ps2.iso'))
-    await expect(page.locator('#medidas')).toContainText('dibujos ', { timeout: 20_000 })
-  }
-  // Sin estado guardado de este disco, «Cargar» lo dice
-  await abrir(true, true)
-  await page.locator('#cargar').click()
-  await expect(page.locator('#nota')).toHaveText('No hay ningún estado guardado de este juego', { timeout: 10_000 })
-  // Con dos hilos: guarda (en el almacenamiento privado del navegador) y sale
-  await page.locator('#guardar').click()
-  await expect(page.locator('#nota')).toContainText('Estado guardado', { timeout: 30_000 })
-  await page.locator('#salir').click()
-  // Otro día, con un hilo: carga el estado guardado con dos y el juego sigue
-  await abrir(false)
-  await page.locator('#cargar').click()
-  await expect(page.locator('#nota')).toContainText('Estado cargado', { timeout: 30_000 })
-  await expect.poll(centro, { timeout: 10_000 }).toEqual([0, 255, 0])
-  await expect(page.locator('#medidas')).toHaveText(/^(9[0-9]|10\d) %/, { timeout: 10_000 })
-  await page.locator('#salir').click()
-  await page.locator('#copiar-inicio').click()
-  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain('cargar: Estado cargado')
-  const texto = await page.evaluate(() => navigator.clipboard.readText())
-  expect(texto).toContain('| llamadas al sistema por segundo | interrupciones por segundo')
-  expect(texto).not.toContain('Play! se paró')
-})
-
-test('PlayStation 2: con dos hilos y el filtro de WebGL, los discos de carga (1.500 dibujos por imagen) y de texturas se ven bien (v0.58.0)', async ({ page, browserName }) => {
-  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
-  test.setTimeout(90_000)
-  await page.goto('/pruebas/ps2/juego.html')
-  await expect.poll(() => page.evaluate(() => crossOriginIsolated), { timeout: 15_000 }).toBe(true)
-  await page.locator('#elegir').click()
-  await page.setInputFiles('#fichero', rom('prueba-ps2-carga.iso'))
-  await expect(page.locator('#medidas')).toContainText(/dibujos 1[45]\d\d/, { timeout: 20_000 })
-  // El cuadrado verde del centro, encima de los 1.500 sprites, se sigue viendo
-  const png = (await page.locator('#lienzo').screenshot()).toString('base64')
-  const centro = await page.evaluate(async (datos) => {
-    const img = new Image()
-    img.src = `data:image/png;base64,${datos}`
-    await img.decode()
-    const c = document.createElement('canvas')
-    c.width = img.width
-    c.height = img.height
-    const g = c.getContext('2d')!
-    g.drawImage(img, 0, 0)
-    return Array.from(g.getImageData(img.width >> 1, img.height >> 1, 1, 1).data.slice(0, 3))
-  }, png)
-  expect(centro).toEqual([0, 255, 0])
-  await page.waitForTimeout(3500)
-  await page.locator('#salir').click()
-  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
-  await page.locator('#copiar-inicio').click()
-  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain('dos hilos')
-  const texto = await page.evaluate(() => navigator.clipboard.readText())
-  // Sin filtro serían unas 20 llamadas por dibujo; con él, unas 3 (en la media, menos de 8.000 por imagen)
-  const llamadas = Number(/(\d+(?:\.\d+)?) llamadas a WebGL por imagen/.exec(texto)?.[1].replace('.', ''))
-  const evitadas = Number(/\((\d+(?:\.\d+)?) evitadas\)/.exec(texto)?.[1].replace('.', ''))
-  expect(llamadas).toBeLessThan(8000)
-  expect(evitadas).toBeGreaterThan(15000)
-  // El disco de texturas (lotes con textura de 8 bits y paleta, v0.58.2) con la medida del tiempo de WebGL
-  await page.goto('/pruebas/ps2/juego.html')
-  await page.locator('#medir-gl').check()
-  await page.locator('#elegir').click()
-  await page.setInputFiles('#fichero', rom('prueba-ps2-texturas.iso'))
-  await expect(page.locator('#medidas')).toContainText(/dibujos [1-9]\d\d/, { timeout: 20_000 })
-  const png2 = (await page.locator('#lienzo').screenshot()).toString('base64')
-  const centro2 = await page.evaluate(async (datos) => {
-    const img = new Image()
-    img.src = `data:image/png;base64,${datos}`
-    await img.decode()
-    const c = document.createElement('canvas')
-    c.width = img.width
-    c.height = img.height
-    const g = c.getContext('2d')!
-    g.drawImage(img, 0, 0)
-    return Array.from(g.getImageData(img.width >> 1, img.height >> 1, 1, 1).data.slice(0, 3))
-  }, png2)
-  expect(centro2).toEqual([0, 255, 0])
-  await page.waitForTimeout(3500)
-  await page.locator('#salir').click()
-  await page.locator('#copiar-inicio').click()
-  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain('midiendo el tiempo de WebGL')
-  const texto2 = await page.evaluate(() => navigator.clipboard.readText())
-  expect(texto2).toContain('ms dentro de WebGL')
-  expect(texto2).toContain('Tiempo en WebGL por imagen (ms), por función:')
+  // Sin redondear como la consola, las cuentas salen como al más cercano (rojo); la geometría ya no se ofrece
+  await abrir('prueba-ps2-redondeo')
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: /^Pantalla/ }).click()
+  await page.getByRole('switch', { name: 'Redondear como la consola' }).click()
+  await expect(page.getByRole('switch', { name: 'Redondear también la geometría' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Volver al menú' }).click()
+  await page.getByRole('button', { name: 'Seguir jugando' }).click()
+  await expect.poll(abierto, { timeout: 30_000 }).toContain('"play-redondeo":"no"')
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: 'Reiniciar' }).click()
+  // La confirmación ignora los toques del primer medio segundo (guía de usabilidad)
+  await expect(page.getByText('¿Reiniciar el juego?')).toBeVisible()
+  await page.waitForTimeout(600)
+  await page.getByRole('button', { name: 'Reiniciar', exact: true }).last().click()
+  await expect(page.getByText('¿Reiniciar el juego?')).toBeHidden()
+  await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('rojo')
+  const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
+  expect(registro).not.toContain('El emulador ha fallado')
 })

@@ -837,13 +837,6 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
               </div>
             </div>
             <p className="pie-grupo">Déjalo activado: el juego va en su propio hilo y no compite con la app. Desactívalo solo si un juego no se ve o va peor que antes; vuelve a ir como hasta la versión 0.30. Cuenta al abrir el siguiente juego.</p>
-            <div className="lista mt-6">
-              <a className="fila justify-between" href={`${import.meta.env.BASE_URL}pruebas/ps2/`}>
-                <span className="text-acento dark:text-acento-oscuro">Prueba de PlayStation 2</span>
-                <ChevronRight size={18} className="text-zinc-400" />
-              </a>
-            </div>
-            <p className="pie-grupo">Mide si este iPhone podría con la PlayStation 2. Sin juegos ni BIOS; tarda un minuto.</p>
             <p className="cabecera-grupo mt-6">Núcleos de emulación</p>
             <div className="lista">
               {NUCLEOS.map(([consolas, nombre, licencia, url], i) => (
