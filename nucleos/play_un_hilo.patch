@@ -1,0 +1,198 @@
+diff --git a/Source/MailBox.cpp b/Source/MailBox.cpp
+index b9c9498..aedac48 100644
+--- a/Source/MailBox.cpp
++++ b/Source/MailBox.cpp
+@@ -28,6 +28,11 @@ void CMailBox::FlushCalls()
+ 
+ void CMailBox::SendCall(const FunctionType& function, bool waitForCompletion)
+ {
++#ifdef PLAY_SINGLE_THREAD
++	//Single-threaded build: everything runs on the caller's thread.
++	function();
++	return;
++#endif
+ 	std::future<void> future;
+ 
+ 	{
+@@ -54,6 +59,10 @@ void CMailBox::SendCall(const FunctionType& function, bool waitForCompletion)
+ 
+ void CMailBox::SendCall(FunctionType&& function)
+ {
++#ifdef PLAY_SINGLE_THREAD
++	function();
++	return;
++#endif
+ 	{
+ 		MESSAGE message;
+ 		message.function = std::move(function);
+diff --git a/Source/PS2VM.cpp b/Source/PS2VM.cpp
+index 5c8ded9..6d248f1 100644
+--- a/Source/PS2VM.cpp
++++ b/Source/PS2VM.cpp
+@@ -324,9 +324,64 @@ void CPS2VM::Reset(uint32 eeRamSize, uint32 iopRamSize)
+ void CPS2VM::Initialize()
+ {
+ 	m_nEnd = false;
++#ifdef PLAY_SINGLE_THREAD
++	CreateVM();
++	fesetround(FE_TOWARDZERO);
++	FpUtils::SetDenormalHandlingMode();
++#else
+ 	m_thread = std::thread([&]() { EmuThread(); });
+ 	Framework::ThreadUtils::SetThreadName(m_thread, THREAD_NAME);
++#endif
++}
++
++#ifdef PLAY_SINGLE_THREAD
++//Same body as the EmuThread loop, returns after the next vblank start (one frame).
++void CPS2VM::RunFrame()
++{
++	if(m_nStatus != RUNNING) return;
++	while(true)
++	{
++		bool newFrame = false;
++		if(m_spuUpdateTicks <= 0)
++		{
++			UpdateSpu();
++			m_spuUpdateTicks += m_spuUpdateTicksTotal;
++		}
++		if(m_hblankTicks <= 0)
++		{
++			m_hblankTicks += m_hblankTicksTotal;
++			if(m_ee->m_gs) m_ee->m_gs->SetHBlank();
++		}
++		if(m_vblankTicks <= 0)
++		{
++			m_inVblank = !m_inVblank;
++			if(m_inVblank)
++			{
++				m_vblankTicks += m_vblankTicksTotal;
++				m_ee->NotifyVBlankStart();
++				m_iop->NotifyVBlankStart();
++				if(m_ee->m_gs) m_ee->m_gs->SetVBlank();
++				if(m_pad) m_pad->Update(m_ee->m_ram);
++				OnNewFrame();
++				m_cpuUtilisation = CPU_UTILISATION_INFO();
++				newFrame = true;
++			}
++			else
++			{
++				m_vblankTicks += m_onScreenTicksTotal;
++				m_ee->NotifyVBlankEnd();
++				m_iop->NotifyVBlankEnd();
++				if(m_ee->m_gs) m_ee->m_gs->ResetVBlank();
++			}
++		}
++		m_eeExecutionTicks += m_eeTickStep;
++		m_iopExecutionTicks += m_iopTickStep;
++		UpdateEe();
++		UpdateIop();
++		if(newFrame || m_nStatus != RUNNING) return;
++	}
+ }
++#endif
+ 
+ void CPS2VM::Destroy()
+ {
+diff --git a/Source/PS2VM.h b/Source/PS2VM.h
+index c4f8be0..fca9078 100644
+--- a/Source/PS2VM.h
++++ b/Source/PS2VM.h
+@@ -39,6 +39,9 @@ public:
+ 
+ 	void Initialize();
+ 	void Destroy();
++#ifdef PLAY_SINGLE_THREAD
++	void RunFrame();
++#endif
+ 
+ 	void StepEe();
+ 	void StepIop();
+diff --git a/Source/gs/GSHandler.cpp b/Source/gs/GSHandler.cpp
+index 57e58ba..6e7b15c 100644
+--- a/Source/gs/GSHandler.cpp
++++ b/Source/gs/GSHandler.cpp
+@@ -60,7 +60,11 @@
+ #define LOG_NAME ("gs")
+ 
+ CGSHandler::CGSHandler(bool gsThreaded)
++#ifdef PLAY_SINGLE_THREAD
++    : m_gsThreaded(false) //Single-threaded build: GS work runs inline on the emulation thread
++#else
+     : m_gsThreaded(gsThreaded)
++#endif
+ {
+ 	RegisterPreferences();
+ 
+diff --git a/Source/ui_js/CMakeLists.txt b/Source/ui_js/CMakeLists.txt
+index cf3518e..3388db5 100644
+--- a/Source/ui_js/CMakeLists.txt
++++ b/Source/ui_js/CMakeLists.txt
+@@ -54,7 +54,7 @@ target_link_libraries(Play PUBLIC ${UI_JS_PROJECT_LIBS})
+ target_link_options(Play PRIVATE "--bind")
+ target_link_options(Play PRIVATE "-sMODULARIZE=1")
+ target_link_options(Play PRIVATE "-sEXPORT_ES6=1")
+-target_link_options(Play PRIVATE "-sUSE_ES6_IMPORT_META=0")
++#target_link_options(Play PRIVATE "-sUSE_ES6_IMPORT_META=0")  # removed: unsupported in emsdk 4.0.10
+ target_link_options(Play PRIVATE "-sEXPORTED_FUNCTIONS=['_main', '_initVm', '_EmptyBlockHandler', '_MemoryUtils_GetByteProxy', '_MemoryUtils_GetHalfProxy', '_MemoryUtils_GetWordProxy', '_MemoryUtils_GetDoubleProxy', '_MemoryUtils_SetByteProxy', '_MemoryUtils_SetHalfProxy', '_MemoryUtils_SetWordProxy', '_MemoryUtils_SetDoubleProxy', '_LWL_Proxy', '_LWR_Proxy', '_LDL_Proxy', '_LDR_Proxy', '_SWL_Proxy', '_SWR_Proxy', '_SDL_Proxy', '_SDR_Proxy']")
+ target_link_options(Play PRIVATE "-sEXPORTED_RUNTIME_METHODS=['ccall', 'FS']")
+ target_link_options(Play PRIVATE "-sFORCE_FILESYSTEM")
+diff --git a/tools/PsfPlayer/Source/ui_js/CMakeLists.txt b/tools/PsfPlayer/Source/ui_js/CMakeLists.txt
+index 2864f0b..4d41336 100644
+--- a/tools/PsfPlayer/Source/ui_js/CMakeLists.txt
++++ b/tools/PsfPlayer/Source/ui_js/CMakeLists.txt
+@@ -36,7 +36,7 @@ target_link_libraries(PsfPlayer PUBLIC ${PSF_UI_JS_PROJECT_LIBS})
+ target_link_options(PsfPlayer PRIVATE "--bind")
+ target_link_options(PsfPlayer PRIVATE "-sMODULARIZE=1")
+ target_link_options(PsfPlayer PRIVATE "-sEXPORT_ES6=1")
+-target_link_options(PsfPlayer PRIVATE "-sUSE_ES6_IMPORT_META=0")
++#target_link_options(PsfPlayer PRIVATE "-sUSE_ES6_IMPORT_META=0")  # removed: unsupported in emsdk 4.0.10
+ target_link_options(PsfPlayer PRIVATE "-sEXPORTED_FUNCTIONS=['_main', '_initVm', '_EmptyBlockHandler', '_MemoryUtils_GetByteProxy', '_MemoryUtils_GetHalfProxy', '_MemoryUtils_GetWordProxy', '_MemoryUtils_SetByteProxy', '_MemoryUtils_SetHalfProxy', '_MemoryUtils_SetWordProxy', '_LWL_Proxy', '_LWR_Proxy', '_SWL_Proxy', '_SWR_Proxy']")
+ target_link_options(PsfPlayer PRIVATE "-sEXPORTED_RUNTIME_METHODS=['ccall', 'FS', 'NODEFS']")
+ target_link_options(PsfPlayer PRIVATE "-sFORCE_FILESYSTEM")
+diff --git a/deps/CodeGen/CMakeLists.txt b/deps/CodeGen/CMakeLists.txt
+index 836114a..4dc6f7c 100644
+--- a/deps/CodeGen/CMakeLists.txt
++++ b/deps/CodeGen/CMakeLists.txt
+@@ -256,5 +256,7 @@ if(EMSCRIPTEN)
+ 	target_link_options(CodeGenTestSuite PRIVATE "-sEXPORTED_FUNCTIONS=['_main', '_CCrc32Test_GetNextByte', '_CCrc32Test_GetTableValue', '_CCall64Test_Add64', '_CCall64Test_Sub64', '_CCall64Test_AddMul64', '_CCall64Test_AddMul64_2', '_RegAllocTempTest_DummyFunction']")
+ 	target_link_options(CodeGenTestSuite PRIVATE "-sALLOW_TABLE_GROWTH")
+ 	set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fexceptions")
+-	set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -pthread")
++	if(NOT PLAY_SINGLE_THREAD)
++		set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -pthread")
++	endif()
+ endif()
+diff --git a/deps/CodeGen/src/WasmModuleBuilder.cpp b/deps/CodeGen/src/WasmModuleBuilder.cpp
+index 9f4ad6f..af3ca08 100644
+--- a/deps/CodeGen/src/WasmModuleBuilder.cpp
++++ b/deps/CodeGen/src/WasmModuleBuilder.cpp
+@@ -130,7 +130,11 @@ void CWasmModuleBuilder::WriteModule(Framework::CStream& stream)
+ 		WriteName(stream, "env");    //Import module name
+ 		WriteName(stream, "memory"); //Import field name
+ 		stream.Write8(Wasm::IMPORT_EXPORT_TYPE_MEMORY);
++#ifdef __EMSCRIPTEN_PTHREADS__
+ 		stream.Write8(0x03);         //Limit type 3 (0x01 = has max, 0x02 = is shared?)
++#else
++		stream.Write8(0x01);         //Has max, not shared (single-threaded build)
++#endif
+ 		stream.Write8(0x01);         //Min
+ 		WriteULeb128(stream, 32768); //Max (default Emscripten value)
+ 
+diff --git a/deps/Dependencies/cmake-modules/Header.cmake b/deps/Dependencies/cmake-modules/Header.cmake
+index 3195f06..1fc233e 100644
+--- a/deps/Dependencies/cmake-modules/Header.cmake
++++ b/deps/Dependencies/cmake-modules/Header.cmake
+@@ -25,7 +25,11 @@ if(CMAKE_CURRENT_SOURCE_DIR STREQUAL "${CMAKE_SOURCE_DIR}")
+ 		message("-- Generating for JavaScript -- ")
+ 		set(TARGET_PLATFORM_JS TRUE)
+ 		set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fexceptions")
+-		set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -pthread")
++		if(PLAY_SINGLE_THREAD)
++			add_definitions(-DPLAY_SINGLE_THREAD)
++		else()
++			set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -pthread")
++		endif()
+ 		add_definitions(-DHAVE_UNISTD_H) # Needed for zlib to build properly
+ 	else()
+ 		message("-- Generating for Unix compatible platform --")

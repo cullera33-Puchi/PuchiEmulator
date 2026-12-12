@@ -61,3 +61,8 @@ playwright-report
 !tests/fixtures/prueba-saturn-pal.cue
 !tests/fixtures/prueba-saturn-carga.cue
 juegos_locales/
+
+# Programas de prueba de PS2 generados (scripts/ps2_prueba)
+scripts/ps2_prueba/*.o
+scripts/ps2_prueba/*.elf
+scripts/ps2_prueba/ee_blocks.s
