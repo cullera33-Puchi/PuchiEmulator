@@ -905,13 +905,75 @@ def _ps2_carga(dibujos: int) -> list:
     return lista
 
 
-def ps2_elf(dibujos: int = 0) -> bytes:
+# Texturas (v0.58.2): 8 texturas de 128 x 64 en 8 bits con paleta, detrás de la imagen y de la profundidad
+# (bloques de 256 bytes desde el 8960), y sus 8 paletas de 16 x 16 colores de 32 bits
+PS2_TEXTURAS = 8
+PS2_BLOQUE_TEXTURAS = 8960
+
+
+def _ps2_ad(lista: list, eop: bool = False) -> bytes:
+    """Escrituras A+D en modo PACKED. Una cabecera de la GIF admite como mucho 32.767 (NLOOP, 15 bits):
+    las listas largas van en varias, y solo la última lleva EOP."""
+    paquete = b''
+    trozos = [lista[i:i + 32000] for i in range(0, len(lista), 32000)] or [[]]
+    for n, trozo in enumerate(trozos):
+        ultimo = eop and n == len(trozos) - 1
+        paquete += struct.pack('<QQ', len(trozo) | (1 << 15 if ultimo else 0) | 1 << 60, 0xE)
+        for registro, valor in trozo:
+            paquete += struct.pack('<QQ', valor, registro)
+    return paquete
+
+
+def _ps2_imagen(datos: bytes, bloque: int, ancho: int, alto: int, psm: int, eop: bool) -> bytes:
+    """Transferencia a la memoria de la GS: BITBLTBUF, TRXPOS, TRXREG, TRXDIR y los datos en modo IMAGE."""
+    cabecera = _ps2_ad([(0x50, (bloque << 32) | (max(ancho // 64, 1) << 48) | (psm << 56)), (0x51, 0),
+                        (0x52, ancho | alto << 32), (0x53, 0)])
+    cuadruples = len(datos) // 16
+    return cabecera + struct.pack('<QQ', cuadruples | (1 << 15 if eop else 0) | 2 << 58, 0) + datos
+
+
+def _ps2_subida() -> bytes:
+    paquete = b''
+    for t in range(PS2_TEXTURAS):
+        textura = bytes((x * 2 + y + t * 31) & 0xFF for y in range(64) for x in range(128))
+        paquete += _ps2_imagen(textura, PS2_BLOQUE_TEXTURAS + t * 32, 128, 64, 0x13, False)
+    for t in range(PS2_TEXTURAS):
+        paleta = b''.join(struct.pack('<I', 0x80000000 | ((i * (t + 1)) & 0xFF) << 16 | (255 - i) << 8 | (i * 3 & 0xFF))
+                          for i in range(256))
+        paquete += _ps2_imagen(paleta, PS2_BLOQUE_TEXTURAS + PS2_TEXTURAS * 32 + t * 4, 16, 16, 0x00, t == PS2_TEXTURAS - 1)
+    return paquete
+
+
+def _ps2_texturizados(lotes: int) -> list:
+    """Lotes de tiras de triángulos con textura (UV), cada uno con otra textura y paleta (TEX0), como un
+    juego en 3D: cada cambio de textura obliga a la GS a dibujar aparte."""
+    lista = []
+    for i in range(lotes):
+        t = i % PS2_TEXTURAS
+        tex0 = ((PS2_BLOQUE_TEXTURAS + t * 32) | 2 << 14 | 0x13 << 20 | 7 << 26 | 6 << 30 | 1 << 34
+                | (PS2_BLOQUE_TEXTURAS + PS2_TEXTURAS * 32 + t * 4) << 37 | 1 << 61)
+        lista += [(0x06, tex0), (0x00, 4 | 1 << 3 | 1 << 4 | 1 << 8)]   # TEX0_1 y PRIM: tira, Gouraud, textura, UV
+        x0, y0 = (i % 40) * 15 + 10, (i // 40) % 28 * 15 + 10
+        for v in range(12):
+            x, y = x0 + (v // 2) * 2, y0 + (v % 2) * 12
+            lista += [(0x01, 0x80808080 | 0x3F800000 << 32), (0x03, ((v * 16) << 4) | ((v % 2) * 60 << 4) << 16),
+                      (0x05, (y << 4) << 16 | x << 4)]
+    return lista
+
+
+def ps2_elf(dibujos: int = 0, texturas: int = 0) -> bytes:
     # Con carga, el TEST_1 vuelve a su valor antes del cuadrado verde (el último sprite deja la prueba de alfa)
-    gif = PS2_GIF[:10] + _ps2_carga(dibujos) + [(0x47, 0x30000)] + PS2_GIF[10:] if dibujos else PS2_GIF
-    paquete = struct.pack('<QQ', len(gif) | 1 << 15 | 1 << 60, 0xE)
-    for registro, valor in gif:
-        paquete += struct.pack('<QQ', valor, registro)
+    if texturas:
+        # El cuadrado verde vuelve a ser un sprite sin textura
+        gif = PS2_GIF[:10] + _ps2_texturizados(texturas) + [(0x00, 6)] + PS2_GIF[10:]
+    elif dibujos:
+        gif = PS2_GIF[:10] + _ps2_carga(dibujos) + [(0x47, 0x30000)] + PS2_GIF[10:]
+    else:
+        gif = PS2_GIF
+    paquete = _ps2_ad(gif, eop=True)
     cuadruples = len(paquete) // 16
+    subida = _ps2_subida() if texturas else b''
+    dir_subida = PS2_PAQUETE + len(paquete)
     color = PS2_PAQUETE + 16 * (1 + PS2_FONDO)
     programa = [
         ('addiu', 'v1', 'zero', 2), ('addiu', 'a0', 'zero', 1), ('addiu', 'a1', 'zero', 2), ('addiu', 'a2', 'zero', 0),
@@ -923,6 +985,12 @@ def ps2_elf(dibujos: int = 0) -> bytes:
         *_li('t1', 0x0183227C), ('sw', 't1', 0x80, 't0'),                                             # DISPLAY1
         *_li('t1', 0x001BF9FF), ('sw', 't1', 0x84, 't0'),
         ('sw', 'zero', 0xE0, 't0'), ('sw', 'zero', 0xE4, 't0'),                                     # BGCOLOR
+        # Con texturas: las sube una vez a la memoria de la GS antes de empezar
+        *([*_li('t0', 0x1000A000), *_li('t1', dir_subida), ('sw', 't1', 0x10, 't0'),
+           ('ori', 't1', 'zero', len(subida) // 16), ('sw', 't1', 0x20, 't0'),
+           ('addiu', 't1', 'zero', 0x101), ('sw', 't1', 0x00, 't0'),
+           'subida:', ('lw', 't1', 0x00, 't0'), ('andi', 't1', 't1', 0x100), ('bne', 't1', 'zero', 'subida'), ('nop',)]
+          if subida else []),
         ('addu', 's0', 'zero', 'zero'),
         ('lui', 's1', 0x0020),                                       # contador en 0x00200000
         *_li('s2', color),
@@ -945,7 +1013,8 @@ def ps2_elf(dibujos: int = 0) -> bytes:
     ]
     codigo = _mips(programa)
     assert len(codigo) <= PS2_PAQUETE - PS2_BASE
-    segmento = codigo + bytes(PS2_PAQUETE - PS2_BASE - len(codigo)) + paquete
+    segmento = codigo + bytes(PS2_PAQUETE - PS2_BASE - len(codigo)) + paquete + subida
+    assert PS2_BASE + len(segmento) <= 0x00200000, 'el programa pisaría el contador'
     cabecera = bytearray(52)
     cabecera[0:16] = b'\x7fELF\x01\x01\x01' + bytes(9)
     struct.pack_into('<HHIIIIIHHHHHH', cabecera, 16, 2, 8, 1, PS2_BASE, 52, 0, 0, 52, 32, 1, 40, 0, 0)
@@ -954,10 +1023,10 @@ def ps2_elf(dibujos: int = 0) -> bytes:
     return elf + bytes(0x80 - len(elf)) + segmento
 
 
-def ps2_iso(dibujos: int = 0) -> bytes:
+def ps2_iso(dibujos: int = 0, texturas: int = 0) -> bytes:
     """DVD en ISO 9660 (sectores de 2 KB) con SYSTEM.CNF y el programa en la raíz. Con dibujos, el de la
-    prueba de carga (v0.58.0)."""
-    elf = ps2_elf(dibujos)
+    prueba de carga (v0.58.0); con texturas, el de los lotes con textura (v0.58.2)."""
+    elf = ps2_elf(dibujos, texturas)
     cnf = b'BOOT2 = cdrom0:\\SLUS_000.01;1\r\nVER = 1.00\r\nVMODE = NTSC\r\n'
     RAIZ, CNF, ELF = 20, 21, 22
     total = ELF + (len(elf) + 2047) // 2048 + 8
@@ -1041,6 +1110,8 @@ def main() -> None:
     (SALIDA / 'prueba-ps2.iso').write_bytes(ps2_iso())
     # Con 1.500 dibujos por imagen, como un juego en 3D, para medir el dibujo (v0.58.0)
     (SALIDA / 'prueba-ps2-carga.iso').write_bytes(ps2_iso(dibujos=1500))
+    # Con 1.000 lotes de triángulos con textura y paleta por imagen, como un juego en 3D (v0.58.2)
+    (SALIDA / 'prueba-ps2-texturas.iso').write_bytes(ps2_iso(texturas=1000))
     if shutil.which('chdman'):
         chd = SALIDA / 'prueba-ps2.chd'
         chd.unlink(missing_ok=True)

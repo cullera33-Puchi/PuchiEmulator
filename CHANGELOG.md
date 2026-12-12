@@ -1,5 +1,16 @@
 # Cambios
 
+## 0.58.2 (12/12/2026)
+
+Medidas del usuario con la v0.58.1: con «Vértices en un búfer grande» no se veía nada y Half-Life bajaba al 3 a 8 %; con «Medir el tiempo de cada llamada a WebGL», de los 35 a 95 ms de GS por imagen, solo 1,7 eran de WebGL. El coste estaba en el código de dibujo de Play!, antes de llamar a WebGL.
+
+- Perfil del hilo de Play! en el navegador de pruebas (protocolo de depuración de Chromium sobre el Worker, núcleo con nombres de funciones) con un disco de texturas propio: la mitad del tiempo se iba en `CGSHandler::LogWrite`, que con `LOGGING_ENABLED` (activado en la v0.57.1 para tener los avisos) convertía en texto cada escritura en un registro de la GS aunque luego no se guardara. Sin él, la GS pasa de 59 a 8 ms por imagen con el disco de carga. El registro completo vuelve a estar apagado; los avisos (`CLog::Warn`) se siguen escribiendo, una vez cada uno, con una versión propia en el parche (`PuchiLogWarn`).
+- Excepciones nativas de WebAssembly (`-fwasm-exceptions` en lugar de `-fexceptions`, en el parche de `Header.cmake` y del CMake de CodeGen): sin las funciones `invoke_*`, que pasaban por JavaScript en cada llamada que podía lanzar una excepción. Safari las admite desde la versión 15.2.
+- SIMD y optimización entre ficheros (`-msimd128 -flto`), como los otros núcleos. 2,0 MB y 2,1 MB.
+- Fuera el interruptor «Vértices en un búfer grande» (en el iPhone no se veía nada y era mucho más lento); el código sigue en el parche, apagado.
+- Disco de texturas propio (`prueba-ps2-texturas.iso`): 1.000 lotes de tiras de triángulos con textura de 8 bits y paleta por imagen, cada uno con otra textura. Las listas largas de la GIF van en varias cabeceras (como mucho 32.767 escrituras cada una). Con él, el perfil señala `SyncCLUT` (cargar la paleta en cada cambio de textura) como lo siguiente que más pesa en el código de dibujo de Play!.
+- Pruebas de navegador: el disco de texturas con la medida del tiempo de WebGL.
+
 ## 0.58.1 (12/12/2026)
 
 Medidas del usuario con la v0.58.0 en su iPhone. Half-Life con dos hilos y filtro: 7 s al 0 % al arrancar y cargas a un 10 o 20 % (con un hilo, 3 s y del 60 al 80 %); en la partida, la GS tarda lo mismo con y sin filtro, unos 30 microsegundos por dibujo (de 20 a 84 ms por imagen con 900 a 2.400 dibujos), aunque el filtro baja las llamadas a WebGL de unas 30 a unas 8 por dibujo; los dos hilos ganan poco porque la GS sola ya pasa de los 20 ms. Kingdom Hearts sigue en negro tras elegir la dificultad, con la consola en marcha.

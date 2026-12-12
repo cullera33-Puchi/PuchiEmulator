@@ -411,7 +411,7 @@ index c4f8be0..fca9078 100644
  	void StepEe();
  	void StepIop();
 diff --git a/Source/app_shared/Log.cpp b/Source/app_shared/Log.cpp
-index c6b75c5..c44c5a5 100644
+index c6b75c5..8dc540d 100644
 --- a/Source/app_shared/Log.cpp
 +++ b/Source/app_shared/Log.cpp
 @@ -39,12 +39,27 @@ void CLog::Print(const char* logName, const char* format, ...)
@@ -442,8 +442,37 @@ index c6b75c5..c44c5a5 100644
  }
  
  Framework::CStdStream& CLog::GetLog(const char* logName)
+@@ -61,3 +76,28 @@ Framework::CStdStream& CLog::GetLog(const char* logName)
+ }
+ 
+ #endif
++
++#if !LOGGING_ENABLED && defined(PLAY_SINGLE_THREAD)
++#include <cstdio>
++#include <mutex>
++#include <set>
++
++void PuchiLogWarn(const char* logName, const char* format, va_list args)
++{
++	static std::mutex mutex;
++	static std::set<std::string> seen;
++	char message[512];
++	vsnprintf(message, sizeof(message), format, args);
++	std::lock_guard lock(mutex);
++	auto key = std::string(logName) + "|" + message;
++	if(seen.size() >= 4096 || !seen.insert(key).second) return;
++	auto logPath = CAppConfig::GetInstance().GetBasePath() / LOG_PATH;
++	Framework::PathUtils::EnsurePathExists(logPath);
++	auto filePath = logPath / (std::string(logName) + ".log");
++	if(FILE* file = fopen(filePath.string().c_str(), "ab"))
++	{
++		fputs(message, file);
++		fclose(file);
++	}
++}
++#endif
 diff --git a/Source/app_shared/Log.h b/Source/app_shared/Log.h
-index 6973d23..3700ae0 100644
+index 6973d23..2be8967 100644
 --- a/Source/app_shared/Log.h
 +++ b/Source/app_shared/Log.h
 @@ -2,6 +2,7 @@
@@ -454,7 +483,7 @@ index 6973d23..3700ae0 100644
  #include "filesystem_def.h"
  #include "StdStream.h"
  #include "Singleton.h"
-@@ -33,6 +34,9 @@ private:
+@@ -33,10 +34,19 @@ private:
  	fs::path m_logBasePath;
  	LogMapType m_logs;
  	bool m_showPrints = false;
@@ -464,6 +493,32 @@ index 6973d23..3700ae0 100644
  };
  
  #else
+ 
++#ifdef PLAY_SINGLE_THREAD
++#include <cstdarg>
++//PuchiEmulator: without the (costly) full log, warnings are still written, once each (Log.cpp)
++void PuchiLogWarn(const char*, const char*, va_list);
++#endif
++
+ class CLog
+ {
+ public:
+@@ -49,8 +59,14 @@ public:
+ 	void Print(const char*, const char*, ...)
+ 	{
+ 	}
+-	void Warn(const char*, const char*, ...)
++	void Warn(const char* logName, const char* format, ...)
+ 	{
++#ifdef PLAY_SINGLE_THREAD
++		va_list args;
++		va_start(args, format);
++		PuchiLogWarn(logName, format, args);
++		va_end(args);
++#endif
+ 	}
+ };
+ 
 diff --git a/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp b/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp
 index 7eb9460..9d7da05 100644
 --- a/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp
@@ -692,15 +747,17 @@ index cf3518e..3388db5 100644
  target_link_options(Play PRIVATE "-sFORCE_FILESYSTEM")
 Submodule deps/CodeGen contains modified content
 diff --git a/deps/CodeGen/CMakeLists.txt b/deps/CodeGen/CMakeLists.txt
-index 836114a..4dc6f7c 100644
+index 836114a..1ccd503 100644
 --- a/deps/CodeGen/CMakeLists.txt
 +++ b/deps/CodeGen/CMakeLists.txt
-@@ -256,5 +256,7 @@ if(EMSCRIPTEN)
+@@ -255,6 +255,8 @@ if(EMSCRIPTEN)
+ 	target_link_options(CodeGenTestSuite PRIVATE "-sWASM_BIGINT")
  	target_link_options(CodeGenTestSuite PRIVATE "-sEXPORTED_FUNCTIONS=['_main', '_CCrc32Test_GetNextByte', '_CCrc32Test_GetTableValue', '_CCall64Test_Add64', '_CCall64Test_Sub64', '_CCall64Test_AddMul64', '_CCall64Test_AddMul64_2', '_RegAllocTempTest_DummyFunction']")
  	target_link_options(CodeGenTestSuite PRIVATE "-sALLOW_TABLE_GROWTH")
- 	set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fexceptions")
+-	set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fexceptions")
 -	set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -pthread")
 +	if(NOT PLAY_SINGLE_THREAD)
++		set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fexceptions")
 +		set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -pthread")
 +	endif()
  endif()
@@ -722,17 +779,21 @@ index 9f4ad6f..af3ca08 100644
  
 Submodule deps/Dependencies contains modified content
 diff --git a/deps/Dependencies/cmake-modules/Header.cmake b/deps/Dependencies/cmake-modules/Header.cmake
-index 3195f06..1fc233e 100644
+index 3195f06..b6e5cec 100644
 --- a/deps/Dependencies/cmake-modules/Header.cmake
 +++ b/deps/Dependencies/cmake-modules/Header.cmake
-@@ -25,7 +25,11 @@ if(CMAKE_CURRENT_SOURCE_DIR STREQUAL "${CMAKE_SOURCE_DIR}")
+@@ -24,8 +24,14 @@ if(CMAKE_CURRENT_SOURCE_DIR STREQUAL "${CMAKE_SOURCE_DIR}")
+ 	elseif(EMSCRIPTEN)
  		message("-- Generating for JavaScript -- ")
  		set(TARGET_PLATFORM_JS TRUE)
- 		set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fexceptions")
+-		set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fexceptions")
 -		set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -pthread")
 +		if(PLAY_SINGLE_THREAD)
++			#PuchiEmulator: native WebAssembly exceptions (no JavaScript trampoline for every call that may throw)
++			set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fwasm-exceptions")
 +			add_definitions(-DPLAY_SINGLE_THREAD)
 +		else()
++			set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fexceptions")
 +			set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -pthread")
 +		endif()
  		add_definitions(-DHAVE_UNISTD_H) # Needed for zlib to build properly

@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.58.2",
+    "fecha": "12/12/2026",
+    "cambios": [
+      "PlayStation 2: el dibujo va mucho más ligero. Un registro interno de Play! formateaba texto en cada operación de la GS.",
+      "El núcleo de PS2 usa las excepciones nativas de WebAssembly y se compila con SIMD, como los demás.",
+      "Fuera «Vértices en un búfer grande»: en el iPhone dejaba la pantalla en negro."
+    ]
+  },
+  {
     "version": "0.58.1",
     "fecha": "12/12/2026",
     "cambios": [

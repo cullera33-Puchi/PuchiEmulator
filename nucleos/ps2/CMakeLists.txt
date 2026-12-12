@@ -5,12 +5,15 @@ cmake_minimum_required(VERSION 3.18)
 set(CMAKE_MODULE_PATH ${PLAY_ROOT}/deps/Dependencies/cmake-modules ${CMAKE_MODULE_PATH})
 project(PuchiPS2)
 include(Header)
-# Avisos de Play! (llamadas al sistema que no conoce, módulos del IOP que faltan) en ficheros del módulo,
-# que la página copia con las medidas (v0.57.1)
-add_compile_definitions(LOGGING_ENABLED=1)
+# Avisos de Play! (llamadas al sistema que no conoce, módulos del IOP que faltan): los escribe el parche en
+# ficheros del módulo, una vez cada uno, sin el registro completo de Play! (v0.58.2: con LOGGING_ENABLED,
+# Play! convertía en texto cada escritura en un registro de la GS y se llevaba la mitad del dibujo)
 # PUCHI_HILOS=ON (v0.58.0): play2h, con el procesador de la consola en un hilo de Emscripten y la GS en el
 # del Worker (PUCHI_GS_EXTERNAL). Todo Play! se compila con -pthread (memoria compartida)
 option(PUCHI_HILOS "Procesador y GS en hilos distintos" OFF)
+# SIMD y optimización entre ficheros, como los otros núcleos (v0.58.2)
+add_compile_options(-msimd128 -flto)
+add_link_options(-msimd128 -flto)
 if(PUCHI_HILOS)
 	add_compile_options(-pthread)
 	add_compile_definitions(PUCHI_GS_EXTERNAL)
