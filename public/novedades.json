@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.54.1",
+    "fecha": "12/12/2026",
+    "cambios": [
+      "Saturn: los juegos europeos ya van a su velocidad. Iban un 17 % más lentos de lo debido.",
+      "Saturn: el sonido de esos juegos ya no se corta.",
+      "Los estados que guardaste antes también se cargan bien."
+    ]
+  },
+  {
     "version": "0.54.0",
     "fecha": "12/12/2026",
     "cambios": [

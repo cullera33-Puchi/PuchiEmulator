@@ -57,5 +57,7 @@ playwright-report
 !tests/fixtures/prueba-saturn.cue
 !tests/fixtures/prueba-saturn.chd
 !tests/fixtures/prueba-saturn-carga.bin
+!tests/fixtures/prueba-saturn-pal.bin
+!tests/fixtures/prueba-saturn-pal.cue
 !tests/fixtures/prueba-saturn-carga.cue
 juegos_locales/

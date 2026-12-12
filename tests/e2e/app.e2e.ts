@@ -2616,6 +2616,44 @@ test('Saturn (en pruebas): disco en BIN y CUE, seis botones, L y R, partida, est
   await expect(page.getByRole('button', { name: /prueba-saturn, Saturn/ })).toHaveCount(2)
 })
 
+test('Saturn: los juegos europeos van a 50 Hz por dentro, con 882 muestras de sonido por imagen, también tras cargar un estado (v0.54.1)', async ({ page }) => {
+  await page.goto('/')
+  const medir = (nombre: string) =>
+    page.evaluate(
+      async ({ nombre, bin, cue }) => {
+        type M = Record<string, (...a: number[]) => number> & { HEAPU8: Uint8Array; stringToNewUTF8(s: string): number; FS: { mkdirTree(r: string): void; writeFile(r: string, d: Uint8Array | string): void } }
+        const { default: crear } = await import(/* @vite-ignore */ '/nucleos/yabause.js')
+        const m = (await crear({ locateFile: (r: string) => `/nucleos/${r}`, print: () => undefined, printErr: () => undefined })) as M
+        m.FS.mkdirTree('/sistema')
+        m.FS.mkdirTree('/disco')
+        m.FS.writeFile(`/disco/${nombre}.bin`, new Uint8Array(bin))
+        m.FS.writeFile(`/disco/${nombre}.cue`, cue)
+        m._pf_iniciar()
+        m._pf_cargar_ruta(m.stringToNewUTF8(`/disco/${nombre}.cue`))
+        const muestras = (n: number) => {
+          let t = 0
+          for (let i = 0; i < n; i++) {
+            m._pf_fotograma()
+            t += m._pf_audio_muestras()
+          }
+          return Math.round(t / n)
+        }
+        const alEmpezar = muestras(60)
+        const tam = m._pf_estado_tam()
+        const p = m._malloc(tam)
+        m._pf_guardar_estado(p, tam)
+        m._pf_cargar_estado(p, tam)
+        muestras(2)
+        return { fps: m._pf_fps(), alEmpezar, trasEstado: muestras(60) }
+      },
+      { nombre, bin: [...readFileSync(rom(`${nombre}.bin`))], cue: readFileSync(rom(`${nombre}.cue`), 'utf8') },
+    )
+  // 44.100 muestras por segundo: 882 por imagen a 50 Hz y 735 a 60. Antes, el europeo daba 735 a 50 Hz:
+  // el juego iba un 17 % más lento y el sonido se quedaba sin muestras
+  expect(await medir('prueba-saturn-pal')).toEqual({ fps: 50, alEmpezar: 882, trasEstado: 882 })
+  expect(await medir('prueba-saturn')).toEqual({ fps: 60, alEmpezar: 735, trasEstado: 735 })
+})
+
 test('Saturn: BIOS propia opcional en Ajustes, el .bin o un .zip que lo lleve (v0.54.0)', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('button', { name: 'Ajustes' }).click()

@@ -14,7 +14,7 @@ index 05585d1..925620b 100644
  	HAVE_SSE = 0
  
 diff --git a/yabause/src/libretro/libretro.c b/yabause/src/libretro/libretro.c
-index a5c771f..5611f27 100644
+index a5c771f..99d02ce 100644
 --- a/yabause/src/libretro/libretro.c
 +++ b/yabause/src/libretro/libretro.c
 @@ -26,6 +26,7 @@
@@ -25,7 +25,21 @@ index a5c771f..5611f27 100644
  
  #include "m68kcore.h"
  #include "vidogl.h"
-@@ -1113,7 +1114,9 @@ bool retro_load_game(const struct retro_game_info *info)
+@@ -644,6 +645,13 @@ bool retro_unserialize(const void *data, size_t size)
+ {
+    ScspMuteAudio(SCSP_MUTE_SYSTEM);
+    int error = YabLoadStateBuffer(data, size);
++   /* PuchiEmulator: los estados guardan si la consola iba a 50 o a 60 Hz. Los de un juego europeo
++      guardados antes de emular a 50 Hz (v0.54.0) dicen 60: se vuelve a la frecuencia de su región */
++   {
++      const int pal = retro_get_region() == RETRO_REGION_PAL;
++      if (!error && yabsys.IsPal != pal)
++         YabauseSetVideoFormat(pal ? VIDEOFORMATTYPE_PAL : VIDEOFORMATTYPE_NTSC);
++   }
+    ScspUnMuteAudio(SCSP_MUTE_SYSTEM);
+ 
+    return !error;
+@@ -1113,7 +1121,9 @@ bool retro_load_game(const struct retro_game_info *info)
  #endif
     yinit.carttype             = addon_cart_type;
     yinit.regionid             = REGION_AUTODETECT;
@@ -36,7 +50,23 @@ index a5c771f..5611f27 100644
     yinit.use_new_scsp         = 0;
     yinit.mpegpath             = NULL;
     yinit.videoformattype      = VIDEOFORMATTYPE_NTSC;
-@@ -1175,11 +1178,16 @@ unsigned retro_api_version(void)
+@@ -1129,6 +1139,15 @@ bool retro_load_game(const struct retro_game_info *info)
+ 
+    log_cb(RETRO_LOG_DEBUG, "Starting emulation\n");
+    ret = YabauseInit(&yinit);
++   /* PuchiEmulator: los juegos europeos van a 50 Hz, con 313 líneas y 882 muestras de sonido por
++      imagen. El núcleo decía 50 imágenes por segundo (retro_get_system_av_info, por la región del
++      disco) pero emulaba siempre a 60: el juego iba un 17 % más lento y faltaba sonido. La región se
++      sabe al leer el disco, dentro de YabauseInit; se guarda en yinit para que reiniciar la mantenga */
++   if (!ret && retro_get_region() == RETRO_REGION_PAL)
++   {
++      yinit.videoformattype = VIDEOFORMATTYPE_PAL;
++      YabauseSetVideoFormat(VIDEOFORMATTYPE_PAL);
++   }
+    OSDChangeCore(OSDCORE_DUMMY);
+    YabauseSetDecilineMode(1);
+ 
+@@ -1175,11 +1194,16 @@ unsigned retro_api_version(void)
  
  void *retro_get_memory_data(unsigned id)
  {

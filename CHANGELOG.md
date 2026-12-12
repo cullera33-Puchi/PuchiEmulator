@@ -1,5 +1,16 @@
 # Cambios
 
+## 0.54.1 (12/12/2026)
+
+Primer registro del usuario con la Saturn (v0.54.0, su BIOS europea y tres juegos europeos): «el juego 2D iba bien, no a 60 pero bien»; un juego de baloncesto con muchos fallos gráficos y Resident Evil con alguno, pero bastante bien.
+
+- En el registro, el núcleo va holgado en el iPhone (de 4 a 12 ms por fotograma; a 50 Hz hay 20) y el juego avanza a 50 fotogramas por segundo, pero el sonido se quedaba sin muestras cientos de veces cada 30 s (`cortesSonido` de 150 a 944, con la cola a 7 a 14 ms; en PlayStation, 0).
+- Causa: Yabause decía 50 imágenes por segundo a los juegos europeos (`retro_get_system_av_info`, por la región del disco), pero emulaba siempre una consola de 60 Hz (`yinit.videoformattype` fijo en NTSC en su libretro.c): cada imagen era 1/60 de segundo de la consola, así que el juego iba un 17 % más lento, y daba 735 muestras de sonido por imagen en lugar de 882 (36.750 por segundo de las 44.100 que suenan).
+- Arreglo en el parche (`nucleos/yabause.patch`): después de leer el disco, si su región es europea, la consola pasa a 50 Hz (`YabauseSetVideoFormat`: 313 líneas, reloj de los procesadores y 882 muestras por imagen) y se guarda en `yinit` para que reiniciar la mantenga. Al cargar un estado de una frecuencia que no es la de su región (los de juegos europeos guardados con la v0.54.0), se vuelve a la de la región. Comprobado con un estado guardado con el núcleo anterior.
+- Disco de prueba europeo (`prueba-saturn-pal`, `saturn_bin(regiones='E')`) y prueba de navegador que carga el núcleo directamente: 50 Hz con 882 muestras por imagen al empezar y tras cargar un estado, y el japonés y americano a 60 con 735. Con el núcleo anterior falla.
+- Los fallos gráficos son de la emulación de Yabause, no de la app.
+- Pruebas: 280 unitarias y 106 de navegador.
+
 ## 0.54.0 (12/12/2026)
 
 Saturn en pruebas, pedida por el usuario tras la prueba de viabilidad, con lo recomendado: BIOS del usuario opcional (con la emulada del núcleo si no la hay), discos en CHD o CUE con BIN como los de PlayStation, mando de seis botones como el de la Mega Drive y el cartucho de 4 MB para más adelante.

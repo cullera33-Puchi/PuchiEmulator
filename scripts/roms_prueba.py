@@ -670,7 +670,7 @@ def _saturn_lista(figuras: int, lado: int) -> bytes:
     return lista
 
 
-def saturn_iso(vm: int = 8, vs: int = 8, figuras: int = 40, lado: int = 24) -> bytes:
+def saturn_iso(vm: int = 8, vs: int = 8, figuras: int = 40, lado: int = 24, regiones: str = 'JTUE') -> bytes:
     """El CD en sectores de 2048 bytes: IP (cabecera, programa, configuración y lista) en los sectores
     0 a 15, descriptor de volumen en el 16 y la carpeta raíz con un primer fichero, que la BIOS emulada
     carga en 0x06070000."""
@@ -680,7 +680,7 @@ def saturn_iso(vm: int = 8, vs: int = 8, figuras: int = 40, lado: int = 24) -> b
     struct.pack_into('>I', codigo, SATURN_CONFIG + 16, len(lista))
     ip = bytearray(0xE00)
     for desde, texto in ((0x00, 'SEGA SEGASATURN '), (0x10, 'SEGA TP PUCHI   '), (0x20, 'T-00000   '), (0x2A, 'V1.000'),
-                         (0x30, '20261212'), (0x38, 'CD-1/1  '), (0x40, 'JTUE      '), (0x50, 'J               '),
+                         (0x30, '20261212'), (0x38, 'CD-1/1  '), (0x40, regiones.ljust(10)), (0x50, 'J               '),
                          (0x60, 'PUCHIEMULATOR PRUEBA'.ljust(112))):
         ip[desde:desde + len(texto)] = texto.encode('ascii')
     ip += codigo + lista
@@ -844,6 +844,9 @@ def main() -> None:
     # 48 de 97 y 300 figuras de 24 x 24)
     (SALIDA / 'prueba-saturn.bin').write_bytes(saturn_bin())
     (SALIDA / 'prueba-saturn.cue').write_text(saturn_cue('prueba-saturn.bin'), newline='')
+    # Un disco europeo (v0.54.1), para comprobar que el núcleo emula a 50 Hz los juegos de esa región
+    (SALIDA / 'prueba-saturn-pal.bin').write_bytes(saturn_bin(regiones='E'))
+    (SALIDA / 'prueba-saturn-pal.cue').write_text(saturn_cue('prueba-saturn-pal.bin'), newline='')
     (SALIDA / 'prueba-saturn-carga.bin').write_bytes(saturn_bin(vm=48, vs=48, figuras=300, lado=24))
     (SALIDA / 'prueba-saturn-carga.cue').write_text(saturn_cue('prueba-saturn-carga.bin'), newline='')
     if shutil.which('chdman'):
