@@ -3786,6 +3786,44 @@ test('PlayStation 2: el código que el juego reescribe, con el procesador o por 
   }
 })
 
+test('PlayStation 2: las cuentas con decimales se redondean hacia cero, como en la consola, con uno y con dos hilos; sin el ajuste, como antes (v0.59.2)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(120_000)
+  const centro = async () => {
+    const png = (await page.locator('#lienzo').screenshot()).toString('base64')
+    return page.evaluate(async (datos) => {
+      const img = new Image()
+      img.src = `data:image/png;base64,${datos}`
+      await img.decode()
+      const c = document.createElement('canvas')
+      c.width = img.width
+      c.height = img.height
+      const g = c.getContext('2d')!
+      g.drawImage(img, 0, 0)
+      return Array.from(g.getImageData(img.width >> 1, img.height >> 1, 1, 1).data.slice(0, 3))
+    }, png)
+  }
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  // El programa divide, suma, multiplica y saca raíces con la FPU y suma y multiplica vectores con el VU0;
+  // si algún resultado sale redondeado al más cercano (lo único que sabe WebAssembly), pinta rojo
+  for (const [dosHilos, redondeo] of [[true, true], [false, true], [false, false]]) {
+    await page.goto('/pruebas/ps2/juego.html')
+    await expect.poll(() => page.evaluate(() => crossOriginIsolated), { timeout: 15_000 }).toBe(true)
+    await expect(page.locator('#redondeo')).toBeChecked()
+    if (!dosHilos) await page.locator('#hilos').uncheck()
+    if (!redondeo) await page.locator('#redondeo').uncheck()
+    await page.locator('#elegir').click()
+    await page.setInputFiles('#fichero', rom('prueba-ps2-redondeo.iso'))
+    await expect(page.locator('#medidas')).toContainText('dibujos ', { timeout: 20_000 })
+    await expect.poll(centro, { timeout: 10_000 }).toEqual(redondeo ? [0, 255, 0] : [255, 0, 0])
+    await page.locator('#salir').click()
+    await page.locator('#copiar-inicio').click()
+    await expect
+      .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+      .toContain(`redondeo como la consola: ${redondeo ? 'sí' : 'no'}`)
+  }
+})
+
 test('PlayStation 2: guardar estado y cargarlo otro día, con dos hilos y con uno (v0.58.4)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
   test.setTimeout(120_000)

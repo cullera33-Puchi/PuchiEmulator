@@ -863,6 +863,8 @@ def _mips(programa: list) -> bytes:
             w = (2 if op == 'j' else 3) << 26 | (destino >> 2) & 0x3FFFFFF
         elif op == 'jr':
             w = _R[a[0]] << 21 | 0x08
+        elif op == '.word':
+            w = a[0]
         else:
             raise ValueError(op)
         salida += struct.pack('<I', w)
@@ -1005,7 +1007,72 @@ def _ps2_codigo_reescrito() -> list:
     return programa
 
 
-def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False) -> bytes:
+# Redondeo hacia cero (v0.59.2): la PS2 redondea hacia cero en la FPU y en las unidades vectoriales,
+# y WebAssembly solo al más cercano. Cada cuenta da un resultado distinto con cada modo; si alguna
+# sale como al más cercano, el cuadrado del centro se pinta de rojo.
+PS2_DATOS = 0x00190000
+
+
+def _fpu(funcion: int, fd: int, fs: int, ft: int) -> tuple:
+    return ('.word', 0x11 << 26 | 0x10 << 21 | ft << 16 | fs << 11 | fd << 6 | funcion)
+
+
+def _vu(funcion: int, fd: int, fs: int, ft: int) -> tuple:
+    # VADD (0x28) y VMUL (0x2A) del VU0 en modo macro, con las cuatro componentes
+    return ('.word', 0x12 << 26 | 1 << 25 | 0xF << 21 | ft << 16 | fs << 11 | fd << 6 | funcion)
+
+
+def _cop_mem(opcode: int, reg: int, desp: int) -> tuple:
+    # lwc1 (0x31), swc1 (0x39), lqc2 (0x36) y sqc2 (0x3E) con la base en s3
+    return ('.word', opcode << 26 | _R['s3'] << 21 | reg << 16 | desp)
+
+
+PS2_REDONDEO = [
+    # (desplazamiento del resultado, lo que da hacia cero, lo que daría al más cercano)
+    (0x40, 0x3EAAAAAA, 0x3EAAAAAB),  # 1 / 3
+    (0x44, 0x3F800000, 0x3F800001),  # 1 + 3·2^-25
+    (0x48, 0x3FE38E39, 0x3FE38E3A),  # 1,3333334 · 1,3333334
+    (0x4C, 0x400F1BBC, 0x400F1BBD),  # raíz de 5
+    (0xA0, 0x3F800000, 0x3F800001),  # vectores: x de 1 + 3·2^-25
+    (0xA4, 0x3FE38E39, 0x3FE38E3A),  # y de 1,3333334 · 1,3333334 (con VMUL)
+    (0xA8, 0x3F800000, 0x3F800001),  # z (mitad alta)
+    (0xAC, 0x3F800000, 0x3F800001),  # w (mitad alta)
+]
+
+
+def _ps2_redondeo() -> list:
+    rojo = PS2_PAQUETE + 16 * (1 + PS2_VERDE)
+    datos = {
+        0x00: 0x3F800000, 0x04: 0x40400000, 0x08: 0x33C00000, 0x0C: 0x3FAAAAAB, 0x10: 0x40A00000,
+        # Vectores: vf1 = (1, 1,3333334, 1, 1) y vf2 = (3·2^-25, 1,3333334, 3·2^-25, 3·2^-25)
+        0x80: 0x3F800000, 0x84: 0x3FAAAAAB, 0x88: 0x3F800000, 0x8C: 0x3F800000,
+        0x90: 0x33C00000, 0x94: 0x3FAAAAAB, 0x98: 0x33C00000, 0x9C: 0x33C00000,
+    }
+    programa = [*_li('s3', PS2_DATOS)]
+    for desp, valor in datos.items():
+        programa += [*_li('t1', valor), ('sw', 't1', desp, 's3')]
+    programa += [
+        _cop_mem(0x31, 1, 0x00), _cop_mem(0x31, 2, 0x04), _fpu(0x03, 3, 1, 2), _cop_mem(0x39, 3, 0x40),
+        _cop_mem(0x31, 4, 0x08), _fpu(0x00, 5, 1, 4), _cop_mem(0x39, 5, 0x44),
+        _cop_mem(0x31, 6, 0x0C), _fpu(0x02, 7, 6, 6), _cop_mem(0x39, 7, 0x48),
+        _cop_mem(0x31, 8, 0x10), _fpu(0x04, 9, 0, 8), _cop_mem(0x39, 9, 0x4C),       # sqrt.s usa ft
+        _cop_mem(0x36, 1, 0x80), _cop_mem(0x36, 2, 0x90),
+        _vu(0x28, 3, 1, 2), _vu(0x2A, 4, 1, 2), ('nop',),
+        _cop_mem(0x3E, 3, 0xA0), _cop_mem(0x3E, 4, 0xB0),
+        # La y del producto va a la y de la suma (0xA4), que en la suma no se comprueba
+        ('lw', 't1', 0xB4, 's3'), ('sw', 't1', 0xA4, 's3'),
+    ]
+    for desp, hacia_cero, _ in PS2_REDONDEO:
+        programa += [('lw', 't1', desp, 's3'), *_li('t2', hacia_cero), ('bne', 't1', 't2', 'redondeo_mal'), ('nop',)]
+    programa += [
+        ('j', 'redondeo_bien'), ('nop',),
+        'redondeo_mal:', *_li('t0', rojo), *_li('t1', 0x800000FF), ('sw', 't1', 0, 't0'),
+        'redondeo_bien:',
+    ]
+    return programa
+
+
+def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo: bool = False) -> bytes:
     # Con carga, el TEST_1 vuelve a su valor antes del cuadrado verde (el último sprite deja la prueba de alfa)
     if texturas:
         # El cuadrado verde vuelve a ser un sprite sin textura
@@ -1036,6 +1103,7 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False) -> bytes:
            'subida:', ('lw', 't1', 0x00, 't0'), ('andi', 't1', 't1', 0x100), ('bne', 't1', 'zero', 'subida'), ('nop',)]
           if subida else []),
         *(_ps2_codigo_reescrito() if codigo else []),
+        *(_ps2_redondeo() if redondeo else []),
         ('addu', 's0', 'zero', 'zero'),
         ('lui', 's1', 0x0020),                                       # contador en 0x00200000
         *_li('s2', color),
@@ -1068,11 +1136,11 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False) -> bytes:
     return elf + bytes(0x80 - len(elf)) + segmento
 
 
-def ps2_iso(dibujos: int = 0, texturas: int = 0, codigo: bool = False) -> bytes:
+def ps2_iso(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo: bool = False) -> bytes:
     """DVD en ISO 9660 (sectores de 2 KB) con SYSTEM.CNF y el programa en la raíz. Con dibujos, el de la
     prueba de carga (v0.58.0); con texturas, el de los lotes con textura (v0.58.2); con código, el que se
     reescribe a sí mismo (v0.58.3)."""
-    elf = ps2_elf(dibujos, texturas, codigo)
+    elf = ps2_elf(dibujos, texturas, codigo, redondeo)
     cnf = b'BOOT2 = cdrom0:\\SLUS_000.01;1\r\nVER = 1.00\r\nVMODE = NTSC\r\n'
     RAIZ, CNF, ELF = 20, 21, 22
     total = ELF + (len(elf) + 2047) // 2048 + 8
@@ -1160,6 +1228,7 @@ def main() -> None:
     (SALIDA / 'prueba-ps2-texturas.iso').write_bytes(ps2_iso(texturas=1000))
     # Con código que se reescribe, con el procesador y por DMA, como al cargar otra parte de un juego (v0.58.3)
     (SALIDA / 'prueba-ps2-codigo.iso').write_bytes(ps2_iso(codigo=True))
+    (SALIDA / 'prueba-ps2-redondeo.iso').write_bytes(ps2_iso(redondeo=True))
     if shutil.which('chdman'):
         chd = SALIDA / 'prueba-ps2.chd'
         chd.unlink(missing_ok=True)

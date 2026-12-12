@@ -1,3 +1,45 @@
+diff --git a/Source/BasicBlock.cpp b/Source/BasicBlock.cpp
+index 4c460e6..1c60395 100644
+--- a/Source/BasicBlock.cpp
++++ b/Source/BasicBlock.cpp
+@@ -3,6 +3,11 @@
+ #include "offsetof_def.h"
+ #include "MipsJitter.h"
+ #include "Jitter_CodeGenFactory.h"
++#ifdef __EMSCRIPTEN__
++#include "Jitter_CodeGen_Wasm.h"
++//PuchiEmulator (v0.59.2): redondeo hacia cero en el código del EE; la página de prueba lo puede quitar
++bool g_puchiRedondeoCero = true;
++#endif
+ 
+ #if defined(AOT_BUILD_CACHE) || defined(AOT_USE_CACHE)
+ #define AOT_ENABLED
+@@ -93,6 +98,9 @@ void CBasicBlock::Compile()
+ 
+ 		jitter->GetCodeGen()->SetExternalSymbolReferencedHandler([&](auto symbol, auto offset, auto refType) { this->HandleExternalFunctionReference(symbol, offset, refType); });
+ 		jitter->SetStream(&stream);
++#ifdef __EMSCRIPTEN__
++		static_cast<Jitter::CCodeGen_Wasm*>(jitter->GetCodeGen())->SetFpTruncateDefault(g_puchiRedondeoCero && UsesFpTruncate());
++#endif
+ 		jitter->Begin();
+ 		CompileRange(jitter);
+ 		jitter->End();
+diff --git a/Source/BasicBlock.h b/Source/BasicBlock.h
+index 56ef0ad..a652f25 100644
+--- a/Source/BasicBlock.h
++++ b/Source/BasicBlock.h
+@@ -75,6 +75,11 @@ public:
+ 	void Execute();
+ 	void Compile();
+ 	virtual void CompileRange(CMipsJitter*);
++	//PuchiEmulator (v0.59.2): en WebAssembly, si sus operaciones de coma flotante redondean hacia cero
++	virtual bool UsesFpTruncate() const
++	{
++		return false;
++	}
+ 
+ 	void AddBlockCompileHints(uint32);
+ 
 diff --git a/Source/COP_FPU.cpp b/Source/COP_FPU.cpp
 index 438943a..91b89ea 100644
 --- a/Source/COP_FPU.cpp
@@ -826,6 +868,21 @@ index 1ad667f..fcb0bd2 100644
  
  		remainTransfer -= copySize;
  		nDstAddress += (copySize * 0x10);
+diff --git a/Source/ee/EeBasicBlock.h b/Source/ee/EeBasicBlock.h
+index a2900e9..c9bb9d0 100644
+--- a/Source/ee/EeBasicBlock.h
++++ b/Source/ee/EeBasicBlock.h
+@@ -9,6 +9,10 @@ public:
+ 
+ 	void SetFpRoundingMode(Jitter::CJitter::ROUNDINGMODE);
+ 	void SetIsIdleLoopBlock();
++	bool UsesFpTruncate() const override
++	{
++		return true;
++	}
+ 
+ protected:
+ 	void CompileProlog(CMipsJitter*) override;
 diff --git a/Source/ee/EeExecutor.cpp b/Source/ee/EeExecutor.cpp
 index c8c72f9..98540d1 100644
 --- a/Source/ee/EeExecutor.cpp
@@ -1465,6 +1522,451 @@ index 836114a..1ccd503 100644
 +		set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -pthread")
 +	endif()
  endif()
+diff --git a/deps/CodeGen/include/Jitter_CodeGen_Wasm.h b/deps/CodeGen/include/Jitter_CodeGen_Wasm.h
+index e2f1fbe..2364dec 100644
+--- a/deps/CodeGen/include/Jitter_CodeGen_Wasm.h
++++ b/deps/CodeGen/include/Jitter_CodeGen_Wasm.h
+@@ -41,6 +41,10 @@ namespace Jitter
+ 		bool SupportsCmpSelect() const override;
+ 		uint32 GetPointerSize() const override;
+ 
++		//PuchiEmulator: la PS2 redondea hacia cero; WebAssembly solo al más cercano. Con esto activado,
++		//las operaciones de coma flotante del bloque se corrigen a «hacia cero» (v0.59.2)
++		void SetFpTruncateDefault(bool);
++
+ 	private:
+ 		enum LABEL_FLOW
+ 		{
+@@ -199,12 +203,23 @@ namespace Jitter
+ 		void Emit_Fp_ToInt32TruncS_MemMem(const STATEMENT&);
+ 		void Emit_Fp_LdCst_TmpCst(const STATEMENT&);
+ 		void Emit_Fp_SetRoundingMode_Cst(const STATEMENT&);
++		template <uint32, uint32>
++		void Emit_Fpu_Rtz_MemMemMem(const STATEMENT&);
++		template <uint32, uint32>
++		void Emit_Fpu_Rtz_MemMem(const STATEMENT&);
++		void Emit_Fp_Rcpl_Rtz_MemMem(const STATEMENT&);
++		void WriteLocalOp(uint8, uint32);
++		void EmitHighHalfToLow(uint32);
++		uint32 ScratchF32(uint32) const;
++		uint32 ScratchV128(uint32) const;
+ 
+ 		//MD
+ 		template <uint32>
+ 		void Emit_Md_MemMem(const STATEMENT&);
+ 		template <uint32>
+ 		void Emit_Md_MemMemMem(const STATEMENT&);
++		template <uint32, uint32>
++		void Emit_Md_Rtz_MemMemMem(const STATEMENT&);
+ 		template <uint32>
+ 		void Emit_Md_Shift_MemMemCst(const STATEMENT&);
+ 		template <const uint8*>
+@@ -242,6 +257,11 @@ namespace Jitter
+ 		uint32 m_localI64Count = 0;
+ 		uint32 m_localF32Count = 0;
+ 		uint32 m_localV128Count = 0;
++		bool m_fpTruncateDefault = false;
++		bool m_fpTruncate = false;
++		bool m_hasRtzScratch = false;
++		uint32 m_scratchF32Base = 0;
++		uint32 m_scratchV128Base = 0;
+ 		bool m_isInsideBlock = false;
+ 		bool m_isInsideLoop = false;
+ 		uint32 m_currentBlockDepth = 0;
+diff --git a/deps/CodeGen/include/WasmDefs.h b/deps/CodeGen/include/WasmDefs.h
+index 0036a51..a8854a3 100644
+--- a/deps/CodeGen/include/WasmDefs.h
++++ b/deps/CodeGen/include/WasmDefs.h
+@@ -59,6 +59,7 @@ namespace Wasm
+ 		INST_SELECT = 0x1B,
+ 		INST_LOCAL_GET = 0x20,
+ 		INST_LOCAL_SET = 0x21,
++		INST_LOCAL_TEE = 0x22,
+ 		INST_I32_LOAD = 0x28,
+ 		INST_I64_LOAD = 0x29,
+ 		INST_F32_LOAD = 0x2A,
+@@ -157,6 +158,8 @@ namespace Wasm
+ 		INST_F32_DEMOTE_F64 = 0xB6,
+ 		INST_F64_CONVERT_I64_S = 0xB9,
+ 		INST_F64_PROMOTE_F32 = 0xBB,
++		INST_I32_REINTERPRET_F32 = 0xBC,
++		INST_F32_REINTERPRET_I32 = 0xBE,
+ 		INST_I32x4_TRUNC_SAT_F32x4_S = 0xF8,
+ 		INST_F32x4_CONVERT_I32x4_S = 0xFA
+ 	};
+@@ -198,6 +201,9 @@ namespace Wasm
+ 		INST_V128_OR = 0x50,
+ 		INST_V128_XOR = 0x51,
+ 		INST_V128_BITSELECT = 0x52,
++		INST_F64x2_GT = 0x4A,
++		INST_F32x4_DEMOTE_F64x2_ZERO = 0x5E,
++		INST_F64x2_PROMOTE_LOW_F32x4 = 0x5F,
+ 		INST_I8x16_ADD = 0x6E,
+ 		INST_I8x16_ADD_SAT_S = 0x6F,
+ 		INST_I8x16_ADD_SAT_U = 0x70,
+@@ -233,5 +239,11 @@ namespace Wasm
+ 		INST_F32x4_DIV = 0xE7,
+ 		INST_F32x4_MIN = 0xE8,
+ 		INST_F32x4_MAX = 0xE9,
++		INST_F64x2_ABS = 0xEC,
++		INST_F64x2_SQRT = 0xEF,
++		INST_F64x2_ADD = 0xF0,
++		INST_F64x2_SUB = 0xF1,
++		INST_F64x2_MUL = 0xF2,
++		INST_F64x2_DIV = 0xF3,
+ 	};
+ }
+diff --git a/deps/CodeGen/src/Jitter_CodeGen_Wasm.cpp b/deps/CodeGen/src/Jitter_CodeGen_Wasm.cpp
+index 3f86e4a..bffb90f 100644
+--- a/deps/CodeGen/src/Jitter_CodeGen_Wasm.cpp
++++ b/deps/CodeGen/src/Jitter_CodeGen_Wasm.cpp
+@@ -277,6 +277,17 @@ void CCodeGen_Wasm::GenerateCode(const StatementList& statements, unsigned int s
+ 	PrepareSignatures(moduleBuilder, statements);
+ 	PrepareLocalVars(statements);
+ 
++	//PuchiEmulator (v0.59.2): locales de trabajo para el redondeo hacia cero
++	m_fpTruncate = m_fpTruncateDefault;
++	m_hasRtzScratch = m_fpTruncateDefault;
++	if(m_hasRtzScratch)
++	{
++		m_scratchF32Base = m_localF32Count;
++		m_localF32Count += 3;
++		m_scratchV128Base = m_localV128Count;
++		m_localV128Count += 3;
++	}
++
+ 	for(const auto& statement : statements)
+ 	{
+ 		bool found = false;
+@@ -326,6 +337,21 @@ void CCodeGen_Wasm::GenerateCode(const StatementList& statements, unsigned int s
+ 	assert(m_params.empty());
+ }
+ 
++void CCodeGen_Wasm::SetFpTruncateDefault(bool truncate)
++{
++	m_fpTruncateDefault = truncate;
++}
++
++uint32 CCodeGen_Wasm::ScratchF32(uint32 index) const
++{
++	return 1 + m_localI32Count + m_localI64Count + m_scratchF32Base + index;
++}
++
++uint32 CCodeGen_Wasm::ScratchV128(uint32 index) const
++{
++	return 1 + m_localI32Count + m_localI64Count + m_localF32Count + m_scratchV128Base + index;
++}
++
+ void CCodeGen_Wasm::SetStream(Framework::CStream* stream)
+ {
+ 	m_stream = stream;
+diff --git a/deps/CodeGen/src/Jitter_CodeGen_Wasm_Fpu.cpp b/deps/CodeGen/src/Jitter_CodeGen_Wasm_Fpu.cpp
+index 60e1b6b..3bf8721 100644
+--- a/deps/CodeGen/src/Jitter_CodeGen_Wasm_Fpu.cpp
++++ b/deps/CodeGen/src/Jitter_CodeGen_Wasm_Fpu.cpp
+@@ -1,4 +1,5 @@
+ #include "Jitter_CodeGen_Wasm.h"
++#include "Jitter.h"
+ #include "WasmDefs.h"
+ #include "WasmModuleBuilder.h"
+ 
+@@ -34,6 +35,103 @@ void CCodeGen_Wasm::Emit_Fpu_MemMemMem(const STATEMENT& statement)
+ 	CommitSymbol(dst);
+ }
+ 
++//PuchiEmulator (v0.59.2): redondeo hacia cero. La PS2 redondea hacia cero y Play! lo pide al
++//procesador del ordenador (fesetround); WebAssembly solo redondea al más cercano. Se calcula el
++//resultado al más cercano (r) y el mismo en doble precisión (d, exacto en sumas, restas y productos
++//de dos floats); si |r| > |d|, r se ha redondeado alejándose de cero y se baja un paso (el bit de
++//signo va aparte, así que restar 1 a los bits acerca a cero en los dos signos; de infinito pasa al
++//máximo, como en la consola).
++void CCodeGen_Wasm::WriteLocalOp(uint8 op, uint32 index)
++{
++	m_functionStream.Write8(op);
++	CWasmModuleBuilder::WriteULeb128(m_functionStream, index);
++}
++
++template <uint32 OP32, uint32 OP64>
++void CCodeGen_Wasm::Emit_Fpu_Rtz_MemMemMem(const STATEMENT& statement)
++{
++	if(!m_fpTruncate)
++	{
++		Emit_Fpu_MemMemMem<OP32>(statement);
++		return;
++	}
++
++	auto dst = statement.dst->GetSymbol().get();
++	auto src1 = statement.src1->GetSymbol().get();
++	auto src2 = statement.src2->GetSymbol().get();
++
++	uint32 a = ScratchF32(0);
++	uint32 b = ScratchF32(1);
++	uint32 r = ScratchF32(2);
++
++	PrepareSymbolDef(dst);
++	PrepareSymbolUse(src1);
++	WriteLocalOp(Wasm::INST_LOCAL_SET, a);
++	PrepareSymbolUse(src2);
++	WriteLocalOp(Wasm::INST_LOCAL_SET, b);
++
++	WriteLocalOp(Wasm::INST_LOCAL_GET, a);
++	WriteLocalOp(Wasm::INST_LOCAL_GET, b);
++	m_functionStream.Write8(OP32);
++	WriteLocalOp(Wasm::INST_LOCAL_TEE, r);
++	m_functionStream.Write8(Wasm::INST_I32_REINTERPRET_F32);
++
++	WriteLocalOp(Wasm::INST_LOCAL_GET, r);
++	m_functionStream.Write8(Wasm::INST_F64_PROMOTE_F32);
++	m_functionStream.Write8(Wasm::INST_F64_ABS);
++
++	WriteLocalOp(Wasm::INST_LOCAL_GET, a);
++	m_functionStream.Write8(Wasm::INST_F64_PROMOTE_F32);
++	WriteLocalOp(Wasm::INST_LOCAL_GET, b);
++	m_functionStream.Write8(Wasm::INST_F64_PROMOTE_F32);
++	m_functionStream.Write8(OP64);
++	m_functionStream.Write8(Wasm::INST_F64_ABS);
++
++	m_functionStream.Write8(Wasm::INST_F64_GT);
++	m_functionStream.Write8(Wasm::INST_I32_SUB);
++	m_functionStream.Write8(Wasm::INST_F32_REINTERPRET_I32);
++
++	CommitSymbol(dst);
++}
++
++template <uint32 OP32, uint32 OP64>
++void CCodeGen_Wasm::Emit_Fpu_Rtz_MemMem(const STATEMENT& statement)
++{
++	if(!m_fpTruncate)
++	{
++		Emit_Fpu_MemMem<OP32>(statement);
++		return;
++	}
++
++	auto dst = statement.dst->GetSymbol().get();
++	auto src1 = statement.src1->GetSymbol().get();
++
++	uint32 a = ScratchF32(0);
++	uint32 r = ScratchF32(2);
++
++	PrepareSymbolDef(dst);
++	PrepareSymbolUse(src1);
++	WriteLocalOp(Wasm::INST_LOCAL_TEE, a);
++	m_functionStream.Write8(OP32);
++	WriteLocalOp(Wasm::INST_LOCAL_TEE, r);
++	m_functionStream.Write8(Wasm::INST_I32_REINTERPRET_F32);
++
++	WriteLocalOp(Wasm::INST_LOCAL_GET, r);
++	m_functionStream.Write8(Wasm::INST_F64_PROMOTE_F32);
++	m_functionStream.Write8(Wasm::INST_F64_ABS);
++
++	WriteLocalOp(Wasm::INST_LOCAL_GET, a);
++	m_functionStream.Write8(Wasm::INST_F64_PROMOTE_F32);
++	m_functionStream.Write8(OP64);
++	m_functionStream.Write8(Wasm::INST_F64_ABS);
++
++	m_functionStream.Write8(Wasm::INST_F64_GT);
++	m_functionStream.Write8(Wasm::INST_I32_SUB);
++	m_functionStream.Write8(Wasm::INST_F32_REINTERPRET_I32);
++
++	CommitSymbol(dst);
++}
++
+ void CCodeGen_Wasm::PushRelativeFp32(CSymbol* symbol)
+ {
+ 	PushRelativeAddress(symbol);
+@@ -112,6 +210,50 @@ void CCodeGen_Wasm::Emit_Fp_Rcpl_MemMem(const STATEMENT& statement)
+ 	CommitSymbol(dst);
+ }
+ 
++void CCodeGen_Wasm::Emit_Fp_Rcpl_Rtz_MemMem(const STATEMENT& statement)
++{
++	if(!m_fpTruncate)
++	{
++		Emit_Fp_Rcpl_MemMem(statement);
++		return;
++	}
++
++	auto dst = statement.dst->GetSymbol().get();
++	auto src1 = statement.src1->GetSymbol().get();
++
++	uint32 a = ScratchF32(0);
++	uint32 r = ScratchF32(2);
++
++	PrepareSymbolDef(dst);
++	PrepareSymbolUse(src1);
++	WriteLocalOp(Wasm::INST_LOCAL_SET, a);
++
++	m_functionStream.Write8(Wasm::INST_F32_CONST);
++	m_functionStream.Write32(0x3F800000);
++	WriteLocalOp(Wasm::INST_LOCAL_GET, a);
++	m_functionStream.Write8(Wasm::INST_F32_DIV);
++	WriteLocalOp(Wasm::INST_LOCAL_TEE, r);
++	m_functionStream.Write8(Wasm::INST_I32_REINTERPRET_F32);
++
++	WriteLocalOp(Wasm::INST_LOCAL_GET, r);
++	m_functionStream.Write8(Wasm::INST_F64_PROMOTE_F32);
++	m_functionStream.Write8(Wasm::INST_F64_ABS);
++
++	m_functionStream.Write8(Wasm::INST_F64_CONST);
++	m_functionStream.Write32(0x00000000);
++	m_functionStream.Write32(0x3FF00000);
++	WriteLocalOp(Wasm::INST_LOCAL_GET, a);
++	m_functionStream.Write8(Wasm::INST_F64_PROMOTE_F32);
++	m_functionStream.Write8(Wasm::INST_F64_DIV);
++	m_functionStream.Write8(Wasm::INST_F64_ABS);
++
++	m_functionStream.Write8(Wasm::INST_F64_GT);
++	m_functionStream.Write8(Wasm::INST_I32_SUB);
++	m_functionStream.Write8(Wasm::INST_F32_REINTERPRET_I32);
++
++	CommitSymbol(dst);
++}
++
+ void CCodeGen_Wasm::Emit_Fp_Rsqrt_MemMem(const STATEMENT& statement)
+ {
+ 	auto dst = statement.dst->GetSymbol().get();
+@@ -233,24 +375,27 @@ void CCodeGen_Wasm::Emit_Fp_LdCst_TmpCst(const STATEMENT& statement)
+ 
+ void CCodeGen_Wasm::Emit_Fp_SetRoundingMode_Cst(const STATEMENT& statement)
+ {
+-	//Not supported
++	//PuchiEmulator (v0.59.2): no hay modo de redondeo en WebAssembly; se elige qué operaciones se
++	//emiten desde aquí hasta el final del bloque (o el siguiente cambio)
++	auto src1 = statement.src1->GetSymbol().get();
++	m_fpTruncate = m_hasRtzScratch && (src1->m_valueLow == CJitter::ROUND_TRUNCATE);
+ }
+ 
+ // clang-format off
+ CCodeGen_Wasm::CONSTMATCHER CCodeGen_Wasm::g_fpuConstMatchers[] =
+ {
+-	{ OP_FP_ADD_S,           MATCH_FP_MEMORY32,      MATCH_FP_MEMORY32,   MATCH_FP_MEMORY32,  MATCH_NIL,      &CCodeGen_Wasm::Emit_Fpu_MemMemMem<Wasm::INST_F32_ADD>       },
+-	{ OP_FP_SUB_S,           MATCH_FP_MEMORY32,      MATCH_FP_MEMORY32,   MATCH_FP_MEMORY32,  MATCH_NIL,      &CCodeGen_Wasm::Emit_Fpu_MemMemMem<Wasm::INST_F32_SUB>       },
+-	{ OP_FP_MUL_S,           MATCH_FP_MEMORY32,      MATCH_FP_MEMORY32,   MATCH_FP_MEMORY32,  MATCH_NIL,      &CCodeGen_Wasm::Emit_Fpu_MemMemMem<Wasm::INST_F32_MUL>       },
+-	{ OP_FP_DIV_S,           MATCH_FP_MEMORY32,      MATCH_FP_MEMORY32,   MATCH_FP_MEMORY32,  MATCH_NIL,      &CCodeGen_Wasm::Emit_Fpu_MemMemMem<Wasm::INST_F32_DIV>       },
++	{ OP_FP_ADD_S,           MATCH_FP_MEMORY32,      MATCH_FP_MEMORY32,   MATCH_FP_MEMORY32,  MATCH_NIL,      &CCodeGen_Wasm::Emit_Fpu_Rtz_MemMemMem<Wasm::INST_F32_ADD, Wasm::INST_F64_ADD> },
++	{ OP_FP_SUB_S,           MATCH_FP_MEMORY32,      MATCH_FP_MEMORY32,   MATCH_FP_MEMORY32,  MATCH_NIL,      &CCodeGen_Wasm::Emit_Fpu_Rtz_MemMemMem<Wasm::INST_F32_SUB, Wasm::INST_F64_SUB> },
++	{ OP_FP_MUL_S,           MATCH_FP_MEMORY32,      MATCH_FP_MEMORY32,   MATCH_FP_MEMORY32,  MATCH_NIL,      &CCodeGen_Wasm::Emit_Fpu_Rtz_MemMemMem<Wasm::INST_F32_MUL, Wasm::INST_F64_MUL> },
++	{ OP_FP_DIV_S,           MATCH_FP_MEMORY32,      MATCH_FP_MEMORY32,   MATCH_FP_MEMORY32,  MATCH_NIL,      &CCodeGen_Wasm::Emit_Fpu_Rtz_MemMemMem<Wasm::INST_F32_DIV, Wasm::INST_F64_DIV> },
+ 
+ 	{ OP_FP_CMP_S,           MATCH_ANY,              MATCH_FP_MEMORY32,   MATCH_FP_MEMORY32,  MATCH_NIL,      &CCodeGen_Wasm::Emit_Fp_Cmp_AnyMemMem                        },
+ 
+ 	{ OP_FP_MIN_S,           MATCH_FP_MEMORY32,      MATCH_FP_MEMORY32,   MATCH_FP_MEMORY32,  MATCH_NIL,      &CCodeGen_Wasm::Emit_Fpu_MemMemMem<Wasm::INST_F32_MIN>       },
+ 	{ OP_FP_MAX_S,           MATCH_FP_MEMORY32,      MATCH_FP_MEMORY32,   MATCH_FP_MEMORY32,  MATCH_NIL,      &CCodeGen_Wasm::Emit_Fpu_MemMemMem<Wasm::INST_F32_MAX>       },
+ 
+-	{ OP_FP_RCPL_S,          MATCH_FP_MEMORY32,      MATCH_FP_MEMORY32,   MATCH_NIL,          MATCH_NIL,      &CCodeGen_Wasm::Emit_Fp_Rcpl_MemMem                          },
+-	{ OP_FP_SQRT_S,          MATCH_FP_MEMORY32,      MATCH_FP_MEMORY32,   MATCH_NIL,          MATCH_NIL,      &CCodeGen_Wasm::Emit_Fpu_MemMem<Wasm::INST_F32_SQRT>         },
++	{ OP_FP_RCPL_S,          MATCH_FP_MEMORY32,      MATCH_FP_MEMORY32,   MATCH_NIL,          MATCH_NIL,      &CCodeGen_Wasm::Emit_Fp_Rcpl_Rtz_MemMem                      },
++	{ OP_FP_SQRT_S,          MATCH_FP_MEMORY32,      MATCH_FP_MEMORY32,   MATCH_NIL,          MATCH_NIL,      &CCodeGen_Wasm::Emit_Fpu_Rtz_MemMem<Wasm::INST_F32_SQRT, Wasm::INST_F64_SQRT> },
+ 	{ OP_FP_RSQRT_S,         MATCH_FP_MEMORY32,      MATCH_FP_MEMORY32,   MATCH_NIL,          MATCH_NIL,      &CCodeGen_Wasm::Emit_Fp_Rsqrt_MemMem                         },
+ 
+ 	{ OP_FP_CLAMP_S,         MATCH_FP_MEMORY32,      MATCH_FP_MEMORY32,   MATCH_NIL,          MATCH_NIL,      &CCodeGen_Wasm::Emit_Fp_Clamp_MemMem                         },
+diff --git a/deps/CodeGen/src/Jitter_CodeGen_Wasm_Md.cpp b/deps/CodeGen/src/Jitter_CodeGen_Wasm_Md.cpp
+index cd87a1b..c9dc3b6 100644
+--- a/deps/CodeGen/src/Jitter_CodeGen_Wasm_Md.cpp
++++ b/deps/CodeGen/src/Jitter_CodeGen_Wasm_Md.cpp
+@@ -62,6 +62,87 @@ void CCodeGen_Wasm::Emit_Md_MemMemMem(const STATEMENT& statement)
+ 	CommitSymbol(dst);
+ }
+ 
++//PuchiEmulator (v0.59.2): lo mismo que en Jitter_CodeGen_Wasm_Fpu.cpp, con cuatro floats. Cada mitad
++//se pasa a dos doubles (promote_low), se compara y las dos máscaras de 64 bits se juntan en una de
++//32 (-1 donde hay que bajar un paso), que se suma a los bits del resultado
++void CCodeGen_Wasm::EmitHighHalfToLow(uint32 index)
++{
++	static const uint8 highToLow[0x10] = {8, 9, 10, 11, 12, 13, 14, 15, 8, 9, 10, 11, 12, 13, 14, 15};
++	WriteLocalOp(Wasm::INST_LOCAL_GET, index);
++	WriteLocalOp(Wasm::INST_LOCAL_GET, index);
++	m_functionStream.Write8(Wasm::INST_PREFIX_SIMD);
++	CWasmModuleBuilder::WriteULeb128(m_functionStream, Wasm::INST_I8x16_SHUFFLE);
++	m_functionStream.Write(highToLow, 0x10);
++}
++
++template <uint32 OP32, uint32 OP64>
++void CCodeGen_Wasm::Emit_Md_Rtz_MemMemMem(const STATEMENT& statement)
++{
++	if(!m_fpTruncate)
++	{
++		Emit_Md_MemMemMem<OP32>(statement);
++		return;
++	}
++
++	static const uint8 joinMasks[0x10] = {0, 1, 2, 3, 8, 9, 10, 11, 16, 17, 18, 19, 24, 25, 26, 27};
++
++	auto dst = statement.dst->GetSymbol().get();
++	auto src1 = statement.src1->GetSymbol().get();
++	auto src2 = statement.src2->GetSymbol().get();
++
++	uint32 a = ScratchV128(0);
++	uint32 b = ScratchV128(1);
++	uint32 r = ScratchV128(2);
++
++	auto simd = [this](uint32 op) {
++		m_functionStream.Write8(Wasm::INST_PREFIX_SIMD);
++		CWasmModuleBuilder::WriteULeb128(m_functionStream, op);
++	};
++
++	PrepareSymbolDef(dst);
++	PrepareSymbolUse(src1);
++	WriteLocalOp(Wasm::INST_LOCAL_SET, a);
++	PrepareSymbolUse(src2);
++	WriteLocalOp(Wasm::INST_LOCAL_SET, b);
++
++	WriteLocalOp(Wasm::INST_LOCAL_GET, a);
++	WriteLocalOp(Wasm::INST_LOCAL_GET, b);
++	simd(OP32);
++	WriteLocalOp(Wasm::INST_LOCAL_TEE, r);
++
++	//Mitad baja
++	WriteLocalOp(Wasm::INST_LOCAL_GET, r);
++	simd(Wasm::INST_F64x2_PROMOTE_LOW_F32x4);
++	simd(Wasm::INST_F64x2_ABS);
++	WriteLocalOp(Wasm::INST_LOCAL_GET, a);
++	simd(Wasm::INST_F64x2_PROMOTE_LOW_F32x4);
++	WriteLocalOp(Wasm::INST_LOCAL_GET, b);
++	simd(Wasm::INST_F64x2_PROMOTE_LOW_F32x4);
++	simd(OP64);
++	simd(Wasm::INST_F64x2_ABS);
++	simd(Wasm::INST_F64x2_GT);
++
++	//Mitad alta
++	EmitHighHalfToLow(r);
++	simd(Wasm::INST_F64x2_PROMOTE_LOW_F32x4);
++	simd(Wasm::INST_F64x2_ABS);
++	EmitHighHalfToLow(a);
++	simd(Wasm::INST_F64x2_PROMOTE_LOW_F32x4);
++	EmitHighHalfToLow(b);
++	simd(Wasm::INST_F64x2_PROMOTE_LOW_F32x4);
++	simd(OP64);
++	simd(Wasm::INST_F64x2_ABS);
++	simd(Wasm::INST_F64x2_GT);
++
++	m_functionStream.Write8(Wasm::INST_PREFIX_SIMD);
++	CWasmModuleBuilder::WriteULeb128(m_functionStream, Wasm::INST_I8x16_SHUFFLE);
++	m_functionStream.Write(joinMasks, 0x10);
++
++	simd(Wasm::INST_I32x4_ADD);
++
++	CommitSymbol(dst);
++}
++
+ template <uint32 OP>
+ void CCodeGen_Wasm::Emit_Md_Shift_MemMemCst(const STATEMENT& statement)
+ {
+@@ -969,10 +1050,10 @@ CCodeGen_Wasm::CONSTMATCHER CCodeGen_Wasm::g_mdConstMatchers[] =
+ 	{ OP_MD_MAX_H,       MATCH_MEMORY128,      MATCH_MEMORY128,      MATCH_MEMORY128,     MATCH_NIL,      &CCodeGen_Wasm::Emit_Md_MemMemMem<Wasm::INST_I16x8_MAX_S>     },
+ 	{ OP_MD_MAX_W,       MATCH_MEMORY128,      MATCH_MEMORY128,      MATCH_MEMORY128,     MATCH_NIL,      &CCodeGen_Wasm::Emit_Md_MemMemMem<Wasm::INST_I32x4_MAX_S>     },
+ 
+-	{ OP_MD_ADD_S,       MATCH_MEMORY128,      MATCH_MEMORY128,      MATCH_MEMORY128,     MATCH_NIL,      &CCodeGen_Wasm::Emit_Md_MemMemMem<Wasm::INST_F32x4_ADD>       },
+-	{ OP_MD_SUB_S,       MATCH_MEMORY128,      MATCH_MEMORY128,      MATCH_MEMORY128,     MATCH_NIL,      &CCodeGen_Wasm::Emit_Md_MemMemMem<Wasm::INST_F32x4_SUB>       },
+-	{ OP_MD_MUL_S,       MATCH_MEMORY128,      MATCH_MEMORY128,      MATCH_MEMORY128,     MATCH_NIL,      &CCodeGen_Wasm::Emit_Md_MemMemMem<Wasm::INST_F32x4_MUL>       },
+-	{ OP_MD_DIV_S,       MATCH_MEMORY128,      MATCH_MEMORY128,      MATCH_MEMORY128,     MATCH_NIL,      &CCodeGen_Wasm::Emit_Md_MemMemMem<Wasm::INST_F32x4_DIV>       },
++	{ OP_MD_ADD_S,       MATCH_MEMORY128,      MATCH_MEMORY128,      MATCH_MEMORY128,     MATCH_NIL,      &CCodeGen_Wasm::Emit_Md_Rtz_MemMemMem<Wasm::INST_F32x4_ADD, Wasm::INST_F64x2_ADD> },
++	{ OP_MD_SUB_S,       MATCH_MEMORY128,      MATCH_MEMORY128,      MATCH_MEMORY128,     MATCH_NIL,      &CCodeGen_Wasm::Emit_Md_Rtz_MemMemMem<Wasm::INST_F32x4_SUB, Wasm::INST_F64x2_SUB> },
++	{ OP_MD_MUL_S,       MATCH_MEMORY128,      MATCH_MEMORY128,      MATCH_MEMORY128,     MATCH_NIL,      &CCodeGen_Wasm::Emit_Md_Rtz_MemMemMem<Wasm::INST_F32x4_MUL, Wasm::INST_F64x2_MUL> },
++	{ OP_MD_DIV_S,       MATCH_MEMORY128,      MATCH_MEMORY128,      MATCH_MEMORY128,     MATCH_NIL,      &CCodeGen_Wasm::Emit_Md_Rtz_MemMemMem<Wasm::INST_F32x4_DIV, Wasm::INST_F64x2_DIV> },
+ 
+ 	{ OP_MD_ABS_S,       MATCH_MEMORY128,      MATCH_MEMORY128,      MATCH_NIL,           MATCH_NIL,      &CCodeGen_Wasm::Emit_Md_MemMem<Wasm::INST_F32x4_ABS>          },
+ 	{ OP_MD_NEG_S,       MATCH_MEMORY128,      MATCH_MEMORY128,      MATCH_NIL,           MATCH_NIL,      &CCodeGen_Wasm::Emit_Md_MemMem<Wasm::INST_F32x4_NEG>          },
 diff --git a/deps/CodeGen/src/WasmModuleBuilder.cpp b/deps/CodeGen/src/WasmModuleBuilder.cpp
 index 9f4ad6f..af3ca08 100644
 --- a/deps/CodeGen/src/WasmModuleBuilder.cpp

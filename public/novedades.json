@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.59.2",
+    "fecha": "12/12/2026",
+    "cambios": [
+      "PlayStation 2: las cuentas con decimales se redondean como en la consola. Debería acabar con los personajes que atraviesan paredes o caen por el suelo, como en Rayman 2.",
+      "La prueba de PS2 tiene un interruptor para comparar con el redondeo de antes."
+    ]
+  },
+  {
     "version": "0.59.1",
     "fecha": "12/12/2026",
     "cambios": [

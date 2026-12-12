@@ -1,5 +1,14 @@
 # Cambios
 
+## 0.59.2 (12/12/2026)
+
+El usuario prueba Rayman 2 en la página de prueba: va fluido (97 % de media), pero a veces atraviesa paredes o el suelo y cae sin fin. Causa: la PS2 redondea hacia cero las cuentas con decimales (FPU y unidades vectoriales), y Play! en ordenador se lo pide al procesador con `fesetround(FE_TOWARDZERO)`; en WebAssembly esa llamada no hace nada y su generador de código ignora el cambio de modo («Not supported»), así que todo se redondeaba al más cercano. Las colisiones son muy sensibles a esa diferencia (en PCSX2, el modo de redondeo del EE es un ajuste por juego por lo mismo).
+
+- Redondeo hacia cero en el generador de código de WebAssembly de Play! (parche, `deps/CodeGen`): suma, resta, producto, división, raíz e inversa de la FPU, y suma, resta, producto y división de vectores (VU0 en modo macro). Se calcula el resultado al más cercano y el mismo en doble precisión (exacto en sumas, restas y productos de dos floats); si el primero es mayor en valor absoluto, se baja un paso hacia cero restando 1 a sus bits. Solo en el código del EE (`CBasicBlock::UsesFpTruncate`, verdadero en `CEeBasicBlock`); los microprogramas de la VU1, que solo calculan la geometría, siguen al más cercano para no frenarla. Los bloques que `GameConfig.xml` pone al más cercano (`BlockFpRoundingMode`) cambian de modo dentro del bloque (`Emit_Fp_SetRoundingMode_Cst`, que antes no hacía nada).
+- Página de prueba: interruptor «Redondear como la consola», activado por defecto, para comparar (`ps2_ajuste(2, …)`); el texto copiado dice si estaba activado. En la app va siempre activado.
+- Disco de prueba propio `prueba-ps2-redondeo.iso` (`scripts/roms_prueba.py`): divide, suma, multiplica y saca raíces con la FPU y suma y multiplica vectores con el VU0 en las cuatro componentes; si algún resultado sale como al más cercano, pinta rojo el cuadrado del centro. Con el núcleo anterior sale rojo con uno y con dos hilos.
+- Pruebas de navegador: el disco sale verde con uno y con dos hilos, y rojo con el ajuste quitado.
+
 ## 0.59.1 (12/12/2026)
 
 Kingdom Hearts se volvió a quedar en negro al empezar la partida con la v0.59.0 (en la página de prueba, con dos hilos), aunque de otra forma que antes de la v0.58.3: el procesador de la consola está parado (EE al 0 %, IOP al 4 %), esperando en semáforos (WaitSema, unas 100 por segundo), con 1 o 2 dibujos por imagen, y solo 4 páginas de código invalidadas (en la partida buena de la v0.58.3, 14).

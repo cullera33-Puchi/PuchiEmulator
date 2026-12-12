@@ -156,9 +156,14 @@ static void prepararLectorDisco()
 
 // Ajustes del dibujo (v0.58.1): 1, vértices de varios dibujos seguidos en un búfer grande
 extern bool g_puchiStreamVertices;
+// Redondeo hacia cero en el código del EE (v0.59.2), en Source/BasicBlock.cpp del parche
+extern bool g_puchiRedondeoCero;
+
 extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 {
 	if(clave == 1) g_puchiStreamVertices = valor != 0;
+	// Antes de arrancar: lo ya traducido no cambia
+	if(clave == 2) g_puchiRedondeoCero = valor != 0;
 }
 
 extern "C" uint32 LWL_Proxy(uint32, uint32, CMIPS*);

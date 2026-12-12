@@ -15,6 +15,7 @@ let hilos = 1
 let filtro = true
 let vertices = false
 let medirGl = false
+let redondeo = true
 const medidas = []
 // Guardar y cargar estado, para las medidas copiadas
 const estados = []
@@ -201,7 +202,8 @@ function empezar(ficheros) {
   // Vértices en un búfer grande (v0.58.1): retirado en la v0.58.2, en el iPhone no se veía nada
   vertices = false
   medirGl = $('medir-gl').checked
-  hilo.postMessage({ tipo: 'iniciar', lienzo, ficheros, principal: fichero.name, hilos: $('hilos').checked, filtro, vertices, medirGl }, [lienzo])
+  redondeo = $('redondeo').checked
+  hilo.postMessage({ tipo: 'iniciar', lienzo, ficheros, principal: fichero.name, hilos: $('hilos').checked, filtro, vertices, medirGl, redondeo }, [lienzo])
   requestAnimationFrame(sondearMandos)
 }
 
@@ -247,7 +249,7 @@ function media(lista, clave) {
 function textoMedidas() {
   const ua = navigator.userAgent
   const lineas = [`Juego de PlayStation 2 (prueba, fase 1), ${new Date().toLocaleString('es-ES')}`, ua]
-  if (disco) lineas.push(`Disco: ${disco.formato}, ${es(disco.tam / 1073741824, 2)} GB; arranque ${msArranque} ms; ${hilos === 2 ? 'dos hilos (los ms son del procesador; la GS va a la vez)' : 'un hilo (los ms son del fotograma entero, con la GS)'}; filtro de WebGL: ${filtro ? 'sí' : 'no'}${medirGl ? '; midiendo el tiempo de WebGL' : ''}`)
+  if (disco) lineas.push(`Disco: ${disco.formato}, ${es(disco.tam / 1073741824, 2)} GB; arranque ${msArranque} ms; ${hilos === 2 ? 'dos hilos (los ms son del procesador; la GS va a la vez)' : 'un hilo (los ms son del fotograma entero, con la GS)'}; filtro de WebGL: ${filtro ? 'sí' : 'no'}; redondeo como la consola: ${redondeo ? 'sí' : 'no'}${medirGl ? '; midiendo el tiempo de WebGL' : ''}`)
   if (error) lineas.push(`Play! se paró: ${error}`)
   // Sin los primeros 5 s (arranque y traducción del código); en ratos cortos, sin el primero
   const utiles = medidas.length > 6 ? medidas.slice(5) : medidas.length > 1 ? medidas.slice(1) : medidas

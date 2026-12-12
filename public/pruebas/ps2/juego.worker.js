@@ -350,6 +350,7 @@ self.onmessage = async (e) => {
       play.puchiDiscos(discos)
       medirTiempoGl = d.medirGl === true
       play._ps2_ajuste(1, d.vertices ? 1 : 0)
+      play._ps2_ajuste(2, d.redondeo === false ? 0 : 1)
       if (play._ps2_iniciar(d.lienzo.width, d.lienzo.height) !== 0) return fallo(play.UTF8ToString(play._ps2_error()))
       WebAssembly.Module = ModuloContado
       if (play.ccall('ps2_arrancar', 'number', ['string'], [`/puchi/${d.principal}`]) !== 0) return fallo(play.UTF8ToString(play._ps2_error()))
