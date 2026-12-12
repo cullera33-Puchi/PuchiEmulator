@@ -222,7 +222,7 @@ function textoMedidas() {
   if (disco) lineas.push(`Disco: ${disco.formato}, ${es(disco.tam / 1073741824, 2)} GB; arranque ${msArranque} ms; ${hilos === 2 ? 'dos hilos (los ms son del procesador; la GS va a la vez)' : 'un hilo (los ms son del fotograma entero, con la GS)'}; filtro de WebGL: ${filtro ? 'sí' : 'no'}; vértices en un búfer grande: ${vertices ? 'sí' : 'no'}${medirGl ? '; midiendo el tiempo de WebGL' : ''}`)
   if (error) lineas.push(`Play! se paró: ${error}`)
   // Sin los primeros 5 s (arranque y traducción del código); en ratos cortos, sin el primero
-  const utiles = medidas.length > 6 ? medidas.slice(5) : medidas.slice(1)
+  const utiles = medidas.length > 6 ? medidas.slice(5) : medidas.length > 1 ? medidas.slice(1) : medidas
   if (utiles.length) {
     const hz = utiles[utiles.length - 1].hz
     lineas.push(
