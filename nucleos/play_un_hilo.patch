@@ -1,8 +1,34 @@
 diff --git a/Source/DiskUtils.cpp b/Source/DiskUtils.cpp
-index 6d91e5f..2c8b63c 100644
+index 6d91e5f..c6be4cd 100644
 --- a/Source/DiskUtils.cpp
 +++ b/Source/DiskUtils.cpp
-@@ -65,9 +65,10 @@ static std::unique_ptr<Framework::CStream> CreateImageStream(const fs::path& ima
+@@ -1,4 +1,5 @@
+ #include <algorithm>
++#include <functional>
+ #include <cassert>
+ #include <cstring>
+ #include "string_cast.h"
+@@ -34,8 +35,19 @@
+ #include "TargetConditionals.h"
+ #endif
+ 
++#ifdef PLAY_SINGLE_THREAD
++//PuchiEmulator: the frontend can open disc images itself (it reads them straight from the user's file)
++std::function<std::unique_ptr<Framework::CStream>(const fs::path&)> g_puchiCreateImageStream;
++#endif
++
+ static std::unique_ptr<Framework::CStream> CreateImageStream(const fs::path& imagePath)
+ {
++#ifdef PLAY_SINGLE_THREAD
++	if(g_puchiCreateImageStream)
++	{
++		if(auto stream = g_puchiCreateImageStream(imagePath)) return stream;
++	}
++#endif
+ 	static const auto s3ImagePathPrefix = fs::path("//s3/").native();
+ 	auto imagePathString = imagePath.native();
+ 	if(imagePathString.find(s3ImagePathPrefix) == 0)
+@@ -65,9 +77,10 @@ static std::unique_ptr<Framework::CStream> CreateImageStream(const fs::path& ima
  	{
  		return std::make_unique<Framework::CPosixFileStream>(imagePathString.c_str(), O_RDONLY);
  	}
@@ -384,6 +410,143 @@ index c4f8be0..fca9078 100644
  
  	void StepEe();
  	void StepIop();
+diff --git a/Source/app_shared/Log.cpp b/Source/app_shared/Log.cpp
+index c6b75c5..c44c5a5 100644
+--- a/Source/app_shared/Log.cpp
++++ b/Source/app_shared/Log.cpp
+@@ -39,12 +39,27 @@ void CLog::Print(const char* logName, const char* format, ...)
+ 
+ void CLog::Warn(const char* logName, const char* format, ...)
+ {
++#ifdef PLAY_SINGLE_THREAD
++	//PuchiEmulator: each distinct warning is written once (some are repeated every frame, and every write
++	//goes through the file system, which the emulation thread reaches through the main one)
++	char message[512];
++	va_list args;
++	va_start(args, format);
++	vsnprintf(message, sizeof(message), format, args);
++	va_end(args);
++	auto key = std::string(logName) + "|" + message;
++	if(m_seenWarnings.size() >= 4096 || !m_seenWarnings.insert(key).second) return;
++	auto& logStream(GetLog(logName));
++	fputs(message, logStream);
++	logStream.Flush();
++#else
+ 	auto& logStream(GetLog(logName));
+ 	va_list args;
+ 	va_start(args, format);
+ 	vfprintf(logStream, format, args);
+ 	va_end(args);
+ 	logStream.Flush();
++#endif
+ }
+ 
+ Framework::CStdStream& CLog::GetLog(const char* logName)
+diff --git a/Source/app_shared/Log.h b/Source/app_shared/Log.h
+index 6973d23..3700ae0 100644
+--- a/Source/app_shared/Log.h
++++ b/Source/app_shared/Log.h
+@@ -2,6 +2,7 @@
+ 
+ #include <string>
+ #include <map>
++#include <set>
+ #include "filesystem_def.h"
+ #include "StdStream.h"
+ #include "Singleton.h"
+@@ -33,6 +34,9 @@ private:
+ 	fs::path m_logBasePath;
+ 	LogMapType m_logs;
+ 	bool m_showPrints = false;
++#ifdef PLAY_SINGLE_THREAD
++	std::set<std::string> m_seenWarnings;
++#endif
+ };
+ 
+ #else
+diff --git a/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp b/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp
+index 7eb9460..9d7da05 100644
+--- a/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp
++++ b/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp
+@@ -1722,6 +1722,10 @@ void CGSH_OpenGL::FlushVertexBuffer()
+ 	m_vertexBuffer.clear();
+ }
+ 
++#ifdef PLAY_SINGLE_THREAD
++bool g_puchiStreamVertices = false;
++#endif
++
+ void CGSH_OpenGL::DoRenderPass()
+ {
+ 	if((m_validGlState & GLSTATE_VERTEX_PARAMS) == 0)
+@@ -1816,7 +1820,32 @@ void CGSH_OpenGL::DoRenderPass()
+ 	glBindBufferBase(GL_UNIFORM_BUFFER, 1, m_fragmentParamsBuffer);
+ 
+ 	glBindBuffer(GL_ARRAY_BUFFER, m_primBuffer);
++	GLint firstVertex = 0;
++#ifdef PLAY_SINGLE_THREAD
++	//PuchiEmulator: optionally, the vertices of consecutive draws go one after another in one big buffer
++	//(bufferSubData), which is only reallocated when it is full, instead of a new bufferData per draw
++	static constexpr size_t STREAM_BUFFER_SIZE = 4 * 1024 * 1024;
++	size_t vertexBytes = sizeof(PRIM_VERTEX) * m_vertexBuffer.size();
++	if(g_puchiStreamVertices && vertexBytes <= STREAM_BUFFER_SIZE)
++	{
++		if(!m_puchiStreamReady || (m_puchiStreamOffset + vertexBytes) > STREAM_BUFFER_SIZE)
++		{
++			glBufferData(GL_ARRAY_BUFFER, STREAM_BUFFER_SIZE, nullptr, GL_STREAM_DRAW);
++			m_puchiStreamOffset = 0;
++			m_puchiStreamReady = true;
++		}
++		glBufferSubData(GL_ARRAY_BUFFER, m_puchiStreamOffset, vertexBytes, m_vertexBuffer.data());
++		firstVertex = static_cast<GLint>(m_puchiStreamOffset / sizeof(PRIM_VERTEX));
++		m_puchiStreamOffset += vertexBytes;
++	}
++	else
++	{
++		m_puchiStreamReady = false;
++		glBufferData(GL_ARRAY_BUFFER, vertexBytes, m_vertexBuffer.data(), GL_STREAM_DRAW);
++	}
++#else
+ 	glBufferData(GL_ARRAY_BUFFER, sizeof(PRIM_VERTEX) * m_vertexBuffer.size(), m_vertexBuffer.data(), GL_STREAM_DRAW);
++#endif
+ 
+ 	glBindVertexArray(m_primVertexArray);
+ 
+@@ -1841,7 +1870,7 @@ void CGSH_OpenGL::DoRenderPass()
+ 		break;
+ 	}
+ 
+-	glDrawArrays(primitiveMode, 0, m_vertexBuffer.size());
++	glDrawArrays(primitiveMode, firstVertex, m_vertexBuffer.size());
+ 
+ 	m_drawCallCount++;
+ }
+diff --git a/Source/gs/GSH_OpenGL/GSH_OpenGL.h b/Source/gs/GSH_OpenGL/GSH_OpenGL.h
+index 290deb7..7449bec 100644
+--- a/Source/gs/GSH_OpenGL/GSH_OpenGL.h
++++ b/Source/gs/GSH_OpenGL/GSH_OpenGL.h
+@@ -20,6 +20,10 @@
+ #define USE_DUALSOURCE_BLENDING
+ #endif
+ 
++#ifdef PLAY_SINGLE_THREAD
++extern bool g_puchiStreamVertices;
++#endif
++
+ class CGSH_OpenGL : public CGSHandler, public CGsDebuggerInterface
+ {
+ public:
+@@ -434,6 +438,10 @@ private:
+ 	DepthbufferList m_depthbuffers;
+ 
+ 	Framework::OpenGl::CBuffer m_primBuffer;
++#ifdef PLAY_SINGLE_THREAD
++	size_t m_puchiStreamOffset = 0;
++	bool m_puchiStreamReady = false;
++#endif
+ 	Framework::OpenGl::CVertexArray m_primVertexArray;
+ 
+ 	VERTEX m_VtxBuffer[3];
 diff --git a/Source/gs/GSHandler.cpp b/Source/gs/GSHandler.cpp
 index 57e58ba..a05417b 100644
 --- a/Source/gs/GSHandler.cpp

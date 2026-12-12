@@ -22,7 +22,7 @@ const lineas = []
 // Medidas de cada segundo
 let medida = nuevaMedida()
 function nuevaMedida() {
-  return { desde: performance.now(), fotogramas: 0, ms: 0, peor: 0, perdidos: 0, bloques: 0, msBloques: 0, muestras: 0, msGs: 0, gl: 0 }
+  return { desde: performance.now(), fotogramas: 0, ms: 0, peor: 0, perdidos: 0, bloques: 0, msBloques: 0, muestras: 0, msGs: 0, gl: 0, msGl: 0 }
 }
 
 // Bloques de código traducidos por Play!: cada uno es un módulo de WebAssembly nuevo
@@ -43,11 +43,18 @@ ModuloContado.customSections = Modulo.customSections
 // proceso de la tarjeta gráfica, así que cuántas hay por imagen es lo que más pesa en el dibujo
 // Llamadas por función desde el arranque, para ver cuáles pesan (van con las medidas copiadas)
 const porFuncion = new Map()
+const tiempoPorFuncion = new Map()
+let medirTiempoGl = false
 let fotogramasTotales = 0
 function llamadasPorFuncion() {
   const lista = [...porFuncion.entries()].sort((a, b) => b[1] - a[1]).slice(0, 16)
   const n = Math.max(fotogramasTotales, 1)
-  return ['Llamadas a WebGL por imagen, por función:', ...lista.map(([f, c]) => `${f}: ${(c / n).toFixed(1)}`)]
+  const salida = ['Llamadas a WebGL por imagen, por función:', ...lista.map(([f, c]) => `${f}: ${(c / n).toFixed(1)}`)]
+  if (medirTiempoGl) {
+    const tiempos = [...tiempoPorFuncion.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12)
+    salida.push('Tiempo en WebGL por imagen (ms), por función:', ...tiempos.map(([f, t]) => `${f}: ${(t / n).toFixed(2)}`))
+  }
+  return salida
 }
 
 function contarWebGl() {
@@ -60,7 +67,15 @@ function contarWebGl() {
     proto[nombre] = function (...args) {
       medida.gl++
       porFuncion.set(nombre, (porFuncion.get(nombre) || 0) + 1)
-      return original.apply(this, args)
+      if (!medirTiempoGl) return original.apply(this, args)
+      // Tiempo de cada llamada (v0.58.1, opcional): con el reloj del navegador, poco preciso por llamada,
+      // pero la suma de miles de llamadas sale bien
+      const t0 = performance.now()
+      const r = original.apply(this, args)
+      const ms = performance.now() - t0
+      medida.msGl += ms
+      tiempoPorFuncion.set(nombre, (tiempoPorFuncion.get(nombre) || 0) + ms)
+      return r
     }
   }
 }
@@ -153,6 +168,7 @@ function enviarMedida(ahora) {
     msGs: play._ps2_ms_gs() / Math.max(medida.fotogramas, 1),
     gl: medida.gl / Math.max(medida.fotogramas, 1),
     glEvitadas: (saltadasWebGl() - saltadasAntes) / Math.max(medida.fotogramas, 1),
+    msGl: medida.msGl / Math.max(medida.fotogramas, 1),
     dibujosSeg: play._ps2_dibujos() / s,
     // Con un hilo, el fotograma entero; con dos, solo el procesador (la GS va a la vez)
     msFotograma: medida.fotogramas ? medida.ms / medida.fotogramas : 0,
@@ -199,11 +215,15 @@ self.onmessage = async (e) => {
       sonidoPtr = play._malloc(MAX_SONIDO * 2)
       play.specialHTMLTargets['!lienzo'] = d.lienzo
       play.FS.mkdir('/work')
-      play.FS.mkdir('/disco')
-      play.FS.mount(play.FS.filesystems.WORKERFS, { files: [d.fichero] }, '/disco')
+      // Los ficheros elegidos (v0.58.1): el lector del núcleo los lee directamente, en el hilo que los usa
+      const discos = {}
+      for (const f of d.ficheros) discos[f.name] = f
+      play.puchiDiscos(discos)
+      medirTiempoGl = d.medirGl === true
+      play._ps2_ajuste(1, d.vertices ? 1 : 0)
       if (play._ps2_iniciar(d.lienzo.width, d.lienzo.height) !== 0) return fallo(play.UTF8ToString(play._ps2_error()))
       WebAssembly.Module = ModuloContado
-      if (play.ccall('ps2_arrancar', 'number', ['string'], [`/disco/${d.fichero.name}`]) !== 0) return fallo(play.UTF8ToString(play._ps2_error()))
+      if (play.ccall('ps2_arrancar', 'number', ['string'], [`/puchi/${d.principal}`]) !== 0) return fallo(play.UTF8ToString(play._ps2_error()))
       hz = play._ps2_hz() || 60
       self.postMessage({ tipo: 'listo', ms: Math.round(performance.now() - t0), hilos: dosHilos ? 2 : 1 })
       corriendo = true

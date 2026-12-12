@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.58.1",
+    "fecha": "12/12/2026",
+    "cambios": [
+      "PlayStation 2 con dos hilos: el arranque y las cargas ya no van lentas (el procesador lee el disco directamente).",
+      "Se pueden elegir varios ficheros a la vez, para los juegos en CUE con BIN.",
+      "Play! carga sus ajustes por juego.",
+      "Dos interruptores nuevos para medir: vértices en un búfer grande y el tiempo de cada llamada a WebGL."
+    ]
+  },
+  {
     "version": "0.58.0",
     "fecha": "12/12/2026",
     "cambios": [

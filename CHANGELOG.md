@@ -1,5 +1,16 @@
 # Cambios
 
+## 0.58.1 (12/12/2026)
+
+Medidas del usuario con la v0.58.0 en su iPhone. Half-Life con dos hilos y filtro: 7 s al 0 % al arrancar y cargas a un 10 o 20 % (con un hilo, 3 s y del 60 al 80 %); en la partida, la GS tarda lo mismo con y sin filtro, unos 30 microsegundos por dibujo (de 20 a 84 ms por imagen con 900 a 2.400 dibujos), aunque el filtro baja las llamadas a WebGL de unas 30 a unas 8 por dibujo; los dos hilos ganan poco porque la GS sola ya pasa de los 20 ms. Kingdom Hearts sigue en negro tras elegir la dificultad, con la consola en marcha.
+
+- Lector de discos propio (`CDiscoPuchi` en `nucleos/ps2/main.cpp`, enganche `g_puchiCreateImageStream` en el parche): Play! abre `/puchi/<nombre>` y el lector pide los trozos al fichero del usuario con FileReaderSync, de 1 MB en 1 MB, en el hilo que lee. Con dos hilos, el del procesador lee él mismo; antes, cada lectura pasaba por el sistema de ficheros de Emscripten, que vive en el hilo del Worker, y esperaba su turno (la causa de las cargas lentas). Los ficheros llegan a los hilos de Emscripten por `nucleos/ps2/pre.js` antes de arrancar. Sin WORKERFS. La página deja elegir varios ficheros (CUE con sus BIN) y arranca el CUE o la imagen del disco.
+- Avisos de Play! una sola vez por mensaje (algunos se repetían en cada imagen y cada escritura pasaba también por el otro hilo).
+- `GameConfig.xml` de Play! (bucles de espera y parches por juego) dentro del núcleo, donde lo busca; antes, «Failed to open game config file».
+- Vértices en un búfer grande (interruptor, apagado por defecto, `ps2_ajuste`): cada dibujo escribe sus vértices a continuación del anterior con bufferSubData y el búfer solo se vuelve a crear cuando se llena; antes, un bufferData por dibujo. En el navegador de pruebas no gana; hay que medirlo en el iPhone.
+- Medir el tiempo de cada llamada a WebGL (interruptor, apagado por defecto): «Copiar medidas» dice cuántos ms por imagen se pasan dentro de WebGL y qué funciones cuestan más, para separar el coste de WebGL del de Play!. En el navegador de pruebas, con el disco de carga, de 16 ms de GS por imagen solo 2,6 son de WebGL.
+- Pruebas de navegador: el disco de carga con los vértices en un búfer grande y la medida del tiempo de WebGL.
+
 ## 0.58.0 (12/12/2026)
 
 PlayStation 2, optimizar el dibujo (decisión del usuario, antes de meter la PS2 en la app). Dos mejoras, cada una con su interruptor en la página de juego para compararlas en el iPhone.

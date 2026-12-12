@@ -3726,4 +3726,32 @@ test('PlayStation 2: con dos hilos y el filtro de WebGL, el disco de carga (1.50
   const evitadas = Number(/\((\d+(?:\.\d+)?) evitadas\)/.exec(texto)?.[1].replace('.', ''))
   expect(llamadas).toBeLessThan(8000)
   expect(evitadas).toBeGreaterThan(15000)
+  // Con los vértices en un búfer grande y la medida del tiempo de WebGL (v0.58.1): se ve igual y dice qué cuesta
+  await page.goto('/pruebas/ps2/juego.html')
+  await page.locator('#vertices').check()
+  await page.locator('#medir-gl').check()
+  await page.locator('#elegir').click()
+  await page.setInputFiles('#fichero', rom('prueba-ps2-carga.iso'))
+  await expect(page.locator('#medidas')).toContainText(/dibujos 1[45]\d\d/, { timeout: 20_000 })
+  const png2 = (await page.locator('#lienzo').screenshot()).toString('base64')
+  const centro2 = await page.evaluate(async (datos) => {
+    const img = new Image()
+    img.src = `data:image/png;base64,${datos}`
+    await img.decode()
+    const c = document.createElement('canvas')
+    c.width = img.width
+    c.height = img.height
+    const g = c.getContext('2d')!
+    g.drawImage(img, 0, 0)
+    return Array.from(g.getImageData(img.width >> 1, img.height >> 1, 1, 1).data.slice(0, 3))
+  }, png2)
+  expect(centro2).toEqual([0, 255, 0])
+  await page.waitForTimeout(3500)
+  await page.locator('#salir').click()
+  await page.locator('#copiar-inicio').click()
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain('vértices en un búfer grande: sí')
+  const texto2 = await page.evaluate(() => navigator.clipboard.readText())
+  expect(texto2).toContain('ms dentro de WebGL')
+  expect(texto2).toContain('Tiempo en WebGL por imagen (ms), por función:')
+  expect(texto2).toContain('bufferSubData')
 })

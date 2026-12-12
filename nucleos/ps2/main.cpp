@@ -17,6 +17,8 @@
 #include <vector>
 #include <atomic>
 #include <mutex>
+#include <functional>
+#include <memory>
 #include <emscripten.h>
 #include <emscripten/html5.h>
 #include "PS2VM.h"
@@ -32,11 +34,128 @@
 #include "BasicBlock.h"
 // Ruta base de la configuración de Play! (en la memoria del módulo)
 #include "DefaultAppConfig.h"
+#include "Stream.h"
+#include "filesystem_def.h"
 #ifdef PUCHI_GS_EXTERNAL
 #include <pthread.h>
 #include <unistd.h>
 #include <emscripten/threading.h>
 #endif
+
+// Disco (v0.58.1): Play! lo abre por la ruta /puchi/<nombre> y lo lee este lector, que pide los trozos al
+// fichero del usuario (un File de JavaScript, en self.puchiDiscos del hilo que lee) con FileReaderSync,
+// de 1 MB en 1 MB. Con dos hilos, el del procesador lee él mismo, sin pasar por el del Worker
+EM_JS(double, puchi_disco_tam, (const char* nombre), {
+	const f = self.puchiDiscos && self.puchiDiscos[UTF8ToString(nombre)];
+	return f ? f.size : -1;
+});
+
+EM_JS(int, puchi_disco_leer, (const char* nombre, double pos, uint8_t* destino, int n), {
+	const nom = UTF8ToString(nombre);
+	const f = self.puchiDiscos[nom];
+	const BLOQUE = 1 << 20;
+	let c = self.puchiCache;
+	let hecho = 0;
+	while (hecho < n) {
+		const p = pos + hecho;
+		if (!c || c.nombre !== nom || p < c.desde || p >= c.desde + c.datos.length) {
+			const desde = Math.floor(p / BLOQUE) * BLOQUE;
+			const datos = new Uint8Array(new FileReaderSync().readAsArrayBuffer(f.slice(desde, desde + BLOQUE)));
+			if (!datos.length) break;
+			c = self.puchiCache = { nombre: nom, desde, datos };
+		}
+		const ini = p - c.desde;
+		const k = Math.min(n - hecho, c.datos.length - ini);
+		if (k <= 0) break;
+		HEAPU8.set(c.datos.subarray(ini, ini + k), destino + hecho);
+		hecho += k;
+	}
+	return hecho;
+});
+
+class CDiscoPuchi : public Framework::CStream
+{
+public:
+	CDiscoPuchi(std::string nombre, uint64 tam)
+	    : m_nombre(std::move(nombre))
+	    , m_tam(tam)
+	{
+	}
+	void Seek(int64 desplazamiento, Framework::STREAM_SEEK_DIRECTION desde) override
+	{
+		if(desde == Framework::STREAM_SEEK_SET)
+			m_pos = desplazamiento;
+		else if(desde == Framework::STREAM_SEEK_CUR)
+			m_pos += desplazamiento;
+		else
+			m_pos = m_tam + desplazamiento;
+		m_fin = false;
+	}
+	uint64 Tell() override
+	{
+		return m_pos;
+	}
+	uint64 Read(void* destino, uint64 cuantos) override
+	{
+		if(m_pos >= m_tam)
+		{
+			m_fin = true;
+			return 0;
+		}
+		uint64 n = std::min<uint64>(cuantos, m_tam - m_pos);
+		uint64 leidos = 0;
+		// En trozos de como mucho 64 MB (el lector usa enteros de 32 bits)
+		while(leidos < n)
+		{
+			int pedir = static_cast<int>(std::min<uint64>(n - leidos, 64 * 1024 * 1024));
+			int r = puchi_disco_leer(m_nombre.c_str(), static_cast<double>(m_pos), reinterpret_cast<uint8_t*>(destino) + leidos, pedir);
+			if(r <= 0) break;
+			leidos += r;
+			m_pos += r;
+		}
+		if(leidos < cuantos) m_fin = true;
+		return leidos;
+	}
+	uint64 Write(const void*, uint64) override
+	{
+		throw std::runtime_error("el disco es de solo lectura");
+	}
+	bool IsEOF() override
+	{
+		return m_fin;
+	}
+	uint64 GetLength() override
+	{
+		return m_tam;
+	}
+
+private:
+	std::string m_nombre;
+	uint64 m_tam = 0;
+	uint64 m_pos = 0;
+	bool m_fin = false;
+};
+
+extern std::function<std::unique_ptr<Framework::CStream>(const fs::path&)> g_puchiCreateImageStream;
+
+static void prepararLectorDisco()
+{
+	g_puchiCreateImageStream = [](const fs::path& ruta) -> std::unique_ptr<Framework::CStream> {
+		auto texto = ruta.string();
+		if(texto.rfind("/puchi/", 0) != 0) return nullptr;
+		auto nombre = texto.substr(7);
+		double tam = puchi_disco_tam(nombre.c_str());
+		if(tam < 0) return nullptr;
+		return std::make_unique<CDiscoPuchi>(nombre, static_cast<uint64>(tam));
+	};
+}
+
+// Ajustes del dibujo (v0.58.1): 1, vértices de varios dibujos seguidos en un búfer grande
+extern bool g_puchiStreamVertices;
+extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
+{
+	if(clave == 1) g_puchiStreamVertices = valor != 0;
+}
 
 extern "C" uint32 LWL_Proxy(uint32, uint32, CMIPS*);
 extern "C" uint32 LWR_Proxy(uint32, uint32, CMIPS*);
@@ -176,6 +295,7 @@ static bool crearContexto()
 // Crea la máquina con su GS, su mando y su sonido, y arranca el disco (en el hilo que la va a mover)
 static void crearMaquina(const std::string& ruta)
 {
+	prepararLectorDisco();
 	maquina = new CPs2VmPuchi();
 	maquina->Initialize();
 	auto fabrica = CGSH_OpenGLJs::GetFactoryFunction(contexto);

@@ -13,6 +13,8 @@ let disco = null
 let msArranque = 0
 let hilos = 1
 let filtro = true
+let vertices = false
+let medirGl = false
 const medidas = []
 let error = ''
 let lineasPlay = []
@@ -144,8 +146,15 @@ async function prepararSonido() {
   }
 }
 
-function empezar(fichero) {
-  disco = { tam: fichero.size, formato: (fichero.name.split('.').pop() || '').toLowerCase() }
+// El fichero que se arranca: el CUE si lo hay (con sus BIN al lado); si no, la imagen del disco
+function principalDe(ficheros) {
+  const ext = (f) => (f.name.split('.').pop() || '').toLowerCase()
+  return ficheros.find((f) => ext(f) === 'cue') ?? ficheros.find((f) => ['chd', 'iso', 'cso', 'isz', 'mds'].includes(ext(f))) ?? ficheros[0]
+}
+
+function empezar(ficheros) {
+  const fichero = principalDe(ficheros)
+  disco = { tam: ficheros.reduce((s, f) => s + f.size, 0), formato: (fichero.name.split('.').pop() || '').toLowerCase() }
   $('inicio').style.display = 'none'
   $('juego').classList.add('activo')
   const lienzo = $('lienzo').transferControlToOffscreen()
@@ -181,7 +190,9 @@ function empezar(fichero) {
     $('aviso').textContent = error
   }
   filtro = $('filtro').checked
-  hilo.postMessage({ tipo: 'iniciar', lienzo, fichero, hilos: $('hilos').checked, filtro }, [lienzo])
+  vertices = $('vertices').checked
+  medirGl = $('medir-gl').checked
+  hilo.postMessage({ tipo: 'iniciar', lienzo, ficheros, principal: fichero.name, hilos: $('hilos').checked, filtro, vertices, medirGl }, [lienzo])
   requestAnimationFrame(sondearMandos)
 }
 
@@ -208,14 +219,14 @@ function media(lista, clave) {
 function textoMedidas() {
   const ua = navigator.userAgent
   const lineas = [`Juego de PlayStation 2 (prueba, fase 1), ${new Date().toLocaleString('es-ES')}`, ua]
-  if (disco) lineas.push(`Disco: ${disco.formato}, ${es(disco.tam / 1073741824, 2)} GB; arranque ${msArranque} ms; ${hilos === 2 ? 'dos hilos (los ms son del procesador; la GS va a la vez)' : 'un hilo (los ms son del fotograma entero, con la GS)'}; filtro de WebGL: ${filtro ? 'sí' : 'no'}`)
+  if (disco) lineas.push(`Disco: ${disco.formato}, ${es(disco.tam / 1073741824, 2)} GB; arranque ${msArranque} ms; ${hilos === 2 ? 'dos hilos (los ms son del procesador; la GS va a la vez)' : 'un hilo (los ms son del fotograma entero, con la GS)'}; filtro de WebGL: ${filtro ? 'sí' : 'no'}; vértices en un búfer grande: ${vertices ? 'sí' : 'no'}${medirGl ? '; midiendo el tiempo de WebGL' : ''}`)
   if (error) lineas.push(`Play! se paró: ${error}`)
   // Sin los primeros 5 s (arranque y traducción del código); en ratos cortos, sin el primero
   const utiles = medidas.length > 6 ? medidas.slice(5) : medidas.slice(1)
   if (utiles.length) {
     const hz = utiles[utiles.length - 1].hz
     lineas.push(
-      `Media de ${utiles.length} s: velocidad ${es((100 * media(utiles, 'fotogramasSeg')) / hz, 0)} % (${es(media(utiles, 'fotogramasSeg'))} de ${hz} fotogramas por segundo), ${es(media(utiles, 'msFotograma'))} ms por fotograma, de ellos ${es(media(utiles, 'msGs'))} de la GS, ${es(media(utiles, 'gl'), 0)} llamadas a WebGL por imagen (${es(media(utiles, 'glEvitadas'), 0)} evitadas), ${es(media(utiles, 'bloques'), 0)} bloques nuevos por segundo`,
+      `Media de ${utiles.length} s: velocidad ${es((100 * media(utiles, 'fotogramasSeg')) / hz, 0)} % (${es(media(utiles, 'fotogramasSeg'))} de ${hz} fotogramas por segundo), ${es(media(utiles, 'msFotograma'))} ms por fotograma, de ellos ${es(media(utiles, 'msGs'))} de la GS, ${es(media(utiles, 'gl'), 0)} llamadas a WebGL por imagen (${es(media(utiles, 'glEvitadas'), 0)} evitadas${medirGl ? `, ${es(media(utiles, 'msGl'))} ms dentro de WebGL` : ''}), ${es(media(utiles, 'bloques'), 0)} bloques nuevos por segundo`,
     )
     const lentos = utiles.filter((m) => m.fotogramasSeg < m.hz * 0.95).length
     lineas.push(`Segundos por debajo del 95 %: ${lentos} de ${utiles.length}; cortes de sonido: ${utiles[utiles.length - 1].cortes}`)
@@ -277,8 +288,8 @@ $('elegir').addEventListener('click', () => {
   $('fichero').click()
 })
 $('fichero').addEventListener('change', () => {
-  const f = $('fichero').files?.[0]
-  if (f) empezar(f)
+  const f = [...($('fichero').files ?? [])]
+  if (f.length) empezar(f)
 })
 $('salir').addEventListener('click', salir)
 $('copiar').addEventListener('click', () => {

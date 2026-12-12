@@ -288,7 +288,7 @@
       <h1>Juego de PlayStation 2</h1>
       <p class="texto">
         Fase 1: Play! completo, con imagen, sonido y mando, para medir un juego tuyo de verdad. El juego se lee desde Archivos sin copiarlo ni
-        subirlo a ningún sitio. Formatos: ISO, CHD, CSO o CUE con BIN.
+        subirlo a ningún sitio. Formatos: ISO, CHD, CSO o CUE con BIN (elige los dos a la vez).
       </p>
       <p class="texto">
         Mientras juegas, arriba se ve la velocidad (100 % es la de la consola), los ms por fotograma y las imágenes que dibuja el juego. Al
@@ -308,8 +308,22 @@
         </span>
         <input type="checkbox" id="filtro" class="interruptor" checked />
       </label>
+      <label class="opcion">
+        <span>
+          Vértices en un búfer grande
+          <span class="texto" style="display: block; font-size: 13px">En pruebas: cada dibujo escribe a continuación del anterior en lugar de crear un búfer nuevo.</span>
+        </span>
+        <input type="checkbox" id="vertices" class="interruptor" />
+      </label>
+      <label class="opcion">
+        <span>
+          Medir el tiempo de cada llamada a WebGL
+          <span class="texto" style="display: block; font-size: 13px">Para el diagnóstico: dice qué llamadas cuestan más. Puede frenar un poco.</span>
+        </span>
+        <input type="checkbox" id="medir-gl" class="interruptor" />
+      </label>
       <button class="grande" id="elegir">Elegir el juego</button>
-      <input type="file" id="fichero" hidden />
+      <input type="file" id="fichero" multiple hidden />
       <p class="texto" id="error" style="color: #ff453a"></p>
       <button class="grande" id="copiar-inicio" hidden style="background: #2c2c2e">Copiar medidas</button>
       <p class="texto" id="copiado"></p>
