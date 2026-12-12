@@ -86,7 +86,7 @@ async function pulsar(page: Page, etiqueta: string, ms = 300) {
 test('inicio sin juegos, añadir un juego de GBA y jugar con los botones', async ({ page }) => {
   await page.goto('/')
   await expect(page.getByText(/Añade tus juegos con/)).toBeVisible()
-  await expect(page.getByTestId('consolas').getByRole('button', { name: /sin juegos/ })).toHaveCount(9)
+  await expect(page.getByTestId('consolas').getByRole('button', { name: /sin juegos/ })).toHaveCount(10)
 
   await anadir(page, 'prueba.gba')
   await expect(page.getByRole('button', { name: /prueba.*Game Boy Advance/i })).toBeVisible()
@@ -173,7 +173,7 @@ test('un fichero que no es un juego se rechaza', async ({ page }) => {
   await page.goto('/')
   await selector(page).setInputFiles({ name: 'notas.txt', mimeType: 'text/plain', buffer: Buffer.from('hola') })
   await expect(page.getByText(/no es un juego/)).toBeVisible()
-  await expect(page.getByTestId('consolas').getByRole('button', { name: /sin juegos/ })).toHaveCount(9)
+  await expect(page.getByTestId('consolas').getByRole('button', { name: /sin juegos/ })).toHaveCount(10)
 })
 
 test.describe('en horizontal', () => {
@@ -288,7 +288,7 @@ test('comprobación en el iPhone: marcar, recordar y enviar con el registro (v0.
   // Se recuerda al volver a abrir la app
   await page.reload()
   await page.getByRole('button', { name: 'Ajustes', exact: true }).click()
-  await expect(page.getByRole('button', { name: /^Comprobación en el iPhone/ })).toContainText('2 de 22')
+  await expect(page.getByRole('button', { name: /^Comprobación en el iPhone/ })).toContainText('2 de 23')
   await page.getByRole('button', { name: /^Comprobación en el iPhone/ }).click()
   await expect(page.getByRole('radiogroup', { name: /^Abre un juego donde lo dejaste/ }).getByRole('radio', { name: 'Bien' })).toHaveAttribute('aria-checked', 'true')
   await expect(page.getByRole('textbox', { name: 'Notas de la comprobación' })).toHaveValue('Se para a los 3 segundos')
@@ -763,8 +763,8 @@ test('Game Boy y Game Boy Color comparten consola y biblioteca, GBA va aparte, y
   ])
   await expect(page.getByText('2 juegos añadidos')).toBeVisible()
   const consolas = page.getByTestId('consolas')
-  await expect(consolas.getByRole('button')).toHaveCount(10) // su tarjeta con el botón de opciones y las ocho vacías juntas (v0.26.0; la N64, desde la v0.32.0; la PlayStation, desde la v0.37.0)
-  await expect(page.getByTestId('sin-juegos').getByRole('button')).toHaveCount(8)
+  await expect(consolas.getByRole('button')).toHaveCount(11) // su tarjeta con el botón de opciones y las nueve vacías juntas (v0.26.0; la N64, desde la v0.32.0; la PlayStation, desde la v0.37.0; la Neo Geo, desde la v0.53.0)
+  await expect(page.getByTestId('sin-juegos').getByRole('button')).toHaveCount(9)
   await expect(consolas.getByRole('button', { name: 'Game Boy y Game Boy Color, 2 juegos', exact: true })).toBeVisible()
 
   await entrar(page, 'Game Boy y Game Boy Color')
@@ -2561,6 +2561,23 @@ test('PlayStation: BIOS propia opcional en Ajustes, solo de 512 KB (v0.37.0)', a
   await expect(page.getByTestId('bios')).toContainText('La libre del núcleo')
 })
 
+test('Neo Geo: BIOS en Ajustes, solo el neogeo.zip, y se puede quitar (v0.53.0)', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Ajustes' }).click()
+  await page.getByRole('button', { name: /BIOS de PlayStation y Neo Geo/ }).click()
+  await expect(page.getByTestId('bios-neogeo')).toContainText('Sin BIOS')
+  // Un juego no es la BIOS
+  await page.getByTestId('selector-bios-neogeo').setInputFiles({ name: 'beast.zip', mimeType: 'application/zip', buffer: readFileSync(rom('prueba-neogeo.zip')) })
+  await expect(page.getByText(/No es la BIOS de Neo Geo/)).toBeVisible()
+  await page.getByTestId('selector-bios-neogeo').setInputFiles({ name: 'neogeo.zip', mimeType: 'application/zip', buffer: readFileSync(rom('prueba-neogeo-bios.zip')) })
+  await expect(page.getByText(/BIOS de Neo Geo añadida/)).toBeVisible()
+  await expect(page.getByTestId('bios-neogeo')).toContainText('neogeo.zip')
+  await page.getByRole('button', { name: 'Quitar la BIOS de Neo Geo' }).click()
+  await page.waitForTimeout(500)
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Quitar', exact: true }).click()
+  await expect(page.getByTestId('bios-neogeo')).toContainText('Sin BIOS')
+})
+
 test('en vertical, L y R no pisan guardar, cargar, el menú, el avance rápido, la cruceta ni los botones (v0.38.0)', async ({ page, browserName }) => {
   await page.goto('/')
   const casos = [
@@ -3341,4 +3358,68 @@ test('PlayStation: trucos por el código del disco, los de juegos de rol primero
   await page.getByRole('button', { name: 'Volver al menú' }).click()
   await page.getByRole('button', { name: 'Seguir jugando' }).click()
   await expect.poll(() => tono(page), { timeout: 10_000 }).toBe('azul')
+})
+
+test('Neo Geo: BIOS desde la biblioteca, juego por el nombre del ZIP, A, B, C y D en arco y la tarjeta de memoria se guarda (v0.53.0)', async ({ page }) => {
+  // La BIOS y el juego de prueba son propios: van también a la carpeta de romsets modificados del núcleo,
+  // que no mira su contenido (solo nombres y tamaños)
+  await page.addInitScript(() => localStorage.setItem('puchiemulator-neogeo-pruebas', '1'))
+  await page.goto('/')
+  const juego = readFileSync(rom('prueba-neogeo.zip'))
+  // Un ZIP de Neo Geo con un nombre que el núcleo no conoce no se añade, y lo dice
+  await selector(page).setInputFiles({ name: 'mi juego.zip', mimeType: 'application/zip', buffer: juego })
+  await expect(page.getByText(/tiene que llamarse como el juego, por ejemplo mslug\.zip/)).toBeVisible()
+  await page.getByRole('button', { name: 'Vale' }).click()
+  // Con su nombre, sí: sale con el nombre completo del juego
+  await selector(page).setInputFiles({ name: 'beast.zip', mimeType: 'application/zip', buffer: juego })
+  await expect(page.getByText(/Juego añadido a Neo Geo/)).toBeVisible()
+  await entrar(page, 'Neo Geo')
+  const boton = page.getByRole('button', { name: /^Shadow of the Beast \(Neo Geo demo\), Neo Geo/ }).first()
+  // Sin BIOS no se puede abrir, y lo dice
+  await boton.click()
+  await expect(page.getByText(/Falta la BIOS de Neo Geo/)).toBeVisible({ timeout: 15_000 })
+  await page.getByRole('button', { name: /Volver|Salir|Cerrar/ }).first().click()
+
+  // La BIOS, elegida con «+» como un juego más, se guarda como BIOS
+  await page.locator('.capa:not(.fondo)').getByTestId('selector').setInputFiles({ name: 'neogeo.zip', mimeType: 'application/zip', buffer: readFileSync(rom('prueba-neogeo-bios.zip')) })
+  await expect(page.getByText(/BIOS de Neo Geo guardada/)).toBeVisible()
+  await page.getByRole('button', { name: /^Shadow of the Beast \(Neo Geo demo\), Neo Geo/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 15_000 })
+  await expect(page.getByTestId('juego')).toHaveAttribute('data-tema', 'recreativa')
+
+  // A, B, C y D en arco, subiendo hacia la derecha; sin L ni R
+  const mando = page.getByTestId('mando')
+  const caja = async (n: string) => (await mando.getByRole('button', { name: n, exact: true }).boundingBox())!
+  const [a, b, c, d] = [await caja('A'), await caja('B'), await caja('C'), await caja('D')]
+  expect(a.x).toBeLessThan(b.x)
+  expect(b.x).toBeLessThan(c.x)
+  expect(c.x).toBeLessThan(d.x)
+  expect(d.y).toBeLessThan(c.y)
+  expect(c.y).toBeLessThan(b.y)
+  expect(b.y).toBeLessThan(a.y)
+  await expect(mando.getByRole('button', { name: 'L', exact: true })).toHaveCount(0)
+
+  // Azul al arrancar; con A, verde y la marca en la tarjeta de memoria
+  await expect.poll(() => tono(page), { timeout: 10_000 }).toBe('azul')
+  await pulsar(page, 'A')
+  await expect.poll(() => tono(page)).toBe('verde')
+  await page.mouse.up()
+  await page.waitForTimeout(1500)
+
+  // La tarjeta de memoria se guarda con la partida: desde el principio, rojo
+  await page.reload()
+  await entrar(page, 'Neo Geo')
+  await page.getByRole('button', { name: /Opciones de/ }).click()
+  await page.getByRole('button', { name: /^(Jugar|Arrancar el juego desde el principio)$/ }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 15_000 })
+  await expect.poll(() => tono(page), { timeout: 10_000 }).toBe('rojo')
+  await expect
+    .poll(() => page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? ''))
+    .toMatch(/Juego abierto.{0,40}neogeo/)
+  // Estados: guardar y cargar rápido
+  await page.getByRole('button', { name: 'Guardar rápido', exact: true }).click()
+  await expect(page.getByText('Guardado rápido', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Cargar rápido' }).click()
+  await expect(page.getByText('Guardado rápido cargado')).toBeVisible()
+  await expect.poll(() => tono(page)).toBe('rojo')
 })

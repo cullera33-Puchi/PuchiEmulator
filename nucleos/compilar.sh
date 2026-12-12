@@ -31,6 +31,9 @@ PSX_REPO="https://github.com/libretro/pcsx_rearmed.git"
 PSX_COMMIT="7b0e8f8fadfbce3d170d195b9d9eecaabfa08c8e"
 N64_REPO="https://github.com/libretro/mupen64plus-libretro-nx.git"
 N64_COMMIT="15bada85906593376e8fd697f1b0b3af3a20f512"
+# FinalBurn Neo, solo con Neo Geo (v0.53.0). Licencia no comercial, como Snes9x
+FBNEO_REPO="https://github.com/libretro/FBNeo.git"
+FBNEO_COMMIT="9ca62cec02f6b9a59213bfb510ab42951c1d27a3"
 ZLIB_REPO="https://github.com/madler/zlib.git"
 ZLIB_COMMIT="51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf"
 
@@ -247,6 +250,34 @@ compilar_psx() {
 	compilar_zlib
 	ENLACE_EXTRA="-lworkerfs.js" \
 		enlazar psx emcc "$TRABAJO/psx_libretro.a" "$TRABAJO/zlib.a"
+}
+
+compilar_fbneo() {
+	# Neo Geo (v0.53.0): FinalBurn Neo con solo sus piezas de Neo Geo (SUBSET=neogeo, su propio
+	# Makefile.neogeo). Lee el juego por su ruta: el ZIP con el nombre del romset y la BIOS
+	# (neogeo.zip) en /sistema. Con su zlib (EXTERNAL_ZLIB=0): el de los «ports» se descarga aparte.
+	# REGEN_HEADERS=1 rehace la lista de juegos solo con los de Neo Geo (con perl y gcc del sistema)
+	traer "$FBNEO_REPO" "$FBNEO_COMMIT" "$TRABAJO/fbneo"
+	git -C "$TRABAJO/fbneo" checkout -q -- .
+	# Parche de la partida (nucleos/fbneo_partida.patch): la NVRAM y la tarjeta de memoria, como memoria
+	# de partida de libretro, para guardarlas en cuanto cambian (el núcleo solo las escribía al cerrar)
+	git -C "$TRABAJO/fbneo" apply "$RAIZ/nucleos/fbneo_partida.patch"
+	(cd "$TRABAJO/fbneo/src/burner/libretro" && emmake make platform=emscripten SUBSET=neogeo EXTERNAL_ZLIB=0 clean >/dev/null &&
+		emmake make platform=emscripten SUBSET=neogeo EXTERNAL_ZLIB=0 REGEN_HEADERS=1 -j"$(nproc)" >/dev/null 2>&1)
+	cp "$TRABAJO/fbneo/src/burner/libretro/fbneo_neogeo_libretro_emscripten.bc" "$TRABAJO/fbneo_libretro.a"
+	# Las funciones de ficheros de libretro-common (rfopen y compañía), de su propia copia, como Genesis
+	local obj="$TRABAJO/fbneo-extra"
+	rm -rf "$obj" && mkdir -p "$obj"
+	local comun="$TRABAJO/fbneo/src/burner/libretro/libretro-common"
+	for f in compat/compat_strl.c compat/compat_posix_string.c compat/compat_strcasestr.c compat/fopen_utf8.c \
+		encodings/encoding_utf.c file/file_path.c file/file_path_io.c streams/file_stream.c \
+		streams/file_stream_transforms.c string/stdstring.c time/rtime.c vfs/vfs_implementation.c file/retro_dirent.c; do
+		[ -f "$comun/$f" ] || continue
+		emcc -O2 -c "$comun/$f" -I"$comun/include" -o "$obj/$(echo "$f" | tr / _ | sed 's/\.c$/.o/')"
+	done
+	rm -f "$TRABAJO/fbneo_extra.a"
+	emar rcs "$TRABAJO/fbneo_extra.a" "$obj"/*.o
+	enlazar fbneo em++ "$TRABAJO/fbneo_libretro.a" "$TRABAJO/fbneo_extra.a"
 }
 
 for nucleo in ${@:-mgba snes9x melonds fceumm genesis}; do

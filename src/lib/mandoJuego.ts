@@ -117,7 +117,7 @@ export function mandoDe(mandos: Ajustes['mandos'], juegoId: string, sistema: Sis
   const guardado = mandos[juegoId] ?? {}
   return {
     // Nintendo 64 no tiene mando para juegos de rol: su disposición es fija
-    jrpg: SISTEMAS[sistema].n64 ? false : (guardado.jrpg ?? base.jrpg),
+    jrpg: SISTEMAS[sistema].n64 || SISTEMAS[sistema].neogeo ? false : (guardado.jrpg ?? base.jrpg),
     menu: guardado.menu && menusDe(sistema).includes(guardado.menu) ? guardado.menu : base.menu,
     correr: guardado.correr && correrDe(sistema).includes(guardado.correr) ? guardado.correr : base.correr,
     direcciones: guardado.direcciones === 4 ? 4 : 8,
@@ -149,6 +149,8 @@ export const ETIQUETAS_SEIS: Partial<Record<NombreBoton, string>> = { Y: 'A', B:
 export function botonesTurbo(sistema: Sistema, seis = false): NombreBoton[] {
   const info = SISTEMAS[sistema]
   if (info.n64) return ['A', 'B', 'Z', 'L', 'R']
+  // Neo Geo (v0.53.0): A, B, C y D, que son B, A, Y y X de libretro
+  if (info.neogeo) return ['B', 'A', 'Y', 'X']
   if (info.tresBotones && seis) return ['Y', 'B', 'A', 'L', 'X', 'R']
   return [
     ...(info.tresBotones ? (['Y'] as NombreBoton[]) : []),

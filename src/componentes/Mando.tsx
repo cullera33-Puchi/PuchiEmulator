@@ -29,6 +29,8 @@ interface Props {
   tres?: boolean
   /** Mega Drive con el mando de seis botones (v0.52.2): X, Y y Z encima de A, B y C, y Mode en Select */
   seis?: boolean
+  /** Neo Geo (v0.53.0): A, B, C y D en arco (B, A, Y y X de libretro) */
+  neogeo?: boolean
   /** Nombre de cada botón en la consola (Mega Drive, Master System) */
   etiquetas?: Partial<Record<'A' | 'B' | 'X' | 'Y' | 'START', string>>
   /** Sin Select (Sega) */
@@ -129,6 +131,14 @@ const SIMBOLOS_PSX: [NombreBoton, string, string, ReactNode][] = [
 ]
 
 /** Botones C de Nintendo 64, en cruz encima de A y B */
+/** Neo Geo (v0.53.0): botón de libretro, clase y letra en la consola */
+const NEOGEO: [NombreBoton, string, string][] = [
+  ['B', 'ng-a', 'A'],
+  ['A', 'ng-b', 'B'],
+  ['Y', 'ng-c', 'C'],
+  ['X', 'ng-d', 'D'],
+]
+
 const BOTONES_C: [NombreBoton, string, string, typeof ChevronUp][] = [
   ['C_ARRIBA', 'c-arriba', 'C arriba', ChevronUp],
   ['C_IZQUIERDA', 'c-izquierda', 'C izquierda', ChevronLeft],
@@ -136,7 +146,7 @@ const BOTONES_C: [NombreBoton, string, string, typeof ChevronUp][] = [
   ['C_ABAJO', 'c-abajo', 'C abajo', ChevronDown],
 ]
 
-export function Mando({ hombros, cuatro, alCambiar, alToque, tactil, jrpg, cuatroDirecciones, correr, turbo = 0, colocaciones, orientacion = 'vertical', editando, tres, seis, etiquetas, sinSelect, n64, psx, palancasPsx }: Props) {
+export function Mando({ hombros, cuatro, alCambiar, alToque, tactil, jrpg, cuatroDirecciones, correr, turbo = 0, colocaciones, orientacion = 'vertical', editando, tres, seis, neogeo, etiquetas, sinSelect, n64, psx, palancasPsx }: Props) {
   // Lo que pone en cada botón: el nombre de la consola o, si no, el de libretro
   const nombre = (b: 'A' | 'B' | 'X' | 'Y' | 'START') => etiquetas?.[b] ?? (b === 'START' ? 'Start' : b)
   // Atributos de cada pieza: su nombre (para el editor) y, si se ha movido, su sitio y su tamaño
@@ -407,6 +417,16 @@ export function Mando({ hombros, cuatro, alCambiar, alToque, tactil, jrpg, cuatr
           <span data-boton="A" className="control a" role="button" aria-label="A">
             A
           </span>
+        </div>
+      ) : neogeo ? (
+        // Neo Geo (v0.53.0): A, B, C y D en arco, subiendo hacia la derecha; cada uno con su color en el
+        // tema Recreativa. FinalBurn Neo los lee por su sitio: A y B abajo (B y A de libretro), C y D arriba
+        <div className="botones-accion neogeo" {...pieza('botones')}>
+          {NEOGEO.map(([b, clase, letra]) => (
+            <span key={b} data-boton={b} className={`control ${clase}`} role="button" aria-label={letra}>
+              {letra}
+            </span>
+          ))}
         </div>
       ) : jrpg ? (
         <div className="botones-accion jrpg" {...pieza('botones')}>

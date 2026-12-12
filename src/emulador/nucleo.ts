@@ -2,7 +2,7 @@
  * Envoltorio de un núcleo compilado a WebAssembly (public/nucleos/<nombre>.js y .wasm), con las
  * funciones del puente de nucleos/puente.c.
  */
-import type { NombreNucleo } from '../lib/sistemas'
+import { romsetNeoGeo, type NombreNucleo } from '../lib/sistemas'
 
 interface Modulo {
   HEAPU8: Uint8Array
@@ -58,6 +58,7 @@ interface Modulo {
     readFile(ruta: string): Uint8Array
     analyzePath(ruta: string): { exists: boolean }
     readdir(ruta: string): string[]
+    unlink(ruta: string): void
     mount(tipo: unknown, opciones: { files: File[] }, ruta: string): void
     filesystems: { WORKERFS?: unknown }
   }
@@ -214,6 +215,20 @@ export const OPCIONES: Record<NombreNucleo, Record<string, string>> = {
     pcsx_rearmed_frameskip_type: 'disabled',
     pcsx_rearmed_memcard1: 'libretro',
   },
+  // Neo Geo (v0.53.0): la BIOS de la consola de casa (AES, decisión del usuario), la tarjeta de memoria
+  // de cada juego (la app la guarda con la partida, nucleos/fbneo_partida.patch) y sin la carpeta de
+  // romsets modificados, que solo usan las pruebas
+  fbneo: {
+    'fbneo-neogeo-mode': 'AES_EUR',
+    'fbneo-memcard-mode': 'per-game',
+    'fbneo-allow-patched-romsets': 'disabled',
+    'fbneo-hiscores': 'disabled',
+    'fbneo-frameskip-type': 'disabled',
+    // A 60 Hz en lugar de los 59,19 de la Neo Geo: así va al pulso de la pantalla, con el movimiento
+    // regular (a 59,19 la diferencia pasa del 1,2 % y el juego iría por tiempo, con algún tirón). El
+    // juego va un 1,4 % más rápido, que no se nota
+    'fbneo-force-60hz': 'enabled',
+  },
 }
 
 /** Núcleos que dibujan ellos mismos con WebGL 2 (v0.32.0): la imagen está en su lienzo */
@@ -225,6 +240,16 @@ const C_ABAJO = 1 << 17
 const C_IZQUIERDA = 1 << 18
 const C_DERECHA = 1 << 19
 const PALANCA_MAX = 0x7fff
+
+/**
+ * Neo Geo (v0.53.0): FinalBurn Neo lleva Select del mando de la consola de casa en L3 (el Select de
+ * libretro es la moneda de la recreativa). Select de la app pulsa los dos: sirve en los dos modos
+ */
+export function aNeoGeo(mascara: number): number {
+  const SELECT = 1 << 2
+  const L3 = 1 << 14
+  return mascara & SELECT ? mascara | L3 : mascara
+}
 
 /**
  * Botones de la app a los del núcleo de Nintendo 64: su A es la B de libretro y su B, la Y. Los botones
@@ -348,7 +373,28 @@ export class Nucleo {
   }
 
   /** Carga el juego. La partida se pasa aquí porque algunos núcleos la leen de un fichero al cargar. */
-  cargarJuego(rom: Uint8Array, extension: string, partida?: { datos: Uint8Array; rtc?: Uint8Array }): boolean {
+  cargarJuego(rom: Uint8Array, extension: string, partida?: { datos: Uint8Array; rtc?: Uint8Array }, nombreFichero?: string): boolean {
+    // Neo Geo (v0.53.0): FinalBurn Neo reconoce el juego por el nombre del ZIP y lo lee por su ruta. El
+    // núcleo copia las ROMs a su memoria al cargar: después el ZIP se borra, para no tenerlo dos veces
+    if (this.nombre === 'fbneo' && this.m.FS) {
+      const ruta = `/juegos/${romsetNeoGeo(nombreFichero ?? 'juego.zip')}.zip`
+      this.m.FS.mkdirTree('/juegos')
+      this.m.FS.writeFile(ruta, rom)
+      const r = this.texto(ruta)
+      const ok = this.llamar(() => this.resultado(this.m._pf_cargar_ruta!(r))) === 1
+      this.m._free(r)
+      // También el del juego original de las versiones (en /sistema): solo se lee al cargar. La BIOS se
+      // queda: el núcleo la vuelve a leer si cambia de BIOS
+      const sueltos = [ruta, ...this.m.FS.readdir('/sistema').filter((n) => n.endsWith('.zip') && n !== 'neogeo.zip').map((n) => `/sistema/${n}`)]
+      for (const f of sueltos) {
+        try {
+          this.m.FS.unlink(f)
+        } catch {
+          /* sin el fichero, nada */
+        }
+      }
+      return ok
+    }
     const fichero = PARTIDA_EN_FICHERO[this.nombre]
     if (fichero && this.m.FS) {
       this.m.FS.mkdirTree(fichero.slice(0, fichero.lastIndexOf('/')))
@@ -458,8 +504,10 @@ export class Nucleo {
   /** Deja un fichero en /sistema, donde el núcleo busca la BIOS (PlayStation, v0.37.0) */
   escribirSistema(nombre: string, datos: Uint8Array): void {
     if (!this.m.FS) return
-    this.m.FS.mkdirTree('/sistema')
-    this.m.FS.writeFile(`/sistema/${nombre}`, datos)
+    // Con carpeta dentro (Neo Geo en las pruebas, v0.53.0: fbneo/patched/neogeo.zip)
+    const ruta = `/sistema/${nombre}`
+    this.m.FS.mkdirTree(ruta.slice(0, ruta.lastIndexOf('/')))
+    this.m.FS.writeFile(ruta, datos)
   }
 
   /** El iPhone se ha llevado el contexto de WebGL */
@@ -487,7 +535,7 @@ export class Nucleo {
       this.m._pf_analogico(1, x, y)
       this.cAntes = c
     }
-    this.m._pf_botones(this.nombre === 'n64' ? aN64(mascara) : mascara)
+    this.m._pf_botones(this.nombre === 'n64' ? aN64(mascara) : this.nombre === 'fbneo' ? aNeoGeo(mascara) : mascara)
   }
 
   private cAntes = 0

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Genera las ROMs de prueba de tests/fixtures (prueba.gba, prueba.gb, prueba.sfc, prueba.nds, prueba.nes, prueba.md, prueba.sms, prueba.gg, prueba.z64, prueba.zip y el CD de PlayStation: prueba-psx.bin y .cue, y prueba-psx.chd, y prueba-psx-2.bin, un segundo disco).
+"""Genera las ROMs de prueba de tests/fixtures (prueba.gba, prueba.gb, prueba.sfc, prueba.nds, prueba.nes, prueba.md, prueba.sms, prueba.gg, prueba.z64, prueba.zip, el CD de PlayStation: prueba-psx.bin y .cue, y prueba-psx.chd, y prueba-psx-2.bin, un segundo disco, y la Neo Geo: prueba-neogeo.zip y su BIOS, prueba-neogeo-bios.zip).
 
 Son programas propios y mínimos, sin código ni gráficos de Nintendo: pintan la pantalla de un
 color y cambian de color mientras se pulsa A. Sirven para comprobar imagen, botones y partida guardada
@@ -606,6 +606,101 @@ def psx_bin(segundo: bool = False) -> bytes:
 PSX_CUE = 'FILE "prueba-psx.bin" BINARY\r\n  TRACK 01 MODE2/2352\r\n    INDEX 01 00:00:00\r\n'
 
 
+# Neo Geo (v0.53.0). FinalBurn Neo reconoce el juego por el nombre del ZIP y el de sus ficheros, y
+# exige la BIOS (neogeo.zip). Con su opción de romsets modificados (carpeta fbneo/patched del sistema)
+# no mira el contenido, solo los nombres y los tamaños: la BIOS y el juego de prueba llevan código
+# propio. Toda la prueba está en la BIOS (68000, ensamblada a mano): pinta el fondo de azul, o de rojo
+# si la tarjeta de memoria ya tiene la marca 0x5A; con A, de verde, y escribe la marca en la tarjeta.
+# El juego (los nombres y tamaños de un romset casero de demostración que trae FinalBurn Neo) va a ceros.
+NEOGEO_JUEGO = 'beast'
+NEOGEO_FICHEROS_JUEGO = [('2002-p1.bin', 0x80000), ('2002-s1.bin', 0x20000), ('2002-c1.bin', 0x80000),
+                         ('2002-c2.bin', 0x80000), ('nnp-m1.rom', 0x10000), ('nnp-v1.rom', 0x80000)]
+
+
+def _neogeo_codigo() -> bytes:
+    """Código de la BIOS de prueba en 0xC00800, en el orden de bytes del 68000 (big endian)."""
+    p: list = [
+        ('w', 0x46FC), ('w', 0x2700),                       # move.w #$2700,sr        sin interrupciones
+        ('w', 0x1039), ('l', 0x00800001),                   # move.b ($800001).l,d0   tarjeta de memoria
+        ('w', 0x0C00), ('w', 0x005A),                       # cmpi.b #$5A,d0
+        ('b', 0x66, 'azul'),                                # bne.s  azul
+        ('w', 0x3E3C), ('w', 0x0F00),                       # move.w #$0F00,d7        rojo
+        ('b', 0x60, 'bucle'),                               # bra.s  bucle
+        'azul',
+        ('w', 0x3E3C), ('w', 0x000F),                       # move.w #$000F,d7        azul
+        'bucle',
+        ('w', 0x13C0), ('l', 0x00300001),                   # move.b d0,($300001).l   perro guardián
+        ('w', 0x1039), ('l', 0x00300000),                   # move.b ($300000).l,d0   mando 1 (a 0 = pulsado)
+        ('w', 0x0800), ('w', 0x0004),                       # btst   #4,d0            A
+        ('b', 0x66, 'sin_a'),                               # bne.s  sin_a
+        ('w', 0x13FC), ('w', 0x005A), ('l', 0x00800001),    # move.b #$5A,($800001).l marca en la tarjeta
+        ('w', 0x33FC), ('w', 0x00F0), ('l', 0x00401FFE),    # move.w #$00F0,($401FFE).l  fondo verde
+        ('b', 0x60, 'bucle'),                               # bra.s  bucle
+        'sin_a',
+        ('w', 0x33C7), ('l', 0x00401FFE),                   # move.w d7,($401FFE).l   fondo azul o rojo
+        ('b', 0x60, 'bucle'),                               # bra.s  bucle
+        'rte',
+        ('w', 0x4E73),                                      # rte
+    ]
+    etiquetas = {}
+    pos = 0
+    for x in p:
+        if isinstance(x, str):
+            etiquetas[x] = pos
+        else:
+            pos += {'w': 2, 'l': 4, 'b': 2}[x[0]]
+    salida = bytearray()
+    for x in p:
+        if isinstance(x, str):
+            continue
+        if x[0] == 'w':
+            salida += x[1].to_bytes(2, 'big')
+        elif x[0] == 'l':
+            salida += x[1].to_bytes(4, 'big')
+        else:
+            desp = etiquetas[x[2]] - (len(salida) + 2)
+            salida += bytes([x[1], desp & 0xFF])
+    return bytes(salida), 0x800 + etiquetas['rte']
+
+
+def neogeo_bios_68k() -> bytes:
+    """BIOS de 128 KB: vectores (pila y arranque en 0xC00800, el resto a un RTE) y el código."""
+    codigo, rte = _neogeo_codigo()
+    rom = bytearray(0x20000)
+    rom[0:4] = (0x0010F300).to_bytes(4, 'big')
+    rom[4:8] = (0x00C00800).to_bytes(4, 'big')
+    for v in range(2, 256):
+        rom[v * 4:v * 4 + 4] = (0x00C00000 + rte).to_bytes(4, 'big')
+    rom[0x800:0x800 + len(codigo)] = codigo
+    # Los programas del 68000 de la Neo Geo van con los bytes de cada palabra cambiados de orden
+    for i in range(0, len(rom), 2):
+        rom[i], rom[i + 1] = rom[i + 1], rom[i]
+    return bytes(rom)
+
+
+def neogeo_bios_zip() -> bytes:
+    import io
+    z80 = bytearray(0x20000)
+    z80[0:2] = bytes([0x18, 0xFE])  # jr $: el procesador de sonido se queda quieto
+    datos = io.BytesIO()
+    with zipfile.ZipFile(datos, 'w', zipfile.ZIP_DEFLATED) as z:
+        # La misma BIOS de prueba para la recreativa (sp-s3.sp1) y la consola de casa (neo-epo.bin)
+        z.writestr('sp-s3.sp1', neogeo_bios_68k())
+        z.writestr('neo-epo.bin', neogeo_bios_68k())
+        z.writestr('sm1.sm1', bytes(z80))
+        z.writestr('sfix.sfix', bytes(0x20000))
+    return datos.getvalue()
+
+
+def neogeo_juego_zip() -> bytes:
+    import io
+    datos = io.BytesIO()
+    with zipfile.ZipFile(datos, 'w', zipfile.ZIP_DEFLATED) as z:
+        for nombre, tam in NEOGEO_FICHEROS_JUEGO:
+            z.writestr(nombre, bytes(tam))
+    return datos.getvalue()
+
+
 def main() -> None:
     SALIDA.mkdir(parents=True, exist_ok=True)
     (SALIDA / 'prueba.gba').write_bytes(gba())
@@ -631,6 +726,8 @@ def main() -> None:
     with zipfile.ZipFile(SALIDA / 'prueba.zip', 'w', zipfile.ZIP_DEFLATED) as z:
         z.writestr('LEEME.txt', 'ROM de prueba comprimida')
         z.writestr('Prueba comprimida.gba', gba())
+    (SALIDA / 'prueba-neogeo-bios.zip').write_bytes(neogeo_bios_zip())
+    (SALIDA / 'prueba-neogeo.zip').write_bytes(neogeo_juego_zip())
     print('ROMs de prueba en', SALIDA)
 
 

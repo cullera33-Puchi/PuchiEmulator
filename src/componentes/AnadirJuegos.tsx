@@ -38,10 +38,18 @@ export function useAnadirJuegos(alTerminar: () => void | Promise<void>, desde?: 
     // PlayStation (v0.47.0): discos añadidos a un juego que ya estaba y discos que faltan
     const juntados: string[] = []
     const faltan: string[] = []
+    // Neo Geo (v0.53.0): BIOS guardada, ZIP con un nombre que el núcleo no conoce y versiones de un juego
+    // que necesitan también el ZIP del original
+    let biosNeoGeo = false
+    const motivos: string[] = []
+    const necesitan: string[] = []
     const contar = (r: ResultadoAnadir, nombre: string) => {
-      if (r.tipo === 'nuevo') {
+      if (r.tipo === 'bios') biosNeoGeo = true
+      else if (r.tipo === 'no-reconocido' && r.motivo) motivos.push(`«${nombre}» no se ha añadido: ${r.motivo}`)
+      else if (r.tipo === 'nuevo') {
         nuevos++
         consolas.add(consolaDe(r.juego.sistema))
+        if (r.necesita) necesitan.push(`«${r.juego.nombre}» necesita también el juego original (${r.necesita}.zip): añádelo a Neo Geo`)
         if (r.faltan?.length) faltan.push(`a «${r.juego.nombre}» le ${r.faltan.length === 1 ? 'falta' : 'faltan'} ${discosTexto(r.faltan)}`)
       } else if (r.tipo === 'juntado') {
         juntados.push(`${r.anadidos.length === 1 ? 'Disco' : 'Discos'} ${enumerar(r.anadidos)} ${r.anadidos.length === 1 ? 'añadido' : 'añadidos'} a «${r.juego.nombre}»`)
@@ -167,6 +175,8 @@ export function useAnadirJuegos(alTerminar: () => void | Promise<void>, desde?: 
       partes.push((nuevos === 1 ? 'Juego añadido' : plural(nuevos, 'juego añadido', 'juegos añadidos')) + destino)
     }
     partes.push(...juntados)
+    if (biosNeoGeo) partes.push('BIOS de Neo Geo guardada: ya puedes jugar a sus juegos')
+    partes.push(...necesitan, ...motivos)
     if (repetidos) partes.push(repetidos === 1 ? 'uno ya estaba en la biblioteca' : `${repetidos} ya estaban en la biblioteca`)
     if (sinEspacio) partes.push('no queda espacio en el iPhone para el disco')
     else if (fallidos.length) partes.push(fallidos.length === 1 ? `«${fallidos[0]}» no es un juego que se pueda abrir` : `${fallidos.length} ficheros no se han reconocido`)
@@ -177,7 +187,7 @@ export function useAnadirJuegos(alTerminar: () => void | Promise<void>, desde?: 
       return
     }
     // Con discos que faltan, el aviso dura más (12 s) y se cierra con «Vale»
-    avisar(texto.charAt(0).toUpperCase() + texto.slice(1), faltan.length ? { texto: 'Vale', fn: () => undefined } : undefined)
+    avisar(texto.charAt(0).toUpperCase() + texto.slice(1), faltan.length || necesitan.length || motivos.length ? { texto: 'Vale', fn: () => undefined } : undefined)
     // Carátulas de los nuevos, por detrás
     if (nuevos && leerAjustes().caratulasAuto) {
       const r = await buscarCaratulasPendientes()

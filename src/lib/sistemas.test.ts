@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { zipSync } from 'fflate'
 import { describe, expect, it } from 'vitest'
-import { detectarSistema, leerRom, nombreDesdeFichero, tituloInterno } from './sistemas'
+import { detectarSistema, esBiosNeoGeo, esRomsetNeoGeo, leerRom, nombreDesdeFichero, romsetNeoGeo, tituloInterno } from './sistemas'
 
 const fixture = (n: string) => new Uint8Array(readFileSync(new URL(`../../tests/fixtures/${n}`, import.meta.url)))
 
@@ -125,5 +125,40 @@ describe('nombres', () => {
     const conCabecera = new Uint8Array(512 + 32768)
     conCabecera.set(fixture('prueba.sfc'), 512)
     expect(tituloInterno(conCabecera, 'snes')).toBe('PUCHIPRUEBA')
+  })
+})
+
+describe('Neo Geo (v0.53.0)', () => {
+  const zip = (ficheros: Record<string, number>) => zipSync(Object.fromEntries(Object.entries(ficheros).map(([n, t]) => [n, new Uint8Array(t)])))
+
+  it('reconoce los romsets por los nombres de dentro, sin descomprimir, y guarda el ZIP entero', () => {
+    expect(esRomsetNeoGeo(['201-p1.p1', '201-s1.s1', '201-m1.m1', '201-v1.v1', '201-c1.c1', '201-c2.c2'])).toBe(true)
+    expect(esRomsetNeoGeo(['242-pn1.p1', '242-p2.sp2', '242-c1.c1', '242-m1.m1'])).toBe(true)
+    expect(esRomsetNeoGeo(['2002-p1.bin', '2002-s1.bin', '2002-c1.bin', 'nnp-m1.rom'])).toBe(true)
+    expect(esRomsetNeoGeo(['neo2048.p1', 'fixlayer.s1', 'logo.c1', 'sounddriver.m1'])).toBe(true)
+    // Un juego de otra consola en un ZIP no lo es
+    expect(esRomsetNeoGeo(['Pokemon (S).gba', 'LEEME.txt'])).toBe(false)
+    const bytes = zip({ 'mslug/201-p1.p1': 16, '201-c1.c1': 16, '201-m1.m1': 16 })
+    const r = leerRom(bytes, 'mslug.zip')
+    expect(r?.sistema).toBe('neogeo')
+    expect(r?.bytes).toBe(bytes)
+    expect(r?.biosNeoGeo).toBeUndefined()
+  })
+
+  it('reconoce la BIOS (neogeo.zip) por la del Z80, la de los textos y una del 68000', () => {
+    expect(esBiosNeoGeo(['sp-s2.sp1', 'sm1.sm1', 'sfix.sfix', '000-lo.lo'])).toBe(true)
+    expect(esBiosNeoGeo(['neo-epo.bin', 'sm1.sm1', 'sfix.sfix'])).toBe(true)
+    expect(esBiosNeoGeo(['uni-bios_4_0.rom', 'sm1.sm1', 'sfix.sfix'])).toBe(true)
+    expect(esBiosNeoGeo(['sm1.sm1', 'sfix.sfix'])).toBe(false)
+    const r = leerRom(zip({ 'sp-s3.sp1': 16, 'sm1.sm1': 16, 'sfix.sfix': 16 }), 'neogeo.zip')
+    expect(r?.biosNeoGeo).toBe(true)
+  })
+
+  it('el romset es el nombre del ZIP en minúsculas, sin las copias de Archivos', () => {
+    expect(romsetNeoGeo('mslug.zip')).toBe('mslug')
+    expect(romsetNeoGeo('KOF98.ZIP')).toBe('kof98')
+    expect(romsetNeoGeo('juegos/garou 2.zip')).toBe('garou')
+    expect(romsetNeoGeo('2020bb.zip')).toBe('2020bb')
+    expect(romsetNeoGeo('samsho2 (1).zip')).toBe('samsho2')
   })
 })

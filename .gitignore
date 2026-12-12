@@ -37,6 +37,9 @@ playwright-report
 !tests/fixtures/prueba.sms
 !tests/fixtures/prueba.gg
 !tests/fixtures/prueba.zip
+# Neo Geo (v0.53.0): el juego y la BIOS de prueba propios
+!tests/fixtures/prueba-neogeo.zip
+!tests/fixtures/prueba-neogeo-bios.zip
 # Discos de PlayStation y BIOS (v0.37.0): solo el CD de prueba propio
 *.bin
 *.cue

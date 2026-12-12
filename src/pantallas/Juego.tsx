@@ -37,6 +37,7 @@ import { bitCorrer, cambiarMandoJuego, claveImagen, controlesDe, extrasJrpg, man
 import { esLibro, type PrincipalDS } from '../emulador/pantallasDS'
 import { MiniaturaDS } from '../componentes/MiniaturaDS'
 import { alAbrir } from '../lib/biblioteca'
+import { ficherosNeoGeo, pruebasNeoGeo } from '../lib/neogeo'
 import { estadoSueno, MINUTOS_SUENO, textoRestante } from '../lib/sueno'
 
 interface Props {
@@ -254,6 +255,8 @@ export function Juego({ id, reanudar, alSalir }: Props) {
       try {
         const t0 = performance.now()
         const [juego, rom, bios] = await Promise.all([leerJuego(id), leerRomGuardada(id), leerBiosPsx()])
+        // Neo Geo (v0.53.0): la BIOS (obligatoria) y, en las versiones de otro juego, el ZIP del original
+        const neogeo = juego?.sistema === 'neogeo' ? await ficherosNeoGeo(juego) : undefined
         const msLeer = Math.round(performance.now() - t0)
         const preparado = !!juego && (preparadoEnHilo(SISTEMAS[juego.sistema].nucleo) || nucleoPreparado(SISTEMAS[juego.sistema].nucleo))
         // Los discos (PlayStation) no tienen ROM guardada: los abre el motor desde los ficheros de la app
@@ -278,7 +281,7 @@ export function Juego({ id, reanudar, alSalir }: Props) {
             rom,
             estadoInicial,
             // BIOS de PlayStation del usuario, si la ha añadido (v0.37.0); si no, la libre del núcleo
-            sistema: juego.sistema === 'psx' && bios ? [{ nombre: nombreBiosPsx(ajustesRef.current.biosPsx?.nombre), datos: bios }] : undefined,
+            sistema: juego.sistema === 'psx' && bios ? [{ nombre: nombreBiosPsx(ajustesRef.current.biosPsx?.nombre), datos: bios }] : neogeo,
             lienzo: lienzo.current!,
             reanudar: desdeAuto,
             // Al reabrir, el tiempo sigue en la misma partida de las estadísticas (v0.51.8)
@@ -297,6 +300,9 @@ export function Juego({ id, reanudar, alSalir }: Props) {
               // PlayStation (v0.38.0): L1, R1 y Select a la vez hacen de botón ANALOG del DualShock; y la
               // resolución, la de la consola o el doble en 3D (v0.50.0)
               ...(juego.sistema === 'psx' ? { pcsx_rearmed_analog_combo: 'l1+r1+select', ...opcionesPsx(c.resolucionPsx) } : {}),
+              // Neo Geo en las pruebas (v0.53.0): la BIOS y el juego de prueba propios, con los nombres y
+              // tamaños de los de verdad, desde la carpeta de romsets modificados (el núcleo no mira su contenido)
+              ...(juego.sistema === 'neogeo' && pruebasNeoGeo() ? { 'fbneo-allow-patched-romsets': 'enabled' } : {}),
             },
             // PlayStation de x1,25 a x1,75 (v0.51.8): dibuja al doble y el hilo reduce la imagen
             reduccion: juego.sistema === 'psx' ? reduccionPsx(c.resolucionPsx) : undefined,
@@ -929,6 +935,7 @@ export function Juego({ id, reanudar, alSalir }: Props) {
         turbo={turbo}
         tres={SISTEMAS[sistema].tresBotones}
         seis={seisBotones}
+        neogeo={SISTEMAS[sistema].neogeo}
         etiquetas={SISTEMAS[sistema].etiquetas}
         sinSelect={SISTEMAS[sistema].sinSelect && !seisBotones}
         n64={SISTEMAS[sistema].n64 ? { alPalanca: (x, y) => sesion.current?.ponerPalanca(x, y) } : undefined}

@@ -11,6 +11,7 @@ La app usa núcleos libretro existentes compilados a WebAssembly. El resultado e
 | Snes9x | Super Nintendo | Propia, solo uso no comercial | https://github.com/libretro/snes9x | `fae2fea08f74180759ef540ee94259213f503480` |
 | Mupen64Plus-Next (con GLideN64) | Nintendo 64 | GPLv2 | https://github.com/libretro/mupen64plus-libretro-nx | `15bada85906593376e8fd697f1b0b3af3a20f512` |
 | PCSX ReARMed | PlayStation | GPLv2 | https://github.com/libretro/pcsx_rearmed | `7b0e8f8fadfbce3d170d195b9d9eecaabfa08c8e` |
+| FinalBurn Neo (solo Neo Geo) | Neo Geo | Propia, solo uso no comercial | https://github.com/libretro/FBNeo | `9ca62cec02f6b9a59213bfb510ab42951c1d27a3` |
 
 Snes9x es C++ y se enlaza con `em++`. En su modo estático espera que la aplicación aporte zlib y las funciones de ficheros de libretro-common; el script las compila aparte (zlib 1.3.1, `51b7f2ab`, licencia zlib; libretro-common, licencia MIT) y las añade al enlace. El puente se compila siempre como C.
 
@@ -52,11 +53,18 @@ PCSX ReARMed (v0.37.0, PlayStation) se compila con la receta para Emscripten de 
 
 `puente.c` añade en la v0.39.0 el control de discos de libretro, en sus dos versiones (`pf_discos`, `pf_disco_actual`, `pf_disco_inicial`, que elige el disco con el que se arranca antes de cargar una lista .m3u, y `pf_cambiar_disco`), y el tipo de mando del puerto 1 (`pf_mando`, para el DualShock de PlayStation). Solo se ha recompilado PCSX ReARMed; el resto no lo usa. Al cambiar el tipo de mando, PCSX ReARMed lo «reenchufa»: durante 32 imágenes no contesta.
 
+FinalBurn Neo (v0.53.0, Neo Geo) se compila solo con sus piezas de Neo Geo (`SUBSET=neogeo`, su `Makefile.neogeo`). La lista de juegos que trae ya generada es la de todas las máquinas: con `REGEN_HEADERS=1` se rehace con perl y gcc del sistema y lleva solo los 709 de Neo Geo (sin eso, el enlace pedía los controladores de las demás). Con su propio zlib (`EXTERNAL_ZLIB=0`; el de los «ports» de Emscripten se descarga aparte) y, como Genesis Plus GX, sus funciones de ficheros de libretro-common compiladas aparte. Otros detalles:
+
+- Reconoce el juego por el nombre del ZIP y lo lee por su ruta (`pf_cargar_ruta`): la app lo deja en `/juegos/<romset>.zip` y lo borra al cargar. La BIOS (`neogeo.zip`) va en `/sistema`, y el ZIP del original de las versiones de otro juego, también.
+- Comprueba el CRC de cada fichero de los ZIP. Solo no lo hace con los de la carpeta de romsets modificados (`/sistema/fbneo/patched`, opción `fbneo-allow-patched-romsets`), que usan las pruebas con la BIOS y el juego de prueba propios.
+- Parche de la partida (`nucleos/fbneo_partida.patch`): la NVRAM de la recreativa (64 KB) y la tarjeta de memoria de la consola de casa (128 KB), que van seguidas en su memoria, como memoria de partida de libretro (192 KB). El núcleo solo las escribía en ficheros al cerrar el juego.
+- 6,6 MB, la mayor parte de las tablas de los 709 juegos y de lo que trae para todas las máquinas (CHD, 7z, fuentes de sus mensajes).
+
 mGBA lleva un parche de los trucos (v0.52.1, `nucleos/mgba_trucos.patch`): `retro_cheat_reset` liberaba los trucos con `mCheatDeviceClear`, que no deshace los parches de la ROM (Game Genie de Game Boy y códigos de ROM de GBA) ni quita el enganche de GBA de la CPU, que se quedaba apuntando a memoria liberada. Ahora apaga cada lista (deshace los parches), la quita del dispositivo y después la libera.
 
 Los trucos de Snes9x, FCEUmm y Genesis Plus GX ya se deshacen al vaciar la lista (devuelven el byte o la ROM de antes); en ellos no hay cambios.
 
-El código fuente de cada núcleo está en el repositorio y el commit indicados; el binario se ha compilado de él con `nucleos/compilar.sh`, sin cambios salvo los parches de la N64, mGBA y PCSX ReARMed descritos arriba.
+El código fuente de cada núcleo está en el repositorio y el commit indicados; el binario se ha compilado de él con `nucleos/compilar.sh`, sin cambios salvo los parches de la N64, mGBA, PCSX ReARMed y FinalBurn Neo descritos arriba.
 
 ## Compilar
 

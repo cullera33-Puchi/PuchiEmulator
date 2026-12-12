@@ -11,7 +11,7 @@ import { expect, test } from '@playwright/test'
 import { OPCIONES } from '../../src/emulador/nucleo'
 import type { NombreNucleo } from '../../src/lib/sistemas'
 
-const CASOS: { nucleo: NombreNucleo; consola: string; rom: string; extension: string; opciones?: Record<string, string>; disco?: string }[] = [
+const CASOS: { nucleo: NombreNucleo; consola: string; rom: string; extension: string; opciones?: Record<string, string>; disco?: string; bios?: string }[] = [
   { nucleo: 'mgba', consola: 'Game Boy Advance', rom: 'prueba.gba', extension: 'gba' },
   { nucleo: 'fceumm', consola: 'NES', rom: 'prueba.nes', extension: 'nes' },
   { nucleo: 'snes9x', consola: 'Super Nintendo', rom: 'prueba.sfc', extension: 'sfc' },
@@ -20,6 +20,9 @@ const CASOS: { nucleo: NombreNucleo; consola: string; rom: string; extension: st
   { nucleo: 'n64', consola: 'Nintendo 64', rom: 'prueba.z64', extension: 'z64' },
   // PlayStation (v0.37.0): el CD de prueba en BIN con su CUE, que el núcleo lee por la ruta
   { nucleo: 'psx', consola: 'PlayStation', rom: 'prueba-psx.bin', extension: 'cue', disco: 'prueba-psx.cue' },
+  // Neo Geo (v0.53.0): el juego y la BIOS de prueba propios, desde la carpeta de romsets modificados del
+  // núcleo (no mira su contenido, solo los nombres y los tamaños)
+  { nucleo: 'fbneo', consola: 'Neo Geo', rom: 'prueba-neogeo.zip', extension: 'zip', opciones: { 'fbneo-allow-patched-romsets': 'enabled' }, bios: 'prueba-neogeo-bios.zip' },
 ]
 
 /** Cada ronda dura lo mismo en todas las consolas, para que las rápidas no midan casi nada */
@@ -34,10 +37,11 @@ test('rendimiento de los núcleos', async ({ page }) => {
   for (const c of CASOS) {
     const rom = [...readFileSync(`tests/fixtures/${c.rom}`)]
     const cue = c.disco ? readFileSync(`tests/fixtures/${c.disco}`, 'utf8') : null
+    const bios = c.bios ? [...readFileSync(`tests/fixtures/${c.bios}`)] : null
     const opciones = { ...OPCIONES[c.nucleo], ...c.opciones }
     const medir = (raiz: string) =>
       page.evaluate(
-        async ({ raiz, nucleo, rom, extension, opciones, msRonda, cue }) => {
+        async ({ raiz, nucleo, rom, extension, opciones, msRonda, cue, bios }) => {
           type M = Record<string, (...a: number[]) => number> & { HEAPU8: Uint8Array; stringToNewUTF8(s: string): number; FS?: { mkdirTree(r: string): void; writeFile(r: string, d: Uint8Array | string): void } }
           const { default: crear } = await import(/* @vite-ignore */ `${raiz}${nucleo}.js`)
           const m = (await crear({ locateFile: (r: string) => `${raiz}${r}`, print: () => undefined, printErr: () => undefined })) as M
@@ -50,7 +54,15 @@ test('rendimiento de los núcleos', async ({ page }) => {
           m._pf_iniciar()
           m.FS?.mkdirTree('/sistema')
           let cargado: number
-          if (cue !== null && m.FS) {
+          if (bios !== null && m.FS) {
+            // Neo Geo: el ZIP con el nombre del romset de prueba y la BIOS, por la ruta
+            m.FS.mkdirTree('/sistema/fbneo/patched')
+            m.FS.writeFile('/sistema/fbneo/patched/neogeo.zip', new Uint8Array(bios))
+            m.FS.writeFile('/sistema/fbneo/patched/beast.zip', new Uint8Array(rom))
+            m.FS.mkdirTree('/juegos')
+            m.FS.writeFile('/juegos/beast.zip', new Uint8Array(rom))
+            cargado = m._pf_cargar_ruta(m.stringToNewUTF8('/juegos/beast.zip'))
+          } else if (cue !== null && m.FS) {
             // Disco: en la memoria del módulo para medir (en la app, en los ficheros, por WORKERFS)
             m.FS.mkdirTree('/disco')
             m.FS.writeFile('/disco/prueba-psx.bin', new Uint8Array(rom))
@@ -77,7 +89,7 @@ test('rendimiento de los núcleos', async ({ page }) => {
           ;(lienzo?.getContext('webgl2') as WebGL2RenderingContext | null)?.getExtension('WEBGL_lose_context')?.loseContext()
           return ms
         },
-        { raiz, nucleo: c.nucleo, rom, extension: c.extension, opciones, msRonda: MS_POR_RONDA, cue },
+        { raiz, nucleo: c.nucleo, rom, extension: c.extension, opciones, msRonda: MS_POR_RONDA, cue, bios },
       )
     const actual: number[] = []
     const anterior: number[] = []

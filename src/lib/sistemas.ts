@@ -4,8 +4,8 @@
  */
 import { unzipSync } from 'fflate'
 
-export type Sistema = 'gb' | 'gbc' | 'gba' | 'nes' | 'snes' | 'n64' | 'psx' | 'nds' | 'sms' | 'gg' | 'md'
-export type NombreNucleo = 'mgba' | 'snes9x' | 'melonds' | 'fceumm' | 'genesis' | 'n64' | 'psx'
+export type Sistema = 'gb' | 'gbc' | 'gba' | 'nes' | 'snes' | 'n64' | 'psx' | 'nds' | 'sms' | 'gg' | 'md' | 'neogeo'
+export type NombreNucleo = 'mgba' | 'snes9x' | 'melonds' | 'fceumm' | 'genesis' | 'n64' | 'psx' | 'fbneo'
 
 export interface InfoSistema {
   nombre: string
@@ -40,6 +40,12 @@ export interface InfoSistema {
    * ritmo propio en el hilo; el resto, al pulso de la pantalla cuando van casi a su ritmo
    */
   relojHilo?: boolean
+  /**
+   * Neo Geo (v0.53.0): A, B, C y D en arco. FinalBurn Neo, con su mando clásico, los lee por su sitio:
+   * A y B abajo (B y A de libretro) y C y D arriba (Y y X). El juego es el ZIP del romset entero, que el
+   * núcleo lee por su ruta con su nombre, y la BIOS (neogeo.zip) es obligatoria
+   */
+  neogeo?: boolean
 }
 
 export const SISTEMAS: Record<Sistema, InfoSistema> = {
@@ -57,6 +63,8 @@ export const SISTEMAS: Record<Sistema, InfoSistema> = {
   sms: { nombre: 'Master System', corto: 'SMS', nucleo: 'genesis', extension: 'sms', hombros: false, cuatroBotones: false, rebobinado: true, tactil: false, color: '#1C1C1E', etiquetas: { B: '1', A: '2', START: 'Pausa' }, sinSelect: true },
   gg: { nombre: 'Game Gear', corto: 'GG', nucleo: 'genesis', extension: 'gg', hombros: false, cuatroBotones: false, rebobinado: true, tactil: false, color: '#2C2C30', etiquetas: { B: '1', A: '2' }, sinSelect: true },
   md: { nombre: 'Mega Drive', corto: 'MD', nucleo: 'genesis', extension: 'md', hombros: false, cuatroBotones: false, rebobinado: true, tactil: false, color: '#111113', tresBotones: true, etiquetas: { Y: 'A', B: 'B', A: 'C' }, sinSelect: true },
+  // Neo Geo (v0.53.0), con FinalBurn Neo: sin rebobinado (como N64 y PlayStation, por el tamaño de sus estados)
+  neogeo: { nombre: 'Neo Geo', corto: 'NG', nucleo: 'fbneo', extension: 'zip', hombros: false, cuatroBotones: false, rebobinado: false, tactil: false, color: '#202024', neogeo: true, etiquetas: { B: 'A', A: 'B', Y: 'C', X: 'D' } },
 }
 
 /**
@@ -64,7 +72,7 @@ export const SISTEMAS: Record<Sistema, InfoSistema> = {
  * Color van juntas; por dentro siguen siendo dos sistemas, cada uno con su tema y sus opciones.
  * Game Boy Advance va aparte (decisión del usuario).
  */
-export type Consola = 'gb' | 'gba' | 'nes' | 'snes' | 'n64' | 'psx' | 'nds' | 'sms' | 'md'
+export type Consola = 'gb' | 'gba' | 'nes' | 'snes' | 'n64' | 'psx' | 'nds' | 'sms' | 'md' | 'neogeo'
 
 export interface InfoConsola {
   nombre: string
@@ -88,10 +96,12 @@ export const CONSOLAS_APP: Record<Consola, InfoConsola> = {
   // Master System y Game Gear juntas; Mega Drive aparte (decisión del usuario, 16/11/2026)
   sms: { nombre: 'Master System y Game Gear', titulo: 'Master System y Game Gear', sistemas: ['sms', 'gg'], color: '#1C1C1E', extensiones: '.sms, .gg' },
   md: { nombre: 'Mega Drive', titulo: 'Mega Drive', descripcion: 'También Genesis', sistemas: ['md'], color: '#111113', extensiones: '.md, .gen, .bin, .smd' },
+  // Neo Geo (v0.53.0): el ZIP de cada juego con el nombre de su romset (mslug.zip) y la BIOS del usuario
+  neogeo: { nombre: 'Neo Geo', titulo: 'Neo Geo', descripcion: 'En pruebas', sistemas: ['neogeo'], color: '#202024', extensiones: '.zip con el nombre del juego, como mslug.zip' },
 }
 
 /** Orden en el que se enseñan las consolas */
-export const CONSOLAS: Consola[] = ['gb', 'gba', 'nes', 'snes', 'n64', 'psx', 'nds', 'sms', 'md']
+export const CONSOLAS: Consola[] = ['gb', 'gba', 'nes', 'snes', 'n64', 'psx', 'nds', 'sms', 'md', 'neogeo']
 
 export const consolaDe = (s: Sistema): Consola => (s === 'gbc' ? 'gb' : s === 'gg' ? 'sms' : s)
 
@@ -245,6 +255,48 @@ export interface RomLeida {
   bytes: Uint8Array
   nombreFichero: string
   sistema: Sistema
+  /** Neo Geo (v0.53.0): es la BIOS (neogeo.zip), no un juego */
+  biosNeoGeo?: boolean
+}
+
+/**
+ * Romset de Neo Geo (v0.53.0) por los nombres de los ficheros del ZIP, sin descomprimirlo: el programa
+ * (p1), los gráficos (c1) y el sonido o los textos (m1, v1 o s1), como «201-p1.p1» o «2002-c1.bin».
+ */
+export function esRomsetNeoGeo(nombres: string[]): boolean {
+  const hay = (letra: string) => nombres.some((n) => new RegExp(`(?:^|[-_.])${letra}n?\\d+(?:\\.|$)`, 'i').test(n.split('/').pop()!))
+  return hay('s?p') && hay('c') && (hay('m') || hay('v') || hay('s'))
+}
+
+/** La BIOS de Neo Geo (neogeo.zip): la del Z80 y la de los textos, más la del 68000 */
+export function esBiosNeoGeo(nombres: string[]): boolean {
+  const base = nombres.map((n) => n.split('/').pop()!.toLowerCase())
+  return base.includes('sm1.sm1') && base.includes('sfix.sfix') && base.some((n) => /\.sp1$|^neo-e?po\.bin$|^uni-bios/.test(n))
+}
+
+/**
+ * Romset de un juego de Neo Geo por el nombre de su fichero (v0.53.0): FinalBurn Neo lo busca así, en
+ * minúsculas. Sin el « 2» o « (1)» que añade Archivos a los ficheros repetidos.
+ */
+export function romsetNeoGeo(nombreFichero: string): string {
+  const base = (nombreFichero.split(/[\\/]/).pop() ?? nombreFichero).replace(/\.zip$/i, '')
+  return base.replace(/\s+(?:\d+|\(\d+\))$/, '').trim().toLowerCase()
+}
+
+/** Nombres de los ficheros de un ZIP, sin descomprimir nada */
+export function nombresDelZip(bytes: Uint8Array): string[] | null {
+  const nombres: string[] = []
+  try {
+    unzipSync(bytes, {
+      filter: (f) => {
+        if (!f.name.endsWith('/')) nombres.push(f.name)
+        return false
+      },
+    })
+  } catch {
+    return null
+  }
+  return nombres
 }
 
 /**
@@ -253,6 +305,10 @@ export interface RomLeida {
  */
 export function leerRom(bytes: Uint8Array, nombreFichero: string): RomLeida | null {
   if (extensionDe(nombreFichero) === 'zip' || (bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04)) {
+    // Neo Geo (v0.53.0): el ZIP entero es el juego (o la BIOS), por los nombres de dentro
+    const dentro = nombresDelZip(bytes)
+    if (dentro && esBiosNeoGeo(dentro)) return { bytes, nombreFichero, sistema: 'neogeo', biosNeoGeo: true }
+    if (dentro && esRomsetNeoGeo(dentro)) return { bytes, nombreFichero, sistema: 'neogeo' }
     let ficheros: Record<string, Uint8Array>
     try {
       ficheros = unzipSync(bytes, { filter: (f) => !f.name.endsWith('/') && f.originalSize <= 512 * 1024 * 1024 })

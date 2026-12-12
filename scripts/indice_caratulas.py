@@ -22,6 +22,8 @@ REPOS = {
     'sms': 'Sega_-_Master_System_-_Mark_III',
     'gg': 'Sega_-_Game_Gear',
     'md': 'Sega_-_Mega_Drive_-_Genesis',
+    # Neo Geo (v0.53.0): las de FinalBurn Neo, con los nombres de sus juegos, solo las de Neo Geo
+    'neogeo': 'FBNeo_-_Arcade_Games',
 }
 SALIDA = pathlib.Path(__file__).resolve().parent.parent / 'public' / 'caratulas'
 
@@ -45,6 +47,19 @@ def nombres(repo: str) -> list[str]:
     return sorted(set(lista))
 
 
+def solo_neogeo(lista: list[str]) -> list[str]:
+    """Las carátulas de los juegos de Neo Geo de FinalBurn Neo (gamelist.txt de la compilación con solo
+    Neo Geo; ver scripts/indice_neogeo.py). libretro cambia en los nombres de fichero &*/:`<>?\\| por _."""
+    import re
+    gamelist = pathlib.Path(__file__).resolve().parent.parent / '.nucleos' / 'fbneo' / 'gamelist.txt'
+    nombres_ng = set()
+    for linea in gamelist.read_text(encoding='utf-8', errors='replace').splitlines():
+        campos = [c.strip() for c in linea.strip('|').split('|')] if linea.startswith('| ') else []
+        if len(campos) >= 7 and 'Neo Geo' in campos[6]:
+            nombres_ng.add(re.sub(r'[&*/:`<>?\\|]', '_', campos[2]))
+    return [n for n in lista if n in nombres_ng]
+
+
 def main() -> None:
     import sys
     SALIDA.mkdir(parents=True, exist_ok=True)
@@ -52,6 +67,8 @@ def main() -> None:
     for sistema in elegidos:
         repo = REPOS[sistema]
         lista = nombres(repo)
+        if sistema == 'neogeo':
+            lista = solo_neogeo(lista)
         (SALIDA / f'{sistema}.json').write_text(json.dumps({'repo': repo, 'nombres': lista}, ensure_ascii=False, separators=(',', ':')))
         print(sistema, len(lista))
 

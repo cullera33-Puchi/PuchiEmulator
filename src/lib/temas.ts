@@ -31,6 +31,8 @@ export type IdTema =
   | 'blanca'
   | 'azul-pruebas'
   | 'esmeralda'
+  // Neo Geo (v0.53.0)
+  | 'recreativa'
 
 export interface Tema {
   id: IdTema
@@ -274,6 +276,37 @@ export const TEMAS: Tema[] = [
     },
   },
   {
+    // Neo Geo (v0.53.0): negro mate y A, B, C y D de cuatro colores
+    // (rojo, amarillo, verde y azul), un diseño propio de recreativa
+    id: 'recreativa',
+    nombre: 'Recreativa',
+    consolas: ['neogeo'],
+    arriba: '#2a2a2e',
+    abajo: '#111114',
+    vars: {
+      '--fondo': 'linear-gradient(180deg, #2a2a2e, #111114)',
+      '--marco': '#000000',
+      '--marco-relleno': '10px',
+      '--marco-radio': '8px',
+      '--ab': '#3d3d44',
+      '--ng-a': '#c8282f',
+      '--ng-b': '#d99d0e',
+      '--ng-c': '#2f8c56',
+      '--ng-d': '#2f62b6',
+      '--ab-texto': 'rgb(255 255 255 / 0.92)',
+      '--ab-pulsado': '#66666f',
+      '--cruceta': '#3d3d44',
+      '--cruceta-pulsado': '#66666f',
+      '--pequeno': '#4a4a52',
+      '--pequeno-texto': 'rgb(255 255 255 / 0.9)',
+      '--hombro': '#3d3d44',
+      '--hombro-texto': 'rgb(255 255 255 / 0.85)',
+      '--herramienta': 'rgb(255 255 255 / 0.08)',
+      '--herramienta-texto': 'rgb(255 255 255 / 0.85)',
+      '--borde': 'rgb(255 255 255 / 0.12)',
+    },
+  },
+  {
     // Nintendo 64 (v0.32.0): gris carbón, A azul, B verde y botones C amarillos
     id: 'carbon',
     nombre: 'Carbón',
@@ -350,7 +383,7 @@ export const TEMAS: Tema[] = [
 ]
 
 /** Tema que se usa con «Según la consola». */
-export const TEMA_DE_CONSOLA: Record<Sistema, IdTema> = { gb: 'clasica', gbc: 'uva', gba: 'advance', nes: 'ochobits', snes: 'super', n64: 'carbon', psx: 'plata', nds: 'oscuro', sms: 'negra', gg: 'negra', md: 'negra' }
+export const TEMA_DE_CONSOLA: Record<Sistema, IdTema> = { gb: 'clasica', gbc: 'uva', gba: 'advance', nes: 'ochobits', snes: 'super', n64: 'carbon', psx: 'plata', nds: 'oscuro', sms: 'negra', gg: 'negra', md: 'negra', neogeo: 'recreativa' }
 
 /** Temas en el orden del selector de una consola: primero los pensados para ella (v0.51.3) */
 export function temasPara(sistema: Sistema): Tema[] {

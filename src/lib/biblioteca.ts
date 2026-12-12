@@ -3,10 +3,11 @@
  * La ROM se copia en el iPhone (IndexedDB) para no tener que elegirla cada vez; el fichero original
  * se queda donde estaba.
  */
-import { borrarCaratula, contarEstados, guardarCaratula, guardarJuego, hayPartida, leerCaratula, leerJuego, leerRomGuardada, listarJuegos, quitarJuego, type EstadoJuego, type Juego } from './almacen'
+import { borrarCaratula, contarEstados, guardarBiosNeoGeo, guardarCaratula, guardarJuego, hayPartida, leerCaratula, leerJuego, leerRomGuardada, listarJuegos, quitarJuego, type EstadoJuego, type Juego } from './almacen'
 import { agruparDiscos, borrarCarpetaDisco, copiarDisco, copiarPlanJuntar, discosQueFaltan, ficherosDelDisco, limpiarDiscosHuerfanos, listaDeDiscos, numeroDeDisco, numerosDeDisco, planJuntar, type GrupoDisco } from './discos'
 import { registrar } from './registro'
-import { CONSOLAS, CONSOLAS_APP, consolaDe, leerRom, nombreDesdeFichero, tituloInterno, type Consola, type Sistema } from './sistemas'
+import { cambiarAjustes } from './ajustes'
+import { CONSOLAS, CONSOLAS_APP, consolaDe, leerRom, nombreDesdeFichero, romsetNeoGeo, tituloInterno, type Consola, type RomLeida, type Sistema } from './sistemas'
 
 export async function sha1(bytes: Uint8Array): Promise<string> {
   const resumen = await crypto.subtle.digest('SHA-1', bytes as Uint8Array<ArrayBuffer>)
@@ -14,15 +15,20 @@ export async function sha1(bytes: Uint8Array): Promise<string> {
 }
 
 export type ResultadoAnadir =
-  | { tipo: 'nuevo'; juego: Juego; faltan?: number[] }
+  /** `necesita` (Neo Geo, v0.53.0): el romset del original, que el núcleo necesita también y no está */
+  | { tipo: 'nuevo'; juego: Juego; faltan?: number[]; necesita?: string }
   | { tipo: 'repetido'; juego: Juego }
-  | { tipo: 'no-reconocido'; fichero: string }
+  /** `motivo`: por qué no se puede abrir, si se sabe (Neo Geo: el nombre del ZIP) */
+  | { tipo: 'no-reconocido'; fichero: string; motivo?: string }
+  /** La BIOS de Neo Geo (neogeo.zip), guardada como en Ajustes (v0.53.0) */
+  | { tipo: 'bios'; consola: 'neogeo' }
   /** Discos de PlayStation añadidos a un juego que ya estaba (v0.47.0) */
   | { tipo: 'juntado'; juego: Juego; anadidos: number[]; faltan: number[] }
 
 export async function anadirFichero(nombre: string, contenido: ArrayBuffer): Promise<ResultadoAnadir> {
   const rom = leerRom(new Uint8Array(contenido), nombre)
   if (!rom) return { tipo: 'no-reconocido', fichero: nombre }
+  if (rom.sistema === 'neogeo') return anadirNeoGeo(nombre, rom)
   const id = await sha1(rom.bytes)
   const existente = await leerJuego(id)
   if (existente) return { tipo: 'repetido', juego: existente }
@@ -39,6 +45,49 @@ export async function anadirFichero(nombre: string, contenido: ArrayBuffer): Pro
   const copia = rom.bytes.slice().buffer
   await guardarJuego(juego, copia)
   return { tipo: 'nuevo', juego }
+}
+
+/** Juegos de Neo Geo de FinalBurn Neo: romset, [nombre completo, romset del original si es una versión] */
+type JuegosNeoGeo = Record<string, [string] | [string, string]>
+let juegosNeoGeo: Promise<JuegosNeoGeo> | null = null
+export function listaNeoGeo(): Promise<JuegosNeoGeo> {
+  juegosNeoGeo ??= import('./neogeoJuegos.json').then((m) => m.default as unknown as JuegosNeoGeo)
+  return juegosNeoGeo
+}
+
+/**
+ * Neo Geo (v0.53.0): el ZIP entero se guarda tal cual, con su nombre, que es como FinalBurn Neo
+ * reconoce el juego. La BIOS (neogeo.zip) se guarda como en Ajustes. Un ZIP con un nombre que el núcleo
+ * no conoce no se añade: no arrancaría
+ */
+async function anadirNeoGeo(nombre: string, rom: RomLeida): Promise<ResultadoAnadir> {
+  if (rom.biosNeoGeo) {
+    await guardarBiosNeoGeo(rom.bytes.slice().buffer)
+    cambiarAjustes({ biosNeoGeo: { nombre, tam: rom.bytes.byteLength } })
+    registrar('info', 'BIOS de Neo Geo añadida', { desde: 'biblioteca' })
+    return { tipo: 'bios', consola: 'neogeo' }
+  }
+  const romset = romsetNeoGeo(nombre)
+  const lista = await listaNeoGeo()
+  const info = lista[romset]
+  if (!info) {
+    registrar('aviso', 'ZIP de Neo Geo con un nombre que no conoce el núcleo')
+    return { tipo: 'no-reconocido', fichero: nombre, motivo: 'el ZIP de Neo Geo tiene que llamarse como el juego, por ejemplo mslug.zip' }
+  }
+  const id = await sha1(rom.bytes)
+  const existente = await leerJuego(id)
+  if (existente) return { tipo: 'repetido', juego: existente }
+  const juego: Juego = { id, nombre: info[0], sistema: 'neogeo', titulo: romset, nombreFichero: `${romset}.zip`, tam: rom.bytes.byteLength, anadido: Date.now() }
+  await guardarJuego(juego, rom.bytes.slice().buffer)
+  // Una versión de otro juego (un clon) necesita también el ZIP del original
+  const padre = info[1]
+  if (padre && !(await juegoNeoGeo(padre))) return { tipo: 'nuevo', juego, necesita: padre }
+  return { tipo: 'nuevo', juego }
+}
+
+/** El juego de Neo Geo de ese romset que hay en la biblioteca, si lo hay */
+export async function juegoNeoGeo(romset: string): Promise<Juego | undefined> {
+  return (await listarJuegos()).find((j) => j.sistema === 'neogeo' && romsetNeoGeo(j.nombreFichero) === romset)
 }
 
 /**

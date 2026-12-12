@@ -245,6 +245,21 @@ export async function guardarBiosPsx(datos: ArrayBuffer | null): Promise<void> {
   await terminar(tx)
 }
 
+/** BIOS de Neo Geo del usuario (v0.53.0, obligatoria): el neogeo.zip entero, como la de PlayStation */
+const CLAVE_BIOS_NEOGEO = 'bios:neogeo'
+
+export function leerBiosNeoGeo(): Promise<ArrayBuffer | undefined> {
+  return leer<ArrayBuffer>('roms', CLAVE_BIOS_NEOGEO)
+}
+
+export async function guardarBiosNeoGeo(datos: ArrayBuffer | null): Promise<void> {
+  const bd = await abrir()
+  const tx = bd.transaction(['roms'], 'readwrite')
+  if (datos) tx.objectStore('roms').put(datos, CLAVE_BIOS_NEOGEO)
+  else tx.objectStore('roms').delete(CLAVE_BIOS_NEOGEO)
+  await terminar(tx)
+}
+
 /**
  * Lista de sombreadores de un juego de Nintendo 64 (v0.40.0): en el almacén de las ROM, con su propia
  * clave. Se rehace sola si se pierde; no va en las copias de partidas

@@ -13,10 +13,10 @@ import { SISTEMAS, type Sistema } from '../lib/sistemas'
 import { temaPara } from '../lib/temas'
 import { Hoja, Interruptor, Segmentado, useInterfaz } from '../componentes/Interfaz'
 import { aplicarTema, cambiarAjustes, useAjustes, type Ajustes as TipoAjustes } from '../lib/ajustes'
-import { problemaBiosPsx } from '../lib/bios'
+import { problemaBiosNeoGeo, problemaBiosPsx } from '../lib/bios'
 import { quitarDeLaBiblioteca } from '../lib/biblioteca'
 import { guardadoSinJuego, ocupacionPorJuego, type OcupacionJuego } from '../lib/ocupacion'
-import { borrarEstadosDe, espacioUsado, guardarBiosPsx, listarJuegos, ocupacionGuardada, restaurarEstados, listarPartidas, pedirPersistencia, sustituirPartidas } from '../lib/almacen'
+import { borrarEstadosDe, espacioUsado, guardarBiosNeoGeo, guardarBiosPsx, listarJuegos, ocupacionGuardada, restaurarEstados, listarPartidas, pedirPersistencia, sustituirPartidas } from '../lib/almacen'
 import { ErrorArchivo, exportarCopia, importarArchivo } from '../lib/copias'
 import { cuando, plural, tamano } from '../lib/formato'
 import { borrarRegistro, copiarTexto, enviarTexto, leerRegistro, registrar, suscribirRegistro, textoRegistro } from '../lib/registro'
@@ -273,6 +273,31 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
     avisar('BIOS quitada')
   }
 
+  // BIOS de Neo Geo (v0.53.0): obligatoria, el neogeo.zip entero
+  const selectorBiosNeoGeo = useRef<HTMLInputElement>(null)
+  const alElegirBiosNeoGeo = async (f: File | undefined) => {
+    if (selectorBiosNeoGeo.current) selectorBiosNeoGeo.current.value = ''
+    if (!f) return
+    const datos = await f.arrayBuffer()
+    const problema = problemaBiosNeoGeo(new Uint8Array(datos))
+    if (problema) {
+      avisar(problema)
+      return
+    }
+    await guardarBiosNeoGeo(datos)
+    cambiar({ biosNeoGeo: { nombre: f.name, tam: f.size } })
+    registrar('info', 'BIOS de Neo Geo añadida', { desde: 'ajustes' })
+    avisar('BIOS de Neo Geo añadida: ya puedes jugar a sus juegos')
+  }
+  const quitarBiosNeoGeo = async () => {
+    const ok = await confirmar({ titulo: '¿Quitar la BIOS de Neo Geo?', mensaje: 'Sin ella, los juegos de Neo Geo no se pueden abrir. Las partidas no cambian.', aceptar: 'Quitar', destructivo: true })
+    if (!ok) return
+    await guardarBiosNeoGeo(null)
+    cambiar({ biosNeoGeo: undefined })
+    registrar('info', 'BIOS de Neo Geo quitada')
+    avisar('BIOS de Neo Geo quitada')
+  }
+
   const restaurar = async (c: MetaCopia) => {
     setCopiaElegida(null)
     const ok = await confirmar({
@@ -386,7 +411,7 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
     cama: { titulo: 'Para jugar en la cama', icono: Moon, color: '#5856D6' },
     temas: { titulo: 'Temas del juego', icono: Palette, color: '#FF9500' },
     caratulas: { titulo: 'Carátulas', icono: ImageIcon, color: '#AF52DE', valor: a.caratulasAuto ? 'Automáticas' : 'A mano' },
-    bios: { titulo: 'BIOS de PlayStation', icono: Disc, color: '#8A8A93', valor: a.biosPsx ? 'Propia' : 'La libre' },
+    bios: { titulo: 'BIOS de PlayStation y Neo Geo', icono: Disc, color: '#8A8A93', valor: a.biosNeoGeo ? (a.biosPsx ? 'Las dos' : 'Neo Geo') : a.biosPsx ? 'PlayStation' : undefined },
     partidas: { titulo: 'Guardar y recuperar partidas', icono: FolderOpen, color: '#007AFF' },
     copias: { titulo: 'Copias de seguridad', icono: ArchiveRestore, color: '#34C759', valor: copias ? String(copias.length) : undefined },
     almacenamiento: { titulo: 'Almacenamiento', icono: HardDrive, color: '#8E8E93', valor: espacio ? tamano(espacio.usado) : undefined },
@@ -521,6 +546,7 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
       case 'bios':
         return (
           <>
+            <p className="cabecera-grupo">PlayStation</p>
             <div className="lista" data-testid="bios">
               <div className="fila justify-between">
                 <span>BIOS</span>
@@ -543,6 +569,29 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
               No hace falta: sin BIOS, los juegos usan la libre del núcleo, con la que funcionan casi todos. Con la de tu consola, algunos funcionan mejor (por ejemplo, la tarjeta de memoria desde el menú de la consola). Se guarda solo en este iPhone: no va en las copias de partidas.
             </p>
             <input ref={selectorBios} type="file" className="hidden" data-testid="selector-bios" onChange={(e) => void alElegirBios(e.target.files?.[0])} />
+            <p className="cabecera-grupo mt-5">Neo Geo</p>
+            <div className="lista" data-testid="bios-neogeo">
+              <div className="fila justify-between">
+                <span>BIOS</span>
+                <span className="text-zinc-500">{a.biosNeoGeo ? `${a.biosNeoGeo.nombre}, ${tamano(a.biosNeoGeo.tam)}` : 'Sin BIOS'}</span>
+              </div>
+              <div className="separador" />
+              <button className="fila text-acento dark:text-acento-oscuro" onClick={() => selectorBiosNeoGeo.current?.click()}>
+                {a.biosNeoGeo ? 'Cambiar por otra desde Archivos' : 'Añadir la BIOS desde Archivos'}
+              </button>
+              {a.biosNeoGeo && (
+                <>
+                  <div className="separador" />
+                  <button className="fila text-red-600 dark:text-red-500" onClick={() => void quitarBiosNeoGeo()}>
+                    Quitar la BIOS de Neo Geo
+                  </button>
+                </>
+              )}
+            </div>
+            <p className="pie-grupo">
+              Hace falta para jugar a Neo Geo: es el neogeo.zip de FinalBurn Neo o de MAME, entero. También se guarda si lo eliges con «+» en la biblioteca. Los juegos arrancan como en la consola de casa. Se guarda solo en este iPhone: no va en las copias de partidas.
+            </p>
+            <input ref={selectorBiosNeoGeo} type="file" className="hidden" data-testid="selector-bios-neogeo" onChange={(e) => void alElegirBiosNeoGeo(e.target.files?.[0])} />
           </>
         )
       case 'partidas':

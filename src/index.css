@@ -590,6 +590,37 @@
   top: 14%;
 }
 
+/* Neo Geo (v0.53.0): A, B, C y D en arco, de abajo a la izquierda a arriba a la derecha, cada vez más
+   empinado, como los dedos sobre los botones de una recreativa. En el tema Recreativa, de cuatro colores */
+.botones-accion.neogeo .control {
+  width: 26%;
+  height: 26%;
+  font-size: calc(17px * var(--escala));
+}
+.botones-accion.neogeo .ng-a {
+  left: 0;
+  top: 70%;
+  background: var(--ng-a, var(--ab, rgb(255 255 255 / 0.1)));
+}
+.botones-accion.neogeo .ng-b {
+  left: 25%;
+  top: 54%;
+  background: var(--ng-b, var(--ab, rgb(255 255 255 / 0.1)));
+}
+.botones-accion.neogeo .ng-c {
+  left: 50%;
+  top: 38%;
+  background: var(--ng-c, var(--ab, rgb(255 255 255 / 0.1)));
+}
+.botones-accion.neogeo .ng-d {
+  left: 74%;
+  top: 18%;
+  background: var(--ng-d, var(--ab, rgb(255 255 255 / 0.1)));
+}
+.botones-accion.neogeo .control.pulsado {
+  filter: brightness(1.3);
+}
+
 /* Mega Drive con el mando de seis botones (v0.52.2): X, Y y Z en una fila encima de A, B y C, las dos
    subiendo hacia la derecha como en el mando original */
 .botones-accion.tres.seis .control {

@@ -1,0 +1,61 @@
+diff --git a/src/burn/drv/neogeo/neo_run.cpp b/src/burn/drv/neogeo/neo_run.cpp
+index b4723ea..7224e18 100644
+--- a/src/burn/drv/neogeo/neo_run.cpp
++++ b/src/burn/drv/neogeo/neo_run.cpp
+@@ -1288,6 +1288,20 @@ static void NeoMapActiveCartridge()
+ // -----------------------------------------------------------------------------
+ // Savestate support
+ 
++/*
++ * PuchiEmulator (nucleos/fbneo_partida.patch): la memoria de la partida para la app (RETRO_MEMORY_SAVE_RAM).
++ * En los cartuchos, la NVRAM de la recreativa (64 KB) y la tarjeta de memoria de la consola de casa
++ * (128 KB) van seguidas: se dan juntas. FinalBurn Neo solo las escribe en ficheros al cerrar el juego;
++ * así la app las guarda en cuanto cambian, como en el resto de consolas.
++ */
++UINT8 *NeoPartida(INT32 *pnLen)
++{
++	*pnLen = 0;
++	if (!(nNeoSystemType & NEO_SYS_CART) || NeoNVRAM == NULL || NeoMemoryCard != NeoNVRAM + 0x010000) return NULL;
++	*pnLen = 0x030000;
++	return NeoNVRAM;
++}
++
+ INT32 NeoScan(INT32 nAction, INT32* pnMin)
+ {
+ 	INT32 nOldBIOS = nBIOS;
+diff --git a/src/burner/libretro/retro_memory.cpp b/src/burner/libretro/retro_memory.cpp
+index 45d7b9c..d889814 100644
+--- a/src/burner/libretro/retro_memory.cpp
++++ b/src/burner/libretro/retro_memory.cpp
+@@ -204,13 +204,31 @@ void CheevosExit()
+ 	bMemoryMapFound = false;
+ }
+ 
++#ifdef BUILD_NEOGEO
++// PuchiEmulator (nucleos/fbneo_partida.patch): NVRAM y tarjeta de memoria de la Neo Geo como partida
++extern UINT8 *NeoPartida(INT32 *pnLen);
++#endif
++
+ void *retro_get_memory_data(unsigned id)
+ {
++#ifdef BUILD_NEOGEO
++	if (id == RETRO_MEMORY_SAVE_RAM) {
++		INT32 n = 0;
++		return bIsNeogeoCartGame ? NeoPartida(&n) : NULL;
++	}
++#endif
+ 	return id == RETRO_MEMORY_SYSTEM_RAM ? pMainRamData : NULL;
+ }
+ 
+ size_t retro_get_memory_size(unsigned id)
+ {
++#ifdef BUILD_NEOGEO
++	if (id == RETRO_MEMORY_SAVE_RAM) {
++		INT32 n = 0;
++		if (bIsNeogeoCartGame) NeoPartida(&n);
++		return n;
++	}
++#endif
+ 	return id == RETRO_MEMORY_SYSTEM_RAM ? nMainRamSize : 0;
+ }
+ 

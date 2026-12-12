@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.53.0",
+    "fecha": "12/12/2026",
+    "cambios": [
+      "Neo Geo, en pruebas: añade tu neogeo.zip (la BIOS) y los juegos con su nombre de siempre, como mslug.zip, con «+».",
+      "Los juegos arrancan como en la consola de casa y la partida se guarda en su tarjeta de memoria, como el resto.",
+      "Mando con A, B, C y D en arco, tema Recreativa con los cuatro colores y carátulas de los juegos.",
+      "Las versiones de un juego (por ejemplo, un hack) necesitan también el ZIP del original: la app te avisa al añadirlas."
+    ]
+  },
+  {
     "version": "0.52.3",
     "fecha": "12/12/2026",
     "cambios": [

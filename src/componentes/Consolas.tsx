@@ -215,6 +215,31 @@ function MegaDrive() {
   )
 }
 
+/**
+ * Neo Geo (v0.53.0): consola de sobremesa ancha y negra con la ranura del cartucho, y delante el mando de
+ * recreativa, con la palanca y los cuatro botones de colores en arco (diseño propio, sin logotipos)
+ */
+function NeoGeo() {
+  return (
+    <svg viewBox="0 0 230 150" className="h-full w-auto drop-shadow-md" aria-hidden>
+      <path d="M14 20h202c6 0 10 4 10 10v46c0 6-4 10-10 10H14c-6 0-10-4-10-10V30c0-6 4-10 10-10z" fill="#1b1b1e" />
+      <rect x="54" y="28" width="122" height="12" rx="3" fill="#0c0c0e" />
+      <rect x="4" y="58" width="222" height="3" fill="#b38a2e" />
+      <circle cx="198" cy="72" r="4" fill="#3a3a40" />
+      <rect x="20" y="68" width="22" height="6" rx="3" fill="#3a3a40" />
+      {/* Mando de recreativa: palanca a la izquierda y A, B, C y D en arco */}
+      <path d="M44 98h150c12 0 20 8 20 20v6c0 12-8 20-20 20H44c-12 0-20-8-20-20v-6c0-12 8-20 20-20z" fill="#232327" />
+      <circle cx="66" cy="121" r="13" fill="#141416" />
+      <rect x="63" y="104" width="6" height="17" rx="3" fill="#4a4a52" />
+      <circle cx="66" cy="102" r="7" fill="#c4232b" />
+      <circle cx="122" cy="128" r="7.5" fill="#c8282f" />
+      <circle cx="142" cy="121" r="7.5" fill="#d99d0e" />
+      <circle cx="162" cy="117" r="7.5" fill="#2f8c56" />
+      <circle cx="182" cy="116" r="7.5" fill="#2f62b6" />
+    </svg>
+  )
+}
+
 /** Master System y Game Gear juntas: la consola de sobremesa detrás y la portátil delante */
 function MasterSystemYGameGear() {
   return (
@@ -288,5 +313,6 @@ export function DibujoConsola({ consola }: { consola: Consola }) {
   if (consola === 'md') return <MegaDrive />
   if (consola === 'sms') return <MasterSystemYGameGear />
   if (consola === 'gba') return <GameBoyAdvance />
+  if (consola === 'neogeo') return <NeoGeo />
   return <GameBoys />
 }

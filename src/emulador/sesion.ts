@@ -372,6 +372,7 @@ export class Sesion {
         mando: this.o.mando,
         sistema: this.o.sistema,
         extension: info.extension,
+        fichero: juego.nombreFichero,
         sombreadores,
         partida: partida ? { datos: partida.datos, rtc: partida.rtc } : undefined,
         estadoAuto: estadoAuto?.datos,
