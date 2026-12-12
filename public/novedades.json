@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.59.3",
+    "fecha": "12/12/2026",
+    "cambios": [
+      "PlayStation 2: el registro dice qué provoca los tirones de cada juego (código nuevo, gráficos nuevos o lectura del disco), para saber cómo quitarlos."
+    ]
+  },
+  {
     "version": "0.59.2",
     "fecha": "12/12/2026",
     "cambios": [

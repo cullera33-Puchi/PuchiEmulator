@@ -47,7 +47,52 @@ interface ModuloPlay {
   _ps2_estado_resultado(): number
   _ps2_error(): number
   _ps2_carpeta_tarjetas(): number
+  _ps2_ms_gs(): number
+  _ps2_dibujos(): number
+  _ps2_ciclos(cual: number): number
+  _ps2_ms_vu1(): number
+  _ps2_disco_kb(): number
 }
+
+/** Un fotograma que tarda más que esto se cuenta como parón (dos fotogramas de 60 Hz) */
+const MS_PARON = 33
+
+/**
+ * Medidas para el registro (v0.59.3): qué hace Play! en los fotogramas que tardan. Cada bloque de código
+ * del juego que Play! traduce es un módulo de WebAssembly nuevo, y cada efecto gráfico nuevo, un programa
+ * de WebGL que hay que preparar; los dos pueden tardar y salen al llegar a una zona nueva del juego.
+ */
+interface CuentasPlay {
+  fotogramas: number
+  ms: number
+  bloques: number
+  msBloques: number
+  programas: number
+  msProgramas: number
+  discoKb: number
+  paronCodigo: number
+  paronGraficos: number
+  paronDisco: number
+  paronOtros: number
+  msParonMax: number
+}
+
+const cuentasVacias = (): CuentasPlay => ({
+  fotogramas: 0,
+  ms: 0,
+  bloques: 0,
+  msBloques: 0,
+  programas: 0,
+  msProgramas: 0,
+  discoKb: 0,
+  paronCodigo: 0,
+  paronGraficos: 0,
+  paronDisco: 0,
+  paronOtros: 0,
+  msParonMax: 0,
+})
+
+const redondeo = (x: number, decimales = 1) => Math.round(x * 10 ** decimales) / 10 ** decimales
 
 /** Lienzo donde dibuja la GS: 640 x 480, y Play! encaja dentro la imagen de la consola */
 const ANCHO = 640
@@ -165,6 +210,10 @@ export class NucleoPlay implements NucleoMotor {
   private contextoPerdido = false
   /** Carpeta de Play! con las tarjetas de memoria (mc0 y mc1) */
   private readonly carpeta: string
+  /** Medidas para el registro (v0.59.3) */
+  private cuentas = cuentasVacias()
+  private vu1Antes = 0
+  private readonly moduloOriginal = WebAssembly.Module
 
   private constructor(m: ModuloPlay, lienzo: OffscreenCanvas) {
     this.m = m
@@ -173,6 +222,78 @@ export class NucleoPlay implements NucleoMotor {
     this.sonidoPtr = m._malloc(MAX_SONIDO * 2)
     if (!this.sonidoPtr) throw new Error('No hay memoria para abrir el juego.')
     lienzo.addEventListener('webglcontextlost', this.alPerderContexto)
+    this.contarCodigoYGraficos()
+  }
+
+  /**
+   * Cuenta los bloques de código que traduce Play! (cada uno, un `new WebAssembly.Module`) y los programas
+   * de WebGL que prepara, con lo que tardan. Se quita al descargar el juego.
+   */
+  private contarCodigoYGraficos(): void {
+    const original = this.moduloOriginal
+    const cuentas = () => this.cuentas
+    function ModuloContado(this: unknown, bytes: BufferSource) {
+      const t = performance.now()
+      const modulo = new original(bytes)
+      const c = cuentas()
+      c.msBloques += performance.now() - t
+      c.bloques++
+      return modulo
+    }
+    ModuloContado.prototype = original.prototype
+    Object.assign(ModuloContado, { exports: original.exports, imports: original.imports, customSections: original.customSections })
+    ;(WebAssembly as { Module: unknown }).Module = ModuloContado
+    const gl = this.lienzoGL.getContext('webgl2') as WebGL2RenderingContext | null
+    if (!gl) return
+    // En el propio contexto: se va con él al descargar el juego
+    const link = gl.linkProgram
+    const compilar = gl.compileShader
+    gl.linkProgram = (programa: WebGLProgram) => {
+      const t = performance.now()
+      link.call(gl, programa)
+      const c = this.cuentas
+      c.msProgramas += performance.now() - t
+      c.programas++
+    }
+    gl.compileShader = (sombreador: WebGLShader) => {
+      const t = performance.now()
+      compilar.call(gl, sombreador)
+      this.cuentas.msProgramas += performance.now() - t
+    }
+  }
+
+  /** Medidas desde la última vez, para «Rendimiento» en el registro (v0.59.3). */
+  medida(): Record<string, number> {
+    const c = this.cuentas
+    this.cuentas = cuentasVacias()
+    const f = Math.max(c.fotogramas, 1)
+    const ee = this.m._ps2_ciclos(0) >>> 0
+    const eeLibre = this.m._ps2_ciclos(1) >>> 0
+    this.m._ps2_ciclos(2)
+    this.m._ps2_ciclos(3)
+    const vu1 = this.m._ps2_ms_vu1()
+    const msVu1 = vu1 - this.vu1Antes
+    this.vu1Antes = vu1
+    return {
+      // Código del juego traducido por Play! y efectos gráficos preparados, con lo que han tardado
+      bloques: c.bloques,
+      msBloques: Math.round(c.msBloques),
+      programas: c.programas,
+      msProgramas: Math.round(c.msProgramas),
+      // Por fotograma: el dibujo (GS), la geometría (VU1) y cuántos dibujos; el procesador ocupado
+      msGs: redondeo(this.m._ps2_ms_gs() / f),
+      msVu1: redondeo(msVu1 / f),
+      dibujos: Math.round(this.m._ps2_dibujos() / f),
+      eeOcupado: ee ? Math.round((100 * Math.max(ee - eeLibre, 0)) / ee) : 0,
+      discoKb: c.discoKb,
+      // Fotogramas de más de 33 ms y qué ha pasado en ellos: código nuevo, gráficos nuevos, lectura del
+      // disco u otra cosa (un fotograma con mucho que dibujar)
+      paronCodigo: c.paronCodigo,
+      paronGraficos: c.paronGraficos,
+      paronDisco: c.paronDisco,
+      paronOtros: c.paronOtros,
+      msParonMax: Math.round(c.msParonMax),
+    }
   }
 
   static async cargar(): Promise<NucleoPlay> {
@@ -230,7 +351,24 @@ export class NucleoPlay implements NucleoMotor {
   /** Un fotograma de la consola; true si Play! ha dibujado una imagen nueva en el lienzo. */
   fotograma(): boolean {
     if (this.contextoPerdido) throw new Error('El iPhone ha retirado la tarjeta gráfica al juego. Vuelve a abrirlo para seguir donde lo dejaste.')
+    const c = this.cuentas
+    const bloques = c.bloques
+    const programas = c.programas
+    const t = performance.now()
     if (this.m._ps2_fotograma() !== 0) throw new Error(this.error() || 'Play! se ha parado')
+    const ms = performance.now() - t
+    // Con un hilo, Play! lee el disco dentro del fotograma
+    const kb = this.m._ps2_disco_kb()
+    c.fotogramas++
+    c.ms += ms
+    c.discoKb += kb
+    if (ms > MS_PARON) {
+      if (c.bloques > bloques) c.paronCodigo++
+      else if (c.programas > programas) c.paronGraficos++
+      else if (kb > 0) c.paronDisco++
+      else c.paronOtros++
+      if (ms > c.msParonMax) c.msParonMax = ms
+    }
     return this.m._ps2_presentadas() > 0
   }
 
@@ -356,6 +494,7 @@ export class NucleoPlay implements NucleoMotor {
 
   descargar(): void {
     this.lienzoGL.removeEventListener('webglcontextlost', this.alPerderContexto)
+    ;(WebAssembly as { Module: unknown }).Module = this.moduloOriginal
     // Play! no se puede cerrar por dentro: se suelta su tarjeta gráfica y el disco, y el módulo entero
     // se va con la memoria del hilo cuando no queda nada que lo use
     try {

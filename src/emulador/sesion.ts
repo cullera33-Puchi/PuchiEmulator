@@ -967,6 +967,8 @@ export class Sesion {
           entradas: m.entradas,
           cambiosTamano: m.cambiosTamano,
           tamano: `${this.tamano.ancho}x${this.tamano.alto}`,
+          // PlayStation 2 (v0.59.3): código y gráficos nuevos, dibujo, geometría y qué causa los parones
+          ...(h.nucleo ? { detalle: h.nucleo } : {}),
         })
       },
       () => undefined,

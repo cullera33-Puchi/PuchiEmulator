@@ -272,6 +272,11 @@ export class Motor {
   }
 
   /** Ejecuta `n` fotogramas con los botones de ahora y pinta el último. */
+  /** Medidas propias del núcleo para el registro (v0.59.3, PlayStation 2) */
+  medidaNucleo(): Record<string, number> | undefined {
+    return this.nucleo.medida?.()
+  }
+
   fotogramas(p: PeticionFotogramas): ResultadoFotogramas {
     const t0 = performance.now()
     // Correr fijo: al tocar el botón que está fijo, se suelta unos fotogramas para que el juego lo note

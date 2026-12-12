@@ -1,5 +1,13 @@
 # Cambios
 
+## 0.59.3 (12/12/2026)
+
+Registros del usuario en la app con la v0.59.0: Half-Life va al 93 % (46 o 47 fotogramas de 50) y rasca la imagen y el sonido, con 15 a 17 ms por fotograma de media pero parones sueltos de hasta 670 ms. Antes de decidir si hacen falta dos hilos en la app, el registro dice qué causa esos parones (decisión del usuario).
+
+- «Rendimiento» de PS2 lleva `detalle`: bloques de código del juego traducidos por Play! y lo que han tardado (cada uno es un `new WebAssembly.Module`, contado mientras el juego está abierto), programas de WebGL preparados y su tiempo (`linkProgram` y `compileShader` del contexto de la GS), ms de la GS y de la VU1 por fotograma, dibujos por fotograma, procesador de la consola ocupado, KB leídos del disco y los fotogramas de más de 33 ms según lo que ha pasado en ellos: código nuevo, gráficos nuevos, lectura del disco u otra cosa (`NucleoPlay.medida`, `NucleoMotor.medida`, `Motor.medidaNucleo` y `MedidaRitmo.nucleo`).
+- Sin recompilar el núcleo: las funciones ya estaban en el de la v0.59.2.
+- Pruebas: unitaria del reparto de los parones y de WebAssembly devuelto al descargar; de navegador, el detalle en el registro de la PS2 en la app.
+
 ## 0.59.2 (12/12/2026)
 
 El usuario prueba Rayman 2 en la página de prueba: va fluido (97 % de media), pero a veces atraviesa paredes o el suelo y cae sin fin. Causa: la PS2 redondea hacia cero las cuentas con decimales (FPU y unidades vectoriales), y Play! en ordenador se lo pide al procesador con `fesetround(FE_TOWARDZERO)`; en WebAssembly esa llamada no hace nada y su generador de código ignora el cambio de modo («Not supported»), así que todo se redondeaba al más cercano. Las colisiones son muy sensibles a esa diferencia (en PCSX2, el modo de redondeo del EE es un ajuste por juego por lo mismo).

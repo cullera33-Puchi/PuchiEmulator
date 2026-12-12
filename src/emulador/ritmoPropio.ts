@@ -62,6 +62,8 @@ export interface MedidaRitmo {
    * esperando a la tarjeta gráfica)
    */
   huecoMax: number
+  /** Medidas propias del núcleo (v0.59.3, PlayStation 2: código y gráficos nuevos y qué causa los parones) */
+  nucleo?: Record<string, number>
 }
 
 /** Una tanda que tarda más que esto se nota como un parón */
@@ -329,7 +331,7 @@ export class RitmoPropio {
     const ahora = performance.now()
     const ms = this.msActivos + (this.activo ? ahora - this.desdeActivo : 0)
     const sonido = this.sonido?.tomarMedida()
-    const m = { ...this.medida, ms, cortesSonido: sonido?.cortes ?? 0, colaMs: sonido?.colaMs ?? 0 }
+    const m = { ...this.medida, ms, cortesSonido: sonido?.cortes ?? 0, colaMs: sonido?.colaMs ?? 0, nucleo: this.motor.medidaNucleo?.() }
     this.medida = medidaVacia()
     this.msActivos = 0
     this.desdeActivo = ahora

@@ -174,7 +174,10 @@ export type NucleoMotor = Pick<
   | 'idDisco'
   | 'discos'
   | 'cambiarDisco'
->
+> & {
+  /** Medidas propias del núcleo para el registro, desde la última vez (v0.59.3, PlayStation 2) */
+  medida?(): Record<string, number>
+}
 
 export interface FicheroSombreadores {
   nombre: string

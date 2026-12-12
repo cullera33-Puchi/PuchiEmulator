@@ -1,8 +1,8 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { BOTON } from './botones'
 
 const b = (...nombres: (keyof typeof BOTON)[]) => nombres.reduce((m, n) => m | (1 << BOTON[n]), 0)
-import { aPs2, desempaquetarTarjeta, ejePs2, empaquetarTarjeta } from './nucleoPlay'
+import { aPs2, desempaquetarTarjeta, ejePs2, empaquetarTarjeta, NucleoPlay } from './nucleoPlay'
 
 describe('PlayStation 2 con Play! (v0.59.0)', () => {
   it('los botones de la app van a los de Play!: X triángulo, A círculo, B equis e Y cuadrado', () => {
@@ -47,5 +47,58 @@ describe('PlayStation 2 con Play! (v0.59.0)', () => {
     expect(desempaquetarTarjeta(malo)).toEqual([])
     const cortado = empaquetarTarjeta([{ ruta: 'mc0/a', datos: new Uint8Array(100) }])!.slice(0, 30)
     expect(desempaquetarTarjeta(cortado)).toEqual([])
+  })
+})
+
+describe('PlayStation 2: medidas para el registro (v0.59.3)', () => {
+  it('cuenta el código traducido y dice qué ha pasado en cada fotograma lento; al descargar, WebAssembly vuelve a ser el de siempre', () => {
+    const original = WebAssembly.Module
+    // Un módulo de WebAssembly vacío: lo que hace Play! al traducir un bloque del juego
+    const vacio = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0])
+    let reloj = 0
+    vi.spyOn(performance, 'now').mockImplementation(() => reloj)
+    // Cada fotograma: [ms que tarda, traduce un bloque, KB leídos del disco]
+    const guion: [number, boolean, number][] = [
+      [10, false, 0],
+      [40, true, 0],
+      [45, false, 64],
+      [50, false, 0],
+      [12, true, 0],
+    ]
+    let i = 0
+    let kb = 0
+    const m = {
+      HEAPU8: new Uint8Array(16),
+      _malloc: () => 8,
+      _free: () => undefined,
+      UTF8ToString: () => '/tarjetas',
+      _ps2_carpeta_tarjetas: () => 0,
+      _ps2_fotograma: () => {
+        const [ms, bloque, leido] = guion[i++]
+        if (bloque) new WebAssembly.Module(vacio)
+        kb = leido
+        reloj += ms
+        return 0
+      },
+      _ps2_presentadas: () => 1,
+      _ps2_disco_kb: () => kb,
+      _ps2_ms_gs: () => 25,
+      _ps2_dibujos: () => 500,
+      _ps2_ciclos: (cual: number) => [1000, 250, 0, 0][cual],
+      _ps2_ms_vu1: () => 15,
+    }
+    const lienzo = { addEventListener: () => undefined, removeEventListener: () => undefined, getContext: () => null }
+    const Clase = NucleoPlay as unknown as new (m: unknown, lienzo: unknown) => NucleoPlay
+    const n = new Clase(m, lienzo)
+    expect(WebAssembly.Module).not.toBe(original)
+    for (let f = 0; f < guion.length; f++) n.fotograma()
+    const d = n.medida()
+    expect(d).toMatchObject({ bloques: 2, paronCodigo: 1, paronDisco: 1, paronOtros: 1, paronGraficos: 0, msParonMax: 50, discoKb: 64 })
+    expect(d).toMatchObject({ msGs: 5, msVu1: 3, dibujos: 100, eeOcupado: 75 })
+    // La siguiente medida empieza de cero
+    expect(n.medida()).toMatchObject({ bloques: 0, paronCodigo: 0, discoKb: 0 })
+    n.descargar()
+    expect(WebAssembly.Module).toBe(original)
+    vi.restoreAllMocks()
   })
 })

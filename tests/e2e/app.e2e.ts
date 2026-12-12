@@ -2469,7 +2469,7 @@ test('PlayStation (en pruebas): disco en BIN y CUE, botones, tarjeta de memoria,
 
 test('PlayStation 2 en la app (en pruebas): ISO desde el inicio, CHD desde su biblioteca, cruceta y dos palancas, estados (v0.59.0)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
-  test.setTimeout(120_000)
+  test.setTimeout(150_000)
   await page.goto('/')
   // La ISO se reconoce por su SYSTEM.CNF («BOOT2») y se copia a los ficheros de la app, sin pasar por la memoria
   await selector(page).setInputFiles(rom('prueba-ps2.iso'))
@@ -2515,6 +2515,10 @@ test('PlayStation 2 en la app (en pruebas): ISO desde el inicio, CHD desde su bi
   await page.getByRole('button', { name: /^prueba-ps2, PlayStation 2/ }).first().click()
   await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
   await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
+  // «Rendimiento» lleva lo propio de Play! (v0.59.3): código traducido, gráficos nuevos y qué causa los parones
+  const rendimiento = () => page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Rendimiento').pop()?.x ?? '')
+  await expect.poll(rendimiento, { timeout: 25_000 }).toContain('"detalle":{"bloques":')
+  expect(await rendimiento()).toMatch(/"paronCodigo":\d+,"paronGraficos":\d+,"paronDisco":\d+,"paronOtros":\d+/)
   const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
   expect(registro).not.toContain('El emulador ha fallado')
 })
