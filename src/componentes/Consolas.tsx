@@ -138,6 +138,33 @@ function PlayStation() {
   )
 }
 
+/** Saturn (v0.54.0): caja gris pizarra con la tapa del disco redonda y un mando de seis botones. Diseño propio */
+function Saturn() {
+  return (
+    <svg viewBox="0 0 230 160" className="h-full w-auto drop-shadow-md" aria-hidden>
+      {/* Caja ancha con la ranura del cartucho detrás, la tapa del disco en el centro y dos botones */}
+      <rect x="12" y="10" width="206" height="80" rx="12" fill="#4a4f5c" />
+      <rect x="12" y="64" width="206" height="26" rx="12" fill="#3b3f4a" />
+      <rect x="40" y="16" width="150" height="6" rx="3" fill="#2a2e37" />
+      <ellipse cx="115" cy="48" rx="40" ry="22" fill="#3b3f4a" />
+      <ellipse cx="115" cy="48" rx="33" ry="17" fill="#565c6b" />
+      <circle cx="115" cy="48" r="5" fill="#2a2e37" />
+      <circle cx="30" cy="76" r="5" fill="#2a2e37" />
+      <circle cx="200" cy="76" r="5" fill="#2a2e37" />
+      {/* Mando con la cruceta, tres botones abajo y tres más pequeños encima */}
+      <path d="M52 106c10-6 116-6 126 0 9 6 13 18 11 28-2 9-10 13-18 9-8-4-16-8-22-8H81c-6 0-14 4-22 8-8 4-16 0-18-9-2-10 2-22 11-28z" fill="#565c6b" />
+      <Cruz x={76} y={122} t={6} color="#2a2e37" />
+      <circle cx="140" cy="128" r="4.2" fill="#2a2e37" />
+      <circle cx="152" cy="124" r="4.2" fill="#2a2e37" />
+      <circle cx="164" cy="120" r="4.2" fill="#2a2e37" />
+      <circle cx="137" cy="115" r="2.8" fill="#3b3f4a" />
+      <circle cx="148" cy="111" r="2.8" fill="#3b3f4a" />
+      <circle cx="159" cy="107" r="2.8" fill="#3b3f4a" />
+      <rect x="108" y="122" width="14" height="4" rx="2" fill="#3b3f4a" />
+    </svg>
+  )
+}
+
 /** Nintendo 64 (v0.32.0): consola gris carbón con la ranura del cartucho y los cuatro puertos */
 function Nintendo64() {
   return (
@@ -314,5 +341,6 @@ export function DibujoConsola({ consola }: { consola: Consola }) {
   if (consola === 'sms') return <MasterSystemYGameGear />
   if (consola === 'gba') return <GameBoyAdvance />
   if (consola === 'neogeo') return <NeoGeo />
+  if (consola === 'saturn') return <Saturn />
   return <GameBoys />
 }

@@ -245,6 +245,21 @@ export async function guardarBiosPsx(datos: ArrayBuffer | null): Promise<void> {
   await terminar(tx)
 }
 
+/** BIOS de Saturn del usuario (v0.54.0, opcional): los 512 KB, como la de PlayStation */
+const CLAVE_BIOS_SATURN = 'bios:saturn'
+
+export function leerBiosSaturn(): Promise<ArrayBuffer | undefined> {
+  return leer<ArrayBuffer>('roms', CLAVE_BIOS_SATURN)
+}
+
+export async function guardarBiosSaturn(datos: ArrayBuffer | null): Promise<void> {
+  const bd = await abrir()
+  const tx = bd.transaction(['roms'], 'readwrite')
+  if (datos) tx.objectStore('roms').put(datos, CLAVE_BIOS_SATURN)
+  else tx.objectStore('roms').delete(CLAVE_BIOS_SATURN)
+  await terminar(tx)
+}
+
 /** BIOS de Neo Geo del usuario (v0.53.0, obligatoria): el neogeo.zip entero, como la de PlayStation */
 const CLAVE_BIOS_NEOGEO = 'bios:neogeo'
 

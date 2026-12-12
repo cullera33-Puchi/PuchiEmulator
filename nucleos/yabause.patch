@@ -1,0 +1,118 @@
+diff --git a/yabause/src/libretro/Makefile b/yabause/src/libretro/Makefile
+index 05585d1..925620b 100644
+--- a/yabause/src/libretro/Makefile
++++ b/yabause/src/libretro/Makefile
+@@ -392,8 +392,8 @@ else ifeq ($(platform), libnx)
+ # Emscripten
+ else ifeq ($(platform), emscripten)
+ 	TARGET := $(TARGET_NAME)_libretro_$(platform).bc
+-	CFLAGS   += -pthread -msimd128 -ftree-vectorize
+-	CXXFLAGS += -pthread -msimd128 -ftree-vectorize
++	CFLAGS   += -msimd128 -ftree-vectorize
++	CXXFLAGS += -msimd128 -ftree-vectorize
+ 	STATIC_LINKING = 1
+ 	HAVE_SSE = 0
+ 
+diff --git a/yabause/src/libretro/libretro.c b/yabause/src/libretro/libretro.c
+index a5c771f..5611f27 100644
+--- a/yabause/src/libretro/libretro.c
++++ b/yabause/src/libretro/libretro.c
+@@ -26,6 +26,7 @@
+ 
+ #include "cs0.h"
+ #include "cs2.h"
++#include "memory.h"
+ 
+ #include "m68kcore.h"
+ #include "vidogl.h"
+@@ -1113,7 +1114,9 @@ bool retro_load_game(const struct retro_game_info *info)
+ #endif
+    yinit.carttype             = addon_cart_type;
+    yinit.regionid             = REGION_AUTODETECT;
+-   yinit.buppath              = bup_path;
++   /* PuchiEmulator: la app guarda la RAM de respaldo (retro_get_memory_data) y la deja antes de jugar;
++      sin fichero, empieza formateada */
++   yinit.buppath              = NULL;
+    yinit.use_new_scsp         = 0;
+    yinit.mpegpath             = NULL;
+    yinit.videoformattype      = VIDEOFORMATTYPE_NTSC;
+@@ -1175,11 +1178,16 @@ unsigned retro_api_version(void)
+ 
+ void *retro_get_memory_data(unsigned id)
+ {
++   /* PuchiEmulator: la RAM de respaldo interna (64 KB, la partida de cada juego) */
++   if (id == RETRO_MEMORY_SAVE_RAM)
++      return BupRam;
+    return NULL;
+ }
+ 
+ size_t retro_get_memory_size(unsigned id)
+ {
++   if (id == RETRO_MEMORY_SAVE_RAM && BupRam)
++      return 0x10000;
+    return 0;
+ }
+ 
+diff --git a/yabause/src/memory.c b/yabause/src/memory.c
+index 438a106..d8492a1 100644
+--- a/yabause/src/memory.c
++++ b/yabause/src/memory.c
+@@ -1761,7 +1761,12 @@ int YabLoadStateStream(const void * stream, size_t size_stream)
+       return -3;
+    }
+    // Other data
+-   MemStateRead((void *)BupRam, 0x10000, 1, stream);
++   {
++      /* PuchiEmulator: la RAM de respaldo es la partida del juego, que la app guarda aparte; cargar un
++         estado no la toca (si no, volvía a la de cuando se guardó el estado) */
++      static u8 descarte[0x10000];
++      MemStateRead((void *)descarte, 0x10000, 1, stream);
++   }
+    MemStateRead((void *)HighWram, 0x100000, 1, stream);
+    MemStateRead((void *)LowWram, 0x100000, 1, stream);
+ 
+diff --git a/yabause/src/sh2int.c b/yabause/src/sh2int.c
+index c6f9696..4dfa94f 100644
+--- a/yabause/src/sh2int.c
++++ b/yabause/src/sh2int.c
+@@ -186,7 +186,8 @@ static u32 FASTCALL FetchHWram(SH2_struct *sh, u32 addr)
+ }
+ 
+ extern u8 * Vdp1Ram;
+-static u32 FASTCALL FetchVram(u32 addr)
++/* PuchiEmulator: misma firma que la tabla que la llama (en WebAssembly, otra firma para el núcleo) */
++static u32 FASTCALL FetchVram(UNUSED SH2_struct *sh, u32 addr)
+ {
+   addr &= 0x07FFFF;
+   return T1ReadWord(Vdp1Ram, addr);
+@@ -195,7 +196,7 @@ static u32 FASTCALL FetchVram(u32 addr)
+ 
+ //////////////////////////////////////////////////////////////////////////////
+ 
+-static u32 FASTCALL FetchInvalid(UNUSED u32 addr)
++static u32 FASTCALL FetchInvalid(UNUSED SH2_struct *sh, UNUSED u32 addr)
+ {
+    return 0xFFFF;
+ }
+diff --git a/yabause/src/yabause.c b/yabause/src/yabause.c
+index 854bc2e..527d65d 100755
+--- a/yabause/src/yabause.c
++++ b/yabause/src/yabause.c
+@@ -445,7 +445,7 @@ void YabFlushBackups(void)
+ {
+    if (BupRam)
+    {
+-      if (T123Save(BupRam, 0x10000, 1, bupfilename) != 0)
++      if (bupfilename && T123Save(BupRam, 0x10000, 1, bupfilename) != 0)
+          YabSetError(YAB_ERR_FILEWRITE, (void *)bupfilename);
+    }
+ 
+@@ -471,7 +471,7 @@ void YabauseDeInit(void) {
+ 
+    if (BupRam)
+    {
+-      if (T123Save(BupRam, 0x10000, 1, bupfilename) != 0)
++      if (bupfilename && T123Save(BupRam, 0x10000, 1, bupfilename) != 0)
+          YabSetError(YAB_ERR_FILEWRITE, (void *)bupfilename);
+ 
+       T1MemoryDeInit(BupRam);

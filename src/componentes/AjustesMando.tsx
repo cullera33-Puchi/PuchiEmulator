@@ -5,6 +5,7 @@ import {
   cambiarMandoJuego,
   controlesDe,
   correrDe,
+  ETIQUETAS_SATURN,
   ETIQUETAS_SEIS,
   mandoDe,
   menusDe,
@@ -122,7 +123,7 @@ export function AjustesMando({ juego, alEditar }: { juego?: { id: string; sistem
   const cambiar = (cambio: Partial<ControlesMando>) => (juego ? cambiarMandoJuego(juego.id, cambio) : cambiarAjustes(cambio))
   return (
     <>
-      {juego && !SISTEMAS[juego.sistema].n64 && !SISTEMAS[juego.sistema].neogeo && <MandoDelJuego id={juego.id} sistema={juego.sistema} />}
+      {juego && !SISTEMAS[juego.sistema].n64 && !SISTEMAS[juego.sistema].neogeo && !SISTEMAS[juego.sistema].saturn && <MandoDelJuego id={juego.id} sistema={juego.sistema} />}
       {juego && <p className="cabecera-grupo">Botones de este juego</p>}
       {juego && alEditar && (
         <>
@@ -211,7 +212,7 @@ export function AjustesMando({ juego, alEditar }: { juego?: { id: string; sistem
 function Turbo({ id, sistema }: { id: string; sistema: Sistema }) {
   const a = useAjustes()
   const seis = mandoDe(a.mandos, id, sistema).seis
-  const etiqueta = (b: NombreBoton) => (seis ? ETIQUETAS_SEIS[b] : undefined) ?? SISTEMAS[sistema].etiquetas?.[b as 'A'] ?? b
+  const etiqueta = (b: NombreBoton) => (seis ? ETIQUETAS_SEIS[b] : SISTEMAS[sistema].saturn ? ETIQUETAS_SATURN[b] : undefined) ?? SISTEMAS[sistema].etiquetas?.[b as 'A'] ?? b
   const activos = a.mandos[id]?.turbo ?? []
   const cambiar = (b: NombreBoton) =>
     cambiarMandoJuego(id, { turbo: activos.includes(b) ? activos.filter((x) => x !== b) : [...activos, b] })

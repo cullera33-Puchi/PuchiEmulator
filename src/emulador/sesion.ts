@@ -1070,8 +1070,10 @@ export class Sesion {
     }
     this.bloqueados &= pulsados
     let m = 0
-    const psx = !!SISTEMAS[this.o.juego.sistema].psx
-    for (const mando of mandos) m |= botonesDeMando(mando, this.n64, psx, this.palancasPsx, { ...lectura, ignorar: this.bloqueados })
+    // L1, L2, R1 y R2 por separado en PlayStation y Saturn (v0.54.0: Z y C en L1 y R1, L y R en los gatillos)
+    const info = SISTEMAS[this.o.juego.sistema]
+    const cuatroHombros = !!info.psx || !!info.saturn
+    for (const mando of mandos) m |= botonesDeMando(mando, this.n64, cuatroHombros, this.palancasPsx, { ...lectura, ignorar: this.bloqueados })
     const libres = pulsados & ~this.bloqueados
     const antes = this.mandoAntes
     if (libres !== antes) {

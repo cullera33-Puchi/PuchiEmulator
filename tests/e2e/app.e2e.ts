@@ -6,6 +6,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { createHash } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { zipSync } from 'fflate'
 
 const rom = (n: string) => fileURLToPath(new URL(`../fixtures/${n}`, import.meta.url))
 
@@ -86,7 +87,7 @@ async function pulsar(page: Page, etiqueta: string, ms = 300) {
 test('inicio sin juegos, añadir un juego de GBA y jugar con los botones', async ({ page }) => {
   await page.goto('/')
   await expect(page.getByText(/Añade tus juegos con/)).toBeVisible()
-  await expect(page.getByTestId('consolas').getByRole('button', { name: /sin juegos/ })).toHaveCount(10)
+  await expect(page.getByTestId('consolas').getByRole('button', { name: /sin juegos/ })).toHaveCount(11)
 
   await anadir(page, 'prueba.gba')
   await expect(page.getByRole('button', { name: /prueba.*Game Boy Advance/i })).toBeVisible()
@@ -173,7 +174,7 @@ test('un fichero que no es un juego se rechaza', async ({ page }) => {
   await page.goto('/')
   await selector(page).setInputFiles({ name: 'notas.txt', mimeType: 'text/plain', buffer: Buffer.from('hola') })
   await expect(page.getByText(/no es un juego/)).toBeVisible()
-  await expect(page.getByTestId('consolas').getByRole('button', { name: /sin juegos/ })).toHaveCount(10)
+  await expect(page.getByTestId('consolas').getByRole('button', { name: /sin juegos/ })).toHaveCount(11)
 })
 
 test.describe('en horizontal', () => {
@@ -288,7 +289,7 @@ test('comprobación en el iPhone: marcar, recordar y enviar con el registro (v0.
   // Se recuerda al volver a abrir la app
   await page.reload()
   await page.getByRole('button', { name: 'Ajustes', exact: true }).click()
-  await expect(page.getByRole('button', { name: /^Comprobación en el iPhone/ })).toContainText('2 de 23')
+  await expect(page.getByRole('button', { name: /^Comprobación en el iPhone/ })).toContainText('2 de 24')
   await page.getByRole('button', { name: /^Comprobación en el iPhone/ }).click()
   await expect(page.getByRole('radiogroup', { name: /^Abre un juego donde lo dejaste/ }).getByRole('radio', { name: 'Bien' })).toHaveAttribute('aria-checked', 'true')
   await expect(page.getByRole('textbox', { name: 'Notas de la comprobación' })).toHaveValue('Se para a los 3 segundos')
@@ -763,8 +764,8 @@ test('Game Boy y Game Boy Color comparten consola y biblioteca, GBA va aparte, y
   ])
   await expect(page.getByText('2 juegos añadidos')).toBeVisible()
   const consolas = page.getByTestId('consolas')
-  await expect(consolas.getByRole('button')).toHaveCount(11) // su tarjeta con el botón de opciones y las nueve vacías juntas (v0.26.0; la N64, desde la v0.32.0; la PlayStation, desde la v0.37.0; la Neo Geo, desde la v0.53.0)
-  await expect(page.getByTestId('sin-juegos').getByRole('button')).toHaveCount(9)
+  await expect(consolas.getByRole('button')).toHaveCount(12) // su tarjeta con el botón de opciones y las diez vacías juntas (v0.26.0; la N64, desde la v0.32.0; la PlayStation, desde la v0.37.0; la Neo Geo, desde la v0.53.0; la Saturn, desde la v0.54.0)
+  await expect(page.getByTestId('sin-juegos').getByRole('button')).toHaveCount(10)
   await expect(consolas.getByRole('button', { name: 'Game Boy y Game Boy Color, 2 juegos', exact: true })).toBeVisible()
 
   await entrar(page, 'Game Boy y Game Boy Color')
@@ -2547,7 +2548,7 @@ test('PlayStation: CHD, BIN suelto y CUE sin su BIN (v0.37.0)', async ({ page, b
 test('PlayStation: BIOS propia opcional en Ajustes, solo de 512 KB (v0.37.0)', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('button', { name: 'Ajustes' }).click()
-  await page.getByRole('button', { name: /BIOS de PlayStation/ }).click()
+  await page.getByRole('button', { name: /^BIOS/ }).click()
   await expect(page.getByTestId('bios')).toContainText('La libre del núcleo')
   await page.getByTestId('selector-bios').setInputFiles({ name: 'otra.bin', mimeType: 'application/octet-stream', buffer: Buffer.alloc(1000) })
   await expect(page.getByText(/ocupa 512 KB/)).toBeVisible()
@@ -2562,10 +2563,83 @@ test('PlayStation: BIOS propia opcional en Ajustes, solo de 512 KB (v0.37.0)', a
   await expect(page.getByTestId('bios')).toContainText('La libre del núcleo')
 })
 
+test('Saturn (en pruebas): disco en BIN y CUE, seis botones, L y R, partida, estados y CHD desde su biblioteca (v0.54.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_OPFS)
+  await page.goto('/')
+  // El CUE con su BIN, elegidos desde el inicio: el primer sector dice que es de Saturn
+  await selector(page).setInputFiles([rom('prueba-saturn.cue'), rom('prueba-saturn.bin')])
+  await expect(page.getByText('Juego añadido a Saturn')).toBeVisible({ timeout: 15_000 })
+  await entrar(page, 'Saturn')
+  await expect(page.getByRole('heading', { name: 'Saturn' })).toBeVisible()
+  await page.getByRole('button', { name: /prueba-saturn, Saturn/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
+  await expect(page.getByTestId('juego')).toHaveAttribute('data-tema', 'pizarra')
+  // Ritmo propio con el reloj del hilo, como la PlayStation, y la BIOS emulada (no hay otra en las pruebas)
+  const abierto = await page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Juego abierto').pop())
+  expect(abierto?.x).toContain('"ritmo":"propio"')
+  expect(abierto?.x).toContain('"bios":"emulada"')
+  const mando = page.getByTestId('mando')
+  for (const n of ['A', 'B', 'C', 'X', 'Y', 'Z', 'L', 'R', 'Start']) await expect(mando.getByRole('button', { name: n, exact: true })).toBeVisible()
+  await expect(mando.getByRole('button', { name: /Select|Mode/ })).toHaveCount(0)
+
+  // Azul al arrancar; con A, verde y la marca en la RAM de respaldo; con Z, amarillo; con R, magenta
+  await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('azul')
+  await pulsar(page, 'A')
+  await expect.poll(() => tono(page)).toBe('verde')
+  await page.mouse.up()
+  for (const [boton, color] of [['Z', 'amarillo'], ['R', 'magenta']]) {
+    await pulsar(page, boton)
+    await expect.poll(() => tono(page)).toBe(color)
+    await page.mouse.up()
+  }
+  await expect.poll(() => tono(page)).toBe('azul')
+  await page.getByRole('button', { name: 'Guardar rápido' }).click()
+  await expect(page.getByText('Guardado rápido', { exact: true })).toBeVisible({ timeout: 15_000 })
+  await page.getByRole('button', { name: 'Cargar rápido' }).click()
+  await expect(page.getByText('Guardado rápido cargado')).toBeVisible({ timeout: 15_000 })
+  await expect.poll(() => tono(page), { timeout: 15_000 }).toBe('azul')
+
+  // La RAM de respaldo es la partida del juego: al volver a abrirlo desde el principio, rojo
+  await page.waitForTimeout(1500)
+  await page.reload()
+  await entrar(page, 'Saturn')
+  await page.getByRole('button', { name: /Opciones de/ }).first().click()
+  await page.getByRole('button', { name: /^(Jugar|Arrancar el juego desde el principio)$/ }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
+  await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('rojo')
+
+  // Un CHD no se puede leer sin descomprimirlo: desde la biblioteca de Saturn, va a Saturn
+  await page.reload()
+  await entrar(page, 'Saturn')
+  await selector(page).setInputFiles(rom('prueba-saturn.chd'))
+  await expect(page.getByText('Juego añadido', { exact: true })).toBeVisible({ timeout: 15_000 })
+  await expect(page.getByRole('button', { name: /prueba-saturn, Saturn/ })).toHaveCount(2)
+})
+
+test('Saturn: BIOS propia opcional en Ajustes, el .bin o un .zip que lo lleve (v0.54.0)', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Ajustes' }).click()
+  await page.getByRole('button', { name: /^BIOS/ }).click()
+  await expect(page.getByTestId('bios-saturn')).toContainText('La emulada del núcleo')
+  // La de PlayStation ocupa lo mismo, pero no es de Sega
+  await page.getByTestId('selector-bios-saturn').setInputFiles({ name: 'scph1001.bin', mimeType: 'application/octet-stream', buffer: Buffer.alloc(512 * 1024) })
+  await expect(page.getByText('No parece la BIOS de Saturn.')).toBeVisible()
+  // Un fichero inventado con el aviso de copyright de la BIOS (en las pruebas no hay BIOS de verdad), en un ZIP
+  const falsa = Buffer.alloc(512 * 1024)
+  falsa.write('COPYRIGHT(C) SEGA ENTERPRISES,LTD. 1994', 0x9c0, 'latin1')
+  await page.getByTestId('selector-bios-saturn').setInputFiles({ name: 'Saturn BIOS.zip', mimeType: 'application/zip', buffer: Buffer.from(zipSync({ 'Sega Saturn BIOS (E).bin': new Uint8Array(falsa) })) })
+  await expect(page.getByText(/BIOS añadida: se usa al abrir el siguiente juego de Saturn/)).toBeVisible()
+  await expect(page.getByTestId('bios-saturn')).toContainText('Saturn BIOS.zip, 512 KB')
+  await page.getByRole('button', { name: 'Quitar la BIOS de Saturn' }).click()
+  await page.waitForTimeout(500)
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Quitar', exact: true }).click()
+  await expect(page.getByTestId('bios-saturn')).toContainText('La emulada del núcleo')
+})
+
 test('Neo Geo: BIOS en Ajustes, solo el neogeo.zip, y se puede quitar (v0.53.0)', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('button', { name: 'Ajustes' }).click()
-  await page.getByRole('button', { name: /BIOS de PlayStation y Neo Geo/ }).click()
+  await page.getByRole('button', { name: /^BIOS/ }).click()
   await expect(page.getByTestId('bios-neogeo')).toContainText('Sin BIOS')
   // Un juego no es la BIOS
   await page.getByTestId('selector-bios-neogeo').setInputFiles({ name: 'beast.zip', mimeType: 'application/zip', buffer: readFileSync(rom('prueba-neogeo.zip')) })

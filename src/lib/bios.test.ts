@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { nombreBiosPsx, problemaBiosNeoGeo, problemaBiosPsx, TAM_BIOS_PSX } from './bios'
+import { nombreBiosPsx, problemaBiosNeoGeo, problemaBiosPsx, TAM_BIOS_PSX, TAM_BIOS_SATURN, validarBiosSaturn } from './bios'
 import { zipSync } from 'fflate'
 import { aNeoGeo } from '../emulador/nucleo'
 import { bit } from '../emulador/botones'
@@ -31,5 +31,24 @@ describe('botones de Neo Geo (v0.53.0)', () => {
   it('Select pulsa también L3, el Select del mando de la consola de casa en FinalBurn Neo', () => {
     expect(aNeoGeo(bit('SELECT'))).toBe(bit('SELECT') | bit('L3'))
     expect(aNeoGeo(bit('A') | bit('B'))).toBe(bit('A') | bit('B'))
+  })
+})
+
+describe('BIOS de Saturn (v0.54.0)', () => {
+  // Una BIOS inventada: 512 KB con el aviso de copyright de Sega en sus primeros KB
+  const falsa = () => {
+    const b = new Uint8Array(TAM_BIOS_SATURN)
+    b.set(new TextEncoder().encode('COPYRIGHT(C) SEGA ENTERPRISES,LTD. 1994'), 0x9c0)
+    return b
+  }
+  it('vale el .bin de 512 KB o un ZIP que lo lleve', () => {
+    expect(validarBiosSaturn(falsa())).toEqual(falsa())
+    const zip = zipSync({ 'Sega Saturn BIOS (E).bin': falsa(), 'LEEME.txt': new TextEncoder().encode('hola') })
+    expect(validarBiosSaturn(zip)).toEqual(falsa())
+  })
+  it('no vale otro tamaño, la de PlayStation ni un ZIP sin ella', () => {
+    expect(validarBiosSaturn(new Uint8Array(1000))).toMatch(/512 KB/)
+    expect(validarBiosSaturn(new Uint8Array(TAM_BIOS_SATURN))).toMatch(/No parece/)
+    expect(validarBiosSaturn(zipSync({ 'otra.bin': new Uint8Array(10) }))).toMatch(/no lleva/)
   })
 })

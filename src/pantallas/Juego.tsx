@@ -13,8 +13,8 @@ import { cargaAutoFallida, MANDO_DUALSHOCK, MANDO_SEIS, olvidarCargaAuto, Sesion
 import { useNavegarConMando } from '../lib/navegarMando'
 import { altavoz } from '../emulador/audio'
 import { aplicarTema, cambiarAjustes, COLOR_NOCHE, leerAjustes, useAjustes } from '../lib/ajustes'
-import { nombreBiosPsx } from '../lib/bios'
-import { hayEstado, modificarJuego, leerBiosPsx, leerJuego, leerRomGuardada, leerTrucos, RANURAS_USUARIO, renombrarEstado, resumenEstados, type Ranura, type ResumenEstado } from '../lib/almacen'
+import { NOMBRE_BIOS_SATURN, nombreBiosPsx } from '../lib/bios'
+import { hayEstado, modificarJuego, leerBiosPsx, leerBiosSaturn, leerJuego, leerRomGuardada, leerTrucos, RANURAS_USUARIO, renombrarEstado, resumenEstados, type Ranura, type ResumenEstado } from '../lib/almacen'
 import { cuando } from '../lib/formato'
 import { conLibCrypt } from '../lib/libcrypt'
 import { limiteTapaPx } from '../lib/tapa'
@@ -254,7 +254,7 @@ export function Juego({ id, reanudar, alSalir }: Props) {
     ;(async () => {
       try {
         const t0 = performance.now()
-        const [juego, rom, bios] = await Promise.all([leerJuego(id), leerRomGuardada(id), leerBiosPsx()])
+        const [juego, rom, bios, biosSaturn] = await Promise.all([leerJuego(id), leerRomGuardada(id), leerBiosPsx(), leerBiosSaturn()])
         // Neo Geo (v0.53.0): la BIOS (obligatoria) y, en las versiones de otro juego, el ZIP del original
         const neogeo = juego?.sistema === 'neogeo' ? await ficherosNeoGeo(juego) : undefined
         const msLeer = Math.round(performance.now() - t0)
@@ -280,8 +280,14 @@ export function Juego({ id, reanudar, alSalir }: Props) {
             juego,
             rom,
             estadoInicial,
-            // BIOS de PlayStation del usuario, si la ha añadido (v0.37.0); si no, la libre del núcleo
-            sistema: juego.sistema === 'psx' && bios ? [{ nombre: nombreBiosPsx(ajustesRef.current.biosPsx?.nombre), datos: bios }] : neogeo,
+            // BIOS de PlayStation del usuario, si la ha añadido (v0.37.0); si no, la libre del núcleo. La
+            // de Saturn (v0.54.0), igual: sin ella, la emulada de Yabause
+            sistema:
+              juego.sistema === 'psx' && bios
+                ? [{ nombre: nombreBiosPsx(ajustesRef.current.biosPsx?.nombre), datos: bios }]
+                : juego.sistema === 'saturn' && biosSaturn
+                  ? [{ nombre: NOMBRE_BIOS_SATURN, datos: biosSaturn }]
+                  : neogeo,
             lienzo: lienzo.current!,
             reanudar: desdeAuto,
             // Al reabrir, el tiempo sigue en la misma partida de las estadísticas (v0.51.8)
@@ -391,6 +397,8 @@ export function Juego({ id, reanudar, alSalir }: Props) {
           // Resolución de N64 y PlayStation (v0.50.0)
           ...(juego.sistema === 'n64' ? { resolucion: medidaN64(c.resolucionN64), dibujo: c.dibujoN64 === 'rapido' ? 'rapido' : 'completo' } : {}),
           ...(juego.sistema === 'psx' ? { resolucion: etiquetaFactor(factorPsx(c.resolucionPsx)) } : {}),
+          // Saturn (v0.54.0): con la BIOS del usuario o con la emulada, que falla en muchos juegos
+          ...(juego.sistema === 'saturn' ? { bios: biosSaturn ? 'propia' : 'emulada' } : {}),
           ms: { leer: msLeer, ...creada.tiempos, total: Math.round(performance.now() - t0) },
           // Retraso del sonido: la cola de la app y la salida del iPhone (v0.50.1)
           ...(altavoz.latencias() ? { sonidoMs: altavoz.latencias() } : {}),
@@ -541,7 +549,7 @@ export function Juego({ id, reanudar, alSalir }: Props) {
     sesion.current?.pausar()
     void sesion.current?.guardarPartidaSiCambia()
     setMenu(true)
-    if (SISTEMAS[sistema].psx) void sesion.current?.discos().then(setDiscos)
+    if (SISTEMAS[sistema].psx || SISTEMAS[sistema].saturn) void sesion.current?.discos().then(setDiscos)
   }
 
   const cambiarDisco = async (indice: number) => {
@@ -855,7 +863,7 @@ export function Juego({ id, reanudar, alSalir }: Props) {
   // se elija el píxel exacto. 256 x 224 a 4:3 ocupa en horizontal un 17 % más de ancho. PlayStation,
   // siempre 4:3 (v0.42.3): sus juegos cambian de resolución en marcha (320 x 240, 512 x 240, 368 x 480…)
   // y con la proporción de cada una la imagen se estrechaba o encogía; en la tele, siempre 4:3
-  const aspecto = (sistema === 'snes' && controles.snesAspecto === 'tv') || sistema === 'psx' ? 4 / 3 : nativo.ancho / nativo.alto
+  const aspecto = (sistema === 'snes' && controles.snesAspecto === 'tv') || sistema === 'psx' || sistema === 'saturn' ? 4 / 3 : nativo.ancho / nativo.alto
   const proporcion = 1 / aspecto
 
   // El lienzo se dimensiona a mano para poder estirar la imagen a otra proporción; ocupa lo máximo que
@@ -936,6 +944,7 @@ export function Juego({ id, reanudar, alSalir }: Props) {
         tres={SISTEMAS[sistema].tresBotones}
         seis={seisBotones}
         neogeo={SISTEMAS[sistema].neogeo}
+        saturn={SISTEMAS[sistema].saturn}
         etiquetas={SISTEMAS[sistema].etiquetas}
         sinSelect={SISTEMAS[sistema].sinSelect && !seisBotones}
         n64={SISTEMAS[sistema].n64 ? { alPalanca: (x, y) => sesion.current?.ponerPalanca(x, y) } : undefined}

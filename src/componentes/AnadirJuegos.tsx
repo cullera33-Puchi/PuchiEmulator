@@ -62,9 +62,10 @@ export function useAnadirJuegos(alTerminar: () => void | Promise<void>, desde?: 
     let resto: File[] = []
     let sbis: File[] = []
     try {
-      // Discos de PlayStation (v0.37.0): el CUE con sus BIN, el CHD o un BIN suelto. Se copian al iPhone
-      // por trozos, sin leerlos enteros a la memoria
-      const grupos = await agruparDiscos(Array.from(ficheros))
+      // Discos de PlayStation (v0.37.0) y Saturn (v0.54.0): el CUE con sus BIN, el CHD o un BIN suelto. Se
+      // copian al iPhone por trozos, sin leerlos enteros a la memoria. Un CHD va a la consola desde la
+      // que se añade (Saturn) o a PlayStation: comprimido, no se sabe de cuál es
+      const grupos = await agruparDiscos(Array.from(ficheros), desde)
       discos = grupos.discos
       resto = grupos.resto
       sbis = grupos.sbis
@@ -78,18 +79,18 @@ export function useAnadirJuegos(alTerminar: () => void | Promise<void>, desde?: 
       avisar('No se han podido leer los ficheros elegidos')
       return
     }
-    // Un disco que no parece de PlayStation se pregunta antes de copiarlo (v0.47.0): pueden ser cientos
+    // Un disco que no parece de su consola se pregunta antes de copiarlo (v0.47.0): pueden ser cientos
     // de megas para un juego que no va a arrancar
-    const dudosos = discos.filter((g) => g.noPsx.length)
+    const dudosos = discos.filter((g) => g.dudosos.length)
     if (dudosos.length) {
       setAnadiendo(null)
       for (const g of dudosos) {
         const ok = await confirmar({
           titulo: `¿Añadir «${g.nombre}»?`,
-          mensaje: 'No parece un disco de PlayStation: puede ser de otra consola, y entonces no arrancará.',
+          mensaje: `No parece un disco de ${CONSOLAS_APP[g.sistema].nombre}: puede ser de otra consola, y entonces no arrancará.`,
           aceptar: 'Añadir igualmente',
         })
-        registrar('aviso', 'Disco que no parece de PlayStation', { anadido: ok })
+        registrar('aviso', 'Disco que no parece de su consola', { consola: g.sistema, anadido: ok })
         if (!ok) discos = discos.filter((x) => x !== g)
       }
       setAnadiendo('Añadiendo…')

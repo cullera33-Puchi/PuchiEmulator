@@ -5,7 +5,7 @@
  * sector desde el hilo del motor. Admite CHD (un fichero) y BIN con CUE (la hoja que dice qué pistas
  * hay); un BIN sin CUE vale si es de una sola pista de datos.
  */
-import { extensionDe, nombreDesdeFichero } from './sistemas'
+import { extensionDe, nombreDesdeFichero, type Consola } from './sistemas'
 
 /** Disco guardado en el iPhone: su carpeta en OPFS, el fichero que se abre y todos los que tiene */
 export interface Disco {
@@ -50,8 +50,13 @@ export interface GrupoDisco {
   base: string | null
   /** Cuántos discos dice el nombre que tiene el juego («Disc 1 of 3»), si lo dice */
   total: number | null
-  /** Los discos que no parecen de PlayStation (v0.47.0) */
-  noPsx: string[]
+  /**
+   * La consola del juego (v0.54.0): la que dice el primer disco que se reconoce (PlayStation o Saturn)
+   * o, si ninguno lo dice (CHD, comprimido), la de la biblioteca desde la que se añade
+   */
+  sistema: SistemaDisco
+  /** Los discos que no parecen de esa consola (v0.47.0; antes, `noPsx`) */
+  dudosos: string[]
   /** Los discos, sueltos: para añadirlos a un juego que ya está (v0.47.0) */
   partes: { numero: number; suelto: DiscoSuelto }[]
   /** Cuántos de `datos` son de cada disco, en orden (v0.51.9): para el SHA-1 de cada uno */
@@ -172,8 +177,11 @@ export interface DiscoSuelto {
   /** Hoja CUE original (o la de un BIN suelto), con los nombres de los BIN de `datos` */
   cue?: string
   nombresCue?: string[]
-  /** No parece de PlayStation (v0.47.0) */
-  noPsx?: boolean
+  /**
+   * De qué consola parece (v0.54.0; antes, `noPsx`): `null` si no parece de ninguna; sin dato (CHD,
+   * comprimido), no se sabe
+   */
+  sistema?: SistemaDisco | null
   /** Su .sbi (v0.51.5): los datos de la protección LibCrypt de algunos discos europeos */
   sbi?: Uint8Array
 }
@@ -187,6 +195,23 @@ function nombresDeParte(p: DiscoSuelto, prefijo: string, conPrefijoEnPistas: boo
   const pistas = p.datos.map((_, n) => (conPrefijoEnPistas ? `${prefijo}-pista${n + 1}.bin` : `pista${n + 1}.bin`))
   const cambios = new Map(p.nombresCue!.map((n, k) => [n.toLowerCase(), pistas[k]]))
   return { datos: p.datos, nombres: pistas, texto: { nombre: `${prefijo}.cue`, contenido: reescribirCue(p.cue!, cambios) }, sbi, principal: `${prefijo}.cue` }
+}
+
+/** Consolas de disco de la app (v0.54.0) */
+export type SistemaDisco = 'psx' | 'saturn'
+
+const SATURN = 'SEGA SEGASATURN'
+
+/**
+ * De qué consola es un disco por su primer fichero de datos (v0.54.0): la Saturn lleva «SEGA SEGASATURN»
+ * al principio del primer sector (el IP), en bruto (2352 bytes, después de la cabecera) o en sectores de
+ * 2048 (MODE1/2048); la PlayStation, «PLAYSTATION» en el descriptor de volumen. `b`, los primeros 32 bytes
+ */
+export async function sistemaDelDisco(f: File, b: Uint8Array): Promise<SistemaDisco | null> {
+  const texto = (desde: number) => String.fromCharCode(...b.subarray(desde, desde + SATURN.length))
+  if (!esSectorCd(b)) return texto(0) === SATURN ? 'saturn' : null
+  if (texto(b[15] === 1 ? 16 : 24) === SATURN) return 'saturn'
+  return (await pareceDePlayStation(f, b[15])) ? 'psx' : null
 }
 
 /**
@@ -211,13 +236,15 @@ export function discosQueFaltan(numeros: number[], total: number | null): number
   return faltan
 }
 
-async function cabecera(f: File, bytes = 16): Promise<Uint8Array> {
+async function cabecera(f: File, bytes = 32): Promise<Uint8Array> {
   return new Uint8Array(await f.slice(0, bytes).arrayBuffer())
 }
 
 /** Nombres de la copia: los de siempre con un disco; con varios, «disco2-pista1.bin», «disco2.cue»… */
-function montarGrupo(partes: { numero: number | null; suelto: DiscoSuelto }[]): GrupoDisco {
+function montarGrupo(partes: { numero: number | null; suelto: DiscoSuelto }[], desde?: Consola): GrupoDisco {
   const varios = partes.length > 1
+  // PBP, solo de PlayStation
+  const sistema: SistemaDisco = partes.some((p) => p.suelto.tipo === 'pbp') ? 'psx' : (partes.find((p) => p.suelto.sistema)?.suelto.sistema ?? (desde === 'saturn' ? 'saturn' : 'psx'))
   const datos: File[] = []
   const nombres: string[] = []
   const textos: FicheroEscrito[] = []
@@ -247,19 +274,22 @@ function montarGrupo(partes: { numero: number | null; suelto: DiscoSuelto }[]): 
     numeros: numerados ? partes.map((p) => p.numero!) : [],
     base: numerados ? claveBase(primero.base) : null,
     total: Math.max(0, ...partes.map((p) => numeroDeDisco(p.suelto.nombreFichero).de ?? 0)) || null,
-    noPsx: partes.filter((p) => p.suelto.noPsx).map((p) => p.suelto.nombreFichero),
+    sistema,
+    dudosos: partes.filter((p) => p.suelto.sistema !== undefined && p.suelto.sistema !== sistema).map((p) => p.suelto.nombreFichero),
     partes: numerados ? partes.map((p) => ({ numero: p.numero!, suelto: p.suelto })) : [],
     porDisco,
   }
 }
 
 /**
- * Separa los discos de PlayStation del resto de ficheros elegidos. Cada CUE se junta con sus BIN
+ * Separa los discos (PlayStation y, desde la v0.54.0, Saturn) del resto de ficheros elegidos. `desde`,
+ * la consola de la biblioteca en la que se añaden: decide la de los CHD, que no se pueden leer sin
+ * descomprimirlos. Cada CUE se junta con sus BIN
  * (por el nombre, sin mayúsculas); si falta alguno, el disco va a `incompletos`. Un BIN sin CUE es un
  * disco si empieza como un sector de CD (si no, puede ser un juego de Mega Drive). Los discos de un
  * mismo juego («(Disc 1)», «(Disc 2)»…) se juntan en uno (v0.38.0).
  */
-export async function agruparDiscos(ficheros: File[]): Promise<{ discos: GrupoDisco[]; resto: File[]; incompletos: string[]; sinHoja: string[]; sbis: File[] }> {
+export async function agruparDiscos(ficheros: File[], desde?: Consola): Promise<{ discos: GrupoDisco[]; resto: File[]; incompletos: string[]; sinHoja: string[]; sbis: File[] }> {
   const sueltos: DiscoSuelto[] = []
   const incompletos: string[] = []
   const sinHoja: string[] = []
@@ -286,10 +316,9 @@ export async function agruparDiscos(ficheros: File[]): Promise<{ discos: GrupoDi
       continue
     }
     datos.forEach((d) => usados.add(d!))
-    // La primera pista es la de datos: si es música o no dice «PLAYSTATION», es de otra consola (v0.47.0)
-    const b = await cabecera(datos[0]!)
-    const noPsx = !esSectorCd(b) || !(await pareceDePlayStation(datos[0]!, b[15]))
-    sueltos.push({ nombreFichero: f.name, tipo: 'cue', datos: datos as File[], cue: texto, nombresCue: nombres, noPsx })
+    // La primera pista es la de datos: si es música o no dice de qué consola es, se pregunta (v0.47.0)
+    const sistema = await sistemaDelDisco(datos[0]!, await cabecera(datos[0]!))
+    sueltos.push({ nombreFichero: f.name, tipo: 'cue', datos: datos as File[], cue: texto, nombresCue: nombres, sistema })
   }
   const resto: File[] = []
   for (const f of ficheros) {
@@ -312,7 +341,7 @@ export async function agruparDiscos(ficheros: File[]): Promise<{ discos: GrupoDi
         continue
       }
       if (esSectorCd(b)) {
-        sueltos.push({ nombreFichero: f.name, tipo: 'cue', datos: [f], cue: cueParaBin(f.name, b[15]), nombresCue: [f.name], noPsx: !(await pareceDePlayStation(f, b[15])) })
+        sueltos.push({ nombreFichero: f.name, tipo: 'cue', datos: [f], cue: cueParaBin(f.name, b[15]), nombresCue: [f.name], sistema: await sistemaDelDisco(f, b) })
         continue
       }
     }
@@ -331,7 +360,7 @@ export async function agruparDiscos(ficheros: File[]): Promise<{ discos: GrupoDi
   for (const d of sueltos) {
     const { base, numero } = numeroDeDisco(d.nombreFichero)
     if (numero === null) {
-      discos.push(montarGrupo([{ numero: null, suelto: d }]))
+      discos.push(montarGrupo([{ numero: null, suelto: d }], desde))
       continue
     }
     const clave = claveBase(base)
@@ -341,7 +370,7 @@ export async function agruparDiscos(ficheros: File[]): Promise<{ discos: GrupoDi
   for (const lista of juntos.values()) {
     // El mismo disco elegido dos veces cuenta una
     const unicos = lista.sort((a, b) => a.numero - b.numero).filter((x, k, l) => k === 0 || l[k - 1].numero !== x.numero)
-    discos.push(montarGrupo(unicos.map((x) => ({ numero: x.numero, suelto: x.disco }))))
+    discos.push(montarGrupo(unicos.map((x) => ({ numero: x.numero, suelto: x.disco })), desde))
   }
   return { discos, resto, incompletos, sinHoja, sbis: sbisSueltos }
 }

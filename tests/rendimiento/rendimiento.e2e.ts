@@ -22,6 +22,8 @@ const CASOS: { nucleo: NombreNucleo; consola: string; rom: string; extension: st
   { nucleo: 'psx', consola: 'PlayStation', rom: 'prueba-psx.bin', extension: 'cue', disco: 'prueba-psx.cue' },
   // Neo Geo (v0.53.0): el juego y la BIOS de prueba propios, desde la carpeta de romsets modificados del
   // núcleo (no mira su contenido, solo los nombres y los tamaños)
+  // Saturn (v0.54.0): el disco con el reparto de un juego típico (los dos SH-2, el 68000 y 300 figuras)
+  { nucleo: 'yabause', consola: 'Saturn', rom: 'prueba-saturn-carga.bin', extension: 'cue', disco: 'prueba-saturn-carga.cue' },
   { nucleo: 'fbneo', consola: 'Neo Geo', rom: 'prueba-neogeo.zip', extension: 'zip', opciones: { 'fbneo-allow-patched-romsets': 'enabled' }, bios: 'prueba-neogeo-bios.zip' },
 ]
 
@@ -41,7 +43,7 @@ test('rendimiento de los núcleos', async ({ page }) => {
     const opciones = { ...OPCIONES[c.nucleo], ...c.opciones }
     const medir = (raiz: string) =>
       page.evaluate(
-        async ({ raiz, nucleo, rom, extension, opciones, msRonda, cue, bios }) => {
+        async ({ raiz, nucleo, rom, extension, opciones, msRonda, cue, bios, nombreRom, nombreCue }) => {
           type M = Record<string, (...a: number[]) => number> & { HEAPU8: Uint8Array; stringToNewUTF8(s: string): number; FS?: { mkdirTree(r: string): void; writeFile(r: string, d: Uint8Array | string): void } }
           const { default: crear } = await import(/* @vite-ignore */ `${raiz}${nucleo}.js`)
           const m = (await crear({ locateFile: (r: string) => `${raiz}${r}`, print: () => undefined, printErr: () => undefined })) as M
@@ -65,9 +67,9 @@ test('rendimiento de los núcleos', async ({ page }) => {
           } else if (cue !== null && m.FS) {
             // Disco: en la memoria del módulo para medir (en la app, en los ficheros, por WORKERFS)
             m.FS.mkdirTree('/disco')
-            m.FS.writeFile('/disco/prueba-psx.bin', new Uint8Array(rom))
-            m.FS.writeFile('/disco/prueba-psx.cue', cue)
-            cargado = m._pf_cargar_ruta(m.stringToNewUTF8('/disco/prueba-psx.cue'))
+            m.FS.writeFile(`/disco/${nombreRom}`, new Uint8Array(rom))
+            m.FS.writeFile(`/disco/${nombreCue}`, cue)
+            cargado = m._pf_cargar_ruta(m.stringToNewUTF8(`/disco/${nombreCue}`))
           } else {
             const p = m._malloc(rom.length)
             m.HEAPU8.set(rom, p)
@@ -89,7 +91,7 @@ test('rendimiento de los núcleos', async ({ page }) => {
           ;(lienzo?.getContext('webgl2') as WebGL2RenderingContext | null)?.getExtension('WEBGL_lose_context')?.loseContext()
           return ms
         },
-        { raiz, nucleo: c.nucleo, rom, extension: c.extension, opciones, msRonda: MS_POR_RONDA, cue, bios },
+        { raiz, nucleo: c.nucleo, rom, extension: c.extension, opciones, msRonda: MS_POR_RONDA, cue, bios, nombreRom: c.rom, nombreCue: c.disco ?? '' },
       )
     const actual: number[] = []
     const anterior: number[] = []

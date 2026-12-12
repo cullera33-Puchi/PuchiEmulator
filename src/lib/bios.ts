@@ -5,6 +5,7 @@
  * cada juego, con uno de los nombres que busca PCSX ReARMed.
  */
 
+import { unzipSync } from 'fflate'
 import { esBiosNeoGeo, nombresDelZip } from './sistemas'
 
 /** Nombres que busca el núcleo, en su orden (frontend/libretro.c) */
@@ -31,4 +32,42 @@ export function problemaBiosPsx(tam: number): string | null {
 export function problemaBiosNeoGeo(bytes: Uint8Array): string | null {
   const nombres = nombresDelZip(bytes)
   return nombres && esBiosNeoGeo(nombres) ? null : 'No es la BIOS de Neo Geo: elige el neogeo.zip (el de FinalBurn Neo o el de MAME).'
+}
+
+/** Una BIOS de Saturn ocupa 512 KB */
+export const TAM_BIOS_SATURN = 512 * 1024
+
+/** Nombre con el que se deja en /sistema: el primero que busca Yabause */
+export const NOMBRE_BIOS_SATURN = 'saturn_bios.bin'
+
+function contiene(datos: Uint8Array, texto: string, hasta: number): boolean {
+  const t = Array.from(texto, (c) => c.charCodeAt(0))
+  const fin = Math.min(datos.length, hasta) - t.length
+  for (let i = 0; i <= fin; i++) {
+    let j = 0
+    while (j < t.length && datos[i + j] === t[j]) j++
+    if (j === t.length) return true
+  }
+  return false
+}
+
+/**
+ * BIOS de Saturn del usuario (v0.54.0, opcional): el fichero de 512 KB o un ZIP que lo lleve dentro.
+ * Devuelve la BIOS o, si no vale, por qué. Lleva el aviso de copyright de Sega en sus primeros KB; la de
+ * PlayStation, que ocupa lo mismo, no.
+ */
+export function validarBiosSaturn(bytes: Uint8Array): Uint8Array | string {
+  let datos = bytes
+  if (nombresDelZip(bytes)) {
+    try {
+      const dentro = Object.values(unzipSync(bytes, { filter: (f) => !f.name.endsWith('/') && f.originalSize === TAM_BIOS_SATURN }))
+      if (dentro.length !== 1) return 'El ZIP no lleva una BIOS de Saturn (un fichero de 512 KB).'
+      datos = dentro[0]
+    } catch {
+      return 'No se ha podido abrir el ZIP.'
+    }
+  }
+  if (datos.length !== TAM_BIOS_SATURN) return 'Una BIOS de Saturn ocupa 512 KB: este fichero no lo es.'
+  if (!contiene(datos, 'SEGA ENTERPRISES', 64 * 1024) && !contiene(datos, 'SEGA SEGASATURN', 64 * 1024)) return 'No parece la BIOS de Saturn.'
+  return datos
 }

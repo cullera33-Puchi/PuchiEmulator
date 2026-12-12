@@ -6,7 +6,9 @@ color y cambian de color mientras se pulsa A. Sirven para comprobar imagen, boto
 de punta a punta. El código máquina se ensambló con llvm-mc (armv4t) y a mano (Game Boy); va comentado.
 """
 import pathlib
+import random
 import shutil
+import struct
 import subprocess
 import zipfile
 
@@ -606,6 +608,120 @@ def psx_bin(segundo: bool = False) -> bytes:
 PSX_CUE = 'FILE "prueba-psx.bin" BINARY\r\n  TRACK 01 MODE2/2352\r\n    INDEX 01 00:00:00\r\n'
 
 
+# Saturn (v0.54.0). El programa de scripts/saturn_prueba.s (SH-2, ensamblado con sh4-linux-gnu-as
+# --isa=sh2 -big y enlazado en 0x06002E00) va en el IP de un CD propio (ISO 9660 mínimo, sin nada de
+# Sega): la BIOS emulada de Yabause lo copia a 0x06002000 y salta a 0x06002E00. Con la BIOS real no
+# arranca (no lleva el código de seguridad de los discos con licencia). Azul al arrancar (rojo si la
+# partida tiene la marca), verde con A (y escribe la marca), amarillo con Z y magenta con R. Detrás del
+# programa, su configuración (los últimos 24 bytes) y la lista de órdenes de VDP1 con una textura.
+SATURN_CODIGO = bytes.fromhex(
+    'df99d102d002a0052101000925f8000000008000d101d002a004210125f800ac'
+    '00000003d101d002a004210125f800ae0000ffffd101d002a004210125f800e0'
+    '00000020d101d002a004210125f800f000000707d101d002a004210125f800f2'
+    '00000707d101d002a004210125f800f400000707d101d002a004210125f800f6'
+    '00000707d101d002a004210125d0000000000000d101d002a004210125d00002'
+    '00000000d101d002a004210125d0000600000000d101d002a004210125d00008'
+    '00000000d101d002a004210125d0000a000050dfd166d26cd3666332331c6015'
+    '2201720231328bfad101d002a004210125d0000400000002d16b6010600c885a'
+    '90ad8b00e01fd1642102d1622101d05d60022008891bd102d002a00521020009'
+    '25a000000007ff00d101d002a004210225a0000400000400d101d002a0042102'
+    '25a00400528060fce406b0790009d04c60022008890bd102d002a00521020009'
+    '0600025006003000e402b0690009d847e900ec00de406ee26a839b6f60a2309c'
+    '20ca40002a02390c7a044b108bf67c012ee889f13ce28befec00d1426011c808'
+    '89fc6011c8088bfcd13de0012102b0020009afe100094f22d13ce0002100e00a'
+    '8012e0f08014e410b03a0009d138651084126603d13067126053c8048b03973f'
+    'd131e05a21006063c8108b0097396063c8808b009736d12721714f26000b0009'
+    'df1ad823dd25ec00de1c6ee22ee88906d1236012200889fce000210269e36a83'
+    '9b1c60a230cc60072a027a044b108bf87c012dc22ee889f249108bf0afe60009'
+    'd11cd21d6010c8018bfce001210022406010c8018bfc000b0009000902007c00'
+    '03e003ff7c1f0009060ffff0060efff0060030d8060030d0060030c0060030c4'
+    '060030c8060030cc25c00000060400000606000025e7fffe2608001426080000'
+    '2608001025f800040018ffff2010000120100025201000632010001f00090009'
+    '000000000000000000000001000000010000000000000000'
+)
+SATURN_CONFIG = 0x2C0
+
+
+def _saturn_lista(figuras: int, lado: int) -> bytes:
+    """Lista de órdenes de VDP1: recorte, coordenadas, polígonos y sprites deformados con textura."""
+    def orden(ctrl: int, pmod: int = 0, colr: int = 0, srca: int = 0, size: int = 0, xy=(0,) * 8) -> bytes:
+        return struct.pack('>HHHHHH8hHH', ctrl, 0, pmod, colr, srca, size, *xy, 0, 0)
+    azar = random.Random(7)
+    cuerpo = []
+    for i in range(figuras):
+        # Sin tapar el centro de la imagen, donde las pruebas miran el color de fondo
+        while True:
+            x, y = azar.randrange(0, 320 - lado), azar.randrange(0, 224 - lado)
+            if x + lado + 6 < 130 or x - 6 > 190 or y + lado + 6 < 82 or y - 6 > 142:
+                break
+        d = azar.randrange(-6, 7)
+        xy = (x + d, y, x + lado, y + d, x + lado - d, y + lado, x, y + lado - d)
+        cuerpo.append((i % 2 == 0, 0x8000 | azar.randrange(0, 0x8000), xy))
+    total = 2 + len(cuerpo) + 1
+    textura = (total * 32 + 7) // 8 * 8
+    lista = orden(0x0009, xy=(0, 0, 0, 0, 319, 223, 0, 0)) + orden(0x000A)
+    for poligono, color, xy in cuerpo:
+        lista += orden(0x0004, 0x00C0, color, 0, 0, xy) if poligono else orden(0x0002, 0x00E8, 0, textura // 8, (16 // 8) << 8 | 16, xy)
+    lista += orden(0x8000)
+    lista += bytes(textura - len(lista))
+    for yy in range(16):
+        for xx in range(16):
+            lista += struct.pack('>H', 0x8000 | ((xx * 2) << 10) | ((yy * 2) << 5) | ((xx ^ yy) & 1) * 31)
+    return lista
+
+
+def saturn_iso(vm: int = 8, vs: int = 8, figuras: int = 40, lado: int = 24) -> bytes:
+    """El CD en sectores de 2048 bytes: IP (cabecera, programa, configuración y lista) en los sectores
+    0 a 15, descriptor de volumen en el 16 y la carpeta raíz con un primer fichero, que la BIOS emulada
+    carga en 0x06070000."""
+    codigo = bytearray(SATURN_CODIGO)
+    codigo[SATURN_CONFIG:SATURN_CONFIG + 24] = struct.pack('>6I', vm, vs, 1, 1, 0, 0)
+    lista = _saturn_lista(figuras, lado)
+    struct.pack_into('>I', codigo, SATURN_CONFIG + 16, len(lista))
+    ip = bytearray(0xE00)
+    for desde, texto in ((0x00, 'SEGA SEGASATURN '), (0x10, 'SEGA TP PUCHI   '), (0x20, 'T-00000   '), (0x2A, 'V1.000'),
+                         (0x30, '20261212'), (0x38, 'CD-1/1  '), (0x40, 'JTUE      '), (0x50, 'J               '),
+                         (0x60, 'PUCHIEMULATOR PRUEBA'.ljust(112))):
+        ip[desde:desde + len(texto)] = texto.encode('ascii')
+    ip += codigo + lista
+    ip += bytes((-len(ip)) % 2048)
+    assert len(ip) <= 16 * 2048, 'el IP no cabe en la zona de sistema'
+    struct.pack_into('>IIIIII', ip, 0xE0, len(ip), 0, 0, 0, 0x06070000, 2048)
+    raiz = _registro(b'\0', 18, 2048, True) + _registro(b'\1', 18, 2048, True) + _registro(b'0.BIN;1', 19, 2048, False)
+    pvd = bytearray(2048)
+    pvd[0:7] = b'\x01CD001\x01'
+    pvd[8:40] = b' ' * 32
+    pvd[40:72] = b'PRUEBA'.ljust(32)
+    pvd[80:88] = _ambos(20, 4)
+    pvd[120:124] = _ambos(1, 2)
+    pvd[124:128] = _ambos(1, 2)
+    pvd[128:132] = _ambos(2048, 2)
+    pvd[156:190] = _registro(b'\0', 18, 2048, True)
+    pvd[881] = 1
+    fin = bytearray(2048)
+    fin[0:7] = b'\xffCD001\x01'
+    return bytes(ip) + bytes(16 * 2048 - len(ip)) + bytes(pvd) + bytes(fin) + raiz.ljust(2048, b'\0') + bytes(2048)
+
+
+def saturn_bin(**carga) -> bytes:
+    """El CD como imagen de 2352 bytes por sector (modo 1), como las copias en BIN y CUE, sin códigos de
+    corrección, que el emulador no comprueba."""
+    iso = saturn_iso(**carga)
+    salida = bytearray()
+    for lba in range(len(iso) // 2048):
+        m, resto = divmod(lba + 150, 75 * 60)
+        segundo, sector = divmod(resto, 75)
+        salida += b'\0' + b'\xff' * 10 + b'\0'
+        salida += bytes([_bcd(m), _bcd(segundo), _bcd(sector), 1])
+        salida += iso[lba * 2048:(lba + 1) * 2048]
+        salida += bytes(288)
+    return bytes(salida)
+
+
+def saturn_cue(bin_: str) -> str:
+    return f'FILE "{bin_}" BINARY\r\n  TRACK 01 MODE1/2352\r\n    INDEX 01 00:00:00\r\n'
+
+
 # Neo Geo (v0.53.0). FinalBurn Neo reconoce el juego por el nombre del ZIP y el de sus ficheros, y
 # exige la BIOS (neogeo.zip). Con su opción de romsets modificados (carpeta fbneo/patched del sistema)
 # no mira el contenido, solo los nombres y los tamaños: la BIOS y el juego de prueba llevan código
@@ -723,6 +839,20 @@ def main() -> None:
                        stdout=subprocess.DEVNULL)
     else:
         print('Sin chdman: prueba-psx.chd no se ha regenerado')
+    # Saturn: el disco de las pruebas (poca carga) en BIN y CUE y en CHD, y el de la prueba de
+    # rendimiento, con el reparto de un juego típico (el maestro 48 vueltas de 79 por imagen, el esclavo
+    # 48 de 97 y 300 figuras de 24 x 24)
+    (SALIDA / 'prueba-saturn.bin').write_bytes(saturn_bin())
+    (SALIDA / 'prueba-saturn.cue').write_text(saturn_cue('prueba-saturn.bin'), newline='')
+    (SALIDA / 'prueba-saturn-carga.bin').write_bytes(saturn_bin(vm=48, vs=48, figuras=300, lado=24))
+    (SALIDA / 'prueba-saturn-carga.cue').write_text(saturn_cue('prueba-saturn-carga.bin'), newline='')
+    if shutil.which('chdman'):
+        chd = SALIDA / 'prueba-saturn.chd'
+        chd.unlink(missing_ok=True)
+        subprocess.run(['chdman', 'createcd', '-i', str(SALIDA / 'prueba-saturn.cue'), '-o', str(chd)], check=True,
+                       stdout=subprocess.DEVNULL)
+    else:
+        print('Sin chdman: prueba-saturn.chd no se ha regenerado')
     with zipfile.ZipFile(SALIDA / 'prueba.zip', 'w', zipfile.ZIP_DEFLATED) as z:
         z.writestr('LEEME.txt', 'ROM de prueba comprimida')
         z.writestr('Prueba comprimida.gba', gba())

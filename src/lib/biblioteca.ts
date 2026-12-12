@@ -91,13 +91,13 @@ export async function juegoNeoGeo(romset: string): Promise<Juego | undefined> {
 }
 
 /**
- * Añade un disco de PlayStation (v0.37.0): se copia a los ficheros de la app por trozos, con su SHA-1
+ * Añade un disco de PlayStation (v0.37.0) o de Saturn (v0.54.0, `g.sistema`): se copia a los ficheros de la app por trozos, con su SHA-1
  * (el de los BIN o el CHD) como identificador. Si ya estaba, se borra la copia nueva.
  */
 export async function anadirDisco(g: GrupoDisco, alProgreso?: (fraccion: number) => void): Promise<ResultadoAnadir> {
   // Discos con número de un juego que ya está (v0.47.0): se le añaden en lugar de ser otro juego. Si hay
   // varios con ese nombre (discos sueltos sin juntar), al que tiene más discos (v0.51.8; antes, al primero)
-  const candidatos = g.base ? (await listarJuegos()).filter((j) => j.disco && !j.disco.principal.endsWith('.pbp') && numerosDeDisco(j.disco, j.nombreFichero)?.base === g.base) : []
+  const candidatos = g.base ? (await listarJuegos()).filter((j) => j.sistema === g.sistema && j.disco && !j.disco.principal.endsWith('.pbp') && numerosDeDisco(j.disco, j.nombreFichero)?.base === g.base) : []
   const mismoJuego = candidatos.sort((a, b) => listaDeDiscos(b.disco!).length - listaDeDiscos(a.disco!).length)[0]
   if (mismoJuego && !g.datos.some((f) => /\.pbp$/i.test(f.name))) return juntarDiscos(mismoJuego, g, alProgreso)
   const { disco, sha1, tam, porDisco } = await copiarDisco(g, alProgreso)
@@ -107,7 +107,7 @@ export async function anadirDisco(g: GrupoDisco, alProgreso?: (fraccion: number)
     return { tipo: 'repetido', juego: existente }
   }
   const id = (await idDeAntes(porDisco)) ?? sha1
-  const juego: Juego = { id, nombre: g.nombre, sistema: 'psx', titulo: '', nombreFichero: g.nombreFichero, tam, anadido: Date.now(), disco }
+  const juego: Juego = { id, nombre: g.nombre, sistema: g.sistema, titulo: '', nombreFichero: g.nombreFichero, tam, anadido: Date.now(), disco }
   try {
     await guardarJuego(juego)
   } catch (e) {

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { agruparDiscos, destinoSbi, discoDelEstado, nombreSbiPbp, tieneSbi, cueParaBin, discosQueFaltan, esChd, esPbp, esSectorCd, ficherosDeGrupo, ficherosDelCue, listaDeDiscos, numeroDeDisco, numerosDeDisco, pareceDePlayStation, planJuntar, reescribirCue, seLeeEntero, type Disco } from './discos'
+import { agruparDiscos, destinoSbi, discoDelEstado, nombreSbiPbp, tieneSbi, cueParaBin, discosQueFaltan, esChd, esPbp, esSectorCd, ficherosDeGrupo, ficherosDelCue, listaDeDiscos, numeroDeDisco, numerosDeDisco, pareceDePlayStation, planJuntar, sistemaDelDisco, reescribirCue, seLeeEntero, type Disco } from './discos'
 import { Sha1 } from './sha1'
 
 const fixture = (n: string) => new Uint8Array(readFileSync(new URL(`../../tests/fixtures/${n}`, import.meta.url)))
@@ -165,14 +165,35 @@ describe('discos de PlayStation', () => {
     otra.set(new TextEncoder().encode('SEGA SEGASATURN'.padEnd(32)), i)
     expect(await pareceDePlayStation(fichero('b.bin', otra), otra[15])).toBe(false)
     const r = await agruparDiscos([fichero('Otra consola.bin', otra), fichero('Buena.bin', bin)])
-    expect(r.discos.map((d) => [d.nombre, d.noPsx.length])).toEqual([
-      ['Otra consola', 1],
-      ['Buena', 0],
+    // Sin decir de qué consola es, va a PlayStation y se pregunta antes de copiarlo
+    expect(r.discos.map((d) => [d.nombre, d.sistema, d.dudosos.length])).toEqual([
+      ['Otra consola', 'psx', 1],
+      ['Buena', 'psx', 0],
     ])
     // Primera pista de música (como los de PC Engine): no es de PlayStation
     const cue = fichero('Musica.cue', 'FILE "musica.bin" BINARY\r\n  TRACK 01 AUDIO\r\n    INDEX 01 00:00:00\r\n')
     const musica = await agruparDiscos([cue, fichero('musica.bin', new Uint8Array(2352 * 20).fill(7))])
-    expect(musica.discos[0].noPsx).toEqual(['Musica.cue'])
+    expect(musica.discos[0].dudosos).toEqual(['Musica.cue'])
+  })
+
+  it('reconoce los discos de Saturn por su primer sector; el CHD, por la biblioteca (v0.54.0)', async () => {
+    const bin = fixture('prueba-saturn.bin')
+    const cue = fixture('prueba-saturn.cue')
+    const cabeza = bin.subarray(0, 32)
+    expect(await sistemaDelDisco(fichero('s.bin', bin), cabeza)).toBe('saturn')
+    expect(await sistemaDelDisco(fichero('p.bin', fixture('prueba-psx.bin')), fixture('prueba-psx.bin').subarray(0, 32))).toBe('psx')
+    // En sectores de 2048 bytes (MODE1/2048), el IP va al principio del fichero
+    const iso = new Uint8Array(2048 * 20)
+    for (let s = 0; s < 20; s++) iso.set(bin.subarray(s * 2352 + 16, s * 2352 + 16 + 2048), s * 2048)
+    expect(await sistemaDelDisco(fichero('s.iso', iso), iso.subarray(0, 32))).toBe('saturn')
+    // CUE con su BIN: Saturn sin dudas, se añada desde donde se añada
+    const r = await agruparDiscos([fichero('Prueba Saturn.cue', cue), fichero('prueba-saturn.bin', bin)])
+    expect(r.discos.map((d) => [d.nombre, d.sistema, d.dudosos])).toEqual([['Prueba Saturn', 'saturn', []]])
+    // Un CHD no se puede leer sin descomprimirlo: va a la consola desde la que se añade
+    const chd = fixture('prueba-saturn.chd')
+    expect((await agruparDiscos([fichero('Juego.chd', chd)], 'saturn')).discos[0].sistema).toBe('saturn')
+    expect((await agruparDiscos([fichero('Juego.chd', chd)])).discos[0].sistema).toBe('psx')
+    expect((await agruparDiscos([fichero('Juego.chd', chd)], 'psx')).discos[0].dudosos).toEqual([])
   })
 
   it('discos que faltan, por los números y por «de N» (v0.47.0)', async () => {

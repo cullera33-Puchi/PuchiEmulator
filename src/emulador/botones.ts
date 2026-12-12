@@ -168,7 +168,7 @@ export function botonesDeMando(mando: Gamepad, n64 = false, psx = false, palanca
     if (p(4)) m |= bit('L')
     if (p(6)) m |= bit('Z')
   } else if (psx) {
-    // PlayStation (v0.37.0): L1, L2, R1 y R2, cada uno en el suyo
+    // PlayStation (v0.37.0) y Saturn (v0.54.0): L1, L2, R1 y R2, cada uno en el suyo
     if (p(4)) m |= bit('L')
     if (p(6)) m |= bit('L2')
   } else if (p(4) || p(6)) m |= bit('L')

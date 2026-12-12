@@ -22,6 +22,7 @@ REPOS = {
     'sms': 'Sega_-_Master_System_-_Mark_III',
     'gg': 'Sega_-_Game_Gear',
     'md': 'Sega_-_Mega_Drive_-_Genesis',
+    'saturn': 'Sega_-_Saturn',
     # Neo Geo (v0.53.0): las de FinalBurn Neo, con los nombres de sus juegos, solo las de Neo Geo
     'neogeo': 'FBNeo_-_Arcade_Games',
 }

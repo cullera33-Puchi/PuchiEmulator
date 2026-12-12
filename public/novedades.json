@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.54.0",
+    "fecha": "12/12/2026",
+    "cambios": [
+      "Saturn, en pruebas. Añade tus juegos en CHD o en CUE con sus BIN desde la biblioteca de Saturn.",
+      "Mando de seis botones: A, B y C abajo, X, Y y Z encima, y L y R arriba.",
+      "Añade tu BIOS en Ajustes, BIOS (vale el .bin o el .zip). Sin ella, muchos juegos fallan o no arrancan.",
+      "La partida se guarda como en las demás consolas. Cuando juegues, mándame el registro para ver cómo va."
+    ]
+  },
+  {
     "version": "0.53.1",
     "fecha": "12/12/2026",
     "cambios": [

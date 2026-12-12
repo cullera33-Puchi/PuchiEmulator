@@ -34,6 +34,9 @@ N64_COMMIT="15bada85906593376e8fd697f1b0b3af3a20f512"
 # FinalBurn Neo, solo con Neo Geo (v0.53.0). Licencia no comercial, como Snes9x
 FBNEO_REPO="https://github.com/libretro/FBNeo.git"
 FBNEO_COMMIT="9ca62cec02f6b9a59213bfb510ab42951c1d27a3"
+# Yabause para Saturn (v0.54.0), GPLv2
+YABAUSE_REPO="https://github.com/libretro/yabause.git"
+YABAUSE_COMMIT="8926b0c6c347f8c5c755911ddb0ac695420ffbf8"
 ZLIB_REPO="https://github.com/madler/zlib.git"
 ZLIB_COMMIT="51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf"
 
@@ -278,6 +281,35 @@ compilar_fbneo() {
 	rm -f "$TRABAJO/fbneo_extra.a"
 	emar rcs "$TRABAJO/fbneo_extra.a" "$obj"/*.o
 	enlazar fbneo em++ "$TRABAJO/fbneo_libretro.a" "$TRABAJO/fbneo_extra.a"
+}
+
+compilar_yabause() {
+	# Saturn (v0.54.0): Yabause de libretro sin hilos (su receta de Emscripten los pide: el parche quita
+	# -pthread y se compila con HAVE_THREADS=0), con su intérprete de SH-2 y dibujo por software. Sin
+	# BIOS en /sistema usa la suya emulada. Lee el disco por su ruta, como la PlayStation.
+	# Parche (nucleos/yabause.patch): la RAM de respaldo como memoria de partida de libretro (sin
+	# fichero), cargar un estado no la toca y dos funciones de lectura con la firma de su tabla
+	traer "$YABAUSE_REPO" "$YABAUSE_COMMIT" "$TRABAJO/yabause"
+	git -C "$TRABAJO/yabause" checkout -q -- .
+	git -C "$TRABAJO/yabause" apply "$RAIZ/nucleos/yabause.patch"
+	local dir="$TRABAJO/yabause/yabause/src/libretro"
+	(cd "$dir" && emmake make platform=emscripten HAVE_THREADS=0 clean >/dev/null &&
+		emmake make platform=emscripten HAVE_THREADS=0 -j"$(nproc)" >/dev/null 2>&1)
+	cp "$dir/yabause_libretro_emscripten.bc" "$TRABAJO/yabause_libretro.a"
+	# Las funciones de ficheros de libretro-common, de su propia copia, como Genesis y FinalBurn Neo
+	local obj="$TRABAJO/yabause-extra"
+	rm -rf "$obj" && mkdir -p "$obj"
+	local comun="$dir/libretro-common"
+	for f in compat/compat_strl.c compat/compat_posix_string.c compat/compat_strcasestr.c compat/fopen_utf8.c \
+		encodings/encoding_utf.c file/file_path.c file/file_path_io.c streams/file_stream.c \
+		streams/file_stream_transforms.c string/stdstring.c time/rtime.c vfs/vfs_implementation.c file/retro_dirent.c; do
+		[ -f "$comun/$f" ] || continue
+		emcc -O2 -c "$comun/$f" -I"$comun/include" -o "$obj/$(echo "$f" | tr / _ | sed 's/\.c$/.o/')"
+	done
+	rm -f "$TRABAJO/yabause_extra.a"
+	emar rcs "$TRABAJO/yabause_extra.a" "$obj"/*.o
+	ENLACE_EXTRA="-lworkerfs.js" \
+		enlazar yabause emcc "$TRABAJO/yabause_libretro.a" "$TRABAJO/yabause_extra.a"
 }
 
 for nucleo in ${@:-mgba snes9x melonds fceumm genesis}; do

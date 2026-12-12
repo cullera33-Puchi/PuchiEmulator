@@ -4,8 +4,8 @@
  */
 import { unzipSync } from 'fflate'
 
-export type Sistema = 'gb' | 'gbc' | 'gba' | 'nes' | 'snes' | 'n64' | 'psx' | 'nds' | 'sms' | 'gg' | 'md' | 'neogeo'
-export type NombreNucleo = 'mgba' | 'snes9x' | 'melonds' | 'fceumm' | 'genesis' | 'n64' | 'psx' | 'fbneo'
+export type Sistema = 'gb' | 'gbc' | 'gba' | 'nes' | 'snes' | 'n64' | 'psx' | 'nds' | 'sms' | 'gg' | 'md' | 'neogeo' | 'saturn'
+export type NombreNucleo = 'mgba' | 'snes9x' | 'melonds' | 'fceumm' | 'genesis' | 'n64' | 'psx' | 'fbneo' | 'yabause'
 
 export interface InfoSistema {
   nombre: string
@@ -46,6 +46,11 @@ export interface InfoSistema {
    * núcleo lee por su ruta con su nombre, y la BIOS (neogeo.zip) es obligatoria
    */
   neogeo?: boolean
+  /**
+   * Saturn (v0.54.0): disco como la PlayStation (leído por su ruta desde los ficheros de la app) y mando
+   * de seis botones. Yabause lee A, B y C en B, A y R de libretro; X, Y y Z en Y, X y L, y L y R en L2 y R2
+   */
+  saturn?: boolean
 }
 
 export const SISTEMAS: Record<Sistema, InfoSistema> = {
@@ -64,6 +69,8 @@ export const SISTEMAS: Record<Sistema, InfoSistema> = {
   gg: { nombre: 'Game Gear', corto: 'GG', nucleo: 'genesis', extension: 'gg', hombros: false, cuatroBotones: false, rebobinado: true, tactil: false, color: '#2C2C30', etiquetas: { B: '1', A: '2' }, sinSelect: true },
   md: { nombre: 'Mega Drive', corto: 'MD', nucleo: 'genesis', extension: 'md', hombros: false, cuatroBotones: false, rebobinado: true, tactil: false, color: '#111113', tresBotones: true, etiquetas: { Y: 'A', B: 'B', A: 'C' }, sinSelect: true },
   // Neo Geo (v0.53.0), con FinalBurn Neo: sin rebobinado (como N64 y PlayStation, por el tamaño de sus estados)
+  // Saturn (v0.54.0), con Yabause: sin rebobinado (estados de 4,5 MB) y con el reloj del hilo, como la PlayStation
+  saturn: { nombre: 'Saturn', corto: 'SAT', nucleo: 'yabause', extension: 'cue', hombros: true, cuatroBotones: false, rebobinado: false, tactil: false, color: '#3B3F4A', saturn: true, relojHilo: true, sinSelect: true },
   neogeo: { nombre: 'Neo Geo', corto: 'NG', nucleo: 'fbneo', extension: 'zip', hombros: false, cuatroBotones: false, rebobinado: false, tactil: false, color: '#202024', neogeo: true, etiquetas: { B: 'A', A: 'B', Y: 'C', X: 'D' } },
 }
 
@@ -72,7 +79,7 @@ export const SISTEMAS: Record<Sistema, InfoSistema> = {
  * Color van juntas; por dentro siguen siendo dos sistemas, cada uno con su tema y sus opciones.
  * Game Boy Advance va aparte (decisión del usuario).
  */
-export type Consola = 'gb' | 'gba' | 'nes' | 'snes' | 'n64' | 'psx' | 'nds' | 'sms' | 'md' | 'neogeo'
+export type Consola = 'gb' | 'gba' | 'nes' | 'snes' | 'n64' | 'psx' | 'nds' | 'sms' | 'md' | 'saturn' | 'neogeo'
 
 export interface InfoConsola {
   nombre: string
@@ -96,12 +103,14 @@ export const CONSOLAS_APP: Record<Consola, InfoConsola> = {
   // Master System y Game Gear juntas; Mega Drive aparte (decisión del usuario, 16/11/2026)
   sms: { nombre: 'Master System y Game Gear', titulo: 'Master System y Game Gear', sistemas: ['sms', 'gg'], color: '#1C1C1E', extensiones: '.sms, .gg' },
   md: { nombre: 'Mega Drive', titulo: 'Mega Drive', descripcion: 'También Genesis', sistemas: ['md'], color: '#111113', extensiones: '.md, .gen, .bin, .smd' },
+  // Saturn (v0.54.0): discos en CHD o CUE con BIN, como los de PlayStation; la BIOS del usuario, opcional
+  saturn: { nombre: 'Saturn', titulo: 'Saturn', descripcion: 'En pruebas', sistemas: ['saturn'], color: '#3B3F4A', extensiones: '.chd, .cue y .bin' },
   // Neo Geo (v0.53.0): el ZIP de cada juego con el nombre de su romset (mslug.zip) y la BIOS del usuario
   neogeo: { nombre: 'Neo Geo', titulo: 'Neo Geo', descripcion: 'En pruebas', sistemas: ['neogeo'], color: '#202024', extensiones: '.zip con el nombre del juego, como mslug.zip' },
 }
 
 /** Orden en el que se enseñan las consolas */
-export const CONSOLAS: Consola[] = ['gb', 'gba', 'nes', 'snes', 'n64', 'psx', 'nds', 'sms', 'md', 'neogeo']
+export const CONSOLAS: Consola[] = ['gb', 'gba', 'nes', 'snes', 'n64', 'psx', 'nds', 'sms', 'md', 'saturn', 'neogeo']
 
 export const consolaDe = (s: Sistema): Consola => (s === 'gbc' ? 'gb' : s === 'gg' ? 'sms' : s)
 

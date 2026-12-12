@@ -108,6 +108,8 @@ export interface Ajustes {
   biosPsx?: { nombre: string; tam: number }
   /** BIOS de Neo Geo del usuario (v0.53.0, obligatoria): su nombre y tamaño; los datos van en IndexedDB */
   biosNeoGeo?: { nombre: string; tam: number }
+  /** BIOS de Saturn del usuario (v0.54.0, opcional): su nombre y tamaño; los datos van en IndexedDB */
+  biosSaturn?: { nombre: string; tam: number }
   /** Última copia de partidas guardada fuera del iPhone (compartida o descargada) */
   ultimaCopia?: number
   /** «Más tarde» en el aviso de la copia: no se vuelve a avisar hasta esta fecha */

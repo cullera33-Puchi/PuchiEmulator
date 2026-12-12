@@ -229,6 +229,13 @@ export const OPCIONES: Record<NombreNucleo, Record<string, string>> = {
     // juego va un 1,4 % más rápido, que no se nota
     'fbneo-force-60hz': 'enabled',
   },
+  // Saturn (v0.54.0): la BIOS del usuario si la ha añadido (saturn_bios.bin en /sistema) o, si no, la
+  // emulada del núcleo; sin saltos de imágenes (el ritmo lo lleva la app) y sin cartucho de ampliación
+  yabause: {
+    yabause_frameskip: 'disabled',
+    yabause_force_hle_bios: 'disabled',
+    yabause_addon_cartridge: 'none',
+  },
 }
 
 /** Núcleos que dibujan ellos mismos con WebGL 2 (v0.32.0): la imagen está en su lienzo */

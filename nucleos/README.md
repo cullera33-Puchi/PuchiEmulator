@@ -10,6 +10,7 @@ La app usa núcleos libretro existentes compilados a WebAssembly. El resultado e
 | Genesis Plus GX | Mega Drive, Master System y Game Gear | Propia, solo uso no comercial | https://github.com/libretro/Genesis-Plus-GX | `b9c2316441978d4015ba30e9a95d9b0e6f8ee981` |
 | Snes9x | Super Nintendo | Propia, solo uso no comercial | https://github.com/libretro/snes9x | `fae2fea08f74180759ef540ee94259213f503480` |
 | Mupen64Plus-Next (con GLideN64) | Nintendo 64 | GPLv2 | https://github.com/libretro/mupen64plus-libretro-nx | `15bada85906593376e8fd697f1b0b3af3a20f512` |
+| Yabause | Saturn | GPLv2 | https://github.com/libretro/yabause | `8926b0c6c347f8c5c755911ddb0ac695420ffbf8` |
 | PCSX ReARMed | PlayStation | GPLv2 | https://github.com/libretro/pcsx_rearmed | `7b0e8f8fadfbce3d170d195b9d9eecaabfa08c8e` |
 | FinalBurn Neo (solo Neo Geo) | Neo Geo | Propia, solo uso no comercial | https://github.com/libretro/FBNeo | `9ca62cec02f6b9a59213bfb510ab42951c1d27a3` |
 
@@ -64,19 +65,18 @@ mGBA lleva un parche de los trucos (v0.52.1, `nucleos/mgba_trucos.patch`): `retr
 
 Los trucos de Snes9x, FCEUmm y Genesis Plus GX ya se deshacen al vaciar la lista (devuelven el byte o la ROM de antes); en ellos no hay cambios.
 
-El código fuente de cada núcleo está en el repositorio y el commit indicados; el binario se ha compilado de él con `nucleos/compilar.sh`, sin cambios salvo los parches de la N64, mGBA, PCSX ReARMed y FinalBurn Neo descritos arriba.
+El código fuente de cada núcleo está en el repositorio y el commit indicados; el binario se ha compilado de él con `nucleos/compilar.sh`, sin cambios salvo los parches de la N64, mGBA, PCSX ReARMed, FinalBurn Neo y Yabause descritos arriba.
 
-## Saturn: prueba de viabilidad (12/12/2026, sin integrar)
+## Saturn (v0.54.0, en pruebas)
 
 Yabause de libretro (https://github.com/libretro/yabause, commit `8926b0c6c347f8c5c755911ddb0ac695420ffbf8`, GPLv2), en `yabause/src/libretro`:
 
-- Su receta de Emscripten pide hilos (`-pthread`): se quita de `CFLAGS` y `CXXFLAGS` y se compila con `emmake make platform=emscripten HAVE_THREADS=0` (usa `thr-dummy.c`), con `-msimd128 -flto` en `EMCC_CFLAGS`.
+- Su receta de Emscripten pide hilos (`-pthread`): el parche lo quita de `CFLAGS` y `CXXFLAGS` y se compila con `emmake make platform=emscripten HAVE_THREADS=0` (usa `thr-dummy.c`), con `-msimd128 -flto` en `EMCC_CFLAGS` (`compilar_yabause`).
 - Con `STATIC_LINKING=1` no lleva las funciones de ficheros de libretro-common: se compilan aparte, como en Genesis y FinalBurn Neo, y se enlaza con `puente.c`. Unos 900 KB.
 - Sin BIOS en `/sistema` (`saturn_bios.bin`, `sega_101.bin` o `mpr-17933.bin`) usa la suya emulada: copia el IP del disco a 0x06002000, carga el primer fichero y salta a 0x06002E00. Con la emulada no hay cambio de disco.
-- Partida: la RAM de respaldo va a un fichero `.srm` en la carpeta de partidas; `retro_get_memory_data` devuelve NULL. Habría que leerla del fichero.
-- A revisar si se integra: `FetchVram` y `FetchInvalid` de `sh2int.c` tienen otra firma que la tabla que las llama; en WebAssembly, ejecutar desde la VRAM de VDP1 o desde una dirección no válida pararía el núcleo.
+- Parche propio (`nucleos/yabause.patch`): la RAM de respaldo interna (64 KB) como memoria de partida de libretro y sin fichero (el núcleo la leía y escribía en un .srm con el nombre del disco, «disco.srm» en todos los juegos); cargar un estado no la toca (el estado la lleva dentro: la partida volvía a la de cuando se guardó el estado); `FetchVram` y `FetchInvalid` de `sh2int.c` con la firma de la tabla que las llama (en WebAssembly, ejecutar desde la VRAM de VDP1 o desde una dirección no válida paraba el núcleo).
 
-Disco de prueba: `python3 scripts/saturn_prueba.py salida.iso figuras lado esclavo sonido` (con `REALISTA=1`, `VM` y `VS` para el reparto de un juego). Medidas en `CLAUDE.md` (Hoja de ruta, Sega Saturn).
+Disco de prueba: `scripts/saturn_prueba.s` (SH-2), en `scripts/roms_prueba.py` (`saturn_bin`, con el reparto de cada disco en su configuración). Medidas de la prueba de viabilidad en `CLAUDE.md` (Hoja de ruta, Sega Saturn).
 
 ## Compilar
 
@@ -84,7 +84,7 @@ Disco de prueba: `python3 scripts/saturn_prueba.py salida.iso figuras lado escla
 git clone https://github.com/emscripten-core/emsdk.git
 ./emsdk/emsdk install 4.0.10 && ./emsdk/emsdk activate 4.0.10
 source ./emsdk/emsdk_env.sh
-npm run nucleos            # o: bash nucleos/compilar.sh mgba snes9x melonds fceumm genesis n64
+npm run nucleos            # o: bash nucleos/compilar.sh mgba snes9x melonds fceumm genesis n64 psx yabause fbneo
 ```
 
 El script descarga el núcleo en `.nucleos/` (ignorado por git), lo compila como biblioteca estática y lo enlaza con `puente.c`.

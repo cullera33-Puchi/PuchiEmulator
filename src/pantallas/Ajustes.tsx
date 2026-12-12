@@ -13,10 +13,10 @@ import { SISTEMAS, type Sistema } from '../lib/sistemas'
 import { temaPara } from '../lib/temas'
 import { Hoja, Interruptor, Segmentado, useInterfaz } from '../componentes/Interfaz'
 import { aplicarTema, cambiarAjustes, useAjustes, type Ajustes as TipoAjustes } from '../lib/ajustes'
-import { problemaBiosNeoGeo, problemaBiosPsx } from '../lib/bios'
+import { problemaBiosNeoGeo, problemaBiosPsx, validarBiosSaturn } from '../lib/bios'
 import { quitarDeLaBiblioteca } from '../lib/biblioteca'
 import { guardadoSinJuego, ocupacionPorJuego, type OcupacionJuego } from '../lib/ocupacion'
-import { borrarEstadosDe, espacioUsado, guardarBiosNeoGeo, guardarBiosPsx, listarJuegos, ocupacionGuardada, restaurarEstados, listarPartidas, pedirPersistencia, sustituirPartidas } from '../lib/almacen'
+import { borrarEstadosDe, espacioUsado, guardarBiosNeoGeo, guardarBiosPsx, guardarBiosSaturn, listarJuegos, ocupacionGuardada, restaurarEstados, listarPartidas, pedirPersistencia, sustituirPartidas } from '../lib/almacen'
 import { ErrorArchivo, exportarCopia, importarArchivo } from '../lib/copias'
 import { cuando, plural, tamano } from '../lib/formato'
 import { borrarRegistro, copiarTexto, enviarTexto, leerRegistro, registrar, suscribirRegistro, textoRegistro } from '../lib/registro'
@@ -50,6 +50,13 @@ const NUCLEOS: [string, string, string, string][] = [
  * Pantalla de un apartado, encima de la lista (que se queda montada debajo y conserva su posición):
  * entra desde la derecha y vuelve con «‹ Ajustes» o deslizando desde el borde, con la lista detrás.
  */
+/** Valor de la fila de las BIOS (v0.54.0): las consolas que tienen la del usuario */
+function valorBios(a: { biosPsx?: unknown; biosSaturn?: unknown; biosNeoGeo?: unknown }): string | undefined {
+  const con = [a.biosPsx && 'PlayStation', a.biosSaturn && 'Saturn', a.biosNeoGeo && 'Neo Geo'].filter((x): x is string => !!x)
+  if (con.length === 3) return 'Las tres'
+  return con.length ? con.join(' y ') : undefined
+}
+
 function PaginaApartado({ saliendo, alVolverDeslizando, fondo, children }: { saliendo: boolean; alVolverDeslizando: () => void; fondo: () => HTMLElement | null; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null)
   const mover = useCallback(() => ref.current, [])
@@ -273,6 +280,30 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
     avisar('BIOS quitada')
   }
 
+  // BIOS de Saturn (v0.54.0): opcional, el .bin de 512 KB o un ZIP que lo lleve
+  const selectorBiosSaturn = useRef<HTMLInputElement>(null)
+  const alElegirBiosSaturn = async (f: File | undefined) => {
+    if (selectorBiosSaturn.current) selectorBiosSaturn.current.value = ''
+    if (!f) return
+    const bios = validarBiosSaturn(new Uint8Array(await f.arrayBuffer()))
+    if (typeof bios === 'string') {
+      avisar(bios)
+      return
+    }
+    await guardarBiosSaturn(bios.slice().buffer)
+    cambiar({ biosSaturn: { nombre: f.name, tam: bios.length } })
+    registrar('info', 'BIOS de Saturn añadida')
+    avisar('BIOS añadida: se usa al abrir el siguiente juego de Saturn')
+  }
+  const quitarBiosSaturn = async () => {
+    const ok = await confirmar({ titulo: '¿Quitar la BIOS de Saturn?', mensaje: 'Los juegos de Saturn pasan a usar la BIOS emulada del núcleo. Las partidas no cambian.', aceptar: 'Quitar', destructivo: true })
+    if (!ok) return
+    await guardarBiosSaturn(null)
+    cambiar({ biosSaturn: undefined })
+    registrar('info', 'BIOS de Saturn quitada')
+    avisar('BIOS de Saturn quitada')
+  }
+
   // BIOS de Neo Geo (v0.53.0): obligatoria, el neogeo.zip entero
   const selectorBiosNeoGeo = useRef<HTMLInputElement>(null)
   const alElegirBiosNeoGeo = async (f: File | undefined) => {
@@ -411,7 +442,7 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
     cama: { titulo: 'Para jugar en la cama', icono: Moon, color: '#5856D6' },
     temas: { titulo: 'Temas del juego', icono: Palette, color: '#FF9500' },
     caratulas: { titulo: 'Carátulas', icono: ImageIcon, color: '#AF52DE', valor: a.caratulasAuto ? 'Automáticas' : 'A mano' },
-    bios: { titulo: 'BIOS de PlayStation y Neo Geo', icono: Disc, color: '#8A8A93', valor: a.biosNeoGeo ? (a.biosPsx ? 'Las dos' : 'Neo Geo') : a.biosPsx ? 'PlayStation' : undefined },
+    bios: { titulo: 'BIOS', icono: Disc, color: '#8A8A93', valor: valorBios(a) },
     partidas: { titulo: 'Guardar y recuperar partidas', icono: FolderOpen, color: '#007AFF' },
     copias: { titulo: 'Copias de seguridad', icono: ArchiveRestore, color: '#34C759', valor: copias ? String(copias.length) : undefined },
     almacenamiento: { titulo: 'Almacenamiento', icono: HardDrive, color: '#8E8E93', valor: espacio ? tamano(espacio.usado) : undefined },
@@ -569,6 +600,29 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
               No hace falta: sin BIOS, los juegos usan la libre del núcleo, con la que funcionan casi todos. Con la de tu consola, algunos funcionan mejor (por ejemplo, la tarjeta de memoria desde el menú de la consola). Se guarda solo en este iPhone: no va en las copias de partidas.
             </p>
             <input ref={selectorBios} type="file" className="hidden" data-testid="selector-bios" onChange={(e) => void alElegirBios(e.target.files?.[0])} />
+            <p className="cabecera-grupo mt-5">Saturn</p>
+            <div className="lista" data-testid="bios-saturn">
+              <div className="fila justify-between">
+                <span>BIOS</span>
+                <span className="text-zinc-500">{a.biosSaturn ? `${a.biosSaturn.nombre}, ${tamano(a.biosSaturn.tam)}` : 'La emulada del núcleo'}</span>
+              </div>
+              <div className="separador" />
+              <button className="fila text-acento dark:text-acento-oscuro" onClick={() => selectorBiosSaturn.current?.click()}>
+                {a.biosSaturn ? 'Cambiar por otra desde Archivos' : 'Añadir una BIOS desde Archivos'}
+              </button>
+              {a.biosSaturn && (
+                <>
+                  <div className="separador" />
+                  <button className="fila text-red-600 dark:text-red-500" onClick={() => void quitarBiosSaturn()}>
+                    Quitar la BIOS de Saturn
+                  </button>
+                </>
+              )}
+            </div>
+            <p className="pie-grupo">
+              Recomendada: sin ella, los juegos usan una BIOS emulada con la que muchos fallan o no arrancan. Con la de tu consola funcionan más juegos, se guarda desde el menú de la consola y se puede cambiar de disco. Vale el .bin de 512 KB o un .zip que lo lleve. Se guarda solo en este iPhone: no va en las copias de partidas.
+            </p>
+            <input ref={selectorBiosSaturn} type="file" className="hidden" data-testid="selector-bios-saturn" onChange={(e) => void alElegirBiosSaturn(e.target.files?.[0])} />
             <p className="cabecera-grupo mt-5">Neo Geo</p>
             <div className="lista" data-testid="bios-neogeo">
               <div className="fila justify-between">

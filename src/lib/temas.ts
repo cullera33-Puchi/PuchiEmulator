@@ -33,6 +33,8 @@ export type IdTema =
   | 'esmeralda'
   // Neo Geo (v0.53.0)
   | 'recreativa'
+  // Saturn (v0.54.0)
+  | 'pizarra'
 
 export interface Tema {
   id: IdTema
@@ -307,6 +309,34 @@ export const TEMAS: Tema[] = [
     },
   },
   {
+    // Saturn (v0.54.0): gris pizarra de arriba abajo, botones grafito con el texto claro y los de
+    // abajo un poco más oscuros que los de arriba. Diseño propio
+    id: 'pizarra',
+    nombre: 'Pizarra',
+    consolas: ['saturn'],
+    arriba: '#3b3f4a',
+    abajo: '#1d2027',
+    vars: {
+      '--fondo': 'linear-gradient(180deg, #3b3f4a, #1d2027)',
+      '--marco': '#0e1014',
+      '--marco-relleno': '10px',
+      '--marco-radio': '10px',
+      '--ab': '#2a2e37',
+      '--ab-texto': 'rgb(255 255 255 / 0.9)',
+      '--ab-pulsado': '#565c6b',
+      '--sat-arriba': '#4a4f5c',
+      '--cruceta': '#2a2e37',
+      '--cruceta-pulsado': '#565c6b',
+      '--pequeno': '#4a4f5c',
+      '--pequeno-texto': 'rgb(255 255 255 / 0.9)',
+      '--hombro': '#4a4f5c',
+      '--hombro-texto': 'rgb(255 255 255 / 0.88)',
+      '--herramienta': 'rgb(255 255 255 / 0.08)',
+      '--herramienta-texto': 'rgb(255 255 255 / 0.85)',
+      '--borde': 'rgb(255 255 255 / 0.1)',
+    },
+  },
+  {
     // Nintendo 64 (v0.32.0): gris carbón, A azul, B verde y botones C amarillos
     id: 'carbon',
     nombre: 'Carbón',
@@ -383,7 +413,7 @@ export const TEMAS: Tema[] = [
 ]
 
 /** Tema que se usa con «Según la consola». */
-export const TEMA_DE_CONSOLA: Record<Sistema, IdTema> = { gb: 'clasica', gbc: 'uva', gba: 'advance', nes: 'ochobits', snes: 'super', n64: 'carbon', psx: 'plata', nds: 'oscuro', sms: 'negra', gg: 'negra', md: 'negra', neogeo: 'recreativa' }
+export const TEMA_DE_CONSOLA: Record<Sistema, IdTema> = { gb: 'clasica', gbc: 'uva', gba: 'advance', nes: 'ochobits', snes: 'super', n64: 'carbon', psx: 'plata', nds: 'oscuro', sms: 'negra', gg: 'negra', md: 'negra', saturn: 'pizarra', neogeo: 'recreativa' }
 
 /** Temas en el orden del selector de una consola: primero los pensados para ella (v0.51.3) */
 export function temasPara(sistema: Sistema): Tema[] {

@@ -116,8 +116,9 @@ export function mandoDe(mandos: Ajustes['mandos'], juegoId: string, sistema: Sis
   const base = mandoPorDefecto(sistema)
   const guardado = mandos[juegoId] ?? {}
   return {
-    // Nintendo 64 no tiene mando para juegos de rol: su disposición es fija
-    jrpg: SISTEMAS[sistema].n64 || SISTEMAS[sistema].neogeo ? false : (guardado.jrpg ?? base.jrpg),
+    // Nintendo 64 no tiene mando para juegos de rol: su disposición es fija (tampoco Neo Geo ni, por
+    // ahora, Saturn)
+    jrpg: SISTEMAS[sistema].n64 || SISTEMAS[sistema].neogeo || SISTEMAS[sistema].saturn ? false : (guardado.jrpg ?? base.jrpg),
     menu: guardado.menu && menusDe(sistema).includes(guardado.menu) ? guardado.menu : base.menu,
     correr: guardado.correr && correrDe(sistema).includes(guardado.correr) ? guardado.correr : base.correr,
     direcciones: guardado.direcciones === 4 ? 4 : 8,
@@ -145,12 +146,20 @@ export const bitCorrer = (b: BotonCorrer) => bit(b)
  */
 export const ETIQUETAS_SEIS: Partial<Record<NombreBoton, string>> = { Y: 'A', B: 'B', A: 'C', L: 'X', X: 'Y', R: 'Z', SELECT: 'Mode' }
 
+/**
+ * Saturn (v0.54.0): nombre en la consola de cada botón de libretro (Yabause lee A, B y C en B, A y R; X,
+ * Y y Z en Y, X y L, y L y R en L2 y R2)
+ */
+export const ETIQUETAS_SATURN: Partial<Record<NombreBoton, string>> = { B: 'A', A: 'B', R: 'C', Y: 'X', X: 'Y', L: 'Z', L2: 'L', R2: 'R' }
+
 /** Botones a los que se puede poner turbo en cada consola (con `seis`, también X, Y y Z de Mega Drive). */
 export function botonesTurbo(sistema: Sistema, seis = false): NombreBoton[] {
   const info = SISTEMAS[sistema]
   if (info.n64) return ['A', 'B', 'Z', 'L', 'R']
   // Neo Geo (v0.53.0): A, B, C y D, que son B, A, Y y X de libretro
   if (info.neogeo) return ['B', 'A', 'Y', 'X']
+  // Saturn (v0.54.0): A, B, C, X, Y y Z
+  if (info.saturn) return ['B', 'A', 'R', 'Y', 'X', 'L']
   if (info.tresBotones && seis) return ['Y', 'B', 'A', 'L', 'X', 'R']
   return [
     ...(info.tresBotones ? (['Y'] as NombreBoton[]) : []),
