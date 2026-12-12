@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)" />
+    <title>Prueba de PlayStation 2</title>
+    <style>
+      :root {
+        --fondo: #f2f2f7;
+        --tarjeta: #ffffff;
+        --texto: #000000;
+        --suave: #6c6c70;
+        --linea: rgba(60, 60, 67, 0.18);
+        --acento: #007aff;
+        --bien: #248a3d;
+        --mal: #d70015;
+        --aviso: #b25000;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --fondo: #000000;
+          --tarjeta: #1c1c1e;
+          --texto: #ffffff;
+          --suave: #98989f;
+          --linea: rgba(84, 84, 88, 0.6);
+          --acento: #0a84ff;
+          --bien: #30d158;
+          --mal: #ff453a;
+          --aviso: #ff9f0a;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html {
+        -webkit-text-size-adjust: 100%;
+        touch-action: manipulation;
+      }
+      body {
+        margin: 0;
+        background: var(--fondo);
+        color: var(--texto);
+        font: 17px/1.35 -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;
+      }
+      main {
+        max-width: 560px;
+        margin: 0 auto;
+        padding: calc(env(safe-area-inset-top) + 20px) 16px calc(env(safe-area-inset-bottom) + 40px);
+      }
+      .volver {
+        display: inline-block;
+        color: var(--acento);
+        text-decoration: none;
+        padding: 6px 0;
+      }
+      h1 {
+        font-size: 30px;
+        line-height: 1.15;
+        margin: 6px 0 6px;
+      }
+      .intro {
+        color: var(--suave);
+        font-size: 15px;
+        margin: 0 0 22px;
+      }
+      .cabecera-grupo {
+        margin: 26px 16px 7px;
+        font-size: 13px;
+        text-transform: uppercase;
+        color: var(--suave);
+      }
+      .lista {
+        background: var(--tarjeta);
+        border-radius: 12px;
+        overflow: hidden;
+      }
+      .fila {
+        display: flex;
+        align-items: flex-start;
+        gap: 12px;
+        padding: 11px 16px;
+        min-height: 44px;
+        position: relative;
+      }
+      .fila + .fila::before {
+        content: '';
+        position: absolute;
+        top: 0;
+        left: 16px;
+        right: 0;
+        border-top: 0.5px solid var(--linea);
+      }
+      .fila .nombre {
+        flex: 1;
+        min-width: 0;
+      }
+      .fila .detalle {
+        display: block;
+        font-size: 13px;
+        color: var(--suave);
+        margin-top: 2px;
+        overflow-wrap: anywhere;
+      }
+      .fila .valor {
+        flex-shrink: 0;
+        max-width: 45%;
+        text-align: right;
+        color: var(--suave);
+      }
+      .valor.bien {
+        color: var(--bien);
+        font-weight: 600;
+      }
+      .valor.mal {
+        color: var(--mal);
+        font-weight: 600;
+      }
+      .valor.aviso {
+        color: var(--aviso);
+        font-weight: 600;
+      }
+      .pie-grupo {
+        margin: 7px 16px 0;
+        font-size: 13px;
+        color: var(--suave);
+      }
+      button {
+        font: inherit;
+        color: var(--acento);
+        background: none;
+        border: 0;
+        padding: 0;
+        width: 100%;
+        text-align: left;
+        cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+      }
+      button:disabled {
+        color: var(--suave);
+        cursor: default;
+      }
+      .fila button {
+        min-height: 22px;
+      }
+      .boton-grande {
+        display: block;
+        width: 100%;
+        text-align: center;
+        background: var(--acento);
+        color: #fff;
+        font-weight: 600;
+        border-radius: 12px;
+        padding: 14px 16px;
+        margin-top: 12px;
+      }
+      .boton-grande:disabled {
+        background: var(--linea);
+        color: var(--suave);
+      }
+      .veredicto {
+        padding: 12px 16px;
+        font-size: 15px;
+      }
+      a {
+        color: var(--acento);
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <a class="volver" href="../../">‹ Volver a la app</a>
+      <h1>Prueba de PlayStation 2</h1>
+      <p class="intro">
+        Comprueba si este iPhone puede con los dos caminos para jugar a PlayStation 2. Sin juegos ni BIOS: usa programas de prueba propios. Al
+        terminar, toca «Copiar resultados» y pégalos en el chat.
+      </p>
+
+      <p class="cabecera-grupo">Este aparato</p>
+      <div class="lista" id="aparato"></div>
+
+      <p class="cabecera-grupo">Camino A: emulador dentro de la app (Play!)</p>
+      <div class="lista" id="camino-a"></div>
+      <p class="pie-grupo">
+        Play! traduce el código del juego mientras se juega. Se mide el procesador principal de la consola (EE); el 100 % es su velocidad. El
+        dibujo y el resto de chips quedan fuera de esta prueba. Mejor con el iPhone enchufado y sin otras apps abiertas.
+      </p>
+      <button class="boton-grande" id="medir-a">Medir el camino A (unos 40 s)</button>
+
+      <p class="cabecera-grupo">Camino B: juego portado (ps2-web-recomp)</p>
+      <div class="lista" id="camino-b"></div>
+      <p class="pie-grupo">Lo que pide el juego portado para arrancar. Se comprueba solo al abrir la página.</p>
+
+      <p class="cabecera-grupo">Pruebas largas (opcionales)</p>
+      <div class="lista" id="largas"></div>
+      <p class="pie-grupo">
+        Un juego portado trae módulos de código de unos 20 MB y la imagen del disco ocupa hasta 4,7 GB. El fichero de prueba se borra al
+        terminar.
+      </p>
+
+      <button class="boton-grande" id="copiar">Copiar resultados</button>
+      <p class="pie-grupo" id="copiado"></p>
+
+      <p class="pie-grupo" style="margin-top: 28px">
+        Play! (jpd002/Play-), licencia BSD de 2 cláusulas. <a href="LICENCIAS.txt">Licencias</a>. Los programas de prueba son propios, sin código
+        de Sony.
+      </p>
+    </main>
+    <script type="module" src="prueba.js"></script>
+  </body>
+</html>

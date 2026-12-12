@@ -42,8 +42,9 @@ export default defineConfig({
       workbox: {
         // Toda la app, núcleos incluidos, queda en el iPhone para jugar sin conexión
         globPatterns: ['**/*.{js,css,html,svg,png,webmanifest,wasm}'],
-        globIgnores: ['**/novedades.json'],
-        navigateFallbackDenylist: [/novedades\.json$/],
+        // La prueba de PlayStation 2 (public/pruebas) no se guarda en el iPhone ni la sirve la app
+        globIgnores: ['**/novedades.json', '**/pruebas/**'],
+        navigateFallbackDenylist: [/novedades\.json$/, /\/pruebas\//],
         maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
       },
     }),

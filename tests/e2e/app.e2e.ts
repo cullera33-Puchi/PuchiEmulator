@@ -3580,3 +3580,50 @@ test('Neo Geo: BIOS desde la biblioteca, juego por el nombre del ZIP, A, B, C y 
   await expect(page.getByText('Guardado rápido cargado')).toBeVisible()
   await expect.poll(() => tono(page)).toBe('rojo')
 })
+
+test('prueba de PlayStation 2: se abre desde Acerca de, se aísla con su service worker, mide Play! y comprueba el camino B (v0.56.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', 'El WebKit de Linux no tiene WebGPU ni la misma compilación de WebAssembly que el iPhone')
+  test.setTimeout(120_000)
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Ajustes', exact: true }).click()
+  await page.getByRole('button', { name: /^Acerca de/ }).click()
+  // El service worker de la app no se queda con la página de prueba (la abre la red)
+  await page.getByRole('link', { name: 'Prueba de PlayStation 2' }).click()
+  await expect(page.getByRole('heading', { name: 'Prueba de PlayStation 2' })).toBeVisible()
+  // La primera vez registra su service worker y se recarga sola: se espera a que termine
+  await expect(page.locator('body[data-listo="1"]')).toBeAttached({ timeout: 30_000 })
+  await page.goto('/pruebas/ps2/?rapida')
+  await expect(page.locator('body[data-listo="1"]')).toBeAttached({ timeout: 30_000 })
+  // Con su propio service worker (cabeceras COOP y COEP), la página queda aislada y hay hilos con memoria compartida
+  expect(await page.evaluate(() => crossOriginIsolated)).toBe(true)
+  await expect(page.locator('#aislamiento .valor')).toHaveText('Sí')
+  await expect(page.locator('#hilos .valor')).toHaveText('Sí')
+  await expect(page.locator('#simd .valor')).toHaveText('Sí')
+  await expect(page.locator('#veredicto-b .valor')).toHaveText(/Arrancaría|No arrancaría/)
+  // Camino A: Play! arranca cada programa de prueba y el EE avanza
+  await page.getByRole('button', { name: /Medir el camino A/ }).click()
+  await expect(page.getByRole('button', { name: 'Medir otra vez' })).toBeVisible({ timeout: 90_000 })
+  for (const id of ['a-bucle', 'a-mezcla', 'a-sin-llamadas', 'a-500', 'a-3000']) {
+    await expect(page.locator(`#${id} .valor`)).toHaveText(/^\d+ %$/)
+    await expect(page.locator(`#${id} .detalle`)).toContainText('bloques traducidos')
+  }
+  const bucle = Number((await page.locator('#a-bucle .valor').textContent())?.replace(/\D/g, ''))
+  expect(bucle).toBeGreaterThan(20)
+  // Pruebas largas: un módulo de código grande y un fichero en el almacenamiento, que se borra
+  await page.getByRole('button', { name: 'Compilar un módulo de código de 20 MB' }).click()
+  await expect(page.locator('#modulo .valor')).toHaveText(/\d+ (ms|s)$/, { timeout: 30_000 })
+  await page.getByRole('button', { name: 'Escribir 1 GB en el almacenamiento' }).click()
+  await expect(page.locator('#escribir-1 .valor')).toHaveText('Bien', { timeout: 30_000 })
+  expect(await page.evaluate(async () => {
+    const nombres: string[] = []
+    // @ts-expect-error: values() del directorio de OPFS
+    for await (const f of (await navigator.storage.getDirectory()).values()) nombres.push(f.name)
+    return nombres
+  })).not.toContain('prueba-ps2-espacio.bin')
+  // Los resultados se copian en texto para el chat
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  await page.getByRole('button', { name: 'Copiar resultados' }).click()
+  const texto = await page.evaluate(() => navigator.clipboard.readText())
+  expect(texto).toContain('Camino A (Play!)')
+  expect(texto).toContain('Camino B (ps2-web-recomp)')
+})

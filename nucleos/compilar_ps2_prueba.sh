@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Compila la prueba de viabilidad de PlayStation 2 (Play! en un solo hilo, sin GS) y la deja en
+# public/pruebas/ps2 (play.js y play.wasm). No es un núcleo de la app: solo mide el EE en el navegador.
+#
+# Requisitos: Emscripten 4.0.10 activado, git, cmake, ninja, llvm-mc y ld.lld (programas de prueba).
+# Uso: nucleos/compilar_ps2_prueba.sh   (PLAY=<carpeta> para usar una copia de Play! ya descargada)
+set -euo pipefail
+
+RAIZ="$(cd "$(dirname "$0")/.." && pwd)"
+TRABAJO="${TRABAJO:-$RAIZ/.nucleos}"
+PLAY="${PLAY:-$TRABAJO/play}"
+SALIDA="$RAIZ/public/pruebas/ps2"
+mkdir -p "$TRABAJO" "$SALIDA"
+
+# Play! (jpd002/Play-, licencia BSD de 2 cláusulas), con sus submódulos
+PLAY_REPO="https://github.com/jpd002/Play-.git"
+PLAY_COMMIT="c15873b58aeaa6ae6dd0e2886b6d4804afa9c76d"
+
+if [ ! -d "$PLAY/.git" ]; then
+	git init -q "$PLAY"
+	git -C "$PLAY" remote add origin "$PLAY_REPO"
+fi
+if [ "$(git -C "$PLAY" rev-parse HEAD 2>/dev/null)" != "$PLAY_COMMIT" ]; then
+	git -C "$PLAY" fetch -q --depth 1 origin "$PLAY_COMMIT"
+	git -C "$PLAY" checkout -q FETCH_HEAD
+	git -C "$PLAY" submodule update -q --init --depth 1
+fi
+# El parche de un solo hilo (nucleos/play_un_hilo.patch) toca también submódulos: desde limpio y con patch
+git -C "$PLAY" checkout -q -- .
+git -C "$PLAY" submodule foreach -q 'git checkout -q -- .'
+patch -s -d "$PLAY" -p1 < "$RAIZ/nucleos/play_un_hilo.patch"
+
+# Programas de prueba propios del EE (sin código de Sony)
+sh "$RAIZ/scripts/ps2_prueba/build.sh"
+
+rm -rf "$TRABAJO/ps2_prueba"
+emcmake cmake -G Ninja -DPLAY_SINGLE_THREAD=ON -DCMAKE_BUILD_TYPE=Release \
+	-DPLAY_ROOT="$PLAY" -DELF_DIR="$RAIZ/scripts/ps2_prueba" \
+	-S "$RAIZ/nucleos/ps2_prueba" -B "$TRABAJO/ps2_prueba" >/dev/null
+cmake --build "$TRABAJO/ps2_prueba" >/dev/null
+cp "$TRABAJO/ps2_prueba/play.js" "$TRABAJO/ps2_prueba/play.wasm" "$SALIDA/"
+echo "Listo: public/pruebas/ps2/play.js y play.wasm ($(du -h "$SALIDA/play.wasm" | cut -f1))"
+
+# Licencias de Play! y de las bibliotecas que van dentro de play.wasm
+{
+	echo "Prueba de PlayStation 2 de PuchiEmulator: play.wasm lleva Play! y estas bibliotecas."
+	for par in "Play!:License.txt" "CodeGen:deps/CodeGen/License.txt" "Framework:deps/Framework/License.txt" \
+		"zlib:deps/Dependencies/zlib/LICENSE" "bzip2:deps/Dependencies/bzip2-1.0.6/LICENSE" \
+		"zstd:deps/Dependencies/zstd/LICENSE" "xxHash:deps/Dependencies/xxHash/LICENSE" \
+		"libchdr:deps/libchdr/LICENSE.txt" "LZMA SDK:deps/libchdr/deps/lzma-24.05/LICENSE"; do
+		printf '\n\n===== %s =====\n\n' "${par%%:*}"
+		cat "$PLAY/${par#*:}"
+	done
+} > "$SALIDA/LICENCIAS.txt"

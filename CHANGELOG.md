@@ -1,5 +1,18 @@
 # Cambios
 
+## 0.56.0 (12/12/2026)
+
+Prueba de PlayStation 2 en el iPhone, pedida por el usuario para entender los dos caminos: A, un emulador dentro de la app (Play!), y B, un juego portado con ps2-web-recomp (el usuario aún no tiene ninguno portado). Una página aparte, sin juegos ni BIOS, que no forma parte de la app.
+
+- Página `public/pruebas/ps2/` (HTML, CSS y JavaScript sin compilar, fuera de React), con acceso desde Ajustes, Acerca de («Prueba de PlayStation 2») y «‹ Volver a la app». El service worker de la app no la guarda ni la sirve (`globIgnores` y `navigateFallbackDenylist` con `/pruebas/`).
+- Camino A: Play! en un solo hilo y sin GS (`nucleos/ps2_prueba`, `nucleos/compilar_ps2_prueba.sh`, 2 MB, unos 590 KB comprimido), en un hilo aparte como el motor de la app, uno nuevo por programa. Cinco programas de prueba propios (bucle corto, mezcla, sin llamadas, 500 y 3.000 bloques) embebidos en el .wasm. Por cada uno: porcentaje de la velocidad del EE de la consola, millones de instrucciones por segundo, ms por fotograma y el peor, bloques traducidos, primer fotograma (el tirón de traducir) y lo que tarda el navegador en compilar e instanciar cada bloque. En el navegador de pruebas: 320 % en el bucle corto, 93 a 110 % en código sencillo, 6 % con 3.000 bloques y unos 0,5 ms por cada bloque nuevo (como en la prueba de viabilidad).
+- Camino B: lo que comprueba ps2-web-recomp antes de arrancar (las mismas validaciones de `missingFeatures`): aislamiento con COOP y COEP, JSPI (con una prueba real que suspende y sigue), excepciones con `try_table`, llamadas de cola y SIMD; además, hilos con memoria compartida (un hilo que suma en un SharedArrayBuffer y memoria de WebAssembly compartida) y WebGPU con un sombreador de cálculo con atómicos y sus límites. Como GitHub Pages no manda las cabeceras COOP y COEP, la página registra su propio service worker (`sw.js`, solo para su carpeta y sin caché) que las añade, y se recarga una vez: así se ve si Safari aísla la página con ellas, que es lo que necesitaría un juego portado sin servidor.
+- Pruebas largas opcionales: compilar un módulo de WebAssembly de unos 20 MB (como cada módulo de código de un juego portado), escribir 1 GB o 4,5 GB en el almacenamiento de la web (OPFS, como la imagen del disco, y se borra), el espacio disponible y pedir almacenamiento persistente.
+- «Copiar resultados» deja un texto con todo para pegarlo en el chat.
+- Licencias de Play! y de las bibliotecas que lleva dentro en `LICENCIAS.txt`, enlazadas desde la página.
+- Prueba de navegador: se abre desde Acerca de, se aísla con su service worker, mide los cinco programas, compila el módulo grande, escribe y borra el fichero y copia los resultados.
+- Pruebas: 284 unitarias y 108 de navegador.
+
 ## 0.55.0 (12/12/2026)
 
 Filtros de pantalla, pedido por el usuario («que haya más opciones y se note más el de tele retro»), a partir de su captura de la Saturn con un juego de baloncesto: la imagen salía rayada y con ruido arriba. Decisiones del usuario: añadir la «Tele retro» y tres intensidades.

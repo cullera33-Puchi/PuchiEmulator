@@ -101,3 +101,7 @@ Trucos (v0.48.0): `pf_trucos_vaciar` y `pf_truco` llaman a `retro_cheat_reset` y
 Código del disco (v0.51.0): el registro del puente deja pasar los mensajes de información solo para guardar «CD-ROM ID: SLES02965», que escribe PCSX ReARMed al cargar (el código sale del nombre del ejecutable de SYSTEM.CNF, solo letras y números), y `pf_id_disco` lo devuelve. Con él, la app elige los trucos de esa versión exacta. Solo se ha vuelto a enlazar el núcleo de PlayStation (el resto no tiene `pf_id_disco` y la app lo trata como «sin código»).
 
 `libretro.h` es la cabecera pública de la API de libretro (licencia MIT).
+
+## Prueba de PlayStation 2 (v0.56.0, no es un núcleo de la app)
+
+`nucleos/compilar_ps2_prueba.sh` compila Play! (jpd002/Play-, BSD de 2 cláusulas, commit `c15873b5`) en un solo hilo (`nucleos/play_un_hilo.patch`, con `patch -p1` porque toca submódulos), sin GS (`GSH_Null`) y con el arnés de `nucleos/ps2_prueba/main.cpp`: `ps2_iniciar` arranca un programa de prueba propio (`scripts/ps2_prueba`, embebidos en el .wasm) con la BIOS imitada de Play!, `ps2_fotograma` hace un fotograma y `ps2_contador` lee las vueltas del bucle del programa. Deja `play.js`, `play.wasm` (unos 2 MB) y `LICENCIAS.txt` (Play! y las bibliotecas que lleva dentro) en `public/pruebas/ps2`. Necesita `llvm-mc` y `ld.lld` para los programas de prueba. No usa `puente.c` ni libretro.
