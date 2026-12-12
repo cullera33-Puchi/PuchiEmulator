@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#000000" />
+    <title>Juego de PlayStation 2</title>
+    <style>
+      :root {
+        --acento: #0a84ff;
+        --suave: #98989f;
+        --boton: rgba(255, 255, 255, 0.16);
+        --pulsado: rgba(255, 255, 255, 0.42);
+      }
+      * {
+        box-sizing: border-box;
+        -webkit-tap-highlight-color: transparent;
+      }
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: #000;
+        color: #fff;
+        font: 15px/1.35 -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+        overflow: hidden;
+        touch-action: none;
+        -webkit-user-select: none;
+        user-select: none;
+        -webkit-touch-callout: none;
+      }
+      #inicio {
+        max-width: 520px;
+        margin: 0 auto;
+        padding: calc(env(safe-area-inset-top) + 20px) 16px 40px;
+        overflow-y: auto;
+        height: 100%;
+        touch-action: pan-y;
+      }
+      #inicio a {
+        color: var(--acento);
+        text-decoration: none;
+      }
+      h1 {
+        font-size: 28px;
+        margin: 8px 0;
+      }
+      .texto {
+        color: var(--suave);
+      }
+      .grande {
+        display: block;
+        width: 100%;
+        margin-top: 18px;
+        padding: 14px;
+        border: 0;
+        border-radius: 12px;
+        background: var(--acento);
+        color: #fff;
+        font: inherit;
+        font-weight: 600;
+      }
+      #juego {
+        display: none;
+        position: fixed;
+        inset: 0;
+      }
+      #juego.activo {
+        display: block;
+      }
+      #pantalla {
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: calc(env(safe-area-inset-top) + 36px);
+        aspect-ratio: 4 / 3;
+        width: 100%;
+        background: #000;
+      }
+      #lienzo {
+        width: 100%;
+        height: 100%;
+        display: block;
+        image-rendering: auto;
+      }
+      #barra {
+        position: absolute;
+        top: env(safe-area-inset-top);
+        left: 0;
+        right: 0;
+        height: 36px;
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        padding: 0 12px;
+        font-size: 14px;
+      }
+      #barra button {
+        background: none;
+        border: 0;
+        color: var(--acento);
+        font: inherit;
+        padding: 6px 0;
+      }
+      #medidas {
+        flex: 1;
+        text-align: right;
+        color: var(--suave);
+        font-variant-numeric: tabular-nums;
+        font-size: 12px;
+        white-space: nowrap;
+        overflow: hidden;
+      }
+      #aviso {
+        position: absolute;
+        left: 16px;
+        right: 16px;
+        top: 45%;
+        text-align: center;
+        color: var(--suave);
+        pointer-events: none;
+      }
+      /* Mando: en vertical, debajo de la imagen; en horizontal, encima, a los lados */
+      #mando {
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        top: calc(env(safe-area-inset-top) + 36px + 75vw);
+      }
+      .b {
+        position: absolute;
+        display: grid;
+        place-items: center;
+        background: var(--boton);
+        border-radius: 50%;
+        font-weight: 600;
+        font-size: 15px;
+        color: rgba(255, 255, 255, 0.85);
+      }
+      .b.on {
+        background: var(--pulsado);
+      }
+      .hombro {
+        border-radius: 10px;
+        width: 64px;
+        height: 34px;
+        font-size: 13px;
+      }
+      .cruz {
+        width: 46px;
+        height: 46px;
+        border-radius: 10px;
+      }
+      .accion {
+        width: 54px;
+        height: 54px;
+        font-size: 20px;
+      }
+      .menu {
+        border-radius: 14px;
+        width: 62px;
+        height: 28px;
+        font-size: 11px;
+      }
+      .palanca {
+        position: absolute;
+        width: 116px;
+        height: 116px;
+        border-radius: 50%;
+        background: rgba(255, 255, 255, 0.07);
+        border: 1.5px solid rgba(255, 255, 255, 0.2);
+      }
+      .palanca .pomo {
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        width: 50px;
+        height: 50px;
+        margin: -25px 0 0 -25px;
+        border-radius: 50%;
+        background: rgba(255, 255, 255, 0.3);
+      }
+      /* Posiciones en vertical, desde abajo */
+      #l2 { left: 12px; top: 6px; }
+      #l1 { left: 84px; top: 6px; }
+      #r1 { right: 84px; top: 6px; }
+      #r2 { right: 12px; top: 6px; }
+      #arriba { left: 62px; top: 52px; }
+      #abajo { left: 62px; top: 146px; }
+      #izquierda { left: 15px; top: 99px; }
+      #derecha { left: 109px; top: 99px; }
+      #triangulo { right: 62px; top: 46px; }
+      #cuadrado { right: 116px; top: 98px; }
+      #circulo { right: 8px; top: 98px; }
+      #equis { right: 62px; top: 150px; }
+      #select { left: calc(50% - 68px); top: 60px; }
+      #start { left: calc(50% + 6px); top: 60px; }
+      #palanca-i { left: calc(50% - 150px); top: 216px; }
+      #palanca-d { right: calc(50% - 150px); top: 216px; }
+      @media (orientation: landscape) {
+        #pantalla {
+          top: 0;
+          bottom: 0;
+          width: auto;
+          height: 100%;
+          left: 50%;
+          transform: translateX(-50%);
+        }
+        #barra {
+          left: auto;
+          right: env(safe-area-inset-right);
+          width: 50%;
+          justify-content: flex-end;
+          background: none;
+        }
+        #medidas {
+          max-width: 0;
+        }
+        #mando {
+          top: 0;
+          opacity: 0.85;
+        }
+        #arriba { left: calc(env(safe-area-inset-left) + 62px); top: 70px; }
+        #abajo { left: calc(env(safe-area-inset-left) + 62px); top: 164px; }
+        #izquierda { left: calc(env(safe-area-inset-left) + 15px); top: 117px; }
+        #derecha { left: calc(env(safe-area-inset-left) + 109px); top: 117px; }
+        #l2 { left: calc(env(safe-area-inset-left) + 12px); top: 12px; }
+        #l1 { left: calc(env(safe-area-inset-left) + 84px); top: 12px; }
+        #r1 { right: calc(env(safe-area-inset-right) + 84px); top: 46px; }
+        #r2 { right: calc(env(safe-area-inset-right) + 12px); top: 46px; }
+        #triangulo { right: calc(env(safe-area-inset-right) + 62px); top: 96px; }
+        #cuadrado { right: calc(env(safe-area-inset-right) + 116px); top: 148px; }
+        #circulo { right: calc(env(safe-area-inset-right) + 8px); top: 148px; }
+        #equis { right: calc(env(safe-area-inset-right) + 62px); top: 200px; }
+        #select { left: calc(env(safe-area-inset-left) + 14px); top: auto; bottom: 14px; }
+        #start { right: calc(env(safe-area-inset-right) + 14px); left: auto; top: auto; bottom: 14px; }
+        #palanca-i { left: calc(env(safe-area-inset-left) + 86px); top: auto; bottom: 10px; }
+        #palanca-d { right: calc(env(safe-area-inset-right) + 86px); top: auto; bottom: 10px; }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="inicio">
+      <a href="./">‹ Prueba de PlayStation 2</a>
+      <h1>Juego de PlayStation 2</h1>
+      <p class="texto">
+        Fase 1: Play! completo, con imagen, sonido y mando, para medir un juego tuyo de verdad. El juego se lee desde Archivos sin copiarlo ni
+        subirlo a ningún sitio. Formatos: ISO, CHD, CSO o CUE con BIN.
+      </p>
+      <p class="texto">
+        Mientras juegas, arriba se ve la velocidad (100 % es la de la consola), los ms por fotograma y las imágenes que dibuja el juego. Al
+        salir, «Copiar medidas» y pégalas en el chat. Mejor con el iPhone enchufado.
+      </p>
+      <button class="grande" id="elegir">Elegir el juego</button>
+      <input type="file" id="fichero" hidden />
+      <p class="texto" id="error" style="color: #ff453a"></p>
+      <button class="grande" id="copiar-inicio" hidden style="background: #2c2c2e">Copiar medidas</button>
+      <p class="texto" id="copiado"></p>
+    </div>
+
+    <div id="juego">
+      <div id="barra">
+        <button id="salir">Salir</button>
+        <button id="copiar">Copiar</button>
+        <span id="medidas"></span>
+      </div>
+      <div id="pantalla"><canvas id="lienzo" width="640" height="480"></canvas></div>
+      <div id="aviso">Cargando…</div>
+      <div id="mando">
+        <div class="b hombro" id="l2" data-boton="15">L2</div>
+        <div class="b hombro" id="l1" data-boton="14">L1</div>
+        <div class="b hombro" id="r1" data-boton="17">R1</div>
+        <div class="b hombro" id="r2" data-boton="18">R2</div>
+        <div class="b cruz" id="arriba" data-boton="4">▲&#xFE0E;</div>
+        <div class="b cruz" id="abajo" data-boton="5">▼&#xFE0E;</div>
+        <div class="b cruz" id="izquierda" data-boton="6">◀&#xFE0E;</div>
+        <div class="b cruz" id="derecha" data-boton="7">▶&#xFE0E;</div>
+        <div class="b accion" id="triangulo" data-boton="11">△</div>
+        <div class="b accion" id="cuadrado" data-boton="10">□</div>
+        <div class="b accion" id="circulo" data-boton="12">○</div>
+        <div class="b accion" id="equis" data-boton="13">✕</div>
+        <div class="b menu" id="select" data-boton="8">SELECT</div>
+        <div class="b menu" id="start" data-boton="9">START</div>
+        <div class="palanca" id="palanca-i" data-palanca="0" data-clic="16"><div class="pomo"></div></div>
+        <div class="palanca" id="palanca-d" data-palanca="1" data-clic="19"><div class="pomo"></div></div>
+      </div>
+    </div>
+    <script type="module" src="juego.js"></script>
+  </body>
+</html>

@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.57.0",
+    "fecha": "12/12/2026",
+    "cambios": [
+      "PlayStation 2, fase 1: en la prueba de PlayStation 2, «Probar un juego tuyo» abre Play! completo con imagen, sonido y mando.",
+      "Eliges tu disco en Archivos (ISO, CHD, CSO o CUE con BIN); se lee desde ahí, sin copiarlo.",
+      "Mando táctil con dos palancas, o tu mando Bluetooth.",
+      "Arriba se ve la velocidad; al salir, «Copiar medidas» y pégalas en el chat."
+    ]
+  },
+  {
     "version": "0.56.1",
     "fecha": "12/12/2026",
     "cambios": [

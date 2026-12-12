@@ -817,6 +817,163 @@ def neogeo_juego_zip() -> bytes:
     return datos.getvalue()
 
 
+# PlayStation 2 (v0.57.0, en pruebas). Disco DVD propio en ISO 9660 con SYSTEM.CNF y un programa del EE
+# (MIPS, ensamblado aquí) que pone el modo de vídeo (SetGsCrt), los registros de la GS (PMODE, SMODE2,
+# DISPFB1 y DISPLAY1) y, en cada vblank (CSR, VSINT), manda por DMA a la GIF un paquete que pinta el
+# fondo, cuyo color cambia con cada imagen, y un cuadrado verde en el centro. Sube un contador en
+# 0x00200000. Sin código ni datos de Sony: la BIOS la imita Play!.
+_R = {'zero': 0, 'v1': 3, 'a0': 4, 'a1': 5, 'a2': 6, 't0': 8, 't1': 9, 't2': 10, 's0': 16, 's1': 17, 's2': 18}
+PS2_BASE = 0x00100000
+PS2_PAQUETE = 0x00101000
+
+
+def _mips(programa: list) -> bytes:
+    """Ensamblador mínimo de MIPS (las pocas instrucciones del programa de prueba), con etiquetas."""
+    etiquetas, pc = {}, PS2_BASE
+    for ins in programa:
+        if isinstance(ins, str) and ins.endswith(':'):
+            etiquetas[ins[:-1]] = pc
+        else:
+            pc += 4
+    salida, pc = bytearray(), PS2_BASE
+
+    def i_(op, rs, rt, imm):
+        return op << 26 | _R[rs] << 21 | _R[rt] << 16 | (imm & 0xFFFF)
+    for ins in programa:
+        if isinstance(ins, str):
+            continue
+        op, *a = ins
+        if op == 'nop':
+            w = 0
+        elif op == 'syscall':
+            w = 0x0C
+        elif op == 'addu':
+            w = _R[a[1]] << 21 | _R[a[2]] << 16 | _R[a[0]] << 11 | 0x21
+        elif op == 'lui':
+            w = i_(15, 'zero', a[0], a[1])
+        elif op in ('ori', 'andi', 'addiu'):
+            w = i_({'ori': 13, 'andi': 12, 'addiu': 9}[op], a[1], a[0], a[2])
+        elif op in ('sw', 'lw'):
+            w = i_(43 if op == 'sw' else 35, a[2], a[0], a[1])
+        elif op in ('beq', 'bne'):
+            w = i_(4 if op == 'beq' else 5, a[0], a[1], (etiquetas[a[2]] - (pc + 4)) >> 2)
+        elif op == 'j':
+            w = 2 << 26 | (etiquetas[a[0]] >> 2) & 0x3FFFFFF
+        else:
+            raise ValueError(op)
+        salida += struct.pack('<I', w)
+        pc += 4
+    return bytes(salida)
+
+
+def _li(reg: str, valor: int) -> list:
+    return [('lui', reg, valor >> 16), ('ori', reg, reg, valor & 0xFFFF)]
+
+
+# Paquete de la GIF (modo PACKED, un registro por cuádruple palabra con A+D): (registro, valor de 64 bits)
+PS2_FONDO = 7  # posición del RGBAQ del fondo en la lista: su color cambia en cada imagen
+PS2_GIF = [
+    (0x4C, 10 << 16),                              # FRAME_1: 640 de ancho, 32 bits
+    (0x4E, 1 << 32),                               # ZBUF_1: sin escribir la profundidad
+    (0x18, 0),                                     # XYOFFSET_1
+    (0x40, 639 << 16 | (447 << 16) << 32),         # SCISSOR_1: 640 x 448
+    (0x47, 0x30000),                               # TEST_1: profundidad siempre
+    (0x1A, 1),                                     # PRMODECONT
+    (0x00, 6),                                     # PRIM: sprite
+    (0x01, 0x80800020 | 0x3F800000 << 32),         # RGBAQ del fondo
+    (0x05, 0),                                     # XYZ2 (0, 0)
+    (0x05, (448 << 4) << 16 | 640 << 4),           # XYZ2 (640, 448)
+    (0x01, 0x8000FF00 | 0x3F800000 << 32),         # RGBAQ: verde
+    (0x05, (144 << 4) << 16 | 240 << 4),           # XYZ2 (240, 144)
+    (0x05, (304 << 4) << 16 | 400 << 4),           # XYZ2 (400, 304)
+]
+
+
+def ps2_elf() -> bytes:
+    paquete = struct.pack('<QQ', len(PS2_GIF) | 1 << 15 | 1 << 60, 0xE)
+    for registro, valor in PS2_GIF:
+        paquete += struct.pack('<QQ', valor, registro)
+    cuadruples = len(paquete) // 16
+    color = PS2_PAQUETE + 16 * (1 + PS2_FONDO)
+    programa = [
+        ('addiu', 'v1', 'zero', 2), ('addiu', 'a0', 'zero', 1), ('addiu', 'a1', 'zero', 2), ('addiu', 'a2', 'zero', 0),
+        ('syscall',), ('nop',),                                      # SetGsCrt(entrelazado, NTSC, campo)
+        ('lui', 't0', 0x1200),
+        ('ori', 't1', 'zero', 0xFF25), ('sw', 't1', 0x00, 't0'), ('sw', 'zero', 0x04, 't0'),        # PMODE
+        ('addiu', 't1', 'zero', 1), ('sw', 't1', 0x20, 't0'), ('sw', 'zero', 0x24, 't0'),          # SMODE2
+        ('ori', 't1', 'zero', 0x1400), ('sw', 't1', 0x70, 't0'), ('sw', 'zero', 0x74, 't0'),       # DISPFB1
+        *_li('t1', 0x0183227C), ('sw', 't1', 0x80, 't0'),                                             # DISPLAY1
+        *_li('t1', 0x001BF9FF), ('sw', 't1', 0x84, 't0'),
+        ('sw', 'zero', 0xE0, 't0'), ('sw', 'zero', 0xE4, 't0'),                                     # BGCOLOR
+        ('addu', 's0', 'zero', 'zero'),
+        ('lui', 's1', 0x0020),                                       # contador en 0x00200000
+        *_li('s2', color),
+        'imagen:',
+        ('lui', 't0', 0x1200),
+        'espera:',
+        ('lw', 't1', 0x1000, 't0'), ('andi', 't1', 't1', 8), ('beq', 't1', 'zero', 'espera'), ('nop',),
+        ('addiu', 't1', 'zero', 8), ('sw', 't1', 0x1000, 't0'),     # borra VSINT
+        ('addiu', 's0', 's0', 1), ('sw', 's0', 0, 's1'),
+        # Color del fondo: rojo que sube con cada imagen, algo de verde y azul
+        ('andi', 't1', 's0', 0xFF), ('lui', 't2', 0x8080), ('ori', 't2', 't2', 0x2000),
+        ('addu', 't1', 't1', 't2'), ('sw', 't1', 0, 's2'),
+        *_li('t0', 0x1000A000),                                      # DMA de la GIF (canal 2)
+        *_li('t1', PS2_PAQUETE), ('sw', 't1', 0x10, 't0'),          # D2_MADR
+        ('addiu', 't1', 'zero', cuadruples), ('sw', 't1', 0x20, 't0'),  # D2_QWC
+        ('addiu', 't1', 'zero', 0x101), ('sw', 't1', 0x00, 't0'),   # D2_CHCR: desde memoria, en marcha
+        'dma:',
+        ('lw', 't1', 0x00, 't0'), ('andi', 't1', 't1', 0x100), ('bne', 't1', 'zero', 'dma'), ('nop',),
+        ('j', 'imagen'), ('nop',),
+    ]
+    codigo = _mips(programa)
+    assert len(codigo) <= PS2_PAQUETE - PS2_BASE
+    segmento = codigo + bytes(PS2_PAQUETE - PS2_BASE - len(codigo)) + paquete
+    cabecera = bytearray(52)
+    cabecera[0:16] = b'\x7fELF\x01\x01\x01' + bytes(9)
+    struct.pack_into('<HHIIIIIHHHHHH', cabecera, 16, 2, 8, 1, PS2_BASE, 52, 0, 0, 52, 32, 1, 40, 0, 0)
+    programa_h = struct.pack('<IIIIIIII', 1, 0x80, PS2_BASE, PS2_BASE, len(segmento), len(segmento), 7, 0x10)
+    elf = bytes(cabecera) + programa_h
+    return elf + bytes(0x80 - len(elf)) + segmento
+
+
+def ps2_iso() -> bytes:
+    """DVD en ISO 9660 (sectores de 2 KB) con SYSTEM.CNF y el programa en la raíz."""
+    elf = ps2_elf()
+    cnf = b'BOOT2 = cdrom0:\\SLUS_000.01;1\r\nVER = 1.00\r\nVMODE = NTSC\r\n'
+    RAIZ, CNF, ELF = 20, 21, 22
+    total = ELF + (len(elf) + 2047) // 2048 + 8
+    raiz = b''.join([
+        _registro(b'\0', RAIZ, 2048, True),
+        _registro(b'\1', RAIZ, 2048, True),
+        _registro(b'SLUS_000.01;1', ELF, len(elf), False),
+        _registro(b'SYSTEM.CNF;1', CNF, len(cnf), False),
+    ]).ljust(2048, b'\0')
+    tabla = bytes([1, 0]) + RAIZ.to_bytes(4, 'little') + (1).to_bytes(2, 'little') + b'\0\0'
+    tabla_m = bytes([1, 0]) + RAIZ.to_bytes(4, 'big') + (1).to_bytes(2, 'big') + b'\0\0'
+    pvd = bytearray(2048)
+    pvd[0:6] = b'\x01CD001'
+    pvd[6] = 1
+    pvd[8:40] = b'PLAYSTATION'.ljust(32)
+    pvd[40:72] = b'PUCHIPRUEBA2'.ljust(32)
+    pvd[80:88] = _ambos(total, 4)
+    pvd[120:124] = _ambos(1, 2)
+    pvd[124:128] = _ambos(1, 2)
+    pvd[128:132] = _ambos(2048, 2)
+    pvd[132:140] = _ambos(len(tabla), 4)
+    pvd[140:144] = (18).to_bytes(4, 'little')
+    pvd[148:152] = (19).to_bytes(4, 'big')
+    pvd[156:190] = _registro(b'\0', RAIZ, 2048, True)
+    pvd[190:318] = b' ' * 128
+    pvd[881] = 1
+    fin = bytearray(2048)
+    fin[0:7] = b'\xffCD001\x01'
+    sectores = [bytes(2048)] * 16 + [bytes(pvd), bytes(fin), tabla.ljust(2048, b'\0'), tabla_m.ljust(2048, b'\0'),
+                                      raiz, cnf.ljust(2048, b'\0')]
+    sectores += [elf[i:i + 2048].ljust(2048, b'\0') for i in range(0, len(elf), 2048)]
+    sectores += [bytes(2048)] * (total - len(sectores))
+    return b''.join(sectores)
+
+
 def main() -> None:
     SALIDA.mkdir(parents=True, exist_ok=True)
     (SALIDA / 'prueba.gba').write_bytes(gba())
@@ -861,6 +1018,15 @@ def main() -> None:
         z.writestr('Prueba comprimida.gba', gba())
     (SALIDA / 'prueba-neogeo-bios.zip').write_bytes(neogeo_bios_zip())
     (SALIDA / 'prueba-neogeo.zip').write_bytes(neogeo_juego_zip())
+    # PlayStation 2 (v0.57.0): el DVD de prueba en ISO y en CHD (createdvd)
+    (SALIDA / 'prueba-ps2.iso').write_bytes(ps2_iso())
+    if shutil.which('chdman'):
+        chd = SALIDA / 'prueba-ps2.chd'
+        chd.unlink(missing_ok=True)
+        subprocess.run(['chdman', 'createdvd', '-i', str(SALIDA / 'prueba-ps2.iso'), '-o', str(chd)], check=True,
+                       stdout=subprocess.DEVNULL)
+    else:
+        print('Sin chdman: prueba-ps2.chd no se ha regenerado')
     print('ROMs de prueba en', SALIDA)
 
 

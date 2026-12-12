@@ -3631,3 +3631,47 @@ test('prueba de PlayStation 2: se abre desde Acerca de, se aísla con su service
   expect(texto).toContain('Camino A (Play!)')
   expect(texto).toContain('Camino B (ps2-web-recomp)')
 })
+
+test('PlayStation 2, fase 1: la página de juego arranca un disco con Play! completo, dibuja con WebGL en su hilo, suena y copia las medidas (v0.57.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(90_000)
+  // El color del centro de la imagen, desde una captura del lienzo (el lienzo lo pinta el hilo de Play!)
+  const centro = async () => {
+    const png = (await page.locator('#lienzo').screenshot()).toString('base64')
+    return page.evaluate(async (datos) => {
+      const img = new Image()
+      img.src = `data:image/png;base64,${datos}`
+      await img.decode()
+      const c = document.createElement('canvas')
+      c.width = img.width
+      c.height = img.height
+      const g = c.getContext('2d')!
+      g.drawImage(img, 0, 0)
+      return Array.from(g.getImageData(img.width >> 1, img.height >> 1, 1, 1).data.slice(0, 3))
+    }, png)
+  }
+  for (const disco of ['prueba-ps2.iso', 'prueba-ps2.chd']) {
+    await page.goto('/pruebas/ps2/juego.html')
+    await page.locator('#elegir').click()
+    await page.setInputFiles('#fichero', rom(disco))
+    // El programa de prueba pinta un cuadrado verde en el centro, a 60 imágenes por segundo
+    await expect(page.locator('#medidas')).toContainText('juego 60 img/s', { timeout: 20_000 })
+    await expect(page.locator('#medidas')).toContainText('640x448')
+    await expect.poll(centro, { timeout: 10_000 }).toEqual([0, 255, 0])
+  }
+  // El mando táctil marca los botones pulsados
+  const equis = page.locator('#equis')
+  const caja = (await equis.boundingBox())!
+  await page.touchscreen.tap(caja.x + caja.width / 2, caja.y + caja.height / 2)
+  // Al salir, las medidas se copian en texto para el chat, con el sonido de la consola
+  await page.locator('#salir').click()
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  await page.locator('#copiar-inicio').click()
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain('Juego de PlayStation 2 (prueba, fase 1)')
+  const texto = await page.evaluate(() => navigator.clipboard.readText())
+  expect(texto).toContain('Disco: chd')
+  expect(texto).toMatch(/\| 100 % \|/)
+  expect(texto).not.toContain('Play! se paró')
+  // Unas 44.100 muestras de sonido por segundo
+  expect(texto).toMatch(/\| 4\d\.\d{3} \|/)
+})

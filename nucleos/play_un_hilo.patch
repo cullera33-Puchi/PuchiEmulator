@@ -1,3 +1,19 @@
+diff --git a/Source/DiskUtils.cpp b/Source/DiskUtils.cpp
+index 6d91e5f..2c8b63c 100644
+--- a/Source/DiskUtils.cpp
++++ b/Source/DiskUtils.cpp
+@@ -65,9 +65,10 @@ static std::unique_ptr<Framework::CStream> CreateImageStream(const fs::path& ima
+ 	{
+ 		return std::make_unique<Framework::CPosixFileStream>(imagePathString.c_str(), O_RDONLY);
+ 	}
+-#elif defined(__EMSCRIPTEN__)
++#elif defined(__EMSCRIPTEN__) && !defined(PLAY_SINGLE_THREAD)
+ 	return std::make_unique<CJsDiscImageDeviceStream>();
+ #else
++	//PLAY_SINGLE_THREAD (PuchiEmulator): the disc is a file in the module's file system (WORKERFS in a worker)
+ 	return std::make_unique<Framework::CStdStream>(imagePathString.c_str(), Framework::GetInputStdStreamMode<fs::path::string_type>());
+ #endif
+ }
 diff --git a/Source/MailBox.cpp b/Source/MailBox.cpp
 index b9c9498..aedac48 100644
 --- a/Source/MailBox.cpp
@@ -137,19 +153,7 @@ index cf3518e..3388db5 100644
  target_link_options(Play PRIVATE "-sEXPORTED_FUNCTIONS=['_main', '_initVm', '_EmptyBlockHandler', '_MemoryUtils_GetByteProxy', '_MemoryUtils_GetHalfProxy', '_MemoryUtils_GetWordProxy', '_MemoryUtils_GetDoubleProxy', '_MemoryUtils_SetByteProxy', '_MemoryUtils_SetHalfProxy', '_MemoryUtils_SetWordProxy', '_MemoryUtils_SetDoubleProxy', '_LWL_Proxy', '_LWR_Proxy', '_LDL_Proxy', '_LDR_Proxy', '_SWL_Proxy', '_SWR_Proxy', '_SDL_Proxy', '_SDR_Proxy']")
  target_link_options(Play PRIVATE "-sEXPORTED_RUNTIME_METHODS=['ccall', 'FS']")
  target_link_options(Play PRIVATE "-sFORCE_FILESYSTEM")
-diff --git a/tools/PsfPlayer/Source/ui_js/CMakeLists.txt b/tools/PsfPlayer/Source/ui_js/CMakeLists.txt
-index 2864f0b..4d41336 100644
---- a/tools/PsfPlayer/Source/ui_js/CMakeLists.txt
-+++ b/tools/PsfPlayer/Source/ui_js/CMakeLists.txt
-@@ -36,7 +36,7 @@ target_link_libraries(PsfPlayer PUBLIC ${PSF_UI_JS_PROJECT_LIBS})
- target_link_options(PsfPlayer PRIVATE "--bind")
- target_link_options(PsfPlayer PRIVATE "-sMODULARIZE=1")
- target_link_options(PsfPlayer PRIVATE "-sEXPORT_ES6=1")
--target_link_options(PsfPlayer PRIVATE "-sUSE_ES6_IMPORT_META=0")
-+#target_link_options(PsfPlayer PRIVATE "-sUSE_ES6_IMPORT_META=0")  # removed: unsupported in emsdk 4.0.10
- target_link_options(PsfPlayer PRIVATE "-sEXPORTED_FUNCTIONS=['_main', '_initVm', '_EmptyBlockHandler', '_MemoryUtils_GetByteProxy', '_MemoryUtils_GetHalfProxy', '_MemoryUtils_GetWordProxy', '_MemoryUtils_SetByteProxy', '_MemoryUtils_SetHalfProxy', '_MemoryUtils_SetWordProxy', '_LWL_Proxy', '_LWR_Proxy', '_SWL_Proxy', '_SWR_Proxy']")
- target_link_options(PsfPlayer PRIVATE "-sEXPORTED_RUNTIME_METHODS=['ccall', 'FS', 'NODEFS']")
- target_link_options(PsfPlayer PRIVATE "-sFORCE_FILESYSTEM")
+Submodule deps/CodeGen contains modified content
 diff --git a/deps/CodeGen/CMakeLists.txt b/deps/CodeGen/CMakeLists.txt
 index 836114a..4dc6f7c 100644
 --- a/deps/CodeGen/CMakeLists.txt
@@ -179,6 +183,7 @@ index 9f4ad6f..af3ca08 100644
  		stream.Write8(0x01);         //Min
  		WriteULeb128(stream, 32768); //Max (default Emscripten value)
  
+Submodule deps/Dependencies contains modified content
 diff --git a/deps/Dependencies/cmake-modules/Header.cmake b/deps/Dependencies/cmake-modules/Header.cmake
 index 3195f06..1fc233e 100644
 --- a/deps/Dependencies/cmake-modules/Header.cmake
@@ -196,3 +201,16 @@ index 3195f06..1fc233e 100644
  		add_definitions(-DHAVE_UNISTD_H) # Needed for zlib to build properly
  	else()
  		message("-- Generating for Unix compatible platform --")
+diff --git a/tools/PsfPlayer/Source/ui_js/CMakeLists.txt b/tools/PsfPlayer/Source/ui_js/CMakeLists.txt
+index 2864f0b..4d41336 100644
+--- a/tools/PsfPlayer/Source/ui_js/CMakeLists.txt
++++ b/tools/PsfPlayer/Source/ui_js/CMakeLists.txt
+@@ -36,7 +36,7 @@ target_link_libraries(PsfPlayer PUBLIC ${PSF_UI_JS_PROJECT_LIBS})
+ target_link_options(PsfPlayer PRIVATE "--bind")
+ target_link_options(PsfPlayer PRIVATE "-sMODULARIZE=1")
+ target_link_options(PsfPlayer PRIVATE "-sEXPORT_ES6=1")
+-target_link_options(PsfPlayer PRIVATE "-sUSE_ES6_IMPORT_META=0")
++#target_link_options(PsfPlayer PRIVATE "-sUSE_ES6_IMPORT_META=0")  # removed: unsupported in emsdk 4.0.10
+ target_link_options(PsfPlayer PRIVATE "-sEXPORTED_FUNCTIONS=['_main', '_initVm', '_EmptyBlockHandler', '_MemoryUtils_GetByteProxy', '_MemoryUtils_GetHalfProxy', '_MemoryUtils_GetWordProxy', '_MemoryUtils_SetByteProxy', '_MemoryUtils_SetHalfProxy', '_MemoryUtils_SetWordProxy', '_LWL_Proxy', '_LWR_Proxy', '_SWL_Proxy', '_SWR_Proxy']")
+ target_link_options(PsfPlayer PRIVATE "-sEXPORTED_RUNTIME_METHODS=['ccall', 'FS', 'NODEFS']")
+ target_link_options(PsfPlayer PRIVATE "-sFORCE_FILESYSTEM")

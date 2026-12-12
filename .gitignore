@@ -66,3 +66,6 @@ juegos_locales/
 scripts/ps2_prueba/*.o
 scripts/ps2_prueba/*.elf
 scripts/ps2_prueba/ee_blocks.s
+# PlayStation 2 (v0.57.0): el DVD de prueba propio
+!tests/fixtures/prueba-ps2.iso
+!tests/fixtures/prueba-ps2.chd
