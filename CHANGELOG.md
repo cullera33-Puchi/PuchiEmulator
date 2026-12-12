@@ -1,5 +1,11 @@
 # Cambios
 
+## 0.52.3 (12/12/2026)
+
+Segundo registro del usuario con Mega Drive, todavía con la v0.52.1 («creo que va con un poco de lag»): el mismo fallo de la medida del refresco, y además el juego a ratos a 64 a 71 fotogramas por segundo (`juegoSeg`) con la cola de sonido a 235 a 253 ms (`colaMs`): el sonido iba un cuarto de segundo detrás de la imagen. Lo acelera la cuenta de refrescos que corrige la v0.52.2 (cada par de 8 y 25 ms contaba tres). Durante varios minutos la página recibió solo 40 refrescos por segundo, con unas 30 imágenes por segundo; queda por ver con la v0.52.2 si iOS bajaba la pantalla porque la imagen cambiaba poco.
+
+- Cola de sonido máxima de 160 ms en lugar de 280 (`MAXIMO_COLA_S`): si el juego va adelantado, lo que pase se descarta y el retraso del sonido nunca llega a notarse tanto. Deja margen para la cola más grande que se pide (unos 70 ms, algo más si las muestras llegan espaciadas).
+
 ## 0.52.2 (12/12/2026)
 
 Petición del usuario, con su registro de Mega Drive con la v0.52.1: «mira la Mega Drive y ponme el mando de 6 botones opcional».

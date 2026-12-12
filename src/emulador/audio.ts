@@ -5,6 +5,9 @@
  */
 import { ControlRitmo, leerAviso, Remuestreador } from './remuestreo'
 
+/** Lo más que se deja acumular en la cola de sonido (v0.52.3; antes, 0,28 s) */
+export const MAXIMO_COLA_S = 0.16
+
 type SesionAudio = { type: string }
 
 export class Altavoz {
@@ -45,7 +48,11 @@ export class Altavoz {
             this.ritmo?.aviso(lleno, performance.now())
             this.cortes += cortes
           }
-          this.nodo.port.postMessage({ tipo: 'maximo', pares: Math.round(ctx.sampleRate * 0.28) })
+          // Cola máxima: lo que pase de ahí se descarta, para que el sonido no se quede atrás. Era de
+          // 280 ms; con el juego acelerado por una mala cuenta de los refrescos (v0.52.2) se llenó y el
+          // sonido iba un cuarto de segundo tarde. Con 160 ms queda margen para la cola más grande
+          // (unos 70 ms, o algo más si las muestras llegan espaciadas) y el retraso nunca se nota tanto
+          this.nodo.port.postMessage({ tipo: 'maximo', pares: Math.round(ctx.sampleRate * MAXIMO_COLA_S) })
           this.ganancia = ctx.createGain()
           this.ganancia.gain.value = this.silenciado ? 0 : this.volumen
           this.nodo.connect(this.ganancia).connect(ctx.destination)

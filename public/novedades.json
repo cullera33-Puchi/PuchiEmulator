@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.52.3",
+    "fecha": "12/12/2026",
+    "cambios": [
+      "El sonido ya no se puede quedar atrás más de unas décimas: si el juego va adelantado, se descarta lo que sobra. En tu registro de Mega Drive llegó a ir un cuarto de segundo tarde.",
+      "Con la v0.52.2, el juego ya no se acelera a ratos, que era lo que llenaba la cola de sonido."
+    ]
+  },
+  {
     "version": "0.52.2",
     "fecha": "12/12/2026",
     "cambios": [
