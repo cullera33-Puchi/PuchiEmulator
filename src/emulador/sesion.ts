@@ -21,7 +21,7 @@ import { altavoz } from './audio'
 import { AtajosMando, bit, botonesDeMando, MANDO, palancaDeMando, pulsadosMando, type AtajoMando, type LecturaMando } from './botones'
 import type { EntradaRitmo, EventoRitmo } from './ritmoPropio'
 import { Historial } from './historial'
-import { limitarRecuperacion, planRitmo, Refresco, refrescosPasados } from './ritmo'
+import { contarRefrescos, limitarRecuperacion, planRitmo, Refresco } from './ritmo'
 import { tocaPausar } from '../lib/sueno'
 import { leerAjustes } from '../lib/ajustes'
 import type { PantallasDS, PrincipalDS } from './pantallasDS'
@@ -32,6 +32,8 @@ const MAX_FOTOGRAMAS_SEGUIDOS = 4
 /** Tipos de mando de libretro: el normal y el DualShock de PCSX ReARMed (subclase 1 del analógico) */
 export const MANDO_NORMAL = 1
 export const MANDO_DUALSHOCK = (2 << 8) | 5
+/** Mega Drive (v0.52.2): el mando de seis botones de Genesis Plus GX (subclase 1 del mando normal) */
+export const MANDO_SEIS = (2 << 8) | 1
 
 /** Al rebobinar, un estado cada 50 ms: va unas tres veces más rápido que el juego */
 const MS_POR_ESTADO_ATRAS = 50
@@ -209,6 +211,8 @@ export class Sesion {
   ]
   /** PlayStation con las palancas activadas (mando DualShock, v0.38.0) */
   private palancasPsx = false
+  /** Mega Drive con el mando de seis botones (v0.52.2) */
+  private seisBotones = false
   private readonly n64: boolean
   /**
    * Ritmo propio (v0.33.0 en Nintendo 64; desde la v0.41.0, todas las consolas con el motor en el hilo
@@ -279,6 +283,8 @@ export class Sesion {
   private pidiendoAnterior = false
   private readonly refresco = new Refresco()
   private refrescos = 0
+  /** Lo que sobra al contar los refrescos (v0.52.2, `contarRefrescos`) */
+  private arrastreRefrescos = 0
   // Medidas de rendimiento: se acumulan aunque se abra el menú (antes se perdían en cada pausa)
   private medida = { tiempo: 0, refrescos: 0, envios: 0, imagenes: 0, fotogramas: 0, trabajo: 0, pintar: 0, maximo: 0, largos: 0, modo: '', mostradas: 0, entradas: 0, cambiosTamano: 0, sinPulso: 0 }
   /** Tiempo jugado en esta sesión (sin pausas ni inactividad) */
@@ -306,6 +312,7 @@ export class Sesion {
     this.o = o
     this.n64 = !!SISTEMAS[o.juego.sistema].n64
     this.palancasPsx = !!SISTEMAS[o.juego.sistema].psx && o.mando === MANDO_DUALSHOCK
+    this.seisBotones = o.juego.sistema === 'md' && o.mando === MANDO_SEIS
     this.pantallas = o.pantallas ?? 'apiladas'
     this.principal = o.principal ?? 'abajo'
     if (o.continuar) {
@@ -676,10 +683,11 @@ export class Sesion {
       this.acumulado = 0
       // Si se ha perdido algún refresco, se cuentan también: el juego no se frena
       const antes = Math.floor(this.refrescos / plan.cadaRefrescos)
-      this.refrescos += refrescosPasados(dtPantalla, this.refresco.ms)
+      this.refrescos += this.contarRefrescos(dtPantalla)
       this.debidos += (Math.floor(this.refrescos / plan.cadaRefrescos) - antes) * plan.porRefresco
     } else {
       this.debidos = 0
+      this.arrastreRefrescos = 0
     }
     // Con el límite de 30 imágenes por segundo, se trabaja cuando han pasado unos 33 ms (con medio
     // refresco de margen) y se hacen los fotogramas de todo ese tiempo: el juego va a su velocidad
@@ -776,11 +784,12 @@ export class Sesion {
     if (plan.modo !== 'sincronizado' || dt >= this.refresco.ms * 4.5 || this.refresco.atrasado) {
       this.pulsoPendiente = 0
       this.dtPulso = 0
+      this.arrastreRefrescos = 0
       this.medida.sinPulso++
       return
     }
     const antes = Math.floor(this.refrescos / plan.cadaRefrescos)
-    this.refrescos += refrescosPasados(dt, this.refresco.ms)
+    this.refrescos += this.contarRefrescos(dt)
     this.pulsoPendiente += (Math.floor(this.refrescos / plan.cadaRefrescos) - antes) * plan.porRefresco
     this.dtPulso += dt
     const objetivo = this.limite30 && this.refresco.ms > 0 && this.refresco.ms < 1000 / 30 - 2 ? 1000 / 30 : 0
@@ -790,6 +799,13 @@ export class Sesion {
     const ritmoReal = ((1000 / this.refresco.ms) * plan.porRefresco) / plan.cadaRefrescos / (1000 / this.paso)
     this.motor.ritmo?.pulso(this.pulsoPendiente * this.velocidad, ritmoReal)
     this.pulsoPendiente = 0
+  }
+
+  /** Refrescos que han pasado desde el anterior, con lo que sobra de los de antes (v0.52.2) */
+  private contarRefrescos(dt: number): number {
+    const r = contarRefrescos(dt, this.refresco.ms, this.arrastreRefrescos)
+    this.arrastreRefrescos = r.arrastre
+    return r.n
   }
 
   /** Pide `n` fotogramas al motor y, al volver, enseña la imagen, suena y guarda lo de rebobinar. */
@@ -1372,6 +1388,17 @@ export class Sesion {
 
   get fallida(): boolean {
     return this.roto
+  }
+
+  /**
+   * Mando de seis botones de Mega Drive en marcha (v0.52.2). Sin él, el núcleo elige según el cartucho
+   * (seis botones si la cabecera dice que lo admite, tres si no).
+   */
+  async ponerSeisBotones(activo: boolean): Promise<void> {
+    if (!this.motor || this.cerrada || activo === this.seisBotones || this.o.juego.sistema !== 'md') return
+    this.seisBotones = activo
+    await this.motor.ponerMando(activo ? MANDO_SEIS : MANDO_NORMAL)
+    registrar('info', 'Mando de seis botones', { activo })
   }
 
   /** Activa o quita las palancas de PlayStation en marcha (v0.38.0): el mando pasa a DualShock o vuelve al normal. */

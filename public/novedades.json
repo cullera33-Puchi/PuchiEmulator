@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.52.2",
+    "fecha": "12/12/2026",
+    "cambios": [
+      "Mega Drive: mando de seis botones opcional, por juego, en Menú, Mando. X, Y y Z salen encima de A, B y C, y Mode en el sitio de Select.",
+      "Imagen más fluida en los iPhone que entregan los refrescos de la pantalla a destiempo: el juego vuelve a ir al ritmo de la pantalla. En tu registro de Mega Drive se veían unas 45 imágenes por segundo de 60.",
+      "El turbo también se puede poner en X, Y y Z con el mando de seis botones."
+    ]
+  },
+  {
     "version": "0.52.1",
     "fecha": "11/12/2026",
     "cambios": [

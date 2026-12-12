@@ -101,6 +101,13 @@ export function estimarRefresco(intervalos: number[]): number {
   }
   const hz = 1000 / m
   for (const f of FRECUENCIAS) if (Math.abs(hz / f - 1) < 0.03) return 1000 / f
+  // Si no sale una frecuencia habitual, la media de los intervalos (v0.52.2). En el iPhone 17, con la
+  // pantalla a 60 Hz, iOS entrega a veces los refrescos sobre la rejilla de 120 Hz: uno de 8 ms y el
+  // siguiente de 25 ms. Contados uno a uno, esos pares salían como tres refrescos y la medida daba de
+  // 62 a 84 Hz (registro del usuario con Mega Drive): el juego dejaba de ir al pulso de la pantalla
+  // y se veían unas 45 imágenes por segundo de 60. La media sí da los 60 refrescos que llegan
+  const media = intervalos.reduce((a, b) => a + b, 0) / intervalos.length
+  for (const f of FRECUENCIAS) if (Math.abs(1000 / media / f - 1) < 0.03) return 1000 / f
   return m
 }
 
@@ -111,6 +118,20 @@ export function estimarRefresco(intervalos: number[]): number {
 export function refrescosPasados(dt: number, refrescoMs: number): number {
   if (!(refrescoMs > 0)) return 1
   return Math.max(1, Math.min(4, Math.round(dt / refrescoMs)))
+}
+
+/**
+ * Como `refrescosPasados`, pero con lo que sobra del intervalo anterior (v0.52.2). Un par de 8 y 25 ms
+ * con la pantalla a 60 Hz son dos refrescos: contados por separado salían tres (uno y dos), y el juego
+ * iba más rápido que la pantalla a ratos. Lo que sobra se arrastra al siguiente y se va olvidando
+ * (un 10 % en cada uno), para que una pantalla a 59,9 Hz medida como 60 no acabe contando un
+ * refresco de más cada pocos segundos.
+ */
+export function contarRefrescos(dt: number, refrescoMs: number, arrastre: number): { n: number; arrastre: number } {
+  if (!(refrescoMs > 0)) return { n: 1, arrastre: 0 }
+  const total = dt / refrescoMs + arrastre
+  const n = Math.max(0, Math.min(4, Math.round(total)))
+  return { n, arrastre: Math.max(-0.9, Math.min(0.9, (total - n) * 0.9)) }
 }
 
 /**

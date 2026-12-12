@@ -23,6 +23,8 @@ export interface MandoJuego {
   direcciones: 8 | 4
   /** PlayStation (v0.38.0): las dos palancas analógicas del DualShock en la pantalla */
   palancas: boolean
+  /** Mega Drive (v0.52.2): mando de seis botones (X, Y y Z encima de A, B y C, y Mode) */
+  seis: boolean
 }
 
 /**
@@ -106,7 +108,7 @@ export function correrDe(sistema: Sistema): BotonCorrer[] {
 }
 
 export function mandoPorDefecto(sistema: Sistema): MandoJuego {
-  return { jrpg: false, menu: SISTEMAS[sistema].cuatroBotones ? 'X' : 'START', correr: 'B', direcciones: 8, palancas: false }
+  return { jrpg: false, menu: SISTEMAS[sistema].cuatroBotones ? 'X' : 'START', correr: 'B', direcciones: 8, palancas: false, seis: false }
 }
 
 /** El mando de un juego, con lo que no valga para su consola cambiado por lo de por defecto. */
@@ -120,6 +122,7 @@ export function mandoDe(mandos: Ajustes['mandos'], juegoId: string, sistema: Sis
     correr: guardado.correr && correrDe(sistema).includes(guardado.correr) ? guardado.correr : base.correr,
     direcciones: guardado.direcciones === 4 ? 4 : 8,
     palancas: !!SISTEMAS[sistema].psx && !!guardado.palancas,
+    seis: sistema === 'md' && !!guardado.seis,
   }
 }
 
@@ -136,10 +139,17 @@ export { FOTOGRAMAS_TURBO, mascaraConCorrer, mascaraConTurbo } from '../emulador
 
 export const bitCorrer = (b: BotonCorrer) => bit(b)
 
-/** Botones a los que se puede poner turbo en cada consola. */
-export function botonesTurbo(sistema: Sistema): NombreBoton[] {
+/**
+ * Mando de seis botones de Mega Drive (v0.52.2): Genesis Plus GX lee X, Y y Z en L, X y R de libretro,
+ * y Mode en Select. A, B y C siguen donde estaban (Y, B y A de libretro, `etiquetas` de la consola).
+ */
+export const ETIQUETAS_SEIS: Partial<Record<NombreBoton, string>> = { Y: 'A', B: 'B', A: 'C', L: 'X', X: 'Y', R: 'Z', SELECT: 'Mode' }
+
+/** Botones a los que se puede poner turbo en cada consola (con `seis`, también X, Y y Z de Mega Drive). */
+export function botonesTurbo(sistema: Sistema, seis = false): NombreBoton[] {
   const info = SISTEMAS[sistema]
   if (info.n64) return ['A', 'B', 'Z', 'L', 'R']
+  if (info.tresBotones && seis) return ['Y', 'B', 'A', 'L', 'X', 'R']
   return [
     ...(info.tresBotones ? (['Y'] as NombreBoton[]) : []),
     ...(['A', 'B'] as NombreBoton[]),
@@ -150,7 +160,7 @@ export function botonesTurbo(sistema: Sistema): NombreBoton[] {
 
 /** Máscara de los botones con turbo de un juego (solo los que tiene su consola). */
 export function mascaraTurbo(mandos: Ajustes['mandos'], juegoId: string, sistema: Sistema): number {
-  const validos = botonesTurbo(sistema)
+  const validos = botonesTurbo(sistema, mandoDe(mandos, juegoId, sistema).seis)
   return (mandos[juegoId]?.turbo ?? []).filter((b) => validos.includes(b)).reduce((m, b) => m | bit(b), 0)
 }
 

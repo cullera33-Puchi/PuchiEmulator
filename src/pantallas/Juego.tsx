@@ -9,7 +9,7 @@ import { Mando } from '../componentes/Mando'
 import { Hoja, Interruptor, Segmentado, useInterfaz } from '../componentes/Interfaz'
 import { etiquetaFactor, factorPsx, medidaN64, opcionesDibujoN64, opcionesPsx, reduccionPsx } from '../lib/resolucion'
 import { bit, TECLAS } from '../emulador/botones'
-import { cargaAutoFallida, MANDO_DUALSHOCK, olvidarCargaAuto, Sesion, type EventoMando, type TiempoSesion } from '../emulador/sesion'
+import { cargaAutoFallida, MANDO_DUALSHOCK, MANDO_SEIS, olvidarCargaAuto, Sesion, type EventoMando, type TiempoSesion } from '../emulador/sesion'
 import { useNavegarConMando } from '../lib/navegarMando'
 import { altavoz } from '../emulador/audio'
 import { aplicarTema, cambiarAjustes, COLOR_NOCHE, leerAjustes, useAjustes } from '../lib/ajustes'
@@ -123,6 +123,11 @@ export function Juego({ id, reanudar, alSalir }: Props) {
   useEffect(() => {
     void sesion.current?.ponerPalancasPsx(palancasPsx)
   }, [palancasPsx])
+  // Mega Drive (v0.52.2): el mando de seis botones también cambia en marcha
+  const seisBotones = sistema === 'md' && mando.seis && !mando.jrpg
+  useEffect(() => {
+    void sesion.current?.ponerSeisBotones(sistema === 'md' && mando.seis)
+  }, [sistema, mando.seis])
   // Pantalla y botones de este juego (los suyos o los generales)
   const controles = controlesDe(ajustes, id)
   // Filtro de imagen: «consola» es la rejilla en las portátiles y las líneas en la tele
@@ -296,7 +301,12 @@ export function Juego({ id, reanudar, alSalir }: Props) {
             // PlayStation de x1,25 a x1,75 (v0.51.8): dibuja al doble y el hilo reduce la imagen
             reduccion: juego.sistema === 'psx' ? reduccionPsx(c.resolucionPsx) : undefined,
             // Palancas analógicas de PlayStation, si el juego las tiene activadas (v0.38.0): mando DualShock
-            mando: juego.sistema === 'psx' && mandoDe(ajustesRef.current.mandos, juego.id, juego.sistema).palancas ? MANDO_DUALSHOCK : undefined,
+            mando:
+              juego.sistema === 'psx' && mandoDe(ajustesRef.current.mandos, juego.id, juego.sistema).palancas
+                ? MANDO_DUALSHOCK
+                : juego.sistema === 'md' && mandoDe(ajustesRef.current.mandos, juego.id, juego.sistema).seis
+                  ? MANDO_SEIS
+                  : undefined,
             alCambiarTamano: (ancho, alto) => setNativo({ ancho, alto }),
             // Mando Bluetooth (v0.50.0): atajos, L3 y R3, y ocultar los botones de la pantalla al usarlo
             alMando: (e) => alMandoRef.current(e),
@@ -918,8 +928,9 @@ export function Juego({ id, reanudar, alSalir }: Props) {
         cuatroDirecciones={mando.jrpg && mando.direcciones === 4}
         turbo={turbo}
         tres={SISTEMAS[sistema].tresBotones}
+        seis={seisBotones}
         etiquetas={SISTEMAS[sistema].etiquetas}
-        sinSelect={SISTEMAS[sistema].sinSelect}
+        sinSelect={SISTEMAS[sistema].sinSelect && !seisBotones}
         n64={SISTEMAS[sistema].n64 ? { alPalanca: (x, y) => sesion.current?.ponerPalanca(x, y) } : undefined}
         psx={SISTEMAS[sistema].psx}
         palancasPsx={palancasPsx ? { alMover: (lado, x, y) => sesion.current?.ponerPalanca(x, y, lado) } : undefined}

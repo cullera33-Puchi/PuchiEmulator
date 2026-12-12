@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { estimarRefresco, limitarRecuperacion, planRitmo, Refresco, refrescosPasados } from './ritmo'
+import { contarRefrescos, estimarRefresco, limitarRecuperacion, planRitmo, Refresco, refrescosPasados } from './ritmo'
 
 describe('planRitmo', () => {
   it('GBA (59,73 Hz) y Super Nintendo (60,10 Hz) en una pantalla de 60 Hz: un fotograma por refresco', () => {
@@ -62,6 +62,24 @@ describe('Refresco', () => {
     expect(1000 / estimarRefresco(intervalos)).toBeCloseTo(60, 6)
   })
 
+  it('a 60 Hz con los refrescos sobre la rejilla de 120 Hz (pares de 8 y 25 ms), mide 60 Hz (v0.52.2)', () => {
+    // Registro del usuario con Mega Drive: 59 refrescos por segundo, pero la medida daba 63 y 84 Hz
+    // y el juego dejaba de ir al pulso de la pantalla (unas 45 imágenes por segundo de 60)
+    const t = 1000 / 120
+    for (const pares of [0.05, 0.1, 0.2, 0.3, 0.4]) {
+      let semilla = 3
+      const azar = () => ((semilla = (semilla * 16807) % 2147483647) / 2147483647)
+      const intervalos: number[] = []
+      while (intervalos.length < 90) {
+        if (azar() < pares) intervalos.push(t + (azar() - 0.5) * 0.6, 3 * t + (azar() - 0.5) * 0.6)
+        else intervalos.push(2 * t + (azar() - 0.5) * 0.6)
+      }
+      const ms = estimarRefresco(intervalos.slice(0, 90))
+      expect(1000 / ms).toBeCloseTo(60, 6)
+      expect(planRitmo(59.92, ms)).toEqual({ modo: 'sincronizado', cadaRefrescos: 1, porRefresco: 1 })
+    }
+  })
+
   it('una pantalla poco habitual se mide tal cual', () => {
     expect(1000 / estimarRefresco(new Array(40).fill(1000 / 75))).toBeCloseTo(75)
   })
@@ -94,6 +112,35 @@ describe('refrescosPasados', () => {
     expect(refrescosPasados(16.7, 1000 / 120)).toBe(2)
     expect(refrescosPasados(5, 1000 / 120)).toBe(1)
     expect(refrescosPasados(100, 1000 / 120)).toBe(4)
+  })
+})
+
+describe('contarRefrescos', () => {
+  const contar = (intervalos: number[], ms: number) => {
+    let arrastre = 0
+    return intervalos.map((dt) => {
+      const r = contarRefrescos(dt, ms, arrastre)
+      arrastre = r.arrastre
+      return r.n
+    })
+  }
+
+  it('un par de 8 y 25 ms a 60 Hz son dos refrescos, no tres (v0.52.2)', () => {
+    const t = 1000 / 120
+    const n = contar([2 * t, t, 3 * t, 2 * t, t + 0.01, 3 * t - 0.01, 2 * t], 1000 / 60)
+    expect(n.reduce((a, b) => a + b)).toBe(7)
+    // Contados uno a uno, como antes, salían tres
+    expect(refrescosPasados(t, 1000 / 60) + refrescosPasados(3 * t, 1000 / 60)).toBe(3)
+  })
+
+  it('cuenta los perdidos y, con el vaivén normal, uno por refresco', () => {
+    expect(contar([1000 / 60, 1000 / 30, 1000 / 60], 1000 / 60)).toEqual([1, 2, 1])
+    expect(contar([12, 21.3, 12, 21.3, 14, 19.3], 1000 / 60)).toEqual([1, 1, 1, 1, 1, 1])
+  })
+
+  it('una pantalla a 59,9 Hz medida como 60 no cuenta refrescos de más con el tiempo', () => {
+    const n = contar(new Array(3000).fill(1000 / 59.9), 1000 / 60)
+    expect(n.every((x) => x === 1)).toBe(true)
   })
 })
 

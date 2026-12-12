@@ -1669,6 +1669,51 @@ test('Mega Drive: A, B y C en fila, sin Select, la pantalla responde y la partid
   await expect.poll(() => colorCentral(page)).toEqual([239, 0, 0])
 })
 
+test('Mega Drive: mando de seis botones opcional, con X, Y y Z encima de A, B y C, y Mode (v0.52.2)', async ({ page }) => {
+  await page.goto('/')
+  await anadir(page, 'prueba.md')
+  await page.getByRole('button', { name: /prueba, Mega Drive/ }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden()
+  const mando = page.getByTestId('mando')
+  await expect(mando.getByRole('button', { name: 'Z', exact: true })).toHaveCount(0)
+
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: /^Mando/ }).click()
+  await page.getByRole('switch', { name: 'Mando de seis botones' }).click()
+  await expect(page.getByRole('switch', { name: 'Mando de seis botones' })).toHaveAttribute('aria-checked', 'true')
+  // El turbo ofrece también X, Y y Z
+  await expect(page.getByRole('switch', { name: 'Turbo en Z' })).toBeVisible()
+  await page.getByRole('button', { name: 'Volver al menú' }).click()
+  await page.getByRole('button', { name: 'Seguir jugando' }).click()
+
+  const caja = async (n: string) => (await mando.getByRole('button', { name: n, exact: true }).boundingBox())!
+  const [a, b, c, x, y, z] = [await caja('A'), await caja('B'), await caja('C'), await caja('X'), await caja('Y'), await caja('Z')]
+  // Dos filas, las dos subiendo hacia la derecha: X, Y y Z encima de A, B y C, sin pisarse
+  expect(x.x).toBeLessThan(y.x)
+  expect(y.x).toBeLessThan(z.x)
+  expect(x.y + x.height).toBeLessThanOrEqual(a.y + 1)
+  expect(y.y + y.height).toBeLessThanOrEqual(b.y + 1)
+  expect(z.y + z.height).toBeLessThanOrEqual(c.y + 1)
+  await expect(mando.getByRole('button', { name: 'Mode', exact: true })).toBeVisible()
+  await expect
+    .poll(() => page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? ''))
+    .toMatch(/Mando de seis botones.{0,40}activo.{0,6}true/)
+
+  // Con el mando de seis botones, el juego sigue leyendo A, B y C como siempre
+  await expect.poll(() => colorCentral(page)).toEqual([0, 0, 239])
+  await pulsar(page, 'A')
+  await expect.poll(() => colorCentral(page)).toEqual([0, 239, 0])
+  await page.mouse.up()
+
+  // Al volver a abrir el juego, sale con el mando de seis botones
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: 'Salir' }).click()
+  await page.getByRole('button', { name: /Opciones de/ }).click()
+  await page.getByRole('button', { name: /^(Jugar|Arrancar el juego desde el principio)$/ }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden()
+  await expect(mando.getByRole('button', { name: 'Z', exact: true })).toBeVisible()
+})
+
 for (const [fichero, nombre, pausa] of [
   ['prueba.sms', 'Master System', 'Pausa'],
   ['prueba.gg', 'Game Gear', 'Start'],

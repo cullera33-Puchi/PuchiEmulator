@@ -1,5 +1,14 @@
 # Cambios
 
+## 0.52.2 (12/12/2026)
+
+Petición del usuario, con su registro de Mega Drive con la v0.52.1: «mira la Mega Drive y ponme el mando de 6 botones opcional».
+
+- Ritmo de la pantalla: en el registro, la página recibía 59 refrescos por segundo, pero la medida daba 84 Hz en horizontal y 63 en vertical. Con eso, el juego no iba al pulso de la pantalla (`pulsos` a 0 y todo en `sinPulso`), el hilo seguía con su reloj y se veían unas 45 imágenes por segundo de las 60 del juego (`imagenesSeg`, `mostradasSeg`), con algún corte de sonido. Causa: iOS entrega a veces los refrescos sobre la rejilla de 120 Hz aunque la pantalla vaya a 60, con pares de 8 y 25 ms; contados uno a uno, cada par salía como tres refrescos. Reproducido con intervalos simulados (de 62 a 77 Hz según cuántos pares haya). `estimarRefresco` usa la media de los intervalos cuando la medida no da una frecuencia habitual, y `contarRefrescos` cuenta los refrescos con lo que sobra del anterior (un par de 8 y 25 ms son dos), olvidándolo poco a poco para que una pantalla a 59,9 Hz medida como 60 no cuente uno de más. Lo usan el pulso de la pantalla y el ritmo sin hilo.
+- Mega Drive, mando de seis botones por juego (Menú, Mando, «Mando de seis botones»; `seis` en el mando del juego): el núcleo pasa al mando de seis botones de Genesis Plus GX (`MANDO_SEIS`, `pf_mando`, al abrir y en marcha con `ponerSeisBotones`), y en la pantalla salen X, Y y Z en una fila encima de A, B y C (las dos subiendo hacia la derecha, como en el mando original) y Mode en el sitio de Select. El núcleo lee X, Y y Z en L, X y R de libretro, y Mode en Select (`ETIQUETAS_SEIS`). Sin la opción, el núcleo sigue eligiendo según el cartucho. Turbo también en X, Y y Z. Con un mando Bluetooth, X y Z van en L y R, e Y en el botón de arriba. Registro: «Mando de seis botones».
+- Neo Geo: anotadas en `CLAUDE.md` las decisiones del usuario (FinalBurn Neo solo con Neo Geo, ZIP con el nombre del romset, BIOS del usuario, AES por defecto y botones en arco). Sin empezar.
+- Pruebas: medida y cuenta de los refrescos con la rejilla de 120 Hz y el mando de seis botones (unitarias); el mando de seis botones en la pantalla, en el turbo, en el núcleo y al volver a abrir el juego (navegador).
+
 ## 0.52.1 (11/12/2026)
 
 Informado por el usuario: en PlayStation, al apagar un truco no se desactivaba. La app hacía lo correcto (vacía la lista del núcleo y vuelve a mandar solo los activos); el fallo estaba en los núcleos.

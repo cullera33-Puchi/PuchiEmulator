@@ -21,7 +21,7 @@ import {
 
 describe('mando para JRPG', () => {
   it('menú por defecto: X en Super Nintendo y DS, Start en GBA y Game Boy', () => {
-    expect(mandoDe({}, 'j', 'snes')).toEqual({ jrpg: false, menu: 'X', correr: 'B', direcciones: 8, palancas: false })
+    expect(mandoDe({}, 'j', 'snes')).toEqual({ jrpg: false, menu: 'X', correr: 'B', direcciones: 8, palancas: false, seis: false })
     expect(mandoDe({}, 'j', 'nds').menu).toBe('X')
     expect(mandoDe({}, 'j', 'gba').menu).toBe('START')
     expect(mandoDe({}, 'j', 'gb').menu).toBe('START')
@@ -35,8 +35,8 @@ describe('mando para JRPG', () => {
   })
 
   it('lo guardado manda, salvo lo que no existe en esa consola', () => {
-    expect(mandoDe({ j: { jrpg: true, menu: 'Y', correr: 'Y' } }, 'j', 'snes')).toEqual({ jrpg: true, menu: 'Y', correr: 'Y', direcciones: 8, palancas: false })
-    expect(mandoDe({ j: { jrpg: true, menu: 'X', correr: 'Y', direcciones: 4 } }, 'j', 'gba')).toEqual({ jrpg: true, menu: 'START', correr: 'B', direcciones: 4, palancas: false })
+    expect(mandoDe({ j: { jrpg: true, menu: 'Y', correr: 'Y' } }, 'j', 'snes')).toEqual({ jrpg: true, menu: 'Y', correr: 'Y', direcciones: 8, palancas: false, seis: false })
+    expect(mandoDe({ j: { jrpg: true, menu: 'X', correr: 'Y', direcciones: 4 } }, 'j', 'gba')).toEqual({ jrpg: true, menu: 'START', correr: 'B', direcciones: 4, palancas: false, seis: false })
     // Palancas analógicas solo en PlayStation (v0.38.0)
     expect(mandoDe({ j: { palancas: true } }, 'j', 'psx').palancas).toBe(true)
     expect(mandoDe({ j: { palancas: true } }, 'j', 'snes').palancas).toBe(false)
@@ -102,6 +102,20 @@ describe('turbo', () => {
     expect(botonesTurbo('gb')).toEqual(['A', 'B'])
     expect(botonesTurbo('gba')).toEqual(['A', 'B', 'L', 'R'])
     expect(botonesTurbo('snes')).toEqual(['A', 'B', 'X', 'Y', 'L', 'R'])
+  })
+
+  it('Mega Drive con seis botones (v0.52.2): también X, Y y Z (L, X y R de libretro)', () => {
+    expect(botonesTurbo('md')).toEqual(['Y', 'A', 'B'])
+    expect(botonesTurbo('md', true)).toEqual(['Y', 'B', 'A', 'L', 'X', 'R'])
+    expect(mascaraTurbo({ j: { turbo: ['L', 'R'] } }, 'j', 'md')).toBe(0)
+    expect(mascaraTurbo({ j: { turbo: ['L', 'R'], seis: true } }, 'j', 'md')).toBe(bit('L') | bit('R'))
+  })
+
+  it('el mando de seis botones solo vale en Mega Drive (v0.52.2)', () => {
+    expect(mandoDe({ j: { seis: true } }, 'j', 'md').seis).toBe(true)
+    expect(mandoDe({ j: { seis: true } }, 'j', 'sms').seis).toBe(false)
+    expect(mandoDe({ j: { seis: true } }, 'j', 'snes').seis).toBe(false)
+    expect(mandoDe({}, 'j', 'md').seis).toBe(false)
   })
 
   it('solo cuentan los botones que tiene la consola', () => {

@@ -590,6 +590,43 @@
   top: 14%;
 }
 
+/* Mega Drive con el mando de seis botones (v0.52.2): X, Y y Z en una fila encima de A, B y C, las dos
+   subiendo hacia la derecha como en el mando original */
+.botones-accion.tres.seis .control {
+  width: 30%;
+  height: 30%;
+  font-size: calc(17px * var(--escala));
+}
+.botones-accion.tres.seis .y {
+  left: 0;
+  top: 64%;
+}
+.botones-accion.tres.seis .b {
+  left: 35%;
+  top: 50%;
+}
+.botones-accion.tres.seis .a {
+  left: 70%;
+  top: 36%;
+}
+.botones-accion.tres.seis .md-x {
+  left: 0;
+  top: 30%;
+}
+.botones-accion.tres.seis .md-y {
+  left: 35%;
+  top: 16%;
+}
+.botones-accion.tres.seis .md-z {
+  left: 70%;
+  top: 2%;
+}
+.botones-accion.tres.seis .md-x,
+.botones-accion.tres.seis .md-y,
+.botones-accion.tres.seis .md-z {
+  font-size: calc(15px * var(--escala));
+}
+
 /* Nintendo 64 (v0.32.0): los cuatro botones C en cruz arriba a la derecha, B a la izquierda y A
    grande abajo. A azul, B verde y C amarillos en el tema Carbón; en el resto, como A y B. */
 .botones-accion.n64 .control {

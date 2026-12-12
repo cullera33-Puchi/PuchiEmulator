@@ -5,6 +5,7 @@ import {
   cambiarMandoJuego,
   controlesDe,
   correrDe,
+  ETIQUETAS_SEIS,
   mandoDe,
   menusDe,
   NOMBRE_BOTON,
@@ -94,6 +95,19 @@ function MandoDelJuego({ id, sistema }: { id: string; sistema: Sistema }) {
       <p className="pie-grupo mb-4">
         Solo para este juego. A más grande donde descansa el pulgar, y B y el botón de menú a su alrededor. «Correr», debajo de la A, deja {correr.length > 1 ? 'el botón elegido' : 'B'} pulsado; tócalo otra vez para soltarlo. Sin diagonales, la cruceta solo da arriba, abajo, izquierda y derecha: va mejor en los juegos que se mueven por casillas.
       </p>
+      {sistema === 'md' && (
+        <>
+          <div className="lista">
+            <div className="fila justify-between">
+              <span>Mando de seis botones</span>
+              <Interruptor etiqueta="Mando de seis botones" activo={m.seis} alCambiar={(v) => cambiar({ seis: v })} />
+            </div>
+          </div>
+          <p className="pie-grupo mb-4">
+            Para los juegos que usan X, Y y Z, como los de lucha. Salen encima de A, B y C, y Mode va en el sitio de Select. Algunos juegos antiguos no funcionan bien con este mando: si alguno hace cosas raras, déjalo apagado. Con un mando Bluetooth, X y Z van en L y R, e Y en el botón de arriba.
+          </p>
+        </>
+      )}
     </>
   )
 }
@@ -196,7 +210,8 @@ export function AjustesMando({ juego, alEditar }: { juego?: { id: string; sistem
 /** Turbo por botón, solo de este juego (v0.19.0). */
 function Turbo({ id, sistema }: { id: string; sistema: Sistema }) {
   const a = useAjustes()
-  const etiqueta = (b: NombreBoton) => SISTEMAS[sistema].etiquetas?.[b as 'A'] ?? b
+  const seis = mandoDe(a.mandos, id, sistema).seis
+  const etiqueta = (b: NombreBoton) => (seis ? ETIQUETAS_SEIS[b] : undefined) ?? SISTEMAS[sistema].etiquetas?.[b as 'A'] ?? b
   const activos = a.mandos[id]?.turbo ?? []
   const cambiar = (b: NombreBoton) =>
     cambiarMandoJuego(id, { turbo: activos.includes(b) ? activos.filter((x) => x !== b) : [...activos, b] })
@@ -204,7 +219,7 @@ function Turbo({ id, sistema }: { id: string; sistema: Sistema }) {
     <>
       <p className="cabecera-grupo mt-5">Turbo</p>
       <div className="lista flex flex-wrap gap-2 p-3" role="group" aria-label="Botones con turbo">
-        {botonesTurbo(sistema).map((b) => {
+        {botonesTurbo(sistema, seis).map((b) => {
           const activo = activos.includes(b)
           return (
             <button

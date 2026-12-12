@@ -27,6 +27,8 @@ interface Props {
   cuatroDirecciones?: boolean
   /** Mega Drive: A, B y C en diagonal (son la Y, la B y la A de libretro) */
   tres?: boolean
+  /** Mega Drive con el mando de seis botones (v0.52.2): X, Y y Z encima de A, B y C, y Mode en Select */
+  seis?: boolean
   /** Nombre de cada botón en la consola (Mega Drive, Master System) */
   etiquetas?: Partial<Record<'A' | 'B' | 'X' | 'Y' | 'START', string>>
   /** Sin Select (Sega) */
@@ -134,7 +136,7 @@ const BOTONES_C: [NombreBoton, string, string, typeof ChevronUp][] = [
   ['C_ABAJO', 'c-abajo', 'C abajo', ChevronDown],
 ]
 
-export function Mando({ hombros, cuatro, alCambiar, alToque, tactil, jrpg, cuatroDirecciones, correr, turbo = 0, colocaciones, orientacion = 'vertical', editando, tres, etiquetas, sinSelect, n64, psx, palancasPsx }: Props) {
+export function Mando({ hombros, cuatro, alCambiar, alToque, tactil, jrpg, cuatroDirecciones, correr, turbo = 0, colocaciones, orientacion = 'vertical', editando, tres, seis, etiquetas, sinSelect, n64, psx, palancasPsx }: Props) {
   // Lo que pone en cada botón: el nombre de la consola o, si no, el de libretro
   const nombre = (b: 'A' | 'B' | 'X' | 'Y' | 'START') => etiquetas?.[b] ?? (b === 'START' ? 'Start' : b)
   // Atributos de cada pieza: su nombre (para el editor) y, si se ha movido, su sitio y su tamaño
@@ -437,7 +439,21 @@ export function Mando({ hombros, cuatro, alCambiar, alToque, tactil, jrpg, cuatr
           )}
         </div>
       ) : (
-      <div className={`botones-accion ${cuatro ? 'cuatro' : ''} ${tres ? 'tres' : ''}`} {...pieza('botones')}>
+      <div className={`botones-accion ${cuatro ? 'cuatro' : ''} ${tres ? 'tres' : ''} ${tres && seis ? 'seis' : ''}`} {...pieza('botones')}>
+        {tres && seis && (
+          <>
+            {/* Genesis Plus GX lee X, Y y Z en L, X y R de libretro */}
+            <span data-boton="L" className="control md-x" role="button" aria-label="X">
+              X
+            </span>
+            <span data-boton="X" className="control md-y" role="button" aria-label="Y">
+              Y
+            </span>
+            <span data-boton="R" className="control md-z" role="button" aria-label="Z">
+              Z
+            </span>
+          </>
+        )}
         {tres && (
           <span data-boton="Y" className="control y" role="button" aria-label={nombre('Y')}>
             {nombre('Y')}
@@ -525,8 +541,8 @@ export function Mando({ hombros, cuatro, alCambiar, alToque, tactil, jrpg, cuatr
         </span>
       )}
       {!sinSelect && (
-        <span data-boton="SELECT" className="control pequeno select" role="button" aria-label="Select" {...pieza('select')}>
-          SELECT
+        <span data-boton="SELECT" className="control pequeno select" role="button" aria-label={seis ? 'Mode' : 'Select'} {...pieza('select')}>
+          {seis ? 'MODE' : 'SELECT'}
         </span>
       )}
       <span data-boton="START" className="control pequeno start" role="button" aria-label={nombre('START')} {...pieza('start')}>
