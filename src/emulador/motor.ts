@@ -9,7 +9,8 @@ import type { Disco } from '../lib/discos'
 import { ficherosDelDisco, listaDeDiscos } from '../lib/discos'
 import type { NombreNucleo } from '../lib/sistemas'
 import { mascaraConCorrer, mascaraConTurbo } from './mascaras'
-import { Nucleo, type FicheroSombreadores } from './nucleo'
+import { Nucleo, type FicheroSombreadores, type NucleoMotor } from './nucleo'
+import { NucleoPlay } from './nucleoPlay'
 import { aNucleo, type PantallasDS, type PrincipalDS } from './pantallasDS'
 import { elegirPintor, Pintor2D, type Disposicion, type Imagenes, type Pintor, type PreferenciaPintor, type TipoPintor } from './pintor'
 
@@ -113,7 +114,7 @@ export function discoInicial(d: Disco): { indice: number; fichero: string } | un
 }
 
 export class Motor {
-  private readonly nucleo: Nucleo
+  private readonly nucleo: NucleoMotor
   private pintor: Pintor
   private disposicion: Disposicion
   private readonly reduccion: number
@@ -131,7 +132,7 @@ export class Motor {
   /** Hay una imagen nueva del núcleo que aún no se ha pintado (v0.43.0) */
   private imagenPendiente = false
 
-  private constructor(nucleo: Nucleo, pintor: Pintor, c: ConfigMotor) {
+  private constructor(nucleo: NucleoMotor, pintor: Pintor, c: ConfigMotor) {
     this.nucleo = nucleo
     this.pintor = pintor
     this.disposicion = c.disposicion
@@ -147,7 +148,8 @@ export class Motor {
       tiempos[k] = Math.round(ahora - t)
       t = ahora
     }
-    const nucleo = await Nucleo.cargar(c.nucleo, c.opciones)
+    // PlayStation 2 (v0.59.0): Play!, con su adaptador; el resto, núcleos de libretro
+    const nucleo: NucleoMotor = c.nucleo === 'play' ? await NucleoPlay.cargar() : await Nucleo.cargar(c.nucleo, c.opciones)
     paso('nucleo')
     // Si algo falla a partir de aquí, el núcleo no se queda en memoria (v0.43.0): la página vuelve a
     // intentarlo enseguida con otro y se juntaban dos
@@ -160,7 +162,7 @@ export class Motor {
   }
 
   private static async abrirEn(
-    nucleo: Nucleo,
+    nucleo: NucleoMotor,
     c: ConfigMotor,
     tiempos: { nucleo: number; juego: number; estado: number },
     paso: (k: 'nucleo' | 'juego' | 'estado') => void,

@@ -8,5 +8,7 @@ if (typeof ENVIRONMENT_IS_PTHREAD != 'undefined' && ENVIRONMENT_IS_PTHREAD) {
 }
 Module['puchiDiscos'] = (discos) => {
   self.puchiDiscos = discos
+  // El trozo leído de antes es de otro disco (en la app, todos los discos se llaman igual, v0.59.0)
+  self.puchiCache = null
   if (typeof PThread != 'undefined') for (const w of PThread.unusedWorkers) w.postMessage({ puchiDiscos: discos })
 }

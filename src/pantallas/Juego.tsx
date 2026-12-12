@@ -119,7 +119,8 @@ export function Juego({ id, reanudar, alSalir }: Props) {
   const tema = temaPara(sistema, ajustes.temas[sistema])
   // Mando de este juego (modo JRPG) y correr fijo
   const mando = mandoDe(ajustes.mandos, id, sistema)
-  const palancasPsx = !!SISTEMAS[sistema].psx && mando.palancas
+  // PlayStation 2 (v0.59.0): las dos palancas siempre, junto a la cruceta
+  const palancasPsx = (!!SISTEMAS[sistema].psx && mando.palancas) || !!SISTEMAS[sistema].ps2
   const esMgba = SISTEMAS[sistema].nucleo === 'mgba'
   // Al activar o quitar las palancas con el juego abierto, el mando cambia en marcha (v0.38.0)
   useEffect(() => {
@@ -879,7 +880,7 @@ export function Juego({ id, reanudar, alSalir }: Props) {
   // se elija el píxel exacto. 256 x 224 a 4:3 ocupa en horizontal un 17 % más de ancho. PlayStation,
   // siempre 4:3 (v0.42.3): sus juegos cambian de resolución en marcha (320 x 240, 512 x 240, 368 x 480…)
   // y con la proporción de cada una la imagen se estrechaba o encogía; en la tele, siempre 4:3
-  const aspecto = (sistema === 'snes' && controles.snesAspecto === 'tv') || sistema === 'psx' || sistema === 'saturn' ? 4 / 3 : nativo.ancho / nativo.alto
+  const aspecto = (sistema === 'snes' && controles.snesAspecto === 'tv') || sistema === 'psx' || sistema === 'ps2' || sistema === 'saturn' ? 4 / 3 : nativo.ancho / nativo.alto
   const proporcion = 1 / aspecto
 
   // El lienzo se dimensiona a mano para poder estirar la imagen a otra proporción; ocupa lo máximo que
@@ -967,7 +968,8 @@ export function Juego({ id, reanudar, alSalir }: Props) {
         etiquetas={SISTEMAS[sistema].etiquetas}
         sinSelect={SISTEMAS[sistema].sinSelect && !seisBotones}
         n64={SISTEMAS[sistema].n64 ? { alPalanca: (x, y) => sesion.current?.ponerPalanca(x, y) } : undefined}
-        psx={SISTEMAS[sistema].psx}
+        psx={SISTEMAS[sistema].psx || SISTEMAS[sistema].ps2}
+        ps2={SISTEMAS[sistema].ps2}
         palancasPsx={palancasPsx ? { alMover: (lado, x, y) => sesion.current?.ponerPalanca(x, y, lado) } : undefined}
         colocaciones={colocaciones}
         orientacion={orientacion}

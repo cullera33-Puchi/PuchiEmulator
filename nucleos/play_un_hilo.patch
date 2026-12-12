@@ -1428,6 +1428,27 @@ index cf3518e..3388db5 100644
  target_link_options(Play PRIVATE "-sEXPORTED_FUNCTIONS=['_main', '_initVm', '_EmptyBlockHandler', '_MemoryUtils_GetByteProxy', '_MemoryUtils_GetHalfProxy', '_MemoryUtils_GetWordProxy', '_MemoryUtils_GetDoubleProxy', '_MemoryUtils_SetByteProxy', '_MemoryUtils_SetHalfProxy', '_MemoryUtils_SetWordProxy', '_MemoryUtils_SetDoubleProxy', '_LWL_Proxy', '_LWR_Proxy', '_LDL_Proxy', '_LDR_Proxy', '_SWL_Proxy', '_SWR_Proxy', '_SDL_Proxy', '_SDR_Proxy']")
  target_link_options(Play PRIVATE "-sEXPORTED_RUNTIME_METHODS=['ccall', 'FS']")
  target_link_options(Play PRIVATE "-sFORCE_FILESYSTEM")
+diff --git a/Source/ui_js/GSH_OpenGLJs.cpp b/Source/ui_js/GSH_OpenGLJs.cpp
+index 5c98e96..28764fd 100644
+--- a/Source/ui_js/GSH_OpenGLJs.cpp
++++ b/Source/ui_js/GSH_OpenGLJs.cpp
+@@ -1,3 +1,4 @@
++#include <atomic>
+ #include "GSH_OpenGLJs.h"
+ 
+ CGSH_OpenGLJs::CGSH_OpenGLJs(EMSCRIPTEN_WEBGL_CONTEXT_HANDLE context)
+@@ -21,6 +22,11 @@ void CGSH_OpenGLJs::ReleaseImpl()
+ 	CGSH_OpenGL::ReleaseImpl();
+ }
+ 
++//PuchiEmulator: images drawn on the canvas, read by the frontend (the app hands over the canvas image only
++//when there is a new one: otherwise it would hand over an empty buffer)
++std::atomic<uint32> g_puchiPresented{0};
++
+ void CGSH_OpenGLJs::PresentBackbuffer()
+ {
++	g_puchiPresented++;
+ }
 Submodule deps/CodeGen contains modified content
 diff --git a/deps/CodeGen/CMakeLists.txt b/deps/CodeGen/CMakeLists.txt
 index 836114a..1ccd503 100644

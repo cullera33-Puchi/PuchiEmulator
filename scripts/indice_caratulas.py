@@ -19,6 +19,8 @@ REPOS = {
     'nds': 'Nintendo_-_Nintendo_DS',
     'n64': 'Nintendo_-_Nintendo_64',
     'psx': 'Sony_-_PlayStation',
+    # PlayStation 2 (v0.59.0)
+    'ps2': 'Sony_-_PlayStation_2',
     'sms': 'Sega_-_Master_System_-_Mark_III',
     'gg': 'Sega_-_Game_Gear',
     'md': 'Sega_-_Mega_Drive_-_Genesis',

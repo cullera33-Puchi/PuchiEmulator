@@ -311,7 +311,8 @@ export class Sesion {
   private constructor(o: OpcionesSesion) {
     this.o = o
     this.n64 = !!SISTEMAS[o.juego.sistema].n64
-    this.palancasPsx = !!SISTEMAS[o.juego.sistema].psx && o.mando === MANDO_DUALSHOCK
+    // PlayStation 2 (v0.59.0): DualShock 2, con las dos palancas siempre
+    this.palancasPsx = (!!SISTEMAS[o.juego.sistema].psx && o.mando === MANDO_DUALSHOCK) || !!SISTEMAS[o.juego.sistema].ps2
     this.seisBotones = o.juego.sistema === 'md' && o.mando === MANDO_SEIS
     this.pantallas = o.pantallas ?? 'apiladas'
     this.principal = o.principal ?? 'abajo'
@@ -1072,7 +1073,7 @@ export class Sesion {
     let m = 0
     // L1, L2, R1 y R2 por separado en PlayStation y Saturn (v0.54.0: Z y C en L1 y R1, L y R en los gatillos)
     const info = SISTEMAS[this.o.juego.sistema]
-    const cuatroHombros = !!info.psx || !!info.saturn
+    const cuatroHombros = !!info.psx || !!info.saturn || !!info.ps2
     for (const mando of mandos) m |= botonesDeMando(mando, this.n64, cuatroHombros, this.palancasPsx, { ...lectura, ignorar: this.bloqueados })
     const libres = pulsados & ~this.bloqueados
     const antes = this.mandoAntes

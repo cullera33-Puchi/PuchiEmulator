@@ -62,6 +62,8 @@ interface Props {
    * como la de la N64) y la derecha sobre los botones. Un toque corto en una palanca es L3 o R3.
    */
   palancasPsx?: { alMover: (lado: Lado, x: number, y: number) => void }
+  /** PlayStation 2 (v0.59.0): la cruceta se queda y la palanca izquierda va aparte, como la derecha */
+  ps2?: boolean
 }
 
 /** Palanca: 0, la izquierda (o la única, en N64); 1, la derecha (PlayStation) */
@@ -161,7 +163,7 @@ const BOTONES_C: [NombreBoton, string, string, typeof ChevronUp][] = [
   ['C_ABAJO', 'c-abajo', 'C abajo', ChevronDown],
 ]
 
-export function Mando({ hombros, cuatro, alCambiar, alToque, tactil, jrpg, cuatroDirecciones, correr, turbo = 0, colocaciones, orientacion = 'vertical', editando, tres, seis, neogeo, saturn, etiquetas, sinSelect, n64, psx, palancasPsx }: Props) {
+export function Mando({ hombros, cuatro, alCambiar, alToque, tactil, jrpg, cuatroDirecciones, correr, turbo = 0, colocaciones, orientacion = 'vertical', editando, tres, seis, neogeo, saturn, etiquetas, sinSelect, n64, psx, palancasPsx, ps2 }: Props) {
   // Lo que pone en cada botón: el nombre de la consola o, si no, el de libretro
   const nombre = (b: 'A' | 'B' | 'X' | 'Y' | 'START') => etiquetas?.[b] ?? (b === 'START' ? 'Start' : b)
   // Atributos de cada pieza: su nombre (para el editor) y, si se ha movido, su sitio y su tamaño
@@ -175,6 +177,9 @@ export function Mando({ hombros, cuatro, alCambiar, alToque, tactil, jrpg, cuatr
   const cuatroRef = useRef(cuatroDirecciones)
   cuatroRef.current = cuatroDirecciones
   const palancaDer = useRef<HTMLDivElement>(null)
+  const palancaIzq = useRef<HTMLDivElement>(null)
+  const ps2Ref = useRef(ps2)
+  ps2Ref.current = ps2
   const pomos = [useRef<HTMLSpanElement>(null), useRef<HTMLSpanElement>(null)] as const
   const aros = [useRef<HTMLSpanElement>(null), useRef<HTMLSpanElement>(null)] as const
   const n64Ref = useRef(n64)
@@ -188,7 +193,7 @@ export function Mando({ hombros, cuatro, alCambiar, alToque, tactil, jrpg, cuatr
 
   /** Centro de una palanca en su sitio, su radio en pantalla y lo que mide un píxel suyo en pantalla */
   const geometriaPalanca = (lado: Lado = 0) => {
-    const el = lado === 0 ? cruceta.current : palancaDer.current
+    const el = lado === 0 ? (ps2Ref.current ? palancaIzq.current : cruceta.current) : palancaDer.current
     if (!el) return null
     const r = el.getBoundingClientRect()
     return { el, cx: r.left + r.width / 2, cy: r.top + r.height / 2, radio: r.width / 2, factor: el.offsetWidth ? r.width / el.offsetWidth : 1 }
@@ -300,11 +305,18 @@ export function Mando({ hombros, cuatro, alCambiar, alToque, tactil, jrpg, cuatr
         const boton = (el as HTMLElement).closest<HTMLElement>('[data-boton]')
         if (g && (palancaDer.current?.contains(el) || (!boton && Math.hypot(x - g.cx, y - g.cy) <= g.radio * CRUCETA_AMPLIADA))) return empezar(1)
       }
-      // Palanca flotante: en la palanca o en su zona, salvo que el dedo caiga en un botón u otra pieza.
-      // Un solo dedo la lleva: un segundo dedo en la zona no se la quita al primero (v0.36.0)
-      const otraPieza = (el as HTMLElement).closest<HTMLElement>('[data-boton], [data-pieza]')
-      const enPalanca = cruceta.current?.contains(el) || ((!otraPieza || otraPieza === raiz.current) && enZonaPalanca(x, y))
-      if (enPalanca) return empezar(0)
+      // PlayStation 2 (v0.59.0): la izquierda, como la derecha, en su pieza o muy cerca; la cruceta sigue siendo cruceta
+      if (ps2Ref.current) {
+        const g = geometriaPalanca(0)
+        const boton = (el as HTMLElement).closest<HTMLElement>('[data-boton]')
+        if (g && (palancaIzq.current?.contains(el) || (!boton && !cruceta.current?.contains(el) && Math.hypot(x - g.cx, y - g.cy) <= g.radio * CRUCETA_AMPLIADA))) return empezar(0)
+      } else {
+        // Palanca flotante: en la palanca o en su zona, salvo que el dedo caiga en un botón u otra pieza.
+        // Un solo dedo la lleva: un segundo dedo en la zona no se la quita al primero (v0.36.0)
+        const otraPieza = (el as HTMLElement).closest<HTMLElement>('[data-boton], [data-pieza]')
+        const enPalanca = cruceta.current?.contains(el) || ((!otraPieza || otraPieza === raiz.current) && enZonaPalanca(x, y))
+        if (enPalanca) return empezar(0)
+      }
     }
     if (cruceta.current?.contains(el)) return { cruceta: true, mascara: desdeCruceta(x, y) }
     if ((el as HTMLElement).closest('[data-accion]')) return { cruceta: false, mascara: 0, accion: true }
@@ -404,7 +416,7 @@ export function Mando({ hombros, cuatro, alCambiar, alToque, tactil, jrpg, cuatr
       onContextMenu={(e) => e.preventDefault()}
       data-testid="mando"
     >
-      {n64 || palancasPsx ? (
+      {n64 || (palancasPsx && !ps2) ? (
         <div ref={cruceta} className="control cruceta palanca" aria-label={palancasPsx ? 'Palanca izquierda' : 'Palanca'} data-testid="palanca" {...pieza('cruceta')}>
           <span ref={aros[0]} className="aro">
             <span ref={pomos[0]} className="pomo" />
@@ -532,6 +544,14 @@ export function Mando({ hombros, cuatro, alCambiar, alToque, tactil, jrpg, cuatr
           </>
         )}
       </div>
+      )}
+
+      {palancasPsx && ps2 && (
+        <div ref={palancaIzq} className="control palanca-izquierda palanca" aria-label="Palanca izquierda" data-testid="palanca-izquierda" {...pieza('palancaIzq')}>
+          <span ref={aros[0]} className="aro">
+            <span ref={pomos[0]} className="pomo" />
+          </span>
+        </div>
       )}
 
       {palancasPsx && (

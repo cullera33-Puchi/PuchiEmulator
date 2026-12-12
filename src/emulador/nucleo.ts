@@ -138,6 +138,44 @@ const MEMORIA_RELOJ = 1
  */
 const CARPETA_SOMBREADORES = '/sistema/Mupen64plus/shaders'
 
+/**
+ * Lo que usa el motor de un núcleo (v0.59.0): `Nucleo`, el de los núcleos de libretro, o `NucleoPlay`, el
+ * adaptador de Play! para la PlayStation 2, que no pasa por el puente
+ */
+export type NucleoMotor = Pick<
+  Nucleo,
+  | 'nombre'
+  | 'lienzoGL'
+  | 'imagenGL'
+  | 'fps'
+  | 'frecuenciaAudio'
+  | 'cargarJuego'
+  | 'cargarDisco'
+  | 'fotograma'
+  | 'avCambiado'
+  | 'botones'
+  | 'palanca'
+  | 'palancaDerecha'
+  | 'video'
+  | 'audio'
+  | 'leerPartida'
+  | 'escribirPartida'
+  | 'guardarEstado'
+  | 'cargarEstado'
+  | 'reiniciar'
+  | 'descargar'
+  | 'escribirSistema'
+  | 'escribirSombreadores'
+  | 'leerSombreadores'
+  | 'opcion'
+  | 'ponerMando'
+  | 'puntero'
+  | 'ponerTrucos'
+  | 'idDisco'
+  | 'discos'
+  | 'cambiarDisco'
+>
+
 export interface FicheroSombreadores {
   nombre: string
   datos: Uint8Array
@@ -147,6 +185,8 @@ const PARTIDA_EN_FICHERO: Partial<Record<NombreNucleo, string>> = { melonds: '/s
 
 /** Opciones fijas de cada núcleo. */
 export const OPCIONES: Record<NombreNucleo, Record<string, string>> = {
+  // PlayStation 2 (v0.59.0): Play! no tiene opciones de libretro
+  play: {},
   mgba: {
     mgba_sgb_borders: 'OFF',
     mgba_skip_bios: 'ON',

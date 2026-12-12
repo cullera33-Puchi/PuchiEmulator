@@ -45,6 +45,7 @@ export const COMPROBACION: GrupoComprobacion[] = [
     minutos: 4,
     puntos: [
       { id: 'psx', texto: 'PlayStation: juega un minuto. La imagen no se encoge y el juego va a su velocidad.' },
+      { id: 'ps2', texto: 'PlayStation 2 en la app: añade Kingdom Hearts (ISO o CHD) desde la biblioteca de PlayStation 2. ¿Arranca, suena y responden la cruceta y las dos palancas? Guarda rápido, sal, vuelve a entrar y carga: ¿sigue donde estaba? Guarda en el juego, sal y vuelve a entrar: ¿sigue la partida? Manda el registro.' },
       { id: 'psx-juntar', texto: 'PlayStation: en la biblioteca, «Juntar los discos» deja Koudelka y Parasite Eve como un juego cada uno; en el menú del juego, «Disco» cambia de disco.' },
       { id: 'psx-libcrypt', texto: 'PlayStation, Final Fantasy IX: añade con «+» los ficheros .sbi de sus discos, con el mismo nombre que cada disco. ¿Arranca y pasa de la primera pantalla?' },
       { id: 'n64-efectos', texto: 'Nintendo 64: tus juegos vuelven a abrir con «Con todos los efectos». ¿Arrancan todos? Si alguno va lento, prueba x1 en Menú, Pantalla.' },

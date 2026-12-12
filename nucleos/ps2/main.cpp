@@ -317,6 +317,11 @@ static void crearMaquina(const std::string& ruta)
 		dibujos += llamadas;
 	});
 	CAppConfig::GetInstance().SetPreferencePath(PREF_PS2_CDROM0_PATH, ruta);
+	// Tarjetas de memoria (v0.59.0): carpetas en /tarjeta, que la app guarda como la partida del juego
+	CAppConfig::GetInstance().SetPreferencePath(PREF_PS2_MC0_DIRECTORY, "/tarjeta/mc0");
+	CAppConfig::GetInstance().SetPreferencePath(PREF_PS2_MC1_DIRECTORY, "/tarjeta/mc1");
+	fs::create_directories("/tarjeta/mc0");
+	fs::create_directories("/tarjeta/mc1");
 	maquina->Reset();
 	maquina->m_ee->m_os->BootFromCDROM();
 	maquina->Resume();
@@ -391,6 +396,23 @@ extern "C" EMSCRIPTEN_KEEPALIVE int ps2_arrancar(const char* ruta)
 	catch(const std::exception& ex)
 	{
 		return fallo("ps2_arrancar", ex);
+	}
+}
+
+// Reinicia la consola con el mismo disco (v0.59.0). 0 si va bien
+extern "C" EMSCRIPTEN_KEEPALIVE int ps2_reiniciar()
+{
+	try
+	{
+		maquina->Pause();
+		maquina->Reset();
+		maquina->m_ee->m_os->BootFromCDROM();
+		maquina->Resume();
+		return 0;
+	}
+	catch(const std::exception& ex)
+	{
+		return fallo("ps2_reiniciar", ex);
 	}
 }
 
@@ -679,6 +701,14 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ps2_contadores(uint32* destino)
 {
 	for(int i = 0; i < 0x81; i++) destino[i] = g_puchiSyscalls[i].exchange(0);
 	for(int i = 0; i < 16; i++) destino[0x81 + i] = g_puchiInterrupts[i].exchange(0);
+}
+
+// Imágenes que la GS ha dibujado en el lienzo desde la última vez (v0.59.0): la app solo se lleva la
+// imagen del lienzo cuando hay una nueva
+extern std::atomic<uint32> g_puchiPresented;
+extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_presentadas()
+{
+	return g_puchiPresented.exchange(0);
 }
 
 // ms de microprogramas de la VU1 (la unidad vectorial que prepara la geometría), desde el arranque

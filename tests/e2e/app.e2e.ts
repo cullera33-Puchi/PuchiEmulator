@@ -87,7 +87,7 @@ async function pulsar(page: Page, etiqueta: string, ms = 300) {
 test('inicio sin juegos, añadir un juego de GBA y jugar con los botones', async ({ page }) => {
   await page.goto('/')
   await expect(page.getByText(/Añade tus juegos con/)).toBeVisible()
-  await expect(page.getByTestId('consolas').getByRole('button', { name: /sin juegos/ })).toHaveCount(11)
+  await expect(page.getByTestId('consolas').getByRole('button', { name: /sin juegos/ })).toHaveCount(12)
 
   await anadir(page, 'prueba.gba')
   await expect(page.getByRole('button', { name: /prueba.*Game Boy Advance/i })).toBeVisible()
@@ -174,7 +174,7 @@ test('un fichero que no es un juego se rechaza', async ({ page }) => {
   await page.goto('/')
   await selector(page).setInputFiles({ name: 'notas.txt', mimeType: 'text/plain', buffer: Buffer.from('hola') })
   await expect(page.getByText(/no es un juego/)).toBeVisible()
-  await expect(page.getByTestId('consolas').getByRole('button', { name: /sin juegos/ })).toHaveCount(11)
+  await expect(page.getByTestId('consolas').getByRole('button', { name: /sin juegos/ })).toHaveCount(12)
 })
 
 test.describe('en horizontal', () => {
@@ -289,7 +289,7 @@ test('comprobación en el iPhone: marcar, recordar y enviar con el registro (v0.
   // Se recuerda al volver a abrir la app
   await page.reload()
   await page.getByRole('button', { name: 'Ajustes', exact: true }).click()
-  await expect(page.getByRole('button', { name: /^Comprobación en el iPhone/ })).toContainText('2 de 25')
+  await expect(page.getByRole('button', { name: /^Comprobación en el iPhone/ })).toContainText('2 de 26')
   await page.getByRole('button', { name: /^Comprobación en el iPhone/ }).click()
   await expect(page.getByRole('radiogroup', { name: /^Abre un juego donde lo dejaste/ }).getByRole('radio', { name: 'Bien' })).toHaveAttribute('aria-checked', 'true')
   await expect(page.getByRole('textbox', { name: 'Notas de la comprobación' })).toHaveValue('Se para a los 3 segundos')
@@ -764,8 +764,8 @@ test('Game Boy y Game Boy Color comparten consola y biblioteca, GBA va aparte, y
   ])
   await expect(page.getByText('2 juegos añadidos')).toBeVisible()
   const consolas = page.getByTestId('consolas')
-  await expect(consolas.getByRole('button')).toHaveCount(12) // su tarjeta con el botón de opciones y las diez vacías juntas (v0.26.0; la N64, desde la v0.32.0; la PlayStation, desde la v0.37.0; la Neo Geo, desde la v0.53.0; la Saturn, desde la v0.54.0)
-  await expect(page.getByTestId('sin-juegos').getByRole('button')).toHaveCount(10)
+  await expect(consolas.getByRole('button')).toHaveCount(13) // su tarjeta con el botón de opciones y las once vacías juntas (v0.26.0; la N64, desde la v0.32.0; la PlayStation, desde la v0.37.0; la Neo Geo, desde la v0.53.0; la Saturn, desde la v0.54.0; la PlayStation 2, desde la v0.59.0)
+  await expect(page.getByTestId('sin-juegos').getByRole('button')).toHaveCount(11)
   await expect(consolas.getByRole('button', { name: 'Game Boy y Game Boy Color, 2 juegos', exact: true })).toBeVisible()
 
   await entrar(page, 'Game Boy y Game Boy Color')
@@ -2465,6 +2465,58 @@ test('PlayStation (en pruebas): disco en BIN y CUE, botones, tarjeta de memoria,
   await page.getByRole('button', { name: /^(Jugar|Arrancar el juego desde el principio)$/ }).click()
   await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
   await expect.poll(() => tono(page), { timeout: 15_000 }).toBe('rojo')
+})
+
+test('PlayStation 2 en la app (en pruebas): ISO desde el inicio, CHD desde su biblioteca, cruceta y dos palancas, estados (v0.59.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(120_000)
+  await page.goto('/')
+  // La ISO se reconoce por su SYSTEM.CNF («BOOT2») y se copia a los ficheros de la app, sin pasar por la memoria
+  await selector(page).setInputFiles(rom('prueba-ps2.iso'))
+  await expect(page.getByText('Juego añadido a PlayStation 2')).toBeVisible({ timeout: 20_000 })
+  await entrar(page, 'PlayStation 2')
+  await expect(page.getByRole('heading', { name: 'PlayStation 2' })).toBeVisible()
+  // El CHD de DVD, desde su biblioteca
+  await selector(page).setInputFiles(rom('prueba-ps2.chd'))
+  await expect(page.getByText('Juego añadido a PlayStation 2')).toBeVisible({ timeout: 20_000 })
+
+  await page.getByRole('button', { name: /^prueba-ps2, PlayStation 2/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  await expect(page.getByTestId('juego')).toHaveAttribute('data-tema', 'obsidiana')
+  const abierto = await page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Juego abierto').pop())
+  expect(abierto?.x).toContain('"ritmo":"propio"')
+  // DualShock 2: la cruceta y las dos palancas a la vez, y los cuatro botones con sus formas
+  const mando = page.getByTestId('mando')
+  for (const n of ['Triángulo', 'Círculo', 'Equis', 'Cuadrado', 'L1', 'L2', 'R1', 'R2', 'Select', 'Start']) await expect(mando.getByRole('button', { name: n, exact: true })).toBeVisible()
+  await expect(mando.getByLabel('Cruceta')).toBeVisible()
+  await expect(mando.getByTestId('palanca-izquierda')).toBeVisible()
+  await expect(mando.getByTestId('palanca-derecha')).toBeVisible()
+  await expect(page.getByRole('button', { name: /Rebobinar/ })).toHaveCount(0)
+  // El programa de prueba pinta un cuadrado verde en el centro (Play! dibuja con WebGL en el hilo del motor)
+  await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
+  // Mover la palanca izquierda con el dedo la mueve en pantalla
+  const caja = (await mando.getByTestId('palanca-izquierda').boundingBox())!
+  await page.mouse.move(caja.x + caja.width / 2, caja.y + caja.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(caja.x + caja.width, caja.y + caja.height / 2, { steps: 4 })
+  await expect(mando.getByTestId('palanca-izquierda').locator('.pomo')).toHaveClass(/pulsado/)
+  await page.mouse.up()
+
+  // Estados: Play! los escribe en su sistema de ficheros y la app los guarda como los de los demás
+  await page.getByRole('button', { name: 'Guardar rápido' }).click()
+  await expect(page.getByText('Guardado rápido', { exact: true })).toBeVisible({ timeout: 20_000 })
+  await page.getByRole('button', { name: 'Cargar rápido' }).click()
+  await expect(page.getByText('Guardado rápido cargado')).toBeVisible({ timeout: 20_000 })
+  await expect.poll(() => tono(page), { timeout: 15_000 }).toBe('verde')
+
+  // Al salir y volver, sigue donde se dejó
+  await page.reload()
+  await entrar(page, 'PlayStation 2')
+  await page.getByRole('button', { name: /^prueba-ps2, PlayStation 2/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
+  const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
+  expect(registro).not.toContain('El emulador ha fallado')
 })
 
 test('PlayStation: la resolución se aplica al cerrar el menú (v0.51.2)', async ({ page, browserName }) => {

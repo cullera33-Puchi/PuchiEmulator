@@ -52,6 +52,9 @@ emcmake cmake -G Ninja -DPLAY_SINGLE_THREAD=ON -DCMAKE_BUILD_TYPE=Release -DPLAY
 cmake --build "$TRABAJO/ps2" >/dev/null
 cp "$TRABAJO/ps2/play2.js" "$TRABAJO/ps2/play2.wasm" "$SALIDA/"
 echo "Listo: public/pruebas/ps2/play2.js y play2.wasm ($(du -h "$SALIDA/play2.wasm" | cut -f1))"
+# El mismo, de un hilo, es el núcleo de la consola en la app (v0.59.0): public/nucleos/play.js y play.wasm
+cp "$TRABAJO/ps2/play2.js" "$RAIZ/public/nucleos/play.js"
+cp "$TRABAJO/ps2/play2.wasm" "$RAIZ/public/nucleos/play.wasm"
 
 # Con dos hilos (-pthread en todo Play!)
 rm -rf "$TRABAJO/ps2h"

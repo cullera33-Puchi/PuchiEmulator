@@ -118,11 +118,11 @@ export function mandoDe(mandos: Ajustes['mandos'], juegoId: string, sistema: Sis
   return {
     // Nintendo 64 no tiene mando para juegos de rol: su disposición es fija (tampoco Neo Geo ni, por
     // ahora, Saturn)
-    jrpg: SISTEMAS[sistema].n64 || SISTEMAS[sistema].neogeo || SISTEMAS[sistema].saturn ? false : (guardado.jrpg ?? base.jrpg),
+    jrpg: SISTEMAS[sistema].n64 || SISTEMAS[sistema].neogeo || SISTEMAS[sistema].saturn || SISTEMAS[sistema].ps2 ? false : (guardado.jrpg ?? base.jrpg),
     menu: guardado.menu && menusDe(sistema).includes(guardado.menu) ? guardado.menu : base.menu,
     correr: guardado.correr && correrDe(sistema).includes(guardado.correr) ? guardado.correr : base.correr,
     direcciones: guardado.direcciones === 4 ? 4 : 8,
-    palancas: !!SISTEMAS[sistema].psx && !!guardado.palancas,
+    palancas: (!!SISTEMAS[sistema].psx && !!guardado.palancas) || !!SISTEMAS[sistema].ps2,
     seis: sistema === 'md' && !!guardado.seis,
   }
 }

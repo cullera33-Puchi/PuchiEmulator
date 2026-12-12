@@ -1,0 +1,383 @@
+/**
+ * PlayStation 2 (v0.59.0, en pruebas): Play! en el motor de la app. Play! no es un núcleo de libretro y
+ * no pasa por el puente (nucleos/puente.c): su envoltorio propio es nucleos/ps2/main.cpp, con funciones
+ * `ps2_*`. Este adaptador le da al motor lo mismo que `Nucleo` (ver `NucleoMotor`).
+ *
+ * - La GS dibuja con WebGL 2 en su propio lienzo (como la Nintendo 64): el motor se lleva la imagen con
+ *   transferToImageBitmap, solo cuando Play! ha dibujado una nueva (`ps2_presentadas`).
+ * - El disco se lee por su ruta desde los ficheros de la app (OPFS) con FileReaderSync: solo en el hilo
+ *   del motor.
+ * - La partida son las tarjetas de memoria, que Play! guarda como carpetas en /tarjeta: se empaquetan en
+ *   un solo bloque de bytes (`empaquetarTarjeta`) para guardarlas como la partida del juego.
+ * - Los estados los escribe y lee Play! en su sistema de ficheros.
+ */
+import type { NombreNucleo } from '../lib/sistemas'
+import type { FicheroSombreadores, NucleoMotor } from './nucleo'
+import { prepararNucleo } from './nucleo'
+
+interface SistemaFicheros {
+  mkdirTree(ruta: string): void
+  writeFile(ruta: string, datos: Uint8Array): void
+  readFile(ruta: string): Uint8Array
+  readdir(ruta: string): string[]
+  unlink(ruta: string): void
+  analyzePath(ruta: string): { exists: boolean }
+  stat(ruta: string): { mode: number }
+  isDir(modo: number): boolean
+}
+
+interface ModuloPlay {
+  HEAPU8: Uint8Array
+  _malloc(n: number): number
+  _free(p: number): void
+  ccall(nombre: string, devuelve: 'number', tipos: string[], argumentos: (number | string)[]): number
+  UTF8ToString(p: number): string
+  specialHTMLTargets: Record<string, unknown>
+  FS: SistemaFicheros
+  puchiDiscos(discos: Record<string, File>): void
+  _ps2_iniciar(ancho: number, alto: number): number
+  _ps2_fotograma(): number
+  _ps2_reiniciar(): number
+  _ps2_mando(mascara: number, lx: number, ly: number, rx: number, ry: number): void
+  _ps2_audio_copiar(destino: number, max: number): number
+  _ps2_frecuencia(): number
+  _ps2_hz(): number
+  _ps2_presentadas(): number
+  _ps2_estado_resultado(): number
+  _ps2_error(): number
+}
+
+/** Lienzo donde dibuja la GS: 640 x 480, y Play! encaja dentro la imagen de la consola */
+const ANCHO = 640
+const ALTO = 480
+/** Valores de sonido (estéreo intercalado) que se recogen como mucho por fotograma */
+const MAX_SONIDO = 96_000
+const RUTA_ESTADO = '/estado.p2s'
+const CARPETA_TARJETA = '/tarjeta'
+
+/**
+ * Botones de la app (bits de libretro, ver `BOTON` en botones.ts) a los de Play! (`PS2::CControllerInfo`:
+ * del bit 4, arriba, al 19, R3). En la app, X es triángulo, A círculo, B equis e Y cuadrado.
+ */
+const A_PS2: [number, number][] = [
+  [0, 13], // B: equis
+  [1, 10], // Y: cuadrado
+  [2, 8], // Select
+  [3, 9], // Start
+  [4, 4], // arriba
+  [5, 5], // abajo
+  [6, 6], // izquierda
+  [7, 7], // derecha
+  [8, 12], // A: círculo
+  [9, 11], // X: triángulo
+  [10, 14], // L: L1
+  [11, 17], // R: R1
+  [12, 15], // L2
+  [13, 18], // R2
+  [14, 16], // L3
+  [15, 19], // R3
+]
+
+export function aPs2(mascara: number): number {
+  let m = 0
+  for (const [libretro, ps2] of A_PS2) if (mascara & (1 << libretro)) m |= 1 << ps2
+  return m
+}
+
+/** Eje de la app (de -1 a 1; hacia abajo y a la derecha, positivo) al de la consola (de 0 a 255) */
+export function ejePs2(v: number): number {
+  return Math.max(0, Math.min(255, Math.round(128 + v * 127)))
+}
+
+const MAGIA = [0x50, 0x32, 0x4d, 0x43] // «P2MC»
+const DIRECTORIO = 1
+const FICHERO = 2
+
+/**
+ * Las tarjetas de memoria (carpetas de Play! en /tarjeta) en un solo bloque: «P2MC», versión y, por cada
+ * carpeta o fichero, su tipo, su ruta y, los ficheros, sus datos. Null si no hay nada guardado.
+ */
+export function empaquetarTarjeta(entradas: { ruta: string; datos?: Uint8Array }[]): Uint8Array | null {
+  if (!entradas.some((e) => e.datos)) return null
+  const texto = new TextEncoder()
+  const partes = entradas.map((e) => ({ ruta: texto.encode(e.ruta), datos: e.datos }))
+  const tam = 8 + partes.reduce((s, p) => s + 1 + 2 + p.ruta.length + (p.datos ? 4 + p.datos.length : 0), 0)
+  const salida = new Uint8Array(tam)
+  const dv = new DataView(salida.buffer)
+  salida.set(MAGIA, 0)
+  dv.setUint32(4, 1, true)
+  let i = 8
+  for (const p of partes) {
+    salida[i++] = p.datos ? FICHERO : DIRECTORIO
+    dv.setUint16(i, p.ruta.length, true)
+    i += 2
+    salida.set(p.ruta, i)
+    i += p.ruta.length
+    if (p.datos) {
+      dv.setUint32(i, p.datos.length, true)
+      i += 4
+      salida.set(p.datos, i)
+      i += p.datos.length
+    }
+  }
+  return salida
+}
+
+export function desempaquetarTarjeta(datos: Uint8Array): { ruta: string; datos?: Uint8Array }[] {
+  if (datos.length < 8 || MAGIA.some((b, k) => datos[k] !== b)) return []
+  const dv = new DataView(datos.buffer, datos.byteOffset, datos.byteLength)
+  const texto = new TextDecoder()
+  const entradas: { ruta: string; datos?: Uint8Array }[] = []
+  let i = 8
+  while (i + 3 <= datos.length) {
+    const tipo = datos[i++]
+    const largo = dv.getUint16(i, true)
+    i += 2
+    if (i + largo > datos.length) break
+    const ruta = texto.decode(datos.subarray(i, i + largo))
+    i += largo
+    // Nada fuera de la carpeta de las tarjetas
+    if (!ruta || ruta.startsWith('/') || ruta.split('/').includes('..')) break
+    if (tipo === FICHERO) {
+      if (i + 4 > datos.length) break
+      const n = dv.getUint32(i, true)
+      i += 4
+      if (i + n > datos.length) break
+      entradas.push({ ruta, datos: datos.slice(i, i + n) })
+      i += n
+    } else entradas.push({ ruta })
+  }
+  return entradas
+}
+
+export class NucleoPlay implements NucleoMotor {
+  readonly nombre: NombreNucleo = 'play'
+  readonly lienzoGL: OffscreenCanvas
+  private readonly m: ModuloPlay
+  private readonly sonidoPtr: number
+  private mascara = 0
+  private ejes: [number, number, number, number] = [128, 128, 128, 128]
+  private hz = 60
+  private frecuencia = 44_100
+  private contextoPerdido = false
+
+  private constructor(m: ModuloPlay, lienzo: OffscreenCanvas) {
+    this.m = m
+    this.lienzoGL = lienzo
+    this.sonidoPtr = m._malloc(MAX_SONIDO * 2)
+    if (!this.sonidoPtr) throw new Error('No hay memoria para abrir el juego.')
+    lienzo.addEventListener('webglcontextlost', this.alPerderContexto)
+  }
+
+  static async cargar(): Promise<NucleoPlay> {
+    if (typeof OffscreenCanvas === 'undefined') throw new Error('Este aparato no puede dibujar la PlayStation 2 (sin OffscreenCanvas).')
+    if (!new OffscreenCanvas(1, 1).getContext('webgl2')) throw new Error('Este aparato no puede dibujar la PlayStation 2 (sin WebGL 2 en el hilo del juego; hace falta una versión más reciente de iOS).')
+    const raiz = `${import.meta.env.BASE_URL}nucleos/`
+    const { crear, modulo } = await prepararNucleo('play')
+    let fallo: (e: unknown) => void = () => undefined
+    const fallado = new Promise<never>((_, rechazar) => (fallo = rechazar))
+    const creado = crear({
+      locateFile: (ruta) => `${raiz}${ruta}`,
+      // Play! escribe mucho: nada a la consola
+      print: () => undefined,
+      printErr: () => undefined,
+      instantiateWasm: (imports, exito) => {
+        WebAssembly.instantiate(modulo, imports).then((instancia) => exito(instancia, modulo), fallo)
+        return {}
+      },
+    })
+    const m = (await Promise.race([creado, fallado])) as unknown as ModuloPlay
+    const lienzo = new OffscreenCanvas(ANCHO, ALTO)
+    m.specialHTMLTargets['!lienzo'] = lienzo
+    if (m._ps2_iniciar(ANCHO, ALTO) !== 0) throw new Error(`Play! no puede dibujar: ${m.UTF8ToString(m._ps2_error())}`)
+    return new NucleoPlay(m, lienzo)
+  }
+
+  private readonly alPerderContexto = () => {
+    this.contextoPerdido = true
+  }
+
+  private error(): string {
+    return this.m.UTF8ToString(this.m._ps2_error())
+  }
+
+  cargarJuego(): boolean {
+    throw new Error('La PlayStation 2 solo abre discos.')
+  }
+
+  /** Arranca el disco. Play! lo lee por trozos con FileReaderSync: solo en el hilo del motor. */
+  cargarDisco(ficheros: File[], principal: string): boolean {
+    if (!('FileReaderSync' in globalThis)) throw new Error('La PlayStation 2 solo funciona con la emulación en un hilo aparte (Ajustes, Acerca de).')
+    const discos: Record<string, File> = {}
+    for (const f of ficheros) discos[f.name] = f
+    this.m.puchiDiscos(discos)
+    if (this.m.ccall('ps2_arrancar', 'number', ['string'], [`/puchi/${principal}`]) !== 0) throw new Error(`Play! no ha podido arrancar el disco: ${this.error()}`)
+    this.hz = this.m._ps2_hz() || 60
+    this.frecuencia = this.m._ps2_frecuencia() || 44_100
+    return true
+  }
+
+  get imagenGL(): boolean {
+    return true
+  }
+
+  /** Un fotograma de la consola; true si Play! ha dibujado una imagen nueva en el lienzo. */
+  fotograma(): boolean {
+    if (this.contextoPerdido) throw new Error('El iPhone ha retirado la tarjeta gráfica al juego. Vuelve a abrirlo para seguir donde lo dejaste.')
+    if (this.m._ps2_fotograma() !== 0) throw new Error(this.error() || 'Play! se ha parado')
+    return this.m._ps2_presentadas() > 0
+  }
+
+  get fps(): number {
+    return this.hz
+  }
+
+  get frecuenciaAudio(): number {
+    return this.frecuencia
+  }
+
+  avCambiado(): boolean {
+    const hz = this.m._ps2_hz() || 60
+    const frecuencia = this.m._ps2_frecuencia() || 44_100
+    if (hz === this.hz && frecuencia === this.frecuencia) return false
+    this.hz = hz
+    this.frecuencia = frecuencia
+    return true
+  }
+
+  botones(mascara: number): void {
+    this.mascara = aPs2(mascara)
+    this.m._ps2_mando(this.mascara, ...this.ejes)
+  }
+
+  palanca(x: number, y: number): void {
+    this.ejes[0] = ejePs2(x)
+    this.ejes[1] = ejePs2(y)
+  }
+
+  palancaDerecha(x: number, y: number): void {
+    this.ejes[2] = ejePs2(x)
+    this.ejes[3] = ejePs2(y)
+  }
+
+  video(): null {
+    return null
+  }
+
+  /** Sonido de lo que va de fotograma, estéreo intercalado. Vista sobre la memoria del núcleo. */
+  audio(): Int16Array {
+    const n = this.m._ps2_audio_copiar(this.sonidoPtr, MAX_SONIDO)
+    return new Int16Array(this.m.HEAPU8.buffer, this.sonidoPtr, n)
+  }
+
+  /** Las tarjetas de memoria en un bloque, o null si el juego aún no ha guardado nada. */
+  leerPartida(): { datos: Uint8Array } | null {
+    const fs = this.m.FS
+    if (!fs.analyzePath(CARPETA_TARJETA).exists) return null
+    const entradas: { ruta: string; datos?: Uint8Array }[] = []
+    const recorrer = (carpeta: string, relativa: string) => {
+      for (const nombre of fs.readdir(carpeta).sort()) {
+        if (nombre === '.' || nombre === '..') continue
+        const ruta = `${carpeta}/${nombre}`
+        const rel = relativa ? `${relativa}/${nombre}` : nombre
+        if (fs.isDir(fs.stat(ruta).mode)) {
+          entradas.push({ ruta: rel })
+          recorrer(ruta, rel)
+        } else entradas.push({ ruta: rel, datos: fs.readFile(ruta) })
+      }
+    }
+    try {
+      recorrer(CARPETA_TARJETA, '')
+    } catch {
+      return null
+    }
+    const datos = empaquetarTarjeta(entradas)
+    return datos ? { datos } : null
+  }
+
+  /** Deja las tarjetas de memoria guardadas en /tarjeta. Antes del primer fotograma. */
+  escribirPartida(datos: Uint8Array): void {
+    const fs = this.m.FS
+    for (const e of desempaquetarTarjeta(datos)) {
+      const ruta = `${CARPETA_TARJETA}/${e.ruta}`
+      if (e.datos) {
+        fs.mkdirTree(ruta.slice(0, ruta.lastIndexOf('/')))
+        fs.writeFile(ruta, e.datos)
+      } else fs.mkdirTree(ruta)
+    }
+  }
+
+  private borrar(ruta: string): void {
+    try {
+      this.m.FS.unlink(ruta)
+    } catch {
+      /* sin el fichero, nada */
+    }
+  }
+
+  guardarEstado(): Uint8Array | null {
+    if (this.m.ccall('ps2_estado_pedir', 'number', ['number', 'string'], [1, RUTA_ESTADO]) !== 0) return null
+    if (this.m._ps2_estado_resultado() !== 0) {
+      this.borrar(RUTA_ESTADO)
+      return null
+    }
+    try {
+      return this.m.FS.readFile(RUTA_ESTADO).slice()
+    } finally {
+      this.borrar(RUTA_ESTADO)
+    }
+  }
+
+  cargarEstado(datos: Uint8Array): boolean {
+    this.m.FS.writeFile(RUTA_ESTADO, datos)
+    try {
+      if (this.m.ccall('ps2_estado_pedir', 'number', ['number', 'string'], [2, RUTA_ESTADO]) !== 0) return false
+      return this.m._ps2_estado_resultado() === 0
+    } finally {
+      this.borrar(RUTA_ESTADO)
+    }
+  }
+
+  reiniciar(): void {
+    if (this.m._ps2_reiniciar() !== 0) throw new Error(this.error() || 'Play! no ha podido reiniciar')
+  }
+
+  descargar(): void {
+    this.lienzoGL.removeEventListener('webglcontextlost', this.alPerderContexto)
+    // Play! no se puede cerrar por dentro: se suelta su tarjeta gráfica y el disco, y el módulo entero
+    // se va con la memoria del hilo cuando no queda nada que lo use
+    try {
+      ;(this.lienzoGL.getContext('webgl2') as WebGL2RenderingContext | null)?.getExtension('WEBGL_lose_context')?.loseContext()
+    } catch {
+      /* sin contexto, nada */
+    }
+    try {
+      this.m.puchiDiscos({})
+    } catch {
+      /* nada */
+    }
+    this.m._free(this.sonidoPtr)
+  }
+
+  // Lo que la PlayStation 2 no tiene (o aún no): un solo disco, sin opciones de libretro ni trucos
+  escribirSistema(): void {}
+  escribirSombreadores(): void {}
+  leerSombreadores(): FicheroSombreadores[] {
+    return []
+  }
+  opcion(): void {}
+  ponerMando(): void {}
+  puntero(): void {}
+  ponerTrucos(): number {
+    return 0
+  }
+  idDisco(): string {
+    return ''
+  }
+  discos(): { total: number; actual: number } {
+    return { total: 0, actual: 0 }
+  }
+  cambiarDisco(): boolean {
+    return false
+  }
+}

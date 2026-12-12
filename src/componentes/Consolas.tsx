@@ -138,6 +138,36 @@ function PlayStation() {
   )
 }
 
+/**
+ * PlayStation 2 (v0.59.0): caja negra de dos pisos con estrías, la bandeja del disco en el de arriba y un
+ * punto azul, y el mando con asas y las dos palancas. Diseño propio
+ */
+function PlayStation2() {
+  return (
+    <svg viewBox="0 0 230 160" className="h-full w-auto drop-shadow-md" aria-hidden>
+      {/* Dos pisos negros, el de arriba con la bandeja del disco y el de abajo con estrías */}
+      <rect x="16" y="12" width="198" height="40" rx="6" fill="#23262f" />
+      <rect x="16" y="54" width="198" height="36" rx="6" fill="#171920" />
+      <rect x="30" y="28" width="120" height="6" rx="3" fill="#0b0c10" />
+      <circle cx="186" cy="31" r="4" fill="#3f6fd8" />
+      {[62, 70, 78].map((y) => (
+        <rect key={y} x="30" y={y} width="170" height="2.5" rx="1.25" fill="#2b2f3a" />
+      ))}
+      {/* Mando con dos asas, cruceta, cuatro botones y las dos palancas */}
+      <path d="M58 104c8-6 106-6 114 0 10 8 16 24 14 36-1 8-9 12-15 7l-16-13H75l-16 13c-6 5-14 1-15-7-2-12 4-28 14-36z" fill="#2b2f3a" />
+      <Cruz x={74} y={114} t={5} color="#0f1116" />
+      <circle cx="152" cy="108" r="3.5" fill="#0f1116" />
+      <circle cx="160" cy="115" r="3.5" fill="#0f1116" />
+      <circle cx="152" cy="122" r="3.5" fill="#0f1116" />
+      <circle cx="144" cy="115" r="3.5" fill="#0f1116" />
+      <circle cx="98" cy="128" r="7" fill="#0f1116" />
+      <circle cx="132" cy="128" r="7" fill="#0f1116" />
+      <circle cx="98" cy="128" r="3.5" fill="#3a3f4d" />
+      <circle cx="132" cy="128" r="3.5" fill="#3a3f4d" />
+    </svg>
+  )
+}
+
 /** Saturn (v0.54.0): caja gris pizarra con la tapa del disco redonda y un mando de seis botones. Diseño propio */
 function Saturn() {
   return (
@@ -334,6 +364,7 @@ function NintendoDS() {
 export function DibujoConsola({ consola }: { consola: Consola }) {
   if (consola === 'n64') return <Nintendo64 />
   if (consola === 'psx') return <PlayStation />
+  if (consola === 'ps2') return <PlayStation2 />
   if (consola === 'nds') return <NintendoDS />
   if (consola === 'snes') return <SuperNintendo />
   if (consola === 'nes') return <NES />

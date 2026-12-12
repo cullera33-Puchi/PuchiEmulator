@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { agruparDiscos, destinoSbi, discoDelEstado, nombreSbiPbp, tieneSbi, cueParaBin, discosQueFaltan, esChd, esPbp, esSectorCd, ficherosDeGrupo, ficherosDelCue, listaDeDiscos, numeroDeDisco, numerosDeDisco, pareceDePlayStation, planJuntar, sistemaDelDisco, reescribirCue, seLeeEntero, type Disco } from './discos'
+import { agruparDiscos, arrancaComoPs2, esChdDeDvd, destinoSbi, discoDelEstado, nombreSbiPbp, tieneSbi, cueParaBin, discosQueFaltan, esChd, esPbp, esSectorCd, ficherosDeGrupo, ficherosDelCue, listaDeDiscos, numeroDeDisco, numerosDeDisco, pareceDePlayStation, planJuntar, sistemaDelDisco, reescribirCue, seLeeEntero, type Disco } from './discos'
 import { Sha1 } from './sha1'
 
 const fixture = (n: string) => new Uint8Array(readFileSync(new URL(`../../tests/fixtures/${n}`, import.meta.url)))
@@ -337,5 +337,45 @@ describe('pendientes de la revisión (v0.51.9)', () => {
     expect(destinoSbi([pbp], 'Juego (Spain).sbi')?.sbi).toBe('disco.sbi')
     expect(destinoSbi([pbp], 'Juego (Spain) (Disc 3).sbi')?.sbi).toBe('disco_3.sbi')
     expect(destinoSbi([pbp], 'Otro (Spain).sbi')).toBeNull()
+  })
+})
+
+describe('PlayStation 2 (v0.59.0)', () => {
+  it('una ISO con «BOOT2» en su SYSTEM.CNF arranca como de PlayStation 2; un CD de PlayStation, no', async () => {
+    expect(await arrancaComoPs2(fichero('juego.iso', fixture('prueba-ps2.iso')))).toBe(true)
+    // El mismo disco con «BOOT =» (como los de PlayStation) no lo es
+    const ps1 = fixture('prueba-ps2.iso').slice()
+    const texto = new TextDecoder('latin1').decode(ps1)
+    const i = texto.indexOf('BOOT2 =')
+    ps1.set(new TextEncoder().encode('BOOTX ='), i)
+    expect(await arrancaComoPs2(fichero('juego.iso', ps1))).toBe(false)
+    expect(await arrancaComoPs2(fichero('juego.iso', new Uint8Array(40_000)))).toBe(false)
+  })
+
+  it('un CHD de DVD es de PlayStation 2; los de CD, no se sabe', async () => {
+    expect(await esChdDeDvd(fichero('juego.chd', fixture('prueba-ps2.chd')))).toBe(true)
+    expect(await esChdDeDvd(fichero('juego.chd', fixture('prueba-psx.chd')))).toBe(false)
+    expect(await esChdDeDvd(fichero('juego.iso', fixture('prueba-ps2.iso')))).toBe(false)
+  })
+
+  it('agrupa una ISO y un CHD de DVD como discos de PlayStation 2, cada uno solo, aunque lleven número', async () => {
+    const r = await agruparDiscos([fichero('Juego (Disc 1).iso', fixture('prueba-ps2.iso')), fichero('Juego (Disc 2).chd', fixture('prueba-ps2.chd'))], 'psx')
+    expect(r.resto).toEqual([])
+    expect(r.discos.map((g) => [g.sistema, g.principal, g.discos])).toEqual([
+      ['ps2', 'disco.iso', 1],
+      ['ps2', 'disco.chd', 1],
+    ])
+    expect(r.discos.flatMap((g) => g.dudosos)).toEqual([])
+  })
+
+  it('una ISO que no arranca como de PlayStation 2 se pregunta antes de añadirla', async () => {
+    const r = await agruparDiscos([fichero('otra.iso', new Uint8Array(40_000))])
+    expect(r.discos[0].sistema).toBe('ps2')
+    expect(r.discos[0].dudosos).toEqual(['otra.iso'])
+  })
+
+  it('un CHD de CD va a la consola de la biblioteca: PlayStation 2 desde la suya', async () => {
+    const r = await agruparDiscos([fichero('juego.chd', fixture('prueba-psx.chd'))], 'ps2')
+    expect(r.discos[0].sistema).toBe('ps2')
   })
 })

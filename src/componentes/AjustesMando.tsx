@@ -123,7 +123,7 @@ export function AjustesMando({ juego, alEditar }: { juego?: { id: string; sistem
   const cambiar = (cambio: Partial<ControlesMando>) => (juego ? cambiarMandoJuego(juego.id, cambio) : cambiarAjustes(cambio))
   return (
     <>
-      {juego && !SISTEMAS[juego.sistema].n64 && !SISTEMAS[juego.sistema].neogeo && !SISTEMAS[juego.sistema].saturn && <MandoDelJuego id={juego.id} sistema={juego.sistema} />}
+      {juego && !SISTEMAS[juego.sistema].n64 && !SISTEMAS[juego.sistema].neogeo && !SISTEMAS[juego.sistema].saturn && !SISTEMAS[juego.sistema].ps2 && <MandoDelJuego id={juego.id} sistema={juego.sistema} />}
       {juego && <p className="cabecera-grupo">Botones de este juego</p>}
       {juego && alEditar && (
         <>

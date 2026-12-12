@@ -172,7 +172,7 @@ export const claveBase = (base: string) => base.normalize('NFC').toLowerCase()
 /** Un disco suelto, antes de juntarlo con los demás de su juego */
 export interface DiscoSuelto {
   nombreFichero: string
-  tipo: 'cue' | 'chd' | 'pbp'
+  tipo: 'cue' | 'chd' | 'pbp' | 'iso'
   datos: File[]
   /** Hoja CUE original (o la de un BIN suelto), con los nombres de los BIN de `datos` */
   cue?: string
@@ -198,7 +198,7 @@ function nombresDeParte(p: DiscoSuelto, prefijo: string, conPrefijoEnPistas: boo
 }
 
 /** Consolas de disco de la app (v0.54.0) */
-export type SistemaDisco = 'psx' | 'saturn'
+export type SistemaDisco = 'psx' | 'saturn' | 'ps2'
 
 const SATURN = 'SEGA SEGASATURN'
 
@@ -211,7 +211,74 @@ export async function sistemaDelDisco(f: File, b: Uint8Array): Promise<SistemaDi
   const texto = (desde: number) => String.fromCharCode(...b.subarray(desde, desde + SATURN.length))
   if (!esSectorCd(b)) return texto(0) === SATURN ? 'saturn' : null
   if (texto(b[15] === 1 ? 16 : 24) === SATURN) return 'saturn'
-  return (await pareceDePlayStation(f, b[15])) ? 'psx' : null
+  if (!(await pareceDePlayStation(f, b[15]))) return null
+  // Unos pocos juegos de PlayStation 2 venían en CD (v0.59.0): su SYSTEM.CNF dice «BOOT2»
+  return (await arrancaComoPs2(f, 2352, b[15] === 1 ? 16 : 24)) ? 'ps2' : 'psx'
+}
+
+/** Un sector de datos de un disco: de 2048 bytes (ISO) o dentro de uno en bruto de 2352 (`desplazamiento`, 16 o 24) */
+async function leerSector(f: File, lba: number, tamSector: number, desplazamiento: number, n = 1): Promise<Uint8Array> {
+  if (tamSector === 2048) return new Uint8Array(await f.slice(lba * 2048, (lba + n) * 2048).arrayBuffer())
+  const salida = new Uint8Array(n * 2048)
+  const bruto = new Uint8Array(await f.slice(lba * tamSector, (lba + n) * tamSector).arrayBuffer())
+  for (let i = 0; i < n; i++) salida.set(bruto.subarray(i * tamSector + desplazamiento, i * tamSector + desplazamiento + 2048), i * 2048)
+  return salida
+}
+
+/**
+ * Si un disco arranca como de PlayStation 2 (v0.59.0): el descriptor de volumen (sector 16) dice
+ * «PLAYSTATION» y el SYSTEM.CNF de la raíz lleva «BOOT2 =» (los de PlayStation llevan «BOOT =»).
+ */
+export async function arrancaComoPs2(f: File, tamSector = 2048, desplazamiento = 0): Promise<boolean> {
+  try {
+    const pvd = await leerSector(f, 16, tamSector, desplazamiento)
+    if (String.fromCharCode(...pvd.subarray(1, 6)) !== 'CD001') return false
+    if (String.fromCharCode(...pvd.subarray(8, 40)).trim() !== 'PLAYSTATION') return false
+    const dv = new DataView(pvd.buffer)
+    const raiz = dv.getUint32(156 + 2, true)
+    const tamRaiz = Math.min(dv.getUint32(156 + 10, true), 16 * 2048)
+    const carpeta = await leerSector(f, raiz, tamSector, desplazamiento, Math.max(1, Math.ceil(tamRaiz / 2048)))
+    const dc = new DataView(carpeta.buffer)
+    for (let i = 0; i < carpeta.length; ) {
+      const largo = carpeta[i]
+      // Los registros no cruzan de un sector al siguiente: el resto del sector va a cero
+      if (!largo) {
+        i = (Math.floor(i / 2048) + 1) * 2048
+        continue
+      }
+      const nombre = String.fromCharCode(...carpeta.subarray(i + 33, i + 33 + carpeta[i + 32])).toUpperCase()
+      if (nombre === 'SYSTEM.CNF;1' || nombre === 'SYSTEM.CNF') {
+        const lba = dc.getUint32(i + 2, true)
+        const tam = Math.min(dc.getUint32(i + 10, true), 2048)
+        const cnf = String.fromCharCode(...(await leerSector(f, lba, tamSector, desplazamiento)).subarray(0, tam))
+        return /BOOT2\s*=/i.test(cnf)
+      }
+      i += largo
+    }
+  } catch {
+    /* no se puede leer: no se sabe */
+  }
+  return false
+}
+
+/**
+ * Un CHD de DVD (v0.59.0): el primer dato de su lista de metadatos es «DVD » (los de CD, «CHT2» o
+ * «CHCD»). Los DVD son de PlayStation 2; con un CD no se sabe sin descomprimirlo.
+ */
+export async function esChdDeDvd(f: File): Promise<boolean> {
+  try {
+    const cab = new Uint8Array(await f.slice(0, 124).arrayBuffer())
+    if (!esChd(cab)) return false
+    const dv = new DataView(cab.buffer)
+    // CHD 5: tamaño de la cabecera 124 y la posición de los metadatos en el byte 48 (en orden de red)
+    if (dv.getUint32(12, false) !== 5) return false
+    const posicion = Number(dv.getBigUint64(48, false))
+    if (!posicion || posicion + 4 > f.size) return false
+    const etiqueta = String.fromCharCode(...new Uint8Array(await f.slice(posicion, posicion + 4).arrayBuffer()))
+    return etiqueta === 'DVD '
+  } catch {
+    return false
+  }
 }
 
 /**
@@ -244,7 +311,12 @@ async function cabecera(f: File, bytes = 32): Promise<Uint8Array> {
 function montarGrupo(partes: { numero: number | null; suelto: DiscoSuelto }[], desde?: Consola): GrupoDisco {
   const varios = partes.length > 1
   // PBP, solo de PlayStation
-  const sistema: SistemaDisco = partes.some((p) => p.suelto.tipo === 'pbp') ? 'psx' : (partes.find((p) => p.suelto.sistema)?.suelto.sistema ?? (desde === 'saturn' ? 'saturn' : 'psx'))
+  // Los CHD de CD, sin saber de qué consola son, van a la de la biblioteca (PlayStation 2 desde la v0.59.0)
+  const sistema: SistemaDisco = partes.some((p) => p.suelto.tipo === 'pbp')
+    ? 'psx'
+    : partes.some((p) => p.suelto.tipo === 'iso')
+      ? 'ps2'
+      : (partes.find((p) => p.suelto.sistema)?.suelto.sistema ?? (desde === 'saturn' ? 'saturn' : desde === 'ps2' ? 'ps2' : 'psx'))
   const datos: File[] = []
   const nombres: string[] = []
   const textos: FicheroEscrito[] = []
@@ -324,10 +396,16 @@ export async function agruparDiscos(ficheros: File[], desde?: Consola): Promise<
   for (const f of ficheros) {
     if (usados.has(f)) continue
     const ext = extensionDe(f.name)
+    // PlayStation 2 (v0.59.0): ISO (sectores de 2048 bytes). Si no arranca como de PlayStation 2, se pregunta
+    if (ext === 'iso') {
+      sueltos.push({ nombreFichero: f.name, tipo: 'iso', datos: [f], sistema: (await arrancaComoPs2(f)) ? 'ps2' : null })
+      continue
+    }
     if (ext === 'chd' || ext === 'bin' || ext === 'pbp') {
       const b = await cabecera(f)
       if (esChd(b)) {
-        sueltos.push({ nombreFichero: f.name, tipo: 'chd', datos: [f] })
+        // Un CHD de DVD es de PlayStation 2; uno de CD, de la consola de la biblioteca
+        sueltos.push({ nombreFichero: f.name, tipo: 'chd', datos: [f], ...((await esChdDeDvd(f)) ? { sistema: 'ps2' as const } : {}) })
         continue
       }
       if (esPbp(b)) {
@@ -359,7 +437,8 @@ export async function agruparDiscos(ficheros: File[], desde?: Consola): Promise<
   const discos: GrupoDisco[] = []
   for (const d of sueltos) {
     const { base, numero } = numeroDeDisco(d.nombreFichero)
-    if (numero === null) {
+    // Play! no cambia de disco: los de PlayStation 2 van cada uno solo (v0.59.0)
+    if (numero === null || d.sistema === 'ps2' || d.tipo === 'iso') {
       discos.push(montarGrupo([{ numero: null, suelto: d }], desde))
       continue
     }
@@ -401,7 +480,7 @@ export function listaDeDiscos(d: Disco): string[] {
   if (!d.principal.endsWith('.m3u')) return [d.principal]
   const lista: string[] = []
   for (let i = 1; i <= (d.discos ?? 0); i++) {
-    const f = d.ficheros.find((x) => new RegExp(`^disco${i}\\.(cue|chd|pbp)$`).test(x))
+    const f = d.ficheros.find((x) => new RegExp(`^disco${i}\\.(cue|chd|pbp|iso)$`).test(x))
     if (f) lista.push(f)
   }
   return lista

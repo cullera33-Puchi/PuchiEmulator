@@ -876,6 +876,28 @@
   }
 }
 
+/* PlayStation 2 (v0.59.0): la palanca izquierda aparte, como la derecha pero en el otro lado: en vertical, en
+   la esquina de abajo a la izquierda, debajo de la cruceta; en horizontal, encima de la cruceta */
+.palanca-izquierda {
+  --tam-palanca: calc(84px * var(--escala));
+  position: absolute;
+  width: var(--tam-palanca);
+  height: var(--tam-palanca);
+  left: calc(var(--seguro-izq) + 16px);
+  bottom: calc(var(--seguro-abajo) + 6px);
+  border-radius: 9999px;
+  background: transparent;
+  border: none;
+  opacity: var(--opacidad-mando);
+}
+@container juego (orientation: landscape) {
+  .palanca-izquierda {
+    --tam-palanca: calc(58px * min(var(--escala), 1.15));
+    left: calc(var(--seguro-izq) + 12px + (var(--tam-mando) - var(--tam-palanca)) / 2);
+    bottom: calc(var(--base-mando) + var(--tam-mando) + 4px);
+  }
+}
+
 /* PlayStation (v0.37.0): dos botones en cada hombro, L2 y L1 a la izquierda y R1 y R2 a la derecha */
 .hombro.doble {
   display: flex;

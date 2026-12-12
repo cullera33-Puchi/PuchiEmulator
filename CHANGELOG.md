@@ -1,5 +1,17 @@
 # Cambios
 
+## 0.59.0 (12/12/2026)
+
+PlayStation 2 en pruebas en la app (fase 2), pedida por el usuario para tener carga rápida y probar sus juegos sin ver la intro cada vez.
+
+- Núcleo `play`: el Play! de un hilo de la página de prueba, copiado a `public/nucleos/play.*` por `nucleos/compilar_ps2_prueba.sh`. No es de libretro: `Motor.crear` usa el adaptador `NucleoPlay` (`src/emulador/nucleoPlay.ts`) en lugar de `Nucleo`; los dos cumplen `NucleoMotor`, lo que usa el motor. La GS dibuja en su lienzo de 640 x 480 y el motor se lleva la imagen con transferToImageBitmap solo cuando Play! ha dibujado una nueva (`ps2_presentadas`, nuevo, contado en `PresentBackbuffer`; si no, se llevaría un lienzo vacío). Reiniciar con `ps2_reiniciar` (nuevo). El disco, por su ruta desde los ficheros de la app con FileReaderSync; `pre.js` olvida el trozo leído al cambiar de disco, porque en la app todos se llaman igual. El hilo del motor tiene 60 s para abrir un juego de PS2.
+- Discos (`src/lib/discos.ts`): la ISO se reconoce por el SYSTEM.CNF de su raíz con «BOOT2» (`arrancaComoPs2`, que lee el sistema de ficheros ISO 9660; también los pocos juegos de PS2 en CD en bruto, que antes se tomaban por de PlayStation); el CHD de DVD, por su primer metadato «DVD » (`esChdDeDvd`); el CHD de CD va a la consola de la biblioteca. Una ISO que no arranca como de PS2 se pregunta antes de copiarla. Cada disco de PS2 va solo: Play! no cambia de disco.
+- Partida: las tarjetas de memoria, carpetas de Play! en `/tarjeta/mc0` y `/tarjeta/mc1` (fijadas en `crearMaquina`), empaquetadas en un bloque «P2MC» con sus carpetas y ficheros (`empaquetarTarjeta` y `desempaquetarTarjeta`, que no deja escribir fuera de la carpeta). Estados con `ps2_estado_pedir` y `ps2_estado_resultado`.
+- Mando: los botones de PlayStation más la cruceta y las dos palancas a la vez (decisión del usuario, DualShock 2): la palanca izquierda va en su propia pieza (`palancaIzq`, se mueve con el editor), como la derecha. Con mando físico, los cuatro hombros por separado y L3 y R3 al juego. Sin mando para juegos de rol. Imagen a 4:3.
+- Consola `ps2` en el inicio, entre PlayStation y Nintendo DS, con dibujo propio (caja negra de dos pisos y el mando con dos palancas), tema «Obsidiana» (los de PlayStation también salen primero) y el índice de carátulas de libretro (8.508 juegos).
+- Comprobación en el iPhone: punto nuevo de PS2 (la lista empieza de nuevo).
+- Pruebas: unitarias de los botones, las palancas, las tarjetas de memoria y el reconocimiento de discos de PS2 (293); de navegador, la PS2 en la app (ISO desde el inicio, CHD desde su biblioteca, cruceta y dos palancas, guardar y cargar, y seguir donde se dejó).
+
 ## 0.58.4 (12/12/2026)
 
 Medidas del usuario con la v0.58.3: Kingdom Hearts ya arranca y va al 99 % en 10 minutos (14 páginas de código invalidadas: el arreglo de la v0.58.3 era la causa), con fallos de sombras y texturas a ratos, que Play! tiene anotados en este juego y que la falta de «framebuffer fetch» en WebGL puede empeorar. Los Simpson: Hit & Run, al 20 o 25 % en la partida: el procesador de la consola va al 100 % (en los menús, al 79 % con un solo dibujo), la VU1 se lleva de 20 a 40 ms por fotograma y la GS de 40 a 60 ms. El usuario pide poder saltarse la intro.

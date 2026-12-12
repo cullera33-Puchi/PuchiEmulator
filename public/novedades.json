@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.59.0",
+    "fecha": "12/12/2026",
+    "cambios": [
+      "PlayStation 2 en pruebas: añade tus juegos en ISO o CHD desde Archivos y juega dentro de la app.",
+      "Guardar y cargar rápido, seguir donde lo dejaste y las tarjetas de memoria de cada juego, como en las demás consolas.",
+      "Mando DualShock 2: la cruceta y las dos palancas a la vez. Cada pieza se puede mover.",
+      "Tema «Obsidiana», dibujo propio de la consola y carátulas automáticas."
+    ]
+  },
+  {
     "version": "0.58.4",
     "fecha": "12/12/2026",
     "cambios": [

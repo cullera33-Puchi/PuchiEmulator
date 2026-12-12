@@ -198,7 +198,7 @@ class ConexionHilo implements ConexionMotor {
   async crear(c: ConfigMotor): Promise<InfoMotor> {
     let espera = 0
     const limite = new Promise<never>((_, rechazar) => {
-      espera = window.setTimeout(() => rechazar(new ErrorHilo('El hilo del motor no contesta')), c.sombreadores?.length ? ESPERA_CREAR_CON_SOMBREADORES_MS : ESPERA_CREAR_MS)
+      espera = window.setTimeout(() => rechazar(new ErrorHilo('El hilo del motor no contesta')), c.sombreadores?.length || c.nucleo === 'play' ? ESPERA_CREAR_CON_SOMBREADORES_MS : ESPERA_CREAR_MS)
     })
     try {
       // La ROM viaja sin copiarse (v0.43.0): con una DS de 256 MB, la copia de la página y la del hilo

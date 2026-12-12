@@ -55,3 +55,15 @@ n64.js y n64.wasm
   corrutinas de nucleos/libco_emscripten.c (en lugar de su libco). Su código lleva un parche para
   WebGL 2 en GLideN64 (nucleos/n64_webgl.patch): lectura de la imagen sin glMapBufferRange y
   vértices subidos una vez por dibujo.
+
+play.js y play.wasm
+  Play!, Copyright (c) 2006-2026 Jean-Philip Desjardins y colaboradores.
+  Licencia: BSD de 2 cláusulas (https://github.com/jpd002/Play-/blob/master/License.txt).
+  Código fuente: https://github.com/jpd002/Play-
+  Commit: c15873b58aeaa6ae6dd0e2886b6d4804afa9c76d
+  Incluye CodeGen y Framework (BSD de 2 cláusulas, del mismo autor), zlib (licencia zlib), bzip2
+  (licencia bzip2), zstd (BSD), xxHash (BSD), libchdr (BSD) y el SDK de LZMA (dominio público).
+  Compilado con Emscripten 4.0.10, en un hilo, con WebGL 2, junto con nucleos/ps2/main.cpp (no usa el
+  puente de libretro). Su código lleva un parche propio (nucleos/play_un_hilo.patch): un solo hilo, el
+  disco leído con FileReaderSync, el código del juego reescrito vuelto a traducir, estados y medidas.
+  Los textos completos de las licencias, en pruebas/ps2/LICENCIAS.txt.

@@ -35,6 +35,8 @@ export type IdTema =
   | 'recreativa'
   // Saturn (v0.54.0)
   | 'pizarra'
+  // PlayStation 2 (v0.59.0)
+  | 'obsidiana'
 
 export interface Tema {
   id: IdTema
@@ -108,13 +110,21 @@ function tema64(id: IdTema, nombre: string, arriba: string, abajo: string, o: { 
  * Temas de PlayStation (v0.51.3): carcasa y botones con los símbolos en trazo, sin los colores de la
  * consola, como el tema Plata.
  */
-function temaPsx(id: IdTema, nombre: string, arriba: string, abajo: string, o: { marco: string; boton: string; pulsado: string; simbolo: string; claro?: boolean }): Tema {
+function temaPsx(
+  id: IdTema,
+  nombre: string,
+  arriba: string,
+  abajo: string,
+  o: { marco: string; boton: string; pulsado: string; simbolo: string; claro?: boolean },
+  // Los de PlayStation también salen primero con la PlayStation 2 (v0.59.0)
+  consolas: Sistema[] = ['psx', 'ps2'],
+): Tema {
   return {
     id,
     nombre,
     arriba,
     abajo,
-    consolas: ['psx'],
+    consolas,
     vars: {
       '--fondo': `linear-gradient(180deg, ${arriba}, ${abajo})`,
       '--marco': o.marco,
@@ -399,6 +409,8 @@ export const TEMAS: Tema[] = [
   tema64('fuego', 'Fuego', '#ea7a32', '#b9461a', { marco: '#3a1608', boton: '#7a2c10', pulsado: '#a03e1a' }),
   tema64('hielo', 'Hielo', '#a9d3ee', '#6fa8d2', { marco: '#183652', boton: '#2c5378', pulsado: '#3f6e98', a: '#1b3f9c', claro: true }),
   // PlayStation (v0.51.3): el gris de la consola, negro, blanco, el azul de las de pruebas y verde
+  // PlayStation 2 (v0.59.0): negro de arriba abajo con un toque azul oscuro y los botones grafito. Diseño propio
+  temaPsx('obsidiana', 'Obsidiana', '#1f2a44', '#07090f', { marco: '#000000', boton: '#2a3247', pulsado: '#45507a', simbolo: 'rgb(255 255 255 / 0.92)' }, ['ps2']),
   temaPsx('gris-original', 'Gris original', '#d2cfc8', '#b4b0a8', { marco: '#2e2e33', boton: '#6b6a70', pulsado: '#8b8a92', simbolo: 'rgb(255 255 255 / 0.92)', claro: true }),
   temaPsx('medianoche', 'Medianoche', '#23232b', '#0b0b10', { marco: '#000000', boton: '#3a3a44', pulsado: '#5c5c68', simbolo: 'rgb(255 255 255 / 0.9)' }),
   // Botones en gris medio (v0.51.8): en gris claro, la cruceta y los hombros casi no se distinguían del fondo
@@ -413,7 +425,7 @@ export const TEMAS: Tema[] = [
 ]
 
 /** Tema que se usa con «Según la consola». */
-export const TEMA_DE_CONSOLA: Record<Sistema, IdTema> = { gb: 'clasica', gbc: 'uva', gba: 'advance', nes: 'ochobits', snes: 'super', n64: 'carbon', psx: 'plata', nds: 'oscuro', sms: 'negra', gg: 'negra', md: 'negra', saturn: 'pizarra', neogeo: 'recreativa' }
+export const TEMA_DE_CONSOLA: Record<Sistema, IdTema> = { gb: 'clasica', gbc: 'uva', gba: 'advance', nes: 'ochobits', snes: 'super', n64: 'carbon', psx: 'plata', ps2: 'obsidiana', nds: 'oscuro', sms: 'negra', gg: 'negra', md: 'negra', saturn: 'pizarra', neogeo: 'recreativa' }
 
 /** Temas en el orden del selector de una consola: primero los pensados para ella (v0.51.3) */
 export function temasPara(sistema: Sistema): Tema[] {
