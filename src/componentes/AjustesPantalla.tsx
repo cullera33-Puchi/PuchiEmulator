@@ -175,9 +175,23 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
               ['consola', 'Consola'],
               ['lcd', 'LCD'],
               ['tv', 'Tele'],
+              ['retro', 'Retro'],
             ]}
             alCambiar={(v) => cambiar({ filtro: v })}
           />
+          {/* Intensidad (v0.55.0): «Suave» es como eran los filtros antes */}
+          {a.filtro !== 'ninguno' && (
+            <Segmentado
+              etiqueta="Intensidad del filtro"
+              valor={a.intensidadFiltro}
+              opciones={[
+                ['suave', 'Suave'],
+                ['media', 'Media'],
+                ['fuerte', 'Fuerte'],
+              ]}
+              alCambiar={(v) => cambiar({ intensidadFiltro: v })}
+            />
+          )}
         </div>
         <div className="separador" />
         <div className="fila justify-between">

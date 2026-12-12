@@ -14,6 +14,7 @@ import { useNavegarConMando } from '../lib/navegarMando'
 import { altavoz } from '../emulador/audio'
 import { aplicarTema, cambiarAjustes, COLOR_NOCHE, leerAjustes, useAjustes } from '../lib/ajustes'
 import { NOMBRE_BIOS_SATURN, nombreBiosPsx } from '../lib/bios'
+import { filtroPintado } from '../lib/filtro'
 import { hayEstado, modificarJuego, leerBiosPsx, leerBiosSaturn, leerJuego, leerRomGuardada, leerTrucos, RANURAS_USUARIO, renombrarEstado, resumenEstados, type Ranura, type ResumenEstado } from '../lib/almacen'
 import { cuando } from '../lib/formato'
 import { conLibCrypt } from '../lib/libcrypt'
@@ -131,8 +132,10 @@ export function Juego({ id, reanudar, alSalir }: Props) {
   }, [sistema, mando.seis])
   // Pantalla y botones de este juego (los suyos o los generales)
   const controles = controlesDe(ajustes, id)
-  // Filtro de imagen: «consola» es la rejilla en las portátiles y las líneas en la tele
-  const filtro = controles.filtro === 'consola' ? (sistema === 'snes' ? 'tv' : 'lcd') : controles.filtro
+  // Filtro de imagen (v0.54.2, `filtroPintado`): «consola» es la rejilla en las portátiles y las líneas en
+  // las de sobremesa; sin rejilla si un píxel del juego es más fino que un punto y poco de la pantalla
+  const [pixel, setPixel] = useState({ px: 0, py: 0 })
+  const { filtro, lineas } = filtroPintado(controles.filtro, sistema, pixel.px, pixel.py)
   // Pantallas de DS (v0.17.0): en «libro», la columna de botones del modo una mano, en el lado libre
   const pantallas = sistema === 'nds' ? controles.pantallasDS : 'apiladas'
   const libro = esLibro(pantallas)
@@ -397,6 +400,9 @@ export function Juego({ id, reanudar, alSalir }: Props) {
           // Resolución de N64 y PlayStation (v0.50.0)
           ...(juego.sistema === 'n64' ? { resolucion: medidaN64(c.resolucionN64), dibujo: c.dibujoN64 === 'rapido' ? 'rapido' : 'completo' } : {}),
           ...(juego.sistema === 'psx' ? { resolucion: etiquetaFactor(factorPsx(c.resolucionPsx)) } : {}),
+          // Filtro de imagen elegido (v0.54.2): las líneas y la rejilla cambian cómo se ve la imagen
+          filtro: c.filtro,
+          intensidadFiltro: c.intensidadFiltro,
           // Saturn (v0.54.0): con la BIOS del usuario o con la emulada, que falla en muchos juegos
           ...(juego.sistema === 'saturn' ? { bios: biosSaturn ? 'propia' : 'emulada' } : {}),
           ms: { leer: msLeer, ...creada.tiempos, total: Math.round(performance.now() - t0) },
@@ -884,6 +890,7 @@ export function Juego({ id, reanudar, alSalir }: Props) {
       // Tamaño de un píxel del juego en pantalla, para los filtros de imagen
       imagen.current?.style.setProperty('--px', `${w / nativo.ancho}px`)
       imagen.current?.style.setProperty('--py', `${h / nativo.alto}px`)
+      setPixel((p) => (p.px === w / nativo.ancho && p.py === h / nativo.alto ? p : { px: w / nativo.ancho, py: h / nativo.alto }))
     }
     ajustar()
     const ro = new ResizeObserver(ajustar)
@@ -907,9 +914,11 @@ export function Juego({ id, reanudar, alSalir }: Props) {
       data-testid="juego"
     >
       <div ref={zona} className="zona-pantalla">
-        <span ref={imagen} className="imagen">
+        <span ref={imagen} className={`imagen ${filtro === 'retro' ? 'retro' : ''}`}>
           <canvas ref={lienzo} width={240} height={160} aria-label="Pantalla del juego" data-testid="pantalla" />
-          {filtro !== 'ninguno' && <span className={`filtro ${filtro}`} data-testid="filtro" aria-hidden />}
+          {filtro !== 'ninguno' && (
+            <span className={`filtro ${filtro} ${lineas ? '' : 'sin-lineas'}`} data-intensidad={controles.intensidadFiltro} data-testid="filtro" aria-hidden />
+          )}
           {/* Avance rápido a la vista (v0.46.0): con ratos largos, que no se quede puesto sin darse cuenta */}
           {/* Con el mando que tapa la pantalla, el menú en la esquina de la imagen (v0.52.0) */}
           {tapado && (

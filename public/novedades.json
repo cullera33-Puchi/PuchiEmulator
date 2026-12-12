@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.55.0",
+    "fecha": "12/12/2026",
+    "cambios": [
+      "Filtro nuevo «Retro»: una tele de tubo con líneas, puntos de color y bordes y esquinas oscurecidos.",
+      "Intensidad del filtro: Suave, Media o Fuerte, por juego. Suave es como se veían antes.",
+      "«Consola» pone ahora líneas de tele en las consolas de sobremesa; antes les ponía la rejilla de las portátiles.",
+      "En los juegos de alta resolución (como el de baloncesto de Saturn), el filtro ya no deja rayas ni ruido."
+    ]
+  },
+  {
     "version": "0.54.1",
     "fecha": "12/12/2026",
     "cambios": [

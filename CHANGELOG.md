@@ -1,5 +1,15 @@
 # Cambios
 
+## 0.55.0 (12/12/2026)
+
+Filtros de pantalla, pedido por el usuario («que haya más opciones y se note más el de tele retro»), a partir de su captura de la Saturn con un juego de baloncesto: la imagen salía rayada y con ruido arriba. Decisiones del usuario: añadir la «Tele retro» y tres intensidades.
+
+- Causa de las rayas de la captura: con «Consola», todas las consolas menos la Super Nintendo recibían la rejilla de las portátiles, también Saturn, PlayStation, Mega Drive, N64 y Neo Geo. Ese juego usa 640 de ancho, y cada píxel ocupaba menos de un punto de pantalla: la rejilla salía como rayas y muaré. Ahora `filtroPintado` (`src/lib/filtro.ts`) da la rejilla a las portátiles (Game Boy, Color, Advance, Game Gear y DS) y las líneas a las de sobremesa. Si el píxel del juego mide menos de 1,2 puntos (`MIN_PIXEL`), la rejilla pasa a líneas, y si las filas tampoco llegan, se quita.
+- Filtro nuevo «Retro» (`filtro: 'retro'`): una línea oscura de bordes suaves por fila del juego, los puntos de color de la pantalla (franjas roja, verde y azul de 1 punto multiplicadas sobre la imagen, con tamaño de pantalla y no de juego) y bordes y esquinas oscurecidos y redondeados (`.imagen.retro`). Diseño propio. Son capas fijas de CSS encima del lienzo, sin coste por imagen. Sin líneas cuando las filas son demasiado finas (`sin-lineas`).
+- Intensidad por juego (`intensidadFiltro`, en `CLAVES_PANTALLA`): Suave (como eran la rejilla y las líneas antes), Media (por defecto) y Fuerte, con `data-intensidad` en la capa del filtro. En Pantalla solo aparece con un filtro puesto.
+- «Juego abierto» lleva `filtro` e `intensidadFiltro`. Punto nuevo de la comprobación en el iPhone (`filtro-retro`).
+- Pruebas: 284 unitarias (`filtro.test.ts`) y 107 de navegador (tele retro con intensidad fuerte, esquinas redondeadas, puntos de color multiplicados y sin tapar los toques).
+
 ## 0.54.1 (12/12/2026)
 
 Primer registro del usuario con la Saturn (v0.54.0, su BIOS europea y tres juegos europeos): «el juego 2D iba bien, no a 60 pero bien»; un juego de baloncesto con muchos fallos gráficos y Resident Evil con alguno, pero bastante bien.

@@ -82,8 +82,14 @@ export interface Ajustes {
    * vertical y tapa la pantalla (GameSir Pocket Taco), y dónde empieza, en fracción del alto (`src/lib/tapa.ts`)
    */
   mandoFisico: { porEtiqueta: boolean; tabla?: number[]; ocultarBotones: boolean; tapa?: boolean; limiteTapa?: number }
-  /** Filtro de imagen (v0.15.0): ninguno, el de la consola (rejilla en las portátiles, líneas en la tele), rejilla LCD o líneas de TV */
-  filtro: 'ninguno' | 'consola' | 'lcd' | 'tv'
+  /**
+   * Filtro de imagen (v0.15.0): ninguno, el de la consola (rejilla en las portátiles, líneas en las de
+   * sobremesa), rejilla LCD, líneas de TV o, desde la v0.55.0, «tele retro» (líneas, puntos de color de la
+   * pantalla y bordes y esquinas oscurecidos). Lo que se pinta lo decide `filtroPintado`
+   */
+  filtro: 'ninguno' | 'consola' | 'lcd' | 'tv' | 'retro'
+  /** Lo marcado que se ve el filtro (v0.55.0): «suave» es el de antes de la v0.55.0 */
+  intensidadFiltro: 'suave' | 'media' | 'fuerte'
   /** Emulación en un hilo aparte (v0.31.0). Solo para descartar problemas: desactivada, va en el principal */
   emulacionEnHilo: boolean
   /** 30 imágenes por segundo (v0.28.0): el juego va a su velocidad, pero se dibuja la mitad de veces */
@@ -163,6 +169,7 @@ export const POR_DEFECTO: Ajustes = {
   migradoDibujo: true,
   mandoFisico: { porEtiqueta: false, ocultarBotones: true },
   filtro: 'ninguno',
+  intensidadFiltro: 'media',
   limite30: false,
   ahorroTodos: false,
   emulacionEnHilo: true,

@@ -289,7 +289,7 @@ test('comprobación en el iPhone: marcar, recordar y enviar con el registro (v0.
   // Se recuerda al volver a abrir la app
   await page.reload()
   await page.getByRole('button', { name: 'Ajustes', exact: true }).click()
-  await expect(page.getByRole('button', { name: /^Comprobación en el iPhone/ })).toContainText('2 de 24')
+  await expect(page.getByRole('button', { name: /^Comprobación en el iPhone/ })).toContainText('2 de 25')
   await page.getByRole('button', { name: /^Comprobación en el iPhone/ }).click()
   await expect(page.getByRole('radiogroup', { name: /^Abre un juego donde lo dejaste/ }).getByRole('radio', { name: 'Bien' })).toHaveAttribute('aria-checked', 'true')
   await expect(page.getByRole('textbox', { name: 'Notas de la comprobación' })).toHaveValue('Se para a los 3 segundos')
@@ -1190,8 +1190,40 @@ test('filtro de imagen: según la consola, rejilla en GBA y líneas en Super Nin
   expect(Math.abs(f.width - l.width)).toBeLessThan(1)
   expect(Math.abs(f.height - l.height)).toBeLessThan(1)
   expect(await filtro.evaluate((e) => getComputedStyle(e).pointerEvents)).toBe('none')
+  // Intensidad «Media» por defecto (v0.55.0)
+  await expect(filtro).toHaveAttribute('data-intensidad', 'media')
   await pulsar(page, 'A')
   await expect.poll(() => colorCentral(page)).toEqual([0, 251, 0])
+})
+
+test('filtro tele retro con tres intensidades, esquinas redondeadas y sin tapar los toques (v0.55.0)', async ({ page }) => {
+  await page.goto('/')
+  await anadir(page, 'prueba.sfc')
+  await page.getByRole('button', { name: /prueba.*Super Nintendo/i }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden()
+  await page.getByRole('button', { name: 'Menú', exact: true }).click()
+  await page.getByRole('button', { name: /^Pantalla/ }).click()
+  // Sin filtro, no hay intensidad que elegir
+  await expect(page.getByRole('radiogroup', { name: 'Intensidad del filtro' })).toHaveCount(0)
+  await page.getByRole('radiogroup', { name: 'Filtro de imagen' }).getByRole('radio', { name: 'Retro' }).click()
+  await page.getByRole('radiogroup', { name: 'Intensidad del filtro' }).getByRole('radio', { name: 'Fuerte' }).click()
+  await page.getByRole('button', { name: 'Volver al menú' }).click()
+  await page.getByRole('button', { name: 'Seguir jugando' }).click()
+  const filtro = page.getByTestId('filtro')
+  await expect(filtro).toHaveClass(/retro/)
+  await expect(filtro).not.toHaveClass(/sin-lineas/)
+  await expect(filtro).toHaveAttribute('data-intensidad', 'fuerte')
+  const estilo = await filtro.evaluate((e) => {
+    const antes = getComputedStyle(e, '::before')
+    return { radio: getComputedStyle(e.parentElement!).borderTopLeftRadius, mezcla: antes.mixBlendMode, opacidad: antes.opacity, toques: getComputedStyle(e).pointerEvents }
+  })
+  expect(estilo.radio).not.toBe('0px')
+  expect(estilo).toMatchObject({ mezcla: 'multiply', opacidad: '0.38', toques: 'none' })
+  // La imagen se sigue viendo y los botones responden debajo del filtro
+  await pulsar(page, 'A')
+  const [r, g, b] = await colorCentral(page)
+  expect(g).toBeGreaterThan(r + 40)
+  expect(g).toBeGreaterThan(b + 40)
 })
 
 test('modo noche: se enciende en el menú, oscurece la pantalla sin tapar los toques y se recuerda', async ({ page }) => {
