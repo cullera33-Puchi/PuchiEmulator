@@ -874,7 +874,7 @@ def _li(reg: str, valor: int) -> list:
 PS2_FONDO = 7  # posición del RGBAQ del fondo en la lista: su color cambia en cada imagen
 PS2_GIF = [
     (0x4C, 10 << 16),                              # FRAME_1: 640 de ancho, 32 bits
-    (0x4E, 1 << 32),                               # ZBUF_1: sin escribir la profundidad
+    (0x4E, 140 | 1 << 32),                         # ZBUF_1: detrás de la imagen (página 140), sin escribirla
     (0x18, 0),                                     # XYOFFSET_1
     (0x40, 639 << 16 | (447 << 16) << 32),         # SCISSOR_1: 640 x 448
     (0x47, 0x30000),                               # TEST_1: profundidad siempre
@@ -889,9 +889,27 @@ PS2_GIF = [
 ]
 
 
-def ps2_elf() -> bytes:
-    paquete = struct.pack('<QQ', len(PS2_GIF) | 1 << 15 | 1 << 60, 0xE)
-    for registro, valor in PS2_GIF:
+def _ps2_carga(dibujos: int) -> list:
+    """Muchos sprites pequeños en rejilla, cada uno con un cambio de TEST_1 delante (como los cambios de
+    estado de un juego, que obligan a la GS a dibujarlos por separado), encima del fondo y debajo del
+    cuadrado verde."""
+    lista = []
+    for i in range(dibujos):
+        x, y = (i % 50) * 12 + 10, (i // 50) % 36 * 12 + 10
+        lista += [
+            (0x47, 0x30000 | (i & 1)),                                  # TEST_1 (alterna la prueba de alfa)
+            (0x01, 0x80000000 | (i * 37 & 0xFF) << 8 | (i * 91 & 0xFF) | 0x3F800000 << 32),
+            (0x05, (y << 4) << 16 | x << 4),
+            (0x05, ((y + 10) << 4) << 16 | (x + 10) << 4),
+        ]
+    return lista
+
+
+def ps2_elf(dibujos: int = 0) -> bytes:
+    # Con carga, el TEST_1 vuelve a su valor antes del cuadrado verde (el último sprite deja la prueba de alfa)
+    gif = PS2_GIF[:10] + _ps2_carga(dibujos) + [(0x47, 0x30000)] + PS2_GIF[10:] if dibujos else PS2_GIF
+    paquete = struct.pack('<QQ', len(gif) | 1 << 15 | 1 << 60, 0xE)
+    for registro, valor in gif:
         paquete += struct.pack('<QQ', valor, registro)
     cuadruples = len(paquete) // 16
     color = PS2_PAQUETE + 16 * (1 + PS2_FONDO)
@@ -919,7 +937,7 @@ def ps2_elf() -> bytes:
         ('addu', 't1', 't1', 't2'), ('sw', 't1', 0, 's2'),
         *_li('t0', 0x1000A000),                                      # DMA de la GIF (canal 2)
         *_li('t1', PS2_PAQUETE), ('sw', 't1', 0x10, 't0'),          # D2_MADR
-        ('addiu', 't1', 'zero', cuadruples), ('sw', 't1', 0x20, 't0'),  # D2_QWC
+        ('ori', 't1', 'zero', cuadruples), ('sw', 't1', 0x20, 't0'),    # D2_QWC
         ('addiu', 't1', 'zero', 0x101), ('sw', 't1', 0x00, 't0'),   # D2_CHCR: desde memoria, en marcha
         'dma:',
         ('lw', 't1', 0x00, 't0'), ('andi', 't1', 't1', 0x100), ('bne', 't1', 'zero', 'dma'), ('nop',),
@@ -936,9 +954,10 @@ def ps2_elf() -> bytes:
     return elf + bytes(0x80 - len(elf)) + segmento
 
 
-def ps2_iso() -> bytes:
-    """DVD en ISO 9660 (sectores de 2 KB) con SYSTEM.CNF y el programa en la raíz."""
-    elf = ps2_elf()
+def ps2_iso(dibujos: int = 0) -> bytes:
+    """DVD en ISO 9660 (sectores de 2 KB) con SYSTEM.CNF y el programa en la raíz. Con dibujos, el de la
+    prueba de carga (v0.58.0)."""
+    elf = ps2_elf(dibujos)
     cnf = b'BOOT2 = cdrom0:\\SLUS_000.01;1\r\nVER = 1.00\r\nVMODE = NTSC\r\n'
     RAIZ, CNF, ELF = 20, 21, 22
     total = ELF + (len(elf) + 2047) // 2048 + 8
@@ -1020,6 +1039,8 @@ def main() -> None:
     (SALIDA / 'prueba-neogeo.zip').write_bytes(neogeo_juego_zip())
     # PlayStation 2 (v0.57.0): el DVD de prueba en ISO y en CHD (createdvd)
     (SALIDA / 'prueba-ps2.iso').write_bytes(ps2_iso())
+    # Con 1.500 dibujos por imagen, como un juego en 3D, para medir el dibujo (v0.58.0)
+    (SALIDA / 'prueba-ps2-carga.iso').write_bytes(ps2_iso(dibujos=1500))
     if shutil.which('chdman'):
         chd = SALIDA / 'prueba-ps2.chd'
         chd.unlink(missing_ok=True)

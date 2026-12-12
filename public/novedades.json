@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.58.0",
+    "fecha": "12/12/2026",
+    "cambios": [
+      "PlayStation 2: el procesador de la consola y el dibujo van en hilos distintos y trabajan a la vez.",
+      "Filtro de llamadas a la tarjeta gráfica: se salta las que repiten lo que ya está puesto (de unas 20 por dibujo a 3).",
+      "Los dos con un interruptor al elegir el juego, para comparar con y sin ellos.",
+      "«Copiar medidas» dice qué llamadas a la tarjeta gráfica pesan más en tu juego."
+    ]
+  },
+  {
     "version": "0.57.1",
     "fecha": "12/12/2026",
     "cambios": [

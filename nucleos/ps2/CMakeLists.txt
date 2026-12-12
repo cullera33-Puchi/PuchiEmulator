@@ -1,5 +1,5 @@
-# PlayStation 2 (en pruebas): Play! en un solo hilo con el dibujo de la GS en WebGL 2 sobre un
-# OffscreenCanvas, para un Worker del navegador. Lo construye nucleos/compilar_ps2.sh.
+# PlayStation 2 (en pruebas): Play! con el dibujo de la GS en WebGL 2 sobre un
+# OffscreenCanvas, para un Worker del navegador. Lo construye nucleos/compilar_ps2_prueba.sh.
 #   PLAY_ROOT: el código de Play! con nucleos/play_un_hilo.patch aplicado
 cmake_minimum_required(VERSION 3.18)
 set(CMAKE_MODULE_PATH ${PLAY_ROOT}/deps/Dependencies/cmake-modules ${CMAKE_MODULE_PATH})
@@ -8,13 +8,31 @@ include(Header)
 # Avisos de Play! (llamadas al sistema que no conoce, módulos del IOP que faltan) en ficheros del módulo,
 # que la página copia con las medidas (v0.57.1)
 add_compile_definitions(LOGGING_ENABLED=1)
+# PUCHI_HILOS=ON (v0.58.0): play2h, con el procesador de la consola en un hilo de Emscripten y la GS en el
+# del Worker (PUCHI_GS_EXTERNAL). Todo Play! se compila con -pthread (memoria compartida)
+option(PUCHI_HILOS "Procesador y GS en hilos distintos" OFF)
+if(PUCHI_HILOS)
+	add_compile_options(-pthread)
+	add_compile_definitions(PUCHI_GS_EXTERNAL)
+endif()
 add_subdirectory(${PLAY_ROOT}/Source ${CMAKE_CURRENT_BINARY_DIR}/Source)
 add_subdirectory(${PLAY_ROOT}/Source/gs/GSH_OpenGL ${CMAKE_CURRENT_BINARY_DIR}/gs/GSH_OpenGL)
 add_executable(play2 main.cpp ${PLAY_ROOT}/Source/ui_js/GSH_OpenGLJs.cpp)
+if(PUCHI_HILOS)
+	set_target_properties(play2 PROPERTIES OUTPUT_NAME play2h)
+endif()
 target_include_directories(play2 PRIVATE ${PLAY_ROOT}/Source/app_shared ${PLAY_ROOT}/Source/ui_js)
 target_link_libraries(play2 PUBLIC PlayCore gsh_opengl)
 target_link_options(play2 PRIVATE "--bind")
-target_link_options(play2 PRIVATE "-sEXPORTED_FUNCTIONS=['_main', '_ps2_iniciar', '_ps2_arrancar', '_ps2_fotograma', '_ps2_mando', '_ps2_audio', '_ps2_audio_muestras', '_ps2_audio_vaciar', '_ps2_frecuencia', '_ps2_hz', '_ps2_imagenes', '_ps2_dibujos', '_ps2_tamano', '_ps2_error', '_ps2_ms_gs', '_EmptyBlockHandler', '_MemoryUtils_GetByteProxy', '_MemoryUtils_GetHalfProxy', '_MemoryUtils_GetWordProxy', '_MemoryUtils_GetDoubleProxy', '_MemoryUtils_SetByteProxy', '_MemoryUtils_SetHalfProxy', '_MemoryUtils_SetWordProxy', '_MemoryUtils_SetDoubleProxy', '_LWL_Proxy', '_LWR_Proxy', '_LDL_Proxy', '_LDR_Proxy', '_SWL_Proxy', '_SWR_Proxy', '_SDL_Proxy', '_SDR_Proxy']")
+if(PUCHI_HILOS)
+	target_link_options(play2 PRIVATE "-sEXPORTED_FUNCTIONS=['_main', '_ps2_iniciar', '_ps2_arrancar', '_ps2_mando', '_ps2_audio_copiar', '_ps2_frecuencia', '_ps2_hz', '_ps2_imagenes', '_ps2_dibujos', '_ps2_tamano', '_ps2_error', '_ps2_ms_gs', '_malloc', '_free', '_EmptyBlockHandler', '_MemoryUtils_GetByteProxy', '_MemoryUtils_GetHalfProxy', '_MemoryUtils_GetWordProxy', '_MemoryUtils_GetDoubleProxy', '_MemoryUtils_SetByteProxy', '_MemoryUtils_SetHalfProxy', '_MemoryUtils_SetWordProxy', '_MemoryUtils_SetDoubleProxy', '_LWL_Proxy', '_LWR_Proxy', '_LDL_Proxy', '_LDR_Proxy', '_SWL_Proxy', '_SWR_Proxy', '_SDL_Proxy', '_SDR_Proxy', '_ps2_bombear', '_ps2_estado', '_ps2_pausa', '_ps2_fotogramas', '_ps2_ms_procesador', '_ps2_peor_procesador', '_ps2_perdidos']")
+	target_link_options(play2 PRIVATE "-pthread")
+	# Dos hilos ya creados al cargar: el del procesador no espera a que el navegador cree uno
+	target_link_options(play2 PRIVATE "-sPTHREAD_POOL_SIZE=2")
+	target_link_options(play2 PRIVATE "-sMAXIMUM_MEMORY=1073741824")
+else()
+	target_link_options(play2 PRIVATE "-sEXPORTED_FUNCTIONS=['_main', '_ps2_iniciar', '_ps2_arrancar', '_ps2_mando', '_ps2_audio_copiar', '_ps2_frecuencia', '_ps2_hz', '_ps2_imagenes', '_ps2_dibujos', '_ps2_tamano', '_ps2_error', '_ps2_ms_gs', '_malloc', '_free', '_EmptyBlockHandler', '_MemoryUtils_GetByteProxy', '_MemoryUtils_GetHalfProxy', '_MemoryUtils_GetWordProxy', '_MemoryUtils_GetDoubleProxy', '_MemoryUtils_SetByteProxy', '_MemoryUtils_SetHalfProxy', '_MemoryUtils_SetWordProxy', '_MemoryUtils_SetDoubleProxy', '_LWL_Proxy', '_LWR_Proxy', '_LDL_Proxy', '_LDR_Proxy', '_SWL_Proxy', '_SWR_Proxy', '_SDL_Proxy', '_SDR_Proxy', '_ps2_fotograma']")
+endif()
 target_link_options(play2 PRIVATE "-sEXPORTED_RUNTIME_METHODS=['ccall','FS','HEAP8','HEAP16','HEAPU8','UTF8ToString','specialHTMLTargets']")
 target_link_options(play2 PRIVATE "-sMODULARIZE=1")
 target_link_options(play2 PRIVATE "-sEXPORT_ES6=1")

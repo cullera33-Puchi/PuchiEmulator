@@ -1,9 +1,18 @@
-// Prueba de PlayStation 2, fase 1: Play! completo en este hilo. La GS dibuja con WebGL 2 en el
-// OffscreenCanvas de la página; el disco elegido en Archivos se monta con WORKERFS y se lee a trozos,
-// sin copiarlo; el sonido va a la página después de cada fotograma; el mando llega de la página.
-import crearPlay2 from './play2.js'
+// Prueba de PlayStation 2: Play! completo. La GS dibuja con WebGL 2 en el OffscreenCanvas de la página;
+// el disco elegido en Archivos se monta con WORKERFS y se lee a trozos, sin copiarlo; el sonido va a la
+// página; el mando llega de la página. Dos formas (v0.58.0):
+// - un hilo (play2.js): este hilo hace cada fotograma de la consola, GS incluida, con su reloj;
+// - dos hilos (play2h.js): el procesador de la consola va en un hilo de Emscripten con su reloj y este
+//   hilo atiende la GS (ps2_bombear) y cede en cuanto hay una imagen nueva, para que se vea.
+
+import { filtrarWebGl } from './filtro-webgl.js'
 
 let play = null
+let dosHilos = false
+let saltadasWebGl = () => 0
+let saltadasAntes = 0
+let sonidoPtr = 0
+const MAX_SONIDO = 96000
 let corriendo = false
 let hz = 60
 let inicio = 0
@@ -32,6 +41,15 @@ ModuloContado.customSections = Modulo.customSections
 
 // Llamadas a WebGL (v0.57.1): cada función del contexto cuenta una más. En Safari, cada llamada pasa al
 // proceso de la tarjeta gráfica, así que cuántas hay por imagen es lo que más pesa en el dibujo
+// Llamadas por función desde el arranque, para ver cuáles pesan (van con las medidas copiadas)
+const porFuncion = new Map()
+let fotogramasTotales = 0
+function llamadasPorFuncion() {
+  const lista = [...porFuncion.entries()].sort((a, b) => b[1] - a[1]).slice(0, 16)
+  const n = Math.max(fotogramasTotales, 1)
+  return ['Llamadas a WebGL por imagen, por función:', ...lista.map(([f, c]) => `${f}: ${(c / n).toFixed(1)}`)]
+}
+
 function contarWebGl() {
   const proto = self.WebGL2RenderingContext?.prototype
   if (!proto) return
@@ -41,6 +59,7 @@ function contarWebGl() {
     const original = d.value
     proto[nombre] = function (...args) {
       medida.gl++
+      porFuncion.set(nombre, (porFuncion.get(nombre) || 0) + 1)
       return original.apply(this, args)
     }
   }
@@ -96,38 +115,70 @@ function relevo() {
     medida.peor = Math.max(medida.peor, ms)
     hechos++
   }
-  const muestras = play._ps2_audio_muestras()
-  if (muestras > 0) {
-    const sonido = play.HEAP16.slice(play._ps2_audio() >> 1, (play._ps2_audio() >> 1) + muestras)
-    play._ps2_audio_vaciar()
-    medida.muestras += muestras / 2
+  recogerSonido()
+  enviarMedida(ahora)
+  programar()
+}
+
+function recogerSonido() {
+  const n = play._ps2_audio_copiar(sonidoPtr, MAX_SONIDO)
+  if (n > 0) {
+    const sonido = play.HEAP16.slice(sonidoPtr >> 1, (sonidoPtr >> 1) + n)
+    medida.muestras += n / 2
     self.postMessage({ tipo: 'sonido', sonido, frecuencia: play._ps2_frecuencia() }, [sonido.buffer])
   }
-  if (ahora - medida.desde >= 1000) {
-    const s = (ahora - medida.desde) / 1000
-    const tam = play._ps2_tamano()
-    hz = play._ps2_hz() || 60
-    self.postMessage({
-      tipo: 'medida',
-      hz,
-      fotogramasSeg: medida.fotogramas / s,
-      imagenesSeg: play._ps2_imagenes() / s,
-      // Por fotograma: ms de la GS (dibujo y transferencias) y llamadas a WebGL
-      msGs: play._ps2_ms_gs() / Math.max(medida.fotogramas, 1),
-      gl: medida.gl / Math.max(medida.fotogramas, 1),
-      dibujosSeg: play._ps2_dibujos() / s,
-      msFotograma: medida.fotogramas ? medida.ms / medida.fotogramas : 0,
-      peor: medida.peor,
-      perdidos: medida.perdidos,
-      bloques: medida.bloques,
-      msBloques: medida.msBloques,
-      sonidoSeg: medida.muestras / s,
-      ancho: tam >>> 16,
-      alto: tam & 0xffff,
-    })
-    medida = nuevaMedida()
+}
+
+function enviarMedida(ahora) {
+  if (ahora - medida.desde < 1000) return
+  const s = (ahora - medida.desde) / 1000
+  const tam = play._ps2_tamano()
+  hz = play._ps2_hz() || 60
+  if (dosHilos) {
+    // El hilo del procesador lleva sus cuentas: fotogramas, ms, el peor y los perdidos
+    medida.fotogramas = play._ps2_fotogramas()
+    medida.ms = play._ps2_ms_procesador()
+    medida.peor = play._ps2_peor_procesador()
+    medida.perdidos = play._ps2_perdidos()
   }
-  programar()
+  fotogramasTotales += medida.fotogramas
+  const evitadas = saltadasWebGl()
+  self.postMessage({
+    tipo: 'medida',
+    hz,
+    hilos: dosHilos ? 2 : 1,
+    fotogramasSeg: medida.fotogramas / s,
+    imagenesSeg: play._ps2_imagenes() / s,
+    // Por fotograma: ms de la GS (dibujo y transferencias) y llamadas a WebGL
+    msGs: play._ps2_ms_gs() / Math.max(medida.fotogramas, 1),
+    gl: medida.gl / Math.max(medida.fotogramas, 1),
+    glEvitadas: (saltadasWebGl() - saltadasAntes) / Math.max(medida.fotogramas, 1),
+    dibujosSeg: play._ps2_dibujos() / s,
+    // Con un hilo, el fotograma entero; con dos, solo el procesador (la GS va a la vez)
+    msFotograma: medida.fotogramas ? medida.ms / medida.fotogramas : 0,
+    peor: medida.peor,
+    perdidos: medida.perdidos,
+    bloques: medida.bloques,
+    msBloques: medida.msBloques,
+    sonidoSeg: medida.muestras / s,
+    ancho: tam >>> 16,
+    alto: tam & 0xffff,
+  })
+  saltadasAntes = evitadas
+  medida = nuevaMedida()
+}
+
+// Dos hilos: atiende la GS hasta que hay una imagen nueva (o 8 ms) y cede con un mensaje (sin la espera
+// mínima de setTimeout), para que el navegador enseñe la imagen y lleguen los mensajes de la página
+const canal = new MessageChannel()
+canal.port1.onmessage = bombear
+function bombear() {
+  if (!corriendo) return
+  const r = play._ps2_bombear(8)
+  if (r < 0) return fallo(play.UTF8ToString(play._ps2_error()))
+  recogerSonido()
+  enviarMedida(performance.now())
+  canal.port2.postMessage(0)
 }
 
 function programar() {
@@ -140,7 +191,12 @@ self.onmessage = async (e) => {
   try {
     if (d.tipo === 'iniciar') {
       const t0 = performance.now()
-      play = await crearPlay2({ print: anotar, printErr: anotar })
+      dosHilos = d.hilos === true && self.crossOriginIsolated === true
+      // Filtro de llamadas a WebGL repetidas (v0.58.0), encima del contador: se cuentan las que pasan
+      if (d.filtro !== false && self.WebGL2RenderingContext) saltadasWebGl = filtrarWebGl(self.WebGL2RenderingContext.prototype)
+      const { default: crear } = await import(dosHilos ? './play2h.js' : './play2.js')
+      play = await crear({ print: anotar, printErr: anotar })
+      sonidoPtr = play._malloc(MAX_SONIDO * 2)
       play.specialHTMLTargets['!lienzo'] = d.lienzo
       play.FS.mkdir('/work')
       play.FS.mkdir('/disco')
@@ -149,25 +205,28 @@ self.onmessage = async (e) => {
       WebAssembly.Module = ModuloContado
       if (play.ccall('ps2_arrancar', 'number', ['string'], [`/disco/${d.fichero.name}`]) !== 0) return fallo(play.UTF8ToString(play._ps2_error()))
       hz = play._ps2_hz() || 60
-      self.postMessage({ tipo: 'listo', ms: Math.round(performance.now() - t0) })
+      self.postMessage({ tipo: 'listo', ms: Math.round(performance.now() - t0), hilos: dosHilos ? 2 : 1 })
       corriendo = true
       inicio = performance.now()
       hechos = 0
       medida = nuevaMedida()
-      programar()
+      if (dosHilos) bombear()
+      else programar()
     } else if (d.tipo === 'mando') {
       play?._ps2_mando(d.botones, d.ejes[0], d.ejes[1], d.ejes[2], d.ejes[3])
     } else if (d.tipo === 'pausa') {
-      corriendo = false
+      if (dosHilos) play?._ps2_pausa(1)
+      else corriendo = false
     } else if (d.tipo === 'seguir') {
-      if (!corriendo && play) {
+      if (dosHilos) play?._ps2_pausa(0)
+      else if (!corriendo && play) {
         corriendo = true
         inicio = performance.now()
         hechos = 0
         programar()
       }
     } else if (d.tipo === 'lineas') {
-      self.postMessage({ tipo: 'lineas', lineas: [...lineas.slice(-40), ...avisosPlay()] })
+      self.postMessage({ tipo: 'lineas', lineas: [...lineas.slice(-40), ...avisosPlay(), ...llamadasPorFuncion()] })
     }
   } catch (error) {
     fallo(String(error && error.message ? error.message : error))

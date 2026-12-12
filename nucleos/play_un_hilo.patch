@@ -15,32 +15,292 @@ index 6d91e5f..2c8b63c 100644
  #endif
  }
 diff --git a/Source/MailBox.cpp b/Source/MailBox.cpp
-index b9c9498..aedac48 100644
+index b9c9498..c3e9a37 100644
 --- a/Source/MailBox.cpp
 +++ b/Source/MailBox.cpp
-@@ -28,6 +28,11 @@ void CMailBox::FlushCalls()
- 
- void CMailBox::SendCall(const FunctionType& function, bool waitForCompletion)
- {
+@@ -1,82 +1,93 @@
+-#include "MailBox.h"
+-
+-bool CMailBox::IsPending() const
+-{
+-	return m_calls.size() != 0;
+-}
+-
+-void CMailBox::WaitForCall()
+-{
+-	std::unique_lock callLock(m_callMutex);
+-	while(!IsPending())
+-	{
+-		m_waitCondition.wait(callLock);
+-	}
+-}
+-
+-void CMailBox::WaitForCall(unsigned int timeOut)
+-{
+-	std::unique_lock callLock(m_callMutex);
+-	if(IsPending()) return;
+-	m_waitCondition.wait_for(callLock, std::chrono::milliseconds(timeOut));
+-}
+-
+-void CMailBox::FlushCalls()
+-{
+-	SendCall([]() {}, true);
+-}
+-
+-void CMailBox::SendCall(const FunctionType& function, bool waitForCompletion)
+-{
+-	std::future<void> future;
+-
+-	{
+-		MESSAGE message;
+-		message.function = function;
+-
+-		if(waitForCompletion)
+-		{
+-			message.promise = std::make_unique<std::promise<void>>();
+-			future = message.promise->get_future();
+-		}
+-
+-		std::lock_guard callLock(m_callMutex);
+-		m_calls.push_back(std::move(message));
+-	}
+-
+-	m_waitCondition.notify_all();
+-
+-	if(waitForCompletion)
+-	{
+-		future.wait();
+-	}
+-}
+-
+-void CMailBox::SendCall(FunctionType&& function)
+-{
+-	{
+-		MESSAGE message;
+-		message.function = std::move(function);
+-
+-		std::lock_guard callLock(m_callMutex);
+-		m_calls.push_back(std::move(message));
+-	}
+-
+-	m_waitCondition.notify_all();
+-}
+-
+-void CMailBox::ReceiveCall()
+-{
+-	MESSAGE message;
+-	{
+-		std::lock_guard callLock(m_callMutex);
+-		if(!IsPending()) return;
+-		message = std::move(m_calls.front());
+-		m_calls.pop_front();
+-	}
+-	message.function();
+-	if(message.promise)
+-	{
+-		message.promise->set_value();
+-	}
+-}
++#include "MailBox.h"
++
++bool CMailBox::IsPending() const
++{
++	return m_calls.size() != 0;
++}
++
++void CMailBox::WaitForCall()
++{
++	std::unique_lock callLock(m_callMutex);
++	while(!IsPending())
++	{
++		m_waitCondition.wait(callLock);
++	}
++}
++
++void CMailBox::WaitForCall(unsigned int timeOut)
++{
++	std::unique_lock callLock(m_callMutex);
++	if(IsPending()) return;
++	m_waitCondition.wait_for(callLock, std::chrono::milliseconds(timeOut));
++}
++
++void CMailBox::FlushCalls()
++{
++	SendCall([]() {}, true);
++}
++
++void CMailBox::SendCall(const FunctionType& function, bool waitForCompletion)
++{
++	if(m_immediate)
++	{
++		//Single-threaded build: the call runs on the caller's thread.
++		function();
++		return;
++	}
++	std::future<void> future;
++
++	{
++		MESSAGE message;
++		message.function = function;
++
++		if(waitForCompletion)
++		{
++			message.promise = std::make_unique<std::promise<void>>();
++			future = message.promise->get_future();
++		}
++
++		std::lock_guard callLock(m_callMutex);
++		m_calls.push_back(std::move(message));
++	}
++
++	m_waitCondition.notify_all();
++
++	if(waitForCompletion)
++	{
++		future.wait();
++	}
++}
++
++void CMailBox::SendCall(FunctionType&& function)
++{
++	if(m_immediate)
++	{
++		function();
++		return;
++	}
++	{
++		MESSAGE message;
++		message.function = std::move(function);
++
++		std::lock_guard callLock(m_callMutex);
++		m_calls.push_back(std::move(message));
++	}
++
++	m_waitCondition.notify_all();
++}
++
++void CMailBox::ReceiveCall()
++{
++	MESSAGE message;
++	{
++		std::lock_guard callLock(m_callMutex);
++		if(!IsPending()) return;
++		message = std::move(m_calls.front());
++		m_calls.pop_front();
++	}
++	message.function();
++	if(message.promise)
++	{
++		message.promise->set_value();
++	}
++}
+diff --git a/Source/MailBox.h b/Source/MailBox.h
+index 7c2057f..e06adcc 100644
+--- a/Source/MailBox.h
++++ b/Source/MailBox.h
+@@ -1,45 +1,57 @@
+-#pragma once
+-
+-#include <functional>
+-#include <deque>
+-#include <mutex>
+-#include <condition_variable>
+-#include <future>
+-
+-class CMailBox
+-{
+-public:
+-	virtual ~CMailBox() = default;
+-
+-	typedef std::function<void()> FunctionType;
+-
+-	void SendCall(const FunctionType&, bool = false);
+-	void SendCall(FunctionType&&);
+-	void FlushCalls();
+-
+-	bool IsPending() const;
+-	void ReceiveCall();
+-	void WaitForCall();
+-	void WaitForCall(unsigned int);
+-
+-private:
+-	struct MESSAGE
+-	{
+-		MESSAGE() = default;
+-
+-		MESSAGE(MESSAGE&&) = default;
+-		MESSAGE(const MESSAGE&) = delete;
+-
+-		MESSAGE& operator=(MESSAGE&&) = default;
+-		MESSAGE& operator=(const MESSAGE&) = delete;
+-
+-		FunctionType function;
+-		std::unique_ptr<std::promise<void>> promise;
+-	};
+-
+-	typedef std::deque<MESSAGE> FunctionCallQueue;
+-
+-	FunctionCallQueue m_calls;
+-	std::mutex m_callMutex;
+-	std::condition_variable m_waitCondition;
+-};
++#pragma once
++
++#include <functional>
++#include <deque>
++#include <mutex>
++#include <condition_variable>
++#include <future>
++
++class CMailBox
++{
++public:
++	virtual ~CMailBox() = default;
++
++	typedef std::function<void()> FunctionType;
++
++	void SendCall(const FunctionType&, bool = false);
++	void SendCall(FunctionType&&);
++	void FlushCalls();
++
++	bool IsPending() const;
++	void ReceiveCall();
++	void WaitForCall();
++	void WaitForCall(unsigned int);
++
++	//PuchiEmulator: a mailbox can run its calls on the caller's thread (single-threaded build)
++	void SetImmediate(bool immediate)
++	{
++		m_immediate = immediate;
++	}
++
++private:
 +#ifdef PLAY_SINGLE_THREAD
-+	//Single-threaded build: everything runs on the caller's thread.
-+	function();
-+	return;
++	bool m_immediate = true;
++#else
++	bool m_immediate = false;
 +#endif
- 	std::future<void> future;
- 
- 	{
-@@ -54,6 +59,10 @@ void CMailBox::SendCall(const FunctionType& function, bool waitForCompletion)
- 
- void CMailBox::SendCall(FunctionType&& function)
- {
-+#ifdef PLAY_SINGLE_THREAD
-+	function();
-+	return;
-+#endif
- 	{
- 		MESSAGE message;
- 		message.function = std::move(function);
++
++	struct MESSAGE
++	{
++		MESSAGE() = default;
++
++		MESSAGE(MESSAGE&&) = default;
++		MESSAGE(const MESSAGE&) = delete;
++
++		MESSAGE& operator=(MESSAGE&&) = default;
++		MESSAGE& operator=(const MESSAGE&) = delete;
++
++		FunctionType function;
++		std::unique_ptr<std::promise<void>> promise;
++	};
++
++	typedef std::deque<MESSAGE> FunctionCallQueue;
++
++	FunctionCallQueue m_calls;
++	std::mutex m_callMutex;
++	std::condition_variable m_waitCondition;
++};
 diff --git a/Source/PS2VM.cpp b/Source/PS2VM.cpp
 index 5c8ded9..6d248f1 100644
 --- a/Source/PS2VM.cpp
@@ -125,14 +385,16 @@ index c4f8be0..fca9078 100644
  	void StepEe();
  	void StepIop();
 diff --git a/Source/gs/GSHandler.cpp b/Source/gs/GSHandler.cpp
-index 57e58ba..c04f79e 100644
+index 57e58ba..a05417b 100644
 --- a/Source/gs/GSHandler.cpp
 +++ b/Source/gs/GSHandler.cpp
-@@ -60,7 +60,11 @@
+@@ -60,7 +60,13 @@
  #define LOG_NAME ("gs")
  
  CGSHandler::CGSHandler(bool gsThreaded)
-+#ifdef PLAY_SINGLE_THREAD
++#if defined(PLAY_SINGLE_THREAD) && defined(PUCHI_GS_EXTERNAL)
++    : m_gsThreaded(true) //PuchiEmulator: GS calls are queued and run by the thread that owns WebGL (PumpCalls)
++#elif defined(PLAY_SINGLE_THREAD)
 +    : m_gsThreaded(false) //Single-threaded build: GS work runs inline on the emulation thread
 +#else
      : m_gsThreaded(gsThreaded)
@@ -140,7 +402,66 @@ index 57e58ba..c04f79e 100644
  {
  	RegisterPreferences();
  
-@@ -2183,6 +2187,12 @@ void CGSHandler::ThreadProc()
+@@ -100,18 +106,28 @@ CGSHandler::CGSHandler(bool gsThreaded)
+ 	m_transferReadHandlers[PSMZ24] = &CGSHandler::TransferReadHandler24<CGsPixelFormats::STORAGEPSMZ32>;
+ 	m_transferReadHandlers[PSMZ16S] = &CGSHandler::TransferReadHandlerGeneric<CGsPixelFormats::STORAGEPSMZ16S>;
+ 
++#ifdef PUCHI_GS_EXTERNAL
++	m_mailBox.SetImmediate(false);
++#endif
++
+ 	ResetBase();
+ 
++#ifndef PUCHI_GS_EXTERNAL
+ 	if(m_gsThreaded)
+ 	{
+ 		m_thread = std::thread([&]() { ThreadProc(); });
+ 		Framework::ThreadUtils::SetThreadName(m_thread, "GS Thread");
+ 	}
++#endif
+ }
+ 
+ CGSHandler::~CGSHandler()
+ {
++#ifdef PUCHI_GS_EXTERNAL
++	if(false)
++#else
+ 	if(m_gsThreaded)
++#endif
+ 	{
+ 		SendGSCall([this]() { m_threadDone = true; });
+ 		m_thread.join();
+@@ -2171,6 +2187,29 @@ void CGSHandler::WriteToDelayedRegister(uint32 address, uint32 value, DELAYED_RE
+ 	}
+ }
+ 
++#ifdef PUCHI_GS_EXTERNAL
++//PuchiEmulator: runs the pending GS calls on the calling thread (the one that owns the WebGL context).
++//Returns true as soon as a frame has been flipped, so that the caller can yield and the browser shows it.
++bool CGSHandler::PumpCalls()
++{
++	while(m_mailBox.IsPending())
++	{
++		m_mailBox.ReceiveCall();
++		if(m_flipped)
++		{
++			m_flipped = false;
++			return true;
++		}
++	}
++	return false;
++}
++
++void CGSHandler::WaitForCalls(unsigned int timeOut)
++{
++	m_mailBox.WaitForCall(timeOut);
++}
++#endif
++
+ void CGSHandler::ThreadProc()
+ {
+ 	while(!m_threadDone)
+@@ -2183,6 +2222,12 @@ void CGSHandler::ThreadProc()
  	}
  }
  
@@ -153,7 +474,7 @@ index 57e58ba..c04f79e 100644
  void CGSHandler::SendGSCall(const CMailBox::FunctionType& function, bool waitForCompletion, bool forceWaitForCompletion)
  {
  	if(!m_gsThreaded)
-@@ -2190,12 +2200,24 @@ void CGSHandler::SendGSCall(const CMailBox::FunctionType& function, bool waitFor
+@@ -2190,12 +2235,24 @@ void CGSHandler::SendGSCall(const CMailBox::FunctionType& function, bool waitFor
  		waitForCompletion = false;
  	}
  	waitForCompletion |= forceWaitForCompletion;
@@ -170,14 +491,29 @@ index 57e58ba..c04f79e 100644
  {
 +#ifdef PLAY_SINGLE_THREAD
 +	double start = emscripten_get_now();
-+	m_mailBox.SendCall(std::move(function));
+ 	m_mailBox.SendCall(std::move(function));
 +	g_puchiMsGs += emscripten_get_now() - start;
 +#else
- 	m_mailBox.SendCall(std::move(function));
++	m_mailBox.SendCall(std::move(function));
 +#endif
  }
  
  void CGSHandler::ProcessSingleFrame()
+diff --git a/Source/gs/GSHandler.h b/Source/gs/GSHandler.h
+index 66bfe59..67e952b 100644
+--- a/Source/gs/GSHandler.h
++++ b/Source/gs/GSHandler.h
+@@ -827,6 +827,10 @@ public:
+ 	void SetIntc(CINTC*);
+ 	void Reset();
+ 	virtual void SetPresentationParams(const PRESENTATION_PARAMS&);
++#ifdef PUCHI_GS_EXTERNAL
++	bool PumpCalls();
++	void WaitForCalls(unsigned int);
++#endif
+ 	PRESENTATION_VIEWPORT GetPresentationViewport() const;
+ 
+ 	virtual void SaveState(Framework::CZipArchiveWriter&);
 diff --git a/Source/ui_js/CMakeLists.txt b/Source/ui_js/CMakeLists.txt
 index cf3518e..3388db5 100644
 --- a/Source/ui_js/CMakeLists.txt

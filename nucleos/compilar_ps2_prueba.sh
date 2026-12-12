@@ -2,7 +2,9 @@
 # Compila las pruebas de PlayStation 2 y las deja en public/pruebas/ps2:
 # - play.js y play.wasm: Play! en un solo hilo y sin GS, que mide el EE con programas propios (v0.56.0);
 # - play2.js y play2.wasm: Play! completo en un solo hilo, con la GS en WebGL 2, el sonido y el mando,
-#   para jugar un disco del usuario en la página de juego (fase 1, v0.57.0).
+#   para jugar un disco del usuario en la página de juego (fase 1, v0.57.0);
+# - play2h.js y play2h.wasm: lo mismo con el procesador de la consola en un hilo de Emscripten y la GS en
+#   el del Worker (v0.58.0), que necesita la página aislada (SharedArrayBuffer).
 #
 # Requisitos: Emscripten 4.0.10 activado, git, cmake, ninja, llvm-mc y ld.lld (programas de prueba).
 # Uso: nucleos/compilar_ps2_prueba.sh   (PLAY=<carpeta> para usar una copia de Play! ya descargada)
@@ -50,6 +52,14 @@ emcmake cmake -G Ninja -DPLAY_SINGLE_THREAD=ON -DCMAKE_BUILD_TYPE=Release -DPLAY
 cmake --build "$TRABAJO/ps2" >/dev/null
 cp "$TRABAJO/ps2/play2.js" "$TRABAJO/ps2/play2.wasm" "$SALIDA/"
 echo "Listo: public/pruebas/ps2/play2.js y play2.wasm ($(du -h "$SALIDA/play2.wasm" | cut -f1))"
+
+# Con dos hilos (-pthread en todo Play!)
+rm -rf "$TRABAJO/ps2h"
+emcmake cmake -G Ninja -DPLAY_SINGLE_THREAD=ON -DPUCHI_HILOS=ON -DCMAKE_BUILD_TYPE=Release -DPLAY_ROOT="$PLAY" \
+	-S "$RAIZ/nucleos/ps2" -B "$TRABAJO/ps2h" >/dev/null
+cmake --build "$TRABAJO/ps2h" >/dev/null
+cp "$TRABAJO/ps2h/play2h.js" "$TRABAJO/ps2h/play2h.wasm" "$SALIDA/"
+echo "Listo: public/pruebas/ps2/play2h.js y play2h.wasm ($(du -h "$SALIDA/play2h.wasm" | cut -f1))"
 
 # Licencias de Play! y de las bibliotecas que van dentro de play.wasm
 {

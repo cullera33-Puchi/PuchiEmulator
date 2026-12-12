@@ -1,12 +1,22 @@
-// PlayStation 2 (en pruebas): Play! en un solo hilo para un Worker del navegador. La GS dibuja con
-// WebGL 2 en el OffscreenCanvas que la página deja en specialHTMLTargets['!lienzo']; el disco se lee
-// por su ruta (el Worker lo monta con WORKERFS, sin copiarlo); el sonido se guarda aquí y el Worker lo
-// recoge después de cada fotograma; el mando llega como máscara de botones y cuatro ejes.
+// PlayStation 2 (en pruebas): Play! para un Worker del navegador. La GS dibuja con WebGL 2 en el
+// OffscreenCanvas que la página deja en specialHTMLTargets['!lienzo']; el disco se lee por su ruta (el
+// Worker lo monta con WORKERFS, sin copiarlo); el sonido se guarda aquí y el Worker lo recoge; el mando
+// llega como máscara de botones y cuatro ejes.
+//
+// Dos formas de compilarlo (nucleos/compilar_ps2_prueba.sh):
+// - play2 (un hilo): el Worker llama a ps2_fotograma y todo, la GS incluida, va en su hilo.
+// - play2h (dos hilos, PUCHI_GS_EXTERNAL, v0.58.0): el procesador de la consola (EE, IOP, unidades
+//   vectoriales y sonido) va en un hilo de Emscripten con su propio reloj, y la GS se queda en el hilo
+//   del Worker, que es el dueño del contexto de WebGL: ps2_bombear ejecuta lo que la GS tiene pendiente
+//   y vuelve en cuanto hay una imagen nueva, para que el Worker ceda y el navegador la enseñe. Así el
+//   procesador y el dibujo trabajan a la vez. Hace falta SharedArrayBuffer (página aislada).
 #include <cstdio>
 #include <cstring>
 #include <exception>
 #include <string>
 #include <vector>
+#include <atomic>
+#include <mutex>
 #include <emscripten.h>
 #include <emscripten/html5.h>
 #include "PS2VM.h"
@@ -20,8 +30,13 @@
 #include "Jitter_CodeGen_Wasm.h"
 #include "MemoryUtils.h"
 #include "BasicBlock.h"
-// Ruta base de la configuración de Play! (/work, en la memoria del módulo)
+// Ruta base de la configuración de Play! (en la memoria del módulo)
 #include "DefaultAppConfig.h"
+#ifdef PUCHI_GS_EXTERNAL
+#include <pthread.h>
+#include <unistd.h>
+#include <emscripten/threading.h>
+#endif
 
 extern "C" uint32 LWL_Proxy(uint32, uint32, CMIPS*);
 extern "C" uint32 LWR_Proxy(uint32, uint32, CMIPS*);
@@ -62,42 +77,48 @@ protected:
 
 // Mando: botones en el orden de PS2::CControllerInfo (bit 4 = arriba ... bit 19 = R3) y los cuatro ejes
 // de 0 a 255 (128 en el centro). Se pasa a la consola en cada vblank
-static uint32 botones = 0;
-static uint8 ejes[4] = {0x80, 0x80, 0x80, 0x80};
+static std::atomic<uint32> botones{0};
+static std::atomic<uint32> ejes{0x80808080};
 
 class CPH_Puchi : public CPadHandler
 {
 public:
 	void Update(uint8* ram) override
 	{
+		uint32 mascara = botones.load();
+		uint32 e = ejes.load();
 		for(auto* interfaz : m_interfaces)
 		{
 			for(unsigned int i = 0; i < PS2::CControllerInfo::MAX_BUTTONS; i++)
 			{
 				auto boton = static_cast<PS2::CControllerInfo::BUTTON>(i);
 				if(PS2::CControllerInfo::IsAxis(boton))
-					interfaz->SetAxisState(0, boton, ejes[i], ram);
+					interfaz->SetAxisState(0, boton, static_cast<uint8>(e >> (8 * i)), ram);
 				else
-					interfaz->SetButtonState(0, boton, (botones >> i) & 1, ram);
+					interfaz->SetButtonState(0, boton, (mascara >> i) & 1, ram);
 			}
 		}
 	}
 };
 
-// Sonido: lo que manda el SPU2 (estéreo, 16 bits), guardado hasta que el Worker lo recoge
+// Sonido: lo que manda el SPU2 (estéreo, 16 bits), guardado hasta que el Worker lo recoge. Con dos hilos,
+// lo escribe el del procesador y lo lee el del Worker
 static std::vector<int16> sonido;
-static unsigned int frecuencia = 44100;
+static std::mutex mutexSonido;
+static std::atomic<unsigned int> frecuencia{44100};
 
 class CSH_Puchi : public CSoundHandler
 {
 public:
 	void Reset() override
 	{
+		std::lock_guard bloqueo(mutexSonido);
 		sonido.clear();
 	}
 	void Write(int16* muestras, unsigned int cuantas, unsigned int hz) override
 	{
 		frecuencia = hz;
+		std::lock_guard bloqueo(mutexSonido);
 		// Como mucho un segundo guardado: si nadie lo recoge, se descarta lo más viejo
 		if(sonido.size() > hz * 2) sonido.erase(sonido.begin(), sonido.begin() + cuantas);
 		sonido.insert(sonido.end(), muestras, muestras + cuantas);
@@ -114,10 +135,13 @@ public:
 static CPs2VmPuchi* maquina = nullptr;
 static EMSCRIPTEN_WEBGL_CONTEXT_HANDLE contexto = 0;
 static CGSHandler::NewFrameEvent::Connection conexionImagen;
+static std::atomic<CGSHandler*> gs{nullptr};
+static int anchoLienzo = 640;
+static int altoLienzo = 480;
 static uint32 imagenes = 0;
 static uint32 dibujos = 0;
 static std::string ultimoError;
-// Tiempo de la GS (dibujo y transferencias a su memoria), que mide el parche en CGSHandler::SendGSCall
+// Tiempo de la GS en un hilo, que mide el parche en CGSHandler::SendGSCall
 extern double g_puchiMsGs;
 
 static int fallo(const char* donde, const std::exception& ex)
@@ -132,58 +156,73 @@ int main()
 	return 0;
 }
 
-// Crea la consola y su contexto de WebGL 2 sobre el lienzo (ancho y alto en puntos de la imagen)
-extern "C" EMSCRIPTEN_KEEPALIVE int ps2_iniciar(int ancho, int alto)
+static bool crearContexto()
 {
-	try
-	{
-		EmscriptenWebGLContextAttributes a;
-		emscripten_webgl_init_context_attributes(&a);
-		a.majorVersion = 2;
-		a.minorVersion = 0;
-		a.alpha = false;
-		a.antialias = false;
-		a.depth = true;
-		a.stencil = false;
-		a.preserveDrawingBuffer = false;
-		contexto = emscripten_webgl_create_context("!lienzo", &a);
-		if(contexto <= 0)
-		{
-			ultimoError = "sin WebGL 2";
-			return 2;
-		}
-		emscripten_webgl_make_context_current(contexto);
-		maquina = new CPs2VmPuchi();
-		maquina->Initialize();
-		maquina->CreateGSHandler(CGSH_OpenGLJs::GetFactoryFunction(contexto));
-		CGSHandler::PRESENTATION_PARAMS p;
-		p.mode = CGSHandler::PRESENTATION_MODE_FIT;
-		p.windowWidth = ancho;
-		p.windowHeight = alto;
-		maquina->m_ee->m_gs->SetPresentationParams(p);
-		maquina->CreatePadHandler([]() { return new CPH_Puchi(); });
-		maquina->CreateSoundHandler([]() { return new CSH_Puchi(); });
-		conexionImagen = maquina->m_ee->m_gs->OnNewFrame.Connect([](uint32 llamadas) {
-			imagenes++;
-			dibujos += llamadas;
-		});
-		return 0;
-	}
-	catch(const std::exception& ex)
-	{
-		return fallo("ps2_iniciar", ex);
-	}
+	EmscriptenWebGLContextAttributes a;
+	emscripten_webgl_init_context_attributes(&a);
+	a.majorVersion = 2;
+	a.minorVersion = 0;
+	a.alpha = false;
+	a.antialias = false;
+	a.depth = true;
+	a.stencil = false;
+	a.preserveDrawingBuffer = false;
+	contexto = emscripten_webgl_create_context("!lienzo", &a);
+	if(contexto <= 0) return false;
+	emscripten_webgl_make_context_current(contexto);
+	return true;
 }
 
-// Arranca el disco (ISO, CHD, CSO o CUE) desde su ruta en el sistema de ficheros del módulo
+// Crea la máquina con su GS, su mando y su sonido, y arranca el disco (en el hilo que la va a mover)
+static void crearMaquina(const std::string& ruta)
+{
+	maquina = new CPs2VmPuchi();
+	maquina->Initialize();
+	auto fabrica = CGSH_OpenGLJs::GetFactoryFunction(contexto);
+	maquina->CreateGSHandler([fabrica]() {
+		auto* g = fabrica();
+		gs = g;
+		return g;
+	});
+	CGSHandler::PRESENTATION_PARAMS p;
+	p.mode = CGSHandler::PRESENTATION_MODE_FIT;
+	p.windowWidth = anchoLienzo;
+	p.windowHeight = altoLienzo;
+	maquina->m_ee->m_gs->SetPresentationParams(p);
+	maquina->CreatePadHandler([]() { return new CPH_Puchi(); });
+	maquina->CreateSoundHandler([]() { return new CSH_Puchi(); });
+	// Las imágenes terminadas se cuentan en el hilo que ejecuta la GS
+	conexionImagen = maquina->m_ee->m_gs->OnNewFrame.Connect([](uint32 llamadas) {
+		imagenes++;
+		dibujos += llamadas;
+	});
+	CAppConfig::GetInstance().SetPreferencePath(PREF_PS2_CDROM0_PATH, ruta);
+	maquina->Reset();
+	maquina->m_ee->m_os->BootFromCDROM();
+	maquina->Resume();
+}
+
+// Crea el contexto de WebGL 2 sobre el lienzo (ancho y alto en puntos de la imagen)
+extern "C" EMSCRIPTEN_KEEPALIVE int ps2_iniciar(int ancho, int alto)
+{
+	anchoLienzo = ancho;
+	altoLienzo = alto;
+	if(!crearContexto())
+	{
+		ultimoError = "sin WebGL 2";
+		return 2;
+	}
+	return 0;
+}
+
+#ifndef PUCHI_GS_EXTERNAL
+
+// Un hilo: arranca el disco (ISO, CHD, CSO o CUE) desde su ruta en el sistema de ficheros del módulo
 extern "C" EMSCRIPTEN_KEEPALIVE int ps2_arrancar(const char* ruta)
 {
 	try
 	{
-		CAppConfig::GetInstance().SetPreferencePath(PREF_PS2_CDROM0_PATH, ruta);
-		maquina->Reset();
-		maquina->m_ee->m_os->BootFromCDROM();
-		maquina->Resume();
+		crearMaquina(ruta);
 		return 0;
 	}
 	catch(const std::exception& ex)
@@ -206,28 +245,175 @@ extern "C" EMSCRIPTEN_KEEPALIVE int ps2_fotograma()
 	}
 }
 
+#else
+
+// Dos hilos: el del procesador de la consola
+static std::string rutaDisco;
+static std::atomic<int> estado{0}; // 0 arrancando, 1 en marcha, 2 parado por un fallo
+static std::atomic<bool> enPausa{false};
+static std::atomic<uint32> vblanks{0};
+static std::atomic<uint32> usProcesador{0};
+static std::atomic<uint32> usPeor{0};
+static std::atomic<uint32> perdidos{0};
+static double msGsBomba = 0;
+
+static void* hiloProcesador(void*)
+{
+	try
+	{
+		crearMaquina(rutaDisco);
+		estado = 1;
+		double inicio = emscripten_get_now();
+		uint64 hechos = 0;
+		while(true)
+		{
+			if(enPausa)
+			{
+				usleep(20000);
+				inicio = emscripten_get_now();
+				hechos = 0;
+				continue;
+			}
+			uint32 hz = maquina->m_ee->m_gs->GetCrtFrameRate();
+			double intervalo = 1000.0 / (hz ? hz : 60);
+			double ahora = emscripten_get_now();
+			int64 toca = static_cast<int64>((ahora - inicio) / intervalo) - static_cast<int64>(hechos);
+			if(toca <= 0)
+			{
+				// Hasta el siguiente fotograma
+				double espera = inicio + (hechos + 1) * intervalo - ahora;
+				usleep(static_cast<useconds_t>(std::max(espera, 0.1) * 1000.0));
+				continue;
+			}
+			// Como mucho 2 seguidos; si va más atrasado, se salta el tiempo
+			if(toca > 2)
+			{
+				perdidos += static_cast<uint32>(toca - 2);
+				hechos += toca - 2;
+				toca = 2;
+			}
+			for(int i = 0; i < toca; i++)
+			{
+				double t0 = emscripten_get_now();
+				maquina->RunFrame();
+				uint32 us = static_cast<uint32>((emscripten_get_now() - t0) * 1000.0);
+				usProcesador += us;
+				if(us > usPeor) usPeor = us;
+				vblanks++;
+				hechos++;
+			}
+		}
+	}
+	catch(const std::exception& ex)
+	{
+		ultimoError = std::string("procesador: ") + ex.what();
+		printf("%s\n", ultimoError.c_str());
+		estado = 2;
+	}
+	return nullptr;
+}
+
+// Arranca el hilo del procesador con el disco; la GS se atiende con ps2_bombear
+extern "C" EMSCRIPTEN_KEEPALIVE int ps2_arrancar(const char* ruta)
+{
+	rutaDisco = ruta;
+	pthread_attr_t atributos;
+	pthread_attr_init(&atributos);
+	pthread_attr_setstacksize(&atributos, 8 * 1024 * 1024);
+	pthread_t hilo;
+	int r = pthread_create(&hilo, &atributos, hiloProcesador, nullptr);
+	pthread_attr_destroy(&atributos);
+	if(r != 0)
+	{
+		ultimoError = "no se pudo crear el hilo del procesador";
+		return 3;
+	}
+	pthread_detach(hilo);
+	return 0;
+}
+
+// Ejecuta lo que la GS tiene pendiente (y las llamadas al sistema de ficheros que manda el otro hilo)
+// durante como mucho maxMs. Devuelve 1 si hay una imagen nueva (el Worker cede para enseñarla), 0 si no,
+// y -1 si el procesador se ha parado por un fallo
+extern "C" EMSCRIPTEN_KEEPALIVE int ps2_bombear(double maxMs)
+{
+	double inicio = emscripten_get_now();
+	try
+	{
+		while(true)
+		{
+			emscripten_main_thread_process_queued_calls();
+			if(estado == 2) return -1;
+			CGSHandler* g = gs;
+			if(g)
+			{
+				double t0 = emscripten_get_now();
+				bool imagen = g->PumpCalls();
+				msGsBomba += emscripten_get_now() - t0;
+				if(imagen) return 1;
+			}
+			if(emscripten_get_now() - inicio >= maxMs) return 0;
+			if(g)
+				g->WaitForCalls(1);
+			else
+				usleep(500);
+		}
+	}
+	catch(const std::exception& ex)
+	{
+		fallo("GS", ex);
+		estado = 2;
+		return -1;
+	}
+}
+
+extern "C" EMSCRIPTEN_KEEPALIVE int ps2_estado()
+{
+	return estado;
+}
+
+extern "C" EMSCRIPTEN_KEEPALIVE void ps2_pausa(int pausa)
+{
+	enPausa = pausa != 0;
+}
+
+// Medidas desde la última vez: fotogramas de la consola, ms del procesador, el peor y los perdidos
+extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_fotogramas()
+{
+	return vblanks.exchange(0);
+}
+
+extern "C" EMSCRIPTEN_KEEPALIVE double ps2_ms_procesador()
+{
+	return usProcesador.exchange(0) / 1000.0;
+}
+
+extern "C" EMSCRIPTEN_KEEPALIVE double ps2_peor_procesador()
+{
+	return usPeor.exchange(0) / 1000.0;
+}
+
+extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_perdidos()
+{
+	return perdidos.exchange(0);
+}
+
+#endif
+
 extern "C" EMSCRIPTEN_KEEPALIVE void ps2_mando(uint32 mascara, int lx, int ly, int rx, int ry)
 {
 	botones = mascara;
-	ejes[0] = static_cast<uint8>(lx);
-	ejes[1] = static_cast<uint8>(ly);
-	ejes[2] = static_cast<uint8>(rx);
-	ejes[3] = static_cast<uint8>(ry);
+	ejes = (static_cast<uint32>(ry & 0xFF) << 24) | (static_cast<uint32>(rx & 0xFF) << 16) | (static_cast<uint32>(ly & 0xFF) << 8) | static_cast<uint32>(lx & 0xFF);
 }
 
-extern "C" EMSCRIPTEN_KEEPALIVE int16* ps2_audio()
+// Copia el sonido pendiente (como mucho max valores de 16 bits) y lo quita; devuelve cuántos
+extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_audio_copiar(int16* destino, uint32 max)
 {
-	return sonido.data();
-}
-
-extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_audio_muestras()
-{
-	return static_cast<uint32>(sonido.size());
-}
-
-extern "C" EMSCRIPTEN_KEEPALIVE void ps2_audio_vaciar()
-{
-	sonido.clear();
+	std::lock_guard bloqueo(mutexSonido);
+	uint32 n = std::min<uint32>(static_cast<uint32>(sonido.size()), max);
+	if(n) memcpy(destino, sonido.data(), n * sizeof(int16));
+	sonido.erase(sonido.begin(), sonido.begin() + n);
+	return n;
 }
 
 extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_frecuencia()
@@ -238,10 +424,11 @@ extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_frecuencia()
 // Imágenes por segundo de la consola: 50 en PAL, 60 en NTSC
 extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_hz()
 {
-	return maquina && maquina->m_ee->m_gs ? maquina->m_ee->m_gs->GetCrtFrameRate() : 60;
+	CGSHandler* g = gs;
+	return g ? g->GetCrtFrameRate() : 60;
 }
 
-// Imágenes que ha terminado el juego (las que dibuja de verdad) y llamadas de dibujo, desde la última vez
+// Imágenes que ha terminado la GS y llamadas de dibujo, desde la última vez
 extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_imagenes()
 {
 	uint32 n = imagenes;
@@ -259,15 +446,21 @@ extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_dibujos()
 // Tamaño de la imagen de la consola: ancho en los 16 bits de arriba, alto en los de abajo
 extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_tamano()
 {
-	if(!maquina || !maquina->m_ee->m_gs) return 0;
-	return (maquina->m_ee->m_gs->GetCrtWidth() << 16) | (maquina->m_ee->m_gs->GetCrtHeight() & 0xFFFF);
+	CGSHandler* g = gs;
+	if(!g) return 0;
+	return (g->GetCrtWidth() << 16) | (g->GetCrtHeight() & 0xFFFF);
 }
 
 // ms de trabajo de la GS desde la última vez
 extern "C" EMSCRIPTEN_KEEPALIVE double ps2_ms_gs()
 {
+#ifdef PUCHI_GS_EXTERNAL
+	double ms = msGsBomba;
+	msGsBomba = 0;
+#else
 	double ms = g_puchiMsGs;
 	g_puchiMsGs = 0;
+#endif
 	return ms;
 }
 

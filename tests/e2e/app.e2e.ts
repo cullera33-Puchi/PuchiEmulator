@@ -3650,15 +3650,23 @@ test('PlayStation 2, fase 1: la página de juego arranca un disco con Play! comp
       return Array.from(g.getImageData(img.width >> 1, img.height >> 1, 1, 1).data.slice(0, 3))
     }, png)
   }
-  for (const disco of ['prueba-ps2.iso', 'prueba-ps2.chd']) {
+  // ISO con lo de por defecto (dos hilos y filtro de WebGL, v0.58.0); CHD con un hilo y sin filtro
+  for (const [disco, dosHilos] of [['prueba-ps2.iso', true], ['prueba-ps2.chd', false]] as const) {
     await page.goto('/pruebas/ps2/juego.html')
+    // La primera vez registra su service worker (página aislada) y se recarga sola
+    await expect.poll(() => page.evaluate(() => crossOriginIsolated), { timeout: 15_000 }).toBe(true)
+    await expect(page.locator('#hilos')).toBeChecked()
+    await expect(page.locator('#filtro')).toBeChecked()
+    if (!dosHilos) {
+      await page.locator('#hilos').uncheck()
+      await page.locator('#filtro').uncheck()
+    }
     await page.locator('#elegir').click()
     await page.setInputFiles('#fichero', rom(disco))
     // El programa de prueba pinta un cuadrado verde en el centro, a 60 imágenes por segundo
     // Arriba, la velocidad, los ms de la GS, los dibujos y las llamadas a WebGL por imagen (v0.57.1)
-    await expect(page.locator('#medidas')).toContainText('2 dibujos', { timeout: 20_000 })
-    await expect(page.locator('#medidas')).toContainText('(GS ')
-    await expect(page.locator('#medidas')).toContainText('WebGL')
+    await expect(page.locator('#medidas')).toContainText('dibujos ', { timeout: 20_000 })
+    await expect(page.locator('#medidas')).toContainText(dosHilos ? 'CPU ' : '(GS ')
     await expect(page.locator('#medidas')).toHaveText(/^(9[5-9]|10\d) %/, { timeout: 10_000 })
     await expect.poll(centro, { timeout: 10_000 }).toEqual([0, 255, 0])
   }
@@ -3673,6 +3681,8 @@ test('PlayStation 2, fase 1: la página de juego arranca un disco con Play! comp
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain('Juego de PlayStation 2 (prueba, fase 1)')
   const texto = await page.evaluate(() => navigator.clipboard.readText())
   expect(texto).toContain('Disco: chd')
+  expect(texto).toContain('un hilo (los ms son del fotograma entero, con la GS); filtro de WebGL: no')
+  expect(texto).toContain('(0 evitadas)')
   // Al menos un segundo a buena velocidad (en GitHub, el primero suele quedarse en el 95 %)
   expect(texto).toMatch(/\| (9\d|10\d) % \|/)
   expect(texto).not.toContain('Play! se paró')
@@ -3681,4 +3691,39 @@ test('PlayStation 2, fase 1: la página de juego arranca un disco con Play! comp
   expect(texto).toContain('[gs.log]')
   // Unas 44.100 muestras de sonido por segundo
   expect(texto).toMatch(/\| 4\d\.\d{3} \|/)
+})
+
+test('PlayStation 2: con dos hilos y el filtro de WebGL, el disco de carga (1.500 dibujos por imagen) se ve bien con muchas menos llamadas (v0.58.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(90_000)
+  await page.goto('/pruebas/ps2/juego.html')
+  await expect.poll(() => page.evaluate(() => crossOriginIsolated), { timeout: 15_000 }).toBe(true)
+  await page.locator('#elegir').click()
+  await page.setInputFiles('#fichero', rom('prueba-ps2-carga.iso'))
+  await expect(page.locator('#medidas')).toContainText(/dibujos 1[45]\d\d/, { timeout: 20_000 })
+  // El cuadrado verde del centro, encima de los 1.500 sprites, se sigue viendo
+  const png = (await page.locator('#lienzo').screenshot()).toString('base64')
+  const centro = await page.evaluate(async (datos) => {
+    const img = new Image()
+    img.src = `data:image/png;base64,${datos}`
+    await img.decode()
+    const c = document.createElement('canvas')
+    c.width = img.width
+    c.height = img.height
+    const g = c.getContext('2d')!
+    g.drawImage(img, 0, 0)
+    return Array.from(g.getImageData(img.width >> 1, img.height >> 1, 1, 1).data.slice(0, 3))
+  }, png)
+  expect(centro).toEqual([0, 255, 0])
+  await page.waitForTimeout(3500)
+  await page.locator('#salir').click()
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  await page.locator('#copiar-inicio').click()
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain('dos hilos')
+  const texto = await page.evaluate(() => navigator.clipboard.readText())
+  // Sin filtro serían unas 20 llamadas por dibujo; con él, unas 3 (en la media, menos de 8.000 por imagen)
+  const llamadas = Number(/(\d+(?:\.\d+)?) llamadas a WebGL por imagen/.exec(texto)?.[1].replace('.', ''))
+  const evitadas = Number(/\((\d+(?:\.\d+)?) evitadas\)/.exec(texto)?.[1].replace('.', ''))
+  expect(llamadas).toBeLessThan(8000)
+  expect(evitadas).toBeGreaterThan(15000)
 })

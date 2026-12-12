@@ -11,6 +11,8 @@ let nodo = null
 let sonido = { cortes: 0, colaMs: 0 }
 let disco = null
 let msArranque = 0
+let hilos = 1
+let filtro = true
 const medidas = []
 let error = ''
 let lineasPlay = []
@@ -153,6 +155,7 @@ function empezar(fichero) {
     const d = e.data
     if (d.tipo === 'listo') {
       msArranque = Math.round(performance.now() - t0)
+      hilos = d.hilos
       $('aviso').textContent = ''
     } else if (d.tipo === 'sonido') {
       nodo?.port.postMessage({ sonido: d.sonido, frecuencia: d.frecuencia }, [d.sonido.buffer])
@@ -162,7 +165,9 @@ function empezar(fichero) {
       medidas.push(d)
       if (medidas.length > 600) medidas.shift()
       const velocidad = (100 * d.fotogramasSeg) / d.hz
-      $('medidas').textContent = `${es(velocidad, 0)} %  ${es(d.msFotograma)} ms (GS ${es(d.msGs)})  ${es(d.dibujosSeg / Math.max(d.fotogramasSeg, 1), 0)} dibujos  ${es(d.gl, 0)} WebGL`
+      // Con dos hilos, el procesador y la GS van a la vez: se ven sus ms por separado
+      const ms = d.hilos === 2 ? `CPU ${es(d.msFotograma)} ms  GS ${es(d.msGs)} ms` : `${es(d.msFotograma)} ms (GS ${es(d.msGs)})`
+      $('medidas').textContent = `${es(velocidad, 0)} %  ${ms}  dibujos ${es(d.dibujosSeg / Math.max(d.fotogramasSeg, 1), 0)}`
     } else if (d.tipo === 'error') {
       error = d.texto
       lineasPlay = d.lineas || []
@@ -175,7 +180,8 @@ function empezar(fichero) {
     error = e.message || 'el hilo de Play! no arranca'
     $('aviso').textContent = error
   }
-  hilo.postMessage({ tipo: 'iniciar', lienzo, fichero }, [lienzo])
+  filtro = $('filtro').checked
+  hilo.postMessage({ tipo: 'iniciar', lienzo, fichero, hilos: $('hilos').checked, filtro }, [lienzo])
   requestAnimationFrame(sondearMandos)
 }
 
@@ -202,14 +208,14 @@ function media(lista, clave) {
 function textoMedidas() {
   const ua = navigator.userAgent
   const lineas = [`Juego de PlayStation 2 (prueba, fase 1), ${new Date().toLocaleString('es-ES')}`, ua]
-  if (disco) lineas.push(`Disco: ${disco.formato}, ${es(disco.tam / 1073741824, 2)} GB; arranque ${msArranque} ms`)
+  if (disco) lineas.push(`Disco: ${disco.formato}, ${es(disco.tam / 1073741824, 2)} GB; arranque ${msArranque} ms; ${hilos === 2 ? 'dos hilos (los ms son del procesador; la GS va a la vez)' : 'un hilo (los ms son del fotograma entero, con la GS)'}; filtro de WebGL: ${filtro ? 'sí' : 'no'}`)
   if (error) lineas.push(`Play! se paró: ${error}`)
-  // Sin los primeros 5 s (arranque y traducción del código)
-  const utiles = medidas.slice(5)
+  // Sin los primeros 5 s (arranque y traducción del código); en ratos cortos, sin el primero
+  const utiles = medidas.length > 6 ? medidas.slice(5) : medidas.slice(1)
   if (utiles.length) {
     const hz = utiles[utiles.length - 1].hz
     lineas.push(
-      `Media de ${utiles.length} s: velocidad ${es((100 * media(utiles, 'fotogramasSeg')) / hz, 0)} % (${es(media(utiles, 'fotogramasSeg'))} de ${hz} fotogramas por segundo), ${es(media(utiles, 'msFotograma'))} ms por fotograma, de ellos ${es(media(utiles, 'msGs'))} de la GS, ${es(media(utiles, 'gl'), 0)} llamadas a WebGL por imagen, ${es(media(utiles, 'bloques'), 0)} bloques nuevos por segundo`,
+      `Media de ${utiles.length} s: velocidad ${es((100 * media(utiles, 'fotogramasSeg')) / hz, 0)} % (${es(media(utiles, 'fotogramasSeg'))} de ${hz} fotogramas por segundo), ${es(media(utiles, 'msFotograma'))} ms por fotograma, de ellos ${es(media(utiles, 'msGs'))} de la GS, ${es(media(utiles, 'gl'), 0)} llamadas a WebGL por imagen (${es(media(utiles, 'glEvitadas'), 0)} evitadas), ${es(media(utiles, 'bloques'), 0)} bloques nuevos por segundo`,
     )
     const lentos = utiles.filter((m) => m.fotogramasSeg < m.hz * 0.95).length
     lineas.push(`Segundos por debajo del 95 %: ${lentos} de ${utiles.length}; cortes de sonido: ${utiles[utiles.length - 1].cortes}`)
@@ -240,6 +246,32 @@ async function copiar() {
 
 // --- Arranque -----------------------------------------------------------------------------------
 
+// Página aislada (COOP y COEP) con el service worker de esta carpeta, como la prueba: sin aislamiento no
+// hay memoria compartida y solo se puede usar un hilo. La primera vez se recarga sola una vez
+async function aislar() {
+  if (self.crossOriginIsolated || !('serviceWorker' in navigator)) return
+  try {
+    const registro = await navigator.serviceWorker.register('./sw.js', { scope: './' })
+    if (!registro.active) {
+      const sw = registro.installing || registro.waiting
+      await new Promise((r) => {
+        sw?.addEventListener('statechange', () => sw.state === 'activated' && r())
+        setTimeout(r, 5000)
+      })
+    }
+    if (!sessionStorage.getItem('ps2-juego-recargada')) {
+      sessionStorage.setItem('ps2-juego-recargada', '1')
+      location.reload()
+    }
+  } catch {
+    // sin service worker: un hilo
+  }
+}
+void aislar()
+if (!self.crossOriginIsolated || typeof SharedArrayBuffer !== 'function') {
+  $('hilos').checked = false
+  $('hilos').disabled = true
+}
 $('elegir').addEventListener('click', () => {
   void prepararSonido()
   $('fichero').click()
