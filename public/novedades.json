@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.56.1",
+    "fecha": "12/12/2026",
+    "cambios": [
+      "Si cambias el filtro con el juego abierto, queda en el registro: así se puede comparar la fluidez con un filtro y con otro."
+    ]
+  },
+  {
     "version": "0.56.0",
     "fecha": "12/12/2026",
     "cambios": [

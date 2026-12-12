@@ -1224,6 +1224,10 @@ test('filtro tele retro con tres intensidades, esquinas redondeadas y sin tapar 
   const [r, g, b] = await colorCentral(page)
   expect(g).toBeGreaterThan(r + 40)
   expect(g).toBeGreaterThan(b + 40)
+  // Cambiarlo con el juego abierto queda en el registro (v0.56.1)
+  await expect
+    .poll(() => page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Filtro cambiado').at(-1)?.x ?? ''))
+    .toContain('"filtro":"retro","pintado":"retro","intensidadFiltro":"fuerte"')
 })
 
 test('modo noche: se enciende en el menú, oscurece la pantalla sin tapar los toques y se recuerda', async ({ page }) => {

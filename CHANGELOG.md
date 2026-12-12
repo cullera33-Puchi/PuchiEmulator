@@ -1,5 +1,13 @@
 # Cambios
 
+## 0.56.1 (12/12/2026)
+
+El usuario cree que con el filtro «Retro» el juego pierde imágenes por segundo. En su registro (Neo Geo, juego abierto con «Consola», que en Neo Geo son líneas de tele), las dos medidas dan 59,4 a 59,8 imágenes por segundo, con la pantalla a 60 refrescos y el sonido sin cortes; en la primera, el juego solo cambió la imagen 37 veces por segundo (`distintasSeg`), que es la animación del propio juego en esa escena. El registro no decía si el «Retro» se puso después, porque el filtro solo se anotaba al abrir el juego.
+
+- «Filtro cambiado» en el registro (`Juego.tsx`) al cambiar el filtro o su intensidad con el juego abierto, con el elegido, el que se pinta y la intensidad. Las medidas de «Rendimiento» que vienen después son ya con el filtro nuevo.
+- Prueba de navegador: el cambio a «Retro» fuerte queda en el registro.
+- Pruebas: 284 unitarias y 108 de navegador.
+
 ## 0.56.0 (12/12/2026)
 
 Prueba de PlayStation 2 en el iPhone, pedida por el usuario para entender los dos caminos: A, un emulador dentro de la app (Play!), y B, un juego portado con ps2-web-recomp (el usuario aún no tiene ninguno portado). Una página aparte, sin juegos ni BIOS, que no forma parte de la app.

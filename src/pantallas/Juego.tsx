@@ -136,6 +136,16 @@ export function Juego({ id, reanudar, alSalir }: Props) {
   // las de sobremesa; sin rejilla si un píxel del juego es más fino que un punto y poco de la pantalla
   const [pixel, setPixel] = useState({ px: 0, py: 0 })
   const { filtro, lineas } = filtroPintado(controles.filtro, sistema, pixel.px, pixel.py)
+  // Cambiar el filtro con el juego abierto queda en el registro (v0.56.1): «Juego abierto» solo dice el
+  // de al abrir, y las medidas de «Rendimiento» que vengan después son ya con el nuevo
+  const filtroAnotado = useRef('')
+  useEffect(() => {
+    const clave = `${controles.filtro}|${controles.intensidadFiltro}`
+    if (filtroAnotado.current && filtroAnotado.current !== clave) {
+      registrar('info', 'Filtro cambiado', { filtro: controles.filtro, pintado: filtro, intensidadFiltro: controles.intensidadFiltro })
+    }
+    filtroAnotado.current = clave
+  }, [controles.filtro, controles.intensidadFiltro, filtro])
   // Pantallas de DS (v0.17.0): en «libro», la columna de botones del modo una mano, en el lado libre
   const pantallas = sistema === 'nds' ? controles.pantallasDS : 'apiladas'
   const libro = esLibro(pantallas)
