@@ -213,6 +213,10 @@ function salir() {
 
 // --- Medidas para el chat -------------------------------------------------------------------------
 
+function hex(n) {
+  return (n >>> 0).toString(16).toUpperCase().padStart(8, '0')
+}
+
 function media(lista, clave) {
   return lista.length ? lista.reduce((s, m) => s + m[clave], 0) / lista.length : 0
 }
@@ -228,14 +232,15 @@ function textoMedidas() {
     const hz = utiles[utiles.length - 1].hz
     lineas.push(
       `Media de ${utiles.length} s: velocidad ${es((100 * media(utiles, 'fotogramasSeg')) / hz, 0)} % (${es(media(utiles, 'fotogramasSeg'))} de ${hz} fotogramas por segundo), ${es(media(utiles, 'msFotograma'))} ms por fotograma, de ellos ${es(media(utiles, 'msGs'))} de la GS, ${es(media(utiles, 'gl'), 0)} llamadas a WebGL por imagen (${es(media(utiles, 'glEvitadas'), 0)} evitadas${medirGl ? `, ${es(media(utiles, 'msGl'))} ms dentro de WebGL` : ''}), ${es(media(utiles, 'bloques'), 0)} bloques nuevos por segundo`,
+      `Procesador de la consola (EE) ocupado ${es(media(utiles, 'eeOcupado'), 0)} % e IOP ${es(media(utiles, 'iopOcupado'), 0)} %; la VU1 (geometría) ${es(media(utiles, 'msVu1'))} ms por fotograma${hilos === 2 ? `; el EE pasa ${es(media(utiles, 'msEspera'))} ms por fotograma dando trabajo a la GS o esperándola` : ''}; código reescrito: ${medidas.reduce((n, m) => n + (m.codigo || 0), 0)} páginas invalidadas`,
     )
     const lentos = utiles.filter((m) => m.fotogramasSeg < m.hz * 0.95).length
     lineas.push(`Segundos por debajo del 95 %: ${lentos} de ${utiles.length}; cortes de sonido: ${utiles[utiles.length - 1].cortes}`)
   }
-  lineas.push('', 's | velocidad | ms (peor) | ms GS | dibujos por imagen | WebGL por imagen | bloques (ms) | perdidos | sonido | cola ms | tamaño')
+  lineas.push('', 's | velocidad | ms (peor) | ms GS | dibujos por imagen | WebGL por imagen | bloques (ms) | perdidos | sonido | cola ms | tamaño | EE % | IOP % | VU1 ms | espera ms | código | PC del EE | PC del IOP')
   medidas.forEach((m, i) => {
     lineas.push(
-      `${i + 1} | ${es((100 * m.fotogramasSeg) / m.hz, 0)} % | ${es(m.msFotograma)} (${es(m.peor, 0)}) | ${es(m.msGs)} | ${es(m.dibujosSeg / Math.max(m.fotogramasSeg, 1), 0)} | ${es(m.gl, 0)} | ${m.bloques} (${es(m.msBloques, 0)}) | ${m.perdidos} | ${es(m.sonidoSeg, 0)} | ${es(m.colaMs, 0)} | ${m.ancho}x${m.alto}`,
+      `${i + 1} | ${es((100 * m.fotogramasSeg) / m.hz, 0)} % | ${es(m.msFotograma)} (${es(m.peor, 0)}) | ${es(m.msGs)} | ${es(m.dibujosSeg / Math.max(m.fotogramasSeg, 1), 0)} | ${es(m.gl, 0)} | ${m.bloques} (${es(m.msBloques, 0)}) | ${m.perdidos} | ${es(m.sonidoSeg, 0)} | ${es(m.colaMs, 0)} | ${m.ancho}x${m.alto} | ${es(m.eeOcupado, 0)} | ${es(m.iopOcupado, 0)} | ${es(m.msVu1)} | ${es(m.msEspera)} | ${m.codigo} | ${hex(m.pcEe)} | ${hex(m.pcIop)}`,
     )
   })
   if (lineasPlay.length) lineas.push('', 'Últimas líneas y avisos de Play!', ...lineasPlay.slice(-120))

@@ -1,3 +1,22 @@
+diff --git a/Source/COP_FPU.cpp b/Source/COP_FPU.cpp
+index 438943a..91b89ea 100644
+--- a/Source/COP_FPU.cpp
++++ b/Source/COP_FPU.cpp
+@@ -620,12 +620,12 @@ void CCOP_FPU::SWC1()
+ 
+ 	if(usePageLookup)
+ 	{
+-		ComputeMemAccessPageRef();
++		ComputeMemAccessPageRef(true);
+ 
+ 		m_codeGen->PushCst(0);
+ 		m_codeGen->BeginIf(Jitter::CONDITION_NE);
+ 		{
+-			ComputeMemAccessRefIdx(4);
++			ComputeMemAccessRefIdx(4, true);
+ 
+ 			m_codeGen->PushRel(offsetof(CMIPS, m_State.nCOP1[m_ft]));
+ 			m_codeGen->StoreAtRefIdx(1);
 diff --git a/Source/DiskUtils.cpp b/Source/DiskUtils.cpp
 index 6d91e5f..c6be4cd 100644
 --- a/Source/DiskUtils.cpp
@@ -40,6 +59,135 @@ index 6d91e5f..c6be4cd 100644
  	return std::make_unique<Framework::CStdStream>(imagePathString.c_str(), Framework::GetInputStdStreamMode<fs::path::string_type>());
  #endif
  }
+diff --git a/Source/MA_MIPSIV.cpp b/Source/MA_MIPSIV.cpp
+index 5d5bbb2..252b42a 100644
+--- a/Source/MA_MIPSIV.cpp
++++ b/Source/MA_MIPSIV.cpp
+@@ -825,12 +825,12 @@ void CMA_MIPSIV::SD()
+ {
+ 	if(!Ensure64BitRegs()) return;
+ 
+-	ComputeMemAccessPageRef();
++	ComputeMemAccessPageRef(true);
+ 
+ 	m_codeGen->PushCst(0);
+ 	m_codeGen->BeginIf(Jitter::CONDITION_NE);
+ 	{
+-		ComputeMemAccessRefIdx(8);
++		ComputeMemAccessRefIdx(8, true);
+ 
+ 		m_codeGen->PushRel64(offsetof(CMIPS, m_State.nGPR[m_nRT]));
+ 		m_codeGen->Store64AtRefIdx(1);
+diff --git a/Source/MA_MIPSIV_Templates.cpp b/Source/MA_MIPSIV_Templates.cpp
+index 8209142..c416023 100644
+--- a/Source/MA_MIPSIV_Templates.cpp
++++ b/Source/MA_MIPSIV_Templates.cpp
+@@ -137,12 +137,12 @@ void CMA_MIPSIV::Template_Store32Idx(const MemoryAccessIdxTraits& traits)
+ 
+ 	if(usePageLookup)
+ 	{
+-		ComputeMemAccessPageRef();
++		ComputeMemAccessPageRef(true);
+ 
+ 		m_codeGen->PushCst(0);
+ 		m_codeGen->BeginIf(Jitter::CONDITION_NE);
+ 		{
+-			ComputeMemAccessRefIdx(traits.elementSize);
++			ComputeMemAccessRefIdx(traits.elementSize, true);
+ 
+ 			m_codeGen->PushRel(offsetof(CMIPS, m_State.nGPR[m_nRT].nV[0]));
+ 			((m_codeGen)->*(traits.storeFunction))(1);
+diff --git a/Source/MIPS.cpp b/Source/MIPS.cpp
+index ae2324f..dc0e0b9 100644
+--- a/Source/MIPS.cpp
++++ b/Source/MIPS.cpp
+@@ -30,9 +30,11 @@ CMIPS::CMIPS(MEMORYMAP_ENDIANNESS endianness, bool usePageTable)
+ 	{
+ 		const uint32 pageCount = 0x100000000ULL / MIPS_PAGE_SIZE;
+ 		m_pageLookup = new void*[pageCount];
++		m_pageLookupWrite = new void*[pageCount];
+ 		for(uint32 i = 0; i < pageCount; i++)
+ 		{
+ 			m_pageLookup[i] = nullptr;
++			m_pageLookupWrite[i] = nullptr;
+ 		}
+ 	}
+ 
+@@ -49,6 +51,7 @@ CMIPS::~CMIPS()
+ 	delete m_pMemoryMap;
+ 	delete m_analysis;
+ 	delete[] m_pageLookup;
++	delete[] m_pageLookupWrite;
+ }
+ 
+ void CMIPS::Reset()
+@@ -158,5 +161,6 @@ void CMIPS::MapPages(uint32 vAddress, uint32 size, uint8* memory)
+ 	for(uint32 pageIndex = 0; pageIndex < (size / MIPS_PAGE_SIZE); pageIndex++)
+ 	{
+ 		m_pageLookup[pageBase + pageIndex] = memory + (MIPS_PAGE_SIZE * pageIndex);
++		m_pageLookupWrite[pageBase + pageIndex] = memory + (MIPS_PAGE_SIZE * pageIndex);
+ 	}
+ }
+diff --git a/Source/MIPS.h b/Source/MIPS.h
+index fc28a8f..da28b8b 100644
+--- a/Source/MIPS.h
++++ b/Source/MIPS.h
+@@ -170,6 +170,9 @@ public:
+ 
+ 	void* m_vuMem = nullptr;
+ 	void** m_pageLookup = nullptr;
++	//PuchiEmulator: page table used by stores. Pages that hold compiled EE code are removed from it
++	//(there is no memory protection on WebAssembly), so stores to them take the slow path
++	void** m_pageLookupWrite = nullptr;
+ 
+ 	std::function<void(CMIPS*)> m_emptyBlockHandler;
+ 
+diff --git a/Source/MIPSInstructionFactory.cpp b/Source/MIPSInstructionFactory.cpp
+index 9ef0134..8840fa4 100644
+--- a/Source/MIPSInstructionFactory.cpp
++++ b/Source/MIPSInstructionFactory.cpp
+@@ -137,9 +137,9 @@ void CMIPSInstructionFactory::ComputeMemAccessAddrNoXlat()
+ 	}
+ }
+ 
+-void CMIPSInstructionFactory::ComputeMemAccessRefIdx(uint32 accessSize)
++void CMIPSInstructionFactory::ComputeMemAccessRefIdx(uint32 accessSize, bool forStore)
+ {
+-	ComputeMemAccessPageRef();
++	ComputeMemAccessPageRef(forStore);
+ 
+ 	auto rs = static_cast<uint8>((m_nOpcode >> 21) & 0x001F);
+ 	auto immediate = static_cast<uint16>((m_nOpcode >> 0) & 0xFFFF);
+@@ -151,12 +151,12 @@ void CMIPSInstructionFactory::ComputeMemAccessRefIdx(uint32 accessSize)
+ 	m_codeGen->And();
+ }
+ 
+-void CMIPSInstructionFactory::ComputeMemAccessPageRef()
++void CMIPSInstructionFactory::ComputeMemAccessPageRef(bool forStore)
+ {
+ 	auto rs = static_cast<uint8>((m_nOpcode >> 21) & 0x001F);
+ 	auto immediate = static_cast<int16>((m_nOpcode >> 0) & 0xFFFF);
+ 	constexpr int32 pageSizeShift = Framework::GetPowerOf2(MIPS_PAGE_SIZE);
+-	m_codeGen->PushRelRef(offsetof(CMIPS, m_pageLookup));
++	m_codeGen->PushRelRef(forStore ? offsetof(CMIPS, m_pageLookupWrite) : offsetof(CMIPS, m_pageLookup));
+ 
+ 	m_codeGen->PushRel(offsetof(CMIPS, m_State.nGPR[rs].nV[0]));
+ 	m_codeGen->PushCst(immediate);
+diff --git a/Source/MIPSInstructionFactory.h b/Source/MIPSInstructionFactory.h
+index 4a12b34..fb48ac2 100644
+--- a/Source/MIPSInstructionFactory.h
++++ b/Source/MIPSInstructionFactory.h
+@@ -30,8 +30,8 @@ public:
+ protected:
+ 	void ComputeMemAccessAddr();
+ 	void ComputeMemAccessAddrNoXlat();
+-	void ComputeMemAccessRefIdx(uint32);
+-	void ComputeMemAccessPageRef();
++	void ComputeMemAccessRefIdx(uint32, bool forStore = false);
++	void ComputeMemAccessPageRef(bool forStore = false);
+ 
+ 	void CheckTLBExceptions(bool);
+ 	void CheckTrap();
 diff --git a/Source/MailBox.cpp b/Source/MailBox.cpp
 index b9c9498..c3e9a37 100644
 --- a/Source/MailBox.cpp
@@ -327,11 +475,84 @@ index 7c2057f..e06adcc 100644
 +	std::mutex m_callMutex;
 +	std::condition_variable m_waitCondition;
 +};
+diff --git a/Source/MemoryUtils.cpp b/Source/MemoryUtils.cpp
+index a152ce2..331dda4 100644
+--- a/Source/MemoryUtils.cpp
++++ b/Source/MemoryUtils.cpp
+@@ -5,6 +5,22 @@
+ 
+ #define LOG_NAME "MemoryMap"
+ 
++//PuchiEmulator: a store took the slow path. If its page holds compiled EE code (removed from the store page
++//table by CEeExecutor::SetMemoryProtected, since there is no memory protection on WebAssembly), the code
++//in that page is invalidated
++void (*g_puchiCodeWriteHandler)(CMIPS*, uint32) = nullptr;
++
++static inline void PuchiCheckCodeWrite(CMIPS* context, uint32 vAddress)
++{
++	auto pageLookupWrite = context->m_pageLookupWrite;
++	if(!pageLookupWrite || !g_puchiCodeWriteHandler) return;
++	uint32 page = vAddress / MIPS_PAGE_SIZE;
++	if(pageLookupWrite[page] == nullptr && context->m_pageLookup[page] != nullptr)
++	{
++		g_puchiCodeWriteHandler(context, vAddress);
++	}
++}
++
+ uint32 MemoryUtils_GetByteProxy(CMIPS* context, uint32 vAddress)
+ {
+ 	uint32 address = context->m_pAddrTranslator(context, vAddress);
+@@ -87,18 +103,21 @@ void MemoryUtils_SetByteProxy(CMIPS* context, uint32 value, uint32 vAddress)
+ {
+ 	uint32 address = context->m_pAddrTranslator(context, vAddress);
+ 	context->m_pMemoryMap->SetByte(address, static_cast<uint8>(value));
++	PuchiCheckCodeWrite(context, vAddress);
+ }
+ 
+ void MemoryUtils_SetHalfProxy(CMIPS* context, uint32 value, uint32 vAddress)
+ {
+ 	uint32 address = context->m_pAddrTranslator(context, vAddress);
+ 	context->m_pMemoryMap->SetHalf(address, static_cast<uint16>(value));
++	PuchiCheckCodeWrite(context, vAddress);
+ }
+ 
+ void MemoryUtils_SetWordProxy(CMIPS* context, uint32 value, uint32 vAddress)
+ {
+ 	uint32 address = context->m_pAddrTranslator(context, vAddress);
+ 	context->m_pMemoryMap->SetWord(address, value);
++	PuchiCheckCodeWrite(context, vAddress);
+ }
+ 
+ void MemoryUtils_SetDoubleProxy(CMIPS* context, uint64 value64, uint32 vAddress)
+@@ -118,6 +137,7 @@ void MemoryUtils_SetDoubleProxy(CMIPS* context, uint64 value64, uint32 vAddress)
+ 	{
+ 	case CMemoryMap::MEMORYMAP_TYPE_MEMORY:
+ 		*reinterpret_cast<uint64*>(reinterpret_cast<uint8*>(e->pPointer) + (address - e->nStart)) = value.q;
++		PuchiCheckCodeWrite(context, vAddress);
+ 		break;
+ 	case CMemoryMap::MEMORYMAP_TYPE_FUNCTION:
+ 		for(unsigned int i = 0; i < 2; i++)
+@@ -146,6 +166,7 @@ void MemoryUtils_SetQuadProxy(CMIPS* context, const uint128& value, uint32 vAddr
+ 	{
+ 	case CMemoryMap::MEMORYMAP_TYPE_MEMORY:
+ 		*reinterpret_cast<uint128*>(reinterpret_cast<uint8*>(e->pPointer) + (address - e->nStart)) = value;
++		PuchiCheckCodeWrite(context, vAddress);
+ 		break;
+ 	case CMemoryMap::MEMORYMAP_TYPE_FUNCTION:
+ 		for(unsigned int i = 0; i < 4; i++)
 diff --git a/Source/PS2VM.cpp b/Source/PS2VM.cpp
-index 5c8ded9..6d248f1 100644
+index 5c8ded9..f2fef08 100644
 --- a/Source/PS2VM.cpp
 +++ b/Source/PS2VM.cpp
-@@ -324,9 +324,64 @@ void CPS2VM::Reset(uint32 eeRamSize, uint32 iopRamSize)
+@@ -2,6 +2,7 @@
+ #include <exception>
+ #include <memory>
+ #include <climits>
++#include <atomic>
+ #include <fenv.h>
+ #include "FpUtils.h"
+ #include "make_unique.h"
+@@ -324,9 +325,73 @@ void CPS2VM::Reset(uint32 eeRamSize, uint32 iopRamSize)
  void CPS2VM::Initialize()
  {
  	m_nEnd = false;
@@ -339,6 +560,8 @@ index 5c8ded9..6d248f1 100644
 +	CreateVM();
 +	fesetround(FE_TOWARDZERO);
 +	FpUtils::SetDenormalHandlingMode();
++	//PuchiEmulator: also needed without EmuThread, it hooks the invalidation of code written over
++	static_cast<CEeExecutor*>(m_ee->m_EE.m_executor.get())->AddExceptionHandler();
 +#else
  	m_thread = std::thread([&]() { EmuThread(); });
  	Framework::ThreadUtils::SetThreadName(m_thread, THREAD_NAME);
@@ -346,6 +569,9 @@ index 5c8ded9..6d248f1 100644
 +}
 +
 +#ifdef PLAY_SINGLE_THREAD
++//PuchiEmulator: EE and IOP ticks (total and idle), added up for the frontend
++std::atomic<uint32> g_puchiEeTicks{0}, g_puchiEeIdleTicks{0}, g_puchiIopTicks{0}, g_puchiIopIdleTicks{0};
++
 +//Same body as the EmuThread loop, returns after the next vblank start (one frame).
 +void CPS2VM::RunFrame()
 +{
@@ -374,6 +600,10 @@ index 5c8ded9..6d248f1 100644
 +				if(m_ee->m_gs) m_ee->m_gs->SetVBlank();
 +				if(m_pad) m_pad->Update(m_ee->m_ram);
 +				OnNewFrame();
++				g_puchiEeTicks += m_cpuUtilisation.eeTotalTicks;
++				g_puchiEeIdleTicks += m_cpuUtilisation.eeIdleTicks;
++				g_puchiIopTicks += m_cpuUtilisation.iopTotalTicks;
++				g_puchiIopIdleTicks += m_cpuUtilisation.iopIdleTicks;
 +				m_cpuUtilisation = CPU_UTILISATION_INFO();
 +				newFrame = true;
 +			}
@@ -519,6 +749,305 @@ index 6973d23..2be8967 100644
  	}
  };
  
+diff --git a/Source/ee/COP_VU.cpp b/Source/ee/COP_VU.cpp
+index e6c36f8..29c0138 100644
+--- a/Source/ee/COP_VU.cpp
++++ b/Source/ee/COP_VU.cpp
+@@ -114,12 +114,12 @@ void CCOP_VU::LQC2()
+ //3E
+ void CCOP_VU::SQC2()
+ {
+-	ComputeMemAccessPageRef();
++	ComputeMemAccessPageRef(true);
+ 
+ 	m_codeGen->PushCst(0);
+ 	m_codeGen->BeginIf(Jitter::CONDITION_NE);
+ 	{
+-		ComputeMemAccessRefIdx(0x10);
++		ComputeMemAccessRefIdx(0x10, true);
+ 
+ 		m_codeGen->MD_PushRel(offsetof(CMIPS, m_State.nCOP2[m_nFT]));
+ 		m_codeGen->MD_StoreAtRefIdx(1);
+@@ -139,7 +139,20 @@ void CCOP_VU::SQC2()
+ 		}
+ 		else
+ 		{
+-			m_codeGen->Break();
++			//PuchiEmulator: stores to pages with compiled code take this path on WebAssembly
++			ComputeMemAccessAddrNoXlat();
++
++			for(uint32 i = 0; i < 4; i++)
++			{
++				m_codeGen->PushCtx();
++				m_codeGen->PushRel(offsetof(CMIPS, m_State.nCOP2[m_nFT].nV[i]));
++				m_codeGen->PushIdx(2);
++				m_codeGen->PushCst(i * 4);
++				m_codeGen->Add();
++				m_codeGen->Call(reinterpret_cast<void*>(&MemoryUtils_SetWordProxy), 3, Jitter::CJitter::RETURN_VALUE_NONE);
++			}
++
++			m_codeGen->PullTop();
+ 		}
+ 	}
+ 	m_codeGen->EndIf();
+diff --git a/Source/ee/DMAC.cpp b/Source/ee/DMAC.cpp
+index 1ad667f..fcb0bd2 100644
+--- a/Source/ee/DMAC.cpp
++++ b/Source/ee/DMAC.cpp
+@@ -8,6 +8,9 @@
+ #include "../COP_SCU.h"
+ #include "placeholder_def.h"
+ 
++//PuchiEmulator: invalidates the compiled EE code written over (EeExecutor.cpp)
++extern void PuchiEeRamWritten(uint32, uint32);
++
+ #define LOG_NAME ("ee_dmac")
+ #define STATE_REGS_XML ("dmac/regs.xml")
+ #define STATE_REGS_CTRL ("D_CTRL")
+@@ -210,6 +213,10 @@ uint32 CDMAC::ResumeDMA3(const void* pBuffer, uint32 nSize)
+ 	}
+ 
+ 	memcpy(pDst, pBuffer, nSize * 0x10);
++	if(!(m_D3_MADR & 0x80000000))
++	{
++		PuchiEeRamWritten(m_D3_MADR, nSize * 0x10);
++	}
+ 
+ 	m_D3_MADR += (nSize * 0x10);
+ 	m_D3_QWC -= nSize;
+@@ -297,6 +304,10 @@ uint32 CDMAC::ReceiveDMA8(uint32 nDstAddress, uint32 nCount, uint32 unused, bool
+ 		uint32 remainSpr = (PS2::EE_SPR_SIZE - m_D8_SADR) / 0x10;
+ 		uint32 copySize = std::min<uint32>(remainSpr, remainTransfer);
+ 		memcpy(dstPtr + nDstAddress, m_spr + m_D8_SADR, copySize * 0x10);
++		if(dstPtr == m_ram)
++		{
++			PuchiEeRamWritten(nDstAddress, copySize * 0x10);
++		}
+ 
+ 		remainTransfer -= copySize;
+ 		nDstAddress += (copySize * 0x10);
+diff --git a/Source/ee/EeExecutor.cpp b/Source/ee/EeExecutor.cpp
+index c8c72f9..98540d1 100644
+--- a/Source/ee/EeExecutor.cpp
++++ b/Source/ee/EeExecutor.cpp
+@@ -38,6 +38,23 @@
+ 
+ static CEeExecutor* g_eeExecutor = nullptr;
+ 
++#if defined(__EMSCRIPTEN__)
++//PuchiEmulator: pages of compiled code invalidated because something wrote over them (read by the frontend)
++uint32 g_puchiCodePagesCleared = 0;
++extern void (*g_puchiCodeWriteHandler)(CMIPS*, uint32);
++
++static void PuchiCodeWriteHandler(CMIPS*, uint32 vAddress)
++{
++	if(g_eeExecutor) g_eeExecutor->PuchiRamWritten(vAddress & (PS2::EE_RAM_SIZE - 1), 1);
++}
++
++//Called by the code that writes EE RAM without going through the EE (DMA, SIF, IOP modules, GS readback)
++void PuchiEeRamWritten(uint32 address, uint32 size)
++{
++	if(g_eeExecutor) g_eeExecutor->PuchiRamWritten(address & (PS2::EE_RAM_SIZE - 1), size);
++}
++#endif
++
+ CEeExecutor::CEeExecutor(CMIPS& context, uint8* ram)
+     : CGenericMipsExecutor(context, 0x20000000, BLOCK_CATEGORY_PS2_EE)
+     , m_ram(ram)
+@@ -64,6 +81,9 @@ void CEeExecutor::AddExceptionHandler()
+ {
+ 	assert(g_eeExecutor == nullptr);
+ 	g_eeExecutor = this;
++#if defined(__EMSCRIPTEN__)
++	g_puchiCodeWriteHandler = &PuchiCodeWriteHandler;
++#endif
+ 
+ #ifdef DISABLE_PROTECTION
+ 	return;
+@@ -107,6 +127,9 @@ void CEeExecutor::RemoveExceptionHandler()
+ 
+ #endif //!DISABLE_PROTECTION
+ 
++#if defined(__EMSCRIPTEN__)
++	g_puchiCodeWriteHandler = nullptr;
++#endif
+ 	g_eeExecutor = nullptr;
+ }
+ 
+@@ -258,7 +281,20 @@ void CEeExecutor::SetMemoryProtected(void* addr, size_t size, bool protect)
+ 	BOOL result = VirtualProtect(addr, size, protect ? PAGE_READONLY : PAGE_READWRITE, &oldProtect);
+ 	assert(result == TRUE);
+ #elif defined(__EMSCRIPTEN__)
+-	//Not supported on JavaScript/WebAssembly env
++	//PuchiEmulator: no memory protection on WebAssembly. A protected page is removed from the store page table
++	//(m_pageLookupWrite, in its four mappings), so stores to it take the slow path, which calls PuchiRamWritten
++	auto pageLookupWrite = m_context.m_pageLookupWrite;
++	if(pageLookupWrite == nullptr) return;
++	uint32 start = static_cast<uint32>(reinterpret_cast<uint8*>(addr) - m_ram);
++	uint64 end = std::min<uint64>(static_cast<uint64>(start) + size, PS2::EE_RAM_SIZE);
++	static const uint32 aliases[] = {0x00000000, 0x20000000, 0x30000000, 0x80000000};
++	for(uint32 page = start & ~(MIPS_PAGE_SIZE - 1); page < end; page += MIPS_PAGE_SIZE)
++	{
++		for(uint32 alias : aliases)
++		{
++			pageLookupWrite[(alias + page) / MIPS_PAGE_SIZE] = protect ? nullptr : (m_ram + page);
++		}
++	}
+ #elif defined(__unix__) || defined(__ANDROID__) || defined(__APPLE__)
+ 	uintptr_t addrValue = reinterpret_cast<uintptr_t>(addr) & ~(m_pageSize - 1);
+ 	addr = reinterpret_cast<void*>(addrValue);
+@@ -378,3 +414,22 @@ void CEeExecutor::HandlerThreadProc()
+ }
+ 
+ #endif
++
++#if defined(__EMSCRIPTEN__)
++//PuchiEmulator: something wrote [start, start + size) of EE RAM. Invalidates the compiled code of the protected
++//pages it touched, as the access fault handler does on other platforms
++void CEeExecutor::PuchiRamWritten(uint32 start, uint32 size)
++{
++	auto pageLookupWrite = m_context.m_pageLookupWrite;
++	if(pageLookupWrite == nullptr || size == 0) return;
++	uint64 end = std::min<uint64>(static_cast<uint64>(start) + size, PS2::EE_RAM_SIZE);
++	for(uint32 page = start & ~(MIPS_PAGE_SIZE - 1); page < end; page += MIPS_PAGE_SIZE)
++	{
++		if(pageLookupWrite[page / MIPS_PAGE_SIZE] != nullptr) continue;
++		g_puchiCodePagesCleared++;
++		//The block being executed (if any) is kept, like in the access fault handler
++		bool executing = !FindBlockStartingAt(m_context.m_State.nPC)->IsEmpty();
++		ClearActiveBlocksInRange(page, page + MIPS_PAGE_SIZE, executing);
++	}
++}
++#endif
+diff --git a/Source/ee/EeExecutor.h b/Source/ee/EeExecutor.h
+index 0e8ab92..e0a8cf0 100644
+--- a/Source/ee/EeExecutor.h
++++ b/Source/ee/EeExecutor.h
+@@ -37,6 +37,9 @@ public:
+ 
+ 	void Reset() override;
+ 	void ClearActiveBlocksInRange(uint32, uint32, bool) override;
++#if defined(__EMSCRIPTEN__)
++	void PuchiRamWritten(uint32, uint32);
++#endif
+ 
+ 	BasicBlockPtr BlockFactory(CMIPS&, uint32, uint32) override;
+ 
+diff --git a/Source/ee/MA_EE.cpp b/Source/ee/MA_EE.cpp
+index 9c60d5d..10756e1 100644
+--- a/Source/ee/MA_EE.cpp
++++ b/Source/ee/MA_EE.cpp
+@@ -153,12 +153,12 @@ void CMA_EE::LQ()
+ //1F
+ void CMA_EE::SQ()
+ {
+-	ComputeMemAccessPageRef();
++	ComputeMemAccessPageRef(true);
+ 
+ 	m_codeGen->PushCst(0);
+ 	m_codeGen->BeginIf(Jitter::CONDITION_NE);
+ 	{
+-		ComputeMemAccessRefIdx(0x10);
++		ComputeMemAccessRefIdx(0x10, true);
+ 
+ 		m_codeGen->MD_PushRel(offsetof(CMIPS, m_State.nGPR[m_nRT]));
+ 		m_codeGen->MD_StoreAtRefIdx(1);
+diff --git a/Source/ee/SIF.cpp b/Source/ee/SIF.cpp
+index 0a65c8a..55b72d3 100644
+--- a/Source/ee/SIF.cpp
++++ b/Source/ee/SIF.cpp
+@@ -9,6 +9,9 @@
+ #include "lexical_cast_ex.h"
+ #include "string_format.h"
+ 
++//PuchiEmulator: invalidates the compiled EE code written over (EeExecutor.cpp)
++extern void PuchiEeRamWritten(uint32, uint32);
++
+ #define RPC_RECVADDR 0xDEADBEF0
+ #define RPC_SERVERID_XOR (0xACACACAC)
+ #define SIF_RESETADDR 0 //Only works if equals to 0
+@@ -284,6 +287,7 @@ void CSIF::MarkPacketProcessed()
+ void CSIF::SendDMA(const void* data, uint32 dstAddr, uint32 size)
+ {
+ 	memcpy(m_eeRam + dstAddr, data, size);
++	PuchiEeRamWritten(dstAddr, size);
+ 
+ 	uint32 qwc = (size + 0x0F) / 0x10;
+ 	m_dmac.SetRegister(CDMAC::D5_MADR, dstAddr);
+@@ -635,6 +639,7 @@ void CSIF::Cmd_GetOtherData(const SIFCMDHEADER* hdr)
+ 	uint32 srcPtr = otherData->srcPtr & (PS2::IOP_RAM_SIZE - 1);
+ 
+ 	memcpy(m_eeRam + dstPtr, m_iopRam + srcPtr, otherData->size);
++	PuchiEeRamWritten(dstPtr, otherData->size);
+ 
+ 	{
+ 		SIFRPCREQUESTEND rend;
+@@ -670,6 +675,7 @@ void CSIF::SendCallReply(uint32 serverId, const void* returnData)
+ 		assert((requestInfo.call.recvSize & 0x03) == 0);
+ 		uint32 dstSize = (requestInfo.call.recvSize + 0x03) & ~0x03;
+ 		memcpy(m_eeRam + dstPtr, returnData, dstSize);
++		PuchiEeRamWritten(dstPtr, dstSize);
+ 	}
+ 	SendPacket(&requestInfo.reply, sizeof(SIFRPCREQUESTEND));
+ 	m_callReplies.erase(replyIterator);
+diff --git a/Source/ee/Vif1.cpp b/Source/ee/Vif1.cpp
+index 6ad8461..2b073ea 100644
+--- a/Source/ee/Vif1.cpp
++++ b/Source/ee/Vif1.cpp
+@@ -8,6 +8,9 @@
+ #include "Vpu.h"
+ #include "Vif1.h"
+ 
++//PuchiEmulator: invalidates the compiled EE code written over (EeExecutor.cpp)
++extern void PuchiEeRamWritten(uint32, uint32);
++
+ #define STATE_PATH_FORMAT ("vpu/vif1_%d.xml")
+ #define STATE_REGS_BASE ("BASE")
+ #define STATE_REGS_TOP ("TOP")
+@@ -87,6 +90,11 @@ uint32 CVif1::ReceiveDMA(uint32 address, uint32 qwc, uint32 direction, bool tagI
+ 		}
+ 		auto gs = m_gif.GetGsHandler();
+ 		gs->ReadImageData(source + address, size);
++		if(source == m_ram)
++		{
++			//The GS wrote EE RAM (on its own thread; ReadImageData waits for it)
++			PuchiEeRamWritten(address, size);
++		}
+ 		return qwc;
+ 	}
+ 	else
+diff --git a/Source/ee/Vpu.cpp b/Source/ee/Vpu.cpp
+index e21dc8b..1d1942f 100644
+--- a/Source/ee/Vpu.cpp
++++ b/Source/ee/Vpu.cpp
+@@ -189,8 +189,17 @@ void CVpu::SetFbrst(uint32 fbrst)
+ 	m_fbrst = (fbrst & (FBRST_DE | FBRST_TE));
+ }
+ 
++#ifdef PLAY_SINGLE_THREAD
++#include <emscripten.h>
++//PuchiEmulator: ms spent running VU1 microprograms, read by the frontend
++double g_puchiMsVu1 = 0;
++#endif
++
+ void CVpu::ExecuteMicroProgram(uint32 nAddress)
+ {
++#ifdef PLAY_SINGLE_THREAD
++	double puchiStart = (m_number == 1) ? emscripten_get_now() : 0;
++#endif
+ 	CLog::GetInstance().Print(LOG_NAME, "Starting microprogram execution at 0x%08X.\r\n", nAddress);
+ 
+ 	m_ctx->m_State.nPC = nAddress;
+@@ -213,6 +222,9 @@ void CVpu::ExecuteMicroProgram(uint32 nAddress)
+ 		Execute(5000);
+ 		if(m_vuState != VU_STATE_RUNNING) break;
+ 	}
++#ifdef PLAY_SINGLE_THREAD
++	if(m_number == 1) g_puchiMsVu1 += emscripten_get_now() - puchiStart;
++#endif
+ }
+ 
+ void CVpu::InvalidateMicroProgram()
 diff --git a/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp b/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp
 index 7eb9460..9d7da05 100644
 --- a/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp
@@ -732,6 +1261,102 @@ index 66bfe59..67e952b 100644
  	PRESENTATION_VIEWPORT GetPresentationViewport() const;
  
  	virtual void SaveState(Framework::CZipArchiveWriter&);
+diff --git a/Source/iop/Iop_Cdvdfsv.cpp b/Source/iop/Iop_Cdvdfsv.cpp
+index 57aa2db..a3c85f5 100644
+--- a/Source/iop/Iop_Cdvdfsv.cpp
++++ b/Source/iop/Iop_Cdvdfsv.cpp
+@@ -6,6 +6,9 @@
+ #include "Iop_SifManPs2.h"
+ #include "TimeUtils.h"
+ 
++//PuchiEmulator: invalidates the compiled EE code written over (EeExecutor.cpp)
++extern void PuchiEeRamWritten(uint32, uint32);
++
+ using namespace Iop;
+ 
+ #define LOG_NAME "iop_cdvdfsv"
+@@ -97,6 +100,7 @@ void CCdvdfsv::FinishPendingCommand()
+ 			{
+ 				fileSystem->ReadBlock(m_pendingReadSector + i, eeRam + (m_pendingReadAddr + (i * sectorSize)));
+ 			}
++			PuchiEeRamWritten(m_pendingReadAddr, m_pendingReadCount * sectorSize);
+ 		}
+ 	}
+ 	else if(m_pendingCommand == COMMAND_READIOP)
+@@ -120,6 +124,7 @@ void CCdvdfsv::FinishPendingCommand()
+ 				fileSystem->ReadBlock(m_streamPos, eeRam + (m_pendingReadAddr + (i * sectorSize)));
+ 				m_streamPos++;
+ 			}
++			PuchiEeRamWritten(m_pendingReadAddr, m_pendingReadCount * sectorSize);
+ 		}
+ 	}
+ 	else if(m_pendingCommand == COMMAND_NDISKREADY)
+diff --git a/Source/iop/Iop_FileIoHandler1000.cpp b/Source/iop/Iop_FileIoHandler1000.cpp
+index 8db6825..3894b10 100644
+--- a/Source/iop/Iop_FileIoHandler1000.cpp
++++ b/Source/iop/Iop_FileIoHandler1000.cpp
+@@ -5,6 +5,9 @@
+ #include "IopBios.h"
+ #include "Log.h"
+ 
++//PuchiEmulator: invalidates the compiled EE code written over (EeExecutor.cpp)
++extern void PuchiEeRamWritten(uint32, uint32);
++
+ #define LOG_NAME ("iop_fileio")
+ 
+ #define STATE_XML ("iop_fileio/state1000.xml")
+@@ -194,6 +197,7 @@ std::pair<bool, int32> CFileIoHandler1000::FinishReadRequest(MODULEDATA* moduleD
+ 	else
+ 	{
+ 		memcpy(eeRam + moduleData->eeBufferAddr, moduleData->buffer, result);
++		PuchiEeRamWritten(moduleData->eeBufferAddr, result);
+ 		moduleData->bytesProcessed += result;
+ 		moduleData->eeBufferAddr += result;
+ 		moduleData->size -= result;
+diff --git a/Source/iop/Iop_McServ.cpp b/Source/iop/Iop_McServ.cpp
+index 4ef7854..217ad79 100644
+--- a/Source/iop/Iop_McServ.cpp
++++ b/Source/iop/Iop_McServ.cpp
+@@ -19,6 +19,9 @@
+ #include "MIPSAssembler.h"
+ #include "FilesystemUtils.h"
+ 
++//PuchiEmulator: invalidates the compiled EE code written over (EeExecutor.cpp)
++extern void PuchiEeRamWritten(uint32, uint32);
++
+ using namespace Iop;
+ 
+ #define CLUSTER_SIZE 0x400
+@@ -1075,6 +1078,7 @@ void CMcServ::ProceedReadFast(CMIPS& context)
+ 	{
+ 		auto eeRam = sifManPs2->GetEeRam();
+ 		memcpy(eeRam + moduleData->readFastBufferAddress, cluster, readSize);
++		PuchiEeRamWritten(moduleData->readFastBufferAddress, readSize);
+ 	}
+ 
+ 	reinterpret_cast<uint32*>(moduleData->rpcBuffer)[3] = readSize;
+diff --git a/Source/iop/Iop_SifManPs2.cpp b/Source/iop/Iop_SifManPs2.cpp
+index e1b065c..cbf84a2 100644
+--- a/Source/iop/Iop_SifManPs2.cpp
++++ b/Source/iop/Iop_SifManPs2.cpp
+@@ -2,6 +2,9 @@
+ #include "Iop_SifManPs2.h"
+ #include "../Ps2Const.h"
+ 
++//PuchiEmulator: invalidates the compiled EE code written over (EeExecutor.cpp)
++extern void PuchiEeRamWritten(uint32, uint32);
++
+ using namespace Iop;
+ 
+ CSifManPs2::CSifManPs2(CSIF& sif, uint8* eeRam, uint8* iopRam)
+@@ -86,6 +89,7 @@ void CSifManPs2::ExecuteSifDma(uint32 structAddr, uint32 count)
+ 		{
+ 			uint8* dst = m_eeRam + dstAddr;
+ 			memcpy(dst, src, dmaReg.size);
++			PuchiEeRamWritten(dstAddr, dmaReg.size);
+ 		}
+ 	}
+ }
 diff --git a/Source/ui_js/CMakeLists.txt b/Source/ui_js/CMakeLists.txt
 index cf3518e..3388db5 100644
 --- a/Source/ui_js/CMakeLists.txt

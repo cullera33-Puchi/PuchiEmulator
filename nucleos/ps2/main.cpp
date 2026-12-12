@@ -584,6 +584,48 @@ extern "C" EMSCRIPTEN_KEEPALIVE double ps2_ms_gs()
 	return ms;
 }
 
+// Diagnóstico (v0.58.3)
+extern uint32 g_puchiCodePagesCleared;
+extern std::atomic<uint32> g_puchiEeTicks, g_puchiEeIdleTicks, g_puchiIopTicks, g_puchiIopIdleTicks;
+
+// Páginas de código traducido invalidadas porque algo escribió encima, desde el arranque
+extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_codigo()
+{
+	return g_puchiCodePagesCleared;
+}
+
+// Ciclos del EE y del IOP desde la última vez: 0 y 1, total y en espera del EE; 2 y 3, los del IOP
+extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_ciclos(int cual)
+{
+	switch(cual)
+	{
+	case 0: return g_puchiEeTicks.exchange(0);
+	case 1: return g_puchiEeIdleTicks.exchange(0);
+	case 2: return g_puchiIopTicks.exchange(0);
+	default: return g_puchiIopIdleTicks.exchange(0);
+	}
+}
+
+// Dónde está cada procesador ahora: 0, el EE; 1, el IOP
+extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_pc(int cual)
+{
+	if(!maquina) return 0;
+	return cual == 0 ? maquina->m_ee->m_EE.m_State.nPC : maquina->m_iop->m_cpu.m_State.nPC;
+}
+
+// ms que el procesador ha pasado mandando trabajo a la GS (con dos hilos, sobre todo esperándola), desde el arranque
+extern "C" EMSCRIPTEN_KEEPALIVE double ps2_ms_espera()
+{
+	return g_puchiMsGs;
+}
+
+// ms de microprogramas de la VU1 (la unidad vectorial que prepara la geometría), desde el arranque
+extern double g_puchiMsVu1;
+extern "C" EMSCRIPTEN_KEEPALIVE double ps2_ms_vu1()
+{
+	return g_puchiMsVu1;
+}
+
 extern "C" EMSCRIPTEN_KEEPALIVE const char* ps2_error()
 {
 	return ultimoError.c_str();

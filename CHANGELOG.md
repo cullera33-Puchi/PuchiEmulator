@@ -1,5 +1,14 @@
 # Cambios
 
+## 0.58.3 (12/12/2026)
+
+Medidas del usuario con la v0.58.2 en su iPhone: Half-Life va mucho más fino y suena bien (GS de 8 a 19 ms por imagen con 900 a 2.100 dibujos, unos 8 microsegundos por dibujo frente a los 30 de antes; velocidad media del 94 %, con bajadas al 70 a 90 % en las escenas más cargadas). Kingdom Hearts sigue en negro tras elegir la dificultad: la consola va al 100 % sin pedir ningún dibujo.
+
+- Código reescrito: en WebAssembly no hay protección de memoria, y la versión web de Play! no se enteraba cuando un juego escribía código nuevo encima del que ya había traducido (al cargar otra parte del juego, como al empezar la partida): seguía ejecutando la traducción vieja. En el historial de compatibilidad de Play!, Kingdom Hearts es jugable en escritorio y en el iPhone, donde sí hay protección. Ahora el parche la imita: las páginas con código traducido salen de una tabla de páginas solo para escrituras (`m_pageLookupWrite` en `CMIPS`), así que las escrituras del procesador en ellas van por el camino lento, que invalida el código de esa página (`PuchiCheckCodeWrite` en `MemoryUtils.cpp`, `CEeExecutor::SetMemoryProtected` y `PuchiRamWritten`); lo que escribe la memoria sin pasar por el procesador (lecturas del disco del IOP, SIF, DMA desde la memoria rápida y del IPU, tarjeta de memoria y lo que la GS devuelve) avisa con `PuchiEeRamWritten`. La escritura de 128 bits de la VU0 (SQC2) tenía un camino lento sin hacer en WebAssembly (paraba el núcleo): ahora son cuatro de 32 bits. Sin coste en las escrituras normales.
+- Disco de prueba propio (`prueba-ps2-codigo.iso`): llama a una función, la reescribe con el procesador y por DMA desde la memoria rápida, y la vuelve a llamar; si Play! ejecuta la traducción vieja, el cuadrado del centro sale rojo. Con el núcleo anterior sale rojo; con este, verde, con uno y con dos hilos.
+- Medidas nuevas al copiar: ocupación del procesador de la consola (EE) y del IOP, ms de microprogramas de la VU1 (la geometría) por fotograma, con dos hilos los ms que el procesador pasa dando trabajo a la GS o esperándola, páginas de código invalidadas y dónde está cada procesador en cada segundo (para ver si un juego se queda en un bucle).
+- Pruebas de navegador: el disco de código reescrito con uno y con dos hilos.
+
 ## 0.58.2 (12/12/2026)
 
 Medidas del usuario con la v0.58.1: con «Vértices en un búfer grande» no se veía nada y Half-Life bajaba al 3 a 8 %; con «Medir el tiempo de cada llamada a WebGL», de los 35 a 95 ms de GS por imagen, solo 1,7 eran de WebGL. El coste estaba en el código de dibujo de Play!, antes de llamar a WebGL.

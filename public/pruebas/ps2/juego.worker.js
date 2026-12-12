@@ -21,6 +21,9 @@ const lineas = []
 
 // Medidas de cada segundo
 let medida = nuevaMedida()
+let codigoAntes = 0
+let esperaAntes = 0
+let vu1Antes = 0
 function nuevaMedida() {
   return { desde: performance.now(), fotogramas: 0, ms: 0, peor: 0, perdidos: 0, bloques: 0, msBloques: 0, muestras: 0, msGs: 0, gl: 0, msGl: 0 }
 }
@@ -158,6 +161,14 @@ function enviarMedida(ahora) {
   }
   fotogramasTotales += medida.fotogramas
   const evitadas = saltadasWebGl()
+  // Diagnóstico (v0.58.3): ocupación del EE y del IOP, código reescrito y dónde está cada procesador
+  const ee = play._ps2_ciclos(0) >>> 0
+  const eeLibre = play._ps2_ciclos(1) >>> 0
+  const iop = play._ps2_ciclos(2) >>> 0
+  const iopLibre = play._ps2_ciclos(3) >>> 0
+  const codigo = play._ps2_codigo() >>> 0
+  const espera = dosHilos ? play._ps2_ms_espera() : 0
+  const vu1 = play._ps2_ms_vu1()
   self.postMessage({
     tipo: 'medida',
     hz,
@@ -177,10 +188,20 @@ function enviarMedida(ahora) {
     bloques: medida.bloques,
     msBloques: medida.msBloques,
     sonidoSeg: medida.muestras / s,
+    eeOcupado: ee ? (100 * Math.max(ee - eeLibre, 0)) / ee : 0,
+    iopOcupado: iop ? (100 * Math.max(iop - iopLibre, 0)) / iop : 0,
+    codigo: codigo - codigoAntes,
+    msEspera: dosHilos ? (espera - esperaAntes) / Math.max(medida.fotogramas, 1) : 0,
+    msVu1: (vu1 - vu1Antes) / Math.max(medida.fotogramas, 1),
+    pcEe: play._ps2_pc(0) >>> 0,
+    pcIop: play._ps2_pc(1) >>> 0,
     ancho: tam >>> 16,
     alto: tam & 0xffff,
   })
   saltadasAntes = evitadas
+  codigoAntes = codigo
+  esperaAntes = espera
+  vu1Antes = vu1
   medida = nuevaMedida()
 }
 

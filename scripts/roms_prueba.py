@@ -822,7 +822,8 @@ def neogeo_juego_zip() -> bytes:
 # DISPFB1 y DISPLAY1) y, en cada vblank (CSR, VSINT), manda por DMA a la GIF un paquete que pinta el
 # fondo, cuyo color cambia con cada imagen, y un cuadrado verde en el centro. Sube un contador en
 # 0x00200000. Sin código ni datos de Sony: la BIOS la imita Play!.
-_R = {'zero': 0, 'v1': 3, 'a0': 4, 'a1': 5, 'a2': 6, 't0': 8, 't1': 9, 't2': 10, 's0': 16, 's1': 17, 's2': 18}
+_R = {'zero': 0, 'v0': 2, 'v1': 3, 'a0': 4, 'a1': 5, 'a2': 6, 't0': 8, 't1': 9, 't2': 10, 's0': 16, 's1': 17, 's2': 18,
+      's3': 19, 's4': 20, 'ra': 31}
 PS2_BASE = 0x00100000
 PS2_PAQUETE = 0x00101000
 
@@ -857,8 +858,11 @@ def _mips(programa: list) -> bytes:
             w = i_(43 if op == 'sw' else 35, a[2], a[0], a[1])
         elif op in ('beq', 'bne'):
             w = i_(4 if op == 'beq' else 5, a[0], a[1], (etiquetas[a[2]] - (pc + 4)) >> 2)
-        elif op == 'j':
-            w = 2 << 26 | (etiquetas[a[0]] >> 2) & 0x3FFFFFF
+        elif op in ('j', 'jal'):
+            destino = a[0] if isinstance(a[0], int) else etiquetas[a[0]]
+            w = (2 if op == 'j' else 3) << 26 | (destino >> 2) & 0x3FFFFFF
+        elif op == 'jr':
+            w = _R[a[0]] << 21 | 0x08
         else:
             raise ValueError(op)
         salida += struct.pack('<I', w)
@@ -961,7 +965,47 @@ def _ps2_texturizados(lotes: int) -> list:
     return lista
 
 
-def ps2_elf(dibujos: int = 0, texturas: int = 0) -> bytes:
+# Código reescrito (v0.58.3): una función en 0x00180000 que devuelve 1, 2 o 3 según la versión. El programa
+# la escribe, la llama (Play! la traduce), la reescribe con el procesador y la llama, y la reescribe por DMA
+# desde la memoria rápida (scratchpad) y la llama. Si Play! ejecuta la traducción vieja en alguna de las dos,
+# el cuadrado del centro sale rojo en lugar de verde
+PS2_FUNCION = 0x00180000
+PS2_VERDE = 10  # posición del RGBAQ del cuadrado verde en PS2_GIF
+
+
+def _ps2_funcion(valor: int) -> list:
+    return [0x24020000 | valor, 0x03E00008, 0, 0]  # addiu v0, zero, valor; jr ra; nop; nop
+
+
+def _ps2_codigo_reescrito() -> list:
+    rojo = PS2_PAQUETE + 16 * (1 + PS2_VERDE)
+    programa = [*_li('s3', PS2_FUNCION)]
+    for i, w in enumerate(_ps2_funcion(1)):
+        programa += [*_li('t1', w), ('sw', 't1', i * 4, 's3')]
+    programa += [('jal', PS2_FUNCION), ('nop',)]
+    # Con el procesador: solo cambia la primera instrucción (la página ya tiene código traducido)
+    programa += [*_li('t1', _ps2_funcion(2)[0]), ('sw', 't1', 0, 's3'), ('jal', PS2_FUNCION), ('nop',),
+                 ('addu', 's4', 'v0', 'zero')]
+    # Por DMA: la versión 3 en la memoria rápida (0x70000000) y el canal 8 la lleva a 0x00180000
+    programa += [('lui', 't0', 0x7000)]
+    for i, w in enumerate(_ps2_funcion(3)):
+        programa += [*_li('t1', w), ('sw', 't1', i * 4, 't0')]
+    programa += [
+        *_li('t0', 0x1000D000), ('sw', 's3', 0x10, 't0'), ('sw', 'zero', 0x80, 't0'),     # D8_MADR y D8_SADR
+        ('addiu', 't1', 'zero', 1), ('sw', 't1', 0x20, 't0'),                                # D8_QWC
+        ('addiu', 't1', 'zero', 0x100), ('sw', 't1', 0x00, 't0'),                            # D8_CHCR: en marcha
+        'spr:', ('lw', 't1', 0x00, 't0'), ('andi', 't1', 't1', 0x100), ('bne', 't1', 'zero', 'spr'), ('nop',),
+        ('jal', PS2_FUNCION), ('nop',),
+        ('addiu', 't2', 'zero', 2), ('bne', 's4', 't2', 'fallo'), ('nop',),
+        ('addiu', 't2', 'zero', 3), ('bne', 'v0', 't2', 'fallo'), ('nop',),
+        ('j', 'sigue'), ('nop',),
+        'fallo:', *_li('t0', rojo), *_li('t1', 0x800000FF), ('sw', 't1', 0, 't0'),
+        'sigue:',
+    ]
+    return programa
+
+
+def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False) -> bytes:
     # Con carga, el TEST_1 vuelve a su valor antes del cuadrado verde (el último sprite deja la prueba de alfa)
     if texturas:
         # El cuadrado verde vuelve a ser un sprite sin textura
@@ -991,6 +1035,7 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0) -> bytes:
            ('addiu', 't1', 'zero', 0x101), ('sw', 't1', 0x00, 't0'),
            'subida:', ('lw', 't1', 0x00, 't0'), ('andi', 't1', 't1', 0x100), ('bne', 't1', 'zero', 'subida'), ('nop',)]
           if subida else []),
+        *(_ps2_codigo_reescrito() if codigo else []),
         ('addu', 's0', 'zero', 'zero'),
         ('lui', 's1', 0x0020),                                       # contador en 0x00200000
         *_li('s2', color),
@@ -1023,10 +1068,11 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0) -> bytes:
     return elf + bytes(0x80 - len(elf)) + segmento
 
 
-def ps2_iso(dibujos: int = 0, texturas: int = 0) -> bytes:
+def ps2_iso(dibujos: int = 0, texturas: int = 0, codigo: bool = False) -> bytes:
     """DVD en ISO 9660 (sectores de 2 KB) con SYSTEM.CNF y el programa en la raíz. Con dibujos, el de la
-    prueba de carga (v0.58.0); con texturas, el de los lotes con textura (v0.58.2)."""
-    elf = ps2_elf(dibujos, texturas)
+    prueba de carga (v0.58.0); con texturas, el de los lotes con textura (v0.58.2); con código, el que se
+    reescribe a sí mismo (v0.58.3)."""
+    elf = ps2_elf(dibujos, texturas, codigo)
     cnf = b'BOOT2 = cdrom0:\\SLUS_000.01;1\r\nVER = 1.00\r\nVMODE = NTSC\r\n'
     RAIZ, CNF, ELF = 20, 21, 22
     total = ELF + (len(elf) + 2047) // 2048 + 8
@@ -1112,6 +1158,8 @@ def main() -> None:
     (SALIDA / 'prueba-ps2-carga.iso').write_bytes(ps2_iso(dibujos=1500))
     # Con 1.000 lotes de triángulos con textura y paleta por imagen, como un juego en 3D (v0.58.2)
     (SALIDA / 'prueba-ps2-texturas.iso').write_bytes(ps2_iso(texturas=1000))
+    # Con código que se reescribe, con el procesador y por DMA, como al cargar otra parte de un juego (v0.58.3)
+    (SALIDA / 'prueba-ps2-codigo.iso').write_bytes(ps2_iso(codigo=True))
     if shutil.which('chdman'):
         chd = SALIDA / 'prueba-ps2.chd'
         chd.unlink(missing_ok=True)

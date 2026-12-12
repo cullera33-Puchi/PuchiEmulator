@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.58.3",
+    "fecha": "12/12/2026",
+    "cambios": [
+      "PlayStation 2: Play! se entera cuando un juego carga código nuevo encima del antiguo. Debería arreglar la pantalla negra de Kingdom Hearts al empezar la partida.",
+      "Las medidas copiadas dicen cuánto trabaja cada procesador de la consola y si un juego se queda dando vueltas."
+    ]
+  },
+  {
     "version": "0.58.2",
     "fecha": "12/12/2026",
     "cambios": [
