@@ -66,6 +66,18 @@ Los trucos de Snes9x, FCEUmm y Genesis Plus GX ya se deshacen al vaciar la lista
 
 El código fuente de cada núcleo está en el repositorio y el commit indicados; el binario se ha compilado de él con `nucleos/compilar.sh`, sin cambios salvo los parches de la N64, mGBA, PCSX ReARMed y FinalBurn Neo descritos arriba.
 
+## Saturn: prueba de viabilidad (12/12/2026, sin integrar)
+
+Yabause de libretro (https://github.com/libretro/yabause, commit `8926b0c6c347f8c5c755911ddb0ac695420ffbf8`, GPLv2), en `yabause/src/libretro`:
+
+- Su receta de Emscripten pide hilos (`-pthread`): se quita de `CFLAGS` y `CXXFLAGS` y se compila con `emmake make platform=emscripten HAVE_THREADS=0` (usa `thr-dummy.c`), con `-msimd128 -flto` en `EMCC_CFLAGS`.
+- Con `STATIC_LINKING=1` no lleva las funciones de ficheros de libretro-common: se compilan aparte, como en Genesis y FinalBurn Neo, y se enlaza con `puente.c`. Unos 900 KB.
+- Sin BIOS en `/sistema` (`saturn_bios.bin`, `sega_101.bin` o `mpr-17933.bin`) usa la suya emulada: copia el IP del disco a 0x06002000, carga el primer fichero y salta a 0x06002E00. Con la emulada no hay cambio de disco.
+- Partida: la RAM de respaldo va a un fichero `.srm` en la carpeta de partidas; `retro_get_memory_data` devuelve NULL. Habría que leerla del fichero.
+- A revisar si se integra: `FetchVram` y `FetchInvalid` de `sh2int.c` tienen otra firma que la tabla que las llama; en WebAssembly, ejecutar desde la VRAM de VDP1 o desde una dirección no válida pararía el núcleo.
+
+Disco de prueba: `python3 scripts/saturn_prueba.py salida.iso figuras lado esclavo sonido` (con `REALISTA=1`, `VM` y `VS` para el reparto de un juego). Medidas en `CLAUDE.md` (Hoja de ruta, Sega Saturn).
+
 ## Compilar
 
 ```bash
