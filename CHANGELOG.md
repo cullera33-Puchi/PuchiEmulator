@@ -1,5 +1,14 @@
 # Cambios
 
+## 0.58.4 (12/12/2026)
+
+Medidas del usuario con la v0.58.3: Kingdom Hearts ya arranca y va al 99 % en 10 minutos (14 páginas de código invalidadas: el arreglo de la v0.58.3 era la causa), con fallos de sombras y texturas a ratos, que Play! tiene anotados en este juego y que la falta de «framebuffer fetch» en WebGL puede empeorar. Los Simpson: Hit & Run, al 20 o 25 % en la partida: el procesador de la consola va al 100 % (en los menús, al 79 % con un solo dibujo), la VU1 se lleva de 20 a 40 ms por fotograma y la GS de 40 a 60 ms. El usuario pide poder saltarse la intro.
+
+- Guardar y cargar estado en la página de juego de PS2: un estado por disco (nombre y tamaño), en el almacenamiento privado del navegador (OPFS, carpeta `ps2-estados`). Play! lo escribe en su sistema de ficheros (`ps2_estado_pedir` y `ps2_estado_resultado` en `nucleos/ps2/main.cpp`, con `CPS2VM::SaveState` y `LoadState`, que en este núcleo van en el hilo que llama); con dos hilos, el del procesador lo hace entre fotogramas, después de que la GS acabe lo pendiente. El tiempo que tarda no se recupera después. Primera pieza de la consola en la app.
+- La barra de arriba (Salir, Copiar, Guardar y Cargar) queda encima del mando táctil: en horizontal, el mando ocupaba toda la pantalla y no dejaba tocarla.
+- Medidas nuevas al copiar: las llamadas al sistema y las interrupciones más frecuentes por segundo (contadores en `CPS2OS::HandleSyscall` y `CINTC::AssertLine`, en el parche), para ver si un juego gasta el procesador en esperas.
+- Pruebas de navegador: guardar con dos hilos, cargar otro día con uno y seguir jugando; «Cargar» sin estado guardado lo dice.
+
 ## 0.58.3 (12/12/2026)
 
 Medidas del usuario con la v0.58.2 en su iPhone: Half-Life va mucho más fino y suena bien (GS de 8 a 19 ms por imagen con 900 a 2.100 dibujos, unos 8 microsegundos por dibujo frente a los 30 de antes; velocidad media del 94 %, con bajadas al 70 a 90 % en las escenas más cargadas). Kingdom Hearts sigue en negro tras elegir la dificultad: la consola va al 100 % sin pedir ningún dibujo.

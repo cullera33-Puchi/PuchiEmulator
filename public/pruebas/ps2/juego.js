@@ -16,6 +16,8 @@ let filtro = true
 let vertices = false
 let medirGl = false
 const medidas = []
+// Guardar y cargar estado, para las medidas copiadas
+const estados = []
 let error = ''
 let lineasPlay = []
 
@@ -183,6 +185,12 @@ function empezar(ficheros) {
       $('aviso').textContent = `Play! se ha parado: ${d.texto}`
     } else if (d.tipo === 'lineas') {
       lineasPlay = d.lineas
+    } else if (d.tipo === 'estado') {
+      // Guardar y cargar estado (v0.58.4)
+      const hecho = d.accion === 'guardar' ? 'guardado' : 'cargado'
+      const texto = d.error ? d.error : `Estado ${hecho} (${es(d.mb, d.mb < 10 ? 1 : 0)} MB, ${es(d.ms / 1000)} s)`
+      estados.push(`${d.accion}: ${texto}`)
+      nota(texto)
     }
   }
   hilo.onerror = (e) => {
@@ -195,6 +203,21 @@ function empezar(ficheros) {
   medirGl = $('medir-gl').checked
   hilo.postMessage({ tipo: 'iniciar', lienzo, ficheros, principal: fichero.name, hilos: $('hilos').checked, filtro, vertices, medirGl }, [lienzo])
   requestAnimationFrame(sondearMandos)
+}
+
+let temporizadorNota = 0
+function nota(texto) {
+  const el = $('nota')
+  el.textContent = texto
+  el.classList.add('visible')
+  clearTimeout(temporizadorNota)
+  temporizadorNota = setTimeout(() => el.classList.remove('visible'), 3000)
+}
+
+function pedirEstado(accion) {
+  if (!hilo) return
+  nota(accion === 'guardar' ? 'Guardando…' : 'Cargando…')
+  hilo.postMessage({ tipo: accion })
 }
 
 function salir() {
@@ -237,12 +260,13 @@ function textoMedidas() {
     const lentos = utiles.filter((m) => m.fotogramasSeg < m.hz * 0.95).length
     lineas.push(`Segundos por debajo del 95 %: ${lentos} de ${utiles.length}; cortes de sonido: ${utiles[utiles.length - 1].cortes}`)
   }
-  lineas.push('', 's | velocidad | ms (peor) | ms GS | dibujos por imagen | WebGL por imagen | bloques (ms) | perdidos | sonido | cola ms | tamaño | EE % | IOP % | VU1 ms | espera ms | código | PC del EE | PC del IOP')
+  lineas.push('', 's | velocidad | ms (peor) | ms GS | dibujos por imagen | WebGL por imagen | bloques (ms) | perdidos | sonido | cola ms | tamaño | EE % | IOP % | VU1 ms | espera ms | código | PC del EE | PC del IOP | llamadas al sistema por segundo | interrupciones por segundo')
   medidas.forEach((m, i) => {
     lineas.push(
-      `${i + 1} | ${es((100 * m.fotogramasSeg) / m.hz, 0)} % | ${es(m.msFotograma)} (${es(m.peor, 0)}) | ${es(m.msGs)} | ${es(m.dibujosSeg / Math.max(m.fotogramasSeg, 1), 0)} | ${es(m.gl, 0)} | ${m.bloques} (${es(m.msBloques, 0)}) | ${m.perdidos} | ${es(m.sonidoSeg, 0)} | ${es(m.colaMs, 0)} | ${m.ancho}x${m.alto} | ${es(m.eeOcupado, 0)} | ${es(m.iopOcupado, 0)} | ${es(m.msVu1)} | ${es(m.msEspera)} | ${m.codigo} | ${hex(m.pcEe)} | ${hex(m.pcIop)}`,
+      `${i + 1} | ${es((100 * m.fotogramasSeg) / m.hz, 0)} % | ${es(m.msFotograma)} (${es(m.peor, 0)}) | ${es(m.msGs)} | ${es(m.dibujosSeg / Math.max(m.fotogramasSeg, 1), 0)} | ${es(m.gl, 0)} | ${m.bloques} (${es(m.msBloques, 0)}) | ${m.perdidos} | ${es(m.sonidoSeg, 0)} | ${es(m.colaMs, 0)} | ${m.ancho}x${m.alto} | ${es(m.eeOcupado, 0)} | ${es(m.iopOcupado, 0)} | ${es(m.msVu1)} | ${es(m.msEspera)} | ${m.codigo} | ${hex(m.pcEe)} | ${hex(m.pcIop)} | ${m.llamadas || ''} | ${m.interrupciones || ''}`,
     )
   })
+  if (estados.length) lineas.push('', 'Estados', ...estados)
   if (lineasPlay.length) lineas.push('', 'Últimas líneas y avisos de Play!', ...lineasPlay.slice(-120))
   return lineas.join('\n')
 }
@@ -298,6 +322,8 @@ $('fichero').addEventListener('change', () => {
   if (f.length) empezar(f)
 })
 $('salir').addEventListener('click', salir)
+$('guardar').addEventListener('click', () => pedirEstado('guardar'))
+$('cargar').addEventListener('click', () => pedirEstado('cargar'))
 $('copiar').addEventListener('click', () => {
   hilo?.postMessage({ tipo: 'lineas' })
   setTimeout(() => void copiar(), 200)

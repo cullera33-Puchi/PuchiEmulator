@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.58.4",
+    "fecha": "12/12/2026",
+    "cambios": [
+      "Prueba de PlayStation 2: «Guardar» y «Cargar» estado, uno por juego, guardado en el iPhone. Ya no hace falta ver la intro cada vez.",
+      "En horizontal, los botones de arriba ya se pueden tocar (el mando los tapaba).",
+      "Las medidas copiadas dicen qué llamadas al sistema e interrupciones usa más el juego."
+    ]
+  },
+  {
     "version": "0.58.3",
     "fecha": "12/12/2026",
     "cambios": [

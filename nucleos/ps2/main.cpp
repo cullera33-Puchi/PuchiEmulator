@@ -335,6 +335,49 @@ extern "C" EMSCRIPTEN_KEEPALIVE int ps2_iniciar(int ancho, int alto)
 	return 0;
 }
 
+// Estados (v0.58.4): guardar (1) o cargar (2) la consola entera en un fichero del sistema de ficheros del
+// módulo. Play! los hace con su cola de mensajes, que en este núcleo es inmediata: van en el hilo que llama.
+// Con dos hilos, el del procesador los hace entre fotogramas (ps2_estado_pedir solo deja la petición)
+static std::atomic<int> peticionEstado{0};
+static std::atomic<int> resultadoEstado{-1};
+static std::string rutaEstado;
+
+static int hacerEstado(int tipo, const std::string& ruta)
+{
+	try
+	{
+		// Con dos hilos, la GS acaba antes lo que tiene pendiente (cargar escribe su memoria y sus registros)
+		maquina->m_ee->m_gs->SendGSCall([]() {}, true, true);
+		bool bien = (tipo == 1) ? maquina->SaveState(ruta).get() : maquina->LoadState(ruta).get();
+		return bien ? 0 : 1;
+	}
+	catch(const std::exception& ex)
+	{
+		ultimoError = std::string("estado: ") + ex.what();
+		return 2;
+	}
+}
+
+// Pide guardar (1) o cargar (2) el estado en ruta. 0 si se acepta; el resultado, con ps2_estado_resultado
+extern "C" EMSCRIPTEN_KEEPALIVE int ps2_estado_pedir(int tipo, const char* ruta)
+{
+	if(!maquina || peticionEstado != 0) return 1;
+	resultadoEstado = -1;
+#ifdef PUCHI_GS_EXTERNAL
+	rutaEstado = ruta;
+	peticionEstado = tipo;
+#else
+	resultadoEstado = hacerEstado(tipo, ruta);
+#endif
+	return 0;
+}
+
+// -1 mientras se hace; 0 bien; 1 o 2 si ha fallado
+extern "C" EMSCRIPTEN_KEEPALIVE int ps2_estado_resultado()
+{
+	return resultadoEstado;
+}
+
 #ifndef PUCHI_GS_EXTERNAL
 
 // Un hilo: arranca el disco (ISO, CHD, CSO o CUE) desde su ruta en el sistema de ficheros del módulo
@@ -387,6 +430,15 @@ static void* hiloProcesador(void*)
 		uint64 hechos = 0;
 		while(true)
 		{
+			if(int tipo = peticionEstado.load())
+			{
+				resultadoEstado = hacerEstado(tipo, rutaEstado);
+				peticionEstado = 0;
+				// Lo que ha tardado no se recupera después
+				inicio = emscripten_get_now();
+				hechos = 0;
+				continue;
+			}
 			if(enPausa)
 			{
 				usleep(20000);
@@ -617,6 +669,16 @@ extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_pc(int cual)
 extern "C" EMSCRIPTEN_KEEPALIVE double ps2_ms_espera()
 {
 	return g_puchiMsGs;
+}
+
+// Llamadas al sistema (0x80 primeras por número, la 0x80 las propias de Play!) e interrupciones (16 líneas)
+// desde la última vez, en destino (145 valores)
+extern std::atomic<uint32> g_puchiSyscalls[0x81];
+extern std::atomic<uint32> g_puchiInterrupts[16];
+extern "C" EMSCRIPTEN_KEEPALIVE void ps2_contadores(uint32* destino)
+{
+	for(int i = 0; i < 0x81; i++) destino[i] = g_puchiSyscalls[i].exchange(0);
+	for(int i = 0; i < 16; i++) destino[0x81 + i] = g_puchiInterrupts[i].exchange(0);
 }
 
 // ms de microprogramas de la VU1 (la unidad vectorial que prepara la geometría), desde el arranque

@@ -3734,6 +3734,61 @@ test('PlayStation 2: el código que el juego reescribe, con el procesador o por 
   }
 })
 
+test('PlayStation 2: guardar estado y cargarlo otro día, con dos hilos y con uno (v0.58.4)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(120_000)
+  const centro = async () => {
+    const png = (await page.locator('#lienzo').screenshot()).toString('base64')
+    return page.evaluate(async (datos) => {
+      const img = new Image()
+      img.src = `data:image/png;base64,${datos}`
+      await img.decode()
+      const c = document.createElement('canvas')
+      c.width = img.width
+      c.height = img.height
+      const g = c.getContext('2d')!
+      g.drawImage(img, 0, 0)
+      return Array.from(g.getImageData(img.width >> 1, img.height >> 1, 1, 1).data.slice(0, 3))
+    }, png)
+  }
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  const abrir = async (dosHilos: boolean, limpiar = false) => {
+    await page.goto('/pruebas/ps2/juego.html')
+    await expect.poll(() => page.evaluate(() => crossOriginIsolated), { timeout: 15_000 }).toBe(true)
+    // Sin estados guardados de antes
+    if (limpiar) {
+      await page.evaluate(async () => {
+        const raiz = await navigator.storage.getDirectory()
+        await raiz.removeEntry('ps2-estados', { recursive: true }).catch(() => {})
+      })
+    }
+    if (!dosHilos) await page.locator('#hilos').uncheck()
+    await page.locator('#elegir').click()
+    await page.setInputFiles('#fichero', rom('prueba-ps2.iso'))
+    await expect(page.locator('#medidas')).toContainText('dibujos ', { timeout: 20_000 })
+  }
+  // Sin estado guardado de este disco, «Cargar» lo dice
+  await abrir(true, true)
+  await page.locator('#cargar').click()
+  await expect(page.locator('#nota')).toHaveText('No hay ningún estado guardado de este juego', { timeout: 10_000 })
+  // Con dos hilos: guarda (en el almacenamiento privado del navegador) y sale
+  await page.locator('#guardar').click()
+  await expect(page.locator('#nota')).toContainText('Estado guardado', { timeout: 30_000 })
+  await page.locator('#salir').click()
+  // Otro día, con un hilo: carga el estado guardado con dos y el juego sigue
+  await abrir(false)
+  await page.locator('#cargar').click()
+  await expect(page.locator('#nota')).toContainText('Estado cargado', { timeout: 30_000 })
+  await expect.poll(centro, { timeout: 10_000 }).toEqual([0, 255, 0])
+  await expect(page.locator('#medidas')).toHaveText(/^(9[0-9]|10\d) %/, { timeout: 10_000 })
+  await page.locator('#salir').click()
+  await page.locator('#copiar-inicio').click()
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain('cargar: Estado cargado')
+  const texto = await page.evaluate(() => navigator.clipboard.readText())
+  expect(texto).toContain('| llamadas al sistema por segundo | interrupciones por segundo')
+  expect(texto).not.toContain('Play! se paró')
+})
+
 test('PlayStation 2: con dos hilos y el filtro de WebGL, los discos de carga (1.500 dibujos por imagen) y de texturas se ven bien (v0.58.0)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
   test.setTimeout(90_000)

@@ -24,6 +24,31 @@ let medida = nuevaMedida()
 let codigoAntes = 0
 let esperaAntes = 0
 let vu1Antes = 0
+// Llamadas al sistema e interrupciones (v0.58.4), para ver en qué se le va el tiempo al procesador
+let contadoresPtr = 0
+const N_LLAMADAS = 0x81
+const LLAMADAS = {
+  0x02: 'GsSetCrt', 0x10: 'AddIntcHandler', 0x12: 'AddDmacHandler', 0x14: 'EnableIntc', 0x15: 'DisableIntc',
+  0x16: 'EnableDmac', 0x17: 'DisableDmac', 0x1a: 'iEnableIntc', 0x1b: 'iDisableIntc', 0x1c: 'iEnableDmac',
+  0x1d: 'iDisableDmac', 0x20: 'CreateThread', 0x22: 'StartThread', 0x29: 'ChangeThreadPriority',
+  0x2b: 'RotateThreadReadyQueue', 0x2f: 'GetThreadId', 0x30: 'ReferThreadStatus', 0x32: 'SleepThread',
+  0x33: 'WakeupThread', 0x34: 'iWakeupThread', 0x37: 'SuspendThread', 0x39: 'ResumeThread', 0x40: 'CreateSema',
+  0x42: 'SignalSema', 0x43: 'iSignalSema', 0x44: 'WaitSema', 0x45: 'PollSema', 0x46: 'iPollSema',
+  0x47: 'ReferSemaStatus', 0x64: 'FlushCache', 0x68: 'iFlushCache', 0x70: 'GsGetIMR', 0x71: 'GsPutIMR',
+  0x76: 'SifDmaStat', 0x77: 'SifSetDma', 0x78: 'SifSetDChain', 0x79: 'SifSetReg', 0x7a: 'SifGetReg', 0x80: 'propias de Play!',
+}
+const INTERRUPCIONES = ['GS', 'SBUS', 'inicio de vblank', 'fin de vblank', 'VIF0', 'VIF1', 'VU0', 'VU1', 'IPU', 'reloj 0', 'reloj 1', 'reloj 2', 'reloj 3', 'SFIFO', 'VU0 WD', '15']
+
+// Los tres más frecuentes, por segundo
+function masFrecuentes(valores, nombre, s) {
+  return valores
+    .map((n, i) => [i, n])
+    .filter(([, n]) => n > 0)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3)
+    .map(([i, n]) => `${nombre(i)} ${Math.round(n / s)}`)
+    .join(', ')
+}
 function nuevaMedida() {
   return { desde: performance.now(), fotogramas: 0, ms: 0, peor: 0, perdidos: 0, bloques: 0, msBloques: 0, muestras: 0, msGs: 0, gl: 0, msGl: 0 }
 }
@@ -169,6 +194,10 @@ function enviarMedida(ahora) {
   const codigo = play._ps2_codigo() >>> 0
   const espera = dosHilos ? play._ps2_ms_espera() : 0
   const vu1 = play._ps2_ms_vu1()
+  play._ps2_contadores(contadoresPtr)
+  const cuentas = new Uint32Array(play.HEAPU8.buffer, contadoresPtr, N_LLAMADAS + 16).slice()
+  const llamadas = masFrecuentes(Array.from(cuentas.subarray(0, N_LLAMADAS)), (i) => LLAMADAS[i] || `0x${i.toString(16).toUpperCase()}`, s)
+  const interrupciones = masFrecuentes(Array.from(cuentas.subarray(N_LLAMADAS)), (i) => INTERRUPCIONES[i], s)
   self.postMessage({
     tipo: 'medida',
     hz,
@@ -193,6 +222,8 @@ function enviarMedida(ahora) {
     codigo: codigo - codigoAntes,
     msEspera: dosHilos ? (espera - esperaAntes) / Math.max(medida.fotogramas, 1) : 0,
     msVu1: (vu1 - vu1Antes) / Math.max(medida.fotogramas, 1),
+    llamadas,
+    interrupciones,
     pcEe: play._ps2_pc(0) >>> 0,
     pcIop: play._ps2_pc(1) >>> 0,
     ancho: tam >>> 16,
@@ -218,6 +249,80 @@ function bombear() {
   canal.port2.postMessage(0)
 }
 
+// --- Estados (v0.58.4) -------------------------------------------------------------------------------
+// Uno por disco, en el almacenamiento privado del navegador (OPFS), con el nombre del disco y su tamaño.
+// Play! escribe y lee el fichero en su sistema de ficheros (/estado.p2s); aquí se copia a OPFS y de OPFS
+const RUTA_ESTADO = '/estado.p2s'
+let claveEstado = ''
+let estadoOcupado = false
+
+function claveDe(principal, ficheros) {
+  const f = ficheros.find((x) => x.name === principal)
+  return `${principal.replace(/[^A-Za-z0-9._-]/g, '_')}-${f ? f.size : 0}.p2s`
+}
+
+async function ficheroEstado(crear) {
+  const raiz = await navigator.storage.getDirectory()
+  const carpeta = await raiz.getDirectoryHandle('ps2-estados', { create: true })
+  return carpeta.getFileHandle(claveEstado, { create: crear })
+}
+
+// Espera a que el núcleo acabe (con dos hilos lo hace el hilo del procesador entre fotogramas)
+async function esperarEstado() {
+  const limite = performance.now() + 60000
+  for (;;) {
+    const r = play._ps2_estado_resultado()
+    if (r >= 0) return r
+    if (performance.now() > limite) return 3
+    await new Promise((listo) => setTimeout(listo, 20))
+  }
+}
+
+async function estado(accion) {
+  if (!play || estadoOcupado) return
+  estadoOcupado = true
+  const t0 = performance.now()
+  try {
+    if (accion === 'guardar') {
+      if (play.ccall('ps2_estado_pedir', 'number', ['number', 'string'], [1, RUTA_ESTADO]) !== 0) throw new Error('Play! está ocupado')
+      const r = await esperarEstado()
+      if (r !== 0) throw new Error(`Play! no ha podido guardarlo (${r}) ${play.UTF8ToString(play._ps2_error())}`)
+      const datos = play.FS.readFile(RUTA_ESTADO)
+      play.FS.unlink(RUTA_ESTADO)
+      const acceso = await (await ficheroEstado(true)).createSyncAccessHandle()
+      try {
+        acceso.truncate(0)
+        acceso.write(datos, { at: 0 })
+        acceso.flush()
+      } finally {
+        acceso.close()
+      }
+      self.postMessage({ tipo: 'estado', accion, mb: datos.length / 1048576, ms: Math.round(performance.now() - t0) })
+    } else {
+      let fichero
+      try {
+        fichero = await (await ficheroEstado(false)).getFile()
+      } catch {
+        throw new Error('No hay ningún estado guardado de este juego')
+      }
+      const datos = new Uint8Array(await fichero.arrayBuffer())
+      play.FS.writeFile(RUTA_ESTADO, datos)
+      if (play.ccall('ps2_estado_pedir', 'number', ['number', 'string'], [2, RUTA_ESTADO]) !== 0) throw new Error('Play! está ocupado')
+      const r = await esperarEstado()
+      play.FS.unlink(RUTA_ESTADO)
+      if (r !== 0) throw new Error(`Play! no ha podido cargarlo (${r}) ${play.UTF8ToString(play._ps2_error())}`)
+      // Lo que ha tardado no se recupera después
+      inicio = performance.now()
+      hechos = 0
+      self.postMessage({ tipo: 'estado', accion, mb: datos.length / 1048576, ms: Math.round(performance.now() - t0) })
+    }
+  } catch (error) {
+    self.postMessage({ tipo: 'estado', accion, error: String(error && error.message ? error.message : error) })
+  } finally {
+    estadoOcupado = false
+  }
+}
+
 function programar() {
   if (typeof self.requestAnimationFrame === 'function') self.requestAnimationFrame(relevo)
   else setTimeout(relevo, 4)
@@ -234,6 +339,8 @@ self.onmessage = async (e) => {
       const { default: crear } = await import(dosHilos ? './play2h.js' : './play2.js')
       play = await crear({ print: anotar, printErr: anotar })
       sonidoPtr = play._malloc(MAX_SONIDO * 2)
+      contadoresPtr = play._malloc((N_LLAMADAS + 16) * 4)
+      claveEstado = claveDe(d.principal, d.ficheros)
       play.specialHTMLTargets['!lienzo'] = d.lienzo
       play.FS.mkdir('/work')
       // Los ficheros elegidos (v0.58.1): el lector del núcleo los lee directamente, en el hilo que los usa
@@ -266,6 +373,8 @@ self.onmessage = async (e) => {
         hechos = 0
         programar()
       }
+    } else if (d.tipo === 'guardar' || d.tipo === 'cargar') {
+      estado(d.tipo)
     } else if (d.tipo === 'lineas') {
       self.postMessage({ tipo: 'lineas', lineas: [...lineas.slice(-40), ...avisosPlay(), ...llamadasPorFuncion()] })
     }

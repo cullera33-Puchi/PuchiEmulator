@@ -127,6 +127,8 @@
       }
       #barra {
         position: absolute;
+        /* Encima del mando, que en horizontal ocupa toda la pantalla (v0.58.4) */
+        z-index: 2;
         top: env(safe-area-inset-top);
         left: 0;
         right: 0;
@@ -152,6 +154,27 @@
         font-size: 12px;
         white-space: nowrap;
         overflow: hidden;
+      }
+      /* Aviso corto de guardar y cargar estado (v0.58.4) */
+      #nota {
+        position: absolute;
+        top: calc(env(safe-area-inset-top) + 42px);
+        left: 50%;
+        transform: translateX(-50%);
+        max-width: calc(100% - 32px);
+        padding: 6px 12px;
+        border-radius: 10px;
+        background: rgba(44, 44, 46, 0.92);
+        color: #fff;
+        font-size: 13px;
+        text-align: center;
+        pointer-events: none;
+        z-index: 3;
+        opacity: 0;
+        transition: opacity 0.2s;
+      }
+      #nota.visible {
+        opacity: 1;
       }
       #aviso {
         position: absolute;
@@ -294,6 +317,10 @@
         Mientras juegas, arriba se ve la velocidad (100 % es la de la consola), los ms por fotograma y las imágenes que dibuja el juego. Al
         salir, «Copiar medidas» y pégalas en el chat. Mejor con el iPhone enchufado.
       </p>
+      <p class="texto">
+        «Guardar» deja la partida en ese punto y «Cargar» vuelve a él, también otro día: un estado por juego, guardado solo en este iPhone. Al
+        cargar se pierde lo que no se haya guardado.
+      </p>
       <label class="opcion">
         <span>
           Dos hilos
@@ -326,10 +353,13 @@
       <div id="barra">
         <button id="salir">Salir</button>
         <button id="copiar">Copiar</button>
+        <button id="guardar">Guardar</button>
+        <button id="cargar">Cargar</button>
         <span id="medidas"></span>
       </div>
       <div id="pantalla"><canvas id="lienzo" width="640" height="480"></canvas></div>
       <div id="aviso">Cargando…</div>
+      <div id="nota" role="status"></div>
       <div id="mando">
         <div class="b hombro" id="l2" data-boton="15">L2</div>
         <div class="b hombro" id="l1" data-boton="14">L1</div>
