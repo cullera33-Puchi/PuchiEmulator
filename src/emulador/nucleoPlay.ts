@@ -292,6 +292,7 @@ export class NucleoPlay implements NucleoMotor {
   private bloquesAntes = 0
   private usBloquesAntes = 0
   private ejecutadosAntes = 0
+  private entradasLoteAntes = 0
   private lotesAntes = 0
   private partesAntes = [0, 0, 0, 0, 0, 0, 0]
   private vu1IopAntes = [0, 0, 0, 0, 0, 0]
@@ -454,6 +455,9 @@ export class NucleoPlay implements NucleoMotor {
     const ejecutados = this.m._ps2_ejecutados() >>> 0
     const nEjecutados = (ejecutados - this.ejecutadosAntes) >>> 0
     this.ejecutadosAntes = ejecutados
+    const entradasLote = (this.m._ps2_lotes?.(7) ?? 0) >>> 0
+    const nEntradasLote = (entradasLote - this.entradasLoteAntes) >>> 0
+    this.entradasLoteAntes = entradasLote
     return {
       hilos: this.hilos,
       // Código del juego traducido por Play! y efectos gráficos preparados, con lo que han tardado
@@ -498,6 +502,13 @@ export class NucleoPlay implements NucleoMotor {
       msLotes,
       // Llamadas a funciones minúsculas traducidas en línea desde que se abrió el juego (v0.72.0)
       enLinea: this.m._ps2_lotes?.(6) ?? 0,
+      // v0.73.0: de los bloques por fotograma, los que ya estaban en un lote (si son pocos, el código que más se
+      // usa se ha quedado suelto); candidatos que no han entrado por el tope (vuelven a intentarlo), bloques que
+      // han entrado en algún lote y esperas de dos bloques encontradas, desde que se abrió el juego
+      entradasLote: Math.round(nEntradasLote / f),
+      perdidosLotes: this.m._ps2_lotes?.(8) ?? 0,
+      construidosLotes: this.m._ps2_lotes?.(10) ?? 0,
+      esperasDos: this.m._ps2_lotes?.(9) ?? 0,
       discoKb: c.discoKb,
       // Llamadas a WebGL que se ha ahorrado el filtro, por fotograma
       glEvitadas: Math.round((this.saltadas() - saltadasAntes) / f),
@@ -560,12 +571,14 @@ export class NucleoPlay implements NucleoMotor {
     m._ps2_ajuste(4, dibujado ? 1 : 0)
     // Juntar el código más usado (v0.62.0), antes de arrancar: lo traducido antes no se junta
     m._ps2_ajuste(5, opciones['play-lotes'] === 'no' ? 0 : 1)
-    // En pruebas (v0.69.0): lotes del IOP y tabla común de los lotes, apagados desde la v0.67.1 por los cierres de
-    // Safari, para encenderlos de uno en uno; y saltar las esperas del IOP que preguntan la hora (Manhunt 2)
-    m._ps2_ajuste(7, opciones['play-lotes-iop'] === 'si' ? 1 : 0)
-    m._ps2_ajuste(8, opciones['play-tabla-comun'] === 'si' ? 1 : 0)
+    // Lotes del IOP y tabla común de los lotes, siempre apagados: los dos cerraban la app en el iPhone (v0.67.0,
+    // y en pruebas de la v0.69.0 a la v0.72.0). Saltar las esperas del IOP que preguntan la hora (Manhunt 2)
+    m._ps2_ajuste(7, 0)
+    m._ps2_ajuste(8, 0)
     m._ps2_ajuste(11, opciones['play-esperas-iop'] === 'no' ? 0 : 1)
     m._ps2_ajuste(12, opciones['play-en-linea'] === 'no' ? 0 : 1)
+    // Esperas del EE repartidas en dos bloques (v0.73.0)
+    m._ps2_ajuste(13, opciones['play-esperas-ee'] === 'no' ? 0 : 1)
     const n = new NucleoPlay(m, lienzo, opciones['play-filtro-gl'] !== 'no', hilos)
     n.dibujadoActivo = dibujado
     return n

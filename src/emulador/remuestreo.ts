@@ -141,11 +141,12 @@ export function factorRitmo(lleno: number, objetivo: number): number {
 
 /**
  * Aviso del procesador de audio: lo que le queda en cola (pares) y, desde la v0.49.0, las veces que
- * se ha quedado vacía desde el aviso anterior (`[lleno, cortes]`).
+ * se ha quedado vacía desde el aviso anterior (`[lleno, cortes]`). Desde la v0.73.0, también los pares
+ * que han sonado estirados y los que el estirado ha añadido (`[lleno, cortes, estirado, anadido]`).
  */
-export function leerAviso(d: unknown): { lleno: number; cortes: number } {
-  if (Array.isArray(d)) return { lleno: Number(d[0]) || 0, cortes: Number(d[1]) || 0 }
-  return { lleno: Number(d) || 0, cortes: 0 }
+export function leerAviso(d: unknown): { lleno: number; cortes: number; estirado: number; anadido: number } {
+  if (Array.isArray(d)) return { lleno: Number(d[0]) || 0, cortes: Number(d[1]) || 0, estirado: Number(d[2]) || 0, anadido: Number(d[3]) || 0 }
+  return { lleno: Number(d) || 0, cortes: 0, estirado: 0, anadido: 0 }
 }
 
 /**
@@ -229,4 +230,20 @@ export class ControlRitmo {
     this.ultimo = 0
     this.intervalo = 0
   }
+}
+
+export type Estirado = { estiradoMs: number; anadidoMs: number }
+
+/** Lo estirado en el hilo y en la página, juntos (v0.73.0) */
+export function sumarEstirado(a: Estirado, b: Estirado): Estirado {
+  return { estiradoMs: a.estiradoMs + b.estiradoMs, anadidoMs: a.anadidoMs + b.anadidoMs }
+}
+
+/**
+ * Sonido estirado con el tono normal (v0.73.0), para el registro: la parte del tiempo que ha sonado
+ * estirado y los ms añadidos por segundo. Solo si lo ha habido
+ */
+export function medidaEstirado(e: Estirado, segundos: number): { estiradoPct?: number; anadidoMsSeg?: number } {
+  if (!(e.estiradoMs > 0) || !(segundos > 0)) return {}
+  return { estiradoPct: Math.min(100, Math.round(e.estiradoMs / (segundos * 10))), anadidoMsSeg: Math.round(e.anadidoMs / segundos) }
 }

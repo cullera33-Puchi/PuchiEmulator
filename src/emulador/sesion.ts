@@ -22,6 +22,7 @@ import { AtajosMando, bit, botonesDeMando, MANDO, palancaDeMando, pulsadosMando,
 import type { EntradaRitmo, EventoRitmo } from './ritmoPropio'
 import { Historial } from './historial'
 import { contarRefrescos, limitarRecuperacion, planRitmo, Refresco } from './ritmo'
+import { medidaEstirado, sumarEstirado } from './remuestreo'
 import { tocaPausar } from '../lib/sueno'
 import { leerAjustes } from '../lib/ajustes'
 import type { PantallasDS, PrincipalDS } from './pantallasDS'
@@ -448,6 +449,7 @@ export class Sesion {
     if (this.cerrada || this.roto || this.cierre) return
     this.altavoz.silenciar(!sonido)
     this.altavoz.ponerMenosRetraso(leerAjustes().sonidoRapido !== false)
+    this.altavoz.ponerEstirar(leerAjustes().estirarSonido !== false)
     void this.altavoz.activar(sonarEnSilencio)
     if (this.corriendo) return
     this.corriendo = true
@@ -916,6 +918,7 @@ export class Sesion {
       juegoSeg: Math.round((m.fotogramas / m.tiempo) * 10_000) / 10,
       // Veces que la cola del sonido se quedó vacía (v0.49.0)
       cortesSonido: this.tomarCortes(),
+      ...medidaEstirado(this.altavoz.tomarEstirado(), m.tiempo / 1000),
     })
     this.medida = { tiempo: 0, refrescos: 0, envios: 0, imagenes: 0, fotogramas: 0, trabajo: 0, pintar: 0, maximo: 0, largos: 0, modo: '', mostradas: 0, entradas: 0, cambiosTamano: 0, sinPulso: 0 }
     this.msAvance = 0
@@ -984,6 +987,7 @@ export class Sesion {
           ...(h.adelantados ? { adelantados: h.adelantados } : {}),
           cortesSonido: h.cortesSonido + this.tomarCortes(),
           colaMs: h.colaMs,
+          ...medidaEstirado(sumarEstirado(h, this.altavoz.tomarEstirado()), seg),
           entradas: m.entradas,
           cambiosTamano: m.cambiosTamano,
           tamano: `${this.tamano.ancho}x${this.tamano.alto}`,

@@ -21,6 +21,11 @@ export class Altavoz {
   silenciado = false
   /** Veces que la cola se ha quedado vacía, sin el ritmo propio (v0.49.0); se lee y se pone a 0 */
   cortes = 0
+  /** Pares que han sonado estirados y los añadidos, sin el ritmo propio (v0.73.0); se leen y se ponen a 0 */
+  estirado = 0
+  anadido = 0
+  /** Estirar el sonido con el tono normal si el juego va lento (v0.73.0, Ajustes, Sonido) */
+  private estirar = true
   /** Volumen de 0 a 1 (v0.22.0) */
   volumen = 1
 
@@ -44,10 +49,13 @@ export class Altavoz {
         .then(() => {
           this.nodo = new AudioWorkletNode(ctx, 'procesador-audio', { numberOfInputs: 0, outputChannelCount: [2] })
           this.nodo.port.onmessage = (e) => {
-            const { lleno, cortes } = leerAviso(e.data)
+            const { lleno, cortes, estirado, anadido } = leerAviso(e.data)
             this.ritmo?.aviso(lleno, performance.now())
             this.cortes += cortes
+            this.estirado += estirado
+            this.anadido += anadido
           }
+          this.nodo.port.postMessage({ tipo: 'estirar', activo: this.estirar })
           // Cola máxima: lo que pase de ahí se descarta, para que el sonido no se quede atrás. Era de
           // 280 ms; con el juego acelerado por una mala cuenta de los refrescos (v0.52.2) se llenó y el
           // sonido iba un cuarto de segundo tarde. Con 160 ms queda margen para la cola más grande
@@ -63,6 +71,23 @@ export class Altavoz {
     }
     if (this.contexto.state !== 'running') this.contexto.resume().catch(() => undefined)
     return this.listo ?? Promise.resolve()
+  }
+
+  /**
+   * «Estirar el sonido si el juego va lento» (v0.73.0, Ajustes, Sonido): con el juego por debajo de su
+   * velocidad, el procesador estira el sonido sin cambiar el tono en lugar de cortarlo a trozos.
+   */
+  ponerEstirar(activo: boolean): void {
+    this.estirar = activo
+    this.nodo?.port.postMessage({ tipo: 'estirar', activo })
+  }
+
+  /** Lo estirado y lo añadido desde la última vez, en ms (v0.73.0) */
+  tomarEstirado(): { estiradoMs: number; anadidoMs: number } {
+    const sr = this.contexto?.sampleRate || 48000
+    const r = { estiradoMs: Math.round((this.estirado / sr) * 1000), anadidoMs: Math.round((this.anadido / sr) * 1000) }
+    this.estirado = this.anadido = 0
+    return r
   }
 
   /** Cola de sonido que se busca, en segundos: 0,07 o 0,04 con «Menos retraso» (v0.50.2) */

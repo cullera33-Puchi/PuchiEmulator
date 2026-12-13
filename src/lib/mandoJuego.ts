@@ -32,7 +32,7 @@ export interface MandoJuego {
  * Ajustes son los de por defecto para los juegos que no tienen los suyos.
  */
 /** Apartado «Pantalla» (v0.18.0): imagen, por juego. */
-export const CLAVES_PANTALLA = ['pantallaGrande', 'nitido', 'coloresConsola', 'snesAspecto', 'resolucionN64', 'resolucionPsx', 'dibujoN64', 'redondeoPs2', 'redondeoVuPs2', 'filtroGlPs2', 'dosHilosPs2', 'dibujadoPs2', 'lotesPs2', 'esperasIopPs2', 'enLineaPs2', 'lotesIopPs2', 'tablaComunPs2', 'pantallasDS', 'tamanoMiniDS', 'filtro', 'intensidadFiltro', 'limite30'] as const
+export const CLAVES_PANTALLA = ['pantallaGrande', 'nitido', 'coloresConsola', 'snesAspecto', 'resolucionN64', 'resolucionPsx', 'dibujoN64', 'redondeoPs2', 'redondeoVuPs2', 'filtroGlPs2', 'dosHilosPs2', 'dibujadoPs2', 'lotesPs2', 'esperasIopPs2', 'enLineaPs2', 'esperasEePs2', 'pantallasDS', 'tamanoMiniDS', 'filtro', 'intensidadFiltro', 'limite30'] as const
 /** Apartado «Mando»: botones, por juego. */
 export const CLAVES_MANDO = ['escalaMando', 'modoMando', 'mano', 'opacidadMando'] as const
 export const CLAVES_CONTROL = [...CLAVES_PANTALLA, ...CLAVES_MANDO] as const
@@ -79,7 +79,7 @@ export function claveImagen(a: Ajustes, juegoId: string, sistema: Sistema): stri
  * Ajustes de emulación de PlayStation 2 (v0.59.4) para el núcleo. La geometría solo se redondea si también
  * se redondea el código del procesador.
  */
-export function opcionesPs2(c: Pick<ControlesMando, 'redondeoPs2' | 'redondeoVuPs2' | 'filtroGlPs2' | 'dosHilosPs2' | 'dibujadoPs2' | 'lotesPs2' | 'esperasIopPs2' | 'enLineaPs2' | 'lotesIopPs2' | 'tablaComunPs2'>): Record<string, string> {
+export function opcionesPs2(c: Pick<ControlesMando, 'redondeoPs2' | 'redondeoVuPs2' | 'filtroGlPs2' | 'dosHilosPs2' | 'dibujadoPs2' | 'lotesPs2' | 'esperasIopPs2' | 'enLineaPs2' | 'esperasEePs2'>): Record<string, string> {
   return {
     // Dos hilos (v0.60.0): si la app no está aislada, el núcleo abre con uno
     'play-hilos': c.dosHilosPs2 === false ? 'no' : 'si',
@@ -94,9 +94,9 @@ export function opcionesPs2(c: Pick<ControlesMando, 'redondeoPs2' | 'redondeoVuP
     'play-esperas-iop': c.esperasIopPs2 === false ? 'no' : 'si',
     // Funciones minúsculas del EE en línea (v0.72.0)
     'play-en-linea': c.enLineaPs2 === false ? 'no' : 'si',
-    // En pruebas (v0.69.0): lo que cerraba Safari con la v0.67.0, apagado
-    'play-lotes-iop': c.lotesIopPs2 === true ? 'si' : 'no',
-    'play-tabla-comun': c.tablaComunPs2 === true ? 'si' : 'no',
+    // Esperas del EE repartidas en dos bloques (v0.73.0). Los lotes del IOP y la tabla común (en pruebas desde
+    // la v0.69.0) se quitaron: los dos cerraban la app
+    'play-esperas-ee': c.esperasEePs2 === false ? 'no' : 'si',
   }
 }
 

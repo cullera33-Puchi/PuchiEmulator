@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.73.0",
+    "fecha": "13/12/2026",
+    "cambios": [
+      "Cuando un juego va más lento que la consola, el sonido se estira con su tono de siempre en lugar de sonar a trozos o metálico. Se puede quitar en Ajustes, Sonido, «Estirar si el juego va lento».",
+      "PS2: fuera los dos ajustes en pruebas que cerraban la app («Juntar el código del IOP» y «Saltos entre lotes»).",
+      "PS2: la espera de Manhunt 2 ya no gasta procesador (en las pruebas, de casi 10 ms a menos de 0,3 ms por fotograma). Se puede quitar en Pantalla, «Saltar las esperas del EE».",
+      "PS2: el código que más se usa ya no se queda fuera de los lotes cuando se llenan, y caben el doble de bloques ocupando menos memoria."
+    ]
+  },
+  {
     "version": "0.72.0",
     "fecha": "13/12/2026",
     "cambios": [

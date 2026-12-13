@@ -3670,11 +3670,39 @@ test('PlayStation: discos que entraron como juegos aparte («CD1», «CD2 2») s
   expect(juegos[0].nombre).toBe('KOUDELKA')
 })
 
-test('Ajustes, Sonido: «Menos retraso», activado por defecto y en el registro al abrir un juego (v0.50.2)', async ({ page }) => {
+test('Ajustes, Sonido: «Menos retraso», activado por defecto y en el registro al abrir un juego (v0.50.2); «Estirar si el juego va lento», activado (v0.73.0)', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('button', { name: 'Ajustes', exact: true }).click()
   await page.getByRole('button', { name: /^Sonido/ }).click()
   await expect(page.getByRole('switch', { name: 'Menos retraso del sonido' })).toHaveAttribute('aria-checked', 'true')
+  await expect(page.getByRole('switch', { name: 'Estirar el sonido si el juego va lento' })).toHaveAttribute('aria-checked', 'true')
+  // El procesador de audio (con el estirado) carga y suena en el navegador: con el juego a la mitad de su
+  // velocidad, el sonido estirado sigue saliendo sin cortes
+  const estirado = await page.evaluate(async () => {
+    const sr = 48000
+    const c = new OfflineAudioContext(2, sr * 3, sr)
+    await c.audioWorklet.addModule('procesador-audio.js')
+    const nodo = new AudioWorkletNode(c, 'procesador-audio', { numberOfInputs: 0, outputChannelCount: [2] })
+    nodo.connect(c.destination)
+    const avisos: number[][] = []
+    nodo.port.onmessage = (e) => avisos.push(e.data as number[])
+    const tanda = 960
+    let enviado = 0
+    const mandar = () => {
+      const m = new Float32Array(tanda * 2)
+      for (let i = 0; i < tanda; i++) m[i * 2] = m[i * 2 + 1] = 0.5 * Math.sin((2 * Math.PI * 440 * (enviado + i)) / sr)
+      enviado += tanda
+      nodo.port.postMessage({ tipo: 'muestras', muestras: m })
+    }
+    // Una tanda de 20 ms cada 40 ms: el juego a la mitad de su velocidad
+    for (let t = 0; t < 3; t += 0.04) void c.suspend(t).then(() => (mandar(), c.resume()))
+    const salida = (await c.startRendering()).getChannelData(0)
+    let mayor = 0
+    for (let i = sr * 1.5; i < sr * 3; i++) mayor = Math.max(mayor, Math.abs(salida[i] - salida[i - 1]))
+    return { estirado: avisos.reduce((t, a) => t + (a[2] ?? 0), 0), mayor }
+  })
+  expect(estirado.estirado).toBeGreaterThan(0)
+  expect(estirado.mayor).toBeLessThan(0.06)
   await page.goto('/')
   await anadir(page, 'prueba.gba')
   await page.getByRole('button', { name: /prueba, Game Boy Advance/ }).first().click()
@@ -3851,13 +3879,13 @@ test('PlayStation 2 en la app: código reescrito, redondeo como la consola, dibu
   // Código que el juego reescribe (v0.58.3): se vuelve a traducir y el centro sale verde
   await abrir('prueba-ps2-codigo')
   await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
-  expect(await abierto()).toContain('"play-redondeo":"si","play-redondeo-vu":"no","play-filtro-gl":"si","play-dibujado":"si","play-lotes":"si","play-esperas-iop":"si","play-en-linea":"si","play-lotes-iop":"no","play-tabla-comun":"no"}')
-  // v0.69.0: lo que cerraba Safari con la v0.67.0, en pruebas y apagado; las esperas del IOP, activadas
+  expect(await abierto()).toContain('"play-redondeo":"si","play-redondeo-vu":"no","play-filtro-gl":"si","play-dibujado":"si","play-lotes":"si","play-esperas-iop":"si","play-en-linea":"si","play-esperas-ee":"si"}')
+  // Las esperas del IOP y del EE, activadas; los dos ajustes en pruebas que cerraban la app, quitados (v0.73.0)
   await page.getByRole('button', { name: 'Menú' }).click()
   await page.getByRole('button', { name: /^Pantalla/ }).click()
   await expect(page.getByRole('switch', { name: 'Saltar las esperas del IOP' })).toBeChecked()
-  await expect(page.getByRole('switch', { name: 'Juntar el código del IOP (en pruebas)' })).not.toBeChecked()
-  await expect(page.getByRole('switch', { name: 'Saltos entre lotes (en pruebas)' })).not.toBeChecked()
+  await expect(page.getByRole('switch', { name: 'Saltar las esperas del EE' })).toBeChecked()
+  await expect(page.getByRole('switch', { name: /en pruebas/ })).toHaveCount(0)
   await page.getByRole('button', { name: 'Volver al menú' }).click()
   await page.getByRole('button', { name: 'Seguir jugando' }).click()
   await salir()
@@ -4182,6 +4210,27 @@ test('PlayStation 2: las funciones minúsculas se traducen en línea, y si el ju
   const segundos = Math.max(0, (360 - r.juegoSeg * r.segundos) / Math.max(r.juegoSeg, 1)) + 2
   await page.waitForTimeout(Math.min(segundos, 40) * 1000)
   expect(await tono(page)).toBe('verde')
+  const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
+  expect(registro).not.toContain('El emulador ha fallado')
+})
+
+test('PlayStation 2: la espera de dos bloques (como Manhunt 2) se salta y el juego sigue al acabar cada espera (v0.73.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(120_000)
+  const rendimiento = () =>
+    page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Rendimiento').pop()?.x ?? '')
+  await page.goto('/')
+  await selector(page).setInputFiles(rom('prueba-ps2-espera.iso'))
+  await entrar(page, 'PlayStation 2')
+  await page.getByRole('button', { name: /^prueba-ps2-espera, PlayStation 2/ }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  // Espera la imagen con un bucle de dos bloques (leer, comparar, volver): reconocido como espera
+  await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
+  await expect.poll(rendimiento, { timeout: 25_000 }).toContain('"esperasDos":')
+  const r = JSON.parse(await rendimiento())
+  expect(r.detalle.esperasDos).toBeGreaterThan(0)
+  // Y sale de cada espera: el fondo cambia de color en cada imagen, así que siguen llegando imágenes distintas
+  expect(r.distintasSeg).toBeGreaterThan(20)
   const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
   expect(registro).not.toContain('El emulador ha fallado')
 })

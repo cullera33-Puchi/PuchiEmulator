@@ -161,13 +161,8 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
             </div>
             <div className="separador" />
             <div className="fila justify-between">
-              <span>{juego ? 'Juntar el código del IOP (en pruebas)' : 'PS2: juntar el código del IOP (en pruebas)'}</span>
-              <Interruptor etiqueta="Juntar el código del IOP (en pruebas)" activo={a.lotesIopPs2 === true} alCambiar={(v) => cambiar({ lotesIopPs2: v })} />
-            </div>
-            <div className="separador" />
-            <div className="fila justify-between">
-              <span>{juego ? 'Saltos entre lotes (en pruebas)' : 'PS2: saltos entre lotes (en pruebas)'}</span>
-              <Interruptor etiqueta="Saltos entre lotes (en pruebas)" activo={a.tablaComunPs2 === true} alCambiar={(v) => cambiar({ tablaComunPs2: v })} />
+              <span>{juego ? 'Saltar las esperas del EE' : 'PS2: saltar las esperas del EE'}</span>
+              <Interruptor etiqueta="Saltar las esperas del EE" activo={a.esperasEePs2 !== false} alCambiar={(v) => cambiar({ esperasEePs2: v })} />
             </div>
           </>
         )}

@@ -146,10 +146,13 @@ describe('claveImagen (v0.51.2)', () => {
 
 describe('ajustes de emulación de PlayStation 2 (v0.59.4)', () => {
   it('por defecto, redondeo como la consola y filtro de WebGL; la geometría, solo si se pide y con el redondeo puesto', () => {
-    expect(opcionesPs2(POR_DEFECTO)).toEqual({ 'play-hilos': 'si', 'play-redondeo': 'si', 'play-redondeo-vu': 'no', 'play-filtro-gl': 'si', 'play-dibujado': 'si', 'play-lotes': 'si', 'play-esperas-iop': 'si', 'play-en-linea': 'si', 'play-lotes-iop': 'no', 'play-tabla-comun': 'no' })
-    expect(opcionesPs2({ redondeoPs2: true, redondeoVuPs2: true, filtroGlPs2: false, dosHilosPs2: false, dibujadoPs2: false, lotesPs2: false })).toEqual({ 'play-hilos': 'no', 'play-redondeo': 'si', 'play-redondeo-vu': 'si', 'play-filtro-gl': 'no', 'play-dibujado': 'no', 'play-lotes': 'no', 'play-esperas-iop': 'si', 'play-en-linea': 'si', 'play-lotes-iop': 'no', 'play-tabla-comun': 'no' })
-    // v0.69.0: lo que está en pruebas solo se enciende a mano, y las esperas del IOP se pueden quitar
-    expect(opcionesPs2({ esperasIopPs2: false, enLineaPs2: false, lotesIopPs2: true, tablaComunPs2: true })).toMatchObject({ 'play-esperas-iop': 'no', 'play-en-linea': 'no', 'play-lotes-iop': 'si', 'play-tabla-comun': 'si' })
+    expect(opcionesPs2(POR_DEFECTO)).toEqual({ 'play-hilos': 'si', 'play-redondeo': 'si', 'play-redondeo-vu': 'no', 'play-filtro-gl': 'si', 'play-dibujado': 'si', 'play-lotes': 'si', 'play-esperas-iop': 'si', 'play-en-linea': 'si', 'play-esperas-ee': 'si' })
+    expect(opcionesPs2({ redondeoPs2: true, redondeoVuPs2: true, filtroGlPs2: false, dosHilosPs2: false, dibujadoPs2: false, lotesPs2: false })).toEqual({ 'play-hilos': 'no', 'play-redondeo': 'si', 'play-redondeo-vu': 'si', 'play-filtro-gl': 'no', 'play-dibujado': 'no', 'play-lotes': 'no', 'play-esperas-iop': 'si', 'play-en-linea': 'si', 'play-esperas-ee': 'si' })
+    // Las esperas del IOP (v0.69.0), las funciones en línea (v0.72.0) y las esperas del EE (v0.73.0) se pueden quitar
+    expect(opcionesPs2({ esperasIopPs2: false, enLineaPs2: false, esperasEePs2: false })).toMatchObject({ 'play-esperas-iop': 'no', 'play-en-linea': 'no', 'play-esperas-ee': 'no' })
+    // Los dos ajustes en pruebas que cerraban la app ya no existen (v0.73.0)
+    expect(Object.keys(opcionesPs2(POR_DEFECTO))).not.toContain('play-lotes-iop')
+    expect(Object.keys(opcionesPs2(POR_DEFECTO))).not.toContain('play-tabla-comun')
     expect(opcionesPs2({ redondeoPs2: false, redondeoVuPs2: true, filtroGlPs2: true, dosHilosPs2: true, dibujadoPs2: true })['play-redondeo-vu']).toBe('no')
     expect(opcionesPs2({ redondeoPs2: true, redondeoVuPs2: false, filtroGlPs2: true, dosHilosPs2: true, dibujadoPs2: true })['play-dibujado']).toBe('si')
   })

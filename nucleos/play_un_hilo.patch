@@ -1,5 +1,5 @@
 diff --git a/Source/BasicBlock.cpp b/Source/BasicBlock.cpp
-index 4c460e6..b15aed0 100644
+index 4c460e6..88c9a8c 100644
 --- a/Source/BasicBlock.cpp
 +++ b/Source/BasicBlock.cpp
 @@ -3,6 +3,16 @@
@@ -19,7 +19,7 @@ index 4c460e6..b15aed0 100644
  
  #if defined(AOT_BUILD_CACHE) || defined(AOT_USE_CACHE)
  #define AOT_ENABLED
-@@ -74,6 +84,51 @@ void CBasicBlock::SetAotBlockOutputStream(Framework::CStdStream* outputStream)
+@@ -74,6 +84,52 @@ void CBasicBlock::SetAotBlockOutputStream(Framework::CStdStream* outputStream)
  
  #endif
  
@@ -65,13 +65,14 @@ index 4c460e6..b15aed0 100644
 +	//volver a usarse para otra
 +	if(m_puchiTabla && m_puchiNivel2) PuchiTablaQuitar(m_puchiTabla, m_puchiPcTabla, m_puchiNivel2);
 +	if(m_puchiNivel2) PuchiSoltarFuncion(m_puchiNivel2);
++	if(m_puchiVivos && m_puchiNivel2 && *m_puchiVivos) (*m_puchiVivos)--;
 +#endif
 +}
 +
  void CBasicBlock::Compile()
  {
  #ifndef AOT_USE_CACHE
-@@ -93,9 +148,28 @@ void CBasicBlock::Compile()
+@@ -93,9 +149,28 @@ void CBasicBlock::Compile()
  
  		jitter->GetCodeGen()->SetExternalSymbolReferencedHandler([&](auto symbol, auto offset, auto refType) { this->HandleExternalFunctionReference(symbol, offset, refType); });
  		jitter->SetStream(&stream);
@@ -100,7 +101,7 @@ index 4c460e6..b15aed0 100644
  	}
  
  	m_function = CMemoryFunction(stream.GetBuffer(), stream.GetSize());
-@@ -233,6 +307,8 @@ void CBasicBlock::CompileRange(CMipsJitter* jitter)
+@@ -233,6 +308,8 @@ void CBasicBlock::CompileRange(CMipsJitter* jitter)
  		assert(jitter->IsStackEmpty());
  	}
  
@@ -109,7 +110,7 @@ index 4c460e6..b15aed0 100644
  	jitter->MarkLastBlockLabel();
  	CompileEpilog(jitter, loopsOnItself);
  }
-@@ -297,14 +373,20 @@ void CBasicBlock::CompileEpilog(CMipsJitter* jitter, bool loopsOnItself)
+@@ -297,14 +374,20 @@ void CBasicBlock::CompileEpilog(CMipsJitter* jitter, bool loopsOnItself)
  		}
  		else
  		{
@@ -136,7 +137,7 @@ index 4c460e6..b15aed0 100644
  #endif
  		}
  	}
-@@ -315,14 +397,19 @@ void CBasicBlock::CompileEpilog(CMipsJitter* jitter, bool loopsOnItself)
+@@ -315,14 +398,19 @@ void CBasicBlock::CompileEpilog(CMipsJitter* jitter, bool loopsOnItself)
  		jitter->Add();
  		jitter->PullRel(offsetof(CMIPS, m_State.nPC));
  
@@ -162,7 +163,7 @@ index 4c460e6..b15aed0 100644
  #endif
  	}
  	jitter->EndIf();
-@@ -330,6 +417,13 @@ void CBasicBlock::CompileEpilog(CMipsJitter* jitter, bool loopsOnItself)
+@@ -330,6 +418,13 @@ void CBasicBlock::CompileEpilog(CMipsJitter* jitter, bool loopsOnItself)
  
  void CBasicBlock::Execute()
  {
@@ -176,7 +177,7 @@ index 4c460e6..b15aed0 100644
  	m_function(&m_context);
  
  	assert(m_context.m_State.nGPR[0].nV0 == 0);
-@@ -453,6 +547,11 @@ void CBasicBlock::CopyFunctionFrom(const std::shared_ptr<CBasicBlock>& other)
+@@ -453,6 +548,11 @@ void CBasicBlock::CopyFunctionFrom(const std::shared_ptr<CBasicBlock>& other)
  {
  #ifndef AOT_USE_CACHE
  	m_function = other->m_function.CreateInstance();
@@ -189,7 +190,7 @@ index 4c460e6..b15aed0 100644
  #ifdef _DEBUG
  	std::copy(std::begin(other->m_linkBlock), std::end(other->m_linkBlock), m_linkBlock);
 diff --git a/Source/BasicBlock.h b/Source/BasicBlock.h
-index 56ef0ad..a25fec7 100644
+index 56ef0ad..9471ea2 100644
 --- a/Source/BasicBlock.h
 +++ b/Source/BasicBlock.h
 @@ -2,6 +2,7 @@
@@ -233,7 +234,7 @@ index 56ef0ad..a25fec7 100644
  
  	void AddBlockCompileHints(uint32);
  
-@@ -99,6 +114,29 @@ public:
+@@ -99,6 +114,37 @@ public:
  
  	void CopyFunctionFrom(const std::shared_ptr<CBasicBlock>& basicBlock);
  
@@ -258,12 +259,20 @@ index 56ef0ad..a25fec7 100644
 +	//Tabla común de los lotes en la que está la función del lote (v0.67.0), para quitarla al destruir el bloque
 +	struct PuchiTablaGlobal* m_puchiTabla = nullptr;
 +	uint32 m_puchiPcTabla = 0;
++	//Cuenta de bloques vivos en lotes de su procesador (v0.73.0), que baja al destruirse el bloque
++	uint32* m_puchiVivos = nullptr;
++	//Suelta la función suelta del bloque (v0.73.0): con el bloque en un lote cerrado ya no se usa y su módulo de
++	//WebAssembly ocupa memoria. Execute usa la del lote
++	void PuchiSoltarSuelta()
++	{
++		m_function = CMemoryFunction();
++	}
 +#endif
 +
  protected:
  	uint32 m_begin;
  	uint32 m_end;
-@@ -109,6 +147,11 @@ protected:
+@@ -109,6 +155,11 @@ protected:
  
  	virtual void CompileProlog(CMipsJitter*);
  	virtual void CompileEpilog(CMipsJitter*, bool);
@@ -375,7 +384,7 @@ index b5b21c3..feff260 100644
  	void IdentifyDrawingKicks();
  	const DrawingKickInfoMap& GetDrawingKicks() const;
 diff --git a/Source/GenericMipsExecutor.h b/Source/GenericMipsExecutor.h
-index 2fb630f..7bc0636 100644
+index 2fb630f..e51ffa1 100644
 --- a/Source/GenericMipsExecutor.h
 +++ b/Source/GenericMipsExecutor.h
 @@ -1,6 +1,8 @@
@@ -387,7 +396,7 @@ index 2fb630f..7bc0636 100644
  #include "MIPS.h"
  #include "BasicBlock.h"
  
-@@ -16,8 +18,71 @@ static bool RangesOverlap(uint32 x1, uint32 x2, uint32 y1, uint32 y2)
+@@ -16,8 +18,80 @@ static bool RangesOverlap(uint32 x1, uint32 x2, uint32 y1, uint32 y2)
  }
  
  typedef uint32 (*TranslateFunctionType)(CMIPS*, uint32);
@@ -395,6 +404,9 @@ index 2fb630f..7bc0636 100644
 +// PuchiEmulator (v0.61.0): bloques de código que ejecuta el EE, para el registro. Solo lo escribe el hilo del
 +// EE (sin operación atómica de lectura y escritura, que costaría en cada bloque)
 +extern std::atomic<uint32> g_puchiEjecutados;
++// PuchiEmulator (v0.73.0): de esas entradas al bucle, las de bloques que ya están en un lote (EeExecutor.cpp). Si son
++// casi todas, el bucle se pisa por saltos entre lotes o por salidas; si son pocas, el código caliente está suelto
++extern std::atomic<uint32> g_puchiEntradasLote;
 +// PuchiEmulator (v0.63.0): uno de cada 256 bloques, su dirección, para saber cuál se repite más (EeExecutor.cpp)
 +void PuchiMuestrearBloque(uint32);
 +// PuchiEmulator (v0.65.0): bloques que ejecutan la VU1 y el IOP, para el registro, y muestras del IOP como las del EE
@@ -433,6 +445,12 @@ index 2fb630f..7bc0636 100644
 +	uint32 cerrados = 0;
 +	uint32 enAbierto = 0;
 +	uint32 bloquesEnLotes = 0;
++	//v0.73.0: bloques de los lotes que siguen vivos (el juego no ha cambiado su código), los que han entrado en
++	//alguno desde el arranque y los candidatos que se han dejado fuera por el tope. Antes el tope contaba todos los
++	//bloques que habían entrado alguna vez: tras las cargas, el código nuevo de la partida ya no entraba en lotes
++	uint32 vivos = 0;
++	uint32 construidos = 0;
++	uint32 perdidos = 0;
 +	uint32 hechos = 0;
 +	uint32 us = 0;
 +	uint32 tope = 8192;
@@ -459,7 +477,7 @@ index 2fb630f..7bc0636 100644
  template <typename BlockLookupType, uint32 instructionSize = 4>
  class CGenericMipsExecutor : public CMipsExecutor
  {
-@@ -68,8 +133,43 @@ public:
+@@ -68,8 +142,47 @@ public:
  			uint32 address = m_context.m_State.nPC & m_addressMask;
  			auto block = m_blockLookup.FindBlockAt(address);
  			block->Execute();
@@ -469,6 +487,10 @@ index 2fb630f..7bc0636 100644
 +				g_puchiEjecutados.store(puchiN, std::memory_order_relaxed);
 +				if((puchiN & 0xFF) == 0) PuchiMuestrearBloque(address);
 +#ifdef __EMSCRIPTEN__
++				if(block->m_puchiNivel2)
++				{
++					g_puchiEntradasLote.store(g_puchiEntradasLote.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
++				}
 +				//Lotes (v0.62.0): un bloque que ya se ha usado bastante es candidato a entrar en un lote
 +				if(++block->m_puchiUsos == PUCHI_USOS_LOTE && !block->m_puchiCuerpo.empty() && !block->m_puchiNivel2)
 +				{
@@ -503,7 +525,7 @@ index 2fb630f..7bc0636 100644
  #ifdef DEBUGGER_INCLUDED
  		if(m_context.m_State.nHasException == MIPS_EXCEPTION_BREAKPOINT)
  		{
-@@ -81,6 +181,44 @@ public:
+@@ -81,6 +194,44 @@ public:
  		return m_context.m_State.cycleQuota;
  	}
  
@@ -548,7 +570,7 @@ index 2fb630f..7bc0636 100644
  	CBasicBlock* FindBlockStartingAt(uint32 address) const
  	{
  		return m_blockLookup.FindBlockAt(address);
-@@ -88,6 +226,13 @@ public:
+@@ -88,6 +239,13 @@ public:
  
  	void Reset() override
  	{
@@ -562,7 +584,7 @@ index 2fb630f..7bc0636 100644
  		m_blockLookup.Clear();
  		m_blocks.clear();
  		m_blockOutLinks.clear();
-@@ -139,6 +284,9 @@ protected:
+@@ -139,6 +297,9 @@ protected:
  		auto block = BlockFactory(m_context, start, end);
  		ResetBlockOutLinks(block.get());
  		m_blockLookup.AddBlock(block.get());
@@ -572,7 +594,7 @@ index 2fb630f..7bc0636 100644
  		m_blocks.insert(std::move(block));
  	}
  
-@@ -287,6 +435,9 @@ protected:
+@@ -287,6 +448,9 @@ protected:
  			if(!RangesOverlap(block->GetBeginAddress(), block->GetEndAddress(), start, end)) continue;
  			clearedBlocks.insert(block);
  			m_blockLookup.DeleteBlock(block);
@@ -1513,10 +1535,10 @@ index 1ad667f..fcb0bd2 100644
  		remainTransfer -= copySize;
  		nDstAddress += (copySize * 0x10);
 diff --git a/Source/ee/EeBasicBlock.cpp b/Source/ee/EeBasicBlock.cpp
-index cb057bc..5361606 100644
+index cb057bc..6bdcf3a 100644
 --- a/Source/ee/EeBasicBlock.cpp
 +++ b/Source/ee/EeBasicBlock.cpp
-@@ -1,5 +1,63 @@
+@@ -1,5 +1,234 @@
  #include "EeBasicBlock.h"
  #include "offsetof_def.h"
 +#include "MipsJitter.h"
@@ -1527,6 +1549,9 @@ index cb057bc..5361606 100644
 +//llamada traducidos así, para el registro
 +bool g_puchiEnLinea = true;
 +uint32 g_puchiEnLineaSitios = 0;
++//PuchiEmulator (v0.73.0): esperas de dos bloques. Si se buscan (ajuste 13 de ps2_ajuste) y los bloques marcados así
++bool g_puchiEsperasDos = true;
++uint32 g_puchiEsperasDosBloques = 0;
 +
 +namespace
 +{
@@ -1577,10 +1602,178 @@ index cb057bc..5361606 100644
 +		}
 +	}
 +}
++
++namespace
++{
++	//Registros que define y usa una de las instrucciones que se admiten dentro de una espera: lecturas de la
++	//memoria y cuentas sin efectos. Falso si es otra (escrituras, saltos, coprocesadores...)
++	bool PuchiDefUsoEspera(uint32 inst, uint32& newDef, uint32& newUse)
++	{
++		uint32 special = inst & 0x3F;
++		uint32 rd = (inst >> 11) & 0x1F;
++		uint32 rt = (inst >> 16) & 0x1F;
++		uint32 rs = (inst >> 21) & 0x1F;
++		uint32 op = (inst >> 26) & 0x3F;
++		newDef = 0;
++		newUse = 0;
++		if(inst == 0) return true;
++		switch(op)
++		{
++		case 0x00:
++			switch(special)
++			{
++			case 0x00: //SLL
++			case 0x02: //SRL (v0.63.0)
++			case 0x03: //SRA
++			case 0x3C: //DSLL32
++			case 0x3E: //DSRL32
++				newUse = (1 << rt);
++				newDef = (1 << rd);
++				return true;
++			case 0x21: //ADDU
++			case 0x23: //SUBU
++			case 0x24: //AND
++			case 0x25: //OR
++			case 0x26: //XOR
++			case 0x27: //NOR
++			case 0x2A: //SLT
++			case 0x2B: //SLTU
++				newUse = (1 << rs) | (1 << rt);
++				newDef = (1 << rd);
++				return true;
++			default:
++				return false;
++			}
++		case 0x0F: //LUI
++			newDef = (1 << rt);
++			return true;
++		case 0x23: //LW
++		case 0x1E: //LQ
++		case 0x24: //LBU
++		case 0x09: //ADDIU
++		case 0x0B: //SLTIU
++		case 0x0E: //XORI
++		case 0x0C: //ANDI (v0.63.0)
++		case 0x0D: //ORI
++		case 0x0A: //SLTI
++		case 0x20: //LB
++		case 0x21: //LH
++		case 0x25: //LHU
++		case 0x27: //LWU
++		case 0x37: //LD
++			newUse = (1 << rs);
++			newDef = (1 << rt);
++			return true;
++		default:
++			return false;
++		}
++	}
++
++	struct PuchiPasoEspera
++	{
++		uint32 def;
++		uint32 uso;
++	};
++
++	//Una vuelta del bucle, empezando en «desde»: ningún registro que se lee antes de escribirlo en la vuelta se
++	//escribe después (un contador o un puntero que avanza). Si se cumple, tras una vuelta todo depende solo de la
++	//memoria y de registros que el bucle no toca: si la memoria no cambia, el bucle no avanza
++	bool PuchiVueltaSinEstado(const PuchiPasoEspera* pasos, uint32 cuantos, uint32 desde, uint32 comparados)
++	{
++		uint32 defState = 0;
++		uint32 useState = 0;
++		for(uint32 i = 0; i < cuantos; i++)
++		{
++			const auto& paso = pasos[(desde + i) % cuantos];
++			uint32 newDef = paso.def & ~1U; //el registro 0 no guarda nada
++			uint32 newUse = paso.uso & ~1U & ~defState;
++			useState |= newUse;
++			if(useState & newDef) return false;
++			defState |= newDef;
++		}
++		//Lo que se compara se lee en el bucle (si no, no espera a nada)
++		return (defState & comparados & ~1U) != 0;
++	}
++}
++
++//PuchiEmulator (v0.73.0): espera repartida en dos bloques, que Play! no reconoce (IsCodeIdleLoopBlock solo mira un
++//bloque que salta a sí mismo). Este bloque acaba en un salto condicional (BEQ, BNE, BEQL o BNEL) que sale del
++//bucle y, justo después, otro bloque de hasta 16 instrucciones que vuelve aquí con un salto fijo. Manhunt 2:
++//	beql v0, v1, fuera / lw v0, 36(s0) / lw v0, 44(s0) / nop / b (aquí) / nop
++//Las dos partes, en la misma página de 4 KB: si se escribe en el código de la segunda, se invalida también este
++bool CEeBasicBlock::PuchiEsEsperaDosBloques(CMIPS& context, uint32 start, uint32 end, uint32& finSegundo)
++{
++	constexpr uint32 MAX_SEGUNDO = 16;
++	if(end <= start) return false;
++	auto* memoria = context.m_pMemoryMap;
++	uint32 dirSalto = end - 4;
++	uint32 salto = memoria->GetInstruction(dirSalto);
++	uint32 op = salto >> 26;
++	uint32 rs = (salto >> 21) & 0x1F;
++	uint32 rt = (salto >> 16) & 0x1F;
++	bool probable = (op == 0x14) || (op == 0x15); //BEQL, BNEL: el hueco solo va si salta (al salir)
++	if((op != 0x04) && (op != 0x05) && !probable) return false;
++	if(rs == rt) return false;
++	uint32 destinoSalida = dirSalto + 4 + (static_cast<int16>(salto & 0xFFFF) * 4);
++	if((destinoSalida >= start) && (destinoSalida <= end + 4)) return false;
++
++	PuchiPasoEspera pasos[MAX_SEGUNDO + 32];
++	uint32 cuantos = 0;
++	//Segundo bloque, desde la instrucción de después del hueco hasta su salto fijo aquí y el hueco de ese salto
++	uint32 segundo = end + 4;
++	bool cerrado = false;
++	for(uint32 i = 0; i < MAX_SEGUNDO; i++)
++	{
++		uint32 direccion = segundo + i * 4;
++		uint32 inst = memoria->GetInstruction(direccion);
++		uint32 iop = inst >> 26;
++		bool fijo = ((iop == 0x04) && (((inst >> 21) & 0x1F) == ((inst >> 16) & 0x1F))) || (iop == 0x02);
++		if(fijo)
++		{
++			uint32 destino = (iop == 0x02)
++			                     ? (((direccion + 4) & 0xF0000000) | ((inst & 0x03FFFFFF) << 2))
++			                     : (direccion + 4 + (static_cast<int16>(inst & 0xFFFF) * 4));
++			if(destino != start) return false;
++			uint32 hueco = memoria->GetInstruction(direccion + 4);
++			PuchiPasoEspera paso;
++			if(!PuchiDefUsoEspera(hueco, paso.def, paso.uso)) return false;
++			pasos[cuantos++] = paso;
++			finSegundo = direccion + 4;
++			cerrado = true;
++			break;
++		}
++		PuchiPasoEspera paso;
++		if(!PuchiDefUsoEspera(inst, paso.def, paso.uso)) return false;
++		pasos[cuantos++] = paso;
++	}
++	if(!cerrado) return false;
++	if((start >> 12) != (finSegundo >> 12)) return false;
++	if(((end - start) / 4) > 16) return false;
++
++	//Este bloque: lo de antes del salto, la comparación y el hueco (si va en las dos salidas)
++	uint32 inicioEste = cuantos;
++	for(uint32 direccion = start; direccion < dirSalto; direccion += 4)
++	{
++		PuchiPasoEspera paso;
++		if(!PuchiDefUsoEspera(memoria->GetInstruction(direccion), paso.def, paso.uso)) return false;
++		pasos[cuantos++] = paso;
++	}
++	pasos[cuantos++] = {0, (1U << rs) | (1U << rt)};
++	if(!probable)
++	{
++		PuchiPasoEspera paso;
++		if(!PuchiDefUsoEspera(memoria->GetInstruction(end), paso.def, paso.uso)) return false;
++		pasos[cuantos++] = paso;
++	}
++
++	//La vuelta puede empezar en cualquiera de los dos bloques
++	uint32 comparados = (1U << rs) | (1U << rt);
++	return PuchiVueltaSinEstado(pasos, cuantos, 0, comparados) || PuchiVueltaSinEstado(pasos, cuantos, inicioEste, comparados);
++}
  
  void CEeBasicBlock::SetFpRoundingMode(Jitter::CJitter::ROUNDINGMODE fpRoundingMode)
  {
-@@ -36,6 +94,100 @@ void CEeBasicBlock::CompileEpilog(CMipsJitter* jitter, bool loopsOnItself)
+@@ -36,6 +265,100 @@ void CEeBasicBlock::CompileEpilog(CMipsJitter* jitter, bool loopsOnItself)
  	CBasicBlock::CompileEpilog(jitter, loopsOnItself);
  }
  
@@ -1681,7 +1874,7 @@ index cb057bc..5361606 100644
  bool CEeBasicBlock::IsCodeIdleLoopBlock() const
  {
  	enum OP
-@@ -43,19 +195,33 @@ bool CEeBasicBlock::IsCodeIdleLoopBlock() const
+@@ -43,19 +366,33 @@ bool CEeBasicBlock::IsCodeIdleLoopBlock() const
  		OP_BEQ = 0x04,
  		OP_BNE = 0x05,
  		OP_ADDIU = 0x09,
@@ -1715,7 +1908,7 @@ index cb057bc..5361606 100644
  		OP_SPECIAL_SLT = 0x2A,
  		OP_SPECIAL_SLTU = 0x2B,
  		OP_SPECIAL_DSLL32 = 0x3C,
-@@ -116,12 +282,19 @@ bool CEeBasicBlock::IsCodeIdleLoopBlock() const
+@@ -116,12 +453,19 @@ bool CEeBasicBlock::IsCodeIdleLoopBlock() const
  			switch(special)
  			{
  			case OP_SPECIAL_SLL:
@@ -1735,7 +1928,7 @@ index cb057bc..5361606 100644
  			case OP_SPECIAL_SLT:
  			case OP_SPECIAL_SLTU:
  				newUse = (1 << rs) | (1 << rt);
-@@ -141,6 +314,16 @@ bool CEeBasicBlock::IsCodeIdleLoopBlock() const
+@@ -141,6 +485,16 @@ bool CEeBasicBlock::IsCodeIdleLoopBlock() const
  		case OP_ADDIU:
  		case OP_SLTIU:
  		case OP_XORI:
@@ -1753,13 +1946,15 @@ index cb057bc..5361606 100644
  			newDef = (1 << rt);
  			break;
 diff --git a/Source/ee/EeBasicBlock.h b/Source/ee/EeBasicBlock.h
-index a2900e9..27cbe13 100644
+index a2900e9..81d07f0 100644
 --- a/Source/ee/EeBasicBlock.h
 +++ b/Source/ee/EeBasicBlock.h
-@@ -9,10 +9,15 @@ public:
+@@ -9,10 +9,17 @@ public:
  
  	void SetFpRoundingMode(Jitter::CJitter::ROUNDINGMODE);
  	void SetIsIdleLoopBlock();
++	//PuchiEmulator (v0.73.0): espera repartida en dos bloques. Si es una, dice dónde acaba el segundo
++	static bool PuchiEsEsperaDosBloques(CMIPS&, uint32 start, uint32 end, uint32& finSegundo);
 +	bool UsesFpTruncate() const override
 +	{
 +		return true;
@@ -1773,7 +1968,7 @@ index a2900e9..27cbe13 100644
  private:
  	bool IsCodeIdleLoopBlock() const;
 diff --git a/Source/ee/EeExecutor.cpp b/Source/ee/EeExecutor.cpp
-index c8c72f9..733164b 100644
+index c8c72f9..6fe6446 100644
 --- a/Source/ee/EeExecutor.cpp
 +++ b/Source/ee/EeExecutor.cpp
 @@ -38,11 +38,33 @@
@@ -1841,7 +2036,51 @@ index c8c72f9..733164b 100644
  	SetMemoryProtected(m_ram, PS2::EE_RAM_SIZE, false);
  	m_cachedBlocks.clear();
  	m_blockFpRoundingModes.clear();
-@@ -258,7 +290,20 @@ void CEeExecutor::SetMemoryProtected(void* addr, size_t size, bool protect)
+@@ -189,6 +221,23 @@ BasicBlockPtr CEeExecutor::BlockFactory(CMIPS& context, uint32 start, uint32 end
+ 		}
+ 	}
+ 
++#ifdef __EMSCRIPTEN__
++	//PuchiEmulator (v0.73.0): esperas de dos bloques (Manhunt 2). Como las de la lista de Play!: el bloque no va a la
++	//caché por contenido (depende del bloque de después) y su final pone el procesador inactivo el resto de la porción
++	{
++		extern bool g_puchiEsperasDos;
++		extern uint32 g_puchiEsperasDosBloques;
++		uint32 finSegundo = 0;
++		if(!isIdleLoopBlockOverride && g_puchiEsperasDos && start >= 0x100000 && start < PS2::EE_RAM_SIZE &&
++		   CEeBasicBlock::PuchiEsEsperaDosBloques(context, start, end, finSegundo))
++		{
++			isIdleLoopBlockOverride = true;
++			g_puchiEsperasDosBloques++;
++			//Que escribir en el segundo bloque invalide también este
++			SetMemoryProtected(m_ram + end + 4, finSegundo - end, true);
++		}
++	}
++#endif
+ 	bool fpUseAccurateAddSub = (m_blockFpUseAccurateAddSub.count(start) != 0);
+ 
+ 	bool isCacheableBlock = !hasBreakpoint && !blockFpRoundingModeOverride.has_value() && !isIdleLoopBlockOverride && !fpUseAccurateAddSub;
+@@ -204,12 +253,18 @@ BasicBlockPtr CEeExecutor::BlockFactory(CMIPS& context, uint32 start, uint32 end
+ 				basicBlock->SetRecycleCount(std::min<uint32>(RECYCLE_NOLINK_THRESHOLD, recycleCount + 1));
+ 				return basicBlock;
+ 			}
+-			else
++			else if(basicBlock->IsCompiled())
+ 			{
+ 				auto result = std::make_shared<CEeBasicBlock>(context, start, end, m_blockCategory);
+ 				result->CopyFunctionFrom(basicBlock);
+ 				return result;
+ 			}
++			//v0.73.0: el de la caché está en un lote cerrado y ya no tiene función suelta que copiar: se traduce
++			//otra vez (y sustituye al de la caché, para los siguientes)
++			else
++			{
++				m_cachedBlocks.erase(blockIterator);
++			}
+ 		}
+ 	}
+ 
+@@ -258,7 +313,20 @@ void CEeExecutor::SetMemoryProtected(void* addr, size_t size, bool protect)
  	BOOL result = VirtualProtect(addr, size, protect ? PAGE_READONLY : PAGE_READWRITE, &oldProtect);
  	assert(result == TRUE);
  #elif defined(__EMSCRIPTEN__)
@@ -1863,7 +2102,7 @@ index c8c72f9..733164b 100644
  #elif defined(__unix__) || defined(__ANDROID__) || defined(__APPLE__)
  	uintptr_t addrValue = reinterpret_cast<uintptr_t>(addr) & ~(m_pageSize - 1);
  	addr = reinterpret_cast<void*>(addrValue);
-@@ -378,3 +423,578 @@ void CEeExecutor::HandlerThreadProc()
+@@ -378,3 +446,623 @@ void CEeExecutor::HandlerThreadProc()
  }
  
  #endif
@@ -1918,11 +2157,26 @@ index c8c72f9..733164b 100644
 +double g_puchiLoteEspera = 3000;
 +uint32 g_puchiLoteMaximo = 2048;
 +//Tope de bloques en lotes (v0.62.1): cada lote es código nuevo para el navegador, y en el iPhone esa memoria
-+//es limitada. Pasado el tope, los bloques nuevos siguen sueltos
-+uint32 g_puchiLotesTope = 8192;
++//es limitada. Pasado el tope, los bloques nuevos siguen sueltos. Desde la v0.73.0, 16.384 (antes 8.192): un bloque
++//de un lote cerrado suelta su módulo propio (unos 10 KB en el motor de Safari), así que con más bloques en lotes la
++//memoria baja (programa de prueba de 30.000 bloques, tras recoger la basura: 662 MB con 8.192 y 604 con 16.384)
++uint32 g_puchiLotesTope = 16384;
++//v0.73.0: el tope cuenta los bloques vivos en lotes. Los módulos de los lotes con algún bloque vivo siguen en la
++//memoria aunque el resto se haya ido, así que además hay un tope de bloques que han entrado alguna vez
++uint32 g_puchiLotesTopeTotal = 4 * 16384;
++std::atomic<uint32> g_puchiEntradasLote{0};
++uint32 g_puchiLotesPerdidos = 0;
++uint32 g_puchiLotesConstruidos = 0;
++uint32 g_puchiKbLotes = 0;
++bool g_puchiSoltarSueltas = true;
 +//Lotes del EE y, desde la v0.67.0, del IOP (con un tope más bajo: su código es más pequeño)
 +PuchiLotesEstado g_puchiLotesEe;
 +PuchiLotesEstado g_puchiLotesIop;
++//Bloques del EE vivos en lotes (v0.73.0), para el registro
++uint32 PuchiLotesVivosEe()
++{
++	return g_puchiLotesEe.vivos;
++}
 +
 +//Tabla común de los lotes (v0.67.0): dirección abierta, como la de cada lote. Hueco libre con 0xFFFFFFFF; una
 +//función quitada deja la dirección con el número 0 (el despachador vuelve al bucle)
@@ -2076,8 +2330,16 @@ index c8c72f9..733164b 100644
 +	//v0.62.1: antes, con unas 2.000 vueltas bastaba un candidato para rehacer todo el lote abierto (en Rayman 2,
 +	//160 lotes en 10 s, casi 1 s compilando y la app cerrada por falta de memoria). Ahora el lote abierto solo se
 +	//rehace con bastantes candidatos; los que esperan mucho (unas 20.000 vueltas) van a un lote pequeño aparte
-+	if(e.bloquesEnLotes >= (e.esEe ? g_puchiLotesTope : e.tope))
++	//v0.73.0: con el tope lleno, los candidatos vuelven a empezar su cuenta de usos y lo intentan otra vez cuando el
++	//juego cambie de código y queden huecos (antes se perdían para siempre)
++	if((e.vivos >= (e.esEe ? g_puchiLotesTope : e.tope)) || (e.construidos >= (e.esEe ? g_puchiLotesTopeTotal : 4 * e.tope)))
 +	{
++		for(const auto& referencia : e.candidatos)
++		{
++			if(auto block = referencia.lock()) block->m_puchiUsos = 0;
++		}
++		e.perdidos += static_cast<uint32>(e.candidatos.size());
++		if(e.esEe) g_puchiLotesPerdidos = e.perdidos;
 +		e.candidatos.clear();
 +		return;
 +	}
@@ -2105,8 +2367,16 @@ index c8c72f9..733164b 100644
 +	double inicio = emscripten_get_now();
 +	//El lote abierto y los candidatos nuevos, si siguen puestos en su dirección
 +	std::vector<BasicBlockPtr> lote;
++	//v0.73.0: los candidatos que no caben en el lote esperan al siguiente. Antes se perdían: cada bloque es
++	//candidato una sola vez (al llegar a 64 usos), así que al llenarse un lote parte del código caliente se
++	//quedaba suelto para siempre (en un programa de prueba con 3.000 bloques, 293)
++	std::vector<std::weak_ptr<CBasicBlock>> sobrantes;
 +	auto anadir = [&](const std::weak_ptr<CBasicBlock>& referencia, bool abierto) {
-+		if(lote.size() >= g_puchiLoteMaximo) return;
++		if(lote.size() >= g_puchiLoteMaximo)
++		{
++			if(!abierto) sobrantes.push_back(referencia);
++			return;
++		}
 +		auto block = referencia.lock();
 +		if(!block) return;
 +		if(block->m_puchiCuerpo.empty()) return;
@@ -2122,6 +2392,7 @@ index c8c72f9..733164b 100644
 +	size_t deAntes = lote.size();
 +	for(const auto& referencia : e.candidatos) anadir(referencia, false);
 +	e.candidatos.clear();
++	e.candidatos.swap(sobrantes);
 +	if(lote.size() == deAntes) return;
 +
 +	std::unordered_map<CBasicBlock*, uint32> indice;
@@ -2403,6 +2674,12 @@ index c8c72f9..733164b 100644
 +	{
 +		auto& block = lote[i];
 +		if(block->m_puchiNivel2) PuchiSoltarFuncionLote(block->m_puchiNivel2);
++		else
++		{
++			e.vivos++;
++			e.construidos++;
++			block->m_puchiVivos = &e.vivos;
++		}
 +		block->m_puchiNivel2 = ids[i];
 +		//En la tabla común (v0.67.0), para los despachadores de los demás lotes
 +		if(comun)
@@ -2415,6 +2692,8 @@ index c8c72f9..733164b 100644
 +		{
 +			block->m_puchiCuerpo.clear();
 +			block->m_puchiCuerpo.shrink_to_fit();
++			//v0.73.0: y su función suelta, que ya no se usa (cada una es un módulo de WebAssembly aparte)
++			if(g_puchiSoltarSueltas) block->PuchiSoltarSuelta();
 +		}
 +		else
 +		{
@@ -2427,6 +2706,11 @@ index c8c72f9..733164b 100644
 +	if(conAbierto) e.enAbierto = cerrar ? 0 : static_cast<uint32>(lote.size());
 +	e.bloquesEnLotes = e.cerrados + e.enAbierto;
 +	e.us += static_cast<uint32>((emscripten_get_now() - inicio) * 1000.0);
++	if(e.esEe)
++	{
++		g_puchiLotesConstruidos = e.construidos;
++		g_puchiKbLotes += static_cast<uint32>(modulo.size() / 1024);
++	}
 +	//Las medidas de siempre son las del EE; las del IOP (v0.67.0), aparte
 +	if(e.esEe)
 +	{

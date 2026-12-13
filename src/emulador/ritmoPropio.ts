@@ -56,6 +56,9 @@ export interface MedidaRitmo {
   /** Veces que la cola del sonido se ha quedado vacía y lo que tenía de media, en ms (v0.49.0) */
   cortesSonido: number
   colaMs: number
+  /** Sonido estirado con el tono normal porque el juego va lento, y lo añadido, en ms (v0.73.0) */
+  estiradoMs: number
+  anadidoMs: number
   /**
    * El mayor hueco entre el final de una tanda y el principio de la siguiente, en ms (v0.51.1). Si es
    * mucho mayor que el ritmo de la consola, el hilo está parado fuera de los fotogramas (con la N64,
@@ -137,22 +140,32 @@ export class SonidoHilo {
     this.ritmo = new ControlRitmo(frecuenciaSalida, objetivo)
     // El procesador avisa cada 50 ms de lo que le queda en la cola y de las veces que se ha quedado vacía
     puerto.onmessage = (e) => {
-      const { lleno, cortes } = leerAviso(e.data)
+      const { lleno, cortes, estirado, anadido } = leerAviso(e.data)
       this.ritmo.aviso(lleno, performance.now())
       this.cortes += cortes
       this.sumaCola += lleno
       this.avisos++
+      this.estirado += estirado
+      this.anadido += anadido
     }
   }
 
   private cortes = 0
   private sumaCola = 0
   private avisos = 0
+  private estirado = 0
+  private anadido = 0
 
-  /** Cortes y cola media desde la última vez (v0.49.0) */
-  tomarMedida(): { cortes: number; colaMs: number } {
-    const r = { cortes: this.cortes, colaMs: this.avisos ? Math.round((this.sumaCola / this.avisos / this.frecuenciaSalida) * 1000) : 0 }
-    this.cortes = this.sumaCola = this.avisos = 0
+  /** Cortes y cola media desde la última vez (v0.49.0), y lo estirado y añadido en ms (v0.73.0) */
+  tomarMedida(): { cortes: number; colaMs: number; estiradoMs: number; anadidoMs: number } {
+    const ms = (pares: number) => Math.round((pares / this.frecuenciaSalida) * 1000)
+    const r = {
+      cortes: this.cortes,
+      colaMs: this.avisos ? Math.round((this.sumaCola / this.avisos / this.frecuenciaSalida) * 1000) : 0,
+      estiradoMs: ms(this.estirado),
+      anadidoMs: ms(this.anadido),
+    }
+    this.cortes = this.sumaCola = this.avisos = this.estirado = this.anadido = 0
     return r
   }
 
@@ -177,7 +190,7 @@ export class SonidoHilo {
   }
 }
 
-const medidaVacia = (): MedidaRitmo => ({ ms: 0, tandas: 0, fotogramas: 0, imagenes: 0, trabajo: 0, pintar: 0, maximo: 0, largos: 0, parones: 0, perdidos: 0, pulsos: 0, distintas: 0, conSonido: 0, relevos: 0, viejos: 0, cortesSonido: 0, colaMs: 0, huecoMax: 0, adelantados: 0 })
+const medidaVacia = (): MedidaRitmo => ({ ms: 0, tandas: 0, fotogramas: 0, imagenes: 0, trabajo: 0, pintar: 0, maximo: 0, largos: 0, parones: 0, perdidos: 0, pulsos: 0, distintas: 0, conSonido: 0, relevos: 0, viejos: 0, cortesSonido: 0, colaMs: 0, estiradoMs: 0, anadidoMs: 0, huecoMax: 0, adelantados: 0 })
 
 export class RitmoPropio {
   private activo = false
@@ -362,7 +375,15 @@ export class RitmoPropio {
     const ahora = performance.now()
     const ms = this.msActivos + (this.activo ? ahora - this.desdeActivo : 0)
     const sonido = this.sonido?.tomarMedida()
-    const m = { ...this.medida, ms, cortesSonido: sonido?.cortes ?? 0, colaMs: sonido?.colaMs ?? 0, nucleo: this.motor.medidaNucleo?.() }
+    const m = {
+      ...this.medida,
+      ms,
+      cortesSonido: sonido?.cortes ?? 0,
+      colaMs: sonido?.colaMs ?? 0,
+      estiradoMs: sonido?.estiradoMs ?? 0,
+      anadidoMs: sonido?.anadidoMs ?? 0,
+      nucleo: this.motor.medidaNucleo?.(),
+    }
     this.medida = medidaVacia()
     this.msActivos = 0
     this.desdeActivo = ahora

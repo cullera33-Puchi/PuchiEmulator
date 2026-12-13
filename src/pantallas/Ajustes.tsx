@@ -500,8 +500,13 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
                 <span>Menos retraso</span>
                 <Interruptor etiqueta="Menos retraso del sonido" activo={a.sonidoRapido !== false} alCambiar={(v) => cambiar({ sonidoRapido: v })} />
               </div>
+              <div className="separador" />
+              <div className="fila justify-between">
+                <span>Estirar si el juego va lento</span>
+                <Interruptor etiqueta="Estirar el sonido si el juego va lento" activo={a.estirarSonido !== false} alCambiar={(v) => cambiar({ estirarSonido: v })} />
+              </div>
             </div>
-            <p className="pie-grupo">Si «Sonar con el iPhone en silencio» está desactivado, el juego no suena con el interruptor de silencio puesto, como el resto de juegos del iPhone. «Menos retraso»: el sonido va más pegado a la imagen; si notas cortes, desactívalo. Se aplica al abrir el siguiente juego. Con auriculares Bluetooth el retraso es suyo y no cambia. El volumen del juego se cambia en el menú de cada partida.</p>
+            <p className="pie-grupo">Si «Sonar con el iPhone en silencio» está desactivado, el juego no suena con el interruptor de silencio puesto, como el resto de juegos del iPhone. «Menos retraso»: el sonido va más pegado a la imagen; si notas cortes, desactívalo. Se aplica al abrir el siguiente juego. «Estirar si el juego va lento»: cuando un juego no llega a su velocidad (algunos de PlayStation 2), el sonido se estira con el tono de siempre en lugar de sonar a trozos; va algo más retrasado mientras dura. Con auriculares Bluetooth el retraso es suyo y no cambia. El volumen del juego se cambia en el menú de cada partida.</p>
           </>
         )
       case 'pantalla':

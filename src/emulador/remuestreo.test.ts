@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ControlRitmo, factorRitmo, leerAviso, objetivoCola, Remuestreador } from './remuestreo'
+import { ControlRitmo, factorRitmo, leerAviso, medidaEstirado, objetivoCola, Remuestreador, sumarEstirado } from './remuestreo'
 
 const estereo = (valores: number[]) => new Int16Array(valores.flatMap((v) => [v, -v]))
 
@@ -162,8 +162,10 @@ describe('ControlRitmo', () => {
   })
 
   it('lee el aviso del procesador, el de antes (solo la cola) y el nuevo con los cortes (v0.49.0)', () => {
-    expect(leerAviso(3000)).toEqual({ lleno: 3000, cortes: 0 })
-    expect(leerAviso([2500, 2])).toEqual({ lleno: 2500, cortes: 2 })
+    expect(leerAviso(3000)).toEqual({ lleno: 3000, cortes: 0, estirado: 0, anadido: 0 })
+    expect(leerAviso([2500, 2])).toEqual({ lleno: 2500, cortes: 2, estirado: 0, anadido: 0 })
+    // v0.73.0: lo que ha sonado estirado y lo añadido
+    expect(leerAviso([2500, 0, 2400, 480])).toEqual({ lleno: 2500, cortes: 0, estirado: 2400, anadido: 480 })
   })
 
   it('tras reiniciar va a ritmo normal hasta el primer aviso', () => {
@@ -175,5 +177,13 @@ describe('ControlRitmo', () => {
     for (let t = 5000; t < 6000; t += 16) expect(c.siguiente(t)).toBe(1)
     c.aviso(3360, 6000)
     expect(c.siguiente(6016)).toBeCloseTo(1, 2)
+  })
+})
+
+describe('medida del sonido estirado para el registro (v0.73.0)', () => {
+  it('parte del tiempo estirada y ms añadidos por segundo, solo si lo ha habido', () => {
+    expect(medidaEstirado({ estiradoMs: 0, anadidoMs: 0 }, 30)).toEqual({})
+    expect(medidaEstirado({ estiradoMs: 15_000, anadidoMs: 3_000 }, 30)).toEqual({ estiradoPct: 50, anadidoMsSeg: 100 })
+    expect(medidaEstirado(sumarEstirado({ estiradoMs: 20_000, anadidoMs: 4_000 }, { estiradoMs: 20_000, anadidoMs: 0 }), 30)).toEqual({ estiradoPct: 100, anadidoMsSeg: 133 })
   })
 })

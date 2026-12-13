@@ -822,7 +822,7 @@ def neogeo_juego_zip() -> bytes:
 # DISPFB1 y DISPLAY1) y, en cada vblank (CSR, VSINT), manda por DMA a la GIF un paquete que pinta el
 # fondo, cuyo color cambia con cada imagen, y un cuadrado verde en el centro. Sube un contador en
 # 0x00200000. Sin código ni datos de Sony: la BIOS la imita Play!.
-_R = {'zero': 0, 'v0': 2, 'v1': 3, 'a0': 4, 'a1': 5, 'a2': 6, 't0': 8, 't1': 9, 't2': 10, 's0': 16, 's1': 17, 's2': 18,
+_R = {'zero': 0, 'v0': 2, 'v1': 3, 'a0': 4, 'a1': 5, 'a2': 6, 't0': 8, 't1': 9, 't2': 10, 't3': 11, 's0': 16, 's1': 17, 's2': 18,
       's3': 19, 's4': 20, 's5': 21, 's6': 22, 'ra': 31}
 PS2_BASE = 0x00100000
 PS2_PAQUETE = 0x00101000
@@ -856,8 +856,8 @@ def _mips(programa: list) -> bytes:
             w = i_({'ori': 13, 'andi': 12, 'addiu': 9}[op], a[1], a[0], a[2])
         elif op in ('sw', 'lw'):
             w = i_(43 if op == 'sw' else 35, a[2], a[0], a[1])
-        elif op in ('beq', 'bne'):
-            w = i_(4 if op == 'beq' else 5, a[0], a[1], (etiquetas[a[2]] - (pc + 4)) >> 2)
+        elif op in ('beq', 'bne', 'beql'):
+            w = i_({'beq': 4, 'bne': 5, 'beql': 20}[op], a[0], a[1], (etiquetas[a[2]] - (pc + 4)) >> 2)
         elif op in ('j', 'jal'):
             destino = a[0] if isinstance(a[0], int) else etiquetas[a[0]]
             w = (2 if op == 'j' else 3) << 26 | (destino >> 2) & 0x3FFFFFF
@@ -1373,7 +1373,8 @@ def _ps2_alfa_destino() -> list:
 
 def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo: bool | str = False, dibujado: bool = False,
             lote: bool = False, recorte: bool = False, llamadas: bool = False, banderas: bool = False,
-            cuelgue: bool = False, profundidad: bool = False, alfa_destino: bool = False, en_linea: int = 0) -> bytes:
+            cuelgue: bool = False, profundidad: bool = False, alfa_destino: bool = False, en_linea: int = 0,
+            espera_dos: bool = False) -> bytes:
     # Con carga, el TEST_1 vuelve a su valor antes del cuadrado verde (el último sprite deja la prueba de alfa)
     if recorte:
         gif = _ps2_recorte()
@@ -1419,8 +1420,14 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
         *_li('s2', color),
         'imagen:',
         ('lui', 't0', 0x1200),
-        'espera:',
-        ('lw', 't1', 0x1000, 't0'), ('andi', 't1', 't1', 8), ('beq', 't1', 'zero', 'espera'), ('nop',),
+        # Con espera de dos bloques (v0.73.0), la espera a la pantalla como la de Manhunt 2: «beql t1,t3,fuera» con
+        # una lectura en el hueco (solo al salir) y otro bloque que lee y vuelve con un salto fijo. Play! no la
+        # reconocía; si el núcleo la marca mal, el juego se queda sin imágenes
+        *([('addiu', 't3', 'zero', 8), ('addu', 't1', 'zero', 'zero'),
+           'espera_dos:', ('beql', 't1', 't3', 'fuera_espera'), ('lw', 't2', 0x1000, 't0'),
+           ('lw', 't1', 0x1000, 't0'), ('andi', 't1', 't1', 8), ('beq', 'zero', 'zero', 'espera_dos'), ('nop',),
+           'fuera_espera:'] if espera_dos else
+          ['espera:', ('lw', 't1', 0x1000, 't0'), ('andi', 't1', 't1', 8), ('beq', 't1', 'zero', 'espera'), ('nop',)]),
         ('addiu', 't1', 'zero', 8), ('sw', 't1', 0x1000, 't0'),     # borra VSINT
         ('addiu', 's0', 's0', 1), ('sw', 's0', 0, 's1'),
         # Con cuelgue (v0.67.0), como Rogue Galaxy: a las 300 imágenes el procesador se queda en un bucle sin
@@ -1458,12 +1465,13 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
 
 def ps2_iso(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo: bool | str = False, dibujado: bool = False,
             lote: bool = False, recorte: bool = False, llamadas: bool = False, banderas: bool = False,
-            cuelgue: bool = False, profundidad: bool = False, alfa_destino: bool = False, en_linea: int = 0) -> bytes:
+            cuelgue: bool = False, profundidad: bool = False, alfa_destino: bool = False, en_linea: int = 0,
+            espera_dos: bool = False) -> bytes:
     """DVD en ISO 9660 (sectores de 2 KB) con SYSTEM.CNF y el programa en la raíz. Con dibujos, el de la
     prueba de carga (v0.58.0); con texturas, el de los lotes con textura (v0.58.2); con código, el que se
     reescribe a sí mismo (v0.58.3)."""
     elf = ps2_elf(dibujos, texturas, codigo, redondeo, dibujado, lote, recorte, llamadas, banderas, cuelgue,
-                  profundidad, alfa_destino, en_linea)
+                  profundidad, alfa_destino, en_linea, espera_dos)
     cnf = b'BOOT2 = cdrom0:\\SLUS_000.01;1\r\nVER = 1.00\r\nVMODE = NTSC\r\n'
     RAIZ, CNF, ELF = 20, 21, 22
     total = ELF + (len(elf) + 2047) // 2048 + 8
@@ -1567,6 +1575,8 @@ def main() -> None:
     (SALIDA / 'prueba-ps2-lote.iso').write_bytes(ps2_iso(lote=True))
     # Funciones minúsculas en línea, y una que se reescribe (v0.72.0)
     (SALIDA / 'prueba-ps2-enlinea.iso').write_bytes(ps2_iso(en_linea=500))
+    # Espera de dos bloques (v0.73.0), como la de Manhunt 2
+    (SALIDA / 'prueba-ps2-espera.iso').write_bytes(ps2_iso(espera_dos=True))
     if shutil.which('chdman'):
         chd = SALIDA / 'prueba-ps2.chd'
         chd.unlink(missing_ok=True)

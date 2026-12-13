@@ -16,6 +16,11 @@ export interface Ajustes {
   sonarEnSilencio: boolean
   /** «Menos retraso» del sonido (v0.50.2): cola de unos 40 ms en lugar de 70 */
   sonidoRapido: boolean
+  /**
+   * Estirar el sonido si el juego va lento (v0.73.0): con el juego por debajo de su velocidad, el sonido
+   * se estira sin cambiar el tono en lugar de sonar a trozos. Para todos los juegos
+   */
+  estirarSonido: boolean
   /** Píxeles nítidos (true) o imagen suavizada */
   nitido: boolean
   /** Colores como en la pantalla de la consola (corrección de color de mGBA en GBA y Color) */
@@ -95,12 +100,11 @@ export interface Ajustes {
    */
   enLineaPs2: boolean
   /**
-   * PlayStation 2, en pruebas (v0.69.0): juntar también el código del IOP en lotes y la tabla común de los lotes,
-   * que la v0.67.0 traía encendidos y cerraban Safari en el iPhone del usuario. Apagados, para probarlos de uno en
-   * uno
+   * PlayStation 2 (v0.73.0): dar por pasado el resto de la porción del EE en las esperas repartidas en dos bloques,
+   * que Play! no reconoce (Manhunt 2). Al volver a abrir el juego. Sustituye a los dos ajustes en pruebas de la
+   * v0.69.0 (código del IOP en lotes y saltos entre lotes), que cerraban la app y se han quitado
    */
-  lotesIopPs2: boolean
-  tablaComunPs2: boolean
+  esperasEePs2: boolean
   /**
    * v0.51.6: el dibujo rápido deja de ser el de por defecto (en algunos juegos no se ve nada o el núcleo
    * falla). Sin esta marca, lo guardado se pasa una vez a «completo»
@@ -183,6 +187,7 @@ export const POR_DEFECTO: Ajustes = {
   sonido: true,
   sonarEnSilencio: false,
   sonidoRapido: true,
+  estirarSonido: true,
   nitido: true,
   coloresConsola: true,
   opacidadMando: 0.6,
@@ -215,8 +220,7 @@ export const POR_DEFECTO: Ajustes = {
   lotesPs2: true,
   esperasIopPs2: true,
   enLineaPs2: true,
-  lotesIopPs2: false,
-  tablaComunPs2: false,
+  esperasEePs2: true,
   mandoFisico: { porEtiqueta: false, ocultarBotones: true },
   filtro: 'ninguno',
   intensidadFiltro: 'media',
