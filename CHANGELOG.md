@@ -1,5 +1,13 @@
 # Cambios
 
+## 0.67.1 (13/12/2026)
+
+Versión de seguridad. Con la v0.67.0, Safari cerró la app en el iPhone del usuario varias veces seguidas («ha generado problemas repetidamente»). Lo único que cambió en la ejecución respecto a la v0.66.0 son los lotes del IOP y la tabla común de los lotes (el salto entre lotes por la tabla de funciones de la app), así que se apagan los dos por defecto mientras se averigua la causa.
+
+- Lotes del IOP y tabla común de los lotes, apagados (`g_puchiLotesIopActivos` y `g_puchiTablaComun` a false; se encienden con `ps2_ajuste` 7 y 8, sin opción en pantalla). Con los dos apagados, los lotes del EE son los de la v0.66.0: mismo módulo de WebAssembly, sin importar la tabla de funciones de la app.
+- Se queda lo demás de la v0.67.0: «Capturar fotograma» con el juego colgado y el estado de los procesadores, y las medidas del IOP en «Rendimiento» (a 0 mientras sus lotes estén apagados).
+- Núcleos de PS2 recompilados (uno y dos hilos).
+
 ## 0.67.0 (13/12/2026)
 
 Registros del usuario con la v0.66.0: Manhunt 2 mejora (del 56 al 74 % de la velocidad del juego, procesador de 25 a 27 ms por fotograma), con el IOP de 9 a 13 ms por fotograma en un bucle de llamadas a funciones (unos 150.000 bloques por fotograma). Los Simpson no mejora. Rogue Galaxy (SCES-54552) se queda colgado tras elegir PAL o NTSC: el procesador ocupado, sin dibujar ni sonar; en el registro de compatibilidad de Play! está como «en juego con fallos».

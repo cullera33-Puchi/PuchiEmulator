@@ -168,6 +168,8 @@ extern std::atomic<bool> g_puchiLeerDibujado;
 // de fotogramas lo quita con --sin-recorte para comparar
 extern bool g_puchiRecorteExacto;
 
+extern bool g_puchiLotesIopActivos;
+extern bool g_puchiTablaComun;
 extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 {
 	// Copiar a la memoria de la GS lo dibujado que se usa como textura (v0.60.0); se puede cambiar en marcha
@@ -180,6 +182,10 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 	// Juntar el código del EE más usado en lotes (v0.62.0); antes de arrancar
 	if(clave == 5) g_puchiLotes = valor != 0;
 	if(clave == 6) g_puchiRecorteExacto = valor != 0;
+	// Lotes del IOP y tabla común de los lotes (v0.67.0), apagados desde la v0.67.1: la v0.67.0 cerraba Safari en
+	// el iPhone. Antes de arrancar
+	if(clave == 7) g_puchiLotesIopActivos = valor != 0;
+	if(clave == 8) g_puchiTablaComun = valor != 0;
 }
 
 // Lotes de código del EE (v0.62.0, los hace el parche en EeExecutor.cpp): 0, lotes hechos desde el arranque;

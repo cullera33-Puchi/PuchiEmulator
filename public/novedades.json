@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.67.1",
+    "fecha": "13/12/2026",
+    "cambios": [
+      "Versión de seguridad: apaga las dos mejoras de PS2 de la 0.67.0 (los lotes del IOP y la tabla común), que pueden ser lo que hacía que Safari cerrara la app.",
+      "Si la app se vuelve a cerrar, dime qué estabas haciendo y con qué juego, y manda el registro al volver a abrirla."
+    ]
+  },
+  {
     "version": "0.67.0",
     "fecha": "13/12/2026",
     "cambios": [

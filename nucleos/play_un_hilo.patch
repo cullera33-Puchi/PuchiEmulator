@@ -1,5 +1,5 @@
 diff --git a/Source/BasicBlock.cpp b/Source/BasicBlock.cpp
-index 4c460e6..7121c46 100644
+index 4c460e6..c38be77 100644
 --- a/Source/BasicBlock.cpp
 +++ b/Source/BasicBlock.cpp
 @@ -3,6 +3,16 @@
@@ -19,7 +19,7 @@ index 4c460e6..7121c46 100644
  
  #if defined(AOT_BUILD_CACHE) || defined(AOT_USE_CACHE)
  #define AOT_ENABLED
-@@ -74,6 +84,49 @@ void CBasicBlock::SetAotBlockOutputStream(Framework::CStdStream* outputStream)
+@@ -74,6 +84,51 @@ void CBasicBlock::SetAotBlockOutputStream(Framework::CStdStream* outputStream)
  
  #endif
  
@@ -50,8 +50,10 @@ index 4c460e6..7121c46 100644
 +//Los bloques del EE y, desde la v0.67.0, los del IOP: las unidades vectoriales siguen como siempre
 +bool CBasicBlock::PuchiEnlazable() const
 +{
-+	//Desde la v0.67.0, también los del IOP
-+	return g_puchiLotes && ((m_category == BLOCK_CATEGORY_PS2_EE) || (m_category == BLOCK_CATEGORY_PS2_IOP)) && !IsEmpty();
++	//Desde la v0.67.0, también los del IOP; desde la v0.67.1, solo con g_puchiLotesIopActivos (apagado: la v0.67.0
++	//cerraba Safari en el iPhone y aún no se sabe si por esto)
++	extern bool g_puchiLotesIopActivos;
++	return g_puchiLotes && ((m_category == BLOCK_CATEGORY_PS2_EE) || ((m_category == BLOCK_CATEGORY_PS2_IOP) && g_puchiLotesIopActivos)) && !IsEmpty();
 +}
 +#endif
 +
@@ -69,7 +71,7 @@ index 4c460e6..7121c46 100644
  void CBasicBlock::Compile()
  {
  #ifndef AOT_USE_CACHE
-@@ -93,9 +146,28 @@ void CBasicBlock::Compile()
+@@ -93,9 +148,28 @@ void CBasicBlock::Compile()
  
  		jitter->GetCodeGen()->SetExternalSymbolReferencedHandler([&](auto symbol, auto offset, auto refType) { this->HandleExternalFunctionReference(symbol, offset, refType); });
  		jitter->SetStream(&stream);
@@ -98,7 +100,7 @@ index 4c460e6..7121c46 100644
  	}
  
  	m_function = CMemoryFunction(stream.GetBuffer(), stream.GetSize());
-@@ -297,14 +369,20 @@ void CBasicBlock::CompileEpilog(CMipsJitter* jitter, bool loopsOnItself)
+@@ -297,14 +371,20 @@ void CBasicBlock::CompileEpilog(CMipsJitter* jitter, bool loopsOnItself)
  		}
  		else
  		{
@@ -125,7 +127,7 @@ index 4c460e6..7121c46 100644
  #endif
  		}
  	}
-@@ -315,14 +393,19 @@ void CBasicBlock::CompileEpilog(CMipsJitter* jitter, bool loopsOnItself)
+@@ -315,14 +395,19 @@ void CBasicBlock::CompileEpilog(CMipsJitter* jitter, bool loopsOnItself)
  		jitter->Add();
  		jitter->PullRel(offsetof(CMIPS, m_State.nPC));
  
@@ -151,7 +153,7 @@ index 4c460e6..7121c46 100644
  #endif
  	}
  	jitter->EndIf();
-@@ -330,6 +413,13 @@ void CBasicBlock::CompileEpilog(CMipsJitter* jitter, bool loopsOnItself)
+@@ -330,6 +415,13 @@ void CBasicBlock::CompileEpilog(CMipsJitter* jitter, bool loopsOnItself)
  
  void CBasicBlock::Execute()
  {
@@ -165,7 +167,7 @@ index 4c460e6..7121c46 100644
  	m_function(&m_context);
  
  	assert(m_context.m_State.nGPR[0].nV0 == 0);
-@@ -453,6 +543,11 @@ void CBasicBlock::CopyFunctionFrom(const std::shared_ptr<CBasicBlock>& other)
+@@ -453,6 +545,11 @@ void CBasicBlock::CopyFunctionFrom(const std::shared_ptr<CBasicBlock>& other)
  {
  #ifndef AOT_USE_CACHE
  	m_function = other->m_function.CreateInstance();
@@ -1514,7 +1516,7 @@ index a2900e9..c9bb9d0 100644
  protected:
  	void CompileProlog(CMipsJitter*) override;
 diff --git a/Source/ee/EeExecutor.cpp b/Source/ee/EeExecutor.cpp
-index c8c72f9..ff81de6 100644
+index c8c72f9..733164b 100644
 --- a/Source/ee/EeExecutor.cpp
 +++ b/Source/ee/EeExecutor.cpp
 @@ -38,11 +38,33 @@
@@ -1604,7 +1606,7 @@ index c8c72f9..ff81de6 100644
  #elif defined(__unix__) || defined(__ANDROID__) || defined(__APPLE__)
  	uintptr_t addrValue = reinterpret_cast<uintptr_t>(addr) & ~(m_pageSize - 1);
  	addr = reinterpret_cast<void*>(addrValue);
-@@ -378,3 +423,554 @@ void CEeExecutor::HandlerThreadProc()
+@@ -378,3 +423,578 @@ void CEeExecutor::HandlerThreadProc()
  }
  
  #endif
@@ -1646,6 +1648,10 @@ index c8c72f9..ff81de6 100644
 +//Despachador dentro de los lotes (v0.65.0): vueltas de función, llamadas por puntero y saltos sin destino fijo
 +//buscan su bloque en el lote sin volver al bucle de Play!
 +bool g_puchiDespachador = true;
++//v0.67.1: los lotes del IOP y la tabla común de los lotes, apagados por defecto (la v0.67.0 cerraba Safari en el
++//iPhone del usuario; se encienden con ps2_ajuste para probarlos)
++bool g_puchiLotesIopActivos = false;
++bool g_puchiTablaComun = false;
 +uint32 g_puchiBloquesEnLotes = 0;
 +uint32 g_puchiUsLotes = 0;
 +uint32 g_puchiLotesHechosIop = 0;
@@ -1869,6 +1875,10 @@ index c8c72f9..ff81de6 100644
 +		*lote[i]->m_puchiVigente = 1;
 +	}
 +
++	//Con la tabla común (v0.67.0, apagada por defecto desde la v0.67.1), el lote importa la tabla de funciones de la
++	//app como tabla 1 y la suya pasa a la 2; sin ella, el lote es el de la v0.66.0
++	const bool comun = g_puchiTablaComun;
++	const uint8 tablaPropia = comun ? 2 : 1;
 +	std::vector<uint8> modulo = {0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00};
 +	//Tipos: la tabla común, en el mismo orden que en los módulos de cada bloque
 +	{
@@ -1896,7 +1906,7 @@ index c8c72f9..ff81de6 100644
 +	//funciones de la app, donde están las de los bloques de los demás lotes (tabla 1; la propia pasa a ser la 2)
 +	{
 +		std::vector<uint8> s;
-+		s.push_back(3);
++		s.push_back(comun ? 3 : 2);
 +		PonerNombre(s, "env");
 +		PonerNombre(s, "memory");
 +		s.push_back(0x02);
@@ -1913,12 +1923,15 @@ index c8c72f9..ff81de6 100644
 +		s.push_back(0x70);
 +		s.push_back(0x00);
 +		s.push_back(0x01);
-+		PonerNombre(s, "env");
-+		PonerNombre(s, "tablaGlobal");
-+		s.push_back(0x01);
-+		s.push_back(0x70);
-+		s.push_back(0x00);
-+		s.push_back(0x00);
++		if(comun)
++		{
++			PonerNombre(s, "env");
++			PonerNombre(s, "tablaGlobal");
++			s.push_back(0x01);
++			s.push_back(0x70);
++			s.push_back(0x00);
++			s.push_back(0x00);
++		}
 +		PonerSeccion(modulo, 0x02, s);
 +	}
 +	//Funciones, todas del tipo 0 (vi): las de los bloques y, la última, el despachador (v0.65.0)
@@ -1976,7 +1989,7 @@ index c8c72f9..ff81de6 100644
 +		std::vector<uint8> s;
 +		s.push_back(1);
 +		s.push_back(0x02);
-+		s.push_back(0x02);
++		s.push_back(tablaPropia);
 +		s.push_back(0x41);
 +		s.push_back(0x00);
 +		s.push_back(0x0B);
@@ -2049,10 +2062,10 @@ index c8c72f9..ff81de6 100644
 +		//El despachador: la dirección de nPC, buscada en la tabla del lote; si está, return_call_indirect a su
 +		//función por la tabla propia (2). Si no (v0.67.0), en la tabla común del procesador, con las de todos los
 +		//lotes, y return_call_indirect por la tabla de funciones de la app (1); si tampoco, vuelve al bucle
++		std::vector<uint8> f;
++		uint32 dirTabla = static_cast<uint32>(reinterpret_cast<uintptr_t>(tabla));
++		int32 dirComun = static_cast<int32>(reinterpret_cast<uintptr_t>(&e.tabla));
 +		{
-+			std::vector<uint8> f;
-+			uint32 dirTabla = static_cast<uint32>(reinterpret_cast<uintptr_t>(tabla));
-+			int32 dirComun = static_cast<int32>(reinterpret_cast<uintptr_t>(&e.tabla));
 +			f.insert(f.end(), {0x01, 0x04, 0x7F});
 +			//pc = nPC & máscara
 +			f.insert(f.end(), {0x20, 0x00, 0x28, 0x02});
@@ -2078,7 +2091,17 @@ index c8c72f9..ff81de6 100644
 +			//return_call_indirect (tipo 0, tabla 2) con la función de tabla[h]
 +			f.insert(f.end(), {0x20, 0x00, 0x20, 0x02, 0x41, 0x03, 0x74, 0x28, 0x02});
 +			PonerUleb(f, dirTabla + 4);
-+			f.insert(f.end(), {0x13, 0x00, 0x02, 0x0B});
++			f.insert(f.end(), {0x13, 0x00, tablaPropia, 0x0B});
++			//Sin la tabla común (v0.67.1, por defecto): fin de la función, que vuelve al bucle de Play!
++			if(!comun)
++			{
++				f.push_back(0x0B);
++				PonerUleb(s, static_cast<uint32>(f.size()));
++				s.insert(s.end(), f.begin(), f.end());
++			}
++		}
++		if(comun)
++		{
 +			//Tabla común: datos (l4); sin tabla, vuelve al bucle
 +			f.push_back(0x41);
 +			PonerSleb(f, dirComun);
@@ -2125,9 +2148,12 @@ index c8c72f9..ff81de6 100644
 +		if(block->m_puchiNivel2) PuchiSoltarFuncionLote(block->m_puchiNivel2);
 +		block->m_puchiNivel2 = ids[i];
 +		//En la tabla común (v0.67.0), para los despachadores de los demás lotes
-+		block->m_puchiTabla = &e.tabla;
-+		block->m_puchiPcTabla = block->GetBeginAddress() & mascara;
-+		PuchiTablaPoner(e.tabla, block->m_puchiPcTabla, ids[i]);
++		if(comun)
++		{
++			block->m_puchiTabla = &e.tabla;
++			block->m_puchiPcTabla = block->GetBeginAddress() & mascara;
++			PuchiTablaPoner(e.tabla, block->m_puchiPcTabla, ids[i]);
++		}
 +		if(cerrar)
 +		{
 +			block->m_puchiCuerpo.clear();
