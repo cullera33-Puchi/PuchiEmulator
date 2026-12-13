@@ -3859,6 +3859,12 @@ test('PlayStation 2: lo dibujado que se usa como textura con otro ancho se copia
   expect(r.detalle.texDibujadas).toBeGreaterThan(0)
   expect(r.detalle.lecturas).toBeGreaterThan(0)
   expect(r.detalle.dibujadoApagado).toBeUndefined()
+  // Guardar y cargar un estado: lo dibujado va en él, y al cargarlo sigue verde
+  await page.getByRole('button', { name: 'Guardar rápido', exact: true }).click()
+  await expect(page.getByText('Guardado rápido', { exact: true })).toBeVisible({ timeout: 15_000 })
+  await page.getByRole('button', { name: 'Cargar rápido' }).click()
+  await expect(page.getByText('Guardado rápido cargado')).toBeVisible({ timeout: 15_000 })
+  await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
 
   // Sin copiarlo, Play! lee la textura de la memoria de la consola, que la tarjeta gráfica no ha tocado: negro
   await page.getByRole('button', { name: 'Menú' }).click()

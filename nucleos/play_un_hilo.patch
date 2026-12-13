@@ -1203,14 +1203,15 @@ index 052b681..ad4a95f 100644
  protected:
  	void CompileRange(CMipsJitter*) override;
 diff --git a/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp b/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp
-index 7eb9460..ec0e6fd 100644
+index 7eb9460..1d4aaf6 100644
 --- a/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp
 +++ b/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp
-@@ -21,6 +21,16 @@
+@@ -21,6 +21,17 @@
  #define NUM_SAMPLES 8
  #define FRAMEBUFFER_HEIGHT 1024
  
 +#include <atomic>
++#include <cstdint>
 +#include <chrono>
 +#include <cfloat>
 +#include <vector>
@@ -1223,7 +1224,7 @@ index 7eb9460..ec0e6fd 100644
  // clang-format off
  const GLenum CGSH_OpenGL::g_nativeClampModes[CGSHandler::CLAMP_MODE_MAX] =
  {
-@@ -1041,6 +1051,7 @@ void CGSH_OpenGL::SetupFramebuffer(uint64 frameReg, uint64 zbufReg, uint64 sciss
+@@ -1041,6 +1052,7 @@ void CGSH_OpenGL::SetupFramebuffer(uint64 frameReg, uint64 zbufReg, uint64 sciss
  
  	m_renderState.framebufferHandle = framebuffer->m_framebuffer;
  	m_validGlState |= GLSTATE_FRAMEBUFFER; //glBindFramebuffer used to set just above
@@ -1231,7 +1232,7 @@ index 7eb9460..ec0e6fd 100644
  
  	//We assume that we will be drawing to this framebuffer and that we'll need
  	//to resolve samples at some point if multisampling is enabled
-@@ -1718,10 +1729,185 @@ void CGSH_OpenGL::FlushVertexBuffer()
+@@ -1718,10 +1730,220 @@ void CGSH_OpenGL::FlushVertexBuffer()
  		m_renderState.shaderHandle = *shader;
  		m_validGlState &= ~GLSTATE_PROGRAM;
  	}
@@ -1241,7 +1242,8 @@ index 7eb9460..ec0e6fd 100644
  }
  
 +//PuchiEmulator: apunta las páginas del framebuffer que cubre este dibujo (el rectángulo de sus vértices
-+//dentro del recorte)
++//dentro del recorte). Una página que se marca aquí deja de estar dibujada en los demás framebuffers sobre la
++//misma memoria: manda lo último que se ha dibujado
 +void CGSH_OpenGL::PuchiMarcarDibujado()
 +{
 +	const auto& framebuffer = m_puchiFbActual;
@@ -1271,7 +1273,13 @@ index 7eb9460..ec0e6fd 100644
 +	{
 +		for(uint32 px = static_cast<uint32>(x0) / pageSize.first; (px <= static_cast<uint32>(x1 - 1) / pageSize.first) && (px < areaRect.width); px++)
 +		{
-+			dibujado.SetPageDirty(px + (py * areaRect.width));
++			uint32 pagina = px + (py * areaRect.width);
++			if(pagina >= CGsCachedArea::MAX_DIRTYPAGES || dibujado.IsPageDirty(pagina)) continue;
++			dibujado.SetPageDirty(pagina);
++			if(m_framebuffers.size() > 1)
++			{
++				PuchiOlvidarDibujado(framebuffer->m_basePtr + (pagina * CGsPixelFormats::PAGESIZE), CGsPixelFormats::PAGESIZE, framebuffer.get());
++			}
 +		}
 +	}
 +}
@@ -1286,127 +1294,155 @@ index 7eb9460..ec0e6fd 100644
 +	uint32 fin = inicio + areaTextura.GetSize();
 +	for(const auto& framebuffer : m_framebuffers)
 +	{
-+		auto& dibujado = framebuffer->m_puchiDibujado;
-+		uint32 base = framebuffer->m_basePtr;
-+		uint32 finFb = base + dibujado.GetSize();
-+		if((fin <= base) || (inicio >= finFb)) continue;
-+		//Solo las páginas de la textura que caen dentro de este framebuffer
-+		uint32 primera = (std::max(inicio, base) - base) / CGsPixelFormats::PAGESIZE;
-+		uint32 ultima = (std::min(fin, finFb) - 1 - base) / CGsPixelFormats::PAGESIZE;
-+		bool solapa = false;
-+		for(uint32 pagina = primera; (pagina <= ultima) && !solapa; pagina++)
-+		{
-+			solapa = dibujado.IsPageDirty(pagina);
-+		}
-+		if(!solapa) continue;
++		if(!PuchiPaginasDibujadas(framebuffer, inicio, fin).second) continue;
 +		g_puchiTexDibujadas++;
 +		if(!g_puchiLeerDibujado) continue;
-+		PuchiLeerFramebuffer(framebuffer);
++		PuchiLeerFramebuffer(framebuffer, inicio, fin);
 +	}
 +}
 +
-+void CGSH_OpenGL::PuchiLeerFramebuffer(const FramebufferPtr& framebuffer)
++//PuchiEmulator: las páginas del framebuffer dentro de [inicio, fin) y si alguna está dibujada
++std::pair<std::pair<uint32, uint32>, bool> CGSH_OpenGL::PuchiPaginasDibujadas(const FramebufferPtr& framebuffer, uint32 inicio, uint32 fin) const
 +{
++	const auto& dibujado = framebuffer->m_puchiDibujado;
++	uint32 base = framebuffer->m_basePtr;
++	uint32 finFb = base + dibujado.GetSize();
++	if((fin <= base) || (inicio >= finFb) || !dibujado.HasDirtyPages()) return {{0, 0}, false};
++	uint32 primera = (std::max(inicio, base) - base) / CGsPixelFormats::PAGESIZE;
++	uint32 ultima = std::min<uint32>((std::min(fin, finFb) - 1 - base) / CGsPixelFormats::PAGESIZE, CGsCachedArea::MAX_DIRTYPAGES - 1);
++	for(uint32 pagina = primera; pagina <= ultima; pagina++)
++	{
++		if(dibujado.IsPageDirty(pagina)) return {{primera, ultima}, true};
++	}
++	return {{primera, ultima}, false};
++}
++
++//PuchiEmulator: copia a la memoria de la GS las páginas dibujadas del framebuffer dentro de [inicio, fin),
++//con una sola lectura del rectángulo que las abarca, y solo escribe las marcadas (en las demás puede haber
++//algo más nuevo que subió el procesador)
++void CGSH_OpenGL::PuchiLeerFramebuffer(const FramebufferPtr& framebuffer, uint32 inicio, uint32 fin)
++{
++	auto rango = PuchiPaginasDibujadas(framebuffer, inicio, fin);
++	if(!rango.second) return;
++	uint32 primera = rango.first.first;
++	uint32 ultima = rango.first.second;
++	auto& dibujado = framebuffer->m_puchiDibujado;
++	auto areaRect = dibujado.GetAreaPageRect();
++	uint32 minX = UINT32_MAX, minY = UINT32_MAX, maxX = 0, maxY = 0;
++	for(uint32 pagina = primera; pagina <= ultima; pagina++)
++	{
++		if(!dibujado.IsPageDirty(pagina)) continue;
++		uint32 x = pagina % areaRect.width;
++		uint32 y = pagina / areaRect.width;
++		minX = std::min(minX, x);
++		maxX = std::max(maxX, x);
++		minY = std::min(minY, y);
++		maxY = std::max(maxY, y);
++	}
 +	auto t0 = std::chrono::steady_clock::now();
 +	FlushVertexBuffer();
 +	if(m_multisampleEnabled)
 +	{
 +		ResolveFramebufferMultisample(framebuffer, m_fbScale);
 +	}
-+	auto& dibujado = framebuffer->m_puchiDibujado;
 +	auto pageSize = CGsPixelFormats::GetPsmPageSize(framebuffer->m_psm);
-+	auto areaRect = dibujado.GetAreaPageRect();
 +	uint32 escala = m_fbScale;
-+	std::vector<uint32> pixeles;
++	uint32 x0 = minX * pageSize.first;
++	uint32 y0 = minY * pageSize.second;
++	uint32 ancho = std::min((maxX - minX + 1) * pageSize.first, framebuffer->m_width - std::min(x0, framebuffer->m_width));
++	uint32 alto = std::min((maxY - minY + 1) * pageSize.second, framebuffer->m_height - std::min(y0, framebuffer->m_height));
++	m_validGlState &= ~GLSTATE_FRAMEBUFFER;
++	if((ancho == 0) || (alto == 0)) return;
++	std::vector<uint32> pixeles(ancho * escala * alto * escala);
 +	glBindFramebuffer(GL_FRAMEBUFFER, m_multisampleEnabled ? framebuffer->m_resolveFramebuffer : framebuffer->m_framebuffer);
-+	while(dibujado.HasDirtyPages())
++	while(glGetError() != GL_NO_ERROR)
 +	{
-+		auto rect = dibujado.GetDirtyPageRect();
-+		dibujado.ClearDirtyPages(rect);
-+		uint32 x0 = rect.x * pageSize.first;
-+		uint32 y0 = rect.y * pageSize.second;
-+		uint32 ancho = std::min(rect.width * pageSize.first, framebuffer->m_width - std::min(x0, framebuffer->m_width));
-+		uint32 alto = std::min(rect.height * pageSize.second, framebuffer->m_height - std::min(y0, framebuffer->m_height));
-+		if((ancho == 0) || (alto == 0)) continue;
-+		pixeles.resize(ancho * escala * alto * escala);
-+		glReadPixels(x0 * escala, y0 * escala, ancho * escala, alto * escala, GL_RGBA, GL_UNSIGNED_BYTE, pixeles.data());
-+		auto pixel = [&](uint32 x, uint32 y) { return pixeles[(x * escala) + (y * escala * ancho * escala)]; };
-+		uint32 bufWidth = framebuffer->m_width / 64;
-+		switch(framebuffer->m_psm)
++	}
++	glReadPixels(x0 * escala, y0 * escala, ancho * escala, alto * escala, GL_RGBA, GL_UNSIGNED_BYTE, pixeles.data());
++	//Si no se ha podido leer, mejor no escribir nada (quedan marcadas: se volverá a intentar)
++	if(glGetError() != GL_NO_ERROR) return;
++	auto pixel = [&](uint32 x, uint32 y) { return pixeles[((x - x0) * escala) + ((y - y0) * escala * ancho * escala)]; };
++	auto a16 = [](uint32 p) {
++		return static_cast<uint16>(((p >> 3) & 0x1F) | (((p >> 11) & 0x1F) << 5) | (((p >> 19) & 0x1F) << 10) | ((p & 0x80000000) ? 0x8000 : 0));
++	};
++	uint32 bufWidth = framebuffer->m_width / 64;
++	CGsPixelFormats::CPixelIndexorPSMCT32 indexor32(m_pRAM, framebuffer->m_basePtr, bufWidth);
++	CGsPixelFormats::CPixelIndexorPSMCT16 indexor16(m_pRAM, framebuffer->m_basePtr, bufWidth);
++	CGsPixelFormats::CPixelIndexorPSMCT16S indexor16S(m_pRAM, framebuffer->m_basePtr, bufWidth);
++	for(uint32 pagina = primera; pagina <= ultima; pagina++)
++	{
++		if(!dibujado.IsPageDirty(pagina)) continue;
++		dibujado.ClearDirtyPages(CGsCachedArea::PageRect{pagina % areaRect.width, pagina / areaRect.width, 1, 1});
++		uint32 px0 = (pagina % areaRect.width) * pageSize.first;
++		uint32 py0 = (pagina / areaRect.width) * pageSize.second;
++		uint32 px1 = std::min(px0 + pageSize.first, x0 + ancho);
++		uint32 py1 = std::min(py0 + pageSize.second, y0 + alto);
++		for(uint32 y = py0; y < py1; y++)
 +		{
-+		case PSMCT32:
-+		{
-+			CGsPixelFormats::CPixelIndexorPSMCT32 indexor(m_pRAM, framebuffer->m_basePtr, bufWidth);
-+			for(uint32 y = 0; y < alto; y++)
-+				for(uint32 x = 0; x < ancho; x++)
-+					indexor.SetPixel(x0 + x, y0 + y, pixel(x, y));
-+			break;
-+		}
-+		case PSMCT24:
-+		{
-+			CGsPixelFormats::CPixelIndexorPSMCT32 indexor(m_pRAM, framebuffer->m_basePtr, bufWidth);
-+			for(uint32 y = 0; y < alto; y++)
-+				for(uint32 x = 0; x < ancho; x++)
++			for(uint32 x = px0; x < px1; x++)
++			{
++				switch(framebuffer->m_psm)
 +				{
-+					uint32 antes = indexor.GetPixel(x0 + x, y0 + y);
-+					indexor.SetPixel(x0 + x, y0 + y, (pixel(x, y) & 0x00FFFFFF) | (antes & 0xFF000000));
++				case PSMCT32:
++					indexor32.SetPixel(x, y, pixel(x, y));
++					break;
++				case PSMCT24:
++					indexor32.SetPixel(x, y, (pixel(x, y) & 0x00FFFFFF) | (indexor32.GetPixel(x, y) & 0xFF000000));
++					break;
++				case PSMCT16:
++					indexor16.SetPixel(x, y, a16(pixel(x, y)));
++					break;
++				case PSMCT16S:
++					indexor16S.SetPixel(x, y, a16(pixel(x, y)));
++					break;
++				default:
++					break;
 +				}
-+			break;
-+		}
-+		case PSMCT16:
-+		case PSMCT16S:
-+		{
-+			auto a16 = [](uint32 p) {
-+				return static_cast<uint16>(((p >> 3) & 0x1F) | (((p >> 11) & 0x1F) << 5) | (((p >> 19) & 0x1F) << 10) | ((p & 0x80000000) ? 0x8000 : 0));
-+			};
-+			if(framebuffer->m_psm == PSMCT16)
-+			{
-+				CGsPixelFormats::CPixelIndexorPSMCT16 indexor(m_pRAM, framebuffer->m_basePtr, bufWidth);
-+				for(uint32 y = 0; y < alto; y++)
-+					for(uint32 x = 0; x < ancho; x++)
-+						indexor.SetPixel(x0 + x, y0 + y, a16(pixel(x, y)));
 +			}
-+			else
-+			{
-+				CGsPixelFormats::CPixelIndexorPSMCT16S indexor(m_pRAM, framebuffer->m_basePtr, bufWidth);
-+				for(uint32 y = 0; y < alto; y++)
-+					for(uint32 x = 0; x < ancho; x++)
-+						indexor.SetPixel(x0 + x, y0 + y, a16(pixel(x, y)));
-+			}
-+			break;
 +		}
-+		default:
-+			continue;
-+		}
-+		//Las texturas de esas páginas se vuelven a leer de la memoria
-+		uint32 primera = rect.x + (rect.y * areaRect.width);
-+		uint32 ultima = (rect.x + rect.width - 1) + ((rect.y + rect.height - 1) * areaRect.width);
-+		m_textureCache.InvalidateRange(framebuffer->m_basePtr + (primera * CGsPixelFormats::PAGESIZE), (ultima - primera + 1) * CGsPixelFormats::PAGESIZE);
++		//Las texturas de esta página se vuelven a leer de la memoria
++		m_textureCache.InvalidateRange(framebuffer->m_basePtr + (pagina * CGsPixelFormats::PAGESIZE), CGsPixelFormats::PAGESIZE);
 +		g_puchiLecturas++;
 +	}
-+	m_validGlState &= ~GLSTATE_FRAMEBUFFER;
-+	m_renderState.isTextureStateValid = false;
 +	g_puchiUsLecturas += static_cast<uint32>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count());
 +}
 +
-+//PuchiEmulator: lo que el juego escribe en la memoria (subidas desde el procesador) manda sobre lo dibujado
-+void CGSH_OpenGL::PuchiOlvidarDibujado(uint32 inicio, uint32 tam)
++//PuchiEmulator: lo que el juego escribe en la memoria (subidas desde el procesador) manda sobre lo dibujado;
++//también lo dibujado después en otro framebuffer sobre la misma memoria (salvo ese)
++void CGSH_OpenGL::PuchiOlvidarDibujado(uint32 inicio, uint32 tam, const CFramebuffer* salvo)
 +{
 +	for(const auto& framebuffer : m_framebuffers)
 +	{
++		if(framebuffer.get() == salvo) continue;
++		auto rango = PuchiPaginasDibujadas(framebuffer, inicio, inicio + tam);
++		if(!rango.second) continue;
 +		auto& dibujado = framebuffer->m_puchiDibujado;
-+		uint32 base = framebuffer->m_basePtr;
-+		uint32 finFb = base + dibujado.GetSize();
-+		uint32 fin = inicio + tam;
-+		if((fin <= base) || (inicio >= finFb) || !dibujado.HasDirtyPages()) continue;
 +		auto areaRect = dibujado.GetAreaPageRect();
-+		uint32 primera = (std::max(inicio, base) - base) / CGsPixelFormats::PAGESIZE;
-+		uint32 ultima = (std::min(fin, finFb) - 1 - base) / CGsPixelFormats::PAGESIZE;
-+		for(uint32 pagina = primera; pagina <= ultima; pagina++)
++		for(uint32 pagina = rango.first.first; pagina <= rango.first.second; pagina++)
 +		{
 +			if(!dibujado.IsPageDirty(pagina)) continue;
 +			dibujado.ClearDirtyPages(CGsCachedArea::PageRect{pagina % areaRect.width, pagina / areaRect.width, 1, 1});
 +		}
++	}
++}
++
++//PuchiEmulator: al guardar un estado, lo dibujado pasa a la memoria (el estado la lleva); al cargarlo, las
++//marcas de antes no valen, y la memoria cargada manda sobre lo que tengan los framebuffers
++void CGSH_OpenGL::SyncMemoryCache()
++{
++	if(!g_puchiLeerDibujado) return;
++	for(const auto& framebuffer : m_framebuffers)
++	{
++		PuchiLeerFramebuffer(framebuffer, 0, RAMSIZE);
++	}
++}
++
++void CGSH_OpenGL::WriteBackMemoryCache()
++{
++	for(const auto& framebuffer : m_framebuffers)
++	{
++		framebuffer->m_puchiDibujado.ClearDirtyPages();
++		framebuffer->m_cachedArea.Invalidate(0, RAMSIZE);
 +	}
 +}
 +
@@ -1417,7 +1453,7 @@ index 7eb9460..ec0e6fd 100644
  void CGSH_OpenGL::DoRenderPass()
  {
  	if((m_validGlState & GLSTATE_VERTEX_PARAMS) == 0)
-@@ -1816,7 +2002,32 @@ void CGSH_OpenGL::DoRenderPass()
+@@ -1816,7 +2038,32 @@ void CGSH_OpenGL::DoRenderPass()
  	glBindBufferBase(GL_UNIFORM_BUFFER, 1, m_fragmentParamsBuffer);
  
  	glBindBuffer(GL_ARRAY_BUFFER, m_primBuffer);
@@ -1450,7 +1486,7 @@ index 7eb9460..ec0e6fd 100644
  
  	glBindVertexArray(m_primVertexArray);
  
-@@ -1841,7 +2052,7 @@ void CGSH_OpenGL::DoRenderPass()
+@@ -1841,7 +2088,7 @@ void CGSH_OpenGL::DoRenderPass()
  		break;
  	}
  
@@ -1459,15 +1495,32 @@ index 7eb9460..ec0e6fd 100644
  
  	m_drawCallCount++;
  }
-@@ -2118,6 +2329,7 @@ void CGSH_OpenGL::ProcessHostToLocalTransfer()
- 		auto [transferAddress, transferSize] = GsTransfer::GetDstRange(bltBuf, trxReg, trxPos);
+@@ -2105,6 +2352,24 @@ void CGSH_OpenGL::VertexKick(uint8 nRegister, uint64 nValue)
  
- 		m_textureCache.InvalidateRange(transferAddress, transferSize);
-+		PuchiOlvidarDibujado(transferAddress, transferSize);
- 
- 		bool isUpperByteTransfer = (bltBuf.nDstPsm == PSMT8H) || (bltBuf.nDstPsm == PSMT4HL) || (bltBuf.nDstPsm == PSMT4HH);
- 		for(const auto& framebuffer : m_framebuffers)
-@@ -2449,6 +2661,7 @@ CGSH_OpenGL::CFramebuffer::CFramebuffer(uint32 basePtr, uint32 width, uint32 hei
+ void CGSH_OpenGL::ProcessHostToLocalTransfer()
+ {
++	//PuchiEmulator: lo que sube el procesador manda sobre lo dibujado, aunque no cambie ningún byte (la
++	//memoria no tenía lo dibujado: sigue valiendo lo subido). Antes, lo que haya pendiente de dibujar
++	{
++		auto bltBuf = make_convertible<BITBLTBUF>(m_nReg[GS_REG_BITBLTBUF]);
++		auto trxReg = make_convertible<TRXREG>(m_nReg[GS_REG_TRXREG]);
++		auto trxPos = make_convertible<TRXPOS>(m_nReg[GS_REG_TRXPOS]);
++		auto [transferAddress, transferSize] = GsTransfer::GetDstRange(bltBuf, trxReg, trxPos);
++		bool solapa = false;
++		for(const auto& framebuffer : m_framebuffers)
++		{
++			if(PuchiPaginasDibujadas(framebuffer, transferAddress, transferAddress + transferSize).second) solapa = true;
++		}
++		if(solapa)
++		{
++			FlushVertexBuffer();
++			PuchiOlvidarDibujado(transferAddress, transferSize);
++		}
++	}
+ 	if(m_trxCtx.nDirty)
+ 	{
+ 		FlushVertexBuffer();
+@@ -2449,6 +2714,7 @@ CGSH_OpenGL::CFramebuffer::CFramebuffer(uint32 basePtr, uint32 width, uint32 hei
      , m_psm(psm)
  {
  	m_cachedArea.SetArea(psm, basePtr, width, height);
@@ -1476,7 +1529,7 @@ index 7eb9460..ec0e6fd 100644
  	//Build color attachment
  	m_texture = Framework::OpenGl::CTexture::Create();
 diff --git a/Source/gs/GSH_OpenGL/GSH_OpenGL.h b/Source/gs/GSH_OpenGL/GSH_OpenGL.h
-index 290deb7..eb17153 100644
+index 290deb7..7ae7892 100644
 --- a/Source/gs/GSH_OpenGL/GSH_OpenGL.h
 +++ b/Source/gs/GSH_OpenGL/GSH_OpenGL.h
 @@ -20,6 +20,10 @@
@@ -1499,7 +1552,7 @@ index 290deb7..eb17153 100644
  	};
  	typedef std::shared_ptr<CFramebuffer> FramebufferPtr;
  	typedef std::vector<FramebufferPtr> FramebufferList;
-@@ -413,6 +419,12 @@ private:
+@@ -413,6 +419,15 @@ private:
  
  	void PopulateFramebuffer(const FramebufferPtr&);
  	void CommitFramebufferDirtyPages(const FramebufferPtr&, unsigned int, unsigned int);
@@ -1507,12 +1560,15 @@ index 290deb7..eb17153 100644
 +	//otro formato, otra posición) se copia a la memoria de la GS antes de leer la textura de ella
 +	void PuchiMarcarDibujado();
 +	void PuchiLeerDibujado(const TEX0&);
-+	void PuchiLeerFramebuffer(const FramebufferPtr&);
-+	void PuchiOlvidarDibujado(uint32, uint32);
++	std::pair<std::pair<uint32, uint32>, bool> PuchiPaginasDibujadas(const FramebufferPtr&, uint32, uint32) const;
++	void PuchiLeerFramebuffer(const FramebufferPtr&, uint32, uint32);
++	void PuchiOlvidarDibujado(uint32, uint32, const CFramebuffer* = nullptr);
++	void SyncMemoryCache() override;
++	void WriteBackMemoryCache() override;
  	void ResolveFramebufferMultisample(const FramebufferPtr&, uint32);
  
  	Framework::OpenGl::ProgramPtr m_presentProgram;
-@@ -431,9 +443,14 @@ private:
+@@ -431,9 +446,14 @@ private:
  	TextureCache m_textureCache;
  	PaletteList m_paletteCache;
  	FramebufferList m_framebuffers;

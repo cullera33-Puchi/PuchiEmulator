@@ -62,6 +62,8 @@ interface ModuloPlay {
   _ps2_esperar_arranque?(maxMs: number): number
   _ps2_esperar_estado?(maxMs: number): number
   _ps2_ms_procesador?(): number
+  /** Con dos hilos (v0.60.0): espera a que el procesador acabe el fotograma que lleve a medias. 1 si está quieto */
+  _ps2_esperar_quieto?(maxMs: number): number
   /** Lo dibujado usado como textura (v0.60.0), desde el arranque: 0, texturas en páginas dibujadas; 1, copias a la memoria; 2, µs de esas copias */
   _ps2_dibujado?(cual: number): number
 }
@@ -370,6 +372,9 @@ export class NucleoPlay implements NucleoMotor {
    * hilos; si no, el de uno.
    */
   static async cargar(opciones: Record<string, string> = {}): Promise<NucleoPlay> {
+    // Antes de cargar nada: sin el hilo aparte no podría leer el disco, y el núcleo de dos hilos dejaría
+    // su memoria y sus hilos en la página para siempre (v0.60.0)
+    if (!('FileReaderSync' in globalThis)) throw new Error('La PlayStation 2 solo funciona con la emulación en un hilo aparte (Ajustes, Acerca de).')
     if (typeof OffscreenCanvas === 'undefined') throw new Error('Este aparato no puede dibujar la PlayStation 2 (sin OffscreenCanvas).')
     const prueba = new OffscreenCanvas(1, 1).getContext('webgl2')
     if (!prueba) throw new Error('Este aparato no puede dibujar la PlayStation 2 (sin WebGL 2 en el hilo del juego; hace falta una versión más reciente de iOS).')
@@ -424,7 +429,8 @@ export class NucleoPlay implements NucleoMotor {
     if (this.m.ccall('ps2_arrancar', 'number', ['string'], [`/puchi/${principal}`]) !== 0) throw new Error(`Play! no ha podido arrancar el disco: ${this.error()}`)
     // Con dos hilos (v0.60.0), el procesador crea la máquina en su hilo: se espera atendiendo la GS
     if (this.hilos === 2) {
-      const e = this.m._ps2_esperar_arranque?.(60_000) ?? 2
+      // Menos que lo que espera la página (60 s): si no, el error sería «el hilo no contesta»
+      const e = this.m._ps2_esperar_arranque?.(50_000) ?? 2
       if (e !== 1) throw new Error(e === 0 ? 'Play! no ha arrancado a tiempo.' : `Play! no ha podido arrancar el disco: ${this.error()}`)
     }
     this.carpeta = this.m.UTF8ToString(this.m._ps2_carpeta_tarjetas())
@@ -548,6 +554,9 @@ export class NucleoPlay implements NucleoMotor {
   /** Las tarjetas de memoria en un bloque, o null si el juego aún no ha guardado nada. */
   leerPartida(): { datos: Uint8Array } | null {
     if (!this.carpeta) return null
+    // Con dos hilos, el procesador puede ir a mitad de un fotograma escribiendo en la tarjeta (sus llamadas
+    // al sistema de ficheros pasan por este hilo de una en una): primero se deja que acabe (v0.60.0)
+    if (this.hilos === 2) this.m._ps2_esperar_quieto?.(500)
     const fs = this.m.FS
     const entradas: { ruta: string; datos?: Uint8Array }[] = []
     const recorrer = (carpeta: string, relativa: string) => {
@@ -604,7 +613,12 @@ export class NucleoPlay implements NucleoMotor {
    * entre fotogramas y aquí se espera atendiendo la GS y los ficheros que escribe o lee
    */
   private resultadoEstado(): number {
-    return this.hilos === 2 ? (this.m._ps2_esperar_estado?.(60_000) ?? 3) : this.m._ps2_estado_resultado()
+    if (this.hilos === 1) return this.m._ps2_estado_resultado()
+    const r = this.m._ps2_esperar_estado?.(30_000) ?? 3
+    // Sin acabar a tiempo, el procesador sigue con el fichero del estado y no acepta otra petición: mejor
+    // parar el juego (como un fallo, sin tocar la partida guardada) que seguir con él a medias (v0.60.0)
+    if (r === 3) throw new Error('Play! no ha terminado el estado a tiempo.')
+    return r
   }
 
   guardarEstado(): Uint8Array | null {

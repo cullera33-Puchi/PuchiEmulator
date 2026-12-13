@@ -253,3 +253,37 @@ describe('PlayStation 2: copiar lo dibujado (v0.60.0)', () => {
     expect(n.medida()).toMatchObject({ texDibujadas: expect.any(Number), lecturas: 7, dibujadoApagado: 1 })
   })
 })
+
+describe('PlayStation 2 con dos hilos: tarjetas y estados (v0.60.0)', () => {
+  it('antes de leer la tarjeta espera a que el procesador acabe su fotograma; un estado sin terminar a tiempo para el juego', () => {
+    const llamadas: string[] = []
+    let estado = 0
+    const m = {
+      HEAPU8: new Uint8Array(16),
+      _malloc: () => 8,
+      FS: { readdir: () => ['.', '..'], analyzePath: () => ({ exists: false }) },
+      UTF8ToString: () => '/vfs',
+      _ps2_carpeta_tarjetas: () => 1,
+      puchiDiscos: () => undefined,
+      ccall: () => 0,
+      _ps2_esperar_arranque: () => 1,
+      _ps2_hz: () => 60,
+      _ps2_frecuencia: () => 48_000,
+      _ps2_esperar_quieto: (ms: number) => (llamadas.push(`quieto ${ms}`), 1),
+      _ps2_estado_pedir: () => 0,
+      _ps2_esperar_estado: () => estado,
+      _ps2_error: () => 0,
+    }
+    const lienzo = { addEventListener: () => undefined, getContext: () => null }
+    const Clase = NucleoPlay as unknown as new (m: unknown, lienzo: unknown, filtroGl: boolean, hilos: 1 | 2) => NucleoPlay
+    vi.stubGlobal('FileReaderSync', class {})
+    const n = new Clase(m, lienzo, false, 2)
+    n.cargarDisco([], 'juego.iso')
+    expect(n.leerPartida()).toBeNull()
+    expect(llamadas).toEqual(['quieto 500'])
+    // Sin acabar a tiempo (3), no se sigue con el estado a medias
+    estado = 3
+    expect(() => n.guardarEstado()).toThrow(/a tiempo/)
+    vi.unstubAllGlobals()
+  })
+})

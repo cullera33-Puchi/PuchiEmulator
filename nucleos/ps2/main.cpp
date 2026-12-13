@@ -491,15 +491,19 @@ static void* hiloProcesador(void*)
 		{
 			if(int tipo = peticionEstado.load())
 			{
-				resultadoEstado = hacerEstado(tipo, rutaEstado);
+				// La petición se libera antes de dar el resultado: quien lo espera puede pedir la siguiente en
+				// seguida (guardar y cargar seguidos, al cargar un estado)
+				int r = hacerEstado(tipo, rutaEstado);
 				peticionEstado = 0;
+				resultadoEstado = r;
 				continue;
 			}
 			uint32 p = pedidos.load();
 			if(hechos.load() >= p)
 			{
-				// Sin fotograma pedido: espera a que lo pidan (o una petición de estado), como mucho 5 ms
-				emscripten_futex_wait(reinterpret_cast<volatile void*>(&pedidos), p, 5.0);
+				// Sin fotograma pedido: espera a que lo pidan (ps2_fotograma y ps2_esperar_estado lo despiertan);
+				// como mucho 100 ms, por si acaso, para no despertarse sin trabajo con el menú abierto
+				emscripten_futex_wait(reinterpret_cast<volatile void*>(&pedidos), p, 100.0);
 				continue;
 			}
 			if(maquina->GetStatus() != CVirtualMachine::RUNNING) throw std::runtime_error("la consola se ha parado");
@@ -656,6 +660,14 @@ extern "C" EMSCRIPTEN_KEEPALIVE int ps2_esperar_estado(double maxMs)
 	despertarProcesador();
 	if(esperarAtendiendo(maxMs, []() { return resultadoEstado.load() >= 0; })) return resultadoEstado;
 	return estado == 2 ? 2 : 3;
+}
+
+// Espera a que el procesador acabe el fotograma que lleve a medias (después de un ps2_fotograma que ha
+// vuelto por tiempo), atendiendo mientras la GS y sus llamadas al sistema de ficheros: así, lo que esté
+// escribiendo en las tarjetas de memoria termina antes de leerlas. 1 si está quieto
+extern "C" EMSCRIPTEN_KEEPALIVE int ps2_esperar_quieto(double maxMs)
+{
+	return esperarAtendiendo(maxMs, []() { return hechos.load() >= pedidos.load() && peticionEstado.load() == 0; }) ? 1 : 0;
 }
 
 // Reinicia la consola con el mismo disco (en el hilo del procesador, entre fotogramas). 0 si va bien

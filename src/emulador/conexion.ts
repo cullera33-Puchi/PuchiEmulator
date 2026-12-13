@@ -112,6 +112,11 @@ class Hilo {
   private siguiente = 1
   private readonly pendientes = new Map<number, { resolver: (r: unknown) => void; rechazar: (e: unknown) => void }>()
   caido = false
+  /**
+   * Ha tenido dentro Play! con dos hilos, o un intento de abrirlo que ha fallado (v0.60.0): sus hilos y su
+   * memoria no se liberan, así que no se vuelve a usar para otra partida y se termina al acabar la suya
+   */
+  desechable = false
   /** A quién se pasan los eventos del ritmo propio (imágenes y fallos) */
   alEvento: ((e: EventoRitmo) => void) | null = null
 
@@ -176,6 +181,9 @@ class Hilo {
   terminar(): void {
     this.caido = true
     this.hilo.terminate()
+    // Lo que estuviera esperando respuesta no la va a tener (v0.60.0: antes se quedaba esperando siempre)
+    for (const p of this.pendientes.values()) p.rechazar(new ErrorHilo('El hilo del motor se ha cerrado'))
+    this.pendientes.clear()
   }
 }
 
@@ -184,7 +192,11 @@ let hilo: Hilo | null = null
 let partidas = 0
 
 function hiloVivo(): Hilo {
-  if (!hilo || hilo.caido) hilo = new Hilo()
+  if (!hilo || hilo.caido || hilo.desechable) {
+    hilo = new Hilo()
+    // Los núcleos preparados eran del hilo de antes
+    preparadosEnHilo.clear()
+  }
   return hilo
 }
 
@@ -205,10 +217,15 @@ class ConexionHilo implements ConexionMotor {
       // sumaban otro tanto a lo que ya ocupa el núcleo, y el iPhone se quedaba sin memoria
       const info = await Promise.race([this.h.llamar<InfoMotor>('crear', [c, this.partida], c.rom ? [c.rom] : []), limite])
       this.conHilos = (info.hilos ?? 1) > 1
+      if (this.conHilos) this.h.desechable = true
       return info
     } catch (e) {
-      // Si no contesta, se descarta: la próxima vez se crea otro
-      if (e instanceof ErrorHilo) this.h.terminar()
+      // Si no contesta, se descarta: la próxima vez se crea otro. Con PlayStation 2, también si falla:
+      // Play! puede haber arrancado ya su hilo con toda su memoria, y reabrir el juego cargaría otro (v0.60.0)
+      if (e instanceof ErrorHilo || c.nucleo === 'play') {
+        this.h.desechable = true
+        this.h.terminar()
+      }
       throw e
     } finally {
       clearTimeout(espera)
@@ -241,11 +258,10 @@ class ConexionHilo implements ConexionMotor {
       return await this.h.llamar<void>('descargar', [this.partida])
     } finally {
       // Los hilos de Play! viven dentro del hilo del motor con toda la memoria compartida del juego, y Play!
-      // no se puede parar por dentro: se termina el hilo del motor y el siguiente juego abre otro. Solo si
-      // no se ha abierto ya otra partida en él
-      if (this.conHilos && this.partida === partidas && hilo === this.h) {
+      // no se puede parar por dentro: se termina el hilo del motor. Nadie más lo usa (desechable): la
+      // siguiente partida, aunque se abra antes de acabar este cierre, ya va en otro
+      if (this.conHilos && !this.h.caido) {
         this.h.terminar()
-        preparadosEnHilo.clear()
         registrar('info', 'Hilo del motor cerrado tras PlayStation 2 con dos hilos')
       }
     }
@@ -282,7 +298,9 @@ export async function abrirMotor(
       const conexion = new ConexionHilo()
       return { conexion, info: await conexion.crear(c) }
     } catch (e) {
-      if (!(e instanceof ErrorHilo)) throw e
+      // La PlayStation 2 solo funciona en el hilo aparte (lee el disco con FileReaderSync): sin él, el
+      // error del hilo, no otro del principal (v0.60.0)
+      if (!(e instanceof ErrorHilo) || c.nucleo === 'play') throw e
       // La ROM se fue al hilo (v0.43.0): se vuelve a leer para abrirlo aquí
       const rom = c.rom && c.rom.byteLength === 0 ? await releerRom?.() : c.rom
       const local = new ConexionLocal()
