@@ -305,8 +305,37 @@ index 6d91e5f..c6be4cd 100644
  	return std::make_unique<Framework::CStdStream>(imagePathString.c_str(), Framework::GetInputStdStreamMode<fs::path::string_type>());
  #endif
  }
+diff --git a/Source/FrameDump.cpp b/Source/FrameDump.cpp
+index 3414841..73cf011 100644
+--- a/Source/FrameDump.cpp
++++ b/Source/FrameDump.cpp
+@@ -163,6 +163,11 @@ void CFrameDump::Write(Framework::CStream& output) const
+ 		currentPacket++;
+ 	}
+ 
++	if(!m_puchiVu1.empty())
++	{
++		archive.InsertFile(std::make_unique<CMemoryStateFile>("puchi_vu1", m_puchiVu1.data(), m_puchiVu1.size()));
++	}
++
+ 	archive.Write(output);
+ }
+ 
+diff --git a/Source/FrameDump.h b/Source/FrameDump.h
+index b5b21c3..8256e5e 100644
+--- a/Source/FrameDump.h
++++ b/Source/FrameDump.h
+@@ -82,6 +82,8 @@ public:
+ 
+ 	void Read(Framework::CStream&);
+ 	void Write(Framework::CStream&) const;
++	//PuchiEmulator (v0.66.0): microprogramas de la VU1 grabados durante la captura (CVpu), en «puchi_vu1»
++	std::vector<uint8> m_puchiVu1;
+ 
+ 	void IdentifyDrawingKicks();
+ 	const DrawingKickInfoMap& GetDrawingKicks() const;
 diff --git a/Source/GenericMipsExecutor.h b/Source/GenericMipsExecutor.h
-index 2fb630f..dbae121 100644
+index 2fb630f..97ca18f 100644
 --- a/Source/GenericMipsExecutor.h
 +++ b/Source/GenericMipsExecutor.h
 @@ -1,6 +1,8 @@
@@ -318,7 +347,7 @@ index 2fb630f..dbae121 100644
  #include "MIPS.h"
  #include "BasicBlock.h"
  
-@@ -16,6 +18,12 @@ static bool RangesOverlap(uint32 x1, uint32 x2, uint32 y1, uint32 y2)
+@@ -16,6 +18,16 @@ static bool RangesOverlap(uint32 x1, uint32 x2, uint32 y1, uint32 y2)
  }
  
  typedef uint32 (*TranslateFunctionType)(CMIPS*, uint32);
@@ -328,10 +357,14 @@ index 2fb630f..dbae121 100644
 +extern std::atomic<uint32> g_puchiEjecutados;
 +// PuchiEmulator (v0.63.0): uno de cada 256 bloques, su dirección, para saber cuál se repite más (EeExecutor.cpp)
 +void PuchiMuestrearBloque(uint32);
++// PuchiEmulator (v0.65.0): bloques que ejecutan la VU1 y el IOP, para el registro, y muestras del IOP como las del EE
++extern std::atomic<uint32> g_puchiBloquesVu1;
++extern std::atomic<uint32> g_puchiBloquesIop;
++void PuchiMuestrearBloqueIop(uint32);
  typedef std::shared_ptr<CBasicBlock> BasicBlockPtr;
  
  template <typename BlockLookupType, uint32 instructionSize = 4>
-@@ -68,8 +76,27 @@ public:
+@@ -68,8 +80,36 @@ public:
  			uint32 address = m_context.m_State.nPC & m_addressMask;
  			auto block = m_blockLookup.FindBlockAt(address);
  			block->Execute();
@@ -348,6 +381,15 @@ index 2fb630f..dbae121 100644
 +				}
 +#endif
 +			}
++			else
++			{
++				if(m_puchiContador)
++				{
++					uint32 puchiN = m_puchiContador->load(std::memory_order_relaxed) + 1;
++					m_puchiContador->store(puchiN, std::memory_order_relaxed);
++					if(m_puchiMuestrear && ((puchiN & 0xFF) == 0)) PuchiMuestrearBloqueIop(address);
++				}
++			}
  		}
  		m_context.m_State.nHasException &= ~MIPS_EXCEPTION_STATUS_QUOTADONE;
 +#ifdef __EMSCRIPTEN__
@@ -359,7 +401,7 @@ index 2fb630f..dbae121 100644
  #ifdef DEBUGGER_INCLUDED
  		if(m_context.m_State.nHasException == MIPS_EXCEPTION_BREAKPOINT)
  		{
-@@ -81,6 +108,17 @@ public:
+@@ -81,6 +121,26 @@ public:
  		return m_context.m_State.cycleQuota;
  	}
  
@@ -374,10 +416,19 @@ index 2fb630f..dbae121 100644
 +	}
 +#endif
 +
++	//PuchiEmulator (v0.65.0): contador de bloques ejecutados (VU1 e IOP) y, en el IOP, muestras de direcciones
++	void PuchiContar(std::atomic<uint32>* contador, bool muestrear)
++	{
++		m_puchiContador = contador;
++		m_puchiMuestrear = muestrear;
++	}
++	std::atomic<uint32>* m_puchiContador = nullptr;
++	bool m_puchiMuestrear = false;
++
  	CBasicBlock* FindBlockStartingAt(uint32 address) const
  	{
  		return m_blockLookup.FindBlockAt(address);
-@@ -88,6 +126,12 @@ public:
+@@ -88,6 +148,12 @@ public:
  
  	void Reset() override
  	{
@@ -390,7 +441,7 @@ index 2fb630f..dbae121 100644
  		m_blockLookup.Clear();
  		m_blocks.clear();
  		m_blockOutLinks.clear();
-@@ -139,6 +183,9 @@ protected:
+@@ -139,6 +205,9 @@ protected:
  		auto block = BlockFactory(m_context, start, end);
  		ResetBlockOutLinks(block.get());
  		m_blockLookup.AddBlock(block.get());
@@ -400,7 +451,7 @@ index 2fb630f..dbae121 100644
  		m_blocks.insert(std::move(block));
  	}
  
-@@ -287,6 +334,9 @@ protected:
+@@ -287,6 +356,9 @@ protected:
  			if(!RangesOverlap(block->GetBeginAddress(), block->GetEndAddress(), start, end)) continue;
  			clearedBlocks.insert(block);
  			m_blockLookup.DeleteBlock(block);
@@ -480,16 +531,19 @@ index ae2324f..dc0e0b9 100644
  	}
  }
 diff --git a/Source/MIPS.h b/Source/MIPS.h
-index fc28a8f..da28b8b 100644
+index fc28a8f..d17c39f 100644
 --- a/Source/MIPS.h
 +++ b/Source/MIPS.h
-@@ -170,6 +170,9 @@ public:
+@@ -170,6 +170,12 @@ public:
  
  	void* m_vuMem = nullptr;
  	void** m_pageLookup = nullptr;
 +	//PuchiEmulator: page table used by stores. Pages that hold compiled EE code are removed from it
 +	//(there is no memory protection on WebAssembly), so stores to them take the slow path
 +	void** m_pageLookupWrite = nullptr;
++	//PuchiEmulator (v0.65.0): en la VU1, ningún código de la memoria de microprogramas lee las banderas MAC ni
++	//de estado, así que los bloques se traducen sin calcularlas (CVpu::PuchiRevisarBanderas)
++	bool m_puchiSinBanderas = false;
  
  	std::function<void(CMIPS*)> m_emptyBlockHandler;
  
@@ -1360,7 +1414,7 @@ index a2900e9..c9bb9d0 100644
  protected:
  	void CompileProlog(CMipsJitter*) override;
 diff --git a/Source/ee/EeExecutor.cpp b/Source/ee/EeExecutor.cpp
-index c8c72f9..2efc789 100644
+index c8c72f9..31fd486 100644
 --- a/Source/ee/EeExecutor.cpp
 +++ b/Source/ee/EeExecutor.cpp
 @@ -38,6 +38,23 @@
@@ -1447,7 +1501,7 @@ index c8c72f9..2efc789 100644
  #elif defined(__unix__) || defined(__ANDROID__) || defined(__APPLE__)
  	uintptr_t addrValue = reinterpret_cast<uintptr_t>(addr) & ~(m_pageSize - 1);
  	addr = reinterpret_cast<void*>(addrValue);
-@@ -378,3 +423,357 @@ void CEeExecutor::HandlerThreadProc()
+@@ -378,3 +423,443 @@ void CEeExecutor::HandlerThreadProc()
  }
  
  #endif
@@ -1486,6 +1540,9 @@ index c8c72f9..2efc789 100644
 +#include "Jitter_CodeGen_Wasm.h"
 +
 +uint32 g_puchiLotesHechos = 0;
++//Despachador dentro de los lotes (v0.65.0): vueltas de función, llamadas por puntero y saltos sin destino fijo
++//buscan su bloque en el lote sin volver al bucle de Play!
++bool g_puchiDespachador = true;
 +uint32 g_puchiBloquesEnLotes = 0;
 +uint32 g_puchiUsLotes = 0;
 +uint32 g_puchiLoteMinimo = 64;
@@ -1691,12 +1748,43 @@ index c8c72f9..2efc789 100644
 +		s.push_back(0x01);
 +		PonerSeccion(modulo, 0x02, s);
 +	}
-+	//Funciones, todas del tipo 0 (vi)
++	//Funciones, todas del tipo 0 (vi): las de los bloques y, la última, el despachador (v0.65.0)
++	uint32 despachador = static_cast<uint32>(lote.size());
 +	{
 +		std::vector<uint8> s;
-+		PonerUleb(s, static_cast<uint32>(lote.size()));
-+		for(uint32 i = 0; i < lote.size(); i++) s.push_back(0);
++		PonerUleb(s, static_cast<uint32>(lote.size() + 1));
++		for(uint32 i = 0; i <= lote.size(); i++) s.push_back(0);
 +		PonerSeccion(modulo, 0x03, s);
++	}
++	//Tabla propia (la 1) con las funciones de los bloques, para que el despachador salte a ellas sin salir de
++	//esta instancia (saltar entre instancias es lento)
++	{
++		std::vector<uint8> s;
++		s.push_back(1);
++		s.push_back(0x70);
++		s.push_back(0x01);
++		PonerUleb(s, static_cast<uint32>(lote.size()));
++		PonerUleb(s, static_cast<uint32>(lote.size()));
++		PonerSeccion(modulo, 0x04, s);
++	}
++	//Despachador (v0.65.0): tabla de direcciones del lote en la memoria (dirección y función, 8 bytes), con
++	//hueco libre marcado con 0xFFFFFFFF
++	uint32 bitsTabla = 4;
++	while((1U << bitsTabla) < lote.size() * 2) bitsTabla++;
++	uint32 tamTabla = 1U << bitsTabla;
++	auto* tabla = static_cast<uint32*>(aligned_alloc(8, tamTabla * 8));
++	for(uint32 i = 0; i < tamTabla; i++)
++	{
++		tabla[i * 2] = 0xFFFFFFFF;
++		tabla[i * 2 + 1] = 0;
++	}
++	for(uint32 i = 0; i < lote.size(); i++)
++	{
++		uint32 pc = lote[i]->GetBeginAddress() & m_addressMask;
++		uint32 h = ((pc >> 2) * 0x9E3779B1U) >> (32 - bitsTabla);
++		while(tabla[h * 2] != 0xFFFFFFFF && tabla[h * 2] != pc) h = (h + 1) & (tamTabla - 1);
++		tabla[h * 2] = pc;
++		tabla[h * 2 + 1] = i;
 +	}
 +	//Exportadas con su número
 +	{
@@ -1710,11 +1798,25 @@ index c8c72f9..2efc789 100644
 +		}
 +		PonerSeccion(modulo, 0x07, s);
 +	}
++	//Elementos: las funciones de los bloques en la tabla 1, desde 0
++	{
++		std::vector<uint8> s;
++		s.push_back(1);
++		s.push_back(0x02);
++		s.push_back(0x01);
++		s.push_back(0x41);
++		s.push_back(0x00);
++		s.push_back(0x0B);
++		s.push_back(0x00);
++		PonerUleb(s, static_cast<uint32>(lote.size()));
++		for(uint32 i = 0; i < lote.size(); i++) PonerUleb(s, i);
++		PonerSeccion(modulo, 0x09, s);
++	}
 +	//Código: la marca, el cuerpo del bloque y sus saltos dentro del lote
 +	uint32 saltos = 0;
 +	{
 +		std::vector<uint8> s;
-+		PonerUleb(s, static_cast<uint32>(lote.size()));
++		PonerUleb(s, static_cast<uint32>(lote.size() + 1));
 +		for(const auto& block : lote)
 +		{
 +			std::vector<uint8> f;
@@ -1748,22 +1850,60 @@ index c8c72f9..2efc789 100644
 +				if(hueco == ~0U) continue;
 +				if(hueco + Jitter::CCodeGen_Wasm::PUCHI_HUECO_SALTO > block->m_puchiCuerpo.size()) continue;
 +				auto enlace = block->GetOutLink(slot);
-+				if(enlace == std::end(m_blockOutLinks)) continue;
-+				auto destino = m_blockLookup.FindBlockAt(enlace->first);
-+				auto j = indice.find(destino);
-+				if(j == indice.end()) continue;
-+				//local.get 0; return_call j (número en 4 bytes)
++				//Sin destino fijo en el lote (vuelta de función, llamada por puntero o salto a otro lote), al
++				//despachador (v0.65.0), que lo busca por la dirección y, si no está, vuelve al bucle
++				uint32 v = despachador;
++				if(enlace != std::end(m_blockOutLinks))
++				{
++					auto destino = m_blockLookup.FindBlockAt(enlace->first);
++					auto j = indice.find(destino);
++					if(j != indice.end()) v = j->second;
++				}
++				if(!g_puchiDespachador && (v == despachador)) continue;
++				//local.get 0; return_call v (número en 4 bytes)
 +				uint8* p = f.data() + base + hueco;
 +				p[0] = 0x20;
 +				p[1] = 0x00;
 +				p[2] = 0x12;
-+				uint32 v = j->second;
 +				p[3] = 0x80 | (v & 0x7F);
 +				p[4] = 0x80 | ((v >> 7) & 0x7F);
 +				p[5] = 0x80 | ((v >> 14) & 0x7F);
 +				p[6] = (v >> 21) & 0x7F;
 +				saltos++;
 +			}
++			PonerUleb(s, static_cast<uint32>(f.size()));
++			s.insert(s.end(), f.begin(), f.end());
++		}
++		//El despachador: la dirección de nPC, buscada en la tabla; si está, return_call_indirect a su función
++		//por la tabla 1; si no, vuelve al bucle de Play!
++		{
++			std::vector<uint8> f;
++			uint32 dirTabla = static_cast<uint32>(reinterpret_cast<uintptr_t>(tabla));
++			f.insert(f.end(), {0x01, 0x03, 0x7F});
++			//pc = nPC & máscara
++			f.insert(f.end(), {0x20, 0x00, 0x28, 0x02});
++			PonerUleb(f, static_cast<uint32>(offsetof(CMIPS, m_State.nPC)));
++			f.push_back(0x41);
++			PonerSleb(f, static_cast<int32>(m_addressMask));
++			f.insert(f.end(), {0x71, 0x21, 0x01});
++			//h = ((pc >> 2) * 0x9E3779B1) >> (32 - bits)
++			f.insert(f.end(), {0x20, 0x01, 0x41, 0x02, 0x76, 0x41});
++			PonerSleb(f, static_cast<int32>(0x9E3779B1U));
++			f.insert(f.end(), {0x6C, 0x41});
++			PonerSleb(f, static_cast<int32>(32 - bitsTabla));
++			f.insert(f.end(), {0x76, 0x21, 0x02});
++			//loop: e = tabla[h].pc; si no es pc: si está libre, return; si no, h + 1 y otra vuelta
++			f.insert(f.end(), {0x03, 0x40, 0x20, 0x02, 0x41, 0x03, 0x74, 0x28, 0x02});
++			PonerUleb(f, dirTabla);
++			f.insert(f.end(), {0x22, 0x03, 0x20, 0x01, 0x47, 0x04, 0x40});
++			f.insert(f.end(), {0x20, 0x03, 0x41, 0x7F, 0x46, 0x04, 0x40, 0x0F, 0x0B});
++			f.insert(f.end(), {0x20, 0x02, 0x41, 0x01, 0x6A, 0x41});
++			PonerSleb(f, static_cast<int32>(tamTabla - 1));
++			f.insert(f.end(), {0x71, 0x21, 0x02, 0x0C, 0x01, 0x0B, 0x0B});
++			//return_call_indirect (tipo 0, tabla 1) con la función de tabla[h]
++			f.insert(f.end(), {0x20, 0x00, 0x20, 0x02, 0x41, 0x03, 0x74, 0x28, 0x02});
++			PonerUleb(f, dirTabla + 4);
++			f.insert(f.end(), {0x13, 0x00, 0x01, 0x0B});
 +			PonerUleb(s, static_cast<uint32>(f.size()));
 +			s.insert(s.end(), f.begin(), f.end());
 +		}
@@ -1829,7 +1969,7 @@ index 0e8ab92..0c3b9f8 100644
  	BasicBlockPtr BlockFactory(CMIPS&, uint32, uint32) override;
  
 diff --git a/Source/ee/Ee_SubSystem.cpp b/Source/ee/Ee_SubSystem.cpp
-index ba72195..85edb4a 100644
+index ba72195..a2527c8 100644
 --- a/Source/ee/Ee_SubSystem.cpp
 +++ b/Source/ee/Ee_SubSystem.cpp
 @@ -1,4 +1,5 @@
@@ -1838,7 +1978,16 @@ index ba72195..85edb4a 100644
  #include "EeExecutor.h"
  #include "VuExecutor.h"
  #include "AppConfig.h"
-@@ -235,6 +236,11 @@ void CSubSystem::Reset(uint32 ramSize)
+@@ -134,6 +135,8 @@ CSubSystem::CSubSystem(uint8* iopRam, CIopBios& iopBios)
+ 	//Vector Unit 1 context setup
+ 	{
+ 		m_VU1.m_executor = std::make_unique<CVuExecutor>(m_VU1, PS2::MICROMEM1SIZE);
++		//PuchiEmulator (v0.65.0): bloques de la VU1, para el registro
++		static_cast<CVuExecutor*>(m_VU1.m_executor.get())->PuchiContar(&g_puchiBloquesVu1, false);
+ 
+ 		m_VU1.m_pMemoryMap->InsertReadMap(0x00000000, 0x00003FFF, m_vuMem1, 0x00);
+ 		m_VU1.m_pMemoryMap->InsertReadMap(0x00008000, 0x00008FFF, std::bind(&CSubSystem::Vu1IoPortReadHandler, this, PLACEHOLDER_1), 0x01);
+@@ -235,6 +238,11 @@ void CSubSystem::Reset(uint32 ramSize)
  	m_isIdle = false;
  }
  
@@ -1850,7 +1999,7 @@ index ba72195..85edb4a 100644
  int CSubSystem::ExecuteCpu(int quota)
  {
  	m_isIdle = false;
-@@ -252,6 +258,22 @@ int CSubSystem::ExecuteCpu(int quota)
+@@ -252,6 +260,22 @@ int CSubSystem::ExecuteCpu(int quota)
  	{
  		executed = (quota - m_EE.m_executor->Execute(quota));
  	}
@@ -1873,6 +2022,14 @@ index ba72195..85edb4a 100644
  	if(m_EE.m_State.nHasException)
  	{
  		switch(m_EE.m_State.nHasException)
+@@ -395,6 +419,7 @@ void CSubSystem::LoadState(Framework::CZipArchiveReader& archive)
+ 	m_EE.m_executor->ClearActiveBlocksInRange(0, PS2::EE_RAM_SIZE, false);
+ 	m_vpu0->GetContext().m_executor->ClearActiveBlocksInRange(0, PS2::MICROMEM0SIZE, false);
+ 	m_vpu1->GetContext().m_executor->ClearActiveBlocksInRange(0, PS2::MICROMEM1SIZE, false);
++	m_vpu1->PuchiBanderasSucias();
+ 
+ 	archive.BeginReadFile(STATE_EE)->Read(&m_EE.m_State, sizeof(MIPSSTATE));
+ 	archive.BeginReadFile(STATE_VU0)->Read(&m_VU0.m_State, sizeof(MIPSSTATE));
 diff --git a/Source/ee/INTC.cpp b/Source/ee/INTC.cpp
 index c19c77c..9440f82 100644
 --- a/Source/ee/INTC.cpp
@@ -1988,6 +2145,31 @@ index 0a65c8a..55b72d3 100644
  	}
  	SendPacket(&requestInfo.reply, sizeof(SIFRPCREQUESTEND));
  	m_callReplies.erase(replyIterator);
+diff --git a/Source/ee/VUShared.cpp b/Source/ee/VUShared.cpp
+index 52360eb..49163fb 100644
+--- a/Source/ee/VUShared.cpp
++++ b/Source/ee/VUShared.cpp
+@@ -254,6 +254,7 @@ void VUShared::MakeComparableFromFloat(CMipsJitter* codeGen)
+ 
+ void VUShared::TestSZFlags(CMipsJitter* codeGen, uint8 dest, size_t regOffset, uint32 relativePipeTime, uint32 compileHints)
+ {
++	if(compileHints & COMPILEHINT_PUCHI_SIN_BANDERAS) return;
+ 	codeGen->MD_PushRel(regOffset);
+ 	codeGen->MD_MakeSignZero();
+ 
+diff --git a/Source/ee/VUShared.h b/Source/ee/VUShared.h
+index a2991f1..b878e0a 100644
+--- a/Source/ee/VUShared.h
++++ b/Source/ee/VUShared.h
+@@ -98,6 +98,8 @@ namespace VUShared
+ 		COMPILEHINT_SKIP_FMAC_UPDATE = (1 << 0),
+ 		COMPILEHINT_USE_ACCURATE_ADDI = (1 << 1), //For decompression in Tri-Ace games
+ 		COMPILEHINT_NO_CLAMPING = (1 << 2),
++		//PuchiEmulator (v0.65.0): ningún código de la VU1 lee las banderas MAC ni de estado; no se calculan
++		COMPILEHINT_PUCHI_SIN_BANDERAS = (1 << 3),
+ 	};
+ 
+ 	static bool UseClamping(uint32 compileHints)
 diff --git a/Source/ee/Vif1.cpp b/Source/ee/Vif1.cpp
 index 6ad8461..2b073ea 100644
 --- a/Source/ee/Vif1.cpp
@@ -2015,17 +2197,47 @@ index 6ad8461..2b073ea 100644
  	}
  	else
 diff --git a/Source/ee/Vpu.cpp b/Source/ee/Vpu.cpp
-index e21dc8b..ccb0644 100644
+index e21dc8b..f250d35 100644
 --- a/Source/ee/Vpu.cpp
 +++ b/Source/ee/Vpu.cpp
-@@ -189,8 +189,20 @@ void CVpu::SetFbrst(uint32 fbrst)
+@@ -124,6 +124,8 @@ uint32 CVpu::GetVuItopMiniState() const
+ void CVpu::Reset()
+ {
+ 	m_vuState = VU_STATE_READY;
++	m_puchiRevisarBanderas = true;
++	m_puchiMicroGrabada = false;
+ 	m_ctx->m_executor->Reset();
+ 	m_vif->Reset();
+ }
+@@ -189,10 +191,68 @@ void CVpu::SetFbrst(uint32 fbrst)
  	m_fbrst = (fbrst & (FBRST_DE | FBRST_TE));
  }
  
 +#ifdef PLAY_SINGLE_THREAD
 +#include <emscripten.h>
++#include <atomic>
++#include <mutex>
++#include <vector>
 +//PuchiEmulator: ms spent running VU1 microprograms, read by the frontend
 +double g_puchiMsVu1 = 0;
++//PuchiEmulator (v0.65.0): microprogramas de la VU1, sus ciclos y el tiempo de XGKICK (envío a la GS), en total
++std::atomic<uint32> g_puchiProgramasVu1{0};
++std::atomic<uint32> g_puchiCiclosVu1{0};
++double g_puchiMsXgKick = 0;
++//PuchiEmulator (v0.66.0): grabación de los microprogramas de la VU1 mientras se captura un fotograma, para
++//medirlos y acelerarlos fuera del iPhone. Cada uno: «VU1P», dirección, si lleva la memoria de microprogramas,
++//tamaño del estado; el estado de la VU1 (registros y tuberías), su memoria de datos y, si ha cambiado desde el
++//anterior, la de microprogramas. Al acabar: «FIN!», microsegundos y ciclos. Hasta 48 MB
++std::atomic<bool> g_puchiGrabarVu1{false};
++std::mutex g_puchiGrabacionMutex;
++std::vector<uint8> g_puchiGrabacionVu1;
++static constexpr size_t PUCHI_GRABACION_MAXIMO = 48 * 1024 * 1024;
++
++static void PuchiGrabar(std::vector<uint8>& destino, const void* datos, size_t tamano)
++{
++	auto p = reinterpret_cast<const uint8*>(datos);
++	destino.insert(destino.end(), p, p + tamano);
++}
 +#endif
 +
  void CVpu::ExecuteMicroProgram(uint32 nAddress)
@@ -2038,19 +2250,160 @@ index e21dc8b..ccb0644 100644
 +#endif
  	CLog::GetInstance().Print(LOG_NAME, "Starting microprogram execution at 0x%08X.\r\n", nAddress);
  
++	if(m_puchiRevisarBanderas) PuchiRevisarBanderas();
++#ifdef PLAY_SINGLE_THREAD
++	bool puchiGrabar = (m_number == 1) && g_puchiGrabarVu1.load(std::memory_order_relaxed);
++	double puchiInicioGrabar = 0;
++	if(puchiGrabar)
++	{
++		std::lock_guard<std::mutex> cerrojo(g_puchiGrabacionMutex);
++		if(g_puchiGrabacionVu1.size() + m_vuMemSize + m_microMemSize + sizeof(MIPSSTATE) + 64 > PUCHI_GRABACION_MAXIMO)
++		{
++			puchiGrabar = false;
++		}
++		else
++		{
++			//Con la memoria de microprogramas si ha cambiado o si es el primero de la grabación
++			bool conMicro = !m_puchiMicroGrabada || g_puchiGrabacionVu1.empty();
++			uint32 cabecera[4] = {0x50315556, nAddress, conMicro ? 1U : 0U, static_cast<uint32>(sizeof(MIPSSTATE))};
++			PuchiGrabar(g_puchiGrabacionVu1, cabecera, sizeof(cabecera));
++			PuchiGrabar(g_puchiGrabacionVu1, &m_ctx->m_State, sizeof(MIPSSTATE));
++			PuchiGrabar(g_puchiGrabacionVu1, m_vuMem, m_vuMemSize);
++			if(conMicro) PuchiGrabar(g_puchiGrabacionVu1, m_microMem, m_microMemSize);
++			m_puchiMicroGrabada = true;
++		}
++		puchiInicioGrabar = emscripten_get_now();
++	}
++#endif
  	m_ctx->m_State.nPC = nAddress;
-@@ -213,6 +225,9 @@ void CVpu::ExecuteMicroProgram(uint32 nAddress)
+ 	m_ctx->m_State.pipeTime = 0;
+ 	m_ctx->m_State.pipeFmacWrite[0] = {};
+@@ -208,25 +268,95 @@ void CVpu::ExecuteMicroProgram(uint32 nAddress)
+ 	assert(m_vuState != VU_STATE_RUNNING);
+ 	m_vuState = VU_STATE_RUNNING;
+ 	VuStateChanged(m_vuState);
++#ifdef PLAY_SINGLE_THREAD
++	uint32 puchiCiclos = 0;
++#endif
+ 	for(unsigned int i = 0; i < 100; i++)
+ 	{
  		Execute(5000);
++#ifdef PLAY_SINGLE_THREAD
++		puchiCiclos += 5000 - std::min<int>(m_ctx->m_State.cycleQuota, 5000);
++#endif
  		if(m_vuState != VU_STATE_RUNNING) break;
  	}
 +#ifdef PLAY_SINGLE_THREAD
 +	if(puchiMedir) g_puchiMsVu1 += (emscripten_get_now() - puchiStart) * 16.0;
++	if(m_number == 1)
++	{
++		g_puchiProgramasVu1.store(g_puchiProgramasVu1.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
++		g_puchiCiclosVu1.store(g_puchiCiclosVu1.load(std::memory_order_relaxed) + puchiCiclos, std::memory_order_relaxed);
++	}
++	if(puchiGrabar)
++	{
++		uint32 fin[3] = {0x214E4946, static_cast<uint32>((emscripten_get_now() - puchiInicioGrabar) * 1000.0), puchiCiclos};
++		std::lock_guard<std::mutex> cerrojo(g_puchiGrabacionMutex);
++		PuchiGrabar(g_puchiGrabacionVu1, fin, sizeof(fin));
++	}
 +#endif
++}
++
++//PuchiEmulator (v0.65.0): VU1 sin banderas. Si ninguna instrucción de la memoria de microprogramas lee las banderas
++//MAC o de estado (FSEQ, FSAND, FSOR, FMEQ, FMAND y FMOR), los bloques se traducen sin calcularlas: con cada
++//operación de coma flotante se ahorra el cálculo y su cola en la tubería. Si aparece una, se traduce todo otra vez
++bool g_puchiVuSinBanderas = true;
++
++void CVpu::PuchiRevisarBanderas()
++{
++	m_puchiRevisarBanderas = false;
++	bool sinBanderas = false;
++	if((m_number == 1) && g_puchiVuSinBanderas)
++	{
++		sinBanderas = true;
++		auto palabras = reinterpret_cast<const uint32*>(m_microMem);
++		for(uint32 i = 0; i < m_microMemSize / 4; i += 2)
++		{
++			//La instrucción de abajo va en la primera palabra de cada pareja
++			uint32 op = palabras[i] >> 25;
++			if((op == 0x14) || (op == 0x16) || (op == 0x17) || (op == 0x18) || (op == 0x1A) || (op == 0x1B))
++			{
++				sinBanderas = false;
++				break;
++			}
++		}
++	}
++	if(sinBanderas != m_ctx->m_puchiSinBanderas)
++	{
++		m_ctx->m_puchiSinBanderas = sinBanderas;
++		m_ctx->m_executor->ClearActiveBlocksInRange(0, m_microMemSize, false);
++	}
  }
  
  void CVpu::InvalidateMicroProgram()
+ {
++	m_puchiRevisarBanderas = true;
++	m_puchiMicroGrabada = false;
+ 	m_ctx->m_executor->ClearActiveBlocksInRange(0, (m_number == 0) ? PS2::MICROMEM0SIZE : PS2::MICROMEM1SIZE, false);
+ }
+ 
+ void CVpu::InvalidateMicroProgram(uint32 start, uint32 end)
+ {
++	m_puchiRevisarBanderas = true;
++	m_puchiMicroGrabada = false;
+ 	m_ctx->m_executor->ClearActiveBlocksInRange(start, end, false);
+ }
+ 
+ void CVpu::ProcessXgKick(uint32 address)
+ {
++#ifdef PLAY_SINGLE_THREAD
++	//Una vez de cada 16, por 16 (v0.65.0)
++	static uint32 puchiVez = 0;
++	bool puchiMedir = (((++puchiVez) & 15) == 0);
++	double puchiStart = puchiMedir ? emscripten_get_now() : 0;
++	struct PuchiAlSalir
++	{
++		bool medir;
++		double inicio;
++		~PuchiAlSalir()
++		{
++			if(medir) g_puchiMsXgKick += (emscripten_get_now() - inicio) * 16.0;
++		}
++	} puchiAlSalir{puchiMedir, puchiStart};
++#endif
+ 	address &= 0x3FF;
+ 	address *= 0x10;
+ 
+diff --git a/Source/ee/Vpu.h b/Source/ee/Vpu.h
+index 8e46806..28d272d 100644
+--- a/Source/ee/Vpu.h
++++ b/Source/ee/Vpu.h
+@@ -87,6 +87,12 @@ public:
+ 	void ExecuteMicroProgram(uint32);
+ 	void InvalidateMicroProgram();
+ 	void InvalidateMicroProgram(uint32, uint32);
++	//PuchiEmulator (v0.65.0): la memoria de microprogramas ha cambiado; se mira otra vez si algo lee las banderas
++	void PuchiBanderasSucias()
++	{
++		m_puchiRevisarBanderas = true;
++		m_puchiMicroGrabada = false;
++	}
+ 
+ 	void ProcessXgKick(uint32);
+ 
+@@ -114,6 +120,10 @@ protected:
+ 	typedef std::unique_ptr<CVif> VifPtr;
+ 
+ 	unsigned int m_number = 0;
++	bool m_puchiRevisarBanderas = true;
++	//PuchiEmulator (v0.66.0): la memoria de microprogramas ya va en la grabación (sin cambios desde entonces)
++	bool m_puchiMicroGrabada = false;
++	void PuchiRevisarBanderas();
+ 	VifPtr m_vif;
+ 	uint8* m_microMem = nullptr;
+ 	uint32 m_microMemSize = 0;
 diff --git a/Source/ee/VuBasicBlock.cpp b/Source/ee/VuBasicBlock.cpp
-index a1ca3ca..bcc76a6 100644
+index a1ca3ca..9129bff 100644
 --- a/Source/ee/VuBasicBlock.cpp
 +++ b/Source/ee/VuBasicBlock.cpp
 @@ -9,6 +9,19 @@ CVuBasicBlock::CVuBasicBlock(CMIPS& context, uint32 begin, uint32 end, BLOCK_CAT
@@ -2073,6 +2426,23 @@ index a1ca3ca..bcc76a6 100644
  bool CVuBasicBlock::IsLinkable() const
  {
  	return m_isLinkable;
+@@ -575,6 +588,16 @@ void CVuBasicBlock::ComputeSkipFlagsHints(const std::vector<uint32>& fmacStallDe
+ {
+ 	static const uint32 g_undefinedMACflagsResult = -1;
+ 
++	//PuchiEmulator (v0.65.0): nadie las lee (CVpu::PuchiRevisarBanderas)
++	if(m_context.m_puchiSinBanderas)
++	{
++		for(auto& hint : hints)
++		{
++			hint |= VUShared::COMPILEHINT_SKIP_FMAC_UPDATE | VUShared::COMPILEHINT_PUCHI_SIN_BANDERAS;
++		}
++		return;
++	}
++
+ 	auto arch = static_cast<CMA_VU*>(m_context.m_pArch);
+ 
+ 	uint32 maxInstructions = static_cast<uint32>(hints.size());
 diff --git a/Source/ee/VuBasicBlock.h b/Source/ee/VuBasicBlock.h
 index 052b681..ad4a95f 100644
 --- a/Source/ee/VuBasicBlock.h
@@ -2086,6 +2456,66 @@ index 052b681..ad4a95f 100644
  
  protected:
  	void CompileRange(CMipsJitter*) override;
+diff --git a/Source/ee/VuExecutor.cpp b/Source/ee/VuExecutor.cpp
+index 72e80fc..8d2a9ad 100644
+--- a/Source/ee/VuExecutor.cpp
++++ b/Source/ee/VuExecutor.cpp
+@@ -3,6 +3,9 @@
+ #include "VUShared.h"
+ #include "xxhash.h"
+ 
++std::atomic<uint32> g_puchiBloquesVu1{0};
++std::atomic<uint32> g_puchiTraducidosVu1{0};
++
+ // clang-format off
+ const CVuExecutor::BLOCK_COMPILE_HINTS CVuExecutor::g_blockCompileHints[] =
+ {
+@@ -43,13 +46,15 @@ BasicBlockPtr CVuExecutor::BlockFactory(CMIPS& context, uint32 begin, uint32 end
+ 	memcpy(&hash, &xxHash, sizeof(xxHash));
+ 	static_assert(sizeof(hash) == sizeof(xxHash));
+ 	auto blockKey = std::make_pair(hash, blockSizeByte);
++	//PuchiEmulator (v0.65.0): el mismo código traducido con y sin banderas son bloques distintos
++	auto cacheKey = std::make_pair(hash, blockSizeByte | (context.m_puchiSinBanderas ? 0x80000000U : 0U));
+ 
+ 	//Don't use the cached blocks of we have a breakpoint in our block range.
+ 	bool hasBreakpoint = m_context.HasBreakpointInRange(begin, end);
+ 	if(!hasBreakpoint)
+ 	{
+-		auto beginBlockIterator = m_cachedBlocks.lower_bound(blockKey);
+-		auto endBlockIterator = m_cachedBlocks.upper_bound(blockKey);
++		auto beginBlockIterator = m_cachedBlocks.lower_bound(cacheKey);
++		auto endBlockIterator = m_cachedBlocks.upper_bound(cacheKey);
+ 		//Check if we have a block that has the same contents and the same range.
+ 		for(auto blockIterator = beginBlockIterator; blockIterator != endBlockIterator; blockIterator++)
+ 		{
+@@ -64,12 +69,17 @@ BasicBlockPtr CVuExecutor::BlockFactory(CMIPS& context, uint32 begin, uint32 end
+ 		{
+ 			auto result = std::make_shared<CVuBasicBlock>(context, begin, end, m_blockCategory);
+ 			result->CopyFunctionFrom(beginBlockIterator->second);
+-			m_cachedBlocks.insert(std::make_pair(blockKey, result));
++			m_cachedBlocks.insert(std::make_pair(cacheKey, result));
+ 			return result;
+ 		}
+ 	}
+ 
+ 	//Totally new block, build it from scratch
++	//PuchiEmulator (v0.65.0): bloques de la VU1 traducidos de cero, para el registro
++	if(m_puchiContador == &g_puchiBloquesVu1)
++	{
++		g_puchiTraducidosVu1.store(g_puchiTraducidosVu1.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
++	}
+ 	auto result = std::make_shared<CVuBasicBlock>(context, begin, end, m_blockCategory);
+ 
+ 	auto blockCompileHintsIterator = std::find_if(std::begin(g_blockCompileHints), std::end(g_blockCompileHints),
+@@ -87,7 +97,7 @@ BasicBlockPtr CVuExecutor::BlockFactory(CMIPS& context, uint32 begin, uint32 end
+ 	result->Compile();
+ 	if(!hasBreakpoint)
+ 	{
+-		m_cachedBlocks.insert(std::make_pair(blockKey, result));
++		m_cachedBlocks.insert(std::make_pair(cacheKey, result));
+ 	}
+ 	return result;
+ }
 diff --git a/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp b/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp
 index 7eb9460..be61a58 100644
 --- a/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp
@@ -3201,6 +3631,34 @@ index 0000000..4fa9db1
 +	22467, 22498, 22527, 22556, 22584, 22611, 22637, 22662, 22686, 22709, 22731, 22752, 22772, 22791, 22809, 22826,
 +	22842, 22857, 22872, 22885, 22897, 22908, 22918, 22927, 22935, 22942, 22948, 22953, 22957, 22960, 22962, 22963,
 +};
+diff --git a/Source/iop/Iop_SubSystem.cpp b/Source/iop/Iop_SubSystem.cpp
+index dd584b3..810460f 100644
+--- a/Source/iop/Iop_SubSystem.cpp
++++ b/Source/iop/Iop_SubSystem.cpp
+@@ -8,6 +8,9 @@
+ #include "Log.h"
+ #include "placeholder_def.h"
+ 
++//PuchiEmulator (v0.65.0): bloques que ejecuta el IOP, para el registro
++std::atomic<uint32> g_puchiBloquesIop{0};
++
+ using namespace Iop;
+ using namespace PS2;
+ 
+@@ -50,7 +53,12 @@ CSubSystem::CSubSystem(bool ps2Mode)
+ 		m_bios = std::make_shared<CPsxBios>(m_cpu, m_ram, PS2::IOP_BASE_RAM_SIZE);
+ 	}
+ 
+-	m_cpu.m_executor = std::make_unique<CGenericMipsExecutor<BlockLookupOneWay>>(m_cpu, (IOP_RAM_SIZE * 4), BLOCK_CATEGORY_PS2_IOP);
++	{
++		auto executor = std::make_unique<CGenericMipsExecutor<BlockLookupOneWay>>(m_cpu, (IOP_RAM_SIZE * 4), BLOCK_CATEGORY_PS2_IOP);
++		//PuchiEmulator (v0.65.0): bloques del IOP y sus muestras, para el registro
++		executor->PuchiContar(&g_puchiBloquesIop, true);
++		m_cpu.m_executor = std::move(executor);
++	}
+ 
+ 	//Read memory map
+ 	m_cpu.m_pMemoryMap->InsertReadMap((0 * IOP_RAM_SIZE), (0 * IOP_RAM_SIZE) + IOP_RAM_SIZE - 1, m_ram, 0x01);
 diff --git a/Source/ui_js/CMakeLists.txt b/Source/ui_js/CMakeLists.txt
 index cf3518e..3388db5 100644
 --- a/Source/ui_js/CMakeLists.txt
@@ -3400,7 +3858,7 @@ index 0036a51..0122afe 100644
  	};
  }
 diff --git a/deps/CodeGen/src/Jitter_CodeGen_Wasm.cpp b/deps/CodeGen/src/Jitter_CodeGen_Wasm.cpp
-index 3f86e4a..e59d2cb 100644
+index 3f86e4a..2158924 100644
 --- a/deps/CodeGen/src/Jitter_CodeGen_Wasm.cpp
 +++ b/deps/CodeGen/src/Jitter_CodeGen_Wasm.cpp
 @@ -127,6 +127,7 @@ CCodeGen_Wasm::CONSTMATCHER CCodeGen_Wasm::g_constMatchers[] =
@@ -3429,7 +3887,21 @@ index 3f86e4a..e59d2cb 100644
  	for(const auto& statement : statements)
  	{
  		bool found = false;
-@@ -320,12 +332,28 @@ void CCodeGen_Wasm::GenerateCode(const StatementList& statements, unsigned int s
+@@ -297,7 +309,12 @@ void CCodeGen_Wasm::GenerateCode(const StatementList& statements, unsigned int s
+ 		assert(found);
+ 		if(!found)
+ 		{
+-			throw std::runtime_error("No suitable emitter found for statement.");
++			//PuchiEmulator: la operación y el tipo de cada operando, para el registro
++			auto tipo = [](const SymbolRefPtr& ref) { return ref ? static_cast<int>(ref->GetSymbol()->m_type) : -1; };
++			char mensaje[128];
++			snprintf(mensaje, sizeof(mensaje), "No suitable emitter found for statement (op %d: %d %d %d %d).",
++			         static_cast<int>(statement.op), tipo(statement.dst), tipo(statement.src1), tipo(statement.src2), tipo(statement.src3));
++			throw std::runtime_error(mensaje);
+ 		}
+ 	}
+ 
+@@ -320,12 +337,28 @@ void CCodeGen_Wasm::GenerateCode(const StatementList& statements, unsigned int s
  	function.localF32Count = m_localF32Count;
  	function.localV128Count = m_localV128Count;
  
@@ -3458,7 +3930,7 @@ index 3f86e4a..e59d2cb 100644
  void CCodeGen_Wasm::SetStream(Framework::CStream* stream)
  {
  	m_stream = stream;
-@@ -524,8 +552,13 @@ void CCodeGen_Wasm::BuildLabelFlows(const StatementList& statements)
+@@ -524,8 +557,13 @@ void CCodeGen_Wasm::BuildLabelFlows(const StatementList& statements)
  
  void CCodeGen_Wasm::PrepareSignatures(CWasmModuleBuilder& moduleBuilder, const StatementList& statements)
  {
@@ -3474,7 +3946,7 @@ index 3f86e4a..e59d2cb 100644
  
  	for(const auto& statement : statements)
  	{
-@@ -543,6 +576,7 @@ void CCodeGen_Wasm::PrepareSignatures(CWasmModuleBuilder& moduleBuilder, const S
+@@ -543,6 +581,7 @@ void CCodeGen_Wasm::PrepareSignatures(CWasmModuleBuilder& moduleBuilder, const S
  		if(signatureIterator == std::end(m_signatures))
  		{
  			RegisterSignature(moduleBuilder, fctInfo->signature);
@@ -3482,7 +3954,7 @@ index 3f86e4a..e59d2cb 100644
  		}
  	}
  }
-@@ -1156,6 +1190,25 @@ void CCodeGen_Wasm::Emit_ExternJmp(const STATEMENT& statement)
+@@ -1156,6 +1195,25 @@ void CCodeGen_Wasm::Emit_ExternJmp(const STATEMENT& statement)
  	m_functionStream.Write8(0x00);   //Table index
  }
  

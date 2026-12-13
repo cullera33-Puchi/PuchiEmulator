@@ -49,6 +49,13 @@ interface ModuloPlay {
   /** Microsegundos de cada parte del fotograma (v0.62.1): 0, código del EE; 1, resto del EE; 2, IOP; 3, sonido */
   _ps2_partes?(cual: number): number
   _ps2_caliente?(cual: number): number
+  /** El bloque del IOP que más se repite (v0.65.0), como _ps2_caliente */
+  _ps2_caliente_iop?(cual: number): number
+  /**
+   * VU1 e IOP (v0.65.0), en total desde que arranca: 0, bloques de la VU1; 1, bloques del IOP; 2, ciclos de la
+   * VU1; 3, microprogramas; 4, microsegundos en XGKICK; 5, bloques de la VU1 traducidos; 6, 1 si va sin banderas
+   */
+  _ps2_vu1_iop?(cual: number): number
   _ps2_llamadas?(cual: number): number
   _ps2_frecuencia(): number
   _ps2_hz(): number
@@ -287,6 +294,7 @@ export class NucleoPlay implements NucleoMotor {
   private ejecutadosAntes = 0
   private lotesAntes = 0
   private partesAntes = [0, 0, 0, 0, 0, 0, 0]
+  private vu1IopAntes = [0, 0, 0, 0, 0, 0]
   private descargasAntes = 0
   private usLotesAntes = 0
   /**
@@ -363,9 +371,12 @@ export class NucleoPlay implements NucleoMotor {
     }
   }
 
-  /** El bloque del EE que más se ha repetido desde la última medida (v0.63.0), y vacía la muestra. */
-  private bloqueCaliente(): Record<string, string | number> {
-    const c = this.m._ps2_caliente
+  /**
+   * El bloque que más se ha repetido desde la última medida, y vacía la muestra: del EE (v0.63.0) o, con
+   * `prefijo` «iop», del IOP (v0.65.0)
+   */
+  private bloqueCaliente(prefijo = ''): Record<string, string | number> {
+    const c = prefijo ? this.m._ps2_caliente_iop : this.m._ps2_caliente
     if (!c) return {}
     const dir = c(0) >>> 0
     if (!dir) return {}
@@ -373,7 +384,30 @@ export class NucleoPlay implements NucleoMotor {
     const codigo = [2, 3, 4, 5, 6, 7, 8, 9].map((i) => hex(c(i))).join(' ')
     const parte = Math.round(c(1) / 10)
     c(10)
-    return { calienteDir: hex(dir), calientePct: parte, calienteCodigo: codigo }
+    const nombre = (n: string) => (prefijo ? prefijo + n[0].toUpperCase() + n.slice(1) : n)
+    return { [nombre('calienteDir')]: hex(dir), [nombre('calientePct')]: parte, [nombre('calienteCodigo')]: codigo }
+  }
+
+  /**
+   * La VU1 y el IOP por fotograma (v0.65.0): bloques que ejecuta cada uno; de la VU1, sus ciclos, los
+   * microprogramas, el tiempo de XGKICK (lo que manda a la GS), los bloques traducidos y si va sin banderas.
+   * Con los ms de la VU1 dicen si el coste es su código, sus saltos o el envío a la GS
+   */
+  private vu1Iop(f: number): Record<string, number> {
+    const v = this.m._ps2_vu1_iop
+    if (!v) return {}
+    const ahora = [0, 1, 2, 3, 4, 5].map((i) => v(i) >>> 0)
+    const d = ahora.map((x, i) => (x - this.vu1IopAntes[i]) >>> 0)
+    this.vu1IopAntes = ahora
+    return {
+      vu1Bloques: Math.round(d[0] / f),
+      vu1Ciclos: Math.round(d[2] / f),
+      vu1Programas: Math.round(d[3] / f),
+      msXgKick: redondeo(d[4] / 1000 / f),
+      vu1Traducidos: d[5],
+      vu1SinBanderas: v(6),
+      iopBloques: Math.round(d[1] / f),
+    }
   }
 
   /** Medidas desde la última vez, para «Rendimiento» en el registro (v0.59.3). */
@@ -438,6 +472,8 @@ export class NucleoPlay implements NucleoMotor {
       // El bloque de código que más se repite (v0.63.0): dirección, su parte en % y sus primeras instrucciones,
       // para ver si es un bucle de espera que Play! no reconoce
       ...this.bloqueCaliente(),
+      ...this.bloqueCaliente('iop'),
+      ...this.vu1Iop(f),
       // Llamadas al sistema por fotograma (v0.64.0): todas, la más usada (número) y sus veces, y las que se han
       // seguido sin volver al bucle de Play!
       ...this.llamadasSistema(f),

@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.65.0",
+    "fecha": "13/12/2026",
+    "cambios": [
+      "PS2 más rápida en todos los juegos: el procesador salta entre funciones sin pasar por el bucle general (hasta casi el doble en mis pruebas con muchas llamadas).",
+      "La unidad que transforma los vértices en 3D (VU1) va entre un 27 y un 50 % más rápida cuando el juego no usa sus banderas, que es lo normal.",
+      "«Capturar fotograma» guarda también el código de la VU1 de ese momento, para que pueda medirlo y acelerarlo con el juego real.",
+      "Juega a Los Simpson y a Manhunt 2 y mándame el registro y una captura de fotograma en plena partida: dicen cuánto trabaja la VU1 y qué código repite el procesador de sonido y discos (IOP)."
+    ]
+  },
+  {
     "version": "0.64.0",
     "fecha": "13/12/2026",
     "cambios": [

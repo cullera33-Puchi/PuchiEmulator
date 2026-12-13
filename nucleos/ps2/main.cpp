@@ -919,62 +919,115 @@ extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_ejecutados()
 // visto y da su dirección; 1, su parte de las muestras en milésimas; de 2 a 9, las 8 primeras instrucciones del
 // bloque (para ver si es una espera); 10 vacía la tabla. Para el registro: con muchos bloques cortos, suele ser
 // un bucle de espera que Play! no reconoce
-static std::atomic<uint32> muestraDir[128];
-static std::atomic<uint32> muestraVeces[128];
-static uint32 calienteDir = 0;
-static uint32 calienteMilesimas = 0;
-void PuchiMuestrearBloque(uint32 dir)
+// Desde la v0.65.0, lo mismo para el IOP (PuchiMuestrearBloqueIop, ps2_caliente_iop), con su memoria
+struct Muestras
 {
-	uint32 h = (dir >> 2) * 2654435761u >> 25;
-	for(uint32 i = 0; i < 4; i++)
+	std::atomic<uint32> dir[128];
+	std::atomic<uint32> veces[128];
+	uint32 caliente = 0;
+	uint32 milesimas = 0;
+
+	void Anotar(uint32 d)
 	{
-		uint32 k = (h + i) & 127;
-		uint32 actual = muestraDir[k].load(std::memory_order_relaxed);
-		if(actual == dir || muestraVeces[k].load(std::memory_order_relaxed) == 0)
+		uint32 h = (d >> 2) * 2654435761u >> 25;
+		for(uint32 i = 0; i < 4; i++)
 		{
-			muestraDir[k].store(dir, std::memory_order_relaxed);
-			muestraVeces[k].store(muestraVeces[k].load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
-			return;
-		}
-	}
-}
-extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_caliente(int cual)
-{
-	if(cual == 0)
-	{
-		uint32 total = 0, mejor = 0;
-		calienteDir = 0;
-		for(uint32 k = 0; k < 128; k++)
-		{
-			uint32 v = muestraVeces[k].load(std::memory_order_relaxed);
-			total += v;
-			if(v > mejor)
+			uint32 k = (h + i) & 127;
+			uint32 actual = dir[k].load(std::memory_order_relaxed);
+			if(actual == d || veces[k].load(std::memory_order_relaxed) == 0)
 			{
-				mejor = v;
-				calienteDir = muestraDir[k].load(std::memory_order_relaxed);
+				dir[k].store(d, std::memory_order_relaxed);
+				veces[k].store(veces[k].load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+				return;
 			}
 		}
-		calienteMilesimas = total ? (mejor * 1000 / total) : 0;
-		return calienteDir;
 	}
-	if(cual == 1) return calienteMilesimas;
-	if(cual >= 2 && cual <= 9)
+
+	uint32 Leer(int cual, const uint8* ram, uint32 tamano, uint32 mascara)
 	{
-		uint32 dir = (calienteDir & 0x01FFFFFC) + (cual - 2) * 4;
-		if(!maquina || !calienteDir || dir + 4 > PS2::EE_RAM_SIZE) return 0;
-		uint32 palabra = 0;
-		memcpy(&palabra, maquina->m_ee->m_ram + dir, 4);
-		return palabra;
-	}
-	if(cual == 10)
-	{
-		for(uint32 k = 0; k < 128; k++)
+		if(cual == 0)
 		{
-			muestraVeces[k].store(0, std::memory_order_relaxed);
-			muestraDir[k].store(0, std::memory_order_relaxed);
+			uint32 total = 0, mejor = 0;
+			caliente = 0;
+			for(uint32 k = 0; k < 128; k++)
+			{
+				uint32 v = veces[k].load(std::memory_order_relaxed);
+				total += v;
+				if(v > mejor)
+				{
+					mejor = v;
+					caliente = dir[k].load(std::memory_order_relaxed);
+				}
+			}
+			milesimas = total ? (mejor * 1000 / total) : 0;
+			return caliente;
 		}
+		if(cual == 1) return milesimas;
+		if(cual >= 2 && cual <= 9)
+		{
+			uint32 d = (caliente & mascara) + (cual - 2) * 4;
+			if(!ram || !caliente || d + 4 > tamano) return 0;
+			uint32 palabra = 0;
+			memcpy(&palabra, ram + d, 4);
+			return palabra;
+		}
+		if(cual == 10)
+		{
+			for(uint32 k = 0; k < 128; k++)
+			{
+				veces[k].store(0, std::memory_order_relaxed);
+				dir[k].store(0, std::memory_order_relaxed);
+			}
+		}
+		return 0;
 	}
-	return 0;
+};
+static Muestras muestrasEe;
+static Muestras muestrasIop;
+
+void PuchiMuestrearBloque(uint32 dir)
+{
+	muestrasEe.Anotar(dir);
+}
+
+void PuchiMuestrearBloqueIop(uint32 dir)
+{
+	muestrasIop.Anotar(dir);
+}
+
+extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_caliente(int cual)
+{
+	return muestrasEe.Leer(cual, maquina ? maquina->m_ee->m_ram : nullptr, PS2::EE_RAM_SIZE, 0x01FFFFFC);
+}
+
+extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_caliente_iop(int cual)
+{
+	return muestrasIop.Leer(cual, maquina ? maquina->m_iop->m_ram : nullptr, PS2::IOP_RAM_SIZE, 0x00FFFFFC);
+}
+
+// VU1 e IOP para el registro (v0.65.0), en total desde que arranca (la página resta): 0, bloques de la VU1; 1,
+// bloques del IOP; 2, ciclos de la VU1; 3, microprogramas de la VU1; 4, microsegundos en XGKICK (el envío de la
+// VU1 a la GS); 5, bloques de la VU1 traducidos de cero; 6, 1 si la VU1 va sin banderas (ningún microprograma
+// las lee)
+extern std::atomic<uint32> g_puchiBloquesVu1;
+extern std::atomic<uint32> g_puchiBloquesIop;
+extern std::atomic<uint32> g_puchiProgramasVu1;
+extern std::atomic<uint32> g_puchiCiclosVu1;
+extern std::atomic<uint32> g_puchiTraducidosVu1;
+extern double g_puchiMsXgKick;
+extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_vu1_iop(int cual)
+{
+	switch(cual)
+	{
+	case 0: return g_puchiBloquesVu1.load(std::memory_order_relaxed);
+	case 1: return g_puchiBloquesIop.load(std::memory_order_relaxed);
+	case 2: return g_puchiCiclosVu1.load(std::memory_order_relaxed);
+	case 3: return g_puchiProgramasVu1.load(std::memory_order_relaxed);
+	case 4: return static_cast<uint32>(static_cast<uint64>(g_puchiMsXgKick * 1000.0));
+	case 5: return g_puchiTraducidosVu1.load(std::memory_order_relaxed);
+	case 6: return (maquina && maquina->m_ee->m_VU1.m_puchiSinBanderas) ? 1 : 0;
+	default: return 0;
+	}
 }
 
 extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_bloques()
@@ -991,14 +1044,31 @@ extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_us_bloques()
 // fotograma y todo lo que recibe hasta el siguiente, y lo escribe en /volcado.zip. ps2_capturar lo pide;
 // ps2_captura_lista dice 0 mientras se hace, 1 si está escrito y 2 si ha fallado
 static std::atomic<int> volcadoListo{0};
+// Desde la v0.66.0 graba también los microprogramas de la VU1 mientras dura (CVpu::ExecuteMicroProgram), en la
+// entrada «puchi_vu1» del volcado, para medirlos aquí con el arnés
+extern std::atomic<bool> g_puchiGrabarVu1;
+extern std::mutex g_puchiGrabacionMutex;
+extern std::vector<uint8> g_puchiGrabacionVu1;
 extern "C" EMSCRIPTEN_KEEPALIVE int ps2_capturar()
 {
 	CGSHandler* g = maquina ? maquina->m_ee->m_gs : nullptr;
 	if(!g) return 1;
 	volcadoListo = 0;
+	{
+		std::lock_guard<std::mutex> cerrojo(g_puchiGrabacionMutex);
+		g_puchiGrabacionVu1.clear();
+		g_puchiGrabacionVu1.shrink_to_fit();
+	}
+	g_puchiGrabarVu1 = true;
 	g->TriggerFrameDump([](const CFrameDump& volcado) {
+		g_puchiGrabarVu1 = false;
 		try
 		{
+			{
+				std::lock_guard<std::mutex> cerrojo(g_puchiGrabacionMutex);
+				const_cast<CFrameDump&>(volcado).m_puchiVu1 = std::move(g_puchiGrabacionVu1);
+				g_puchiGrabacionVu1 = std::vector<uint8>();
+			}
 			auto salida = Framework::CreateOutputStdStream(fs::path("/volcado.zip").native());
 			volcado.Write(salida);
 			volcadoListo = 1;

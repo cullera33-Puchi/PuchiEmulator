@@ -4008,6 +4008,41 @@ test('PlayStation 2: una textura que es lo dibujado se recorta en su última fil
   expect(registro).not.toContain('El emulador ha fallado')
 })
 
+test('PlayStation 2: la VU1 sin banderas vuelve a traducir con ellas cuando llega un microprograma que las lee, y el registro mide la VU1 y el IOP (v0.65.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(120_000)
+  const rendimiento = () =>
+    page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Rendimiento').pop()?.x ?? '')
+  await page.goto('/')
+  await selector(page).setInputFiles(rom('prueba-ps2-banderas.iso'))
+  await entrar(page, 'PlayStation 2')
+  await page.getByRole('button', { name: /^prueba-ps2-banderas, PlayStation 2/ }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  // El primer microprograma no lee las banderas (se traduce sin ellas); el segundo resta y lee el signo con
+  // FMAND. Si no se volviera a traducir con banderas, FMAND leería 0 y el cuadrado saldría rojo
+  await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
+  await expect.poll(rendimiento, { timeout: 25_000 }).toContain('"vu1Bloques":')
+  const r = JSON.parse(await rendimiento())
+  expect(r.detalle.vu1SinBanderas).toBe(0)
+  expect(r.detalle.iopBloques).toBeGreaterThan(0)
+  // El microprograma A va en cada imagen
+  expect(r.detalle.vu1Programas).toBeGreaterThanOrEqual(1)
+  expect(r.detalle.vu1Ciclos).toBeGreaterThan(0)
+  // La captura de fotograma graba también los microprogramas de la VU1, en «puchi_vu1»
+  await page.getByRole('button', { name: 'Menú' }).click()
+  const descarga = page.waitForEvent('download', { timeout: 30_000 })
+  await page.getByRole('button', { name: 'Capturar fotograma' }).click()
+  await page.getByRole('button', { name: 'Guardar', exact: true }).click({ timeout: 20_000 })
+  const rutaVolcado = test.info().outputPath('volcado.zip')
+  await (await descarga).saveAs(rutaVolcado)
+  const nombres: string[] = []
+  unzipSync(readFileSync(rutaVolcado), { filter: (f) => (nombres.push(f.name), false) })
+  expect(nombres).toContain('puchi_vu1')
+  await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
+  const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
+  expect(registro).not.toContain('El emulador ha fallado')
+})
+
 test('PlayStation 2: tras una llamada al sistema el procesador sigue sin volver al bucle de Play!, y el registro las cuenta (v0.64.0)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
   test.setTimeout(120_000)

@@ -1221,8 +1221,59 @@ def _ps2_llamadas() -> list:
     ]
 
 
+# Banderas de la VU1 (v0.65.0). Play! se salta el cálculo de las banderas MAC y de estado si ningún microprograma
+# de la VU1 las lee. El programa A (sin lectores) va primero; después se escribe el B, que resta y lee la bandera
+# de signo con FMAND, y se ejecuta. Si la app no vuelve a traducir con banderas al aparecer el B, FMAND lee 0 y
+# el cuadrado sale rojo
+PS2_VU1_MICRO = 0x11008000
+PS2_VU1_DATOS = 0x1100C000
+
+
+def _ps2_banderas() -> list:
+    xyzw = 0xF << 21
+    lq = lambda ft, imm: xyzw | ft << 16 | imm                                  # LQ.xyzw vfT, imm(vi0)
+    sq = lambda fs, imm: 0x02000000 | xyzw | fs << 11 | imm                     # SQ.xyzw vfS, imm(vi0)
+    sub_ = xyzw | 2 << 16 | 1 << 11 | 3 << 6 | 0x2C                             # SUB.xyzw vf3, vf1, vf2
+    nop = PS2_VU_NOP
+    fin = (nop[0], nop[1] | 1 << 30)
+    programa_a = [(lq(1, 0), nop[1]), (lq(2, 1), nop[1]), (nop[0], sub_), nop, nop, nop, (sq(3, 2), nop[1]), fin, nop]
+    programa_b = [
+        (lq(1, 0), nop[1]), (lq(2, 1), nop[1]),
+        (0x10000000 | 2 << 16 | 0xFF, sub_),                                    # IADDIU vi2, vi0, 0xFF | SUB
+        nop, nop, nop, nop,
+        (0x34000000 | 1 << 16 | 2 << 11, nop[1]),                               # FMAND vi1, vi2
+        (0x0A000000 | 1 << 24 | 1 << 16 | 3, nop[1]),                           # ISW.x vi1, 3(vi0)
+        fin, nop,
+    ]
+
+    def escribir(micro: list, base: int) -> list:
+        salida = []
+        for i, (abajo, arriba) in enumerate(micro):
+            salida += [*_li('t1', abajo), ('sw', 't1', base + i * 8, 't0'), *_li('t1', arriba), ('sw', 't1', base + i * 8 + 4, 't0')]
+        return salida
+
+    rojo = PS2_PAQUETE + 16 * (1 + PS2_VERDE)
+    datos = {0x00: 0x3F800000, 0x04: 0x40000000, 0x08: 0x40400000, 0x0C: 0x40800000,    # vf1 = (1, 2, 3, 4)
+             0x10: 0x40000000, 0x14: 0x3F800000, 0x18: 0x3F800000, 0x1C: 0x3F800000}    # vf2 = (2, 1, 1, 1)
+    programa = [*_li('t2', PS2_VU1_DATOS)]
+    for desp, valor in datos.items():
+        programa += [*_li('t1', valor), ('sw', 't1', desp, 't2')]
+    programa += [*_li('t0', PS2_VU1_MICRO), *escribir(programa_a, 0)]
+    programa += [('.word', 0x48C0F800)]                                         # CTC2 zero, vi31: la VU1 empieza en 0
+    programa += escribir(programa_b, 0x100)
+    programa += [('addiu', 't1', 'zero', 0x100), ('.word', 0x48C0F800 | _R['t1'] << 16)]   # y ahora en 0x100
+    programa += [
+        ('lw', 't1', 0x20, 't2'), *_li('t0', 0xBF800000), ('bne', 't1', 't0', 'banderas_mal'), ('nop',),  # A: x = -1
+        ('lw', 't1', 0x30, 't2'), ('addiu', 't0', 'zero', 0x80), ('bne', 't1', 't0', 'banderas_mal'), ('nop',),  # B: signo de x
+        ('j', 'banderas_bien'), ('nop',),
+        'banderas_mal:', *_li('t0', rojo), *_li('t1', 0x800000FF), ('sw', 't1', 0, 't0'),
+        'banderas_bien:',
+    ]
+    return programa
+
+
 def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo: bool | str = False, dibujado: bool = False,
-            lote: bool = False, recorte: bool = False, llamadas: bool = False) -> bytes:
+            lote: bool = False, recorte: bool = False, llamadas: bool = False, banderas: bool = False) -> bytes:
     # Con carga, el TEST_1 vuelve a su valor antes del cuadrado verde (el último sprite deja la prueba de alfa)
     if recorte:
         gif = _ps2_recorte()
@@ -1259,6 +1310,7 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
         *(_ps2_codigo_reescrito() if codigo else []),
         *(_ps2_redondeo(redondeo == 'vu') if redondeo else []),
         *(_ps2_lote_preparar() if lote else []),
+        *(_ps2_banderas() if banderas else []),
         ('addu', 's0', 'zero', 'zero'),
         ('lui', 's1', 0x0020),                                       # contador en 0x00200000
         *_li('s2', color),
@@ -1270,6 +1322,8 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
         ('addiu', 's0', 's0', 1), ('sw', 's0', 0, 's1'),
         *(_ps2_lote_en_bucle() if lote else []),
         *(_ps2_llamadas() if llamadas else []),
+        # Con banderas, el microprograma A de la VU1 en cada imagen (v0.66.0: la captura lo graba)
+        *([('.word', 0x48C0F800)] if banderas else []),
         # Color del fondo: rojo que sube con cada imagen, algo de verde y azul
         ('andi', 't1', 's0', 0xFF), ('lui', 't2', 0x8080), ('ori', 't2', 't2', 0x2000),
         ('addu', 't1', 't1', 't2'), ('sw', 't1', 0, 's2'),
@@ -1294,11 +1348,11 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
 
 
 def ps2_iso(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo: bool | str = False, dibujado: bool = False,
-            lote: bool = False, recorte: bool = False, llamadas: bool = False) -> bytes:
+            lote: bool = False, recorte: bool = False, llamadas: bool = False, banderas: bool = False) -> bytes:
     """DVD en ISO 9660 (sectores de 2 KB) con SYSTEM.CNF y el programa en la raíz. Con dibujos, el de la
     prueba de carga (v0.58.0); con texturas, el de los lotes con textura (v0.58.2); con código, el que se
     reescribe a sí mismo (v0.58.3)."""
-    elf = ps2_elf(dibujos, texturas, codigo, redondeo, dibujado, lote, recorte, llamadas)
+    elf = ps2_elf(dibujos, texturas, codigo, redondeo, dibujado, lote, recorte, llamadas, banderas)
     cnf = b'BOOT2 = cdrom0:\\SLUS_000.01;1\r\nVER = 1.00\r\nVMODE = NTSC\r\n'
     RAIZ, CNF, ELF = 20, 21, 22
     total = ELF + (len(elf) + 2047) // 2048 + 8
@@ -1394,6 +1448,8 @@ def main() -> None:
     (SALIDA / 'prueba-ps2-recorte.iso').write_bytes(ps2_iso(recorte=True))
     # Llamadas al sistema seguidas, sin volver al bucle de Play! (v0.64.0)
     (SALIDA / 'prueba-ps2-llamadas.iso').write_bytes(ps2_iso(llamadas=True))
+    # Banderas de la VU1: un microprograma que no las lee y después otro que sí (v0.65.0)
+    (SALIDA / 'prueba-ps2-banderas.iso').write_bytes(ps2_iso(banderas=True))
     (SALIDA / 'prueba-ps2-lote.iso').write_bytes(ps2_iso(lote=True))
     if shutil.which('chdman'):
         chd = SALIDA / 'prueba-ps2.chd'
