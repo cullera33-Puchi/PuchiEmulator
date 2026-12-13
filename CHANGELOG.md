@@ -1,5 +1,15 @@
 # Cambios
 
+## 0.68.0 (13/12/2026)
+
+Captura y registro del usuario con la v0.67.1: en Shin Megami Tensei: Nocturne, un rectángulo gris semitransparente donde debería estar el protagonista; el juego va bien (de 56 a 60 imágenes por segundo). La captura, reproducida aquí, da el mismo rectángulo. Tenía dos causas, las dos de Play! en WebGL.
+
+- Profundidad subida por el procesador: el juego dibuja el escenario, sube a mitad de imagen la profundidad del escenario (512 x 224 en formato PSMZ32) y dibuja al protagonista comparando con ella. Play! descartaba las subidas en formatos de profundidad (no tenía dónde escribirlas: PSMZ32, PSMZ24, PSMZ16 y PSMZ16S) y su búfer de profundidad de la tarjeta gráfica nunca se carga desde la memoria. Ahora la subida se escribe en la memoria de la GS y se carga en el búfer de profundidad con un paso de dibujo que escribe cada valor con la misma conversión que usan los dibujos (`PuchiCargarProfundidad`); si el búfer aún no existe, al crearlo. Con la captura, el protagonista ya se ve.
+- Prueba de alfa de destino (DATE): el juego marca la forma de la sombra en el alfa de la imagen y la oscurece con un rectángulo que solo debe afectar a lo marcado. Play! solo la hace con una extensión que WebGL no tiene, y la saltaba: se oscurecía el rectángulo entero. Ahora, antes de cada dibujo con esa prueba, se copia la zona del recorte de la imagen a una textura y el sombreador descarta los píxeles que no pasan (`PuchiCopiarDestino`, `g_puchiDestino` en la unidad 2). Con la captura, queda solo la sombra.
+- «Rendimiento» de PS2: `profundidades` (cargas de profundidad subida) y `alfaDestino` (dibujos con prueba de alfa de destino), por medida.
+- Discos de prueba propios `prueba-ps2-profundidad.iso` y `prueba-ps2-alfa-destino.iso`: con el núcleo anterior el cuadrado del centro sale rojo; con este, verde.
+- Núcleos de PS2 recompilados (uno y dos hilos).
+
 ## 0.67.1 (13/12/2026)
 
 Versión de seguridad. Con la v0.67.0, Safari cerró la app en el iPhone del usuario varias veces seguidas («ha generado problemas repetidamente»). Lo único que cambió en la ejecución respecto a la v0.66.0 son los lotes del IOP y la tabla común de los lotes (el salto entre lotes por la tabla de funciones de la app), así que se apagan los dos por defecto mientras se averigua la causa.

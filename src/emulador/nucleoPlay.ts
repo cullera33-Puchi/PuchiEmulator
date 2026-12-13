@@ -296,6 +296,8 @@ export class NucleoPlay implements NucleoMotor {
   private partesAntes = [0, 0, 0, 0, 0, 0, 0]
   private vu1IopAntes = [0, 0, 0, 0, 0, 0]
   private descargasAntes = 0
+  private profundidadesAntes = 0
+  private alfaDestinoAntes = 0
   private usLotesAntes = 0
   private lotesIopAntes = 0
   private usLotesIopAntes = 0
@@ -635,6 +637,10 @@ export class NucleoPlay implements NucleoMotor {
     const ejemplo = (this.m._ps2_dibujado?.(5) ?? 0) >>> 0
     // Lecturas de la memoria de la GS por el procesador (v0.64.0), con lo dibujado copiado antes
     const descargas = (this.m._ps2_dibujado?.(6) ?? 0) >>> 0
+    // Profundidad subida por el procesador y cargada en el búfer de profundidad (v0.68.0, Shin Megami Tensei)
+    const profundidades = (this.m._ps2_dibujado?.(7) ?? 0) >>> 0
+    // Dibujos con prueba de alfa de destino, hechos con una copia de la imagen (v0.68.0, sombras de Shin Megami Tensei)
+    const alfaDestino = (this.m._ps2_dibujado?.(8) ?? 0) >>> 0
     const r = {
       texDibujadas: redondeo(((tex - this.texDibujadasAntes) >>> 0) / f),
       lecturas: (lecturas - this.lecturasAntes) >>> 0,
@@ -649,8 +655,12 @@ export class NucleoPlay implements NucleoMotor {
         : {}),
       ...(this.dibujadoApagado ? { dibujadoApagado: 1 } : {}),
       ...(descargas !== this.descargasAntes ? { descargas: (descargas - this.descargasAntes) >>> 0 } : {}),
+      ...(profundidades !== this.profundidadesAntes ? { profundidades: (profundidades - this.profundidadesAntes) >>> 0 } : {}),
+      ...(alfaDestino !== this.alfaDestinoAntes ? { alfaDestino: (alfaDestino - this.alfaDestinoAntes) >>> 0 } : {}),
     }
+    this.alfaDestinoAntes = alfaDestino
     this.descargasAntes = descargas
+    this.profundidadesAntes = profundidades
     this.dibMismoAntes = mismo
     this.dibOtroAntes = otro
     this.texDibujadasAntes = tex

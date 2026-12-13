@@ -4076,6 +4076,32 @@ test('PlayStation 2: la VU1 sin banderas vuelve a traducir con ellas cuando lleg
   expect(registro).not.toContain('El emulador ha fallado')
 })
 
+for (const caso of [
+  // Shin Megami Tensei: Nocturne sube la profundidad del escenario a mitad de imagen; Play! no la escribía
+  { disco: 'prueba-ps2-profundidad', medida: 'profundidades', que: 'la profundidad que sube el procesador se usa al dibujar' },
+  // y marca la sombra en el alfa de la imagen para oscurecerla después; WebGL no deja leer lo dibujado
+  { disco: 'prueba-ps2-alfa-destino', medida: 'alfaDestino', que: 'la prueba de alfa de destino solo deja dibujar donde toca' },
+]) {
+  test(`PlayStation 2: ${caso.que}; sin ello, el cuadrado sale rojo (v0.68.0)`, async ({ page, browserName }) => {
+    test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+    test.setTimeout(120_000)
+    await page.goto('/')
+    const rendimiento = () =>
+      page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Rendimiento').pop()?.x ?? '')
+    await selector(page).setInputFiles(rom(`${caso.disco}.iso`))
+    await entrar(page, 'PlayStation 2')
+    await page.getByRole('button', { name: new RegExp(`^${caso.disco}, PlayStation 2`) }).click()
+    await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+    await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
+    // El registro lo cuenta: una carga o una copia por imagen
+    await expect.poll(rendimiento, { timeout: 25_000 }).toContain(`"${caso.medida}":`)
+    expect(JSON.parse(await rendimiento()).detalle[caso.medida]).toBeGreaterThan(0)
+    expect(await tono(page)).toBe('verde')
+    const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
+    expect(registro).not.toContain('El emulador ha fallado')
+  })
+}
+
 test('PlayStation 2: «Capturar fotograma» termina aunque el juego se haya colgado y no dibuje, con el estado de los procesadores (v0.67.0)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
   test.setTimeout(150_000)

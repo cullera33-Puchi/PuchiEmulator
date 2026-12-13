@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.68.0",
+    "fecha": "13/12/2026",
+    "cambios": [
+      "PS2: arreglado el rectángulo gris de Shin Megami Tensei. El protagonista ya se ve y su sombra sale con su forma.",
+      "Eran dos fallos de dibujo de Play! que pueden afectar a otros juegos: la profundidad que sube el juego y las sombras marcadas en la imagen.",
+      "Si ves algo raro en otro juego de PS2, una captura de fotograma sigue siendo la mejor pista."
+    ]
+  },
+  {
     "version": "0.67.1",
     "fecha": "13/12/2026",
     "cambios": [

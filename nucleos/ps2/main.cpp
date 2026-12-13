@@ -170,6 +170,8 @@ extern bool g_puchiRecorteExacto;
 
 extern bool g_puchiLotesIopActivos;
 extern bool g_puchiTablaComun;
+extern bool g_puchiCargarProfundidad;
+extern bool g_puchiAlfaDestino;
 extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 {
 	// Copiar a la memoria de la GS lo dibujado que se usa como textura (v0.60.0); se puede cambiar en marcha
@@ -186,6 +188,10 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 	// el iPhone. Antes de arrancar
 	if(clave == 7) g_puchiLotesIopActivos = valor != 0;
 	if(clave == 8) g_puchiTablaComun = valor != 0;
+	// Profundidad subida por el procesador, cargada en el búfer de profundidad (v0.68.0), activada
+	if(clave == 9) g_puchiCargarProfundidad = valor != 0;
+	// Prueba de alfa de destino con una copia de la imagen (v0.68.0), activada
+	if(clave == 10) g_puchiAlfaDestino = valor != 0;
 }
 
 // Lotes de código del EE (v0.62.0, los hace el parche en EeExecutor.cpp): 0, lotes hechos desde el arranque;
@@ -1283,10 +1289,16 @@ extern std::atomic<uint32> g_puchiDibOtro;
 extern std::atomic<uint32> g_puchiDibEjemplo;
 // v0.64.0: 6, lecturas de la memoria de la GS por el procesador (antes de cada una, lo dibujado pasa a ella)
 extern std::atomic<uint32> g_puchiDescargas;
+// v0.68.0: 7, profundidad subida por el procesador cargada en el búfer de profundidad de la tarjeta gráfica
+extern std::atomic<uint32> g_puchiProfundidadesCargadas;
+// v0.68.0: 8, dibujos con prueba de alfa de destino hechos con una copia de la imagen
+extern std::atomic<uint32> g_puchiAlfaDestinoCopias;
 extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_dibujado(int cual)
 {
 	switch(cual)
 	{
+	case 8: return g_puchiAlfaDestinoCopias.load();
+	case 7: return g_puchiProfundidadesCargadas.load();
 	case 6: return g_puchiDescargas.load();
 	case 0: return g_puchiTexDibujadas.load();
 	case 1: return g_puchiLecturas.load();
