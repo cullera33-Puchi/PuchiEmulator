@@ -1,0 +1,105 @@
+// Reproductor de «Capturar fotograma» (v0.61.0, PlayStation 2): herramienta de desarrollo. Carga el núcleo
+// de un hilo (public/nucleos/play.js) en Chromium sin pantalla, reproduce el volcado con la GS de Play! y deja
+// en la carpeta de salida:
+// - ordenes.txt: cada escritura de registro (R orden registro valor), subida de imagen (I) y dibujo (K);
+// - fb-<base>-<ancho>-<formato>.png: cada zona en la que se ha dibujado (FRAME_1 y FRAME_2 vistos), tal
+//   como queda en la memoria de la GS al acabar (con lo dibujado copiado a ella).
+// Uso: node scripts/reproducir_fotograma.mjs <volcado.zip> <carpeta de salida> [--hasta N] [--sin-copiar]
+// Los volcados son de los juegos del usuario: no se suben al repositorio.
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
+import { createServer } from 'node:http'
+import { fileURLToPath } from 'node:url'
+import { dirname, join } from 'node:path'
+import { chromium } from 'playwright'
+
+const [ruta, salida, ...resto] = process.argv.slice(2)
+if (!ruta || !salida) {
+  console.error('Uso: node scripts/reproducir_fotograma.mjs <volcado.zip> <carpeta de salida> [--hasta N] [--sin-copiar]')
+  process.exit(1)
+}
+const hasta = resto.includes('--hasta') ? Number(resto[resto.indexOf('--hasta') + 1]) : -1
+const copiar = !resto.includes('--sin-copiar')
+mkdirSync(salida, { recursive: true })
+
+const raiz = join(dirname(fileURLToPath(import.meta.url)), '..', 'public')
+const tipos = { '.js': 'text/javascript', '.wasm': 'application/wasm', '.html': 'text/html' }
+const servidor = createServer((req, res) => {
+  const url = new URL(req.url, 'http://x')
+  if (url.pathname === '/') {
+    res.writeHead(200, { 'content-type': 'text/html' })
+    res.end('<!doctype html><title>reproductor</title>')
+    return
+  }
+  try {
+    const datos = readFileSync(join(raiz, url.pathname))
+    res.writeHead(200, { 'content-type': tipos[url.pathname.slice(url.pathname.lastIndexOf('.'))] ?? 'application/octet-stream' })
+    res.end(datos)
+  } catch {
+    res.writeHead(404)
+    res.end()
+  }
+})
+await new Promise((r) => servidor.listen(0, r))
+const puerto = servidor.address().port
+
+const navegador = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
+const pagina = await navegador.newPage()
+pagina.on('console', (m) => console.log('[página]', m.text()))
+await pagina.goto(`http://localhost:${puerto}/`)
+const volcado = readFileSync(ruta).toString('base64')
+const r = await pagina.evaluate(
+  async ({ volcado, hasta, copiar }) => {
+    const { default: crear } = await import('/nucleos/play.js')
+    const m = await crear({ locateFile: (f) => `/nucleos/${f.replace('play2.wasm', 'play.wasm')}`, print: () => {}, printErr: () => {} })
+    m.specialHTMLTargets['!lienzo'] = new OffscreenCanvas(640, 480)
+    if (m._ps2_iniciar(640, 480) !== 0) throw new Error('sin WebGL 2')
+    m._ps2_ajuste(4, copiar ? 1 : 0)
+    m.FS.writeFile('/volcado.zip', Uint8Array.from(atob(volcado), (c) => c.charCodeAt(0)))
+    const t0 = performance.now()
+    const e = m.ccall('ps2_reproducir', 'number', ['string', 'number', 'string'], ['/volcado.zip', hasta, '/ordenes.txt'])
+    if (e !== 0) throw new Error(m.UTF8ToString(m._ps2_error()))
+    const ms = performance.now() - t0
+    const ordenes = m.FS.readFile('/ordenes.txt', { encoding: 'utf8' })
+    // Las zonas en las que se dibuja: FRAME_1 (4C) y FRAME_2 (4D), con el recorte (40 y 41) para el alto
+    const zonas = new Map()
+    const recorte = { 0x40: 448, 0x41: 448 }
+    for (const linea of ordenes.split('\n')) {
+      const [tipo, , reg, valor] = linea.split(' ')
+      if (tipo !== 'R') continue
+      const n = parseInt(reg, 16)
+      const v = BigInt('0x' + valor)
+      if (n === 0x40 || n === 0x41) recorte[n] = Number((v >> 48n) & 0x7ffn) + 1
+      if (n === 0x4c || n === 0x4d) {
+        const fbp = Number(v & 0x1ffn)
+        const fbw = Number((v >> 16n) & 0x3fn)
+        const psm = Number((v >> 24n) & 0x3fn)
+        const alto = recorte[n === 0x4c ? 0x40 : 0x41]
+        const clave = `${fbp}-${fbw}-${psm}`
+        zonas.set(clave, { fbp, fbw, psm, alto: Math.max(alto, zonas.get(clave)?.alto ?? 0) })
+      }
+    }
+    const imagenes = {}
+    for (const [clave, z] of zonas) {
+      const ancho = Math.max(z.fbw, 1) * 64
+      const alto = Math.min(Math.max(z.alto, 1), 1024)
+      const ptr = m._malloc(ancho * alto * 4)
+      m._ps2_leer_zona(z.fbp * 8192, Math.max(z.fbw, 1), z.psm, ancho, alto, ptr)
+      const px = new Uint8ClampedArray(m.HEAPU8.buffer, ptr, ancho * alto * 4).slice()
+      m._free(ptr)
+      const lienzo = new OffscreenCanvas(ancho, alto)
+      lienzo.getContext('2d').putImageData(new ImageData(px, ancho, alto), 0, 0)
+      const blob = await lienzo.convertToBlob({ type: 'image/png' })
+      const b = new Uint8Array(await blob.arrayBuffer())
+      let s = ''
+      for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000))
+      imagenes[clave] = btoa(s)
+    }
+    return { ordenes, imagenes, ms, dibujos: ordenes.split('\n').filter((l) => l.startsWith('K')).length }
+  },
+  { volcado, hasta, copiar },
+)
+writeFileSync(join(salida, 'ordenes.txt'), r.ordenes)
+for (const [clave, png] of Object.entries(r.imagenes)) writeFileSync(join(salida, `fb-${clave}.png`), Buffer.from(png, 'base64'))
+console.log(`Reproducido en ${Math.round(r.ms)} ms: ${r.dibujos} dibujos, ${Object.keys(r.imagenes).length} zonas (${Object.keys(r.imagenes).join(', ')})`)
+await navegador.close()
+servidor.close()

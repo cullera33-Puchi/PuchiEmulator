@@ -37,6 +37,9 @@
 #include "DefaultAppConfig.h"
 #include "Stream.h"
 #include "filesystem_def.h"
+#include "FrameDump.h"
+#include "gs/GsPixelFormats.h"
+#include "StdStreamUtils.h"
 #ifdef PUCHI_GS_EXTERNAL
 #include <pthread.h>
 #include <unistd.h>
@@ -268,6 +271,7 @@ public:
 };
 
 static CPs2VmPuchi* maquina = nullptr;
+static constexpr int BLOQUES_SONIDO = 20;
 static EMSCRIPTEN_WEBGL_CONTEXT_HANDLE contexto = 0;
 static CGSHandler::NewFrameEvent::Connection conexionImagen;
 static std::atomic<CGSHandler*> gs{nullptr};
@@ -312,6 +316,11 @@ static bool crearContexto()
 static void crearMaquina(const std::string& ruta)
 {
 	prepararLectorDisco();
+	// Sonido en bloques de 20 x 45 muestras, unos 20 ms (v0.61.0). Play! usa 100, unos 100 ms de golpe:
+	// la cola de la app se vaciaba entre bloque y bloque, con cortes y el ritmo del sonido oscilando
+	// (metálico). Se fija antes de crear la máquina, que lo lee al construirse.
+	CAppConfig::GetInstance().RegisterPreferenceInteger(PREF_AUDIO_SPUBLOCKCOUNT, BLOQUES_SONIDO);
+	CAppConfig::GetInstance().SetPreferenceInteger(PREF_AUDIO_SPUBLOCKCOUNT, BLOQUES_SONIDO);
 	maquina = new CPs2VmPuchi();
 	maquina->Initialize();
 	auto fabrica = CGSH_OpenGLJs::GetFactoryFunction(contexto);
@@ -841,6 +850,14 @@ extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_presentadas()
 // cuenta el parche en MemoryFunction.cpp en el hilo que traduce)
 extern std::atomic<uint32> g_puchiBloques;
 extern std::atomic<uint32> g_puchiUsBloques;
+// Bloques de código que ha ejecutado el EE desde el arranque (v0.61.0, los cuenta el parche en
+// GenericMipsExecutor.h): con los ciclos, cuánto hace cada salto de bloque a bloque
+std::atomic<uint32> g_puchiEjecutados{0};
+extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_ejecutados()
+{
+	return g_puchiEjecutados.load();
+}
+
 extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_bloques()
 {
 	return g_puchiBloques.load();
@@ -850,6 +867,141 @@ extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_us_bloques()
 {
 	return g_puchiUsBloques.load();
 }
+
+// Capturar fotograma (v0.61.0): Play! guarda en un volcado la memoria y los registros de la GS al empezar un
+// fotograma y todo lo que recibe hasta el siguiente, y lo escribe en /volcado.zip. ps2_capturar lo pide;
+// ps2_captura_lista dice 0 mientras se hace, 1 si está escrito y 2 si ha fallado
+static std::atomic<int> volcadoListo{0};
+extern "C" EMSCRIPTEN_KEEPALIVE int ps2_capturar()
+{
+	CGSHandler* g = maquina ? maquina->m_ee->m_gs : nullptr;
+	if(!g) return 1;
+	volcadoListo = 0;
+	g->TriggerFrameDump([](const CFrameDump& volcado) {
+		try
+		{
+			auto salida = Framework::CreateOutputStdStream(fs::path("/volcado.zip").native());
+			volcado.Write(salida);
+			volcadoListo = 1;
+		}
+		catch(const std::exception& ex)
+		{
+			ultimoError = std::string("volcado: ") + ex.what();
+			volcadoListo = 2;
+		}
+	});
+	return 0;
+}
+
+extern "C" EMSCRIPTEN_KEEPALIVE int ps2_captura_lista()
+{
+	int r = volcadoListo.load();
+	if(r != 0) volcadoListo = 0;
+	return r;
+}
+
+#ifndef PUCHI_GS_EXTERNAL
+// Reproductor de volcados (v0.61.0): herramienta de desarrollo, la app no lo usa. Reproduce el volcado de
+// `ruta` en una GS propia (sobre el mismo contexto de WebGL, sin consola) hasta la orden `hasta` (todas si
+// es negativo) y escribe en `salida` cada escritura de registro (R orden registro valor), cada subida de
+// imagen (I orden bytes) y cada dibujo (K orden contexto primitiva vértices). Después copia lo dibujado a
+// la memoria de la GS, que se lee con ps2_leer_zona
+static CGSHandler* gsReproductor = nullptr;
+
+extern "C" EMSCRIPTEN_KEEPALIVE int ps2_reproducir(const char* ruta, int hasta, const char* salida)
+{
+	try
+	{
+		if(!gsReproductor)
+		{
+			gsReproductor = CGSH_OpenGLJs::GetFactoryFunction(contexto)();
+			gsReproductor->Initialize();
+		}
+		auto* g = gsReproductor;
+		CFrameDump volcado;
+		{
+			auto entrada = Framework::CreateInputStdStream(fs::path(ruta).native());
+			volcado.Read(entrada);
+		}
+		volcado.IdentifyDrawingKicks();
+		const auto& dibujos = volcado.GetDrawingKicks();
+		g->Reset();
+		g->InitFromFrameDump(&volcado);
+		FILE* f = fopen(salida, "w");
+		int orden = 0;
+		bool parar = false;
+		auto vaciar = [g]() {
+			g->ProcessWriteBuffer(nullptr);
+			g->SubmitWriteBuffer();
+			g->FlushWriteBuffer();
+		};
+		for(const auto& paquete : volcado.GetPackets())
+		{
+			if(parar) break;
+			if(paquete.registerWrites.empty())
+			{
+				vaciar();
+				g->FeedImageData(paquete.imageData.data(), paquete.imageData.size());
+				if(f) fprintf(f, "I %d %u\n", orden, static_cast<unsigned>(paquete.imageData.size()));
+				continue;
+			}
+			for(const auto& escritura : paquete.registerWrites)
+			{
+				if(hasta >= 0 && orden > hasta)
+				{
+					parar = true;
+					break;
+				}
+				g->WriteRegister(escritura);
+				if(f) fprintf(f, "R %d %02X %016llX\n", orden, escritura.first, static_cast<unsigned long long>(escritura.second));
+				auto d = dibujos.find(orden);
+				if(f && d != dibujos.end())
+				{
+					const auto& k = d->second;
+					fprintf(f, "K %d %u %u %d,%d %d,%d %d,%d\n", orden, k.context, k.primType, k.vertex[0].x, k.vertex[0].y,
+					        k.vertex[1].x, k.vertex[1].y, k.vertex[2].x, k.vertex[2].y);
+				}
+				orden++;
+			}
+			vaciar();
+		}
+		vaciar();
+		g->Finish(true);
+		g->PuchiSincronizarMemoria();
+		if(f) fclose(f);
+		return 0;
+	}
+	catch(const std::exception& ex)
+	{
+		ultimoError = std::string("reproductor: ") + ex.what();
+		return 1;
+	}
+}
+
+// Una zona de la memoria de la GS del reproductor como imagen de 32 bits por punto (RGBA), en orden: base
+// en bytes, ancho del búfer en bloques de 64 y formato (32 o 24 bits, o 16)
+extern "C" EMSCRIPTEN_KEEPALIVE int ps2_leer_zona(uint32 base, uint32 fbw, uint32 psm, uint32 ancho, uint32 alto, uint32* destino)
+{
+	if(!gsReproductor) return 1;
+	auto* ram = gsReproductor->GetRam();
+	if(psm == CGSHandler::PSMCT16 || psm == CGSHandler::PSMCT16S)
+	{
+		CGsPixelFormats::CPixelIndexorPSMCT16 idx(ram, base, fbw);
+		for(uint32 y = 0; y < alto; y++)
+			for(uint32 x = 0; x < ancho; x++)
+			{
+				uint16 p = idx.GetPixel(x, y);
+				destino[x + y * ancho] = ((p & 0x1F) << 3) | (((p >> 5) & 0x1F) << 11) | (((p >> 10) & 0x1F) << 19) | 0xFF000000;
+			}
+		return 0;
+	}
+	CGsPixelFormats::CPixelIndexorPSMCT32 idx(ram, base, fbw);
+	for(uint32 y = 0; y < alto; y++)
+		for(uint32 x = 0; x < ancho; x++)
+			destino[x + y * ancho] = idx.GetPixel(x, y) | 0xFF000000;
+	return 0;
+}
+#endif
 
 // Lo dibujado usado como textura (v0.60.0), desde el arranque: 0, texturas que caían en páginas dibujadas
 // por la tarjeta gráfica; 1, copias de esas páginas a la memoria de la GS; 2, microsegundos de esas copias

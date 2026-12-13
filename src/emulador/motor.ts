@@ -422,6 +422,15 @@ export class Motor {
     this.nucleo.ponerMando(tipo)
   }
 
+  /** Capturar fotograma (v0.61.0, PlayStation 2): false si el núcleo no sabe */
+  capturarFotograma(): boolean {
+    return this.nucleo.pedirCaptura?.() ?? false
+  }
+
+  recogerCaptura(): Uint8Array | null {
+    return this.nucleo.recogerCaptura?.() ?? null
+  }
+
   /** Rebobinar: carga un estado anterior y hace un fotograma con los botones de entonces. */
   irA(estado: Uint8Array, botones: number): Imagenes | null {
     this.nucleo.cargarEstado(estado)

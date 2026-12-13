@@ -86,6 +86,7 @@ describe('PlayStation 2: medidas para el registro (v0.59.3)', () => {
       _ps2_disco_kb: () => kb,
       _ps2_bloques: () => bloques,
       _ps2_us_bloques: () => usBloques,
+      _ps2_ejecutados: () => 0,
       _ps2_ms_gs: () => 25,
       _ps2_dibujos: () => 500,
       _ps2_ciclos: (cual: number) => [1000, 250, 0, 0][cual],
@@ -168,6 +169,7 @@ describe('PlayStation 2: tarjetas de memoria (v0.59.5)', () => {
       _ps2_frecuencia: () => 48_000,
       _ps2_bloques: () => 0,
       _ps2_us_bloques: () => 0,
+      _ps2_ejecutados: () => 0,
       _ps2_ms_vu1: () => 0,
       _ps2_descargar: () => undefined,
     }
@@ -227,6 +229,7 @@ describe('PlayStation 2: copiar lo dibujado (v0.60.0, freno de la v0.60.1)', () 
       _ps2_ciclos: () => 0,
       _ps2_dibujado: (cual: number) => [3, 7, us, 2, 1, 0x13000402][cual],
       _ps2_us_bloques: () => 0,
+      _ps2_ejecutados: () => 0,
       _ps2_ms_vu1: () => 0,
       _ps2_ms_gs: () => 0,
       _ps2_dibujos: () => 0,

@@ -855,6 +855,21 @@ export class Sesion {
   }
 
   /** Anota ya la medida de rendimiento en curso, si hay algo (para enviar el registro desde el menú) */
+  /**
+   * Capturar fotograma (v0.61.0, PlayStation 2): pide el volcado de la GS y espera a que Play! lo escriba
+   * (dos fotogramas, con el juego en marcha); como mucho 15 s. null si no se ha podido
+   */
+  async capturarFotograma(): Promise<Uint8Array | null> {
+    if (!(await this.motor.capturarFotograma())) return null
+    const fin = performance.now() + 15_000
+    while (performance.now() < fin) {
+      await new Promise((r) => setTimeout(r, 100))
+      const datos = await this.motor.recogerCaptura()
+      if (datos) return datos
+    }
+    return null
+  }
+
   async medirAhora(): Promise<void> {
     if (this.medida.tiempo < 1000) return
     if (!this.propio) {

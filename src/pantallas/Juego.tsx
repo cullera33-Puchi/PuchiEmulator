@@ -3,7 +3,7 @@
  * según la orientación). El menú pausa el juego; al pasar la app a segundo plano también se pausa y
  * se guarda todo.
  */
-import { BedDouble, BookOpen, Check, ChevronRight, Disc, RotateCw, Wind, FastForward, Pencil, FolderOpen, Gamepad2, Menu, Monitor, Moon, NotebookPen, Palette, Play, Rewind, RotateCcw, Save, Upload, Volume1, Volume2, VolumeX, X, ScrollText, Sparkles } from 'lucide-react'
+import { BedDouble, BookOpen, Check, ChevronRight, Disc, RotateCw, Wind, FastForward, Pencil, FolderOpen, Gamepad2, Menu, Monitor, Moon, NotebookPen, Palette, Play, Rewind, RotateCcw, Save, Upload, Volume1, Volume2, VolumeX, X, ScrollText, Sparkles, Camera } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Mando } from '../componentes/Mando'
 import { Hoja, Interruptor, Segmentado, useInterfaz } from '../componentes/Interfaz'
@@ -16,7 +16,8 @@ import { aplicarTema, cambiarAjustes, COLOR_NOCHE, leerAjustes, useAjustes } fro
 import { NOMBRE_BIOS_SATURN, nombreBiosPsx } from '../lib/bios'
 import { filtroPintado } from '../lib/filtro'
 import { hayEstado, modificarJuego, leerBiosPsx, leerBiosSaturn, leerJuego, leerRomGuardada, leerTrucos, RANURAS_USUARIO, renombrarEstado, resumenEstados, type Ranura, type ResumenEstado } from '../lib/almacen'
-import { cuando } from '../lib/formato'
+import { cuando, tamano } from '../lib/formato'
+import { compartirFichero } from '../lib/copias'
 import { conLibCrypt } from '../lib/libcrypt'
 import { limiteTapaPx } from '../lib/tapa'
 import { listaDeDiscos, nombreSbiPbp, tieneSbi } from '../lib/discos'
@@ -640,6 +641,42 @@ export function Juego({ id, reanudar, alSalir }: Props) {
     const r = await enviarTexto(textoRegistro('', true))
     if (r === 'copiado') avisar('Registro de esta partida copiado')
     else if (r === 'fallo') avisar('No se ha podido enviar')
+  }
+
+  // Capturar fotograma (v0.61.0, PlayStation 2): para reproducir fuera un fotograma que se dibuja mal. El
+  // juego tiene que seguir para que Play! lo grabe: se cierra el menú y se ofrece guardarlo al terminar
+  const capturarFotograma = async () => {
+    const s = sesion.current
+    if (!s) return
+    seguir()
+    avisar('Capturando el fotograma…')
+    registrar('info', 'Capturar fotograma')
+    let datos: Uint8Array | null = null
+    try {
+      datos = await s.capturarFotograma()
+    } catch (e) {
+      registrar('aviso', 'Fotograma sin capturar', (e as Error).message)
+    }
+    if (!datos) {
+      avisar('No se ha podido capturar el fotograma')
+      return
+    }
+    const fichero = datos
+    registrar('info', 'Fotograma capturado', { kb: Math.round(fichero.length / 1024) })
+    const d = new Date()
+    const n = (x: number) => String(x).padStart(2, '0')
+    const nombre = `PuchiEmulator-fotograma-${d.getFullYear()}-${n(d.getMonth() + 1)}-${n(d.getDate())}-${n(d.getHours())}${n(d.getMinutes())}${n(d.getSeconds())}.zip`
+    // Con un toque: la hoja de compartir del iPhone lo pide
+    const ofrecer = () =>
+      avisar(`Fotograma capturado (${tamano(fichero.length)})`, {
+        texto: 'Guardar',
+        fn: () =>
+          void compartirFichero(fichero as Uint8Array<ArrayBuffer>, nombre, 'application/zip', { sinPermiso: true }).then((r) => {
+            if (r === 'sin-permiso') ofrecer()
+            else if (r !== 'cancelado') registrar('info', 'Fotograma guardado', { resultado: r })
+          }),
+      })
+    ofrecer()
   }
 
   const reiniciar = async () => {
@@ -1326,6 +1363,14 @@ export function Juego({ id, reanudar, alSalir }: Props) {
           <button className="fila" onClick={() => void enviarRegistro()}>
             <ScrollText size={20} className="text-acento dark:text-acento-oscuro" /> Enviar registro de esta partida
           </button>
+          {sistema === 'ps2' && (
+            <>
+              <div className="separador" />
+              <button className="fila" onClick={() => void capturarFotograma()}>
+                <Camera size={20} className="text-acento dark:text-acento-oscuro" /> Capturar fotograma
+              </button>
+            </>
+          )}
         </div>
         <p className="pie-grupo">
           {menu && (sesion.current?.tiempoJugado ?? 0) >= 1000 ? `Llevas ${duracion(sesion.current?.tiempoJugado ?? 0)} en esta partida. ` : ''}

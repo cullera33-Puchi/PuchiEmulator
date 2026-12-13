@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.61.0",
+    "fecha": "13/12/2026",
+    "cambios": [
+      "PlayStation 2: nuevo «Capturar fotograma» en el menú del juego. Úsalo en Kingdom Hearts con el suelo mal y en Rayman 2 con la sombra a la vista, toca «Guardar» y mándame el fichero por el chat: reproduzco ese fotograma aquí para encontrar el fallo.",
+      "El fichero lleva lo que se ve en ese momento del juego. Solo va donde tú lo mandes y no se guarda en el repositorio.",
+      "Sonido de PS2 más fino: llega en trozos de 20 ms en lugar de 100. Debería quitar los cortes y el sonido metálico de Half-Life.",
+      "Juega un rato a Los Simpson y mándame el registro: ahora mide cómo trabaja el procesador, para acelerarlo."
+    ]
+  },
+  {
     "version": "0.60.1",
     "fecha": "13/12/2026",
     "cambios": [

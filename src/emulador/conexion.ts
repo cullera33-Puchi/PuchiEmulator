@@ -43,6 +43,9 @@ export interface ConexionMotor {
   cambiarDisco(indice: number): Promise<boolean>
   ponerTrucos(codigos: string[]): Promise<number>
   ponerMando(tipo: number): Promise<void>
+  /** Capturar fotograma (v0.61.0, PlayStation 2) */
+  capturarFotograma(): Promise<boolean>
+  recogerCaptura(): Promise<Uint8Array | null>
   descargar(): Promise<void>
   /** Ritmo propio (v0.33.0): solo en el hilo aparte */
   readonly ritmo?: RitmoConexion
@@ -100,6 +103,8 @@ class ConexionLocal implements ConexionMotor {
   cambiarDisco = async (indice: number) => this.usar().cambiarDisco(indice)
   ponerTrucos = async (codigos: string[]) => this.usar().ponerTrucos(codigos)
   ponerMando = async (tipo: number) => this.usar().ponerMando(tipo)
+  capturarFotograma = async () => this.usar().capturarFotograma()
+  recogerCaptura = async () => this.usar().recogerCaptura()
   descargar = async () => {
     this.motor?.descargar()
     this.motor = null
@@ -248,6 +253,8 @@ class ConexionHilo implements ConexionMotor {
   cambiarDisco = (indice: number) => this.h.llamar<boolean>('cambiarDisco', [indice])
   ponerTrucos = (codigos: string[]) => this.h.llamar<number>('ponerTrucos', [codigos])
   ponerMando = (tipo: number) => this.h.llamar<void>('ponerMando', [tipo])
+  capturarFotograma = () => this.h.llamar<boolean>('capturarFotograma')
+  recogerCaptura = () => this.h.llamar<Uint8Array | null>('recogerCaptura')
   /** El manejador de eventos de esta partida: al descargar se quita solo si sigue siendo el suyo */
   private miEvento: ((e: EventoRitmo) => void) | null = null
   /** El núcleo usa hilos de Emscripten (v0.60.0, PlayStation 2 con dos hilos) */

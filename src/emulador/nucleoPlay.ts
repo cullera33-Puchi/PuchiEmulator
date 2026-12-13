@@ -43,6 +43,7 @@ interface ModuloPlay {
   _ps2_reiniciar(): number
   _ps2_mando(mascara: number, lx: number, ly: number, rx: number, ry: number): void
   _ps2_audio_copiar(destino: number, max: number): number
+  _ps2_ejecutados(): number
   _ps2_frecuencia(): number
   _ps2_hz(): number
   _ps2_presentadas(): number
@@ -62,6 +63,9 @@ interface ModuloPlay {
   _ps2_esperar_arranque?(maxMs: number): number
   _ps2_esperar_estado?(maxMs: number): number
   _ps2_ms_procesador?(): number
+  /** Capturar fotograma (v0.61.0): pedir el volcado de la GS; 0 mientras se hace, 1 escrito en /volcado.zip, 2 fallo */
+  _ps2_capturar?(): number
+  _ps2_captura_lista?(): number
   /** Con dos hilos (v0.60.0): espera a que el procesador acabe el fotograma que lleve a medias. 1 si está quieto */
   _ps2_esperar_quieto?(maxMs: number): number
   /**
@@ -74,6 +78,8 @@ interface ModuloPlay {
 
 /** Un fotograma que tarda más que esto se cuenta como parón (dos fotogramas de 60 Hz) */
 const MS_PARON = 33
+/** Donde Play! deja el volcado de «Capturar fotograma» (v0.61.0) */
+const RUTA_VOLCADO = '/volcado.zip'
 /**
  * Copiar lo dibujado a la memoria (v0.60.0; desde la v0.60.1, según el ritmo): se apaga si por su culpa el
  * juego no llega a su velocidad. En una tanda de VENTANA_DIBUJADO fotogramas (unos 2 s), es «lenta» si los
@@ -107,6 +113,9 @@ interface CuentasPlay {
   /** Ciclos del EE, en total y en espera. Se suman en cada fotograma: en el núcleo son de 32 bits y a 295 MHz se dan la vuelta en 15 s */
   ee: number
   eeLibre: number
+  /** Veces que el núcleo ha dado sonido y cuántos valores (v0.61.0): Play! lo da por bloques */
+  entregasSonido: number
+  valoresSonido: number
 }
 
 const cuentasVacias = (): CuentasPlay => ({
@@ -122,6 +131,8 @@ const cuentasVacias = (): CuentasPlay => ({
   msParonMax: 0,
   ee: 0,
   eeLibre: 0,
+  entregasSonido: 0,
+  valoresSonido: 0,
 })
 
 const redondeo = (x: number, decimales = 1) => Math.round(x * 10 ** decimales) / 10 ** decimales
@@ -267,6 +278,7 @@ export class NucleoPlay implements NucleoMotor {
   private vu1Antes = 0
   private bloquesAntes = 0
   private usBloquesAntes = 0
+  private ejecutadosAntes = 0
   /**
    * Copiar lo dibujado a la memoria (v0.60.0): lo que cuesta y lo que tarda cada fotograma, para apagarlo
    * si por su culpa el juego no llega a su velocidad (ver VENTANA_DIBUJADO)
@@ -348,6 +360,9 @@ export class NucleoPlay implements NucleoMotor {
     const usNuevos = (usBloques - this.usBloquesAntes) >>> 0
     this.bloquesAntes = bloques
     this.usBloquesAntes = usBloques
+    const ejecutados = this.m._ps2_ejecutados() >>> 0
+    const nEjecutados = (ejecutados - this.ejecutadosAntes) >>> 0
+    this.ejecutadosAntes = ejecutados
     return {
       hilos: this.hilos,
       // Código del juego traducido por Play! y efectos gráficos preparados, con lo que han tardado
@@ -360,6 +375,10 @@ export class NucleoPlay implements NucleoMotor {
       msVu1: redondeo(msVu1 / f),
       dibujos: Math.round(this.m._ps2_dibujos() / f),
       eeOcupado: ee ? Math.round((100 * Math.max(ee - eeLibre, 0)) / ee) : 0,
+      // Bloques de código que ejecuta el procesador por fotograma y ciclos de la consola por bloque (v0.61.0):
+      // con bloques cortos, el salto de uno a otro pesa más que el propio código
+      bloquesFotograma: Math.round(nEjecutados / f),
+      ciclosBloque: nEjecutados ? Math.round(Math.max(ee - eeLibre, 0) / nEjecutados) : 0,
       discoKb: c.discoKb,
       // Llamadas a WebGL que se ha ahorrado el filtro, por fotograma
       glEvitadas: Math.round((this.saltadas() - saltadasAntes) / f),
@@ -370,6 +389,9 @@ export class NucleoPlay implements NucleoMotor {
       paronDisco: c.paronDisco,
       paronOtros: c.paronOtros,
       msParonMax: Math.round(c.msParonMax),
+      // Sonido que trae cada entrega del núcleo, en ms (v0.61.0): unos 20; con 100, la cola se vaciaba entre
+      // entrega y entrega (cortes y sonido metálico en Half-Life)
+      msSonido: c.entregasSonido ? Math.round((c.valoresSonido / 2 / this.frecuencia / c.entregasSonido) * 1000) : 0,
       // Lo dibujado usado como textura (v0.60.0): texturas que caen en lo dibujado (por fotograma), copias a
       // la memoria y lo que han costado (ms por fotograma), y si se ha apagado por lento
       ...this.medidaDibujado(f),
@@ -585,7 +607,30 @@ export class NucleoPlay implements NucleoMotor {
   /** Sonido de lo que va de fotograma, estéreo intercalado. Vista sobre la memoria del núcleo. */
   audio(): Int16Array {
     const n = this.m._ps2_audio_copiar(this.sonidoPtr, MAX_SONIDO)
+    if (n) {
+      this.cuentas.entregasSonido++
+      this.cuentas.valoresSonido += n
+    }
     return new Int16Array(this.m.HEAPU8.buffer, this.sonidoPtr, n)
+  }
+
+  /**
+   * Capturar fotograma (v0.61.0): Play! guarda en un volcado la memoria y los registros de la GS al empezar
+   * el siguiente fotograma y todo lo que recibe hasta el otro (`ps2_capturar`). Sirve para reproducir aquí
+   * un fotograma que se dibuja mal en el juego del usuario
+   */
+  pedirCaptura(): boolean {
+    return this.m._ps2_capturar?.() === 0
+  }
+
+  /** El volcado, cuando está escrito (lo lee y lo borra); null mientras no lo está */
+  recogerCaptura(): Uint8Array | null {
+    const r = this.m._ps2_captura_lista?.() ?? 2
+    if (r === 0) return null
+    if (r !== 1) throw new Error(`No se ha podido capturar el fotograma: ${this.error()}`)
+    const datos = this.m.FS.readFile(RUTA_VOLCADO)
+    this.borrar(RUTA_VOLCADO)
+    return datos
   }
 
   /** Las tarjetas de memoria en un bloque, o null si el juego aún no ha guardado nada. */

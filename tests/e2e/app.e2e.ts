@@ -6,7 +6,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { createHash } from 'node:crypto'
 import { readFileSync, statSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { zipSync } from 'fflate'
+import { unzipSync, zipSync } from 'fflate'
 
 const rom = (n: string) => fileURLToPath(new URL(`../fixtures/${n}`, import.meta.url))
 
@@ -3862,6 +3862,30 @@ test('PlayStation 2: lo dibujado que se usa como textura con otro ancho se copia
   // Qué texturas son (v0.60.1): del mismo formato que lo dibujado (32 bits), 256 de ancho sobre una zona de 128
   expect(r.detalle).toMatchObject({ dibOtroFormato: 0, dibTextura: 4, dibFramebuffer: 2 })
   expect(r.detalle.dibMismoFormato).toBeGreaterThan(0)
+  // Sonido en bloques de unos 20 ms (v0.61.0). Con los de 100 ms de Play!, la cola se vaciaba entre bloques
+  // (cortes y sonido metálico en Half-Life)
+  expect(r.detalle.msSonido).toBeGreaterThan(10)
+  expect(r.detalle.msSonido).toBeLessThan(45)
+  // Bloques de código que ejecuta el procesador por fotograma y ciclos por bloque (v0.61.0)
+  expect(r.detalle.bloquesFotograma).toBeGreaterThan(0)
+  expect(r.detalle.ciclosBloque).toBeGreaterThan(0)
+  // Capturar fotograma (v0.61.0): el volcado de la GS, para reproducirlo fuera; se guarda con un toque
+  await page.getByRole('button', { name: 'Menú' }).click()
+  const descarga = page.waitForEvent('download', { timeout: 30_000 })
+  await page.getByRole('button', { name: 'Capturar fotograma' }).click()
+  await page.getByRole('button', { name: 'Guardar', exact: true }).click({ timeout: 20_000 })
+  const volcado = await descarga
+  expect(volcado.suggestedFilename()).toMatch(/^PuchiEmulator-fotograma-[\d-]+\.zip$/)
+  const rutaVolcado = test.info().outputPath('volcado.zip')
+  await volcado.saveAs(rutaVolcado)
+  // Play! lo comprime con zstd: solo se miran los nombres
+  const nombres: string[] = []
+  unzipSync(readFileSync(rutaVolcado), { filter: (f) => (nombres.push(f.name), false) })
+  expect(nombres).toContain('init/gsram')
+  expect(nombres).toContain('init/gsregs')
+  expect(nombres.some((n) => n.startsWith('packet_registerwrites_'))).toBe(true)
+  await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
+
   // Guardar y cargar un estado: lo dibujado va en él, y al cargarlo sigue verde
   await page.getByRole('button', { name: 'Guardar rápido', exact: true }).click()
   await expect(page.getByText('Guardado rápido', { exact: true })).toBeVisible({ timeout: 15_000 })

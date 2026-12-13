@@ -179,6 +179,12 @@ export type NucleoMotor = Pick<
   medida?(): Record<string, number>
   /** Hilos del núcleo (v0.60.0): 2 con Play! de dos hilos */
   readonly hilos?: number
+  /**
+   * Capturar fotograma (v0.61.0, PlayStation 2): pide el volcado de lo que recibe la GS en un fotograma, que
+   * estará listo dos fotogramas después; recogerlo devuelve null mientras no lo esté
+   */
+  pedirCaptura?(): boolean
+  recogerCaptura?(): Uint8Array | null
 }
 
 export interface FicheroSombreadores {
