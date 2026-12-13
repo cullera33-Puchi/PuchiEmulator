@@ -1,5 +1,16 @@
 # Cambios
 
+## 0.69.0 (13/12/2026)
+
+El usuario confirma que Shin Megami Tensei: Nocturne ya se ve bien con la v0.68.0 y que Start responde, pero queda un halo gris detrás del protagonista. Y pide seguir con Manhunt 2: en su registro con la v0.67.1, el procesador tarda de 40 a 50 ms por fotograma (EE de 20 a 42, VU1 de 11 a 18 e IOP unos 11) con un margen de 20.
+
+- Halo gris de Shin Megami Tensei: Play! en WebGL guarda el alfa de la imagen al doble (0x80 de la consola es 255 en la tarjeta gráfica). La prueba de alfa de destino de la v0.68.0 daba por marcado todo alfa de la mitad para arriba, y el juego marca la sombra en dos pasadas, con 0x80 y con 0x40: el 0x40 contaba como marcado y se oscurecía toda la cuña. Ahora solo cuenta 0x80 o más. Además, el alfa pasa igual entre la memoria de la consola y la imagen en los dos sentidos: al copiar la memoria a la imagen se dobla y al leer la imagen a la memoria (lo dibujado usado como textura y las transferencias de la imagen a la memoria) se divide. Con la captura del usuario queda solo la sombra pequeña a los pies; las capturas de Kingdom Hearts y Rayman 2 salen igual que antes.
+- Esperas del IOP (Manhunt 2): un hilo del IOP llama a GetSystemTime y SysClock2USec sin parar hasta que cambia un aviso en la memoria, en un bucle de unas 60 instrucciones. En la consola no cuesta nada, porque el IOP es un chip aparte; aquí se comía de 10 a 12 ms por imagen. Si la hora se lee 8 veces seguidas desde el mismo sitio y el mismo hilo, sin otras llamadas al sistema en medio y con menos de 200 ciclos entre una y otra, tras cada lectura se da por pasado el resto de la porción del IOP, como con el hilo de reposo: la hora, los temporizadores y las interrupciones avanzan igual y el bucle da menos vueltas. Con un módulo IRX propio que imita el bucle: de 5,1 a 0,46 ms por fotograma con la hora avanzando igual; con 120 instrucciones de trabajo entre lecturas también se salta y con 180 ya no se toca (parche en `PS2VM.cpp` e `IopBios.cpp`, `ps2_ajuste` 11).
+- Ajustes de PS2 por juego, en Pantalla: «Saltar las esperas del IOP» (activado) y, en pruebas y apagados, «Juntar el código del IOP» y «Saltos entre lotes», lo que la v0.67.0 traía encendido y la v0.67.1 apagó por los cierres de Safari, para probarlos de uno en uno (`esperasIopPs2`, `lotesIopPs2` y `tablaComunPs2`; `ps2_ajuste` 7, 8 y 11). Como los demás, al cerrar el menú reabren el juego en el mismo punto.
+- «Rendimiento» de PS2: `esperasIop`, porciones del IOP dadas por pasadas por fotograma.
+- Disco de prueba `prueba-ps2-alfa-destino.iso` ampliado: el centro se marca con alfa 0x40 y el cuadrado rojo con la prueba no debe dibujarse ahí; con el núcleo de la v0.68.0 sale rojo, con este, verde.
+- Núcleos de PS2 recompilados (uno y dos hilos).
+
 ## 0.68.0 (13/12/2026)
 
 Captura y registro del usuario con la v0.67.1: en Shin Megami Tensei: Nocturne, un rectángulo gris semitransparente donde debería estar el protagonista; el juego va bien (de 56 a 60 imágenes por segundo). La captura, reproducida aquí, da el mismo rectángulo. Tenía dos causas, las dos de Play! en WebGL.

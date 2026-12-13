@@ -172,6 +172,7 @@ extern bool g_puchiLotesIopActivos;
 extern bool g_puchiTablaComun;
 extern bool g_puchiCargarProfundidad;
 extern bool g_puchiAlfaDestino;
+extern bool g_puchiSaltarEsperasIop;
 extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 {
 	// Copiar a la memoria de la GS lo dibujado que se usa como textura (v0.60.0); se puede cambiar en marcha
@@ -192,6 +193,9 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 	if(clave == 9) g_puchiCargarProfundidad = valor != 0;
 	// Prueba de alfa de destino con una copia de la imagen (v0.68.0), activada
 	if(clave == 10) g_puchiAlfaDestino = valor != 0;
+	// Saltar las esperas del IOP que preguntan la hora sin parar (v0.69.0, parche en PS2VM.cpp), activado; se
+	// puede cambiar en marcha
+	if(clave == 11) g_puchiSaltarEsperasIop = valor != 0;
 }
 
 // Lotes de código del EE (v0.62.0, los hace el parche en EeExecutor.cpp): 0, lotes hechos desde el arranque;
@@ -873,8 +877,10 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ps2_contadores(uint32* destino)
 
 // Llamadas al sistema para el registro (v0.64.0): ps2_llamadas(0) las cuenta desde la vez anterior (y vacía los
 // contadores), 1 da el número de la más usada (0x80, las que no están en la tabla) y 2 cuántas veces; 3, las
-// que se han seguido sin volver al bucle de UpdateEe (parche en Ee_SubSystem.cpp)
+// que se han seguido sin volver al bucle de UpdateEe (parche en Ee_SubSystem.cpp); 4 (v0.69.0), las porciones del
+// IOP dadas por pasadas en una espera que pregunta la hora (parche en PS2VM.cpp)
 extern std::atomic<uint32> g_puchiSyscallsSeguidas;
+extern std::atomic<uint32> g_puchiEsperasIop;
 static uint32 llamadaMasUsada = 0;
 static uint32 vecesMasUsada = 0;
 extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_llamadas(int cual)
@@ -899,6 +905,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_llamadas(int cual)
 	if(cual == 1) return llamadaMasUsada;
 	if(cual == 2) return vecesMasUsada;
 	if(cual == 3) return g_puchiSyscallsSeguidas.exchange(0);
+	if(cual == 4) return g_puchiEsperasIop.exchange(0);
 	return 0;
 }
 

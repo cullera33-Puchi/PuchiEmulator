@@ -3851,7 +3851,15 @@ test('PlayStation 2 en la app: código reescrito, redondeo como la consola, dibu
   // Código que el juego reescribe (v0.58.3): se vuelve a traducir y el centro sale verde
   await abrir('prueba-ps2-codigo')
   await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
-  expect(await abierto()).toContain('"play-redondeo":"si","play-redondeo-vu":"no","play-filtro-gl":"si","play-dibujado":"si","play-lotes":"si"}')
+  expect(await abierto()).toContain('"play-redondeo":"si","play-redondeo-vu":"no","play-filtro-gl":"si","play-dibujado":"si","play-lotes":"si","play-esperas-iop":"si","play-lotes-iop":"no","play-tabla-comun":"no"}')
+  // v0.69.0: lo que cerraba Safari con la v0.67.0, en pruebas y apagado; las esperas del IOP, activadas
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: /^Pantalla/ }).click()
+  await expect(page.getByRole('switch', { name: 'Saltar las esperas del IOP' })).toBeChecked()
+  await expect(page.getByRole('switch', { name: 'Juntar el código del IOP (en pruebas)' })).not.toBeChecked()
+  await expect(page.getByRole('switch', { name: 'Saltos entre lotes (en pruebas)' })).not.toBeChecked()
+  await page.getByRole('button', { name: 'Volver al menú' }).click()
+  await page.getByRole('button', { name: 'Seguir jugando' }).click()
   await salir()
   // Con los dibujos repetidos saltados (por defecto): 1.500 dibujos por imagen y los lotes con textura se ven bien
   for (const n of ['prueba-ps2-carga', 'prueba-ps2-texturas']) {
@@ -4079,7 +4087,8 @@ test('PlayStation 2: la VU1 sin banderas vuelve a traducir con ellas cuando lleg
 for (const caso of [
   // Shin Megami Tensei: Nocturne sube la profundidad del escenario a mitad de imagen; Play! no la escribía
   { disco: 'prueba-ps2-profundidad', medida: 'profundidades', que: 'la profundidad que sube el procesador se usa al dibujar' },
-  // y marca la sombra en el alfa de la imagen para oscurecerla después; WebGL no deja leer lo dibujado
+  // y marca la sombra en el alfa de la imagen para oscurecerla después; WebGL no deja leer lo dibujado. Desde la
+  // v0.69.0, también con el alfa a 0x40, que no cuenta como marcado: con la v0.68.0, el halo gris del protagonista
   { disco: 'prueba-ps2-alfa-destino', medida: 'alfaDestino', que: 'la prueba de alfa de destino solo deja dibujar donde toca' },
 ]) {
   test(`PlayStation 2: ${caso.que}; sin ello, el cuadrado sale rojo (v0.68.0)`, async ({ page, browserName }) => {

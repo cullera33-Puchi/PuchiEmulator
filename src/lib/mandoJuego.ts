@@ -32,7 +32,7 @@ export interface MandoJuego {
  * Ajustes son los de por defecto para los juegos que no tienen los suyos.
  */
 /** Apartado «Pantalla» (v0.18.0): imagen, por juego. */
-export const CLAVES_PANTALLA = ['pantallaGrande', 'nitido', 'coloresConsola', 'snesAspecto', 'resolucionN64', 'resolucionPsx', 'dibujoN64', 'redondeoPs2', 'redondeoVuPs2', 'filtroGlPs2', 'dosHilosPs2', 'dibujadoPs2', 'lotesPs2', 'pantallasDS', 'tamanoMiniDS', 'filtro', 'intensidadFiltro', 'limite30'] as const
+export const CLAVES_PANTALLA = ['pantallaGrande', 'nitido', 'coloresConsola', 'snesAspecto', 'resolucionN64', 'resolucionPsx', 'dibujoN64', 'redondeoPs2', 'redondeoVuPs2', 'filtroGlPs2', 'dosHilosPs2', 'dibujadoPs2', 'lotesPs2', 'esperasIopPs2', 'lotesIopPs2', 'tablaComunPs2', 'pantallasDS', 'tamanoMiniDS', 'filtro', 'intensidadFiltro', 'limite30'] as const
 /** Apartado «Mando»: botones, por juego. */
 export const CLAVES_MANDO = ['escalaMando', 'modoMando', 'mano', 'opacidadMando'] as const
 export const CLAVES_CONTROL = [...CLAVES_PANTALLA, ...CLAVES_MANDO] as const
@@ -79,7 +79,7 @@ export function claveImagen(a: Ajustes, juegoId: string, sistema: Sistema): stri
  * Ajustes de emulación de PlayStation 2 (v0.59.4) para el núcleo. La geometría solo se redondea si también
  * se redondea el código del procesador.
  */
-export function opcionesPs2(c: Pick<ControlesMando, 'redondeoPs2' | 'redondeoVuPs2' | 'filtroGlPs2' | 'dosHilosPs2' | 'dibujadoPs2' | 'lotesPs2'>): Record<string, string> {
+export function opcionesPs2(c: Pick<ControlesMando, 'redondeoPs2' | 'redondeoVuPs2' | 'filtroGlPs2' | 'dosHilosPs2' | 'dibujadoPs2' | 'lotesPs2' | 'esperasIopPs2' | 'lotesIopPs2' | 'tablaComunPs2'>): Record<string, string> {
   return {
     // Dos hilos (v0.60.0): si la app no está aislada, el núcleo abre con uno
     'play-hilos': c.dosHilosPs2 === false ? 'no' : 'si',
@@ -90,6 +90,11 @@ export function opcionesPs2(c: Pick<ControlesMando, 'redondeoPs2' | 'redondeoVuP
     'play-dibujado': c.dibujadoPs2 === false ? 'no' : 'si',
     // El código del procesador que más se usa, junto en un módulo (v0.62.0)
     'play-lotes': c.lotesPs2 === false ? 'no' : 'si',
+    // Saltar las esperas del IOP que preguntan la hora sin parar (v0.69.0)
+    'play-esperas-iop': c.esperasIopPs2 === false ? 'no' : 'si',
+    // En pruebas (v0.69.0): lo que cerraba Safari con la v0.67.0, apagado
+    'play-lotes-iop': c.lotesIopPs2 === true ? 'si' : 'no',
+    'play-tabla-comun': c.tablaComunPs2 === true ? 'si' : 'no',
   }
 }
 

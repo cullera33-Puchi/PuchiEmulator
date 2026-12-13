@@ -1308,10 +1308,16 @@ def _ps2_profundidad() -> bytes:
 
 # Prueba de alfa de destino (v0.68.0), como la sombra de Shin Megami Tensei: Nocturne: el fondo con alfa 0 y el
 # cuadrado verde con alfa 0x80; después, un cuadrado rojo más grande que solo se dibuja donde el alfa del destino
-# es 0 (DATE, DATM 0). Con la prueba, el centro sigue verde; si se ignora (WebGL no tiene la extensión), sale rojo
+# es 0 (DATE, DATM 0). Con la prueba, el centro sigue verde; si se ignora (WebGL no tiene la extensión), sale rojo.
+# Desde la v0.69.0, como la sombra de verdad (dos pasadas, 0x80 y 0x40): el centro del verde pasa a alfa 0x40 sin
+# tocar el color (FBMSK) y otro cuadrado rojo solo se dibuja donde el bit 7 del alfa está puesto (DATM 1). 0x40 no
+# lo tiene: sigue verde. Con la v0.68.0 (el alfa se guarda al doble y 0x40 quedaba en 128, «puesto») salía rojo
 def _ps2_alfa_destino() -> list:
-    return [(0x47, 0x34000), (0x01, 0x800000FF | 0x3F800000 << 32),
-            (0x05, (100 << 4) << 16 | 200 << 4), (0x05, (350 << 4) << 16 | 440 << 4)]
+    rojo = 0x800000FF | 0x3F800000 << 32
+    centro = [(0x05, (184 << 4) << 16 | 280 << 4), (0x05, (264 << 4) << 16 | 360 << 4)]
+    return [(0x47, 0x34000), (0x01, rojo), (0x05, (100 << 4) << 16 | 200 << 4), (0x05, (350 << 4) << 16 | 440 << 4),
+            (0x4C, 10 << 16 | 0x00FFFFFF << 32), (0x47, 0x30000), (0x01, 0x40000000 | 0x3F800000 << 32), *centro,
+            (0x4C, 10 << 16), (0x47, 0x3C000), (0x01, rojo), *centro]
 
 
 def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo: bool | str = False, dibujado: bool = False,

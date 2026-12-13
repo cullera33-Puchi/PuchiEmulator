@@ -85,6 +85,18 @@ export interface Ajustes {
    */
   lotesPs2: boolean
   /**
+   * PlayStation 2 (v0.69.0): dar por pasado el resto de la porción del IOP cuando un hilo pregunta la hora sin
+   * parar (Manhunt 2). Al volver a abrir el juego
+   */
+  esperasIopPs2: boolean
+  /**
+   * PlayStation 2, en pruebas (v0.69.0): juntar también el código del IOP en lotes y la tabla común de los lotes,
+   * que la v0.67.0 traía encendidos y cerraban Safari en el iPhone del usuario. Apagados, para probarlos de uno en
+   * uno
+   */
+  lotesIopPs2: boolean
+  tablaComunPs2: boolean
+  /**
    * v0.51.6: el dibujo rápido deja de ser el de por defecto (en algunos juegos no se ve nada o el núcleo
    * falla). Sin esta marca, lo guardado se pasa una vez a «completo»
    */
@@ -196,6 +208,9 @@ export const POR_DEFECTO: Ajustes = {
   dosHilosPs2: true,
   dibujadoPs2: true,
   lotesPs2: true,
+  esperasIopPs2: true,
+  lotesIopPs2: false,
+  tablaComunPs2: false,
   mandoFisico: { porEtiqueta: false, ocultarBotones: true },
   filtro: 'ninguno',
   intensidadFiltro: 'media',

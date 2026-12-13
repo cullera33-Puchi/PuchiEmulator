@@ -1048,7 +1048,7 @@ index a152ce2..331dda4 100644
  	case CMemoryMap::MEMORYMAP_TYPE_FUNCTION:
  		for(unsigned int i = 0; i < 4; i++)
 diff --git a/Source/PS2VM.cpp b/Source/PS2VM.cpp
-index 5c8ded9..9d590a8 100644
+index 5c8ded9..89b4a3c 100644
 --- a/Source/PS2VM.cpp
 +++ b/Source/PS2VM.cpp
 @@ -2,6 +2,7 @@
@@ -1059,7 +1059,7 @@ index 5c8ded9..9d590a8 100644
  #include <fenv.h>
  #include "FpUtils.h"
  #include "make_unique.h"
-@@ -324,9 +325,73 @@ void CPS2VM::Reset(uint32 eeRamSize, uint32 iopRamSize)
+@@ -324,10 +325,74 @@ void CPS2VM::Reset(uint32 eeRamSize, uint32 iopRamSize)
  void CPS2VM::Initialize()
  {
  	m_nEnd = false;
@@ -1073,8 +1073,8 @@ index 5c8ded9..9d590a8 100644
  	m_thread = std::thread([&]() { EmuThread(); });
  	Framework::ThreadUtils::SetThreadName(m_thread, THREAD_NAME);
 +#endif
-+}
-+
+ }
+ 
 +#ifdef PLAY_SINGLE_THREAD
 +//PuchiEmulator: EE and IOP ticks (total and idle), added up for the frontend
 +std::atomic<uint32> g_puchiEeTicks{0}, g_puchiEeIdleTicks{0}, g_puchiIopTicks{0}, g_puchiIopIdleTicks{0};
@@ -1128,11 +1128,12 @@ index 5c8ded9..9d590a8 100644
 +		UpdateIop();
 +		if(newFrame || m_nStatus != RUNNING) return;
 +	}
- }
++}
 +#endif
- 
++
  void CPS2VM::Destroy()
  {
+ 	m_mailBox.SendCall(std::bind(&CPS2VM::DestroyImpl, this));
 @@ -713,6 +778,36 @@ void CPS2VM::DestroySoundHandlerImpl()
  	m_soundHandler = nullptr;
  }
@@ -1209,15 +1210,80 @@ index 5c8ded9..9d590a8 100644
  		m_hblankTicks -= executed;
  		m_vblankTicks -= executed;
  
-@@ -753,6 +862,7 @@ void CPS2VM::UpdateIop()
+@@ -745,6 +854,52 @@ void CPS2VM::UpdateEe()
+ 	}
+ }
+ 
++#ifdef __EMSCRIPTEN__
++//PuchiEmulator (v0.69.0): esperas del IOP que preguntan la hora sin parar. Manhunt 2 tiene un hilo que, hasta que
++//cambia un aviso en la memoria, llama a GetSystemTime y SysClock2USec en un bucle de unos 50 ciclos: se le iban de
++//10 a 12 ms por imagen. Si la hora se lee desde el mismo sitio y el mismo hilo 8 veces seguidas, sin otras
++//llamadas al sistema en medio y con menos de 200 ciclos entre una y otra, tras cada lectura se da por pasado el
++//resto de la porción del IOP (como con el hilo de reposo): la hora, los temporizadores y las interrupciones
++//avanzan igual y el bucle da menos vueltas. Un bucle de trabajo que mira la hora en cada vuelta tarda más de 200
++//ciclos entre lecturas y no se toca
++extern uint32 g_puchiLlamadaIop;
++extern uint32 g_puchiLlamadaIopRa;
++extern int32 g_puchiLlamadaIopHilo;
++bool g_puchiSaltarEsperasIop = true;
++std::atomic<uint32> g_puchiEsperasIop(0);
++static uint64 g_puchiCiclosIop = 0;
++static uint64 g_puchiUltimaLectura = 0;
++static uint32 g_puchiSondeoRa = 0;
++static int32 g_puchiSondeoHilo = -1;
++static uint32 g_puchiSondeoVeces = 0;
++
++static bool PuchiEsperaIop(int ejecutados)
++{
++	g_puchiCiclosIop += ejecutados;
++	if(g_puchiLlamadaIop == 2)
++	{
++		g_puchiSondeoVeces = 0;
++		return false;
++	}
++	if(g_puchiLlamadaIop != 1) return false;
++	uint64 hueco = g_puchiCiclosIop - g_puchiUltimaLectura;
++	g_puchiUltimaLectura = g_puchiCiclosIop;
++	if((g_puchiLlamadaIopRa == g_puchiSondeoRa) && (g_puchiLlamadaIopHilo == g_puchiSondeoHilo) && (hueco < 200))
++	{
++		g_puchiSondeoVeces++;
++	}
++	else
++	{
++		g_puchiSondeoRa = g_puchiLlamadaIopRa;
++		g_puchiSondeoHilo = g_puchiLlamadaIopHilo;
++		g_puchiSondeoVeces = 1;
++	}
++	if(!g_puchiSaltarEsperasIop || (g_puchiSondeoVeces < 8)) return false;
++	g_puchiEsperasIop++;
++	return true;
++}
++#endif
++
+ void CPS2VM::UpdateIop()
+ {
+ #ifdef PROFILE
+@@ -753,7 +908,19 @@ void CPS2VM::UpdateIop()
  
  	while(m_iopExecutionTicks > 0)
  	{
 +		PUCHI_CRONO(2);
++#ifdef __EMSCRIPTEN__
++		g_puchiLlamadaIop = 0;
++#endif
  		int executed = m_iop->ExecuteCpu(m_singleStepIop ? 1 : m_iopExecutionTicks);
++#ifdef __EMSCRIPTEN__
++		if(PuchiEsperaIop(executed))
++		{
++			m_cpuUtilisation.iopIdleTicks += (m_iopExecutionTicks - executed);
++			executed = m_iopExecutionTicks;
++		}
++		else
++#endif
  		if(m_iop->IsCpuIdle())
  		{
-@@ -773,6 +883,7 @@ void CPS2VM::UpdateIop()
+ 			m_cpuUtilisation.iopIdleTicks += (m_iopExecutionTicks - executed);
+@@ -773,6 +940,7 @@ void CPS2VM::UpdateIop()
  
  void CPS2VM::UpdateSpu()
  {
@@ -2836,7 +2902,7 @@ index 72e80fc..c99b783 100644
  	return result;
  }
 diff --git a/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp b/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp
-index 7eb9460..005cf0a 100644
+index 7eb9460..58222a6 100644
 --- a/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp
 +++ b/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp
 @@ -21,6 +21,34 @@
@@ -3007,7 +3073,7 @@ index 7eb9460..005cf0a 100644
  	m_fragmentParams.texA0 = static_cast<float>(texA.nTA0) / 255.f;
  	m_fragmentParams.texA1 = static_cast<float>(texA.nTA1) / 255.f;
  	m_validGlState &= ~GLSTATE_FRAGMENT_PARAMS;
-@@ -1718,10 +1805,223 @@ void CGSH_OpenGL::FlushVertexBuffer()
+@@ -1718,10 +1805,228 @@ void CGSH_OpenGL::FlushVertexBuffer()
  		m_renderState.shaderHandle = *shader;
  		m_validGlState &= ~GLSTATE_PROGRAM;
  	}
@@ -3139,7 +3205,12 @@ index 7eb9460..005cf0a 100644
 +	glReadPixels(x0 * escala, y0 * escala, ancho * escala, alto * escala, GL_RGBA, GL_UNSIGNED_BYTE, pixeles.data());
 +	//Si no se ha podido leer, mejor no escribir nada (quedan marcadas: se volverá a intentar)
 +	if(glGetError() != GL_NO_ERROR) return;
-+	auto pixel = [&](uint32 x, uint32 y) { return pixeles[((x - x0) * escala) + ((y - y0) * escala * ancho * escala)]; };
++	//PuchiEmulator (v0.69.0): en el framebuffer, el alfa va al doble (0x80 es 255; finalAlpha y CopyToFb). A la memoria
++	//vuelve el de la consola: un 0x40 dibujado se leía como 0x80 en la textura y en el bit de alfa de 16 bits
++	auto pixel = [&](uint32 x, uint32 y) {
++		uint32 p = pixeles[((x - x0) * escala) + ((y - y0) * escala * ancho * escala)];
++		return (p & 0x00FFFFFF) | ((((p >> 24) + 1) >> 1) << 24);
++	};
 +	auto a16 = [](uint32 p) {
 +		return static_cast<uint16>(((p >> 3) & 0x1F) | (((p >> 11) & 0x1F) << 5) | (((p >> 19) & 0x1F) << 10) | ((p & 0x80000000) ? 0x8000 : 0));
 +	};
@@ -3231,7 +3302,7 @@ index 7eb9460..005cf0a 100644
  void CGSH_OpenGL::DoRenderPass()
  {
  	if((m_validGlState & GLSTATE_VERTEX_PARAMS) == 0)
-@@ -1816,10 +2116,43 @@ void CGSH_OpenGL::DoRenderPass()
+@@ -1816,10 +2121,43 @@ void CGSH_OpenGL::DoRenderPass()
  	glBindBufferBase(GL_UNIFORM_BUFFER, 1, m_fragmentParamsBuffer);
  
  	glBindBuffer(GL_ARRAY_BUFFER, m_primBuffer);
@@ -3275,7 +3346,7 @@ index 7eb9460..005cf0a 100644
  	GLenum primitiveMode = GL_NONE;
  	switch(m_primitiveType)
  	{
-@@ -1841,7 +2174,7 @@ void CGSH_OpenGL::DoRenderPass()
+@@ -1841,7 +2179,7 @@ void CGSH_OpenGL::DoRenderPass()
  		break;
  	}
  
@@ -3284,7 +3355,7 @@ index 7eb9460..005cf0a 100644
  
  	m_drawCallCount++;
  }
-@@ -2105,6 +2438,48 @@ void CGSH_OpenGL::VertexKick(uint8 nRegister, uint64 nValue)
+@@ -2105,6 +2443,48 @@ void CGSH_OpenGL::VertexKick(uint8 nRegister, uint64 nValue)
  
  void CGSH_OpenGL::ProcessHostToLocalTransfer()
  {
@@ -3333,7 +3404,7 @@ index 7eb9460..005cf0a 100644
  	if(m_trxCtx.nDirty)
  	{
  		FlushVertexBuffer();
-@@ -2128,8 +2503,197 @@ void CGSH_OpenGL::ProcessHostToLocalTransfer()
+@@ -2128,8 +2508,197 @@ void CGSH_OpenGL::ProcessHostToLocalTransfer()
  	}
  }
  
@@ -3531,7 +3602,20 @@ index 7eb9460..005cf0a 100644
  	//This is constrained to work only with ps2autotest, will be unconstrained later
  
  	auto bltBuf = make_convertible<BITBLTBUF>(m_nReg[GS_REG_BITBLTBUF]);
-@@ -2449,6 +3013,7 @@ CGSH_OpenGL::CFramebuffer::CFramebuffer(uint32 basePtr, uint32 width, uint32 hei
+@@ -2240,7 +2809,12 @@ void CGSH_OpenGL::ProcessLocalToLocalTransfer()
+ 				for(uint32 x = 0; x < trxReg.nRRW; x++)
+ 				{
+ 					auto pixel = imgbuffer.GetPixel(x, y);
++#ifdef __EMSCRIPTEN__
++					//PuchiEmulator (v0.69.0): el alfa del framebuffer va al doble (ver PuchiLeerFramebuffer)
++					indexor.SetPixel(trxPos.nDSAX + x, trxPos.nDSAY + y, MakeColor(pixel.r, pixel.g, pixel.b, (pixel.a + 1) >> 1));
++#else
+ 					indexor.SetPixel(trxPos.nDSAX + x, trxPos.nDSAY + y, MakeColor(pixel.r, pixel.g, pixel.b, pixel.a));
++#endif
+ 				}
+ 			}
+ 		}
+@@ -2449,6 +3023,7 @@ CGSH_OpenGL::CFramebuffer::CFramebuffer(uint32 basePtr, uint32 width, uint32 hei
      , m_psm(psm)
  {
  	m_cachedArea.SetArea(psm, basePtr, width, height);
@@ -3613,7 +3697,7 @@ index 290deb7..5292652 100644
  
  	VERTEX m_VtxBuffer[3];
 diff --git a/Source/gs/GSH_OpenGL/GSH_OpenGL_Shader.cpp b/Source/gs/GSH_OpenGL/GSH_OpenGL_Shader.cpp
-index 3f37572..5affe63 100644
+index 3f37572..133d94d 100644
 --- a/Source/gs/GSH_OpenGL/GSH_OpenGL_Shader.cpp
 +++ b/Source/gs/GSH_OpenGL/GSH_OpenGL_Shader.cpp
 @@ -176,6 +176,14 @@ Framework::OpenGl::CShader CGSH_OpenGL::GenerateFragmentShader(const SHADERCAPS&
@@ -3631,21 +3715,24 @@ index 3f37572..5affe63 100644
  
  	shaderBuilder << "layout(std140) uniform FragmentParams" << std::endl;
  	shaderBuilder << "{" << std::endl;
-@@ -237,6 +245,21 @@ Framework::OpenGl::CShader CGSH_OpenGL::GenerateFragmentShader(const SHADERCAPS&
+@@ -237,6 +245,24 @@ Framework::OpenGl::CShader CGSH_OpenGL::GenerateFragmentShader(const SHADERCAPS&
  			break;
  		}
  	}
 +#ifdef __EMSCRIPTEN__
 +	else if(caps.hasDestAlphaTest)
 +	{
++		//PuchiEmulator (v0.69.0): sin framebuffer fetch, el alfa se guarda al doble (0x80 es 1,0; abajo, finalAlpha), y
++		//también lo copiado de la memoria (CopyToFb): el bit 7 del alfa de la consola es 1,0. Con 0,5, el alfa 0x40
++		//(guardado como 128) contaba como bit puesto: el halo gris de la sombra de Shin Megami Tensei
 +		shaderBuilder << "	float puchiDestinoA = texelFetch(g_puchiDestino, ivec2(gl_FragCoord.xy), 0).a;" << std::endl;
 +		switch(caps.destAlphaTestRef)
 +		{
 +		case 0:
-+			shaderBuilder << "	if(puchiDestinoA >= 0.5) discard;" << std::endl;
++			shaderBuilder << "	if(puchiDestinoA >= 0.998) discard;" << std::endl;
 +			break;
 +		case 1:
-+			shaderBuilder << "	if(puchiDestinoA < 0.5) discard;" << std::endl;
++			shaderBuilder << "	if(puchiDestinoA < 0.998) discard;" << std::endl;
 +			break;
 +		}
 +	}
@@ -3653,6 +3740,18 @@ index 3f37572..5affe63 100644
  
  	shaderBuilder << "	highp vec3 texCoord = v_texCoord;" << std::endl;
  	shaderBuilder << "	texCoord.st /= texCoord.p;" << std::endl;
+@@ -740,6 +766,11 @@ Framework::OpenGl::ProgramPtr CGSH_OpenGL::GenerateCopyToFbProgram()
+ 		shaderBuilder << "void main()" << std::endl;
+ 		shaderBuilder << "{" << std::endl;
+ 		shaderBuilder << "	fragColor = texture(g_texture, v_texCoord);" << std::endl;
++#ifdef __EMSCRIPTEN__
++		//PuchiEmulator (v0.69.0): en el framebuffer, el alfa va al doble, como lo dibujado (finalAlpha). Copiado tal
++		//cual, el 0x80 de la memoria valía 0,5 al mezclar con el alfa de destino y en la prueba de alfa de destino
++		shaderBuilder << "	fragColor.a = min(fragColor.a * 2.0, 1.0);" << std::endl;
++#endif
+ 		shaderBuilder << "}" << std::endl;
+ 
+ 		pixelShader.SetSource(shaderBuilder.str().c_str());
 diff --git a/Source/gs/GSH_OpenGL/GSH_OpenGL_Texture.cpp b/Source/gs/GSH_OpenGL/GSH_OpenGL_Texture.cpp
 index 01a1217..24c3fb9 100644
 --- a/Source/gs/GSH_OpenGL/GSH_OpenGL_Texture.cpp
@@ -3962,6 +4061,57 @@ index 66bfe59..c8f693d 100644
  	bool TransferWriteHandlerPSMT8H(const void*, uint32);
  	template <uint32, uint32>
  	bool TransferWriteHandlerPSMT4H(const void*, uint32);
+diff --git a/Source/iop/IopBios.cpp b/Source/iop/IopBios.cpp
+index e6b722a..9e70c64 100644
+--- a/Source/iop/IopBios.cpp
++++ b/Source/iop/IopBios.cpp
+@@ -3258,6 +3258,12 @@ uint32 CIopBios::AssembleVblankHandler(CMIPSAssembler& assembler)
+ 	return address;
+ }
+ 
++#ifdef __EMSCRIPTEN__
++uint32 g_puchiLlamadaIop = 0;
++uint32 g_puchiLlamadaIopRa = 0;
++int32 g_puchiLlamadaIopHilo = 0;
++#endif
++
+ void CIopBios::HandleException()
+ {
+ 	assert(m_cpu.m_State.nHasException == MIPS_EXCEPTION_SYSCALL);
+@@ -3274,6 +3280,9 @@ void CIopBios::HandleException()
+ 	uint32 callInstruction = memory[0];
+ 	if(callInstruction == 0x0000000C)
+ 	{
++#ifdef __EMSCRIPTEN__
++		g_puchiLlamadaIop = 2;
++#endif
+ 		switch(m_cpu.m_State.nGPR[CMIPS::V0].nV0)
+ 		{
+ 		case SYSCALL_EXITTHREAD:
+@@ -3331,6 +3340,23 @@ void CIopBios::HandleException()
+ 			                         m_cpu.m_State.nPC, std::string(moduleName).c_str(), functionId);
+ #endif
+ 		}
++#ifdef __EMSCRIPTEN__
++		//PuchiEmulator (v0.69.0): para reconocer las esperas que preguntan la hora sin parar (Manhunt 2), en
++		//CPS2VM::UpdateIop. 1, lectura de la hora (GetSystemTime y GetSystemTimeLow); 0, conversiones de la hora
++		//(USec2SysClock y SysClock2USec), que no cuentan; 2, cualquier otra
++		if(moduleName == "thbase")
++		{
++			bool lectura = (functionId == 34) || (functionId == 43);
++			bool conversion = (functionId == 39) || (functionId == 40);
++			g_puchiLlamadaIop = lectura ? 1 : (conversion ? 0 : 2);
++		}
++		else
++		{
++			g_puchiLlamadaIop = 2;
++		}
++		g_puchiLlamadaIopRa = m_cpu.m_State.nGPR[CMIPS::RA].nV0;
++		g_puchiLlamadaIopHilo = GetCurrentThreadIdRaw();
++#endif
+ 	}
+ 
+ 	CheckReschedule();
 diff --git a/Source/iop/Iop_Cdvdfsv.cpp b/Source/iop/Iop_Cdvdfsv.cpp
 index 57aa2db..a3c85f5 100644
 --- a/Source/iop/Iop_Cdvdfsv.cpp

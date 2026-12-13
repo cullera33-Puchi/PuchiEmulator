@@ -372,6 +372,8 @@ export class NucleoPlay implements NucleoMotor {
       llamadaMasUsada: '0x' + (l(1) >>> 0).toString(16),
       vecesMasUsada: Math.round((l(2) >>> 0) / f),
       llamadasSeguidas: Math.round((l(3) >>> 0) / f),
+      // Porciones del IOP dadas por pasadas en una espera que pregunta la hora (v0.69.0)
+      esperasIop: Math.round((l(4) >>> 0) / f),
     }
   }
 
@@ -556,6 +558,11 @@ export class NucleoPlay implements NucleoMotor {
     m._ps2_ajuste(4, dibujado ? 1 : 0)
     // Juntar el código más usado (v0.62.0), antes de arrancar: lo traducido antes no se junta
     m._ps2_ajuste(5, opciones['play-lotes'] === 'no' ? 0 : 1)
+    // En pruebas (v0.69.0): lotes del IOP y tabla común de los lotes, apagados desde la v0.67.1 por los cierres de
+    // Safari, para encenderlos de uno en uno; y saltar las esperas del IOP que preguntan la hora (Manhunt 2)
+    m._ps2_ajuste(7, opciones['play-lotes-iop'] === 'si' ? 1 : 0)
+    m._ps2_ajuste(8, opciones['play-tabla-comun'] === 'si' ? 1 : 0)
+    m._ps2_ajuste(11, opciones['play-esperas-iop'] === 'no' ? 0 : 1)
     const n = new NucleoPlay(m, lienzo, opciones['play-filtro-gl'] !== 'no', hilos)
     n.dibujadoActivo = dibujado
     return n

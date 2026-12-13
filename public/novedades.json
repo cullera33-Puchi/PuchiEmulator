@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.69.0",
+    "fecha": "13/12/2026",
+    "cambios": [
+      "PS2: quitado el halo gris detrás del protagonista de Shin Megami Tensei.",
+      "PS2: el IOP ya no gasta tiempo en las esperas que preguntan la hora sin parar. En Manhunt 2 se ahorran unos 10 ms por imagen.",
+      "Nuevos ajustes de PS2 en Pantalla: «Saltar las esperas del IOP» y, en pruebas y apagados, las dos mejoras que cerraban Safari en la 0.67.0.",
+      "Si te animas, enciende las de prueba de una en una en Manhunt 2 y dime si la app se cierra con alguna."
+    ]
+  },
+  {
     "version": "0.68.0",
     "fecha": "13/12/2026",
     "cambios": [

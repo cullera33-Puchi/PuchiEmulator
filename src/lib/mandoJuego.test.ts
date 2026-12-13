@@ -146,8 +146,10 @@ describe('claveImagen (v0.51.2)', () => {
 
 describe('ajustes de emulación de PlayStation 2 (v0.59.4)', () => {
   it('por defecto, redondeo como la consola y filtro de WebGL; la geometría, solo si se pide y con el redondeo puesto', () => {
-    expect(opcionesPs2(POR_DEFECTO)).toEqual({ 'play-hilos': 'si', 'play-redondeo': 'si', 'play-redondeo-vu': 'no', 'play-filtro-gl': 'si', 'play-dibujado': 'si', 'play-lotes': 'si' })
-    expect(opcionesPs2({ redondeoPs2: true, redondeoVuPs2: true, filtroGlPs2: false, dosHilosPs2: false, dibujadoPs2: false, lotesPs2: false })).toEqual({ 'play-hilos': 'no', 'play-redondeo': 'si', 'play-redondeo-vu': 'si', 'play-filtro-gl': 'no', 'play-dibujado': 'no', 'play-lotes': 'no' })
+    expect(opcionesPs2(POR_DEFECTO)).toEqual({ 'play-hilos': 'si', 'play-redondeo': 'si', 'play-redondeo-vu': 'no', 'play-filtro-gl': 'si', 'play-dibujado': 'si', 'play-lotes': 'si', 'play-esperas-iop': 'si', 'play-lotes-iop': 'no', 'play-tabla-comun': 'no' })
+    expect(opcionesPs2({ redondeoPs2: true, redondeoVuPs2: true, filtroGlPs2: false, dosHilosPs2: false, dibujadoPs2: false, lotesPs2: false })).toEqual({ 'play-hilos': 'no', 'play-redondeo': 'si', 'play-redondeo-vu': 'si', 'play-filtro-gl': 'no', 'play-dibujado': 'no', 'play-lotes': 'no', 'play-esperas-iop': 'si', 'play-lotes-iop': 'no', 'play-tabla-comun': 'no' })
+    // v0.69.0: lo que está en pruebas solo se enciende a mano, y las esperas del IOP se pueden quitar
+    expect(opcionesPs2({ esperasIopPs2: false, lotesIopPs2: true, tablaComunPs2: true })).toMatchObject({ 'play-esperas-iop': 'no', 'play-lotes-iop': 'si', 'play-tabla-comun': 'si' })
     expect(opcionesPs2({ redondeoPs2: false, redondeoVuPs2: true, filtroGlPs2: true, dosHilosPs2: true, dibujadoPs2: true })['play-redondeo-vu']).toBe('no')
     expect(opcionesPs2({ redondeoPs2: true, redondeoVuPs2: false, filtroGlPs2: true, dosHilosPs2: true, dibujadoPs2: true })['play-dibujado']).toBe('si')
   })
