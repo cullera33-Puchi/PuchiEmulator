@@ -80,6 +80,11 @@ export interface Ajustes {
    */
   dibujadoPs2: boolean
   /**
+   * PlayStation 2 (v0.62.0): juntar en un solo módulo el código del procesador que más se usa, para que pase
+   * de un trozo a otro sin volver al bucle de Play!. Al volver a abrir el juego
+   */
+  lotesPs2: boolean
+  /**
    * v0.51.6: el dibujo rápido deja de ser el de por defecto (en algunos juegos no se ve nada o el núcleo
    * falla). Sin esta marca, lo guardado se pasa una vez a «completo»
    */
@@ -190,6 +195,7 @@ export const POR_DEFECTO: Ajustes = {
   filtroGlPs2: true,
   dosHilosPs2: true,
   dibujadoPs2: true,
+  lotesPs2: true,
   mandoFisico: { porEtiqueta: false, ocultarBotones: true },
   filtro: 'ninguno',
   intensidadFiltro: 'media',

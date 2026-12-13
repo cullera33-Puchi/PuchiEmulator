@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.62.0",
+    "fecha": "13/12/2026",
+    "cambios": [
+      "PlayStation 2: el procesador de la consola va más rápido. La app junta el código del juego que más se usa para que pase de un trozo a otro sin pararse. En mis pruebas, entre 1,5 y 2 veces más rápido.",
+      "Puede haber un tirón breve la primera vez que se junta el código de una zona nueva del juego.",
+      "Está en el menú del juego, Pantalla, «Juntar el código más usado», activado. Si un juego falla con él, quítalo y vuelve a entrar.",
+      "Prueba Los Simpson y Half-Life y mándame el registro de cada uno."
+    ]
+  },
+  {
     "version": "0.61.0",
     "fecha": "13/12/2026",
     "cambios": [

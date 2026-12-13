@@ -174,6 +174,18 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 	if(clave == 2) g_puchiRedondeoCero = valor != 0;
 	// También en los microprogramas de la VU0 y la VU1 (v0.59.4, prueba)
 	if(clave == 3) g_puchiRedondeoVu = valor != 0;
+	// Juntar el código del EE más usado en lotes (v0.62.0); antes de arrancar
+	if(clave == 5) g_puchiLotes = valor != 0;
+}
+
+// Lotes de código del EE (v0.62.0, los hace el parche en EeExecutor.cpp): 0, lotes hechos desde el arranque;
+// 1, bloques que están ahora en lotes; 2, microsegundos que han costado
+extern uint32 g_puchiLotesHechos;
+extern uint32 g_puchiBloquesEnLotes;
+extern uint32 g_puchiUsLotes;
+extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_lotes(int cual)
+{
+	return cual == 0 ? g_puchiLotesHechos : cual == 1 ? g_puchiBloquesEnLotes : g_puchiUsLotes;
 }
 
 extern "C" uint32 LWL_Proxy(uint32, uint32, CMIPS*);

@@ -3781,7 +3781,7 @@ test('PlayStation 2 en la app: código reescrito, redondeo como la consola, dibu
   // Código que el juego reescribe (v0.58.3): se vuelve a traducir y el centro sale verde
   await abrir('prueba-ps2-codigo')
   await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
-  expect(await abierto()).toContain('"play-redondeo":"si","play-redondeo-vu":"no","play-filtro-gl":"si","play-dibujado":"si"}')
+  expect(await abierto()).toContain('"play-redondeo":"si","play-redondeo-vu":"no","play-filtro-gl":"si","play-dibujado":"si","play-lotes":"si"}')
   await salir()
   // Con los dibujos repetidos saltados (por defecto): 1.500 dibujos por imagen y los lotes con textura se ven bien
   for (const n of ['prueba-ps2-carga', 'prueba-ps2-texturas']) {
@@ -3838,6 +3838,31 @@ test('PlayStation 2 en la app: código reescrito, redondeo como la consola, dibu
   expect(registro).not.toContain('El emulador ha fallado')
 })
 
+test('PlayStation 2: el código más usado se junta en lotes, y si el juego lo reescribe se usa el nuevo (v0.62.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(150_000)
+  await page.goto('/')
+  const rendimiento = () =>
+    page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Rendimiento').pop()?.x ?? '')
+  await selector(page).setInputFiles(rom('prueba-ps2-lote.iso'))
+  await entrar(page, 'PlayStation 2')
+  await page.getByRole('button', { name: /^prueba-ps2-lote, PlayStation 2/ }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
+  // A los 10 s: la función que se llama 100 veces por imagen ya está en un lote, y aún no se ha reescrito
+  await expect.poll(rendimiento, { timeout: 25_000 }).toContain('"bloquesLotes":')
+  const r = JSON.parse(await rendimiento())
+  expect(r.detalle.bloquesLotes).toBeGreaterThan(0)
+  expect(r.detalle.lotes).toBeGreaterThan(0)
+  expect(await tono(page)).toBe('verde')
+  // El disco la reescribe a las 900 imágenes con el procesador y a las 960 por DMA: se espera a que pasen
+  const segundos = Math.max(0, (1060 - r.juegoSeg * r.segundos) / Math.max(r.juegoSeg, 1)) + 2
+  await page.waitForTimeout(Math.min(segundos, 60) * 1000)
+  expect(await tono(page)).toBe('verde')
+  const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
+  expect(registro).not.toContain('El emulador ha fallado')
+})
+
 test('PlayStation 2: lo dibujado que se usa como textura con otro ancho se copia a la memoria; sin copiarlo, sale negro (v0.60.0)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
   test.setTimeout(180_000)
@@ -3869,6 +3894,8 @@ test('PlayStation 2: lo dibujado que se usa como textura con otro ancho se copia
   // Bloques de código que ejecuta el procesador por fotograma y ciclos por bloque (v0.61.0)
   expect(r.detalle.bloquesFotograma).toBeGreaterThan(0)
   expect(r.detalle.ciclosBloque).toBeGreaterThan(0)
+  // El código más usado, junto en lotes (v0.62.0)
+  expect(r.detalle.bloquesLotes).toBeGreaterThan(0)
   // Capturar fotograma (v0.61.0): el volcado de la GS, para reproducirlo fuera; se guarda con un toque
   await page.getByRole('button', { name: 'Menú' }).click()
   const descarga = page.waitForEvent('download', { timeout: 30_000 })

@@ -1,5 +1,15 @@
 # Cambios
 
+## 0.62.0 (13/12/2026)
+
+Petición del usuario: acelerar el procesador de la consola para Los Simpson (en su registro de la v0.60.0, el procesador necesita de 36 a 43 ms por fotograma con 20 de margen). Medido aquí con programas de prueba propios: cada bloque traducido por Play! es un módulo de WebAssembly aparte, y con muchos bloques distintos el salto de uno a otro pesa más que el código (con el motor de Safari en Linux, de 16 ns por bloque con pocos bloques a 52 con 1.000 y 346 con 3.000).
+
+- Lotes de código del EE: los bloques que más se usan se juntan en un solo módulo, donde cada bloque salta al siguiente con `return_call` sin volver al bucle de Play!. Cada función del lote mira al empezar si su bloque sigue puesto (código reescrito, reinicio) y, si no, vuelve al bucle. El lote abierto se rehace con los bloques nuevos hasta 3.072. Todos los módulos usan la misma tabla de tipos de función para poder copiar el cuerpo de un bloque al lote. Detalle en `nucleos/README.md`.
+- Medido con los programas de prueba: con el motor de Safari, un bucle corto pasa del 122 al 264 % de la velocidad de la consola, 1.000 bloques del 36 al 52 % y 3.000 del 11 al 18 %; con el de Chromium, 500 bloques del 15 al 162 % y 1.000 del 4 al 138 %. Encadenar los bloques sueltos con llamadas de cola entre módulos se probó y se descartó: con 100 bloques o más iba peor que el bucle.
+- Ajuste por juego «Juntar el código más usado» (menú del juego, Pantalla), activado (`lotesPs2`, `play-lotes`, `ps2_ajuste(5, …)`). Sin llamadas de cola en el navegador, se deja de juntar solo. «Rendimiento» lleva `lotes`, `bloquesLotes` y `msLotes`.
+- Disco de prueba propio `prueba-ps2-lote.iso`: una función que se llama 100 veces por imagen entra en un lote y después se reescribe con el procesador y por DMA; con la traducción vieja, el cuadrado sale rojo.
+- Núcleos de PS2 recompilados (uno y dos hilos). Pruebas: de navegador, el disco de lotes (en un lote a los 10 s y verde tras reescribirse), los lotes en el disco de dibujo y las opciones con `play-lotes`; unitarias, las opciones por juego.
+
 ## 0.61.0 (13/12/2026)
 
 Petición del usuario: «Capturar fotograma», para estudiar aquí el suelo de color liso y las franjas de Kingdom Hearts y la sombra de Rayman 2, y acelerar el procesador de la consola para Los Simpson. Además, Half-Life «suena un poco metálico y rasca»: en su registro de la v0.60.1, 12 cortes de sonido en 20 s, la cola de sonido a 86 a 91 ms y sonido en solo unas 10 tandas por segundo.

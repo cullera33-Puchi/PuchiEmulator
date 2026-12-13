@@ -136,6 +136,11 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
             </div>
             <div className="separador" />
             <div className="fila justify-between">
+              <span>{juego ? 'Juntar el código más usado' : 'PS2: juntar el código más usado'}</span>
+              <Interruptor etiqueta="Juntar el código más usado" activo={a.lotesPs2 !== false} alCambiar={(v) => cambiar({ lotesPs2: v })} />
+            </div>
+            <div className="separador" />
+            <div className="fila justify-between">
               <span>{juego ? 'Saltar dibujos repetidos' : 'PS2: saltar dibujos repetidos'}</span>
               <Interruptor etiqueta="Saltar dibujos repetidos" activo={a.filtroGlPs2 !== false} alCambiar={(v) => cambiar({ filtroGlPs2: v })} />
             </div>

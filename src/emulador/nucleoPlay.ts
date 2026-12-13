@@ -44,6 +44,8 @@ interface ModuloPlay {
   _ps2_mando(mascara: number, lx: number, ly: number, rx: number, ry: number): void
   _ps2_audio_copiar(destino: number, max: number): number
   _ps2_ejecutados(): number
+  /** Lotes de código (v0.62.0): 0, lotes hechos; 1, bloques en lotes; 2, microsegundos que han costado */
+  _ps2_lotes?(cual: number): number
   _ps2_frecuencia(): number
   _ps2_hz(): number
   _ps2_presentadas(): number
@@ -279,6 +281,8 @@ export class NucleoPlay implements NucleoMotor {
   private bloquesAntes = 0
   private usBloquesAntes = 0
   private ejecutadosAntes = 0
+  private lotesAntes = 0
+  private usLotesAntes = 0
   /**
    * Copiar lo dibujado a la memoria (v0.60.0): lo que cuesta y lo que tarda cada fotograma, para apagarlo
    * si por su culpa el juego no llega a su velocidad (ver VENTANA_DIBUJADO)
@@ -360,6 +364,12 @@ export class NucleoPlay implements NucleoMotor {
     const usNuevos = (usBloques - this.usBloquesAntes) >>> 0
     this.bloquesAntes = bloques
     this.usBloquesAntes = usBloques
+    const lotes = this.m._ps2_lotes?.(0) ?? 0
+    const usLotes = (this.m._ps2_lotes?.(2) ?? 0) >>> 0
+    const nuevosLotes = lotes - this.lotesAntes
+    const msLotes = Math.round(((usLotes - this.usLotesAntes) >>> 0) / 1000)
+    this.lotesAntes = lotes
+    this.usLotesAntes = usLotes
     const ejecutados = this.m._ps2_ejecutados() >>> 0
     const nEjecutados = (ejecutados - this.ejecutadosAntes) >>> 0
     this.ejecutadosAntes = ejecutados
@@ -379,6 +389,10 @@ export class NucleoPlay implements NucleoMotor {
       // con bloques cortos, el salto de uno a otro pesa más que el propio código
       bloquesFotograma: Math.round(nEjecutados / f),
       ciclosBloque: nEjecutados ? Math.round(Math.max(ee - eeLibre, 0) / nEjecutados) : 0,
+      // Lotes (v0.62.0): los hechos en esta medida, los bloques que hay en lotes y lo que han costado
+      lotes: nuevosLotes,
+      bloquesLotes: this.m._ps2_lotes?.(1) ?? 0,
+      msLotes,
       discoKb: c.discoKb,
       // Llamadas a WebGL que se ha ahorrado el filtro, por fotograma
       glEvitadas: Math.round((this.saltadas() - saltadasAntes) / f),
@@ -439,6 +453,8 @@ export class NucleoPlay implements NucleoMotor {
     m._ps2_ajuste(3, opciones['play-redondeo-vu'] === 'si' ? 1 : 0)
     const dibujado = opciones['play-dibujado'] !== 'no'
     m._ps2_ajuste(4, dibujado ? 1 : 0)
+    // Juntar el código más usado (v0.62.0), antes de arrancar: lo traducido antes no se junta
+    m._ps2_ajuste(5, opciones['play-lotes'] === 'no' ? 0 : 1)
     const n = new NucleoPlay(m, lienzo, opciones['play-filtro-gl'] !== 'no', hilos)
     n.dibujadoActivo = dibujado
     return n

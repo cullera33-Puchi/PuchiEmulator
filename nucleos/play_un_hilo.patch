@@ -1,13 +1,16 @@
 diff --git a/Source/BasicBlock.cpp b/Source/BasicBlock.cpp
-index 4c460e6..51414e1 100644
+index 4c460e6..a062324 100644
 --- a/Source/BasicBlock.cpp
 +++ b/Source/BasicBlock.cpp
-@@ -3,6 +3,13 @@
+@@ -3,6 +3,16 @@
  #include "offsetof_def.h"
  #include "MipsJitter.h"
  #include "Jitter_CodeGenFactory.h"
 +#ifdef __EMSCRIPTEN__
 +#include "Jitter_CodeGen_Wasm.h"
++#include <emscripten.h>
++#include <memory>
++#include <vector>
 +//PuchiEmulator (v0.59.2): redondeo hacia cero en el código del EE; la página de prueba lo puede quitar
 +bool g_puchiRedondeoCero = true;
 +//PuchiEmulator (v0.59.4): también en los microprogramas de la VU0 y la VU1 (prueba, apagado)
@@ -16,7 +19,52 @@ index 4c460e6..51414e1 100644
  
  #if defined(AOT_BUILD_CACHE) || defined(AOT_USE_CACHE)
  #define AOT_ENABLED
-@@ -93,6 +100,9 @@ void CBasicBlock::Compile()
+@@ -74,6 +84,44 @@ void CBasicBlock::SetAotBlockOutputStream(Framework::CStdStream* outputStream)
+ 
+ #endif
+ 
++#ifdef __EMSCRIPTEN__
++bool g_puchiLotes = false;
++
++EM_JS_DEPS(PuchiLotesBloque, "$removeFunction");
++EM_JS(void, PuchiSoltarFuncion, (int id), {
++	removeFunction(id);
++});
++
++uint32* PuchiNuevaMarca()
++{
++	static std::vector<std::unique_ptr<uint32[]>> trozos;
++	static uint32 usadas = 0;
++	static constexpr uint32 TROZO = 0x10000;
++	if(trozos.empty() || usadas == TROZO)
++	{
++		trozos.push_back(std::make_unique<uint32[]>(TROZO));
++		usadas = 0;
++	}
++	auto marca = &trozos.back()[usadas++];
++	*marca = 0;
++	return marca;
++}
++
++//Solo los bloques del EE (el procesador principal): el IOP y las unidades vectoriales siguen como siempre
++bool CBasicBlock::PuchiEnlazable() const
++{
++	return g_puchiLotes && (m_category == BLOCK_CATEGORY_PS2_EE) && !IsEmpty();
++}
++#endif
++
++CBasicBlock::~CBasicBlock()
++{
++#ifdef __EMSCRIPTEN__
++	if(m_puchiVigente) *m_puchiVigente = 0;
++	if(m_puchiNivel2) PuchiSoltarFuncion(m_puchiNivel2);
++#endif
++}
++
+ void CBasicBlock::Compile()
+ {
+ #ifndef AOT_USE_CACHE
+@@ -93,9 +141,28 @@ void CBasicBlock::Compile()
  
  		jitter->GetCodeGen()->SetExternalSymbolReferencedHandler([&](auto symbol, auto offset, auto refType) { this->HandleExternalFunctionReference(symbol, offset, refType); });
  		jitter->SetStream(&stream);
@@ -26,11 +74,138 @@ index 4c460e6..51414e1 100644
  		jitter->Begin();
  		CompileRange(jitter);
  		jitter->End();
++#ifdef __EMSCRIPTEN__
++		//Lotes (v0.62.0): el cuerpo de la función, para juntarlo después con otros
++		if(PuchiEnlazable())
++		{
++			auto codeGen = static_cast<Jitter::CCodeGen_Wasm*>(jitter->GetCodeGen());
++			if(!codeGen->PuchiTipoExtra())
++			{
++				const auto& funcion = codeGen->PuchiUltimaFuncion();
++				m_puchiCuerpo = funcion.code;
++				m_puchiLocales[0] = funcion.localI32Count;
++				m_puchiLocales[1] = funcion.localI64Count;
++				m_puchiLocales[2] = funcion.localF32Count;
++				m_puchiLocales[3] = funcion.localV128Count;
++			}
++		}
++#endif
+ 	}
+ 
+ 	m_function = CMemoryFunction(stream.GetBuffer(), stream.GetSize());
+@@ -297,14 +364,20 @@ void CBasicBlock::CompileEpilog(CMipsJitter* jitter, bool loopsOnItself)
+ 		}
+ 		else
+ 		{
+-#if !defined(AOT_BUILD_CACHE) && !defined(__EMSCRIPTEN__)
+-			jitter->PushRel(offsetof(CMIPS, m_State.nHasException));
+-			jitter->PushCst(0);
+-			jitter->BeginIf(Jitter::CONDITION_EQ);
++#if !defined(AOT_BUILD_CACHE)
++#ifdef __EMSCRIPTEN__
++			//Lotes (v0.62.0): el hueco del salto (nops hasta que el bloque entra en un lote)
++			if(PuchiEnlazable())
++#endif
+ 			{
+-				jitter->JumpToDynamic(reinterpret_cast<void*>(&BranchBlockTrampoline));
++				jitter->PushRel(offsetof(CMIPS, m_State.nHasException));
++				jitter->PushCst(0);
++				jitter->BeginIf(Jitter::CONDITION_EQ);
++				{
++					jitter->JumpToDynamic(reinterpret_cast<void*>(&BranchBlockTrampoline));
++				}
++				jitter->EndIf();
+ 			}
+-			jitter->EndIf();
+ #endif
+ 		}
+ 	}
+@@ -315,14 +388,19 @@ void CBasicBlock::CompileEpilog(CMipsJitter* jitter, bool loopsOnItself)
+ 		jitter->Add();
+ 		jitter->PullRel(offsetof(CMIPS, m_State.nPC));
+ 
+-#if !defined(AOT_BUILD_CACHE) && !defined(__EMSCRIPTEN__)
+-		jitter->PushRel(offsetof(CMIPS, m_State.nHasException));
+-		jitter->PushCst(0);
+-		jitter->BeginIf(Jitter::CONDITION_EQ);
++#if !defined(AOT_BUILD_CACHE)
++#ifdef __EMSCRIPTEN__
++		if(PuchiEnlazable())
++#endif
+ 		{
+-			jitter->JumpToDynamic(reinterpret_cast<void*>(&NextBlockTrampoline));
++			jitter->PushRel(offsetof(CMIPS, m_State.nHasException));
++			jitter->PushCst(0);
++			jitter->BeginIf(Jitter::CONDITION_EQ);
++			{
++				jitter->JumpToDynamic(reinterpret_cast<void*>(&NextBlockTrampoline));
++			}
++			jitter->EndIf();
+ 		}
+-		jitter->EndIf();
+ #endif
+ 	}
+ 	jitter->EndIf();
+@@ -330,6 +408,13 @@ void CBasicBlock::CompileEpilog(CMipsJitter* jitter, bool loopsOnItself)
+ 
+ void CBasicBlock::Execute()
+ {
++#ifdef __EMSCRIPTEN__
++	if(m_puchiNivel2)
++	{
++		reinterpret_cast<void (*)(void*)>(m_puchiNivel2)(&m_context);
++		return;
++	}
++#endif
+ 	m_function(&m_context);
+ 
+ 	assert(m_context.m_State.nGPR[0].nV0 == 0);
+@@ -453,6 +538,11 @@ void CBasicBlock::CopyFunctionFrom(const std::shared_ptr<CBasicBlock>& other)
+ {
+ #ifndef AOT_USE_CACHE
+ 	m_function = other->m_function.CreateInstance();
++#ifdef __EMSCRIPTEN__
++	//Lotes (v0.62.0): el mismo código, también para juntarlo
++	m_puchiCuerpo = other->m_puchiCuerpo;
++	std::copy(std::begin(other->m_puchiLocales), std::end(other->m_puchiLocales), m_puchiLocales);
++#endif
+ 	std::copy(std::begin(other->m_linkBlockTrampolineOffset), std::end(other->m_linkBlockTrampolineOffset), m_linkBlockTrampolineOffset);
+ #ifdef _DEBUG
+ 	std::copy(std::begin(other->m_linkBlock), std::end(other->m_linkBlock), m_linkBlock);
 diff --git a/Source/BasicBlock.h b/Source/BasicBlock.h
-index 56ef0ad..a652f25 100644
+index 56ef0ad..5192fc1 100644
 --- a/Source/BasicBlock.h
 +++ b/Source/BasicBlock.h
-@@ -75,6 +75,11 @@ public:
+@@ -2,6 +2,7 @@
+ 
+ #include "MIPS.h"
+ #include "MemoryFunction.h"
++#include <vector>
+ #ifdef AOT_BUILD_CACHE
+ #include "StdStream.h"
+ #include <mutex>
+@@ -38,6 +39,15 @@ namespace Jitter
+ 	class CJitter;
+ };
+ 
++#ifdef __EMSCRIPTEN__
++//PuchiEmulator (v0.62.0): lotes de bloques del EE (ps2_ajuste 5). Los bloques del EE que más se usan se
++//juntan en un solo módulo de WebAssembly, donde un bloque salta al siguiente sin volver al bucle de Play!
++extern bool g_puchiLotes;
++//Una marca que no se libera nunca, para cada bloque que entra en un lote: 1 mientras el bloque esté puesto en
++//su dirección. Las funciones del lote la miran al empezar; con 0 vuelven al bucle, que busca el bloque bueno
++uint32* PuchiNuevaMarca();
++#endif
++
+ extern "C"
+ {
+ 	void EmptyBlockHandler(CMIPS*);
+@@ -71,10 +81,15 @@ class CBasicBlock : public std::enable_shared_from_this<CBasicBlock>
+ {
+ public:
+ 	CBasicBlock(CMIPS&, uint32 = MIPS_INVALID_PC, uint32 = MIPS_INVALID_PC, BLOCK_CATEGORY = BLOCK_CATEGORY_UNKNOWN);
+-	virtual ~CBasicBlock() = default;
++	virtual ~CBasicBlock();
  	void Execute();
  	void Compile();
  	virtual void CompileRange(CMipsJitter*);
@@ -42,6 +217,33 @@ index 56ef0ad..a652f25 100644
  
  	void AddBlockCompileHints(uint32);
  
+@@ -99,6 +114,26 @@ public:
+ 
+ 	void CopyFunctionFrom(const std::shared_ptr<CBasicBlock>& basicBlock);
+ 
++#ifdef __EMSCRIPTEN__
++	//PuchiEmulator (v0.62.0): lotes. El cuerpo de la función (sin módulo) y sus variables, para copiarlo al
++	//lote; las veces que el bucle ha entrado en el bloque; la marca de si sigue valiendo; y la función del
++	//lote (en la tabla de funciones), que pasa a ser la que se ejecuta
++	bool PuchiEnlazable() const;
++	uint32 PuchiHueco(LINK_SLOT slot) const
++	{
++		return m_linkBlockTrampolineOffset[slot];
++	}
++	void PuchiPonerVigente(bool vigente)
++	{
++		if(m_puchiVigente) *m_puchiVigente = vigente ? 1 : 0;
++	}
++	std::vector<uint8> m_puchiCuerpo;
++	uint32 m_puchiLocales[4] = {};
++	uint32 m_puchiUsos = 0;
++	uint32* m_puchiVigente = nullptr;
++	int m_puchiNivel2 = 0;
++#endif
++
+ protected:
+ 	uint32 m_begin;
+ 	uint32 m_end;
 diff --git a/Source/COP_FPU.cpp b/Source/COP_FPU.cpp
 index 438943a..91b89ea 100644
 --- a/Source/COP_FPU.cpp
@@ -104,7 +306,7 @@ index 6d91e5f..c6be4cd 100644
  #endif
  }
 diff --git a/Source/GenericMipsExecutor.h b/Source/GenericMipsExecutor.h
-index 2fb630f..690d31e 100644
+index 2fb630f..f6e95a6 100644
 --- a/Source/GenericMipsExecutor.h
 +++ b/Source/GenericMipsExecutor.h
 @@ -1,6 +1,8 @@
@@ -127,15 +329,83 @@ index 2fb630f..690d31e 100644
  typedef std::shared_ptr<CBasicBlock> BasicBlockPtr;
  
  template <typename BlockLookupType, uint32 instructionSize = 4>
-@@ -68,6 +74,8 @@ public:
+@@ -68,8 +74,25 @@ public:
  			uint32 address = m_context.m_State.nPC & m_addressMask;
  			auto block = m_blockLookup.FindBlockAt(address);
  			block->Execute();
 +			if constexpr(std::is_same_v<BlockLookupType, BlockLookupTwoWay>)
++			{
 +				g_puchiEjecutados.store(g_puchiEjecutados.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
++#ifdef __EMSCRIPTEN__
++				//Lotes (v0.62.0): un bloque que ya se ha usado bastante es candidato a entrar en un lote
++				if(++block->m_puchiUsos == PUCHI_USOS_LOTE && !block->m_puchiCuerpo.empty() && !block->m_puchiNivel2)
++				{
++					PuchiBloqueUsado(block);
++				}
++#endif
++			}
  		}
  		m_context.m_State.nHasException &= ~MIPS_EXCEPTION_STATUS_QUOTADONE;
++#ifdef __EMSCRIPTEN__
++		if constexpr(std::is_same_v<BlockLookupType, BlockLookupTwoWay>)
++		{
++			PuchiTrasEjecutar();
++		}
++#endif
  #ifdef DEBUGGER_INCLUDED
+ 		if(m_context.m_State.nHasException == MIPS_EXCEPTION_BREAKPOINT)
+ 		{
+@@ -81,6 +104,17 @@ public:
+ 		return m_context.m_State.cycleQuota;
+ 	}
+ 
++#ifdef __EMSCRIPTEN__
++	//Lotes (v0.62.0): entradas del bucle tras las que un bloque es candidato
++	static constexpr uint32 PUCHI_USOS_LOTE = 64;
++	virtual void PuchiBloqueUsado(CBasicBlock*)
++	{
++	}
++	virtual void PuchiTrasEjecutar()
++	{
++	}
++#endif
++
+ 	CBasicBlock* FindBlockStartingAt(uint32 address) const
+ 	{
+ 		return m_blockLookup.FindBlockAt(address);
+@@ -88,6 +122,12 @@ public:
+ 
+ 	void Reset() override
+ 	{
++#ifdef __EMSCRIPTEN__
++		for(const auto& block : m_blocks)
++		{
++			block->PuchiPonerVigente(false);
++		}
++#endif
+ 		m_blockLookup.Clear();
+ 		m_blocks.clear();
+ 		m_blockOutLinks.clear();
+@@ -139,6 +179,9 @@ protected:
+ 		auto block = BlockFactory(m_context, start, end);
+ 		ResetBlockOutLinks(block.get());
+ 		m_blockLookup.AddBlock(block.get());
++#ifdef __EMSCRIPTEN__
++		block->PuchiPonerVigente(true);
++#endif
+ 		m_blocks.insert(std::move(block));
+ 	}
+ 
+@@ -287,6 +330,9 @@ protected:
+ 			if(!RangesOverlap(block->GetBeginAddress(), block->GetEndAddress(), start, end)) continue;
+ 			clearedBlocks.insert(block);
+ 			m_blockLookup.DeleteBlock(block);
++#ifdef __EMSCRIPTEN__
++			block->PuchiPonerVigente(false);
++#endif
+ 		}
+ 
+ 		//Remove pending block link entries for the blocks that are about to be cleared
 diff --git a/Source/MA_MIPSIV.cpp b/Source/MA_MIPSIV.cpp
 index 5d5bbb2..252b42a 100644
 --- a/Source/MA_MIPSIV.cpp
@@ -919,7 +1189,7 @@ index a2900e9..c9bb9d0 100644
  protected:
  	void CompileProlog(CMipsJitter*) override;
 diff --git a/Source/ee/EeExecutor.cpp b/Source/ee/EeExecutor.cpp
-index c8c72f9..98540d1 100644
+index c8c72f9..d21477e 100644
 --- a/Source/ee/EeExecutor.cpp
 +++ b/Source/ee/EeExecutor.cpp
 @@ -38,6 +38,23 @@
@@ -988,7 +1258,7 @@ index c8c72f9..98540d1 100644
  #elif defined(__unix__) || defined(__ANDROID__) || defined(__APPLE__)
  	uintptr_t addrValue = reinterpret_cast<uintptr_t>(addr) & ~(m_pageSize - 1);
  	addr = reinterpret_cast<void*>(addrValue);
-@@ -378,3 +414,22 @@ void CEeExecutor::HandlerThreadProc()
+@@ -378,3 +414,317 @@ void CEeExecutor::HandlerThreadProc()
  }
  
  #endif
@@ -1011,16 +1281,319 @@ index c8c72f9..98540d1 100644
 +	}
 +}
 +#endif
++
++#if defined(__EMSCRIPTEN__)
++//PuchiEmulator (v0.62.0): lotes de bloques del EE.
++//Cada bloque traducido es un módulo de WebAssembly aparte, y pasar de uno a otro cuesta: el bucle de Play!
++//busca el bloque siguiente y lo llama, y el navegador cambia de módulo. Con muchos bloques distintos (un juego
++//grande) ese salto pesa más que el propio código. Aquí se juntan en un solo módulo los bloques que más se
++//usan: cada uno es una función del módulo y, si el bloque siguiente o el del salto está en el mismo lote,
++//salta a él con return_call (como un goto) sin volver al bucle. Cada función empieza mirando la marca de su
++//bloque: si el bloque ya no está puesto (código reescrito, reinicio), vuelve al bucle, que busca el bueno.
++#include <emscripten.h>
++#include <algorithm>
++#include <string>
++#include <unordered_map>
++#include "Jitter_CodeGen_Wasm.h"
++
++uint32 g_puchiLotesHechos = 0;
++uint32 g_puchiBloquesEnLotes = 0;
++uint32 g_puchiUsLotes = 0;
++uint32 g_puchiLoteMinimo = 64;
++uint32 g_puchiLoteVueltas = 2000;
++uint32 g_puchiLoteMaximo = 3072;
++
++EM_JS_DEPS(PuchiLotes, "$addFunction,$removeFunction");
++EM_JS(void, PuchiSoltarFuncionLote, (int id), {
++	removeFunction(id);
++});
++EM_JS(int, PuchiCargarLote, (const uint8* bytes, uint32 tamano, uint32 cuantas, int* ids), {
++	try
++	{
++		let modulo = new WebAssembly.Module(HEAPU8.slice(bytes, bytes + tamano));
++		let instancia = new WebAssembly.Instance(modulo, { env: { memory: wasmMemory, fctTable: Module.codeGenImportTable } });
++		for(let i = 0; i < cuantas; i++)
++		{
++			HEAP32[(ids >> 2) + i] = addFunction(instancia.exports[String(i)], 'vi');
++		}
++		return 0;
++	}
++	catch(e)
++	{
++		err('Lote de bloques: ' + e);
++		return 1;
++	}
++});
++
++namespace
++{
++	void PonerUleb(std::vector<uint8>& s, uint32 v)
++	{
++		do
++		{
++			uint8 b = v & 0x7F;
++			v >>= 7;
++			if(v) b |= 0x80;
++			s.push_back(b);
++		} while(v);
++	}
++	void PonerSleb(std::vector<uint8>& s, int32 v)
++	{
++		while(true)
++		{
++			uint8 b = v & 0x7F;
++			v >>= 7;
++			if((v == 0 && !(b & 0x40)) || (v == -1 && (b & 0x40)))
++			{
++				s.push_back(b);
++				break;
++			}
++			s.push_back(b | 0x80);
++		}
++	}
++	void PonerNombre(std::vector<uint8>& s, const std::string& n)
++	{
++		PonerUleb(s, static_cast<uint32>(n.size()));
++		s.insert(s.end(), n.begin(), n.end());
++	}
++	void PonerSeccion(std::vector<uint8>& s, uint8 id, const std::vector<uint8>& contenido)
++	{
++		s.push_back(id);
++		PonerUleb(s, static_cast<uint32>(contenido.size()));
++		s.insert(s.end(), contenido.begin(), contenido.end());
++	}
++	uint8 TipoDe(char c)
++	{
++		return (c == 'j') ? 0x7E : 0x7F;
++	}
++}
++
++void CEeExecutor::PuchiBloqueUsado(CBasicBlock* block)
++{
++	if(!g_puchiLotes) return;
++	m_puchiCandidatos.push_back(block->weak_from_this());
++}
++
++void CEeExecutor::PuchiTrasEjecutar()
++{
++	if(m_puchiCandidatos.empty()) return;
++	m_puchiVueltas++;
++	//Un lote cuando hay bastantes candidatos (al menos la mitad de los que ya tiene el lote abierto, para que
++	//rehacerlo no cueste más de tres veces lo que costaría hacerlo una sola vez) o, con menos, cuando llevan un
++	//rato esperando (unas 2.000 vueltas del bucle son uno o dos fotogramas)
++	size_t minimo = std::max<size_t>(g_puchiLoteMinimo, m_puchiAbiertos.size() / 2);
++	if((m_puchiCandidatos.size() >= minimo) || (m_puchiVueltas >= g_puchiLoteVueltas))
++	{
++		PuchiHacerLote();
++		m_puchiVueltas = 0;
++	}
++}
++
++void CEeExecutor::PuchiHacerLote()
++{
++	double inicio = emscripten_get_now();
++	//El lote abierto y los candidatos nuevos, si siguen puestos en su dirección
++	std::vector<BasicBlockPtr> lote;
++	auto anadir = [&](const std::weak_ptr<CBasicBlock>& referencia, bool abierto) {
++		if(lote.size() >= g_puchiLoteMaximo) return;
++		auto block = referencia.lock();
++		if(!block) return;
++		if(block->m_puchiCuerpo.empty()) return;
++		if(block->m_puchiNivel2 && !abierto) return;
++		if(m_blockLookup.FindBlockAt(block->GetBeginAddress()) != block.get()) return;
++		if(std::find(lote.begin(), lote.end(), block) != lote.end()) return;
++		lote.push_back(block);
++	};
++	for(const auto& referencia : m_puchiAbiertos) anadir(referencia, true);
++	size_t deAntes = lote.size();
++	for(const auto& referencia : m_puchiCandidatos) anadir(referencia, false);
++	m_puchiCandidatos.clear();
++	if(lote.size() == deAntes) return;
++
++	std::unordered_map<CBasicBlock*, uint32> indice;
++	for(uint32 i = 0; i < lote.size(); i++)
++	{
++		indice[lote[i].get()] = i;
++		if(!lote[i]->m_puchiVigente) lote[i]->m_puchiVigente = PuchiNuevaMarca();
++		*lote[i]->m_puchiVigente = 1;
++	}
++
++	std::vector<uint8> modulo = {0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00};
++	//Tipos: la tabla común, en el mismo orden que en los módulos de cada bloque
++	{
++		std::vector<uint8> s;
++		PonerUleb(s, std::size(Jitter::CCodeGen_Wasm::PUCHI_TIPOS));
++		for(const char* tipo : Jitter::CCodeGen_Wasm::PUCHI_TIPOS)
++		{
++			std::string t(tipo);
++			s.push_back(0x60);
++			PonerUleb(s, static_cast<uint32>(t.size() - 1));
++			for(size_t i = 1; i < t.size(); i++) s.push_back(TipoDe(t[i]));
++			if(t[0] == 'v')
++			{
++				s.push_back(0);
++			}
++			else
++			{
++				s.push_back(1);
++				s.push_back(TipoDe(t[0]));
++			}
++		}
++		PonerSeccion(modulo, 0x01, s);
++	}
++	//Importaciones: la memoria y la tabla de las funciones auxiliares, como en cada bloque
++	{
++		std::vector<uint8> s;
++		s.push_back(2);
++		PonerNombre(s, "env");
++		PonerNombre(s, "memory");
++		s.push_back(0x02);
++#ifdef __EMSCRIPTEN_PTHREADS__
++		s.push_back(0x03);
++#else
++		s.push_back(0x01);
++#endif
++		s.push_back(0x01);
++		PonerUleb(s, 32768);
++		PonerNombre(s, "env");
++		PonerNombre(s, "fctTable");
++		s.push_back(0x01);
++		s.push_back(0x70);
++		s.push_back(0x00);
++		s.push_back(0x01);
++		PonerSeccion(modulo, 0x02, s);
++	}
++	//Funciones, todas del tipo 0 (vi)
++	{
++		std::vector<uint8> s;
++		PonerUleb(s, static_cast<uint32>(lote.size()));
++		for(uint32 i = 0; i < lote.size(); i++) s.push_back(0);
++		PonerSeccion(modulo, 0x03, s);
++	}
++	//Exportadas con su número
++	{
++		std::vector<uint8> s;
++		PonerUleb(s, static_cast<uint32>(lote.size()));
++		for(uint32 i = 0; i < lote.size(); i++)
++		{
++			PonerNombre(s, std::to_string(i));
++			s.push_back(0x00);
++			PonerUleb(s, i);
++		}
++		PonerSeccion(modulo, 0x07, s);
++	}
++	//Código: la marca, el cuerpo del bloque y sus saltos dentro del lote
++	uint32 saltos = 0;
++	{
++		std::vector<uint8> s;
++		PonerUleb(s, static_cast<uint32>(lote.size()));
++		for(const auto& block : lote)
++		{
++			std::vector<uint8> f;
++			static const uint8 tiposLocales[4] = {0x7F, 0x7E, 0x7D, 0x7B};
++			uint32 grupos = 0;
++			for(uint32 n : block->m_puchiLocales)
++				if(n) grupos++;
++			PonerUleb(f, grupos);
++			for(uint32 t = 0; t < 4; t++)
++			{
++				if(!block->m_puchiLocales[t]) continue;
++				PonerUleb(f, block->m_puchiLocales[t]);
++				f.push_back(tiposLocales[t]);
++			}
++			//if(*marca == 0) return
++			f.push_back(0x41);
++			PonerSleb(f, static_cast<int32>(reinterpret_cast<uintptr_t>(block->m_puchiVigente)));
++			f.push_back(0x28);
++			f.push_back(0x02);
++			f.push_back(0x00);
++			f.push_back(0x45);
++			f.push_back(0x04);
++			f.push_back(0x40);
++			f.push_back(0x0F);
++			f.push_back(0x0B);
++			size_t base = f.size();
++			f.insert(f.end(), block->m_puchiCuerpo.begin(), block->m_puchiCuerpo.end());
++			for(auto slot : {LINK_SLOT_NEXT, LINK_SLOT_BRANCH})
++			{
++				uint32 hueco = block->PuchiHueco(slot);
++				if(hueco == ~0U) continue;
++				if(hueco + Jitter::CCodeGen_Wasm::PUCHI_HUECO_SALTO > block->m_puchiCuerpo.size()) continue;
++				auto enlace = block->GetOutLink(slot);
++				if(enlace == std::end(m_blockOutLinks)) continue;
++				auto destino = m_blockLookup.FindBlockAt(enlace->first);
++				auto j = indice.find(destino);
++				if(j == indice.end()) continue;
++				//local.get 0; return_call j (número en 4 bytes)
++				uint8* p = f.data() + base + hueco;
++				p[0] = 0x20;
++				p[1] = 0x00;
++				p[2] = 0x12;
++				uint32 v = j->second;
++				p[3] = 0x80 | (v & 0x7F);
++				p[4] = 0x80 | ((v >> 7) & 0x7F);
++				p[5] = 0x80 | ((v >> 14) & 0x7F);
++				p[6] = (v >> 21) & 0x7F;
++				saltos++;
++			}
++			PonerUleb(s, static_cast<uint32>(f.size()));
++			s.insert(s.end(), f.begin(), f.end());
++		}
++		PonerSeccion(modulo, 0x0A, s);
++	}
++
++	std::vector<int> ids(lote.size(), 0);
++	if(PuchiCargarLote(modulo.data(), static_cast<uint32>(modulo.size()), static_cast<uint32>(lote.size()), ids.data()) != 0)
++	{
++		//Sin llamadas de cola en este navegador (o un lote mal hecho): se deja de juntar
++		g_puchiLotes = false;
++		return;
++	}
++	//El lote nuevo sustituye al abierto. Si ya está lleno, se cierra: sus bloques sueltan el cuerpo y los
++	//siguientes empiezan otro
++	bool cerrar = lote.size() >= g_puchiLoteMaximo;
++	m_puchiAbiertos.clear();
++	for(uint32 i = 0; i < lote.size(); i++)
++	{
++		auto& block = lote[i];
++		if(block->m_puchiNivel2) PuchiSoltarFuncionLote(block->m_puchiNivel2);
++		block->m_puchiNivel2 = ids[i];
++		if(cerrar)
++		{
++			block->m_puchiCuerpo.clear();
++			block->m_puchiCuerpo.shrink_to_fit();
++		}
++		else
++		{
++			m_puchiAbiertos.push_back(block);
++		}
++	}
++	g_puchiLotesHechos++;
++	//Bloques que están en algún lote: los de los cerrados y los del abierto
++	static uint32 cerrados = 0;
++	if(cerrar) cerrados += static_cast<uint32>(lote.size());
++	g_puchiBloquesEnLotes = cerrados + (cerrar ? 0 : static_cast<uint32>(lote.size()));
++	g_puchiUsLotes += static_cast<uint32>((emscripten_get_now() - inicio) * 1000.0);
++}
++#endif
 diff --git a/Source/ee/EeExecutor.h b/Source/ee/EeExecutor.h
-index 0e8ab92..e0a8cf0 100644
+index 0e8ab92..34185fe 100644
 --- a/Source/ee/EeExecutor.h
 +++ b/Source/ee/EeExecutor.h
-@@ -37,6 +37,9 @@ public:
+@@ -37,6 +37,17 @@ public:
  
  	void Reset() override;
  	void ClearActiveBlocksInRange(uint32, uint32, bool) override;
 +#if defined(__EMSCRIPTEN__)
 +	void PuchiRamWritten(uint32, uint32);
++	//Lotes (v0.62.0)
++	void PuchiBloqueUsado(CBasicBlock*) override;
++	void PuchiTrasEjecutar() override;
++	void PuchiHacerLote();
++	std::vector<std::weak_ptr<CBasicBlock>> m_puchiCandidatos;
++	//Los bloques del lote abierto: el lote se rehace con ellos y los candidatos nuevos hasta PUCHI_LOTE_MAXIMO
++	std::vector<std::weak_ptr<CBasicBlock>> m_puchiAbiertos;
++	uint32 m_puchiVueltas = 0;
 +#endif
  
  	BasicBlockPtr BlockFactory(CMIPS&, uint32, uint32) override;
@@ -1983,10 +2556,38 @@ index 836114a..1ccd503 100644
 +	endif()
  endif()
 diff --git a/deps/CodeGen/include/Jitter_CodeGen_Wasm.h b/deps/CodeGen/include/Jitter_CodeGen_Wasm.h
-index e2f1fbe..2364dec 100644
+index e2f1fbe..e6020ed 100644
 --- a/deps/CodeGen/include/Jitter_CodeGen_Wasm.h
 +++ b/deps/CodeGen/include/Jitter_CodeGen_Wasm.h
-@@ -41,6 +41,10 @@ namespace Jitter
+@@ -2,6 +2,7 @@
+ 
+ #include <stack>
+ #include "Jitter_CodeGen.h"
++#include "WasmModuleBuilder.h"
+ #include "MemStream.h"
+ 
+ class CWasmModuleBuilder;
+@@ -34,6 +35,19 @@ namespace Jitter
+ 		void RegisterExternalSymbols(CObjectFile*) const override;
+ 
+ 		unsigned int GetAvailableRegisterCount() const override;
++
++		//PuchiEmulator (v0.62.0): lotes de bloques. Los tipos de función son los mismos en todos los módulos
++		//(PUCHI_TIPOS, en este orden) para poder copiar el cuerpo de una función de un módulo a otro
++		static constexpr const char* PUCHI_TIPOS[] = {"vi", "iii", "iiii", "jii", "jiji", "viii", "viji"};
++		static constexpr uint32 PUCHI_HUECO_SALTO = 7;
++		const CWasmModuleBuilder::FUNCTION& PuchiUltimaFuncion() const
++		{
++			return m_puchiUltima;
++		}
++		bool PuchiTipoExtra() const
++		{
++			return m_puchiTipoExtra;
++		}
+ 		unsigned int GetAvailableMdRegisterCount() const override;
+ 		bool Has128BitsCallOperands() const override;
+ 		bool CanHold128BitsReturnValueInRegisters() const override;
+@@ -41,6 +55,10 @@ namespace Jitter
  		bool SupportsCmpSelect() const override;
  		uint32 GetPointerSize() const override;
  
@@ -1997,7 +2598,15 @@ index e2f1fbe..2364dec 100644
  	private:
  		enum LABEL_FLOW
  		{
-@@ -199,12 +203,23 @@ namespace Jitter
+@@ -153,6 +171,7 @@ namespace Jitter
+ 		void Emit_RetVal_Tmp(const STATEMENT&);
+ 
+ 		void Emit_ExternJmp(const STATEMENT&);
++		void Emit_ExternJmpDyn(const STATEMENT&);
+ 
+ 		void Emit_Jmp(const STATEMENT&);
+ 		void Emit_CondJmp_AnyAny(const STATEMENT&);
+@@ -199,12 +218,23 @@ namespace Jitter
  		void Emit_Fp_ToInt32TruncS_MemMem(const STATEMENT&);
  		void Emit_Fp_LdCst_TmpCst(const STATEMENT&);
  		void Emit_Fp_SetRoundingMode_Cst(const STATEMENT&);
@@ -2021,23 +2630,41 @@ index e2f1fbe..2364dec 100644
  		template <uint32>
  		void Emit_Md_Shift_MemMemCst(const STATEMENT&);
  		template <const uint8*>
-@@ -242,6 +257,11 @@ namespace Jitter
+@@ -242,6 +272,15 @@ namespace Jitter
  		uint32 m_localI64Count = 0;
  		uint32 m_localF32Count = 0;
  		uint32 m_localV128Count = 0;
 +		bool m_fpTruncateDefault = false;
 +		bool m_fpTruncate = false;
 +		bool m_hasRtzScratch = false;
++		//PuchiEmulator (v0.62.0): la última función generada (para juntarla con otras en un lote) y si usa
++		//algún tipo de función fuera de la tabla común (entonces no se puede juntar)
++		CWasmModuleBuilder::FUNCTION m_puchiUltima;
++		bool m_puchiTipoExtra = false;
 +		uint32 m_scratchF32Base = 0;
 +		uint32 m_scratchV128Base = 0;
  		bool m_isInsideBlock = false;
  		bool m_isInsideLoop = false;
  		uint32 m_currentBlockDepth = 0;
 diff --git a/deps/CodeGen/include/WasmDefs.h b/deps/CodeGen/include/WasmDefs.h
-index 0036a51..a8854a3 100644
+index 0036a51..0122afe 100644
 --- a/deps/CodeGen/include/WasmDefs.h
 +++ b/deps/CodeGen/include/WasmDefs.h
-@@ -59,6 +59,7 @@ namespace Wasm
+@@ -47,6 +47,7 @@ namespace Wasm
+ 	enum INST_CODE
+ 	{
+ 		INST_UNREACHABLE = 0x00,
++		INST_NOP = 0x01,
+ 		INST_BLOCK = 0x02,
+ 		INST_LOOP = 0x03,
+ 		INST_IF = 0x04,
+@@ -55,10 +56,13 @@ namespace Wasm
+ 		INST_BR = 0x0C,
+ 		INST_BR_IF = 0x0D,
+ 		INST_BR_TABLE = 0x0E,
++		INST_RETURN = 0x0F,
+ 		INST_CALL_INDIRECT = 0x11,
++		INST_RETURN_CALL = 0x12,
  		INST_SELECT = 0x1B,
  		INST_LOCAL_GET = 0x20,
  		INST_LOCAL_SET = 0x21,
@@ -2045,7 +2672,7 @@ index 0036a51..a8854a3 100644
  		INST_I32_LOAD = 0x28,
  		INST_I64_LOAD = 0x29,
  		INST_F32_LOAD = 0x2A,
-@@ -157,6 +158,8 @@ namespace Wasm
+@@ -157,6 +161,8 @@ namespace Wasm
  		INST_F32_DEMOTE_F64 = 0xB6,
  		INST_F64_CONVERT_I64_S = 0xB9,
  		INST_F64_PROMOTE_F32 = 0xBB,
@@ -2054,7 +2681,7 @@ index 0036a51..a8854a3 100644
  		INST_I32x4_TRUNC_SAT_F32x4_S = 0xF8,
  		INST_F32x4_CONVERT_I32x4_S = 0xFA
  	};
-@@ -198,6 +201,9 @@ namespace Wasm
+@@ -198,6 +204,9 @@ namespace Wasm
  		INST_V128_OR = 0x50,
  		INST_V128_XOR = 0x51,
  		INST_V128_BITSELECT = 0x52,
@@ -2064,7 +2691,7 @@ index 0036a51..a8854a3 100644
  		INST_I8x16_ADD = 0x6E,
  		INST_I8x16_ADD_SAT_S = 0x6F,
  		INST_I8x16_ADD_SAT_U = 0x70,
-@@ -233,5 +239,11 @@ namespace Wasm
+@@ -233,5 +242,11 @@ namespace Wasm
  		INST_F32x4_DIV = 0xE7,
  		INST_F32x4_MIN = 0xE8,
  		INST_F32x4_MAX = 0xE9,
@@ -2077,10 +2704,18 @@ index 0036a51..a8854a3 100644
  	};
  }
 diff --git a/deps/CodeGen/src/Jitter_CodeGen_Wasm.cpp b/deps/CodeGen/src/Jitter_CodeGen_Wasm.cpp
-index 3f86e4a..bffb90f 100644
+index 3f86e4a..e59d2cb 100644
 --- a/deps/CodeGen/src/Jitter_CodeGen_Wasm.cpp
 +++ b/deps/CodeGen/src/Jitter_CodeGen_Wasm.cpp
-@@ -277,6 +277,17 @@ void CCodeGen_Wasm::GenerateCode(const StatementList& statements, unsigned int s
+@@ -127,6 +127,7 @@ CCodeGen_Wasm::CONSTMATCHER CCodeGen_Wasm::g_constMatchers[] =
+ 	{ OP_RETVAL,         MATCH_TEMPORARY,      MATCH_NIL,            MATCH_NIL,           MATCH_NIL,      &CCodeGen_Wasm::Emit_RetVal_Tmp                             },
+ 
+ 	{ OP_EXTERNJMP,      MATCH_NIL,            MATCH_CONSTANTPTR,    MATCH_NIL,           MATCH_NIL,      &CCodeGen_Wasm::Emit_ExternJmp                              },
++	{ OP_EXTERNJMP_DYN,  MATCH_NIL,            MATCH_CONSTANTPTR,    MATCH_NIL,           MATCH_NIL,      &CCodeGen_Wasm::Emit_ExternJmpDyn                           },
+ 
+ 	{ OP_JMP,            MATCH_NIL,            MATCH_NIL,            MATCH_NIL,           MATCH_NIL,      &CCodeGen_Wasm::Emit_Jmp                                    },
+ 
+@@ -277,6 +278,17 @@ void CCodeGen_Wasm::GenerateCode(const StatementList& statements, unsigned int s
  	PrepareSignatures(moduleBuilder, statements);
  	PrepareLocalVars(statements);
  
@@ -2098,7 +2733,14 @@ index 3f86e4a..bffb90f 100644
  	for(const auto& statement : statements)
  	{
  		bool found = false;
-@@ -326,6 +337,21 @@ void CCodeGen_Wasm::GenerateCode(const StatementList& statements, unsigned int s
+@@ -320,12 +332,28 @@ void CCodeGen_Wasm::GenerateCode(const StatementList& statements, unsigned int s
+ 	function.localF32Count = m_localF32Count;
+ 	function.localV128Count = m_localV128Count;
+ 
++	m_puchiUltima = function;
+ 	moduleBuilder.AddFunction(std::move(function));
+ 	moduleBuilder.WriteModule(*m_stream);
+ 
  	assert(m_params.empty());
  }
  
@@ -2120,6 +2762,56 @@ index 3f86e4a..bffb90f 100644
  void CCodeGen_Wasm::SetStream(Framework::CStream* stream)
  {
  	m_stream = stream;
+@@ -524,8 +552,13 @@ void CCodeGen_Wasm::BuildLabelFlows(const StatementList& statements)
+ 
+ void CCodeGen_Wasm::PrepareSignatures(CWasmModuleBuilder& moduleBuilder, const StatementList& statements)
+ {
+-	//Register this function's signature
+-	RegisterSignature(moduleBuilder, "vi");
++	//PuchiEmulator (v0.62.0): la tabla común de tipos, siempre igual y en el mismo orden (el primero, el de
++	//esta función); si el bloque llama a una función con otro tipo, va detrás y el bloque no se junta en lotes
++	for(auto signature : PUCHI_TIPOS)
++	{
++		RegisterSignature(moduleBuilder, signature);
++	}
++	m_puchiTipoExtra = false;
+ 
+ 	for(const auto& statement : statements)
+ 	{
+@@ -543,6 +576,7 @@ void CCodeGen_Wasm::PrepareSignatures(CWasmModuleBuilder& moduleBuilder, const S
+ 		if(signatureIterator == std::end(m_signatures))
+ 		{
+ 			RegisterSignature(moduleBuilder, fctInfo->signature);
++			m_puchiTipoExtra = true;
+ 		}
+ 	}
+ }
+@@ -1156,6 +1190,25 @@ void CCodeGen_Wasm::Emit_ExternJmp(const STATEMENT& statement)
+ 	m_functionStream.Write8(0x00);   //Table index
+ }
+ 
++//PuchiEmulator (v0.62.0): salto a otro bloque (lotes). En el módulo de un bloque suelto es un hueco de
++//nops, que no hace nada (el bloque vuelve al bucle de Play!); al juntar bloques en un lote, el hueco se
++//cambia por «local.get 0; return_call <función>» si el bloque de destino está en el mismo lote. Play! sabe
++//dónde está cada hueco por el aviso de abajo (la posición en el código de la función).
++void CCodeGen_Wasm::Emit_ExternJmpDyn(const STATEMENT& statement)
++{
++	auto src1 = statement.src1->GetSymbol().get();
++	assert(src1->m_type == SYM_CONSTANTPTR);
++
++	if(m_externalSymbolReferencedHandler)
++	{
++		m_externalSymbolReferencedHandler(src1->m_valueLow, static_cast<uint32>(m_functionStream.GetSize()), CCodeGen::SYMBOL_REF_TYPE::NATIVE_POINTER);
++	}
++	for(uint32 i = 0; i < PUCHI_HUECO_SALTO; i++)
++	{
++		m_functionStream.Write8(Wasm::INST_NOP);
++	}
++}
++
+ void CCodeGen_Wasm::Emit_Jmp(const STATEMENT& statement)
+ {
+ 	auto labelFlowIterator = m_labelFlows.find(statement.jmpBlock);
 diff --git a/deps/CodeGen/src/Jitter_CodeGen_Wasm_Fpu.cpp b/deps/CodeGen/src/Jitter_CodeGen_Wasm_Fpu.cpp
 index 60e1b6b..3bf8721 100644
 --- a/deps/CodeGen/src/Jitter_CodeGen_Wasm_Fpu.cpp
