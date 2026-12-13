@@ -898,6 +898,62 @@
   }
 }
 
+/* PlayStation 2 (v0.64.0, petición del usuario: «los sticks se quedan muy pequeños y la cruceta es muy
+   grande»). Como el DualShock 2 y los emuladores de PS2: las palancas grandes y abajo, en las esquinas, con
+   la cruceta encima de la izquierda y los botones encima de la derecha; la cruceta, más pequeña que los
+   botones. Select y Start, abajo en el centro. El centro de cada palanca sigue yendo donde se apoya el
+   pulgar. Con una mano o con un mando que tapa, como antes; lo movido con el editor manda */
+.juego[data-sistema='ps2']:not(.una-mano):not(.tapado) {
+  --tam-mando: min(calc(132px * var(--escala)), 34cqw);
+  --tam-palanca-ps2: min(calc(112px * var(--escala)), 28cqw);
+  --ancho-pequeno: calc(62px * var(--escala));
+  --base-mando: calc(var(--seguro-abajo) + 14px + var(--tam-palanca-ps2));
+}
+.juego[data-sistema='ps2']:not(.una-mano):not(.tapado) .cruceta {
+  width: calc(var(--tam-mando) * 0.82);
+  height: calc(var(--tam-mando) * 0.82);
+  bottom: calc(var(--base-mando) + var(--tam-mando) * 0.09);
+}
+.juego[data-sistema='ps2']:not(.una-mano):not(.tapado) .palanca-izquierda,
+.juego[data-sistema='ps2']:not(.una-mano):not(.tapado) .palanca-derecha {
+  --tam-palanca: var(--tam-palanca-ps2);
+  bottom: calc(var(--seguro-abajo) + 6px);
+}
+.juego[data-sistema='ps2']:not(.una-mano):not(.tapado) .palanca-izquierda {
+  left: calc(var(--seguro-izq) + 16px);
+}
+.juego[data-sistema='ps2']:not(.una-mano):not(.tapado) .palanca-derecha {
+  right: calc(var(--seguro-der) + 16px);
+}
+/* En horizontal, la columna de cada lado es estrecha: la palanca un poco hacia dentro (como en el mando,
+   donde va más al centro que la cruceta) y Select y Start sobre el borde de abajo de la imagen */
+@container juego (orientation: landscape) {
+  .juego[data-sistema='ps2']:not(.una-mano):not(.tapado) {
+    --tam-mando: min(calc(124px * var(--escala)), 31cqh);
+    --tam-palanca-ps2: min(calc(120px * var(--escala)), 30cqh);
+    --base-mando: calc(var(--seguro-abajo) + 14px + var(--tam-palanca-ps2));
+  }
+  .juego[data-sistema='ps2']:not(.una-mano):not(.tapado) .cruceta {
+    left: calc(var(--seguro-izq) + 12px);
+  }
+  .juego[data-sistema='ps2']:not(.una-mano):not(.tapado) .palanca-izquierda {
+    left: calc(var(--seguro-izq) + 12px + var(--tam-mando) * 0.15);
+  }
+  .juego[data-sistema='ps2']:not(.una-mano):not(.tapado) .palanca-derecha {
+    right: calc(var(--seguro-der) + 12px + var(--tam-mando) * 0.15);
+  }
+  .juego[data-sistema='ps2']:not(.una-mano):not(.tapado) .pequeno {
+    bottom: calc(var(--seguro-abajo) + 4px);
+  }
+  .juego[data-sistema='ps2']:not(.una-mano):not(.tapado) .pequeno.select {
+    left: calc(50% - 6px - var(--ancho-pequeno));
+  }
+  .juego[data-sistema='ps2']:not(.una-mano):not(.tapado) .pequeno.start {
+    left: calc(50% + 6px);
+    right: auto;
+  }
+}
+
 /* PlayStation (v0.37.0): dos botones en cada hombro, L2 y L1 a la izquierda y R1 y R2 a la derecha */
 .hombro.doble {
   display: flex;

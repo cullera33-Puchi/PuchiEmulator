@@ -847,6 +847,37 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ps2_contadores(uint32* destino)
 	for(int i = 0; i < 16; i++) destino[0x81 + i] = g_puchiInterrupts[i].exchange(0);
 }
 
+// Llamadas al sistema para el registro (v0.64.0): ps2_llamadas(0) las cuenta desde la vez anterior (y vacía los
+// contadores), 1 da el número de la más usada (0x80, las que no están en la tabla) y 2 cuántas veces; 3, las
+// que se han seguido sin volver al bucle de UpdateEe (parche en Ee_SubSystem.cpp)
+extern std::atomic<uint32> g_puchiSyscallsSeguidas;
+static uint32 llamadaMasUsada = 0;
+static uint32 vecesMasUsada = 0;
+extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_llamadas(int cual)
+{
+	if(cual == 0)
+	{
+		uint32 total = 0;
+		vecesMasUsada = 0;
+		llamadaMasUsada = 0;
+		for(uint32 i = 0; i < 0x81; i++)
+		{
+			uint32 v = g_puchiSyscalls[i].exchange(0);
+			total += v;
+			if(v > vecesMasUsada)
+			{
+				vecesMasUsada = v;
+				llamadaMasUsada = i;
+			}
+		}
+		return total;
+	}
+	if(cual == 1) return llamadaMasUsada;
+	if(cual == 2) return vecesMasUsada;
+	if(cual == 3) return g_puchiSyscallsSeguidas.exchange(0);
+	return 0;
+}
+
 // Carpeta de las tarjetas de memoria de Play! (v0.59.1): la de siempre (en la v0.59.0 se cambió a /tarjeta y
 // Kingdom Hearts se quedó en negro al empezar la partida, como antes de la v0.58.3; por si acaso, la de Play!).
 // La app guarda sus carpetas mc0 y mc1 como la partida del juego
@@ -1132,10 +1163,13 @@ extern std::atomic<uint32> g_puchiUsLecturas;
 extern std::atomic<uint32> g_puchiDibMismo;
 extern std::atomic<uint32> g_puchiDibOtro;
 extern std::atomic<uint32> g_puchiDibEjemplo;
+// v0.64.0: 6, lecturas de la memoria de la GS por el procesador (antes de cada una, lo dibujado pasa a ella)
+extern std::atomic<uint32> g_puchiDescargas;
 extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_dibujado(int cual)
 {
 	switch(cual)
 	{
+	case 6: return g_puchiDescargas.load();
 	case 0: return g_puchiTexDibujadas.load();
 	case 1: return g_puchiLecturas.load();
 	case 2: return g_puchiUsLecturas.load();

@@ -1210,8 +1210,19 @@ def _ps2_recorte() -> list:
     return PS2_GIF[:10] + zona + cuadrado
 
 
+def _ps2_llamadas() -> list:
+    """Llamadas al sistema seguidas (v0.64.0), como el bucle de Los Simpson: 200 GetThreadId (0x2F) por imagen.
+    Play! sigue tras cada una sin volver a su bucle principal; el cuadrado sigue verde y el registro las cuenta."""
+    return [
+        ('addiu', 's6', 'zero', 200),
+        'llamada:',
+        ('addiu', 'v1', 'zero', 0x2F), ('syscall',), ('nop',),
+        ('addiu', 's6', 's6', -1), ('bne', 's6', 'zero', 'llamada'), ('nop',),
+    ]
+
+
 def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo: bool | str = False, dibujado: bool = False,
-            lote: bool = False, recorte: bool = False) -> bytes:
+            lote: bool = False, recorte: bool = False, llamadas: bool = False) -> bytes:
     # Con carga, el TEST_1 vuelve a su valor antes del cuadrado verde (el último sprite deja la prueba de alfa)
     if recorte:
         gif = _ps2_recorte()
@@ -1258,6 +1269,7 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
         ('addiu', 't1', 'zero', 8), ('sw', 't1', 0x1000, 't0'),     # borra VSINT
         ('addiu', 's0', 's0', 1), ('sw', 's0', 0, 's1'),
         *(_ps2_lote_en_bucle() if lote else []),
+        *(_ps2_llamadas() if llamadas else []),
         # Color del fondo: rojo que sube con cada imagen, algo de verde y azul
         ('andi', 't1', 's0', 0xFF), ('lui', 't2', 0x8080), ('ori', 't2', 't2', 0x2000),
         ('addu', 't1', 't1', 't2'), ('sw', 't1', 0, 's2'),
@@ -1282,11 +1294,11 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
 
 
 def ps2_iso(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo: bool | str = False, dibujado: bool = False,
-            lote: bool = False, recorte: bool = False) -> bytes:
+            lote: bool = False, recorte: bool = False, llamadas: bool = False) -> bytes:
     """DVD en ISO 9660 (sectores de 2 KB) con SYSTEM.CNF y el programa en la raíz. Con dibujos, el de la
     prueba de carga (v0.58.0); con texturas, el de los lotes con textura (v0.58.2); con código, el que se
     reescribe a sí mismo (v0.58.3)."""
-    elf = ps2_elf(dibujos, texturas, codigo, redondeo, dibujado, lote, recorte)
+    elf = ps2_elf(dibujos, texturas, codigo, redondeo, dibujado, lote, recorte, llamadas)
     cnf = b'BOOT2 = cdrom0:\\SLUS_000.01;1\r\nVER = 1.00\r\nVMODE = NTSC\r\n'
     RAIZ, CNF, ELF = 20, 21, 22
     total = ELF + (len(elf) + 2047) // 2048 + 8
@@ -1380,6 +1392,8 @@ def main() -> None:
     (SALIDA / 'prueba-ps2-dibujado.iso').write_bytes(ps2_iso(dibujado=True))
     # Recorte de una textura que es lo dibujado, sin truncar el límite (v0.63.0)
     (SALIDA / 'prueba-ps2-recorte.iso').write_bytes(ps2_iso(recorte=True))
+    # Llamadas al sistema seguidas, sin volver al bucle de Play! (v0.64.0)
+    (SALIDA / 'prueba-ps2-llamadas.iso').write_bytes(ps2_iso(llamadas=True))
     (SALIDA / 'prueba-ps2-lote.iso').write_bytes(ps2_iso(lote=True))
     if shutil.which('chdman'):
         chd = SALIDA / 'prueba-ps2.chd'

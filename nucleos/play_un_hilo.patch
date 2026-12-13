@@ -892,7 +892,7 @@ index a152ce2..331dda4 100644
  	case CMemoryMap::MEMORYMAP_TYPE_FUNCTION:
  		for(unsigned int i = 0; i < 4; i++)
 diff --git a/Source/PS2VM.cpp b/Source/PS2VM.cpp
-index 5c8ded9..09c5e89 100644
+index 5c8ded9..9d590a8 100644
 --- a/Source/PS2VM.cpp
 +++ b/Source/PS2VM.cpp
 @@ -2,6 +2,7 @@
@@ -903,7 +903,7 @@ index 5c8ded9..09c5e89 100644
  #include <fenv.h>
  #include "FpUtils.h"
  #include "make_unique.h"
-@@ -324,10 +325,74 @@ void CPS2VM::Reset(uint32 eeRamSize, uint32 iopRamSize)
+@@ -324,9 +325,73 @@ void CPS2VM::Reset(uint32 eeRamSize, uint32 iopRamSize)
  void CPS2VM::Initialize()
  {
  	m_nEnd = false;
@@ -917,8 +917,8 @@ index 5c8ded9..09c5e89 100644
  	m_thread = std::thread([&]() { EmuThread(); });
  	Framework::ThreadUtils::SetThreadName(m_thread, THREAD_NAME);
 +#endif
- }
- 
++}
++
 +#ifdef PLAY_SINGLE_THREAD
 +//PuchiEmulator: EE and IOP ticks (total and idle), added up for the frontend
 +std::atomic<uint32> g_puchiEeTicks{0}, g_puchiEeIdleTicks{0}, g_puchiIopTicks{0}, g_puchiIopIdleTicks{0};
@@ -972,13 +972,12 @@ index 5c8ded9..09c5e89 100644
 +		UpdateIop();
 +		if(newFrame || m_nStatus != RUNNING) return;
 +	}
-+}
+ }
 +#endif
-+
+ 
  void CPS2VM::Destroy()
  {
- 	m_mailBox.SendCall(std::bind(&CPS2VM::DestroyImpl, this));
-@@ -713,6 +778,31 @@ void CPS2VM::DestroySoundHandlerImpl()
+@@ -713,6 +778,36 @@ void CPS2VM::DestroySoundHandlerImpl()
  	m_soundHandler = nullptr;
  }
  
@@ -988,18 +987,23 @@ index 5c8ded9..09c5e89 100644
 +//resto del EE (unidades vectoriales, DMA, temporizadores e interrupciones); 2, el IOP; 3, el sonido (SPU2);
 +//dentro del 1 (v0.63.0): 4, la VU0; 5, la VU1; 6, DMA, VIF, GIF, IPU, SIF y temporizadores
 +std::atomic<uint32> g_puchiUsPartes[7];
++//Leer el reloj cuesta (con decenas de miles de vueltas por fotograma en Los Simpson, las medidas de la v0.63.0
++//se comían más de 10 ms por fotograma): se mide una vuelta de cada 16 y se multiplica
++static uint32 g_puchiVueltaCrono = 0;
 +struct PuchiCronometro
 +{
 +	explicit PuchiCronometro(int parte)
 +	    : m_parte(parte)
-+	    , m_inicio(emscripten_get_now())
++	    , m_medir(((++g_puchiVueltaCrono) & 15) == 0)
++	    , m_inicio(m_medir ? emscripten_get_now() : 0)
 +	{
 +	}
 +	~PuchiCronometro()
 +	{
-+		g_puchiUsPartes[m_parte] += static_cast<uint32>((emscripten_get_now() - m_inicio) * 1000.0);
++		if(m_medir) g_puchiUsPartes[m_parte] += static_cast<uint32>((emscripten_get_now() - m_inicio) * 16000.0);
 +	}
 +	int m_parte;
++	bool m_medir;
 +	double m_inicio;
 +};
 +#define PUCHI_CRONO(parte) PuchiCronometro puchiCrono##parte(parte)
@@ -1010,7 +1014,7 @@ index 5c8ded9..09c5e89 100644
  void CPS2VM::UpdateEe()
  {
  #ifdef PROFILE
-@@ -721,7 +811,12 @@ void CPS2VM::UpdateEe()
+@@ -721,7 +816,12 @@ void CPS2VM::UpdateEe()
  
  	while(m_eeExecutionTicks > 0)
  	{
@@ -1024,7 +1028,7 @@ index 5c8ded9..09c5e89 100644
  		if(m_ee->IsCpuIdle())
  		{
  			m_cpuUtilisation.eeIdleTicks += (m_eeExecutionTicks - executed);
-@@ -729,12 +824,21 @@ void CPS2VM::UpdateEe()
+@@ -729,12 +829,21 @@ void CPS2VM::UpdateEe()
  		}
  		m_cpuUtilisation.eeTotalTicks += executed;
  
@@ -1049,7 +1053,7 @@ index 5c8ded9..09c5e89 100644
  		m_hblankTicks -= executed;
  		m_vblankTicks -= executed;
  
-@@ -753,6 +857,7 @@ void CPS2VM::UpdateIop()
+@@ -753,6 +862,7 @@ void CPS2VM::UpdateIop()
  
  	while(m_iopExecutionTicks > 0)
  	{
@@ -1057,7 +1061,7 @@ index 5c8ded9..09c5e89 100644
  		int executed = m_iop->ExecuteCpu(m_singleStepIop ? 1 : m_iopExecutionTicks);
  		if(m_iop->IsCpuIdle())
  		{
-@@ -773,6 +878,7 @@ void CPS2VM::UpdateIop()
+@@ -773,6 +883,7 @@ void CPS2VM::UpdateIop()
  
  void CPS2VM::UpdateSpu()
  {
@@ -1824,6 +1828,51 @@ index 0e8ab92..0c3b9f8 100644
  
  	BasicBlockPtr BlockFactory(CMIPS&, uint32, uint32) override;
  
+diff --git a/Source/ee/Ee_SubSystem.cpp b/Source/ee/Ee_SubSystem.cpp
+index ba72195..85edb4a 100644
+--- a/Source/ee/Ee_SubSystem.cpp
++++ b/Source/ee/Ee_SubSystem.cpp
+@@ -1,4 +1,5 @@
+ #include "Ee_SubSystem.h"
++#include <atomic>
+ #include "EeExecutor.h"
+ #include "VuExecutor.h"
+ #include "AppConfig.h"
+@@ -235,6 +236,11 @@ void CSubSystem::Reset(uint32 ramSize)
+ 	m_isIdle = false;
+ }
+ 
++#ifdef __EMSCRIPTEN__
++//Llamadas al sistema tras las que se ha seguido sin volver al bucle (v0.64.0), para el registro
++std::atomic<uint32> g_puchiSyscallsSeguidas{0};
++#endif
++
+ int CSubSystem::ExecuteCpu(int quota)
+ {
+ 	m_isIdle = false;
+@@ -252,6 +258,22 @@ int CSubSystem::ExecuteCpu(int quota)
+ 	{
+ 		executed = (quota - m_EE.m_executor->Execute(quota));
+ 	}
++#ifdef __EMSCRIPTEN__
++	//PuchiEmulator (v0.64.0): tras una llamada al sistema normal, sigue con lo que queda de la porción (4.800 ciclos
++	//como mucho) sin volver al bucle de UpdateEe, que en cada vuelta pasa por las unidades vectoriales, las DMA y
++	//los temporizadores. Los Simpson llama al sistema decenas de miles de veces por fotograma. Las interrupciones
++	//se miran al acabar la porción, como con cualquier otro código. No sigue con las llamadas propias de Play!
++	//(vuelta de una interrupción y cambio de hilo), si el procesador queda inactivo o con la VU0 en marcha
++	while((m_EE.m_State.nHasException == MIPS_EXCEPTION_SYSCALL) && (executed < quota) && !m_EE.m_State.callMsEnabled)
++	{
++		uint32 func = m_EE.m_State.nGPR[CMIPS::V1].nV[0];
++		if((func == 0x666) || (func == 0x667)) break;
++		m_os->HandleSyscall();
++		g_puchiSyscallsSeguidas++;
++		if(m_EE.m_State.nHasException || m_os->IsIdle() || m_EE.m_State.callMsEnabled) return executed;
++		executed += (quota - executed) - m_EE.m_executor->Execute(quota - executed);
++	}
++#endif
+ 	if(m_EE.m_State.nHasException)
+ 	{
+ 		switch(m_EE.m_State.nHasException)
 diff --git a/Source/ee/INTC.cpp b/Source/ee/INTC.cpp
 index c19c77c..9440f82 100644
 --- a/Source/ee/INTC.cpp
@@ -1966,10 +2015,10 @@ index 6ad8461..2b073ea 100644
  	}
  	else
 diff --git a/Source/ee/Vpu.cpp b/Source/ee/Vpu.cpp
-index e21dc8b..1d1942f 100644
+index e21dc8b..ccb0644 100644
 --- a/Source/ee/Vpu.cpp
 +++ b/Source/ee/Vpu.cpp
-@@ -189,8 +189,17 @@ void CVpu::SetFbrst(uint32 fbrst)
+@@ -189,8 +189,20 @@ void CVpu::SetFbrst(uint32 fbrst)
  	m_fbrst = (fbrst & (FBRST_DE | FBRST_TE));
  }
  
@@ -1982,17 +2031,20 @@ index e21dc8b..1d1942f 100644
  void CVpu::ExecuteMicroProgram(uint32 nAddress)
  {
 +#ifdef PLAY_SINGLE_THREAD
-+	double puchiStart = (m_number == 1) ? emscripten_get_now() : 0;
++	//Una vez de cada 16, por 16 (v0.64.0): leer el reloj en cada microprograma cuesta
++	static uint32 puchiVez = 0;
++	bool puchiMedir = (m_number == 1) && (((++puchiVez) & 15) == 0);
++	double puchiStart = puchiMedir ? emscripten_get_now() : 0;
 +#endif
  	CLog::GetInstance().Print(LOG_NAME, "Starting microprogram execution at 0x%08X.\r\n", nAddress);
  
  	m_ctx->m_State.nPC = nAddress;
-@@ -213,6 +222,9 @@ void CVpu::ExecuteMicroProgram(uint32 nAddress)
+@@ -213,6 +225,9 @@ void CVpu::ExecuteMicroProgram(uint32 nAddress)
  		Execute(5000);
  		if(m_vuState != VU_STATE_RUNNING) break;
  	}
 +#ifdef PLAY_SINGLE_THREAD
-+	if(m_number == 1) g_puchiMsVu1 += emscripten_get_now() - puchiStart;
++	if(puchiMedir) g_puchiMsVu1 += (emscripten_get_now() - puchiStart) * 16.0;
 +#endif
  }
  
@@ -2035,10 +2087,10 @@ index 052b681..ad4a95f 100644
  protected:
  	void CompileRange(CMipsJitter*) override;
 diff --git a/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp b/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp
-index 7eb9460..b3255a4 100644
+index 7eb9460..be61a58 100644
 --- a/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp
 +++ b/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp
-@@ -21,6 +21,26 @@
+@@ -21,6 +21,28 @@
  #define NUM_SAMPLES 8
  #define FRAMEBUFFER_HEIGHT 1024
  
@@ -2049,6 +2101,8 @@ index 7eb9460..b3255a4 100644
 +#include <vector>
 +//PuchiEmulator: copiar a la memoria de la GS lo dibujado que se usa como textura (ps2_ajuste 4) y cuentas
 +std::atomic<bool> g_puchiLeerDibujado{true};
++//Lecturas de la memoria de la GS por el procesador (v0.64.0), para el registro
++std::atomic<uint32> g_puchiDescargas{0};
 +//PuchiEmulator (v0.62.1): traza de lo que decide la GS, solo para el reproductor de fotogramas (nula en el juego)
 +FILE* g_puchiTraza = nullptr;
 +//Límites de recorte de textura sin truncar (v0.63.0); el reproductor lo quita para comparar
@@ -2065,7 +2119,7 @@ index 7eb9460..b3255a4 100644
  // clang-format off
  const GLenum CGSH_OpenGL::g_nativeClampModes[CGSHandler::CLAMP_MODE_MAX] =
  {
-@@ -976,9 +996,18 @@ void CGSH_OpenGL::SetupFramebuffer(uint64 frameReg, uint64 zbufReg, uint64 sciss
+@@ -976,9 +998,18 @@ void CGSH_OpenGL::SetupFramebuffer(uint64 frameReg, uint64 zbufReg, uint64 sciss
  	auto scissor = make_convertible<SCISSOR>(scissorReg);
  	auto test = make_convertible<TEST>(testReg);
  
@@ -2084,7 +2138,7 @@ index 7eb9460..b3255a4 100644
  	bool a = (frame.nMask & 0xFF000000) == 0;
  
  	//Don't write to alpha in PSMCT24
-@@ -1019,7 +1048,9 @@ void CGSH_OpenGL::SetupFramebuffer(uint64 frameReg, uint64 zbufReg, uint64 sciss
+@@ -1019,7 +1050,9 @@ void CGSH_OpenGL::SetupFramebuffer(uint64 frameReg, uint64 zbufReg, uint64 sciss
  		framebuffer = FramebufferPtr(new CFramebuffer(frame.GetBasePtr(), frame.GetWidth(), FRAMEBUFFER_HEIGHT, frame.nPsm, m_fbScale, m_multisampleEnabled));
  		m_framebuffers.push_back(framebuffer);
  		PopulateFramebuffer(framebuffer);
@@ -2094,7 +2148,7 @@ index 7eb9460..b3255a4 100644
  
  	CommitFramebufferDirtyPages(framebuffer, scissor.scay0, scissor.scay1);
  
-@@ -1041,6 +1072,7 @@ void CGSH_OpenGL::SetupFramebuffer(uint64 frameReg, uint64 zbufReg, uint64 sciss
+@@ -1041,6 +1074,7 @@ void CGSH_OpenGL::SetupFramebuffer(uint64 frameReg, uint64 zbufReg, uint64 sciss
  
  	m_renderState.framebufferHandle = framebuffer->m_framebuffer;
  	m_validGlState |= GLSTATE_FRAMEBUFFER; //glBindFramebuffer used to set just above
@@ -2102,7 +2156,7 @@ index 7eb9460..b3255a4 100644
  
  	//We assume that we will be drawing to this framebuffer and that we'll need
  	//to resolve samples at some point if multisampling is enabled
-@@ -1298,6 +1330,13 @@ void CGSH_OpenGL::SetupTexture(uint64 primReg, uint64 tex0Reg, uint64 tex1Reg, u
+@@ -1298,6 +1332,13 @@ void CGSH_OpenGL::SetupTexture(uint64 primReg, uint64 tex0Reg, uint64 tex1Reg, u
  	unsigned int clampMin[2] = {0, 0};
  	unsigned int clampMax[2] = {0, 0};
  	float textureScaleRatio[2] = {texInfo.scaleRatioX, texInfo.scaleRatioY};
@@ -2116,7 +2170,7 @@ index 7eb9460..b3255a4 100644
  	m_renderState.texture0WrapS = g_nativeClampModes[clamp.nWMS];
  	m_renderState.texture0WrapT = g_nativeClampModes[clamp.nWMT];
  
-@@ -1321,6 +1360,9 @@ void CGSH_OpenGL::SetupTexture(uint64 primReg, uint64 tex0Reg, uint64 tex1Reg, u
+@@ -1321,6 +1362,9 @@ void CGSH_OpenGL::SetupTexture(uint64 primReg, uint64 tex0Reg, uint64 tex1Reg, u
  				uint32 size = (i == 0) ? tex0.GetWidth() : tex0.GetHeight();
  				clampMin[i] = 0;
  				clampMax[i] = static_cast<unsigned int>(static_cast<float>(size - 1) * textureScaleRatio[i]);
@@ -2126,7 +2180,7 @@ index 7eb9460..b3255a4 100644
  			}
  			else if(clampMode[i] == TEXTURE_CLAMP_MODE_REGION_REPEAT)
  			{
-@@ -1331,6 +1373,9 @@ void CGSH_OpenGL::SetupTexture(uint64 primReg, uint64 tex0Reg, uint64 tex1Reg, u
+@@ -1331,6 +1375,9 @@ void CGSH_OpenGL::SetupTexture(uint64 primReg, uint64 tex0Reg, uint64 tex1Reg, u
  			}
  			else if(clampMode[i] == TEXTURE_CLAMP_MODE_REGION_CLAMP)
  			{
@@ -2136,7 +2190,7 @@ index 7eb9460..b3255a4 100644
  				clampMin[i] = static_cast<unsigned int>(static_cast<float>(clampMin[i]) * textureScaleRatio[i]);
  				clampMax[i] = static_cast<unsigned int>(static_cast<float>(clampMax[i]) * textureScaleRatio[i]);
  			}
-@@ -1366,6 +1411,17 @@ void CGSH_OpenGL::SetupTexture(uint64 primReg, uint64 tex0Reg, uint64 tex1Reg, u
+@@ -1366,6 +1413,17 @@ void CGSH_OpenGL::SetupTexture(uint64 primReg, uint64 tex0Reg, uint64 tex1Reg, u
  	m_fragmentParams.clampMin[1] = static_cast<float>(clampMin[1]);
  	m_fragmentParams.clampMax[0] = static_cast<float>(clampMax[0]);
  	m_fragmentParams.clampMax[1] = static_cast<float>(clampMax[1]);
@@ -2154,7 +2208,7 @@ index 7eb9460..b3255a4 100644
  	m_fragmentParams.texA0 = static_cast<float>(texA.nTA0) / 255.f;
  	m_fragmentParams.texA1 = static_cast<float>(texA.nTA1) / 255.f;
  	m_validGlState &= ~GLSTATE_FRAGMENT_PARAMS;
-@@ -1718,10 +1774,223 @@ void CGSH_OpenGL::FlushVertexBuffer()
+@@ -1718,10 +1776,223 @@ void CGSH_OpenGL::FlushVertexBuffer()
  		m_renderState.shaderHandle = *shader;
  		m_validGlState &= ~GLSTATE_PROGRAM;
  	}
@@ -2378,7 +2432,7 @@ index 7eb9460..b3255a4 100644
  void CGSH_OpenGL::DoRenderPass()
  {
  	if((m_validGlState & GLSTATE_VERTEX_PARAMS) == 0)
-@@ -1816,7 +2085,32 @@ void CGSH_OpenGL::DoRenderPass()
+@@ -1816,7 +2087,32 @@ void CGSH_OpenGL::DoRenderPass()
  	glBindBufferBase(GL_UNIFORM_BUFFER, 1, m_fragmentParamsBuffer);
  
  	glBindBuffer(GL_ARRAY_BUFFER, m_primBuffer);
@@ -2411,7 +2465,7 @@ index 7eb9460..b3255a4 100644
  
  	glBindVertexArray(m_primVertexArray);
  
-@@ -1841,7 +2135,7 @@ void CGSH_OpenGL::DoRenderPass()
+@@ -1841,7 +2137,7 @@ void CGSH_OpenGL::DoRenderPass()
  		break;
  	}
  
@@ -2420,7 +2474,7 @@ index 7eb9460..b3255a4 100644
  
  	m_drawCallCount++;
  }
-@@ -2105,6 +2399,25 @@ void CGSH_OpenGL::VertexKick(uint8 nRegister, uint64 nValue)
+@@ -2105,6 +2401,25 @@ void CGSH_OpenGL::VertexKick(uint8 nRegister, uint64 nValue)
  
  void CGSH_OpenGL::ProcessHostToLocalTransfer()
  {
@@ -2446,7 +2500,36 @@ index 7eb9460..b3255a4 100644
  	if(m_trxCtx.nDirty)
  	{
  		FlushVertexBuffer();
-@@ -2449,6 +2762,7 @@ CGSH_OpenGL::CFramebuffer::CFramebuffer(uint32 basePtr, uint32 width, uint32 hei
+@@ -2130,6 +2445,28 @@ void CGSH_OpenGL::ProcessHostToLocalTransfer()
+ 
+ void CGSH_OpenGL::ProcessLocalToHostTransfer()
+ {
++#ifdef __EMSCRIPTEN__
++	//PuchiEmulator (v0.64.0): el juego lee la memoria de la GS (Kingdom Hearts guarda así la imagen del juego que
++	//usa de fondo en el menú). Lo de Play! solo valía para un caso de prueba (32 x 32 en la dirección 0) y en el
++	//resto se leía la memoria sin lo dibujado por la tarjeta gráfica: el fondo salía con bloques de colores. Antes
++	//de la lectura (la hace ReadImageDataImpl, desde la memoria), las páginas dibujadas de la zona pasan a ella,
++	//también con «Copiar lo dibujado» apagado (es poco frecuente)
++	{
++		auto bltBuf = make_convertible<BITBLTBUF>(m_nReg[GS_REG_BITBLTBUF]);
++		auto trxPos = make_convertible<TRXPOS>(m_nReg[GS_REG_TRXPOS]);
++		auto trxReg = make_convertible<TRXREG>(m_nReg[GS_REG_TRXREG]);
++		CGsCachedArea area;
++		area.SetArea(bltBuf.nSrcPsm, bltBuf.GetSrcPtr(), bltBuf.GetSrcWidth(), trxPos.nSSAY + trxReg.nRRH);
++		uint32 inicio = bltBuf.GetSrcPtr();
++		uint32 fin = std::min<uint32>(inicio + area.GetSize(), RAMSIZE);
++		for(const auto& framebuffer : m_framebuffers)
++		{
++			PuchiLeerFramebuffer(framebuffer, inicio, fin);
++		}
++		g_puchiDescargas++;
++		return;
++	}
++#endif
+ 	//This is constrained to work only with ps2autotest, will be unconstrained later
+ 
+ 	auto bltBuf = make_convertible<BITBLTBUF>(m_nReg[GS_REG_BITBLTBUF]);
+@@ -2449,6 +2786,7 @@ CGSH_OpenGL::CFramebuffer::CFramebuffer(uint32 basePtr, uint32 width, uint32 hei
      , m_psm(psm)
  {
  	m_cachedArea.SetArea(psm, basePtr, width, height);
@@ -2533,7 +2616,7 @@ index 01a1217..24c3fb9 100644
  	if(!texture)
  	{
 diff --git a/Source/gs/GSHandler.cpp b/Source/gs/GSHandler.cpp
-index 57e58ba..9eaea88 100644
+index 57e58ba..ef4ff16 100644
 --- a/Source/gs/GSHandler.cpp
 +++ b/Source/gs/GSHandler.cpp
 @@ -60,7 +60,13 @@
@@ -2668,14 +2751,23 @@ index 57e58ba..9eaea88 100644
  void CGSHandler::SendGSCall(const CMailBox::FunctionType& function, bool waitForCompletion, bool forceWaitForCompletion)
  {
  	if(!m_gsThreaded)
-@@ -2190,12 +2238,24 @@ void CGSHandler::SendGSCall(const CMailBox::FunctionType& function, bool waitFor
+@@ -2190,12 +2238,41 @@ void CGSHandler::SendGSCall(const CMailBox::FunctionType& function, bool waitFor
  		waitForCompletion = false;
  	}
  	waitForCompletion |= forceWaitForCompletion;
 +#ifdef PLAY_SINGLE_THREAD
-+	double start = emscripten_get_now();
-+	m_mailBox.SendCall(function, waitForCompletion);
-+	g_puchiMsGs += emscripten_get_now() - start;
++	//Una vez de cada 16, por 16 (v0.64.0): leer el reloj en cada envío cuesta
++	static uint32 puchiVez = 0;
++	if(((++puchiVez) & 15) == 0)
++	{
++		double start = emscripten_get_now();
++		m_mailBox.SendCall(function, waitForCompletion);
++		g_puchiMsGs += (emscripten_get_now() - start) * 16.0;
++	}
++	else
++	{
++		m_mailBox.SendCall(function, waitForCompletion);
++	}
 +#else
  	m_mailBox.SendCall(function, waitForCompletion);
 +#endif
@@ -2684,11 +2776,19 @@ index 57e58ba..9eaea88 100644
  void CGSHandler::SendGSCall(CMailBox::FunctionType&& function)
  {
 +#ifdef PLAY_SINGLE_THREAD
-+	double start = emscripten_get_now();
- 	m_mailBox.SendCall(std::move(function));
-+	g_puchiMsGs += emscripten_get_now() - start;
++	static uint32 puchiVez = 0;
++	if(((++puchiVez) & 15) == 0)
++	{
++		double start = emscripten_get_now();
++		m_mailBox.SendCall(std::move(function));
++		g_puchiMsGs += (emscripten_get_now() - start) * 16.0;
++	}
++	else
++	{
++		m_mailBox.SendCall(std::move(function));
++	}
 +#else
-+	m_mailBox.SendCall(std::move(function));
+ 	m_mailBox.SendCall(std::move(function));
 +#endif
  }
  

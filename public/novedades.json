@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.64.0",
+    "fecha": "13/12/2026",
+    "cambios": [
+      "Mando de PS2 nuevo: palancas grandes abajo, la cruceta y los botones encima, y Select y Start en el centro. Si en algún juego moviste los botones, toca «Restablecer» en el editor para verlo.",
+      "Kingdom Hearts: arreglado el fondo del menú de guardar, que salía con bloques de colores.",
+      "Los Simpson: cada llamada al sistema de la consola costaba mucho y el juego hace miles por imagen. Ahora cuesta bastante menos: en mi prueba, ese tipo de código va ocho veces más rápido.",
+      "Juega otra vez a Los Simpson y mándame el registro: dice qué llamada al sistema usa más."
+    ]
+  },
+  {
     "version": "0.63.0",
     "fecha": "13/12/2026",
     "cambios": [

@@ -2584,6 +2584,50 @@ test('PlayStation (en pruebas): disco en BIN y CUE, botones, tarjeta de memoria,
   await expect.poll(() => tono(page), { timeout: 15_000 }).toBe('rojo')
 })
 
+test('PlayStation 2: palancas grandes abajo, con la cruceta y los botones encima, sin pisarse, en vertical y en horizontal (v0.64.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(120_000)
+  await page.goto('/')
+  await selector(page).setInputFiles(rom('prueba-ps2.iso'))
+  await entrar(page, 'PlayStation 2')
+  await page.getByRole('button', { name: /^prueba-ps2, PlayStation 2/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  const mando = page.getByTestId('mando')
+  type Caja = { x: number; y: number; width: number; height: number }
+  const caja = async (l: ReturnType<Page['locator']>) => (await l.boundingBox()) as Caja
+  const pisan = (a: Caja, b: Caja) => a.x < b.x + b.width - 1 && b.x < a.x + a.width - 1 && a.y < b.y + b.height - 1 && b.y < a.y + a.height - 1
+  for (const [ancho, alto] of [[390, 844], [844, 390]]) {
+    await page.setViewportSize({ width: ancho, height: alto })
+    await page.waitForTimeout(500)
+    const k = {
+      izq: await caja(mando.getByTestId('palanca-izquierda')),
+      der: await caja(mando.getByTestId('palanca-derecha')),
+      cruceta: await caja(mando.getByLabel('Cruceta')),
+      botones: await caja(mando.locator('.botones-accion')),
+      select: await caja(mando.getByRole('button', { name: 'Select', exact: true })),
+      start: await caja(mando.getByRole('button', { name: 'Start', exact: true })),
+    }
+    await page.screenshot({ path: test.info().outputPath(`ps2-${ancho}x${alto}.png`) })
+    // Las palancas, grandes (antes 58 puntos en horizontal), y la cruceta más pequeña que ellas
+    expect(k.izq.width).toBeGreaterThan(100)
+    expect(k.der.width).toBeGreaterThan(100)
+    expect(k.cruceta.width).toBeLessThan(k.izq.width)
+    // Abajo las palancas, encima la cruceta (izquierda) y los botones (derecha)
+    expect(k.izq.y).toBeGreaterThanOrEqual(k.cruceta.y + k.cruceta.height - 1)
+    expect(k.der.y).toBeGreaterThanOrEqual(k.botones.y + k.botones.height - 1)
+    expect(k.izq.x + k.izq.width / 2).toBeLessThan(ancho / 2)
+    expect(k.der.x + k.der.width / 2).toBeGreaterThan(ancho / 2)
+    // Nada se pisa ni se sale
+    const piezas = Object.entries(k)
+    for (let i = 0; i < piezas.length; i++) {
+      const [n, c] = piezas[i]
+      expect(c.x, n).toBeGreaterThanOrEqual(0)
+      expect(c.y + c.height, n).toBeLessThanOrEqual(alto)
+      for (let j = i + 1; j < piezas.length; j++) expect(pisan(c, piezas[j][1]), `${n} y ${piezas[j][0]}`).toBe(false)
+    }
+  }
+})
+
 test('PlayStation 2 en la app (en pruebas): ISO desde el inicio, CHD desde su biblioteca, cruceta y dos palancas, estados (v0.59.0)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
   test.setTimeout(150_000)
@@ -3959,6 +4003,28 @@ test('PlayStation 2: una textura que es lo dibujado se recorta en su última fil
   // El cuadrado lee filas de más abajo que la textura: la consola da la última (verde). Play! truncaba el
   // límite con lo dibujado en una textura de 1024 filas y leía la fila 120 (roja): la sombra de Rayman 2
   // estirada en una raya y las rayas del haz de luz de Kingdom Hearts
+  await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
+  const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
+  expect(registro).not.toContain('El emulador ha fallado')
+})
+
+test('PlayStation 2: tras una llamada al sistema el procesador sigue sin volver al bucle de Play!, y el registro las cuenta (v0.64.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(120_000)
+  const rendimiento = () =>
+    page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Rendimiento').pop()?.x ?? '')
+  await page.goto('/')
+  await selector(page).setInputFiles(rom('prueba-ps2-llamadas.iso'))
+  await entrar(page, 'PlayStation 2')
+  await page.getByRole('button', { name: /^prueba-ps2-llamadas, PlayStation 2/ }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  // 200 llamadas a GetThreadId por imagen, como el bucle de Los Simpson: el juego sigue y el cuadrado, verde
+  await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
+  await expect.poll(rendimiento, { timeout: 25_000 }).toContain('"llamadasSeguidas":')
+  const r = JSON.parse(await rendimiento())
+  expect(r.detalle.llamadaMasUsada).toBe('0x2f')
+  expect(r.detalle.llamadas).toBeGreaterThan(100)
+  expect(r.detalle.llamadasSeguidas).toBeGreaterThan(50)
   await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
   const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
   expect(registro).not.toContain('El emulador ha fallado')

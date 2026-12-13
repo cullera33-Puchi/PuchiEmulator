@@ -49,6 +49,7 @@ interface ModuloPlay {
   /** Microsegundos de cada parte del fotograma (v0.62.1): 0, código del EE; 1, resto del EE; 2, IOP; 3, sonido */
   _ps2_partes?(cual: number): number
   _ps2_caliente?(cual: number): number
+  _ps2_llamadas?(cual: number): number
   _ps2_frecuencia(): number
   _ps2_hz(): number
   _ps2_presentadas(): number
@@ -286,6 +287,7 @@ export class NucleoPlay implements NucleoMotor {
   private ejecutadosAntes = 0
   private lotesAntes = 0
   private partesAntes = [0, 0, 0, 0, 0, 0, 0]
+  private descargasAntes = 0
   private usLotesAntes = 0
   /**
    * Copiar lo dibujado a la memoria (v0.60.0): lo que cuesta y lo que tarda cada fotograma, para apagarlo
@@ -345,6 +347,19 @@ export class NucleoPlay implements NucleoMotor {
       const t = performance.now()
       compilar.call(gl, sombreador)
       this.cuentas.msProgramas += performance.now() - t
+    }
+  }
+
+  /** Llamadas al sistema de la consola desde la última medida, por fotograma (v0.64.0). */
+  private llamadasSistema(f: number): Record<string, string | number> {
+    const l = this.m._ps2_llamadas
+    if (!l) return {}
+    const total = l(0) >>> 0
+    return {
+      llamadas: Math.round(total / f),
+      llamadaMasUsada: '0x' + (l(1) >>> 0).toString(16),
+      vecesMasUsada: Math.round((l(2) >>> 0) / f),
+      llamadasSeguidas: Math.round((l(3) >>> 0) / f),
     }
   }
 
@@ -423,6 +438,9 @@ export class NucleoPlay implements NucleoMotor {
       // El bloque de código que más se repite (v0.63.0): dirección, su parte en % y sus primeras instrucciones,
       // para ver si es un bucle de espera que Play! no reconoce
       ...this.bloqueCaliente(),
+      // Llamadas al sistema por fotograma (v0.64.0): todas, la más usada (número) y sus veces, y las que se han
+      // seguido sin volver al bucle de Play!
+      ...this.llamadasSistema(f),
       // Lotes (v0.62.0): los hechos en esta medida, los bloques que hay en lotes y lo que han costado
       lotes: nuevosLotes,
       bloquesLotes: this.m._ps2_lotes?.(1) ?? 0,
@@ -568,6 +586,8 @@ export class NucleoPlay implements NucleoMotor {
     // La última textura vista en lo dibujado: formato por 100 más el ancho en bloques de 64, de la textura y
     // del framebuffer (1904 es PSMT8 de 256 de ancho; 2, PSMCT32 de 128)
     const ejemplo = (this.m._ps2_dibujado?.(5) ?? 0) >>> 0
+    // Lecturas de la memoria de la GS por el procesador (v0.64.0), con lo dibujado copiado antes
+    const descargas = (this.m._ps2_dibujado?.(6) ?? 0) >>> 0
     const r = {
       texDibujadas: redondeo(((tex - this.texDibujadasAntes) >>> 0) / f),
       lecturas: (lecturas - this.lecturasAntes) >>> 0,
@@ -581,7 +601,9 @@ export class NucleoPlay implements NucleoMotor {
           }
         : {}),
       ...(this.dibujadoApagado ? { dibujadoApagado: 1 } : {}),
+      ...(descargas !== this.descargasAntes ? { descargas: (descargas - this.descargasAntes) >>> 0 } : {}),
     }
+    this.descargasAntes = descargas
     this.dibMismoAntes = mismo
     this.dibOtroAntes = otro
     this.texDibujadasAntes = tex
