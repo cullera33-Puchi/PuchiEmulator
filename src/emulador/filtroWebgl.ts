@@ -108,7 +108,11 @@ export function filtrarWebGl(gl: WebGL2RenderingContext): () => number {
   })
   envolver('deleteVertexArray', function (v) {
     const e = de(this)
-    if (e.vao === v) e.vao = undefined
+    // Borrar el VAO enlazado deja el de siempre, con su propio búfer de índices
+    if (e.vao === v) {
+      e.vao = undefined
+      e.buferes.delete(ELEMENTOS)
+    }
     original.deleteVertexArray.call(this, v)
   })
   envolver('bindFramebuffer', function (t, f) {

@@ -414,7 +414,8 @@ export function Juego({ id, reanudar, alSalir }: Props) {
           ...(juego.sistema === 'n64' ? { resolucion: medidaN64(c.resolucionN64), dibujo: c.dibujoN64 === 'rapido' ? 'rapido' : 'completo' } : {}),
           ...(juego.sistema === 'psx' ? { resolucion: etiquetaFactor(factorPsx(c.resolucionPsx)) } : {}),
           // Ajustes de emulación de PlayStation 2 (v0.59.4)
-          ...(juego.sistema === 'ps2' ? { ps2: opcionesPs2(c) } : {}),
+          // y los hilos con que ha abierto de verdad (v0.60.0): uno si la app no está aislada
+          ...(juego.sistema === 'ps2' ? { ps2: opcionesPs2(c), hilos: creada.hilosNucleo, aislada: globalThis.crossOriginIsolated === true } : {}),
           // Filtro de imagen elegido (v0.54.2): las líneas y la rejilla cambian cómo se ve la imagen
           filtro: c.filtro,
           intensidadFiltro: c.intensidadFiltro,

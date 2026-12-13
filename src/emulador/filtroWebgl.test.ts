@@ -25,6 +25,12 @@ class GlFalso {
   deleteProgram(p: unknown) {
     this.llamadas.push(`deleteProgram ${String(p)}`)
   }
+  bindVertexArray(v: unknown) {
+    this.llamadas.push(`bindVertexArray ${String(v)}`)
+  }
+  deleteVertexArray(v: unknown) {
+    this.llamadas.push(`deleteVertexArray ${String(v)}`)
+  }
 }
 
 const UNIFORM = 0x8a11
@@ -72,5 +78,21 @@ describe('filtro de llamadas a WebGL de la PS2 (v0.59.4)', () => {
     gl.bufferData(UNIFORM, new Uint8Array([1, 2, 3]), 1)
     gl.bufferData(UNIFORM, new Uint8Array([1, 2, 4]), 1)
     expect(gl.llamadas).toEqual([`bindBuffer ${UNIFORM} u`, `bufferData ${UNIFORM} 3 1`, `bufferData ${UNIFORM} 3 1`])
+  })
+
+  it('al borrar el VAO enlazado, el búfer de índices deja de darse por sabido', () => {
+    const ELEMENTOS = 0x8893
+    const v = { toString: () => 'v' }
+    const i = { toString: () => 'i' }
+    const gl = new GlFalso()
+    filtrarWebGl(gl as unknown as WebGL2RenderingContext)
+    gl.bindVertexArray(v)
+    gl.bindBuffer(ELEMENTOS, i)
+    gl.bindBuffer(ELEMENTOS, i)
+    expect(gl.llamadas).toEqual(['bindVertexArray v', `bindBuffer ${ELEMENTOS} i`])
+    // Queda el VAO de siempre, que no tiene ese búfer: hay que volver a enlazarlo
+    gl.deleteVertexArray(v)
+    gl.bindBuffer(ELEMENTOS, i)
+    expect(gl.llamadas.slice(-2)).toEqual(['deleteVertexArray v', `bindBuffer ${ELEMENTOS} i`])
   })
 })

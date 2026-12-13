@@ -146,9 +146,10 @@ describe('claveImagen (v0.51.2)', () => {
 
 describe('ajustes de emulación de PlayStation 2 (v0.59.4)', () => {
   it('por defecto, redondeo como la consola y filtro de WebGL; la geometría, solo si se pide y con el redondeo puesto', () => {
-    expect(opcionesPs2(POR_DEFECTO)).toEqual({ 'play-redondeo': 'si', 'play-redondeo-vu': 'no', 'play-filtro-gl': 'si' })
-    expect(opcionesPs2({ redondeoPs2: true, redondeoVuPs2: true, filtroGlPs2: false })).toEqual({ 'play-redondeo': 'si', 'play-redondeo-vu': 'si', 'play-filtro-gl': 'no' })
-    expect(opcionesPs2({ redondeoPs2: false, redondeoVuPs2: true, filtroGlPs2: true })['play-redondeo-vu']).toBe('no')
+    expect(opcionesPs2(POR_DEFECTO)).toEqual({ 'play-hilos': 'si', 'play-redondeo': 'si', 'play-redondeo-vu': 'no', 'play-filtro-gl': 'si', 'play-dibujado': 'si' })
+    expect(opcionesPs2({ redondeoPs2: true, redondeoVuPs2: true, filtroGlPs2: false, dosHilosPs2: false, dibujadoPs2: false })).toEqual({ 'play-hilos': 'no', 'play-redondeo': 'si', 'play-redondeo-vu': 'si', 'play-filtro-gl': 'no', 'play-dibujado': 'no' })
+    expect(opcionesPs2({ redondeoPs2: false, redondeoVuPs2: true, filtroGlPs2: true, dosHilosPs2: true, dibujadoPs2: true })['play-redondeo-vu']).toBe('no')
+    expect(opcionesPs2({ redondeoPs2: true, redondeoVuPs2: false, filtroGlPs2: true, dosHilosPs2: true, dibujadoPs2: true })['play-dibujado']).toBe('si')
   })
 
   it('cambiarlos con el juego abierto lo reabre en el mismo punto (claveImagen cambia)', () => {
@@ -157,6 +158,8 @@ describe('ajustes de emulación de PlayStation 2 (v0.59.4)', () => {
     const despues = claveImagen({ ...a, mandos: { j: { redondeoVuPs2: true } } }, 'j', 'ps2')
     expect(antes).not.toBe(despues)
     expect(claveImagen({ ...a, mandos: { j: { filtroGlPs2: false } } }, 'j', 'ps2')).not.toBe(antes)
+    expect(claveImagen({ ...a, mandos: { j: { dosHilosPs2: false } } }, 'j', 'ps2')).not.toBe(antes)
+    expect(claveImagen({ ...a, mandos: { j: { dibujadoPs2: false } } }, 'j', 'ps2')).not.toBe(antes)
     expect(CLAVES_PANTALLA).toContain('redondeoPs2')
   })
 })

@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Compila Play! (jpd002/Play-, licencia BSD de 2 cláusulas), el núcleo de PlayStation 2 de la app, y lo deja
-# en public/nucleos/play.js y play.wasm (desde la v0.59.0). Va en un solo hilo, con la GS en WebGL 2 sobre
-# un OffscreenCanvas y el disco leído por su ruta; envoltorio en nucleos/ps2 y parche propio en
-# nucleos/play_un_hilo.patch. Hasta la v0.59.4 este script era compilar_ps2_prueba.sh y compilaba también
-# la página de prueba de PS2, que se quitó por decisión del usuario.
-#
-# Con dos hilos (el procesador de la consola en un hilo de Emscripten y la GS en el del motor), el mismo
-# CMakeLists admite -DPUCHI_HILOS=ON (play2h.js y play2h.wasm), pero la app necesitaría estar aislada
-# (SharedArrayBuffer): no se compila.
+# Compila Play! (jpd002/Play-, licencia BSD de 2 cláusulas), el núcleo de PlayStation 2 de la app, con la GS
+# en WebGL 2 sobre un OffscreenCanvas y el disco leído por su ruta; envoltorio en nucleos/ps2 y parche propio
+# en nucleos/play_un_hilo.patch. Deja dos núcleos en public/nucleos:
+# - play.js y play.wasm: en un solo hilo (v0.59.0);
+# - play2h.js y play2h.wasm: con dos hilos (v0.60.0), el procesador de la consola en un hilo de Emscripten y
+#   la GS en el del motor; necesita la app aislada (SharedArrayBuffer). El nombre no se cambia: el núcleo
+#   crea sus hilos con «play2h.js».
+# Hasta la v0.59.4 este script era compilar_ps2_prueba.sh y compilaba también la página de prueba de PS2,
+# que se quitó por decisión del usuario.
 #
 # Requisitos: Emscripten 4.0.10 activado, git, cmake y ninja.
 # Uso: nucleos/compilar_ps2.sh   (PLAY=<carpeta> para usar una copia de Play! ya descargada)
@@ -42,3 +42,11 @@ cmake --build "$TRABAJO/ps2" >/dev/null
 cp "$TRABAJO/ps2/play2.js" "$RAIZ/public/nucleos/play.js"
 cp "$TRABAJO/ps2/play2.wasm" "$RAIZ/public/nucleos/play.wasm"
 echo "Listo: public/nucleos/play.js y play.wasm ($(du -h "$RAIZ/public/nucleos/play.wasm" | cut -f1))"
+
+# Con dos hilos (-pthread en todo Play!)
+rm -rf "$TRABAJO/ps2h"
+emcmake cmake -G Ninja -DPLAY_SINGLE_THREAD=ON -DPUCHI_HILOS=ON -DCMAKE_BUILD_TYPE=Release -DPLAY_ROOT="$PLAY" \
+	-S "$RAIZ/nucleos/ps2" -B "$TRABAJO/ps2h" >/dev/null
+cmake --build "$TRABAJO/ps2h" >/dev/null
+cp "$TRABAJO/ps2h/play2h.js" "$TRABAJO/ps2h/play2h.wasm" "$RAIZ/public/nucleos/"
+echo "Listo: public/nucleos/play2h.js y play2h.wasm ($(du -h "$RAIZ/public/nucleos/play2h.wasm" | cut -f1))"

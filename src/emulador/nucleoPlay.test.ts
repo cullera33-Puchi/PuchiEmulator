@@ -51,54 +51,74 @@ describe('PlayStation 2 con Play! (v0.59.0)', () => {
 })
 
 describe('PlayStation 2: medidas para el registro (v0.59.3)', () => {
-  it('cuenta el código traducido y dice qué ha pasado en cada fotograma lento; al descargar, WebAssembly vuelve a ser el de siempre', () => {
-    const original = WebAssembly.Module
-    // Un módulo de WebAssembly vacío: lo que hace Play! al traducir un bloque del juego
-    const vacio = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0])
+  it('cuenta el código traducido (lo cuenta el núcleo) y dice qué ha pasado en cada fotograma lento', () => {
     let reloj = 0
     vi.spyOn(performance, 'now').mockImplementation(() => reloj)
-    // Cada fotograma: [ms que tarda, traduce un bloque, KB leídos del disco]
-    const guion: [number, boolean, number][] = [
-      [10, false, 0],
-      [40, true, 0],
-      [45, false, 64],
-      [50, false, 0],
-      [12, true, 0],
+    // Cada fotograma: [ms que tarda, bloques que traduce, KB leídos del disco]
+    const guion: [number, number, number][] = [
+      [10, 0, 0],
+      [40, 3, 0],
+      [45, 0, 64],
+      [50, 0, 0],
+      [12, 1, 0],
     ]
     let i = 0
     let kb = 0
+    let bloques = 100
+    let usBloques = 5000
+    const pedidos: number[] = []
     const m = {
       HEAPU8: new Uint8Array(16),
       _malloc: () => 8,
       _free: () => undefined,
       UTF8ToString: () => '/tarjetas',
       _ps2_carpeta_tarjetas: () => 0,
-      _ps2_fotograma: () => {
-        const [ms, bloque, leido] = guion[i++]
-        if (bloque) new WebAssembly.Module(vacio)
+      _ps2_fotograma: (maxMs: number) => {
+        pedidos.push(maxMs)
+        const [ms, b, leido] = guion[i++]
+        bloques += b
+        usBloques += b * 2000
         kb = leido
         reloj += ms
         return 0
       },
       _ps2_presentadas: () => 1,
       _ps2_disco_kb: () => kb,
+      _ps2_bloques: () => bloques,
+      _ps2_us_bloques: () => usBloques,
       _ps2_ms_gs: () => 25,
       _ps2_dibujos: () => 500,
       _ps2_ciclos: (cual: number) => [1000, 250, 0, 0][cual],
       _ps2_ms_vu1: () => 15,
+      _ps2_ms_procesador: () => 60,
     }
     const lienzo = { addEventListener: () => undefined, removeEventListener: () => undefined, getContext: () => null }
-    const Clase = NucleoPlay as unknown as new (m: unknown, lienzo: unknown) => NucleoPlay
-    const n = new Clase(m, lienzo)
-    expect(WebAssembly.Module).not.toBe(original)
-    for (let f = 0; f < guion.length; f++) n.fotograma()
-    const d = n.medida()
-    expect(d).toMatchObject({ bloques: 2, paronCodigo: 1, paronDisco: 1, paronOtros: 1, paronGraficos: 0, msParonMax: 50, discoKb: 64 })
-    expect(d).toMatchObject({ msGs: 5, msVu1: 3, dibujos: 100, eeOcupado: 75 })
-    // La siguiente medida empieza de cero
-    expect(n.medida()).toMatchObject({ bloques: 0, paronCodigo: 0, discoKb: 0 })
-    n.descargar()
+    const Clase = NucleoPlay as unknown as new (m: unknown, lienzo: unknown, filtroGl: boolean, hilos: 1 | 2) => NucleoPlay
+    const original = WebAssembly.Module
+    const n = new Clase(m, lienzo, true, 1)
+    // Ya no se toca WebAssembly.Module del hilo (v0.60.0): los bloques los cuenta el núcleo
     expect(WebAssembly.Module).toBe(original)
+    expect(n.nombre).toBe('play')
+    for (let f = 0; f < guion.length; f++) n.fotograma()
+    // Con un hilo, sin espera
+    expect(pedidos.every((x) => x === 0)).toBe(true)
+    const d = n.medida()
+    // La primera medida cuenta desde el arranque del núcleo
+    expect(d).toMatchObject({ hilos: 1, bloques: 104, msBloques: 13, paronCodigo: 1, paronDisco: 1, paronOtros: 1, paronGraficos: 0, msParonMax: 50, discoKb: 64 })
+    expect(d).toMatchObject({ msGs: 5, msVu1: 3, dibujos: 100, eeOcupado: 75 })
+    expect(d.msProcesador).toBeUndefined()
+    // La siguiente empieza de cero
+    expect(n.medida()).toMatchObject({ bloques: 0, msBloques: 0, paronCodigo: 0, discoKb: 0 })
+    n.descargar()
+
+    // Con dos hilos: espera como mucho dos fotogramas de la consola y mide lo que tarda el procesador
+    i = 0
+    pedidos.length = 0
+    const n2 = new Clase(m, lienzo, true, 2)
+    expect(n2.nombre).toBe('play2h')
+    n2.fotograma()
+    expect(pedidos[0]).toBeCloseTo(2000 / 60)
+    expect(n2.medida()).toMatchObject({ hilos: 2, msProcesador: 60 })
     vi.restoreAllMocks()
   })
 })
@@ -152,9 +172,9 @@ describe('PlayStation 2: tarjetas de memoria (v0.59.5)', () => {
       _ps2_descargar: () => undefined,
     }
     const lienzo = { addEventListener: () => undefined, removeEventListener: () => undefined, getContext: () => null }
-    const Clase = NucleoPlay as unknown as new (m: unknown, lienzo: unknown, filtroGl: boolean) => NucleoPlay
+    const Clase = NucleoPlay as unknown as new (m: unknown, lienzo: unknown, filtroGl: boolean, hilos: 1 | 2) => NucleoPlay
     vi.stubGlobal('FileReaderSync', class {})
-    const n = new Clase(m, lienzo, false)
+    const n = new Clase(m, lienzo, false, 1)
     // Antes de arrancar no hay carpeta: ni se lee ni se escribe en otro sitio
     expect(n.leerPartida()).toBeNull()
     const guardada = empaquetarTarjeta([{ ruta: 'mc0' }, { ruta: 'mc0/BESLES-1' }, { ruta: 'mc0/BESLES-1/partida', datos: new Uint8Array([1, 2]) }, { ruta: 'mc1' }])!
@@ -183,9 +203,53 @@ describe('PlayStation 2: tarjetas de memoria (v0.59.5)', () => {
       ccall: () => 0,
     }
     const lienzo = { addEventListener: () => undefined, getContext: () => null }
-    const Clase = NucleoPlay as unknown as new (m: unknown, lienzo: unknown, filtroGl: boolean) => NucleoPlay
+    const Clase = NucleoPlay as unknown as new (m: unknown, lienzo: unknown, filtroGl: boolean, hilos: 1 | 2) => NucleoPlay
     vi.stubGlobal('FileReaderSync', class {})
-    expect(() => new Clase(m, lienzo, false).cargarDisco([], 'juego.iso')).toThrow(/tarjetas de memoria/)
+    expect(() => new Clase(m, lienzo, false, 1).cargarDisco([], 'juego.iso')).toThrow(/tarjetas de memoria/)
     vi.unstubAllGlobals()
+  })
+})
+
+describe('PlayStation 2: copiar lo dibujado (v0.60.0)', () => {
+  it('se apaga solo si cuesta más de 4 ms por imagen 6 s seguidos; un pico suelto no cuenta', () => {
+    let us = 0
+    const ajustes: [number, number][] = []
+    const m = {
+      HEAPU8: new Uint8Array(16),
+      _malloc: () => 8,
+      _ps2_ajuste: (c: number, v: number) => ajustes.push([c, v]),
+      _ps2_fotograma: () => 0,
+      _ps2_presentadas: () => 1,
+      _ps2_disco_kb: () => 0,
+      _ps2_bloques: () => 0,
+      _ps2_ciclos: () => 0,
+      _ps2_dibujado: (cual: number) => (cual === 2 ? us : cual === 1 ? 7 : 3),
+      _ps2_us_bloques: () => 0,
+      _ps2_ms_vu1: () => 0,
+      _ps2_ms_gs: () => 0,
+      _ps2_dibujos: () => 0,
+    }
+    const lienzo = { addEventListener: () => undefined, getContext: () => null }
+    const Clase = NucleoPlay as unknown as new (m: unknown, lienzo: unknown, filtroGl: boolean, hilos: 1 | 2) => NucleoPlay
+    const n = new Clase(m, lienzo, false, 1)
+    ;(n as unknown as { dibujadoActivo: boolean }).dibujadoActivo = true
+    const imagenes = (cuantas: number, msPorImagen: number) => {
+      for (let i = 0; i < cuantas; i++) {
+        us += msPorImagen * 1000
+        n.fotograma()
+      }
+    }
+    // Un arranque caro (2 s a 20 ms) y después barato: sigue
+    imagenes(120, 20)
+    imagenes(600, 1)
+    expect(ajustes).toEqual([])
+    // Caro 4 s y barato otra vez: sigue
+    imagenes(240, 6)
+    imagenes(120, 1)
+    expect(ajustes).toEqual([])
+    // Caro 6 s seguidos: se apaga, y el registro lo dice
+    imagenes(360, 6)
+    expect(ajustes).toEqual([[4, 0]])
+    expect(n.medida()).toMatchObject({ texDibujadas: expect.any(Number), lecturas: 7, dibujadoApagado: 1 })
   })
 })

@@ -378,4 +378,15 @@ describe('PlayStation 2 (v0.59.0)', () => {
     const r = await agruparDiscos([fichero('juego.chd', fixture('prueba-psx.chd'))], 'ps2')
     expect(r.discos[0].sistema).toBe('ps2')
   })
+
+  it('los CHD de CD con número no se juntan en PlayStation 2 (Play! no cambia de disco), sí en PlayStation', async () => {
+    const chds = () => [fichero('Juego (Disc 1).chd', fixture('prueba-psx.chd')), fichero('Juego (Disc 2).chd', fixture('prueba-psx.chd'))]
+    const ps2 = await agruparDiscos(chds(), 'ps2')
+    expect(ps2.discos.map((g) => [g.sistema, g.principal, g.discos, g.base])).toEqual([
+      ['ps2', 'disco.chd', 1, null],
+      ['ps2', 'disco.chd', 1, null],
+    ])
+    const psx = await agruparDiscos(chds(), 'psx')
+    expect(psx.discos.map((g) => [g.sistema, g.principal, g.discos])).toEqual([['psx', 'discos.m3u', 2]])
+  })
 })

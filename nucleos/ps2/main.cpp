@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <cstring>
 #include <exception>
+#include <stdexcept>
 #include <string>
 #include <vector>
 #include <atomic>
@@ -159,9 +160,12 @@ extern bool g_puchiStreamVertices;
 // Redondeo hacia cero en el código del EE (v0.59.2), en Source/BasicBlock.cpp del parche
 extern bool g_puchiRedondeoCero;
 extern bool g_puchiRedondeoVu;
+extern std::atomic<bool> g_puchiLeerDibujado;
 
 extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 {
+	// Copiar a la memoria de la GS lo dibujado que se usa como textura (v0.60.0); se puede cambiar en marcha
+	if(clave == 4) g_puchiLeerDibujado = valor != 0;
 	if(clave == 1) g_puchiStreamVertices = valor != 0;
 	// Antes de arrancar: lo ya traducido no cambia
 	if(clave == 2) g_puchiRedondeoCero = valor != 0;
@@ -360,7 +364,19 @@ static int hacerEstado(int tipo, const std::string& ruta)
 	{
 		// Con dos hilos, la GS acaba antes lo que tiene pendiente (cargar escribe su memoria y sus registros)
 		maquina->m_ee->m_gs->SendGSCall([]() {}, true, true);
+		if(tipo == 3)
+		{
+			// Reiniciar con el mismo disco (v0.60.0, con dos hilos en el del procesador)
+			maquina->Pause();
+			maquina->Reset();
+			maquina->m_ee->m_os->BootFromCDROM();
+			maquina->Resume();
+			return 0;
+		}
 		bool bien = (tipo == 1) ? maquina->SaveState(ruta).get() : maquina->LoadState(ruta).get();
+		// Un estado que falla a medias deja la consola en pausa (PauseImpl en LoadVMState), y RunFrame no
+		// hace nada en pausa: la app volvería al estado de antes y el juego se quedaría quieto sin avisar
+		if(tipo == 2 && maquina->GetStatus() != CVirtualMachine::RUNNING) maquina->Resume();
 		return bien ? 0 : 1;
 	}
 	catch(const std::exception& ex)
@@ -423,11 +439,17 @@ extern "C" EMSCRIPTEN_KEEPALIVE int ps2_reiniciar()
 	}
 }
 
-// Un fotograma de la consola (hasta el siguiente vblank). 0 si va bien
-extern "C" EMSCRIPTEN_KEEPALIVE int ps2_fotograma()
+// Un fotograma de la consola (hasta el siguiente vblank). 0 si va bien. maxMs solo cuenta con dos hilos
+extern "C" EMSCRIPTEN_KEEPALIVE int ps2_fotograma(double)
 {
 	try
 	{
+		// En pausa, RunFrame no hace nada: mejor avisar que dejar el juego quieto
+		if(maquina->GetStatus() != CVirtualMachine::RUNNING)
+		{
+			ultimoError = "la consola se ha parado";
+			return 4;
+		}
 		maquina->RunFrame();
 		return 0;
 	}
@@ -439,15 +461,25 @@ extern "C" EMSCRIPTEN_KEEPALIVE int ps2_fotograma()
 
 #else
 
-// Dos hilos: el del procesador de la consola
+// Dos hilos (v0.58.0 en la página de prueba; en la app desde la v0.60.0): el procesador de la consola
+// va en un hilo de Emscripten y la GS en el del motor (PUCHI_GS_EXTERNAL), que la atiende mientras espera.
+// Desde la v0.60.0 el procesador no lleva reloj propio: hace un fotograma cada vez que el motor se lo pide
+// (ps2_fotograma), con como mucho dos pedidos por delante, para que la app marque el ritmo (pausa, avance
+// rápido, ahorro de batería) y el dibujo de un fotograma vaya a la vez que el cálculo del siguiente
 static std::string rutaDisco;
 static std::atomic<int> estado{0}; // 0 arrancando, 1 en marcha, 2 parado por un fallo
-static std::atomic<bool> enPausa{false};
-static std::atomic<uint32> vblanks{0};
+static std::atomic<uint32> pedidos{0};  // fotogramas pedidos (sube el hilo del motor)
+static std::atomic<uint32> hechos{0};   // fotogramas hechos (sube el hilo del procesador)
 static std::atomic<uint32> usProcesador{0};
 static std::atomic<uint32> usPeor{0};
-static std::atomic<uint32> perdidos{0};
 static double msGsBomba = 0;
+// Fotogramas que el procesador puede llevar por delante de lo que ha recogido el motor
+static constexpr uint32 MAX_POR_DELANTE = 2;
+
+static void despertarProcesador()
+{
+	emscripten_futex_wake(reinterpret_cast<volatile void*>(&pedidos), 1);
+}
 
 static void* hiloProcesador(void*)
 {
@@ -455,54 +487,28 @@ static void* hiloProcesador(void*)
 	{
 		crearMaquina(rutaDisco);
 		estado = 1;
-		double inicio = emscripten_get_now();
-		uint64 hechos = 0;
 		while(true)
 		{
 			if(int tipo = peticionEstado.load())
 			{
 				resultadoEstado = hacerEstado(tipo, rutaEstado);
 				peticionEstado = 0;
-				// Lo que ha tardado no se recupera después
-				inicio = emscripten_get_now();
-				hechos = 0;
 				continue;
 			}
-			if(enPausa)
+			uint32 p = pedidos.load();
+			if(hechos.load() >= p)
 			{
-				usleep(20000);
-				inicio = emscripten_get_now();
-				hechos = 0;
+				// Sin fotograma pedido: espera a que lo pidan (o una petición de estado), como mucho 5 ms
+				emscripten_futex_wait(reinterpret_cast<volatile void*>(&pedidos), p, 5.0);
 				continue;
 			}
-			uint32 hz = maquina->m_ee->m_gs->GetCrtFrameRate();
-			double intervalo = 1000.0 / (hz ? hz : 60);
-			double ahora = emscripten_get_now();
-			int64 toca = static_cast<int64>((ahora - inicio) / intervalo) - static_cast<int64>(hechos);
-			if(toca <= 0)
-			{
-				// Hasta el siguiente fotograma
-				double espera = inicio + (hechos + 1) * intervalo - ahora;
-				usleep(static_cast<useconds_t>(std::max(espera, 0.1) * 1000.0));
-				continue;
-			}
-			// Como mucho 2 seguidos; si va más atrasado, se salta el tiempo
-			if(toca > 2)
-			{
-				perdidos += static_cast<uint32>(toca - 2);
-				hechos += toca - 2;
-				toca = 2;
-			}
-			for(int i = 0; i < toca; i++)
-			{
-				double t0 = emscripten_get_now();
-				maquina->RunFrame();
-				uint32 us = static_cast<uint32>((emscripten_get_now() - t0) * 1000.0);
-				usProcesador += us;
-				if(us > usPeor) usPeor = us;
-				vblanks++;
-				hechos++;
-			}
+			if(maquina->GetStatus() != CVirtualMachine::RUNNING) throw std::runtime_error("la consola se ha parado");
+			double t0 = emscripten_get_now();
+			maquina->RunFrame();
+			uint32 us = static_cast<uint32>((emscripten_get_now() - t0) * 1000.0);
+			usProcesador += us;
+			if(us > usPeor) usPeor = us;
+			hechos++;
 		}
 	}
 	catch(const std::exception& ex)
@@ -514,7 +520,7 @@ static void* hiloProcesador(void*)
 	return nullptr;
 }
 
-// Arranca el hilo del procesador con el disco; la GS se atiende con ps2_bombear
+// Arranca el hilo del procesador con el disco; la GS se atiende con ps2_bombear o ps2_fotograma
 extern "C" EMSCRIPTEN_KEEPALIVE int ps2_arrancar(const char* ruta)
 {
 	rutaDisco = ruta;
@@ -533,9 +539,30 @@ extern "C" EMSCRIPTEN_KEEPALIVE int ps2_arrancar(const char* ruta)
 	return 0;
 }
 
-// Ejecuta lo que la GS tiene pendiente (y las llamadas al sistema de ficheros que manda el otro hilo)
-// durante como mucho maxMs. Devuelve 1 si hay una imagen nueva (el Worker cede para enseñarla), 0 si no,
-// y -1 si el procesador se ha parado por un fallo
+// Atiende una vez lo que la GS tiene pendiente y las llamadas que el procesador manda a este hilo
+// (sistema de ficheros). true si la GS ha terminado una imagen
+static bool atenderGs()
+{
+	emscripten_main_thread_process_queued_calls();
+	CGSHandler* g = gs;
+	if(!g) return false;
+	double t0 = emscripten_get_now();
+	bool imagen = g->PumpCalls();
+	msGsBomba += emscripten_get_now() - t0;
+	return imagen;
+}
+
+static void esperarGs()
+{
+	CGSHandler* g = gs;
+	if(g)
+		g->WaitForCalls(1);
+	else
+		usleep(500);
+}
+
+// Ejecuta lo que la GS tiene pendiente durante como mucho maxMs. 1 si hay una imagen nueva, 0 si no, -1 si
+// el procesador se ha parado por un fallo
 extern "C" EMSCRIPTEN_KEEPALIVE int ps2_bombear(double maxMs)
 {
 	double inicio = emscripten_get_now();
@@ -543,21 +570,10 @@ extern "C" EMSCRIPTEN_KEEPALIVE int ps2_bombear(double maxMs)
 	{
 		while(true)
 		{
-			emscripten_main_thread_process_queued_calls();
+			if(atenderGs()) return 1;
 			if(estado == 2) return -1;
-			CGSHandler* g = gs;
-			if(g)
-			{
-				double t0 = emscripten_get_now();
-				bool imagen = g->PumpCalls();
-				msGsBomba += emscripten_get_now() - t0;
-				if(imagen) return 1;
-			}
 			if(emscripten_get_now() - inicio >= maxMs) return 0;
-			if(g)
-				g->WaitForCalls(1);
-			else
-				usleep(500);
+			esperarGs();
 		}
 	}
 	catch(const std::exception& ex)
@@ -568,20 +584,100 @@ extern "C" EMSCRIPTEN_KEEPALIVE int ps2_bombear(double maxMs)
 	}
 }
 
+// Espera a que se cumpla listo(), atendiendo la GS y, casi al momento, lo que el procesador pide a este
+// hilo: cada escritura o lectura de un fichero del módulo pasa por aquí (un estado de 10 MB son miles), y
+// esperar a la GS de milisegundo en milisegundo lo hacía muy lento. true si se cumple; false si pasan maxMs
+template <typename Condicion>
+static bool esperarAtendiendo(double maxMs, Condicion listo)
+{
+	double inicio = emscripten_get_now();
+	try
+	{
+		while(!listo())
+		{
+			if(estado == 2 || emscripten_get_now() - inicio >= maxMs) return false;
+			atenderGs();
+			usleep(50);
+		}
+		return true;
+	}
+	catch(const std::exception& ex)
+	{
+		fallo("GS", ex);
+		estado = 2;
+		return false;
+	}
+}
+
+// Espera a que el procesador cree la máquina. 1 en marcha, 2 fallo, 0 si no llega a tiempo
+extern "C" EMSCRIPTEN_KEEPALIVE int ps2_esperar_arranque(double maxMs)
+{
+	esperarAtendiendo(maxMs, []() { return estado != 0; });
+	return estado;
+}
+
+// Un fotograma: lo pide al procesador (si no lleva ya dos por delante) y atiende la GS hasta que el
+// procesador termina uno o pasan maxMs. 0 si va bien, 1 si el procesador se ha parado por un fallo
+extern "C" EMSCRIPTEN_KEEPALIVE int ps2_fotograma(double maxMs)
+{
+	try
+	{
+		uint32 antes = hechos.load();
+		if(pedidos.load() - antes < MAX_POR_DELANTE)
+		{
+			pedidos++;
+			despertarProcesador();
+		}
+		double inicio = emscripten_get_now();
+		while(true)
+		{
+			atenderGs();
+			if(estado == 2) return 1;
+			if(hechos.load() != antes) break;
+			if(emscripten_get_now() - inicio >= maxMs) break;
+			esperarGs();
+		}
+		// Lo que la GS tenga ya en cola de ese fotograma, sin esperar más
+		atenderGs();
+		return 0;
+	}
+	catch(const std::exception& ex)
+	{
+		fallo("GS", ex);
+		estado = 2;
+		return 1;
+	}
+}
+
+// Espera a que el procesador acabe la petición de estado (o de reinicio). Su resultado; 2 si el procesador
+// se ha parado y 3 si no llega a tiempo
+extern "C" EMSCRIPTEN_KEEPALIVE int ps2_esperar_estado(double maxMs)
+{
+	despertarProcesador();
+	if(esperarAtendiendo(maxMs, []() { return resultadoEstado.load() >= 0; })) return resultadoEstado;
+	return estado == 2 ? 2 : 3;
+}
+
+// Reinicia la consola con el mismo disco (en el hilo del procesador, entre fotogramas). 0 si va bien
+extern "C" EMSCRIPTEN_KEEPALIVE int ps2_reiniciar()
+{
+	if(ps2_estado_pedir(3, "") != 0) return 1;
+	return ps2_esperar_estado(30000);
+}
+
 extern "C" EMSCRIPTEN_KEEPALIVE int ps2_estado()
 {
 	return estado;
 }
 
-extern "C" EMSCRIPTEN_KEEPALIVE void ps2_pausa(int pausa)
-{
-	enPausa = pausa != 0;
-}
-
-// Medidas desde la última vez: fotogramas de la consola, ms del procesador, el peor y los perdidos
+// Medidas desde la última vez: fotogramas de la consola, ms del procesador y el peor
 extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_fotogramas()
 {
-	return vblanks.exchange(0);
+	static uint32 antes = 0;
+	uint32 h = hechos.load();
+	uint32 n = h - antes;
+	antes = h;
+	return n;
 }
 
 extern "C" EMSCRIPTEN_KEEPALIVE double ps2_ms_procesador()
@@ -592,11 +688,6 @@ extern "C" EMSCRIPTEN_KEEPALIVE double ps2_ms_procesador()
 extern "C" EMSCRIPTEN_KEEPALIVE double ps2_peor_procesador()
 {
 	return usPeor.exchange(0) / 1000.0;
-}
-
-extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_perdidos()
-{
-	return perdidos.exchange(0);
 }
 
 #endif
@@ -732,6 +823,30 @@ extern std::atomic<uint32> g_puchiPresented;
 extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_presentadas()
 {
 	return g_puchiPresented.exchange(0);
+}
+
+// Bloques de código del juego traducidos y microsegundos que han costado, desde el arranque (v0.60.0, los
+// cuenta el parche en MemoryFunction.cpp en el hilo que traduce)
+extern std::atomic<uint32> g_puchiBloques;
+extern std::atomic<uint32> g_puchiUsBloques;
+extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_bloques()
+{
+	return g_puchiBloques.load();
+}
+
+extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_us_bloques()
+{
+	return g_puchiUsBloques.load();
+}
+
+// Lo dibujado usado como textura (v0.60.0), desde el arranque: 0, texturas que caían en páginas dibujadas
+// por la tarjeta gráfica; 1, copias de esas páginas a la memoria de la GS; 2, microsegundos de esas copias
+extern std::atomic<uint32> g_puchiTexDibujadas;
+extern std::atomic<uint32> g_puchiLecturas;
+extern std::atomic<uint32> g_puchiUsLecturas;
+extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_dibujado(int cual)
+{
+	return cual == 0 ? g_puchiTexDibujadas.load() : cual == 1 ? g_puchiLecturas.load() : g_puchiUsLecturas.load();
 }
 
 // ms de microprogramas de la VU1 (la unidad vectorial que prepara la geometría), desde el arranque

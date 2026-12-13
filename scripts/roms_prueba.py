@@ -1107,9 +1107,41 @@ def _ps2_redondeo(vu: bool = False) -> list:
     return programa
 
 
-def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo: bool | str = False) -> bytes:
+# Lo dibujado usado como textura (v0.60.0): una zona aparte de 128 x 64 en la página 200, detrás de la imagen
+# (páginas 0 a 139) y de la profundidad, y antes de las texturas (página 280)
+PS2_PAGINA_DIBUJADO = 200
+
+
+def _ps2_dibujado() -> list:
+    """Pinta de verde una zona aparte de 128 de ancho y la usa como textura con 256 de ancho de buffer para
+    el cuadrado del centro. Play! no la reconoce como lo dibujado (otro ancho) y lee la textura de la memoria
+    de la GS, que la tarjeta gráfica no actualiza: sin copiar lo dibujado, el cuadrado sale negro. Las
+    primeras páginas de la textura con ese ancho son las mismas que las de la zona, así que la consola
+    pintaría verde."""
+    p = PS2_PAGINA_DIBUJADO
+    zona = [
+        (0x4C, p | 2 << 16),                           # FRAME_1: la zona, 128 de ancho, 32 bits
+        (0x40, 127 << 16 | (63 << 16) << 32),          # SCISSOR_1: 128 x 64
+        (0x01, 0x8000FF00 | 0x3F800000 << 32),         # RGBAQ: verde
+        (0x05, 0),                                     # XYZ2 (0, 0)
+        (0x05, (64 << 4) << 16 | 128 << 4),            # XYZ2 (128, 64)
+        PS2_GIF[0], PS2_GIF[3],                        # vuelta a la imagen: FRAME_1 y SCISSOR_1
+    ]
+    tex0 = p * 32 | 4 << 14 | 8 << 26 | 6 << 30 | 1 << 34 | 1 << 35   # 256 de ancho, 32 bits, 256 x 64, calco
+    cuadrado = [
+        (0x06, tex0), (0x00, 6 | 1 << 4 | 1 << 8),     # TEX0_1 y PRIM: sprite con textura y coordenadas UV
+        (0x01, 0x80808080 | 0x3F800000 << 32),
+        (0x03, 0), (0x05, (144 << 4) << 16 | 240 << 4),
+        (0x03, (64 << 4) | (32 << 4) << 16), (0x05, (304 << 4) << 16 | 400 << 4),
+    ]
+    return PS2_GIF[:10] + zona + cuadrado
+
+
+def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo: bool | str = False, dibujado: bool = False) -> bytes:
     # Con carga, el TEST_1 vuelve a su valor antes del cuadrado verde (el último sprite deja la prueba de alfa)
-    if texturas:
+    if dibujado:
+        gif = _ps2_dibujado()
+    elif texturas:
         # El cuadrado verde vuelve a ser un sprite sin textura
         gif = PS2_GIF[:10] + _ps2_texturizados(texturas) + [(0x00, 6)] + PS2_GIF[10:]
     elif dibujos:
@@ -1171,11 +1203,11 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
     return elf + bytes(0x80 - len(elf)) + segmento
 
 
-def ps2_iso(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo: bool | str = False) -> bytes:
+def ps2_iso(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo: bool | str = False, dibujado: bool = False) -> bytes:
     """DVD en ISO 9660 (sectores de 2 KB) con SYSTEM.CNF y el programa en la raíz. Con dibujos, el de la
     prueba de carga (v0.58.0); con texturas, el de los lotes con textura (v0.58.2); con código, el que se
     reescribe a sí mismo (v0.58.3)."""
-    elf = ps2_elf(dibujos, texturas, codigo, redondeo)
+    elf = ps2_elf(dibujos, texturas, codigo, redondeo, dibujado)
     cnf = b'BOOT2 = cdrom0:\\SLUS_000.01;1\r\nVER = 1.00\r\nVMODE = NTSC\r\n'
     RAIZ, CNF, ELF = 20, 21, 22
     total = ELF + (len(elf) + 2047) // 2048 + 8
@@ -1265,6 +1297,8 @@ def main() -> None:
     (SALIDA / 'prueba-ps2-codigo.iso').write_bytes(ps2_iso(codigo=True))
     (SALIDA / 'prueba-ps2-redondeo.iso').write_bytes(ps2_iso(redondeo=True))
     (SALIDA / 'prueba-ps2-redondeo-vu.iso').write_bytes(ps2_iso(redondeo='vu'))
+    # Lo dibujado usado como textura con otro ancho, como las sombras y los efectos de muchos juegos (v0.60.0)
+    (SALIDA / 'prueba-ps2-dibujado.iso').write_bytes(ps2_iso(dibujado=True))
     if shutil.which('chdman'):
         chd = SALIDA / 'prueba-ps2.chd'
         chd.unlink(missing_ok=True)

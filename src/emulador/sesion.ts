@@ -307,6 +307,8 @@ export class Sesion {
   pintor: TipoPintor = '2d'
   pintorMs: Record<TipoPintor, number> | undefined
   motivoLocal: string | undefined
+  /** Hilos del núcleo (v0.60.0, PlayStation 2): 2 con el procesador de la consola aparte */
+  hilosNucleo = 1
 
   private constructor(o: OpcionesSesion) {
     this.o = o
@@ -389,6 +391,7 @@ export class Sesion {
     this.enHilo = conexion.enHilo
     this.pintor = m.pintor
     this.pintorMs = m.pintorMs
+    this.hilosNucleo = m.hilos ?? 1
     this.motivoLocal = motivoLocal
     this.tiempos = m.tiempos
     this.cargaAutoPendiente = m.autoCargado

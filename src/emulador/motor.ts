@@ -66,6 +66,8 @@ export interface InfoMotor {
   imagenes: Imagenes | null
   /** Se ha cargado el estado donde se dejó */
   autoCargado: boolean
+  /** Hilos del núcleo (v0.60.0): 2 con el de PlayStation 2 de dos hilos; al cerrar el juego se termina el hilo del motor */
+  hilos?: number
 }
 
 export interface PeticionFotogramas {
@@ -206,6 +208,7 @@ export class Motor {
         pintorMs,
         imagenes: motor.pintar(),
         autoCargado,
+        hilos: nucleo.hilos ?? 1,
       },
     }
   }

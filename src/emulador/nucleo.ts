@@ -177,6 +177,8 @@ export type NucleoMotor = Pick<
 > & {
   /** Medidas propias del núcleo para el registro, desde la última vez (v0.59.3, PlayStation 2) */
   medida?(): Record<string, number>
+  /** Hilos del núcleo (v0.60.0): 2 con Play! de dos hilos */
+  readonly hilos?: number
 }
 
 export interface FicheroSombreadores {
@@ -190,6 +192,7 @@ const PARTIDA_EN_FICHERO: Partial<Record<NombreNucleo, string>> = { melonds: '/s
 export const OPCIONES: Record<NombreNucleo, Record<string, string>> = {
   // PlayStation 2 (v0.59.0): Play! no tiene opciones de libretro
   play: {},
+  play2h: {},
   mgba: {
     mgba_sgb_borders: 'OFF',
     mgba_skip_bios: 'ON',

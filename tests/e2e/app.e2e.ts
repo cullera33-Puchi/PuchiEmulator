@@ -2634,7 +2634,7 @@ test('PlayStation 2 en la app (en pruebas): ISO desde el inicio, CHD desde su bi
   await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
   // «Rendimiento» lleva lo propio de Play! (v0.59.3): código traducido, gráficos nuevos y qué causa los parones
   const rendimiento = () => page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Rendimiento').pop()?.x ?? '')
-  await expect.poll(rendimiento, { timeout: 25_000 }).toContain('"detalle":{"bloques":')
+  await expect.poll(rendimiento, { timeout: 25_000 }).toMatch(/"detalle":\{"hilos":\d,"bloques":/)
   expect(await rendimiento()).toMatch(/"paronCodigo":\d+,"paronGraficos":\d+,"paronDisco":\d+,"paronOtros":\d+/)
   const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
   expect(registro).not.toContain('El emulador ha fallado')
@@ -3781,7 +3781,7 @@ test('PlayStation 2 en la app: código reescrito, redondeo como la consola, dibu
   // Código que el juego reescribe (v0.58.3): se vuelve a traducir y el centro sale verde
   await abrir('prueba-ps2-codigo')
   await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
-  expect(await abierto()).toContain('"ps2":{"play-redondeo":"si","play-redondeo-vu":"no","play-filtro-gl":"si"}')
+  expect(await abierto()).toContain('"play-redondeo":"si","play-redondeo-vu":"no","play-filtro-gl":"si","play-dibujado":"si"}')
   await salir()
   // Con los dibujos repetidos saltados (por defecto): 1.500 dibujos por imagen y los lotes con textura se ven bien
   for (const n of ['prueba-ps2-carga', 'prueba-ps2-texturas']) {
@@ -3836,4 +3836,150 @@ test('PlayStation 2 en la app: código reescrito, redondeo como la consola, dibu
   await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('rojo')
   const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
   expect(registro).not.toContain('El emulador ha fallado')
+})
+
+test('PlayStation 2: lo dibujado que se usa como textura con otro ancho se copia a la memoria; sin copiarlo, sale negro (v0.60.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(180_000)
+  await page.goto('/')
+  const abierto = () => page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Juego abierto').pop()?.x ?? '')
+  const rendimiento = () =>
+    page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Rendimiento').pop()?.x ?? '')
+  await selector(page).setInputFiles(rom('prueba-ps2-dibujado.iso'))
+  await entrar(page, 'PlayStation 2')
+  const juego = page.getByRole('button', { name: /^prueba-ps2-dibujado, PlayStation 2/ })
+  await juego.click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  // Por defecto se copia: el cuadrado del centro (la zona pintada de verde, leída como textura) sale verde
+  await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
+  expect(await abierto()).toContain('"play-dibujado":"si"')
+  // El registro lo cuenta: texturas en lo dibujado y copias a la memoria, cada imagen
+  await expect.poll(rendimiento, { timeout: 25_000 }).toContain('"texDibujadas":')
+  const r = JSON.parse(await rendimiento())
+  expect(r.detalle.texDibujadas).toBeGreaterThan(0)
+  expect(r.detalle.lecturas).toBeGreaterThan(0)
+  expect(r.detalle.dibujadoApagado).toBeUndefined()
+
+  // Sin copiarlo, Play! lee la textura de la memoria de la consola, que la tarjeta gráfica no ha tocado: negro
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: /^Pantalla/ }).click()
+  await page.getByRole('switch', { name: 'Copiar lo dibujado' }).click()
+  await page.getByRole('button', { name: 'Volver al menú' }).click()
+  await page.getByRole('button', { name: 'Seguir jugando' }).click()
+  await expect.poll(abierto, { timeout: 30_000 }).toContain('"play-dibujado":"no"')
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  // Se reabre en el mismo punto, con la memoria de la consola que ya tenía lo copiado: se reinicia
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: 'Reiniciar' }).click()
+  await expect(page.getByText('¿Reiniciar el juego?')).toBeVisible()
+  await page.waitForTimeout(600)
+  await page.getByRole('button', { name: 'Reiniciar', exact: true }).last().click()
+  await expect(page.getByText('¿Reiniciar el juego?')).toBeHidden()
+  await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('negro')
+  const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
+  expect(registro).not.toContain('El emulador ha fallado')
+})
+
+test('la app se aísla con su service worker sin perder nada, y la PS2 va con dos hilos; con «Dos hilos» quitado, con uno (v0.60.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(300_000)
+  const registro = () => page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
+  const abierto = () => page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Juego abierto').pop()?.x ?? '')
+  const salir = async (consola: string) => {
+    await page.getByRole('button', { name: 'Menú' }).click()
+    await page.getByRole('button', { name: 'Salir a la biblioteca' }).click()
+    await expect(page.getByRole('heading', { name: consola })).toBeVisible()
+  }
+  await page.goto('/')
+  // Antes de aislarse (la primera vez, sin el service worker al mando): un juego de GBA con un guardado rápido
+  expect(await page.evaluate(() => crossOriginIsolated)).toBe(false)
+  await anadir(page, 'prueba.gba')
+  await page.getByRole('button', { name: /prueba.*Game Boy Advance/i }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden()
+  await page.getByRole('button', { name: 'Guardar rápido', exact: true }).click()
+  await expect(page.getByText('Guardado rápido', { exact: true })).toBeVisible()
+  await salir('Game Boy Advance')
+
+  // Con el service worker listo, la siguiente carga va aislada (como tras tocar «Actualizar»)
+  await page.evaluate(() => navigator.serviceWorker.ready)
+  await page.reload()
+  await expect.poll(() => page.evaluate(() => crossOriginIsolated), { timeout: 15_000 }).toBe(true)
+  const inicio = () => page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m.startsWith('Inicio')).pop()?.x ?? '')
+  await expect.poll(inicio).toContain('"aislada":true')
+  // Sigue todo: el juego, su guardado rápido y la carga
+  await entrar(page, 'Game Boy Advance')
+  await page.getByRole('button', { name: /prueba.*Game Boy Advance/i }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden()
+  await page.getByRole('button', { name: 'Cargar rápido' }).click()
+  await expect(page.getByText('Guardado rápido cargado')).toBeVisible()
+  await salir('Game Boy Advance')
+
+  // PS2 con dos hilos: el procesador de la consola en un hilo y el dibujo en el del motor
+  await page.getByRole('button', { name: 'Consolas' }).click()
+  const discos = ['prueba-ps2', 'prueba-ps2-codigo', 'prueba-ps2-redondeo', 'prueba-ps2-carga', 'prueba-ps2-dibujado']
+  await selector(page).setInputFiles(discos.map((n) => rom(`${n}.iso`)))
+  await entrar(page, 'PlayStation 2')
+  for (const n of discos) await expect(page.getByRole('button', { name: new RegExp(`^${n}, PlayStation 2`) })).toBeVisible({ timeout: 30_000 })
+  const abrir = async (n: string) => {
+    await page.getByRole('button', { name: new RegExp(`^${n}, PlayStation 2`) }).first().click()
+    await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  }
+  await abrir('prueba-ps2')
+  expect(await abierto()).toContain('"hilos":2')
+  expect(await abierto()).toContain('"aislada":true')
+  await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
+  // El fondo cambia de color con cada imagen: el juego avanza
+  const fondo = () => page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => { const t = document.createElement('canvas'); t.width = c.width; t.height = c.height; const g = t.getContext('2d')!; g.drawImage(c, 0, 0); return g.getImageData(Math.round(c.width * 0.1), Math.round(c.height * 0.1), 1, 1).data[0] })
+  const f0 = await fondo()
+  await expect.poll(fondo, { timeout: 5_000 }).not.toBe(f0)
+  // Estados y reinicio con dos hilos (los hace el procesador entre fotogramas)
+  await page.getByRole('button', { name: 'Guardar rápido', exact: true }).click()
+  await expect(page.getByText('Guardado rápido', { exact: true })).toBeVisible({ timeout: 20_000 })
+  await page.getByRole('button', { name: 'Cargar rápido' }).click()
+  await expect(page.getByText('Guardado rápido cargado')).toBeVisible({ timeout: 20_000 })
+  await expect.poll(() => tono(page), { timeout: 15_000 }).toBe('verde')
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: 'Reiniciar' }).click()
+  await expect(page.getByText('¿Reiniciar el juego?')).toBeVisible()
+  await page.waitForTimeout(600)
+  await page.getByRole('button', { name: 'Reiniciar', exact: true }).last().click()
+  await expect(page.getByText('¿Reiniciar el juego?')).toBeHidden()
+  const f1 = await fondo()
+  await expect.poll(fondo, { timeout: 5_000 }).not.toBe(f1)
+  // «Rendimiento» dice que van dos hilos y lo que tarda el procesador
+  await expect.poll(() => page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Rendimiento').pop()?.x ?? ''), { timeout: 25_000 }).toMatch(/"detalle":\{"hilos":2,.*"msProcesador":/)
+  await salir('PlayStation 2')
+  // Al cerrar, el hilo del motor se termina con los hilos de Play! dentro
+  await expect.poll(registro).toContain('Hilo del motor cerrado tras PlayStation 2 con dos hilos')
+
+  // Código reescrito, redondeo, los 1.500 dibujos por imagen y lo dibujado usado como textura (con la GS
+  // en el hilo del motor), también con dos hilos
+  for (const n of ['prueba-ps2-codigo', 'prueba-ps2-redondeo', 'prueba-ps2-carga', 'prueba-ps2-dibujado']) {
+    await abrir(n)
+    expect(await abierto()).toContain('"hilos":2')
+    await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
+    await salir('PlayStation 2')
+  }
+
+  // Con «Dos hilos» quitado en el juego, se reabre en el mismo punto con uno
+  await abrir('prueba-ps2')
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: /^Pantalla/ }).click()
+  await page.getByRole('switch', { name: 'Dos hilos' }).click()
+  await page.getByRole('button', { name: 'Volver al menú' }).click()
+  await page.getByRole('button', { name: 'Seguir jugando' }).click()
+  await expect.poll(abierto, { timeout: 30_000 }).toContain('"hilos":1')
+  expect(await abierto()).toContain('"reabierto":true')
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
+  await salir('PlayStation 2')
+
+  // Otra consola después, en el hilo del motor nuevo
+  await page.getByRole('button', { name: 'Consolas' }).click()
+  await entrar(page, 'Game Boy Advance')
+  await page.getByRole('button', { name: /prueba.*Game Boy Advance/i }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden()
+  await expect(page.getByTestId('mando').getByRole('button', { name: 'L', exact: true })).toBeVisible()
+  expect(await registro()).not.toContain('El emulador ha fallado')
+  expect(await registro()).not.toContain('El hilo del motor se ha caído')
 })

@@ -21,6 +21,11 @@ export default defineConfig({
     VitePWA({
       // La versión nueva espera a que se toque «Actualizar»: así nunca se corta una partida
       registerType: 'prompt',
+      // Service worker propio (v0.60.0, src/sw.ts): el de siempre más las cabeceras que aíslan la app, para
+      // que la PlayStation 2 pueda usar dos hilos
+      strategies: 'injectManifest',
+      srcDir: 'src',
+      filename: 'sw.ts',
       manifest: {
         name: 'PuchiEmulator',
         short_name: 'Emulador',
@@ -39,11 +44,12 @@ export default defineConfig({
           { src: 'icono-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
         ],
       },
-      workbox: {
+      injectManifest: {
+        // Un script clásico, como el que se generaba antes (el service worker se registra sin type: 'module')
+        rollupFormat: 'iife',
         // Toda la app, núcleos incluidos, queda en el iPhone para jugar sin conexión
         globPatterns: ['**/*.{js,css,html,svg,png,webmanifest,wasm}'],
         globIgnores: ['**/novedades.json'],
-        navigateFallbackDenylist: [/novedades\.json$/],
         maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
       },
     }),

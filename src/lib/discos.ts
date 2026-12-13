@@ -437,8 +437,10 @@ export async function agruparDiscos(ficheros: File[], desde?: Consola): Promise<
   const discos: GrupoDisco[] = []
   for (const d of sueltos) {
     const { base, numero } = numeroDeDisco(d.nombreFichero)
-    // Play! no cambia de disco: los de PlayStation 2 van cada uno solo (v0.59.0)
-    if (numero === null || d.sistema === 'ps2' || d.tipo === 'iso') {
+    // Play! no cambia de disco: los de PlayStation 2 van cada uno solo (v0.59.0), también los CHD de CD
+    // añadidos desde su biblioteca (v0.60.0: juntos, se abría una lista de discos que Play! no sabe arrancar)
+    const dePs2 = d.sistema === 'ps2' || d.tipo === 'iso' || (d.tipo === 'chd' && !d.sistema && desde === 'ps2')
+    if (numero === null || dePs2) {
       discos.push(montarGrupo([{ numero: null, suelto: d }], desde))
       continue
     }

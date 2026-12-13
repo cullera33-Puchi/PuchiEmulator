@@ -203,7 +203,9 @@ class ConexionHilo implements ConexionMotor {
     try {
       // La ROM viaja sin copiarse (v0.43.0): con una DS de 256 MB, la copia de la página y la del hilo
       // sumaban otro tanto a lo que ya ocupa el núcleo, y el iPhone se quedaba sin memoria
-      return await Promise.race([this.h.llamar<InfoMotor>('crear', [c, this.partida], c.rom ? [c.rom] : []), limite])
+      const info = await Promise.race([this.h.llamar<InfoMotor>('crear', [c, this.partida], c.rom ? [c.rom] : []), limite])
+      this.conHilos = (info.hilos ?? 1) > 1
+      return info
     } catch (e) {
       // Si no contesta, se descarta: la próxima vez se crea otro
       if (e instanceof ErrorHilo) this.h.terminar()
@@ -231,9 +233,22 @@ class ConexionHilo implements ConexionMotor {
   ponerMando = (tipo: number) => this.h.llamar<void>('ponerMando', [tipo])
   /** El manejador de eventos de esta partida: al descargar se quita solo si sigue siendo el suyo */
   private miEvento: ((e: EventoRitmo) => void) | null = null
-  descargar = () => {
+  /** El núcleo usa hilos de Emscripten (v0.60.0, PlayStation 2 con dos hilos) */
+  private conHilos = false
+  descargar = async () => {
     if (this.h.alEvento === this.miEvento) this.h.alEvento = null
-    return this.h.llamar<void>('descargar', [this.partida])
+    try {
+      return await this.h.llamar<void>('descargar', [this.partida])
+    } finally {
+      // Los hilos de Play! viven dentro del hilo del motor con toda la memoria compartida del juego, y Play!
+      // no se puede parar por dentro: se termina el hilo del motor y el siguiente juego abre otro. Solo si
+      // no se ha abierto ya otra partida en él
+      if (this.conHilos && this.partida === partidas && hilo === this.h) {
+        this.h.terminar()
+        preparadosEnHilo.clear()
+        registrar('info', 'Hilo del motor cerrado tras PlayStation 2 con dos hilos')
+      }
+    }
   }
   readonly ritmo: RitmoConexion = {
     arrancar: (entrada, velocidad, limite30) => this.h.avisar('ritmoArrancar', [entrada, velocidad, limite30]),

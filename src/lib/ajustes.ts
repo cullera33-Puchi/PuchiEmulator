@@ -70,6 +70,16 @@ export interface Ajustes {
   redondeoVuPs2: boolean
   filtroGlPs2: boolean
   /**
+   * PlayStation 2 con dos hilos (v0.60.0): el procesador de la consola y el dibujo a la vez. Necesita la app
+   * aislada (el service worker pone las cabeceras); sin ella, un hilo. Al volver a abrir el juego
+   */
+  dosHilosPs2: boolean
+  /**
+   * PlayStation 2 (v0.60.0): copiar a la memoria de la consola lo dibujado que un juego usa después como
+   * textura sin que Play! lo reconozca (sombras, reflejos, efectos). Al volver a abrir el juego
+   */
+  dibujadoPs2: boolean
+  /**
    * v0.51.6: el dibujo rápido deja de ser el de por defecto (en algunos juegos no se ve nada o el núcleo
    * falla). Sin esta marca, lo guardado se pasa una vez a «completo»
    */
@@ -178,6 +188,8 @@ export const POR_DEFECTO: Ajustes = {
   redondeoPs2: true,
   redondeoVuPs2: false,
   filtroGlPs2: true,
+  dosHilosPs2: true,
+  dibujadoPs2: true,
   mandoFisico: { porEtiqueta: false, ocultarBotones: true },
   filtro: 'ninguno',
   intensidadFiltro: 'media',

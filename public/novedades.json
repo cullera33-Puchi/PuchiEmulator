@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.60.0",
+    "fecha": "13/12/2026",
+    "cambios": [
+      "PlayStation 2 con dos hilos: el dibujo va a la vez que el resto de la consola. Si tras actualizar no se nota, cierra la app del todo y vuelve a abrirla.",
+      "«Copiar lo dibujado» (activado): arregla sombras, reflejos y efectos que salían negros o con rayas. Si un juego va lento con él, se apaga solo.",
+      "Los dos están en el menú del juego, Pantalla, por si un juego va peor con ellos.",
+      "Arreglos: un estado que no cargaba bien podía dejar el juego quieto sin avisar, y otros detalles de la PS2."
+    ]
+  },
+  {
     "version": "0.59.5",
     "fecha": "13/12/2026",
     "cambios": [

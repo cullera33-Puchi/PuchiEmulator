@@ -5,6 +5,7 @@ import './index.css'
 import { aplicarTema, leerAjustes } from './lib/ajustes'
 import { listarJuegos, pedirPersistencia } from './lib/almacen'
 import { capturarErrores, modoApp, registrar } from './lib/registro'
+import { limpiarRestosPruebaPs2 } from './lib/restosPrueba'
 import { copiaDiaria } from './lib/seguridad'
 import { vigilarZonaSegura } from './lib/zonaSegura'
 import { APP_VERSION } from './lib/version'
@@ -31,10 +32,13 @@ document.addEventListener(
 // Que Safari no borre las partidas si falta espacio (en la app instalada suele concederlo)
 void pedirPersistencia()
 void listarJuegos()
-  .then((j) => registrar('info', `Inicio v${APP_VERSION} (${modoApp()})`, { juegos: j.length }))
-  .catch(() => registrar('info', `Inicio v${APP_VERSION} (${modoApp()})`))
+  // Aislada (v0.60.0): con las cabeceras del service worker, que permiten los dos hilos de la PS2
+  .then((j) => registrar('info', `Inicio v${APP_VERSION} (${modoApp()})`, { juegos: j.length, aislada: globalThis.crossOriginIsolated === true }))
+  .catch(() => registrar('info', `Inicio v${APP_VERSION} (${modoApp()})`, { aislada: globalThis.crossOriginIsolated === true }))
 // Copia de las partidas del día, y otra vez si la app sigue abierta al cambiar de día
 void copiaDiaria()
+// Lo que dejó la página de prueba de PS2, ya quitada (v0.60.0); un rato después, para no frenar el arranque
+setTimeout(() => void limpiarRestosPruebaPs2(), 5000)
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') void copiaDiaria()
 })
