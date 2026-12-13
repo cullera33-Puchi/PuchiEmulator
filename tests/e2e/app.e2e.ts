@@ -3899,6 +3899,11 @@ test('PlayStation 2: lo dibujado que se usa como textura con otro ancho se copia
   // Dónde se va el tiempo del procesador (v0.62.1)
   for (const k of ['msEe', 'msEeResto', 'msIop', 'msSpu']) expect(typeof r.detalle[k]).toBe('number')
   expect(r.detalle.msEe).toBeGreaterThan(0)
+  // Dentro del resto (v0.63.0): VU0, VU1 y transferencias; y el bloque que más se repite, con su código
+  for (const k of ['msVu0', 'msVu1Ee', 'msDma']) expect(typeof r.detalle[k]).toBe('number')
+  expect(r.detalle.calienteDir).toMatch(/^[0-9a-f]{8}$/)
+  expect(r.detalle.calientePct).toBeGreaterThan(0)
+  expect(r.detalle.calienteCodigo).toMatch(/^([0-9a-f]{8} ){7}[0-9a-f]{8}$/)
   // Capturar fotograma (v0.61.0): el volcado de la GS, para reproducirlo fuera; se guarda con un toque
   await page.getByRole('button', { name: 'Menú' }).click()
   const descarga = page.waitForEvent('download', { timeout: 30_000 })
@@ -3939,6 +3944,22 @@ test('PlayStation 2: lo dibujado que se usa como textura con otro ancho se copia
   await page.getByRole('button', { name: 'Reiniciar', exact: true }).last().click()
   await expect(page.getByText('¿Reiniciar el juego?')).toBeHidden()
   await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('negro')
+  const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
+  expect(registro).not.toContain('El emulador ha fallado')
+})
+
+test('PlayStation 2: una textura que es lo dibujado se recorta en su última fila, sin truncar el límite (v0.63.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(120_000)
+  await page.goto('/')
+  await selector(page).setInputFiles(rom('prueba-ps2-recorte.iso'))
+  await entrar(page, 'PlayStation 2')
+  await page.getByRole('button', { name: /^prueba-ps2-recorte, PlayStation 2/ }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  // El cuadrado lee filas de más abajo que la textura: la consola da la última (verde). Play! truncaba el
+  // límite con lo dibujado en una textura de 1024 filas y leía la fila 120 (roja): la sombra de Rayman 2
+  // estirada en una raya y las rayas del haz de luz de Kingdom Hearts
+  await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
   const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
   expect(registro).not.toContain('El emulador ha fallado')
 })

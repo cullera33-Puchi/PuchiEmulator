@@ -176,7 +176,7 @@ export type NucleoMotor = Pick<
   | 'cambiarDisco'
 > & {
   /** Medidas propias del núcleo para el registro, desde la última vez (v0.59.3, PlayStation 2) */
-  medida?(): Record<string, number>
+  medida?(): Record<string, number | string>
   /** Hilos del núcleo (v0.60.0): 2 con Play! de dos hilos */
   readonly hilos?: number
   /**

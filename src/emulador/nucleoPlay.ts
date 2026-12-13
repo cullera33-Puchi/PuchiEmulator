@@ -48,6 +48,7 @@ interface ModuloPlay {
   _ps2_lotes?(cual: number): number
   /** Microsegundos de cada parte del fotograma (v0.62.1): 0, código del EE; 1, resto del EE; 2, IOP; 3, sonido */
   _ps2_partes?(cual: number): number
+  _ps2_caliente?(cual: number): number
   _ps2_frecuencia(): number
   _ps2_hz(): number
   _ps2_presentadas(): number
@@ -284,7 +285,7 @@ export class NucleoPlay implements NucleoMotor {
   private usBloquesAntes = 0
   private ejecutadosAntes = 0
   private lotesAntes = 0
-  private partesAntes = [0, 0, 0, 0]
+  private partesAntes = [0, 0, 0, 0, 0, 0, 0]
   private usLotesAntes = 0
   /**
    * Copiar lo dibujado a la memoria (v0.60.0): lo que cuesta y lo que tarda cada fotograma, para apagarlo
@@ -347,8 +348,21 @@ export class NucleoPlay implements NucleoMotor {
     }
   }
 
+  /** El bloque del EE que más se ha repetido desde la última medida (v0.63.0), y vacía la muestra. */
+  private bloqueCaliente(): Record<string, string | number> {
+    const c = this.m._ps2_caliente
+    if (!c) return {}
+    const dir = c(0) >>> 0
+    if (!dir) return {}
+    const hex = (v: number) => (v >>> 0).toString(16).padStart(8, '0')
+    const codigo = [2, 3, 4, 5, 6, 7, 8, 9].map((i) => hex(c(i))).join(' ')
+    const parte = Math.round(c(1) / 10)
+    c(10)
+    return { calienteDir: hex(dir), calientePct: parte, calienteCodigo: codigo }
+  }
+
   /** Medidas desde la última vez, para «Rendimiento» en el registro (v0.59.3). */
-  medida(): Record<string, number> {
+  medida(): Record<string, number | string> {
     const c = this.cuentas
     this.cuentas = cuentasVacias()
     const f = Math.max(c.fotogramas, 1)
@@ -373,7 +387,7 @@ export class NucleoPlay implements NucleoMotor {
     const msLotes = Math.round(((usLotes - this.usLotesAntes) >>> 0) / 1000)
     this.lotesAntes = lotes
     this.usLotesAntes = usLotes
-    const partes = [0, 1, 2, 3].map((i) => (this.m._ps2_partes?.(i) ?? 0) >>> 0)
+    const partes = [0, 1, 2, 3, 4, 5, 6].map((i) => (this.m._ps2_partes?.(i) ?? 0) >>> 0)
     const dPartes = partes.map((p, i) => ((p - this.partesAntes[i]) >>> 0) / 1000 / f)
     this.partesAntes = partes
     const ejecutados = this.m._ps2_ejecutados() >>> 0
@@ -401,6 +415,14 @@ export class NucleoPlay implements NucleoMotor {
       msEeResto: redondeo(dPartes[1]),
       msIop: redondeo(dPartes[2]),
       msSpu: redondeo(dPartes[3]),
+      // Dentro del resto del EE (v0.63.0): la VU0, la VU1 y las transferencias (DMA, VIF, GIF, IPU, SIF y
+      // temporizadores)
+      msVu0: redondeo(dPartes[4]),
+      msVu1Ee: redondeo(dPartes[5]),
+      msDma: redondeo(dPartes[6]),
+      // El bloque de código que más se repite (v0.63.0): dirección, su parte en % y sus primeras instrucciones,
+      // para ver si es un bucle de espera que Play! no reconoce
+      ...this.bloqueCaliente(),
       // Lotes (v0.62.0): los hechos en esta medida, los bloques que hay en lotes y lo que han costado
       lotes: nuevosLotes,
       bloquesLotes: this.m._ps2_lotes?.(1) ?? 0,

@@ -63,7 +63,7 @@ export interface MedidaRitmo {
    */
   huecoMax: number
   /** Medidas propias del núcleo (v0.59.3, PlayStation 2: código y gráficos nuevos y qué causa los parones) */
-  nucleo?: Record<string, number>
+  nucleo?: Record<string, number | string>
 }
 
 /** Una tanda que tarda más que esto se nota como un parón */

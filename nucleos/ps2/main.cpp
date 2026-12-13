@@ -164,6 +164,9 @@ extern bool g_puchiStreamVertices;
 extern bool g_puchiRedondeoCero;
 extern bool g_puchiRedondeoVu;
 extern std::atomic<bool> g_puchiLeerDibujado;
+// Límites de recorte de textura sin truncar (v0.63.0, parche en GSH_OpenGL): siempre activado; el reproductor
+// de fotogramas lo quita con --sin-recorte para comparar
+extern bool g_puchiRecorteExacto;
 
 extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 {
@@ -176,16 +179,18 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 	if(clave == 3) g_puchiRedondeoVu = valor != 0;
 	// Juntar el código del EE más usado en lotes (v0.62.0); antes de arrancar
 	if(clave == 5) g_puchiLotes = valor != 0;
+	if(clave == 6) g_puchiRecorteExacto = valor != 0;
 }
 
 // Lotes de código del EE (v0.62.0, los hace el parche en EeExecutor.cpp): 0, lotes hechos desde el arranque;
 // 1, bloques que están ahora en lotes; 2, microsegundos que han costado
 // Microsegundos de cada parte del fotograma desde el arranque (v0.62.1, parche en PS2VM.cpp): 0, código del EE;
-// 1, resto del EE (unidades vectoriales, DMA, temporizadores); 2, IOP; 3, sonido
-extern std::atomic<uint32> g_puchiUsPartes[4];
+// 1, resto del EE (unidades vectoriales, DMA, temporizadores); 2, IOP; 3, sonido; y dentro del 1 (v0.63.0):
+// 4, VU0; 5, VU1; 6, DMA, VIF, GIF, IPU, SIF y temporizadores
+extern std::atomic<uint32> g_puchiUsPartes[7];
 extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_partes(int cual)
 {
-	return (cual >= 0 && cual < 4) ? g_puchiUsPartes[cual].load() : 0;
+	return (cual >= 0 && cual < 7) ? g_puchiUsPartes[cual].load() : 0;
 }
 
 extern uint32 g_puchiLotesHechos;
@@ -876,6 +881,69 @@ std::atomic<uint32> g_puchiEjecutados{0};
 extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_ejecutados()
 {
 	return g_puchiEjecutados.load();
+}
+
+// El bloque que más se repite (v0.63.0): uno de cada 256 bloques que ejecuta el EE deja su dirección en una tabla
+// pequeña (PuchiMuestrearBloque, desde GenericMipsExecutor.h en el hilo del EE). ps2_caliente(0) busca el más
+// visto y da su dirección; 1, su parte de las muestras en milésimas; de 2 a 9, las 8 primeras instrucciones del
+// bloque (para ver si es una espera); 10 vacía la tabla. Para el registro: con muchos bloques cortos, suele ser
+// un bucle de espera que Play! no reconoce
+static std::atomic<uint32> muestraDir[128];
+static std::atomic<uint32> muestraVeces[128];
+static uint32 calienteDir = 0;
+static uint32 calienteMilesimas = 0;
+void PuchiMuestrearBloque(uint32 dir)
+{
+	uint32 h = (dir >> 2) * 2654435761u >> 25;
+	for(uint32 i = 0; i < 4; i++)
+	{
+		uint32 k = (h + i) & 127;
+		uint32 actual = muestraDir[k].load(std::memory_order_relaxed);
+		if(actual == dir || muestraVeces[k].load(std::memory_order_relaxed) == 0)
+		{
+			muestraDir[k].store(dir, std::memory_order_relaxed);
+			muestraVeces[k].store(muestraVeces[k].load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+			return;
+		}
+	}
+}
+extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_caliente(int cual)
+{
+	if(cual == 0)
+	{
+		uint32 total = 0, mejor = 0;
+		calienteDir = 0;
+		for(uint32 k = 0; k < 128; k++)
+		{
+			uint32 v = muestraVeces[k].load(std::memory_order_relaxed);
+			total += v;
+			if(v > mejor)
+			{
+				mejor = v;
+				calienteDir = muestraDir[k].load(std::memory_order_relaxed);
+			}
+		}
+		calienteMilesimas = total ? (mejor * 1000 / total) : 0;
+		return calienteDir;
+	}
+	if(cual == 1) return calienteMilesimas;
+	if(cual >= 2 && cual <= 9)
+	{
+		uint32 dir = (calienteDir & 0x01FFFFFC) + (cual - 2) * 4;
+		if(!maquina || !calienteDir || dir + 4 > PS2::EE_RAM_SIZE) return 0;
+		uint32 palabra = 0;
+		memcpy(&palabra, maquina->m_ee->m_ram + dir, 4);
+		return palabra;
+	}
+	if(cual == 10)
+	{
+		for(uint32 k = 0; k < 128; k++)
+		{
+			muestraVeces[k].store(0, std::memory_order_relaxed);
+			muestraDir[k].store(0, std::memory_order_relaxed);
+		}
+	}
+	return 0;
 }
 
 extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_bloques()

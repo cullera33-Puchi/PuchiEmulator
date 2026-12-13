@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.63.0",
+    "fecha": "13/12/2026",
+    "cambios": [
+      "PlayStation 2: arreglada la sombra de Rayman 2, que salía como una raya negra, y las rayas de Kingdom Hearts. Era un fallo al recortar las texturas y lo he comprobado con tus capturas.",
+      "Sonido de PS2: la reverberación ahora funciona como la del chip de la consola. Debería quitar lo metálico que le queda a Half-Life.",
+      "Los Simpson: el procesador reconoce más bucles de espera y no gasta tiempo en ellos. Mándame otro registro: ahora dice qué parte del código se repite más."
+    ]
+  },
+  {
     "version": "0.62.1",
     "fecha": "13/12/2026",
     "cambios": [

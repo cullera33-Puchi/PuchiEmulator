@@ -276,7 +276,7 @@ export class Motor {
 
   /** Ejecuta `n` fotogramas con los botones de ahora y pinta el último. */
   /** Medidas propias del núcleo para el registro (v0.59.3, PlayStation 2) */
-  medidaNucleo(): Record<string, number> | undefined {
+  medidaNucleo(): Record<string, number | string> | undefined {
     return this.nucleo.medida?.()
   }
 

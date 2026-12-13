@@ -1181,10 +1181,41 @@ def _ps2_dibujado() -> list:
     return PS2_GIF[:10] + zona + cuadrado
 
 
+def _ps2_recorte() -> list:
+    """Recorte de una textura que es lo dibujado (v0.63.0): pinta una zona aparte de 128 x 128 de verde con las
+    filas 120 a 126 en rojo, y la usa como textura de 128 x 128 con CLAMP para el cuadrado del centro, leyendo
+    filas de más abajo (de la 200 a la 300). La consola recorta a la última fila, la 127: verde. Play! guarda
+    lo dibujado en una textura de 1024 filas y truncaba el límite (127 · 128 / 1024 = 15,875, 15): leía la
+    fila 120, roja. Es lo que estiraba la sombra de Rayman 2 en una raya y las rayas del haz de Kingdom Hearts."""
+    p = PS2_PAGINA_DIBUJADO
+    zona = [
+        (0x4C, p | 2 << 16),                           # FRAME_1: la zona, 128 de ancho, 32 bits
+        (0x40, 127 << 16 | (127 << 16) << 32),         # SCISSOR_1: 128 x 128
+        (0x01, 0x8000FF00 | 0x3F800000 << 32),         # RGBAQ: verde
+        (0x05, 0),                                     # XYZ2 (0, 0)
+        (0x05, (128 << 4) << 16 | 128 << 4),           # XYZ2 (128, 128)
+        (0x01, 0x800000FF | 0x3F800000 << 32),         # RGBAQ: rojo
+        (0x05, (120 << 4) << 16),                      # XYZ2 (0, 120)
+        (0x05, (127 << 4) << 16 | 128 << 4),           # XYZ2 (128, 127): filas 120 a 126
+        PS2_GIF[0], PS2_GIF[3],                        # vuelta a la imagen: FRAME_1 y SCISSOR_1
+    ]
+    tex0 = p * 32 | 2 << 14 | 7 << 26 | 7 << 30 | 1 << 34 | 1 << 35   # 128 de ancho, 32 bits, 128 x 128, calco
+    cuadrado = [
+        (0x06, tex0), (0x08, 1 | 1 << 2),              # TEX0_1 y CLAMP_1: CLAMP en las dos direcciones
+        (0x00, 6 | 1 << 4 | 1 << 8),                   # PRIM: sprite con textura y coordenadas UV
+        (0x01, 0x80808080 | 0x3F800000 << 32),
+        (0x03, (200 << 4) << 16), (0x05, (144 << 4) << 16 | 240 << 4),
+        (0x03, 128 << 4 | (300 << 4) << 16), (0x05, (304 << 4) << 16 | 400 << 4),
+    ]
+    return PS2_GIF[:10] + zona + cuadrado
+
+
 def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo: bool | str = False, dibujado: bool = False,
-            lote: bool = False) -> bytes:
+            lote: bool = False, recorte: bool = False) -> bytes:
     # Con carga, el TEST_1 vuelve a su valor antes del cuadrado verde (el último sprite deja la prueba de alfa)
-    if dibujado:
+    if recorte:
+        gif = _ps2_recorte()
+    elif dibujado:
         gif = _ps2_dibujado()
     elif texturas:
         # El cuadrado verde vuelve a ser un sprite sin textura
@@ -1251,11 +1282,11 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
 
 
 def ps2_iso(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo: bool | str = False, dibujado: bool = False,
-            lote: bool = False) -> bytes:
+            lote: bool = False, recorte: bool = False) -> bytes:
     """DVD en ISO 9660 (sectores de 2 KB) con SYSTEM.CNF y el programa en la raíz. Con dibujos, el de la
     prueba de carga (v0.58.0); con texturas, el de los lotes con textura (v0.58.2); con código, el que se
     reescribe a sí mismo (v0.58.3)."""
-    elf = ps2_elf(dibujos, texturas, codigo, redondeo, dibujado, lote)
+    elf = ps2_elf(dibujos, texturas, codigo, redondeo, dibujado, lote, recorte)
     cnf = b'BOOT2 = cdrom0:\\SLUS_000.01;1\r\nVER = 1.00\r\nVMODE = NTSC\r\n'
     RAIZ, CNF, ELF = 20, 21, 22
     total = ELF + (len(elf) + 2047) // 2048 + 8
@@ -1347,6 +1378,8 @@ def main() -> None:
     (SALIDA / 'prueba-ps2-redondeo-vu.iso').write_bytes(ps2_iso(redondeo='vu'))
     # Lo dibujado usado como textura con otro ancho, como las sombras y los efectos de muchos juegos (v0.60.0)
     (SALIDA / 'prueba-ps2-dibujado.iso').write_bytes(ps2_iso(dibujado=True))
+    # Recorte de una textura que es lo dibujado, sin truncar el límite (v0.63.0)
+    (SALIDA / 'prueba-ps2-recorte.iso').write_bytes(ps2_iso(recorte=True))
     (SALIDA / 'prueba-ps2-lote.iso').write_bytes(ps2_iso(lote=True))
     if shutil.which('chdman'):
         chd = SALIDA / 'prueba-ps2.chd'

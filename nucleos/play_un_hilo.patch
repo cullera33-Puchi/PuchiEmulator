@@ -306,7 +306,7 @@ index 6d91e5f..c6be4cd 100644
  #endif
  }
 diff --git a/Source/GenericMipsExecutor.h b/Source/GenericMipsExecutor.h
-index 2fb630f..f6e95a6 100644
+index 2fb630f..dbae121 100644
 --- a/Source/GenericMipsExecutor.h
 +++ b/Source/GenericMipsExecutor.h
 @@ -1,6 +1,8 @@
@@ -318,7 +318,7 @@ index 2fb630f..f6e95a6 100644
  #include "MIPS.h"
  #include "BasicBlock.h"
  
-@@ -16,6 +18,10 @@ static bool RangesOverlap(uint32 x1, uint32 x2, uint32 y1, uint32 y2)
+@@ -16,6 +18,12 @@ static bool RangesOverlap(uint32 x1, uint32 x2, uint32 y1, uint32 y2)
  }
  
  typedef uint32 (*TranslateFunctionType)(CMIPS*, uint32);
@@ -326,16 +326,20 @@ index 2fb630f..f6e95a6 100644
 +// PuchiEmulator (v0.61.0): bloques de código que ejecuta el EE, para el registro. Solo lo escribe el hilo del
 +// EE (sin operación atómica de lectura y escritura, que costaría en cada bloque)
 +extern std::atomic<uint32> g_puchiEjecutados;
++// PuchiEmulator (v0.63.0): uno de cada 256 bloques, su dirección, para saber cuál se repite más (EeExecutor.cpp)
++void PuchiMuestrearBloque(uint32);
  typedef std::shared_ptr<CBasicBlock> BasicBlockPtr;
  
  template <typename BlockLookupType, uint32 instructionSize = 4>
-@@ -68,8 +74,25 @@ public:
+@@ -68,8 +76,27 @@ public:
  			uint32 address = m_context.m_State.nPC & m_addressMask;
  			auto block = m_blockLookup.FindBlockAt(address);
  			block->Execute();
 +			if constexpr(std::is_same_v<BlockLookupType, BlockLookupTwoWay>)
 +			{
-+				g_puchiEjecutados.store(g_puchiEjecutados.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
++				uint32 puchiN = g_puchiEjecutados.load(std::memory_order_relaxed) + 1;
++				g_puchiEjecutados.store(puchiN, std::memory_order_relaxed);
++				if((puchiN & 0xFF) == 0) PuchiMuestrearBloque(address);
 +#ifdef __EMSCRIPTEN__
 +				//Lotes (v0.62.0): un bloque que ya se ha usado bastante es candidato a entrar en un lote
 +				if(++block->m_puchiUsos == PUCHI_USOS_LOTE && !block->m_puchiCuerpo.empty() && !block->m_puchiNivel2)
@@ -355,7 +359,7 @@ index 2fb630f..f6e95a6 100644
  #ifdef DEBUGGER_INCLUDED
  		if(m_context.m_State.nHasException == MIPS_EXCEPTION_BREAKPOINT)
  		{
-@@ -81,6 +104,17 @@ public:
+@@ -81,6 +108,17 @@ public:
  		return m_context.m_State.cycleQuota;
  	}
  
@@ -373,7 +377,7 @@ index 2fb630f..f6e95a6 100644
  	CBasicBlock* FindBlockStartingAt(uint32 address) const
  	{
  		return m_blockLookup.FindBlockAt(address);
-@@ -88,6 +122,12 @@ public:
+@@ -88,6 +126,12 @@ public:
  
  	void Reset() override
  	{
@@ -386,7 +390,7 @@ index 2fb630f..f6e95a6 100644
  		m_blockLookup.Clear();
  		m_blocks.clear();
  		m_blockOutLinks.clear();
-@@ -139,6 +179,9 @@ protected:
+@@ -139,6 +183,9 @@ protected:
  		auto block = BlockFactory(m_context, start, end);
  		ResetBlockOutLinks(block.get());
  		m_blockLookup.AddBlock(block.get());
@@ -396,7 +400,7 @@ index 2fb630f..f6e95a6 100644
  		m_blocks.insert(std::move(block));
  	}
  
-@@ -287,6 +330,9 @@ protected:
+@@ -287,6 +334,9 @@ protected:
  			if(!RangesOverlap(block->GetBeginAddress(), block->GetEndAddress(), start, end)) continue;
  			clearedBlocks.insert(block);
  			m_blockLookup.DeleteBlock(block);
@@ -888,7 +892,7 @@ index a152ce2..331dda4 100644
  	case CMemoryMap::MEMORYMAP_TYPE_FUNCTION:
  		for(unsigned int i = 0; i < 4; i++)
 diff --git a/Source/PS2VM.cpp b/Source/PS2VM.cpp
-index 5c8ded9..bb362a8 100644
+index 5c8ded9..09c5e89 100644
 --- a/Source/PS2VM.cpp
 +++ b/Source/PS2VM.cpp
 @@ -2,6 +2,7 @@
@@ -974,15 +978,16 @@ index 5c8ded9..bb362a8 100644
  void CPS2VM::Destroy()
  {
  	m_mailBox.SendCall(std::bind(&CPS2VM::DestroyImpl, this));
-@@ -713,6 +778,30 @@ void CPS2VM::DestroySoundHandlerImpl()
+@@ -713,6 +778,31 @@ void CPS2VM::DestroySoundHandlerImpl()
  	m_soundHandler = nullptr;
  }
  
 +#ifdef __EMSCRIPTEN__
 +#include <emscripten.h>
 +//PuchiEmulator (v0.62.1): microsegundos en cada parte del fotograma, para el registro: 0, código del EE; 1, el
-+//resto del EE (unidades vectoriales, DMA, temporizadores e interrupciones); 2, el IOP; 3, el sonido (SPU2)
-+std::atomic<uint32> g_puchiUsPartes[4];
++//resto del EE (unidades vectoriales, DMA, temporizadores e interrupciones); 2, el IOP; 3, el sonido (SPU2);
++//dentro del 1 (v0.63.0): 4, la VU0; 5, la VU1; 6, DMA, VIF, GIF, IPU, SIF y temporizadores
++std::atomic<uint32> g_puchiUsPartes[7];
 +struct PuchiCronometro
 +{
 +	explicit PuchiCronometro(int parte)
@@ -1005,7 +1010,7 @@ index 5c8ded9..bb362a8 100644
  void CPS2VM::UpdateEe()
  {
  #ifdef PROFILE
-@@ -721,7 +810,12 @@ void CPS2VM::UpdateEe()
+@@ -721,7 +811,12 @@ void CPS2VM::UpdateEe()
  
  	while(m_eeExecutionTicks > 0)
  	{
@@ -1019,7 +1024,32 @@ index 5c8ded9..bb362a8 100644
  		if(m_ee->IsCpuIdle())
  		{
  			m_cpuUtilisation.eeIdleTicks += (m_eeExecutionTicks - executed);
-@@ -753,6 +847,7 @@ void CPS2VM::UpdateIop()
+@@ -729,12 +824,21 @@ void CPS2VM::UpdateEe()
+ 		}
+ 		m_cpuUtilisation.eeTotalTicks += executed;
+ 
+-		m_ee->m_vpu0->Execute(m_singleStepVu0 ? 1 : executed);
+-		m_ee->m_vpu1->Execute(m_singleStepVu1 ? 1 : executed);
++		{
++			PUCHI_CRONO(4);
++			m_ee->m_vpu0->Execute(m_singleStepVu0 ? 1 : executed);
++		}
++		{
++			PUCHI_CRONO(5);
++			m_ee->m_vpu1->Execute(m_singleStepVu1 ? 1 : executed);
++		}
+ 
+ 		m_eeExecutionTicks -= executed;
+ 		m_spuUpdateTicks -= (static_cast<int64>(executed) << SPU_UPDATE_TICKS_PRECISION);
+-		m_ee->CountTicks(executed);
++		{
++			PUCHI_CRONO(6);
++			m_ee->CountTicks(executed);
++		}
+ 		m_hblankTicks -= executed;
+ 		m_vblankTicks -= executed;
+ 
+@@ -753,6 +857,7 @@ void CPS2VM::UpdateIop()
  
  	while(m_iopExecutionTicks > 0)
  	{
@@ -1027,7 +1057,7 @@ index 5c8ded9..bb362a8 100644
  		int executed = m_iop->ExecuteCpu(m_singleStepIop ? 1 : m_iopExecutionTicks);
  		if(m_iop->IsCpuIdle())
  		{
-@@ -773,6 +868,7 @@ void CPS2VM::UpdateIop()
+@@ -773,6 +878,7 @@ void CPS2VM::UpdateIop()
  
  void CPS2VM::UpdateSpu()
  {
@@ -1235,6 +1265,81 @@ index 1ad667f..fcb0bd2 100644
  
  		remainTransfer -= copySize;
  		nDstAddress += (copySize * 0x10);
+diff --git a/Source/ee/EeBasicBlock.cpp b/Source/ee/EeBasicBlock.cpp
+index cb057bc..32f0344 100644
+--- a/Source/ee/EeBasicBlock.cpp
++++ b/Source/ee/EeBasicBlock.cpp
+@@ -43,19 +43,33 @@ bool CEeBasicBlock::IsCodeIdleLoopBlock() const
+ 		OP_BEQ = 0x04,
+ 		OP_BNE = 0x05,
+ 		OP_ADDIU = 0x09,
++		OP_SLTI = 0x0A,
+ 		OP_SLTIU = 0x0B,
+ 		OP_ANDI = 0x0C,
++		OP_ORI = 0x0D,
+ 		OP_XORI = 0x0E,
+ 		OP_LUI = 0x0F,
+ 		OP_LQ = 0x1E,
++		OP_LB = 0x20,
++		OP_LH = 0x21,
+ 		OP_LW = 0x23,
+ 		OP_LBU = 0x24,
++		OP_LHU = 0x25,
++		OP_LWU = 0x27,
++		OP_LD = 0x37,
+ 	};
+ 
+ 	enum
+ 	{
+ 		OP_SPECIAL_SLL = 0x00,
++		OP_SPECIAL_SRL = 0x02,
++		OP_SPECIAL_SRA = 0x03,
+ 		OP_SPECIAL_ADDU = 0x21,
++		OP_SPECIAL_SUBU = 0x23,
++		OP_SPECIAL_AND = 0x24,
++		OP_SPECIAL_OR = 0x25,
++		OP_SPECIAL_XOR = 0x26,
++		OP_SPECIAL_NOR = 0x27,
+ 		OP_SPECIAL_SLT = 0x2A,
+ 		OP_SPECIAL_SLTU = 0x2B,
+ 		OP_SPECIAL_DSLL32 = 0x3C,
+@@ -116,12 +130,19 @@ bool CEeBasicBlock::IsCodeIdleLoopBlock() const
+ 			switch(special)
+ 			{
+ 			case OP_SPECIAL_SLL:
++			case OP_SPECIAL_SRL: //PuchiEmulator: más instrucciones sin efectos en las esperas (v0.63.0)
++			case OP_SPECIAL_SRA:
+ 			case OP_SPECIAL_DSLL32:
+ 			case OP_SPECIAL_DSRL32:
+ 				newUse = (1 << rt);
+ 				newDef = (1 << rd);
+ 				break;
+ 			case OP_SPECIAL_ADDU:
++			case OP_SPECIAL_SUBU:
++			case OP_SPECIAL_AND:
++			case OP_SPECIAL_OR:
++			case OP_SPECIAL_XOR:
++			case OP_SPECIAL_NOR:
+ 			case OP_SPECIAL_SLT:
+ 			case OP_SPECIAL_SLTU:
+ 				newUse = (1 << rs) | (1 << rt);
+@@ -141,6 +162,16 @@ bool CEeBasicBlock::IsCodeIdleLoopBlock() const
+ 		case OP_ADDIU:
+ 		case OP_SLTIU:
+ 		case OP_XORI:
++		//PuchiEmulator (v0.63.0): la espera típica «lw, andi, beq» no se reconocía (ANDI estaba declarado pero no
++		//en la lista), ni las lecturas de 8, 16 y 64 bits
++		case OP_ANDI:
++		case OP_ORI:
++		case OP_SLTI:
++		case OP_LB:
++		case OP_LH:
++		case OP_LHU:
++		case OP_LWU:
++		case OP_LD:
+ 			newUse = (1 << rs);
+ 			newDef = (1 << rt);
+ 			break;
 diff --git a/Source/ee/EeBasicBlock.h b/Source/ee/EeBasicBlock.h
 index a2900e9..c9bb9d0 100644
 --- a/Source/ee/EeBasicBlock.h
@@ -1930,10 +2035,10 @@ index 052b681..ad4a95f 100644
  protected:
  	void CompileRange(CMipsJitter*) override;
 diff --git a/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp b/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp
-index 7eb9460..2db4cdb 100644
+index 7eb9460..b3255a4 100644
 --- a/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp
 +++ b/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp
-@@ -21,6 +21,24 @@
+@@ -21,6 +21,26 @@
  #define NUM_SAMPLES 8
  #define FRAMEBUFFER_HEIGHT 1024
  
@@ -1946,6 +2051,8 @@ index 7eb9460..2db4cdb 100644
 +std::atomic<bool> g_puchiLeerDibujado{true};
 +//PuchiEmulator (v0.62.1): traza de lo que decide la GS, solo para el reproductor de fotogramas (nula en el juego)
 +FILE* g_puchiTraza = nullptr;
++//Límites de recorte de textura sin truncar (v0.63.0); el reproductor lo quita para comparar
++bool g_puchiRecorteExacto = true;
 +std::atomic<uint32> g_puchiTexDibujadas{0};
 +std::atomic<uint32> g_puchiLecturas{0};
 +std::atomic<uint32> g_puchiUsLecturas{0};
@@ -1958,7 +2065,26 @@ index 7eb9460..2db4cdb 100644
  // clang-format off
  const GLenum CGSH_OpenGL::g_nativeClampModes[CGSHandler::CLAMP_MODE_MAX] =
  {
-@@ -1019,7 +1037,9 @@ void CGSH_OpenGL::SetupFramebuffer(uint64 frameReg, uint64 zbufReg, uint64 sciss
+@@ -976,9 +996,18 @@ void CGSH_OpenGL::SetupFramebuffer(uint64 frameReg, uint64 zbufReg, uint64 sciss
+ 	auto scissor = make_convertible<SCISSOR>(scissorReg);
+ 	auto test = make_convertible<TEST>(testReg);
+ 
++#ifdef __EMSCRIPTEN__
++	//PuchiEmulator: WebGL solo enmascara canales enteros. Un canal de color con pocos bits enmascarados (FBMSK=1 en
++	//la copia del brillo de Kingdom Hearts) se escribe: si no, se queda con lo que había (rayas). El alfa, como antes
++	auto puchiPocos = [](uint32 bits) { return __builtin_popcount(bits) < 4; };
++	bool r = puchiPocos(frame.nMask & 0x000000FF);
++	bool g = puchiPocos(frame.nMask & 0x0000FF00);
++	bool b = puchiPocos(frame.nMask & 0x00FF0000);
++#else
+ 	bool r = (frame.nMask & 0x000000FF) == 0;
+ 	bool g = (frame.nMask & 0x0000FF00) == 0;
+ 	bool b = (frame.nMask & 0x00FF0000) == 0;
++#endif
+ 	bool a = (frame.nMask & 0xFF000000) == 0;
+ 
+ 	//Don't write to alpha in PSMCT24
+@@ -1019,7 +1048,9 @@ void CGSH_OpenGL::SetupFramebuffer(uint64 frameReg, uint64 zbufReg, uint64 sciss
  		framebuffer = FramebufferPtr(new CFramebuffer(frame.GetBasePtr(), frame.GetWidth(), FRAMEBUFFER_HEIGHT, frame.nPsm, m_fbScale, m_multisampleEnabled));
  		m_framebuffers.push_back(framebuffer);
  		PopulateFramebuffer(framebuffer);
@@ -1968,7 +2094,7 @@ index 7eb9460..2db4cdb 100644
  
  	CommitFramebufferDirtyPages(framebuffer, scissor.scay0, scissor.scay1);
  
-@@ -1041,6 +1061,7 @@ void CGSH_OpenGL::SetupFramebuffer(uint64 frameReg, uint64 zbufReg, uint64 sciss
+@@ -1041,6 +1072,7 @@ void CGSH_OpenGL::SetupFramebuffer(uint64 frameReg, uint64 zbufReg, uint64 sciss
  
  	m_renderState.framebufferHandle = framebuffer->m_framebuffer;
  	m_validGlState |= GLSTATE_FRAMEBUFFER; //glBindFramebuffer used to set just above
@@ -1976,7 +2102,59 @@ index 7eb9460..2db4cdb 100644
  
  	//We assume that we will be drawing to this framebuffer and that we'll need
  	//to resolve samples at some point if multisampling is enabled
-@@ -1718,10 +1739,223 @@ void CGSH_OpenGL::FlushVertexBuffer()
+@@ -1298,6 +1330,13 @@ void CGSH_OpenGL::SetupTexture(uint64 primReg, uint64 tex0Reg, uint64 tex1Reg, u
+ 	unsigned int clampMin[2] = {0, 0};
+ 	unsigned int clampMax[2] = {0, 0};
+ 	float textureScaleRatio[2] = {texInfo.scaleRatioX, texInfo.scaleRatioY};
++	//PuchiEmulator: límites de CLAMP y REGION_CLAMP sin truncar. Con una textura que es lo dibujado (1024 filas
++	//para una textura de 128 o 256) el límite se multiplicaba por la escala y se truncaba: se leían filas de fuera
++	//(la sombra de Rayman 2 estirada en una raya, las rayas del haz de luz de Kingdom Hearts). Se recorta al centro
++	//del primer y del último punto, que con filtro lineal no mezcla puntos de fuera
++	float puchiMin[2] = {0, 0};
++	float puchiMax[2] = {0, 0};
++	bool puchiExacto[2] = {false, false};
+ 	m_renderState.texture0WrapS = g_nativeClampModes[clamp.nWMS];
+ 	m_renderState.texture0WrapT = g_nativeClampModes[clamp.nWMT];
+ 
+@@ -1321,6 +1360,9 @@ void CGSH_OpenGL::SetupTexture(uint64 primReg, uint64 tex0Reg, uint64 tex1Reg, u
+ 				uint32 size = (i == 0) ? tex0.GetWidth() : tex0.GetHeight();
+ 				clampMin[i] = 0;
+ 				clampMax[i] = static_cast<unsigned int>(static_cast<float>(size - 1) * textureScaleRatio[i]);
++				puchiMin[i] = 0.5f * textureScaleRatio[i];
++				puchiMax[i] = (static_cast<float>(size) - 0.5f) * textureScaleRatio[i];
++				puchiExacto[i] = true;
+ 			}
+ 			else if(clampMode[i] == TEXTURE_CLAMP_MODE_REGION_REPEAT)
+ 			{
+@@ -1331,6 +1373,9 @@ void CGSH_OpenGL::SetupTexture(uint64 primReg, uint64 tex0Reg, uint64 tex1Reg, u
+ 			}
+ 			else if(clampMode[i] == TEXTURE_CLAMP_MODE_REGION_CLAMP)
+ 			{
++				puchiMin[i] = (static_cast<float>(clampMin[i]) + 0.5f) * textureScaleRatio[i];
++				puchiMax[i] = (static_cast<float>(clampMax[i]) + 0.5f) * textureScaleRatio[i];
++				puchiExacto[i] = true;
+ 				clampMin[i] = static_cast<unsigned int>(static_cast<float>(clampMin[i]) * textureScaleRatio[i]);
+ 				clampMax[i] = static_cast<unsigned int>(static_cast<float>(clampMax[i]) * textureScaleRatio[i]);
+ 			}
+@@ -1366,6 +1411,17 @@ void CGSH_OpenGL::SetupTexture(uint64 primReg, uint64 tex0Reg, uint64 tex1Reg, u
+ 	m_fragmentParams.clampMin[1] = static_cast<float>(clampMin[1]);
+ 	m_fragmentParams.clampMax[0] = static_cast<float>(clampMax[0]);
+ 	m_fragmentParams.clampMax[1] = static_cast<float>(clampMax[1]);
++#ifdef __EMSCRIPTEN__
++	if(g_puchiRecorteExacto)
++	{
++		for(unsigned int i = 0; i < 2; i++)
++		{
++			if(!puchiExacto[i]) continue;
++			m_fragmentParams.clampMin[i] = puchiMin[i];
++			m_fragmentParams.clampMax[i] = puchiMax[i];
++		}
++	}
++#endif
+ 	m_fragmentParams.texA0 = static_cast<float>(texA.nTA0) / 255.f;
+ 	m_fragmentParams.texA1 = static_cast<float>(texA.nTA1) / 255.f;
+ 	m_validGlState &= ~GLSTATE_FRAGMENT_PARAMS;
+@@ -1718,10 +1774,223 @@ void CGSH_OpenGL::FlushVertexBuffer()
  		m_renderState.shaderHandle = *shader;
  		m_validGlState &= ~GLSTATE_PROGRAM;
  	}
@@ -2200,7 +2378,7 @@ index 7eb9460..2db4cdb 100644
  void CGSH_OpenGL::DoRenderPass()
  {
  	if((m_validGlState & GLSTATE_VERTEX_PARAMS) == 0)
-@@ -1816,7 +2050,32 @@ void CGSH_OpenGL::DoRenderPass()
+@@ -1816,7 +2085,32 @@ void CGSH_OpenGL::DoRenderPass()
  	glBindBufferBase(GL_UNIFORM_BUFFER, 1, m_fragmentParamsBuffer);
  
  	glBindBuffer(GL_ARRAY_BUFFER, m_primBuffer);
@@ -2233,7 +2411,7 @@ index 7eb9460..2db4cdb 100644
  
  	glBindVertexArray(m_primVertexArray);
  
-@@ -1841,7 +2100,7 @@ void CGSH_OpenGL::DoRenderPass()
+@@ -1841,7 +2135,7 @@ void CGSH_OpenGL::DoRenderPass()
  		break;
  	}
  
@@ -2242,7 +2420,7 @@ index 7eb9460..2db4cdb 100644
  
  	m_drawCallCount++;
  }
-@@ -2105,6 +2364,25 @@ void CGSH_OpenGL::VertexKick(uint8 nRegister, uint64 nValue)
+@@ -2105,6 +2399,25 @@ void CGSH_OpenGL::VertexKick(uint8 nRegister, uint64 nValue)
  
  void CGSH_OpenGL::ProcessHostToLocalTransfer()
  {
@@ -2268,7 +2446,7 @@ index 7eb9460..2db4cdb 100644
  	if(m_trxCtx.nDirty)
  	{
  		FlushVertexBuffer();
-@@ -2449,6 +2727,7 @@ CGSH_OpenGL::CFramebuffer::CFramebuffer(uint32 basePtr, uint32 width, uint32 hei
+@@ -2449,6 +2762,7 @@ CGSH_OpenGL::CFramebuffer::CFramebuffer(uint32 basePtr, uint32 width, uint32 hei
      , m_psm(psm)
  {
  	m_cachedArea.SetArea(psm, basePtr, width, height);
@@ -2649,8 +2827,25 @@ index e1b065c..cbf84a2 100644
  		}
  	}
  }
+diff --git a/Source/iop/Iop_Spu2_Core.cpp b/Source/iop/Iop_Spu2_Core.cpp
+index 617a4b5..77ddf1c 100644
+--- a/Source/iop/Iop_Spu2_Core.cpp
++++ b/Source/iop/Iop_Spu2_Core.cpp
+@@ -279,6 +279,12 @@ uint32 CCore::WriteRegisterCore(unsigned int channelId, uint32 address, uint32 v
+ 		case A_EEA_HI:
+ 			m_spuBase.SetReverbWorkAddressEnd(((value & 0x0F) << 17) | 0x1FFFF);
+ 			break;
++		case P_EVOLL:
++			m_spuBase.m_puchiEvol[0] = static_cast<int16>(value);
++			break;
++		case P_EVOLR:
++			m_spuBase.m_puchiEvol[1] = static_cast<int16>(value);
++			break;
+ 		case P_AVOLL:
+ 			m_spuBase.m_extInputVolL = value;
+ 			break;
 diff --git a/Source/iop/Iop_SpuBase.cpp b/Source/iop/Iop_SpuBase.cpp
-index 231400b..0783564 100644
+index 231400b..31ce6b1 100644
 --- a/Source/iop/Iop_SpuBase.cpp
 +++ b/Source/iop/Iop_SpuBase.cpp
 @@ -9,6 +9,7 @@
@@ -2661,7 +2856,123 @@ index 231400b..0783564 100644
  
  using namespace Iop;
  
-@@ -1347,10 +1348,25 @@ int32 CSpuBase::CSampleReader::GetSample()
+@@ -1007,7 +1008,115 @@ void CSpuBase::UpdateAdsr(CHANNEL& channel)
+ 	channel.adsrVolume = static_cast<uint32>(currentAdsrLevel);
+ }
+ 
++#ifdef __EMSCRIPTEN__
++//Filtro de media banda de la reverberación del chip (39 coeficientes, en 1.15; los pares respecto al centro son 0)
++static const int16 g_puchiMediaBanda[39] =
++    {
++        -0x0001, 0x0000, 0x0002, 0x0000, -0x000A, 0x0000, 0x0023, 0x0000, -0x0067, 0x0000,
++        0x010A, 0x0000, -0x0268, 0x0000, 0x0534, 0x0000, -0x0B90, 0x0000, 0x2806, 0x4000,
++        0x2806, 0x0000, -0x0B90, 0x0000, 0x0534, 0x0000, -0x0268, 0x0000, 0x010A, 0x0000,
++        -0x0067, 0x0000, 0x0023, 0x0000, -0x000A, 0x0000, 0x0002, 0x0000, -0x0001};
++
++static float PuchiFiltrar(const float* historia, unsigned int pos)
++{
++	float suma = 0;
++	for(unsigned int k = 0; k < 39; k++)
++	{
++		if(g_puchiMediaBanda[k] == 0) continue;
++		suma += historia[(pos - k) & 63] * static_cast<float>(g_puchiMediaBanda[k]);
++	}
++	return suma / 32768.0f;
++}
++
++uint32 CSpuBase::PuchiDireccionReverb(int32 desplazamiento) const
++{
++	uint32 fin = (m_reverbWorkAddrEnd & 1) ? (m_reverbWorkAddrEnd + 1) : m_reverbWorkAddrEnd;
++	int64 tam = static_cast<int64>(fin) - static_cast<int64>(m_reverbWorkAddrStart);
++	if(tam <= 0) return m_reverbWorkAddrStart & (m_ramSize - 2);
++	int64 rel = static_cast<int64>(m_reverbCurrAddr) - static_cast<int64>(m_reverbWorkAddrStart) + desplazamiento;
++	rel %= tam;
++	if(rel < 0) rel += tam;
++	return static_cast<uint32>(m_reverbWorkAddrStart + rel) & (m_ramSize - 2);
++}
++
++float CSpuBase::PuchiLeerReverb(int32 desplazamiento) const
++{
++	return static_cast<float>(*reinterpret_cast<int16*>(m_ram + PuchiDireccionReverb(desplazamiento)));
++}
++
++void CSpuBase::PuchiEscribirReverb(int32 desplazamiento, float valor)
++{
++	valor = std::clamp<float>(valor, SHRT_MIN, SHRT_MAX);
++	*reinterpret_cast<int16*>(m_ram + PuchiDireccionReverb(desplazamiento)) = static_cast<int16>(valor);
++}
++
+ void CSpuBase::UpdateReverb(int16 reverbSample[2], int16* samples)
++{
++	//Las direcciones y distancias de los registros están en bytes; una muestra son 2
++	auto d = [this](unsigned int registro) { return static_cast<int32>(GetReverbOffset(registro)); };
++	unsigned int pos = (++m_puchiPosReverb) & 63;
++	m_puchiEntradaReverb[0][pos] = reverbSample[0];
++	m_puchiEntradaReverb[1][pos] = reverbSample[1];
++	float salida[2] = {0, 0};
++	if(m_reverbTicks & 1)
++	{
++		float lin = GetReverbCoef(IN_COEF_L) * PuchiFiltrar(m_puchiEntradaReverb[0], pos);
++		float rin = GetReverbCoef(IN_COEF_R) * PuchiFiltrar(m_puchiEntradaReverb[1], pos);
++		float vIir = GetReverbCoef(IIR_ALPHA);
++		float vWall = GetReverbCoef(IIR_COEF);
++		//Reflexión del mismo lado y del contrario
++		auto reflejo = [&](unsigned int m, unsigned int fuente, float entrada) {
++			float anterior = PuchiLeerReverb(d(m) - 2);
++			PuchiEscribirReverb(d(m), (entrada + PuchiLeerReverb(d(fuente)) * vWall - anterior) * vIir + anterior);
++		};
++		reflejo(IIR_DEST_A0, IIR_SRC_A0, lin);
++		reflejo(IIR_DEST_A1, IIR_SRC_A1, rin);
++		reflejo(IIR_DEST_B0, IIR_SRC_B1, lin);
++		reflejo(IIR_DEST_B1, IIR_SRC_B0, rin);
++		//Primeros ecos (peine)
++		float out[2];
++		for(unsigned int lado = 0; lado < 2; lado++)
++		{
++			out[lado] = GetReverbCoef(ACC_COEF_A) * PuchiLeerReverb(d(ACC_SRC_A0 + lado)) +
++			            GetReverbCoef(ACC_COEF_B) * PuchiLeerReverb(d(ACC_SRC_B0 + lado)) +
++			            GetReverbCoef(ACC_COEF_C) * PuchiLeerReverb(d(ACC_SRC_C0 + lado)) +
++			            GetReverbCoef(ACC_COEF_D) * PuchiLeerReverb(d(ACC_SRC_D0 + lado));
++		}
++		//Dos filtros de paso total
++		auto pasoTotal = [&](float& valor, unsigned int m, int32 distancia, float v) {
++			float t = PuchiLeerReverb(d(m) - distancia);
++			valor = valor - v * t;
++			PuchiEscribirReverb(d(m), valor);
++			valor = std::clamp<float>(valor, SHRT_MIN, SHRT_MAX) * v + t;
++		};
++		for(unsigned int lado = 0; lado < 2; lado++)
++		{
++			pasoTotal(out[lado], MIX_DEST_A0 + lado, d(FB_SRC_A), GetReverbCoef(FB_ALPHA));
++			pasoTotal(out[lado], MIX_DEST_B0 + lado, d(FB_SRC_B), GetReverbCoef(FB_X));
++			salida[lado] = out[lado] * static_cast<float>(static_cast<int16>(m_puchiEvol[lado])) / 32768.0f;
++		}
++		m_reverbCurrAddr += 2;
++		uint32 fin = (m_reverbWorkAddrEnd & 1) ? (m_reverbWorkAddrEnd + 1) : m_reverbWorkAddrEnd;
++		if((m_reverbCurrAddr >= fin) || (m_reverbCurrAddr < m_reverbWorkAddrStart))
++		{
++			m_reverbCurrAddr = m_reverbWorkAddrStart;
++		}
++	}
++	//A la frecuencia de salida: una muestra de cada dos es la de la reverberación y la otra 0, filtradas
++	m_puchiSalidaReverb[0][pos] = salida[0];
++	m_puchiSalidaReverb[1][pos] = salida[1];
++	for(unsigned int lado = 0; lado < 2; lado++)
++	{
++		int32 resultado = static_cast<int32>(2.0f * PuchiFiltrar(m_puchiSalidaReverb[lado], pos)) + static_cast<int32>(samples[lado]);
++		samples[lado] = static_cast<int16>(std::clamp<int32>(resultado, SHRT_MIN, SHRT_MAX));
++	}
++	m_reverbTicks++;
++}
++
++void CSpuBase::PuchiReverbAntigua(int16 reverbSample[2], int16* samples)
++#else
++void CSpuBase::UpdateReverb(int16 reverbSample[2], int16* samples)
++#endif
+ {
+ 	//Feed samples to FIR filter
+ 	if(m_reverbTicks & 1)
+@@ -1347,10 +1456,25 @@ int32 CSpuBase::CSampleReader::GetSample()
  {
  	uint32 srcSampleIdx = m_srcSampleIdx / PITCH_BASE;
  	int32 srcSampleAlpha = m_srcSampleIdx % PITCH_BASE;
@@ -2687,7 +2998,7 @@ index 231400b..0783564 100644
  	m_srcSampleIdx += m_sampleStep;
  	if(srcSampleIdx >= BUFFER_SAMPLES)
  	{
-@@ -1364,11 +1380,13 @@ void CSpuBase::CSampleReader::AdvanceBuffer()
+@@ -1364,11 +1488,13 @@ void CSpuBase::CSampleReader::AdvanceBuffer()
  {
  	if(m_nextValid)
  	{
@@ -2702,10 +3013,20 @@ index 231400b..0783564 100644
  		UnpackSamples(m_buffer + BUFFER_SAMPLES);
  		m_nextValid = true;
 diff --git a/Source/iop/Iop_SpuBase.h b/Source/iop/Iop_SpuBase.h
-index 1fab09e..09fc771 100644
+index 1fab09e..a3b7317 100644
 --- a/Source/iop/Iop_SpuBase.h
 +++ b/Source/iop/Iop_SpuBase.h
-@@ -341,6 +341,8 @@ namespace Iop
+@@ -281,6 +281,9 @@ namespace Iop
+ 		int32 m_extInputVolL = 0x7FFF;
+ 		int32 m_extInputVolR = 0x7FFF;
+ 
++		//PuchiEmulator: volumen de la reverberación (EVOL de la SPU2); hasta que el juego lo escribe, 0,5
++		int32 m_puchiEvol[2] = {0x4000, 0x4000};
++
+ 		static void MixSamples(int32, int32, int16*);
+ 
+ 	private:
+@@ -341,6 +344,8 @@ namespace Iop
  			CSpuIrqWatcher* m_irqWatcher = nullptr;
  
  			uint32 m_srcSampleIdx = 0;
@@ -2714,6 +3035,24 @@ index 1fab09e..09fc771 100644
  			uint32 m_sampleStep = 0;
  			uint32 m_srcSamplingRate = 0;
  			uint32 m_dstSamplingRate = 0;
+@@ -391,6 +396,17 @@ namespace Iop
+ 
+ 		void UpdateAdsr(CHANNEL&);
+ 		void UpdateReverb(int16[2], int16*);
++#ifdef __EMSCRIPTEN__
++		//PuchiEmulator: reverberación como la del chip (algoritmo documentado en psx-spx), a media frecuencia
++		//con filtros de media banda de 39 coeficientes a la entrada y a la salida
++		uint32 PuchiDireccionReverb(int32) const;
++		float PuchiLeerReverb(int32) const;
++		void PuchiEscribirReverb(int32, float);
++		float m_puchiEntradaReverb[2][64] = {};
++		float m_puchiSalidaReverb[2][64] = {};
++		unsigned int m_puchiPosReverb = 0;
++		void PuchiReverbAntigua(int16[2], int16*);
++#endif
+ 		uint32 GetAdsrDelta(unsigned int) const;
+ 		float GetReverbSample(uint32) const;
+ 		void SetReverbSample(uint32, float);
 diff --git a/Source/iop/Iop_SpuGauss.h b/Source/iop/Iop_SpuGauss.h
 new file mode 100644
 index 0000000..4fa9db1
