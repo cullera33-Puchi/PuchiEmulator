@@ -62,6 +62,8 @@ export interface MedidaRitmo {
    * esperando a la tarjeta gráfica)
    */
   huecoMax: number
+  /** Fotogramas hechos en tandas de uno con el siguiente adelantado, porque el juego va atrasado (v0.70.0) */
+  adelantados: number
   /** Medidas propias del núcleo (v0.59.3, PlayStation 2: código y gráficos nuevos y qué causa los parones) */
   nucleo?: Record<string, number | string>
 }
@@ -79,6 +81,17 @@ const MAX_SEGUIDOS = 4
  */
 const MS_RECUPERAR = 12
 const MAX_RECUPERAR = 10
+
+/**
+ * Juego atrasado (v0.70.0): si un fotograma tarda más que el de la consola, aunque sea un poco, lo que
+ * falta se acumula y las tandas crecen hasta MAX_SEGUIDOS, con una imagen por tanda: Manhunt 2 iba a 40
+ * fotogramas por segundo y enseñaba 10 imágenes, y un juego al 93 % acababa igual. Con un núcleo que puede
+ * adelantar un fotograma (PlayStation 2 con dos hilos), mientras el juego pierde fotogramas cada tanda es de
+ * uno, con su imagen, y el juego va igual de rápido. Atrasado: al perder fotogramas en ATRASO_VECES tandas
+ * en MS_ATRASO; deja de estarlo cuando en MS_ATRASO no se pierde ninguno (una pausa suelta no cuenta)
+ */
+const MS_ATRASO = 2000
+const ATRASO_VECES = 3
 
 /** Un pulso con más retraso que esto (frente al menor visto) es viejo y se descarta (v0.43.0) */
 export const MS_SIN_PULSO = 100
@@ -164,7 +177,7 @@ export class SonidoHilo {
   }
 }
 
-const medidaVacia = (): MedidaRitmo => ({ ms: 0, tandas: 0, fotogramas: 0, imagenes: 0, trabajo: 0, pintar: 0, maximo: 0, largos: 0, parones: 0, perdidos: 0, pulsos: 0, distintas: 0, conSonido: 0, relevos: 0, viejos: 0, cortesSonido: 0, colaMs: 0, huecoMax: 0 })
+const medidaVacia = (): MedidaRitmo => ({ ms: 0, tandas: 0, fotogramas: 0, imagenes: 0, trabajo: 0, pintar: 0, maximo: 0, largos: 0, parones: 0, perdidos: 0, pulsos: 0, distintas: 0, conSonido: 0, relevos: 0, viejos: 0, cortesSonido: 0, colaMs: 0, huecoMax: 0, adelantados: 0 })
 
 export class RitmoPropio {
   private activo = false
@@ -191,6 +204,16 @@ export class RitmoPropio {
   private hechosReloj = 0
   /** Lo que tarda un fotograma, de media reciente (v0.49.0) */
   private coste = 0
+  /** Cuándo se han perdido fotogramas con el reloj, en los últimos MS_ATRASO, y si el juego va atrasado (v0.70.0) */
+  private perdidasRecientes: number[] = []
+  private atrasado = false
+  /**
+   * Siguiente tanda sin esperar (v0.70.0): con el juego atrasado, la tanda siguiente se pide con un mensaje a
+   * sí mismo y no con setTimeout(0), que tras unas cuantas seguidas espera al menos 4 ms. Con tandas de un
+   * fotograma, esos 4 ms se notaban en cada uno
+   */
+  private readonly canal: MessageChannel | null = typeof MessageChannel === 'function' ? new MessageChannel() : null
+  private tickPendiente = false
   /** Imágenes mandadas que la página aún no ha confirmado, y cuándo se mandó la última (v0.43.0) */
   private enVuelo = 0
   private ultimaEnviada = 0
@@ -209,6 +232,12 @@ export class RitmoPropio {
     this.fps = fps > 0 ? fps : 60
     this.frecuencia = frecuencia
     this.emitir = emitir
+    if (this.canal)
+      this.canal.port1.onmessage = () => {
+        if (!this.tickPendiente) return
+        this.tickPendiente = false
+        this.tick()
+      }
   }
 
   arrancar(entrada: EntradaRitmo, velocidad: number, limite30: boolean): void {
@@ -227,6 +256,7 @@ export class RitmoPropio {
 
   parar(): void {
     this.finTanda = 0
+    this.tickPendiente = false
     if (this.activo) this.msActivos += performance.now() - this.desdeActivo
     this.activo = false
     this.ultimoPulso = -Infinity
@@ -294,6 +324,7 @@ export class RitmoPropio {
     }
     // El reloj espera al siguiente pulso; si no llega a tiempo, sigue él desde aquí
     this.conPulsos = true
+    this.tickPendiente = false
     clearTimeout(this.temporizador)
     this.temporizador = setTimeout(this.tick, this.espera())
     const maximo = this.maxSeguidos()
@@ -342,6 +373,11 @@ export class RitmoPropio {
     this.parar()
     this.sonido?.cerrar()
     this.sonido = null
+    if (this.canal) {
+      this.canal.port1.onmessage = null
+      this.canal.port1.close()
+      this.canal.port2.close()
+    }
   }
 
   private reiniciarReloj(): void {
@@ -367,10 +403,12 @@ export class RitmoPropio {
       this.medida.relevos++
     }
     let toca = Math.floor(((ahora - this.base) * this.velocidad) / paso) - this.hechos
-    const maximo = this.maxSeguidos()
+    const unoPorTanda = this.unoPorTanda(ahora)
+    const maximo = unoPorTanda ? 1 : this.maxSeguidos()
     if (toca > maximo) {
       // El motor no llega: se salta ese tiempo (el juego va más lento) en lugar de ir a trompicones
       this.medida.perdidos += toca - maximo
+      if (this.velocidad === 1) this.perdidasRecientes.push(ahora)
       this.hechos += toca - maximo
       toca = maximo
     }
@@ -378,7 +416,7 @@ export class RitmoPropio {
       // Lo que haga el reloj tras un pulso puede venir también en el siguiente: se descuenta
       if (this.ultimoPulso > -Infinity) this.hechosReloj += toca
       try {
-        this.hacer(toca, paso, false)
+        this.hacer(toca, paso, false, unoPorTanda)
       } catch (e) {
         this.activo = false
         this.emitir({ evento: 'fallo', mensaje: (e as Error)?.message ?? String(e) }, [])
@@ -386,23 +424,41 @@ export class RitmoPropio {
       }
     }
     const siguiente = this.base + ((this.hechos + 1) * paso) / this.velocidad
-    this.temporizador = setTimeout(this.tick, Math.max(0, siguiente - performance.now()))
+    const falta = siguiente - performance.now()
+    if (falta <= 0 && unoPorTanda && this.canal) {
+      this.tickPendiente = true
+      this.canal.port2.postMessage(null)
+    } else this.temporizador = setTimeout(this.tick, Math.max(0, falta))
+  }
+
+  /**
+   * Tandas de un fotograma con el núcleo adelantando el siguiente (v0.70.0): solo a velocidad normal, con
+   * el reloj del hilo, si el núcleo lo admite y el juego va atrasado
+   */
+  private unoPorTanda(ahora: number): boolean {
+    if (this.velocidad !== 1 || !this.motor.puedeAdelantar) return false
+    const p = this.perdidasRecientes
+    while (p.length && ahora - p[0] > MS_ATRASO) p.shift()
+    if (!this.atrasado && p.length >= ATRASO_VECES) this.atrasado = true
+    else if (this.atrasado && p.length === 0) this.atrasado = false
+    return this.atrasado
   }
 
   /** Cuándo acabó la última tanda (v0.51.1) */
   private finTanda = 0
 
-  private hacer(n: number, paso: number, porPulso: boolean): void {
+  private hacer(n: number, paso: number, porPulso: boolean, adelantar = false): void {
     const inicio = performance.now()
     if (this.finTanda && inicio - this.finTanda > this.medida.huecoMax) this.medida.huecoMax = inicio - this.finTanda
+    if (adelantar) this.medida.adelantados += n
     try {
-      this.hacerTanda(n, paso, porPulso)
+      this.hacerTanda(n, paso, porPulso, adelantar)
     } finally {
       this.finTanda = performance.now()
     }
   }
 
-  private hacerTanda(n: number, paso: number, porPulso: boolean): void {
+  private hacerTanda(n: number, paso: number, porPulso: boolean, adelantar: boolean): void {
     // Ahorrar batería: si aún no toca imagen, no se pinta ni se saca del lienzo (v0.36.0). Tampoco si la
     // página no ha recibido las anteriores (v0.43.0); si en un segundo no confirma ninguna, se prueba otra
     const ahora = performance.now()
@@ -412,7 +468,7 @@ export class RitmoPropio {
     const quiereImagen = this.enVuelo < MAX_IMAGENES_EN_VUELO && (!this.limite30 || porPulso || ahora - this.ultimaImagen >= 1000 / 30 - 3)
     // Con avance rápido, sin sonido (v0.46.0): acelerado no ayuda y procesarlo calienta el iPhone
     const sinSonido = this.velocidad > 1
-    const r = this.motor.fotogramas({ n, ...this.entrada, sinImagen: !quiereImagen, sinSonido })
+    const r = this.motor.fotogramas({ n, ...this.entrada, sinImagen: !quiereImagen, sinSonido, adelantar })
     this.hechos += n
     if (r.hechos > 0 && !sinSonido) {
       const c = r.msTrabajo / r.hechos

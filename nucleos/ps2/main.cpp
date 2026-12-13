@@ -502,7 +502,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE int ps2_reiniciar()
 }
 
 // Un fotograma de la consola (hasta el siguiente vblank). 0 si va bien. maxMs solo cuenta con dos hilos
-extern "C" EMSCRIPTEN_KEEPALIVE int ps2_fotograma(double)
+extern "C" EMSCRIPTEN_KEEPALIVE int ps2_fotograma(double, int)
 {
 	try
 	{
@@ -682,20 +682,34 @@ extern "C" EMSCRIPTEN_KEEPALIVE int ps2_esperar_arranque(double maxMs)
 	return estado;
 }
 
+// Hay un fotograma pedido por adelantado que aún no ha recogido ps2_fotograma (v0.70.0)
+static bool adelantado = false;
+
 // Un fotograma: lo pide al procesador (si no lleva ya dos por delante) y atiende la GS hasta que el
-// procesador termina uno o pasan maxMs. 0 si va bien, 1 si el procesador se ha parado por un fallo
-extern "C" EMSCRIPTEN_KEEPALIVE int ps2_fotograma(double maxMs)
+// procesador termina uno o pasan maxMs. 0 si va bien, 1 si el procesador se ha parado por un fallo.
+// Con `adelantar` (v0.70.0, el juego no llega a su velocidad), al volver deja pedido el siguiente: así
+// el procesador no se para mientras el motor entrega la imagen y el sonido y espera a la siguiente tanda,
+// y el motor puede hacer tandas de un fotograma (una imagen por fotograma) sin frenar el juego. La llamada
+// siguiente recoge ese fotograma (sin pedir otro, y sin esperar si ya está hecho): el procesador va como
+// mucho uno por delante y no hace más fotogramas de los que pide el motor
+extern "C" EMSCRIPTEN_KEEPALIVE int ps2_fotograma(double maxMs, int adelantar)
 {
 	try
 	{
 		uint32 antes = hechos.load();
-		if(pedidos.load() - antes < MAX_POR_DELANTE)
+		bool yaHecho = false;
+		if(adelantado)
+		{
+			adelantado = false;
+			yaHecho = pedidos.load() == antes;
+		}
+		else if(pedidos.load() - antes < MAX_POR_DELANTE)
 		{
 			pedidos++;
 			despertarProcesador();
 		}
 		double inicio = emscripten_get_now();
-		while(true)
+		while(!yaHecho)
 		{
 			atenderGs();
 			if(estado == 2) return 1;
@@ -705,6 +719,13 @@ extern "C" EMSCRIPTEN_KEEPALIVE int ps2_fotograma(double maxMs)
 		}
 		// Lo que la GS tenga ya en cola de ese fotograma, sin esperar más
 		atenderGs();
+		if(estado == 2) return 1;
+		if(adelantar && pedidos.load() == hechos.load())
+		{
+			pedidos++;
+			adelantado = true;
+			despertarProcesador();
+		}
 		return 0;
 	}
 	catch(const std::exception& ex)
@@ -719,6 +740,8 @@ extern "C" EMSCRIPTEN_KEEPALIVE int ps2_fotograma(double maxMs)
 // se ha parado y 3 si no llega a tiempo
 extern "C" EMSCRIPTEN_KEEPALIVE int ps2_esperar_estado(double maxMs)
 {
+	// Tras cargar un estado o reiniciar, el fotograma adelantado (si lo hay) es de antes: no se recoge
+	adelantado = false;
 	despertarProcesador();
 	if(esperarAtendiendo(maxMs, []() { return resultadoEstado.load() >= 0; })) return resultadoEstado;
 	return estado == 2 ? 2 : 3;

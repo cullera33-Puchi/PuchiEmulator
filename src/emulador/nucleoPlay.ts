@@ -39,7 +39,7 @@ interface ModuloPlay {
   puchiDiscos(discos: Record<string, File>): void
   _ps2_iniciar(ancho: number, alto: number): number
   /** Con dos hilos, maxMs es lo que espera como mucho a que el procesador termine el fotograma */
-  _ps2_fotograma(maxMs: number): number
+  _ps2_fotograma(maxMs: number, adelantar: number): number
   _ps2_reiniciar(): number
   _ps2_mando(mascara: number, lx: number, ly: number, rx: number, ry: number): void
   _ps2_audio_copiar(destino: number, max: number): number
@@ -605,6 +605,13 @@ export class NucleoPlay implements NucleoMotor {
     return true
   }
 
+  /** Con dos hilos, el procesador puede llevar un fotograma pedido por adelantado (v0.70.0) */
+  get puedeAdelantar(): boolean {
+    return this.hilos === 2
+  }
+
+  adelantar = false
+
   /** Un fotograma de la consola; true si Play! ha dibujado una imagen nueva en el lienzo. */
   fotograma(): boolean {
     if (this.contextoPerdido) throw new Error('El iPhone ha retirado la tarjeta gráfica al juego. Vuelve a abrirlo para seguir donde lo dejaste.')
@@ -613,7 +620,7 @@ export class NucleoPlay implements NucleoMotor {
     const programas = c.programas
     const t = performance.now()
     // Con dos hilos, espera como mucho dos fotogramas de la consola a que el procesador acabe uno
-    if (this.m._ps2_fotograma(this.hilos === 2 ? 2000 / this.hz : 0) !== 0) throw new Error(this.error() || 'Play! se ha parado')
+    if (this.m._ps2_fotograma(this.hilos === 2 ? 2000 / this.hz : 0, this.adelantar ? 1 : 0) !== 0) throw new Error(this.error() || 'Play! se ha parado')
     const ms = performance.now() - t
     // Con un hilo, Play! lee el disco dentro del fotograma
     const kb = this.m._ps2_disco_kb()

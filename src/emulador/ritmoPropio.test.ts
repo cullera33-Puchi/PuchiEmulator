@@ -20,9 +20,13 @@ const entrada = { mascara: 0, turbo: 0, correr: 0, extra: 0 }
 describe('ritmo propio del hilo', () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    // Sin el canal de mensajes (v0.70.0): la tanda siguiente va con setTimeout, que mueve el reloj de prueba
+    vi.stubGlobal('MessageChannel', undefined)
   })
   afterEach(() => {
     vi.useRealTimers()
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
   })
 
   it('con el reloj, hace los fotogramas de la consola (60 por segundo)', () => {
@@ -197,6 +201,106 @@ describe('ritmo propio del hilo', () => {
     r.pulso(8, 1)
     expect(peticiones.at(-1)?.n).toBe(8)
     expect(r.tomarMedida().perdidos).toBe(0)
+    r.cerrar()
+  })
+
+  /**
+   * Bucle de eventos simulado a mano (v0.70.0): el reloj solo avanza con el trabajo del motor y con las
+   * esperas de setTimeout, como en el hilo. `ms()` es lo que tarda cada fotograma (Manhunt 2: 23 ms con 20
+   * de la consola)
+   */
+  function simulacion(ms: () => number, puedeAdelantar: boolean) {
+    vi.useRealTimers()
+    let reloj = 1000
+    let pendiente: { fn: () => void; ms: number } | null = null
+    vi.spyOn(performance, 'now').mockImplementation(() => reloj)
+    vi.stubGlobal('setTimeout', (fn: () => void, espera: number) => {
+      pendiente = { fn, ms: espera }
+      return 1
+    })
+    vi.stubGlobal('clearTimeout', () => {
+      pendiente = null
+    })
+    const peticiones: PeticionFotogramas[] = []
+    const motor = {
+      puedeAdelantar,
+      fotogramas(p: PeticionFotogramas): ResultadoFotogramas {
+        peticiones.push(p)
+        reloj += ms() * p.n
+        return { hechos: p.n, audio: new Int16Array(0), imagenes: null, rebobinado: [], msTrabajo: ms() * p.n, msPintar: 0 }
+      },
+    } as unknown as Motor
+    const avanzar = (total: number) => {
+      const fin = reloj + total
+      while (reloj < fin && pendiente) {
+        const p: { fn: () => void; ms: number } = pendiente
+        pendiente = null
+        reloj += Math.max(0, p.ms)
+        p.fn()
+      }
+    }
+    return { motor, peticiones, avanzar }
+  }
+
+  it('con el juego atrasado y un núcleo que adelanta un fotograma, tandas de uno (una imagen por fotograma) al mismo ritmo (v0.70.0)', () => {
+    const { motor, peticiones, avanzar } = simulacion(() => 23, true)
+    const r = new RitmoPropio(motor, 50, 48000, () => undefined)
+    r.arrancar(entrada, 1, false)
+    avanzar(3000)
+    r.tomarMedida()
+    const antes = peticiones.length
+    avanzar(4000)
+    const nuevas = peticiones.slice(antes)
+    const m = r.tomarMedida()
+    // Todas de un fotograma, pidiendo el siguiente por adelantado
+    expect(nuevas.length).toBeGreaterThan(100)
+    expect(nuevas.every((p) => p.n === 1 && p.adelantar === true)).toBe(true)
+    expect(m.adelantados).toBe(m.fotogramas)
+    // El juego, a lo que da el núcleo (1000 / 23, unos 43 por segundo); el resto se pierde
+    const porSegundo = m.fotogramas / (m.ms / 1000)
+    expect(porSegundo).toBeGreaterThan(42)
+    expect(porSegundo).toBeLessThan(44)
+    expect(m.tandas).toBe(m.fotogramas)
+    r.cerrar()
+  })
+
+  it('sin poder adelantar, el juego atrasado sigue con tandas de 4 fotogramas, como antes (v0.70.0)', () => {
+    const { motor, peticiones, avanzar } = simulacion(() => 23, false)
+    const r = new RitmoPropio(motor, 50, 48000, () => undefined)
+    r.arrancar(entrada, 1, false)
+    avanzar(5000)
+    expect(peticiones.slice(-20).every((p) => p.n === 4 && !p.adelantar)).toBe(true)
+    r.cerrar()
+  })
+
+  it('con el juego a su velocidad no se adelanta nada; si se atrasa, sí, y al recuperarse vuelve a lo normal (v0.70.0)', () => {
+    let coste = 12
+    const { motor, peticiones, avanzar } = simulacion(() => coste, true)
+    const r = new RitmoPropio(motor, 50, 48000, () => undefined)
+    r.arrancar(entrada, 1, false)
+    avanzar(3000)
+    expect(peticiones.some((p) => p.adelantar)).toBe(false)
+    expect(r.tomarMedida().perdidos).toBe(0)
+    // Una pausa suelta de 120 ms: se recupera como siempre (hasta 4 seguidos), sin pasar a adelantar
+    coste = 120
+    avanzar(1)
+    coste = 12
+    avanzar(1000)
+    expect(peticiones.some((p) => p.adelantar)).toBe(false)
+    expect(peticiones.some((p) => p.n === 4)).toBe(true)
+    // Atrasado de verdad, aunque sea un 5 % más lento que la consola: pasa a tandas de uno
+    coste = 21
+    avanzar(8000)
+    expect(peticiones.slice(-20).every((p) => p.n === 1 && p.adelantar)).toBe(true)
+    // Vuelve a ir sobrado: deja de adelantar en cuanto no pierde fotogramas en 2 s
+    coste = 12
+    avanzar(3000)
+    expect(peticiones.slice(-20).some((p) => p.adelantar)).toBe(false)
+    // Con avance rápido nunca se adelanta
+    coste = 23
+    r.ponerVelocidad(2)
+    avanzar(4000)
+    expect(peticiones.slice(-20).some((p) => p.adelantar)).toBe(false)
     r.cerrar()
   })
 

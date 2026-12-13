@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.70.0",
+    "fecha": "13/12/2026",
+    "cambios": [
+      "PS2: cuando un juego no llega a su velocidad, ahora enseña una imagen por fotograma y no una de cada cuatro. Manhunt 2 debería verse unas cuatro veces más fluido.",
+      "Además, el procesador de la consola ya no se para entre imagen e imagen, así que el juego va algo más rápido.",
+      "Vale para todos los juegos de PS2 con «Dos hilos» activado (lo está por defecto).",
+      "Deja apagadas las dos opciones en pruebas de PS2: son las que cerraban la app."
+    ]
+  },
+  {
     "version": "0.69.0",
     "fecha": "13/12/2026",
     "cambios": [

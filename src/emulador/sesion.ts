@@ -980,6 +980,8 @@ export class Sesion {
           relevos: h.relevos,
           // El mayor hueco del hilo entre tandas (v0.51.1)
           huecoMax: Math.round(h.huecoMax),
+          // Fotogramas en tandas de uno con el siguiente adelantado, por ir atrasado (v0.70.0, PS2)
+          ...(h.adelantados ? { adelantados: h.adelantados } : {}),
           cortesSonido: h.cortesSonido + this.tomarCortes(),
           colaMs: h.colaMs,
           entradas: m.entradas,

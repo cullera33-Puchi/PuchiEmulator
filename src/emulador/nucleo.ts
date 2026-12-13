@@ -185,6 +185,13 @@ export type NucleoMotor = Pick<
    */
   pedirCaptura?(): boolean
   recogerCaptura?(): Uint8Array | null
+  /**
+   * Adelantar un fotograma (v0.70.0, PlayStation 2 con dos hilos): con el juego atrasado, al volver de cada
+   * fotograma el núcleo deja pedido el siguiente, para que el procesador no se pare mientras el motor entrega
+   * la imagen. `puedeAdelantar` dice si el núcleo lo admite
+   */
+  readonly puedeAdelantar?: boolean
+  adelantar?: boolean
 }
 
 export interface FicheroSombreadores {

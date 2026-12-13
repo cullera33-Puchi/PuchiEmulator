@@ -84,6 +84,8 @@ export interface PeticionFotogramas {
   sinImagen?: boolean
   /** Sin sonido (avance rápido, v0.46.0): el del núcleo se descarta sin copiarlo */
   sinSonido?: boolean
+  /** Con el juego atrasado, dejar pedido el fotograma siguiente si el núcleo lo admite (v0.70.0) */
+  adelantar?: boolean
 }
 
 export interface ResultadoFotogramas {
@@ -222,6 +224,11 @@ export class Motor {
     return this.nucleo.frecuenciaAudio
   }
 
+  /** El núcleo puede adelantar un fotograma (v0.70.0, PlayStation 2 con dos hilos) */
+  get puedeAdelantar(): boolean {
+    return this.nucleo.puedeAdelantar === true
+  }
+
   get tipoPintor(): TipoPintor {
     return this.nucleo.lienzoGL ? 'webgl' : this.pintor.tipo
   }
@@ -287,6 +294,7 @@ export class Motor {
     this.basePrevia = p.mascara
     if (p.palanca) this.nucleo.palanca(p.palanca[0], p.palanca[1])
     if (p.palancaDer) this.nucleo.palancaDerecha(p.palancaDer[0], p.palancaDer[1])
+    if (this.nucleo.puedeAdelantar) this.nucleo.adelantar = p.adelantar === true
     let hayImagen = false
     let muestras = 0
     const rebobinado: ResultadoFotogramas['rebobinado'] = []

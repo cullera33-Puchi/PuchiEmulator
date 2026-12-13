@@ -1,5 +1,18 @@
 # Cambios
 
+## 0.70.0 (13/12/2026)
+
+El usuario confirma que el halo de Shin Megami Tensei ya no sale y que Manhunt 2 «va mucho mejor», pero con las dos opciones en pruebas encendidas la app se cierra todo el rato. En su registro con la v0.69.0, el IOP baja de unos 11 a unos 3 ms por fotograma y el juego va a 40 fotogramas por segundo de 50, pero solo enseña 10 imágenes por segundo, con 235 cortes de sonido en 29 s.
+
+- Una imagen por fotograma con el juego atrasado (PS2 con dos hilos): si un fotograma tarda más que el de la consola, aunque sea poco, lo que falta se acumula y el reloj del hilo hacía tandas cada vez más largas, hasta 4 fotogramas seguidos con una sola imagen al final. Manhunt 2 iba a 40 fotogramas por segundo y enseñaba 10 imágenes; un juego al 93 % (Half-Life en la v0.59.2) acababa igual. Ahora, cuando el juego pierde fotogramas (en 3 tandas en 2 s), cada tanda es de uno, con su imagen, y vuelve a lo de antes cuando pasa 2 s sin perder ninguno; una pausa suelta no cuenta (`unoPorTanda`, `perdidasRecientes` en `RitmoPropio`).
+- Fotograma adelantado: mientras va atrasado, al volver de cada fotograma el núcleo deja pedido el siguiente (`ps2_fotograma(maxMs, adelantar)`), así el procesador de la consola no se para mientras el motor entrega la imagen y el sonido. La llamada siguiente recoge ese fotograma sin pedir otro y sin esperar si ya está hecho: el procesador va como mucho uno por delante y no hace más fotogramas de los que pide el motor. Tras cargar un estado o reiniciar, el adelantado no se recoge (`adelantado` en `nucleos/ps2/main.cpp`, `puedeAdelantar` y `adelantar` en `NucleoPlay`, `adelantar` en la petición de fotogramas).
+- Sin la espera mínima de los temporizadores: con tandas de un fotograma, la siguiente se pide con un mensaje del hilo a sí mismo (`MessageChannel`) y no con setTimeout(0), que tras unos cuantos seguidos espera al menos 4 ms.
+- Medido en el navegador de pruebas con dos hilos. Disco de 1.500 dibujos por imagen (lo frena el dibujo): de 7,8 a 31,1 imágenes por segundo, con el juego de 30,9 a 32 fotogramas. Núcleo con el procesador a 25 ms por fotograma, como Manhunt 2 (compilado solo para medir): de 8,4 a 37,7 imágenes por segundo, y el juego de 33,3 a 38,6 fotogramas (el máximo es 40), porque el procesador ya no se para entre tandas.
+- «Rendimiento»: `adelantados`, fotogramas hechos en tandas de uno con el siguiente adelantado.
+- Con un hilo y en el resto de consolas no cambia nada.
+- Pruebas: tres nuevas del reloj del hilo, con un bucle de eventos simulado (un núcleo atrasado que adelanta, uno que no y el paso de un modo a otro), y en la prueba de navegador de dos hilos, el disco de 1.500 dibujos tiene que enseñar más del 70 % de los fotogramas que hace (con la v0.69.0, el 25 %).
+- Núcleos de PS2 recompilados (uno y dos hilos).
+
 ## 0.69.0 (13/12/2026)
 
 El usuario confirma que Shin Megami Tensei: Nocturne ya se ve bien con la v0.68.0 y que Start responde, pero queda un halo gris detrás del protagonista. Y pide seguir con Manhunt 2: en su registro con la v0.67.1, el procesador tarda de 40 a 50 ms por fotograma (EE de 20 a 42, VU1 de 11 a 18 e IOP unos 11) con un margen de 20.

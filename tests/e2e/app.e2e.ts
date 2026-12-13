@@ -4241,6 +4241,16 @@ test('la app se aísla con su service worker sin perder nada, y la PS2 va con do
     await abrir(n)
     expect(await abierto()).toContain('"hilos":2')
     await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
+    if (n === 'prueba-ps2-carga') {
+      // v0.70.0: aunque el juego no llegue a su velocidad (1.500 dibujos por imagen, en el navegador de
+      // pruebas unos 30 fotogramas por segundo), una imagen por fotograma; antes, una de cada 4 (7,8 de 31)
+      const medidas = () => page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Rendimiento').map((e) => e.x ?? ''))
+      await page.waitForTimeout(1000)
+      const antes = (await medidas()).length
+      await expect.poll(async () => (await medidas()).length, { timeout: 30_000 }).toBeGreaterThan(antes)
+      const m = JSON.parse((await medidas()).at(-1)!) as { imagenesSeg: number; juegoSeg: number }
+      expect(m.imagenesSeg).toBeGreaterThan(m.juegoSeg * 0.7)
+    }
     await salir('PlayStation 2')
   }
 
