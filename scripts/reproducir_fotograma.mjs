@@ -5,6 +5,8 @@
 // - fb-<base>-<ancho>-<formato>.png: cada zona en la que se ha dibujado (FRAME_1 y FRAME_2 vistos), tal
 //   como queda en la memoria de la GS al acabar (con lo dibujado copiado a ella).
 // Uso: node scripts/reproducir_fotograma.mjs <volcado.zip> <carpeta de salida> [--hasta N] [--sin-copiar]
+//      [--textura tbp,tbw,cbp,ancho,alto]: además, una textura de 8 bits con su paleta (tbp y cbp en bloques de
+//      256 bytes, como en TEX0; en hexadecimal con 0x), con la paleta y en gris (el índice)
 // Los volcados son de los juegos del usuario: no se suben al repositorio.
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -19,6 +21,7 @@ if (!ruta || !salida) {
 }
 const hasta = resto.includes('--hasta') ? Number(resto[resto.indexOf('--hasta') + 1]) : -1
 const copiar = !resto.includes('--sin-copiar')
+const texturas = resto.flatMap((a, i) => (a === '--textura' ? [resto[i + 1].split(',').map(Number)] : []))
 mkdirSync(salida, { recursive: true })
 
 const raiz = join(dirname(fileURLToPath(import.meta.url)), '..', 'public')
@@ -48,7 +51,7 @@ pagina.on('console', (m) => console.log('[página]', m.text()))
 await pagina.goto(`http://localhost:${puerto}/`)
 const volcado = readFileSync(ruta).toString('base64')
 const r = await pagina.evaluate(
-  async ({ volcado, hasta, copiar }) => {
+  async ({ volcado, hasta, copiar, texturas }) => {
     const { default: crear } = await import('/nucleos/play.js')
     const m = await crear({ locateFile: (f) => `/nucleos/${f.replace('play2.wasm', 'play.wasm')}`, print: () => {}, printErr: () => {} })
     m.specialHTMLTargets['!lienzo'] = new OffscreenCanvas(640, 480)
@@ -60,6 +63,7 @@ const r = await pagina.evaluate(
     if (e !== 0) throw new Error(m.UTF8ToString(m._ps2_error()))
     const ms = performance.now() - t0
     const ordenes = m.FS.readFile('/ordenes.txt', { encoding: 'utf8' })
+    const traza = m.FS.readFile('/traza.txt', { encoding: 'utf8' })
     // Las zonas en las que se dibuja: FRAME_1 (4C) y FRAME_2 (4D), con el recorte (40 y 41) para el alto
     const zonas = new Map()
     const recorte = { 0x40: 448, 0x41: 448 }
@@ -94,11 +98,26 @@ const r = await pagina.evaluate(
       for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000))
       imagenes[clave] = btoa(s)
     }
-    return { ordenes, imagenes, ms, dibujos: ordenes.split('\n').filter((l) => l.startsWith('K')).length }
+    for (const [tbp, tbw, cbp, ancho, alto] of texturas) {
+      for (const gris of [0, 1]) {
+        const ptr = m._malloc(ancho * alto * 4)
+        m._ps2_leer_textura8(tbp * 256, tbw, cbp * 256, ancho, alto, gris, ptr)
+        const px = new Uint8ClampedArray(m.HEAPU8.buffer, ptr, ancho * alto * 4).slice()
+        m._free(ptr)
+        const lienzo = new OffscreenCanvas(ancho, alto)
+        lienzo.getContext('2d').putImageData(new ImageData(px, ancho, alto), 0, 0)
+        const b = new Uint8Array(await (await lienzo.convertToBlob({ type: 'image/png' })).arrayBuffer())
+        let s = ''
+        for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000))
+        imagenes[`tex-${tbp.toString(16)}-${cbp.toString(16)}${gris ? '-indice' : ''}`] = btoa(s)
+      }
+    }
+    return { ordenes, traza, imagenes, ms, dibujos: ordenes.split('\n').filter((l) => l.startsWith('K')).length }
   },
-  { volcado, hasta, copiar },
+  { volcado, hasta, copiar, texturas },
 )
 writeFileSync(join(salida, 'ordenes.txt'), r.ordenes)
+writeFileSync(join(salida, 'traza.txt'), r.traza)
 for (const [clave, png] of Object.entries(r.imagenes)) writeFileSync(join(salida, `fb-${clave}.png`), Buffer.from(png, 'base64'))
 console.log(`Reproducido en ${Math.round(r.ms)} ms: ${r.dibujos} dibujos, ${Object.keys(r.imagenes).length} zonas (${Object.keys(r.imagenes).join(', ')})`)
 await navegador.close()

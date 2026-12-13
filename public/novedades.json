@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.62.1",
+    "fecha": "13/12/2026",
+    "cambios": [
+      "PlayStation 2: arreglado el cierre de la app con Rayman 2. Juntar el código se hacía demasiadas veces y el iPhone se quedaba sin memoria.",
+      "Sonido de PS2 más fiel: se mezcla como en la consola (4 muestras), en lugar de 2. Debería quitar el sonido metálico de Half-Life.",
+      "Kingdom Hearts: tu captura se reproduce aquí igual que en el iPhone. El suelo lila de esa escena es el vestido de la vidriera y se dibuja bien; las rayas junto a la vida, no. Las sigo estudiando.",
+      "Juega otra vez a Los Simpson y mándame el registro: ahora dice en qué parte de la consola se va el tiempo."
+    ]
+  },
+  {
     "version": "0.62.0",
     "fecha": "13/12/2026",
     "cambios": [

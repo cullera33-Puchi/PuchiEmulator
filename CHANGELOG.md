@@ -1,5 +1,15 @@
 # Cambios
 
+## 0.62.1 (13/12/2026)
+
+Registros del usuario con la v0.62.0: Half-Life va fino pero suena metálico; Los Simpson no mejora (el procesador sigue en 36 a 48 ms por fotograma); Rayman 2 va mejor, pero la app se cerró sola (sin «El emulador ha fallado»: el sistema cerró la página). En su registro, 163 lotes de código en 10 s y casi 1 s compilándolos. Captura de fotograma de Kingdom Hearts.
+
+- Lotes de código: con unas 2.000 vueltas del bucle bastaba un candidato para rehacer todo el lote abierto (hasta 3.072 bloques), así que en un juego grande se rehacía varias veces por segundo y el código nuevo para el navegador llenaba la memoria. Ahora el lote abierto solo se rehace con al menos la mitad de sus bloques en candidatos nuevos (y como mucho 2.048 bloques); los que esperan más de 3 s van a un lote pequeño aparte, cerrado; y hay un tope de 8.192 bloques en lotes (los siguientes siguen sueltos). Los contadores se ponen a cero al reiniciar el procesador.
+- Sonido de PS2: Play! interpolaba cada voz de forma lineal entre dos muestras, que deja agudos falsos (sonido metálico). Ahora con la interpolación de 4 muestras del chip de sonido (la misma tabla en PlayStation y PS2, valores del hardware documentados en no$psx, `Iop_SpuGauss.h`).
+- «Rendimiento» de PS2 dice dónde se va el tiempo del procesador, en ms por fotograma: el código del EE (`msEe`), el resto del EE (unidades vectoriales, DMA y temporizadores, `msEeResto`), el IOP (`msIop`) y el sonido (`msSpu`).
+- Captura de Kingdom Hearts: el reproductor la pinta igual que el iPhone. El suelo lila de esa escena es el vestido de la vidriera (las texturas de la memoria lo confirman) y se dibuja bien. Las rayas junto a la barra de vida salen del indicador, que el juego dibuja en una zona aparte, copia a otra y usa como textura con un recorte por región; sin resolver. Herramientas nuevas para estudiarlo: el reproductor lee texturas de 8 bits con su paleta (`ps2_leer_textura8`, `--textura`) y deja una traza de lo que decide la GS (zonas de dibujo nuevas, subidas, texturas desde lo dibujado o desde la memoria, `g_puchiTraza`, solo en el reproductor).
+- Núcleos de PS2 recompilados (uno y dos hilos). Pruebas: de navegador, las medidas nuevas y los lotes con la espera de 3 s en el disco de lotes.
+
 ## 0.62.0 (13/12/2026)
 
 Petición del usuario: acelerar el procesador de la consola para Los Simpson (en su registro de la v0.60.0, el procesador necesita de 36 a 43 ms por fotograma con 20 de margen). Medido aquí con programas de prueba propios: cada bloque traducido por Play! es un módulo de WebAssembly aparte, y con muchos bloques distintos el salto de uno a otro pesa más que el código (con el motor de Safari en Linux, de 16 ns por bloque con pocos bloques a 52 con 1.000 y 346 con 3.000).

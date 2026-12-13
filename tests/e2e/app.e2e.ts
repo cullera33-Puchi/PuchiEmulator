@@ -3896,6 +3896,9 @@ test('PlayStation 2: lo dibujado que se usa como textura con otro ancho se copia
   expect(r.detalle.ciclosBloque).toBeGreaterThan(0)
   // El código más usado, junto en lotes (v0.62.0)
   expect(r.detalle.bloquesLotes).toBeGreaterThan(0)
+  // Dónde se va el tiempo del procesador (v0.62.1)
+  for (const k of ['msEe', 'msEeResto', 'msIop', 'msSpu']) expect(typeof r.detalle[k]).toBe('number')
+  expect(r.detalle.msEe).toBeGreaterThan(0)
   // Capturar fotograma (v0.61.0): el volcado de la GS, para reproducirlo fuera; se guarda con un toque
   await page.getByRole('button', { name: 'Menú' }).click()
   const descarga = page.waitForEvent('download', { timeout: 30_000 })

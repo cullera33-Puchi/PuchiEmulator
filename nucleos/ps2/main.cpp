@@ -180,6 +180,14 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 
 // Lotes de código del EE (v0.62.0, los hace el parche en EeExecutor.cpp): 0, lotes hechos desde el arranque;
 // 1, bloques que están ahora en lotes; 2, microsegundos que han costado
+// Microsegundos de cada parte del fotograma desde el arranque (v0.62.1, parche en PS2VM.cpp): 0, código del EE;
+// 1, resto del EE (unidades vectoriales, DMA, temporizadores); 2, IOP; 3, sonido
+extern std::atomic<uint32> g_puchiUsPartes[4];
+extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_partes(int cual)
+{
+	return (cual >= 0 && cual < 4) ? g_puchiUsPartes[cual].load() : 0;
+}
+
 extern uint32 g_puchiLotesHechos;
 extern uint32 g_puchiBloquesEnLotes;
 extern uint32 g_puchiUsLotes;
@@ -919,6 +927,8 @@ extern "C" EMSCRIPTEN_KEEPALIVE int ps2_captura_lista()
 // imagen (I orden bytes) y cada dibujo (K orden contexto primitiva vértices). Después copia lo dibujado a
 // la memoria de la GS, que se lee con ps2_leer_zona
 static CGSHandler* gsReproductor = nullptr;
+// Traza de lo que decide la GS al reproducir (v0.62.1, parche en GSH_OpenGL): en /traza.txt
+extern FILE* g_puchiTraza;
 
 extern "C" EMSCRIPTEN_KEEPALIVE int ps2_reproducir(const char* ruta, int hasta, const char* salida)
 {
@@ -940,6 +950,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE int ps2_reproducir(const char* ruta, int hasta, 
 		g->Reset();
 		g->InitFromFrameDump(&volcado);
 		FILE* f = fopen(salida, "w");
+		g_puchiTraza = fopen("/traza.txt", "w");
 		int orden = 0;
 		bool parar = false;
 		auto vaciar = [g]() {
@@ -950,6 +961,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE int ps2_reproducir(const char* ruta, int hasta, 
 		for(const auto& paquete : volcado.GetPackets())
 		{
 			if(parar) break;
+			if(g_puchiTraza) fprintf(g_puchiTraza, "paquete desde %d\n", orden);
 			if(paquete.registerWrites.empty())
 			{
 				vaciar();
@@ -981,6 +993,8 @@ extern "C" EMSCRIPTEN_KEEPALIVE int ps2_reproducir(const char* ruta, int hasta, 
 		g->Finish(true);
 		g->PuchiSincronizarMemoria();
 		if(f) fclose(f);
+		if(g_puchiTraza) fclose(g_puchiTraza);
+		g_puchiTraza = nullptr;
 		return 0;
 	}
 	catch(const std::exception& ex)
@@ -1011,6 +1025,31 @@ extern "C" EMSCRIPTEN_KEEPALIVE int ps2_leer_zona(uint32 base, uint32 fbw, uint3
 	for(uint32 y = 0; y < alto; y++)
 		for(uint32 x = 0; x < ancho; x++)
 			destino[x + y * ancho] = idx.GetPixel(x, y) | 0xFF000000;
+	return 0;
+}
+
+// Una textura de 8 bits por punto (PSMT8) con su paleta de 32 bits (CSM1), como la lee la consola: base y cbp
+// en bytes, tbw en bloques de 64 puntos. Con sinPaleta, el índice en gris
+extern "C" EMSCRIPTEN_KEEPALIVE int ps2_leer_textura8(uint32 base, uint32 tbw, uint32 cbp, uint32 ancho, uint32 alto, int sinPaleta, uint32* destino)
+{
+	if(!gsReproductor) return 1;
+	auto* ram = gsReproductor->GetRam();
+	uint32 paleta[256];
+	CGsPixelFormats::CPixelIndexorPSMCT32 clut(ram, cbp, 1);
+	for(uint32 j = 0; j < 16; j++)
+		for(uint32 i = 0; i < 16; i++)
+		{
+			uint8 indice = i + (j * 16);
+			indice = (indice & ~0x18) | ((indice & 0x08) << 1) | ((indice & 0x10) >> 1);
+			paleta[indice] = clut.GetPixel(i, j);
+		}
+	CGsPixelFormats::CPixelIndexorPSMT8 idx(ram, base, tbw);
+	for(uint32 y = 0; y < alto; y++)
+		for(uint32 x = 0; x < ancho; x++)
+		{
+			uint8 i = idx.GetPixel(x, y);
+			destino[x + y * ancho] = sinPaleta ? (i | (i << 8) | (i << 16) | 0xFF000000) : (paleta[i] | 0xFF000000);
+		}
 	return 0;
 }
 #endif

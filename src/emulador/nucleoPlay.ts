@@ -46,6 +46,8 @@ interface ModuloPlay {
   _ps2_ejecutados(): number
   /** Lotes de código (v0.62.0): 0, lotes hechos; 1, bloques en lotes; 2, microsegundos que han costado */
   _ps2_lotes?(cual: number): number
+  /** Microsegundos de cada parte del fotograma (v0.62.1): 0, código del EE; 1, resto del EE; 2, IOP; 3, sonido */
+  _ps2_partes?(cual: number): number
   _ps2_frecuencia(): number
   _ps2_hz(): number
   _ps2_presentadas(): number
@@ -282,6 +284,7 @@ export class NucleoPlay implements NucleoMotor {
   private usBloquesAntes = 0
   private ejecutadosAntes = 0
   private lotesAntes = 0
+  private partesAntes = [0, 0, 0, 0]
   private usLotesAntes = 0
   /**
    * Copiar lo dibujado a la memoria (v0.60.0): lo que cuesta y lo que tarda cada fotograma, para apagarlo
@@ -370,6 +373,9 @@ export class NucleoPlay implements NucleoMotor {
     const msLotes = Math.round(((usLotes - this.usLotesAntes) >>> 0) / 1000)
     this.lotesAntes = lotes
     this.usLotesAntes = usLotes
+    const partes = [0, 1, 2, 3].map((i) => (this.m._ps2_partes?.(i) ?? 0) >>> 0)
+    const dPartes = partes.map((p, i) => ((p - this.partesAntes[i]) >>> 0) / 1000 / f)
+    this.partesAntes = partes
     const ejecutados = this.m._ps2_ejecutados() >>> 0
     const nEjecutados = (ejecutados - this.ejecutadosAntes) >>> 0
     this.ejecutadosAntes = ejecutados
@@ -389,6 +395,12 @@ export class NucleoPlay implements NucleoMotor {
       // con bloques cortos, el salto de uno a otro pesa más que el propio código
       bloquesFotograma: Math.round(nEjecutados / f),
       ciclosBloque: nEjecutados ? Math.round(Math.max(ee - eeLibre, 0) / nEjecutados) : 0,
+      // Dónde se va el tiempo del procesador (v0.62.1), en ms por fotograma: el código del EE, el resto del EE
+      // (unidades vectoriales, DMA, temporizadores), el IOP y el sonido
+      msEe: redondeo(dPartes[0]),
+      msEeResto: redondeo(dPartes[1]),
+      msIop: redondeo(dPartes[2]),
+      msSpu: redondeo(dPartes[3]),
       // Lotes (v0.62.0): los hechos en esta medida, los bloques que hay en lotes y lo que han costado
       lotes: nuevosLotes,
       bloquesLotes: this.m._ps2_lotes?.(1) ?? 0,
