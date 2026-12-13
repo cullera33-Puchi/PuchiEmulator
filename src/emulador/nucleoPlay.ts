@@ -64,18 +64,29 @@ interface ModuloPlay {
   _ps2_ms_procesador?(): number
   /** Con dos hilos (v0.60.0): espera a que el procesador acabe el fotograma que lleve a medias. 1 si está quieto */
   _ps2_esperar_quieto?(maxMs: number): number
-  /** Lo dibujado usado como textura (v0.60.0), desde el arranque: 0, texturas en páginas dibujadas; 1, copias a la memoria; 2, µs de esas copias */
+  /**
+   * Lo dibujado usado como textura (v0.60.0), desde el arranque: 0, texturas en páginas dibujadas; 1, copias
+   * a la memoria; 2, µs de esas copias; 3 y 4 (v0.60.1), de esas texturas, las del mismo formato que lo
+   * dibujado y las de otro; 5, la última vista (formatos y anchos de la textura y del framebuffer)
+   */
   _ps2_dibujado?(cual: number): number
 }
 
 /** Un fotograma que tarda más que esto se cuenta como parón (dos fotogramas de 60 Hz) */
 const MS_PARON = 33
-/** Copiar lo dibujado a la memoria (v0.60.0): se apaga si cuesta de media más de esto por fotograma... */
-const LIMITE_MS_DIBUJADO = 4
-/** ...en estos fotogramas (unos 2 s)... */
+/**
+ * Copiar lo dibujado a la memoria (v0.60.0; desde la v0.60.1, según el ritmo): se apaga si por su culpa el
+ * juego no llega a su velocidad. En una tanda de VENTANA_DIBUJADO fotogramas (unos 2 s), es «lenta» si los
+ * fotogramas tardan de media más del 95 % de lo que da la consola (20 ms a 50 Hz), sin la copia no lo
+ * harían y la copia cuesta al menos MINIMO_MS_DIBUJADO. Con dos hilos el dibujo va a la vez que el
+ * procesador, así que la copia cuenta entera aunque en parte no frene: es prudente
+ */
+const MINIMO_MS_DIBUJADO = 1
 const VENTANA_DIBUJADO = 120
-/** ...tantas veces seguidas: un pico suelto (al arrancar, al preparar los gráficos de una zona) no cuenta */
+/** Tandas lentas seguidas para apagarla: un pico suelto (gráficos de una zona nueva) no cuenta */
 const VENTANAS_LENTAS = 3
+/** Lo que no se mira al abrir el juego (la carga, con el código y los gráficos nuevos): unos 10 s */
+const SEGUNDOS_SIN_VIGILAR = 10
 
 /**
  * Medidas para el registro (v0.59.3): qué hace Play! en los fotogramas que tardan. Cada bloque de código
@@ -257,19 +268,22 @@ export class NucleoPlay implements NucleoMotor {
   private bloquesAntes = 0
   private usBloquesAntes = 0
   /**
-   * Copiar lo dibujado a la memoria (v0.60.0): lo que cuesta en cada fotograma, para apagarlo si frena el
-   * juego (de media más de LIMITE_MS_DIBUJADO por fotograma en VENTANAS_LENTAS tandas seguidas de
-   * VENTANA_DIBUJADO fotogramas)
+   * Copiar lo dibujado a la memoria (v0.60.0): lo que cuesta y lo que tarda cada fotograma, para apagarlo
+   * si por su culpa el juego no llega a su velocidad (ver VENTANA_DIBUJADO)
    */
   private dibujadoActivo = false
   private dibujadoApagado = false
   private ventanasLentas = 0
   private usDibujadoVentana = 0
+  private msVentana = 0
   private fotogramasVentana = 0
+  private fotogramasVigilados = 0
   private usDibujadoAntes = 0
   private texDibujadasAntes = 0
   private lecturasAntes = 0
   private usLecturasMedida = 0
+  private dibMismoAntes = 0
+  private dibOtroAntes = 0
 
   private constructor(m: ModuloPlay, lienzo: OffscreenCanvas, filtroGl: boolean, hilos: 1 | 2) {
     this.m = m
@@ -462,7 +476,7 @@ export class NucleoPlay implements NucleoMotor {
     c.discoKb += kb
     c.ee += this.m._ps2_ciclos(0) >>> 0
     c.eeLibre += this.m._ps2_ciclos(1) >>> 0
-    if (this.dibujadoActivo) this.vigilarDibujado()
+    if (this.dibujadoActivo) this.vigilarDibujado(ms)
     if (ms > MS_PARON) {
       if (this.m._ps2_bloques() !== bloques) c.paronCodigo++
       else if (c.programas > programas) c.paronGraficos++
@@ -477,12 +491,27 @@ export class NucleoPlay implements NucleoMotor {
     const tex = (this.m._ps2_dibujado?.(0) ?? 0) >>> 0
     const lecturas = (this.m._ps2_dibujado?.(1) ?? 0) >>> 0
     const us = (this.m._ps2_dibujado?.(2) ?? 0) >>> 0
+    const mismo = (this.m._ps2_dibujado?.(3) ?? 0) >>> 0
+    const otro = (this.m._ps2_dibujado?.(4) ?? 0) >>> 0
+    // La última textura vista en lo dibujado: formato por 100 más el ancho en bloques de 64, de la textura y
+    // del framebuffer (1904 es PSMT8 de 256 de ancho; 2, PSMCT32 de 128)
+    const ejemplo = (this.m._ps2_dibujado?.(5) ?? 0) >>> 0
     const r = {
       texDibujadas: redondeo(((tex - this.texDibujadasAntes) >>> 0) / f),
       lecturas: (lecturas - this.lecturasAntes) >>> 0,
       msLecturas: redondeo(((us - this.usLecturasMedida) >>> 0) / 1000 / f),
+      ...(tex !== this.texDibujadasAntes
+        ? {
+            dibMismoFormato: (mismo - this.dibMismoAntes) >>> 0,
+            dibOtroFormato: (otro - this.dibOtroAntes) >>> 0,
+            dibTextura: (ejemplo >>> 24) * 100 + ((ejemplo >>> 8) & 0xff),
+            dibFramebuffer: ((ejemplo >>> 16) & 0xff) * 100 + (ejemplo & 0xff),
+          }
+        : {}),
       ...(this.dibujadoApagado ? { dibujadoApagado: 1 } : {}),
     }
+    this.dibMismoAntes = mismo
+    this.dibOtroAntes = otro
     this.texDibujadasAntes = tex
     this.lecturasAntes = lecturas
     this.usLecturasMedida = us
@@ -490,22 +519,30 @@ export class NucleoPlay implements NucleoMotor {
   }
 
   /**
-   * Si copiar lo dibujado a la memoria cuesta de media más de LIMITE_MS_DIBUJADO por fotograma durante
-   * VENTANAS_LENTAS ventanas seguidas, se apaga hasta que se vuelva a abrir el juego: mejor algún fallo de
-   * dibujo que un juego a tirones (v0.60.0)
+   * Si por copiar lo dibujado el juego no llega a su velocidad VENTANAS_LENTAS tandas seguidas, se apaga
+   * hasta que se vuelva a abrir el juego: mejor algún fallo de dibujo que un juego a tirones (v0.60.0). En
+   * la v0.60.0 bastaba con que costara 4 ms por fotograma, y en Kingdom Hearts se apagaba durante la carga
    */
-  private vigilarDibujado(): void {
+  private vigilarDibujado(ms: number): void {
     const us = (this.m._ps2_dibujado?.(2) ?? 0) >>> 0
-    this.usDibujadoVentana += (us - this.usDibujadoAntes) >>> 0
+    const usFotograma = (us - this.usDibujadoAntes) >>> 0
     this.usDibujadoAntes = us
+    if (++this.fotogramasVigilados <= SEGUNDOS_SIN_VIGILAR * this.hz) return
+    this.usDibujadoVentana += usFotograma
+    this.msVentana += ms
     if (++this.fotogramasVentana < VENTANA_DIBUJADO) return
-    this.ventanasLentas = this.usDibujadoVentana / this.fotogramasVentana > LIMITE_MS_DIBUJADO * 1000 ? this.ventanasLentas + 1 : 0
+    const presupuesto = (0.95 * 1000) / this.hz
+    const msMedia = this.msVentana / this.fotogramasVentana
+    const msCopia = this.usDibujadoVentana / this.fotogramasVentana / 1000
+    const lenta = msMedia > presupuesto && msMedia - msCopia <= presupuesto && msCopia >= MINIMO_MS_DIBUJADO
+    this.ventanasLentas = lenta ? this.ventanasLentas + 1 : 0
     if (this.ventanasLentas >= VENTANAS_LENTAS) {
       this.m._ps2_ajuste(4, 0)
       this.dibujadoActivo = false
       this.dibujadoApagado = true
     }
     this.usDibujadoVentana = 0
+    this.msVentana = 0
     this.fotogramasVentana = 0
   }
 

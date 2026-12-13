@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.60.1",
+    "fecha": "13/12/2026",
+    "cambios": [
+      "PlayStation 2: «Copiar lo dibujado» ya no se apaga durante la carga del juego; solo si el juego no llega a su velocidad por su culpa.",
+      "Prueba otra vez Kingdom Hearts con él y mándame el registro: dirá si arregla el suelo y qué texturas usa el juego."
+    ]
+  },
+  {
     "version": "0.60.0",
     "fecha": "13/12/2026",
     "cambios": [

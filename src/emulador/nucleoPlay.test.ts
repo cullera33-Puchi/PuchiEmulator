@@ -210,8 +210,10 @@ describe('PlayStation 2: tarjetas de memoria (v0.59.5)', () => {
   })
 })
 
-describe('PlayStation 2: copiar lo dibujado (v0.60.0)', () => {
-  it('se apaga solo si cuesta más de 4 ms por imagen 6 s seguidos; un pico suelto no cuenta', () => {
+describe('PlayStation 2: copiar lo dibujado (v0.60.0, freno de la v0.60.1)', () => {
+  it('se apaga solo si por la copia el juego no llega a su velocidad 6 s seguidos; la carga y los picos no cuentan', () => {
+    let reloj = 0
+    vi.spyOn(performance, 'now').mockImplementation(() => reloj)
     let us = 0
     const ajustes: [number, number][] = []
     const m = {
@@ -223,7 +225,7 @@ describe('PlayStation 2: copiar lo dibujado (v0.60.0)', () => {
       _ps2_disco_kb: () => 0,
       _ps2_bloques: () => 0,
       _ps2_ciclos: () => 0,
-      _ps2_dibujado: (cual: number) => (cual === 2 ? us : cual === 1 ? 7 : 3),
+      _ps2_dibujado: (cual: number) => [3, 7, us, 2, 1, 0x13000402][cual],
       _ps2_us_bloques: () => 0,
       _ps2_ms_vu1: () => 0,
       _ps2_ms_gs: () => 0,
@@ -232,25 +234,35 @@ describe('PlayStation 2: copiar lo dibujado (v0.60.0)', () => {
     const lienzo = { addEventListener: () => undefined, getContext: () => null }
     const Clase = NucleoPlay as unknown as new (m: unknown, lienzo: unknown, filtroGl: boolean, hilos: 1 | 2) => NucleoPlay
     const n = new Clase(m, lienzo, false, 1)
-    ;(n as unknown as { dibujadoActivo: boolean }).dibujadoActivo = true
-    const imagenes = (cuantas: number, msPorImagen: number) => {
+    ;(n as unknown as { dibujadoActivo: boolean; hz: number }).dibujadoActivo = true
+    ;(n as unknown as { hz: number }).hz = 50
+    // Cada fotograma: lo que tarda en total y lo que se va en la copia (a 50 Hz da 20 ms; el 95 %, 19)
+    const imagenes = (cuantas: number, msTotal: number, msCopia: number) => {
       for (let i = 0; i < cuantas; i++) {
-        us += msPorImagen * 1000
+        m._ps2_fotograma = () => {
+          reloj += msTotal
+          us += msCopia * 1000
+          return 0
+        }
         n.fotograma()
       }
     }
-    // Un arranque caro (2 s a 20 ms) y después barato: sigue
-    imagenes(120, 20)
-    imagenes(600, 1)
+    // La carga (los primeros 10 s), muy lenta y con mucha copia: no cuenta
+    imagenes(500, 40, 10)
     expect(ajustes).toEqual([])
-    // Caro 4 s y barato otra vez: sigue
-    imagenes(240, 6)
-    imagenes(120, 1)
+    // Llega a su velocidad aunque la copia cueste 6 ms: sigue
+    imagenes(600, 18, 6)
+    // No llega, pero sin la copia tampoco (procesador cargado): sigue
+    imagenes(600, 30, 3)
+    // No llega por la copia, 4 s, y vuelve a llegar: sigue
+    imagenes(240, 24, 8)
+    imagenes(120, 16, 2)
     expect(ajustes).toEqual([])
-    // Caro 6 s seguidos: se apaga, y el registro lo dice
-    imagenes(360, 6)
+    // No llega por la copia 6 s seguidos: se apaga, y el registro lo dice con los formatos vistos
+    imagenes(360, 24, 8)
     expect(ajustes).toEqual([[4, 0]])
-    expect(n.medida()).toMatchObject({ texDibujadas: expect.any(Number), lecturas: 7, dibujadoApagado: 1 })
+    expect(n.medida()).toMatchObject({ lecturas: 7, dibujadoApagado: 1, dibMismoFormato: 2, dibOtroFormato: 1, dibTextura: 1904, dibFramebuffer: 2 })
+    vi.restoreAllMocks()
   })
 })
 

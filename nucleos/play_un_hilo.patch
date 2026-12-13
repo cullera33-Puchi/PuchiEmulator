@@ -1203,10 +1203,10 @@ index 052b681..ad4a95f 100644
  protected:
  	void CompileRange(CMipsJitter*) override;
 diff --git a/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp b/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp
-index 7eb9460..1d4aaf6 100644
+index 7eb9460..b9cc684 100644
 --- a/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp
 +++ b/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp
-@@ -21,6 +21,17 @@
+@@ -21,6 +21,22 @@
  #define NUM_SAMPLES 8
  #define FRAMEBUFFER_HEIGHT 1024
  
@@ -1220,11 +1220,16 @@ index 7eb9460..1d4aaf6 100644
 +std::atomic<uint32> g_puchiTexDibujadas{0};
 +std::atomic<uint32> g_puchiLecturas{0};
 +std::atomic<uint32> g_puchiUsLecturas{0};
++//Diagnóstico: texturas en lo dibujado con el mismo formato que el framebuffer o con otro, y la última vista
++//(formato de la textura, del framebuffer y sus anchos en bloques de 64)
++std::atomic<uint32> g_puchiDibMismo{0};
++std::atomic<uint32> g_puchiDibOtro{0};
++std::atomic<uint32> g_puchiDibEjemplo{0};
 +
  // clang-format off
  const GLenum CGSH_OpenGL::g_nativeClampModes[CGSHandler::CLAMP_MODE_MAX] =
  {
-@@ -1041,6 +1052,7 @@ void CGSH_OpenGL::SetupFramebuffer(uint64 frameReg, uint64 zbufReg, uint64 sciss
+@@ -1041,6 +1057,7 @@ void CGSH_OpenGL::SetupFramebuffer(uint64 frameReg, uint64 zbufReg, uint64 sciss
  
  	m_renderState.framebufferHandle = framebuffer->m_framebuffer;
  	m_validGlState |= GLSTATE_FRAMEBUFFER; //glBindFramebuffer used to set just above
@@ -1232,7 +1237,7 @@ index 7eb9460..1d4aaf6 100644
  
  	//We assume that we will be drawing to this framebuffer and that we'll need
  	//to resolve samples at some point if multisampling is enabled
-@@ -1718,10 +1730,220 @@ void CGSH_OpenGL::FlushVertexBuffer()
+@@ -1718,10 +1735,223 @@ void CGSH_OpenGL::FlushVertexBuffer()
  		m_renderState.shaderHandle = *shader;
  		m_validGlState &= ~GLSTATE_PROGRAM;
  	}
@@ -1296,6 +1301,9 @@ index 7eb9460..1d4aaf6 100644
 +	{
 +		if(!PuchiPaginasDibujadas(framebuffer, inicio, fin).second) continue;
 +		g_puchiTexDibujadas++;
++		(tex0.nPsm == framebuffer->m_psm) ? g_puchiDibMismo++ : g_puchiDibOtro++;
++		g_puchiDibEjemplo = (static_cast<uint32>(tex0.nPsm & 0xFF) << 24) | ((framebuffer->m_psm & 0xFF) << 16) |
++		                    (((tex0.GetBufWidth() / 64) & 0xFF) << 8) | ((framebuffer->m_width / 64) & 0xFF);
 +		if(!g_puchiLeerDibujado) continue;
 +		PuchiLeerFramebuffer(framebuffer, inicio, fin);
 +	}
@@ -1453,7 +1461,7 @@ index 7eb9460..1d4aaf6 100644
  void CGSH_OpenGL::DoRenderPass()
  {
  	if((m_validGlState & GLSTATE_VERTEX_PARAMS) == 0)
-@@ -1816,7 +2038,32 @@ void CGSH_OpenGL::DoRenderPass()
+@@ -1816,7 +2046,32 @@ void CGSH_OpenGL::DoRenderPass()
  	glBindBufferBase(GL_UNIFORM_BUFFER, 1, m_fragmentParamsBuffer);
  
  	glBindBuffer(GL_ARRAY_BUFFER, m_primBuffer);
@@ -1486,7 +1494,7 @@ index 7eb9460..1d4aaf6 100644
  
  	glBindVertexArray(m_primVertexArray);
  
-@@ -1841,7 +2088,7 @@ void CGSH_OpenGL::DoRenderPass()
+@@ -1841,7 +2096,7 @@ void CGSH_OpenGL::DoRenderPass()
  		break;
  	}
  
@@ -1495,7 +1503,7 @@ index 7eb9460..1d4aaf6 100644
  
  	m_drawCallCount++;
  }
-@@ -2105,6 +2352,24 @@ void CGSH_OpenGL::VertexKick(uint8 nRegister, uint64 nValue)
+@@ -2105,6 +2360,24 @@ void CGSH_OpenGL::VertexKick(uint8 nRegister, uint64 nValue)
  
  void CGSH_OpenGL::ProcessHostToLocalTransfer()
  {
@@ -1520,7 +1528,7 @@ index 7eb9460..1d4aaf6 100644
  	if(m_trxCtx.nDirty)
  	{
  		FlushVertexBuffer();
-@@ -2449,6 +2714,7 @@ CGSH_OpenGL::CFramebuffer::CFramebuffer(uint32 basePtr, uint32 width, uint32 hei
+@@ -2449,6 +2722,7 @@ CGSH_OpenGL::CFramebuffer::CFramebuffer(uint32 basePtr, uint32 width, uint32 hei
      , m_psm(psm)
  {
  	m_cachedArea.SetArea(psm, basePtr, width, height);

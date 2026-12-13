@@ -856,9 +856,22 @@ extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_us_bloques()
 extern std::atomic<uint32> g_puchiTexDibujadas;
 extern std::atomic<uint32> g_puchiLecturas;
 extern std::atomic<uint32> g_puchiUsLecturas;
+// v0.60.1, para saber qué hace el juego: 3, de esas texturas, las del mismo formato que lo dibujado; 4, las de
+// otro; 5, la última vista (formato de la textura y del framebuffer y sus anchos, un byte cada uno)
+extern std::atomic<uint32> g_puchiDibMismo;
+extern std::atomic<uint32> g_puchiDibOtro;
+extern std::atomic<uint32> g_puchiDibEjemplo;
 extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_dibujado(int cual)
 {
-	return cual == 0 ? g_puchiTexDibujadas.load() : cual == 1 ? g_puchiLecturas.load() : g_puchiUsLecturas.load();
+	switch(cual)
+	{
+	case 0: return g_puchiTexDibujadas.load();
+	case 1: return g_puchiLecturas.load();
+	case 2: return g_puchiUsLecturas.load();
+	case 3: return g_puchiDibMismo.load();
+	case 4: return g_puchiDibOtro.load();
+	default: return g_puchiDibEjemplo.load();
+	}
 }
 
 // ms de microprogramas de la VU1 (la unidad vectorial que prepara la geometría), desde el arranque

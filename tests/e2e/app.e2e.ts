@@ -3859,6 +3859,9 @@ test('PlayStation 2: lo dibujado que se usa como textura con otro ancho se copia
   expect(r.detalle.texDibujadas).toBeGreaterThan(0)
   expect(r.detalle.lecturas).toBeGreaterThan(0)
   expect(r.detalle.dibujadoApagado).toBeUndefined()
+  // Qué texturas son (v0.60.1): del mismo formato que lo dibujado (32 bits), 256 de ancho sobre una zona de 128
+  expect(r.detalle).toMatchObject({ dibOtroFormato: 0, dibTextura: 4, dibFramebuffer: 2 })
+  expect(r.detalle.dibMismoFormato).toBeGreaterThan(0)
   // Guardar y cargar un estado: lo dibujado va en él, y al cargarlo sigue verde
   await page.getByRole('button', { name: 'Guardar rápido', exact: true }).click()
   await expect(page.getByText('Guardado rápido', { exact: true })).toBeVisible({ timeout: 15_000 })

@@ -1,5 +1,13 @@
 # Cambios
 
+## 0.60.1 (13/12/2026)
+
+Registros del usuario con la v0.60.0: Half-Life «mucho mejor» (50 fotogramas por segundo en las zonas ya cargadas, con parones al traducir el código de una zona nueva); Rayman 2 fino, con la sombra aún como una raya negra (en su registro no hay ninguna textura que caiga en lo dibujado: es otra causa); Kingdom Hearts, con el suelo de color liso. En Kingdom Hearts, «Copiar lo dibujado» se apagó solo a los 6 s, durante la carga (5,5 ms por imagen de media), y el fallo de la captura es con la copia apagada; el juego usa de 7 a 21 texturas por imagen que caen en lo dibujado. Los Simpson, muy lento: el procesador de la consola necesita de 36 a 43 ms por fotograma, con 20 de margen.
+
+- El freno de «Copiar lo dibujado» ya no mira solo lo que cuesta: se apaga si por su culpa el juego no llega a su velocidad (fotogramas por encima del 95 % de lo que da la consola, que sin la copia no lo estarían, y la copia de al menos 1 ms), en tres tandas seguidas de unos 2 s, y no mira los primeros 10 s (la carga).
+- «Rendimiento» dice qué texturas caen en lo dibujado: cuántas tienen el mismo formato que lo dibujado y cuántas otro (`dibMismoFormato` y `dibOtroFormato`), y la última vista (`dibTextura` y `dibFramebuffer`: formato por 100 más el ancho en bloques de 64). Sirve para decidir si conviene hacer la copia en la tarjeta gráfica, sin esperarla.
+- Núcleos de PS2 recompilados (`ps2_dibujado` 3, 4 y 5). Pruebas: la unitaria del freno con carga, picos, juego cargado por el procesador y lento por la copia; la de navegador del disco de dibujo con los formatos.
+
 ## 0.60.0 (13/12/2026)
 
 Petición del usuario: aplicar los dos hilos y el arreglo del dibujo en la app, con pruebas y una revisión de los últimos cambios. Registros de la v0.59.4: Half-Life sigue a tirones; Kingdom Hearts con rayos de luz y franjas mal dibujados; la sombra de Rayman, una raya negra.
