@@ -173,6 +173,7 @@ extern bool g_puchiTablaComun;
 extern bool g_puchiCargarProfundidad;
 extern bool g_puchiAlfaDestino;
 extern bool g_puchiSaltarEsperasIop;
+extern bool g_puchiEnLinea;
 extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 {
 	// Copiar a la memoria de la GS lo dibujado que se usa como textura (v0.60.0); se puede cambiar en marcha
@@ -196,10 +197,13 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 	// Saltar las esperas del IOP que preguntan la hora sin parar (v0.69.0, parche en PS2VM.cpp), activado; se
 	// puede cambiar en marcha
 	if(clave == 11) g_puchiSaltarEsperasIop = valor != 0;
+	// Funciones minúsculas del EE en línea (v0.72.0, parche en EeBasicBlock.cpp), activado; antes de arrancar
+	if(clave == 12) g_puchiEnLinea = valor != 0;
 }
 
 // Lotes de código del EE (v0.62.0, los hace el parche en EeExecutor.cpp): 0, lotes hechos desde el arranque;
-// 1, bloques que están ahora en lotes; 2, microsegundos que han costado. Del 3 al 5, lo mismo del IOP (v0.67.0)
+// 1, bloques que están ahora en lotes; 2, microsegundos que han costado. Del 3 al 5, lo mismo del IOP (v0.67.0).
+// 6, llamadas a funciones minúsculas traducidas en línea desde el arranque (v0.72.0)
 // Microsegundos de cada parte del fotograma desde el arranque (v0.62.1, parche en PS2VM.cpp): 0, código del EE;
 // 1, resto del EE (unidades vectoriales, DMA, temporizadores); 2, IOP; 3, sonido; y dentro del 1 (v0.63.0):
 // 4, VU0; 5, VU1; 6, DMA, VIF, GIF, IPU, SIF y temporizadores
@@ -215,6 +219,7 @@ extern uint32 g_puchiUsLotes;
 extern uint32 g_puchiLotesHechosIop;
 extern uint32 g_puchiBloquesEnLotesIop;
 extern uint32 g_puchiUsLotesIop;
+extern uint32 g_puchiEnLineaSitios;
 extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_lotes(int cual)
 {
 	switch(cual)
@@ -225,6 +230,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_lotes(int cual)
 	case 3: return g_puchiLotesHechosIop;
 	case 4: return g_puchiBloquesEnLotesIop;
 	case 5: return g_puchiUsLotesIop;
+	case 6: return g_puchiEnLineaSitios;
 	default: return 0;
 	}
 }

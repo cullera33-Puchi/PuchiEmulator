@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.72.0",
+    "fecha": "13/12/2026",
+    "cambios": [
+      "PS2: las funciones muy cortas que los juegos llaman sin parar (borrar o copiar unos bytes) se traducen dentro del código que las llama. En las pruebas con el motor de Safari, el procesador va un 15 % más rápido en esas partes.",
+      "Pensado para Manhunt 2 y Los Simpson, donde esas funciones son lo que más se repite. Vale para todos los juegos de PS2.",
+      "Si un juego falla, se puede quitar en el menú del juego, Pantalla, «Funciones pequeñas en línea»."
+    ]
+  },
+  {
     "version": "0.71.0",
     "fecha": "13/12/2026",
     "cambios": [

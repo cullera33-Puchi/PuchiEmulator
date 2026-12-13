@@ -3851,7 +3851,7 @@ test('PlayStation 2 en la app: código reescrito, redondeo como la consola, dibu
   // Código que el juego reescribe (v0.58.3): se vuelve a traducir y el centro sale verde
   await abrir('prueba-ps2-codigo')
   await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
-  expect(await abierto()).toContain('"play-redondeo":"si","play-redondeo-vu":"no","play-filtro-gl":"si","play-dibujado":"si","play-lotes":"si","play-esperas-iop":"si","play-lotes-iop":"no","play-tabla-comun":"no"}')
+  expect(await abierto()).toContain('"play-redondeo":"si","play-redondeo-vu":"no","play-filtro-gl":"si","play-dibujado":"si","play-lotes":"si","play-esperas-iop":"si","play-en-linea":"si","play-lotes-iop":"no","play-tabla-comun":"no"}')
   // v0.69.0: lo que cerraba Safari con la v0.67.0, en pruebas y apagado; las esperas del IOP, activadas
   await page.getByRole('button', { name: 'Menú' }).click()
   await page.getByRole('button', { name: /^Pantalla/ }).click()
@@ -4159,6 +4159,29 @@ test('PlayStation 2: tras una llamada al sistema el procesador sigue sin volver 
   expect(r.detalle.llamadas).toBeGreaterThan(100)
   expect(r.detalle.llamadasSeguidas).toBeGreaterThan(50)
   await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
+  const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
+  expect(registro).not.toContain('El emulador ha fallado')
+})
+
+test('PlayStation 2: las funciones minúsculas se traducen en línea, y si el juego reescribe una se usa la nueva (v0.72.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(120_000)
+  const rendimiento = () =>
+    page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Rendimiento').pop()?.x ?? '')
+  await page.goto('/')
+  await selector(page).setInputFiles(rom('prueba-ps2-enlinea.iso'))
+  await entrar(page, 'PlayStation 2')
+  await page.getByRole('button', { name: /^prueba-ps2-enlinea, PlayStation 2/ }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  // 500 veces por imagen, borrar 16 bytes y copiar 8 con el resultado comprobado: el cuadrado, verde
+  await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
+  await expect.poll(rendimiento, { timeout: 25_000 }).toContain('"enLinea":')
+  const r = JSON.parse(await rendimiento())
+  expect(r.detalle.enLinea).toBeGreaterThan(0)
+  // A las 300 imágenes, el disco reescribe la de copiar: se espera a que pase y el cuadrado sigue verde
+  const segundos = Math.max(0, (360 - r.juegoSeg * r.segundos) / Math.max(r.juegoSeg, 1)) + 2
+  await page.waitForTimeout(Math.min(segundos, 40) * 1000)
+  expect(await tono(page)).toBe('verde')
   const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
   expect(registro).not.toContain('El emulador ha fallado')
 })

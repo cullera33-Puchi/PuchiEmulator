@@ -496,6 +496,8 @@ export class NucleoPlay implements NucleoMotor {
       lotesIop: nuevosLotesIop,
       bloquesLotesIop: this.m._ps2_lotes?.(4) ?? 0,
       msLotes,
+      // Llamadas a funciones minúsculas traducidas en línea desde que se abrió el juego (v0.72.0)
+      enLinea: this.m._ps2_lotes?.(6) ?? 0,
       discoKb: c.discoKb,
       // Llamadas a WebGL que se ha ahorrado el filtro, por fotograma
       glEvitadas: Math.round((this.saltadas() - saltadasAntes) / f),
@@ -563,6 +565,7 @@ export class NucleoPlay implements NucleoMotor {
     m._ps2_ajuste(7, opciones['play-lotes-iop'] === 'si' ? 1 : 0)
     m._ps2_ajuste(8, opciones['play-tabla-comun'] === 'si' ? 1 : 0)
     m._ps2_ajuste(11, opciones['play-esperas-iop'] === 'no' ? 0 : 1)
+    m._ps2_ajuste(12, opciones['play-en-linea'] === 'no' ? 0 : 1)
     const n = new NucleoPlay(m, lienzo, opciones['play-filtro-gl'] !== 'no', hilos)
     n.dibujadoActivo = dibujado
     return n

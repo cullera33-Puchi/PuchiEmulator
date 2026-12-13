@@ -90,6 +90,11 @@ export interface Ajustes {
    */
   esperasIopPs2: boolean
   /**
+   * PlayStation 2 (v0.72.0): traducir en línea las llamadas a funciones minúsculas del EE (las de borrar o copiar
+   * unos bytes), sin saltar a otro bloque. Al volver a abrir el juego
+   */
+  enLineaPs2: boolean
+  /**
    * PlayStation 2, en pruebas (v0.69.0): juntar también el código del IOP en lotes y la tabla común de los lotes,
    * que la v0.67.0 traía encendidos y cerraban Safari en el iPhone del usuario. Apagados, para probarlos de uno en
    * uno
@@ -209,6 +214,7 @@ export const POR_DEFECTO: Ajustes = {
   dibujadoPs2: true,
   lotesPs2: true,
   esperasIopPs2: true,
+  enLineaPs2: true,
   lotesIopPs2: false,
   tablaComunPs2: false,
   mandoFisico: { porEtiqueta: false, ocultarBotones: true },

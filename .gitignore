@@ -78,4 +78,5 @@ juegos_locales/
 !tests/fixtures/prueba-ps2-cuelgue.iso
 !tests/fixtures/prueba-ps2-profundidad.iso
 !tests/fixtures/prueba-ps2-alfa-destino.iso
+!tests/fixtures/prueba-ps2-enlinea.iso
 __pycache__/

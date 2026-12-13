@@ -1,5 +1,15 @@
 # Cambios
 
+## 0.72.0 (13/12/2026)
+
+Siguiente paso con el procesador de la PS2, a partir de la captura de Manhunt 2 que mandó el usuario con la v0.70.0: la función más usada del juego borra 16 bytes (`sq zero, 0(a0)`, `jr ra` y su hueco) y se llama desde 1.657 sitios; en Los Simpson, la más repetida copia 8 bytes (6 instrucciones). Cada llamada costaba dos saltos entre bloques traducidos y la vuelta por el despachador, más que la propia función.
+
+- Funciones minúsculas en línea (EE): si un bloque acaba en un JAL a una función hoja de hasta 8 instrucciones sencillas (cuentas, desplazamientos, lecturas y escrituras en memoria, sin saltos, coprocesadores ni nada que escriba en `ra`), con su `jr ra` y su hueco, en la misma página de 4 KB y fuera del propio bloque, la función se traduce dentro del bloque, después del hueco del JAL, y el bloque sigue en la instrucción de vuelta. Antes de usarla se comprueba que la página está en la memoria, que no hay una excepción pendiente y que la función sigue igual, palabra a palabra, que cuando se tradujo; si algo no cuadra, el bloque salta como siempre. Así, un juego que reescribe la función (o la carga otra vez por DMA o del disco) usa la nueva. No se usa con la TLB activada (`PuchiTrasCuerpo` en `BasicBlock` y `CEeBasicBlock`, parche de Play!).
+- Medido con el motor de Safari en Linux y programas propios: con las dos funciones de los juegos del usuario llamadas seguidas, el procesador pasa del 215 al 253 % de la velocidad de la consola (un 15 % menos de tiempo); con el programa de llamadas de Los Simpson (dos directas y una por puntero), del 186 al 212 %; con el mixto, del 267 al 303 %. Los programas sin llamadas quedan igual. En Chromium la ganancia es menor (de un 5 a un 10 %): sus saltos entre bloques ya eran baratos.
+- Ajuste por juego en Pantalla, «Funciones pequeñas en línea» (activado, `enLineaPs2`, `ps2_ajuste` 12), por si un juego falla con él; al cerrar el menú reabre el juego en el mismo punto. «Rendimiento» lleva `enLinea`, las llamadas traducidas en línea desde que se abrió el juego.
+- Prueba: `prueba-ps2-enlinea.iso` llama 500 veces por imagen a una función que borra 16 bytes y a otra que copia 8, con el resultado comprobado, y a las 300 imágenes reescribe la de copiar; con la comprobación de la función quitada (núcleo compilado solo para probarlo), el cuadrado sale rojo. Las pruebas de código reescrito y de lotes (v0.58.3 y v0.62.0) siguen en verde: sus funciones también se traducen en línea.
+- Núcleos de PS2 recompilados (uno y dos hilos).
+
 ## 0.71.0 (13/12/2026)
 
 Registro del usuario con la v0.70.0: Manhunt 2 «va muuuucho mejor», con el sonido metálico pero «nada que ver con antes», y Los Simpson aún no va fino. En Manhunt 2, 20 imágenes por segundo (el juego dibuja una imagen cada dos fotogramas, así que es lo máximo a ese ritmo) y el juego a 39 o 41 fotogramas por segundo de 50, con el procesador a 20 o 21 ms por fotograma: le daría para 47 o 48. Estaba parado un 15 % del tiempo.

@@ -1,5 +1,5 @@
 diff --git a/Source/BasicBlock.cpp b/Source/BasicBlock.cpp
-index 4c460e6..c38be77 100644
+index 4c460e6..b15aed0 100644
 --- a/Source/BasicBlock.cpp
 +++ b/Source/BasicBlock.cpp
 @@ -3,6 +3,16 @@
@@ -100,7 +100,16 @@ index 4c460e6..c38be77 100644
  	}
  
  	m_function = CMemoryFunction(stream.GetBuffer(), stream.GetSize());
-@@ -297,14 +371,20 @@ void CBasicBlock::CompileEpilog(CMipsJitter* jitter, bool loopsOnItself)
+@@ -233,6 +307,8 @@ void CBasicBlock::CompileRange(CMipsJitter* jitter)
+ 		assert(jitter->IsStackEmpty());
+ 	}
+ 
++	PuchiTrasCuerpo(jitter);
++
+ 	jitter->MarkLastBlockLabel();
+ 	CompileEpilog(jitter, loopsOnItself);
+ }
+@@ -297,14 +373,20 @@ void CBasicBlock::CompileEpilog(CMipsJitter* jitter, bool loopsOnItself)
  		}
  		else
  		{
@@ -127,7 +136,7 @@ index 4c460e6..c38be77 100644
  #endif
  		}
  	}
-@@ -315,14 +395,19 @@ void CBasicBlock::CompileEpilog(CMipsJitter* jitter, bool loopsOnItself)
+@@ -315,14 +397,19 @@ void CBasicBlock::CompileEpilog(CMipsJitter* jitter, bool loopsOnItself)
  		jitter->Add();
  		jitter->PullRel(offsetof(CMIPS, m_State.nPC));
  
@@ -153,7 +162,7 @@ index 4c460e6..c38be77 100644
  #endif
  	}
  	jitter->EndIf();
-@@ -330,6 +415,13 @@ void CBasicBlock::CompileEpilog(CMipsJitter* jitter, bool loopsOnItself)
+@@ -330,6 +417,13 @@ void CBasicBlock::CompileEpilog(CMipsJitter* jitter, bool loopsOnItself)
  
  void CBasicBlock::Execute()
  {
@@ -167,7 +176,7 @@ index 4c460e6..c38be77 100644
  	m_function(&m_context);
  
  	assert(m_context.m_State.nGPR[0].nV0 == 0);
-@@ -453,6 +545,11 @@ void CBasicBlock::CopyFunctionFrom(const std::shared_ptr<CBasicBlock>& other)
+@@ -453,6 +547,11 @@ void CBasicBlock::CopyFunctionFrom(const std::shared_ptr<CBasicBlock>& other)
  {
  #ifndef AOT_USE_CACHE
  	m_function = other->m_function.CreateInstance();
@@ -180,7 +189,7 @@ index 4c460e6..c38be77 100644
  #ifdef _DEBUG
  	std::copy(std::begin(other->m_linkBlock), std::end(other->m_linkBlock), m_linkBlock);
 diff --git a/Source/BasicBlock.h b/Source/BasicBlock.h
-index 56ef0ad..25b24a8 100644
+index 56ef0ad..a25fec7 100644
 --- a/Source/BasicBlock.h
 +++ b/Source/BasicBlock.h
 @@ -2,6 +2,7 @@
@@ -254,6 +263,18 @@ index 56ef0ad..25b24a8 100644
  protected:
  	uint32 m_begin;
  	uint32 m_end;
+@@ -109,6 +147,11 @@ protected:
+ 
+ 	virtual void CompileProlog(CMipsJitter*);
+ 	virtual void CompileEpilog(CMipsJitter*, bool);
++	//PuchiEmulator (v0.72.0): después de las instrucciones del bloque y antes de su final (el EE mete aquí en
++	//línea la función a la que salta si es minúscula)
++	virtual void PuchiTrasCuerpo(CMipsJitter*)
++	{
++	}
+ 
+ private:
+ 	void HandleExternalFunctionReference(uintptr_t, uint32, Jitter::CCodeGen::SYMBOL_REF_TYPE);
 diff --git a/Source/COP_FPU.cpp b/Source/COP_FPU.cpp
 index 438943a..91b89ea 100644
 --- a/Source/COP_FPU.cpp
@@ -1492,10 +1513,175 @@ index 1ad667f..fcb0bd2 100644
  		remainTransfer -= copySize;
  		nDstAddress += (copySize * 0x10);
 diff --git a/Source/ee/EeBasicBlock.cpp b/Source/ee/EeBasicBlock.cpp
-index cb057bc..32f0344 100644
+index cb057bc..5361606 100644
 --- a/Source/ee/EeBasicBlock.cpp
 +++ b/Source/ee/EeBasicBlock.cpp
-@@ -43,19 +43,33 @@ bool CEeBasicBlock::IsCodeIdleLoopBlock() const
+@@ -1,5 +1,63 @@
+ #include "EeBasicBlock.h"
+ #include "offsetof_def.h"
++#include "MipsJitter.h"
++#include "MIPSArchitecture.h"
++#include "MemoryMap.h"
++
++//PuchiEmulator (v0.72.0): funciones minúsculas en línea. Si se meten (ajuste 12 de ps2_ajuste) y los sitios de
++//llamada traducidos así, para el registro
++bool g_puchiEnLinea = true;
++uint32 g_puchiEnLineaSitios = 0;
++
++namespace
++{
++	//Instrucciones que se pueden traducir fuera de su sitio: ni saltos ni coprocesadores ni nada que mire su
++	//dirección, y ninguna escribe en ra (la vuelta con «jr ra» tiene que ir a la instrucción de después del JAL)
++	bool PuchiSeMeteEnLinea(uint32 inst)
++	{
++		uint32 op = inst >> 26;
++		uint32 rs = (inst >> 21) & 0x1F;
++		uint32 rt = (inst >> 16) & 0x1F;
++		uint32 rd = (inst >> 11) & 0x1F;
++		if(op == 0x00)
++		{
++			switch(inst & 0x3F)
++			{
++			case 0x00: case 0x02: case 0x03: case 0x04: case 0x06: case 0x07: //SLL, SRL, SRA, SLLV, SRLV, SRAV
++			case 0x0A: case 0x0B:                                             //MOVZ, MOVN
++			case 0x10: case 0x11: case 0x12: case 0x13:                       //MFHI, MTHI, MFLO, MTLO
++			case 0x14: case 0x16: case 0x17:                                  //DSLLV, DSRLV, DSRAV
++			case 0x18: case 0x19: case 0x1A: case 0x1B:                       //MULT, MULTU, DIV, DIVU
++			case 0x20: case 0x21: case 0x22: case 0x23:                       //ADD, ADDU, SUB, SUBU
++			case 0x24: case 0x25: case 0x26: case 0x27:                       //AND, OR, XOR, NOR
++			case 0x2A: case 0x2B:                                             //SLT, SLTU
++			case 0x2C: case 0x2D: case 0x2E: case 0x2F:                       //DADD, DADDU, DSUB, DSUBU
++			case 0x38: case 0x3A: case 0x3B: case 0x3C: case 0x3E: case 0x3F: //DSLL, DSRL, DSRA y los de 32
++				return rd != 31;
++			default:
++				return false;
++			}
++		}
++		switch(op)
++		{
++		case 0x09: //ADDIU: con rt y rs a 0 es el enlace dinámico del IOP, que mira su dirección
++			if(rt == 0 && rs == 0) return false;
++			return rt != 31;
++		case 0x08: case 0x0A: case 0x0B: case 0x0C: case 0x0D: case 0x0E: case 0x0F: //ADDI, SLTI, SLTIU, ANDI, ORI, XORI, LUI
++		case 0x18: case 0x19:                                                         //DADDI, DADDIU
++		case 0x1A: case 0x1B: case 0x1E:                                              //LDL, LDR, LQ
++		case 0x20: case 0x21: case 0x22: case 0x23: case 0x24: case 0x25: case 0x26: case 0x27: //LB a LWU
++		case 0x37:                                                                    //LD
++			return rt != 31;
++		case 0x1F:                                                                    //SQ
++		case 0x28: case 0x29: case 0x2A: case 0x2B: case 0x2C: case 0x2D: case 0x2E: //SB, SH, SWL, SW, SDL, SDR, SWR
++		case 0x3F:                                                                    //SD
++			return true;
++		default:
++			return false;
++		}
++	}
++}
+ 
+ void CEeBasicBlock::SetFpRoundingMode(Jitter::CJitter::ROUNDINGMODE fpRoundingMode)
+ {
+@@ -36,6 +94,100 @@ void CEeBasicBlock::CompileEpilog(CMipsJitter* jitter, bool loopsOnItself)
+ 	CBasicBlock::CompileEpilog(jitter, loopsOnItself);
+ }
+ 
++//PuchiEmulator (v0.72.0): si el bloque acaba en un JAL a una función hoja minúscula (hasta 8 instrucciones
++//sencillas, «jr ra» y su hueco), se traduce aquí la función a continuación del hueco del JAL: el bloque sigue
++//después en la instrucción de vuelta, sin salir a otro bloque, sin la vuelta por el despachador y sin pasar
++//dos veces por el reparto de ciclos. Antes se comprueba que la función no ha cambiado (sus palabras en la
++//memoria, como al traducirla) y que no hay una excepción pendiente; si no, salta como siempre
++void CEeBasicBlock::PuchiTrasCuerpo(CMipsJitter* jitter)
++{
++	constexpr uint32 MAX_INSTRUCCIONES = 8;
++	constexpr uint32 JR_RA = 0x03E00008;
++	if(!g_puchiEnLinea) return;
++	if(m_context.m_pageLookup == nullptr) return;
++	if(m_context.m_TLBExceptionChecker != nullptr) return;
++	if(m_end == m_begin) return;
++	uint32 salto = m_end - 4;
++	uint32 jal = m_context.m_pMemoryMap->GetInstruction(salto);
++	if((jal >> 26) != 0x03) return;
++	uint32 hueco = m_context.m_pMemoryMap->GetInstruction(m_end);
++	if(m_context.m_pArch->IsInstructionBranch(&m_context, m_end, hueco) != MIPS_BRANCH_NONE) return;
++	uint32 destino = (salto & 0xF0000000) | ((jal & 0x03FFFFFF) << 2);
++
++	uint32 palabras[MAX_INSTRUCCIONES + 2];
++	uint32 cuantas = 0;
++	bool hayVuelta = false;
++	for(uint32 i = 0; i < MAX_INSTRUCCIONES + 1; i++)
++	{
++		uint32 inst = m_context.m_pMemoryMap->GetInstruction(destino + i * 4);
++		palabras[i] = inst;
++		if(inst == JR_RA)
++		{
++			cuantas = i;
++			hayVuelta = true;
++			break;
++		}
++		if(!PuchiSeMeteEnLinea(inst)) return;
++	}
++	if(!hayVuelta) return;
++	uint32 ultimo = m_context.m_pMemoryMap->GetInstruction(destino + (cuantas + 1) * 4);
++	if(!PuchiSeMeteEnLinea(ultimo)) return;
++	palabras[cuantas + 1] = ultimo;
++	uint32 total = cuantas + 2;
++	uint32 finDestino = destino + (total - 1) * 4;
++	//En la misma página de 4 KB (una sola comprobación de página) y fuera del propio bloque
++	if((destino >> 12) != (finDestino >> 12)) return;
++	if(!(finDestino < m_begin || destino > m_end)) return;
++
++	//Comprobación: la página está en la memoria, la función es la misma y no hay excepción pendiente
++	jitter->PushRelRef(offsetof(CMIPS, m_pageLookup));
++	jitter->PushCst(destino >> 12);
++	jitter->LoadRefFromRefIdx();
++	jitter->PushCst(0);
++	jitter->BeginIf(Jitter::CONDITION_NE);
++	{
++		//La página se lee una vez y se reutiliza para cada palabra
++		jitter->PushRelRef(offsetof(CMIPS, m_pageLookup));
++		jitter->PushCst(destino >> 12);
++		jitter->LoadRefFromRefIdx();
++		jitter->PushRel(offsetof(CMIPS, m_State.nHasException));
++		jitter->PushCst(MIPS_EXCEPTION_NONE);
++		jitter->Cmp(Jitter::CONDITION_EQ);
++		for(uint32 i = 0; i < total; i++)
++		{
++			jitter->PushIdx(1);
++			jitter->PushCst((destino & 0xFFF) + i * 4);
++			jitter->LoadFromRefIdx(1);
++			jitter->PushCst(palabras[i]);
++			jitter->Cmp(Jitter::CONDITION_EQ);
++			jitter->And();
++		}
++		jitter->Swap();
++		jitter->PullTop();
++		jitter->PushCst(0);
++		jitter->BeginIf(Jitter::CONDITION_NE);
++		{
++			for(uint32 i = 0; i < total; i++)
++			{
++				if(i == cuantas) continue; //el «jr ra»: se sigue en la instrucción de vuelta
++				uint32 direccion = destino + i * 4;
++				//La posición, relativa al principio del bloque (nPC), da la dirección de verdad de la instrucción
++				m_context.m_pArch->CompileInstruction(direccion, jitter, &m_context, direccion - m_begin);
++			}
++			jitter->PushRel(offsetof(CMIPS, m_State.cycleQuota));
++			jitter->PushCst(total);
++			jitter->Sub();
++			jitter->PullRel(offsetof(CMIPS, m_State.cycleQuota));
++
++			jitter->PushCst(MIPS_INVALID_PC);
++			jitter->PullRel(offsetof(CMIPS, m_State.nDelayedJumpAddr));
++		}
++		jitter->EndIf();
++	}
++	jitter->EndIf();
++	g_puchiEnLineaSitios++;
++}
++
+ bool CEeBasicBlock::IsCodeIdleLoopBlock() const
+ {
+ 	enum OP
+@@ -43,19 +195,33 @@ bool CEeBasicBlock::IsCodeIdleLoopBlock() const
  		OP_BEQ = 0x04,
  		OP_BNE = 0x05,
  		OP_ADDIU = 0x09,
@@ -1529,7 +1715,7 @@ index cb057bc..32f0344 100644
  		OP_SPECIAL_SLT = 0x2A,
  		OP_SPECIAL_SLTU = 0x2B,
  		OP_SPECIAL_DSLL32 = 0x3C,
-@@ -116,12 +130,19 @@ bool CEeBasicBlock::IsCodeIdleLoopBlock() const
+@@ -116,12 +282,19 @@ bool CEeBasicBlock::IsCodeIdleLoopBlock() const
  			switch(special)
  			{
  			case OP_SPECIAL_SLL:
@@ -1549,7 +1735,7 @@ index cb057bc..32f0344 100644
  			case OP_SPECIAL_SLT:
  			case OP_SPECIAL_SLTU:
  				newUse = (1 << rs) | (1 << rt);
-@@ -141,6 +162,16 @@ bool CEeBasicBlock::IsCodeIdleLoopBlock() const
+@@ -141,6 +314,16 @@ bool CEeBasicBlock::IsCodeIdleLoopBlock() const
  		case OP_ADDIU:
  		case OP_SLTIU:
  		case OP_XORI:
@@ -1567,10 +1753,10 @@ index cb057bc..32f0344 100644
  			newDef = (1 << rt);
  			break;
 diff --git a/Source/ee/EeBasicBlock.h b/Source/ee/EeBasicBlock.h
-index a2900e9..c9bb9d0 100644
+index a2900e9..27cbe13 100644
 --- a/Source/ee/EeBasicBlock.h
 +++ b/Source/ee/EeBasicBlock.h
-@@ -9,6 +9,10 @@ public:
+@@ -9,10 +9,15 @@ public:
  
  	void SetFpRoundingMode(Jitter::CJitter::ROUNDINGMODE);
  	void SetIsIdleLoopBlock();
@@ -1581,6 +1767,11 @@ index a2900e9..c9bb9d0 100644
  
  protected:
  	void CompileProlog(CMipsJitter*) override;
+ 	void CompileEpilog(CMipsJitter*, bool) override;
++	void PuchiTrasCuerpo(CMipsJitter*) override;
+ 
+ private:
+ 	bool IsCodeIdleLoopBlock() const;
 diff --git a/Source/ee/EeExecutor.cpp b/Source/ee/EeExecutor.cpp
 index c8c72f9..733164b 100644
 --- a/Source/ee/EeExecutor.cpp
