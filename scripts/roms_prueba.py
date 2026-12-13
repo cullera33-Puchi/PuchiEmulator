@@ -1245,6 +1245,16 @@ def _ps2_banderas() -> list:
         (0x0A000000 | 1 << 24 | 1 << 16 | 3, nop[1]),                           # ISW.x vi1, 3(vi0)
         fin, nop,
     ]
+    # El C (v0.66.0) lee el estado con FSAND: con signo (S, bit 1) y signo acumulado (SS, bit 7). Hasta que llega,
+    # nadie lee el estado y Play! no acumula; al llegar, se vuelve a traducir con las acumuladas
+    programa_c = [
+        (lq(1, 0), nop[1]), (lq(2, 1), nop[1]),
+        (nop[0], sub_),
+        nop, nop, nop, nop,
+        (0x2C000000 | 1 << 16 | 0x82, nop[1]),                                  # FSAND vi1, 0x82
+        (0x0A000000 | 1 << 24 | 1 << 16 | 4, nop[1]),                           # ISW.x vi1, 4(vi0)
+        fin, nop,
+    ]
 
     def escribir(micro: list, base: int) -> list:
         salida = []
@@ -1262,9 +1272,12 @@ def _ps2_banderas() -> list:
     programa += [('.word', 0x48C0F800)]                                         # CTC2 zero, vi31: la VU1 empieza en 0
     programa += escribir(programa_b, 0x100)
     programa += [('addiu', 't1', 'zero', 0x100), ('.word', 0x48C0F800 | _R['t1'] << 16)]   # y ahora en 0x100
+    programa += escribir(programa_c, 0x200)
+    programa += [('addiu', 't1', 'zero', 0x200), ('.word', 0x48C0F800 | _R['t1'] << 16)]   # y el C en 0x200
     programa += [
         ('lw', 't1', 0x20, 't2'), *_li('t0', 0xBF800000), ('bne', 't1', 't0', 'banderas_mal'), ('nop',),  # A: x = -1
         ('lw', 't1', 0x30, 't2'), ('addiu', 't0', 'zero', 0x80), ('bne', 't1', 't0', 'banderas_mal'), ('nop',),  # B: signo de x
+        ('lw', 't1', 0x40, 't2'), ('addiu', 't0', 'zero', 0x82), ('bne', 't1', 't0', 'banderas_mal'), ('nop',),  # C: S y SS
         ('j', 'banderas_bien'), ('nop',),
         'banderas_mal:', *_li('t0', rojo), *_li('t1', 0x800000FF), ('sw', 't1', 0, 't0'),
         'banderas_bien:',

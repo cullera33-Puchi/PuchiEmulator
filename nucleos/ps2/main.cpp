@@ -1064,11 +1064,29 @@ extern "C" EMSCRIPTEN_KEEPALIVE int ps2_capturar()
 		g_puchiGrabarVu1 = false;
 		try
 		{
+			auto& extra = const_cast<CFrameDump&>(volcado);
 			{
 				std::lock_guard<std::mutex> cerrojo(g_puchiGrabacionMutex);
-				const_cast<CFrameDump&>(volcado).m_puchiVu1 = std::move(g_puchiGrabacionVu1);
+				extra.m_puchiExtra.emplace_back("puchi_vu1", std::move(g_puchiGrabacionVu1));
 				g_puchiGrabacionVu1 = std::vector<uint8>();
 			}
+			// Desde la v0.66.0, también la memoria del EE (el código del juego, para ver qué hace el que más se
+			// repite) y las muestras de bloques del EE y del IOP (dirección y veces, 128 de cada)
+			if(maquina)
+			{
+				extra.m_puchiRamEe = maquina->m_ee->m_ram;
+				extra.m_puchiRamEeTamano = PS2::EE_RAM_SIZE;
+			}
+			std::vector<uint8> muestras;
+			for(auto* m : {&muestrasEe, &muestrasIop})
+			{
+				for(uint32 k = 0; k < 128; k++)
+				{
+					uint32 par[2] = {m->dir[k].load(std::memory_order_relaxed), m->veces[k].load(std::memory_order_relaxed)};
+					muestras.insert(muestras.end(), reinterpret_cast<uint8*>(par), reinterpret_cast<uint8*>(par) + 8);
+				}
+			}
+			extra.m_puchiExtra.emplace_back("puchi_muestras", std::move(muestras));
 			auto salida = Framework::CreateOutputStdStream(fs::path("/volcado.zip").native());
 			volcado.Write(salida);
 			volcadoListo = 1;

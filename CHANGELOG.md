@@ -1,5 +1,17 @@
 # Cambios
 
+## 0.66.0 (13/12/2026)
+
+Registro y captura del usuario con la v0.65.0: Manhunt 2 «se cuelga y no mejora». En el registro, el procesador tarda de 42 a 52 ms por fotograma (EE de 20 a 30 y VU1 de 11 a 18) y la GS de 15 a 23 en su hilo; unas 4 a 6 imágenes por segundo. Su código de VU1 lee las banderas MAC (FMAND y FMEQ), así que la VU1 sin banderas de la v0.65.0 no se le aplicaba (`vu1SinBanderas` 0), y los lotes del EE están llenos (8.192 bloques). La captura trae 2.644 microprogramas de VU1 (35,9 ms en el iPhone), que aquí se ejecutan con el mismo resultado (suma de comprobación de la memoria de datos tras cada uno).
+
+- Banderas de estado acumuladas (VU1): Play! las actualiza tras cada operación de coma flotante aunque solo las lean FSEQ, FSAND y FSOR. Ahora se separan de las MAC: si ninguna instrucción de la memoria de microprogramas lee el estado, las acumuladas no se calculan, aunque haya lectores de las MAC (`m_puchiSinEstado`, `COMPILEHINT_PUCHI_SIN_ESTADO`). Manhunt 2 lee las MAC en otro tipo de dibujo, pero nunca el estado.
+- Cola de las banderas (VU0 y VU1): cada FCAND, FCOR, FMAND o FSAND recorría las 8 entradas de la cola que imita la tubería de la consola (unas 50 operaciones). Ahora se mira desde la más nueva hacia atrás y se para en la primera lista: el mismo resultado, casi siempre en una comparación. El código de VU1 de Manhunt 2 hace por cada vértice una prueba de recorte con varias de esas lecturas.
+- Medido con la grabación de Manhunt 2: la VU1 tarda de un 13 a un 30 % menos según el motor (de 35,6 a 30,8 ms por vuelta con el de Safari en Linux, en el mejor caso de varias; de 46 a 52 a unos 35 con el de Chromium), con el mismo resultado.
+- Se probó saltarse también las banderas de la matemática de la VU0 dentro del código del EE (Play! no las analiza): con un programa propio, como mucho un 15 % y no se puede hacer seguro del todo; descartado por ahora.
+- «Capturar fotograma» lleva también la memoria del EE (`puchi_ee_ram`, 32 MB, para ver el código que más se repite) y las muestras de bloques del EE y del IOP (`puchi_muestras`); la grabación de VU1, hasta 32 MB.
+- Disco de prueba `prueba-ps2-banderas.iso`: un tercer microprograma lee el estado con FSAND (signo y signo acumulado) después de los que no lo leen; sin las acumuladas, el cuadrado sale rojo (comprobado forzando el ahorro).
+- Núcleos de PS2 recompilados (uno y dos hilos).
+
 ## 0.65.0 (13/12/2026)
 
 Registros del usuario con la v0.64.0: Los Simpson va mejor en las cargas y los menús (de 41 a 44 imágenes de 50) pero sigue injugable en la partida: el procesador necesita de 38 a 42 ms por fotograma, de ellos de 19 a 21 en el código del EE y de 15 a 18 en la VU1 (la unidad que transforma los vértices). Manhunt 2, parecido: EE de 20 a 23 ms e IOP de 10 a 12. Petición del usuario: optimizar al máximo, para todos los juegos.

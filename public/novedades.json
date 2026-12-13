@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.66.0",
+    "fecha": "13/12/2026",
+    "cambios": [
+      "PS2: la unidad que transforma los vértices (VU1) va más rápida en juegos que comprueban el recorte de cada vértice, como Manhunt 2. Con tu captura, entre un 13 y un 30 % menos de tiempo.",
+      "«Capturar fotograma» guarda también el código del procesador principal, para atacar lo siguiente.",
+      "Si Manhunt 2 se te cierra, dime cuándo pasa: al abrirlo, al cambiar un ajuste o al rato de jugar."
+    ]
+  },
+  {
     "version": "0.65.0",
     "fecha": "13/12/2026",
     "cambios": [

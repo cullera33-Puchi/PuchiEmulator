@@ -4008,7 +4008,7 @@ test('PlayStation 2: una textura que es lo dibujado se recorta en su última fil
   expect(registro).not.toContain('El emulador ha fallado')
 })
 
-test('PlayStation 2: la VU1 sin banderas vuelve a traducir con ellas cuando llega un microprograma que las lee, y el registro mide la VU1 y el IOP (v0.65.0)', async ({ page, browserName }) => {
+test('PlayStation 2: la VU1 sin banderas vuelve a traducir con ellas cuando llega un microprograma que las lee, también el estado, y el registro mide la VU1 y el IOP (v0.65.0 y v0.66.0)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
   test.setTimeout(120_000)
   const rendimiento = () =>
@@ -4019,7 +4019,8 @@ test('PlayStation 2: la VU1 sin banderas vuelve a traducir con ellas cuando lleg
   await page.getByRole('button', { name: /^prueba-ps2-banderas, PlayStation 2/ }).click()
   await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
   // El primer microprograma no lee las banderas (se traduce sin ellas); el segundo resta y lee el signo con
-  // FMAND. Si no se volviera a traducir con banderas, FMAND leería 0 y el cuadrado saldría rojo
+  // FMAND, y el tercero lee el estado con FSAND (signo y signo acumulado). Si no se volviera a traducir con
+  // banderas, o sin las acumuladas, el cuadrado saldría rojo
   await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
   await expect.poll(rendimiento, { timeout: 25_000 }).toContain('"vu1Bloques":')
   const r = JSON.parse(await rendimiento())
@@ -4038,6 +4039,9 @@ test('PlayStation 2: la VU1 sin banderas vuelve a traducir con ellas cuando lleg
   const nombres: string[] = []
   unzipSync(readFileSync(rutaVolcado), { filter: (f) => (nombres.push(f.name), false) })
   expect(nombres).toContain('puchi_vu1')
+  // Desde la v0.66.0, también la memoria del EE y las muestras de bloques del EE y del IOP
+  expect(nombres).toContain('puchi_ee_ram')
+  expect(nombres).toContain('puchi_muestras')
   await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
   const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
   expect(registro).not.toContain('El emulador ha fallado')

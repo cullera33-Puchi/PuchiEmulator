@@ -306,31 +306,40 @@ index 6d91e5f..c6be4cd 100644
  #endif
  }
 diff --git a/Source/FrameDump.cpp b/Source/FrameDump.cpp
-index 3414841..73cf011 100644
+index 3414841..aba6e87 100644
 --- a/Source/FrameDump.cpp
 +++ b/Source/FrameDump.cpp
-@@ -163,6 +163,11 @@ void CFrameDump::Write(Framework::CStream& output) const
+@@ -163,6 +163,16 @@ void CFrameDump::Write(Framework::CStream& output) const
  		currentPacket++;
  	}
  
-+	if(!m_puchiVu1.empty())
++	if(m_puchiRamEe)
 +	{
-+		archive.InsertFile(std::make_unique<CMemoryStateFile>("puchi_vu1", m_puchiVu1.data(), m_puchiVu1.size()));
++		archive.InsertFile(std::make_unique<CMemoryStateFile>("puchi_ee_ram", m_puchiRamEe, m_puchiRamEeTamano));
++	}
++	for(const auto& extra : m_puchiExtra)
++	{
++		if(extra.second.empty()) continue;
++		archive.InsertFile(std::make_unique<CMemoryStateFile>(extra.first.c_str(), extra.second.data(), extra.second.size()));
 +	}
 +
  	archive.Write(output);
  }
  
 diff --git a/Source/FrameDump.h b/Source/FrameDump.h
-index b5b21c3..8256e5e 100644
+index b5b21c3..feff260 100644
 --- a/Source/FrameDump.h
 +++ b/Source/FrameDump.h
-@@ -82,6 +82,8 @@ public:
+@@ -82,6 +82,12 @@ public:
  
  	void Read(Framework::CStream&);
  	void Write(Framework::CStream&) const;
-+	//PuchiEmulator (v0.66.0): microprogramas de la VU1 grabados durante la captura (CVpu), en «puchi_vu1»
-+	std::vector<uint8> m_puchiVu1;
++	//PuchiEmulator (v0.65.0): ficheros de más en el volcado (nombre y datos): los microprogramas de la VU1 grabados
++	//durante la captura («puchi_vu1») y, desde la v0.66.0, la memoria del EE y sus bloques más usados
++	std::vector<std::pair<std::string, std::vector<uint8>>> m_puchiExtra;
++	//La memoria del EE, sin copiarla («puchi_ee_ram»; se lee al escribir el volcado)
++	const uint8* m_puchiRamEe = nullptr;
++	size_t m_puchiRamEeTamano = 0;
  
  	void IdentifyDrawingKicks();
  	const DrawingKickInfoMap& GetDrawingKicks() const;
@@ -531,10 +540,10 @@ index ae2324f..dc0e0b9 100644
  	}
  }
 diff --git a/Source/MIPS.h b/Source/MIPS.h
-index fc28a8f..d17c39f 100644
+index fc28a8f..ca9d3fe 100644
 --- a/Source/MIPS.h
 +++ b/Source/MIPS.h
-@@ -170,6 +170,12 @@ public:
+@@ -170,6 +170,14 @@ public:
  
  	void* m_vuMem = nullptr;
  	void** m_pageLookup = nullptr;
@@ -544,6 +553,8 @@ index fc28a8f..d17c39f 100644
 +	//PuchiEmulator (v0.65.0): en la VU1, ningún código de la memoria de microprogramas lee las banderas MAC ni
 +	//de estado, así que los bloques se traducen sin calcularlas (CVpu::PuchiRevisarBanderas)
 +	bool m_puchiSinBanderas = false;
++	//PuchiEmulator (v0.66.0): ningún código lee las banderas de estado (FSEQ, FSAND, FSOR): no se acumulan
++	bool m_puchiSinEstado = false;
  
  	std::function<void(CMIPS*)> m_emptyBlockHandler;
  
@@ -2146,27 +2157,97 @@ index 0a65c8a..55b72d3 100644
  	SendPacket(&requestInfo.reply, sizeof(SIFRPCREQUESTEND));
  	m_callReplies.erase(replyIterator);
 diff --git a/Source/ee/VUShared.cpp b/Source/ee/VUShared.cpp
-index 52360eb..49163fb 100644
+index 52360eb..f2f3352 100644
 --- a/Source/ee/VUShared.cpp
 +++ b/Source/ee/VUShared.cpp
-@@ -254,6 +254,7 @@ void VUShared::MakeComparableFromFloat(CMipsJitter* codeGen)
+@@ -254,6 +254,9 @@ void VUShared::MakeComparableFromFloat(CMipsJitter* codeGen)
  
  void VUShared::TestSZFlags(CMipsJitter* codeGen, uint8 dest, size_t regOffset, uint32 relativePipeTime, uint32 compileHints)
  {
 +	if(compileHints & COMPILEHINT_PUCHI_SIN_BANDERAS) return;
++	//PuchiEmulator (v0.66.0): ni MAC ni acumuladas, nada que calcular
++	if((compileHints & COMPILEHINT_SKIP_FMAC_UPDATE) && (compileHints & COMPILEHINT_PUCHI_SIN_ESTADO)) return;
  	codeGen->MD_PushRel(regOffset);
  	codeGen->MD_MakeSignZero();
  
+@@ -264,6 +267,8 @@ void VUShared::TestSZFlags(CMipsJitter* codeGen, uint8 dest, size_t regOffset, u
+ 		codeGen->And();
+ 	}
+ 
++	//PuchiEmulator (v0.66.0): sin lectores de las banderas de estado, las acumuladas no se calculan
++	if((compileHints & COMPILEHINT_PUCHI_SIN_ESTADO) == 0)
+ 	//Update sticky flags
+ 	{
+ 		codeGen->PushTop();
+@@ -1852,8 +1857,56 @@ void VUShared::QueueInPipeline(const REGISTER_PIPEINFO& pipeInfo, CMipsJitter* c
+ 	codeGen->PullRel(pipeInfo.counter);
+ }
+ 
++#ifdef __EMSCRIPTEN__
++//PuchiEmulator (v0.66.0): la entrada más nueva de la cola que ya esté lista, mirando desde la más nueva hacia
++//atrás y parando en la primera (`slot` vueltas desde index - 1). Es la misma que deja el recorrido completo de
++//Play! (de la más vieja a la más nueva, quedándose con la última lista), pero casi siempre en una comparación
++//en lugar de ocho: cada FCAND, FCOR, FMAND o FSAND de la VU costaba unas 50 operaciones
++static void PuchiPonerIndiceCola(const VUShared::FLAG_PIPEINFO& pipeInfo, CMipsJitter* codeGen, unsigned int atras)
++{
++	codeGen->PushRel(pipeInfo.index);
++	codeGen->PushCst(atras + 1);
++	codeGen->Sub();
++	codeGen->PushCst(FLAG_PIPELINE_SLOTS - 1);
++	codeGen->And();
++}
++
++static void PuchiMirarCola(const VUShared::FLAG_PIPEINFO& pipeInfo, CMipsJitter* codeGen, uint32 relativePipeTime, unsigned int atras)
++{
++	if(atras == FLAG_PIPELINE_SLOTS) return;
++	codeGen->PushRelAddrRef(pipeInfo.timeArray);
++	PuchiPonerIndiceCola(pipeInfo, codeGen, atras);
++	codeGen->LoadFromRefIdx();
++	codeGen->PushRel(offsetof(CMIPS, m_State.pipeTime));
++	codeGen->PushCst(relativePipeTime);
++	codeGen->Add();
++	codeGen->BeginIf(Jitter::CONDITION_LE);
++	{
++		codeGen->PushRelAddrRef(pipeInfo.valueArray);
++		PuchiPonerIndiceCola(pipeInfo, codeGen, atras);
++		codeGen->LoadFromRefIdx();
++		codeGen->PullRel(pipeInfo.value);
++	}
++	if(atras + 1 < FLAG_PIPELINE_SLOTS)
++	{
++		codeGen->Else();
++		PuchiMirarCola(pipeInfo, codeGen, relativePipeTime, atras + 1);
++	}
++	codeGen->EndIf();
++}
++
++bool g_puchiColaDesdeNueva = true;
++#endif
++
+ void VUShared::CheckFlagPipeline(const FLAG_PIPEINFO& pipeInfo, CMipsJitter* codeGen, uint32 relativePipeTime)
+ {
++#ifdef __EMSCRIPTEN__
++	if(g_puchiColaDesdeNueva)
++	{
++		PuchiMirarCola(pipeInfo, codeGen, relativePipeTime, 0);
++		return;
++	}
++#endif
+ 	//This will check every slot in the pipeline and update
+ 	//the flag register every time (pipeTimes[i] <= (pipeTime + relativePipeTime))
+ 	for(unsigned int i = 0; i < FLAG_PIPELINE_SLOTS; i++)
 diff --git a/Source/ee/VUShared.h b/Source/ee/VUShared.h
-index a2991f1..b878e0a 100644
+index a2991f1..02a1379 100644
 --- a/Source/ee/VUShared.h
 +++ b/Source/ee/VUShared.h
-@@ -98,6 +98,8 @@ namespace VUShared
+@@ -98,6 +98,10 @@ namespace VUShared
  		COMPILEHINT_SKIP_FMAC_UPDATE = (1 << 0),
  		COMPILEHINT_USE_ACCURATE_ADDI = (1 << 1), //For decompression in Tri-Ace games
  		COMPILEHINT_NO_CLAMPING = (1 << 2),
 +		//PuchiEmulator (v0.65.0): ningún código de la VU1 lee las banderas MAC ni de estado; no se calculan
 +		COMPILEHINT_PUCHI_SIN_BANDERAS = (1 << 3),
++		//PuchiEmulator (v0.66.0): ningún código de la VU1 lee las banderas de estado; las acumuladas no se calculan
++		COMPILEHINT_PUCHI_SIN_ESTADO = (1 << 4),
  	};
  
  	static bool UseClamping(uint32 compileHints)
@@ -2197,7 +2278,7 @@ index 6ad8461..2b073ea 100644
  	}
  	else
 diff --git a/Source/ee/Vpu.cpp b/Source/ee/Vpu.cpp
-index e21dc8b..f250d35 100644
+index e21dc8b..8562d22 100644
 --- a/Source/ee/Vpu.cpp
 +++ b/Source/ee/Vpu.cpp
 @@ -124,6 +124,8 @@ uint32 CVpu::GetVuItopMiniState() const
@@ -2227,11 +2308,11 @@ index e21dc8b..f250d35 100644
 +//PuchiEmulator (v0.66.0): grabación de los microprogramas de la VU1 mientras se captura un fotograma, para
 +//medirlos y acelerarlos fuera del iPhone. Cada uno: «VU1P», dirección, si lleva la memoria de microprogramas,
 +//tamaño del estado; el estado de la VU1 (registros y tuberías), su memoria de datos y, si ha cambiado desde el
-+//anterior, la de microprogramas. Al acabar: «FIN!», microsegundos y ciclos. Hasta 48 MB
++//anterior, la de microprogramas. Al acabar: «FIN!», microsegundos y ciclos. Hasta 32 MB (48 en la v0.65.0)
 +std::atomic<bool> g_puchiGrabarVu1{false};
 +std::mutex g_puchiGrabacionMutex;
 +std::vector<uint8> g_puchiGrabacionVu1;
-+static constexpr size_t PUCHI_GRABACION_MAXIMO = 48 * 1024 * 1024;
++static constexpr size_t PUCHI_GRABACION_MAXIMO = 32 * 1024 * 1024;
 +
 +static void PuchiGrabar(std::vector<uint8>& destino, const void* datos, size_t tamano)
 +{
@@ -2278,7 +2359,7 @@ index e21dc8b..f250d35 100644
  	m_ctx->m_State.nPC = nAddress;
  	m_ctx->m_State.pipeTime = 0;
  	m_ctx->m_State.pipeFmacWrite[0] = {};
-@@ -208,25 +268,95 @@ void CVpu::ExecuteMicroProgram(uint32 nAddress)
+@@ -208,25 +268,105 @@ void CVpu::ExecuteMicroProgram(uint32 nAddress)
  	assert(m_vuState != VU_STATE_RUNNING);
  	m_vuState = VU_STATE_RUNNING;
  	VuStateChanged(m_vuState);
@@ -2313,29 +2394,39 @@ index e21dc8b..f250d35 100644
 +//MAC o de estado (FSEQ, FSAND, FSOR, FMEQ, FMAND y FMOR), los bloques se traducen sin calcularlas: con cada
 +//operación de coma flotante se ahorra el cálculo y su cola en la tubería. Si aparece una, se traduce todo otra vez
 +bool g_puchiVuSinBanderas = true;
++//Solo para medir en el arnés: 1 trata la memoria como si nadie leyera las banderas
++int g_puchiVuForzar = 0;
 +
 +void CVpu::PuchiRevisarBanderas()
 +{
 +	m_puchiRevisarBanderas = false;
-+	bool sinBanderas = false;
++	bool lectorMac = true;
++	bool lectorEstado = true;
 +	if((m_number == 1) && g_puchiVuSinBanderas)
 +	{
-+		sinBanderas = true;
++		lectorMac = false;
++		lectorEstado = false;
 +		auto palabras = reinterpret_cast<const uint32*>(m_microMem);
 +		for(uint32 i = 0; i < m_microMemSize / 4; i += 2)
 +		{
-+			//La instrucción de abajo va en la primera palabra de cada pareja
++			//La instrucción de abajo va en la primera palabra de cada pareja; con el bit I de la de arriba, es un
++			//número (LOI), no una instrucción
++			if(palabras[i + 1] & 0x80000000) continue;
 +			uint32 op = palabras[i] >> 25;
-+			if((op == 0x14) || (op == 0x16) || (op == 0x17) || (op == 0x18) || (op == 0x1A) || (op == 0x1B))
-+			{
-+				sinBanderas = false;
-+				break;
-+			}
++			//FSEQ, FSAND y FSOR leen el estado, que se calcula con las banderas MAC y las acumuladas
++			if((op == 0x14) || (op == 0x16) || (op == 0x17)) lectorEstado = lectorMac = true;
++			//FMEQ, FMAND y FMOR leen las MAC
++			if((op == 0x18) || (op == 0x1A) || (op == 0x1B)) lectorMac = true;
++			if(lectorEstado) break;
 +		}
++		if(g_puchiVuForzar) lectorMac = lectorEstado = false;
 +	}
-+	if(sinBanderas != m_ctx->m_puchiSinBanderas)
++	bool sinBanderas = !lectorMac;
++	bool sinEstado = !lectorEstado;
++	if((sinBanderas != m_ctx->m_puchiSinBanderas) || (sinEstado != m_ctx->m_puchiSinEstado))
 +	{
 +		m_ctx->m_puchiSinBanderas = sinBanderas;
++		m_ctx->m_puchiSinEstado = sinEstado;
 +		m_ctx->m_executor->ClearActiveBlocksInRange(0, m_microMemSize, false);
 +	}
  }
@@ -2403,7 +2494,7 @@ index 8e46806..28d272d 100644
  	uint8* m_microMem = nullptr;
  	uint32 m_microMemSize = 0;
 diff --git a/Source/ee/VuBasicBlock.cpp b/Source/ee/VuBasicBlock.cpp
-index a1ca3ca..9129bff 100644
+index a1ca3ca..d622389 100644
 --- a/Source/ee/VuBasicBlock.cpp
 +++ b/Source/ee/VuBasicBlock.cpp
 @@ -9,6 +9,19 @@ CVuBasicBlock::CVuBasicBlock(CMIPS& context, uint32 begin, uint32 end, BLOCK_CAT
@@ -2426,10 +2517,18 @@ index a1ca3ca..9129bff 100644
  bool CVuBasicBlock::IsLinkable() const
  {
  	return m_isLinkable;
-@@ -575,6 +588,16 @@ void CVuBasicBlock::ComputeSkipFlagsHints(const std::vector<uint32>& fmacStallDe
+@@ -575,6 +588,24 @@ void CVuBasicBlock::ComputeSkipFlagsHints(const std::vector<uint32>& fmacStallDe
  {
  	static const uint32 g_undefinedMACflagsResult = -1;
  
++	//PuchiEmulator (v0.66.0): nadie lee el estado; las acumuladas no se calculan
++	if(m_context.m_puchiSinEstado)
++	{
++		for(auto& hint : hints)
++		{
++			hint |= VUShared::COMPILEHINT_PUCHI_SIN_ESTADO;
++		}
++	}
 +	//PuchiEmulator (v0.65.0): nadie las lee (CVpu::PuchiRevisarBanderas)
 +	if(m_context.m_puchiSinBanderas)
 +	{
@@ -2457,7 +2556,7 @@ index 052b681..ad4a95f 100644
  protected:
  	void CompileRange(CMipsJitter*) override;
 diff --git a/Source/ee/VuExecutor.cpp b/Source/ee/VuExecutor.cpp
-index 72e80fc..8d2a9ad 100644
+index 72e80fc..c99b783 100644
 --- a/Source/ee/VuExecutor.cpp
 +++ b/Source/ee/VuExecutor.cpp
 @@ -3,6 +3,9 @@
@@ -2475,7 +2574,7 @@ index 72e80fc..8d2a9ad 100644
  	static_assert(sizeof(hash) == sizeof(xxHash));
  	auto blockKey = std::make_pair(hash, blockSizeByte);
 +	//PuchiEmulator (v0.65.0): el mismo código traducido con y sin banderas son bloques distintos
-+	auto cacheKey = std::make_pair(hash, blockSizeByte | (context.m_puchiSinBanderas ? 0x80000000U : 0U));
++	auto cacheKey = std::make_pair(hash, blockSizeByte | (context.m_puchiSinBanderas ? 0x80000000U : 0U) | (context.m_puchiSinEstado ? 0x40000000U : 0U));
  
  	//Don't use the cached blocks of we have a breakpoint in our block range.
  	bool hasBreakpoint = m_context.HasBreakpointInRange(begin, end);
