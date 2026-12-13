@@ -575,6 +575,8 @@ static void* hiloProcesador(void*)
 			usProcesador += us;
 			if(us > usPeor) usPeor = us;
 			hechos++;
+			// Despierta al hilo del motor si espera a la GS: así ve en seguida que el fotograma está hecho
+			if(CGSHandler* g = gs) g->SendGSCall([]() {});
 		}
 	}
 	catch(const std::exception& ex)
@@ -682,49 +684,75 @@ extern "C" EMSCRIPTEN_KEEPALIVE int ps2_esperar_arranque(double maxMs)
 	return estado;
 }
 
-// Hay un fotograma pedido por adelantado que aún no ha recogido ps2_fotograma (v0.70.0)
-static bool adelantado = false;
+// Fotogramas hechos que ya ha recogido ps2_fotograma con `adelantar` (hilo del motor; v0.71.0)
+static uint32 recogidos = 0;
+// Con `adelantar`, fotogramas pedidos por delante de los recogidos: el que se recoge y el siguiente
+static constexpr uint32 POR_DELANTE_ADELANTAR = 2;
 
 // Un fotograma: lo pide al procesador (si no lleva ya dos por delante) y atiende la GS hasta que el
 // procesador termina uno o pasan maxMs. 0 si va bien, 1 si el procesador se ha parado por un fallo.
-// Con `adelantar` (v0.70.0, el juego no llega a su velocidad), al volver deja pedido el siguiente: así
-// el procesador no se para mientras el motor entrega la imagen y el sonido y espera a la siguiente tanda,
-// y el motor puede hacer tandas de un fotograma (una imagen por fotograma) sin frenar el juego. La llamada
-// siguiente recoge ese fotograma (sin pedir otro, y sin esperar si ya está hecho): el procesador va como
-// mucho uno por delante y no hace más fotogramas de los que pide el motor
+// Con `adelantar` (el juego no llega a su velocidad), el procesador lleva siempre pedido el fotograma
+// siguiente al que se recoge: no se para mientras el motor acaba el dibujo, entrega la imagen y el sonido
+// y espera a la siguiente tanda, y el motor puede hacer tandas de un fotograma (una imagen por fotograma)
+// sin frenar el juego. Cada llamada recoge un fotograma hecho (sin esperar si ya lo está), y el
+// procesador va como mucho dos por delante de los recogidos. En la v0.70.0 iba uno por delante y lo
+// pedía al acabar de atender la GS: el procesador esperaba a que terminase el dibujo de cada fotograma
+// (Manhunt 2: 21 ms de procesador por fotograma y solo 41 fotogramas por segundo)
 extern "C" EMSCRIPTEN_KEEPALIVE int ps2_fotograma(double maxMs, int adelantar)
 {
 	try
 	{
-		uint32 antes = hechos.load();
-		bool yaHecho = false;
-		if(adelantado)
-		{
-			adelantado = false;
-			yaHecho = pedidos.load() == antes;
-		}
-		else if(pedidos.load() - antes < MAX_POR_DELANTE)
-		{
-			pedidos++;
-			despertarProcesador();
-		}
 		double inicio = emscripten_get_now();
-		while(!yaHecho)
+		if(adelantar)
 		{
-			atenderGs();
-			if(estado == 2) return 1;
-			if(hechos.load() != antes) break;
-			if(emscripten_get_now() - inicio >= maxMs) break;
-			esperarGs();
+			// Lo hecho antes sin recoger (de llamadas sin `adelantar`) cuenta como recogido
+			uint32 h = hechos.load();
+			if(h - recogidos > POR_DELANTE_ADELANTAR) recogidos = h;
+			while(pedidos.load() - recogidos < POR_DELANTE_ADELANTAR)
+			{
+				pedidos++;
+				despertarProcesador();
+			}
+			while(hechos.load() == recogidos)
+			{
+				atenderGs();
+				if(estado == 2) return 1;
+				if(hechos.load() != recogidos) break;
+				if(emscripten_get_now() - inicio >= maxMs) break;
+				esperarGs();
+			}
+			if(hechos.load() != recogidos) recogidos++;
+		}
+		else
+		{
+			uint32 antes = hechos.load();
+			if(pedidos.load() - antes < MAX_POR_DELANTE)
+			{
+				pedidos++;
+				despertarProcesador();
+			}
+			while(true)
+			{
+				atenderGs();
+				if(estado == 2) return 1;
+				if(hechos.load() != antes) break;
+				if(emscripten_get_now() - inicio >= maxMs) break;
+				esperarGs();
+			}
+			// Lo hecho cuenta como recogido
+			recogidos = hechos.load();
 		}
 		// Lo que la GS tenga ya en cola de ese fotograma, sin esperar más
 		atenderGs();
 		if(estado == 2) return 1;
-		if(adelantar && pedidos.load() == hechos.load())
+		// Con `adelantar`, el procesador sigue con trabajo mientras el motor entrega la imagen
+		if(adelantar)
 		{
-			pedidos++;
-			adelantado = true;
-			despertarProcesador();
+			while(pedidos.load() - recogidos < POR_DELANTE_ADELANTAR)
+			{
+				pedidos++;
+				despertarProcesador();
+			}
 		}
 		return 0;
 	}
@@ -740,8 +768,8 @@ extern "C" EMSCRIPTEN_KEEPALIVE int ps2_fotograma(double maxMs, int adelantar)
 // se ha parado y 3 si no llega a tiempo
 extern "C" EMSCRIPTEN_KEEPALIVE int ps2_esperar_estado(double maxMs)
 {
-	// Tras cargar un estado o reiniciar, el fotograma adelantado (si lo hay) es de antes: no se recoge
-	adelantado = false;
+	// Tras cargar un estado o reiniciar, lo hecho antes no se recoge: es de antes de la carga
+	recogidos = hechos.load();
 	despertarProcesador();
 	if(esperarAtendiendo(maxMs, []() { return resultadoEstado.load() >= 0; })) return resultadoEstado;
 	return estado == 2 ? 2 : 3;

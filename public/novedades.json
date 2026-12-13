@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.71.0",
+    "fecha": "13/12/2026",
+    "cambios": [
+      "PS2: el procesador de la consola ya no espera a que acabe el dibujo de cada imagen. Manhunt 2 debería pasar de unos 40 fotogramas por segundo a unos 47, de los 50 del juego.",
+      "Con el juego más cerca de su velocidad, el sonido debería cortarse menos.",
+      "Vale para todos los juegos de PS2 que no llegan a su velocidad, con «Dos hilos» activado."
+    ]
+  },
+  {
     "version": "0.70.0",
     "fecha": "13/12/2026",
     "cambios": [

@@ -1,5 +1,13 @@
 # Cambios
 
+## 0.71.0 (13/12/2026)
+
+Registro del usuario con la v0.70.0: Manhunt 2 «va muuuucho mejor», con el sonido metálico pero «nada que ver con antes», y Los Simpson aún no va fino. En Manhunt 2, 20 imágenes por segundo (el juego dibuja una imagen cada dos fotogramas, así que es lo máximo a ese ritmo) y el juego a 39 o 41 fotogramas por segundo de 50, con el procesador a 20 o 21 ms por fotograma: le daría para 47 o 48. Estaba parado un 15 % del tiempo.
+
+- El procesador ya no espera al dibujo (PS2 con dos hilos y el juego atrasado): el fotograma siguiente se pedía cuando el hilo del motor terminaba de atender la GS, y el final del dibujo de cada fotograma entra en la cola justo antes de que el procesador lo dé por hecho, así que el procesador esperaba a que la GS acabase. Ahora lleva siempre pedido el siguiente al que se recoge, como mucho dos por delante de lo recogido, y sigue mientras la GS dibuja y el motor entrega la imagen (`recogidos` y `POR_DELANTE_ADELANTAR` en `nucleos/ps2/main.cpp`; antes, `adelantado`, uno por delante). Al acabar cada fotograma, el procesador despierta al hilo del motor si espera a la GS (antes, hasta 1 ms tarde).
+- Medido en el navegador de pruebas, con un núcleo compilado solo para medir que imita Manhunt 2 (21 ms de procesador y 13 ms de dibujo por fotograma): de 28,8 a 45,6 fotogramas por segundo, con 46 de máximo; imágenes de 28,8 a 44,6. Disco de 1.500 dibujos por imagen (lo frena el dibujo): de 32 a 37 fotogramas e imágenes. El disco de prueba normal sigue a toda velocidad.
+- Solo cambia el núcleo de dos hilos; el de un hilo es el mismo.
+
 ## 0.70.0 (13/12/2026)
 
 El usuario confirma que el halo de Shin Megami Tensei ya no sale y que Manhunt 2 «va mucho mejor», pero con las dos opciones en pruebas encendidas la app se cierra todo el rato. En su registro con la v0.69.0, el IOP baja de unos 11 a unos 3 ms por fotograma y el juego va a 40 fotogramas por segundo de 50, pero solo enseña 10 imágenes por segundo, con 235 cortes de sonido en 29 s.
