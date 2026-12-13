@@ -183,7 +183,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 }
 
 // Lotes de código del EE (v0.62.0, los hace el parche en EeExecutor.cpp): 0, lotes hechos desde el arranque;
-// 1, bloques que están ahora en lotes; 2, microsegundos que han costado
+// 1, bloques que están ahora en lotes; 2, microsegundos que han costado. Del 3 al 5, lo mismo del IOP (v0.67.0)
 // Microsegundos de cada parte del fotograma desde el arranque (v0.62.1, parche en PS2VM.cpp): 0, código del EE;
 // 1, resto del EE (unidades vectoriales, DMA, temporizadores); 2, IOP; 3, sonido; y dentro del 1 (v0.63.0):
 // 4, VU0; 5, VU1; 6, DMA, VIF, GIF, IPU, SIF y temporizadores
@@ -196,9 +196,21 @@ extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_partes(int cual)
 extern uint32 g_puchiLotesHechos;
 extern uint32 g_puchiBloquesEnLotes;
 extern uint32 g_puchiUsLotes;
+extern uint32 g_puchiLotesHechosIop;
+extern uint32 g_puchiBloquesEnLotesIop;
+extern uint32 g_puchiUsLotesIop;
 extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_lotes(int cual)
 {
-	return cual == 0 ? g_puchiLotesHechos : cual == 1 ? g_puchiBloquesEnLotes : g_puchiUsLotes;
+	switch(cual)
+	{
+	case 0: return g_puchiLotesHechos;
+	case 1: return g_puchiBloquesEnLotes;
+	case 2: return g_puchiUsLotes;
+	case 3: return g_puchiLotesHechosIop;
+	case 4: return g_puchiBloquesEnLotesIop;
+	case 5: return g_puchiUsLotesIop;
+	default: return 0;
+	}
 }
 
 extern "C" uint32 LWL_Proxy(uint32, uint32, CMIPS*);
@@ -1087,6 +1099,18 @@ extern "C" EMSCRIPTEN_KEEPALIVE int ps2_capturar()
 				}
 			}
 			extra.m_puchiExtra.emplace_back("puchi_muestras", std::move(muestras));
+			// Desde la v0.67.0, el estado del EE y del IOP (registros, PC) y la memoria del IOP, para ver en qué está
+			// un juego colgado (el volcado se cierra aunque no dibuje)
+			if(maquina)
+			{
+				auto copia = [](const void* p, size_t n) {
+					auto b = reinterpret_cast<const uint8*>(p);
+					return std::vector<uint8>(b, b + n);
+				};
+				extra.m_puchiExtra.emplace_back("puchi_ee_estado", copia(&maquina->m_ee->m_EE.m_State, sizeof(MIPSSTATE)));
+				extra.m_puchiExtra.emplace_back("puchi_iop_estado", copia(&maquina->m_iop->m_cpu.m_State, sizeof(MIPSSTATE)));
+				extra.m_puchiExtra.emplace_back("puchi_iop_ram", copia(maquina->m_iop->m_ram, PS2::IOP_RAM_SIZE));
+			}
 			auto salida = Framework::CreateOutputStdStream(fs::path("/volcado.zip").native());
 			volcado.Write(salida);
 			volcadoListo = 1;

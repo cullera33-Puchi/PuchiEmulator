@@ -1,5 +1,16 @@
 # Cambios
 
+## 0.67.0 (13/12/2026)
+
+Registros del usuario con la v0.66.0: Manhunt 2 mejora (del 56 al 74 % de la velocidad del juego, procesador de 25 a 27 ms por fotograma), con el IOP de 9 a 13 ms por fotograma en un bucle de llamadas a funciones (unos 150.000 bloques por fotograma). Los Simpson no mejora. Rogue Galaxy (SCES-54552) se queda colgado tras elegir PAL o NTSC: el procesador ocupado, sin dibujar ni sonar; en el registro de compatibilidad de Play! está como «en juego con fallos».
+
+- Tabla común de los lotes (EE e IOP): el despachador de cada lote solo conocía los bloques de su lote, y un salto a un bloque de otro lote volvía al bucle de Play!. Con el código caliente repartido entre varios lotes (el abierto, los cerrados y los pequeños que se hacen a los 3 s), eso pasaba en cada llamada a función. Ahora cada procesador tiene una tabla común (dirección y función del lote) donde el despachador busca lo que no está en su lote, y salta por la tabla de funciones de la app sin volver al bucle. Una función que se suelta sale antes de la tabla.
+- Lotes del IOP: el procesador del sonido y del disco junta también su código más usado, como el EE desde la v0.62.0 (con su propio tope, 4.096 bloques). Con un módulo IRX propio que imita el bucle de Manhunt 2 (20 y 200 funciones pequeñas llamadas con `jal` y `jalr`): el IOP tarda un 40 a 45 % menos y entra en el bucle de Play! una vez por porción (1.024 veces por fotograma, antes unas 118.000), con el mismo resultado (suma de comprobación igual con y sin lotes).
+- «Capturar fotograma» termina aunque el juego no dibuje: si en 4 imágenes no llega nada a la GS (un cuelgue), el volcado se cierra igual. Lleva además el estado del EE y del IOP (`puchi_ee_estado`, `puchi_iop_estado`) y la memoria del IOP (`puchi_iop_ram`), para ver aquí en qué está esperando un juego colgado.
+- «Rendimiento» de PS2: lotes del IOP (`lotesIop`, `bloquesLotesIop`); `msLotes` suma los dos procesadores.
+- Disco de prueba `prueba-ps2-cuelgue.iso`: a las 300 imágenes el procesador se queda en un bucle sin esperar a la pantalla ni dibujar; la prueba de navegador captura en ese momento y comprueba que el EE está en ese bucle.
+- Núcleos de PS2 recompilados (uno y dos hilos).
+
 ## 0.66.0 (13/12/2026)
 
 Registro y captura del usuario con la v0.65.0: Manhunt 2 «se cuelga y no mejora». En el registro, el procesador tarda de 42 a 52 ms por fotograma (EE de 20 a 30 y VU1 de 11 a 18) y la GS de 15 a 23 en su hilo; unas 4 a 6 imágenes por segundo. Su código de VU1 lee las banderas MAC (FMAND y FMEQ), así que la VU1 sin banderas de la v0.65.0 no se le aplicaba (`vu1SinBanderas` 0), y los lotes del EE están llenos (8.192 bloques). La captura trae 2.644 microprogramas de VU1 (35,9 ms en el iPhone), que aquí se ejecutan con el mismo resultado (suma de comprobación de la memoria de datos tras cada uno).

@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.67.0",
+    "fecha": "13/12/2026",
+    "cambios": [
+      "PS2: el procesador del sonido y del disco (IOP) junta también su código más usado. En una prueba que imita a Manhunt 2, un 40 % menos de tiempo.",
+      "PS2: el código repartido en varios grupos ya no vuelve al bucle lento en cada salto entre ellos. Puede ayudar a los juegos con mucho código, como Los Simpson (sin medir aún con el juego).",
+      "«Capturar fotograma» funciona también con el juego colgado y sin imagen. Si Rogue Galaxy se te queda parado, captura en ese momento y mándamela."
+    ]
+  },
+  {
     "version": "0.66.0",
     "fecha": "13/12/2026",
     "cambios": [

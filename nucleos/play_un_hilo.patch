@@ -1,5 +1,5 @@
 diff --git a/Source/BasicBlock.cpp b/Source/BasicBlock.cpp
-index 4c460e6..a062324 100644
+index 4c460e6..7121c46 100644
 --- a/Source/BasicBlock.cpp
 +++ b/Source/BasicBlock.cpp
 @@ -3,6 +3,16 @@
@@ -19,7 +19,7 @@ index 4c460e6..a062324 100644
  
  #if defined(AOT_BUILD_CACHE) || defined(AOT_USE_CACHE)
  #define AOT_ENABLED
-@@ -74,6 +84,44 @@ void CBasicBlock::SetAotBlockOutputStream(Framework::CStdStream* outputStream)
+@@ -74,6 +84,49 @@ void CBasicBlock::SetAotBlockOutputStream(Framework::CStdStream* outputStream)
  
  #endif
  
@@ -27,6 +27,7 @@ index 4c460e6..a062324 100644
 +bool g_puchiLotes = false;
 +
 +EM_JS_DEPS(PuchiLotesBloque, "$removeFunction");
++void PuchiTablaQuitar(struct PuchiTablaGlobal*, uint32, int);
 +EM_JS(void, PuchiSoltarFuncion, (int id), {
 +	removeFunction(id);
 +});
@@ -46,10 +47,11 @@ index 4c460e6..a062324 100644
 +	return marca;
 +}
 +
-+//Solo los bloques del EE (el procesador principal): el IOP y las unidades vectoriales siguen como siempre
++//Los bloques del EE y, desde la v0.67.0, los del IOP: las unidades vectoriales siguen como siempre
 +bool CBasicBlock::PuchiEnlazable() const
 +{
-+	return g_puchiLotes && (m_category == BLOCK_CATEGORY_PS2_EE) && !IsEmpty();
++	//Desde la v0.67.0, también los del IOP
++	return g_puchiLotes && ((m_category == BLOCK_CATEGORY_PS2_EE) || (m_category == BLOCK_CATEGORY_PS2_IOP)) && !IsEmpty();
 +}
 +#endif
 +
@@ -57,6 +59,9 @@ index 4c460e6..a062324 100644
 +{
 +#ifdef __EMSCRIPTEN__
 +	if(m_puchiVigente) *m_puchiVigente = 0;
++	//Antes de soltar la función, fuera de la tabla común de los lotes (v0.67.0): el número de la función puede
++	//volver a usarse para otra
++	if(m_puchiTabla && m_puchiNivel2) PuchiTablaQuitar(m_puchiTabla, m_puchiPcTabla, m_puchiNivel2);
 +	if(m_puchiNivel2) PuchiSoltarFuncion(m_puchiNivel2);
 +#endif
 +}
@@ -64,7 +69,7 @@ index 4c460e6..a062324 100644
  void CBasicBlock::Compile()
  {
  #ifndef AOT_USE_CACHE
-@@ -93,9 +141,28 @@ void CBasicBlock::Compile()
+@@ -93,9 +146,28 @@ void CBasicBlock::Compile()
  
  		jitter->GetCodeGen()->SetExternalSymbolReferencedHandler([&](auto symbol, auto offset, auto refType) { this->HandleExternalFunctionReference(symbol, offset, refType); });
  		jitter->SetStream(&stream);
@@ -93,7 +98,7 @@ index 4c460e6..a062324 100644
  	}
  
  	m_function = CMemoryFunction(stream.GetBuffer(), stream.GetSize());
-@@ -297,14 +364,20 @@ void CBasicBlock::CompileEpilog(CMipsJitter* jitter, bool loopsOnItself)
+@@ -297,14 +369,20 @@ void CBasicBlock::CompileEpilog(CMipsJitter* jitter, bool loopsOnItself)
  		}
  		else
  		{
@@ -120,7 +125,7 @@ index 4c460e6..a062324 100644
  #endif
  		}
  	}
-@@ -315,14 +388,19 @@ void CBasicBlock::CompileEpilog(CMipsJitter* jitter, bool loopsOnItself)
+@@ -315,14 +393,19 @@ void CBasicBlock::CompileEpilog(CMipsJitter* jitter, bool loopsOnItself)
  		jitter->Add();
  		jitter->PullRel(offsetof(CMIPS, m_State.nPC));
  
@@ -146,7 +151,7 @@ index 4c460e6..a062324 100644
  #endif
  	}
  	jitter->EndIf();
-@@ -330,6 +408,13 @@ void CBasicBlock::CompileEpilog(CMipsJitter* jitter, bool loopsOnItself)
+@@ -330,6 +413,13 @@ void CBasicBlock::CompileEpilog(CMipsJitter* jitter, bool loopsOnItself)
  
  void CBasicBlock::Execute()
  {
@@ -160,7 +165,7 @@ index 4c460e6..a062324 100644
  	m_function(&m_context);
  
  	assert(m_context.m_State.nGPR[0].nV0 == 0);
-@@ -453,6 +538,11 @@ void CBasicBlock::CopyFunctionFrom(const std::shared_ptr<CBasicBlock>& other)
+@@ -453,6 +543,11 @@ void CBasicBlock::CopyFunctionFrom(const std::shared_ptr<CBasicBlock>& other)
  {
  #ifndef AOT_USE_CACHE
  	m_function = other->m_function.CreateInstance();
@@ -173,7 +178,7 @@ index 4c460e6..a062324 100644
  #ifdef _DEBUG
  	std::copy(std::begin(other->m_linkBlock), std::end(other->m_linkBlock), m_linkBlock);
 diff --git a/Source/BasicBlock.h b/Source/BasicBlock.h
-index 56ef0ad..5192fc1 100644
+index 56ef0ad..25b24a8 100644
 --- a/Source/BasicBlock.h
 +++ b/Source/BasicBlock.h
 @@ -2,6 +2,7 @@
@@ -217,7 +222,7 @@ index 56ef0ad..5192fc1 100644
  
  	void AddBlockCompileHints(uint32);
  
-@@ -99,6 +114,26 @@ public:
+@@ -99,6 +114,29 @@ public:
  
  	void CopyFunctionFrom(const std::shared_ptr<CBasicBlock>& basicBlock);
  
@@ -239,6 +244,9 @@ index 56ef0ad..5192fc1 100644
 +	uint32 m_puchiUsos = 0;
 +	uint32* m_puchiVigente = nullptr;
 +	int m_puchiNivel2 = 0;
++	//Tabla común de los lotes en la que está la función del lote (v0.67.0), para quitarla al destruir el bloque
++	struct PuchiTablaGlobal* m_puchiTabla = nullptr;
++	uint32 m_puchiPcTabla = 0;
 +#endif
 +
  protected:
@@ -344,7 +352,7 @@ index b5b21c3..feff260 100644
  	void IdentifyDrawingKicks();
  	const DrawingKickInfoMap& GetDrawingKicks() const;
 diff --git a/Source/GenericMipsExecutor.h b/Source/GenericMipsExecutor.h
-index 2fb630f..97ca18f 100644
+index 2fb630f..7bc0636 100644
 --- a/Source/GenericMipsExecutor.h
 +++ b/Source/GenericMipsExecutor.h
 @@ -1,6 +1,8 @@
@@ -356,7 +364,7 @@ index 2fb630f..97ca18f 100644
  #include "MIPS.h"
  #include "BasicBlock.h"
  
-@@ -16,6 +18,16 @@ static bool RangesOverlap(uint32 x1, uint32 x2, uint32 y1, uint32 y2)
+@@ -16,8 +18,71 @@ static bool RangesOverlap(uint32 x1, uint32 x2, uint32 y1, uint32 y2)
  }
  
  typedef uint32 (*TranslateFunctionType)(CMIPS*, uint32);
@@ -370,10 +378,65 @@ index 2fb630f..97ca18f 100644
 +extern std::atomic<uint32> g_puchiBloquesVu1;
 +extern std::atomic<uint32> g_puchiBloquesIop;
 +void PuchiMuestrearBloqueIop(uint32);
++
  typedef std::shared_ptr<CBasicBlock> BasicBlockPtr;
  
++#ifdef __EMSCRIPTEN__
++#include <functional>
++#include <vector>
++// PuchiEmulator (v0.67.0): estado de los lotes de un procesador (el EE y, desde la v0.67.0, el IOP), que antes solo
++// tenía el EE (EeExecutor.cpp). Los candidatos, los bloques del lote abierto, las vueltas que llevan esperando y
++// los bloques que hay en lotes, con su tope
++// PuchiEmulator (v0.67.0): tabla común de los lotes de un procesador (dirección del bloque y su función en la tabla de
++// funciones), para que el despachador de un lote encuentre los bloques de los demás lotes sin volver al bucle. Los
++// tres primeros campos los lee el despachador desde el código del lote (no cambiar su orden)
++struct PuchiTablaGlobal
++{
++	uint32* datos = nullptr;
++	uint32 desplazamiento = 32;
++	uint32 mascara = 0;
++	uint32 usados = 0;
++	uint32 tam = 0;
++};
++void PuchiTablaPoner(PuchiTablaGlobal&, uint32 pc, int id);
++void PuchiTablaVaciar(PuchiTablaGlobal&);
++struct PuchiLotesEstado
++{
++	PuchiTablaGlobal tabla;
++	std::vector<std::weak_ptr<CBasicBlock>> candidatos;
++	std::vector<std::weak_ptr<CBasicBlock>> abiertos;
++	uint32 vueltas = 0;
++	double desde = 0;
++	uint32 cerrados = 0;
++	uint32 enAbierto = 0;
++	uint32 bloquesEnLotes = 0;
++	uint32 hechos = 0;
++	uint32 us = 0;
++	uint32 tope = 8192;
++	bool esEe = false;
++	void Reiniciar()
++	{
++		candidatos.clear();
++		abiertos.clear();
++		vueltas = 0;
++		cerrados = 0;
++		enAbierto = 0;
++		bloquesEnLotes = 0;
++		PuchiTablaVaciar(tabla);
++	}
++};
++using PuchiBuscarBloque = std::function<CBasicBlock*(uint32)>;
++using PuchiDestinoEnlace = std::function<bool(CBasicBlock*, LINK_SLOT, uint32&)>;
++void PuchiTrasEjecutarLotes(PuchiLotesEstado&, uint32 mascara, const PuchiBuscarBloque&, const PuchiDestinoEnlace&);
++extern bool g_puchiLotes;
++extern PuchiLotesEstado g_puchiLotesEe;
++extern PuchiLotesEstado g_puchiLotesIop;
++#endif
++
  template <typename BlockLookupType, uint32 instructionSize = 4>
-@@ -68,8 +80,36 @@ public:
+ class CGenericMipsExecutor : public CMipsExecutor
+ {
+@@ -68,8 +133,43 @@ public:
  			uint32 address = m_context.m_State.nPC & m_addressMask;
  			auto block = m_blockLookup.FindBlockAt(address);
  			block->Execute();
@@ -398,11 +461,18 @@ index 2fb630f..97ca18f 100644
 +					m_puchiContador->store(puchiN, std::memory_order_relaxed);
 +					if(m_puchiMuestrear && ((puchiN & 0xFF) == 0)) PuchiMuestrearBloqueIop(address);
 +				}
++#ifdef __EMSCRIPTEN__
++				//Lotes del IOP (v0.67.0), como los del EE
++				if(m_puchiLotes && (++block->m_puchiUsos == PUCHI_USOS_LOTE) && !block->m_puchiCuerpo.empty() && !block->m_puchiNivel2)
++				{
++					PuchiBloqueUsado(block);
++				}
++#endif
 +			}
  		}
  		m_context.m_State.nHasException &= ~MIPS_EXCEPTION_STATUS_QUOTADONE;
 +#ifdef __EMSCRIPTEN__
-+		if constexpr(std::is_same_v<BlockLookupType, BlockLookupTwoWay>)
++		if(m_puchiLotes)
 +		{
 +			PuchiTrasEjecutar();
 +		}
@@ -410,18 +480,36 @@ index 2fb630f..97ca18f 100644
  #ifdef DEBUGGER_INCLUDED
  		if(m_context.m_State.nHasException == MIPS_EXCEPTION_BREAKPOINT)
  		{
-@@ -81,6 +121,26 @@ public:
+@@ -81,6 +181,44 @@ public:
  		return m_context.m_State.cycleQuota;
  	}
  
 +#ifdef __EMSCRIPTEN__
 +	//Lotes (v0.62.0): entradas del bucle tras las que un bloque es candidato
 +	static constexpr uint32 PUCHI_USOS_LOTE = 64;
-+	virtual void PuchiBloqueUsado(CBasicBlock*)
++	//Desde la v0.67.0, el estado va aparte y sirve para el EE y el IOP (nullptr: sin lotes, como la VU)
++	PuchiLotesEstado* m_puchiLotes = nullptr;
++	void PuchiBloqueUsado(CBasicBlock* block)
 +	{
++		if(g_puchiLotes) m_puchiLotes->candidatos.push_back(block->weak_from_this());
 +	}
-+	virtual void PuchiTrasEjecutar()
++	void PuchiTrasEjecutar()
 +	{
++		auto& estado = *m_puchiLotes;
++		if(estado.candidatos.empty())
++		{
++			estado.vueltas = 0;
++			return;
++		}
++		PuchiTrasEjecutarLotes(
++		    estado, m_addressMask,
++		    [this](uint32 address) { return m_blockLookup.FindBlockAt(address); },
++		    [this](CBasicBlock* block, LINK_SLOT slot, uint32& destino) {
++			    auto enlace = block->GetOutLink(slot);
++			    if(enlace == std::end(m_blockOutLinks)) return false;
++			    destino = enlace->first;
++			    return true;
++		    });
 +	}
 +#endif
 +
@@ -437,7 +525,7 @@ index 2fb630f..97ca18f 100644
  	CBasicBlock* FindBlockStartingAt(uint32 address) const
  	{
  		return m_blockLookup.FindBlockAt(address);
-@@ -88,6 +148,12 @@ public:
+@@ -88,6 +226,13 @@ public:
  
  	void Reset() override
  	{
@@ -446,11 +534,12 @@ index 2fb630f..97ca18f 100644
 +		{
 +			block->PuchiPonerVigente(false);
 +		}
++		if(m_puchiLotes) m_puchiLotes->Reiniciar();
 +#endif
  		m_blockLookup.Clear();
  		m_blocks.clear();
  		m_blockOutLinks.clear();
-@@ -139,6 +205,9 @@ protected:
+@@ -139,6 +284,9 @@ protected:
  		auto block = BlockFactory(m_context, start, end);
  		ResetBlockOutLinks(block.get());
  		m_blockLookup.AddBlock(block.get());
@@ -460,7 +549,7 @@ index 2fb630f..97ca18f 100644
  		m_blocks.insert(std::move(block));
  	}
  
-@@ -287,6 +356,9 @@ protected:
+@@ -287,6 +435,9 @@ protected:
  			if(!RangesOverlap(block->GetBeginAddress(), block->GetEndAddress(), start, end)) continue;
  			clearedBlocks.insert(block);
  			m_blockLookup.DeleteBlock(block);
@@ -1425,10 +1514,10 @@ index a2900e9..c9bb9d0 100644
  protected:
  	void CompileProlog(CMipsJitter*) override;
 diff --git a/Source/ee/EeExecutor.cpp b/Source/ee/EeExecutor.cpp
-index c8c72f9..31fd486 100644
+index c8c72f9..ff81de6 100644
 --- a/Source/ee/EeExecutor.cpp
 +++ b/Source/ee/EeExecutor.cpp
-@@ -38,6 +38,23 @@
+@@ -38,11 +38,33 @@
  
  static CEeExecutor* g_eeExecutor = nullptr;
  
@@ -1452,7 +1541,17 @@ index c8c72f9..31fd486 100644
  CEeExecutor::CEeExecutor(CMIPS& context, uint8* ram)
      : CGenericMipsExecutor(context, 0x20000000, BLOCK_CATEGORY_PS2_EE)
      , m_ram(ram)
-@@ -64,6 +81,9 @@ void CEeExecutor::AddExceptionHandler()
+ {
+ 	m_pageSize = framework_getpagesize();
++#if defined(__EMSCRIPTEN__)
++	//Lotes (v0.62.0); desde la v0.67.0 su estado va en PuchiLotesEstado, también para el IOP
++	m_puchiLotes = &g_puchiLotesEe;
++	g_puchiLotesEe.esEe = true;
++#endif
+ }
+ 
+ void CEeExecutor::SetBlockFpRoundingModes(BlockFpRoundingModeMap blockFpRoundingModes)
+@@ -64,6 +86,9 @@ void CEeExecutor::AddExceptionHandler()
  {
  	assert(g_eeExecutor == nullptr);
  	g_eeExecutor = this;
@@ -1462,7 +1561,7 @@ index c8c72f9..31fd486 100644
  
  #ifdef DISABLE_PROTECTION
  	return;
-@@ -107,6 +127,9 @@ void CEeExecutor::RemoveExceptionHandler()
+@@ -107,6 +132,9 @@ void CEeExecutor::RemoveExceptionHandler()
  
  #endif //!DISABLE_PROTECTION
  
@@ -1472,20 +1571,13 @@ index c8c72f9..31fd486 100644
  	g_eeExecutor = nullptr;
  }
  
-@@ -127,8 +150,17 @@ void CEeExecutor::AttachExceptionHandlerToThread()
- #endif
- }
+@@ -129,6 +157,10 @@ void CEeExecutor::AttachExceptionHandlerToThread()
  
-+#if defined(__EMSCRIPTEN__)
-+static void PuchiReiniciarLotes();
-+#endif
-+
  void CEeExecutor::Reset()
  {
 +#if defined(__EMSCRIPTEN__)
-+	m_puchiCandidatos.clear();
-+	m_puchiAbiertos.clear();
-+	PuchiReiniciarLotes();
++	extern uint32 g_puchiBloquesEnLotes;
++	g_puchiBloquesEnLotes = 0;
 +#endif
  	SetMemoryProtected(m_ram, PS2::EE_RAM_SIZE, false);
  	m_cachedBlocks.clear();
@@ -1512,7 +1604,7 @@ index c8c72f9..31fd486 100644
  #elif defined(__unix__) || defined(__ANDROID__) || defined(__APPLE__)
  	uintptr_t addrValue = reinterpret_cast<uintptr_t>(addr) & ~(m_pageSize - 1);
  	addr = reinterpret_cast<void*>(addrValue);
-@@ -378,3 +423,443 @@ void CEeExecutor::HandlerThreadProc()
+@@ -378,3 +423,554 @@ void CEeExecutor::HandlerThreadProc()
  }
  
  #endif
@@ -1556,15 +1648,94 @@ index c8c72f9..31fd486 100644
 +bool g_puchiDespachador = true;
 +uint32 g_puchiBloquesEnLotes = 0;
 +uint32 g_puchiUsLotes = 0;
++uint32 g_puchiLotesHechosIop = 0;
++uint32 g_puchiBloquesEnLotesIop = 0;
++uint32 g_puchiUsLotesIop = 0;
 +uint32 g_puchiLoteMinimo = 64;
 +double g_puchiLoteEspera = 3000;
 +uint32 g_puchiLoteMaximo = 2048;
 +//Tope de bloques en lotes (v0.62.1): cada lote es código nuevo para el navegador, y en el iPhone esa memoria
 +//es limitada. Pasado el tope, los bloques nuevos siguen sueltos
 +uint32 g_puchiLotesTope = 8192;
-+//Bloques en lotes cerrados y en el abierto (se ponen a 0 al reiniciar, con los bloques)
-+static uint32 cerrados = 0;
-+static uint32 abiertos = 0;
++//Lotes del EE y, desde la v0.67.0, del IOP (con un tope más bajo: su código es más pequeño)
++PuchiLotesEstado g_puchiLotesEe;
++PuchiLotesEstado g_puchiLotesIop;
++
++//Tabla común de los lotes (v0.67.0): dirección abierta, como la de cada lote. Hueco libre con 0xFFFFFFFF; una
++//función quitada deja la dirección con el número 0 (el despachador vuelve al bucle)
++static uint32 PuchiHash(uint32 pc, uint32 desplazamiento)
++{
++	return ((pc >> 2) * 0x9E3779B1U) >> desplazamiento;
++}
++
++static void PuchiTablaCrecer(PuchiTablaGlobal& t)
++{
++	uint32 vivos = 0;
++	for(uint32 i = 0; i < t.tam; i++)
++		if(t.datos[i * 2] != 0xFFFFFFFF && t.datos[i * 2 + 1] != 0) vivos++;
++	uint32 bits = 10;
++	while((1U << bits) < (vivos + 1) * 4) bits++;
++	uint32 tam = 1U << bits;
++	auto* datos = static_cast<uint32*>(aligned_alloc(8, tam * 8));
++	for(uint32 i = 0; i < tam; i++)
++	{
++		datos[i * 2] = 0xFFFFFFFF;
++		datos[i * 2 + 1] = 0;
++	}
++	uint32 usados = 0;
++	for(uint32 i = 0; i < t.tam; i++)
++	{
++		uint32 pc = t.datos[i * 2];
++		if(pc == 0xFFFFFFFF || t.datos[i * 2 + 1] == 0) continue;
++		uint32 h = PuchiHash(pc, 32 - bits);
++		while(datos[h * 2] != 0xFFFFFFFF) h = (h + 1) & (tam - 1);
++		datos[h * 2] = pc;
++		datos[h * 2 + 1] = t.datos[i * 2 + 1];
++		usados++;
++	}
++	free(t.datos);
++	t.datos = datos;
++	t.desplazamiento = 32 - bits;
++	t.mascara = tam - 1;
++	t.tam = tam;
++	t.usados = usados;
++}
++
++void PuchiTablaPoner(PuchiTablaGlobal& t, uint32 pc, int id)
++{
++	if(!t.datos || ((t.usados + 1) * 2 > t.tam)) PuchiTablaCrecer(t);
++	uint32 h = PuchiHash(pc, t.desplazamiento);
++	while(t.datos[h * 2] != 0xFFFFFFFF && t.datos[h * 2] != pc) h = (h + 1) & t.mascara;
++	if(t.datos[h * 2] == 0xFFFFFFFF) t.usados++;
++	t.datos[h * 2] = pc;
++	t.datos[h * 2 + 1] = static_cast<uint32>(id);
++}
++
++void PuchiTablaQuitar(PuchiTablaGlobal* t, uint32 pc, int id)
++{
++	if(!t || !t->datos) return;
++	uint32 h = PuchiHash(pc, t->desplazamiento);
++	while(t->datos[h * 2] != 0xFFFFFFFF)
++	{
++		if(t->datos[h * 2] == pc)
++		{
++			if(t->datos[h * 2 + 1] == static_cast<uint32>(id)) t->datos[h * 2 + 1] = 0;
++			return;
++		}
++		h = (h + 1) & t->mascara;
++	}
++}
++
++void PuchiTablaVaciar(PuchiTablaGlobal& t)
++{
++	if(!t.datos) return;
++	for(uint32 i = 0; i < t.tam; i++)
++	{
++		t.datos[i * 2] = 0xFFFFFFFF;
++		t.datos[i * 2 + 1] = 0;
++	}
++	t.usados = 0;
++}
 +
 +EM_JS_DEPS(PuchiLotes, "$addFunction,$removeFunction");
 +EM_JS(void, PuchiSoltarFuncionLote, (int id), {
@@ -1574,7 +1745,7 @@ index c8c72f9..31fd486 100644
 +	try
 +	{
 +		let modulo = new WebAssembly.Module(HEAPU8.slice(bytes, bytes + tamano));
-+		let instancia = new WebAssembly.Instance(modulo, { env: { memory: wasmMemory, fctTable: Module.codeGenImportTable } });
++		let instancia = new WebAssembly.Instance(modulo, { env: { memory: wasmMemory, fctTable: Module.codeGenImportTable, tablaGlobal: wasmTable } });
 +		for(let i = 0; i < cuantas; i++)
 +		{
 +			HEAP32[(ids >> 2) + i] = addFunction(instancia.exports[String(i)], 'vi');
@@ -1631,58 +1802,42 @@ index c8c72f9..31fd486 100644
 +	}
 +}
 +
-+static void PuchiReiniciarLotes()
-+{
-+	cerrados = 0;
-+	abiertos = 0;
-+	g_puchiBloquesEnLotes = 0;
-+}
++static void PuchiHacerLote(PuchiLotesEstado&, bool conAbierto, uint32 mascara, const PuchiBuscarBloque&, const PuchiDestinoEnlace&);
 +
-+void CEeExecutor::PuchiBloqueUsado(CBasicBlock* block)
++void PuchiTrasEjecutarLotes(PuchiLotesEstado& e, uint32 mascara, const PuchiBuscarBloque& buscar, const PuchiDestinoEnlace& destino)
 +{
-+	if(!g_puchiLotes) return;
-+	m_puchiCandidatos.push_back(block->weak_from_this());
-+}
-+
-+void CEeExecutor::PuchiTrasEjecutar()
-+{
-+	if(m_puchiCandidatos.empty())
-+	{
-+		m_puchiVueltas = 0;
-+		return;
-+	}
-+	m_puchiVueltas++;
++	e.vueltas++;
 +	//Un lote cuando hay bastantes candidatos (al menos la mitad de los que ya tiene el lote abierto, para que
 +	//rehacerlo no cueste más de tres veces lo que costaría hacerlo una sola vez) o, con menos, cuando llevan un
 +	//rato esperando (unas 2.000 vueltas del bucle son uno o dos fotogramas)
 +	//v0.62.1: antes, con unas 2.000 vueltas bastaba un candidato para rehacer todo el lote abierto (en Rayman 2,
 +	//160 lotes en 10 s, casi 1 s compilando y la app cerrada por falta de memoria). Ahora el lote abierto solo se
 +	//rehace con bastantes candidatos; los que esperan mucho (unas 20.000 vueltas) van a un lote pequeño aparte
-+	if(g_puchiBloquesEnLotes >= g_puchiLotesTope)
++	if(e.bloquesEnLotes >= (e.esEe ? g_puchiLotesTope : e.tope))
 +	{
-+		m_puchiCandidatos.clear();
++		e.candidatos.clear();
 +		return;
 +	}
-+	size_t minimo = std::max<size_t>(g_puchiLoteMinimo, m_puchiAbiertos.size() / 2);
-+	if(m_puchiCandidatos.size() >= minimo)
++	size_t minimo = std::max<size_t>(g_puchiLoteMinimo, e.abiertos.size() / 2);
++	if(e.candidatos.size() >= minimo)
 +	{
-+		PuchiHacerLote(true);
-+		m_puchiVueltas = 0;
++		PuchiHacerLote(e, true, mascara, buscar, destino);
++		e.vueltas = 0;
 +	}
-+	else if((m_puchiVueltas & 0xFF) == 0)
++	else if((e.vueltas & 0xFF) == 0)
 +	{
 +		//Los que llevan más de 3 s esperando, a un lote pequeño aparte (se mira el reloj cada 256 vueltas)
 +		double ahora = emscripten_get_now();
-+		if(m_puchiVueltas == 256) m_puchiDesde = ahora;
-+		if((ahora - m_puchiDesde) >= g_puchiLoteEspera)
++		if(e.vueltas == 256) e.desde = ahora;
++		if((ahora - e.desde) >= g_puchiLoteEspera)
 +		{
-+			PuchiHacerLote(false);
-+			m_puchiVueltas = 0;
++			PuchiHacerLote(e, false, mascara, buscar, destino);
++			e.vueltas = 0;
 +		}
 +	}
 +}
 +
-+void CEeExecutor::PuchiHacerLote(bool conAbierto)
++static void PuchiHacerLote(PuchiLotesEstado& e, bool conAbierto, uint32 mascara, const PuchiBuscarBloque& buscar, const PuchiDestinoEnlace& destino)
 +{
 +	double inicio = emscripten_get_now();
 +	//El lote abierto y los candidatos nuevos, si siguen puestos en su dirección
@@ -1693,17 +1848,17 @@ index c8c72f9..31fd486 100644
 +		if(!block) return;
 +		if(block->m_puchiCuerpo.empty()) return;
 +		if(block->m_puchiNivel2 && !abierto) return;
-+		if(m_blockLookup.FindBlockAt(block->GetBeginAddress()) != block.get()) return;
++		if(buscar(block->GetBeginAddress()) != block.get()) return;
 +		if(std::find(lote.begin(), lote.end(), block) != lote.end()) return;
 +		lote.push_back(block);
 +	};
 +	if(conAbierto)
 +	{
-+		for(const auto& referencia : m_puchiAbiertos) anadir(referencia, true);
++		for(const auto& referencia : e.abiertos) anadir(referencia, true);
 +	}
 +	size_t deAntes = lote.size();
-+	for(const auto& referencia : m_puchiCandidatos) anadir(referencia, false);
-+	m_puchiCandidatos.clear();
++	for(const auto& referencia : e.candidatos) anadir(referencia, false);
++	e.candidatos.clear();
 +	if(lote.size() == deAntes) return;
 +
 +	std::unordered_map<CBasicBlock*, uint32> indice;
@@ -1737,10 +1892,11 @@ index c8c72f9..31fd486 100644
 +		}
 +		PonerSeccion(modulo, 0x01, s);
 +	}
-+	//Importaciones: la memoria y la tabla de las funciones auxiliares, como en cada bloque
++	//Importaciones: la memoria y la tabla de las funciones auxiliares, como en cada bloque, y (v0.67.0) la tabla de
++	//funciones de la app, donde están las de los bloques de los demás lotes (tabla 1; la propia pasa a ser la 2)
 +	{
 +		std::vector<uint8> s;
-+		s.push_back(2);
++		s.push_back(3);
 +		PonerNombre(s, "env");
 +		PonerNombre(s, "memory");
 +		s.push_back(0x02);
@@ -1757,6 +1913,12 @@ index c8c72f9..31fd486 100644
 +		s.push_back(0x70);
 +		s.push_back(0x00);
 +		s.push_back(0x01);
++		PonerNombre(s, "env");
++		PonerNombre(s, "tablaGlobal");
++		s.push_back(0x01);
++		s.push_back(0x70);
++		s.push_back(0x00);
++		s.push_back(0x00);
 +		PonerSeccion(modulo, 0x02, s);
 +	}
 +	//Funciones, todas del tipo 0 (vi): las de los bloques y, la última, el despachador (v0.65.0)
@@ -1767,7 +1929,7 @@ index c8c72f9..31fd486 100644
 +		for(uint32 i = 0; i <= lote.size(); i++) s.push_back(0);
 +		PonerSeccion(modulo, 0x03, s);
 +	}
-+	//Tabla propia (la 1) con las funciones de los bloques, para que el despachador salte a ellas sin salir de
++	//Tabla propia (la 2 desde la v0.67.0) con las funciones de los bloques, para que el despachador salte a ellas sin salir de
 +	//esta instancia (saltar entre instancias es lento)
 +	{
 +		std::vector<uint8> s;
@@ -1791,7 +1953,7 @@ index c8c72f9..31fd486 100644
 +	}
 +	for(uint32 i = 0; i < lote.size(); i++)
 +	{
-+		uint32 pc = lote[i]->GetBeginAddress() & m_addressMask;
++		uint32 pc = lote[i]->GetBeginAddress() & mascara;
 +		uint32 h = ((pc >> 2) * 0x9E3779B1U) >> (32 - bitsTabla);
 +		while(tabla[h * 2] != 0xFFFFFFFF && tabla[h * 2] != pc) h = (h + 1) & (tamTabla - 1);
 +		tabla[h * 2] = pc;
@@ -1809,12 +1971,12 @@ index c8c72f9..31fd486 100644
 +		}
 +		PonerSeccion(modulo, 0x07, s);
 +	}
-+	//Elementos: las funciones de los bloques en la tabla 1, desde 0
++	//Elementos: las funciones de los bloques en la tabla propia (2), desde 0
 +	{
 +		std::vector<uint8> s;
 +		s.push_back(1);
 +		s.push_back(0x02);
-+		s.push_back(0x01);
++		s.push_back(0x02);
 +		s.push_back(0x41);
 +		s.push_back(0x00);
 +		s.push_back(0x0B);
@@ -1860,14 +2022,13 @@ index c8c72f9..31fd486 100644
 +				uint32 hueco = block->PuchiHueco(slot);
 +				if(hueco == ~0U) continue;
 +				if(hueco + Jitter::CCodeGen_Wasm::PUCHI_HUECO_SALTO > block->m_puchiCuerpo.size()) continue;
-+				auto enlace = block->GetOutLink(slot);
 +				//Sin destino fijo en el lote (vuelta de función, llamada por puntero o salto a otro lote), al
 +				//despachador (v0.65.0), que lo busca por la dirección y, si no está, vuelve al bucle
 +				uint32 v = despachador;
-+				if(enlace != std::end(m_blockOutLinks))
++				uint32 direccionDestino = 0;
++				if(destino(block.get(), slot, direccionDestino))
 +				{
-+					auto destino = m_blockLookup.FindBlockAt(enlace->first);
-+					auto j = indice.find(destino);
++					auto j = indice.find(buscar(direccionDestino));
 +					if(j != indice.end()) v = j->second;
 +				}
 +				if(!g_puchiDespachador && (v == despachador)) continue;
@@ -1885,17 +2046,19 @@ index c8c72f9..31fd486 100644
 +			PonerUleb(s, static_cast<uint32>(f.size()));
 +			s.insert(s.end(), f.begin(), f.end());
 +		}
-+		//El despachador: la dirección de nPC, buscada en la tabla; si está, return_call_indirect a su función
-+		//por la tabla 1; si no, vuelve al bucle de Play!
++		//El despachador: la dirección de nPC, buscada en la tabla del lote; si está, return_call_indirect a su
++		//función por la tabla propia (2). Si no (v0.67.0), en la tabla común del procesador, con las de todos los
++		//lotes, y return_call_indirect por la tabla de funciones de la app (1); si tampoco, vuelve al bucle
 +		{
 +			std::vector<uint8> f;
 +			uint32 dirTabla = static_cast<uint32>(reinterpret_cast<uintptr_t>(tabla));
-+			f.insert(f.end(), {0x01, 0x03, 0x7F});
++			int32 dirComun = static_cast<int32>(reinterpret_cast<uintptr_t>(&e.tabla));
++			f.insert(f.end(), {0x01, 0x04, 0x7F});
 +			//pc = nPC & máscara
 +			f.insert(f.end(), {0x20, 0x00, 0x28, 0x02});
 +			PonerUleb(f, static_cast<uint32>(offsetof(CMIPS, m_State.nPC)));
 +			f.push_back(0x41);
-+			PonerSleb(f, static_cast<int32>(m_addressMask));
++			PonerSleb(f, static_cast<int32>(mascara));
 +			f.insert(f.end(), {0x71, 0x21, 0x01});
 +			//h = ((pc >> 2) * 0x9E3779B1) >> (32 - bits)
 +			f.insert(f.end(), {0x20, 0x01, 0x41, 0x02, 0x76, 0x41});
@@ -1903,18 +2066,41 @@ index c8c72f9..31fd486 100644
 +			f.insert(f.end(), {0x6C, 0x41});
 +			PonerSleb(f, static_cast<int32>(32 - bitsTabla));
 +			f.insert(f.end(), {0x76, 0x21, 0x02});
-+			//loop: e = tabla[h].pc; si no es pc: si está libre, return; si no, h + 1 y otra vuelta
-+			f.insert(f.end(), {0x03, 0x40, 0x20, 0x02, 0x41, 0x03, 0x74, 0x28, 0x02});
++			//block (a la tabla común); loop: e = tabla[h].pc; si no es pc: si está libre, a la tabla común; si no,
++			//h + 1 y otra vuelta
++			f.insert(f.end(), {0x02, 0x40, 0x03, 0x40, 0x20, 0x02, 0x41, 0x03, 0x74, 0x28, 0x02});
 +			PonerUleb(f, dirTabla);
 +			f.insert(f.end(), {0x22, 0x03, 0x20, 0x01, 0x47, 0x04, 0x40});
-+			f.insert(f.end(), {0x20, 0x03, 0x41, 0x7F, 0x46, 0x04, 0x40, 0x0F, 0x0B});
++			f.insert(f.end(), {0x20, 0x03, 0x41, 0x7F, 0x46, 0x0D, 0x02});
 +			f.insert(f.end(), {0x20, 0x02, 0x41, 0x01, 0x6A, 0x41});
 +			PonerSleb(f, static_cast<int32>(tamTabla - 1));
 +			f.insert(f.end(), {0x71, 0x21, 0x02, 0x0C, 0x01, 0x0B, 0x0B});
-+			//return_call_indirect (tipo 0, tabla 1) con la función de tabla[h]
++			//return_call_indirect (tipo 0, tabla 2) con la función de tabla[h]
 +			f.insert(f.end(), {0x20, 0x00, 0x20, 0x02, 0x41, 0x03, 0x74, 0x28, 0x02});
 +			PonerUleb(f, dirTabla + 4);
-+			f.insert(f.end(), {0x13, 0x00, 0x01, 0x0B});
++			f.insert(f.end(), {0x13, 0x00, 0x02, 0x0B});
++			//Tabla común: datos (l4); sin tabla, vuelve al bucle
++			f.push_back(0x41);
++			PonerSleb(f, dirComun);
++			f.insert(f.end(), {0x28, 0x02, 0x00, 0x22, 0x04, 0x45, 0x04, 0x40, 0x0F, 0x0B});
++			//h = ((pc >> 2) * 0x9E3779B1) >> desplazamiento
++			f.insert(f.end(), {0x20, 0x01, 0x41, 0x02, 0x76, 0x41});
++			PonerSleb(f, static_cast<int32>(0x9E3779B1U));
++			f.push_back(0x6C);
++			f.push_back(0x41);
++			PonerSleb(f, dirComun);
++			f.insert(f.end(), {0x28, 0x02, 0x04, 0x76, 0x21, 0x02});
++			//loop: e = datos[h].pc; si no es pc: si está libre, return; si no, (h + 1) & máscara y otra vuelta
++			f.insert(f.end(), {0x03, 0x40, 0x20, 0x04, 0x20, 0x02, 0x41, 0x03, 0x74, 0x6A, 0x28, 0x02, 0x00});
++			f.insert(f.end(), {0x22, 0x03, 0x20, 0x01, 0x47, 0x04, 0x40});
++			f.insert(f.end(), {0x20, 0x03, 0x41, 0x7F, 0x46, 0x04, 0x40, 0x0F, 0x0B});
++			f.insert(f.end(), {0x20, 0x02, 0x41, 0x01, 0x6A, 0x41});
++			PonerSleb(f, dirComun);
++			f.insert(f.end(), {0x28, 0x02, 0x08, 0x71, 0x21, 0x02, 0x0C, 0x01, 0x0B, 0x0B});
++			//función = datos[h].id; si es 0 (quitada), return; si no, return_call_indirect por la tabla 1
++			f.insert(f.end(), {0x20, 0x04, 0x20, 0x02, 0x41, 0x03, 0x74, 0x6A, 0x28, 0x02, 0x04, 0x22, 0x03});
++			f.insert(f.end(), {0x45, 0x04, 0x40, 0x0F, 0x0B});
++			f.insert(f.end(), {0x20, 0x00, 0x20, 0x03, 0x13, 0x00, 0x01, 0x0B});
 +			PonerUleb(s, static_cast<uint32>(f.size()));
 +			s.insert(s.end(), f.begin(), f.end());
 +		}
@@ -1932,12 +2118,16 @@ index c8c72f9..31fd486 100644
 +	//siguientes empiezan otro
 +	//Un lote pequeño aparte (sin el abierto) se cierra siempre
 +	bool cerrar = !conAbierto || (lote.size() >= g_puchiLoteMaximo);
-+	if(conAbierto) m_puchiAbiertos.clear();
++	if(conAbierto) e.abiertos.clear();
 +	for(uint32 i = 0; i < lote.size(); i++)
 +	{
 +		auto& block = lote[i];
 +		if(block->m_puchiNivel2) PuchiSoltarFuncionLote(block->m_puchiNivel2);
 +		block->m_puchiNivel2 = ids[i];
++		//En la tabla común (v0.67.0), para los despachadores de los demás lotes
++		block->m_puchiTabla = &e.tabla;
++		block->m_puchiPcTabla = block->GetBeginAddress() & mascara;
++		PuchiTablaPoner(e.tabla, block->m_puchiPcTabla, ids[i]);
 +		if(cerrar)
 +		{
 +			block->m_puchiCuerpo.clear();
@@ -1945,36 +2135,40 @@ index c8c72f9..31fd486 100644
 +		}
 +		else
 +		{
-+			m_puchiAbiertos.push_back(block);
++			e.abiertos.push_back(block);
 +		}
 +	}
-+	g_puchiLotesHechos++;
++	e.hechos++;
 +	//Bloques que están en algún lote: los de los cerrados y los del abierto
-+	if(cerrar) cerrados += static_cast<uint32>(lote.size());
-+	if(conAbierto) abiertos = cerrar ? 0 : static_cast<uint32>(lote.size());
-+	g_puchiBloquesEnLotes = cerrados + abiertos;
-+	g_puchiUsLotes += static_cast<uint32>((emscripten_get_now() - inicio) * 1000.0);
++	if(cerrar) e.cerrados += static_cast<uint32>(lote.size());
++	if(conAbierto) e.enAbierto = cerrar ? 0 : static_cast<uint32>(lote.size());
++	e.bloquesEnLotes = e.cerrados + e.enAbierto;
++	e.us += static_cast<uint32>((emscripten_get_now() - inicio) * 1000.0);
++	//Las medidas de siempre son las del EE; las del IOP (v0.67.0), aparte
++	if(e.esEe)
++	{
++		g_puchiLotesHechos = e.hechos;
++		g_puchiBloquesEnLotes = e.bloquesEnLotes;
++		g_puchiUsLotes = e.us;
++	}
++	else
++	{
++		g_puchiLotesHechosIop = e.hechos;
++		g_puchiBloquesEnLotesIop = e.bloquesEnLotes;
++		g_puchiUsLotesIop = e.us;
++	}
 +}
 +#endif
 diff --git a/Source/ee/EeExecutor.h b/Source/ee/EeExecutor.h
-index 0e8ab92..0c3b9f8 100644
+index 0e8ab92..e0a8cf0 100644
 --- a/Source/ee/EeExecutor.h
 +++ b/Source/ee/EeExecutor.h
-@@ -37,6 +37,18 @@ public:
+@@ -37,6 +37,9 @@ public:
  
  	void Reset() override;
  	void ClearActiveBlocksInRange(uint32, uint32, bool) override;
 +#if defined(__EMSCRIPTEN__)
 +	void PuchiRamWritten(uint32, uint32);
-+	//Lotes (v0.62.0)
-+	void PuchiBloqueUsado(CBasicBlock*) override;
-+	void PuchiTrasEjecutar() override;
-+	void PuchiHacerLote(bool conAbierto);
-+	std::vector<std::weak_ptr<CBasicBlock>> m_puchiCandidatos;
-+	//Los bloques del lote abierto: el lote se rehace con ellos y los candidatos nuevos hasta PUCHI_LOTE_MAXIMO
-+	std::vector<std::weak_ptr<CBasicBlock>> m_puchiAbiertos;
-+	uint32 m_puchiVueltas = 0;
-+	double m_puchiDesde = 0;
 +#endif
  
  	BasicBlockPtr BlockFactory(CMIPS&, uint32, uint32) override;
@@ -3145,7 +3339,7 @@ index 01a1217..24c3fb9 100644
  	if(!texture)
  	{
 diff --git a/Source/gs/GSHandler.cpp b/Source/gs/GSHandler.cpp
-index 57e58ba..ef4ff16 100644
+index 57e58ba..1fc110f 100644
 --- a/Source/gs/GSHandler.cpp
 +++ b/Source/gs/GSHandler.cpp
 @@ -60,7 +60,13 @@
@@ -3191,7 +3385,7 @@ index 57e58ba..ef4ff16 100644
  	{
  		SendGSCall([this]() { m_threadDone = true; });
  		m_thread.join();
-@@ -338,7 +354,8 @@ void CGSHandler::Copy(CGSHandler* source)
+@@ -338,23 +354,28 @@ void CGSHandler::Copy(CGSHandler* source)
  
  void CGSHandler::TriggerFrameDump(const FrameDumpCallback& frameDumpCallback)
  {
@@ -3201,13 +3395,20 @@ index 57e58ba..ef4ff16 100644
  	m_mailBox.SendCall(
  	    [=]() {
  		    if(m_frameDumpCallback) return;
-@@ -349,12 +366,13 @@ void CGSHandler::TriggerFrameDump(const FrameDumpCallback& frameDumpCallback)
+ 		    m_frameDumpCallback = frameDumpCallback;
++		    m_puchiImagenesVolcado = 0;
+ 	    });
+ #endif
+ }
  
  void CGSHandler::UpdateFrameDumpState()
  {
 -#ifdef DEBUGGER_INCLUDED
+-	if(m_frameDump && !m_frameDump->GetPackets().empty())
 +#if defined(DEBUGGER_INCLUDED) || defined(PUCHI_VOLCADO)
- 	if(m_frameDump && !m_frameDump->GetPackets().empty())
++	//PuchiEmulator (v0.67.0): también sin dibujos, a las 4 imágenes (un juego colgado)
++	bool puchiSinDibujos = m_frameDump && m_frameDump->GetPackets().empty() && (++m_puchiImagenesVolcado >= 4);
++	if(m_frameDump && (!m_frameDump->GetPackets().empty() || puchiSinDibujos))
  	{
  		m_frameDumpCallback(*m_frameDump.get());
  		m_frameDumpCallback = FrameDumpCallback();
@@ -3216,7 +3417,7 @@ index 57e58ba..ef4ff16 100644
  	}
  	else if(m_frameDumpCallback)
  	{
-@@ -635,7 +653,7 @@ void CGSHandler::FeedImageData(const void* data, uint32 length)
+@@ -635,7 +656,7 @@ void CGSHandler::FeedImageData(const void* data, uint32 length)
  
  	SendGSCall(
  	    [this, imageData, length]() {
@@ -3225,7 +3426,7 @@ index 57e58ba..ef4ff16 100644
  		    if(m_frameDump)
  		    {
  			    m_frameDump->AddImagePacket(imageData, length);
-@@ -657,8 +675,9 @@ void CGSHandler::ProcessWriteBuffer(const CGsPacketMetadata* metadata)
+@@ -657,8 +678,9 @@ void CGSHandler::ProcessWriteBuffer(const CGsPacketMetadata* metadata)
  {
  	assert(m_writeBufferProcessIndex <= m_writeBufferSize);
  	assert(m_writeBufferSubmitIndex <= m_writeBufferProcessIndex);
@@ -3237,7 +3438,7 @@ index 57e58ba..ef4ff16 100644
  	{
  		SendGSCall(
  		    [this,
-@@ -2171,6 +2190,29 @@ void CGSHandler::WriteToDelayedRegister(uint32 address, uint32 value, DELAYED_RE
+@@ -2171,6 +2193,29 @@ void CGSHandler::WriteToDelayedRegister(uint32 address, uint32 value, DELAYED_RE
  	}
  }
  
@@ -3267,7 +3468,7 @@ index 57e58ba..ef4ff16 100644
  void CGSHandler::ThreadProc()
  {
  	while(!m_threadDone)
-@@ -2183,6 +2225,12 @@ void CGSHandler::ThreadProc()
+@@ -2183,6 +2228,12 @@ void CGSHandler::ThreadProc()
  	}
  }
  
@@ -3280,7 +3481,7 @@ index 57e58ba..ef4ff16 100644
  void CGSHandler::SendGSCall(const CMailBox::FunctionType& function, bool waitForCompletion, bool forceWaitForCompletion)
  {
  	if(!m_gsThreaded)
-@@ -2190,12 +2238,41 @@ void CGSHandler::SendGSCall(const CMailBox::FunctionType& function, bool waitFor
+@@ -2190,12 +2241,41 @@ void CGSHandler::SendGSCall(const CMailBox::FunctionType& function, bool waitFor
  		waitForCompletion = false;
  	}
  	waitForCompletion |= forceWaitForCompletion;
@@ -3323,7 +3524,7 @@ index 57e58ba..ef4ff16 100644
  
  void CGSHandler::ProcessSingleFrame()
 diff --git a/Source/gs/GSHandler.h b/Source/gs/GSHandler.h
-index 66bfe59..2b25ed2 100644
+index 66bfe59..8ca5a7a 100644
 --- a/Source/gs/GSHandler.h
 +++ b/Source/gs/GSHandler.h
 @@ -1,5 +1,8 @@
@@ -3346,12 +3547,15 @@ index 66bfe59..2b25ed2 100644
  	PRESENTATION_VIEWPORT GetPresentationViewport() const;
  
  	virtual void SaveState(Framework::CZipArchiveWriter&);
-@@ -834,6 +841,13 @@ public:
+@@ -834,6 +841,16 @@ public:
  	void Copy(CGSHandler*);
  
  	void TriggerFrameDump(const FrameDumpCallback&);
 +	//PuchiEmulator: hay un volcado pedido o en marcha (se mira desde el hilo del procesador)
 +	std::atomic<bool> m_puchiVolcando{false};
++	//PuchiEmulator (v0.67.0): imágenes sin dibujos desde que empezó el volcado (un juego colgado no dibuja; a las
++	//4, el volcado se cierra igual, para ver en qué está)
++	uint32 m_puchiImagenesVolcado = 0;
 +	//PuchiEmulator: el reproductor de volcados copia lo dibujado a la memoria para hacer la imagen
 +	void PuchiSincronizarMemoria()
 +	{
@@ -3731,7 +3935,7 @@ index 0000000..4fa9db1
 +	22842, 22857, 22872, 22885, 22897, 22908, 22918, 22927, 22935, 22942, 22948, 22953, 22957, 22960, 22962, 22963,
 +};
 diff --git a/Source/iop/Iop_SubSystem.cpp b/Source/iop/Iop_SubSystem.cpp
-index dd584b3..810460f 100644
+index dd584b3..b820760 100644
 --- a/Source/iop/Iop_SubSystem.cpp
 +++ b/Source/iop/Iop_SubSystem.cpp
 @@ -8,6 +8,9 @@
@@ -3744,7 +3948,7 @@ index dd584b3..810460f 100644
  using namespace Iop;
  using namespace PS2;
  
-@@ -50,7 +53,12 @@ CSubSystem::CSubSystem(bool ps2Mode)
+@@ -50,7 +53,17 @@ CSubSystem::CSubSystem(bool ps2Mode)
  		m_bios = std::make_shared<CPsxBios>(m_cpu, m_ram, PS2::IOP_BASE_RAM_SIZE);
  	}
  
@@ -3753,6 +3957,11 @@ index dd584b3..810460f 100644
 +		auto executor = std::make_unique<CGenericMipsExecutor<BlockLookupOneWay>>(m_cpu, (IOP_RAM_SIZE * 4), BLOCK_CATEGORY_PS2_IOP);
 +		//PuchiEmulator (v0.65.0): bloques del IOP y sus muestras, para el registro
 +		executor->PuchiContar(&g_puchiBloquesIop, true);
++#ifdef __EMSCRIPTEN__
++		//PuchiEmulator (v0.67.0): lotes también en el IOP, con su propio tope
++		g_puchiLotesIop.tope = 4096;
++		executor->m_puchiLotes = &g_puchiLotesIop;
++#endif
 +		m_cpu.m_executor = std::move(executor);
 +	}
  

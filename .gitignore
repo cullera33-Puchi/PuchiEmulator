@@ -75,4 +75,5 @@ juegos_locales/
 !tests/fixtures/prueba-ps2-recorte.iso
 !tests/fixtures/prueba-ps2-llamadas.iso
 !tests/fixtures/prueba-ps2-banderas.iso
+!tests/fixtures/prueba-ps2-cuelgue.iso
 __pycache__/

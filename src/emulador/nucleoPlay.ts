@@ -297,6 +297,8 @@ export class NucleoPlay implements NucleoMotor {
   private vu1IopAntes = [0, 0, 0, 0, 0, 0]
   private descargasAntes = 0
   private usLotesAntes = 0
+  private lotesIopAntes = 0
+  private usLotesIopAntes = 0
   /**
    * Copiar lo dibujado a la memoria (v0.60.0): lo que cuesta y lo que tarda cada fotograma, para apagarlo
    * si por su culpa el juego no llega a su velocidad (ver VENTANA_DIBUJADO)
@@ -433,9 +435,15 @@ export class NucleoPlay implements NucleoMotor {
     const lotes = this.m._ps2_lotes?.(0) ?? 0
     const usLotes = (this.m._ps2_lotes?.(2) ?? 0) >>> 0
     const nuevosLotes = lotes - this.lotesAntes
-    const msLotes = Math.round(((usLotes - this.usLotesAntes) >>> 0) / 1000)
+    // Lo que cuesta hacer los lotes: los del EE y, desde la v0.67.0, los del IOP
+    const usLotesIop = (this.m._ps2_lotes?.(5) ?? 0) >>> 0
+    const msLotes = Math.round((((usLotes - this.usLotesAntes) >>> 0) + ((usLotesIop - this.usLotesIopAntes) >>> 0)) / 1000)
+    const lotesIop = this.m._ps2_lotes?.(3) ?? 0
+    const nuevosLotesIop = lotesIop - this.lotesIopAntes
     this.lotesAntes = lotes
     this.usLotesAntes = usLotes
+    this.lotesIopAntes = lotesIop
+    this.usLotesIopAntes = usLotesIop
     const partes = [0, 1, 2, 3, 4, 5, 6].map((i) => (this.m._ps2_partes?.(i) ?? 0) >>> 0)
     const dPartes = partes.map((p, i) => ((p - this.partesAntes[i]) >>> 0) / 1000 / f)
     this.partesAntes = partes
@@ -480,6 +488,9 @@ export class NucleoPlay implements NucleoMotor {
       // Lotes (v0.62.0): los hechos en esta medida, los bloques que hay en lotes y lo que han costado
       lotes: nuevosLotes,
       bloquesLotes: this.m._ps2_lotes?.(1) ?? 0,
+      // Los del IOP (v0.67.0): el procesador del sonido y del disco
+      lotesIop: nuevosLotesIop,
+      bloquesLotesIop: this.m._ps2_lotes?.(4) ?? 0,
       msLotes,
       discoKb: c.discoKb,
       // Llamadas a WebGL que se ha ahorrado el filtro, por fotograma

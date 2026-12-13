@@ -6,6 +6,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { createHash } from 'node:crypto'
 import { readFileSync, statSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { inflateRawSync, zstdDecompressSync } from 'node:zlib'
 import { unzipSync, zipSync } from 'fflate'
 
 const rom = (n: string) => fileURLToPath(new URL(`../fixtures/${n}`, import.meta.url))
@@ -34,6 +35,31 @@ const CONSOLA: Record<string, string> = { 'prueba.gba': 'Game Boy Advance', 'pru
  * Lo que el WebKit de Linux de las pruebas no tiene y el Safari del iPhone sí (v0.41.0; lo comprueba la
  * prueba «capacidades del navegador», que lo deja en el informe)
  */
+/**
+ * Lee las entradas pedidas de un zip, también las comprimidas con zstd (método 93), como las del volcado de
+ * «Capturar fotograma» de Play! (v0.67.0). Recorre el directorio central (sin ZIP64: entradas de menos de 4 GB)
+ */
+function entradasZip(zip: Buffer, nombres: string[]): Record<string, Uint8Array> {
+  let fin = zip.length - 22
+  while (fin >= 0 && zip.readUInt32LE(fin) !== 0x06054b50) fin--
+  const cuantas = zip.readUInt16LE(fin + 10)
+  let p = zip.readUInt32LE(fin + 16)
+  const salida: Record<string, Uint8Array> = {}
+  for (let i = 0; i < cuantas; i++) {
+    const metodo = zip.readUInt16LE(p + 10)
+    const comprimido = zip.readUInt32LE(p + 20)
+    const largoNombre = zip.readUInt16LE(p + 28)
+    const nombre = zip.toString('utf8', p + 46, p + 46 + largoNombre)
+    const local = zip.readUInt32LE(p + 42)
+    p += 46 + largoNombre + zip.readUInt16LE(p + 30) + zip.readUInt16LE(p + 32)
+    if (!nombres.includes(nombre)) continue
+    const inicio = local + 30 + zip.readUInt16LE(local + 26) + zip.readUInt16LE(local + 28)
+    const datos = zip.subarray(inicio, inicio + comprimido)
+    salida[nombre] = metodo === 93 ? zstdDecompressSync(datos) : metodo === 8 ? inflateRawSync(datos) : datos
+  }
+  return salida
+}
+
 const SIN_WEBGL_HILO = 'La N64 dibuja con WebGL 2 en el hilo del motor, que el WebKit de Linux de las pruebas no tiene'
 const SIN_OPFS = 'Los discos de PlayStation se copian a los ficheros privados (OPFS) con acceso síncrono, que el WebKit de Linux de las pruebas no deja usar'
 
@@ -3905,6 +3931,9 @@ test('PlayStation 2: el código más usado se junta en lotes, y si el juego lo r
   expect(await tono(page)).toBe('verde')
   const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
   expect(registro).not.toContain('El emulador ha fallado')
+  // Desde la v0.67.0, el IOP también junta su código en lotes (aquí, el poco que ejecuta el disco de prueba)
+  const final = JSON.parse(await rendimiento())
+  expect(typeof final.detalle.bloquesLotesIop).toBe('number')
 })
 
 test('PlayStation 2: lo dibujado que se usa como textura con otro ancho se copia a la memoria; sin copiarlo, sale negro (v0.60.0)', async ({ page, browserName }) => {
@@ -4043,6 +4072,36 @@ test('PlayStation 2: la VU1 sin banderas vuelve a traducir con ellas cuando lleg
   expect(nombres).toContain('puchi_ee_ram')
   expect(nombres).toContain('puchi_muestras')
   await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
+  const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
+  expect(registro).not.toContain('El emulador ha fallado')
+})
+
+test('PlayStation 2: «Capturar fotograma» termina aunque el juego se haya colgado y no dibuje, con el estado de los procesadores (v0.67.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(150_000)
+  await page.goto('/')
+  await selector(page).setInputFiles(rom('prueba-ps2-cuelgue.iso'))
+  await entrar(page, 'PlayStation 2')
+  await page.getByRole('button', { name: /^prueba-ps2-cuelgue, PlayStation 2/ }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
+  // A las 300 imágenes (unos 5 s) el procesador se queda en un bucle sin dibujar, como Rogue Galaxy
+  await page.waitForTimeout(12_000)
+  await page.getByRole('button', { name: 'Menú' }).click()
+  const descarga = page.waitForEvent('download', { timeout: 30_000 })
+  await page.getByRole('button', { name: 'Capturar fotograma' }).click()
+  await page.getByRole('button', { name: 'Guardar', exact: true }).click({ timeout: 20_000 })
+  const ruta = test.info().outputPath('volcado.zip')
+  await (await descarga).saveAs(ruta)
+  // Play! comprime cada entrada con zstd (método 93), que fflate no lee: se descomprime con zlib de Node
+  const ficheros = entradasZip(readFileSync(ruta), ['puchi_ee_estado', 'puchi_iop_estado', 'puchi_iop_ram'])
+  // El estado del EE y del IOP (MIPSSTATE: nPC es lo primero) y la memoria del IOP (4 MB)
+  for (const n of ['puchi_ee_estado', 'puchi_iop_estado', 'puchi_iop_ram']) expect(Object.keys(ficheros)).toContain(n)
+  expect(ficheros.puchi_iop_ram.length).toBe(4 * 1024 * 1024)
+  const pcEe = new DataView(ficheros.puchi_ee_estado.buffer, ficheros.puchi_ee_estado.byteOffset).getUint32(0, true)
+  // El EE está en el bucle del programa del disco (entre 0x00100000 y su paquete de dibujo)
+  expect(pcEe).toBeGreaterThanOrEqual(0x00100000)
+  expect(pcEe).toBeLessThan(0x00101000)
   const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
   expect(registro).not.toContain('El emulador ha fallado')
 })
