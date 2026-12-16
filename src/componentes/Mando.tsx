@@ -21,8 +21,12 @@ interface Props {
   /** Cada toque que termina: sirve para activar el sonido en Safari */
   alToque?: () => void
   tactil?: Tactil
-  /** Mando para juegos de rol: A grande, B, el botón de menú del juego y los X e Y que sobren */
-  jrpg?: { menu: BotonMenu; extras: ('X' | 'Y')[] }
+  /**
+   * Mando para juegos de rol: A grande, B, el botón de menú del juego y los X e Y que sobren. En
+   * PlayStation con ✕ para aceptar (`grande` B, v0.74.0), ✕ grande abajo, ○ a la derecha, □ a la
+   * izquierda y △ arriba, como en el mando de la consola
+   */
+  jrpg?: { menu: BotonMenu; extras: ('X' | 'Y')[]; grande?: 'A' | 'B' }
   /** Cruceta sin diagonales */
   cuatroDirecciones?: boolean
   /** Mega Drive: A, B y C en diagonal (son la Y, la B y la A de libretro) */
@@ -46,7 +50,7 @@ interface Props {
   /** Máscara de los botones con turbo: se marcan con una «T» */
   turbo?: number
   /** Correr fijo (modo JRPG): botón debajo de la A que se activa y se desactiva con un toque */
-  correr?: { activo: boolean; boton: 'B' | 'Y'; alCambiar: () => void }
+  correr?: { activo: boolean; boton: 'A' | 'B' | 'Y'; alCambiar: () => void }
   /**
    * Nintendo 64 (v0.32.0): palanca analógica en el sitio de la cruceta, A, B y los cuatro botones C,
    * Z en el hombro izquierdo, R en el derecho y L pequeño donde va Select. La palanca da de -1 a 1.
@@ -465,7 +469,7 @@ export function Mando({ hombros, cuatro, alCambiar, alToque, tactil, jrpg, cuatr
           ))}
         </div>
       ) : jrpg ? (
-        <div className="botones-accion jrpg" {...pieza('botones')}>
+        <div className={`botones-accion jrpg ${jrpg.grande === 'B' ? 'grande-b' : ''}`} {...pieza('botones')}>
           {jrpg.extras.map((b) => (
             <span key={b} data-boton={b} className={`control ${b.toLowerCase()}`} role="button" aria-label={nombre(b)}>
               {nombre(b)}
@@ -486,11 +490,11 @@ export function Mando({ hombros, cuatro, alCambiar, alToque, tactil, jrpg, cuatr
               data-accion="correr"
               className={`control correr ${correr.activo ? 'activo' : ''}`}
               role="button"
-              aria-label={`Correr con ${correr.boton} fijo`}
+              aria-label={`Correr con ${nombre(correr.boton)} fijo`}
               aria-pressed={correr.activo}
             >
               <Footprints size={15} strokeWidth={2.2} />
-              <span>{correr.activo ? `${correr.boton} fijo` : 'Correr'}</span>
+              <span>{correr.activo ? `${nombre(correr.boton)} fijo` : 'Correr'}</span>
             </span>
           )}
         </div>

@@ -823,7 +823,7 @@ export function Juego({ id, reanudar, alSalir }: Props) {
   useEffect(() => {
     setCorriendo(false)
     sesion.current?.ponerCorrer(0)
-  }, [mando.jrpg, mando.correr])
+  }, [mando.jrpg, mando.correr, mando.aceptar])
 
   const cambiarCorrer = () => {
     const activo = !corriendo
@@ -1000,7 +1000,7 @@ export function Juego({ id, reanudar, alSalir }: Props) {
       <Mando
         hombros={hombros}
         cuatro={cuatro}
-        jrpg={mando.jrpg ? { menu: mando.menu, extras: extrasJrpg(sistema, mando.menu) } : undefined}
+        jrpg={mando.jrpg ? { menu: mando.menu, extras: extrasJrpg(sistema, mando.menu), grande: mando.aceptar } : undefined}
         cuatroDirecciones={mando.jrpg && mando.direcciones === 4}
         turbo={turbo}
         tres={SISTEMAS[sistema].tresBotones}

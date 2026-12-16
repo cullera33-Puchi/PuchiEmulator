@@ -7,9 +7,11 @@ import {
   correrDe,
   ETIQUETAS_SATURN,
   ETIQUETAS_SEIS,
+  aceptarDe,
   mandoDe,
   menusDe,
-  NOMBRE_BOTON,
+  nombreBoton,
+  otroAceptar,
   tieneControlesPropios,
   usarControlesGenerales,
   CLAVES_MANDO,
@@ -35,6 +37,8 @@ function MandoDelJuego({ id, sistema }: { id: string; sistema: Sistema }) {
   const m = mandoDe(a.mandos, id, sistema)
   const cambiar = (cambio: Partial<MandoJuego>) => cambiarMandoJuego(id, { ...m, ...cambio })
   const correr = correrDe(sistema)
+  const aceptar = aceptarDe(sistema)
+  const psx = !!SISTEMAS[sistema].psx
   return (
     <>
       <p className="cabecera-grupo">Este juego</p>
@@ -51,10 +55,25 @@ function MandoDelJuego({ id, sistema }: { id: string; sistema: Sistema }) {
               <Segmentado
                 etiqueta="Botón de menú"
                 valor={m.menu}
-                opciones={menusDe(sistema).map((b) => [b, b === 'SELECT' ? NOMBRE_BOTON[b] : (SISTEMAS[sistema].etiquetas?.[b] ?? NOMBRE_BOTON[b])])}
+                opciones={menusDe(sistema).map((b) => [b, nombreBoton(sistema, b)])}
                 alCambiar={(v) => cambiar({ menu: v })}
               />
             </div>
+            {aceptar.length > 1 && (
+              <>
+                <div className="separador" />
+                <div className="fila flex-col items-stretch gap-2 py-3">
+                  <span>Aceptar con</span>
+                  {/* Al cambiar el de aceptar, si se corría con él, se pasa a correr con el otro (el de cancelar) */}
+                  <Segmentado
+                    etiqueta="Aceptar con"
+                    valor={m.aceptar}
+                    opciones={aceptar.map((b) => [b, nombreBoton(sistema, b)])}
+                    alCambiar={(v) => cambiar({ aceptar: v, correr: m.correr === v ? otroAceptar(v) : m.correr })}
+                  />
+                </div>
+              </>
+            )}
             <div className="separador" />
             <div className="fila flex-col items-stretch gap-2 py-3">
               <span>Cruceta</span>
@@ -73,7 +92,7 @@ function MandoDelJuego({ id, sistema }: { id: string; sistema: Sistema }) {
                 <div className="separador" />
                 <div className="fila flex-col items-stretch gap-2 py-3">
                   <span>Correr con</span>
-                  <Segmentado etiqueta="Correr con" valor={m.correr} opciones={correr.map((b) => [b, NOMBRE_BOTON[b]])} alCambiar={(v) => cambiar({ correr: v })} />
+                  <Segmentado etiqueta="Correr con" valor={m.correr} opciones={correr.map((b) => [b, nombreBoton(sistema, b)])} alCambiar={(v) => cambiar({ correr: v })} />
                 </div>
               </>
             )}
@@ -94,7 +113,10 @@ function MandoDelJuego({ id, sistema }: { id: string; sistema: Sistema }) {
         </>
       )}
       <p className="pie-grupo mb-4">
-        Solo para este juego. A más grande donde descansa el pulgar, y B y el botón de menú a su alrededor. «Correr», debajo de la A, deja {correr.length > 1 ? 'el botón elegido' : 'B'} pulsado; tócalo otra vez para soltarlo. Sin diagonales, la cruceta solo da arriba, abajo, izquierda y derecha: va mejor en los juegos que se mueven por casillas.
+        {psx
+          ? 'Solo para este juego. Los cuatro botones en su sitio del mando de PlayStation, con el de aceptar más grande: ✕ en la mayoría de los juegos europeos y americanos, ○ en los japoneses y en algunos otros. «Correr» deja pulsado el botón elegido (en casi todos, el de cancelar); tócalo otra vez para soltarlo.'
+          : `Solo para este juego. A más grande donde descansa el pulgar, y B y el botón de menú a su alrededor. «Correr», debajo de la A, deja ${correr.length > 1 ? 'el botón elegido' : 'B'} pulsado; tócalo otra vez para soltarlo.`}{' '}
+        Sin diagonales, la cruceta solo da arriba, abajo, izquierda y derecha: va mejor en los juegos que se mueven por casillas.
       </p>
       {sistema === 'md' && (
         <>

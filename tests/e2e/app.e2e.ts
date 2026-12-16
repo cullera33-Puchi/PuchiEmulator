@@ -2610,6 +2610,93 @@ test('PlayStation (en pruebas): disco en BIN y CUE, botones, tarjeta de memoria,
   await expect.poll(() => tono(page), { timeout: 15_000 }).toBe('rojo')
 })
 
+test('PlayStation: mando para juegos de rol como el de la consola, ✕ grande para aceptar y correr con ○ o lo elegido (v0.74.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_OPFS)
+  test.setTimeout(90_000)
+  await page.goto('/')
+  await selector(page).setInputFiles([rom('prueba-psx.cue'), rom('prueba-psx.bin')])
+  await expect(page.getByText('Juego añadido a PlayStation')).toBeVisible({ timeout: 15_000 })
+  await entrar(page, 'PlayStation')
+  await page.getByRole('button', { name: /prueba-psx, PlayStation/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
+  await expect.poll(() => tono(page), { timeout: 15_000 }).toBe('azul')
+  const mando = page.getByTestId('mando')
+  const aceptar = page.getByRole('radiogroup', { name: 'Aceptar con' })
+  const correrCon = page.getByRole('radiogroup', { name: 'Correr con' })
+  const abrirMando = async () => {
+    await page.getByRole('button', { name: 'Menú', exact: true }).click()
+    await page.getByRole('button', { name: /^Mando/ }).click()
+  }
+  const volver = async () => {
+    await page.getByRole('button', { name: 'Volver al menú' }).click()
+    await page.getByRole('button', { name: 'Seguir jugando' }).click()
+  }
+
+  // Por defecto, ✕ para aceptar y ○ para correr, con los símbolos de la consola en las opciones
+  await abrirMando()
+  await page.getByRole('switch', { name: 'Mando para juegos de rol' }).click()
+  await expect(aceptar.getByRole('radio', { name: '✕' })).toHaveAttribute('aria-checked', 'true')
+  await expect(correrCon.getByRole('radio', { name: '○' })).toHaveAttribute('aria-checked', 'true')
+  await expect(correrCon.getByRole('radio', { name: '□' })).toBeVisible()
+  // Con ○ para aceptar, correr pasa al otro, ✕
+  await aceptar.getByRole('radio', { name: '○' }).click()
+  await expect(correrCon.getByRole('radio', { name: '✕' })).toHaveAttribute('aria-checked', 'true')
+  await volver()
+
+  type Caja = { x: number; y: number; width: number; height: number }
+  const caja = async (n: string | RegExp) => (await mando.getByRole('button', { name: n, exact: typeof n === 'string' }).boundingBox()) as Caja
+  const centro = (k: Caja) => [k.x + k.width / 2, k.y + k.height / 2]
+  // ○ grande, como hasta ahora; «Correr» deja pulsada la ✕ (en el disco de prueba, verde) y la suelta
+  expect((await caja('○')).width).toBeGreaterThan((await caja('✕')).width * 1.3)
+  const correr = mando.getByRole('button', { name: 'Correr con ✕ fijo' })
+  await correr.click()
+  await expect(correr).toHaveAttribute('aria-pressed', 'true')
+  await expect.poll(() => tono(page), { timeout: 15_000 }).toBe('verde')
+  await correr.click()
+  await expect(correr).toHaveAttribute('aria-pressed', 'false')
+
+  // Otra vez ✕ para aceptar: correr vuelve a ○
+  await abrirMando()
+  await aceptar.getByRole('radio', { name: '✕' }).click()
+  await expect(correrCon.getByRole('radio', { name: '○' })).toHaveAttribute('aria-checked', 'true')
+  await volver()
+
+  // Como el mando de la consola: △ (menú) arriba, □ a la izquierda, ○ a la derecha y ✕ abajo, la más
+  // grande; nada se pisa, en vertical y en horizontal con una mano
+  const comprobar = async (donde: string) => {
+    const [x, o, c, m, r] = [await caja('✕'), await caja('○'), await caja('□'), await caja('Menú del juego (△)'), await caja('Correr con ○ fijo')]
+    const [cx, co, cc, cm] = [centro(x), centro(o), centro(c), centro(m)]
+    expect(x.width, donde).toBeGreaterThan(o.width * 1.3)
+    expect(cm[1], donde).toBeLessThan(Math.min(co[1], cc[1]))
+    expect(cx[1], donde).toBeGreaterThan(Math.max(co[1], cc[1]))
+    expect(cc[0], donde).toBeLessThan(cx[0])
+    expect(co[0], donde).toBeGreaterThan(cx[0])
+    // Los cuatro son redondos: no se pisan si sus centros están a más de la suma de los radios
+    const redondos = [x, o, c, m]
+    for (let i = 0; i < redondos.length; i++)
+      for (let j = i + 1; j < redondos.length; j++) {
+        const [a, b] = [centro(redondos[i]), centro(redondos[j])]
+        expect(Math.hypot(a[0] - b[0], a[1] - b[1]), `${donde} ${i} ${j}`).toBeGreaterThanOrEqual((redondos[i].width + redondos[j].width) / 2 - 1)
+      }
+    // «Correr» debajo de □, sin tocar a nadie
+    for (const k of [x, o, c, m]) expect(r.x + r.width <= k.x + 1 || r.y >= k.y + k.height - 1 || k.x + k.width <= r.x + 1, donde).toBe(true)
+    const v = page.viewportSize()!
+    for (const k of [x, o, c, m, r]) expect(k.x >= 0 && k.y >= 0 && k.x + k.width <= v.width && k.y + k.height <= v.height, donde).toBe(true)
+  }
+  await comprobar('vertical')
+  // ✕ sigue respondiendo como siempre
+  await pulsar(page, '✕')
+  await expect.poll(() => tono(page)).toBe('verde')
+  await page.mouse.up()
+
+  await page.setViewportSize({ width: 844, height: 390 })
+  await abrirMando()
+  await page.getByRole('radiogroup', { name: 'Distribución del mando' }).getByRole('radio', { name: 'Una mano' }).click()
+  await volver()
+  await expect(page.getByTestId('juego')).toHaveClass(/una-mano/)
+  await comprobar('horizontal con una mano')
+})
+
 test('PlayStation 2: palancas grandes abajo, con la cruceta y los botones encima, sin pisarse, en vertical y en horizontal (v0.64.0)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
   test.setTimeout(120_000)

@@ -2,6 +2,8 @@
  * Mando para juegos de rol (JRPG), activado por juego (v0.13.0, petición del usuario: «solo para
  * JRPG, no para todos los juegos»). A grande donde descansa el pulgar, B y el botón de menú del
  * juego a su alrededor, y «correr fijo»: un toque deja pulsado B o Y (configurable) y otro lo suelta.
+ * En PlayStation (v0.74.0, petición del usuario), los cuatro botones en su sitio del mando de la consola,
+ * con el de aceptar más grande (✕ por defecto, u ○) y «correr» con ○, ✕ o □.
  */
 import { cambiarAjustes, leerAjustes, type Ajustes } from './ajustes'
 import { SISTEMAS, type Sistema } from './sistemas'
@@ -11,7 +13,9 @@ import type { PrincipalDS } from '../emulador/pantallasDS'
 import type { DisposicionPiezas, Orientacion } from './disposicionMando'
 
 export type BotonMenu = 'X' | 'Y' | 'START' | 'SELECT'
-export type BotonCorrer = 'B' | 'Y'
+export type BotonCorrer = 'A' | 'B' | 'Y'
+/** El botón grande, el de aceptar: A en todas las consolas; en PlayStation, ✕ (B) u ○ (A) */
+export type BotonAceptar = 'A' | 'B'
 
 export interface MandoJuego {
   jrpg: boolean
@@ -19,6 +23,11 @@ export interface MandoJuego {
   menu: BotonMenu
   /** El botón que se mantiene pulsado para correr */
   correr: BotonCorrer
+  /**
+   * PlayStation (v0.74.0): el botón de aceptar, el grande. ✕ en la mayoría de los juegos europeos y
+   * americanos; ○ en los japoneses y en algunos otros. En las demás consolas, siempre A.
+   */
+  aceptar: BotonAceptar
   /** Cruceta con diagonales (8) o sin ellas (4), para los juegos que se mueven por casillas */
   direcciones: 8 | 4
   /** PlayStation (v0.38.0): las dos palancas analógicas del DualShock en la pantalla */
@@ -120,7 +129,12 @@ export function usarControlesGenerales(juegoId: string, claves: readonly ClaveCo
   cambiarAjustes({ mandos: { ...mandos, [juegoId]: propio } })
 }
 
-export const NOMBRE_BOTON: Record<BotonMenu | BotonCorrer, string> = { X: 'X', Y: 'Y', START: 'Start', SELECT: 'Select', B: 'B' }
+export const NOMBRE_BOTON: Record<BotonMenu | BotonCorrer, string> = { X: 'X', Y: 'Y', START: 'Start', SELECT: 'Select', A: 'A', B: 'B' }
+
+/** Lo que pone en un botón de esa consola: su símbolo o letra (○, ✕, △ y □ en PlayStation) o el de libretro. */
+export function nombreBoton(sistema: Sistema, b: BotonMenu | BotonCorrer): string {
+  return b === 'SELECT' || b === 'START' ? NOMBRE_BOTON[b] : (SISTEMAS[sistema].etiquetas?.[b] ?? NOMBRE_BOTON[b])
+}
 
 /** Botones que pueden hacer de menú en cada consola. */
 export function menusDe(sistema: Sistema): BotonMenu[] {
@@ -129,13 +143,24 @@ export function menusDe(sistema: Sistema): BotonMenu[] {
   return info.sinSelect ? todos.filter((b) => b !== 'SELECT') : todos
 }
 
-/** Botones con los que se puede correr: Y solo si la consola lo tiene. */
+/** Botones con los que se puede correr: Y solo si la consola lo tiene; en PlayStation, ○, ✕ o □. */
 export function correrDe(sistema: Sistema): BotonCorrer[] {
+  if (SISTEMAS[sistema].psx) return ['A', 'B', 'Y']
   return SISTEMAS[sistema].cuatroBotones ? ['B', 'Y'] : ['B']
 }
 
+/** Botones que pueden ir grandes, como el de aceptar: solo PlayStation elige entre ✕ y ○. */
+export function aceptarDe(sistema: Sistema): BotonAceptar[] {
+  return SISTEMAS[sistema].psx ? ['B', 'A'] : ['A']
+}
+
+/** El otro de ✕ y ○: con ✕ para aceptar, se corre con ○ (el de cancelar), y al revés. */
+export const otroAceptar = (b: BotonAceptar): BotonAceptar => (b === 'A' ? 'B' : 'A')
+
 export function mandoPorDefecto(sistema: Sistema): MandoJuego {
-  return { jrpg: false, menu: SISTEMAS[sistema].cuatroBotones ? 'X' : 'START', correr: 'B', direcciones: 8, palancas: false, seis: false }
+  // PlayStation (v0.74.0): ✕ para aceptar y ○ para correr, como en la mayoría de los juegos europeos
+  const aceptar: BotonAceptar = SISTEMAS[sistema].psx ? 'B' : 'A'
+  return { jrpg: false, menu: SISTEMAS[sistema].cuatroBotones ? 'X' : 'START', correr: otroAceptar(aceptar), aceptar, direcciones: 8, palancas: false, seis: false }
 }
 
 /** El mando de un juego, con lo que no valga para su consola cambiado por lo de por defecto. */
@@ -147,11 +172,24 @@ export function mandoDe(mandos: Ajustes['mandos'], juegoId: string, sistema: Sis
     // ahora, Saturn)
     jrpg: SISTEMAS[sistema].n64 || SISTEMAS[sistema].neogeo || SISTEMAS[sistema].saturn || SISTEMAS[sistema].ps2 ? false : (guardado.jrpg ?? base.jrpg),
     menu: guardado.menu && menusDe(sistema).includes(guardado.menu) ? guardado.menu : base.menu,
-    correr: guardado.correr && correrDe(sistema).includes(guardado.correr) ? guardado.correr : base.correr,
+    correr: correrGuardado(guardado, sistema) ?? base.correr,
+    aceptar: guardado.aceptar && aceptarDe(sistema).includes(guardado.aceptar) ? guardado.aceptar : base.aceptar,
     direcciones: guardado.direcciones === 4 ? 4 : 8,
     palancas: (!!SISTEMAS[sistema].psx && !!guardado.palancas) || !!SISTEMAS[sistema].ps2,
     seis: sistema === 'md' && !!guardado.seis,
   }
+}
+
+/**
+ * El botón de correr guardado, si vale para la consola. En PlayStation, lo guardado antes de la v0.74.0
+ * (sin `aceptar`) era con ○ grande y «correr» con ✕ (B) por defecto: ese B pasa al de ahora, ○, que es el
+ * de cancelar con ✕ grande. □ (Y), si se eligió, se respeta.
+ */
+function correrGuardado(guardado: Partial<MandoJuego>, sistema: Sistema): BotonCorrer | undefined {
+  const c = guardado.correr
+  if (!c || !correrDe(sistema).includes(c)) return undefined
+  if (SISTEMAS[sistema].psx && !guardado.aceptar && c === 'B') return undefined
+  return c
 }
 
 /** X e Y que siguen a la vista en el modo JRPG (los que no hacen de menú), más pequeños. */

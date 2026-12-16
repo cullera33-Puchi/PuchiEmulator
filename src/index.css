@@ -620,6 +620,8 @@
   width: 46%;
   height: 21%;
   display: flex;
+  align-items: center;
+  justify-content: center;
   gap: 4px;
   font-size: calc(12px * min(var(--escala), 1.15));
   letter-spacing: 0.02em;
@@ -628,6 +630,35 @@
   background: var(--ab-pulsado, rgb(255 255 255 / 0.34));
   color: var(--ab-texto, #fff);
   box-shadow: inset 0 0 0 2px currentColor;
+}
+/* PlayStation con ✕ para aceptar (v0.74.0): los cuatro en su sitio del mando de la consola, △ arriba,
+   □ a la izquierda, ○ a la derecha y ✕ abajo, la más grande; «Correr», abajo a la izquierda. Con ○
+   para aceptar se queda la disposición de arriba, que ya los tiene en su sitio con ○ grande. */
+.botones-accion.jrpg.grande-b .b {
+  width: 44%;
+  height: 44%;
+  left: 39%;
+  bottom: 2%;
+  font-size: calc(28px * var(--escala));
+}
+.botones-accion.jrpg.grande-b .a {
+  width: 30%;
+  height: 30%;
+  top: 28%;
+  font-size: calc(18px * var(--escala));
+}
+.botones-accion.jrpg.grande-b .y {
+  top: 29%;
+}
+.botones-accion.jrpg.grande-b .correr {
+  left: 0;
+  right: auto;
+  width: 37%;
+  height: 19%;
+  font-size: calc(11px * min(var(--escala), 1.15));
+}
+.botones-accion.jrpg.grande-b .correr svg {
+  display: none;
 }
 
 /* Mega Drive (v0.24.0): A, B y C en diagonal, subiendo hacia la derecha */

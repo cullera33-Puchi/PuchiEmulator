@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.74.0",
+    "fecha": "16/12/2026",
+    "cambios": [
+      "PlayStation: el mando para juegos de rol se parece al de la consola, con los cuatro botones en su sitio y ✕ grande para aceptar.",
+      "PlayStation: «Correr» deja pulsado ○ por defecto; se puede cambiar a ✕ o □ en Menú, Mando.",
+      "Para los juegos que aceptan con ○ (los japoneses y algunos otros), «Aceptar con» lo cambia en ese juego y «Correr» pasa a ✕ solo.",
+      "Los juegos de PlayStation que ya usaban este mando pasan a la disposición nueva."
+    ]
+  },
+  {
     "version": "0.73.0",
     "fecha": "13/12/2026",
     "cambios": [

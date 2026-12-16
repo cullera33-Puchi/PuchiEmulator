@@ -1,5 +1,16 @@
 # Cambios
 
+## 0.74.0 (16/12/2026)
+
+Petición del usuario, jugando a Xenogears con el mando para juegos de rol a una mano: en PlayStation se acepta con ✕ y se corre con ○, y el mando estaba pensado para los de Nintendo (A grande y correr con B, que en PlayStation es ✕).
+
+- Mando para juegos de rol en PlayStation como el de la consola: los cuatro botones en su sitio (△ arriba, □ a la izquierda, ○ a la derecha y ✕ abajo), con el de aceptar más grande. Por defecto, ✕ grande y «Correr» con ○ (clase `grande-b`); «Correr» pasa abajo a la izquierda, sin icono.
+- «Aceptar con» por juego en PlayStation (`aceptar` en el mando del juego, `aceptarDe`): ✕, lo normal en los juegos europeos y americanos, u ○, el de los japoneses y algunos otros, que deja la disposición de antes con ○ grande. Al cambiarlo, «Correr» pasa al otro si coincidían (`otroAceptar`).
+- «Correr con» en PlayStation admite ○, ✕ o □ (`correrDe`). Los nombres salen con los símbolos de la consola en el menú, en el botón y en su etiqueta («Correr con ○ fijo»; `nombreBoton`).
+- Los juegos de PlayStation que ya tenían el mando para juegos de rol pasan a ✕ grande y correr con ○: lo guardado antes era correr con ✕ (la B de la app) sin elegir el de aceptar, y se lee como lo nuevo; correr con □ se respeta (`correrGuardado`). En el resto de consolas no cambia nada.
+- Texto de «Correr» centrado en su botón.
+- Pruebas: valores por defecto, lo guardado de antes y los nombres en `mandoJuego.test.ts`; en el navegador, los dos modos de aceptar, el cambio automático de «Correr», los botones en su sitio sin pisarse en vertical y en horizontal con una mano, y ✕ y «Correr» llegando al juego.
+
 ## 0.73.0 (13/12/2026)
 
 Registro del usuario con la v0.72.0: con cualquiera de los dos interruptores en pruebas encendido, Manhunt 2 cierra la app («con el del IOP ha durado un poco más»). Pide el sonido con el tono normal cuando el juego va lento y «rascar hasta el último fotograma».

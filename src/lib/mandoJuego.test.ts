@@ -10,8 +10,11 @@ import {
   cambiarMandoJuego,
   claveImagen,
   controlesDe,
+  aceptarDe,
+  bitCorrer,
   correrDe,
   extrasJrpg,
+  nombreBoton,
   mandoDe,
   mascaraConCorrer,
   menusDe,
@@ -22,7 +25,7 @@ import {
 
 describe('mando para JRPG', () => {
   it('menú por defecto: X en Super Nintendo y DS, Start en GBA y Game Boy', () => {
-    expect(mandoDe({}, 'j', 'snes')).toEqual({ jrpg: false, menu: 'X', correr: 'B', direcciones: 8, palancas: false, seis: false })
+    expect(mandoDe({}, 'j', 'snes')).toEqual({ jrpg: false, menu: 'X', correr: 'B', aceptar: 'A', direcciones: 8, palancas: false, seis: false })
     expect(mandoDe({}, 'j', 'nds').menu).toBe('X')
     expect(mandoDe({}, 'j', 'gba').menu).toBe('START')
     expect(mandoDe({}, 'j', 'gb').menu).toBe('START')
@@ -36,12 +39,39 @@ describe('mando para JRPG', () => {
   })
 
   it('lo guardado manda, salvo lo que no existe en esa consola', () => {
-    expect(mandoDe({ j: { jrpg: true, menu: 'Y', correr: 'Y' } }, 'j', 'snes')).toEqual({ jrpg: true, menu: 'Y', correr: 'Y', direcciones: 8, palancas: false, seis: false })
-    expect(mandoDe({ j: { jrpg: true, menu: 'X', correr: 'Y', direcciones: 4 } }, 'j', 'gba')).toEqual({ jrpg: true, menu: 'START', correr: 'B', direcciones: 4, palancas: false, seis: false })
+    expect(mandoDe({ j: { jrpg: true, menu: 'Y', correr: 'Y' } }, 'j', 'snes')).toEqual({ jrpg: true, menu: 'Y', correr: 'Y', aceptar: 'A', direcciones: 8, palancas: false, seis: false })
+    expect(mandoDe({ j: { jrpg: true, menu: 'X', correr: 'Y', direcciones: 4 } }, 'j', 'gba')).toEqual({ jrpg: true, menu: 'START', correr: 'B', aceptar: 'A', direcciones: 4, palancas: false, seis: false })
+    // Aceptar con ○ y correr con ○ solo en PlayStation (v0.74.0)
+    expect(mandoDe({ j: { jrpg: true, aceptar: 'B', correr: 'A' } }, 'j', 'snes')).toMatchObject({ aceptar: 'A', correr: 'B' })
     // Palancas analógicas solo en PlayStation (v0.38.0)
     expect(mandoDe({ j: { palancas: true } }, 'j', 'psx').palancas).toBe(true)
     expect(mandoDe({ j: { palancas: true } }, 'j', 'snes').palancas).toBe(false)
     expect(mandoDe({ otro: { jrpg: true } }, 'j', 'gba').jrpg).toBe(false)
+  })
+
+  it('PlayStation (v0.74.0): ✕ para aceptar y ○ para correr por defecto, con ○ o □ a elegir', () => {
+    expect(mandoDe({}, 'j', 'psx')).toEqual({ jrpg: false, menu: 'X', correr: 'A', aceptar: 'B', direcciones: 8, palancas: false, seis: false })
+    expect(aceptarDe('psx')).toEqual(['B', 'A'])
+    expect(aceptarDe('snes')).toEqual(['A'])
+    expect(correrDe('psx')).toEqual(['A', 'B', 'Y'])
+    // Lo elegido manda
+    expect(mandoDe({ j: { jrpg: true, aceptar: 'A', correr: 'B' } }, 'j', 'psx')).toMatchObject({ aceptar: 'A', correr: 'B' })
+    expect(mandoDe({ j: { jrpg: true, aceptar: 'B', correr: 'Y' } }, 'j', 'psx')).toMatchObject({ aceptar: 'B', correr: 'Y' })
+    // Los símbolos de la consola en las opciones
+    expect(['A', 'B', 'X', 'Y', 'START', 'SELECT'].map((b) => nombreBoton('psx', b as 'A'))).toEqual(['○', '✕', '△', '□', 'Start', 'Select'])
+    expect(nombreBoton('snes', 'Y')).toBe('Y')
+    // Correr con ○ deja pulsado el círculo (la A de libretro)
+    expect(bitCorrer('A')).toBe(bit('A'))
+  })
+
+  it('PlayStation: lo guardado antes de la v0.74.0 (○ grande y correr con ✕ por defecto) pasa a ✕ grande y correr con ○', () => {
+    // Como el Xenogears del usuario: el modo de rol puesto, sin tocar «Correr con»
+    const antes = { jrpg: true, menu: 'X' as const, correr: 'B' as const, direcciones: 8 as const, palancas: false, seis: false }
+    expect(mandoDe({ j: antes }, 'j', 'psx')).toMatchObject({ jrpg: true, menu: 'X', aceptar: 'B', correr: 'A' })
+    // □ elegido a mano se respeta
+    expect(mandoDe({ j: { ...antes, correr: 'Y' } }, 'j', 'psx')).toMatchObject({ aceptar: 'B', correr: 'Y' })
+    // Y en Super Nintendo nada cambia
+    expect(mandoDe({ j: antes }, 'j', 'snes')).toMatchObject({ aceptar: 'A', correr: 'B' })
   })
 
   it('X e Y que no hacen de menú siguen a la vista', () => {
