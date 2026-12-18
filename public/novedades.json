@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.75.1",
+    "fecha": "18/12/2026",
+    "cambios": [
+      "Los botones en vertical vuelven a su sitio en todas las consolas: la cruceta a la izquierda y los botones a la derecha, sin pisarse.",
+      "La causa era una medida de la pantalla tomada a medio giro que la app recordaba. Ya no se guarda y la antigua se borra sola."
+    ]
+  },
+  {
     "version": "0.75.0",
     "fecha": "18/12/2026",
     "cambios": [

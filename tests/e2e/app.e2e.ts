@@ -244,6 +244,27 @@ test('en vertical, los controles quedan debajo de la pantalla', async ({ page })
   expect(cruceta.y).toBeGreaterThan(pantalla.y + pantalla.height)
 })
 
+test('en vertical, una zona segura de horizontal recordada por error no encoge el mando (v0.75.1)', async ({ page }) => {
+  // Lo que quedó guardado en el iPhone del usuario: 62 puntos a cada lado en vertical, de una medida a medio giro
+  await page.addInitScript(() =>
+    localStorage.setItem('puchiemulator-zona-segura', JSON.stringify({ vertical: { arriba: 59, abajo: 34, izquierda: 62, derecha: 62 } })),
+  )
+  await page.goto('/')
+  await anadir(page, 'prueba.gba')
+  await page.getByRole('button', { name: /prueba.*Game Boy Advance/i }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden()
+  const ancho = page.viewportSize()!.width
+  const mando = page.getByTestId('mando')
+  const cruceta = (await mando.getByLabel('Cruceta').boundingBox())!
+  const a = (await mando.getByRole('button', { name: 'A', exact: true }).boundingBox())!
+  expect(cruceta.x).toBeLessThan(30)
+  expect(a.x + a.width).toBeGreaterThan(ancho - 40)
+  expect(cruceta.x + cruceta.width).toBeLessThan(a.x)
+  const guardado = await page.evaluate(() => JSON.parse(localStorage.getItem('puchiemulator-zona-segura')!))
+  expect(guardado.vertical.izquierda).toBe(0)
+  expect(guardado.vertical.derecha).toBe(0)
+})
+
 test('la partida guardada dentro del juego se conserva en el iPhone al cerrar la app', async ({ page }) => {
   await page.goto('/')
   await anadir(page, 'prueba.gba')

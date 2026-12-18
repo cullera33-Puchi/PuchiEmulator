@@ -1,5 +1,10 @@
 # Cambios
 
+## 0.75.1 (18/12/2026)
+
+- Mando en vertical encogido hacia el centro en todas las consolas, con A, B y C encima de la cruceta (captura del usuario con el Mega CD). Causa: `zonaSegura.ts` recuerda la mayor zona segura de cada orientación, y una medida tomada a medio giro (la ventana ya en vertical e iOS aún con la zona de horizontal) dejó 62 puntos a cada lado en vertical para siempre. Ahora una medida que no encaja con la orientación (lados en vertical, arriba en horizontal) no se recuerda (`encaja`) y lo ya guardado se limpia al leerlo (`sanear`, `leerRecordadas`); el usuario no tiene que hacer nada.
+- Pruebas: unitarias de `zonaSegura` y una de navegador con el valor que quedó guardado en el iPhone del usuario.
+
 ## 0.75.0 (18/12/2026)
 
 Petición del usuario: el Mega CD (Sega CD), para jugar a Flashback, que tiene en la versión de Estados Unidos. Sus decisiones: el Mega CD en su propia tarjeta junto a la Mega Drive, la BIOS del usuario por región en Ajustes, y discos en CUE con sus BIN y en CHD. Aún no tiene BIOS: las pruebas usan una propia.

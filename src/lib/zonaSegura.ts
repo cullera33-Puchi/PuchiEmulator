@@ -8,8 +8,8 @@
  */
 import { registrar } from './registro'
 
-type Orientacion = 'vertical' | 'horizontal'
-interface Medida {
+export type Orientacion = 'vertical' | 'horizontal'
+export interface Medida {
   arriba: number
   abajo: number
   izquierda: number
@@ -19,10 +19,37 @@ interface Medida {
 const CLAVE = 'puchiemulator-zona-segura'
 const CERO: Medida = { arriba: 0, abajo: 0, izquierda: 0, derecha: 0 }
 
+/**
+ * Lo que no puede existir en esa orientación (v0.75.1): en vertical, el iPhone no tiene zona segura a
+ * los lados; en horizontal, no la tiene arriba. Una medida tomada a medio giro (la ventana ya en
+ * vertical e iOS aún con la zona de horizontal) dejaba recordados 62 puntos a cada lado en vertical, y
+ * como se recuerda la mayor, el mando de todas las consolas quedaba encogido hacia el centro para
+ * siempre (captura del usuario con el Mega CD). Esos lados se quitan de lo recordado.
+ */
+export function sanear(o: Orientacion, m: Medida): Medida {
+  return o === 'vertical' ? { ...m, izquierda: 0, derecha: 0 } : { ...m, arriba: 0 }
+}
+
+/** Una medida que no encaja con la orientación es de otra (a medio giro): no se recuerda */
+export function encaja(o: Orientacion, m: Medida): boolean {
+  return o === 'vertical' ? m.izquierda === 0 && m.derecha === 0 : m.arriba === 0
+}
+
+export function leerRecordadas(texto: string | null): Record<Orientacion, Medida> {
+  try {
+    const v = JSON.parse(texto ?? '{}') as Partial<Record<Orientacion, Medida>>
+    return {
+      vertical: sanear('vertical', { ...CERO, ...v.vertical }),
+      horizontal: sanear('horizontal', { ...CERO, ...v.horizontal }),
+    }
+  } catch {
+    return { vertical: { ...CERO }, horizontal: { ...CERO } }
+  }
+}
+
 function leer(): Record<Orientacion, Medida> {
   try {
-    const v = JSON.parse(localStorage.getItem(CLAVE) ?? '{}') as Partial<Record<Orientacion, Medida>>
-    return { vertical: { ...CERO, ...v.vertical }, horizontal: { ...CERO, ...v.horizontal } }
+    return leerRecordadas(localStorage.getItem(CLAVE))
   } catch {
     return { vertical: { ...CERO }, horizontal: { ...CERO } }
   }
@@ -129,7 +156,8 @@ function actualizar(): void {
   const o = orientacion()
   const todas = leer()
   const medida = medirAhora()
-  const recordada = combinar(todas[o], medida)
+  // A medio giro iOS puede dar la zona de la otra orientación: esa medida no se recuerda (v0.75.1)
+  const recordada = encaja(o, medida) ? combinar(todas[o], medida) : todas[o]
   todas[o] = recordada
   try {
     localStorage.setItem(CLAVE, JSON.stringify(todas))
