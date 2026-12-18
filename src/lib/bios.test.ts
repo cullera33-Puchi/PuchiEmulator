@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { nombreBiosPsx, problemaBiosNeoGeo, problemaBiosPsx, TAM_BIOS_PSX, TAM_BIOS_SATURN, validarBiosSaturn } from './bios'
+import { readFileSync } from 'node:fs'
+import { esBiosMcd, NOMBRE_BIOS_MCD, nombreBiosPsx, problemaBiosNeoGeo, problemaBiosPsx, TAM_BIOS_MCD, TAM_BIOS_PSX, TAM_BIOS_SATURN, validarBiosMcd, validarBiosSaturn } from './bios'
+import { faltaBiosMcd } from './megacd'
 import { zipSync } from 'fflate'
 import { aNeoGeo } from '../emulador/nucleo'
 import { bit } from '../emulador/botones'
@@ -50,5 +52,33 @@ describe('BIOS de Saturn (v0.54.0)', () => {
     expect(validarBiosSaturn(new Uint8Array(1000))).toMatch(/512 KB/)
     expect(validarBiosSaturn(new Uint8Array(TAM_BIOS_SATURN))).toMatch(/No parece/)
     expect(validarBiosSaturn(zipSync({ 'otra.bin': new Uint8Array(10) }))).toMatch(/no lleva/)
+  })
+})
+
+describe('BIOS del Mega CD (v0.75.0)', () => {
+  const propia = () => new Uint8Array(readFileSync(new URL('../../tests/fixtures/prueba-mcd-bios.bin', import.meta.url)))
+  it('reconoce la de prueba (128 KB, «SEGA» y «BR») y vale suelta o en un ZIP', () => {
+    expect(esBiosMcd(propia())).toBe(true)
+    expect(validarBiosMcd(propia())).toEqual(propia())
+    expect(validarBiosMcd(zipSync({ 'bios_CD_U.bin': propia(), 'LEEME.txt': new TextEncoder().encode('hola') }))).toEqual(propia())
+  })
+  it('no vale otro tamaño, un fichero sin cabecera de Mega Drive ni un ZIP sin ella', () => {
+    expect(validarBiosMcd(new Uint8Array(1000))).toMatch(/128 KB/)
+    expect(validarBiosMcd(new Uint8Array(TAM_BIOS_MCD))).toMatch(/No parece/)
+    expect(validarBiosMcd(zipSync({ 'otra.bin': new Uint8Array(10) }))).toMatch(/no lleva/)
+    // Un cartucho de Mega Drive de 128 KB no es la BIOS: le falta el tipo de ROM de arranque
+    const cartucho = propia()
+    cartucho.set(new TextEncoder().encode('GM'), 0x180)
+    expect(esBiosMcd(cartucho)).toBe(false)
+  })
+  it('se deja en /sistema con el nombre de su región, el que busca el núcleo', () => {
+    expect(NOMBRE_BIOS_MCD).toEqual({ U: 'bios_CD_U.bin', E: 'bios_CD_E.bin', J: 'bios_CD_J.bin' })
+  })
+  it('un disco con región necesita la BIOS de esa región; sin región, cualquiera', () => {
+    expect(faltaBiosMcd('U', ['U', 'E'])).toBeNull()
+    expect(faltaBiosMcd('U', ['E', 'J'])).toMatch(/de Estados Unidos y necesita la BIOS del Mega CD de esa región/)
+    expect(faltaBiosMcd('E', [])).toMatch(/de Europa/)
+    expect(faltaBiosMcd(undefined, ['J'])).toBeNull()
+    expect(faltaBiosMcd(undefined, [])).toMatch(/Falta la BIOS del Mega CD/)
   })
 })

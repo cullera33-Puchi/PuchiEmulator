@@ -1,0 +1,129 @@
+diff --git a/libretro/libretro.c b/libretro/libretro.c
+index 91efcf2..03b2134 100644
+--- a/libretro/libretro.c
++++ b/libretro/libretro.c
+@@ -1055,6 +1055,14 @@ static void bram_load(void)
+           return;
+     }
+ 
++    /* PuchiEmulator (nucleos/genesis_mcd.patch): sin ficheros. La app da la partida con la memoria de
++     * partida de libretro (puchi_dar) después de cargar el juego */
++    if (fp != NULL)
++    {
++      filestream_close(fp);
++      fp = NULL;
++    }
++
+     if (fp != NULL)
+     {
+       filestream_read(fp, scd.bram, 0x2000);
+@@ -1090,6 +1098,12 @@ static void bram_load(void)
+     if (scd.cartridge.id)
+     {
+       fp = filestream_open(CART_BRAM, RETRO_VFS_FILE_ACCESS_READ, RETRO_VFS_FILE_ACCESS_HINT_NONE);
++      /* PuchiEmulator: sin ficheros, como la memoria interna */
++      if (fp != NULL)
++      {
++        filestream_close(fp);
++        fp = NULL;
++      }
+       if (fp != NULL)
+       {
+         int filesize = scd.cartridge.mask + 1;
+@@ -3714,7 +3728,8 @@ void retro_unload_game(void)
+       }
+    }
+ 
+-   if (system_hw == SYSTEM_MCD)
++   /* PuchiEmulator: la partida la guarda la app, no en ficheros */
++   if (0 && system_hw == SYSTEM_MCD)
+       bram_save();
+ 
+    audio_shutdown();
+@@ -3731,11 +3746,65 @@ void retro_unload_game(void)
+ 
+ unsigned retro_get_region(void) { return vdp_pal ? RETRO_REGION_PAL : RETRO_REGION_NTSC; }
+ 
++/* PuchiEmulator (nucleos/genesis_mcd.patch): la partida del Mega CD para la app (RETRO_MEMORY_SAVE_RAM).
++ * La memoria interna (8 KB) y la del cartucho de memoria (scd.cartridge.mask + 1) están en dos sitios:
++ * se dan juntas en una copia, y lo que la app escriba en ella pasa al núcleo antes del siguiente fotograma.
++ * El núcleo solo las escribía en ficheros al cerrar el juego; así la app las guarda en cuanto cambian */
++#define PUCHI_MAX (0x2000 + 0x80000)
++static uint8 puchi_partida[PUCHI_MAX];
++static uint8 puchi_dada[PUCHI_MAX];
++static size_t puchi_tam = 0;
++static int puchi_pendiente = 0;
++
++static int puchi_es_cd(void)
++{
++   return (system_hw == SYSTEM_MCD) && !scd.cartridge.boot;
++}
++
++static size_t puchi_cartucho(void)
++{
++   size_t tam;
++   if (!scd.cartridge.id || scd.cartridge.id > 6)
++      return 0;
++   tam = (size_t)scd.cartridge.mask + 1;
++   return tam <= PUCHI_MAX - 0x2000 ? tam : 0;
++}
++
++/* Lo que la app escribió en la copia, al núcleo */
++static void puchi_recoger(void)
++{
++   if (!puchi_pendiente)
++      return;
++   puchi_pendiente = 0;
++   if (!puchi_tam || !memcmp(puchi_partida, puchi_dada, puchi_tam))
++      return;
++   memcpy(scd.bram, puchi_partida, 0x2000);
++   if (puchi_tam > 0x2000)
++      memcpy(scd.cartridge.area, puchi_partida + 0x2000, puchi_tam - 0x2000);
++   memcpy(puchi_dada, puchi_partida, puchi_tam);
++}
++
++static void *puchi_dar(void)
++{
++   size_t cartucho;
++   puchi_recoger();
++   cartucho = puchi_cartucho();
++   puchi_tam = 0x2000 + cartucho;
++   memcpy(puchi_partida, scd.bram, 0x2000);
++   if (cartucho)
++      memcpy(puchi_partida + 0x2000, scd.cartridge.area, cartucho);
++   memcpy(puchi_dada, puchi_partida, puchi_tam);
++   puchi_pendiente = 1;
++   return puchi_partida;
++}
++
+ void *retro_get_memory_data(unsigned id)
+ {
+    switch (id)
+    {
+       case RETRO_MEMORY_SAVE_RAM:
++         if (puchi_es_cd())
++            return puchi_dar();
+          return sram.on ? sram.sram : NULL;
+       case RETRO_MEMORY_SYSTEM_RAM:
+          return work_ram;
+@@ -3752,6 +3821,10 @@ size_t retro_get_memory_size(unsigned id)
+    {
+       case RETRO_MEMORY_SAVE_RAM:
+       {
++         /* PuchiEmulator: la partida del Mega CD, memoria interna y cartucho de memoria */
++         if (puchi_es_cd())
++            return 0x2000 + puchi_cartucho();
++
+          /* return 0 if SRAM is disabled */
+          if (!sram.on)
+             return 0;
+@@ -3871,6 +3944,9 @@ void retro_run(void)
+ 
+    is_running = true;
+ 
++   /* PuchiEmulator: la partida que haya escrito la app */
++   puchi_recoger();
++
+ #ifdef HAVE_OVERCLOCK
+   /* update overclock delay */
+   if (overclock_delay && --overclock_delay == 0)

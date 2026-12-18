@@ -113,7 +113,7 @@ async function pulsar(page: Page, etiqueta: string, ms = 300) {
 test('inicio sin juegos, añadir un juego de GBA y jugar con los botones', async ({ page }) => {
   await page.goto('/')
   await expect(page.getByText(/Añade tus juegos con/)).toBeVisible()
-  await expect(page.getByTestId('consolas').getByRole('button', { name: /sin juegos/ })).toHaveCount(12)
+  await expect(page.getByTestId('consolas').getByRole('button', { name: /sin juegos/ })).toHaveCount(13)
 
   await anadir(page, 'prueba.gba')
   await expect(page.getByRole('button', { name: /prueba.*Game Boy Advance/i })).toBeVisible()
@@ -200,7 +200,7 @@ test('un fichero que no es un juego se rechaza', async ({ page }) => {
   await page.goto('/')
   await selector(page).setInputFiles({ name: 'notas.txt', mimeType: 'text/plain', buffer: Buffer.from('hola') })
   await expect(page.getByText(/no es un juego/)).toBeVisible()
-  await expect(page.getByTestId('consolas').getByRole('button', { name: /sin juegos/ })).toHaveCount(12)
+  await expect(page.getByTestId('consolas').getByRole('button', { name: /sin juegos/ })).toHaveCount(13)
 })
 
 test.describe('en horizontal', () => {
@@ -315,7 +315,7 @@ test('comprobación en el iPhone: marcar, recordar y enviar con el registro (v0.
   // Se recuerda al volver a abrir la app
   await page.reload()
   await page.getByRole('button', { name: 'Ajustes', exact: true }).click()
-  await expect(page.getByRole('button', { name: /^Comprobación en el iPhone/ })).toContainText('2 de 28')
+  await expect(page.getByRole('button', { name: /^Comprobación en el iPhone/ })).toContainText('2 de 29')
   await page.getByRole('button', { name: /^Comprobación en el iPhone/ }).click()
   await expect(page.getByRole('radiogroup', { name: /^Abre un juego donde lo dejaste/ }).getByRole('radio', { name: 'Bien' })).toHaveAttribute('aria-checked', 'true')
   await expect(page.getByRole('textbox', { name: 'Notas de la comprobación' })).toHaveValue('Se para a los 3 segundos')
@@ -907,8 +907,8 @@ test('Game Boy y Game Boy Color comparten consola y biblioteca, GBA va aparte, y
   ])
   await expect(page.getByText('2 juegos añadidos')).toBeVisible()
   const consolas = page.getByTestId('consolas')
-  await expect(consolas.getByRole('button')).toHaveCount(13) // su tarjeta con el botón de opciones y las once vacías juntas (v0.26.0; la N64, desde la v0.32.0; la PlayStation, desde la v0.37.0; la Neo Geo, desde la v0.53.0; la Saturn, desde la v0.54.0; la PlayStation 2, desde la v0.59.0)
-  await expect(page.getByTestId('sin-juegos').getByRole('button')).toHaveCount(11)
+  await expect(consolas.getByRole('button')).toHaveCount(14) // su tarjeta con el botón de opciones y las doce vacías juntas (v0.26.0; la N64, desde la v0.32.0; la PlayStation, desde la v0.37.0; la Neo Geo, desde la v0.53.0; la Saturn, desde la v0.54.0; la PlayStation 2, desde la v0.59.0; el Mega CD, desde la v0.75.0)
+  await expect(page.getByTestId('sin-juegos').getByRole('button')).toHaveCount(12)
   await expect(consolas.getByRole('button', { name: 'Game Boy y Game Boy Color, 2 juegos', exact: true })).toBeVisible()
 
   await entrar(page, 'Game Boy y Game Boy Color')
@@ -2980,6 +2980,79 @@ test('Saturn (en pruebas): disco en BIN y CUE, seis botones, L y R, partida, est
   await selector(page).setInputFiles(rom('prueba-saturn.chd'))
   await expect(page.getByText('Juego añadido', { exact: true })).toBeVisible({ timeout: 15_000 })
   await expect(page.getByRole('button', { name: /prueba-saturn, Saturn/ })).toHaveCount(2)
+})
+
+test('Mega CD (en pruebas): BIOS por región, disco en CUE con sus BIN, partida, estados y CHD desde su biblioteca (v0.75.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_OPFS)
+  await page.goto('/')
+  // La BIOS de prueba propia (sin código de Sega) en la fila de Estados Unidos
+  await page.getByRole('button', { name: 'Ajustes' }).click()
+  await page.getByRole('button', { name: /^BIOS/ }).click()
+  await expect(page.getByTestId('bios-mcd-U')).toContainText('Añadir')
+  const elegir = async (region: string, fichero: { name: string; mimeType: string; buffer: Buffer }) => {
+    const [fc] = await Promise.all([page.waitForEvent('filechooser'), page.getByTestId(`bios-mcd-${region}`).click()])
+    await fc.setFiles(fichero)
+  }
+  // Un juego de Mega Drive no es la BIOS
+  await elegir('U', { name: 'juego.md', mimeType: 'application/octet-stream', buffer: readFileSync(rom('prueba.md')) })
+  await expect(page.getByText('Una BIOS del Mega CD ocupa 128 KB: este fichero no lo es.')).toBeVisible()
+  await elegir('U', { name: 'bios_CD_U.bin', mimeType: 'application/octet-stream', buffer: readFileSync(rom('prueba-mcd-bios.bin')) })
+  await expect(page.getByText(/BIOS de Estados Unidos añadida/)).toBeVisible()
+  await expect(page.getByTestId('bios-mcd-U')).toContainText('bios_CD_U.bin, 128 KB')
+  await expect(page.getByTestId('bios-mcd-E')).toContainText('Añadir')
+
+  // El CUE con la pista de datos y la de música, elegidos desde el inicio: el primer sector dice que es de Mega CD
+  await page.goto('/')
+  await selector(page).setInputFiles([rom('prueba-mcd.cue'), rom('prueba-mcd.bin'), rom('prueba-mcd-musica.bin')])
+  await expect(page.getByText('Juego añadido a Mega CD')).toBeVisible({ timeout: 15_000 })
+  await entrar(page, 'Mega CD')
+  await expect(page.getByRole('heading', { name: 'Mega CD' })).toBeVisible()
+  await page.getByRole('button', { name: /prueba-mcd, Mega CD/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
+  await expect(page.getByTestId('juego')).toHaveAttribute('data-tema', 'antracita')
+  const abierto = await page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Juego abierto').pop())
+  expect(abierto?.x).toContain('"region":"U"')
+  expect(abierto?.x).toContain('"bios":1')
+  const mando = page.getByTestId('mando')
+  for (const n of ['A', 'B', 'C', 'Start']) await expect(mando.getByRole('button', { name: n, exact: true })).toBeVisible()
+  await expect(mando.getByRole('button', { name: /Select/ })).toHaveCount(0)
+
+  // Azul al arrancar: el procesador del Mega CD ha leído la tabla del disco (dos pistas). Con A, verde y
+  // la marca en la memoria interna, que es la partida
+  await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('azul')
+  await pulsar(page, 'A')
+  await expect.poll(() => tono(page)).toBe('verde')
+  await page.mouse.up()
+  await expect.poll(() => tono(page)).toBe('azul')
+  await page.getByRole('button', { name: 'Guardar rápido' }).click()
+  await expect(page.getByText('Guardado rápido', { exact: true })).toBeVisible({ timeout: 15_000 })
+  await page.getByRole('button', { name: 'Cargar rápido' }).click()
+  await expect(page.getByText('Guardado rápido cargado')).toBeVisible({ timeout: 15_000 })
+  await expect.poll(() => tono(page), { timeout: 15_000 }).toBe('azul')
+
+  // La memoria interna es la partida del juego: al volver a abrirlo desde el principio, rojo
+  await page.waitForTimeout(1500)
+  await page.reload()
+  await entrar(page, 'Mega CD')
+  await page.getByRole('button', { name: /Opciones de/ }).first().click()
+  await page.getByRole('button', { name: /^(Jugar|Arrancar el juego desde el principio)$/ }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
+  await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('rojo')
+
+  // Un disco europeo sin la BIOS de Europa no se abre, y se dice por qué
+  await page.reload()
+  await entrar(page, 'Mega CD')
+  await selector(page).setInputFiles([rom('prueba-mcd-eur.cue'), rom('prueba-mcd-eur.bin'), rom('prueba-mcd-musica.bin')])
+  await expect(page.getByText('Juego añadido', { exact: true })).toBeVisible({ timeout: 15_000 })
+  await page.getByRole('button', { name: /prueba-mcd-eur, Mega CD/ }).first().click()
+  await expect(page.getByText(/Este disco es de Europa y necesita la BIOS del Mega CD de esa región/)).toBeVisible({ timeout: 15_000 })
+
+  // Un CHD no se puede leer sin descomprimirlo: desde la biblioteca del Mega CD, va al Mega CD
+  await page.goto('/')
+  await entrar(page, 'Mega CD')
+  await selector(page).setInputFiles(rom('prueba-mcd.chd'))
+  await expect(page.getByText('Juego añadido', { exact: true })).toBeVisible({ timeout: 15_000 })
+  await expect(page.getByRole('button', { name: /prueba-mcd, Mega CD/ })).toHaveCount(2)
 })
 
 test('Saturn: los juegos europeos van a 50 Hz por dentro, con 882 muestras de sonido por imagen, también tras cargar un estado (v0.54.1)', async ({ page }) => {

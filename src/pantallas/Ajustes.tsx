@@ -4,7 +4,7 @@
  * borde izquierdo para volver.
  */
 import { ArchiveRestore, ChevronLeft, ChevronRight, Disc, FolderOpen, Gamepad2, HardDrive, Image as ImageIcon, Info, ListChecks, Monitor, Moon, Palette, ScrollText, SunMoon, Volume2, type LucideIcon } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useVolverDeslizando } from '../componentes/gestos'
 import { SelectorTema } from '../componentes/SelectorTema'
 import { AjustesMando } from '../componentes/AjustesMando'
@@ -12,11 +12,11 @@ import { AjustesPantalla } from '../componentes/AjustesPantalla'
 import { SISTEMAS, type Sistema } from '../lib/sistemas'
 import { temaPara } from '../lib/temas'
 import { Hoja, Interruptor, Segmentado, useInterfaz } from '../componentes/Interfaz'
-import { aplicarTema, cambiarAjustes, useAjustes, type Ajustes as TipoAjustes } from '../lib/ajustes'
-import { problemaBiosNeoGeo, problemaBiosPsx, validarBiosSaturn } from '../lib/bios'
+import { aplicarTema, cambiarAjustes, leerAjustes, useAjustes, type Ajustes as TipoAjustes } from '../lib/ajustes'
+import { NOMBRE_REGION_MCD, problemaBiosNeoGeo, problemaBiosPsx, validarBiosMcd, validarBiosSaturn } from '../lib/bios'
 import { quitarDeLaBiblioteca } from '../lib/biblioteca'
 import { guardadoSinJuego, ocupacionPorJuego, type OcupacionJuego } from '../lib/ocupacion'
-import { borrarEstadosDe, espacioUsado, guardarBiosNeoGeo, guardarBiosPsx, guardarBiosSaturn, listarJuegos, ocupacionGuardada, restaurarEstados, listarPartidas, pedirPersistencia, sustituirPartidas } from '../lib/almacen'
+import { borrarEstadosDe, espacioUsado, guardarBiosMcd, guardarBiosNeoGeo, guardarBiosPsx, guardarBiosSaturn, listarJuegos, ocupacionGuardada, restaurarEstados, listarPartidas, pedirPersistencia, sustituirPartidas } from '../lib/almacen'
 import { ErrorArchivo, exportarCopia, guardarCopia, importarCopia, type CopiaPreparada } from '../lib/copias'
 import { cuando, plural, tamano } from '../lib/formato'
 import { borrarRegistro, copiarTexto, enviarTexto, leerRegistro, registrar, suscribirRegistro, textoRegistro } from '../lib/registro'
@@ -51,11 +51,14 @@ const NUCLEOS: [string, string, string, string][] = [
  * entra desde la derecha y vuelve con «‹ Ajustes» o deslizando desde el borde, con la lista detrás.
  */
 /** Valor de la fila de las BIOS (v0.54.0): las consolas que tienen la del usuario */
-function valorBios(a: { biosPsx?: unknown; biosSaturn?: unknown; biosNeoGeo?: unknown }): string | undefined {
-  const con = [a.biosPsx && 'PlayStation', a.biosSaturn && 'Saturn', a.biosNeoGeo && 'Neo Geo'].filter((x): x is string => !!x)
-  if (con.length === 3) return 'Las tres'
-  return con.length ? con.join(' y ') : undefined
+function valorBios(a: { biosPsx?: unknown; biosSaturn?: unknown; biosNeoGeo?: unknown; biosMcd?: Record<string, unknown> }): string | undefined {
+  const mcd = !!a.biosMcd && Object.values(a.biosMcd).some(Boolean)
+  const con = [a.biosPsx && 'PlayStation', mcd && 'Mega CD', a.biosSaturn && 'Saturn', a.biosNeoGeo && 'Neo Geo'].filter((x): x is string => !!x)
+  if (con.length === 4) return 'Las cuatro'
+  return con.length > 1 ? `${con.slice(0, -1).join(', ')} y ${con[con.length - 1]}` : con[0]
 }
+
+const REGIONES_MCD = ['U', 'E', 'J'] as const
 
 function PaginaApartado({ saliendo, alVolverDeslizando, fondo, children }: { saliendo: boolean; alVolverDeslizando: () => void; fondo: () => HTMLElement | null; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null)
@@ -323,6 +326,43 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
     cambiar({ biosSaturn: undefined })
     registrar('info', 'BIOS de Saturn quitada')
     avisar('BIOS de Saturn quitada')
+  }
+
+  // BIOS del Mega CD (v0.75.0): obligatorias, una por región (la del disco), el .bin de 128 KB o un ZIP
+  const selectorBiosMcd = useRef<HTMLInputElement>(null)
+  const regionBiosMcd = useRef<'U' | 'E' | 'J'>('U')
+  const elegirBiosMcd = (region: 'U' | 'E' | 'J') => {
+    regionBiosMcd.current = region
+    selectorBiosMcd.current?.click()
+  }
+  const alElegirBiosMcd = async (f: File | undefined) => {
+    if (selectorBiosMcd.current) selectorBiosMcd.current.value = ''
+    if (!f) return
+    const region = regionBiosMcd.current
+    const bios = validarBiosMcd(new Uint8Array(await f.arrayBuffer()))
+    if (typeof bios === 'string') {
+      avisar(bios)
+      return
+    }
+    await guardarBiosMcd(region, bios.slice().buffer)
+    cambiar({ biosMcd: { ...leerAjustes().biosMcd, [region]: { nombre: f.name, tam: bios.length } } })
+    registrar('info', 'BIOS del Mega CD añadida', { region })
+    avisar(`BIOS de ${NOMBRE_REGION_MCD[region]} añadida: ya puedes jugar a los discos de esa región`)
+  }
+  const quitarBiosMcd = async (region: 'U' | 'E' | 'J') => {
+    const ok = await confirmar({
+      titulo: `¿Quitar la BIOS de ${NOMBRE_REGION_MCD[region]}?`,
+      mensaje: 'Sin ella, los discos de Mega CD de esa región no se pueden abrir. Las partidas no cambian.',
+      aceptar: 'Quitar',
+      destructivo: true,
+    })
+    if (!ok) return
+    await guardarBiosMcd(region, null)
+    const resto = { ...leerAjustes().biosMcd }
+    delete resto[region]
+    cambiar({ biosMcd: resto })
+    registrar('info', 'BIOS del Mega CD quitada', { region })
+    avisar(`BIOS de ${NOMBRE_REGION_MCD[region]} quitada`)
   }
 
   // BIOS de Neo Geo (v0.53.0): obligatoria, el neogeo.zip entero
@@ -626,6 +666,33 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
               No hace falta: sin BIOS, los juegos usan la libre del núcleo, con la que funcionan casi todos. Con la de tu consola, algunos funcionan mejor (por ejemplo, la tarjeta de memoria desde el menú de la consola). Se guarda solo en este iPhone: no va en las copias de partidas.
             </p>
             <input ref={selectorBios} type="file" className="hidden" data-testid="selector-bios" onChange={(e) => void alElegirBios(e.target.files?.[0])} />
+            <p className="cabecera-grupo mt-5">Mega CD</p>
+            <div className="lista" data-testid="bios-mcd">
+              {REGIONES_MCD.map((r, i) => {
+                const bios = a.biosMcd?.[r]
+                return (
+                  <Fragment key={r}>
+                    {i > 0 && <div className="separador" />}
+                    <button className="fila justify-between" data-testid={`bios-mcd-${r}`} onClick={() => elegirBiosMcd(r)}>
+                      <span>{NOMBRE_REGION_MCD[r]}</span>
+                      <span className="text-zinc-500">{bios ? `${bios.nombre}, ${tamano(bios.tam)}` : 'Añadir'}</span>
+                    </button>
+                  </Fragment>
+                )
+              })}
+              {REGIONES_MCD.filter((r) => a.biosMcd?.[r]).map((r) => (
+                <Fragment key={`quitar-${r}`}>
+                  <div className="separador" />
+                  <button className="fila text-red-600 dark:text-red-500" onClick={() => void quitarBiosMcd(r)}>
+                    Quitar la BIOS de {NOMBRE_REGION_MCD[r]}
+                  </button>
+                </Fragment>
+              ))}
+            </div>
+            <p className="pie-grupo">
+              Hace falta para jugar al Mega CD: la de la región de cada disco (un disco de Estados Unidos necesita la de Estados Unidos). Toca la región para elegir su BIOS. Vale el .bin de 128 KB o un .zip que lo lleve. Se guarda solo en este iPhone: no va en las copias de partidas.
+            </p>
+            <input ref={selectorBiosMcd} type="file" className="hidden" data-testid="selector-bios-mcd" onChange={(e) => void alElegirBiosMcd(e.target.files?.[0])} />
             <p className="cabecera-grupo mt-5">Saturn</p>
             <div className="lista" data-testid="bios-saturn">
               <div className="fila justify-between">

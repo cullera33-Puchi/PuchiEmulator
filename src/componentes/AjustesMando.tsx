@@ -18,7 +18,7 @@ import {
   type ControlesMando,
   type MandoJuego,
 } from '../lib/mandoJuego'
-import { SISTEMAS, type Sistema } from '../lib/sistemas'
+import { admiteSeis, SISTEMAS, type Sistema } from '../lib/sistemas'
 import type { NombreBoton } from '../emulador/botones'
 import { Interruptor, Segmentado } from './Interfaz'
 import { MandoBluetooth } from './MandoBluetooth'
@@ -118,7 +118,7 @@ function MandoDelJuego({ id, sistema }: { id: string; sistema: Sistema }) {
           : `Solo para este juego. A más grande donde descansa el pulgar, y B y el botón de menú a su alrededor. «Correr», debajo de la A, deja ${correr.length > 1 ? 'el botón elegido' : 'B'} pulsado; tócalo otra vez para soltarlo.`}{' '}
         Sin diagonales, la cruceta solo da arriba, abajo, izquierda y derecha: va mejor en los juegos que se mueven por casillas.
       </p>
-      {sistema === 'md' && (
+      {admiteSeis(sistema) && (
         <>
           <div className="lista">
             <div className="fila justify-between">

@@ -1,5 +1,18 @@
 # Cambios
 
+## 0.75.0 (18/12/2026)
+
+Petición del usuario: el Mega CD (Sega CD), para jugar a Flashback, que tiene en la versión de Estados Unidos. Sus decisiones: el Mega CD en su propia tarjeta junto a la Mega Drive, la BIOS del usuario por región en Ajustes, y discos en CUE con sus BIN y en CHD. Aún no tiene BIOS: las pruebas usan una propia.
+
+- Mega CD en pruebas, con Genesis Plus GX (el núcleo de la Mega Drive): sistema y consola `mcd` (`mcd: true`, `rebobinado: false`, mando de tres botones con el de seis opcional, sin Select), entre Mega Drive y Saturn, tema «Antracita», dibujo propio de la consola y 609 carátulas del archivo de libretro (Flashback incluido).
+- Discos como los de PlayStation y Saturn (copiados por trozos a los ficheros privados de la app y leídos por su ruta con WORKERFS, sin cargarlos enteros): el CUE con todas sus pistas, el CHD, un BIN suelto y la ISO de la pista de datos (con una hoja MODE1/2048, `cueParaIso`). Se reconocen por «SEGADISCSYSTEM» en el primer sector (`sistemaDelDisco`); el CHD, comprimido, va a la consola de la biblioteca desde la que se añade. Varios discos de un juego, juntos por el nombre, como en PlayStation, con cambio de disco en el menú.
+- Región del disco (`Juego.region`): de la cabecera, como la lee el núcleo (`regionDelDiscoMcd`: 0x64, Europa; 0xA1, Japón; el resto, Estados Unidos); en un CHD, del nombre del fichero («(USA)», «(Europe)», «(Japan)», `regionPorNombre`).
+- BIOS del Mega CD en Ajustes, BIOS, una por región (Estados Unidos, Europa y Japón; el .bin de 128 KB o un ZIP que lo lleve, `validarBiosMcd`; claves `bios:mcd-u`, `bios:mcd-e` y `bios:mcd-j` en `roms`, `biosMcd` en los ajustes). Se dejan en `/sistema` con los nombres que busca el núcleo (`ficherosMcd` en `src/lib/megacd.ts`). Si falta la de la región del disco, el juego no se abre y lo dice («Este disco es de Estados Unidos y necesita la BIOS del Mega CD de esa región…»); sin región conocida, se intenta con las que haya y, si no carga, se explica. Una BIOS elegida con «+» en la biblioteca se rechaza con un aviso que dice dónde va. Se guardan solo en el iPhone.
+- Partida: la memoria interna (8 KB) y un cartucho de memoria de 64 KB, en un bloque de 72 KB. Parche propio del núcleo (`nucleos/genesis_mcd.patch`): Genesis Plus GX la guardaba en ficheros suyos y no la daba a la app; ahora va por la memoria de partida, como en el resto de consolas, y cargar un estado no la toca. Núcleo de Mega Drive recompilado con el parche y WORKERFS; para los cartuchos no cambia nada.
+- El mando de seis botones opcional sirve también en el Mega CD (`admiteSeis`). «Juego abierto» lleva la región del disco y cuántas BIOS había.
+- Pruebas: BIOS y disco de prueba propios (`scripts/mcd_prueba.s`, `prueba-mcd-bios.bin`, `prueba-mcd.cue` con la pista de datos y una de música, `prueba-mcd-eur` y `prueba-mcd.chd`), sin código de Sega. Unitarias de reconocimiento, región, agrupación e ISO, y de la BIOS. En el navegador: BIOS en Ajustes, disco desde el inicio, tabla del disco leída (azul), A (verde), estados, partida al volver a abrir (rojo), aviso con el disco europeo sin su BIOS y CHD desde la biblioteca.
+- Comprobación en el iPhone con un punto nuevo (`mcd`).
+
 ## 0.74.0 (16/12/2026)
 
 Petición del usuario, jugando a Xenogears con el mando para juegos de rol a una mano: en PlayStation se acepta con ✕ y se corre con ○, y el mando estaba pensado para los de Nintendo (A grande y correr con B, que en PlayStation es ✕).

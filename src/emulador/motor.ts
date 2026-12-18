@@ -9,7 +9,7 @@ import type { Disco } from '../lib/discos'
 import { ficherosDelDisco, listaDeDiscos } from '../lib/discos'
 import type { NombreNucleo } from '../lib/sistemas'
 import { mascaraConCorrer, mascaraConTurbo } from './mascaras'
-import { Nucleo, type FicheroSombreadores, type NucleoMotor } from './nucleo'
+import { NO_ABRE, Nucleo, type FicheroSombreadores, type NucleoMotor } from './nucleo'
 import { NucleoPlay } from './nucleoPlay'
 import { aNucleo, type PantallasDS, type PrincipalDS } from './pantallasDS'
 import { elegirPintor, Pintor2D, type Disposicion, type Imagenes, type Pintor, type PreferenciaPintor, type TipoPintor } from './pintor'
@@ -176,7 +176,7 @@ export class Motor {
     if (c.sombreadores) nucleo.escribirSombreadores(c.sombreadores.map((f) => ({ nombre: f.nombre, datos: new Uint8Array(f.datos) })))
     const inicial = c.disco ? discoInicial(c.disco) : undefined
     const cargado = c.disco ? nucleo.cargarDisco(await ficherosDelDisco(c.disco), c.disco.principal, inicial) : !!c.rom && nucleo.cargarJuego(new Uint8Array(c.rom), c.extension, partida, c.fichero)
-    if (!cargado) throw new Error('El núcleo no ha podido abrir el juego.')
+    if (!cargado) throw new Error(NO_ABRE)
     if (partida) nucleo.escribirPartida(partida.datos, partida.rtc)
     // Varios discos en un PBP (v0.38.0): sin lista .m3u, el disco se cambia después de cargar
     if (c.disco?.actual && !inicial) nucleo.cambiarDisco(c.disco.actual)

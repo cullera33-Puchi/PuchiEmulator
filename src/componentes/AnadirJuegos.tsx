@@ -62,9 +62,9 @@ export function useAnadirJuegos(alTerminar: () => void | Promise<void>, desde?: 
     let resto: File[] = []
     let sbis: File[] = []
     try {
-      // Discos de PlayStation (v0.37.0) y Saturn (v0.54.0): el CUE con sus BIN, el CHD o un BIN suelto. Se
-      // copian al iPhone por trozos, sin leerlos enteros a la memoria. Un CHD va a la consola desde la
-      // que se añade (Saturn) o a PlayStation: comprimido, no se sabe de cuál es
+      // Discos de PlayStation (v0.37.0), Saturn (v0.54.0) y Mega CD (v0.75.0): el CUE con sus BIN, el CHD o
+      // un BIN suelto. Se copian al iPhone por trozos, sin leerlos enteros a la memoria. Un CHD va a la
+      // consola desde la que se añade (Saturn o Mega CD) o a PlayStation: comprimido, no se sabe de cuál es
       const grupos = await agruparDiscos(Array.from(ficheros), desde)
       discos = grupos.discos
       resto = grupos.resto

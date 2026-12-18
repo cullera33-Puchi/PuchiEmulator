@@ -57,17 +57,54 @@ function contiene(datos: Uint8Array, texto: string, hasta: number): boolean {
  * PlayStation, que ocupa lo mismo, no.
  */
 export function validarBiosSaturn(bytes: Uint8Array): Uint8Array | string {
+  return validarDentroDeZip(bytes, TAM_BIOS_SATURN, 'El ZIP no lleva una BIOS de Saturn (un fichero de 512 KB).', (datos) => {
+    if (datos.length !== TAM_BIOS_SATURN) return 'Una BIOS de Saturn ocupa 512 KB: este fichero no lo es.'
+    if (!contiene(datos, 'SEGA ENTERPRISES', 64 * 1024) && !contiene(datos, 'SEGA SEGASATURN', 64 * 1024)) return 'No parece la BIOS de Saturn.'
+    return null
+  })
+}
+
+/** El fichero o el único de su tamaño dentro de un ZIP, si `problema` no le pone pegas */
+function validarDentroDeZip(bytes: Uint8Array, tam: number, sinFichero: string, problema: (datos: Uint8Array) => string | null): Uint8Array | string {
   let datos = bytes
   if (nombresDelZip(bytes)) {
     try {
-      const dentro = Object.values(unzipSync(bytes, { filter: (f) => !f.name.endsWith('/') && f.originalSize === TAM_BIOS_SATURN }))
-      if (dentro.length !== 1) return 'El ZIP no lleva una BIOS de Saturn (un fichero de 512 KB).'
+      const dentro = Object.values(unzipSync(bytes, { filter: (f) => !f.name.endsWith('/') && f.originalSize === tam }))
+      if (dentro.length !== 1) return sinFichero
       datos = dentro[0]
     } catch {
       return 'No se ha podido abrir el ZIP.'
     }
   }
-  if (datos.length !== TAM_BIOS_SATURN) return 'Una BIOS de Saturn ocupa 512 KB: este fichero no lo es.'
-  if (!contiene(datos, 'SEGA ENTERPRISES', 64 * 1024) && !contiene(datos, 'SEGA SEGASATURN', 64 * 1024)) return 'No parece la BIOS de Saturn.'
-  return datos
+  return problema(datos) ?? datos
+}
+
+/** Una BIOS del Mega CD ocupa 128 KB (v0.75.0) */
+export const TAM_BIOS_MCD = 128 * 1024
+
+/** Nombre con el que se deja en /sistema la de cada región: los que busca Genesis Plus GX */
+export const NOMBRE_BIOS_MCD: Record<'U' | 'E' | 'J', string> = { U: 'bios_CD_U.bin', E: 'bios_CD_E.bin', J: 'bios_CD_J.bin' }
+
+/** Nombre de cada región para la pantalla */
+export const NOMBRE_REGION_MCD: Record<'U' | 'E' | 'J', string> = { U: 'Estados Unidos', E: 'Europa', J: 'Japón' }
+
+/**
+ * Si unos datos parecen la BIOS del Mega CD (v0.75.0): 128 KB con la cabecera de los cartuchos de Mega
+ * Drive («SEGA» en 0x100) y el tipo de ROM de arranque («BR» en 0x180), que es como la reconoce el núcleo
+ */
+export function esBiosMcd(datos: Uint8Array): boolean {
+  const texto = (desde: number, n: number) => String.fromCharCode(...datos.subarray(desde, desde + n))
+  return datos.length === TAM_BIOS_MCD && texto(0x100, 4) === 'SEGA' && texto(0x180, 2) === 'BR'
+}
+
+/**
+ * BIOS del Mega CD del usuario (v0.75.0, obligatoria): el fichero de 128 KB o un ZIP que lo lleve. El
+ * núcleo no mira lo que lleva: solo se comprueba el tamaño y la cabecera de los cartuchos de Mega Drive
+ */
+export function validarBiosMcd(bytes: Uint8Array): Uint8Array | string {
+  return validarDentroDeZip(bytes, TAM_BIOS_MCD, 'El ZIP no lleva una BIOS del Mega CD (un fichero de 128 KB).', (datos) => {
+    if (datos.length !== TAM_BIOS_MCD) return 'Una BIOS del Mega CD ocupa 128 KB: este fichero no lo es.'
+    if (String.fromCharCode(...datos.subarray(0x100, 0x104)) !== 'SEGA') return 'No parece la BIOS del Mega CD.'
+    return null
+  })
 }

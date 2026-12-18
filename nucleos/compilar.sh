@@ -158,6 +158,10 @@ compilar_fceumm() {
 
 compilar_genesis() {
 	traer "$GENESIS_REPO" "$GENESIS_COMMIT" "$TRABAJO/genesis"
+	# Parche del Mega CD (v0.75.0, nucleos/genesis_mcd.patch): la memoria interna y el cartucho de memoria
+	# como memoria de partida de libretro (el núcleo solo los escribía en ficheros al cerrar el juego)
+	git -C "$TRABAJO/genesis" checkout -q -- .
+	git -C "$TRABAJO/genesis" apply "$RAIZ/nucleos/genesis_mcd.patch"
 	(cd "$TRABAJO/genesis" && emmake make -f Makefile.libretro platform=emscripten clean >/dev/null && emmake make -f Makefile.libretro platform=emscripten -j"$(nproc)" >/dev/null)
 	local salida
 	salida="$(ls "$TRABAJO/genesis"/genesis_plus_gx_libretro_emscripten.* | head -1)"
@@ -174,7 +178,9 @@ compilar_genesis() {
 	done
 	rm -f "$TRABAJO/genesis_extra.a"
 	emar rcs "$TRABAJO/genesis_extra.a" "$obj"/*.o
-	enlazar genesis emcc "$TRABAJO/genesis_libretro.a" "$TRABAJO/genesis_extra.a"
+	# Con WORKERFS: los discos del Mega CD se leen por su ruta, como los de PlayStation (v0.75.0)
+	ENLACE_EXTRA="-lworkerfs.js" \
+		enlazar genesis emcc "$TRABAJO/genesis_libretro.a" "$TRABAJO/genesis_extra.a"
 }
 
 compilar_n64() {

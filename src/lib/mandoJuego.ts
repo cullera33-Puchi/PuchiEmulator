@@ -6,7 +6,7 @@
  * con el de aceptar más grande (✕ por defecto, u ○) y «correr» con ○, ✕ o □.
  */
 import { cambiarAjustes, leerAjustes, type Ajustes } from './ajustes'
-import { SISTEMAS, type Sistema } from './sistemas'
+import { admiteSeis, SISTEMAS, type Sistema } from './sistemas'
 import { factorN64, factorPsx } from './resolucion'
 import { bit, type NombreBoton } from '../emulador/botones'
 import type { PrincipalDS } from '../emulador/pantallasDS'
@@ -176,7 +176,7 @@ export function mandoDe(mandos: Ajustes['mandos'], juegoId: string, sistema: Sis
     aceptar: guardado.aceptar && aceptarDe(sistema).includes(guardado.aceptar) ? guardado.aceptar : base.aceptar,
     direcciones: guardado.direcciones === 4 ? 4 : 8,
     palancas: (!!SISTEMAS[sistema].psx && !!guardado.palancas) || !!SISTEMAS[sistema].ps2,
-    seis: sistema === 'md' && !!guardado.seis,
+    seis: admiteSeis(sistema) && !!guardado.seis,
   }
 }
 

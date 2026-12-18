@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.75.0",
+    "fecha": "18/12/2026",
+    "cambios": [
+      "Nueva consola en pruebas: Mega CD (Sega CD), con su tarjeta junto a la Mega Drive.",
+      "Necesita la BIOS de la región de cada disco: añádela en Ajustes, BIOS (para Flashback de Estados Unidos, la de Estados Unidos).",
+      "Añade los juegos desde la biblioteca de Mega CD: el CUE con todos sus BIN, o el CHD.",
+      "Las partidas del juego se guardan en el iPhone como en el resto de consolas."
+    ]
+  },
+  {
     "version": "0.74.0",
     "fecha": "16/12/2026",
     "cambios": [

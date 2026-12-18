@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { agruparDiscos, arrancaComoPs2, esChdDeDvd, destinoSbi, discoDelEstado, nombreSbiPbp, tieneSbi, cueParaBin, discosQueFaltan, esChd, esPbp, esSectorCd, ficherosDeGrupo, ficherosDelCue, listaDeDiscos, numeroDeDisco, numerosDeDisco, pareceDePlayStation, planJuntar, sistemaDelDisco, reescribirCue, seLeeEntero, type Disco } from './discos'
+import { agruparDiscos, arrancaComoPs2, cueParaIso, regionDelDiscoMcd, regionPorNombre, esChdDeDvd, destinoSbi, discoDelEstado, nombreSbiPbp, tieneSbi, cueParaBin, discosQueFaltan, esChd, esPbp, esSectorCd, ficherosDeGrupo, ficherosDelCue, listaDeDiscos, numeroDeDisco, numerosDeDisco, pareceDePlayStation, planJuntar, sistemaDelDisco, reescribirCue, seLeeEntero, type Disco } from './discos'
 import { Sha1 } from './sha1'
 
 const fixture = (n: string) => new Uint8Array(readFileSync(new URL(`../../tests/fixtures/${n}`, import.meta.url)))
@@ -388,5 +388,64 @@ describe('PlayStation 2 (v0.59.0)', () => {
     ])
     const psx = await agruparDiscos(chds(), 'psx')
     expect(psx.discos.map((g) => [g.sistema, g.principal, g.discos])).toEqual([['psx', 'discos.m3u', 2]])
+  })
+})
+
+describe('Mega CD (v0.75.0)', () => {
+  const bin = () => fixture('prueba-mcd.bin')
+  const isoDe = (b: Uint8Array) => {
+    const n = b.length / 2352
+    const iso = new Uint8Array(2048 * n)
+    for (let s = 0; s < n; s++) iso.set(b.subarray(s * 2352 + 16, s * 2352 + 16 + 2048), s * 2048)
+    return iso
+  }
+
+  it('reconoce el disco por «SEGADISCSYSTEM» en el primer sector, en bruto o en sectores de 2048', async () => {
+    expect(await sistemaDelDisco(fichero('m.bin', bin()), bin().subarray(0, 48))).toBe('mcd')
+    const iso = isoDe(bin())
+    expect(await sistemaDelDisco(fichero('m.iso', iso), iso.subarray(0, 48))).toBe('mcd')
+    // La Saturn sigue siendo Saturn
+    expect(await sistemaDelDisco(fichero('s.bin', fixture('prueba-saturn.bin')), fixture('prueba-saturn.bin').subarray(0, 48))).toBe('saturn')
+  })
+
+  it('la región sale de la cabecera, como la lee el núcleo', async () => {
+    expect(await regionDelDiscoMcd(fichero('m.bin', bin()), bin().subarray(0, 48))).toBe('U')
+    const eur = fixture('prueba-mcd-eur.bin')
+    expect(await regionDelDiscoMcd(fichero('e.bin', eur), eur.subarray(0, 48))).toBe('E')
+    const iso = isoDe(eur)
+    expect(await regionDelDiscoMcd(fichero('e.iso', iso), iso.subarray(0, 48))).toBe('E')
+  })
+
+  it('y, en un CHD, del nombre del fichero', () => {
+    expect(regionPorNombre('Flashback - The Quest for Identity (USA).chd')).toBe('U')
+    expect(regionPorNombre('Sonic CD (Europe).chd')).toBe('E')
+    expect(regionPorNombre('Lunar - The Silver Star (Japan).chd')).toBe('J')
+    expect(regionPorNombre('Juego (U) [!].chd')).toBe('U')
+    expect(regionPorNombre('Juego.chd')).toBeUndefined()
+    expect(regionPorNombre('Juego (Disc 1).chd')).toBeUndefined()
+  })
+
+  it('agrupa el CUE con la pista de datos y la de música, sin dudas, se añada desde donde se añada', async () => {
+    const r = await agruparDiscos([fichero('Prueba MCD.cue', fixture('prueba-mcd.cue')), fichero('prueba-mcd.bin', bin()), fichero('prueba-mcd-musica.bin', fixture('prueba-mcd-musica.bin'))])
+    expect(r.resto).toEqual([])
+    expect(r.discos.map((d) => [d.nombre, d.sistema, d.region, d.dudosos, d.discos])).toEqual([['Prueba MCD', 'mcd', 'U', [], 1]])
+    const eur = await agruparDiscos([fichero('Prueba MCD (Europe).cue', fixture('prueba-mcd-eur.cue')), fichero('prueba-mcd-eur.bin', fixture('prueba-mcd-eur.bin')), fichero('prueba-mcd-musica.bin', fixture('prueba-mcd-musica.bin'))], 'mcd')
+    expect(eur.discos.map((d) => [d.sistema, d.region])).toEqual([['mcd', 'E']])
+  })
+
+  it('un CHD va al Mega CD desde su biblioteca, con la región del nombre', async () => {
+    const chd = fixture('prueba-mcd.chd')
+    const r = await agruparDiscos([fichero('Flashback (USA).chd', chd)], 'mcd')
+    expect(r.discos.map((d) => [d.sistema, d.region, d.principal, d.dudosos])).toEqual([['mcd', 'U', 'disco.chd', []]])
+    expect((await agruparDiscos([fichero('Juego.chd', chd)], 'mcd')).discos[0].region).toBeUndefined()
+    // Varios discos de un juego, juntos con su lista, como en PlayStation
+    const dos = await agruparDiscos([fichero('Juego (USA) (Disc 1).chd', chd), fichero('Juego (USA) (Disc 2).chd', chd)], 'mcd')
+    expect(dos.discos.map((d) => [d.sistema, d.principal, d.discos, d.region])).toEqual([['mcd', 'discos.m3u', 2, 'U']])
+  })
+
+  it('una ISO de Mega CD se abre con una hoja de sectores de 2048 y no va a PlayStation 2', async () => {
+    const r = await agruparDiscos([fichero('Juego (USA).iso', isoDe(bin()))])
+    expect(r.discos.map((d) => [d.sistema, d.region, d.principal, d.dudosos])).toEqual([['mcd', 'U', 'disco.cue', []]])
+    expect(cueParaIso('juego.iso')).toMatch(/FILE "juego.iso" BINARY\r\n {2}TRACK 01 MODE1\/2048/)
   })
 })

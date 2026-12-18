@@ -722,6 +722,89 @@ def saturn_cue(bin_: str) -> str:
     return f'FILE "{bin_}" BINARY\r\n  TRACK 01 MODE1/2352\r\n    INDEX 01 00:00:00\r\n'
 
 
+# Mega CD (v0.75.0). La BIOS de prueba (scripts/mcd_prueba.s, 68000, ensamblada con m68k-linux-gnu-as y
+# enlazada en 0) es propia, sin nada de Sega: el núcleo la carga como la de la región del disco y no
+# mira lo que lleva. El procesador principal pone en marcha al secundario; este pide al lector el índice
+# del disco y lee la memoria interna de la consola (la partida). Azul si el disco tiene dos pistas
+# (datos y música), magenta si no; rojo al arrancar si la partida tiene la marca y verde con A (y
+# escribe la marca). El disco solo lleva la cabecera de los del Mega CD («SEGADISCSYSTEM») con el byte
+# de la región, del que el núcleo saca la BIOS que carga (0x64, Europa; 0xA1, Japón; otro, Estados Unidos).
+MCD_BIOS = bytes.fromhex(
+    '00fffe0000000200000002a0000002a0000002a0000002a0000002a0000002a0'
+    '000002a0000002a0000002a0000002a0000002a0000002a0000002a0000002a0'
+    '000002a0000002a0000002a0000002a0000002a0000002a0000002a0000002a0'
+    '000002a0000002a0000002a0000002a0000002a0000002a0000002a0000002a0'
+    '000002a0000002a0000002a0000002a0000002a0000002a0000002a0000002a0'
+    '000002a0000002a0000002a0000002a0000002a0000002a0000002a0000002a0'
+    '000002a0000002a0000002a0000002a0000002a0000002a0000002a0000002a0'
+    '000002a0000002a0000002a0000002a0000002a0000002a0000002a0000002a0'
+    '53454741204d454741204452495645202843295055434820323032362e444543'
+    '5055434849454d554c41544f522042494f532044452050525545424120202020'
+    '202020202020202020202020202020205055434849454d554c41544f52204249'
+    '4f53204445205052554542412020202020202020202020202020202020202020'
+    '4252205052554542412d30302020200000000000000000000000000000000000'
+    '0000000000000000000000000000000000000000000000000000000000000000'
+    '0000000000000000000000000000000000000000000000000000000000000000'
+    '0000000000000000000000000000000000000000000000000000000000000000'
+    '46fc270041f900c0000443f900c0000030bc800430bc810430bc870020bcc000'
+    '000032bc000045f900a12000157c00020001082a000100016700fff8157c0000'
+    '0002157c0000000347fa005a49f9000200003e3c005a28db51cffffc357c0000'
+    '0010157c000100014bf900a1000313fc004000a100091abc00004e714e711015'
+    '72000800000466000004720135410010342a002020bcc000000032826000ffd8'
+    '4e73000000080000000001000000016a0000016a0000016a0000016a0000016a'
+    '0000016a0000016a0000016a0000016a0000016a0000016a0000016a0000016a'
+    '0000016a0000016a0000016a0000016a0000016a0000016a0000016a0000016a'
+    '0000016a0000016a0000016a0000016a0000016a0000016a0000016a0000016a'
+    '0000016a0000016a0000016a0000016a0000016a0000016a0000016a0000016a'
+    '0000016a0000016a0000016a0000016a0000016a0000016a0000016a0000016a'
+    '0000016a0000016a0000016a0000016a0000016a0000016a0000016a0000016a'
+    '0000016a0000016a0000016a0000016a0000016a0000016a0000016a0000016a'
+    '0000016a46fc27004bf900ff80003b7c020000423b7c000400443b7c00000046'
+    '3b7c000000483b7c0000004a162d003d383c0e000c03000267000006383c0e0e'
+    '4df900fe00010c16005a66000006383c000e302d001032044a406700000a1cbc'
+    '005a323c00e03b4100206000ffe64e73'
+)
+
+
+def mcd_bios() -> bytes:
+    return MCD_BIOS + bytes(0x20000 - len(MCD_BIOS))
+
+
+def mcd_iso(region: int = 0x00, sectores: int = 32) -> bytes:
+    """La pista de datos en sectores de 2048 bytes: la cabecera del disco en el primero y el resto a cero."""
+    cab = bytearray(2048)
+    for desde, texto in ((0x000, 'SEGADISCSYSTEM  '), (0x010, 'PUCHIPRUEBA'.ljust(11)), (0x020, 'PUCHIPRUEBA'.ljust(11)),
+                         (0x100, 'SEGA MEGA DRIVE '), (0x110, '(C)PUCH 2026.DEC'), (0x120, 'PUCHIEMULATOR PRUEBA'.ljust(48)),
+                         (0x150, 'PUCHIEMULATOR PRUEBA'.ljust(48)), (0x180, 'GM 00000000-00'), (0x1F0, {0x64: 'E', 0xA1: 'J'}.get(region, 'U'))):
+        cab[desde:desde + len(texto)] = texto.encode('ascii')
+    cab[0x20B] = region
+    return bytes(cab) + bytes((sectores - 1) * 2048)
+
+
+def mcd_bin(region: int = 0x00) -> bytes:
+    """La pista de datos en bruto (2352 bytes por sector, modo 1), sin códigos de corrección."""
+    iso = mcd_iso(region)
+    salida = bytearray()
+    for lba in range(len(iso) // 2048):
+        m, resto = divmod(lba + 150, 75 * 60)
+        segundo, sector = divmod(resto, 75)
+        salida += b'\0' + b'\xff' * 10 + b'\0' + bytes([_bcd(m), _bcd(segundo), _bcd(sector), 1])
+        salida += iso[lba * 2048:(lba + 1) * 2048] + bytes(288)
+    return bytes(salida)
+
+
+def mcd_musica() -> bytes:
+    """La pista de música: un segundo (75 sectores) de un tono suave, en PCM de 16 bits estéreo."""
+    import math
+    muestras = 75 * 588
+    return b''.join(struct.pack('<hh', v, v) for v in (int(1200 * math.sin(2 * math.pi * 440 * i / 44100)) for i in range(muestras)))
+
+
+def mcd_cue(datos: str, musica: str) -> str:
+    return (f'FILE "{datos}" BINARY\r\n  TRACK 01 MODE1/2352\r\n    INDEX 01 00:00:00\r\n'
+            f'FILE "{musica}" BINARY\r\n  TRACK 02 AUDIO\r\n    INDEX 01 00:00:00\r\n')
+
+
 # Neo Geo (v0.53.0). FinalBurn Neo reconoce el juego por el nombre del ZIP y el de sus ficheros, y
 # exige la BIOS (neogeo.zip). Con su opción de romsets modificados (carpeta fbneo/patched del sistema)
 # no mira el contenido, solo los nombres y los tamaños: la BIOS y el juego de prueba llevan código
@@ -1546,6 +1629,21 @@ def main() -> None:
                        stdout=subprocess.DEVNULL)
     else:
         print('Sin chdman: prueba-saturn.chd no se ha regenerado')
+    # Mega CD (v0.75.0): la BIOS de prueba y el disco de Estados Unidos, en BIN y CUE (datos y música) y en
+    # CHD, y uno europeo, para comprobar que la app pide la BIOS de la región del disco
+    (SALIDA / 'prueba-mcd-bios.bin').write_bytes(mcd_bios())
+    (SALIDA / 'prueba-mcd.bin').write_bytes(mcd_bin())
+    (SALIDA / 'prueba-mcd-musica.bin').write_bytes(mcd_musica())
+    (SALIDA / 'prueba-mcd.cue').write_text(mcd_cue('prueba-mcd.bin', 'prueba-mcd-musica.bin'), newline='')
+    (SALIDA / 'prueba-mcd-eur.bin').write_bytes(mcd_bin(0x64))
+    (SALIDA / 'prueba-mcd-eur.cue').write_text(mcd_cue('prueba-mcd-eur.bin', 'prueba-mcd-musica.bin'), newline='')
+    if shutil.which('chdman'):
+        chd = SALIDA / 'prueba-mcd.chd'
+        chd.unlink(missing_ok=True)
+        subprocess.run(['chdman', 'createcd', '-i', str(SALIDA / 'prueba-mcd.cue'), '-o', str(chd)], check=True,
+                       stdout=subprocess.DEVNULL)
+    else:
+        print('Sin chdman: prueba-mcd.chd no se ha regenerado')
     with zipfile.ZipFile(SALIDA / 'prueba.zip', 'w', zipfile.ZIP_DEFLATED) as z:
         z.writestr('LEEME.txt', 'ROM de prueba comprimida')
         z.writestr('Prueba comprimida.gba', gba())

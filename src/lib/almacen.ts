@@ -36,6 +36,8 @@ export interface Juego {
   disco?: Disco
   /** Código del disco de PlayStation que dice el núcleo al cargarlo («SLES02965», v0.51.0): la versión exacta, para sus trucos */
   serie?: string
+  /** Mega CD (v0.75.0): región del disco (U, E o J), que decide la BIOS que hace falta; sin ella, no se sabe */
+  region?: 'U' | 'E' | 'J'
 }
 
 export type EstadoJuego = 'pendiente' | 'jugando' | 'terminado' | 'abandonado'
@@ -257,6 +259,21 @@ export async function guardarBiosSaturn(datos: ArrayBuffer | null): Promise<void
   const tx = bd.transaction(['roms'], 'readwrite')
   if (datos) tx.objectStore('roms').put(datos, CLAVE_BIOS_SATURN)
   else tx.objectStore('roms').delete(CLAVE_BIOS_SATURN)
+  await terminar(tx)
+}
+
+/** BIOS del Mega CD del usuario (v0.75.0, obligatoria): una por región (U, E y J), de 128 KB cada una */
+const claveBiosMcd = (region: 'U' | 'E' | 'J') => `bios:mcd-${region.toLowerCase()}`
+
+export function leerBiosMcd(region: 'U' | 'E' | 'J'): Promise<ArrayBuffer | undefined> {
+  return leer<ArrayBuffer>('roms', claveBiosMcd(region))
+}
+
+export async function guardarBiosMcd(region: 'U' | 'E' | 'J', datos: ArrayBuffer | null): Promise<void> {
+  const bd = await abrir()
+  const tx = bd.transaction(['roms'], 'readwrite')
+  if (datos) tx.objectStore('roms').put(datos, claveBiosMcd(region))
+  else tx.objectStore('roms').delete(claveBiosMcd(region))
   await terminar(tx)
 }
 

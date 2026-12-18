@@ -79,4 +79,12 @@ juegos_locales/
 !tests/fixtures/prueba-ps2-profundidad.iso
 !tests/fixtures/prueba-ps2-alfa-destino.iso
 !tests/fixtures/prueba-ps2-enlinea.iso
+# Mega CD (v0.75.0): la BIOS y los discos de prueba propios
+!tests/fixtures/prueba-mcd-bios.bin
+!tests/fixtures/prueba-mcd.bin
+!tests/fixtures/prueba-mcd-eur.bin
+!tests/fixtures/prueba-mcd-musica.bin
+!tests/fixtures/prueba-mcd.cue
+!tests/fixtures/prueba-mcd-eur.cue
+!tests/fixtures/prueba-mcd.chd
 __pycache__/

@@ -201,6 +201,9 @@ export interface FicheroSombreadores {
 
 const PARTIDA_EN_FICHERO: Partial<Record<NombreNucleo, string>> = { melonds: '/sistema/juego.sav' }
 
+/** Error cuando el núcleo no carga el juego (el Mega CD lo explica aparte, v0.75.0) */
+export const NO_ABRE = 'El núcleo no ha podido abrir el juego.'
+
 /** Opciones fijas de cada núcleo. */
 export const OPCIONES: Record<NombreNucleo, Record<string, string>> = {
   // PlayStation 2 (v0.59.0): Play! no tiene opciones de libretro
@@ -242,6 +245,9 @@ export const OPCIONES: Record<NombreNucleo, Record<string, string>> = {
   genesis: {
     genesis_plus_gx_system_hw: 'auto',
     genesis_plus_gx_region_detect: 'auto',
+    // Mega CD (v0.75.0): cartucho de memoria de 64 KB, que va con la memoria interna en la partida
+    // (parche nucleos/genesis_mcd.patch). Con el de 4 MB de por defecto, la partida pesaría 4 MB
+    genesis_plus_gx_cart_size: '512k',
   },
   // Nintendo 64 (v0.32.0): GLideN64 con WebGL 2, el RSP de alto nivel y el intérprete con caché (en
   // WebAssembly no hay recompilador), todo en un hilo
@@ -486,7 +492,7 @@ export class Nucleo {
   cargarDisco(ficheros: File[], principal: string, inicial?: { indice: number; fichero: string }): boolean {
     const fs = this.m.FS
     if (!fs?.filesystems.WORKERFS || !this.m._pf_cargar_ruta) throw new Error('Este núcleo no puede abrir discos.')
-    if (!('FileReaderSync' in globalThis)) throw new Error('La PlayStation solo funciona con la emulación en un hilo aparte (Ajustes, Acerca de).')
+    if (!('FileReaderSync' in globalThis)) throw new Error('Los juegos en disco solo funcionan con la emulación en un hilo aparte (Ajustes, Acerca de).')
     fs.mkdirTree('/disco')
     fs.mount(fs.filesystems.WORKERFS, { files: ficheros }, '/disco')
     // Varios discos (v0.38.0): el núcleo arranca con el que estaba puesto (se elige antes de cargar)

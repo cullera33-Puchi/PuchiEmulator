@@ -14,6 +14,7 @@ import { useNavegarConMando } from '../lib/navegarMando'
 import { altavoz } from '../emulador/audio'
 import { aplicarTema, cambiarAjustes, COLOR_NOCHE, leerAjustes, useAjustes } from '../lib/ajustes'
 import { NOMBRE_BIOS_SATURN, nombreBiosPsx } from '../lib/bios'
+import { ficherosMcd, MCD_NO_CARGA } from '../lib/megacd'
 import { filtroPintado } from '../lib/filtro'
 import { hayEstado, modificarJuego, leerBiosPsx, leerBiosSaturn, leerJuego, leerRomGuardada, leerTrucos, RANURAS_USUARIO, renombrarEstado, resumenEstados, type Ranura, type ResumenEstado } from '../lib/almacen'
 import { cuando, tamano } from '../lib/formato'
@@ -23,8 +24,8 @@ import { limiteTapaPx } from '../lib/tapa'
 import { listaDeDiscos, nombreSbiPbp, tieneSbi } from '../lib/discos'
 import { duracion } from '../lib/estadisticas'
 import { enviarTexto, registrar, textoRegistro } from '../lib/registro'
-import { SISTEMAS, type Sistema } from '../lib/sistemas'
-import { nucleoPreparado } from '../emulador/nucleo'
+import { admiteSeis, SISTEMAS, type Sistema } from '../lib/sistemas'
+import { NO_ABRE, nucleoPreparado } from '../emulador/nucleo'
 import { preparadoEnHilo } from '../emulador/conexion'
 import { paletaPara, temaPara } from '../lib/temas'
 import { SelectorTema } from '../componentes/SelectorTema'
@@ -128,9 +129,9 @@ export function Juego({ id, reanudar, alSalir }: Props) {
     void sesion.current?.ponerPalancasPsx(palancasPsx)
   }, [palancasPsx])
   // Mega Drive (v0.52.2): el mando de seis botones también cambia en marcha
-  const seisBotones = sistema === 'md' && mando.seis && !mando.jrpg
+  const seisBotones = admiteSeis(sistema) && mando.seis && !mando.jrpg
   useEffect(() => {
-    void sesion.current?.ponerSeisBotones(sistema === 'md' && mando.seis)
+    void sesion.current?.ponerSeisBotones(admiteSeis(sistema) && mando.seis)
   }, [sistema, mando.seis])
   // Pantalla y botones de este juego (los suyos o los generales)
   const controles = controlesDe(ajustes, id)
@@ -266,12 +267,17 @@ export function Juego({ id, reanudar, alSalir }: Props) {
     estadoReabrir.current = null
     const inicial = reabrir?.datos
     const desdeAutoAlAbrir = reanudar
+    // Mega CD (v0.75.0): para explicar un disco que no carga (casi siempre, por la BIOS de su región)
+    let esMcd = false
     ;(async () => {
       try {
         const t0 = performance.now()
         const [juego, rom, bios, biosSaturn] = await Promise.all([leerJuego(id), leerRomGuardada(id), leerBiosPsx(), leerBiosSaturn()])
         // Neo Geo (v0.53.0): la BIOS (obligatoria) y, en las versiones de otro juego, el ZIP del original
         const neogeo = juego?.sistema === 'neogeo' ? await ficherosNeoGeo(juego) : undefined
+        // Mega CD (v0.75.0): la BIOS del usuario de la región del disco, obligatoria
+        esMcd = juego?.sistema === 'mcd'
+        const mcd = esMcd && juego ? await ficherosMcd(juego) : undefined
         const msLeer = Math.round(performance.now() - t0)
         const preparado = !!juego && (preparadoEnHilo(SISTEMAS[juego.sistema].nucleo) || nucleoPreparado(SISTEMAS[juego.sistema].nucleo))
         // Los discos (PlayStation) no tienen ROM guardada: los abre el motor desde los ficheros de la app
@@ -302,7 +308,7 @@ export function Juego({ id, reanudar, alSalir }: Props) {
                 ? [{ nombre: nombreBiosPsx(ajustesRef.current.biosPsx?.nombre), datos: bios }]
                 : juego.sistema === 'saturn' && biosSaturn
                   ? [{ nombre: NOMBRE_BIOS_SATURN, datos: biosSaturn }]
-                  : neogeo,
+                  : (neogeo ?? mcd),
             lienzo: lienzo.current!,
             reanudar: desdeAuto,
             // Al reabrir, el tiempo sigue en la misma partida de las estadísticas (v0.51.8)
@@ -333,7 +339,7 @@ export function Juego({ id, reanudar, alSalir }: Props) {
             mando:
               juego.sistema === 'psx' && mandoDe(ajustesRef.current.mandos, juego.id, juego.sistema).palancas
                 ? MANDO_DUALSHOCK
-                : juego.sistema === 'md' && mandoDe(ajustesRef.current.mandos, juego.id, juego.sistema).seis
+                : admiteSeis(juego.sistema) && mandoDe(ajustesRef.current.mandos, juego.id, juego.sistema).seis
                   ? MANDO_SEIS
                   : undefined,
             alCambiarTamano: (ancho, alto) => setNativo({ ancho, alto }),
@@ -422,6 +428,8 @@ export function Juego({ id, reanudar, alSalir }: Props) {
           intensidadFiltro: c.intensidadFiltro,
           // Saturn (v0.54.0): con la BIOS del usuario o con la emulada, que falla en muchos juegos
           ...(juego.sistema === 'saturn' ? { bios: biosSaturn ? 'propia' : 'emulada' } : {}),
+          // Mega CD (v0.75.0): la región del disco y las BIOS que hay
+          ...(juego.sistema === 'mcd' ? { region: juego.region ?? 'desconocida', bios: (mcd ?? []).length } : {}),
           ms: { leer: msLeer, ...creada.tiempos, total: Math.round(performance.now() - t0) },
           // Retraso del sonido: la cola de la app y la salida del iPhone (v0.50.1)
           ...(altavoz.latencias() ? { sonidoMs: altavoz.latencias() } : {}),
@@ -484,7 +492,8 @@ export function Juego({ id, reanudar, alSalir }: Props) {
       } catch (e) {
         reabriendo.current = false
         registrar('error', 'No se pudo abrir el juego', (e as Error).message)
-        if (!cancelado) setError((e as Error).message || 'No se ha podido abrir el juego.')
+        const mensaje = esMcd && (e as Error).message === NO_ABRE ? MCD_NO_CARGA : (e as Error).message
+        if (!cancelado) setError(mensaje || 'No se ha podido abrir el juego.')
       }
     })()
     return () => {
@@ -572,7 +581,7 @@ export function Juego({ id, reanudar, alSalir }: Props) {
     sesion.current?.pausar()
     void sesion.current?.guardarPartidaSiCambia()
     setMenu(true)
-    if (SISTEMAS[sistema].psx || SISTEMAS[sistema].saturn) void sesion.current?.discos().then(setDiscos)
+    if (SISTEMAS[sistema].psx || SISTEMAS[sistema].saturn || SISTEMAS[sistema].mcd) void sesion.current?.discos().then(setDiscos)
   }
 
   const cambiarDisco = async (indice: number) => {

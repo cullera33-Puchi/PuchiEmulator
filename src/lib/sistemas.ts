@@ -4,7 +4,7 @@
  */
 import { unzipSync } from 'fflate'
 
-export type Sistema = 'gb' | 'gbc' | 'gba' | 'nes' | 'snes' | 'n64' | 'psx' | 'ps2' | 'nds' | 'sms' | 'gg' | 'md' | 'neogeo' | 'saturn'
+export type Sistema = 'gb' | 'gbc' | 'gba' | 'nes' | 'snes' | 'n64' | 'psx' | 'ps2' | 'nds' | 'sms' | 'gg' | 'md' | 'mcd' | 'neogeo' | 'saturn'
 export type NombreNucleo = 'mgba' | 'snes9x' | 'melonds' | 'fceumm' | 'genesis' | 'n64' | 'psx' | 'fbneo' | 'yabause' | 'play' | 'play2h'
 
 export interface InfoSistema {
@@ -57,6 +57,12 @@ export interface InfoSistema {
    * con la cruceta y las dos palancas siempre, y la imagen dibujada por el núcleo con WebGL
    */
   ps2?: boolean
+  /**
+   * Mega CD (v0.75.0), con Genesis Plus GX, el mismo núcleo que la Mega Drive: disco como la PlayStation
+   * (leído por su ruta desde los ficheros de la app) y mando de la Mega Drive. La BIOS de la región del
+   * disco (Estados Unidos, Europa o Japón) es obligatoria
+   */
+  mcd?: boolean
 }
 
 export const SISTEMAS: Record<Sistema, InfoSistema> = {
@@ -76,6 +82,8 @@ export const SISTEMAS: Record<Sistema, InfoSistema> = {
   sms: { nombre: 'Master System', corto: 'SMS', nucleo: 'genesis', extension: 'sms', hombros: false, cuatroBotones: false, rebobinado: true, tactil: false, color: '#1C1C1E', etiquetas: { B: '1', A: '2', START: 'Pausa' }, sinSelect: true },
   gg: { nombre: 'Game Gear', corto: 'GG', nucleo: 'genesis', extension: 'gg', hombros: false, cuatroBotones: false, rebobinado: true, tactil: false, color: '#2C2C30', etiquetas: { B: '1', A: '2' }, sinSelect: true },
   md: { nombre: 'Mega Drive', corto: 'MD', nucleo: 'genesis', extension: 'md', hombros: false, cuatroBotones: false, rebobinado: true, tactil: false, color: '#111113', tresBotones: true, etiquetas: { Y: 'A', B: 'B', A: 'C' }, sinSelect: true },
+  // Mega CD (v0.75.0): sin rebobinado (los discos, como en PlayStation y Saturn)
+  mcd: { nombre: 'Mega CD', corto: 'MCD', nucleo: 'genesis', extension: 'cue', hombros: false, cuatroBotones: false, rebobinado: false, tactil: false, color: '#2B2B33', tresBotones: true, etiquetas: { Y: 'A', B: 'B', A: 'C' }, sinSelect: true, mcd: true },
   // Neo Geo (v0.53.0), con FinalBurn Neo: sin rebobinado (como N64 y PlayStation, por el tamaño de sus estados)
   // Saturn (v0.54.0), con Yabause: sin rebobinado (estados de 4,5 MB) y con el reloj del hilo, como la PlayStation
   saturn: { nombre: 'Saturn', corto: 'SAT', nucleo: 'yabause', extension: 'cue', hombros: true, cuatroBotones: false, rebobinado: false, tactil: false, color: '#3B3F4A', saturn: true, relojHilo: true, sinSelect: true },
@@ -87,7 +95,7 @@ export const SISTEMAS: Record<Sistema, InfoSistema> = {
  * Color van juntas; por dentro siguen siendo dos sistemas, cada uno con su tema y sus opciones.
  * Game Boy Advance va aparte (decisión del usuario).
  */
-export type Consola = 'gb' | 'gba' | 'nes' | 'snes' | 'n64' | 'psx' | 'ps2' | 'nds' | 'sms' | 'md' | 'saturn' | 'neogeo'
+export type Consola = 'gb' | 'gba' | 'nes' | 'snes' | 'n64' | 'psx' | 'ps2' | 'nds' | 'sms' | 'md' | 'mcd' | 'saturn' | 'neogeo'
 
 export interface InfoConsola {
   nombre: string
@@ -113,6 +121,9 @@ export const CONSOLAS_APP: Record<Consola, InfoConsola> = {
   // Master System y Game Gear juntas; Mega Drive aparte (decisión del usuario, 16/11/2026)
   sms: { nombre: 'Master System y Game Gear', titulo: 'Master System y Game Gear', sistemas: ['sms', 'gg'], color: '#1C1C1E', extensiones: '.sms, .gg' },
   md: { nombre: 'Mega Drive', titulo: 'Mega Drive', descripcion: 'También Genesis', sistemas: ['md'], color: '#111113', extensiones: '.md, .gen, .bin, .smd' },
+  // Mega CD (v0.75.0, decisiones del usuario del 18/12/2026): su propia tarjeta junto a la Mega Drive,
+  // discos en CUE con BIN o en CHD, como los de PlayStation, y la BIOS de cada región en Ajustes
+  mcd: { nombre: 'Mega CD', titulo: 'Mega CD', descripcion: 'También Sega CD, en pruebas', sistemas: ['mcd'], color: '#2B2B33', extensiones: '.chd, .cue y .bin' },
   // Saturn (v0.54.0): discos en CHD o CUE con BIN, como los de PlayStation; la BIOS del usuario, opcional
   saturn: { nombre: 'Saturn', titulo: 'Saturn', descripcion: 'En pruebas', sistemas: ['saturn'], color: '#3B3F4A', extensiones: '.chd, .cue y .bin' },
   // Neo Geo (v0.53.0): el ZIP de cada juego con el nombre de su romset (mslug.zip) y la BIOS del usuario
@@ -120,11 +131,16 @@ export const CONSOLAS_APP: Record<Consola, InfoConsola> = {
 }
 
 /** Orden en el que se enseñan las consolas */
-export const CONSOLAS: Consola[] = ['gb', 'gba', 'nes', 'snes', 'n64', 'psx', 'ps2', 'nds', 'sms', 'md', 'saturn', 'neogeo']
+export const CONSOLAS: Consola[] = ['gb', 'gba', 'nes', 'snes', 'n64', 'psx', 'ps2', 'nds', 'sms', 'md', 'mcd', 'saturn', 'neogeo']
 
 export const consolaDe = (s: Sistema): Consola => (s === 'gbc' ? 'gb' : s === 'gg' ? 'sms' : s)
 
 const EXTENSIONES: Record<string, Sistema> = { gb: 'gb', gbc: 'gbc', cgb: 'gbc', gba: 'gba', agb: 'gba', sfc: 'snes', smc: 'snes', swc: 'snes', fig: 'snes', nds: 'nds', nes: 'nes', z64: 'n64', n64: 'n64', v64: 'n64', md: 'md', gen: 'md', smd: 'md', sms: 'sms', gg: 'gg' }
+
+/** Mando de seis botones opcional (v0.52.2): Mega Drive y, desde la v0.75.0, Mega CD */
+export function admiteSeis(sistema: Sistema | string | undefined): boolean {
+  return sistema === 'md' || sistema === 'mcd'
+}
 
 export function extensionDe(nombre: string): string {
   const i = nombre.lastIndexOf('.')

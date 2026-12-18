@@ -37,6 +37,8 @@ export type IdTema =
   | 'pizarra'
   // PlayStation 2 (v0.59.0)
   | 'obsidiana'
+  // Mega CD (v0.75.0)
+  | 'antracita'
 
 export interface Tema {
   id: IdTema
@@ -319,6 +321,33 @@ export const TEMAS: Tema[] = [
     },
   },
   {
+    // Mega CD (v0.75.0): gris antracita con un brillo metálico arriba, botones casi negros y Start en un
+    // azul acero. Diseño propio
+    id: 'antracita',
+    nombre: 'Antracita',
+    consolas: ['mcd'],
+    arriba: '#3a3a42',
+    abajo: '#141418',
+    vars: {
+      '--fondo': 'linear-gradient(180deg, #3a3a42, #1f1f25 55%, #141418)',
+      '--marco': '#050507',
+      '--marco-relleno': '10px',
+      '--marco-radio': '8px',
+      '--ab': '#27272d',
+      '--ab-texto': 'rgb(255 255 255 / 0.9)',
+      '--ab-pulsado': '#55555f',
+      '--cruceta': '#27272d',
+      '--cruceta-pulsado': '#55555f',
+      '--pequeno': '#3f5a7a',
+      '--pequeno-texto': 'rgb(255 255 255 / 0.92)',
+      '--hombro': '#27272d',
+      '--hombro-texto': 'rgb(255 255 255 / 0.85)',
+      '--herramienta': 'rgb(255 255 255 / 0.08)',
+      '--herramienta-texto': 'rgb(255 255 255 / 0.85)',
+      '--borde': 'rgb(255 255 255 / 0.12)',
+    },
+  },
+  {
     // Saturn (v0.54.0): gris pizarra de arriba abajo, botones grafito con el texto claro y los de
     // abajo un poco más oscuros que los de arriba. Diseño propio
     id: 'pizarra',
@@ -425,7 +454,7 @@ export const TEMAS: Tema[] = [
 ]
 
 /** Tema que se usa con «Según la consola». */
-export const TEMA_DE_CONSOLA: Record<Sistema, IdTema> = { gb: 'clasica', gbc: 'uva', gba: 'advance', nes: 'ochobits', snes: 'super', n64: 'carbon', psx: 'plata', ps2: 'obsidiana', nds: 'oscuro', sms: 'negra', gg: 'negra', md: 'negra', saturn: 'pizarra', neogeo: 'recreativa' }
+export const TEMA_DE_CONSOLA: Record<Sistema, IdTema> = { gb: 'clasica', gbc: 'uva', gba: 'advance', nes: 'ochobits', snes: 'super', n64: 'carbon', psx: 'plata', ps2: 'obsidiana', nds: 'oscuro', sms: 'negra', gg: 'negra', md: 'negra', mcd: 'antracita', saturn: 'pizarra', neogeo: 'recreativa' }
 
 /** Temas en el orden del selector de una consola: primero los pensados para ella (v0.51.3) */
 export function temasPara(sistema: Sistema): Tema[] {

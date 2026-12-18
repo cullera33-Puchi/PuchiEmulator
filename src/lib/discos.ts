@@ -61,6 +61,8 @@ export interface GrupoDisco {
   partes: { numero: number; suelto: DiscoSuelto }[]
   /** Cuántos de `datos` son de cada disco, en orden (v0.51.9): para el SHA-1 de cada uno */
   porDisco: number[]
+  /** Mega CD (v0.75.0): la región del primer disco, que decide la BIOS que carga el núcleo; sin ella, no se sabe */
+  region?: RegionMcd
 }
 
 export const CARPETA_DISCOS = 'discos'
@@ -184,6 +186,8 @@ export interface DiscoSuelto {
   sistema?: SistemaDisco | null
   /** Su .sbi (v0.51.5): los datos de la protección LibCrypt de algunos discos europeos */
   sbi?: Uint8Array
+  /** Mega CD (v0.75.0): la región del disco */
+  region?: RegionMcd
 }
 
 /** Los ficheros con que se guarda un disco suelto y el que se abre, con un prefijo («disco2») */
@@ -197,23 +201,58 @@ function nombresDeParte(p: DiscoSuelto, prefijo: string, conPrefijoEnPistas: boo
   return { datos: p.datos, nombres: pistas, texto: { nombre: `${prefijo}.cue`, contenido: reescribirCue(p.cue!, cambios) }, sbi, principal: `${prefijo}.cue` }
 }
 
-/** Consolas de disco de la app (v0.54.0) */
-export type SistemaDisco = 'psx' | 'saturn' | 'ps2'
+/** Consolas de disco de la app (v0.54.0; el Mega CD, desde la v0.75.0) */
+export type SistemaDisco = 'psx' | 'saturn' | 'ps2' | 'mcd'
 
 const SATURN = 'SEGA SEGASATURN'
+const MEGA_CD = 'SEGADISCSYSTEM'
 
 /**
  * De qué consola es un disco por su primer fichero de datos (v0.54.0): la Saturn lleva «SEGA SEGASATURN»
  * al principio del primer sector (el IP), en bruto (2352 bytes, después de la cabecera) o en sectores de
- * 2048 (MODE1/2048); la PlayStation, «PLAYSTATION» en el descriptor de volumen. `b`, los primeros 32 bytes
+ * 2048 (MODE1/2048), y el Mega CD (v0.75.0), «SEGADISCSYSTEM» en el mismo sitio; la PlayStation,
+ * «PLAYSTATION» en el descriptor de volumen. `b`, los primeros 48 bytes
  */
 export async function sistemaDelDisco(f: File, b: Uint8Array): Promise<SistemaDisco | null> {
-  const texto = (desde: number) => String.fromCharCode(...b.subarray(desde, desde + SATURN.length))
-  if (!esSectorCd(b)) return texto(0) === SATURN ? 'saturn' : null
-  if (texto(b[15] === 1 ? 16 : 24) === SATURN) return 'saturn'
+  const texto = (desde: number, t = SATURN) => String.fromCharCode(...b.subarray(desde, desde + t.length))
+  if (!esSectorCd(b)) return texto(0) === SATURN ? 'saturn' : texto(0, MEGA_CD) === MEGA_CD ? 'mcd' : null
+  const datos = b[15] === 1 ? 16 : 24
+  if (texto(datos) === SATURN) return 'saturn'
+  if (texto(datos, MEGA_CD) === MEGA_CD) return 'mcd'
   if (!(await pareceDePlayStation(f, b[15]))) return null
   // Unos pocos juegos de PlayStation 2 venían en CD (v0.59.0): su SYSTEM.CNF dice «BOOT2»
   return (await arrancaComoPs2(f, 2352, b[15] === 1 ? 16 : 24)) ? 'ps2' : 'psx'
+}
+
+/** Regiones del Mega CD (v0.75.0): Estados Unidos, Europa y Japón, cada una con su BIOS */
+export type RegionMcd = 'U' | 'E' | 'J'
+
+/**
+ * Región de un disco de Mega CD (v0.75.0), como la saca el núcleo: el primer byte del código de
+ * seguridad (0x20B de la cabecera) es 0x64 en los europeos y 0xA1 en los japoneses; el resto, de
+ * Estados Unidos. `b`, los primeros 48 bytes del fichero de la primera pista
+ */
+export async function regionDelDiscoMcd(f: File, b: Uint8Array): Promise<RegionMcd> {
+  const desde = (esSectorCd(b) ? (b[15] === 1 ? 16 : 24) : 0) + 0x20b
+  const byte = new Uint8Array(await f.slice(desde, desde + 1).arrayBuffer())[0]
+  return byte === 0x64 ? 'E' : byte === 0xa1 ? 'J' : 'U'
+}
+
+/**
+ * Región por el nombre del fichero (v0.75.0), para los CHD, que van comprimidos: la que ponen las copias
+ * («Flashback (USA)», «(Europe)», «(Japan)»). Sin ella, no se sabe
+ */
+export function regionPorNombre(nombre: string): RegionMcd | undefined {
+  const t = nombre.toLowerCase()
+  if (/[([][^)\]]*\b(usa|us|u)\b/.test(t)) return 'U'
+  if (/[([][^)\]]*\b(europe|eur|e)\b/.test(t)) return 'E'
+  if (/[([][^)\]]*\b(japan|jpn|jp|j)\b/.test(t)) return 'J'
+  return undefined
+}
+
+/** Hoja para un disco de 2048 bytes por sector (ISO de Mega CD, v0.75.0) */
+export function cueParaIso(nombre: string): string {
+  return `FILE "${nombre}" BINARY\r\n  TRACK 01 MODE1/2048\r\n    INDEX 01 00:00:00\r\n`
 }
 
 /** Un sector de datos de un disco: de 2048 bytes (ISO) o dentro de uno en bruto de 2352 (`desplazamiento`, 16 o 24) */
@@ -303,7 +342,7 @@ export function discosQueFaltan(numeros: number[], total: number | null): number
   return faltan
 }
 
-async function cabecera(f: File, bytes = 32): Promise<Uint8Array> {
+async function cabecera(f: File, bytes = 48): Promise<Uint8Array> {
   return new Uint8Array(await f.slice(0, bytes).arrayBuffer())
 }
 
@@ -316,7 +355,7 @@ function montarGrupo(partes: { numero: number | null; suelto: DiscoSuelto }[], d
     ? 'psx'
     : partes.some((p) => p.suelto.tipo === 'iso')
       ? 'ps2'
-      : (partes.find((p) => p.suelto.sistema)?.suelto.sistema ?? (desde === 'saturn' ? 'saturn' : desde === 'ps2' ? 'ps2' : 'psx'))
+      : (partes.find((p) => p.suelto.sistema)?.suelto.sistema ?? (desde === 'saturn' || desde === 'ps2' || desde === 'mcd' ? desde : 'psx'))
   const datos: File[] = []
   const nombres: string[] = []
   const textos: FicheroEscrito[] = []
@@ -350,6 +389,8 @@ function montarGrupo(partes: { numero: number | null; suelto: DiscoSuelto }[], d
     dudosos: partes.filter((p) => p.suelto.sistema !== undefined && p.suelto.sistema !== sistema).map((p) => p.suelto.nombreFichero),
     partes: numerados ? partes.map((p) => ({ numero: p.numero!, suelto: p.suelto })) : [],
     porDisco,
+    // Mega CD (v0.75.0): la del primer disco o, en un CHD, la que diga su nombre
+    ...(sistema === 'mcd' ? { region: partes[0].suelto.region ?? regionPorNombre(partes[0].suelto.nombreFichero) } : {}),
   }
 }
 
@@ -389,8 +430,10 @@ export async function agruparDiscos(ficheros: File[], desde?: Consola): Promise<
     }
     datos.forEach((d) => usados.add(d!))
     // La primera pista es la de datos: si es música o no dice de qué consola es, se pregunta (v0.47.0)
-    const sistema = await sistemaDelDisco(datos[0]!, await cabecera(datos[0]!))
-    sueltos.push({ nombreFichero: f.name, tipo: 'cue', datos: datos as File[], cue: texto, nombresCue: nombres, sistema })
+    const b = await cabecera(datos[0]!)
+    const sistema = await sistemaDelDisco(datos[0]!, b)
+    const region = sistema === 'mcd' ? await regionDelDiscoMcd(datos[0]!, b) : undefined
+    sueltos.push({ nombreFichero: f.name, tipo: 'cue', datos: datos as File[], cue: texto, nombresCue: nombres, sistema, ...(region ? { region } : {}) })
   }
   const resto: File[] = []
   for (const f of ficheros) {
@@ -398,6 +441,12 @@ export async function agruparDiscos(ficheros: File[], desde?: Consola): Promise<
     const ext = extensionDe(f.name)
     // PlayStation 2 (v0.59.0): ISO (sectores de 2048 bytes). Si no arranca como de PlayStation 2, se pregunta
     if (ext === 'iso') {
+      // Mega CD (v0.75.0): la pista de datos en una ISO, con su cabecera al principio; se abre con una hoja
+      const b = await cabecera(f)
+      if ((await sistemaDelDisco(f, b)) === 'mcd') {
+        sueltos.push({ nombreFichero: f.name, tipo: 'cue', datos: [f], cue: cueParaIso(f.name), nombresCue: [f.name], sistema: 'mcd', region: await regionDelDiscoMcd(f, b) })
+        continue
+      }
       sueltos.push({ nombreFichero: f.name, tipo: 'iso', datos: [f], sistema: (await arrancaComoPs2(f)) ? 'ps2' : null })
       continue
     }
@@ -419,7 +468,9 @@ export async function agruparDiscos(ficheros: File[], desde?: Consola): Promise<
         continue
       }
       if (esSectorCd(b)) {
-        sueltos.push({ nombreFichero: f.name, tipo: 'cue', datos: [f], cue: cueParaBin(f.name, b[15]), nombresCue: [f.name], sistema: await sistemaDelDisco(f, b) })
+        const sistema = await sistemaDelDisco(f, b)
+        const region = sistema === 'mcd' ? await regionDelDiscoMcd(f, b) : undefined
+        sueltos.push({ nombreFichero: f.name, tipo: 'cue', datos: [f], cue: cueParaBin(f.name, b[15]), nombresCue: [f.name], sistema, ...(region ? { region } : {}) })
         continue
       }
     }

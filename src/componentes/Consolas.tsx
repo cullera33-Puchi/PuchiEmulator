@@ -273,6 +273,40 @@ function MegaDrive() {
 }
 
 /**
+ * Mega CD (v0.75.0): unidad negra y plana con la tapa redonda del disco, un disco plateado a la vista y
+ * una franja azul acero; delante, el mando de tres botones (diseño propio, sin logotipos)
+ */
+function MegaCD() {
+  return (
+    <svg viewBox="0 0 230 150" className="h-full w-auto drop-shadow-md" aria-hidden>
+      <defs>
+        <radialGradient id="mcd-disco" cx="0.4" cy="0.35" r="0.7">
+          <stop offset="0" stopColor="#f2f3f6" />
+          <stop offset="0.55" stopColor="#b9bdc7" />
+          <stop offset="1" stopColor="#8e93a0" />
+        </radialGradient>
+      </defs>
+      <path d="M16 16h198c8 0 12 4 12 12v54c0 8-4 12-12 12H16c-8 0-12-4-12-12V28c0-8 4-12 12-12z" fill="#1b1b1e" />
+      <circle cx="74" cy="55" r="34" fill="#29292e" />
+      <circle cx="74" cy="55" r="27" fill="url(#mcd-disco)" />
+      <circle cx="74" cy="55" r="7" fill="#29292e" />
+      <circle cx="74" cy="55" r="3" fill="#141416" />
+      <rect x="126" y="30" width="84" height="5" rx="2.5" fill="#38383e" />
+      <rect x="126" y="40" width="84" height="5" rx="2.5" fill="#38383e" />
+      <rect x="126" y="62" width="84" height="5" rx="2.5" fill="#3f5a7a" />
+      <circle cx="200" cy="80" r="3" fill="#c4232b" />
+      {/* Mando redondeado con cruceta, Start y tres botones en diagonal */}
+      <path d="M60 104h110c14 0 22 9 22 20s-8 20-22 20h-26c-6 0-10-4-30-4s-24 4-30 4H60c-14 0-22-9-22-20s8-20 22-20z" fill="#1f1f23" />
+      <Cruz x={66} y={124} t={7} color="#3a3a40" />
+      <rect x="106" y="122" width="12" height="5" rx="2.5" fill="#3f5a7a" />
+      <circle cx="146" cy="130" r="6" fill="#4a4a52" />
+      <circle cx="160" cy="123" r="6" fill="#4a4a52" />
+      <circle cx="174" cy="116" r="6" fill="#4a4a52" />
+    </svg>
+  )
+}
+
+/**
  * Neo Geo (v0.53.0): consola de sobremesa ancha y negra con la ranura del cartucho, y delante el mando de
  * recreativa, con la palanca y los cuatro botones de colores en arco (diseño propio, sin logotipos)
  */
@@ -369,6 +403,7 @@ export function DibujoConsola({ consola }: { consola: Consola }) {
   if (consola === 'snes') return <SuperNintendo />
   if (consola === 'nes') return <NES />
   if (consola === 'md') return <MegaDrive />
+  if (consola === 'mcd') return <MegaCD />
   if (consola === 'sms') return <MasterSystemYGameGear />
   if (consola === 'gba') return <GameBoyAdvance />
   if (consola === 'neogeo') return <NeoGeo />

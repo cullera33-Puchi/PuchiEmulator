@@ -7,7 +7,7 @@ La app usa núcleos libretro existentes compilados a WebAssembly. El resultado e
 | mGBA | Game Boy, Game Boy Color, Game Boy Advance | MPL 2.0 | https://github.com/libretro/mgba | `7a12d6d4b9acb14c0ae62c9166b6a2f3d08007f6` |
 | melonDS | Nintendo DS | GPLv3 | https://github.com/libretro/melonDS | `4081e8358e66f1ea11879560be6b813dfeaab75a` |
 | FCEUmm | NES (Famicom) | GPLv2 | https://github.com/libretro/libretro-fceumm | `8997c2bf9503f6d50585b11a1fd7207af53a2426` |
-| Genesis Plus GX | Mega Drive, Master System y Game Gear | Propia, solo uso no comercial | https://github.com/libretro/Genesis-Plus-GX | `b9c2316441978d4015ba30e9a95d9b0e6f8ee981` |
+| Genesis Plus GX | Mega Drive, Master System, Game Gear y Mega CD | Propia, solo uso no comercial | https://github.com/libretro/Genesis-Plus-GX | `b9c2316441978d4015ba30e9a95d9b0e6f8ee981` |
 | Snes9x | Super Nintendo | Propia, solo uso no comercial | https://github.com/libretro/snes9x | `fae2fea08f74180759ef540ee94259213f503480` |
 | Mupen64Plus-Next (con GLideN64) | Nintendo 64 | GPLv2 | https://github.com/libretro/mupen64plus-libretro-nx | `15bada85906593376e8fd697f1b0b3af3a20f512` |
 | Yabause | Saturn | GPLv2 | https://github.com/libretro/yabause | `8926b0c6c347f8c5c755911ddb0ac695420ffbf8` |
@@ -21,6 +21,14 @@ melonDS se compila sin hilos ni OpenGL (`HAVE_THREADS=0 HAVE_OPENGL=0`): renderi
 FCEUmm, como Snes9x, espera en modo estático las funciones de ficheros de libretro-common; el script compila las de su propia copia. Además lee el juego desde su ruta (`need_fullpath`): el puente deja la ROM como fichero en el sistema de ficheros del módulo antes de cargarla (v0.23.0).
 
 Genesis Plus GX (v0.24.0) lleva las tres consolas de Sega en un solo núcleo, que reconoce cada una por la ROM. Como FCEUmm, el script compila sus piezas de libretro-common (también `file_stream_transforms.c`). Usa el mapeador de Sega solo con ROMs de más de 48 KB: por eso las ROMs de prueba de Master System y Game Gear ocupan 128 KB.
+
+Mega CD (v0.75.0) con el mismo núcleo. Se enlaza con WORKERFS (`-lworkerfs.js`), como la PlayStation y la Saturn, para leer el disco por su ruta desde los ficheros de la app sin copiarlo a la memoria. El núcleo reconoce el disco (CUE, CHD, BIN en bruto o ISO con «SEGADISCSYSTEM» al principio), lee la región en el byte 0x20B de la cabecera (0x64, Europa; 0xA1, Japón; el resto, Estados Unidos) y carga de `/sistema` la BIOS de esa región (`bios_CD_U.bin`, `bios_CD_E.bin` o `bios_CD_J.bin`); sin ella, no carga. Lleva un parche propio (`nucleos/genesis_mcd.patch`, sobre `libretro/libretro.c`, que tiene finales de línea CRLF):
+
+- La partida del Mega CD es la memoria interna (8 KB) más el cartucho de memoria, en un solo bloque de memoria de partida (`puchi_dar` y `puchi_recoger`): el núcleo de libretro la guardaba en ficheros propios (`scd.brm` y `cart.brm`) y no la daba por `retro_get_memory_data`. La app escribe la partida en el bloque y el núcleo la copia a su memoria al empezar el siguiente fotograma. El cartucho, de 64 KB (`genesis_plus_gx_cart_size` a `512k`; con el de 4 MB de por defecto, la partida pesaría 4 MB, y `disabled` tiene un fallo en el núcleo): 72 KB en total.
+- Al cargar el juego no lee esos ficheros y al descargarlo no los escribe: sin partida, la memoria sale formateada.
+- Ninguna de las dos memorias va en los estados, así que cargar un estado no toca la partida.
+
+Disco y BIOS de prueba propios (`scripts/mcd_prueba.s` y `roms_prueba.py`): la BIOS (68000, 128 KB, sin código de Sega) para el procesador del Mega CD, le pasa un programa, lo arranca y pinta el color que le dice; el programa pide la tabla del disco (azul si tiene las dos pistas, de datos y de música), escribe la marca en la memoria interna con A (verde) y, si la encuentra al arrancar, pinta rojo. Se ensambla con binutils de m68k (`m68k-linux-gnu-as`, `ld` y `objcopy`); el binario ya va en el script.
 
 Opciones del núcleo (v0.40.0): el puente guarda 64 (`MAX_OPCIONES`) y, al iniciarse, el núcleo apunta las suyas por defecto. La N64 declara 85 y la PlayStation 76: por eso la app fija las suyas antes de `pf_iniciar` (si no, la que no estuviera ya en la lista se perdía sin aviso). Subir el límite cambiaba cómo se ve en la N64 una imagen dibujada por el procesador después de cargar un estado; se deja en 64.
 

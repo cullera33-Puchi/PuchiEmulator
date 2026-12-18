@@ -16,7 +16,7 @@ import { actualizarJuego, guardarEstado, guardarPartida, guardarSesionJuego, gua
 import { discoDelEstado, listaDeDiscos } from '../lib/discos'
 import { envios } from '../lib/trucos'
 import { registrar } from '../lib/registro'
-import { SISTEMAS } from '../lib/sistemas'
+import { admiteSeis, SISTEMAS } from '../lib/sistemas'
 import { altavoz } from './audio'
 import { AtajosMando, bit, botonesDeMando, MANDO, palancaDeMando, pulsadosMando, type AtajoMando, type LecturaMando } from './botones'
 import type { EntradaRitmo, EventoRitmo } from './ritmoPropio'
@@ -316,7 +316,7 @@ export class Sesion {
     this.n64 = !!SISTEMAS[o.juego.sistema].n64
     // PlayStation 2 (v0.59.0): DualShock 2, con las dos palancas siempre
     this.palancasPsx = (!!SISTEMAS[o.juego.sistema].psx && o.mando === MANDO_DUALSHOCK) || !!SISTEMAS[o.juego.sistema].ps2
-    this.seisBotones = o.juego.sistema === 'md' && o.mando === MANDO_SEIS
+    this.seisBotones = admiteSeis(o.juego.sistema) && o.mando === MANDO_SEIS
     this.pantallas = o.pantallas ?? 'apiladas'
     this.principal = o.principal ?? 'abajo'
     if (o.continuar) {
@@ -1425,7 +1425,7 @@ export class Sesion {
    * (seis botones si la cabecera dice que lo admite, tres si no).
    */
   async ponerSeisBotones(activo: boolean): Promise<void> {
-    if (!this.motor || this.cerrada || activo === this.seisBotones || this.o.juego.sistema !== 'md') return
+    if (!this.motor || this.cerrada || activo === this.seisBotones || !admiteSeis(this.o.juego.sistema)) return
     this.seisBotones = activo
     await this.motor.ponerMando(activo ? MANDO_SEIS : MANDO_NORMAL)
     registrar('info', 'Mando de seis botones', { activo })

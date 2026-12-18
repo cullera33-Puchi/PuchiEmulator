@@ -160,6 +160,8 @@ export interface Ajustes {
   biosNeoGeo?: { nombre: string; tam: number }
   /** BIOS de Saturn del usuario (v0.54.0, opcional): su nombre y tamaño; los datos van en IndexedDB */
   biosSaturn?: { nombre: string; tam: number }
+  /** BIOS del Mega CD del usuario (v0.75.0, obligatorias): una por región, con su nombre y tamaño; los datos van en IndexedDB */
+  biosMcd?: Partial<Record<'U' | 'E' | 'J', { nombre: string; tam: number }>>
   /** Última copia de partidas guardada fuera del iPhone (compartida o descargada) */
   ultimaCopia?: number
   /** «Más tarde» en el aviso de la copia: no se vuelve a avisar hasta esta fecha */

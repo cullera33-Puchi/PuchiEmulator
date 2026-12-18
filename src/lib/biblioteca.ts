@@ -7,6 +7,7 @@ import { borrarCaratula, contarEstados, guardarBiosNeoGeo, guardarCaratula, guar
 import { agruparDiscos, borrarCarpetaDisco, copiarDisco, copiarPlanJuntar, discosQueFaltan, ficherosDelDisco, limpiarDiscosHuerfanos, listaDeDiscos, numeroDeDisco, numerosDeDisco, planJuntar, type GrupoDisco } from './discos'
 import { registrar } from './registro'
 import { cambiarAjustes } from './ajustes'
+import { esBiosMcd } from './bios'
 import { CONSOLAS, CONSOLAS_APP, consolaDe, leerRom, nombreDesdeFichero, romsetNeoGeo, tituloInterno, type Consola, type RomLeida, type Sistema } from './sistemas'
 
 export async function sha1(bytes: Uint8Array): Promise<string> {
@@ -29,6 +30,9 @@ export async function anadirFichero(nombre: string, contenido: ArrayBuffer): Pro
   const rom = leerRom(new Uint8Array(contenido), nombre)
   if (!rom) return { tipo: 'no-reconocido', fichero: nombre }
   if (rom.sistema === 'neogeo') return anadirNeoGeo(nombre, rom)
+  // La BIOS del Mega CD (v0.75.0) tiene la cabecera de un cartucho de Mega Drive: no es un juego. Va en
+  // Ajustes, BIOS, en la fila de su región, que el fichero no dice
+  if (esBiosMcd(rom.bytes)) return { tipo: 'no-reconocido', fichero: nombre, motivo: 'es la BIOS del Mega CD: añádela en Ajustes, BIOS, en la fila de su región' }
   const id = await sha1(rom.bytes)
   const existente = await leerJuego(id)
   if (existente) return { tipo: 'repetido', juego: existente }
@@ -107,7 +111,7 @@ export async function anadirDisco(g: GrupoDisco, alProgreso?: (fraccion: number)
     return { tipo: 'repetido', juego: existente }
   }
   const id = (await idDeAntes(porDisco)) ?? sha1
-  const juego: Juego = { id, nombre: g.nombre, sistema: g.sistema, titulo: '', nombreFichero: g.nombreFichero, tam, anadido: Date.now(), disco }
+  const juego: Juego = { id, nombre: g.nombre, sistema: g.sistema, titulo: '', nombreFichero: g.nombreFichero, tam, anadido: Date.now(), disco, ...(g.region ? { region: g.region } : {}) }
   try {
     await guardarJuego(juego)
   } catch (e) {
