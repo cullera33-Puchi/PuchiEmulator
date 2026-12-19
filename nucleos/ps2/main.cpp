@@ -175,6 +175,9 @@ extern bool g_puchiAlfaDestino;
 extern bool g_puchiSaltarEsperasIop;
 extern bool g_puchiEnLinea;
 extern bool g_puchiEsperasDos;
+extern bool g_puchiPantallaDesplazada;
+extern bool g_puchiCopiaPropia;
+extern bool g_puchiBorrarProfundidad;
 extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 {
 	// Copiar a la memoria de la GS lo dibujado que se usa como textura (v0.60.0); se puede cambiar en marcha
@@ -202,6 +205,12 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 	if(clave == 12) g_puchiEnLinea = valor != 0;
 	// Esperas del EE repartidas en dos bloques (v0.73.0, parche en EeBasicBlock.cpp), activado; antes de arrancar
 	if(clave == 13) g_puchiEsperasDos = valor != 0;
+	// Pantalla desplazada dentro de lo dibujado (v0.76.0, parche en GSH_OpenGL), activado; en marcha
+	if(clave == 14) g_puchiPantallaDesplazada = valor != 0;
+	// Dibujos que leen su propio framebuffer, con una copia (v0.76.0, parche en GSH_OpenGL), activado; en marcha
+	if(clave == 15) g_puchiCopiaPropia = valor != 0;
+	// Borrar la profundidad cuando el juego dibuja un color en ella con mezcla o sombreado (v0.76.0), activado
+	if(clave == 16) g_puchiBorrarProfundidad = valor != 0;
 }
 
 // Lotes de código del EE (v0.62.0, los hace el parche en EeExecutor.cpp): 0, lotes hechos desde el arranque;
@@ -1374,10 +1383,21 @@ extern std::atomic<uint32> g_puchiDescargas;
 extern std::atomic<uint32> g_puchiProfundidadesCargadas;
 // v0.68.0: 8, dibujos con prueba de alfa de destino hechos con una copia de la imagen
 extern std::atomic<uint32> g_puchiAlfaDestinoCopias;
+// v0.76.0: 9, presentaciones desde otro framebuffer más arriba en la memoria; 10, dibujos que leen su propio
+// framebuffer con una copia; 11 a 15, lo último enseñado (FBP, ancho, formato, alto y filas desplazadas)
+extern std::atomic<uint32> g_puchiPresentDesplazadas;
+extern std::atomic<uint32> g_puchiCopiasPropias;
+extern std::atomic<uint32> g_puchiPantalla[5];
+// v0.76.0: 16, borrados de la profundidad dibujando un color en ella que Play! no hacía
+extern std::atomic<uint32> g_puchiProfundidadBorrada;
 extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_dibujado(int cual)
 {
 	switch(cual)
 	{
+	case 9: return g_puchiPresentDesplazadas.load();
+	case 10: return g_puchiCopiasPropias.load();
+	case 16: return g_puchiProfundidadBorrada.load();
+	case 11: case 12: case 13: case 14: case 15: return g_puchiPantalla[cual - 11].load();
 	case 8: return g_puchiAlfaDestinoCopias.load();
 	case 7: return g_puchiProfundidadesCargadas.load();
 	case 6: return g_puchiDescargas.load();

@@ -4320,6 +4320,31 @@ for (const caso of [
   })
 }
 
+test('PlayStation 2: la imagen que da la vuelta al final de la memoria se ve, la profundidad borrada pintando un color vale y un dibujo puede leer su propia imagen (v0.76.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(120_000)
+  await page.goto('/')
+  const rendimiento = () =>
+    page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Rendimiento').pop()?.x ?? '')
+  // Como Beyond Good & Evil: dibuja 32 filas antes del final de la memoria y enseña la dirección 0, borra la
+  // profundidad pintando un color con mezcla en su memoria, y el cuadrado del centro es un trozo verde de la misma
+  // imagen. Sin los dos primeros arreglos, la pantalla en negro; sin la copia, el fondo
+  await selector(page).setInputFiles(rom('prueba-ps2-pantalla.iso'))
+  await entrar(page, 'PlayStation 2')
+  await page.getByRole('button', { name: /^prueba-ps2-pantalla, PlayStation 2/ }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
+  await expect.poll(rendimiento, { timeout: 25_000 }).toContain('"pantallaDesplazada":')
+  const detalle = JSON.parse(await rendimiento()).detalle
+  expect(detalle.pantallaDesplazada).toBeGreaterThan(0)
+  expect(detalle.copiasPropias).toBeGreaterThan(0)
+  expect(detalle.profundidadBorrada).toBeGreaterThan(0)
+  // FBP 0, 640 de ancho, 32 bits, 448 filas, desde la fila 32 del búfer
+  expect(detalle.pantalla).toBe('0,640,0,448,32')
+  const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
+  expect(registro).not.toContain('El emulador ha fallado')
+})
+
 test('PlayStation 2: «Capturar fotograma» termina aunque el juego se haya colgado y no dibuje, con el estado de los procesadores (v0.67.0)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
   test.setTimeout(150_000)

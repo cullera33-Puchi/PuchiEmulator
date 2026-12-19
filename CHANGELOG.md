@@ -1,5 +1,17 @@
 # Cambios
 
+## 0.76.0 (19/12/2026)
+
+Capturas y registros del usuario con la v0.75.1: Viewtiful Joe «va bastante bien, pero se puede afinar»; Beyond Good & Evil «se oye bien pero no se ve».
+
+- Beyond Good & Evil en negro: el juego borra la profundidad en cada imagen pintando un rectángulo negro en su memoria como si fuera una imagen, con mezcla y sombreado activados. Play! solo reconocía ese borrado sin mezcla ni sombreado; sin borrar, la profundidad de WebGL empieza al fondo y ningún dibujo de la escena pasaba la prueba «mayor o igual». Ahora también se reconoce cuando la mezcla deja el color tal cual, con el valor del color y solo en el rectángulo (`PuchiBorradoComoColor` en `DrawToDepth`, `ps2_ajuste` 16, `profundidadBorrada` en «Rendimiento»). Comprobado con la captura del usuario: la escena sale entera.
+- Pantalla que empieza dentro de otra imagen: el juego dibuja en un búfer que empieza 32 filas antes del final de la memoria de vídeo y da la vuelta al principio. Si lo que se enseña es una fila de páginas de otro búfer del mismo ancho y formato dibujado después (también dando la vuelta), se enseña ese desde esa fila, en lugar de un búfer nuevo leído de la memoria (`PuchiBuscarDesplazado` en `FlipImpl`, `g_texCoordOffset` en el sombreador de presentar, `ps2_ajuste` 14, `pantallaDesplazada` y `pantalla` en «Rendimiento»). La copia de lo dibujado a la memoria también cuenta con la vuelta (`PuchiPaginasDibujadas`).
+- Dibujos que leen como textura la imagen en la que dibujan (el desenfoque de las luces de Beyond Good & Evil): WebGL no los hace («Feedback loop»), aunque se lea y se escriba en zonas distintas. Ahora leen una copia (`PuchiCopiarPropia`, `ps2_ajuste` 15, `copiasPropias` en «Rendimiento»).
+- Viewtiful Joe guarda texturas en el byte de arriba de una imagen de 24 bits (formatos 8H, 4HL y 4HH) y la app copiaba esa imagen a la memoria antes de cada uso, aunque el dibujo nunca toca ese byte. Ya no se copia; además, con la copia apagada no se mira nada (antes se contaba igual). El freno que apagaba la copia en este juego deja de tener motivo.
+- «Capturar fotograma» guarda también los registros de la pantalla (PMODE, DISPFB1 y 2, DISPLAY1 y 2), para saber qué zona enseña el juego.
+- `compilar_ps2.sh`: inicia los submódulos de `deps/Dependencies` que necesita y quita los ficheros que crea el parche antes de aplicarlo.
+- Pruebas: disco propio `prueba-ps2-pantalla.iso` con los tres casos (pantalla en la dirección 0 con la imagen dando la vuelta, borrado de la profundidad con mezcla y un dibujo que lee su propia imagen); sin los arreglos, el centro sale negro o del color del fondo.
+
 ## 0.75.1 (18/12/2026)
 
 - Mando en vertical encogido hacia el centro en todas las consolas, con A, B y C encima de la cruceta (captura del usuario con el Mega CD). Causa: `zonaSegura.ts` recuerda la mayor zona segura de cada orientación, y una medida tomada a medio giro (la ventana ya en vertical e iOS aún con la zona de horizontal) dejó 62 puntos a cada lado en vertical para siempre. Ahora una medida que no encaja con la orientación (lados en vertical, arriba en horizontal) no se recuerda (`encaja`) y lo ya guardado se limpia al leerlo (`sanear`, `leerRecordadas`); el usuario no tiene que hacer nada.

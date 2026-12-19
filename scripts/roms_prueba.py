@@ -1264,6 +1264,48 @@ def _ps2_dibujado() -> list:
     return PS2_GIF[:10] + zona + cuadrado
 
 
+def _ps2_pantalla() -> list:
+    """Como Beyond Good & Evil (v0.76.0), tres cosas que Play! no hacía en WebGL:
+    - la imagen da la vuelta al final de la memoria: dibuja en un búfer que empieza 32 filas antes del final (página
+      0x1F6, 0x3EC000), con el recorte desde la fila 32, que es la dirección 0, y la pantalla enseña la página 0.
+      Play! enseñaba un búfer nuevo leído de la memoria, en negro;
+    - borra la profundidad pintando un color en su memoria (página 140) con mezcla y sombreado, y dibuja todo con
+      la prueba «mayor o igual». Play! solo lo reconocía sin mezcla ni sombreado, y en WebGL la profundidad empieza
+      al fondo: ningún dibujo pasaba, pantalla negra;
+    - copia al centro, como textura, un trozo verde de la misma imagen en la que dibuja (el desenfoque del juego).
+      WebGL no hace un dibujo que lee el framebuffer en el que dibuja: quedaba el fondo.
+    Con los tres arreglos, el centro, verde."""
+    fila = lambda y: (y + 32) << 4 << 16
+    tex0 = 0x3EC0 | 10 << 14 | 10 << 26 | 10 << 30 | 1 << 34 | 1 << 35   # el mismo búfer, 1024 x 1024, calco
+    return [
+        (0x4C, 0x1F6 | 10 << 16),                      # FRAME_1: 0x3EC000, 640 de ancho, 32 bits
+        (0x4E, 140 | 1 << 32),                         # ZBUF_1: página 140, sin escribirla todavía
+        (0x18, 0),                                     # XYOFFSET_1
+        (0x40, 639 << 16 | (32 | 479 << 16) << 32),    # SCISSOR_1: filas 32 a 479 (la 32 es la dirección 0)
+        (0x47, 0x30000),                               # TEST_1: siempre
+        (0x1A, 1),                                     # PRMODECONT
+        (0x00, 6),                                     # PRIM: sprite
+        PS2_GIF[7],                                    # RGBAQ del fondo (cambia en cada imagen): se pinta después
+        # Borrado de la profundidad como lo hace el juego: la página 140 como imagen, un sprite negro con sombreado,
+        # coordenadas UV y mezcla (ALPHA_1 0x29 con FIX 0: deja el color del sprite)
+        (0x4C, 140 | 10 << 16), (0x42, 0x29), (0x00, 6 | 1 << 3 | 1 << 6 | 1 << 8),
+        (0x01, 0x3F800000 << 32),
+        (0x05, fila(0)), (0x05, fila(448) | 640 << 4),
+        # Vuelta a la imagen, escribiendo la profundidad y con la prueba «mayor o igual» (Z 0 pasa sobre 0)
+        (0x4C, 0x1F6 | 10 << 16), (0x4E, 140), (0x47, 0x50000), (0x00, 6),
+        (0x01, 0x80802080 | 0x3F800000 << 32),         # el fondo, aquí de color fijo
+        (0x05, fila(0)),                               # XYZ2 (0, 32)
+        (0x05, fila(448) | 640 << 4),                  # XYZ2 (640, 480)
+        (0x01, 0x8000FF00 | 0x3F800000 << 32),         # RGBAQ: verde
+        (0x05, fila(16) | 16 << 4),                    # un cuadro de 64 x 64 arriba a la izquierda
+        (0x05, fila(80) | 80 << 4),
+        (0x06, tex0), (0x00, 6 | 1 << 4 | 1 << 8),     # TEX0_1 y PRIM: sprite con textura y coordenadas UV
+        (0x01, 0x80808080 | 0x3F800000 << 32),
+        (0x03, 24 << 4 | (48 + 8) << 4 << 16), (0x05, fila(144) | 240 << 4),
+        (0x03, 72 << 4 | (112 - 8) << 4 << 16), (0x05, fila(304) | 400 << 4),
+    ]
+
+
 def _ps2_recorte() -> list:
     """Recorte de una textura que es lo dibujado (v0.63.0): pinta una zona aparte de 128 x 128 de verde con las
     filas 120 a 126 en rojo, y la usa como textura de 128 x 128 con CLAMP para el cuadrado del centro, leyendo
@@ -1457,9 +1499,11 @@ def _ps2_alfa_destino() -> list:
 def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo: bool | str = False, dibujado: bool = False,
             lote: bool = False, recorte: bool = False, llamadas: bool = False, banderas: bool = False,
             cuelgue: bool = False, profundidad: bool = False, alfa_destino: bool = False, en_linea: int = 0,
-            espera_dos: bool = False) -> bytes:
+            espera_dos: bool = False, pantalla: bool = False) -> bytes:
     # Con carga, el TEST_1 vuelve a su valor antes del cuadrado verde (el último sprite deja la prueba de alfa)
-    if recorte:
+    if pantalla:
+        gif = _ps2_pantalla()
+    elif recorte:
         gif = _ps2_recorte()
     elif dibujado:
         gif = _ps2_dibujado()
@@ -1549,12 +1593,12 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
 def ps2_iso(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo: bool | str = False, dibujado: bool = False,
             lote: bool = False, recorte: bool = False, llamadas: bool = False, banderas: bool = False,
             cuelgue: bool = False, profundidad: bool = False, alfa_destino: bool = False, en_linea: int = 0,
-            espera_dos: bool = False) -> bytes:
+            espera_dos: bool = False, pantalla: bool = False) -> bytes:
     """DVD en ISO 9660 (sectores de 2 KB) con SYSTEM.CNF y el programa en la raíz. Con dibujos, el de la
     prueba de carga (v0.58.0); con texturas, el de los lotes con textura (v0.58.2); con código, el que se
     reescribe a sí mismo (v0.58.3)."""
     elf = ps2_elf(dibujos, texturas, codigo, redondeo, dibujado, lote, recorte, llamadas, banderas, cuelgue,
-                  profundidad, alfa_destino, en_linea, espera_dos)
+                  profundidad, alfa_destino, en_linea, espera_dos, pantalla)
     cnf = b'BOOT2 = cdrom0:\\SLUS_000.01;1\r\nVER = 1.00\r\nVMODE = NTSC\r\n'
     RAIZ, CNF, ELF = 20, 21, 22
     total = ELF + (len(elf) + 2047) // 2048 + 8
@@ -1670,6 +1714,7 @@ def main() -> None:
     (SALIDA / 'prueba-ps2-cuelgue.iso').write_bytes(ps2_iso(cuelgue=True))
     (SALIDA / 'prueba-ps2-profundidad.iso').write_bytes(ps2_iso(profundidad=True))
     (SALIDA / 'prueba-ps2-alfa-destino.iso').write_bytes(ps2_iso(alfa_destino=True))
+    (SALIDA / 'prueba-ps2-pantalla.iso').write_bytes(ps2_iso(pantalla=True))
     (SALIDA / 'prueba-ps2-lote.iso').write_bytes(ps2_iso(lote=True))
     # Funciones minúsculas en línea, y una que se reescribe (v0.72.0)
     (SALIDA / 'prueba-ps2-enlinea.iso').write_bytes(ps2_iso(en_linea=500))

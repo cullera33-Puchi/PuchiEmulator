@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.76.0",
+    "fecha": "19/12/2026",
+    "cambios": [
+      "PlayStation 2: Beyond Good & Evil ya se ve. El juego borra la profundidad de una forma que el emulador no reconocía y la escena no llegaba a pintarse.",
+      "PlayStation 2: los juegos que enseñan una zona desplazada de la imagen y los efectos que leen su propia imagen (brillos y desenfoques) ya se ven.",
+      "PlayStation 2: Viewtiful Joe deja de copiar en cada imagen unas texturas que no cambian.",
+      "«Capturar fotograma» guarda también qué zona enseña la consola en pantalla."
+    ]
+  },
+  {
     "version": "0.75.1",
     "fecha": "18/12/2026",
     "cambios": [

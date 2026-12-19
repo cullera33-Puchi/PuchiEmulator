@@ -299,6 +299,9 @@ export class NucleoPlay implements NucleoMotor {
   private descargasAntes = 0
   private profundidadesAntes = 0
   private alfaDestinoAntes = 0
+  private desplazadasAntes = 0
+  private copiasPropiasAntes = 0
+  private borradasAntes = 0
   private usLotesAntes = 0
   private lotesIopAntes = 0
   private usLotesIopAntes = 0
@@ -656,7 +659,7 @@ export class NucleoPlay implements NucleoMotor {
     return this.m._ps2_presentadas() > 0
   }
 
-  private medidaDibujado(f: number): Record<string, number> {
+  private medidaDibujado(f: number): Record<string, number | string> {
     const tex = (this.m._ps2_dibujado?.(0) ?? 0) >>> 0
     const lecturas = (this.m._ps2_dibujado?.(1) ?? 0) >>> 0
     const us = (this.m._ps2_dibujado?.(2) ?? 0) >>> 0
@@ -671,6 +674,13 @@ export class NucleoPlay implements NucleoMotor {
     const profundidades = (this.m._ps2_dibujado?.(7) ?? 0) >>> 0
     // Dibujos con prueba de alfa de destino, hechos con una copia de la imagen (v0.68.0, sombras de Shin Megami Tensei)
     const alfaDestino = (this.m._ps2_dibujado?.(8) ?? 0) >>> 0
+    // Imágenes enseñadas desde otro búfer más arriba en la memoria, que da la vuelta al final, y dibujos que leen su
+    // propia imagen, con una copia (v0.76.0, Beyond Good & Evil). La pantalla: FBP, ancho, formato, alto y filas
+    const desplazadas = (this.m._ps2_dibujado?.(9) ?? 0) >>> 0
+    const copiasPropias = (this.m._ps2_dibujado?.(10) ?? 0) >>> 0
+    const pantalla = [11, 12, 13, 14, 15].map((i) => (this.m._ps2_dibujado?.(i) ?? 0) >>> 0)
+    // Borrados de la profundidad pintando un color en ella con mezcla o sombreado (v0.76.0, Beyond Good & Evil)
+    const borradas = (this.m._ps2_dibujado?.(16) ?? 0) >>> 0
     const r = {
       texDibujadas: redondeo(((tex - this.texDibujadasAntes) >>> 0) / f),
       lecturas: (lecturas - this.lecturasAntes) >>> 0,
@@ -687,7 +697,14 @@ export class NucleoPlay implements NucleoMotor {
       ...(descargas !== this.descargasAntes ? { descargas: (descargas - this.descargasAntes) >>> 0 } : {}),
       ...(profundidades !== this.profundidadesAntes ? { profundidades: (profundidades - this.profundidadesAntes) >>> 0 } : {}),
       ...(alfaDestino !== this.alfaDestinoAntes ? { alfaDestino: (alfaDestino - this.alfaDestinoAntes) >>> 0 } : {}),
+      ...(desplazadas !== this.desplazadasAntes ? { pantallaDesplazada: (desplazadas - this.desplazadasAntes) >>> 0 } : {}),
+      ...(copiasPropias !== this.copiasPropiasAntes ? { copiasPropias: (copiasPropias - this.copiasPropiasAntes) >>> 0 } : {}),
+      ...(borradas !== this.borradasAntes ? { profundidadBorrada: (borradas - this.borradasAntes) >>> 0 } : {}),
+      ...(this.m._ps2_dibujado ? { pantalla: pantalla.join(',') } : {}),
     }
+    this.borradasAntes = borradas
+    this.desplazadasAntes = desplazadas
+    this.copiasPropiasAntes = copiasPropias
     this.alfaDestinoAntes = alfaDestino
     this.descargasAntes = descargas
     this.profundidadesAntes = profundidades

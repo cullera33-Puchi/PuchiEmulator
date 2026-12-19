@@ -30,8 +30,12 @@ if [ "$(git -C "$PLAY" rev-parse HEAD 2>/dev/null)" != "$PLAY_COMMIT" ]; then
 	git -C "$PLAY" checkout -q FETCH_HEAD
 	git -C "$PLAY" submodule update -q --init --depth 1
 fi
+# Los submódulos de deps/Dependencies que usa la compilación (zstd y xxHash no venían con el clon)
+git -C "$PLAY/deps/Dependencies" submodule update -q --init --depth 1 zstd xxHash ghc_filesystem zlib
 # El parche (nucleos/play_un_hilo.patch) toca también submódulos: desde limpio y con patch
 git -C "$PLAY" checkout -q -- .
+# Los ficheros que crea el parche, fuera (si no, patch se para al volver a crearlos)
+git -C "$PLAY" clean -fdq -- Source
 git -C "$PLAY" submodule foreach -q 'git checkout -q -- .'
 patch -s -d "$PLAY" -p1 < "$RAIZ/nucleos/play_un_hilo.patch"
 
