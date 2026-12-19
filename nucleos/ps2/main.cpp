@@ -1387,8 +1387,8 @@ extern std::atomic<uint32> g_puchiAlfaDestinoCopias;
 // framebuffer con una copia; 11 a 15, lo último enseñado (FBP, ancho, formato, alto y filas desplazadas)
 extern std::atomic<uint32> g_puchiPresentDesplazadas;
 extern std::atomic<uint32> g_puchiCopiasPropias;
-extern std::atomic<uint32> g_puchiPantalla[5];
-// v0.76.0: 16, borrados de la profundidad dibujando un color en ella que Play! no hacía
+extern std::atomic<uint32> g_puchiPantalla[6];
+// v0.76.0: 16, borrados de la profundidad dibujando un color en ella que Play! no hacía. v0.77.0: 17, DBY de la pantalla
 extern std::atomic<uint32> g_puchiProfundidadBorrada;
 extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_dibujado(int cual)
 {
@@ -1398,6 +1398,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_dibujado(int cual)
 	case 10: return g_puchiCopiasPropias.load();
 	case 16: return g_puchiProfundidadBorrada.load();
 	case 11: case 12: case 13: case 14: case 15: return g_puchiPantalla[cual - 11].load();
+	case 17: return g_puchiPantalla[5].load();
 	case 8: return g_puchiAlfaDestinoCopias.load();
 	case 7: return g_puchiProfundidadesCargadas.load();
 	case 6: return g_puchiDescargas.load();

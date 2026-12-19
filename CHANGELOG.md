@@ -1,5 +1,15 @@
 # Cambios
 
+## 0.77.0 (19/12/2026)
+
+Capturas y registros del usuario con la v0.76.0: Beyond Good & Evil «ya se ve, pero un poco desenfocado y con un efecto raro arriba»; Prince of Persia, «un efecto raro alrededor de las letras» y se cuelga al pulsar Start en la pantalla de título; Viewtiful Joe 2, con algo de lag.
+
+- Beyond Good & Evil, franja de arriba: la pantalla empieza en la fila 32 del búfer (DBY de DISPFB1 y DISPFB2) y Play! no miraba DBX ni DBY: enseñaba 32 filas sin dibujar arriba y cortaba las 32 de abajo. Ahora se enseña desde DBX y DBY (`puchiDbx` y `puchiDby` en `DISPLAY_INFO::LAYER`, `g_texCoordOffset` en `FlipImpl`, con `ps2_ajuste` 14), siempre que quepa en el búfer. «Rendimiento» lleva el DBY al final de `pantalla`.
+- Lo «desenfocado» de Beyond Good & Evil es el brillo del propio juego: la captura reproducida sale como en la consola. La consola además mezcla al 50 % dos lecturas de la imagen con una fila de diferencia (PMODE 0x8067), que Play! no hace: en la consola se ve algo más suave, no más nítido.
+- Prince of Persia: la captura del cuelgue no tiene dibujos. El hilo principal del juego (prioridad 10) está descomprimiendo datos y esperando la vertical en un bucle; el resto de hilos espera en sus semáforos con normalidad y el IOP está parado en su hilo de espera. No hay un hilo bloqueado: parece una carga que no termina. Sin resolver; falta saber si se cuelga igual con los ajustes de emulación quitados uno a uno.
+- Viewtiful Joe 2 (registro): en las escenas cargadas, procesador de 18 a 21 ms por fotograma y dibujo de 16 a 21 ms (unos 2.000 dibujos por imagen), con 16,7 ms de margen: de 41 a 49 fotogramas por segundo. Sin un punto concreto que lo frene; falta su captura.
+- Pruebas: disco propio `prueba-ps2-pantalla-dby.iso`, la imagen de `prueba-ps2-pantalla.iso` enseñada desde la fila 32 del búfer en el que se dibuja; con el núcleo anterior, arriba sale negro.
+
 ## 0.76.0 (19/12/2026)
 
 Capturas y registros del usuario con la v0.75.1: Viewtiful Joe «va bastante bien, pero se puede afinar»; Beyond Good & Evil «se oye bien pero no se ve».

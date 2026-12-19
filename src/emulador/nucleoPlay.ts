@@ -675,10 +675,10 @@ export class NucleoPlay implements NucleoMotor {
     // Dibujos con prueba de alfa de destino, hechos con una copia de la imagen (v0.68.0, sombras de Shin Megami Tensei)
     const alfaDestino = (this.m._ps2_dibujado?.(8) ?? 0) >>> 0
     // Imágenes enseñadas desde otro búfer más arriba en la memoria, que da la vuelta al final, y dibujos que leen su
-    // propia imagen, con una copia (v0.76.0, Beyond Good & Evil). La pantalla: FBP, ancho, formato, alto y filas
+    // propia imagen, con una copia (v0.76.0, Beyond Good & Evil). La pantalla: FBP, ancho, formato, alto, filas desplazadas y DBY (v0.77.0)
     const desplazadas = (this.m._ps2_dibujado?.(9) ?? 0) >>> 0
     const copiasPropias = (this.m._ps2_dibujado?.(10) ?? 0) >>> 0
-    const pantalla = [11, 12, 13, 14, 15].map((i) => (this.m._ps2_dibujado?.(i) ?? 0) >>> 0)
+    const pantalla = [11, 12, 13, 14, 15, 17].map((i) => (this.m._ps2_dibujado?.(i) ?? 0) >>> 0)
     // Borrados de la profundidad pintando un color en ella con mezcla o sombreado (v0.76.0, Beyond Good & Evil)
     const borradas = (this.m._ps2_dibujado?.(16) ?? 0) >>> 0
     const r = {

@@ -4340,7 +4340,31 @@ test('PlayStation 2: la imagen que da la vuelta al final de la memoria se ve, la
   expect(detalle.copiasPropias).toBeGreaterThan(0)
   expect(detalle.profundidadBorrada).toBeGreaterThan(0)
   // FBP 0, 640 de ancho, 32 bits, 448 filas, desde la fila 32 del búfer
-  expect(detalle.pantalla).toBe('0,640,0,448,32')
+  expect(detalle.pantalla).toBe('0,640,0,448,32,0')
+  const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
+  expect(registro).not.toContain('El emulador ha fallado')
+})
+
+test('PlayStation 2: la pantalla empieza en la fila que dice el juego (DBY), sin franja sin dibujar arriba (v0.77.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(120_000)
+  await page.goto('/')
+  const rendimiento = () =>
+    page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Rendimiento').pop()?.x ?? '')
+  // La misma imagen que la prueba anterior, enseñada como Beyond Good & Evil: el búfer en el que dibuja, desde
+  // la fila 32 (DBY). Sin mirarlo, arriba salían 32 filas sin dibujar, en negro
+  await selector(page).setInputFiles(rom('prueba-ps2-pantalla-dby.iso'))
+  await entrar(page, 'PlayStation 2')
+  await page.getByRole('button', { name: /^prueba-ps2-pantalla-dby, PlayStation 2/ }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
+  // Arriba, el fondo (morado), no negro: la imagen de 448 filas va centrada en el lienzo de 480, desde la 16, y la
+  // fila 24 es la 8 de la imagen
+  const arriba = () => page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => { const t = document.createElement('canvas'); t.width = c.width; t.height = c.height; const g = t.getContext('2d')!; g.drawImage(c, 0, 0); return Array.from(g.getImageData(Math.round(c.width * 0.5), Math.round(c.height * 0.05), 1, 1).data.slice(0, 3)) })
+  await expect.poll(async () => Math.max(...(await arriba())), { timeout: 10_000 }).toBeGreaterThan(60)
+  await expect.poll(rendimiento, { timeout: 25_000 }).toContain('"pantalla":')
+  // FBP 0x1F6, 640 de ancho, 32 bits, 448 filas, sin desplazar y desde la fila 32 (DBY)
+  expect(JSON.parse(await rendimiento()).detalle.pantalla).toBe('502,640,0,448,0,32')
   const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
   expect(registro).not.toContain('El emulador ha fallado')
 })

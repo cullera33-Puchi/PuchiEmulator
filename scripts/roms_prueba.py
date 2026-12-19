@@ -1499,7 +1499,7 @@ def _ps2_alfa_destino() -> list:
 def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo: bool | str = False, dibujado: bool = False,
             lote: bool = False, recorte: bool = False, llamadas: bool = False, banderas: bool = False,
             cuelgue: bool = False, profundidad: bool = False, alfa_destino: bool = False, en_linea: int = 0,
-            espera_dos: bool = False, pantalla: bool = False) -> bytes:
+            espera_dos: bool = False, pantalla: bool | str = False) -> bytes:
     # Con carga, el TEST_1 vuelve a su valor antes del cuadrado verde (el último sprite deja la prueba de alfa)
     if pantalla:
         gif = _ps2_pantalla()
@@ -1527,7 +1527,11 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
         ('lui', 't0', 0x1200),
         ('ori', 't1', 'zero', 0xFF25), ('sw', 't1', 0x00, 't0'), ('sw', 'zero', 0x04, 't0'),        # PMODE
         ('addiu', 't1', 'zero', 1), ('sw', 't1', 0x20, 't0'), ('sw', 'zero', 0x24, 't0'),          # SMODE2
-        ('ori', 't1', 'zero', 0x1400), ('sw', 't1', 0x70, 't0'), ('sw', 'zero', 0x74, 't0'),       # DISPFB1
+        # DISPFB1: página 0, 640 de ancho. Con pantalla «dby» (v0.77.0, Beyond Good & Evil), la página 0x1F6 desde
+        # la fila 32 (DBY), que Play! no miraba: enseñaba las 32 filas de arriba, sin dibujar, y cortaba las de abajo
+        *([('ori', 't1', 'zero', 0x1400 | 0x1F6), ('sw', 't1', 0x70, 't0'), ('lui', 't1', 32 << 11 >> 16),
+           ('sw', 't1', 0x74, 't0')] if pantalla == 'dby' else
+          [('ori', 't1', 'zero', 0x1400), ('sw', 't1', 0x70, 't0'), ('sw', 'zero', 0x74, 't0')]),
         *_li('t1', 0x0183227C), ('sw', 't1', 0x80, 't0'),                                             # DISPLAY1
         *_li('t1', 0x001BF9FF), ('sw', 't1', 0x84, 't0'),
         ('sw', 'zero', 0xE0, 't0'), ('sw', 'zero', 0xE4, 't0'),                                     # BGCOLOR
@@ -1593,7 +1597,7 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
 def ps2_iso(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo: bool | str = False, dibujado: bool = False,
             lote: bool = False, recorte: bool = False, llamadas: bool = False, banderas: bool = False,
             cuelgue: bool = False, profundidad: bool = False, alfa_destino: bool = False, en_linea: int = 0,
-            espera_dos: bool = False, pantalla: bool = False) -> bytes:
+            espera_dos: bool = False, pantalla: bool | str = False) -> bytes:
     """DVD en ISO 9660 (sectores de 2 KB) con SYSTEM.CNF y el programa en la raíz. Con dibujos, el de la
     prueba de carga (v0.58.0); con texturas, el de los lotes con textura (v0.58.2); con código, el que se
     reescribe a sí mismo (v0.58.3)."""
@@ -1715,6 +1719,8 @@ def main() -> None:
     (SALIDA / 'prueba-ps2-profundidad.iso').write_bytes(ps2_iso(profundidad=True))
     (SALIDA / 'prueba-ps2-alfa-destino.iso').write_bytes(ps2_iso(alfa_destino=True))
     (SALIDA / 'prueba-ps2-pantalla.iso').write_bytes(ps2_iso(pantalla=True))
+    # La misma imagen enseñada con DBY = 32 (v0.77.0)
+    (SALIDA / 'prueba-ps2-pantalla-dby.iso').write_bytes(ps2_iso(pantalla='dby'))
     (SALIDA / 'prueba-ps2-lote.iso').write_bytes(ps2_iso(lote=True))
     # Funciones minúsculas en línea, y una que se reescribe (v0.72.0)
     (SALIDA / 'prueba-ps2-enlinea.iso').write_bytes(ps2_iso(en_linea=500))

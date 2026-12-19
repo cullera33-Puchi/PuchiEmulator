@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.77.0",
+    "fecha": "19/12/2026",
+    "cambios": [
+      "PlayStation 2: Beyond Good & Evil ya no enseña una franja rara arriba ni corta la parte de abajo. La consola pide empezar la imagen 32 filas más abajo y el emulador no lo hacía.",
+      "PlayStation 2: lo mismo para cualquier juego que empiece la imagen más abajo o más a la derecha.",
+      "El registro dice desde qué fila enseña la imagen cada juego de PS2."
+    ]
+  },
+  {
     "version": "0.76.0",
     "fecha": "19/12/2026",
     "cambios": [
