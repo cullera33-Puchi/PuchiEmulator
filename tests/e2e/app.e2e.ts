@@ -1195,6 +1195,78 @@ test('colores como en la consola: la GBA se ve con sus colores reales y se puede
   expect(corregido).not.toEqual([0, 0, 255])
 })
 
+test('enviar los estados de este juego desde su menú: un .zip con la copia de ese juego solo (v0.79.0)', async ({ page }, info) => {
+  await page.goto('/')
+  await anadir(page, 'prueba.gba')
+  // Un estado de otro juego, que no debe ir en el fichero
+  await page.evaluate(async () => {
+    const bd = await new Promise<IDBDatabase>((r) => {
+      const p = indexedDB.open('puchiemulator')
+      p.onsuccess = () => r(p.result)
+    })
+    const id = 'b'.repeat(40)
+    await new Promise<void>((r) => {
+      const tx = bd.transaction('estados', 'readwrite')
+      tx.objectStore('estados').put({ clave: `${id}:auto`, id, ranura: 'auto', datos: new Uint8Array(1000).buffer, fecha: 1 })
+      tx.oncomplete = () => r()
+    })
+    bd.close()
+  })
+  await page.getByRole('button', { name: /prueba.*Game Boy Advance/i }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden()
+  await page.getByRole('button', { name: 'Guardar rápido', exact: true }).click()
+  await expect(page.getByText('Guardado rápido', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: 'Enviar los estados de este juego' }).click()
+  const descarga = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Guardar', exact: true }).click()
+  const d = await descarga
+  expect(d.suggestedFilename()).toMatch(/^PuchiEmulator-estados-\d{4}-\d\d-\d\d-\d{6}\.zip$/)
+  const ruta = info.outputPath('estados.zip')
+  await d.saveAs(ruta)
+  const dentro = unzipSync(new Uint8Array(readFileSync(ruta)))
+  const nombres = Object.keys(dentro)
+  expect(nombres).toHaveLength(1)
+  expect(nombres[0]).toMatch(/\.puchicopia$/)
+  const copia = info.outputPath('estados.puchicopia')
+  writeFileSync(copia, dentro[nombres[0]])
+
+  // Se recupera como cualquier copia: solo el estado de este juego
+  await page.getByRole('button', { name: 'Salir a la biblioteca' }).click()
+  await page.evaluate(async () => {
+    const bd = await new Promise<IDBDatabase>((r) => {
+      const p = indexedDB.open('puchiemulator')
+      p.onsuccess = () => r(p.result)
+    })
+    await new Promise<void>((r) => {
+      const tx = bd.transaction('estados', 'readwrite')
+      tx.objectStore('estados').clear()
+      tx.oncomplete = () => r()
+    })
+    bd.close()
+  })
+  await page.getByRole('button', { name: 'Consolas' }).click()
+  await page.getByRole('button', { name: 'Ajustes' }).click()
+  await page.getByRole('button', { name: /^Guardar y recuperar partidas/ }).click()
+  await page.getByTestId('selector-copia').setInputFiles(copia)
+  await expect(page.getByText(/^Recuperad[ao]s? .*\b1 estado$/)).toBeVisible({ timeout: 30_000 })
+  const claves = await page.evaluate(async () => {
+    const bd = await new Promise<IDBDatabase>((r) => {
+      const p = indexedDB.open('puchiemulator')
+      p.onsuccess = () => r(p.result)
+    })
+    const k = await new Promise<IDBValidKey[]>((r) => {
+      const p = bd.transaction('estados').objectStore('estados').getAllKeys()
+      p.onsuccess = () => r(p.result)
+    })
+    bd.close()
+    return k.map(String)
+  })
+  // Al salir se guarda el «auto» del juego; el del otro juego no venía en el fichero
+  expect(claves.some((k) => k.endsWith(':rapida'))).toBe(true)
+  expect(claves.some((k) => k.startsWith('bbbb'))).toBe(false)
+})
+
 test('aviso para guardar la copia de partidas: sale con partidas y «Más tarde» lo calla', async ({ page }) => {
   // Solo en la primera carga: después, la app guarda lo que haga el usuario («Más tarde»)
   await page.addInitScript(() => {

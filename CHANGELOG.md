@@ -1,5 +1,13 @@
 # Cambios
 
+## 0.79.0 (19/12/2026)
+
+Petición del usuario, atascado en un combate de Xenogears: el éter infinito de la biblioteca de trucos no hace efecto, y la copia de partidas con estados pesa más de 300 MB para mandarla por el chat.
+
+- «Enviar los estados de este juego» en el menú del juego: la copia de partidas de ese juego solo (sus estados, su partida, su tiempo jugado, su nota y su ficha; `prepararCopia(…, soloJuego)`), metida sin comprimir en un .zip (`PuchiEmulator-estados-<fecha>-<hora>.zip`) para que el chat la acepte. Se recupera como cualquier copia: se descomprime en Archivos y se elige en Ajustes, Copia de partidas. Si el iPhone no deja abrir la hoja al terminar de prepararla, se guarda con otro toque («Guardar»). Registro: «Estados del juego preparados» y «Estados del juego enviados».
+- Trucos de PlayStation: revisado el motor con Xenogears. PCSX aplica los trucos en cada imagen (`EmuUpdate`) y acepta los códigos condicionales (D0) de los trucos «en combate»; no hay fallo de la app a la vista. El estado del combate servirá para comprobar el código del éter en la memoria del juego.
+- Pruebas: «enviar los estados de este juego»: el fichero es un .zip con una sola copia, sin los estados de otro juego, y se recupera.
+
 ## 0.78.0 (19/12/2026)
 
 Capturas y registro del usuario con la v0.77.0: Tales of the Abyss «va bastante bien», con la imagen «un poco borrosa».

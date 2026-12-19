@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.79.0",
+    "fecha": "19/12/2026",
+    "cambios": [
+      "En el menú del juego, «Enviar los estados de este juego»: un .zip pequeño con los estados y la partida de ese juego solo, para mandarlo por el chat.",
+      "Ese fichero también sirve de copia: se descomprime en Archivos y se recupera en Ajustes, Copia de partidas."
+    ]
+  },
+  {
     "version": "0.78.0",
     "fecha": "19/12/2026",
     "cambios": [

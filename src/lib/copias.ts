@@ -205,15 +205,23 @@ export interface CopiaPreparada {
  * Prepara la copia (formato 5) leyendo los estados de uno en uno. Devuelve null si no hay nada que
  * copiar.
  */
-export async function prepararCopia(conEstados: boolean, version: string, alAvanzar?: Avance): Promise<CopiaPreparada | null> {
+export async function prepararCopia(conEstados: boolean, version: string, alAvanzar?: Avance, soloJuego?: string): Promise<CopiaPreparada | null> {
   const t0 = performance.now()
-  const [juegos, partidas, claves, sesiones, notas] = await Promise.all([
+  let [juegos, partidas, claves, sesiones, notas] = await Promise.all([
     listarJuegos(),
     listarPartidas(),
     conEstados ? listarClavesEstados() : Promise.resolve([]),
     listarSesiones(),
     listarNotas(),
   ])
+  // Un solo juego (v0.79.0, «Enviar los estados de este juego» en su menú)
+  if (soloJuego) {
+    juegos = juegos.filter((j) => j.id === soloJuego)
+    partidas = partidas.filter((p) => p.id === soloJuego)
+    claves = claves.filter((c) => c.id === soloJuego)
+    sesiones = sesiones.filter((x) => x.juegoId === soloJuego)
+    notas = notas.filter((n) => n.id === soloJuego)
+  }
   if (!partidas.length && !claves.length) return null
   const porId = new Map(juegos.map((j) => [j.id, j]))
   const partes: BlobPart[] = [MAGIA]

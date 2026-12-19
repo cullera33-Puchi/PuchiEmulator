@@ -3,7 +3,7 @@
  * según la orientación). El menú pausa el juego; al pasar la app a segundo plano también se pausa y
  * se guarda todo.
  */
-import { BedDouble, BookOpen, Check, ChevronRight, Disc, RotateCw, Wind, FastForward, Pencil, FolderOpen, Gamepad2, Menu, Monitor, Moon, NotebookPen, Palette, Play, Rewind, RotateCcw, Save, Upload, Volume1, Volume2, VolumeX, X, ScrollText, Sparkles, Camera } from 'lucide-react'
+import { BedDouble, BookOpen, Check, ChevronRight, Disc, RotateCw, Wind, FastForward, Pencil, FolderOpen, Gamepad2, Menu, Monitor, Moon, NotebookPen, Palette, Play, Rewind, RotateCcw, Save, Upload, Volume1, Volume2, VolumeX, X, ScrollText, Sparkles, Camera, Share } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Mando } from '../componentes/Mando'
 import { Hoja, Interruptor, Segmentado, useInterfaz } from '../componentes/Interfaz'
@@ -17,8 +17,10 @@ import { NOMBRE_BIOS_SATURN, nombreBiosPsx } from '../lib/bios'
 import { ficherosMcd, MCD_NO_CARGA } from '../lib/megacd'
 import { filtroPintado } from '../lib/filtro'
 import { hayEstado, modificarJuego, leerBiosPsx, leerBiosSaturn, leerJuego, leerRomGuardada, leerTrucos, RANURAS_USUARIO, renombrarEstado, resumenEstados, type Ranura, type ResumenEstado } from '../lib/almacen'
-import { cuando, tamano } from '../lib/formato'
-import { compartirFichero } from '../lib/copias'
+import { cuando, plural, tamano } from '../lib/formato'
+import { compartirFichero, prepararCopia } from '../lib/copias'
+import { APP_VERSION } from '../lib/version'
+import { zipSync } from 'fflate'
 import { conLibCrypt } from '../lib/libcrypt'
 import { limiteTapaPx } from '../lib/tapa'
 import { listaDeDiscos, nombreSbiPbp, tieneSbi } from '../lib/discos'
@@ -650,6 +652,43 @@ export function Juego({ id, reanudar, alSalir }: Props) {
     const r = await enviarTexto(textoRegistro('', true))
     if (r === 'copiado') avisar('Registro de esta partida copiado')
     else if (r === 'fallo') avisar('No se ha podido enviar')
+  }
+
+  // Los estados de este juego en un fichero (v0.79.0): para mandarlos por el chat sin la copia de todos
+  // los juegos (cientos de MB). Es la copia de partidas de un solo juego (se recupera igual, en Ajustes,
+  // Copia de partidas), metida en un .zip sin comprimir para que el chat la acepte
+  const [enviandoEstados, setEnviandoEstados] = useState(false)
+  const enviarEstados = async () => {
+    if (enviandoEstados) return
+    setEnviandoEstados(true)
+    try {
+      const c = await prepararCopia(true, APP_VERSION, undefined, id)
+      if (!c) {
+        avisar('Este juego no tiene estados ni partida guardada')
+        return
+      }
+      const datos = new Uint8Array(await c.fichero.arrayBuffer())
+      const zip = zipSync({ [c.fichero.name]: [datos, { level: 0 }] })
+      const d = new Date()
+      const n = (x: number) => String(x).padStart(2, '0')
+      const nombre = `PuchiEmulator-estados-${d.getFullYear()}-${n(d.getMonth() + 1)}-${n(d.getDate())}-${n(d.getHours())}${n(d.getMinutes())}${n(d.getSeconds())}.zip`
+      registrar('info', 'Estados del juego preparados', { estados: c.estados, partidas: c.partidas, kb: Math.round(zip.length / 1024) })
+      const ofrecer = () =>
+        avisar(`Estados listos (${plural(c.estados, 'estado', 'estados')}, ${tamano(zip.length)})`, {
+          texto: 'Guardar',
+          fn: () =>
+            void compartirFichero(zip as Uint8Array<ArrayBuffer>, nombre, 'application/zip', { sinPermiso: true }).then((r) => {
+              if (r === 'sin-permiso') ofrecer()
+              else if (r !== 'cancelado') registrar('info', 'Estados del juego enviados', { resultado: r })
+            }),
+        })
+      ofrecer()
+    } catch (e) {
+      registrar('error', 'No se pudieron preparar los estados del juego', (e as Error).message)
+      avisar('No se han podido preparar los estados')
+    } finally {
+      setEnviandoEstados(false)
+    }
   }
 
   // Capturar fotograma (v0.61.0, PlayStation 2): para reproducir fuera un fotograma que se dibuja mal. El
@@ -1371,6 +1410,10 @@ export function Juego({ id, reanudar, alSalir }: Props) {
           <div className="separador" />
           <button className="fila" onClick={() => void enviarRegistro()}>
             <ScrollText size={20} className="text-acento dark:text-acento-oscuro" /> Enviar registro de esta partida
+          </button>
+          <div className="separador" />
+          <button className="fila" disabled={enviandoEstados} onClick={() => void enviarEstados()}>
+            <Share size={20} className="text-acento dark:text-acento-oscuro" /> {enviandoEstados ? 'Preparando los estados…' : 'Enviar los estados de este juego'}
           </button>
           {sistema === 'ps2' && (
             <>
