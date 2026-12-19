@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.78.0",
+    "fecha": "19/12/2026",
+    "cambios": [
+      "PlayStation 2: Tales of the Abyss ya no se ve borroso. El juego desenfoca solo lo lejano según la profundidad de cada punto, y el emulador no le pasaba esa profundidad: todo salía desenfocado por igual.",
+      "PlayStation 2: lo mismo para cualquier juego que lea la profundidad de la imagen para sus efectos.",
+      "El registro dice cuántas veces se ha copiado la profundidad en cada juego de PS2."
+    ]
+  },
+  {
     "version": "0.77.0",
     "fecha": "19/12/2026",
     "cambios": [

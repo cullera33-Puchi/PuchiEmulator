@@ -298,6 +298,7 @@ export class NucleoPlay implements NucleoMotor {
   private vu1IopAntes = [0, 0, 0, 0, 0, 0]
   private descargasAntes = 0
   private profundidadesAntes = 0
+  private profundidadesLeidasAntes = 0
   private alfaDestinoAntes = 0
   private desplazadasAntes = 0
   private copiasPropiasAntes = 0
@@ -681,6 +682,8 @@ export class NucleoPlay implements NucleoMotor {
     const pantalla = [11, 12, 13, 14, 15, 17].map((i) => (this.m._ps2_dibujado?.(i) ?? 0) >>> 0)
     // Borrados de la profundidad pintando un color en ella con mezcla o sombreado (v0.76.0, Beyond Good & Evil)
     const borradas = (this.m._ps2_dibujado?.(16) ?? 0) >>> 0
+    // Profundidad dibujada copiada a la memoria de la GS porque el juego la lee (v0.78.0, Tales of the Abyss)
+    const leidas = (this.m._ps2_dibujado?.(18) ?? 0) >>> 0
     const r = {
       texDibujadas: redondeo(((tex - this.texDibujadasAntes) >>> 0) / f),
       lecturas: (lecturas - this.lecturasAntes) >>> 0,
@@ -700,9 +703,11 @@ export class NucleoPlay implements NucleoMotor {
       ...(desplazadas !== this.desplazadasAntes ? { pantallaDesplazada: (desplazadas - this.desplazadasAntes) >>> 0 } : {}),
       ...(copiasPropias !== this.copiasPropiasAntes ? { copiasPropias: (copiasPropias - this.copiasPropiasAntes) >>> 0 } : {}),
       ...(borradas !== this.borradasAntes ? { profundidadBorrada: (borradas - this.borradasAntes) >>> 0 } : {}),
+      ...(leidas !== this.profundidadesLeidasAntes ? { profundidadLeida: (leidas - this.profundidadesLeidasAntes) >>> 0 } : {}),
       ...(this.m._ps2_dibujado ? { pantalla: pantalla.join(',') } : {}),
     }
     this.borradasAntes = borradas
+    this.profundidadesLeidasAntes = leidas
     this.desplazadasAntes = desplazadas
     this.copiasPropiasAntes = copiasPropias
     this.alfaDestinoAntes = alfaDestino

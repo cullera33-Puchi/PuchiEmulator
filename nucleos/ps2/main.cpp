@@ -1381,6 +1381,7 @@ extern std::atomic<uint32> g_puchiDibEjemplo;
 extern std::atomic<uint32> g_puchiDescargas;
 // v0.68.0: 7, profundidad subida por el procesador cargada en el búfer de profundidad de la tarjeta gráfica
 extern std::atomic<uint32> g_puchiProfundidadesCargadas;
+extern std::atomic<uint32> g_puchiProfundidadesLeidas;
 // v0.68.0: 8, dibujos con prueba de alfa de destino hechos con una copia de la imagen
 extern std::atomic<uint32> g_puchiAlfaDestinoCopias;
 // v0.76.0: 9, presentaciones desde otro framebuffer más arriba en la memoria; 10, dibujos que leen su propio
@@ -1388,7 +1389,7 @@ extern std::atomic<uint32> g_puchiAlfaDestinoCopias;
 extern std::atomic<uint32> g_puchiPresentDesplazadas;
 extern std::atomic<uint32> g_puchiCopiasPropias;
 extern std::atomic<uint32> g_puchiPantalla[6];
-// v0.76.0: 16, borrados de la profundidad dibujando un color en ella que Play! no hacía. v0.77.0: 17, DBY de la pantalla
+// v0.76.0: 16, borrados de la profundidad dibujando un color en ella que Play! no hacía. v0.77.0: 17, DBY de la pantalla. v0.78.0: 18, profundidad dibujada copiada a la memoria
 extern std::atomic<uint32> g_puchiProfundidadBorrada;
 extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_dibujado(int cual)
 {
@@ -1399,6 +1400,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_dibujado(int cual)
 	case 16: return g_puchiProfundidadBorrada.load();
 	case 11: case 12: case 13: case 14: case 15: return g_puchiPantalla[cual - 11].load();
 	case 17: return g_puchiPantalla[5].load();
+	case 18: return g_puchiProfundidadesLeidas.load();
 	case 8: return g_puchiAlfaDestinoCopias.load();
 	case 7: return g_puchiProfundidadesCargadas.load();
 	case 6: return g_puchiDescargas.load();

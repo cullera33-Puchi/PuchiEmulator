@@ -1,5 +1,14 @@
 # Cambios
 
+## 0.78.0 (19/12/2026)
+
+Capturas y registro del usuario con la v0.77.0: Tales of the Abyss «va bastante bien», con la imagen «un poco borrosa».
+
+- Tales of the Abyss, imagen borrosa: el juego hace profundidad de campo. Lee la profundidad de 16 bits (PSMZ16S) como texturas de 8 bits con una paleta que la convierte en el alfa de la imagen, y después mezcla una copia desenfocada a un cuarto de tamaño según ese alfa. Play! nunca pasa a la memoria de la GS la profundidad que dibuja la tarjeta gráfica: el juego leía lo que hubiera y todo salía desenfocado por igual. Ahora, cuando un juego lee como textura (o con una descarga a la memoria principal) páginas de profundidad dibujadas, se copian antes a la memoria: el búfer de profundidad se copia a una textura de profundidad, un sombreador escribe sus valores en color, se leen y se guardan con la distribución de cada formato (`PuchiLeerProfundidad`, `PuchiMarcarProfundidad`, `PuchiMarcarZ` y `PuchiSolapaSucia`). Va con «Copiar lo dibujado» y al guardar un estado. Comprobado con la captura del usuario: el personaje y el primer plano salen nítidos y solo se desenfoca lo lejano.
+- La cuenta se lleva por páginas de 8 KB y sin margen en el borde de abajo: el juego borra la profundidad hasta la fila 448 justa y guarda texturas en la memoria de las filas siguientes, que no se pisan. Lo que sube el procesador a esas páginas manda sobre la profundidad dibujada (`PuchiOlvidarZ`). Una copia por fotograma en este juego: unos 5 ms en el navegador de pruebas (casi todo, esperar a la tarjeta gráfica; la conversión, medio milisegundo). «Rendimiento» lleva `profundidadLeida`.
+- Rendimiento de Tales of the Abyss (registro): en la partida, el juego a su velocidad (60 fotogramas por segundo, 30 imágenes, que es lo que dibuja), sin cortes de sonido y con el procesador a 5,6 ms por fotograma de 16,7 (el EE, ocupado un 6 %). Los tirones son de los primeros minutos y de las zonas nuevas: el código del juego se traduce la primera vez que se ejecuta (17.000 bloques en los primeros 10 s, con paradas de hasta 1 s). Sin ganancia posible en la partida; la mejora sería guardar el código traducido entre sesiones (esfuerzo alto, sin empezar).
+- Pruebas: disco propio `prueba-ps2-profundidad-leida.iso`: sube un cuadro rojo a la memoria de la profundidad, dibuja encima una profundidad que leída como color es verde y pinta el centro con esa memoria como textura. Con el núcleo anterior, rojo.
+
 ## 0.77.0 (19/12/2026)
 
 Capturas y registros del usuario con la v0.76.0: Beyond Good & Evil «ya se ve, pero un poco desenfocado y con un efecto raro arriba»; Prince of Persia, «un efecto raro alrededor de las letras» y se cuelga al pulsar Start en la pantalla de título; Viewtiful Joe 2, con algo de lag.

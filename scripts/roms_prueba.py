@@ -1482,6 +1482,29 @@ def _ps2_profundidad() -> bytes:
     return _ps2_ad(antes) + imagen + _ps2_ad(despues, eop=True)
 
 
+# Profundidad dibujada que el juego lee como textura (v0.78.0), como la profundidad de campo de Tales of the Abyss: sube
+# un cuadro rojo (PSMCT32) a la memoria de la profundidad (página 140), dibuja encima, sin tocar la imagen, la
+# profundidad 0x0000FF00 (PSMZ32, que leída como color es verde) y pinta el cuadrado del centro con esa memoria como
+# textura. Son páginas enteras (192 x 160), así que la consola lee verde. Play! no pasaba la profundidad de la tarjeta
+# gráfica a la memoria: quedaba el rojo subido
+def _ps2_profundidad_leida() -> bytes:
+    rojo = struct.pack('<I', 0x800000FF) * (192 * 160)
+    cabecera = _ps2_ad([(0x50, (PS2_BLOQUE_Z << 32) | (10 << 48)), (0x51, 0), (0x52, 192 | 160 << 32), (0x53, 0)])
+    imagen = cabecera + struct.pack('<QQ', len(rojo) // 16 | 2 << 58, 0) + rojo
+    tex0 = PS2_BLOQUE_Z | 10 << 14 | 10 << 26 | 10 << 30 | 1 << 34 | 1 << 35   # 640 de ancho, 32 bits, calco
+    despues = [
+        (0x4C, 10 << 16 | 0xFFFFFFFF << 32),           # FRAME_1 sin escribir la imagen
+        (0x4E, 140), (0x47, 0x30000),                  # ZBUF_1 (PSMZ32, escribiéndola) y prueba «siempre»
+        (0x05, 0 | 0xFF00 << 32), (0x05, (160 << 4) << 16 | 192 << 4 | 0xFF00 << 32),
+        (0x4C, 10 << 16), (0x4E, 140 | 1 << 32),       # vuelta a la imagen, sin escribir la profundidad
+        (0x06, tex0), (0x00, 6 | 1 << 4 | 1 << 8),     # TEX0_1 y PRIM: sprite con textura y coordenadas UV
+        (0x01, 0x80808080 | 0x3F800000 << 32),
+        (0x03, 8 | 8 << 16), (0x05, (144 << 4) << 16 | 240 << 4),
+        (0x03, (152 << 4) | (152 << 4) << 16), (0x05, (304 << 4) << 16 | 400 << 4),
+    ]
+    return _ps2_ad(PS2_GIF[:10]) + imagen + _ps2_ad(despues, eop=True)
+
+
 # Prueba de alfa de destino (v0.68.0), como la sombra de Shin Megami Tensei: Nocturne: el fondo con alfa 0 y el
 # cuadrado verde con alfa 0x80; después, un cuadrado rojo más grande que solo se dibuja donde el alfa del destino
 # es 0 (DATE, DATM 0). Con la prueba, el centro sigue verde; si se ignora (WebGL no tiene la extensión), sale rojo.
@@ -1498,7 +1521,7 @@ def _ps2_alfa_destino() -> list:
 
 def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo: bool | str = False, dibujado: bool = False,
             lote: bool = False, recorte: bool = False, llamadas: bool = False, banderas: bool = False,
-            cuelgue: bool = False, profundidad: bool = False, alfa_destino: bool = False, en_linea: int = 0,
+            cuelgue: bool = False, profundidad: bool | str = False, alfa_destino: bool = False, en_linea: int = 0,
             espera_dos: bool = False, pantalla: bool | str = False) -> bytes:
     # Con carga, el TEST_1 vuelve a su valor antes del cuadrado verde (el último sprite deja la prueba de alfa)
     if pantalla:
@@ -1516,7 +1539,7 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
         gif = PS2_GIF
     if alfa_destino:
         gif = gif + _ps2_alfa_destino()
-    paquete = _ps2_profundidad() if profundidad else _ps2_ad(gif, eop=True)
+    paquete = (_ps2_profundidad_leida() if profundidad == 'leida' else _ps2_profundidad()) if profundidad else _ps2_ad(gif, eop=True)
     cuadruples = len(paquete) // 16
     subida = _ps2_subida() if texturas else b''
     dir_subida = PS2_PAQUETE + len(paquete)
@@ -1596,7 +1619,7 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
 
 def ps2_iso(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo: bool | str = False, dibujado: bool = False,
             lote: bool = False, recorte: bool = False, llamadas: bool = False, banderas: bool = False,
-            cuelgue: bool = False, profundidad: bool = False, alfa_destino: bool = False, en_linea: int = 0,
+            cuelgue: bool = False, profundidad: bool | str = False, alfa_destino: bool = False, en_linea: int = 0,
             espera_dos: bool = False, pantalla: bool | str = False) -> bytes:
     """DVD en ISO 9660 (sectores de 2 KB) con SYSTEM.CNF y el programa en la raíz. Con dibujos, el de la
     prueba de carga (v0.58.0); con texturas, el de los lotes con textura (v0.58.2); con código, el que se
@@ -1718,6 +1741,8 @@ def main() -> None:
     (SALIDA / 'prueba-ps2-cuelgue.iso').write_bytes(ps2_iso(cuelgue=True))
     (SALIDA / 'prueba-ps2-profundidad.iso').write_bytes(ps2_iso(profundidad=True))
     (SALIDA / 'prueba-ps2-alfa-destino.iso').write_bytes(ps2_iso(alfa_destino=True))
+    # Profundidad dibujada leída como textura (v0.78.0, Tales of the Abyss)
+    (SALIDA / 'prueba-ps2-profundidad-leida.iso').write_bytes(ps2_iso(profundidad='leida'))
     (SALIDA / 'prueba-ps2-pantalla.iso').write_bytes(ps2_iso(pantalla=True))
     # La misma imagen enseñada con DBY = 32 (v0.77.0)
     (SALIDA / 'prueba-ps2-pantalla-dby.iso').write_bytes(ps2_iso(pantalla='dby'))
