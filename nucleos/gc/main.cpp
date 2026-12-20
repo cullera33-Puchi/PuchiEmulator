@@ -319,7 +319,8 @@ EMSCRIPTEN_KEEPALIVE int gc_iniciar(int ancho, int alto)
   return 0;
 }
 
-// Ajustes antes de arrancar. 1: resolución interna (1 a 3). 2: medir. 3: registro a la consola.
+// Ajustes antes de arrancar. 1: resolución interna (1 a 3). 2: medir. 3: registro a la consola. 4: dibujo por
+// software (para el reproductor de capturas).
 EMSCRIPTEN_KEEPALIVE void gc_ajuste(int clave, int valor)
 {
   switch (clave)
@@ -330,6 +331,12 @@ EMSCRIPTEN_KEEPALIVE void gc_ajuste(int clave, int valor)
     break;
   case 3:
     s_registrar = valor != 0;
+    break;
+  case 4:  // solo para reproducir capturas aquí: el dibujo por software de Dolphin, su referencia de la GPU
+    Config::SetCurrent(Config::MAIN_GFX_BACKEND, std::string(valor ? "Software Renderer" : "OGL"));
+    break;
+  case 5:  // alfa de destino sin mezcla de dos fuentes (Puchi::g_alfa_destino)
+    Puchi::g_alfa_destino = valor;
     break;
   case 10:  // traza del código traducido: una de cada 2^valor entradas (0: nada)
     Puchi::g_tr_traza = valor > 0 && valor < 63 ? (1ull << valor) : 0;

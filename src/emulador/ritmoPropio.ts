@@ -76,6 +76,8 @@ export interface MedidaRitmo {
   huecoMax: number
   /** Fotogramas hechos en tandas de uno con el siguiente adelantado, porque el juego va atrasado (v0.70.0) */
   adelantados: number
+  /** Fotogramas hechos de uno en uno por ir atrasado (v0.81.10; con adelanto, también en adelantados) */
+  deUno: number
   /** Medidas propias del núcleo (v0.59.3, PlayStation 2: código y gráficos nuevos y qué causa los parones) */
   nucleo?: Record<string, number | string>
 }
@@ -199,7 +201,7 @@ export class SonidoHilo {
   }
 }
 
-const medidaVacia = (): MedidaRitmo => ({ ms: 0, tandas: 0, fotogramas: 0, imagenes: 0, trabajo: 0, pintar: 0, maximo: 0, largos: 0, parones: 0, perdidos: 0, pulsos: 0, distintas: 0, conSonido: 0, relevos: 0, viejos: 0, cortesSonido: 0, colaMs: 0, estiradoMs: 0, anadidoMs: 0, huecoMax: 0, adelantados: 0 })
+const medidaVacia = (): MedidaRitmo => ({ ms: 0, tandas: 0, fotogramas: 0, imagenes: 0, trabajo: 0, pintar: 0, maximo: 0, largos: 0, parones: 0, perdidos: 0, pulsos: 0, distintas: 0, conSonido: 0, relevos: 0, viejos: 0, cortesSonido: 0, colaMs: 0, estiradoMs: 0, anadidoMs: 0, huecoMax: 0, adelantados: 0, deUno: 0 })
 
 export class RitmoPropio {
   private activo = false
@@ -446,7 +448,7 @@ export class RitmoPropio {
       // Lo que haga el reloj tras un pulso puede venir también en el siguiente: se descuenta
       if (this.ultimoPulso > -Infinity) this.hechosReloj += toca
       try {
-        this.hacer(toca, paso, false, unoPorTanda)
+        this.hacer(toca, paso, false, unoPorTanda && this.motor.puedeAdelantar, unoPorTanda)
       } catch (e) {
         this.activo = false
         this.emitir({ evento: 'fallo', mensaje: (e as Error)?.message ?? String(e) }, [])
@@ -466,7 +468,7 @@ export class RitmoPropio {
    * el reloj del hilo, si el núcleo lo admite y el juego va atrasado
    */
   private unoPorTanda(ahora: number): boolean {
-    if (this.velocidad !== 1 || !this.motor.puedeAdelantar) return false
+    if (this.velocidad !== 1 || !(this.motor.puedeAdelantar || this.motor.unoSiAtrasado)) return false
     const p = this.perdidasRecientes
     while (p.length && ahora - p[0] > MS_ATRASO) p.shift()
     if (!this.atrasado && p.length >= ATRASO_VECES) this.atrasado = true
@@ -477,10 +479,11 @@ export class RitmoPropio {
   /** Cuándo acabó la última tanda (v0.51.1) */
   private finTanda = 0
 
-  private hacer(n: number, paso: number, porPulso: boolean, adelantar = false): void {
+  private hacer(n: number, paso: number, porPulso: boolean, adelantar = false, deUno = false): void {
     const inicio = performance.now()
     if (this.finTanda && inicio - this.finTanda > this.medida.huecoMax) this.medida.huecoMax = inicio - this.finTanda
     if (adelantar) this.medida.adelantados += n
+    if (deUno) this.medida.deUno += n
     try {
       this.hacerTanda(n, paso, porPulso, adelantar)
     } finally {

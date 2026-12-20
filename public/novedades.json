@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.81.10",
+    "fecha": "20/12/2026",
+    "cambios": [
+      "GameCube: con tu captura de F-Zero GX he encontrado y arreglado tres fallos de dibujo. Ya salen la pista y el coche, y el suelo y el cielo no tapan todo.",
+      "GameCube: los brillos y las transparencias ya no salen lavados.",
+      "GameCube: cuando el juego va algo lento, se ve cada imagen que dibuja en lugar de una de cada varias.",
+      "Los arreglos de dibujo valen para todos los juegos de GameCube. Pueden ser también la causa de la pantalla en negro de Eternal Darkness."
+    ]
+  },
+  {
     "version": "0.81.9",
     "fecha": "20/12/2026",
     "cambios": [

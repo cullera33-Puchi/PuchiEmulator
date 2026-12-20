@@ -1,5 +1,16 @@
 # Cambios
 
+## 0.81.10 (20/12/2026)
+
+Captura de fotograma del usuario con la carrera de F-Zero GX y registros de la v0.81.9 de los dos juegos. Reproducida aquí con el FifoPlayer de Dolphin: con el dibujo por software de Dolphin la imagen sale bien (el Blue Falcon, la pista y la ciudad de noche), y con el de la app (OpenGL sobre WebGL 2) faltaban la pista y el coche y el suelo y el cielo tapaban todo. Los datos que manda el juego (el procesador y el código traducido) están bien: los fallos eran del dibujo, y se ven igual aquí que en el iPhone.
+
+- Texturas del framebuffer: WebGL rechazaba unos 250 dibujos por imagen porque Dolphin dejaba la imagen del EFB enlazada a la unidad de textura 0 tras copiarla a una textura, y WebGL no deja dibujar en una imagen enlazada a una unidad que el programa puede leer. Ahora se sueltan al empezar a dibujar en ella, como hace Vulkan.
+- Profundidad: desde la v0.81.0 la profundidad iba al revés en el borrado y en la comparación (efecto del parche que quitó el rango de profundidad invertido, que WebGL no admite), y lo lejano tapaba lo cercano. Arreglado en el motor de OpenGL de Dolphin, como en Vulkan. Afectaba a todos los juegos en 3D; también puede ser la causa de la pantalla en negro de Eternal Darkness.
+- Alfa de destino: sin mezcla de dos fuentes en WebGL, los dibujos con alfa de destino mezclaban con el alfa constante y no con el suyo; F-Zero GX lo usa en casi todo (brillos, cielo y transparencias lavados). Ahora esos dibujos mezclan y escriben su propio alfa (`Puchi::g_alfa_destino`). Con la captura, la imagen queda casi igual que la del dibujo por software (diferencia media de 6 por canal; antes, 41).
+- Ritmo: con la consola algo por encima de su tiempo (F-Zero GX a unos 17 ms por campo con 16,7 de margen), el hilo juntaba hasta 4 campos por tanda con una sola imagen: 15 a 20 imágenes por segundo con el juego a 50. Ahora la GameCube, cuando va atrasada, hace tandas de un campo con su imagen (`unoSiAtrasado` en el núcleo, como las de la PS2 con dos hilos pero sin adelantar). «Rendimiento» lleva `deUno`. Prueba unitaria nueva.
+- Disco de prueba: un cuadrado verde cercano y encima uno rojo lejano con la prueba de profundidad (608, 40). La prueba de navegador de GameCube lo comprueba: con el núcleo de la v0.81.9 sale rojo y falla.
+- `scripts/reproducir_fotograma_gc.mjs`: `--software` (dibujo por software de Dolphin como referencia), `--desde`, `--alfa` y, con `DIAG_GL=1`, el estado de WebGL de cada dibujo, los dibujos que WebGL rechazaría y el código de cada programa; `SALTAR_PROG` no hace los dibujos de los programas que se le dan.
+
 ## 0.81.9 (20/12/2026)
 
 Petición del usuario con la v0.81.8: F-Zero GX ya llega a la carrera, pero con muchos fallos de imagen, y quiere «Capturar fotograma» como en la PS2 para enseñarlos. El .zip de «Enviar los estados de este juego» pasaba de 30 MB y el chat no lo aceptaba. En su registro, el sonido suena en los dos juegos (`aiMax` de 13.000 a 30.000) y rasca en la carrera porque el juego va lento (`estiradoPct` del 44 al 57 %, 23 a 36 campos por segundo de 60); Eternal Darkness va casi a su velocidad con sonido, pero con 2 a 7 dibujos por campo.

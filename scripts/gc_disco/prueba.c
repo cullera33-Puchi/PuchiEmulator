@@ -261,6 +261,10 @@ static void gx_iniciar(void)
     cp(0x70, VAT_A);
     cp(0x80, VAT_B);
     cp(0x90, 0);
+    /* VAT 1: lo mismo con la posición XYZ (para la prueba de profundidad) */
+    cp(0x71, VAT_A | 1u);
+    cp(0x81, VAT_B);
+    cp(0x91, 0);
 
     /* Transformación: matriz de posición 0 identidad, matriz de textura 60 identidad */
     xf_flotantes(0x000, 12, matriz_identidad);
@@ -362,6 +366,43 @@ static void cuadro(int x, int y, int an, int al, uint32_t c)
     vertice(x + an, y, c, 256, 0);
     vertice(x + an, y + al, c, 256, 256);
     vertice(x, y + al, c, 0, 256);
+}
+
+/* Cuadrado de color liso a la profundidad z (VAT 1, posición XYZ) */
+static void cuadro_z(int x, int y, int an, int al, int z, uint32_t c)
+{
+    GX_U8(0x81); /* cuadriláteros, VAT 1 */
+    GX_U16(4);
+    const int xs[4] = {x, x + an, x + an, x};
+    const int ys[4] = {y, y, y + al, y + al};
+    for (int i = 0; i < 4; i++) {
+        GX_U16(xs[i]);
+        GX_U16(ys[i]);
+        GX_U16(z);
+        GX_U32(c);
+        GX_U16(0);
+        GX_U16(0);
+    }
+}
+
+/* Proyección ortográfica de la pantalla, con z' = zz·z − 0,5 */
+static void proyeccion(float zz)
+{
+    const float proy[6] = {2.0f / ANCHO, -1.0f, -2.0f / ALTO, 1.0f, zz, -0.5f};
+    xf_flotantes(0x1020, 6, proy);
+    xf(0x1026, 1); /* ortográfica */
+}
+
+/* Prueba de profundidad (v0.81.10): un cuadrado verde cercano y, encima, uno rojo lejano, con la prueba
+ * «menor o igual» y escritura de Z. Bien hecho, se ve verde; con la profundidad al revés, rojo. */
+static void profundidad(int x, int y, int an, int al, uint32_t cerca, uint32_t lejos)
+{
+    proyeccion(-1.0f / 1000.0f);
+    bp(BP_MODO_Z, 1u | (3u << 1) | (1u << 4));
+    cuadro_z(x, y, an, al, 200, cerca);  /* z' = -0,7 */
+    cuadro_z(x, y, an, al, -200, lejos); /* z' = -0,3 */
+    bp(BP_MODO_Z, 0);
+    proyeccion(0.0f);
 }
 
 /* Cuadrado con un color a la izquierda y otro a la derecha */
@@ -1118,6 +1159,9 @@ void principal(void)
         } else {
             cuadro(440, 40, 160, 160, C_GRIS);
         }
+        /* Profundidad: verde si la prueba de Z va bien */
+        tev_color();
+        profundidad(608, 40, 24, 80, C_VERDE, C_ROJO);
 
         /* Copia al XFB, borrado y testigo */
         xfb = (xfb == XFB0_FIS) ? XFB1_FIS : XFB0_FIS;

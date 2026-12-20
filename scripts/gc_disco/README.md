@@ -32,11 +32,11 @@ El resultado es reproducible: con el mismo compilador sale byte a byte igual.
 
 | Desplazamiento | Contenido |
 | --- | --- |
-| 0x0000 | boot.bin: `ZPCE99` y el nombre «PuchiEmulator prueba GC» en 0x20. La marca de GameCube, 0xC2339F3D, va en 0x1C. En 0x420, 0x424 y 0x428 van la posición del DOL (0x2900), la de la FST (0x5C00) y el tamaño de la FST (0x3B) |
+| 0x0000 | boot.bin: `ZPCE99` y el nombre «PuchiEmulator prueba GC» en 0x20. La marca de GameCube, 0xC2339F3D, va en 0x1C. En 0x420, 0x424 y 0x428 van la posición del DOL (0x2900), la de la FST (0x5E00) y el tamaño de la FST (0x3B) |
 | 0x0440 | bi2.bin: 24 MB de memoria simulada en +0x04 y región NTSC-U (1) en +0x18 |
 | 0x2440 | Cabecera del cargador: la fecha en +0x00, la entrada (0x81200000) en +0x10, el tamaño en +0x14 y la cola (0) en +0x18. El código empieza en 0x2460 |
 | 0x2900 | El programa en DOL, con la entrada en 0x80003100 |
-| 0x5C00 | FST: la raíz y dos ficheros |
+| 0x5E00 | FST: la raíz y dos ficheros |
 | 0x6000 | `config.bin`, 32 bytes: `PCFG`, la versión 1, el modo (0 normal, 1 carga), los triángulos (4000) y las vueltas de procesador (100000) |
 | 0x6800 | `textura.bin`: 16 x 16 en RGB565, en bloques de 4 x 4, con cuatro cuadrantes (cian, magenta, naranja y blanco) |
 
@@ -76,6 +76,7 @@ Coordenadas en píxeles de 640 x 480, con x y y en la esquina de arriba a la izq
 | Textura, abajo a la derecha | 520, 120, 80, 80 | blanco | (255, 255, 255) en (560, 160) |
 | Textura, si falla el disco | 440, 40, 160, 160 | gris (128, 128, 128) | |
 | Degradado (color por vértice) | 40, 140, 256, 60 | de negro a la izquierda a blanco a la derecha | (127, 127, 127) en (168, 170) |
+| Profundidad (v0.81.10) | 608, 40, 24, 80 | verde (40, 200, 40): un cuadrado verde cercano y encima uno rojo lejano, con la prueba de Z «menor o igual»; rojo si la profundidad va al revés | |
 | Triángulos del modo de carga | 320, 140, 100, 60 | morado (160, 60, 200) | en el modo de carga, un 38 % de los píxeles de la zona; en el normal, ninguno (es fondo) |
 | Botones (12) | x = 40 + 48·i, y = 220, 40 x 40 | encendido (240, 240, 240); apagado (64, 64, 64) | |
 | Caja de la palanca principal | 40, 280, 160, 160 | (48, 48, 48) | |

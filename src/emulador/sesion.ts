@@ -997,6 +997,7 @@ export class Sesion {
           huecoMax: Math.round(h.huecoMax),
           // Fotogramas en tandas de uno con el siguiente adelantado, por ir atrasado (v0.70.0, PS2)
           ...(h.adelantados ? { adelantados: h.adelantados } : {}),
+          ...(h.deUno && h.deUno !== h.adelantados ? { deUno: h.deUno } : {}),
           cortesSonido: h.cortesSonido + this.tomarCortes(),
           colaMs: h.colaMs,
           ...medidaEstirado(sumarEstirado(h, this.altavoz.tomarEstirado()), seg),

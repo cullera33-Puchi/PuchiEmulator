@@ -300,6 +300,8 @@ export function descomprimirEstado(datos: Uint8Array): Uint8Array | null {
 
 export class NucleoDolphin implements NucleoMotor {
   readonly nombre: NombreNucleo = 'dolphin'
+  /** Con el juego atrasado, un campo por tanda con su imagen (v0.81.10) */
+  readonly unoSiAtrasado = true
   readonly lienzoGL: OffscreenCanvas
   private readonly m: ModuloDolphin
   private readonly sonidoPtr: number

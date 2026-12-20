@@ -194,6 +194,12 @@ export type NucleoMotor = Pick<
    */
   readonly puedeAdelantar?: boolean
   adelantar?: boolean
+  /**
+   * Tandas de un fotograma con el juego atrasado, aunque no pueda adelantar (v0.81.10, GameCube): con la
+   * consola a unos 17 ms por campo, el reloj juntaba hasta 4 campos por tanda con una sola imagen y F-Zero GX
+   * enseñaba de 15 a 20 imágenes por segundo con el juego a 50
+   */
+  readonly unoSiAtrasado?: boolean
 }
 
 export interface FicheroSombreadores {

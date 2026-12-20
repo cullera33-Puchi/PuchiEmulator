@@ -1135,10 +1135,10 @@ index 2054441..26a1b10 100644
  
 diff --git a/Source/Core/Core/Puchi.cpp b/Source/Core/Core/Puchi.cpp
 new file mode 100644
-index 0000000..9da8620
+index 0000000..066f8dc
 --- /dev/null
 +++ b/Source/Core/Core/Puchi.cpp
-@@ -0,0 +1,259 @@
+@@ -0,0 +1,260 @@
 +// PuchiEmulator: enganches entre Dolphin y la envoltura de la app (ver Puchi.h).
 +#include "Core/Puchi.h"
 +
@@ -1158,6 +1158,7 @@ index 0000000..9da8620
 +u64 g_ax_listas = 0;
 +u64 g_ai_bloques = 0;
 +u32 g_ai_max = 0;
++int g_alfa_destino = 1;
 +
 +double Ahora()
 +{
@@ -1400,10 +1401,10 @@ index 0000000..9da8620
 +}  // namespace Puchi
 diff --git a/Source/Core/Core/Puchi.h b/Source/Core/Core/Puchi.h
 new file mode 100644
-index 0000000..4875691
+index 0000000..be6dad2
 --- /dev/null
 +++ b/Source/Core/Core/Puchi.h
-@@ -0,0 +1,74 @@
+@@ -0,0 +1,77 @@
 +// PuchiEmulator: enganches entre Dolphin y la envoltura de la app (nucleos/gc/main.cpp).
 +// Sin hilos de Emscripten, la consola corre en una fibra: al acabar cada campo de vídeo, la CPU
 +// vuelve al bucle de CPUManager::Run y desde allí cede el control a la app hasta el siguiente.
@@ -1431,6 +1432,9 @@ index 0000000..4875691
 +extern void (*g_ceder)();
 +// Estado del mando 1 que pone la app
 +extern GCPadStatus g_mando;
++// Alfa de destino sin mezcla de dos fuentes (WebGL): 0, como Dolphin (la mezcla usa el alfa constante);
++// 1 (por defecto), la mezcla usa el alfa del dibujo y se escribe ese en lugar del constante
++extern int g_alfa_destino;
 +// Contadores para el registro
 +extern u32 g_presentadas;
 +extern double g_us_gpu;
@@ -1621,7 +1625,7 @@ index 4e466ec..e5f5dd0 100644
      {
        g_ogl_config.eSupportedGLSLVersion = GlslEs300;
 diff --git a/Source/Core/VideoBackends/OGL/OGLGfx.cpp b/Source/Core/VideoBackends/OGL/OGLGfx.cpp
-index ff5402b..2d502d7 100644
+index ff5402b..55487f4 100644
 --- a/Source/Core/VideoBackends/OGL/OGLGfx.cpp
 +++ b/Source/Core/VideoBackends/OGL/OGLGfx.cpp
 @@ -1,6 +1,7 @@
@@ -1642,6 +1646,64 @@ index ff5402b..2d502d7 100644
    return OGLShader::CreateFromSource(stage, source, shader_includer, name);
  }
  
+@@ -333,6 +337,27 @@ void OGLGfx::SetFramebuffer(AbstractFramebuffer* framebuffer)
+ 
+   glBindFramebuffer(GL_FRAMEBUFFER, static_cast<OGLFramebuffer*>(framebuffer)->GetFBO());
+   m_current_framebuffer = framebuffer;
++#ifdef __EMSCRIPTEN__
++  // PuchiEmulator: WebGL rechaza el dibujo entero («feedback loop») si una textura enlazada a una unidad
++  // que el programa puede leer es también donde se dibuja, aunque el dibujo no la lea. Dolphin deja la
++  // imagen del EFB en la unidad 0 tras copiarla (copias del EFB a textura) y al volver a dibujar en ella
++  // se perdían todos los dibujos que no usan la unidad 0 (la pista de F-Zero GX). Como hace Vulkan al
++  // empezar a dibujar en un framebuffer, se sueltan de las unidades sus adjuntos.
++  for (const AbstractTexture* adjunto :
++       {framebuffer->GetColorAttachment(), framebuffer->GetDepthAttachment()})
++  {
++    if (!adjunto)
++      continue;
++    for (size_t i = 0; i < m_bound_textures.size(); i++)
++    {
++      if (m_bound_textures[i] != adjunto)
++        continue;
++      glActiveTexture(static_cast<GLenum>(GL_TEXTURE0 + i));
++      glBindTexture(m_bound_textures[i]->GetGLTarget(), 0);
++      m_bound_textures[i] = nullptr;
++    }
++  }
++#endif
+ }
+ 
+ void OGLGfx::SetAndDiscardFramebuffer(AbstractFramebuffer* framebuffer)
+@@ -387,7 +412,12 @@ void OGLGfx::ClearRegion(const MathUtil::Rectangle<int>& target_rc, bool colorEn
+   if (zEnable)
+   {
+     glDepthMask(zEnable ? GL_TRUE : GL_FALSE);
+-    glClearDepthf(float(z & 0xFFFFFF) / 16777216.0f);
++    float profundidad = float(z & 0xFFFFFF) / 16777216.0f;
++    // PuchiEmulator: sin rango de profundidad invertido (WebGL), la profundidad va al revés, como en
++    // Vulkan y D3D (la limpieza con dibujo de AbstractGfx ya lo tenía en cuenta; esta no)
++    if (!g_backend_info.bSupportsReversedDepthRange)
++      profundidad = 1.0f - profundidad;
++    glClearDepthf(profundidad);
+     clear_mask |= GL_DEPTH_BUFFER_BIT;
+   }
+ 
+@@ -536,7 +566,14 @@ void OGLGfx::ApplyDepthState(const DepthState state)
+   {
+     glEnable(GL_DEPTH_TEST);
+     glDepthMask(state.update_enable ? GL_TRUE : GL_FALSE);
+-    glDepthFunc(glCmpFuncs[u32(state.func.Value())]);
++    // PuchiEmulator: con la profundidad al revés (sin rango invertido, WebGL), menor y mayor se
++    // intercambian, como en Vulkan. Sin esto, lo lejano (el suelo y el cielo de F-Zero GX) tapaba lo
++    // cercano.
++    const GLenum glCmpFuncsAlReves[8] = {GL_NEVER,   GL_GREATER,  GL_EQUAL, GL_GEQUAL,
++                                         GL_LESS,    GL_NOTEQUAL, GL_LEQUAL, GL_ALWAYS};
++    glDepthFunc(g_backend_info.bSupportsReversedDepthRange ?
++                    glCmpFuncs[u32(state.func.Value())] :
++                    glCmpFuncsAlReves[u32(state.func.Value())]);
+   }
+   else
+   {
 diff --git a/Source/Core/VideoBackends/OGL/OGLStreamBuffer.cpp b/Source/Core/VideoBackends/OGL/OGLStreamBuffer.cpp
 index 2eec584..da74dca 100644
 --- a/Source/Core/VideoBackends/OGL/OGLStreamBuffer.cpp
@@ -1661,6 +1723,24 @@ index 2eec584..da74dca 100644
    // without basevertex support, only streaming methods whith uploads everything to zero works fine:
    if (!g_ogl_config.bSupportsGLBaseVertex)
    {
+diff --git a/Source/Core/VideoBackends/Software/SWOGLWindow.cpp b/Source/Core/VideoBackends/Software/SWOGLWindow.cpp
+index a002e3e..6e1a9f8 100644
+--- a/Source/Core/VideoBackends/Software/SWOGLWindow.cpp
++++ b/Source/Core/VideoBackends/Software/SWOGLWindow.cpp
+@@ -44,7 +44,13 @@ bool SWOGLWindow::Initialize(const WindowSystemInfo& wsi)
+     ERROR_LOG_FMT(VIDEO, "GLExtensions::Init failed!Does your video card support OpenGL 2.0?");
+     return false;
+   }
++#ifdef __EMSCRIPTEN__
++  // PuchiEmulator: WebGL 2 es OpenGL ES 3.0 (300), y lo que usa esta ventana (VAO, gl_VertexID, ROW_LENGTH)
++  // ya está en ES 3.0. Solo lo usa el reproductor de capturas
++  else if (GLExtensions::Version() < 300)
++#else
+   else if (GLExtensions::Version() < 310)
++#endif
+   {
+     ERROR_LOG_FMT(VIDEO, "OpenGL Version {} detected, but at least 3.1 is required.",
+                   GLExtensions::Version());
 diff --git a/Source/Core/VideoCommon/Assets/CustomAssetLoader.cpp b/Source/Core/VideoCommon/Assets/CustomAssetLoader.cpp
 index 2ca2275..10f148d 100644
 --- a/Source/Core/VideoCommon/Assets/CustomAssetLoader.cpp
@@ -1729,6 +1809,32 @@ index d396d31..a6317e6 100644
    auto& command_processor = m_system.GetCommandProcessor();
    auto& fifo = command_processor.GetFifo();
    bool reset_simd_state = false;
+diff --git a/Source/Core/VideoCommon/PipelineUtils.cpp b/Source/Core/VideoCommon/PipelineUtils.cpp
+index 7562c99..a3b8cbe 100644
+--- a/Source/Core/VideoCommon/PipelineUtils.cpp
++++ b/Source/Core/VideoCommon/PipelineUtils.cpp
+@@ -6,6 +6,7 @@
+ #include "Common/Assert.h"
+ #include "Common/Logging/Log.h"
+ 
++#include "Core/Puchi.h"
+ #include "VideoCommon/BPMemory.h"
+ #include "VideoCommon/ConstantManager.h"
+ #include "VideoCommon/DriverDetails.h"
+@@ -99,6 +100,13 @@ GXPipelineUid ApplyDriverBugs(const GXPipelineUid& in)
+   // force dual src off if we can't support it
+   if (!g_backend_info.bSupportsDualSourceBlend)
+   {
++#ifdef __EMSCRIPTEN__
++    // PuchiEmulator: sin mezcla de dos fuentes, con alfa de destino la mezcla usaba el alfa constante en
++    // lugar del del dibujo (F-Zero GX escribe alfa de destino en casi todo: brillos y transparencias
++    // salían lavados). Modo 1: se mezcla con el alfa del dibujo y se escribe ese.
++    if (Puchi::g_alfa_destino == 1 && ps->useDstAlpha && blend.RequiresDualSrc())
++      ps->useDstAlpha = false;
++#endif
+     ps->no_dual_src = true;
+     blend.use_dual_src = false;
+   }
 diff --git a/Source/Core/VideoCommon/VertexManagerBase.cpp b/Source/Core/VideoCommon/VertexManagerBase.cpp
 index 7c1f916..26c1bc4 100644
 --- a/Source/Core/VideoCommon/VertexManagerBase.cpp

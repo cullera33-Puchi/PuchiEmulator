@@ -209,7 +209,7 @@ describe('ritmo propio del hilo', () => {
    * esperas de setTimeout, como en el hilo. `ms()` es lo que tarda cada fotograma (Manhunt 2: 23 ms con 20
    * de la consola)
    */
-  function simulacion(ms: () => number, puedeAdelantar: boolean) {
+  function simulacion(ms: () => number, puedeAdelantar: boolean, unoSiAtrasado = puedeAdelantar) {
     vi.useRealTimers()
     let reloj = 1000
     let pendiente: { fn: () => void; ms: number } | null = null
@@ -224,6 +224,7 @@ describe('ritmo propio del hilo', () => {
     const peticiones: PeticionFotogramas[] = []
     const motor = {
       puedeAdelantar,
+      unoSiAtrasado,
       fotogramas(p: PeticionFotogramas): ResultadoFotogramas {
         peticiones.push(p)
         reloj += ms() * p.n
@@ -235,7 +236,9 @@ describe('ritmo propio del hilo', () => {
       while (reloj < fin && pendiente) {
         const p: { fn: () => void; ms: number } = pendiente
         pendiente = null
-        reloj += Math.max(0, p.ms)
+        // Como mínimo una centésima de milisegundo: con 60 por segundo, el paso no es exacto y una espera de
+        // 1e-13 ms no movía el reloj
+        reloj += Math.max(0.01, p.ms)
         p.fn()
       }
     }
@@ -270,6 +273,29 @@ describe('ritmo propio del hilo', () => {
     r.arrancar(entrada, 1, false)
     avanzar(5000)
     expect(peticiones.slice(-20).every((p) => p.n === 4 && !p.adelantar)).toBe(true)
+    r.cerrar()
+  })
+
+  it('GameCube: sin adelantar, el juego algo atrasado pasa a tandas de un campo, cada una con su imagen (v0.81.10)', () => {
+    // F-Zero GX: la consola a unos 17,5 ms por campo con 16,7 de margen
+    const { motor, peticiones, avanzar } = simulacion(() => 17.5, false, true)
+    const r = new RitmoPropio(motor, 60, 48000, () => undefined)
+    r.arrancar(entrada, 1, false)
+    avanzar(3000)
+    r.tomarMedida()
+    const antes = peticiones.length
+    avanzar(4000)
+    const nuevas = peticiones.slice(antes)
+    const m = r.tomarMedida()
+    expect(nuevas.length).toBeGreaterThan(150)
+    expect(nuevas.every((p) => p.n === 1 && !p.adelantar)).toBe(true)
+    expect(m.deUno).toBe(m.fotogramas)
+    expect(m.adelantados).toBe(0)
+    expect(m.tandas).toBe(m.fotogramas)
+    // El juego, a lo que da la consola (unos 57 campos por segundo)
+    const porSegundo = m.fotogramas / (m.ms / 1000)
+    expect(porSegundo).toBeGreaterThan(55)
+    expect(porSegundo).toBeLessThan(58)
     r.cerrar()
   })
 

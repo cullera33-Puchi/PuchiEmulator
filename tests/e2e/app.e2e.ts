@@ -4827,6 +4827,8 @@ test('GameCube con Dolphin: abre el disco de prueba, mando de GameCube, estados 
   await expect.poll(async () => cerca(await punto(80, 80), [220, 41, 40]), { timeout: 60_000 }).toBe(true)
   expect(cerca(await punto(180, 80), [40, 200, 41])).toBe(true)
   expect(cerca(await punto(480, 80), [0, 254, 255])).toBe(true)
+  // Profundidad (v0.81.10): verde cercano y rojo lejano encima; con la profundidad al revés salía rojo
+  expect(cerca(await punto(620, 80), [40, 200, 40])).toBe(true)
   // A pulsada: su indicador se enciende
   expect(cerca(await punto(60, 240), [64, 64, 64])).toBe(true)
   await pulsar(page, 'A', 100)

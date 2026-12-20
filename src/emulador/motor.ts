@@ -233,6 +233,11 @@ export class Motor {
     return this.nucleo.puedeAdelantar === true
   }
 
+  /** Con el juego atrasado, tandas de un fotograma con su imagen (v0.70.0 con adelanto; v0.81.10 sin él) */
+  get unoSiAtrasado(): boolean {
+    return this.nucleo.puedeAdelantar === true || this.nucleo.unoSiAtrasado === true
+  }
+
   get tipoPintor(): TipoPintor {
     return this.nucleo.lienzoGL ? 'webgl' : this.pintor.tipo
   }
