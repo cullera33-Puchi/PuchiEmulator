@@ -129,7 +129,7 @@ export function avisosDolphin(registro: string, max = 3): string[] {
 }
 
 /** Medida acumulada del núcleo (`gc_medida`) */
-const MEDIDA = { msConsola: 0, msGpu: 1, dibujos: 2, sombreadores: 3, discoKb: 4, presentadas: 5, campos: 6 } as const
+const MEDIDA = { msConsola: 0, msGpu: 1, dibujos: 2, sombreadores: 3, discoKb: 4, presentadas: 5, campos: 6, dspCrc: 7, axListas: 8, aiBloques: 9, aiMax: 10 } as const
 /** `gc_cpu` */
 const CPU = { pc: 0, lr: 1, parches: 5, mmu: 6 } as const
 
@@ -305,7 +305,7 @@ export class NucleoDolphin implements NucleoMotor {
   /** Si el juego tenía partida al abrirlo (para no perderla aunque Dolphin aún no haya escrito la tarjeta) */
   private partidaAlAbrir: Uint8Array | null = null
   /** Medidas para el registro: lecturas anteriores de `gc_medida` y parones */
-  private antes: number[] = [0, 0, 0, 0, 0, 0, 0]
+  private antes: number[] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
   private parones = { sombreadores: 0, disco: 0, otros: 0, msMax: 0 }
   private msCampos = 0
   private camposMedidos = 0
@@ -666,7 +666,7 @@ export class NucleoDolphin implements NucleoMotor {
    * del disco, imágenes por campo y los parones (campos de más de 33 ms) según su causa.
    */
   medida(): Record<string, number | string> {
-    const ahora = [0, 1, 2, 3, 4, 5, 6].map((i) => this.m._gc_medida(i))
+    const ahora = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => this.m._gc_medida(i))
     const d = ahora.map((v, i) => v - this.antes[i])
     this.antes = ahora
     const f = Math.max(1, d[MEDIDA.campos])
@@ -686,6 +686,12 @@ export class NucleoDolphin implements NucleoMotor {
       msParonMax: Math.round(this.parones.msMax),
       // Memoria de Dolphin (v0.81.2): iOS cierra la app si la página pide demasiada
       memMb: Math.round(this.m.wasmMemory.buffer.byteLength / 1048576),
+      // Sonido (v0.81.8): el microcódigo del DSP (CRC), las listas de AX por campo, los bloques del DMA de
+      // sonido por campo (unos 133 a 60 campos) y el mayor valor que llevaban (0 es silencio)
+      dspUcode: ahora[MEDIDA.dspCrc] ? (ahora[MEDIDA.dspCrc] >>> 0).toString(16).padStart(8, '0') : '-',
+      axListas: redondeo(d[MEDIDA.axListas] / f, 2),
+      aiBloques: redondeo(d[MEDIDA.aiBloques] / f, 1),
+      aiMax: this.m._gc_medida(MEDIDA.aiMax),
     }
     // El código traducido: lo que hizo al activarse (una vez) y, desde entonces, cuánto trabajo hace
     if (!this.trInformado && this.infoTr) {

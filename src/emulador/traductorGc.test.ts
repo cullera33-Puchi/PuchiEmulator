@@ -118,3 +118,32 @@ describe('continuaciones del traductor (GameCube, v0.81.7)', () => {
     expect(() => new WebAssembly.Module(k.bytes)).not.toThrow()
   })
 })
+
+describe('registros que solo lee Dolphin en funciones hoja (GameCube, v0.81.8)', () => {
+  it('una hoja que lee WPAR puede volver a Dolphin a mitad: quien la llama mira la vuelta', async () => {
+    // Como GXRestoreWriteGatherPipe en Eternal Darkness: un bucle que llama a una hoja con mfwpar
+    const palabras = [
+      0x4800000d, // 80003100: bl hoja
+      0x38600007, // 80003104: li r3,7
+      0x48000000, // 80003108: b .
+      0x7c79e2a6, // 8000310c: hoja: mfspr r3,WPAR
+      0x4e800020, // 80003110: blr
+    ]
+    const dol = new Uint8Array(0x100 + palabras.length * 4)
+    const v = new DataView(dol.buffer)
+    v.setUint32(0x00, 0x100)
+    v.setUint32(0x48, 0x80003100)
+    v.setUint32(0x90, palabras.length * 4)
+    v.setUint32(0xe0, 0x80003100)
+    palabras.forEach((p, i) => v.setUint32(0x100 + i * 4, p))
+    const GC = (await import('../../public/nucleos/traductor-gc.js' as string)).default
+    GC.gen.ponerBases({ ram: 0x100000, estado: 0x80000, mapa: 0x90000, spr: 0x70000, exc: 0x60000 })
+    const conDolphin = GC.traductor.traducir(GC.entorno.imagen(dol), { dolphin: true })
+    const hoja = conDolphin.analisis.funciones.get(0x8000310c)
+    expect(hoja.puedeFallar).toBe(true)
+    expect(hoja.conservaLR).toBe(false)
+    // Sin Dolphin, el traductor lee WPAR directamente y la hoja sí vuelve siempre
+    const sola = GC.traductor.traducir(GC.entorno.imagen(dol), {})
+    expect(sola.analisis.funciones.get(0x8000310c).conservaLR).toBe(true)
+  })
+})

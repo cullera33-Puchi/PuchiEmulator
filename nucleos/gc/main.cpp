@@ -180,6 +180,16 @@ void EntradaConsola(void*)
     emscripten_fiber_swap(&s_fibra_consola, &s_fibra_app);
 }
 
+// La salida de sonido de Dolphin es «No Audio Output» (el sonido lo saca la app con Mix), y NullSound deja
+// la frecuencia de salida del mezclador a 0: con 0, el mezclador tira todo lo que le llega y no sonaba nada
+// (v0.81.8). Se pone la de la app en cuanto existe el mezclador (y tras cargar un estado).
+void FrecuenciaMezclador(Core::System& system)
+{
+  SoundStream* stream = system.GetSoundStream();
+  if (stream && stream->GetMixer() && stream->GetMixer()->GetSampleRate() != FRECUENCIA)
+    stream->GetMixer()->SetSampleRate(FRECUENCIA);
+}
+
 void SacarSonido(Core::System& system)
 {
   const u64 ticks = system.GetCoreTiming().GetTicks();
@@ -200,6 +210,7 @@ void SacarSonido(Core::System& system)
   SoundStream* stream = system.GetSoundStream();
   if (!stream || !stream->GetMixer())
     return;
+  FrecuenciaMezclador(system);
   s_mezcla.resize(n * 2);
   stream->GetMixer()->Mix(s_mezcla.data(), n);
   s_sonido.insert(s_sonido.end(), s_mezcla.begin(), s_mezcla.end());
@@ -400,6 +411,7 @@ EMSCRIPTEN_KEEPALIVE int gc_fotograma()
                           s_pila_consola, PILA_ASYNCIFY);
     s_arrancado = true;
   }
+  FrecuenciaMezclador(Core::System::GetInstance());
   const double t = Puchi::Ahora();
   emscripten_fiber_swap(&s_fibra_app, &s_fibra_consola);
   s_ms_total += (Puchi::Ahora() - t) / 1000.0;
@@ -556,6 +568,19 @@ EMSCRIPTEN_KEEPALIVE double gc_medida(int cual)
     return s_presentadas_total + Puchi::g_presentadas;
   case 6:
     return s_campos;
+  case 7:
+    return static_cast<double>(Puchi::g_dsp_crc);
+  case 8:
+    return static_cast<double>(Puchi::g_ax_listas);
+  case 9:
+    return static_cast<double>(Puchi::g_ai_bloques);
+  case 10:
+  {
+    // Mayor valor del sonido del DMA desde la última lectura
+    const u32 m = Puchi::g_ai_max;
+    Puchi::g_ai_max = 0;
+    return static_cast<double>(m);
+  }
   default:
     return 0;
   }

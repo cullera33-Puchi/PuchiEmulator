@@ -19,7 +19,7 @@ mkdir -p "$TRABAJO"
 DOLPHIN_REPO="https://github.com/dolphin-emu/dolphin.git"
 DOLPHIN_COMMIT="2a1bcd932f370a4f315ea4599426a4bc6c4a5661"
 SUBMODULOS=(libusb zlib-ng libspng implot rcheevos curl fmt lz4 xxhash enet hidapi tinygltf minizip-ng watcher
-	SFML zstd miniupnp glslang pugixml cpp-optparse bzip2 imgui cpp-ipc Vulkan-Headers)
+	SFML zstd miniupnpc glslang pugixml cpp-optparse bzip2 imgui cpp-ipc Vulkan-Headers)
 
 if [ ! -d "$DOLPHIN/.git" ]; then
 	git clone -q --filter=blob:none "$DOLPHIN_REPO" "$DOLPHIN"

@@ -4834,6 +4834,17 @@ test('GameCube con Dolphin: abre el disco de prueba, mando de GameCube, estados 
   await expect
     .poll(async () => page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Rendimiento').map((e) => e.x ?? '').join('\n')), { timeout: 60_000 })
     .toContain('"trActivo":1')
+  // Sonido (v0.81.8): el tono del disco de prueba llega a la app. Con la salida «No Audio Output», el
+  // mezclador de Dolphin tenía la frecuencia a 0 y tiraba todo: ningún juego sonaba
+  await expect
+    .poll(
+      async () =>
+        page.evaluate(() =>
+          Math.max(0, ...(JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Rendimiento').map((e) => Number(/"sonidoSeg":([\d.]+)/.exec(e.x ?? '')?.[1] ?? 0))),
+        ),
+      { timeout: 60_000 },
+    )
+    .toBeGreaterThan(0)
   // Memoria de Dolphin (v0.81.2): con 934 MB, iOS cerraba la app al abrir F-Zero GX
   const memorias = await page.evaluate(() =>
     (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[])

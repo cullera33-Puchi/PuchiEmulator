@@ -256,7 +256,11 @@
 
     // --- usos de registros por función (propios) y resúmenes transitivos, con E y los
     //     reclamos ya fijos (los mismos con los que se materializa cada función al traducirla)
-    const em = new G.gen.Emisor({ modo: 'memoria', imp: { fmaD: 0, fmaS: 0, tiempo: 0, mmioL: 0, mmioE: 0 }, ayu: { cvt: 0, psqL: 0, psqSt: 0, recip: 0, rsqrte: 0 } }, new G.wasm.Codigo(64));
+    // Con Dolphin, el emisor sabe lo que solo hace Dolphin (registros especiales que calcula al leerlos,
+    // como WPAR, o que tienen efectos al escribirlos, e icbi): una función que los usa puede volver a
+    // Dolphin a mitad y quien la llama mira la vuelta (v0.81.8; sin esto, el bucle de mfwpar de
+    // GXRestoreWriteGatherPipe en Eternal Darkness no acababa nunca).
+    const em = new G.gen.Emisor({ modo: 'memoria', dolphin: !!opciones.dolphin, imp: { fmaD: 0, fmaS: 0, tiempo: 0, mmioL: 0, mmioE: 0 }, ayu: { cvt: 0, psqL: 0, psqSt: 0, recip: 0, rsqrte: 0 } }, new G.wasm.Codigo(64));
     const S = G.gen.S;
     const funciones = new Map();
     for (const e of orden) {

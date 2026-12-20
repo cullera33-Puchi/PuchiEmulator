@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.81.8",
+    "fecha": "20/12/2026",
+    "cambios": [
+      "GameCube: arreglado el sonido, que no salía en ningún juego por un ajuste del emulador.",
+      "Eternal Darkness: arreglado el punto donde se quedaba parado con «Traducir el código del juego» activado.",
+      "F-Zero GX: cambio en la forma de enviar el dibujo a la tarjeta gráfica, que debería quitar la lentitud de la pantalla de la tarjeta de memoria.",
+      "El registro dice más sobre el sonido de GameCube."
+    ]
+  },
+  {
     "version": "0.81.7",
     "fecha": "20/12/2026",
     "cambios": [

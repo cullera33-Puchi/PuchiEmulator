@@ -490,6 +490,78 @@ index 5f4890f..506604e 100644
        break;
  
      case State::Stepping:
+diff --git a/Source/Core/Core/HW/DSP.cpp b/Source/Core/Core/HW/DSP.cpp
+index ae46113..7b46390 100644
+--- a/Source/Core/Core/HW/DSP.cpp
++++ b/Source/Core/Core/HW/DSP.cpp
+@@ -22,6 +22,7 @@
+ // Nintendo games).
+ 
+ #include "Core/HW/DSP.h"
++#include "Core/Puchi.h"
+ 
+ #include <memory>
+ 
+@@ -432,6 +433,19 @@ void DSPManager::UpdateAudioDMA()
+     auto& memory = m_system.GetMemory();
+     void* address = memory.GetPointerForRange(m_audio_dma.current_source_address, 32);
+     AudioCommon::SendAIBuffer(m_system, static_cast<short*>(address), 8);
++    Puchi::g_ai_bloques++;
++    if (address)
++    {
++      // Puchi: mayor valor del bloque (big-endian en la memoria de la consola)
++      const u8* b = static_cast<const u8*>(address);
++      for (int i = 0; i < 32; i += 2)
++      {
++        const s16 v = static_cast<s16>((b[i] << 8) | b[i + 1]);
++        const u32 a = v < 0 ? static_cast<u32>(-static_cast<int>(v)) : static_cast<u32>(v);
++        if (a > Puchi::g_ai_max)
++          Puchi::g_ai_max = a;
++      }
++    }
+ 
+     if (m_audio_dma.remaining_blocks_count != 0)
+     {
+diff --git a/Source/Core/Core/HW/DSPHLE/UCodes/AX.cpp b/Source/Core/Core/HW/DSPHLE/UCodes/AX.cpp
+index 8a4dbd4..c66fe0e 100644
+--- a/Source/Core/Core/HW/DSPHLE/UCodes/AX.cpp
++++ b/Source/Core/Core/HW/DSPHLE/UCodes/AX.cpp
+@@ -2,6 +2,7 @@
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
+ #include "Core/HW/DSPHLE/UCodes/AX.h"
++#include "Core/Puchi.h"
+ 
+ #include <array>
+ #include <cstring>
+@@ -118,6 +119,7 @@ void AXUCode::HandleCommandList()
+   u16 size;
+ 
+   u32 pb_addr = 0;
++  Puchi::g_ax_listas++;
+ 
+   u32 curr_idx = 0;
+   bool end = false;
+diff --git a/Source/Core/Core/HW/DSPHLE/UCodes/UCodes.cpp b/Source/Core/Core/HW/DSPHLE/UCodes/UCodes.cpp
+index 5bc1e2b..ff9bd36 100644
+--- a/Source/Core/Core/HW/DSPHLE/UCodes/UCodes.cpp
++++ b/Source/Core/Core/HW/DSPHLE/UCodes/UCodes.cpp
+@@ -2,6 +2,7 @@
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
+ #include "Core/HW/DSPHLE/UCodes/UCodes.h"
++#include "Core/Puchi.h"
+ 
+ #include <cstring>
+ #include <memory>
+@@ -133,6 +134,7 @@ void UCodeInterface::DoStateShared(PointerWrap& p)
+ 
+ std::unique_ptr<UCodeInterface> UCodeFactory(u32 crc, DSPHLE* dsphle, bool wii)
+ {
++  Puchi::g_dsp_crc = crc;
+   switch (crc)
+   {
+   case UCODE_ROM:
 diff --git a/Source/Core/Core/HW/DVD/AMMediaboard.cpp b/Source/Core/Core/HW/DVD/AMMediaboard.cpp
 index 0b3475a..5c08e4b 100644
 --- a/Source/Core/Core/HW/DVD/AMMediaboard.cpp
@@ -971,10 +1043,10 @@ index 2054441..26a1b10 100644
  
 diff --git a/Source/Core/Core/Puchi.cpp b/Source/Core/Core/Puchi.cpp
 new file mode 100644
-index 0000000..e5e0467
+index 0000000..9da8620
 --- /dev/null
 +++ b/Source/Core/Core/Puchi.cpp
-@@ -0,0 +1,255 @@
+@@ -0,0 +1,259 @@
 +// PuchiEmulator: enganches entre Dolphin y la envoltura de la app (ver Puchi.h).
 +#include "Core/Puchi.h"
 +
@@ -990,6 +1062,10 @@ index 0000000..e5e0467
 +u64 g_dibujos = 0;
 +u64 g_sombreadores = 0;
 +u64 g_bytes_disco = 0;
++u32 g_dsp_crc = 0;
++u64 g_ax_listas = 0;
++u64 g_ai_bloques = 0;
++u32 g_ai_max = 0;
 +
 +double Ahora()
 +{
@@ -1232,10 +1308,10 @@ index 0000000..e5e0467
 +}  // namespace Puchi
 diff --git a/Source/Core/Core/Puchi.h b/Source/Core/Core/Puchi.h
 new file mode 100644
-index 0000000..b9674c6
+index 0000000..4875691
 --- /dev/null
 +++ b/Source/Core/Core/Puchi.h
-@@ -0,0 +1,68 @@
+@@ -0,0 +1,74 @@
 +// PuchiEmulator: enganches entre Dolphin y la envoltura de la app (nucleos/gc/main.cpp).
 +// Sin hilos de Emscripten, la consola corre en una fibra: al acabar cada campo de vídeo, la CPU
 +// vuelve al bucle de CPUManager::Run y desde allí cede el control a la app hasta el siguiente.
@@ -1269,6 +1345,12 @@ index 0000000..b9674c6
 +extern u64 g_dibujos;
 +extern u64 g_sombreadores;
 +extern u64 g_bytes_disco;
++// Sonido (v0.81.8): microcódigo del DSP elegido (su CRC), listas de órdenes de AX atendidas,
++// bloques de 32 bytes del DMA de sonido con el DMA activo y el mayor valor absoluto en ellos
++extern u32 g_dsp_crc;
++extern u64 g_ax_listas;
++extern u64 g_ai_bloques;
++extern u32 g_ai_max;
 +// Microsegundos desde un origen fijo
 +double Ahora();
 +
@@ -1468,6 +1550,25 @@ index ff5402b..2d502d7 100644
    return OGLShader::CreateFromSource(stage, source, shader_includer, name);
  }
  
+diff --git a/Source/Core/VideoBackends/OGL/OGLStreamBuffer.cpp b/Source/Core/VideoBackends/OGL/OGLStreamBuffer.cpp
+index 2eec584..da74dca 100644
+--- a/Source/Core/VideoBackends/OGL/OGLStreamBuffer.cpp
++++ b/Source/Core/VideoBackends/OGL/OGLStreamBuffer.cpp
+@@ -346,6 +346,14 @@ public:
+ // Chooses the best streaming method based on the supported extensions and known issues
+ std::unique_ptr<StreamBuffer> StreamBuffer::Create(u32 type, u32 size)
+ {
++#ifdef __EMSCRIPTEN__
++  // Puchi: en Safari, WebGL va sobre Metal. Escribir con bufferSubData en un búfer que la tarjeta
++  // gráfica aún usa (lo normal aquí: cada envío va detrás del anterior en el mismo búfer) le obliga a
++  // cortar el pase de dibujo para copiar, y en las tarjetas del iPhone eso cuesta casi 1 ms por
++  // dibujo (F-Zero GX: 243 ms por campo con 231 dibujos). Con bufferData cada envío estrena búfer,
++  // como hace Play! en la PS2 (unos 8 microsegundos por dibujo en el iPhone).
++  return std::make_unique<BufferData>(type, size);
++#endif
+   // without basevertex support, only streaming methods whith uploads everything to zero works fine:
+   if (!g_ogl_config.bSupportsGLBaseVertex)
+   {
 diff --git a/Source/Core/VideoCommon/Assets/CustomAssetLoader.cpp b/Source/Core/VideoCommon/Assets/CustomAssetLoader.cpp
 index 2ca2275..10f148d 100644
 --- a/Source/Core/VideoCommon/Assets/CustomAssetLoader.cpp
