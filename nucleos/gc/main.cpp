@@ -41,6 +41,8 @@
 #include "Core/HW/CPU.h"
 #include "Core/HW/EXI/EXI_Device.h"
 #include "Core/HW/GBAPad.h"
+#include "Core/HW/GPFifo.h"
+#include "Core/HW/Memmap.h"
 #include "Core/HW/GCKeyboard.h"
 #include "Core/HW/GCPad.h"
 #include "Core/HW/ProcessorInterface.h"
@@ -775,7 +777,8 @@ EMSCRIPTEN_KEEPALIVE int gc_tr_region(u32 lo, u32 len, int que)
   return Puchi::RegionActiva(lo) ? 1 : 0;
 }
 // Direcciones más repetidas (v0.81.12): tabla 0, bloques del intérprete de Dolphin; 1, vueltas por una
-// instrucción que no hace el código traducido; 2, saltos a direcciones sin traducir. Escribe en `salida` las
+// instrucción que no hace el código traducido; 2, saltos a direcciones sin traducir; desde la v0.81.13, 3 y 4,
+// lecturas y escrituras del código traducido fuera de la RAM (una de cada 16, con los bytes en los ciclos). Escribe en `salida` las
 // `max` primeras (pc, veces y ciclos) y vacía la tabla; devuelve cuántas
 EMSCRIPTEN_KEEPALIVE int gc_tr_calientes(int tabla, u32* salida, int max)
 {
@@ -795,7 +798,9 @@ EMSCRIPTEN_KEEPALIVE int gc_tr_activo()
 EMSCRIPTEN_KEEPALIVE u32 gc_mmio_leer(u32 ea, u32 bytes)
 {
   auto& mmu = Core::System::GetInstance().GetMMU();
-  Puchi::g_tr_est.mmioL++;
+  // Una de cada 16 en la tabla de las más repetidas (v0.81.13), con el tamaño en la columna de los ciclos
+  if ((++Puchi::g_tr_est.mmioL & 15) == 0)
+    Puchi::ContarCaliente(3, ea, static_cast<s32>(bytes));
   switch (bytes)
   {
   case 1:
@@ -809,7 +814,8 @@ EMSCRIPTEN_KEEPALIVE u32 gc_mmio_leer(u32 ea, u32 bytes)
 EMSCRIPTEN_KEEPALIVE void gc_mmio_escribir(u32 ea, u32 valor, u32 bytes)
 {
   auto& mmu = Core::System::GetInstance().GetMMU();
-  Puchi::g_tr_est.mmioE++;
+  if ((++Puchi::g_tr_est.mmioE & 15) == 0)
+    Puchi::ContarCaliente(4, ea, static_cast<s32>(bytes));
   switch (bytes)
   {
   case 1:
@@ -826,6 +832,25 @@ EMSCRIPTEN_KEEPALIVE void gc_mmio_escribir(u32 ea, u32 valor, u32 bytes)
     mmu.Write<u32>(valor, ea);
     break;
   }
+}
+// La tubería de órdenes de dibujo y la caché bloqueada para el código traducido (v0.81.13): escribe en la tubería y
+// lee y escribe la caché bloqueada él mismo, como hacen los recompiladores de Dolphin, y solo llama a gc_tr_fifo
+// cuando la tubería tiene 32 bytes o más. Salida: dirección de gather_pipe_ptr, su base, gc_tr_fifo (en la tabla),
+// la caché bloqueada y su tamaño (0 si no hay)
+EMSCRIPTEN_KEEPALIVE void gc_tr_fifo()
+{
+  Core::System::GetInstance().GetGPFifo().FastCheckGatherPipe();
+}
+EMSCRIPTEN_KEEPALIVE void gc_tr_hardware(u32* salida)
+{
+  auto& system = Core::System::GetInstance();
+  auto& ppc = system.GetPPCState();
+  auto& memory = system.GetMemory();
+  salida[0] = static_cast<u32>(reinterpret_cast<uintptr_t>(&ppc.gather_pipe_ptr));
+  salida[1] = static_cast<u32>(reinterpret_cast<uintptr_t>(ppc.gather_pipe_base_ptr));
+  salida[2] = static_cast<u32>(reinterpret_cast<uintptr_t>(&gc_tr_fifo));
+  salida[3] = static_cast<u32>(reinterpret_cast<uintptr_t>(memory.GetL1Cache()));
+  salida[4] = memory.GetL1Cache() ? memory.GetL1CacheSize() : 0;
 }
 // Punteros (en la tabla de funciones) de los accesos fuera de la RAM, para importarlos sin JavaScript
 EMSCRIPTEN_KEEPALIVE void gc_tr_funciones(int* salida)

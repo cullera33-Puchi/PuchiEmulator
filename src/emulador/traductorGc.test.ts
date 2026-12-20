@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { dolEnRam, funcionesDeFuera, leerCalientes, MEDIDA_TR, medidaTraductor, modulosEnRam, textoCalientes } from './traductorGc'
+import { dolEnRam, funcionesDeFuera, leerCalientes, MEDIDA_TR, medidaTraductor, modulosEnRam, ponerEnMapa, textoCalientes } from './traductorGc'
 
 /** Un DOL mínimo con una sección de texto de 16 bytes en 0x80003100 */
 function dolDePrueba(): Uint8Array {
@@ -329,5 +329,152 @@ describe('direcciones más repetidas en Dolphin (GameCube, v0.81.12)', () => {
     ]
     expect(textoCalientes(l, true, 60)).toBe('800828c0 75%, 80000500 25%')
     expect(textoCalientes(l, false, 60)).toBe('800828c0 x5, 80000500 x1')
+  })
+})
+
+describe('redondeo con el FPSCR (GameCube, v0.81.13)', () => {
+  it('floor como el de F-Zero GX: mffs, mtfsb1 30 y 31, fctiw y mtfsf 255 lo devuelve; fctiw sigue al modo', async () => {
+    const { GC, memoria, dv, env } = await entornoDePrueba()
+    const dol = dolCon([
+      0x3c608000, // lis r3,0x8000
+      0x60634000, // ori r3,r3,0x4000
+      0xc8230000, // lfd f1,0(r3)
+      0xfc00048e, // mffs f0
+      0xffc0004c, // mtfsb1 30
+      0xffe0004c, // mtfsb1 31  (RN = 3: hacia -inf)
+      0xfc40081c, // fctiw f2,f1
+      0xd8430008, // stfd f2,8(r3)
+      0xfdfe058e, // mtfsf 255,f0  (RN otra vez a 0)
+      0xfc60081c, // fctiw f3,f1  (al más cercano, a par)
+      0xd8630010, // stfd f3,16(r3)
+      0x48000000, // b .
+    ])
+    const u8 = new Uint8Array(memoria.buffer)
+    GC.entorno.cargarDol(dol, u8.subarray(0x100000, 0x100000 + 0x2000000))
+    dv.setFloat64(0x100000 + 0x4000, -2.5)
+    const tr = GC.traductor.traducir(GC.entorno.imagen(dol), { dolphin: true })
+    expect(tr.estad.noSoportadas).toBe(0)
+    const x = new WebAssembly.Instance(new WebAssembly.Module(tr.bytes), { env } as WebAssembly.Imports).exports as Record<string, any>
+    GC.traductor.ponerEnMapa(memoria, tr.mapa)
+    dv.setInt32(0x80000 + GC.gen.M.DC, 20000, true)
+    x.correr(0x80003100)
+    expect(dv.getInt32(0x100000 + 0x400c)).toBe(-3)
+    expect(dv.getUint32(0x100000 + 0x4008)).toBe(0xfff80000)
+    expect(dv.getInt32(0x100000 + 0x4014)).toBe(-2)
+    expect(dv.getUint32(0x80000 + GC.gen.M.FPSCR, true) & 3).toBe(0)
+  })
+})
+
+describe('reanudación por función (GameCube, v0.81.13)', () => {
+  /** E llama a f; f guarda LR, llama a g (r3 += 10), suma 1 y vuelve */
+  const PALABRAS = [
+    0x48000009, // 80003100: bl f
+    0x48000000, // 80003104: b .
+    0x7c0802a6, // 80003108: f: mflr r0
+    0x9421fff0, // 8000310c: stwu r1,-16(r1)
+    0x90010014, // 80003110: stw r0,20(r1)
+    0x4800001d, // 80003114: bl g
+    0x38630001, // 80003118: addi r3,r3,1   (vuelta de g, a mitad de bloque)
+    0x80010014, // 8000311c: lwz r0,20(r1)
+    0x38210010, // 80003120: addi r1,r1,16
+    0x7c0803a6, // 80003124: mtlr r0
+    0x4e800020, // 80003128: blr
+    0x60000000, // 8000312c: nop
+    0x3863000a, // 80003130: g: addi r3,r3,10
+    0x4e800020, // 80003134: blr
+  ]
+
+  it('traduce la función entera una vez, con una entrada en cada bloque y detrás de cada llamada', async () => {
+    const { GC, memoria, dv, env, r } = await entornoDePrueba()
+    const dol = dolCon(PALABRAS)
+    const u8 = new Uint8Array(memoria.buffer)
+    GC.entorno.cargarDol(dol, u8.subarray(0x100000, 0x100000 + 0x2000000))
+    const tr = GC.traductor.traducir(GC.entorno.imagen(dol), { dolphin: true })
+    const x = new WebAssembly.Instance(new WebAssembly.Module(tr.bytes), { env } as WebAssembly.Imports).exports as Record<string, any>
+    GC.traductor.ponerEnMapa(memoria, tr.mapa)
+    const k = GC.traductor.reanudacion(tr, 0x80003118)
+    expect(k).not.toBeNull()
+    expect(k.entradas).toContain(0x80003118)
+    expect(k.entradas).not.toContain(0x80003108) // el inicio de f es de la traducción principal
+    // la segunda pausa en f ya no pide otra: se usa la de antes (o una continuación si no es una entrada)
+    expect(GC.traductor.reanudacion(tr, 0x8000311c)).toBeNull()
+    const ins = new WebAssembly.Instance(new WebAssembly.Module(k.bytes), {
+      env: { ...env, tabla: x.tabla, cvt: x.cvt, psqL: x.psqL, psqSt: x.psqSt, recip: x.recip, rsqrte: x.rsqrte },
+    } as WebAssembly.Imports).exports as Record<string, any>
+    // seguir en la vuelta de g: r3 = 5, la pila con el LR guardado de E
+    const M = GC.gen.M
+    dv.setInt32(0x80000 + M.GPR + 4 * 3, 5, true)
+    dv.setUint32(0x80000 + M.GPR + 4 * 1, 0x80010000, true)
+    dv.setUint32(0x100000 + 0x10014, 0x80003104)
+    dv.setInt32(0x80000 + M.DC, 20000, true)
+    const i = k.entradas.indexOf(0x80003118)
+    expect(ins['e' + i]() >>> 0).toBe(0x80003104)
+    expect(r(3)).toBe(6)
+    expect(r(1) >>> 0).toBe(0x80010010)
+    // sin llamadas de cola por la tabla (a otra instancia cierran Safari)
+    let cola = 0
+    for (let j = 2; j + 2 < k.bytes.length; j++) if (k.bytes[j] === 0x13 && k.bytes[j + 2] === 0 && k.bytes[j - 2] === 0x41) cola++
+    expect(cola).toBe(0)
+  })
+
+  it('el mapa no pisa lo que ya tiene (la entrada de otra función)', () => {
+    const HEAPU32 = new Uint32Array(0x4000)
+    const m = { HEAPU32, _gc_tr_pagina: () => 0x1000 }
+    HEAPU32[(0x1000 + 0x104) >>> 2] = 77
+    ponerEnMapa(m, [[0x80003104, 5], [0x80003108, 6]], true)
+    expect(HEAPU32[(0x1000 + 0x104) >>> 2]).toBe(77)
+    expect(HEAPU32[(0x1000 + 0x108) >>> 2]).toBe(6)
+    ponerEnMapa(m, [[0x80003104, 5]])
+    expect(HEAPU32[(0x1000 + 0x104) >>> 2]).toBe(5)
+  })
+})
+
+describe('caché bloqueada y tubería de órdenes en el código traducido (GameCube, v0.81.13)', () => {
+  it('lee y escribe la caché en 0xE0000000 y llena la tubería en 0xCC008000 sin pasar por Dolphin', async () => {
+    const { GC, memoria, dv, env, lecturasHw, r } = await entornoDePrueba()
+    // la caché bloqueada en 0x20000 (16 KB); el puntero de la tubería en 0x30000, que empieza en 0x30100
+    GC.gen.ponerBases({ l1: 0x20000, l1tam: 0x4000, fifoPtr: 0x30000, fifoBase: 0x30100 })
+    try {
+      dv.setUint32(0x30000, 0x30100, true)
+      const escriturasHw: number[] = []
+      let vaciados = 0
+      const e2 = {
+        ...env,
+        mmioE: (ea: number) => escriturasHw.push(ea >>> 0),
+        // Dolphin manda los 32 bytes a la GPU y deja el puntero al principio
+        fifo: () => {
+          vaciados++
+          dv.setUint32(0x30000, 0x30100, true)
+        },
+      }
+      const dol = dolCon([
+        0x38601234, // li r3,0x1234
+        0x6463abcd, // oris r3,r3,0xabcd
+        0x3c80e000, // lis r4,0xe000
+        0x90640004, // stw r3,4(r4)
+        0x80a40004, // lwz r5,4(r4)
+        0x3cc0cc00, // lis r6,0xcc00
+        0x60c68000, // ori r6,r6,0x8000
+        ...Array(9).fill(0x90660000), // stw r3,0(r6), nueve veces: 36 bytes
+        0x48000000, // b .
+      ])
+      const u8 = new Uint8Array(memoria.buffer)
+      GC.entorno.cargarDol(dol, u8.subarray(0x100000, 0x100000 + 0x2000000))
+      const tr = GC.traductor.traducir(GC.entorno.imagen(dol), { dolphin: true })
+      const x = new WebAssembly.Instance(new WebAssembly.Module(tr.bytes), { env: e2 } as WebAssembly.Imports).exports as Record<string, any>
+      expect(typeof x.hwL).toBe('function')
+      GC.traductor.ponerEnMapa(memoria, tr.mapa)
+      dv.setInt32(0x80000 + GC.gen.M.DC, 20000, true)
+      x.correr(0x80003100)
+      expect(r(5) >>> 0).toBe(0xabcd1234)
+      expect(dv.getUint32(0x20004)).toBe(0xabcd1234)
+      expect(vaciados).toBe(1)
+      expect(dv.getUint32(0x30000, true)).toBe(0x30104) // la novena, después de vaciar
+      expect(dv.getUint32(0x30100)).toBe(0xabcd1234)
+      expect(lecturasHw).toEqual([])
+      expect(escriturasHw).toEqual([])
+    } finally {
+      GC.gen.ponerBases({ l1: 0, l1tam: 0, fifoPtr: 0, fifoBase: 0 })
+    }
   })
 })

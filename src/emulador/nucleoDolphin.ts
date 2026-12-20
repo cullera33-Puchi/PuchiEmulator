@@ -18,7 +18,7 @@ import type { NombreNucleo } from '../lib/sistemas'
 import type { FicheroSombreadores, NucleoMotor } from './nucleo'
 import { prepararNucleo } from './nucleo'
 import type { InfoTraductor, ModuloConTraductor, Traductor } from './traductorGc'
-import { activarTraductor, cargarTraductor, dolEnRam, leerCalientes, leerMedidasTr, medidaTraductor, revisarModulos, TABLA_CALIENTE, textoCalientes } from './traductorGc'
+import { activarTraductor, cargarTraductor, dolEnRam, leerCalientes, leerMedidasTr, medidaTraductor, revisarModulos, MUESTREO_HW, TABLA_CALIENTE, textoCalientes } from './traductorGc'
 import type { MensajeRegistro } from './ritmoPropio'
 
 interface SistemaFicheros {
@@ -787,12 +787,24 @@ export class NucleoDolphin implements NucleoMotor {
         e.medidas.msContinuaciones = 0
         e.medidas.maxContinuacion = 0
       }
+      // Funciones traducidas enteras al pausarse a mitad (v0.81.13): cuántas y con cuántas entradas
+      if (e && e.medidas.reanudaciones) {
+        r.trReanudaciones = e.medidas.reanudaciones
+        r.trEntradasReanudacion = e.medidas.entradasReanudacion
+        e.medidas.reanudaciones = 0
+        e.medidas.entradasReanudacion = 0
+      }
       const dolphin = leerCalientes(this.m, TABLA_CALIENTE.dolphin, 8)
       if (dolphin.length) r.trDolphinCaliente = textoCalientes(dolphin, true, d[MEDIDA.campos])
       const err2 = leerCalientes(this.m, TABLA_CALIENTE.noSoportadas, 5)
       if (err2.length) r.trNoSoportadasCaliente = textoCalientes(err2, false, d[MEDIDA.campos])
       const err3 = leerCalientes(this.m, TABLA_CALIENTE.sinTraducir, 5)
       if (err3.length) r.trSinTraducirCaliente = textoCalientes(err3, false, d[MEDIDA.campos])
+      // Lo que aún llega al hardware de Dolphin desde el código traducido (v0.81.13)
+      const hwL = leerCalientes(this.m, TABLA_CALIENTE.hwLecturas, 4).map((x) => ({ ...x, n: x.n * MUESTREO_HW }))
+      if (hwL.length) r.trHwLecturaCaliente = textoCalientes(hwL, false, d[MEDIDA.campos])
+      const hwE = leerCalientes(this.m, TABLA_CALIENTE.hwEscrituras, 4).map((x) => ({ ...x, n: x.n * MUESTREO_HW }))
+      if (hwE.length) r.trHwEscrituraCaliente = textoCalientes(hwE, false, d[MEDIDA.campos])
     }
     this.parones = { sombreadores: 0, disco: 0, otros: 0, msMax: 0 }
     this.msCampos = 0

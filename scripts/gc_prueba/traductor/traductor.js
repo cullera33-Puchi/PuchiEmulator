@@ -49,6 +49,10 @@
     mod.importarMemoria('env', 'mem', paginas);
     const slotBase = enModulo ? enModulo.slotBase : 1;
     if (enModulo) mod.importarTabla('env', 'tabla', slotBase);
+    // Caché bloqueada y tubería de órdenes sin pasar por Dolphin (v0.81.13): en el módulo principal, con las bases
+    // puestas, hwL y hwE hacen esos accesos y llaman a mmioL y mmioE para el resto; todo el código (y los módulos y
+    // las continuaciones, que los importan como mmioL y mmioE) los usa a ellos
+    const hw = !enModulo && opciones.mmio !== false && opciones.hw !== false && !!(M.L1TAM || M.FIFO_PTR);
     const imp = {
       fmaD: mod.importarFunc('env', 'fmaD', ['f64', 'f64', 'f64'], ['f64']),
       fmaS: mod.importarFunc('env', 'fmaS', ['f64', 'f64', 'f64'], ['f64']),
@@ -56,6 +60,7 @@
       mmioL: mod.importarFunc('env', 'mmioL', ['i32', 'i32'], ['i32']),          // (ea, bytes) -> valor
       mmioE: mod.importarFunc('env', 'mmioE', ['i32', 'i32', 'i32'], []),        // (ea, valor, bytes)
     };
+    if (hw && M.FIFO_PTR) imp.fifo = mod.importarFunc('env', 'fifo', [], []);     // la tubería tiene 32 bytes o más
     const ayu = enModulo ? {
       cvt: mod.importarFunc('env', 'cvt', ['i64', 'i32'], ['i32']),
       psqL: mod.importarFunc('env', 'psqL', ['i32', 'i32', 'i32'], ['f64', 'f64']),
@@ -69,6 +74,8 @@
       recip: mod.reservar(['f64'], ['f64']),
       rsqrte: mod.reservar(['f64'], ['f64']),
     };
+    if (hw) { ayu.hwL = mod.reservar(['i32', 'i32'], ['i32']); ayu.hwE = mod.reservar(['i32', 'i32', 'i32'], []); }
+    const impCodigo = hw ? Object.assign({}, imp, { mmioL: ayu.hwL, mmioE: ayu.hwE }) : imp;
     const tipoFunc = mod.tipo([], ['i32']);
     // excluir: funciones que no se traducen (para probar el respaldo con el intérprete)
     const excluir = new Set((opciones.excluir || []).map((x) => x >>> 0));
@@ -106,13 +113,13 @@
     const slot = externas.length ? { get: (a) => { const v = propias.get(a); if (v !== undefined) return v; for (const t of externas) { const w = t.base.slot.get(a); if (w !== undefined) return w; } return undefined; } } : propias;
     // en un módulo, las funciones del DOL y de los otros módulos también se conocen (llamadas directas)
     const anVista = funcExterna ? Object.assign({}, an, { funciones: { get: (a) => an.funciones.get(a) || funcExterna(a), has: (a) => an.funciones.has(a) || !!funcExterna(a) } }) : an;
-    const ctx = { dolphin: !!opciones.dolphin, mmio: opciones.mmio !== false, modo, pausa: opciones.pausa || 'bucles', fmaRapida: opciones.fmaRapida !== false, gqrRapido: opciones.gqrRapido !== false, nanPpc: opciones.nanPpc !== false, imp, ayu, tipoFunc, colas, flujo, textoLo, textoLen, an: anVista, indice,
+    const ctx = { dolphin: !!opciones.dolphin, mmio: opciones.mmio !== false, modo, pausa: opciones.pausa || 'bucles', fmaRapida: opciones.fmaRapida !== false, gqrRapido: opciones.gqrRapido !== false, nanPpc: opciones.nanPpc !== false, imp: impCodigo, ayu, tipoFunc, colas, flujo, textoLo, textoLen, an: anVista, indice,
       // Llamadas de cola por la tabla: solo dentro de la misma instancia (a otra, cierran Safari, v0.81.7)
       colasTabla: colas && !enModulo,
       slot,
       estad: { funciones: unidades.length, estructuradas: 0, bucle: 0, bloques: 0, instrucciones: 0, noSoportadas: 0, piezas: nPiezas, sinTraducir: lista.length - unidades.length + nPiezas } };
 
-    if (!enModulo) { ayudas(mod, ayu, imp, ctx.mmio); ayudasEstimacion(mod, ayu); }
+    if (!enModulo) { ayudas(mod, ayu, impCodigo, ctx.mmio, imp); ayudasEstimacion(mod, ayu); }
     for (const u of unidades) {
       const f = u.pieza ? Object.assign({}, u.fn, { inicio: u.inicio, bloques: u.pieza.bloques, porDir: u.pieza.porDir, conservaLR: false, hojaCorta: false }) : an.materializar(u.fn);
       const { locales, codigo } = emitirFuncion(ctx, f);
@@ -127,6 +134,7 @@
       mod.exportar('tabla', 1, 0);
       mod.exportar('cvt', 0, ayu.cvt); mod.exportar('psqL', 0, ayu.psqL); mod.exportar('psqSt', 0, ayu.psqSt);
       mod.exportar('recip', 0, ayu.recip); mod.exportar('rsqrte', 0, ayu.rsqrte);
+      if (hw) { mod.exportar('hwL', 0, ayu.hwL); mod.exportar('hwE', 0, ayu.hwE); }
       mod.datos.push({ offset: M.ESTADO + M.TABLAS, bytes: tablasEstimacion() });
     }
     mod.elementos.push({ offset: slotBase, funcs: unidades.map((u) => indice.get(u.inicio)) });
@@ -243,6 +251,94 @@
     const mod = new Modulo();
     mod.importarMemoria('env', 'mem', tr.paginas);
     mod.importarTabla('env', 'tabla', tr.nTabla);
+    const { imp, ayu } = importsAparte(mod);
+    const tipoFunc = mod.tipo([], ['i32']);
+    const idx = mod.reservar([], ['i32']);
+    // Sin llamadas de cola (v0.81.7): desde una continuación, todo destino está en otro módulo y se
+    // llega por la tabla compartida. Un return_call_indirect a la función de otra instancia cierra
+    // Safari en el iPhone (también le pasó a la PS2 con la tabla común de los lotes, v0.67.0); con
+    // call_indirect y return, la continuación deja un marco más mientras dura la llamada.
+    const ctx = Object.assign({}, tr.base, { colas: false, colasTabla: false, imp, ayu, tipoFunc, indice: new Map(),
+      estad: { funciones: 1, estructuradas: 0, bucle: 0, bloques: 0, instrucciones: 0, noSoportadas: 0 } });
+    const { locales, codigo } = emitirFuncion(ctx, pf);
+    mod.definir(idx, comprimirLocales(locales), codigo);
+    mod.exportar('f', 0, idx);
+    return { bytes: mod.binario(), inicio: A, de: F.inicio, bloques: bloques.length, ms: ahora() - t0 };
+  }
+
+  // Reanudación (v0.81.13): la función entera, con una entrada en cada bloque, en un módulo aparte.
+  // Los bloques se cortan detrás de cada llamada (la vuelta) y en A. Cada entrada es una función
+  // pequeña sin parámetros que llama a la de la función con el número de bloque y su dirección; así
+  // la primera pausa a mitad de F la traduce una vez y las siguientes, en otros puntos, ya la
+  // encuentran en el mapa (antes, una continuación por punto: unas 4 por función en la carrera de
+  // F-Zero GX, con el juego parado mientras se generaban). Devuelve null si F ya tiene la suya (A no
+  // es una de sus entradas: continuación de siempre), si A es su inicio o si es demasiado grande.
+  function reanudacion(tr, A) {
+    A >>>= 0;
+    const an = tr.base.an;
+    const hit = an.funcionDe(A);
+    if (!hit) return null;
+    const F = hit.fn;
+    if (F.inicio === A) return null;
+    const hechas = tr.reanudadas || (tr.reanudadas = new Set());
+    if (hechas.has(F.inicio)) return null;
+    const t0 = ahora();
+    const cortes = new Set([A]);
+    let tam = 0;
+    for (const b of F.bloques) {
+      tam += b.instrs.length;
+      for (let i = 0; i < b.instrs.length - 1; i++) {
+        const cl = claseFlujo(b.instrs[i]);
+        if (cl === 'llamada' || cl === 'condll' || cl === 'ctrll' || cl === 'retll') cortes.add((b.instrs[i].pc + 4) >>> 0);
+      }
+    }
+    if (tam > (tr.base.maxContinuacion || 30000)) return null;
+    hechas.add(F.inicio);
+    const bloques = [];
+    for (const b of F.bloques) {
+      let ini = 0;
+      for (let i = 1; i < b.instrs.length; i++) {
+        const pc = (b.inicio + 4 * i) >>> 0;
+        if (!cortes.has(pc)) continue;
+        const instrs = b.instrs.slice(ini, i);
+        bloques.push({ inicio: (b.inicio + 4 * ini) >>> 0, fin: pc, instrs, term: { tipo: 'salto', destino: pc }, sucs: [pc], cuenta: instrs.length });
+        ini = i;
+      }
+      if (ini === 0) { bloques.push(b); continue; }
+      const instrs = b.instrs.slice(ini);
+      bloques.push({ inicio: (b.inicio + 4 * ini) >>> 0, fin: b.fin, instrs, term: b.term, sucs: b.sucs,
+        cuenta: instrs.length - (b.term.tipo === 'parar' ? 1 : 0) });
+    }
+    bloques.sort((x, y) => x.inicio - y.inicio);
+    if (!bloques.some((b) => b.inicio === A)) return null;
+    const pf = { inicio: F.inicio, bloques, porDir: new Map(bloques.map((b, i) => [b.inicio, i])), entradas: true,
+      usados: F.usados, wPropio: F.wPropio, rPropio: F.rPropio, fprf: F.fprf, conservaLR: false, hojaCorta: false };
+    const mod = new Modulo();
+    mod.importarMemoria('env', 'mem', tr.paginas);
+    mod.importarTabla('env', 'tabla', tr.nTabla);
+    const { imp, ayu } = importsAparte(mod);
+    const tipoFunc = mod.tipo([], ['i32']);
+    const idx = mod.reservar(['i32', 'i32'], ['i32']);
+    const ctx = Object.assign({}, tr.base, { colas: false, colasTabla: false, imp, ayu, tipoFunc, indice: new Map(),
+      estad: { funciones: 1, estructuradas: 0, bucle: 0, bloques: 0, instrucciones: 0, noSoportadas: 0 } });
+    const { locales, codigo } = emitirFuncion(ctx, pf);
+    mod.definir(idx, comprimirLocales(locales), codigo);
+    // una entrada por bloque, menos el inicio de F (ese es de la traducción principal)
+    const entradas = [];
+    const cw = new Codigo(16);
+    bloques.forEach((b, k) => {
+      if (b.inicio === F.inicio) return;
+      const w = mod.reservar([], ['i32']);
+      cw.n = 0; cw.i32(k); cw.i32(b.inicio | 0); cw.llamar(idx); cw.fin();
+      mod.definir(w, [], trozo(cw.b.slice(0, cw.n)));
+      mod.exportar('e' + entradas.length, 0, w);
+      entradas.push(b.inicio);
+    });
+    return { bytes: mod.binario(), inicio: A, de: F.inicio, entradas, bloques: bloques.length, ms: ahora() - t0 };
+  }
+
+  // Las importaciones de un módulo aparte (continuaciones y reanudaciones)
+  function importsAparte(mod) {
     const imp = {
       fmaD: mod.importarFunc('env', 'fmaD', ['f64', 'f64', 'f64'], ['f64']),
       fmaS: mod.importarFunc('env', 'fmaS', ['f64', 'f64', 'f64'], ['f64']),
@@ -257,18 +353,7 @@
       recip: mod.importarFunc('env', 'recip', ['f64'], ['f64']),
       rsqrte: mod.importarFunc('env', 'rsqrte', ['f64'], ['f64']),
     };
-    const tipoFunc = mod.tipo([], ['i32']);
-    const idx = mod.reservar([], ['i32']);
-    // Sin llamadas de cola (v0.81.7): desde una continuación, todo destino está en otro módulo y se
-    // llega por la tabla compartida. Un return_call_indirect a la función de otra instancia cierra
-    // Safari en el iPhone (también le pasó a la PS2 con la tabla común de los lotes, v0.67.0); con
-    // call_indirect y return, la continuación deja un marco más mientras dura la llamada.
-    const ctx = Object.assign({}, tr.base, { colas: false, colasTabla: false, imp, ayu, tipoFunc, indice: new Map(),
-      estad: { funciones: 1, estructuradas: 0, bucle: 0, bloques: 0, instrucciones: 0, noSoportadas: 0 } });
-    const { locales, codigo } = emitirFuncion(ctx, pf);
-    mod.definir(idx, comprimirLocales(locales), codigo);
-    mod.exportar('f', 0, idx);
-    return { bytes: mod.binario(), inicio: A, de: F.inicio, bloques: bloques.length, ms: ahora() - t0 };
+    return { imp, ayu };
   }
 
   function trozo(b) { return { n: b.length, vista: () => b }; }
@@ -287,6 +372,9 @@
     const c = ctx.buf || (ctx.buf = new Codigo(1 << 16)); c.n = 0;
     const em = new Emisor(ctx, c);
     em.fprf = !!fn.fprf;
+    // Reanudación: parámetros 0 (el bloque de entrada) y 1 (su dirección)
+    if (fn.entradas) em.nParams = 2;
+    const pcEntrada = () => { if (fn.entradas) c.get(1); else c.i32(fn.inicio | 0); };
     const usados = [...fn.usados].sort((a, b) => a - b);
     const wPropio = [...fn.wPropio].sort((a, b) => a - b);
     if (ctx.modo === 'locales') for (const s of usados) em.loc[s] = em.nuevoLocal(tipoRanura(s));
@@ -294,12 +382,13 @@
     // prólogo
     for (const s of usados) em.cargarRanura(s);
     c.i32(0); c.mem(O.i32_load, 2, M.ESTADO + M.DC); c.set(dc);
+    if (fn.entradas) { c.get(0); c.set(L); }
     // Con Dolphin, una función con coma flotante y MSR[FP] a 0 la empieza Dolphin, que lanza la
     // excepción de FPU no disponible (el sistema guarda y cambia la FPU de cada hilo así).
     if (ctx.dolphin && usados.some((s) => s >= S.F0 && s < S.CR)) {
       c.i32(0); c.mem(O.i32_load, 2, M.ESTADO + M.MSR); c.i32(0x2000); c.op(O.i32_and); c.op(O.i32_eqz); c.si();
-      c.i32(0); c.i32(2); c.mem(O.i32_store, 2, M.ESTADO + M.ERR); c.i32(0); c.i32(fn.inicio | 0); c.mem(O.i32_store, 2, M.ESTADO + M.PC);
-      c.i32(fn.inicio | 0); c.op(O.return);
+      c.i32(0); c.i32(2); c.mem(O.i32_store, 2, M.ESTADO + M.ERR); c.i32(0); pcEntrada(); c.mem(O.i32_store, 2, M.ESTADO + M.PC);
+      pcEntrada(); c.op(O.return);
       c.fin();
     }
     // Pausa en la entrada (y en las cabeceras de bucle con 'bucles'), también en las hojas: quien
@@ -329,8 +418,8 @@
     // instrucciones y la pausa o el tiempo los atiende la siguiente comprobación de quien la llamó
     // (su cabecera de bucle, la entrada de otra función o la vuelta al despachador).
     if (!(pausaBucles && fn.hojaCorta)) comprobarTiempo(c, ctx, dc, pausa && (() => {
-      c.i32(0); c.i32(4); c.mem(O.i32_store, 2, M.ESTADO + M.ERR); c.i32(0); c.i32(fn.inicio | 0); c.mem(O.i32_store, 2, M.ESTADO + M.PC);
-      c.i32(fn.inicio | 0); c.op(O.return); }));
+      c.i32(0); c.i32(4); c.mem(O.i32_store, 2, M.ESTADO + M.ERR); c.i32(0); pcEntrada(); c.mem(O.i32_store, 2, M.ESTADO + M.PC);
+      pcEntrada(); c.op(O.return); }));
 
     const etiquetas = [];   // pila de etiquetas: objetos (o null para bloques internos)
     const prof = (et) => { const i = etiquetas.lastIndexOf(et); if (i < 0) throw new Error('etiqueta'); return etiquetas.length - 1 - i; };
@@ -489,7 +578,7 @@
 
     ctx.estad.bloques += fn.bloques.length;
     let hecho = false;
-    if (ctx.flujo === 'estructurado') hecho = estructurado(fn, { c, abrir, cerrar, prof, etiquetas, cuerpoBloque, terminal, irFuera, comprobarTiempo: comprobar });
+    if (ctx.flujo === 'estructurado' && !fn.entradas) hecho = estructurado(fn, { c, abrir, cerrar, prof, etiquetas, cuerpoBloque, terminal, irFuera, comprobarTiempo: comprobar });
     if (hecho) ctx.estad.estructuradas++;
     else { ctx.estad.bucle++; conBucle(fn, { c, abrir, cerrar, prof, etiquetas, cuerpoBloque, terminal, irFuera, L, comprobarTiempo: comprobar }); }
     c.op(O.unreachable);
@@ -714,7 +803,7 @@
   }
 
   // ------------------------------------------------------------------ ayudas del módulo
-  function ayudas(mod, ayu, imp, mmio) {
+  function ayudas(mod, ayu, imp, mmio, real) {
     const { M } = G.gen;
     // cvt(bits i64, ftz i32) -> i32: doble a simple como stfs (trunca) o psq_st float (ftz)
     {
@@ -738,6 +827,65 @@
     }
     const bs32 = (c, t) => { c.tee(t); c.i32(8); c.op(O.i32_rotl); c.i32(0x00FF00FF); c.op(O.i32_and); c.get(t); c.i32(8); c.op(O.i32_rotr); c.i32(0xFF00FF00 | 0); c.op(O.i32_and); c.op(O.i32_or); };
     const bs16 = (c, t) => { c.tee(t); c.i32(0xFF); c.op(O.i32_and); c.i32(8); c.op(O.i32_shl); c.get(t); c.i32(8); c.op(O.i32_shr_u); c.op(O.i32_or); };
+    // hwL(ea, bytes) -> valor y hwE(ea, valor, bytes) (v0.81.13): la caché bloqueada y la tubería de órdenes como
+    // las hace Dolphin (MMU::ReadFromHardware y WriteToHardware, GPFifoManager::Write); lo demás, a Dolphin
+    if (ayu.hwL !== undefined) {
+      const L1 = M.L1 >>> 0, L1T = M.L1TAM >>> 0, FP = M.FIFO_PTR >>> 0, FB = M.FIFO_BASE >>> 0;
+      const enL1 = (c, EA, D) => { c.get(EA); c.i32(0xE0000000 | 0); c.op(O.i32_sub); c.tee(D); c.i32(L1T | 0); c.op(O.i32_lt_u); };
+      {
+        const c = new Codigo();
+        const EA = 0, B = 1, D = 2, T = 3;
+        if (L1T) {
+          enL1(c, EA, D);
+          c.si();
+          c.get(B); c.i32(4); c.op(O.i32_eq); c.si(); c.get(D); c.mem(O.i32_load, 0, L1); bs32(c, T); c.op(O.return); c.fin();
+          c.get(B); c.i32(2); c.op(O.i32_eq); c.si(); c.get(D); c.mem(O.i32_load16_u, 0, L1); bs16(c, T); c.op(O.return); c.fin();
+          c.get(D); c.mem(O.i32_load8_u, 0, L1); c.op(O.return);
+          c.fin();
+        }
+        c.get(EA); c.get(B); c.llamar(real.mmioL);
+        c.fin();
+        mod.definir(ayu.hwL, [[2, 'i32']], c);
+      }
+      {
+        const c = new Codigo();
+        const EA = 0, V = 1, B = 2, P = 3, T = 4, D = 5;
+        if (FP) {
+          // la tubería: los bytes en orden de la consola donde dice gather_pipe_ptr, que avanza; con 32 o más, Dolphin
+          c.get(EA); c.i32(0xFFFFF000 | 0); c.op(O.i32_and); c.i32(0xCC008000 | 0); c.op(O.i32_eq);
+          c.get(B); c.i32(4); c.op(O.i32_le_u); c.op(O.i32_and);
+          c.si();
+          c.i32(0); c.mem(O.i32_load, 2, FP); c.set(P);
+          c.get(B); c.i32(4); c.op(O.i32_eq);
+          c.si(); c.get(P); c.get(V); bs32(c, T); c.mem(O.i32_store, 0, 0);
+          c.sino();
+          c.get(B); c.i32(2); c.op(O.i32_eq);
+          c.si(); c.get(P); c.get(V); c.i32(0xFFFF); c.op(O.i32_and); bs16(c, T); c.mem(O.i32_store16, 0, 0);
+          c.sino(); c.get(P); c.get(V); c.mem(O.i32_store8, 0, 0);
+          c.fin();
+          c.fin();
+          c.i32(0); c.get(P); c.get(B); c.op(O.i32_add); c.tee(P); c.mem(O.i32_store, 2, FP);
+          c.get(P); c.i32(FB | 0); c.op(O.i32_sub); c.i32(32); c.op(O.i32_ge_u); c.si(); c.llamar(real.fifo); c.fin();
+          c.op(O.return);
+          c.fin();
+        }
+        if (L1T) {
+          enL1(c, EA, D);
+          c.si();
+          c.get(B); c.i32(4); c.op(O.i32_eq); c.si(); c.get(D); c.get(V); bs32(c, T); c.mem(O.i32_store, 0, L1); c.op(O.return); c.fin();
+          c.get(B); c.i32(2); c.op(O.i32_eq); c.si(); c.get(D); c.get(V); c.i32(0xFFFF); c.op(O.i32_and); bs16(c, T); c.mem(O.i32_store16, 0, L1); c.op(O.return); c.fin();
+          c.get(B); c.i32(1); c.op(O.i32_eq); c.si(); c.get(D); c.get(V); c.mem(O.i32_store8, 0, L1); c.op(O.return); c.fin();
+          // dcbz (32 bytes, alineados)
+          c.get(B); c.i32(32); c.op(O.i32_eq); c.si();
+          for (let k = 0; k < 32; k += 8) { c.get(D); c.i64(0); c.mem(O.i64_store, 0, L1 + k); }
+          c.op(O.return); c.fin();
+          c.fin();
+        }
+        c.get(EA); c.get(V); c.get(B); c.llamar(real.mmioE);
+        c.fin();
+        mod.definir(ayu.hwE, [[3, 'i32']], c);
+      }
+    }
     // psqL(ea, gqr, w) -> (ps0, ps1)
     {
       const c = new Codigo();
@@ -954,5 +1102,5 @@
     mod.definir(idx, [[3, 'i32']], c);
   }
 
-  G.traductor = { traducir, continuacion, ponerEnMapa, leerMapa, MAPA_BASE, MAPA_TAM };
+  G.traductor = { traducir, continuacion, reanudacion, ponerEnMapa, leerMapa, MAPA_BASE, MAPA_TAM };
 })(globalThis.GC || (globalThis.GC = {}));

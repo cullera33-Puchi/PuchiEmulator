@@ -42,6 +42,8 @@ export interface ModuloConTraductor {
   _gc_tr_spr(): number
   _gc_tr_excepciones(): number
   _gc_tr_funciones(salida: number): void
+  /** v0.81.13: la tubería de órdenes y la caché bloqueada para el código traducido */
+  _gc_tr_hardware?(salida: number): void
   _gc_tr_activar(funcion: number): void
   _gc_tr_medida(cual: number): number
   /** v0.81.12; los núcleos de antes no la tienen */
@@ -71,12 +73,19 @@ export interface ImagenPpc {
 interface ContinuacionTr {
   bytes: Uint8Array
 }
+interface ReanudacionTr {
+  bytes: Uint8Array
+  /** La dirección de cada entrada (exportada como e0, e1...) */
+  entradas: number[]
+}
 export interface Traductor {
-  gen: { M: Record<string, number>; ponerBases(b: { ram: number; estado: number; mapa: number; spr: number; exc: number }): void }
+  gen: { M: Record<string, number>; ponerBases(b: { ram: number; estado: number; mapa: number; spr: number; exc: number; l1?: number; l1tam?: number; fifoPtr?: number; fifoBase?: number }): void }
   entorno: { imagen(dol: Uint8Array): ImagenPpc }
   traductor: {
     traducir(img: ImagenPpc, opciones: Record<string, unknown>): Traduccion
     continuacion(tr: Traduccion, pc: number): ContinuacionTr | null
+    /** La función entera con una entrada por bloque (v0.81.13); null si no toca */
+    reanudacion?(tr: Traduccion, pc: number): ReanudacionTr | null
   }
   ayudasWasm: Uint8Array
 }
@@ -138,7 +147,7 @@ export function dolEnRam(m: Pick<ModuloConTraductor, 'HEAPU8' | '_gc_dol_tam' | 
  * Traduce el DOL del disco y lo activa en Dolphin. Después del primer campo (la RAM ya existe y el DOL ya
  * está cargado). Devuelve lo que ha hecho o un error (el juego sigue con el intérprete de Dolphin).
  */
-export function activarTraductor(m: ModuloConTraductor, GC: Traductor): InfoTraductor {
+export function activarTraductor(m: ModuloConTraductor, GC: Traductor, opciones: { hw?: boolean; reanudar?: boolean } = {}): InfoTraductor {
   const n = m._gc_dol_tam()
   if (n < 0x100) throw new Error('el disco no tiene ejecutable que traducir')
   const p = m._gc_dol() >>> 0
@@ -157,7 +166,20 @@ export function activarTraductor(m: ModuloConTraductor, GC: Traductor): InfoTrad
   const mapa = m._gc_tr_mapa() >>> 0
   const ram = m._gc_tr_ram() >>> 0
   if (!ram) throw new Error('la consola no ha arrancado')
-  GC.gen.ponerBases({ ram, estado: bloque, mapa, spr: m._gc_tr_spr() >>> 0, exc: m._gc_tr_excepciones() >>> 0 })
+  // La caché bloqueada y la tubería de órdenes, directas (v0.81.13; sin la función, un núcleo de antes: por Dolphin)
+  const hw = { l1: 0, l1tam: 0, fifoPtr: 0, fifoBase: 0, fifoFn: 0 }
+  if (m._gc_tr_hardware && opciones.hw !== false) {
+    const p = m._malloc(20)
+    if (p) {
+      m._gc_tr_hardware(p)
+      const v = m.HEAPU32.subarray(p >>> 2, (p >>> 2) + 5)
+      Object.assign(hw, { fifoPtr: v[0], fifoBase: v[1], fifoFn: v[2], l1: v[3], l1tam: v[4] })
+      m._free(p)
+      if (!hw.fifoPtr || !hw.fifoBase || !hw.fifoFn) Object.assign(hw, { fifoPtr: 0, fifoBase: 0, fifoFn: 0 })
+      if (!hw.l1) hw.l1tam = 0
+    }
+  }
+  GC.gen.ponerBases({ ram, estado: bloque, mapa, spr: m._gc_tr_spr() >>> 0, exc: m._gc_tr_excepciones() >>> 0, l1: hw.l1, l1tam: hw.l1tam, fifoPtr: hw.fifoPtr, fifoBase: hw.fifoBase })
   const B = GC.gen.M
   const t0 = performance.now()
   const tr = GC.traductor.traducir(img, { dolphin: true })
@@ -192,6 +214,7 @@ export function activarTraductor(m: ModuloConTraductor, GC: Traductor): InfoTrad
     mmioL,
     mmioE,
   }
+  if (hw.fifoPtr) env.fifo = m.wasmTable.get(hw.fifoFn) as WebAssembly.ExportValue
   const inst = new WebAssembly.Instance(modulo, { env })
   const x = inst.exports as Record<string, WebAssembly.ExportValue>
   const tabla = x.tabla as WebAssembly.Table
@@ -199,12 +222,13 @@ export function activarTraductor(m: ModuloConTraductor, GC: Traductor): InfoTrad
   tr.mapa = []
   const estado: EstadoTr = {
     GC,
-    envModulo: { ...env, tabla, cvt: x.cvt, psqL: x.psqL, psqSt: x.psqSt, recip: x.recip, rsqrte: x.rsqrte },
+    // Los módulos y las continuaciones llaman al hardware por las ayudas del principal, si las tiene (v0.81.13)
+    envModulo: { ...env, tabla, cvt: x.cvt, psqL: x.psqL, psqSt: x.psqSt, recip: x.recip, rsqrte: x.rsqrte, mmioL: x.hwL ?? mmioL, mmioE: x.hwE ?? mmioE },
     tabla,
     dol: { tr, textos: img.textos },
     modulos: [],
     pendientes: new Map(),
-    medidas: { traducidos: 0, quitados: 0, msTraducir: 0, kbModulo: 0, funciones: 0, fallidos: 0, msContinuaciones: 0, maxContinuacion: 0 },
+    medidas: { traducidos: 0, quitados: 0, msTraducir: 0, kbModulo: 0, funciones: 0, fallidos: 0, msContinuaciones: 0, maxContinuacion: 0, msContBuscar: 0, msContGenerar: 0, msContCompilar: 0, reanudaciones: 0, entradasReanudacion: 0 },
   }
   m.puchiTraductor = {
     estado,
@@ -226,10 +250,35 @@ export function activarTraductor(m: ModuloConTraductor, GC: Traductor): InfoTrad
     // la región de un módulo en cuanto el juego invalida su código, antes de que lo vea la revisión)
     const vigentes = estado.modulos.filter((x) => x.textos.every((t) => m._gc_tr_region(t.dir, t.tam, 2) === 1))
     for (const t of [estado.dol.tr, ...vigentes.map((x) => x.tr)]) {
-      if (!t.base.an.funcionDe(pc)) continue
+      const ta = performance.now()
+      if (!t.base.an.funcionDe(pc)) {
+        estado.medidas.msContBuscar += performance.now() - ta
+        continue
+      }
+      const tb = performance.now()
+      estado.medidas.msContBuscar += tb - ta
+      // Primero, la función entera con todas sus entradas (v0.81.13): las pausas siguientes en otros
+      // puntos de la misma función ya no paran el juego
+      const r = opciones.reanudar !== false && GC.traductor.reanudacion ? GC.traductor.reanudacion(t, pc) : null
+      if (r) {
+        const tr2 = performance.now()
+        estado.medidas.msContGenerar += tr2 - tb
+        const ir = new WebAssembly.Instance(new WebAssembly.Module(r.bytes as BufferSource), { env: estado.envModulo })
+        estado.medidas.msContCompilar += performance.now() - tr2
+        const base = tabla.grow(r.entradas.length)
+        r.entradas.forEach((_, i) => tabla.set(base + i, ir.exports['e' + i] as unknown as (...a: unknown[]) => unknown))
+        // sin pisar lo que ya está en el mapa (la entrada de otra función que empieza ahí)
+        ponerEnMapa(m, r.entradas.map((dir, i) => [dir, base + i] as [number, number]), true)
+        estado.medidas.reanudaciones++
+        estado.medidas.entradasReanudacion += r.entradas.length
+        return 1
+      }
       const k = GC.traductor.continuacion(t, pc)
+      const tc = performance.now()
+      estado.medidas.msContGenerar += tc - tb
       if (!k) return 0
       const i2 = new WebAssembly.Instance(new WebAssembly.Module(k.bytes as BufferSource), { env: estado.envModulo })
+      estado.medidas.msContCompilar += performance.now() - tc
       const slot = tabla.grow(1)
       tabla.set(slot, i2.exports.f as unknown as (...a: unknown[]) => unknown)
       ponerEnMapa(m, [[pc, slot]])
@@ -271,6 +320,13 @@ export interface EstadoTr {
     /** Tiempo de las continuaciones, en total y la más larga desde la última lectura (v0.81.12) */
     msContinuaciones: number
     maxContinuacion: number
+    /** Sus partes (v0.81.13): buscar la función, generar el código y compilarlo */
+    msContBuscar: number
+    msContGenerar: number
+    msContCompilar: number
+    /** Funciones traducidas enteras con todas sus entradas, y cuántas entradas (v0.81.13) */
+    reanudaciones: number
+    entradasReanudacion: number
   }
 }
 
@@ -357,7 +413,7 @@ function sumaTexto(m: Pick<ModuloConTraductor, 'HEAPU8' | '_gc_tr_ram'>, textos:
 }
 
 /** Escribe las casillas de la tabla en el mapa de dos niveles de Dolphin */
-export function ponerEnMapa(m: Pick<ModuloConTraductor, 'HEAPU32' | '_gc_tr_pagina'>, pares: [number, number][]): void {
+export function ponerEnMapa(m: Pick<ModuloConTraductor, 'HEAPU32' | '_gc_tr_pagina'>, pares: [number, number][], sinPisar = false): void {
   // Primero las páginas (reservarlas puede ampliar la memoria y cambiar HEAPU32), después las casillas
   const paginas = new Map<number, number>()
   for (const [pc] of pares) {
@@ -367,7 +423,9 @@ export function ponerEnMapa(m: Pick<ModuloConTraductor, 'HEAPU32' | '_gc_tr_pagi
   const h = m.HEAPU32
   for (const [pc, casilla] of pares) {
     const p = paginas.get((pc >>> 0) >>> 12)
-    if (p) h[(p + ((pc >>> 0) & 0xffc)) >>> 2] = casilla >>> 0
+    if (!p) continue
+    const i = (p + ((pc >>> 0) & 0xffc)) >>> 2
+    if (!sinPisar || h[i] === 0) h[i] = casilla >>> 0
   }
 }
 
@@ -515,7 +573,11 @@ export function funcionesDeFuera(
 }
 
 /** Tablas de direcciones más repetidas en Dolphin (v0.81.12): bloques del intérprete, ERR 2 y ERR 3 */
-export const TABLA_CALIENTE = { dolphin: 0, noSoportadas: 1, sinTraducir: 2 } as const
+/** Tablas del núcleo: bloques que hace Dolphin, vueltas por no soportada y sin traducir; desde la v0.81.13, los
+ * accesos al hardware que aún llegan a Dolphin (lecturas y escrituras, uno de cada 16) */
+export const TABLA_CALIENTE = { dolphin: 0, noSoportadas: 1, sinTraducir: 2, hwLecturas: 3, hwEscrituras: 4 } as const
+/** Los accesos al hardware se cuentan uno de cada 16 */
+export const MUESTREO_HW = 16
 
 /**
  * Las `max` direcciones más repetidas de una tabla desde la lectura anterior (la tabla se vacía al leerla):

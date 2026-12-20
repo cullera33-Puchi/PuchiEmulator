@@ -1137,7 +1137,7 @@ index 2054441..26a1b10 100644
  
 diff --git a/Source/Core/Core/Puchi.cpp b/Source/Core/Core/Puchi.cpp
 new file mode 100644
-index 0000000..5b72a6a
+index 0000000..41085ca
 --- /dev/null
 +++ b/Source/Core/Core/Puchi.cpp
 @@ -0,0 +1,436 @@
@@ -1385,7 +1385,7 @@ index 0000000..5b72a6a
 +  u64 ciclos;
 +};
 +constexpr u32 N_CALIENTES = 4096;
-+Caliente s_calientes[3][N_CALIENTES];
++Caliente s_calientes[5][N_CALIENTES];
 +}  // namespace
 +
 +void ContarCaliente(int tabla, u32 pc, s32 ciclos)
@@ -1413,7 +1413,7 @@ index 0000000..5b72a6a
 +
 +int Calientes(int tabla, u32* salida, int max)
 +{
-+  if (tabla < 0 || tabla > 2 || max <= 0)
++  if (tabla < 0 || tabla > 4 || max <= 0)
 +    return 0;
 +  Caliente* t = s_calientes[tabla];
 +  std::vector<Caliente> v;

@@ -21,6 +21,10 @@
     // Direcciones que no son RAM: alguno de estos bits puesto (0xCC000000 registros del hardware,
     // 0xE0000000 caché bloqueada...). Con la opción mmio (por defecto) van por las importaciones
     // mmioL(ea, bytes) -> valor y mmioE(ea, valor, bytes); la RAM (0x8..., 0xC... hasta 32 MB) no.
+    // Caché bloqueada (0xE0000000) y tubería de órdenes (0xCC008000) directas, con Dolphin (v0.81.13): la caché en la
+    // memoria de Dolphin (L1, L1TAM bytes) y el puntero de la tubería (FIFO_PTR, la dirección de gather_pipe_ptr, y
+    // FIFO_BASE, su base). A 0, todo eso va por mmioL y mmioE
+    L1: 0, L1TAM: 0, FIFO_PTR: 0, FIFO_BASE: 0,
     MMIO: 0x3E000000,
     // Base de la RAM en la memoria de WebAssembly (0 en las pruebas; en Dolphin, donde tiene su RAM)
     RAM: 0,
@@ -28,7 +32,7 @@
     EXC: 0,    // con Dolphin: sus excepciones pendientes (ppc_state.Exceptions)
   };
   // Bases para Dolphin: la RAM, el bloque de estado y el mapa viven en la memoria de Dolphin.
-  function ponerBases(b) { if (b.ram !== undefined) M.RAM = b.ram >>> 0; if (b.estado !== undefined) M.ESTADO = b.estado >>> 0; if (b.mapa !== undefined) M.MAPA = b.mapa >>> 0; if (b.spr !== undefined) M.SPRD = b.spr >>> 0; if (b.exc !== undefined) M.EXC = b.exc >>> 0; }
+  function ponerBases(b) { if (b.ram !== undefined) M.RAM = b.ram >>> 0; if (b.estado !== undefined) M.ESTADO = b.estado >>> 0; if (b.mapa !== undefined) M.MAPA = b.mapa >>> 0; if (b.spr !== undefined) M.SPRD = b.spr >>> 0; if (b.exc !== undefined) M.EXC = b.exc >>> 0; if (b.l1 !== undefined) M.L1 = b.l1 >>> 0; if (b.l1tam !== undefined) M.L1TAM = b.l1tam >>> 0; if (b.fifoPtr !== undefined) M.FIFO_PTR = b.fifoPtr >>> 0; if (b.fifoBase !== undefined) M.FIFO_BASE = b.fifoBase >>> 0; }
   // Con Dolphin, las SPR se leen y escriben en su propio vector (M.SPRD, sin copiarlas en cada
   // entrada). Se leen todas menos las que Dolphin calcula al leerlas (DEC, tiempo, WPAR, UPMC e
   // IABR) y se escriben solo las que no tienen efectos: DSISR, DAR, SRR0 y 1, SPRG0 a 3 y GQR0 a 7.
@@ -394,7 +398,17 @@
       const c = this.c, tb = this.t('f64'), tv = this.t('i32');
       this.R(S.F0 + b); c.set(tb);
       c.i32(0x80000000 | 0);
-      c.get(tb); if (!truncar) c.op(O.f64_nearest); c.u8(0xFC); c.u32(2);   // i32.trunc_sat_f64_s
+      c.get(tb);
+      if (!truncar) {
+        // fctiw redondea según FPSCR[RN], como ConvertToInteger de Dolphin: 0 al más cercano (pares),
+        // 1 hacia cero, 2 hacia +inf y 3 hacia -inf (floor de F-Zero GX con mtfsb1 30 y 31)
+        const rn = this.t('i32');
+        this.memI32(M.FPSCR); c.i32(3); c.op(O.i32_and); c.set(rn);
+        c.op(O.f64_floor); c.get(tb); c.op(O.f64_ceil); c.get(rn); c.i32(1); c.op(O.i32_and); c.op(O.select);
+        c.get(tb); c.op(O.f64_trunc); c.get(tb); c.op(O.f64_nearest); c.get(rn); c.i32(1); c.op(O.i32_and); c.op(O.select);
+        c.get(rn); c.i32(2); c.op(O.i32_and); c.op(O.select);
+      }
+      c.u8(0xFC); c.u32(2);   // i32.trunc_sat_f64_s
       c.get(tb); c.get(tb); c.op(O.f64_ne); c.op(O.select); c.set(tv);
       this.W(S.F0 + d, () => {
         // palabra alta: 0xFFF80001 si el resultado es 0 y b es negativo (o -0)
@@ -874,6 +888,19 @@
             c.i32(m); c.op(O.i32_or);
             // un bit de excepción que no estaba puesto pone también FX (SetFPException)
             if (m & FPSCR_ANY_X) { c.i32(0); c.i32(FPSCR_FX); this.memI32(M.FPSCR); c.i32(m); c.op(O.i32_and); c.op(O.select); c.op(O.i32_or); }
+          });
+          return true;
+        }
+        case 'mffs':   // como Interpreter::mffsx de Dolphin: solo PS0
+          this.W(S.F0 + rd, () => { this.memI32(M.FPSCR); c.op(O.i64_extend_i32_u); c.i64(0xFFF8000000000000n); c.op(O.i64_or); c.op(O.f64_reinterpret_i64); });
+          return true;
+        case 'mtfsf': {   // como Interpreter::mtfsfx de Dolphin
+          let m = 0;
+          for (let i = 0; i < 8; i++) if (d.fm & (1 << i)) m |= 0xF << (i * 4);
+          m |= 0;
+          this.cambiarFpscr(() => {
+            this.memI32(M.FPSCR); c.i32(~m); c.op(O.i32_and);
+            this.R(S.F0 + rb); c.op(O.i64_reinterpret_f64); c.op(O.i32_wrap_i64); c.i32(m); c.op(O.i32_and); c.op(O.i32_or);
           });
           return true;
         }

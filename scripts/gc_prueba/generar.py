@@ -61,9 +61,11 @@ PROGRAMAS = {
 }
 
 # Programas que solo se construyen si se piden con --solo (no van en la página de prueba ni en
-# sus medidas): clases de coma flotante para comprobar FPRF y mcrfs contra Dolphin (v0.81.2).
+# sus medidas): clases de coma flotante para comprobar FPRF y mcrfs contra Dolphin (v0.81.2) y
+# redondeo de fctiw con FPSCR[RN], mffs y mtfsf (v0.81.13).
 EXTRA = {
     'clases':      ('clases.s',      50_000,    20),
+    'redondeo':    ('redondeo.s',    20_000,    20),
 }
 
 GUION_ENLACE = """

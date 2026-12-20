@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.81.13",
+    "fecha": "20/12/2026",
+    "cambios": [
+      "GameCube: el código traducido de F-Zero GX ya no pasa por Dolphin para mandar las órdenes de dibujo ni para usar la caché rápida de la consola. El procesador hace mucho menos trabajo en la carrera.",
+      "GameCube: el redondeo que usa la física de la carrera ya va en código traducido; antes, esas funciones las hacía enteras Dolphin.",
+      "GameCube: al pausarse a mitad de una función, se traduce entera de una vez. Muchos menos ratos en que el juego parece colgado.",
+      "Tu captura de fotograma sale igual que la referencia de Dolphin: si ves un defecto en el iPhone, mándame una captura de pantalla."
+    ]
+  },
+  {
     "version": "0.81.12",
     "fecha": "20/12/2026",
     "cambios": [
