@@ -18,7 +18,7 @@ import type { NombreNucleo } from '../lib/sistemas'
 import type { FicheroSombreadores, NucleoMotor } from './nucleo'
 import { prepararNucleo } from './nucleo'
 import type { InfoTraductor, ModuloConTraductor, Traductor } from './traductorGc'
-import { activarTraductor, cargarTraductor, dolEnRam, leerMedidasTr, medidaTraductor, revisarModulos } from './traductorGc'
+import { activarTraductor, cargarTraductor, dolEnRam, leerCalientes, leerMedidasTr, medidaTraductor, revisarModulos, TABLA_CALIENTE, textoCalientes } from './traductorGc'
 import type { MensajeRegistro } from './ritmoPropio'
 
 interface SistemaFicheros {
@@ -307,6 +307,8 @@ export class NucleoDolphin implements NucleoMotor {
   readonly nombre: NombreNucleo = 'dolphin'
   /** Con el juego atrasado, un campo por tanda con su imagen (v0.81.10) */
   readonly unoSiAtrasado = true
+  /** Un campo por tanda, recuperando el retraso sin esperar (v0.81.12) */
+  readonly unoConDeuda = true
   readonly lienzoGL: OffscreenCanvas
   private readonly m: ModuloDolphin
   private readonly sonidoPtr: number
@@ -778,6 +780,19 @@ export class NucleoDolphin implements NucleoMotor {
         if (e.medidas.quitados) r.trModulosQuitados = e.medidas.quitados
         if (e.medidas.fallidos) r.trModulosFallidos = e.medidas.fallidos
       }
+      // Lo que cuestan las continuaciones y qué hace aún Dolphin (v0.81.12)
+      if (e && e.medidas.msContinuaciones) {
+        r.trMsContinuaciones = Math.round(e.medidas.msContinuaciones)
+        r.trContinuacionMaxMs = redondeo(e.medidas.maxContinuacion, 1)
+        e.medidas.msContinuaciones = 0
+        e.medidas.maxContinuacion = 0
+      }
+      const dolphin = leerCalientes(this.m, TABLA_CALIENTE.dolphin, 8)
+      if (dolphin.length) r.trDolphinCaliente = textoCalientes(dolphin, true, d[MEDIDA.campos])
+      const err2 = leerCalientes(this.m, TABLA_CALIENTE.noSoportadas, 5)
+      if (err2.length) r.trNoSoportadasCaliente = textoCalientes(err2, false, d[MEDIDA.campos])
+      const err3 = leerCalientes(this.m, TABLA_CALIENTE.sinTraducir, 5)
+      if (err3.length) r.trSinTraducirCaliente = textoCalientes(err3, false, d[MEDIDA.campos])
     }
     this.parones = { sombreadores: 0, disco: 0, otros: 0, msMax: 0 }
     this.msCampos = 0

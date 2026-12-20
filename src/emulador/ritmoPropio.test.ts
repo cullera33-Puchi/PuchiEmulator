@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Motor, PeticionFotogramas, ResultadoFotogramas } from './motor'
-import { horaComun, MAX_IMAGENES_EN_VUELO, MS_SIN_PULSO, RitmoPropio } from './ritmoPropio'
+import { horaComun, MAX_DEUDA, MAX_IMAGENES_EN_VUELO, MS_SIN_PULSO, RitmoPropio } from './ritmoPropio'
 
 /** Motor de mentira: cuenta los fotogramas que le piden y no pinta nada */
 function motorDePrueba() {
@@ -209,7 +209,7 @@ describe('ritmo propio del hilo', () => {
    * esperas de setTimeout, como en el hilo. `ms()` es lo que tarda cada fotograma (Manhunt 2: 23 ms con 20
    * de la consola)
    */
-  function simulacion(ms: () => number, puedeAdelantar: boolean, unoSiAtrasado = puedeAdelantar) {
+  function simulacion(ms: () => number, puedeAdelantar: boolean, unoSiAtrasado = puedeAdelantar, unoConDeuda = false) {
     vi.useRealTimers()
     let reloj = 1000
     let pendiente: { fn: () => void; ms: number } | null = null
@@ -225,6 +225,7 @@ describe('ritmo propio del hilo', () => {
     const motor = {
       puedeAdelantar,
       unoSiAtrasado,
+      unoConDeuda,
       fotogramas(p: PeticionFotogramas): ResultadoFotogramas {
         peticiones.push(p)
         reloj += ms() * p.n
@@ -296,6 +297,76 @@ describe('ritmo propio del hilo', () => {
     const porSegundo = m.fotogramas / (m.ms / 1000)
     expect(porSegundo).toBeGreaterThan(55)
     expect(porSegundo).toBeLessThan(58)
+    r.cerrar()
+  })
+
+  /**
+   * Campos de F-Zero GX en el iPhone (registro de la v0.81.11): de media por debajo del paso (15,7 ms de 16,7),
+   * con campos de unos 20 ms y dos parones de 90 ms por segundo
+   */
+  const camposFZero = () => {
+    const tanda = Array.from({ length: 60 }, (_, i) => (i === 15 || i === 45 ? 90 : i % 7 === 3 ? 20 : 12))
+    let i = 0
+    let actual = tanda[0]
+    // El coste de cada campo se pide dos veces (para el reloj y para la medida): cambia cada dos llamadas
+    let llamadas = 0
+    return () => {
+      if (llamadas++ % 2 === 0) actual = tanda[i++ % tanda.length]
+      return actual
+    }
+  }
+
+  it('GameCube: con el coste medio por debajo del paso y campos lentos sueltos, el retraso se recupera y el juego va a su velocidad, un campo por tanda (v0.81.12)', () => {
+    const { motor, peticiones, avanzar } = simulacion(camposFZero(), false, true, true)
+    const r = new RitmoPropio(motor, 59.94, 48000, () => undefined)
+    r.arrancar(entrada, 1, false)
+    avanzar(2000)
+    r.tomarMedida()
+    const antes = peticiones.length
+    avanzar(10000)
+    const nuevas = peticiones.slice(antes)
+    const m = r.tomarMedida()
+    expect(nuevas.every((p) => p.n === 1 && !p.adelantar)).toBe(true)
+    expect(m.tandas).toBe(m.fotogramas)
+    expect(m.imagenes).toBe(0) // la simulación no pinta; cada tanda pediría su imagen
+    // Cada parón de 90 ms son 5,4 campos, dentro de MAX_DEUDA: se recuperan todos
+    expect(m.perdidos).toBe(0)
+    const porSegundo = m.fotogramas / (m.ms / 1000)
+    expect(porSegundo).toBeGreaterThan(59.5)
+    expect(porSegundo).toBeLessThan(60.4)
+    r.cerrar()
+  })
+
+  it('GameCube: antes, con el retraso tirado en las tandas de uno, el mismo juego iba más lento (v0.81.11)', () => {
+    const { motor, avanzar } = simulacion(camposFZero(), false, true, false)
+    const r = new RitmoPropio(motor, 59.94, 48000, () => undefined)
+    r.arrancar(entrada, 1, false)
+    avanzar(2000)
+    r.tomarMedida()
+    avanzar(10000)
+    const m = r.tomarMedida()
+    // Unos 53 campos por segundo, como en el registro del usuario con la v0.81.11 (52 a 54)
+    expect(m.perdidos).toBeGreaterThan(0)
+    expect(m.fotogramas / (m.ms / 1000)).toBeLessThan(55)
+    r.cerrar()
+  })
+
+  it('GameCube: un parón largo solo hace perder lo que pasa de MAX_DEUDA campos (v0.81.12)', () => {
+    let coste = 14
+    const { motor, avanzar } = simulacion(() => coste, false, true, true)
+    const r = new RitmoPropio(motor, 60, 48000, () => undefined)
+    r.arrancar(entrada, 1, false)
+    avanzar(1000)
+    r.tomarMedida()
+    coste = 150
+    avanzar(1)
+    coste = 14
+    avanzar(3000)
+    const m = r.tomarMedida()
+    // 150 ms son 9 campos: se recuperan MAX_DEUDA y se pierden los otros
+    expect(m.perdidos).toBeGreaterThanOrEqual(9 - MAX_DEUDA - 1)
+    expect(m.perdidos).toBeLessThanOrEqual(9 - MAX_DEUDA + 1)
+    expect(m.deUno).toBeGreaterThan(0)
     r.cerrar()
   })
 

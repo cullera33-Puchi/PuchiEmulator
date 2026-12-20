@@ -238,6 +238,11 @@ export class Motor {
     return this.nucleo.puedeAdelantar === true || this.nucleo.unoSiAtrasado === true
   }
 
+  /** Siempre un fotograma por tanda, recuperando el retraso sin esperar (v0.81.12, GameCube) */
+  get unoConDeuda(): boolean {
+    return this.nucleo.unoConDeuda === true
+  }
+
   get tipoPintor(): TipoPintor {
     return this.nucleo.lienzoGL ? 'webgl' : this.pintor.tipo
   }

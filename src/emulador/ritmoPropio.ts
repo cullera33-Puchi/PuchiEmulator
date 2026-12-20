@@ -107,6 +107,13 @@ const MAX_RECUPERAR = 10
 const MS_ATRASO = 2000
 const ATRASO_VECES = 3
 
+/**
+ * Retraso que se guarda para recuperarlo, en fotogramas, con un núcleo de tandas de uno con deuda (v0.81.12,
+ * GameCube): unos 100 ms. Un parón más largo se salta (el juego va más lento ese rato); lo de dentro se
+ * recupera haciendo los fotogramas seguidos, cada uno con su imagen, mientras el coste medio quepa en el paso
+ */
+export const MAX_DEUDA = 6
+
 /** Un pulso con más retraso que esto (frente al menor visto) es viejo y se descarta (v0.43.0) */
 export const MS_SIN_PULSO = 100
 
@@ -435,9 +442,21 @@ export class RitmoPropio {
       this.medida.relevos++
     }
     let toca = Math.floor(((ahora - this.base) * this.velocidad) / paso) - this.hechos
-    const unoPorTanda = this.unoPorTanda(ahora)
+    // GameCube (v0.81.12): siempre un fotograma por tanda; el retraso se guarda (hasta MAX_DEUDA) y la
+    // siguiente tanda va sin esperar hasta recuperarlo
+    const conDeuda = this.velocidad === 1 && this.motor.unoConDeuda === true
+    const unoPorTanda = conDeuda || this.unoPorTanda(ahora)
     const maximo = unoPorTanda ? 1 : this.maxSeguidos()
-    if (toca > maximo) {
+    let atrasada = false
+    if (conDeuda) {
+      if (toca > MAX_DEUDA) {
+        this.medida.perdidos += toca - MAX_DEUDA
+        this.hechos += toca - MAX_DEUDA
+        toca = MAX_DEUDA
+      }
+      atrasada = toca > 1
+      if (toca > 1) toca = 1
+    } else if (toca > maximo) {
       // El motor no llega: se salta ese tiempo (el juego va más lento) en lugar de ir a trompicones
       this.medida.perdidos += toca - maximo
       if (this.velocidad === 1) this.perdidasRecientes.push(ahora)
@@ -448,7 +467,7 @@ export class RitmoPropio {
       // Lo que haga el reloj tras un pulso puede venir también en el siguiente: se descuenta
       if (this.ultimoPulso > -Infinity) this.hechosReloj += toca
       try {
-        this.hacer(toca, paso, false, unoPorTanda && this.motor.puedeAdelantar, unoPorTanda)
+        this.hacer(toca, paso, false, unoPorTanda && this.motor.puedeAdelantar, conDeuda ? atrasada : unoPorTanda)
       } catch (e) {
         this.activo = false
         this.emitir({ evento: 'fallo', mensaje: (e as Error)?.message ?? String(e) }, [])

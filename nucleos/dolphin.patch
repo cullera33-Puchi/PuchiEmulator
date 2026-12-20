@@ -938,7 +938,7 @@ index e162b6e..9b6e0e5 100644
  #ifdef USE_RETRO_ACHIEVEMENTS
    AchievementManager::GetInstance().FilterApprovedPatches(s_on_frame, sconfig.GetGameID(),
 diff --git a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
-index 5717ba1..1977691 100644
+index 5717ba1..d82ff1d 100644
 --- a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
 +++ b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
 @@ -2,6 +2,7 @@
@@ -963,7 +963,7 @@ index 5717ba1..1977691 100644
    ResetFreeMemoryRanges();
  
    jo.enableBlocklink = false;
-@@ -103,9 +110,27 @@ void CachedInterpreter::Run()
+@@ -103,9 +110,29 @@ void CachedInterpreter::Run()
      // Start new timing slice
      // NOTE: Exceptions may change PC
      core_timing.Advance();
@@ -982,8 +982,10 @@ index 5717ba1..1977691 100644
 +        if (Puchi::Traducido(m_system, m_ppc_state))
 +          continue;
 +        const s32 antes = m_ppc_state.downcount;
++        const u32 pcBloque = m_ppc_state.pc;
 +        ExecuteOneBlock();
 +        Puchi::g_tr_est.ciclosInt += static_cast<u64>(static_cast<s64>(antes) - m_ppc_state.downcount);
++        Puchi::ContarCaliente(0, pcBloque, antes - m_ppc_state.downcount);
 +        Puchi::g_tr_est.bloquesInt++;
 +        continue;
 +      }
@@ -1135,10 +1137,10 @@ index 2054441..26a1b10 100644
  
 diff --git a/Source/Core/Core/Puchi.cpp b/Source/Core/Core/Puchi.cpp
 new file mode 100644
-index 0000000..6f6a836
+index 0000000..5b72a6a
 --- /dev/null
 +++ b/Source/Core/Core/Puchi.cpp
-@@ -0,0 +1,370 @@
+@@ -0,0 +1,436 @@
 +// PuchiEmulator: enganches entre Dolphin y la envoltura de la app (ver Puchi.h).
 +#include "Core/Puchi.h"
 +
@@ -1360,12 +1362,76 @@ index 0000000..6f6a836
 +  }
 +}
 +
++void LimpiarNo(u32 lo, u32 len)
++{
++  PorInstruccion(lo, len, false, [](u32* pg, u32 i) {
++    reinterpret_cast<u8*>(pg + 1024)[i >> 3] &= static_cast<u8>(~(1u << (i & 7)));
++  });
++}
++
 +bool RegionActiva(u32 lo)
 +{
 +  for (const Region& r : s_regiones)
 +    if (r.lo == lo)
 +      return true;
 +  return false;
++}
++
++namespace
++{
++struct Caliente
++{
++  u32 pc, n;
++  u64 ciclos;
++};
++constexpr u32 N_CALIENTES = 4096;
++Caliente s_calientes[3][N_CALIENTES];
++}  // namespace
++
++void ContarCaliente(int tabla, u32 pc, s32 ciclos)
++{
++  Caliente* t = s_calientes[tabla];
++  const u32 h = ((pc >> 2) * 2654435761u) >> 20;
++  for (u32 k = 0; k < 32; k++)
++  {
++    Caliente& c = t[(h + k) & (N_CALIENTES - 1)];
++    if (c.n && c.pc == pc)
++    {
++      c.n++;
++      c.ciclos += static_cast<u64>(ciclos > 0 ? ciclos : 0);
++      return;
++    }
++    if (!c.n)
++    {
++      c.pc = pc;
++      c.n = 1;
++      c.ciclos = static_cast<u64>(ciclos > 0 ? ciclos : 0);
++      return;
++    }
++  }
++}
++
++int Calientes(int tabla, u32* salida, int max)
++{
++  if (tabla < 0 || tabla > 2 || max <= 0)
++    return 0;
++  Caliente* t = s_calientes[tabla];
++  std::vector<Caliente> v;
++  for (u32 i = 0; i < N_CALIENTES; i++)
++    if (t[i].n)
++      v.push_back(t[i]);
++  const auto clave = [tabla](const Caliente& c) { return tabla == 0 ? c.ciclos : static_cast<u64>(c.n); };
++  const size_t k = std::min<size_t>(static_cast<size_t>(max), v.size());
++  std::partial_sort(v.begin(), v.begin() + k, v.end(),
++                    [&](const Caliente& a, const Caliente& b) { return clave(a) > clave(b); });
++  for (size_t i = 0; i < k; i++)
++  {
++    salida[i * 3] = v[i].pc;
++    salida[i * 3 + 1] = v[i].n;
++    salida[i * 3 + 2] = static_cast<u32>(std::min<u64>(v[i].ciclos, 0xFFFFFFFFu));
++  }
++  std::memset(t, 0, sizeof(s_calientes[0]));
++  return static_cast<int>(k);
 +}
 +
 +bool Traducido(Core::System& system, PowerPC::PowerPCState& p)
@@ -1410,9 +1476,11 @@ index 0000000..6f6a836
 +    return false;
 +  case 2:  // instrucción que no hace el código traducido (o la FPU apagada): Dolphin
 +    g_tr_est.noSoportadas++;
++    ContarCaliente(1, r, 0);
 +    return false;
 +  case 3:
 +    g_tr_est.sinTraducir++;
++    ContarCaliente(2, r, 0);
 +    return r != pc;
 +  case 4:
 +    g_tr_est.pausas++;
@@ -1511,10 +1579,10 @@ index 0000000..6f6a836
 +}  // namespace Puchi
 diff --git a/Source/Core/Core/Puchi.h b/Source/Core/Core/Puchi.h
 new file mode 100644
-index 0000000..836edc1
+index 0000000..33372be
 --- /dev/null
 +++ b/Source/Core/Core/Puchi.h
-@@ -0,0 +1,87 @@
+@@ -0,0 +1,96 @@
 +// PuchiEmulator: enganches entre Dolphin y la envoltura de la app (nucleos/gc/main.cpp).
 +// Sin hilos de Emscripten, la consola corre en una fibra: al acabar cada campo de vídeo, la CPU
 +// vuelve al bucle de CPUManager::Run y desde allí cede el control a la app hasta el siguiente.
@@ -1576,6 +1644,9 @@ index 0000000..836edc1
 +// que los toca (el juego ha cargado otro código encima) quita su traducción del mapa.
 +void RegionModulo(u32 lo, u32 len);
 +void QuitarRegion(u32 lo, u32 len);
++// Quita las marcas de «sin traducción» de [lo, lo + len) y deja las casillas (v0.81.12): una función del
++// DOL que solo llama un módulo se traduce con el módulo, y antes Dolphin pudo marcar sus direcciones
++void LimpiarNo(u32 lo, u32 len);
 +bool RegionActiva(u32 lo);
 +extern u8* g_tr_estado;           // bloque de estado del traductor
 +extern u32 (*g_tr_correr)(u32);   // despachador del módulo traducido (en la tabla de Dolphin)
@@ -1586,6 +1657,12 @@ index 0000000..836edc1
 +  u32 invalidadaDir, cambioDir, moduloQuitadoDir;
 +};
 +extern EstadisticasTr g_tr_est;
++// Direcciones más repetidas (v0.81.12), para el registro: 0, bloques que hace el intérprete de Dolphin
++// (con sus ciclos); 1, vueltas del código traducido por una instrucción que no hace (ERR 2); 2, saltos del
++// código traducido a direcciones sin traducir (ERR 3)
++void ContarCaliente(int tabla, u32 pc, s32 ciclos);
++// Las `max` más repetidas de la tabla (pc, veces y ciclos, de mayor a menor) y la vacía; devuelve cuántas
++int Calientes(int tabla, u32* salida, int max);
 +extern u64 g_tr_traza;   // potencia de 2: escribe una de cada tantas entradas (0: nada)
 +// Ejecuta código traducido si lo hay en el PC; false si le toca a Dolphin.
 +bool Traducido(Core::System& system, PowerPC::PowerPCState& ppc);

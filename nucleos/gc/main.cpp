@@ -770,7 +770,16 @@ EMSCRIPTEN_KEEPALIVE int gc_tr_region(u32 lo, u32 len, int que)
     Puchi::RegionModulo(lo, len);
   else if (que == 0)
     Puchi::QuitarRegion(lo, len);
+  else if (que == 3)
+    Puchi::LimpiarNo(lo, len);
   return Puchi::RegionActiva(lo) ? 1 : 0;
+}
+// Direcciones más repetidas (v0.81.12): tabla 0, bloques del intérprete de Dolphin; 1, vueltas por una
+// instrucción que no hace el código traducido; 2, saltos a direcciones sin traducir. Escribe en `salida` las
+// `max` primeras (pc, veces y ciclos) y vacía la tabla; devuelve cuántas
+EMSCRIPTEN_KEEPALIVE int gc_tr_calientes(int tabla, u32* salida, int max)
+{
+  return Puchi::Calientes(tabla, salida, max);
 }
 // Activa el código traducido con su despachador (una función de la tabla); 0 lo quita
 EMSCRIPTEN_KEEPALIVE void gc_tr_activar(int funcion)

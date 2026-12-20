@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.81.12",
+    "fecha": "20/12/2026",
+    "cambios": [
+      "GameCube: el juego ya no pierde los campos que se retrasan en un parón, los recupera en cuanto puede. F-Zero GX debería ir más cerca de su velocidad, con menos lag y sin que rasque el sonido.",
+      "GameCube: la ordenación que hace F-Zero GX en cada campo de la carrera ya va en código traducido. Dolphin hace mucho menos trabajo en la carrera.",
+      "El registro dice qué código hace aún Dolphin y cuánto tarda traducir a mitad de una función, para seguir afinando.",
+      "Tu captura de la zona de turbos sale bien aquí: si ves el defecto, mándame una captura de pantalla del iPhone."
+    ]
+  },
+  {
     "version": "0.81.11",
     "fecha": "20/12/2026",
     "cambios": [

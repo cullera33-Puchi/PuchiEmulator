@@ -200,6 +200,12 @@ export type NucleoMotor = Pick<
    * enseñaba de 15 a 20 imágenes por segundo con el juego a 50
    */
   readonly unoSiAtrasado?: boolean
+  /**
+   * Siempre un fotograma por tanda, con el retraso guardado y recuperado sin esperar (v0.81.12, GameCube):
+   * con F-Zero GX a 14,4 ms por campo de media y 16,7 de margen, los campos lentos sueltos hacían perder el
+   * tiempo que los rápidos podían devolver (el juego a 53 campos por segundo y el sonido estirado)
+   */
+  readonly unoConDeuda?: boolean
 }
 
 export interface FicheroSombreadores {

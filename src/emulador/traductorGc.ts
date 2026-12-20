@@ -44,6 +44,8 @@ export interface ModuloConTraductor {
   _gc_tr_funciones(salida: number): void
   _gc_tr_activar(funcion: number): void
   _gc_tr_medida(cual: number): number
+  /** v0.81.12; los núcleos de antes no la tienen */
+  _gc_tr_calientes?(tabla: number, salida: number, max: number): number
   puchiTraductor?: { continuacion(pc: number): number; estado?: EstadoTr }
 }
 
@@ -55,7 +57,7 @@ interface Traduccion {
   /** [dirección, casilla de la tabla] de cada función */
   mapa: [number, number][]
   nTabla: number
-  base: { an: { funcionDe(a: number): unknown } }
+  base: { an: { funcionDe(a: number): unknown; funciones: { get(a: number): { min: number; max: number } | undefined } } }
 }
 /** Lo que lee el analizador: el código y los datos de un programa */
 export interface ImagenPpc {
@@ -202,27 +204,38 @@ export function activarTraductor(m: ModuloConTraductor, GC: Traductor): InfoTrad
     dol: { tr, textos: img.textos },
     modulos: [],
     pendientes: new Map(),
-    medidas: { traducidos: 0, quitados: 0, msTraducir: 0, kbModulo: 0, funciones: 0, fallidos: 0 },
+    medidas: { traducidos: 0, quitados: 0, msTraducir: 0, kbModulo: 0, funciones: 0, fallidos: 0, msContinuaciones: 0, maxContinuacion: 0 },
   }
   m.puchiTraductor = {
     estado,
     continuacion(pc: number): number {
       pc >>>= 0
-      // La traducción que tiene esa dirección: la del DOL o la de un módulo que sigue puesto (Dolphin quita
-      // la región de un módulo en cuanto el juego invalida su código, antes de que lo vea la revisión)
-      const vigentes = estado.modulos.filter((x) => x.textos.every((t) => m._gc_tr_region(t.dir, t.tam, 2) === 1))
-      for (const t of [estado.dol.tr, ...vigentes.map((x) => x.tr)]) {
-        if (!t.base.an.funcionDe(pc)) continue
-        const k = GC.traductor.continuacion(t, pc)
-        if (!k) return 0
-        const i2 = new WebAssembly.Instance(new WebAssembly.Module(k.bytes as BufferSource), { env: estado.envModulo })
-        const slot = tabla.grow(1)
-        tabla.set(slot, i2.exports.f as unknown as (...a: unknown[]) => unknown)
-        ponerEnMapa(m, [[pc, slot]])
-        return 1
+      const t0 = performance.now()
+      try {
+        return hacerContinuacion(pc)
+      } finally {
+        // Lo que cuesta cada una (v0.81.12): se traduce y se compila al momento, con el juego parado
+        const ms = performance.now() - t0
+        estado.medidas.msContinuaciones += ms
+        if (ms > estado.medidas.maxContinuacion) estado.medidas.maxContinuacion = ms
       }
-      return 0
     },
+  }
+  function hacerContinuacion(pc: number): number {
+    // La traducción que tiene esa dirección: la del DOL o la de un módulo que sigue puesto (Dolphin quita
+    // la región de un módulo en cuanto el juego invalida su código, antes de que lo vea la revisión)
+    const vigentes = estado.modulos.filter((x) => x.textos.every((t) => m._gc_tr_region(t.dir, t.tam, 2) === 1))
+    for (const t of [estado.dol.tr, ...vigentes.map((x) => x.tr)]) {
+      if (!t.base.an.funcionDe(pc)) continue
+      const k = GC.traductor.continuacion(t, pc)
+      if (!k) return 0
+      const i2 = new WebAssembly.Instance(new WebAssembly.Module(k.bytes as BufferSource), { env: estado.envModulo })
+      const slot = tabla.grow(1)
+      tabla.set(slot, i2.exports.f as unknown as (...a: unknown[]) => unknown)
+      ponerEnMapa(m, [[pc, slot]])
+      return 1
+    }
+    return 0
   }
   m._gc_tr_activar(m.addFunction(x.correr as unknown as (...args: number[]) => number, 'ii'))
   return {
@@ -248,7 +261,17 @@ export interface EstadoTr {
   modulos: ModuloTraducido[]
   /** Módulos vistos sin traducir todavía: su firma la vez anterior (se traducen si no ha cambiado) */
   pendientes: Map<string, number>
-  medidas: { traducidos: number; quitados: number; msTraducir: number; kbModulo: number; funciones: number; fallidos: number }
+  medidas: {
+    traducidos: number
+    quitados: number
+    msTraducir: number
+    kbModulo: number
+    funciones: number
+    fallidos: number
+    /** Tiempo de las continuaciones, en total y la más larga desde la última lectura (v0.81.12) */
+    msContinuaciones: number
+    maxContinuacion: number
+  }
 }
 
 interface ModuloTraducido {
@@ -458,6 +481,10 @@ function traducirModulo(m: ModuloConTraductor, e: EstadoTr, mod: ModuloRel, clav
   // Primero la región (limpia lo que hubiera en esas direcciones), después las casillas
   for (const x of mod.textos) m._gc_tr_region(x.dir, x.tam, 1)
   ponerEnMapa(m, tr.mapa)
+  // Las funciones de fuera del módulo que solo llama el módulo (v0.81.12): Dolphin pudo marcar sus direcciones
+  // como «sin traducción» antes de que existieran (al seguir a mitad de una tras una pausa), y la marca las
+  // dejaba en el intérprete para siempre (el qsort de la biblioteca de C de F-Zero GX en la carrera)
+  for (const x of funcionesDeFuera(tr.mapa, tr.base.an, mod.textos)) m._gc_tr_region(x.dir, x.tam, 3)
   tr.mapa = []
   e.modulos.push({ clave, id: mod.id, textos: mod.textos, copias, tr, depende: e.modulos.map((t) => t.clave) })
   const kbTexto = Math.round(mod.textos.reduce((a, t) => a + t.tam, 0) / 1024)
@@ -467,6 +494,56 @@ function traducirModulo(m: ModuloConTraductor, e: EstadoTr, mod: ModuloRel, clav
   e.medidas.kbModulo += info.kbModulo
   e.medidas.funciones += info.funciones
   return info
+}
+
+/**
+ * Las funciones que un módulo ha traducido fuera de su propio código (las del DOL o de otro módulo que solo
+ * llama él), con su extensión: dónde hay que quitar las marcas de «sin traducción» (v0.81.12)
+ */
+export function funcionesDeFuera(
+  mapa: [number, number][],
+  an: { funciones: { get(a: number): { min: number; max: number } | undefined } },
+  textos: { dir: number; tam: number }[],
+): { dir: number; tam: number }[] {
+  const r: { dir: number; tam: number }[] = []
+  for (const [dir] of mapa) {
+    if (textos.some((t) => dir >= t.dir && dir < t.dir + t.tam)) continue
+    const f = an.funciones.get(dir)
+    if (f && f.max > f.min) r.push({ dir: f.min, tam: f.max - f.min })
+  }
+  return r
+}
+
+/** Tablas de direcciones más repetidas en Dolphin (v0.81.12): bloques del intérprete, ERR 2 y ERR 3 */
+export const TABLA_CALIENTE = { dolphin: 0, noSoportadas: 1, sinTraducir: 2 } as const
+
+/**
+ * Las `max` direcciones más repetidas de una tabla desde la lectura anterior (la tabla se vacía al leerla):
+ * dirección, veces y ciclos de la consola (solo en la de Dolphin)
+ */
+export function leerCalientes(m: ModuloConTraductor, tabla: number, max: number): { pc: number; n: number; ciclos: number }[] {
+  if (!m._gc_tr_calientes) return []
+  const p = m._malloc(max * 12)
+  if (!p) return []
+  try {
+    const k = m._gc_tr_calientes(tabla, p, max)
+    const v = new Uint32Array(m.wasmMemory.buffer, p, max * 3)
+    return Array.from({ length: Math.max(0, k) }, (_, i) => ({ pc: v[i * 3], n: v[i * 3 + 1], ciclos: v[i * 3 + 2] }))
+  } finally {
+    m._free(p)
+  }
+}
+
+/**
+ * Las direcciones más repetidas para «Rendimiento» (v0.81.12): en la de Dolphin, cada una con su parte de los
+ * ciclos que hace el intérprete; en las otras, con las veces por campo
+ */
+export function textoCalientes(lista: { pc: number; n: number; ciclos: number }[], porCiclos: boolean, campos: number): string {
+  const total = lista.reduce((s, x) => s + x.ciclos, 0)
+  const f = Math.max(1, campos)
+  return lista
+    .map((x) => `${hex(x.pc)} ${porCiclos ? `${total ? Math.round((100 * x.ciclos) / total) : 0}%` : `x${Math.round((10 * x.n) / f) / 10}`}`)
+    .join(', ')
 }
 
 /** Lectura de los contadores del traductor (acumulados) */

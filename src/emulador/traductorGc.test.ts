@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { dolEnRam, MEDIDA_TR, medidaTraductor, modulosEnRam } from './traductorGc'
+import { dolEnRam, funcionesDeFuera, leerCalientes, MEDIDA_TR, medidaTraductor, modulosEnRam, textoCalientes } from './traductorGc'
 
 /** Un DOL mínimo con una sección de texto de 16 bytes en 0x80003100 */
 function dolDePrueba(): Uint8Array {
@@ -260,6 +260,8 @@ describe('módulos del juego (.rel) traducidos aparte (GameCube, v0.81.11)', () 
     expect(trD.analisis.funciones.has(0x80003114)).toBe(false)
     const trM = GC.traductor.traducir(img, { dolphin: true, modulo: { slotBase, externas: [trD] } })
     expect(trM.mapa.map(([a]: [number, number]) => a)).toEqual([0x80003114, 0x80400000, 0x80400030])
+    // dolf es del DOL: sus marcas de «sin traducción» se quitan al poner el módulo (v0.81.12)
+    expect(funcionesDeFuera(trM.mapa, trM.base.an, img.textos)).toEqual([{ dir: 0x80003114, tam: 8 }])
     // Ninguna llamada de cola por la tabla (a otra instancia cierran Safari)
     const b: Uint8Array = trM.bytes
     let cola = 0
@@ -291,5 +293,41 @@ describe('direcciones sin el bit alto (GameCube, v0.81.11)', () => {
     x.correr(0x80003100)
     expect(r(4)).toBe(0)
     expect(lecturasHw).toEqual([0, 4])
+  })
+})
+
+describe('direcciones más repetidas en Dolphin (GameCube, v0.81.12)', () => {
+  it('lee la tabla del núcleo: dirección, veces y ciclos', () => {
+    const wasmMemory = new WebAssembly.Memory({ initial: 1 })
+    let libre = 0
+    const m = {
+      wasmMemory,
+      _malloc: (n: number) => ((libre = 64), n ? 64 : 0),
+      _free: () => {},
+      _gc_tr_calientes: (tabla: number, salida: number, max: number) => {
+        expect(tabla).toBe(0)
+        const v = new Uint32Array(wasmMemory.buffer, salida, max * 3)
+        v.set([0x800828c0, 120000, 1080000, 0x80082850, 70000, 760000])
+        return 2
+      },
+    }
+    expect(leerCalientes(m as never, 0, 8)).toEqual([
+      { pc: 0x800828c0, n: 120000, ciclos: 1080000 },
+      { pc: 0x80082850, n: 70000, ciclos: 760000 },
+    ])
+    expect(libre).toBe(64)
+  })
+
+  it('un núcleo de antes, sin la tabla, no da nada', () => {
+    expect(leerCalientes({ wasmMemory: new WebAssembly.Memory({ initial: 1 }), _malloc: () => 64, _free: () => {} } as never, 0, 8)).toEqual([])
+  })
+
+  it('el texto: parte de los ciclos en la de Dolphin y veces por campo en las otras', () => {
+    const l = [
+      { pc: 0x800828c0, n: 300, ciclos: 3000 },
+      { pc: 0x80000500, n: 60, ciclos: 1000 },
+    ]
+    expect(textoCalientes(l, true, 60)).toBe('800828c0 75%, 80000500 25%')
+    expect(textoCalientes(l, false, 60)).toBe('800828c0 x5, 80000500 x1')
   })
 })
