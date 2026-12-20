@@ -1,5 +1,15 @@
 # Cambios
 
+## 0.81.6 (20/12/2026)
+
+Registros del usuario con la v0.81.5. Eternal Darkness ya pasa del logo (el parche de Dolphin funciona), pero con el código traducido la app se cierra y vuelve a arrancar justo cuando el juego empieza a cargar del disco (unos 550 KB leídos, campo 90). F-Zero GX, igual (515 KB, entre los campos 30 y 40). Sin «Traducir el código del juego» no se cierra ninguno: F-Zero GX llega a las opciones de la tarjeta de memoria y allí el dibujo se hunde (225 ms de tarjeta gráfica por campo con 231 dibujos), y Eternal Darkness pasa la primera pantalla y se queda en negro con uno o dos dibujos por campo.
+
+- Reproducido aquí con el código de F-Zero GX (solo en la carpeta temporal de trabajo), en Chromium y en el motor de Safari para Linux (WebKitGTK 2.52, instalado para esto): el mismo recorrido que en el iPhone (en el campo 30 el juego está en 80003458, como en el registro del usuario), sin cierre. Con el motor de Safari, todas las funciones traducidas de F-Zero optimizadas al máximo (también a mitad de bucle) gastan como mucho 183 MB y ninguna pasa de 0,8 s; con el espacio para código generado limitado a 32 MB, Safari deja de optimizar sin cerrarse; y ampliar la memoria de Dolphin en mitad del juego tampoco lo cierra. La diferencia con el iPhone son los datos reales del disco.
+- En las dos pruebas sin traducir del usuario el juego se había reabierto en el mismo punto, y cargar el punto ya había ampliado la memoria de Dolphin (405 y 340 MB); en las que se cierran empezaba de cero con 256 MB y el cierre llega cuando empieza la carga, que es cuando Dolphin la ampliaría. Ahora se amplía al abrir, a trozos de 32 MB, hasta unos 416 MB (`MB_AMPLIAR_MEMORIA`): lo que no se toca no ocupa memoria en el iPhone. Si el código traducido deja de cerrarse, la causa era la ampliación.
+- Si la app se cierra con un juego de GameCube abierto, al volver a abrirla el registro lo dice («La app se cerró con la GameCube abierta») con la última línea del rastro: cada línea se guarda en localStorage y se quita al cerrar el juego (`src/lib/cierreGc.ts`).
+- Con el código traducido, desde la primera lectura del disco, una línea del rastro cada 3 campos durante 90 (`paso: carga`), con las entradas al código traducido y los accesos al hardware.
+- Publicación más rápida (petición del usuario): las pruebas de navegador se reparten en cuatro máquinas a la vez (`--shard`, con `fullyParallel` y una prueba a la vez en cada máquina), los tests y el build de la página van en paralelo, y la medida de los núcleos va en su propio flujo (`rendimiento.yml`), solo cuando cambia un núcleo. De unos 16 minutos a unos 5.
+
 ## 0.81.5 (20/12/2026)
 
 Registro del usuario con la v0.81.4: Eternal Darkness (GEDP01) se sigue quedando al arrancar, ya desde el principio (sin seguir donde se dejó): 12 dibujos y 15 imágenes, y desde ahí el procesador da vueltas sin dibujar, sin leer del disco y sin descansar. F-Zero GX se sigue cerrando entre los campos 30 y 60.

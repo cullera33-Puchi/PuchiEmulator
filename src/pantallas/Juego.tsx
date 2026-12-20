@@ -27,6 +27,7 @@ import { ficherosDelDisco, listaDeDiscos, nombreSbiPbp, tieneSbi } from '../lib/
 import { ErrorDiscoGc, extraerCodigo } from '../lib/discoGc'
 import { duracion } from '../lib/estadisticas'
 import { enviarTexto, registrar, textoRegistro } from '../lib/registro'
+import { olvidarRastroGc } from '../lib/cierreGc'
 import { admiteSeis, SISTEMAS, type Sistema } from '../lib/sistemas'
 import { NO_ABRE, nucleoPreparado } from '../emulador/nucleo'
 import { preparadoEnHilo } from '../emulador/conexion'
@@ -986,6 +987,7 @@ export function Juego({ id, reanudar, alSalir }: Props) {
   const salir = async () => {
     // Con el tiempo de avance rápido de la partida (v0.42.0)
     registrar('info', 'Juego cerrado', { avanceSeg: sesion.current?.segundosAvance ?? 0 })
+    olvidarRastroGc()
     setMenu(false)
     // Mientras guarda y cierra, la pantalla no se puede tocar (v0.43.2); y como mucho 8 segundos: si el
     // hilo no contesta, se sale igual (la partida ya se guardó al abrir el menú)

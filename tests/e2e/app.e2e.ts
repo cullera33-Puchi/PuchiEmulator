@@ -4841,7 +4841,8 @@ test('GameCube con Dolphin: abre el disco de prueba, mando de GameCube, estados 
       .map((e) => Number(/"memMb":(\d+)/.exec(e.x ?? '')?.[1])),
   )
   expect(memorias.length).toBeGreaterThan(0)
-  for (const mb of memorias) expect(mb).toBeLessThanOrEqual(400)
+  // Desde la v0.81.6 se amplía al abrir hasta unos 416 MB (lo que no se toca no ocupa en el iPhone)
+  for (const mb of memorias) expect(mb).toBeLessThanOrEqual(480)
   // Rastro del arranque (v0.81.4): arranque de la consola, código traducido y los primeros campos
   const leerRastro = () =>
     page.evaluate(() =>
@@ -4853,8 +4854,10 @@ test('GameCube con Dolphin: abre el disco de prueba, mando de GameCube, estados 
   const rastro = await leerRastro()
   const pasos = rastro.map((r) => r.paso)
   for (const p of ['consola', 'traduciendo', 'traducido', 'campo']) expect(pasos).toContain(p)
+  // Memoria de Dolphin ampliada al abrir (v0.81.6): 256 MB más 160
+  expect(Number(rastro.find((r) => r.paso === 'consola')?.memMb)).toBeGreaterThanOrEqual(416)
   expect(rastro.find((r) => r.paso === 'traducido')?.trFunciones).toBeGreaterThan(0)
-  for (const r of rastro) expect(Number(r.memMb)).toBeLessThanOrEqual(400)
+  for (const r of rastro) expect(Number(r.memMb)).toBeLessThanOrEqual(480)
   // Dónde está la consola en cada paso (v0.81.5): el código del disco de prueba está en 0x80003100
   const campo30 = rastro.find((r) => r.paso === 'campo' && r.campos === 30)
   expect(String(campo30?.pc)).toMatch(/^80[0-9a-f]{6}$/)

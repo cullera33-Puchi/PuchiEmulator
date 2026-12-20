@@ -81,6 +81,20 @@ const MAX_INTENTOS_TR = 120
  * desde la v0.81.5: F-Zero GX se cerraba entre el 30 y el 60)
  */
 const CAMPOS_RASTRO = new Set([1, 10, 20, 30, 40, 50, 60, 90, 120, 240, 600])
+/**
+ * Con el código traducido, desde la primera lectura del disco (v0.81.6): una línea del rastro cada
+ * `CADA_RASTRO_CARGA` campos durante `CAMPOS_RASTRO_CARGA`. F-Zero GX y Eternal Darkness cierran la app
+ * nada más empezar a cargar, y el rastro de cada 10 o 30 campos no decía qué pasaba justo antes.
+ */
+const CADA_RASTRO_CARGA = 3
+const CAMPOS_RASTRO_CARGA = 90
+/**
+ * Memoria de Dolphin ampliada al abrir (v0.81.6), en MB por encima de los 256 iniciales (hasta 416). En el iPhone la
+ * app se cerraba al empezar la carga con el código traducido, y no se cerraba en las pruebas sin él, que
+ * se habían reabierto en el mismo punto (y cargar el punto ya había ampliado la memoria). Así se ve si la
+ * causa es ampliarla en mitad de la carga. Lo que no se toca no ocupa memoria en el iPhone.
+ */
+const MB_AMPLIAR_MEMORIA = 160
 const AVISO_DOLPHIN = /warning|invalid|error|unknown|panic|fail|unhandled|exception/i
 
 /** Una línea para el registro de la app, desde el hilo del motor (la GameCube solo funciona en él) */
@@ -297,6 +311,8 @@ export class NucleoDolphin implements NucleoMotor {
   private camposMedidos = 0
   /** Campos desde que se abrió el juego, para el rastro del arranque */
   private camposTotales = 0
+  /** El campo en que el juego leyó el disco por primera vez con el código traducido (0, aún no) */
+  private campoCarga = 0
   /**
    * El código del juego traducido a WebAssembly (`traductorGc.ts`): se activa en cuanto el ejecutable está en
    * la memoria de la consola (normalmente, desde el primer campo). Si no se puede, el juego sigue con el
@@ -346,6 +362,16 @@ export class NucleoDolphin implements NucleoMotor {
       },
     })
     const m = (await Promise.race([creado, fallado])) as unknown as ModuloDolphin
+    // Memoria ampliada desde el principio: se pide a trozos hasta llegar y se suelta, y Dolphin la usa
+    // después sin ampliarla (al abrir, casi todo lo inicial está libre: un solo trozo cabría dentro)
+    const objetivo = (256 + MB_AMPLIAR_MEMORIA) * 1048576
+    const trozos: number[] = []
+    while (m.wasmMemory.buffer.byteLength < objetivo && trozos.length < 32) {
+      const p = m._malloc(32 * 1048576)
+      if (!p) break
+      trozos.push(p)
+    }
+    for (const p of trozos) m._free(p)
     const factor = Number(opciones['gc-resolucion']) || 1
     const { ancho, alto } = medidaLienzoGc(factor)
     const lienzo = new OffscreenCanvas(ancho, alto)
@@ -412,7 +438,10 @@ export class NucleoDolphin implements NucleoMotor {
     const ms = performance.now() - t
     this.msCampos += ms
     this.camposMedidos++
-    if (CAMPOS_RASTRO.has(++this.camposTotales)) this.rastro('campo', { msCampo: Math.round(ms) })
+    ++this.camposTotales
+    if (this.infoTr && this.campoCarga === 0 && this.m._gc_medida(MEDIDA.discoKb) > 0) this.campoCarga = this.camposTotales
+    const enCarga = this.campoCarga > 0 && this.camposTotales - this.campoCarga <= CAMPOS_RASTRO_CARGA && (this.camposTotales - this.campoCarga) % CADA_RASTRO_CARGA === 0
+    if (CAMPOS_RASTRO.has(this.camposTotales) || enCarga) this.rastro(CAMPOS_RASTRO.has(this.camposTotales) ? 'campo' : 'carga', { msCampo: Math.round(ms) })
     if (ms > MS_PARON) {
       // Por qué ha tardado: un efecto gráfico nuevo (su programa de WebGL), el disco u otra cosa
       if (this.m._gc_medida(MEDIDA.sombreadores) !== sombreadores) this.parones.sombreadores++
@@ -484,7 +513,7 @@ export class NucleoDolphin implements NucleoMotor {
       if (this.infoTr) {
         // Lo acumulado desde que se activó el código traducido
         const t = medidaTraductor(leerMedidasTr(m), [], 1)
-        for (const k of ['trPct', 'trNoSoportadas', 'trBloquesDolphin', 'trPausas', 'trContinuaciones', 'trEsperas', 'trInvalidadas', 'trCambio'])
+        for (const k of ['trPct', 'trEntradas', 'trNoSoportadas', 'trBloquesDolphin', 'trPausas', 'trContinuaciones', 'trEsperas', 'trLecturasHw', 'trEscriturasHw', 'trInvalidadas', 'trCambio'])
           if (t[k] !== undefined) datos[k] = t[k]
       }
       const avisos = m._gc_registro ? avisosDolphin(m.UTF8ToString(m._gc_registro())) : []

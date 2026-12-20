@@ -4,6 +4,7 @@
  * arranca o no contesta, el mismo motor en el hilo principal (como hasta la v0.30.0).
  */
 import { registrar } from '../lib/registro'
+import { anotarRastroGc } from '../lib/cierreGc'
 import type { NombreNucleo } from '../lib/sistemas'
 import { Motor, type ConfigMotor, type InfoMotor, type PeticionFotogramas, type ResultadoFotogramas } from './motor'
 import { prepararNucleo, type FicheroSombreadores } from './nucleo'
@@ -130,6 +131,8 @@ class Hilo {
     this.hilo.onmessage = (e: MessageEvent<{ id: number; r?: unknown; error?: string } | EventoRitmo | MensajeRegistro>) => {
       if ('registro' in e.data) {
         registrar('info', e.data.registro, e.data.datos)
+        // Por si la app se cierra sola con el juego abierto (v0.81.6)
+        if (e.data.registro === 'Arranque de GameCube') anotarRastroGc(e.data.datos)
         return
       }
       if ('evento' in e.data) {

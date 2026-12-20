@@ -5,6 +5,7 @@ import './index.css'
 import { aplicarTema, leerAjustes } from './lib/ajustes'
 import { listarJuegos, pedirPersistencia } from './lib/almacen'
 import { capturarErrores, modoApp, registrar } from './lib/registro'
+import { revisarCierreGc } from './lib/cierreGc'
 import { limpiarRestosPruebaPs2 } from './lib/restosPrueba'
 import { copiaDiaria } from './lib/seguridad'
 import { vigilarZonaSegura } from './lib/zonaSegura'
@@ -31,6 +32,8 @@ document.addEventListener(
 )
 // Que Safari no borre las partidas si falta espacio (en la app instalada suele concederlo)
 void pedirPersistencia()
+// Si la app se cerró sola con un juego de GameCube abierto, el registro dice dónde estaba (v0.81.6)
+revisarCierreGc()
 void listarJuegos()
   // Aislada (v0.60.0): con las cabeceras del service worker, que permiten los dos hilos de la PS2
   .then((j) => registrar('info', `Inicio v${APP_VERSION} (${modoApp()})`, { juegos: j.length, aislada: globalThis.crossOriginIsolated === true }))

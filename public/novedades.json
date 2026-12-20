@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.81.6",
+    "fecha": "20/12/2026",
+    "cambios": [
+      "GameCube: la memoria del emulador se amplía al abrir el juego, por si el cierre de F-Zero GX y Eternal Darkness al empezar a cargar viene de ampliarla en ese momento.",
+      "Si la app se cierra sola con un juego de GameCube abierto, al volver a abrirla el registro dice dónde estaba el juego.",
+      "Las versiones nuevas se publican en unos 5 minutos en lugar de 16."
+    ]
+  },
+  {
     "version": "0.81.5",
     "fecha": "20/12/2026",
     "cambios": [
