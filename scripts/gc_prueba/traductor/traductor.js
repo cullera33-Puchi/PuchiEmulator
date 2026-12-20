@@ -194,7 +194,11 @@
     };
     const tipoFunc = mod.tipo([], ['i32']);
     const idx = mod.reservar([], ['i32']);
-    const ctx = Object.assign({}, tr.base, { imp, ayu, tipoFunc, indice: new Map(),
+    // Sin llamadas de cola (v0.81.7): desde una continuación, todo destino está en otro módulo y se
+    // llega por la tabla compartida. Un return_call_indirect a la función de otra instancia cierra
+    // Safari en el iPhone (también le pasó a la PS2 con la tabla común de los lotes, v0.67.0); con
+    // call_indirect y return, la continuación deja un marco más mientras dura la llamada.
+    const ctx = Object.assign({}, tr.base, { colas: false, imp, ayu, tipoFunc, indice: new Map(),
       estad: { funciones: 1, estructuradas: 0, bucle: 0, bloques: 0, instrucciones: 0, noSoportadas: 0 } });
     const { locales, codigo } = emitirFuncion(ctx, pf);
     mod.definir(idx, comprimirLocales(locales), codigo);

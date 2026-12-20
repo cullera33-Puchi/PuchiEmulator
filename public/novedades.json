@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.81.7",
+    "fecha": "20/12/2026",
+    "cambios": [
+      "GameCube: arreglado lo que probablemente cerraba la app con «Traducir el código del juego» activado en F-Zero GX y Eternal Darkness.",
+      "El sonido de los juegos de GameCube sigue sin oírse: está en estudio."
+    ]
+  },
+  {
     "version": "0.81.6",
     "fecha": "20/12/2026",
     "cambios": [
