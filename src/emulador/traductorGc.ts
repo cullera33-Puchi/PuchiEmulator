@@ -32,6 +32,7 @@ export interface ModuloConTraductor {
   _gc_tr_preparar(lo: number, len: number): number
   _gc_tr_mapa(): number
   _gc_tr_spr(): number
+  _gc_tr_excepciones(): number
   _gc_tr_funciones(salida: number): void
   _gc_tr_activar(funcion: number): void
   _gc_tr_medida(cual: number): number
@@ -48,7 +49,7 @@ interface ContinuacionTr {
   bytes: Uint8Array
 }
 export interface Traductor {
-  gen: { M: Record<string, number>; ponerBases(b: { ram: number; estado: number; mapa: number; spr: number }): void }
+  gen: { M: Record<string, number>; ponerBases(b: { ram: number; estado: number; mapa: number; spr: number; exc: number }): void }
   entorno: { imagen(dol: Uint8Array): { textos: { dir: number; tam: number }[] } }
   traductor: {
     traducir(img: unknown, opciones: Record<string, unknown>): Traduccion
@@ -133,7 +134,7 @@ export function activarTraductor(m: ModuloConTraductor, GC: Traductor): InfoTrad
   const mapa = m._gc_tr_mapa() >>> 0
   const ram = m._gc_tr_ram() >>> 0
   if (!ram) throw new Error('la consola no ha arrancado')
-  GC.gen.ponerBases({ ram, estado, mapa, spr: m._gc_tr_spr() >>> 0 })
+  GC.gen.ponerBases({ ram, estado, mapa, spr: m._gc_tr_spr() >>> 0, exc: m._gc_tr_excepciones() >>> 0 })
   const B = GC.gen.M
   const t0 = performance.now()
   const tr = GC.traductor.traducir(img, { dolphin: true })

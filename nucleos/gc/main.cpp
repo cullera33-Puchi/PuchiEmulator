@@ -578,6 +578,11 @@ EMSCRIPTEN_KEEPALIVE u32* gc_tr_spr()
 {
   return Core::System::GetInstance().GetPPCState().spr;
 }
+// Las excepciones pendientes del procesador (ppc_state.Exceptions): el código traducido las mira al activar MSR[EE]
+EMSCRIPTEN_KEEPALIVE u32* gc_tr_excepciones()
+{
+  return &Core::System::GetInstance().GetPPCState().Exceptions;
+}
 EMSCRIPTEN_KEEPALIVE u32* gc_tr_mapa()
 {
   return Puchi::g_tr_mapa;

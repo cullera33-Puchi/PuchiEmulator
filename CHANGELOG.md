@@ -1,5 +1,13 @@
 # Cambios
 
+## 0.81.1 (20/12/2026)
+
+La v0.81.0 no llegó a publicarse: falló en GitHub una prueba de navegador de PlayStation 2 que no depende de la GameCube (ver el último punto). Esta versión la publica con dos arreglos del código traducido.
+
+- Traductor de GameCube: un `mtmsr` que activa las interrupciones (MSR[EE]) con una pendiente (decrementador, externa o del monitor de rendimiento) vuelve a Dolphin para que la atienda al momento, como hace el procesador real; antes esperaba a la siguiente comprobación del tiempo. Dolphin da la dirección de sus excepciones pendientes (`gc_tr_excepciones`, `M.EXC` en el generador).
+- Fallo encontrado al hacerlo: una función hoja que puede volver a Dolphin a mitad (`mtmsr` con una interrupción pendiente, o la coma flotante con la FPU apagada al entrar) se trataba como una que siempre vuelve a quien la llama, y quien la llamaba descartaba la vuelta y seguía: la instrucción se saltaba. El análisis las marca (`saleDolphin`) y quien las llama mira la vuelta; siguen sin comprobar el tiempo al entrar. Con el arranque de F-Zero GX, la comprobación de `mtmsr` dejaba el juego en un bucle; ahora llega al mismo punto que el intérprete de Dolphin, con 0,92 ms por campo de mediana. Los siete programas propios dan el mismo resultado con y sin traductor.
+- Prueba de navegador «la app se aísla… la PS2 va con dos hilos»: el umbral de imágenes frente a fotogramas con `prueba-ps2-carga` baja del 70 al 45 %. Separa el fallo de la v0.70.0 (una imagen de cada 4, un 25 %) de una máquina de pruebas que lleva el juego a su velocidad y queda limitada por el dibujo por software (del 57 al 69 % en GitHub). Fallaba igual con la v0.80.1 en el servidor de trabajo.
+
 ## 0.81.0 (20/12/2026)
 
 Petición del usuario: la GameCube en la app como consola normal, no en pruebas («y la vamos ajustando»), para jugar a F-Zero GX, y optimizar el emulador para ese juego. Con sus decisiones: tarjeta propia, discos ISO, GCM, CISO, RVZ, GCZ y WIA, una tarjeta de memoria por juego, estados, mando táctil completo y gatillos analógicos con mando Bluetooth.

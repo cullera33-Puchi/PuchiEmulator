@@ -346,10 +346,20 @@
           em.R(cl === 'ctrll' ? S.CTR : S.LR); c.i32(~3); c.op(O.i32_and); c.set(td);
           em.W(S.LR, () => c.i32((d.pc + 4) | 0));
           llamadaIndirecta(td, d.pc + 4, b.cuenta - (i + 1));
-        } else if (!em.instr(d)) {
-          ctx.estad.noSoportadas++;
-          devolver(b.cuenta - i);
-          salirError(d.pc, 2);
+        } else {
+          // Con Dolphin, mtmsr que activa las interrupciones (MSR[EE]) con una externa pendiente (decrementador,
+          // externa o monitor): la hace Dolphin, que la atiende en ese punto, como su intérprete.
+          if (ctx.dolphin && M.EXC && d.n === 'mtmsr') {
+            em.R(d.rd); c.i32(0x8000); c.op(O.i32_and); c.si();
+            c.i32(0); c.mem(O.i32_load, 2, M.EXC); c.i32(0x105); c.op(O.i32_and); c.si();
+            devolver(b.cuenta - i); salirError(d.pc, 2);
+            c.fin(); c.fin();
+          }
+          if (!em.instr(d)) {
+            ctx.estad.noSoportadas++;
+            devolver(b.cuenta - i);
+            salirError(d.pc, 2);
+          }
         }
         ctx.estad.instrucciones++;
       }

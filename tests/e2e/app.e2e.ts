@@ -4626,7 +4626,10 @@ test('la app se aísla con su service worker sin perder nada, y la PS2 va con do
       const antes = (await medidas()).length
       await expect.poll(async () => (await medidas()).length, { timeout: 30_000 }).toBeGreaterThan(antes)
       const m = JSON.parse((await medidas()).at(-1)!) as { imagenesSeg: number; juegoSeg: number }
-      expect(m.imagenesSeg).toBeGreaterThan(m.juegoSeg * 0.7)
+      // Con el fallo de antes salía una de cada 4 (un 25 %). Si la máquina de pruebas lleva el juego a su
+      // velocidad, las imágenes las limita el dibujo por software (del 57 al 69 % en GitHub con la v0.81.0):
+      // el umbral separa los dos casos sin depender de lo rápida que sea la máquina
+      expect(m.imagenesSeg).toBeGreaterThan(m.juegoSeg * 0.45)
     }
     await salir('PlayStation 2')
   }

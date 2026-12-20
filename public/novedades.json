@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.81.1",
+    "fecha": "20/12/2026",
+    "cambios": [
+      "GameCube: las interrupciones del juego se atienden al momento con el código traducido, como en la consola.",
+      "Arreglado un fallo del código traducido que podía dejar un juego de GameCube parado al arrancar.",
+      "Prueba F-Zero GX y manda el registro desde Ajustes, Registro: con él seguimos afinando."
+    ]
+  },
+  {
     "version": "0.81.0",
     "fecha": "20/12/2026",
     "cambios": [
