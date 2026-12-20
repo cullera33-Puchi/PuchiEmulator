@@ -49,6 +49,12 @@ interface ModuloDolphin extends ModuloConTraductor {
   _gc_error(): number
   _gc_id(): number
   _gc_medida(cual: number): number
+  /**
+   * Dónde está el procesador de la consola y otros datos para el rastro (v0.81.5): 0 PC, 1 LR, 2 MSR,
+   * 3 SRR0, 4 hilo del sistema en marcha, 5 parches del juego aplicados al ejecutable, 6 el juego necesita
+   * la MMU. Opcional: los núcleos anteriores no la tienen.
+   */
+  _gc_cpu?(cual: number): number
   /** Las últimas líneas del registro de Dolphin, para el error al abrir */
   _gc_registro?(): number
   /** Para la consola antes de soltar el lienzo */
@@ -71,9 +77,10 @@ const MAX_INTENTOS_TR = 120
 
 /**
  * Rastro del arranque (v0.81.4): en qué campos se anota y qué líneas del registro de Dolphin se copian. Si
- * iOS cierra la página al abrir un juego, el registro dice hasta dónde llegó
+ * iOS cierra la página al abrir un juego, el registro dice hasta dónde llegó (cada 10 campos hasta el 60
+ * desde la v0.81.5: F-Zero GX se cerraba entre el 30 y el 60)
  */
-const CAMPOS_RASTRO = new Set([1, 30, 60, 120, 240, 600])
+const CAMPOS_RASTRO = new Set([1, 10, 20, 30, 40, 50, 60, 90, 120, 240, 600])
 const AVISO_DOLPHIN = /warning|invalid|error|unknown|panic|fail|unhandled|exception/i
 
 /** Una línea para el registro de la app, desde el hilo del motor (la GameCube solo funciona en él) */
@@ -109,6 +116,12 @@ export function avisosDolphin(registro: string, max = 3): string[] {
 
 /** Medida acumulada del núcleo (`gc_medida`) */
 const MEDIDA = { msConsola: 0, msGpu: 1, dibujos: 2, sombreadores: 3, discoKb: 4, presentadas: 5, campos: 6 } as const
+/** `gc_cpu` */
+const CPU = { pc: 0, lr: 1, parches: 5, mmu: 6 } as const
+
+function hex8(v: number): string {
+  return (v >>> 0).toString(16).padStart(8, '0')
+}
 
 /** Medida de la resolución interna (1 a 3): el lienzo de 640 x 480 multiplicado */
 export function medidaLienzoGc(factor: number): { ancho: number; alto: number } {
@@ -425,6 +438,13 @@ export class NucleoDolphin implements NucleoMotor {
       return
     }
     this.traductor = null
+    // Con la MMU (la piden unos pocos juegos en sus ajustes de Dolphin), el código traducido, que va
+    // directo a la RAM, no vale: ese juego sigue con Dolphin
+    if (this.m._gc_cpu?.(CPU.mmu)) {
+      this.errorTr = 'el juego necesita la MMU de la consola'
+      this.rastro('sin traducir', { trError: this.errorTr })
+      return
+    }
     this.rastro('traduciendo', { dolKb: Math.round(this.m._gc_dol_tam() / 1024) })
     try {
       this.infoTr = activarTraductor(this.m, traductor)
@@ -453,6 +473,13 @@ export class NucleoDolphin implements NucleoMotor {
         sombreadores: m._gc_medida(MEDIDA.sombreadores),
         discoKb: Math.round(m._gc_medida(MEDIDA.discoKb)),
         ...extra,
+      }
+      if (m._gc_cpu) {
+        // Dónde está la consola (v0.81.5): si el juego se queda o se cierra, en qué parte de su código
+        datos.pc = hex8(m._gc_cpu(CPU.pc))
+        datos.lr = hex8(m._gc_cpu(CPU.lr))
+        const parches = m._gc_cpu(CPU.parches)
+        if (parches) datos.parches = parches
       }
       if (this.infoTr) {
         // Lo acumulado desde que se activó el código traducido

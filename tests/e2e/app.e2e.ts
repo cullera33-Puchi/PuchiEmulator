@@ -4855,6 +4855,11 @@ test('GameCube con Dolphin: abre el disco de prueba, mando de GameCube, estados 
   for (const p of ['consola', 'traduciendo', 'traducido', 'campo']) expect(pasos).toContain(p)
   expect(rastro.find((r) => r.paso === 'traducido')?.trFunciones).toBeGreaterThan(0)
   for (const r of rastro) expect(Number(r.memMb)).toBeLessThanOrEqual(400)
+  // Dónde está la consola en cada paso (v0.81.5): el código del disco de prueba está en 0x80003100
+  const campo30 = rastro.find((r) => r.paso === 'campo' && r.campos === 30)
+  expect(String(campo30?.pc)).toMatch(/^80[0-9a-f]{6}$/)
+  expect(String(campo30?.lr)).toMatch(/^[0-9a-f]{8}$/)
+  expect(rastro.some((r) => r.paso === 'campo' && r.campos === 10)).toBe(true)
 
   // Estados: Dolphin los guarda entre campos
   await page.getByRole('button', { name: 'Guardar rápido' }).click()

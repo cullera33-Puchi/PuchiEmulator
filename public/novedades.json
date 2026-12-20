@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.81.5",
+    "fecha": "20/12/2026",
+    "cambios": [
+      "GameCube: Eternal Darkness ya no se queda al arrancar. Dolphin lleva un arreglo para cada versión de este juego y la app no lo cargaba.",
+      "La app carga ahora los ajustes y arreglos de Dolphin para unos 450 juegos de GameCube.",
+      "El registro apunta en qué parte del código está cada juego de GameCube al arrancar, para encontrar por qué F-Zero GX se cierra."
+    ]
+  },
+  {
     "version": "0.81.4",
     "fecha": "20/12/2026",
     "cambios": [

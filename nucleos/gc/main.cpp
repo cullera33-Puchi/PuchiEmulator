@@ -219,28 +219,23 @@ EMSCRIPTEN_KEEPALIVE int gc_iniciar(int ancho, int alto)
   Common::RegisterMsgAlertHandler(AlAviso);
   UICommon::SetUserDirectory("/usuario");
   UICommon::Init();
-  // Ajustes por juego de Dolphin (Data/Sys/GameSettings, v0.81.2): el núcleo no lleva la carpeta Sys,
-  // así que los de los juegos que lo necesitan se dejan donde Dolphin los busca al arrancar el disco.
-  // Lo que pone la app (Config::SetCurrent) manda sobre ellos.
+  // Lo que el núcleo lleva de la carpeta Sys de Dolphin (--embed-file en /puchisys) se pasa a donde
+  // Dolphin lo busca. Lo que pone la app (Config::SetCurrent) manda sobre los ajustes de cada juego.
+  // - GameSettings (v0.81.5): los ajustes y parches de Dolphin para cada juego de GameCube (antes, en la
+  //   v0.81.2, solo GFZ.ini de F-Zero GX, escrito aquí). Entre ellos, «Fix startup hang» de Eternal
+  //   Darkness, sin el que el juego se queda al arrancar.
+  // - GC (v0.81.4): las fuentes libres de la IPL. Sin la BIOS de la consola, los juegos leen de ahí el
+  //   texto del sistema (F-Zero GX y Eternal Darkness leían basura al prepararlo).
+  for (const char* sub : {GAMESETTINGS_DIR, GC_SYS_DIR})
   {
-    const std::string dir = File::GetSysDirectory() + GAMESETTINGS_DIR DIR_SEP;
-    File::CreateFullPath(dir);
-    // F-Zero GX (GFZE01, GFZJ01, GFZP01) y F-Zero AX: GFZ.ini de Dolphin. En Sand Ocean el juego lee la
-    // imagen por toda la pantalla: sin la caché por bloques, se lee de una vez
-    File::WriteStringToFile(dir + "GFZ.ini",
-                            "[Core]\nFPRF = True\nCPUThread = False\n\n[Video_Hacks]\nEFBAccessTileSize = 0\n");
-  }
-  // Fuentes de la IPL (v0.81.4): sin la BIOS de la consola, Dolphin carga las suyas libres de Sys/GC.
-  // El núcleo las lleva en /fuentes (--embed-file); sin ellas, los juegos leían basura al preparar el
-  // texto del sistema (F-Zero GX y Eternal Darkness se quedaban al arrancar)
-  {
-    const std::string dir = File::GetSysDirectory() + GC_SYS_DIR DIR_SEP;
-    File::CreateFullPath(dir);
-    for (const char* f : {FONT_WINDOWS_1252, FONT_SHIFT_JIS})
+    const std::string origen = std::string("/puchisys/") + sub;
+    const std::string destino = File::GetSysDirectory() + sub + DIR_SEP;
+    File::CreateFullPath(destino);
+    const File::FSTEntry arbol = File::ScanDirectoryTree(origen, false);
+    for (const File::FSTEntry& f : arbol.children)
     {
-      const std::string origen = std::string("/fuentes/") + f;
-      if (File::Exists(origen))
-        File::Rename(origen, dir + f);
+      if (!f.isDirectory)
+        File::Rename(f.physicalName, destino + f.virtualName);
     }
   }
   auto* log = Common::Log::LogManager::GetInstance();
@@ -289,6 +284,9 @@ EMSCRIPTEN_KEEPALIVE int gc_iniciar(int ancho, int alto)
   Config::SetCurrent(Config::GFX_SHADER_COMPILATION_MODE, ShaderCompilationMode::Synchronous);
   Config::SetCurrent(Config::GFX_WAIT_FOR_SHADERS_BEFORE_STARTING, false);
   Config::SetCurrent(Config::GFX_SHADER_CACHE, false);
+  // Algún juego pide en sus ajustes de Dolphin suavizado de bordes (MSAA): en el iPhone, sin él
+  Config::SetCurrent(Config::GFX_MSAA, 1u);
+  Config::SetCurrent(Config::GFX_SSAA, false);
 
   WindowSystemInfo wsi;
   wsi.type = WindowSystemType::Headless;
@@ -607,6 +605,39 @@ EMSCRIPTEN_KEEPALIVE u32* gc_tr_spr()
 EMSCRIPTEN_KEEPALIVE u32* gc_tr_excepciones()
 {
   return &Core::System::GetInstance().GetPPCState().Exceptions;
+}
+// Dónde está el procesador de la consola, para el rastro del arranque (v0.81.5).
+// 0: PC, 1: LR, 2: MSR, 3: SRR0 (PC de la última excepción), 4: hilo del sistema en marcha (0x800000E4),
+// 5: parches aplicados al DOL, 6: MMU.
+EMSCRIPTEN_KEEPALIVE u32 gc_cpu(int cual)
+{
+  if (!s_arrancado || s_terminado)
+    return 0;
+  auto& system = Core::System::GetInstance();
+  const auto& p = system.GetPPCState();
+  switch (cual)
+  {
+  case 0:
+    return p.pc;
+  case 1:
+    return p.spr[SPR_LR];
+  case 2:
+    return p.msr.Hex;
+  case 3:
+    return p.spr[SPR_SRR0];
+  case 4:
+  {
+    const u8* ram = system.GetMemory().GetRAM();
+    return ram ? (u32(ram[0xE4]) << 24) | (u32(ram[0xE5]) << 16) | (u32(ram[0xE6]) << 8) | ram[0xE7] : 0;
+  }
+  case 5:  // parches del juego aplicados al ejecutable que se traduce
+    return Puchi::g_parches_dol;
+  case 6:  // el juego necesita la MMU (sus ajustes en Dolphin): el código traducido no la lleva
+    return Config::Get(Config::MAIN_MMU) ? 1 : 0;
+  default:
+    // 32 a 63: los registros generales (para recorrer la pila en las pruebas)
+    return cual >= 32 && cual < 64 ? p.gpr[cual - 32] : 0;
+  }
 }
 EMSCRIPTEN_KEEPALIVE u32* gc_tr_mapa()
 {

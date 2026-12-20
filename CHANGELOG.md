@@ -1,5 +1,18 @@
 # Cambios
 
+## 0.81.5 (20/12/2026)
+
+Registro del usuario con la v0.81.4: Eternal Darkness (GEDP01) se sigue quedando al arrancar, ya desde el principio (sin seguir donde se dejó): 12 dibujos y 15 imágenes, y desde ahí el procesador da vueltas sin dibujar, sin leer del disco y sin descansar. F-Zero GX se sigue cerrando entre los campos 30 y 60.
+
+- Reproducido aquí con un disco de prueba hecho con el código de Eternal Darkness que pasó el usuario y el resto a cero (solo en la carpeta temporal de trabajo): con la región europea en la cabecera se queda igual que en el iPhone (12 dibujos, 15 imágenes). Con el intérprete de Dolphin, sin traducir, también se queda, y antes (en el campo 9). No es un fallo del código traducido.
+- Causa: el juego registra una función que salta cuando la tarjeta gráfica acaba de dibujar y que espera, bloqueada, un mensaje que el bucle principal manda justo después de pedir ese aviso. En la consola la tarjeta gráfica tarda lo suficiente; en Dolphin el aviso llega antes que el mensaje, la consola se bloquea dentro de la interrupción con el reparto de hilos apagado y la lista de hilos que esperan acaba en un bucle sin fin. Dolphin lo sabe y lo arregla con un parche para cada versión del juego («Fix startup hang» en `Data/Sys/GameSettings/GEDP01.ini` y los de las demás regiones: el arranque espera a que la tarjeta gráfica acabe). La app no cargaba los ajustes por juego de Dolphin (solo `GFZ.ini`, escrito a mano en la v0.81.2).
+- El núcleo lleva ahora los ajustes y parches de Dolphin para los juegos de GameCube (los ficheros que empiezan por G y D, sin comentarios ni trucos y solo los que dicen algo: 451 ficheros, unos 40 KB) y `gc_iniciar` los deja donde Dolphin los busca, junto a las fuentes de la v0.81.4 (`--embed-file` de una carpeta preparada en `nucleos/compilar_gc.sh`, `/puchisys`). `GFZ.ini` es ahora el de Dolphin (lo mismo de antes). Lo que fija la app manda sobre ellos; además, sin suavizado de bordes aunque un juego lo pida.
+- Los parches que cambian el código del juego (`[OnFrame]`) se aplican también a la copia del ejecutable que se traduce (`ParcheEnDol` en `Puchi.cpp`, desde `PatchEngine::LoadPatches`): si no, el código traducido sería el de antes del parche y, al ver la memoria distinta, la app no lo traduciría o lo apagaría todo.
+- Los juegos que en sus ajustes piden la MMU de la consola (unos 26) siguen sin traducir: el código traducido va directo a la memoria.
+- Comprobado con el disco de prueba de Eternal Darkness: con el intérprete y con el código traducido pasa del logo, dibuja una imagen por campo, la consola descansa entre imágenes y a los 65 campos empieza a cargar del disco («BOOOT PAK LOAD»; después se para porque el disco de prueba no tiene los datos). Los dos caminos van igual.
+- Rastro del arranque: cada 10 campos hasta el 60 (después, en el 90, 120, 240 y 600) y con dónde está el procesador de la consola (`pc` y `lr`) y los parches aplicados (`parches`), con `gc_cpu` (nueva en el núcleo). Si F-Zero GX se vuelve a cerrar, el registro dirá en qué campo y en qué parte de su código.
+- Pruebas: la de navegador de la GameCube comprueba el rastro del campo 10 y `pc` y `lr` en el del 30.
+
 ## 0.81.4 (20/12/2026)
 
 Registro del usuario con la v0.81.2: F-Zero GX se cierra nada más arrancar (la app vuelve a empezar un segundo después de «Juego abierto», sin ninguna medida) y Eternal Darkness no se cierra pero se queda parado al arrancar: el código traducido trabaja al 100 % sin dibujar nada ni leer del disco. Los dos dan en el registro el aviso de Dolphin «Trying to access Windows-1252 fonts but they are not loaded».

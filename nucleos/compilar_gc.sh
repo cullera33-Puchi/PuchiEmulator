@@ -49,10 +49,20 @@ ENLACE=(-O3 -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=268435456 -sMAXIMUM_MEMORY=
 	"-sEXPORTED_FUNCTIONS=['_main','_malloc','_free']"
 	-sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sFULL_ES3 -sGL_ENABLE_GET_PROC_ADDRESS
 	-sALLOW_TABLE_GROWTH=1 -sASYNCIFY "-sASYNCIFY_ONLY=@$RAIZ/nucleos/gc/gc_asyncify.txt" --profiling-funcs
-	# Fuentes libres de Dolphin (Droid Sans, Apache 2.0, Data/Sys/GC): sin la IPL de la consola, los juegos
-	# leen de ahí el texto del sistema. gc_iniciar las pasa a la carpeta Sys de Dolphin (v0.81.4)
-	# (una sola opción: CMake quita las repetidas)
-	--embed-file "$DOLPHIN/Data/Sys/GC@/fuentes")
+	# Lo que hace falta de la carpeta Sys de Dolphin, en /puchisys (una sola opción: CMake quita las
+	# repetidas); gc_iniciar lo pasa a donde Dolphin lo busca:
+	# - GC: fuentes libres (Droid Sans, Apache 2.0): sin la IPL de la consola, los juegos leen de ahí el
+	#   texto del sistema (v0.81.4)
+	# - GameSettings: los ajustes y parches de cada juego de GameCube (G y D; los de Wii no) (v0.81.5)
+	--embed-file "$TRABAJO/puchisys@/puchisys")
+rm -rf "$TRABAJO/puchisys"
+mkdir -p "$TRABAJO/puchisys/GameSettings"
+cp -r "$DOLPHIN/Data/Sys/GC" "$TRABAJO/puchisys/GC"
+# Sin comentarios ni trucos (ActionReplay y Gecko: los trucos están apagados), y solo los que dicen algo
+for f in "$DOLPHIN"/Data/Sys/GameSettings/[GD]*.ini; do
+	contenido="$(awk '/^\[/{vale = ($0 !~ /^\[(ActionReplay|Gecko|AR_|Patches_Retro)/)} vale && !/^#/ && NF' "$f")"
+	if grep -qv '^\[' <<< "$contenido"; then printf '%s\n' "$contenido" > "$TRABAJO/puchisys/GameSettings/$(basename "$f")"; fi
+done
 mkdir -p "$CONSTRUCCION"
 (
 	cd "$CONSTRUCCION"

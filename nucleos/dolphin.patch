@@ -736,6 +736,43 @@ index 68ea889..434e776 100644
  #include <arpa/inet.h>
  #include <fcntl.h>
  #include <net/if.h>
+diff --git a/Source/Core/Core/PatchEngine.cpp b/Source/Core/Core/PatchEngine.cpp
+index e162b6e..9b6e0e5 100644
+--- a/Source/Core/Core/PatchEngine.cpp
++++ b/Source/Core/Core/PatchEngine.cpp
+@@ -6,6 +6,7 @@
+ // in ActionReplay.cpp/h.
+ 
+ #include "Core/PatchEngine.h"
++#include "Core/Puchi.h"
+ 
+ #include <algorithm>
+ #include <array>
+@@ -182,6 +183,24 @@ void LoadPatches()
+   Common::IniFile localIni = sconfig.LoadLocalGameIni();
+ 
+   LoadPatchSection("OnFrame", &s_on_frame, globalIni, localIni);
++#ifdef __EMSCRIPTEN__
++  // PuchiEmulator: los parches del juego (como «Fix startup hang» de Eternal Darkness) también van en la
++  // copia del ejecutable que se traduce a WebAssembly: si no, el código traducido sería el de antes
++  // del parche y, al ver la RAM distinta, la app no traduciría o lo apagaría todo
++  Puchi::g_parches_dol = 0;
++  for (const Patch& patch : s_on_frame)
++  {
++    if (!patch.enabled)
++      continue;
++    for (const PatchEntry& entry : patch.entries)
++    {
++      const u32 bytes = entry.type == PatchType::Patch8Bit  ? 1 :
++                        entry.type == PatchType::Patch16Bit ? 2 :
++                                                              4;
++      Puchi::ParcheEnDol(entry.address, bytes, entry.value, entry.conditional, entry.comparand);
++    }
++  }
++#endif
+ 
+ #ifdef USE_RETRO_ACHIEVEMENTS
+   AchievementManager::GetInstance().FilterApprovedPatches(s_on_frame, sconfig.GetGameID(),
 diff --git a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
 index 5717ba1..1977691 100644
 --- a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
@@ -934,10 +971,10 @@ index 2054441..26a1b10 100644
  
 diff --git a/Source/Core/Core/Puchi.cpp b/Source/Core/Core/Puchi.cpp
 new file mode 100644
-index 0000000..3445ca0
+index 0000000..e5e0467
 --- /dev/null
 +++ b/Source/Core/Core/Puchi.cpp
-@@ -0,0 +1,224 @@
+@@ -0,0 +1,255 @@
 +// PuchiEmulator: enganches entre Dolphin y la envoltura de la app (ver Puchi.h).
 +#include "Core/Puchi.h"
 +
@@ -996,6 +1033,7 @@ index 0000000..3445ca0
 +EstadisticasTr g_tr_est{};
 +u64 g_tr_traza = 0;
 +std::vector<u8> g_dol;
++u32 g_parches_dol = 0;
 +
 +// Disposición del bloque de estado (generador.js, M)
 +namespace
@@ -1161,13 +1199,43 @@ index 0000000..3445ca0
 +    return;
 +  }
 +}
++
++void ParcheEnDol(u32 direccion, u32 bytes, u32 valor, bool condicional, u32 comparar)
++{
++  if (g_dol.size() < 0x100 || (bytes != 1 && bytes != 2 && bytes != 4))
++    return;
++  u8* d = g_dol.data();
++  auto b32 = [d](u32 o) { return (u32(d[o]) << 24) | (u32(d[o + 1]) << 16) | (u32(d[o + 2]) << 8) | d[o + 3]; };
++  // Secciones del DOL: 7 de texto y 11 de datos
++  for (int s = 0; s < 18; s++)
++  {
++    const u32 off = b32(s * 4), dir = b32(0x48 + s * 4), tam = b32(0x90 + s * 4);
++    if (!tam || off + tam > g_dol.size())
++      continue;
++    const u32 a = (direccion & 0x01FFFFFF) - (dir & 0x01FFFFFF);
++    if ((direccion & 0x01FFFFFF) < (dir & 0x01FFFFFF) || a + bytes > tam)
++      continue;
++    u8* p = d + off + a;
++    u32 actual = 0;
++    for (u32 i = 0; i < bytes; i++)
++      actual = (actual << 8) | p[i];
++    const u32 mascara = bytes == 4 ? 0xFFFFFFFFu : ((1u << (8 * bytes)) - 1);
++    if (condicional && actual != (comparar & mascara))
++      return;
++    for (u32 i = 0; i < bytes; i++)
++      p[i] = static_cast<u8>(valor >> (8 * (bytes - 1 - i)));
++    if (actual != (valor & mascara))
++      g_parches_dol++;
++    return;
++  }
++}
 +}  // namespace Puchi
 diff --git a/Source/Core/Core/Puchi.h b/Source/Core/Core/Puchi.h
 new file mode 100644
-index 0000000..93be7c0
+index 0000000..b9674c6
 --- /dev/null
 +++ b/Source/Core/Core/Puchi.h
-@@ -0,0 +1,65 @@
+@@ -0,0 +1,68 @@
 +// PuchiEmulator: enganches entre Dolphin y la envoltura de la app (nucleos/gc/main.cpp).
 +// Sin hilos de Emscripten, la consola corre en una fibra: al acabar cada campo de vídeo, la CPU
 +// vuelve al bucle de CPUManager::Run y desde allí cede el control a la app hasta el siguiente.
@@ -1229,6 +1297,9 @@ index 0000000..93be7c0
 +void TraducidoComprobar(Core::System& system);
 +// El DOL del disco (para la traducción y la comprobación)
 +extern std::vector<u8> g_dol;
++// Parches del juego (Data/Sys/GameSettings, [OnFrame]) aplicados también a g_dol (v0.81.5)
++extern u32 g_parches_dol;
++void ParcheEnDol(u32 direccion, u32 bytes, u32 valor, bool condicional, u32 comparar);
 +}  // namespace Puchi
 +
 +// Tarjeta de memoria de la ranura A: la escribe ya en su fichero (/tarjeta/A.raw). Devuelve el tamaño.
