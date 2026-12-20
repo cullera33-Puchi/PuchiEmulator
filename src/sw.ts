@@ -24,7 +24,10 @@ function aislar(respuesta: Response): Response {
   cabeceras.set('Cross-Origin-Opener-Policy', 'same-origin')
   cabeceras.set('Cross-Origin-Embedder-Policy', 'require-corp')
   cabeceras.set('Cross-Origin-Resource-Policy', 'same-origin')
-  return new Response(respuesta.body, { status: respuesta.status, statusText: respuesta.statusText, headers: cabeceras })
+  // Una respuesta sin cuerpo por su código (304 de una revalidación, 204…) no admite cuerpo: con él, Safari
+  // da error y la petición falla (v0.80.1: uno de cada dos hilos de la prueba de GameCube)
+  const sinCuerpo = [101, 103, 204, 205, 304].includes(respuesta.status)
+  return new Response(sinCuerpo ? null : respuesta.body, { status: respuesta.status, statusText: respuesta.statusText, headers: cabeceras })
 }
 
 // Lo guardado en el iPhone (la app entera, núcleos incluidos), con las cabeceras

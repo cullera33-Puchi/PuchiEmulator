@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.80.1",
+    "fecha": "20/12/2026",
+    "cambios": [
+      "Arreglada la «Prueba de GameCube» en Safari: algunas medidas salían como «el hilo ha fallado».",
+      "Mismo arreglo para las novedades y los índices de carátulas y trucos, que a veces no se cargaban."
+    ]
+  },
+  {
     "version": "0.80.0",
     "fecha": "20/12/2026",
     "cambios": [

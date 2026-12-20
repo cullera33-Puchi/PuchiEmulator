@@ -1,5 +1,9 @@
 # Cambios
 
+## 0.80.1 (20/12/2026)
+
+- Service worker: al añadir las cabeceras de aislamiento, una respuesta sin cuerpo por su código (304 de una revalidación, 204, 205) se rehace sin cuerpo (`aislar` en `src/sw.ts`). Con WebKit, la revalidación llegaba como 304 y crear la respuesta con cuerpo fallaba («Response cannot have a body with the given status»): en la prueba de GameCube fallaba uno de cada dos hilos («el hilo ha fallado»), y podía pasar con cualquier fichero que la app pide a la red (novedades e índices). Lo encontró la prueba de navegador con WebKit de la v0.80.0.
+
 ## 0.80.0 (20/12/2026)
 
 Petición del usuario: jugar a F-Zero GX de GameCube a 60 imágenes por segundo. Fases 1 y 2 hechas fuera de la app (Dolphin sola, descartada; un traductor propio de PowerPC a WebAssembly, prometedor), y la fase intermedia que aprobó: corregir lo que encontró la revisión del traductor y medirlo en su iPhone. También pidió poder sacar el código de su disco desde la app para adjuntarlo en el chat.
