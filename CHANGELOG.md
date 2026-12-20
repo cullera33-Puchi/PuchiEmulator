@@ -1,5 +1,15 @@
 # Cambios
 
+## 0.81.4 (20/12/2026)
+
+Registro del usuario con la v0.81.2: F-Zero GX se cierra nada más arrancar (la app vuelve a empezar un segundo después de «Juego abierto», sin ninguna medida) y Eternal Darkness no se cierra pero se queda parado al arrancar: el código traducido trabaja al 100 % sin dibujar nada ni leer del disco. Los dos dan en el registro el aviso de Dolphin «Trying to access Windows-1252 fonts but they are not loaded».
+
+- Fuentes de letra de la consola: sin la BIOS (IPL) de la GameCube, Dolphin carga unas suyas libres (Droid Sans, Apache 2.0, `Data/Sys/GC`), pero el núcleo no las llevaba. Los juegos que preparan el texto del sistema al arrancar leían basura en su lugar. Ahora van dentro del núcleo (`--embed-file` de la carpeta `Data/Sys/GC` en `nucleos/compilar_gc.sh`, unos 280 KB con su licencia) y `gc_iniciar` las deja donde Dolphin las busca.
+- Comprobado con un disco de prueba hecho con el código de F-Zero GX que pasó el usuario y el resto de ficheros a cero (se queda en la carpeta temporal de trabajo, nunca en el repositorio): el aviso desaparece, y también la lectura fuera de la memoria que venía justo después (de la dirección 0x14, donde el código traducido y Dolphin daban cosas distintas). Con y sin traducción, el juego llega igual hasta cargar sus datos, que en ese disco están a cero. Los programas de prueba propios dan lo mismo con y sin traducción.
+- Rastro del arranque de la GameCube en el registro («Arranque de GameCube»): al arrancar la consola, al empezar y al acabar de traducir el código y en los campos 1, 30, 60, 120, 240 y 600, con la memoria, las imágenes, los dibujos, el disco, lo hecho por el código traducido y los tres últimos avisos de Dolphin (sin la hora ni las líneas que nombran el fichero del disco, `avisosDolphin`). El hilo del motor los manda a la página como mensaje aparte (`MensajeRegistro`) y la página los anota en cuanto llegan, para que quede rastro aunque iOS cierre la página justo después.
+- Ajustes, Acerca de: la autoría de la letra («Letra del sistema de GameCube»).
+- Pruebas: unitaria de `avisosDolphin`; la de navegador de la GameCube comprueba el rastro (consola, traducción y campo 30) y la de Acerca de, la autoría.
+
 ## 0.81.3 (20/12/2026)
 
 Petición del usuario: poner en la app los iconos de consolas que ha pasado (tema Systematic de RetroArch, de baxysquare y colaboradores, CC BY 4.0).

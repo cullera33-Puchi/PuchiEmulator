@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.81.4",
+    "fecha": "20/12/2026",
+    "cambios": [
+      "GameCube: el núcleo ya lleva la letra del sistema de la consola. Faltaba, y es la causa más probable de que F-Zero GX y Eternal Darkness se quedasen al arrancar.",
+      "El registro apunta cómo va el arranque de cada juego de GameCube, aunque la app se cierre.",
+      "La autoría de la letra está en Ajustes, Acerca de."
+    ]
+  },
+  {
     "version": "0.81.3",
     "fecha": "20/12/2026",
     "cambios": [

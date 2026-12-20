@@ -323,6 +323,7 @@ test('buscar actualización en Ajustes, Acerca de (v0.45.0)', async ({ page }) =
   await expect(page.getByText(/Tienes la última versión|No se ha podido buscar/)).toBeVisible({ timeout: 25_000 })
   // La autoría de los iconos de las consolas, como pide su licencia (v0.81.3)
   await expect(page.getByRole('link', { name: /Iconos de las consolas.*Systematic.*CC BY 4\.0/ })).toBeVisible()
+  await expect(page.getByRole('link', { name: /Letra del sistema de GameCube.*Droid Sans.*Apache 2\.0/ })).toBeVisible()
 })
 
 test('comprobación en el iPhone: marcar, recordar y enviar con el registro (v0.44.0)', async ({ page }) => {
@@ -4841,6 +4842,19 @@ test('GameCube con Dolphin: abre el disco de prueba, mando de GameCube, estados 
   )
   expect(memorias.length).toBeGreaterThan(0)
   for (const mb of memorias) expect(mb).toBeLessThanOrEqual(400)
+  // Rastro del arranque (v0.81.4): arranque de la consola, código traducido y los primeros campos
+  const leerRastro = () =>
+    page.evaluate(() =>
+      (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[])
+        .filter((e) => e.m === 'Arranque de GameCube')
+        .map((e) => JSON.parse(e.x ?? '{}') as Record<string, number | string>),
+    )
+  await expect.poll(async () => (await leerRastro()).some((r) => r.paso === 'campo' && r.campos === 30), { timeout: 60_000 }).toBe(true)
+  const rastro = await leerRastro()
+  const pasos = rastro.map((r) => r.paso)
+  for (const p of ['consola', 'traduciendo', 'traducido', 'campo']) expect(pasos).toContain(p)
+  expect(rastro.find((r) => r.paso === 'traducido')?.trFunciones).toBeGreaterThan(0)
+  for (const r of rastro) expect(Number(r.memMb)).toBeLessThanOrEqual(400)
 
   // Estados: Dolphin los guarda entre campos
   await page.getByRole('button', { name: 'Guardar rápido' }).click()

@@ -30,6 +30,15 @@ export type EventoRitmo =
   /** La consola ha cambiado de ritmo (v0.43.0): la página cuenta los pulsos con él */
   | { evento: 'tiempos'; fps: number; frecuencia: number }
 
+/**
+ * Una línea para el registro que manda el núcleo desde el hilo (v0.81.4, el rastro del arranque de la
+ * GameCube): la página la anota en cuanto llega, para que quede aunque iOS cierre la página justo después
+ */
+export interface MensajeRegistro {
+  registro: string
+  datos?: Record<string, number | string>
+}
+
 /** Medidas para el registro, acumuladas desde la última vez que se pidieron */
 export interface MedidaRitmo {
   ms: number

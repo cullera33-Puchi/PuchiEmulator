@@ -18,6 +18,7 @@ import type { FicheroSombreadores, NucleoMotor } from './nucleo'
 import { prepararNucleo } from './nucleo'
 import type { InfoTraductor, ModuloConTraductor, Traductor } from './traductorGc'
 import { activarTraductor, cargarTraductor, dolEnRam, leerMedidasTr, medidaTraductor } from './traductorGc'
+import type { MensajeRegistro } from './ritmoPropio'
 
 interface SistemaFicheros {
   mkdirTree(ruta: string): void
@@ -67,6 +68,44 @@ const MS_PARON = 33
 /** El código traducido: se mira si el ejecutable ya está en la memoria cada tantos campos, y hasta cuándo */
 const CAMPOS_ENTRE_INTENTOS_TR = 30
 const MAX_INTENTOS_TR = 120
+
+/**
+ * Rastro del arranque (v0.81.4): en qué campos se anota y qué líneas del registro de Dolphin se copian. Si
+ * iOS cierra la página al abrir un juego, el registro dice hasta dónde llegó
+ */
+const CAMPOS_RASTRO = new Set([1, 30, 60, 120, 240, 600])
+const AVISO_DOLPHIN = /warning|invalid|error|unknown|panic|fail|unhandled|exception/i
+
+/** Una línea para el registro de la app, desde el hilo del motor (la GameCube solo funciona en él) */
+function enviarRegistro(registro: string, datos: Record<string, number | string>): void {
+  if (typeof (globalThis as { WorkerGlobalScope?: unknown }).WorkerGlobalScope === 'undefined') return
+  try {
+    const mensaje: MensajeRegistro = { registro, datos }
+    ;(globalThis as unknown as Worker).postMessage(mensaje)
+  } catch {
+    // Sin página que lo reciba
+  }
+}
+
+/**
+ * Los últimos avisos del registro de Dolphin (como mucho `max`, sin repetir), sin la hora ni el fichero
+ * de Dolphin y sin las líneas que nombran el disco (llevan el nombre del fichero del juego)
+ */
+export function avisosDolphin(registro: string, max = 3): string[] {
+  const r: string[] = []
+  for (const linea of registro.split('\n').reverse()) {
+    if (!AVISO_DOLPHIN.test(linea) || linea.includes('/disco')) continue
+    const texto = linea
+      .replace(/^\s*\d+:\d+:\d+\s+\S+:\d+\s+\w\[\w+\]:\s*/, '')
+      .replace(/^\[aviso\]\s*/, '')
+      .replace(/^Warning:\s*/, '')
+      .trim()
+      .slice(0, 160)
+    if (texto && !r.includes(texto)) r.push(texto)
+    if (r.length >= max) break
+  }
+  return r.reverse()
+}
 
 /** Medida acumulada del núcleo (`gc_medida`) */
 const MEDIDA = { msConsola: 0, msGpu: 1, dibujos: 2, sombreadores: 3, discoKb: 4, presentadas: 5, campos: 6 } as const
@@ -243,6 +282,8 @@ export class NucleoDolphin implements NucleoMotor {
   private parones = { sombreadores: 0, disco: 0, otros: 0, msMax: 0 }
   private msCampos = 0
   private camposMedidos = 0
+  /** Campos desde que se abrió el juego, para el rastro del arranque */
+  private camposTotales = 0
   /**
    * El código del juego traducido a WebAssembly (`traductorGc.ts`): se activa en cuanto el ejecutable está en
    * la memoria de la consola (normalmente, desde el primer campo). Si no se puede, el juego sigue con el
@@ -351,11 +392,14 @@ export class NucleoDolphin implements NucleoMotor {
     this.m._gc_mando(this.mascara, ...this.palancas, this.gatilloL, this.gatilloR)
     const sombreadores = this.m._gc_medida(MEDIDA.sombreadores)
     const disco = this.m._gc_medida(MEDIDA.discoKb)
+    // El primer campo arranca la consola
+    if (this.camposTotales === 0) this.rastro('consola')
     const t = performance.now()
     if (this.m._gc_fotograma() !== 0) throw new Error(this.error() || 'Dolphin se ha parado')
     const ms = performance.now() - t
     this.msCampos += ms
     this.camposMedidos++
+    if (CAMPOS_RASTRO.has(++this.camposTotales)) this.rastro('campo', { msCampo: Math.round(ms) })
     if (ms > MS_PARON) {
       // Por qué ha tardado: un efecto gráfico nuevo (su programa de WebGL), el disco u otra cosa
       if (this.m._gc_medida(MEDIDA.sombreadores) !== sombreadores) this.parones.sombreadores++
@@ -381,11 +425,46 @@ export class NucleoDolphin implements NucleoMotor {
       return
     }
     this.traductor = null
+    this.rastro('traduciendo', { dolKb: Math.round(this.m._gc_dol_tam() / 1024) })
     try {
       this.infoTr = activarTraductor(this.m, traductor)
       this.antesTr = leerMedidasTr(this.m)
+      const i = this.infoTr
+      this.rastro('traducido', { trFunciones: i.funciones, trKbModulo: i.kbModulo, trMsTraducir: i.msTotal, trMsCompilar: i.msCompilar })
     } catch (e) {
       this.errorTr = e instanceof Error ? e.message : String(e)
+      this.rastro('sin traducir', { trError: this.errorTr })
+    }
+  }
+
+  /**
+   * Una línea del rastro del arranque (v0.81.4): lo acumulado desde que se abrió el juego, sin tocar las
+   * medidas de «Rendimiento», y los últimos avisos de Dolphin
+   */
+  private rastro(paso: string, extra: Record<string, number | string> = {}): void {
+    try {
+      const m = this.m
+      const datos: Record<string, number | string> = {
+        paso,
+        campos: m._gc_medida(MEDIDA.campos),
+        memMb: Math.round(m.wasmMemory.buffer.byteLength / 1048576),
+        imagenes: m._gc_medida(MEDIDA.presentadas),
+        dibujos: m._gc_medida(MEDIDA.dibujos),
+        sombreadores: m._gc_medida(MEDIDA.sombreadores),
+        discoKb: Math.round(m._gc_medida(MEDIDA.discoKb)),
+        ...extra,
+      }
+      if (this.infoTr) {
+        // Lo acumulado desde que se activó el código traducido
+        const t = medidaTraductor(leerMedidasTr(m), [], 1)
+        for (const k of ['trPct', 'trNoSoportadas', 'trBloquesDolphin', 'trPausas', 'trContinuaciones', 'trEsperas', 'trInvalidadas', 'trCambio'])
+          if (t[k] !== undefined) datos[k] = t[k]
+      }
+      const avisos = m._gc_registro ? avisosDolphin(m.UTF8ToString(m._gc_registro())) : []
+      avisos.forEach((a, i) => (datos[`dolphin${i + 1}`] = a))
+      enviarRegistro('Arranque de GameCube', datos)
+    } catch {
+      // El rastro no puede parar el juego
     }
   }
 

@@ -9,7 +9,7 @@ import { Motor, type ConfigMotor, type InfoMotor, type PeticionFotogramas, type 
 import { prepararNucleo, type FicheroSombreadores } from './nucleo'
 import type { PantallasDS, PrincipalDS } from './pantallasDS'
 import type { Disposicion, Imagenes } from './pintor'
-import { horaComun, type EntradaRitmo, type EventoRitmo, type MedidaRitmo } from './ritmoPropio'
+import { horaComun, type EntradaRitmo, type EventoRitmo, type MedidaRitmo, type MensajeRegistro } from './ritmoPropio'
 
 /** El hilo no ha arrancado o ha dejado de contestar (no es un fallo del juego) */
 export class ErrorHilo extends Error {}
@@ -127,7 +127,11 @@ class Hilo {
 
   constructor() {
     this.hilo = new Worker(new URL('./motor.worker.ts', import.meta.url), { type: 'module' })
-    this.hilo.onmessage = (e: MessageEvent<{ id: number; r?: unknown; error?: string } | EventoRitmo>) => {
+    this.hilo.onmessage = (e: MessageEvent<{ id: number; r?: unknown; error?: string } | EventoRitmo | MensajeRegistro>) => {
+      if ('registro' in e.data) {
+        registrar('info', e.data.registro, e.data.datos)
+        return
+      }
       if ('evento' in e.data) {
         if (this.alEvento) this.alEvento(e.data)
         else if (e.data.evento === 'imagen') {

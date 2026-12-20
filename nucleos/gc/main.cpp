@@ -230,6 +230,19 @@ EMSCRIPTEN_KEEPALIVE int gc_iniciar(int ancho, int alto)
     File::WriteStringToFile(dir + "GFZ.ini",
                             "[Core]\nFPRF = True\nCPUThread = False\n\n[Video_Hacks]\nEFBAccessTileSize = 0\n");
   }
+  // Fuentes de la IPL (v0.81.4): sin la BIOS de la consola, Dolphin carga las suyas libres de Sys/GC.
+  // El núcleo las lleva en /fuentes (--embed-file); sin ellas, los juegos leían basura al preparar el
+  // texto del sistema (F-Zero GX y Eternal Darkness se quedaban al arrancar)
+  {
+    const std::string dir = File::GetSysDirectory() + GC_SYS_DIR DIR_SEP;
+    File::CreateFullPath(dir);
+    for (const char* f : {FONT_WINDOWS_1252, FONT_SHIFT_JIS})
+    {
+      const std::string origen = std::string("/fuentes/") + f;
+      if (File::Exists(origen))
+        File::Rename(origen, dir + f);
+    }
+  }
   auto* log = Common::Log::LogManager::GetInstance();
   if (log)
   {

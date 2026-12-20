@@ -48,7 +48,11 @@ ENLACE=(-O3 -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=268435456 -sMAXIMUM_MEMORY=
 	"-sEXPORTED_RUNTIME_METHODS=['ccall','FS','HEAPU8','HEAP16','HEAPU32','UTF8ToString','specialHTMLTargets','addFunction','wasmMemory','wasmTable']"
 	"-sEXPORTED_FUNCTIONS=['_main','_malloc','_free']"
 	-sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sFULL_ES3 -sGL_ENABLE_GET_PROC_ADDRESS
-	-sALLOW_TABLE_GROWTH=1 -sASYNCIFY "-sASYNCIFY_ONLY=@$RAIZ/nucleos/gc/gc_asyncify.txt" --profiling-funcs)
+	-sALLOW_TABLE_GROWTH=1 -sASYNCIFY "-sASYNCIFY_ONLY=@$RAIZ/nucleos/gc/gc_asyncify.txt" --profiling-funcs
+	# Fuentes libres de Dolphin (Droid Sans, Apache 2.0, Data/Sys/GC): sin la IPL de la consola, los juegos
+	# leen de ahí el texto del sistema. gc_iniciar las pasa a la carpeta Sys de Dolphin (v0.81.4)
+	# (una sola opción: CMake quita las repetidas)
+	--embed-file "$DOLPHIN/Data/Sys/GC@/fuentes")
 mkdir -p "$CONSTRUCCION"
 (
 	cd "$CONSTRUCCION"

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { BOTON } from './botones'
 import {
   aGc,
+  avisosDolphin,
   comprimirEstado,
   descomprimirEstado,
   ejeGcX,
@@ -108,5 +109,23 @@ describe('GameCube con Dolphin', () => {
     const otraVersion = c.slice()
     otraVersion[4] = 2
     expect(descomprimirEstado(otraVersion)).toBeNull()
+  })
+
+  it('el rastro del arranque copia los últimos avisos de Dolphin, sin hora, sin repetir y sin el disco', () => {
+    const registro = [
+      '18:47:430 Core/HW/EXI/EXI_DeviceIPL.cpp:334 W[MASTER]: Warning: Error: Trying to access Windows-1252 fonts but they are not loaded.',
+      '[aviso] Warning: Error: Trying to access Windows-1252 fonts but they are not loaded.',
+      '18:47:500 Core/Boot/Boot.cpp:80 N[BOOT]: Booting from disc: /disco/Juego privado.iso',
+      '18:47:600 Core/DVD/DVDInterface.cpp:500 E[DVDINTERFACE]: Error reading /disco/Juego privado.iso',
+      '18:49:975 Core/PowerPC/MMU.cpp:1238 W[MASTER]: Warning: Invalid read from 0x81800000, PC = 0x8149a7c4.',
+      'The game probably would have crashed on real hardware.',
+      '',
+    ].join('\n')
+    expect(avisosDolphin(registro)).toEqual([
+      'Error: Trying to access Windows-1252 fonts but they are not loaded.',
+      'Invalid read from 0x81800000, PC = 0x8149a7c4.',
+    ])
+    expect(avisosDolphin(registro, 1)).toEqual(['Invalid read from 0x81800000, PC = 0x8149a7c4.'])
+    expect(avisosDolphin('')).toEqual([])
   })
 })
