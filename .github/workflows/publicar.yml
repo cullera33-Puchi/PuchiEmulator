@@ -3,6 +3,10 @@ name: Publicar en GitHub Pages
 # Publica la app en https://<usuario>.github.io/<repositorio>/ en cada envío a main.
 # Requisito, una sola vez: Settings, Pages, Source: GitHub Actions.
 # Los núcleos (public/nucleos) ya van compilados en el repositorio: ver nucleos/README.md.
+#
+# Desde el 20/12/2026, en paralelo: las pruebas de navegador repartidas en cuatro máquinas y, a la vez,
+# los tests y el build de la página. Se publica solo si pasa todo. La medida de los núcleos va en su
+# propio flujo (rendimiento.yml) y la publicación no la espera.
 
 on:
   push:
@@ -19,14 +23,35 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  construir:
+  navegador:
+    name: Pruebas de navegador (${{ matrix.parte }} de 4)
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      # Si una parte falla, las otras siguen: así se ve todo lo que falla de una vez
+      fail-fast: false
+      matrix:
+        parte: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
-          # El commit anterior, para medir los núcleos frente a los de la versión anterior
-          fetch-depth: 2
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build para las pruebas de navegador
+        run: npm run build
+      - name: Navegador para las pruebas
+        run: npx playwright install --with-deps chromium
+      - name: Pruebas de navegador
+        run: npm run e2e -- --trace off --shard=${{ matrix.parte }}/4
+
+  pagina:
+    name: Tests y build de la página
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -34,22 +59,6 @@ jobs:
       - run: npm ci
       - name: Tests
         run: npm test
-      - name: Build para las pruebas de navegador
-        run: npm run build
-      - name: Navegador para las pruebas
-        run: npx playwright install --with-deps chromium
-      - name: Pruebas de navegador
-        run: npm run e2e -- --trace off
-      - name: Rendimiento de los núcleos (frente a la versión anterior)
-        # Solo informa: si falla o se pasa de tiempo, la publicación sigue (v0.32.1)
-        continue-on-error: true
-        timeout-minutes: 15
-        run: |
-          mkdir -p dist/referencia/nucleos
-          for f in $(git ls-tree --name-only HEAD~1 public/nucleos/ | grep -E '\.(js|wasm)$'); do
-            git show "HEAD~1:$f" > "dist/referencia/nucleos/$(basename "$f")"
-          done
-          npm run rendimiento
       - name: Build para la ruta del repositorio
         run: npm run build
         env:
@@ -60,7 +69,7 @@ jobs:
           path: dist
 
   publicar:
-    needs: construir
+    needs: [navegador, pagina]
     runs-on: ubuntu-latest
     environment:
       name: github-pages

@@ -12,6 +12,11 @@ export default defineConfig({
   testDir: 'tests/e2e',
   testMatch: '**/*.e2e.ts',
   timeout: 60_000,
+  // Cada prueba por separado, para repartirlas entre varias máquinas en GitHub (--shard, publicar.yml);
+  // en cada máquina, una detrás de otra, como antes: varias a la vez con WebGL por software se
+  // estorban en las pruebas que miden tiempos
+  fullyParallel: true,
+  workers: 1,
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? 'github' : 'list',
   use: {

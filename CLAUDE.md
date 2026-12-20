@@ -25,7 +25,7 @@ App web privada (PWA) para jugar en el iPhone a juegos de Game Boy, Game Boy Col
 - Emulación en un hilo aparte (v0.31.0): el motor (`src/emulador/motor.ts`: núcleo, fotogramas, rebobinado y dibujo) va en `motor.worker.ts`, un hilo para toda la app; si no arranca, en el principal. Requiere OffscreenCanvas (Safari 16.4, como el SIMD de los núcleos).
 - Puente propio entre el núcleo y la app: `nucleos/puente.c` implementa la parte de libretro que necesitamos y expone funciones `pf_*`. Es el mismo para todos los núcleos.
 - Datos: solo en el iPhone (IndexedDB). Sin servidor, cuentas ni bases de datos externas.
-- Despliegue: GitHub Pages, publicado por `.github/workflows/publicar.yml` en cada envío a `main` (tests, build, pruebas de navegador y publicación).
+- Despliegue: GitHub Pages, publicado por `.github/workflows/publicar.yml` en cada envío a `main` (tests, build, pruebas de navegador y publicación). Desde el 20/12/2026, en paralelo (petición del usuario, de unos 16 minutos a unos 6): las pruebas de navegador repartidas en cuatro máquinas (`--shard`, con `fullyParallel` y una prueba a la vez en cada máquina, `playwright.config.ts`) y, a la vez, los tests y el build de la página; se publica solo si pasa todo.
 - Todo gratuito.
 
 ## Reglas que no se pueden saltar
@@ -106,7 +106,7 @@ App web privada (PWA) para jugar en el iPhone a juegos de Game Boy, Game Boy Col
 
 - Se compilan con `nucleos/compilar.sh` (Emscripten 4.0.10) y el resultado (`public/nucleos/*.js` y `*.wasm`) se sube al repositorio, para que la publicación no dependa de compilarlos. Las versiones de cada núcleo están fijadas en el script por commit.
 - Al cambiar un núcleo o el puente, recompilar, pasar las pruebas y anotarlo en `CHANGELOG.md` y en `nucleos/README.md`.
-- Opciones de compilación en `OPTIMIZACION` de `nucleos/compilar.sh` (v0.27.0): SIMD y `-flto` (FCEUmm sin `-flto`), siempre desde limpio. Todo cambio de opciones o de versión de un núcleo se mide con `npm run rendimiento` (tras `npm run build`, con los núcleos anteriores en `dist/referencia/nucleos`); el flujo de publicación lo hace solo frente al commit anterior y deja la tabla en el resumen de GitHub.
+- Opciones de compilación en `OPTIMIZACION` de `nucleos/compilar.sh` (v0.27.0): SIMD y `-flto` (FCEUmm sin `-flto`), siempre desde limpio. Todo cambio de opciones o de versión de un núcleo se mide con `npm run rendimiento` (tras `npm run build`, con los núcleos anteriores en `dist/referencia/nucleos`); en GitHub lo hace solo `.github/workflows/rendimiento.yml` frente a los núcleos de antes del envío, cuando cambia `public/nucleos` (o a mano), y deja la tabla en su resumen; desde el 20/12/2026 va aparte y la publicación no lo espera.
 - Las opciones fijas de cada núcleo van en `OPCIONES` de `src/emulador/nucleo.ts` (en mGBA: sin bordes de Super Game Boy, sin BIOS oficial).
 
 ## Cómo trabajar

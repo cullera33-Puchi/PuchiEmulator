@@ -1,0 +1,55 @@
+name: Rendimiento de los núcleos
+
+# Mide cada núcleo con su ROM de prueba frente al de la versión anterior y deja la tabla en el resumen
+# (npm run rendimiento, v0.27.0). Solo informa: la publicación no lo espera. Desde el 20/12/2026 va
+# aparte de publicar.yml y solo cuando cambia un núcleo o la propia medida; a mano, con
+# workflow_dispatch, frente al commit anterior.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'public/nucleos/**'
+      - 'tests/rendimiento/**'
+      - 'playwright.rendimiento.config.ts'
+      - '.github/workflows/rendimiento.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rendimiento
+  cancel-in-progress: false
+
+jobs:
+  medir:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - name: Núcleos de la versión anterior
+        # La de antes del envío (un envío puede llevar varios commits); a mano, el commit anterior
+        env:
+          ANTES: ${{ github.event.before }}
+        run: |
+          ref=HEAD~1
+          if [ -n "$ANTES" ] && [ "$ANTES" != 0000000000000000000000000000000000000000 ] && git fetch -q --depth=1 origin "$ANTES"; then
+            ref=$ANTES
+          fi
+          echo "Referencia: $(git rev-parse --short "$ref")"
+          mkdir -p dist/referencia/nucleos
+          for f in $(git ls-tree --name-only "$ref" public/nucleos/ | grep -E '\.(js|wasm)$'); do
+            git show "$ref:$f" > "dist/referencia/nucleos/$(basename "$f")"
+          done
+      - name: Medida
+        run: npm run rendimiento
