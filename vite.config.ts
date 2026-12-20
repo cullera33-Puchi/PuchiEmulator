@@ -49,7 +49,8 @@ export default defineConfig({
         rollupFormat: 'iife',
         // Toda la app, núcleos incluidos, queda en el iPhone para jugar sin conexión
         globPatterns: ['**/*.{js,css,html,svg,png,webmanifest,wasm}'],
-        globIgnores: ['**/novedades.json'],
+        // La prueba de GameCube (public/pruebas) no se guarda en el iPhone: se abre con conexión
+        globIgnores: ['**/novedades.json', '**/pruebas/**'],
         maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
       },
     }),

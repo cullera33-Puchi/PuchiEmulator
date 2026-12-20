@@ -1,5 +1,16 @@
 # Cambios
 
+## 0.80.0 (20/12/2026)
+
+Petición del usuario: jugar a F-Zero GX de GameCube a 60 imágenes por segundo. Fases 1 y 2 hechas fuera de la app (Dolphin sola, descartada; un traductor propio de PowerPC a WebAssembly, prometedor), y la fase intermedia que aprobó: corregir lo que encontró la revisión del traductor y medirlo en su iPhone. También pidió poder sacar el código de su disco desde la app para adjuntarlo en el chat.
+
+- Página de prueba de GameCube (`public/pruebas/gc`, desde Ajustes, Acerca de), aparte de la app y fuera de su service worker (`globIgnores` y lista de exclusión de la navegación en `src/sw.ts`): traduce siete programas de prueba propios (enteros, memoria, coma flotante, operaciones por pares, llamadas, 2.500 funciones y mezcla) y los ejecuta cinco veces en un hilo aparte, con el porcentaje de una GameCube real en frío y en caliente y la comprobación del resultado; los pasa también por el intérprete de referencia para medir cuánto más rápido es el iPhone que el servidor; y, aparte, traduce de una vez un programa de 40.000 funciones (el tamaño de un juego). Si la página se cierra por memoria, lo apunta. «Copiar resultados» para el chat. `?corto=1` usa programas cortos (pruebas).
+- «Código de tu juego»: el usuario elige su disco de GameCube en Archivos (ISO, GCM o CISO; RVZ, WIA y GCZ se rechazan con el consejo de pasarlos a ISO en Dolphin) y la página saca en el iPhone el `main.dol`, los módulos `.rel` y los `.map` y `.sel` en un .zip sin comprimir con la lista de ficheros del disco (`extraer.js`), para adjuntarlo en el chat. El disco se lee por trozos y no sale del iPhone.
+- Traductor (`scripts/gc_prueba/traductor`, copia en `public/pruebas/gc/motor` con `scripts/gc_prueba/pagina.sh`): fres, frsqrte, ps_res y ps_rsqrte con las tablas de la consola; las peticiones de pausa ya no se pierden en las funciones hoja; pausa en entradas y bucles por defecto, sin comprobar en las hojas cortas y guardando solo los registros vivos; comprobación de MMIO por defecto (salvo bases r1, r2 y r13); NaN como el PowerPC; funciones enormes partidas en piezas; memoria al traducir 40.000 funciones de 1.420 a 398 MB en el motor de Safari de Linux.
+- Medidas del traductor en el motor de Safari de Linux (porcentaje de una GameCube real, en caliente): enteros 537 %, memoria 395 %, coma flotante 65 %, operaciones por pares 38 %, llamadas 154 %, 2.500 funciones 30 % y mezcla 110 %. La comprobación de MMIO y los NaN cuestan entre un 10 y un 35 % en memoria y en operaciones por pares.
+- Programas de prueba propios en ensamblador de PowerPC (`scripts/gc_prueba/*.s`, `generar.py` y `escala.py`), sin código de Nintendo; resultados esperados del intérprete de referencia (`esperado.json`).
+- Pruebas: la página se abre desde Acerca de, traduce y ejecuta los programas con el resultado esperado y conserva las medidas; de un disco propio sintético se extraen `main.dol` y los `.rel` en ISO y en CISO, y un RVZ se rechaza.
+
 ## 0.79.0 (19/12/2026)
 
 Petición del usuario, atascado en un combate de Xenogears: el éter infinito de la biblioteca de trucos no hace efecto, y la copia de partidas con estados pesa más de 300 MB para mandarla por el chat.

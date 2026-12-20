@@ -4653,3 +4653,101 @@ test('la app se aísla con su service worker sin perder nada, y la PS2 va con do
   expect(await registro()).not.toContain('El emulador ha fallado')
   expect(await registro()).not.toContain('El hilo del motor se ha caído')
 })
+
+test('prueba de GameCube: se abre desde Acerca de, traduce y ejecuta los programas de prueba propios con el resultado esperado y copia las medidas (v0.80.0)', async ({ page }) => {
+  test.setTimeout(120_000)
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Ajustes', exact: true }).click()
+  await page.getByRole('button', { name: /^Acerca de/ }).click()
+  // El service worker de la app no se queda con la página de prueba (la abre la red)
+  await page.getByRole('link', { name: 'Prueba de GameCube' }).click()
+  await expect(page.getByRole('heading', { name: 'Prueba de GameCube' })).toBeVisible()
+  // Programas cortos: traductor e intérprete dan las sumas esperadas en los siete
+  await page.goto('/pruebas/gc/?corto=1')
+  await page.getByRole('button', { name: /^Medir/ }).click()
+  await expect(page.getByRole('button', { name: 'Medir otra vez' })).toBeVisible({ timeout: 90_000 })
+  await expect(page.locator('#traductor .fila')).toHaveCount(7)
+  await expect(page.locator('#interprete .fila')).toHaveCount(7)
+  await expect(page.locator('#traductor .valor').first()).toHaveText(/^[\d.]+ %$/)
+  await expect(page.locator('#traductor .mal, #interprete .mal')).toHaveCount(0)
+  // El programa grande (10.000 funciones con ?corto) se traduce de una vez y da su resultado
+  await page.getByRole('button', { name: 'Probar el programa grande' }).click()
+  await expect(page.locator('#grande .valor')).toHaveText('Bien', { timeout: 60_000 })
+  // Los resultados se conservan al recargar (por si la página se cierra con el programa grande)
+  await page.reload()
+  await expect(page.locator('#traductor .fila')).toHaveCount(7)
+  await expect(page.locator('#grande .valor')).toHaveText('Bien')
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  await page.getByRole('button', { name: 'Copiar resultados' }).click()
+  const texto = await page.evaluate(() => navigator.clipboard.readText())
+  expect(texto).toContain('Prueba de GameCube')
+  expect(texto).toContain('"bloques"')
+})
+
+test('prueba de GameCube: del disco del usuario se extraen main.dol y los .rel en un .zip, también en CISO; RVZ se rechaza con un aviso (v0.80.0)', async ({ page }) => {
+  // Disco de GameCube propio y mínimo: cabecera, un DOL, una FST con una carpeta y dos .rel
+  const disco = Buffer.alloc(0x40000)
+  disco.write('PUCH01', 0, 'latin1')
+  disco.writeUInt32BE(0xc2339f3d, 0x1c)
+  disco.write('PRUEBA PROPIA', 0x20, 'latin1')
+  const POS_DOL = 0x10000, POS_FST = 0x20000
+  disco.writeUInt32BE(POS_DOL, 0x420)
+  disco.writeUInt32BE(POS_FST, 0x424)
+  // DOL: una sección de texto de 0x40 bytes en 0x100
+  disco.writeUInt32BE(0x100, POS_DOL)
+  disco.writeUInt32BE(0x80003100, POS_DOL + 0x48)
+  disco.writeUInt32BE(0x40, POS_DOL + 0x90)
+  disco.writeUInt32BE(0x80003100, POS_DOL + 0xe0)
+  for (let i = 0; i < 0x40; i++) disco[POS_DOL + 0x100 + i] = i
+  const nombres = ['modulos', 'a.rel', 'b.rel', 'datos.bin']
+  const textos: number[] = []
+  let cadenas = ''
+  for (const n of nombres) { textos.push(cadenas.length); cadenas += n + '\0' }
+  const entradas = [
+    [0x01000000, 0, 5], // raíz: 5 entradas
+    [0x01000000 | textos[0], 0, 4], // carpeta «modulos» hasta la entrada 4
+    [textos[1], 0x30000, 0x10],
+    [textos[2], 0x30100, 0x20],
+    [textos[3], 0x30200, 0x30],
+  ]
+  entradas.forEach(([a, b, c], i) => { disco.writeUInt32BE(a, POS_FST + i * 12); disco.writeUInt32BE(b, POS_FST + i * 12 + 4); disco.writeUInt32BE(c, POS_FST + i * 12 + 8) })
+  disco.write(cadenas, POS_FST + entradas.length * 12, 'latin1')
+  disco.writeUInt32BE(entradas.length * 12 + cadenas.length, 0x428)
+  disco.fill(0xaa, 0x30000, 0x30010)
+  disco.fill(0xbb, 0x30100, 0x30120)
+
+  await page.goto('/pruebas/gc/')
+  const extraer = async (nombre: string, datos: Buffer) => {
+    await page.locator('#extraer-fichero').setInputFiles({ name: nombre, mimeType: 'application/octet-stream', buffer: datos })
+    await expect(page.getByRole('button', { name: 'Guardar el .zip' })).toBeVisible()
+    await expect(page.locator('#extraer-estado')).toContainText('main.dol y 2 módulos .rel')
+    const descarga = page.waitForEvent('download')
+    await page.getByRole('button', { name: 'Guardar el .zip' }).click()
+    const d = await descarga
+    expect(d.suggestedFilename()).toBe('codigo-gc-PUCH01.zip')
+    const zip = unzipSync(new Uint8Array(readFileSync(await d.path())))
+    expect(Object.keys(zip).sort()).toEqual(['ficheros.txt', 'main.dol', 'modulos/a.rel', 'modulos/b.rel'])
+    expect(zip['main.dol'].length).toBe(0x140)
+    expect(zip['main.dol'][0x100 + 5]).toBe(5)
+    expect(Buffer.from(zip['modulos/a.rel']).equals(Buffer.alloc(0x10, 0xaa))).toBe(true)
+    expect(Buffer.from(zip['modulos/b.rel']).equals(Buffer.alloc(0x20, 0xbb))).toBe(true)
+    expect(new TextDecoder().decode(zip['ficheros.txt'])).toContain('modulos/a.rel\t16')
+  }
+  await extraer('prueba.iso', disco)
+  // CISO: bloques de 0x8000; los vacíos no están en el fichero
+  const BLOQUE = 0x8000, n = disco.length / BLOQUE
+  const cab = Buffer.alloc(0x8000)
+  cab.write('CISO', 0, 'latin1')
+  cab.writeUInt32LE(BLOQUE, 4)
+  const llenos: Buffer[] = []
+  for (let b = 0; b < n; b++) {
+    const trozo = disco.subarray(b * BLOQUE, (b + 1) * BLOQUE)
+    if (trozo.some((x) => x !== 0)) { cab[8 + b] = 1; llenos.push(trozo) }
+  }
+  expect(llenos.length).toBeLessThan(n)
+  await extraer('prueba.ciso', Buffer.concat([cab, ...llenos]))
+  // RVZ: se pide pasarlo a ISO
+  await page.locator('#extraer-fichero').setInputFiles({ name: 'prueba.rvz', mimeType: 'application/octet-stream', buffer: Buffer.concat([Buffer.from('RVZ\x01', 'latin1'), Buffer.alloc(0x8000)]) })
+  await expect(page.locator('#extraer-estado')).toContainText('Pásalo a ISO')
+  await expect(page.getByRole('button', { name: 'Guardar el .zip' })).toBeHidden()
+})

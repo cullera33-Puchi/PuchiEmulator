@@ -1,0 +1,210 @@
+{
+ "bloques": {
+  "instr": 88503571,
+  "vueltas": 3000,
+  "sumas": [
+   "0x7895bc08",
+   "0x7099d18b",
+   "0x257923c6",
+   "0x3bb6e9f0"
+  ],
+  "corto": {
+   "instr": 69094,
+   "vueltas": 2,
+   "sumas": [
+    "0x7d611bbf",
+    "0x1b6998e3",
+    "0x87bf2898",
+    "0x07999218"
+   ]
+  }
+ },
+ "emparejados": {
+  "instr": 91356801,
+  "vueltas": 2700,
+  "sumas": [
+   "0x547b9835",
+   "0x37050000",
+   "0xe4552698",
+   "0x449d5278",
+   "0xac800000",
+   "0x08bb2535",
+   "0x01cc65c1",
+   "0x875ca405"
+  ],
+  "corto": {
+   "instr": 111897,
+   "vueltas": 3,
+   "sumas": [
+    "0x4ee928a3",
+    "0xb02e0000",
+    "0x8682f066",
+    "0x01c9e5e4",
+    "0x5cc00000",
+    "0x130e322c",
+    "0x80ec310e",
+    "0x9fdad5be"
+   ]
+  }
+ },
+ "enteros": {
+  "instr": 128551456,
+  "vueltas": 1000000,
+  "sumas": [
+   "0x7d40e064",
+   "0x535acd69",
+   "0x6185cb43",
+   "0x3b1d7d44",
+   "0xbeec478d",
+   "0xf1d8341b",
+   "0x6a1d65b1",
+   "0xa16b61b8"
+  ],
+  "corto": {
+   "instr": 38681,
+   "vueltas": 300,
+   "sumas": [
+    "0x3b12b8b8",
+    "0x2a11e933",
+    "0xf932ee7c",
+    "0x15ae7560",
+    "0x0c5d5beb",
+    "0x3b75d305",
+    "0x84f603c2",
+    "0x9536d5f4"
+   ]
+  }
+ },
+ "escala_10000": {
+  "instr": 390755,
+  "vueltas": 3,
+  "sumas": [
+   "0x51e0ca85",
+   "0x70743e69",
+   "0x3655faa1",
+   "0x651b394f"
+  ]
+ },
+ "escala_40000": {
+  "instr": 1464652,
+  "vueltas": 3,
+  "sumas": [
+   "0xcc29445b",
+   "0xfe6d1bfa",
+   "0x19f86fa8",
+   "0x289612dc"
+  ]
+ },
+ "flotante": {
+  "instr": 97782096,
+  "vueltas": 1200000,
+  "sumas": [
+   "0x08fca3fe",
+   "0x9f61cd37",
+   "0x000cc6e9",
+   "0xda540000",
+   "0xc46a5ce0",
+   "0xcfbda690",
+   "0x52e9a144",
+   "0x00124f80"
+  ],
+  "corto": {
+   "instr": 24614,
+   "vueltas": 300,
+   "sumas": [
+    "0x000031bc",
+    "0x000fff58",
+    "0x000000c0",
+    "0x3fec0000",
+    "0x9d6d82a6",
+    "0x369186a7",
+    "0x0bc27c45",
+    "0x0000012c"
+   ]
+  }
+ },
+ "llamadas": {
+  "instr": 89605303,
+  "vueltas": 55000,
+  "sumas": [
+   "0xc2668e6a",
+   "0x000ff208",
+   "0x143198c6",
+   "0xcaa9eb0c",
+   "0x316d052f",
+   "0x47dea837",
+   "0x80dfffc0",
+   "0x3bf474ce"
+  ],
+  "corto": {
+   "instr": 9374,
+   "vueltas": 5,
+   "sumas": [
+    "0xef5c463d",
+    "0x0000006e",
+    "0x467223eb",
+    "0xfe01cff0",
+    "0x1785c3f6",
+    "0xa1b7fd06",
+    "0x80dfffc0",
+    "0x27e4a304"
+   ]
+  }
+ },
+ "memoria": {
+  "instr": 100459803,
+  "vueltas": 220,
+  "sumas": [
+   "0x183e0562",
+   "0xb1a95b0d",
+   "0x1b83d397",
+   "0x90d29e82",
+   "0xaa403eec",
+   "0x065337a0",
+   "0x3bd1569c",
+   "0x152c39b9"
+  ],
+  "corto": {
+   "instr": 1562795,
+   "vueltas": 2,
+   "sumas": [
+    "0xb78771b4",
+    "0x042aaa5d",
+    "0x003f7778",
+    "0x7a6dd3d0",
+    "0x432daa87",
+    "0x00182f98",
+    "0xd83a0125",
+    "0xdda999b9"
+   ]
+  }
+ },
+ "mixto": {
+  "instr": 97600406,
+  "vueltas": 5500,
+  "sumas": [
+   "0xfd8cbe13",
+   "0x13d628e4",
+   "0x000388f5",
+   "0x00084f4a",
+   "0x001490b5",
+   "0x6726f08d",
+   "0x7918183e",
+   "0x5b1bdfd2"
+  ],
+  "corto": {
+   "instr": 56050,
+   "vueltas": 3,
+   "sumas": [
+    "0x00000119",
+    "0xead2177c",
+    "0x00000000",
+    "0x00000129",
+    "0x00006c1b",
+    "0x8b6edccb",
+    "0x5e7df9c0",
+    "0xad175687"
+   ]
+  }
+ }
+}
