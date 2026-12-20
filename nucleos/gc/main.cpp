@@ -693,17 +693,16 @@ EMSCRIPTEN_KEEPALIVE u8* gc_tr_ram()
     return nullptr;
   return Core::System::GetInstance().GetMemory().GetRAM();
 }
-// Reserva el bloque de estado (64 KB) y el mapa del texto [lo, lo + len). Devuelve el bloque.
+// Reserva el bloque de estado (64 KB) y el primer nivel del mapa (v0.81.11: toda la RAM, en páginas de
+// 4 KB; las páginas del mapa, con gc_tr_pagina). [lo, lo + len): el texto del DOL. Devuelve el bloque.
 EMSCRIPTEN_KEEPALIVE u8* gc_tr_preparar(u32 lo, u32 len)
 {
   Puchi::g_tr_activo = false;
   std::free(Puchi::g_tr_estado);
-  std::free(Puchi::g_tr_mapa);
-  std::free(Puchi::g_tr_no);
+  Puchi::LiberarMapa();
   Puchi::g_tr_estado = static_cast<u8*>(std::aligned_alloc(65536, 65536));
-  Puchi::g_tr_mapa = static_cast<u32*>(std::calloc(len / 4 + 4, 4));
-  Puchi::g_tr_no = static_cast<u8*>(std::calloc(len / 4 + 4, 1));
-  if (!Puchi::g_tr_estado || !Puchi::g_tr_mapa || !Puchi::g_tr_no)
+  Puchi::g_tr_mapa = static_cast<u32*>(std::calloc(0x01800000 >> 12, 4));
+  if (!Puchi::g_tr_estado || !Puchi::g_tr_mapa)
     return nullptr;
   std::memset(Puchi::g_tr_estado, 0, 65536);
   Puchi::g_tr_lo = lo;
@@ -757,6 +756,21 @@ EMSCRIPTEN_KEEPALIVE u32 gc_cpu(int cual)
 EMSCRIPTEN_KEEPALIVE u32* gc_tr_mapa()
 {
   return Puchi::g_tr_mapa;
+}
+// La página del mapa de la dirección (la crea si no existe): 1024 casillas, una por instrucción
+EMSCRIPTEN_KEEPALIVE u32* gc_tr_pagina(u32 direccion)
+{
+  return Puchi::PaginaMapa(direccion, true);
+}
+// Módulo del juego traducido (v0.81.11): poner (1) o quitar (0) su texto [lo, lo + len) del mapa.
+// Con 2, si sigue en el mapa (una invalidación de la caché de instrucciones lo quita).
+EMSCRIPTEN_KEEPALIVE int gc_tr_region(u32 lo, u32 len, int que)
+{
+  if (que == 1)
+    Puchi::RegionModulo(lo, len);
+  else if (que == 0)
+    Puchi::QuitarRegion(lo, len);
+  return Puchi::RegionActiva(lo) ? 1 : 0;
 }
 // Activa el código traducido con su despachador (una función de la tabla); 0 lo quita
 EMSCRIPTEN_KEEPALIVE void gc_tr_activar(int funcion)
@@ -813,14 +827,15 @@ EMSCRIPTEN_KEEPALIVE void gc_tr_funciones(int* salida)
 // Contadores del código traducido: 0 entradas, 1 no soportadas, 2 sin traducir, 3 pausas,
 // 4 paradas, 5 continuaciones, 6 sin continuación, 7 ciclos traducidos, 8 ciclos de Dolphin,
 // 9 bloques de Dolphin, 10 lecturas fuera de la RAM, 11 escrituras, 12 invalidaciones en el texto,
-// 13 su primera dirección, 14 cambios del texto, 15 su dirección, 16 activo
+// 13 su primera dirección, 14 cambios del texto, 15 su dirección, 16 activo, 17 esperas, 18 módulos
+// quitados por una invalidación, 19 la dirección de la última
 EMSCRIPTEN_KEEPALIVE double gc_tr_medida(int cual)
 {
   const auto& e = Puchi::g_tr_est;
   const u64 v[] = {e.entradas, e.noSoportadas, e.sinTraducir, e.pausas, e.paradas, e.continuaciones,
                    e.sinContinuacion, e.ciclosTr, e.ciclosInt, e.bloquesInt, e.mmioL, e.mmioE,
                    e.invalidadas, e.invalidadaDir, e.cambios, e.cambioDir, Puchi::g_tr_activo ? 1u : 0u,
-                   e.esperas};
+                   e.esperas, e.modulosQuitados, e.moduloQuitadoDir};
   return cual >= 0 && cual < static_cast<int>(std::size(v)) ? static_cast<double>(v[cual]) : 0;
 }
 

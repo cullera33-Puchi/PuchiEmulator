@@ -26,7 +26,7 @@ import { ficherosDelDisco, listaDeDiscos, nombreSbiPbp, tieneSbi } from '../lib/
 import { ErrorDiscoGc, extraerCodigo } from '../lib/discoGc'
 import { duracion } from '../lib/estadisticas'
 import { enviarTexto, registrar, textoRegistro } from '../lib/registro'
-import { olvidarRastroGc } from '../lib/cierreGc'
+import { olvidarRastroGc, sinModulosGc } from '../lib/cierreGc'
 import { admiteSeis, SISTEMAS, type Sistema } from '../lib/sistemas'
 import { NO_ABRE, nucleoPreparado } from '../emulador/nucleo'
 import { preparadoEnHilo } from '../emulador/conexion'
@@ -333,7 +333,7 @@ export function Juego({ id, reanudar, alSalir }: Props) {
               // PlayStation 2 (v0.59.4): redondeo como la consola, también en la geometría, y filtro de WebGL
               ...(juego.sistema === 'ps2' ? opcionesPs2(c) : {}),
               // GameCube: la resolución interna (el lienzo de Dolphin se crea a esa medida)
-              ...(juego.sistema === 'gc' ? opcionesGc(c) : {}),
+              ...(juego.sistema === 'gc' ? { ...opcionesGc(c), ...(sinModulosGc(juego.serie) ? { 'gc-modulos': 'no' } : {}) } : {}),
               // Neo Geo en las pruebas (v0.53.0): la BIOS y el juego de prueba propios, con los nombres y
               // tamaños de los de verdad, desde la carpeta de romsets modificados (el núcleo no mira su contenido)
               ...(juego.sistema === 'neogeo' && pruebasNeoGeo() ? { 'fbneo-allow-patched-romsets': 'enabled' } : {}),

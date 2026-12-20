@@ -29,7 +29,7 @@
   const OP59 = { 24: 'fres', 18: 'fdivs', 20: 'fsubs', 21: 'fadds', 25: 'fmuls', 28: 'fmsubs', 29: 'fmadds', 30: 'fnmsubs', 31: 'fnmadds' };
   const OP63A = { 26: 'frsqrte', 18: 'fdiv', 20: 'fsub', 21: 'fadd', 23: 'fsel', 25: 'fmul', 28: 'fmsub', 29: 'fmadd', 30: 'fnmsub', 31: 'fnmadd' };
   const OP63B = { 0: 'fcmpu', 32: 'fcmpo', 12: 'frsp', 14: 'fctiw', 15: 'fctiwz', 72: 'fmr', 40: 'fneg', 264: 'fabs', 136: 'fnabs',
-    134: 'mtfsfi', 70: 'mtfsb0', 38: 'mtfsb1' };
+    134: 'mtfsfi', 70: 'mtfsb0', 38: 'mtfsb1', 64: 'mcrfs' };
   const OP4A = { 24: 'ps_res', 26: 'ps_rsqrte', 10: 'ps_sum0', 11: 'ps_sum1', 12: 'ps_muls0', 13: 'ps_muls1', 14: 'ps_madds0', 15: 'ps_madds1', 18: 'ps_div',
     20: 'ps_sub', 21: 'ps_add', 23: 'ps_sel', 25: 'ps_mul', 28: 'ps_msub', 29: 'ps_madd', 30: 'ps_nmsub', 31: 'ps_nmadd' };
   const OP4B = { 0: 'ps_cmpu0', 32: 'ps_cmpo0', 64: 'ps_cmpu1', 96: 'ps_cmpo1', 40: 'ps_neg', 72: 'ps_mr', 136: 'ps_nabs',
@@ -68,7 +68,7 @@
     if (op === 63) {
       const x5 = (ins >>> 1) & 31;
       if (x5 >= 18 && x5 !== 22 && x5 !== 24 && x5 !== 27) d.n = OP63A[x5] || '?';
-      else { const xo = (ins >>> 1) & 0x3FF; d.n = OP63B[xo] || '?'; d.crf = (ins >>> 23) & 7; d.imm = (ins >>> 12) & 0xF; }
+      else { const xo = (ins >>> 1) & 0x3FF; d.n = OP63B[xo] || '?'; d.crf = (ins >>> 23) & 7; d.crfs = (ins >>> 18) & 7; d.imm = (ins >>> 12) & 0xF; }
       if (d.Rc && d.n !== 'fcmpu' && d.n !== 'fcmpo') d.n = '?';
       return d;
     }

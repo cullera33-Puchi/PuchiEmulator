@@ -117,6 +117,7 @@
     };
     const t2 = ahora();
     const inst = new WebAssembly.Instance(modulo, { env });
+    G.traductor.ponerEnMapa(memoria, tr.mapa);
     const t3 = ahora();
     marca('instanciado');
     const ejecuciones = [];
@@ -203,7 +204,7 @@
       mem: memoria, tabla: x.tabla, fmaD: env.fmaD, fmaS: env.fmaS, tiempo: env.tiempo, mmioL: env.mmioL, mmioE: env.mmioE, cvt: x.cvt, psqL: x.psqL, psqSt: x.psqSt, recip: x.recip, rsqrte: x.rsqrte } });
     const slot = x.tabla.grow(1);
     x.tabla.set(slot, i2.exports.f);
-    new DataView(memoria.buffer).setInt32(M.MAPA + ((pc >>> 0) - tr.textoLo), slot, true);
+    G.traductor.ponerEnMapa(memoria, [[pc >>> 0, slot]]);
     return { ms: ahora() - t0, bytes: k.bytes.length };
   }
   const cpus = new WeakMap();
@@ -214,7 +215,7 @@
     cpu.instrucciones = 0;
     aInterprete(cpu, dv);
     cpu.pc = pc | 0;
-    const entrada = (a) => { const o = (a >>> 0) - tr.textoLo; return o >= 0 && o < tr.textoLen && dv.getInt32(M.MAPA + (o & ~3), true) !== 0; };
+    const entrada = (a) => G.traductor.leerMapa(memoria, a) !== 0;
     let fin = false;
     do {
       if (cpu.ejecutar(1) === 'fin') { fin = true; break; }   // de una en una

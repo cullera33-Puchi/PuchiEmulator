@@ -15,6 +15,12 @@
  *   `gc_mmio_escribir` de Dolphin, importadas sin pasar por JavaScript (desde su tabla de funciones).
  * - Continuaciones: tras una pausa a mitad de función (fin de la rebanada de tiempo, una interrupción),
  *   la parte que queda se traduce en un módulo pequeño al momento (`continuacion`).
+ * - Módulos del juego (v0.81.11): el código que el juego carga después del DOL (sus .rel, ya reubicados
+ *   en la RAM; en F-Zero GX, la carrera) se traduce desde la lista de módulos del sistema de la consola
+ *   (`modulosEnRam`, `revisarModulos`) en un módulo de WebAssembly por cada uno, que comparte la tabla y
+ *   llama a las funciones del DOL por ella. Si el juego lo descarga o pone otro código encima, se quita.
+ * - Mapa de dos niveles (v0.81.11): toda la RAM en páginas de 4 KB; las páginas las reserva Dolphin
+ *   (`gc_tr_pagina`) y aquí se escriben las casillas (`ponerEnMapa`).
  */
 
 /** Lo que usa el traductor del módulo de Dolphin */
@@ -31,12 +37,14 @@ export interface ModuloConTraductor {
   _gc_tr_ram(): number
   _gc_tr_preparar(lo: number, len: number): number
   _gc_tr_mapa(): number
+  _gc_tr_pagina(direccion: number): number
+  _gc_tr_region(lo: number, len: number, que: number): number
   _gc_tr_spr(): number
   _gc_tr_excepciones(): number
   _gc_tr_funciones(salida: number): void
   _gc_tr_activar(funcion: number): void
   _gc_tr_medida(cual: number): number
-  puchiTraductor?: { continuacion(pc: number): number }
+  puchiTraductor?: { continuacion(pc: number): number; estado?: EstadoTr }
 }
 
 /** El traductor empaquetado (globalThis.GC de scripts/gc_prueba/traductor) */
@@ -44,15 +52,28 @@ interface Traduccion {
   bytes: Uint8Array | null
   estad: { funciones: number; instrucciones: number; noSoportadas: number; sinTraducir: number; esperas?: number }
   ms: { analisis: number; generar: number; total: number }
+  /** [dirección, casilla de la tabla] de cada función */
+  mapa: [number, number][]
+  nTabla: number
+  base: { an: { funcionDe(a: number): unknown } }
+}
+/** Lo que lee el analizador: el código y los datos de un programa */
+export interface ImagenPpc {
+  entrada: number
+  entradas?: number[]
+  textos: { dir: number; tam: number }[]
+  otrosTextos?: { dir: number; tam: number }[]
+  datos: { dir: number; tam: number }[]
+  leer32(a: number): number | null
 }
 interface ContinuacionTr {
   bytes: Uint8Array
 }
 export interface Traductor {
   gen: { M: Record<string, number>; ponerBases(b: { ram: number; estado: number; mapa: number; spr: number; exc: number }): void }
-  entorno: { imagen(dol: Uint8Array): { textos: { dir: number; tam: number }[] } }
+  entorno: { imagen(dol: Uint8Array): ImagenPpc }
   traductor: {
-    traducir(img: unknown, opciones: Record<string, unknown>): Traduccion
+    traducir(img: ImagenPpc, opciones: Record<string, unknown>): Traduccion
     continuacion(tr: Traduccion, pc: number): ContinuacionTr | null
   }
   ayudasWasm: Uint8Array
@@ -83,9 +104,9 @@ export interface InfoTraductor {
 export const MEDIDA_TR = {
   entradas: 0, noSoportadas: 1, sinTraducir: 2, pausas: 3, paradas: 4, continuaciones: 5, sinContinuacion: 6,
   ciclosTr: 7, ciclosInt: 8, bloquesInt: 9, mmioL: 10, mmioE: 11, invalidadas: 12, invalidadaDir: 13,
-  cambios: 14, cambioDir: 15, activo: 16, esperas: 17,
+  cambios: 14, cambioDir: 15, activo: 16, esperas: 17, modulosQuitados: 18, moduloQuitadoDir: 19,
 } as const
-const N_MEDIDAS = 18
+const N_MEDIDAS = 20
 
 /**
  * Si el código del ejecutable del disco ya está en la memoria de la consola, tal cual (las 7 secciones de
@@ -129,12 +150,12 @@ export function activarTraductor(m: ModuloConTraductor, GC: Traductor): InfoTrad
   }
   const len = hi - lo
   if (len <= 0) throw new Error('el ejecutable no tiene código')
-  const estado = m._gc_tr_preparar(lo, len) >>> 0
-  if (!estado) throw new Error('no hay memoria para el código traducido')
+  const bloque = m._gc_tr_preparar(lo, len) >>> 0
+  if (!bloque) throw new Error('no hay memoria para el código traducido')
   const mapa = m._gc_tr_mapa() >>> 0
   const ram = m._gc_tr_ram() >>> 0
   if (!ram) throw new Error('la consola no ha arrancado')
-  GC.gen.ponerBases({ ram, estado, mapa, spr: m._gc_tr_spr() >>> 0, exc: m._gc_tr_excepciones() >>> 0 })
+  GC.gen.ponerBases({ ram, estado: bloque, mapa, spr: m._gc_tr_spr() >>> 0, exc: m._gc_tr_excepciones() >>> 0 })
   const B = GC.gen.M
   const t0 = performance.now()
   const tr = GC.traductor.traducir(img, { dolphin: true })
@@ -150,8 +171,8 @@ export function activarTraductor(m: ModuloConTraductor, GC: Traductor): InfoTrad
     for (let i = 0; i < 64; i++) {
       const dq = i < 32 ? 2 ** -i : 2 ** (64 - i)
       const cq = i < 32 ? 2 ** i : 2 ** -(64 - i)
-      d.setFloat32(estado + B.DECUANT + 4 * i, dq, true)
-      d.setFloat32(estado + B.CUANT + 4 * i, cq, true)
+      d.setFloat32(bloque + B.DECUANT + 4 * i, dq, true)
+      d.setFloat32(bloque + B.CUANT + 4 * i, cq, true)
     }
   }
   // Los accesos fuera de la RAM, directamente desde la tabla de funciones de Dolphin
@@ -172,17 +193,35 @@ export function activarTraductor(m: ModuloConTraductor, GC: Traductor): InfoTrad
   const inst = new WebAssembly.Instance(modulo, { env })
   const x = inst.exports as Record<string, WebAssembly.ExportValue>
   const tabla = x.tabla as WebAssembly.Table
+  ponerEnMapa(m, tr.mapa)
+  tr.mapa = []
+  const estado: EstadoTr = {
+    GC,
+    envModulo: { ...env, tabla, cvt: x.cvt, psqL: x.psqL, psqSt: x.psqSt, recip: x.recip, rsqrte: x.rsqrte },
+    tabla,
+    dol: { tr, textos: img.textos },
+    modulos: [],
+    pendientes: new Map(),
+    medidas: { traducidos: 0, quitados: 0, msTraducir: 0, kbModulo: 0, funciones: 0, fallidos: 0 },
+  }
   m.puchiTraductor = {
+    estado,
     continuacion(pc: number): number {
-      const k = GC.traductor.continuacion(tr, pc >>> 0)
-      if (!k) return 0
-      const i2 = new WebAssembly.Instance(new WebAssembly.Module(k.bytes as BufferSource), {
-        env: { ...env, tabla, cvt: x.cvt, psqL: x.psqL, psqSt: x.psqSt, recip: x.recip, rsqrte: x.rsqrte },
-      })
-      const slot = tabla.grow(1)
-      tabla.set(slot, i2.exports.f as unknown as (...a: unknown[]) => unknown)
-      new DataView(m.wasmMemory.buffer).setUint32(mapa + ((pc >>> 0) - lo), slot, true)
-      return 1
+      pc >>>= 0
+      // La traducción que tiene esa dirección: la del DOL o la de un módulo que sigue puesto (Dolphin quita
+      // la región de un módulo en cuanto el juego invalida su código, antes de que lo vea la revisión)
+      const vigentes = estado.modulos.filter((x) => x.textos.every((t) => m._gc_tr_region(t.dir, t.tam, 2) === 1))
+      for (const t of [estado.dol.tr, ...vigentes.map((x) => x.tr)]) {
+        if (!t.base.an.funcionDe(pc)) continue
+        const k = GC.traductor.continuacion(t, pc)
+        if (!k) return 0
+        const i2 = new WebAssembly.Instance(new WebAssembly.Module(k.bytes as BufferSource), { env: estado.envModulo })
+        const slot = tabla.grow(1)
+        tabla.set(slot, i2.exports.f as unknown as (...a: unknown[]) => unknown)
+        ponerEnMapa(m, [[pc, slot]])
+        return 1
+      }
+      return 0
     },
   }
   m._gc_tr_activar(m.addFunction(x.correr as unknown as (...args: number[]) => number, 'ii'))
@@ -198,6 +237,236 @@ export function activarTraductor(m: ModuloConTraductor, GC: Traductor): InfoTrad
     msCompilar: Math.round(t2 - t1),
     msTotal: Math.round(performance.now() - t0),
   }
+}
+
+/** Lo que el traductor guarda mientras dura el juego: la traducción del DOL, la de cada módulo y la tabla */
+export interface EstadoTr {
+  GC: Traductor
+  envModulo: Record<string, WebAssembly.ExportValue>
+  tabla: WebAssembly.Table
+  dol: { tr: Traduccion; textos: { dir: number; tam: number }[] }
+  modulos: ModuloTraducido[]
+  /** Módulos vistos sin traducir todavía: su firma la vez anterior (se traducen si no ha cambiado) */
+  pendientes: Map<string, number>
+  medidas: { traducidos: number; quitados: number; msTraducir: number; kbModulo: number; funciones: number; fallidos: number }
+}
+
+interface ModuloTraducido {
+  clave: string
+  id: number
+  textos: { dir: number; tam: number }[]
+  /** El código tal como se tradujo (para ver si el juego lo cambia) */
+  copias: Uint32Array[]
+  tr: Traduccion
+  /** Los módulos traducidos antes de este, con los que se ha traducido (sus funciones se llaman por la tabla) */
+  depende: string[]
+}
+
+/** Un módulo del juego (.rel) en la lista del sistema de la consola */
+export interface ModuloRel {
+  id: number
+  /** Dirección de su cabecera (OSModuleHeader) */
+  cab: number
+  textos: { dir: number; tam: number }[]
+  datos: { dir: number; tam: number }[]
+  /** prolog, epilog y unresolved */
+  entradas: number[]
+}
+
+const RAM_LO = 0x80000000
+const RAM_HI = 0x81800000
+const enRam = (a: number) => a >>> 0 >= RAM_LO && a >>> 0 < RAM_HI
+/** Lista de módulos del sistema: primero (__OSModuleInfoList.head) */
+const LISTA_MODULOS = 0x800030c8
+
+/**
+ * Los módulos (.rel) que el juego tiene enlazados, leídos de la lista del sistema de la consola en la RAM
+ * (v0.81.11). Ya enlazados, las secciones y las entradas llevan su dirección en la RAM. Lo que no encaja
+ * (punteros fuera de la RAM, demasiadas secciones) se deja: la lista puede estar a medio cambiar.
+ */
+export function modulosEnRam(m: Pick<ModuloConTraductor, 'HEAPU8' | '_gc_tr_ram'>): ModuloRel[] {
+  const ram = m._gc_tr_ram() >>> 0
+  if (!ram) return []
+  const h = m.HEAPU8
+  const r32 = (a: number) => {
+    const p = ram + ((a >>> 0) & 0x01ffffff)
+    return ((h[p] << 24) | (h[p + 1] << 16) | (h[p + 2] << 8) | h[p + 3]) >>> 0
+  }
+  const lista: ModuloRel[] = []
+  const vistos = new Set<number>()
+  let mod = r32(LISTA_MODULOS)
+  while (enRam(mod) && !vistos.has(mod) && lista.length < 64) {
+    vistos.add(mod)
+    const nsec = r32(mod + 0x0c)
+    const info = r32(mod + 0x10)
+    if (nsec === 0 || nsec > 64 || !enRam(info)) break
+    const textos: ModuloRel['textos'] = []
+    const datos: ModuloRel['datos'] = []
+    for (let i = 0; i < nsec; i++) {
+      const off = r32(info + 8 * i)
+      const tam = r32(info + 8 * i + 4)
+      const dir = (off & ~3) >>> 0
+      if (!tam || !enRam(dir) || dir + tam > RAM_HI) continue
+      ;(off & 1 ? textos : datos).push({ dir, tam })
+    }
+    const entradas = [r32(mod + 0x34), r32(mod + 0x38), r32(mod + 0x3c)].filter((a) => enRam(a) && !(a & 3) && textos.some((t) => a >= t.dir && a < t.dir + t.tam))
+    if (textos.length) lista.push({ id: r32(mod), cab: mod, textos, datos, entradas })
+    mod = r32(mod + 4)
+  }
+  return lista
+}
+
+/** La firma de un módulo en la lista (su cabecera, su id y su código) */
+function claveModulo(r: ModuloRel): string {
+  return `${r.cab.toString(16)}:${r.id}:${r.textos.map((t) => `${t.dir.toString(16)}+${t.tam.toString(16)}`).join(',')}`
+}
+
+/** Una suma rápida del código de un módulo en la RAM, para ver que no está cambiando */
+function sumaTexto(m: Pick<ModuloConTraductor, 'HEAPU8' | '_gc_tr_ram'>, textos: { dir: number; tam: number }[]): number {
+  const ram = m._gc_tr_ram() >>> 0
+  const h = m.HEAPU8
+  let a = 0x811c9dc5
+  for (const t of textos) {
+    const p = ram + (t.dir & 0x01ffffff)
+    for (let i = 0; i < t.tam; i += 64) a = Math.imul(a ^ (h[p + i] | (h[p + i + 1] << 8) | (h[p + i + 2] << 16) | (h[p + i + 3] << 24)), 0x01000193)
+  }
+  return a >>> 0
+}
+
+/** Escribe las casillas de la tabla en el mapa de dos niveles de Dolphin */
+export function ponerEnMapa(m: Pick<ModuloConTraductor, 'HEAPU32' | '_gc_tr_pagina'>, pares: [number, number][]): void {
+  // Primero las páginas (reservarlas puede ampliar la memoria y cambiar HEAPU32), después las casillas
+  const paginas = new Map<number, number>()
+  for (const [pc] of pares) {
+    const k = (pc >>> 0) >>> 12
+    if (!paginas.has(k)) paginas.set(k, m._gc_tr_pagina(pc >>> 0) >>> 0)
+  }
+  const h = m.HEAPU32
+  for (const [pc, casilla] of pares) {
+    const p = paginas.get((pc >>> 0) >>> 12)
+    if (p) h[(p + ((pc >>> 0) & 0xffc)) >>> 2] = casilla >>> 0
+  }
+}
+
+/** Lo que ha pasado en una revisión de los módulos, para el registro */
+export interface CambioModulos {
+  traducido?: { id: number; kbTexto: number; funciones: number; kbModulo: number; msTraducir: number; msCompilar: number }
+  quitados: number[]
+  error?: string
+}
+
+/**
+ * Revisa los módulos del juego (v0.81.11, cada pocos campos): quita la traducción de los que ya no están, de
+ * los que el juego ha cambiado y de los que Dolphin ha quitado (una invalidación de la caché de instrucciones),
+ * y traduce uno nuevo si su código no ha cambiado desde la revisión anterior (para no traducir uno a medio
+ * cargar o a medio enlazar). Uno por revisión, para no parar el juego más de una vez seguida.
+ */
+export function revisarModulos(m: ModuloConTraductor, antesDeTraducir?: (mod: ModuloRel) => void): CambioModulos {
+  const e = m.puchiTraductor?.estado
+  const r: CambioModulos = { quitados: [] }
+  if (!e) return r
+  const lista = modulosEnRam(m)
+  const claves = new Map(lista.map((x) => [claveModulo(x), x]))
+  // Quitar los que ya no valen (y los que se tradujeron con ellos: llaman a sus funciones por la tabla)
+  const quitar = new Set<string>()
+  for (const t of e.modulos) {
+    const sigue = claves.has(t.clave) && t.textos.every((x) => m._gc_tr_region(x.dir, x.tam, 2) === 1) && !textoCambiado(m, t)
+    if (!sigue) quitar.add(t.clave)
+  }
+  for (let cambio = true; cambio; ) {
+    cambio = false
+    for (const t of e.modulos) if (!quitar.has(t.clave) && t.depende.some((d) => quitar.has(d))) quitar.add(t.clave), (cambio = true)
+  }
+  if (quitar.size) {
+    for (const t of e.modulos) {
+      if (!quitar.has(t.clave)) continue
+      for (const x of t.textos) m._gc_tr_region(x.dir, x.tam, 0)
+      r.quitados.push(t.id)
+      e.medidas.quitados++
+    }
+    e.modulos = e.modulos.filter((t) => !quitar.has(t.clave))
+  }
+  // Traducir uno nuevo
+  for (const [clave, mod] of claves) {
+    if (e.modulos.some((t) => t.clave === clave)) continue
+    const suma = sumaTexto(m, mod.textos)
+    const antes = e.pendientes.get(clave)
+    e.pendientes.set(clave, suma)
+    if (antes !== suma) continue
+    e.pendientes.delete(clave)
+    try {
+      antesDeTraducir?.(mod)
+      r.traducido = traducirModulo(m, e, mod, clave)
+    } catch (err) {
+      e.medidas.fallidos++
+      r.error = `módulo ${mod.id}: ${err instanceof Error ? err.message : String(err)}`
+    }
+    break
+  }
+  for (const k of [...e.pendientes.keys()]) if (!claves.has(k)) e.pendientes.delete(k)
+  return r
+}
+
+function textoCambiado(m: Pick<ModuloConTraductor, 'HEAPU8' | '_gc_tr_ram'>, t: ModuloTraducido): boolean {
+  const ram = m._gc_tr_ram() >>> 0
+  const h = m.HEAPU8
+  for (let k = 0; k < t.textos.length; k++) {
+    const p = ram + (t.textos[k].dir & 0x01ffffff)
+    const c = t.copias[k]
+    if ((h.byteOffset + p) & 3) {
+      const b = new Uint8Array(c.buffer)
+      for (let i = 0; i < b.length; i++) if (h[p + i] !== b[i]) return true
+      continue
+    }
+    const v = new Uint32Array(h.buffer, h.byteOffset + p, c.length)
+    for (let i = 0; i < c.length; i++) if (v[i] !== c[i]) return true
+  }
+  return false
+}
+
+function traducirModulo(m: ModuloConTraductor, e: EstadoTr, mod: ModuloRel, clave: string): NonNullable<CambioModulos['traducido']> {
+  const ram = m._gc_tr_ram() >>> 0
+  const h = m.HEAPU8
+  // El código, copiado: el análisis vuelve a leerlo para las continuaciones y tiene que ser el traducido
+  const copias = mod.textos.map((t) => new Uint32Array(h.buffer.slice(h.byteOffset + ram + (t.dir & 0x01ffffff), h.byteOffset + ram + (t.dir & 0x01ffffff) + (t.tam & ~3))))
+  const vistas = copias.map((c) => new DataView(c.buffer))
+  const leer32 = (a: number): number | null => {
+    a >>>= 0
+    if (!enRam(a)) return null
+    for (let k = 0; k < mod.textos.length; k++) {
+      const o = a - mod.textos[k].dir
+      if (o >= 0 && o + 4 <= copias[k].length * 4) return vistas[k].getUint32(o)
+    }
+    const hh = m.HEAPU8
+    const p = ram + (a & 0x01ffffff)
+    return ((hh[p] << 24) | (hh[p + 1] << 16) | (hh[p + 2] << 8) | hh[p + 3]) >>> 0
+  }
+  const externas = [e.dol.tr, ...e.modulos.map((t) => t.tr)]
+  const otrosTextos = [...e.dol.textos, ...e.modulos.flatMap((t) => t.textos)]
+  const img: ImagenPpc = { entrada: mod.entradas[0] ?? mod.textos[0].dir, entradas: mod.entradas, textos: mod.textos, otrosTextos, datos: mod.datos, leer32 }
+  const t0 = performance.now()
+  const slotBase = e.tabla.length
+  const tr = e.GC.traductor.traducir(img, { dolphin: true, modulo: { slotBase, externas } })
+  const t1 = performance.now()
+  const bytes = tr.bytes
+  if (!bytes) throw new Error('el traductor no ha dado nada')
+  tr.bytes = null
+  const modulo = new WebAssembly.Module(bytes as BufferSource)
+  const t2 = performance.now()
+  e.tabla.grow(tr.nTabla - slotBase)
+  new WebAssembly.Instance(modulo, { env: e.envModulo })
+  // Primero la región (limpia lo que hubiera en esas direcciones), después las casillas
+  for (const x of mod.textos) m._gc_tr_region(x.dir, x.tam, 1)
+  ponerEnMapa(m, tr.mapa)
+  tr.mapa = []
+  e.modulos.push({ clave, id: mod.id, textos: mod.textos, copias, tr, depende: e.modulos.map((t) => t.clave) })
+  const kbTexto = Math.round(mod.textos.reduce((a, t) => a + t.tam, 0) / 1024)
+  const info = { id: mod.id, kbTexto, funciones: tr.estad.funciones, kbModulo: Math.round(bytes.length / 1024), msTraducir: Math.round(t1 - t0), msCompilar: Math.round(t2 - t1) }
+  e.medidas.traducidos++
+  e.medidas.msTraducir += info.msTraducir + info.msCompilar
+  e.medidas.kbModulo += info.kbModulo
+  e.medidas.funciones += info.funciones
+  return info
 }
 
 /** Lectura de los contadores del traductor (acumulados) */
@@ -229,6 +498,7 @@ export function medidaTraductor(ahora: number[], antes: number[], campos: number
   }
   if (ahora[MEDIDA_TR.invalidadas]) r.trInvalidadas = `${ahora[MEDIDA_TR.invalidadas]} en ${hex(ahora[MEDIDA_TR.invalidadaDir])}`
   if (ahora[MEDIDA_TR.cambios]) r.trCambio = hex(ahora[MEDIDA_TR.cambioDir])
+  if (ahora[MEDIDA_TR.modulosQuitados]) r.trInvalidadoModulo = `${ahora[MEDIDA_TR.modulosQuitados]} en ${hex(ahora[MEDIDA_TR.moduloQuitadoDir])}`
   return r
 }
 

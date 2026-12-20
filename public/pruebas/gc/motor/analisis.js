@@ -28,11 +28,17 @@
     *[Symbol.iterator]() { for (let s = 0; s < 128; s++) if (this.has(s)) yield s; }
   }
 
-  // img: { leer32(dir) -> u32 o null, textos: [{dir, tam}], datos: [{dir, tam}], entrada }
+  // img: { leer32(dir) -> u32 o null, textos: [{dir, tam}], datos: [{dir, tam}], entrada, entradas? }
+  // opciones.externas(dir): el resumen de una función de fuera de img (las del DOL, para un módulo
+  // cargado después), con lo que lee y escribe, para no tratar sus llamadas como desconocidas.
   // Devuelve un resumen compacto de cada función (sin sus bloques); los bloques se vuelven a
   // calcular al traducirla (materializar), para no tener el programa entero decodificado en memoria.
   function analizar(img, opciones = {}) {
-    const enTexto = (a) => { a >>>= 0; for (const s of img.textos) if (a >= s.dir && a < s.dir + s.tam) return true; return false; };
+    // img.otrosTextos: el código de fuera (el del DOL, para un módulo): sus funciones conocidas (ext) se
+    // llaman por la tabla; las que no lo son (las que solo llama el módulo) se traducen con el módulo.
+    const todosTextos = img.otrosTextos ? [...img.textos, ...img.otrosTextos] : img.textos;
+    const enTexto = (a) => { a >>>= 0; for (const s of todosTextos) if (a >= s.dir && a < s.dir + s.tam) return true; return false; };
+    const ext = opciones.externas || null;
     // Sin caché: guardar cada instrucción decodificada costaba más de 100 MB con programas grandes.
     const dec = (a) => { const w = img.leer32(a); return decodificar(w === null ? 0 : w, a); };
 
@@ -69,7 +75,7 @@
         for (;;) {
           const o = off(a);
           if (visit.has(o)) break;
-          if (a !== inicio && E.has(a)) { lideres.add(o); break; }   // otra función: llamada de cola
+          if (a !== inicio && (E.has(a) || (ext && (a < tLo || a >= tHi) && ext(a)))) { lideres.add(o); break; }   // otra función: llamada de cola
           if (!enTexto(a)) break;                                    // fuera del código
           const d = dec(a); visit.set(o, d);
           const cl = claseFlujo(d);
@@ -194,6 +200,7 @@
     E.add = function (a) { const i = (a - tLo) >>> 2; if (!(a & 3) && i < bitsE.length) bitsE[i] = 1; return Set.prototype.add.call(this, a); };
     E.has = function (a) { const i = (a - tLo) >>> 2; if (!(a & 3) && i < bitsE.length) return bitsE[i] === 1; return Set.prototype.has.call(this, a); };
     E.add(img.entrada >>> 0);
+    for (const e of img.entradas || []) if (!(e & 3) && enTexto(e)) E.add(e >>> 0);
     // X: direcciones tomadas que también son casos de un switch. Se traducen como función aparte
     // (por si se llaman por puntero) sin cortar el switch que las contiene (no son frontera).
     const X = new Set();
@@ -216,7 +223,7 @@
           for (const b of fn.bloques) if (b.term.tipo === 'ctr' || b.term.tipo === 'ctrcond') ctr.push(b.term.d.pc, baseTablaEnBloque(b));
           constantesDeCodigo(fn, tomadas);
           resumen.set(e, ctr.length || tomadas.length ? { ctr, tomadas } : SIN_NADA);
-          for (const t of fn.llamadas) if (enTexto(t) && !E.has(t)) { E.add(t); nuevos.push(t); }
+          for (const t of fn.llamadas) if (enTexto(t) && !E.has(t) && !(ext && ext(t))) { E.add(t); nuevos.push(t); }
         }
         pend = nuevos;
       }
@@ -245,7 +252,7 @@
       for (const r of resumen.values()) for (const t of r.tomadas) tomadas.add(t);
       for (const t of tomadas) {
         if ((t & 3) || !enTexto(t) || dec(t).n === '?') continue;
-        if (E.has(t) || X.has(t)) continue;
+        if (E.has(t) || X.has(t) || (ext && ext(t))) continue;
         if (!reclamados.has(t)) E.add(t); else X.add(t);
         cambio = true;
       }
@@ -256,13 +263,22 @@
 
     // --- usos de registros por función (propios) y resúmenes transitivos, con E y los
     //     reclamos ya fijos (los mismos con los que se materializa cada función al traducirla)
-    const em = new G.gen.Emisor({ modo: 'memoria', imp: { fmaD: 0, fmaS: 0, tiempo: 0, mmioL: 0, mmioE: 0 }, ayu: { cvt: 0, psqL: 0, psqSt: 0, recip: 0, rsqrte: 0 } }, new G.wasm.Codigo(64));
+    // Con Dolphin, el emisor sabe lo que solo hace Dolphin (registros especiales que calcula al leerlos,
+    // como WPAR, o que tienen efectos al escribirlos, e icbi): una función que los usa puede volver a
+    // Dolphin a mitad y quien la llama mira la vuelta (v0.81.8; sin esto, el bucle de mfwpar de
+    // GXRestoreWriteGatherPipe en Eternal Darkness no acababa nunca).
+    const em = new G.gen.Emisor({ modo: 'memoria', dolphin: !!opciones.dolphin, imp: { fmaD: 0, fmaS: 0, tiempo: 0, mmioL: 0, mmioE: 0 }, ayu: { cvt: 0, psqL: 0, psqSt: 0, recip: 0, rsqrte: 0 } }, new G.wasm.Codigo(64));
     const S = G.gen.S;
     const funciones = new Map();
     for (const e of orden) {
       const fn = recorrer(e, E, reclamos);
       const lee = new Bits(), escribe = new Bits(), callees = new Set();
       let indirecta = false, noSoportadas = 0, puedeFallar = false, bucle = false, min = e, max = e + 4;
+      // Con Dolphin, una función puede volver a Dolphin aunque no falle nada: mtmsr con una
+      // interrupción pendiente y la coma flotante con la FPU apagada. Quien la llama tiene que mirar la vuelta.
+      let saleDolphin = false;
+      // ¿Lee el FPSCR (mcrfs o mffs)? Entonces sus instrucciones de coma flotante ponen FPRF (generador)
+      let fprf = false;
       em.lee = lee; em.escribe = escribe;
       for (const b of fn.bloques) {
         if (b.inicio < min) min = b.inicio;
@@ -274,7 +290,9 @@
           if (cl === 'ctrll') { lee.add(S.CTR); escribe.add(S.LR); indirecta = true; continue; }
           if (cl === 'retll') { lee.add(S.LR); escribe.add(S.LR); indirecta = true; continue; }
           if (cl) continue;   // terminales: abajo
+          if (d.n === 'mcrfs' || (d.ins & 0xFC1FFFFE) === 0xFC00048E) fprf = true;
           if (d.n === '?' ) continue;
+          if (opciones.dolphin && d.n === 'mtmsr') saleDolphin = true;
           if (!em.instr(d)) noSoportadas++;
         }
         const t = b.term;
@@ -283,16 +301,22 @@
         if (t.tipo === 'ret' || t.tipo === 'retcond') lee.add(S.LR);
         if (t.tipo === 'ctr' || t.tipo === 'ctrcond') { lee.add(S.CTR); indirecta = true; }   // puede salir al despachador
         if (t.tipo === 'error' || t.tipo === 'parar') puedeFallar = true;
-        for (const s of b.sucs) if (fn.porDir.has(s)) { if (s <= b.inicio) bucle = true; } else { puedeFallar = true; if (E.has(s) || X.has(s)) callees.add(s); else indirecta = true; }
+        for (const s of b.sucs) if (fn.porDir.has(s)) { if (s <= b.inicio) bucle = true; } else { puedeFallar = true; if (E.has(s) || X.has(s) || (ext && ext(s))) callees.add(s); else indirecta = true; }
       }
       const usados = lee.copia(); usados.unir(escribe);
+      if (opciones.dolphin && (usados.w1 !== 0 || usados.w2 !== 0)) saleDolphin = true;   // F0 y F1: ranuras 32 a 95
       funciones.set(e, { inicio: e, min, max, rPropio: lee, wPropio: escribe, usados, callees: [...callees], indirecta,
-        puedeFallar: puedeFallar || noSoportadas > 0, rT: lee.copia(), wT: escribe.copia(), todo: indirecta, conservaLR: false, bucle });
+        puedeFallar: puedeFallar || noSoportadas > 0, saleDolphin, fprf, rT: lee.copia(), wT: escribe.copia(), todo: indirecta, conservaLR: false, bucle });
     }
     em.lee = em.escribe = null;
     // transitivos (punto fijo)
     const NS = G.gen.NS;
-    for (const fn of funciones.values()) for (const c of fn.callees) if (!funciones.has(c)) fn.todo = true;
+    // Las de fuera (ext) ya tienen sus resúmenes transitivos hechos
+    for (const fn of funciones.values()) for (const c of fn.callees) {
+      if (funciones.has(c)) continue;
+      const g = ext && ext(c);
+      if (!g || g.todo) fn.todo = true; else { fn.rT.unir(g.rT); fn.wT.unir(g.wT); }
+    }
     let cambio = true;
     while (cambio) {
       cambio = false;
@@ -309,7 +333,12 @@
     // ¿conserva LR? (no escribe LR ni llama a nadie): su blr vuelve siempre a quien la llamó
     // ¿hoja corta? (conserva LR y no tiene bucles): siempre termina y vuelve a quien la llamó en un
     // número acotado de instrucciones
-    for (const fn of funciones.values()) { fn.conservaLR = !fn.wT.has(S.LR) && !fn.puedeFallar; fn.hojaCorta = fn.conservaLR && !fn.bucle; fn.callees = null; }
+    // (Una hoja que puede volver a Dolphin no conserva LR a efectos de quien la llama, que mira la
+    // vuelta, pero sigue siendo corta: no comprueba el tiempo al entrar.)
+    for (const fn of funciones.values()) {
+      const hoja = !fn.wT.has(S.LR) && !fn.puedeFallar;
+      fn.conservaLR = hoja && !fn.saleDolphin; fn.hojaCorta = hoja && !fn.bucle; fn.callees = null;
+    }
 
     // Los bloques de una función (con sus instrucciones decodificadas), para traducirla.
     // Una copia del resumen (inicio, usados, wPropio...) con los bloques.

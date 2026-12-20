@@ -195,8 +195,11 @@
       c.set(t); return t;
     }
     enmascarar(t) { const c = this.c; c.get(t); c.i32(M.RAM_MASK); c.op(O.i32_and); }
-    // Pone en la pila (i32) si la dirección del local t no es RAM.
-    noRam(t) { const c = this.c; c.get(t); c.i32(M.MMIO); c.op(O.i32_and); }
+    // Pone en la pila (i32) si la dirección del local t no es RAM: el hardware (0xCC...), la caché
+    // bloqueada (0xE0...) y, desde la v0.81.11, lo que no tiene el bit alto (0x0xxxxxxx a 0x7xxxxxxx).
+    // Sin MMU, Dolphin no traduce esas direcciones: avisa, lee 0 y no escribe. Antes iban a la RAM
+    // física: un puntero nulo leía «GFZE» (la cabecera del disco) en lugar de 0 y F-Zero GX se colgaba.
+    noRam(t) { const c = this.c; c.get(t); c.i32(0x80000000 | 0); c.op(O.i32_xor); c.i32((M.MMIO | 0x80000000) | 0); c.op(O.i32_and); }
     // Acceso a la memoria del Gekko en base + off (off >= 0) con resultado de tipo tipo (VACIO, I32, I64).
     // rapido(o): con la dirección física en la pila, el acceso con desplazamiento o.
     // lento(): con la EA completa en la pila, el acceso por las importaciones (MMIO).
@@ -204,7 +207,7 @@
       const c = this.c;
       if (base === null) {   // dirección constante
         const ea = off | 0;
-        if (this.ctx.mmio && (ea & M.MMIO)) { c.i32(ea); lento(); } else { c.i32(ea & M.RAM_MASK); rapido(M.RAM); }
+        if (this.ctx.mmio && ((ea & M.MMIO) || ea >= 0)) { c.i32(ea); lento(); } else { c.i32(ea & M.RAM_MASK); rapido(M.RAM); }
         return;
       }
       if (!this.ctx.mmio || base === this.segura) { this.enmascarar(base); rapido(off + M.RAM); return; }

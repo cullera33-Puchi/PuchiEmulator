@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { dolEnRam, MEDIDA_TR, medidaTraductor } from './traductorGc'
+import { dolEnRam, MEDIDA_TR, medidaTraductor, modulosEnRam } from './traductorGc'
 
 /** Un DOL mínimo con una sección de texto de 16 bytes en 0x80003100 */
 function dolDePrueba(): Uint8Array {
@@ -145,5 +145,151 @@ describe('registros que solo lee Dolphin en funciones hoja (GameCube, v0.81.8)',
     // Sin Dolphin, el traductor lee WPAR directamente y la hoja sí vuelve siempre
     const sola = GC.traductor.traducir(GC.entorno.imagen(dol), {})
     expect(sola.analisis.funciones.get(0x8000310c).conservaLR).toBe(true)
+  })
+})
+
+/** Un DOL con las palabras dadas en 0x80003100 (texto 0), entrada al principio */
+function dolCon(palabras: number[]): Uint8Array {
+  const dol = new Uint8Array(0x100 + palabras.length * 4)
+  const v = new DataView(dol.buffer)
+  v.setUint32(0x00, 0x100)
+  v.setUint32(0x48, 0x80003100)
+  v.setUint32(0x90, palabras.length * 4)
+  v.setUint32(0xe0, 0x80003100)
+  palabras.forEach((p, i) => v.setUint32(0x100 + i * 4, p))
+  return dol
+}
+
+/** Memoria de prueba con el traductor: RAM en 0x100000, estado en 0x80000 y mapa en 0x90000 */
+async function entornoDePrueba() {
+  const GC = (await import('../../public/nucleos/traductor-gc.js' as string)).default
+  GC.gen.ponerBases({ ram: 0x100000, estado: 0x80000, mapa: 0x90000, spr: 0x70000, exc: 0x60000 })
+  const M = GC.gen.M
+  const memoria = new WebAssembly.Memory({ initial: 96 })
+  const dv = new DataView(memoria.buffer)
+  const u8 = new Uint8Array(memoria.buffer)
+  dv.setUint32(0x80000 + M.MSR, 0x2030, true)
+  const ay = new WebAssembly.Instance(new WebAssembly.Module(GC.ayudasWasm), {}).exports
+  const lecturasHw: number[] = []
+  const env: Record<string, unknown> = {
+    mem: memoria,
+    fmaD: ay.fma_d,
+    fmaS: ay.fma_s,
+    tiempo: () => {
+      dv.setInt32(0x80000 + M.DC, 20000, true)
+      return 0
+    },
+    mmioL: (ea: number) => {
+      lecturasHw.push(ea >>> 0)
+      return 0
+    },
+    mmioE: () => {},
+  }
+  const r = (n: number) => dv.getInt32(0x80000 + M.GPR + 4 * n, true)
+  return { GC, M, memoria, dv, u8, env, lecturasHw, r }
+}
+
+describe('módulos del juego (.rel) traducidos aparte (GameCube, v0.81.11)', () => {
+  it('lee la lista de módulos del sistema: su código, sus datos y sus entradas', () => {
+    const RAM = 0x1000
+    const HEAPU8 = new Uint8Array(RAM + 0x1800000)
+    const v = new DataView(HEAPU8.buffer)
+    const p = (a: number, x: number) => v.setUint32(RAM + (a & 0x1ffffff), x >>> 0)
+    p(0x800030c8, 0x80400000) // primero de la lista
+    // Módulo 3 en 0x80400000: dos secciones (código y datos) en 0x80400100
+    p(0x80400000, 3)
+    p(0x80400004, 0x80500000) // siguiente
+    p(0x8040000c, 2)
+    p(0x80400010, 0x80400100)
+    p(0x80400034, 0x80400208) // prolog
+    p(0x80400038, 0x80400210) // epilog
+    p(0x8040003c, 0x90000000) // unresolved fuera de la RAM: no cuenta
+    p(0x80400100, 0x80400201) // código (bit de ejecución)
+    p(0x80400104, 0x40)
+    p(0x80400108, 0x80400300) // datos
+    p(0x8040010c, 0x20)
+    // Módulo 7 en 0x80500000, sin código: no sale
+    p(0x80500000, 7)
+    p(0x8050000c, 1)
+    p(0x80500010, 0x80500100)
+    p(0x80500100, 0x80500200)
+    p(0x80500104, 0x10)
+    const lista = modulosEnRam({ HEAPU8, _gc_tr_ram: () => RAM })
+    expect(lista).toEqual([
+      { id: 3, cab: 0x80400000, textos: [{ dir: 0x80400200, tam: 0x40 }], datos: [{ dir: 0x80400300, tam: 0x20 }], entradas: [0x80400208, 0x80400210] },
+    ])
+  })
+
+  it('una lista que da la vuelta sobre sí misma no deja colgada la revisión', () => {
+    const RAM = 0x1000
+    const HEAPU8 = new Uint8Array(RAM + 0x1800000)
+    const v = new DataView(HEAPU8.buffer)
+    const p = (a: number, x: number) => v.setUint32(RAM + (a & 0x1ffffff), x >>> 0)
+    p(0x800030c8, 0x80400000)
+    p(0x80400000, 1)
+    p(0x80400004, 0x80400000) // el siguiente es él mismo
+    p(0x8040000c, 1)
+    p(0x80400010, 0x80400100)
+    p(0x80400100, 0x80400201)
+    p(0x80400104, 0x10)
+    expect(modulosEnRam({ HEAPU8, _gc_tr_ram: () => RAM }).length).toBe(1)
+  })
+
+  it('el módulo llama al ejecutable y el ejecutable al módulo, por la tabla y sin llamadas de cola', async () => {
+    const { GC, memoria, dv, env, r } = await entornoDePrueba()
+    const bl = (desde: number, a: number) => (0x48000001 | ((a - desde) & 0x3fffffc)) >>> 0
+    // DOL: llama por puntero a 0x80400000 (el módulo) y para; en 0x80003114, dolf: r3 += 100
+    const dol = dolCon([0x3c208010, 0x3d808040, 0x7d8903a6, 0x4e800421, 0x48000000, 0x38630064, 0x4e800020])
+    // Módulo en 0x80400000: r3 = 5, llama a dolf, suma 1 y llama a su modf2 (r3 *= 3)
+    const modPal = [0x7c0802a6, 0x9421fff0, 0x90010014, 0x38600005, bl(0x80400010, 0x80003114), 0x38630001, bl(0x80400018, 0x80400030), 0x80010014, 0x38210010, 0x7c0803a6, 0x4e800020, 0x60000000, 0x1c630003, 0x4e800020]
+    const u8 = new Uint8Array(memoria.buffer)
+    GC.entorno.cargarDol(dol, u8.subarray(0x100000, 0x100000 + 0x2000000))
+    modPal.forEach((x, i) => dv.setUint32(0x100000 + 0x400000 + 4 * i, x))
+    const img = {
+      entrada: 0x80400000,
+      textos: [{ dir: 0x80400000, tam: modPal.length * 4 }],
+      otrosTextos: [{ dir: 0x80003100, tam: 7 * 4 }],
+      datos: [],
+      leer32: (a: number) => dv.getUint32(0x100000 + ((a >>> 0) & 0x1ffffff)),
+    }
+    const trD = GC.traductor.traducir(GC.entorno.imagen(dol), { dolphin: true })
+    const x = new WebAssembly.Instance(new WebAssembly.Module(trD.bytes), { env } as WebAssembly.Imports).exports as Record<string, any>
+    GC.traductor.ponerEnMapa(memoria, trD.mapa)
+    const slotBase = x.tabla.length
+    // dolf solo lo llama el módulo: se traduce dentro del módulo
+    expect(trD.analisis.funciones.has(0x80003114)).toBe(false)
+    const trM = GC.traductor.traducir(img, { dolphin: true, modulo: { slotBase, externas: [trD] } })
+    expect(trM.mapa.map(([a]: [number, number]) => a)).toEqual([0x80003114, 0x80400000, 0x80400030])
+    // Ninguna llamada de cola por la tabla (a otra instancia cierran Safari)
+    const b: Uint8Array = trM.bytes
+    let cola = 0
+    for (let i = 2; i + 2 < b.length; i++) if (b[i] === 0x13 && b[i + 2] === 0 && b[i - 2] === 0x41) cola++
+    expect(cola).toBe(0)
+    x.tabla.grow(trM.nTabla - slotBase)
+    new WebAssembly.Instance(new WebAssembly.Module(trM.bytes), { env: { ...env, tabla: x.tabla, cvt: x.cvt, psqL: x.psqL, psqSt: x.psqSt, recip: x.recip, rsqrte: x.rsqrte } } as WebAssembly.Imports)
+    GC.traductor.ponerEnMapa(memoria, trM.mapa)
+    expect(GC.traductor.leerMapa(memoria, 0x80400000)).toBe(slotBase + 1)
+    dv.setInt32(0x80000 + GC.gen.M.DC, 20000, true)
+    const pc = x.correr(0x80003100) >>> 0
+    expect(pc).toBe(0x80003110)
+    expect(r(3)).toBe(((5 + 100) + 1) * 3)
+  })
+})
+
+describe('direcciones sin el bit alto (GameCube, v0.81.11)', () => {
+  it('un puntero nulo se lee por Dolphin (0), no de la RAM física', async () => {
+    const { GC, memoria, dv, env, lecturasHw, r } = await entornoDePrueba()
+    // li r3,0 ; lwz r4,0(r3) ; lwz r5,4(r3) ; b .
+    const dol = dolCon([0x38600000, 0x80830000, 0x80a30004, 0x48000000])
+    const u8 = new Uint8Array(memoria.buffer)
+    GC.entorno.cargarDol(dol, u8.subarray(0x100000, 0x100000 + 0x2000000))
+    dv.setUint32(0x100000, 0x47465a45) // «GFZE» al principio de la RAM, como la cabecera del disco
+    const tr = GC.traductor.traducir(GC.entorno.imagen(dol), { dolphin: true })
+    const x = new WebAssembly.Instance(new WebAssembly.Module(tr.bytes), { env } as WebAssembly.Imports).exports as Record<string, any>
+    GC.traductor.ponerEnMapa(memoria, tr.mapa)
+    dv.setInt32(0x80000 + GC.gen.M.DC, 20000, true)
+    x.correr(0x80003100)
+    expect(r(4)).toBe(0)
+    expect(lecturasHw).toEqual([0, 4])
   })
 })

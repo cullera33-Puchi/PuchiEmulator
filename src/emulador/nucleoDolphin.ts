@@ -18,7 +18,7 @@ import type { NombreNucleo } from '../lib/sistemas'
 import type { FicheroSombreadores, NucleoMotor } from './nucleo'
 import { prepararNucleo } from './nucleo'
 import type { InfoTraductor, ModuloConTraductor, Traductor } from './traductorGc'
-import { activarTraductor, cargarTraductor, dolEnRam, leerMedidasTr, medidaTraductor } from './traductorGc'
+import { activarTraductor, cargarTraductor, dolEnRam, leerMedidasTr, medidaTraductor, revisarModulos } from './traductorGc'
 import type { MensajeRegistro } from './ritmoPropio'
 
 interface SistemaFicheros {
@@ -82,6 +82,11 @@ const RUTA_TARJETA = '/tarjeta/A.raw'
 const MS_PARON = 33
 /** El código traducido: se mira si el ejecutable ya está en la memoria cada tantos campos, y hasta cuándo */
 const CAMPOS_ENTRE_INTENTOS_TR = 30
+/**
+ * Cada cuántos campos se mira la lista de módulos del juego (v0.81.11): los .rel que carga después del DOL
+ * se traducen en cuanto su código lleva una revisión sin cambiar (en F-Zero GX, la carrera)
+ */
+const CAMPOS_ENTRE_MODULOS = 30
 const MAX_INTENTOS_TR = 120
 
 /**
@@ -334,6 +339,9 @@ export class NucleoDolphin implements NucleoMotor {
   private infoTr: InfoTraductor | null = null
   private errorTr = ''
   private trInformado = false
+  private sinModulos = false
+  /** Los módulos no se traducen porque la app se cerró la vez anterior al traducir uno (para el registro) */
+  private modulosPorCierre = false
   private antesTr: number[] = []
 
   private constructor(m: ModuloDolphin, lienzo: OffscreenCanvas, traductor: Traductor | null, errorTr: string) {
@@ -348,8 +356,10 @@ export class NucleoDolphin implements NucleoMotor {
 
   /**
    * Carga Dolphin. Opciones: `gc-resolucion` (1, 2 o 3: la resolución interna, que decide la medida del
-   * lienzo), `gc-traductor` («no» para jugar con el intérprete de Dolphin, sin el código traducido) y
-   * `gc-medir` («si» para las medidas finas del núcleo).
+   * lienzo), `gc-traductor` («no» para jugar con el intérprete de Dolphin, sin el código traducido),
+   * `gc-modulos` («no»: el ejecutable traducido, pero no los módulos que carga el juego; la página lo pide
+   * si la app se cerró la vez anterior mientras se traducía uno) y `gc-medir` («si» para las medidas finas
+   * del núcleo).
    */
   static async cargar(opciones: Record<string, string> = {}): Promise<NucleoDolphin> {
     // Antes de cargar nada: sin el hilo aparte no podría leer el disco
@@ -400,7 +410,10 @@ export class NucleoDolphin implements NucleoMotor {
         errorTr = `no se ha podido cargar el traductor (${e instanceof Error ? e.message : String(e)})`
       }
     }
-    return new NucleoDolphin(m, lienzo, traductor, errorTr)
+    const n = new NucleoDolphin(m, lienzo, traductor, errorTr)
+    n.sinModulos = opciones['gc-modulos'] === 'no'
+    n.modulosPorCierre = n.sinModulos
+    return n
   }
 
   private readonly alPerderContexto = () => {
@@ -461,6 +474,7 @@ export class NucleoDolphin implements NucleoMotor {
       if (ms > this.parones.msMax) this.parones.msMax = ms
     }
     if (this.traductor) this.probarTraductor()
+    else if (this.infoTr && this.camposTotales % CAMPOS_ENTRE_MODULOS === 0) this.revisarModulos()
     return this.m._gc_presentadas() > 0
   }
 
@@ -490,10 +504,31 @@ export class NucleoDolphin implements NucleoMotor {
       this.infoTr = activarTraductor(this.m, traductor)
       this.antesTr = leerMedidasTr(this.m)
       const i = this.infoTr
-      this.rastro('traducido', { trFunciones: i.funciones, trKbModulo: i.kbModulo, trMsTraducir: i.msTotal, trMsCompilar: i.msCompilar })
+      this.rastro('traducido', { trFunciones: i.funciones, trKbModulo: i.kbModulo, trMsTraducir: i.msTotal, trMsCompilar: i.msCompilar, ...(this.modulosPorCierre ? { trModulos: 'no (la app se cerró al traducir uno)' } : {}) })
     } catch (e) {
       this.errorTr = e instanceof Error ? e.message : String(e)
       this.rastro('sin traducir', { trError: this.errorTr })
+    }
+  }
+
+  /** Traduce los módulos nuevos del juego y quita los que ya no están (v0.81.11) */
+  private revisarModulos(): void {
+    if (this.sinModulos) return
+    try {
+      // Justo antes de traducir uno: si la app se cierra ahí, la página lo sabrá al volver (cierreGc.ts)
+      const c = revisarModulos(this.m, (mod) =>
+        this.rastro('traduciendo módulo', { trModulo: mod.id, trModuloKb: Math.round(mod.textos.reduce((a, t) => a + t.tam, 0) / 1024), juego: this.m.UTF8ToString(this.m._gc_id()) }),
+      )
+      if (c.traducido) {
+        const t = c.traducido
+        this.rastro('módulo traducido', { trModulo: t.id, trModuloKb: t.kbTexto, trModuloFunciones: t.funciones, trModuloKbWasm: t.kbModulo, trModuloMs: t.msTraducir, trModuloMsCompilar: t.msCompilar })
+      }
+      if (c.quitados.length) this.rastro('módulo quitado', { trQuitados: c.quitados.join(',') })
+      if (c.error) this.rastro('módulo sin traducir', { trError: c.error })
+    } catch (e) {
+      // Algo inesperado al leer la lista: el juego sigue con lo que ya está traducido
+      this.sinModulos = true
+      this.rastro('módulo sin traducir', { trError: e instanceof Error ? e.message : String(e) })
     }
   }
 
@@ -736,6 +771,13 @@ export class NucleoDolphin implements NucleoMotor {
       const ahora = leerMedidasTr(this.m)
       Object.assign(r, medidaTraductor(ahora, this.antesTr, d[MEDIDA.campos]))
       this.antesTr = ahora
+      // Los módulos del juego traducidos (v0.81.11): cuántos hay ahora y lo acumulado
+      const e = this.m.puchiTraductor?.estado
+      if (e && (e.medidas.traducidos || e.medidas.fallidos)) {
+        Object.assign(r, { trModulos: e.modulos.length, trModulosTraducidos: e.medidas.traducidos, trModulosFunciones: e.medidas.funciones, trModulosKbWasm: e.medidas.kbModulo, trModulosMs: Math.round(e.medidas.msTraducir) })
+        if (e.medidas.quitados) r.trModulosQuitados = e.medidas.quitados
+        if (e.medidas.fallidos) r.trModulosFallidos = e.medidas.fallidos
+      }
     }
     this.parones = { sombreadores: 0, disco: 0, otros: 0, msMax: 0 }
     this.msCampos = 0

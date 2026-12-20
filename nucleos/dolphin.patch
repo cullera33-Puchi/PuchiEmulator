@@ -1135,10 +1135,10 @@ index 2054441..26a1b10 100644
  
 diff --git a/Source/Core/Core/Puchi.cpp b/Source/Core/Core/Puchi.cpp
 new file mode 100644
-index 0000000..066f8dc
+index 0000000..6f6a836
 --- /dev/null
 +++ b/Source/Core/Core/Puchi.cpp
-@@ -0,0 +1,260 @@
+@@ -0,0 +1,370 @@
 +// PuchiEmulator: enganches entre Dolphin y la envoltura de la app (ver Puchi.h).
 +#include "Core/Puchi.h"
 +
@@ -1174,8 +1174,11 @@ index 0000000..066f8dc
 +}
 +
 +// ------------------------------------------------------------------ código traducido
++#include <algorithm>
 +#include <cstdio>
++#include <cstdlib>
 +#include <cstring>
++#include <vector>
 +
 +#include <emscripten.h>
 +
@@ -1196,7 +1199,6 @@ index 0000000..066f8dc
 +bool g_tr_activo = false;
 +u32 g_tr_lo = 0, g_tr_len = 0;
 +u32* g_tr_mapa = nullptr;
-+u8* g_tr_no = nullptr;
 +u8* g_tr_estado = nullptr;
 +u32 (*g_tr_correr)(u32) = nullptr;
 +EstadisticasTr g_tr_est{};
@@ -1278,20 +1280,113 @@ index 0000000..066f8dc
 +}
 +}  // namespace
 +
++namespace
++{
++constexpr u32 MAPA_BASE = 0x80000000, MAPA_TAM = 0x01800000, PAGINA_MAPA = 4096 + 128;
++std::vector<void*> s_paginas;
++struct Region
++{
++  u32 lo, len;
++};
++std::vector<Region> s_regiones;
++
++// Para cada instrucción de [lo, lo + len) con página del mapa: f(casillas de la página, índice)
++template <typename F>
++void PorInstruccion(u32 lo, u32 len, bool crear, F f)
++{
++  const u32 fin = lo + len;
++  for (u32 a = lo & ~3u; a < fin;)
++  {
++    const u32 hasta = std::min<u32>((a & ~0xFFFu) + 0x1000, fin);
++    if (u32* pg = PaginaMapa(a, crear))
++      for (u32 b = a; b < hasta; b += 4)
++        f(pg, (b & 0xFFF) >> 2);
++    a = (a & ~0xFFFu) + 0x1000;
++  }
++}
++}  // namespace
++
++u32* PaginaMapa(u32 direccion, bool crear)
++{
++  const u32 off = direccion - MAPA_BASE;
++  if (!g_tr_mapa || off >= MAPA_TAM)
++    return nullptr;
++  u32& e = g_tr_mapa[off >> 12];
++  if (!e && crear)
++  {
++    void* p = std::calloc(1, PAGINA_MAPA);
++    if (!p)
++      return nullptr;
++    s_paginas.push_back(p);
++    e = static_cast<u32>(reinterpret_cast<uintptr_t>(p));
++  }
++  return reinterpret_cast<u32*>(static_cast<uintptr_t>(e));
++}
++
++void LiberarMapa()
++{
++  for (void* p : s_paginas)
++    std::free(p);
++  s_paginas.clear();
++  s_regiones.clear();
++  std::free(g_tr_mapa);
++  g_tr_mapa = nullptr;
++}
++
++void RegionModulo(u32 lo, u32 len)
++{
++  QuitarRegion(lo, len);
++  // Lo que antes no tenía traducción en esas direcciones (el código de Dolphin) puede tenerla ahora
++  PorInstruccion(lo, len, true, [](u32* pg, u32 i) {
++    reinterpret_cast<u8*>(pg + 1024)[i >> 3] &= static_cast<u8>(~(1u << (i & 7)));
++  });
++  s_regiones.push_back({lo, len});
++}
++
++void QuitarRegion(u32 lo, u32 len)
++{
++  PorInstruccion(lo, len, false, [](u32* pg, u32 i) {
++    pg[i] = 0;
++    reinterpret_cast<u8*>(pg + 1024)[i >> 3] &= static_cast<u8>(~(1u << (i & 7)));
++  });
++  const u32 a = lo & 0x01FFFFFF, b = a + len;
++  for (size_t k = 0; k < s_regiones.size();)
++  {
++    const u32 ra = s_regiones[k].lo & 0x01FFFFFF, rb = ra + s_regiones[k].len;
++    if (b <= ra || a >= rb)
++      k++;
++    else
++      s_regiones.erase(s_regiones.begin() + k);
++  }
++}
++
++bool RegionActiva(u32 lo)
++{
++  for (const Region& r : s_regiones)
++    if (r.lo == lo)
++      return true;
++  return false;
++}
++
 +bool Traducido(Core::System& system, PowerPC::PowerPCState& p)
 +{
 +  const u32 pc = p.pc;
-+  const u32 off = pc - g_tr_lo;
-+  if (off >= g_tr_len)
++  const u32 off = pc - MAPA_BASE;
++  if (off >= MAPA_TAM)
 +    return false;
-+  const u32 i = off >> 2;
-+  if (!g_tr_mapa[i])
++  const u32 e = g_tr_mapa[off >> 12];
++  if (!e)
++    return false;
++  u32* pg = reinterpret_cast<u32*>(static_cast<uintptr_t>(e));
++  const u32 i = (off & 0xFFF) >> 2;
++  if (!pg[i])
 +  {
-+    if (g_tr_no[i])
++    u8* no = reinterpret_cast<u8*>(pg + 1024);
++    if (no[i >> 3] & (1u << (i & 7)))
 +      return false;
 +    if (!puchi_tr_continuacion(pc))
 +    {
-+      g_tr_no[i] = 1;
++      no[i >> 3] |= static_cast<u8>(1u << (i & 7));
 +      g_tr_est.sinContinuacion++;
 +      return false;
 +    }
@@ -1336,6 +1431,21 @@ index 0000000..066f8dc
 +  if (!g_tr_activo)
 +    return;
 +  const u32 a = direccion & 0x01FFFFFF, b = a + tam, lo = g_tr_lo & 0x01FFFFFF;
++  // Un módulo traducido: el juego ha puesto otro código (o datos) encima; su traducción ya no vale
++  for (size_t k = 0; k < s_regiones.size();)
++  {
++    const Region r = s_regiones[k];
++    const u32 ra = r.lo & 0x01FFFFFF;
++    if (b <= ra || a >= ra + r.len)
++    {
++      k++;
++      continue;
++    }
++    QuitarRegion(r.lo, r.len);
++    g_tr_est.modulosQuitados++;
++    g_tr_est.moduloQuitadoDir = direccion;
++    k = 0;
++  }
 +  if (b <= lo || a >= lo + g_tr_len)
 +    return;
 +  if (!g_tr_est.invalidadas++)
@@ -1401,10 +1511,10 @@ index 0000000..066f8dc
 +}  // namespace Puchi
 diff --git a/Source/Core/Core/Puchi.h b/Source/Core/Core/Puchi.h
 new file mode 100644
-index 0000000..be6dad2
+index 0000000..836edc1
 --- /dev/null
 +++ b/Source/Core/Core/Puchi.h
-@@ -0,0 +1,77 @@
+@@ -0,0 +1,87 @@
 +// PuchiEmulator: enganches entre Dolphin y la envoltura de la app (nucleos/gc/main.cpp).
 +// Sin hilos de Emscripten, la consola corre en una fibra: al acabar cada campo de vídeo, la CPU
 +// vuelve al bucle de CPUManager::Run y desde allí cede el control a la app hasta el siguiente.
@@ -1454,16 +1564,26 @@ index 0000000..be6dad2
 +// ejecuta el CachedInterpreter cuando el PC cae en el texto traducido; lo que no sabe hacer (o no
 +// está traducido) lo sigue haciendo Dolphin.
 +extern bool g_tr_activo;
-+extern u32 g_tr_lo, g_tr_len;     // texto traducido
-+extern u32* g_tr_mapa;            // índice de la tabla de funciones por instrucción (0: nada)
-+extern u8* g_tr_no;               // 1: ni función ni continuación en esa dirección
++extern u32 g_tr_lo, g_tr_len;     // texto del DOL traducido
++// Mapa de dos niveles (v0.81.11): la RAM [0x80000000, +24 MB) en páginas de 4 KB. g_tr_mapa: una
++// palabra por página con la dirección de su página del mapa (0: nada traducido en ella). Cada página
++// del mapa: 1024 casillas de la tabla de funciones (una por instrucción; 0: nada) y 128 bytes con un
++// bit por instrucción (1: ni función ni continuación). Caben el DOL y los módulos del juego (.rel).
++extern u32* g_tr_mapa;
++u32* PaginaMapa(u32 direccion, bool crear);
++void LiberarMapa();
++// Módulos del juego traducidos (su texto en la RAM): una invalidación de la caché de instrucciones
++// que los toca (el juego ha cargado otro código encima) quita su traducción del mapa.
++void RegionModulo(u32 lo, u32 len);
++void QuitarRegion(u32 lo, u32 len);
++bool RegionActiva(u32 lo);
 +extern u8* g_tr_estado;           // bloque de estado del traductor
 +extern u32 (*g_tr_correr)(u32);   // despachador del módulo traducido (en la tabla de Dolphin)
 +struct EstadisticasTr
 +{
 +  u64 entradas, noSoportadas, sinTraducir, pausas, paradas, continuaciones, sinContinuacion;
-+  u64 ciclosTr, ciclosInt, bloquesInt, mmioL, mmioE, invalidadas, cambios, esperas;
-+  u32 invalidadaDir, cambioDir;
++  u64 ciclosTr, ciclosInt, bloquesInt, mmioL, mmioE, invalidadas, cambios, esperas, modulosQuitados;
++  u32 invalidadaDir, cambioDir, moduloQuitadoDir;
 +};
 +extern EstadisticasTr g_tr_est;
 +extern u64 g_tr_traza;   // potencia de 2: escribe una de cada tantas entradas (0: nada)

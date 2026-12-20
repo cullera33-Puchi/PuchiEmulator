@@ -5,8 +5,36 @@
  * ahí, el registro dice dónde estaba el juego la última vez que se supo de él.
  */
 import { registrar } from './registro'
+import { APP_VERSION } from './version'
 
 const CLAVE = 'puchiemulator-gc-rastro'
+/**
+ * Juegos que no traducen sus módulos (v0.81.11): la app se cerró mientras se traducía uno. Hasta la
+ * siguiente versión de la app, ese juego sigue con el ejecutable traducido y los módulos con Dolphin.
+ */
+const CLAVE_MODULOS = 'puchiemulator-gc-sin-modulos'
+
+/** Si este juego (código del disco) no debe traducir sus módulos */
+export function sinModulosGc(juego: string | undefined): boolean {
+  if (!juego) return false
+  try {
+    const g = JSON.parse(localStorage.getItem(CLAVE_MODULOS) || 'null') as { version: string; juegos: string[] } | null
+    return !!g && g.version === APP_VERSION && g.juegos.includes(juego)
+  } catch {
+    return false
+  }
+}
+
+function marcarSinModulos(juego: string): void {
+  try {
+    const g = JSON.parse(localStorage.getItem(CLAVE_MODULOS) || 'null') as { version: string; juegos: string[] } | null
+    const juegos = g && g.version === APP_VERSION ? g.juegos : []
+    if (!juegos.includes(juego)) juegos.push(juego)
+    localStorage.setItem(CLAVE_MODULOS, JSON.stringify({ version: APP_VERSION, juegos }))
+  } catch {
+    // sin almacenamiento
+  }
+}
 
 /** La última línea del rastro del arranque de GameCube, con la hora */
 export function anotarRastroGc(datos: unknown): void {
@@ -37,8 +65,11 @@ export function revisarCierreGc(): void {
   if (!guardado) return
   olvidarRastroGc()
   try {
-    const { hora, datos } = JSON.parse(guardado) as { hora: string; datos: unknown }
-    registrar('aviso', 'La app se cerró con la GameCube abierta', { ultimoRastro: hora, ...(datos as object) })
+    const { hora, datos } = JSON.parse(guardado) as { hora: string; datos: Record<string, unknown> }
+    // Cerrada mientras traducía un módulo del juego: la próxima vez, sin traducir módulos
+    const porModulo = datos?.paso === 'traduciendo módulo' && typeof datos.juego === 'string'
+    if (porModulo) marcarSinModulos(datos.juego as string)
+    registrar('aviso', 'La app se cerró con la GameCube abierta', { ultimoRastro: hora, ...datos, ...(porModulo ? { modulos: 'sin traducir hasta la próxima versión' } : {}) })
   } catch {
     // marca estropeada
   }

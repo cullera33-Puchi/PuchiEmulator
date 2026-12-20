@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.81.11",
+    "fecha": "20/12/2026",
+    "cambios": [
+      "GameCube: el código de la carrera de F-Zero GX, que el juego carga del disco al empezar, ya se traduce. Debería ir más rápido y con menos bajones.",
+      "GameCube: arreglado un fallo del código traducido que afectaba a todos los juegos y podía colgarlos.",
+      "Al traducir la carrera, el juego se para unos segundos la primera vez.",
+      "Si la app se cierra al traducir, ese juego deja de traducir la carrera hasta la siguiente versión, y el registro lo dice."
+    ]
+  },
+  {
     "version": "0.81.10",
     "fecha": "20/12/2026",
     "cambios": [
