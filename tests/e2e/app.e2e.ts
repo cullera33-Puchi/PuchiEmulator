@@ -4654,7 +4654,7 @@ test('la app se aísla con su service worker sin perder nada, y la PS2 va con do
   expect(await registro()).not.toContain('El hilo del motor se ha caído')
 })
 
-test('prueba de GameCube: se abre desde Acerca de, traduce y ejecuta los programas de prueba propios con el resultado esperado y copia las medidas (v0.80.0)', async ({ page }) => {
+test('prueba de GameCube: se abre desde Acerca de, traduce y ejecuta los programas de prueba propios con el resultado esperado y copia las medidas (v0.80.0)', async ({ page, browserName }) => {
   test.setTimeout(120_000)
   await page.goto('/')
   await page.getByRole('button', { name: 'Ajustes', exact: true }).click()
@@ -4677,6 +4677,8 @@ test('prueba de GameCube: se abre desde Acerca de, traduce y ejecuta los program
   await page.reload()
   await expect(page.locator('#traductor .fila')).toHaveCount(7)
   await expect(page.locator('#grande .valor')).toHaveText('Bien')
+  // El permiso del portapapeles para leerlo en la prueba solo existe en Chromium
+  if (browserName === 'webkit') return
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
   await page.getByRole('button', { name: 'Copiar resultados' }).click()
   const texto = await page.evaluate(() => navigator.clipboard.readText())
