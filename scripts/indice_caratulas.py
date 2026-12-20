@@ -18,6 +18,8 @@ REPOS = {
     'snes': 'Nintendo_-_Super_Nintendo_Entertainment_System',
     'nds': 'Nintendo_-_Nintendo_DS',
     'n64': 'Nintendo_-_Nintendo_64',
+    # GameCube
+    'gc': 'Nintendo_-_GameCube',
     'psx': 'Sony_-_PlayStation',
     # PlayStation 2 (v0.59.0)
     'ps2': 'Sony_-_PlayStation_2',

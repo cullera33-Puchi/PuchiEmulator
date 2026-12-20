@@ -201,6 +201,56 @@ export function botonesDeMando(mando: Gamepad, n64 = false, psx = false, palanca
   return m
 }
 
+/** Lo que hay que apretar un gatillo para que cuente como pulsado del todo (GameCube: L y R al fondo) */
+export const GATILLO_AL_FONDO = 0.9
+
+/**
+ * Mando físico en GameCube. Los cuatro botones por su sitio, como en el mando de la consola: A el de
+ * abajo (el grande, donde descansa el pulgar), B el de la izquierda, X el de la derecha e Y el de arriba;
+ * o por su nombre (`porEtiqueta`, como en Xbox: B a la derecha y X a la izquierda). L1 y R1 hacen de Z, y
+ * los gatillos son L y R, pulsados del todo solo al fondo (`GATILLO_AL_FONDO`; lo apretado va aparte,
+ * `gatillosDeMando`). Las dos palancas, aparte (`palancaDeMando`: la derecha es la palanca C).
+ */
+export function botonesDeMandoGc(mando: Gamepad, lectura: LecturaMando = {}): number {
+  const { tabla, porEtiqueta, ignorar = 0 } = lectura
+  const boton = (i: number) => (ignorar & (1 << i) ? undefined : mando.buttons[tabla?.[i] ?? i])
+  const p = (i: number) => boton(i)?.pressed ?? false
+  let m = 0
+  if (p(0)) m |= bit('A')
+  if (p(1)) m |= bit(porEtiqueta ? 'B' : 'X')
+  if (p(2)) m |= bit(porEtiqueta ? 'X' : 'B')
+  if (p(3)) m |= bit('Y')
+  if (p(4) || p(5)) m |= bit('Z')
+  const fondo = (i: number) => {
+    const b = boton(i)
+    if (!b) return false
+    // Algunos mandos solo dan el gatillo como botón (sin cuánto se aprieta): pulsado es al fondo
+    return b.value >= GATILLO_AL_FONDO || (b.pressed && b.value === 0)
+  }
+  if (fondo(6)) m |= bit('L')
+  if (fondo(7)) m |= bit('R')
+  if (p(9)) m |= bit('START')
+  if (p(12)) m |= bit('ARRIBA')
+  if (p(13)) m |= bit('ABAJO')
+  if (p(14)) m |= bit('IZQUIERDA')
+  if (p(15)) m |= bit('DERECHA')
+  // Select no es de la consola, pero cuenta para los atajos
+  if (p(8)) m |= bit('SELECT')
+  return m
+}
+
+/** Lo apretados que están los gatillos de un mando físico (de 0 a 1), con la misma tabla que los botones */
+export function gatillosDeMando(mando: Gamepad, lectura: LecturaMando = {}): [number, number] {
+  const { tabla, ignorar = 0 } = lectura
+  const valor = (i: number) => {
+    if (ignorar & (1 << i)) return 0
+    const b = mando.buttons[tabla?.[i] ?? i]
+    if (!b) return 0
+    return b.value || (b.pressed ? 1 : 0)
+  }
+  return [valor(6), valor(7)]
+}
+
 /** Atajos del mando (v0.50.0): Select con otro botón, que no llegan al juego */
 export type AtajoMando = 'menu' | 'guardar' | 'cargar' | 'avance'
 export const ATAJOS: readonly [number, AtajoMando][] = [

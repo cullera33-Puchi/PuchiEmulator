@@ -5,6 +5,7 @@
  * sector desde el hilo del motor. Admite CHD (un fichero) y BIN con CUE (la hoja que dice qué pistas
  * hay); un BIN sin CUE vale si es de una sola pista de datos.
  */
+import { EXTENSIONES_GC, reconocerDiscoGc } from './discoGc'
 import { extensionDe, nombreDesdeFichero, type Consola } from './sistemas'
 
 /** Disco guardado en el iPhone: su carpeta en OPFS, el fichero que se abre y todos los que tiene */
@@ -63,6 +64,9 @@ export interface GrupoDisco {
   porDisco: number[]
   /** Mega CD (v0.75.0): la región del primer disco, que decide la BIOS que carga el núcleo; sin ella, no se sabe */
   region?: RegionMcd
+  /** GameCube: el nombre del juego que dice la cabecera del disco (para buscarlo) y su código («GFZE01») */
+  titulo?: string
+  serie?: string
 }
 
 export const CARPETA_DISCOS = 'discos'
@@ -174,7 +178,12 @@ export const claveBase = (base: string) => base.normalize('NFC').toLowerCase()
 /** Un disco suelto, antes de juntarlo con los demás de su juego */
 export interface DiscoSuelto {
   nombreFichero: string
-  tipo: 'cue' | 'chd' | 'pbp' | 'iso'
+  tipo: 'cue' | 'chd' | 'pbp' | 'iso' | 'gc'
+  /** GameCube: la extensión con la que se guarda (iso, gcm, ciso, rvz, wia o gcz) */
+  extension?: string
+  /** GameCube: el nombre y el código del juego en la cabecera */
+  titulo?: string
+  serie?: string
   datos: File[]
   /** Hoja CUE original (o la de un BIN suelto), con los nombres de los BIN de `datos` */
   cue?: string
@@ -195,14 +204,18 @@ function nombresDeParte(p: DiscoSuelto, prefijo: string, conPrefijoEnPistas: boo
   // El núcleo busca el .sbi junto al fichero que abre, con su mismo nombre (v0.51.5), también en un PBP
   // de un disco (v0.51.9); los de un PBP con varios discos, «disco_N.sbi», van por `destinoSbi`
   const sbi = p.sbi ? { nombre: `${prefijo}.sbi`, contenido: p.sbi } : undefined
-  if (p.tipo !== 'cue') return { datos: [p.datos[0]], nombres: [`${prefijo}.${p.tipo}`], sbi, principal: `${prefijo}.${p.tipo}` }
+  if (p.tipo !== 'cue') {
+    // GameCube: con su extensión, que es la que mira el núcleo para saber el formato
+    const ext = p.tipo === 'gc' ? (p.extension ?? 'iso') : p.tipo
+    return { datos: [p.datos[0]], nombres: [`${prefijo}.${ext}`], sbi, principal: `${prefijo}.${ext}` }
+  }
   const pistas = p.datos.map((_, n) => (conPrefijoEnPistas ? `${prefijo}-pista${n + 1}.bin` : `pista${n + 1}.bin`))
   const cambios = new Map(p.nombresCue!.map((n, k) => [n.toLowerCase(), pistas[k]]))
   return { datos: p.datos, nombres: pistas, texto: { nombre: `${prefijo}.cue`, contenido: reescribirCue(p.cue!, cambios) }, sbi, principal: `${prefijo}.cue` }
 }
 
 /** Consolas de disco de la app (v0.54.0; el Mega CD, desde la v0.75.0) */
-export type SistemaDisco = 'psx' | 'saturn' | 'ps2' | 'mcd'
+export type SistemaDisco = 'psx' | 'saturn' | 'ps2' | 'mcd' | 'gc'
 
 const SATURN = 'SEGA SEGASATURN'
 const MEGA_CD = 'SEGADISCSYSTEM'
@@ -349,13 +362,15 @@ async function cabecera(f: File, bytes = 48): Promise<Uint8Array> {
 /** Nombres de la copia: los de siempre con un disco; con varios, «disco2-pista1.bin», «disco2.cue»… */
 function montarGrupo(partes: { numero: number | null; suelto: DiscoSuelto }[], desde?: Consola): GrupoDisco {
   const varios = partes.length > 1
-  // PBP, solo de PlayStation
-  // Los CHD de CD, sin saber de qué consola son, van a la de la biblioteca (PlayStation 2 desde la v0.59.0)
-  const sistema: SistemaDisco = partes.some((p) => p.suelto.tipo === 'pbp')
-    ? 'psx'
-    : partes.some((p) => p.suelto.tipo === 'iso')
-      ? 'ps2'
-      : (partes.find((p) => p.suelto.sistema)?.suelto.sistema ?? (desde === 'saturn' || desde === 'ps2' || desde === 'mcd' ? desde : 'psx'))
+  // GameCube, por su cabecera; PBP, solo de PlayStation; la ISO, de PlayStation 2. Los CHD de CD, sin
+  // saber de qué consola son, van a la de la biblioteca (PlayStation 2 desde la v0.59.0)
+  const sistema: SistemaDisco = partes.some((p) => p.suelto.tipo === 'gc')
+    ? 'gc'
+    : partes.some((p) => p.suelto.tipo === 'pbp')
+      ? 'psx'
+      : partes.some((p) => p.suelto.tipo === 'iso')
+        ? 'ps2'
+        : (partes.find((p) => p.suelto.sistema)?.suelto.sistema ?? (desde === 'saturn' || desde === 'ps2' || desde === 'mcd' ? desde : 'psx'))
   const datos: File[] = []
   const nombres: string[] = []
   const textos: FicheroEscrito[] = []
@@ -373,8 +388,9 @@ function montarGrupo(partes: { numero: number | null; suelto: DiscoSuelto }[], d
   if (varios) textos.push({ nombre: 'discos.m3u', contenido: principales.join('\n') + '\n' })
   const primero = numeroDeDisco(partes[0].suelto.nombreFichero)
   const numerados = partes.every((p) => p.numero !== null)
+  const suelto = partes[0].suelto
   return {
-    nombre: nombreDesdeFichero(varios || numerados ? `${primero.base}.x` : partes[0].suelto.nombreFichero),
+    nombre: suelto.tipo === 'gc' ? nombreDeDiscoGc(suelto) : nombreDesdeFichero(varios || numerados ? `${primero.base}.x` : suelto.nombreFichero),
     nombreFichero: partes[0].suelto.nombreFichero,
     datos,
     nombres,
@@ -391,7 +407,20 @@ function montarGrupo(partes: { numero: number | null; suelto: DiscoSuelto }[], d
     porDisco,
     // Mega CD (v0.75.0): la del primer disco o, en un CHD, la que diga su nombre
     ...(sistema === 'mcd' ? { region: partes[0].suelto.region ?? regionPorNombre(partes[0].suelto.nombreFichero) } : {}),
+    ...(suelto.titulo ? { titulo: suelto.titulo } : {}),
+    ...(suelto.serie ? { serie: suelto.serie } : {}),
   }
+}
+
+/**
+ * Nombre de un disco de GameCube en la biblioteca: el del fichero, que suele llevar la región y es el
+ * que encuentra la carátula («F-Zero GX (USA)»), salvo si no dice nada del juego («GFZE01.iso»,
+ * «game.iso», «disco.rvz»): entonces, el de la cabecera.
+ */
+export function nombreDeDiscoGc(d: { nombreFichero: string; titulo?: string; serie?: string }): string {
+  const nombre = nombreDesdeFichero(d.nombreFichero)
+  const generico = /^(?=.*\d)[a-z0-9]{6}$/i.test(nombre) || /^(game|juego|disco|disc|image|imagen|gc|gamecube)[\s_\-]*\d*$/i.test(nombre) || (!!d.serie && nombre.toUpperCase() === d.serie)
+  return generico && d.titulo ? d.titulo : nombre
 }
 
 /**
@@ -402,9 +431,14 @@ function montarGrupo(partes: { numero: number | null; suelto: DiscoSuelto }[], d
  * disco si empieza como un sector de CD (si no, puede ser un juego de Mega Drive). Los discos de un
  * mismo juego («(Disc 1)», «(Disc 2)»…) se juntan en uno (v0.38.0).
  */
-export async function agruparDiscos(ficheros: File[], desde?: Consola): Promise<{ discos: GrupoDisco[]; resto: File[]; incompletos: string[]; sinHoja: string[]; sbis: File[] }> {
+export async function agruparDiscos(
+  ficheros: File[],
+  desde?: Consola,
+): Promise<{ discos: GrupoDisco[]; resto: File[]; incompletos: string[]; sinHoja: string[]; sbis: File[]; rechazados: { nombre: string; motivo: string }[] }> {
   const sueltos: DiscoSuelto[] = []
   const incompletos: string[] = []
+  // Discos que se reconocen pero la app no abre (de Wii), con el motivo
+  const rechazados: { nombre: string; motivo: string }[] = []
   const sinHoja: string[] = []
   const usados = new Set<File>()
   // Los .sbi (v0.51.5) van con el disco del mismo nombre; los que no tienen disco aquí, aparte, para
@@ -439,6 +473,23 @@ export async function agruparDiscos(ficheros: File[], desde?: Consola): Promise<
   for (const f of ficheros) {
     if (usados.has(f)) continue
     const ext = extensionDe(f.name)
+    // GameCube: por la cabecera del disco (ISO, GCM, CISO, RVZ, WIA o GCZ). Los de Wii llevan las mismas
+    // extensiones y se rechazan con su motivo
+    if (EXTENSIONES_GC.includes(ext)) {
+      const gc = await reconocerDiscoGc(f)
+      if (gc?.consola === 'wii') {
+        rechazados.push({ nombre: f.name, motivo: 'es un disco de Wii, y la app solo abre los de GameCube' })
+        continue
+      }
+      if (gc) {
+        sueltos.push({ nombreFichero: f.name, tipo: 'gc', extension: ext === 'gcm' ? 'gcm' : gc.formato, datos: [f], sistema: 'gc', ...(gc.nombre ? { titulo: gc.nombre } : {}), ...(gc.id ? { serie: gc.id } : {}) })
+        continue
+      }
+      if (ext !== 'iso') {
+        resto.push(f)
+        continue
+      }
+    }
     // PlayStation 2 (v0.59.0): ISO (sectores de 2048 bytes). Si no arranca como de PlayStation 2, se pregunta
     if (ext === 'iso') {
       // Mega CD (v0.75.0): la pista de datos en una ISO, con su cabecera al principio; se abre con una hoja
@@ -491,7 +542,8 @@ export async function agruparDiscos(ficheros: File[], desde?: Consola): Promise<
     // Play! no cambia de disco: los de PlayStation 2 van cada uno solo (v0.59.0), también los CHD de CD
     // añadidos desde su biblioteca (v0.60.0: juntos, se abría una lista de discos que Play! no sabe arrancar)
     const dePs2 = d.sistema === 'ps2' || d.tipo === 'iso' || (d.tipo === 'chd' && !d.sistema && desde === 'ps2')
-    if (numero === null || dePs2) {
+    // GameCube: cada disco solo por ahora (los juegos de dos discos van como dos juegos)
+    if (numero === null || dePs2 || d.tipo === 'gc') {
       discos.push(montarGrupo([{ numero: null, suelto: d }], desde))
       continue
     }
@@ -504,7 +556,7 @@ export async function agruparDiscos(ficheros: File[], desde?: Consola): Promise<
     const unicos = lista.sort((a, b) => a.numero - b.numero).filter((x, k, l) => k === 0 || l[k - 1].numero !== x.numero)
     discos.push(montarGrupo(unicos.map((x) => ({ numero: x.numero, suelto: x.disco })), desde))
   }
-  return { discos, resto, incompletos, sinHoja, sbis: sbisSueltos }
+  return { discos, resto, incompletos, sinHoja, sbis: sbisSueltos, rechazados }
 }
 
 /**
@@ -514,7 +566,7 @@ export async function agruparDiscos(ficheros: File[], desde?: Consola): Promise<
  */
 export function seLeeEntero(nombre: string, tam: number): boolean {
   const ext = extensionDe(nombre)
-  if (ext === 'iso' || ext === 'img') return false
+  if (ext === 'iso' || ext === 'img' || EXTENSIONES_GC.includes(ext)) return false
   if (ext === 'bin') return tam <= 64 * 1024 * 1024
   return tam <= 640 * 1024 * 1024
 }
@@ -533,7 +585,7 @@ export function listaDeDiscos(d: Disco): string[] {
   if (!d.principal.endsWith('.m3u')) return [d.principal]
   const lista: string[] = []
   for (let i = 1; i <= (d.discos ?? 0); i++) {
-    const f = d.ficheros.find((x) => new RegExp(`^disco${i}\\.(cue|chd|pbp|iso)$`).test(x))
+    const f = d.ficheros.find((x) => new RegExp(`^disco${i}\\.(cue|chd|pbp|iso|gcm|ciso|rvz|wia|gcz)$`).test(x))
     if (f) lista.push(f)
   }
   return lista

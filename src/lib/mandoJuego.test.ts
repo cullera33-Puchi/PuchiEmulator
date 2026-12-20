@@ -46,6 +46,10 @@ describe('mando para JRPG', () => {
     // Palancas analógicas solo en PlayStation (v0.38.0)
     expect(mandoDe({ j: { palancas: true } }, 'j', 'psx').palancas).toBe(true)
     expect(mandoDe({ j: { palancas: true } }, 'j', 'snes').palancas).toBe(false)
+    // GameCube: las dos palancas siempre y sin mando para juegos de rol
+    expect(mandoDe({}, 'j', 'gc').palancas).toBe(true)
+    expect(mandoDe({ j: { jrpg: true } }, 'j', 'gc').jrpg).toBe(false)
+    expect(botonesTurbo('gc')).toEqual(['A', 'B', 'X', 'Y', 'Z', 'L', 'R'])
     expect(mandoDe({ otro: { jrpg: true } }, 'j', 'gba').jrpg).toBe(false)
   })
 
@@ -171,6 +175,10 @@ describe('claveImagen (v0.51.2)', () => {
     expect(claveImagen({ ...a, mandos: { j: { dibujoN64: 'rapido' } } }, 'j', 'n64')).toBe('1.5|rapido')
     expect(claveImagen(a, 'j', 'psx')).not.toBe(claveImagen({ ...a, mandos: { j: { resolucionPsx: '2' } } }, 'j', 'psx'))
     expect(claveImagen({ ...a, mandos: { j: { resolucionN64: '3' } } }, 'j', 'snes')).toBe('')
+    // GameCube: la resolución interna
+    expect(claveImagen(a, 'j', 'gc')).toBe('1|si')
+    expect(claveImagen({ ...a, mandos: { j: { resolucionGc: '2' } } }, 'j', 'gc')).toBe('2|si')
+    expect(claveImagen({ ...a, mandos: { j: { traductorGc: false } } }, 'j', 'gc')).toBe('1|no')
   })
 })
 

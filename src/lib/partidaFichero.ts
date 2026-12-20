@@ -2,14 +2,15 @@
  * La partida de un juego como fichero (v0.38.0): exportarla para otro emulador o importar la de otro.
  * Es la memoria del cartucho (o la tarjeta de memoria de PlayStation) tal cual, sin cabeceras: el
  * formato de RetroArch y de la mayoría de emuladores (.sav en las portátiles de Nintendo, .srm en el
- * resto).
+ * resto). En GameCube, la tarjeta de memoria como la guarda Dolphin (.raw, 2 MB).
  */
 import type { Juego } from './almacen'
 import type { Sistema } from './sistemas'
 
 const SAV: Sistema[] = ['gb', 'gbc', 'gba', 'nds']
 
-export function extensionPartida(sistema: Sistema): 'sav' | 'srm' {
+export function extensionPartida(sistema: Sistema): 'sav' | 'srm' | 'raw' {
+  if (sistema === 'gc') return 'raw'
   return SAV.includes(sistema) ? 'sav' : 'srm'
 }
 

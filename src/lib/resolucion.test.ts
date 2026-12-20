@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { etiquetaFactor, FACTORES_N64, FACTORES_PSX, factorN64, factorPsx, medidaN64, medidaPsx, opcionesDibujoN64, opcionesPsx, reduccionPsx } from './resolucion'
+import { etiquetaFactor, FACTORES_GC, FACTORES_N64, FACTORES_PSX, factorGc, factorN64, factorPsx, medidaGc, medidaN64, medidaPsx, opcionesDibujoN64, opcionesGc, opcionesPsx, reduccionPsx } from './resolucion'
 
 describe('resolución de Nintendo 64', () => {
   it('lee lo guardado de antes y lo que no se reconoce', () => {
@@ -51,5 +51,18 @@ describe('resolución de PlayStation (v0.51.8)', () => {
     expect(medidaPsx('1')).toBe('320 x 240, la de la consola')
     expect(medidaPsx('1.5')).toBe('480 x 360 en 3D (dibujada a x2 y reducida)')
     expect(medidaPsx('2')).toBe('640 x 480 en 3D')
+  })
+})
+
+describe('resolución de GameCube', () => {
+  it('x1, x2 o x3; lo que no se reconoce, x1', () => {
+    expect(FACTORES_GC).toEqual(['1', '2', '3'])
+    expect(factorGc(undefined)).toBe('1')
+    expect(factorGc('1.5')).toBe('1')
+    expect(factorGc('3')).toBe('3')
+    expect(opcionesGc({ resolucionGc: '2' })).toEqual({ 'gc-resolucion': '2', 'gc-traductor': 'si' })
+    expect(opcionesGc({ resolucionGc: 'raro', traductorGc: false })).toEqual({ 'gc-resolucion': '1', 'gc-traductor': 'no' })
+    expect(medidaGc('1')).toBe('640 x 480, la de la consola')
+    expect(medidaGc('3')).toBe('1920 x 1440')
   })
 })

@@ -1,0 +1,667 @@
+// PuchiEmulator: envoltura de Dolphin (GPLv2+) para la app, en WebAssembly y en un solo hilo.
+//
+// La consola corre en una fibra de Emscripten (Asyncify): `gc_fotograma` cambia a ella y Dolphin
+// emula hasta el final del siguiente campo de vídeo (VideoInterface::EndField). Allí la CPU vuelve
+// al bucle de CPUManager::Run, que cede el control (Puchi::g_ceder) y la app sigue con lo suyo:
+// la imagen ya está en el lienzo («!lienzo», WebGL 2), el sonido se saca del mezclador y el mando
+// se lee en el siguiente sondeo del SI. Solo las funciones de la cadena de arranque y la del
+// cambio de fibra llevan Asyncify (ver gc_asyncify.txt): el resto de Dolphin va sin tocar.
+//
+// La partida es la tarjeta de memoria de la ranura A, siempre en /tarjeta/A.raw (parche en
+// GCMemcardRaw.cpp). Los estados se hacen en memoria entre campos (State::PuchiGuardarEstado).
+
+#include <cstdio>
+#include <cstring>
+#include <deque>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include <emscripten.h>
+#include <emscripten/fiber.h>
+
+#include "AudioCommon/AudioCommon.h"
+#include "AudioCommon/Mixer.h"
+#include "AudioCommon/SoundStream.h"
+#include "Common/CommonTypes.h"
+#include "Common/Config/Config.h"
+#include "Common/FileUtil.h"
+#include "Common/IOFile.h"
+#include "Common/Logging/LogManager.h"
+#include "Common/MsgHandler.h"
+#include "Common/WindowSystemInfo.h"
+#include "Core/Boot/Boot.h"
+#include "Core/BootManager.h"
+#include "Core/Config/GraphicsSettings.h"
+#include "Core/Config/MainSettings.h"
+#include "Core/Core.h"
+#include "Core/CoreTiming.h"
+#include "Core/FreeLookManager.h"
+#include "Core/HW/CPU.h"
+#include "Core/HW/EXI/EXI_Device.h"
+#include "Core/HW/GBAPad.h"
+#include "Core/HW/GCKeyboard.h"
+#include "Core/HW/GCPad.h"
+#include "Core/HW/ProcessorInterface.h"
+#include "Core/HW/SI/SI_Device.h"
+#include "Core/HW/SystemTimers.h"
+#include "Core/HW/VideoInterface.h"
+#include "Core/Host.h"
+#include "Core/PowerPC/PowerPC.h"
+#include "Core/Puchi.h"
+#include "Core/State.h"
+#include "Core/System.h"
+#include "Core/HW/Memmap.h"
+#include "Core/PowerPC/MMU.h"
+#include "DiscIO/DiscUtils.h"
+#include "DiscIO/Enums.h"
+#include "DiscIO/Volume.h"
+#include "InputCommon/ControllerInterface/ControllerInterface.h"
+#include "UICommon/UICommon.h"
+#include "VideoCommon/VideoConfig.h"
+
+// ---- Funciones de la interfaz que Dolphin espera (vacías) ----
+std::vector<std::string> Host_GetPreferredLocales() { return {}; }
+void Host_PPCSymbolsChanged() {}
+void Host_PPCBreakpointsChanged() {}
+bool Host_UIBlocksControllerState() { return false; }
+void Host_Message(const HostMessageID) {}
+void Host_UpdateTitle(const std::string&) {}
+void Host_UpdateDisasmDialog() {}
+void Host_JitCacheInvalidation() {}
+void Host_JitProfileDataWiped() {}
+void Host_RequestRenderWindowSize(int, int) {}
+bool Host_RendererHasFocus() { return true; }
+bool Host_RendererHasFullFocus() { return true; }
+bool Host_RendererIsFullscreen() { return false; }
+bool Host_TASInputHasFocus() { return false; }
+void Host_YieldToUI() {}
+void Host_TitleChanged() {}
+void Host_UpdateDiscordClientID(const std::string&) {}
+bool Host_UpdateDiscordPresenceRaw(const std::string&, const std::string&, const std::string&,
+                                   const std::string&, const std::string&, const std::string&,
+                                   const int64_t, const int64_t, const int, const int)
+{
+  return false;
+}
+std::unique_ptr<GBAHostInterface> Host_CreateGBAHost(std::weak_ptr<HW::GBA::Core>)
+{
+  return nullptr;
+}
+
+namespace
+{
+constexpr int FRECUENCIA = 48000;
+// Pila de C de la fibra de la consola y pilas de Asyncify (lo que se guarda al cambiar de fibra)
+constexpr size_t PILA_C = 8 << 20;
+constexpr size_t PILA_ASYNCIFY = 1 << 20;
+// Avisos y registro de Dolphin que se guardan para la app (las últimas líneas)
+constexpr size_t MAX_LINEAS = 120;
+
+std::string s_error;
+std::string s_id;
+std::string s_ruta;
+std::string s_registro;
+std::deque<std::string> s_lineas;
+int s_resolucion = 1;
+bool s_iniciado = false;
+bool s_arrancado = false;
+bool s_terminado = false;
+bool s_registrar = false;
+
+emscripten_fiber_t s_fibra_app;
+emscripten_fiber_t s_fibra_consola;
+void* s_pila_c = nullptr;
+void* s_pila_app = nullptr;
+void* s_pila_consola = nullptr;
+
+// Sonido: lo que corresponde al tiempo emulado de cada campo, a 48 kHz
+std::vector<s16> s_sonido;
+std::vector<s16> s_mezcla;
+double s_muestras_pendientes = 0;
+u64 s_ticks_antes = 0;
+
+// Medidas acumuladas
+double s_ms_total = 0;
+double s_campos = 0;
+u32 s_presentadas_total = 0;
+
+void Anotar(const std::string& linea)
+{
+  if (s_lineas.size() >= MAX_LINEAS)
+    s_lineas.pop_front();
+  s_lineas.push_back(linea);
+  if (s_registrar)
+    std::fprintf(stderr, "%s\n", linea.c_str());
+}
+
+bool AlAviso(const char* caption, const char* text, bool, Common::MsgType)
+{
+  const std::string linea = std::string("[aviso] ") + (caption ? caption : "") + ": " + (text ? text : "");
+  Anotar(linea);
+  s_error = text ? text : "";
+  return true;
+}
+
+class Registro final : public Common::Log::LogListener
+{
+public:
+  void Log(Common::Log::LogLevel, const char* msg) override
+  {
+    std::string l(msg ? msg : "");
+    while (!l.empty() && (l.back() == '\n' || l.back() == '\r'))
+      l.pop_back();
+    Anotar(l);
+  }
+};
+
+void Ceder()
+{
+  emscripten_fiber_swap(&s_fibra_consola, &s_fibra_app);
+}
+
+// Entrada de la fibra de la consola: arranca el disco y no vuelve hasta que se para la CPU
+void EntradaConsola(void*)
+{
+  auto& system = Core::System::GetInstance();
+  WindowSystemInfo wsi;
+  wsi.type = WindowSystemType::Headless;
+  wsi.render_surface_scale = 1.0f;
+  auto boot = BootParameters::GenerateFromFile(s_ruta, BootSessionData());
+  if (!boot)
+    s_error = "No se puede leer el disco.";
+  else if (!BootManager::BootCore(system, std::move(boot), wsi))
+    s_error = s_error.empty() ? "Dolphin no ha podido arrancar el disco." : s_error;
+  if (s_error.empty())
+    s_error = "La consola se ha parado.";
+  s_terminado = true;
+  for (;;)
+    emscripten_fiber_swap(&s_fibra_consola, &s_fibra_app);
+}
+
+void SacarSonido(Core::System& system)
+{
+  const u64 ticks = system.GetCoreTiming().GetTicks();
+  const u64 hechos = ticks - s_ticks_antes;
+  s_ticks_antes = ticks;
+  const double por_segundo = system.GetSystemTimers().GetTicksPerSecond();
+  s_muestras_pendientes += FRECUENCIA * (static_cast<double>(hechos) / por_segundo);
+  auto n = static_cast<size_t>(s_muestras_pendientes);
+  // Como mucho un cuarto de segundo de una vez (tras un estado o un parón)
+  if (n > FRECUENCIA / 4)
+  {
+    n = FRECUENCIA / 4;
+    s_muestras_pendientes = n;
+  }
+  if (!n)
+    return;
+  s_muestras_pendientes -= n;
+  SoundStream* stream = system.GetSoundStream();
+  if (!stream || !stream->GetMixer())
+    return;
+  s_mezcla.resize(n * 2);
+  stream->GetMixer()->Mix(s_mezcla.data(), n);
+  s_sonido.insert(s_sonido.end(), s_mezcla.begin(), s_mezcla.end());
+  // Si la app no lo recoge, no crece sin límite
+  if (s_sonido.size() > FRECUENCIA)
+    s_sonido.erase(s_sonido.begin(), s_sonido.end() - FRECUENCIA);
+}
+}  // namespace
+
+extern "C" {
+
+// Configuración y entrada; antes de arrancar. `ancho` y `alto`, el lienzo (para el registro).
+EMSCRIPTEN_KEEPALIVE int gc_iniciar(int ancho, int alto)
+{
+  if (s_iniciado)
+    return 0;
+  Common::RegisterMsgAlertHandler(AlAviso);
+  UICommon::SetUserDirectory("/usuario");
+  UICommon::Init();
+  auto* log = Common::Log::LogManager::GetInstance();
+  if (log)
+  {
+    log->RegisterListener(Common::Log::LogListener::LOG_WINDOW_LISTENER,
+                          std::make_unique<Registro>());
+    log->EnableListener(Common::Log::LogListener::LOG_WINDOW_LISTENER, true);
+    log->EnableListener(Common::Log::LogListener::CONSOLE_LISTENER, false);
+    log->EnableListener(Common::Log::LogListener::FILE_LISTENER, false);
+    log->SetConfigLogLevel(Common::Log::LogLevel::LWARNING);
+    for (auto t : {Common::Log::LogType::BOOT, Common::Log::LogType::VIDEO,
+                   Common::Log::LogType::CORE, Common::Log::LogType::DVDINTERFACE,
+                   Common::Log::LogType::HOST_GPU, Common::Log::LogType::MASTER_LOG,
+                   Common::Log::LogType::OSREPORT, Common::Log::LogType::EXPANSIONINTERFACE})
+      log->SetEnable(t, true);
+  }
+
+  Config::SetCurrent(Config::MAIN_CPU_CORE, PowerPC::CPUCore::CachedInterpreter);
+  Config::SetCurrent(Config::MAIN_CPU_THREAD, false);
+  Config::SetCurrent(Config::MAIN_EMULATION_SPEED, 0.0f);
+  Config::SetCurrent(Config::MAIN_GFX_BACKEND, std::string("OGL"));
+  Config::SetCurrent(Config::MAIN_AUDIO_BACKEND, std::string("No Audio Output"));
+  Config::SetCurrent(Config::MAIN_DSP_HLE, true);
+  Config::SetCurrent(Config::MAIN_SKIP_IPL, true);
+  Config::SetCurrent(Config::MAIN_TIME_TRACKING, false);
+  Config::SetCurrent(Config::MAIN_OSD_MESSAGES, false);
+  Config::SetCurrent(Config::MAIN_FASTMEM, false);
+  Config::SetCurrent(Config::MAIN_FASTMEM_ARENA, false);
+  Config::SetCurrent(Config::MAIN_ENABLE_CHEATS, false);
+  Config::SetCurrent(Config::MAIN_GC_LANGUAGE, 3);  // español en los juegos europeos
+  // Tarjeta de 251 bloques (16 Mbit, 2 MB) en la ranura A, sin nada en la B
+  Config::SetCurrent(Config::MAIN_SLOT_A, ExpansionInterface::EXIDeviceType::MemoryCard);
+  Config::SetCurrent(Config::MAIN_SLOT_B, ExpansionInterface::EXIDeviceType::None);
+  Config::SetCurrent(Config::MAIN_SERIAL_PORT_1, ExpansionInterface::EXIDeviceType::None);
+  Config::SetCurrent(Config::MAIN_MEMORY_CARD_SIZE, 2);
+  Config::SetCurrent(Config::GetInfoForSIDevice(0), SerialInterface::SIDEVICE_GC_CONTROLLER);
+  for (int i = 1; i < 4; i++)
+    Config::SetCurrent(Config::GetInfoForSIDevice(i), SerialInterface::SIDEVICE_NONE);
+
+  // Vídeo: todo en este hilo, la imagen estirada a todo el lienzo (4:3)
+  Config::SetCurrent(Config::GFX_BACKEND_MULTITHREADING, false);
+  Config::SetCurrent(Config::GFX_ASPECT_RATIO, AspectMode::Stretch);
+  Config::SetCurrent(Config::GFX_SHOW_FPS, false);
+  Config::SetCurrent(Config::GFX_ENABLE_GPU_TEXTURE_DECODING, false);
+  Config::SetCurrent(Config::GFX_SHADER_COMPILATION_MODE, ShaderCompilationMode::Synchronous);
+  Config::SetCurrent(Config::GFX_WAIT_FOR_SHADERS_BEFORE_STARTING, false);
+  Config::SetCurrent(Config::GFX_SHADER_CACHE, false);
+
+  WindowSystemInfo wsi;
+  wsi.type = WindowSystemType::Headless;
+  g_controller_interface.Initialize(wsi);
+  Pad::Initialize();
+  Pad::InitializeGBA();
+  Keyboard::Initialize();
+  FreeLook::Initialize();
+
+  Puchi::g_mando = GCPadStatus{};
+  Puchi::g_mando.isConnected = true;
+  Puchi::g_ceder = Ceder;
+  Anotar("[puchi] lienzo " + std::to_string(ancho) + "x" + std::to_string(alto));
+  s_iniciado = true;
+  return 0;
+}
+
+// Ajustes antes de arrancar. 1: resolución interna (1 a 3). 2: medir. 3: registro a la consola.
+EMSCRIPTEN_KEEPALIVE void gc_ajuste(int clave, int valor)
+{
+  switch (clave)
+  {
+  case 1:
+    s_resolucion = valor < 1 ? 1 : valor > 3 ? 3 : valor;
+    Config::SetCurrent(Config::GFX_EFB_SCALE, s_resolucion);
+    break;
+  case 3:
+    s_registrar = valor != 0;
+    break;
+  case 10:  // traza del código traducido: una de cada 2^valor entradas (0: nada)
+    Puchi::g_tr_traza = valor > 0 && valor < 63 ? (1ull << valor) : 0;
+    break;
+  default:
+    break;
+  }
+}
+
+// Comprueba el disco (sin arrancarlo todavía): tiene que ser de GameCube
+EMSCRIPTEN_KEEPALIVE int gc_arrancar(const char* ruta)
+{
+  if (!s_iniciado)
+  {
+    s_error = "Falta gc_iniciar.";
+    return 1;
+  }
+  s_ruta = ruta ? ruta : "";
+  // Para pruebas: un ejecutable suelto (.dol) arranca sin disco
+  Puchi::g_dol.clear();
+  if (s_ruta.size() > 4 && s_ruta.compare(s_ruta.size() - 4, 4, ".dol") == 0)
+  {
+    s_id = "DOL";
+    File::IOFile f(s_ruta, "rb");
+    if (f)
+    {
+      Puchi::g_dol.resize(f.GetSize());
+      if (!f.ReadBytes(Puchi::g_dol.data(), Puchi::g_dol.size()))
+        Puchi::g_dol.clear();
+    }
+    return 0;
+  }
+  std::unique_ptr<DiscIO::Volume> volumen = DiscIO::CreateVolume(s_ruta);
+  if (!volumen)
+  {
+    s_error = "No se reconoce el disco.";
+    return 2;
+  }
+  if (volumen->GetVolumeType() != DiscIO::Platform::GameCubeDisc)
+  {
+    s_error = "No es un disco de GameCube.";
+    return 3;
+  }
+  s_id = volumen->GetGameID();
+  Anotar("[puchi] disco " + s_id);
+  // El ejecutable principal, para traducirlo a WebAssembly (lo hace la app en el hilo del motor)
+  const auto off = DiscIO::GetBootDOLOffset(*volumen, DiscIO::PARTITION_NONE);
+  if (off)
+  {
+    const auto tam = DiscIO::GetBootDOLSize(*volumen, DiscIO::PARTITION_NONE, *off);
+    if (tam && *tam < 0x2000000)
+    {
+      Puchi::g_dol.resize(*tam);
+      if (!volumen->Read(*off, *tam, Puchi::g_dol.data(), DiscIO::PARTITION_NONE))
+        Puchi::g_dol.clear();
+    }
+  }
+  return 0;
+}
+
+// Un campo de vídeo; el primero arranca la consola. 0 si bien.
+EMSCRIPTEN_KEEPALIVE int gc_fotograma()
+{
+  if (s_terminado)
+    return 1;
+  if (!s_arrancado)
+  {
+    if (s_ruta.empty())
+    {
+      s_error = "Falta el disco.";
+      return 1;
+    }
+    s_pila_c = std::malloc(PILA_C);
+    s_pila_app = std::malloc(PILA_ASYNCIFY);
+    s_pila_consola = std::malloc(PILA_ASYNCIFY);
+    if (!s_pila_c || !s_pila_app || !s_pila_consola)
+    {
+      s_error = "Sin memoria para arrancar la consola.";
+      return 1;
+    }
+    emscripten_fiber_init_from_current_context(&s_fibra_app, s_pila_app, PILA_ASYNCIFY);
+    emscripten_fiber_init(&s_fibra_consola, EntradaConsola, nullptr, s_pila_c, PILA_C,
+                          s_pila_consola, PILA_ASYNCIFY);
+    s_arrancado = true;
+  }
+  const double t = Puchi::Ahora();
+  emscripten_fiber_swap(&s_fibra_app, &s_fibra_consola);
+  s_ms_total += (Puchi::Ahora() - t) / 1000.0;
+  if (s_terminado)
+    return 1;
+  s_campos++;
+  SacarSonido(Core::System::GetInstance());
+  if (Puchi::g_tr_activo && static_cast<u64>(s_campos) % 60 == 0)
+    Puchi::TraducidoComprobar(Core::System::GetInstance());
+  return 0;
+}
+
+// Imágenes dibujadas en el lienzo desde la llamada anterior
+EMSCRIPTEN_KEEPALIVE int gc_presentadas()
+{
+  const u32 n = Puchi::g_presentadas;
+  Puchi::g_presentadas = 0;
+  s_presentadas_total += n;
+  return static_cast<int>(n);
+}
+
+// Mando 1: botones con los bits de Dolphin, palancas y gatillos de 0 a 255 (centro 128, arriba es mayor)
+EMSCRIPTEN_KEEPALIVE void gc_mando(int botones, int sx, int sy, int cx, int cy, int l, int r)
+{
+  GCPadStatus& m = Puchi::g_mando;
+  m.button = static_cast<u16>(botones);
+  m.stickX = static_cast<u8>(sx);
+  m.stickY = static_cast<u8>(sy);
+  m.substickX = static_cast<u8>(cx);
+  m.substickY = static_cast<u8>(cy);
+  m.triggerLeft = static_cast<u8>(l);
+  m.triggerRight = static_cast<u8>(r);
+  m.analogA = (botones & PAD_BUTTON_A) ? 0xFF : 0;
+  m.analogB = (botones & PAD_BUTTON_B) ? 0xFF : 0;
+  m.isConnected = true;
+}
+
+// Sonido desde la llamada anterior (estéreo intercalado); devuelve cuántos valores
+EMSCRIPTEN_KEEPALIVE int gc_audio_copiar(s16* destino, int max)
+{
+  const int n = static_cast<int>(std::min<size_t>(s_sonido.size(), static_cast<size_t>(max) & ~1u));
+  if (n > 0)
+  {
+    std::memcpy(destino, s_sonido.data(), n * sizeof(s16));
+    s_sonido.erase(s_sonido.begin(), s_sonido.begin() + n);
+  }
+  return n;
+}
+
+EMSCRIPTEN_KEEPALIVE int gc_frecuencia()
+{
+  return FRECUENCIA;
+}
+
+EMSCRIPTEN_KEEPALIVE double gc_hz()
+{
+  if (!s_arrancado || s_terminado)
+    return 60.0;
+  const double hz = Core::System::GetInstance().GetVideoInterface().GetTargetRefreshRate();
+  return hz > 1 ? hz : 60.0;
+}
+
+// Escribe la tarjeta en /tarjeta/A.raw; devuelve su tamaño (0 si aún no hay tarjeta)
+EMSCRIPTEN_KEEPALIVE int gc_tarjeta_volcar()
+{
+  return PuchiTarjetaVolcar();
+}
+
+EMSCRIPTEN_KEEPALIVE int gc_estado_guardar(const char* ruta)
+{
+  if (!s_arrancado || s_terminado)
+    return 1;
+  std::vector<u8> datos;
+  if (!State::PuchiGuardarEstado(Core::System::GetInstance(), datos))
+  {
+    s_error = "No se ha podido guardar el estado.";
+    return 2;
+  }
+  File::IOFile f(ruta, "wb");
+  if (!f || !f.WriteBytes(datos.data(), datos.size()))
+    return 3;
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE int gc_estado_cargar(const char* ruta)
+{
+  if (!s_arrancado || s_terminado)
+    return 1;
+  std::vector<u8> datos;
+  {
+    File::IOFile f(ruta, "rb");
+    if (!f)
+      return 2;
+    datos.resize(f.GetSize());
+    if (!f.ReadBytes(datos.data(), datos.size()))
+      return 2;
+  }
+  if (!State::PuchiCargarEstado(Core::System::GetInstance(), datos))
+  {
+    s_error = "El estado no es de esta versión o de este juego.";
+    return 3;
+  }
+  s_muestras_pendientes = 0;
+  s_ticks_antes = Core::System::GetInstance().GetCoreTiming().GetTicks();
+  s_sonido.clear();
+  return 0;
+}
+
+// El botón de reinicio de la consola (el juego decide qué hace)
+EMSCRIPTEN_KEEPALIVE int gc_reiniciar()
+{
+  if (!s_arrancado || s_terminado)
+    return 1;
+  Core::System::GetInstance().GetProcessorInterface().ResetButton_Tap();
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE const char* gc_error()
+{
+  return s_error.c_str();
+}
+
+EMSCRIPTEN_KEEPALIVE const char* gc_id()
+{
+  return s_id.c_str();
+}
+
+// Las últimas líneas del registro de Dolphin, separadas por saltos de línea
+EMSCRIPTEN_KEEPALIVE const char* gc_registro()
+{
+  s_registro.clear();
+  for (const auto& l : s_lineas)
+    s_registro += l + "\n";
+  return s_registro.c_str();
+}
+
+// Contadores acumulados: 0 ms dentro de la consola, 1 ms de GPU, 2 dibujos, 3 sombreadores,
+// 4 KB leídos del disco, 5 imágenes presentadas, 6 campos
+EMSCRIPTEN_KEEPALIVE double gc_medida(int cual)
+{
+  switch (cual)
+  {
+  case 0:
+    return s_ms_total;
+  case 1:
+    return Puchi::g_us_gpu / 1000.0;
+  case 2:
+    return static_cast<double>(Puchi::g_dibujos);
+  case 3:
+    return static_cast<double>(Puchi::g_sombreadores);
+  case 4:
+    return static_cast<double>(Puchi::g_bytes_disco) / 1024.0;
+  case 5:
+    return s_presentadas_total + Puchi::g_presentadas;
+  case 6:
+    return s_campos;
+  default:
+    return 0;
+  }
+}
+
+// ------------------------------------------------------------------ código traducido
+// El DOL del disco (vacío si no se pudo leer)
+EMSCRIPTEN_KEEPALIVE int gc_dol_tam()
+{
+  return static_cast<int>(Puchi::g_dol.size());
+}
+EMSCRIPTEN_KEEPALIVE u8* gc_dol()
+{
+  return Puchi::g_dol.data();
+}
+// Dirección de la RAM de la consola en la memoria de WebAssembly (después de arrancar)
+EMSCRIPTEN_KEEPALIVE u8* gc_tr_ram()
+{
+  if (!s_arrancado || s_terminado)
+    return nullptr;
+  return Core::System::GetInstance().GetMemory().GetRAM();
+}
+// Reserva el bloque de estado (64 KB) y el mapa del texto [lo, lo + len). Devuelve el bloque.
+EMSCRIPTEN_KEEPALIVE u8* gc_tr_preparar(u32 lo, u32 len)
+{
+  Puchi::g_tr_activo = false;
+  std::free(Puchi::g_tr_estado);
+  std::free(Puchi::g_tr_mapa);
+  std::free(Puchi::g_tr_no);
+  Puchi::g_tr_estado = static_cast<u8*>(std::aligned_alloc(65536, 65536));
+  Puchi::g_tr_mapa = static_cast<u32*>(std::calloc(len / 4 + 4, 4));
+  Puchi::g_tr_no = static_cast<u8*>(std::calloc(len / 4 + 4, 1));
+  if (!Puchi::g_tr_estado || !Puchi::g_tr_mapa || !Puchi::g_tr_no)
+    return nullptr;
+  std::memset(Puchi::g_tr_estado, 0, 65536);
+  Puchi::g_tr_lo = lo;
+  Puchi::g_tr_len = len;
+  Puchi::g_tr_est = {};
+  return Puchi::g_tr_estado;
+}
+// El vector de SPR de Dolphin: el código traducido las lee y escribe ahí directamente
+EMSCRIPTEN_KEEPALIVE u32* gc_tr_spr()
+{
+  return Core::System::GetInstance().GetPPCState().spr;
+}
+EMSCRIPTEN_KEEPALIVE u32* gc_tr_mapa()
+{
+  return Puchi::g_tr_mapa;
+}
+// Activa el código traducido con su despachador (una función de la tabla); 0 lo quita
+EMSCRIPTEN_KEEPALIVE void gc_tr_activar(int funcion)
+{
+  Puchi::g_tr_correr = reinterpret_cast<u32 (*)(u32)>(static_cast<uintptr_t>(funcion));
+  Puchi::g_tr_activo = funcion != 0 && Puchi::g_tr_estado && Puchi::g_tr_mapa;
+}
+EMSCRIPTEN_KEEPALIVE int gc_tr_activo()
+{
+  return Puchi::g_tr_activo ? 1 : 0;
+}
+// Accesos del código traducido fuera de la RAM (registros del hardware, caché bloqueada...)
+EMSCRIPTEN_KEEPALIVE u32 gc_mmio_leer(u32 ea, u32 bytes)
+{
+  auto& mmu = Core::System::GetInstance().GetMMU();
+  Puchi::g_tr_est.mmioL++;
+  switch (bytes)
+  {
+  case 1:
+    return mmu.Read<u8>(ea);
+  case 2:
+    return mmu.Read<u16>(ea);
+  default:
+    return mmu.Read<u32>(ea);
+  }
+}
+EMSCRIPTEN_KEEPALIVE void gc_mmio_escribir(u32 ea, u32 valor, u32 bytes)
+{
+  auto& mmu = Core::System::GetInstance().GetMMU();
+  Puchi::g_tr_est.mmioE++;
+  switch (bytes)
+  {
+  case 1:
+    mmu.Write<u8>(valor, ea);
+    break;
+  case 2:
+    mmu.Write<u16>(valor, ea);
+    break;
+  case 32:  // dcbz
+    for (u32 k = 0; k < 32; k += 4)
+      mmu.Write<u32>(0, ea + k);
+    break;
+  default:
+    mmu.Write<u32>(valor, ea);
+    break;
+  }
+}
+// Punteros (en la tabla de funciones) de los accesos fuera de la RAM, para importarlos sin JavaScript
+EMSCRIPTEN_KEEPALIVE void gc_tr_funciones(int* salida)
+{
+  salida[0] = static_cast<int>(reinterpret_cast<uintptr_t>(&gc_mmio_leer));
+  salida[1] = static_cast<int>(reinterpret_cast<uintptr_t>(&gc_mmio_escribir));
+}
+// Contadores del código traducido: 0 entradas, 1 no soportadas, 2 sin traducir, 3 pausas,
+// 4 paradas, 5 continuaciones, 6 sin continuación, 7 ciclos traducidos, 8 ciclos de Dolphin,
+// 9 bloques de Dolphin, 10 lecturas fuera de la RAM, 11 escrituras, 12 invalidaciones en el texto,
+// 13 su primera dirección, 14 cambios del texto, 15 su dirección, 16 activo
+EMSCRIPTEN_KEEPALIVE double gc_tr_medida(int cual)
+{
+  const auto& e = Puchi::g_tr_est;
+  const u64 v[] = {e.entradas, e.noSoportadas, e.sinTraducir, e.pausas, e.paradas, e.continuaciones,
+                   e.sinContinuacion, e.ciclosTr, e.ciclosInt, e.bloquesInt, e.mmioL, e.mmioE,
+                   e.invalidadas, e.invalidadaDir, e.cambios, e.cambioDir, Puchi::g_tr_activo ? 1u : 0u,
+                   e.esperas};
+  return cual >= 0 && cual < static_cast<int>(std::size(v)) ? static_cast<double>(v[cual]) : 0;
+}
+
+// Para la consola y suelta lo que se pueda (el lienzo lo suelta la app)
+EMSCRIPTEN_KEEPALIVE void gc_descargar()
+{
+  Puchi::g_tr_activo = false;
+  if (!s_arrancado || s_terminado)
+    return;
+  auto& system = Core::System::GetInstance();
+  Core::Stop(system);
+  // La fibra sale del bucle de la CPU y deshace el arranque (vídeo, sonido, tarjeta)
+  emscripten_fiber_swap(&s_fibra_app, &s_fibra_consola);
+}
+
+int main()
+{
+  return 0;
+}
+}  // extern "C"

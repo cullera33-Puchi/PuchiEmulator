@@ -22,7 +22,18 @@
     // 0xE0000000 caché bloqueada...). Con la opción mmio (por defecto) van por las importaciones
     // mmioL(ea, bytes) -> valor y mmioE(ea, valor, bytes); la RAM (0x8..., 0xC... hasta 32 MB) no.
     MMIO: 0x3E000000,
+    // Base de la RAM en la memoria de WebAssembly (0 en las pruebas; en Dolphin, donde tiene su RAM)
+    RAM: 0,
+    SPRD: 0,   // con Dolphin: su vector de SPR (ppc_state.spr)
   };
+  // Bases para Dolphin: la RAM, el bloque de estado y el mapa viven en la memoria de Dolphin.
+  function ponerBases(b) { if (b.ram !== undefined) M.RAM = b.ram >>> 0; if (b.estado !== undefined) M.ESTADO = b.estado >>> 0; if (b.mapa !== undefined) M.MAPA = b.mapa >>> 0; if (b.spr !== undefined) M.SPRD = b.spr >>> 0; }
+  // Con Dolphin, las SPR se leen y escriben en su propio vector (M.SPRD, sin copiarlas en cada
+  // entrada). Se leen todas menos las que Dolphin calcula al leerlas (DEC, tiempo, WPAR, UPMC e
+  // IABR) y se escriben solo las que no tienen efectos: DSISR, DAR, SRR0 y 1, SPRG0 a 3 y GQR0 a 7.
+  const SPR_LEER_NO = new Set([22, 268, 269, 921, 937, 938, 941, 942, 1010]);
+  const SPR_ESCRIBIR = new Set([18, 19, 26, 27, 272, 273, 274, 275, 912, 913, 914, 915, 916, 917, 918, 919]);
+  function sprDir(n) { return M.SPRD ? M.SPRD + 4 * n : M.ESTADO + M.SPR + 4 * n; }
   const BYTES = { w: 4, h: 2, ha: 2, b: 1, wbr: 4, hbr: 2 };
   const VACIO = 0x40, I32 = 0x7F, I64 = 0x7E;
   // Bases que se suponen siempre en la RAM (pila y áreas de datos pequeños del EABI): sus accesos
@@ -180,14 +191,14 @@
       const c = this.c;
       if (base === null) {   // dirección constante
         const ea = off | 0;
-        if (this.ctx.mmio && (ea & M.MMIO)) { c.i32(ea); lento(); } else { c.i32(ea & M.RAM_MASK); rapido(0); }
+        if (this.ctx.mmio && (ea & M.MMIO)) { c.i32(ea); lento(); } else { c.i32(ea & M.RAM_MASK); rapido(M.RAM); }
         return;
       }
-      if (!this.ctx.mmio || base === this.segura) { this.enmascarar(base); rapido(off); return; }
+      if (!this.ctx.mmio || base === this.segura) { this.enmascarar(base); rapido(off + M.RAM); return; }
       this.noRam(base); c.si(tipo);
       c.get(base); if (off) { c.i32(off); c.op(O.i32_add); } lento();
       c.sino();
-      this.enmascarar(base); rapido(off);
+      this.enmascarar(base); rapido(off + M.RAM);
       c.fin();
     }
 
@@ -526,7 +537,8 @@
           });
           else if (n === 8) this.W(rd, () => this.R(S.LR));
           else if (n === 9) this.W(rd, () => this.R(S.CTR));
-          else this.W(rd, () => this.memI32(M.SPR + 4 * n));
+          else if (ctx.dolphin && SPR_LEER_NO.has(n)) return false;   // lo calcula Dolphin al leerla
+          else this.W(rd, () => { c.i32(0); c.mem(O.i32_load, 2, sprDir(n)); });
           return true;
         }
         case 'mtspr': {
@@ -539,7 +551,8 @@
             this.ponMemI32(M.XERB, () => { c.get(tv); c.i32(0xFF7F); c.op(O.i32_and); });
           } else if (n === 8) this.W(S.LR, () => this.R(rd));
           else if (n === 9) this.W(S.CTR, () => this.R(rd));
-          else this.ponMemI32(M.SPR + 4 * n, () => this.R(rd));
+          else if (ctx.dolphin && !SPR_ESCRIBIR.has(n)) return false;   // con efectos: Dolphin (HID, BAT, DMA, DEC...)
+          else { c.i32(0); this.R(rd); c.mem(O.i32_store, 2, sprDir(n)); }
           return true;
         }
         // ---- cargas y guardados de enteros
@@ -582,8 +595,8 @@
           }
           this.enmascarar(te); c.set(tm);
           for (let r = rd, o = 0; r < 32; r++, o += 4) {
-            if (d.n === 'lmw') this.W(r, () => { c.get(tm); c.mem(O.i32_load, 2, o); this.bs32(); });
-            else { c.get(tm); this.R(r); this.bs32(); c.mem(O.i32_store, 2, o); }
+            if (d.n === 'lmw') this.W(r, () => { c.get(tm); c.mem(O.i32_load, 2, o + M.RAM); this.bs32(); });
+            else { c.get(tm); this.R(r); this.bs32(); c.mem(O.i32_store, 2, o + M.RAM); }
           }
           if (conM) c.fin();
           return true;
@@ -619,11 +632,12 @@
           const tm = this.t('i32');
           if (this.ctx.mmio) { this.noRam(te); c.si(); c.get(te); c.i32(~31); c.op(O.i32_and); c.i32(0); c.i32(32); c.llamar(this.ctx.imp.mmioE); c.sino(); }
           c.get(te); c.i32(~31 & M.RAM_MASK); c.op(O.i32_and); c.set(tm);
-          for (let o = 0; o < 32; o += 8) { c.get(tm); c.i64(0); c.mem(O.i64_store, 3, o); }
+          for (let o = 0; o < 32; o += 8) { c.get(tm); c.i64(0); c.mem(O.i64_store, 3, o + M.RAM); }
           if (this.ctx.mmio) c.fin();
           return true;
         }
-        case 'nop': case 'isync': return true;
+        case 'nop': if (ctx.dolphin && d.xo === 982) return false; return true;   // icbi: Dolphin invalida su caché
+        case 'isync': return true;
 
         // ---- coma flotante: cargas y guardados
         case 'lfs': case 'lfsu': case 'lfsx': case 'lfsux': {
@@ -679,7 +693,7 @@
           const upd = d.n.endsWith('u') || d.n.endsWith('ux'), x = d.n.endsWith('x');
           const te = x ? this.eaX(ra, rb, upd) : this.eaD(ra, d.d12, upd);
           const tg = this.t('i32');
-          this.memI32(M.SPR + 4 * (912 + d.i)); c.set(tg);
+          c.i32(0); c.mem(O.i32_load, 2, sprDir(912 + d.i)); c.set(tg);
           if (d.n.startsWith('psq_l')) {
             const t1 = this.t('f64'), t0 = this.t('f64');
             if (ctx.gqrRapido) {   // tipo 0 (float): en línea; el resto, la ayuda
@@ -687,10 +701,10 @@
               c.get(tg); c.i32(0x70000); c.op(O.i32_and);
               if (ctx.mmio) { this.noRam(te); c.op(O.i32_or); }   // fuera de la RAM: la ayuda
               c.op(O.i32_eqz); c.si();
-              c.get(te); c.i32(M.RAM_MASK); c.op(O.i32_and); c.tee(ta); c.mem(O.i32_load, 2, 0);
+              c.get(te); c.i32(M.RAM_MASK); c.op(O.i32_and); c.tee(ta); c.mem(O.i32_load, 2, M.RAM);
               this.bs32(); c.op(O.f32_reinterpret_i32); c.op(O.f64_promote_f32); c.set(t0);
               if (d.w) { c.f64c(1); c.set(t1); }
-              else { c.get(ta); c.mem(O.i32_load, 2, 4); this.bs32(); c.op(O.f32_reinterpret_i32); c.op(O.f64_promote_f32); c.set(t1); }
+              else { c.get(ta); c.mem(O.i32_load, 2, M.RAM + 4); this.bs32(); c.op(O.f32_reinterpret_i32); c.op(O.f64_promote_f32); c.set(t1); }
               void tt;
               c.sino();
             }
@@ -705,8 +719,8 @@
               if (ctx.mmio) { this.noRam(te); c.op(O.i32_or); }
               c.op(O.i32_eqz); c.si();
               c.get(te); c.i32(M.RAM_MASK); c.op(O.i32_and); c.tee(ta);
-              this.R(S.F0 + rd); c.op(O.i64_reinterpret_f64); c.i32(1); c.llamar(ctx.ayu.cvt); this.bs32(); c.mem(O.i32_store, 2, 0);
-              if (!d.w) { c.get(ta); this.R(S.F1 + rd); c.op(O.i64_reinterpret_f64); c.i32(1); c.llamar(ctx.ayu.cvt); this.bs32(); c.mem(O.i32_store, 2, 4); }
+              this.R(S.F0 + rd); c.op(O.i64_reinterpret_f64); c.i32(1); c.llamar(ctx.ayu.cvt); this.bs32(); c.mem(O.i32_store, 2, M.RAM);
+              if (!d.w) { c.get(ta); this.R(S.F1 + rd); c.op(O.i64_reinterpret_f64); c.i32(1); c.llamar(ctx.ayu.cvt); this.bs32(); c.mem(O.i32_store, 2, M.RAM + 4); }
               c.sino();
             }
             c.get(te); c.get(tg); c.i32(d.w); this.R(S.F0 + rd); this.R(S.F1 + rd); c.llamar(ctx.ayu.psqSt);
@@ -848,5 +862,5 @@
     }
   }
 
-  G.gen = { M, S, NS, Emisor, tipoRanura, dirRanura, nombreRanura, MASCARAS };
+  G.gen = { M, S, NS, Emisor, tipoRanura, dirRanura, nombreRanura, MASCARAS, ponerBases, sprDir };
 })(globalThis.GC || (globalThis.GC = {}));

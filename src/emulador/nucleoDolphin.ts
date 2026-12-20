@@ -1,0 +1,614 @@
+/**
+ * GameCube: Dolphin en el motor de la app. Como Play!, no es un núcleo de libretro y no pasa por el
+ * puente (nucleos/puente.c): su envoltorio propio es nucleos/gc/main.cpp, con funciones `gc_*`. Este
+ * adaptador le da al motor lo mismo que `Nucleo` (ver `NucleoMotor`).
+ *
+ * - Dolphin dibuja con WebGL 2 en su propio lienzo, de 640 x 480 por la resolución interna (x1 a x3), y
+ *   estira la imagen a todo el lienzo (4:3): el motor se la lleva con transferToImageBitmap, solo cuando
+ *   hay una nueva (`gc_presentadas`).
+ * - El disco se monta con WORKERFS en /disco desde los ficheros de la app (OPFS): solo en el hilo del motor.
+ * - Cada llamada a `gc_fotograma` es un campo de vídeo (unos 16,7 ms de la consola a 59,94 Hz); la primera
+ *   arranca la consola.
+ * - La partida es la tarjeta de memoria de la ranura A, en /tarjeta/A.raw.
+ * - Los estados los hace Dolphin en memoria entre campos y los deja en un fichero; la app los guarda sin
+ *   las páginas vacías (`comprimirEstado`).
+ */
+import type { NombreNucleo } from '../lib/sistemas'
+import type { FicheroSombreadores, NucleoMotor } from './nucleo'
+import { prepararNucleo } from './nucleo'
+import type { InfoTraductor, ModuloConTraductor, Traductor } from './traductorGc'
+import { activarTraductor, cargarTraductor, dolEnRam, leerMedidasTr, medidaTraductor } from './traductorGc'
+
+interface SistemaFicheros {
+  mkdirTree(ruta: string): void
+  mount(tipo: unknown, opciones: { files: File[] }, ruta: string): void
+  unmount(ruta: string): void
+  writeFile(ruta: string, datos: Uint8Array): void
+  readFile(ruta: string): Uint8Array
+  unlink(ruta: string): void
+  analyzePath(ruta: string): { exists: boolean }
+  filesystems: { WORKERFS?: unknown }
+}
+
+interface ModuloDolphin extends ModuloConTraductor {
+  ccall(nombre: string, devuelve: 'number', tipos: string[], argumentos: (number | string)[]): number
+  UTF8ToString(p: number): string
+  specialHTMLTargets: Record<string, unknown>
+  FS: SistemaFicheros
+  _gc_iniciar(ancho: number, alto: number): number
+  _gc_ajuste(clave: number, valor: number): void
+  _gc_fotograma(): number
+  _gc_presentadas(): number
+  _gc_mando(botones: number, sx: number, sy: number, cx: number, cy: number, l: number, r: number): void
+  _gc_audio_copiar(destino: number, max: number): number
+  _gc_frecuencia(): number
+  _gc_hz(): number
+  _gc_tarjeta_volcar(): number
+  _gc_reiniciar(): number
+  _gc_error(): number
+  _gc_id(): number
+  _gc_medida(cual: number): number
+  /** Las últimas líneas del registro de Dolphin, para el error al abrir */
+  _gc_registro?(): number
+  /** Para la consola antes de soltar el lienzo */
+  _gc_descargar?(): void
+}
+
+/** Lienzo base: 640 x 480 (4:3); la resolución interna lo multiplica */
+const ANCHO = 640
+const ALTO = 480
+/** Valores de sonido (estéreo intercalado) que se recogen como mucho de una vez: medio segundo a 48 kHz */
+const MAX_SONIDO = 48_000
+const RUTA_ESTADO = '/estado.dat'
+const CARPETA_TARJETA = '/tarjeta'
+const RUTA_TARJETA = '/tarjeta/A.raw'
+/** Un campo que tarda más que esto se cuenta como parón (dos fotogramas de 60 Hz) */
+const MS_PARON = 33
+/** El código traducido: se mira si el ejecutable ya está en la memoria cada tantos campos, y hasta cuándo */
+const CAMPOS_ENTRE_INTENTOS_TR = 30
+const MAX_INTENTOS_TR = 120
+
+/** Medida acumulada del núcleo (`gc_medida`) */
+const MEDIDA = { msConsola: 0, msGpu: 1, dibujos: 2, sombreadores: 3, discoKb: 4, presentadas: 5, campos: 6 } as const
+
+/** Medida de la resolución interna (1 a 3): el lienzo de 640 x 480 multiplicado */
+export function medidaLienzoGc(factor: number): { ancho: number; alto: number } {
+  const f = Math.max(1, Math.min(3, Math.round(factor) || 1))
+  return { ancho: ANCHO * f, alto: ALTO * f }
+}
+
+/**
+ * Botones de la app (bits de libretro, ver `BOTON` en botones.ts) a los del mando de GameCube (los de
+ * Dolphin, `PAD_BUTTON_*`). Z va en L2 de la app; L y R, en sus hombros (la pulsación completa).
+ */
+const A_GC: [number, number][] = [
+  [6, 0x0001], // izquierda
+  [7, 0x0002], // derecha
+  [5, 0x0004], // abajo
+  [4, 0x0008], // arriba
+  [12, 0x0010], // Z
+  [11, 0x0020], // R
+  [10, 0x0040], // L
+  [8, 0x0100], // A
+  [0, 0x0200], // B
+  [9, 0x0400], // X
+  [1, 0x0800], // Y
+  [3, 0x1000], // Start
+]
+
+export function aGc(mascara: number): number {
+  let m = 0
+  for (const [libretro, gc] of A_GC) if (mascara & (1 << libretro)) m |= gc
+  return m
+}
+
+/** Eje horizontal de la app (de -1 a 1, a la derecha positivo) al de la consola (de 0 a 255, centro 128) */
+export function ejeGcX(v: number): number {
+  return Math.max(0, Math.min(255, Math.round(128 + v * 127)))
+}
+
+/** Eje vertical: en la app, hacia abajo es positivo (como la pantalla); en la consola, hacia arriba es mayor */
+export function ejeGcY(v: number): number {
+  return Math.max(0, Math.min(255, Math.round(128 - v * 127)))
+}
+
+/**
+ * Gatillo de la consola (0 a 255): lo apretado en el mando (de 0 a 1) o, si el botón está pulsado
+ * del todo (en la pantalla o al fondo en el mando), entero.
+ */
+export function gatilloGc(analogico: number, pulsado: boolean): number {
+  if (pulsado) return 255
+  return Math.max(0, Math.min(255, Math.round(analogico * 255)))
+}
+
+const BIT_L = 1 << 10
+const BIT_R = 1 << 11
+
+const redondeo = (x: number, decimales = 1) => Math.round(x * 10 ** decimales) / 10 ** decimales
+
+/** Si dos bloques de bytes son iguales (de cuatro en cuatro cuando se puede: la tarjeta ocupa 2 MB) */
+export function iguales(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false
+  const n4 = a.byteOffset % 4 === 0 && b.byteOffset % 4 === 0 ? a.length >> 2 : 0
+  if (n4) {
+    const x = new Uint32Array(a.buffer, a.byteOffset, n4)
+    const y = new Uint32Array(b.buffer, b.byteOffset, n4)
+    for (let i = 0; i < n4; i++) if (x[i] !== y[i]) return false
+  }
+  for (let i = n4 << 2; i < a.length; i++) if (a[i] !== b[i]) return false
+  return true
+}
+
+/**
+ * Estados sin las páginas vacías. El estado de Dolphin ocupa unos 90 MB (la memoria de la consola, la del
+ * sonido, la memoria virtual que imita sin MMU, de 32 MB, y la imagen a la resolución interna), y buena
+ * parte son ceros: con el programa de prueba, 89,9 MB de 90. Se guardan solo las páginas de 4 KB con algo,
+ * con un mapa de bits delante. Se hace aquí, al momento (unos 25 ms por estado en un ordenador), porque
+ * guardar y cargar un estado van sin esperas en el motor; comprimir con deflate tardaba más de medio segundo.
+ * Formato: «PGCE», versión (1), tamaño de la página (u32), tamaño del estado (u32), el mapa (un bit por
+ * página, de la primera a la última) y las páginas con algo, una detrás de otra (la última, quizá más corta).
+ */
+const MAGIA_ESTADO = [0x50, 0x47, 0x43, 0x45]
+const VERSION_ESTADO = 1
+const PAGINA_ESTADO = 4096
+const CABECERA_ESTADO = 13
+
+/** Si el estado va sin las páginas vacías (`comprimirEstado`) */
+export function estadoComprimido(datos: Uint8Array): boolean {
+  return datos.length >= CABECERA_ESTADO && MAGIA_ESTADO.every((b, i) => datos[i] === b)
+}
+
+/** Si una página del estado es todo ceros (de cuatro en cuatro bytes cuando se puede) */
+function paginaVacia(datos: Uint8Array, palabras: Uint32Array | null, desde: number, hasta: number): boolean {
+  let i = desde
+  if (palabras) {
+    const fin4 = hasta >> 2
+    for (let k = desde >> 2; k < fin4; k++) if (palabras[k] !== 0) return false
+    i = fin4 << 2
+  }
+  for (; i < hasta; i++) if (datos[i] !== 0) return false
+  return true
+}
+
+export function comprimirEstado(datos: Uint8Array): Uint8Array {
+  const paginas = Math.ceil(datos.length / PAGINA_ESTADO)
+  const mapa = new Uint8Array(Math.ceil(paginas / 8))
+  const palabras = datos.byteOffset % 4 === 0 ? new Uint32Array(datos.buffer, datos.byteOffset, datos.length >> 2) : null
+  let llenas = 0
+  for (let p = 0; p < paginas; p++) {
+    const desde = p * PAGINA_ESTADO
+    const hasta = Math.min(datos.length, desde + PAGINA_ESTADO)
+    if (paginaVacia(datos, palabras, desde, hasta)) continue
+    mapa[p >> 3] |= 1 << (p & 7)
+    llenas += hasta - desde
+  }
+  const salida = new Uint8Array(CABECERA_ESTADO + mapa.length + llenas)
+  const vista = new DataView(salida.buffer)
+  salida.set(MAGIA_ESTADO, 0)
+  salida[4] = VERSION_ESTADO
+  vista.setUint32(5, PAGINA_ESTADO, true)
+  vista.setUint32(9, datos.length, true)
+  salida.set(mapa, CABECERA_ESTADO)
+  let pos = CABECERA_ESTADO + mapa.length
+  for (let p = 0; p < paginas; p++) {
+    if (!(mapa[p >> 3] & (1 << (p & 7)))) continue
+    const desde = p * PAGINA_ESTADO
+    const trozo = datos.subarray(desde, Math.min(datos.length, desde + PAGINA_ESTADO))
+    salida.set(trozo, pos)
+    pos += trozo.length
+  }
+  return salida
+}
+
+/** El estado entero otra vez. Uno sin comprimir se devuelve tal cual; null si está roto. */
+export function descomprimirEstado(datos: Uint8Array): Uint8Array | null {
+  if (!estadoComprimido(datos)) return datos
+  if (datos[4] !== VERSION_ESTADO) return null
+  const vista = new DataView(datos.buffer, datos.byteOffset, datos.length)
+  const pagina = vista.getUint32(5, true)
+  const tam = vista.getUint32(9, true)
+  if (pagina === 0) return null
+  const paginas = Math.ceil(tam / pagina)
+  const mapa = datos.subarray(CABECERA_ESTADO, CABECERA_ESTADO + Math.ceil(paginas / 8))
+  const salida = new Uint8Array(tam)
+  let pos = CABECERA_ESTADO + mapa.length
+  for (let p = 0; p < paginas; p++) {
+    if (!(mapa[p >> 3] & (1 << (p & 7)))) continue
+    const desde = p * pagina
+    const largo = Math.min(tam, desde + pagina) - desde
+    if (pos + largo > datos.length) return null
+    salida.set(datos.subarray(pos, pos + largo), desde)
+    pos += largo
+  }
+  return pos === datos.length ? salida : null
+}
+
+export class NucleoDolphin implements NucleoMotor {
+  readonly nombre: NombreNucleo = 'dolphin'
+  readonly lienzoGL: OffscreenCanvas
+  private readonly m: ModuloDolphin
+  private readonly sonidoPtr: number
+  private mascara = 0
+  private palancas: [number, number, number, number] = [128, 128, 128, 128]
+  private gatilloL = 0
+  private gatilloR = 0
+  private hz = 60
+  private frecuencia = 48_000
+  private contextoPerdido = false
+  private montado = false
+  /** Si el juego tenía partida al abrirlo (para no perderla aunque Dolphin aún no haya escrito la tarjeta) */
+  private partidaAlAbrir: Uint8Array | null = null
+  /** Medidas para el registro: lecturas anteriores de `gc_medida` y parones */
+  private antes: number[] = [0, 0, 0, 0, 0, 0, 0]
+  private parones = { sombreadores: 0, disco: 0, otros: 0, msMax: 0 }
+  private msCampos = 0
+  private camposMedidos = 0
+  /**
+   * El código del juego traducido a WebAssembly (`traductorGc.ts`): se activa en cuanto el ejecutable está en
+   * la memoria de la consola (normalmente, desde el primer campo). Si no se puede, el juego sigue con el
+   * intérprete de Dolphin y el registro lo dice (`trError`).
+   */
+  private traductor: Traductor | null
+  private intentosTr = 0
+  private infoTr: InfoTraductor | null = null
+  private errorTr = ''
+  private trInformado = false
+  private antesTr: number[] = []
+
+  private constructor(m: ModuloDolphin, lienzo: OffscreenCanvas, traductor: Traductor | null, errorTr: string) {
+    this.m = m
+    this.lienzoGL = lienzo
+    this.traductor = traductor
+    this.errorTr = errorTr
+    this.sonidoPtr = m._malloc(MAX_SONIDO * 2)
+    if (!this.sonidoPtr) throw new Error('No hay memoria para abrir el juego.')
+    lienzo.addEventListener('webglcontextlost', this.alPerderContexto)
+  }
+
+  /**
+   * Carga Dolphin. Opciones: `gc-resolucion` (1, 2 o 3: la resolución interna, que decide la medida del
+   * lienzo), `gc-traductor` («no» para jugar con el intérprete de Dolphin, sin el código traducido) y
+   * `gc-medir` («si» para las medidas finas del núcleo).
+   */
+  static async cargar(opciones: Record<string, string> = {}): Promise<NucleoDolphin> {
+    // Antes de cargar nada: sin el hilo aparte no podría leer el disco
+    if (!('FileReaderSync' in globalThis)) throw new Error('La GameCube solo funciona con la emulación en un hilo aparte (Ajustes, Acerca de).')
+    if (typeof OffscreenCanvas === 'undefined') throw new Error('Este aparato no puede dibujar la GameCube (sin OffscreenCanvas).')
+    const prueba = new OffscreenCanvas(1, 1).getContext('webgl2')
+    if (!prueba) throw new Error('Este aparato no puede dibujar la GameCube (sin WebGL 2 en el hilo del juego; hace falta una versión más reciente de iOS).')
+    // Solo era para saber si hay WebGL 2: se suelta en seguida (Safari limita los contextos abiertos)
+    prueba.getExtension('WEBGL_lose_context')?.loseContext()
+    const raiz = `${import.meta.env.BASE_URL}nucleos/`
+    const { crear, modulo } = await prepararNucleo('dolphin')
+    let fallo: (e: unknown) => void = () => undefined
+    const fallado = new Promise<never>((_, rechazar) => (fallo = rechazar))
+    const creado = crear({
+      locateFile: (ruta) => `${raiz}${ruta}`,
+      print: () => undefined,
+      printErr: () => undefined,
+      instantiateWasm: (imports, exito) => {
+        WebAssembly.instantiate(modulo, imports).then((instancia) => exito(instancia, modulo), fallo)
+        return {}
+      },
+    })
+    const m = (await Promise.race([creado, fallado])) as unknown as ModuloDolphin
+    const factor = Number(opciones['gc-resolucion']) || 1
+    const { ancho, alto } = medidaLienzoGc(factor)
+    const lienzo = new OffscreenCanvas(ancho, alto)
+    m.specialHTMLTargets['!lienzo'] = lienzo
+    if (m._gc_iniciar(ancho, alto) !== 0) throw new Error(`Dolphin no puede dibujar: ${m.UTF8ToString(m._gc_error())}`)
+    // Antes de arrancar el disco
+    m._gc_ajuste(1, Math.max(1, Math.min(3, Math.round(factor))))
+    m._gc_ajuste(2, opciones['gc-medir'] === 'si' ? 1 : 0)
+    let traductor: Traductor | null = null
+    let errorTr = ''
+    if (opciones['gc-traductor'] !== 'no') {
+      try {
+        traductor = await cargarTraductor(raiz)
+      } catch (e) {
+        errorTr = `no se ha podido cargar el traductor (${e instanceof Error ? e.message : String(e)})`
+      }
+    }
+    return new NucleoDolphin(m, lienzo, traductor, errorTr)
+  }
+
+  private readonly alPerderContexto = () => {
+    this.contextoPerdido = true
+  }
+
+  /** El error del núcleo o, si no dice nada, la última línea de su registro */
+  private error(): string {
+    const e = this.m.UTF8ToString(this.m._gc_error())
+    if (e) return e
+    const registro = this.m._gc_registro ? this.m.UTF8ToString(this.m._gc_registro()) : ''
+    return registro.trim().split('\n').pop() ?? ''
+  }
+
+  cargarJuego(): boolean {
+    throw new Error('La GameCube solo abre discos.')
+  }
+
+  /** Monta el disco y Dolphin lo comprueba (sin arrancarlo: eso lo hace el primer fotograma). */
+  cargarDisco(ficheros: File[], principal: string): boolean {
+    const fs = this.m.FS
+    if (!fs?.filesystems.WORKERFS) throw new Error('Este núcleo no puede abrir discos.')
+    if (!('FileReaderSync' in globalThis)) throw new Error('La GameCube solo funciona con la emulación en un hilo aparte (Ajustes, Acerca de).')
+    fs.mkdirTree('/disco')
+    fs.mount(fs.filesystems.WORKERFS, { files: ficheros }, '/disco')
+    this.montado = true
+    const r = this.m.ccall('gc_arrancar', 'number', ['string'], [`/disco/${principal}`])
+    if (r !== 0) throw new Error(`Dolphin no ha podido abrir el disco: ${this.error() || `error ${r}`}`)
+    return true
+  }
+
+  get imagenGL(): boolean {
+    return true
+  }
+
+  /** Un campo de vídeo; true si Dolphin ha dibujado una imagen nueva en el lienzo. */
+  fotograma(): boolean {
+    if (this.contextoPerdido) throw new Error('El iPhone ha retirado la tarjeta gráfica al juego. Vuelve a abrirlo para seguir donde lo dejaste.')
+    this.m._gc_mando(this.mascara, ...this.palancas, this.gatilloL, this.gatilloR)
+    const sombreadores = this.m._gc_medida(MEDIDA.sombreadores)
+    const disco = this.m._gc_medida(MEDIDA.discoKb)
+    const t = performance.now()
+    if (this.m._gc_fotograma() !== 0) throw new Error(this.error() || 'Dolphin se ha parado')
+    const ms = performance.now() - t
+    this.msCampos += ms
+    this.camposMedidos++
+    if (ms > MS_PARON) {
+      // Por qué ha tardado: un efecto gráfico nuevo (su programa de WebGL), el disco u otra cosa
+      if (this.m._gc_medida(MEDIDA.sombreadores) !== sombreadores) this.parones.sombreadores++
+      else if (this.m._gc_medida(MEDIDA.discoKb) !== disco) this.parones.disco++
+      else this.parones.otros++
+      if (ms > this.parones.msMax) this.parones.msMax = ms
+    }
+    if (this.traductor) this.probarTraductor()
+    return this.m._gc_presentadas() > 0
+  }
+
+  /** Activa el código traducido cuando el ejecutable del disco ya está en la memoria de la consola */
+  private probarTraductor(): void {
+    const traductor = this.traductor
+    if (!traductor) return
+    // Comparar el ejecutable (más de 1 MB) en cada campo sería trabajo de más
+    if (this.intentosTr++ % CAMPOS_ENTRE_INTENTOS_TR !== 0) return
+    if (!dolEnRam(this.m)) {
+      if (this.intentosTr > CAMPOS_ENTRE_INTENTOS_TR * MAX_INTENTOS_TR) {
+        this.traductor = null
+        this.errorTr = this.m._gc_dol_tam() < 0x100 ? 'el disco no tiene ejecutable que traducir' : 'el ejecutable no aparece en la memoria'
+      }
+      return
+    }
+    this.traductor = null
+    try {
+      this.infoTr = activarTraductor(this.m, traductor)
+      this.antesTr = leerMedidasTr(this.m)
+    } catch (e) {
+      this.errorTr = e instanceof Error ? e.message : String(e)
+    }
+  }
+
+  get fps(): number {
+    return this.hz
+  }
+
+  get frecuenciaAudio(): number {
+    return this.frecuencia
+  }
+
+  avCambiado(): boolean {
+    const hz = this.m._gc_hz() || 60
+    const frecuencia = this.m._gc_frecuencia() || 48_000
+    if (hz === this.hz && frecuencia === this.frecuencia) return false
+    this.hz = hz
+    this.frecuencia = frecuencia
+    return true
+  }
+
+  botones(mascara: number): void {
+    this.mascara = aGc(mascara)
+    // L y R pulsados del todo (en la pantalla o al fondo en el mando): gatillo entero
+    this.ultimaMascara = mascara
+    this.actualizarGatillos()
+    this.m._gc_mando(this.mascara, ...this.palancas, this.gatilloL, this.gatilloR)
+  }
+
+  private ultimaMascara = 0
+  private analogicoL = 0
+  private analogicoR = 0
+
+  private actualizarGatillos(): void {
+    this.gatilloL = gatilloGc(this.analogicoL, !!(this.ultimaMascara & BIT_L))
+    this.gatilloR = gatilloGc(this.analogicoR, !!(this.ultimaMascara & BIT_R))
+  }
+
+  /** Gatillos analógicos de un mando físico, de 0 a 1 */
+  gatillos(l: number, r: number): void {
+    this.analogicoL = l
+    this.analogicoR = r
+    this.actualizarGatillos()
+  }
+
+  palanca(x: number, y: number): void {
+    this.palancas[0] = ejeGcX(x)
+    this.palancas[1] = ejeGcY(y)
+  }
+
+  /** La palanca C */
+  palancaDerecha(x: number, y: number): void {
+    this.palancas[2] = ejeGcX(x)
+    this.palancas[3] = ejeGcY(y)
+  }
+
+  video(): null {
+    return null
+  }
+
+  /** Sonido de lo que va de campo, estéreo intercalado. Vista sobre la memoria del núcleo. */
+  audio(): Int16Array {
+    const n = this.m._gc_audio_copiar(this.sonidoPtr, MAX_SONIDO)
+    return new Int16Array(this.m.HEAPU8.buffer, this.sonidoPtr, n)
+  }
+
+  /**
+   * La tarjeta de memoria, o null si el juego aún no ha guardado nada. Sin partida al abrir, Dolphin crea
+   * una tarjeta recién formateada: mientras siga igual no es una partida (si no, todos los juegos tendrían
+   * una de 2 MB sin haber guardado).
+   */
+  leerPartida(): { datos: Uint8Array } | null {
+    let datos: Uint8Array | null = null
+    try {
+      const tam = this.m._gc_tarjeta_volcar()
+      if (tam > 0 && this.m.FS.analyzePath(RUTA_TARJETA).exists) datos = this.m.FS.readFile(RUTA_TARJETA).slice()
+    } catch {
+      /* sin tarjeta todavía */
+    }
+    // Antes de que Dolphin abra la tarjeta, la que había
+    if (!datos) return this.partidaAlAbrir ? { datos: this.partidaAlAbrir } : null
+    if (!this.partidaAlAbrir) {
+      if (!this.tarjetaNueva) this.tarjetaNueva = datos
+      if (iguales(datos, this.tarjetaNueva)) return null
+      // Ya hay algo guardado: desde aquí, la tarjeta es la partida
+      this.partidaAlAbrir = datos
+    }
+    return { datos }
+  }
+
+  /** La tarjeta recién creada por Dolphin, cuando el juego no tenía partida */
+  private tarjetaNueva: Uint8Array | null = null
+
+  /** Deja la tarjeta guardada donde la busca Dolphin. Después de comprobar el disco y antes del primer fotograma. */
+  escribirPartida(datos: Uint8Array): void {
+    this.m.FS.mkdirTree(CARPETA_TARJETA)
+    this.m.FS.writeFile(RUTA_TARJETA, datos)
+    this.partidaAlAbrir = datos.slice()
+  }
+
+  private borrar(ruta: string): void {
+    try {
+      this.m.FS.unlink(ruta)
+    } catch {
+      /* sin el fichero, nada */
+    }
+  }
+
+  guardarEstado(): Uint8Array | null {
+    if (this.m.ccall('gc_estado_guardar', 'number', ['string'], [RUTA_ESTADO]) !== 0) {
+      this.borrar(RUTA_ESTADO)
+      return null
+    }
+    try {
+      return comprimirEstado(this.m.FS.readFile(RUTA_ESTADO))
+    } finally {
+      this.borrar(RUTA_ESTADO)
+    }
+  }
+
+  cargarEstado(datos: Uint8Array): boolean {
+    const entero = descomprimirEstado(datos)
+    if (!entero) return false
+    this.m.FS.writeFile(RUTA_ESTADO, entero)
+    try {
+      return this.m.ccall('gc_estado_cargar', 'number', ['string'], [RUTA_ESTADO]) === 0
+    } finally {
+      this.borrar(RUTA_ESTADO)
+    }
+  }
+
+  reiniciar(): void {
+    if (this.m._gc_reiniciar() !== 0) throw new Error(this.error() || 'Dolphin no ha podido reiniciar')
+  }
+
+  /** El código del disco («GFZE01») */
+  idDisco(): string {
+    return this.m.UTF8ToString(this.m._gc_id())
+  }
+
+  /**
+   * Medidas para el registro, por campo desde la última vez: lo que tarda la consola (`msConsola`, todo lo
+   * de dentro), la tarjeta gráfica (`msGpu`) y el resto (`msCpu`), dibujos, sombreadores nuevos, KB leídos
+   * del disco, imágenes por campo y los parones (campos de más de 33 ms) según su causa.
+   */
+  medida(): Record<string, number | string> {
+    const ahora = [0, 1, 2, 3, 4, 5, 6].map((i) => this.m._gc_medida(i))
+    const d = ahora.map((v, i) => v - this.antes[i])
+    this.antes = ahora
+    const f = Math.max(1, d[MEDIDA.campos])
+    const r: Record<string, number | string> = {
+      campos: d[MEDIDA.campos],
+      msConsola: redondeo(d[MEDIDA.msConsola] / f),
+      msCpu: redondeo(Math.max(0, d[MEDIDA.msConsola] - d[MEDIDA.msGpu]) / f),
+      msGpu: redondeo(d[MEDIDA.msGpu] / f),
+      dibujos: Math.round(d[MEDIDA.dibujos] / f),
+      sombreadores: d[MEDIDA.sombreadores],
+      discoKb: Math.round(d[MEDIDA.discoKb]),
+      imagenesPorCampo: redondeo(d[MEDIDA.presentadas] / f, 2),
+      msCampo: this.camposMedidos ? redondeo(this.msCampos / this.camposMedidos) : 0,
+      paronSombreadores: this.parones.sombreadores,
+      paronDisco: this.parones.disco,
+      paronOtros: this.parones.otros,
+      msParonMax: Math.round(this.parones.msMax),
+    }
+    // El código traducido: lo que hizo al activarse (una vez) y, desde entonces, cuánto trabajo hace
+    if (!this.trInformado && this.infoTr) {
+      const i = this.infoTr
+      Object.assign(r, { trFunciones: i.funciones, trInstrucciones: i.instrucciones, trNoTraducibles: i.noSoportadas, trEsperasCodigo: i.esperas, trKbModulo: i.kbModulo, trMsTraducir: i.msTotal, trMsCompilar: i.msCompilar })
+      this.trInformado = true
+    } else if (!this.trInformado && this.errorTr) {
+      r.trError = this.errorTr
+      this.trInformado = true
+    }
+    if (this.infoTr) {
+      const ahora = leerMedidasTr(this.m)
+      Object.assign(r, medidaTraductor(ahora, this.antesTr, d[MEDIDA.campos]))
+      this.antesTr = ahora
+    }
+    this.parones = { sombreadores: 0, disco: 0, otros: 0, msMax: 0 }
+    this.msCampos = 0
+    this.camposMedidos = 0
+    return r
+  }
+
+  descargar(): void {
+    this.lienzoGL.removeEventListener('webglcontextlost', this.alPerderContexto)
+    // Primero se para la consola (suelta lo suyo con la tarjeta gráfica todavía puesta) y después el lienzo
+    try {
+      this.m._gc_descargar?.()
+    } catch {
+      /* ya parada o rota: nada */
+    }
+    try {
+      ;(this.lienzoGL.getContext('webgl2') as WebGL2RenderingContext | null)?.getExtension('WEBGL_lose_context')?.loseContext()
+    } catch {
+      /* sin contexto, nada */
+    }
+    if (this.montado) {
+      try {
+        this.m.FS.unmount('/disco')
+      } catch {
+        /* nada */
+      }
+    }
+    this.m._free(this.sonidoPtr)
+  }
+
+  // Lo que la GameCube no tiene (o aún no): un solo disco, sin opciones de libretro ni trucos
+  escribirSistema(): void {}
+  escribirSombreadores(): void {}
+  leerSombreadores(): FicheroSombreadores[] {
+    return []
+  }
+  opcion(): void {}
+  ponerMando(): void {}
+  puntero(): void {}
+  ponerTrucos(): number {
+    return 0
+  }
+  discos(): { total: number; actual: number } {
+    return { total: 0, actual: 0 }
+  }
+  cambiarDisco(): boolean {
+    return false
+  }
+}

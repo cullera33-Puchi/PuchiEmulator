@@ -78,3 +78,27 @@ export function opcionesDibujoN64(v: DibujoN64 | string | undefined): Record<str
 
 /** «x1,25» para la pantalla */
 export const etiquetaFactor = (f: string) => `x${f.replace('.', ',')}`
+
+/**
+ * GameCube: Dolphin dibuja con la tarjeta gráfica a la resolución interna elegida (x1, la de la consola,
+ * 640 x 480; x2 y x3) y estira la imagen a todo su lienzo, a 4:3. Por defecto x1: en el iPhone, cada
+ * orden de WebGL pasa por otro proceso y el dibujo es lo que más pesa.
+ */
+export const FACTORES_GC = ['1', '2', '3'] as const
+export type ResolucionGc = (typeof FACTORES_GC)[number]
+
+/** El factor de GameCube de lo guardado (lo que no se reconoce, x1, el de por defecto) */
+export function factorGc(v: ResolucionGc | string | undefined): ResolucionGc {
+  return (FACTORES_GC as readonly string[]).includes(v ?? '') ? (v as ResolucionGc) : '1'
+}
+
+/** Opciones del adaptador de Dolphin (`NucleoDolphin.cargar`): la resolución y el código traducido */
+export function opcionesGc(c: { resolucionGc?: ResolucionGc | string; traductorGc?: boolean }): Record<string, string> {
+  return { 'gc-resolucion': factorGc(c.resolucionGc), 'gc-traductor': c.traductorGc === false ? 'no' : 'si' }
+}
+
+/** La medida de la imagen de GameCube, para Ajustes */
+export function medidaGc(v: ResolucionGc | string | undefined): string {
+  const f = Number(factorGc(v))
+  return f === 1 ? '640 x 480, la de la consola' : `${640 * f} x ${480 * f}`
+}

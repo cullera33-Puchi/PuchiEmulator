@@ -7,7 +7,7 @@
  */
 import { cambiarAjustes, leerAjustes, type Ajustes } from './ajustes'
 import { admiteSeis, SISTEMAS, type Sistema } from './sistemas'
-import { factorN64, factorPsx } from './resolucion'
+import { factorN64, factorPsx, opcionesGc } from './resolucion'
 import { bit, type NombreBoton } from '../emulador/botones'
 import type { PrincipalDS } from '../emulador/pantallasDS'
 import type { DisposicionPiezas, Orientacion } from './disposicionMando'
@@ -41,7 +41,7 @@ export interface MandoJuego {
  * Ajustes son los de por defecto para los juegos que no tienen los suyos.
  */
 /** Apartado «Pantalla» (v0.18.0): imagen, por juego. */
-export const CLAVES_PANTALLA = ['pantallaGrande', 'nitido', 'coloresConsola', 'snesAspecto', 'resolucionN64', 'resolucionPsx', 'dibujoN64', 'redondeoPs2', 'redondeoVuPs2', 'filtroGlPs2', 'dosHilosPs2', 'dibujadoPs2', 'lotesPs2', 'esperasIopPs2', 'enLineaPs2', 'esperasEePs2', 'pantallasDS', 'tamanoMiniDS', 'filtro', 'intensidadFiltro', 'limite30'] as const
+export const CLAVES_PANTALLA = ['pantallaGrande', 'nitido', 'coloresConsola', 'snesAspecto', 'resolucionN64', 'resolucionPsx', 'resolucionGc', 'traductorGc', 'dibujoN64', 'redondeoPs2', 'redondeoVuPs2', 'filtroGlPs2', 'dosHilosPs2', 'dibujadoPs2', 'lotesPs2', 'esperasIopPs2', 'enLineaPs2', 'esperasEePs2', 'pantallasDS', 'tamanoMiniDS', 'filtro', 'intensidadFiltro', 'limite30'] as const
 /** Apartado «Mando»: botones, por juego. */
 export const CLAVES_MANDO = ['escalaMando', 'modoMando', 'mano', 'opacidadMando'] as const
 export const CLAVES_CONTROL = [...CLAVES_PANTALLA, ...CLAVES_MANDO] as const
@@ -70,8 +70,8 @@ export function controlesDe(a: Ajustes, juegoId: string): ControlesMando {
 }
 
 /**
- * Lo que el núcleo solo lee al abrir el juego (v0.51.2): resolución de N64 y PlayStation y dibujo de
- * N64. Si cambia con el juego abierto, se reabre en el mismo punto al cerrar el menú.
+ * Lo que el núcleo solo lee al abrir el juego (v0.51.2): resolución de N64, PlayStation y GameCube y
+ * dibujo de N64. Si cambia con el juego abierto, se reabre en el mismo punto al cerrar el menú.
  */
 export function claveImagen(a: Ajustes, juegoId: string, sistema: Sistema): string {
   const c = controlesDe(a, juegoId)
@@ -79,6 +79,7 @@ export function claveImagen(a: Ajustes, juegoId: string, sistema: Sistema): stri
   // reabría el juego a la misma resolución
   if (sistema === 'n64') return `${factorN64(c.resolucionN64)}|${c.dibujoN64 === 'rapido' ? 'rapido' : 'completo'}`
   if (sistema === 'psx') return factorPsx(c.resolucionPsx)
+  if (sistema === 'gc') return Object.values(opcionesGc(c)).join('|')
   // PlayStation 2 (v0.59.4): Play! solo los lee al arrancar el disco
   if (sistema === 'ps2') return Object.values(opcionesPs2(c)).join('|')
   return ''
@@ -169,13 +170,13 @@ export function mandoDe(mandos: Ajustes['mandos'], juegoId: string, sistema: Sis
   const guardado = mandos[juegoId] ?? {}
   return {
     // Nintendo 64 no tiene mando para juegos de rol: su disposición es fija (tampoco Neo Geo ni, por
-    // ahora, Saturn)
-    jrpg: SISTEMAS[sistema].n64 || SISTEMAS[sistema].neogeo || SISTEMAS[sistema].saturn || SISTEMAS[sistema].ps2 ? false : (guardado.jrpg ?? base.jrpg),
+    // ahora, Saturn, PlayStation 2 y GameCube)
+    jrpg: SISTEMAS[sistema].n64 || SISTEMAS[sistema].neogeo || SISTEMAS[sistema].saturn || SISTEMAS[sistema].ps2 || SISTEMAS[sistema].gc ? false : (guardado.jrpg ?? base.jrpg),
     menu: guardado.menu && menusDe(sistema).includes(guardado.menu) ? guardado.menu : base.menu,
     correr: correrGuardado(guardado, sistema) ?? base.correr,
     aceptar: guardado.aceptar && aceptarDe(sistema).includes(guardado.aceptar) ? guardado.aceptar : base.aceptar,
     direcciones: guardado.direcciones === 4 ? 4 : 8,
-    palancas: (!!SISTEMAS[sistema].psx && !!guardado.palancas) || !!SISTEMAS[sistema].ps2,
+    palancas: (!!SISTEMAS[sistema].psx && !!guardado.palancas) || !!SISTEMAS[sistema].ps2 || !!SISTEMAS[sistema].gc,
     seis: admiteSeis(sistema) && !!guardado.seis,
   }
 }
@@ -225,6 +226,8 @@ export function botonesTurbo(sistema: Sistema, seis = false): NombreBoton[] {
   if (info.neogeo) return ['B', 'A', 'Y', 'X']
   // Saturn (v0.54.0): A, B, C, X, Y y Z
   if (info.saturn) return ['B', 'A', 'R', 'Y', 'X', 'L']
+  // GameCube: A, B, X, Y, Z (L2 de la app) y L y R al fondo
+  if (info.gc) return ['A', 'B', 'X', 'Y', 'Z', 'L', 'R']
   if (info.tresBotones && seis) return ['Y', 'B', 'A', 'L', 'X', 'R']
   return [
     ...(info.tresBotones ? (['Y'] as NombreBoton[]) : []),

@@ -177,6 +177,8 @@ export type NucleoMotor = Pick<
 > & {
   /** Medidas propias del núcleo para el registro, desde la última vez (v0.59.3, PlayStation 2) */
   medida?(): Record<string, number | string>
+  /** Gatillos analógicos de un mando físico, de 0 a 1 (GameCube: L y R) */
+  gatillos?(l: number, r: number): void
   /** Hilos del núcleo (v0.60.0): 2 con Play! de dos hilos */
   readonly hilos?: number
   /**
@@ -209,6 +211,8 @@ export const OPCIONES: Record<NombreNucleo, Record<string, string>> = {
   // PlayStation 2 (v0.59.0): Play! no tiene opciones de libretro
   play: {},
   play2h: {},
+  // GameCube: Dolphin tampoco (sus ajustes van con `gc_ajuste`, ver `opcionesGc`)
+  dolphin: {},
   mgba: {
     mgba_sgb_borders: 'OFF',
     mgba_skip_bios: 'ON',

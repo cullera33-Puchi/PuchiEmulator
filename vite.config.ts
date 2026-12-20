@@ -51,7 +51,7 @@ export default defineConfig({
         globPatterns: ['**/*.{js,css,html,svg,png,webmanifest,wasm}'],
         // La prueba de GameCube (public/pruebas) no se guarda en el iPhone: se abre con conexión
         globIgnores: ['**/novedades.json', '**/pruebas/**'],
-        maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
+        maximumFileSizeToCacheInBytes: 12 * 1024 * 1024,
       },
     }),
   ],

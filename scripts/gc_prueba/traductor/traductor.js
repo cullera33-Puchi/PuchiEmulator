@@ -69,7 +69,7 @@
     const indice = new Map();
     unidades.forEach((u, k) => { u.k = k; indice.set(u.inicio, mod.reservar([], ['i32'])); });
     const correr = mod.reservar(['i32'], ['i32']);
-    const ctx = { mmio: opciones.mmio !== false, modo, pausa: opciones.pausa || 'bucles', fmaRapida: opciones.fmaRapida !== false, gqrRapido: opciones.gqrRapido !== false, nanPpc: opciones.nanPpc !== false, imp, ayu, tipoFunc, colas, flujo, textoLo, textoLen, an, indice,
+    const ctx = { dolphin: !!opciones.dolphin, mmio: opciones.mmio !== false, modo, pausa: opciones.pausa || 'bucles', fmaRapida: opciones.fmaRapida !== false, gqrRapido: opciones.gqrRapido !== false, nanPpc: opciones.nanPpc !== false, imp, ayu, tipoFunc, colas, flujo, textoLo, textoLen, an, indice,
       slot: new Map(unidades.map((u) => [u.inicio, u.k + 1])),   // dirección -> casilla de la tabla
       estad: { funciones: unidades.length, estructuradas: 0, bucle: 0, bloques: 0, instrucciones: 0, noSoportadas: 0, piezas: nPiezas, sinTraducir: lista.length - unidades.length + nPiezas } };
 
@@ -94,7 +94,7 @@
     mod.datos.push({ offset: M.ESTADO + M.TABLAS, bytes: tablasEstimacion() });
     const bytes = mod.binario();
     const t2 = ahora();
-    const base = { mmio: ctx.mmio, nanPpc: ctx.nanPpc, modo, pausa: ctx.pausa, fmaRapida: ctx.fmaRapida, gqrRapido: ctx.gqrRapido, colas, flujo, textoLo, textoLen, an, slot: ctx.slot };
+    const base = { dolphin: ctx.dolphin, mmio: ctx.mmio, nanPpc: ctx.nanPpc, modo, pausa: ctx.pausa, fmaRapida: ctx.fmaRapida, gqrRapido: ctx.gqrRapido, colas, flujo, textoLo, textoLen, an, slot: ctx.slot };
     return { bytes, analisis: an, estad: ctx.estad, ms: { analisis: t1 - t0, generar: t2 - t1, total: t2 - t0 }, textoLo, textoLen, paginas,
       base, nTabla: unidades.length + 1 };
   }
@@ -224,6 +224,14 @@
     // prólogo
     for (const s of usados) em.cargarRanura(s);
     c.i32(0); c.mem(O.i32_load, 2, M.ESTADO + M.DC); c.set(dc);
+    // Con Dolphin, una función con coma flotante y MSR[FP] a 0 la empieza Dolphin, que lanza la
+    // excepción de FPU no disponible (el sistema guarda y cambia la FPU de cada hilo así).
+    if (ctx.dolphin && usados.some((s) => s >= S.F0 && s < S.CR)) {
+      c.i32(0); c.mem(O.i32_load, 2, M.ESTADO + M.MSR); c.i32(0x2000); c.op(O.i32_and); c.op(O.i32_eqz); c.si();
+      c.i32(0); c.i32(2); c.mem(O.i32_store, 2, M.ESTADO + M.ERR); c.i32(0); c.i32(fn.inicio | 0); c.mem(O.i32_store, 2, M.ESTADO + M.PC);
+      c.i32(fn.inicio | 0); c.op(O.return);
+      c.fin();
+    }
     // Pausa en la entrada (y en las cabeceras de bucle con 'bucles'), también en las hojas: quien
     // llama a una hoja comprueba la vuelta en cuanto la pausa está activada.
     const pausa = ctx.pausa !== 'no';
@@ -352,11 +360,16 @@
       const t = b.term;
       em.liberarTemporales();
       em.cargarPendientes();
+      // Bucle de espera (como el «idle skip» de Dolphin): al volver a su principio, el resto de
+      // la rebanada pasa sin trabajo y sale a Dolphin con ERR 5 (CoreTiming::Idle).
+      const espera = ctx.dolphin && (t.tipo === 'salto' || t.tipo === 'cond') && t.destino === b.inicio && esEspera(b);
+      if (espera) ctx.estad.esperas = (ctx.estad.esperas || 0) + 1;
+      const volver = (dest, final) => { if (espera && dest === b.inicio) salirError(b.inicio, 5); else irA(dest, final); };
       switch (t.tipo) {
-        case 'salto': irA(t.destino, true); return;
+        case 'salto': volver(t.destino, true); return;
         case 'cond':
           em.condicion(t.d.bo, t.d.bi, true);
-          abrir('if'); irA(t.destino, false); cerrar();
+          abrir('if'); volver(t.destino, false); cerrar();
           irA(t.sigue, true); return;
         case 'ret': case 'retcond': {
           if (t.tipo === 'retcond') { em.condicion(t.d.bo, t.d.bi, true); abrir('if'); }
@@ -456,7 +469,61 @@
     return m;
   }
 
+  // ¿Es un bucle de espera? Las reglas de PPCAnalyzer::IsBusyWaitLoop de Dolphin: el bloque vuelve
+  // a su principio sin usar CTR, solo tiene lecturas de memoria y operaciones de enteros, y no
+  // escribe un registro que lea antes de escribirlo en la misma vuelta.
+  const CARGAS = new Set(['lbz', 'lbzu', 'lbzx', 'lbzux', 'lhz', 'lhzu', 'lhzx', 'lhzux', 'lha', 'lhau', 'lhax', 'lhaux',
+    'lwz', 'lwzu', 'lwzx', 'lwzux', 'lwbrx', 'lhbrx']);
+  const D_RA_RD = new Set(['mulli', 'subfic', 'addic', 'addic.', 'addi', 'addis']);
+  const D_RS_RA = new Set(['ori', 'oris', 'xori', 'xoris', 'andi.', 'andis.', 'rlwinm']);
+  const X_RA_RB_RD = new Set(['add', 'addc', 'adde', 'subf', 'subfc', 'subfe', 'mullw', 'mulhw', 'mulhwu', 'divw', 'divwu']);
+  const X_RA_RD = new Set(['addme', 'addze', 'subfme', 'subfze', 'neg']);
+  const X_RS_RB_RA = new Set(['and', 'andc', 'or', 'orc', 'xor', 'nand', 'nor', 'eqv', 'slw', 'srw', 'sraw', 'rlwnm']);
+  const X_RS_RA = new Set(['extsb', 'extsh', 'cntlzw', 'srawi']);
+  function usosEspera(d) {   // [leídos, escritos] o null si no vale en un bucle de espera
+    const n = d.n, a0 = d.ra ? [d.ra] : [];
+    if (CARGAS.has(n)) {
+      const x = n.endsWith('x');
+      const lee = x ? [...a0, d.rb] : a0;
+      return [lee, n.endsWith('u') || n.endsWith('ux') ? [d.rd, d.ra] : [d.rd]];
+    }
+    if (n === 'addi' || n === 'addis') return [a0, [d.rd]];
+    if (D_RA_RD.has(n)) return [[d.ra], [d.rd]];
+    if (n === 'cmpi' || n === 'cmpli') return [[d.ra], []];
+    if (n === 'cmp' || n === 'cmpl') return [[d.ra, d.rb], []];
+    if (D_RS_RA.has(n)) return [[d.rd], [d.ra]];
+    if (n === 'rlwimi') return [[d.rd, d.ra], [d.ra]];
+    if (X_RA_RB_RD.has(n)) return [[d.ra, d.rb], [d.rd]];
+    if (X_RA_RD.has(n)) return [[d.ra], [d.rd]];
+    if (X_RS_RB_RA.has(n)) return [[d.rd, d.rb], [d.ra]];
+    if (X_RS_RA.has(n)) return [[d.rd], [d.ra]];
+    return null;
+  }
+  function esEspera(b) {
+    const t = b.term;
+    if (!t.d) return false;
+    if (t.d.n === 'bc' && !(t.d.bo & 4)) return false;   // decrementa CTR
+    if (t.d.n !== 'bc' && t.d.n !== 'b') return false;
+    let prohibidos = 0, escritos = 0;
+    for (const d of b.instrs) {
+      if (d === t.d) break;
+      if (d.ins === 0x60000000) continue;   // nop
+      const u = usosEspera(d);
+      if (!u) return false;
+      for (const r of u[0]) if (!((escritos >>> r) & 1)) prohibidos |= 1 << r;
+      for (const r of u[1]) { if ((prohibidos >>> r) & 1) return false; escritos |= 1 << r; }
+    }
+    return true;
+  }
+
   function comprobarTiempo(c, ctx, dc, salirPausa) {
+    if (ctx.dolphin) {   // con Dolphin: se acabó la rebanada, a Dolphin (eventos e interrupciones)
+      if (!salirPausa) return;
+      c.get(dc); c.i32(0); c.op(O.i32_le_s); c.si();
+      c.i32(0); c.get(dc); c.mem(O.i32_store, 2, M.ESTADO + M.DC);
+      salirPausa(); c.fin();
+      return;
+    }
     c.get(dc); c.i32(0); c.op(O.i32_le_s); c.si();
     c.i32(0); c.get(dc); c.mem(O.i32_store, 2, M.ESTADO + M.DC);
     c.llamar(ctx.imp.tiempo);
@@ -608,8 +675,8 @@
         c.op(O.return);
         c.fin();
       }
-      c.get(A); c.mem(O.i32_load, 2, 0); bs32(c, T); c.op(O.f32_reinterpret_i32); c.op(O.f64_promote_f32);
-      c.f64c(1); c.get(A); c.mem(O.i32_load, 2, 4); bs32(c, T); c.op(O.f32_reinterpret_i32); c.op(O.f64_promote_f32);
+      c.get(A); c.mem(O.i32_load, 2, M.RAM); bs32(c, T); c.op(O.f32_reinterpret_i32); c.op(O.f64_promote_f32);
+      c.f64c(1); c.get(A); c.mem(O.i32_load, 2, M.RAM + 4); bs32(c, T); c.op(O.f32_reinterpret_i32); c.op(O.f64_promote_f32);
       c.get(W); c.op(O.select); c.op(O.return);
       c.fin();
       // enteros
@@ -624,9 +691,9 @@
           if (off) c.fin();
           c.sino();
         }
-        c.get(TI); c.i32(4); c.op(O.i32_eq); c.si(0x7F); c.get(A); c.mem(O.i32_load8_u, 0, off);
-        c.sino(); c.get(TI); c.i32(6); c.op(O.i32_eq); c.si(0x7F); c.get(A); c.mem(O.i32_load8_s, 0, off);
-        c.sino(); c.get(A); c.mem(O.i32_load16_u, 1, 2 * off); bs16(c, T);
+        c.get(TI); c.i32(4); c.op(O.i32_eq); c.si(0x7F); c.get(A); c.mem(O.i32_load8_u, 0, M.RAM + off);
+        c.sino(); c.get(TI); c.i32(6); c.op(O.i32_eq); c.si(0x7F); c.get(A); c.mem(O.i32_load8_s, 0, M.RAM + off);
+        c.sino(); c.get(A); c.mem(O.i32_load16_u, 1, M.RAM + 2 * off); bs16(c, T);
         c.tee(T); c.op(O.i32_extend16_s); c.get(T); c.get(TI); c.i32(7); c.op(O.i32_eq); c.op(O.select);
         c.fin(); c.fin();
         if (mmio) c.fin();
@@ -658,9 +725,9 @@
         c.fin(); c.op(O.return);
         c.fin();
       }
-      c.get(A); c.get(V0); c.op(O.i64_reinterpret_f64); c.i32(1); c.llamar(ayu.cvt); bs32(c, T); c.mem(O.i32_store, 2, 0);
+      c.get(A); c.get(V0); c.op(O.i64_reinterpret_f64); c.i32(1); c.llamar(ayu.cvt); bs32(c, T); c.mem(O.i32_store, 2, M.RAM);
       c.get(W); c.op(O.i32_eqz); c.si();
-      c.get(A); c.get(V1); c.op(O.i64_reinterpret_f64); c.i32(1); c.llamar(ayu.cvt); bs32(c, T); c.mem(O.i32_store, 2, 4);
+      c.get(A); c.get(V1); c.op(O.i64_reinterpret_f64); c.i32(1); c.llamar(ayu.cvt); bs32(c, T); c.mem(O.i32_store, 2, M.RAM + 4);
       c.fin(); c.op(O.return);
       c.fin();
       c.get(TI); c.i32(4); c.op(O.i32_lt_u); c.si(); c.op(O.return); c.fin();
@@ -684,11 +751,11 @@
         c.si();
         if (mmio) { c.get(MM); c.si(); c.get(EA); if (k) { c.i32(2 * k); c.op(O.i32_add); } q(v); c.i32(2); c.llamar(imp.mmioE); c.sino(); }
         c.get(A); q(v); c.tee(T); c.i32(8); c.op(O.i32_shl); c.get(T); c.i32(8); c.op(O.i32_shr_u); c.i32(0xFF); c.op(O.i32_and); c.op(O.i32_or);
-        c.mem(O.i32_store16, 1, 2 * k);
+        c.mem(O.i32_store16, 1, M.RAM + 2 * k);
         if (mmio) c.fin();
         c.sino();
         if (mmio) { c.get(MM); c.si(); c.get(EA); if (k) { c.i32(k); c.op(O.i32_add); } q(v); c.i32(1); c.llamar(imp.mmioE); c.sino(); }
-        c.get(A); q(v); c.mem(O.i32_store8, 0, k);
+        c.get(A); q(v); c.mem(O.i32_store8, 0, M.RAM + k);
         if (mmio) c.fin();
         c.fin();
       };

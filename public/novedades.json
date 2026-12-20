@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.81.0",
+    "fecha": "20/12/2026",
+    "cambios": [
+      "Nueva consola: GameCube. Añade tus discos en ISO, GCM, CISO, RVZ, GCZ o WIA con «+».",
+      "El código del juego se traduce al abrirlo para ir mucho más rápido. Si un juego falla, quítalo en Menú, Pantalla, «Traducir el código del juego».",
+      "Mando con palanca, palanca C, gatillos y todos los botones. Con mando Bluetooth, los gatillos van analógicos.",
+      "Tarjeta de memoria por juego, estados y «Seguir donde lo dejé», como en el resto de consolas.",
+      "Prueba F-Zero GX y manda el registro: con él lo afinamos. «Enviar el código del juego», en el menú, si te lo pido."
+    ]
+  },
+  {
     "version": "0.80.1",
     "fecha": "20/12/2026",
     "cambios": [

@@ -2,7 +2,7 @@
  * Preferencias del usuario. Son comodidades de este iPhone, así que van en localStorage; si no
  * está disponible, la app funciona con los valores por defecto.
  */
-import type { DibujoN64, ResolucionN64, ResolucionPsx } from './resolucion'
+import type { DibujoN64, ResolucionGc, ResolucionN64, ResolucionPsx } from './resolucion'
 import { useSyncExternalStore } from 'react'
 import type { Sistema } from './sistemas'
 import type { IdTema, PaletaGb } from './temas'
@@ -64,6 +64,13 @@ export interface Ajustes {
   resolucionN64: ResolucionN64
   /** Resolución de PlayStation (v0.50.0): la de la consola o el doble en 3D. Al volver a abrir el juego */
   resolucionPsx: ResolucionPsx
+  /** Resolución interna de GameCube: x1 (640 x 480, la de la consola), x2 o x3. Al volver a abrir el juego */
+  resolucionGc: ResolucionGc
+  /**
+   * GameCube (v0.81.0): el código del juego traducido a WebAssembly hace de procesador; sin él, el intérprete
+   * de Dolphin, mucho más lento. Al volver a abrir el juego
+   */
+  traductorGc: boolean
   /** Dibujo de Nintendo 64 (v0.51.1): rápido (sin la emulación del framebuffer) o completo. Al volver a abrir el juego */
   dibujoN64: DibujoN64
   /**
@@ -212,6 +219,8 @@ export const POR_DEFECTO: Ajustes = {
   resolucionN64: '1.5',
   migradoResolucion: true,
   resolucionPsx: '1',
+  resolucionGc: '1',
+  traductorGc: true,
   dibujoN64: 'completo',
   migradoDibujo: true,
   redondeoPs2: true,

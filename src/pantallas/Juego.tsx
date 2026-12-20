@@ -3,11 +3,11 @@
  * según la orientación). El menú pausa el juego; al pasar la app a segundo plano también se pausa y
  * se guarda todo.
  */
-import { BedDouble, BookOpen, Check, ChevronRight, Disc, RotateCw, Wind, FastForward, Pencil, FolderOpen, Gamepad2, Menu, Monitor, Moon, NotebookPen, Palette, Play, Rewind, RotateCcw, Save, Upload, Volume1, Volume2, VolumeX, X, ScrollText, Sparkles, Camera, Share } from 'lucide-react'
+import { BedDouble, BookOpen, Check, ChevronRight, Disc, RotateCw, Wind, FastForward, Pencil, FolderOpen, Gamepad2, Menu, Monitor, Moon, NotebookPen, Palette, Play, Rewind, RotateCcw, Save, Upload, Volume1, Volume2, VolumeX, X, ScrollText, Sparkles, Camera, Share, FileCode } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Mando } from '../componentes/Mando'
 import { Hoja, Interruptor, Segmentado, useInterfaz } from '../componentes/Interfaz'
-import { etiquetaFactor, factorPsx, medidaN64, opcionesDibujoN64, opcionesPsx, reduccionPsx } from '../lib/resolucion'
+import { etiquetaFactor, factorGc, factorPsx, medidaN64, opcionesDibujoN64, opcionesGc, opcionesPsx, reduccionPsx } from '../lib/resolucion'
 import { bit, TECLAS } from '../emulador/botones'
 import { cargaAutoFallida, MANDO_DUALSHOCK, MANDO_SEIS, olvidarCargaAuto, Sesion, type EventoMando, type TiempoSesion } from '../emulador/sesion'
 import { useNavegarConMando } from '../lib/navegarMando'
@@ -23,7 +23,8 @@ import { APP_VERSION } from '../lib/version'
 import { zipSync } from 'fflate'
 import { conLibCrypt } from '../lib/libcrypt'
 import { limiteTapaPx } from '../lib/tapa'
-import { listaDeDiscos, nombreSbiPbp, tieneSbi } from '../lib/discos'
+import { ficherosDelDisco, listaDeDiscos, nombreSbiPbp, tieneSbi } from '../lib/discos'
+import { ErrorDiscoGc, extraerCodigo } from '../lib/discoGc'
 import { duracion } from '../lib/estadisticas'
 import { enviarTexto, registrar, textoRegistro } from '../lib/registro'
 import { admiteSeis, SISTEMAS, type Sistema } from '../lib/sistemas'
@@ -123,8 +124,8 @@ export function Juego({ id, reanudar, alSalir }: Props) {
   const tema = temaPara(sistema, ajustes.temas[sistema])
   // Mando de este juego (modo JRPG) y correr fijo
   const mando = mandoDe(ajustes.mandos, id, sistema)
-  // PlayStation 2 (v0.59.0): las dos palancas siempre, junto a la cruceta
-  const palancasPsx = (!!SISTEMAS[sistema].psx && mando.palancas) || !!SISTEMAS[sistema].ps2
+  // PlayStation 2 (v0.59.0) y GameCube: las dos palancas siempre, junto a la cruceta
+  const palancasPsx = (!!SISTEMAS[sistema].psx && mando.palancas) || !!SISTEMAS[sistema].ps2 || !!SISTEMAS[sistema].gc
   const esMgba = SISTEMAS[sistema].nucleo === 'mgba'
   // Al activar o quitar las palancas con el juego abierto, el mando cambia en marcha (v0.38.0)
   useEffect(() => {
@@ -331,6 +332,8 @@ export function Juego({ id, reanudar, alSalir }: Props) {
               ...(juego.sistema === 'psx' ? { pcsx_rearmed_analog_combo: 'l1+r1+select', ...opcionesPsx(c.resolucionPsx) } : {}),
               // PlayStation 2 (v0.59.4): redondeo como la consola, también en la geometría, y filtro de WebGL
               ...(juego.sistema === 'ps2' ? opcionesPs2(c) : {}),
+              // GameCube: la resolución interna (el lienzo de Dolphin se crea a esa medida)
+              ...(juego.sistema === 'gc' ? opcionesGc(c) : {}),
               // Neo Geo en las pruebas (v0.53.0): la BIOS y el juego de prueba propios, con los nombres y
               // tamaños de los de verdad, desde la carpeta de romsets modificados (el núcleo no mira su contenido)
               ...(juego.sistema === 'neogeo' && pruebasNeoGeo() ? { 'fbneo-allow-patched-romsets': 'enabled' } : {}),
@@ -422,6 +425,8 @@ export function Juego({ id, reanudar, alSalir }: Props) {
           // Resolución de N64 y PlayStation (v0.50.0)
           ...(juego.sistema === 'n64' ? { resolucion: medidaN64(c.resolucionN64), dibujo: c.dibujoN64 === 'rapido' ? 'rapido' : 'completo' } : {}),
           ...(juego.sistema === 'psx' ? { resolucion: etiquetaFactor(factorPsx(c.resolucionPsx)) } : {}),
+          // GameCube: la resolución interna y el código del juego de la cabecera del disco
+          ...(juego.sistema === 'gc' ? { resolucion: etiquetaFactor(factorGc(c.resolucionGc)), id: juego.serie ?? 'ninguno' } : {}),
           // Ajustes de emulación de PlayStation 2 (v0.59.4)
           // y los hilos con que ha abierto de verdad (v0.60.0): uno si la app no está aislada
           ...(juego.sistema === 'ps2' ? { ps2: opcionesPs2(c), hilos: creada.hilosNucleo, aislada: globalThis.crossOriginIsolated === true } : {}),
@@ -688,6 +693,37 @@ export function Juego({ id, reanudar, alSalir }: Props) {
       avisar('No se han podido preparar los estados')
     } finally {
       setEnviandoEstados(false)
+    }
+  }
+
+  // GameCube: el código del juego (main.dol y los módulos .rel del disco, con la lista de ficheros) en un
+  // .zip para mandarlo por el chat y estudiar fuera dónde se va el tiempo. Se lee del disco copiado en el
+  // iPhone sin cargarlo entero; el disco no sale del iPhone. En RVZ y WIA no se puede (`abrirLectorGc`)
+  const [enviandoCodigo, setEnviandoCodigo] = useState(false)
+  const enviarCodigo = async () => {
+    const d = sesion.current?.juego.disco
+    if (enviandoCodigo || !d) return
+    setEnviandoCodigo(true)
+    try {
+      const ficheros = await ficherosDelDisco({ ...d, ficheros: [d.principal] })
+      const c = await extraerCodigo(ficheros[0])
+      registrar('info', 'Código del juego preparado', { modulos: c.modulos, kb: Math.round(c.datos.length / 1024) })
+      const ofrecer = () =>
+        avisar(`Código del juego listo (${plural(c.modulos, 'módulo', 'módulos')}, ${tamano(c.datos.length)})`, {
+          texto: 'Guardar',
+          fn: () =>
+            void compartirFichero(c.datos as Uint8Array<ArrayBuffer>, c.nombre, 'application/zip', { sinPermiso: true }).then((r) => {
+              if (r === 'sin-permiso') ofrecer()
+              else if (r !== 'cancelado') registrar('info', 'Código del juego enviado', { resultado: r })
+            }),
+        })
+      ofrecer()
+    } catch (e) {
+      registrar('error', 'No se pudo sacar el código del juego', (e as Error).message)
+      // Los mensajes de `discoGc.ts` ya están escritos para el usuario (RVZ y WIA, disco que no se reconoce)
+      avisar(e instanceof ErrorDiscoGc ? e.message : 'No se ha podido sacar el código del juego')
+    } finally {
+      setEnviandoCodigo(false)
     }
   }
 
@@ -970,7 +1006,7 @@ export function Juego({ id, reanudar, alSalir }: Props) {
   // se elija el píxel exacto. 256 x 224 a 4:3 ocupa en horizontal un 17 % más de ancho. PlayStation,
   // siempre 4:3 (v0.42.3): sus juegos cambian de resolución en marcha (320 x 240, 512 x 240, 368 x 480…)
   // y con la proporción de cada una la imagen se estrechaba o encogía; en la tele, siempre 4:3
-  const aspecto = (sistema === 'snes' && controles.snesAspecto === 'tv') || sistema === 'psx' || sistema === 'ps2' || sistema === 'saturn' ? 4 / 3 : nativo.ancho / nativo.alto
+  const aspecto = (sistema === 'snes' && controles.snesAspecto === 'tv') || sistema === 'psx' || sistema === 'ps2' || sistema === 'saturn' || sistema === 'gc' ? 4 / 3 : nativo.ancho / nativo.alto
   const proporcion = 1 / aspecto
 
   // El lienzo se dimensiona a mano para poder estirar la imagen a otra proporción; ocupa lo máximo que
@@ -1060,6 +1096,7 @@ export function Juego({ id, reanudar, alSalir }: Props) {
         n64={SISTEMAS[sistema].n64 ? { alPalanca: (x, y) => sesion.current?.ponerPalanca(x, y) } : undefined}
         psx={SISTEMAS[sistema].psx || SISTEMAS[sistema].ps2}
         ps2={SISTEMAS[sistema].ps2}
+        gc={SISTEMAS[sistema].gc}
         palancasPsx={palancasPsx ? { alMover: (lado, x, y) => sesion.current?.ponerPalanca(x, y, lado) } : undefined}
         colocaciones={colocaciones}
         orientacion={orientacion}
@@ -1415,6 +1452,14 @@ export function Juego({ id, reanudar, alSalir }: Props) {
           <button className="fila" disabled={enviandoEstados} onClick={() => void enviarEstados()}>
             <Share size={20} className="text-acento dark:text-acento-oscuro" /> {enviandoEstados ? 'Preparando los estados…' : 'Enviar los estados de este juego'}
           </button>
+          {sistema === 'gc' && (
+            <>
+              <div className="separador" />
+              <button className="fila" disabled={enviandoCodigo} onClick={() => void enviarCodigo()}>
+                <FileCode size={20} className="text-acento dark:text-acento-oscuro" /> {enviandoCodigo ? 'Sacando el código del juego…' : 'Enviar el código del juego'}
+              </button>
+            </>
+          )}
           {sistema === 'ps2' && (
             <>
               <div className="separador" />

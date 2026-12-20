@@ -68,6 +68,12 @@ interface Props {
   palancasPsx?: { alMover: (lado: Lado, x: number, y: number) => void }
   /** PlayStation 2 (v0.59.0): la cruceta se queda y la palanca izquierda va aparte, como la derecha */
   ps2?: boolean
+  /**
+   * GameCube: la palanca principal aparte (como la izquierda de PlayStation 2) y grande, una cruceta
+   * pequeña, la palanca C a la derecha, A grande con B, X e Y alrededor, L a la izquierda y Z y R a la
+   * derecha. Necesita `palancasPsx` para las dos palancas
+   */
+  gc?: boolean
 }
 
 /** Palanca: 0, la izquierda (o la única, en N64); 1, la derecha (PlayStation) */
@@ -140,6 +146,14 @@ const SIMBOLOS_PSX: [NombreBoton, string, string, ReactNode][] = [
 
 /** Botones C de Nintendo 64, en cruz encima de A y B */
 /** Neo Geo (v0.53.0): botón de libretro, clase y letra en la consola */
+/** GameCube: A grande en el centro, B abajo a su izquierda, X a la derecha e Y arriba */
+const GAMECUBE: [NombreBoton, string][] = [
+  ['Y', 'y'],
+  ['X', 'x'],
+  ['B', 'b'],
+  ['A', 'a'],
+]
+
 const NEOGEO: [NombreBoton, string, string][] = [
   ['B', 'ng-a', 'A'],
   ['A', 'ng-b', 'B'],
@@ -167,7 +181,7 @@ const BOTONES_C: [NombreBoton, string, string, typeof ChevronUp][] = [
   ['C_ABAJO', 'c-abajo', 'C abajo', ChevronDown],
 ]
 
-export function Mando({ hombros, cuatro, alCambiar, alToque, tactil, jrpg, cuatroDirecciones, correr, turbo = 0, colocaciones, orientacion = 'vertical', editando, tres, seis, neogeo, saturn, etiquetas, sinSelect, n64, psx, palancasPsx, ps2 }: Props) {
+export function Mando({ hombros, cuatro, alCambiar, alToque, tactil, jrpg, cuatroDirecciones, correr, turbo = 0, colocaciones, orientacion = 'vertical', editando, tres, seis, neogeo, saturn, etiquetas, sinSelect, n64, psx, palancasPsx, ps2, gc }: Props) {
   // Lo que pone en cada botón: el nombre de la consola o, si no, el de libretro
   const nombre = (b: 'A' | 'B' | 'X' | 'Y' | 'START') => etiquetas?.[b] ?? (b === 'START' ? 'Start' : b)
   // Atributos de cada pieza: su nombre (para el editor) y, si se ha movido, su sitio y su tamaño
@@ -182,8 +196,9 @@ export function Mando({ hombros, cuatro, alCambiar, alToque, tactil, jrpg, cuatr
   cuatroRef.current = cuatroDirecciones
   const palancaDer = useRef<HTMLDivElement>(null)
   const palancaIzq = useRef<HTMLDivElement>(null)
-  const ps2Ref = useRef(ps2)
-  ps2Ref.current = ps2
+  /** La palanca izquierda va aparte y la cruceta se queda (PlayStation 2 y GameCube) */
+  const ps2Ref = useRef(ps2 || gc)
+  ps2Ref.current = ps2 || gc
   const pomos = [useRef<HTMLSpanElement>(null), useRef<HTMLSpanElement>(null)] as const
   const aros = [useRef<HTMLSpanElement>(null), useRef<HTMLSpanElement>(null)] as const
   const n64Ref = useRef(n64)
@@ -420,7 +435,7 @@ export function Mando({ hombros, cuatro, alCambiar, alToque, tactil, jrpg, cuatr
       onContextMenu={(e) => e.preventDefault()}
       data-testid="mando"
     >
-      {n64 || (palancasPsx && !ps2) ? (
+      {n64 || (palancasPsx && !ps2 && !gc) ? (
         <div ref={cruceta} className="control cruceta palanca" aria-label={palancasPsx ? 'Palanca izquierda' : 'Palanca'} data-testid="palanca" {...pieza('cruceta')}>
           <span ref={aros[0]} className="aro">
             <span ref={pomos[0]} className="pomo" />
@@ -456,6 +471,15 @@ export function Mando({ hombros, cuatro, alCambiar, alToque, tactil, jrpg, cuatr
           {NEOGEO.map(([b, clase, letra]) => (
             <span key={b} data-boton={b} className={`control ${clase}`} role="button" aria-label={letra}>
               {letra}
+            </span>
+          ))}
+        </div>
+      ) : gc ? (
+        // GameCube: A grande donde descansa el pulgar, B abajo a su izquierda, X a la derecha e Y arriba
+        <div className="botones-accion gc" {...pieza('botones')}>
+          {GAMECUBE.map(([b, clase]) => (
+            <span key={b} data-boton={b} className={`control ${clase}`} role="button" aria-label={b}>
+              {b}
             </span>
           ))}
         </div>
@@ -550,8 +574,8 @@ export function Mando({ hombros, cuatro, alCambiar, alToque, tactil, jrpg, cuatr
       </div>
       )}
 
-      {palancasPsx && ps2 && (
-        <div ref={palancaIzq} className="control palanca-izquierda palanca" aria-label="Palanca izquierda" data-testid="palanca-izquierda" {...pieza('palancaIzq')}>
+      {palancasPsx && (ps2 || gc) && (
+        <div ref={palancaIzq} className="control palanca-izquierda palanca" aria-label={gc ? 'Palanca' : 'Palanca izquierda'} data-testid="palanca-izquierda" {...pieza('palancaIzq')}>
           <span ref={aros[0]} className="aro">
             <span ref={pomos[0]} className="pomo" />
           </span>
@@ -559,9 +583,11 @@ export function Mando({ hombros, cuatro, alCambiar, alToque, tactil, jrpg, cuatr
       )}
 
       {palancasPsx && (
-        <div ref={palancaDer} className="control palanca-derecha palanca" aria-label="Palanca derecha" data-testid="palanca-derecha" {...pieza('palanca')}>
+        <div ref={palancaDer} className="control palanca-derecha palanca" aria-label={gc ? 'Palanca C' : 'Palanca derecha'} data-testid="palanca-derecha" {...pieza('palanca')}>
           <span ref={aros[1]} className="aro">
-            <span ref={pomos[1]} className="pomo" />
+            <span ref={pomos[1]} className="pomo">
+              {gc && 'C'}
+            </span>
           </span>
         </div>
       )}
@@ -602,6 +628,16 @@ export function Mando({ hombros, cuatro, alCambiar, alToque, tactil, jrpg, cuatr
           ) : saturn ? (
             <span data-boton="R2" className="control hombro r" role="button" aria-label="R" {...pieza('r')}>
               R
+            </span>
+          ) : gc ? (
+            // GameCube: Z encima de R en el mando; aquí, junto a R y hacia dentro
+            <span className="control hombro r doble" aria-label="Z y R" {...pieza('r')}>
+              <span data-boton="Z" className="control" role="button" aria-label="Z">
+                Z
+              </span>
+              <span data-boton="R" className="control" role="button" aria-label="R">
+                R
+              </span>
             </span>
           ) : (
             <span data-boton="R" className="control hombro r" role="button" aria-label="R" {...pieza('r')}>

@@ -11,6 +11,7 @@ import type { NombreNucleo } from '../lib/sistemas'
 import { mascaraConCorrer, mascaraConTurbo } from './mascaras'
 import { NO_ABRE, Nucleo, type FicheroSombreadores, type NucleoMotor } from './nucleo'
 import { NucleoPlay } from './nucleoPlay'
+import { NucleoDolphin } from './nucleoDolphin'
 import { aNucleo, type PantallasDS, type PrincipalDS } from './pantallasDS'
 import { elegirPintor, Pintor2D, type Disposicion, type Imagenes, type Pintor, type PreferenciaPintor, type TipoPintor } from './pintor'
 
@@ -78,8 +79,10 @@ export interface PeticionFotogramas {
   extra: number
   /** Palanca analógica (Nintendo 64), de -1 a 1 en cada eje */
   palanca?: [number, number]
-  /** Palanca derecha (PlayStation con DualShock, v0.38.0) */
+  /** Palanca derecha (PlayStation con DualShock, v0.38.0; la palanca C en GameCube) */
   palancaDer?: [number, number]
+  /** Gatillos analógicos de un mando físico, de 0 a 1 (GameCube: L y R) */
+  gatillos?: [number, number]
   /** No hace falta imagen (ahorrar batería con el ritmo propio): no se pinta (v0.36.0) */
   sinImagen?: boolean
   /** Sin sonido (avance rápido, v0.46.0): el del núcleo se descarta sin copiarlo */
@@ -152,8 +155,9 @@ export class Motor {
       tiempos[k] = Math.round(ahora - t)
       t = ahora
     }
-    // PlayStation 2 (v0.59.0): Play!, con su adaptador; el resto, núcleos de libretro
-    const nucleo: NucleoMotor = c.nucleo === 'play' ? await NucleoPlay.cargar(c.opciones) : await Nucleo.cargar(c.nucleo, c.opciones)
+    // PlayStation 2 (v0.59.0): Play!, con su adaptador; GameCube, Dolphin con el suyo; el resto, núcleos de libretro
+    const nucleo: NucleoMotor =
+      c.nucleo === 'play' ? await NucleoPlay.cargar(c.opciones) : c.nucleo === 'dolphin' ? await NucleoDolphin.cargar(c.opciones) : await Nucleo.cargar(c.nucleo, c.opciones)
     paso('nucleo')
     // Si algo falla a partir de aquí, el núcleo no se queda en memoria (v0.43.0): la página vuelve a
     // intentarlo enseguida con otro y se juntaban dos
@@ -294,6 +298,7 @@ export class Motor {
     this.basePrevia = p.mascara
     if (p.palanca) this.nucleo.palanca(p.palanca[0], p.palanca[1])
     if (p.palancaDer) this.nucleo.palancaDerecha(p.palancaDer[0], p.palancaDer[1])
+    if (p.gatillos) this.nucleo.gatillos?.(p.gatillos[0], p.gatillos[1])
     if (this.nucleo.puedeAdelantar) this.nucleo.adelantar = p.adelantar === true
     let hayImagen = false
     let muestras = 0

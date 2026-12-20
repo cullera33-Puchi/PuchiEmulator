@@ -1,0 +1,1438 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index f07f697..b7f03e8 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -697,7 +697,7 @@ if(ENABLE_CUBEB)
+   add_definitions(-DHAVE_CUBEB)
+ endif()
+ 
+-if(NOT ANDROID)
++if(NOT ANDROID AND NOT EMSCRIPTEN)
+   dolphin_find_optional_system_library(LibUSB Externals/libusb)
+   add_definitions(-D__LIBUSB__)
+ endif()
+@@ -718,7 +718,7 @@ dolphin_find_optional_system_library(MBEDTLS Externals/mbedtls 2.28)
+ 
+ dolphin_find_optional_system_library(CURL Externals/curl)
+ 
+-if(NOT ANDROID)
++if(NOT ANDROID AND NOT EMSCRIPTEN)
+   dolphin_find_optional_system_library(HIDAPI Externals/hidapi)
+ endif()
+ 
+diff --git a/Source/Core/CMakeLists.txt b/Source/Core/CMakeLists.txt
+index 3349637..1590e95 100644
+--- a/Source/Core/CMakeLists.txt
++++ b/Source/Core/CMakeLists.txt
+@@ -108,3 +108,8 @@ if (APPLE AND ENABLE_QT)
+       "${DOLPHIN_MAC_BUNDLE}")
+   endif()
+ endif()
++
++# PuchiEmulator: arnés propio para medir el núcleo sin interfaz.
++if(PUCHI_ARNES_DIR)
++  add_subdirectory(${PUCHI_ARNES_DIR} ${CMAKE_BINARY_DIR}/PuchiArnes)
++endif()
+diff --git a/Source/Core/Common/Analytics.cpp b/Source/Core/Common/Analytics.cpp
+index 294e05c..27e166b 100644
+--- a/Source/Core/Common/Analytics.cpp
++++ b/Source/Core/Common/Analytics.cpp
+@@ -137,7 +137,9 @@ void AnalyticsReportBuilder::AppendSerializedValueVector(std::string* report,
+ 
+ AnalyticsReporter::AnalyticsReporter()
+ {
++#if !(defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__))
+   m_reporter_thread = std::thread(&AnalyticsReporter::ThreadProc, this);
++#endif
+ }
+ 
+ AnalyticsReporter::~AnalyticsReporter()
+@@ -145,7 +147,8 @@ AnalyticsReporter::~AnalyticsReporter()
+   // Set the exit request flag and wait for the thread to honor it.
+   m_reporter_stop_request.Set();
+   m_reporter_event.Set();
+-  m_reporter_thread.join();
++  if (m_reporter_thread.joinable())
++    m_reporter_thread.join();
+ }
+ 
+ void AnalyticsReporter::Send(AnalyticsReportBuilder&& report)
+diff --git a/Source/Core/Common/CMakeLists.txt b/Source/Core/Common/CMakeLists.txt
+index 1526eed..a20370e 100644
+--- a/Source/Core/Common/CMakeLists.txt
++++ b/Source/Core/Common/CMakeLists.txt
+@@ -246,6 +246,12 @@ elseif(APPLE)
+     Logging/ConsoleListenerNix.cpp
+     MemArenaDarwin.cpp
+   )
++elseif(EMSCRIPTEN)
++  # PuchiEmulator: sin vistas compartidas ni fastmem en WebAssembly.
++  target_sources(common PRIVATE
++    Logging/ConsoleListenerNix.cpp
++    MemArenaWasm.cpp
++  )
+ else()
+   target_sources(common PRIVATE
+     Logging/ConsoleListenerNix.cpp
+@@ -290,6 +296,13 @@ target_sources(common PRIVATE
+   GL/GLExtensions/GLExtensions.h
+ )
+ 
++if(EMSCRIPTEN)
++  target_sources(common PRIVATE
++    GL/GLInterface/WebGL.cpp
++    GL/GLInterface/WebGL.h
++  )
++endif()
++
+ if(ENABLE_EGL AND EGL_FOUND)
+   target_sources(common PRIVATE
+     GL/GLInterface/EGL.cpp
+diff --git a/Source/Core/Common/GL/GLContext.cpp b/Source/Core/Common/GL/GLContext.cpp
+index eef6896..1f48d54 100644
+--- a/Source/Core/Common/GL/GLContext.cpp
++++ b/Source/Core/Common/GL/GLContext.cpp
+@@ -14,6 +14,9 @@
+ #if defined(__HAIKU__)
+ #include "Common/GL/GLInterface/BGL.h"
+ #endif
++#if defined(__EMSCRIPTEN__)
++#include "Common/GL/GLInterface/WebGL.h"
++#endif
+ #if HAVE_EGL
+ #include "Common/GL/GLInterface/EGL.h"
+ #if HAVE_X11
+@@ -104,6 +107,10 @@ std::unique_ptr<GLContext> GLContext::Create(const WindowSystemInfo& wsi, bool s
+     context = std::make_unique<GLContextEGL>();
+ #endif
+ 
++#if defined(__EMSCRIPTEN__)
++  // PuchiEmulator: WebGL 2 en el lienzo del hilo del juego
++  context = std::make_unique<GLContextWebGL>();
++#endif
+   if (!context)
+     return nullptr;
+ 
+diff --git a/Source/Core/Common/GL/GLInterface/WebGL.cpp b/Source/Core/Common/GL/GLInterface/WebGL.cpp
+new file mode 100644
+index 0000000..0b67316
+--- /dev/null
++++ b/Source/Core/Common/GL/GLInterface/WebGL.cpp
+@@ -0,0 +1,65 @@
++// PuchiEmulator: contexto de OpenGL ES 3.0 sobre WebGL 2 (Emscripten).
++#include "Common/GL/GLInterface/WebGL.h"
++
++#include <emscripten/emscripten.h>
++
++GLContextWebGL::~GLContextWebGL()
++{
++  if (m_contexto > 0)
++    emscripten_webgl_destroy_context(m_contexto);
++}
++
++bool GLContextWebGL::Initialize(const WindowSystemInfo&, bool, bool)
++{
++  EmscriptenWebGLContextAttributes a;
++  emscripten_webgl_init_context_attributes(&a);
++  a.majorVersion = 2;
++  a.minorVersion = 0;
++  a.alpha = false;
++  a.antialias = false;
++  a.depth = false;    // Dolphin dibuja en sus propios framebuffers
++  a.stencil = false;
++  a.premultipliedAlpha = false;
++  a.preserveDrawingBuffer = false;
++  a.powerPreference = EM_WEBGL_POWER_PREFERENCE_HIGH_PERFORMANCE;
++  a.enableExtensionsByDefault = true;
++  m_contexto = emscripten_webgl_create_context("!lienzo", &a);
++  if (m_contexto <= 0)
++    return false;
++  m_opengl_mode = Mode::OpenGLES;
++  if (!MakeCurrent())
++    return false;
++  Update();
++  return true;
++}
++
++bool GLContextWebGL::MakeCurrent()
++{
++  return emscripten_webgl_make_context_current(m_contexto) == EMSCRIPTEN_RESULT_SUCCESS;
++}
++
++bool GLContextWebGL::ClearCurrent()
++{
++  return emscripten_webgl_make_context_current(0) == EMSCRIPTEN_RESULT_SUCCESS;
++}
++
++void GLContextWebGL::Update()
++{
++  int ancho = 0, alto = 0;
++  emscripten_webgl_get_drawing_buffer_size(m_contexto, &ancho, &alto);
++  m_backbuffer_width = ancho > 0 ? ancho : 640;
++  m_backbuffer_height = alto > 0 ? alto : 480;
++}
++
++// La imagen se entrega a la app con transferToImageBitmap del lienzo: aquí solo se cuenta
++extern "C" void PuchiImagenPresentada();
++
++void GLContextWebGL::Swap()
++{
++  PuchiImagenPresentada();
++}
++
++void* GLContextWebGL::GetFuncAddress(const std::string& name)
++{
++  return emscripten_webgl_get_proc_address(name.c_str());
++}
+diff --git a/Source/Core/Common/GL/GLInterface/WebGL.h b/Source/Core/Common/GL/GLInterface/WebGL.h
+new file mode 100644
+index 0000000..ee6a319
+--- /dev/null
++++ b/Source/Core/Common/GL/GLInterface/WebGL.h
+@@ -0,0 +1,27 @@
++// PuchiEmulator: contexto de OpenGL ES 3.0 sobre WebGL 2 (Emscripten), en el lienzo «!lienzo»
++// (un OffscreenCanvas del hilo del juego, en Module.specialHTMLTargets).
++#pragma once
++
++#include <emscripten/html5.h>
++
++#include "Common/GL/GLContext.h"
++
++class GLContextWebGL final : public GLContext
++{
++public:
++  ~GLContextWebGL() override;
++
++  bool IsHeadless() const override { return false; }
++  bool MakeCurrent() override;
++  bool ClearCurrent() override;
++  void Update() override;
++  void Swap() override;
++  void SwapInterval(int) override {}
++  void* GetFuncAddress(const std::string& name) override;
++
++protected:
++  bool Initialize(const WindowSystemInfo& wsi, bool stereo, bool core) override;
++
++private:
++  EMSCRIPTEN_WEBGL_CONTEXT_HANDLE m_contexto = 0;
++};
+diff --git a/Source/Core/Common/MemArenaWasm.cpp b/Source/Core/Common/MemArenaWasm.cpp
+new file mode 100644
+index 0000000..52822c6
+--- /dev/null
++++ b/Source/Core/Common/MemArenaWasm.cpp
+@@ -0,0 +1,105 @@
++// PuchiEmulator: MemArena para Emscripten. WebAssembly no tiene memoria compartida entre
++// vistas ni protección de páginas: cada vista es un trozo de un único bloque y no hay fastmem.
++
++#include "Common/MemArena.h"
++
++#include <cstdlib>
++#include <cstring>
++
++#include "Common/Logging/Log.h"
++
++namespace Common
++{
++MemArena::MemArena() = default;
++MemArena::~MemArena() = default;
++
++void MemArena::GrabSHMSegment(size_t size, std::string_view)
++{
++  m_reserved_region = std::calloc(1, size);
++  m_reserved_region_size = size;
++  if (!m_reserved_region)
++    ERROR_LOG_FMT(MEMMAP, "No hay memoria para el segmento de {} bytes", size);
++}
++
++void MemArena::ReleaseSHMSegment()
++{
++  std::free(m_reserved_region);
++  m_reserved_region = nullptr;
++  m_reserved_region_size = 0;
++}
++
++void* MemArena::CreateView(s64 offset, size_t size)
++{
++  if (!m_reserved_region || static_cast<size_t>(offset) + size > m_reserved_region_size)
++    return nullptr;
++  return static_cast<u8*>(m_reserved_region) + offset;
++}
++
++void MemArena::ReleaseView(void*, size_t)
++{
++}
++
++u8* MemArena::ReserveMemoryRegion(size_t)
++{
++  // Sin fastmem en WebAssembly.
++  return nullptr;
++}
++
++void MemArena::ReleaseMemoryRegion()
++{
++}
++
++void* MemArena::MapInMemoryRegion(s64, size_t, void*, bool)
++{
++  return nullptr;
++}
++
++bool MemArena::ChangeMappingProtection(void*, size_t, bool)
++{
++  return false;
++}
++
++void MemArena::UnmapFromMemoryRegion(void*, size_t)
++{
++}
++
++size_t MemArena::GetPageSize() const
++{
++  return 4096;
++}
++
++LazyMemoryRegion::LazyMemoryRegion() = default;
++
++LazyMemoryRegion::~LazyMemoryRegion()
++{
++  Release();
++}
++
++void* LazyMemoryRegion::Create(size_t size)
++{
++  if (size == 0)
++    return nullptr;
++  m_memory = std::calloc(1, size);
++  if (!m_memory)
++  {
++    NOTICE_LOG_FMT(MEMMAP, "Memory allocation of {} bytes failed.", size);
++    return nullptr;
++  }
++  m_size = size;
++  return m_memory;
++}
++
++void LazyMemoryRegion::Clear()
++{
++  if (m_memory)
++    std::memset(m_memory, 0, m_size);
++}
++
++void LazyMemoryRegion::Release()
++{
++  std::free(m_memory);
++  m_memory = nullptr;
++  m_size = 0;
++}
++
++}  // namespace Common
+diff --git a/Source/Core/Common/MemoryUtil.cpp b/Source/Core/Common/MemoryUtil.cpp
+index 0d66890..918cc94 100644
+--- a/Source/Core/Common/MemoryUtil.cpp
++++ b/Source/Core/Common/MemoryUtil.cpp
+@@ -275,6 +275,9 @@ size_t MemPhysical()
+   system_info sysinfo;
+   get_system_info(&sysinfo);
+   return static_cast<size_t>(sysinfo.max_pages * B_PAGE_SIZE);
++#elif defined(__EMSCRIPTEN__)
++  // PuchiEmulator: lo que admite WebAssembly de 32 bits.
++  return size_t{2048} * 1024 * 1024 - 1;
+ #else
+   struct sysinfo memInfo;
+   sysinfo(&memInfo);
+diff --git a/Source/Core/Common/Thread.cpp b/Source/Core/Common/Thread.cpp
+index 8f8f691..3351a12 100644
+--- a/Source/Core/Common/Thread.cpp
++++ b/Source/Core/Common/Thread.cpp
+@@ -166,6 +166,9 @@ void SetCurrentThreadName(const char* name)
+   pthread_setname_np(pthread_self(), "%s", const_cast<char*>(name));
+ #elif defined __HAIKU__
+   rename_thread(find_thread(nullptr), name);
++#elif defined(__EMSCRIPTEN__)
++  // PuchiEmulator: Emscripten no nombra los hilos.
++  (void)name;
+ #else
+   // linux doesn't allow to set more than 16 bytes, including \0.
+   pthread_setname_np(pthread_self(), std::string(name).substr(0, 15).c_str());
+diff --git a/Source/Core/Common/Timer.cpp b/Source/Core/Common/Timer.cpp
+index cd98bb3..0bf0566 100644
+--- a/Source/Core/Common/Timer.cpp
++++ b/Source/Core/Common/Timer.cpp
+@@ -204,7 +204,7 @@ auto SteadyAwakeClock::now() -> time_point
+   // Note that Linux's CLOCK_MONOTONIC "does not count time that the system is suspended".
+   // This is in contrast to the behavior on macOS and FreeBSD.
+   static constexpr auto clock_id =
+-#if defined(__linux__)
++#if defined(__linux__) || defined(__EMSCRIPTEN__)
+       CLOCK_MONOTONIC;
+ #elif defined(__APPLE__)
+       CLOCK_UPTIME_RAW;
+diff --git a/Source/Core/Common/WorkQueueThread.h b/Source/Core/Common/WorkQueueThread.h
+index 826ee77..7c3b1e4 100644
+--- a/Source/Core/Common/WorkQueueThread.h
++++ b/Source/Core/Common/WorkQueueThread.h
+@@ -13,6 +13,11 @@
+ #include "Common/SPSCQueue.h"
+ #include "Common/Thread.h"
+ 
++// PuchiEmulator: con Emscripten sin hilos, el trabajo se hace en el momento, en el mismo hilo.
++#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
++#define DOLPHIN_COLA_SIN_HILO 1
++#endif
++
+ namespace Common
+ {
+ namespace detail
+@@ -36,6 +41,12 @@ public:
+   {
+     auto lg = GetLockGuard();
+     Shutdown();
++#ifdef DOLPHIN_COLA_SIN_HILO
++    (void)name;
++    m_sin_hilo = std::move(function);
++    HacerSinHilo();
++    return;
++#endif
+     m_thread = std::thread(std::bind_front(&WorkQueueThreadBase::ThreadLoop, this), std::move(name),
+                            std::move(function));
+   }
+@@ -47,6 +58,9 @@ public:
+     auto lg = GetLockGuard();
+     m_items.Emplace(std::forward<Args>(args)...);
+     m_event.Set();
++#ifdef DOLPHIN_COLA_SIN_HILO
++    HacerSinHilo();
++#endif
+   }
+   void Push(T&& item) { EmplaceItem(std::move(item)); }
+   void Push(const T& item) { EmplaceItem(item); }
+@@ -103,6 +117,20 @@ public:
+ private:
+   using CommandFunction = std::function<void()>;
+ 
++#ifdef DOLPHIN_COLA_SIN_HILO
++  FunctionType m_sin_hilo;
++  void HacerSinHilo()
++  {
++    if (!m_sin_hilo)
++      return;
++    while (!m_items.Empty())
++    {
++      m_sin_hilo(std::move(m_items.Front()));
++      m_items.Pop();
++    }
++  }
++#endif
++
+   // Blocking.
+   void RunCommand(CommandFunction cmd)
+   {
+diff --git a/Source/Core/Core/CMakeLists.txt b/Source/Core/Core/CMakeLists.txt
+index 93102fa..af8c69f 100644
+--- a/Source/Core/Core/CMakeLists.txt
++++ b/Source/Core/Core/CMakeLists.txt
+@@ -57,6 +57,8 @@ add_library(core
+   ConfigManager.h
+   Core.cpp
+   Core.h
++  Puchi.cpp
++  Puchi.h
+   CoreTiming.cpp
+   CoreTiming.h
+   CPUThreadConfigCallback.cpp
+diff --git a/Source/Core/Core/Core.cpp b/Source/Core/Core/Core.cpp
+index fc614fd..cd47aad 100644
+--- a/Source/Core/Core/Core.cpp
++++ b/Source/Core/Core/Core.cpp
+@@ -246,7 +246,13 @@ bool Init(Core::System& system, std::unique_ptr<BootParameters> boot, const Wind
+ 
+   // Start the emu thread
+   s_state.store(State::Starting);
++#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
++  // PuchiEmulator: sin hilos de Emscripten, el hilo de emulación es este mismo (no vuelve
++  // hasta que se para la CPU).
++  EmuThread(system, std::move(boot), prepared_wsi);
++#else
+   s_emu_thread = std::thread(EmuThread, std::ref(system), std::move(boot), prepared_wsi);
++#endif
+   return true;
+ }
+ 
+diff --git a/Source/Core/Core/HW/CPU.cpp b/Source/Core/Core/HW/CPU.cpp
+index 5f4890f..506604e 100644
+--- a/Source/Core/Core/HW/CPU.cpp
++++ b/Source/Core/Core/HW/CPU.cpp
+@@ -2,6 +2,7 @@
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
+ #include "Core/HW/CPU.h"
++#include "Core/Puchi.h"
+ 
+ #include <condition_variable>
+ #include <mutex>
+@@ -155,6 +156,17 @@ void CPUManager::Run()
+       state_lock.lock();
+       m_state_cpu_thread_active = false;
+       m_state_cpu_idle_cvar.notify_all();
++#ifdef __EMSCRIPTEN__
++      // PuchiEmulator: fin de un campo de vídeo, la app sigue hasta que pide el siguiente
++      if (Puchi::g_fin_campo)
++      {
++        Puchi::g_fin_campo = false;
++        state_lock.unlock();
++        if (Puchi::g_ceder)
++          Puchi::g_ceder();
++        state_lock.lock();
++      }
++#endif
+       break;
+ 
+     case State::Stepping:
+diff --git a/Source/Core/Core/HW/DVD/AMMediaboard.cpp b/Source/Core/Core/HW/DVD/AMMediaboard.cpp
+index 0b3475a..5c08e4b 100644
+--- a/Source/Core/Core/HW/DVD/AMMediaboard.cpp
++++ b/Source/Core/Core/HW/DVD/AMMediaboard.cpp
+@@ -33,7 +33,7 @@
+ #include "VideoCommon/OnScreenDisplay.h"
+ 
+ #if defined(__linux__) or defined(__APPLE__) or defined(__FreeBSD__) or defined(__NetBSD__) or     \
+-    defined(__OpenBSD__) or defined(__HAIKU__)
++    defined(__OpenBSD__) || defined(__EMSCRIPTEN__) or defined(__HAIKU__)
+ 
+ #include <unistd.h>
+ 
+diff --git a/Source/Core/Core/HW/DVD/DVDThread.cpp b/Source/Core/Core/HW/DVD/DVDThread.cpp
+index e7b40fa..799cccc 100644
+--- a/Source/Core/Core/HW/DVD/DVDThread.cpp
++++ b/Source/Core/Core/HW/DVD/DVDThread.cpp
+@@ -1,6 +1,7 @@
+ // Copyright 2015 Dolphin Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
++#include "Core/Puchi.h"
+ #include "Core/HW/DVD/DVDThread.h"
+ 
+ #include <map>
+@@ -298,6 +299,9 @@ void DVDThread::ProcessReadRequest(ReadRequest&& request)
+   m_file_logger.Log(*m_disc, request.partition, request.dvd_offset);
+ 
+   std::vector<u8> buffer(request.length);
++#ifdef __EMSCRIPTEN__
++  Puchi::g_bytes_disco += request.length;
++#endif
+   if (!m_disc->Read(request.dvd_offset, request.length, buffer.data(), request.partition))
+     buffer.resize(0);
+ 
+diff --git a/Source/Core/Core/HW/EXI/EXI_DeviceEthernet.h b/Source/Core/Core/HW/EXI/EXI_DeviceEthernet.h
+index 59fabfa..b04e0ae 100644
+--- a/Source/Core/Core/HW/EXI/EXI_DeviceEthernet.h
++++ b/Source/Core/Core/HW/EXI/EXI_DeviceEthernet.h
+@@ -348,7 +348,7 @@ private:
+ 
+   protected:
+ #if defined(WIN32) || defined(__linux__) || defined(__APPLE__) || defined(__FreeBSD__) ||          \
+-    defined(__OpenBSD__)
++    defined(__OpenBSD__) || defined(__EMSCRIPTEN__)
+     std::thread readThread;
+     Common::Flag readEnabled;
+     Common::Flag readThreadShutdown;
+@@ -360,7 +360,7 @@ private:
+     OVERLAPPED mWriteOverlapped = {};
+     std::vector<u8> mWriteBuffer;
+     bool mWritePending = false;
+-#elif defined(__linux__) || defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__)
++#elif defined(__linux__) || defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__EMSCRIPTEN__)
+     int fd = -1;
+ #endif
+   };
+@@ -412,7 +412,7 @@ private:
+     bool m_bba_link_up = false;
+     bool m_bba_failure_notified = false;
+ #if defined(WIN32) || defined(__linux__) || defined(__APPLE__) || defined(__FreeBSD__) ||          \
+-    defined(__OpenBSD__) || defined(__NetBSD__) || defined(__HAIKU__)
++    defined(__OpenBSD__) || defined(__EMSCRIPTEN__) || defined(__NetBSD__) || defined(__HAIKU__)
+     sf::UdpSocket m_sf_socket;
+     sf::IpAddress m_sf_recipient_ip = sf::IpAddress::Any;
+     char m_in_frame[9004]{};
+@@ -456,7 +456,7 @@ private:
+     std::map<u32, Common::MACAddress> m_arp_table;
+     sf::TcpListener m_upnp_httpd;
+ #if defined(WIN32) || defined(__linux__) || defined(__APPLE__) || defined(__FreeBSD__) ||          \
+-    defined(__OpenBSD__) || defined(__NetBSD__) || defined(__HAIKU__)
++    defined(__OpenBSD__) || defined(__EMSCRIPTEN__) || defined(__NetBSD__) || defined(__HAIKU__)
+     NetworkRef m_network_ref;
+     std::thread m_read_thread;
+     Common::Flag m_read_enabled;
+diff --git a/Source/Core/Core/HW/GCMemcard/GCMemcardRaw.cpp b/Source/Core/Core/HW/GCMemcard/GCMemcardRaw.cpp
+index 1a8644b..4363af1 100644
+--- a/Source/Core/Core/HW/GCMemcard/GCMemcardRaw.cpp
++++ b/Source/Core/Core/HW/GCMemcard/GCMemcardRaw.cpp
+@@ -30,6 +30,7 @@
+ #include "Core/HW/EXI/EXI_DeviceIPL.h"
+ #include "Core/HW/GCMemcard/GCMemcard.h"
+ #include "Core/HW/Sram.h"
++#include "Core/Puchi.h"
+ #include "Core/System.h"
+ 
+ #define SIZE_TO_Mb (1024 * 8 * 16)
+@@ -38,6 +39,12 @@
+ MemoryCard::MemoryCard(std::string filename, ExpansionInterface::Slot card_slot, u16 size_mbits)
+     : MemoryCardBase(card_slot, size_mbits), m_filename(std::move(filename))
+ {
++#ifdef __EMSCRIPTEN__
++  // PuchiEmulator: la tarjeta A es siempre /tarjeta/A.raw, la partida del juego en la app
++  const bool puchi_japonesa = m_filename.contains(".JAP.raw");
++  if (card_slot == ExpansionInterface::Slot::A)
++    m_filename = "/tarjeta/A.raw";
++#endif
+   File::IOFile file(m_filename, "rb");
+   if (file)
+   {
+@@ -61,7 +68,11 @@ MemoryCard::MemoryCard(std::string filename, ExpansionInterface::Slot card_slot,
+     // Fills in the first 5 blocks (MC_HDR_SIZE bytes)
+     const auto& sram = Core::System::GetInstance().GetSRAM();
+     const CardFlashId& flash_id = sram.settings_ex.flash_id[Memcard::SLOT_A];
++#ifdef __EMSCRIPTEN__
++    const bool shift_jis = puchi_japonesa;
++#else
+     const bool shift_jis = m_filename.contains(".JAP.raw");
++#endif
+     const u32 rtc_bias = sram.settings.rtc_bias;
+     const u32 sram_language = static_cast<u32>(sram.settings.language);
+     const u64 format_time =
+@@ -78,11 +89,43 @@ MemoryCard::MemoryCard(std::string filename, ExpansionInterface::Slot card_slot,
+   // Class members (including inherited ones) have now been initialized, so
+   // it's safe to startup the flush thread (which reads them).
+   m_flush_buffer = std::make_unique<u8[]>(m_memory_card_size);
++#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
++  // PuchiEmulator: sin hilo de escritura; la app la pide con PuchiTarjetaVolcar
++  if (card_slot == ExpansionInterface::Slot::A)
++    s_puchi_tarjeta = this;
++#else
+   m_flush_thread = std::thread(&MemoryCard::FlushThread, this);
++#endif
+ }
+ 
++#ifdef __EMSCRIPTEN__
++MemoryCard* MemoryCard::s_puchi_tarjeta = nullptr;
++
++int MemoryCard::PuchiVolcar()
++{
++  File::CreateFullPath(m_filename);
++  File::IOFile file(m_filename, "wb");
++  if (!file)
++    return -1;
++  file.WriteBytes(&m_memcard_data[0], m_memory_card_size);
++  return static_cast<int>(m_memory_card_size);
++}
++
++int PuchiTarjetaVolcar()
++{
++  return MemoryCard::s_puchi_tarjeta ? MemoryCard::s_puchi_tarjeta->PuchiVolcar() : 0;
++}
++#endif
++
+ MemoryCard::~MemoryCard()
+ {
++#ifdef __EMSCRIPTEN__
++  if (s_puchi_tarjeta == this)
++  {
++    PuchiVolcar();
++    s_puchi_tarjeta = nullptr;
++  }
++#endif
+   if (m_flush_thread.joinable())
+   {
+     m_flush_trigger.Set();
+diff --git a/Source/Core/Core/HW/GCMemcard/GCMemcardRaw.h b/Source/Core/Core/HW/GCMemcard/GCMemcardRaw.h
+index 96e7a29..e32ed03 100644
+--- a/Source/Core/Core/HW/GCMemcard/GCMemcardRaw.h
++++ b/Source/Core/Core/HW/GCMemcard/GCMemcardRaw.h
+@@ -28,6 +28,10 @@ public:
+   void ClearBlock(u32 address) override;
+   void ClearAll() override;
+   void DoState(PointerWrap& p) override;
++#ifdef __EMSCRIPTEN__
++  int PuchiVolcar();
++  static MemoryCard* s_puchi_tarjeta;
++#endif
+ 
+ private:
+   bool IsAddressInBounds(u32 address, u32 length) const
+diff --git a/Source/Core/Core/HW/GCPad.cpp b/Source/Core/Core/HW/GCPad.cpp
+index 188882c..7359ea3 100644
+--- a/Source/Core/Core/HW/GCPad.cpp
++++ b/Source/Core/Core/HW/GCPad.cpp
+@@ -2,6 +2,7 @@
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
+ #include "Core/HW/GCPad.h"
++#include "Core/Puchi.h"
+ 
+ #include "Common/Common.h"
+ #include "Core/HW/GCPadEmu.h"
+@@ -55,6 +56,14 @@ bool IsInitialized()
+ 
+ GCPadStatus GetStatus(int pad_num)
+ {
++#ifdef __EMSCRIPTEN__
++  // PuchiEmulator: el mando 1 lo pone la app; los demás, sin mando
++  if (pad_num == 0)
++    return Puchi::g_mando;
++  GCPadStatus vacio{};
++  vacio.isConnected = false;
++  return vacio;
++#endif
+   return static_cast<GCPad*>(s_config.GetController(pad_num))->GetInput();
+ }
+ 
+diff --git a/Source/Core/Core/HW/VideoInterface.cpp b/Source/Core/Core/HW/VideoInterface.cpp
+index 42e0f35..d7391b8 100644
+--- a/Source/Core/Core/HW/VideoInterface.cpp
++++ b/Source/Core/Core/HW/VideoInterface.cpp
+@@ -2,6 +2,7 @@
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
+ #include "Core/HW/VideoInterface.h"
++#include "Core/Puchi.h"
+ 
+ #include <algorithm>
+ #include <array>
+@@ -898,6 +899,9 @@ void VideoInterfaceManager::EndField(FieldType field, u64 ticks)
+   m_system.GetPerfMetrics().CountVBlank();
+   m_system.GetVideoEvents().vi_end_field_event.Trigger();
+   Core::OnFrameEnd(m_system);
++#ifdef __EMSCRIPTEN__
++  Puchi::g_fin_campo = true;
++#endif
+ }
+ 
+ // Purpose: Send VI interrupt when triggered
+diff --git a/Source/Core/Core/IOS/Network/IP/Top.cpp b/Source/Core/Core/IOS/Network/IP/Top.cpp
+index e38fd1d..f68ff86 100644
+--- a/Source/Core/Core/IOS/Network/IP/Top.cpp
++++ b/Source/Core/Core/IOS/Network/IP/Top.cpp
+@@ -1116,7 +1116,7 @@ IPCReply NetIPTopDevice::HandleGetInterfaceOptRequest(const IOCtlVRequest& reque
+       }
+     }
+ #elif (defined(__linux__) && !defined(ANDROID)) || defined(__APPLE__) || defined(__FreeBSD__) ||   \
+-    defined(__OpenBSD__) || defined(__NetBSD__) || defined(__HAIKU__)
++    defined(__OpenBSD__) || defined(__EMSCRIPTEN__) || defined(__NetBSD__) || defined(__HAIKU__)
+     if (!Core::WantsDeterminism())
+     {
+       if (res_init() == 0)
+diff --git a/Source/Core/Core/IOS/Network/Socket.h b/Source/Core/Core/IOS/Network/Socket.h
+index 68ea889..434e776 100644
+--- a/Source/Core/Core/IOS/Network/Socket.h
++++ b/Source/Core/Core/IOS/Network/Socket.h
+@@ -15,7 +15,7 @@ typedef pollfd pollfd_t;
+ #define FREE(x) HeapFree(GetProcessHeap(), 0, (x))
+ 
+ #elif defined(__linux__) or defined(__APPLE__) or defined(__FreeBSD__) or defined(__NetBSD__) or   \
+-    defined(__OpenBSD__) or defined(__HAIKU__)
++    defined(__OpenBSD__) || defined(__EMSCRIPTEN__) or defined(__HAIKU__)
+ #include <arpa/inet.h>
+ #include <fcntl.h>
+ #include <net/if.h>
+diff --git a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
+index 5717ba1..5b5e391 100644
+--- a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
++++ b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
+@@ -2,6 +2,7 @@
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
+ #include "Core/PowerPC/CachedInterpreter/CachedInterpreter.h"
++#include "Core/Puchi.h"
+ 
+ #include <span>
+ #include <sstream>
+@@ -103,9 +104,27 @@ void CachedInterpreter::Run()
+     // Start new timing slice
+     // NOTE: Exceptions may change PC
+     core_timing.Advance();
++#ifdef __EMSCRIPTEN__
++    // PuchiEmulator: al acabar un campo de vídeo, la CPU vuelve para ceder el control a la app
++    if (Puchi::g_fin_campo)
++      return;
++#endif
+ 
+     do
+     {
++#ifdef __EMSCRIPTEN__
++      // PuchiEmulator: el código traducido a WebAssembly, si lo hay en el PC; si no, Dolphin
++      if (Puchi::g_tr_activo)
++      {
++        if (Puchi::Traducido(m_system, m_ppc_state))
++          continue;
++        const s32 antes = m_ppc_state.downcount;
++        ExecuteOneBlock();
++        Puchi::g_tr_est.ciclosInt += static_cast<u64>(static_cast<s64>(antes) - m_ppc_state.downcount);
++        Puchi::g_tr_est.bloquesInt++;
++        continue;
++      }
++#endif
+       ExecuteOneBlock();
+     } while (m_ppc_state.downcount > 0 && *state_ptr == CPU::State::Running);
+   }
+diff --git a/Source/Core/Core/PowerPC/Interpreter/Interpreter.cpp b/Source/Core/Core/PowerPC/Interpreter/Interpreter.cpp
+index affdc43..5f52309 100644
+--- a/Source/Core/Core/PowerPC/Interpreter/Interpreter.cpp
++++ b/Source/Core/Core/PowerPC/Interpreter/Interpreter.cpp
+@@ -2,6 +2,7 @@
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
+ #include "Core/PowerPC/Interpreter/Interpreter.h"
++#include "Core/Puchi.h"
+ 
+ #include <array>
+ #include <string>
+@@ -236,6 +237,11 @@ void Interpreter::Run()
+     // one so it must always be called at the start. At boot, we are in slice -1 and must
+     // advance into slice 0 to get a correct slice length before executing any cycles.
+     core_timing.Advance();
++#ifdef __EMSCRIPTEN__
++    // PuchiEmulator: al acabar un campo de vídeo, la CPU vuelve para ceder el control a la app
++    if (Puchi::g_fin_campo)
++      return;
++#endif
+ 
+     // we have to check exceptions at branches apparently (or maybe just rfi?)
+     if (Config::IsDebuggingEnabled())
+diff --git a/Source/Core/Core/PowerPC/JitInterface.cpp b/Source/Core/Core/PowerPC/JitInterface.cpp
+index 2054441..47f92b1 100644
+--- a/Source/Core/Core/PowerPC/JitInterface.cpp
++++ b/Source/Core/Core/PowerPC/JitInterface.cpp
+@@ -3,6 +3,8 @@
+ 
+ #include "Core/PowerPC/JitInterface.h"
+ 
++#include "Core/Puchi.h"
++
+ #include <string>
+ #include <unordered_set>
+ 
+@@ -272,18 +274,27 @@ std::size_t JitInterface::DisassembleFarCode(const JitBlock& block, std::ostream
+ 
+ void JitInterface::InvalidateICache(u32 address, u32 size, bool forced)
+ {
++#ifdef __EMSCRIPTEN__
++  Puchi::TraducidoInvalidar(address, size);
++#endif
+   if (m_jit)
+     m_jit->GetBlockCache()->InvalidateICache(address, size, forced);
+ }
+ 
+ void JitInterface::InvalidateICacheLine(u32 address)
+ {
++#ifdef __EMSCRIPTEN__
++  Puchi::TraducidoInvalidar(address, 32);
++#endif
+   if (m_jit)
+     m_jit->GetBlockCache()->InvalidateICacheLine(address);
+ }
+ 
+ void JitInterface::InvalidateICacheLines(u32 address, u32 count)
+ {
++#ifdef __EMSCRIPTEN__
++  Puchi::TraducidoInvalidar(address, count * 32);
++#endif
+   // This corresponds to a PPC code loop that:
+   // - calls some form of dcb* instruction on 'address'
+   // - increments 'address' by the size of a cache line (0x20 bytes)
+diff --git a/Source/Core/Core/Puchi.cpp b/Source/Core/Core/Puchi.cpp
+new file mode 100644
+index 0000000..3445ca0
+--- /dev/null
++++ b/Source/Core/Core/Puchi.cpp
+@@ -0,0 +1,224 @@
++// PuchiEmulator: enganches entre Dolphin y la envoltura de la app (ver Puchi.h).
++#include "Core/Puchi.h"
++
++#include <chrono>
++
++namespace Puchi
++{
++bool g_fin_campo = false;
++void (*g_ceder)() = nullptr;
++GCPadStatus g_mando{};
++u32 g_presentadas = 0;
++double g_us_gpu = 0;
++u64 g_dibujos = 0;
++u64 g_sombreadores = 0;
++u64 g_bytes_disco = 0;
++
++double Ahora()
++{
++  using namespace std::chrono;
++  return duration<double, std::micro>(steady_clock::now().time_since_epoch()).count();
++}
++}  // namespace Puchi
++
++// La cuenta el contexto de WebGL al presentar una imagen
++extern "C" void PuchiImagenPresentada()
++{
++  Puchi::g_presentadas++;
++}
++
++// ------------------------------------------------------------------ código traducido
++#include <cstdio>
++#include <cstring>
++
++#include <emscripten.h>
++
++#include "Common/Logging/Log.h"
++#include "Core/CoreTiming.h"
++#include "Core/HW/Memmap.h"
++#include "Core/PowerPC/PowerPC.h"
++#include "Core/System.h"
++
++// Crea en JavaScript la continuación de la función traducida que empieza en pc (una vuelta de una
++// llamada o una cabecera de bucle tras una pausa). 1 si la ha puesto en el mapa.
++EM_JS(int, puchi_tr_continuacion, (u32 pc), {
++  return Module.puchiTraductor ? Module.puchiTraductor.continuacion(pc >>> 0) : 0;
++});
++
++namespace Puchi
++{
++bool g_tr_activo = false;
++u32 g_tr_lo = 0, g_tr_len = 0;
++u32* g_tr_mapa = nullptr;
++u8* g_tr_no = nullptr;
++u8* g_tr_estado = nullptr;
++u32 (*g_tr_correr)(u32) = nullptr;
++EstadisticasTr g_tr_est{};
++u64 g_tr_traza = 0;
++std::vector<u8> g_dol;
++
++// Disposición del bloque de estado (generador.js, M)
++namespace
++{
++constexpr u32 E_GPR = 0, E_PS0 = 128, E_PS1 = 384, E_CR = 640, E_LR = 672, E_CTR = 676, E_SO = 680,
++              E_OV = 684, E_CA = 688, E_XERB = 692, E_MSR = 696, E_DC = 704, E_ERR = 708,
++              E_FPSCR = 712;
++
++inline void P32(u32 o, u32 v)
++{
++  std::memcpy(g_tr_estado + o, &v, 4);
++}
++inline u32 L32(u32 o)
++{
++  u32 v;
++  std::memcpy(&v, g_tr_estado + o, 4);
++  return v;
++}
++
++void AEstado(const PowerPC::PowerPCState& p)
++{
++  std::memcpy(g_tr_estado + E_GPR, p.gpr, 128);
++  for (int i = 0; i < 32; i++)
++  {
++    const u64 a = p.ps[i].PS0AsU64(), b = p.ps[i].PS1AsU64();
++    std::memcpy(g_tr_estado + E_PS0 + 8 * i, &a, 8);
++    std::memcpy(g_tr_estado + E_PS1 + 8 * i, &b, 8);
++  }
++  for (u32 i = 0; i < 8; i++)
++    P32(E_CR + 4 * i, p.cr.GetField(i));
++  P32(E_LR, p.spr[SPR_LR]);
++  P32(E_CTR, p.spr[SPR_CTR]);
++  P32(E_SO, (p.xer_so_ov >> 1) & 1);
++  P32(E_OV, p.xer_so_ov & 1);
++  P32(E_CA, p.xer_ca);
++  P32(E_XERB, p.xer_stringctrl);
++  P32(E_MSR, p.msr.Hex);
++  P32(E_FPSCR, p.fpscr.Hex);
++  P32(E_DC, static_cast<u32>(p.downcount));
++  P32(E_ERR, 0);
++}
++
++void DeEstado(Core::System& system, PowerPC::PowerPCState& p)
++{
++  std::memcpy(p.gpr, g_tr_estado + E_GPR, 128);
++  for (int i = 0; i < 32; i++)
++  {
++    u64 a, b;
++    std::memcpy(&a, g_tr_estado + E_PS0 + 8 * i, 8);
++    std::memcpy(&b, g_tr_estado + E_PS1 + 8 * i, 8);
++    p.ps[i].SetBoth(a, b);
++  }
++  for (u32 i = 0; i < 8; i++)
++    p.cr.SetField(i, L32(E_CR + 4 * i) & 0xF);
++  p.spr[SPR_LR] = L32(E_LR);
++  p.spr[SPR_CTR] = L32(E_CTR);
++  p.xer_so_ov = static_cast<u8>(((L32(E_SO) & 1) << 1) | (L32(E_OV) & 1));
++  p.xer_ca = static_cast<u8>(L32(E_CA) & 1);
++  p.xer_stringctrl = static_cast<u16>(L32(E_XERB));
++  const u32 msr = L32(E_MSR);
++  if (msr != p.msr.Hex)
++  {
++    p.msr.Hex = msr;
++    system.GetPowerPC().MSRUpdated();
++  }
++  const u32 fpscr = L32(E_FPSCR);
++  if (fpscr != p.fpscr.Hex)
++  {
++    p.fpscr.Hex = fpscr;
++    PowerPC::RoundingModeUpdated(p);
++  }
++  p.downcount = static_cast<s32>(L32(E_DC));
++}
++}  // namespace
++
++bool Traducido(Core::System& system, PowerPC::PowerPCState& p)
++{
++  const u32 pc = p.pc;
++  const u32 off = pc - g_tr_lo;
++  if (off >= g_tr_len)
++    return false;
++  const u32 i = off >> 2;
++  if (!g_tr_mapa[i])
++  {
++    if (g_tr_no[i])
++      return false;
++    if (!puchi_tr_continuacion(pc))
++    {
++      g_tr_no[i] = 1;
++      g_tr_est.sinContinuacion++;
++      return false;
++    }
++    g_tr_est.continuaciones++;
++  }
++  const s32 antes = p.downcount;
++  AEstado(p);
++  const u32 r = g_tr_correr(pc);
++  DeEstado(system, p);
++  g_tr_est.entradas++;
++  g_tr_est.ciclosTr += static_cast<u64>(static_cast<s64>(antes) - p.downcount);
++  if (g_tr_traza && (g_tr_est.entradas & (g_tr_traza - 1)) == 0)
++    std::fprintf(stderr, "[tr] entrada %llu pc %08x -> %08x err %d dc %d->%d int %llu\n",
++                 static_cast<unsigned long long>(g_tr_est.entradas), pc, r, static_cast<s32>(L32(E_ERR)), antes,
++                 p.downcount, static_cast<unsigned long long>(g_tr_est.bloquesInt));
++  p.pc = p.npc = r;
++  switch (static_cast<s32>(L32(E_ERR)))
++  {
++  case 1:  // bucle sobre sí mismo: lo hace Dolphin (salta el tiempo libre)
++    g_tr_est.paradas++;
++    return false;
++  case 2:  // instrucción que no hace el código traducido (o la FPU apagada): Dolphin
++    g_tr_est.noSoportadas++;
++    return false;
++  case 3:
++    g_tr_est.sinTraducir++;
++    return r != pc;
++  case 4:
++    g_tr_est.pausas++;
++    return true;
++  case 5:  // bucle de espera: el resto de la rebanada pasa sin trabajo, como el «idle skip» de Dolphin
++    g_tr_est.esperas++;
++    system.GetCoreTiming().Idle();
++    return true;
++  default:
++    return true;
++  }
++}
++
++void TraducidoInvalidar(u32 direccion, u32 tam)
++{
++  if (!g_tr_activo)
++    return;
++  const u32 a = direccion & 0x01FFFFFF, b = a + tam, lo = g_tr_lo & 0x01FFFFFF;
++  if (b <= lo || a >= lo + g_tr_len)
++    return;
++  if (!g_tr_est.invalidadas++)
++    g_tr_est.invalidadaDir = direccion;
++}
++
++void TraducidoComprobar(Core::System& system)
++{
++  if (!g_tr_activo || g_dol.size() < 0x100)
++    return;
++  const u8* ram = system.GetMemory().GetRAM();
++  const u8* d = g_dol.data();
++  auto b32 = [d](u32 o) { return (u32(d[o]) << 24) | (u32(d[o + 1]) << 16) | (u32(d[o + 2]) << 8) | d[o + 3]; };
++  for (int s = 0; s < 7; s++)
++  {
++    const u32 off = b32(s * 4), dir = b32(0x48 + s * 4), tam = b32(0x90 + s * 4);
++    if (!tam || off + tam > g_dol.size())
++      continue;
++    const u32 f = dir & 0x01FFFFFF;
++    if (std::memcmp(ram + f, d + off, tam) == 0)
++      continue;
++    u32 k = 0;
++    while (k < tam && ram[f + k] == d[off + k])
++      k++;
++    g_tr_est.cambios++;
++    g_tr_est.cambioDir = dir + k;
++    // El juego ha cambiado su propio código: lo traducido ya no vale. Todo a Dolphin.
++    g_tr_activo = false;
++    WARN_LOG_FMT(CORE, "PuchiEmulator: el código del juego ha cambiado en {:08x}; sin traducción", dir + k);
++    return;
++  }
++}
++}  // namespace Puchi
+diff --git a/Source/Core/Core/Puchi.h b/Source/Core/Core/Puchi.h
+new file mode 100644
+index 0000000..93be7c0
+--- /dev/null
++++ b/Source/Core/Core/Puchi.h
+@@ -0,0 +1,65 @@
++// PuchiEmulator: enganches entre Dolphin y la envoltura de la app (nucleos/gc/main.cpp).
++// Sin hilos de Emscripten, la consola corre en una fibra: al acabar cada campo de vídeo, la CPU
++// vuelve al bucle de CPUManager::Run y desde allí cede el control a la app hasta el siguiente.
++#pragma once
++
++#include <vector>
++
++#include "Common/CommonTypes.h"
++#include "InputCommon/GCPadStatus.h"
++
++namespace Core
++{
++class System;
++}
++namespace PowerPC
++{
++struct PowerPCState;
++}
++
++namespace Puchi
++{
++// Lo pone el VI al acabar un campo; los bucles de la CPU vuelven en cuanto lo ven
++extern bool g_fin_campo;
++// La envoltura cambia a la fibra de la app (se llama desde CPUManager::Run, entre campos)
++extern void (*g_ceder)();
++// Estado del mando 1 que pone la app
++extern GCPadStatus g_mando;
++// Contadores para el registro
++extern u32 g_presentadas;
++extern double g_us_gpu;
++extern u64 g_dibujos;
++extern u64 g_sombreadores;
++extern u64 g_bytes_disco;
++// Microsegundos desde un origen fijo
++double Ahora();
++
++// Código traducido por la app (traductor de PowerPC a WebAssembly, en el hilo del motor). Lo
++// ejecuta el CachedInterpreter cuando el PC cae en el texto traducido; lo que no sabe hacer (o no
++// está traducido) lo sigue haciendo Dolphin.
++extern bool g_tr_activo;
++extern u32 g_tr_lo, g_tr_len;     // texto traducido
++extern u32* g_tr_mapa;            // índice de la tabla de funciones por instrucción (0: nada)
++extern u8* g_tr_no;               // 1: ni función ni continuación en esa dirección
++extern u8* g_tr_estado;           // bloque de estado del traductor
++extern u32 (*g_tr_correr)(u32);   // despachador del módulo traducido (en la tabla de Dolphin)
++struct EstadisticasTr
++{
++  u64 entradas, noSoportadas, sinTraducir, pausas, paradas, continuaciones, sinContinuacion;
++  u64 ciclosTr, ciclosInt, bloquesInt, mmioL, mmioE, invalidadas, cambios, esperas;
++  u32 invalidadaDir, cambioDir;
++};
++extern EstadisticasTr g_tr_est;
++extern u64 g_tr_traza;   // potencia de 2: escribe una de cada tantas entradas (0: nada)
++// Ejecuta código traducido si lo hay en el PC; false si le toca a Dolphin.
++bool Traducido(Core::System& system, PowerPC::PowerPCState& ppc);
++// Invalidaciones de la caché de instrucciones (icbi y compañía): si tocan el texto traducido.
++void TraducidoInvalidar(u32 direccion, u32 tam);
++// Una vez por segundo: comprueba que el texto traducido sigue como en el DOL.
++void TraducidoComprobar(Core::System& system);
++// El DOL del disco (para la traducción y la comprobación)
++extern std::vector<u8> g_dol;
++}  // namespace Puchi
++
++// Tarjeta de memoria de la ranura A: la escribe ya en su fichero (/tarjeta/A.raw). Devuelve el tamaño.
++int PuchiTarjetaVolcar();
+diff --git a/Source/Core/Core/State.cpp b/Source/Core/Core/State.cpp
+index 303edf2..3b28bcb 100644
+--- a/Source/Core/Core/State.cpp
++++ b/Source/Core/Core/State.cpp
+@@ -260,6 +260,24 @@ static std::size_t SaveToBuffer(Core::System& system, Common::UniqueBuffer<u8>&
+   return 0;
+ }
+ 
++#ifdef __EMSCRIPTEN__
++// PuchiEmulator: estados en memoria, entre campos de vídeo (la CPU está parada en la fibra)
++bool PuchiGuardarEstado(Core::System& system, std::vector<u8>& datos)
++{
++  Common::UniqueBuffer<u8> buffer;
++  const std::size_t n = SaveToBuffer(system, buffer);
++  if (!n)
++    return false;
++  datos.assign(buffer.data(), buffer.data() + n);
++  return true;
++}
++
++bool PuchiCargarEstado(Core::System& system, std::vector<u8>& datos)
++{
++  return LoadFromBuffer(system, std::span<u8>(datos.data(), datos.size()));
++}
++#endif
++
+ namespace
+ {
+ struct SlotWithTimestamp
+diff --git a/Source/Core/Core/State.h b/Source/Core/Core/State.h
+index e1bf338..82fdee2 100644
+--- a/Source/Core/Core/State.h
++++ b/Source/Core/Core/State.h
+@@ -9,6 +9,7 @@
+ #include <functional>
+ #include <string>
+ #include <type_traits>
++#include <vector>
+ 
+ #include "Common/CommonTypes.h"
+ 
+@@ -117,4 +118,10 @@ void UndoLoadState(Core::System& system);
+ // for calling back into UI code without introducing a dependency on it in core
+ using AfterLoadCallbackFunc = std::function<void()>;
+ void SetOnAfterLoadCallback(AfterLoadCallbackFunc callback);
++#ifdef __EMSCRIPTEN__
++// PuchiEmulator
++bool PuchiGuardarEstado(Core::System& system, std::vector<u8>& datos);
++bool PuchiCargarEstado(Core::System& system, std::vector<u8>& datos);
++#endif
++
+ }  // namespace State
+diff --git a/Source/Core/InputCommon/CMakeLists.txt b/Source/Core/InputCommon/CMakeLists.txt
+index 5cc6b66..f5f4b13 100644
+--- a/Source/Core/InputCommon/CMakeLists.txt
++++ b/Source/Core/InputCommon/CMakeLists.txt
+@@ -144,10 +144,18 @@ elseif(ANDROID)
+   )
+ endif()
+ 
+-if(NOT ANDROID)
++if(TARGET LibUSB::LibUSB)
+   target_link_libraries(inputcommon PUBLIC LibUSB::LibUSB)
+ endif()
+ 
++# PuchiEmulator: sin libusb en Emscripten, adaptador de GameCube vacío.
++if(EMSCRIPTEN)
++  get_target_property(_fuentes inputcommon SOURCES)
++  list(REMOVE_ITEM _fuentes GCAdapter.cpp)
++  list(APPEND _fuentes GCAdapterNulo.cpp)
++  set_property(TARGET inputcommon PROPERTY SOURCES ${_fuentes})
++endif()
++
+ if(LIBEVDEV_FOUND AND LIBUDEV_FOUND)
+   target_sources(inputcommon
+   PRIVATE
+diff --git a/Source/Core/InputCommon/GCAdapterNulo.cpp b/Source/Core/InputCommon/GCAdapterNulo.cpp
+new file mode 100644
+index 0000000..f547c56
+--- /dev/null
++++ b/Source/Core/InputCommon/GCAdapterNulo.cpp
+@@ -0,0 +1,44 @@
++// PuchiEmulator: adaptador de mandos de GameCube por USB vacío, para Emscripten (sin libusb).
++#include "InputCommon/GCAdapter.h"
++
++#include "InputCommon/GCPadStatus.h"
++
++namespace GCAdapter
++{
++void Init()
++{
++}
++void ResetRumble()
++{
++}
++void Shutdown()
++{
++}
++void SetAdapterCallback(std::function<void(void)>)
++{
++}
++GCPadStatus Input(int)
++{
++  return {};
++}
++void Output(int, u8)
++{
++}
++bool IsDetected(const char** error_message)
++{
++  if (error_message)
++    *error_message = nullptr;
++  return false;
++}
++bool DeviceConnected(int)
++{
++  return false;
++}
++void ResetDeviceType(int)
++{
++}
++double GetCurrentPollRate()
++{
++  return 0;
++}
++}  // namespace GCAdapter
+diff --git a/Source/Core/VideoBackends/OGL/OGLConfig.cpp b/Source/Core/VideoBackends/OGL/OGLConfig.cpp
+index 4e466ec..e5f5dd0 100644
+--- a/Source/Core/VideoBackends/OGL/OGLConfig.cpp
++++ b/Source/Core/VideoBackends/OGL/OGLConfig.cpp
+@@ -400,6 +400,11 @@ bool PopulateConfig(GLContext* m_main_gl_context)
+     // GL_TEXTURE_LOD_BIAS is not supported on GLES.
+     g_backend_info.bSupportsLodBiasInSampler = false;
+ 
++#ifdef __EMSCRIPTEN__
++    // PuchiEmulator: WebGL no admite depthRange con near mayor que far (INVALID_OPERATION)
++    g_backend_info.bSupportsReversedDepthRange = false;
++#endif
++
+     if (GLExtensions::Version() == 300)
+     {
+       g_ogl_config.eSupportedGLSLVersion = GlslEs300;
+diff --git a/Source/Core/VideoBackends/OGL/OGLGfx.cpp b/Source/Core/VideoBackends/OGL/OGLGfx.cpp
+index ff5402b..2d502d7 100644
+--- a/Source/Core/VideoBackends/OGL/OGLGfx.cpp
++++ b/Source/Core/VideoBackends/OGL/OGLGfx.cpp
+@@ -1,6 +1,7 @@
+ // Copyright 2023 Dolphin Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
++#include "Core/Puchi.h"
+ #include "VideoBackends/OGL/OGLGfx.h"
+ 
+ #include "Common/GL/GLContext.h"
+@@ -232,6 +233,9 @@ std::unique_ptr<AbstractShader>
+ OGLGfx::CreateShaderFromSource(ShaderStage stage, std::string_view source,
+                                VideoCommon::ShaderIncluder* shader_includer, std::string_view name)
+ {
++#ifdef __EMSCRIPTEN__
++  Puchi::g_sombreadores++;
++#endif
+   return OGLShader::CreateFromSource(stage, source, shader_includer, name);
+ }
+ 
+diff --git a/Source/Core/VideoCommon/Assets/CustomAssetLoader.cpp b/Source/Core/VideoCommon/Assets/CustomAssetLoader.cpp
+index 2ca2275..10f148d 100644
+--- a/Source/Core/VideoCommon/Assets/CustomAssetLoader.cpp
++++ b/Source/Core/VideoCommon/Assets/CustomAssetLoader.cpp
+@@ -24,6 +24,10 @@ void CustomAssetLoader::Shutdown()
+ 
+ bool CustomAssetLoader::StartWorkerThreads(u32 num_worker_threads)
+ {
++#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
++  // PuchiEmulator: sin hilos en Emscripten no se cargan recursos personalizados.
++  return false;
++#endif
+   for (u32 i = 0; i < num_worker_threads; i++)
+   {
+     m_worker_threads.emplace_back(&CustomAssetLoader::WorkerThreadRun, this, i);
+diff --git a/Source/Core/VideoCommon/AsyncShaderCompiler.cpp b/Source/Core/VideoCommon/AsyncShaderCompiler.cpp
+index 83eaa2e..05b6895 100644
+--- a/Source/Core/VideoCommon/AsyncShaderCompiler.cpp
++++ b/Source/Core/VideoCommon/AsyncShaderCompiler.cpp
+@@ -128,6 +128,10 @@ bool AsyncShaderCompiler::StartWorkerThreads(u32 num_worker_threads)
+ {
+   if (num_worker_threads == 0)
+     return true;
++#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
++  // PuchiEmulator: sin hilos en Emscripten, los sombreadores se compilan en el momento.
++  return false;
++#endif
+ 
+   for (u32 i = 0; i < num_worker_threads; i++)
+   {
+diff --git a/Source/Core/VideoCommon/DriverDetails.cpp b/Source/Core/VideoCommon/DriverDetails.cpp
+index 3027aab..6fe54ed 100644
+--- a/Source/Core/VideoCommon/DriverDetails.cpp
++++ b/Source/Core/VideoCommon/DriverDetails.cpp
+@@ -43,6 +43,8 @@ constexpr u32 m_os = OS_ALL | OS_OPENBSD;
+ constexpr u32 m_os = OS_ALL | OS_NETBSD;
+ #elif __HAIKU__
+ constexpr u32 m_os = OS_ALL | OS_HAIKU;
++#elif defined(__EMSCRIPTEN__)
++constexpr u32 m_os = OS_ALL;
+ #endif
+ 
+ static API m_api = API_OPENGL;
+diff --git a/Source/Core/VideoCommon/Fifo.cpp b/Source/Core/VideoCommon/Fifo.cpp
+index d396d31..a6317e6 100644
+--- a/Source/Core/VideoCommon/Fifo.cpp
++++ b/Source/Core/VideoCommon/Fifo.cpp
+@@ -1,6 +1,8 @@
+ // Copyright 2008 Dolphin Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
++#include "Common/ScopeGuard.h"
++#include "Core/Puchi.h"
+ #include "VideoCommon/Fifo.h"
+ 
+ #include <atomic>
+@@ -441,6 +443,11 @@ void FifoManager::RunGpu()
+ 
+ int FifoManager::RunGpuOnCpu(int ticks)
+ {
++#ifdef __EMSCRIPTEN__
++  // PuchiEmulator: tiempo de GPU para el registro
++  const double puchi_t = Puchi::Ahora();
++  Common::ScopeGuard puchi_medida{[puchi_t] { Puchi::g_us_gpu += Puchi::Ahora() - puchi_t; }};
++#endif
+   auto& command_processor = m_system.GetCommandProcessor();
+   auto& fifo = command_processor.GetFifo();
+   bool reset_simd_state = false;
+diff --git a/Source/Core/VideoCommon/VertexManagerBase.cpp b/Source/Core/VideoCommon/VertexManagerBase.cpp
+index 7c1f916..26c1bc4 100644
+--- a/Source/Core/VideoCommon/VertexManagerBase.cpp
++++ b/Source/Core/VideoCommon/VertexManagerBase.cpp
+@@ -1,6 +1,7 @@
+ // Copyright 2010 Dolphin Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
++#include "Core/Puchi.h"
+ #include "VideoCommon/VertexManagerBase.h"
+ 
+ #include <array>
+@@ -441,6 +442,9 @@ void VertexManagerBase::Flush()
+     return;
+ 
+   m_is_flushed = true;
++#ifdef __EMSCRIPTEN__
++  Puchi::g_dibujos++;
++#endif
+ 
+   if (m_draw_counter == 0)
+   {
+diff --git a/Source/Core/VideoCommon/VideoBackendBase.cpp b/Source/Core/VideoCommon/VideoBackendBase.cpp
+index 4f6eec1..aa174a7 100644
+--- a/Source/Core/VideoCommon/VideoBackendBase.cpp
++++ b/Source/Core/VideoCommon/VideoBackendBase.cpp
+@@ -1,6 +1,8 @@
+ // Copyright 2011 Dolphin Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
++#include "Common/ScopeGuard.h"
++#include "Core/Puchi.h"
+ #include "VideoCommon/VideoBackendBase.h"
+ 
+ #include <algorithm>
+@@ -97,6 +99,10 @@ void VideoBackendBase::Video_OutputXFB(u32 xfb_addr, u32 fb_width, u32 fb_stride
+ {
+   if (!m_initialized || !g_presenter)
+     return;
++#ifdef __EMSCRIPTEN__
++  const double puchi_t = Puchi::Ahora();
++  Common::ScopeGuard puchi_medida{[puchi_t] { Puchi::g_us_gpu += Puchi::Ahora() - puchi_t; }};
++#endif
+ 
+   auto& system = Core::System::GetInstance();
+   auto& core_timing = system.GetCoreTiming();
+diff --git a/Externals/SFML/SFML/include/SFML/Config.hpp b/Externals/SFML/SFML/include/SFML/Config.hpp
+index 36a8b1a..e717122 100644
+--- a/Externals/SFML/SFML/include/SFML/Config.hpp
++++ b/Externals/SFML/SFML/include/SFML/Config.hpp
+@@ -86,6 +86,11 @@
+ // FreeBSD
+ #define SFML_SYSTEM_FREEBSD
+ 
++#elif defined(__EMSCRIPTEN__)
++
++// PuchiEmulator: Emscripten, como Linux
++#define SFML_SYSTEM_LINUX
++
+ #elif defined(__OpenBSD__)
+ 
+ // OpenBSD

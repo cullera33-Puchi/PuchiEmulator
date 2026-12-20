@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { atajoDe, AtajosMando, bit, botonesDeMando, direccionCruceta, MANDO, MS_SELECT_SOLO, MS_TOQUE_SELECT, palancaDeMando, pulsadosMando, vectorPalanca } from './botones'
+import { atajoDe, AtajosMando, bit, botonesDeMando, botonesDeMandoGc, direccionCruceta, gatillosDeMando, MANDO, MS_SELECT_SOLO, MS_TOQUE_SELECT, palancaDeMando, pulsadosMando, vectorPalanca } from './botones'
 import { aN64, funcionesDelFallo } from './nucleo'
 
 describe('direccionCruceta', () => {
@@ -257,5 +257,42 @@ describe('botones que siguen pulsados al seguir (v0.51.8)', () => {
     // La derecha de la cruceta (15) sigue pulsada; la A (1, a la derecha) responde
     expect(botonesDeMando(mando([15, 1]), false, false, false, { ignorar: 1 << 15 })).toBe(bit('A'))
     expect(botonesDeMando(mando([15, 1]))).toBe(bit('A') | bit('DERECHA'))
+  })
+})
+
+describe('mando Bluetooth en GameCube', () => {
+  // Cada botón: pulsado y cuánto (los gatillos dan de 0 a 1)
+  const mando = (botones: Record<number, number>) =>
+    ({ buttons: Array.from({ length: 17 }, (_, i) => ({ pressed: (botones[i] ?? 0) > 0, value: botones[i] ?? 0 })), axes: [0, 0, 0, 0] }) as unknown as Gamepad
+
+  it('por su sitio, como en el mando de la consola: A abajo, B a la izquierda, X a la derecha e Y arriba', () => {
+    expect(botonesDeMandoGc(mando({ 0: 1 }))).toBe(bit('A'))
+    expect(botonesDeMandoGc(mando({ 2: 1 }))).toBe(bit('B'))
+    expect(botonesDeMandoGc(mando({ 1: 1 }))).toBe(bit('X'))
+    expect(botonesDeMandoGc(mando({ 3: 1 }))).toBe(bit('Y'))
+  })
+
+  it('por su nombre, como en Xbox: B a la derecha y X a la izquierda', () => {
+    expect(botonesDeMandoGc(mando({ 1: 1 }), { porEtiqueta: true })).toBe(bit('B'))
+    expect(botonesDeMandoGc(mando({ 2: 1 }), { porEtiqueta: true })).toBe(bit('X'))
+  })
+
+  it('L1 y R1 son Z; los gatillos, L y R solo al fondo, y lo apretado va aparte', () => {
+    expect(botonesDeMandoGc(mando({ 4: 1 }))).toBe(bit('Z'))
+    expect(botonesDeMandoGc(mando({ 5: 1 }))).toBe(bit('Z'))
+    expect(botonesDeMandoGc(mando({ 6: 0.5, 7: 0.3 }))).toBe(0)
+    expect(botonesDeMandoGc(mando({ 6: 0.95, 7: 1 }))).toBe(bit('L') | bit('R'))
+    expect(gatillosDeMando(mando({ 6: 0.5, 7: 0.3 }))).toEqual([0.5, 0.3])
+    // Un mando que da el gatillo solo como botón: pulsado es al fondo
+    const digital = { buttons: Array.from({ length: 17 }, (_, i) => ({ pressed: i === 6, value: 0 })), axes: [0, 0, 0, 0] } as unknown as Gamepad
+    expect(botonesDeMandoGc(digital)).toBe(bit('L'))
+    expect(gatillosDeMando(digital)).toEqual([1, 0])
+  })
+
+  it('Start, la cruceta y Select (solo para los atajos); lo ignorado no cuenta', () => {
+    expect(botonesDeMandoGc(mando({ 9: 1, 12: 1, 15: 1 }))).toBe(bit('START') | bit('ARRIBA') | bit('DERECHA'))
+    expect(botonesDeMandoGc(mando({ 8: 1 }))).toBe(bit('SELECT'))
+    expect(botonesDeMandoGc(mando({ 0: 1, 9: 1 }), { ignorar: 1 << 9 })).toBe(bit('A'))
+    expect(gatillosDeMando(mando({ 6: 1, 7: 1 }), { ignorar: 1 << 7 })).toEqual([1, 0])
   })
 })

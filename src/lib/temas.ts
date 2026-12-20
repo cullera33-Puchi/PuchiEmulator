@@ -39,6 +39,8 @@ export type IdTema =
   | 'obsidiana'
   // Mega CD (v0.75.0)
   | 'antracita'
+  // GameCube
+  | 'indigo'
 
 export interface Tema {
   id: IdTema
@@ -376,6 +378,37 @@ export const TEMAS: Tema[] = [
     },
   },
   {
+    // GameCube: índigo de arriba abajo, A grande en verde, B en rojo y el resto del color del cuerpo,
+    // como en el mando de la consola. Diseño propio
+    id: 'indigo',
+    nombre: 'Índigo',
+    consolas: ['gc'],
+    arriba: '#4a3f8c',
+    abajo: '#2a2357',
+    vars: {
+      '--fondo': 'linear-gradient(180deg, #4a3f8c, #2a2357)',
+      '--marco': '#140f2e',
+      '--marco-relleno': '10px',
+      '--marco-radio': '12px',
+      '--ab': '#5b5199',
+      '--boton-a': '#2fa37a',
+      '--boton-b': '#c8343a',
+      '--boton-c': '#e6b41e',
+      '--boton-c-texto': '#3a2c00',
+      '--ab-texto': 'rgb(255 255 255 / 0.92)',
+      '--ab-pulsado': '#7d73bd',
+      '--cruceta': '#5b5199',
+      '--cruceta-pulsado': '#7d73bd',
+      '--pequeno': '#5b5199',
+      '--pequeno-texto': 'rgb(255 255 255 / 0.9)',
+      '--hombro': '#5b5199',
+      '--hombro-texto': 'rgb(255 255 255 / 0.88)',
+      '--herramienta': 'rgb(255 255 255 / 0.1)',
+      '--herramienta-texto': 'rgb(255 255 255 / 0.88)',
+      '--borde': 'rgb(255 255 255 / 0.12)',
+    },
+  },
+  {
     // Nintendo 64 (v0.32.0): gris carbón, A azul, B verde y botones C amarillos
     id: 'carbon',
     nombre: 'Carbón',
@@ -454,7 +487,7 @@ export const TEMAS: Tema[] = [
 ]
 
 /** Tema que se usa con «Según la consola». */
-export const TEMA_DE_CONSOLA: Record<Sistema, IdTema> = { gb: 'clasica', gbc: 'uva', gba: 'advance', nes: 'ochobits', snes: 'super', n64: 'carbon', psx: 'plata', ps2: 'obsidiana', nds: 'oscuro', sms: 'negra', gg: 'negra', md: 'negra', mcd: 'antracita', saturn: 'pizarra', neogeo: 'recreativa' }
+export const TEMA_DE_CONSOLA: Record<Sistema, IdTema> = { gb: 'clasica', gbc: 'uva', gba: 'advance', nes: 'ochobits', snes: 'super', n64: 'carbon', gc: 'indigo', psx: 'plata', ps2: 'obsidiana', nds: 'oscuro', sms: 'negra', gg: 'negra', md: 'negra', mcd: 'antracita', saturn: 'pizarra', neogeo: 'recreativa' }
 
 /** Temas en el orden del selector de una consola: primero los pensados para ella (v0.51.3) */
 export function temasPara(sistema: Sistema): Tema[] {

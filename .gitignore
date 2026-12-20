@@ -87,4 +87,15 @@ juegos_locales/
 !tests/fixtures/prueba-mcd.cue
 !tests/fixtures/prueba-mcd-eur.cue
 !tests/fixtures/prueba-mcd.chd
+# GameCube: discos, tarjetas de memoria y solo los discos de prueba propios (scripts/gc_disco)
+*.gcm
+*.ciso
+*.gcz
+*.rvz
+*.wia
+*.wbfs
+*.gci
+!tests/fixtures/prueba-gc.iso
+!tests/fixtures/prueba-gc-carga.iso
+!tests/fixtures/prueba-gc.ciso
 __pycache__/

@@ -224,6 +224,38 @@ function Nintendo64() {
   )
 }
 
+/**
+ * GameCube: cubo índigo visto desde arriba en perspectiva, con el asa detrás, la tapa redonda del disco
+ * y su mando con la A grande verde, la B roja, X e Y alrededor y la palanca C amarilla. Diseño propio
+ */
+function GameCube() {
+  return (
+    <svg viewBox="0 0 230 160" className="h-full w-auto drop-shadow-md" aria-hidden>
+      {/* Asa detrás del cubo */}
+      <path d="M86 26V14a8 8 0 0 1 8-8h42a8 8 0 0 1 8 8v12h-8v-10h-42v10z" fill="#3a3170" />
+      {/* Cubo: la cara de arriba en perspectiva con la tapa redonda y la de delante más oscura */}
+      <path d="M78 22h74l12 14v4H66v-4z" fill="#5b5199" />
+      <rect x="66" y="38" width="98" height="52" rx="6" fill="#4a3f8c" />
+      <ellipse cx="115" cy="31" rx="24" ry="6" fill="#3a3170" />
+      <ellipse cx="115" cy="31" rx="17" ry="4" fill="#6d63ad" />
+      <rect x="74" y="74" width="20" height="8" rx="3" fill="#2a2357" />
+      <rect x="98" y="74" width="20" height="8" rx="3" fill="#2a2357" />
+      <circle cx="150" cy="50" r="4" fill="#2a2357" />
+      {/* Mando con asas, palanca grande a la izquierda, cruceta pequeña debajo y la palanca C a la derecha */}
+      <path d="M56 104c10-8 108-8 118 0 9 7 14 20 12 32-1 9-9 13-16 8l-14-12H86l-14 12c-7 5-15 1-16-8-2-12 1-25 10-32z" fill="#5b5199" />
+      <circle cx="76" cy="114" r="7" fill="#2a2357" />
+      <circle cx="76" cy="114" r="4.5" fill="#8077c2" />
+      <Cruz x={94} y={130} t={4} color="#2a2357" />
+      <circle cx="152" cy="116" r="6.5" fill="#2fa37a" />
+      <circle cx="142" cy="125" r="3.6" fill="#c8343a" />
+      <path d="M161 106c4 1 6 6 5 11l-3-1c0-3-1-6-3-7z" fill="#d8d6e8" />
+      <path d="M145 106c3-4 9-5 12-3l-1 3c-3-1-6 0-8 2z" fill="#d8d6e8" />
+      <circle cx="140" cy="138" r="5" fill="#2a2357" />
+      <circle cx="140" cy="138" r="3" fill="#e6b41e" />
+    </svg>
+  )
+}
+
 /** NES (v0.23.0): caja gris de sobremesa con la franja oscura y su mando rectangular */
 function NES() {
   return (
@@ -397,6 +429,7 @@ function NintendoDS() {
 
 export function DibujoConsola({ consola }: { consola: Consola }) {
   if (consola === 'n64') return <Nintendo64 />
+  if (consola === 'gc') return <GameCube />
   if (consola === 'psx') return <PlayStation />
   if (consola === 'ps2') return <PlayStation2 />
   if (consola === 'nds') return <NintendoDS />

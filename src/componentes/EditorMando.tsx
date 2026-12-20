@@ -35,7 +35,8 @@ const NOMBRE: Record<Pieza, string> = {
  * y «select» es la L), o el genérico.
  */
 function nombreDe(p: Pieza): string {
-  if (p === 'cruceta' || p === 'l' || p === 'r' || p === 'select' || p === 'start') {
+  // Las palancas también (GameCube: «Palanca» y «Palanca C»)
+  if (p === 'cruceta' || p === 'l' || p === 'r' || p === 'select' || p === 'start' || p === 'palanca' || p === 'palancaIzq') {
     const etiqueta = document.querySelector(`.juego [data-pieza="${p}"]`)?.getAttribute('aria-label')
     if (etiqueta) return etiqueta
   }

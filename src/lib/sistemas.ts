@@ -4,8 +4,8 @@
  */
 import { unzipSync } from 'fflate'
 
-export type Sistema = 'gb' | 'gbc' | 'gba' | 'nes' | 'snes' | 'n64' | 'psx' | 'ps2' | 'nds' | 'sms' | 'gg' | 'md' | 'mcd' | 'neogeo' | 'saturn'
-export type NombreNucleo = 'mgba' | 'snes9x' | 'melonds' | 'fceumm' | 'genesis' | 'n64' | 'psx' | 'fbneo' | 'yabause' | 'play' | 'play2h'
+export type Sistema = 'gb' | 'gbc' | 'gba' | 'nes' | 'snes' | 'n64' | 'gc' | 'psx' | 'ps2' | 'nds' | 'sms' | 'gg' | 'md' | 'mcd' | 'neogeo' | 'saturn'
+export type NombreNucleo = 'mgba' | 'snes9x' | 'melonds' | 'fceumm' | 'genesis' | 'n64' | 'psx' | 'fbneo' | 'yabause' | 'play' | 'play2h' | 'dolphin'
 
 export interface InfoSistema {
   nombre: string
@@ -63,6 +63,13 @@ export interface InfoSistema {
    * disco (Estados Unidos, Europa o Japón) es obligatoria
    */
   mcd?: boolean
+  /**
+   * GameCube, con Dolphin: no es un núcleo de libretro (`NucleoDolphin`). Disco como la PlayStation 2 (ISO,
+   * GCM, CISO, RVZ, WIA o GCZ, leído por su ruta desde los ficheros de la app), mando con la palanca, la
+   * palanca C, A grande, B, X, Y, Z, L y R analógicos, Start y la cruceta, y la imagen dibujada por el
+   * núcleo con WebGL. La partida es la tarjeta de memoria del juego
+   */
+  gc?: boolean
 }
 
 export const SISTEMAS: Record<Sistema, InfoSistema> = {
@@ -73,6 +80,9 @@ export const SISTEMAS: Record<Sistema, InfoSistema> = {
   snes: { nombre: 'Super Nintendo', corto: 'SNES', nucleo: 'snes9x', extension: 'sfc', hombros: true, cuatroBotones: true, rebobinado: true, tactil: false, color: '#6E6E80' },
   // Nintendo 64 (v0.32.0), con Mupen64Plus-Next: sin rebobinado (cada estado pesa 16 MB)
   n64: { nombre: 'Nintendo 64', corto: 'N64', nucleo: 'n64', extension: 'z64', hombros: true, cuatroBotones: false, rebobinado: false, tactil: false, color: '#3A3A42', sinSelect: true, n64: true, relojHilo: true },
+  // GameCube, con Dolphin: sin rebobinado (estados de decenas de megas) y con el reloj del hilo, como la PS2.
+  // X e Y en `cuatroBotones` (el menú del juego puede ser uno de ellos); sin Select
+  gc: { nombre: 'GameCube', corto: 'GC', nucleo: 'dolphin', extension: 'iso', hombros: true, cuatroBotones: true, rebobinado: false, tactil: false, color: '#4A3F8C', gc: true, relojHilo: true, sinSelect: true },
   // PlayStation (v0.37.0), con PCSX ReARMed: sin rebobinado (estados de varios megas), como la N64
   psx: { nombre: 'PlayStation', corto: 'PS1', nucleo: 'psx', extension: 'cue', hombros: true, cuatroBotones: true, rebobinado: false, tactil: false, color: '#8A8A93', psx: true, relojHilo: true, etiquetas: { A: '○', B: '✕', X: '△', Y: '□' } },
   // PlayStation 2 (v0.59.0), con Play!: sin rebobinado (estados de decenas de megas) y con el reloj del hilo
@@ -95,7 +105,7 @@ export const SISTEMAS: Record<Sistema, InfoSistema> = {
  * Color van juntas; por dentro siguen siendo dos sistemas, cada uno con su tema y sus opciones.
  * Game Boy Advance va aparte (decisión del usuario).
  */
-export type Consola = 'gb' | 'gba' | 'nes' | 'snes' | 'n64' | 'psx' | 'ps2' | 'nds' | 'sms' | 'md' | 'mcd' | 'saturn' | 'neogeo'
+export type Consola = 'gb' | 'gba' | 'nes' | 'snes' | 'n64' | 'gc' | 'psx' | 'ps2' | 'nds' | 'sms' | 'md' | 'mcd' | 'saturn' | 'neogeo'
 
 export interface InfoConsola {
   nombre: string
@@ -114,6 +124,8 @@ export const CONSOLAS_APP: Record<Consola, InfoConsola> = {
   nes: { nombre: 'NES', titulo: 'NES', descripcion: 'También Famicom', sistemas: ['nes'], color: '#C8102E', extensiones: '.nes' },
   snes: { nombre: 'Super Nintendo', titulo: 'Super Nintendo', sistemas: ['snes'], color: '#6E6E80', extensiones: '.sfc, .smc' },
   n64: { nombre: 'Nintendo 64', titulo: 'Nintendo 64', descripcion: 'En pruebas', sistemas: ['n64'], color: '#3A3A42', extensiones: '.z64, .n64, .v64' },
+  // GameCube (decisión del usuario: consola normal, no en pruebas): discos de un juego cada uno solo
+  gc: { nombre: 'GameCube', titulo: 'GameCube', sistemas: ['gc'], color: '#4A3F8C', extensiones: '.iso, .gcm, .ciso, .rvz, .wia y .gcz' },
   psx: { nombre: 'PlayStation', titulo: 'PlayStation', descripcion: 'En pruebas', sistemas: ['psx'], color: '#8A8A93', extensiones: '.chd, .cue y .bin' },
   // PlayStation 2 (v0.59.0): discos en ISO o CHD (decisión del usuario), uno por juego, sin BIOS
   ps2: { nombre: 'PlayStation 2', titulo: 'PlayStation 2', descripcion: 'En pruebas', sistemas: ['ps2'], color: '#1F2A44', extensiones: '.iso y .chd' },
@@ -131,7 +143,7 @@ export const CONSOLAS_APP: Record<Consola, InfoConsola> = {
 }
 
 /** Orden en el que se enseñan las consolas */
-export const CONSOLAS: Consola[] = ['gb', 'gba', 'nes', 'snes', 'n64', 'psx', 'ps2', 'nds', 'sms', 'md', 'mcd', 'saturn', 'neogeo']
+export const CONSOLAS: Consola[] = ['gb', 'gba', 'nes', 'snes', 'n64', 'gc', 'psx', 'ps2', 'nds', 'sms', 'md', 'mcd', 'saturn', 'neogeo']
 
 export const consolaDe = (s: Sistema): Consola => (s === 'gbc' ? 'gb' : s === 'gg' ? 'sms' : s)
 

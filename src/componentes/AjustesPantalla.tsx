@@ -3,7 +3,7 @@
  * los cambios son solo para ese juego y solo salen las opciones de su consola; en Ajustes, son los
  * de por defecto para los juegos que no tienen los suyos.
  */
-import { etiquetaFactor, FACTORES_N64, FACTORES_PSX, factorN64, factorPsx, medidaN64, medidaPsx, type FactorN64, type ResolucionPsx } from '../lib/resolucion'
+import { etiquetaFactor, FACTORES_GC, FACTORES_N64, FACTORES_PSX, factorGc, factorN64, factorPsx, medidaGc, medidaN64, medidaPsx, type FactorN64, type ResolucionGc, type ResolucionPsx } from '../lib/resolucion'
 import { cambiarAjustes, useAjustes } from '../lib/ajustes'
 import { CLAVES_PANTALLA, cambiarMandoJuego, controlesDe, tieneControlesPropios, usarControlesGenerales, type ControlesMando } from '../lib/mandoJuego'
 import type { Sistema } from '../lib/sistemas'
@@ -29,6 +29,7 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
   const verN64 = !s || s === 'n64'
   const verPsx = !s || s === 'psx'
   const verPs2 = !s || s === 'ps2'
+  const verGc = !s || s === 'gc'
   // La corrección de color es de mGBA: Game Boy Color y GBA
   const verColores = !s || s === 'gb' || s === 'gbc' || s === 'gba'
   return (
@@ -110,6 +111,29 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
                 alCambiar={(v) => cambiar({ resolucionPsx: v })}
               />
               <span className="text-[13px] text-zinc-500">{medidaPsx(a.resolucionPsx)}</span>
+            </div>
+          </>
+        )}
+        {verGc && (
+          <>
+            <div className="separador" />
+            <div className="fila flex-col items-stretch gap-2 py-3">
+              <span>Resolución de GameCube</span>
+              <Segmentado
+                etiqueta="Resolución de GameCube"
+                valor={factorGc(a.resolucionGc)}
+                opciones={FACTORES_GC.map((f) => [f, etiquetaFactor(f)] as [ResolucionGc, string])}
+                alCambiar={(v) => cambiar({ resolucionGc: v })}
+              />
+              <span className="text-[13px] text-zinc-500">{medidaGc(a.resolucionGc)}</span>
+            </div>
+            <div className="separador" />
+            <div className="fila flex-col items-stretch gap-1 py-3">
+              <div className="flex items-center justify-between">
+                <span>{juego ? 'Traducir el código del juego' : 'GameCube: traducir el código del juego'}</span>
+                <Interruptor etiqueta="Traducir el código del juego" activo={a.traductorGc !== false} alCambiar={(v) => cambiar({ traductorGc: v })} />
+              </div>
+              <span className="text-[13px] text-zinc-500">Mucho más rápido. Quítalo solo si un juego falla con él.</span>
             </div>
           </>
         )}
@@ -290,6 +314,7 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
         {verColores && ' Colores como en la consola: la GBA y la Game Boy Color tenían pantallas apagadas y los juegos se pintaron con colores muy vivos para compensarlo; así se ven como en la consola.'}
         {verN64 && ' Resolución de Nintendo 64: x1 es la de la consola (320 x 240) y x1,5, la de por defecto, que en el iPhone va a 60 imágenes por segundo. Más alta se ve más fina, pero la tarjeta gráfica trabaja más: con x2, casi el doble que con x1,5. Si el juego da tirones, bájala. Dibujo: «Rápido» (en pruebas) va mucho más fluido en algunos juegos, pero otros pierden efectos, se quedan en negro o fallan; si pasa, la app vuelve sola a «Con todos los efectos» en ese juego. Dentro de un juego, se aplica al cerrar el menú: el juego se vuelve a abrir solo y sigue en el mismo punto.'}
         {verPsx && ' Resolución de PlayStation: la consola solo sabe dibujar al doble las escenas en 3D (el 2D, los menús y los vídeos no cambian). x2 se ve más fina, pero en el iPhone pierde imágenes: llevar a la pantalla una imagen tan grande cuesta. De x1,25 a x1,75, la consola dibuja a x2 y la imagen se reduce antes, más ligera que x2 y más fina que x1. Si el juego da tirones, baja un escalón. Dentro de un juego, se aplica al cerrar el menú: el juego se vuelve a abrir solo y sigue en el mismo punto.'}
+        {verGc && ' Resolución de GameCube: x1 es la de la consola (640 x 480). x2 y x3 se ven más finas, pero la tarjeta gráfica trabaja de cuatro a nueve veces más; si el juego da tirones, vuelve a x1. Dentro de un juego, se aplica al cerrar el menú: el juego se vuelve a abrir solo y sigue en el mismo punto.'}
         {verPs2 &&
           ' PlayStation 2 (en pruebas): «Redondear como la consola» hace las cuentas con decimales como la PS2; sin él, algunos juegos atraviesan paredes o suelos. «Redondear también la geometría» lo aplica a las figuras en 3D: prueba para sombras y polígonos que salen estirados, y puede frenar algo. «Dos hilos» hace el dibujo a la vez que el resto de la consola, en otro hilo del iPhone: los juegos más cargados van más fluidos; quítalo si un juego va peor o falla. «Saltar dibujos repetidos» no manda a la tarjeta gráfica lo que ya tiene puesto: va más fluido; quítalo si algo se ve mal. «Copiar lo dibujado» pasa a la memoria de la consola lo que el juego dibuja para usarlo después como imagen (sombras, reflejos, efectos): sin él, salen negros o con rayas; si un juego va lento con él, se apaga solo. Dentro de un juego, se aplica al cerrar el menú: el juego se vuelve a abrir solo y sigue en el mismo punto.'}
         {verDS && ' Pantallas de DS: «Libro» es para los juegos que se juegan con la consola de lado (Hotel Dusk, Last Window, Brain Training): gira el iPhone y elige el lado de la táctil como en el juego. En «Grande y pequeña», arrastra la miniatura para moverla y tócala para cambiar cuál va grande. «Lado a lado» se ve mejor con el iPhone en horizontal.'}

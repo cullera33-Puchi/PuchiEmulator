@@ -985,6 +985,107 @@
   }
 }
 
+/* GameCube: como su mando, la palanca grande arriba a la izquierda con una cruceta pequeña debajo, y los
+   botones arriba a la derecha con la palanca C, pequeña, debajo. A grande en el centro de los botones, B
+   abajo a su izquierda, X a la derecha (alargado) e Y arriba (alargado); A verde, B roja y la palanca C
+   amarilla en el tema Índigo. Start, abajo en el centro. Con una mano o con un mando que tapa, la de
+   siempre; lo movido con el editor manda */
+.botones-accion.gc .control {
+  font-size: calc(17px * var(--escala));
+}
+.botones-accion.gc .a {
+  width: 46%;
+  height: 46%;
+  left: 30%;
+  top: 30%;
+  right: auto;
+  bottom: auto;
+  font-size: calc(26px * var(--escala));
+  background: var(--boton-a, var(--ab, rgb(255 255 255 / 0.1)));
+}
+.botones-accion.gc .b {
+  width: 27%;
+  height: 27%;
+  left: 2%;
+  top: 70%;
+  right: auto;
+  bottom: auto;
+  background: var(--boton-b, var(--ab, rgb(255 255 255 / 0.1)));
+  color: var(--boton-b-texto, var(--ab-texto, rgb(255 255 255 / 0.75)));
+}
+.botones-accion.gc .x {
+  width: 21%;
+  height: 40%;
+  left: 79%;
+  top: 22%;
+}
+.botones-accion.gc .y {
+  width: 40%;
+  height: 21%;
+  left: 30%;
+  top: 4%;
+}
+.botones-accion.gc .control.pulsado {
+  filter: brightness(1.3);
+}
+.juego[data-sistema='gc'] .palanca-derecha .pomo {
+  display: grid;
+  place-items: center;
+  background: var(--boton-c, var(--ab-pulsado, rgb(255 255 255 / 0.34)));
+  color: var(--boton-c-texto, var(--ab-texto, rgb(255 255 255 / 0.75)));
+  font-weight: 700;
+  font-size: calc(13px * min(var(--escala), 1.15));
+}
+.juego[data-sistema='gc']:not(.una-mano):not(.tapado) {
+  --tam-mando: min(calc(140px * var(--escala)), 36cqw);
+  --tam-pequeno-gc: min(calc(92px * var(--escala)), 24cqw);
+  --base-mando: calc(var(--seguro-abajo) + 12px + var(--tam-pequeno-gc));
+}
+.juego[data-sistema='gc']:not(.una-mano):not(.tapado) .palanca-izquierda {
+  --tam-palanca: var(--tam-mando);
+  left: calc(var(--seguro-izq) + 16px);
+  bottom: var(--base-mando);
+}
+.juego[data-sistema='gc']:not(.una-mano):not(.tapado) .cruceta {
+  width: var(--tam-pequeno-gc);
+  height: var(--tam-pequeno-gc);
+  left: calc(var(--seguro-izq) + 16px + (var(--tam-mando) - var(--tam-pequeno-gc)) / 2 + 12px);
+  bottom: calc(var(--seguro-abajo) + 6px);
+}
+.juego[data-sistema='gc']:not(.una-mano):not(.tapado) .palanca-derecha {
+  --tam-palanca: var(--tam-pequeno-gc);
+  right: calc(var(--seguro-der) + 16px + (var(--tam-mando) - var(--tam-pequeno-gc)) / 2 + 12px);
+  bottom: calc(var(--seguro-abajo) + 6px);
+}
+.juego[data-sistema='gc']:not(.una-mano):not(.tapado) .pequeno.start {
+  bottom: calc(var(--seguro-abajo) + 6px + var(--tam-pequeno-gc) / 2 - 15px * var(--escala));
+}
+/* En horizontal, cada lado en su columna: la palanca y los botones encima, la cruceta y la palanca C debajo,
+   y Start sobre el borde de abajo de la imagen */
+@container juego (orientation: landscape) {
+  .juego[data-sistema='gc']:not(.una-mano):not(.tapado) {
+    --tam-mando: min(calc(124px * var(--escala)), 31cqh);
+    --tam-pequeno-gc: min(calc(80px * var(--escala)), 21cqh);
+    --base-mando: calc(var(--seguro-abajo) + 10px + var(--tam-pequeno-gc));
+  }
+  .juego[data-sistema='gc']:not(.una-mano):not(.tapado) .palanca-izquierda {
+    left: calc(var(--seguro-izq) + 12px);
+  }
+  .juego[data-sistema='gc']:not(.una-mano):not(.tapado) .cruceta {
+    left: calc(var(--seguro-izq) + 12px + (var(--tam-mando) - var(--tam-pequeno-gc)) / 2);
+    bottom: calc(var(--seguro-abajo) + 4px);
+  }
+  .juego[data-sistema='gc']:not(.una-mano):not(.tapado) .palanca-derecha {
+    right: calc(var(--seguro-der) + 12px + (var(--tam-mando) - var(--tam-pequeno-gc)) / 2);
+    bottom: calc(var(--seguro-abajo) + 4px);
+  }
+  .juego[data-sistema='gc']:not(.una-mano):not(.tapado) .pequeno.start {
+    left: calc(50% - var(--ancho-pequeno) / 2);
+    right: auto;
+    bottom: calc(var(--seguro-abajo) + 4px);
+  }
+}
+
 /* PlayStation (v0.37.0): dos botones en cada hombro, L2 y L1 a la izquierda y R1 y R2 a la derecha */
 .hombro.doble {
   display: flex;

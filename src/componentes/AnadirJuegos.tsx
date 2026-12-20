@@ -63,14 +63,17 @@ export function useAnadirJuegos(alTerminar: () => void | Promise<void>, desde?: 
     let sbis: File[] = []
     try {
       // Discos de PlayStation (v0.37.0), Saturn (v0.54.0) y Mega CD (v0.75.0): el CUE con sus BIN, el CHD o
-      // un BIN suelto. Se copian al iPhone por trozos, sin leerlos enteros a la memoria. Un CHD va a la
-      // consola desde la que se añade (Saturn o Mega CD) o a PlayStation: comprimido, no se sabe de cuál es
+      // un BIN suelto; y de GameCube, por su cabecera. Se copian al iPhone por trozos, sin leerlos enteros
+      // a la memoria. Un CHD va a la consola desde la que se añade (Saturn o Mega CD) o a PlayStation:
+      // comprimido, no se sabe de cuál es
       const grupos = await agruparDiscos(Array.from(ficheros), desde)
       discos = grupos.discos
       resto = grupos.resto
       sbis = grupos.sbis
       for (const n of grupos.incompletos) fallidos.push(`${n} (falta su .bin: elígelos juntos)`)
       for (const n of grupos.sinHoja) fallidos.push(`${n} (falta su .cue: elígelos juntos)`)
+      // Discos que se reconocen pero no se abren (de Wii, con las extensiones de los de GameCube)
+      for (const r of grupos.rechazados) motivos.push(`«${r.nombre}» no se ha añadido: ${r.motivo}`)
     } catch (e) {
       // Un fichero que no se deja leer (v0.43.2): antes el velo de «Añadiendo…» se quedaba para siempre
       registrar('error', 'No se pudieron leer los ficheros elegidos', (e as Error)?.message)

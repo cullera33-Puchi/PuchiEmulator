@@ -111,7 +111,7 @@ export async function anadirDisco(g: GrupoDisco, alProgreso?: (fraccion: number)
     return { tipo: 'repetido', juego: existente }
   }
   const id = (await idDeAntes(porDisco)) ?? sha1
-  const juego: Juego = { id, nombre: g.nombre, sistema: g.sistema, titulo: '', nombreFichero: g.nombreFichero, tam, anadido: Date.now(), disco, ...(g.region ? { region: g.region } : {}) }
+  const juego: Juego = { id, nombre: g.nombre, sistema: g.sistema, titulo: g.titulo ?? '', nombreFichero: g.nombreFichero, tam, anadido: Date.now(), disco, ...(g.region ? { region: g.region } : {}), ...(g.serie ? { serie: g.serie } : {}) }
   try {
     await guardarJuego(juego)
   } catch (e) {

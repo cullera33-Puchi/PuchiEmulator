@@ -4,7 +4,7 @@
  */
 import { expect, test, type Page } from '@playwright/test'
 import { createHash } from 'node:crypto'
-import { readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { inflateRawSync, zstdDecompressSync } from 'node:zlib'
 import { unzipSync, zipSync } from 'fflate'
@@ -113,7 +113,7 @@ async function pulsar(page: Page, etiqueta: string, ms = 300) {
 test('inicio sin juegos, añadir un juego de GBA y jugar con los botones', async ({ page }) => {
   await page.goto('/')
   await expect(page.getByText(/Añade tus juegos con/)).toBeVisible()
-  await expect(page.getByTestId('consolas').getByRole('button', { name: /sin juegos/ })).toHaveCount(13)
+  await expect(page.getByTestId('consolas').getByRole('button', { name: /sin juegos/ })).toHaveCount(14)
 
   await anadir(page, 'prueba.gba')
   await expect(page.getByRole('button', { name: /prueba.*Game Boy Advance/i })).toBeVisible()
@@ -200,7 +200,7 @@ test('un fichero que no es un juego se rechaza', async ({ page }) => {
   await page.goto('/')
   await selector(page).setInputFiles({ name: 'notas.txt', mimeType: 'text/plain', buffer: Buffer.from('hola') })
   await expect(page.getByText(/no es un juego/)).toBeVisible()
-  await expect(page.getByTestId('consolas').getByRole('button', { name: /sin juegos/ })).toHaveCount(13)
+  await expect(page.getByTestId('consolas').getByRole('button', { name: /sin juegos/ })).toHaveCount(14)
 })
 
 test.describe('en horizontal', () => {
@@ -336,7 +336,7 @@ test('comprobación en el iPhone: marcar, recordar y enviar con el registro (v0.
   // Se recuerda al volver a abrir la app
   await page.reload()
   await page.getByRole('button', { name: 'Ajustes', exact: true }).click()
-  await expect(page.getByRole('button', { name: /^Comprobación en el iPhone/ })).toContainText('2 de 29')
+  await expect(page.getByRole('button', { name: /^Comprobación en el iPhone/ })).toContainText('2 de 30')
   await page.getByRole('button', { name: /^Comprobación en el iPhone/ }).click()
   await expect(page.getByRole('radiogroup', { name: /^Abre un juego donde lo dejaste/ }).getByRole('radio', { name: 'Bien' })).toHaveAttribute('aria-checked', 'true')
   await expect(page.getByRole('textbox', { name: 'Notas de la comprobación' })).toHaveValue('Se para a los 3 segundos')
@@ -928,8 +928,8 @@ test('Game Boy y Game Boy Color comparten consola y biblioteca, GBA va aparte, y
   ])
   await expect(page.getByText('2 juegos añadidos')).toBeVisible()
   const consolas = page.getByTestId('consolas')
-  await expect(consolas.getByRole('button')).toHaveCount(14) // su tarjeta con el botón de opciones y las doce vacías juntas (v0.26.0; la N64, desde la v0.32.0; la PlayStation, desde la v0.37.0; la Neo Geo, desde la v0.53.0; la Saturn, desde la v0.54.0; la PlayStation 2, desde la v0.59.0; el Mega CD, desde la v0.75.0)
-  await expect(page.getByTestId('sin-juegos').getByRole('button')).toHaveCount(12)
+  await expect(consolas.getByRole('button')).toHaveCount(15) // su tarjeta con el botón de opciones y las trece vacías juntas (v0.26.0; la N64, desde la v0.32.0; la PlayStation, desde la v0.37.0; la Neo Geo, desde la v0.53.0; la Saturn, desde la v0.54.0; la PlayStation 2, desde la v0.59.0; el Mega CD, desde la v0.75.0; la GameCube)
+  await expect(page.getByTestId('sin-juegos').getByRole('button')).toHaveCount(13)
   await expect(consolas.getByRole('button', { name: 'Game Boy y Game Boy Color, 2 juegos', exact: true })).toBeVisible()
 
   await entrar(page, 'Game Boy y Game Boy Color')
@@ -4752,4 +4752,91 @@ test('prueba de GameCube: del disco del usuario se extraen main.dol y los .rel e
   await page.locator('#extraer-fichero').setInputFiles({ name: 'prueba.rvz', mimeType: 'application/octet-stream', buffer: Buffer.concat([Buffer.from('RVZ\x01', 'latin1'), Buffer.alloc(0x8000)]) })
   await expect(page.locator('#extraer-estado')).toContainText('Pásalo a ISO')
   await expect(page.getByRole('button', { name: 'Guardar el .zip' })).toBeHidden()
+})
+
+/** Un disco de GameCube (o de Wii) de mentira: la cabecera con el código y el nombre, y nada más */
+function discoDeMentira(consola: 'gc' | 'wii', id: string, nombre: string): Buffer {
+  const d = Buffer.alloc(0x10000)
+  d.write(id, 0, 'latin1')
+  if (consola === 'gc') d.writeUInt32BE(0xc2339f3d, 0x1c)
+  else d.writeUInt32BE(0x5d1c9ea3, 0x18)
+  d.write(nombre, 0x20, 'latin1')
+  return d
+}
+
+test('GameCube: los discos se reconocen por su cabecera, con su tarjeta en el inicio, y los de Wii no se añaden', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_OPFS)
+  await page.goto('/')
+  await selector(page).setInputFiles([
+    { name: 'Prueba GC (USA).iso', mimeType: 'application/octet-stream', buffer: discoDeMentira('gc', 'GPRE01', 'PRUEBA GC') },
+    { name: 'Prueba Wii.iso', mimeType: 'application/octet-stream', buffer: discoDeMentira('wii', 'RPRE01', 'PRUEBA WII') },
+  ])
+  await expect(page.getByText(/Juego añadido a GameCube, «Prueba Wii\.iso» no se ha añadido: es un disco de Wii/)).toBeVisible({ timeout: 20_000 })
+  await expect(page.getByTestId('consolas').getByRole('button', { name: 'GameCube, 1 juego', exact: true })).toBeVisible()
+  await entrar(page, 'GameCube')
+  await expect(page.getByRole('heading', { name: 'GameCube' })).toBeVisible()
+  await expect(page.getByRole('button', { name: /^Prueba GC \(USA\), GameCube/ })).toBeVisible()
+})
+
+test('GameCube con Dolphin: abre el disco de prueba, mando de GameCube, estados y el código del juego en un .zip', async ({ page, browserName }, info) => {
+  const nucleo = fileURLToPath(new URL('../../public/nucleos/dolphin.wasm', import.meta.url))
+  const disco = rom('prueba-gc.iso')
+  test.skip(!existsSync(nucleo) || !existsSync(disco), 'Sin el núcleo de Dolphin o el disco de prueba de GameCube')
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(180_000)
+  await page.goto('/')
+  await selector(page).setInputFiles(disco)
+  await expect(page.getByText('Juego añadido a GameCube')).toBeVisible({ timeout: 20_000 })
+  await entrar(page, 'GameCube')
+  await page.getByRole('button', { name: /^prueba-gc, GameCube/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 90_000 })
+  await expect(page.getByTestId('juego')).toHaveAttribute('data-tema', 'indigo')
+  const abierto = await page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Juego abierto').pop())
+  expect(abierto?.x).toContain('"ritmo":"propio"')
+  expect(abierto?.x).toContain('"resolucion":"x1"')
+  // El mando de GameCube: palanca, palanca C, cruceta pequeña, A, B, X, Y, Z, L, R y Start, sin Select
+  const mando = page.getByTestId('mando')
+  for (const n of ['A', 'B', 'X', 'Y', 'Z', 'L', 'R', 'Start']) await expect(mando.getByRole('button', { name: n, exact: true })).toBeVisible()
+  await expect(mando.getByRole('button', { name: 'Select', exact: true })).toHaveCount(0)
+  await expect(mando.getByTestId('palanca-izquierda')).toBeVisible()
+  await expect(mando.getByTestId('palanca-derecha')).toBeVisible()
+  await expect(mando.getByLabel('Cruceta')).toBeVisible()
+
+  // La imagen del disco de prueba (scripts/gc_disco/README.md): cuadros de color y la textura
+  const punto = (x: number, y: number) =>
+    page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement, [x, y]) => [...((t) => { t.width = c.width; t.height = c.height; const g = t.getContext('2d')!; g.drawImage(c, 0, 0); return g })(document.createElement('canvas')).getImageData(Math.floor(c.width * x), Math.floor(c.height * y), 1, 1).data.slice(0, 3)], [x / 640, y / 480])
+  const cerca = (a: number[], b: number[]) => a.every((v, i) => Math.abs(v - b[i]) <= 30)
+  await expect.poll(async () => cerca(await punto(80, 80), [220, 41, 40]), { timeout: 60_000 }).toBe(true)
+  expect(cerca(await punto(180, 80), [40, 200, 41])).toBe(true)
+  expect(cerca(await punto(480, 80), [0, 254, 255])).toBe(true)
+  // A pulsada: su indicador se enciende
+  expect(cerca(await punto(60, 240), [64, 64, 64])).toBe(true)
+  await pulsar(page, 'A', 100)
+  await expect.poll(async () => cerca(await punto(60, 240), [240, 240, 240]), { timeout: 30_000 }).toBe(true)
+  await page.mouse.up()
+  // El código del juego, traducido a WebAssembly: lo dice la primera medida de «Rendimiento»
+  await expect
+    .poll(async () => page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Rendimiento').map((e) => e.x ?? '').join('\n')), { timeout: 60_000 })
+    .toContain('"trActivo":1')
+
+  // Estados: Dolphin los guarda entre campos
+  await page.getByRole('button', { name: 'Guardar rápido' }).click()
+  await expect(page.getByText('Guardado rápido', { exact: true })).toBeVisible({ timeout: 30_000 })
+  await page.getByRole('button', { name: 'Cargar rápido' }).click()
+  await expect(page.getByText('Guardado rápido cargado')).toBeVisible({ timeout: 30_000 })
+
+  // El código del juego, en un .zip con el main.dol y la lista de ficheros
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: 'Enviar el código del juego' }).click()
+  const descarga = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Guardar', exact: true }).click()
+  const d = await descarga
+  expect(d.suggestedFilename()).toMatch(/^codigo-gc-.*\.zip$/)
+  const ruta = info.outputPath('codigo.zip')
+  await d.saveAs(ruta)
+  const dentro = unzipSync(new Uint8Array(readFileSync(ruta)))
+  expect(Object.keys(dentro)).toContain('main.dol')
+  expect(Object.keys(dentro)).toContain('ficheros.txt')
+  const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
+  expect(registro).not.toContain('El emulador ha fallado')
 })

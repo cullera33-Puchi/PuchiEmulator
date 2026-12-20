@@ -1,0 +1,10 @@
+gc_fotograma
+gc_descargar
+*EntradaConsola*
+*Ceder*
+BootManager::BootCore*
+Core::Init*
+Core::EmuThread*
+Core::CpuThread*
+CPU::CPUManager::Run()
+dynCall_vi

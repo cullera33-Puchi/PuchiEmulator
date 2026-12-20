@@ -18,7 +18,7 @@ import { envios } from '../lib/trucos'
 import { registrar } from '../lib/registro'
 import { admiteSeis, SISTEMAS } from '../lib/sistemas'
 import { altavoz } from './audio'
-import { AtajosMando, bit, botonesDeMando, MANDO, palancaDeMando, pulsadosMando, type AtajoMando, type LecturaMando } from './botones'
+import { AtajosMando, bit, botonesDeMando, botonesDeMandoGc, gatillosDeMando, MANDO, palancaDeMando, pulsadosMando, type AtajoMando, type LecturaMando } from './botones'
 import type { EntradaRitmo, EventoRitmo } from './ritmoPropio'
 import { Historial } from './historial'
 import { contarRefrescos, limitarRecuperacion, planRitmo, Refresco } from './ritmo'
@@ -92,7 +92,7 @@ export interface TiempoSesion {
 export type EventoMando = { tipo: 'atajo'; atajo: AtajoMando } | { tipo: 'l3'; pulsado: boolean } | { tipo: 'r3' } | { tipo: 'uso' }
 
 /** Consolas de Nintendo: en ellas se puede leer el mando por el nombre de los botones (v0.50.0) */
-const DE_NINTENDO = new Set(['gb', 'gbc', 'gba', 'nes', 'snes', 'nds'])
+const DE_NINTENDO = new Set(['gb', 'gbc', 'gba', 'nes', 'snes', 'nds', 'gc'])
 
 /**
  * Marca de «cargando el punto donde se dejó». Se pone antes de cargarlo y se quita a los 3 s de juego
@@ -215,6 +215,8 @@ export class Sesion {
   /** Mega Drive con el mando de seis botones (v0.52.2) */
   private seisBotones = false
   private readonly n64: boolean
+  /** GameCube: dos palancas (la principal y la C) y gatillos analógicos con un mando físico */
+  private readonly gc: boolean
   /**
    * Ritmo propio (v0.33.0 en Nintendo 64; desde la v0.41.0, todas las consolas con el motor en el hilo
    * y sin rebobinar): el hilo hace los fotogramas y manda las imágenes; aquí solo se le pasan los
@@ -314,8 +316,10 @@ export class Sesion {
   private constructor(o: OpcionesSesion) {
     this.o = o
     this.n64 = !!SISTEMAS[o.juego.sistema].n64
-    // PlayStation 2 (v0.59.0): DualShock 2, con las dos palancas siempre
-    this.palancasPsx = (!!SISTEMAS[o.juego.sistema].psx && o.mando === MANDO_DUALSHOCK) || !!SISTEMAS[o.juego.sistema].ps2
+    this.gc = !!SISTEMAS[o.juego.sistema].gc
+    // PlayStation 2 (v0.59.0): DualShock 2, con las dos palancas siempre. GameCube, también las dos: la
+    // principal y la C
+    this.palancasPsx = (!!SISTEMAS[o.juego.sistema].psx && o.mando === MANDO_DUALSHOCK) || !!SISTEMAS[o.juego.sistema].ps2 || this.gc
     this.seisBotones = admiteSeis(o.juego.sistema) && o.mando === MANDO_SEIS
     this.pantallas = o.pantallas ?? 'apiladas'
     this.principal = o.principal ?? 'abajo'
@@ -509,6 +513,7 @@ export class Sesion {
       extra: this.extra,
       palanca: this.n64 || this.palancasPsx ? this.palanca(0) : undefined,
       palancaDer: this.palancasPsx ? this.palanca(1) : undefined,
+      gatillos: this.gc ? this.gatillos() : undefined,
     }
   }
 
@@ -516,7 +521,7 @@ export class Sesion {
   private enviarEntrada(): void {
     if (!this.propio || !this.corriendo) return
     const e = this.entrada()
-    const clave = `${e.mascara}|${e.turbo}|${e.correr}|${e.extra}|${e.palanca?.[0] ?? 0}|${e.palanca?.[1] ?? 0}|${e.palancaDer?.[0] ?? 0}|${e.palancaDer?.[1] ?? 0}`
+    const clave = `${e.mascara}|${e.turbo}|${e.correr}|${e.extra}|${e.palanca?.[0] ?? 0}|${e.palanca?.[1] ?? 0}|${e.palancaDer?.[0] ?? 0}|${e.palancaDer?.[1] ?? 0}|${e.gatillos?.[0] ?? 0}|${e.gatillos?.[1] ?? 0}`
     if (clave === this.entradaEnviada) return
     this.entradaEnviada = clave
     this.medida.entradas++
@@ -818,7 +823,7 @@ export class Sesion {
   /** Pide `n` fotogramas al motor y, al volver, enseña la imagen, suena y guarda lo de rebobinar. */
   private enviar(n: number, mascara: number, frecuenciaSonido: number): void {
     this.enVuelo = true
-    this.motor.fotogramas({ n, mascara, turbo: this.turbo, correr: this.correr, extra: this.extra, sinSonido: this.velocidad > 1, palanca: this.n64 || this.palancasPsx ? this.palanca(0) : undefined, palancaDer: this.palancasPsx ? this.palanca(1) : undefined }).then(
+    this.motor.fotogramas({ n, mascara, turbo: this.turbo, correr: this.correr, extra: this.extra, sinSonido: this.velocidad > 1, palanca: this.n64 || this.palancasPsx ? this.palanca(0) : undefined, palancaDer: this.palancasPsx ? this.palanca(1) : undefined, gatillos: this.gc ? this.gatillos() : undefined }).then(
       (r) => {
         this.enVuelo = false
         if (this.cerrada || this.roto) {
@@ -1055,6 +1060,27 @@ export class Sesion {
     return [0, 0]
   }
 
+  /**
+   * GameCube: lo apretados que están los gatillos de los mandos físicos (de 0 a 1, el que más), en pasos de
+   * 1/32 para no mandar al hilo cada temblor del gatillo. Los de la pantalla son botones (L y R enteros).
+   */
+  private gatillos(): [number, number] {
+    let l = 0
+    let r = 0
+    try {
+      const tabla = leerAjustes().mandoFisico?.tabla
+      for (const mando of navigator.getGamepads?.() ?? []) {
+        if (!mando) continue
+        const [a, b] = gatillosDeMando(mando, { tabla, ignorar: this.bloqueados })
+        l = Math.max(l, a)
+        r = Math.max(r, b)
+      }
+    } catch {
+      // sin mandos
+    }
+    return [Math.round(l * 32) / 32, Math.round(r * 32) / 32]
+  }
+
   /** Palanca de la pantalla, de -1 a 1 en cada eje (la derecha, solo PlayStation con palancas). */
   ponerPalanca(x: number, y: number, lado: 0 | 1 = 0): void {
     this.palancaTactil[lado] = [x, y]
@@ -1100,7 +1126,8 @@ export class Sesion {
     // L1, L2, R1 y R2 por separado en PlayStation y Saturn (v0.54.0: Z y C en L1 y R1, L y R en los gatillos)
     const info = SISTEMAS[this.o.juego.sistema]
     const cuatroHombros = !!info.psx || !!info.saturn || !!info.ps2
-    for (const mando of mandos) m |= botonesDeMando(mando, this.n64, cuatroHombros, this.palancasPsx, { ...lectura, ignorar: this.bloqueados })
+    for (const mando of mandos)
+      m |= this.gc ? botonesDeMandoGc(mando, { ...lectura, ignorar: this.bloqueados }) : botonesDeMando(mando, this.n64, cuatroHombros, this.palancasPsx, { ...lectura, ignorar: this.bloqueados })
     const libres = pulsados & ~this.bloqueados
     const antes = this.mandoAntes
     if (libres !== antes) {

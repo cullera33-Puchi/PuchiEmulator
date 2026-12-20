@@ -9,6 +9,8 @@ describe('partida como fichero', () => {
     expect(extensionPartida('snes')).toBe('srm')
     expect(extensionPartida('psx')).toBe('srm')
     expect(extensionPartida('n64')).toBe('srm')
+    // GameCube: la tarjeta de memoria de Dolphin
+    expect(extensionPartida('gc')).toBe('raw')
   })
 
   it('nombre del fichero sin caracteres prohibidos', () => {
