@@ -396,6 +396,10 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alJugar,
             <p className="px-3 pt-2 pb-1 text-[13px] text-zinc-500">Sin juegos</p>
             {orden.sinJuegos.map((s) => (
               <button key={s} className="flex items-center gap-1 px-3 py-1.5 text-left text-[15px] leading-tight active:opacity-50" aria-label={`${CONSOLAS_APP[s].nombre}, sin juegos`} onClick={() => alAbrirConsola(s)}>
+                {/* Icono pequeño de la consola (v0.81.3) */}
+                <span className="mr-2 flex h-7 w-10 shrink-0 items-center justify-center [&_svg]:max-w-full" aria-hidden>
+                  <DibujoConsola consola={s} />
+                </span>
                 <span className="min-w-0 flex-1">{CONSOLAS_APP[s].titulo}</span>
                 <ChevronRight size={16} className="shrink-0 text-zinc-400" />
               </button>

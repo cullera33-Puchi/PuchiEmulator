@@ -1,5 +1,15 @@
 # Cambios
 
+## 0.81.3 (20/12/2026)
+
+Petición del usuario: poner en la app los iconos de consolas que ha pasado (tema Systematic de RetroArch, de baxysquare y colaboradores, CC BY 4.0).
+
+- Inicio: las tarjetas de las consolas llevan esos iconos en lugar de los dibujos propios (`ICONOS_CONSOLA` en `src/componentes/Consolas.tsx`, imágenes en `public/consolas`, guardadas en el iPhone para usar sin conexión). Las que juntan dos consolas llevan las dos: Game Boy con la Color delante y Master System con la Game Gear. Las consolas sin juegos llevan el icono pequeño delante del nombre. Una foto propia de la consola sigue mandando.
+- Los iconos traen el borde en blanco al 50 %, pensado para fondo oscuro: en el tema claro casi no se veía y se ha pasado al gris que da sobre negro, opaco. Recortados sin margen y a 256 colores: 38 KB los catorce.
+- Mega CD y Neo Geo no tienen icono en el tema y siguen con su dibujo propio, con el mismo borde gris y sin sombra.
+- Atribución, como pide la licencia: en Ajustes, Acerca de («Iconos de las consolas») y en `public/consolas/ATRIBUCION.txt`. La regla 6 de `CLAUDE.md` recoge la excepción.
+- Pruebas de navegador: los iconos se cargan, dos en Game Boy y Color, el dibujo propio en Mega CD, la foto propia en lugar del icono y la atribución en Acerca de.
+
 ## 0.81.2 (20/12/2026)
 
 Registro del usuario con la v0.81.1: al abrir F-Zero GX «sale el logo y se cuelga», y la app vuelve a arrancar un segundo después de «Juego abierto». Es iOS cerrando la página: Dolphin ocupaba 934 MB de memoria nada más arrancar.

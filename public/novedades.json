@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.81.3",
+    "fecha": "20/12/2026",
+    "cambios": [
+      "Inicio: las consolas llevan los iconos que elegiste, también en la lista de las que no tienen juegos.",
+      "Mega CD y Neo Geo no vienen en ese paquete y siguen con su dibujo, ahora con el mismo borde.",
+      "La autoría de los iconos está en Ajustes, Acerca de."
+    ]
+  },
+  {
     "version": "0.81.2",
     "fecha": "20/12/2026",
     "cambios": [

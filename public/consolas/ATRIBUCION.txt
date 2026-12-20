@@ -1,0 +1,10 @@
+Iconos de las consolas de la pantalla de inicio de PuchiEmulator.
+
+Tema Systematic de RetroArch (libretro), de baxysquare y colaboradores.
+Origen: https://github.com/libretro/retroarch-assets (carpeta xmb/systematic)
+Fuentes vectoriales: https://github.com/baxysquare/baxy-retroarch-themes
+Licencia: Creative Commons Atribución 4.0 Internacional (CC BY 4.0)
+https://creativecommons.org/licenses/by/4.0/
+
+Cambios: recortados sin margen transparente, borde blanco semitransparente pasado a gris opaco
+(para el tema claro) y reducidos a 256 colores. Las consolas y sus diseños pertenecen a sus fabricantes.

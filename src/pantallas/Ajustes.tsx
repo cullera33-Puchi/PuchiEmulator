@@ -965,6 +965,14 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
                 <span className="text-zinc-500">libretro-thumbnails</span>
               </a>
               <div className="separador" />
+              <a className="fila justify-between gap-3" href="https://github.com/libretro/retroarch-assets" target="_blank" rel="noreferrer">
+                <span className="min-w-0">
+                  <span className="block">Iconos de las consolas</span>
+                  <span className="block text-[13px] text-zinc-500">Tema Systematic, de baxysquare y colaboradores</span>
+                </span>
+                <span className="shrink-0 text-zinc-500">CC BY 4.0</span>
+              </a>
+              <div className="separador" />
               <a className="fila justify-between" href="https://github.com/libretro/libretro-database" target="_blank" rel="noreferrer">
                 <span>Trucos</span>
                 <span className="text-zinc-500">libretro-database, CC BY-SA 4.0</span>
