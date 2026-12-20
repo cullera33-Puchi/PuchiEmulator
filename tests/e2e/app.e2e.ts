@@ -1239,10 +1239,12 @@ test('enviar los estados de este juego desde su menú: un .zip con la copia de e
   await d.saveAs(ruta)
   const dentro = unzipSync(new Uint8Array(readFileSync(ruta)))
   const nombres = Object.keys(dentro)
-  expect(nombres).toHaveLength(1)
-  expect(nombres[0]).toMatch(/\.puchicopia$/)
+  // Desde la v0.81.9, una copia por estado (y otra con la partida del juego, si la hay)
+  for (const n of nombres) expect(n).toMatch(/^PuchiEmulator-(partida|estado-\w+)-[\d-]+\.puchicopia$/)
+  const delEstado = nombres.filter((n) => n.startsWith('PuchiEmulator-estado-'))
+  expect(delEstado).toEqual([expect.stringMatching(/^PuchiEmulator-estado-rapida-/)])
   const copia = info.outputPath('estados.puchicopia')
-  writeFileSync(copia, dentro[nombres[0]])
+  writeFileSync(copia, dentro[delEstado[0]])
 
   // Se recupera como cualquier copia: solo el estado de este juego
   await page.getByRole('button', { name: 'Salir a la biblioteca' }).click()
@@ -4893,6 +4895,27 @@ test('GameCube con Dolphin: abre el disco de prueba, mando de GameCube, estados 
   const dentro = unzipSync(new Uint8Array(readFileSync(ruta)))
   expect(Object.keys(dentro)).toContain('main.dol')
   expect(Object.keys(dentro)).toContain('ficheros.txt')
+
+  // Capturar fotograma (v0.81.9): la grabación de Dolphin de dos imágenes (.dff), para reproducirla fuera.
+  // El menú sigue abierto; capturar lo cierra y el juego sigue
+  const descargaDff = page.waitForEvent('download', { timeout: 60_000 })
+  await page.getByRole('button', { name: 'Capturar fotograma' }).click()
+  await page.getByRole('button', { name: 'Guardar', exact: true }).click({ timeout: 30_000 })
+  const dff = await descargaDff
+  expect(dff.suggestedFilename()).toMatch(/^PuchiEmulator-fotograma-[\d-]+\.zip$/)
+  const rutaDff = info.outputPath('fotograma.zip')
+  await dff.saveAs(rutaDff)
+  const dentroDff = unzipSync(new Uint8Array(readFileSync(rutaDff)))
+  expect(Object.keys(dentroDff)).toEqual([expect.stringMatching(/^captura-.+\.dff$/)])
+  const grabacion = Object.values(dentroDff)[0]
+  // La cabecera de los ficheros de Dolphin (FifoDataFile) y algo dentro
+  expect(new DataView(grabacion.buffer, grabacion.byteOffset).getUint32(0, true)).toBe(0x0d01f1f0)
+  expect(grabacion.length).toBeGreaterThan(10_000)
+  // Después de capturar, el juego sigue: A vuelve a encender su indicador
+  await pulsar(page, 'A', 100)
+  await expect.poll(async () => cerca(await punto(60, 240), [240, 240, 240]), { timeout: 30_000 }).toBe(true)
+  await page.mouse.up()
   const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
+  expect(registro).toContain('Fotograma capturado')
   expect(registro).not.toContain('El emulador ha fallado')
 })

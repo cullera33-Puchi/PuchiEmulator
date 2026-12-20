@@ -35,6 +35,7 @@ import {
   RANURAS,
   type Ranura,
 } from './almacen'
+import { zipSync, type Zippable } from 'fflate'
 import type { SesionJuego } from './estadisticas'
 import { cambiarAjustes } from './ajustes'
 import { registrar } from './registro'
@@ -202,10 +203,21 @@ export interface CopiaPreparada {
 }
 
 /**
+ * Lo que lleva una copia de un solo juego (v0.79.0). Por partes (v0.81.9): solo esas ranuras y, con
+ * `sinPartida`, sin la partida del juego.
+ */
+export interface SoloJuego {
+  id: string
+  ranuras?: readonly Ranura[]
+  sinPartida?: boolean
+}
+
+/**
  * Prepara la copia (formato 5) leyendo los estados de uno en uno. Devuelve null si no hay nada que
  * copiar.
  */
-export async function prepararCopia(conEstados: boolean, version: string, alAvanzar?: Avance, soloJuego?: string): Promise<CopiaPreparada | null> {
+export async function prepararCopia(conEstados: boolean, version: string, alAvanzar?: Avance, solo?: string | SoloJuego): Promise<CopiaPreparada | null> {
+  const soloJuego = typeof solo === 'string' ? { id: solo } : solo
   const t0 = performance.now()
   let [juegos, partidas, claves, sesiones, notas] = await Promise.all([
     listarJuegos(),
@@ -216,11 +228,12 @@ export async function prepararCopia(conEstados: boolean, version: string, alAvan
   ])
   // Un solo juego (v0.79.0, «Enviar los estados de este juego» en su menú)
   if (soloJuego) {
-    juegos = juegos.filter((j) => j.id === soloJuego)
-    partidas = partidas.filter((p) => p.id === soloJuego)
-    claves = claves.filter((c) => c.id === soloJuego)
-    sesiones = sesiones.filter((x) => x.juegoId === soloJuego)
-    notas = notas.filter((n) => n.id === soloJuego)
+    const { id, ranuras, sinPartida } = soloJuego
+    juegos = juegos.filter((j) => j.id === id)
+    partidas = sinPartida ? [] : partidas.filter((p) => p.id === id)
+    claves = claves.filter((c) => c.id === id && (!ranuras || ranuras.includes(c.ranura)))
+    sesiones = sesiones.filter((x) => x.juegoId === id)
+    notas = notas.filter((n) => n.id === id)
   }
   if (!partidas.length && !claves.length) return null
   const porId = new Map(juegos.map((j) => [j.id, j]))
@@ -596,6 +609,121 @@ export interface CopiaExportada {
   estados: number
   /** La copia preparada, para guardarla con otro toque si el iPhone no dejó abrir la hoja ('sin-permiso') */
   copia?: CopiaPreparada
+}
+
+/**
+ * Tope de cada fichero de «Enviar los estados de este juego» (v0.81.9): el chat no acepta ficheros de
+ * más de 30 MB y un estado de GameCube ocupa de 8 a 12 MB comprimido.
+ */
+export const BYTES_PARTE = 24_000_000
+
+/**
+ * Reparte ficheros por su tamaño en grupos que no pasen de `limite` (v0.81.9). Cada uno va al primer
+ * grupo en el que cabe, sin cambiar el orden dentro de cada grupo; uno que ya pasa del límite va solo.
+ */
+export function repartirEnPartes(tamanos: readonly number[], limite: number): number[][] {
+  const grupos: { indices: number[]; total: number }[] = []
+  tamanos.forEach((t, i) => {
+    const g = grupos.find((x) => x.total + t <= limite)
+    if (g) {
+      g.indices.push(i)
+      g.total += t
+    } else grupos.push({ indices: [i], total: t })
+  })
+  return grupos.map((g) => g.indices)
+}
+
+/** Los estados de un juego en uno o varios .zip, listos para el chat */
+export interface EstadosPorPartes {
+  ficheros: File[]
+  partidas: number
+  estados: number
+  bytes: number
+}
+
+/**
+ * «Enviar los estados de este juego» (v0.79.0; por partes desde la v0.81.9). Una copia de partidas por
+ * estado y otra con la partida del juego (cada una se recupera sola en Ajustes, Copia de partidas, y no
+ * borra nada), repartidas en .zip sin comprimir de `limite` bytes como mucho. Con una sola parte, el
+ * nombre de siempre; con varias, «parte N de M».
+ */
+export async function prepararEstadosPorPartes(id: string, version: string, fecha = new Date(), limite = BYTES_PARTE): Promise<EstadosPorPartes | null> {
+  const ranuras = (await listarClavesEstados()).filter((c) => c.id === id).map((c) => c.ranura)
+  const sello = sellarFecha(fecha)
+  const copias: { nombre: string; fichero: File }[] = []
+  let partidas = 0
+  let estados = 0
+  // Primero la partida del juego, sus notas y sesiones; después cada estado en su copia
+  const base = await prepararCopia(true, version, undefined, { id, ranuras: [] })
+  if (base) {
+    copias.push({ nombre: `PuchiEmulator-partida-${sello}.puchicopia`, fichero: base.fichero })
+    partidas += base.partidas
+  }
+  for (const r of ranuras) {
+    const c = await prepararCopia(true, version, undefined, { id, ranuras: [r], sinPartida: true })
+    if (!c) continue
+    copias.push({ nombre: `PuchiEmulator-estado-${r}-${sello}.puchicopia`, fichero: c.fichero })
+    estados += c.estados
+  }
+  if (!copias.length || (!partidas && !estados)) return null
+  const grupos = repartirEnPartes(
+    copias.map((c) => c.fichero.size),
+    limite,
+  )
+  const ficheros: File[] = []
+  let bytes = 0
+  for (const [n, g] of grupos.entries()) {
+    const contenido: Zippable = {}
+    for (const i of g) contenido[copias[i].nombre] = [new Uint8Array(await copias[i].fichero.arrayBuffer()), { level: 0 }]
+    const zip = zipSync(contenido)
+    bytes += zip.length
+    const parte = grupos.length > 1 ? `-parte-${n + 1}-de-${grupos.length}` : ''
+    ficheros.push(new File([zip as Uint8Array<ArrayBuffer>], `PuchiEmulator-estados-${sello}${parte}.zip`, { type: 'application/zip' }))
+  }
+  return { ficheros, partidas, estados, bytes }
+}
+
+/**
+ * Un .zip ya hecho, en trozos para el chat si pasa de `limite` (v0.81.9, «Capturar fotograma»): cada trozo
+ * va dentro de su propio .zip sin comprimir («parte N de M», con `<nombre>.zip.001`, `.002`…), que se
+ * vuelven a juntar uno detrás de otro. Si cabe, el .zip tal cual.
+ */
+export function partirZip(datos: Uint8Array, nombre: string, limite = BYTES_PARTE): File[] {
+  if (datos.length <= limite) return [new File([datos as Uint8Array<ArrayBuffer>], `${nombre}.zip`, { type: 'application/zip' })]
+  const trozo = limite - 4096
+  const total = Math.ceil(datos.length / trozo)
+  const ficheros: File[] = []
+  for (let i = 0; i < total; i++) {
+    const zip = zipSync({ [`${nombre}.zip.${String(i + 1).padStart(3, '0')}`]: [datos.subarray(i * trozo, (i + 1) * trozo), { level: 0 }] })
+    ficheros.push(new File([zip as Uint8Array<ArrayBuffer>], `${nombre}-parte-${i + 1}-de-${total}.zip`, { type: 'application/zip' }))
+  }
+  return ficheros
+}
+
+/** Año, mes, día, hora, minutos y segundos, para el nombre de un fichero */
+export function sellarFecha(d = new Date()): string {
+  const n = (x: number) => String(x).padStart(2, '0')
+  return `${d.getFullYear()}-${n(d.getMonth() + 1)}-${n(d.getDate())}-${n(d.getHours())}${n(d.getMinutes())}${n(d.getSeconds())}`
+}
+
+/**
+ * Varios ficheros a la vez por la hoja de compartir (v0.81.9) o, si el iPhone no deja, descargados uno a
+ * uno. Como `compartirFichero`, con `sinPermiso` devuelve 'sin-permiso' para pedir otro toque.
+ */
+export async function compartirFicheros(ficheros: File[], opciones: { sinPermiso?: boolean } = {}): Promise<'compartido' | 'descargado' | 'cancelado' | 'sin-permiso'> {
+  if (ficheros.length === 1) return compartirFichero(ficheros[0], ficheros[0].name, ficheros[0].type, opciones)
+  if (navigator.canShare?.({ files: ficheros })) {
+    try {
+      await navigator.share({ files: ficheros })
+      return 'compartido'
+    } catch (e) {
+      const n = (e as DOMException)?.name
+      if (n === 'AbortError') return 'cancelado'
+      if (n === 'NotAllowedError' && opciones.sinPermiso) return 'sin-permiso'
+    }
+  }
+  for (const f of ficheros) await compartirFichero(f, f.name, f.type)
+  return 'descargado'
 }
 
 /** Prepara la copia y la guarda en Archivos. Devuelve qué ha pasado y cuántas partidas y estados lleva. */

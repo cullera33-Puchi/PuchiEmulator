@@ -51,6 +51,9 @@
 #include "Core/PowerPC/PowerPC.h"
 #include "Core/Puchi.h"
 #include "Core/State.h"
+#include "Core/FifoPlayer/FifoDataFile.h"
+#include "Core/FifoPlayer/FifoPlayer.h"
+#include "Core/FifoPlayer/FifoRecorder.h"
 #include "Core/System.h"
 #include "Core/HW/Memmap.h"
 #include "Core/PowerPC/MMU.h"
@@ -59,6 +62,7 @@
 #include "DiscIO/Volume.h"
 #include "InputCommon/ControllerInterface/ControllerInterface.h"
 #include "UICommon/UICommon.h"
+#include "VideoCommon/OpcodeDecoding.h"
 #include "VideoCommon/VideoConfig.h"
 
 // ---- Funciones de la interfaz que Dolphin espera (vacías) ----
@@ -346,6 +350,13 @@ EMSCRIPTEN_KEEPALIVE int gc_arrancar(const char* ruta)
   s_ruta = ruta ? ruta : "";
   // Para pruebas: un ejecutable suelto (.dol) arranca sin disco
   Puchi::g_dol.clear();
+  // Para pruebas (v0.81.9): una grabación de «Capturar fotograma» (.dff) la reproduce el FifoPlayer de
+  // Dolphin, un fotograma grabado por cada gc_fotograma
+  if (s_ruta.size() > 4 && s_ruta.compare(s_ruta.size() - 4, 4, ".dff") == 0)
+  {
+    s_id = "DFF";
+    return 0;
+  }
   if (s_ruta.size() > 4 && s_ruta.compare(s_ruta.size() - 4, 4, ".dol") == 0)
   {
     s_id = "DOL";
@@ -422,6 +433,78 @@ EMSCRIPTEN_KEEPALIVE int gc_fotograma()
   if (Puchi::g_tr_activo && static_cast<u64>(s_campos) % 60 == 0)
     Puchi::TraducidoComprobar(Core::System::GetInstance());
   return 0;
+}
+
+// Capturar fotograma (v0.81.9): el grabador de Dolphin (FifoRecorder) guarda lo que la consola manda a la
+// tarjeta gráfica durante `imagenes` imágenes, con los registros y la memoria que usa (texturas, vértices y
+// listas). Se reproduce fuera con el FifoPlayer de Dolphin. 0 si empieza
+static int s_captura = 0;  // 0 nada, 1 grabando, 2 escrita en RUTA_CAPTURA, 3 fallo
+static bool s_captura_grabada = false;
+static const char* const RUTA_CAPTURA = "/captura.dff";
+EMSCRIPTEN_KEEPALIVE int gc_capturar(int imagenes)
+{
+  if (!s_arrancado || s_terminado)
+    return 1;
+  // Una captura anterior que no terminó (el juego no acabó ninguna imagen en el tiempo de la app) se corta
+  if (s_captura == 1)
+    Core::System::GetInstance().GetFifoRecorder().PuchiLiberar();
+  File::Delete(RUTA_CAPTURA);
+  s_captura = 1;
+  s_captura_grabada = false;
+  Core::System::GetInstance().GetFifoRecorder().StartRecording(imagenes < 1 ? 1 : imagenes,
+                                                               [] { s_captura_grabada = true; });
+  return 0;
+}
+
+// 0 mientras se graba; 2 escrita en /captura.dff; 3 fallo. La copia de la memoria del grabador se suelta
+// cuando Dolphin deja de grabar del todo (un campo después de la última imagen)
+EMSCRIPTEN_KEEPALIVE int gc_captura_lista()
+{
+  if (s_captura != 1)
+    return s_captura;
+  if (s_terminado)
+    return s_captura = 3;
+  auto& grabador = Core::System::GetInstance().GetFifoRecorder();
+  if (!s_captura_grabada || OpcodeDecoder::g_record_fifo_data)
+    return 0;
+  FifoDataFile* f = grabador.GetRecordedFile();
+  const bool ok = f && f->GetFrameCount() > 0 && f->Save(RUTA_CAPTURA);
+  grabador.PuchiLiberar();
+  s_captura = ok ? 2 : 3;
+  if (!ok)
+    s_error = "No se ha podido grabar el fotograma.";
+  return s_captura;
+}
+
+// Para reproducir una captura (scripts/reproducir_fotograma_gc.mjs), después del primer campo: 1 y 2, el
+// primer y el último dibujo que se hacen de cada imagen (para encontrar el que sale mal); 3 y 4, la primera y
+// la última imagen; 5, cuántos dibujos tiene la imagen `valor`; 6, cuántas imágenes hay. -1 sin grabación
+EMSCRIPTEN_KEEPALIVE int gc_fifo(int clave, int valor)
+{
+  FifoPlayer& f = Core::System::GetInstance().GetFifoPlayer();
+  if (!f.GetFile())
+    return -1;
+  switch (clave)
+  {
+  case 1:
+    f.SetObjectRangeStart(static_cast<u32>(valor));
+    return 0;
+  case 2:
+    f.SetObjectRangeEnd(static_cast<u32>(valor));
+    return 0;
+  case 3:
+    f.SetFrameRangeStart(static_cast<u32>(valor));
+    return 0;
+  case 4:
+    f.SetFrameRangeEnd(static_cast<u32>(valor));
+    return 0;
+  case 5:
+    return static_cast<int>(f.GetFrameObjectCount(static_cast<u32>(valor)));
+  case 6:
+    return static_cast<int>(f.GetFile()->GetFrameCount());
+  default:
+    return -1;
+  }
 }
 
 // Imágenes dibujadas en el lienzo desde la llamada anterior

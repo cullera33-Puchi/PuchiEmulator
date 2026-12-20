@@ -13,6 +13,7 @@
  * - Los estados los hace Dolphin en memoria entre campos y los deja en un fichero; la app los guarda sin
  *   las páginas vacías (`comprimirEstado`).
  */
+import { zipSync } from 'fflate'
 import type { NombreNucleo } from '../lib/sistemas'
 import type { FicheroSombreadores, NucleoMotor } from './nucleo'
 import { prepararNucleo } from './nucleo'
@@ -59,6 +60,10 @@ interface ModuloDolphin extends ModuloConTraductor {
   _gc_registro?(): number
   /** Para la consola antes de soltar el lienzo */
   _gc_descargar?(): void
+  /** Capturar fotograma (v0.81.9): graba con el FifoRecorder de Dolphin las imágenes pedidas; 0 si empieza */
+  _gc_capturar?(imagenes: number): number
+  /** 0 mientras se graba, 2 escrita en /captura.dff, 3 fallo */
+  _gc_captura_lista?(): number
 }
 
 /** Lienzo base: 640 x 480 (4:3); la resolución interna lo multiplica */
@@ -67,6 +72,10 @@ const ALTO = 480
 /** Valores de sonido (estéreo intercalado) que se recogen como mucho de una vez: medio segundo a 48 kHz */
 const MAX_SONIDO = 48_000
 const RUTA_ESTADO = '/estado.dat'
+/** Donde deja Dolphin la grabación de «Capturar fotograma» (v0.81.9) */
+const RUTA_CAPTURA = '/captura.dff'
+/** Imágenes que se graban: la segunda tiene lo que la primera deja copiado de la imagen (efectos) */
+const IMAGENES_CAPTURA = 2
 const CARPETA_TARJETA = '/tarjeta'
 const RUTA_TARJETA = '/tarjeta/A.raw'
 /** Un campo que tarda más que esto se cuenta como parón (dos fotogramas de 60 Hz) */
@@ -653,6 +662,25 @@ export class NucleoDolphin implements NucleoMotor {
 
   reiniciar(): void {
     if (this.m._gc_reiniciar() !== 0) throw new Error(this.error() || 'Dolphin no ha podido reiniciar')
+  }
+
+  /**
+   * Capturar fotograma (v0.81.9): el grabador de Dolphin (FifoRecorder) guarda lo que la consola manda a la
+   * tarjeta gráfica en dos imágenes, con los registros y la memoria que usa. Se reproduce fuera con el
+   * FifoPlayer de Dolphin para ver los fallos de dibujo. Lleva las texturas del juego: solo para el chat
+   */
+  pedirCaptura(): boolean {
+    return this.m._gc_capturar?.(IMAGENES_CAPTURA) === 0
+  }
+
+  /** La grabación en un .zip comprimido (`captura.dff`), cuando está escrita; null mientras no lo está */
+  recogerCaptura(): Uint8Array | null {
+    const r = this.m._gc_captura_lista?.() ?? 3
+    if (r === 0) return null
+    if (r !== 2) throw new Error(`No se ha podido capturar el fotograma: ${this.error()}`)
+    const dff = this.m.FS.readFile(RUTA_CAPTURA)
+    this.borrar(RUTA_CAPTURA)
+    return zipSync({ [`captura-${this.idDisco()}.dff`]: [dff, { level: 6 }] })
   }
 
   /** El código del disco («GFZE01») */

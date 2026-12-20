@@ -6,5 +6,6 @@ BootManager::BootCore*
 Core::Init*
 Core::EmuThread*
 Core::CpuThread*
+Core::FifoPlayerThread*
 CPU::CPUManager::Run()
 dynCall_vi

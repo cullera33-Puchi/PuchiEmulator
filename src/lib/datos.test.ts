@@ -19,7 +19,8 @@ import {
   renombrarEstado,
 } from './almacen'
 import { anadirFichero, sha1 } from './biblioteca'
-import { crearArchivo, ErrorArchivo, importarArchivo, importarCopia, leerArchivo, prepararCopia } from './copias'
+import { unzipSync } from 'fflate'
+import { crearArchivo, ErrorArchivo, importarArchivo, importarCopia, leerArchivo, partirZip, prepararCopia, prepararEstadosPorPartes, repartirEnPartes } from './copias'
 
 const fichero = (n: string) => {
   const b = readFileSync(new URL(`../../tests/fixtures/${n}`, import.meta.url))
@@ -385,5 +386,84 @@ describe('copia de partidas binaria (formato 5, v0.60.0)', () => {
     expect(new Uint8Array((await leerPartida(id))!.datos)).toEqual(new Uint8Array([7]))
     expect(new Uint8Array((await leerEstado(id, '1'))!.datos)).toEqual(new Uint8Array(ruido(20_000, 11)))
     expect(await leerEstado(id, '2')).toBeUndefined()
+  })
+})
+
+describe('estados de un juego por partes para el chat (v0.81.9)', () => {
+  const id = 'd'.repeat(40)
+  const otro = 'e'.repeat(40)
+  /** Datos que no se comprimen: el tamaño de cada copia es el de su estado */
+  const azar = (n: number, semilla: number) => {
+    const b = new Uint8Array(n)
+    let x = semilla * 2654435761
+    for (let i = 0; i < n; i++) {
+      x ^= x << 13
+      x ^= x >>> 17
+      x ^= x << 5
+      b[i] = x & 0xff
+    }
+    return b.buffer
+  }
+
+  it('reparte por tamaño sin pasar del límite; uno que ya lo pasa va solo', () => {
+    expect(repartirEnPartes([10, 10, 10], 20)).toEqual([[0, 1], [2]])
+    expect(repartirEnPartes([30, 5, 5], 20)).toEqual([[0], [1, 2]])
+    expect(repartirEnPartes([15, 10, 5], 20)).toEqual([[0, 2], [1]])
+    expect(repartirEnPartes([], 20)).toEqual([])
+  })
+
+  it('una copia por estado y otra con la partida, en .zip de menos del límite que se recuperan uno a uno', async () => {
+    await guardarPartida({ id, datos: new Uint8Array([4, 5, 6]).buffer, fecha: 1 })
+    await guardarEstado({ id, ranura: 'auto', datos: azar(300_000, 1), fecha: 2 })
+    await guardarEstado({ id, ranura: 'rapida', datos: azar(300_000, 2), fecha: 3 })
+    await guardarEstado({ id, ranura: '2', datos: azar(300_000, 3), fecha: 4 })
+    await guardarEstado({ id: otro, ranura: 'auto', datos: azar(1000, 4), fecha: 5 })
+    const c = await prepararEstadosPorPartes(id, '0.81.9', new Date(2026, 11, 20, 14, 26, 42), 700_000)
+    expect(c).toMatchObject({ partidas: 1, estados: 3 })
+    expect(c!.ficheros.map((f) => f.name)).toEqual(['PuchiEmulator-estados-2026-12-20-142642-parte-1-de-2.zip', 'PuchiEmulator-estados-2026-12-20-142642-parte-2-de-2.zip'])
+    const copias: { nombre: string; datos: Uint8Array }[] = []
+    for (const f of c!.ficheros) {
+      expect(f.size).toBeLessThanOrEqual(700_000)
+      for (const [nombre, datos] of Object.entries(unzipSync(new Uint8Array(await f.arrayBuffer())))) copias.push({ nombre, datos })
+    }
+    expect(copias.map((x) => x.nombre).sort()).toEqual([
+      'PuchiEmulator-estado-2-2026-12-20-142642.puchicopia',
+      'PuchiEmulator-estado-auto-2026-12-20-142642.puchicopia',
+      'PuchiEmulator-estado-rapida-2026-12-20-142642.puchicopia',
+      'PuchiEmulator-partida-2026-12-20-142642.puchicopia',
+    ])
+
+    // Se recuperan en una app vacía, de una en una, sin pisar lo que trajo la anterior
+    _reiniciarConexion()
+    await new Promise<void>((r) => {
+      const p = indexedDB.deleteDatabase('puchiemulator')
+      p.onsuccess = () => r()
+    })
+    for (const x of copias) await importarCopia(new File([x.datos as Uint8Array<ArrayBuffer>], x.nombre))
+    expect(new Uint8Array((await leerPartida(id))!.datos)).toEqual(new Uint8Array([4, 5, 6]))
+    for (const [r, semilla] of [['auto', 1], ['rapida', 2], ['2', 3]] as const) expect(new Uint8Array((await leerEstado(id, r))!.datos)).toEqual(new Uint8Array(azar(300_000, semilla)))
+    expect(await leerEstado(otro, 'auto')).toBeUndefined()
+  })
+
+  it('sin estados ni partida no hay nada que enviar; con todo en el límite, un solo .zip con su nombre de siempre', async () => {
+    expect(await prepararEstadosPorPartes(id, '0.81.9')).toBeNull()
+    await guardarEstado({ id, ranura: 'rapida', datos: azar(10_000, 5), fecha: 1 })
+    const c = await prepararEstadosPorPartes(id, '0.81.9', new Date(2026, 11, 20, 9, 5, 7))
+    expect(c).toMatchObject({ partidas: 0, estados: 1 })
+    expect(c!.ficheros.map((f) => f.name)).toEqual(['PuchiEmulator-estados-2026-12-20-090507.zip'])
+  })
+
+  it('un .zip grande va en trozos que se vuelven a juntar uno detrás de otro', async () => {
+    const datos = new Uint8Array(azar(10_000, 6))
+    expect(partirZip(datos, 'PuchiEmulator-fotograma-x').map((f) => f.name)).toEqual(['PuchiEmulator-fotograma-x.zip'])
+    const trozos = partirZip(datos, 'PuchiEmulator-fotograma-x', 4096 + 3000)
+    expect(trozos.map((f) => f.name)).toEqual([1, 2, 3, 4].map((i) => `PuchiEmulator-fotograma-x-parte-${i}-de-4.zip`))
+    const juntos: number[] = []
+    for (const [i, f] of trozos.entries()) {
+      const dentro = unzipSync(new Uint8Array(await f.arrayBuffer()))
+      expect(Object.keys(dentro)).toEqual([`PuchiEmulator-fotograma-x.zip.00${i + 1}`])
+      juntos.push(...dentro[`PuchiEmulator-fotograma-x.zip.00${i + 1}`])
+    }
+    expect(new Uint8Array(juntos)).toEqual(datos)
   })
 })

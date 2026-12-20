@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.81.9",
+    "fecha": "20/12/2026",
+    "cambios": [
+      "GameCube: «Capturar fotograma» en el menú del juego, como en la PS2. Graba dos imágenes para estudiar aquí los fallos de dibujo.",
+      "«Enviar los estados de este juego» reparte los estados en ficheros de 24 MB como mucho, para que el chat los acepte.",
+      "Las capturas de fotograma muy grandes también se reparten en varios ficheros."
+    ]
+  },
+  {
     "version": "0.81.8",
     "fecha": "20/12/2026",
     "cambios": [

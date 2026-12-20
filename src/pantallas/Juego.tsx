@@ -18,9 +18,8 @@ import { ficherosMcd, MCD_NO_CARGA } from '../lib/megacd'
 import { filtroPintado } from '../lib/filtro'
 import { hayEstado, modificarJuego, leerBiosPsx, leerBiosSaturn, leerJuego, leerRomGuardada, leerTrucos, RANURAS_USUARIO, renombrarEstado, resumenEstados, type Ranura, type ResumenEstado } from '../lib/almacen'
 import { cuando, plural, tamano } from '../lib/formato'
-import { compartirFichero, prepararCopia } from '../lib/copias'
+import { compartirFichero, compartirFicheros, partirZip, prepararEstadosPorPartes, sellarFecha } from '../lib/copias'
 import { APP_VERSION } from '../lib/version'
-import { zipSync } from 'fflate'
 import { conLibCrypt } from '../lib/libcrypt'
 import { limiteTapaPx } from '../lib/tapa'
 import { ficherosDelDisco, listaDeDiscos, nombreSbiPbp, tieneSbi } from '../lib/discos'
@@ -662,30 +661,27 @@ export function Juego({ id, reanudar, alSalir }: Props) {
 
   // Los estados de este juego en un fichero (v0.79.0): para mandarlos por el chat sin la copia de todos
   // los juegos (cientos de MB). Es la copia de partidas de un solo juego (se recupera igual, en Ajustes,
-  // Copia de partidas), metida en un .zip sin comprimir para que el chat la acepte
+  // Copia de partidas), metida en un .zip sin comprimir para que el chat la acepte. Desde la v0.81.9, en
+  // partes de 24 MB como mucho (una copia por estado): con los de GameCube pasaba de los 30 MB del chat
   const [enviandoEstados, setEnviandoEstados] = useState(false)
   const enviarEstados = async () => {
     if (enviandoEstados) return
     setEnviandoEstados(true)
     try {
-      const c = await prepararCopia(true, APP_VERSION, undefined, id)
+      const c = await prepararEstadosPorPartes(id, APP_VERSION)
       if (!c) {
         avisar('Este juego no tiene estados ni partida guardada')
         return
       }
-      const datos = new Uint8Array(await c.fichero.arrayBuffer())
-      const zip = zipSync({ [c.fichero.name]: [datos, { level: 0 }] })
-      const d = new Date()
-      const n = (x: number) => String(x).padStart(2, '0')
-      const nombre = `PuchiEmulator-estados-${d.getFullYear()}-${n(d.getMonth() + 1)}-${n(d.getDate())}-${n(d.getHours())}${n(d.getMinutes())}${n(d.getSeconds())}.zip`
-      registrar('info', 'Estados del juego preparados', { estados: c.estados, partidas: c.partidas, kb: Math.round(zip.length / 1024) })
+      registrar('info', 'Estados del juego preparados', { estados: c.estados, partidas: c.partidas, ficheros: c.ficheros.length, kb: Math.round(c.bytes / 1024) })
+      const partes = c.ficheros.length > 1 ? `, ${c.ficheros.length} ficheros` : ''
       const ofrecer = () =>
-        avisar(`Estados listos (${plural(c.estados, 'estado', 'estados')}, ${tamano(zip.length)})`, {
+        avisar(`Estados listos (${plural(c.estados, 'estado', 'estados')}${partes}, ${tamano(c.bytes)})`, {
           texto: 'Guardar',
           fn: () =>
-            void compartirFichero(zip as Uint8Array<ArrayBuffer>, nombre, 'application/zip', { sinPermiso: true }).then((r) => {
+            void compartirFicheros(c.ficheros, { sinPermiso: true }).then((r) => {
               if (r === 'sin-permiso') ofrecer()
-              else if (r !== 'cancelado') registrar('info', 'Estados del juego enviados', { resultado: r })
+              else if (r !== 'cancelado') registrar('info', 'Estados del juego enviados', { resultado: r, ficheros: c.ficheros.length })
             }),
         })
       ofrecer()
@@ -728,8 +724,9 @@ export function Juego({ id, reanudar, alSalir }: Props) {
     }
   }
 
-  // Capturar fotograma (v0.61.0, PlayStation 2): para reproducir fuera un fotograma que se dibuja mal. El
-  // juego tiene que seguir para que Play! lo grabe: se cierra el menú y se ofrece guardarlo al terminar
+  // Capturar fotograma (v0.61.0, PlayStation 2; v0.81.9, GameCube): para reproducir fuera un fotograma que se
+  // dibuja mal. El juego tiene que seguir para que Play! o Dolphin lo graben: se cierra el menú y se ofrece
+  // guardarlo al terminar
   const capturarFotograma = async () => {
     const s = sesion.current
     if (!s) return
@@ -746,19 +743,20 @@ export function Juego({ id, reanudar, alSalir }: Props) {
       avisar('No se ha podido capturar el fotograma')
       return
     }
-    const fichero = datos
-    registrar('info', 'Fotograma capturado', { kb: Math.round(fichero.length / 1024) })
-    const d = new Date()
-    const n = (x: number) => String(x).padStart(2, '0')
-    const nombre = `PuchiEmulator-fotograma-${d.getFullYear()}-${n(d.getMonth() + 1)}-${n(d.getDate())}-${n(d.getHours())}${n(d.getMinutes())}${n(d.getSeconds())}.zip`
+    const tam = datos.length
+    // En trozos de 24 MB como mucho (v0.81.9): uno de GameCube en plena carrera puede pasar de los 30 MB
+    // que acepta el chat
+    const ficheros = partirZip(datos, `PuchiEmulator-fotograma-${sellarFecha()}`)
+    registrar('info', 'Fotograma capturado', { kb: Math.round(tam / 1024), ficheros: ficheros.length })
+    const partes = ficheros.length > 1 ? `, ${ficheros.length} ficheros` : ''
     // Con un toque: la hoja de compartir del iPhone lo pide
     const ofrecer = () =>
-      avisar(`Fotograma capturado (${tamano(fichero.length)})`, {
+      avisar(`Fotograma capturado (${tamano(tam)}${partes})`, {
         texto: 'Guardar',
         fn: () =>
-          void compartirFichero(fichero as Uint8Array<ArrayBuffer>, nombre, 'application/zip', { sinPermiso: true }).then((r) => {
+          void compartirFicheros(ficheros, { sinPermiso: true }).then((r) => {
             if (r === 'sin-permiso') ofrecer()
-            else if (r !== 'cancelado') registrar('info', 'Fotograma guardado', { resultado: r })
+            else if (r !== 'cancelado') registrar('info', 'Fotograma guardado', { resultado: r, ficheros: ficheros.length })
           }),
       })
     ofrecer()
@@ -1462,7 +1460,7 @@ export function Juego({ id, reanudar, alSalir }: Props) {
               </button>
             </>
           )}
-          {sistema === 'ps2' && (
+          {(sistema === 'ps2' || sistema === 'gc') && (
             <>
               <div className="separador" />
               <button className="fila" onClick={() => void capturarFotograma()}>

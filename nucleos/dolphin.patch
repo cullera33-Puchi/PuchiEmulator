@@ -460,6 +460,98 @@ index fc614fd..cd47aad 100644
    return true;
  }
  
+diff --git a/Source/Core/Core/FifoPlayer/FifoPlayer.cpp b/Source/Core/Core/FifoPlayer/FifoPlayer.cpp
+index 2eb320e..bfc67c7 100644
+--- a/Source/Core/Core/FifoPlayer/FifoPlayer.cpp
++++ b/Source/Core/Core/FifoPlayer/FifoPlayer.cpp
+@@ -2,6 +2,7 @@
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
+ #include "Core/FifoPlayer/FifoPlayer.h"
++#include "Core/Puchi.h"
+ 
+ #include <algorithm>
+ #include <cstring>
+@@ -263,6 +264,12 @@ public:
+       case CPU::State::Running:
+         break;
+       }
++#ifdef __EMSCRIPTEN__
++      // PuchiEmulator: un fotograma grabado y vuelta a CPUManager::Run, que cede el control a la app
++      // como al final de un campo (en un solo hilo, este bucle no volvería nunca)
++      Puchi::g_fin_campo = true;
++      return;
++#endif
+     }
+   }
+ 
+diff --git a/Source/Core/Core/FifoPlayer/FifoRecorder.cpp b/Source/Core/Core/FifoPlayer/FifoRecorder.cpp
+index c589b97..3817746 100644
+--- a/Source/Core/Core/FifoPlayer/FifoRecorder.cpp
++++ b/Source/Core/Core/FifoPlayer/FifoRecorder.cpp
+@@ -232,7 +232,12 @@ void FifoRecorder::StartRecording(s32 numFrames, CallbackFunc finishedCb)
+   //
+   auto& memory = m_system.GetMemory();
+   m_Ram.resize(memory.GetRamSize());
++#ifdef __EMSCRIPTEN__
++  // PuchiEmulator: en GameCube no hay memoria extendida; sin esto se reservaban 64 MB más al capturar
++  m_ExRam.resize(m_system.IsWii() ? memory.GetExRamSize() : 0);
++#else
+   m_ExRam.resize(memory.GetExRamSize());
++#endif
+ 
+   std::ranges::fill(m_Ram, 0);
+   std::ranges::fill(m_ExRam, 0);
+@@ -293,6 +298,25 @@ void FifoRecorder::StopRecording()
+   m_RequestedRecordingEnd = true;
+ }
+ 
++void FifoRecorder::PuchiLiberar()
++{
++  std::lock_guard lk(m_mutex);
++  // También corta una grabación a medias (un juego que no llega a terminar ninguna imagen): sin hilos, esto
++  // solo se llama entre campos, nunca a mitad de un envío de órdenes de dibujo
++  m_IsRecording = false;
++  m_WasRecording = false;
++  m_RequestedRecordingEnd = false;
++  m_FinishedCb = nullptr;
++  OpcodeDecoder::g_record_fifo_data = false;
++  m_end_of_frame_event.reset();
++  m_File.reset();
++  m_record_analyzer.reset();
++  std::vector<u8>().swap(m_Ram);
++  std::vector<u8>().swap(m_ExRam);
++  std::vector<u8>().swap(m_FifoData);
++  m_CurrentFrame = FifoFrameInfo();
++}
++
+ bool FifoRecorder::IsRecordingDone() const
+ {
+   return m_WasRecording && m_File != nullptr;
+@@ -353,7 +377,7 @@ void FifoRecorder::UseMemory(u32 address, u32 size, MemoryUpdate::Type type, boo
+ 
+   u8* curData;
+   u8* newData;
+-  if (address & 0x10000000)
++  if ((address & 0x10000000) && !m_ExRam.empty())
+   {
+     curData = &m_ExRam[address & memory.GetExRamMask()];
+     newData = &memory.GetEXRAM()[address & memory.GetExRamMask()];
+diff --git a/Source/Core/Core/FifoPlayer/FifoRecorder.h b/Source/Core/Core/FifoPlayer/FifoRecorder.h
+index 637d386..6436d73 100644
+--- a/Source/Core/Core/FifoPlayer/FifoRecorder.h
++++ b/Source/Core/Core/FifoPlayer/FifoRecorder.h
+@@ -34,6 +34,10 @@ public:
+ 
+   bool IsRecordingDone() const;
+ 
++  // PuchiEmulator: deja de grabar y suelta la copia de la memoria (24 MB) y el fichero grabado. Solo
++  // entre campos, con el procesador de gráficos parado (en la app, sin hilos, siempre es así)
++  void PuchiLiberar();
++
+   FifoDataFile* GetRecordedFile() const;
+   // Called from video thread
+ 
 diff --git a/Source/Core/Core/HW/CPU.cpp b/Source/Core/Core/HW/CPU.cpp
 index 5f4890f..506604e 100644
 --- a/Source/Core/Core/HW/CPU.cpp
