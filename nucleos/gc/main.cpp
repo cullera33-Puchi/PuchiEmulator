@@ -23,6 +23,7 @@
 #include "AudioCommon/AudioCommon.h"
 #include "AudioCommon/Mixer.h"
 #include "AudioCommon/SoundStream.h"
+#include "Common/CommonPaths.h"
 #include "Common/CommonTypes.h"
 #include "Common/Config/Config.h"
 #include "Common/FileUtil.h"
@@ -218,6 +219,17 @@ EMSCRIPTEN_KEEPALIVE int gc_iniciar(int ancho, int alto)
   Common::RegisterMsgAlertHandler(AlAviso);
   UICommon::SetUserDirectory("/usuario");
   UICommon::Init();
+  // Ajustes por juego de Dolphin (Data/Sys/GameSettings, v0.81.2): el núcleo no lleva la carpeta Sys,
+  // así que los de los juegos que lo necesitan se dejan donde Dolphin los busca al arrancar el disco.
+  // Lo que pone la app (Config::SetCurrent) manda sobre ellos.
+  {
+    const std::string dir = File::GetSysDirectory() + GAMESETTINGS_DIR DIR_SEP;
+    File::CreateFullPath(dir);
+    // F-Zero GX (GFZE01, GFZJ01, GFZP01) y F-Zero AX: GFZ.ini de Dolphin. En Sand Ocean el juego lee la
+    // imagen por toda la pantalla: sin la caché por bloques, se lee de una vez
+    File::WriteStringToFile(dir + "GFZ.ini",
+                            "[Core]\nFPRF = True\nCPUThread = False\n\n[Video_Hacks]\nEFBAccessTileSize = 0\n");
+  }
   auto* log = Common::Log::LogManager::GetInstance();
   if (log)
   {

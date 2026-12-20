@@ -234,7 +234,7 @@
   const OP59 = { 24: 'fres', 18: 'fdivs', 20: 'fsubs', 21: 'fadds', 25: 'fmuls', 28: 'fmsubs', 29: 'fmadds', 30: 'fnmsubs', 31: 'fnmadds' };
   const OP63A = { 26: 'frsqrte', 18: 'fdiv', 20: 'fsub', 21: 'fadd', 23: 'fsel', 25: 'fmul', 28: 'fmsub', 29: 'fmadd', 30: 'fnmsub', 31: 'fnmadd' };
   const OP63B = { 0: 'fcmpu', 32: 'fcmpo', 12: 'frsp', 14: 'fctiw', 15: 'fctiwz', 72: 'fmr', 40: 'fneg', 264: 'fabs', 136: 'fnabs',
-    134: 'mtfsfi', 70: 'mtfsb0', 38: 'mtfsb1' };
+    134: 'mtfsfi', 70: 'mtfsb0', 38: 'mtfsb1', 64: 'mcrfs' };
   const OP4A = { 24: 'ps_res', 26: 'ps_rsqrte', 10: 'ps_sum0', 11: 'ps_sum1', 12: 'ps_muls0', 13: 'ps_muls1', 14: 'ps_madds0', 15: 'ps_madds1', 18: 'ps_div',
     20: 'ps_sub', 21: 'ps_add', 23: 'ps_sel', 25: 'ps_mul', 28: 'ps_msub', 29: 'ps_madd', 30: 'ps_nmsub', 31: 'ps_nmadd' };
   const OP4B = { 0: 'ps_cmpu0', 32: 'ps_cmpo0', 64: 'ps_cmpu1', 96: 'ps_cmpo1', 40: 'ps_neg', 72: 'ps_mr', 136: 'ps_nabs',
@@ -273,7 +273,7 @@
     if (op === 63) {
       const x5 = (ins >>> 1) & 31;
       if (x5 >= 18 && x5 !== 22 && x5 !== 24 && x5 !== 27) d.n = OP63A[x5] || '?';
-      else { const xo = (ins >>> 1) & 0x3FF; d.n = OP63B[xo] || '?'; d.crf = (ins >>> 23) & 7; d.imm = (ins >>> 12) & 0xF; }
+      else { const xo = (ins >>> 1) & 0x3FF; d.n = OP63B[xo] || '?'; d.crf = (ins >>> 23) & 7; d.crfs = (ins >>> 18) & 7; d.imm = (ins >>> 12) & 0xF; }
       if (d.Rc && d.n !== 'fcmpu' && d.n !== 'fcmpo') d.n = '?';
       return d;
     }
@@ -365,6 +365,18 @@
   const BASE_RAM = new Set([1, 2, 13]);
   const NS = 109;
   const S = { F0: 32, F1: 64, CR: 96, LR: 104, CTR: 105, SO: 106, OV: 107, CA: 108 };
+  // FPSCR (Gekko.h de Dolphin)
+  const FPRF_MASK = 0x1F << 12, FPCC_MASK = 0xF << 12;
+  const FPSCR_FX = 1 << 31, FPSCR_FEX = 1 << 30, FPSCR_VX = 1 << 29;
+  const FPSCR_VX_ANY = 0x01F80700, FPSCR_ANY_X = 0x1FF80700, FPSCR_ANY_E = 0xF8;
+  // Instrucciones que ponen FPRF en el Interpreter de Dolphin, con la precisión de la clase: 's' (ps0 en
+  // simple), 's1' (ps1 en simple), 'd' (doble); 'cmp', las comparaciones, que ponen FPCC
+  const FPRF_OPS = {};
+  for (const n of ['frsp', 'fmuls', 'fadds', 'fsubs', 'fdivs', 'fmadds', 'fmsubs', 'fnmadds', 'fnmsubs', 'fres', 'ps_div', 'ps_res', 'ps_rsqrte',
+    'ps_sub', 'ps_add', 'ps_mul', 'ps_msub', 'ps_madd', 'ps_nmsub', 'ps_nmadd', 'ps_sum0', 'ps_muls0', 'ps_muls1', 'ps_madds0', 'ps_madds1']) FPRF_OPS[n] = 's';
+  FPRF_OPS.ps_sum1 = 's1';
+  for (const n of ['fmul', 'fmadd', 'fadd', 'fdiv', 'frsqrte', 'fmsub', 'fnmadd', 'fnmsub', 'fsub']) FPRF_OPS[n] = 'd';
+  for (const n of ['fcmpu', 'fcmpo', 'ps_cmpu0', 'ps_cmpo0', 'ps_cmpu1', 'ps_cmpo1']) FPRF_OPS[n] = 'cmp';
   function tipoRanura(s) { return (s >= 32 && s < 96) ? 'f64' : 'i32'; }
   function dirRanura(s) {
     if (s < 32) return M.ESTADO + M.GPR + 4 * s;
@@ -608,6 +620,15 @@
       f1(); if (!sinRedondeo) this.fround(); c.set(t1);
       this.W(S.F0 + d, () => c.get(t0)); this.W(S.F1 + d, () => c.get(t1));
     }
+    // FPSCR = f() con VX y FEX recalculados (FPSCRUpdated y UpdateFPExceptionSummary de Dolphin)
+    cambiarFpscr(f) {
+      const c = this.c, t = this.t('i32');
+      f(); c.set(t);
+      c.get(t); c.i32(~FPSCR_VX); c.op(O.i32_and); c.i32(FPSCR_VX); c.i32(0); c.get(t); c.i32(FPSCR_VX_ANY); c.op(O.i32_and); c.op(O.select); c.op(O.i32_or); c.set(t);
+      c.get(t); c.i32(~FPSCR_FEX); c.op(O.i32_and); c.i32(FPSCR_FEX); c.i32(0);
+      c.get(t); c.i32(22); c.op(O.i32_shr_u); c.get(t); c.op(O.i32_and); c.i32(FPSCR_ANY_E); c.op(O.i32_and); c.op(O.select); c.op(O.i32_or); c.set(t);
+      this.ponMemI32(M.FPSCR, () => c.get(t));
+    }
     fcmp(crf, fa, fb) {
       const c = this.c, ta = this.t('f64'), tb = this.t('f64');
       fa(); c.set(ta); fb(); c.set(tb);
@@ -705,8 +726,52 @@
     }
 
     // ------------------------------------------------------------ una instrucción (no de salto)
-    // Devuelve false si la instrucción no está soportada.
+    // Con this.fprf (funciones que leen el FPSCR con mcrfs o mffs, como las de matemáticas de F-Zero GX),
+    // las instrucciones de coma flotante ponen FPRF y las comparaciones FPCC, como el Interpreter de
+    // Dolphin; en el resto no se calcula (nadie lo lee antes de que otra lo cambie).
     instr(d) {
+      if (!this.fprf) return this.instrBase(d);
+      const clase = FPRF_OPS[d.n];
+      if (clase === undefined) return this.instrBase(d);
+      if (!this.instrBase(d)) return false;
+      const c = this.c;
+      if (clase === 'cmp') {   // FPCC = el resultado de la comparación (FL, FG, FE, FU)
+        const t = this.t('i32');
+        this.R(S.CR + d.crf); c.i32(12); c.op(O.i32_shl); c.set(t);
+        this.ponMemI32(M.FPSCR, () => { this.memI32(M.FPSCR); c.i32(~FPCC_MASK); c.op(O.i32_and); c.get(t); c.op(O.i32_or); });
+        return true;
+      }
+      // Clase del resultado (Common::ClassifyFloat y ClassifyDouble): u, la palabra con el signo y el
+      // exponente; m, la mantisa (distinta de 0 o no)
+      const u = this.t('i32'), m = this.t('i32'), e = this.t('i32'), s = this.t('i32'), k = this.t('i32');
+      let EXP;
+      if (clase === 'd') {
+        const b = this.t('i64');
+        this.R(S.F0 + d.rd); c.op(O.i64_reinterpret_f64); c.set(b);
+        c.get(b); c.i64(32); c.op(O.i64_shr_u); c.op(O.i32_wrap_i64); c.set(u);
+        c.get(u); c.i32(0xFFFFF); c.op(O.i32_and); c.get(b); c.op(O.i32_wrap_i64); c.op(O.i32_or); c.set(m);
+        EXP = 0x7FF00000;
+      } else {
+        this.R((clase === 's1' ? S.F1 : S.F0) + d.rd); c.op(O.f32_demote_f64); c.op(O.i32_reinterpret_f32); c.set(u);
+        c.get(u); c.i32(0x7FFFFF); c.op(O.i32_and); c.set(m);
+        EXP = 0x7F800000;
+      }
+      c.get(u); c.i32(31); c.op(O.i32_shr_u); c.set(s);
+      c.get(u); c.i32(EXP); c.op(O.i32_and); c.set(e);
+      // normal: NN (8) o PN (4)
+      c.i32(8); c.i32(4); c.get(s); c.op(O.select);
+      // con mantisa: QNAN (0x11) si hay exponente, ND (0x18) o PD (0x14) si no
+      c.i32(0x11); c.i32(0x18); c.i32(0x14); c.get(s); c.op(O.select); c.get(e); c.op(O.select);
+      // sin mantisa: NINF (9) o PINF (5) si hay exponente, NZ (0x12) o PZ (2) si no
+      c.i32(9); c.i32(5); c.get(s); c.op(O.select); c.i32(0x12); c.i32(2); c.get(s); c.op(O.select); c.get(e); c.op(O.select);
+      c.get(m); c.op(O.select);
+      c.get(e); c.i32(0); c.op(O.i32_ne); c.get(e); c.i32(EXP); c.op(O.i32_ne); c.op(O.i32_and);
+      c.op(O.select);
+      c.i32(12); c.op(O.i32_shl); c.set(k);
+      this.ponMemI32(M.FPSCR, () => { this.memI32(M.FPSCR); c.i32(~FPRF_MASK); c.op(O.i32_and); c.get(k); c.op(O.i32_or); });
+      return true;
+    }
+    instrBase(d) {
       this.liberarTemporales(); this.segura = -1;
       const c = this.c, ctx = this.ctx;
       const { rd, ra, rb, simm, uimm } = d;
@@ -1118,12 +1183,26 @@
         case 'fnabs': this.W(S.F0 + rd, () => { this.R(S.F0 + rb); c.op(O.f64_abs); c.op(O.f64_neg); }); return true;
         case 'mtfsfi': {
           const s = 28 - 4 * d.crf;
-          this.ponMemI32(M.FPSCR, () => { this.memI32(M.FPSCR); c.i32(~(0xF << s)); c.op(O.i32_and); c.i32(d.imm << s); c.op(O.i32_or); });
+          this.cambiarFpscr(() => { this.memI32(M.FPSCR); c.i32(~(0xF << s)); c.op(O.i32_and); c.i32(d.imm << s); c.op(O.i32_or); });
           return true;
         }
         case 'mtfsb0': case 'mtfsb1': {
           const m = 1 << (31 - rd);
-          this.ponMemI32(M.FPSCR, () => { this.memI32(M.FPSCR); if (d.n === 'mtfsb1') { c.i32(m); c.op(O.i32_or); } else { c.i32(~m); c.op(O.i32_and); } });
+          this.cambiarFpscr(() => {
+            this.memI32(M.FPSCR);
+            if (d.n === 'mtfsb0') { c.i32(~m); c.op(O.i32_and); return; }
+            c.i32(m); c.op(O.i32_or);
+            // un bit de excepción que no estaba puesto pone también FX (SetFPException)
+            if (m & FPSCR_ANY_X) { c.i32(0); c.i32(FPSCR_FX); this.memI32(M.FPSCR); c.i32(m); c.op(O.i32_and); c.op(O.select); c.op(O.i32_or); }
+          });
+          return true;
+        }
+        case 'mcrfs': {   // como Interpreter::mcrfs de Dolphin
+          const sh = 4 * (7 - d.crfs);
+          this.W(S.CR + d.crf, () => { this.memI32(M.FPSCR); c.i32(sh); c.op(O.i32_shr_u); c.i32(0xF); c.op(O.i32_and); });
+          // los bits de excepción leídos se borran
+          const borrar = ((0xF << sh) & (FPSCR_FX | FPSCR_ANY_X)) >>> 0;
+          if (borrar) this.cambiarFpscr(() => { this.memI32(M.FPSCR); c.i32(~borrar); c.op(O.i32_and); });
           return true;
         }
 
@@ -1457,6 +1536,8 @@
       // Con Dolphin, una función puede volver a Dolphin aunque no falle nada: mtmsr con una
       // interrupción pendiente y la coma flotante con la FPU apagada. Quien la llama tiene que mirar la vuelta.
       let saleDolphin = false;
+      // ¿Lee el FPSCR (mcrfs o mffs)? Entonces sus instrucciones de coma flotante ponen FPRF (generador)
+      let fprf = false;
       em.lee = lee; em.escribe = escribe;
       for (const b of fn.bloques) {
         if (b.inicio < min) min = b.inicio;
@@ -1468,6 +1549,7 @@
           if (cl === 'ctrll') { lee.add(S.CTR); escribe.add(S.LR); indirecta = true; continue; }
           if (cl === 'retll') { lee.add(S.LR); escribe.add(S.LR); indirecta = true; continue; }
           if (cl) continue;   // terminales: abajo
+          if (d.n === 'mcrfs' || (d.ins & 0xFC1FFFFE) === 0xFC00048E) fprf = true;
           if (d.n === '?' ) continue;
           if (opciones.dolphin && d.n === 'mtmsr') saleDolphin = true;
           if (!em.instr(d)) noSoportadas++;
@@ -1483,7 +1565,7 @@
       const usados = lee.copia(); usados.unir(escribe);
       if (opciones.dolphin && (usados.w1 !== 0 || usados.w2 !== 0)) saleDolphin = true;   // F0 y F1: ranuras 32 a 95
       funciones.set(e, { inicio: e, min, max, rPropio: lee, wPropio: escribe, usados, callees: [...callees], indirecta,
-        puedeFallar: puedeFallar || noSoportadas > 0, saleDolphin, rT: lee.copia(), wT: escribe.copia(), todo: indirecta, conservaLR: false, bucle });
+        puedeFallar: puedeFallar || noSoportadas > 0, saleDolphin, fprf, rT: lee.copia(), wT: escribe.copia(), todo: indirecta, conservaLR: false, bucle });
     }
     em.lee = em.escribe = null;
     // transitivos (punto fijo)
@@ -1713,7 +1795,7 @@
     }
     bloques.sort((x, y) => (x === primero ? -1 : y === primero ? 1 : x.inicio - y.inicio));
     const pf = { inicio: A, bloques, porDir: new Map(bloques.map((b, i) => [b.inicio, i])),
-      usados: F.usados, wPropio: F.wPropio, rPropio: F.rPropio, conservaLR: false, hojaCorta: false };
+      usados: F.usados, wPropio: F.wPropio, rPropio: F.rPropio, fprf: F.fprf, conservaLR: false, hojaCorta: false };
     const mod = new Modulo();
     mod.importarMemoria('env', 'mem', tr.paginas);
     mod.importarTabla('env', 'tabla', tr.nTabla);
@@ -1756,6 +1838,7 @@
     // un búfer de trabajo para todas las funciones; cada una se queda con una copia justa
     const c = ctx.buf || (ctx.buf = new Codigo(1 << 16)); c.n = 0;
     const em = new Emisor(ctx, c);
+    em.fprf = !!fn.fprf;
     const usados = [...fn.usados].sort((a, b) => a - b);
     const wPropio = [...fn.wPropio].sort((a, b) => a - b);
     if (ctx.modo === 'locales') for (const s of usados) em.loc[s] = em.nuevoLocal(tipoRanura(s));

@@ -1,5 +1,20 @@
 # Cambios
 
+## 0.81.2 (20/12/2026)
+
+Registro del usuario con la v0.81.1: al abrir F-Zero GX «sale el logo y se cuelga», y la app vuelve a arrancar un segundo después de «Juego abierto». Es iOS cerrando la página: Dolphin ocupaba 934 MB de memoria nada más arrancar.
+
+- Memoria de Dolphin, de 934 a 256 MB (lo que la app reserva al empezar) con el arranque de F-Zero GX en el navegador de pruebas. En WebAssembly la memoria «perezosa» de Dolphin se reserva entera de verdad, y Dolphin reservaba mucho que aquí no usa: tres mapas de bits del recompilador de 128 MB cada uno, que el intérprete con caché no lee (se quedan en 8 bytes y `CompileExceptionCheck` no hace nada), búferes de vértices, índices y constantes de dibujo de 48, 8 y 64 MB, con su copia en la memoria del núcleo, cuando en WebGL 2 (sin BaseVertex) cada envío se sube desde el principio (16 MB, 1 MB y 1 MB, lo de un envío), y 128 MB de caché para el intérprete con caché, que con el código del juego traducido aparte compila mucho menos (32 MB; si se llena, se vacía). La tarjeta gráfica también reserva unos 100 MB menos. Mismo resultado y misma velocidad con los siete programas propios, `clases.s` y el arranque de F-Zero GX.
+- Registro: «Rendimiento» de la GameCube lleva la memoria de Dolphin (`memMb`) y la primera medida sale a los 3 s de abrir, no a los 10, para que un cierre al poco de abrir deje rastro. La prueba de navegador de la GameCube falla si pasa de 400 MB.
+
+Optimizar para F-Zero GX (petición del usuario), mirando su código: sus funciones de matemáticas clasifican el resultado de `frsp`, `fmuls` o `fmadds` (cero, subnormal, infinito o NaN) leyendo FPRF con `mcrfs`, y por eso Dolphin activa FPRF en este juego (`GFZ.ini`).
+
+- Código traducido: FPRF y FPCC del FPSCR como en el Interpreter de Dolphin, solo en las funciones que leen el FPSCR (`mcrfs` o `mffs`; `fprf` en `analisis.js`): en el resto nadie lo lee antes de que otra instrucción lo cambie y no cuesta nada. Las instrucciones que lo ponen: aritmética en doble y en simple, `frsp`, `fres`, `frsqrte` y paired singles (`ps_sum1`, con la clase de ps1); las comparaciones, FPCC. FI, FR y los bits de excepción de las operaciones no se calculan (el juego no los mira).
+- `mcrfs` en el código traducido (antes volvía a Dolphin en cada uso, dos veces por llamada en esas funciones), con el borrado de los bits de excepción leídos; `mtfsfi`, `mtfsb0` y `mtfsb1` recalculan VX y FEX, y `mtfsb1` de un bit de excepción pone FX, como Dolphin.
+- Dolphin: sus comparaciones de coma flotante en el intérprete sumaban el resultado a FPCC en lugar de ponerlo (la máscara iba desplazada y el campo no), y lo que el juego lee después de comparar salía mal; arreglado en el parche, como hacen su recompilador y la consola.
+- Ajustes por juego de Dolphin: el núcleo no lleva su carpeta Sys, así que `GFZ.ini` (F-Zero GX y AX) se deja donde Dolphin lo busca al arrancar el disco: en Sand Ocean el juego lee la imagen por toda la pantalla y se lee de una vez, sin la caché por bloques de 64 píxeles (`EFBAccessTileSize = 0`).
+- Programa de prueba propio `clases.s` (`generar.py --solo clases`, no va en la página de prueba): resultados normales, ceros, subnormales, infinitos y NaN en doble, simple y paired singles, comparaciones, `mcrfs`, `mffs` y las excepciones puestas a mano. Dentro de Dolphin da lo mismo con y sin traductor; sin calcular FPRF, distinto. Los siete programas de siempre, iguales, y el arranque de F-Zero GX, en 1 ms por campo.
+
 ## 0.81.1 (20/12/2026)
 
 La v0.81.0 no llegó a publicarse: falló en GitHub una prueba de navegador de PlayStation 2 que no depende de la GameCube (ver el último punto). Esta versión la publica con dos arreglos del código traducido.

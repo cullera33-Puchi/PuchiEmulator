@@ -174,7 +174,7 @@
     }
     bloques.sort((x, y) => (x === primero ? -1 : y === primero ? 1 : x.inicio - y.inicio));
     const pf = { inicio: A, bloques, porDir: new Map(bloques.map((b, i) => [b.inicio, i])),
-      usados: F.usados, wPropio: F.wPropio, rPropio: F.rPropio, conservaLR: false, hojaCorta: false };
+      usados: F.usados, wPropio: F.wPropio, rPropio: F.rPropio, fprf: F.fprf, conservaLR: false, hojaCorta: false };
     const mod = new Modulo();
     mod.importarMemoria('env', 'mem', tr.paginas);
     mod.importarTabla('env', 'tabla', tr.nTabla);
@@ -217,6 +217,7 @@
     // un búfer de trabajo para todas las funciones; cada una se queda con una copia justa
     const c = ctx.buf || (ctx.buf = new Codigo(1 << 16)); c.n = 0;
     const em = new Emisor(ctx, c);
+    em.fprf = !!fn.fprf;
     const usados = [...fn.usados].sort((a, b) => a - b);
     const wPropio = [...fn.wPropio].sort((a, b) => a - b);
     if (ctx.modo === 'locales') for (const s of usados) em.loc[s] = em.nuevoLocal(tipoRanura(s));

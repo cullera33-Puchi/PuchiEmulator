@@ -266,6 +266,8 @@
       // Con Dolphin, una función puede volver a Dolphin aunque no falle nada: mtmsr con una
       // interrupción pendiente y la coma flotante con la FPU apagada. Quien la llama tiene que mirar la vuelta.
       let saleDolphin = false;
+      // ¿Lee el FPSCR (mcrfs o mffs)? Entonces sus instrucciones de coma flotante ponen FPRF (generador)
+      let fprf = false;
       em.lee = lee; em.escribe = escribe;
       for (const b of fn.bloques) {
         if (b.inicio < min) min = b.inicio;
@@ -277,6 +279,7 @@
           if (cl === 'ctrll') { lee.add(S.CTR); escribe.add(S.LR); indirecta = true; continue; }
           if (cl === 'retll') { lee.add(S.LR); escribe.add(S.LR); indirecta = true; continue; }
           if (cl) continue;   // terminales: abajo
+          if (d.n === 'mcrfs' || (d.ins & 0xFC1FFFFE) === 0xFC00048E) fprf = true;
           if (d.n === '?' ) continue;
           if (opciones.dolphin && d.n === 'mtmsr') saleDolphin = true;
           if (!em.instr(d)) noSoportadas++;
@@ -292,7 +295,7 @@
       const usados = lee.copia(); usados.unir(escribe);
       if (opciones.dolphin && (usados.w1 !== 0 || usados.w2 !== 0)) saleDolphin = true;   // F0 y F1: ranuras 32 a 95
       funciones.set(e, { inicio: e, min, max, rPropio: lee, wPropio: escribe, usados, callees: [...callees], indirecta,
-        puedeFallar: puedeFallar || noSoportadas > 0, saleDolphin, rT: lee.copia(), wT: escribe.copia(), todo: indirecta, conservaLR: false, bucle });
+        puedeFallar: puedeFallar || noSoportadas > 0, saleDolphin, fprf, rT: lee.copia(), wT: escribe.copia(), todo: indirecta, conservaLR: false, bucle });
     }
     em.lee = em.escribe = null;
     // transitivos (punto fijo)

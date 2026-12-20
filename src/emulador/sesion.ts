@@ -317,6 +317,7 @@ export class Sesion {
     this.o = o
     this.n64 = !!SISTEMAS[o.juego.sistema].n64
     this.gc = !!SISTEMAS[o.juego.sistema].gc
+    if (this.gc) this.msMedidaCorta = 3000
     // PlayStation 2 (v0.59.0): DualShock 2, con las dos palancas siempre. GameCube, también las dos: la
     // principal y la C
     this.palancasPsx = (!!SISTEMAS[o.juego.sistema].psx && o.mando === MANDO_DUALSHOCK) || !!SISTEMAS[o.juego.sistema].ps2 || this.gc
@@ -742,7 +743,7 @@ export class Sesion {
     this.medida.tiempo += dt
     this.medida.refrescos++
     this.medida.modo = plan.modo
-    if (this.medida.tiempo >= (this.medidaCorta ? 10_000 : 30_000)) this.anotarRendimiento()
+    if (this.medida.tiempo >= (this.medidaCorta ? this.msMedidaCorta : 30_000)) this.anotarRendimiento()
     if (this.enVuelo || this.porHacer === 0) return
     let n = Math.min(this.porHacer, MAX_FOTOGRAMAS_SEGUIDOS * this.velocidad)
     // No recuperar de golpe más de lo que cabe en un ciclo (v0.24.1)
@@ -781,7 +782,7 @@ export class Sesion {
     this.medida.tiempo += dt
     this.medida.refrescos++
     this.medida.modo = 'propio'
-    if (this.medida.tiempo >= (this.medidaCorta ? 10_000 : 30_000)) this.anotarRendimiento()
+    if (this.medida.tiempo >= (this.medidaCorta ? this.msMedidaCorta : 30_000)) this.anotarRendimiento()
   }
 
   /**
@@ -891,11 +892,17 @@ export class Sesion {
    * congela poco después, suele cerrarse antes de los 30 s y a veces a la fuerza, sin la medida del cierre
    */
   private medidaCorta = true
+  /**
+   * GameCube (v0.81.2): la primera medida tras abrir, a los 3 s. Dolphin usa mucha memoria y, si iOS
+   * cierra la app al poco de abrir, la medida dice cuánta (`memMb`) y si el código se llegó a traducir
+   */
+  private msMedidaCorta = 10_000
 
   private anotarRendimiento(): void {
     const m = this.medida
     if (m.refrescos === 0) return
     this.medidaCorta = false
+    this.msMedidaCorta = 10_000
     if (this.propio) {
       this.anotarRendimientoPropio()
       return

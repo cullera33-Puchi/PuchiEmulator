@@ -60,6 +60,12 @@ PROGRAMAS = {
     'mixto':       ('mixto.s',       5_500,     3),
 }
 
+# Programas que solo se construyen si se piden con --solo (no van en la página de prueba ni en
+# sus medidas): clases de coma flotante para comprobar FPRF y mcrfs contra Dolphin (v0.81.2).
+EXTRA = {
+    'clases':      ('clases.s',      50_000,    20),
+}
+
 GUION_ENLACE = """
 ENTRY(_start)
 SECTIONS
@@ -270,7 +276,8 @@ def main():
     os.makedirs(a.salida, exist_ok=True)
     solo = [s for s in a.solo.split(',') if s]
     cambio = dict((k, int(v)) for k, v in (x.split('=') for x in a.vueltas.split(',') if x))
-    for nombre, (fuente, grandes, pequenas) in PROGRAMAS.items():
+    lista = dict(PROGRAMAS, **{k: v for k, v in EXTRA.items() if k in solo})
+    for nombre, (fuente, grandes, pequenas) in lista.items():
         if solo and nombre not in solo:
             continue
         if fuente is None:

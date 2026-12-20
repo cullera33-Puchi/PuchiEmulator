@@ -549,6 +549,8 @@ export class NucleoDolphin implements NucleoMotor {
       paronDisco: this.parones.disco,
       paronOtros: this.parones.otros,
       msParonMax: Math.round(this.parones.msMax),
+      // Memoria de Dolphin (v0.81.2): iOS cierra la app si la página pide demasiada
+      memMb: Math.round(this.m.wasmMemory.buffer.byteLength / 1048576),
     }
     // El código traducido: lo que hizo al activarse (una vez) y, desde entonces, cuánto trabajo hace
     if (!this.trInformado && this.infoTr) {

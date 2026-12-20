@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.81.2",
+    "fecha": "20/12/2026",
+    "cambios": [
+      "GameCube: la app ya no se cierra al abrir F-Zero GX. Dolphin usaba casi 1 GB de memoria y ahora unos 250 MB.",
+      "F-Zero GX: el código traducido calcula cómo clasifica el juego cada resultado de sus cálculos (cero, infinito), como la consola. Evita física y choques raros.",
+      "F-Zero GX: Sand Ocean más ligero, con el ajuste que Dolphin usa para este juego.",
+      "Corregido un fallo de Dolphin en las comparaciones de números con decimales."
+    ]
+  },
+  {
     "version": "0.81.1",
     "fecha": "20/12/2026",
     "cambios": [

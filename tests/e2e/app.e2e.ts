@@ -4821,6 +4821,14 @@ test('GameCube con Dolphin: abre el disco de prueba, mando de GameCube, estados 
   await expect
     .poll(async () => page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Rendimiento').map((e) => e.x ?? '').join('\n')), { timeout: 60_000 })
     .toContain('"trActivo":1')
+  // Memoria de Dolphin (v0.81.2): con 934 MB, iOS cerraba la app al abrir F-Zero GX
+  const memorias = await page.evaluate(() =>
+    (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[])
+      .filter((e) => e.m === 'Rendimiento' && (e.x ?? '').includes('memMb'))
+      .map((e) => Number(/"memMb":(\d+)/.exec(e.x ?? '')?.[1])),
+  )
+  expect(memorias.length).toBeGreaterThan(0)
+  for (const mb of memorias) expect(mb).toBeLessThanOrEqual(400)
 
   // Estados: Dolphin los guarda entre campos
   await page.getByRole('button', { name: 'Guardar rápido' }).click()

@@ -737,7 +737,7 @@ index 68ea889..434e776 100644
  #include <fcntl.h>
  #include <net/if.h>
 diff --git a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
-index 5717ba1..5b5e391 100644
+index 5717ba1..1977691 100644
 --- a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
 +++ b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
 @@ -2,6 +2,7 @@
@@ -748,7 +748,21 @@ index 5717ba1..5b5e391 100644
  
  #include <span>
  #include <sstream>
-@@ -103,9 +104,27 @@ void CachedInterpreter::Run()
+@@ -38,7 +39,13 @@ bool CachedInterpreter::Init()
+ 
+   RefreshConfig();
+ 
++#ifdef __EMSCRIPTEN__
++  // Puchi: 128 MB serían memoria reservada de verdad en WebAssembly; con el código del juego
++  // traducido aparte, el intérprete con caché compila mucho menos. Si se llena, se vacía.
++  AllocCodeSpace(32 * 1024 * 1024);
++#else
+   AllocCodeSpace(CODE_SIZE);
++#endif
+   ResetFreeMemoryRanges();
+ 
+   jo.enableBlocklink = false;
+@@ -103,9 +110,27 @@ void CachedInterpreter::Run()
      // Start new timing slice
      // NOTE: Exceptions may change PC
      core_timing.Advance();
@@ -800,8 +814,74 @@ index affdc43..5f52309 100644
  
      // we have to check exceptions at branches apparently (or maybe just rfi?)
      if (Config::IsDebuggingEnabled())
+diff --git a/Source/Core/Core/PowerPC/Interpreter/Interpreter_FloatingPoint.cpp b/Source/Core/Core/PowerPC/Interpreter/Interpreter_FloatingPoint.cpp
+index 641a233..2a7cbaa 100644
+--- a/Source/Core/Core/PowerPC/Interpreter/Interpreter_FloatingPoint.cpp
++++ b/Source/Core/Core/PowerPC/Interpreter/Interpreter_FloatingPoint.cpp
+@@ -181,7 +181,10 @@ void Interpreter::Helper_FloatCompareOrdered(PowerPC::PowerPCState& ppc_state,
+   const u32 compare_value = static_cast<u32>(compare_result);
+ 
+   // Clear and set the FPCC bits accordingly.
+-  ppc_state.fpscr.FPRF = (ppc_state.fpscr.FPRF & ~FPCC_MASK) | compare_value;
++  // Puchi: FPRF es el campo de 5 bits sin desplazar y FPCC_MASK va desplazado (0xF << 12): con la
++  // máscara tal cual no se borraba nada y el resultado se sumaba (OR) al anterior. Como Jit64 y la
++  // consola: FPCC = el resultado, C se queda.
++  ppc_state.fpscr.FPRF = (ppc_state.fpscr.FPRF & ~(FPCC_MASK >> FPRF_SHIFT)) | compare_value;
+ 
+   ppc_state.cr.SetField(inst.CRFD, compare_value);
+ }
+@@ -216,7 +219,10 @@ void Interpreter::Helper_FloatCompareUnordered(PowerPC::PowerPCState& ppc_state,
+   const u32 compare_value = static_cast<u32>(compare_result);
+ 
+   // Clear and set the FPCC bits accordingly.
+-  ppc_state.fpscr.FPRF = (ppc_state.fpscr.FPRF & ~FPCC_MASK) | compare_value;
++  // Puchi: FPRF es el campo de 5 bits sin desplazar y FPCC_MASK va desplazado (0xF << 12): con la
++  // máscara tal cual no se borraba nada y el resultado se sumaba (OR) al anterior. Como Jit64 y la
++  // consola: FPCC = el resultado, C se queda.
++  ppc_state.fpscr.FPRF = (ppc_state.fpscr.FPRF & ~(FPCC_MASK >> FPRF_SHIFT)) | compare_value;
+ 
+   ppc_state.cr.SetField(inst.CRFD, compare_value);
+ }
+diff --git a/Source/Core/Core/PowerPC/JitCommon/JitBase.h b/Source/Core/Core/PowerPC/JitCommon/JitBase.h
+index 7cee1a2..6d12f73 100644
+--- a/Source/Core/Core/PowerPC/JitCommon/JitBase.h
++++ b/Source/Core/Core/PowerPC/JitCommon/JitBase.h
+@@ -130,9 +130,17 @@ protected:
+ 
+     JitBlock* curBlock;
+ 
++#ifdef __EMSCRIPTEN__
++    // Puchi: en WebAssembly no hay memoria perezosa (serían 384 MB reservados de verdad) y el
++    // intérprete con caché no los lee. Se quedan mínimos y no se tocan.
++    Common::LazyMemoryRegionBitSet fifoWriteAddresses{64};
++    Common::LazyMemoryRegionBitSet pairedQuantizeAddresses{64};
++    Common::LazyMemoryRegionBitSet noSpeculativeConstantsAddresses{64};
++#else
+     Common::LazyMemoryRegionBitSet fifoWriteAddresses{INSTRUCTION_BIT_SET_SIZE};
+     Common::LazyMemoryRegionBitSet pairedQuantizeAddresses{INSTRUCTION_BIT_SET_SIZE};
+     Common::LazyMemoryRegionBitSet noSpeculativeConstantsAddresses{INSTRUCTION_BIT_SET_SIZE};
++#endif
+   };
+ 
+   PPCAnalyst::CodeBlock code_block;
+diff --git a/Source/Core/Core/PowerPC/JitCommon/JitCache.cpp b/Source/Core/Core/PowerPC/JitCommon/JitCache.cpp
+index 35a9b96..2667ef7 100644
+--- a/Source/Core/Core/PowerPC/JitCommon/JitCache.cpp
++++ b/Source/Core/Core/PowerPC/JitCommon/JitCache.cpp
+@@ -345,7 +345,11 @@ void JitBaseBlockCache::InvalidateICacheInternal(u32 physical_address, u32 addre
+     // FIFO write address cache, so we don't end up with FIFO checks in places they shouldn't
+     // be (this can clobber flags, and thus break any optimization that relies on flags
+     // being in the right place between instructions).
++#ifndef __EMSCRIPTEN__  // Puchi: marcas mínimas en WebAssembly (ver JitBase.h).
+     if (!forced)
++#else
++    if (false)
++#endif
+     {
+       const size_t start_bit = address / sizeof(UGeckoInstruction);
+       const size_t end_bit = (address + length) / sizeof(UGeckoInstruction);
 diff --git a/Source/Core/Core/PowerPC/JitInterface.cpp b/Source/Core/Core/PowerPC/JitInterface.cpp
-index 2054441..47f92b1 100644
+index 2054441..26a1b10 100644
 --- a/Source/Core/Core/PowerPC/JitInterface.cpp
 +++ b/Source/Core/Core/PowerPC/JitInterface.cpp
 @@ -3,6 +3,8 @@
@@ -841,6 +921,17 @@ index 2054441..47f92b1 100644
    // This corresponds to a PPC code loop that:
    // - calls some form of dcb* instruction on 'address'
    // - increments 'address' by the size of a cache line (0x20 bytes)
+@@ -310,6 +321,10 @@ void JitInterface::InvalidateICacheLinesFromJIT(JitInterface& jit_interface, u32
+ 
+ void JitInterface::CompileExceptionCheck(ExceptionType type)
+ {
++#ifdef __EMSCRIPTEN__
++  // Puchi: el intérprete con caché no usa estas marcas (ver JitBase.h).
++  return;
++#endif
+   if (!m_jit)
+     return;
+ 
 diff --git a/Source/Core/Core/Puchi.cpp b/Source/Core/Core/Puchi.cpp
 new file mode 100644
 index 0000000..3445ca0
@@ -1396,6 +1487,28 @@ index 7c1f916..26c1bc4 100644
  
    if (m_draw_counter == 0)
    {
+diff --git a/Source/Core/VideoCommon/VertexManagerBase.h b/Source/Core/VideoCommon/VertexManagerBase.h
+index 84d0c54..4323097 100644
+--- a/Source/Core/VideoCommon/VertexManagerBase.h
++++ b/Source/Core/VideoCommon/VertexManagerBase.h
+@@ -99,9 +99,17 @@ public:
+ 
+   // Streaming buffer sizes.
+   // Texel buffer will fit the maximum size of an encoded GX texture. 1024x1024, RGBA8 = 4MB.
++#ifdef __EMSCRIPTEN__
++  // Puchi: en WebGL 2 (sin BaseVertex) cada envío se sube desde el principio del búfer
++  // (BufferSubData), con una copia en la memoria del núcleo: basta con lo de un envío.
++  static constexpr u32 VERTEX_STREAM_BUFFER_SIZE = MAXVBUFFERSIZE;
++  static constexpr u32 INDEX_STREAM_BUFFER_SIZE = 1024 * 1024;
++  static constexpr u32 UNIFORM_STREAM_BUFFER_SIZE = 1024 * 1024;
++#else
+   static constexpr u32 VERTEX_STREAM_BUFFER_SIZE = 48 * 1024 * 1024;
+   static constexpr u32 INDEX_STREAM_BUFFER_SIZE = 8 * 1024 * 1024;
+   static constexpr u32 UNIFORM_STREAM_BUFFER_SIZE = 64 * 1024 * 1024;
++#endif
+   static constexpr u32 TEXEL_STREAM_BUFFER_SIZE = 16 * 1024 * 1024;
+ 
+   VertexManagerBase();
 diff --git a/Source/Core/VideoCommon/VideoBackendBase.cpp b/Source/Core/VideoCommon/VideoBackendBase.cpp
 index 4f6eec1..aa174a7 100644
 --- a/Source/Core/VideoCommon/VideoBackendBase.cpp
