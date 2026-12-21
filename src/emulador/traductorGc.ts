@@ -127,24 +127,91 @@ const N_MEDIDAS = 21
  * Si el código del ejecutable del disco ya está en la memoria de la consola, tal cual (las 7 secciones de
  * texto del DOL). Antes de activar el traductor: si el juego aún no lo ha cargado, se espera.
  */
-export function dolEnRam(m: Pick<ModuloConTraductor, 'HEAPU8' | '_gc_dol_tam' | '_gc_dol' | '_gc_tr_ram'>): boolean {
+export function dolEnRam(m: ModuloDol): boolean {
+  const h = m.HEAPU8
+  let alguna = false
+  let igual = true
+  const hay = seccionesTexto(m, (f, o, tam) => {
+    if (!igual) return
+    for (let i = 0; i < tam; i++)
+      if (h[f + i] !== h[o + i]) {
+        igual = false
+        return
+      }
+    alguna = true
+  })
+  return hay && igual && alguna
+}
+
+/** Cómo se parece el código de la memoria al del ejecutable del disco (v0.81.16) */
+export interface ComparacionDol {
+  /** Bytes de texto del ejecutable */
+  bytes: number
+  /** Palabras de 4 bytes distintas en la memoria */
+  distintas: number
+  /** Primera dirección distinta (0 si no hay ninguna) */
+  primera: number
+  /** Secciones de texto con algo distinto */
+  secciones: number
+  /** De las distintas, las que en la memoria son cero */
+  ceros: number
+  /** Huella del texto de la memoria: si no cambia de un intento al siguiente, el juego ya no lo toca */
+  firma: number
+}
+
+type ModuloDol = Pick<ModuloConTraductor, 'HEAPU8' | '_gc_dol_tam' | '_gc_dol' | '_gc_tr_ram'>
+
+/** Recorre las secciones de texto del DOL con su sitio en la memoria (`f`) y en el ejecutable (`p + off`) */
+function seccionesTexto(m: ModuloDol, alHacer: (f: number, o: number, tam: number, dir: number) => void): boolean {
   const n = m._gc_dol_tam()
   const ram = m._gc_tr_ram() >>> 0
   if (n < 0x100 || !ram) return false
   const h = m.HEAPU8
   const p = m._gc_dol() >>> 0
   const b32 = (o: number) => ((h[p + o] << 24) | (h[p + o + 1] << 16) | (h[p + o + 2] << 8) | h[p + o + 3]) >>> 0
-  let alguna = false
   for (let s = 0; s < 7; s++) {
     const off = b32(s * 4)
     const dir = b32(0x48 + s * 4)
     const tam = b32(0x90 + s * 4)
     if (!tam || off + tam > n) continue
-    const f = ram + (dir & 0x01ffffff)
-    for (let i = 0; i < tam; i++) if (h[f + i] !== h[p + off + i]) return false
-    alguna = true
+    alHacer(ram + (dir & 0x01ffffff), p + off, tam, dir)
   }
-  return alguna
+  return true
+}
+
+/**
+ * Compara el texto del ejecutable con la memoria palabra a palabra (v0.81.16): un juego que cambia su propio
+ * código al arrancar (Mario Power Tennis no aparecía nunca tal cual) se reconoce si cambia poco y deja de
+ * cambiarlo. null si no hay ejecutable o memoria.
+ */
+export function compararDol(m: ModuloDol): ComparacionDol | null {
+  const h = m.HEAPU8
+  const c: ComparacionDol = { bytes: 0, distintas: 0, primera: 0, secciones: 0, ceros: 0, firma: 0x811c9dc5 }
+  const hay = seccionesTexto(m, (f, o, tam, dir) => {
+    let distintas = 0
+    for (let i = 0; i + 3 < tam; i += 4) {
+      const a = h[f + i] | (h[f + i + 1] << 8) | (h[f + i + 2] << 16) | (h[f + i + 3] << 24)
+      c.firma = Math.imul(c.firma ^ a, 0x01000193) >>> 0
+      if (a !== (h[o + i] | (h[o + i + 1] << 8) | (h[o + i + 2] << 16) | (h[o + i + 3] << 24))) {
+        if (!c.distintas && !distintas) c.primera = (dir + i) >>> 0
+        if (!a) c.ceros++
+        distintas++
+      }
+    }
+    c.bytes += tam
+    c.distintas += distintas
+    if (distintas) c.secciones++
+  })
+  return hay ? c : null
+}
+
+/**
+ * Pone en el ejecutable del disco (la copia que se traduce y con la que Dolphin compara cada 60 campos) el
+ * texto que el juego tiene en la memoria (v0.81.16)
+ */
+export function adoptarTextoDeRam(m: ModuloDol): void {
+  const h = m.HEAPU8
+  seccionesTexto(m, (f, o, tam) => h.copyWithin(o, f, f + tam))
 }
 
 /**

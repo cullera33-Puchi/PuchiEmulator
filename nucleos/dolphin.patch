@@ -20,6 +20,253 @@ index f07f697..b7f03e8 100644
    dolphin_find_optional_system_library(HIDAPI Externals/hidapi)
  endif()
  
+diff --git a/Source/Core/AudioCommon/Mixer.cpp b/Source/Core/AudioCommon/Mixer.cpp
+index 59d8189..2e1a5bd 100644
+--- a/Source/Core/AudioCommon/Mixer.cpp
++++ b/Source/Core/AudioCommon/Mixer.cpp
+@@ -2,6 +2,9 @@
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
+ #include "AudioCommon/Mixer.h"
++#ifdef __EMSCRIPTEN__
++#include "Core/Puchi.h"
++#endif
+ 
+ #include <algorithm>
+ #include <cmath>
+@@ -51,6 +54,10 @@ Mixer::~Mixer()
+ 
+ void Mixer::DoState(PointerWrap& p)
+ {
++#ifdef __EMSCRIPTEN__
++  if (p.IsReadMode())
++    PuchiVaciar();
++#endif
+   m_dma_mixer.DoState(p);
+   m_streaming_mixer.DoState(p);
+   for (auto& mixer : m_wiimote_speaker_mixers)
+@@ -224,6 +231,14 @@ void Mixer::PushSamples(const s16* samples, std::size_t num_samples)
+     // Big-endian RL-orderered stereo samples.
+ 
+     const s16* ptr = samples;
++#ifdef __EMSCRIPTEN__
++    if (m_puchi_directo)
++    {
++      for (std::size_t i = 0; i != num_samples; ++i, ptr += 2)
++        m_puchi_dma.Meter(Common::swap16(ptr[1]), Common::swap16(ptr[0]));
++    }
++    else
++#endif
+     for (std::size_t i = 0; i != num_samples; ++i)
+     {
+       m_dma_mixer.PushSample(Common::swap16(ptr[1]), Common::swap16(ptr[0]));
+@@ -247,6 +262,14 @@ void Mixer::PushStreamingSamples(const s16* samples, std::size_t num_samples)
+     // Big-endian RL-orderered stereo samples.
+ 
+     const s16* ptr = samples;
++#ifdef __EMSCRIPTEN__
++    if (m_puchi_directo)
++    {
++      for (std::size_t i = 0; i != num_samples; ++i, ptr += 2)
++        m_puchi_disco.Meter(Common::swap16(ptr[1]), Common::swap16(ptr[0]));
++    }
++    else
++#endif
+     for (std::size_t i = 0; i != num_samples; ++i)
+     {
+       m_streaming_mixer.PushSample(Common::swap16(ptr[1]), Common::swap16(ptr[0]));
+@@ -473,6 +496,102 @@ void Mixer::RefreshConfig()
+   m_config_wiimote_enable_speaker = Config::Get(Config::MAIN_WIIMOTE_ENABLE_SPEAKER);
+ }
+ 
++#ifdef __EMSCRIPTEN__
++void Mixer::PuchiRemuestreo::Vaciar()
++{
++  l.assign(2, 0.0f);
++  r.assign(2, 0.0f);
++  pos = 2.0;
++  salida.clear();
++}
++
++void Mixer::PuchiRemuestreo::Sacar(double paso)
++{
++  const std::size_t n = l.size();
++  while (pos + 3.0 < static_cast<double>(n))
++  {
++    const std::size_t i = static_cast<std::size_t>(pos);
++    const float t1 = static_cast<float>(pos - static_cast<double>(i));
++    const float t2 = t1 * t1;
++    const float t3 = t2 * t1;
++    const float c0 = (+0.0f + 1.0f * t1 - 2.0f * t2 + 1.0f * t3) / 12.0f;
++    const float c1 = (+0.0f - 8.0f * t1 + 15.0f * t2 - 7.0f * t3) / 12.0f;
++    const float c2 = (+3.0f + 0.0f * t1 - 7.0f * t2 + 4.0f * t3) / 3.0f;
++    const float c3 = (+0.0f + 2.0f * t1 + 5.0f * t2 - 4.0f * t3) / 3.0f;
++    const float c4 = (+0.0f - 1.0f * t1 - 6.0f * t2 + 7.0f * t3) / 12.0f;
++    const float c5 = (+0.0f + 0.0f * t1 + 1.0f * t2 - 1.0f * t3) / 12.0f;
++    salida.push_back(c0 * l[i - 2] + c1 * l[i - 1] + c2 * l[i] + c3 * l[i + 1] + c4 * l[i + 2] +
++                     c5 * l[i + 3]);
++    salida.push_back(c0 * r[i - 2] + c1 * r[i - 1] + c2 * r[i] + c3 * r[i + 1] + c4 * r[i + 2] +
++                     c5 * r[i + 3]);
++    pos += paso;
++  }
++  // Fuera lo ya usado, menos dos muestras de historia
++  const std::size_t usado = static_cast<std::size_t>(pos);
++  if (usado > 2)
++  {
++    const std::size_t q = std::min(usado - 2, n);
++    l.erase(l.begin(), l.begin() + q);
++    r.erase(r.begin(), r.begin() + q);
++    pos -= static_cast<double>(q);
++  }
++}
++
++void Mixer::PuchiDirecto(bool activo)
++{
++  m_puchi_directo = activo;
++  PuchiVaciar();
++}
++
++void Mixer::PuchiVaciar()
++{
++  m_puchi_dma.Vaciar();
++  m_puchi_disco.Vaciar();
++}
++
++std::size_t Mixer::PuchiSacar(std::vector<s16>& salida)
++{
++  const double frecuencia = m_output_sample_rate ? m_output_sample_rate : 48000.0;
++  const auto paso = [&](const MixerFifo& f) {
++    return static_cast<double>(f.GetInputSampleRateDividend()) / f.GetInputSampleRateDivisor() /
++           frecuencia;
++  };
++  m_puchi_dma.Sacar(paso(m_dma_mixer));
++  m_puchi_disco.Sacar(paso(m_streaming_mixer));
++  std::vector<float>& a = m_puchi_dma.salida;
++  std::vector<float>& b = m_puchi_disco.salida;
++  // El DMA de sonido marca cuánto sale (manda ceros cuando el juego no lo usa); lo del disco se suma
++  const std::size_t na = a.size() / 2;
++  const std::size_t n = na ? na : b.size() / 2;
++  const std::size_t nb = std::min(n, b.size() / 2);
++  const auto va = m_dma_mixer.GetVolume();
++  const auto vb = m_streaming_mixer.GetVolume();
++  const float al = va.first / 256.0f, ar = va.second / 256.0f;
++  const float bl = vb.first / 256.0f, br = vb.second / 256.0f;
++  const std::size_t base = salida.size();
++  salida.resize(base + n * 2);
++  for (std::size_t i = 0; i < n; ++i)
++  {
++    float izq = i < na ? a[2 * i] * al : 0.0f;
++    float der = i < na ? a[2 * i + 1] * ar : 0.0f;
++    if (i < nb)
++    {
++      izq += b[2 * i] * bl;
++      der += b[2 * i + 1] * br;
++    }
++    salida[base + 2 * i] = MathUtil::SaturatingCast<s16>(std::lround(izq));
++    salida[base + 2 * i + 1] = MathUtil::SaturatingCast<s16>(std::lround(der));
++  }
++  a.erase(a.begin(), a.begin() + std::min(a.size(), n * 2));
++  b.erase(b.begin(), b.begin() + nb * 2);
++  // Lo del disco que sobre espera a la siguiente vez, como mucho una décima de segundo
++  const std::size_t max = static_cast<std::size_t>(frecuencia / 10) * 2;
++  if (b.size() > max)
++    b.erase(b.begin(), b.end() - max);
++  return n;
++}
++#endif
++
+ void Mixer::MixerFifo::DoState(PointerWrap& p)
+ {
+   p.Do(m_input_sample_rate_divisor);
+@@ -594,9 +713,20 @@ bool Mixer::MixerFifo::Dequeue(Granule* granule)
+   const std::size_t head = m_queue_head.load(std::memory_order_acquire);
+   std::size_t tail = m_queue_tail.load(std::memory_order_acquire);
+ 
++#ifdef __EMSCRIPTEN__
++  if (this == &m_mixer->m_dma_mixer)
++  {
++    Puchi::g_mez_nivel_suma += (head - tail) & GRANULE_QUEUE_MASK;
++    Puchi::g_mez_nivel_n++;
++  }
++#endif
+   // Checks to see if the queue has gotten too long.
+   if (granule_queue_size < ((head - tail) & GRANULE_QUEUE_MASK))
+   {
++#ifdef __EMSCRIPTEN__
++    if (this == &m_mixer->m_dma_mixer)
++      Puchi::g_mez_saltos++;
++#endif
+     // Jump the playhead to half the queue size behind the head.
+     const std::size_t gap = (granule_queue_size >> 1) + 1;
+     tail = (head - gap) & GRANULE_QUEUE_MASK;
+@@ -610,6 +740,10 @@ bool Mixer::MixerFifo::Dequeue(Granule* granule)
+     const bool is_running = Core::GetState(Core::System::GetInstance()) == Core::State::Running;
+     if (m_mixer->m_config_fill_audio_gaps && is_running)
+     {
++#ifdef __EMSCRIPTEN__
++      if (this == &m_mixer->m_dma_mixer)
++        Puchi::g_mez_bucles++;
++#endif
+       // Jump the playhead to half the queue size behind the head.
+       // This provides smoother audio playback than suddenly stopping.
+       const std::size_t gap = std::max<std::size_t>(2, granule_queue_size >> 1) - 1;
+diff --git a/Source/Core/AudioCommon/Mixer.h b/Source/Core/AudioCommon/Mixer.h
+index 268ce01..d0c0775 100644
+--- a/Source/Core/AudioCommon/Mixer.h
++++ b/Source/Core/AudioCommon/Mixer.h
+@@ -4,6 +4,7 @@
+ #pragma once
+ 
+ #include <array>
++#include <vector>
+ #include <atomic>
+ #include <bit>
+ 
+@@ -63,6 +64,17 @@ public:
+   // 54000000 doesn't work here as it doesn't evenly divide with 32000, but 108000000 does
+   static constexpr u64 FIXED_SAMPLE_RATE_DIVIDEND = 54000000 * 2;
+ 
++#ifdef __EMSCRIPTEN__
++  // Puchi (v0.81.16): sonido directo. Lo que mandan el DMA de sonido y el disco se pasa a la
++  // frecuencia de salida en cuanto se pide (PuchiSacar), sin la cola de granos de MixerFifo, que
++  // guardaba unos 50 ms de sonido. Lo saca el envoltorio en el mismo hilo que lo produce.
++  void PuchiDirecto(bool activo);
++  bool PuchiEsDirecto() const { return m_puchi_directo; }
++  void PuchiVaciar();
++  // Añade a `salida` (izquierda y derecha intercaladas) lo llegado desde la última vez; devuelve los pares
++  std::size_t PuchiSacar(std::vector<s16>& salida);
++#endif
++
+ private:
+   const std::size_t SURROUND_CHANNELS = 6;
+ 
+@@ -169,6 +181,26 @@ private:
+ 
+   void RefreshConfig();
+ 
++#ifdef __EMSCRIPTEN__
++  // Muestras de una fuente pendientes de pasar a la frecuencia de salida (Hermite de 6 puntos, como
++  // MixerFifo::Mix), con dos de historia delante, y lo ya pasado
++  struct PuchiRemuestreo
++  {
++    std::vector<float> l{0.0f, 0.0f}, r{0.0f, 0.0f};
++    double pos = 2.0;
++    std::vector<float> salida;
++    void Meter(s16 izquierda, s16 derecha)
++    {
++      l.push_back(izquierda);
++      r.push_back(derecha);
++    }
++    void Sacar(double paso);
++    void Vaciar();
++  };
++  bool m_puchi_directo = false;
++  PuchiRemuestreo m_puchi_dma, m_puchi_disco;
++#endif
++
+   MixerFifo m_dma_mixer{this, FIXED_SAMPLE_RATE_DIVIDEND / 32000};
+   MixerFifo m_streaming_mixer{this, FIXED_SAMPLE_RATE_DIVIDEND / 48000};
+   std::array<MixerFifo, 4> m_wiimote_speaker_mixers{
 diff --git a/Source/Core/CMakeLists.txt b/Source/Core/CMakeLists.txt
 index 3349637..1590e95 100644
 --- a/Source/Core/CMakeLists.txt
@@ -1457,10 +1704,10 @@ index 2054441..26a1b10 100644
  
 diff --git a/Source/Core/Core/Puchi.cpp b/Source/Core/Core/Puchi.cpp
 new file mode 100644
-index 0000000..02b836c
+index 0000000..5980d64
 --- /dev/null
 +++ b/Source/Core/Core/Puchi.cpp
-@@ -0,0 +1,463 @@
+@@ -0,0 +1,467 @@
 +// PuchiEmulator: enganches entre Dolphin y la envoltura de la app (ver Puchi.h).
 +#include "Core/Puchi.h"
 +
@@ -1487,6 +1734,10 @@ index 0000000..02b836c
 +u64 g_ax_listas = 0;
 +u64 g_ai_bloques = 0;
 +u32 g_ai_max = 0;
++u64 g_mez_bucles = 0;
++u64 g_mez_saltos = 0;
++u64 g_mez_nivel_suma = 0;
++u64 g_mez_nivel_n = 0;
 +int g_alfa_destino = 1;
 +
 +double Ahora()
@@ -1926,10 +2177,10 @@ index 0000000..02b836c
 +}  // namespace Puchi
 diff --git a/Source/Core/Core/Puchi.h b/Source/Core/Core/Puchi.h
 new file mode 100644
-index 0000000..4fe6712
+index 0000000..12e5a76
 --- /dev/null
 +++ b/Source/Core/Core/Puchi.h
-@@ -0,0 +1,109 @@
+@@ -0,0 +1,115 @@
 +// PuchiEmulator: enganches entre Dolphin y la envoltura de la app (nucleos/gc/main.cpp).
 +// Sin hilos de Emscripten, la consola corre en una fibra: al acabar cada campo de vídeo, la CPU
 +// vuelve al bucle de CPUManager::Run y desde allí cede el control a la app hasta el siguiente.
@@ -1984,6 +2235,12 @@ index 0000000..4fe6712
 +extern u64 g_ax_listas;
 +extern u64 g_ai_bloques;
 +extern u32 g_ai_max;
++// Mezclador de Dolphin (v0.81.16): veces que se ha quedado sin sonido y ha repetido lo anterior, veces
++// que ha saltado sonido por tener de más y nivel de su cola (en trozos de medio grano) al sacar cada grano
++extern u64 g_mez_bucles;
++extern u64 g_mez_saltos;
++extern u64 g_mez_nivel_suma;
++extern u64 g_mez_nivel_n;
 +// Microsegundos desde un origen fijo
 +double Ahora();
 +

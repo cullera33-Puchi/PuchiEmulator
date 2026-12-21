@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.81.16",
+    "fecha": "21/12/2026",
+    "cambios": [
+      "GameCube: el sonido sale unos 50 ms antes, sin pasar por la cola del mezclador de Dolphin.",
+      "GameCube: los juegos que retocan su propio código al arrancar, como parece que hace Mario Power Tennis, también usan el código traducido.",
+      "GameCube: si un juego no llega a usar el código traducido, el registro dice por qué."
+    ]
+  },
+  {
     "version": "0.81.15",
     "fecha": "21/12/2026",
     "cambios": [

@@ -59,8 +59,38 @@ enum {
     E_TB_CPU,            /* 0x4C base de tiempos del trabajo de procesador (último fotograma) */
     E_TB_GPU,            /* 0x50 base de tiempos desde el final de la FIFO hasta el testigo */
     E_ERRORES,           /* 0x54 bits: 1 GPU sin testigo, 2 disco, 4 tarjeta al guardar */
+#ifdef CAMBIA_CODIGO
+    E_CAMBIO,            /* 0x58 lo que devuelve valor_cambiable() (prueba-gc-cambia.iso: 0x2222) */
+#endif
     E_ULTIMO
 };
+
+/* ------------------------------------------------------------------------------------------
+ * Código que el programa cambia al arrancar (prueba-gc-cambia.iso, compilado con CAMBIA_CODIGO)
+ *
+ * Algunos juegos retocan su propio código al arrancar: el ejecutable que queda en la memoria ya no
+ * es el del disco. En la variante, el programa cambia la instrucción «li r3,0x1111» de
+ * valor_cambiable() por «li r3,0x2222» antes de nada, y cada fotograma pinta un cuadro verde si
+ * la función devuelve 0x2222 y rojo si no. La app tiene que traducir el código tal como queda en
+ * la memoria: si tradujera el del disco, el cuadro se volvería rojo.
+ * ---------------------------------------------------------------------------------------- */
+#ifdef CAMBIA_CODIGO
+__attribute__((noipa)) uint32_t valor_cambiable(void)
+{
+    return 0x1111;
+}
+
+static void cambiar_codigo(void)
+{
+    volatile uint32_t *p = (volatile uint32_t *)(uintptr_t)valor_cambiable;
+    for (int i = 0; i < 4; i++)
+        if (p[i] == 0x38601111u) { /* li r3,0x1111 */
+            p[i] = 0x38602222u;    /* li r3,0x2222 */
+            __asm__ volatile("dcbst 0,%0\n\tsync\n\ticbi 0,%0\n\tisync" : : "r"(p + i) : "memory");
+            return;
+        }
+}
+#endif
 
 /* ------------------------------------------------------------------------------------------
  * Utilidades
@@ -1027,6 +1057,9 @@ static uint32_t firma(void)
 
 void principal(void)
 {
+#ifdef CAMBIA_CODIGO
+    cambiar_codigo();
+#endif
     volatile uint32_t *e = ESTADO;
     for (int i = 0; i < E_ULTIMO; i++)
         e[i] = 0;
@@ -1147,6 +1180,11 @@ void principal(void)
             cuadro(490, 400, 50, 40, m.conectado ? C_VERDE : C_ROJO);
             cuadro(550, 400, 50, 40, modo_carga ? C_NARANJA : C_APAGADO);
         }
+#ifdef CAMBIA_CODIGO
+        /* El código cambiado al arrancar: verde si se usa tal como quedó en la memoria */
+        e[E_CAMBIO] = valor_cambiable();
+        cuadro(500, 450, 100, 24, e[E_CAMBIO] == 0x2222 ? C_VERDE : C_ROJO);
+#endif
         if (guardado_visto)
             guardado_visto--;
         /* Contadores en bits: fotograma y tarjeta */

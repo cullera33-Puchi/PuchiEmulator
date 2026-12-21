@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { dolEnRam, funcionesDeFuera, leerCalientes, MEDIDA_TR, medidaTraductor, modulosEnRam, ponerEnMapa, textoCalientes } from './traductorGc'
+import { adoptarTextoDeRam, compararDol, dolEnRam, funcionesDeFuera, leerCalientes, MEDIDA_TR, medidaTraductor, modulosEnRam, ponerEnMapa, textoCalientes } from './traductorGc'
 
 /** Un DOL mínimo con una sección de texto de 16 bytes en 0x80003100 */
 function dolDePrueba(): Uint8Array {
@@ -38,6 +38,42 @@ describe('dolEnRam (GameCube, v0.81.0)', () => {
     const m = moduloCon(dolDePrueba(), true)
     m.HEAPU8[0x10000 + 0x3100 + 7] ^= 1
     expect(dolEnRam(m)).toBe(false)
+  })
+})
+
+describe('compararDol y adoptarTextoDeRam (GameCube, v0.81.16)', () => {
+  it('cuenta las palabras que el juego ha cambiado en su código y dónde está la primera', () => {
+    const m = moduloCon(dolDePrueba(), true)
+    expect(compararDol(m)).toMatchObject({ bytes: 16, distintas: 0, primera: 0, secciones: 0, ceros: 0 })
+    m.HEAPU8[0x10000 + 0x3100 + 9] ^= 1
+    m.HEAPU8.fill(0, 0x10000 + 0x3100 + 12, 0x10000 + 0x3100 + 16)
+    expect(compararDol(m)).toMatchObject({ bytes: 16, distintas: 2, primera: 0x80003108, secciones: 1, ceros: 1 })
+  })
+
+  it('la huella cambia si cambia la memoria y no si cambia el ejecutable', () => {
+    const m = moduloCon(dolDePrueba(), true)
+    const antes = compararDol(m)!.firma
+    m.HEAPU8[0x1000 + 0x100 + 2] ^= 1
+    expect(compararDol(m)!.firma).toBe(antes)
+    m.HEAPU8[0x10000 + 0x3100 + 2] ^= 1
+    expect(compararDol(m)!.firma).not.toBe(antes)
+  })
+
+  it('con el texto de la memoria puesto en el ejecutable, ya está en la memoria', () => {
+    const m = moduloCon(dolDePrueba(), true)
+    m.HEAPU8[0x10000 + 0x3100 + 5] = 0x99
+    expect(dolEnRam(m)).toBe(false)
+    adoptarTextoDeRam(m)
+    expect(dolEnRam(m)).toBe(true)
+    expect(m.HEAPU8[0x1000 + 0x100 + 5]).toBe(0x99)
+    // La cabecera del ejecutable no se toca
+    expect(m.HEAPU8[0x1000 + 0x48]).toBe(0x80)
+  })
+
+  it('sin ejecutable o sin consola arrancada, nada', () => {
+    const m = moduloCon(dolDePrueba(), true)
+    expect(compararDol({ ...m, _gc_dol_tam: () => 0 })).toBeNull()
+    expect(compararDol({ ...m, _gc_tr_ram: () => 0 })).toBeNull()
   })
 })
 

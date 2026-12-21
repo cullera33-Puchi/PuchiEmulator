@@ -4810,6 +4810,44 @@ test('GameCube: si el hilo del traductor no arranca, el código se traduce en el
     .toContain('"trActivo":1')
 })
 
+test('GameCube: un juego que cambia su propio código al arrancar también se traduce, con el código de la memoria (v0.81.16)', async ({ page, browserName }) => {
+  const nucleo = fileURLToPath(new URL('../../public/nucleos/dolphin.wasm', import.meta.url))
+  const disco = rom('prueba-gc-cambia.iso')
+  test.skip(!existsSync(nucleo) || !existsSync(disco), 'Sin el núcleo de Dolphin o el disco de prueba de GameCube')
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(120_000)
+  await page.goto('/')
+  await selector(page).setInputFiles(disco)
+  await expect(page.getByText('Juego añadido a GameCube')).toBeVisible({ timeout: 20_000 })
+  await entrar(page, 'GameCube')
+  await page.getByRole('button', { name: /^prueba-gc-cambia, GameCube/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 90_000 })
+  const leerRastro = () =>
+    page.evaluate(() =>
+      (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[])
+        .filter((e) => e.m === 'Arranque de GameCube')
+        .map((e) => JSON.parse(e.x ?? '{}') as Record<string, number | string>),
+    )
+  // El programa cambia una instrucción al arrancar: el ejecutable de la memoria ya no es el del disco. Hasta la
+  // v0.81.15 la app esperaba a verlo tal cual y el juego se quedaba sin traducir (Mario Power Tennis)
+  await expect.poll(async () => (await leerRastro()).some((r) => r.paso === 'traducido'), { timeout: 60_000 }).toBe(true)
+  const cambio = (await leerRastro()).find((r) => r.paso === 'ejecutable cambiado por el juego')
+  expect(cambio?.trPalabras).toBe(1)
+  expect(cambio?.trSecciones).toBe(1)
+  await expect
+    .poll(async () => page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Rendimiento').map((e) => e.x ?? '').join('\n')), { timeout: 60_000 })
+    .toContain('"trActivo":1')
+  // Con el código traducido de la memoria, la función cambiada devuelve lo nuevo: el cuadro de abajo, en verde.
+  // Con el del disco saldría rojo
+  const punto = (x: number, y: number) =>
+    page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement, [x, y]) => [...((t) => { t.width = c.width; t.height = c.height; const g = t.getContext('2d')!; g.drawImage(c, 0, 0); return g })(document.createElement('canvas')).getImageData(Math.floor(c.width * x), Math.floor(c.height * y), 1, 1).data.slice(0, 3)], [x / 640, y / 480])
+  const cerca = (a: number[], b: number[]) => a.every((v, i) => Math.abs(v - b[i]) <= 30)
+  await expect.poll(async () => cerca(await punto(550, 462), [40, 200, 41]), { timeout: 30_000 }).toBe(true)
+  const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
+  expect(registro).not.toContain('El emulador ha fallado')
+  expect(registro).not.toContain('"trCambio":')
+})
+
 test('GameCube: los discos se reconocen por su cabecera, con su tarjeta en el inicio, y los de Wii no se añaden', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_OPFS)
   await page.goto('/')

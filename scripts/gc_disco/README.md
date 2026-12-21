@@ -27,6 +27,7 @@ El resultado es reproducible: con el mismo compilador sale byte a byte igual.
 | `prueba-gc.iso` | 32 KB | Disco GCM normal |
 | `prueba-gc-carga.iso` | 32 KB | El mismo, con `config.bin` en el modo de carga |
 | `prueba-gc.ciso` | 64 KB | `prueba-gc.iso` en CISO, con bloques de 32 KB |
+| `prueba-gc-cambia.iso` | 32 KB | El programa compilado con `CAMBIA_CODIGO`: cambia su propio código al arrancar (v0.81.16) |
 
 ## El disco
 
@@ -211,3 +212,7 @@ Las capturas son el XFB leído de la RAM. Se comprobó lo siguiente:
 - sin tarjeta, el indicador sale gris.
 
 No se ha probado en una consola real.
+
+## El disco que cambia su código (v0.81.16)
+
+Algunos juegos retocan su propio código al arrancar, y el ejecutable que queda en la memoria ya no es el del disco. `prueba-gc-cambia.iso` lleva el programa compilado con `CAMBIA_CODIGO`: antes de nada cambia la instrucción `li r3,0x1111` de `valor_cambiable()` por `li r3,0x2222` (con `dcbst`, `sync`, `icbi` e `isync`), y en cada fotograma guarda lo que devuelve la función en 0x80002058 y pinta un cuadro en (500, 450) de 100 por 24: verde si devuelve 0x2222 y rojo si no. La app tiene que traducir el código tal como queda en la memoria; con el del disco, el cuadro se volvería rojo. Los otros discos no llevan nada de esto y salen byte a byte igual que antes.

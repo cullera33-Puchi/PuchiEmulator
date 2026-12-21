@@ -130,6 +130,9 @@ std::vector<s16> s_sonido;
 std::vector<s16> s_mezcla;
 double s_muestras_pendientes = 0;
 u64 s_ticks_antes = 0;
+// Sonido directo (v0.81.16, gc_ajuste 7): sin la cola de granos del mezclador de Dolphin
+bool s_sonido_directo = true;
+int s_campos_sin_sonido = 0;
 
 // Medidas acumuladas
 double s_ms_total = 0;
@@ -215,16 +218,29 @@ void SacarSonido(Core::System& system)
     n = FRECUENCIA / 4;
     s_muestras_pendientes = n;
   }
-  if (!n)
-    return;
   s_muestras_pendientes -= n;
   SoundStream* stream = system.GetSoundStream();
   if (!stream || !stream->GetMixer())
     return;
   FrecuenciaMezclador(system);
-  s_mezcla.resize(n * 2);
-  stream->GetMixer()->Mix(s_mezcla.data(), n);
-  s_sonido.insert(s_sonido.end(), s_mezcla.begin(), s_mezcla.end());
+  Mixer* mezclador = stream->GetMixer();
+  if (mezclador->PuchiEsDirecto() != s_sonido_directo)
+    mezclador->PuchiDirecto(s_sonido_directo);
+  if (s_sonido_directo)
+  {
+    // Sonido directo (v0.81.16): lo que ha mandado la consola en este campo, sin la cola de granos del
+    // mezclador (unos 50 ms de retraso). Si no llega nada en tres campos seguidos, silencio por el tiempo.
+    if (mezclador->PuchiSacar(s_sonido))
+      s_campos_sin_sonido = 0;
+    else if (++s_campos_sin_sonido >= 3 && n)
+      s_sonido.resize(s_sonido.size() + n * 2, 0);
+  }
+  else if (n)
+  {
+    s_mezcla.resize(n * 2);
+    mezclador->Mix(s_mezcla.data(), n);
+    s_sonido.insert(s_sonido.end(), s_mezcla.begin(), s_mezcla.end());
+  }
   // Si la app no lo recoge, no crece sin límite
   if (s_sonido.size() > FRECUENCIA)
     s_sonido.erase(s_sonido.begin(), s_sonido.end() - FRECUENCIA);
@@ -334,7 +350,8 @@ EMSCRIPTEN_KEEPALIVE int gc_iniciar(int ancho, int alto)
 
 // Ajustes antes de arrancar. 1: resolución interna (1 a 3). 2: medir. 3: registro a la consola. 4: dibujo por
 // software (para el reproductor de capturas). 6: dos hilos (solo en dolphin2h, v0.81.14): el dibujo de Dolphin
-// en su propio hilo, a la vez que el procesador; devuelve si se ha puesto (gc_dos_hilos).
+// en su propio hilo, a la vez que el procesador; devuelve si se ha puesto (gc_dos_hilos). 7: sonido directo
+// (v0.81.16), sin la cola de granos del mezclador de Dolphin.
 EMSCRIPTEN_KEEPALIVE void gc_ajuste(int clave, int valor)
 {
   switch (clave)
@@ -367,6 +384,9 @@ EMSCRIPTEN_KEEPALIVE void gc_ajuste(int clave, int valor)
       Config::SetCurrent(Config::MAIN_CPU_THREAD, false);
     }
 #endif
+    break;
+  case 7:  // sonido directo (1, por defecto) o con la cola de granos del mezclador de Dolphin (0)
+    s_sonido_directo = valor != 0;
     break;
   case 10:  // traza del código traducido: una de cada 2^valor entradas (0: nada)
     Puchi::g_tr_traza = valor > 0 && valor < 63 ? (1ull << valor) : 0;
@@ -746,6 +766,14 @@ EMSCRIPTEN_KEEPALIVE double gc_medida(int cual)
     return static_cast<double>(Puchi::g_bytes_vertices) / 1024.0;
   case 18:  // llamadas de estado a WebGL que no cambiaban nada y no se han hecho
     return static_cast<double>(GLExtensions::PuchiSaltadas());
+  case 19:  // veces que el mezclador de Dolphin se ha quedado sin sonido y ha repetido lo anterior
+    return static_cast<double>(Puchi::g_mez_bucles);
+  case 20:  // veces que el mezclador ha saltado sonido por tener de más
+    return static_cast<double>(Puchi::g_mez_saltos);
+  case 21:  // suma del nivel de la cola del mezclador (en medios granos) al sacar cada grano
+    return static_cast<double>(Puchi::g_mez_nivel_suma);
+  case 22:  // granos sacados
+    return static_cast<double>(Puchi::g_mez_nivel_n);
   default:
     return 0;
   }

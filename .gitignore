@@ -98,4 +98,5 @@ juegos_locales/
 !tests/fixtures/prueba-gc.iso
 !tests/fixtures/prueba-gc-carga.iso
 !tests/fixtures/prueba-gc.ciso
+!tests/fixtures/prueba-gc-cambia.iso
 __pycache__/

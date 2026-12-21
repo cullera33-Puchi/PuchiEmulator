@@ -16,6 +16,7 @@ Salida (en tests/fixtures):
     prueba-gc.iso        disco normal
     prueba-gc-carga.iso  el mismo con config.bin en modo de carga
     prueba-gc.ciso       el disco normal en formato CISO (bloques de 32 KB)
+    prueba-gc-cambia.iso el programa que cambia su propio código al arrancar (v0.81.16)
 """
 import argparse
 import math
@@ -179,13 +180,14 @@ def elf_a_dol(elf):
 
 # ---- Compilación ---------------------------------------------------------------------------
 
-def compilar(obj, suma_textura):
+def compilar(obj, suma_textura, cambia=False):
     (obj / 'tono.h').write_text(cabecera_tono())
     (obj / 'programa.ld').write_text(ENLACE_PROGRAMA)
     (obj / 'cargador.ld').write_text(ENLACE_CARGADOR)
     cc = PREFIJO + 'gcc'
     comunes = OPCIONES_CC + [f'-I{AQUI}', f'-I{obj}']
-    ejecutar([cc, *comunes, f'-DSUMA_TEXTURA=0x{suma_textura:08X}u', '-c', AQUI / 'prueba.c',
+    ejecutar([cc, *comunes, f'-DSUMA_TEXTURA=0x{suma_textura:08X}u',
+              *(['-DCAMBIA_CODIGO=1'] if cambia else []), '-c', AQUI / 'prueba.c',
               '-o', obj / 'prueba.o'])
     ejecutar([cc, *comunes, '-c', AQUI / 'crt0.S', '-o', obj / 'crt0.o'])
     ejecutar([cc, *comunes, '-static', '-Wl,--build-id=none', '-Wl,-T', obj / 'programa.ld',
@@ -198,7 +200,7 @@ def compilar(obj, suma_textura):
     if len(texto) + len(datos) != 1 or entrada != DIR_CARGADOR:
         raise SystemExit('el cargador tiene que ser una sola sección que empiece por entrada()')
     cargador = (texto + datos)[0][1]
-    (obj / 'prueba.dol').write_bytes(dol)
+    (obj / ('prueba-cambia.dol' if cambia else 'prueba.dol')).write_bytes(dol)
     return dol, cargador
 
 
@@ -283,14 +285,16 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         obj = pathlib.Path(a.obj) if a.obj else pathlib.Path(tmp)
         obj.mkdir(parents=True, exist_ok=True)
+        dol_cambia, _ = compilar(obj, suma, cambia=True)
         dol, cargador = compilar(obj, suma)
-    for nombre, modo in (('prueba-gc.iso', 0), ('prueba-gc-carga.iso', 1)):
-        imagen, colocados = disco(dol, cargador, [('config.bin', configuracion(modo)),
-                                                  ('textura.bin', tex)])
+    for nombre, modo, ejecutable in (('prueba-gc.iso', 0, dol), ('prueba-gc-carga.iso', 1, dol),
+                                     ('prueba-gc-cambia.iso', 0, dol_cambia)):
+        imagen, colocados = disco(ejecutable, cargador, [('config.bin', configuracion(modo)),
+                                                         ('textura.bin', tex)])
         (salida / nombre).write_bytes(imagen)
-        print(f'{nombre}: {len(imagen)} bytes, DOL de {len(dol)} bytes, cargador de '
+        print(f'{nombre}: {len(imagen)} bytes, DOL de {len(ejecutable)} bytes, cargador de '
               f'{len(cargador)} bytes, ficheros {colocados}')
-        if modo == 0:
+        if nombre == 'prueba-gc.iso':
             c = ciso(imagen)
             (salida / 'prueba-gc.ciso').write_bytes(c)
             print(f'prueba-gc.ciso: {len(c)} bytes')

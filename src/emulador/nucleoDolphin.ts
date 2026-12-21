@@ -19,7 +19,7 @@ import type { FicheroSombreadores, NucleoMotor } from './nucleo'
 import { prepararNucleo } from './nucleo'
 import { puedeDosHilos } from './nucleoPlay'
 import type { InfoTraductor, ModuloConTraductor, Traductor } from './traductorGc'
-import { activarTraductor, cargarTraductor, dolEnRam, leerCalientes, leerMedidasTr, medidaTraductor, revisarModulos, MUESTREO_HW, TABLA_CALIENTE, textoCalientes } from './traductorGc'
+import { activarTraductor, adoptarTextoDeRam, cargarTraductor, compararDol, dolEnRam, leerCalientes, leerMedidasTr, medidaTraductor, revisarModulos, MUESTREO_HW, TABLA_CALIENTE, textoCalientes } from './traductorGc'
 import { TraductorAparte } from './traductorGcAparte'
 import type { MensajeRegistro } from './ritmoPropio'
 
@@ -93,6 +93,12 @@ const CAMPOS_ENTRE_INTENTOS_TR = 30
  */
 const CAMPOS_ENTRE_MODULOS = 30
 const MAX_INTENTOS_TR = 120
+/**
+ * Lo más del código del ejecutable que puede haber cambiado el juego para traducir lo que hay en la memoria
+ * (v0.81.16), y a qué intento se anota en el registro que no aparece (unos 4 s)
+ */
+const MAX_TEXTO_CAMBIADO = 0.1
+const INTENTO_AVISO_DOL = 8
 /**
  * Si el hilo del traductor no entrega el ejecutable en este tiempo (v0.81.14), se traduce aquí, como antes: que
  * un hilo que no arranca en el iPhone no deje el juego sin traducir
@@ -370,6 +376,10 @@ export class NucleoDolphin implements NucleoMotor {
    */
   private traductor: Traductor | null
   private intentosTr = 0
+  /** El ejecutable en la memoria, distinto del del disco (v0.81.16): huella del último intento y si se ha anotado */
+  private firmaDol = -1
+  private avisoDol = false
+  private textoDiferencia = ''
   private infoTr: InfoTraductor | null = null
   private errorTr = ''
   private trInformado = false
@@ -549,10 +559,10 @@ export class NucleoDolphin implements NucleoMotor {
     if (!traductor) return
     // Comparar el ejecutable (más de 1 MB) en cada campo sería trabajo de más
     if (this.intentosTr++ % CAMPOS_ENTRE_INTENTOS_TR !== 0) return
-    if (!dolEnRam(this.m)) {
+    if (!dolEnRam(this.m) && !this.dolCambiadoPorElJuego()) {
       if (this.intentosTr > CAMPOS_ENTRE_INTENTOS_TR * MAX_INTENTOS_TR) {
         this.traductor = null
-        this.errorTr = this.m._gc_dol_tam() < 0x100 ? 'el disco no tiene ejecutable que traducir' : 'el ejecutable no aparece en la memoria'
+        this.errorTr = this.m._gc_dol_tam() < 0x100 ? 'el disco no tiene ejecutable que traducir' : `el ejecutable no aparece en la memoria${this.textoDiferencia}`
       }
       return
     }
@@ -580,6 +590,35 @@ export class NucleoDolphin implements NucleoMotor {
       }
     }
     this.traducirAqui(traductor)
+  }
+
+  /**
+   * Un juego que cambia algo de su propio código al arrancar (v0.81.16; Mario Power Tennis nunca aparecía tal
+   * cual y se quedaba sin traducir): si es poco y no cambia en dos intentos seguidos, se traduce lo que hay en
+   * la memoria, que es lo que hace Dolphin. Si después lo vuelve a cambiar, TraducidoComprobar lo ve y todo
+   * vuelve a Dolphin, como siempre. El registro dice qué no coincide.
+   */
+  private dolCambiadoPorElJuego(): boolean {
+    const c = compararDol(this.m)
+    if (!c || !c.distintas) return false
+    const datos = { trPalabras: c.distintas, trPalabrasTexto: c.bytes >> 2, trCeros: c.ceros, trSecciones: c.secciones, trPrimera: c.primera.toString(16) }
+    this.textoDiferencia = ` (${c.distintas} de ${c.bytes >> 2} palabras distintas, la primera en ${datos.trPrimera})`
+    if (c.distintas * 4 > c.bytes * MAX_TEXTO_CAMBIADO) {
+      // Muy distinto: aún no está cargado u otro ejecutable. Se anota una vez, a los pocos segundos
+      if (!this.avisoDol && this.intentosTr > CAMPOS_ENTRE_INTENTOS_TR * INTENTO_AVISO_DOL) {
+        this.avisoDol = true
+        this.rastro('ejecutable sin encontrar', datos)
+      }
+      this.firmaDol = -1
+      return false
+    }
+    if (c.firma !== this.firmaDol) {
+      this.firmaDol = c.firma
+      return false
+    }
+    adoptarTextoDeRam(this.m)
+    this.rastro('ejecutable cambiado por el juego', datos)
+    return true
   }
 
   /** Traduce el ejecutable en este hilo, con el juego parado mientras dura (como hasta la v0.81.13) */
