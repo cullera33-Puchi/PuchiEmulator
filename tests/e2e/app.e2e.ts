@@ -96,6 +96,42 @@ async function entrar(page: Page, consola: string) {
   await page.getByTestId('consolas').getByRole('button', { name: new RegExp(`^${consola},`) }).click()
 }
 
+/** Un mando Bluetooth simulado: lo pulsado está en window.__pulsados (botones estándar). Antes de abrir la app */
+async function mandoSimulado(page: Page) {
+  await page.addInitScript(() => {
+    const w = window as unknown as { __pulsados: number[] }
+    w.__pulsados = []
+    Object.defineProperty(navigator, 'getGamepads', {
+      configurable: true,
+      value: () => [
+        {
+          id: 'Mando de prueba',
+          index: 0,
+          connected: true,
+          mapping: 'standard',
+          timestamp: performance.now(),
+          axes: [0, 0, 0, 0],
+          buttons: Array.from({ length: 17 }, (_, i) => ({ pressed: w.__pulsados.includes(i), touched: false, value: w.__pulsados.includes(i) ? 1 : 0 })),
+        },
+      ],
+    })
+  })
+  const poner = (...b: number[]) => page.evaluate((x) => void ((window as unknown as { __pulsados: number[] }).__pulsados = x), b)
+  const pulsar = async (...b: number[]) => {
+    await poner(...b)
+    await page.waitForTimeout(150)
+    await poner()
+    await page.waitForTimeout(150)
+  }
+  /** Select mantenido y otro botón: los atajos de la app */
+  const atajo = async (b: number) => {
+    await poner(8)
+    await page.waitForTimeout(100)
+    await pulsar(8, b)
+  }
+  return { poner, pulsar, atajo }
+}
+
 /** Añade una ROM desde el inicio y entra en la biblioteca de su consola. */
 async function anadir(page: Page, fichero: string) {
   await selector(page).setInputFiles(rom(fichero))
@@ -3934,31 +3970,7 @@ test('mando que tapa la pantalla: imagen a todo lo ancho hasta el mando, sin bot
 })
 
 test('mando Bluetooth: oculta los botones, atajos, menú con el mando y Ajustes (v0.50.0)', async ({ page }) => {
-  // Un mando simulado: lo pulsado está en window.__pulsados (botones estándar)
-  await page.addInitScript(() => {
-    const w = window as unknown as { __pulsados: number[] }
-    w.__pulsados = []
-    Object.defineProperty(navigator, 'getGamepads', {
-      configurable: true,
-      value: () => [
-        {
-          id: 'Mando de prueba',
-          index: 0,
-          connected: true,
-          mapping: 'standard',
-          timestamp: performance.now(),
-          axes: [0, 0, 0, 0],
-          buttons: Array.from({ length: 17 }, (_, i) => ({ pressed: w.__pulsados.includes(i), touched: false, value: w.__pulsados.includes(i) ? 1 : 0 })),
-        },
-      ],
-    })
-  })
-  const pulsar = async (...b: number[]) => {
-    await page.evaluate((x) => ((window as unknown as { __pulsados: number[] }).__pulsados = x), b)
-    await page.waitForTimeout(150)
-    await page.evaluate(() => ((window as unknown as { __pulsados: number[] }).__pulsados = []))
-    await page.waitForTimeout(150)
-  }
+  const { pulsar } = await mandoSimulado(page)
   await page.goto('/')
   await anadir(page, 'prueba.gba')
   await page.getByRole('button', { name: /prueba, Game Boy Advance/ }).first().click()
@@ -4023,6 +4035,135 @@ test('mando Bluetooth: oculta los botones, atajos, menú con el mando y Ajustes 
   expect(tabla).toBe(2)
   await page.getByRole('button', { name: 'Restablecer los botones' }).click()
   await expect(page.getByText('Configurados')).toBeHidden()
+})
+
+test('jugar en la tele: la imagen adelantada, solo la imagen con el mando y el juego y su partida como siempre (v0.83.0)', async ({ page }) => {
+  const { poner, pulsar, atajo } = await mandoSimulado(page)
+  // Los nodos de retraso del sonido y la pantalla encendida, anotados
+  await page.addInitScript(() => {
+    const w = window as unknown as { __retrasos: DelayNode[]; __encendida: number }
+    w.__retrasos = []
+    w.__encendida = 0
+    const crear = AudioContext.prototype.createDelay
+    AudioContext.prototype.createDelay = function (...x) {
+      const n = crear.apply(this, x)
+      w.__retrasos.push(n)
+      return n
+    }
+    Object.defineProperty(navigator, 'wakeLock', {
+      configurable: true,
+      value: {
+        request: async () => {
+          w.__encendida++
+          return { released: false, release: async () => void w.__encendida-- }
+        },
+      },
+    })
+  })
+  await page.setViewportSize({ width: 874, height: 402 })
+  await page.goto('/')
+  await anadir(page, 'prueba.gba')
+  await page.getByRole('button', { name: /prueba, Game Boy Advance/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
+  const encendida = () => page.evaluate(() => (window as unknown as { __encendida: number }).__encendida)
+  expect(await encendida()).toBe(0)
+  await page.getByRole('button', { name: 'Menú', exact: true }).click()
+  await page.getByRole('button', { name: 'Jugar en la tele' }).click()
+  const hoja = page.getByRole('dialog', { name: 'Jugar en la tele' })
+  await expect(hoja.getByLabel('Adelantar la imagen, en milisegundos')).toHaveCount(0)
+  await hoja.getByRole('switch', { name: 'Jugar en la tele' }).click()
+  await hoja.getByLabel('Adelantar la imagen, en milisegundos').fill('99')
+  await hoja.getByRole('button', { name: 'Adelantar la imagen: 1 ms más' }).click()
+  await expect(hoja).toContainText('100 ms, 6 fotogramas')
+  await hoja.getByLabel('Retrasar el sonido, en milisegundos').fill('40')
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __retrasos: DelayNode[] }).__retrasos.at(-1)?.delayTime.value)).toBeCloseTo(0.04, 3)
+  await page.waitForTimeout(500)
+  await hoja.getByRole('button', { name: 'Volver al menú' }).click()
+  await page.getByRole('button', { name: 'Seguir jugando' }).click()
+
+  // Con el mando, solo la imagen, a todo el alto y sin la fila de herramientas; la pantalla no se apaga
+  await poner(1)
+  await expect.poll(() => colorCentral(page)).toEqual([0, 251, 0])
+  await poner()
+  await expect.poll(() => colorCentral(page)).toEqual([0, 0, 255])
+  await expect(page.getByTestId('juego')).toHaveClass(/con-mando.*tele/)
+  await expect(page.getByRole('button', { name: 'Menú', exact: true })).toBeHidden()
+  await expect(page.getByRole('button', { name: 'Guardar rápido' })).toBeHidden()
+  await expect.poll(async () => (await page.getByTestId('pantalla').boundingBox())!.height).toBeGreaterThan(395)
+  const caja = (await page.getByTestId('pantalla').boundingBox())!
+  expect(Math.abs(caja.x + caja.width / 2 - 437)).toBeLessThan(2)
+  expect(await encendida()).toBe(1)
+
+  // Botones de sobra para corregir muchas veces, un guardado rápido y su carga con lo adelantado puesto
+  for (let i = 0; i < 6; i++) await pulsar(1)
+  await atajo(4)
+  await expect(page.getByText('Guardado rápido', { exact: true })).toBeVisible()
+  await atajo(5)
+  await expect(page.getByText('Guardado rápido cargado')).toBeVisible()
+  await poner(1)
+  await expect.poll(() => colorCentral(page)).toEqual([0, 251, 0])
+  await poner()
+  await page.waitForTimeout(1500)
+  await atajo(9)
+  await expect(page.getByRole('button', { name: 'Salir' })).toBeVisible()
+  expect(await encendida()).toBe(0)
+  await page.getByRole('button', { name: 'Enviar registro de esta partida' }).click()
+  const medida = () => page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Rendimiento').map((e) => JSON.parse(e.x ?? '{}')))
+  await expect.poll(async () => (await medida()).length).toBeGreaterThan(0)
+  const medidas = await medida()
+  expect(medidas.at(-1).adelanto).toBe(6)
+  expect(medidas.reduce((n, m) => n + m.correcciones, 0)).toBeGreaterThan(8)
+  expect(medidas.reduce((n, m) => n + m.desajustes, 0)).toBe(0)
+
+  // La partida es la del juego de verdad: al volver a abrirlo desde el principio, la marca está
+  await page.getByRole('button', { name: 'Salir' }).click()
+  await expect(page.getByTestId('juego')).toBeHidden({ timeout: 15_000 })
+  const partida = await page.evaluate(
+    () =>
+      new Promise<number>((resolver) => {
+        const r = indexedDB.open('puchiemulator')
+        r.onsuccess = () => {
+          const g = r.result.transaction('partidas').objectStore('partidas').getAll()
+          g.onsuccess = () => resolver(new Uint8Array(g.result[0].datos)[0])
+        }
+      }),
+  )
+  expect(partida).toBe(0x5a)
+})
+
+test('jugar en la tele: la prueba mide el retraso con el mando y lo pone (v0.83.0)', async ({ page }) => {
+  await mandoSimulado(page)
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Ajustes', exact: true }).click()
+  await page.getByRole('button', { name: /^Jugar en la tele/ }).click()
+  await page.getByRole('switch', { name: 'Jugar en la tele' }).click()
+  await page.getByRole('button', { name: 'Medir el retraso de la tele' }).click()
+  await expect(page.getByTestId('pulsaciones')).toHaveText('0 de 10')
+  // Quien prueba: pulsa 120 ms después de cada destello, que es lo que tardaría la tele
+  await page.evaluate(() => {
+    const w = window as unknown as { __pulsados: number[] }
+    const circulo = document.querySelector<HTMLElement>('[data-testid="medir-retraso"] .size-24 > div')!
+    let antes = false
+    const mirar = () => {
+      if (!document.contains(circulo)) return
+      const blanco = circulo.style.backgroundColor === 'rgb(255, 255, 255)'
+      if (blanco && !antes) {
+        setTimeout(() => (w.__pulsados = [1]), 120)
+        setTimeout(() => (w.__pulsados = []), 250)
+      }
+      antes = blanco
+      requestAnimationFrame(mirar)
+    }
+    mirar()
+  })
+  const usar = page.getByRole('button', { name: /^Usar \d+ ms$/ })
+  await expect(usar).toBeVisible({ timeout: 20_000 })
+  const ms = Number(/\d+/.exec((await usar.textContent())!)![0])
+  expect(ms).toBeGreaterThan(105)
+  expect(ms).toBeLessThan(175)
+  await usar.click()
+  await expect(page.getByTestId('medir-retraso')).toBeHidden()
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('puchiemulator-ajustes') ?? '{}').tele)).toEqual({ activo: true, imagenMs: ms, sonidoMs: 0 })
 })
 
 test('PlayStation: discos que entraron como juegos aparte («CD1», «CD2 2») se juntan desde la biblioteca (v0.50.1)', async ({ page, browserName }) => {

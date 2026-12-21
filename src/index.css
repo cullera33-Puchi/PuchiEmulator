@@ -1969,6 +1969,36 @@ body.en-juego .aviso {
   display: none;
 }
 
+/* Jugar en la tele (v0.83.0): con el mando Bluetooth, solo la imagen, en negro y a todo el tamaño que deje la
+   pantalla. Sin fila de herramientas ni menú: Select y Start lo abren, y al tocar la pantalla vuelve todo.
+   En vertical, por debajo de la isla */
+.juego.tele.con-mando {
+  background: #000;
+}
+.juego.tele.con-mando .herramientas,
+.juego.tele.con-mando .boton-menu {
+  display: none;
+}
+.juego.tele.con-mando:not(.tapado) .zona-pantalla {
+  position: absolute !important;
+  inset: 0 !important;
+  width: auto !important;
+  height: auto !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  transform: none !important;
+  align-items: center !important;
+  justify-content: center !important;
+}
+@container juego (orientation: portrait) {
+  .juego.tele.con-mando:not(.tapado) .zona-pantalla {
+    top: var(--seguro-arriba) !important;
+  }
+}
+
 /* Mando que tapa la parte de abajo de la pantalla (v0.52.0, GameSir Pocket Taco), en vertical: la imagen a
    todo lo ancho, sin marco, entre la isla (por debajo, sin taparla) y el borde del mando (--limite-tapa,
    desde arriba), y nada debajo: lo que hubiera lo tapa el mando. Manda sobre las disposiciones de cada

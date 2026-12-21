@@ -17,7 +17,8 @@ import { actualizarJuego, guardarEstado, guardarPartida, guardarSesionJuego, gua
 import { discoDelEstado, listaDeDiscos } from '../lib/discos'
 import { envios } from '../lib/trucos'
 import { registrar } from '../lib/registro'
-import { admiteSeis, SISTEMAS } from '../lib/sistemas'
+import { admiteAdelanto, admiteSeis, SISTEMAS } from '../lib/sistemas'
+import { fotogramasDeAdelanto } from './adelanto'
 import { altavoz } from './audio'
 import { AtajosMando, bit, botonesDeMando, botonesDeMandoGc, gatillosDeMando, MANDO, palancaDeMando, pulsadosMando, type AtajoMando, type LecturaMando } from './botones'
 import { horaComun, type EntradaRitmo, type EventoRitmo } from './ritmoPropio'
@@ -859,7 +860,7 @@ export class Sesion {
   /** Pide `n` fotogramas al motor y, al volver, enseña la imagen, suena y guarda lo de rebobinar. */
   private enviar(n: number, mascara: number, frecuenciaSonido: number): void {
     this.enVuelo = true
-    this.motor.fotogramas({ n, mascara, turbo: this.turbo, correr: this.correr, extra: this.extra, sinSonido: sinSonidoA(this.velocidad), palanca: this.n64 || this.palancasPsx ? this.palanca(0) : undefined, palancaDer: this.palancasPsx ? this.palanca(1) : undefined, gatillos: this.gc ? this.gatillos() : undefined }).then(
+    this.motor.fotogramas({ n, mascara, turbo: this.turbo, correr: this.correr, extra: this.extra, sinSonido: sinSonidoA(this.velocidad), sinAdelanto: this.velocidad !== 1, palanca: this.n64 || this.palancasPsx ? this.palanca(0) : undefined, palancaDer: this.palancasPsx ? this.palanca(1) : undefined, gatillos: this.gc ? this.gatillos() : undefined }).then(
       (r) => {
         this.enVuelo = false
         if (this.cerrada || this.roto) {
@@ -1044,6 +1045,8 @@ export class Sesion {
           ...medidaEstirado(sumarEstirado(h, this.altavoz.tomarEstirado()), seg),
           entradas: m.entradas,
           ...this.tomarRetrasosMando(),
+          // Imagen adelantada para la tele (v0.83.0)
+          ...(h.tele ?? {}),
           cambiosTamano: m.cambiosTamano,
           tamano: `${this.tamano.ancho}x${this.tamano.alto}`,
           // PlayStation 2 (v0.59.3): código y gráficos nuevos, dibujo, geometría y qué causa los parones
@@ -1457,6 +1460,42 @@ export class Sesion {
     this.porHacer = 0
     this.mostrar(r.imagenes)
     return r.ok
+  }
+
+  /** Lo último que se ha pedido adelantar, en ms, y la petición en marcha (v0.83.0) */
+  private msAdelanto = 0
+  private poniendoAdelanto: Promise<number> | null = null
+
+  /**
+   * Adelantar la imagen `ms` milisegundos para jugar en la tele (v0.83.0); 0, quitarlo. Devuelve los
+   * fotogramas que quedan puestos. Si se cambia varias veces seguidas (el deslizador), solo vale la última.
+   */
+  ponerAdelanto(ms: number): Promise<number> {
+    this.msAdelanto = admiteAdelanto(this.o.juego.sistema) ? Math.max(0, ms) : 0
+    this.poniendoAdelanto ??= this.aplicarAdelanto().finally(() => (this.poniendoAdelanto = null))
+    return this.poniendoAdelanto
+  }
+
+  private async aplicarAdelanto(): Promise<number> {
+    for (;;) {
+      if (!this.motor || this.cerrada || this.roto || this.cierre) return 0
+      const ms = this.msAdelanto
+      const n = fotogramasDeAdelanto(ms, this.paso)
+      try {
+        let r = await this.motor.ponerAdelanto(n)
+        if (r.necesitaRom) {
+          const rom = await leerRomGuardada(this.o.juego.id)
+          if (!rom || this.cerrada || this.cierre) return 0
+          r = await this.motor.ponerAdelanto(n, rom)
+          registrar('info', 'Imagen adelantada para la tele', { ms, fotogramas: r.fotogramas })
+        }
+        if (ms === this.msAdelanto) return r.fotogramas
+      } catch (e) {
+        if (this.cerrada || this.cierre) return 0
+        registrar('aviso', 'No se pudo adelantar la imagen', { sistema: this.o.juego.sistema, mensaje: (e as Error)?.message })
+        return 0
+      }
+    }
   }
 
   /** Cambia una opción del núcleo con el juego en marcha. */

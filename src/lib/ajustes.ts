@@ -173,6 +173,11 @@ export interface Ajustes {
    * opción en pantalla: se activaría poniéndolo a true.
    */
   rebobinado: boolean
+  /**
+   * Jugar en la tele (v0.83.0, `tele.ts`): solo la imagen con el mando Bluetooth, la imagen adelantada estos
+   * milisegundos para compensar lo que tarda AirPlay y el sonido retrasado, si hace falta. Para todos los juegos
+   */
+  tele: { activo: boolean; imagenMs: number; sonidoMs: number }
   /** BIOS de PlayStation del usuario (v0.37.0): su nombre y tamaño; los datos van en IndexedDB */
   biosPsx?: { nombre: string; tam: number }
   /** BIOS de Neo Geo del usuario (v0.53.0, obligatoria): su nombre y tamaño; los datos van en IndexedDB */
@@ -258,6 +263,7 @@ export const POR_DEFECTO: Ajustes = {
   mandos: {},
   ordenBiblioteca: 'reciente',
   rebobinado: false,
+  tele: { activo: false, imagenMs: 0, sonidoMs: 0 },
 }
 
 const CLAVE = 'puchiemulator-ajustes'

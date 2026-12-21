@@ -91,6 +91,8 @@ export interface MedidaRitmo {
   adelantados: number
   /** Fotogramas hechos de uno en uno por ir atrasado (v0.81.10; con adelanto, también en adelantados) */
   deUno: number
+  /** Imagen adelantada (v0.83.0): fotogramas, veces que se ha corregido por un botón y veces que no cuadraba */
+  tele?: { adelanto: number; correcciones: number; desajustes: number } | { adelanto: 'fallo' }
   /** Medidas propias del núcleo (v0.59.3, PlayStation 2: código y gráficos nuevos y qué causa los parones) */
   nucleo?: Record<string, number | string>
 }
@@ -458,6 +460,7 @@ export class RitmoPropio {
       estiradoMs: sonido?.estiradoMs ?? 0,
       anadidoMs: sonido?.anadidoMs ?? 0,
       via: this.seguir?.via ?? 'temporizador',
+      tele: this.motor.medidaAdelanto?.(),
       nucleo: this.motor.medidaNucleo?.(),
     }
     this.medida = medidaVacia()
@@ -587,7 +590,7 @@ export class RitmoPropio {
     const quiereImagen = this.enVuelo < MAX_IMAGENES_EN_VUELO && (!this.limite30 || porPulso || ahora - desde >= 1000 / 30 - 3)
     // Con avance rápido, sin sonido (v0.46.0): acelerado no ayuda y procesarlo calienta el iPhone
     const sinSonido = sinSonidoA(this.velocidad)
-    const r = this.motor.fotogramas({ n, ...this.entrada, sinImagen: !quiereImagen, sinSonido, adelantar })
+    const r = this.motor.fotogramas({ n, ...this.entrada, sinImagen: !quiereImagen, sinSonido, adelantar, sinAdelanto: this.velocidad !== 1 })
     this.hechos += n
     this.totalHechos += n
     if (this.horaEntrada && this.horaEntrada !== this.horaUsada) {

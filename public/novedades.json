@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.83.0",
+    "fecha": "22/12/2026",
+    "cambios": [
+      "Jugar en la tele: en Ajustes o en el menú del juego. «Adelantar la imagen» compensa en milisegundos lo que tarda AirPlay, y hay una prueba que mide el retraso de tu tele.",
+      "Funciona en Game Boy, Color, Advance, NES, Super Nintendo, Mega Drive, Master System y Game Gear. En el resto de consolas no se puede adelantar la imagen.",
+      "Con ese modo y un mando Bluetooth solo se ve el juego, sin botones. Select y Start abren el menú.",
+      "Al jugar con un mando Bluetooth, la pantalla del iPhone ya no se apaga sola."
+    ]
+  },
+  {
     "version": "0.82.1",
     "fecha": "22/12/2026",
     "cambios": [

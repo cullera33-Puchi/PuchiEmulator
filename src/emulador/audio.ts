@@ -63,7 +63,8 @@ export class Altavoz {
           this.nodo.port.postMessage({ tipo: 'maximo', pares: Math.round(ctx.sampleRate * MAXIMO_COLA_S) })
           this.ganancia = ctx.createGain()
           this.ganancia.gain.value = this.silenciado ? 0 : this.volumen
-          this.nodo.connect(this.ganancia).connect(ctx.destination)
+          this.ganancia.connect(ctx.destination)
+          this.conectar()
         })
         .catch((e) => {
           console.warn('Sin sonido:', e)
@@ -171,7 +172,37 @@ export class Altavoz {
 
   private ultimoCanal = 0
 
+  /** Retraso añadido al sonido, en ms (v0.83.0, para jugar en la tele): 0, sin nodo de retraso */
+  private msRetraso = 0
+  private retraso: DelayNode | null = null
+
+  /**
+   * Retrasar el sonido `ms` milisegundos (v0.83.0): si la tele o los altavoces lo dan antes que la imagen.
+   * Va a la salida, después de la cola, así que no cambia el ritmo del juego ni sus cortes.
+   */
+  ponerRetraso(ms: number): void {
+    const nuevo = Math.min(1000, Math.max(0, ms || 0))
+    if (nuevo === this.msRetraso) return
+    this.msRetraso = nuevo
+    this.conectar()
+  }
+
+  /** Lo que hay entre el procesador y la salida: con retraso, un nodo nuevo (vacío de lo anterior) */
+  private conectar(): void {
+    const { contexto, nodo, ganancia } = this
+    if (!contexto || !nodo || !ganancia) return
+    nodo.disconnect()
+    this.retraso?.disconnect()
+    this.retraso = null
+    if (this.msRetraso > 0) {
+      this.retraso = contexto.createDelay(1.1)
+      this.retraso.delayTime.value = this.msRetraso / 1000
+      nodo.connect(this.retraso).connect(ganancia)
+    } else nodo.connect(ganancia)
+  }
+
   vaciar(): void {
+    if (this.retraso) this.conectar()
     this.remuestreo.reiniciar()
     this.ritmo?.reiniciar()
     this.nodo?.port.postMessage({ tipo: 'vaciar' })
@@ -187,6 +218,7 @@ export class Altavoz {
     this.contexto?.close().catch(() => undefined)
     this.contexto = null
     this.nodo = null
+    this.retraso = null
     this.listo = null
   }
 }

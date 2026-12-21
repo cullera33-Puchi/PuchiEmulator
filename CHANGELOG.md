@@ -1,5 +1,19 @@
 # Cambios
 
+## 0.83.0 (22/12/2026)
+
+Jugar en la tele, pedido por el usuario para cuando juega con AirPlay: poder ajustar en milisegundos el retraso entre el mando y la imagen.
+
+- «Jugar en la tele» en Ajustes y en el menú del juego. El retraso de AirPlay y de la tele no se puede quitar desde la app; se compensa enseñando ahora la imagen de dentro de unos fotogramas («Adelantar la imagen», de 0 a 250 ms, de uno en uno; la imagen va de fotograma en fotograma, unos 17 ms).
+- Adelanto de la imagen (`src/emulador/adelanto.ts`): un segundo núcleo, el espejo, va por delante del de verdad suponiendo que los botones no cambian (con turbo y correr fijo, los que tocan). Mientras acierta, cuesta un fotograma más por fotograma; al cambiar un botón, copia el estado del núcleo de verdad y repite los fotogramas adelantados. El núcleo de verdad nunca carga un estado por esto: la partida, los estados y el guardado son los de siempre. Cada segundo se comprueba que el espejo acertó y, si no, se copia otra vez. El sonido sale también del espejo, con el salto de cada corrección repartido en unos 2 ms.
+- Comprobado con los núcleos de verdad y ROMs propias (GBA, Game Boy, NES, Super Nintendo, Mega Drive, Master System y Game Gear) con 1, 6 y 15 fotogramas de adelanto: la imagen adelantada es idéntica a la que sale después sin adelantar, y el sonido, el mismo número de muestras. En las consolas de Nintendo 64, DS, disco y Neo Geo no se ofrece: repetir fotogramas cuesta demasiado.
+- «Medir el retraso de la tele»: un anillo que se cierra cada segundo; se pulsa a la vez que se ve el destello en la tele y sale la mediana de ocho pulsaciones.
+- «Retrasar el sonido», de 0 a 500 ms, para cuando se oye antes que la imagen: un nodo de retraso a la salida, sin tocar la cola.
+- Con el modo activado y un mando Bluetooth, solo la imagen: en negro, a todo el tamaño que deja la pantalla y sin fila de herramientas. Select y Start abren el menú, y al tocar la pantalla vuelven los botones.
+- Al jugar con un mando Bluetooth, la pantalla del iPhone ya no se apaga sola (`mantenerEncendida`): sin tocarla, se bloqueaba a su hora. Se suelta con el menú abierto, en pausa y al salir.
+- «Rendimiento» lleva `adelanto`, `correcciones` y `desajustes`.
+- Prueba unitaria de la espera del hilo con un milisegundo de margen: paró la publicación de la v0.82.0.
+
 ## 0.82.1 (22/12/2026)
 
 Pedido por el usuario: cámara lenta (11), una sola pantalla en Nintendo DS (10) y palanca de recreativa en Neo Geo (38).

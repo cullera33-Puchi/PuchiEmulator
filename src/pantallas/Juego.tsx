@@ -3,7 +3,7 @@
  * según la orientación). El menú pausa el juego; al pasar la app a segundo plano también se pausa y
  * se guarda todo.
  */
-import { BedDouble, BookOpen, Check, ChevronRight, Disc, RotateCw, Wind, FastForward, Pencil, FolderOpen, Gamepad2, Menu, Monitor, Moon, NotebookPen, Palette, Play, Rewind, RotateCcw, Save, Upload, Volume1, Volume2, VolumeX, X, ScrollText, Sparkles, Camera, Share, FileCode, Gauge, Turtle, ArrowUpDown } from 'lucide-react'
+import { BedDouble, BookOpen, Check, ChevronRight, Disc, RotateCw, Wind, FastForward, Pencil, FolderOpen, Gamepad2, Menu, Monitor, Moon, NotebookPen, Palette, Play, Rewind, RotateCcw, Save, Upload, Volume1, Volume2, VolumeX, X, ScrollText, Sparkles, Camera, Share, FileCode, Gauge, Turtle, ArrowUpDown, Tv } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Mando } from '../componentes/Mando'
 import { Hoja, Interruptor, Segmentado, useInterfaz } from '../componentes/Interfaz'
@@ -22,6 +22,7 @@ import { compartirFichero, compartirFicheros, partirZip, prepararEstadosPorParte
 import { APP_VERSION } from '../lib/version'
 import { conLibCrypt } from '../lib/libcrypt'
 import { limiteTapaPx } from '../lib/tapa'
+import { mantenerEncendida, teleDe } from '../lib/tele'
 import { ficherosDelDisco, listaDeDiscos, nombreSbiPbp, tieneSbi } from '../lib/discos'
 import { ErrorDiscoGc, extraerCodigo, soloUnHiloGc } from '../lib/discoGc'
 import { duracion } from '../lib/estadisticas'
@@ -38,6 +39,7 @@ import { Trucos } from '../componentes/Trucos'
 import { tieneTrucos } from '../lib/trucos'
 import { AjustesMando, ESCALAS } from '../componentes/AjustesMando'
 import { AjustesPantalla } from '../componentes/AjustesPantalla'
+import { JugarEnLaTele } from '../componentes/JugarEnLaTele'
 import { EditorMando } from '../componentes/EditorMando'
 import { estiloPieza, type DisposicionPiezas, type Orientacion, type Pieza } from '../lib/disposicionMando'
 import { bitCorrer, cambiarMandoJuego, claveImagen, controlesDe, extrasJrpg, mandoDe, mascaraTurbo, opcionesPs2 } from '../lib/mandoJuego'
@@ -132,6 +134,7 @@ export function Juego({ id, reanudar, alSalir }: Props) {
   const [verTemas, setVerTemas] = useState(false)
   const [verMando, setVerMando] = useState(false)
   const [verPantalla, setVerPantalla] = useState(false)
+  const [verTele, setVerTele] = useState(false)
   const [verNotas, setVerNotas] = useState(false)
   // Trucos (v0.48.0): la hoja y cuántos hay puestos
   const [verTrucos, setVerTrucos] = useState(false)
@@ -188,6 +191,7 @@ export function Juego({ id, reanudar, alSalir }: Props) {
     setMenu(false)
     setVerNotas(false)
     setVerPantalla(false)
+    setVerTele(false)
     setVerSueno(false)
     setPausaFondo(false)
     setVerEstados(false)
@@ -945,12 +949,30 @@ export function Juego({ id, reanudar, alSalir }: Props) {
   // Código del disco de PlayStation (v0.51.0), para sus trucos
   const [serie, setSerie] = useState<string | undefined>(undefined)
   const avisoMando = useRef(false)
-  const conMando = mandoEnUso && ajustes.mandoFisico?.ocultarBotones !== false
+  // Jugar en la tele (v0.83.0): con el mando, solo la imagen
+  const tele = teleDe(ajustes)
+  const conMando = mandoEnUso && (tele.activo || ajustes.mandoFisico?.ocultarBotones !== false)
   // Mando que tapa la parte de abajo de la pantalla (v0.52.0, GameSir Pocket Taco): solo con el iPhone en
   // vertical y sin «Girar la pantalla». La imagen va a todo lo ancho entre la isla y el mando
   const tapado = !!ajustes.mandoFisico?.tapa && orientacionIPhone === 'vertical' && !girada
   // Contador de FPS, en las consolas donde se mira la velocidad (v0.81.18, petición del usuario)
   const conContadorFps = sistema === 'ps2' || sistema === 'gc'
+  // La imagen adelantada y el sonido retrasado, al abrir el juego y al cambiarlos. Con el deslizador, cuando
+  // se para un momento: cada cambio obliga a copiar el juego en el segundo núcleo
+  useEffect(() => {
+    if (cargando) return
+    const t = setTimeout(() => void sesion.current?.ponerAdelanto(tele.activo ? tele.imagenMs : 0), 200)
+    return () => clearTimeout(t)
+  }, [tele.activo, tele.imagenMs, cargando])
+  useEffect(() => {
+    altavoz.ponerRetraso(tele.activo ? tele.sonidoMs : 0)
+    return () => altavoz.ponerRetraso(0)
+  }, [tele.activo, tele.sonidoMs])
+  // Con el mando no se toca la pantalla y el iPhone la apagaría a su hora
+  useEffect(() => {
+    mantenerEncendida((tele.activo || mandoEnUso) && !cargando && !error && !menu && !pausaFondo && !dormir)
+    return () => mantenerEncendida(false)
+  }, [tele.activo, mandoEnUso, cargando, error, menu, pausaFondo, dormir])
   const alMandoRef = useRef<(e: EventoMando) => void>(() => undefined)
   alMandoRef.current = (e) => {
     if (e.tipo === 'uso') {
@@ -1060,7 +1082,7 @@ export function Juego({ id, reanudar, alSalir }: Props) {
   return (
     <div className={`giro ${girada ? `girada ${ajustes.girarPantalla}` : ''}`} data-giro={girada ? (ajustes.girarPantalla === 'derecha' ? 90 : -90) : 0}>
     <div
-      className={`juego ${controles.nitido ? '' : 'suave'} ${unaMano ? 'una-mano' : ''} ${controles.pantallaGrande ? 'grande' : ''} ${mando.jrpg ? 'jrpg' : ''} ${conMando ? 'con-mando' : ''} ${tapado ? 'tapado' : ''}`}
+      className={`juego ${controles.nitido ? '' : 'suave'} ${unaMano ? 'una-mano' : ''} ${controles.pantallaGrande ? 'grande' : ''} ${mando.jrpg ? 'jrpg' : ''} ${conMando ? 'con-mando' : ''} ${tapado ? 'tapado' : ''} ${tele.activo ? 'tele' : ''}`}
       onPointerDownCapture={(e) => {
         // En la DS, la imagen es la pantalla táctil y se toca para jugar (v0.51.8): solo fuera de ella
         if (conMando && !(esTactil && e.target instanceof HTMLCanvasElement)) setMandoEnUso(false)
@@ -1329,6 +1351,13 @@ export function Juego({ id, reanudar, alSalir }: Props) {
         </button>
       </Hoja>
 
+      <Hoja oscura abierta={menu && verTele} alCerrar={() => setVerTele(false)} titulo="Jugar en la tele">
+        <JugarEnLaTele sistema={sistema} />
+        <button className="boton-texto mt-4 w-full py-2" onClick={() => setVerTele(false)}>
+          Volver al menú
+        </button>
+      </Hoja>
+
       <Hoja oscura abierta={menu && verMando} alCerrar={() => setVerMando(false)} titulo="Mando">
         <AjustesMando juego={{ id, sistema }} alEditar={editarBotones} />
         <button className="boton-texto mt-4 w-full py-2" onClick={() => setVerMando(false)}>
@@ -1357,7 +1386,7 @@ export function Juego({ id, reanudar, alSalir }: Props) {
         </button>
       </Hoja>
 
-      <Hoja oscura abierta={menu && !verEstados && !verTemas && !verMando && !verPantalla && !verSueno && !verDiscos} alCerrar={seguir} titulo={nombre}>
+      <Hoja oscura abierta={menu && !verEstados && !verTemas && !verMando && !verPantalla && !verTele && !verSueno && !verDiscos} alCerrar={seguir} titulo={nombre}>
         <div className="lista">
           <button className="fila font-semibold text-acento dark:text-acento-oscuro" onClick={seguir}>
             <Play size={20} /> Seguir jugando
@@ -1484,6 +1513,13 @@ export function Juego({ id, reanudar, alSalir }: Props) {
           <button className="fila" onClick={() => setVerPantalla(true)}>
             <Monitor size={20} className="text-acento dark:text-acento-oscuro" />
             <span className="flex-1">Pantalla</span>
+            <ChevronRight size={18} className="text-zinc-400" />
+          </button>
+          <div className="separador" />
+          <button className="fila" onClick={() => setVerTele(true)}>
+            <Tv size={20} className="text-acento dark:text-acento-oscuro" />
+            <span className="flex-1">Jugar en la tele</span>
+            {tele.activo && <span className="text-zinc-500">Activado</span>}
             <ChevronRight size={18} className="text-zinc-400" />
           </button>
           <div className="separador" />

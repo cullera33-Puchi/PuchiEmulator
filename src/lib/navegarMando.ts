@@ -121,6 +121,8 @@ export function useNavegarConMando(activo: boolean, alCerrar: () => void): void 
       }
       antes = pulsados
       if (!dir && !nuevos) return
+      // Midiendo el retraso de la tele (v0.83.0), las pulsaciones son para la prueba
+      if (document.querySelector('[data-prueba-mando]')) return
       const capa = capaDeArriba()
       if (!capa) return
       if (!usado) {

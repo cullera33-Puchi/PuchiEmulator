@@ -103,6 +103,7 @@ const metodos: Record<string, (...args: never[]) => unknown> = {
   cambiarDisco: (indice: number) => usar().cambiarDisco(indice),
   ponerTrucos: (codigos: string[]) => usar().ponerTrucos(codigos),
   ponerMando: (tipo: number) => usar().ponerMando(tipo),
+  ponerAdelanto: (n: number, rom?: ArrayBuffer) => usar().ponerAdelanto(n, rom),
   capturarFotograma: () => usar().capturarFotograma(),
   recogerCaptura: () => usar().recogerCaptura(),
   descargar: (partida?: number) => {
