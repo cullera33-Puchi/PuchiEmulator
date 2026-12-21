@@ -21,7 +21,8 @@ describe('seguir sin esperar', () => {
   it('espera lo que se pide', async () => {
     const inicio = performance.now()
     await new Promise<void>((fin) => crearSeguir(fin)!.pedir(30))
-    expect(performance.now() - inicio).toBeGreaterThanOrEqual(29)
+    // setTimeout de Node recorta la espera a milisegundos enteros y puede saltar uno antes
+    expect(performance.now() - inicio).toBeGreaterThanOrEqual(28)
   })
 
   it('deja pasar los mensajes que llegan mientras tanto', async () => {
