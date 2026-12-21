@@ -163,7 +163,7 @@ const CARPETA_CACHE = '/usuario/Cache'
 const ES_LISTA_SOMBREADORES = /^[\w-]+\.uidcache$/
 
 /** Medida acumulada del núcleo (`gc_medida`) */
-const MEDIDA = { msConsola: 0, msGpu: 1, dibujos: 2, sombreadores: 3, discoKb: 4, presentadas: 5, campos: 6, dspCrc: 7, axListas: 8, aiBloques: 9, aiMax: 10, msGpuHilo: 11, msEsperaGpu: 12, dosHilos: 13, listaSombreadores: 14, msListaSombreadores: 15, kbParametros: 16, kbVertices: 17, glSaltadas: 18, sombModo: 23, sombDiferidos: 24, sombListos: 25, sombSaltados: 26, sombPendientes: 27, msSombPedir: 28, msSombConsulta: 29, msSombTerminar: 30, msSombMax: 31, sombFallidos: 32 } as const
+const MEDIDA = { msConsola: 0, msGpu: 1, dibujos: 2, sombreadores: 3, discoKb: 4, presentadas: 5, campos: 6, dspCrc: 7, axListas: 8, aiBloques: 9, aiMax: 10, msGpuHilo: 11, msEsperaGpu: 12, dosHilos: 13, listaSombreadores: 14, msListaSombreadores: 15, kbParametros: 16, kbVertices: 17, glSaltadas: 18, sombModo: 23, sombDiferidos: 24, sombListos: 25, sombSaltados: 26, sombPendientes: 27, msSombPedir: 28, msSombConsulta: 29, msSombTerminar: 30, msSombMax: 31, sombFallidos: 32, paletas: 33 } as const
 /** `gc_cpu` */
 const CPU = { pc: 0, lr: 1, parches: 5, mmu: 6 } as const
 
@@ -171,10 +171,10 @@ function hex8(v: number): string {
   return (v >>> 0).toString(16).padStart(8, '0')
 }
 
-/** Medida de la resolución interna (1 a 3): el lienzo de 640 x 480 multiplicado */
+/** Medida de la resolución interna (1 a 3, en medios: x1,5 desde la v0.81.19): el lienzo de 640 x 480 multiplicado */
 export function medidaLienzoGc(factor: number): { ancho: number; alto: number } {
-  const f = Math.max(1, Math.min(3, Math.round(factor) || 1))
-  return { ancho: ANCHO * f, alto: ALTO * f }
+  const f = Math.max(1, Math.min(3, Math.round(factor * 2) / 2 || 1))
+  return { ancho: Math.round(ANCHO * f), alto: Math.round(ALTO * f) }
 }
 
 /**
@@ -360,6 +360,7 @@ export class NucleoDolphin implements NucleoMotor {
   private listaInformada = false
   /** KB subidos a la tarjeta gráfica y llamadas saltadas, en la medida anterior (v0.81.15) */
   private kbAntes = [0, 0, 0]
+  private paletasAntes = 0
   /** Sombreadores sin parar el juego (v0.81.17): lecturas anteriores de `gc_medida` 24 a 30 y 32 */
   private sombAntes = [0, 0, 0, 0, 0, 0, 0]
   /** Medidas para el registro: lecturas anteriores de `gc_medida` y parones */
@@ -422,7 +423,7 @@ export class NucleoDolphin implements NucleoMotor {
   }
 
   /**
-   * Carga Dolphin. Opciones: `gc-resolucion` (1, 2 o 3: la resolución interna, que decide la medida del
+   * Carga Dolphin. Opciones: `gc-resolucion` (1, 1.5, 2 o 3: la resolución interna, que decide la medida del
    * lienzo), `gc-traductor` («no» para jugar con el intérprete de Dolphin, sin el código traducido),
    * `gc-modulos` («no»: el ejecutable traducido, pero no los módulos que carga el juego; la página lo pide
    * si la app se cerró la vez anterior mientras se traducía uno) y `gc-medir` («si» para las medidas finas
@@ -467,7 +468,9 @@ export class NucleoDolphin implements NucleoMotor {
     m.specialHTMLTargets['!lienzo'] = lienzo
     if (m._gc_iniciar(ancho, alto) !== 0) throw new Error(`Dolphin no puede dibujar: ${m.UTF8ToString(m._gc_error())}`)
     // Antes de arrancar el disco
-    m._gc_ajuste(1, Math.max(1, Math.min(3, Math.round(factor))))
+    m._gc_ajuste(1, Math.max(1, Math.min(3, Math.ceil(factor))))
+    // Con decimales (x1,5, v0.81.19), en décimas; la 1 deja la entera de encima para los ajustes de Dolphin
+    m._gc_ajuste(9, Math.round(Math.max(1, Math.min(3, factor)) * 10))
     m._gc_ajuste(2, opciones['gc-medir'] === 'si' ? 1 : 0)
     // Con dos hilos (v0.81.14): el hilo de dibujo se crea al arrancar la consola, en el primer campo
     if (hilos === 2) m._gc_ajuste(6, 1)
@@ -941,6 +944,10 @@ export class NucleoDolphin implements NucleoMotor {
     // Y las llamadas de estado repetidas que no han ido a WebGL
     r.glSaltadas = Math.round((kb[2] - this.kbAntes[2]) / f)
     this.kbAntes = kb
+    // Copias del EFB leídas como texturas con paleta, por campo (v0.81.19; el mapa de Twilight Princess)
+    const paletas = this.m._gc_medida(MEDIDA.paletas)
+    if (paletas > this.paletasAntes) r.paletas = redondeo((paletas - this.paletasAntes) / f, 1)
+    this.paletasAntes = paletas
     // Sombreadores sin parar el juego (v0.81.17): el modo (1 sin KHR_parallel_shader_compile, 2 con ella) y, en
     // la tanda, los pedidos, los ya preparados, los dibujos saltados, los pendientes ahora, lo que se ha tardado
     // en pedirlos, en preguntar si estaban y en prepararlos, y lo más en una imagen

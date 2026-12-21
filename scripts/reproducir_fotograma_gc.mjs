@@ -5,13 +5,14 @@
 // - dibujo-<n>.png con --por-dibujo: la imagen con solo los dibujos del 0 al n de cada imagen grabada, para
 //   encontrar el que sale mal (cada --paso dibujos; los cambios de estado se hacen todos).
 // Uso: node scripts/reproducir_fotograma_gc.mjs <fotograma.zip o .dff> <carpeta de salida>
-//      [--campos N] (60 por defecto) [--resolucion 1|2|3] [--dibujos desde,hasta] [--por-dibujo] [--paso N] [--desde N]
+//      [--campos N] (60 por defecto) [--resolucion 1|1.5|2|3] [--dibujos desde,hasta] [--por-dibujo] [--paso N] [--desde N]
 //      [--software]: con el dibujo por software de Dolphin, su referencia de la GPU. Si con él sale bien y
 //      con el de siempre (OpenGL sobre WebGL 2) no, el fallo está en el dibujo; si sale igual, en los datos
 //      que manda el juego (el procesador emulado o el código traducido)
 //      [--desde N]: con --por-dibujo, empieza en el dibujo N
 //      [--alfa 0|1]: alfa de destino sin mezcla de dos fuentes (Puchi::g_alfa_destino; 1 por defecto)
-// Variables de entorno: VER=1 enseña la consola de la página (avisos de WebGL); DIAG_GL=1 anota el estado de
+// Variables de entorno: NUCLEOS=<carpeta> sirve /nucleos/ desde esa carpeta (un núcleo recién compilado sin
+// tocar public/nucleos); VER=1 enseña la consola de la página (avisos de WebGL); DIAG_GL=1 anota el estado de
 // WebGL de los primeros dibujos (profundidad, mezcla, programa), los dibujos que WebGL rechazaría por leer la
 // textura en la que dibujan y el código de cada programa; SALTAR_PROG=3,4 (con DIAG_GL) no hace los dibujos
 // de esos programas, para ver qué pinta cada uno.
@@ -60,7 +61,10 @@ const servidor = createServer((req, res) => {
     return
   }
   try {
-    const datos = readFileSync(join(raiz, url.pathname))
+    const datos =
+      process.env.NUCLEOS && url.pathname.startsWith('/nucleos/')
+        ? readFileSync(join(process.env.NUCLEOS, url.pathname.slice('/nucleos/'.length)))
+        : readFileSync(join(raiz, url.pathname))
     res.writeHead(200, { 'content-type': tipos[url.pathname.slice(url.pathname.lastIndexOf('.'))] ?? 'application/octet-stream' })
     res.end(datos)
   } catch {
@@ -157,10 +161,11 @@ const r = await pagina.evaluate(
   async ({ dff, campos, resolucion, dibujos, porDibujo, paso, desde, software, alfa }) => {
     const { default: crear } = await import('/nucleos/dolphin.js')
     const m = await crear({ locateFile: (f) => `/nucleos/${f}`, print: (t) => console.log(t), printErr: (t) => console.log(t) })
-    const lienzo = new OffscreenCanvas(640 * resolucion, 480 * resolucion)
+    const lienzo = new OffscreenCanvas(Math.round(640 * resolucion), Math.round(480 * resolucion))
     m.specialHTMLTargets['!lienzo'] = lienzo
     if (m._gc_iniciar(lienzo.width, lienzo.height) !== 0) throw new Error('iniciar: ' + m.UTF8ToString(m._gc_error()))
-    m._gc_ajuste(1, resolucion)
+    m._gc_ajuste(1, Math.ceil(resolucion))
+    m._gc_ajuste(9, Math.round(resolucion * 10))
     if (software) m._gc_ajuste(4, 1)
     if (alfa >= 0) m._gc_ajuste(5, alfa)
     m.FS.writeFile('/captura.dff', Uint8Array.from(atob(dff), (c) => c.charCodeAt(0)))

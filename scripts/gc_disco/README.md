@@ -78,6 +78,7 @@ Coordenadas en píxeles de 640 x 480, con x y y en la esquina de arriba a la izq
 | Textura, si falla el disco | 440, 40, 160, 160 | gris (128, 128, 128) | |
 | Degradado (color por vértice) | 40, 140, 256, 60 | de negro a la izquierda a blanco a la derecha | (127, 127, 127) en (168, 170) |
 | Profundidad (v0.81.10) | 608, 40, 24, 80 | verde (40, 200, 40): un cuadrado verde cercano y encima uno rojo lejano, con la prueba de Z «menor o igual»; rojo si la profundidad va al revés | |
+| Copia con paleta (v0.81.19) | 608, 140, 24, 60 | verde (0, 255, 0): un cuadrado de rojo 1 copiado del EFB a una textura de 8 bits y dibujado como C8 con una paleta RGB565 (índice 1 verde, el resto rojo); rojo si la paleta no se aplica a la copia | |
 | Triángulos del modo de carga | 320, 140, 100, 60 | morado (160, 60, 200) | en el modo de carga, un 38 % de los píxeles de la zona; en el normal, ninguno (es fondo) |
 | Botones (12) | x = 40 + 48·i, y = 220, 40 x 40 | encendido (240, 240, 240); apagado (64, 64, 64) | |
 | Caja de la palanca principal | 40, 280, 160, 160 | (48, 48, 48) | |

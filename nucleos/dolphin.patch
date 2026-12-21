@@ -1704,10 +1704,10 @@ index 2054441..26a1b10 100644
  
 diff --git a/Source/Core/Core/Puchi.cpp b/Source/Core/Core/Puchi.cpp
 new file mode 100644
-index 0000000..aa80245
+index 0000000..1c3a4ab
 --- /dev/null
 +++ b/Source/Core/Core/Puchi.cpp
-@@ -0,0 +1,474 @@
+@@ -0,0 +1,477 @@
 +// PuchiEmulator: enganches entre Dolphin y la envoltura de la app (ver Puchi.h).
 +#include "Core/Puchi.h"
 +
@@ -1731,6 +1731,9 @@ index 0000000..aa80245
 +bool g_somb_diferir = false;
 +bool g_somb_en_cola = false;
 +bool g_somb_kpsc = false;
++bool g_paleta_2d = false;
++float g_escala_efb = 0;
++u64 g_paletas = 0;
 +u64 g_somb_diferidos = 0, g_somb_listos = 0, g_somb_saltados = 0, g_somb_fallidos = 0;
 +u32 g_somb_pendientes = 0;
 +double g_somb_us_compilar = 0, g_somb_us_consulta = 0, g_somb_us_terminar = 0, g_somb_us_max = 0;
@@ -2184,10 +2187,10 @@ index 0000000..aa80245
 +}  // namespace Puchi
 diff --git a/Source/Core/Core/Puchi.h b/Source/Core/Core/Puchi.h
 new file mode 100644
-index 0000000..8ce53f4
+index 0000000..fb096ec
 --- /dev/null
 +++ b/Source/Core/Core/Puchi.h
-@@ -0,0 +1,128 @@
+@@ -0,0 +1,135 @@
 +// PuchiEmulator: enganches entre Dolphin y la envoltura de la app (nucleos/gc/main.cpp).
 +// Sin hilos de Emscripten, la consola corre en una fibra: al acabar cada campo de vídeo, la CPU
 +// vuelve al bucle de CPUManager::Run y desde allí cede el control a la app hasta el siguiente.
@@ -2240,6 +2243,13 @@ index 0000000..8ce53f4
 +extern bool g_somb_diferir;
 +extern bool g_somb_en_cola;
 +extern bool g_somb_kpsc;
++// Paletas de las copias del EFB que el juego lee como texturas con paleta (v0.81.19): WebGL 2 no tiene
++// búferes de texturas, así que la paleta va en una textura 2D (el mapa de Twilight Princess salía negro)
++extern bool g_paleta_2d;
++// Resolución interna con decimales (v0.81.19, x1,5): Dolphin solo admite escalas enteras en sus ajustes;
++// con esto, el EFB mide 640 x 528 por la escala y las coordenadas se multiplican con decimales (0: la entera)
++extern float g_escala_efb;
++extern u64 g_paletas;
 +// Programas enlazados sin esperar, ya comprobados, dibujos saltados, pendientes ahora y us en compilar (pedirlo),
 +// consultar si está, comprobarlo y prepararlo, y lo más que se ha tardado en una imagen (se pone a 0 al leerlo)
 +extern u64 g_somb_diferidos, g_somb_listos, g_somb_saltados, g_somb_fallidos;
@@ -2443,7 +2453,7 @@ index 0000000..f547c56
 +}
 +}  // namespace GCAdapter
 diff --git a/Source/Core/VideoBackends/OGL/OGLConfig.cpp b/Source/Core/VideoBackends/OGL/OGLConfig.cpp
-index 4e466ec..c3c1e4a 100644
+index 4e466ec..e6c041b 100644
 --- a/Source/Core/VideoBackends/OGL/OGLConfig.cpp
 +++ b/Source/Core/VideoBackends/OGL/OGLConfig.cpp
 @@ -14,6 +14,7 @@
@@ -2454,7 +2464,21 @@ index 4e466ec..c3c1e4a 100644
  
  #include "VideoBackends/OGL/OGLTexture.h"
  
-@@ -400,6 +401,11 @@ bool PopulateConfig(GLContext* m_main_gl_context)
+@@ -295,6 +296,13 @@ bool PopulateConfig(GLContext* m_main_gl_context)
+       GLExtensions::Supports("GL_ARB_texture_buffer_object") ||
+       GLExtensions::Supports("GL_OES_texture_buffer") ||
+       GLExtensions::Supports("GL_EXT_texture_buffer");
++#ifdef __EMSCRIPTEN__
++  // PuchiEmulator (v0.81.19): sin búferes de texturas (WebGL 2), la paleta va en una textura 2D. Sin esto,
++  // una copia del EFB leída como textura con paleta (C4, C8) se buscaba en la memoria de la consola, que
++  // con las copias solo en texturas está vacía: el mapa de Twilight Princess salía como un cuadro negro
++  Puchi::g_paleta_2d = !g_backend_info.bSupportsPaletteConversion;
++  g_backend_info.bSupportsPaletteConversion = true;
++#endif
+   g_backend_info.bSupportsClipControl = GLExtensions::Supports("GL_ARB_clip_control");
+   g_ogl_config.bSupportsCopySubImage =
+       (GLExtensions::Supports("GL_ARB_copy_image") || GLExtensions::Supports("GL_NV_copy_image") ||
+@@ -400,6 +408,11 @@ bool PopulateConfig(GLContext* m_main_gl_context)
      // GL_TEXTURE_LOD_BIAS is not supported on GLES.
      g_backend_info.bSupportsLodBiasInSampler = false;
  
@@ -2466,7 +2490,7 @@ index 4e466ec..c3c1e4a 100644
      if (GLExtensions::Version() == 300)
      {
        g_ogl_config.eSupportedGLSLVersion = GlslEs300;
-@@ -687,6 +693,10 @@ bool PopulateConfig(GLContext* m_main_gl_context)
+@@ -687,6 +700,10 @@ bool PopulateConfig(GLContext* m_main_gl_context)
    // Background compiling is supported only when shared contexts aren't broken.
    g_backend_info.bSupportsBackgroundCompiling =
        !DriverDetails::HasBug(DriverDetails::BUG_SHARED_CONTEXT_SHADER_COMPILATION);
@@ -2625,8 +2649,118 @@ index 2eec584..39c82a5 100644
    // without basevertex support, only streaming methods whith uploads everything to zero works fine:
    if (!g_ogl_config.bSupportsGLBaseVertex)
    {
+diff --git a/Source/Core/VideoBackends/OGL/OGLVertexManager.cpp b/Source/Core/VideoBackends/OGL/OGLVertexManager.cpp
+index 614d066..dee73bc 100644
+--- a/Source/Core/VideoBackends/OGL/OGLVertexManager.cpp
++++ b/Source/Core/VideoBackends/OGL/OGLVertexManager.cpp
+@@ -9,6 +9,7 @@
+ #include "Common/CommonTypes.h"
+ #include "Common/GL/GLExtensions/GLExtensions.h"
+ #include "Common/GL/GLUtil.h"
++#include "Core/Puchi.h"
+ 
+ #include "VideoBackends/OGL/OGLGfx.h"
+ #include "VideoBackends/OGL/OGLStreamBuffer.h"
+@@ -35,7 +36,9 @@ VertexManager::VertexManager() = default;
+ 
+ VertexManager::~VertexManager()
+ {
+-  if (g_backend_info.bSupportsPaletteConversion)
++  if (m_paleta_2d)
++    glDeleteTextures(1, &m_paleta_2d);
++  if (g_backend_info.bSupportsPaletteConversion && !Puchi::g_paleta_2d)
+   {
+     glDeleteTextures(static_cast<GLsizei>(m_texel_buffer_views.size()),
+                      m_texel_buffer_views.data());
+@@ -60,7 +63,19 @@ bool VertexManager::Initialize()
+     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, m_vertex_buffer->GetGLBufferId());
+   }
+ 
+-  if (g_backend_info.bSupportsPaletteConversion)
++  if (Puchi::g_paleta_2d)
++  {
++    // PuchiEmulator (v0.81.19): 256 x 64 entradas de 16 bits (hasta 16.384, lo de una paleta C14X2)
++    glGenTextures(1, &m_paleta_2d);
++    glActiveTexture(GL_MUTABLE_TEXTURE_INDEX);
++    glBindTexture(GL_TEXTURE_2D, m_paleta_2d);
++    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, 0);
++    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
++    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
++    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
++    glTexStorage2D(GL_TEXTURE_2D, 1, GL_R16UI, 256, 64);
++  }
++  else if (g_backend_info.bSupportsPaletteConversion)
+   {
+     // The minimum MAX_TEXTURE_BUFFER_SIZE that the spec mandates is 65KB, we are asking for a 1MB
+     // buffer here. This buffer is also used as storage for undecoded textures when compute shader
+@@ -99,6 +114,42 @@ void VertexManager::UploadUtilityUniforms(const void* uniforms, u32 uniforms_siz
+ bool VertexManager::UploadTexelBuffer(const void* data, u32 data_size, TexelBufferFormat format,
+                                       u32* out_offset)
+ {
++  if (Puchi::g_paleta_2d)
++  {
++    // PuchiEmulator (v0.81.19): solo paletas (entradas de 16 bits), en las filas siguientes de la textura;
++    // al dar la vuelta se reescriben las primeras (los dibujos anteriores ya tienen la suya)
++    if (!m_paleta_2d || format != TexelBufferFormat::TEXEL_BUFFER_FORMAT_R16_UINT || data_size == 0 ||
++        data_size > 256 * 64 * 2)
++    {
++      return false;
++    }
++    const u32 entradas = data_size / 2;
++    const u32 filas = (entradas + 255) / 256;
++    if (m_paleta_fila + filas > 64)
++      m_paleta_fila = 0;
++    glActiveTexture(GL_TEXTURE0);
++    glBindTexture(GL_TEXTURE_2D, m_paleta_2d);
++    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
++    glPixelStorei(GL_UNPACK_ALIGNMENT, 2);
++    const u8* origen = static_cast<const u8*>(data);
++    const u32 completas = entradas / 256;
++    if (completas)
++    {
++      glTexSubImage2D(GL_TEXTURE_2D, 0, 0, m_paleta_fila, 256, completas, GL_RED_INTEGER,
++                      GL_UNSIGNED_SHORT, origen);
++    }
++    if (const u32 resto = entradas % 256)
++    {
++      glTexSubImage2D(GL_TEXTURE_2D, 0, 0, m_paleta_fila + completas, resto, 1, GL_RED_INTEGER,
++                      GL_UNSIGNED_SHORT, origen + completas * 512);
++    }
++    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
++    *out_offset = m_paleta_fila * 256;
++    m_paleta_fila += filas;
++    GetOGLGfx()->InvalidateTextureBinding(0);
++    Puchi::g_paletas++;
++    return true;
++  }
+   if (data_size > m_texel_buffer->GetSize())
+     return false;
+ 
+@@ -120,6 +171,8 @@ bool VertexManager::UploadTexelBuffer(const void* data, u32 data_size, TexelBuff
+                                       u32* out_offset, const void* palette_data, u32 palette_size,
+                                       TexelBufferFormat palette_format, u32* out_palette_offset)
+ {
++  if (Puchi::g_paleta_2d)
++    return false;  // decodificar texturas en la tarjeta gráfica (no se usa en WebGL)
+   const u32 elem_size = GetTexelBufferElementSize(format);
+   const u32 palette_elem_size = GetTexelBufferElementSize(palette_format);
+   const u32 reserve_size = data_size + palette_size + palette_elem_size;
+diff --git a/Source/Core/VideoBackends/OGL/OGLVertexManager.h b/Source/Core/VideoBackends/OGL/OGLVertexManager.h
+index 1411169..389ea30 100644
+--- a/Source/Core/VideoBackends/OGL/OGLVertexManager.h
++++ b/Source/Core/VideoBackends/OGL/OGLVertexManager.h
+@@ -55,5 +55,9 @@ private:
+   std::unique_ptr<StreamBuffer> m_index_buffer;
+   std::unique_ptr<StreamBuffer> m_texel_buffer;
+   std::array<GLuint, NUM_TEXEL_BUFFER_FORMATS> m_texel_buffer_views{};
++  // PuchiEmulator (v0.81.19): sin búferes de texturas, las paletas van en una textura 2D de 256 x 64
++  // (Puchi::g_paleta_2d), una fila tras otra
++  GLuint m_paleta_2d = 0;
++  u32 m_paleta_fila = 0;
+ };
+ }  // namespace OGL
 diff --git a/Source/Core/VideoBackends/OGL/ProgramShaderCache.cpp b/Source/Core/VideoBackends/OGL/ProgramShaderCache.cpp
-index 1dfd026..ed1e196 100644
+index 1dfd026..9ec15c7 100644
 --- a/Source/Core/VideoBackends/OGL/ProgramShaderCache.cpp
 +++ b/Source/Core/VideoBackends/OGL/ProgramShaderCache.cpp
 @@ -4,6 +4,9 @@
@@ -2860,6 +2994,18 @@ index 1dfd026..ed1e196 100644
  void ProgramShaderCache::ReleasePipelineProgram(PipelineProgram* prog)
  {
    if (--prog->reference_count > 0)
+@@ -897,8 +1053,9 @@ void ProgramShaderCache::CreateHeader()
+           "",
+       is_glsles ? "precision highp float;" : "", is_glsles ? "precision highp int;" : "",
+       is_glsles ? "precision highp sampler2DArray;" : "",
+-      (is_glsles && g_backend_info.bSupportsPaletteConversion) ? "precision highp usamplerBuffer;" :
+-                                                                 "",
++      (is_glsles && g_backend_info.bSupportsPaletteConversion && !Puchi::g_paleta_2d) ?
++          "precision highp usamplerBuffer;" :
++          "",
+       use_multisample_2d_array_precision ? "precision highp sampler2DMSArray;" : "",
+       v >= GlslEs310 ? "precision highp image2DArray;" : "");
+ }
 diff --git a/Source/Core/VideoBackends/OGL/ProgramShaderCache.h b/Source/Core/VideoBackends/OGL/ProgramShaderCache.h
 index 1454385..cd2b557 100644
 --- a/Source/Core/VideoBackends/OGL/ProgramShaderCache.h
@@ -3207,6 +3353,86 @@ index d396d31..f3312e0 100644
    auto& command_processor = m_system.GetCommandProcessor();
    auto& fifo = command_processor.GetFifo();
    bool reset_simd_state = false;
+diff --git a/Source/Core/VideoCommon/FramebufferManager.cpp b/Source/Core/VideoCommon/FramebufferManager.cpp
+index 6277598..77b31a9 100644
+--- a/Source/Core/VideoCommon/FramebufferManager.cpp
++++ b/Source/Core/VideoCommon/FramebufferManager.cpp
+@@ -3,6 +3,7 @@
+ 
+ #include "VideoCommon/FramebufferManager.h"
+ 
++#include <cmath>
+ #include <fmt/format.h>
+ #include <memory>
+ 
+@@ -10,6 +11,7 @@
+ #include "Common/Logging/Log.h"
+ #include "Common/MsgHandler.h"
+ #include "Core/Config/GraphicsSettings.h"
++#include "Core/Puchi.h"
+ #include "Core/System.h"
+ #include "VideoCommon/AbstractFramebuffer.h"
+ #include "VideoCommon/AbstractGfx.h"
+@@ -185,19 +187,21 @@ FramebufferManager::ConvertEFBRectangle(const MathUtil::Rectangle<int>& rc) cons
+   return result;
+ }
+ 
+-unsigned int FramebufferManager::GetEFBScale() const
++float FramebufferManager::GetEFBScale() const
+ {
+   return m_efb_scale;
+ }
+ 
++// PuchiEmulator (v0.81.19): con la escala con decimales (x1,5), hacia abajo, como en las versiones de
++// Dolphin que la tenían; con la entera, igual que siempre
+ int FramebufferManager::EFBToScaledX(int x) const
+ {
+-  return x * static_cast<int>(m_efb_scale);
++  return static_cast<int>(std::floor(static_cast<float>(x) * m_efb_scale));
+ }
+ 
+ int FramebufferManager::EFBToScaledY(int y) const
+ {
+-  return y * static_cast<int>(m_efb_scale);
++  return static_cast<int>(std::floor(static_cast<float>(y) * m_efb_scale));
+ }
+ 
+ float FramebufferManager::EFBToScaledXf(float x) const
+@@ -212,7 +216,9 @@ float FramebufferManager::EFBToScaledYf(float y) const
+ 
+ std::tuple<u32, u32> FramebufferManager::CalculateTargetSize(int efb_scale)
+ {
+-  if (efb_scale == EFB_SCALE_AUTO_INTEGRAL)
++  if (Puchi::g_escala_efb > 0)
++    m_efb_scale = Puchi::g_escala_efb;
++  else if (efb_scale == EFB_SCALE_AUTO_INTEGRAL)
+     m_efb_scale = g_presenter->AutoIntegralScale();
+   else
+     m_efb_scale = efb_scale;
+@@ -221,8 +227,8 @@ std::tuple<u32, u32> FramebufferManager::CalculateTargetSize(int efb_scale)
+   if (max_size < EFB_WIDTH * m_efb_scale)
+     m_efb_scale = max_size / EFB_WIDTH;
+ 
+-  u32 new_efb_width = std::max(EFB_WIDTH * static_cast<int>(m_efb_scale), 1u);
+-  u32 new_efb_height = std::max(EFB_HEIGHT * static_cast<int>(m_efb_scale), 1u);
++  u32 new_efb_width = std::max(static_cast<u32>(std::lround(EFB_WIDTH * m_efb_scale)), 1u);
++  u32 new_efb_height = std::max(static_cast<u32>(std::lround(EFB_HEIGHT * m_efb_scale)), 1u);
+ 
+   return std::make_tuple(new_efb_width, new_efb_height);
+ }
+diff --git a/Source/Core/VideoCommon/FramebufferManager.h b/Source/Core/VideoCommon/FramebufferManager.h
+index 9f10918..3a4fd35 100644
+--- a/Source/Core/VideoCommon/FramebufferManager.h
++++ b/Source/Core/VideoCommon/FramebufferManager.h
+@@ -74,7 +74,7 @@ public:
+   // Use this to convert a whole native EFB rect to backbuffer coordinates
+   MathUtil::Rectangle<int> ConvertEFBRectangle(const MathUtil::Rectangle<int>& rc) const;
+ 
+-  unsigned int GetEFBScale() const;
++  float GetEFBScale() const;  // PuchiEmulator (v0.81.19): con decimales (x1,5)
+ 
+   // Use this to upscale native EFB coordinates to IDEAL internal resolution
+   int EFBToScaledX(int x) const;
 diff --git a/Source/Core/VideoCommon/PipelineUtils.cpp b/Source/Core/VideoCommon/PipelineUtils.cpp
 index 7562c99..a3b8cbe 100644
 --- a/Source/Core/VideoCommon/PipelineUtils.cpp
@@ -3233,6 +3459,28 @@ index 7562c99..a3b8cbe 100644
      ps->no_dual_src = true;
      blend.use_dual_src = false;
    }
+diff --git a/Source/Core/VideoCommon/Present.cpp b/Source/Core/VideoCommon/Present.cpp
+index 41d05f3..f0c109c 100644
+--- a/Source/Core/VideoCommon/Present.cpp
++++ b/Source/Core/VideoCommon/Present.cpp
+@@ -79,7 +79,7 @@ static void TryToSnapToXFBSize(int& width, int& height, int xfb_width, int xfb_h
+   // The reason why the threshold is 1 pixel (per internal resolution multiplier) is because of
+   // minor inaccuracies of the VI aspect ratio (and because some resolutions are rounded
+   // while other are floored).
+-  const unsigned int efb_scale = g_framebuffer_manager->GetEFBScale();
++  const float efb_scale = g_framebuffer_manager->GetEFBScale();
+   const unsigned int pixel_difference_width = std::abs(width - xfb_width);
+   const unsigned int pixel_difference_height = std::abs(height - xfb_height);
+   // We ignore this if there's an offset on both hor and ver size,
+@@ -438,7 +438,7 @@ MathUtil::Rectangle<int> Presenter::GetCustomCrop(const MathUtil::Rectangle<int>
+ 
+   const int uncropped_source_width = rect.GetWidth();
+   const int uncropped_source_height = rect.GetHeight();
+-  const int efb_scale = g_framebuffer_manager->GetEFBScale();
++  const int efb_scale = static_cast<int>(g_framebuffer_manager->GetEFBScale());
+ 
+   // Determine amount of pixels to crop from the source rect.
+   const int source_crop_left =
 diff --git a/Source/Core/VideoCommon/ShaderCache.cpp b/Source/Core/VideoCommon/ShaderCache.cpp
 index 2627656..de5bd3f 100644
 --- a/Source/Core/VideoCommon/ShaderCache.cpp
@@ -3365,6 +3613,62 @@ index 2627656..de5bd3f 100644
      void Retrieve() override
      {
        if (stages_ready)
+diff --git a/Source/Core/VideoCommon/TextureCacheBase.cpp b/Source/Core/VideoCommon/TextureCacheBase.cpp
+index b84fceb..ec52c56 100644
+--- a/Source/Core/VideoCommon/TextureCacheBase.cpp
++++ b/Source/Core/VideoCommon/TextureCacheBase.cpp
+@@ -333,6 +333,9 @@ void TextureCacheBase::RenderPaletteEntry(u32 texel_buffer_offset, const RcTcach
+   g_gfx->SetPipeline(pipeline);
+   g_gfx->SetTexture(1, texture);
+   g_gfx->SetSamplerState(1, RenderState::GetPointSamplerState());
++  // PuchiEmulator (v0.81.19): con la paleta en una textura 2D (WebGL), su unidad necesita muestreo por
++  // puntos (una textura de enteros con filtro lineal no se puede leer); con un búfer de texturas no importa
++  g_gfx->SetSamplerState(0, RenderState::GetPointSamplerState());
+   g_gfx->Draw(0, 3);
+   g_gfx->EndUtilityDrawing();
+   entry->texture->FinishedRendering();
+@@ -3031,7 +3034,7 @@ void TextureCacheBase::ApplyMaterialToCacheEntry(const VideoCommon::MaterialReso
+   uniforms.source_layer = 0;
+   uniforms.time = 0;
+   uniforms.graphics_api = static_cast<s32>(g_backend_info.api_type);
+-  uniforms.efb_scale = g_framebuffer_manager->GetEFBScale();
++  uniforms.efb_scale = static_cast<u32>(g_framebuffer_manager->GetEFBScale());
+ 
+   Common::UniqueBuffer<u8> uniform_buffer(custom_uniforms.size() + sizeof(uniforms));
+   std::memcpy(uniform_buffer.data(), &uniforms, sizeof(uniforms));
+diff --git a/Source/Core/VideoCommon/TextureConversionShader.cpp b/Source/Core/VideoCommon/TextureConversionShader.cpp
+index f18f63e..1e8c9b4 100644
+--- a/Source/Core/VideoCommon/TextureConversionShader.cpp
++++ b/Source/Core/VideoCommon/TextureConversionShader.cpp
+@@ -2,6 +2,7 @@
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
+ #include "VideoCommon/TextureConversionShader.h"
++#include "Core/Puchi.h"
+ 
+ #include <map>
+ #include <sstream>
+@@ -1182,6 +1183,8 @@ float4 DecodePixel(int val)
+ 
+   if (api_type == APIType::Metal)
+     ss << "SSBO_BINDING(0) readonly buffer Palette { uint16_t palette[]; };\n";
++  else if (Puchi::g_paleta_2d)  // PuchiEmulator (v0.81.19): la paleta en una textura 2D de 256 de ancho
++    ss << "SAMPLER_BINDING(0) uniform highp usampler2D samp0;\n";
+   else
+     ss << "TEXEL_BUFFER_BINDING(0) uniform usamplerBuffer samp0;\n";
+   ss << "SAMPLER_BINDING(1) uniform sampler2DArray samp1;\n";
+@@ -1207,6 +1210,11 @@ float4 DecodePixel(int val)
+   ss << "  int src = int(round(texture(samp1, coords).r * multiplier));\n";
+   if (api_type == APIType::Metal)
+     ss << "  src = int(palette[uint(src)]);\n";
++  else if (Puchi::g_paleta_2d)
++  {
++    ss << "  int entrada = src + texel_buffer_offset;\n";
++    ss << "  src = int(texelFetch(samp0, int2(entrada & 255, entrada >> 8), 0).r);\n";
++  }
+   else
+     ss << "  src = int(texelFetch(samp0, src + texel_buffer_offset).r);\n";
+ 
 diff --git a/Source/Core/VideoCommon/VertexManagerBase.cpp b/Source/Core/VideoCommon/VertexManagerBase.cpp
 index 7c1f916..929634f 100644
 --- a/Source/Core/VideoCommon/VertexManagerBase.cpp

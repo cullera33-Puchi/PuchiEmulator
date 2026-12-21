@@ -352,7 +352,7 @@ EMSCRIPTEN_KEEPALIVE int gc_iniciar(int ancho, int alto)
   return 0;
 }
 
-// Ajustes antes de arrancar. 1: resolución interna (1 a 3). 2: medir. 3: registro a la consola. 4: dibujo por
+// Ajustes antes de arrancar. 1: resolución interna (1 a 3); 9, en décimas (15 es x1,5, v0.81.19). 2: medir. 3: registro a la consola. 4: dibujo por
 // software (para el reproductor de capturas). 6: dos hilos (solo en dolphin2h, v0.81.14): el dibujo de Dolphin
 // en su propio hilo, a la vez que el procesador; devuelve si se ha puesto (gc_dos_hilos). 7: sonido directo
 // (v0.81.16), sin la cola de granos del mezclador de Dolphin. 8: sombreadores sin parar el juego (v0.81.17):
@@ -365,7 +365,17 @@ EMSCRIPTEN_KEEPALIVE void gc_ajuste(int clave, int valor)
   case 1:
     s_resolucion = valor < 1 ? 1 : valor > 3 ? 3 : valor;
     Config::SetCurrent(Config::GFX_EFB_SCALE, s_resolucion);
+    Puchi::g_escala_efb = 0;
     break;
+  case 9:  // resolución interna en décimas (v0.81.19: 15 es x1,5), después de la 1
+  {
+    const int d = valor < 10 ? 10 : valor > 30 ? 30 : valor;
+    // Los ajustes de Dolphin, con la entera de encima (no es x1 para lo que cambia con la escala)
+    s_resolucion = (d + 9) / 10;
+    Config::SetCurrent(Config::GFX_EFB_SCALE, s_resolucion);
+    Puchi::g_escala_efb = d % 10 ? d / 10.0f : 0.0f;
+    break;
+  }
   case 3:
     s_registrar = valor != 0;
     break;
@@ -812,6 +822,8 @@ EMSCRIPTEN_KEEPALIVE double gc_medida(int cual)
   }
   case 32:  // los que no se han podido enlazar
     return static_cast<double>(Puchi::g_somb_fallidos);
+  case 33:  // paletas aplicadas a copias del EFB (v0.81.19)
+    return static_cast<double>(Puchi::g_paletas);
   default:
     return 0;
   }

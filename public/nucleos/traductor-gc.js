@@ -1821,12 +1821,16 @@
     const ctx = { dolphin: !!opciones.dolphin, mmio: opciones.mmio !== false, modo, pausa: opciones.pausa || 'bucles', fmaRapida: opciones.fmaRapida !== false, gqrRapido: opciones.gqrRapido !== false, nanPpc: opciones.nanPpc !== false, imp: impCodigo, ayu, tipoFunc, colas, flujo, textoLo, textoLen, an: anVista, indice,
       // Llamadas de cola por la tabla: solo dentro de la misma instancia (a otra, cierran Safari, v0.81.7)
       colasTabla: colas && !enModulo,
+      // Módulo (v0.81.19): las llamadas a funciones que no son suyas ni del DOL (las de otros módulos) buscan su
+      // casilla en el mapa al llamar, como una llamada por puntero: su código no depende de qué otros módulos
+      // estén puestos ni de en qué casilla (la caché de un módulo vale en cualquier orden de carga)
+      dinamicas: !!enModulo,
       slot,
       estad: { funciones: unidades.length, estructuradas: 0, bucle: 0, bloques: 0, instrucciones: 0, noSoportadas: 0, piezas: nPiezas, sinTraducir: lista.length - unidades.length + nPiezas } };
     // Lo que devuelve la traducción además del código: las casillas de cada función en el mapa (las pone el
     // anfitrión, ponerEnMapa: [dirección, casilla]) y lo que usan las continuaciones y las reanudaciones
     const resultado = (bytes, t2) => ({ bytes, analisis: an, estad: ctx.estad, ms: { analisis: t1 - t0, generar: t2 - t1, total: t2 - t0 }, textoLo, textoLen, paginas,
-      base: { dolphin: ctx.dolphin, mmio: ctx.mmio, nanPpc: ctx.nanPpc, modo, pausa: ctx.pausa, fmaRapida: ctx.fmaRapida, gqrRapido: ctx.gqrRapido, colas, flujo, textoLo, textoLen, an: anVista, slot },
+      base: { dolphin: ctx.dolphin, mmio: ctx.mmio, nanPpc: ctx.nanPpc, modo, pausa: ctx.pausa, fmaRapida: ctx.fmaRapida, gqrRapido: ctx.gqrRapido, colas, flujo, textoLo, textoLen, an: anVista, slot, dinamicas: ctx.dinamicas },
       mapa: unidades.map((u) => [u.inicio, slotBase + u.k]), nTabla: slotBase + unidades.length, propias, reubicable });
     // Solo el análisis (v0.81.17): lo que sale de la caché ya tiene su código, y para sus continuaciones basta
     // con esto (generar el código no cambia el análisis: lo único que lo toca, partir, va antes). La mitad de tiempo
@@ -2221,6 +2225,7 @@
       const idx = ctx.indice.get(dest >>> 0);
       const g = ctx.an.funciones.get(dest >>> 0);
       const slot = idx === undefined ? ctx.slot.get(dest >>> 0) : undefined;   // otro módulo: por la tabla
+      if (idx === undefined && slot === undefined && ctx.dinamicas) { llamadaPorMapa(() => c.i32(dest | 0), ret, resto); return; }
       if ((idx === undefined && slot === undefined) || !g) { devolver(resto); salir(() => c.i32(dest | 0)); return; }
       for (const s of wPropio) if (g.rT.has(s) || g.wT.has(s)) em.guardarRanura(s, true);
       c.i32(0); c.get(dc); c.mem(O.i32_store, 2, M.ESTADO + M.DC);
@@ -2232,17 +2237,20 @@
       recargar(g.wT);
       if (!sinComprobar) comprobarVuelta(ret, resto);
     };
-    // Llamada indirecta: el destino está en el local tdest.
-    const llamadaIndirecta = (tdest, ret, resto) => {
+    // Llamada por el mapa: el destino lo pone ponerDest (un local o una constante); sin traducir, vuelve con él.
+    // Sin saber qué toca la función llamada: se guarda todo y se vuelve a cargar todo
+    function llamadaPorMapa(ponerDest, ret, resto) {
       for (const s of wPropio) em.guardarRanura(s, true);
       c.i32(0); c.get(dc); c.mem(O.i32_store, 2, M.ESTADO + M.DC);
       const tidx = em.t('i32'), tpag = em.t('i32');
-      buscarMapa(c, () => c.get(tdest), tidx, tpag);
-      c.tee(tidx); c.op(O.i32_eqz); c.si(); devolver(resto); guardarPropios(); c.get(tdest); c.op(O.return); c.fin();   // destino sin traducir
+      buscarMapa(c, ponerDest, tidx, tpag);
+      c.tee(tidx); c.op(O.i32_eqz); c.si(); devolver(resto); guardarPropios(); ponerDest(); c.op(O.return); c.fin();   // destino sin traducir
       c.get(tidx); c.llamarInd(ctx.tipoFunc);
       recargar(null);
       comprobarVuelta(ret, resto);
-    };
+    }
+    // Llamada indirecta: el destino está en el local tdest.
+    const llamadaIndirecta = (tdest, ret, resto) => llamadaPorMapa(() => c.get(tdest), ret, resto);
 
     // --- código de un bloque (sin el terminal)
     const cuerpoBloque = (b) => {

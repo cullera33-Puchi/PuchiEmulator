@@ -4889,6 +4889,38 @@ test('GameCube: un juego que cambia su propio código al arrancar también se tr
   expect(registro).not.toContain('"trCambio":')
 })
 
+test('GameCube a x1,5: el núcleo dibuja a 960 x 720 con la misma imagen (v0.81.19)', async ({ page, browserName }) => {
+  const nucleo = fileURLToPath(new URL('../../public/nucleos/dolphin.wasm', import.meta.url))
+  const disco = rom('prueba-gc.iso')
+  test.skip(!existsSync(nucleo) || !existsSync(disco), 'Sin el núcleo de Dolphin o el disco de prueba de GameCube')
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(150_000)
+  await page.addInitScript(() => localStorage.setItem('puchiemulator-ajustes', JSON.stringify({ bienvenidaVista: true, coloresConsola: false, ultimaCopia: Date.now(), resolucionGc: '1.5' })))
+  await page.goto('/')
+  await selector(page).setInputFiles(disco)
+  await expect(page.getByText('Juego añadido a GameCube')).toBeVisible({ timeout: 20_000 })
+  await entrar(page, 'GameCube')
+  await page.getByRole('button', { name: /^prueba-gc, GameCube/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 90_000 })
+  const medida = () => page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => `${c.width}x${c.height}`)
+  await expect.poll(medida, { timeout: 30_000 }).toBe('960x720')
+  const punto = (x: number, y: number) =>
+    page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement, [x, y]) => [...((t) => { t.width = c.width; t.height = c.height; const g = t.getContext('2d')!; g.drawImage(c, 0, 0); return g })(document.createElement('canvas')).getImageData(Math.floor(c.width * x), Math.floor(c.height * y), 1, 1).data.slice(0, 3)], [x / 640, y / 480])
+  const cerca = (a: number[], b: number[]) => a.every((v, i) => Math.abs(v - b[i]) <= 30)
+  // Los cuadros, la textura, la profundidad y la copia con paleta, en su sitio con el EFB a 960 x 792
+  const imagen = async () => [cerca(await punto(80, 80), [220, 41, 40]), cerca(await punto(480, 80), [0, 254, 255]), cerca(await punto(620, 80), [40, 200, 40]), cerca(await punto(620, 170), [0, 255, 0]), cerca(await punto(168, 170), [127, 127, 127])]
+  await expect.poll(imagen, { timeout: 60_000 }).toEqual([true, true, true, true, true])
+  const abierto = await page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Juego abierto').pop()?.x ?? '')
+  expect(abierto).toContain('"resolucion":"x1,5"')
+  // En el menú, los cuatro factores con la medida debajo
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: /^Pantalla/ }).click()
+  const grupo = page.getByRole('radiogroup', { name: 'Resolución de GameCube' })
+  for (const f of ['x1', 'x1,5', 'x2', 'x3']) await expect(grupo.getByRole('radio', { name: f, exact: true })).toBeVisible()
+  await expect(grupo.getByRole('radio', { name: 'x1,5', exact: true })).toHaveAttribute('aria-checked', 'true')
+  await expect(page.getByText('960 x 720')).toBeVisible()
+})
+
 test('GameCube: los discos se reconocen por su cabecera, con su tarjeta en el inicio, y los de Wii no se añaden', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_OPFS)
   await page.goto('/')
@@ -4933,9 +4965,10 @@ test('GameCube con Dolphin: abre el disco de prueba, mando de GameCube, estados 
   const cerca = (a: number[], b: number[]) => a.every((v, i) => Math.abs(v - b[i]) <= 30)
   // Profundidad (v0.81.10, el de la derecha): verde cercano y rojo lejano encima; con la profundidad al revés salía
   // rojo. Con los sombreadores sin parar el juego (v0.81.17), cada parte sale en la imagen en que su combinación
-  // está lista: se espera a las cuatro
-  const imagen = async () => [cerca(await punto(80, 80), [220, 41, 40]), cerca(await punto(180, 80), [40, 200, 41]), cerca(await punto(480, 80), [0, 254, 255]), cerca(await punto(620, 80), [40, 200, 40])]
-  await expect.poll(imagen, { timeout: 60_000 }).toEqual([true, true, true, true])
+  // está lista: se espera a todas. Copia con paleta (v0.81.19, debajo): una copia del EFB leída como C8 con su
+  // paleta, verde; sin la paleta en una textura 2D (WebGL 2 no tiene búferes de texturas) salía rojo
+  const imagen = async () => [cerca(await punto(80, 80), [220, 41, 40]), cerca(await punto(180, 80), [40, 200, 41]), cerca(await punto(480, 80), [0, 254, 255]), cerca(await punto(620, 80), [40, 200, 40]), cerca(await punto(620, 170), [0, 255, 0])]
+  await expect.poll(imagen, { timeout: 60_000 }).toEqual([true, true, true, true, true])
   // A pulsada: su indicador se enciende
   expect(cerca(await punto(60, 240), [64, 64, 64])).toBe(true)
   await pulsar(page, 'A', 100)

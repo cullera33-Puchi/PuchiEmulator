@@ -55,15 +55,17 @@ describe('resolución de PlayStation (v0.51.8)', () => {
 })
 
 describe('resolución de GameCube', () => {
-  it('x1, x2 o x3; lo que no se reconoce, x1', () => {
-    expect(FACTORES_GC).toEqual(['1', '2', '3'])
+  it('x1, x1,5 (v0.81.19), x2 o x3; lo que no se reconoce, x1', () => {
+    expect(FACTORES_GC).toEqual(['1', '1.5', '2', '3'])
     expect(factorGc(undefined)).toBe('1')
-    expect(factorGc('1.5')).toBe('1')
+    expect(factorGc('1.5')).toBe('1.5')
+    expect(factorGc('1.25')).toBe('1')
     expect(factorGc('3')).toBe('3')
     expect(opcionesGc({ resolucionGc: '2' })).toEqual({ 'gc-resolucion': '2', 'gc-traductor': 'si', 'gc-hilos': 'no', 'gc-sombreadores': 'si' })
     expect(opcionesGc({ resolucionGc: 'raro', traductorGc: false, dosHilosGc: true })).toEqual({ 'gc-resolucion': '1', 'gc-traductor': 'no', 'gc-hilos': 'si', 'gc-sombreadores': 'si' })
     expect(opcionesGc({ sombreadoresGc: false })['gc-sombreadores']).toBe('no')
     expect(medidaGc('1')).toBe('640 x 480, la de la consola')
     expect(medidaGc('3')).toBe('1920 x 1440')
+    expect(medidaGc('1.5')).toBe('960 x 720')
   })
 })

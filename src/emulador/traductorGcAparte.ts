@@ -531,12 +531,15 @@ export class TraductorAparte {
   /** Pide un módulo al hilo: de la caché o, si no está (y no es `soloCache`), traducido */
   private pedirModulo(clave: string, mod: ModuloRel, soloCache = false): void {
     const m = this.m
-    const externas = this.modulos.map((x) => x.clave)
-    // El código y los datos del módulo, y el código de fuera (el DOL y los otros módulos puestos)
+    // Solo con el DOL (v0.81.19): las llamadas a los otros módulos van por el mapa (`dinamicas` en el traductor). Antes
+    // iban por sus casillas, y la traducción (y su clave en la caché) dependía de qué módulos ya estaban puestos y
+    // dónde: con la caché, se ponen antes que la primera vez y Wind Waker volvía a traducir 18 de sus 19 módulos
+    const externas: string[] = []
+    // El código y los datos del módulo, y el código de fuera (el del DOL)
     const textos: TrozoRam[] = mod.textos.map((t) => ({ dir: t.dir, bytes: copiarRam(m, t.dir, t.tam & ~3) }))
     const copias = textos.map((t) => new Uint32Array(t.bytes.slice().buffer))
     const datos: TrozoRam[] = mod.datos.map((d) => ({ dir: d.dir, bytes: copiarRam(m, d.dir, d.tam & ~3) }))
-    const otros: TrozoRam[] = [...this.prep.img.textos, ...this.modulos.flatMap((x) => x.textos)].map((t) => ({ dir: t.dir, bytes: copiarRam(m, t.dir, t.tam & ~3) }))
+    const otros: TrozoRam[] = this.prep.img.textos.map((t) => ({ dir: t.dir, bytes: copiarRam(m, t.dir, t.tam & ~3) }))
     this.enCurso = { clave, mod, copias, externas, t0: performance.now() }
     const p: PeticionModulo = { clave, id: mod.id, textos: mod.textos, datos: mod.datos.map((d) => ({ dir: d.dir, tam: d.tam & ~3 })), entradas: mod.entradas, trozos: [...textos, ...datos, ...otros], externas }
     this.enviar({ tipo: 'modulo', soloCache, ...p }, p.trozos.map((t) => t.bytes.buffer))

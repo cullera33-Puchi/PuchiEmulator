@@ -81,10 +81,11 @@ export const etiquetaFactor = (f: string) => `x${f.replace('.', ',')}`
 
 /**
  * GameCube: Dolphin dibuja con la tarjeta gráfica a la resolución interna elegida (x1, la de la consola,
- * 640 x 480; x2 y x3) y estira la imagen a todo su lienzo, a 4:3. Por defecto x1: en el iPhone, cada
- * orden de WebGL pasa por otro proceso y el dibujo es lo que más pesa.
+ * 640 x 480; x1,5, x2 y x3) y estira la imagen a todo su lienzo, a 4:3. Por defecto x1: en el iPhone, cada
+ * orden de WebGL pasa por otro proceso y el dibujo es lo que más pesa. x1,5 (v0.81.19, petición del usuario:
+ * x2 a veces pesa demasiado) lo dibuja Dolphin a esa medida, 960 x 720, sin reducir una imagen mayor.
  */
-export const FACTORES_GC = ['1', '2', '3'] as const
+export const FACTORES_GC = ['1', '1.5', '2', '3'] as const
 export type ResolucionGc = (typeof FACTORES_GC)[number]
 
 /** El factor de GameCube de lo guardado (lo que no se reconoce, x1, el de por defecto) */

@@ -679,4 +679,48 @@ describe('módulos reubicables para la traducción aparte (GameCube, v0.81.14)',
     GC.traductor.reubicar(trM, 999)
     expect(trM.propias.get(0x80400000)).toBe(base + 1)
   })
+
+  it('un módulo llama a otro por el mapa: su traducción no depende de qué módulos están puestos (v0.81.19)', async () => {
+    const { GC, memoria, dv, env, r } = await entornoDePrueba()
+    const bl = (desde: number, a: number) => (0x48000001 | ((a - desde) & 0x3fffffc)) >>> 0
+    // DOL: llama por puntero al módulo B (0x80410000) y para (en 0x80003114, r3 += 100, solo para A)
+    const dol = dolCon([0x3c208010, 0x3d808041, 0x7d8903a6, 0x4e800421, 0x48000000, 0x38630064, 0x4e800020])
+    // Módulo A en 0x80400000 (el de la prueba de arriba): en 0x80400030, r3 *= 3
+    const modA = [0x7c0802a6, 0x9421fff0, 0x90010014, 0x38600005, bl(0x80400010, 0x80003114), 0x38630001, bl(0x80400018, 0x80400030), 0x80010014, 0x38210010, 0x7c0803a6, 0x4e800020, 0x60000000, 0x1c630003, 0x4e800020]
+    // Módulo B en 0x80410000: r3 = 7, llama a la de A (r3 *= 3) y suma 1
+    const modB = [0x7c0802a6, 0x9421fff0, 0x90010014, 0x38600007, bl(0x80410010, 0x80400030), 0x38630001, 0x80010014, 0x38210010, 0x7c0803a6, 0x4e800020]
+    const u8 = new Uint8Array(memoria.buffer)
+    GC.entorno.cargarDol(dol, u8.subarray(0x100000, 0x100000 + 0x2000000))
+    modA.forEach((x, i) => dv.setUint32(0x100000 + 0x400000 + 4 * i, x))
+    modB.forEach((x, i) => dv.setUint32(0x100000 + 0x410000 + 4 * i, x))
+    const leer32 = (a: number) => dv.getUint32(0x100000 + ((a >>> 0) & 0x1ffffff))
+    const imagen = (dir: number, n: number) => ({ entrada: dir, textos: [{ dir, tam: n * 4 }], otrosTextos: [{ dir: 0x80003100, tam: 7 * 4 }], datos: [], leer32 })
+    const trD = GC.traductor.traducir(GC.entorno.imagen(dol), { dolphin: true })
+    const x = new WebAssembly.Instance(new WebAssembly.Module(trD.bytes), { env } as WebAssembly.Imports).exports as Record<string, any>
+    GC.traductor.ponerEnMapa(memoria, trD.mapa)
+    const poner = (tr: any) => {
+      const base = x.tabla.length
+      x.tabla.grow(tr.nTabla)
+      const glob = new WebAssembly.Global({ value: 'i32', mutable: false }, base)
+      new WebAssembly.Instance(new WebAssembly.Module(tr.bytes), { env: { ...env, base: glob, tabla: x.tabla, cvt: x.cvt, psqL: x.psqL, psqSt: x.psqSt, recip: x.recip, rsqrte: x.rsqrte } } as WebAssembly.Imports)
+      GC.traductor.ponerEnMapa(memoria, tr.mapa.map(([a, k]: [number, number]) => [a, base + k]))
+    }
+    // B se traduce solo con el DOL (A no está): lo mismo antes y después de poner A
+    const trB = GC.traductor.traducir(imagen(0x80410000, modB.length), { dolphin: true, modulo: { reubicable: true, externas: [trD] } })
+    const trA = GC.traductor.traducir(imagen(0x80400000, modA.length), { dolphin: true, modulo: { reubicable: true, externas: [trD] } })
+    const trB2 = GC.traductor.traducir(imagen(0x80410000, modB.length), { dolphin: true, modulo: { reubicable: true, externas: [trD] } })
+    expect(trB.mapa.map(([a]: [number, number]) => a)).toEqual([0x80410000])
+    expect([...trB2.bytes]).toEqual([...trB.bytes])
+    poner(trB)
+    // Sin A en el mapa, la llamada vuelve a Dolphin con la dirección de A
+    dv.setInt32(0x80000 + GC.gen.M.DC, 20000, true)
+    expect(x.correr(0x80003100) >>> 0).toBe(0x80400030)
+    // Con A puesto después, B la encuentra en el mapa
+    poner(trA)
+    expect(GC.traductor.leerMapa(memoria, 0x80400030)).toBeGreaterThan(0)
+    dv.setInt32(0x80000 + GC.gen.M.ERR, 0, true)
+    dv.setInt32(0x80000 + GC.gen.M.DC, 20000, true)
+    expect(x.correr(0x80003100) >>> 0).toBe(0x80003110)
+    expect(r(3)).toBe(7 * 3 + 1)
+  })
 })

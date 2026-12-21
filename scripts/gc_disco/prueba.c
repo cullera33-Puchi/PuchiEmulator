@@ -435,6 +435,48 @@ static void profundidad(int x, int y, int an, int al, uint32_t cerca, uint32_t l
     proyeccion(0.0f);
 }
 
+/* Copia del EFB leída como textura con paleta (v0.81.19). Twilight Princess dibuja el mapa en el EFB, lo
+ * copia a una textura de 8 bits y la pinta como C8, con paleta. Aquí: un cuadrado de 16 x 16 con rojo = 1
+ * (el índice 1), copiado a la RAM como R8 (I8) y leído como C8 con una paleta en la que el 1 es verde y el
+ * resto rojo. Bien hecho, verde; si la copia no pasa por la paleta, la textura se lee de la RAM (a cero,
+ * con las copias solo en texturas) y sale el índice 0, rojo. */
+#define BP_CARGA_TLUT0 0x64
+#define BP_CARGA_TLUT1 0x65
+#define BP_TEX_TLUT0 0x98
+#define TLUT_TMEM 0x200 /* en unidades de 512 bytes */
+static uint8_t copia_c8[16 * 16] __attribute__((aligned(32)));
+static uint16_t paleta_c8[256] __attribute__((aligned(32)));
+
+static void copia_con_paleta(int x, int y, int an, int al)
+{
+    if (paleta_c8[0] == 0) {
+        for (int i = 0; i < 256; i++)
+            paleta_c8[i] = i == 1 ? 0x07E0 : 0xF800; /* RGB565: verde el 1, rojo el resto */
+        vaciar_cache(paleta_c8, sizeof(paleta_c8));
+    }
+    tev_color();
+    cuadro(x, y, 16, 16, RGB(1, 0, 0));
+    /* Copia a la textura: origen, tamaño, destino y paso (dos bloques de 8 x 4 de 32 bytes por fila) */
+    bp(BP_COPIA_ORIGEN, (uint32_t)x | ((uint32_t)y << 10));
+    bp(BP_COPIA_TAMANO, 15u | (15u << 10));
+    bp(BP_COPIA_DESTINO, FISICA(copia_c8) >> 5);
+    bp(BP_COPIA_PASO, 2);
+    bp(BP_COPIA, 3u | (1u << 3)); /* recorta, formato R8 (el 8: campo 1), a una textura, sin borrar */
+    /* Lo de siempre para la copia al XFB */
+    bp(BP_COPIA_ORIGEN, 0);
+    bp(BP_COPIA_TAMANO, (ANCHO - 1) | ((ALTO - 1) << 10));
+    bp(BP_COPIA_PASO, ANCHO * 2 / 32);
+    /* La paleta a la TMEM (16 líneas de 32 bytes: 256 entradas) y la textura C8 de 16 x 16 con ella */
+    bp(BP_CARGA_TLUT0, FISICA(paleta_c8) >> 5);
+    bp(BP_CARGA_TLUT1, TLUT_TMEM | (16u << 10));
+    bp(BP_TEX_TLUT0, TLUT_TMEM | (1u << 10)); /* RGB565 */
+    bp(BP_TEX_IMAGEN0, 15u | (15u << 10) | (9u << 20)); /* 16 x 16, C8 */
+    tev_textura(FISICA(copia_c8));
+    cuadro(x, y, an, al, RGB(255, 255, 255));
+    bp(BP_TEX_IMAGEN0, 15u | (15u << 10) | (4u << 20)); /* otra vez RGB565, la de la textura del disco */
+    tev_color();
+}
+
 /* Cuadrado con un color a la izquierda y otro a la derecha */
 static void degradado(int x, int y, int an, int al, uint32_t izq, uint32_t der)
 {
@@ -1200,6 +1242,8 @@ void principal(void)
         /* Profundidad: verde si la prueba de Z va bien */
         tev_color();
         profundidad(608, 40, 24, 80, C_VERDE, C_ROJO);
+        /* Copia del EFB con paleta: verde si va bien */
+        copia_con_paleta(608, 140, 24, 60);
 
         /* Copia al XFB, borrado y testigo */
         xfb = (xfb == XFB0_FIS) ? XFB1_FIS : XFB0_FIS;

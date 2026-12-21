@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.81.19",
+    "fecha": "21/12/2026",
+    "cambios": [
+      "GameCube: el mapa de Twilight Princess ya se ve (salía negro).",
+      "GameCube: resolución x1,5 en Pantalla, entre x1 y x2, para cuando x2 consume demasiado.",
+      "GameCube: los juegos con muchos módulos, como Wind Waker, ya no vuelven a traducirlos cada vez que se abren: arrancan antes."
+    ]
+  },
+  {
     "version": "0.81.18",
     "fecha": "21/12/2026",
     "cambios": [
