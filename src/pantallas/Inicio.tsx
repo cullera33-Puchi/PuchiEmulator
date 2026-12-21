@@ -14,7 +14,7 @@ import { leerAjustes, useAjustes } from '../lib/ajustes'
 import { borrarCaratula, contarPartidas, guardarCaratula, hayEstado, leerCaratula, listarCaratulas, listarJuegos, listarSesiones, type Juego } from '../lib/almacen'
 import { duracion, type SesionJuego } from '../lib/estadisticas'
 import { reducirImagen } from '../lib/caratulas'
-import { limpiarDiscosQuitados, ordenarConsolas, prepararBiblioteca, seguirJugando } from '../lib/biblioteca'
+import { limpiarDiscosQuitados, revisarRoms, ordenarConsolas, prepararBiblioteca, seguirJugando } from '../lib/biblioteca'
 import { aplazarCopia, diasSinCopia, exportarCopia, guardarCopia, necesitaCopia } from '../lib/copias'
 import { APP_VERSION } from '../lib/version'
 import { buscarCaratulasPendientes } from '../lib/caratulasAuto'
@@ -107,6 +107,14 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alJugar,
     }
     if (activa) void recargar()
   }, [activa, recargar])
+
+  // Las ROMs que siguen en IndexedDB, a ficheros (v0.82.0): con la app quieta en el inicio
+  useEffect(() => {
+    if (!activa) return
+    const sinJuego = () => !document.querySelector('.capa-juego')
+    const t = window.setTimeout(() => void revisarRoms(sinJuego).catch((e) => registrar('aviso', 'No se pudieron pasar las ROMs a ficheros', (e as Error)?.message)), 4000)
+    return () => window.clearTimeout(t)
+  }, [activa])
 
   // Buscador de juegos de todas las consolas (v0.29.0)
   const [buscando, setBuscando] = useState(false)

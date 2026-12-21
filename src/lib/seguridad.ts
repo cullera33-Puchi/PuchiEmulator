@@ -83,6 +83,25 @@ async function leerCopia(fecha: string): Promise<Copia | undefined> {
   })
 }
 
+/** Lo que ocupan las copias de seguridad (v0.82.0), de una en una */
+export async function tamanoCopias(): Promise<number> {
+  const bd = await abrir()
+  return new Promise((resolver, rechazar) => {
+    let total = 0
+    const p = bd.transaction('copias').objectStore('copias').openCursor()
+    p.onerror = () => rechazar(p.error)
+    p.onsuccess = () => {
+      const c = p.result
+      if (!c) {
+        bd.close()
+        return resolver(total)
+      }
+      for (const x of (c.value as Copia).partidas) total += x.datos.byteLength + (x.rtc?.byteLength ?? 0)
+      c.continue()
+    }
+  })
+}
+
 export async function crearCopia(motivo: MetaCopia['motivo']): Promise<MetaCopia> {
   const partidas = await listarPartidas()
   const ahora = new Date()

@@ -3327,6 +3327,95 @@ test('almacenamiento por juego: lo que ocupa, borrar sus estados y deshacer (v0.
   await expect(fila).toContainText(/estado/)
 })
 
+test('almacenamiento: ROMs como ficheros, lo de los juegos quitados y liberar espacio (v0.82.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_OPFS)
+  await page.goto('/')
+  await anadir(page, 'prueba.gba')
+  const id = createHash('sha1').update(readFileSync(rom('prueba.gba'))).digest('hex')
+  /** Dónde está la ROM y qué bases de datos hay */
+  const donde = () =>
+    page.evaluate(async (id) => {
+      const bases = (await indexedDB.databases()).map((b) => b.name!).filter((n) => !n.includes('copias'))
+      const bd = await new Promise<IDBDatabase>((r) => {
+        const p = indexedDB.open(bases[0])
+        p.onsuccess = () => r(p.result)
+      })
+      const enBase = await new Promise<boolean>((r) => {
+        const p = bd.transaction('roms').objectStore('roms').count(id)
+        p.onsuccess = () => r(p.result > 0)
+      })
+      bd.close()
+      let fichero = 0
+      try {
+        fichero = (await (await (await (await navigator.storage.getDirectory()).getDirectoryHandle('roms')).getFileHandle(id)).getFile()).size
+      } catch {
+        // no está
+      }
+      return { bases, enBase, fichero }
+    }, id)
+  expect(await donde()).toEqual({ bases: ['puchiemulator'], enBase: false, fichero: 32768 })
+
+  // Como estaba antes de la v0.82.0: la ROM en IndexedDB, y sin fichero. Al abrir la app pasa a su fichero
+  await page.evaluate(async (id) => {
+    const c = await (await navigator.storage.getDirectory()).getDirectoryHandle('roms')
+    const datos = await (await (await c.getFileHandle(id)).getFile()).arrayBuffer()
+    await c.removeEntry(id)
+    await new Promise<void>((r) => {
+      const p = indexedDB.open('puchiemulator')
+      p.onsuccess = () => {
+        const tx = p.result.transaction('roms', 'readwrite')
+        tx.objectStore('roms').put(datos, id)
+        tx.oncomplete = () => {
+          p.result.close()
+          r()
+        }
+      }
+    })
+  }, id)
+  await page.goto('/')
+  await expect.poll(donde, { timeout: 15_000 }).toEqual({ bases: ['puchiemulator'], enBase: false, fichero: 32768 })
+
+  // Un juego con una partida y un estado que después se quita: su ROM se borra y lo suyo se queda
+  await entrar(page, 'Game Boy Advance')
+  await page.getByRole('button', { name: /prueba.*Game Boy Advance/i }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden()
+  await page.waitForTimeout(1200)
+  await page.getByRole('button', { name: 'Guardar rápido' }).click()
+  await expect(page.getByText('Guardado rápido', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: 'Salir' }).click()
+
+  // Liberar espacio: pasa a la otra base de datos y el juego sigue con su estado
+  await page.getByRole('button', { name: 'Consolas' }).click()
+  await page.getByRole('button', { name: 'Ajustes' }).click()
+  await page.getByRole('button', { name: /^Almacenamiento/ }).click()
+  await expect(page.getByRole('button', { name: /^Liberar espacio/ })).toBeEnabled({ timeout: 15_000 })
+  await page.getByRole('button', { name: /^Liberar espacio/ }).click()
+  await page.waitForTimeout(500)
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Liberar espacio' }).click()
+  await expect(page.getByText(/^(Espacio liberado: |Hecho\. El espacio)/)).toBeVisible({ timeout: 30_000 })
+  expect(await donde()).toEqual({ bases: ['puchiemulator-b'], enBase: false, fichero: 32768 })
+  const fila = page.getByTestId('ocupacion').getByRole('button', { name: /^prueba, Game Boy Advance/ })
+  await expect(fila).toContainText(/estado/)
+
+  // Quitado desde aquí: aparece en «Juegos quitados» con su nombre, y borrarlo se lo lleva
+  await fila.click()
+  await page.getByRole('button', { name: 'Quitar de la biblioteca' }).click()
+  await expect(page.getByText('Juego quitado. La partida se conserva')).toBeVisible()
+  expect((await donde()).fichero).toBe(0)
+  await page.getByRole('button', { name: /^Juegos quitados/ }).click()
+  await page.getByTestId('juegos-quitados').getByRole('button', { name: /prueba.*Game Boy Advance.*estado/i }).click()
+  await page.waitForTimeout(500)
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Borrar' }).click()
+  await expect(page.getByText(/ borrados$/)).toBeVisible()
+  await expect(page.getByRole('button', { name: /^Juegos quitados/ })).toHaveCount(0)
+
+  // Y otra vez en su sitio al volver a abrir la app
+  await page.goto('/')
+  await anadir(page, 'prueba.gba')
+  expect(await donde()).toEqual({ bases: ['puchiemulator-b'], enBase: false, fichero: 32768 })
+})
+
 test('PlayStation: un juego de dos discos, juntos por el nombre, y cambio de disco desde el menú (v0.38.0)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_OPFS)
   await page.goto('/')

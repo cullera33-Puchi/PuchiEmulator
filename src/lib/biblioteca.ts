@@ -3,7 +3,7 @@
  * La ROM se copia en el iPhone (IndexedDB) para no tener que elegirla cada vez; el fichero original
  * se queda donde estaba.
  */
-import { borrarCaratula, contarEstados, guardarBiosNeoGeo, guardarCaratula, guardarJuego, hayPartida, leerCaratula, leerJuego, leerRomGuardada, listarJuegos, quitarJuego, type EstadoJuego, type Juego } from './almacen'
+import { borrarCaratula, contarEstados, guardarBiosNeoGeo, guardarCaratula, guardarJuego, hayPartida, leerCaratula, leerJuego, leerRomGuardada, limpiarRomsHuerfanas, listarJuegos, moverRomsAFicheros, quitarJuego, type EstadoJuego, type Juego } from './almacen'
 import { agruparDiscos, borrarCarpetaDisco, copiarDisco, copiarPlanJuntar, discosQueFaltan, ficherosDelDisco, limpiarDiscosHuerfanos, listaDeDiscos, numeroDeDisco, numerosDeDisco, planJuntar, type GrupoDisco } from './discos'
 import { registrar } from './registro'
 import { cambiarAjustes } from './ajustes'
@@ -296,9 +296,29 @@ let discosLimpios = false
 export async function limpiarDiscosQuitados(): Promise<void> {
   if (discosLimpios) return
   discosLimpios = true
-  const enUso = new Set((await listarJuegos()).flatMap((j) => (j.disco ? [j.disco.carpeta] : [])))
+  const juegos = await listarJuegos()
+  // Sin ningún juego no se borra nada (v0.82.0): los discos no se pierden si la lista no se ha podido leer bien
+  if (!juegos.length) return
+  const enUso = new Set(juegos.flatMap((j) => (j.disco ? [j.disco.carpeta] : [])))
   const borrados = await limpiarDiscosHuerfanos(enUso)
   if (borrados) registrar('info', 'Discos de juegos quitados borrados', { borrados })
+}
+
+let romsRevisadas = false
+
+/**
+ * Una vez por apertura (v0.82.0): pasa a ficheros las ROMs que siguen en IndexedDB, sin prisa y nunca con un
+ * juego abierto (`seguir`), y borra las que se quedaron sin juego.
+ */
+export async function revisarRoms(seguir: () => boolean): Promise<void> {
+  if (romsRevisadas || !seguir()) return
+  romsRevisadas = true
+  const r = await moverRomsAFicheros(seguir)
+  if (r.movidas || r.error) registrar(r.error ? 'aviso' : 'info', 'ROMs pasadas a ficheros', r)
+  // Las que quedan, la próxima vez que se vuelva al inicio
+  if (r.quedan && r.movidas && !r.error) romsRevisadas = false
+  const borradas = await limpiarRomsHuerfanas()
+  if (borradas) registrar('info', 'ROMs sin juego borradas', { borradas })
 }
 
 export type OrdenBiblioteca = 'reciente' | 'nombre' | 'tiempo'

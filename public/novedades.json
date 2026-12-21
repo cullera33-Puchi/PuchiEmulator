@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.82.0",
+    "fecha": "22/12/2026",
+    "cambios": [
+      "Ajustes, Almacenamiento: «Liberar espacio» devuelve al iPhone lo que ocupaba lo que ya has borrado. Antes te dice cuánto. Deja la app abierta hasta que termine.",
+      "«Juegos quitados»: ves lo que se conserva de los juegos que ya no tienes y puedes borrarlo, uno a uno o todo.",
+      "Los juegos de cartucho se guardan ahora como ficheros aparte: al quitar uno, su espacio vuelve al momento. Los que ya tenías se pasan solos."
+    ]
+  },
+  {
     "version": "0.81.22",
     "fecha": "21/12/2026",
     "cambios": [

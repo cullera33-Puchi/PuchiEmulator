@@ -20,6 +20,6 @@ describe('ocupación por juego', () => {
   })
 
   it('cuenta lo guardado de juegos que ya no están en la biblioteca', () => {
-    expect(guardadoSinJuego(juegos, guardado)).toEqual({ juegos: 1, bytes: 1_512 })
+    expect(guardadoSinJuego(juegos, guardado)).toMatchObject([{ bytes: 1_512, nombre: undefined }])
   })
 })

@@ -4,12 +4,15 @@
  * con el acceso síncrono de OPFS (createSyncAccessHandle), que solo existe en los hilos.
  */
 import { CARPETA_DISCOS, type FicheroEscrito } from './discos'
+import { CARPETA_ROMS } from './romsFichero'
 import { Sha1 } from './sha1'
 
 const TROZO = 8 * 1024 * 1024
 
 interface AccesoSincrono {
+  read(datos: Uint8Array, opciones: { at: number }): number
   write(datos: Uint8Array, opciones: { at: number }): number
+  getSize(): number | Promise<number>
   truncate(tam: number): void | Promise<void>
   flush(): void | Promise<void>
   close(): void | Promise<void>
@@ -43,7 +46,53 @@ async function escribir(carpeta: FileSystemDirectoryHandle, nombre: string, troz
   }
 }
 
-self.onmessage = async (e: MessageEvent<Orden>) => {
+/** Una ROM a su fichero (v0.82.0), y lo escrito, releído byte a byte: la copia de IndexedDB se borra después */
+async function escribirRom(id: string, datos: Uint8Array): Promise<boolean> {
+  const carpeta = await (await navigator.storage.getDirectory()).getDirectoryHandle(CARPETA_ROMS, { create: true })
+  await escribir(carpeta, id, (async function* () { yield datos })())
+  const fichero = await carpeta.getFileHandle(id)
+  const acceso = (await (fichero as unknown as { createSyncAccessHandle(): Promise<AccesoSincrono> }).createSyncAccessHandle()) as AccesoSincrono
+  let igual = (await acceso.getSize()) === datos.length
+  try {
+    const t = new Uint8Array(Math.min(TROZO, Math.max(1, datos.length)))
+    for (let en = 0; igual && en < datos.length; ) {
+      const n = acceso.read(t.subarray(0, Math.min(t.length, datos.length - en)), { at: en })
+      igual = n > 0
+      for (let i = 0; igual && i < n; i++) igual = t[i] === datos[en + i]
+      en += n
+    }
+  } finally {
+    await acceso.close()
+  }
+  if (!igual) await carpeta.removeEntry(id).catch(() => undefined)
+  return igual
+}
+
+async function atenderRom(o: { orden: 'rom'; id: string; datos: ArrayBuffer }): Promise<void> {
+  let rom = false
+  let error: string | undefined
+  try {
+    rom = await escribirRom(o.id, new Uint8Array(o.datos))
+  } catch (err) {
+    error = (err as DOMException)?.name ?? String(err)
+    await (await (await navigator.storage.getDirectory()).getDirectoryHandle(CARPETA_ROMS)).removeEntry(o.id).catch(() => undefined)
+  }
+  ;(self as unknown as { postMessage(m: unknown, t: Transferable[]): void }).postMessage({ rom, datos: o.datos, error }, [o.datos])
+}
+
+/** Si aquí se pueden escribir ficheros de la app (el WebKit de Linux de las pruebas, no) */
+async function sePuede(): Promise<boolean> {
+  try {
+    await navigator.storage.getDirectory()
+    return typeof FileSystemFileHandle === 'function' && 'createSyncAccessHandle' in FileSystemFileHandle.prototype
+  } catch {
+    return false
+  }
+}
+
+self.onmessage = async (e: MessageEvent<Orden | { orden: 'probar' } | { orden: 'rom'; id: string; datos: ArrayBuffer }>) => {
+  if (e.data.orden === 'probar') return self.postMessage({ listo: await sePuede() })
+  if (e.data.orden === 'rom') return atenderRom(e.data)
   const o = e.data
   try {
     const raiz = await (await navigator.storage.getDirectory()).getDirectoryHandle(CARPETA_DISCOS, { create: true })

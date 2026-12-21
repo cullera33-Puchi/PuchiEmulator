@@ -5,6 +5,7 @@
  */
 import { ArchiveRestore, ChevronLeft, ChevronRight, Disc, FolderOpen, Gamepad2, HardDrive, Image as ImageIcon, Info, ListChecks, Monitor, Moon, Palette, ScrollText, SunMoon, Volume2, type LucideIcon } from 'lucide-react'
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { useVolverDeslizando } from '../componentes/gestos'
 import { SelectorTema } from '../componentes/SelectorTema'
 import { AjustesMando } from '../componentes/AjustesMando'
@@ -15,13 +16,13 @@ import { Hoja, Interruptor, Segmentado, useInterfaz } from '../componentes/Inter
 import { aplicarTema, cambiarAjustes, leerAjustes, useAjustes, type Ajustes as TipoAjustes } from '../lib/ajustes'
 import { NOMBRE_REGION_MCD, problemaBiosNeoGeo, problemaBiosPsx, validarBiosMcd, validarBiosSaturn } from '../lib/bios'
 import { quitarDeLaBiblioteca } from '../lib/biblioteca'
-import { guardadoSinJuego, ocupacionPorJuego, type OcupacionJuego } from '../lib/ocupacion'
-import { borrarEstadosDe, espacioUsado, guardarBiosMcd, guardarBiosNeoGeo, guardarBiosPsx, guardarBiosSaturn, listarJuegos, ocupacionGuardada, restaurarEstados, listarPartidas, pedirPersistencia, sustituirPartidas } from '../lib/almacen'
+import { calcularSobrante, guardadoSinJuego, ocupacionPorJuego, type JuegoQuitado, type OcupacionJuego } from '../lib/ocupacion'
+import { borrarEstadosDe, borrarProgreso, espacioUsado, liberarEspacio, listarSesiones, moverRomsAFicheros, OtraVentana, pesoDelResto, guardarBiosMcd, guardarBiosNeoGeo, guardarBiosPsx, guardarBiosSaturn, listarJuegos, ocupacionGuardada, restaurarEstados, listarPartidas, pedirPersistencia, sustituirPartidas } from '../lib/almacen'
 import { ErrorArchivo, exportarCopia, guardarCopia, importarCopia, type CopiaPreparada } from '../lib/copias'
 import { cuando, plural, tamano } from '../lib/formato'
 import { borrarRegistro, copiarTexto, enviarTexto, leerRegistro, registrar, suscribirRegistro, textoRegistro } from '../lib/registro'
 import { buscarCaratulasPendientes } from '../lib/caratulasAuto'
-import { borrarCopia, borrarTodasLasCopias, crearCopia, listarCopias, restaurarCopia, type MetaCopia } from '../lib/seguridad'
+import { borrarCopia, borrarTodasLasCopias, crearCopia, listarCopias, restaurarCopia, tamanoCopias, type MetaCopia } from '../lib/seguridad'
 import { APP_VERSION, cargarNovedades, type Novedad } from '../lib/version'
 import { Comprobacion, useResumenComprobacion } from '../componentes/Comprobacion'
 import { aplicarActualizacion, buscarActualizacion, useActualizacionPendiente } from '../lib/actualizacion'
@@ -85,7 +86,11 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
   const [copias, setCopias] = useState<MetaCopia[] | null>(null)
   const [copiaElegida, setCopiaElegida] = useState<MetaCopia | null>(null)
   // Almacenamiento por juego (v0.38.0): se calcula al abrir el apartado
-  const [ocupacion, setOcupacion] = useState<{ juegos: OcupacionJuego[]; sinJuego: { juegos: number; bytes: number } } | null>(null)
+  const [ocupacion, setOcupacion] = useState<{ juegos: OcupacionJuego[]; sinJuego: JuegoQuitado[] } | null>(null)
+  // Lo de los juegos quitados y los huecos de lo ya borrado (v0.82.0)
+  const [verQuitados, setVerQuitados] = useState(false)
+  const [sobrante, setSobrante] = useState<{ bytes: number; enBase: number } | null>(null)
+  const [liberando, setLiberando] = useState<string | null>(null)
   const [ocupacionElegida, setOcupacionElegida] = useState<OcupacionJuego | null>(null)
   const [verRegistro, setVerRegistro] = useState(false)
   // Versión nueva (v0.45.0): se puede aplicar aquí aunque se haya pasado el aviso, o buscar a mano
@@ -240,8 +245,13 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
   }
 
   const calcularOcupacion = useCallback(async () => {
-    const [juegos, guardado] = await Promise.all([listarJuegos(), ocupacionGuardada()])
-    setOcupacion({ juegos: ocupacionPorJuego(juegos, guardado), sinJuego: guardadoSinJuego(juegos, guardado) })
+    const [juegos, guardado, sesiones] = await Promise.all([listarJuegos(), ocupacionGuardada(), listarSesiones()])
+    setOcupacion({ juegos: ocupacionPorJuego(juegos, guardado), sinJuego: guardadoSinJuego(juegos, guardado, sesiones) })
+    const [uso, resto, copiasBytes] = await Promise.all([espacioUsado(), pesoDelResto(), tamanoCopias().catch(() => 0)])
+    setEspacio(uso)
+    if (!uso) return
+    const enBase = [...guardado.values()].reduce((s, g) => s + g.bytesEstados + g.partida, resto)
+    setSobrante({ bytes: await calcularSobrante(uso.usado, enBase + copiasBytes), enBase })
   }, [])
   useEffect(() => {
     if (apartado === 'almacenamiento') void calcularOcupacion()
@@ -266,6 +276,63 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
         await calcularOcupacion()
       },
     })
+  }
+
+  // Lo de los juegos quitados (v0.82.0): antes de borrar, una copia de las partidas; los estados no vuelven
+  const borrarQuitados = async (lista: JuegoQuitado[]) => {
+    const bytes = lista.reduce((s, q) => s + q.bytes, 0)
+    const uno = lista.length === 1
+    const ok = await confirmar({
+      titulo: uno ? `¿Borrar lo guardado de «${lista[0].nombre ?? 'juego sin nombre'}»?` : `¿Borrar lo guardado de los ${lista.length} juegos quitados?`,
+      mensaje: `Son ${tamano(bytes)} de partidas y estados. Los estados no se pueden recuperar; de las partidas se hace antes una copia en Copias de seguridad.`,
+      aceptar: 'Borrar',
+      destructivo: true,
+    })
+    if (!ok) return
+    try {
+      if (lista.some((q) => q.hayPartida)) await crearCopia('previa')
+      for (const q of lista) await borrarProgreso(q.id)
+      registrar('info', 'Borrado lo guardado de juegos quitados', { juegos: lista.length, mb: Math.round(bytes / 1e6) })
+      recargarCopias()
+      if (lista.length === ocupacion?.sinJuego.length) setVerQuitados(false)
+      avisar(`${tamano(bytes)} borrados`)
+    } catch (e) {
+      registrar('error', 'No se pudo borrar lo de los juegos quitados', (e as Error).message)
+      avisar('No se ha podido borrar')
+    }
+    await calcularOcupacion()
+  }
+
+  // Devolver al iPhone lo ya borrado (v0.82.0): Safari no encoge su base de datos, así que se copia a una nueva
+  const liberar = async () => {
+    const antes = await espacioUsado()
+    const necesita = sobrante?.enBase ?? 0
+    if (antes && antes.cuota - antes.usado < necesita * 1.1) {
+      avisar(`No hay sitio: hacen falta ${tamano(necesita)} libres mientras se copia`)
+      return
+    }
+    const ok = await confirmar({
+      titulo: '¿Liberar espacio?',
+      mensaje: `Devuelve al iPhone lo que ocupaba lo que ya has borrado. Tus juegos, partidas y estados no cambian. Puede tardar unos minutos y necesita ${tamano(necesita)} libres mientras dura: deja la app abierta hasta que termine.`,
+      aceptar: 'Liberar espacio',
+    })
+    if (!ok) return
+    const inicio = performance.now()
+    setLiberando('Preparando…')
+    try {
+      await moverRomsAFicheros()
+      await liberarEspacio((hechos, total) => setLiberando(`${hechos} de ${total}`))
+      const despues = await espacioUsado()
+      const mb = antes && despues ? Math.round((antes.usado - despues.usado) / 1e5) / 10 : null
+      registrar('info', 'Espacio liberado', { mb, segundos: Math.round((performance.now() - inicio) / 1000) })
+      avisar(mb !== null && mb >= 1 ? `Espacio liberado: ${tamano(antes!.usado - despues!.usado)}` : 'Hecho. El espacio usado puede tardar en bajar')
+    } catch (e) {
+      registrar('error', 'No se pudo liberar espacio', (e as Error).message)
+      avisar(e instanceof OtraVentana ? 'Cierra las demás ventanas de la app y vuelve a intentarlo' : 'No se ha podido liberar espacio. Todo sigue como estaba')
+    } finally {
+      setLiberando(null)
+      await calcularOcupacion().catch(() => undefined)
+    }
   }
 
   const quitarJuegoDeAqui = async (o: OcupacionJuego) => {
@@ -813,6 +880,23 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
                 <span className="text-zinc-500">{espacio ? tamano(espacio.usado) : 'No disponible'}</span>
               </div>
               <div className="separador" />
+              <button className="fila justify-between" disabled={!sobrante} onClick={() => void liberar()}>
+                <span className="text-acento dark:text-acento-oscuro">Liberar espacio</span>
+                <span className="text-zinc-500">{!sobrante ? 'Calculando…' : sobrante.bytes > 5e6 ? `Unos ${tamano(sobrante.bytes)}` : 'Poco o nada'}</span>
+              </button>
+              {!!ocupacion?.sinJuego.length && (
+                <>
+                  <div className="separador" />
+                  <button className="fila justify-between" onClick={() => setVerQuitados(true)}>
+                    <span>Juegos quitados</span>
+                    <span className="flex items-center gap-1 text-zinc-500">
+                      {tamano(ocupacion.sinJuego.reduce((s, q) => s + q.bytes, 0))}
+                      <ChevronRight size={18} className="text-zinc-400" />
+                    </span>
+                  </button>
+                </>
+              )}
+              <div className="separador" />
               <div className="fila justify-between">
                 <span>Datos protegidos</span>
                 {persistente ? (
@@ -824,6 +908,7 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
                 )}
               </div>
             </div>
+            <p className="pie-grupo">«Liberar espacio» devuelve al iPhone lo que ocupaban los estados y juegos que ya has borrado.{ocupacion?.sinJuego.length ? ' De los juegos quitados se conservan la partida y los estados, por si los vuelves a añadir.' : ''}</p>
             <p className="pie-grupo">Instala la app en la pantalla de inicio (Compartir, Añadir a pantalla de inicio): así Safari no borra los datos aunque pases semanas sin jugar.</p>
 
             <p className="cabecera-grupo mt-8">Por juego</p>
@@ -847,12 +932,7 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
                 </div>
               ))}
             </div>
-            <p className="pie-grupo">
-              Lo que ocupa cada juego: el juego, sus estados guardados y su partida.
-              {ocupacion?.sinJuego.juegos
-                ? ` Además, ${tamano(ocupacion.sinJuego.bytes)} de partidas y estados de ${plural(ocupacion.sinJuego.juegos, 'juego quitado', 'juegos quitados')}, que se conservan por si los vuelves a añadir.`
-                : ''}
-            </p>
+            <p className="pie-grupo">Lo que ocupa cada juego: el juego, sus estados guardados y su partida.</p>
           </>
         )
       case 'aspecto':
@@ -1079,6 +1159,45 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
           </>
         )}
       </Hoja>
+
+      <Hoja abierta={verQuitados} alCerrar={() => setVerQuitados(false)} titulo="Juegos quitados">
+        <div className="lista" data-testid="juegos-quitados">
+          {ocupacion?.sinJuego.map((q, i) => (
+            <div key={q.id}>
+              {i > 0 && <div className="separador" />}
+              <button className="fila gap-3" onClick={() => void borrarQuitados([q])}>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate">{q.nombre ?? 'Juego sin nombre'}</span>
+                  <span className="block text-[13px] text-zinc-500">
+                    {[q.sistema && SISTEMAS[q.sistema]?.nombre, q.hayPartida && 'partida', q.estados && plural(q.estados, 'estado', 'estados')].filter(Boolean).join(', ')}
+                  </span>
+                </span>
+                <span className="text-zinc-500">{tamano(q.bytes)}</span>
+              </button>
+            </div>
+          ))}
+        </div>
+        <p className="pie-grupo">Toca uno para borrar solo lo suyo. Si vuelves a añadir el juego, encuentra lo que siga aquí.</p>
+        {(ocupacion?.sinJuego.length ?? 0) > 1 && (
+          <div className="lista mt-6">
+            <button className="fila text-red-600 dark:text-red-500" onClick={() => void borrarQuitados(ocupacion!.sinJuego)}>
+              Borrar todo
+            </button>
+          </div>
+        )}
+      </Hoja>
+
+      {liberando &&
+        createPortal(
+          <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 px-8" role="alertdialog" aria-label="Liberando espacio">
+            <div className="w-full max-w-xs rounded-2xl bg-white p-5 text-center dark:bg-zinc-900">
+              <p className="text-[17px] font-semibold">Liberando espacio</p>
+              <p className="mt-1 text-[15px] text-zinc-500">{liberando}</p>
+              <p className="mt-3 text-[13px] text-zinc-500">No cierres la app hasta que termine.</p>
+            </div>
+          </div>,
+          document.body,
+        )}
 
       <Hoja abierta={verRegistro} alCerrar={() => setVerRegistro(false)} titulo={`Registro (${entradas})`}>
         <textarea

@@ -1,5 +1,16 @@
 # Cambios
 
+## 0.82.0 (22/12/2026)
+
+Pedido por el usuario: las tres mejoras de almacenamiento de la hoja de ruta (39, 40 y 41).
+
+- ROMs de cartucho como ficheros aparte (`src/lib/romsFichero.ts`, carpeta `roms` de OPFS, con el SHA-1 del juego como nombre). Las escribe el hilo de los discos con el acceso síncrono y relee lo escrito byte a byte. Quitar un juego devuelve su espacio al momento. Las que ya había pasan a ficheros solas, unos segundos después de abrir la app y nunca con un juego abierto (`revisarRoms`): cada una se borra de IndexedDB solo cuando su fichero está comprobado. Donde no se puede (el WebKit de Linux de las pruebas), se quedan en IndexedDB como antes. Una ROM sin juego de hace más de una hora se borra.
+- «Liberar espacio» en Ajustes, Almacenamiento, con lo que se puede recuperar (lo que el iPhone dice que ocupa la app menos lo que pesa de verdad lo guardado, `calcularSobrante`). Safari guarda IndexedDB en un único fichero que nunca encoge. `liberarEspacio` copia todo a una base de datos nueva (`puchiemulator-b`, o de vuelta), dato a dato y releyendo cada uno, la marca como completa con escritura estricta y solo entonces borra la vieja. Si la app se cierra a medias, manda la completa. Con la app abierta en otra ventana no empieza (Web Locks). Mientras dura, el resto de la app espera.
+- «Juegos quitados» en el mismo apartado: lo que se conserva de cada juego que ya no está en la biblioteca, con su nombre si se jugó (sale de las estadísticas), y borrarlo de uno en uno o todo, con confirmación. Antes hace una copia de las partidas en Copias de seguridad; los estados no se pueden recuperar, y lo dice.
+- `limpiarDiscosQuitados` no borra ningún disco si la lista de juegos sale vacía. `borrarProgreso` ya no lee los estados enteros para borrarlos.
+- La conexión con la base de datos se abre de nuevo si Safari la cierra al volver de segundo plano (`onclose`).
+- Pruebas: `src/lib/liberar.test.ts` (copia completa, corte a medias, dato distinto, otra ventana) y una de navegador con todo el recorrido.
+
 ## 0.81.22 (21/12/2026)
 
 Informado por el usuario con F-Zero GX (registro de la v0.81.21): en una carrera baja a menudo a 40 o 46 imágenes por segundo y, al acelerar, el sonido rasca. En su registro, la consola tarda 16,5 ms por campo, pero cada campo ocupa 21,7 ms: unos 5 ms en los que el hilo no hace nada. El mismo hueco, de 4 a 7 ms, sale en todos los registros anteriores de GameCube.

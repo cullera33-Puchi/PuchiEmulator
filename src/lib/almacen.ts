@@ -1,7 +1,8 @@
 /**
  * Todo lo que guarda la app en el iPhone, en IndexedDB:
  * - juegos: la ficha de cada juego de la biblioteca (sin la ROM, para listar rápido).
- * - roms: la copia de la ROM, por el mismo identificador.
+ * - roms: la copia de la ROM, por el mismo identificador. Desde la v0.82.0 va en un fichero aparte
+ *   (`romsFichero.ts`) y aquí solo está si no se puede; también las BIOS y las listas de sombreadores.
  * - partidas: la partida guardada del juego (SRAM, Flash o EEPROM, y el reloj del cartucho).
  * - estados: estados guardados, por juego y ranura («auto» es el de reanudar).
  *
@@ -10,6 +11,7 @@
  */
 import type { Disco } from './discos'
 import type { SesionJuego } from './estadisticas'
+import { borrarRomFichero, guardarRomFichero, leerRomFichero, listarRomsFichero } from './romsFichero'
 import type { Sistema } from './sistemas'
 
 export interface Juego {
@@ -106,15 +108,28 @@ export interface Caratula {
   fecha: number
 }
 
-const NOMBRE = 'puchiemulator'
+/**
+ * La base de datos tiene dos nombres posibles (v0.82.0): «Liberar espacio» la copia de uno a otro y borra la
+ * vieja, porque Safari nunca encoge su fichero. La copia nace con la marca sin completar; se pone completa,
+ * con un número más que la vieja, cuando está todo comprobado. Si la app se cierra a medias, manda la completa
+ */
+const NOMBRES = ['puchiemulator', 'puchiemulator-b'] as const
+type NombreBase = (typeof NOMBRES)[number]
+const CLAVE_MARCA = 'bd:marca'
+interface Marca {
+  completa: boolean
+  n: number
+}
 /** 1: juegos, roms, partidas y estados. 2: carátulas. 3: sesiones de juego (tiempo jugado). 4: notas. 5: trucos (v0.48.0). */
 const VERSION = 5
 
 let abierta: Promise<IDBDatabase> | null = null
+/** «Liberar espacio» en marcha: nadie más toca la base de datos hasta que acaba */
+let liberando: Promise<unknown> | null = null
 
-function abrir(): Promise<IDBDatabase> {
-  abierta ??= new Promise((resolver, rechazar) => {
-    const peticion = indexedDB.open(NOMBRE, VERSION)
+function abrirBase(nombre: NombreBase, copia = false): Promise<IDBDatabase> {
+  return new Promise((resolver, rechazar) => {
+    const peticion = indexedDB.open(nombre, VERSION)
     peticion.onupgradeneeded = () => {
       const bd = peticion.result
       if (!bd.objectStoreNames.contains('juegos')) bd.createObjectStore('juegos', { keyPath: 'id' })
@@ -131,20 +146,96 @@ function abrir(): Promise<IDBDatabase> {
       }
       if (!bd.objectStoreNames.contains('notas')) bd.createObjectStore('notas', { keyPath: 'id' })
       if (!bd.objectStoreNames.contains('trucos')) bd.createObjectStore('trucos', { keyPath: 'id' })
+      if (copia) peticion.transaction!.objectStore('roms').put({ completa: false, n: 0 } satisfies Marca, CLAVE_MARCA)
     }
-    peticion.onsuccess = () => {
-      const bd = peticion.result
-      // Si otra pestaña abre una versión nueva, se cierra esta conexión para no bloquearla
-      bd.onversionchange = () => {
-        bd.close()
-        abierta = null
-      }
-      resolver(bd)
-    }
-    peticion.onerror = () => {
-      abierta = null
-      rechazar(peticion.error)
-    }
+    peticion.onsuccess = () => resolver(peticion.result)
+    peticion.onerror = () => rechazar(peticion.error)
+  })
+}
+
+function borrarBase(nombre: NombreBase): Promise<boolean> {
+  return new Promise((resolver) => {
+    const p = indexedDB.deleteDatabase(nombre)
+    p.onsuccess = () => resolver(true)
+    // Bloqueada: se borra sola en cuanto se cierre la conexión que queda
+    p.onerror = p.onblocked = () => resolver(false)
+  })
+}
+
+async function basesQueHay(): Promise<NombreBase[]> {
+  try {
+    const nombres = (await indexedDB.databases()).map((b) => b.name)
+    return NOMBRES.filter((n) => nombres.includes(n))
+  } catch {
+    return []
+  }
+}
+
+/** Orden de una base: -1, copia a medias; 0, la de siempre; más, las que han pasado por «Liberar espacio» */
+async function ordenDe(bd: IDBDatabase): Promise<number> {
+  const m = (await esperar(bd.transaction('roms').objectStore('roms').get(CLAVE_MARCA))) as Marca | undefined
+  return !m ? 0 : m.completa ? m.n : -1
+}
+
+/**
+ * Permiso compartido mientras la app está abierta (Web Locks): «Liberar espacio» solo empieza si no hay otra
+ * ventana con la app, y otra que se abra mientras tanto espera. Sin él en 5 s, se sigue igual
+ */
+let soltarPermiso: (() => Promise<unknown>) | null = null
+const PERMISO = 'puchiemulator-base'
+
+function pedirPermiso(): Promise<boolean> {
+  if (soltarPermiso) return Promise.resolve(true)
+  if (typeof navigator === 'undefined' || !navigator.locks) return Promise.resolve(false)
+  return new Promise((resolver) => {
+    const limite = setTimeout(() => resolver(false), 5000)
+    const suelto: Promise<unknown> = navigator.locks
+      .request(PERMISO, { mode: 'shared' }, () => {
+        clearTimeout(limite)
+        return new Promise<void>((soltar) => {
+          soltarPermiso = () => {
+            soltarPermiso = null
+            soltar()
+            return suelto
+          }
+          resolver(true)
+        })
+      })
+      .catch(() => resolver(false))
+  })
+}
+
+async function abrirLaBuena(): Promise<IDBDatabase> {
+  const permiso = await pedirPermiso()
+  const hay = await basesQueHay()
+  let bd: IDBDatabase
+  if (hay.length < 2) bd = await abrirBase(hay[0] ?? NOMBRES[0])
+  else {
+    // «Liberar espacio» se cortó: manda la completa más nueva y la otra sobra
+    const dos = [await abrirBase(NOMBRES[0]), await abrirBase(NOMBRES[1])]
+    const orden = [await ordenDe(dos[0]), await ordenDe(dos[1])]
+    const buena = orden[1] > orden[0] ? 1 : 0
+    dos[1 - buena].close()
+    if (permiso) void borrarBase(NOMBRES[1 - buena])
+    bd = dos[buena]
+  }
+  // Si otra pestaña abre una versión nueva, se cierra esta conexión para no bloquearla
+  bd.onversionchange = () => {
+    bd.close()
+    abierta = null
+  }
+  // Safari la cierra a veces al volver de segundo plano: se abre otra vez al usarla
+  bd.onclose = () => {
+    abierta = null
+  }
+  return bd
+}
+
+function abrir(): Promise<IDBDatabase> {
+  if (liberando) return liberando.then(abrir, abrir)
+  abierta ??= abrirLaBuena().catch((e) => {
+    abierta = null
+    throw e
   })
   return abierta
 }
@@ -196,11 +287,13 @@ export function leerJuego(id: string): Promise<Juego | undefined> {
   return leer<Juego>('juegos', id)
 }
 
+/** Guarda la ficha y, si la trae, la ROM: en su fichero o, si no se puede, en IndexedDB (v0.82.0) */
 export async function guardarJuego(juego: Juego, rom?: ArrayBuffer): Promise<void> {
+  const r = rom ? await guardarRomFichero(juego.id, rom) : null
   const bd = await abrir()
   const tx = bd.transaction(['juegos', 'roms'], 'readwrite')
   tx.objectStore('juegos').put(juego)
-  if (rom) tx.objectStore('roms').put(rom, juego.id)
+  if (r && !r.bien) tx.objectStore('roms').put(r.datos, juego.id)
   await terminar(tx)
 }
 
@@ -314,8 +407,49 @@ export async function guardarSombreadores(id: string, lista: Sombreadores[]): Pr
   await terminar(tx)
 }
 
-export function leerRomGuardada(id: string): Promise<ArrayBuffer | undefined> {
-  return leer<ArrayBuffer>('roms', id)
+/** Primero IndexedDB: mientras una ROM se pasa a su fichero, la buena es esa (v0.82.0) */
+export async function leerRomGuardada(id: string): Promise<ArrayBuffer | undefined> {
+  return (await leer<ArrayBuffer>('roms', id)) ?? (await leerRomFichero(id))
+}
+
+const ES_ROM = /^[0-9a-f]{40}$/
+
+/**
+ * Pasa a ficheros las ROMs que siguen en IndexedDB (v0.82.0), una a una: escribe, relee y solo entonces la
+ * borra de donde estaba. `seguir` se mira antes de cada una (no mientras se juega). Devuelve cuántas.
+ */
+export async function moverRomsAFicheros(seguir: () => boolean = () => true): Promise<{ movidas: number; quedan: number; error?: string }> {
+  const bd = await abrir()
+  const ids = ((await esperar(bd.transaction('roms').objectStore('roms').getAllKeys())) as string[]).filter((k) => ES_ROM.test(k))
+  let movidas = 0
+  for (const id of ids) {
+    if (!seguir()) break
+    const datos = await leer<ArrayBuffer>('roms', id)
+    if (!datos) continue
+    const r = await guardarRomFichero(id, datos)
+    if (!r.bien) return { movidas, quedan: ids.length - movidas, error: r.error }
+    const tx = (await abrir()).transaction(['juegos', 'roms'], 'readwrite')
+    const juego = esperar(tx.objectStore('juegos').count(id))
+    tx.objectStore('roms').delete(id)
+    await terminar(tx)
+    // Quitado mientras se copiaba: su fichero tampoco hace falta
+    if (!(await juego)) await borrarRomFichero(id).catch(() => undefined)
+    movidas++
+  }
+  return { movidas, quedan: ids.length - movidas }
+}
+
+/** Ficheros de ROM sin juego (la app se cerró a medias): los de hace más de una hora. Sin juegos, no toca nada */
+export async function limpiarRomsHuerfanas(ahora = Date.now()): Promise<number> {
+  const juegos = new Set((await listarJuegos()).map((j) => j.id))
+  if (!juegos.size) return 0
+  let borradas = 0
+  for (const f of await listarRomsFichero()) {
+    if (juegos.has(f.id) || ahora - f.fecha < 3_600_000) continue
+    await borrarRomFichero(f.id)
+    borradas++
+  }
+  return borradas
 }
 
 /** Quita el juego y su ROM de la biblioteca. La partida y los estados se conservan. */
@@ -326,6 +460,7 @@ export async function quitarJuego(id: string): Promise<void> {
   tx.objectStore('roms').delete(id)
   tx.objectStore('roms').delete(claveSombreadores(id))
   await terminar(tx)
+  await borrarRomFichero(id).catch(() => undefined)
 }
 
 /* ---- Carátulas ---- */
@@ -578,11 +713,12 @@ export async function borrarSoloPartida(id: string): Promise<void> {
 
 /** Borra la partida guardada y todos los estados de un juego. */
 export async function borrarProgreso(id: string): Promise<void> {
-  const estados = await estadosDe(id)
   const bd = await abrir()
   const tx = bd.transaction(['partidas', 'estados'], 'readwrite')
   tx.objectStore('partidas').delete(id)
-  for (const e of estados) tx.objectStore('estados').delete(e.clave)
+  // Solo las claves (v0.82.0): los estados de un juego pueden pasar de 100 MB
+  const claves = tx.objectStore('estados').index('id').getAllKeys(IDBKeyRange.only(id))
+  claves.onsuccess = () => claves.result.forEach((k) => tx.objectStore('estados').delete(k))
   await terminar(tx)
 }
 
@@ -660,4 +796,122 @@ export function leerTrucos(id: string): Promise<TrucosJuego | undefined> {
 
 export function guardarTrucos(t: TrucosJuego): Promise<void> {
   return poner('trucos', t)
+}
+
+/* ---- Liberar espacio (v0.82.0) ---- */
+
+/** Lo que pesa un valor guardado, más o menos: sus búferes y sus textos */
+export function pesoDe(v: unknown): number {
+  if (v instanceof ArrayBuffer) return v.byteLength
+  if (ArrayBuffer.isView(v)) return v.byteLength
+  if (typeof v === 'string') return v.length * 2
+  if (Array.isArray(v)) return v.reduce((s: number, x) => s + pesoDe(x), 0)
+  if (v && typeof v === 'object') return Object.entries(v).reduce((s, [k, x]) => s + k.length + pesoDe(x), 0)
+  return 8
+}
+
+/** Lo que pesa lo guardado que no son partidas ni estados (esos, en `ocupacionGuardada`) */
+export async function pesoDelResto(): Promise<number> {
+  const bd = await abrir()
+  let total = 0
+  for (const almacen of ['juegos', 'roms', 'caratulas', 'sesiones', 'notas', 'trucos']) {
+    await new Promise<void>((resolver, rechazar) => {
+      const p = bd.transaction(almacen).objectStore(almacen).openCursor()
+      p.onerror = () => rechazar(p.error)
+      p.onsuccess = () => {
+        const c = p.result
+        if (!c) return resolver()
+        total += pesoDe(c.value)
+        c.continue()
+      }
+    })
+  }
+  return total
+}
+
+function mismosBytes(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false
+  let i = 0
+  if (a.byteOffset % 4 === 0 && b.byteOffset % 4 === 0) {
+    const n = a.length >> 2
+    const [x, y] = [new Uint32Array(a.buffer, a.byteOffset, n), new Uint32Array(b.buffer, b.byteOffset, n)]
+    for (let k = 0; k < n; k++) if (x[k] !== y[k]) return false
+    i = n * 4
+  }
+  for (; i < a.length; i++) if (a[i] !== b[i]) return false
+  return true
+}
+
+function mismoValor(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false
+  const bytes = (x: object) => (x instanceof ArrayBuffer ? new Uint8Array(x) : ArrayBuffer.isView(x) ? new Uint8Array(x.buffer, x.byteOffset, x.byteLength) : null)
+  const [x, y] = [bytes(a), bytes(b)]
+  if (x || y) return !!x && !!y && mismosBytes(x, y)
+  const claves = Object.keys(a)
+  return claves.length === Object.keys(b).length && claves.every((k) => k in b && mismoValor((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]))
+}
+
+export class OtraVentana extends Error {}
+
+/**
+ * Pasa todo a una base de datos nueva y borra la vieja (v0.82.0): Safari guarda IndexedDB en un fichero que
+ * nunca encoge, y lo borrado (estados, ROMs que ya son ficheros) seguía ocupando en el iPhone. Dato a dato,
+ * releyendo cada uno, y la vieja solo se borra con todo comprobado. Si algo falla, todo sigue como estaba.
+ */
+export async function liberarEspacio(alProgreso?: (hechos: number, total: number) => void): Promise<void> {
+  if (liberando) throw new Error('Ya se está liberando espacio')
+  if (typeof navigator === 'undefined' || !navigator.locks || typeof indexedDB.databases !== 'function') throw new Error('Este navegador no lo permite')
+  const vieja = await abrir()
+  const hacer = async () => {
+    const origen = vieja.name as NombreBase
+    const destino = NOMBRES[origen === NOMBRES[0] ? 1 : 0]
+    // Lo que ya tenía la base de datos abierta empieza antes de cerrarla; lo demás espera en `abrir`
+    await new Promise((r) => setTimeout(r, 0))
+    vieja.close()
+    abierta = null
+    await soltarPermiso?.()
+    await navigator.locks.request(PERMISO, { ifAvailable: true }, async (permiso) => {
+      if (!permiso) throw new OtraVentana('La app está abierta en otra ventana')
+      await borrarBase(destino)
+      const de = await abrirBase(origen)
+      const a = await abrirBase(destino, true)
+      let completa = false
+      try {
+        const almacenes = Array.from(de.objectStoreNames)
+        const claves: [string, IDBValidKey][] = []
+        for (const n of almacenes) for (const k of await esperar(de.transaction(n).objectStore(n).getAllKeys())) if (k !== CLAVE_MARCA) claves.push([n, k])
+        for (const [i, [n, k]] of claves.entries()) {
+          alProgreso?.(i, claves.length)
+          const valor = await esperar(de.transaction(n).objectStore(n).get(k))
+          const tx = a.transaction(n, 'readwrite')
+          if (tx.objectStore(n).keyPath === null) tx.objectStore(n).put(valor, k)
+          else tx.objectStore(n).put(valor)
+          await terminar(tx)
+          if (!mismoValor(valor, await esperar(a.transaction(n).objectStore(n).get(k)))) throw new Error('Un dato no ha salido igual')
+        }
+        let copiados = -1 // la marca
+        for (const n of almacenes) copiados += await esperar(a.transaction(n).objectStore(n).count())
+        if (copiados !== claves.length) throw new Error('Faltan datos en la copia')
+        const n = Math.max(0, await ordenDe(de)) + 1
+        // Estricta: hasta que todo está en el disco del iPhone no se da por hecha (después se borra la vieja)
+        const tx = a.transaction('roms', 'readwrite', { durability: 'strict' })
+        tx.objectStore('roms').put({ completa: true, n } satisfies Marca, CLAVE_MARCA)
+        await terminar(tx)
+        completa = true
+        alProgreso?.(claves.length, claves.length)
+      } finally {
+        de.close()
+        a.close()
+        await borrarBase(completa ? origen : destino)
+      }
+    })
+  }
+  const tarea = hacer()
+  liberando = tarea.catch(() => undefined)
+  try {
+    await tarea
+  } finally {
+    liberando = null
+  }
 }
