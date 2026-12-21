@@ -163,7 +163,7 @@ const CARPETA_CACHE = '/usuario/Cache'
 const ES_LISTA_SOMBREADORES = /^[\w-]+\.uidcache$/
 
 /** Medida acumulada del núcleo (`gc_medida`) */
-const MEDIDA = { msConsola: 0, msGpu: 1, dibujos: 2, sombreadores: 3, discoKb: 4, presentadas: 5, campos: 6, dspCrc: 7, axListas: 8, aiBloques: 9, aiMax: 10, msGpuHilo: 11, msEsperaGpu: 12, dosHilos: 13, listaSombreadores: 14, msListaSombreadores: 15, kbParametros: 16, kbVertices: 17, glSaltadas: 18, sombModo: 23, sombDiferidos: 24, sombListos: 25, sombSaltados: 26, sombPendientes: 27, msSombPedir: 28, msSombConsulta: 29, msSombTerminar: 30, msSombMax: 31, sombFallidos: 32, paletas: 33 } as const
+const MEDIDA = { msConsola: 0, msGpu: 1, dibujos: 2, sombreadores: 3, discoKb: 4, presentadas: 5, campos: 6, dspCrc: 7, axListas: 8, aiBloques: 9, aiMax: 10, msGpuHilo: 11, msEsperaGpu: 12, dosHilos: 13, listaSombreadores: 14, msListaSombreadores: 15, kbParametros: 16, kbVertices: 17, glSaltadas: 18, sombModo: 23, sombDiferidos: 24, sombListos: 25, sombSaltados: 26, sombPendientes: 27, msSombPedir: 28, msSombConsulta: 29, msSombTerminar: 30, msSombMax: 31, sombFallidos: 32, paletas: 33, texNuevas: 34, copiasReusadas: 35 } as const
 /** `gc_cpu` */
 const CPU = { pc: 0, lr: 1, parches: 5, mmu: 6 } as const
 
@@ -361,6 +361,8 @@ export class NucleoDolphin implements NucleoMotor {
   /** KB subidos a la tarjeta gráfica y llamadas saltadas, en la medida anterior (v0.81.15) */
   private kbAntes = [0, 0, 0]
   private paletasAntes = 0
+  /** Texturas creadas por Dolphin y copias del EFB reinterpretadas o con paleta reutilizadas, en la medida anterior (v0.81.20) */
+  private texAntes = [0, 0]
   /** Sombreadores sin parar el juego (v0.81.17): lecturas anteriores de `gc_medida` 24 a 30 y 32 */
   private sombAntes = [0, 0, 0, 0, 0, 0, 0]
   /** Medidas para el registro: lecturas anteriores de `gc_medida` y parones */
@@ -948,6 +950,12 @@ export class NucleoDolphin implements NucleoMotor {
     const paletas = this.m._gc_medida(MEDIDA.paletas)
     if (paletas > this.paletasAntes) r.paletas = redondeo((paletas - this.paletasAntes) / f, 1)
     this.paletasAntes = paletas
+    // Texturas que Dolphin ha tenido que crear y copias del EFB reinterpretadas o con paleta reutilizadas, por
+    // campo (v0.81.20; con el turbo de F-Zero GX, Dolphin reinterpretaba una copia en 12 texturas nuevas por campo)
+    const tex = [this.m._gc_medida(MEDIDA.texNuevas), this.m._gc_medida(MEDIDA.copiasReusadas)]
+    r.texNuevas = redondeo((tex[0] - this.texAntes[0]) / f, 1)
+    if (tex[1] > this.texAntes[1]) r.copiasReusadas = redondeo((tex[1] - this.texAntes[1]) / f, 1)
+    this.texAntes = tex
     // Sombreadores sin parar el juego (v0.81.17): el modo (1 sin KHR_parallel_shader_compile, 2 con ella) y, en
     // la tanda, los pedidos, los ya preparados, los dibujos saltados, los pendientes ahora, lo que se ha tardado
     // en pedirlos, en preguntar si estaban y en prepararlos, y lo más en una imagen

@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.81.20",
+    "fecha": "21/12/2026",
+    "cambios": [
+      "GameCube: F-Zero GX ya no baja a unas 45 imágenes por segundo al usar el turbo.",
+      "El efecto del turbo hacía que el emulador creara texturas nuevas en cada imagen y las acumulara; ahora las reutiliza.",
+      "Puede notarse también en otros juegos de GameCube que reutilizan copias de la imagen como textura."
+    ]
+  },
+  {
     "version": "0.81.19",
     "fecha": "21/12/2026",
     "cambios": [

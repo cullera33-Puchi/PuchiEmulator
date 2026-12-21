@@ -824,6 +824,10 @@ EMSCRIPTEN_KEEPALIVE double gc_medida(int cual)
     return static_cast<double>(Puchi::g_somb_fallidos);
   case 33:  // paletas aplicadas a copias del EFB (v0.81.19)
     return static_cast<double>(Puchi::g_paletas);
+  case 34:  // texturas creadas por Dolphin, sin una igual libre en su grupo (v0.81.20)
+    return static_cast<double>(Puchi::g_texturas_nuevas);
+  case 35:  // copias del EFB reinterpretadas o con paleta reutilizadas en lugar de rehacerlas (v0.81.20)
+    return static_cast<double>(Puchi::g_derivadas_reusadas);
   default:
     return 0;
   }

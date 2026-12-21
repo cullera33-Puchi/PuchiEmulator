@@ -1704,10 +1704,10 @@ index 2054441..26a1b10 100644
  
 diff --git a/Source/Core/Core/Puchi.cpp b/Source/Core/Core/Puchi.cpp
 new file mode 100644
-index 0000000..1c3a4ab
+index 0000000..583a258
 --- /dev/null
 +++ b/Source/Core/Core/Puchi.cpp
-@@ -0,0 +1,477 @@
+@@ -0,0 +1,478 @@
 +// PuchiEmulator: enganches entre Dolphin y la envoltura de la app (ver Puchi.h).
 +#include "Core/Puchi.h"
 +
@@ -1734,6 +1734,7 @@ index 0000000..1c3a4ab
 +bool g_paleta_2d = false;
 +float g_escala_efb = 0;
 +u64 g_paletas = 0;
++u64 g_texturas_nuevas = 0, g_derivadas_reusadas = 0;
 +u64 g_somb_diferidos = 0, g_somb_listos = 0, g_somb_saltados = 0, g_somb_fallidos = 0;
 +u32 g_somb_pendientes = 0;
 +double g_somb_us_compilar = 0, g_somb_us_consulta = 0, g_somb_us_terminar = 0, g_somb_us_max = 0;
@@ -2187,10 +2188,10 @@ index 0000000..1c3a4ab
 +}  // namespace Puchi
 diff --git a/Source/Core/Core/Puchi.h b/Source/Core/Core/Puchi.h
 new file mode 100644
-index 0000000..fb096ec
+index 0000000..0c6d166
 --- /dev/null
 +++ b/Source/Core/Core/Puchi.h
-@@ -0,0 +1,135 @@
+@@ -0,0 +1,138 @@
 +// PuchiEmulator: enganches entre Dolphin y la envoltura de la app (nucleos/gc/main.cpp).
 +// Sin hilos de Emscripten, la consola corre en una fibra: al acabar cada campo de vídeo, la CPU
 +// vuelve al bucle de CPUManager::Run y desde allí cede el control a la app hasta el siguiente.
@@ -2250,6 +2251,9 @@ index 0000000..fb096ec
 +// con esto, el EFB mide 640 x 528 por la escala y las coordenadas se multiplican con decimales (0: la entera)
 +extern float g_escala_efb;
 +extern u64 g_paletas;
++// Texturas que Dolphin ha tenido que crear (no había una igual libre en su grupo) y entradas sacadas de una
++// copia del EFB (con paleta o reinterpretadas) que se han reutilizado en lugar de rehacerlas (v0.81.20)
++extern u64 g_texturas_nuevas, g_derivadas_reusadas;
 +// Programas enlazados sin esperar, ya comprobados, dibujos saltados, pendientes ahora y us en compilar (pedirlo),
 +// consultar si está, comprobarlo y prepararlo, y lo más que se ha tardado en una imagen (se pone a 0 al leerlo)
 +extern u64 g_somb_diferidos, g_somb_listos, g_somb_saltados, g_somb_fallidos;
@@ -3614,10 +3618,26 @@ index 2627656..de5bd3f 100644
      {
        if (stages_ready)
 diff --git a/Source/Core/VideoCommon/TextureCacheBase.cpp b/Source/Core/VideoCommon/TextureCacheBase.cpp
-index b84fceb..ec52c56 100644
+index b84fceb..6f43c13 100644
 --- a/Source/Core/VideoCommon/TextureCacheBase.cpp
 +++ b/Source/Core/VideoCommon/TextureCacheBase.cpp
-@@ -333,6 +333,9 @@ void TextureCacheBase::RenderPaletteEntry(u32 texel_buffer_offset, const RcTcach
+@@ -30,6 +30,7 @@
+ #include "Core/FifoPlayer/FifoPlayer.h"
+ #include "Core/FifoPlayer/FifoRecorder.h"
+ #include "Core/HW/Memmap.h"
++#include "Core/Puchi.h"
+ #include "Core/System.h"
+ 
+ #include "VideoCommon/AbstractFramebuffer.h"
+@@ -174,6 +175,7 @@ void TextureCacheBase::OnConfigChanged(const VideoConfig& config)
+ 
+ void TextureCacheBase::Cleanup(int _frameCount)
+ {
++  m_puchi_campo = _frameCount;
+   TexAddrCache::iterator iter = m_textures_by_address.begin();
+   TexAddrCache::iterator tcend = m_textures_by_address.end();
+   while (iter != tcend)
+@@ -333,11 +335,49 @@ void TextureCacheBase::RenderPaletteEntry(u32 texel_buffer_offset, const RcTcach
    g_gfx->SetPipeline(pipeline);
    g_gfx->SetTexture(1, texture);
    g_gfx->SetSamplerState(1, RenderState::GetPointSamplerState());
@@ -3627,7 +3647,147 @@ index b84fceb..ec52c56 100644
    g_gfx->Draw(0, 3);
    g_gfx->EndUtilityDrawing();
    entry->texture->FinishedRendering();
-@@ -3031,7 +3034,7 @@ void TextureCacheBase::ApplyMaterialToCacheEntry(const VideoCommon::MaterialReso
+ }
+ 
++// Puchi: busca una entrada sacada de la misma copia del EFB con la misma clave (paleta y formatos)
++// para reutilizarla. Dolphin creaba una textura y un framebuffer nuevos en cada uso y los guardaba
++// 64 campos: con el turbo de F-Zero GX, 12 por campo y cientos de texturas vivas. De paso suelta las
++// sacadas de esa dirección que no se han usado en este campo ni en el anterior, para que su textura
++// vuelva al grupo.
++RcTcacheEntry TextureCacheBase::PuchiDerivada(u32 addr, u64 fuente, u64 clave)
++{
++  RcTcacheEntry hallada;
++  auto rango = m_textures_by_address.equal_range(addr);
++  for (auto it = rango.first; it != rango.second;)
++  {
++    TCacheEntry* e = it->second.get();
++    if (e->puchi_fuente != 0)
++    {
++      if (!hallada && e->puchi_fuente == fuente && e->puchi_clave == clave)
++      {
++        hallada = it->second;
++        hallada->frameCount = FRAMECOUNT_INVALID;
++        Puchi::g_derivadas_reusadas++;
++        ++it;
++        continue;
++      }
++      // Las reinterpretadas siguen siendo copias del EFB y Dolphin las usa como tales: esas no.
++      if (!e->IsCopy() && e->frameCount != FRAMECOUNT_INVALID && e->frameCount < m_puchi_campo &&
++          !e->IsLocked())
++      {
++        it = InvalidateTexture(it);
++        continue;
++      }
++    }
++    ++it;
++  }
++  return hallada;
++}
++
+ RcTcacheEntry TextureCacheBase::CreateReinterpretEntry(const RcTcacheEntry& existing_entry,
+                                                        TextureFormat new_format)
+ {
+@@ -1616,23 +1656,55 @@ RcTcacheEntry TextureCacheBase::GetTexture(const int textureCacheSafetyColorSamp
+     ++iter;
+   }
+ 
++  // Puchi: la clave de la paleta, con todos sus bytes, el formato de la paleta y el de la textura.
++  u64 puchi_paleta = 0;
++  if (texture_info.GetPaletteSize())
++  {
++    puchi_paleta = Common::GetHash64(texture_info.GetTlutAddress(), *texture_info.GetPaletteSize(), 0);
++    puchi_paleta = puchi_paleta * 0x9E3779B97F4A7C15ULL +
++                   (static_cast<u64>(texture_info.GetTlutFormat()) << 8) +
++                   static_cast<u64>(texture_info.GetTextureFormat()) + 1;
++  }
++
+   if (unreinterpreted_copy != m_textures_by_address.end())
+   {
+-    auto decoded_entry =
+-        CreateReinterpretEntry(unreinterpreted_copy->second, texture_info.GetTextureFormat());
+-    RenderReinterpretEntry(decoded_entry, unreinterpreted_copy->second->texture.get(),
+-                           unreinterpreted_copy->second->format.texfmt,
+-                           decoded_entry->format.texfmt);
++    const u64 fuente = unreinterpreted_copy->second->id + 1;
++    const u64 clave_reinterpretada =
++        0x5245494E54455250ULL + static_cast<u64>(texture_info.GetTextureFormat());
++    auto decoded_entry = PuchiDerivada(texture_info.GetRawAddress(), fuente, clave_reinterpretada);
++    if (!decoded_entry)
++    {
++      decoded_entry =
++          CreateReinterpretEntry(unreinterpreted_copy->second, texture_info.GetTextureFormat());
++      if (decoded_entry)
++      {
++        RenderReinterpretEntry(decoded_entry, unreinterpreted_copy->second->texture.get(),
++                               unreinterpreted_copy->second->format.texfmt,
++                               decoded_entry->format.texfmt);
++        decoded_entry->puchi_fuente = fuente;
++        decoded_entry->puchi_clave = clave_reinterpretada;
++      }
++    }
+ 
+     // It's possible to combine reinterpreted textures + palettes.
+     if (unreinterpreted_copy == unconverted_copy && decoded_entry)
+     {
+       auto existing_entry = decoded_entry;
+-      u32 texel_buffer_offset = 0;
+-      std::tie(decoded_entry, texel_buffer_offset) =
+-          CreatePaletteEntryWithOffset(decoded_entry, texture_info.GetTlutAddress());
+-      RenderPaletteEntry(texel_buffer_offset, decoded_entry, existing_entry->texture.get(),
+-                         texture_info.GetTlutFormat());
++      const u64 fuente_paleta = existing_entry->id + 1;
++      decoded_entry = PuchiDerivada(texture_info.GetRawAddress(), fuente_paleta, puchi_paleta);
++      if (!decoded_entry)
++      {
++        u32 texel_buffer_offset = 0;
++        std::tie(decoded_entry, texel_buffer_offset) =
++            CreatePaletteEntryWithOffset(existing_entry, texture_info.GetTlutAddress());
++        if (decoded_entry)
++        {
++          RenderPaletteEntry(texel_buffer_offset, decoded_entry, existing_entry->texture.get(),
++                             texture_info.GetTlutFormat());
++          decoded_entry->puchi_fuente = fuente_paleta;
++          decoded_entry->puchi_clave = puchi_paleta;
++        }
++      }
+     }
+ 
+     if (decoded_entry)
+@@ -1641,13 +1713,21 @@ RcTcacheEntry TextureCacheBase::GetTexture(const int textureCacheSafetyColorSamp
+ 
+   if (unconverted_copy != m_textures_by_address.end())
+   {
+-    const auto [decoded_entry, texel_buffer_offset] =
+-        CreatePaletteEntryWithOffset(unconverted_copy->second, texture_info.GetTlutAddress());
+-    RenderPaletteEntry(texel_buffer_offset, decoded_entry, unconverted_copy->second->texture.get(),
+-                       texture_info.GetTlutFormat());
++    const u64 fuente = unconverted_copy->second->id + 1;
++    RcTcacheEntry decoded_entry =
++        PuchiDerivada(texture_info.GetRawAddress(), fuente, puchi_paleta);
++    if (decoded_entry)
++      return decoded_entry;
+ 
++    u32 texel_buffer_offset = 0;
++    std::tie(decoded_entry, texel_buffer_offset) =
++        CreatePaletteEntryWithOffset(unconverted_copy->second, texture_info.GetTlutAddress());
+     if (decoded_entry)
+     {
++      RenderPaletteEntry(texel_buffer_offset, decoded_entry,
++                         unconverted_copy->second->texture.get(), texture_info.GetTlutFormat());
++      decoded_entry->puchi_fuente = fuente;
++      decoded_entry->puchi_clave = puchi_paleta;
+       return decoded_entry;
+     }
+   }
+@@ -2593,6 +2673,7 @@ TextureCacheBase::AllocateTexture(const TextureConfig& config)
+     return std::move(entry);
+   }
+ 
++  Puchi::g_texturas_nuevas++;
+   std::unique_ptr<AbstractTexture> texture = g_gfx->CreateTexture(config);
+   if (!texture)
+   {
+@@ -3031,7 +3112,7 @@ void TextureCacheBase::ApplyMaterialToCacheEntry(const VideoCommon::MaterialReso
    uniforms.source_layer = 0;
    uniforms.time = 0;
    uniforms.graphics_api = static_cast<s32>(g_backend_info.api_type);
@@ -3636,6 +3796,34 @@ index b84fceb..ec52c56 100644
  
    Common::UniqueBuffer<u8> uniform_buffer(custom_uniforms.size() + sizeof(uniforms));
    std::memcpy(uniform_buffer.data(), &uniforms, sizeof(uniforms));
+diff --git a/Source/Core/VideoCommon/TextureCacheBase.h b/Source/Core/VideoCommon/TextureCacheBase.h
+index 529ede1..445e36c 100644
+--- a/Source/Core/VideoCommon/TextureCacheBase.h
++++ b/Source/Core/VideoCommon/TextureCacheBase.h
+@@ -184,6 +184,12 @@ struct TCacheEntry
+   u64 id = 0;
+   u32 content_semaphore = 0;  // Counts up
+ 
++  // Puchi: entrada sacada de una copia del EFB (con paleta o reinterpretada). puchi_fuente es el
++  // id + 1 de la copia de origen (0 si no lo es) y puchi_clave, la paleta y los formatos. Con
++  // ellos se reutiliza en lugar de crear una textura nueva en cada uso.
++  u64 puchi_fuente = 0;
++  u64 puchi_clave = 0;
++
+   // Indicates that this TCacheEntry has been invalided from m_textures_by_address
+   bool invalidated = false;
+ 
+@@ -520,6 +526,10 @@ private:
+   TexPool m_texture_pool;
+   u64 m_last_entry_id = 0;
+ 
++  // Puchi: reutilizar las entradas sacadas de copias del EFB (ver TCacheEntry::puchi_fuente).
++  RcTcacheEntry PuchiDerivada(u32 addr, u64 fuente, u64 clave);
++  int m_puchi_campo = 0;
++
+   // Backup configuration values
+   struct BackupConfig
+   {
 diff --git a/Source/Core/VideoCommon/TextureConversionShader.cpp b/Source/Core/VideoCommon/TextureConversionShader.cpp
 index f18f63e..1e8c9b4 100644
 --- a/Source/Core/VideoCommon/TextureConversionShader.cpp
