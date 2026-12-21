@@ -199,7 +199,7 @@ export function MandoBluetooth() {
         <Prueba />
       </div>
       <p className="pie-grupo">
-        Para todos los juegos. «Por su sitio»: A es el botón de la derecha, como en los mandos de Nintendo. «Por su nombre»: A es el de abajo, como en Xbox. En el resto de consolas, los botones van siempre por su sitio. Si al probar el mando un botón sale con otro nombre, configúralos pulsándolos uno a uno. Atajos: Select y Start abren el menú del juego, donde la cruceta se mueve, A elige, B vuelve y Start lo cierra; Select y L guardan rápido; Select y R cargan; Select y el gatillo derecho, avance rápido. Palanca izquierda pulsada: soplar en la DS. Palanca derecha pulsada: cambiar la pantalla grande de la DS o correr, en el mando para juegos de rol. Al tocar la pantalla vuelven sus botones.
+        Para todos los juegos. «Por su sitio»: A es el botón de la derecha, como en los mandos de Nintendo. «Por su nombre»: A es el de abajo, como en Xbox. En el resto de consolas, los botones van siempre por su sitio. Si al probar el mando un botón sale con otro nombre, configúralos pulsándolos uno a uno. Atajos: Select y Start abren el menú del juego, donde la cruceta se mueve, A elige, B vuelve y Start lo cierra; Select y L guardan rápido; Select y R cargan; Select y el gatillo derecho, avance rápido; Select y el izquierdo, cámara lenta. Palanca izquierda pulsada: soplar en la DS. Palanca derecha pulsada: cambiar la pantalla grande de la DS o correr, en el mando para juegos de rol. Al tocar la pantalla vuelven sus botones.
       </p>
       <div className="lista mt-3">
         <MandoQueTapa />

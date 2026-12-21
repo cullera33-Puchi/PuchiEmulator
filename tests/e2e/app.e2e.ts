@@ -489,6 +489,30 @@ test('guardar y cargar rápido, con Deshacer', async ({ page }) => {
   await expect.poll(() => colorCentral(page)).toEqual([0, 0, 255])
 })
 
+test('cámara lenta desde el menú: marca, la mitad de fotogramas, el juego responde y el botón vuelve a la velocidad normal (v0.82.1)', async ({ page }) => {
+  await page.goto('/')
+  await anadir(page, 'prueba.gba')
+  await page.getByRole('button', { name: /prueba.*Game Boy Advance/i }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden()
+  await page.getByRole('button', { name: 'Menú', exact: true }).click()
+  await page.getByRole('radiogroup', { name: 'Velocidad' }).getByRole('radio', { name: 'x0,5', exact: true }).click()
+  await page.getByRole('button', { name: 'Seguir jugando' }).click()
+  await expect(page.getByTestId('marca-avance')).toHaveText('x0,5')
+  await page.keyboard.down('KeyX')
+  await expect.poll(() => colorCentral(page)).toEqual([0, 251, 0])
+  await page.keyboard.up('KeyX')
+  await expect.poll(() => colorCentral(page)).toEqual([0, 0, 255])
+  // La primera medida, a los 10 s: el juego va a la mitad y con todas sus imágenes
+  const medida = () => page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Rendimiento').at(-1)?.x ?? '')
+  await expect.poll(medida, { timeout: 15_000 }).toContain('"lento":0.5')
+  const r = JSON.parse(await medida())
+  expect(r.juegoSeg).toBeGreaterThan(26)
+  expect(r.juegoSeg).toBeLessThan(38)
+  expect(r.imagenesSeg).toBeGreaterThan(r.juegoSeg * 0.9)
+  await page.getByRole('button', { name: /^Cámara lenta \(x0,5\)/ }).click()
+  await expect(page.getByTestId('marca-avance')).toHaveCount(0)
+})
+
 test('rebobinar vuelve atrás en el juego y el avance rápido cambia de velocidad', async ({ page }) => {
   await page.goto('/')
   await anadir(page, 'prueba.gba')
@@ -1571,6 +1595,35 @@ test.describe('pantallas de Nintendo DS', () => {
       expect(b.y, n).toBeGreaterThanOrEqual(caja.y + caja.height - 1)
     }
     expect(caja.width).toBeGreaterThan(600)
+  })
+
+  test('solo una: una pantalla a todo lo ancho, el botón pasa a la otra y se recuerda; el lápiz, solo en la táctil (v0.82.1)', async ({ page }) => {
+    await page.goto('/')
+    await anadir(page, 'prueba.nds')
+    await page.getByRole('button', { name: /prueba, Nintendo DS/ }).click()
+    await expect(page.getByText('Cargando…')).toBeHidden()
+    await elegir(page, 'Solo una')
+    const lienzo = page.getByTestId('pantalla')
+    await expect.poll(() => lienzo.evaluate((c: HTMLCanvasElement) => [c.width, c.height])).toEqual([256, 192])
+    await expect(page.getByTestId('miniatura-ds')).toHaveCount(0)
+    // Empieza en la táctil; el botón pasa a la de arriba (azul) y vuelve
+    await expect.poll(() => punto(page, 0.5, 0.5)).not.toEqual([0, 0, 251])
+    await page.getByRole('button', { name: 'Cambiar a la pantalla de arriba' }).click()
+    await expect.poll(() => punto(page, 0.5, 0.5)).toEqual([0, 0, 251])
+    await page.reload()
+    await entrar(page, 'Nintendo DS')
+    await page.getByRole('button', { name: /prueba, Nintendo DS/ }).first().click()
+    await expect(page.getByText('Cargando…')).toBeHidden()
+    await expect.poll(() => punto(page, 0.5, 0.5)).toEqual([0, 0, 251])
+    await page.getByRole('button', { name: 'Cambiar a la pantalla de abajo' }).click()
+    await expect.poll(() => punto(page, 0.5, 0.5)).not.toEqual([0, 0, 251])
+    // Las herramientas caben y no se pisan
+    const cajas = []
+    for (const n of ['Guardar rápido', 'Cargar rápido', 'Menú', /^Soplar/, 'Cambiar a la pantalla de arriba', /^Avance rápido/]) cajas.push((await page.getByRole('button', { name: n, exact: typeof n === 'string' }).boundingBox())!)
+    for (let i = 1; i < cajas.length; i++) expect(cajas[i].x).toBeGreaterThanOrEqual(cajas[i - 1].x + cajas[i - 1].width - 0.5)
+    const vista = page.viewportSize()!
+    expect(cajas.at(-1)!.x + cajas.at(-1)!.width).toBeLessThanOrEqual(vista.width)
+    if (vista.height > vista.width) expect(Math.abs((cajas[0].x + cajas.at(-1)!.x + cajas.at(-1)!.width) / 2 - vista.width / 2)).toBeLessThan(2)
   })
 
   test('grande y pequeña: la miniatura tiene tres tamaños', async ({ page }) => {
@@ -4280,6 +4333,52 @@ test('Neo Geo: BIOS desde la biblioteca, juego por el nombre del ZIP, A, B, C y 
   await page.getByRole('button', { name: 'Cargar rápido' }).click()
   await expect(page.getByText('Guardado rápido cargado')).toBeVisible()
   await expect.poll(() => tono(page)).toBe('rojo')
+})
+
+test('Neo Geo: palanca de recreativa por juego, con las direcciones de la cruceta y el centro donde se apoya el pulgar (v0.82.1)', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('puchiemulator-neogeo-pruebas', '1')
+    // Los botones que la página manda al hilo del motor
+    const w = window as unknown as { mascaras: number[] }
+    w.mascaras = []
+    const original = Worker.prototype.postMessage
+    Worker.prototype.postMessage = function (this: Worker, ...a: Parameters<typeof original>) {
+      for (const x of Object.values((a[0] ?? {}) as object).flat()) if (x && typeof x === 'object' && 'mascara' in x) w.mascaras.push((x as { mascara: number }).mascara)
+      return original.apply(this, a)
+    } as typeof original
+  })
+  await page.goto('/')
+  await selector(page).setInputFiles({ name: 'neogeo.zip', mimeType: 'application/zip', buffer: readFileSync(rom('prueba-neogeo-bios.zip')) })
+  await expect(page.getByText(/BIOS de Neo Geo guardada/)).toBeVisible()
+  await selector(page).setInputFiles({ name: 'beast.zip', mimeType: 'application/zip', buffer: readFileSync(rom('prueba-neogeo.zip')) })
+  await expect(page.getByText(/Juego añadido a Neo Geo/)).toBeVisible()
+  await entrar(page, 'Neo Geo')
+  await page.getByRole('button', { name: /^Shadow of the Beast \(Neo Geo demo\), Neo Geo/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 15_000 })
+  await expect(page.getByLabel('Cruceta')).toBeVisible()
+  await page.getByRole('button', { name: 'Menú', exact: true }).click()
+  await page.getByRole('button', { name: /^Mando/ }).click()
+  await page.getByRole('switch', { name: 'Palanca de recreativa' }).click()
+  await page.getByRole('button', { name: 'Volver al menú' }).click()
+  await page.getByRole('button', { name: 'Seguir jugando' }).click()
+  const palanca = page.getByTestId('palanca')
+  await expect(palanca).toBeVisible()
+  await expect(page.getByLabel('Cruceta')).toHaveCount(0)
+  const c = (await palanca.boundingBox())!
+  // El pulgar se apoya algo descentrado: ahí está el centro. Arriba 16, abajo 32, izquierda 64, derecha 128
+  const [x, y] = [c.x + c.width * 0.65, c.y + c.height * 0.4]
+  const r = c.width / 2
+  const ultima = () => page.evaluate(() => (window as unknown as { mascaras: number[] }).mascaras.at(-1))
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  for (const [dx, dy, m] of [[0.6, 0, 1 << 7], [0.5, 0.5, (1 << 7) | (1 << 5)], [0, 0.6, 1 << 5], [-0.6, 0, 1 << 6], [0, -0.6, 1 << 4], [0, 0, 0]]) {
+    await page.mouse.move(x + dx * r, y + dy * r, { steps: 3 })
+    await expect.poll(ultima, `${dx}, ${dy}`).toBe(m)
+  }
+  await page.mouse.move(x + 0.6 * r, y)
+  await expect.poll(ultima).toBe(1 << 7)
+  await page.mouse.up()
+  await expect.poll(ultima).toBe(0)
 })
 
 test('PlayStation 2 en la app: código reescrito, redondeo como la consola, dibujos repetidos saltados y sus ajustes por juego (v0.59.4)', async ({ page, browserName }) => {

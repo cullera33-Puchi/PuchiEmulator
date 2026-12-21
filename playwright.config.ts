@@ -8,6 +8,9 @@
  */
 import { defineConfig, devices } from '@playwright/test'
 
+/** Otro puerto para probar a la vez dos copias del repositorio en la misma máquina */
+const PUERTO = Number(process.env.PUERTO ?? 4173)
+
 export default defineConfig({
   testDir: 'tests/e2e',
   testMatch: '**/*.e2e.ts',
@@ -21,7 +24,7 @@ export default defineConfig({
   reporter: process.env.CI ? 'github' : 'list',
   use: {
     ...devices['iPhone 13'],
-    baseURL: 'http://localhost:4173',
+    baseURL: `http://localhost:${PUERTO}`,
     trace: 'off',
     // Sin animaciones de navegación (dos pantallas a la vez durante medio segundo); la prueba
     // «transiciones» las activa para comprobarlas
@@ -36,8 +39,8 @@ export default defineConfig({
     { name: 'webkit', use: { browserName: 'webkit' } },
   ],
   webServer: {
-    command: 'npx vite preview --port 4173 --strictPort',
-    port: 4173,
+    command: `npx vite preview --port ${PUERTO} --strictPort`,
+    port: PUERTO,
     reuseExistingServer: !process.env.CI,
   },
 })

@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.82.1",
+    "fecha": "22/12/2026",
+    "cambios": [
+      "Cámara lenta: en el menú del juego, Velocidad, x0,5 o x0,25. El botón de avance rápido vuelve a la normal. Con mando Bluetooth, Select y el gatillo izquierdo.",
+      "Nintendo DS: en Menú, Pantalla, «Solo una» enseña una pantalla lo más grande posible, con un botón para pasar a la otra.",
+      "Neo Geo: en Menú, Mando, «Palanca de recreativa» cambia la cruceta por una palanca. Es por juego."
+    ]
+  },
+  {
     "version": "0.82.0",
     "fecha": "22/12/2026",
     "cambios": [

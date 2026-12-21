@@ -207,13 +207,16 @@ describe('atajos del mando al soltar y Select retenido (v0.51.8)', () => {
     expect(c.leer(0, 100).atajos).toEqual([])
   })
 
-  it('Select y Start, y Select y el gatillo derecho, al momento', () => {
+  it('Select y Start, y Select y un gatillo, al momento (el izquierdo, cámara lenta, v0.82.1)', () => {
     const a = new AtajosMando()
     a.leer(SELECT, 0)
     expect(a.leer(SELECT | START, 30).atajos).toEqual(['menu'])
     const b = new AtajosMando()
     b.leer(SELECT, 0)
     expect(b.leer(SELECT | R2, 30).atajos).toEqual(['avance'])
+    const c = new AtajosMando()
+    c.leer(SELECT, 0)
+    expect(c.leer(SELECT | MANDO.L2, 30)).toMatchObject({ atajos: ['lenta'], retener: true })
   })
 
   it('Select solo y corto llega como un toque al soltarlo; mantenido, llega como siempre', () => {

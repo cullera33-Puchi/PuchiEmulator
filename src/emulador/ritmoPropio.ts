@@ -15,6 +15,7 @@
  * hilo y el pulso es un aviso sin respuesta. Si los pulsos dejan de llegar (la página va cargada), el
  * hilo sigue con su reloj. La N64 y la PlayStation van siempre con el reloj (`relojHilo`).
  */
+import { sinSonidoA, vecesDe } from './velocidad'
 import type { Motor, PeticionFotogramas } from './motor'
 import type { Imagenes } from './pintor'
 import { ControlRitmo, leerAviso, Remuestreador } from './remuestreo'
@@ -331,6 +332,8 @@ export class RitmoPropio {
 
   ponerVelocidad(v: number): void {
     this.velocidad = v
+    // Lo hecho a otra velocidad no se descuenta de los pulsos que vengan (v0.82.1)
+    this.hechosReloj = 0
     this.reiniciarReloj()
     this.sonido?.vaciar()
   }
@@ -405,7 +408,7 @@ export class RitmoPropio {
       const descontar = Math.min(pendiente, this.hechosReloj)
       pendiente -= descontar
       this.hechosReloj -= descontar
-      if (this.hechosReloj > MAX_DESCONTAR * this.velocidad) this.hechosReloj = 0
+      if (this.hechosReloj > MAX_DESCONTAR * vecesDe(this.velocidad)) this.hechosReloj = 0
     }
     // El reloj espera al siguiente pulso; si no llega a tiempo, sigue él desde aquí
     this.conPulsos = true
@@ -432,7 +435,7 @@ export class RitmoPropio {
 
   /** Fotogramas seguidos que se pueden hacer para recuperar (v0.49.0) */
   private maxSeguidos(): number {
-    if (this.velocidad > 1 || !(this.coste > 0)) return MAX_SEGUIDOS * this.velocidad
+    if (this.velocidad > 1 || !(this.coste > 0)) return MAX_SEGUIDOS * vecesDe(this.velocidad)
     return Math.max(MAX_SEGUIDOS, Math.min(MAX_RECUPERAR, Math.floor(MS_RECUPERAR / this.coste)))
   }
 
@@ -502,9 +505,9 @@ export class RitmoPropio {
     const maximo = unoPorTanda ? 1 : this.maxSeguidos()
     let atrasada = false
     if (conDeuda) {
-      const maxDeuda = MAX_DEUDA * this.velocidad
+      const maxDeuda = MAX_DEUDA * vecesDe(this.velocidad)
       if (toca > maxDeuda) {
-        if (this.velocidad === 1) this.medida.perdidos += toca - maxDeuda
+        if (this.velocidad <= 1) this.medida.perdidos += toca - maxDeuda
         this.hechos += toca - maxDeuda
         toca = maxDeuda
       }
@@ -583,7 +586,7 @@ export class RitmoPropio {
     const desde = this.motor.unoConDeuda === true ? this.inicioTandaImagen : this.ultimaImagen
     const quiereImagen = this.enVuelo < MAX_IMAGENES_EN_VUELO && (!this.limite30 || porPulso || ahora - desde >= 1000 / 30 - 3)
     // Con avance rápido, sin sonido (v0.46.0): acelerado no ayuda y procesarlo calienta el iPhone
-    const sinSonido = this.velocidad > 1
+    const sinSonido = sinSonidoA(this.velocidad)
     const r = this.motor.fotogramas({ n, ...this.entrada, sinImagen: !quiereImagen, sinSonido, adelantar })
     this.hechos += n
     this.totalHechos += n

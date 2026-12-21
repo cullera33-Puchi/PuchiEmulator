@@ -882,6 +882,15 @@
   filter: brightness(1.2);
 }
 
+/* Palanca de recreativa (v0.82.1): el aro es la placa de la máquina, con su tope redondo, y el pomo, una bola */
+.palanca.arcade .aro {
+  box-shadow: inset 0 0 0 2px rgb(255 255 255 / 0.08), inset 0 0 18px rgb(0 0 0 / 0.35);
+}
+.palanca.arcade .pomo {
+  background: radial-gradient(circle at 35% 30%, rgb(255 255 255 / 0.55), transparent 38%), var(--ng-a, #c8463c);
+  box-shadow: 0 5px 12px rgb(0 0 0 / 0.5);
+}
+
 /* Disposición clásica: B abajo a la izquierda y A arriba a la derecha */
 .botones-accion .b {
   left: 0;
@@ -1184,6 +1193,10 @@
    media pieza para seguir centrada (v0.41.3, `--corre-fila`) */
 .juego:has(.herramientas.derecha > :only-child) {
   --corre-fila: 27px;
+}
+/* Con tres a la derecha (DS con una sola pantalla, v0.82.1), al revés */
+.juego:has(.herramientas.derecha > :nth-child(3):last-child) {
+  --corre-fila: -27px;
 }
 .herramientas {
   position: absolute;

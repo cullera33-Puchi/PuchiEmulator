@@ -35,6 +35,11 @@ interface Props {
   seis?: boolean
   /** Neo Geo (v0.53.0): A, B, C y D en arco (B, A, Y y X de libretro) */
   neogeo?: boolean
+  /**
+   * Neo Geo (v0.82.1): palanca de recreativa en el sitio de la cruceta. Flotante como la de Nintendo 64, pero da
+   * las ocho direcciones de la cruceta y el pomo cae en cada una, como la palanca de una máquina
+   */
+  arcade?: boolean
   /** Saturn (v0.54.0): A, B y C abajo y X, Y y Z encima, como el mando de seis botones; L y R arriba */
   saturn?: boolean
   /** Nombre de cada botón en la consola (Mega Drive, Master System) */
@@ -181,7 +186,7 @@ const BOTONES_C: [NombreBoton, string, string, typeof ChevronUp][] = [
   ['C_ABAJO', 'c-abajo', 'C abajo', ChevronDown],
 ]
 
-export function Mando({ hombros, cuatro, alCambiar, alToque, tactil, jrpg, cuatroDirecciones, correr, turbo = 0, colocaciones, orientacion = 'vertical', editando, tres, seis, neogeo, saturn, etiquetas, sinSelect, n64, psx, palancasPsx, ps2, gc }: Props) {
+export function Mando({ hombros, cuatro, alCambiar, alToque, tactil, jrpg, cuatroDirecciones, correr, turbo = 0, colocaciones, orientacion = 'vertical', editando, tres, seis, neogeo, arcade, saturn, etiquetas, sinSelect, n64, psx, palancasPsx, ps2, gc }: Props) {
   // Lo que pone en cada botón: el nombre de la consola o, si no, el de libretro
   const nombre = (b: 'A' | 'B' | 'X' | 'Y' | 'START') => etiquetas?.[b] ?? (b === 'START' ? 'Start' : b)
   // Atributos de cada pieza: su nombre (para el editor) y, si se ha movido, su sitio y su tamaño
@@ -205,8 +210,10 @@ export function Mando({ hombros, cuatro, alCambiar, alToque, tactil, jrpg, cuatr
   n64Ref.current = n64
   const palancasRef = useRef(palancasPsx)
   palancasRef.current = palancasPsx
-  /** Hay palanca en el sitio de la cruceta: Nintendo 64, o PlayStation con las palancas */
-  const conPalanca = () => !!n64Ref.current || !!palancasRef.current
+  const arcadeRef = useRef(arcade)
+  arcadeRef.current = arcade
+  /** Hay palanca en el sitio de la cruceta: Nintendo 64, PlayStation con las palancas o la de recreativa */
+  const conPalanca = () => !!n64Ref.current || !!palancasRef.current || !!arcadeRef.current
   /** Botones pulsados un momento por un toque en una palanca (L3 y R3) */
   const pulsacionPalanca = useRef(0)
 
@@ -244,6 +251,13 @@ export function Mando({ hombros, cuatro, alCambiar, alToque, tactil, jrpg, cuatr
       d.movido = Math.max(d.movido ?? 0, Math.hypot(dx, dy) / g.radio)
       const [ox, oy] = vectorJuego(d.centro[0] - g.cx, d.centro[1] - g.cy, giro)
       if (aro.current) aro.current.style.transform = `translate(${(ox / g.factor).toFixed(1)}px, ${(oy / g.factor).toFixed(1)}px)`
+      if (arcadeRef.current) {
+        // Las direcciones de la cruceta, con sus márgenes; el pomo va a tope en la que toca
+        d.mascara = direccionCruceta(dx / g.radio, dy / g.radio, d.mascara)
+        const eje = (mas: NombreBoton, menos: NombreBoton) => (d.mascara & bit(mas) ? 1 : 0) - (d.mascara & bit(menos) ? 1 : 0)
+        ;[vx, vy] = [eje('DERECHA', 'IZQUIERDA'), eje('ABAJO', 'ARRIBA')]
+        if (vx && vy) [vx, vy] = [vx * Math.SQRT1_2, vy * Math.SQRT1_2]
+      }
     } else if (aro.current) aro.current.style.transform = ''
     if (pomo.current) {
       pomo.current.style.transform = vx || vy ? `translate(${(vx * RECORRIDO_POMO * 100).toFixed(1)}%, ${(vy * RECORRIDO_POMO * 100).toFixed(1)}%)` : ''
@@ -378,6 +392,7 @@ export function Mando({ hombros, cuatro, alCambiar, alToque, tactil, jrpg, cuatr
     }
     if (d.palanca !== undefined) {
       moverPalanca(d.palanca, d, e.clientX, e.clientY)
+      if (arcadeRef.current) recalcular()
       return
     }
     if (d.accion) return
@@ -435,8 +450,8 @@ export function Mando({ hombros, cuatro, alCambiar, alToque, tactil, jrpg, cuatr
       onContextMenu={(e) => e.preventDefault()}
       data-testid="mando"
     >
-      {n64 || (palancasPsx && !ps2 && !gc) ? (
-        <div ref={cruceta} className="control cruceta palanca" aria-label={palancasPsx ? 'Palanca izquierda' : 'Palanca'} data-testid="palanca" {...pieza('cruceta')}>
+      {n64 || arcade || (palancasPsx && !ps2 && !gc) ? (
+        <div ref={cruceta} className={`control cruceta palanca ${arcade ? 'arcade' : ''}`} aria-label={palancasPsx ? 'Palanca izquierda' : 'Palanca'} data-testid="palanca" {...pieza('cruceta')}>
           <span ref={aros[0]} className="aro">
             <span ref={pomos[0]} className="pomo" />
           </span>

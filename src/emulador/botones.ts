@@ -252,16 +252,17 @@ export function gatillosDeMando(mando: Gamepad, lectura: LecturaMando = {}): [nu
 }
 
 /** Atajos del mando (v0.50.0): Select con otro botón, que no llegan al juego */
-export type AtajoMando = 'menu' | 'guardar' | 'cargar' | 'avance'
+export type AtajoMando = 'menu' | 'guardar' | 'cargar' | 'avance' | 'lenta'
 export const ATAJOS: readonly [number, AtajoMando][] = [
   [MANDO.START, 'menu'],
   [MANDO.L1, 'guardar'],
   [MANDO.R1, 'cargar'],
   [MANDO.R2, 'avance'],
+  [MANDO.L2, 'lenta'],
 ]
 
 /**
- * Atajo que empieza ahora (Select con Start, L, R o el gatillo derecho; o el botón central, si iOS lo
+ * Atajo que empieza ahora (Select con Start, L, R o un gatillo; o el botón central, si iOS lo
  * deja pasar), comparando lo pulsado con lo de antes. Solo cuenta al pulsar el segundo botón.
  */
 export function atajoDe(ahora: number, antes: number): AtajoMando | null {
@@ -272,7 +273,7 @@ export function atajoDe(ahora: number, antes: number): AtajoMando | null {
 }
 
 /** Botones de los atajos (bits de `pulsadosMando`): mientras se mantienen, no llegan al juego */
-const BOTONES_ATAJO = MANDO.SELECT | MANDO.START | MANDO.L1 | MANDO.R1 | MANDO.R2 | MANDO.CENTRAL
+const BOTONES_ATAJO = MANDO.SELECT | MANDO.START | MANDO.L1 | MANDO.R1 | MANDO.L2 | MANDO.R2 | MANDO.CENTRAL
 /** Select solo: lo que se retiene por si es el principio de un atajo, y el toque que llega si se suelta antes */
 export const MS_SELECT_SOLO = 200
 export const MS_TOQUE_SELECT = 70
@@ -292,7 +293,7 @@ export interface LecturaAtajos {
  * Atajos del mando con Select (v0.50.0; desde la v0.51.8, revisión del código). En cada lectura recibe lo
  * pulsado (bits de `pulsadosMando`, sin lo que seguía pulsado al seguir) y dice qué atajos lanzar y qué
  * no debe llegar al juego:
- * - Select con Start o con el gatillo derecho, y el botón central: al momento.
+ * - Select con Start o con un gatillo (el derecho, avance rápido; el izquierdo, cámara lenta), y el botón central: al momento.
  * - Select con L o con R (guardar y cargar): al soltar. Si mientras se suma otro botón, era una
  *   combinación del juego y le llega entera: L1, R1 y Select es el botón ANALOG de PlayStation. Con L1 y
  *   R1 a la vez tampoco es un atajo.

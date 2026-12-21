@@ -1,5 +1,14 @@
 # Cambios
 
+## 0.82.1 (22/12/2026)
+
+Pedido por el usuario: cámara lenta (11), una sola pantalla en Nintendo DS (10) y palanca de recreativa en Neo Geo (38).
+
+- Velocidad del juego en el menú, debajo de «Seguir jugando»: x0,25, x0,5, normal, x2 y x4 (`src/emulador/velocidad.ts`). En cámara lenta, la consola hace menos fotogramas por segundo, cada uno con su imagen; a x0,5 el sonido sale una octava más grave y sin cortes, y a x0,25 se calla. El hilo del motor lleva el ritmo con su reloj, sin el pulso de la pantalla. Marca ámbar en la imagen, como el avance rápido, y el botón de la fila vuelve a la velocidad normal. Con un mando Bluetooth, Select y el gatillo izquierdo. «Rendimiento» lleva `lento`.
+- Los topes de fotogramas seguidos, que se multiplican por la velocidad, no bajan de los normales (con x0,25, GameCube dejaba medios fotogramas en la cuenta tras un parón), y lo hecho a otra velocidad ya no se descuenta de los pulsos al volver a la normal.
+- Nintendo DS, «Solo una» en Menú, Pantalla, Pantallas: una pantalla lo más grande posible y un botón con flechas para pasar a la otra (R3 con un mando Bluetooth). Se recuerda por juego cuál se ve. Con tres herramientas a la derecha, la fila sigue centrada en vertical.
+- Neo Geo, «Palanca de recreativa» en Menú, Mando, por juego y apagada por defecto: sustituye a la cruceta, el centro es donde se apoya el pulgar y da las mismas ocho direcciones, con los mismos márgenes (`arcade` en `Mando`).
+
 ## 0.82.0 (22/12/2026)
 
 Pedido por el usuario: las tres mejoras de almacenamiento de la hoja de ruta (39, 40 y 41).

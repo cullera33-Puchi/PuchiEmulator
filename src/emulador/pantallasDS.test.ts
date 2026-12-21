@@ -14,6 +14,7 @@ describe('pantallas de DS', () => {
     expect(tamanoSalida('apiladas')).toEqual({ ancho: 256, alto: 384 })
     expect(tamanoSalida('libro-derecha')).toEqual({ ancho: 384, alto: 256 })
     expect(tamanoSalida('grande')).toEqual({ ancho: 256, alto: 192 })
+    expect(tamanoSalida('una')).toEqual({ ancho: 256, alto: 192 })
   })
 
   it('apiladas: el toque va tal cual', () => {
@@ -52,6 +53,9 @@ describe('pantallas de DS', () => {
   it('grande y pequeña: solo es táctil la grande cuando es la de abajo', () => {
     cerca(aNucleo('grande', 'abajo', 0.5, 0.5), tactil(128, 96))
     expect(aNucleo('grande', 'arriba', 0.5, 0.5)).toBeNull()
+    // Con una sola pantalla (v0.82.1), igual
+    cerca(aNucleo('una', 'abajo', 0.5, 0.5), tactil(128, 96))
+    expect(aNucleo('una', 'arriba', 0.5, 0.5)).toBeNull()
   })
 })
 
@@ -73,7 +77,7 @@ describe('cuadrosDS (pintar con la tarjeta gráfica, v0.31.0)', () => {
   })
 
   it('cubren toda la salida de cada disposición', () => {
-    for (const d of ['lado', 'libro-derecha', 'libro-izquierda', 'grande'] as const) {
+    for (const d of ['lado', 'libro-derecha', 'libro-izquierda', 'grande', 'una'] as const) {
       const { ancho, alto } = tamanoSalida(d)
       const area = cuadrosDS(d, 'abajo', 256, 384).reduce((a, c) => a + (c.x1 - c.x0) * (c.y1 - c.y0), 0)
       expect(area).toBe(ancho * alto)
@@ -81,7 +85,7 @@ describe('cuadrosDS (pintar con la tarjeta gráfica, v0.31.0)', () => {
   })
 
   it('la táctil cae donde dice aNucleo, también girada en «libro»', () => {
-    for (const d of ['lado', 'libro-derecha', 'libro-izquierda', 'grande'] as const) {
+    for (const d of ['lado', 'libro-derecha', 'libro-izquierda', 'grande', 'una'] as const) {
       const { ancho, alto } = tamanoSalida(d)
       for (const [fx, fy] of [[0.9, 0.2], [0.6, 0.8], [0.3, 0.5], [0.1, 0.9]]) {
         const esperado = aNucleo(d, 'abajo', fx, fy)

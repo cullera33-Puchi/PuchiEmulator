@@ -10,23 +10,27 @@
  *   con la táctil a la izquierda, al revés.
  * - «lado» (v0.20.0): una junto a otra, sin girar (512 x 192), la táctil a la derecha.
  * - «grande»: una pantalla grande (256 x 192) y la otra en una miniatura aparte.
+ * - «una» (v0.82.1): solo una pantalla, lo más grande posible, y un botón para pasar a la otra.
  *
  * Los toques llegan en coordenadas de la imagen que se ve (0 a 1) y hay que llevarlos a la imagen
  * del núcleo (`aNucleo`), donde la táctil es la mitad de abajo.
  */
-export type PantallasDS = 'apiladas' | 'lado' | 'libro-derecha' | 'libro-izquierda' | 'grande'
+export type PantallasDS = 'apiladas' | 'lado' | 'libro-derecha' | 'libro-izquierda' | 'grande' | 'una'
 export type PrincipalDS = 'arriba' | 'abajo'
 
 /** Ancho y alto de una pantalla de DS. */
 export const ANCHO = 256
 export const ALTO = 192
 
+/** Se ve una sola pantalla a tamaño grande (con la otra en miniatura o sin ella) */
+export const soloUna = (d: PantallasDS) => d === 'grande' || d === 'una'
+
 export const esLibro = (d: PantallasDS) => d === 'libro-derecha' || d === 'libro-izquierda'
 
 /** Tamaño de la imagen que se ve, según la disposición. */
 export function tamanoSalida(d: PantallasDS): { ancho: number; alto: number } {
   if (esLibro(d)) return { ancho: ALTO * 2, alto: ANCHO }
-  if (d === 'grande') return { ancho: ANCHO, alto: ALTO }
+  if (soloUna(d)) return { ancho: ANCHO, alto: ALTO }
   if (d === 'lado') return { ancho: ANCHO * 2, alto: ALTO }
   return { ancho: ANCHO, alto: ALTO * 2 }
 }
@@ -37,7 +41,7 @@ export function tamanoSalida(d: PantallasDS): { ancho: number; alto: number } {
  */
 export function aNucleo(d: PantallasDS, principal: PrincipalDS, x: number, y: number): [number, number] | null {
   if (d === 'apiladas') return [x, y]
-  if (d === 'grande') return principal === 'abajo' ? [x, 0.5 + y / 2] : null
+  if (soloUna(d)) return principal === 'abajo' ? [x, 0.5 + y / 2] : null
   if (d === 'lado') return x < 0.5 ? null : [(x - 0.5) * 2, 0.5 + y / 2]
   // Libro: la imagen mide 384 x 256 y cada mitad es una pantalla girada
   const px = x * ALTO * 2
@@ -66,7 +70,7 @@ export function componer(ctx: Contexto2D, fuente: CanvasImageSource, d: Pantalla
     ctx.drawImage(fuente, 0, ALTO, ANCHO, ALTO, ANCHO, 0, ANCHO, ALTO)
     return
   }
-  if (d === 'grande') {
+  if (soloUna(d)) {
     pantalla(ctx, principal)
     if (mini) {
       mini.imageSmoothingEnabled = false
@@ -121,7 +125,7 @@ export function cuadrosDS(d: PantallasDS | null, principal: PrincipalDS, ancho: 
   if (!d || d === 'apiladas' || alto !== ancho * 1.5) return [rect(0, 0, ancho, alto, (x, y) => [x / ancho, y / alto])]
   // v de cada pantalla en la imagen del núcleo (256 x 384): arriba de 0 a 0,5 y abajo de 0,5 a 1
   const v = (cual: PrincipalDS, y: number) => (cual === 'arriba' ? 0 : 0.5) + y / (ALTO * 2)
-  if (d === 'grande') return [rect(0, 0, ANCHO, ALTO, (x, y) => [x / ANCHO, v(principal, y)])]
+  if (soloUna(d)) return [rect(0, 0, ANCHO, ALTO, (x, y) => [x / ANCHO, v(principal, y)])]
   if (d === 'lado') {
     return [rect(0, 0, ANCHO, ALTO, (x, y) => [x / ANCHO, v('arriba', y)]), rect(ANCHO, 0, ANCHO * 2, ALTO, (x, y) => [(x - ANCHO) / ANCHO, v('abajo', y)])]
   }

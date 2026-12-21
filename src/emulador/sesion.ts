@@ -12,6 +12,7 @@
  *   segundo), al pausar y al salir.
  * - Al salir o al pasar la app a segundo plano se guarda un estado «auto» para seguir donde se dejó.
  */
+import { sinSonidoA, vecesDe } from './velocidad'
 import { actualizarJuego, guardarEstado, guardarPartida, guardarSesionJuego, guardarSombreadores, leerEstado, leerJuego, leerPartida, leerRomGuardada, leerSombreadores, type Juego, type Ranura, type Truco } from '../lib/almacen'
 import { discoDelEstado, listaDeDiscos } from '../lib/discos'
 import { envios } from '../lib/trucos'
@@ -723,7 +724,7 @@ export class Sesion {
     // Cuántos fotogramas tocan: fijo si la consola va casi al ritmo de la pantalla (movimiento regular),
     // o por tiempo si no. Los refrescos se cuentan en todas las llamadas
     const plan = planRitmo(1000 / this.paso, this.refresco.ms)
-    const sincronizado = plan.modo === 'sincronizado' && dtPantalla < this.refresco.ms * 4.5 && !this.refresco.atrasado
+    const sincronizado = plan.modo === 'sincronizado' && dtPantalla < this.refresco.ms * 4.5 && !this.refresco.atrasado && this.velocidad >= 1
     if (sincronizado) {
       this.acumulado = 0
       // Si se ha perdido algún refresco, se cuentan también: el juego no se frena
@@ -756,8 +757,9 @@ export class Sesion {
       ritmoReal = ((1000 / this.refresco.ms) * plan.porRefresco) / plan.cadaRefrescos / (1000 / this.paso)
     } else {
       this.acumulado += dt * this.velocidad
-      toca = Math.min(Math.floor(this.acumulado / this.paso), MAX_FOTOGRAMAS_SEGUIDOS * this.velocidad)
-      this.acumulado = toca === MAX_FOTOGRAMAS_SEGUIDOS * this.velocidad ? 0 : this.acumulado - toca * this.paso
+      const tope = MAX_FOTOGRAMAS_SEGUIDOS * vecesDe(this.velocidad)
+      toca = Math.min(Math.floor(this.acumulado / this.paso), tope)
+      this.acumulado = toca === tope ? 0 : this.acumulado - toca * this.paso
       normal = Math.ceil(ciclo / this.paso)
     }
 
@@ -771,13 +773,13 @@ export class Sesion {
     }
 
     // Si el motor sigue con lo anterior, lo que toca se suma al siguiente envío
-    this.porHacer = Math.min(this.porHacer + toca, MAX_FOTOGRAMAS_SEGUIDOS * this.velocidad * 2)
+    this.porHacer = Math.min(this.porHacer + toca, MAX_FOTOGRAMAS_SEGUIDOS * vecesDe(this.velocidad) * 2)
     this.medida.tiempo += dt
     this.medida.refrescos++
     this.medida.modo = plan.modo
     if (this.medida.tiempo >= (this.medidaCorta ? this.msMedidaCorta : 30_000)) this.anotarRendimiento()
     if (this.enVuelo || this.porHacer === 0) return
-    let n = Math.min(this.porHacer, MAX_FOTOGRAMAS_SEGUIDOS * this.velocidad)
+    let n = Math.min(this.porHacer, MAX_FOTOGRAMAS_SEGUIDOS * vecesDe(this.velocidad))
     // No recuperar de golpe más de lo que cabe en un ciclo (v0.24.1)
     if (this.velocidad === 1) {
       const limitado = limitarRecuperacion(n, normal, this.costeFotograma, ciclo)
@@ -826,7 +828,8 @@ export class Sesion {
     const plan = planRitmo(1000 / this.paso, this.refresco.ms)
     // Sin pulso también si la pantalla acaba de subir de frecuencia y la medida aún no lo sabe (v0.43.2):
     // el hilo sigue con su reloj hasta que se ponga al día
-    if (plan.modo !== 'sincronizado' || dt >= this.refresco.ms * 4.5 || this.refresco.atrasado) {
+    // En cámara lenta tampoco (v0.82.1): los fotogramas no caen en los refrescos, los reparte el reloj
+    if (plan.modo !== 'sincronizado' || dt >= this.refresco.ms * 4.5 || this.refresco.atrasado || this.velocidad < 1) {
       this.pulsoPendiente = 0
       this.dtPulso = 0
       this.arrastreRefrescos = 0
@@ -856,7 +859,7 @@ export class Sesion {
   /** Pide `n` fotogramas al motor y, al volver, enseña la imagen, suena y guarda lo de rebobinar. */
   private enviar(n: number, mascara: number, frecuenciaSonido: number): void {
     this.enVuelo = true
-    this.motor.fotogramas({ n, mascara, turbo: this.turbo, correr: this.correr, extra: this.extra, sinSonido: this.velocidad > 1, palanca: this.n64 || this.palancasPsx ? this.palanca(0) : undefined, palancaDer: this.palancasPsx ? this.palanca(1) : undefined, gatillos: this.gc ? this.gatillos() : undefined }).then(
+    this.motor.fotogramas({ n, mascara, turbo: this.turbo, correr: this.correr, extra: this.extra, sinSonido: sinSonidoA(this.velocidad), palanca: this.n64 || this.palancasPsx ? this.palanca(0) : undefined, palancaDer: this.palancasPsx ? this.palanca(1) : undefined, gatillos: this.gc ? this.gatillos() : undefined }).then(
       (r) => {
         this.enVuelo = false
         if (this.cerrada || this.roto) {
@@ -867,7 +870,7 @@ export class Sesion {
         if (r.distinta) this.imagenCambiada()
         this.mostrar(r.imagenes)
         // Si ya se ha pausado, el sonido de esos fotogramas no se pone en la cola
-        if (this.corriendo && !this.rebobinando && this.velocidad === 1) this.altavoz.enviar(r.audio, frecuenciaSonido)
+        if (this.corriendo && !this.rebobinando && !sinSonidoA(this.velocidad)) this.altavoz.enviar(r.audio, frecuenciaSonido)
         for (const e of r.rebobinado) this.historial.guardar(e.estado, e.botones)
         if (r.tiempos) this.ponerTiempos(r.tiempos.fps, r.tiempos.frecuencia)
         if (r.hechos > 0 && this.velocidad === 1) {
@@ -947,6 +950,8 @@ export class Sesion {
       limite30: this.limite30,
       ahorro: this.ahorro,
       avanceSeg: Math.round(this.msAvance / 1000),
+      // Solo en cámara lenta (v0.82.1): el juego va más despacio porque se ha pedido
+      ...(this.velocidad < 1 ? { lento: this.velocidad } : {}),
       hilo: this.enHilo,
       pintor: this.pintor,
       consolaHz: Math.round(100_000 / this.paso) / 100,
@@ -995,6 +1000,7 @@ export class Sesion {
           limite30: this.limite30,
           ahorro: this.ahorro,
           avanceSeg: Math.round(avance / 1000),
+          ...(this.velocidad < 1 ? { lento: this.velocidad } : {}),
           hilo: this.enHilo,
           pintor: this.pintor,
           consolaHz: Math.round(100_000 / this.paso) / 100,
@@ -1076,7 +1082,7 @@ export class Sesion {
     this.altavoz.vaciar()
   }
 
-  /** Avance rápido: 1 (normal), 2 o 4 veces más rápido. */
+  /** Avance rápido (2 o 4) o cámara lenta (0,5 o 0,25, v0.82.1); 1, la normal. */
   ponerVelocidad(v: number): void {
     this.velocidad = v
     if (this.propio) this.motor.ritmo?.velocidad(v)

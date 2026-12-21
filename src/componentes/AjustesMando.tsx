@@ -146,6 +146,7 @@ export function AjustesMando({ juego, alEditar }: { juego?: { id: string; sistem
   return (
     <>
       {juego && !SISTEMAS[juego.sistema].n64 && !SISTEMAS[juego.sistema].neogeo && !SISTEMAS[juego.sistema].saturn && !SISTEMAS[juego.sistema].ps2 && !SISTEMAS[juego.sistema].gc && <MandoDelJuego id={juego.id} sistema={juego.sistema} />}
+      {juego && SISTEMAS[juego.sistema].neogeo && <PalancaArcade id={juego.id} sistema={juego.sistema} />}
       {juego && <p className="cabecera-grupo">Botones de este juego</p>}
       {juego && alEditar && (
         <>
@@ -225,6 +226,24 @@ export function AjustesMando({ juego, alEditar }: { juego?: { id: string; sistem
           ? 'Solo para este juego; el resto sigue con los suyos. Los de por defecto se cambian en Ajustes, Mando. '
           : 'Para los juegos que no tengan los suyos: dentro de cada juego, en Menú, Mando, se cambian solo para ese juego. '}
         Con «Una mano», en vertical todo queda abajo, al alcance del pulgar; en horizontal, la pantalla se pega al otro lado y los botones van en una columna translúcida. Cómodo para juegos de rol y de estrategia.
+      </p>
+    </>
+  )
+}
+
+/** Neo Geo: palanca de recreativa en lugar de la cruceta, solo de este juego (v0.82.1). */
+function PalancaArcade({ id, sistema }: { id: string; sistema: Sistema }) {
+  const a = useAjustes()
+  return (
+    <>
+      <div className="lista">
+        <div className="fila justify-between">
+          <span>Palanca de recreativa</span>
+          <Interruptor etiqueta="Palanca de recreativa" activo={mandoDe(a.mandos, id, sistema).arcade} alCambiar={(v) => cambiarMandoJuego(id, { arcade: v })} />
+        </div>
+      </div>
+      <p className="pie-grupo mb-4">
+        Solo para este juego. Sustituye a la cruceta y da las mismas ocho direcciones. El centro es donde apoyas el pulgar: no hace falta mirar. Si prefieres botones fijos, déjala apagada.
       </p>
     </>
   )

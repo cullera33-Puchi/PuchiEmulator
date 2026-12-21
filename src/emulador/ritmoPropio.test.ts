@@ -142,6 +142,55 @@ describe('ritmo propio del hilo', () => {
     r.cerrar()
   })
 
+  it('en cámara lenta hace la mitad o la cuarta parte de los fotogramas, de uno en uno y con su imagen; a x0,5 suena y a x0,25 no (v0.82.1)', () => {
+    for (const [v, esperados] of [[0.5, 30], [0.25, 15]] as const) {
+      const { motor, peticiones, total } = motorDePrueba()
+      const enviar = vi.fn()
+      const r = new RitmoPropio(motor, 60, 48000, () => undefined)
+      r.ponerSonido({ enviar, vaciar: vi.fn(), cerrar: vi.fn(), tomarMedida: vi.fn() } as unknown as Parameters<RitmoPropio['ponerSonido']>[0])
+      r.arrancar(entrada, 1, false)
+      // Venía al pulso de la pantalla, a velocidad normal
+      for (let i = 0; i < 30; i++) {
+        vi.advanceTimersByTime(1000 / 60)
+        r.pulso(1, 1)
+      }
+      peticiones.length = 0
+      enviar.mockClear()
+      r.ponerVelocidad(v)
+      vi.advanceTimersByTime(1000)
+      expect(Math.abs(total() - esperados)).toBeLessThanOrEqual(1)
+      expect(peticiones.every((p) => p.n === 1 && !p.sinImagen)).toBe(true)
+      expect(peticiones.every((p) => p.sinSonido === (v < 0.5))).toBe(true)
+      // El sonido, a la mitad de su frecuencia: llena la cola al mismo ritmo que se vacía
+      if (v === 0.5) expect(enviar.mock.calls.every(([, f]) => f === 24000)).toBe(true)
+      else expect(enviar).not.toHaveBeenCalled()
+      // Al volver a lo normal, los pulsos cuentan desde el primero: lo hecho en cámara lenta no se descuenta
+      r.ponerVelocidad(1)
+      peticiones.length = 0
+      for (let i = 0; i < 60; i++) {
+        vi.advanceTimersByTime(1000 / 60)
+        r.pulso(1, 1)
+      }
+      expect(Math.abs(total() - 60)).toBeLessThanOrEqual(1)
+      expect(r.tomarMedida().perdidos).toBe(0)
+      r.cerrar()
+    }
+  })
+
+  it('en cámara lenta, un parón en GameCube no deja fotogramas a medias en la cuenta (v0.82.1)', () => {
+    const { motor, peticiones } = motorDePrueba()
+    Object.assign(motor, { unoConDeuda: true })
+    const r = new RitmoPropio(motor, 60, 48000, () => undefined)
+    r.arrancar(entrada, 0.25, false)
+    vi.advanceTimersByTime(200)
+    // La página y el hilo se paran un segundo entero: el reloj avanza sin que corra ningún temporizador
+    const ahora = performance.now()
+    vi.spyOn(performance, 'now').mockImplementation(() => ahora + 1000 + (Date.now() % 1))
+    vi.advanceTimersByTime(500)
+    expect(peticiones.every((p) => Number.isInteger(p.n))).toBe(true)
+    r.cerrar()
+  })
+
   it('un pulso con demasiados fotogramas se recorta y lo demás se cuenta como perdido', () => {
     const { motor, peticiones } = motorDePrueba()
     const r = new RitmoPropio(motor, 60, 48000, () => undefined)

@@ -13,11 +13,12 @@ import { Interruptor, Segmentado } from './Interfaz'
 import { soloUnHiloGc } from '../lib/discoGc'
 
 /** Disposiciones de DS, con una línea que explica cada una. */
-const OPCIONES_DS: ['apiladas' | 'lado' | 'libro' | 'grande', string, string][] = [
+const OPCIONES_DS: ['apiladas' | 'lado' | 'libro' | 'grande' | 'una', string, string][] = [
   ['apiladas', 'Apiladas', 'Una encima de otra, como en la consola'],
   ['lado', 'Lado a lado', 'Una junto a otra, con el iPhone en horizontal'],
   ['libro', 'Libro', 'Giradas, para Hotel Dusk y juegos parecidos'],
   ['grande', 'Grande y pequeña', 'Una grande y la otra en miniatura, que se mueve'],
+  ['una', 'Solo una', 'Lo más grande posible, y un botón con flechas para pasar a la otra'],
 ]
 
 export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sistema; serie?: string } } = {}) {

@@ -34,6 +34,8 @@ export interface MandoJuego {
   palancas: boolean
   /** Mega Drive (v0.52.2): mando de seis botones (X, Y y Z encima de A, B y C, y Mode) */
   seis: boolean
+  /** Neo Geo (v0.82.1): palanca de recreativa en lugar de la cruceta */
+  arcade: boolean
 }
 
 /**
@@ -161,7 +163,7 @@ export const otroAceptar = (b: BotonAceptar): BotonAceptar => (b === 'A' ? 'B' :
 export function mandoPorDefecto(sistema: Sistema): MandoJuego {
   // PlayStation (v0.74.0): ✕ para aceptar y ○ para correr, como en la mayoría de los juegos europeos
   const aceptar: BotonAceptar = SISTEMAS[sistema].psx ? 'B' : 'A'
-  return { jrpg: false, menu: SISTEMAS[sistema].cuatroBotones ? 'X' : 'START', correr: otroAceptar(aceptar), aceptar, direcciones: 8, palancas: false, seis: false }
+  return { jrpg: false, menu: SISTEMAS[sistema].cuatroBotones ? 'X' : 'START', correr: otroAceptar(aceptar), aceptar, direcciones: 8, palancas: false, seis: false, arcade: false }
 }
 
 /** El mando de un juego, con lo que no valga para su consola cambiado por lo de por defecto. */
@@ -178,6 +180,7 @@ export function mandoDe(mandos: Ajustes['mandos'], juegoId: string, sistema: Sis
     direcciones: guardado.direcciones === 4 ? 4 : 8,
     palancas: (!!SISTEMAS[sistema].psx && !!guardado.palancas) || !!SISTEMAS[sistema].ps2 || !!SISTEMAS[sistema].gc,
     seis: admiteSeis(sistema) && !!guardado.seis,
+    arcade: !!SISTEMAS[sistema].neogeo && !!guardado.arcade,
   }
 }
 

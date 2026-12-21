@@ -3,7 +3,7 @@
  * según la orientación). El menú pausa el juego; al pasar la app a segundo plano también se pausa y
  * se guarda todo.
  */
-import { BedDouble, BookOpen, Check, ChevronRight, Disc, RotateCw, Wind, FastForward, Pencil, FolderOpen, Gamepad2, Menu, Monitor, Moon, NotebookPen, Palette, Play, Rewind, RotateCcw, Save, Upload, Volume1, Volume2, VolumeX, X, ScrollText, Sparkles, Camera, Share, FileCode, Gauge } from 'lucide-react'
+import { BedDouble, BookOpen, Check, ChevronRight, Disc, RotateCw, Wind, FastForward, Pencil, FolderOpen, Gamepad2, Menu, Monitor, Moon, NotebookPen, Palette, Play, Rewind, RotateCcw, Save, Upload, Volume1, Volume2, VolumeX, X, ScrollText, Sparkles, Camera, Share, FileCode, Gauge, Turtle, ArrowUpDown } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Mando } from '../componentes/Mando'
 import { Hoja, Interruptor, Segmentado, useInterfaz } from '../componentes/Interfaz'
@@ -42,6 +42,7 @@ import { EditorMando } from '../componentes/EditorMando'
 import { estiloPieza, type DisposicionPiezas, type Orientacion, type Pieza } from '../lib/disposicionMando'
 import { bitCorrer, cambiarMandoJuego, claveImagen, controlesDe, extrasJrpg, mandoDe, mascaraTurbo, opcionesPs2 } from '../lib/mandoJuego'
 import { esLibro, type PrincipalDS } from '../emulador/pantallasDS'
+import { siguienteVelocidad, textoVelocidad, VELOCIDADES, type Velocidad } from '../emulador/velocidad'
 import { MiniaturaDS } from '../componentes/MiniaturaDS'
 import { alAbrir } from '../lib/biblioteca'
 import { ficherosNeoGeo, pruebasNeoGeo } from '../lib/neogeo'
@@ -124,7 +125,7 @@ export function Juego({ id, reanudar, alSalir }: Props) {
   const [tapaCerrada, setTapaCerrada] = useState(false)
   const [estados, setEstados] = useState<ResumenEstado[] | null>(null)
   const [verEstados, setVerEstados] = useState(false)
-  const [velocidad, setVelocidad] = useState(1)
+  const [velocidad, setVelocidad] = useState<Velocidad>(1)
   const [rebobinando, setRebobinando] = useState(false)
   const [hayRapido, setHayRapido] = useState(false)
   const [sistema, setSistema] = useState<Sistema>('gba')
@@ -172,6 +173,7 @@ export function Juego({ id, reanudar, alSalir }: Props) {
   const unaMano = libro || controles.modoMando === 'una-mano'
   const mano = libro ? (pantallas === 'libro-derecha' ? 'izquierda' : 'derecha') : controles.mano
   const principal: PrincipalDS = ajustes.mandos[id]?.principalDS ?? 'abajo'
+  const cambiarPrincipal = () => cambiarMandoJuego(id, { principalDS: principal === 'abajo' ? 'arriba' : 'abajo' })
   const mini = useRef<HTMLCanvasElement>(null)
   const [corriendo, setCorriendo] = useState(false)
   const turbo = mascaraTurbo(ajustes.mandos, id, sistema)
@@ -931,10 +933,10 @@ export function Juego({ id, reanudar, alSalir }: Props) {
     sesion.current?.ponerCorrer(activo ? bitCorrer(mando.correr) : 0)
   }
 
-  const cambiarVelocidad = () => {
-    const siguiente = velocidad === 1 ? 2 : velocidad === 2 ? 4 : 1
-    setVelocidad(siguiente)
-    sesion.current?.ponerVelocidad(siguiente)
+  const ponerVelocidad = (v: Velocidad) => {
+    if (v < 1 !== velocidad < 1) registrar('info', 'Cámara lenta', { velocidad: v })
+    setVelocidad(v)
+    sesion.current?.ponerVelocidad(v)
   }
 
   // Mando Bluetooth (v0.50.0). Al usarlo, los botones de la pantalla se ocultan (si está activado en
@@ -964,12 +966,13 @@ export function Juego({ id, reanudar, alSalir }: Props) {
       else if (e.atajo === 'cargar') {
         if (hayRapido) void cargarRapido()
         else avisar('Aún no hay guardado rápido')
-      } else cambiarVelocidad()
+      } else if (e.atajo === 'lenta') ponerVelocidad(velocidad < 1 ? 1 : 0.5)
+      else ponerVelocidad(siguienteVelocidad(velocidad))
     } else if (e.tipo === 'l3') {
       // DS: soplar al micrófono mientras se mantiene la palanca izquierda pulsada
       if (sistema === 'nds') soplar(e.pulsado)
-    } else if (sistema === 'nds' && pantallas === 'grande') {
-      cambiarMandoJuego(id, { principalDS: principal === 'abajo' ? 'arriba' : 'abajo' })
+    } else if (sistema === 'nds' && (pantallas === 'grande' || pantallas === 'una')) {
+      cambiarPrincipal()
     } else if (mando.jrpg) cambiarCorrer()
   }
   // Conectar y desconectar, al registro
@@ -1082,9 +1085,10 @@ export function Juego({ id, reanudar, alSalir }: Props) {
               <Menu size={18} />
             </button>
           )}
-          {velocidad > 1 && (
+          {velocidad !== 1 && (
             <span className="marca-avance" data-testid="marca-avance" aria-hidden>
-              <FastForward size={13} fill="currentColor" />x{velocidad}
+              {velocidad > 1 ? <FastForward size={13} fill="currentColor" /> : <Turtle size={14} />}
+              {textoVelocidad(velocidad)}
             </span>
           )}
           {/* Contador de imágenes por segundo (v0.81.18), con su interruptor arriba del menú */}
@@ -1097,7 +1101,7 @@ export function Juego({ id, reanudar, alSalir }: Props) {
           ref={mini}
           posicion={ajustes.mandos[id]?.miniDS}
           alMover={(miniDS) => cambiarMandoJuego(id, { miniDS })}
-          alTocar={() => cambiarMandoJuego(id, { principalDS: principal === 'abajo' ? 'arriba' : 'abajo' })}
+          alTocar={cambiarPrincipal}
           tamano={controles.tamanoMiniDS}
         />
       )}
@@ -1111,6 +1115,7 @@ export function Juego({ id, reanudar, alSalir }: Props) {
         tres={SISTEMAS[sistema].tresBotones}
         seis={seisBotones}
         neogeo={SISTEMAS[sistema].neogeo}
+        arcade={mando.arcade}
         saturn={SISTEMAS[sistema].saturn}
         etiquetas={SISTEMAS[sistema].etiquetas}
         sinSelect={SISTEMAS[sistema].sinSelect && !seisBotones}
@@ -1179,8 +1184,17 @@ export function Juego({ id, reanudar, alSalir }: Props) {
             <Wind size={20} />
           </button>
         )}
-        <button className={`herramienta avance ${velocidad > 1 ? 'activa' : ''}`} aria-label={`Avance rápido (${velocidad > 1 ? `x${velocidad}` : 'desactivado'})`} onClick={cambiarVelocidad}>
-          {velocidad > 1 ? <span className="text-[14px] font-bold">x{velocidad}</span> : <FastForward size={20} />}
+        {pantallas === 'una' && (
+          <button className="herramienta" aria-label={`Cambiar a la pantalla de ${principal === 'abajo' ? 'arriba' : 'abajo'}`} onClick={cambiarPrincipal}>
+            <ArrowUpDown size={20} />
+          </button>
+        )}
+        <button
+          className={`herramienta avance ${velocidad !== 1 ? 'activa' : ''}`}
+          aria-label={velocidad < 1 ? `Cámara lenta (${textoVelocidad(velocidad)}): volver a la velocidad normal` : `Avance rápido (${velocidad > 1 ? textoVelocidad(velocidad) : 'desactivado'})`}
+          onClick={() => ponerVelocidad(siguienteVelocidad(velocidad))}
+        >
+          {velocidad !== 1 ? <span className={`${velocidad < 1 ? 'text-[12px]' : 'text-[14px]'} font-bold`}>{textoVelocidad(velocidad)}</span> : <FastForward size={20} />}
         </button>
       </div>
 
@@ -1367,6 +1381,13 @@ export function Juego({ id, reanudar, alSalir }: Props) {
               <div className="separador" />
             </>
           )}
+          <div className="fila flex-col items-stretch gap-2 py-3">
+            <span className="flex items-center gap-3">
+              <FastForward size={20} className="text-acento dark:text-acento-oscuro" /> Velocidad
+            </span>
+            <Segmentado etiqueta="Velocidad" valor={velocidad} opciones={VELOCIDADES} alCambiar={ponerVelocidad} />
+          </div>
+          <div className="separador" />
           <button className="fila" onClick={abrirEstados}>
             <Save size={20} className="text-acento dark:text-acento-oscuro" /> Estados guardados
           </button>
