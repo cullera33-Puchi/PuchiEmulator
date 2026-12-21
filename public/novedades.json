@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.81.15",
+    "fecha": "21/12/2026",
+    "cambios": [
+      "GameCube: el avance rápido ya funciona. Va campo a campo, tan rápido como pueda el iPhone (lo de Eternal Darkness).",
+      "GameCube: la app guarda los sombreadores que usa cada juego y los prepara al abrirlo. Desde la segunda vez, sin el parón al empezar la carrera de F-Zero GX.",
+      "GameCube: menos trabajo para la tarjeta gráfica. Los parámetros de dibujo solo se mandan cuando cambian y se saltan las órdenes repetidas: en la carrera, un tercio menos de datos y de llamadas.",
+      "GameCube: «Capturar fotograma» con «Dos hilos» puede salir mal. Para mandarme una, mejor sin ellos."
+    ]
+  },
+  {
     "version": "0.81.14",
     "fecha": "21/12/2026",
     "cambios": [

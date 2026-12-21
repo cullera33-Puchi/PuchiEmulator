@@ -31,6 +31,7 @@ interface SistemaFicheros {
   readFile(ruta: string): Uint8Array
   unlink(ruta: string): void
   analyzePath(ruta: string): { exists: boolean }
+  readdir(ruta: string): string[]
   filesystems: { WORKERFS?: unknown }
 }
 
@@ -151,8 +152,12 @@ export function avisosDolphin(registro: string, max = 3): string[] {
   return r.reverse()
 }
 
+/** Donde Dolphin guarda la lista de combinaciones de sombreadores de cada juego (v0.81.15) */
+const CARPETA_CACHE = '/usuario/Cache'
+const ES_LISTA_SOMBREADORES = /^[\w-]+\.uidcache$/
+
 /** Medida acumulada del núcleo (`gc_medida`) */
-const MEDIDA = { msConsola: 0, msGpu: 1, dibujos: 2, sombreadores: 3, discoKb: 4, presentadas: 5, campos: 6, dspCrc: 7, axListas: 8, aiBloques: 9, aiMax: 10, msGpuHilo: 11, msEsperaGpu: 12, dosHilos: 13 } as const
+const MEDIDA = { msConsola: 0, msGpu: 1, dibujos: 2, sombreadores: 3, discoKb: 4, presentadas: 5, campos: 6, dspCrc: 7, axListas: 8, aiBloques: 9, aiMax: 10, msGpuHilo: 11, msEsperaGpu: 12, dosHilos: 13, listaSombreadores: 14, msListaSombreadores: 15, kbParametros: 16, kbVertices: 17, glSaltadas: 18 } as const
 /** `gc_cpu` */
 const CPU = { pc: 0, lr: 1, parches: 5, mmu: 6 } as const
 
@@ -345,6 +350,10 @@ export class NucleoDolphin implements NucleoMotor {
   private montado = false
   /** Si el juego tenía partida al abrirlo (para no perderla aunque Dolphin aún no haya escrito la tarjeta) */
   private partidaAlAbrir: Uint8Array | null = null
+  /** La lista de sombreadores ya ha ido a «Rendimiento» (v0.81.15) */
+  private listaInformada = false
+  /** KB subidos a la tarjeta gráfica y llamadas saltadas, en la medida anterior (v0.81.15) */
+  private kbAntes = [0, 0, 0]
   /** Medidas para el registro: lecturas anteriores de `gc_medida` y parones */
   private antes: number[] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
   private parones = { sombreadores: 0, disco: 0, otros: 0, msMax: 0 }
@@ -662,6 +671,12 @@ export class NucleoDolphin implements NucleoMotor {
         discoKb: Math.round(m._gc_medida(MEDIDA.discoKb)),
         ...extra,
       }
+      // La lista de sombreadores de la vez anterior, preparada al arrancar (v0.81.15)
+      const lista = m._gc_medida(MEDIDA.listaSombreadores)
+      if (lista > 0) {
+        datos.listaSombreadores = lista
+        datos.msListaSombreadores = Math.round(m._gc_medida(MEDIDA.msListaSombreadores))
+      }
       if (m._gc_cpu) {
         // Dónde está la consola (v0.81.5): si el juego se queda o se cierra, en qué parte de su código
         datos.pc = hex8(m._gc_cpu(CPU.pc))
@@ -876,6 +891,22 @@ export class NucleoDolphin implements NucleoMotor {
       aiBloques: redondeo(d[MEDIDA.aiBloques] / f, 1),
       aiMax: this.m._gc_medida(MEDIDA.aiMax),
     }
+    // Lo subido a la tarjeta gráfica por campo (v0.81.15): parámetros de los sombreadores y vértices
+    const kb = [this.m._gc_medida(MEDIDA.kbParametros), this.m._gc_medida(MEDIDA.kbVertices), this.m._gc_medida(MEDIDA.glSaltadas)]
+    r.kbParametros = Math.round((kb[0] - this.kbAntes[0]) / f)
+    r.kbVertices = Math.round((kb[1] - this.kbAntes[1]) / f)
+    // Y las llamadas de estado repetidas que no han ido a WebGL
+    r.glSaltadas = Math.round((kb[2] - this.kbAntes[2]) / f)
+    this.kbAntes = kb
+    if (!this.listaInformada && d[MEDIDA.campos] > 0) {
+      // Una vez: la lista de sombreadores de la vez anterior y lo que tardó en prepararla al arrancar
+      this.listaInformada = true
+      const lista = this.m._gc_medida(MEDIDA.listaSombreadores)
+      if (lista > 0) {
+        r.listaSombreadores = lista
+        r.msListaSombreadores = Math.round(this.m._gc_medida(MEDIDA.msListaSombreadores))
+      }
+    }
     if (dos) {
       r.hilos = 2
       r.msEsperaGpu = redondeo(d[MEDIDA.msEsperaGpu] / f)
@@ -965,9 +996,34 @@ export class NucleoDolphin implements NucleoMotor {
 
   // Lo que la GameCube no tiene (o aún no): un solo disco, sin opciones de libretro ni trucos
   escribirSistema(): void {}
-  escribirSombreadores(): void {}
+
+  /**
+   * Lista de combinaciones de sombreadores del juego (v0.81.15): Dolphin apunta cada una nueva en
+   * /usuario/Cache/<código del juego>.uidcache; la app la guarda por juego y la deja ahí antes de
+   * arrancar, y Dolphin las prepara todas al arrancar en lugar de en mitad de la partida (los parones)
+   */
   leerSombreadores(): FicheroSombreadores[] {
-    return []
+    const fs = this.m.FS
+    if (!fs?.analyzePath(CARPETA_CACHE).exists) return []
+    const lista: FicheroSombreadores[] = []
+    for (const nombre of fs.readdir(CARPETA_CACHE)) {
+      if (!ES_LISTA_SOMBREADORES.test(nombre)) continue
+      try {
+        const datos = fs.readFile(`${CARPETA_CACHE}/${nombre}`)
+        // Solo la cabecera (8 bytes): nada que guardar todavía
+        if (datos.length > 8) lista.push({ nombre, datos: datos.slice() })
+      } catch {
+        /* sin el fichero, nada */
+      }
+    }
+    return lista
+  }
+
+  escribirSombreadores(lista: FicheroSombreadores[]): void {
+    const fs = this.m.FS
+    if (!lista.length) return
+    fs.mkdirTree(CARPETA_CACHE)
+    for (const f of lista) if (ES_LISTA_SOMBREADORES.test(f.nombre)) fs.writeFile(`${CARPETA_CACHE}/${f.nombre}`, f.datos)
   }
   opcion(): void {}
   ponerMando(): void {}

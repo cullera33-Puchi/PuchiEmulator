@@ -434,7 +434,7 @@ export function Juego({ id, reanudar, alSalir }: Props) {
           ...(creada.pintorMs ? { pintorMs: { webgl: Math.round(creada.pintorMs.webgl * 100) / 100, '2d': Math.round(creada.pintorMs['2d'] * 100) / 100 } } : {}),
           ...(creada.motivoLocal ? { motivo: creada.motivoLocal } : {}),
           // Nintendo 64: si había lista de sombreadores de la vez anterior (v0.40.0)
-          ...(creada.juego.sistema === 'n64' ? { sombreadores: creada.sombreadoresAlAbrir > 0 } : {}),
+          ...(creada.juego.sistema === 'n64' || creada.juego.sistema === 'gc' ? { sombreadores: creada.sombreadoresAlAbrir > 0 } : {}),
           // Resolución de N64 y PlayStation (v0.50.0)
           ...(juego.sistema === 'n64' ? { resolucion: medidaN64(c.resolucionN64), dibujo: c.dibujoN64 === 'rapido' ? 'rapido' : 'completo' } : {}),
           ...(juego.sistema === 'psx' ? { resolucion: etiquetaFactor(factorPsx(c.resolucionPsx)) } : {}),
@@ -762,9 +762,12 @@ export function Juego({ id, reanudar, alSalir }: Props) {
     const ficheros = partirZip(datos, `PuchiEmulator-fotograma-${sellarFecha()}`)
     registrar('info', 'Fotograma capturado', { kb: Math.round(tam / 1024), ficheros: ficheros.length })
     const partes = ficheros.length > 1 ? `, ${ficheros.length} ficheros` : ''
+    // GameCube con dos hilos (v0.81.15): Dolphin graba lo que lee el hilo de dibujo mientras el procesador
+    // sigue, y la grabación puede salir mal aunque el juego se vea bien (la de Eternal Darkness salía con basura)
+    const dosHilos = sistema === 'gc' && s.hilosNucleo > 1 ? '; con dos hilos puede salir mal, mejor sin ellos' : ''
     // Con un toque: la hoja de compartir del iPhone lo pide
     const ofrecer = () =>
-      avisar(`Fotograma capturado (${tamano(tam)}${partes})`, {
+      avisar(`Fotograma capturado (${tamano(tam)}${partes}${dosHilos})`, {
         texto: 'Guardar',
         fn: () =>
           void compartirFicheros(ficheros, { sinPermiso: true }).then((r) => {

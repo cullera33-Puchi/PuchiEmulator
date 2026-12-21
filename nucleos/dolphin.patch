@@ -113,6 +113,274 @@ index eef6896..1f48d54 100644
    if (!context)
      return nullptr;
  
+diff --git a/Source/Core/Common/GL/GLExtensions/GLExtensions.cpp b/Source/Core/Common/GL/GLExtensions/GLExtensions.cpp
+index f1453bc..37ff595 100644
+--- a/Source/Core/Common/GL/GLExtensions/GLExtensions.cpp
++++ b/Source/Core/Common/GL/GLExtensions/GLExtensions.cpp
+@@ -2438,6 +2438,236 @@ static void* GetFuncAddress(GLContext* context, const std::string& name, void**
+   return *func;
+ }
+ 
++#ifdef __EMSCRIPTEN__
++// PuchiEmulator (v0.81.15): en Safari cada llamada a WebGL viaja al proceso de la tarjeta gráfica, y
++// Dolphin repite en cada dibujo estado que ya está puesto (en la carrera de F-Zero GX, unas 400 veces
++// por campo glEnable(GL_CULL_FACE), glFrontFace y glActiveTexture con lo mismo). Todas las llamadas de
++// Dolphin pasan por estos punteros, así que aquí se sabe el estado del contexto y se saltan las que no
++// lo cambian. Lo que no se conoce (al crear el contexto) pasa siempre.
++namespace
++{
++PFNDOLENABLEPROC s_enable;
++PFNDOLDISABLEPROC s_disable;
++PFNDOLFRONTFACEPROC s_front_face;
++PFNDOLACTIVETEXTUREARBPROC s_active_texture;
++PFNDOLBINDSAMPLERPROC s_bind_sampler;
++PFNDOLDELETESAMPLERSPROC s_delete_samplers;
++PFNDOLCOLORMASKPROC s_color_mask;
++PFNDOLDEPTHMASKPROC s_depth_mask;
++PFNDOLDEPTHFUNCPROC s_depth_func;
++PFNDOLBLENDFUNCSEPARATEPROC s_blend_func_separate;
++PFNDOLBLENDEQUATIONSEPARATEPROC s_blend_equation_separate;
++
++constexpr int SIN_SABER = -1;
++// GL_CULL_FACE, GL_DEPTH_TEST, GL_BLEND y GL_SCISSOR_TEST: SIN_SABER, 0 o 1
++int s_caps[4];
++GLenum s_front;
++GLenum s_unidad;
++constexpr u32 UNIDADES = 32;
++GLuint s_muestreadores[UNIDADES];
++bool s_muestreador_sabido[UNIDADES];
++int s_color_mask_actual;
++int s_depth_mask_actual;
++GLenum s_depth_func_actual;
++GLenum s_blend_func_actual[4];
++GLenum s_blend_eq_actual[2];
++u64 s_saltadas;
++
++int* Cap(GLenum cap)
++{
++  switch (cap)
++  {
++  case GL_CULL_FACE:
++    return &s_caps[0];
++  case GL_DEPTH_TEST:
++    return &s_caps[1];
++  case GL_BLEND:
++    return &s_caps[2];
++  case GL_SCISSOR_TEST:
++    return &s_caps[3];
++  default:
++    return nullptr;
++  }
++}
++
++void APIENTRY PuchiEnable(GLenum cap)
++{
++  int* c = Cap(cap);
++  if (c && *c == 1)
++  {
++    s_saltadas++;
++    return;
++  }
++  s_enable(cap);
++  if (c)
++    *c = 1;
++}
++
++void APIENTRY PuchiDisable(GLenum cap)
++{
++  int* c = Cap(cap);
++  if (c && *c == 0)
++  {
++    s_saltadas++;
++    return;
++  }
++  s_disable(cap);
++  if (c)
++    *c = 0;
++}
++
++void APIENTRY PuchiFrontFace(GLenum mode)
++{
++  if (s_front == mode)
++  {
++    s_saltadas++;
++    return;
++  }
++  s_front_face(mode);
++  s_front = mode;
++}
++
++void APIENTRY PuchiActiveTexture(GLenum unidad)
++{
++  if (s_unidad == unidad)
++  {
++    s_saltadas++;
++    return;
++  }
++  s_active_texture(unidad);
++  s_unidad = unidad;
++}
++
++void APIENTRY PuchiBindSampler(GLuint unidad, GLuint muestreador)
++{
++  if (unidad < UNIDADES && s_muestreador_sabido[unidad] && s_muestreadores[unidad] == muestreador)
++  {
++    s_saltadas++;
++    return;
++  }
++  s_bind_sampler(unidad, muestreador);
++  if (unidad < UNIDADES)
++  {
++    s_muestreadores[unidad] = muestreador;
++    s_muestreador_sabido[unidad] = true;
++  }
++}
++
++void APIENTRY PuchiDeleteSamplers(GLsizei n, const GLuint* muestreadores)
++{
++  // Borrar un muestreador lo quita de las unidades donde estaba
++  for (GLsizei i = 0; i < n; i++)
++    for (u32 u = 0; u < UNIDADES; u++)
++      if (s_muestreador_sabido[u] && s_muestreadores[u] == muestreadores[i])
++        s_muestreadores[u] = 0;
++  s_delete_samplers(n, muestreadores);
++}
++
++void APIENTRY PuchiColorMask(GLboolean r, GLboolean g, GLboolean b, GLboolean a)
++{
++  const int m = (r ? 1 : 0) | (g ? 2 : 0) | (b ? 4 : 0) | (a ? 8 : 0);
++  if (s_color_mask_actual == m)
++  {
++    s_saltadas++;
++    return;
++  }
++  s_color_mask(r, g, b, a);
++  s_color_mask_actual = m;
++}
++
++void APIENTRY PuchiDepthMask(GLboolean flag)
++{
++  const int m = flag ? 1 : 0;
++  if (s_depth_mask_actual == m)
++  {
++    s_saltadas++;
++    return;
++  }
++  s_depth_mask(flag);
++  s_depth_mask_actual = m;
++}
++
++void APIENTRY PuchiDepthFunc(GLenum func)
++{
++  if (s_depth_func_actual == func)
++  {
++    s_saltadas++;
++    return;
++  }
++  s_depth_func(func);
++  s_depth_func_actual = func;
++}
++
++void APIENTRY PuchiBlendFuncSeparate(GLenum sr, GLenum dr, GLenum sa, GLenum da)
++{
++  if (s_blend_func_actual[0] == sr && s_blend_func_actual[1] == dr &&
++      s_blend_func_actual[2] == sa && s_blend_func_actual[3] == da)
++  {
++    s_saltadas++;
++    return;
++  }
++  s_blend_func_separate(sr, dr, sa, da);
++  s_blend_func_actual[0] = sr;
++  s_blend_func_actual[1] = dr;
++  s_blend_func_actual[2] = sa;
++  s_blend_func_actual[3] = da;
++}
++
++void APIENTRY PuchiBlendEquationSeparate(GLenum rgb, GLenum alfa)
++{
++  if (s_blend_eq_actual[0] == rgb && s_blend_eq_actual[1] == alfa)
++  {
++    s_saltadas++;
++    return;
++  }
++  s_blend_equation_separate(rgb, alfa);
++  s_blend_eq_actual[0] = rgb;
++  s_blend_eq_actual[1] = alfa;
++}
++}  // namespace
++
++// Contexto nuevo: nada se sabe. Si los punteros ya eran los envoltorios (Init otra vez), se quedan los
++// originales de antes
++static void PuchiEnvolver()
++{
++  for (int& c : s_caps)
++    c = SIN_SABER;
++  s_front = 0;
++  s_unidad = 0;
++  for (u32 u = 0; u < UNIDADES; u++)
++    s_muestreador_sabido[u] = false;
++  s_color_mask_actual = SIN_SABER;
++  s_depth_mask_actual = SIN_SABER;
++  s_depth_func_actual = 0;
++  for (GLenum& f : s_blend_func_actual)
++    f = 0;
++  s_blend_eq_actual[0] = s_blend_eq_actual[1] = 0;
++#define PUCHI_ENVOLVER(puntero, original, envoltorio)                                              \
++  if (puntero && puntero != envoltorio)                                                            \
++  {                                                                                                \
++    original = puntero;                                                                            \
++    puntero = envoltorio;                                                                          \
++  }
++  PUCHI_ENVOLVER(dolEnable, s_enable, PuchiEnable)
++  PUCHI_ENVOLVER(dolDisable, s_disable, PuchiDisable)
++  PUCHI_ENVOLVER(dolFrontFace, s_front_face, PuchiFrontFace)
++  PUCHI_ENVOLVER(dolActiveTexture, s_active_texture, PuchiActiveTexture)
++  PUCHI_ENVOLVER(dolBindSampler, s_bind_sampler, PuchiBindSampler)
++  PUCHI_ENVOLVER(dolDeleteSamplers, s_delete_samplers, PuchiDeleteSamplers)
++  PUCHI_ENVOLVER(dolColorMask, s_color_mask, PuchiColorMask)
++  PUCHI_ENVOLVER(dolDepthMask, s_depth_mask, PuchiDepthMask)
++  PUCHI_ENVOLVER(dolDepthFunc, s_depth_func, PuchiDepthFunc)
++  PUCHI_ENVOLVER(dolBlendFuncSeparate, s_blend_func_separate, PuchiBlendFuncSeparate)
++  PUCHI_ENVOLVER(dolBlendEquationSeparate, s_blend_equation_separate, PuchiBlendEquationSeparate)
++#undef PUCHI_ENVOLVER
++}
++
++u64 PuchiSaltadas()
++{
++  return s_saltadas;
++}
++#endif
++
+ // Public members
+ u32 Version()
+ {
+@@ -2470,7 +2700,12 @@ bool Init(GLContext* context)
+ 
+   InitExtensionList(context);
+ 
+-  return InitFunctionPointers(context);
++  const bool ok = InitFunctionPointers(context);
++#ifdef __EMSCRIPTEN__
++  if (ok)
++    PuchiEnvolver();
++#endif
++  return ok;
+ }
+ 
+ // Private initialization functions
+diff --git a/Source/Core/Common/GL/GLExtensions/GLExtensions.h b/Source/Core/Common/GL/GLExtensions/GLExtensions.h
+index f03812c..1837b01 100644
+--- a/Source/Core/Common/GL/GLExtensions/GLExtensions.h
++++ b/Source/Core/Common/GL/GLExtensions/GLExtensions.h
+@@ -69,4 +69,8 @@ bool Supports(const std::string& name);
+ 
+ // Returns OpenGL version in format 430
+ u32 Version();
++#ifdef __EMSCRIPTEN__
++// PuchiEmulator (v0.81.15): llamadas de estado que no cambiaban nada y se han saltado
++u64 PuchiSaltadas();
++#endif
+ }  // namespace GLExtensions
 diff --git a/Source/Core/Common/GL/GLInterface/WebGL.cpp b/Source/Core/Common/GL/GLInterface/WebGL.cpp
 new file mode 100644
 index 0000000..30982c4
@@ -1189,10 +1457,10 @@ index 2054441..26a1b10 100644
  
 diff --git a/Source/Core/Core/Puchi.cpp b/Source/Core/Core/Puchi.cpp
 new file mode 100644
-index 0000000..8b1ac79
+index 0000000..02b836c
 --- /dev/null
 +++ b/Source/Core/Core/Puchi.cpp
-@@ -0,0 +1,459 @@
+@@ -0,0 +1,463 @@
 +// PuchiEmulator: enganches entre Dolphin y la envoltura de la app (ver Puchi.h).
 +#include "Core/Puchi.h"
 +
@@ -1210,6 +1478,10 @@ index 0000000..8b1ac79
 +double g_us_espera_gpu = 0;
 +u64 g_dibujos = 0;
 +u64 g_sombreadores = 0;
++u32 g_lista_sombreadores = 0;
++double g_ms_lista_sombreadores = 0;
++u64 g_bytes_parametros = 0;
++u64 g_bytes_vertices = 0;
 +u64 g_bytes_disco = 0;
 +u32 g_dsp_crc = 0;
 +u64 g_ax_listas = 0;
@@ -1654,10 +1926,10 @@ index 0000000..8b1ac79
 +}  // namespace Puchi
 diff --git a/Source/Core/Core/Puchi.h b/Source/Core/Core/Puchi.h
 new file mode 100644
-index 0000000..43d7c1e
+index 0000000..4fe6712
 --- /dev/null
 +++ b/Source/Core/Core/Puchi.h
-@@ -0,0 +1,103 @@
+@@ -0,0 +1,109 @@
 +// PuchiEmulator: enganches entre Dolphin y la envoltura de la app (nucleos/gc/main.cpp).
 +// Sin hilos de Emscripten, la consola corre en una fibra: al acabar cada campo de vídeo, la CPU
 +// vuelve al bucle de CPUManager::Run y desde allí cede el control a la app hasta el siguiente.
@@ -1699,6 +1971,12 @@ index 0000000..43d7c1e
 +extern double g_us_espera_gpu;
 +extern u64 g_dibujos;
 +extern u64 g_sombreadores;
++// Lista de combinaciones de sombreadores de la vez anterior, preparada al arrancar (v0.81.15)
++extern u32 g_lista_sombreadores;
++extern double g_ms_lista_sombreadores;
++// Bytes subidos a la tarjeta gráfica: parámetros de los sombreadores y vértices con índices (v0.81.15)
++extern u64 g_bytes_parametros;
++extern u64 g_bytes_vertices;
 +extern u64 g_bytes_disco;
 +// Sonido (v0.81.8): microcódigo del DSP elegido (su CRC), listas de órdenes de AX atendidas,
 +// bloques de 32 bytes del DMA de sonido con el DMA activo y el mayor valor absoluto en ellos
@@ -1984,10 +2262,31 @@ index ff5402b..55487f4 100644
    else
    {
 diff --git a/Source/Core/VideoBackends/OGL/OGLStreamBuffer.cpp b/Source/Core/VideoBackends/OGL/OGLStreamBuffer.cpp
-index 2eec584..da74dca 100644
+index 2eec584..39c82a5 100644
 --- a/Source/Core/VideoBackends/OGL/OGLStreamBuffer.cpp
 +++ b/Source/Core/VideoBackends/OGL/OGLStreamBuffer.cpp
-@@ -346,6 +346,14 @@ public:
+@@ -3,6 +3,8 @@
+ 
+ #include "VideoBackends/OGL/OGLStreamBuffer.h"
+ 
++#include "Core/Puchi.h"
++
+ #include "Common/Align.h"
+ #include "Common/MathUtil.h"
+ #include "Common/MemoryUtil.h"
+@@ -338,6 +340,11 @@ public:
+   void Unmap(u32 used_size) override
+   {
+     glBufferData(m_buffertype, used_size, m_pointer, GL_STREAM_DRAW);
++#ifdef __EMSCRIPTEN__
++    // Lo que va a la tarjeta gráfica, para el registro (v0.81.15)
++    if (m_buffertype != GL_UNIFORM_BUFFER)
++      Puchi::g_bytes_vertices += used_size;
++#endif
+   }
+ 
+   u8* m_pointer;
+@@ -346,6 +353,14 @@ public:
  // Chooses the best streaming method based on the supported extensions and known issues
  std::unique_ptr<StreamBuffer> StreamBuffer::Create(u32 type, u32 size)
  {
@@ -2002,6 +2301,166 @@ index 2eec584..da74dca 100644
    // without basevertex support, only streaming methods whith uploads everything to zero works fine:
    if (!g_ogl_config.bSupportsGLBaseVertex)
    {
+diff --git a/Source/Core/VideoBackends/OGL/ProgramShaderCache.cpp b/Source/Core/VideoBackends/OGL/ProgramShaderCache.cpp
+index 1dfd026..68130eb 100644
+--- a/Source/Core/VideoBackends/OGL/ProgramShaderCache.cpp
++++ b/Source/Core/VideoBackends/OGL/ProgramShaderCache.cpp
+@@ -4,6 +4,8 @@
+ #include "VideoBackends/OGL/ProgramShaderCache.h"
+ 
+ #include <array>
++#include <cstring>
++#include <vector>
+ #include <atomic>
+ #include <fstream>
+ #include <memory>
+@@ -22,6 +24,7 @@
+ #include "Common/Version.h"
+ 
+ #include "Core/ConfigManager.h"
++#include "Core/Puchi.h"
+ #include "Core/System.h"
+ 
+ #include "VideoBackends/OGL/OGLConfig.h"
+@@ -221,12 +224,108 @@ u32 ProgramShaderCache::GetUniformBufferAlignment()
+   return s_ubo_align;
+ }
+ 
++#ifdef __EMSCRIPTEN__
++// PuchiEmulator (v0.81.15): en Safari cada byte de bufferData viaja al proceso de la tarjeta gráfica.
++// Dolphin subía juntos los parámetros de píxeles, vértices y geometría (unos 6 KB) en cuanto cambiaba
++// cualquiera de ellos: en la carrera de F-Zero GX, 880 veces y 5,3 MB por campo. Aquí cada bloque va en
++// su propio búfer, enlazado a su punto una vez, y solo se sube si sus bytes han cambiado (Dolphin lo
++// marca como cambiado también cuando el juego vuelve a escribir lo mismo).
++namespace
++{
++struct BloqueParametros
++{
++  GLuint buf = 0;
++  std::vector<u8> ultimo;
++  bool enlazado = false;
++};
++BloqueParametros s_bloques[3];  // píxeles (punto 1), vértices (2) y geometría (4)
++constexpr GLuint PUNTO_BLOQUE[3] = {1, 2, 4};
++// Para el bufferData, cada bloque se queda enlazado a su propio destino y no hay que volver a enlazar
++// al cambiar de uno a otro (Dolphin no usa los de copia; la geometría, que casi no cambia, va por el
++// genérico de GL_UNIFORM_BUFFER)
++constexpr GLenum DESTINO_BLOQUE[3] = {GL_COPY_READ_BUFFER, GL_COPY_WRITE_BUFFER, GL_UNIFORM_BUFFER};
++bool s_destino_puesto[3];
++// El búfer del enlace genérico de GL_UNIFORM_BUFFER si es uno de los bloques; 0 si es s_buffer, que lo
++// necesita para su bufferData (BufferData::Unmap no enlaza)
++GLuint s_generico = 0;
++
++void SoltarBloques()
++{
++  for (auto& b : s_bloques)
++    b.enlazado = false;
++}
++
++void SubirBloque(int i, const void* datos, u32 tam)
++{
++  BloqueParametros& b = s_bloques[i];
++  if (!b.buf)
++    glGenBuffers(1, &b.buf);
++  if (b.ultimo.size() != tam || std::memcmp(b.ultimo.data(), datos, tam) != 0)
++  {
++    const GLenum destino = DESTINO_BLOQUE[i];
++    if (destino == GL_UNIFORM_BUFFER)
++    {
++      if (s_generico != b.buf)
++      {
++        glBindBuffer(GL_UNIFORM_BUFFER, b.buf);
++        s_generico = b.buf;
++      }
++    }
++    else if (!s_destino_puesto[i])
++    {
++      glBindBuffer(destino, b.buf);
++      s_destino_puesto[i] = true;
++    }
++    glBufferData(destino, tam, datos, GL_STREAM_DRAW);
++    b.ultimo.assign(static_cast<const u8*>(datos), static_cast<const u8*>(datos) + tam);
++    Puchi::g_bytes_parametros += tam;
++  }
++  if (!b.enlazado)
++  {
++    // Con datos ya subidos; también deja el enlace genérico en este búfer
++    glBindBufferRange(GL_UNIFORM_BUFFER, PUNTO_BLOQUE[i], b.buf, 0, tam);
++    b.enlazado = true;
++    s_generico = b.buf;
++  }
++}
++
++// Antes de usar s_buffer: el enlace genérico vuelve a él
++void GenericoEnFlujo(GLuint buf)
++{
++  if (s_generico != 0)
++  {
++    glBindBuffer(GL_UNIFORM_BUFFER, buf);
++    s_generico = 0;
++  }
++}
++}  // namespace
++#endif
++
+ void ProgramShaderCache::UploadConstants()
+ {
+   auto& system = Core::System::GetInstance();
+   auto& pixel_shader_manager = system.GetPixelShaderManager();
+   auto& vertex_shader_manager = system.GetVertexShaderManager();
+   auto& geometry_shader_manager = system.GetGeometryShaderManager();
++#ifdef __EMSCRIPTEN__
++  if (pixel_shader_manager.custom_constants.empty() && !pixel_shader_manager.custom_constants_dirty)
++  {
++    // Tras un dibujo de Dolphin con sus propios parámetros (UploadConstants con datos), los puntos
++    // apuntan a s_buffer: los bloques se vuelven a enlazar aunque no hayan cambiado
++    if (pixel_shader_manager.dirty || !s_bloques[0].enlazado)
++      SubirBloque(0, &pixel_shader_manager.constants, sizeof(PixelShaderConstants));
++    if (vertex_shader_manager.dirty || !s_bloques[1].enlazado)
++      SubirBloque(1, &vertex_shader_manager.constants, sizeof(VertexShaderConstants));
++    if (geometry_shader_manager.dirty || !s_bloques[2].enlazado)
++      SubirBloque(2, &geometry_shader_manager.constants, sizeof(GeometryShaderConstants));
++    pixel_shader_manager.dirty = false;
++    vertex_shader_manager.dirty = false;
++    geometry_shader_manager.dirty = false;
++    return;
++  }
++  GenericoEnFlujo(s_buffer->m_buffer);
++  SoltarBloques();
++#endif
+   if (pixel_shader_manager.dirty || vertex_shader_manager.dirty || geometry_shader_manager.dirty ||
+       pixel_shader_manager.custom_constants_dirty)
+   {
+@@ -280,6 +379,11 @@ void ProgramShaderCache::UploadConstants()
+ 
+ void ProgramShaderCache::UploadConstants(const void* data, u32 data_size)
+ {
++#ifdef __EMSCRIPTEN__
++  GenericoEnFlujo(s_buffer->m_buffer);
++  SoltarBloques();
++  Puchi::g_bytes_parametros += data_size;
++#endif
+   // allocate and copy
+   const u32 alloc_size = Common::AlignUp(data_size, s_ubo_align);
+   auto buffer = s_buffer->Map(alloc_size, s_ubo_align);
+@@ -480,6 +584,17 @@ void ProgramShaderCache::Init()
+ void ProgramShaderCache::Shutdown()
+ {
+   s_buffer.reset();
++#ifdef __EMSCRIPTEN__
++  for (auto& b : s_bloques)
++  {
++    if (b.buf)
++      glDeleteBuffers(1, &b.buf);
++    b = BloqueParametros{};
++  }
++  s_generico = 0;
++  for (bool& d : s_destino_puesto)
++    d = false;
++#endif
+ 
+   glBindVertexArray(0);
+   glDeleteBuffers(1, &s_attributeless_VBO);
 diff --git a/Source/Core/VideoBackends/Software/SWOGLWindow.cpp b/Source/Core/VideoBackends/Software/SWOGLWindow.cpp
 index a002e3e..6e1a9f8 100644
 --- a/Source/Core/VideoBackends/Software/SWOGLWindow.cpp
@@ -2210,6 +2669,64 @@ index 7562c99..a3b8cbe 100644
      ps->no_dual_src = true;
      blend.use_dual_src = false;
    }
+diff --git a/Source/Core/VideoCommon/ShaderCache.cpp b/Source/Core/VideoCommon/ShaderCache.cpp
+index 2627656..ba9b9bd 100644
+--- a/Source/Core/VideoCommon/ShaderCache.cpp
++++ b/Source/Core/VideoCommon/ShaderCache.cpp
+@@ -3,6 +3,7 @@
+ 
+ #include "VideoCommon/ShaderCache.h"
+ 
++#include <chrono>
+ #include <utility>
+ 
+ #include <fmt/format.h>
+@@ -11,6 +12,7 @@
+ #include "Common/FileUtil.h"
+ #include "Common/MsgHandler.h"
+ #include "Core/ConfigManager.h"
++#include "Core/Puchi.h"
+ 
+ #include "VideoCommon/AbstractGfx.h"
+ #include "VideoCommon/ConstantManager.h"
+@@ -70,7 +72,19 @@ void ShaderCache::InitializeShaderCache()
+     QueueUberShaderPipelines();
+ 
+   // Compile all known UIDs.
++  // PuchiEmulator (v0.81.15): sin hilos de compilación, la lista de la vez anterior (el .uidcache del
++  // juego) se prepara aquí entera, en el arranque, y no en mitad de la partida. Las etapas se compilan
++  // al encolarlas y cada combinación se enlaza en la segunda recogida (hasta entonces queda pendiente).
++  const auto puchi_t0 = std::chrono::steady_clock::now();
++  Puchi::g_lista_sombreadores = static_cast<u32>(m_gx_pipeline_cache.size());
+   CompileMissingPipelines();
++  if (!m_async_shader_compiler->HasWorkerThreads())
++  {
++    for (int i = 0; i < 4 && m_async_shader_compiler->HasCompletedWork(); i++)
++      m_async_shader_compiler->RetrieveWorkItems();
++  }
++  Puchi::g_ms_lista_sombreadores =
++      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - puchi_t0).count();
+   if (g_ActiveConfig.bWaitForShadersBeforeStarting)
+     WaitForAsyncCompiler();
+ 
+@@ -853,6 +867,8 @@ void ShaderCache::LoadPipelineUIDCache()
+       m_gx_pipeline_uid_cache_file.WriteBytes(&CACHE_FILE_MAGIC, sizeof(GX_PIPELINE_UID_VERSION));
+       m_gx_pipeline_uid_cache_file.WriteBytes(&GX_PIPELINE_UID_VERSION,
+                                               sizeof(GX_PIPELINE_UID_VERSION));
++      // PuchiEmulator: la app lee el fichero desde fuera (MEMFS) sin cerrarlo
++      m_gx_pipeline_uid_cache_file.Flush();
+ 
+       // Write any current UIDs out to the file.
+       // This way, if we load a UID cache where the data was incomplete (e.g. Dolphin crashed),
+@@ -897,6 +913,8 @@ void ShaderCache::AppendGXPipelineUID(const GXPipelineUid& config)
+     WARN_LOG_FMT(VIDEO, "Writing pipeline UID to cache failed, closing file.");
+     m_gx_pipeline_uid_cache_file.Close();
+   }
++  // PuchiEmulator: cada combinación nueva llega al fichero al momento (la app lo guarda cada 10 s)
++  m_gx_pipeline_uid_cache_file.Flush();
+ }
+ 
+ void ShaderCache::QueueVertexShaderCompile(const VertexShaderUid& uid, u32 priority)
 diff --git a/Source/Core/VideoCommon/VertexManagerBase.cpp b/Source/Core/VideoCommon/VertexManagerBase.cpp
 index 7c1f916..26c1bc4 100644
 --- a/Source/Core/VideoCommon/VertexManagerBase.cpp

@@ -484,16 +484,19 @@ export class RitmoPropio {
     }
     let toca = Math.floor(((ahora - this.base) * this.velocidad) / paso) - this.hechos
     // GameCube (v0.81.12): siempre un fotograma por tanda; el retraso se guarda (hasta MAX_DEUDA) y la
-    // siguiente tanda va sin esperar hasta recuperarlo
-    const conDeuda = this.velocidad === 1 && this.motor.unoConDeuda === true
+    // siguiente tanda va sin esperar hasta recuperarlo. También con avance rápido (v0.81.15): antes hacía
+    // tandas de hasta 8 campos con una imagen, y el juego apenas corría más y se veía a saltos; así va tan
+    // rápido como pueda, campo a campo (lo que no llega se salta sin contarlo como perdido)
+    const conDeuda = this.motor.unoConDeuda === true
     const unoPorTanda = conDeuda || this.unoPorTanda(ahora)
     const maximo = unoPorTanda ? 1 : this.maxSeguidos()
     let atrasada = false
     if (conDeuda) {
-      if (toca > MAX_DEUDA) {
-        this.medida.perdidos += toca - MAX_DEUDA
-        this.hechos += toca - MAX_DEUDA
-        toca = MAX_DEUDA
+      const maxDeuda = MAX_DEUDA * this.velocidad
+      if (toca > maxDeuda) {
+        if (this.velocidad === 1) this.medida.perdidos += toca - maxDeuda
+        this.hechos += toca - maxDeuda
+        toca = maxDeuda
       }
       atrasada = toca > 1
       if (toca > 1) toca = 1
@@ -558,7 +561,10 @@ export class RitmoPropio {
     if (this.enVuelo >= MAX_IMAGENES_EN_VUELO && ahora - this.ultimaEnviada > MS_SIN_CONFIRMAR) this.enVuelo = MAX_IMAGENES_EN_VUELO - 1
     // Al pulso, la página ya junta los fotogramas cada unos 33 ms con el ahorro: aquí no se vuelve a
     // mirar el tiempo, que con unos milisegundos de retraso del mensaje se saltaba una imagen (v0.43.0)
-    const quiereImagen = this.enVuelo < MAX_IMAGENES_EN_VUELO && (!this.limite30 || porPulso || ahora - this.ultimaImagen >= 1000 / 30 - 3)
+    // Con tandas de uno seguidas (GameCube con avance rápido, v0.81.15) se cuenta desde el principio de la
+    // tanda de la imagen anterior: desde su final, la tanda siguiente siempre salía sin imagen
+    const desde = this.motor.unoConDeuda === true ? this.inicioTandaImagen : this.ultimaImagen
+    const quiereImagen = this.enVuelo < MAX_IMAGENES_EN_VUELO && (!this.limite30 || porPulso || ahora - desde >= 1000 / 30 - 3)
     // Con avance rápido, sin sonido (v0.46.0): acelerado no ayuda y procesarlo calienta el iPhone
     const sinSonido = this.velocidad > 1
     const r = this.motor.fotogramas({ n, ...this.entrada, sinImagen: !quiereImagen, sinSonido, adelantar })
@@ -595,8 +601,14 @@ export class RitmoPropio {
     if (r.msTrabajo > m.maximo) m.maximo = r.msTrabajo
     if (r.msTrabajo > paso * 0.8) m.largos++
     if (r.msTrabajo > MS_PARON) m.parones++
-    if (r.imagenes) this.mandar(r.imagenes)
+    if (r.imagenes) {
+      this.inicioTandaImagen = ahora
+      this.mandar(r.imagenes)
+    }
   }
+
+  /** Cuándo empezó la tanda que dio la última imagen (v0.81.15) */
+  private inicioTandaImagen = 0
 
   private mandar(imagenes: Imagenes): void {
     this.ultimaImagen = performance.now()

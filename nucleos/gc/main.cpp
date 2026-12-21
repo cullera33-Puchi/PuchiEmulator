@@ -28,6 +28,7 @@
 #include "Common/CommonTypes.h"
 #include "Common/Config/Config.h"
 #include "Common/FileUtil.h"
+#include "Common/GL/GLExtensions/GLExtensions.h"
 #include "Common/IOFile.h"
 #include "Common/Logging/LogManager.h"
 #include "Common/MsgHandler.h"
@@ -304,7 +305,11 @@ EMSCRIPTEN_KEEPALIVE int gc_iniciar(int ancho, int alto)
   Config::SetCurrent(Config::GFX_ENABLE_GPU_TEXTURE_DECODING, false);
   Config::SetCurrent(Config::GFX_SHADER_COMPILATION_MODE, ShaderCompilationMode::Synchronous);
   Config::SetCurrent(Config::GFX_WAIT_FOR_SHADERS_BEFORE_STARTING, false);
-  Config::SetCurrent(Config::GFX_SHADER_CACHE, false);
+  // Lista de combinaciones de sombreadores por juego (v0.81.15): Dolphin la escribe en
+  // /usuario/Cache/<código>.uidcache, la app la guarda y la devuelve antes de arrancar, y Dolphin las
+  // prepara todas al arrancar (parche en ShaderCache.cpp). Sin cachés binarias: WebGL no las tiene.
+  Config::SetCurrent(Config::GFX_SHADER_CACHE, true);
+  File::CreateFullPath(File::GetUserPath(D_CACHE_IDX));
   // Algún juego pide en sus ajustes de Dolphin suavizado de bordes (MSAA): en el iPhone, sin él
   Config::SetCurrent(Config::GFX_MSAA, 1u);
   Config::SetCurrent(Config::GFX_SSAA, false);
@@ -731,6 +736,16 @@ EMSCRIPTEN_KEEPALIVE double gc_medida(int cual)
     return Puchi::g_us_espera_gpu / 1000.0;
   case 13:
     return s_arrancado && Core::System::GetInstance().IsDualCoreMode() ? 1 : 0;
+  case 14:  // combinaciones de sombreadores de la lista de la vez anterior
+    return static_cast<double>(Puchi::g_lista_sombreadores);
+  case 15:  // ms en prepararlas al arrancar
+    return Puchi::g_ms_lista_sombreadores;
+  case 16:  // KB de parámetros de los sombreadores subidos a la tarjeta gráfica
+    return static_cast<double>(Puchi::g_bytes_parametros) / 1024.0;
+  case 17:  // KB de vértices e índices
+    return static_cast<double>(Puchi::g_bytes_vertices) / 1024.0;
+  case 18:  // llamadas de estado a WebGL que no cambiaban nada y no se han hecho
+    return static_cast<double>(GLExtensions::PuchiSaltadas());
   default:
     return 0;
   }

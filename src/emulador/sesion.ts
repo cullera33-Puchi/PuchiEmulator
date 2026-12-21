@@ -364,7 +364,8 @@ export class Sesion {
     this.contexto = contexto
     const partida = await leerPartida(juego.id)
     // Nintendo 64: la lista de sombreadores de la vez anterior, para prepararlos al abrir (v0.40.0)
-    const sombreadores = info.n64 ? await leerSombreadores(juego.id).catch(() => undefined) : undefined
+    // y GameCube (v0.81.15): la lista de combinaciones de Dolphin
+    const sombreadores = info.n64 || juego.sistema === 'gc' ? await leerSombreadores(juego.id).catch(() => undefined) : undefined
     this.sombreadoresAlAbrir = sombreadores?.length ?? 0
     const estadoAuto = this.o.estadoInicial ? { datos: this.o.estadoInicial } : this.o.reanudar ? await leerEstado(juego.id, 'auto') : undefined
     this.o.estadoInicial = undefined
@@ -411,7 +412,7 @@ export class Sesion {
     let segundos = 0
     this.temporizadorGuardado = window.setInterval(() => {
       void this.guardarPartidaSiCambia()
-      if (this.n64 && ++segundos % 10 === 0) void this.guardarSombreadoresSiCambian()
+      if ((this.n64 || this.gc) && ++segundos % 10 === 0) void this.guardarSombreadoresSiCambian()
     }, 1000)
   }
 
@@ -1297,11 +1298,12 @@ export class Sesion {
   }
 
   /**
-   * Nintendo 64 (v0.40.0): la lista de sombreadores que ha ido preparando el núcleo, por juego, para
-   * prepararlos todos al abrir la próxima vez en lugar de en mitad de la partida (los parones)
+   * Nintendo 64 (v0.40.0) y GameCube (v0.81.15): la lista de sombreadores que ha ido preparando el
+   * núcleo, por juego, para prepararlos todos al abrir la próxima vez en lugar de en mitad de la partida
+   * (los parones)
    */
   guardarSombreadoresSiCambian(): Promise<void> {
-    if (!this.n64 || this.cerrada || this.roto || !this.motor) return this.guardando
+    if (!(this.n64 || this.gc) || this.cerrada || this.roto || !this.motor) return this.guardando
     const id = this.o.juego.id
     this.guardando = this.guardando
       .then(async () => {

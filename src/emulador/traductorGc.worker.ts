@@ -8,7 +8,7 @@
  * siguiente el motor lo pone sin traducir y este hilo solo vuelve a analizar, sin prisa.
  */
 import type { ImagenPpc, Traductor } from './traductorGc'
-import { borrarCacheGc, claveCacheGc, guardarCacheGc, leerCacheGc, limpiarCacheGc, type CabeceraCacheGc } from './cacheGc'
+import { borrarCacheGc, claveCacheGc, guardarCacheGc, leerCacheGc, limpiarCacheGc, resumenCacheGc, type CabeceraCacheGc } from './cacheGc'
 
 /** Un trozo de la memoria de la consola copiado: su dirección y sus bytes */
 export interface TrozoRam {
@@ -51,12 +51,18 @@ interface Codigo {
 export type MensajeDelTraductor =
   | { tipo: 'listo' }
   | { tipo: 'error'; donde: string; mensaje: string; clave?: string; pc?: number }
+  /** Lo guardado de esta versión al empezar (v0.81.15) */
+  | { tipo: 'cache'; ficheros: number; kb: number }
+  /** Una traducción guardada (o por qué no) (v0.81.15) */
+  | { tipo: 'guardado'; que: 'ejecutable' | 'módulo'; kb?: number; error?: string; ms: number }
   | ({
       tipo: 'dol'
       mapa: [number, number][]
       estad: { funciones: number; instrucciones: number; noSoportadas: number; esperas?: number }
       ms: { analisis: number; generar: number; total: number }
       desdeCache: boolean
+      /** Las 8 primeras cifras de la clave de la caché (v0.81.15, para el registro) */
+      huella?: string
     } & Codigo)
   | ({
       tipo: 'modulo'
@@ -189,7 +195,7 @@ async function atender(msg: MensajeAlTraductor): Promise<void> {
           if (e && e.cab.nTabla === e.cab.inicios.length + 1) {
             // De la caché: al motor al momento, y aquí se vuelve a analizar para las continuaciones
             await enviarCodigo(
-              { tipo: 'dol', mapa: e.cab.inicios.map((a, k) => [a, 1 + k]), estad: { funciones: e.cab.funciones, instrucciones: 0, noSoportadas: 0 }, ms: { analisis: 0, generar: 0, total: performance.now() - t0 }, desdeCache: true },
+              { tipo: 'dol', mapa: e.cab.inicios.map((a, k) => [a, 1 + k]), estad: { funciones: e.cab.funciones, instrucciones: 0, noSoportadas: 0 }, ms: { analisis: 0, generar: 0, total: performance.now() - t0 }, desdeCache: true, huella: claveDol.slice(0, 8) },
               e.bytes,
             )
             // El análisis, al final de la cola: antes, lo que el motor ya ha pedido (un módulo de la caché)
@@ -218,10 +224,12 @@ async function atender(msg: MensajeAlTraductor): Promise<void> {
       if (!bytes) throw new Error('el traductor no ha dado nada')
       const mapa = tr.mapa
       tr.mapa = []
-      await enviarCodigo({ tipo: 'dol', mapa, estad: tr.estad, ms: tr.ms, desdeCache: false }, bytes)
+      await enviarCodigo({ tipo: 'dol', mapa, estad: tr.estad, ms: tr.ms, desdeCache: false, huella: claveDol ? claveDol.slice(0, 8) : '' }, bytes)
       if (!sinCache && claveDol) {
         const cab: CabeceraCacheGc = { version, nTabla: tr.nTabla, inicios: mapa.map((x) => x[0]), fuera: [], funciones: tr.estad.funciones, datos: [] }
-        await guardarCacheGc(claveDol, cab, bytes, [])
+        const t1 = performance.now()
+        const g = await guardarCacheGc(claveDol, cab, bytes, [])
+        enviar({ tipo: 'guardado', que: 'ejecutable', ...g, ms: Math.round(performance.now() - t1) })
       }
       return
     }
@@ -296,7 +304,9 @@ async function atender(msg: MensajeAlTraductor): Promise<void> {
         // Con los datos del módulo: para volver a analizarlo igual la vez siguiente
         const datos = msg.trozos.filter((t) => esDato.has(t.dir))
         const cab: CabeceraCacheGc = { version, nTabla: tr.nTabla, inicios: mapa.map((x) => x[0]), fuera, funciones: tr.estad.funciones, datos: datos.map((t) => ({ dir: t.dir, tam: t.bytes.length })) }
-        await guardarCacheGc(cache, cab, bytes, datos.map((t) => t.bytes))
+        const t1 = performance.now()
+        const g = await guardarCacheGc(cache, cab, bytes, datos.map((t) => t.bytes))
+        enviar({ tipo: 'guardado', que: 'módulo', ...g, ms: Math.round(performance.now() - t1) })
       }
       return
     }
@@ -390,8 +400,8 @@ ambito.onmessage = (e) => {
         const pendientes = cola ?? []
         cola = null
         for (const m of pendientes) poner(m)
-        // Lo de otras versiones ya no vale: se borra sin prisa
-        void limpiarCacheGc(version)
+        // Lo de otras versiones ya no vale: se borra sin prisa. Y para el registro, lo que hay guardado
+        if (!sinCache) void limpiarCacheGc(version).then(() => resumenCacheGc(version)).then((r) => enviar({ tipo: 'cache', ...r }))
       })
       .catch((err: unknown) => enviar({ tipo: 'error', donde: 'iniciar', mensaje: err instanceof Error ? err.message : String(err) }))
     return

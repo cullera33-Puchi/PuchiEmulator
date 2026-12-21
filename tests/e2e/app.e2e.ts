@@ -4899,6 +4899,9 @@ test('GameCube con Dolphin: abre el disco de prueba, mando de GameCube, estados 
   for (const p of ['consola', 'traduciendo', 'traducido', 'campo']) expect(pasos).toContain(p)
   // La traducción va en su propio hilo (v0.81.14): el juego no se para mientras se traduce
   expect(rastro.find((r) => r.paso === 'traduciendo')?.aparte).toBe(1)
+  // Y se guarda en el iPhone, con lo que ocupa en el registro (v0.81.15)
+  await expect.poll(async () => (await leerRastro()).find((r) => r.paso === 'caché guardada' && r.trQue === 'ejecutable')?.trCacheKb, { timeout: 30_000 }).toBeGreaterThan(0)
+  expect((await leerRastro()).some((r) => r.paso === 'caché sin guardar')).toBe(false)
   // Memoria de Dolphin ampliada al abrir (v0.81.6): 256 MB más 160
   expect(Number(rastro.find((r) => r.paso === 'consola')?.memMb)).toBeGreaterThanOrEqual(416)
   expect(rastro.find((r) => r.paso === 'traducido')?.trFunciones).toBeGreaterThan(0)
@@ -4957,5 +4960,10 @@ test('GameCube con Dolphin: abre el disco de prueba, mando de GameCube, estados 
   await page.getByRole('button', { name: /^prueba-gc, GameCube/ }).first().click()
   await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 90_000 })
   await expect.poll(async () => (await leerRastro()).some((r) => r.paso === 'ejecutable de la caché'), { timeout: 60_000 }).toBe(true)
+  expect(Number((await leerRastro()).filter((r) => r.paso === 'caché').pop()?.trCacheFicheros)).toBeGreaterThanOrEqual(1)
+  // Y la lista de sombreadores de la vez anterior (v0.81.15): Dolphin la prepara entera al arrancar
+  const reabierto = await page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Juego abierto').pop())
+  expect(reabierto?.x).toContain('"sombreadores":true')
+  expect(Number((await leerRastro()).filter((r) => r.listaSombreadores).pop()?.listaSombreadores)).toBeGreaterThan(0)
   await expect.poll(async () => cerca(await punto(80, 80), [220, 41, 40]), { timeout: 60_000 }).toBe(true)
 })

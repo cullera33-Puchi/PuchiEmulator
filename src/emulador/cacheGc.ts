@@ -113,20 +113,27 @@ export function desempaquetarCacheGc(r: Uint8Array): EntradaCacheGc | null {
   return { cab, bytes, datos }
 }
 
-/** Guarda una traducción (en el hilo del traductor, sin prisa). Si no se puede, no pasa nada: se traducirá otra vez */
-export async function guardarCacheGc(clave: string, cab: CabeceraCacheGc, bytes: Uint8Array, datos: Uint8Array[]): Promise<boolean> {
+/**
+ * Guarda una traducción (en el hilo del traductor, sin prisa). Si no se puede, no pasa nada: se traducirá otra
+ * vez. Devuelve lo que ocupa en KB o, si falla, por qué (para el registro).
+ *
+ * Se escribe directamente con su nombre (v0.81.15): un fichero a medias no se puede leer (gzip cortado o
+ * tamaños que no encajan) y se vuelve a traducir y a guardar. Hasta la v0.81.14 se escribía con otro nombre y
+ * se renombraba con `move`, que Safari puede no tener.
+ */
+export async function guardarCacheGc(clave: string, cab: CabeceraCacheGc, bytes: Uint8Array, datos: Uint8Array[]): Promise<{ kb: number } | { error: string }> {
   try {
     const dir = await carpeta(true)
-    if (!dir) return false
+    if (!dir) return { error: 'sin OPFS' }
     const comprimido = await comprimir(empaquetarCacheGc(cab, bytes, datos))
-    // Primero con otro nombre y después se renombra: un fichero a medias nunca tiene el nombre bueno
-    const fichero = await dir.getFileHandle(`${nombre(cab.version, clave)}.tmp`, { create: true })
+    const fichero = await dir.getFileHandle(nombre(cab.version, clave), { create: true })
     const conAcceso = fichero as FileSystemFileHandle & { createSyncAccessHandle?: () => Promise<{ write(b: Uint8Array, o: { at: number }): number; truncate(n: number): void; flush(): void; close(): void }> }
     if (conAcceso.createSyncAccessHandle) {
       const a = await conAcceso.createSyncAccessHandle()
       try {
         a.truncate(0)
-        a.write(comprimido, { at: 0 })
+        const escritos = a.write(comprimido, { at: 0 })
+        if (escritos !== comprimido.length) throw new Error(`escritos ${escritos} de ${comprimido.length}`)
         a.flush()
       } finally {
         a.close()
@@ -136,19 +143,9 @@ export async function guardarCacheGc(clave: string, cab: CabeceraCacheGc, bytes:
       await w.write(comprimido as BlobPart)
       await w.close()
     }
-    const mover = fichero as FileSystemFileHandle & { move?: (n: string) => Promise<void> }
-    if (mover.move) await mover.move(nombre(cab.version, clave))
-    else {
-      // Sin move: se copia (Safari antiguo)
-      const f = await dir.getFileHandle(nombre(cab.version, clave), { create: true })
-      const w = await f.createWritable()
-      await w.write(comprimido as BlobPart)
-      await w.close()
-      await dir.removeEntry(`${nombre(cab.version, clave)}.tmp`)
-    }
-    return true
-  } catch {
-    return false
+    return { kb: Math.round(comprimido.length / 1024) }
+  } catch (e) {
+    return { error: e instanceof Error ? `${e.name}: ${e.message}` : String(e) }
   }
 }
 
@@ -196,6 +193,24 @@ export async function limpiarCacheGc(version: string): Promise<number> {
     /* sin OPFS */
   }
   return borrados
+}
+
+/** Las traducciones guardadas de esta versión, cuántas y lo que ocupan en KB (para el registro, v0.81.15) */
+export async function resumenCacheGc(version: string): Promise<{ ficheros: number; kb: number }> {
+  let ficheros = 0
+  let bytes = 0
+  try {
+    const dir = await carpeta(false)
+    if (!dir) return { ficheros, kb: 0 }
+    for await (const h of (dir as unknown as { values(): AsyncIterable<FileSystemHandle> }).values()) {
+      if (h.kind !== 'file' || !h.name.startsWith(`${version}-`)) continue
+      ficheros++
+      bytes += (await (h as FileSystemFileHandle).getFile()).size
+    }
+  } catch {
+    /* sin OPFS */
+  }
+  return { ficheros, kb: Math.round(bytes / 1024) }
 }
 
 /** Lo que ocupa lo guardado (para Ajustes y el registro) */

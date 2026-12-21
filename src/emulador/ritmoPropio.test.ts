@@ -370,6 +370,34 @@ describe('ritmo propio del hilo', () => {
     r.cerrar()
   })
 
+  it('GameCube con avance rápido: campo a campo, tan rápido como pueda el núcleo, sin campos perdidos y unas 30 imágenes por segundo (v0.81.15)', () => {
+    const { motor, peticiones, avanzar } = simulacion(() => 10, false, true, true)
+    // Imagen cuando se pide (como el núcleo de GameCube)
+    const fotogramas = motor.fotogramas.bind(motor)
+    motor.fotogramas = (p: PeticionFotogramas) => ({ ...fotogramas(p), imagenes: p.sinImagen ? null : ({ imagen: {} } as unknown as ResultadoFotogramas['imagenes']) })
+    const r = new RitmoPropio(motor, 60, 48000, () => undefined)
+    r.arrancar(entrada, 2, true)
+    avanzar(1000)
+    r.tomarMedida()
+    const antes = peticiones.length
+    // La página confirma cada imagen al momento
+    for (let i = 0; i < 300; i++) {
+      avanzar(10)
+      r.imagenVista()
+    }
+    const m = r.tomarMedida()
+    expect(peticiones.slice(antes).every((p) => p.n === 1 && p.sinSonido === true)).toBe(true)
+    // x2 serían 120 campos por segundo; el núcleo da 100 (10 ms cada uno). Antes, tandas de hasta 8 campos
+    const porSegundo = m.fotogramas / (m.ms / 1000)
+    expect(porSegundo).toBeGreaterThan(95)
+    expect(porSegundo).toBeLessThan(101)
+    expect(m.perdidos).toBe(0)
+    const imagenes = m.imagenes / (m.ms / 1000)
+    expect(imagenes).toBeGreaterThan(24)
+    expect(imagenes).toBeLessThanOrEqual(31)
+    r.cerrar()
+  })
+
   it('con el juego a su velocidad no se adelanta nada; si se atrasa, sí, y al recuperarse vuelve a lo normal (v0.70.0)', () => {
     let coste = 12
     const { motor, peticiones, avanzar } = simulacion(() => coste, true)

@@ -254,6 +254,13 @@ export class TraductorAparte {
     switch (msg.tipo) {
       case 'listo':
         return
+      case 'cache':
+        this.opciones.alAviso?.('caché', { trCacheFicheros: msg.ficheros, trCacheKb: msg.kb })
+        return
+      case 'guardado':
+        if (msg.error) this.opciones.alAviso?.('caché sin guardar', { trQue: msg.que, trError: msg.error })
+        else this.opciones.alAviso?.('caché guardada', { trQue: msg.que, trCacheKb: msg.kb ?? 0, trCacheMs: msg.ms })
+        return
       case 'error':
         if (msg.donde === 'modulo' && msg.clave) {
           this.fallidos.add(msg.clave)
@@ -274,9 +281,9 @@ export class TraductorAparte {
           if (msg.desdeCache) {
             this.dolDesdeCache = true
             this.medidas.cacheDol = true
-            this.opciones.alAviso?.('ejecutable de la caché', { trFunciones: msg.estad.funciones, trKbModulo: msg.kb, trMsTotal: Math.round(msg.ms.total + performance.now() - t0) })
+            this.opciones.alAviso?.('ejecutable de la caché', { trHuella: msg.huella ?? '', trFunciones: msg.estad.funciones, trKbModulo: msg.kb, trMsTotal: Math.round(msg.ms.total + performance.now() - t0) })
           } else {
-            this.opciones.alAviso?.('traducido', { trFunciones: msg.estad.funciones, trKbModulo: msg.kb, trMsTraducir: Math.round(msg.ms.total), trMsCompilar: Math.round(performance.now() - t0) })
+            this.opciones.alAviso?.('traducido', { trHuella: msg.huella ?? '', trFunciones: msg.estad.funciones, trKbModulo: msg.kb, trMsTraducir: Math.round(msg.ms.total), trMsCompilar: Math.round(performance.now() - t0) })
           }
         } catch (e) {
           this.error = e instanceof Error ? e.message : String(e)
