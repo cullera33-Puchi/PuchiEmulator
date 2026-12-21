@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.84.0",
+    "fecha": "22/12/2026",
+    "cambios": [
+      "Trucos en Nintendo 64, Saturn, Mega CD y Neo Geo, en el menú del juego. La app busca los de tu versión (país y revisión del cartucho, código del disco o romset).",
+      "Al quitar un truco vuelve lo que había antes, también en los estados que guardaste con él puesto.",
+      "Si no hay trucos de tu versión, te enseña los de otras y te avisa: pueden no funcionar. En Saturn casi todos son de los discos americanos.",
+      "Mega Drive: arreglados algunos códigos de memoria que cambiaban el dato de al lado."
+    ]
+  },
+  {
     "version": "0.83.0",
     "fecha": "22/12/2026",
     "cambios": [

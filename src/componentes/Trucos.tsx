@@ -11,7 +11,9 @@ import { nombreVisible } from '../lib/caratulas'
 import { normalizar } from '../lib/biblioteca'
 import { registrar } from '../lib/registro'
 import type { Sistema } from '../lib/sistemas'
-import { buscarPorSerie, buscarTrucos, descargarTrucos, elegirTrucos, esDeRol, juntarTrucos, limpiarCodigo, type FicheroTrucos } from '../lib/trucos'
+import { listaNeoGeo } from '../lib/biblioteca'
+import { buscarNeoGeo, buscarNeoGeoPorNombre, buscarPorSerie, buscarPorSerieSaturn, buscarTrucos, descargarTrucos, elegirTrucos, esDeRol, juntarTrucos, limpiarCodigo, paisSaturn, porVersion, versionN64, type FicheroTrucos, type PaisJuego } from '../lib/trucos'
+import { conMotorPropio } from '../lib/codigosTrucos'
 import { Interruptor, useInterfaz } from './Interfaz'
 
 /** Cuántos trucos se pintan como mucho a la vez: un fichero puede traer más de mil */
@@ -19,12 +21,27 @@ const MAX_VISIBLES = 60
 const CLAVE_AVISO = 'puchiemulator-aviso-trucos'
 
 interface Props {
-  /** `serie`: el código del disco de PlayStation (v0.51.0), para buscar los trucos de esa versión */
-  juego: { id: string; nombre: string; sistema: Sistema; serie?: string }
+  /**
+   * `serie`: el código del disco de PlayStation (v0.51.0) o de Saturn, o el del cartucho de Nintendo 64
+   * (v0.84.0), para buscar los trucos de esa versión. `region`: la del disco del Mega CD. `romset`: el de Neo Geo
+   */
+  juego: { id: string; nombre: string; sistema: Sistema; serie?: string; region?: 'U' | 'E' | 'J'; romset?: string }
   /** Manda los trucos al juego en marcha; devuelve los que no caben en esta consola */
   alPoner: (trucos: Truco[]) => Promise<{ fuera: Truco[] }>
   alVolver: () => void
 }
+
+/** Cómo se escribe un código en las consolas con el motor de la app (v0.84.0) */
+const EJEMPLO: Partial<Record<Sistema, string>> = {
+  n64: 'GameShark: 8033B21E 0008',
+  saturn: 'Action Replay: 16054334 0009',
+  mcd: 'Dirección y valor: FF1512:03E7',
+  neogeo: 'Dirección y valor: 10E008:09',
+}
+
+const PAIS: Record<PaisJuego, string> = { U: 'Estados Unidos', E: 'Europa', J: 'Japón', S: 'España', F: 'Francia', D: 'Alemania', I: 'Italia', A: 'Australia' }
+
+const tituloDe = (f: FicheroTrucos) => f.titulo ?? nombreVisible(f.nombre)
 
 type Fase = 'cargando' | 'buscando' | 'elegir' | 'lista' | 'sin-conexion'
 
@@ -55,8 +72,8 @@ export function Trucos({ juego, alPoner, alVolver }: Props) {
   const usarFichero = async (f: FicheroTrucos, base: TrucosJuego) => {
     setFase('buscando')
     try {
-      const descargados = await descargarTrucos(f)
-      const d = { ...base, origen: nombreVisible(f.nombre), trucos: juntarTrucos(base.trucos, descargados) }
+      const descargados = await descargarTrucos(f, juego.sistema)
+      const d = { ...base, origen: tituloDe(f), trucos: juntarTrucos(base.trucos, descargados) }
       await guardar(d)
       registrar('info', 'Trucos descargados', { sistema: juego.sistema, trucos: descargados.length })
       setFase('lista')
@@ -67,23 +84,46 @@ export function Trucos({ juego, alPoner, alVolver }: Props) {
     }
   }
 
+  /** Los de la versión exacta, sin preguntar; si no hay, los de otras, con su aviso */
+  const usarVersion = (r: { juego: string | null; exactos: FicheroTrucos[]; parecidos: FicheroTrucos[] }, base: TrucosJuego): boolean => {
+    registrar('info', 'Trucos por la versión del juego', { sistema: juego.sistema, exactos: r.exactos.length, parecidos: r.parecidos.length })
+    if (r.exactos.length) {
+      void usarFichero(r.exactos[0], base)
+      return true
+    }
+    if (!r.parecidos.length) return false
+    setOtraVersion(r.juego)
+    setCandidatos(r.parecidos)
+    setFase('elegir')
+    return true
+  }
+
   const buscar = async (texto: string, base: TrucosJuego, automatica: boolean) => {
     setFase('buscando')
     setOtraVersion(null)
     try {
-      // PlayStation (v0.51.0): primero por el código del disco, que dice la versión exacta (región e idioma)
-      if (automatica && juego.serie) {
-        const r = await buscarPorSerie(juego.serie)
-        registrar('info', 'Trucos por el código del disco', { exactos: r.exactos.length, parecidos: r.parecidos.length })
-        if (r.exactos.length) return usarFichero(r.exactos[0], base)
-        if (r.parecidos.length) {
-          setOtraVersion(r.juego)
-          setCandidatos(r.parecidos)
-          setFase('elegir')
-          return
-        }
+      if (juego.sistema === 'neogeo') {
+        // Neo Geo (v0.84.0): el fichero se llama como el romset
+        const lista = await listaNeoGeo()
+        const f = automatica && juego.romset ? await buscarNeoGeo(juego.romset, lista[juego.romset]?.[1]) : null
+        if (f) return usarFichero({ ...f, titulo: lista[f.nombre]?.[0] }, base)
+        setCandidatos(await buscarNeoGeoPorNombre(texto, (r) => lista[r]?.[0]))
+        setFase('elegir')
+        return
       }
+      // PlayStation (v0.51.0): primero por el código del disco, que dice la versión exacta (región e idioma)
+      if (automatica && juego.serie && juego.sistema === 'psx' && usarVersion(await buscarPorSerie(juego.serie), base)) return
+      if (automatica && juego.serie && juego.sistema === 'saturn' && usarVersion(await buscarPorSerieSaturn(juego.serie), base)) return
       const lista = await buscarTrucos(juego.sistema, texto)
+      // Nintendo 64, Saturn y Mega CD (v0.84.0): por el nombre, los de la misma región y revisión
+      if (automatica && ['n64', 'saturn', 'mcd'].includes(juego.sistema)) {
+        const v = juego.sistema === 'n64' ? versionN64(juego.serie) : { pais: juego.sistema === 'saturn' ? paisSaturn(juego.serie) : juego.region, revision: 0 }
+        const r = porVersion(lista, v.pais, v.revision)
+        if (usarVersion({ ...r, juego: v.pais ? `${PAIS[v.pais]}${v.revision ? `, revisión ${v.revision}` : ''}` : 'versión desconocida' }, base)) return
+        setCandidatos(lista)
+        setFase('elegir')
+        return
+      }
       // En PlayStation, por el nombre no se elige solo: cada región tiene sus direcciones (v0.51.0)
       const segura = automatica && juego.sistema !== 'psx' ? elegirTrucos(texto, lista) : null
       if (segura) return usarFichero(segura, base)
@@ -140,7 +180,7 @@ export function Trucos({ juego, alPoner, alVolver }: Props) {
       const trucos = base.trucos.map((t, k) => (k === i ? { ...t, activo } : t))
       const { fuera } = await alPoner(trucos)
       if (activo && fuera.includes(trucos[i])) {
-        avisar('Ese código es demasiado largo para esta consola')
+        avisar(conMotorPropio(juego.sistema) ? 'Ese código no se entiende en esta consola' : 'Ese código es demasiado largo para esta consola')
         await alPoner(base.trucos)
         return
       }
@@ -223,7 +263,7 @@ export function Trucos({ juego, alPoner, alVolver }: Props) {
         <div className="mb-4">
           <p className="pie-grupo mb-2">
             {otraVersion
-              ? `No hay trucos de tu versión (${otraVersion}). Estos son de otra región: pueden no funcionar o hacer cosas raras, porque cada versión guarda los datos en otro sitio. Prueba uno y, si no va, quítalo.`
+              ? `No hay trucos de tu versión (${otraVersion}). Estos son de otra versión: pueden no funcionar o hacer cosas raras, porque cada versión guarda los datos en otro sitio. Prueba uno y, si no va, quítalo.`
               : candidatos.length
                 ? 'No está claro cuál es este juego. Elige su fichero de trucos o busca con otro nombre.'
                 : 'No se han encontrado trucos con ese nombre. Prueba con otro.'}
@@ -246,7 +286,7 @@ export function Trucos({ juego, alPoner, alVolver }: Props) {
                 <div key={`${c.carpeta}/${c.nombre}`}>
                   {k > 0 && <div className="separador" />}
                   <button className="fila text-left" onClick={() => void usarFichero(c, datos)}>
-                    {nombreVisible(c.nombre)}
+                    {tituloDe(c)}
                   </button>
                 </div>
               ))}
@@ -322,7 +362,7 @@ export function Trucos({ juego, alPoner, alVolver }: Props) {
                 rows={3}
                 value={nuevo.codigo}
                 onChange={(e) => setNuevo({ ...nuevo, codigo: e.target.value })}
-                placeholder="Código: Game Genie, Action Replay, GameShark…"
+                placeholder={EJEMPLO[juego.sistema] ?? 'Código: Game Genie, Action Replay, GameShark…'}
                 aria-label="Código del truco"
                 autoCapitalize="characters"
                 autoCorrect="off"
@@ -345,7 +385,7 @@ export function Trucos({ juego, alPoner, alVolver }: Props) {
         </div>
       )}
 
-      <p className="pie-grupo mt-3">Los trucos vienen del archivo libre de libretro (CC BY-SA 4.0), en inglés y tal como están. Si uno no hace nada, puede ser de otra versión del juego.</p>
+      <p className="pie-grupo mt-3">Los trucos vienen del archivo {juego.sistema === 'neogeo' ? 'público de FinalBurn Neo' : 'libre de libretro (CC BY-SA 4.0)'}, en inglés y tal como están. Si uno no hace nada, puede ser de otra versión del juego.</p>
       <button className="boton-texto mt-2 w-full py-2" onClick={alVolver}>
         Volver al menú
       </button>

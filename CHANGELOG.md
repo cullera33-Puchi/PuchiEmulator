@@ -1,5 +1,16 @@
 # Cambios
 
+## 0.84.0 (22/12/2026)
+
+Trucos en Nintendo 64, Saturn, Mega CD y Neo Geo, pedidos por el usuario.
+
+- Motor de trucos propio en el puente (`nucleos/trucos.h`), porque el de esos núcleos no servía: Mupen64Plus no deshace los que quita, Yabause solo lee la primera línea de cada código, Genesis Plus GX no deshace los de memoria y FinalBurn Neo no los admite en su versión de libretro. Escribe después de cada fotograma, guarda lo que había antes la primera vez que cambia la memoria, lo devuelve al quitar el truco si sigue escrito, y cada estado guardado con un truco lleva al final lo de antes: al cargarlo sin el truco, vuelve limpio. Espera un segundo al encender la consola. Con condiciones y escrituras de una sola vez.
+- La app traduce los códigos (`src/lib/codigosTrucos.ts`): GameShark de Nintendo 64 (80, 81, A0, A1, D0 a D3, F0, F1, EE y el 50, que repite), Action Replay de Saturn (0, 1, 3 y D), dirección y valor en Mega CD y Neo Geo. No se enseñan los que no se pueden poner: con el valor por elegir, los del botón del cartucho y los códigos maestros. Comprobado con los ficheros de verdad: 201.883 códigos de Nintendo 64, 1.398 de Saturn, 177 de Mega CD y 42.307 de Neo Geo entendidos.
+- Elegidos solos por la versión del juego, porque cada una guarda los datos en otro sitio. Nintendo 64: por el país y la revisión de la cabecera del cartucho (`serieN64`, `porVersion`). Saturn: por el código del disco, que ahora dice el núcleo, y la tabla de Redump. Mega CD: por la región del disco. Neo Geo: por el nombre del romset, del archivo público de FinalBurn Neo (252 juegos). Si no hay de esa versión, se enseñan los de otras con su aviso.
+- Mega Drive: los códigos de memoria van también por el motor de la app. El del núcleo escribía los de un byte en el byte de al lado en las direcciones impares, y no devolvía lo de antes.
+- Los cuatro núcleos, vueltos a compilar con sus parches. El código del disco de Saturn queda en el registro.
+- ROMs de prueba de Nintendo 64, Mega CD y Neo Geo con el color del fondo en la memoria, y una prueba de navegador por consola: poner un truco, quitarlo, guardar un estado con él y cargarlo con y sin él.
+
 ## 0.83.0 (22/12/2026)
 
 Jugar en la tele, pedido por el usuario para cuando juega con AirPlay: poder ajustar en milisegundos el retraso entre el mando y la imagen.

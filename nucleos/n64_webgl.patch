@@ -336,3 +336,42 @@ index 547cb83..6da3198 100644
  
  		const GLInfo & m_glInfo;
  		CachedVertexAttribArray * m_cachedAttribArray;
+diff --git a/libretro/libretro.c b/libretro/libretro.c
+index 4a9f129..6376dc3 100644
+--- a/libretro/libretro.c
++++ b/libretro/libretro.c
+@@ -2231,6 +2231,34 @@ void retro_set_controller_port_device(unsigned in_port, unsigned device) {
+ 
+ unsigned retro_api_version(void) { return RETRO_API_VERSION; }
+ 
++/* PuchiEmulator (nucleos/n64_webgl.patch): la memoria de la consola para los trucos de la app
++ * (nucleos/trucos.h). El motor de Mupen64Plus borra los trucos sin deshacer lo que habían escrito. */
++uint32_t puchi_leer(uint32_t dir, int tam)
++{
++    uint32_t v = 0;
++    int i;
++    dir &= 0xFFFFFF;
++    if (!g_dev.rdram.dram || dir + tam > g_dev.rdram.dram_size)
++        return 0;
++    for (i = 0; i < tam; i++)
++        v = (v << 8) | ((uint8_t*)g_dev.rdram.dram)[(dir + i) ^ S8];
++    return v;
++}
++
++void puchi_escribir(uint32_t dir, uint32_t valor, int tam)
++{
++    int i;
++    dir &= 0xFFFFFF;
++    if (!g_dev.rdram.dram || dir + tam > g_dev.rdram.dram_size)
++        return;
++    for (i = 0; i < tam; i++)
++        ((uint8_t*)g_dev.rdram.dram)[(dir + i) ^ S8] = (uint8_t)(valor >> (8 * (tam - 1 - i)));
++    /* Si el truco cambia el código del juego, que se vuelva a traducir (por sus dos direcciones). La
++     * comprobación va de 4 en 4 bytes desde la dirección que se le da: alineada */
++    invalidate_r4300_cached_code(&g_dev.r4300, 0x80000000 | (dir & ~3u), 4);
++    invalidate_r4300_cached_code(&g_dev.r4300, 0xA0000000 | (dir & ~3u), 4);
++}
++
+ void retro_cheat_reset(void)
+ {
+     cheat_delete_all(&g_cheat_ctx);

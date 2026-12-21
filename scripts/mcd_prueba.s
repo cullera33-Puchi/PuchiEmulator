@@ -10,7 +10,8 @@
 | El procesador secundario pide al lector el índice del disco (orden 2, primera y última pista) y lee la
 | memoria de partida (la memoria interna de la consola). Color: azul si el disco tiene dos pistas (la de
 | datos y una de música), magenta si no; rojo al arrancar si la memoria ya tenía la marca 0x5A; verde
-| mientras se pulsa A, y escribe la marca.
+| mientras se pulsa A, y escribe la marca. Con un color en 0xFF1000 (v0.84.0, para comprobar los trucos),
+| ese; a cero, el de siempre.
 
 	.text
 	.globl	_start
@@ -39,6 +40,7 @@ inicio:
 	move.l	#0xC0000000, (%a0)	| CRAM 0 = negro mientras arranca
 	move.w	#0, (%a1)
 
+	move.w	#0, 0xFF1000		| sin color puesto por un truco
 	lea	0xA12000, %a2		| registros del Mega CD
 	move.b	#0x02, 1(%a2)		| secundario parado y en reset; el principal tiene su bus
 1:	btst	#1, 1(%a2)
@@ -66,6 +68,10 @@ bucle:
 	moveq	#1, %d1
 3:	move.w	%d1, 0x10(%a2)		| palabra de órdenes 0, al secundario
 	move.w	0x20(%a2), %d2		| palabra de estado 0: el color
+	move.w	0xFF1000, %d3
+	beq	4f
+	move.w	%d3, %d2
+4:
 	move.l	#0xC0000000, (%a0)
 	move.w	%d2, (%a1)		| CRAM 0
 	bra	bucle

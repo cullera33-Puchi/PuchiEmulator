@@ -9,9 +9,10 @@
  */
 import { buscarEn, elegirAutomatica, palabras, type Candidato } from './caratulas'
 import type { Truco } from './almacen'
+import { conMotorPropio, leerIniTrucos, ordenesDe, repartirMegaDrive, textoOrdenes } from './codigosTrucos'
 import type { Sistema } from './sistemas'
 
-/** Consolas con trucos y su carpeta en el archivo. La DS aplica cada truco una sola vez y no deja quitarlo; N64, más adelante */
+/** Consolas con trucos y su carpeta en el archivo. La DS aplica cada truco una sola vez y no deja quitarlo */
 export const CARPETAS_TRUCOS: Partial<Record<Sistema, string>> = {
   gb: 'Nintendo - Game Boy',
   gbc: 'Nintendo - Game Boy Color',
@@ -23,6 +24,12 @@ export const CARPETAS_TRUCOS: Partial<Record<Sistema, string>> = {
   gg: 'Sega - Game Gear',
   // PlayStation (v0.51.0): códigos de GameShark, Game Buster y Xploder, por la versión exacta del disco
   psx: 'Sony - PlayStation',
+  // Con el motor de trucos de la app (v0.84.0): GameShark, Action Replay y direcciones de memoria
+  n64: 'Nintendo - Nintendo 64',
+  saturn: 'Sega - Saturn',
+  mcd: 'Sega - Mega-CD - Sega CD',
+  // Neo Geo (v0.84.0): del archivo público de FinalBurn Neo, un fichero por romset
+  neogeo: 'FBNeo-cheats',
 }
 
 export const tieneTrucos = (s: Sistema) => s in CARPETAS_TRUCOS
@@ -52,7 +59,8 @@ export function limpiarCodigo(codigo: string): string {
 
 /**
  * Lo que se manda al núcleo por los trucos activos, en orden: cada uno en una llamada o, si es muy
- * largo y la consola lo permite, en varias por sus partes. Los que no caben van a `fuera`.
+ * largo y la consola lo permite, en varias por sus partes. Los que no caben o no se entienden van a
+ * `fuera`. En las consolas con el motor de la app (v0.84.0), ya traducidos a sus órdenes.
  */
 export function envios(trucos: Truco[], sistema: Sistema): { codigos: string[]; fuera: Truco[] } {
   const { largo, partir } = LIMITES[sistema] ?? { largo: SIN_TOPE, partir: false }
@@ -60,8 +68,20 @@ export function envios(trucos: Truco[], sistema: Sistema): { codigos: string[]; 
   const fuera: Truco[] = []
   for (const t of trucos) {
     if (!t.activo) continue
-    const c = limpiarCodigo(t.codigo)
+    let c = limpiarCodigo(t.codigo)
     if (!c) continue
+    if (conMotorPropio(sistema)) {
+      const ordenes = ordenesDe(c, sistema)
+      if (ordenes) codigos.push(textoOrdenes(ordenes))
+      else fuera.push(t)
+      continue
+    }
+    if (sistema === 'md') {
+      const { ordenes, resto } = repartirMegaDrive(c)
+      if (ordenes.length) codigos.push(textoOrdenes(ordenes))
+      if (!resto) continue
+      c = resto
+    }
     if (c.length <= largo) {
       codigos.push(c)
       continue
@@ -147,6 +167,8 @@ function cargarIndice(sistema: Sistema): Promise<Indice> {
 /** Un fichero de trucos que puede ser el del juego */
 export interface FicheroTrucos extends Candidato {
   carpeta: string
+  /** El nombre del juego, si el fichero se llama de otra forma (Neo Geo: el romset) */
+  titulo?: string
 }
 
 /**
@@ -162,6 +184,101 @@ export async function buscarTrucos(sistema: Sistema, consulta: string): Promise<
     lista.push(...buscarEn(indice.nombres, indice.normalizados, consulta, 20).map((c) => ({ ...c, carpeta: indice.carpeta })))
   }
   return lista.sort((a, b) => b.puntos - a.puntos || a.nombre.localeCompare(b.nombre)).slice(0, 20)
+}
+
+/* ---- La versión del juego: en Nintendo 64 y Saturn las direcciones cambian con cada una (v0.84.0) ---- */
+
+/**
+ * Versión por su país: U (América), E (Europa), J (Japón) y las que salieron en un solo país, que son otro
+ * cartucho: S (España), F (Francia), D (Alemania), I (Italia) y A (Australia)
+ */
+export type PaisJuego = 'U' | 'E' | 'J' | 'S' | 'F' | 'D' | 'I' | 'A'
+
+const PAISES: [RegExp, PaisJuego[]][] = [
+  [/^(USA|U|Canada|Brazil)$/, ['U']],
+  [/^(Europe|E|UK)$/, ['E']],
+  [/^(Japan|J)$/, ['J']],
+  [/^(Spain|S)$/, ['S']],
+  [/^(France|F)$/, ['F']],
+  [/^(Germany|G)$/, ['D']],
+  [/^(Italy|I)$/, ['I']],
+  [/^(Australia|A)$/, ['A']],
+  [/^(World|W|JUE)$/, ['U', 'E', 'J']],
+  [/^JU$/, ['U', 'J']],
+  [/^UE$/, ['U', 'E']],
+]
+
+/** Los países que dice el nombre de un fichero, «(USA, Europe)» o «(E)». Vacío: no lo dice */
+export function paisesDe(nombre: string): Set<PaisJuego> {
+  const r = new Set<PaisJuego>()
+  for (const m of nombre.matchAll(/\(([^)]*)\)/g))
+    for (const t of m[1].split(',').map((x) => x.trim())) for (const [re, paises] of PAISES) if (re.test(t)) for (const p of paises) r.add(p)
+  return r
+}
+
+/** Revisión que dice el nombre: «(Rev 1)», «(Rev A)», «(V1.1)» o «(1.1)»; sin ella, la primera (0) */
+export function revisionDe(nombre: string): number {
+  const m = /\(Rev ([0-9]|[A-Z])\)/i.exec(nombre) ?? /\(V?1\.([0-9])\)/i.exec(nombre)
+  if (!m) return 0
+  return /\d/.test(m[1]) ? Number(m[1]) : m[1].toUpperCase().charCodeAt(0) - 64
+}
+
+/** Reediciones y versiones de prueba: sus direcciones no son las del cartucho o el disco */
+const OTRA_EDICION = /\((GC Version|GameCube|Debug|Virtual Console|Beta|Proto|Demo|Sample|Kiosk|iQue|Unl|Unreleased|early|diff|\d{4}-)[^)]*\)/i
+
+/**
+ * Los ficheros de la misma versión que el juego y, aparte, los del mismo título de otras versiones, con las
+ * más cercanas primero. Sin país conocido no hay ninguno seguro.
+ */
+export function porVersion(ficheros: FicheroTrucos[], pais: PaisJuego | undefined, revision = 0): { exactos: FicheroTrucos[]; parecidos: FicheroTrucos[] } {
+  const mismos = ficheros.filter((f) => f.exacto)
+  const delPais = (f: FicheroTrucos) => !!pais && paisesDe(f.nombre).has(pais)
+  const seguro = (f: FicheroTrucos) => delPais(f) && revisionDe(f.nombre) === revision && !OTRA_EDICION.test(f.nombre)
+  // La versión de un país suelto se parece más a la europea que a las demás
+  const suelto = !!pais && !['U', 'E', 'J'].includes(pais)
+  const orden = (f: FicheroTrucos) => (delPais(f) ? 0 : suelto && paisesDe(f.nombre).has('E') ? 1 : 2) + (OTRA_EDICION.test(f.nombre) ? 3 : 0)
+  return { exactos: mismos.filter(seguro), parecidos: mismos.filter((f) => !seguro(f)).sort((a, b) => orden(a) - orden(b)) }
+}
+
+/** País y revisión de un cartucho de Nintendo 64 por su código, como lo da `serieN64`: «NSMP0» */
+export function versionN64(serie: string | undefined): { pais?: PaisJuego; revision: number } {
+  const m = /^.{3}(.)(\d+)$/.exec(serie ?? '')
+  if (!m) return { revision: 0 }
+  // En la cabecera, la E es de Estados Unidos (inglés), la P de Europa (PAL) y la U de Australia
+  const paises: Record<string, PaisJuego> = { E: 'U', N: 'U', J: 'J', P: 'E', X: 'E', Y: 'E', S: 'S', F: 'F', D: 'D', I: 'I', U: 'A' }
+  return { pais: paises[m[1]], revision: Number(m[2]) }
+}
+
+/** La región de un disco de Saturn, detrás de los dos puntos en lo que dice el núcleo: «T-8131H-50:E» */
+export function paisSaturn(serie: string | undefined): PaisJuego | undefined {
+  const l = /:(.)$/.exec(serie ?? '')?.[1]
+  return l === 'E' ? 'E' : l === 'U' ? 'U' : l === 'J' || l === 'T' ? 'J' : undefined
+}
+
+/** Saturn: por el código del disco, como en PlayStation, con las formas en que lo escriben Sega y Redump */
+export async function buscarPorSerieSaturn(serie: string): Promise<{ juego: string | null; exactos: FicheroTrucos[]; parecidos: FicheroTrucos[] }> {
+  const indice = await cargarIndice('saturn')
+  const s = serie.replace(/:.$/, '').toUpperCase().replace(/[^A-Z0-9]/g, '')
+  const series = indice.series ?? {}
+  const clave = [s, s.replace(/^MK/, ''), `MK${s}`].find((k) => series[k])
+  return clave ? trucosDelJuego(series[clave], indice.nombres, indice.carpeta) : { juego: null, exactos: [], parecidos: [] }
+}
+
+/**
+ * Neo Geo: los trucos del romset o, si no hay, los del juego original (`padre`), como hace FinalBurn Neo
+ */
+export async function buscarNeoGeo(romset: string, padre?: string): Promise<FicheroTrucos | null> {
+  const indice = await cargarIndice('neogeo')
+  const nombre = [romset, padre].find((r) => r && indice.nombres.includes(r))
+  return nombre ? { nombre, carpeta: indice.carpeta, puntos: 1, exacto: true } : null
+}
+
+/** Neo Geo: a mano, por el nombre del juego. `titulos`: el nombre de cada romset */
+export async function buscarNeoGeoPorNombre(consulta: string, titulos: (romset: string) => string | undefined): Promise<FicheroTrucos[]> {
+  const indice = await cargarIndice('neogeo')
+  const lista = indice.nombres.map((n) => titulos(n) ?? n)
+  const por = new Map(lista.map((t, i) => [t, indice.nombres[i]]))
+  return buscarEn(lista, lista.map(palabras), consulta, 20).map((c) => ({ ...c, nombre: por.get(c.nombre)!, titulo: c.nombre, carpeta: indice.carpeta }))
 }
 
 /** El fichero del juego sin preguntar, solo si la coincidencia es segura (como las carátulas) */
@@ -208,6 +325,11 @@ export const normalizarSerie = (serie: string) => serie.toUpperCase().replace(/[
 export function trucosPorSerie(serie: string, nombres: string[], series: Record<string, string>, carpeta: string): { juego: string | null; exactos: FicheroTrucos[]; parecidos: FicheroTrucos[] } {
   const juego = series[normalizarSerie(serie)] ?? null
   if (!juego) return { juego: null, exactos: [], parecidos: [] }
+  return trucosDelJuego(juego, nombres, carpeta)
+}
+
+/** Los ficheros de un juego de la base de Redump: los de esa versión o, si no hay, los de otras regiones */
+function trucosDelJuego(juego: string, nombres: string[], carpeta: string): { juego: string; exactos: FicheroTrucos[]; parecidos: FicheroTrucos[] } {
   const fichero = (nombre: string): FicheroTrucos => ({ nombre, carpeta, puntos: 1, exacto: true })
   const exactos = nombres.filter((n) => baseTrucos(n) === juego).sort((a, b) => ordenAparato(a) - ordenAparato(b) || a.localeCompare(b))
   const titulo = tituloTrucos(juego)
@@ -236,14 +358,28 @@ export function esDeRol(nombre: string): boolean {
 }
 
 export function urlTrucos(f: { carpeta: string; nombre: string }): string {
+  if (f.carpeta === CARPETAS_TRUCOS.neogeo) return `https://raw.githubusercontent.com/finalburnneo/FBNeo-cheats/master/cheats/${encodeURIComponent(f.nombre)}.ini`
   return `https://raw.githubusercontent.com/libretro/libretro-database/master/cht/${encodeURIComponent(f.carpeta)}/${encodeURIComponent(f.nombre)}.cht`
 }
 
-/** Descarga y lee un fichero de trucos */
-export async function descargarTrucos(f: { carpeta: string; nombre: string }): Promise<Truco[]> {
+async function descargarTexto(f: { carpeta: string; nombre: string }): Promise<string> {
   const r = await fetch(urlTrucos(f))
   if (!r.ok) throw new Error(`No se ha podido descargar (${r.status})`)
-  return leerCht(await r.text())
+  return r.text()
+}
+
+/**
+ * Descarga y lee un fichero de trucos. En las consolas con el motor de la app (v0.84.0), los que no se
+ * pueden poner (con el valor por elegir, los del botón del cartucho, los códigos maestros) se quitan.
+ */
+export async function descargarTrucos(f: { carpeta: string; nombre: string }, sistema?: Sistema): Promise<Truco[]> {
+  let trucos: Truco[]
+  if (f.carpeta === CARPETAS_TRUCOS.neogeo) {
+    const { trucos: propios, incluye } = leerIniTrucos(await descargarTexto(f))
+    const otros = await Promise.all(incluye.filter((n) => n !== f.nombre).slice(0, 4).map((nombre) => descargarTexto({ ...f, nombre }).then((t) => leerIniTrucos(t).trucos, () => [])))
+    trucos = [...propios, ...otros.flat()].map((t) => ({ nombre: t.nombre.slice(0, 120), codigo: t.codigo.slice(0, SIN_TOPE), activo: false }))
+  } else trucos = leerCht(await descargarTexto(f))
+  return sistema && conMotorPropio(sistema) ? trucos.filter((t) => ordenesDe(limpiarCodigo(t.codigo), sistema)) : trucos
 }
 
 /**

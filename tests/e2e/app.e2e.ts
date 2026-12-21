@@ -4400,6 +4400,159 @@ test('PlayStation: quitar un truco no escribe lo de otro con su condición sin c
   await expect.poll(() => tono(page), { timeout: 10_000 }).toBe('azul')
 })
 
+/**
+ * Trucos con el motor de la app (v0.84.0): poner uno (el fondo del programa de prueba sale de la memoria y
+ * el truco lo cambia a rojo), quitarlo y ver que vuelve lo de antes, y lo mismo con un estado guardado con él
+ */
+async function probarTruco(page: Page, nombre: string) {
+  await expect.poll(() => tono(page), { timeout: 25_000 }).toBe('azul')
+  const cambiar = async (activo: boolean, aviso = false) => {
+    await page.getByRole('button', { name: 'Menú' }).click()
+    await page.getByRole('button', { name: /^Trucos/ }).click()
+    await page.getByRole('switch', { name: nombre }).click()
+    if (aviso) {
+      await page.waitForTimeout(500)
+      await page.getByRole('alertdialog').getByRole('button', { name: 'Poner el truco' }).click()
+    }
+    await expect(page.getByRole('switch', { name: nombre })).toHaveAttribute('aria-checked', activo ? 'true' : 'false')
+    await page.getByRole('button', { name: 'Volver al menú' }).click()
+    await page.getByRole('button', { name: 'Seguir jugando' }).click()
+    await expect.poll(() => tono(page), { timeout: 15_000 }).toBe(activo ? 'rojo' : 'azul')
+  }
+  const cargar = async (color: string) => {
+    await page.getByRole('button', { name: 'Cargar rápido' }).click()
+    await page.waitForTimeout(700)
+    await expect.poll(() => tono(page), { timeout: 15_000 }).toBe(color)
+  }
+  await cambiar(true, true)
+  await cambiar(false)
+  // Guardado con el truco puesto: sin él, el estado vuelve limpio; con él, sigue puesto y se quita bien
+  await cambiar(true)
+  await page.getByRole('button', { name: 'Guardar rápido', exact: true }).click()
+  await expect(page.getByText('Guardado rápido', { exact: true })).toBeVisible()
+  await cambiar(false)
+  await cargar('azul')
+  await cambiar(true)
+  await cargar('rojo')
+  await cambiar(false)
+}
+
+/** El fichero de trucos que descarga la app, de mentira; devuelve la dirección que ha pedido */
+async function ponerFicheroTrucos(page: Page, sistema: string, indice: object, texto: string): Promise<() => string> {
+  let pedido = ''
+  await page.route(`**/trucos/${sistema}.json`, (r) => r.fulfill({ json: indice }))
+  await page.route('https://raw.githubusercontent.com/**', (r) => {
+    pedido = decodeURIComponent(r.request().url())
+    return r.fulfill({ body: texto, contentType: 'text/plain', headers: { 'access-control-allow-origin': '*' } })
+  })
+  return () => pedido
+}
+const unCht = (...trucos: [string, string][]) => `cheats = ${trucos.length}\n\n${trucos.map(([n, c], i) => `cheat${i}_desc = "${n}"\ncheat${i}_code = "${c}"\ncheat${i}_enable = false\n`).join('\n')}`
+
+test('Nintendo 64: trucos de la región y la revisión del cartucho, que se quitan y no se quedan en los estados (v0.84.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(120_000)
+  const pedido = await ponerFicheroTrucos(
+    page,
+    'n64',
+    { carpeta: 'Nintendo - Nintendo 64', nombres: ['Prueba (Europe)', 'Prueba (USA) (Rev 1)', 'Prueba (USA)'] },
+    unCht(['Fondo rojo', '81201002 F801'], ['Con el botón del cartucho', '89201002 F801'], ['Valor por elegir', '81201002 ????']),
+  )
+  await page.goto('/')
+  await anadir(page, 'prueba.z64')
+  await page.getByRole('button', { name: /^prueba, Nintendo 64/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: /^Trucos/ }).click()
+  await expect(page.getByText('De «Prueba (USA)».')).toBeVisible()
+  expect(pedido()).toContain('/cht/Nintendo - Nintendo 64/Prueba (USA).cht')
+  // Los que no se pueden poner no salen
+  await expect(page.getByRole('switch', { name: 'Fondo rojo' })).toBeVisible()
+  await expect(page.getByText('Con el botón del cartucho')).toHaveCount(0)
+  await expect(page.getByText('Valor por elegir')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Volver al menú' }).click()
+  await page.getByRole('button', { name: 'Seguir jugando' }).click()
+  await probarTruco(page, 'Fondo rojo')
+})
+
+test('Saturn: trucos por el código del disco, que se quitan y no se quedan en los estados (v0.84.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_OPFS)
+  test.setTimeout(120_000)
+  const pedido = await ponerFicheroTrucos(
+    page,
+    'saturn',
+    { carpeta: 'Sega - Saturn', nombres: ['Otra Prueba (Europe)', 'Otra Prueba (USA)'], series: { T00000: 'Otra Prueba (USA)' } },
+    unCht(['Master Code', 'F6000914 C305+B6002800 0000'], ['Fondo rojo', 'F6000914 C305+16080016+001F']),
+  )
+  await page.goto('/')
+  await selector(page).setInputFiles([rom('prueba-saturn.cue'), rom('prueba-saturn.bin')])
+  await expect(page.getByText('Juego añadido a Saturn')).toBeVisible({ timeout: 15_000 })
+  await entrar(page, 'Saturn')
+  await page.getByRole('button', { name: /prueba-saturn, Saturn/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')).toMatch(/Código del disco/)
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: /^Trucos/ }).click()
+  await expect(page.getByText('De «Otra Prueba (USA)».')).toBeVisible()
+  expect(pedido()).toContain('/cht/Sega - Saturn/Otra Prueba (USA).cht')
+  await expect(page.getByText('Master Code')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Volver al menú' }).click()
+  await page.getByRole('button', { name: 'Seguir jugando' }).click()
+  await probarTruco(page, 'Fondo rojo')
+})
+
+test('Mega CD: trucos de la región del disco, que se quitan y no se quedan en los estados (v0.84.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_OPFS)
+  test.setTimeout(120_000)
+  await ponerFicheroTrucos(page, 'mcd', { carpeta: 'Sega - Mega-CD - Sega CD', nombres: ['Prueba-mcd (Japan)', 'Prueba-mcd (USA)'] }, unCht(['Fondo rojo', 'FF1000:000E']))
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Ajustes' }).click()
+  await page.getByRole('button', { name: /^BIOS/ }).click()
+  const [fc] = await Promise.all([page.waitForEvent('filechooser'), page.getByTestId('bios-mcd-U').click()])
+  await fc.setFiles({ name: 'bios_CD_U.bin', mimeType: 'application/octet-stream', buffer: readFileSync(rom('prueba-mcd-bios.bin')) })
+  await expect(page.getByText(/BIOS de Estados Unidos añadida/)).toBeVisible()
+  await page.goto('/')
+  await selector(page).setInputFiles([rom('prueba-mcd.cue'), rom('prueba-mcd.bin'), rom('prueba-mcd-musica.bin')])
+  await expect(page.getByText('Juego añadido a Mega CD')).toBeVisible({ timeout: 15_000 })
+  await entrar(page, 'Mega CD')
+  await page.getByRole('button', { name: /prueba-mcd, Mega CD/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: /^Trucos/ }).click()
+  await expect(page.getByText('De «Prueba-mcd (USA)».')).toBeVisible()
+  await page.getByRole('button', { name: 'Volver al menú' }).click()
+  await page.getByRole('button', { name: 'Seguir jugando' }).click()
+  await probarTruco(page, 'Fondo rojo')
+})
+
+test('Neo Geo: trucos de FinalBurn Neo por el romset, que se quitan y no se quedan en los estados (v0.84.0)', async ({ page }) => {
+  test.setTimeout(120_000)
+  const pedido = await ponerFicheroTrucos(
+    page,
+    'neogeo',
+    { carpeta: 'FBNeo-cheats', nombres: ['beast', 'mslug'] },
+    'cheat "Fondo rojo"\r\ndefault 0\r\n0 "Disabled"\r\n1 "Enabled", 0, 0x100000, 0x0F, 0, 0x100001, 0x00\r\n\r\ncheat "Arma"\r\n0 "Disabled"\r\n1 "Laser", 0, 0x100010, 0x01\r\n2 "Shotgun", 0, 0x100010, 0x02\r\n',
+  )
+  await page.addInitScript(() => localStorage.setItem('puchiemulator-neogeo-pruebas', '1'))
+  await page.goto('/')
+  await selector(page).setInputFiles({ name: 'neogeo.zip', mimeType: 'application/zip', buffer: readFileSync(rom('prueba-neogeo-bios.zip')) })
+  await expect(page.getByText(/BIOS de Neo Geo guardada/)).toBeVisible()
+  await selector(page).setInputFiles({ name: 'beast.zip', mimeType: 'application/zip', buffer: readFileSync(rom('prueba-neogeo.zip')) })
+  await expect(page.getByText(/Juego añadido a Neo Geo/)).toBeVisible()
+  await entrar(page, 'Neo Geo')
+  await page.getByRole('button', { name: /^Shadow of the Beast \(Neo Geo demo\), Neo Geo/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 15_000 })
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: /^Trucos/ }).click()
+  await expect(page.getByText(/^De «Shadow of the Beast/)).toBeVisible()
+  expect(pedido()).toBe('https://raw.githubusercontent.com/finalburnneo/FBNeo-cheats/master/cheats/beast.ini')
+  await expect(page.getByRole('switch', { name: 'Arma: Shotgun' })).toBeVisible()
+  await expect(page.getByText(/archivo público de FinalBurn Neo/)).toBeVisible()
+  await page.getByRole('button', { name: 'Volver al menú' }).click()
+  await page.getByRole('button', { name: 'Seguir jugando' }).click()
+  await probarTruco(page, 'Fondo rojo')
+})
+
 test('Neo Geo: BIOS desde la biblioteca, juego por el nombre del ZIP, A, B, C y D en arco y la tarjeta de memoria se guarda (v0.53.0)', async ({ page }) => {
   // La BIOS y el juego de prueba son propios: van también a la carpeta de romsets modificados del núcleo,
   // que no mira su contenido (solo nombres y tamaños)

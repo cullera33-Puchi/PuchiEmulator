@@ -6,6 +6,7 @@
 # Con B (v0.34.0), una lista de órdenes para el procesador de imagen (RDP), que dibuja la tarjeta gráfica
 # por GLideN64: rectángulo rojo de (10, 10) a (300, 230) y encima un triángulo cian con el vértice
 # arriba (160, 40) y la base de (60, 200) a (260, 200). Sirve para comprobar cómo dibuja GLideN64.
+# Con un color en 0x80201002 (v0.84.0, para comprobar los trucos), ese; a cero, el de siempre.
 	.set noreorder
 	.set noat
 	.text
@@ -64,8 +65,24 @@ pintar:
 	nop
 	move	$s1, $zero             # aún no se ha pulsado A
 	move	$s2, $zero             # aún no se ha dibujado con el RDP
+	lui	$t9, 0xA020
+	sw	$zero, 0x1000($t9)     # sin color puesto por un truco
+	move	$s3, $zero
 
 bucle:
+	lui	$t9, 0xA020
+	lw	$t9, 0x1000($t9)
+	beq	$t9, $s3, 1f
+	nop
+	move	$s3, $t9
+	move	$s4, $s0
+	beq	$t9, $zero, 2f
+	nop
+	move	$s0, $t9
+2:	bal	llenar
+	nop
+	move	$s0, $s4
+1:
 	# Mando 1: FF (nada), enviar 1, recibir 4, orden 1 (botones)
 	lui	$a0, 0xA020
 	li	$t1, 0xFF010401

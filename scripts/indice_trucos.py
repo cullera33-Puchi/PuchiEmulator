@@ -22,6 +22,10 @@ CARPETAS = {
     'gg': 'Sega - Game Gear',
     # PlayStation (v0.51.0)
     'psx': 'Sony - PlayStation',
+    # Con el motor de trucos de la app (v0.84.0)
+    'n64': 'Nintendo - Nintendo 64',
+    'saturn': 'Sega - Saturn',
+    'mcd': 'Sega - Mega-CD - Sega CD',
 }
 SALIDA = pathlib.Path(__file__).resolve().parent.parent / 'public' / 'trucos'
 
@@ -29,7 +33,12 @@ SALIDA = pathlib.Path(__file__).resolve().parent.parent / 'public' / 'trucos'
 def main() -> None:
     import sys
     SALIDA.mkdir(parents=True, exist_ok=True)
-    elegidos = sys.argv[1:] or list(CARPETAS)
+    elegidos = sys.argv[1:] or [*CARPETAS, 'neogeo']
+    if 'neogeo' in elegidos:
+        neogeo()
+        elegidos.remove('neogeo')
+    if not elegidos:
+        return
     with tempfile.TemporaryDirectory() as tmp:
         subprocess.run(
             ['git', 'clone', '-q', '--depth', '1', '--filter=blob:none', '--no-checkout',
@@ -44,8 +53,8 @@ def main() -> None:
             ).stdout
             nombres = sorted({pathlib.PurePosixPath(l).name[:-4] for l in salida.splitlines() if l.endswith('.cht')})
             indice = {'carpeta': carpeta, 'nombres': nombres}
-            if sistema == 'psx':
-                indice['series'] = series_psx(tmp, nombres)
+            if sistema in ('psx', 'saturn'):
+                indice['series'] = series_redump(tmp, carpeta, nombres, 9 if sistema == 'psx' else 0)
             (SALIDA / f'{sistema}.json').write_text(json.dumps(indice, ensure_ascii=False, separators=(',', ':')))
             print(sistema, len(nombres), len(indice.get('series', {})))
 
@@ -65,14 +74,32 @@ def titulo(nombre: str) -> str:
     return REGION.sub('', base(nombre)).strip().lower()
 
 
-def series_psx(tmp: str, nombres: list) -> dict:
+def neogeo() -> None:
+    """
+    Los romsets de Neo Geo (src/lib/neogeoJuegos.json) que tienen fichero de trucos en el archivo público de
+    FinalBurn Neo (finalburnneo/FBNeo-cheats), solo los nombres (v0.84.0)
+    """
+    romsets = json.loads((SALIDA.parent.parent / 'src' / 'lib' / 'neogeoJuegos.json').read_text())
+    with tempfile.TemporaryDirectory() as tmp:
+        subprocess.run(['git', 'clone', '-q', '--depth', '1', '--filter=blob:none', '--no-checkout',
+                        'https://github.com/finalburnneo/FBNeo-cheats.git', tmp], check=True)
+        salida = subprocess.run(['git', '-C', tmp, 'ls-tree', '--name-only', 'HEAD', 'cheats/'], check=True, capture_output=True, text=True).stdout
+    hay = {pathlib.PurePosixPath(l).stem for l in salida.splitlines() if l.endswith('.ini')}
+    nombres = sorted(r for r in romsets if r in hay)
+    (SALIDA / 'neogeo.json').write_text(json.dumps({'carpeta': 'FBNeo-cheats', 'nombres': nombres}, ensure_ascii=False, separators=(',', ':')))
+    print('neogeo', len(nombres))
+
+
+def series_redump(tmp: str, carpeta: str, nombres: list, largo: int) -> dict:
     """
     Código del disco (el que dice el núcleo al cargarlo, «SLES02965») con el nombre del juego sin el
     disco, de la base de datos de Redump que trae libretro-database (v0.51.0). Solo los juegos que
     tienen trucos en alguna región: así la app sabe la versión exacta y elige sus trucos.
+    `largo`: en PlayStation, nueve; en Saturn (v0.84.0), el código entero.
     """
-    subprocess.run(['git', '-C', tmp, 'checkout', '-q', 'HEAD', '--', 'metadat/redump/Sony - PlayStation.dat'], check=True)
-    dat = (pathlib.Path(tmp) / 'metadat/redump/Sony - PlayStation.dat').read_text(encoding='utf-8', errors='replace')
+    fichero = f'metadat/redump/{carpeta}.dat'
+    subprocess.run(['git', '-C', tmp, 'checkout', '-q', 'HEAD', '--', fichero], check=True)
+    dat = (pathlib.Path(tmp) / fichero).read_text(encoding='utf-8', errors='replace')
     con_trucos = {titulo(n) for n in nombres}
     series = {}
     for bloque in dat.split('\ngame (')[1:]:
@@ -84,8 +111,9 @@ def series_psx(tmp: str, nombres: list) -> dict:
             continue
         for s in re.findall(r'\bserial "([^"]+)"', bloque):
             # Como lo escribe el núcleo: letras y números, nueve como mucho («SLES-02965-0» queda «SLES02965»)
-            clave = re.sub(r'[^A-Z0-9]', '', s.upper())[:9]
-            if len(clave) >= 8:
+            clave = re.sub(r'[^A-Z0-9]', '', s.upper())
+            clave = clave[:largo] if largo else clave
+            if len(clave) >= (8 if largo else 5):
                 series.setdefault(clave, base(nombre))
     return series
 

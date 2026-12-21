@@ -1,6 +1,9 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import type { Truco } from './almacen'
-import { baseTrucos, elegirTrucos, envios, esDeRol, juntarTrucos, leerCht, limpiarCodigo, normalizarSerie, trucosPorSerie, urlTrucos, type FicheroTrucos } from './trucos'
+import { baseTrucos, elegirTrucos, envios, esDeRol, juntarTrucos, leerCht, limpiarCodigo, normalizarSerie, paisesDe, paisSaturn, porVersion, revisionDe, trucosPorSerie, urlTrucos, versionN64, type FicheroTrucos } from './trucos'
+import { buscarEn, palabras } from './caratulas'
+import { serieN64 } from './sistemas'
 
 const truco = (codigo: string, activo = true, nombre = 'T'): Truco => ({ nombre, codigo, activo })
 
@@ -119,5 +122,73 @@ describe('trucos de PlayStation por el código del disco (v0.51.0)', () => {
   it('reconoce los trucos de juegos de rol, en inglés y en español', () => {
     for (const n of ['Max Gil', 'Infinite HP', 'Max EXP', 'Level 99', 'All Items', 'No Random Battles', 'Dinero al máximo', 'Have All Items']) expect(esDeRol(n), n).toBe(true)
     for (const n of ['Walk Through Walls', 'Moon Jump', 'Unlock All Characters']) expect(esDeRol(n), n).toBe(false)
+  })
+})
+
+describe('trucos de la versión del juego en Nintendo 64, Saturn, Mega CD y Neo Geo (v0.84.0)', () => {
+  const n64 = JSON.parse(readFileSync('public/trucos/n64.json', 'utf8')) as { carpeta: string; nombres: string[] }
+  const buscar = (q: string): FicheroTrucos[] => buscarEn(n64.nombres, n64.nombres.map(palabras), q, 20).map((c) => ({ ...c, carpeta: n64.carpeta }))
+  const elegir = (q: string, serie?: string) => {
+    const v = versionN64(serie)
+    const r = porVersion(buscar(q), v.pais, v.revision)
+    return { exactos: r.exactos.map((f) => f.nombre), parecidos: r.parecidos.map((f) => f.nombre) }
+  }
+
+  it('el código del cartucho de Nintendo 64, en los tres órdenes de bytes de los volcados', () => {
+    const z = new Uint8Array(0x1000)
+    z.set([0x80, 0x37, 0x12, 0x40])
+    z.set([...'NSMP'].map((c) => c.charCodeAt(0)), 0x3b)
+    z[0x3f] = 2
+    expect(serieN64(z)).toBe('NSMP2')
+    expect(serieN64(z.map((_, i) => z[i ^ 1]))).toBe('NSMP2')
+    expect(serieN64(z.map((_, i) => z[i ^ 3]))).toBe('NSMP2')
+    expect(serieN64(new Uint8Array(0x1000))).toBeUndefined()
+    // Los programas caseros no llevan código
+    z[0x3b] = 0
+    expect(serieN64(z)).toBeUndefined()
+    expect(versionN64('NSMP2')).toEqual({ pais: 'E', revision: 2 })
+    expect(versionN64('NSME0')).toEqual({ pais: 'U', revision: 0 })
+    expect(versionN64(undefined)).toEqual({ revision: 0 })
+  })
+
+  it('con el índice de verdad, solo los de la misma versión, y las reediciones de GameCube nunca', () => {
+    expect(elegir('Super Mario 64 (Europe) (En,Fr,De)', 'NSMP0').exactos).toEqual(['Super Mario 64 (Europe) (En,Fr,De)'])
+    expect(elegir('Super Mario 64', 'NSMJ3').exactos).toEqual(['Super Mario 64 (Japan) (Rev 3) (Shindou Edition)'])
+    expect(elegir('Mario Kart 64', 'NKTP1').exactos).toEqual(expect.arrayContaining(['Mario Kart 64 (E) (V1.1)', 'Mario Kart 64 (Europe) (Rev 1)']))
+    expect(elegir('Mario Kart 64', 'NKTP1').exactos).toHaveLength(2)
+    const zelda = elegir('Legend of Zelda, The - Ocarina of Time', 'CZLE2')
+    // La misma versión, con los dos nombres que usa el archivo
+    expect(zelda.exactos).toEqual(['Legend of Zelda, The - Ocarina of Time (USA) (Rev 2)', 'Legend of Zelda The - Ocarina of Time (U) (V1.2)'])
+    expect(zelda.parecidos.slice(0, 2)).toEqual(expect.arrayContaining(['Legend of Zelda, The - Ocarina of Time (USA)', 'Legend of Zelda, The - Ocarina of Time (USA) (Rev 1)']))
+  })
+
+  it('sin la versión del cartucho, ninguno seguro: se enseñan los del mismo título, la europea antes en un cartucho español', () => {
+    expect(elegir('GoldenEye 007', undefined).exactos).toEqual([])
+    expect(elegir('GoldenEye 007', undefined).parecidos.length).toBeGreaterThan(2)
+    const espanol = elegir('GoldenEye 007', 'NGES0')
+    expect(espanol.exactos).toEqual([])
+    expect(espanol.parecidos[0]).toBe('GoldenEye 007 (Europe)')
+  })
+
+  it('países y revisión en el nombre del fichero', () => {
+    expect([...paisesDe('Juego (USA, Europe) (En,Fr,De)')]).toEqual(['U', 'E'])
+    expect([...paisesDe('Juego (G) (V1.1)')]).toEqual(['D'])
+    expect([...paisesDe('Juego')]).toEqual([])
+    expect(['Juego (Rev 2)', 'Juego (Rev A)', 'Juego (v1.1)', 'Juego (J) (1.1)', 'Juego (V1.0)', 'Juego'].map(revisionDe)).toEqual([2, 1, 1, 1, 0, 0])
+    expect(['T-8131H-50:E', 'MK-81003:U', 'T-1201G:J', 'T-1201G', undefined].map(paisSaturn)).toEqual(['E', 'U', 'J', undefined, undefined])
+  })
+
+  it('Neo Geo: el fichero de FinalBurn Neo por su romset', () => {
+    expect(urlTrucos({ carpeta: 'FBNeo-cheats', nombre: 'mslug' })).toBe('https://raw.githubusercontent.com/finalburnneo/FBNeo-cheats/master/cheats/mslug.ini')
+  })
+
+  it('al núcleo van las órdenes de la app; lo que no se entiende se queda fuera y no se corta por largo', () => {
+    expect(envios([truco('8033B21E 0008')], 'n64')).toEqual({ codigos: ['#w1:33B21E:8'], fuera: [] })
+    const malo = truco('hola')
+    expect(envios([malo], 'saturn')).toEqual({ codigos: [], fuera: [malo] })
+    const largo = Array.from({ length: 200 }, (_, i) => `801000${i.toString(16).padStart(2, '0')} 0001`).join('+')
+    expect(envios([truco(largo)], 'n64').codigos).toHaveLength(1)
+    // Mega Drive: la memoria, por el motor de la app; la ROM, por el del núcleo
+    expect(envios([truco('AJDA-AA4E+FFFE20:00C8')], 'md')).toEqual({ codigos: ['#w2:FFFE20:C8', 'AJDA-AA4E'], fuera: [] })
   })
 })

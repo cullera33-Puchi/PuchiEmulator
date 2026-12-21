@@ -179,7 +179,8 @@ compilar_genesis() {
 	rm -f "$TRABAJO/genesis_extra.a"
 	emar rcs "$TRABAJO/genesis_extra.a" "$obj"/*.o
 	# Con WORKERFS: los discos del Mega CD se leen por su ruta, como los de PlayStation (v0.75.0)
-	ENLACE_EXTRA="-lworkerfs.js" \
+	# PF_TRUCOS (v0.84.0): el motor de trucos de la app (nucleos/trucos.h), aquí para el Mega CD
+	PUENTE_EXTRA="-DPF_TRUCOS" ENLACE_EXTRA="-lworkerfs.js" \
 		enlazar genesis emcc "$TRABAJO/genesis_libretro.a" "$TRABAJO/genesis_extra.a"
 }
 
@@ -219,7 +220,7 @@ compilar_n64() {
 	# --profiling-funcs: los nombres de las funciones, para saber dónde falla si falla (unos 250 KB)
 	# La lista lleva corchetes y asteriscos: sin expansión de nombres de fichero mientras se enlaza
 	set -f
-	PUENTE_EXTRA="-DPF_GL" \
+	PUENTE_EXTRA="-DPF_GL -DPF_TRUCOS" \
 		ENLACE_EXTRA="-sINITIAL_MEMORY=134217728 -sASYNCIFY -sASYNCIFY_ONLY=$solo --profiling-funcs -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sFULL_ES3 -sGL_ENABLE_GET_PROC_ADDRESS" \
 		enlazar n64 em++ "@$TRABAJO/n64.piezas" "$TRABAJO/libco_emscripten.o"
 	set +f
@@ -286,7 +287,7 @@ compilar_fbneo() {
 	done
 	rm -f "$TRABAJO/fbneo_extra.a"
 	emar rcs "$TRABAJO/fbneo_extra.a" "$obj"/*.o
-	enlazar fbneo em++ "$TRABAJO/fbneo_libretro.a" "$TRABAJO/fbneo_extra.a"
+	PUENTE_EXTRA="-DPF_TRUCOS" enlazar fbneo em++ "$TRABAJO/fbneo_libretro.a" "$TRABAJO/fbneo_extra.a"
 }
 
 compilar_yabause() {
@@ -314,7 +315,7 @@ compilar_yabause() {
 	done
 	rm -f "$TRABAJO/yabause_extra.a"
 	emar rcs "$TRABAJO/yabause_extra.a" "$obj"/*.o
-	ENLACE_EXTRA="-lworkerfs.js" \
+	PUENTE_EXTRA="-DPF_TRUCOS" ENLACE_EXTRA="-lworkerfs.js" \
 		enlazar yabause emcc "$TRABAJO/yabause_libretro.a" "$TRABAJO/yabause_extra.a"
 }
 

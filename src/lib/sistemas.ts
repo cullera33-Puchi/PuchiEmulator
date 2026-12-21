@@ -199,6 +199,17 @@ function byteN64(b: Uint8Array, orden: OrdenN64, i: number): number {
 }
 
 /**
+ * Código de un cartucho de Nintendo 64 y su revisión, «NSMP0» (v0.84.0): la cuarta letra dice el país. Con
+ * eso se eligen los trucos, que cambian de dirección con cada versión
+ */
+export function serieN64(b: Uint8Array): string | undefined {
+  const orden = ordenN64(b)
+  if (!orden) return undefined
+  const letras = String.fromCharCode(...[0x3b, 0x3c, 0x3d, 0x3e].map((i) => byteN64(b, orden, i)))
+  return /^[A-Z0-9]{4}$/.test(letras) ? `${letras}${byteN64(b, orden, 0x3f)}` : undefined
+}
+
+/**
  * Mega Drive: «SEGA» al principio de la cabecera (0x100), a veces con un espacio delante, o 512 bytes
  * más allá (0x300) si el volcado lleva la cabecera de las copiadoras antiguas (v0.30.0).
  */

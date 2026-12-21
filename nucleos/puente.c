@@ -108,6 +108,10 @@ static bool imagenGL = false;
  */
 static int resultado = 0;
 
+#ifdef PF_TRUCOS
+#include "trucos.h"
+#endif
+
 /* ---- Registro ---- */
 
 /*
@@ -520,6 +524,9 @@ void pf_descargar(void) {
 EMSCRIPTEN_KEEPALIVE
 void pf_reiniciar(void) {
 	retro_reset();
+#ifdef PF_TRUCOS
+	trOlvidar(true);
+#endif
 }
 
 /* Discos (v0.38.0): cuántos hay, cuál está puesto y cambiar a otro (se expulsa, se elige y se mete) */
@@ -556,14 +563,24 @@ bool pf_cambiar_disco(unsigned indice) {
  * Trucos (v0.48.0). La app vacía la lista y manda solo los activos, uno por llamada (mGBA no mira
  * `enabled`). Cada núcleo admite un largo distinto (Snes9x y Genesis Plus GX copian el código en 256
  * bytes): la app parte los códigos largos donde se puede; aquí solo se corta lo desmedido.
+ * Nintendo 64, Saturn, Mega CD y Neo Geo (v0.84.0): con el motor propio (trucos.h) y los códigos ya
+ * traducidos por la app, que empiezan por «#».
  */
 EMSCRIPTEN_KEEPALIVE
 void pf_trucos_vaciar(void) {
+#ifdef PF_TRUCOS
+	trVaciar();
+#endif
 	retro_cheat_reset();
 }
 
 EMSCRIPTEN_KEEPALIVE
 bool pf_truco(unsigned indice, const char *codigo) {
+#ifdef PF_TRUCOS
+	if (codigo && codigo[0] == '#') {
+		return trPoner(codigo + 1);
+	}
+#endif
 	if (!codigo || !codigo[0] || strlen(codigo) > 4000) {
 		return false;
 	}
@@ -596,6 +613,9 @@ int pf_fotograma(void) {
 	muestras = 0;
 	videoNuevo = false;
 	retro_run();
+#ifdef PF_TRUCOS
+	trAplicar();
+#endif
 	resultado = videoNuevo ? 1 : 0;
 	return resultado;
 }
@@ -626,6 +646,26 @@ EMSCRIPTEN_KEEPALIVE void *pf_memoria(unsigned id) { return retro_get_memory_dat
 EMSCRIPTEN_KEEPALIVE size_t pf_memoria_tam(unsigned id) { return retro_get_memory_size(id); }
 
 /* Estados guardados. */
+#ifdef PF_TRUCOS
+/* Con trucos puestos, detrás del estado va lo que había antes de ellos (v0.84.0, trucos.h) */
+EMSCRIPTEN_KEEPALIVE size_t pf_estado_tam(void) {
+	size_t tam = retro_serialize_size();
+	return tam ? tam + trTam() : 0;
+}
+EMSCRIPTEN_KEEPALIVE bool pf_guardar_estado(void *destino, size_t tam) {
+	size_t extra = trTam();
+	if (tam < retro_serialize_size() + extra) extra = 0;
+	resultado = retro_serialize(destino, tam - extra) ? 1 : 0;
+	if (resultado && extra) trGuardar((uint8_t *) destino + tam - extra);
+	return resultado != 0;
+}
+EMSCRIPTEN_KEEPALIVE bool pf_cargar_estado(const void *origen, size_t tam) {
+	size_t extra = trBuscar(origen, tam);
+	resultado = retro_unserialize(origen, tam - extra) ? 1 : 0;
+	if (resultado) trCargado((const uint8_t *) origen + tam - extra, extra);
+	return resultado != 0;
+}
+#else
 EMSCRIPTEN_KEEPALIVE size_t pf_estado_tam(void) { return retro_serialize_size(); }
 EMSCRIPTEN_KEEPALIVE bool pf_guardar_estado(void *destino, size_t tam) {
 	resultado = retro_serialize(destino, tam) ? 1 : 0;
@@ -635,6 +675,7 @@ EMSCRIPTEN_KEEPALIVE bool pf_cargar_estado(const void *origen, size_t tam) {
 	resultado = retro_unserialize(origen, tam) ? 1 : 0;
 	return resultado != 0;
 }
+#endif
 EMSCRIPTEN_KEEPALIVE int pf_resultado(void) { return resultado; }
 
 /* Palanca analógica: lado 0 (izquierda) o 1 (derecha), x e y de -0x8000 a 0x7FFF (v0.32.0). */

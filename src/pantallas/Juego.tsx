@@ -28,7 +28,7 @@ import { ErrorDiscoGc, extraerCodigo, soloUnHiloGc } from '../lib/discoGc'
 import { duracion } from '../lib/estadisticas'
 import { enviarTexto, registrar, textoRegistro } from '../lib/registro'
 import { olvidarRastroGc, sinModulosGc } from '../lib/cierreGc'
-import { admiteSeis, SISTEMAS, type Sistema } from '../lib/sistemas'
+import { admiteSeis, serieN64, SISTEMAS, type Sistema } from '../lib/sistemas'
 import { NO_ABRE, nucleoPreparado } from '../emulador/nucleo'
 import { preparadoEnHilo } from '../emulador/conexion'
 import { paletaPara, temaPara } from '../lib/temas'
@@ -305,6 +305,9 @@ export function Juego({ id, reanudar, alSalir }: Props) {
         const preparado = !!juego && (preparadoEnHilo(SISTEMAS[juego.sistema].nucleo) || nucleoPreparado(SISTEMAS[juego.sistema].nucleo))
         // Los discos (PlayStation) no tienen ROM guardada: los abre el motor desde los ficheros de la app
         if (!juego || (!rom && !juego.disco)) throw new Error('El juego ya no está en la biblioteca.')
+        // Nintendo 64 (v0.84.0): el código del cartucho y su revisión, para sus trucos. Antes de abrir: la
+        // ROM se va con el hilo del motor
+        const serieCartucho = juego.sistema === 'n64' && rom ? serieN64(new Uint8Array(rom as ArrayBuffer | Uint8Array)) : undefined
         if (cancelado) return
         setNombre(juego.nombre)
         setSistema(juego.sistema)
@@ -497,7 +500,16 @@ export function Juego({ id, reanudar, alSalir }: Props) {
             // Leída y escrita de una vez (v0.51.9): con la ficha del arranque se podían pisar cambios de en medio
             await modificarJuego(juego.id, (j) => ({ ...alAbrir(j), ...(serie ? { serie } : {}) }))
           })
-        else void modificarJuego(juego.id, alAbrir)
+        else if (juego.sistema === 'saturn')
+          // Saturn (v0.84.0): el código del disco y su región, también para sus trucos
+          void creada.idDisco().then(async (serie) => {
+            if (cancelado) return
+            if (serie) setSerie(serie)
+            registrar('info', 'Código del disco', { serie: serie || 'ninguno' })
+            await modificarJuego(juego.id, (j) => ({ ...alAbrir(j), ...(serie ? { serie } : {}) }))
+          })
+        else void modificarJuego(juego.id, (j) => ({ ...alAbrir(j), ...(serieCartucho ? { serie: serieCartucho } : {}) }))
+        if (serieCartucho) setSerie(serieCartucho)
         void hayEstado(juego.id, 'rapida').then((hay) => !cancelado && setHayRapido(hay))
         // Los trucos que estaban puestos la vez anterior (v0.48.0)
         if (tieneTrucos(juego.sistema)) {
@@ -1307,7 +1319,14 @@ export function Juego({ id, reanudar, alSalir }: Props) {
       <Hoja oscura abierta={menu && verTrucos} alCerrar={() => setVerTrucos(false)} titulo="Trucos">
         {menu && verTrucos && (
           <Trucos
-            juego={{ id, nombre: sesion.current?.juego.nombre ?? '', sistema, serie: serie ?? sesion.current?.juego.serie }}
+            juego={{
+              id,
+              nombre: sesion.current?.juego.nombre ?? '',
+              sistema,
+              serie: serie ?? sesion.current?.juego.serie,
+              region: sesion.current?.juego.region,
+              romset: sistema === 'neogeo' ? sesion.current?.juego.nombreFichero.replace(/\.zip$/i, '') : undefined,
+            }}
             alPoner={async (t) => {
               const r = (await sesion.current?.ponerTrucos(t)) ?? { puestos: 0, fuera: [] }
               setTrucosPuestos(t.filter((x) => x.activo && !r.fuera.includes(x)).length)
