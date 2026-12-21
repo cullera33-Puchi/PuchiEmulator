@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.81.17",
+    "fecha": "21/12/2026",
+    "cambios": [
+      "GameCube: los sombreadores nuevos (al entrar en un circuito por primera vez) se preparan sin parar la imagen ni el sonido; mientras, eso no se ve durante unas imágenes. Se puede quitar por juego en Pantalla.",
+      "GameCube: al volver a abrir un juego, el código traducido está listo antes: las funciones de la vez anterior se traducen todas juntas.",
+      "GameCube: el registro dice cuántos sombreadores se han preparado sin parar el juego y cuánto ha costado."
+    ]
+  },
+  {
     "version": "0.81.16",
     "fecha": "21/12/2026",
     "cambios": [

@@ -453,6 +453,42 @@ describe('reanudación por función (GameCube, v0.81.13)', () => {
     expect(cola).toBe(0)
   })
 
+  it('al volver a abrir el juego: solo el análisis da lo mismo y las de la vez anterior van juntas en un módulo (v0.81.17)', async () => {
+    const { GC, memoria, dv, env, r } = await entornoDePrueba()
+    const dol = dolCon(PALABRAS)
+    const u8 = new Uint8Array(memoria.buffer)
+    GC.entorno.cargarDol(dol, u8.subarray(0x100000, 0x100000 + 0x2000000))
+    const entero = GC.traductor.traducir(GC.entorno.imagen(dol), { dolphin: true })
+    const solo = GC.traductor.traducir(GC.entorno.imagen(dol), { dolphin: true, soloAnalisis: true })
+    // Sin generar el código, las mismas casillas
+    expect(solo.bytes).toBeNull()
+    expect(solo.mapa).toEqual(entero.mapa)
+    expect(solo.nTabla).toBe(entero.nTabla)
+    const una = GC.traductor.reanudacion(entero, 0x80003118)
+    // Dos puntos de f y uno de la entrada: dos funciones en un solo módulo
+    const lote = GC.traductor.reanudaciones(solo, [0x80003118, 0x8000311c, 0x80003104])
+    expect(lote).not.toBeNull()
+    expect(lote.funciones).toBe(2)
+    for (const e of una.entradas) expect(lote.entradas).toContain(e)
+    expect(lote.entradas).toContain(0x80003104)
+    // Lo ya hecho no se vuelve a pedir
+    expect(GC.traductor.reanudacion(solo, 0x80003118)).toBeNull()
+    const x = new WebAssembly.Instance(new WebAssembly.Module(entero.bytes), { env } as WebAssembly.Imports).exports as Record<string, any>
+    GC.traductor.ponerEnMapa(memoria, entero.mapa)
+    const ins = new WebAssembly.Instance(new WebAssembly.Module(lote.bytes), {
+      env: { ...env, tabla: x.tabla, cvt: x.cvt, psqL: x.psqL, psqSt: x.psqSt, recip: x.recip, rsqrte: x.rsqrte },
+    } as WebAssembly.Imports).exports as Record<string, any>
+    // Igual que con la de una en una: seguir en la vuelta de g
+    const M = GC.gen.M
+    dv.setInt32(0x80000 + M.GPR + 4 * 3, 5, true)
+    dv.setUint32(0x80000 + M.GPR + 4 * 1, 0x80010000, true)
+    dv.setUint32(0x100000 + 0x10014, 0x80003104)
+    dv.setInt32(0x80000 + M.DC, 20000, true)
+    expect(ins['e' + lote.entradas.indexOf(0x80003118)]() >>> 0).toBe(0x80003104)
+    expect(r(3)).toBe(6)
+    expect(r(1) >>> 0).toBe(0x80010010)
+  })
+
   it('el mapa no pisa lo que ya tiene (la entrada de otra función)', () => {
     const HEAPU32 = new Uint32Array(0x4000)
     const m = { HEAPU32, _gc_tr_pagina: () => 0x1000 }

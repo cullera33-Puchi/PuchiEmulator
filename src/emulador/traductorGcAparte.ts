@@ -43,6 +43,11 @@ export interface MedidasAparte {
   maxContinuacion: number
   reanudaciones: number
   entradasReanudacion: number
+  /** Lotes de reanudaciones de la vez anterior (v0.81.17): cuántos, sus funciones y entradas, y lo que tardan */
+  lotes: number
+  loteFunciones: number
+  loteEntradas: number
+  msLotes: number
   /** Continuaciones pedidas al hilo, puestas y las que no tienen (acumulado) */
   pedidas: number
   puestas: number
@@ -114,7 +119,7 @@ async function compilado(c: { compilado?: WebAssembly.Module; bytes?: Uint8Array
 export class TraductorAparte {
   readonly medidas: MedidasAparte = {
     traducidos: 0, quitados: 0, msTraducir: 0, kbModulo: 0, funciones: 0, fallidos: 0, msContinuaciones: 0, maxContinuacion: 0,
-    reanudaciones: 0, entradasReanudacion: 0, pedidas: 0, puestas: 0, sinContinuacion: 0, maxEsperaCont: 0, cubiertas: 0, msPonerCont: 0, maxPonerCont: 0, cacheDol: false, cacheModulos: 0, cacheMal: 0,
+    reanudaciones: 0, entradasReanudacion: 0, lotes: 0, loteFunciones: 0, loteEntradas: 0, msLotes: 0, pedidas: 0, puestas: 0, sinContinuacion: 0, maxEsperaCont: 0, cubiertas: 0, msPonerCont: 0, maxPonerCont: 0, cacheDol: false, cacheModulos: 0, cacheMal: 0,
   }
   /** Lo del ejecutable, en cuanto está puesto (para «Rendimiento») */
   info: InfoTraductor | null = null
@@ -403,6 +408,31 @@ export class TraductorAparte {
         }
         return
       }
+      case 'lote': {
+        // Las reanudaciones de la vez anterior (v0.81.17): una entrada por bloque de cada función, sin pisar las
+        // casillas que ya hay (las funciones principales y lo que ya llegó)
+        const t0 = performance.now()
+        try {
+          const modulo = await compilado(msg)
+          const tabla = this.tabla
+          const env = this.envModulo
+          if (this.cerrado || !tabla || !env) return
+          if (msg.de !== 'dol' && !this.vigentes().some((x) => x.clave === msg.de)) return
+          const inst = new WebAssembly.Instance(modulo, { env })
+          const base = tabla.grow(msg.entradas.length)
+          msg.entradas.forEach((_, i) => tabla.set(base + i, inst.exports['e' + i] as unknown as (...a: unknown[]) => unknown))
+          ponerEnMapa(this.m, msg.entradas.map((dir, i) => [dir, base + i] as [number, number]), true)
+          const ms = msg.ms + performance.now() - t0
+          this.medidas.lotes++
+          this.medidas.loteFunciones += msg.funciones
+          this.medidas.loteEntradas += msg.entradas.length
+          this.medidas.msLotes += ms
+          this.opciones.alAviso?.('reanudaciones de la vez anterior', { trLote: msg.de === 'dol' ? 'dol' : (this.modulos.find((x) => x.clave === msg.de)?.id ?? -1), trLoteFunciones: msg.funciones, trLoteEntradas: msg.entradas.length, trLotePuntos: msg.puntos, trLoteKb: msg.kb, trLoteMs: Math.round(ms) })
+        } catch (e) {
+          this.opciones.alAviso?.('reanudaciones sin poner', { trError: e instanceof Error ? e.message : String(e) })
+        }
+        return
+      }
       case 'noEnCache':
         // Visto por primera vez y sin traducir antes: se pedirá en la revisión siguiente si no cambia
         if (this.enCurso?.clave === msg.clave) this.enCurso = null
@@ -544,6 +574,16 @@ export class TraductorAparte {
       e.msContinuaciones = 0
       e.maxContinuacion = 0
       e.maxEsperaCont = 0
+    }
+    if (e.lotes) {
+      r.trLotes = e.lotes
+      r.trLoteFunciones = e.loteFunciones
+      r.trLoteEntradas = e.loteEntradas
+      r.trMsLotes = Math.round(e.msLotes)
+      e.lotes = 0
+      e.loteFunciones = 0
+      e.loteEntradas = 0
+      e.msLotes = 0
     }
     if (e.reanudaciones) {
       r.trReanudaciones = e.reanudaciones

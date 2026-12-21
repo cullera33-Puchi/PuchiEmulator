@@ -320,6 +320,10 @@ EMSCRIPTEN_KEEPALIVE int gc_iniciar(int ancho, int alto)
   Config::SetCurrent(Config::GFX_SHOW_FPS, false);
   Config::SetCurrent(Config::GFX_ENABLE_GPU_TEXTURE_DECODING, false);
   Config::SetCurrent(Config::GFX_SHADER_COMPILATION_MODE, ShaderCompilationMode::Synchronous);
+  // Sin hilos de compilación (en WebAssembly no hay contextos compartidos); con gc_ajuste 8 (v0.81.17),
+  // en mitad de la partida se compila sin esperar a la tarjeta gráfica
+  Config::SetCurrent(Config::GFX_SHADER_COMPILER_THREADS, 0);
+  Config::SetCurrent(Config::GFX_SHADER_PRECOMPILER_THREADS, 0);
   Config::SetCurrent(Config::GFX_WAIT_FOR_SHADERS_BEFORE_STARTING, false);
   // Lista de combinaciones de sombreadores por juego (v0.81.15): Dolphin la escribe en
   // /usuario/Cache/<código>.uidcache, la app la guarda y la devuelve antes de arrancar, y Dolphin las
@@ -351,7 +355,9 @@ EMSCRIPTEN_KEEPALIVE int gc_iniciar(int ancho, int alto)
 // Ajustes antes de arrancar. 1: resolución interna (1 a 3). 2: medir. 3: registro a la consola. 4: dibujo por
 // software (para el reproductor de capturas). 6: dos hilos (solo en dolphin2h, v0.81.14): el dibujo de Dolphin
 // en su propio hilo, a la vez que el procesador; devuelve si se ha puesto (gc_dos_hilos). 7: sonido directo
-// (v0.81.16), sin la cola de granos del mezclador de Dolphin.
+// (v0.81.16), sin la cola de granos del mezclador de Dolphin. 8: sombreadores sin parar el juego (v0.81.17):
+// en mitad de la partida, Dolphin pide compilar y no espera; los dibujos que los necesitan se saltan hasta
+// que la tarjeta gráfica acaba.
 EMSCRIPTEN_KEEPALIVE void gc_ajuste(int clave, int valor)
 {
   switch (clave)
@@ -387,6 +393,12 @@ EMSCRIPTEN_KEEPALIVE void gc_ajuste(int clave, int valor)
     break;
   case 7:  // sonido directo (1, por defecto) o con la cola de granos del mezclador de Dolphin (0)
     s_sonido_directo = valor != 0;
+    break;
+  case 8:  // sombreadores sin parar el juego (v0.81.17)
+    Puchi::g_somb_sin_esperar = valor != 0;
+    Config::SetCurrent(Config::GFX_SHADER_COMPILATION_MODE,
+                       valor ? ShaderCompilationMode::AsynchronousSkipRendering :
+                               ShaderCompilationMode::Synchronous);
     break;
   case 10:  // traza del código traducido: una de cada 2^valor entradas (0: nada)
     Puchi::g_tr_traza = valor > 0 && valor < 63 ? (1ull << valor) : 0;
@@ -774,6 +786,32 @@ EMSCRIPTEN_KEEPALIVE double gc_medida(int cual)
     return static_cast<double>(Puchi::g_mez_nivel_suma);
   case 22:  // granos sacados
     return static_cast<double>(Puchi::g_mez_nivel_n);
+  // Sombreadores sin parar el juego (v0.81.17). 23: 0 apagado, 1 activo sin KHR_parallel_shader_compile (se
+  // espera al acabar la imagen), 2 activo con ella
+  case 23:
+    return Puchi::g_somb_diferir ? (Puchi::g_somb_kpsc ? 2 : 1) : 0;
+  case 24:  // programas enlazados sin esperar
+    return static_cast<double>(Puchi::g_somb_diferidos);
+  case 25:  // comprobados y preparados
+    return static_cast<double>(Puchi::g_somb_listos);
+  case 26:  // dibujos saltados mientras se compilaban
+    return static_cast<double>(Puchi::g_somb_saltados);
+  case 27:  // pendientes ahora
+    return Puchi::g_somb_pendientes;
+  case 28:  // ms en pedirlos (generar el código y las llamadas a WebGL)
+    return Puchi::g_somb_us_compilar / 1000.0;
+  case 29:  // ms en preguntar si ya están
+    return Puchi::g_somb_us_consulta / 1000.0;
+  case 30:  // ms en comprobarlos y prepararlos
+    return Puchi::g_somb_us_terminar / 1000.0;
+  case 31:  // lo más que se ha tardado en una imagen en recogerlos, desde la última lectura
+  {
+    const double m = Puchi::g_somb_us_max;
+    Puchi::g_somb_us_max = 0;
+    return m / 1000.0;
+  }
+  case 32:  // los que no se han podido enlazar
+    return static_cast<double>(Puchi::g_somb_fallidos);
   default:
     return 0;
   }

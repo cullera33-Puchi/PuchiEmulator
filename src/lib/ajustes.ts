@@ -76,6 +76,11 @@ export interface Ajustes {
    * la app aislada (como la PS2). Al volver a abrir el juego
    */
   dosHilosGc: boolean
+  /**
+   * GameCube (v0.81.17): los sombreadores nuevos se compilan sin parar el juego; mientras, lo que los necesita no
+   * se dibuja (unas imágenes). Sin ello, el juego espera a la tarjeta gráfica. Al volver a abrir el juego
+   */
+  sombreadoresGc: boolean
   /** Dibujo de Nintendo 64 (v0.51.1): rápido (sin la emulación del framebuffer) o completo. Al volver a abrir el juego */
   dibujoN64: DibujoN64
   /**
@@ -227,6 +232,7 @@ export const POR_DEFECTO: Ajustes = {
   resolucionGc: '1',
   traductorGc: true,
   dosHilosGc: false,
+  sombreadoresGc: true,
   dibujoN64: 'completo',
   migradoDibujo: true,
   redondeoPs2: true,

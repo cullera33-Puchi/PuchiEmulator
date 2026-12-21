@@ -92,9 +92,17 @@ export function factorGc(v: ResolucionGc | string | undefined): ResolucionGc {
   return (FACTORES_GC as readonly string[]).includes(v ?? '') ? (v as ResolucionGc) : '1'
 }
 
-/** Opciones del adaptador de Dolphin (`NucleoDolphin.cargar`): la resolución y el código traducido */
-export function opcionesGc(c: { resolucionGc?: ResolucionGc | string; traductorGc?: boolean; dosHilosGc?: boolean }): Record<string, string> {
-  return { 'gc-resolucion': factorGc(c.resolucionGc), 'gc-traductor': c.traductorGc === false ? 'no' : 'si', 'gc-hilos': c.dosHilosGc === true ? 'si' : 'no' }
+/**
+ * Opciones del adaptador de Dolphin (`NucleoDolphin.cargar`): la resolución, el código traducido, los dos hilos y
+ * los sombreadores sin parar el juego (v0.81.17)
+ */
+export function opcionesGc(c: { resolucionGc?: ResolucionGc | string; traductorGc?: boolean; dosHilosGc?: boolean; sombreadoresGc?: boolean }): Record<string, string> {
+  return {
+    'gc-resolucion': factorGc(c.resolucionGc),
+    'gc-traductor': c.traductorGc === false ? 'no' : 'si',
+    'gc-hilos': c.dosHilosGc === true ? 'si' : 'no',
+    'gc-sombreadores': c.sombreadoresGc === false ? 'no' : 'si',
+  }
 }
 
 /** La medida de la imagen de GameCube, para Ajustes */

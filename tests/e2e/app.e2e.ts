@@ -4890,11 +4890,11 @@ test('GameCube con Dolphin: abre el disco de prueba, mando de GameCube, estados 
   const punto = (x: number, y: number) =>
     page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement, [x, y]) => [...((t) => { t.width = c.width; t.height = c.height; const g = t.getContext('2d')!; g.drawImage(c, 0, 0); return g })(document.createElement('canvas')).getImageData(Math.floor(c.width * x), Math.floor(c.height * y), 1, 1).data.slice(0, 3)], [x / 640, y / 480])
   const cerca = (a: number[], b: number[]) => a.every((v, i) => Math.abs(v - b[i]) <= 30)
-  await expect.poll(async () => cerca(await punto(80, 80), [220, 41, 40]), { timeout: 60_000 }).toBe(true)
-  expect(cerca(await punto(180, 80), [40, 200, 41])).toBe(true)
-  expect(cerca(await punto(480, 80), [0, 254, 255])).toBe(true)
-  // Profundidad (v0.81.10): verde cercano y rojo lejano encima; con la profundidad al revés salía rojo
-  expect(cerca(await punto(620, 80), [40, 200, 40])).toBe(true)
+  // Profundidad (v0.81.10, el de la derecha): verde cercano y rojo lejano encima; con la profundidad al revés salía
+  // rojo. Con los sombreadores sin parar el juego (v0.81.17), cada parte sale en la imagen en que su combinación
+  // está lista: se espera a las cuatro
+  const imagen = async () => [cerca(await punto(80, 80), [220, 41, 40]), cerca(await punto(180, 80), [40, 200, 41]), cerca(await punto(480, 80), [0, 254, 255]), cerca(await punto(620, 80), [40, 200, 40])]
+  await expect.poll(imagen, { timeout: 60_000 }).toEqual([true, true, true, true])
   // A pulsada: su indicador se enciende
   expect(cerca(await punto(60, 240), [64, 64, 64])).toBe(true)
   await pulsar(page, 'A', 100)

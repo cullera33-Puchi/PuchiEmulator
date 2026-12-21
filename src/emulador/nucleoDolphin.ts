@@ -163,7 +163,7 @@ const CARPETA_CACHE = '/usuario/Cache'
 const ES_LISTA_SOMBREADORES = /^[\w-]+\.uidcache$/
 
 /** Medida acumulada del núcleo (`gc_medida`) */
-const MEDIDA = { msConsola: 0, msGpu: 1, dibujos: 2, sombreadores: 3, discoKb: 4, presentadas: 5, campos: 6, dspCrc: 7, axListas: 8, aiBloques: 9, aiMax: 10, msGpuHilo: 11, msEsperaGpu: 12, dosHilos: 13, listaSombreadores: 14, msListaSombreadores: 15, kbParametros: 16, kbVertices: 17, glSaltadas: 18 } as const
+const MEDIDA = { msConsola: 0, msGpu: 1, dibujos: 2, sombreadores: 3, discoKb: 4, presentadas: 5, campos: 6, dspCrc: 7, axListas: 8, aiBloques: 9, aiMax: 10, msGpuHilo: 11, msEsperaGpu: 12, dosHilos: 13, listaSombreadores: 14, msListaSombreadores: 15, kbParametros: 16, kbVertices: 17, glSaltadas: 18, sombModo: 23, sombDiferidos: 24, sombListos: 25, sombSaltados: 26, sombPendientes: 27, msSombPedir: 28, msSombConsulta: 29, msSombTerminar: 30, msSombMax: 31, sombFallidos: 32 } as const
 /** `gc_cpu` */
 const CPU = { pc: 0, lr: 1, parches: 5, mmu: 6 } as const
 
@@ -360,6 +360,8 @@ export class NucleoDolphin implements NucleoMotor {
   private listaInformada = false
   /** KB subidos a la tarjeta gráfica y llamadas saltadas, en la medida anterior (v0.81.15) */
   private kbAntes = [0, 0, 0]
+  /** Sombreadores sin parar el juego (v0.81.17): lecturas anteriores de `gc_medida` 24 a 30 y 32 */
+  private sombAntes = [0, 0, 0, 0, 0, 0, 0]
   /** Medidas para el registro: lecturas anteriores de `gc_medida` y parones */
   private antes: number[] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
   private parones = { sombreadores: 0, disco: 0, otros: 0, msMax: 0 }
@@ -469,6 +471,8 @@ export class NucleoDolphin implements NucleoMotor {
     m._gc_ajuste(2, opciones['gc-medir'] === 'si' ? 1 : 0)
     // Con dos hilos (v0.81.14): el hilo de dibujo se crea al arrancar la consola, en el primer campo
     if (hilos === 2) m._gc_ajuste(6, 1)
+    // Sombreadores sin parar el juego (v0.81.17)
+    m._gc_ajuste(8, opciones['gc-sombreadores'] === 'no' ? 0 : 1)
     let traductor: Traductor | null = null
     let errorTr = ''
     if (opciones['gc-traductor'] !== 'no') {
@@ -937,6 +941,25 @@ export class NucleoDolphin implements NucleoMotor {
     // Y las llamadas de estado repetidas que no han ido a WebGL
     r.glSaltadas = Math.round((kb[2] - this.kbAntes[2]) / f)
     this.kbAntes = kb
+    // Sombreadores sin parar el juego (v0.81.17): el modo (1 sin KHR_parallel_shader_compile, 2 con ella) y, en
+    // la tanda, los pedidos, los ya preparados, los dibujos saltados, los pendientes ahora, lo que se ha tardado
+    // en pedirlos, en preguntar si estaban y en prepararlos, y lo más en una imagen
+    const modo = this.m._gc_medida(MEDIDA.sombModo)
+    if (modo) {
+      const s = [MEDIDA.sombDiferidos, MEDIDA.sombListos, MEDIDA.sombSaltados, MEDIDA.msSombPedir, MEDIDA.msSombConsulta, MEDIDA.msSombTerminar, MEDIDA.sombFallidos].map((i) => this.m._gc_medida(i))
+      const ds = s.map((v, i) => v - (this.sombAntes[i] ?? 0))
+      this.sombAntes = s
+      r.sombSinEsperar = modo
+      r.sombPedidos = ds[0]
+      r.sombListos = ds[1]
+      r.sombSaltados = ds[2]
+      r.sombPendientes = this.m._gc_medida(MEDIDA.sombPendientes)
+      r.msSombPedir = redondeo(ds[3])
+      r.msSombConsulta = redondeo(ds[4])
+      r.msSombPreparar = redondeo(ds[5])
+      r.msSombMax = redondeo(this.m._gc_medida(MEDIDA.msSombMax))
+      if (ds[6]) r.sombFallidos = ds[6]
+    }
     if (!this.listaInformada && d[MEDIDA.campos] > 0) {
       // Una vez: la lista de sombreadores de la vez anterior y lo que tardó en prepararla al arrancar
       this.listaInformada = true

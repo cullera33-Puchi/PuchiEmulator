@@ -139,6 +139,16 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
             <div className="separador" />
             <div className="fila flex-col items-stretch gap-1 py-3">
               <div className="flex items-center justify-between">
+                <span>{juego ? 'Sombreadores sin parar el juego' : 'GameCube: sombreadores sin parar el juego'}</span>
+                <Interruptor etiqueta="Sombreadores sin parar el juego" activo={a.sombreadoresGc !== false} alCambiar={(v) => cambiar({ sombreadoresGc: v })} />
+              </div>
+              <span className="text-[13px] text-zinc-500">
+                Lo que el juego dibuja por primera vez (un circuito nuevo) se prepara sin parar la imagen ni el sonido; mientras, eso no se ve durante unas imágenes. Quítalo si prefieres que el juego espere.
+              </span>
+            </div>
+            <div className="separador" />
+            <div className="fila flex-col items-stretch gap-1 py-3">
+              <div className="flex items-center justify-between">
                 <span>{juego ? 'Dos hilos (en pruebas)' : 'GameCube: dos hilos (en pruebas)'}</span>
                 <Interruptor etiqueta="Dos hilos de GameCube" activo={a.dosHilosGc === true} alCambiar={(v) => cambiar({ dosHilosGc: v })} />
               </div>

@@ -8,7 +8,7 @@
  * siguiente el motor lo pone sin traducir y este hilo solo vuelve a analizar, sin prisa.
  */
 import type { ImagenPpc, Traductor } from './traductorGc'
-import { borrarCacheGc, claveCacheGc, guardarCacheGc, leerCacheGc, limpiarCacheGc, resumenCacheGc, type CabeceraCacheGc } from './cacheGc'
+import { borrarCacheGc, claveCacheGc, guardarCacheGc, guardarPuntosGc, leerCacheGc, leerPuntosGc, limpiarCacheGc, resumenCacheGc, type CabeceraCacheGc } from './cacheGc'
 
 /** Un trozo de la memoria de la consola copiado: su dirección y sus bytes */
 export interface TrozoRam {
@@ -82,6 +82,11 @@ export type MensajeDelTraductor =
   | { tipo: 'analizado'; clave: string; igual: boolean; ms: number }
   /** Sin código: esa dirección ya es una entrada de una función traducida entera antes (nada que poner) */
   | ({ tipo: 'continuacion'; pc: number; de: string; entradas: number[] | null; ms: number } & Partial<Codigo>)
+  /**
+   * Las reanudaciones de las funciones donde el juego se paró la vez anterior, en un solo módulo (v0.81.17):
+   * `entradas` son las direcciones de sus exportaciones e0, e1...
+   */
+  | ({ tipo: 'lote'; de: string; entradas: number[]; funciones: number; puntos: number; ms: number } & Codigo)
   | { tipo: 'sinContinuacion'; pc: number; ms: number }
 
 interface Traduccion {
@@ -91,12 +96,15 @@ interface Traduccion {
   mapa: [number, number][]
   nTabla: number
   base: { an: { funcionDe(a: number): unknown; funciones: { get(a: number): { min: number; max: number } | undefined } } }
+  reubicable?: boolean
+  reubicado?: number
 }
 type TraductorCompleto = Traductor & {
   traductor: Traductor['traductor'] & {
     traducir(img: ImagenPpc, opciones: Record<string, unknown>): Traduccion
     continuacion(tr: Traduccion, pc: number): { bytes: Uint8Array } | null
     reanudacion?(tr: Traduccion, pc: number): { bytes: Uint8Array; entradas: number[] } | null
+    reanudaciones?(tr: Traduccion, puntos: number[]): { bytes: Uint8Array; entradas: number[]; funciones: number } | null
     reubicar?(tr: Traduccion, base: number): void
   }
 }
@@ -125,6 +133,95 @@ const modulos = new Map<string, Traduccion>()
 const cubiertas = new Map<string, Set<number>>()
 /** Lo que llega antes de que el traductor esté cargado espera aquí, en orden */
 let cola: MensajeAlTraductor[] | null = []
+
+type PeticionContinuacion = Extract<MensajeAlTraductor, { tipo: 'continuacion' }>
+/**
+ * Lo que salió de la caché y aún se está analizando ('dol' o la clave del módulo). Sus continuaciones esperan
+ * al análisis (v0.81.17): antes se contestaban «sin continuación» y Dolphin las hacía siempre con su intérprete
+ */
+const analizando = new Set<string>()
+const esperando = new Map<string, PeticionContinuacion[]>()
+/** El código de cada traducción ('dol' o la clave del módulo): para saber de quién es una dirección */
+const textosDe = new Map<string, { dir: number; tam: number }[]>()
+/**
+ * Los puntos donde el juego ha pedido reanudar, por traducción: su clave para guardarlos (por el código) y
+ * cuántos hay guardados. Al abrir el juego se preparan todas sus funciones de una vez (`prepararLote`)
+ */
+const puntosDe = new Map<string, { clave: string; puntos: Set<number>; guardados: number }>()
+const MAX_PUNTOS = 50000
+/** Las traducciones que ya tienen su lote (uno cada una) */
+const lotes = new Set<string>()
+let guardarPronto: ReturnType<typeof setTimeout> | null = null
+
+const dentro = (pc: number, textos: { dir: number; tam: number }[] | undefined) => !!textos?.some((t) => pc >= t.dir && pc - t.dir < t.tam)
+
+/** Las secciones de código de un DOL (su cabecera) */
+function textosDelDol(dol: Uint8Array): { dir: number; tam: number }[] {
+  const v = new DataView(dol.buffer, dol.byteOffset, dol.length)
+  const r: { dir: number; tam: number }[] = []
+  for (let i = 0; i < 7; i++) {
+    const dir = v.getUint32(0x48 + i * 4) >>> 0
+    const tam = v.getUint32(0x90 + i * 4) >>> 0
+    if (dir && tam) r.push({ dir, tam })
+  }
+  return r
+}
+
+/** Apunta un punto de reanudar; se guardan juntos unos segundos después */
+function apuntar(de: string, pc: number): void {
+  const p = puntosDe.get(de)
+  if (!p || p.puntos.size >= MAX_PUNTOS || p.puntos.has(pc >>> 0)) return
+  p.puntos.add(pc >>> 0)
+  if (!guardarPronto) guardarPronto = setTimeout(guardarPuntos, 3000)
+}
+
+function guardarPuntos(): void {
+  guardarPronto = null
+  for (const p of puntosDe.values()) {
+    if (p.puntos.size <= p.guardados) continue
+    p.guardados = p.puntos.size
+    void guardarPuntosGc(p.clave, p.puntos)
+  }
+}
+
+/** Empieza a llevar los puntos de una traducción (los guardados se leen al preparar su lote) */
+function llevarPuntos(de: string, clave: string): void {
+  if (!puntosDe.has(de)) puntosDe.set(de, { clave, puntos: new Set(), guardados: 0 })
+}
+
+/**
+ * Prepara de una vez las reanudaciones de las funciones donde el juego se paró la vez anterior (v0.81.17): un
+ * solo módulo en lugar de cientos de peticiones al abrir el juego, cada una esperando a la anterior. Un módulo
+ * reubicable, cuando ya se sabe su casilla.
+ */
+async function prepararLote(de: string): Promise<void> {
+  const G = GC
+  if (!G?.traductor.reanudaciones || lotes.has(de)) return
+  const tr = de === 'dol' ? dol : modulos.get(de)
+  const p = puntosDe.get(de)
+  if (!tr || !p || (tr.reubicable && tr.reubicado === undefined)) return
+  lotes.add(de)
+  const t0 = performance.now()
+  const guardados = await leerPuntosGc(p.clave)
+  if (!guardados.length) return
+  for (const x of guardados) if (p.puntos.size < MAX_PUNTOS) p.puntos.add(x)
+  p.guardados = Math.max(p.guardados, guardados.length)
+  const r = G.traductor.reanudaciones(tr, guardados)
+  if (!r) return
+  let c = cubiertas.get(de)
+  if (!c) cubiertas.set(de, (c = new Set()))
+  for (const e of r.entradas) c.add(e >>> 0)
+  await enviarCodigo({ tipo: 'lote', de, entradas: r.entradas, funciones: r.funciones, puntos: guardados.length, ms: Math.round(performance.now() - t0) }, r.bytes)
+}
+
+/** Acabado el análisis de una traducción: su lote y, después, las continuaciones que esperaban */
+async function analizada(de: string): Promise<void> {
+  analizando.delete(de)
+  await prepararLote(de)
+  const lista = esperando.get(de) ?? []
+  esperando.delete(de)
+  for (const m of lista) await atender(m)
+}
 
 function enviar(m: MensajeDelTraductor, transferir: Transferable[] = []): void {
   ambito.postMessage(m, transferir)
@@ -188,6 +285,12 @@ async function atender(msg: MensajeAlTraductor): Promise<void> {
   switch (msg.tipo) {
     case 'dol': {
       const t0 = performance.now()
+      textosDe.set('dol', textosDelDol(msg.dol))
+      try {
+        llevarPuntos('dol', await claveCacheGc([msg.dol], 'puntos dol'))
+      } catch {
+        /* sin puntos de reanudar */
+      }
       if (!sinCache) {
         try {
           claveDol = await claveCacheGc([msg.dol], `dol ${descripcion}`)
@@ -198,18 +301,24 @@ async function atender(msg: MensajeAlTraductor): Promise<void> {
               { tipo: 'dol', mapa: e.cab.inicios.map((a, k) => [a, 1 + k]), estad: { funciones: e.cab.funciones, instrucciones: 0, noSoportadas: 0 }, ms: { analisis: 0, generar: 0, total: performance.now() - t0 }, desdeCache: true, huella: claveDol.slice(0, 8) },
               e.bytes,
             )
-            // El análisis, al final de la cola: antes, lo que el motor ya ha pedido (un módulo de la caché)
+            // El análisis (solo el análisis, sin generar el código, v0.81.17), al final de la cola: antes, lo que el
+            // motor ya ha pedido (el módulo de la caché, lo que más cuenta). Mientras, sus continuaciones esperan
             const clave = claveDol
-            despues(() => {
+            analizando.add('dol')
+            despues(async () => {
               const t1 = performance.now()
-              const tr = G.traductor.traducir(G.entorno.imagen(msg.dol), { dolphin: true })
-              tr.bytes = null
-              const igual = mismoOrden(e.cab.inicios, tr.mapa)
-              tr.mapa = []
-              // Si no sale igual, sus casillas no serían las puestas: sin análisis, sin continuaciones (y fuera de la caché)
-              dol = igual ? tr : null
-              if (!igual) void borrarCacheGc(version, clave)
-              enviar({ tipo: 'analizado', clave: 'dol', igual, ms: Math.round(performance.now() - t1) })
+              try {
+                const tr = G.traductor.traducir(G.entorno.imagen(msg.dol), { dolphin: true, soloAnalisis: true })
+                const igual = mismoOrden(e.cab.inicios, tr.mapa)
+                tr.mapa = []
+                // Si no sale igual, sus casillas no serían las puestas: sin análisis, sin continuaciones (y fuera de la caché)
+                dol = igual ? tr : null
+                if (!igual) void borrarCacheGc(version, clave)
+                enviar({ tipo: 'analizado', clave: 'dol', igual, ms: Math.round(performance.now() - t1) })
+              } catch {
+                enviar({ tipo: 'analizado', clave: 'dol', igual: false, ms: Math.round(performance.now() - t1) })
+              }
+              await analizada('dol')
             }, 'dol')
             return
           }
@@ -225,6 +334,8 @@ async function atender(msg: MensajeAlTraductor): Promise<void> {
       const mapa = tr.mapa
       tr.mapa = []
       await enviarCodigo({ tipo: 'dol', mapa, estad: tr.estad, ms: tr.ms, desdeCache: false, huella: claveDol ? claveDol.slice(0, 8) : '' }, bytes)
+      // Con el análisis ya hecho: las reanudaciones de la vez anterior (también tras actualizar la app)
+      await prepararLote('dol')
       if (!sinCache && claveDol) {
         const cab: CabeceraCacheGc = { version, nTabla: tr.nTabla, inicios: mapa.map((x) => x[0]), fuera: [], funciones: tr.estad.funciones, datos: [] }
         const t1 = performance.now()
@@ -244,6 +355,12 @@ async function atender(msg: MensajeAlTraductor): Promise<void> {
       const esDato = new Set(msg.datos.map((d) => d.dir))
       const textos = msg.trozos.filter((t) => esTexto.has(t.dir))
       const otros = msg.trozos.filter((t) => !esTexto.has(t.dir) && !esDato.has(t.dir))
+      textosDe.set(msg.clave, msg.textos)
+      try {
+        llevarPuntos(msg.clave, await claveCacheGc(textos.map((t) => t.bytes), `puntos mod ${msg.clave}`))
+      } catch {
+        /* sin puntos de reanudar */
+      }
       let cache = ''
       if (!sinCache) {
         try {
@@ -261,23 +378,29 @@ async function atender(msg: MensajeAlTraductor): Promise<void> {
             // direcciones). Mientras, el módulo ya está registrado: un «instalado» que llegue antes deja su casilla
             const clave = cache
             cacheDe.set(msg.clave, clave)
-            despues(() => {
-              if (!cacheDe.has(msg.clave)) return
+            analizando.add(msg.clave)
+            despues(async () => {
+              if (!cacheDe.has(msg.clave)) return analizada(msg.clave)
               const t1 = performance.now()
-              const p: PeticionModulo = { ...msg, datos: e.cab.datos, trozos: [...textos, ...e.datos, ...otros] }
-              const tr = G.traductor.traducir(imagenModulo(p), { dolphin: true, modulo: { reubicable: true, externas: lasExternas() } })
-              tr.bytes = null
-              const igual = mismoOrden(e.cab.inicios, tr.mapa)
-              tr.mapa = []
-              if (igual) {
-                modulos.set(msg.clave, tr)
-                const base = baseDe.get(msg.clave)
-                if (base !== undefined) G.traductor.reubicar?.(tr, base)
-              } else {
+              try {
+                const p: PeticionModulo = { ...msg, datos: e.cab.datos, trozos: [...textos, ...e.datos, ...otros] }
+                const tr = G.traductor.traducir(imagenModulo(p), { dolphin: true, soloAnalisis: true, modulo: { reubicable: true, externas: lasExternas() } })
+                const igual = mismoOrden(e.cab.inicios, tr.mapa)
+                tr.mapa = []
+                if (igual) {
+                  modulos.set(msg.clave, tr)
+                  const base = baseDe.get(msg.clave)
+                  if (base !== undefined) G.traductor.reubicar?.(tr, base)
+                } else {
+                  cacheDe.delete(msg.clave)
+                  void borrarCacheGc(version, clave)
+                }
+                enviar({ tipo: 'analizado', clave: msg.clave, igual, ms: Math.round(performance.now() - t1) })
+              } catch {
                 cacheDe.delete(msg.clave)
-                void borrarCacheGc(version, clave)
+                enviar({ tipo: 'analizado', clave: msg.clave, igual: false, ms: Math.round(performance.now() - t1) })
               }
-              enviar({ tipo: 'analizado', clave: msg.clave, igual, ms: Math.round(performance.now() - t1) })
+              await analizada(msg.clave)
             }, msg.clave)
             return
           }
@@ -300,6 +423,8 @@ async function atender(msg: MensajeAlTraductor): Promise<void> {
       tr.mapa = []
       const msTraducir = Math.round(performance.now() - t0)
       await enviarCodigo({ tipo: 'modulo', clave: msg.clave, mapa, nTabla: tr.nTabla, fuera, funciones: tr.estad.funciones, msTraducir, msTotal: Math.round(performance.now() - t0), desdeCache: false }, bytes)
+      // Su lote, cuando el motor lo haya puesto y se sepa su casilla («instalado»)
+      await prepararLote(msg.clave)
       if (cache) {
         // Con los datos del módulo: para volver a analizarlo igual la vez siguiente
         const datos = msg.trozos.filter((t) => esDato.has(t.dir))
@@ -314,6 +439,8 @@ async function atender(msg: MensajeAlTraductor): Promise<void> {
       const tr = modulos.get(msg.clave)
       if (tr) G.traductor.reubicar?.(tr, msg.base)
       baseDe.set(msg.clave, msg.base)
+      // Si ya estaba analizado, su lote (si se está analizando, al acabar)
+      if (!analizando.has(msg.clave)) await prepararLote(msg.clave)
       return
     }
     case 'quitar':
@@ -322,10 +449,25 @@ async function atender(msg: MensajeAlTraductor): Promise<void> {
         cubiertas.delete(c)
         cacheDe.delete(c)
         baseDe.delete(c)
+        lotes.delete(c)
+        // Si se quita antes de analizarlo, lo que esperaba ya no tiene continuación
+        const lista = esperando.get(c) ?? []
+        esperando.delete(c)
+        analizando.delete(c)
+        for (const m of lista) enviar({ tipo: 'sinContinuacion', pc: m.pc, ms: 0 })
       }
       return
     case 'continuacion': {
       const t0 = performance.now()
+      // De algo que aún se está analizando: espera al análisis
+      for (const de of analizando) {
+        if ((de === 'dol' || msg.vigentes.includes(de)) && dentro(msg.pc >>> 0, textosDe.get(de))) {
+          const lista = esperando.get(de)
+          if (lista) lista.push(msg)
+          else esperando.set(de, [msg])
+          return
+        }
+      }
       const candidatas: [string, Traduccion][] = []
       if (dol) candidatas.push(['dol', dol])
       for (const c of msg.vigentes) {
@@ -345,11 +487,13 @@ async function atender(msg: MensajeAlTraductor): Promise<void> {
           let c = cubiertas.get(de)
           if (!c) cubiertas.set(de, (c = new Set()))
           for (const e of r.entradas) c.add(e >>> 0)
+          apuntar(de, msg.pc)
           await enviarCodigo({ tipo: 'continuacion', pc: msg.pc, de, entradas: r.entradas, ms: performance.now() - t0 }, r.bytes)
           return
         }
         const k = G.traductor.continuacion(t, msg.pc)
         if (k) {
+          apuntar(de, msg.pc)
           await enviarCodigo({ tipo: 'continuacion', pc: msg.pc, de, entradas: null, ms: performance.now() - t0 }, k.bytes)
           return
         }
@@ -375,10 +519,10 @@ function poner(msg: MensajeAlTraductor): void {
 }
 
 /** Un análisis que puede esperar: al final de la cola (detrás de lo que ya ha pedido el motor) */
-function despues(tarea: () => void, clave: string): void {
-  enCurso = enCurso.then(() => {
+function despues(tarea: () => Promise<void>, clave: string): void {
+  enCurso = enCurso.then(async () => {
     try {
-      tarea()
+      await tarea()
     } catch (e: unknown) {
       enviar({ tipo: 'analizado', clave, igual: false, ms: 0 })
       void e

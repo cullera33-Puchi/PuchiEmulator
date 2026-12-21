@@ -123,6 +123,14 @@
       colasTabla: colas && !enModulo,
       slot,
       estad: { funciones: unidades.length, estructuradas: 0, bucle: 0, bloques: 0, instrucciones: 0, noSoportadas: 0, piezas: nPiezas, sinTraducir: lista.length - unidades.length + nPiezas } };
+    // Lo que devuelve la traducción además del código: las casillas de cada función en el mapa (las pone el
+    // anfitrión, ponerEnMapa: [dirección, casilla]) y lo que usan las continuaciones y las reanudaciones
+    const resultado = (bytes, t2) => ({ bytes, analisis: an, estad: ctx.estad, ms: { analisis: t1 - t0, generar: t2 - t1, total: t2 - t0 }, textoLo, textoLen, paginas,
+      base: { dolphin: ctx.dolphin, mmio: ctx.mmio, nanPpc: ctx.nanPpc, modo, pausa: ctx.pausa, fmaRapida: ctx.fmaRapida, gqrRapido: ctx.gqrRapido, colas, flujo, textoLo, textoLen, an: anVista, slot },
+      mapa: unidades.map((u) => [u.inicio, slotBase + u.k]), nTabla: slotBase + unidades.length, propias, reubicable });
+    // Solo el análisis (v0.81.17): lo que sale de la caché ya tiene su código, y para sus continuaciones basta
+    // con esto (generar el código no cambia el análisis: lo único que lo toca, partir, va antes). La mitad de tiempo
+    if (opciones.soloAnalisis) return resultado(null, ahora());
 
     if (!enModulo) { ayudas(mod, ayu, impCodigo, ctx.mmio, imp); ayudasEstimacion(mod, ayu); }
     for (const u of unidades) {
@@ -144,12 +152,7 @@
     }
     mod.elementos.push({ offset: slotBase, global: globalBase, funcs: unidades.map((u) => indice.get(u.inicio)) });
     const bytes = mod.binario();
-    const t2 = ahora();
-    // Las casillas de cada función en el mapa las pone el anfitrión (ponerEnMapa): [dirección, casilla]
-    const mapa = unidades.map((u) => [u.inicio, slotBase + u.k]);
-    const base = { dolphin: ctx.dolphin, mmio: ctx.mmio, nanPpc: ctx.nanPpc, modo, pausa: ctx.pausa, fmaRapida: ctx.fmaRapida, gqrRapido: ctx.gqrRapido, colas, flujo, textoLo, textoLen, an: anVista, slot };
-    return { bytes, analisis: an, estad: ctx.estad, ms: { analisis: t1 - t0, generar: t2 - t1, total: t2 - t0 }, textoLo, textoLen, paginas,
-      base, mapa, nTabla: slotBase + unidades.length, propias, reubicable };
+    return resultado(bytes, ahora());
   }
 
   // Pone las casillas en el mapa de dos niveles de una memoria de pruebas (sin Dolphin): las páginas
@@ -289,15 +292,39 @@
   // es una de sus entradas: continuación de siempre), si A es su inicio o si es demasiado grande.
   function reanudacion(tr, A) {
     A >>>= 0;
-    const an = tr.base.an;
-    const hit = an.funcionDe(A);
+    const hit = tr.base.an.funcionDe(A);
     if (!hit) return null;
     const F = hit.fn;
     if (F.inicio === A) return null;
     const hechas = tr.reanudadas || (tr.reanudadas = new Set());
     if (hechas.has(F.inicio)) return null;
-    const t0 = ahora();
-    const cortes = new Set([A]);
+    const r = lote(tr, [[F, [A]]]);
+    if (!r) return null;
+    return { bytes: r.bytes, inicio: A, de: F.inicio, entradas: r.entradas, bloques: r.bloques, ms: r.ms };
+  }
+
+  // Reanudaciones por lotes (v0.81.17): las de varias funciones en un solo módulo. `puntos` son direcciones de
+  // cualquier sitio de sus funciones (las pausas de la vez anterior): cada función va una vez, con una entrada
+  // también en esos puntos. Se saltan las que ya tienen la suya. null si no queda ninguna.
+  function reanudaciones(tr, puntos) {
+    const an = tr.base.an;
+    const hechas = tr.reanudadas || (tr.reanudadas = new Set());
+    const porFuncion = new Map();
+    for (const p of puntos) {
+      const A = p >>> 0;
+      const hit = an.funcionDe(A);
+      if (!hit || hechas.has(hit.fn.inicio)) continue;
+      let e = porFuncion.get(hit.fn.inicio);
+      if (!e) porFuncion.set(hit.fn.inicio, (e = [hit.fn, []]));
+      if (A !== hit.fn.inicio) e[1].push(A);
+    }
+    return lote(tr, [...porFuncion.values()]);
+  }
+
+  // Los bloques de la reanudación de F: cortados detrás de cada llamada (la vuelta) y en los puntos pedidos.
+  // null si F es demasiado grande o ninguno de los puntos queda al principio de un bloque
+  function bloquesReanudacion(tr, F, puntos) {
+    const cortes = new Set(puntos);
     let tam = 0;
     for (const b of F.bloques) {
       tam += b.instrs.length;
@@ -307,7 +334,6 @@
       }
     }
     if (tam > (tr.base.maxContinuacion || 30000)) return null;
-    hechas.add(F.inicio);
     const bloques = [];
     for (const b of F.bloques) {
       let ini = 0;
@@ -324,31 +350,50 @@
         cuenta: instrs.length - (b.term.tipo === 'parar' ? 1 : 0) });
     }
     bloques.sort((x, y) => x.inicio - y.inicio);
-    if (!bloques.some((b) => b.inicio === A)) return null;
-    const pf = { inicio: F.inicio, bloques, porDir: new Map(bloques.map((b, i) => [b.inicio, i])), entradas: true,
-      usados: F.usados, wPropio: F.wPropio, rPropio: F.rPropio, fprf: F.fprf, conservaLR: false, hojaCorta: false };
+    if (puntos.length && !puntos.some((A) => bloques.some((b) => b.inicio === A))) return null;
+    return bloques;
+  }
+
+  // Un módulo con las reanudaciones de [[F, puntos], ...]: cada función con todas sus entradas (una función
+  // pequeña sin parámetros por bloque que llama a la de F con el número de bloque y su dirección), exportadas
+  // como e0, e1... en el orden de `entradas`
+  function lote(tr, lista) {
+    const t0 = ahora();
+    const hechas = tr.reanudadas || (tr.reanudadas = new Set());
     const mod = new Modulo();
     mod.importarMemoria('env', 'mem', tr.paginas, undefined, !!M.COMPARTIDA);
     mod.importarTabla('env', 'tabla', tr.nTabla);
     const { imp, ayu } = importsAparte(mod);
     const tipoFunc = mod.tipo([], ['i32']);
-    const idx = mod.reservar(['i32', 'i32'], ['i32']);
-    const ctx = Object.assign({}, tr.base, { colas: false, colasTabla: false, imp, ayu, tipoFunc, indice: new Map(),
-      estad: { funciones: 1, estructuradas: 0, bucle: 0, bloques: 0, instrucciones: 0, noSoportadas: 0 } });
-    const { locales, codigo } = emitirFuncion(ctx, pf);
-    mod.definir(idx, comprimirLocales(locales), codigo);
-    // una entrada por bloque, menos el inicio de F (ese es de la traducción principal)
     const entradas = [];
     const cw = new Codigo(16);
-    bloques.forEach((b, k) => {
-      if (b.inicio === F.inicio) return;
-      const w = mod.reservar([], ['i32']);
-      cw.n = 0; cw.i32(k); cw.i32(b.inicio | 0); cw.llamar(idx); cw.fin();
-      mod.definir(w, [], trozo(cw.b.slice(0, cw.n)));
-      mod.exportar('e' + entradas.length, 0, w);
-      entradas.push(b.inicio);
-    });
-    return { bytes: mod.binario(), inicio: A, de: F.inicio, entradas, bloques: bloques.length, ms: ahora() - t0 };
+    let nBloques = 0, funciones = 0;
+    for (const [F, puntos] of lista) {
+      if (hechas.has(F.inicio)) continue;
+      const bloques = bloquesReanudacion(tr, F, puntos);
+      if (!bloques) continue;
+      hechas.add(F.inicio);
+      funciones++;
+      nBloques += bloques.length;
+      const pf = { inicio: F.inicio, bloques, porDir: new Map(bloques.map((b, i) => [b.inicio, i])), entradas: true,
+        usados: F.usados, wPropio: F.wPropio, rPropio: F.rPropio, fprf: F.fprf, conservaLR: false, hojaCorta: false };
+      const idx = mod.reservar(['i32', 'i32'], ['i32']);
+      const ctx = Object.assign({}, tr.base, { colas: false, colasTabla: false, imp, ayu, tipoFunc, indice: new Map(),
+        estad: { funciones: 1, estructuradas: 0, bucle: 0, bloques: 0, instrucciones: 0, noSoportadas: 0 } });
+      const { locales, codigo } = emitirFuncion(ctx, pf);
+      mod.definir(idx, comprimirLocales(locales), codigo);
+      // una entrada por bloque, menos el inicio de F (ese es de la traducción principal)
+      bloques.forEach((b, k) => {
+        if (b.inicio === F.inicio) return;
+        const w = mod.reservar([], ['i32']);
+        cw.n = 0; cw.i32(k); cw.i32(b.inicio | 0); cw.llamar(idx); cw.fin();
+        mod.definir(w, [], trozo(cw.b.slice(0, cw.n)));
+        mod.exportar('e' + entradas.length, 0, w);
+        entradas.push(b.inicio);
+      });
+    }
+    if (!funciones) return null;
+    return { bytes: mod.binario(), entradas, bloques: nBloques, funciones, ms: ahora() - t0 };
   }
 
   // Las importaciones de un módulo aparte (continuaciones y reanudaciones)
@@ -1117,5 +1162,5 @@
     mod.definir(idx, [[3, 'i32']], c);
   }
 
-  G.traductor = { traducir, continuacion, reanudacion, reubicar, ponerEnMapa, leerMapa, MAPA_BASE, MAPA_TAM };
+  G.traductor = { traducir, continuacion, reanudacion, reanudaciones, reubicar, ponerEnMapa, leerMapa, MAPA_BASE, MAPA_TAM };
 })(globalThis.GC || (globalThis.GC = {}));

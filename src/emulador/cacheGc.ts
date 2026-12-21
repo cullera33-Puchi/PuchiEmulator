@@ -113,6 +113,27 @@ export function desempaquetarCacheGc(r: Uint8Array): EntradaCacheGc | null {
   return { cab, bytes, datos }
 }
 
+/** Escribe un fichero entero: con acceso síncrono si lo hay (en un hilo), si no con createWritable */
+async function escribir(dir: FileSystemDirectoryHandle, n: string, datos: Uint8Array): Promise<void> {
+  const fichero = await dir.getFileHandle(n, { create: true })
+  const conAcceso = fichero as FileSystemFileHandle & { createSyncAccessHandle?: () => Promise<{ write(b: Uint8Array, o: { at: number }): number; truncate(n: number): void; flush(): void; close(): void }> }
+  if (conAcceso.createSyncAccessHandle) {
+    const a = await conAcceso.createSyncAccessHandle()
+    try {
+      a.truncate(0)
+      const escritos = a.write(datos, { at: 0 })
+      if (escritos !== datos.length) throw new Error(`escritos ${escritos} de ${datos.length}`)
+      a.flush()
+    } finally {
+      a.close()
+    }
+  } else {
+    const w = await fichero.createWritable()
+    await w.write(datos as BlobPart)
+    await w.close()
+  }
+}
+
 /**
  * Guarda una traducción (en el hilo del traductor, sin prisa). Si no se puede, no pasa nada: se traducirá otra
  * vez. Devuelve lo que ocupa en KB o, si falla, por qué (para el registro).
@@ -126,23 +147,7 @@ export async function guardarCacheGc(clave: string, cab: CabeceraCacheGc, bytes:
     const dir = await carpeta(true)
     if (!dir) return { error: 'sin OPFS' }
     const comprimido = await comprimir(empaquetarCacheGc(cab, bytes, datos))
-    const fichero = await dir.getFileHandle(nombre(cab.version, clave), { create: true })
-    const conAcceso = fichero as FileSystemFileHandle & { createSyncAccessHandle?: () => Promise<{ write(b: Uint8Array, o: { at: number }): number; truncate(n: number): void; flush(): void; close(): void }> }
-    if (conAcceso.createSyncAccessHandle) {
-      const a = await conAcceso.createSyncAccessHandle()
-      try {
-        a.truncate(0)
-        const escritos = a.write(comprimido, { at: 0 })
-        if (escritos !== comprimido.length) throw new Error(`escritos ${escritos} de ${comprimido.length}`)
-        a.flush()
-      } finally {
-        a.close()
-      }
-    } else {
-      const w = await fichero.createWritable()
-      await w.write(comprimido as BlobPart)
-      await w.close()
-    }
+    await escribir(dir, nombre(cab.version, clave), comprimido)
     return { kb: Math.round(comprimido.length / 1024) }
   } catch (e) {
     return { error: e instanceof Error ? `${e.name}: ${e.message}` : String(e) }
@@ -172,7 +177,35 @@ export async function borrarCacheGc(version: string, clave: string): Promise<voi
   }
 }
 
-/** Borra lo de otras versiones de la app y lo que quedó a medias */
+/**
+ * Los puntos donde el juego pidió reanudar (v0.81.17): las direcciones de las pausas a mitad de función, por
+ * código (la clave no lleva la versión de la app: las direcciones no cambian con ella y sirven también tras
+ * actualizar). Al abrir el juego, el hilo del traductor prepara de una vez las reanudaciones de esas funciones.
+ */
+const nombrePuntos = (clave: string) => `puntos-${clave}.bin`
+
+export async function guardarPuntosGc(clave: string, puntos: Iterable<number>): Promise<void> {
+  try {
+    const dir = await carpeta(true)
+    if (!dir) return
+    await escribir(dir, nombrePuntos(clave), new Uint8Array(Uint32Array.from(puntos).buffer))
+  } catch {
+    /* sin OPFS o sin escritura: la vez siguiente se reanudará como antes */
+  }
+}
+
+export async function leerPuntosGc(clave: string): Promise<number[]> {
+  try {
+    const dir = await carpeta(false)
+    if (!dir) return []
+    const b = await (await (await dir.getFileHandle(nombrePuntos(clave))).getFile()).arrayBuffer()
+    return Array.from(new Uint32Array(b, 0, b.byteLength >>> 2))
+  } catch {
+    return []
+  }
+}
+
+/** Borra lo de otras versiones de la app y lo que quedó a medias (los puntos de reanudar se quedan) */
 export async function limpiarCacheGc(version: string): Promise<number> {
   let borrados = 0
   try {
@@ -181,7 +214,7 @@ export async function limpiarCacheGc(version: string): Promise<number> {
     const nombres: string[] = []
     for await (const n of (dir as unknown as { keys(): AsyncIterable<string> }).keys()) nombres.push(n)
     for (const n of nombres) {
-      if (n.startsWith(`${version}-`) && !n.endsWith('.tmp')) continue
+      if ((n.startsWith(`${version}-`) || n.startsWith('puntos-')) && !n.endsWith('.tmp')) continue
       try {
         await dir.removeEntry(n)
         borrados++
