@@ -4048,6 +4048,75 @@ test('PlayStation: trucos por el código del disco, los de juegos de rol primero
   await expect.poll(() => tono(page), { timeout: 10_000 }).toBe('azul')
 })
 
+test('PlayStation: quitar un truco no escribe lo de otro con su condición sin cumplir, y un estado guardado con un truco vuelve limpio sin él (v0.81.21)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_OPFS)
+  test.setTimeout(120_000)
+  // Como los trucos «en combate» de Xenogears: el segundo solo actúa si el primero ha cambiado la
+  // instrucción del color (condición D0) y escribe encima otra cosa (magenta). Al quitar el primero, el
+  // núcleo de antes escribía a ciegas lo que tenía guardado del segundo (de cuando estaba el primero) y
+  // dejaba una instrucción mezclada: el fondo salía verde en lugar de azul
+  await page.route('**/trucos/psx.json', (r) =>
+    r.fulfill({ json: { carpeta: 'Sony - PlayStation', nombres: ['Prueba (Spain) (Game Buster)'], series: { PSXEXE: 'Prueba (Spain)' } } }),
+  )
+  const cht =
+    'cheats = 2\n\ncheat0_desc = "Max Gil"\ncheat0_code = "80010128 00FF+8001012A 3419"\ncheat0_enable = false\n\n' +
+    'cheat1_desc = "Infinite Ep in battle"\ncheat1_code = "D0010128 00FF+8001012A 3639"\ncheat1_enable = false\n'
+  await page.route('https://raw.githubusercontent.com/libretro/libretro-database/**', (r) =>
+    r.fulfill({ body: cht, contentType: 'text/plain', headers: { 'access-control-allow-origin': '*' } }),
+  )
+  await page.goto('/')
+  await selector(page).setInputFiles(rom('prueba-psx.chd'))
+  await expect(page.getByText(/añadido|ya estaba/i)).toBeVisible({ timeout: 15_000 })
+  await entrar(page, 'PlayStation')
+  await page.getByRole('button', { name: /prueba-psx, PlayStation/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
+  await expect.poll(() => tono(page), { timeout: 15_000 }).toBe('azul')
+
+  const cambiar = async (nombre: string, activo: boolean, aviso = false) => {
+    await page.getByRole('button', { name: 'Menú' }).click()
+    await page.getByRole('button', { name: /^Trucos/ }).click()
+    await page.getByRole('switch', { name: nombre }).click()
+    if (aviso) {
+      await page.waitForTimeout(500)
+      await page.getByRole('alertdialog').getByRole('button', { name: 'Poner el truco' }).click()
+    }
+    await expect(page.getByRole('switch', { name: nombre })).toHaveAttribute('aria-checked', activo ? 'true' : 'false')
+    await page.getByRole('button', { name: 'Volver al menú' }).click()
+    await page.getByRole('button', { name: 'Seguir jugando' }).click()
+  }
+
+  await cambiar('Max Gil', true, true)
+  await expect.poll(() => tono(page), { timeout: 10_000 }).toBe('rojo')
+  await cambiar('Infinite Ep in battle', true)
+  await expect.poll(() => tono(page), { timeout: 10_000 }).toBe('magenta')
+  // Fuera el primero: el segundo se queda puesto, pero su condición ya no se cumple y no toca nada
+  await cambiar('Max Gil', false)
+  await expect.poll(() => tono(page), { timeout: 10_000 }).toBe('azul')
+  await page.waitForTimeout(500)
+  expect(await tono(page)).toBe('azul')
+  await cambiar('Infinite Ep in battle', false)
+
+  // Guardado rápido con el truco puesto: el estado lleva la instrucción cambiada. Al cargarlo sin el
+  // truco, el núcleo de antes la dejaba (rojo) y ya no había forma de quitarla
+  await cambiar('Max Gil', true)
+  await expect.poll(() => tono(page), { timeout: 10_000 }).toBe('rojo')
+  await page.getByRole('button', { name: 'Guardar rápido', exact: true }).click()
+  await expect(page.getByText('Guardado rápido', { exact: true })).toBeVisible()
+  await cambiar('Max Gil', false)
+  await expect.poll(() => tono(page), { timeout: 10_000 }).toBe('azul')
+  await page.getByRole('button', { name: 'Cargar rápido' }).click()
+  await page.waitForTimeout(1000)
+  await expect.poll(() => tono(page), { timeout: 10_000 }).toBe('azul')
+  // Con el truco puesto, el mismo estado sale con el truco, y quitarlo después lo deja limpio
+  await cambiar('Max Gil', true)
+  await expect.poll(() => tono(page), { timeout: 10_000 }).toBe('rojo')
+  await page.getByRole('button', { name: 'Cargar rápido' }).click()
+  await page.waitForTimeout(1000)
+  await expect.poll(() => tono(page), { timeout: 10_000 }).toBe('rojo')
+  await cambiar('Max Gil', false)
+  await expect.poll(() => tono(page), { timeout: 10_000 }).toBe('azul')
+})
+
 test('Neo Geo: BIOS desde la biblioteca, juego por el nombre del ZIP, A, B, C y D en arco y la tarjeta de memoria se guarda (v0.53.0)', async ({ page }) => {
   // La BIOS y el juego de prueba son propios: van también a la carpeta de romsets modificados del núcleo,
   // que no mira su contenido (solo nombres y tamaños)

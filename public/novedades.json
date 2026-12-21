@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.81.21",
+    "fecha": "21/12/2026",
+    "cambios": [
+      "PlayStation: los trucos se quitan de verdad al apagarlos, también los que solo valen en combate, como los de Xenogears.",
+      "Al apagar un truco ya no se escribe nada en el código del juego que no le toque (podía dejar fallos raros).",
+      "Un guardado hecho con un truco puesto ya no lo deja puesto al cargarlo sin él.",
+      "Los guardados de antes de esta versión pueden llevar todavía un truco: se limpia en el siguiente combate o cargando la partida del juego."
+    ]
+  },
+  {
     "version": "0.81.20",
     "fecha": "21/12/2026",
     "cambios": [
