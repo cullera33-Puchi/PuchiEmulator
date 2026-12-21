@@ -942,6 +942,13 @@ EMSCRIPTEN_KEEPALIVE int gc_tr_calientes(int tabla, u32* salida, int max)
 {
   return Puchi::Calientes(tabla, salida, max);
 }
+// Accesos a direcciones que no existen desde la última vez (v0.81.22): en salida[0] cuántos y, detrás, los más
+// repetidos (pc, dirección con el bit 0 a 1 si escribe, y veces); devuelve cuántas parejas
+EMSCRIPTEN_KEEPALIVE int gc_invalidos(u32* salida, int max)
+{
+  return Puchi::AccesosInvalidos(salida, max);
+}
+
 // Activa el código traducido con su despachador (una función de la tabla); 0 lo quita
 EMSCRIPTEN_KEEPALIVE void gc_tr_activar(int funcion)
 {

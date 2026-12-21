@@ -1028,6 +1028,8 @@ export class Sesion {
           relevos: h.relevos,
           // El mayor hueco del hilo entre tandas (v0.51.1)
           huecoMax: Math.round(h.huecoMax),
+          // Lo que pierde el hilo entre fotogramas cuando va atrasado, de media (v0.81.22)
+          ...(h.seguidas ? { seguidas: h.seguidas, huecoMs: Math.round((100 * h.huecoSeguidas) / h.seguidas) / 100, seguir: h.via } : {}),
           // Fotogramas en tandas de uno con el siguiente adelantado, por ir atrasado (v0.70.0, PS2)
           ...(h.adelantados ? { adelantados: h.adelantados } : {}),
           ...(h.deUno && h.deUno !== h.adelantados ? { deUno: h.deUno } : {}),

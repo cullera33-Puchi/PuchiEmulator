@@ -19,7 +19,7 @@ import type { FicheroSombreadores, NucleoMotor } from './nucleo'
 import { prepararNucleo } from './nucleo'
 import { puedeDosHilos } from './nucleoPlay'
 import type { InfoTraductor, ModuloConTraductor, Traductor } from './traductorGc'
-import { activarTraductor, adoptarTextoDeRam, cargarTraductor, compararDol, dolEnRam, leerCalientes, leerMedidasTr, medidaTraductor, revisarModulos, MUESTREO_HW, TABLA_CALIENTE, textoCalientes } from './traductorGc'
+import { activarTraductor, adoptarTextoDeRam, cargarTraductor, compararDol, dolEnRam, leerCalientes, leerInvalidos, leerMedidasTr, medidaTraductor, revisarModulos, MUESTREO_HW, TABLA_CALIENTE, textoCalientes } from './traductorGc'
 import { TraductorAparte } from './traductorGcAparte'
 import type { MensajeRegistro } from './ritmoPropio'
 
@@ -989,6 +989,8 @@ export class NucleoDolphin implements NucleoMotor {
       r.msEsperaGpu = redondeo(d[MEDIDA.msEsperaGpu] / f)
       r.dosHilosActivo = this.m._gc_medida(MEDIDA.dosHilos)
     }
+    // Accesos a direcciones que no existen (v0.81.22)
+    Object.assign(r, leerInvalidos(this.m, d[MEDIDA.campos]))
     // El código traducido: lo que hizo al activarse (una vez) y, desde entonces, cuánto trabajo hace
     if (!this.trInformado && this.infoTr) {
       const i = this.infoTr

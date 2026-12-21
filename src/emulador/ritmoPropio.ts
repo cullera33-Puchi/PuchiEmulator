@@ -18,6 +18,7 @@
 import type { Motor, PeticionFotogramas } from './motor'
 import type { Imagenes } from './pintor'
 import { ControlRitmo, leerAviso, Remuestreador } from './remuestreo'
+import { crearSeguir, type Seguir } from './seguir'
 
 /** Botones de ahora: lo que la página manda en cuanto cambia */
 export type EntradaRitmo = Omit<PeticionFotogramas, 'n'>
@@ -78,6 +79,13 @@ export interface MedidaRitmo {
    * esperando a la tarjeta gráfica)
    */
   huecoMax: number
+  /**
+   * Tandas pedidas sin esperar, por ir atrasado, y lo que ha pasado en total desde el final de la anterior, en
+   * ms (v0.81.22): lo que el hilo pierde entre fotogramas. `via`: cómo sigue consigo mismo
+   */
+  seguidas: number
+  huecoSeguidas: number
+  via?: string
   /** Fotogramas hechos en tandas de uno con el siguiente adelantado, porque el juego va atrasado (v0.70.0) */
   adelantados: number
   /** Fotogramas hechos de uno en uno por ir atrasado (v0.81.10; con adelanto, también en adelantados) */
@@ -117,6 +125,9 @@ const ATRASO_VECES = 3
  * recupera haciendo los fotogramas seguidos, cada uno con su imagen, mientras el coste medio quepa en el paso
  */
 export const MAX_DEUDA = 6
+
+/** Una espera más corta que esta la alargaría setTimeout, que tras varios seguidos no baja de 4 ms (v0.81.22) */
+const MS_ESPERA_CORTA = 5
 
 /** Un pulso con más retraso que esto (frente al menor visto) es viejo y se descarta (v0.43.0) */
 export const MS_SIN_PULSO = 100
@@ -212,7 +223,7 @@ export class SonidoHilo {
   }
 }
 
-const medidaVacia = (): MedidaRitmo => ({ ms: 0, tandas: 0, fotogramas: 0, imagenes: 0, trabajo: 0, pintar: 0, maximo: 0, largos: 0, parones: 0, perdidos: 0, pulsos: 0, distintas: 0, conSonido: 0, relevos: 0, viejos: 0, cortesSonido: 0, colaMs: 0, estiradoMs: 0, anadidoMs: 0, huecoMax: 0, adelantados: 0, deUno: 0 })
+const medidaVacia = (): MedidaRitmo => ({ ms: 0, tandas: 0, fotogramas: 0, imagenes: 0, trabajo: 0, pintar: 0, maximo: 0, largos: 0, parones: 0, perdidos: 0, pulsos: 0, distintas: 0, conSonido: 0, relevos: 0, viejos: 0, cortesSonido: 0, colaMs: 0, estiradoMs: 0, anadidoMs: 0, huecoMax: 0, seguidas: 0, huecoSeguidas: 0, adelantados: 0, deUno: 0 })
 
 export class RitmoPropio {
   private activo = false
@@ -243,12 +254,13 @@ export class RitmoPropio {
   private perdidasRecientes: number[] = []
   private atrasado = false
   /**
-   * Siguiente tanda sin esperar (v0.70.0): con el juego atrasado, la tanda siguiente se pide con un mensaje a
-   * sí mismo y no con setTimeout(0), que tras unas cuantas seguidas espera al menos 4 ms. Con tandas de un
-   * fotograma, esos 4 ms se notaban en cada uno
+   * Siguiente tanda sin esperar (v0.70.0; sin pasar por la página desde la v0.81.22, `seguir.ts`): con tandas de
+   * un fotograma, los 4 ms que espera al menos setTimeout se notaban en cada uno
    */
-  private readonly canal: MessageChannel | null = typeof MessageChannel === 'function' ? new MessageChannel() : null
+  private readonly seguir: Seguir | null
   private tickPendiente = false
+  /** La tanda siguiente se ha pedido sin esperar: el hueco hasta ella es tiempo perdido (v0.81.22) */
+  private seguida = false
   /** Imágenes mandadas que la página aún no ha confirmado, y cuándo se mandó la última (v0.43.0) */
   private enVuelo = 0
   private ultimaEnviada = 0
@@ -276,12 +288,11 @@ export class RitmoPropio {
     this.fps = fps > 0 ? fps : 60
     this.frecuencia = frecuencia
     this.emitir = emitir
-    if (this.canal)
-      this.canal.port1.onmessage = () => {
-        if (!this.tickPendiente) return
-        this.tickPendiente = false
-        this.tick()
-      }
+    this.seguir = crearSeguir(() => {
+      if (!this.tickPendiente) return
+      this.tickPendiente = false
+      this.tick()
+    })
   }
 
   arrancar(entrada: EntradaRitmo, velocidad: number, limite30: boolean): void {
@@ -300,6 +311,7 @@ export class RitmoPropio {
 
   parar(): void {
     this.finTanda = 0
+    this.seguida = false
     this.pendienteAparte?.imagen.close()
     this.pendienteAparte = null
     this.tickPendiente = false
@@ -442,6 +454,7 @@ export class RitmoPropio {
       colaMs: sonido?.colaMs ?? 0,
       estiradoMs: sonido?.estiradoMs ?? 0,
       anadidoMs: sonido?.anadidoMs ?? 0,
+      via: this.seguir?.via ?? 'temporizador',
       nucleo: this.motor.medidaNucleo?.(),
     }
     this.medida = medidaVacia()
@@ -454,11 +467,7 @@ export class RitmoPropio {
     this.parar()
     this.sonido?.cerrar()
     this.sonido = null
-    if (this.canal) {
-      this.canal.port1.onmessage = null
-      this.canal.port1.close()
-      this.canal.port2.close()
-    }
+    this.seguir?.cerrar()
   }
 
   private reiniciarReloj(): void {
@@ -521,9 +530,11 @@ export class RitmoPropio {
     }
     const siguiente = this.base + ((this.hechos + 1) * paso) / this.velocidad
     const falta = siguiente - performance.now()
-    if (falta <= 0 && unoPorTanda && this.canal) {
+    this.seguida = falta <= 0 && unoPorTanda
+    // Con tandas de uno, también las esperas cortas: setTimeout las alarga a 4 ms si viene de otro (v0.81.22)
+    if (unoPorTanda && this.seguir && falta < MS_ESPERA_CORTA) {
       this.tickPendiente = true
-      this.canal.port2.postMessage(null)
+      this.seguir.pedir(Math.max(0, falta))
     } else this.temporizador = setTimeout(this.tick, Math.max(0, falta))
   }
 
@@ -546,6 +557,11 @@ export class RitmoPropio {
   private hacer(n: number, paso: number, porPulso: boolean, adelantar = false, deUno = false): void {
     const inicio = performance.now()
     if (this.finTanda && inicio - this.finTanda > this.medida.huecoMax) this.medida.huecoMax = inicio - this.finTanda
+    if (this.finTanda && this.seguida) {
+      this.medida.seguidas++
+      this.medida.huecoSeguidas += inicio - this.finTanda
+    }
+    this.seguida = false
     if (adelantar) this.medida.adelantados += n
     if (deUno) this.medida.deUno += n
     try {

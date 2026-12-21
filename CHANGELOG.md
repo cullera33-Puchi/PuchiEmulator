@@ -1,5 +1,13 @@
 # Cambios
 
+## 0.81.22 (21/12/2026)
+
+Informado por el usuario con F-Zero GX (registro de la v0.81.21): en una carrera baja a menudo a 40 o 46 imágenes por segundo y, al acelerar, el sonido rasca. En su registro, la consola tarda 16,5 ms por campo, pero cada campo ocupa 21,7 ms: unos 5 ms en los que el hilo no hace nada. El mismo hueco, de 4 a 7 ms, sale en todos los registros anteriores de GameCube.
+
+- El hilo del motor sigue con el fotograma siguiente sin pasar por la página (`src/emulador/seguir.ts`). Con el juego atrasado, la tanda siguiente se pedía con un mensaje del hilo a sí mismo (`MessageChannel`, v0.70.0); en Safari, los mensajes de un hilo pasan por el hilo de la página, y si está enseñando una imagen no llegan hasta que acaba. Medido con el motor de Safari (WebKitGTK 2.52) y la página ocupada 5 ms por imagen: 5,5 a 5,8 ms de hueco antes y 0,1 ms ahora, con los botones igual de rápidos (7 a 8 ms). Ahora se pide con `Atomics.waitAsync`, que no sale del hilo, seguido de un `setTimeout`, para que los botones y los avisos de la página pasen entre fotogramas. Funciona también con la app sin aislar; donde no se pueda, el mensaje de antes. Con tandas de un fotograma, las esperas de menos de 5 ms van por el mismo camino, porque `setTimeout` las alarga. Afecta a la GameCube y a la PlayStation 2 cuando van atrasadas.
+- Lecturas y escrituras del juego en direcciones que no existen (parche de Dolphin y núcleos recompilados, `Puchi::AccesoInvalido`): Dolphin da 0, pero antes escribía un aviso con texto por cada una, de 1,5 a 3,5 microsegundos. Ahora avisa de las 40 primeras y el resto solo las cuenta. Con 1.305 por campo, de 3,4 a 4,1 ms antes y de 0,4 a 0,5 ahora en el navegador de pruebas; la imagen de F-Zero GX sale idéntica con los dos núcleos. La carrera del usuario hace unas 1.300 lecturas de hardware por campo más que las anteriores; que sean de este tipo está por confirmar con su registro.
+- «Rendimiento» lleva `seguidas`, `huecoMs` y `seguir` (los campos pedidos sin esperar, lo que pierde el hilo entre ellos y por qué camino), `invalidos` e `invalidosDonde` (accesos a direcciones que no existen, por campo y de qué código salen) y `trMCiclos` (millones de ciclos de la consola por campo en código traducido).
+
 ## 0.81.21 (21/12/2026)
 
 Informado por el usuario con Xenogears (SLUS-00664): los trucos parecen quedarse puestos, no quitarse al apagarlos o no hacer efecto al ponerlos, y los objetos de curación no funcionan en los combates de Gears. Revisado el motor de trucos de PlayStation con sus estados del 19/12: tres fallos del núcleo, ninguno de la app.

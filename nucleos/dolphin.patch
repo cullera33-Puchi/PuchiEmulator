@@ -1702,12 +1702,57 @@ index 2054441..26a1b10 100644
    if (!m_jit)
      return;
  
+diff --git a/Source/Core/Core/PowerPC/MMU.cpp b/Source/Core/Core/PowerPC/MMU.cpp
+index d57e5f2..3c02d25 100644
+--- a/Source/Core/Core/PowerPC/MMU.cpp
++++ b/Source/Core/Core/PowerPC/MMU.cpp
+@@ -53,6 +53,7 @@
+ #include "Core/PowerPC/GDBStub.h"
+ #include "Core/PowerPC/JitInterface.h"
+ #include "Core/PowerPC/PowerPC.h"
++#include "Core/Puchi.h"
+ #include "Core/System.h"
+ 
+ #include "VideoCommon/EFBInterface.h"
+@@ -314,7 +315,8 @@ T MMU::ReadFromHardware(u32 em_address)
+   // Don't show a panic alert for the specific access Game Boy Interface does.
+   if (em_address != 0x10000000 || (m_ppc_state.pc >> 28) != 0)
+   {
+-    PanicAlertFmt("Unable to resolve read address {:x} PC {:x}", em_address, m_ppc_state.pc);
++    if (Puchi::AccesoInvalido(em_address, m_ppc_state.pc, false))
++      PanicAlertFmt("Unable to resolve read address {:x} PC {:x}", em_address, m_ppc_state.pc);
+     if (m_system.IsPauseOnPanicMode())
+     {
+       m_system.GetCPU().Break();
+@@ -515,7 +517,8 @@ void MMU::WriteToHardware(u32 em_address, const u32 data, const u32 size)
+   // TODO: This interrupt is supposed to have associated cause and address registers.
+   m_system.GetProcessorInterface().SetInterrupt(ProcessorInterface::INT_CAUSE_PI);
+ 
+-  PanicAlertFmt("Unable to resolve write address {:x} PC {:x}", em_address, m_ppc_state.pc);
++  if (Puchi::AccesoInvalido(em_address, m_ppc_state.pc, true))
++    PanicAlertFmt("Unable to resolve write address {:x} PC {:x}", em_address, m_ppc_state.pc);
+   if (m_system.IsPauseOnPanicMode())
+   {
+     m_system.GetCPU().Break();
+@@ -1223,6 +1226,12 @@ void MMU::GenerateDSIException(u32 effective_address, bool write)
+   // DSI exceptions are only supported in MMU mode.
+   if (!m_system.IsMMUMode())
+   {
++    // Puchi (v0.81.22): solo se avisa de las primeras; el texto costaba cien veces más que la lectura
++    if (!Puchi::AccesoInvalido(effective_address, m_ppc_state.pc, write) &&
++        !m_system.IsPauseOnPanicMode())
++    {
++      return;
++    }
+     if (write)
+     {
+       PanicAlertFmtT(
 diff --git a/Source/Core/Core/Puchi.cpp b/Source/Core/Core/Puchi.cpp
 new file mode 100644
-index 0000000..583a258
+index 0000000..8c83f8c
 --- /dev/null
 +++ b/Source/Core/Core/Puchi.cpp
-@@ -0,0 +1,478 @@
+@@ -0,0 +1,527 @@
 +// PuchiEmulator: enganches entre Dolphin y la envoltura de la app (ver Puchi.h).
 +#include "Core/Puchi.h"
 +
@@ -1775,6 +1820,7 @@ index 0000000..583a258
 +
 +// ------------------------------------------------------------------ código traducido
 +#include <algorithm>
++#include <array>
 +#include <cstdio>
 +#include <cstdlib>
 +#include <cstring>
@@ -1986,6 +2032,54 @@ index 0000000..583a258
 +Caliente s_calientes[5][N_CALIENTES];
 +}  // namespace
 +
++// Una casilla por página de código y de datos: basta para saber de dónde salen
++struct Invalido
++{
++  u32 pc, direccion, n;
++};
++static std::array<Invalido, 64> s_invalidos{};
++static u32 s_invalidos_total = 0;
++static u32 s_invalidos_avisados = 0;
++constexpr u32 MAX_AVISOS_INVALIDOS = 40;
++
++bool AccesoInvalido(u32 direccion, u32 pc, bool escribir)
++{
++  s_invalidos_total++;
++  const u32 d = (direccion & ~3u) | (escribir ? 1u : 0u);
++  const u32 h = (((pc >> 2) ^ (d >> 8) * 31u) * 2654435761u) >> 26;
++  for (u32 k = 0; k < 4; k++)
++  {
++    Invalido& c = s_invalidos[(h + k) & 63];
++    if (c.n == 0)
++      c = {pc, d, 0};
++    if (c.pc == pc && (c.direccion >> 8) == (d >> 8))
++    {
++      c.n++;
++      break;
++    }
++  }
++  if (s_invalidos_avisados >= MAX_AVISOS_INVALIDOS)
++    return false;
++  s_invalidos_avisados++;
++  return true;
++}
++
++int AccesosInvalidos(u32* salida, int max)
++{
++  salida[0] = s_invalidos_total;
++  std::sort(s_invalidos.begin(), s_invalidos.end(), [](const Invalido& a, const Invalido& b) { return a.n > b.n; });
++  int n = 0;
++  for (; n < max && n < static_cast<int>(s_invalidos.size()) && s_invalidos[n].n; n++)
++  {
++    salida[1 + 3 * n] = s_invalidos[n].pc;
++    salida[2 + 3 * n] = s_invalidos[n].direccion;
++    salida[3 + 3 * n] = s_invalidos[n].n;
++  }
++  s_invalidos.fill({});
++  s_invalidos_total = 0;
++  return n;
++}
++
 +void ContarCaliente(int tabla, u32 pc, s32 ciclos)
 +{
 +  Caliente* t = s_calientes[tabla];
@@ -2188,10 +2282,10 @@ index 0000000..583a258
 +}  // namespace Puchi
 diff --git a/Source/Core/Core/Puchi.h b/Source/Core/Core/Puchi.h
 new file mode 100644
-index 0000000..0c6d166
+index 0000000..2d4a61f
 --- /dev/null
 +++ b/Source/Core/Core/Puchi.h
-@@ -0,0 +1,138 @@
+@@ -0,0 +1,145 @@
 +// PuchiEmulator: enganches entre Dolphin y la envoltura de la app (nucleos/gc/main.cpp).
 +// Sin hilos de Emscripten, la consola corre en una fibra: al acabar cada campo de vídeo, la CPU
 +// vuelve al bucle de CPUManager::Run y desde allí cede el control a la app hasta el siguiente.
@@ -2314,6 +2408,13 @@ index 0000000..0c6d166
 +void ContarCaliente(int tabla, u32 pc, s32 ciclos);
 +// Las `max` más repetidas de la tabla (pc, veces y ciclos, de mayor a menor) y la vacía; devuelve cuántas
 +int Calientes(int tabla, u32* salida, int max);
++// Lecturas y escrituras en direcciones que no existen (v0.81.22): Dolphin escribe un aviso con texto por cada
++// una (de 1,5 a 3,5 us, cien veces lo que la propia lectura), y un juego puede hacer más de mil por campo. Se
++// avisa de las primeras y el resto solo se cuenta; la lectura da 0 igual que antes. true si hay que avisar
++bool AccesoInvalido(u32 direccion, u32 pc, bool escribir);
++// Las `max` parejas de código y dirección más repetidas (pc, dirección, veces), y vacía la cuenta. En
++// salida[0], el total; devuelve cuántas parejas
++int AccesosInvalidos(u32* salida, int max);
 +extern u64 g_tr_traza;   // potencia de 2: escribe una de cada tantas entradas (0: nada)
 +// Ejecuta código traducido si lo hay en el PC; false si le toca a Dolphin.
 +bool Traducido(Core::System& system, PowerPC::PowerPCState& ppc);

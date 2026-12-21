@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { adoptarTextoDeRam, compararDol, dolEnRam, funcionesDeFuera, leerCalientes, MEDIDA_TR, medidaTraductor, modulosEnRam, ponerEnMapa, textoCalientes } from './traductorGc'
+import { adoptarTextoDeRam, compararDol, dolEnRam, funcionesDeFuera, leerCalientes, leerInvalidos, MEDIDA_TR, medidaTraductor, modulosEnRam, ponerEnMapa, textoCalientes } from './traductorGc'
 
 /** Un DOL mínimo con una sección de texto de 16 bytes en 0x80003100 */
 function dolDePrueba(): Uint8Array {
@@ -365,6 +365,34 @@ describe('direcciones más repetidas en Dolphin (GameCube, v0.81.12)', () => {
     ]
     expect(textoCalientes(l, true, 60)).toBe('800828c0 75%, 80000500 25%')
     expect(textoCalientes(l, false, 60)).toBe('800828c0 x5, 80000500 x1')
+  })
+})
+
+describe('accesos a direcciones que no existen (GameCube, v0.81.22)', () => {
+  const nucleo = (total: number, parejas: number[]) => {
+    const wasmMemory = new WebAssembly.Memory({ initial: 1 })
+    return {
+      wasmMemory,
+      _malloc: () => 64,
+      _free: () => {},
+      _gc_invalidos: (salida: number, max: number) => {
+        expect(parejas.length / 3).toBeLessThanOrEqual(max)
+        new Uint32Array(wasmMemory.buffer, salida, 1 + max * 3).set([total, ...parejas])
+        return parejas.length / 3
+      },
+    } as never
+  }
+
+  it('cuántos por campo y de dónde salen', () => {
+    expect(leerInvalidos(nucleo(78300, [0x80073778, 0x8, 60000, 0x8003462c, 0x81800001, 18300]), 60)).toEqual({
+      invalidos: 1305,
+      invalidosDonde: '80073778 lee 00000008 x1000, 8003462c escribe 81800000 x305',
+    })
+  })
+
+  it('sin ninguno, o con un núcleo de antes, no añade nada al registro', () => {
+    expect(leerInvalidos(nucleo(0, []), 60)).toEqual({})
+    expect(leerInvalidos({ wasmMemory: new WebAssembly.Memory({ initial: 1 }), _malloc: () => 64, _free: () => {} } as never, 60)).toEqual({})
   })
 })
 

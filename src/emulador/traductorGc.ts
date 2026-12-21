@@ -50,6 +50,8 @@ export interface ModuloConTraductor {
   _gc_tr_medida(cual: number): number
   /** v0.81.12; los núcleos de antes no la tienen */
   _gc_tr_calientes?(tabla: number, salida: number, max: number): number
+  /** Accesos a direcciones que no existen (v0.81.22) */
+  _gc_invalidos?(salida: number, max: number): number
   puchiTraductor?: { continuacion(pc: number): number; estado?: EstadoTr }
 }
 
@@ -702,6 +704,30 @@ export function leerCalientes(m: ModuloConTraductor, tabla: number, max: number)
 }
 
 /**
+ * Accesos del juego a direcciones que no existen (v0.81.22): cuántos por campo y los más repetidos, con el
+ * código que los hace. Dolphin da 0; antes, además, escribía un aviso por cada uno. Vacía la cuenta
+ */
+export function leerInvalidos(m: ModuloConTraductor, campos: number, max = 4): { invalidos?: number; invalidosDonde?: string } {
+  if (!m._gc_invalidos) return {}
+  const p = m._malloc(4 + max * 12)
+  if (!p) return {}
+  try {
+    const k = m._gc_invalidos(p, max)
+    const v = new Uint32Array(m.wasmMemory.buffer, p, 1 + max * 3)
+    if (!v[0]) return {}
+    const f = Math.max(1, campos)
+    const porCampo = (n: number) => Math.round((10 * n) / f) / 10
+    const donde = Array.from({ length: Math.max(0, k) }, (_, i) => {
+      const [pc, d, n] = [v[1 + i * 3], v[2 + i * 3], v[3 + i * 3]]
+      return `${hex(pc)} ${d & 1 ? 'escribe' : 'lee'} ${hex((d & ~3) >>> 0)} x${porCampo(n)}`
+    })
+    return { invalidos: porCampo(v[0]), ...(donde.length ? { invalidosDonde: donde.join(', ') } : {}) }
+  } finally {
+    m._free(p)
+  }
+}
+
+/**
  * Las direcciones más repetidas para «Rendimiento» (v0.81.12): en la de Dolphin, cada una con su parte de los
  * ciclos que hace el intérprete; en las otras, con las veces por campo
  */
@@ -730,6 +756,8 @@ export function medidaTraductor(ahora: number[], antes: number[], campos: number
   const r: Record<string, number | string> = {
     trActivo: ahora[MEDIDA_TR.activo],
     trPct: ciclos > 0 ? Math.round((1000 * d[MEDIDA_TR.ciclosTr]) / ciclos) / 10 : 0,
+    // Millones de ciclos de la consola por campo en código traducido (v0.81.22): el trabajo del juego
+    trMCiclos: Math.round(d[MEDIDA_TR.ciclosTr] / f / 1e4) / 100,
     trEntradas: Math.round(d[MEDIDA_TR.entradas] / f),
     trNoSoportadas: Math.round(d[MEDIDA_TR.noSoportadas] / f),
     trSinTraducir: Math.round(d[MEDIDA_TR.sinTraducir] / f),

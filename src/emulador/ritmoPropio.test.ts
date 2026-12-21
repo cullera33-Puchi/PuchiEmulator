@@ -2,6 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Motor, PeticionFotogramas, ResultadoFotogramas } from './motor'
 import { horaComun, MAX_DEUDA, MAX_IMAGENES_EN_VUELO, MS_SIN_PULSO, RitmoPropio } from './ritmoPropio'
 
+// La tanda siguiente va con setTimeout, que mueve el reloj de prueba, salvo donde se ponga otra cosa
+const seguirDePrueba = vi.hoisted(() => ({ crear: null as ((alSeguir: () => void) => unknown) | null }))
+vi.mock('./seguir', () => ({ crearSeguir: (alSeguir: () => void) => seguirDePrueba.crear?.(alSeguir) ?? null }))
+
 /** Motor de mentira: cuenta los fotogramas que le piden y no pinta nada */
 function motorDePrueba() {
   const peticiones: PeticionFotogramas[] = []
@@ -20,12 +24,10 @@ const entrada = { mascara: 0, turbo: 0, correr: 0, extra: 0 }
 describe('ritmo propio del hilo', () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
-    // Sin el canal de mensajes (v0.70.0): la tanda siguiente va con setTimeout, que mueve el reloj de prueba
-    vi.stubGlobal('MessageChannel', undefined)
   })
   afterEach(() => {
     vi.useRealTimers()
-    vi.unstubAllGlobals()
+    seguirDePrueba.crear = null
     vi.restoreAllMocks()
   })
 
@@ -38,6 +40,54 @@ describe('ritmo propio del hilo', () => {
     expect(total()).toBeLessThanOrEqual(61)
     expect(r.tomarMedida().pulsos).toBe(0)
     r.cerrar()
+  })
+
+  /** Consola de campo a campo (GameCube) que tarda `coste` ms, con un hilo que pierde `hueco` ms cada vez que cede */
+  function correrAtrasada(coste: number, hueco: number, segundos: number) {
+    const { motor, total } = motorDePrueba()
+    Object.assign(motor, { unoConDeuda: true })
+    const hacer = motor.fotogramas.bind(motor)
+    let reloj = performance.now()
+    vi.spyOn(performance, 'now').mockImplementation(() => reloj)
+    motor.fotogramas = (p) => {
+      reloj += coste
+      return hacer(p)
+    }
+    let pendiente: number | null = null
+    let seguir = () => {}
+    seguirDePrueba.crear = (f) => {
+      seguir = f
+      return { via: 'atomics', pedir: (ms: number) => (pendiente = ms), cerrar: () => {} }
+    }
+    const r = new RitmoPropio(motor, 60, 48000, () => undefined)
+    const fin = reloj + segundos * 1000
+    r.arrancar(entrada, 1, false)
+    while (reloj < fin) {
+      if (pendiente === null) {
+        reloj += 1
+        vi.advanceTimersByTime(1)
+        continue
+      }
+      reloj += pendiente + hueco
+      pendiente = null
+      seguir()
+    }
+    const m = r.tomarMedida()
+    r.cerrar()
+    return { porSegundo: total() / segundos, m }
+  }
+
+  it('atrasado, sigue sin perder tiempo entre campos y lo mide (F-Zero GX, v0.81.22)', () => {
+    // 16,5 ms por campo y 5 perdidos al ceder: las 46 imágenes por segundo del registro del usuario
+    const antes = correrAtrasada(16.5, 5, 5)
+    expect(antes.porSegundo).toBeGreaterThan(45)
+    expect(antes.porSegundo).toBeLessThan(48)
+    expect(antes.m.huecoSeguidas / antes.m.seguidas).toBeCloseTo(5, 0)
+    // Con 0,1 ms, llega a las 60
+    const ahora = correrAtrasada(16.5, 0.1, 5)
+    expect(ahora.porSegundo).toBeGreaterThan(59)
+    expect(ahora.m.perdidos).toBe(0)
+    expect(ahora.m.via).toBe('atomics')
   })
 
   it('al pulso de la pantalla, solo los que manda la página, y el reloj no añade ninguno', () => {

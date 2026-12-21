@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.81.22",
+    "fecha": "21/12/2026",
+    "cambios": [
+      "GameCube: el juego ya no pierde unos 5 ms en cada imagen cuando va justo. En F-Zero GX tiene que notarse en las carreras que bajaban a 40 o 46 imágenes por segundo.",
+      "Con el juego más cerca de su velocidad, el sonido debería rascar menos al acelerar.",
+      "PlayStation 2: la misma mejora en los juegos que van algo por debajo de su velocidad.",
+      "El registro dice cuánto tiempo se pierde entre imágenes, para seguir afinando."
+    ]
+  },
+  {
     "version": "0.81.21",
     "fecha": "21/12/2026",
     "cambios": [
