@@ -1,5 +1,14 @@
 # Cambios
 
+## 0.81.18 (21/12/2026)
+
+Contador de FPS en PlayStation 2 y GameCube, pedido por el usuario.
+
+- Interruptor «Contador de FPS» arriba del menú del juego, justo debajo de «Seguir jugando», solo en PlayStation 2 y GameCube (`conContadorFps` en `Juego.tsx`). Es un ajuste general (`ajustes.contadorFps`, apagado por defecto) y se anota en el registro («Contador de FPS»).
+- Contador en la esquina de arriba a la izquierda de la imagen (`ContadorFps`, `.contador-fps`): las imágenes que se ven por segundo y, debajo, la velocidad del juego frente a la consola en %. Con el avance rápido, debajo de su marca. Se pinta en la página: no recoge toques ni sale en las capturas de los estados.
+- Medida (`MedidorFps` en `src/lib/contadorFps.ts`): cada medio segundo, con lo del último segundo, a partir de dos cuentas de la sesión que no se ponen a cero (`Sesion.cuentas`). Con ritmo propio, el hilo manda con cada imagen los fotogramas del juego hechos desde que se abrió (`juego` en el evento `imagen`, `totalHechos` en `RitmoPropio`). En pausa, la medida empieza de nuevo.
+- Pruebas: `contadorFps.test.ts` y prueba de navegador con el disco de GameCube (el interruptor en su sitio, el contador con cifras y nada en Game Boy Advance). Con el disco de PS2, 60 FPS y el juego al 100 % en el navegador de pruebas.
+
 ## 0.81.17 (21/12/2026)
 
 Registro y estados del usuario con la v0.81.16 (F-Zero GX: «continúa rascando un poquito», sobre todo al cambiar de circuito, el sonido y las imágenes), solo en la carpeta temporal de trabajo. En la carrera, el juego va a 59,9 campos por segundo con 1 perdido cada 30 s. Al cambiar de circuito, dos parones de 2,3 y 1,5 s (294 y 149 campos perdidos) con 37 y 12 sombreadores nuevos: Dolphin los compila y espera el resultado de cada uno (de 60 a 120 ms). Al abrir el juego, unos 5 s con buena parte del código en el intérprete de Dolphin: las funciones donde el juego se para a mitad llegan una a una desde el hilo del traductor, detrás del análisis de lo que sale de la caché (esperas de hasta 3,1 s), y las que se piden antes de acabar ese análisis se quedan para siempre sin traducir.

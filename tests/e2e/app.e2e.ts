@@ -4810,6 +4810,47 @@ test('GameCube: si el hilo del traductor no arranca, el código se traduce en el
     .toContain('"trActivo":1')
 })
 
+test('GameCube y PlayStation 2: contador de FPS con su interruptor arriba del menú; en el resto de consolas no sale (v0.81.18)', async ({ page, browserName }) => {
+  const nucleo = fileURLToPath(new URL('../../public/nucleos/dolphin.wasm', import.meta.url))
+  const disco = rom('prueba-gc.iso')
+  test.skip(!existsSync(nucleo) || !existsSync(disco), 'Sin el núcleo de Dolphin o el disco de prueba de GameCube')
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(150_000)
+  await page.goto('/')
+  await selector(page).setInputFiles(disco)
+  await expect(page.getByText('Juego añadido a GameCube')).toBeVisible({ timeout: 20_000 })
+  await entrar(page, 'GameCube')
+  await page.getByRole('button', { name: /^prueba-gc, GameCube/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 90_000 })
+  await expect(page.getByTestId('contador-fps')).toHaveCount(0)
+  // El interruptor va justo debajo de «Seguir jugando»
+  await page.getByRole('button', { name: 'Menú' }).click()
+  const filas = page.locator('.lista').first().locator(':scope > .fila')
+  await expect(filas.nth(1)).toContainText('Contador de FPS')
+  await page.getByRole('switch', { name: 'Contador de FPS' }).click()
+  await page.getByRole('button', { name: 'Seguir jugando' }).click()
+  const contador = page.getByTestId('contador-fps')
+  await expect(contador).toBeVisible()
+  // Las imágenes que se ven y la velocidad del juego, medidas en el último segundo
+  await expect.poll(async () => Number((await contador.textContent())?.match(/(\d+) FPS/)?.[1] ?? 0), { timeout: 30_000 }).toBeGreaterThan(0)
+  await expect.poll(async () => Number((await contador.textContent())?.match(/juego (\d+) %/)?.[1] ?? 0), { timeout: 30_000 }).toBeGreaterThan(0)
+  // El contador no recoge los toques
+  expect(await contador.evaluate((e) => getComputedStyle(e).pointerEvents)).toBe('none')
+  const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
+  expect(registro).toContain('Contador de FPS')
+
+  // En Game Boy Advance, ni el interruptor ni el contador, aunque esté activado
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: 'Salir a la biblioteca' }).click()
+  await page.goto('/')
+  await anadir(page, 'prueba.gba')
+  await page.getByRole('button', { name: /prueba, Game Boy Advance/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
+  await expect(page.getByTestId('contador-fps')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await expect(page.getByRole('switch', { name: 'Contador de FPS' })).toHaveCount(0)
+})
+
 test('GameCube: un juego que cambia su propio código al arrancar también se traduce, con el código de la memoria (v0.81.16)', async ({ page, browserName }) => {
   const nucleo = fileURLToPath(new URL('../../public/nucleos/dolphin.wasm', import.meta.url))
   const disco = rom('prueba-gc-cambia.iso')

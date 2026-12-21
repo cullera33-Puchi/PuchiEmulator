@@ -26,9 +26,10 @@ export type EntradaRitmo = Omit<PeticionFotogramas, 'n'>
 export type EventoRitmo =
   /**
    * `cambio`: la imagen del núcleo ha cambiado desde la anterior que se mandó (v0.43.3). `entradaHora`
-   * (v0.81.14): en la primera imagen hecha con unos botones nuevos, cuándo los mandó la página
+   * (v0.81.14): en la primera imagen hecha con unos botones nuevos, cuándo los mandó la página. `juego`
+   * (v0.81.18): fotogramas del juego hechos desde que se abrió, para el contador de la pantalla
    */
-  | { evento: 'imagen'; imagenes: Imagenes; cambio: boolean; entradaHora?: number }
+  | { evento: 'imagen'; imagenes: Imagenes; cambio: boolean; entradaHora?: number; juego?: number }
   | { evento: 'fallo'; mensaje: string }
   /** La consola ha cambiado de ritmo (v0.43.0): la página cuenta los pulsos con él */
   | { evento: 'tiempos'; fps: number; frecuencia: number }
@@ -569,6 +570,7 @@ export class RitmoPropio {
     const sinSonido = this.velocidad > 1
     const r = this.motor.fotogramas({ n, ...this.entrada, sinImagen: !quiereImagen, sinSonido, adelantar })
     this.hechos += n
+    this.totalHechos += n
     if (this.horaEntrada && this.horaEntrada !== this.horaUsada) {
       this.horaUsada = this.horaEntrada
       this.horaSinImagen = true
@@ -610,6 +612,9 @@ export class RitmoPropio {
   /** Cuándo empezó la tanda que dio la última imagen (v0.81.15) */
   private inicioTandaImagen = 0
 
+  /** Fotogramas del juego hechos desde que se abrió (v0.81.18): van con cada imagen, para el contador */
+  private totalHechos = 0
+
   private mandar(imagenes: Imagenes): void {
     this.ultimaImagen = performance.now()
     this.ultimaEnviada = this.ultimaImagen
@@ -619,7 +624,7 @@ export class RitmoPropio {
     if (imagenes.mini) transferir.push(imagenes.mini)
     const entradaHora = this.horaSinImagen ? this.horaUsada : undefined
     this.horaSinImagen = false
-    this.emitir({ evento: 'imagen', imagenes, cambio: this.cambioPendiente, entradaHora }, transferir)
+    this.emitir({ evento: 'imagen', imagenes, cambio: this.cambioPendiente, entradaHora, juego: this.totalHechos }, transferir)
     this.cambioPendiente = false
   }
 }

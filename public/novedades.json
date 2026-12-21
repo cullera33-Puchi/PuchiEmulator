@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.81.18",
+    "fecha": "21/12/2026",
+    "cambios": [
+      "PlayStation 2 y GameCube: «Contador de FPS» arriba del menú del juego.",
+      "Enseña en la esquina de la imagen las imágenes por segundo y, debajo, la velocidad del juego frente a la consola.",
+      "Se queda activado para los dos hasta que lo quites."
+    ]
+  },
+  {
     "version": "0.81.17",
     "fecha": "21/12/2026",
     "cambios": [

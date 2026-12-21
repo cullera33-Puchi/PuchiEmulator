@@ -332,6 +332,34 @@
   background: rgb(251 191 36 / 0.9);
   pointer-events: none;
 }
+/* Contador de FPS (v0.81.18): arriba a la izquierda de la imagen; con el avance rápido, debajo de su marca */
+.imagen .contador-fps {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 4px 7px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.05;
+  font-variant-numeric: tabular-nums;
+  color: rgb(255 255 255 / 0.95);
+  background: rgb(0 0 0 / 0.55);
+  pointer-events: none;
+}
+.imagen .contador-fps .velocidad {
+  font-size: 10px;
+  font-weight: 600;
+  opacity: 0.8;
+}
+.imagen .marca-avance + .contador-fps {
+  top: 30px;
+}
 /* Intensidad (v0.55.0): «suave» es como eran la rejilla y las líneas antes; «media», la de por defecto */
 .imagen .filtro {
   --rejilla: 0.42;

@@ -3,7 +3,7 @@
  * según la orientación). El menú pausa el juego; al pasar la app a segundo plano también se pausa y
  * se guarda todo.
  */
-import { BedDouble, BookOpen, Check, ChevronRight, Disc, RotateCw, Wind, FastForward, Pencil, FolderOpen, Gamepad2, Menu, Monitor, Moon, NotebookPen, Palette, Play, Rewind, RotateCcw, Save, Upload, Volume1, Volume2, VolumeX, X, ScrollText, Sparkles, Camera, Share, FileCode } from 'lucide-react'
+import { BedDouble, BookOpen, Check, ChevronRight, Disc, RotateCw, Wind, FastForward, Pencil, FolderOpen, Gamepad2, Menu, Monitor, Moon, NotebookPen, Palette, Play, Rewind, RotateCcw, Save, Upload, Volume1, Volume2, VolumeX, X, ScrollText, Sparkles, Camera, Share, FileCode, Gauge } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Mando } from '../componentes/Mando'
 import { Hoja, Interruptor, Segmentado, useInterfaz } from '../componentes/Interfaz'
@@ -33,6 +33,7 @@ import { preparadoEnHilo } from '../emulador/conexion'
 import { paletaPara, temaPara } from '../lib/temas'
 import { SelectorTema } from '../componentes/SelectorTema'
 import { EditorNotas } from '../componentes/Notas'
+import { ContadorFps } from '../componentes/ContadorFps'
 import { Trucos } from '../componentes/Trucos'
 import { tieneTrucos } from '../lib/trucos'
 import { AjustesMando, ESCALAS } from '../componentes/AjustesMando'
@@ -946,6 +947,8 @@ export function Juego({ id, reanudar, alSalir }: Props) {
   // Mando que tapa la parte de abajo de la pantalla (v0.52.0, GameSir Pocket Taco): solo con el iPhone en
   // vertical y sin «Girar la pantalla». La imagen va a todo lo ancho entre la isla y el mando
   const tapado = !!ajustes.mandoFisico?.tapa && orientacionIPhone === 'vertical' && !girada
+  // Contador de FPS, en las consolas donde se mira la velocidad (v0.81.18, petición del usuario)
+  const conContadorFps = sistema === 'ps2' || sistema === 'gc'
   const alMandoRef = useRef<(e: EventoMando) => void>(() => undefined)
   alMandoRef.current = (e) => {
     if (e.tipo === 'uso') {
@@ -1084,6 +1087,8 @@ export function Juego({ id, reanudar, alSalir }: Props) {
               <FastForward size={13} fill="currentColor" />x{velocidad}
             </span>
           )}
+          {/* Contador de imágenes por segundo (v0.81.18), con su interruptor arriba del menú */}
+          {conContadorFps && ajustes.contadorFps && <ContadorFps sesion={sesion} />}
         </span>
       </div>
 
@@ -1344,6 +1349,24 @@ export function Juego({ id, reanudar, alSalir }: Props) {
             <Play size={20} /> Seguir jugando
           </button>
           <div className="separador" />
+          {conContadorFps && (
+            <>
+              <div className="fila justify-between">
+                <span className="flex flex-1 items-center gap-3">
+                  <Gauge size={20} className="text-acento dark:text-acento-oscuro" /> Contador de FPS
+                </span>
+                <Interruptor
+                  etiqueta="Contador de FPS"
+                  activo={ajustes.contadorFps}
+                  alCambiar={(v) => {
+                    cambiarAjustes({ contadorFps: v })
+                    registrar('info', 'Contador de FPS', { sistema, activo: v ? 1 : 0 })
+                  }}
+                />
+              </div>
+              <div className="separador" />
+            </>
+          )}
           <button className="fila" onClick={abrirEstados}>
             <Save size={20} className="text-acento dark:text-acento-oscuro" /> Estados guardados
           </button>

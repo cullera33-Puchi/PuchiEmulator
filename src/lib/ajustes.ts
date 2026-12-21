@@ -33,6 +33,8 @@ export interface Ajustes {
   /** Modo noche en el juego (v0.16.0): imagen y botones más oscuros y cálidos, sin vibración */
   modoNoche: boolean
   intensidadNoche: IntensidadNoche
+  /** Contador de imágenes por segundo en la esquina de la imagen, en PlayStation 2 y GameCube (v0.81.18) */
+  contadorFps: boolean
   /** Pausar y guardar tras estos minutos sin tocar nada (0: nunca), v0.19.0 */
   pausaSinTocar: 0 | 3 | 5 | 10
   /** Girar el juego un cuarto de vuelta con el iPhone en vertical, para jugar tumbado de lado con el bloqueo de orientación puesto (v0.22.0) */
@@ -214,6 +216,7 @@ export const POR_DEFECTO: Ajustes = {
   vibracion: true,
   modoNoche: false,
   intensidadNoche: 'media',
+  contadorFps: false,
   pausaSinTocar: 10,
   girarPantalla: 'no',
   volumen: 1,

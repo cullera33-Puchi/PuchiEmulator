@@ -431,6 +431,7 @@ export class Sesion {
     }
     const lienzo = this.o.lienzo
     this.medida.mostradas++
+    this.cuentaImagenes++
     this.imagenesVistas++
     if (this.tamano.ancho !== imagenes.ancho || this.tamano.alto !== imagenes.alto) {
       this.medida.cambiosTamano++
@@ -499,6 +500,7 @@ export class Sesion {
       return
     }
     if (e.cambio) this.imagenCambiada()
+    if (e.juego !== undefined) this.cuentaJuego = e.juego
     this.mostrar(e.imagenes)
     // Retraso del mando a la imagen (v0.81.14): de mandar unos botones nuevos a enseñar la primera imagen
     // hecha con ellos (lo que añade la app; el juego suma el suyo, que no se ve desde fuera)
@@ -559,6 +561,18 @@ export class Sesion {
 
   get enMarcha(): boolean {
     return this.corriendo
+  }
+
+  /** Imágenes enseñadas y fotogramas del juego desde que se abrió, sin ponerse a cero (v0.81.18) */
+  private cuentaImagenes = 0
+  private cuentaJuego = 0
+
+  /**
+   * Para el contador de la pantalla (v0.81.18): las dos cuentas y el ritmo de la consola. Con ritmo
+   * propio, los fotogramas del juego llegan con cada imagen
+   */
+  get cuentas(): { imagenes: number; juego: number; consolaHz: number } {
+    return { imagenes: this.cuentaImagenes, juego: this.cuentaJuego, consolaHz: 1000 / this.paso }
   }
 
   pausar(): void {
@@ -867,6 +881,7 @@ export class Sesion {
         const m = this.medida
         m.envios++
         m.fotogramas += r.hechos
+        this.cuentaJuego += r.hechos
         m.trabajo += r.msTrabajo
         m.pintar += r.msPintar
         if (r.imagenes) m.imagenes++
