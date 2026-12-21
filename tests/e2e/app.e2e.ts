@@ -4782,6 +4782,34 @@ function discoDeMentira(consola: 'gc' | 'wii', id: string, nombre: string): Buff
   return d
 }
 
+test('GameCube: si el hilo del traductor no arranca, el código se traduce en el hilo del juego (v0.81.14)', async ({ page, browserName }) => {
+  const nucleo = fileURLToPath(new URL('../../public/nucleos/dolphin.wasm', import.meta.url))
+  const disco = rom('prueba-gc.iso')
+  test.skip(!existsSync(nucleo) || !existsSync(disco), 'Sin el núcleo de Dolphin o el disco de prueba de GameCube')
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(120_000)
+  await page.goto('/')
+  await page.evaluate(() => localStorage.setItem('puchiemulator-gc-tr-aparte', 'roto'))
+  await selector(page).setInputFiles(disco)
+  await expect(page.getByText('Juego añadido a GameCube')).toBeVisible({ timeout: 20_000 })
+  await entrar(page, 'GameCube')
+  await page.getByRole('button', { name: /^prueba-gc, GameCube/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 90_000 })
+  const leerRastro = () =>
+    page.evaluate(() =>
+      (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[])
+        .filter((e) => e.m === 'Arranque de GameCube')
+        .map((e) => JSON.parse(e.x ?? '{}') as Record<string, number | string>),
+    )
+  await expect.poll(async () => (await leerRastro()).some((r) => r.paso === 'traducido'), { timeout: 60_000 }).toBe(true)
+  const pasos = (await leerRastro()).map((r) => r.paso)
+  expect(pasos).toContain('traductor sin hilo')
+  expect(pasos.indexOf('traductor sin hilo')).toBeLessThan(pasos.indexOf('traducido'))
+  await expect
+    .poll(async () => page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Rendimiento').map((e) => e.x ?? '').join('\n')), { timeout: 60_000 })
+    .toContain('"trActivo":1')
+})
+
 test('GameCube: los discos se reconocen por su cabecera, con su tarjeta en el inicio, y los de Wii no se añaden', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_OPFS)
   await page.goto('/')
@@ -4869,6 +4897,8 @@ test('GameCube con Dolphin: abre el disco de prueba, mando de GameCube, estados 
   const rastro = await leerRastro()
   const pasos = rastro.map((r) => r.paso)
   for (const p of ['consola', 'traduciendo', 'traducido', 'campo']) expect(pasos).toContain(p)
+  // La traducción va en su propio hilo (v0.81.14): el juego no se para mientras se traduce
+  expect(rastro.find((r) => r.paso === 'traduciendo')?.aparte).toBe(1)
   // Memoria de Dolphin ampliada al abrir (v0.81.6): 256 MB más 160
   expect(Number(rastro.find((r) => r.paso === 'consola')?.memMb)).toBeGreaterThanOrEqual(416)
   expect(rastro.find((r) => r.paso === 'traducido')?.trFunciones).toBeGreaterThan(0)
@@ -4920,4 +4950,12 @@ test('GameCube con Dolphin: abre el disco de prueba, mando de GameCube, estados 
   const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
   expect(registro).toContain('Fotograma capturado')
   expect(registro).not.toContain('El emulador ha fallado')
+
+  // Lo traducido se guarda en el iPhone (v0.81.14): al volver a abrir el juego, el ejecutable sale de la caché
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: 'Salir a la biblioteca' }).click()
+  await page.getByRole('button', { name: /^prueba-gc, GameCube/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 90_000 })
+  await expect.poll(async () => (await leerRastro()).some((r) => r.paso === 'ejecutable de la caché'), { timeout: 60_000 }).toBe(true)
+  await expect.poll(async () => cerca(await punto(80, 80), [220, 41, 40]), { timeout: 60_000 }).toBe(true)
 })

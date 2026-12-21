@@ -93,8 +93,8 @@ export function factorGc(v: ResolucionGc | string | undefined): ResolucionGc {
 }
 
 /** Opciones del adaptador de Dolphin (`NucleoDolphin.cargar`): la resolución y el código traducido */
-export function opcionesGc(c: { resolucionGc?: ResolucionGc | string; traductorGc?: boolean }): Record<string, string> {
-  return { 'gc-resolucion': factorGc(c.resolucionGc), 'gc-traductor': c.traductorGc === false ? 'no' : 'si' }
+export function opcionesGc(c: { resolucionGc?: ResolucionGc | string; traductorGc?: boolean; dosHilosGc?: boolean }): Record<string, string> {
+  return { 'gc-resolucion': factorGc(c.resolucionGc), 'gc-traductor': c.traductorGc === false ? 'no' : 'si', 'gc-hilos': c.dosHilosGc === true ? 'si' : 'no' }
 }
 
 /** La medida de la imagen de GameCube, para Ajustes */

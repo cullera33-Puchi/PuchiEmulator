@@ -23,7 +23,7 @@ import { APP_VERSION } from '../lib/version'
 import { conLibCrypt } from '../lib/libcrypt'
 import { limiteTapaPx } from '../lib/tapa'
 import { ficherosDelDisco, listaDeDiscos, nombreSbiPbp, tieneSbi } from '../lib/discos'
-import { ErrorDiscoGc, extraerCodigo } from '../lib/discoGc'
+import { ErrorDiscoGc, extraerCodigo, soloUnHiloGc } from '../lib/discoGc'
 import { duracion } from '../lib/estadisticas'
 import { enviarTexto, registrar, textoRegistro } from '../lib/registro'
 import { olvidarRastroGc, sinModulosGc } from '../lib/cierreGc'
@@ -52,6 +52,19 @@ interface Props {
   alSalir: () => void
 }
 
+
+/**
+ * Para las pruebas (v0.81.14): «puchiemulator-gc-tr-aparte» en localStorage pasa la traducción de GameCube a este
+ * hilo («no») o simula un hilo del traductor que no arranca («roto»)
+ */
+function pruebaTraductorGc(): Record<string, string> {
+  try {
+    const v = localStorage.getItem('puchiemulator-gc-tr-aparte')
+    return v === 'no' || v === 'roto' ? { 'gc-tr-aparte': v } : {}
+  } catch {
+    return {}
+  }
+}
 
 export function Juego({ id, reanudar, alSalir }: Props) {
   const ajustes = useAjustes()
@@ -333,7 +346,7 @@ export function Juego({ id, reanudar, alSalir }: Props) {
               // PlayStation 2 (v0.59.4): redondeo como la consola, también en la geometría, y filtro de WebGL
               ...(juego.sistema === 'ps2' ? opcionesPs2(c) : {}),
               // GameCube: la resolución interna (el lienzo de Dolphin se crea a esa medida)
-              ...(juego.sistema === 'gc' ? { ...opcionesGc(c), ...(sinModulosGc(juego.serie) ? { 'gc-modulos': 'no' } : {}) } : {}),
+              ...(juego.sistema === 'gc' ? { ...opcionesGc(c), ...(sinModulosGc(juego.serie) ? { 'gc-modulos': 'no' } : {}), ...(soloUnHiloGc(juego.serie) ? { 'gc-hilos': 'no' } : {}), ...pruebaTraductorGc() } : {}),
               // Neo Geo en las pruebas (v0.53.0): la BIOS y el juego de prueba propios, con los nombres y
               // tamaños de los de verdad, desde la carpeta de romsets modificados (el núcleo no mira su contenido)
               ...(juego.sistema === 'neogeo' && pruebasNeoGeo() ? { 'fbneo-allow-patched-romsets': 'enabled' } : {}),
@@ -426,7 +439,7 @@ export function Juego({ id, reanudar, alSalir }: Props) {
           ...(juego.sistema === 'n64' ? { resolucion: medidaN64(c.resolucionN64), dibujo: c.dibujoN64 === 'rapido' ? 'rapido' : 'completo' } : {}),
           ...(juego.sistema === 'psx' ? { resolucion: etiquetaFactor(factorPsx(c.resolucionPsx)) } : {}),
           // GameCube: la resolución interna y el código del juego de la cabecera del disco
-          ...(juego.sistema === 'gc' ? { resolucion: etiquetaFactor(factorGc(c.resolucionGc)), id: juego.serie ?? 'ninguno' } : {}),
+          ...(juego.sistema === 'gc' ? { resolucion: etiquetaFactor(factorGc(c.resolucionGc)), id: juego.serie ?? 'ninguno', hilos: creada.hilosNucleo, aislada: globalThis.crossOriginIsolated === true } : {}),
           // Ajustes de emulación de PlayStation 2 (v0.59.4)
           // y los hilos con que ha abierto de verdad (v0.60.0): uno si la app no está aislada
           ...(juego.sistema === 'ps2' ? { ps2: opcionesPs2(c), hilos: creada.hilosNucleo, aislada: globalThis.crossOriginIsolated === true } : {}),
@@ -1288,7 +1301,7 @@ export function Juego({ id, reanudar, alSalir }: Props) {
       </Hoja>
 
       <Hoja oscura abierta={menu && verPantalla} alCerrar={() => setVerPantalla(false)} titulo="Pantalla">
-        <AjustesPantalla juego={{ id, sistema }} />
+        <AjustesPantalla juego={{ id, sistema, serie: serie ?? sesion.current?.juego.serie }} />
         <button className="boton-texto mt-4 w-full py-2" onClick={() => setVerPantalla(false)}>
           Volver al menú
         </button>

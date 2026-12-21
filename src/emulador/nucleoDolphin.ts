@@ -17,8 +17,10 @@ import { zipSync } from 'fflate'
 import type { NombreNucleo } from '../lib/sistemas'
 import type { FicheroSombreadores, NucleoMotor } from './nucleo'
 import { prepararNucleo } from './nucleo'
+import { puedeDosHilos } from './nucleoPlay'
 import type { InfoTraductor, ModuloConTraductor, Traductor } from './traductorGc'
 import { activarTraductor, cargarTraductor, dolEnRam, leerCalientes, leerMedidasTr, medidaTraductor, revisarModulos, MUESTREO_HW, TABLA_CALIENTE, textoCalientes } from './traductorGc'
+import { TraductorAparte } from './traductorGcAparte'
 import type { MensajeRegistro } from './ritmoPropio'
 
 interface SistemaFicheros {
@@ -41,6 +43,8 @@ interface ModuloDolphin extends ModuloConTraductor {
   _gc_ajuste(clave: number, valor: number): void
   _gc_fotograma(): number
   _gc_presentadas(): number
+  /** Con dos hilos (v0.81.14): lo llama el hilo de dibujo con cada imagen */
+  puchiImagen?: (imagen: ImageBitmap, ancho: number, alto: number) => void
   _gc_mando(botones: number, sx: number, sy: number, cx: number, cy: number, l: number, r: number): void
   _gc_audio_copiar(destino: number, max: number): number
   _gc_frecuencia(): number
@@ -88,6 +92,11 @@ const CAMPOS_ENTRE_INTENTOS_TR = 30
  */
 const CAMPOS_ENTRE_MODULOS = 30
 const MAX_INTENTOS_TR = 120
+/**
+ * Si el hilo del traductor no entrega el ejecutable en este tiempo (v0.81.14), se traduce aquí, como antes: que
+ * un hilo que no arranca en el iPhone no deje el juego sin traducir
+ */
+const MS_ESPERA_APARTE = 30_000
 
 /**
  * Rastro del arranque (v0.81.4): en qué campos se anota y qué líneas del registro de Dolphin se copian. Si
@@ -143,7 +152,7 @@ export function avisosDolphin(registro: string, max = 3): string[] {
 }
 
 /** Medida acumulada del núcleo (`gc_medida`) */
-const MEDIDA = { msConsola: 0, msGpu: 1, dibujos: 2, sombreadores: 3, discoKb: 4, presentadas: 5, campos: 6, dspCrc: 7, axListas: 8, aiBloques: 9, aiMax: 10 } as const
+const MEDIDA = { msConsola: 0, msGpu: 1, dibujos: 2, sombreadores: 3, discoKb: 4, presentadas: 5, campos: 6, dspCrc: 7, axListas: 8, aiBloques: 9, aiMax: 10, msGpuHilo: 11, msEsperaGpu: 12, dosHilos: 13 } as const
 /** `gc_cpu` */
 const CPU = { pc: 0, lr: 1, parches: 5, mmu: 6 } as const
 
@@ -304,7 +313,21 @@ export function descomprimirEstado(datos: Uint8Array): Uint8Array | null {
 }
 
 export class NucleoDolphin implements NucleoMotor {
-  readonly nombre: NombreNucleo = 'dolphin'
+  readonly nombre: NombreNucleo
+  /**
+   * Con dos hilos (v0.81.14, núcleo dolphin2h con la app aislada): el dibujo de Dolphin va en su propio hilo, a
+   * la vez que el procesador, con su propio lienzo, y manda cada imagen en cuanto la presenta (`imagenAparte`)
+   */
+  readonly hilos: 1 | 2
+  /**
+   * Si Dolphin ha arrancado de verdad con dos hilos (tras el primer campo): un juego que Dolphin juega con uno
+   * (`CPUThread = False` en sus ajustes) dibuja en este hilo y en su lienzo, como el núcleo de un hilo
+   */
+  private dosActivo: boolean | null = null
+  get imagenAparte(): boolean {
+    return this.hilos === 2 && this.dosActivo !== false
+  }
+  alImagenAparte: ((imagen: ImageBitmap, ancho: number, alto: number) => void) | null = null
   /** Con el juego atrasado, un campo por tanda con su imagen (v0.81.10) */
   readonly unoSiAtrasado = true
   /** Un campo por tanda, recuperando el retraso sin esperar (v0.81.12) */
@@ -345,9 +368,30 @@ export class NucleoDolphin implements NucleoMotor {
   /** Los módulos no se traducen porque la app se cerró la vez anterior al traducir uno (para el registro) */
   private modulosPorCierre = false
   private antesTr: number[] = []
+  /**
+   * La traducción en su propio hilo (v0.81.14): el ejecutable, los módulos y las continuaciones se traducen
+   * sin parar el juego, y lo traducido se guarda en el iPhone para la vez siguiente. Sin ella (`gc-tr-aparte`
+   * a «no» o sin hilos dentro del hilo), como antes, en este hilo.
+   */
+  private aparte: TraductorAparte | null = null
+  private trAparte = true
+  /** El campo de la revisión siguiente de los módulos con la traducción aparte */
+  private revisionAparte = 0
+  /** El traductor y desde cuándo se espera al hilo, por si hay que traducir aquí */
+  private traductorAparte: Traductor | null = null
+  private desdeAparte = 0
+  private hiloRoto = false
+  private raiz = ''
 
-  private constructor(m: ModuloDolphin, lienzo: OffscreenCanvas, traductor: Traductor | null, errorTr: string) {
+  private constructor(m: ModuloDolphin, lienzo: OffscreenCanvas, traductor: Traductor | null, errorTr: string, hilos: 1 | 2) {
     this.m = m
+    this.hilos = hilos
+    this.nombre = hilos === 2 ? 'dolphin2h' : 'dolphin'
+    // El hilo de dibujo manda cada imagen a este hilo con Module.puchiImagen (WebGL.cpp del parche)
+    m.puchiImagen = (imagen, ancho, alto) => {
+      if (this.alImagenAparte) this.alImagenAparte(imagen, ancho, alto)
+      else imagen.close()
+    }
     this.lienzoGL = lienzo
     this.traductor = traductor
     this.errorTr = errorTr
@@ -372,7 +416,8 @@ export class NucleoDolphin implements NucleoMotor {
     // Solo era para saber si hay WebGL 2: se suelta en seguida (Safari limita los contextos abiertos)
     prueba.getExtension('WEBGL_lose_context')?.loseContext()
     const raiz = `${import.meta.env.BASE_URL}nucleos/`
-    const { crear, modulo } = await prepararNucleo('dolphin')
+    const hilos: 1 | 2 = opciones['gc-hilos'] === 'si' && puedeDosHilos() ? 2 : 1
+    const { crear, modulo } = await prepararNucleo(hilos === 2 ? 'dolphin2h' : 'dolphin')
     let fallo: (e: unknown) => void = () => undefined
     const fallado = new Promise<never>((_, rechazar) => (fallo = rechazar))
     const creado = crear({
@@ -403,6 +448,8 @@ export class NucleoDolphin implements NucleoMotor {
     // Antes de arrancar el disco
     m._gc_ajuste(1, Math.max(1, Math.min(3, Math.round(factor))))
     m._gc_ajuste(2, opciones['gc-medir'] === 'si' ? 1 : 0)
+    // Con dos hilos (v0.81.14): el hilo de dibujo se crea al arrancar la consola, en el primer campo
+    if (hilos === 2) m._gc_ajuste(6, 1)
     let traductor: Traductor | null = null
     let errorTr = ''
     if (opciones['gc-traductor'] !== 'no') {
@@ -412,9 +459,13 @@ export class NucleoDolphin implements NucleoMotor {
         errorTr = `no se ha podido cargar el traductor (${e instanceof Error ? e.message : String(e)})`
       }
     }
-    const n = new NucleoDolphin(m, lienzo, traductor, errorTr)
+    const n = new NucleoDolphin(m, lienzo, traductor, errorTr, hilos)
     n.sinModulos = opciones['gc-modulos'] === 'no'
     n.modulosPorCierre = n.sinModulos
+    n.trAparte = opciones['gc-tr-aparte'] !== 'no' && typeof Worker !== 'undefined'
+    // Para las pruebas: un hilo del traductor que falla al arrancar (la vuelta a traducir aquí)
+    n.hiloRoto = opciones['gc-tr-aparte'] === 'roto'
+    n.raiz = raiz
     return n
   }
 
@@ -448,7 +499,7 @@ export class NucleoDolphin implements NucleoMotor {
   }
 
   get imagenGL(): boolean {
-    return true
+    return !this.imagenAparte
   }
 
   /** Un campo de vídeo; true si Dolphin ha dibujado una imagen nueva en el lienzo. */
@@ -465,6 +516,7 @@ export class NucleoDolphin implements NucleoMotor {
     this.msCampos += ms
     this.camposMedidos++
     ++this.camposTotales
+    if (this.hilos === 2 && this.dosActivo === null) this.dosActivo = this.m._gc_medida(MEDIDA.dosHilos) === 1
     if (this.infoTr && this.campoCarga === 0 && this.m._gc_medida(MEDIDA.discoKb) > 0) this.campoCarga = this.camposTotales
     const enCarga = this.campoCarga > 0 && this.camposTotales - this.campoCarga <= CAMPOS_RASTRO_CARGA && (this.camposTotales - this.campoCarga) % CADA_RASTRO_CARGA === 0
     if (CAMPOS_RASTRO.has(this.camposTotales) || enCarga) this.rastro(CAMPOS_RASTRO.has(this.camposTotales) ? 'campo' : 'carga', { msCampo: Math.round(ms) })
@@ -476,8 +528,10 @@ export class NucleoDolphin implements NucleoMotor {
       if (ms > this.parones.msMax) this.parones.msMax = ms
     }
     if (this.traductor) this.probarTraductor()
+    else if (this.aparte) this.seguirAparte()
     else if (this.infoTr && this.camposTotales % CAMPOS_ENTRE_MODULOS === 0) this.revisarModulos()
-    return this.m._gc_presentadas() > 0
+    // Con dos hilos, la imagen no está en este lienzo: llega aparte (alImagenAparte)
+    return this.m._gc_presentadas() > 0 && !this.imagenAparte
   }
 
   /** Activa el código traducido cuando el ejecutable del disco ya está en la memoria de la consola */
@@ -501,7 +555,26 @@ export class NucleoDolphin implements NucleoMotor {
       this.rastro('sin traducir', { trError: this.errorTr })
       return
     }
-    this.rastro('traduciendo', { dolKb: Math.round(this.m._gc_dol_tam() / 1024) })
+    this.rastro('traduciendo', { dolKb: Math.round(this.m._gc_dol_tam() / 1024), aparte: this.trAparte ? 1 : 0 })
+    if (this.trAparte) {
+      try {
+        // Hasta que llegue lo traducido, el juego sigue con el intérprete de Dolphin
+        const roto = this.hiloRoto ? () => new Worker(URL.createObjectURL(new Blob(['throw new Error("hilo roto (prueba)")'], { type: 'text/javascript' }))) : undefined
+        this.aparte = TraductorAparte.iniciar(this.m, traductor, { raiz: this.raiz, sinModulos: this.sinModulos, crearHilo: roto, alAviso: (paso, datos) => this.rastro(paso, datos) })
+        this.traductorAparte = traductor
+        this.desdeAparte = performance.now()
+        return
+      } catch (e) {
+        // Sin hilo para el traductor: como antes, aquí
+        this.aparte = null
+        this.rastro('traductor sin hilo', { trError: e instanceof Error ? e.message : String(e) })
+      }
+    }
+    this.traducirAqui(traductor)
+  }
+
+  /** Traduce el ejecutable en este hilo, con el juego parado mientras dura (como hasta la v0.81.13) */
+  private traducirAqui(traductor: Traductor): void {
     try {
       this.infoTr = activarTraductor(this.m, traductor)
       this.antesTr = leerMedidasTr(this.m)
@@ -510,6 +583,44 @@ export class NucleoDolphin implements NucleoMotor {
     } catch (e) {
       this.errorTr = e instanceof Error ? e.message : String(e)
       this.rastro('sin traducir', { trError: this.errorTr })
+    }
+  }
+
+  /** Con la traducción aparte: recoge el ejecutable traducido cuando llega y revisa los módulos */
+  private seguirAparte(): void {
+    const a = this.aparte
+    if (!a) return
+    if (!this.infoTr) {
+      if (a.info) {
+        this.traductorAparte = null
+        this.infoTr = a.info
+        this.antesTr = leerMedidasTr(this.m)
+        // La primera revisión de los módulos, al momento: al seguir una partida, el del juego ya está cargado y,
+        // si está en la caché, se pone en seguida
+        this.revisionAparte = this.camposTotales
+      } else if (a.error || performance.now() - this.desdeAparte > MS_ESPERA_APARTE) {
+        // El hilo ha fallado o no contesta: se traduce aquí
+        const motivo = a.error || 'el hilo del traductor no ha contestado'
+        const traductor = this.traductorAparte
+        a.cerrar()
+        this.aparte = null
+        this.traductorAparte = null
+        this.rastro('traductor sin hilo', { trError: motivo })
+        if (traductor) this.traducirAqui(traductor)
+        return
+      }
+      if (!this.infoTr) return
+    }
+    if (this.sinModulos || this.camposTotales < this.revisionAparte) return
+    this.revisionAparte = this.camposTotales + CAMPOS_ENTRE_MODULOS
+    try {
+      const c = a.revisar((mod) =>
+        this.rastro('traduciendo módulo', { trModulo: mod.id, trModuloKb: Math.round(mod.textos.reduce((s, t) => s + t.tam, 0) / 1024), juego: this.m.UTF8ToString(this.m._gc_id()), aparte: 1 }),
+      )
+      if (c.quitados.length) this.rastro('módulo quitado', { trQuitados: c.quitados.join(',') })
+    } catch (e) {
+      this.sinModulos = true
+      this.rastro('módulo sin traducir', { trError: e instanceof Error ? e.message : String(e) })
     }
   }
 
@@ -733,15 +844,20 @@ export class NucleoDolphin implements NucleoMotor {
    * del disco, imágenes por campo y los parones (campos de más de 33 ms) según su causa.
    */
   medida(): Record<string, number | string> {
-    const ahora = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => this.m._gc_medida(i))
-    const d = ahora.map((v, i) => v - this.antes[i])
+    const ahora = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((i) => (i === MEDIDA.aiMax ? 0 : this.m._gc_medida(i)))
+    const d = ahora.map((v, i) => v - (this.antes[i] ?? 0))
     this.antes = ahora
     const f = Math.max(1, d[MEDIDA.campos])
+    // Con dos hilos (v0.81.14): msGpu es lo que trabaja el hilo de dibujo, a la vez que el procesador;
+    // msEsperaGpu, lo que el procesador lo espera (dentro de msConsola), y msCpu, el resto de msConsola
+    const dos = this.imagenAparte
+    const msGpu = dos ? d[MEDIDA.msGpuHilo] : d[MEDIDA.msGpu]
+    const msNoCpu = dos ? d[MEDIDA.msEsperaGpu] + d[MEDIDA.msGpu] : d[MEDIDA.msGpu]
     const r: Record<string, number | string> = {
       campos: d[MEDIDA.campos],
       msConsola: redondeo(d[MEDIDA.msConsola] / f),
-      msCpu: redondeo(Math.max(0, d[MEDIDA.msConsola] - d[MEDIDA.msGpu]) / f),
-      msGpu: redondeo(d[MEDIDA.msGpu] / f),
+      msCpu: redondeo(Math.max(0, d[MEDIDA.msConsola] - msNoCpu) / f),
+      msGpu: redondeo(msGpu / f),
       dibujos: Math.round(d[MEDIDA.dibujos] / f),
       sombreadores: d[MEDIDA.sombreadores],
       discoKb: Math.round(d[MEDIDA.discoKb]),
@@ -759,6 +875,11 @@ export class NucleoDolphin implements NucleoMotor {
       axListas: redondeo(d[MEDIDA.axListas] / f, 2),
       aiBloques: redondeo(d[MEDIDA.aiBloques] / f, 1),
       aiMax: this.m._gc_medida(MEDIDA.aiMax),
+    }
+    if (dos) {
+      r.hilos = 2
+      r.msEsperaGpu = redondeo(d[MEDIDA.msEsperaGpu] / f)
+      r.dosHilosActivo = this.m._gc_medida(MEDIDA.dosHilos)
     }
     // El código traducido: lo que hizo al activarse (una vez) y, desde entonces, cuánto trabajo hace
     if (!this.trInformado && this.infoTr) {
@@ -794,6 +915,8 @@ export class NucleoDolphin implements NucleoMotor {
         e.medidas.reanudaciones = 0
         e.medidas.entradasReanudacion = 0
       }
+      // Con la traducción aparte, sus medidas (módulos, caché y continuaciones pedidas al otro hilo)
+      if (this.aparte) Object.assign(r, this.aparte.tomarMedidas())
       const dolphin = leerCalientes(this.m, TABLA_CALIENTE.dolphin, 8)
       if (dolphin.length) r.trDolphinCaliente = textoCalientes(dolphin, true, d[MEDIDA.campos])
       const err2 = leerCalientes(this.m, TABLA_CALIENTE.noSoportadas, 5)
@@ -814,14 +937,19 @@ export class NucleoDolphin implements NucleoMotor {
 
   descargar(): void {
     this.lienzoGL.removeEventListener('webglcontextlost', this.alPerderContexto)
+    this.aparte?.cerrar()
+    this.aparte = null
     // Primero se para la consola (suelta lo suyo con la tarjeta gráfica todavía puesta) y después el lienzo
     try {
-      this.m._gc_descargar?.()
+      // Con dos hilos no se para por dentro (esperaría al hilo de dibujo): se termina el hilo del motor entero,
+      // como siempre con la GameCube, y la partida ya está guardada antes
+      if (!this.imagenAparte) this.m._gc_descargar?.()
     } catch {
       /* ya parada o rota: nada */
     }
     try {
-      ;(this.lienzoGL.getContext('webgl2') as WebGL2RenderingContext | null)?.getExtension('WEBGL_lose_context')?.loseContext()
+      // Con dos hilos, este lienzo no tiene contexto (pedirlo lo crearía); el del hilo de dibujo se va con el hilo
+      if (!this.imagenAparte) (this.lienzoGL.getContext('webgl2') as WebGL2RenderingContext | null)?.getExtension('WEBGL_lose_context')?.loseContext()
     } catch {
       /* sin contexto, nada */
     }

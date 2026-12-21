@@ -329,3 +329,21 @@ export async function extraerCodigo(f: FicheroLeible, alProgreso?: (texto: strin
     bytes,
   }
 }
+
+/**
+ * Juegos que Dolphin juega siempre con un hilo (v0.81.14): `CPUThread = False` en sus ajustes por juego
+ * (Data/Sys/GameSettings del commit 2a1bcd93, por las tres primeras letras del código del disco). Con el dibujo
+ * en otro hilo se desincronizan: F-Zero GX cambia de tubería de órdenes en la carrera y el hilo de dibujo lee
+ * basura («FIFO: Unknown Opcode»). En ellos, la app usa el núcleo de un hilo aunque «Dos hilos» esté activado.
+ */
+const SOLO_UN_HILO_GC = new Set([
+  'G2M', 'G4Z', 'G96', 'G97', 'GDV', 'GEA', 'GFZ', 'GGC', 'GGV', 'GIC', 'GIH', 'GIQ',
+  'GIS', 'GIT', 'GKB', 'GL5', 'GLR', 'GLS', 'GM2', 'GMB', 'GPL', 'GPO', 'GPS', 'GQN',
+  'GQP', 'GR6', 'GRA', 'GSB', 'GSN', 'GST', 'GSZ', 'GT3', 'GU2', 'GU3', 'GU4', 'GUP',
+  'GVD', 'GVS', 'GWH', 'GWR', 'GWT', 'GWX', 'GXX', 'DLS',
+])
+
+/** Si Dolphin juega este juego solo con un hilo (por el código del disco, p. ej. GFZE01) */
+export function soloUnHiloGc(serie?: string | null): boolean {
+  return !!serie && SOLO_UN_HILO_GC.has(serie.slice(0, 3).toUpperCase())
+}

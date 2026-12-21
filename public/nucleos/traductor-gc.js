@@ -25,7 +25,7 @@
     i32_clz: 0x67, i32_add: 0x6A, i32_sub: 0x6B, i32_mul: 0x6C, i32_div_s: 0x6D, i32_div_u: 0x6E,
     i32_and: 0x71, i32_or: 0x72, i32_xor: 0x73, i32_shl: 0x74, i32_shr_s: 0x75, i32_shr_u: 0x76,
     i32_rotl: 0x77, i32_rotr: 0x78,
-    i64_add: 0x7C, i64_sub: 0x7D, i64_mul: 0x7E, i64_and: 0x83, i64_or: 0x84, i64_xor: 0x85,
+    i64_add: 0x7C, i64_sub: 0x7D, i64_mul: 0x7E, i64_div_u: 0x80, i64_and: 0x83, i64_or: 0x84, i64_xor: 0x85,
     i64_shl: 0x86, i64_shr_s: 0x87, i64_shr_u: 0x88, i64_rotl: 0x89, i64_rotr: 0x8A,
     f64_abs: 0x99, f64_neg: 0x9A, f64_ceil: 0x9B, f64_floor: 0x9C, f64_trunc: 0x9D, f64_nearest: 0x9E,
     f64_add: 0xA0, f64_sub: 0xA1, f64_mul: 0xA2, f64_div: 0xA3, f64_copysign: 0xA6,
@@ -120,8 +120,12 @@
       this.imports.push({ mod, nombre, clase: 0, tipo: t });
       return this.nImportFunc++;
     }
-    importarMemoria(mod, nombre, min, max) { this.imports.push({ mod, nombre, clase: 2, min, max }); }
+    // compartida (v0.81.14): la memoria de un núcleo con hilos (SharedArrayBuffer); necesita máximo
+    importarMemoria(mod, nombre, min, max, compartida) { this.imports.push({ mod, nombre, clase: 2, min, max: compartida && max === undefined ? 65536 : max, compartida: !!compartida }); }
     importarTabla(mod, nombre, min) { this.imports.push({ mod, nombre, clase: 1, min }); }
+    // Global importada (v0.81.14): la casilla de la tabla donde va un módulo reubicable (su segmento de
+    // elementos empieza en global.get de ella). Índice de global (las importadas van primero).
+    importarGlobal(mod, nombre, tipo) { this.imports.push({ mod, nombre, clase: 3, tipoValor: tipo }); return this.imports.filter((x) => x.clase === 3).length - 1; }
     // Reserva una función (para poder llamarla antes de tener su código); devuelve su índice.
     reservar(params, results) {
       const f = { tipo: this.tipo(params, results), locales: [], codigo: null };
@@ -155,7 +159,8 @@
           s.nombre(im.mod); s.nombre(im.nombre); s.u8(im.clase);
           if (im.clase === 0) s.u32(im.tipo);
           else if (im.clase === 1) { s.u8(T.funcref); s.u8(0); s.u32(im.min); }
-          else if (im.max === undefined) { s.u8(0); s.u32(im.min); } else { s.u8(1); s.u32(im.min); s.u32(im.max); }
+          else if (im.clase === 3) { s.u8(T[im.tipoValor]); s.u8(0); }
+          else if (im.max === undefined) { s.u8(0); s.u32(im.min); } else { s.u8(im.compartida ? 3 : 1); s.u32(im.min); s.u32(im.max); }
         }
       });
       seccion(3, (s) => { s.u32(this.funciones.length); for (const f of this.funciones) s.u32(f.tipo); });
@@ -167,7 +172,9 @@
       if (this.elementos.length) seccion(9, (s) => {
         s.u32(this.elementos.length);
         for (const e of this.elementos) {
-          s.u8(0); s.u8(O.i32_const); s.s32(e.offset); s.u8(O.end);
+          s.u8(0);
+          if (e.global !== undefined) { s.u8(0x23); s.u32(e.global); } else { s.u8(O.i32_const); s.s32(e.offset); }
+          s.u8(O.end);
           s.u32(e.funcs.length); for (const f of e.funcs) s.u32(f);
         }
       });
@@ -353,9 +360,11 @@
     RAM: 0,
     SPRD: 0,   // con Dolphin: su vector de SPR (ppc_state.spr)
     EXC: 0,    // con Dolphin: sus excepciones pendientes (ppc_state.Exceptions)
+    RELOJ: 0,  // con Dolphin: CoreTiming::Globals (el reloj para mftb, v0.81.14); 0, mftb lo hace Dolphin
+    COMPARTIDA: 0,  // 1: la memoria del núcleo es compartida (dolphin2h, v0.81.14): los módulos la importan así
   };
   // Bases para Dolphin: la RAM, el bloque de estado y el mapa viven en la memoria de Dolphin.
-  function ponerBases(b) { if (b.ram !== undefined) M.RAM = b.ram >>> 0; if (b.estado !== undefined) M.ESTADO = b.estado >>> 0; if (b.mapa !== undefined) M.MAPA = b.mapa >>> 0; if (b.spr !== undefined) M.SPRD = b.spr >>> 0; if (b.exc !== undefined) M.EXC = b.exc >>> 0; if (b.l1 !== undefined) M.L1 = b.l1 >>> 0; if (b.l1tam !== undefined) M.L1TAM = b.l1tam >>> 0; if (b.fifoPtr !== undefined) M.FIFO_PTR = b.fifoPtr >>> 0; if (b.fifoBase !== undefined) M.FIFO_BASE = b.fifoBase >>> 0; }
+  function ponerBases(b) { if (b.ram !== undefined) M.RAM = b.ram >>> 0; if (b.estado !== undefined) M.ESTADO = b.estado >>> 0; if (b.mapa !== undefined) M.MAPA = b.mapa >>> 0; if (b.spr !== undefined) M.SPRD = b.spr >>> 0; if (b.exc !== undefined) M.EXC = b.exc >>> 0; if (b.l1 !== undefined) M.L1 = b.l1 >>> 0; if (b.l1tam !== undefined) M.L1TAM = b.l1tam >>> 0; if (b.fifoPtr !== undefined) M.FIFO_PTR = b.fifoPtr >>> 0; if (b.fifoBase !== undefined) M.FIFO_BASE = b.fifoBase >>> 0; if (b.reloj !== undefined) M.RELOJ = b.reloj >>> 0; if (b.compartida !== undefined) M.COMPARTIDA = b.compartida ? 1 : 0; }
   // Con Dolphin, las SPR se leen y escriben en su propio vector (M.SPRD, sin copiarlas en cada
   // entrada). Se leen todas menos las que Dolphin calcula al leerlas (DEC, tiempo, WPAR, UPMC e
   // IABR) y se escriben solo las que no tienen efectos: DSISR, DAR, SRR0 y 1, SPRG0 a 3 y GQR0 a 7.
@@ -746,6 +755,24 @@
     // Con this.fprf (funciones que leen el FPSCR con mcrfs o mffs, como las de matemáticas de F-Zero GX),
     // las instrucciones de coma flotante ponen FPRF y las comparaciones FPCC, como el Interpreter de
     // Dolphin; en el resto no se calcula (nadie lo lee antes de que otra lo cambie).
+    // mftb y mfspr de TL o TU (v0.81.14): el registro de tiempo como SystemTimers::GetFakeTimeBase de Dolphin,
+    // TB = inicio + (global_timer + slice_length - ciclos que quedan - ticks del inicio) / 12, con los ciclos que
+    // quedan en el local de la cuenta (dc); como Dolphin, lo deja también en TL y TU. Sin overclock (lo mira el
+    // núcleo al dar el reloj). En el análisis no hay cuenta: vale cualquier local (el código no se usa).
+    tiempoBase(rd, n) {
+      if (n !== 268 && n !== 269) return false;
+      const c = this.c, tb = this.t('i64'), dc = this.dc !== undefined ? this.dc : 0;
+      c.i32(0); c.mem(O.i64_load, 3, M.RELOJ);
+      c.i32(0); c.mem(O.i32_load, 2, M.RELOJ + 8); c.op(O.i64_extend_i32_s); c.op(O.i64_add);
+      c.get(dc); c.op(O.i64_extend_i32_s); c.op(O.i64_sub);
+      c.i32(0); c.mem(O.i64_load, 3, M.RELOJ + 24); c.op(O.i64_sub);
+      c.i64(12); c.op(O.i64_div_u);
+      c.i32(0); c.mem(O.i64_load, 3, M.RELOJ + 16); c.op(O.i64_add);
+      c.set(tb);
+      c.i32(0); c.get(tb); c.mem(O.i64_store, 2, sprDir(268));
+      this.W(rd, () => { c.get(tb); if (n === 269) { c.i64(32); c.op(O.i64_shr_u); } c.op(O.i32_wrap_i64); });
+      return true;
+    }
     instr(d) {
       if (!this.fprf) return this.instrBase(d);
       const clase = FPRF_OPS[d.n];
@@ -935,6 +962,7 @@
           return true;
         case 'mfmsr': this.W(rd, () => this.memI32(M.MSR)); return true;
         case 'mtmsr': this.ponMemI32(M.MSR, () => this.R(rd)); return true;
+        case 'mftb': return ctx.dolphin && M.RELOJ ? this.tiempoBase(rd, d.spr) : false;
         case 'mfspr': {
           const n = d.spr;
           if (n === 1) this.W(rd, () => {
@@ -943,6 +971,7 @@
           });
           else if (n === 8) this.W(rd, () => this.R(S.LR));
           else if (n === 9) this.W(rd, () => this.R(S.CTR));
+          else if ((n === 268 || n === 269) && ctx.dolphin && M.RELOJ) return this.tiempoBase(rd, n);
           else if (ctx.dolphin && SPR_LEER_NO.has(n)) return false;   // lo calcula Dolphin al leerla
           else this.W(rd, () => { c.i32(0); c.mem(O.i32_load, 2, sprDir(n)); });
           return true;
@@ -1717,9 +1746,14 @@
     const paginas = Math.ceil((M.MAPA + MAPA_L1 + ((textoLen >>> 12) + 4) * 0x1080 + 16) / 65536);
 
     const mod = new Modulo();
-    mod.importarMemoria('env', 'mem', paginas);
-    const slotBase = enModulo ? enModulo.slotBase : 1;
+    mod.importarMemoria('env', 'mem', paginas, undefined, !!M.COMPARTIDA);
+    // Reubicable (v0.81.14): el módulo no sabe en qué casilla de la tabla irá (se traduce en otro hilo o sale
+    // de la caché): sus casillas empiezan en 0 y su segmento de elementos, en la global env.base. Su propio
+    // código no usa sus casillas (llama a sus funciones directamente): al ponerlo, se suman a `propias`.
+    const reubicable = !!(enModulo && enModulo.reubicable);
+    const slotBase = enModulo ? (reubicable ? 0 : enModulo.slotBase) : 1;
     if (enModulo) mod.importarTabla('env', 'tabla', slotBase);
+    const globalBase = reubicable ? mod.importarGlobal('env', 'base', 'i32') : undefined;
     // Caché bloqueada y tubería de órdenes sin pasar por Dolphin (v0.81.13): en el módulo principal, con las bases
     // puestas, hwL y hwE hacen esos accesos y llaman a mmioL y mmioE para el resto; todo el código (y los módulos y
     // las continuaciones, que los importan como mmioL y mmioE) los usa a ellos
@@ -1808,14 +1842,14 @@
       if (hw) { mod.exportar('hwL', 0, ayu.hwL); mod.exportar('hwE', 0, ayu.hwE); }
       mod.datos.push({ offset: M.ESTADO + M.TABLAS, bytes: tablasEstimacion() });
     }
-    mod.elementos.push({ offset: slotBase, funcs: unidades.map((u) => indice.get(u.inicio)) });
+    mod.elementos.push({ offset: slotBase, global: globalBase, funcs: unidades.map((u) => indice.get(u.inicio)) });
     const bytes = mod.binario();
     const t2 = ahora();
     // Las casillas de cada función en el mapa las pone el anfitrión (ponerEnMapa): [dirección, casilla]
     const mapa = unidades.map((u) => [u.inicio, slotBase + u.k]);
     const base = { dolphin: ctx.dolphin, mmio: ctx.mmio, nanPpc: ctx.nanPpc, modo, pausa: ctx.pausa, fmaRapida: ctx.fmaRapida, gqrRapido: ctx.gqrRapido, colas, flujo, textoLo, textoLen, an: anVista, slot };
     return { bytes, analisis: an, estad: ctx.estad, ms: { analisis: t1 - t0, generar: t2 - t1, total: t2 - t0 }, textoLo, textoLen, paginas,
-      base, mapa, nTabla: slotBase + unidades.length };
+      base, mapa, nTabla: slotBase + unidades.length, propias, reubicable };
   }
 
   // Pone las casillas en el mapa de dos niveles de una memoria de pruebas (sin Dolphin): las páginas
@@ -1885,6 +1919,15 @@
     return piezas;
   }
 
+  // Un módulo reubicable ya puesto en la tabla desde la casilla `base` (v0.81.14): sus casillas pasan a ser las
+  // de verdad (las usan las continuaciones y los módulos que lo llaman). Una sola vez.
+  function reubicar(tr, base) {
+    if (!tr.reubicable || tr.reubicado !== undefined) return;
+    for (const [a, k] of tr.propias) tr.propias.set(a, k + base);
+    tr.nTabla += base;
+    tr.reubicado = base;
+  }
+
   // Continuación: la parte de una función traducida que empieza en el bloque A (una dirección de
   // vuelta de una llamada o una cabecera de bucle), en un módulo aparte que comparte la memoria y
   // la tabla. Sirve para seguir después de una pausa (los marcos de quien llamaba se deshicieron).
@@ -1920,7 +1963,7 @@
     const pf = { inicio: A, bloques, porDir: new Map(bloques.map((b, i) => [b.inicio, i])),
       usados: F.usados, wPropio: F.wPropio, rPropio: F.rPropio, fprf: F.fprf, conservaLR: false, hojaCorta: false };
     const mod = new Modulo();
-    mod.importarMemoria('env', 'mem', tr.paginas);
+    mod.importarMemoria('env', 'mem', tr.paginas, undefined, !!M.COMPARTIDA);
     mod.importarTabla('env', 'tabla', tr.nTabla);
     const { imp, ayu } = importsAparte(mod);
     const tipoFunc = mod.tipo([], ['i32']);
@@ -1985,7 +2028,7 @@
     const pf = { inicio: F.inicio, bloques, porDir: new Map(bloques.map((b, i) => [b.inicio, i])), entradas: true,
       usados: F.usados, wPropio: F.wPropio, rPropio: F.rPropio, fprf: F.fprf, conservaLR: false, hojaCorta: false };
     const mod = new Modulo();
-    mod.importarMemoria('env', 'mem', tr.paginas);
+    mod.importarMemoria('env', 'mem', tr.paginas, undefined, !!M.COMPARTIDA);
     mod.importarTabla('env', 'tabla', tr.nTabla);
     const { imp, ayu } = importsAparte(mod);
     const tipoFunc = mod.tipo([], ['i32']);
@@ -2050,6 +2093,7 @@
     const wPropio = [...fn.wPropio].sort((a, b) => a - b);
     if (ctx.modo === 'locales') for (const s of usados) em.loc[s] = em.nuevoLocal(tipoRanura(s));
     const L = em.nuevoLocal('i32'), dc = em.nuevoLocal('i32'), tr = em.nuevoLocal('i32');
+    em.dc = dc;   // mftb (generador, tiempoBase)
     // prólogo
     for (const s of usados) em.cargarRanura(s);
     c.i32(0); c.mem(O.i32_load, 2, M.ESTADO + M.DC); c.set(dc);
@@ -2773,7 +2817,7 @@
     mod.definir(idx, [[3, 'i32']], c);
   }
 
-  G.traductor = { traducir, continuacion, reanudacion, ponerEnMapa, leerMapa, MAPA_BASE, MAPA_TAM };
+  G.traductor = { traducir, continuacion, reanudacion, reubicar, ponerEnMapa, leerMapa, MAPA_BASE, MAPA_TAM };
 })(globalThis.GC || (globalThis.GC = {}));
 
 'use strict';

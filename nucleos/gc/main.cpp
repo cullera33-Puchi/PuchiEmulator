@@ -10,6 +10,7 @@
 // La partida es la tarjeta de memoria de la ranura A, siempre en /tarjeta/A.raw (parche en
 // GCMemcardRaw.cpp). Los estados se hacen en memoria entre campos (State::PuchiGuardarEstado).
 
+#include <cstddef>
 #include <cstdio>
 #include <cstring>
 #include <deque>
@@ -64,6 +65,7 @@
 #include "DiscIO/Volume.h"
 #include "InputCommon/ControllerInterface/ControllerInterface.h"
 #include "UICommon/UICommon.h"
+#include "VideoCommon/Fifo.h"
 #include "VideoCommon/OpcodeDecoding.h"
 #include "VideoCommon/VideoConfig.h"
 
@@ -132,6 +134,8 @@ u64 s_ticks_antes = 0;
 double s_ms_total = 0;
 double s_campos = 0;
 u32 s_presentadas_total = 0;
+// Con dos hilos (gc_ajuste 6)
+[[maybe_unused]] bool s_dos_hilos = false;
 
 void Anotar(const std::string& linea)
 {
@@ -316,13 +320,16 @@ EMSCRIPTEN_KEEPALIVE int gc_iniciar(int ancho, int alto)
   Puchi::g_mando = GCPadStatus{};
   Puchi::g_mando.isConnected = true;
   Puchi::g_ceder = Ceder;
+  Puchi::g_lienzo_ancho = ancho > 0 ? ancho : 640;
+  Puchi::g_lienzo_alto = alto > 0 ? alto : 480;
   Anotar("[puchi] lienzo " + std::to_string(ancho) + "x" + std::to_string(alto));
   s_iniciado = true;
   return 0;
 }
 
 // Ajustes antes de arrancar. 1: resolución interna (1 a 3). 2: medir. 3: registro a la consola. 4: dibujo por
-// software (para el reproductor de capturas).
+// software (para el reproductor de capturas). 6: dos hilos (solo en dolphin2h, v0.81.14): el dibujo de Dolphin
+// en su propio hilo, a la vez que el procesador; devuelve si se ha puesto (gc_dos_hilos).
 EMSCRIPTEN_KEEPALIVE void gc_ajuste(int clave, int valor)
 {
   switch (clave)
@@ -339,6 +346,22 @@ EMSCRIPTEN_KEEPALIVE void gc_ajuste(int clave, int valor)
     break;
   case 5:  // alfa de destino sin mezcla de dos fuentes (Puchi::g_alfa_destino)
     Puchi::g_alfa_destino = valor;
+    break;
+  case 6:
+#ifdef __EMSCRIPTEN_PTHREADS__
+    s_dos_hilos = valor != 0;
+    // Por debajo de los ajustes de cada juego: si Dolphin juega uno con un hilo (CPUThread = False, como
+    // F-Zero GX), manda el del juego. gc_medida(13) dice después si ha arrancado con dos
+    if (s_dos_hilos)
+    {
+      Config::SetBase(Config::MAIN_CPU_THREAD, true);
+      Config::GetLayer(Config::LayerType::CurrentRun)->DeleteKey(Config::MAIN_CPU_THREAD.GetLocation());
+    }
+    else
+    {
+      Config::SetCurrent(Config::MAIN_CPU_THREAD, false);
+    }
+#endif
     break;
   case 10:  // traza del código traducido: una de cada 2^valor entradas (0: nada)
     Puchi::g_tr_traza = valor > 0 && valor < 63 ? (1ull << valor) : 0;
@@ -572,12 +595,35 @@ EMSCRIPTEN_KEEPALIVE int gc_tarjeta_volcar()
   return PuchiTarjetaVolcar();
 }
 
+// Con dos hilos (v0.81.14), el hilo de dibujo se para mientras se guarda o se carga un estado, como hace
+// Dolphin con su PauseAndLock: si no, sigue leyendo la tubería de órdenes con los punteros de antes y los
+// escribe encima de los cargados (la GPU se desincroniza: «FIFO: Unknown Opcode»)
+struct PausaDibujo
+{
+  bool dos = Core::System::GetInstance().IsDualCoreMode();
+  PausaDibujo()
+  {
+    if (dos)
+      Core::System::GetInstance().GetFifo().PauseAndLock();
+  }
+  ~PausaDibujo()
+  {
+    if (dos)
+      Core::System::GetInstance().GetFifo().RestoreState(true);
+  }
+};
+
 EMSCRIPTEN_KEEPALIVE int gc_estado_guardar(const char* ruta)
 {
   if (!s_arrancado || s_terminado)
     return 1;
   std::vector<u8> datos;
-  if (!State::PuchiGuardarEstado(Core::System::GetInstance(), datos))
+  bool bien;
+  {
+    PausaDibujo pausa;
+    bien = State::PuchiGuardarEstado(Core::System::GetInstance(), datos);
+  }
+  if (!bien)
   {
     s_error = "No se ha podido guardar el estado.";
     return 2;
@@ -601,7 +647,12 @@ EMSCRIPTEN_KEEPALIVE int gc_estado_cargar(const char* ruta)
     if (!f.ReadBytes(datos.data(), datos.size()))
       return 2;
   }
-  if (!State::PuchiCargarEstado(Core::System::GetInstance(), datos))
+  bool bien;
+  {
+    PausaDibujo pausa;
+    bien = State::PuchiCargarEstado(Core::System::GetInstance(), datos);
+  }
+  if (!bien)
   {
     s_error = "El estado no es de esta versión o de este juego.";
     return 3;
@@ -641,7 +692,8 @@ EMSCRIPTEN_KEEPALIVE const char* gc_registro()
 }
 
 // Contadores acumulados: 0 ms dentro de la consola, 1 ms de GPU, 2 dibujos, 3 sombreadores,
-// 4 KB leídos del disco, 5 imágenes presentadas, 6 campos
+// 4 KB leídos del disco, 5 imágenes presentadas, 6 campos. Con dos hilos (v0.81.14): 11 ms que trabaja el
+// hilo de dibujo, 12 ms que el procesador lo espera y 13, 1 si la consola va con dos hilos
 EMSCRIPTEN_KEEPALIVE double gc_medida(int cual)
 {
   switch (cual)
@@ -673,6 +725,12 @@ EMSCRIPTEN_KEEPALIVE double gc_medida(int cual)
     Puchi::g_ai_max = 0;
     return static_cast<double>(m);
   }
+  case 11:
+    return Puchi::g_us_gpu_hilo / 1000.0;
+  case 12:
+    return Puchi::g_us_espera_gpu / 1000.0;
+  case 13:
+    return s_arrancado && Core::System::GetInstance().IsDualCoreMode() ? 1 : 0;
   default:
     return 0;
   }
@@ -697,16 +755,19 @@ EMSCRIPTEN_KEEPALIVE u8* gc_tr_ram()
 }
 // Reserva el bloque de estado (64 KB) y el primer nivel del mapa (v0.81.11: toda la RAM, en páginas de
 // 4 KB; las páginas del mapa, con gc_tr_pagina). [lo, lo + len): el texto del DOL. Devuelve el bloque.
+// El bloque de estado y el primer nivel del mapa, fijos (v0.81.14): el código traducido lleva sus direcciones
+// dentro, y con una dirección que no cambia entre sesiones el de una sesión vale para la siguiente (caché)
+alignas(65536) static u8 s_tr_estado[65536];
+static u32 s_tr_mapa[0x01800000 >> 12];
+
 EMSCRIPTEN_KEEPALIVE u8* gc_tr_preparar(u32 lo, u32 len)
 {
   Puchi::g_tr_activo = false;
-  std::free(Puchi::g_tr_estado);
   Puchi::LiberarMapa();
-  Puchi::g_tr_estado = static_cast<u8*>(std::aligned_alloc(65536, 65536));
-  Puchi::g_tr_mapa = static_cast<u32*>(std::calloc(0x01800000 >> 12, 4));
-  if (!Puchi::g_tr_estado || !Puchi::g_tr_mapa)
-    return nullptr;
-  std::memset(Puchi::g_tr_estado, 0, 65536);
+  Puchi::g_tr_estado = s_tr_estado;
+  Puchi::g_tr_mapa = s_tr_mapa;
+  std::memset(s_tr_estado, 0, sizeof(s_tr_estado));
+  std::memset(s_tr_mapa, 0, sizeof(s_tr_mapa));
   Puchi::g_tr_lo = lo;
   Puchi::g_tr_len = len;
   Puchi::g_tr_est = {};
@@ -852,6 +913,19 @@ EMSCRIPTEN_KEEPALIVE void gc_tr_hardware(u32* salida)
   salida[3] = static_cast<u32>(reinterpret_cast<uintptr_t>(memory.GetL1Cache()));
   salida[4] = memory.GetL1Cache() ? memory.GetL1CacheSize() : 0;
 }
+// El reloj de Dolphin para mftb en el código traducido (v0.81.14): la dirección de CoreTiming::Globals, o 0 con
+// overclock (el código traducido cuenta los ciclos que quedan sin el factor de DowncountToCycles)
+static_assert(offsetof(CoreTiming::Globals, global_timer) == 0);
+static_assert(offsetof(CoreTiming::Globals, slice_length) == 8);
+static_assert(offsetof(CoreTiming::Globals, fake_TB_start_value) == 16);
+static_assert(offsetof(CoreTiming::Globals, fake_TB_start_ticks) == 24);
+EMSCRIPTEN_KEEPALIVE u32 gc_tr_reloj()
+{
+  auto& g = Core::System::GetInstance().GetCoreTiming().GetGlobals();
+  if (g.last_OC_factor_inverted != 1.0f)
+    return 0;
+  return static_cast<u32>(reinterpret_cast<uintptr_t>(&g));
+}
 // Punteros (en la tabla de funciones) de los accesos fuera de la RAM, para importarlos sin JavaScript
 EMSCRIPTEN_KEEPALIVE void gc_tr_funciones(int* salida)
 {
@@ -869,7 +943,7 @@ EMSCRIPTEN_KEEPALIVE double gc_tr_medida(int cual)
   const u64 v[] = {e.entradas, e.noSoportadas, e.sinTraducir, e.pausas, e.paradas, e.continuaciones,
                    e.sinContinuacion, e.ciclosTr, e.ciclosInt, e.bloquesInt, e.mmioL, e.mmioE,
                    e.invalidadas, e.invalidadaDir, e.cambios, e.cambioDir, Puchi::g_tr_activo ? 1u : 0u,
-                   e.esperas, e.modulosQuitados, e.moduloQuitadoDir};
+                   e.esperas, e.modulosQuitados, e.moduloQuitadoDir, e.pedidas};
   return cual >= 0 && cual < static_cast<int>(std::size(v)) ? static_cast<double>(v[cual]) : 0;
 }
 

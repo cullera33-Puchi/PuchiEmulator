@@ -89,6 +89,11 @@ export interface PeticionFotogramas {
   sinSonido?: boolean
   /** Con el juego atrasado, dejar pedido el fotograma siguiente si el núcleo lo admite (v0.70.0) */
   adelantar?: boolean
+  /**
+   * Cuándo mandó la página estos botones (`horaComun`, v0.81.14): para medir el retraso del mando a la imagen.
+   * Solo viaja con la entrada del ritmo propio
+   */
+  hora?: number
 }
 
 export interface ResultadoFotogramas {
@@ -138,6 +143,14 @@ export class Motor {
   private glNuevo = false
   /** Hay una imagen nueva del núcleo que aún no se ha pintado (v0.43.0) */
   private imagenPendiente = false
+  /**
+   * GameCube con dos hilos (v0.81.14): la imagen llega aparte, cuando el hilo de dibujo la presenta. Mientras
+   * corre el ritmo propio va a `alImagenAparte`; si no, se queda la última aquí (la saca `pintar`) o la recibe
+   * quien la espera (tras cargar un estado)
+   */
+  private aparte: Imagenes | null = null
+  private esperaAparte: ((i: Imagenes | null) => void) | null = null
+  alImagenAparte: ((i: Imagenes) => boolean) | null = null
 
   private constructor(nucleo: NucleoMotor, pintor: Pintor, c: ConfigMotor) {
     this.nucleo = nucleo
@@ -145,6 +158,49 @@ export class Motor {
     this.disposicion = c.disposicion
     this.reduccion = c.reduccion ?? 1
     this.conRebobinado = c.conRebobinado
+    if (nucleo.imagenAparte) nucleo.alImagenAparte = (imagen, ancho, alto) => this.llegaAparte({ imagen, ancho, alto })
+  }
+
+  private llegaAparte(i: Imagenes): void {
+    const espera = this.esperaAparte
+    if (espera) {
+      this.esperaAparte = null
+      espera(i)
+      return
+    }
+    if (this.alImagenAparte?.(i)) return
+    this.aparte?.imagen.close()
+    this.aparte = i
+  }
+
+  /** Si la imagen llega aparte (v0.81.14) */
+  get imagenAparte(): boolean {
+    return this.nucleo.imagenAparte === true
+  }
+
+  /**
+   * La siguiente imagen que llegue aparte, como mucho en `ms` (v0.81.14): tras cargar un estado, la que la
+   * página enseña con el juego parado. Si ya ha llegado una, esa
+   */
+  esperarImagenAparte(ms: number): Promise<Imagenes | null> {
+    if (this.aparte) {
+      const i = this.aparte
+      this.aparte = null
+      return Promise.resolve(i)
+    }
+    this.esperaAparte?.(null)
+    return new Promise((resolver) => {
+      const plazo = setTimeout(() => {
+        if (this.esperaAparte !== fin) return
+        this.esperaAparte = null
+        resolver(null)
+      }, ms)
+      const fin = (i: Imagenes | null) => {
+        clearTimeout(plazo)
+        resolver(i)
+      }
+      this.esperaAparte = fin
+    })
   }
 
   static async crear(c: ConfigMotor): Promise<{ motor: Motor; info: InfoMotor }> {
@@ -278,6 +334,11 @@ export class Motor {
   private ultimaFirma = 0
 
   private pintar(): Imagenes | null {
+    if (this.nucleo.imagenAparte) {
+      const i = this.aparte
+      this.aparte = null
+      return i
+    }
     const gl = this.nucleo.lienzoGL
     if (gl) {
       if (!this.glNuevo || !this.nucleo.imagenGL) return null
@@ -483,6 +544,11 @@ export class Motor {
   }
 
   descargar(): void {
+    this.alImagenAparte = null
+    this.esperaAparte?.(null)
+    this.esperaAparte = null
+    this.aparte?.imagen.close()
+    this.aparte = null
     this.nucleo.descargar()
   }
 }

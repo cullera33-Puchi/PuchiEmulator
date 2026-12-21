@@ -10,6 +10,7 @@ import type { Sistema } from '../lib/sistemas'
 import { esLibro } from '../emulador/pantallasDS'
 import { Check } from 'lucide-react'
 import { Interruptor, Segmentado } from './Interfaz'
+import { soloUnHiloGc } from '../lib/discoGc'
 
 /** Disposiciones de DS, con una línea que explica cada una. */
 const OPCIONES_DS: ['apiladas' | 'lado' | 'libro' | 'grande', string, string][] = [
@@ -19,7 +20,7 @@ const OPCIONES_DS: ['apiladas' | 'lado' | 'libro' | 'grande', string, string][] 
   ['grande', 'Grande y pequeña', 'Una grande y la otra en miniatura, que se mueve'],
 ]
 
-export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sistema } } = {}) {
+export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sistema; serie?: string } } = {}) {
   const ajustes = useAjustes()
   const a = juego ? controlesDe(ajustes, juego.id) : ajustes
   const cambiar = (cambio: Partial<ControlesMando>) => (juego ? cambiarMandoJuego(juego.id, cambio) : cambiarAjustes(cambio))
@@ -134,6 +135,18 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
                 <Interruptor etiqueta="Traducir el código del juego" activo={a.traductorGc !== false} alCambiar={(v) => cambiar({ traductorGc: v })} />
               </div>
               <span className="text-[13px] text-zinc-500">Mucho más rápido. Quítalo solo si un juego falla con él.</span>
+            </div>
+            <div className="separador" />
+            <div className="fila flex-col items-stretch gap-1 py-3">
+              <div className="flex items-center justify-between">
+                <span>{juego ? 'Dos hilos (en pruebas)' : 'GameCube: dos hilos (en pruebas)'}</span>
+                <Interruptor etiqueta="Dos hilos de GameCube" activo={a.dosHilosGc === true} alCambiar={(v) => cambiar({ dosHilosGc: v })} />
+              </div>
+              <span className="text-[13px] text-zinc-500">
+                {soloUnHiloGc(juego?.serie)
+                  ? 'Este juego va siempre con un hilo: con el dibujo aparte falla (lo dice Dolphin en sus ajustes del juego).'
+                  : 'El dibujo a la vez que el procesador, en otro hilo. Sin probar aún en el iPhone: si el juego falla o la app se cierra, quítalo. Algunos juegos, como F-Zero GX, van siempre con un hilo.'}
+              </span>
             </div>
           </>
         )}

@@ -176,9 +176,11 @@ describe('claveImagen (v0.51.2)', () => {
     expect(claveImagen(a, 'j', 'psx')).not.toBe(claveImagen({ ...a, mandos: { j: { resolucionPsx: '2' } } }, 'j', 'psx'))
     expect(claveImagen({ ...a, mandos: { j: { resolucionN64: '3' } } }, 'j', 'snes')).toBe('')
     // GameCube: la resolución interna
-    expect(claveImagen(a, 'j', 'gc')).toBe('1|si')
-    expect(claveImagen({ ...a, mandos: { j: { resolucionGc: '2' } } }, 'j', 'gc')).toBe('2|si')
-    expect(claveImagen({ ...a, mandos: { j: { traductorGc: false } } }, 'j', 'gc')).toBe('1|no')
+    expect(claveImagen(a, 'j', 'gc')).toBe('1|si|no')
+    expect(claveImagen({ ...a, mandos: { j: { resolucionGc: '2' } } }, 'j', 'gc')).toBe('2|si|no')
+    expect(claveImagen({ ...a, mandos: { j: { traductorGc: false } } }, 'j', 'gc')).toBe('1|no|no')
+    // Dos hilos (v0.81.14, en pruebas): apagado por defecto; cambiarlo reabre el juego
+    expect(claveImagen({ ...a, mandos: { j: { dosHilosGc: true } } }, 'j', 'gc')).toBe('1|si|si')
   })
 })
 

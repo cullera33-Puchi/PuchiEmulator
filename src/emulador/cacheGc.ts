@@ -1,0 +1,214 @@
+/**
+ * GameCube: el código traducido guardado en el iPhone (v0.81.14), para no traducirlo otra vez en la sesión
+ * siguiente. Va en OPFS, en la carpeta `traducido`, un fichero por traducción (el ejecutable o un módulo del
+ * juego) comprimido con gzip: una cabecera, el módulo de WebAssembly y, en los módulos, sus datos (con ellos
+ * el hilo del traductor vuelve a analizarlo igual, para las continuaciones).
+ *
+ * La clave es un SHA-256 de todo lo que decide el resultado: el código traducido, la versión de la app, las
+ * direcciones de Dolphin que lleva dentro el código y las opciones. Los de otras versiones se borran solos.
+ * Todo esto es la traducción de un juego del usuario: se queda en su iPhone y nunca sale de él.
+ */
+
+const CARPETA = 'traducido'
+const MAGIA = 0x50474354 // «PGCT»
+
+export interface CabeceraCacheGc {
+  version: string
+  nTabla: number
+  /** La dirección de cada función, en el orden de la tabla (para comprobar el análisis de después) */
+  inicios: number[]
+  fuera: { dir: number; tam: number }[]
+  funciones: number
+  /** Los datos del módulo guardados detrás del código: dirección y tamaño de cada trozo */
+  datos: { dir: number; tam: number }[]
+}
+
+export interface EntradaCacheGc {
+  cab: CabeceraCacheGc
+  bytes: Uint8Array
+  datos: { dir: number; bytes: Uint8Array }[]
+}
+
+/** La clave de una traducción: SHA-256 (en hexadecimal, 32 cifras) de los trozos y del texto que la describe */
+export async function claveCacheGc(trozos: Uint8Array[], texto: string): Promise<string> {
+  const t = new TextEncoder().encode(texto)
+  let n = t.length
+  for (const x of trozos) n += x.length + 4
+  const todo = new Uint8Array(n)
+  let p = 0
+  todo.set(t, p)
+  p += t.length
+  for (const x of trozos) {
+    new DataView(todo.buffer).setUint32(p, x.length, true)
+    p += 4
+    todo.set(x, p)
+    p += x.length
+  }
+  const h = new Uint8Array(await crypto.subtle.digest('SHA-256', todo))
+  return Array.from(h.subarray(0, 16), (b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+async function carpeta(crear: boolean): Promise<FileSystemDirectoryHandle | null> {
+  try {
+    const raiz = await navigator.storage.getDirectory()
+    return await raiz.getDirectoryHandle(CARPETA, { create: crear })
+  } catch {
+    return null
+  }
+}
+
+const nombre = (version: string, clave: string) => `${version}-${clave}.gctr`
+
+async function comprimir(b: Uint8Array): Promise<Uint8Array> {
+  if (typeof CompressionStream === 'undefined') return b
+  const s = new Blob([b as BlobPart]).stream().pipeThrough(new CompressionStream('gzip'))
+  return new Uint8Array(await new Response(s).arrayBuffer())
+}
+
+async function descomprimir(b: Uint8Array): Promise<Uint8Array> {
+  // gzip empieza por 1f 8b; sin CompressionStream se guardó tal cual
+  if (b[0] !== 0x1f || b[1] !== 0x8b) return b
+  const s = new Blob([b as BlobPart]).stream().pipeThrough(new DecompressionStream('gzip'))
+  return new Uint8Array(await new Response(s).arrayBuffer())
+}
+
+/** Junta la cabecera, el módulo y los datos en un bloque */
+export function empaquetarCacheGc(cab: CabeceraCacheGc, bytes: Uint8Array, datos: Uint8Array[]): Uint8Array {
+  const c = new TextEncoder().encode(JSON.stringify(cab))
+  const total = 12 + c.length + bytes.length + datos.reduce((s, d) => s + d.length, 0)
+  const r = new Uint8Array(total)
+  const v = new DataView(r.buffer)
+  v.setUint32(0, MAGIA, true)
+  v.setUint32(4, c.length, true)
+  v.setUint32(8, bytes.length, true)
+  r.set(c, 12)
+  let p = 12 + c.length
+  r.set(bytes, p)
+  p += bytes.length
+  for (const d of datos) {
+    r.set(d, p)
+    p += d.length
+  }
+  return r
+}
+
+/** Lo contrario de `empaquetarCacheGc`; null si no encaja */
+export function desempaquetarCacheGc(r: Uint8Array): EntradaCacheGc | null {
+  if (r.length < 12) return null
+  const v = new DataView(r.buffer, r.byteOffset, r.length)
+  if (v.getUint32(0, true) !== MAGIA) return null
+  const nc = v.getUint32(4, true)
+  const nb = v.getUint32(8, true)
+  if (12 + nc + nb > r.length) return null
+  const cab = JSON.parse(new TextDecoder().decode(r.subarray(12, 12 + nc))) as CabeceraCacheGc
+  let p = 12 + nc
+  const bytes = r.slice(p, p + nb)
+  p += nb
+  const datos: EntradaCacheGc['datos'] = []
+  for (const d of cab.datos) {
+    if (p + d.tam > r.length) return null
+    datos.push({ dir: d.dir, bytes: r.slice(p, p + d.tam) })
+    p += d.tam
+  }
+  return { cab, bytes, datos }
+}
+
+/** Guarda una traducción (en el hilo del traductor, sin prisa). Si no se puede, no pasa nada: se traducirá otra vez */
+export async function guardarCacheGc(clave: string, cab: CabeceraCacheGc, bytes: Uint8Array, datos: Uint8Array[]): Promise<boolean> {
+  try {
+    const dir = await carpeta(true)
+    if (!dir) return false
+    const comprimido = await comprimir(empaquetarCacheGc(cab, bytes, datos))
+    // Primero con otro nombre y después se renombra: un fichero a medias nunca tiene el nombre bueno
+    const fichero = await dir.getFileHandle(`${nombre(cab.version, clave)}.tmp`, { create: true })
+    const conAcceso = fichero as FileSystemFileHandle & { createSyncAccessHandle?: () => Promise<{ write(b: Uint8Array, o: { at: number }): number; truncate(n: number): void; flush(): void; close(): void }> }
+    if (conAcceso.createSyncAccessHandle) {
+      const a = await conAcceso.createSyncAccessHandle()
+      try {
+        a.truncate(0)
+        a.write(comprimido, { at: 0 })
+        a.flush()
+      } finally {
+        a.close()
+      }
+    } else {
+      const w = await fichero.createWritable()
+      await w.write(comprimido as BlobPart)
+      await w.close()
+    }
+    const mover = fichero as FileSystemFileHandle & { move?: (n: string) => Promise<void> }
+    if (mover.move) await mover.move(nombre(cab.version, clave))
+    else {
+      // Sin move: se copia (Safari antiguo)
+      const f = await dir.getFileHandle(nombre(cab.version, clave), { create: true })
+      const w = await f.createWritable()
+      await w.write(comprimido as BlobPart)
+      await w.close()
+      await dir.removeEntry(`${nombre(cab.version, clave)}.tmp`)
+    }
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** Lee una traducción guardada; null si no está o no se puede leer */
+export async function leerCacheGc(version: string, clave: string): Promise<EntradaCacheGc | null> {
+  try {
+    const dir = await carpeta(false)
+    if (!dir) return null
+    const f = await (await dir.getFileHandle(nombre(version, clave))).getFile()
+    const e = desempaquetarCacheGc(await descomprimir(new Uint8Array(await f.arrayBuffer())))
+    return e && e.cab.version === version ? e : null
+  } catch {
+    return null
+  }
+}
+
+/** Borra una traducción guardada (no encaja con lo que hay ahora) */
+export async function borrarCacheGc(version: string, clave: string): Promise<void> {
+  try {
+    const dir = await carpeta(false)
+    await dir?.removeEntry(nombre(version, clave))
+  } catch {
+    /* ya no estaba */
+  }
+}
+
+/** Borra lo de otras versiones de la app y lo que quedó a medias */
+export async function limpiarCacheGc(version: string): Promise<number> {
+  let borrados = 0
+  try {
+    const dir = await carpeta(false)
+    if (!dir) return 0
+    const nombres: string[] = []
+    for await (const n of (dir as unknown as { keys(): AsyncIterable<string> }).keys()) nombres.push(n)
+    for (const n of nombres) {
+      if (n.startsWith(`${version}-`) && !n.endsWith('.tmp')) continue
+      try {
+        await dir.removeEntry(n)
+        borrados++
+      } catch {
+        /* en uso: la próxima vez */
+      }
+    }
+  } catch {
+    /* sin OPFS */
+  }
+  return borrados
+}
+
+/** Lo que ocupa lo guardado (para Ajustes y el registro) */
+export async function tamanoCacheGc(): Promise<number> {
+  let total = 0
+  try {
+    const dir = await carpeta(false)
+    if (!dir) return 0
+    for await (const h of (dir as unknown as { values(): AsyncIterable<FileSystemHandle> }).values()) {
+      if (h.kind === 'file') total += (await (h as FileSystemFileHandle).getFile()).size
+    }
+  } catch {
+    /* sin OPFS */
+  }
+  return total
+}

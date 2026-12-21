@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.81.14",
+    "fecha": "21/12/2026",
+    "cambios": [
+      "GameCube: el código del juego se traduce en otro hilo, sin parar el juego. Ya no hay parones de uno a tres segundos al empezar la carrera de F-Zero GX.",
+      "GameCube: lo traducido se guarda en el iPhone. La segunda vez que abres un juego, el código traducido está listo casi al momento.",
+      "GameCube: la lectura de la hora de la consola ya va en código traducido. En la carrera, un tercio de las vueltas a Dolphin de antes.",
+      "GameCube: el registro mide el retraso del mando a la imagen (msMandoImagen). Mándame uno tras jugar una carrera.",
+      "GameCube: «Dos hilos (en pruebas)», apagado por defecto. F-Zero GX va siempre con uno: Dolphin lo marca así porque con dos se desincroniza."
+    ]
+  },
+  {
     "version": "0.81.13",
     "fecha": "20/12/2026",
     "cambios": [

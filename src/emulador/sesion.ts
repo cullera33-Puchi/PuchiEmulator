@@ -19,7 +19,7 @@ import { registrar } from '../lib/registro'
 import { admiteSeis, SISTEMAS } from '../lib/sistemas'
 import { altavoz } from './audio'
 import { AtajosMando, bit, botonesDeMando, botonesDeMandoGc, gatillosDeMando, MANDO, palancaDeMando, pulsadosMando, type AtajoMando, type LecturaMando } from './botones'
-import type { EntradaRitmo, EventoRitmo } from './ritmoPropio'
+import { horaComun, type EntradaRitmo, type EventoRitmo } from './ritmoPropio'
 import { Historial } from './historial'
 import { contarRefrescos, limitarRecuperacion, planRitmo, Refresco } from './ritmo'
 import { medidaEstirado, sumarEstirado } from './remuestreo'
@@ -499,6 +499,12 @@ export class Sesion {
     }
     if (e.cambio) this.imagenCambiada()
     this.mostrar(e.imagenes)
+    // Retraso del mando a la imagen (v0.81.14): de mandar unos botones nuevos a enseñar la primera imagen
+    // hecha con ellos (lo que añade la app; el juego suma el suyo, que no se ve desde fuera)
+    if (e.entradaHora) {
+      const ms = horaComun() - e.entradaHora
+      if (ms >= 0 && ms < 1000 && this.retrasosMando.length < 512) this.retrasosMando.push(ms)
+    }
     if (this.cargaAutoPendiente && ++this.imagenesPropias >= 120) {
       this.cargaAutoPendiente = false
       marcarCargaAuto(null)
@@ -526,7 +532,18 @@ export class Sesion {
     if (clave === this.entradaEnviada) return
     this.entradaEnviada = clave
     this.medida.entradas++
-    this.motor.ritmo?.entrada(e)
+    this.motor.ritmo?.entrada({ ...e, hora: horaComun() })
+  }
+
+  /** Retrasos del mando a la imagen desde la última medida, en ms (v0.81.14) */
+  private retrasosMando: number[] = []
+
+  /** La mediana y el percentil 90 de los retrasos del mando a la imagen, y empieza otra medida */
+  private tomarRetrasosMando(): Record<string, number> {
+    const r = this.retrasosMando.sort((a, b) => a - b)
+    this.retrasosMando = []
+    if (!r.length) return {}
+    return { msMandoImagen: Math.round(r[r.length >> 1]), msMandoImagenP90: Math.round(r[Math.floor(r.length * 0.9)]), cambiosMando: r.length }
   }
 
   /** El hilo hace los fotogramas a su ritmo (v0.33.0, Nintendo 64; v0.41.0, todas) */
@@ -1002,6 +1019,7 @@ export class Sesion {
           colaMs: h.colaMs,
           ...medidaEstirado(sumarEstirado(h, this.altavoz.tomarEstirado()), seg),
           entradas: m.entradas,
+          ...this.tomarRetrasosMando(),
           cambiosTamano: m.cambiosTamano,
           tamano: `${this.tamano.ancho}x${this.tamano.alto}`,
           // PlayStation 2 (v0.59.3): código y gráficos nuevos, dibujo, geometría y qué causa los parones

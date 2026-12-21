@@ -179,8 +179,14 @@ export type NucleoMotor = Pick<
   medida?(): Record<string, number | string>
   /** Gatillos analógicos de un mando físico, de 0 a 1 (GameCube: L y R) */
   gatillos?(l: number, r: number): void
-  /** Hilos del núcleo (v0.60.0): 2 con Play! de dos hilos */
+  /** Hilos del núcleo (v0.60.0): 2 con Play! de dos hilos y con Dolphin de dos hilos (v0.81.14) */
   readonly hilos?: number
+  /**
+   * La imagen llega aparte (v0.81.14, GameCube con dos hilos): la manda el hilo de dibujo del núcleo en cuanto
+   * la presenta, y el motor no la saca del lienzo después de cada fotograma. El motor pone `alImagenAparte`
+   */
+  readonly imagenAparte?: boolean
+  alImagenAparte?: ((imagen: ImageBitmap, ancho: number, alto: number) => void) | null
   /**
    * Capturar fotograma (v0.61.0, PlayStation 2): pide el volcado de lo que recibe la GS en un fotograma, que
    * estará listo dos fotogramas después; recogerlo devuelve null mientras no lo esté
@@ -225,6 +231,7 @@ export const OPCIONES: Record<NombreNucleo, Record<string, string>> = {
   play2h: {},
   // GameCube: Dolphin tampoco (sus ajustes van con `gc_ajuste`, ver `opcionesGc`)
   dolphin: {},
+  dolphin2h: {},
   mgba: {
     mgba_sgb_borders: 'OFF',
     mgba_skip_bios: 'ON',

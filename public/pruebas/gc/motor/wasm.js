@@ -23,7 +23,7 @@
     i32_clz: 0x67, i32_add: 0x6A, i32_sub: 0x6B, i32_mul: 0x6C, i32_div_s: 0x6D, i32_div_u: 0x6E,
     i32_and: 0x71, i32_or: 0x72, i32_xor: 0x73, i32_shl: 0x74, i32_shr_s: 0x75, i32_shr_u: 0x76,
     i32_rotl: 0x77, i32_rotr: 0x78,
-    i64_add: 0x7C, i64_sub: 0x7D, i64_mul: 0x7E, i64_and: 0x83, i64_or: 0x84, i64_xor: 0x85,
+    i64_add: 0x7C, i64_sub: 0x7D, i64_mul: 0x7E, i64_div_u: 0x80, i64_and: 0x83, i64_or: 0x84, i64_xor: 0x85,
     i64_shl: 0x86, i64_shr_s: 0x87, i64_shr_u: 0x88, i64_rotl: 0x89, i64_rotr: 0x8A,
     f64_abs: 0x99, f64_neg: 0x9A, f64_ceil: 0x9B, f64_floor: 0x9C, f64_trunc: 0x9D, f64_nearest: 0x9E,
     f64_add: 0xA0, f64_sub: 0xA1, f64_mul: 0xA2, f64_div: 0xA3, f64_copysign: 0xA6,
@@ -118,8 +118,12 @@
       this.imports.push({ mod, nombre, clase: 0, tipo: t });
       return this.nImportFunc++;
     }
-    importarMemoria(mod, nombre, min, max) { this.imports.push({ mod, nombre, clase: 2, min, max }); }
+    // compartida (v0.81.14): la memoria de un núcleo con hilos (SharedArrayBuffer); necesita máximo
+    importarMemoria(mod, nombre, min, max, compartida) { this.imports.push({ mod, nombre, clase: 2, min, max: compartida && max === undefined ? 65536 : max, compartida: !!compartida }); }
     importarTabla(mod, nombre, min) { this.imports.push({ mod, nombre, clase: 1, min }); }
+    // Global importada (v0.81.14): la casilla de la tabla donde va un módulo reubicable (su segmento de
+    // elementos empieza en global.get de ella). Índice de global (las importadas van primero).
+    importarGlobal(mod, nombre, tipo) { this.imports.push({ mod, nombre, clase: 3, tipoValor: tipo }); return this.imports.filter((x) => x.clase === 3).length - 1; }
     // Reserva una función (para poder llamarla antes de tener su código); devuelve su índice.
     reservar(params, results) {
       const f = { tipo: this.tipo(params, results), locales: [], codigo: null };
@@ -153,7 +157,8 @@
           s.nombre(im.mod); s.nombre(im.nombre); s.u8(im.clase);
           if (im.clase === 0) s.u32(im.tipo);
           else if (im.clase === 1) { s.u8(T.funcref); s.u8(0); s.u32(im.min); }
-          else if (im.max === undefined) { s.u8(0); s.u32(im.min); } else { s.u8(1); s.u32(im.min); s.u32(im.max); }
+          else if (im.clase === 3) { s.u8(T[im.tipoValor]); s.u8(0); }
+          else if (im.max === undefined) { s.u8(0); s.u32(im.min); } else { s.u8(im.compartida ? 3 : 1); s.u32(im.min); s.u32(im.max); }
         }
       });
       seccion(3, (s) => { s.u32(this.funciones.length); for (const f of this.funciones) s.u32(f.tipo); });
@@ -165,7 +170,9 @@
       if (this.elementos.length) seccion(9, (s) => {
         s.u32(this.elementos.length);
         for (const e of this.elementos) {
-          s.u8(0); s.u8(O.i32_const); s.s32(e.offset); s.u8(O.end);
+          s.u8(0);
+          if (e.global !== undefined) { s.u8(0x23); s.u32(e.global); } else { s.u8(O.i32_const); s.s32(e.offset); }
+          s.u8(O.end);
           s.u32(e.funcs.length); for (const f of e.funcs) s.u32(f);
         }
       });

@@ -44,6 +44,8 @@ export interface ModuloConTraductor {
   _gc_tr_funciones(salida: number): void
   /** v0.81.13: la tubería de órdenes y la caché bloqueada para el código traducido */
   _gc_tr_hardware?(salida: number): void
+  /** v0.81.14: el reloj de Dolphin (CoreTiming::Globals) para mftb; 0 con overclock */
+  _gc_tr_reloj?(): number
   _gc_tr_activar(funcion: number): void
   _gc_tr_medida(cual: number): number
   /** v0.81.12; los núcleos de antes no la tienen */
@@ -79,7 +81,7 @@ interface ReanudacionTr {
   entradas: number[]
 }
 export interface Traductor {
-  gen: { M: Record<string, number>; ponerBases(b: { ram: number; estado: number; mapa: number; spr: number; exc: number; l1?: number; l1tam?: number; fifoPtr?: number; fifoBase?: number }): void }
+  gen: { M: Record<string, number>; ponerBases(b: { ram: number; estado: number; mapa: number; spr: number; exc: number; l1?: number; l1tam?: number; fifoPtr?: number; fifoBase?: number; reloj?: number; compartida?: boolean }): void }
   entorno: { imagen(dol: Uint8Array): ImagenPpc }
   traductor: {
     traducir(img: ImagenPpc, opciones: Record<string, unknown>): Traduccion
@@ -116,8 +118,10 @@ export const MEDIDA_TR = {
   entradas: 0, noSoportadas: 1, sinTraducir: 2, pausas: 3, paradas: 4, continuaciones: 5, sinContinuacion: 6,
   ciclosTr: 7, ciclosInt: 8, bloquesInt: 9, mmioL: 10, mmioE: 11, invalidadas: 12, invalidadaDir: 13,
   cambios: 14, cambioDir: 15, activo: 16, esperas: 17, modulosQuitados: 18, moduloQuitadoDir: 19,
+  /** v0.81.14: vueltas a Dolphin mientras el hilo del traductor hace la continuación */
+  pedidas: 20,
 } as const
-const N_MEDIDAS = 20
+const N_MEDIDAS = 21
 
 /**
  * Si el código del ejecutable del disco ya está en la memoria de la consola, tal cual (las 7 secciones de
@@ -147,7 +151,21 @@ export function dolEnRam(m: Pick<ModuloConTraductor, 'HEAPU8' | '_gc_dol_tam' | 
  * Traduce el DOL del disco y lo activa en Dolphin. Después del primer campo (la RAM ya existe y el DOL ya
  * está cargado). Devuelve lo que ha hecho o un error (el juego sigue con el intérprete de Dolphin).
  */
-export function activarTraductor(m: ModuloConTraductor, GC: Traductor, opciones: { hw?: boolean; reanudar?: boolean } = {}): InfoTraductor {
+/** Las direcciones de Dolphin que lleva dentro el código traducido, y lo que hace falta para ponerlo */
+export interface PreparacionTr {
+  dol: Uint8Array
+  img: ImagenPpc
+  len: number
+  bloque: number
+  bases: { ram: number; estado: number; mapa: number; spr: number; exc: number; l1: number; l1tam: number; fifoPtr: number; fifoBase: number; reloj: number; compartida: boolean }
+  hw: { l1: number; l1tam: number; fifoPtr: number; fifoBase: number; fifoFn: number }
+}
+
+/**
+ * Prepara el traductor con el DOL ya en la memoria: el bloque de estado, las bases (`ponerBases`, también aquí
+ * para las constantes del bloque) y el texto del ejecutable
+ */
+export function prepararTraductor(m: ModuloConTraductor, GC: Traductor, opciones: { hw?: boolean; reloj?: boolean } = {}): PreparacionTr {
   const n = m._gc_dol_tam()
   if (n < 0x100) throw new Error('el disco no tiene ejecutable que traducir')
   const p = m._gc_dol() >>> 0
@@ -179,16 +197,19 @@ export function activarTraductor(m: ModuloConTraductor, GC: Traductor, opciones:
       if (!hw.l1) hw.l1tam = 0
     }
   }
-  GC.gen.ponerBases({ ram, estado: bloque, mapa, spr: m._gc_tr_spr() >>> 0, exc: m._gc_tr_excepciones() >>> 0, l1: hw.l1, l1tam: hw.l1tam, fifoPtr: hw.fifoPtr, fifoBase: hw.fifoBase })
+  // mftb con el reloj de Dolphin (v0.81.14; sin la función, un núcleo de antes: por Dolphin)
+  const reloj = m._gc_tr_reloj && opciones.reloj !== false ? m._gc_tr_reloj() >>> 0 : 0
+  // Con el núcleo de dos hilos (v0.81.14), la memoria es compartida y los módulos traducidos la importan así
+  const compartida = typeof SharedArrayBuffer !== 'undefined' && m.wasmMemory.buffer instanceof SharedArrayBuffer
+  const bases = { ram, estado: bloque, mapa, spr: m._gc_tr_spr() >>> 0, exc: m._gc_tr_excepciones() >>> 0, l1: hw.l1, l1tam: hw.l1tam, fifoPtr: hw.fifoPtr, fifoBase: hw.fifoBase, reloj, compartida }
+  GC.gen.ponerBases(bases)
+  return { dol, img, len, bloque, bases, hw }
+}
+
+/** Las tablas de la cuantización en el bloque de estado y las funciones de Dolphin que importa el código */
+export function entornoDolphin(m: ModuloConTraductor, GC: Traductor, prep: PreparacionTr): Record<string, WebAssembly.ExportValue> {
   const B = GC.gen.M
-  const t0 = performance.now()
-  const tr = GC.traductor.traducir(img, { dolphin: true })
-  const t1 = performance.now()
-  const bytes = tr.bytes
-  if (!bytes) throw new Error('el traductor no ha dado nada')
-  const modulo = new WebAssembly.Module(bytes as BufferSource)
-  const t2 = performance.now()
-  tr.bytes = null
+  const bloque = prep.bloque
   // Tablas de escala de la cuantización (psq_l y psq_st)
   {
     const d = new DataView(m.wasmMemory.buffer)
@@ -214,7 +235,24 @@ export function activarTraductor(m: ModuloConTraductor, GC: Traductor, opciones:
     mmioL,
     mmioE,
   }
-  if (hw.fifoPtr) env.fifo = m.wasmTable.get(hw.fifoFn) as WebAssembly.ExportValue
+  if (prep.hw.fifoPtr) env.fifo = m.wasmTable.get(prep.hw.fifoFn) as WebAssembly.ExportValue
+  return env
+}
+
+export function activarTraductor(m: ModuloConTraductor, GC: Traductor, opciones: { hw?: boolean; reanudar?: boolean; reloj?: boolean } = {}): InfoTraductor {
+  const prep = prepararTraductor(m, GC, opciones)
+  const { img, len } = prep
+  const t0 = performance.now()
+  const tr = GC.traductor.traducir(img, { dolphin: true })
+  const t1 = performance.now()
+  const bytes = tr.bytes
+  if (!bytes) throw new Error('el traductor no ha dado nada')
+  const modulo = new WebAssembly.Module(bytes as BufferSource)
+  const t2 = performance.now()
+  tr.bytes = null
+  const env = entornoDolphin(m, GC, prep)
+  const mmioL = env.mmioL
+  const mmioE = env.mmioE
   const inst = new WebAssembly.Instance(modulo, { env })
   const x = inst.exports as Record<string, WebAssembly.ExportValue>
   const tabla = x.tabla as WebAssembly.Table
@@ -396,12 +434,12 @@ export function modulosEnRam(m: Pick<ModuloConTraductor, 'HEAPU8' | '_gc_tr_ram'
 }
 
 /** La firma de un módulo en la lista (su cabecera, su id y su código) */
-function claveModulo(r: ModuloRel): string {
+export function claveModulo(r: ModuloRel): string {
   return `${r.cab.toString(16)}:${r.id}:${r.textos.map((t) => `${t.dir.toString(16)}+${t.tam.toString(16)}`).join(',')}`
 }
 
 /** Una suma rápida del código de un módulo en la RAM, para ver que no está cambiando */
-function sumaTexto(m: Pick<ModuloConTraductor, 'HEAPU8' | '_gc_tr_ram'>, textos: { dir: number; tam: number }[]): number {
+export function sumaTexto(m: Pick<ModuloConTraductor, 'HEAPU8' | '_gc_tr_ram'>, textos: { dir: number; tam: number }[]): number {
   const ram = m._gc_tr_ram() >>> 0
   const h = m.HEAPU8
   let a = 0x811c9dc5
@@ -488,7 +526,7 @@ export function revisarModulos(m: ModuloConTraductor, antesDeTraducir?: (mod: Mo
   return r
 }
 
-function textoCambiado(m: Pick<ModuloConTraductor, 'HEAPU8' | '_gc_tr_ram'>, t: ModuloTraducido): boolean {
+export function textoCambiado(m: Pick<ModuloConTraductor, 'HEAPU8' | '_gc_tr_ram'>, t: { textos: { dir: number; tam: number }[]; copias: Uint32Array[] }): boolean {
   const ram = m._gc_tr_ram() >>> 0
   const h = m.HEAPU8
   for (let k = 0; k < t.textos.length; k++) {
@@ -635,6 +673,7 @@ export function medidaTraductor(ahora: number[], antes: number[], campos: number
     trEscriturasHw: Math.round(d[MEDIDA_TR.mmioE] / f),
     trEsperas: Math.round(d[MEDIDA_TR.esperas] / f),
   }
+  if (d[MEDIDA_TR.pedidas]) r.trPedidas = Math.round(d[MEDIDA_TR.pedidas] / f)
   if (ahora[MEDIDA_TR.invalidadas]) r.trInvalidadas = `${ahora[MEDIDA_TR.invalidadas]} en ${hex(ahora[MEDIDA_TR.invalidadaDir])}`
   if (ahora[MEDIDA_TR.cambios]) r.trCambio = hex(ahora[MEDIDA_TR.cambioDir])
   if (ahora[MEDIDA_TR.modulosQuitados]) r.trInvalidadoModulo = `${ahora[MEDIDA_TR.modulosQuitados]} en ${hex(ahora[MEDIDA_TR.moduloQuitadoDir])}`

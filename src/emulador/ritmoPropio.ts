@@ -24,8 +24,11 @@ export type EntradaRitmo = Omit<PeticionFotogramas, 'n'>
 
 /** Lo que el hilo manda a la página por su cuenta */
 export type EventoRitmo =
-  /** `cambio`: la imagen del núcleo ha cambiado desde la anterior que se mandó (v0.43.3) */
-  | { evento: 'imagen'; imagenes: Imagenes; cambio: boolean }
+  /**
+   * `cambio`: la imagen del núcleo ha cambiado desde la anterior que se mandó (v0.43.3). `entradaHora`
+   * (v0.81.14): en la primera imagen hecha con unos botones nuevos, cuándo los mandó la página
+   */
+  | { evento: 'imagen'; imagenes: Imagenes; cambio: boolean; entradaHora?: number }
   | { evento: 'fallo'; mensaje: string }
   /** La consola ha cambiado de ritmo (v0.43.0): la página cuenta los pulsos con él */
   | { evento: 'tiempos'; fps: number; frecuencia: number }
@@ -252,6 +255,15 @@ export class RitmoPropio {
   private menorRetraso = Infinity
   /** La imagen del núcleo ha cambiado desde la última que se mandó (v0.43.3) */
   private cambioPendiente = true
+  /** Imagen que ha llegado aparte con dos sin confirmar (v0.81.14): sale cuando la página confirma una */
+  private pendienteAparte: Imagenes | null = null
+  /**
+   * Retraso del mando a la imagen (v0.81.14): la hora de los últimos botones recibidos, la de los que ya ha
+   * usado un fotograma y si aún no ha salido ninguna imagen hecha con ellos
+   */
+  private horaEntrada = 0
+  private horaUsada = 0
+  private horaSinImagen = false
 
   private readonly motor: Motor
   private fps: number
@@ -287,6 +299,8 @@ export class RitmoPropio {
 
   parar(): void {
     this.finTanda = 0
+    this.pendienteAparte?.imagen.close()
+    this.pendienteAparte = null
     this.tickPendiente = false
     if (this.activo) this.msActivos += performance.now() - this.desdeActivo
     this.activo = false
@@ -299,6 +313,7 @@ export class RitmoPropio {
 
   ponerEntrada(entrada: EntradaRitmo): void {
     this.entrada = entrada
+    if (entrada.hora) this.horaEntrada = entrada.hora
   }
 
   ponerVelocidad(v: number): void {
@@ -319,6 +334,32 @@ export class RitmoPropio {
   /** La página ha recibido una imagen (v0.43.0) */
   imagenVista(): void {
     if (this.enVuelo > 0) this.enVuelo--
+    const p = this.pendienteAparte
+    if (p && this.activo && this.enVuelo < MAX_IMAGENES_EN_VUELO) {
+      this.pendienteAparte = null
+      this.mandar(p)
+    }
+  }
+
+  /**
+   * Imagen que llega aparte (v0.81.14, GameCube con dos hilos): la manda el hilo de dibujo del núcleo en cuanto
+   * la presenta, sin esperar al final de la tanda. Con dos sin confirmar (o, ahorrando batería, antes de su
+   * hora) se queda la última pendiente. false si el ritmo no corre: se la queda el motor
+   */
+  imagenAparte(imagenes: Imagenes): boolean {
+    if (!this.activo) return false
+    const ahora = performance.now()
+    if (this.enVuelo >= MAX_IMAGENES_EN_VUELO && ahora - this.ultimaEnviada > MS_SIN_CONFIRMAR) this.enVuelo = MAX_IMAGENES_EN_VUELO - 1
+    if (this.enVuelo >= MAX_IMAGENES_EN_VUELO || (this.limite30 && ahora - this.ultimaImagen < 1000 / 30 - 3)) {
+      this.pendienteAparte?.imagen.close()
+      this.pendienteAparte = imagenes
+      this.cambioPendiente = true
+      return true
+    }
+    // Como en la N64: una imagen de WebGL se da por cambiada (no se lee para compararla)
+    this.cambioPendiente = true
+    this.mandar(imagenes)
+    return true
   }
 
   /**
@@ -522,6 +563,10 @@ export class RitmoPropio {
     const sinSonido = this.velocidad > 1
     const r = this.motor.fotogramas({ n, ...this.entrada, sinImagen: !quiereImagen, sinSonido, adelantar })
     this.hechos += n
+    if (this.horaEntrada && this.horaEntrada !== this.horaUsada) {
+      this.horaUsada = this.horaEntrada
+      this.horaSinImagen = true
+    }
     if (r.hechos > 0 && !sinSonido) {
       const c = r.msTrabajo / r.hechos
       this.coste = this.coste ? this.coste * 0.9 + c * 0.1 : c
@@ -550,14 +595,19 @@ export class RitmoPropio {
     if (r.msTrabajo > m.maximo) m.maximo = r.msTrabajo
     if (r.msTrabajo > paso * 0.8) m.largos++
     if (r.msTrabajo > MS_PARON) m.parones++
-    if (!r.imagenes) return
+    if (r.imagenes) this.mandar(r.imagenes)
+  }
+
+  private mandar(imagenes: Imagenes): void {
     this.ultimaImagen = performance.now()
     this.ultimaEnviada = this.ultimaImagen
     this.enVuelo++
-    m.imagenes++
-    const transferir: Transferable[] = [r.imagenes.imagen]
-    if (r.imagenes.mini) transferir.push(r.imagenes.mini)
-    this.emitir({ evento: 'imagen', imagenes: r.imagenes, cambio: this.cambioPendiente }, transferir)
+    this.medida.imagenes++
+    const transferir: Transferable[] = [imagenes.imagen]
+    if (imagenes.mini) transferir.push(imagenes.mini)
+    const entradaHora = this.horaSinImagen ? this.horaUsada : undefined
+    this.horaSinImagen = false
+    this.emitir({ evento: 'imagen', imagenes, cambio: this.cambioPendiente, entradaHora }, transferir)
     this.cambioPendiente = false
   }
 }

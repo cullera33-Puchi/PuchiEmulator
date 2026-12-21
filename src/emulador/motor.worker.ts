@@ -3,6 +3,7 @@
  * con el resultado o el error. Las imágenes, el sonido y los estados viajan sin copiarse.
  */
 import { Motor, type ConfigMotor, type PeticionFotogramas } from './motor'
+import type { Imagenes } from './pintor'
 import { prepararNucleo } from './nucleo'
 import { RitmoPropio, SonidoHilo, type EntradaRitmo, type EventoRitmo } from './ritmoPropio'
 import type { Disposicion } from './pintor'
@@ -19,13 +20,28 @@ const emitir = (e: EventoRitmo, transferir: Transferable[]) => (self as unknown 
 
 const conRitmo = (): RitmoPropio => {
   const m = usar()
-  ritmo ??= new RitmoPropio(m, m.fps, m.frecuencia, emitir)
+  if (!ritmo) {
+    const r = new RitmoPropio(m, m.fps, m.frecuencia, emitir)
+    ritmo = r
+    // GameCube con dos hilos (v0.81.14): la imagen llega aparte y la manda el ritmo, si corre
+    if (m.imagenAparte) m.alImagenAparte = (i) => r.imagenAparte(i)
+  }
   return ritmo
 }
 
 const soltarRitmo = () => {
+  if (motor) motor.alImagenAparte = null
   ritmo?.cerrar()
   ritmo = null
+}
+
+/** Con la imagen aparte (v0.81.14), lo que tarda como mucho en llegar la de un estado recién cargado */
+const MS_IMAGEN_APARTE = 400
+
+/** El resultado de cargar un estado con su imagen: con la imagen aparte, se espera a que llegue (v0.81.14) */
+async function conImagen(m: Motor, r: { ok: boolean; imagenes: Imagenes | null }): Promise<{ ok: boolean; imagenes: Imagenes | null }> {
+  if (!m.imagenAparte || r.imagenes || !r.ok) return r
+  return { ok: r.ok, imagenes: await m.esperarImagenAparte(MS_IMAGEN_APARTE) }
 }
 
 /** Lo que se puede pasar sin copiar dentro de un resultado */
@@ -69,8 +85,14 @@ const metodos: Record<string, (...args: never[]) => unknown> = {
   partidaSiCambia: () => usar().partidaSiCambia(),
   sombreadoresSiCambian: () => usar().sombreadoresSiCambian(),
   guardarEstado: () => usar().guardarEstado(),
-  cargarEstado: (datos: Uint8Array) => usar().cargarEstado(datos),
-  deshacerCarga: () => usar().deshacerCarga(),
+  cargarEstado: (datos: Uint8Array) => {
+    const m = usar()
+    return conImagen(m, m.cargarEstado(datos))
+  },
+  deshacerCarga: () => {
+    const m = usar()
+    return conImagen(m, m.deshacerCarga())
+  },
   irA: (estado: Uint8Array, botones: number) => usar().irA(estado, botones),
   ponerDisposicion: (d: Disposicion) => usar().ponerDisposicion(d),
   puntero: (x: number | null, y: number, pantallas: PantallasDS, principal: PrincipalDS) => usar().puntero(x, y, pantallas, principal),

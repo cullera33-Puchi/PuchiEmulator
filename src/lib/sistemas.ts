@@ -5,7 +5,7 @@
 import { unzipSync } from 'fflate'
 
 export type Sistema = 'gb' | 'gbc' | 'gba' | 'nes' | 'snes' | 'n64' | 'gc' | 'psx' | 'ps2' | 'nds' | 'sms' | 'gg' | 'md' | 'mcd' | 'neogeo' | 'saturn'
-export type NombreNucleo = 'mgba' | 'snes9x' | 'melonds' | 'fceumm' | 'genesis' | 'n64' | 'psx' | 'fbneo' | 'yabause' | 'play' | 'play2h' | 'dolphin'
+export type NombreNucleo = 'mgba' | 'snes9x' | 'melonds' | 'fceumm' | 'genesis' | 'n64' | 'psx' | 'fbneo' | 'yabause' | 'play' | 'play2h' | 'dolphin' | 'dolphin2h'
 
 export interface InfoSistema {
   nombre: string

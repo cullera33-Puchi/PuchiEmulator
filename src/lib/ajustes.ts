@@ -71,6 +71,11 @@ export interface Ajustes {
    * de Dolphin, mucho más lento. Al volver a abrir el juego
    */
   traductorGc: boolean
+  /**
+   * GameCube con dos hilos (v0.81.14): el dibujo de Dolphin en su propio hilo, a la vez que el procesador. Solo con
+   * la app aislada (como la PS2). Al volver a abrir el juego
+   */
+  dosHilosGc: boolean
   /** Dibujo de Nintendo 64 (v0.51.1): rápido (sin la emulación del framebuffer) o completo. Al volver a abrir el juego */
   dibujoN64: DibujoN64
   /**
@@ -221,6 +226,7 @@ export const POR_DEFECTO: Ajustes = {
   resolucionPsx: '1',
   resolucionGc: '1',
   traductorGc: true,
+  dosHilosGc: false,
   dibujoN64: 'completo',
   migradoDibujo: true,
   redondeoPs2: true,

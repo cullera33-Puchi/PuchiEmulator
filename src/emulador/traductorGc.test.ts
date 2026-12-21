@@ -478,3 +478,133 @@ describe('caché bloqueada y tubería de órdenes en el código traducido (GameC
     }
   })
 })
+
+describe('memoria compartida con dos hilos (GameCube, v0.81.14)', () => {
+  it('con la memoria de Dolphin compartida, el módulo traducido la importa como compartida y funciona igual', async () => {
+    const GC = (await import('../../public/nucleos/traductor-gc.js' as string)).default
+    GC.gen.ponerBases({ ram: 0x100000, estado: 0x80000, mapa: 0x90000, spr: 0x70000, exc: 0x60000, compartida: true })
+    try {
+      const M = GC.gen.M
+      const memoria = new WebAssembly.Memory({ initial: 96, maximum: 65536, shared: true })
+      expect(memoria.buffer).toBeInstanceOf(SharedArrayBuffer)
+      const dv = new DataView(memoria.buffer)
+      dv.setUint32(0x80000 + M.MSR, 0x2030, true)
+      const ay = new WebAssembly.Instance(new WebAssembly.Module(GC.ayudasWasm), {}).exports
+      const env = {
+        mem: memoria,
+        fmaD: ay.fma_d,
+        fmaS: ay.fma_s,
+        tiempo: () => {
+          dv.setInt32(0x80000 + M.DC, 20000, true)
+          return 0
+        },
+        mmioL: () => 0,
+        mmioE: () => {},
+      }
+      const dol = dolCon([0x38600007, 0x38630005, 0x48000000]) // li r3,7; addi r3,r3,5; b .
+      GC.entorno.cargarDol(dol, new Uint8Array(memoria.buffer).subarray(0x100000, 0x100000 + 0x2000000))
+      const tr = GC.traductor.traducir(GC.entorno.imagen(dol), { dolphin: true })
+      const x = new WebAssembly.Instance(new WebAssembly.Module(tr.bytes), { env } as WebAssembly.Imports).exports as Record<string, any>
+      GC.traductor.ponerEnMapa(memoria, tr.mapa)
+      dv.setInt32(0x80000 + M.DC, 20000, true)
+      x.correr(0x80003100)
+      expect(dv.getInt32(0x80000 + M.GPR + 12, true)).toBe(12)
+      // Sin marcarla, un módulo con la memoria normal no se puede instanciar sobre la compartida
+      GC.gen.ponerBases({ compartida: false })
+      const normal = GC.traductor.traducir(GC.entorno.imagen(dol), { dolphin: true })
+      expect(() => new WebAssembly.Instance(new WebAssembly.Module(normal.bytes), { env } as WebAssembly.Imports)).toThrow()
+    } finally {
+      GC.gen.ponerBases({ compartida: false })
+    }
+  })
+})
+
+describe('registro de tiempo en el código traducido (GameCube, v0.81.14)', () => {
+  it('mftbu, mftb y mfspr de TL con el reloj de Dolphin, sin volver a él', async () => {
+    const { GC, memoria, dv, env, r } = await entornoDePrueba()
+    // CoreTiming::Globals en 0x40000: global_timer, slice_length, fake_TB_start_value y fake_TB_start_ticks
+    dv.setBigInt64(0x40000, 1_000_000n, true)
+    dv.setInt32(0x40008, 20000, true)
+    dv.setBigUint64(0x40010, 0x1_0000_0005n, true)
+    dv.setBigUint64(0x40018, 400_000n, true)
+    GC.gen.ponerBases({ reloj: 0x40000 })
+    try {
+      const dol = dolCon([
+        0x7c6d42e6, // mftbu r3
+        0x7c8c42e6, // mftb r4
+        0x7cac42a6, // mfspr r5,268 (TL)
+        0x48000000, // b .
+      ])
+      const u8 = new Uint8Array(memoria.buffer)
+      GC.entorno.cargarDol(dol, u8.subarray(0x100000, 0x100000 + 0x2000000))
+      const tr = GC.traductor.traducir(GC.entorno.imagen(dol), { dolphin: true })
+      expect(tr.estad.noSoportadas).toBe(0)
+      const x = new WebAssembly.Instance(new WebAssembly.Module(tr.bytes), { env } as WebAssembly.Imports).exports as Record<string, any>
+      GC.traductor.ponerEnMapa(memoria, tr.mapa)
+      dv.setInt32(0x80000 + GC.gen.M.DC, 20000, true)
+      x.correr(0x80003100)
+      // (1.000.000 + 20.000 - lo que queda de la cuenta - 400.000) / 12 sobre 0x1_0000_0005: con la cuenta del bloque
+      // ya descontada, unos 50.000 ticks
+      expect(r(3) >>> 0).toBe(1)
+      expect(r(4) >>> 0).toBeGreaterThanOrEqual(0x5 + 50000)
+      expect(r(4) >>> 0).toBeLessThanOrEqual(0x5 + 50001)
+      expect(r(5) >>> 0).toBe(r(4) >>> 0)
+      // como Dolphin, queda en TL y TU
+      const spr = 0x70000 // el vector de SPR de Dolphin en el entorno de prueba
+      expect(dv.getUint32(spr + 4 * 268, true)).toBe(r(4) >>> 0)
+      expect(dv.getUint32(spr + 4 * 269, true)).toBe(1)
+    } finally {
+      GC.gen.ponerBases({ reloj: 0 })
+    }
+  })
+
+  it('sin reloj (un núcleo de antes o con overclock), mftb lo hace Dolphin', async () => {
+    const { GC, memoria } = await entornoDePrueba()
+    const dol = dolCon([0x7c8c42e6, 0x48000000])
+    const u8 = new Uint8Array(memoria.buffer)
+    GC.entorno.cargarDol(dol, u8.subarray(0x100000, 0x100000 + 0x2000000))
+    const tr = GC.traductor.traducir(GC.entorno.imagen(dol), { dolphin: true })
+    expect(tr.estad.noSoportadas).toBe(1)
+  })
+})
+
+describe('módulos reubicables para la traducción aparte (GameCube, v0.81.14)', () => {
+  it('el módulo toma su sitio en la tabla de un global: el mismo código vale en cualquier casilla', async () => {
+    const { GC, memoria, dv, env, r } = await entornoDePrueba()
+    const bl = (desde: number, a: number) => (0x48000001 | ((a - desde) & 0x3fffffc)) >>> 0
+    const dol = dolCon([0x3c208010, 0x3d808040, 0x7d8903a6, 0x4e800421, 0x48000000, 0x38630064, 0x4e800020])
+    const modPal = [0x7c0802a6, 0x9421fff0, 0x90010014, 0x38600005, bl(0x80400010, 0x80003114), 0x38630001, bl(0x80400018, 0x80400030), 0x80010014, 0x38210010, 0x7c0803a6, 0x4e800020, 0x60000000, 0x1c630003, 0x4e800020]
+    const u8 = new Uint8Array(memoria.buffer)
+    GC.entorno.cargarDol(dol, u8.subarray(0x100000, 0x100000 + 0x2000000))
+    modPal.forEach((x, i) => dv.setUint32(0x100000 + 0x400000 + 4 * i, x))
+    const img = {
+      entrada: 0x80400000,
+      textos: [{ dir: 0x80400000, tam: modPal.length * 4 }],
+      otrosTextos: [{ dir: 0x80003100, tam: 7 * 4 }],
+      datos: [],
+      leer32: (a: number) => dv.getUint32(0x100000 + ((a >>> 0) & 0x1ffffff)),
+    }
+    const trD = GC.traductor.traducir(GC.entorno.imagen(dol), { dolphin: true })
+    const x = new WebAssembly.Instance(new WebAssembly.Module(trD.bytes), { env } as WebAssembly.Imports).exports as Record<string, any>
+    GC.traductor.ponerEnMapa(memoria, trD.mapa)
+    // Traducido sin saber dónde irá: casillas provisionales desde 0
+    const trM = GC.traductor.traducir(img, { dolphin: true, modulo: { reubicable: true, externas: [trD] } })
+    expect(trM.reubicable).toBe(true)
+    expect(trM.mapa.map(([, k]: [number, number]) => k)).toEqual([0, 1, 2])
+    // Se pone unas casillas más allá (como si antes hubiera otro módulo)
+    const base = x.tabla.length + 5
+    x.tabla.grow(trM.nTabla + 5)
+    const glob = new WebAssembly.Global({ value: 'i32', mutable: false }, base)
+    new WebAssembly.Instance(new WebAssembly.Module(trM.bytes), { env: { ...env, base: glob, tabla: x.tabla, cvt: x.cvt, psqL: x.psqL, psqSt: x.psqSt, recip: x.recip, rsqrte: x.rsqrte } } as WebAssembly.Imports)
+    GC.traductor.ponerEnMapa(memoria, trM.mapa.map(([a, k]: [number, number]) => [a, base + k]))
+    expect(x.tabla.get(base + 1)).toBeTruthy()
+    dv.setInt32(0x80000 + GC.gen.M.DC, 20000, true)
+    expect(x.correr(0x80003100) >>> 0).toBe(0x80003110)
+    expect(r(3)).toBe((5 + 100 + 1) * 3)
+    // Reubicado, sus casillas son las de verdad (para traducir después módulos que lo llaman)
+    GC.traductor.reubicar(trM, base)
+    expect(trM.propias.get(0x80400000)).toBe(base + 1)
+    GC.traductor.reubicar(trM, 999)
+    expect(trM.propias.get(0x80400000)).toBe(base + 1)
+  })
+})

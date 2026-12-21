@@ -30,9 +30,11 @@
     RAM: 0,
     SPRD: 0,   // con Dolphin: su vector de SPR (ppc_state.spr)
     EXC: 0,    // con Dolphin: sus excepciones pendientes (ppc_state.Exceptions)
+    RELOJ: 0,  // con Dolphin: CoreTiming::Globals (el reloj para mftb, v0.81.14); 0, mftb lo hace Dolphin
+    COMPARTIDA: 0,  // 1: la memoria del núcleo es compartida (dolphin2h, v0.81.14): los módulos la importan así
   };
   // Bases para Dolphin: la RAM, el bloque de estado y el mapa viven en la memoria de Dolphin.
-  function ponerBases(b) { if (b.ram !== undefined) M.RAM = b.ram >>> 0; if (b.estado !== undefined) M.ESTADO = b.estado >>> 0; if (b.mapa !== undefined) M.MAPA = b.mapa >>> 0; if (b.spr !== undefined) M.SPRD = b.spr >>> 0; if (b.exc !== undefined) M.EXC = b.exc >>> 0; if (b.l1 !== undefined) M.L1 = b.l1 >>> 0; if (b.l1tam !== undefined) M.L1TAM = b.l1tam >>> 0; if (b.fifoPtr !== undefined) M.FIFO_PTR = b.fifoPtr >>> 0; if (b.fifoBase !== undefined) M.FIFO_BASE = b.fifoBase >>> 0; }
+  function ponerBases(b) { if (b.ram !== undefined) M.RAM = b.ram >>> 0; if (b.estado !== undefined) M.ESTADO = b.estado >>> 0; if (b.mapa !== undefined) M.MAPA = b.mapa >>> 0; if (b.spr !== undefined) M.SPRD = b.spr >>> 0; if (b.exc !== undefined) M.EXC = b.exc >>> 0; if (b.l1 !== undefined) M.L1 = b.l1 >>> 0; if (b.l1tam !== undefined) M.L1TAM = b.l1tam >>> 0; if (b.fifoPtr !== undefined) M.FIFO_PTR = b.fifoPtr >>> 0; if (b.fifoBase !== undefined) M.FIFO_BASE = b.fifoBase >>> 0; if (b.reloj !== undefined) M.RELOJ = b.reloj >>> 0; if (b.compartida !== undefined) M.COMPARTIDA = b.compartida ? 1 : 0; }
   // Con Dolphin, las SPR se leen y escriben en su propio vector (M.SPRD, sin copiarlas en cada
   // entrada). Se leen todas menos las que Dolphin calcula al leerlas (DEC, tiempo, WPAR, UPMC e
   // IABR) y se escriben solo las que no tienen efectos: DSISR, DAR, SRR0 y 1, SPRG0 a 3 y GQR0 a 7.
@@ -423,6 +425,24 @@
     // Con this.fprf (funciones que leen el FPSCR con mcrfs o mffs, como las de matemáticas de F-Zero GX),
     // las instrucciones de coma flotante ponen FPRF y las comparaciones FPCC, como el Interpreter de
     // Dolphin; en el resto no se calcula (nadie lo lee antes de que otra lo cambie).
+    // mftb y mfspr de TL o TU (v0.81.14): el registro de tiempo como SystemTimers::GetFakeTimeBase de Dolphin,
+    // TB = inicio + (global_timer + slice_length - ciclos que quedan - ticks del inicio) / 12, con los ciclos que
+    // quedan en el local de la cuenta (dc); como Dolphin, lo deja también en TL y TU. Sin overclock (lo mira el
+    // núcleo al dar el reloj). En el análisis no hay cuenta: vale cualquier local (el código no se usa).
+    tiempoBase(rd, n) {
+      if (n !== 268 && n !== 269) return false;
+      const c = this.c, tb = this.t('i64'), dc = this.dc !== undefined ? this.dc : 0;
+      c.i32(0); c.mem(O.i64_load, 3, M.RELOJ);
+      c.i32(0); c.mem(O.i32_load, 2, M.RELOJ + 8); c.op(O.i64_extend_i32_s); c.op(O.i64_add);
+      c.get(dc); c.op(O.i64_extend_i32_s); c.op(O.i64_sub);
+      c.i32(0); c.mem(O.i64_load, 3, M.RELOJ + 24); c.op(O.i64_sub);
+      c.i64(12); c.op(O.i64_div_u);
+      c.i32(0); c.mem(O.i64_load, 3, M.RELOJ + 16); c.op(O.i64_add);
+      c.set(tb);
+      c.i32(0); c.get(tb); c.mem(O.i64_store, 2, sprDir(268));
+      this.W(rd, () => { c.get(tb); if (n === 269) { c.i64(32); c.op(O.i64_shr_u); } c.op(O.i32_wrap_i64); });
+      return true;
+    }
     instr(d) {
       if (!this.fprf) return this.instrBase(d);
       const clase = FPRF_OPS[d.n];
@@ -612,6 +632,7 @@
           return true;
         case 'mfmsr': this.W(rd, () => this.memI32(M.MSR)); return true;
         case 'mtmsr': this.ponMemI32(M.MSR, () => this.R(rd)); return true;
+        case 'mftb': return ctx.dolphin && M.RELOJ ? this.tiempoBase(rd, d.spr) : false;
         case 'mfspr': {
           const n = d.spr;
           if (n === 1) this.W(rd, () => {
@@ -620,6 +641,7 @@
           });
           else if (n === 8) this.W(rd, () => this.R(S.LR));
           else if (n === 9) this.W(rd, () => this.R(S.CTR));
+          else if ((n === 268 || n === 269) && ctx.dolphin && M.RELOJ) return this.tiempoBase(rd, n);
           else if (ctx.dolphin && SPR_LEER_NO.has(n)) return false;   // lo calcula Dolphin al leerla
           else this.W(rd, () => { c.i32(0); c.mem(O.i32_load, 2, sprDir(n)); });
           return true;

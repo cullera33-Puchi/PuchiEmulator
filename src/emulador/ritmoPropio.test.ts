@@ -407,4 +407,78 @@ describe('ritmo propio del hilo', () => {
     r.pulso(1, 1)
     expect(total()).toBe(0)
   })
+
+  /** Imagen de mentira: solo se mira si se cierra */
+  const imagenDePrueba = () => {
+    const cerrar = vi.fn()
+    return { imagenes: { imagen: { close: cerrar } as unknown as ImageBitmap, ancho: 640, alto: 480 }, cerrar }
+  }
+
+  it('GameCube con dos hilos: las imágenes que llegan aparte se mandan al momento, como mucho dos sin confirmar, y la última pendiente sale al confirmar (v0.81.14)', () => {
+    const { motor } = motorDePrueba()
+    const eventos: Array<{ imagen: unknown; cambio: boolean }> = []
+    const r = new RitmoPropio(motor, 60, 48000, (e) => {
+      if (e.evento === 'imagen') eventos.push({ imagen: e.imagenes.imagen, cambio: e.cambio })
+    })
+    // Sin el ritmo en marcha, el motor se la queda
+    expect(r.imagenAparte(imagenDePrueba().imagenes)).toBe(false)
+    r.arrancar(entrada, 1, false)
+    const a = imagenDePrueba()
+    const b = imagenDePrueba()
+    const c = imagenDePrueba()
+    const d = imagenDePrueba()
+    expect(r.imagenAparte(a.imagenes)).toBe(true)
+    expect(r.imagenAparte(b.imagenes)).toBe(true)
+    expect(eventos.map((e) => e.imagen)).toEqual([a.imagenes.imagen, b.imagenes.imagen])
+    expect(eventos.every((e) => e.cambio)).toBe(true)
+    expect(MAX_IMAGENES_EN_VUELO).toBe(2)
+    // Dos en vuelo: la tercera espera y la cuarta la sustituye (la tercera se cierra)
+    expect(r.imagenAparte(c.imagenes)).toBe(true)
+    expect(r.imagenAparte(d.imagenes)).toBe(true)
+    expect(eventos.length).toBe(2)
+    expect(c.cerrar).toHaveBeenCalled()
+    r.imagenVista()
+    expect(eventos.length).toBe(3)
+    expect(eventos[2].imagen).toBe(d.imagenes.imagen)
+    expect(d.cerrar).not.toHaveBeenCalled()
+    // Al parar, una pendiente se cierra
+    const e = imagenDePrueba()
+    r.imagenAparte(e.imagenes)
+    r.parar()
+    expect(e.cerrar).toHaveBeenCalled()
+    r.cerrar()
+  })
+
+  it('la primera imagen hecha con un cambio de botones lleva la hora del cambio, una sola vez (v0.81.14)', () => {
+    const imagenes = imagenDePrueba().imagenes
+    const motor = {
+      fotogramas(p: PeticionFotogramas): ResultadoFotogramas {
+        return { hechos: p.n, audio: new Int16Array(0), imagenes: p.sinImagen ? null : imagenes, rebobinado: [], msTrabajo: 1, msPintar: 0 }
+      },
+    } as unknown as Motor
+    const horas: Array<number | undefined> = []
+    const r = new RitmoPropio(motor, 60, 48000, (e) => {
+      if (e.evento === 'imagen') {
+        horas.push(e.entradaHora)
+        r.imagenVista()
+      }
+    })
+    r.arrancar(entrada, 1, false)
+    vi.advanceTimersByTime(100)
+    expect(horas.length).toBeGreaterThan(0)
+    expect(horas.every((h) => h === undefined)).toBe(true)
+    const antes = horas.length
+    const hora = horaComun()
+    r.ponerEntrada({ ...entrada, mascara: 1, hora })
+    vi.advanceTimersByTime(100)
+    const despues = horas.slice(antes)
+    expect(despues.filter((h) => h !== undefined)).toEqual([hora])
+    expect(despues[0]).toBe(hora)
+    // La misma entrada otra vez (sin cambio de hora) no vuelve a marcar
+    r.ponerEntrada({ ...entrada, mascara: 1, hora })
+    const otra = horas.length
+    vi.advanceTimersByTime(100)
+    expect(horas.slice(otra).every((h) => h === undefined)).toBe(true)
+    r.cerrar()
+  })
 })
