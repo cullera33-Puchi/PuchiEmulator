@@ -99,8 +99,9 @@ async function entrar(page: Page, consola: string) {
 /** Un mando Bluetooth simulado: lo pulsado está en window.__pulsados (botones estándar). Antes de abrir la app */
 async function mandoSimulado(page: Page, id = 'Mando de prueba') {
   await page.addInitScript((id) => {
-    const w = window as unknown as { __pulsados: number[] }
+    const w = window as unknown as { __pulsados: number[]; __ejes: number[] }
     w.__pulsados = []
+    w.__ejes = [0, 0, 0, 0]
     Object.defineProperty(navigator, 'getGamepads', {
       configurable: true,
       value: () => [
@@ -110,7 +111,7 @@ async function mandoSimulado(page: Page, id = 'Mando de prueba') {
           connected: true,
           mapping: 'standard',
           timestamp: performance.now(),
-          axes: [0, 0, 0, 0],
+          axes: [...w.__ejes],
           buttons: Array.from({ length: 17 }, (_, i) => ({ pressed: w.__pulsados.includes(i), touched: false, value: w.__pulsados.includes(i) ? 1 : 0 })),
         },
       ],
@@ -129,7 +130,9 @@ async function mandoSimulado(page: Page, id = 'Mando de prueba') {
     await page.waitForTimeout(100)
     await pulsar(8, b)
   }
-  return { poner, pulsar, atajo }
+  /** Las palancas: x e y de la izquierda y de la derecha */
+  const ejes = (...e: number[]) => page.evaluate((x) => void ((window as unknown as { __ejes: number[] }).__ejes = x), e)
+  return { poner, pulsar, atajo, ejes }
 }
 
 /** Añade una ROM desde el inicio y entra en la biblioteca de su consola. */
@@ -4322,6 +4325,153 @@ test('jugar en la tele: la imagen adelantada, solo la imagen con el mando y el j
       }),
   )
   expect(partida).toBe(0x5a)
+})
+
+/** Las medidas de la partida («Rendimiento»), tras pedir el registro desde el menú */
+async function medidasDeLaPartida(page: Page) {
+  await page.getByRole('button', { name: 'Enviar registro de esta partida' }).click()
+  const medida = () => page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Rendimiento').map((e) => JSON.parse(e.x ?? '{}')))
+  await expect.poll(async () => (await medida()).length).toBeGreaterThan(0)
+  return medida()
+}
+
+test('jugar en la tele: PlayStation con la imagen adelantada, a x1,5, con palancas, dos discos y la tarjeta de memoria (v0.92.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_OPFS)
+  test.setTimeout(120_000)
+  const { poner, pulsar, atajo, ejes } = await mandoSimulado(page)
+  const id = createHash('sha1').update(readFileSync(rom('prueba-psx.bin'))).update(readFileSync(rom('prueba-psx-2.bin'))).digest('hex')
+  // Un ordenador de pruebas puede no llegar a mover dos PlayStation a la vez: aquí se adelanta igual
+  await page.addInitScript(() => localStorage.setItem('puchiemulator-tele-sin-limite', '1'))
+  await page.addInitScript(
+    (id) => localStorage.setItem('puchiemulator-ajustes', JSON.stringify({ bienvenidaVista: true, coloresConsola: false, ultimaCopia: Date.now(), resolucionPsx: '1.5', mandos: { [id]: { palancas: true } }, tele: { activo: true, imagenMs: 100, sonidoMs: 0 } })),
+    id,
+  )
+  await page.setViewportSize({ width: 874, height: 402 })
+  await page.goto('/')
+  await selector(page).setInputFiles([
+    { name: 'Tele (Disc 1).bin', mimeType: 'application/octet-stream', buffer: readFileSync(rom('prueba-psx.bin')) },
+    { name: 'Tele (Disc 2).bin', mimeType: 'application/octet-stream', buffer: readFileSync(rom('prueba-psx-2.bin')) },
+  ])
+  await expect(page.getByText('Juego añadido a PlayStation')).toBeVisible({ timeout: 15_000 })
+  await entrar(page, 'PlayStation')
+  await page.getByRole('button', { name: /^Tele, PlayStation/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
+  await expect.poll(() => tono(page), { timeout: 15_000 }).toBe('azul')
+  const registro = () => page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
+  await expect.poll(registro, { timeout: 15_000 }).toContain('Imagen adelantada para la tele')
+  // Dibujada al doble y reducida, también la imagen que sale del segundo núcleo
+  const medida = () => page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => `${c.width}x${c.height}`)
+  await expect.poll(medida).toBe('480x360')
+
+  // El botón de arriba (triángulo) y las palancas: cada cosa se ve, y al soltar vuelve el azul
+  await page.waitForTimeout(1500)
+  await poner(3)
+  await expect.poll(() => tono(page)).toBe('magenta')
+  await poner()
+  await expect.poll(() => tono(page)).toBe('azul')
+  await expect(page.getByTestId('juego')).toHaveClass(/con-mando.*solo-imagen/)
+  for (const [x, y, color] of [[1, 0, 'blanco'], [0, 1, 'negro']] as const) {
+    // Poco a poco, como un pulgar: la palanca cambia en muchos fotogramas seguidos
+    for (let i = 1; i <= 8; i++) {
+      await ejes((x * i) / 8, 0, (y * i) / 8, 0)
+      await page.waitForTimeout(20)
+    }
+    await expect.poll(() => tono(page)).toBe(color)
+    await ejes(0, 0, 0, 0)
+    await expect.poll(() => tono(page)).toBe('azul')
+  }
+  for (let i = 0; i < 6; i++) await pulsar(3)
+  // La equis escribe la marca en la tarjeta de memoria
+  await poner(0)
+  await expect.poll(() => tono(page)).toBe('verde')
+  await poner()
+  await page.waitForTimeout(1000)
+  await atajo(4)
+  await expect(page.getByText('Guardado rápido', { exact: true })).toBeVisible({ timeout: 15_000 })
+  await poner(3)
+  await expect.poll(() => tono(page)).toBe('magenta')
+  await poner()
+  await atajo(5)
+  await expect(page.getByText('Guardado rápido cargado')).toBeVisible({ timeout: 15_000 })
+  await poner(3)
+  await expect.poll(() => tono(page)).toBe('magenta')
+  await poner()
+
+  await atajo(9)
+  await expect(page.getByRole('button', { name: 'Salir' })).toBeVisible()
+  const medidas = await medidasDeLaPartida(page)
+  // Los fotogramas pedidos o los que caben en esta máquina, y nunca un fallo del segundo núcleo
+  expect(medidas.at(-1).adelantoPedido ?? medidas.at(-1).adelanto).toBe(6)
+  expect(medidas.at(-1).adelanto).toBeGreaterThanOrEqual(1)
+  expect(medidas.reduce((n, m) => n + m.correcciones, 0)).toBeGreaterThan(8)
+  expect(medidas.reduce((n, m) => n + m.desajustes, 0)).toBe(0)
+  // Cambiar de disco vale también para el segundo núcleo, y al seguir el juego continúa
+  await page.getByRole('button', { name: /^Disco 1 de 2/ }).click()
+  await page.getByRole('radio', { name: 'Disco 2' }).click()
+  await expect(page.getByText('Disco 2 puesto')).toBeVisible()
+  await page.getByRole('button', { name: /^Disco 2 de 2/ }).click()
+  await page.getByRole('radio', { name: 'Disco 1' }).click()
+  await expect(page.getByText('Disco 1 puesto')).toBeVisible()
+  await page.getByRole('button', { name: 'Seguir jugando' }).click()
+  await poner(3)
+  await expect.poll(() => tono(page)).toBe('magenta')
+  await poner()
+  await atajo(9)
+  await page.getByRole('button', { name: 'Salir' }).click()
+  await expect(page.getByTestId('juego')).toBeHidden({ timeout: 15_000 })
+  expect(await registro()).not.toContain('No se pudo adelantar')
+
+  // La tarjeta guardada es la del juego de verdad: desde el principio, rojo, también con la imagen adelantada
+  await page.getByRole('button', { name: /Opciones de Tele/ }).click()
+  await page.getByRole('button', { name: /^(Jugar|Arrancar el juego desde el principio)$/ }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
+  await expect.poll(() => tono(page), { timeout: 15_000 }).toBe('rojo')
+  await page.waitForTimeout(1500)
+  expect(await tono(page)).toBe('rojo')
+})
+
+test('jugar en la tele: Neo Geo con la imagen adelantada (v0.92.0)', async ({ page }) => {
+  const { poner, pulsar, atajo } = await mandoSimulado(page)
+  await page.addInitScript(() => {
+    localStorage.setItem('puchiemulator-neogeo-pruebas', '1')
+    localStorage.setItem('puchiemulator-ajustes', JSON.stringify({ bienvenidaVista: true, coloresConsola: false, ultimaCopia: Date.now(), tele: { activo: true, imagenMs: 200, sonidoMs: 0 } }))
+  })
+  await page.setViewportSize({ width: 874, height: 402 })
+  await page.goto('/')
+  await selector(page).setInputFiles({ name: 'neogeo.zip', mimeType: 'application/zip', buffer: readFileSync(rom('prueba-neogeo-bios.zip')) })
+  await expect(page.getByText(/BIOS de Neo Geo guardada/)).toBeVisible()
+  await selector(page).setInputFiles({ name: 'beast.zip', mimeType: 'application/zip', buffer: readFileSync(rom('prueba-neogeo.zip')) })
+  await expect(page.getByText(/Juego añadido a Neo Geo/)).toBeVisible()
+  await entrar(page, 'Neo Geo')
+  await page.getByRole('button', { name: /^Shadow of the Beast \(Neo Geo demo\), Neo Geo/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 15_000 })
+  await expect.poll(() => tono(page), { timeout: 10_000 }).toBe('azul')
+  const registro = () => page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
+  await expect.poll(registro, { timeout: 15_000 }).toContain('Imagen adelantada para la tele')
+  await page.waitForTimeout(1000)
+  // La A, el botón de abajo del mando: verde y la marca en la tarjeta de memoria. Varias veces, con doce
+  // fotogramas repetidos cada una, y un guardado rápido con su carga
+  await poner(0)
+  await expect.poll(() => tono(page)).toBe('verde')
+  await poner()
+  for (let i = 0; i < 6; i++) await pulsar(0)
+  await atajo(4)
+  await expect(page.getByText('Guardado rápido', { exact: true })).toBeVisible()
+  await atajo(5)
+  await expect(page.getByText('Guardado rápido cargado')).toBeVisible()
+  await page.waitForTimeout(1500)
+  await atajo(9)
+  await expect(page.getByRole('button', { name: 'Salir' })).toBeVisible()
+  const medidas = await medidasDeLaPartida(page)
+  expect(medidas.at(-1).adelanto).toBe(12)
+  expect(medidas.reduce((n, m) => n + m.correcciones, 0)).toBeGreaterThan(8)
+  expect(medidas.reduce((n, m) => n + m.desajustes, 0)).toBe(0)
+  await page.getByRole('button', { name: 'Salir' }).click()
+  await expect(page.getByTestId('juego')).toBeHidden({ timeout: 15_000 })
+  await page.getByRole('button', { name: /Opciones de/ }).click()
+  await page.getByRole('button', { name: /^(Jugar|Arrancar el juego desde el principio)$/ }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 15_000 })
+  await expect.poll(() => tono(page), { timeout: 10_000 }).toBe('rojo')
 })
 
 test('jugar en la tele: la prueba mide el retraso con el mando y lo pone (v0.83.0)', async ({ page }) => {

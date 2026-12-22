@@ -128,7 +128,7 @@ describe('ritmo propio del hilo', () => {
     const { motor, peticiones } = motorDePrueba()
     const enviar = vi.fn()
     const r = new RitmoPropio(motor, 60, 48000, () => undefined)
-    r.ponerSonido({ enviar, vaciar: vi.fn(), cerrar: vi.fn() } as unknown as Parameters<RitmoPropio['ponerSonido']>[0])
+    r.ponerSonido({ ponerMinimo: vi.fn(), enviar, vaciar: vi.fn(), cerrar: vi.fn() } as unknown as Parameters<RitmoPropio['ponerSonido']>[0])
     r.arrancar(entrada, 2, false)
     vi.advanceTimersByTime(500)
     expect(peticiones.length).toBeGreaterThan(0)
@@ -147,7 +147,7 @@ describe('ritmo propio del hilo', () => {
       const { motor, peticiones, total } = motorDePrueba()
       const enviar = vi.fn()
       const r = new RitmoPropio(motor, 60, 48000, () => undefined)
-      r.ponerSonido({ enviar, vaciar: vi.fn(), cerrar: vi.fn(), tomarMedida: vi.fn() } as unknown as Parameters<RitmoPropio['ponerSonido']>[0])
+      r.ponerSonido({ ponerMinimo: vi.fn(), enviar, vaciar: vi.fn(), cerrar: vi.fn(), tomarMedida: vi.fn() } as unknown as Parameters<RitmoPropio['ponerSonido']>[0])
       r.arrancar(entrada, 1, false)
       // Venía al pulso de la pantalla, a velocidad normal
       for (let i = 0; i < 30; i++) {

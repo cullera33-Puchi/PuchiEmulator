@@ -203,6 +203,15 @@ static void opcionPredeterminada(const struct retro_variable *v) {
 
 /* ---- Llamadas del núcleo ---- */
 
+/*
+ * Fotogramas sin dibujar (v0.92.0, Neo Geo): al adelantar la imagen para la tele, los que se repiten tras tocar
+ * un botón no se ven. El núcleo hace el fotograma entero (procesadores y sonido) y solo se ahorra el dibujo.
+ */
+#ifdef PF_SALTAR
+static bool saltarImagen = false;
+EMSCRIPTEN_KEEPALIVE void pf_saltar(int si) { saltarImagen = si != 0; }
+#endif
+
 static bool entorno(unsigned cmd, void *datos) {
 	switch (cmd) {
 	case RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY:
@@ -245,6 +254,12 @@ static bool entorno(unsigned cmd, void *datos) {
 		return true;
 	case RETRO_ENVIRONMENT_GET_INPUT_BITMASKS:
 		return true;
+#ifdef PF_SALTAR
+	case RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE:
+		/* Con el bit 4 puesto, FinalBurn Neo guarda los estados igual que cuando no se le contestaba */
+		*(int *) datos = saltarImagen ? 2 | 4 : 1 | 2 | 4;
+		return true;
+#endif
 	case RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO:
 		av = *(const struct retro_system_av_info *) datos;
 		avCambiado = true;

@@ -13,8 +13,10 @@
  * - Al salir o al pasar la app a segundo plano se guarda un estado «auto» para seguir donde se dejó.
  */
 import { sinSonidoA, vecesDe } from './velocidad'
-import { actualizarJuego, guardarEstado, guardarPartida, guardarSesionJuego, guardarSombreadores, leerEstado, leerJuego, leerPartida, leerRomGuardada, leerSombreadores, type Juego, type Ranura, type Truco } from '../lib/almacen'
+import { actualizarJuego, guardarEstado, guardarPartida, guardarSesionJuego, guardarSombreadores, leerBiosPsx, leerEstado, leerJuego, leerPartida, leerRomGuardada, leerSombreadores, type Juego, type Ranura, type Truco } from '../lib/almacen'
+import { nombreBiosPsx } from '../lib/bios'
 import { discoDelEstado, listaDeDiscos } from '../lib/discos'
+import { ficherosNeoGeo } from '../lib/neogeo'
 import type { PackTexturas } from '../lib/texturasPsp'
 import { envios } from '../lib/trucos'
 import { registrar } from '../lib/registro'
@@ -31,6 +33,7 @@ import { tocaPausar } from '../lib/sueno'
 import { leerAjustes } from '../lib/ajustes'
 import { opcionesPantallas3ds, type Pantallas3ds, type PantallasDS, type PrincipalDS } from './pantallasDS'
 import { abrirMotor, type ConexionMotor } from './conexion'
+import type { MaterialAdelanto } from './motor'
 import type { Imagenes, PreferenciaPintor, TipoPintor } from './pintor'
 
 const MAX_FOTOGRAMAS_SEGUIDOS = 4
@@ -83,6 +86,8 @@ export interface OpcionesSesion {
   alInactividad?: () => void
   /** El núcleo ha fallado: la sesión se para y ya no guarda nada (para no estropear la partida) */
   alFallar?: (mensaje: string) => void
+  /** Se ha dejado de adelantar la imagen para la tele: el juego no llegaba a su velocidad (v0.92.0) */
+  alDejarDeAdelantar?: () => void
   /** Mando físico (v0.50.0): atajos, palancas pulsadas (L3 y R3, donde el juego no las usa) y uso */
   alMando?: (e: EventoMando) => void
 }
@@ -104,6 +109,15 @@ export type EventoMando = { tipo: 'atajo'; atajo: AtajoMando } | { tipo: 'funcio
  * el juego se abre sin ese punto.
  */
 const CLAVE_CARGA_AUTO = 'puchiemulator-cargando-auto'
+
+/** Pruebas (v0.92.0): adelantar la imagen aunque el ordenador no llegue a la velocidad de la consola */
+function adelantoSinLimite(): boolean {
+  try {
+    return localStorage.getItem('puchiemulator-tele-sin-limite') === '1'
+  } catch {
+    return false
+  }
+}
 
 export function cargaAutoFallida(juegoId: string): boolean {
   try {
@@ -503,6 +517,10 @@ export class Sesion {
       this.ponerTiempos(e.fps, e.frecuencia)
       return
     }
+    if (e.evento === 'adelantoLento') {
+      this.dejarDeAdelantar()
+      return
+    }
     if (!this.corriendo || this.roto) {
       e.imagenes.imagen.close()
       e.imagenes.mini?.close()
@@ -883,6 +901,7 @@ export class Sesion {
         if (this.corriendo && !this.rebobinando && !sinSonidoA(this.velocidad)) this.altavoz.enviar(r.audio, frecuenciaSonido)
         for (const e of r.rebobinado) this.historial.guardar(e.estado, e.botones)
         if (r.tiempos) this.ponerTiempos(r.tiempos.fps, r.tiempos.frecuencia)
+        if (r.adelantoLento) this.dejarDeAdelantar()
         if (r.hechos > 0 && this.velocidad === 1) {
           const coste = r.msTrabajo / r.hechos
           this.costeFotograma = this.costeFotograma ? this.costeFotograma * 0.9 + coste * 0.1 : coste
@@ -1530,6 +1549,27 @@ export class Sesion {
     return this.poniendoAdelanto
   }
 
+  /** El motor ha dejado de adelantar porque este juego no iba a su velocidad con los dos núcleos (v0.92.0) */
+  private dejarDeAdelantar(): void {
+    if (this.cerrada || this.roto) return
+    registrar('aviso', 'Imagen sin adelantar: el juego no llegaba a su velocidad', { sistema: this.o.juego.sistema, ms: this.msAdelanto })
+    this.o.alDejarDeAdelantar?.()
+  }
+
+  /**
+   * Lo que hace falta para abrir el segundo núcleo (v0.92.0): la ROM y la BIOS, leídas otra vez (las del juego
+   * se fueron con el hilo). El disco de PlayStation lo abre el motor desde los ficheros de la app
+   */
+  private async materialAdelanto(): Promise<MaterialAdelanto | null> {
+    const { juego } = this.o
+    if (juego.sistema === 'psx') {
+      const bios = await leerBiosPsx()
+      return { sistema: bios ? [{ nombre: nombreBiosPsx(leerAjustes().biosPsx?.nombre), datos: bios }] : [], sinLimite: adelantoSinLimite() }
+    }
+    const [rom, sistema] = await Promise.all([leerRomGuardada(juego.id), juego.sistema === 'neogeo' ? ficherosNeoGeo(juego) : undefined])
+    return rom ? { rom, sistema, sinLimite: adelantoSinLimite() } : null
+  }
+
   private async aplicarAdelanto(): Promise<number> {
     for (;;) {
       if (!this.motor || this.cerrada || this.roto || this.cierre) return 0
@@ -1538,10 +1578,11 @@ export class Sesion {
       try {
         let r = await this.motor.ponerAdelanto(n)
         if (r.necesitaRom) {
-          const rom = await leerRomGuardada(this.o.juego.id)
-          if (!rom || this.cerrada || this.cierre) return 0
-          r = await this.motor.ponerAdelanto(n, rom)
-          registrar('info', 'Imagen adelantada para la tele', { ms, fotogramas: r.fotogramas })
+          const material = await this.materialAdelanto()
+          if (!material || this.cerrada || this.cierre) return 0
+          const t0 = performance.now()
+          r = await this.motor.ponerAdelanto(n, material)
+          registrar('info', 'Imagen adelantada para la tele', { sistema: this.o.juego.sistema, ms, fotogramas: r.fotogramas, memMb: r.memMb, msAbrir: Math.round(performance.now() - t0) })
         }
         if (ms === this.msAdelanto) return r.fotogramas
       } catch (e) {

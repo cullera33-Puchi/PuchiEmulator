@@ -16,7 +16,7 @@
  * hilo sigue con su reloj. La N64 y la PlayStation van siempre con el reloj (`relojHilo`).
  */
 import { sinSonidoA, vecesDe } from './velocidad'
-import type { Motor, PeticionFotogramas } from './motor'
+import type { MedidaAdelanto, Motor, PeticionFotogramas } from './motor'
 import type { Imagenes } from './pintor'
 import { ControlRitmo, leerAviso, Remuestreador } from './remuestreo'
 import { crearSeguir, type Seguir } from './seguir'
@@ -35,6 +35,8 @@ export type EventoRitmo =
   | { evento: 'fallo'; mensaje: string }
   /** La consola ha cambiado de ritmo (v0.43.0): la página cuenta los pulsos con él */
   | { evento: 'tiempos'; fps: number; frecuencia: number }
+  /** Se ha dejado de adelantar la imagen para la tele: los dos núcleos no caben (v0.92.0) */
+  | { evento: 'adelantoLento' }
 
 /**
  * Una línea para el registro que manda el núcleo desde el hilo (v0.81.4, el rastro del arranque de la
@@ -92,7 +94,7 @@ export interface MedidaRitmo {
   /** Fotogramas hechos de uno en uno por ir atrasado (v0.81.10; con adelanto, también en adelantados) */
   deUno: number
   /** Imagen adelantada (v0.83.0): fotogramas, veces que se ha corregido por un botón y veces que no cuadraba */
-  tele?: { adelanto: number; correcciones: number; desajustes: number } | { adelanto: 'fallo' }
+  tele?: MedidaAdelanto
   /** Medidas propias del núcleo (v0.59.3, PlayStation 2: código y gráficos nuevos y qué causa los parones) */
   nucleo?: Record<string, number | string>
 }
@@ -203,6 +205,11 @@ export class SonidoHilo {
     }
     this.cortes = this.sumaCola = this.avisos = this.estirado = this.anadido = 0
     return r
+  }
+
+  /** Cola mínima según lo que puede parar el sonido (v0.92.0) */
+  ponerMinimo(ms: number): void {
+    this.ritmo.minimoMs = ms
   }
 
   enviar(muestras: Int16Array, frecuencia: number): void {
@@ -610,6 +617,10 @@ export class RitmoPropio {
       this.frecuencia = r.tiempos.frecuencia || this.frecuencia
       if (cambia) this.emitir({ evento: 'tiempos', fps: this.fps, frecuencia: this.frecuencia }, [])
     }
+    if (r.adelantoLento) this.emitir({ evento: 'adelantoLento' }, [])
+    // Lo que tarda en rehacerse la imagen adelantada, más un fotograma y algo de margen (v0.92.0)
+    const parada = this.motor.msCorregir?.() ?? 0
+    this.sonido?.ponerMinimo(parada ? parada + 1000 / this.fps + 20 : 0)
     if (!sinSonido) this.sonido?.enviar(r.audio, this.frecuencia * this.velocidad * (porPulso ? this.ritmoPulso : 1))
     const m = this.medida
     m.tandas++

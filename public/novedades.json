@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.92.0",
+    "fecha": "22/12/2026",
+    "cambios": [
+      "Jugar en la tele: «Adelantar la imagen» llega a PlayStation y Neo Geo. Se activa igual, en el menú del juego, «Jugar en la tele».",
+      "En PlayStation vale con cualquier resolución, con palancas y con juegos de varios discos. La tarjeta de memoria y los guardados son los de siempre.",
+      "Si el iPhone va justo, adelanta algo menos de lo que pides. Y si un juego no llega a su velocidad, deja de adelantar y te avisa."
+    ]
+  },
+  {
     "version": "0.91.0",
     "fecha": "22/12/2026",
     "cambios": [

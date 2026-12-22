@@ -60,6 +60,12 @@ interface Modulo extends ModuloConTexturas {
   _pf_cambiar_disco?(indice: number): number
   _pf_disco_inicial?(indice: number, ruta: number): number
   _pf_mando?(tipo: number): void
+  // Desde la v0.92.0 (adelantar la imagen para la tele): fotogramas sin dibujar (Neo Geo) y la imagen doble de
+  // PlayStation, que no va en los estados
+  _pf_saltar?(si: number): void
+  _puchi_mejora?(i: number): number
+  _puchi_zonas?(): number
+  _puchi_zonas_poner?(): void
   _pf_trucos_vaciar?(): void
   // Desde la v0.51.0 (PlayStation): el código del disco («SLES02965»)
   _pf_id_disco?(): number
@@ -144,6 +150,10 @@ export const nucleoPreparado = (nombre: NombreNucleo) => listos.has(nombre)
 
 const MEMORIA_PARTIDA = 0
 const MEMORIA_RELOJ = 1
+
+/** La imagen doble de PlayStation (nucleos/psx_tele.patch): lo que ocupan el mapa de zonas y cada búfer */
+const TAM_ZONAS = 48
+const TAM_MEJORA = 1024 * 1024 * 2
 
 /**
  * Núcleos que guardan la partida en un fichero en lugar de en memoria (melonDS): la app lo deja ahí
@@ -803,6 +813,45 @@ export class Nucleo {
       this.cAntes = c
     }
     this.m._pf_botones(this.nombre === 'n64' ? aN64(mascara) : this.nombre === 'fbneo' ? aNeoGeo(mascara) : this.nombre === 'flycast' ? aDreamcast(mascara) : this.nombre === 'azahar' ? a3ds(mascara) : mascara)
+  }
+
+  /** Lo que ocupa el núcleo en memoria, en MB */
+  get memoriaMb(): number {
+    return Math.round(this.m.HEAPU8.length / 1048576)
+  }
+
+  /**
+   * Fotogramas sin dibujar (Neo Geo, v0.92.0): el juego y el sonido se hacen enteros y la imagen se queda como
+   * estaba. Para los que se repiten al adelantar la imagen. En los demás núcleos no hace nada
+   */
+  saltarImagen(si: boolean): void {
+    this.m._pf_saltar?.(si ? 1 : 0)
+  }
+
+  /**
+   * Tras copiar el estado de otro núcleo igual (v0.92.0), lo que no va en él. La tarjeta de memoria, en
+   * PlayStation y Neo Geo: si el espejo escribiera en la suya algo que al final no pasó, se quedaría distinta
+   * para siempre. Y la imagen doble de PlayStation: sin ella, la imagen salía un momento a la resolución de la
+   * consola cada vez que se tocaba un botón
+   */
+  completarCopia(de: Nucleo): void {
+    if (this.nombre !== de.nombre || (this.nombre !== 'psx' && this.nombre !== 'fbneo')) return
+    const mia = this.memoria(MEMORIA_PARTIDA)
+    const suya = de.memoria(MEMORIA_PARTIDA)
+    if (mia && suya && mia.length === suya.length) mia.set(suya)
+    const a = de.m
+    const b = this.m
+    if (!a._puchi_zonas || !b._puchi_zonas || !a._puchi_mejora?.(0) || !b._puchi_mejora?.(0)) return
+    const zonas = a._puchi_zonas()
+    b.HEAPU8.set(a.HEAPU8.subarray(zonas, zonas + TAM_ZONAS), b._puchi_zonas())
+    const ancho = new Uint16Array(a.HEAPU8.buffer, zonas + 16, 16)
+    // Cuatro búferes de 1024 x 1024 puntos de 16 bits; solo se copian los que tienen algo (ancho distinto de 0)
+    for (let i = 0; i < 4; i++) {
+      if (!ancho[i * 4 + 2]) continue
+      const origen = a._puchi_mejora(i)
+      b.HEAPU8.set(a.HEAPU8.subarray(origen, origen + TAM_MEJORA), b._puchi_mejora!(i))
+    }
+    b._puchi_zonas_poner?.()
   }
 
   private cAntes = 0

@@ -253,6 +253,9 @@ compilar_psx() {
 	# Parche de los trucos (v0.52.1, nucleos/psx_trucos.patch): al vaciar la lista, PCSX borraba los
 	# trucos sin devolver los valores que habían escrito, y el truco seguía haciendo efecto
 	git -C "$TRABAJO/psx" apply "$RAIZ/nucleos/psx_trucos.patch"
+	# Parche de la tele (v0.92.0, nucleos/psx_tele.patch): la imagen doble, al alcance de la app para copiarla
+	# al segundo núcleo que adelanta la imagen
+	git -C "$TRABAJO/psx" apply "$RAIZ/nucleos/psx_tele.patch"
 	sed -i "s|^\(\s*\)CFLAGS += -sUSE_ZLIB=1|\1CFLAGS += -I$TRABAJO/zlib|; s|^\(\s*\)EXTRA_LDFLAGS += -sUSE_ZLIB=1||" "$TRABAJO/psx/Makefile.libretro"
 	(cd "$TRABAJO/psx" && emmake make -f Makefile.libretro platform=emscripten clean >/dev/null &&
 		emmake make -f Makefile.libretro platform=emscripten CFLAGS_OPT="-O3 $OPTIMIZACION" -j"$(nproc)" >/dev/null)
@@ -287,7 +290,8 @@ compilar_fbneo() {
 	done
 	rm -f "$TRABAJO/fbneo_extra.a"
 	emar rcs "$TRABAJO/fbneo_extra.a" "$obj"/*.o
-	PUENTE_EXTRA="-DPF_TRUCOS" enlazar fbneo em++ "$TRABAJO/fbneo_libretro.a" "$TRABAJO/fbneo_extra.a"
+	# PF_SALTAR (v0.92.0): fotogramas sin dibujar, para adelantar la imagen en la tele
+	PUENTE_EXTRA="-DPF_TRUCOS -DPF_SALTAR" enlazar fbneo em++ "$TRABAJO/fbneo_libretro.a" "$TRABAJO/fbneo_extra.a"
 }
 
 compilar_yabause() {

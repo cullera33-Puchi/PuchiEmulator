@@ -189,12 +189,12 @@ export function admiteSeis(sistema: Sistema | string | undefined): boolean {
 
 /**
  * Adelantar la imagen para jugar en la tele (v0.83.0): pide un segundo núcleo y repetir fotogramas cada vez
- * que se toca un botón. Cabe en las consolas de cartucho de estos tres núcleos y NES; en DS, N64 y las de
- * disco cada fotograma cuesta demasiado
+ * que se toca un botón. Cabe en las consolas de cartucho de estos cuatro núcleos y, desde la v0.92.0, en Neo
+ * Geo y PlayStation; en DS, N64 y las demás de disco cada fotograma cuesta demasiado
  */
 export function admiteAdelanto(sistema: Sistema | string | undefined): boolean {
   const info = SISTEMAS[sistema as Sistema]
-  return !!info && !info.mcd && (info.nucleo === 'mgba' || info.nucleo === 'fceumm' || info.nucleo === 'snes9x' || info.nucleo === 'genesis')
+  return !!info && !info.mcd && (info.nucleo === 'mgba' || info.nucleo === 'fceumm' || info.nucleo === 'snes9x' || info.nucleo === 'genesis' || info.nucleo === 'fbneo' || info.nucleo === 'psx')
 }
 
 export function extensionDe(nombre: string): string {

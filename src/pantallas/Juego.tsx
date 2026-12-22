@@ -415,6 +415,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
               setMotivoPausa('inactividad')
               setPausaFondo(true)
             },
+            alDejarDeAdelantar: () => avisar('Este juego no llega a su velocidad con la imagen adelantada: sigue sin adelantarla'),
             alFallar: () => {
               // Con el dibujo rápido de N64, algunos juegos hacen fallar al núcleo (v0.51.6): ese juego
               // pasa a todos los efectos para la próxima vez

@@ -1,0 +1,55 @@
+diff --git a/plugins/gpu_neon/psx_gpu_if.c b/plugins/gpu_neon/psx_gpu_if.c
+index b5d3b9b2..b7bd839b 100644
+--- a/plugins/gpu_neon/psx_gpu_if.c
++++ b/plugins/gpu_neon/psx_gpu_if.c
+@@ -194,6 +194,50 @@ void renderer_notify_screen_change(const struct psx_gpu_screen *screen)
+   update_enhancement_buf_scanouts(&egpu, x, y, screen->hres, vres);
+ }
+ 
++/*
++ * PuchiEmulator (nucleos/psx_tele.patch): la imagen doble (resolución de x1,25 a x2) no va en los estados. Al
++ * adelantar la imagen para la tele, el segundo núcleo copia el estado del primero cada vez que se toca un
++ * botón y, hasta que el juego volvía a dibujar, enseñaba la imagen a la resolución de la consola. La app copia
++ * también los búferes dobles en uso (`puchi_mejora`) y lo que dice qué zona lleva cada uno (`puchi_zonas`).
++ */
++#include <emscripten.h>
++
++static struct {
++  u32 activa, estaba;
++  s32 src_y;
++  u32 siguiente;
++  struct psx_gpu_scanout zonas[4];
++} puchi_mapa;
++
++EMSCRIPTEN_KEEPALIVE void *puchi_mejora(int i)
++{
++  if (egpu.enhancement_buf_ptr == NULL || i < 0 || i > 3)
++    return NULL;
++  return select_enhancement_buf_by_index(&egpu, i);
++}
++
++EMSCRIPTEN_KEEPALIVE void *puchi_zonas(void)
++{
++  puchi_mapa.activa = gpu.state.enhancement_active;
++  puchi_mapa.estaba = gpu.state.enhancement_was_active;
++  puchi_mapa.src_y = gpu.state.src_y_old;
++  puchi_mapa.siguiente = egpu.enhancement_scanout_eselect;
++  memcpy(puchi_mapa.zonas, egpu.enhancement_scanouts, sizeof(puchi_mapa.zonas));
++  return &puchi_mapa;
++}
++
++EMSCRIPTEN_KEEPALIVE void puchi_zonas_poner(void)
++{
++  if (egpu.enhancement_buf_ptr == NULL)
++    return;
++  gpu.state.enhancement_active = puchi_mapa.activa;
++  gpu.state.enhancement_was_active = puchi_mapa.estaba;
++  gpu.state.src_y_old = puchi_mapa.src_y;
++  egpu.enhancement_scanout_eselect = puchi_mapa.siguiente;
++  memcpy(egpu.enhancement_scanouts, puchi_mapa.zonas, sizeof(puchi_mapa.zonas));
++  select_enhancement_buf(&egpu);
++}
++
+ #include "../../frontend/plugin_lib.h"
+ 
+ void renderer_set_config(const struct rearmed_cbs *cbs)

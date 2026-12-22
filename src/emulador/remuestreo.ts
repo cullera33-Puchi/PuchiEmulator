@@ -176,6 +176,11 @@ export class ControlRitmo {
   private ultimo = 0
   /** Cada cuánto llegan los bloques, de media (v0.49.0) */
   private intervalo = 0
+  /**
+   * Cola mínima, en ms (v0.92.0): con la imagen adelantada para la tele, cada botón para el sonido lo que
+   * tarda en rehacerse lo adelantado. En PlayStation, unos 30 ms: con la cola de 40 se vaciaba
+   */
+  minimoMs = 0
   private readonly frecuenciaSalida: number
   private readonly objetivo: number
 
@@ -203,7 +208,7 @@ export class ControlRitmo {
 
   /** La cola que se busca ahora, en pares (v0.49.0) */
   get objetivoActual(): number {
-    return objetivoCola(this.objetivo, this.intervalo, this.frecuenciaSalida)
+    return Math.max(objetivoCola(this.objetivo, this.intervalo, this.frecuenciaSalida), Math.round((Math.min(this.minimoMs, 100) / 1000) * this.frecuenciaSalida))
   }
 
   /** Factor de ritmo para el bloque que se va a enviar en `t`, suavizado. */

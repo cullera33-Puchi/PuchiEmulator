@@ -89,7 +89,12 @@ export function JugarEnLaTele({ sistema }: { sistema?: Sistema }) {
       )}
       {tele.activo && !sinAdelanto && (
         <p className="pie-grupo">
-          «Adelantar la imagen» compensa lo que tarda la tele: la app calcula los fotogramas siguientes y te enseña ya el que vas a ver. Va de fotograma en fotograma, unos 17 ms. Empieza por lo que diga la medida y baja si ves saltos al pulsar: cuanto más adelanto, más se notan. Vale en Game Boy, Color, Advance, NES, Super Nintendo, Mega Drive, Master System y Game Gear. El sonido se adelanta con la imagen; retrásalo solo si lo oyes antes de tiempo.
+          «Adelantar la imagen» compensa lo que tarda la tele: la app calcula los fotogramas siguientes y te enseña ya el que vas a ver. Va de fotograma en fotograma, unos 17 ms. Empieza por lo que diga la medida y baja si ves saltos al pulsar: cuanto más adelanto, más se notan. Vale en Game Boy, Color, Advance, NES, Super Nintendo, Mega Drive, Master System, Game Gear, Neo Geo y PlayStation. El sonido se adelanta con la imagen; retrásalo solo si lo oyes antes de tiempo.
+        </p>
+      )}
+      {tele.activo && !sinAdelanto && (sistema === undefined || sistema === 'psx') && (
+        <p className="pie-grupo">
+          En PlayStation cuesta más: si el iPhone va justo, la app adelanta algo menos de lo que pides, y si un juego no llega a su velocidad deja de adelantar y te avisa. Si notas parones al pulsar, baja el adelanto.
         </p>
       )}
       {midiendo && (

@@ -1,5 +1,18 @@
 # Cambios
 
+## 0.92.0 (22/12/2026)
+
+«Adelantar la imagen» para jugar en la tele, también en PlayStation y Neo Geo, pedido por el usuario.
+
+- Neo Geo: al tocar un botón se rehacen hasta 15 fotogramas dibujando solo el último (`pf_saltar` en el puente). Con el juego de prueba, 12 fotogramas en 10 ms y el juego a 60 por segundo en el navegador de pruebas.
+- PlayStation: el segundo núcleo abre el disco desde los ficheros de la app y la BIOS del usuario, si la tiene. Comprobado con estados de un juego real: la imagen adelantada es la que sale después, punto por punto, a x1 y a x2.
+- PlayStation de x1,25 a x2: la imagen doble no va en los estados y salía mal al copiarlo; ahora se copia de un núcleo a otro (`nucleos/psx_tele.patch`). También la tarjeta de memoria, que tampoco va en el estado (y la de Neo Geo).
+- Palancas analógicas: no se corrige en cada fotograma mientras se mueven, sino al empezar, al parar y cada 12 fotogramas, y sin contar el temblor del mando.
+- Si corregir tarda más de dos fotogramas y medio (unos 42 ms), se adelanta algo menos de lo pedido, y vuelve a subir si después sobra. «Rendimiento» lleva `adelantoPedido` y `msCorregir`.
+- Si un juego no llega a su velocidad con los dos núcleos durante unos 4 segundos, deja de adelantar y lo dice en pantalla (`adelanto: lento` en el registro).
+- La cola del sonido crece lo que tarda una corrección, para que no se vacíe al pulsar.
+- El cambio de disco llega también al segundo núcleo, y «Imagen adelantada para la tele» en el registro lleva la consola, la memoria y lo que tarda en abrirse.
+
 ## 0.91.0 (22/12/2026)
 
 Mando enganchado al iPhone (el Razer Kishi V3 del usuario) ajustado por defecto, qué hace cada botón del mando y pantalla en horizontal sin el menú encima de la imagen, pedido por el usuario.

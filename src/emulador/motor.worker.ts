@@ -2,7 +2,7 @@
  * Hilo del motor (v0.31.0): recibe las llamadas de `conexion.ts` ({ id, metodo, args }) y contesta
  * con el resultado o el error. Las imágenes, el sonido y los estados viajan sin copiarse.
  */
-import { Motor, type ConfigMotor, type PeticionFotogramas } from './motor'
+import { Motor, type ConfigMotor, type MaterialAdelanto, type PeticionFotogramas } from './motor'
 import type { Imagenes } from './pintor'
 import { prepararNucleo } from './nucleo'
 import { RitmoPropio, SonidoHilo, type EntradaRitmo, type EventoRitmo } from './ritmoPropio'
@@ -103,7 +103,7 @@ const metodos: Record<string, (...args: never[]) => unknown> = {
   cambiarDisco: (indice: number) => usar().cambiarDisco(indice),
   ponerTrucos: (codigos: string[]) => usar().ponerTrucos(codigos),
   ponerMando: (tipo: number) => usar().ponerMando(tipo),
-  ponerAdelanto: (n: number, rom?: ArrayBuffer) => usar().ponerAdelanto(n, rom),
+  ponerAdelanto: (n: number, material?: MaterialAdelanto) => usar().ponerAdelanto(n, material),
   capturarFotograma: () => usar().capturarFotograma(),
   recogerCaptura: () => usar().recogerCaptura(),
   descargar: (partida?: number) => {

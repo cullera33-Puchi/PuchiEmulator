@@ -31,8 +31,8 @@ describe('jugar en la tele', () => {
   })
 
   it('las consolas que pueden adelantar la imagen', () => {
-    expect(['gb', 'gbc', 'gba', 'nes', 'snes', 'md', 'sms', 'gg'].every(admiteAdelanto)).toBe(true)
-    expect(['n64', 'gc', 'psx', 'ps2', 'nds', 'mcd', 'saturn', 'neogeo', undefined].some(admiteAdelanto)).toBe(false)
+    expect(['gb', 'gbc', 'gba', 'nes', 'snes', 'md', 'sms', 'gg', 'psx', 'neogeo'].every(admiteAdelanto)).toBe(true)
+    expect(['n64', 'gc', 'ps2', 'psp', 'dc', 'nds', 'n3ds', 'mcd', 'saturn', undefined].some(admiteAdelanto)).toBe(false)
   })
 
   describe('pantalla encendida', () => {

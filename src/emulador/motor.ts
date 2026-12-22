@@ -5,7 +5,7 @@
  * hilo principal si el hilo no arranca. Lo demás (el ritmo, los botones de la pantalla, el sonido, el
  * guardado y el registro) lo lleva `Sesion` en el hilo principal.
  */
-import { Adelanto } from './adelanto'
+import { Adelanto, palancaEstable, type Palancas } from './adelanto'
 import type { Disco } from '../lib/discos'
 import { ficheroDelDisco, ficherosDelDisco, listaDeDiscos } from '../lib/discos'
 import type { PackTexturas } from '../lib/texturasPsp'
@@ -57,6 +57,25 @@ export interface ConfigMotor {
   pintor: PreferenciaPintor
   /** PlayStation de x1,25 a x1,75 (v0.51.8): la imagen doble se reduce en el hilo a esta fracción */
   reduccion?: number
+}
+
+/**
+ * Lo que hace falta para abrir el segundo núcleo que adelanta la imagen (v0.92.0; antes, solo la ROM): los
+ * discos los abre el motor desde los ficheros de la app
+ */
+export interface MaterialAdelanto {
+  rom?: ArrayBuffer
+  /** Ficheros para /sistema: la BIOS de PlayStation y la de Neo Geo, con el juego original de las versiones */
+  sistema?: { nombre: string; datos: ArrayBuffer }[]
+  /** Pruebas: adelantar aunque el ordenador no llegue a la velocidad de la consola */
+  sinLimite?: boolean
+}
+
+/** Los fotogramas que quedan puestos, si falta el material y, al abrir el segundo núcleo, la memoria que ocupa */
+export interface ResultadoAdelanto {
+  fotogramas: number
+  necesitaRom?: boolean
+  memMb?: number
 }
 
 export interface InfoMotor {
@@ -119,7 +138,15 @@ export interface ResultadoFotogramas {
    */
   distinta?: boolean
   conSonido?: boolean
+  /** Se acaba de dejar de adelantar la imagen porque los dos núcleos no caben (v0.92.0) */
+  adelantoLento?: boolean
 }
+
+/**
+ * Lo adelantado, para el registro (v0.83.0). Desde la v0.92.0, los fotogramas pedidos si se adelanta menos, y
+ * lo que tarda de media rehacerlos al tocar un botón
+ */
+export type MedidaAdelanto = { adelanto: number; adelantoPedido?: number; correcciones: number; msCorregir?: number; desajustes: number } | { adelanto: 'fallo' | 'lento' }
 
 /**
  * Con varios discos en una lista .m3u (v0.38.0), el disco con el que se arranca: el que estaba puesto
@@ -167,10 +194,12 @@ export class Motor {
   private imagenDelEspejo = false
   private descargado = false
   /** Con lo que se abrió y lo que ha cambiado después, para que el espejo sea igual (v0.83.0) */
-  private readonly espejoDe: { nucleo: NombreNucleo; extension: string; fichero?: string; opciones: Record<string, string>; mando?: number; trucos: string[] }
+  private readonly espejoDe: { nucleo: NombreNucleo; extension: string; fichero?: string; disco?: Disco; opciones: Record<string, string>; mando?: number; trucos: string[] }
+  /** Las palancas sin el temblor del mando, mientras se adelanta la imagen (v0.92.0) */
+  private palancas: Palancas = [0, 0, 0, 0]
 
   private constructor(nucleo: NucleoMotor, pintor: Pintor, c: ConfigMotor) {
-    this.espejoDe = { nucleo: c.nucleo, extension: c.extension, fichero: c.fichero, opciones: { ...c.opciones }, mando: c.mando, trucos: [] }
+    this.espejoDe = { nucleo: c.nucleo, extension: c.extension, fichero: c.fichero, disco: c.disco, opciones: { ...c.opciones }, mando: c.mando, trucos: [] }
     this.nucleo = nucleo
     this.pintor = pintor
     this.disposicion = c.disposicion
@@ -401,23 +430,30 @@ export class Motor {
     // Correr fijo: al tocar el botón que está fijo, se suelta unos fotogramas para que el juego lo note
     if (p.correr && p.mascara & p.correr && !(this.basePrevia & p.correr)) this.huecoCorrer = 3
     this.basePrevia = p.mascara
-    if (p.palanca) this.nucleo.palanca(p.palanca[0], p.palanca[1])
-    if (p.palancaDer) this.nucleo.palancaDerecha(p.palancaDer[0], p.palancaDer[1])
+    let adelanto = p.sinAdelanto ? null : this.adelanto
+    // Con la imagen adelantada, las palancas van sin el temblor del mando (v0.92.0): si no, nunca coincidirían
+    // con las que se supusieron. Las mismas en los dos núcleos
+    const izq = p.palanca && adelanto ? palancaEstable([this.palancas[0], this.palancas[1]], p.palanca) : p.palanca
+    const der = p.palancaDer && adelanto ? palancaEstable([this.palancas[2], this.palancas[3]], p.palancaDer) : p.palancaDer
+    if (izq) this.nucleo.palanca(izq[0], izq[1])
+    if (der) this.nucleo.palancaDerecha(der[0], der[1])
+    this.palancas = [...(izq ?? [0, 0]), ...(der ?? [0, 0])] as unknown as Palancas
     if (p.gatillos) this.nucleo.gatillos?.(p.gatillos[0], p.gatillos[1])
     if (this.nucleo.puedeAdelantar) this.nucleo.adelantar = p.adelantar === true
     let hayImagen = false
     let muestras = 0
     const rebobinado: ResultadoFotogramas['rebobinado'] = []
-    let adelanto = p.sinAdelanto ? null : this.adelanto
     if (!adelanto) {
       this.adelanto?.olvidar()
       this.imagenDelEspejo = false
     }
+    let adelantoLento = false
     for (let i = 0; i < p.n; i++) {
+      const alEmpezar = adelanto ? performance.now() : 0
       const enviada = mascaraConCorrer(mascaraConTurbo(p.mascara, p.turbo, this.fotogramaTurbo++), p.correr, this.huecoCorrer > 0) | p.extra
       if (this.huecoCorrer > 0) this.huecoCorrer--
       this.nucleo.botones(enviada)
-      if (this.fotograma()) hayImagen = true
+      let hay = this.fotograma()
       // El sonido del núcleo se lee siempre (si no, se amontona); sin sonido, no se copia
       let a = this.nucleo.audio()
       if (adelanto) {
@@ -426,7 +462,7 @@ export class Motor {
         const hueco = this.huecoCorrer
         let r: ReturnType<Adelanto['paso']> = null
         try {
-          r = adelanto.paso(this.nucleo, enviada, (k) => mascaraConCorrer(mascaraConTurbo(p.mascara, p.turbo, turbo + k - 1), p.correr, hueco >= k) | p.extra)
+          r = adelanto.paso(this.nucleo, enviada, (k) => mascaraConCorrer(mascaraConTurbo(p.mascara, p.turbo, turbo + k - 1), p.correr, hueco >= k) | p.extra, izq || der ? this.palancas : null)
         } catch {
           // Si falla el espejo, el juego sigue con su núcleo, sin adelantar
           this.quitarAdelanto()
@@ -435,10 +471,20 @@ export class Motor {
         }
         this.imagenDelEspejo = r !== null
         if (r) {
-          if (r.hayImagen) hayImagen = true
+          // Lo que se ve es del espejo: una imagen nueva solo del núcleo de verdad no se vuelve a pintar (v0.92.0)
+          hay = r.hayImagen
           a = r.audio
+          if (adelanto?.noLlega(performance.now() - alEmpezar) && !this.adelantoSinLimite) {
+            // El sonido y la imagen son del espejo, que se va: los últimos se copian antes
+            a = a.slice()
+            this.quitarAdelanto()
+            hay = true
+            adelanto = null
+            adelantoLento = this.adelantoNoLlega = true
+          }
         }
       }
+      if (hay) hayImagen = true
       if (!p.sinSonido) {
         if (muestras + a.length > this.audio.length) {
           const mayor = new Int16Array(Math.max(this.audio.length * 2, muestras + a.length))
@@ -476,6 +522,7 @@ export class Motor {
       imagenes,
       rebobinado,
       msTrabajo: t2 - t0,
+      ...(adelantoLento ? { adelantoLento } : {}),
       msPintar: t2 - t1,
       distinta,
       conSonido,
@@ -564,7 +611,17 @@ export class Motor {
   }
 
   cambiarDisco(indice: number): boolean {
-    return this.nucleo.cambiarDisco(indice)
+    const ok = this.nucleo.cambiarDisco(indice)
+    if (this.adelanto) {
+      this.adelanto.olvidar()
+      try {
+        this.adelanto.espejo.cambiarDisco(indice)
+      } catch {
+        this.quitarAdelanto()
+        this.adelantoFallido = true
+      }
+    }
+    return ok
   }
 
   /** Tipo de mando en marcha (PlayStation: DualShock al activar las palancas, v0.38.0) */
@@ -622,10 +679,10 @@ export class Motor {
   }
 
   /**
-   * Adelantar la imagen `n` fotogramas (v0.83.0); 0, quitarlo y soltar el espejo. La ROM hace falta solo la
-   * primera vez (`necesitaRom`). Devuelve los fotogramas que quedan puestos.
+   * Adelantar la imagen `n` fotogramas (v0.83.0); 0, quitarlo y soltar el espejo. La ROM y la BIOS hacen falta
+   * solo la primera vez (`necesitaRom`). Devuelve los fotogramas que quedan puestos.
    */
-  async ponerAdelanto(n: number, rom?: ArrayBuffer): Promise<{ fotogramas: number; necesitaRom?: boolean }> {
+  async ponerAdelanto(n: number, material?: MaterialAdelanto): Promise<ResultadoAdelanto> {
     if (n <= 0) {
       this.quitarAdelanto()
       return { fotogramas: 0 }
@@ -634,13 +691,18 @@ export class Motor {
       this.adelanto.ponerFotogramas(n)
       return { fotogramas: this.adelanto.fotogramas }
     }
-    if (!rom) return { fotogramas: 0, necesitaRom: true }
+    if (!material) return { fotogramas: 0, necesitaRom: true }
     const de = this.espejoDe
+    const { rom } = material
     const espejo = await Nucleo.cargar(de.nucleo, de.opciones)
     try {
       // La partida de ahora, para que el juego arranque igual; después manda el estado que copia el espejo
       const partida = this.nucleo.leerPartida() ?? undefined
-      if (this.descargado || !espejo.cargarJuego(new Uint8Array(rom), de.extension, partida, de.fichero)) throw new Error(NO_ABRE)
+      for (const f of material.sistema ?? []) espejo.escribirSistema(f.nombre, new Uint8Array(f.datos))
+      const ficheros = de.disco ? await ficherosDelDisco(de.disco) : []
+      if (this.descargado) throw new Error(NO_ABRE)
+      const cargado = de.disco ? espejo.cargarDisco(ficheros, de.disco.principal, discoInicial(de.disco), partida) : !!rom && espejo.cargarJuego(new Uint8Array(rom), de.extension, partida, de.fichero)
+      if (!cargado) throw new Error(NO_ABRE)
       if (partida) espejo.escribirPartida(partida.datos, partida.rtc)
       if (de.mando) espejo.ponerMando(de.mando)
       espejo.fotograma()
@@ -650,8 +712,10 @@ export class Motor {
       throw e
     }
     this.quitarAdelanto()
-    this.adelanto = new Adelanto(espejo, n)
-    return { fotogramas: this.adelanto.fotogramas }
+    this.adelanto = new Adelanto(espejo, n, 1000 / (this.nucleo.fps || 60))
+    this.adelantoNoLlega = false
+    this.adelantoSinLimite = material.sinLimite === true
+    return { fotogramas: this.adelanto.fotogramas, memMb: espejo.memoriaMb }
   }
 
   private quitarAdelanto(): void {
@@ -667,13 +731,28 @@ export class Motor {
 
   /** El espejo ha fallado en esta partida (para el registro) */
   private adelantoFallido = false
+  /** Se ha dejado de adelantar porque los dos núcleos no caben en cada fotograma (v0.92.0) */
+  private adelantoNoLlega = false
+  private adelantoSinLimite = false
+
+  /** Lo que tarda en rehacerse lo adelantado al tocar un botón, para la cola del sonido (v0.92.0); 0, sin adelantar */
+  msCorregir(): number {
+    return this.adelanto?.msCorregir ?? 0
+  }
+
 
   /** Lo adelantado desde la última medida, para el registro (v0.83.0) */
-  medidaAdelanto(): { adelanto: number; correcciones: number; desajustes: number } | { adelanto: 'fallo' } | undefined {
+  medidaAdelanto(): MedidaAdelanto | undefined {
     const a = this.adelanto
-    if (!a) return this.adelantoFallido ? { adelanto: 'fallo' } : undefined
-    const r = { adelanto: a.fotogramas, correcciones: a.correcciones, desajustes: a.desajustes }
-    a.correcciones = a.desajustes = 0
+    if (!a) return this.adelantoFallido ? { adelanto: 'fallo' } : this.adelantoNoLlega ? { adelanto: 'lento' } : undefined
+    const r: MedidaAdelanto = {
+      adelanto: a.fotogramas,
+      ...(a.fotogramasPedidos !== a.fotogramas ? { adelantoPedido: a.fotogramasPedidos } : {}),
+      correcciones: a.correcciones,
+      ...(a.correcciones ? { msCorregir: Math.round((10 * a.msCorrecciones) / a.correcciones) / 10 } : {}),
+      desajustes: a.desajustes,
+    }
+    a.correcciones = a.desajustes = a.msCorrecciones = 0
     return r
   }
 
