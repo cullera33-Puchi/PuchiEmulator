@@ -21,9 +21,10 @@ export interface GrupoComprobacion {
 /** Lo que queda por confirmar en el iPhone, en el orden en que se hace */
 export const COMPROBACION: GrupoComprobacion[] = [
   {
-    titulo: 'Nintendo 3DS, PSP y Dreamcast',
+    titulo: 'PS Vita, Nintendo 3DS, PSP y Dreamcast',
     minutos: 5,
     puntos: [
+      { id: 'vita', texto: 'PS Vita: en Ajustes, «Juego de PS Vita», toca «Añadir el programa de prueba» y ábrelo desde su biblioteca, con el contador de FPS puesto. ¿Se ven los tres cuadros de colores, suena un tono y se enciende un cuadro con cada botón? Déjalo un minuto y manda el registro.' },
       { id: 'n3ds', texto: 'Nintendo 3DS: añade un juego ya descifrado (.3ds, .cci, .cxi o .cia) desde el inicio, con el contador de FPS puesto. ¿Arranca, se ven las dos pantallas y suena? ¿Responden la palanca, los botones y la pantalla táctil? Los primeros minutos puede dar tirones. Manda el registro.' },
       { id: 'n3ds-partida', texto: 'Nintendo 3DS: guarda dentro del juego, sal y vuelve a entrar: ¿sigue la partida? Guarda rápido y carga: ¿sigue donde estaba? En Menú, Pantalla, prueba las otras disposiciones en horizontal.' },
       { id: 'psp', texto: 'PSP: añade un juego (ISO, CSO, CHD o PBP) desde el inicio. ¿Arranca, se ve y suena bien? ¿Responden la cruceta, la palanca y los botones? Si va lento, prueba x1 en Menú, Pantalla. Manda el registro.' },

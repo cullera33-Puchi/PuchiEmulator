@@ -1,0 +1,767 @@
+diff --git a/vita3k/app/src/app_init.cpp b/vita3k/app/src/app_init.cpp
+index cc476dad..ca39adaa 100644
+--- a/vita3k/app/src/app_init.cpp
++++ b/vita3k/app/src/app_init.cpp
+@@ -275,7 +275,7 @@ bool init_paths(Root &root_paths) {
+     // On Apple platforms, exe_path is "Contents/Resources/" inside the app bundle.
+     // An extra parent_path is apparently needed because of the trailing slash.
+     auto portable_path = exe_path.parent_path().parent_path().parent_path().parent_path() / "portable";
+-#elif defined(__linux__)
++#elif defined(__linux__) || defined(__EMSCRIPTEN__)
+     fs::path portable_path = "";
+     auto APPIMAGE = getenv("APPIMAGE"); // Used in AppImage
+     if (APPIMAGE) {
+diff --git a/vita3k/codec/src/player.cpp b/vita3k/codec/src/player.cpp
+index 68a0d36e..10d00c92 100644
+--- a/vita3k/codec/src/player.cpp
++++ b/vita3k/codec/src/player.cpp
+@@ -25,6 +25,7 @@ extern "C" {
+ #include <libavformat/avformat.h>
+ }
+ 
++#include <algorithm>
+ #include <cassert>
+ 
+ uint64_t PlayerState::get_framerate_microseconds() {
+@@ -197,7 +198,7 @@ std::vector<int16_t> PlayerState::receive_audio() {
+             for (int b = 0; b < frame->ch_layout.nb_channels; b++) {
+                 auto *frame_data = reinterpret_cast<float *>(frame->data[b]);
+                 float current_sample = frame_data[a];
+-                int16_t pcm_sample = current_sample * INT16_MAX;
++                int16_t pcm_sample = std::clamp(current_sample, -1.f, 1.f) * INT16_MAX;
+ 
+                 data[a * frame->ch_layout.nb_channels + b] = pcm_sample;
+             }
+@@ -238,7 +239,7 @@ std::vector<uint8_t> PlayerState::receive_video() {
+             }
+         }
+ 
+-        last_timestamp = frame->best_effort_timestamp;
++        last_timestamp = to_milliseconds(frame->best_effort_timestamp, format->streams[video_stream_id]->time_base);
+ 
+         data.resize(H264DecoderState::buffer_size(
+             { { static_cast<uint32_t>(video_context->width), static_cast<uint32_t>(video_context->height) } }));
+diff --git a/vita3k/cpu/include/cpu/impl/dynarmic_cpu.h b/vita3k/cpu/include/cpu/impl/dynarmic_cpu.h
+index 1822d2ef..2348f145 100644
+--- a/vita3k/cpu/include/cpu/impl/dynarmic_cpu.h
++++ b/vita3k/cpu/include/cpu/impl/dynarmic_cpu.h
+@@ -34,6 +34,9 @@ class DynarmicCPU : public CPUState {
+     std::shared_ptr<ArmDynarmicCP15> cp15;
+ 
+     bool log_mem = false;
++#ifdef __EMSCRIPTEN__
++    int stretch_left = 0;
++#endif
+     bool log_code = false;
+     bool cpu_opt;
+ 
+diff --git a/vita3k/cpu/src/cpu.cpp b/vita3k/cpu/src/cpu.cpp
+index a8b473a9..97ada882 100644
+--- a/vita3k/cpu/src/cpu.cpp
++++ b/vita3k/cpu/src/cpu.cpp
+@@ -100,6 +100,13 @@ std::string CPUState::disassemble(uint64_t at, uint16_t *insn_size) {
+ 
+ static thread_local CPUState *current_cpu_state = nullptr;
+ 
++#ifdef __EMSCRIPTEN__
++void pv_local_de_hilo(void *zone, size_t bytes);
++void puchi_cpu_locals() {
++    pv_local_de_hilo(&current_cpu_state, sizeof(current_cpu_state));
++}
++#endif
++
+ void set_current_cpu_state(CPUState *state) {
+     current_cpu_state = state;
+ }
+diff --git a/vita3k/cpu/src/dynarmic_cpu.cpp b/vita3k/cpu/src/dynarmic_cpu.cpp
+index 5b456799..b14e5301 100644
+--- a/vita3k/cpu/src/dynarmic_cpu.cpp
++++ b/vita3k/cpu/src/dynarmic_cpu.cpp
+@@ -96,6 +96,12 @@ public:
+ 
+ static constexpr bool LOG_INVALID_ACCESS = false;
+ 
++#ifdef __EMSCRIPTEN__
++extern "C" int puchi_presupuesto;
++void pv_gastar(uint64_t ns);
++void pv_ceder();
++#endif
++
+ // Why the JIT halts, as the mask Run() and Step() return
+ static constexpr Dynarmic::HaltReason HALT_STOP = Dynarmic::HaltReason::UserDefined1;
+ static constexpr Dynarmic::HaltReason HALT_RETURN = Dynarmic::HaltReason::UserDefined2;
+@@ -293,7 +299,9 @@ public:
+     }
+ };
+ 
++#ifndef __EMSCRIPTEN__
+ static Dynarmic::ExclusiveMonitor shared_monitor(MAX_CORE_COUNT);
++#endif
+ 
+ std::unique_ptr<Dynarmic::A32::Jit> DynarmicCPU::make_jit() {
+     Dynarmic::A32::UserConfig config{};
+@@ -304,9 +312,14 @@ std::unique_ptr<Dynarmic::A32::Jit> DynarmicCPU::make_jit() {
+         config.absolute_offset_page_table = true;
+     } else if (!log_mem && cpu_opt) {
+         config.fastmem_pointer = std::bit_cast<uintptr_t>(mem.memory.get());
++#ifdef __EMSCRIPTEN__
++        config.fastmem_mask = PUCHI_MASCARA;
++#endif
+     }
+     config.hook_hint_instructions = true;
++#ifndef __EMSCRIPTEN__
+     config.global_monitor = &shared_monitor;
++#endif
+     config.coprocessors[arm::CP15] = cp15;
+     config.processor_id = processor_id;
+     config.optimizations = cpu_opt ? Dynarmic::all_safe_optimizations : Dynarmic::no_optimizations;
+@@ -332,9 +345,28 @@ GuestExit DynarmicCPU::run(RunMode mode) {
+         reason = jit->Step();
+     } else {
+         // Run until the JIT stops for something other than a step or a cache invalidation
++#ifdef __EMSCRIPTEN__
++        // One host thread for all: each stretch of guest code moves the clock and lets the others run
++        // A thread that only makes kernel calls also uses up its stretch
++        constexpr int STRETCH = 50000, KERNEL_CALL = 300;
++        do {
++            if (stretch_left <= 0) {
++                stretch_left = STRETCH;
++                pv_ceder();
++            }
++            const int start = puchi_presupuesto = stretch_left;
++            reason = jit->Run();
++            int spent = start - puchi_presupuesto;
++            if (Dynarmic::Has(reason, HALT_IMPORT))
++                spent += KERNEL_CALL;
++            stretch_left -= spent;
++            pv_gastar(spent);
++        } while (!Dynarmic::Has(reason, ~(Dynarmic::HaltReason::Step | Dynarmic::HaltReason::CacheInvalidation | Dynarmic::HaltReason::Presupuesto)));
++#else
+         do {
+             reason = jit->Run();
+         } while (reason == Dynarmic::HaltReason::Step || reason == Dynarmic::HaltReason::CacheInvalidation);
++#endif
+     }
+     // The NID is the word after the SVC. A stepped SVC reports the debugger stop with it.
+     // A fault comes first, since the code up to an import ran on with the access left out
+@@ -351,7 +383,11 @@ GuestExit DynarmicCPU::run(RunMode mode) {
+ }
+ 
+ void DynarmicCPU::clear_exclusive() {
++#ifdef __EMSCRIPTEN__
++    jit->ClearExclusiveState();
++#else
+     shared_monitor.ClearProcessor(processor_id);
++#endif
+ }
+ 
+ void DynarmicCPU::set_log_code(bool log) {
+@@ -390,6 +426,24 @@ void DynarmicCPU::set_cpsr(uint32_t val) {
+     jit->SetCpsr(val);
+ }
+ 
++#ifdef __EMSCRIPTEN__
++// The WebAssembly backend keeps the thread registers in the JIT, where translated code reads them
++uint32_t DynarmicCPU::get_tpidruro() {
++    return jit->Tpidruro();
++}
++
++void DynarmicCPU::set_tpidruro(uint32_t val) {
++    jit->SetTpidruro(val);
++}
++
++uint32_t DynarmicCPU::get_tpidrurw() {
++    return jit->Tpidrurw();
++}
++
++void DynarmicCPU::set_tpidrurw(uint32_t val) {
++    jit->SetTpidrurw(val);
++}
++#else
+ uint32_t DynarmicCPU::get_tpidruro() {
+     return cp15->tpidruro;
+ }
+@@ -405,6 +459,7 @@ uint32_t DynarmicCPU::get_tpidrurw() {
+ void DynarmicCPU::set_tpidrurw(uint32_t val) {
+     cp15->tpidrurw = val;
+ }
++#endif
+ 
+ uint32_t DynarmicCPU::get_cpsr() {
+     return jit->Cpsr();
+@@ -424,7 +479,7 @@ CPUContext DynarmicCPU::get_context() {
+     ctx.fpu_registers = std::bit_cast<std::array<float, 64>>(jit->ExtRegs());
+     ctx.fpscr = jit->Fpscr();
+     ctx.cpsr = jit->Cpsr();
+-    ctx.tpidrurw = cp15->tpidrurw;
++    ctx.tpidrurw = get_tpidrurw();
+     return ctx;
+ }
+ 
+@@ -433,7 +488,7 @@ void DynarmicCPU::set_context(const CPUContext &ctx) {
+     jit->ExtRegs() = std::bit_cast<std::array<uint32_t, 64>>(ctx.fpu_registers);
+     jit->SetCpsr(ctx.cpsr);
+     jit->SetFpscr(ctx.fpscr);
+-    cp15->tpidrurw = ctx.tpidrurw;
++    set_tpidrurw(ctx.tpidrurw);
+ }
+ 
+ float DynarmicCPU::get_float_reg(uint8_t idx) {
+diff --git a/vita3k/features/include/features/state.h b/vita3k/features/include/features/state.h
+index 386eb318..809325bb 100644
+--- a/vita3k/features/include/features/state.h
++++ b/vita3k/features/include/features/state.h
+@@ -21,6 +21,7 @@ struct FeatureState {
+     bool support_shader_interlock = false; ///< First option for blending. Using this with ordered execution mode.
+     bool support_texture_barrier = false; ///< Second option for blending. Slower but work on 3 vendors.
+     bool direct_fragcolor = false;
++    bool copy_color_attachment = false; ///< Third option for blending: the shader samples a copy of the attachment made before the draw (WebGL)
+     bool spirv_shader = false;
+     bool support_get_texture_sub_image = false;
+     bool preserve_f16_nan_as_u16 = false; ///< Emit store of 4xU16 to draw buffer 1. This buffer is expected to be U16U16U16U16, which can be casted to F16F16F16F16. This is to preserve some drivers's behaviour of casting NaN to default value when store in framebuffer, not keeping its original value.
+@@ -37,7 +38,7 @@ struct FeatureState {
+     bool support_zero_to_one_depth = false; ///< Is the OpenGL clip space depth [0,1] like GXM (glClipControl)?
+ 
+     bool is_programmable_blending_supported() const {
+-        return support_shader_interlock || support_texture_barrier || direct_fragcolor;
++        return support_shader_interlock || support_texture_barrier || direct_fragcolor || copy_color_attachment;
+     }
+ 
+     bool is_programmable_blending_need_to_bind_color_attachment() const {
+diff --git a/vita3k/io/src/io.cpp b/vita3k/io/src/io.cpp
+index e0160d8d..bf4651c2 100644
+--- a/vita3k/io/src/io.cpp
++++ b/vita3k/io/src/io.cpp
+@@ -1373,9 +1373,9 @@ static bool stat_host_entry(const IOState &io, const fs::path &file_path, const
+     const bool host_read_only = !(sb.st_mode & S_IWUSR);
+ #endif
+ 
+-    last_access_time_ticks = RTC_OFFSET + static_cast<uint64_t>(sb.st_atime) * VITA_CLOCKS_PER_SEC;
+-    creation_time_ticks = RTC_OFFSET + static_cast<uint64_t>(sb.st_ctime) * VITA_CLOCKS_PER_SEC;
+-    last_modification_time_ticks = RTC_OFFSET + static_cast<uint64_t>(sb.st_mtime) * VITA_CLOCKS_PER_SEC;
++    last_access_time_ticks = RTC_OFFSET + static_cast<uint64_t>(sb.st_atim.tv_sec) * VITA_CLOCKS_PER_SEC;
++    creation_time_ticks = RTC_OFFSET + static_cast<uint64_t>(sb.st_ctim.tv_sec) * VITA_CLOCKS_PER_SEC;
++    last_modification_time_ticks = RTC_OFFSET + static_cast<uint64_t>(sb.st_mtim.tv_sec) * VITA_CLOCKS_PER_SEC;
+ 
+ #ifndef _WIN32
+ #undef st_atime
+diff --git a/vita3k/kernel/include/kernel/memory.h b/vita3k/kernel/include/kernel/memory.h
+index 44389fef..34fc6135 100644
+--- a/vita3k/kernel/include/kernel/memory.h
++++ b/vita3k/kernel/include/kernel/memory.h
+@@ -190,10 +190,20 @@ constexpr Address USER_CDIALOG_NC_BASE = 0x68000000;
+ constexpr Address USER_UNCACHE_BASE = 0x70000000;
+ constexpr Address USER_IO_BASE = 0x80000000;
+ constexpr Address USER_MAIN_BASE = 0x81000000;
++#ifdef __EMSCRIPTEN__
++// Dentro de la ventana de memoria de 1 GB no pueden pisar a las demás
++constexpr Address USER_CDIALOG_BASE = 0x78000000;
++constexpr Address USER_SHARED_BASE = 0x7C000000;
++#else
+ constexpr Address USER_CDIALOG_BASE = 0xD0000000;
+ constexpr Address USER_SHARED_BASE = 0xE0000000;
++#endif
+ // The main partition runs up to the common dialog one
++#ifdef __EMSCRIPTEN__
++constexpr SceSize USER_MAIN_SIZE = 0xA0000000u - USER_MAIN_BASE;
++#else
+ constexpr SceSize USER_MAIN_SIZE = USER_CDIALOG_BASE - USER_MAIN_BASE;
++#endif
+ 
+ enum class PhyMemPart {
+     Game,
+diff --git a/vita3k/kernel/src/memory.cpp b/vita3k/kernel/src/memory.cpp
+index 8dd69763..d16786f0 100644
+--- a/vita3k/kernel/src/memory.cpp
++++ b/vita3k/kernel/src/memory.cpp
+@@ -116,11 +116,11 @@ struct MemPartition {
+ static constexpr auto USER_PARTITIONS = [] {
+     std::array<MemPartition, 16> partitions{};
+     partitions[SCE_KERNEL_USER_CDRAM] = { USER_CDRAM_BASE, MiB(128) };
+-    partitions[SCE_KERNEL_USER_SHARED] = { USER_SHARED_BASE, MiB(256) };
++    partitions[SCE_KERNEL_USER_SHARED] = { USER_SHARED_BASE, MiB(64) };
+     partitions[SCE_KERNEL_USER_IO] = { USER_IO_BASE, MiB(16) };
+     partitions[SCE_KERNEL_USER_MAIN] = { USER_MAIN_BASE, USER_MAIN_SIZE };
+-    partitions[SCE_KERNEL_USER_UNCACHE] = { USER_UNCACHE_BASE, MiB(256) };
+-    partitions[SCE_KERNEL_USER_CDIALOG] = { USER_CDIALOG_BASE, MiB(256) };
++    partitions[SCE_KERNEL_USER_UNCACHE] = { USER_UNCACHE_BASE, MiB(128) };
++    partitions[SCE_KERNEL_USER_CDIALOG] = { USER_CDIALOG_BASE, MiB(64) };
+     partitions[SCE_KERNEL_USER_CDIALOG_NC] = { USER_CDIALOG_NC_BASE, MiB(128) };
+     return partitions;
+ }();
+diff --git a/vita3k/mem/include/mem/ptr.h b/vita3k/mem/include/mem/ptr.h
+index 4dec7e1d..21a9c41d 100644
+--- a/vita3k/mem/include/mem/ptr.h
++++ b/vita3k/mem/include/mem/ptr.h
+@@ -41,7 +41,13 @@ public:
+         if (pointer_bytes == 0) {
+             addr = 0;
+         } else {
++            #ifdef __EMSCRIPTEN__
++            // La mitad baja de la ventana es la zona de 0x80000000 y la alta, la de 0x60000000
++            const auto offset = static_cast<Address>(pointer_bytes - mem.memory.get());
++            addr = offset + (offset < (PUCHI_MASCARA + 1u) / 2 ? 0x80000000u : 0x60000000u - (PUCHI_MASCARA + 1u) / 2);
++#else
+             addr = static_cast<Address>(pointer_bytes - &mem.memory[0]);
++#endif
+         }
+     }
+ 
+@@ -60,7 +66,11 @@ public:
+         } else if (mem.use_page_table) {
+             return reinterpret_cast<T *>(mem.page_table[addr / GUEST_PAGE_SIZE] + addr);
+         } else {
++            #ifdef __EMSCRIPTEN__
++            return reinterpret_cast<T *>(mem.memory.get() + (addr & PUCHI_MASCARA));
++#else
+             return reinterpret_cast<T *>(&mem.memory[addr]);
++#endif
+         }
+     }
+ 
+@@ -69,7 +79,11 @@ public:
+         static_assert(std::is_arithmetic_v<U>);
+         static_assert(std::is_same_v<U, T>);
+         uint8_t *mem_ptr = mem.use_page_table ? mem.page_table[addr / GUEST_PAGE_SIZE] : mem.memory.get();
++        #ifdef __EMSCRIPTEN__
++        const auto ptr = reinterpret_cast<volatile U *>(&mem_ptr[addr & PUCHI_MASCARA]);
++#else
+         const auto ptr = reinterpret_cast<volatile U *>(&mem_ptr[addr]);
++#endif
+         return ::atomic_compare_and_swap(ptr, value, expected);
+     }
+ 
+diff --git a/vita3k/mem/include/mem/util.h b/vita3k/mem/include/mem/util.h
+index 82344078..54f90540 100644
+--- a/vita3k/mem/include/mem/util.h
++++ b/vita3k/mem/include/mem/util.h
+@@ -20,6 +20,11 @@
+ #include <cstdint>
+ #include <functional>
+ 
++#ifdef __EMSCRIPTEN__
++// La memoria de la consola es una ventana de 1 GB y cada dirección va a «dirección y máscara»
++constexpr uint32_t PUCHI_MASCARA = 0x3FFFFFFFu;
++#endif
++
+ using Address = uint32_t;
+ using ProtectCallback = std::function<bool(Address, bool)>;
+ // Called after the page was unprotected and without any lock of the memory state held, so it may wait
+diff --git a/vita3k/modules/module_parent.cpp b/vita3k/modules/module_parent.cpp
+index c647b324..ba12b908 100644
+--- a/vita3k/modules/module_parent.cpp
++++ b/vita3k/modules/module_parent.cpp
+@@ -530,6 +530,19 @@ static bool is_skipped(uint8_t index) {
+     return module.flags & (SYSMODULE_MODULE_DEVELOPMENT | SYSMODULE_MODULE_DIPSW_D4 | SYSMODULE_MODULE_DIPSW_C2);
+ }
+ 
++// Without the firmware (or the game's own copy) a module stays HLE, the load doesn't fail
++static bool is_present(EmuEnvState &emuenv, uint8_t index) {
++    const SysmoduleModule &module = sysmodule_modules[index];
++    const std::string file = fmt::format("{}.suprx", module.name);
++    const fs::path path = (module.flags & SYSMODULE_MODULE_APP0)
++        ? emuenv.vita_fs_path / "ux0/app" / emuenv.io.app_path / "sce_module" / file
++        : emuenv.vita_fs_path / "vs0/sys/external" / file;
++    if (fs::exists(path))
++        return true;
++    LOG_INFO("Module {} isn't installed, using the built-in one", file);
++    return false;
++}
++
+ // Loads and starts the modules of an id that aren't loaded yet. A failure keeps the modules loaded
+ // so far and a later load goes on from the module that failed. result gets the start status of the
+ // last module started.
+@@ -547,7 +560,7 @@ static SceInt32 load_sysmodule_id(EmuEnvState &emuenv, const SysmoduleId &id, Sy
+         SysmoduleRecord &record = emuenv.kernel.sysmodules.records[index];
+         if (record.count) {
+             record.count++;
+-        } else if (is_skipped(index)) {
++        } else if (is_skipped(index) || !is_present(emuenv, index)) {
+             record = { 1, -1 };
+         } else {
+             const SysmoduleModule &module = sysmodule_modules[index];
+diff --git a/vita3k/overlay/src/controls.cpp b/vita3k/overlay/src/controls.cpp
+index 71772efc..3821ce82 100644
+--- a/vita3k/overlay/src/controls.cpp
++++ b/vita3k/overlay/src/controls.cpp
+@@ -179,6 +179,13 @@ compiled_resource &image_view::get_compiled() {
+     auto &result = overlay_element::get_compiled();
+     auto &cmd_img = result.draw_commands.front();
+ 
++    // A view without an image draws nothing, not a white box (empty save slots)
++    if (image_resource_ref == image_resource_none && !external_ref) {
++        result.draw_commands.erase(result.draw_commands.begin());
++        m_is_compiled = true;
++        return compiled_resources;
++    }
++
+     cmd_img.config.set_image_resource(image_resource_ref);
+     cmd_img.config.color = fore_color;
+     cmd_img.config.external_data_ref = external_ref;
+diff --git a/vita3k/renderer/include/renderer/gl/ring_buffer.h b/vita3k/renderer/include/renderer/gl/ring_buffer.h
+index f009a7f5..208c45ef 100644
+--- a/vita3k/renderer/include/renderer/gl/ring_buffer.h
++++ b/vita3k/renderer/include/renderer/gl/ring_buffer.h
+@@ -22,6 +22,7 @@
+ 
+ #include <cstdint>
+ #include <utility>
++#include <vector>
+ 
+ namespace renderer::gl {
+ 
+@@ -37,6 +38,12 @@ private:
+     GLenum purpose_;
+ 
+     void create_and_map();
++#ifdef __EMSCRIPTEN__
++    // WebGL has no persistent mapping: the data of each draw is gathered here and uploaded with flush()
++    std::vector<std::uint8_t> gathered_;
++    bool new_draw_ = true;
++    bool dirty_ = false;
++#endif
+ 
+ public:
+     explicit RingBuffer(GLenum purpose, const std::size_t capacity);
+@@ -51,6 +58,10 @@ public:
+     // previously by push
+     void draw_call_done();
+ 
++#ifdef __EMSCRIPTEN__
++    void flush();
++#endif
++
+     GLint handle() const {
+         return buffer_[0];
+     }
+diff --git a/vita3k/renderer/include/renderer/gl/surface_cache.h b/vita3k/renderer/include/renderer/gl/surface_cache.h
+index 4d510fca..b8185ba1 100644
+--- a/vita3k/renderer/include/renderer/gl/surface_cache.h
++++ b/vita3k/renderer/include/renderer/gl/surface_cache.h
+@@ -182,6 +182,8 @@ public:
+         const SceGxmColorBaseFormat color_format, Ptr<void> address, SurfaceTextureRetrievePurpose purpose, std::uint32_t &swizzle,
+         std::uint16_t *stored_height = nullptr, std::uint16_t *stored_width = nullptr, bool srgb = false);
+     GLuint retrieve_ping_pong_color_surface_texture_handle(Ptr<void> address, float mipmap_res_multiplier);
++    // The surface was drawn to since its copy was made
++    void set_ping_pong_dirty(Ptr<void> address);
+     // created is set when the copy was (re)made and still has the default sampling parameters
+     GLuint retrieve_srgb_copy(GLuint texture, bool *created = nullptr);
+     // the sRGB view of a surface texture, or 0
+diff --git a/vita3k/renderer/src/gl/draw.cpp b/vita3k/renderer/src/gl/draw.cpp
+index e84695b2..a0f94f86 100644
+--- a/vita3k/renderer/src/gl/draw.cpp
++++ b/vita3k/renderer/src/gl/draw.cpp
+@@ -395,7 +395,17 @@ void draw(GLState &renderer, GLContext &context, const FeatureState &features, S
+         mode = GL_TRIANGLES;
+         count = upload_count;
+     } else {
+-        std::memcpy(index_gpu_ptr.first, indices, index_buffer_size);
++#ifdef __EMSCRIPTEN__
++        // WebGL draws from vertex 0: the first vertex is added to the indices
++        if (base_vertex && format == SCE_GXM_INDEX_FORMAT_U16) {
++            for (std::size_t i = 0; i < count; i++)
++                reinterpret_cast<std::uint16_t *>(index_gpu_ptr.first)[i] = static_cast<std::uint16_t>(static_cast<const std::uint16_t *>(indices)[i] + base_vertex);
++        } else if (base_vertex) {
++            for (std::size_t i = 0; i < count; i++)
++                reinterpret_cast<std::uint32_t *>(index_gpu_ptr.first)[i] = static_cast<const std::uint32_t *>(indices)[i] + base_vertex;
++        } else
++#endif
++            std::memcpy(index_gpu_ptr.first, indices, index_buffer_size);
+     }
+     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, context.index_stream_ring_buffer.handle());
+ 
+@@ -426,7 +436,15 @@ void draw(GLState &renderer, GLContext &context, const FeatureState &features, S
+             color_synced = true;
+         }
+     }
++    if (features.copy_color_attachment && fragment_program_gxp.is_frag_color_used()) {
++        renderer.surface_cache.set_ping_pong_dirty(context.record.color_surface.data);
++        glActiveTexture(GL_TEXTURE0 + shader::COLOR_ATTACHMENT_COPY_SLOT_SAMPLER);
++        const GLuint copy = renderer.surface_cache.retrieve_ping_pong_color_surface_texture_handle(context.record.color_surface.data, 1.0f);
++        glBindTexture(GL_TEXTURE_2D, copy);
++    }
+     if (!color_synced && !context.self_sampling_indices.empty()) {
++        if (features.copy_color_attachment)
++            renderer.surface_cache.set_ping_pong_dirty(context.record.color_surface.data);
+         if (features.support_texture_barrier) {
+             glTextureBarrier();
+         } else {
+@@ -457,6 +475,16 @@ void draw(GLState &renderer, GLContext &context, const FeatureState &features, S
+         glBeginQuery(GL_SAMPLES_PASSED, visibility_query);
+     }
+ 
++#ifdef __EMSCRIPTEN__
++    context.vertex_stream_ring_buffer.flush();
++    context.vertex_uniform_stream_ring_buffer.flush();
++    context.fragment_uniform_stream_ring_buffer.flush();
++    context.vertex_info_uniform_buffer.flush();
++    context.fragment_info_uniform_buffer.flush();
++    context.index_stream_ring_buffer.flush();
++    base_vertex = 0;
++#endif
++
+     // Draw.
+     if (order_primitives) {
+         const std::size_t per_primitive = mode == GL_POINTS ? 1 : (mode == GL_LINES ? 2 : 3);
+diff --git a/vita3k/renderer/src/gl/renderer.cpp b/vita3k/renderer/src/gl/renderer.cpp
+index 156b473e..248a72af 100644
+--- a/vita3k/renderer/src/gl/renderer.cpp
++++ b/vita3k/renderer/src/gl/renderer.cpp
+@@ -292,6 +292,9 @@ bool create(std::unique_ptr<State> &state, const Config &config) {
+         gl_state.features.support_zero_to_one_depth = false;
+ #endif
+ 
++#ifdef __EMSCRIPTEN__
++    gl_state.features.copy_color_attachment = true;
++#endif
+     if (gl_state.features.direct_fragcolor) {
+         LOG_INFO("Your GPU supports direct access to last fragment color. Your performance with programmable blending games will be optimized.");
+     } else if (gl_state.features.support_shader_interlock) {
+diff --git a/vita3k/renderer/src/gl/ring_buffer.cpp b/vita3k/renderer/src/gl/ring_buffer.cpp
+index 306044b0..70ddaaf4 100644
+--- a/vita3k/renderer/src/gl/ring_buffer.cpp
++++ b/vita3k/renderer/src/gl/ring_buffer.cpp
+@@ -32,6 +32,34 @@ RingBuffer::RingBuffer(GLenum purpose, const std::size_t capacity)
+     buffer_.init(glGenBuffers, glDeleteBuffers);
+ }
+ 
++#ifdef __EMSCRIPTEN__
++RingBuffer::~RingBuffer() = default;
++
++std::pair<std::uint8_t *, std::size_t> RingBuffer::allocate(const std::size_t data_size) {
++    if (new_draw_) {
++        new_draw_ = false;
++        cursor_ = 0;
++    }
++    const std::size_t offset = align(cursor_, 256);
++    cursor_ = align(offset + data_size, 16);
++    if (gathered_.size() < cursor_)
++        gathered_.resize(align(cursor_ + cursor_ / 2, 4096));
++    dirty_ = true;
++    return std::make_pair(gathered_.data() + offset, offset);
++}
++
++void RingBuffer::flush() {
++    if (!dirty_)
++        return;
++    dirty_ = false;
++    glBindBuffer(purpose_, buffer_[0]);
++    glBufferData(purpose_, static_cast<GLsizeiptr>(cursor_), gathered_.data(), GL_STREAM_DRAW);
++}
++
++void RingBuffer::draw_call_done() {
++    new_draw_ = true;
++}
++#else
+ RingBuffer::~RingBuffer() {
+     if (base_) {
+         glBindBuffer(purpose_, buffer_[0]);
+@@ -86,5 +114,6 @@ void RingBuffer::draw_call_done() {
+         safe_segment_consumed_fence_.insert();
+     }
+ }
++#endif
+ 
+ } // namespace renderer::gl
+diff --git a/vita3k/renderer/src/gl/surface_cache.cpp b/vita3k/renderer/src/gl/surface_cache.cpp
+index 493f58ff..c6074f54 100644
+--- a/vita3k/renderer/src/gl/surface_cache.cpp
++++ b/vita3k/renderer/src/gl/surface_cache.cpp
+@@ -1027,6 +1027,12 @@ void GLSurfaceCache::refresh_gamma_samplings() {
+         glActiveTexture(GL_TEXTURE0);
+ }
+ 
++void GLSurfaceCache::set_ping_pong_dirty(Ptr<void> address) {
++    const auto ite = color_surface_textures.find(address.address());
++    if (ite != color_surface_textures.end())
++        ite->second->is_ping_pong_dirty = true;
++}
++
+ GLuint GLSurfaceCache::retrieve_ping_pong_color_surface_texture_handle(Ptr<void> address, float mipmap_res_multiplier) {
+     auto ite = color_surface_textures.find(address.address());
+     if (ite == color_surface_textures.end()) {
+diff --git a/vita3k/renderer/src/renderer.cpp b/vita3k/renderer/src/renderer.cpp
+index d0d23f3b..42794fc0 100644
+--- a/vita3k/renderer/src/renderer.cpp
++++ b/vita3k/renderer/src/renderer.cpp
+@@ -315,6 +315,16 @@ bool is_renderer_thread() {
+ 
+ static thread_local int cpu_read_sync_suppressed = 0;
+ 
++#ifdef __EMSCRIPTEN__
++}
++void pv_local_de_hilo(void *zone, size_t bytes);
++namespace renderer {
++void puchi_locals() {
++    pv_local_de_hilo(&renderer_thread, sizeof(renderer_thread));
++    pv_local_de_hilo(&cpu_read_sync_suppressed, sizeof(cpu_read_sync_suppressed));
++}
++#endif
++
+ NoCpuReadSync::NoCpuReadSync() {
+     ++cpu_read_sync_suppressed;
+ }
+diff --git a/vita3k/shader/include/shader/spirv_recompiler.h b/vita3k/shader/include/shader/spirv_recompiler.h
+index 6fb7367f..94b89861 100644
+--- a/vita3k/shader/include/shader/spirv_recompiler.h
++++ b/vita3k/shader/include/shader/spirv_recompiler.h
+@@ -29,6 +29,7 @@
+ namespace shader {
+ 
+ static constexpr int COLOR_ATTACHMENT_TEXTURE_SLOT_IMAGE = 0;
++static constexpr int COLOR_ATTACHMENT_COPY_SLOT_SAMPLER = 31; // the last vertex texture unit
+ static constexpr int MASK_TEXTURE_SLOT_IMAGE = 1;
+ static constexpr int COLOR_ATTACHMENT_RAW_TEXTURE_SLOT_IMAGE = 3;
+ // texture unit of the mask in OpenGL SPIR-V shaders, after the fragment and vertex textures
+diff --git a/vita3k/shader/src/spirv_recompiler.cpp b/vita3k/shader/src/spirv_recompiler.cpp
+index 05f9c93c..db097882 100644
+--- a/vita3k/shader/src/spirv_recompiler.cpp
++++ b/vita3k/shader/src/spirv_recompiler.cpp
+@@ -815,6 +815,17 @@ static void create_fragment_inputs(spv::Builder &b, SpirvShaderParameters &param
+             b.setPrecision(source, precision);
+ 
+             translation_state.last_frag_data_id = last_frag_data;
++        } else if (features.copy_color_attachment) {
++            // A copy of the attachment, sampled at this very pixel
++            const spv::Id image_type = b.makeImageType(f32, spv::Dim2D, false, false, false, 1, spv::ImageFormatUnknown);
++            const spv::Id copy = b.createVariable(spv::NoPrecision, spv::StorageClassUniformConstant, b.makeSampledImageType(image_type), "f_colorAttachment");
++            b.addDecoration(copy, spv::DecorationBinding, COLOR_ATTACHMENT_COPY_SLOT_SAMPLER);
++            const spv::Id i32 = b.makeIntegerType(32, true);
++            current_coord = b.createUnaryOp(spv::OpConvertFToS, b.makeVectorType(i32, 4), b.createLoad(current_coord, spv::NoPrecision));
++            current_coord = b.createOp(spv::OpVectorShuffle, b.makeVectorType(i32, 2), { { true, current_coord }, { true, current_coord }, { false, 0 }, { false, 1 } });
++            const spv::Id image = b.createUnaryOp(spv::OpImage, image_type, b.createLoad(copy, spv::NoPrecision));
++            source = b.createOp(spv::OpImageFetch, v4, { { true, image }, { true, current_coord }, { false, spv::ImageOperandsLodMask }, { true, b.makeIntConstant(0) } });
++            b.setPrecision(source, precision);
+         } else if (features.support_shader_interlock || features.support_texture_barrier) {
+             // Create a global sampler, which is our color attachment
+             spv::Id color_attachment = create_builtin_sampler(b, features, translation_state, "f_colorAttachment");
+@@ -1039,16 +1050,26 @@ static SpirvShaderParameters create_parameters(spv::Builder &b, const SceGxmProg
+ 
+         // OpenGL takes SPIR-V 1.0, where storage buffers are uniform blocks decorated BufferBlock
+         const bool is_opengl_spirv = !translation_state.is_vulkan && !translation_state.is_target_glsl;
++#ifdef __EMSCRIPTEN__
++        // GLSL ES 3.00 has no storage buffers: the data goes in a uniform block (std140, vec4 arrays)
++        const bool uniform_block = true;
++#else
++        const bool uniform_block = is_opengl_spirv;
++#endif
+         b.addDecoration(buffer_container_type, is_opengl_spirv ? spv::DecorationBufferBlock : spv::DecorationBlock);
++#ifndef __EMSCRIPTEN__
+         if (translation_state.is_target_glsl) {
+             b.addDecoration(buffer_container_type, spv::DecorationGLSLShared);
+         }
++#endif
+ 
+-        spv_params.buffer_container = b.createVariable(spv::NoPrecision, is_opengl_spirv ? spv::StorageClassUniform : spv::StorageClassStorageBuffer, buffer_container_type,
++        spv_params.buffer_container = b.createVariable(spv::NoPrecision, uniform_block ? spv::StorageClassUniform : spv::StorageClassStorageBuffer, buffer_container_type,
+             is_vert ? "vertexData" : "fragmentData");
+ 
++#ifndef __EMSCRIPTEN__
+         b.addDecoration(spv_params.buffer_container, spv::DecorationRestrict);
+         b.addDecoration(spv_params.buffer_container, spv::DecorationNonWritable);
++#endif
+         const int ssbo_binding = (is_vert ? 0 : 1) + (translation_state.is_vulkan ? 2 : 0);
+         b.addDecoration(spv_params.buffer_container, spv::DecorationBinding, ssbo_binding);
+         if (translation_state.is_vulkan)
+@@ -1097,8 +1118,10 @@ static SpirvShaderParameters create_parameters(spv::Builder &b, const SceGxmProg
+ 
+         render_buf_type = b.makeStructType(uniform_composition, "GxmRenderVertBufferBlock");
+         b.addDecoration(render_buf_type, spv::DecorationBlock);
++#ifndef __EMSCRIPTEN__
+         if (translation_state.is_target_glsl)
+             b.addDecoration(render_buf_type, spv::DecorationGLSLShared);
++#endif
+ 
+ #define ADD_VERT_UNIFORM_MEMBER(name)                                                                                                             \
+     curr_field_id++;                                                                                                                              \
+@@ -1148,8 +1171,10 @@ static SpirvShaderParameters create_parameters(spv::Builder &b, const SceGxmProg
+         render_buf_type = b.makeStructType(uniform_composition, "GxmRenderFragBufferBlock");
+ 
+         b.addDecoration(render_buf_type, spv::DecorationBlock);
++#ifndef __EMSCRIPTEN__
+         if (translation_state.is_target_glsl)
+             b.addDecoration(render_buf_type, spv::DecorationGLSLShared);
++#endif
+ 
+ #define ADD_FRAG_UNIFORM_MEMBER(name)                                                                                                             \
+     curr_field_id++;                                                                                                                              \
+@@ -1531,8 +1556,13 @@ static SpirvShaderParameters create_parameters(spv::Builder &b, const SceGxmProg
+         spv_params.front_facing_id = translation_state.front_facing_id;
+ #ifdef __ANDROID__
+         spv_params.use_surface_lod = translation_state.is_vulkan;
++#else
++#ifdef __EMSCRIPTEN__
++        // Four more reads of each surface, only for upscaled ones
++        spv_params.use_surface_lod = false;
+ #else
+         spv_params.use_surface_lod = true;
++#endif
+ #endif
+     }
+ 
+@@ -2294,7 +2324,13 @@ static std::string convert_spirv_to_glsl(const std::string &shader_name, SpirvCo
+ 
+     spirv_cross::CompilerGLSL::Options options;
+ 
+-#ifdef __ANDROID__
++#ifdef __EMSCRIPTEN__
++    options.fragment.default_float_precision = options.Highp;
++    options.fragment.default_int_precision = options.Highp;
++    options.version = 300;
++    options.es = true;
++    options.enable_420pack_extension = false;
++#elif defined(__ANDROID__)
+     options.fragment.default_float_precision = options.Highp;
+     options.version = 320;
+     options.es = true;
+@@ -2323,9 +2359,33 @@ static std::string convert_spirv_to_glsl(const std::string &shader_name, SpirvCo
+     if (features.support_shader_interlock) {
+         glsl.require_extension("GL_ARB_fragment_shader_interlock");
+     }
++#ifdef __EMSCRIPTEN__
++    // GLSL ES 3.00 binds nothing in the source: the bindings are noted for the program that links it, and the varyings
++    // are matched by name
++    {
++        const spirv_cross::ShaderResources res = glsl.get_shader_resources();
++        const bool fragment = glsl.get_execution_model() == spv::ExecutionModelFragment;
++        for (const auto &image : res.sampled_images)
++            glsl.add_header_line(fmt::format("//pv s {} {}", glsl.get_name(image.id), glsl.get_decoration(image.id, spv::DecorationBinding)));
++        for (const auto &block : res.uniform_buffers)
++            glsl.add_header_line(fmt::format("//pv b {} {}", glsl.get_name(block.base_type_id), glsl.get_decoration(block.id, spv::DecorationBinding)));
++        for (const auto &varying : fragment ? res.stage_inputs : res.stage_outputs)
++            glsl.set_name(varying.id, fmt::format("pv_v{}", glsl.get_decoration(varying.id, spv::DecorationLocation)));
++    }
++#endif
+     // Compile to GLSL, ready to give to GL driver.
++#ifdef __EMSCRIPTEN__
++    // What GLSL ES 3.00 cannot say loses that draw, not the game
++    try {
++        return glsl.compile();
++    } catch (const std::exception &e) {
++        LOG_ERROR("Shader {} cannot be written in GLSL ES 3.00: {}", shader_name, e.what());
++        return {};
++    }
++#else
+     std::string source = glsl.compile();
+     return source;
++#endif
+ }
+ 
+ // ***********************
+diff --git a/vita3k/util/src/float_to_half.cpp b/vita3k/util/src/float_to_half.cpp
+index 065a79e0..8ba7ae0d 100644
+--- a/vita3k/util/src/float_to_half.cpp
++++ b/vita3k/util/src/float_to_half.cpp
+@@ -35,6 +35,12 @@ void float_to_half(const float *src, uint16_t *dest, const int total) {
+         dest_fp[i] = static_cast<__fp16>(src[i]);
+     }
+ }
++#elif defined(__EMSCRIPTEN__)
++#include <util/float_to_half.h>
++void float_to_half(const float *src, uint16_t *dest, const int total) {
++    for (int i = 0; i < total; i++)
++        dest[i] = util::encode_flt16(src[i]);
++}
+ #else
+ #if defined(__GNUC__) || defined(__clang__)
+ #define TARGET_F16C __attribute__((__target__("f16c")))

@@ -14,6 +14,7 @@ La app usa núcleos libretro existentes compilados a WebAssembly. El resultado e
 | Flycast | Dreamcast | GPLv2 | https://github.com/flyinghead/flycast | `ec8e7148994762bc5f6778add4f460558a19c96a` |
 | PPSSPP | PSP | GPLv2 o posterior | https://github.com/hrydgard/ppsspp | `161d8cfd7f0f7b5327a786b1db1f9cd28ab36866` |
 | Azahar | Nintendo 3DS | GPLv2 o posterior | https://github.com/azahar-emu/azahar | `47578f8e8a46557774abd4d3b50d8b60d27ba694` |
+| Vita3K (con dynarmic) | PS Vita | GPLv2 o posterior | https://github.com/Vita3K/Vita3K | `7546104ee237f8e217caf60e743c16a900de5efc` |
 | PCSX ReARMed | PlayStation | GPLv2 | https://github.com/libretro/pcsx_rearmed | `7b0e8f8fadfbce3d170d195b9d9eecaabfa08c8e` |
 | FinalBurn Neo (solo Neo Geo) | Neo Geo | Propia, solo uso no comercial | https://github.com/libretro/FBNeo | `9ca62cec02f6b9a59213bfb510ab42951c1d27a3` |
 
@@ -164,6 +165,23 @@ Prueba del traductor (`PRUEBAS=1 nucleos/compilar_3ds.sh`, `prueba_arm.inc`, fun
 Velocidad con el motor de Safari en Linux (WebKitGTK) y el juego de prueba propio: de 4,5 a 10 ms por fotograma, con parones de hasta 0,3 s al principio, mientras se traduce el código. Un juego de verdad pide mucho más.
 
 La partida es la tarjeta SD de Azahar (`/sistema/Azahar/sdmc`, con lo guardado y los datos adicionales) más la configuración de la consola, empaquetadas por la app (`src/emulador/tarjetaCarpeta.ts`). Las pantallas las coloca el núcleo con sus opciones (`citra_layout_option` y `citra_swap_screen`), que se pueden cambiar en marcha, igual que la resolución. Juego de prueba propio, en `scripts/n3ds_disco`.
+
+## PS Vita (v0.94.0, en pruebas)
+
+Vita3K (https://github.com/Vita3K/Vita3K, commit `7546104ee237f8e217caf60e743c16a900de5efc`, GPLv2 o posterior). No es un núcleo de libretro y no pasa por el puente: se maneja con las funciones `pv_*` de `nucleos/vita/principal.cpp`, desde `src/emulador/nucleoVita.ts`. Lo compila `nucleos/compilar_vita.sh` con un CMake propio (`nucleos/vita/CMakeLists.txt`) que deja fuera la interfaz de escritorio, SDL, Vulkan, la red y el instalador, con FFmpeg 7.1.1 reducido a los códecs de la consola (H.264, AAC, MP3 y MJPEG).
+
+Sin claves de la consola: lo de Vita3K que las lleva o las usa (`packages/src/pup.cpp`, `sce_utils.cpp`, `pkg.cpp` y `vci.cpp`) no se compila. El juego y los módulos tienen que estar ya descifrados; `vacios.cpp` solo abre programas sin cifrar.
+
+Lo propio:
+
+- Los hilos de la consola (`hilos/`): todos en el mismo hilo del navegador, cada uno con su pila, que se cambian con JSPI (WebAssembly JavaScript Promise Integration; el iPhone del usuario, con Safari 27.2, lo tiene). Solo uno se ejecuta a la vez y el reloj de la consola avanza con los fotogramas. Las pilas no se pueden guardar: por eso no hay guardado rápido.
+- La memoria (`mem_wasm.cpp`): una ventana de 1 GB donde caben las dos zonas de la consola, reservada entera al abrir. Lo que no se usa no ocupa memoria de verdad.
+- El procesador (`dynarmic/wasm` y `vita_dynarmic.patch`): dynarmic lee el código ARM y lo pasa a su código intermedio; nuestro motor lo ejecuta con un intérprete y, lo que se repite, lo traduce a WebAssembly.
+- El dibujo (`gl/gl_web.cpp` y `vita3k.patch`): el motor de OpenGL de Vita3K sobre WebGL 2, con lo que no tiene WebGL hecho aparte, y los sombreadores del juego pasados de SPIR-V a GLSL ES 3.00. Los campos de bits, que GLSL ES 3.00 no tiene, se imitan, y lo que un sombreador de píxeles pide y el de vértices no da se completa a cero (WebGL no enlaza sin ello).
+- Los diálogos de la consola (mensajes, lista para guardar): los dibuja Vita3K encima del juego, en español, con el mando y la táctil. Lleva sus sombreadores, tres iconos y la letra (`letra.ttf`, un recorte de DejaVu Sans, de licencia libre, con las letras latinas).
+- El sonido (`audio_wasm.cpp`): lo que mandan las salidas del juego, mezclado a 48 kHz.
+
+El juego se guarda como un solo fichero con todo dentro sin comprimir y un índice al final (`src/lib/paqueteVita.ts`), que el motor monta con WORKERFS sin copiarlo. La partida es la carpeta `savedata` del juego, empaquetada como la de PSP. Programa de prueba propio, en `scripts/vita_disco`.
 
 ## Compilar
 

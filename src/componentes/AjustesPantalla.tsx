@@ -44,6 +44,7 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
   const verDc = !s || s === 'dc'
   const verPsp = !s || s === 'psp'
   const ver3ds = !s || s === 'n3ds'
+  const verVita = !s || s === 'vita'
   // La corrección de color es de mGBA: Game Boy Color y GBA
   const verColores = !s || s === 'gb' || s === 'gbc' || s === 'gba'
   return (
@@ -269,6 +270,18 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
                   ? 'Este juego va siempre con un hilo: con el dibujo aparte falla (lo dice Dolphin en sus ajustes del juego).'
                   : 'El dibujo a la vez que el procesador, en otro hilo. Sin probar aún en el iPhone: si el juego falla o la app se cierra, quítalo. Algunos juegos, como F-Zero GX, van siempre con un hilo.'}
               </span>
+            </div>
+          </>
+        )}
+        {verVita && (
+          <>
+            <div className="separador" />
+            <div className="fila flex-col items-stretch gap-1 py-3">
+              <div className="flex items-center justify-between">
+                <span>{juego ? 'Traducir el código del juego' : 'PS Vita: traducir el código del juego'}</span>
+                <Interruptor etiqueta="Traducir el código de PS Vita" activo={a.traductorVita !== false} alCambiar={(v) => cambiar({ traductorVita: v })} />
+              </div>
+              <span className="texto-13 text-zinc-500">Mucho más rápido. Quítalo solo si la app se cierra o el juego falla con él. Se nota al volver a abrir el juego.</span>
             </div>
           </>
         )}

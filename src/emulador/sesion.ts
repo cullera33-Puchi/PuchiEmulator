@@ -342,7 +342,7 @@ export class Sesion {
     if (this.gc) this.msMedidaCorta = 3000
     // PlayStation 2 (v0.59.0): DualShock 2, con las dos palancas siempre. GameCube, también las dos: la
     // principal y la C. Dreamcast y PSP, la suya
-    this.palancasPsx = (!!SISTEMAS[o.juego.sistema].psx && o.mando === MANDO_DUALSHOCK) || !!SISTEMAS[o.juego.sistema].ps2 || this.gc || this.dc || !!SISTEMAS[o.juego.sistema].psp || !!SISTEMAS[o.juego.sistema].n3ds
+    this.palancasPsx = (!!SISTEMAS[o.juego.sistema].psx && o.mando === MANDO_DUALSHOCK) || !!SISTEMAS[o.juego.sistema].ps2 || this.gc || this.dc || !!SISTEMAS[o.juego.sistema].psp || !!SISTEMAS[o.juego.sistema].n3ds || !!SISTEMAS[o.juego.sistema].vita
     this.seisBotones = admiteSeis(o.juego.sistema) && o.mando === MANDO_SEIS
     this.pantallas = o.pantallas ?? 'apiladas'
     this.principal = o.principal ?? 'abajo'
@@ -1437,6 +1437,8 @@ export class Sesion {
 
   async guardarEstado(ranura: Ranura): Promise<boolean> {
     if (this.roto || this.cerrada || !this.motor) return false
+    // PS Vita (v0.94.0): no se puede guardar el momento; solo la partida del juego
+    if (SISTEMAS[this.o.juego.sistema].sinEstados) return false
     if (ranura === 'auto' && this.pareceParado) {
       if (!this.autoDescartado) {
         registrar('aviso', 'Punto donde se dejó sin guardar: el juego parecía parado', {

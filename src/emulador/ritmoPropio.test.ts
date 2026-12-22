@@ -528,6 +528,63 @@ describe('ritmo propio del hilo', () => {
     r.cerrar()
   })
 
+  it('con un núcleo asíncrono (PS Vita), una tanda no empieza hasta que acaba la anterior, y va al ritmo de la consola (v0.94.0)', async () => {
+    let enMarcha = 0
+    let maximo = 0
+    let total = 0
+    let tarda = 5
+    const motor = {
+      asincrono: true,
+      fotogramas: () => {
+        throw new Error('no se usa')
+      },
+      fotogramasAsync: async (p: PeticionFotogramas) => {
+        maximo = Math.max(maximo, ++enMarcha)
+        await new Promise((r) => setTimeout(r, tarda * p.n))
+        enMarcha--
+        total += p.n
+        return { hechos: p.n, audio: new Int16Array(0), imagenes: null, rebobinado: [], msTrabajo: tarda, msPintar: 0 }
+      },
+    } as unknown as Motor
+    const eventos: string[] = []
+    const r = new RitmoPropio(motor, 60, 48000, (e) => eventos.push(e.evento))
+    r.arrancar(entrada, 1, false)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(total).toBeGreaterThanOrEqual(57)
+    expect(total).toBeLessThanOrEqual(61)
+    // Parar y seguir con una tanda en marcha no deja dos bucles
+    tarda = 30
+    await vi.advanceTimersByTimeAsync(20)
+    r.parar()
+    r.arrancar(entrada, 1, false)
+    r.parar()
+    r.arrancar(entrada, 1, false)
+    tarda = 5
+    total = 0
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(total).toBeGreaterThanOrEqual(55)
+    expect(total).toBeLessThanOrEqual(62)
+    expect(maximo).toBe(1)
+    // Parado, nada más
+    r.parar()
+    await vi.advanceTimersByTimeAsync(100)
+    total = 0
+    await vi.advanceTimersByTimeAsync(500)
+    expect(total).toBe(0)
+    expect(eventos).toEqual([])
+    r.cerrar()
+  })
+
+  it('un fallo de un núcleo asíncrono para el ritmo y se dice (v0.94.0)', async () => {
+    const motor = { asincrono: true, fotogramasAsync: () => Promise.reject(new Error('se ha roto')) } as unknown as Motor
+    const eventos: unknown[] = []
+    const r = new RitmoPropio(motor, 60, 48000, (e) => eventos.push(e))
+    r.arrancar(entrada, 1, false)
+    await vi.advanceTimersByTimeAsync(200)
+    expect(eventos).toEqual([{ evento: 'fallo', mensaje: 'se ha roto' }])
+    r.cerrar()
+  })
+
   it('parado, los pulsos no hacen nada', () => {
     const { motor, total } = motorDePrueba()
     const r = new RitmoPropio(motor, 60, 48000, () => undefined)

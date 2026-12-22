@@ -121,12 +121,15 @@ export async function cabeza(f: FicheroVita, n: number): Promise<Uint8Array> {
   return b
 }
 
-const rutaDe = (f: File) => (f.webkitRelativePath || f.name).replaceAll('\\', '/')
+export const rutaDe = (f: File) => (f.webkitRelativePath || f.name).replaceAll('\\', '/')
 
-/** Junta lo elegido (uno o varios .zip o .vpk, una carpeta o ficheros sueltos) y mira de qué juego es */
-export async function abrirJuegoVita(elegidos: readonly File[]): Promise<JuegoVita> {
+/**
+ * Junta lo elegido (uno o varios .zip o .vpk, una carpeta o ficheros sueltos) y mira de qué juego es. `rutas`: la de
+ * cada fichero de una carpeta, que se pierde al mandarlo a otro hilo
+ */
+export async function abrirJuegoVita(elegidos: readonly File[], rutas?: readonly string[]): Promise<JuegoVita> {
   let todos: FicheroVita[] = []
-  for (const f of elegidos) {
+  for (const [k, f] of elegidos.entries()) {
     const inicio = texto(new Uint8Array(await f.slice(0, 4).arrayBuffer()), 0, 4)
     if (inicio === '\x7fPKG')
       throw new ErrorJuegoVita('Es un .pkg de la tienda, que va cifrado entero. Instálalo antes en tu PS Vita o en Vita3K en el ordenador y usa la carpeta del juego ya instalado.')
@@ -134,7 +137,7 @@ export async function abrirJuegoVita(elegidos: readonly File[]): Promise<JuegoVi
       const indice = await indiceZip(leerBlob(f), f.size)
       if (!indice) throw new ErrorJuegoVita(`«${f.name}» está dañado o incompleto.`)
       todos.push(...indice.map((e) => deZip(f, e)))
-    } else todos.push(deBlob(rutaDe(f), f))
+    } else todos.push(deBlob(rutas?.[k] ?? rutaDe(f), f))
   }
   todos = todos.filter((f) => !/(^|\/)(__MACOSX\/|\.DS_Store$|\._)/.test(f.ruta))
 
@@ -184,6 +187,24 @@ export async function abrirJuegoVita(elegidos: readonly File[]): Promise<JuegoVi
 }
 
 /** Los programas que faltan por descifrar (sin contar los que no hacen falta para arrancar) */
+/**
+ * Si lo elegido es un juego de PS Vita (v0.94.0): un .zip o .vpk con su programa y su ficha (`eboot.bin` y
+ * `sce_sys/param.sfo` en la misma carpeta), sin descomprimir nada
+ */
+export async function esJuegoVita(f: File): Promise<boolean> {
+  if (!/\.(zip|vpk)$/i.test(f.name) || texto(new Uint8Array(await f.slice(0, 2).arrayBuffer()), 0, 2) !== 'PK') return false
+  const indice = await indiceZip(leerBlob(f), f.size)
+  const raices = new Set((indice ?? []).map((e) => e.nombre.toLowerCase()).filter((n) => /(^|\/)eboot\.bin$/.test(n)).map((n) => n.slice(0, -'eboot.bin'.length)))
+  return !!indice?.some((e) => /(^|\/)sce_sys\/param\.sfo$/i.test(e.nombre) && raices.has(e.nombre.toLowerCase().slice(0, -'sce_sys/param.sfo'.length)))
+}
+
+/** Por qué no se puede jugar a esta copia, o '' si está lista */
+export function motivoNoListo(j: JuegoVita): string {
+  if (!j.datosLegibles) return 'los datos del juego están cifrados, como salen de la consola. En Ajustes, «Juego de PS Vita» explica cómo prepararlo'
+  if (programasCifrados(j).length) return 'el programa del juego está cifrado. En Ajustes, «Juego de PS Vita» explica cómo prepararlo'
+  return ''
+}
+
 export const programasCifrados = (j: JuegoVita) => j.programas.filter((p) => p.estado === 'cifrado')
 export const juegoListo = (j: JuegoVita) => j.datosLegibles && programasCifrados(j).length === 0
 

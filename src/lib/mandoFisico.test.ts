@@ -80,7 +80,7 @@ describe('qué hace cada botón (v0.91.0)', () => {
       for (const [d, t] of todos) expect(textoDestino(s, d, c), `${s} ${d}`).toBe(t)
       for (const i of CAMBIABLES) expect(deSiempre(s, i, c, false), `${s} ${i}`).toBeTruthy()
     }
-    expect(Object.keys(CONSOLAS_APP).length).toBe(17)
+    expect(Object.keys(CONSOLAS_APP).length).toBe(18)
   })
 
   it('lo de siempre sale con el nombre del botón en la consola', () => {

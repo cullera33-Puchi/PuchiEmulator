@@ -16,7 +16,7 @@ import type { Sistema } from './sistemas'
 export type FiltroPintado = 'ninguno' | 'lcd' | 'tv' | 'retro'
 
 /** Consolas portátiles: su pantalla es una LCD */
-const PORTATILES: readonly Sistema[] = ['gb', 'gbc', 'gba', 'gg', 'nds', 'n3ds']
+const PORTATILES: readonly Sistema[] = ['gb', 'gbc', 'gba', 'gg', 'nds', 'n3ds', 'vita']
 
 /** Puntos de pantalla que necesita un píxel del juego para que las líneas o la rejilla se vean bien */
 export const MIN_PIXEL = 1.2

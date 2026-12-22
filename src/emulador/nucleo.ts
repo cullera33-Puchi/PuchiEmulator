@@ -179,7 +179,6 @@ export type NucleoMotor = Pick<
   | 'fps'
   | 'frecuenciaAudio'
   | 'cargarJuego'
-  | 'cargarDisco'
   | 'fotograma'
   | 'avCambiado'
   | 'botones'
@@ -204,10 +203,17 @@ export type NucleoMotor = Pick<
   | 'discos'
   | 'cambiarDisco'
 > & {
+  /** Una promesa en la PS Vita (v0.94.0) */
+  cargarDisco(...datos: Parameters<Nucleo['cargarDisco']>): boolean | Promise<boolean>
   /** Medidas propias del núcleo para el registro, desde la última vez (v0.59.3, PlayStation 2) */
   medida?(): Record<string, number | string>
   /** Por qué no ha arrancado el juego, tras el primer fotograma (PSP, v0.88.1), o '' */
   errorArranque?(): string
+  /**
+   * Un fotograma que acaba más tarde (v0.94.0, PS Vita): los hilos de la consola se turnan con las pilas de JSPI,
+   * así que el fotograma es una promesa. Con esto, el motor usa `fotogramasAsync` y nunca `fotograma`
+   */
+  fotogramaAsync?(): Promise<boolean>
   /** Gatillos analógicos de un mando físico, de 0 a 1 (GameCube: L y R) */
   gatillos?(l: number, r: number): void
   /** Hilos del núcleo (v0.60.0): 2 con Play! de dos hilos y con Dolphin de dos hilos (v0.81.14) */
@@ -278,6 +284,8 @@ export const OPCIONES: Record<NombreNucleo, Record<string, string>> = {
   // GameCube: Dolphin tampoco (sus ajustes van con `gc_ajuste`, ver `opcionesGc`)
   dolphin: {},
   dolphin2h: {},
+  // PS Vita (v0.94.0): Vita3K no tiene opciones de libretro
+  vita: {},
   mgba: {
     mgba_sgb_borders: 'OFF',
     mgba_skip_bios: 'ON',

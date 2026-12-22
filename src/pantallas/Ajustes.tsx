@@ -53,6 +53,7 @@ const NUCLEOS: [string, string, string, string][] = [
   ['PlayStation', 'PCSX ReARMed', 'GPLv2', 'https://github.com/libretro/pcsx_rearmed'],
   ['PlayStation 2', 'Play!', 'BSD', 'https://github.com/jpd002/Play-'],
   ['PSP', 'PPSSPP', 'GPLv2', 'https://github.com/hrydgard/ppsspp'],
+  ['PS Vita', 'Vita3K', 'GPLv2', 'https://github.com/Vita3K/Vita3K'],
   ['Nintendo 3DS', 'Azahar', 'GPLv2', 'https://github.com/azahar-emu/azahar'],
   ['Saturn', 'Yabause', 'GPLv2', 'https://github.com/libretro/yabause'],
   ['Dreamcast', 'Flycast', 'GPLv2', 'https://github.com/flyinghead/flycast'],

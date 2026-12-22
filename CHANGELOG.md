@@ -1,5 +1,19 @@
 # Cambios
 
+## 0.94.0 (22/12/2026)
+
+PS Vita en pruebas en la app, para Persona 4 Golden: la consola entera, con un programa de prueba propio para saber si arranca en el iPhone antes de tener el juego.
+
+- Vita3K compilada a WebAssembly con un CMake propio (`nucleos/compilar_vita.sh`, `nucleos/vita`), en un hilo: los hilos de la consola se turnan con las pilas de JSPI, la memoria es una ventana de 1 GB reservada al abrir y el dibujo va con WebGL 2 en su propio lienzo. Sin lo de Vita3K que lleva o usa claves de Sony: el juego tiene que estar descifrado.
+- Procesador: dynarmic con un motor propio para WebAssembly: un intérprete y, para lo que se repite, un traductor de ARM, Thumb-2, VFP y NEON que hace módulos de WebAssembly por regiones. Los dos dan lo mismo que el dynarmic de siempre en más de 90.000 programas al azar. Con programas propios, el traductor es de 3 a 140 veces más rápido que el intérprete. Interruptor por juego en Pantalla, «Traducir el código del juego», activado.
+- Consola `vita`: juego en .zip o .vpk (o en carpeta, desde «Juego de PS Vita»), copiado como un solo fichero con índice (`src/lib/paqueteVita.ts`), que el motor monta con WORKERFS; partida por juego (la carpeta `savedata`), mando con dos palancas, pantalla táctil, sonido, contador de FPS, temas «Nocturna» y «Nieve», icono del mismo tema que las demás y 2.443 carátulas.
+- Sin guardado rápido, ranuras ni punto donde se dejó: las pilas de los hilos no se pueden guardar. «Reiniciar» vuelve a abrir el juego desde el principio.
+- Vídeos (H.264 y AAC, con FFmpeg) con el reproductor de la consola. Si falta un módulo del sistema de la consola, que no se puede sacar descifrado, se usa el propio de Vita3K en lugar de dar un error al juego. La hora de cada imagen de un vídeo, en milisegundos (Vita3K la daba en las unidades del fichero).
+- Diálogos de la consola (mensajes y lista para guardar), en español, con el mando y la pantalla táctil.
+- «Juego de PS Vita»: «Añadir el juego a la app», también con los programas descifrados en otra carpeta, y «Añadir el programa de prueba».
+- Con una mano en vertical, la palanca derecha ya no roza el botón de abajo (PlayStation, PlayStation 2, GameCube y PS Vita).
+- Programa de prueba propio en `scripts/vita_disco`, sin código de Sony.
+
 ## 0.93.0 (22/12/2026)
 
 «Juego de PS Vita» en Ajustes, pedido por el usuario para poder pasar los datos de Persona 4 Golden: la PS Vita aún no está en la app.

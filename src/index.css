@@ -965,6 +965,13 @@
   }
 }
 
+/* Con una mano, en vertical, rozaba el botón de abajo (v0.94.0) */
+@container juego (orientation: portrait) {
+  .juego.una-mano .palanca-derecha {
+    --tam-palanca: calc(74px * var(--escala));
+  }
+}
+
 /* PlayStation 2 (v0.59.0): la palanca izquierda aparte, como la derecha pero en el otro lado: en vertical, en
    la esquina de abajo a la izquierda, debajo de la cruceta; en horizontal, encima de la cruceta */
 .palanca-izquierda {
@@ -992,54 +999,54 @@
    la cruceta encima de la izquierda y los botones encima de la derecha; la cruceta, más pequeña que los
    botones. Select y Start, abajo en el centro. El centro de cada palanca sigue yendo donde se apoya el
    pulgar. Con una mano o con un mando que tapa, como antes; lo movido con el editor manda */
-.juego[data-sistema='ps2']:not(.una-mano):not(.tapado) {
+.juego:is([data-sistema='ps2'], [data-sistema='vita']):not(.una-mano):not(.tapado) {
   --tam-mando: min(calc(132px * var(--escala)), 34cqw);
   --tam-palanca-ps2: min(calc(112px * var(--escala)), 28cqw);
   --ancho-pequeno: calc(62px * var(--escala));
   --base-mando: calc(var(--seguro-abajo) + 14px + var(--tam-palanca-ps2));
 }
-.juego[data-sistema='ps2']:not(.una-mano):not(.tapado) .cruceta {
+.juego:is([data-sistema='ps2'], [data-sistema='vita']):not(.una-mano):not(.tapado) .cruceta {
   width: calc(var(--tam-mando) * 0.82);
   height: calc(var(--tam-mando) * 0.82);
   bottom: calc(var(--base-mando) + var(--tam-mando) * 0.09);
 }
-.juego[data-sistema='ps2']:not(.una-mano):not(.tapado) .palanca-izquierda,
-.juego[data-sistema='ps2']:not(.una-mano):not(.tapado) .palanca-derecha {
+.juego:is([data-sistema='ps2'], [data-sistema='vita']):not(.una-mano):not(.tapado) .palanca-izquierda,
+.juego:is([data-sistema='ps2'], [data-sistema='vita']):not(.una-mano):not(.tapado) .palanca-derecha {
   --tam-palanca: var(--tam-palanca-ps2);
   bottom: calc(var(--seguro-abajo) + 6px);
 }
-.juego[data-sistema='ps2']:not(.una-mano):not(.tapado) .palanca-izquierda {
+.juego:is([data-sistema='ps2'], [data-sistema='vita']):not(.una-mano):not(.tapado) .palanca-izquierda {
   left: calc(var(--seguro-izq) + 16px);
 }
-.juego[data-sistema='ps2']:not(.una-mano):not(.tapado) .palanca-derecha {
+.juego:is([data-sistema='ps2'], [data-sistema='vita']):not(.una-mano):not(.tapado) .palanca-derecha {
   right: calc(var(--seguro-der) + 16px);
 }
 /* En horizontal, la columna de cada lado es estrecha: la palanca un poco hacia dentro (como en el mando,
    donde va más al centro que la cruceta) y Select y Start debajo de las herramientas, fuera de la imagen (v0.91.0) */
 @container juego (orientation: landscape) {
-  .juego[data-sistema='ps2']:not(.una-mano):not(.tapado) {
+  .juego:is([data-sistema='ps2'], [data-sistema='vita']):not(.una-mano):not(.tapado) {
     --tam-mando: min(calc(124px * var(--escala)), 31cqh);
     --tam-palanca-ps2: min(calc(112px * var(--escala)), 28cqh);
     --base-mando: calc(var(--seguro-abajo) + 14px + var(--tam-palanca-ps2));
   }
-  .juego[data-sistema='ps2']:not(.una-mano):not(.tapado) .cruceta {
+  .juego:is([data-sistema='ps2'], [data-sistema='vita']):not(.una-mano):not(.tapado) .cruceta {
     left: calc(var(--lado-izq));
   }
-  .juego[data-sistema='ps2']:not(.una-mano):not(.tapado) .palanca-izquierda {
+  .juego:is([data-sistema='ps2'], [data-sistema='vita']):not(.una-mano):not(.tapado) .palanca-izquierda {
     left: calc(var(--lado-izq) + var(--tam-mando) * 0.15);
   }
-  .juego[data-sistema='ps2']:not(.una-mano):not(.tapado) .palanca-derecha {
+  .juego:is([data-sistema='ps2'], [data-sistema='vita']):not(.una-mano):not(.tapado) .palanca-derecha {
     right: calc(var(--lado-der) + var(--tam-mando) * 0.15);
   }
-  .juego[data-sistema='ps2']:not(.una-mano):not(.tapado) .pequeno {
+  .juego:is([data-sistema='ps2'], [data-sistema='vita']):not(.una-mano):not(.tapado) .pequeno {
     top: calc(var(--bajo-herramientas) - 1px);
     bottom: auto;
     height: 24px;
   }
-  .juego[data-sistema='ps2']:not(.una-mano):not(.tapado) .pequeno.select {
+  .juego:is([data-sistema='ps2'], [data-sistema='vita']):not(.una-mano):not(.tapado) .pequeno.select {
     left: var(--alto-izq);
   }
-  .juego[data-sistema='ps2']:not(.una-mano):not(.tapado) .pequeno.start {
+  .juego:is([data-sistema='ps2'], [data-sistema='vita']):not(.una-mano):not(.tapado) .pequeno.start {
     left: auto;
     right: var(--alto-der);
   }
@@ -1211,13 +1218,13 @@
 /* PlayStation 2, GameCube y Dreamcast en horizontal (v0.91.0): los hombros no crecen con el tamaño de los botones, para
    que Select y Start quepan entre las herramientas y los botones, por encima de la isla */
 @container juego (orientation: landscape) {
-  .juego:is([data-sistema='ps2'], [data-sistema='gc'], [data-sistema='dc']):not(.una-mano):not(.tapado) {
+  .juego:is([data-sistema='ps2'], [data-sistema='gc'], [data-sistema='dc'], [data-sistema='vita']):not(.una-mano):not(.tapado) {
     --bajo-herramientas: 108px;
   }
-  .juego:is([data-sistema='ps2'], [data-sistema='gc'], [data-sistema='dc']):not(.una-mano):not(.tapado) .hombro {
+  .juego:is([data-sistema='ps2'], [data-sistema='gc'], [data-sistema='dc'], [data-sistema='vita']):not(.una-mano):not(.tapado) .hombro {
     height: 40px;
   }
-  .juego:is([data-sistema='ps2'], [data-sistema='gc'], [data-sistema='dc']):not(.una-mano):not(.tapado) :is(.herramientas, .boton-menu) {
+  .juego:is([data-sistema='ps2'], [data-sistema='gc'], [data-sistema='dc'], [data-sistema='vita']):not(.una-mano):not(.tapado) :is(.herramientas, .boton-menu) {
     top: 64px;
   }
   .juego:is([data-sistema='gc'], [data-sistema='dc']):not(.una-mano):not(.tapado) .pequeno.start {
@@ -1304,6 +1311,42 @@
     left: auto;
     right: var(--lado-der);
     bottom: calc(var(--seguro-abajo) + 28px);
+  }
+}
+
+/* PS Vita (v0.94.0): como la PlayStation 2 (la cruceta y los botones encima de sus palancas) y, en horizontal, como la
+   PSP, que tiene la misma imagen y deja unos 80 puntos a cada lado: L y R estrechos, a la derecha las herramientas en
+   columna y a la izquierda, donde no hay guardar ni cargar, Select y Start */
+@container juego (orientation: landscape) {
+  .juego[data-sistema='vita']:not(.una-mano):not(.tapado) {
+    --tam-mando: min(calc(116px * var(--escala)), 29cqh);
+    --tam-palanca-ps2: min(calc(104px * var(--escala)), 26cqh);
+    --base-mando: calc(var(--seguro-abajo) + 8px + var(--tam-palanca-ps2));
+  }
+  .juego[data-sistema='vita']:not(.una-mano):not(.tapado) .hombro {
+    width: 52px;
+  }
+  .juego[data-sistema='vita']:not(.una-mano):not(.tapado) .herramientas.derecha,
+  .juego[data-sistema='vita']:not(.una-mano):not(.tapado) .boton-menu {
+    right: calc(var(--alto-der) + 8px);
+    top: 58px;
+  }
+  .juego[data-sistema='vita']:not(.una-mano):not(.tapado) .boton-menu {
+    top: 98px;
+  }
+  .juego[data-sistema='vita']:not(.una-mano):not(.tapado) .herramienta {
+    width: 36px;
+    height: 36px;
+  }
+  .juego[data-sistema='vita']:not(.una-mano):not(.tapado) .pequeno {
+    --ancho-pequeno: 52px;
+    top: 60px;
+    height: 28px;
+  }
+  .juego[data-sistema='vita']:not(.una-mano):not(.tapado) .pequeno.start {
+    left: var(--alto-izq);
+    right: auto;
+    top: 96px;
   }
 }
 
@@ -1410,6 +1453,10 @@
    media pieza para seguir centrada (v0.41.3, `--corre-fila`) */
 .juego:has(.herramientas.derecha > :only-child) {
   --corre-fila: 27px;
+}
+/* Sin guardar ni cargar (PS Vita, v0.94.0), solo quedan el menú y el avance rápido */
+.juego[data-sistema='vita']:not(.una-mano):has(.herramientas.derecha > :only-child) {
+  --corre-fila: -27px;
 }
 /* Con tres a la derecha (DS con una sola pantalla, v0.82.1), al revés */
 .juego:has(.herramientas.derecha > :nth-child(3):last-child) {
@@ -1796,7 +1843,7 @@ body.en-juego .aviso {
   :root[data-isla='derecha'] .giro:not(.girada) .juego:not(.una-mano):not([data-disposicion='lado']) {
     --lado-izq: min(calc(var(--seguro-izq) + 6px), 28px);
   }
-  .juego:not(.una-mano):not([data-disposicion='lado']):not(:is([data-sistema='ps2'], [data-sistema='gc'], [data-sistema='dc'], [data-sistema='psp'], [data-sistema='n3ds'])) :is(.botones-accion, .pequeno.start, .palanca-derecha) {
+  .juego:not(.una-mano):not([data-disposicion='lado']):not(:is([data-sistema='ps2'], [data-sistema='gc'], [data-sistema='dc'], [data-sistema='psp'], [data-sistema='n3ds'], [data-sistema='vita'])) :is(.botones-accion, .pequeno.start, .palanca-derecha) {
     --tam-mando: var(--tam-der);
   }
   .zona-pantalla {
@@ -2527,12 +2574,12 @@ body.en-juego .aviso {
    derecha encima de los botones. En PlayStation 2 y GameCube, la palanca en la columna y la cruceta, pequeña, a su
    lado, como en Dreamcast; la palanca derecha (también la de PlayStation), encima de ella */
 @container juego (orientation: landscape) {
-  .juego.una-mano:is([data-sistema='ps2'], [data-sistema='gc']) .palanca-izquierda {
+  .juego.una-mano:is([data-sistema='ps2'], [data-sistema='gc'], [data-sistema='vita']) .palanca-izquierda {
     --tam-palanca: calc(var(--col) * 0.94);
     top: calc(64px + var(--col) * 0.8);
     bottom: auto;
   }
-  .juego.una-mano:is([data-sistema='ps2'], [data-sistema='gc']) .cruceta {
+  .juego.una-mano:is([data-sistema='ps2'], [data-sistema='gc'], [data-sistema='vita']) .cruceta {
     width: calc(72px * min(var(--escala), 1.15));
     height: calc(72px * min(var(--escala), 1.15));
     top: auto;
@@ -2543,20 +2590,20 @@ body.en-juego .aviso {
     top: auto;
     bottom: calc(var(--seguro-abajo) + 22px + 72px * min(var(--escala), 1.15));
   }
-  .juego.una-mano[data-mano='derecha']:is([data-sistema='ps2'], [data-sistema='gc']) .palanca-izquierda {
+  .juego.una-mano[data-mano='derecha']:is([data-sistema='ps2'], [data-sistema='gc'], [data-sistema='vita']) .palanca-izquierda {
     left: auto;
     right: calc(var(--seguro-der) + var(--lado-col) + var(--col) * 0.03);
   }
-  .juego.una-mano[data-mano='derecha']:is([data-sistema='ps2'], [data-sistema='gc']) .cruceta,
+  .juego.una-mano[data-mano='derecha']:is([data-sistema='ps2'], [data-sistema='gc'], [data-sistema='vita']) .cruceta,
   .juego.una-mano[data-mano='derecha'] .palanca-derecha {
     left: auto;
     right: calc(var(--seguro-der) + var(--lado-col) + var(--col) + 10px);
   }
-  .juego.una-mano[data-mano='izquierda']:is([data-sistema='ps2'], [data-sistema='gc']) .palanca-izquierda {
+  .juego.una-mano[data-mano='izquierda']:is([data-sistema='ps2'], [data-sistema='gc'], [data-sistema='vita']) .palanca-izquierda {
     right: auto;
     left: calc(var(--seguro-izq) + var(--lado-col) + var(--col) * 0.03);
   }
-  .juego.una-mano[data-mano='izquierda']:is([data-sistema='ps2'], [data-sistema='gc']) .cruceta,
+  .juego.una-mano[data-mano='izquierda']:is([data-sistema='ps2'], [data-sistema='gc'], [data-sistema='vita']) .cruceta,
   .juego.una-mano[data-mano='izquierda'] .palanca-derecha {
     right: auto;
     left: calc(var(--seguro-izq) + var(--lado-col) + var(--col) + 10px);

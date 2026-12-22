@@ -4,8 +4,8 @@
  */
 import { unzipSync } from 'fflate'
 
-export type Sistema = 'gb' | 'gbc' | 'gba' | 'nes' | 'snes' | 'n64' | 'gc' | 'psx' | 'ps2' | 'nds' | 'sms' | 'gg' | 'md' | 'mcd' | 'neogeo' | 'saturn' | 'dc' | 'psp' | 'n3ds'
-export type NombreNucleo = 'mgba' | 'snes9x' | 'melonds' | 'fceumm' | 'genesis' | 'n64' | 'psx' | 'fbneo' | 'yabause' | 'play' | 'play2h' | 'dolphin' | 'dolphin2h' | 'flycast' | 'ppsspp' | 'azahar'
+export type Sistema = 'gb' | 'gbc' | 'gba' | 'nes' | 'snes' | 'n64' | 'gc' | 'psx' | 'ps2' | 'nds' | 'sms' | 'gg' | 'md' | 'mcd' | 'neogeo' | 'saturn' | 'dc' | 'psp' | 'n3ds' | 'vita'
+export type NombreNucleo = 'mgba' | 'snes9x' | 'melonds' | 'fceumm' | 'genesis' | 'n64' | 'psx' | 'fbneo' | 'yabause' | 'play' | 'play2h' | 'dolphin' | 'dolphin2h' | 'flycast' | 'ppsspp' | 'azahar' | 'vita'
 
 export interface InfoSistema {
   nombre: string
@@ -89,6 +89,17 @@ export interface InfoSistema {
    * botón deslizante (la palanca), cruceta, A, B, X e Y, L, R, Select y Start. La partida es la carpeta de la tarjeta SD
    */
   n3ds?: boolean
+  /**
+   * PS Vita (v0.94.0), con Vita3K: el juego (su .zip, .vpk o carpeta, ya descifrado) va en un solo fichero de la app,
+   * leído por trozos; mando con cruceta, las dos palancas, los cuatro botones de PlayStation, L, R, Select y Start,
+   * pantalla táctil, e imagen de 960 x 544 dibujada por el núcleo con WebGL. La partida son sus datos guardados
+   */
+  vita?: boolean
+  /**
+   * Sin estados guardados (v0.94.0): ni guardado rápido, ni ranuras, ni seguir donde se dejó. En la PS Vita, los
+   * hilos del juego están a medias en la pila del navegador, que no se puede guardar
+   */
+  sinEstados?: boolean
 }
 
 export const SISTEMAS: Record<Sistema, InfoSistema> = {
@@ -124,6 +135,8 @@ export const SISTEMAS: Record<Sistema, InfoSistema> = {
   // PSP (v0.88.0), con PPSSPP: sin rebobinado (estados de 40 MB) y con el reloj del hilo. En libretro, ✕ es la B, ○
   // la A, □ la Y y △ la X, como en la PlayStation
   psp: { nombre: 'PSP', corto: 'PSP', nucleo: 'ppsspp', extension: 'iso', hombros: true, cuatroBotones: true, rebobinado: false, tactil: false, color: '#17181C', psp: true, relojHilo: true, etiquetas: { A: '○', B: '✕', X: '△', Y: '□' } },
+  // PS Vita (v0.94.0), con Vita3K: sin rebobinado ni estados y con el reloj del hilo. Los botones, como en la PSP
+  vita: { nombre: 'PS Vita', corto: 'Vita', nucleo: 'vita', extension: 'vita', hombros: true, cuatroBotones: true, rebobinado: false, tactil: true, color: '#0E1726', vita: true, sinEstados: true, relojHilo: true, etiquetas: { A: '○', B: '✕', X: '△', Y: '□' } },
   neogeo: { nombre: 'Neo Geo', corto: 'NG', nucleo: 'fbneo', extension: 'zip', hombros: false, cuatroBotones: false, rebobinado: false, tactil: false, color: '#202024', neogeo: true, etiquetas: { B: 'A', A: 'B', Y: 'C', X: 'D' } },
 }
 
@@ -132,7 +145,7 @@ export const SISTEMAS: Record<Sistema, InfoSistema> = {
  * Color van juntas; por dentro siguen siendo dos sistemas, cada uno con su tema y sus opciones.
  * Game Boy Advance va aparte (decisión del usuario).
  */
-export type Consola = 'gb' | 'gba' | 'nes' | 'snes' | 'n64' | 'gc' | 'psx' | 'ps2' | 'nds' | 'sms' | 'md' | 'mcd' | 'saturn' | 'dc' | 'psp' | 'n3ds' | 'neogeo'
+export type Consola = 'gb' | 'gba' | 'nes' | 'snes' | 'n64' | 'gc' | 'psx' | 'ps2' | 'nds' | 'sms' | 'md' | 'mcd' | 'saturn' | 'dc' | 'psp' | 'n3ds' | 'vita' | 'neogeo'
 
 export interface InfoConsola {
   nombre: string
@@ -170,13 +183,15 @@ export const CONSOLAS_APP: Record<Consola, InfoConsola> = {
   // Dreamcast (v0.87.0): GDI con sus pistas, CHD, CDI o CUE con BIN; la BIOS del usuario, opcional
   // PSP (v0.88.0): ISO, CSO, CHD o PBP; sin BIOS
   psp: { nombre: 'PSP', titulo: 'PSP', descripcion: 'En pruebas', sistemas: ['psp'], color: '#17181C', extensiones: '.iso, .cso, .chd y .pbp' },
+  // PS Vita (v0.94.0): el juego ya descifrado, en .zip, .vpk o su carpeta
+  vita: { nombre: 'PS Vita', titulo: 'PS Vita', descripcion: 'En pruebas', sistemas: ['vita'], color: '#0E1726', extensiones: '.zip y .vpk, sin cifrar' },
   dc: { nombre: 'Dreamcast', titulo: 'Dreamcast', descripcion: 'En pruebas', sistemas: ['dc'], color: '#8C949E', extensiones: '.gdi con sus pistas, .chd, .cdi y .cue' },
   // Neo Geo (v0.53.0): el ZIP de cada juego con el nombre de su romset (mslug.zip) y la BIOS del usuario
   neogeo: { nombre: 'Neo Geo', titulo: 'Neo Geo', descripcion: 'En pruebas', sistemas: ['neogeo'], color: '#202024', extensiones: '.zip con el nombre del juego, como mslug.zip' },
 }
 
 /** Orden en el que se enseñan las consolas */
-export const CONSOLAS: Consola[] = ['gb', 'gba', 'nes', 'snes', 'n64', 'gc', 'psx', 'ps2', 'psp', 'nds', 'n3ds', 'sms', 'md', 'mcd', 'saturn', 'dc', 'neogeo']
+export const CONSOLAS: Consola[] = ['gb', 'gba', 'nes', 'snes', 'n64', 'gc', 'psx', 'ps2', 'psp', 'vita', 'nds', 'n3ds', 'sms', 'md', 'mcd', 'saturn', 'dc', 'neogeo']
 
 export const consolaDe = (s: Sistema): Consola => (s === 'gbc' ? 'gb' : s === 'gg' ? 'sms' : s)
 

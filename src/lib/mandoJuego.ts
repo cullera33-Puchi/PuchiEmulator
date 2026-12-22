@@ -44,7 +44,7 @@ export interface MandoJuego {
  * Ajustes son los de por defecto para los juegos que no tienen los suyos.
  */
 /** Apartado «Pantalla» (v0.18.0): imagen, por juego. */
-export const CLAVES_PANTALLA = ['pantallaGrande', 'nitido', 'coloresConsola', 'snesAspecto', 'resolucionN64', 'resolucionPsx', 'resolucionGc', 'resolucionDc', 'resolucionPsp', 'texturasPsp', 'resolucion3ds', 'pantallas3ds', 'traductorGc', 'dosHilosGc', 'sombreadoresGc', 'dibujoN64', 'redondeoPs2', 'redondeoVuPs2', 'filtroGlPs2', 'dosHilosPs2', 'dibujadoPs2', 'lotesPs2', 'esperasIopPs2', 'enLineaPs2', 'esperasEePs2', 'pantallasDS', 'tamanoMiniDS', 'filtro', 'intensidadFiltro', 'limite30'] as const
+export const CLAVES_PANTALLA = ['pantallaGrande', 'nitido', 'coloresConsola', 'snesAspecto', 'resolucionN64', 'resolucionPsx', 'resolucionGc', 'resolucionDc', 'resolucionPsp', 'texturasPsp', 'resolucion3ds', 'pantallas3ds', 'traductorGc', 'traductorVita', 'dosHilosGc', 'sombreadoresGc', 'dibujoN64', 'redondeoPs2', 'redondeoVuPs2', 'filtroGlPs2', 'dosHilosPs2', 'dibujadoPs2', 'lotesPs2', 'esperasIopPs2', 'enLineaPs2', 'esperasEePs2', 'pantallasDS', 'tamanoMiniDS', 'filtro', 'intensidadFiltro', 'limite30'] as const
 /** Apartado «Mando»: botones, por juego. */
 export const CLAVES_MANDO = ['escalaMando', 'modoMando', 'mano', 'opacidadMando'] as const
 export const CLAVES_CONTROL = [...CLAVES_PANTALLA, ...CLAVES_MANDO] as const
@@ -180,13 +180,13 @@ export function mandoDe(mandos: Ajustes['mandos'], juegoId: string, sistema: Sis
   const guardado = mandos[juegoId] ?? {}
   return {
     // Nintendo 64 no tiene mando para juegos de rol: su disposición es fija (tampoco Neo Geo ni, por
-    // ahora, Saturn, PlayStation 2, GameCube y Dreamcast)
-    jrpg: SISTEMAS[sistema].n64 || SISTEMAS[sistema].neogeo || SISTEMAS[sistema].saturn || SISTEMAS[sistema].ps2 || SISTEMAS[sistema].gc || SISTEMAS[sistema].dc ? false : (guardado.jrpg ?? base.jrpg),
+    // ahora, Saturn, PlayStation 2, GameCube, Dreamcast y PS Vita)
+    jrpg: SISTEMAS[sistema].n64 || SISTEMAS[sistema].neogeo || SISTEMAS[sistema].saturn || SISTEMAS[sistema].ps2 || SISTEMAS[sistema].gc || SISTEMAS[sistema].dc || SISTEMAS[sistema].vita ? false : (guardado.jrpg ?? base.jrpg),
     menu: guardado.menu && menusDe(sistema).includes(guardado.menu) ? guardado.menu : base.menu,
     correr: correrGuardado(guardado, sistema) ?? base.correr,
     aceptar: guardado.aceptar && aceptarDe(sistema).includes(guardado.aceptar) ? guardado.aceptar : base.aceptar,
     direcciones: guardado.direcciones === 4 ? 4 : 8,
-    palancas: (!!SISTEMAS[sistema].psx && !!guardado.palancas) || !!SISTEMAS[sistema].ps2 || !!SISTEMAS[sistema].gc || !!SISTEMAS[sistema].dc || !!SISTEMAS[sistema].psp || !!SISTEMAS[sistema].n3ds,
+    palancas: (!!SISTEMAS[sistema].psx && !!guardado.palancas) || !!SISTEMAS[sistema].ps2 || !!SISTEMAS[sistema].gc || !!SISTEMAS[sistema].dc || !!SISTEMAS[sistema].psp || !!SISTEMAS[sistema].n3ds || !!SISTEMAS[sistema].vita,
     seis: admiteSeis(sistema) && !!guardado.seis,
     arcade: !!SISTEMAS[sistema].neogeo && !!guardado.arcade,
   }

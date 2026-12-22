@@ -1,0 +1,58 @@
+/* PuchiEmulator: dynarmic en WebAssembly.
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ *
+ * Presupuesto de instrucciones, contadores y ajustes. Todo son datos globales
+ * sin adornos para leerlos desde JavaScript o desde el emulador.
+ */
+
+#pragma once
+
+#include <cstdint>
+
+/// Contadores desde el arranque (o desde la última vez que se pusieron a cero).
+struct PuchiMedidasArm {
+    std::uint64_t instrInterprete;      ///< Instrucciones del juego en el intérprete.
+    std::uint64_t instrTraducido;       ///< Y en código traducido.
+    double msTraducir;                  ///< Tiempo en generar, compilar e instanciar regiones.
+    double msInterprete;                ///< Solo con PUCHI_ARM_MEDIR_TIEMPOS puesto.
+    double msTraducido;                 ///< Lo mismo.
+    std::uint32_t regiones;             ///< Regiones traducidas.
+    std::uint32_t regionesVivas;        ///< Las que siguen puestas.
+    std::uint32_t modulos;              ///< Módulos de WebAssembly creados.
+    std::uint32_t bytesWasm;            ///< Bytes de WebAssembly generados.
+    std::uint32_t instrRegiones;        ///< Instrucciones del juego dentro de las regiones traducidas.
+    std::uint32_t entradas;             ///< Veces que se ha entrado en código traducido.
+    std::uint32_t entradasInterprete;   ///< Veces que se ha pasado al intérprete.
+    std::uint32_t bloques;              ///< Bloques decodificados.
+    std::uint32_t bloquesVivos;         ///< Bloques decodificados que siguen en memoria.
+    std::uint32_t bytesBloques;         ///< Memoria que ocupan.
+    std::uint32_t invalidaciones;       ///< Avisos de código cambiado que quitaron algo.
+    std::uint32_t bloquesInvalidados;
+    std::uint32_t regionesInvalidadas;
+    std::uint32_t fallosTraducir;       ///< Regiones que el motor no ha querido compilar.
+    std::uint32_t opsConAyuda;          ///< Operaciones traducidas como llamada a C++.
+    std::uint32_t limpiezas;            ///< Veces que se ha liberado memoria de bloques quitados.
+};
+
+enum PuchiAjusteArm {
+    PUCHI_ARM_TRADUCTOR = 0,      ///< 1, traducir lo que más se ejecuta; 0, todo en el intérprete.
+    PUCHI_ARM_UMBRAL = 1,         ///< Ejecuciones de un bloque antes de traducirlo.
+    PUCHI_ARM_MAX_BLOQUES = 2,    ///< Bloques por región.
+    PUCHI_ARM_MAX_INSTR = 3,      ///< Instrucciones del juego por región.
+    PUCHI_ARM_EN_LINEA = 4,       ///< Funciones pequeñas dentro de la región que las llama: máximo de bloques; 0, ninguna.
+    PUCHI_ARM_MARGEN = 5,         ///< Bytes de margen a cada lado de la memoria del juego (ver config.h).
+    PUCHI_ARM_PASO_EXACTO = 6,    ///< VRECPS y VRSQRTS: 1, con un solo redondeo (como dynarmic); 0, con dos, como el Cortex-A9.
+    PUCHI_ARM_AVISOS_NOP = 7,     ///< PLD, PLI, YIELD, SEV y WFE no hacen nada, aunque la configuración pida avisar. WFI avisa siempre.
+    PUCHI_ARM_MEDIR_TIEMPOS = 8,  ///< Medir el tiempo en el intérprete y en lo traducido (cuesta algo).
+    PUCHI_ARM_LOTE = 9,           ///< Regiones por módulo como mucho.
+    PUCHI_ARM_MIN_VECES = 10,     ///< Veces que tiene que haberse visto un bloque para entrar en la región de otro.
+    PUCHI_ARM_NAN_FIJO = 11,      ///< Deja los NaN con el valor por defecto, para comparar en las pruebas.
+    PUCHI_ARM_NUM_AJUSTES = 16,
+};
+
+extern "C" {
+/// Instrucciones que quedan antes de volver con HaltReason::Presupuesto.
+extern int puchi_presupuesto;
+extern PuchiMedidasArm puchi_medidas_arm;
+extern int puchi_ajustes_arm[PUCHI_ARM_NUM_AJUSTES];
+}

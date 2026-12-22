@@ -1,0 +1,378 @@
+--- a/src/dynarmic/CMakeLists.txt
++++ b/src/dynarmic/CMakeLists.txt
+@@ -442,7 +442,36 @@
+     endif()
+ endif()
+ 
+-if (WIN32)
++if ("wasm" IN_LIST ARCHITECTURE)
++    if ("A64" IN_LIST DYNARMIC_FRONTENDS)
++        message(FATAL_ERROR "The WebAssembly backend only implements the A32 frontend")
++    endif()
++
++    target_sources(dynarmic PRIVATE
++        backend/wasm/a32_interface.cpp
++        backend/wasm/ayudas.cpp
++        backend/wasm/ayudas.h
++        backend/wasm/bloque.cpp
++        backend/wasm/bloque.h
++        backend/wasm/espacio.cpp
++        backend/wasm/espacio.h
++        backend/wasm/estado.cpp
++        backend/wasm/estado.h
++        backend/wasm/exclusive_monitor.cpp
++        backend/wasm/interprete.cpp
++        backend/wasm/medidas.cpp
++        backend/wasm/medidas.h
++        backend/wasm/traductor.cpp
++    )
++
++    # El vectorizador de LLVM (Emscripten 4.0.10, -msimd128) hace mal algunos
++    # desplazamientos por bytes: VQSHL.U8 no saturaba. Las ayudas, sin él.
++    set_source_files_properties(backend/wasm/ayudas.cpp PROPERTIES COMPILE_OPTIONS "-fno-vectorize;-fno-slp-vectorize")
++endif()
++
++if ("wasm" IN_LIST ARCHITECTURE)
++    # Sin señales ni páginas protegidas: los accesos van enmascarados.
++elseif (WIN32)
+     target_sources(dynarmic PRIVATE backend/exception_handler_windows.cpp)
+ elseif (APPLE)
+     find_path(MACH_EXC_DEFS_DIR "mach/mach_exc.defs")
+--- a/src/dynarmic/common/fp/op/FPRecipExponent.cpp
++++ b/src/dynarmic/common/fp/op/FPRecipExponent.cpp
+@@ -17,7 +17,7 @@
+ namespace Dynarmic::FP {
+ namespace {
+ template<typename FPT>
+-FPT DetermineExponentValue(size_t value) {
++FPT DetermineExponentValue(u64 value) {
+     if constexpr (sizeof(FPT) == sizeof(u32)) {
+         return static_cast<FPT>(mcl::bit::get_bits<23, 30>(value));
+     } else if constexpr (sizeof(FPT) == sizeof(u64)) {
+--- a/src/dynarmic/common/llvm_disassemble.cpp
++++ b/src/dynarmic/common/llvm_disassemble.cpp
+@@ -50,7 +50,7 @@
+     LLVMDisasmDispose(llvm_ctx);
+ #else
+     result += fmt::format("(recompile with DYNARMIC_USE_LLVM=ON to disassemble the generated x86_64 code)\n");
+-    result += fmt::format("start: {:016x}, end: {:016x}\n", mcl::bit_cast<u64>(begin), mcl::bit_cast<u64>(end));
++    result += fmt::format("start: {:016x}, end: {:016x}\n", static_cast<u64>(reinterpret_cast<std::uintptr_t>(begin)), static_cast<u64>(reinterpret_cast<std::uintptr_t>(end)));
+ #endif
+ 
+     return result;
+--- a/src/dynarmic/frontend/A32/translate/a32_translate.h
++++ b/src/dynarmic/frontend/A32/translate/a32_translate.h
+@@ -29,6 +29,9 @@
+     /// If this is false, we treat the instruction as a NOP.
+     /// If this is true, we emit an ExceptionRaised instruction.
+     bool hook_hint_instructions = true;
++
++    /// PuchiEmulator: WFI emits an ExceptionRaised instruction even if the option above is false.
++    bool hook_wfi = false;
+ };
+ 
+ /**
+--- a/src/dynarmic/frontend/A32/translate/impl/asimd_load_store_structures.cpp
++++ b/src/dynarmic/frontend/A32/translate/impl/asimd_load_store_structures.cpp
+@@ -3,6 +3,7 @@
+  * SPDX-License-Identifier: 0BSD
+  */
+ 
++#include <array>
+ #include <optional>
+ #include <tuple>
+ 
+@@ -71,6 +72,94 @@
+     }
+     ASSERT_FALSE("Decode error");
+ }
++
++// PuchiEmulator: los accesos a estructuras elemento a elemento salen caros. Se
++// lee y escribe de 8 en 8 bytes y se reparte con operaciones de vector.
++
++IR::U64 LowerHalf(TranslatorVisitor& v, const IR::U128& a) {
++    return IR::U64{v.ir.VectorGetElement(64, a, 0)};
++}
++
++/// Deja sin hacer VLD3 y VST3 de 8 y 16 bits, y todo con los datos al revés.
++bool CanTransferWhole(TranslatorVisitor& v, size_t nelem, size_t ebytes) {
++    return !v.ir.current_location.EFlag() && (nelem != 3 || ebytes == 4);
++}
++
++void LoadWhole(TranslatorVisitor& v, ExtReg d, IR::U32 address, size_t nelem, size_t regs, size_t inc, size_t ebytes) {
++    const size_t esize = ebytes * 8;
++    for (size_t r = 0; r < regs; r++) {
++        if (nelem == 1) {
++            v.ir.SetExtendedRegister(d + r, v.ir.ReadMemory64(address, IR::AccType::NORMAL));
++        } else if (ebytes == 4) {
++            std::array<IR::U32, 8> word;
++            for (size_t i = 0; i < nelem * 2; i++) {
++                word[i] = v.ir.ReadMemory32(v.ir.Add(address, v.ir.Imm32(static_cast<u32>(i * 4))), IR::AccType::NORMAL);
++            }
++            for (size_t i = 0; i < nelem; i++) {
++                v.ir.SetExtendedRegister(d + i * inc + r, v.ir.Pack2x32To1x64(word[i], word[i + nelem]));
++            }
++        } else {
++            std::array<IR::U128, 4> x;
++            for (size_t i = 0; i < nelem; i++) {
++                x[i] = v.ir.ZeroExtendToQuad(v.ir.ReadMemory64(v.ir.Add(address, v.ir.Imm32(static_cast<u32>(i * 8))), IR::AccType::NORMAL));
++            }
++            if (nelem == 2) {
++                const auto a = v.ir.VectorDeinterleaveEvenLower(esize, x[0], x[1]);
++                const auto b = v.ir.VectorDeinterleaveOddLower(esize, x[0], x[1]);
++                v.ir.SetExtendedRegister(d + r, LowerHalf(v, a));
++                v.ir.SetExtendedRegister(d + inc + r, LowerHalf(v, b));
++            } else {
++                const auto ac0 = v.ir.VectorDeinterleaveEvenLower(esize, x[0], x[1]);
++                const auto bd0 = v.ir.VectorDeinterleaveOddLower(esize, x[0], x[1]);
++                const auto ac1 = v.ir.VectorDeinterleaveEvenLower(esize, x[2], x[3]);
++                const auto bd1 = v.ir.VectorDeinterleaveOddLower(esize, x[2], x[3]);
++                v.ir.SetExtendedRegister(d + r, LowerHalf(v, v.ir.VectorDeinterleaveEvenLower(esize, ac0, ac1)));
++                v.ir.SetExtendedRegister(d + inc + r, LowerHalf(v, v.ir.VectorDeinterleaveEvenLower(esize, bd0, bd1)));
++                v.ir.SetExtendedRegister(d + inc * 2 + r, LowerHalf(v, v.ir.VectorDeinterleaveOddLower(esize, ac0, ac1)));
++                v.ir.SetExtendedRegister(d + inc * 3 + r, LowerHalf(v, v.ir.VectorDeinterleaveOddLower(esize, bd0, bd1)));
++            }
++        }
++        address = v.ir.Add(address, v.ir.Imm32(static_cast<u32>(nelem * 8)));
++    }
++}
++
++void StoreWhole(TranslatorVisitor& v, ExtReg d, IR::U32 address, size_t nelem, size_t regs, size_t inc, size_t ebytes) {
++    const size_t esize = ebytes * 8;
++    const auto store = [&](size_t offset, const IR::U64& value) {
++        v.ir.WriteMemory64(v.ir.Add(address, v.ir.Imm32(static_cast<u32>(offset))), value, IR::AccType::NORMAL);
++    };
++    for (size_t r = 0; r < regs; r++) {
++        if (nelem == 1) {
++            store(0, v.ir.GetExtendedRegister(d + r));
++        } else if (ebytes == 4) {
++            for (size_t i = 0; i < nelem; i++) {
++                const IR::U64 value{v.ir.GetExtendedRegister(d + i * inc + r)};
++                v.ir.WriteMemory32(v.ir.Add(address, v.ir.Imm32(static_cast<u32>(i * 4))), v.ir.LeastSignificantWord(value), IR::AccType::NORMAL);
++                v.ir.WriteMemory32(v.ir.Add(address, v.ir.Imm32(static_cast<u32>((i + nelem) * 4))), v.ir.MostSignificantWord(value).result, IR::AccType::NORMAL);
++            }
++        } else {
++            std::array<IR::U128, 4> x;
++            for (size_t i = 0; i < nelem; i++) {
++                x[i] = v.ir.ZeroExtendToQuad(v.ir.GetExtendedRegister(d + i * inc + r));
++            }
++            if (nelem == 2) {
++                const auto a = v.ir.VectorInterleaveLower(esize, x[0], x[1]);
++                store(0, IR::U64{v.ir.VectorGetElement(64, a, 0)});
++                store(8, IR::U64{v.ir.VectorGetElement(64, a, 1)});
++            } else {
++                const auto ac = v.ir.VectorInterleaveLower(esize, x[0], x[2]);
++                const auto bd = v.ir.VectorInterleaveLower(esize, x[1], x[3]);
++                const auto a = v.ir.VectorInterleaveLower(esize, ac, bd);
++                const auto b = v.ir.VectorInterleaveUpper(esize, ac, bd);
++                store(0, IR::U64{v.ir.VectorGetElement(64, a, 0)});
++                store(8, IR::U64{v.ir.VectorGetElement(64, a, 1)});
++                store(16, IR::U64{v.ir.VectorGetElement(64, b, 0)});
++                store(24, IR::U64{v.ir.VectorGetElement(64, b, 1)});
++            }
++        }
++        address = v.ir.Add(address, v.ir.Imm32(static_cast<u32>(nelem * 8)));
++    }
++}
+ }  // namespace
+ 
+ bool TranslatorVisitor::v8_VST_multiple(bool D, Reg n, size_t Vd, Imm<4> type, size_t size, size_t align, Reg m) {
+@@ -98,7 +187,11 @@
+     const bool register_index = m != Reg::R15 && m != Reg::R13;
+ 
+     IR::U32 address = ir.GetRegister(n);
+-    for (size_t r = 0; r < regs; r++) {
++    const bool whole = CanTransferWhole(*this, nelem, ebytes);
++    if (whole) {
++        StoreWhole(*this, d, address, nelem, regs, inc, ebytes);
++    }
++    for (size_t r = 0; r < regs && !whole; r++) {
+         for (size_t e = 0; e < elements; e++) {
+             for (size_t i = 0; i < nelem; i++) {
+                 const ExtReg ext_reg = d + i * inc + r;
+@@ -146,15 +239,20 @@
+     const bool wback = m != Reg::R15;
+     const bool register_index = m != Reg::R15 && m != Reg::R13;
+ 
+-    for (size_t r = 0; r < regs; r++) {
++    IR::U32 address = ir.GetRegister(n);
++    const bool whole = CanTransferWhole(*this, nelem, ebytes);
++    if (whole) {
++        LoadWhole(*this, d, address, nelem, regs, inc, ebytes);
++    }
++
++    for (size_t r = 0; r < regs && !whole; r++) {
+         for (size_t i = 0; i < nelem; i++) {
+             const ExtReg ext_reg = d + i * inc + r;
+             ir.SetExtendedRegister(ext_reg, ir.Imm64(0));
+         }
+     }
+ 
+-    IR::U32 address = ir.GetRegister(n);
+-    for (size_t r = 0; r < regs; r++) {
++    for (size_t r = 0; r < regs && !whole; r++) {
+         for (size_t e = 0; e < elements; e++) {
+             for (size_t i = 0; i < nelem; i++) {
+                 const IR::U64 element = ir.ZeroExtendToLong(ir.ReadMemory(ebytes * 8, address, IR::AccType::NORMAL));
+--- a/src/dynarmic/frontend/A32/translate/impl/hint.cpp
++++ b/src/dynarmic/frontend/A32/translate/impl/hint.cpp
+@@ -51,7 +51,7 @@
+ }
+ 
+ bool TranslatorVisitor::arm_WFI() {
+-    if (!options.hook_hint_instructions) {
++    if (!options.hook_hint_instructions && !options.hook_wfi) {
+         return true;
+     }
+ 
+--- a/src/dynarmic/frontend/A32/translate/impl/thumb16.cpp
++++ b/src/dynarmic/frontend/A32/translate/impl/thumb16.cpp
+@@ -663,7 +663,7 @@
+ 
+ // WFI<c>
+ bool TranslatorVisitor::thumb16_WFI() {
+-    if (!options.hook_hint_instructions) {
++    if (!options.hook_hint_instructions && !options.hook_wfi) {
+         return true;
+     }
+     return RaiseException(Exception::WaitForInterrupt);
+--- a/src/dynarmic/frontend/A32/translate/impl/vfp.cpp
++++ b/src/dynarmic/frontend/A32/translate/impl/vfp.cpp
+@@ -1186,6 +1186,12 @@
+ 
+     for (size_t i = 0; i < regs; ++i) {
+         if (sz) {
++            if (!ir.current_location.EFlag()) {
++                // PuchiEmulator: un solo acceso de 64 bits, más barato en WebAssembly.
++                ir.SetExtendedRegister(d + i, ir.ReadMemory64(address, IR::AccType::ATOMIC));
++                address = ir.Add(address, ir.Imm32(8));
++                continue;
++            }
+             auto lo = ir.ReadMemory32(address, IR::AccType::ATOMIC);
+             address = ir.Add(address, ir.Imm32(4));
+             auto hi = ir.ReadMemory32(address, IR::AccType::ATOMIC);
+@@ -1228,6 +1234,11 @@
+     for (size_t i = 0; i < regs; ++i) {
+         if (sz) {
+             const auto reg_d = ir.GetExtendedRegister(d + i);
++            if (!ir.current_location.EFlag()) {
++                ir.WriteMemory64(address, reg_d, IR::AccType::ATOMIC);
++                address = ir.Add(address, ir.Imm32(8));
++                continue;
++            }
+             auto lo = ir.LeastSignificantWord(reg_d);
+             auto hi = ir.MostSignificantWord(reg_d).result;
+             if (ir.current_location.EFlag())
+@@ -1257,7 +1268,9 @@
+     const auto base = n == Reg::PC ? ir.Imm32(ir.AlignPC(4)) : ir.GetRegister(n);
+     const auto address = U ? ir.Add(base, ir.Imm32(imm32)) : ir.Sub(base, ir.Imm32(imm32));
+ 
+-    if (sz) {
++    if (sz && !ir.current_location.EFlag()) {
++        ir.SetExtendedRegister(d, ir.ReadMemory64(address, IR::AccType::ATOMIC));
++    } else if (sz) {
+         auto lo = ir.ReadMemory32(address, IR::AccType::ATOMIC);
+         auto hi = ir.ReadMemory32(ir.Add(address, ir.Imm32(4)), IR::AccType::ATOMIC);
+         if (ir.current_location.EFlag()) {
+@@ -1282,7 +1295,9 @@
+     const auto d = ToExtReg(sz, Vd, D);
+     const auto base = n == Reg::PC ? ir.Imm32(ir.AlignPC(4)) : ir.GetRegister(n);
+     const auto address = U ? ir.Add(base, ir.Imm32(imm32)) : ir.Sub(base, ir.Imm32(imm32));
+-    if (sz) {
++    if (sz && !ir.current_location.EFlag()) {
++        ir.WriteMemory64(address, ir.GetExtendedRegister(d), IR::AccType::ATOMIC);
++    } else if (sz) {
+         const auto reg_d = ir.GetExtendedRegister(d);
+         auto lo = ir.LeastSignificantWord(reg_d);
+         auto hi = ir.MostSignificantWord(reg_d).result;
+@@ -1334,6 +1349,11 @@
+     }
+     for (size_t i = 0; i < regs; i++) {
+         const auto value = ir.GetExtendedRegister(d + i);
++        if (!ir.current_location.EFlag()) {
++            ir.WriteMemory64(address, value, IR::AccType::ATOMIC);
++            address = ir.Add(address, ir.Imm32(8));
++            continue;
++        }
+         auto word1 = ir.LeastSignificantWord(value);
+         auto word2 = ir.MostSignificantWord(value).result;
+ 
+@@ -1428,6 +1448,11 @@
+         ir.SetRegister(n, u ? IR::U32(ir.Add(address, ir.Imm32(imm32))) : address);
+     }
+     for (size_t i = 0; i < regs; i++) {
++        if (!ir.current_location.EFlag()) {
++            ir.SetExtendedRegister(d + i, ir.ReadMemory64(address, IR::AccType::ATOMIC));
++            address = ir.Add(address, ir.Imm32(8));
++            continue;
++        }
+         auto word1 = ir.ReadMemory32(address, IR::AccType::ATOMIC);
+         address = ir.Add(address, ir.Imm32(4));
+         auto word2 = ir.ReadMemory32(address, IR::AccType::ATOMIC);
+--- a/src/dynarmic/interface/A32/a32.h
++++ b/src/dynarmic/interface/A32/a32.h
+@@ -81,6 +81,13 @@
+     /// Clears exclusive state for this core.
+     void ClearExclusiveState();
+ 
++    /// PuchiEmulator, solo en el motor de WebAssembly: los registros de hilo de CP15
++    /// (c13, c0, 3 y 2) van en la instancia. No se preguntan al coprocesador.
++    std::uint32_t Tpidruro() const;
++    void SetTpidruro(std::uint32_t value);
++    std::uint32_t Tpidrurw() const;
++    void SetTpidrurw(std::uint32_t value);
++
+     /**
+      * Returns true if Jit::Run was called but hasn't returned yet.
+      * i.e.: We're in a callback.
+--- a/src/dynarmic/interface/A32/config.h
++++ b/src/dynarmic/interface/A32/config.h
+@@ -183,6 +183,12 @@
+     // what you wish for emulated memory to be. If the host page faults on an address, the JIT
+     // will fallback to calling the MemoryRead*/MemoryWrite* callbacks.
+     std::optional<uintptr_t> fastmem_pointer = std::nullopt;
++    /// PuchiEmulator, solo en el motor de WebAssembly: la memoria del juego está entera
++    /// en `fastmem_pointer + (dirección & fastmem_mask)`. No hay más comprobaciones ni se
++    /// llama a las funciones MemoryRead* y MemoryWrite* cuando hay fastmem_pointer. Un
++    /// acceso puede salirse por arriba hasta 64 KB (PUCHI_ARM_MARGEN): tiene que haber
++    /// memoria válida detrás de la ventana, y también 64 KB antes de ella.
++    std::uint32_t fastmem_mask = 0xFFFFFFFF;
+     /// Determines if instructions that pagefault should cause recompilation of that block
+     /// with fastmem disabled.
+     /// Recompiled code will use the page_table if this is available, otherwise memory
+--- a/src/dynarmic/interface/halt_reason.h
++++ b/src/dynarmic/interface/halt_reason.h
+@@ -13,6 +13,7 @@
+     Step = 0x00000001,
+     CacheInvalidation = 0x00000002,
+     MemoryAbort = 0x00000004,
++    Presupuesto = 0x00000008,  ///< PuchiEmulator: se ha gastado puchi_presupuesto (motor de WebAssembly).
+     UserDefined1 = 0x01000000,
+     UserDefined2 = 0x02000000,
+     UserDefined3 = 0x04000000,
+--- a/src/dynarmic/ir/ir_emitter.cpp
++++ b/src/dynarmic/ir/ir_emitter.cpp
+@@ -2868,19 +2868,19 @@
+ }
+ 
+ void IREmitter::CallHostFunction(void (*fn)(void)) {
+-    Inst(Opcode::CallHostFunction, Imm64(mcl::bit_cast<u64>(fn)), Value{}, Value{}, Value{});
++    Inst(Opcode::CallHostFunction, Imm64(static_cast<u64>(reinterpret_cast<std::uintptr_t>(fn))), Value{}, Value{}, Value{});
+ }
+ 
+ void IREmitter::CallHostFunction(void (*fn)(u64), const U64& arg1) {
+-    Inst(Opcode::CallHostFunction, Imm64(mcl::bit_cast<u64>(fn)), arg1, Value{}, Value{});
++    Inst(Opcode::CallHostFunction, Imm64(static_cast<u64>(reinterpret_cast<std::uintptr_t>(fn))), arg1, Value{}, Value{});
+ }
+ 
+ void IREmitter::CallHostFunction(void (*fn)(u64, u64), const U64& arg1, const U64& arg2) {
+-    Inst(Opcode::CallHostFunction, Imm64(mcl::bit_cast<u64>(fn)), arg1, arg2, Value{});
++    Inst(Opcode::CallHostFunction, Imm64(static_cast<u64>(reinterpret_cast<std::uintptr_t>(fn))), arg1, arg2, Value{});
+ }
+ 
+ void IREmitter::CallHostFunction(void (*fn)(u64, u64, u64), const U64& arg1, const U64& arg2, const U64& arg3) {
+-    Inst(Opcode::CallHostFunction, Imm64(mcl::bit_cast<u64>(fn)), arg1, arg2, arg3);
++    Inst(Opcode::CallHostFunction, Imm64(static_cast<u64>(reinterpret_cast<std::uintptr_t>(fn))), arg1, arg2, arg3);
+ }
+ 
+ void IREmitter::SetTerm(const Terminal& terminal) {

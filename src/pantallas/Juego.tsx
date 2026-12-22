@@ -148,7 +148,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
   // Mando de este juego (modo JRPG) y correr fijo
   const mando = mandoDe(ajustes.mandos, id, sistema)
   // PlayStation 2 (v0.59.0) y GameCube: las dos palancas siempre, junto a la cruceta
-  const palancasPsx = (!!SISTEMAS[sistema].psx && mando.palancas) || !!SISTEMAS[sistema].ps2 || !!SISTEMAS[sistema].gc || !!SISTEMAS[sistema].dc || !!SISTEMAS[sistema].psp || !!SISTEMAS[sistema].n3ds
+  const palancasPsx = (!!SISTEMAS[sistema].psx && mando.palancas) || !!SISTEMAS[sistema].ps2 || !!SISTEMAS[sistema].gc || !!SISTEMAS[sistema].dc || !!SISTEMAS[sistema].psp || !!SISTEMAS[sistema].n3ds || !!SISTEMAS[sistema].vita
   const esMgba = SISTEMAS[sistema].nucleo === 'mgba'
   // Al activar o quitar las palancas con el juego abierto, el mando cambia en marcha (v0.38.0)
   useEffect(() => {
@@ -242,6 +242,19 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
   function pasarATodosLosEfectos(s: Sesion) {
     registrar('aviso', 'Dibujo rápido sin imagen: el juego pasa a todos los efectos', { segundos: Math.round(s.tiempoJugado / 1000), imagenes: s.imagenesVistas })
     cambiarMandoJuego(id, { dibujoN64: 'completo' })
+  }
+
+  /** Cierra el juego, con su partida guardada, y lo vuelve a abrir desde el principio (PS Vita, v0.94.0) */
+  function reabrirDesdeElPrincipio() {
+    if (reabriendo.current) return
+    reabriendo.current = true
+    abiertoCon.current = null
+    sesion.current?.pausar()
+    setMenu(false)
+    setCargando(true)
+    setVelocidad(1)
+    setCorriendo(false)
+    setReapertura((n) => n + 1)
   }
 
   /** Cierra el juego y lo vuelve a abrir con los ajustes de ahora, en el mismo punto (v0.51.2) */
@@ -379,6 +392,8 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
               ...(juego.sistema === 'psx' ? { pcsx_rearmed_analog_combo: 'l1+r1+select', ...opcionesPsx(c.resolucionPsx) } : {}),
               // PlayStation 2 (v0.59.4): redondeo como la consola, también en la geometría, y filtro de WebGL
               ...(juego.sistema === 'ps2' ? opcionesPs2(c) : {}),
+              // PS Vita (v0.94.0): el código del juego, traducido o en el intérprete
+              ...(juego.sistema === 'vita' ? { 'vita-traductor': c.traductorVita === false ? 'no' : 'si' } : {}),
               // GameCube: la resolución interna (el lienzo de Dolphin se crea a esa medida)
               ...(juego.sistema === 'gc' ? { ...opcionesGc(c), ...(sinModulosGc(juego.serie) ? { 'gc-modulos': 'no' } : {}), ...(soloUnHiloGc(juego.serie) ? { 'gc-hilos': 'no' } : {}), ...pruebaTraductorGc() } : {}),
               // Dreamcast (v0.87.0): la resolución (el lienzo del núcleo se crea a esa medida) y la BIOS
@@ -862,6 +877,8 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
 
   const reiniciar = async () => {
     if (!(await confirmar({ titulo: '¿Reiniciar el juego?', mensaje: 'Se pierde lo que no hayas guardado dentro del juego.', aceptar: 'Reiniciar', destructivo: true }))) return
+    // PS Vita (v0.94.0): se cierra la consola entera y se vuelve a abrir el juego
+    if (sinEstados) return reabrirDesdeElPrincipio()
     sesion.current?.reiniciar()
     seguir()
   }
@@ -1041,7 +1058,9 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
   // vertical y sin «Girar la pantalla». La imagen va a todo lo ancho entre la isla y el mando
   const tapado = !!ajustes.mandoFisico?.tapa && orientacionIPhone === 'vertical' && !girada
   // Contador de FPS, en las consolas donde se mira la velocidad (v0.81.18, petición del usuario)
-  const conContadorFps = sistema === 'ps2' || sistema === 'gc' || sistema === 'dc' || sistema === 'psp' || sistema === 'n3ds'
+  // PS Vita (v0.94.0): sin estados guardados; solo la partida que se guarda dentro del juego
+  const sinEstados = !!SISTEMAS[sistema].sinEstados
+  const conContadorFps = sistema === 'ps2' || sistema === 'gc' || sistema === 'dc' || sistema === 'psp' || sistema === 'n3ds' || sistema === 'vita'
   // La imagen adelantada y el sonido retrasado, al abrir el juego y al cambiarlos. Con el deslizador, cuando
   // se para un momento: cada cambio obliga a copiar el juego en el segundo núcleo
   useEffect(() => {
@@ -1068,11 +1087,12 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
       anotarModelo()
       if (!avisoMando.current) {
         avisoMando.current = true
-        avisar('Mando conectado. Select y Start: menú; Select y L: guardar; Select y R: cargar')
+        avisar(sinEstados ? 'Mando conectado. Select y Start: menú' : 'Mando conectado. Select y Start: menú; Select y L: guardar; Select y R: cargar')
       }
     } else if (e.tipo === 'atajo') {
       if (editandoRef.current) return
       if (e.atajo === 'menu') abrirMenu()
+      else if (sinEstados && (e.atajo === 'guardar' || e.atajo === 'cargar')) avisar('La PS Vita no tiene guardado rápido: guarda dentro del juego')
       else if (e.atajo === 'guardar') void guardarRapido()
       else if (e.atajo === 'cargar') {
         if (hayRapido) void cargarRapido()
@@ -1266,6 +1286,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
         dc={SISTEMAS[sistema].dc}
         psp={SISTEMAS[sistema].psp}
         n3ds={SISTEMAS[sistema].n3ds}
+        vita={SISTEMAS[sistema].vita}
         palancasPsx={palancasPsx ? { alMover: (lado, x, y) => sesion.current?.ponerPalanca(x, y, lado) } : undefined}
         colocaciones={colocaciones}
         orientacion={orientacion}
@@ -1277,6 +1298,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
         if (!sesion.current?.altavoz.activo) void sesion.current?.altavoz.activar(ajustesRef.current.sonarEnSilencio)
       }} />
 
+      {!sinEstados && (
       <div className="herramientas izquierda" {...piezaHerramienta('guardar')}>
         <button className="herramienta" aria-label="Guardar rápido" onClick={() => void guardarRapido()}>
           <Save size={20} />
@@ -1285,6 +1307,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
           <FolderOpen size={20} />
         </button>
       </div>
+      )}
       <button className="boton-menu herramienta" aria-label="Menú" onClick={abrirMenu} {...piezaHerramienta('menu')}>
         <Menu size={22} />
       </button>
@@ -1545,10 +1568,14 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
             <Segmentado etiqueta="Velocidad" valor={velocidad} opciones={VELOCIDADES} alCambiar={ponerVelocidad} />
           </div>
           <div className="separador" />
-          <button className="fila" onClick={abrirEstados}>
-            <Save size={20} className="text-acento dark:text-acento-oscuro" /> Estados guardados
-          </button>
-          <div className="separador" />
+          {!sinEstados && (
+            <>
+              <button className="fila" onClick={abrirEstados}>
+                <Save size={20} className="text-acento dark:text-acento-oscuro" /> Estados guardados
+              </button>
+              <div className="separador" />
+            </>
+          )}
           <button className="fila" onClick={() => setVerNotas(true)}>
             <NotebookPen size={20} className="text-acento dark:text-acento-oscuro" /> Notas
           </button>

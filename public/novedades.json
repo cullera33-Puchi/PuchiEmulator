@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.94.0",
+    "fecha": "22/12/2026",
+    "cambios": [
+      "PS Vita, en pruebas y pensada para Persona 4 Golden. Esta versión es para saber si arranca en tu iPhone; el juego lo ajustamos cuando me pases sus datos.",
+      "Ajustes, «Juego de PS Vita», «Añadir el programa de prueba»: ábrelo desde su biblioteca. Tienes que ver tres cuadros de colores, oír un tono y ver encenderse un cuadro con cada botón.",
+      "Con tu copia ya descifrada, «Añadir el juego a la app» la lleva a la biblioteca. También con «+», en .zip o .vpk.",
+      "En PS Vita no hay guardado rápido: se guarda dentro del juego, como en la consola."
+    ]
+  },
+  {
     "version": "0.93.0",
     "fecha": "22/12/2026",
     "cambios": [

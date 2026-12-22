@@ -87,6 +87,8 @@ export interface Ajustes {
    * de Dolphin, mucho más lento. Al volver a abrir el juego
    */
   traductorGc: boolean
+  /** PS Vita (v0.94.0): el código del juego traducido a WebAssembly; sin él, el intérprete. Al volver a abrir el juego */
+  traductorVita: boolean
   /**
    * GameCube con dos hilos (v0.81.14): el dibujo de Dolphin en su propio hilo, a la vez que el procesador. Solo con
    * la app aislada (como la PS2). Al volver a abrir el juego
@@ -273,6 +275,7 @@ export const POR_DEFECTO: Ajustes = {
   resolucion3ds: '2',
   pantallas3ds: 'apiladas',
   traductorGc: true,
+  traductorVita: true,
   dosHilosGc: false,
   sombreadoresGc: true,
   dibujoN64: 'completo',

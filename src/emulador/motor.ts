@@ -13,6 +13,7 @@ import type { NombreNucleo } from '../lib/sistemas'
 import { mascaraConCorrer, mascaraConTurbo } from './mascaras'
 import { NO_ABRE, Nucleo, type FicheroSombreadores, type NucleoMotor } from './nucleo'
 import { NucleoPlay } from './nucleoPlay'
+import { NucleoVita } from './nucleoVita'
 import { NucleoDolphin } from './nucleoDolphin'
 import { aNucleo, type PantallasDS, type PrincipalDS } from './pantallasDS'
 import { elegirPintor, Pintor2D, type Disposicion, type Imagenes, type Pintor, type PreferenciaPintor, type TipoPintor } from './pintor'
@@ -260,7 +261,7 @@ export class Motor {
     }
     // PlayStation 2 (v0.59.0): Play!, con su adaptador; GameCube, Dolphin con el suyo; el resto, núcleos de libretro
     const nucleo: NucleoMotor =
-      c.nucleo === 'play' ? await NucleoPlay.cargar(c.opciones) : c.nucleo === 'dolphin' ? await NucleoDolphin.cargar(c.opciones) : await Nucleo.cargar(c.nucleo, c.opciones)
+      c.nucleo === 'play' ? await NucleoPlay.cargar(c.opciones) : c.nucleo === 'dolphin' ? await NucleoDolphin.cargar(c.opciones) : c.nucleo === 'vita' ? await NucleoVita.cargar(c.opciones) : await Nucleo.cargar(c.nucleo, c.opciones)
     paso('nucleo')
     // Si algo falla a partir de aquí, el núcleo no se queda en memoria (v0.43.0): la página vuelve a
     // intentarlo enseguida con otro y se juntaban dos
@@ -287,7 +288,7 @@ export class Motor {
       const fichero = await ficheroDelDisco(c.disco, c.texturas.fichero).catch(() => null)
       if (fichero) nucleo.ponerTexturas({ ...c.texturas, fichero })
     }
-    const cargado = c.disco ? nucleo.cargarDisco(await ficherosDelDisco(c.disco), c.disco.principal, inicial, partida) : !!c.rom && nucleo.cargarJuego(new Uint8Array(c.rom), c.extension, partida, c.fichero)
+    const cargado = c.disco ? await nucleo.cargarDisco(await ficherosDelDisco(c.disco), c.disco.principal, inicial, partida) : !!c.rom && nucleo.cargarJuego(new Uint8Array(c.rom), c.extension, partida, c.fichero)
     if (!cargado) {
       const porQue = nucleo.errorArranque?.()
       throw new Error(porQue ? `El juego no ha arrancado: ${porQue}` : NO_ABRE)
@@ -297,7 +298,8 @@ export class Motor {
     if (c.disco?.actual && !inicial) nucleo.cambiarDisco(c.disco.actual)
     if (c.mando) nucleo.ponerMando(c.mando)
     // El primer fotograma aplica la partida guardada; después se puede cargar el estado
-    nucleo.fotograma()
+    if (nucleo.fotogramaAsync) await nucleo.fotogramaAsync()
+    else nucleo.fotograma()
     // La PSP arranca el juego en ese primer fotograma y dice si no ha podido (v0.88.1)
     const porQue = nucleo.errorArranque?.()
     if (porQue) throw new Error(`El juego no ha arrancado: ${porQue}`)
@@ -485,20 +487,52 @@ export class Motor {
         }
       }
       if (hay) hayImagen = true
-      if (!p.sinSonido) {
-        if (muestras + a.length > this.audio.length) {
-          const mayor = new Int16Array(Math.max(this.audio.length * 2, muestras + a.length))
-          mayor.set(this.audio.subarray(0, muestras))
-          this.audio = mayor
-        }
-        this.audio.set(a, muestras)
-        muestras += a.length
-      }
+      if (!p.sinSonido) muestras = this.juntarSonido(a, muestras)
       if (this.conRebobinado && ++this.contadorFotogramas % FOTOGRAMAS_POR_ESTADO === 0) {
         const estado = this.nucleo.guardarEstado()
         if (estado) rebobinado.push({ estado, botones: enviada })
       }
     }
+    return { ...this.acabar(p, t0, hayImagen, muestras), rebobinado, ...(adelantoLento ? { adelantoLento } : {}) }
+  }
+
+  /** El núcleo hace los fotogramas en una promesa (v0.94.0, PS Vita) */
+  get asincrono(): boolean {
+    return this.nucleo.fotogramaAsync !== undefined
+  }
+
+  /** `fotogramas` para un núcleo asíncrono: sin rebobinado ni imagen adelantada, que no admite */
+  async fotogramasAsync(p: PeticionFotogramas): Promise<ResultadoFotogramas> {
+    const t0 = performance.now()
+    if (p.correr && p.mascara & p.correr && !(this.basePrevia & p.correr)) this.huecoCorrer = 3
+    this.basePrevia = p.mascara
+    if (p.palanca) this.nucleo.palanca(p.palanca[0], p.palanca[1])
+    if (p.palancaDer) this.nucleo.palancaDerecha(p.palancaDer[0], p.palancaDer[1])
+    let hayImagen = false
+    let muestras = 0
+    for (let i = 0; i < p.n; i++) {
+      this.nucleo.botones(mascaraConCorrer(mascaraConTurbo(p.mascara, p.turbo, this.fotogramaTurbo++), p.correr, this.huecoCorrer > 0) | p.extra)
+      if (this.huecoCorrer > 0) this.huecoCorrer--
+      if (await this.nucleo.fotogramaAsync!()) this.glNuevo = hayImagen = true
+      const a = this.nucleo.audio()
+      if (!p.sinSonido) muestras = this.juntarSonido(a, muestras)
+    }
+    return { ...this.acabar(p, t0, hayImagen, muestras), rebobinado: [] }
+  }
+
+  /** Suma el sonido de un fotograma al de la tanda; devuelve cuánto hay */
+  private juntarSonido(a: Int16Array, muestras: number): number {
+    if (muestras + a.length > this.audio.length) {
+      const mayor = new Int16Array(Math.max(this.audio.length * 2, muestras + a.length))
+      mayor.set(this.audio.subarray(0, muestras))
+      this.audio = mayor
+    }
+    this.audio.set(a, muestras)
+    return muestras + a.length
+  }
+
+  /** Pinta la imagen de la tanda y junta lo que se devuelve de ella */
+  private acabar(p: PeticionFotogramas, t0: number, hayImagen: boolean, muestras: number): Omit<ResultadoFotogramas, 'rebobinado' | 'adelantoLento'> {
     const t1 = performance.now()
     // Sin imagen pedida (ahorro de batería, o la página aún no ha recibido las anteriores), la imagen nueva
     // se queda pendiente para la próxima vez (v0.43.0; en N64, glNuevo): si el juego no cambia después,
@@ -520,9 +554,7 @@ export class Motor {
       hechos: p.n,
       audio: this.audio.slice(0, muestras),
       imagenes,
-      rebobinado,
       msTrabajo: t2 - t0,
-      ...(adelantoLento ? { adelantoLento } : {}),
       msPintar: t2 - t1,
       distinta,
       conSonido,
@@ -658,6 +690,8 @@ export class Motor {
   /** Toque en la imagen que se ve, de 0 a 1 (o null al soltar). Fuera de la táctil, no toca. */
   puntero(x: number | null, y: number, pantallas: PantallasDS, principal: PrincipalDS): void {
     if (x === null) return this.nucleo.puntero(null)
+    // PS Vita: la imagen es la pantalla táctil entera
+    if (this.nucleo.nombre === 'vita') return this.nucleo.puntero(x, y)
     const p = aNucleo(pantallas, principal, x, y)
     this.nucleo.puntero(p ? p[0] : null, p ? p[1] : 0)
   }

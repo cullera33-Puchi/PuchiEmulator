@@ -203,10 +203,10 @@ class Hilo {
 }
 
 /**
- * Núcleos que solo van en el hilo del motor (leen el disco con FileReaderSync): PlayStation 2 (Play!) y
- * GameCube (Dolphin). Tardan más en abrir y, si fallan, el hilo se descarta
+ * Núcleos que solo van en el hilo del motor (leen el disco con FileReaderSync): PlayStation 2 (Play!),
+ * GameCube (Dolphin) y PS Vita (Vita3K). Tardan más en abrir y, si fallan, el hilo se descarta
  */
-const soloEnHilo = (n: NombreNucleo) => n === 'play' || n === 'dolphin'
+const soloEnHilo = (n: NombreNucleo) => n === 'play' || n === 'dolphin' || n === 'vita'
 
 let hilo: Hilo | null = null
 /** Número de la última partida abierta en el hilo */
@@ -294,7 +294,7 @@ class ConexionHilo implements ConexionMotor {
       // siguiente partida, aunque se abra antes de acabar este cierre, ya va en otro
       if (this.conHilos && !this.h.caido) {
         this.h.terminar()
-        registrar('info', this.nucleo === 'dolphin' ? 'Hilo del motor cerrado tras GameCube' : 'Hilo del motor cerrado tras PlayStation 2 con dos hilos')
+        registrar('info', this.nucleo === 'dolphin' ? 'Hilo del motor cerrado tras GameCube' : this.nucleo === 'vita' ? 'Hilo del motor cerrado tras PS Vita' : 'Hilo del motor cerrado tras PlayStation 2 con dos hilos')
       }
     }
   }

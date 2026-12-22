@@ -95,7 +95,7 @@ export function repartoBase(sistema: Sistema, c: Contexto, modelo: ModeloMando):
   if (usaL3(sistema, c.palancas)) return {}
   const r: Reparto = modelo.kishi ? { 10: 'app:avance-mantener', 11: 'app:menu' } : {}
   if (sistema === 'nds') r[10] = 'app:soplar'
-  if (SISTEMAS[sistema].tactil) r[11] = 'app:pantalla'
+  if (SISTEMAS[sistema].tactil && !SISTEMAS[sistema].vita) r[11] = 'app:pantalla'
   else if (c.jrpg) r[11] = 'app:correr'
   return r
 }
@@ -143,9 +143,9 @@ export interface GrupoDestinos {
 
 /** Todo lo que puede hacer un botón en esa consola, por grupos */
 export function destinosDe(sistema: Sistema, c: Contexto): GrupoDestinos[] {
-  const funciones: FuncionMando[] = ['menu', 'guardar', 'cargar', 'avance', 'avance-mantener', 'lenta']
+  const funciones: FuncionMando[] = ['menu', ...(SISTEMAS[sistema].sinEstados ? [] : (['guardar', 'cargar'] as const)), 'avance', 'avance-mantener', 'lenta']
   if (c.jrpg) funciones.push('correr')
-  if (SISTEMAS[sistema].tactil) funciones.push('pantalla')
+  if (SISTEMAS[sistema].tactil && !SISTEMAS[sistema].vita) funciones.push('pantalla')
   if (sistema === 'nds') funciones.push('soplar')
   return [
     { titulo: 'Botones de la consola', opciones: botonesConsola(sistema, c).map((b) => [b, nombreEnConsola(sistema, b, c.seis)]) },

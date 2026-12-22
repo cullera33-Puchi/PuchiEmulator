@@ -4,7 +4,8 @@
  * se queda donde estaba.
  */
 import { borrarCaratula, contarEstados, guardarBiosNeoGeo, guardarCaratula, guardarJuego, hayPartida, leerCaratula, leerJuego, leerRomGuardada, limpiarRomsHuerfanas, listarJuegos, moverRomsAFicheros, quitarJuego, type EstadoJuego, type Juego } from './almacen'
-import { agruparDiscos, borrarCarpetaDisco, copiarDisco, copiarPlanJuntar, discosQueFaltan, ficherosDelDisco, limpiarDiscosHuerfanos, listaDeDiscos, numeroDeDisco, numerosDeDisco, planJuntar, type GrupoDisco } from './discos'
+import { agruparDiscos, borrarCarpetaDisco, copiarDisco, copiarJuegoVita, copiarPlanJuntar, discosQueFaltan, ficherosDelDisco, limpiarDiscosHuerfanos, listaDeDiscos, numeroDeDisco, numerosDeDisco, planJuntar, type GrupoDisco } from './discos'
+import { abrirJuegoVita, motivoNoListo } from './juegoVita'
 import { registrar } from './registro'
 import { cambiarAjustes } from './ajustes'
 import { esBiosMcd } from './bios'
@@ -120,6 +121,31 @@ export async function anadirDisco(g: GrupoDisco, alProgreso?: (fraccion: number)
   }
   const faltan = g.base ? discosQueFaltan(g.numeros, g.total) : []
   return faltan.length ? { tipo: 'nuevo', juego, faltan } : { tipo: 'nuevo', juego }
+}
+
+/**
+ * Añade un juego de PS Vita (v0.94.0): su .zip o .vpk (o los de una carpeta), ya descifrado. Se copia sin comprimir a
+ * los ficheros de la app. Si está cifrado, no se copia y se dice qué hacer
+ */
+export async function anadirJuegoVita(ficheros: File[], nombre: string, alProgreso?: (fraccion: number) => void): Promise<ResultadoAnadir> {
+  const juego = await abrirJuegoVita(ficheros)
+  const motivo = motivoNoListo(juego)
+  if (motivo) return { tipo: 'no-reconocido', fichero: nombre, motivo }
+  const { disco, sha1, tam } = await copiarJuegoVita(ficheros, alProgreso)
+  const existente = await leerJuego(sha1)
+  if (existente) {
+    await borrarCarpetaDisco(disco.carpeta).catch(() => undefined)
+    return { tipo: 'repetido', juego: existente }
+  }
+  const nuevo: Juego = { id: sha1, nombre: juego.titulo || nombreDesdeFichero(nombre), sistema: 'vita', titulo: juego.titulo, nombreFichero: nombre, tam, anadido: Date.now(), disco, ...(juego.serie ? { serie: juego.serie } : {}) }
+  try {
+    await guardarJuego(nuevo)
+  } catch (e) {
+    await borrarCarpetaDisco(disco.carpeta).catch(() => undefined)
+    throw e
+  }
+  registrar('info', 'Juego de PS Vita añadido', { serie: juego.serie || 'ninguna', version: juego.version || 'ninguna', ficheros: juego.ficheros.length, mb: Math.round(tam / 1048576) })
+  return { tipo: 'nuevo', juego: nuevo }
 }
 
 /**

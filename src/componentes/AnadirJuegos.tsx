@@ -6,8 +6,9 @@ import { useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { leerAjustes } from '../lib/ajustes'
 import { listarJuegos, modificarJuego, pedirPersistencia } from '../lib/almacen'
-import { anadirDisco, anadirFichero, type ResultadoAnadir } from '../lib/biblioteca'
+import { anadirDisco, anadirFichero, anadirJuegoVita, type ResultadoAnadir } from '../lib/biblioteca'
 import { agruparDiscos, anadirSbi, destinoSbi, seLeeEntero, type GrupoDisco } from '../lib/discos'
+import { esJuegoVita } from '../lib/juegoVita'
 import { buscarCaratulasPendientes } from '../lib/caratulasAuto'
 import { plural } from '../lib/formato'
 import { mirarPack, ponerPack } from '../lib/packsTexturas'
@@ -88,6 +89,21 @@ export function useAnadirJuegos(alTerminar: () => void | Promise<void>, desde?: 
         const mensaje = (e as Error)?.message ?? String(e)
         registrar('error', 'No se pudo añadir el pack de texturas', mensaje)
         deTexturas.push(/no cabe/i.test(mensaje) ? 'no queda espacio en el iPhone para el pack de texturas' : 'no se ha podido añadir el pack de texturas')
+      }
+    }
+    // Juegos de PS Vita (v0.94.0): el .zip o .vpk con el programa y los datos del juego, que se copia sin comprimir
+    for (const f of elegidos.filter((x) => /\.(zip|vpk)$/i.test(x.name))) {
+      if (!(await esJuegoVita(f).catch(() => false))) continue
+      elegidos = elegidos.filter((x) => x !== f)
+      await pedirPersistencia().catch(() => false)
+      setAnadiendo('Copiando el juego…')
+      try {
+        contar(await anadirJuegoVita([f], f.name, (x) => setAnadiendo(`Copiando el juego, ${Math.floor(x * 100)} %`)), f.name)
+      } catch (e) {
+        const mensaje = (e as Error)?.message ?? String(e)
+        registrar('error', 'No se pudo añadir un juego de PS Vita', mensaje)
+        if (/no cabe/i.test(mensaje)) sinEspacio = true
+        fallidos.push(f.name)
       }
     }
     let discos: GrupoDisco[] = []

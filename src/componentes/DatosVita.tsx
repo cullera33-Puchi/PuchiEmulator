@@ -1,11 +1,14 @@
 /**
  * «Juego de PS Vita» en Ajustes (v0.93.0): comprueba si la copia del usuario está descifrada y prepara los .zip con
- * lo que hace falta para ajustar el emulador al juego, o con los trozos que se le pidan en el chat. El juego no se
- * guarda en la app ni sale del aparato: solo salen los .zip que el usuario guarda. Vale también en un ordenador.
+ * lo que hace falta para ajustar el emulador al juego, o con los trozos que se le pidan en el chat. El juego no sale
+ * del aparato: solo salen los .zip que el usuario guarda. Vale también en un ordenador. Desde la v0.94.0, añade el
+ * juego a la biblioteca (también con los programas descifrados en otra carpeta) y un programa de prueba propio.
  */
 import { useRef, useState } from 'react'
 import { useInterfaz } from './Interfaz'
+import { anadirJuegoVita, type ResultadoAnadir } from '../lib/biblioteca'
 import { compartirFicheros, sellarFecha } from '../lib/copias'
+import programaDePrueba from '../../tests/fixtures/prueba-vita.zip?url'
 import { plural, tamano } from '../lib/formato'
 import { abrirJuegoVita, ErrorJuegoVita, juegoListo, leerPeticion, programasCifrados, sacarDatosVita, sacarPeticion, type AvanceVita, type JuegoVita } from '../lib/juegoVita'
 import { registrar } from '../lib/registro'
@@ -77,6 +80,22 @@ export function DatosVita() {
     else if (r === 'descargado') avisar(ficheros.length > 1 ? 'Ficheros descargados' : 'Fichero descargado')
   }
 
+  /** A la biblioteca de PS Vita: el juego elegido o el programa de prueba */
+  const anadir = async (ficheros: () => Promise<File[]> | File[], nombre: string) => {
+    setError('')
+    setMarcha('Copiando…')
+    try {
+      const r: ResultadoAnadir = await anadirJuegoVita(await ficheros(), nombre, (x) => setMarcha(`Copiando… ${Math.floor(x * 100)} %`))
+      avisar(r.tipo === 'repetido' ? 'Ya estaba en la biblioteca de PS Vita' : r.tipo === 'nuevo' ? 'Añadido a la biblioteca de PS Vita' : 'No se ha podido añadir')
+    } catch (e) {
+      const mensaje = (e as Error).message
+      setError(e instanceof ErrorJuegoVita || /no cabe|incompleto/i.test(mensaje) ? mensaje : 'No se ha podido copiar el juego.')
+      registrar('error', 'No se pudo añadir un juego de PS Vita', mensaje)
+    } finally {
+      setMarcha('')
+    }
+  }
+
   const cifrados = juego ? programasCifrados(juego) : []
   const listo = juego ? juegoListo(juego) : false
   const ocupado = marcha !== ''
@@ -85,7 +104,7 @@ export function DatosVita() {
   return (
     <>
       <p className="pie-grupo mb-3">
-        La PS Vita aún no está en la app. Elige aquí tu copia del juego para saber si vale y prepara los datos que hacen falta para ajustar el emulador, para pasarlos por el chat. El juego no se copia en la app ni sale de este aparato.
+        Elige tu copia del juego para saber si vale, añádela a la app y prepara los datos que hacen falta para ajustar el emulador, para pasarlos por el chat. El juego no sale de este aparato.
       </p>
       <div className="lista">
         <button className="fila text-acento dark:text-acento-oscuro" disabled={ocupado} onClick={() => selector.current?.click()}>
@@ -146,6 +165,14 @@ export function DatosVita() {
           </p>
 
           <div className="lista mt-5">
+            {listo && (
+              <>
+                <button className="fila font-semibold text-acento dark:text-acento-oscuro" disabled={ocupado} onClick={() => void anadir(() => elegidos, `${juego.titulo || juego.serie || 'Juego'}.vpk`)}>
+                  Añadir el juego a la app
+                </button>
+                <div className="separador" />
+              </>
+            )}
             <button className="fila font-semibold text-acento dark:text-acento-oscuro" disabled={ocupado} onClick={() => void preparar((b, a) => sacarDatosVita(juego, b, a), 'vita-datos')}>
               Preparar los datos
             </button>
@@ -199,6 +226,14 @@ export function DatosVita() {
           <p className="pie-grupo">Guárdalas en Archivos y adjúntalas en el chat.</p>
         </>
       )}
+
+      <p className="cabecera-grupo mt-5">Prueba en este iPhone</p>
+      <div className="lista">
+        <button className="fila text-acento dark:text-acento-oscuro" disabled={ocupado} onClick={() => void anadir(async () => [new File([await (await fetch(programaDePrueba)).blob()], 'prueba-vita.zip')], 'prueba-vita.zip')}>
+          Añadir el programa de prueba
+        </button>
+      </div>
+      <p className="pie-grupo">Un programa propio y pequeño, para saber si la PS Vita arranca aquí sin tener aún el juego. Ábrelo desde su biblioteca: tienes que ver tres cuadros de colores, oír un tono y ver encenderse un cuadro con cada botón.</p>
 
       <input
         ref={selector}

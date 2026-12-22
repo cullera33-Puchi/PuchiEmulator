@@ -5,6 +5,8 @@
  * sector desde el hilo del motor. Admite CHD (un fichero) y BIN con CUE (la hoja que dice qué pistas
  * hay); un BIN sin CUE vale si es de una sola pista de datos.
  */
+import { rutaDe } from './juegoVita'
+import { PAQUETE_VITA } from './paqueteVita'
 import { EXTENSIONES_3DS, nombreDeJuego3ds, reconocer3ds } from './disco3ds'
 import { EXTENSIONES_GC, reconocerDiscoGc } from './discoGc'
 import { nombreDeDiscoPsp, reconocerDiscoPsp, reconocerPbp } from './discoPsp'
@@ -875,6 +877,32 @@ async function copiarEnCarpeta(
       hilo.onerror = (e) => rechazar(new Error(e.message || 'El hilo de los discos no ha arrancado'))
       hilo.postMessage({ orden: 'copiar', carpeta, ficheros: datos.map((f, i) => ({ fichero: f, nombre: nombres[i] })), textos, porDisco, sinSuma })
     })
+  } finally {
+    hilo.terminate()
+  }
+}
+
+/**
+ * Copia un juego de PS Vita (v0.94.0), ya comprobado, a un solo fichero de su carpeta, sin comprimir. El
+ * identificador sale del código del juego: la partida vale aunque se vuelva a añadir desde otra copia
+ */
+export async function copiarJuegoVita(ficheros: File[], alProgreso?: (fraccion: number) => void): Promise<{ disco: Disco; sha1: string; tam: number }> {
+  const carpeta = carpetaNueva()
+  const hilo = new Worker(new URL('./discos.worker.ts', import.meta.url), { type: 'module' })
+  try {
+    const r = await new Promise<{ sha1: string; tam: number }>((resolver, rechazar) => {
+      hilo.onmessage = (e: MessageEvent<{ progreso: number; total: number } | { hecho: { sha1: string; tam: number } } | { error: string }>) => {
+        if ('progreso' in e.data) alProgreso?.(e.data.total ? e.data.progreso / e.data.total : 1)
+        else if ('hecho' in e.data) resolver(e.data.hecho)
+        else rechazar(new Error(e.data.error))
+      }
+      hilo.onerror = (e) => rechazar(new Error(e.message || 'El hilo de los discos no ha arrancado'))
+      hilo.postMessage({ orden: 'vita', carpeta, ficheros, rutas: ficheros.map(rutaDe) })
+    })
+    return { disco: { carpeta, principal: PAQUETE_VITA, ficheros: [PAQUETE_VITA] }, ...r }
+  } catch (e) {
+    await borrarCarpetaDisco(carpeta).catch(() => undefined)
+    throw e
   } finally {
     hilo.terminate()
   }

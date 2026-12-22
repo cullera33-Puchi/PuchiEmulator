@@ -41,6 +41,8 @@ playwright-report
 !tests/fixtures/prueba-neogeo.zip
 !tests/fixtures/prueba-neogeo-bios.zip
 !tests/fixtures/prueba-psp-texturas.zip
+# PS Vita (v0.94.0): programa propio de scripts/vita_disco, sin código de Sony
+!tests/fixtures/prueba-vita.zip
 # Discos de PlayStation y BIOS (v0.37.0): solo el CD de prueba propio
 *.bin
 *.cue

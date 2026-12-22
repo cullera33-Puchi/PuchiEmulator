@@ -1,6 +1,6 @@
 import { unzipSync, zipSync } from 'fflate'
 import { describe, expect, it } from 'vitest'
-import { abrirJuegoVita, CIERRE_PARTE, estadoDePrograma, indicesCpk, juegoListo, leerPeticion, programasCifrados, sacarDatosVita, sacarPeticion, TROZO, unirRangos } from './juegoVita'
+import { abrirJuegoVita, CIERRE_PARTE, esJuegoVita, estadoDePrograma, indicesCpk, juegoListo, leerPeticion, motivoNoListo, programasCifrados, sacarDatosVita, sacarPeticion, TROZO, unirRangos } from './juegoVita'
 
 const letras = (t: string) => new TextEncoder().encode(t)
 
@@ -147,6 +147,27 @@ describe('juego de PS Vita del usuario', () => {
     const j = await abrirJuegoVita([fichero(zipSync({ 'eboot.bin': ruido, 'data.cpk': ruido, 'sce_sys/param.sfo': sfo(FICHA) }), 'a.vpk')])
     expect(j.datosLegibles).toBe(false)
     expect(juegoListo(j)).toBe(false)
+  })
+
+  it('reconoce un juego por lo que lleva dentro, y dice por qué no se puede jugar (v0.94.0)', async () => {
+    const zip = (d: Record<string, Uint8Array>, nombre = 'juego.zip') => fichero(zipSync(d), nombre)
+    const bueno = { 'PUCH00001/eboot.bin': programa(false), 'PUCH00001/sce_sys/param.sfo': sfo(FICHA) }
+    expect(await esJuegoVita(zip(bueno))).toBe(true)
+    expect(await esJuegoVita(zip(bueno, 'juego.VPK'))).toBe(true)
+    expect(await esJuegoVita(zip(bueno, 'juego.bin'))).toBe(false)
+    // Un parche o un extra no llevan el programa al lado de su ficha
+    expect(await esJuegoVita(zip({ 'otro/eboot.bin': programa(false), 'PUCH00001/sce_sys/param.sfo': sfo(FICHA) }))).toBe(false)
+    expect(await esJuegoVita(zip({ 'mslug.rom': letras('nada') }))).toBe(false)
+    expect(await esJuegoVita(fichero(letras('esto no es un zip'), 'juego.zip'))).toBe(false)
+    expect(motivoNoListo(await abrirJuegoVita([zip(bueno)]))).toBe('')
+    expect(motivoNoListo(await abrirJuegoVita([zip({ ...bueno, 'PUCH00001/eboot.bin': programa(true) })]))).toContain('el programa del juego está cifrado')
+  })
+
+  it('la carpeta de un juego conserva sus rutas al pasar a otro hilo (v0.94.0)', async () => {
+    const sueltos = [fichero(programa(false), 'eboot.bin'), fichero(sfo(FICHA), 'param.sfo')]
+    await expect(abrirJuegoVita(sueltos)).rejects.toThrow('param.sfo')
+    const j = await abrirJuegoVita(sueltos, ['PUCH00001/eboot.bin', 'PUCH00001/sce_sys/param.sfo'])
+    expect(j.ficheros.map((f) => f.ruta)).toEqual(['eboot.bin', 'sce_sys/param.sfo'])
   })
 
   it('los errores dicen qué falta', async () => {

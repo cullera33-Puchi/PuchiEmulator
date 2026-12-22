@@ -31,6 +31,8 @@ REPOS = {
     'dc': 'Sega_-_Dreamcast',
     # PSP (v0.88.0)
     'psp': 'Sony_-_PlayStation_Portable',
+    # PS Vita (v0.94.0)
+    'vita': 'Sony_-_PlayStation_Vita',
     # Nintendo 3DS (v0.89.0)
     'n3ds': 'Nintendo_-_Nintendo_3DS',
     # Mega CD (v0.75.0)

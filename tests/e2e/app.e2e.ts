@@ -152,7 +152,7 @@ async function pulsar(page: Page, etiqueta: string, ms = 300) {
 test('inicio sin juegos, añadir un juego de GBA y jugar con los botones', async ({ page }) => {
   await page.goto('/')
   await expect(page.getByText(/Añade tus juegos con/)).toBeVisible()
-  await expect(page.getByTestId('consolas').getByRole('button', { name: /sin juegos/ })).toHaveCount(17)
+  await expect(page.getByTestId('consolas').getByRole('button', { name: /sin juegos/ })).toHaveCount(18)
 
   await anadir(page, 'prueba.gba')
   await expect(page.getByRole('button', { name: /prueba.*Game Boy Advance/i })).toBeVisible()
@@ -241,7 +241,7 @@ test('un fichero que no es un juego se rechaza', async ({ page }) => {
   await page.goto('/')
   await selector(page).setInputFiles({ name: 'notas.txt', mimeType: 'text/plain', buffer: Buffer.from('hola') })
   await expect(page.getByText(/no es un juego/)).toBeVisible()
-  await expect(page.getByTestId('consolas').getByRole('button', { name: /sin juegos/ })).toHaveCount(17)
+  await expect(page.getByTestId('consolas').getByRole('button', { name: /sin juegos/ })).toHaveCount(18)
 })
 
 test.describe('en horizontal', () => {
@@ -278,6 +278,7 @@ test.describe('en horizontal, nada encima de la imagen (v0.91.0)', () => {
     { ficheros: ['prueba.sfc'], consola: 'Super Nintendo' },
     { ficheros: ['prueba-psx.cue', 'prueba-psx.bin'], consola: 'PlayStation', sin: SIN_WEBGL_HILO },
     { ficheros: ['prueba-gc.iso'], consola: 'GameCube', sin: SIN_WEBGL_HILO },
+    { ficheros: ['prueba-vita.zip'], consola: 'PS Vita', sin: SIN_WEBGL_HILO },
   ]
   for (const { ficheros, consola, sin } of consolas)
     for (const isla of ['izquierda', 'derecha'] as const)
@@ -292,7 +293,7 @@ test.describe('en horizontal, nada encima de la imagen (v0.91.0)', () => {
         await selector(page).setInputFiles(ficheros.map(rom))
         await expect(page.getByText(/añadido/i)).toBeVisible({ timeout: 30_000 })
         await entrar(page, consola)
-        await page.locator('.capa:not(.fondo)').getByRole('button', { name: /^prueba/ }).first().click()
+        await page.locator('.capa:not(.fondo)').getByRole('button', { name: /^prueba/i }).first().click()
         await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
         await expect(page.locator('html')).toHaveAttribute('data-isla', isla)
         await page.waitForTimeout(600)
@@ -301,10 +302,11 @@ test.describe('en horizontal, nada encima de la imagen (v0.91.0)', () => {
           const zonas = [...document.querySelectorAll<HTMLElement>('.juego [data-pieza]')].filter((e) => e.offsetWidth).map((e) => [e.dataset.pieza!, e.getBoundingClientRect()] as const)
           return zonas.map(([n, r]) => ({ n, encima: Math.max(0, Math.min(r.right, img.right) - Math.max(r.left, img.left)), x: r.left, y: r.top, ancho: r.width, alto: r.height }))
         })
-        expect(piezas.map((p) => p.n)).toEqual(expect.arrayContaining(['cruceta', 'botones', 'menu', 'guardar', 'herramientas', 'l', 'r', 'start']))
+        expect(piezas.map((p) => p.n)).toEqual(expect.arrayContaining(['cruceta', 'botones', 'menu', ...(consola === 'PS Vita' ? [] : ['guardar']), 'herramientas', 'l', 'r', 'start']))
         for (const p of piezas) {
-          // La cruceta y los botones pueden pisar un poco el borde: son más cómodos grandes que del todo fuera
-          expect(p.encima, p.n).toBeLessThanOrEqual(['cruceta', 'botones', 'palanca', 'palancaIzq'].includes(p.n) ? 32 : 1)
+          // La cruceta y los botones pueden pisar un poco el borde: son más cómodos grandes que del todo fuera. La
+          // imagen de la PS Vita, casi tan ancha como la pantalla, solo deja sitio a lo pequeño
+          expect(p.encima, p.n).toBeLessThanOrEqual(['cruceta', 'botones', 'palanca', 'palancaIzq'].includes(p.n) ? (consola === 'PS Vita' ? 110 : 32) : 1)
           expect(p.x >= 0 && p.x + p.ancho <= 874 && p.y >= 0 && p.y + p.alto <= 402, p.n).toBe(true)
           // La isla: de 14 a 51 puntos del borde y de 138 a 264 de alto
           const [i0, i1] = isla === 'izquierda' ? [14, 51] : [823, 860]
@@ -566,6 +568,12 @@ test('juego de PS Vita en Ajustes: dice si la copia vale y prepara los .zip para
   await expect(page.getByText('Preparando')).toBeHidden()
   const dos = await guardado()
   expect(Buffer.from(dos.contenido['data.cpk@0x20000']).equals(Buffer.from(datos.subarray(0x20000, 0x20000 + 1000)))).toBe(true)
+
+  // A la biblioteca (v0.94.0): el juego que vale, una sola vez, y el programa de prueba de la app
+  await page.getByRole('button', { name: 'Añadir el juego a la app' }).click()
+  await expect(page.getByText('Añadido a la biblioteca de PS Vita')).toBeVisible({ timeout: 20_000 })
+  await page.getByRole('button', { name: 'Añadir el juego a la app' }).click()
+  await expect(page.getByText('Ya estaba en la biblioteca de PS Vita')).toBeVisible({ timeout: 20_000 })
 })
 
 test('comprobación en el iPhone: marcar, recordar y enviar con el registro (v0.44.0)', async ({ page }) => {
@@ -581,7 +589,7 @@ test('comprobación en el iPhone: marcar, recordar y enviar con el registro (v0.
   // Se recuerda al volver a abrir la app
   await page.reload()
   await page.getByRole('button', { name: 'Ajustes', exact: true }).click()
-  await expect(page.getByRole('button', { name: /^Comprobación en el iPhone/ })).toContainText('2 de 29')
+  await expect(page.getByRole('button', { name: /^Comprobación en el iPhone/ })).toContainText('2 de 30')
   await page.getByRole('button', { name: /^Comprobación en el iPhone/ }).click()
   await expect(page.getByRole('radiogroup', { name: /^Vuelve a abrir ese juego/ }).getByRole('radio', { name: 'Bien' })).toHaveAttribute('aria-checked', 'true')
   await expect(page.getByRole('textbox', { name: 'Notas de la comprobación' })).toHaveValue('Se para a los 3 segundos')
@@ -1207,8 +1215,8 @@ test('Game Boy y Game Boy Color comparten consola y biblioteca, GBA va aparte, y
   ])
   await expect(page.getByText('2 juegos añadidos')).toBeVisible()
   const consolas = page.getByTestId('consolas')
-  await expect(consolas.getByRole('button')).toHaveCount(18) // su tarjeta con el botón de opciones y las dieciséis vacías juntas (v0.26.0; la N64, desde la v0.32.0; la PlayStation, desde la v0.37.0; la Neo Geo, desde la v0.53.0; la Saturn, desde la v0.54.0; la PlayStation 2, desde la v0.59.0; el Mega CD, desde la v0.75.0; la GameCube; la Dreamcast, desde la v0.87.0; la PSP, desde la v0.88.0; la 3DS, desde la v0.89.0)
-  await expect(page.getByTestId('sin-juegos').getByRole('button')).toHaveCount(16)
+  await expect(consolas.getByRole('button')).toHaveCount(19) // su tarjeta con el botón de opciones y las diecisiete vacías juntas (v0.26.0; la N64, desde la v0.32.0; la PlayStation, desde la v0.37.0; la Neo Geo, desde la v0.53.0; la Saturn, desde la v0.54.0; la PlayStation 2, desde la v0.59.0; el Mega CD, desde la v0.75.0; la GameCube; la Dreamcast, desde la v0.87.0; la PSP, desde la v0.88.0; la 3DS, desde la v0.89.0; la PS Vita, desde la v0.94.0)
+  await expect(page.getByTestId('sin-juegos').getByRole('button')).toHaveCount(17)
   await expect(consolas.getByRole('button', { name: 'Game Boy y Game Boy Color, 2 juegos', exact: true })).toBeVisible()
 
   await entrar(page, 'Game Boy y Game Boy Color')
@@ -6548,8 +6556,8 @@ test('PSP: pack de texturas en HD, ajustado, completo o quitado, también de otr
   const todas = [true, true, true, true]
   await expect.poll(() => cuadrantes(PNG), { timeout: 60_000 }).toEqual(todas)
   await pulsar(page, 'Círculo', 100)
-  await page.mouse.up()
   await expect.poll(() => cuadrantes(DDS), { timeout: 20_000 }).toEqual(todas)
+  await page.mouse.up()
   expect(await comprobadoPsp(page)).toEqual([true, true, true])
   await expect.poll(async () => (await deRegistro(page, 'Rendimiento')).pop()?.detalle, { timeout: 40_000 }).toMatchObject({ hdPuestas: 2, hdPendientes: 0, hdOtraVersion: 1 })
   expect((await deRegistro(page, 'Rendimiento')).pop()?.detalle.hdFallo).toBeUndefined()
@@ -6802,4 +6810,85 @@ test('Nintendo 3DS: paquete .cia, las disposiciones y la resolución sin reabrir
   await expect.poll(() => medida3ds(page), { timeout: 15_000 }).toBe('1200x1440')
   await expect.poll(() => comprobado3ds(page), { timeout: 15_000 }).toEqual([true, true, true])
   expect(await deRegistro(page, 'Juego abierto')).toHaveLength(1)
+})
+
+/** El color de un punto de la pantalla de la Vita (960 x 544) */
+const puntoVita = (page: Page, x: number, y: number) => puntoPsp(page, x / 2, y / 2)
+
+test('PS Vita (en pruebas): juego en .zip, imagen, mando con dos palancas, táctil, sonido y partida guardada (v0.94.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(150_000)
+  await page.goto('/')
+  await selector(page).setInputFiles(rom('prueba-vita.zip'))
+  await expect(page.getByText('Juego añadido a PS Vita')).toBeVisible({ timeout: 20_000 })
+  await entrar(page, 'PS Vita')
+  await page.getByRole('button', { name: /^Prueba Puchi, PS Vita/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  await expect(page.getByTestId('juego')).toHaveAttribute('data-tema', 'nocturna')
+  expect((await deRegistro(page, 'Juego abierto')).pop()).toMatchObject({ sistema: 'vita', ritmo: 'propio' })
+
+  // Rojo, verde y azul, y el fondo
+  await expect.poll(async () => [parecido(await puntoVita(page, 80, 80), [255, 0, 0]), parecido(await puntoVita(page, 180, 80), [0, 255, 0]), parecido(await puntoVita(page, 280, 80), [0, 0, 255])], { timeout: 60_000 }).toEqual([true, true, true])
+  expect(await page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => `${c.width}x${c.height}`)).toBe('960x544')
+
+  // Sin estados guardados: ni guardado rápido ni ranuras en el menú
+  await expect(page.getByRole('button', { name: 'Guardar rápido' })).toHaveCount(0)
+  const mando = page.getByTestId('mando')
+  const [cru, izq, der] = await Promise.all([mando.getByLabel('Cruceta'), mando.getByTestId('palanca-izquierda'), mando.getByTestId('palanca-derecha')].map(async (l) => (await l.boundingBox())!))
+  expect(cru.y + cru.height).toBeLessThanOrEqual(izq.y + 1)
+
+  // Cada botón enciende su cuadro
+  const botones = [['Triángulo', 4], ['Círculo', 5], ['Equis', 6], ['Cuadrado', 7], ['L', 8], ['R', 9], ['Select', 10], ['Start', 11]] as const
+  const cuadro = (i: number) => puntoVita(page, 60 + i * 60, 180)
+  for (const [n, i] of botones) {
+    expect(parecido(await cuadro(i), [96, 96, 96]), n).toBe(true)
+    await pulsar(page, n, 100)
+    await expect.poll(async () => parecido(await cuadro(i), [255, 255, 0]), { timeout: 15_000, message: n }).toBe(true)
+    await page.mouse.up()
+    await expect.poll(async () => parecido(await cuadro(i), [96, 96, 96]), { timeout: 15_000 }).toBe(true)
+  }
+  // Las dos palancas, a la derecha: el punto blanco de cada una se va a ese lado
+  for (const [p, x] of [[izq, 168], [der, 368]] as const) {
+    await page.mouse.move(p.x + p.width / 2, p.y + p.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(p.x + p.width, p.y + p.height / 2, { steps: 4 })
+    await expect.poll(async () => parecido(await puntoVita(page, x, 306), [255, 255, 255]), { timeout: 15_000 }).toBe(true)
+    await page.mouse.up()
+  }
+  // Un dedo en la imagen es un dedo en la pantalla de la consola
+  const imagen = (await page.getByTestId('pantalla').boundingBox())!
+  await page.mouse.move(imagen.x + imagen.width * 0.5, imagen.y + imagen.height * 0.7)
+  await page.mouse.down()
+  await expect.poll(async () => parecido(await puntoVita(page, 488, 389), [255, 0, 255]), { timeout: 15_000 }).toBe(true)
+  await page.mouse.up()
+  await expect.poll(async () => parecido(await puntoVita(page, 488, 389), [255, 0, 255]), { timeout: 15_000 }).toBe(false)
+  await expect.poll(async () => Math.max(0, ...(await deRegistro(page, 'Rendimiento')).map((r) => r.sonidoSeg ?? 0)), { timeout: 40_000 }).toBeGreaterThan(0)
+  // El procesador va en código traducido
+  const traducido = async () => (await deRegistro(page, 'Rendimiento')).pop()?.detalle?.traducidoPct
+  expect(await traducido()).toBeGreaterThan(90)
+
+  // Start guardó la partida una vez: el contador amarillo de abajo enseña un 1. Sigue tras reiniciar y tras cerrar la app
+  const guardado = async () => [parecido(await puntoVita(page, 47, 492), [255, 255, 0]), parecido(await puntoVita(page, 42, 502), [255, 255, 0]), parecido(await puntoVita(page, 47, 502), [255, 255, 0])]
+  const UNO = [true, false, true]
+  await expect.poll(guardado, { timeout: 15_000 }).toEqual(UNO)
+  await page.getByRole('button', { name: 'Menú', exact: true }).click()
+  await expect(page.getByText('Estados guardados')).toHaveCount(0)
+  // Sin traducir se nota al volver a abrir el juego, y reiniciar lo abre otra vez: sigue con el intérprete
+  await page.getByRole('button', { name: /^Pantalla/ }).click()
+  await page.getByRole('switch', { name: 'Traducir el código de PS Vita' }).click()
+  await page.getByRole('button', { name: 'Volver al menú' }).click()
+  await page.getByRole('button', { name: 'Reiniciar' }).click()
+  // La confirmación ignora los toques del primer medio segundo (guía de usabilidad)
+  await expect(page.getByText('¿Reiniciar el juego?')).toBeVisible()
+  await page.waitForTimeout(600)
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Reiniciar' }).click()
+  await expect(page.getByText('¿Reiniciar el juego?')).toBeHidden()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  await expect.poll(guardado, { timeout: 30_000 }).toEqual(UNO)
+  await expect.poll(traducido, { timeout: 40_000 }).toBe(0)
+  await page.reload()
+  await entrar(page, 'PS Vita')
+  await page.getByRole('button', { name: /^Prueba Puchi, PS Vita/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  await expect.poll(guardado, { timeout: 30_000 }).toEqual(UNO)
 })

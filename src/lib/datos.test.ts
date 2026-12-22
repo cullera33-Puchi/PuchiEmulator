@@ -161,7 +161,7 @@ describe('copia de partidas', () => {
 
   it('una copia con sesiones de una consola desconocida o colecciones que no son listas se rechaza', () => {
     const base = { formato: 'puchiemulator-partidas', version: 4, fecha: 1, app: '0.29.0', partidas: [] }
-    expect(() => leerArchivo(JSON.stringify({ ...base, sesiones: [{ juegoId: id, nombre: 'x', sistema: 'vita', inicio: 1, fin: 2, ms: 1 }] }))).toThrow(ErrorArchivo)
+    expect(() => leerArchivo(JSON.stringify({ ...base, sesiones: [{ juegoId: id, nombre: 'x', sistema: 'wiiu', inicio: 1, fin: 2, ms: 1 }] }))).toThrow(ErrorArchivo)
     expect(() => leerArchivo(JSON.stringify({ ...base, estados: {} }))).toThrow(ErrorArchivo)
     expect(() => leerArchivo(JSON.stringify({ ...base, sesiones: {} }))).toThrow(ErrorArchivo)
   })
@@ -283,7 +283,8 @@ describe('copia de partidas binaria (formato 5, v0.60.0)', () => {
       const e = await leerEstado(i.toString(16).padStart(40, '0'), 'rapida')
       expect(new Uint8Array(e!.datos)).toEqual(new Uint8Array(ruido(2_000_000, i + 1)))
     }
-  })
+    // Son 48 MB de ida y vuelta: con la máquina cargada pasa de los 5 s de siempre
+  }, 30_000)
 
   it('«Deshacer» devuelve los estados y notas de antes y borra los que la copia trajo nuevos', async () => {
     await guardarEstado({ id, ranura: '3', datos: ruido(100_000, 7), fecha: 1 })

@@ -18,6 +18,8 @@ export type IdTema =
   | 'laguna'
   | 'granate'
   | 'perla'
+  | 'nocturna'
+  | 'nieve'
   | 'negra'
   | 'carbon'
   | 'plata'
@@ -544,6 +546,9 @@ export const TEMAS: Tema[] = [
   // PSP (v0.88.0): negro brillante, como la primera, y blanca
   temaPsx('azabache', 'Azabache', '#26272c', '#050506', { marco: '#000000', boton: '#33343b', pulsado: '#565862', simbolo: 'rgb(255 255 255 / 0.92)' }, ['psp']),
   temaPsx('perla', 'Perla', '#f3f4f6', '#d3d6db', { marco: '#1d1e22', boton: '#a4a8b0', pulsado: '#82868f', simbolo: '#202228', claro: true }, ['psp']),
+  // PS Vita (v0.94.0): azul noche con un brillo y blanca
+  temaPsx('nocturna', 'Nocturna', '#1b2a49', '#060a14', { marco: '#000000', boton: '#26324f', pulsado: '#4a5f94', simbolo: 'rgb(255 255 255 / 0.92)' }, ['vita']),
+  temaPsx('nieve', 'Nieve', '#f6f7fa', '#dadde5', { marco: '#14161c', boton: '#9aa1b0', pulsado: '#7b8394', simbolo: '#1e2230', claro: true }, ['vita']),
   // Nintendo 3DS (v0.89.0): turquesa de arriba abajo con la parte de las pantallas en negro, y negro con rojo oscuro
   tema3ds('laguna', 'Laguna', '#0f7f8a', '#07474f', { boton: '#0a2f35', pulsado: '#1f7480' }),
   tema3ds('granate', 'Granate', '#8f1f2b', '#4a0d15', { boton: '#2b0a0f', pulsado: '#8a3a44' }),
@@ -561,7 +566,7 @@ export const TEMAS: Tema[] = [
 ]
 
 /** Tema que se usa con «Según la consola». */
-export const TEMA_DE_CONSOLA: Record<Sistema, IdTema> = { gb: 'clasica', gbc: 'uva', gba: 'advance', nes: 'ochobits', snes: 'super', n64: 'carbon', gc: 'indigo', psx: 'plata', ps2: 'obsidiana', psp: 'azabache', nds: 'oscuro', n3ds: 'laguna', sms: 'negra', gg: 'negra', md: 'negra', mcd: 'antracita', saturn: 'pizarra', dc: 'niebla', neogeo: 'recreativa' }
+export const TEMA_DE_CONSOLA: Record<Sistema, IdTema> = { gb: 'clasica', gbc: 'uva', gba: 'advance', nes: 'ochobits', snes: 'super', n64: 'carbon', gc: 'indigo', psx: 'plata', ps2: 'obsidiana', psp: 'azabache', vita: 'nocturna', nds: 'oscuro', n3ds: 'laguna', sms: 'negra', gg: 'negra', md: 'negra', mcd: 'antracita', saturn: 'pizarra', dc: 'niebla', neogeo: 'recreativa' }
 
 /** Temas en el orden del selector de una consola: primero los pensados para ella (v0.51.3) */
 export function temasPara(sistema: Sistema): Tema[] {

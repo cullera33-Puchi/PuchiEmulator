@@ -16,7 +16,7 @@
  * hilo sigue con su reloj. La N64 y la PlayStation van siempre con el reloj (`relojHilo`).
  */
 import { sinSonidoA, vecesDe } from './velocidad'
-import type { MedidaAdelanto, Motor, PeticionFotogramas } from './motor'
+import type { MedidaAdelanto, Motor, PeticionFotogramas, ResultadoFotogramas } from './motor'
 import type { Imagenes } from './pintor'
 import { ControlRitmo, leerAviso, Remuestreador } from './remuestreo'
 import { crearSeguir, type Seguir } from './seguir'
@@ -312,6 +312,7 @@ export class RitmoPropio {
     this.reiniciarReloj()
     this.sonido?.vaciar()
     if (this.activo) return
+    this.turno++
     this.enVuelo = 0
     this.menorRetraso = Infinity
     this.activo = true
@@ -320,6 +321,7 @@ export class RitmoPropio {
   }
 
   parar(): void {
+    this.turno++
     this.finTanda = 0
     this.seguida = false
     this.pendienteAparte?.imagen.close()
@@ -488,8 +490,15 @@ export class RitmoPropio {
     this.hechos = 0
   }
 
+  /**
+   * Tanda en marcha de un núcleo asíncrono (v0.94.0, PS Vita): hasta que acaba no empieza otra. `turno` cambia al
+   * parar o arrancar, para que una tanda de antes no siga el bucle de ahora
+   */
+  private enMarcha = false
+  private turno = 0
+
   private readonly tick = (): void => {
-    if (!this.activo) return
+    if (!this.activo || this.enMarcha) return
     const paso = 1000 / this.fps
     const ahora = performance.now()
     // La pantalla marca el ritmo: el reloj solo vigila. Si deja de marcarlo, sigue desde el último pulso
@@ -533,6 +542,10 @@ export class RitmoPropio {
     if (toca > 0) {
       // Lo que haga el reloj tras un pulso puede venir también en el siguiente: se descuenta
       if (this.ultimoPulso > -Infinity) this.hechosReloj += toca
+      if (this.motor.asincrono) {
+        void this.hacerAsync(toca, paso, conDeuda ? atrasada : unoPorTanda)
+        return
+      }
       try {
         this.hacer(toca, paso, false, unoPorTanda && this.motor.puedeAdelantar, conDeuda ? atrasada : unoPorTanda)
       } catch (e) {
@@ -541,6 +554,11 @@ export class RitmoPropio {
         return
       }
     }
+    this.programar(paso, unoPorTanda)
+  }
+
+  /** Deja pedida la tanda siguiente para su hora */
+  private programar(paso: number, unoPorTanda: boolean): void {
     const siguiente = this.base + ((this.hechos + 1) * paso) / this.velocidad
     const falta = siguiente - performance.now()
     this.seguida = falta <= 0 && unoPorTanda
@@ -584,10 +602,49 @@ export class RitmoPropio {
     }
   }
 
+  /** Una tanda de un núcleo asíncrono, y la siguiente al acabar */
+  private async hacerAsync(n: number, paso: number, deUno: boolean): Promise<void> {
+    const turno = this.turno
+    this.enMarcha = true
+    if (this.finTanda) {
+      const hueco = performance.now() - this.finTanda
+      if (hueco > this.medida.huecoMax) this.medida.huecoMax = hueco
+      if (this.seguida) {
+        this.medida.seguidas++
+        this.medida.huecoSeguidas += hueco
+      }
+    }
+    this.seguida = false
+    if (deUno) this.medida.deUno += n
+    try {
+      const peticion = this.preparar(n, false, false)
+      const r = await this.motor.fotogramasAsync(peticion)
+      this.enMarcha = false
+      if (!this.activo) {
+        r.imagenes?.imagen.close()
+        return
+      }
+      this.repartir(r, n, paso, false)
+      this.finTanda = performance.now()
+      if (turno === this.turno) this.programar(1000 / this.fps, this.motor.unoConDeuda === true)
+      else this.tick()
+    } catch (e) {
+      this.enMarcha = false
+      this.activo = false
+      this.emitir({ evento: 'fallo', mensaje: (e as Error)?.message ?? String(e) }, [])
+    }
+  }
+
   private hacerTanda(n: number, paso: number, porPulso: boolean, adelantar: boolean): void {
+    this.repartir(this.motor.fotogramas(this.preparar(n, porPulso, adelantar)), n, paso, porPulso)
+  }
+
+  /** Lo que se le pide al motor para la tanda que empieza ahora */
+  private preparar(n: number, porPulso: boolean, adelantar: boolean): PeticionFotogramas {
     // Ahorrar batería: si aún no toca imagen, no se pinta ni se saca del lienzo (v0.36.0). Tampoco si la
     // página no ha recibido las anteriores (v0.43.0); si en un segundo no confirma ninguna, se prueba otra
     const ahora = performance.now()
+    this.inicioTanda = ahora
     if (this.enVuelo >= MAX_IMAGENES_EN_VUELO && ahora - this.ultimaEnviada > MS_SIN_CONFIRMAR) this.enVuelo = MAX_IMAGENES_EN_VUELO - 1
     // Al pulso, la página ya junta los fotogramas cada unos 33 ms con el ahorro: aquí no se vuelve a
     // mirar el tiempo, que con unos milisegundos de retraso del mensaje se saltaba una imagen (v0.43.0)
@@ -597,13 +654,21 @@ export class RitmoPropio {
     const quiereImagen = this.enVuelo < MAX_IMAGENES_EN_VUELO && (!this.limite30 || porPulso || ahora - desde >= 1000 / 30 - 3)
     // Con avance rápido, sin sonido (v0.46.0): acelerado no ayuda y procesarlo calienta el iPhone
     const sinSonido = sinSonidoA(this.velocidad)
-    const r = this.motor.fotogramas({ n, ...this.entrada, sinImagen: !quiereImagen, sinSonido, adelantar, sinAdelanto: this.velocidad !== 1 })
-    this.hechos += n
-    this.totalHechos += n
     if (this.horaEntrada && this.horaEntrada !== this.horaUsada) {
       this.horaUsada = this.horaEntrada
       this.horaSinImagen = true
     }
+    return { n, ...this.entrada, sinImagen: !quiereImagen, sinSonido, adelantar, sinAdelanto: this.velocidad !== 1 }
+  }
+
+  /** Cuándo empezó la tanda en marcha */
+  private inicioTanda = 0
+
+  /** Manda el sonido y la imagen de una tanda y apunta sus medidas */
+  private repartir(r: ResultadoFotogramas, n: number, paso: number, porPulso: boolean): void {
+    const sinSonido = sinSonidoA(this.velocidad)
+    this.hechos += n
+    this.totalHechos += n
     if (r.hechos > 0 && !sinSonido) {
       const c = r.msTrabajo / r.hechos
       this.coste = this.coste ? this.coste * 0.9 + c * 0.1 : c
@@ -637,7 +702,7 @@ export class RitmoPropio {
     if (r.msTrabajo > paso * 0.8) m.largos++
     if (r.msTrabajo > MS_PARON) m.parones++
     if (r.imagenes) {
-      this.inicioTandaImagen = ahora
+      this.inicioTandaImagen = this.inicioTanda
       this.mandar(r.imagenes)
     }
   }
