@@ -5,7 +5,7 @@
  * Solo llevan las partidas guardadas dentro de los juegos (pesan poco). Los estados no entran:
  * pueden ocupar medio mega cada uno.
  */
-import { listarPartidas, sustituirPartidas, type Partida } from './almacen'
+import { listarPartidas, sustituirPartidas, terminar, type Partida } from './almacen'
 import { registrar } from './registro'
 
 export interface MetaCopia {
@@ -40,18 +40,15 @@ function abrir(): Promise<IDBDatabase> {
 
 async function transaccion(modo: IDBTransactionMode, fn: (copias: IDBObjectStore, meta: IDBObjectStore) => void): Promise<void> {
   const bd = await abrir()
-  return new Promise((resolver, rechazar) => {
+  try {
     const tx = bd.transaction(['copias', 'meta'], modo)
+    const fin = terminar(tx)
     fn(tx.objectStore('copias'), tx.objectStore('meta'))
-    tx.oncomplete = () => {
-      bd.close()
-      resolver()
-    }
-    tx.onerror = () => {
-      bd.close()
-      rechazar(tx.error)
-    }
-  })
+    // También si se cancela al confirmar (v0.94.1, sin espacio): antes se quedaba esperando para siempre
+    await fin
+  } finally {
+    bd.close()
+  }
 }
 
 export function hoy(d = new Date()): string {

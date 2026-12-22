@@ -67,7 +67,7 @@ export function useTexturasHd(alCambiar: (j: Juego) => void | Promise<void>): { 
         <input ref={selector} type="file" className="hidden" data-testid="selector-texturas" onChange={(e) => void poner(e.target.files?.[0])} />
         {ocupado &&
           createPortal(
-            <div className="velo fixed inset-0 z-[70] grid place-items-center bg-black/40">
+            <div className="velo fixed inset-0 z-[70] grid place-items-center bg-black/40" role="alertdialog" aria-label="Copiando las texturas">
               <p className="rounded-2xl bg-white px-6 py-4 texto-15 dark:bg-zinc-800">{ocupado}</p>
             </div>,
             document.body,

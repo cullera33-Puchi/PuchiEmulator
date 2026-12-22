@@ -1,8 +1,10 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { agruparDiscos, arrancaComoPs2, cueParaIso, regionDelDiscoMcd, regionPorNombre, sistemaDelChd, destinoSbi, discoDelEstado, nombreSbiPbp, tieneSbi, cueParaBin, discosQueFaltan, esChd, esCdi, esPbp, esSectorCd, ficherosDeGrupo, ficherosDelCue, ficherosDelGdi, listaDeDiscos, numeroDeDisco, numerosDeDisco, pareceDePlayStation, planJuntar, sistemaDelDisco, reescribirCue, reescribirGdi, seLeeEntero, type Disco } from './discos'
+import { agruparDiscos, arrancaComoPs2, discoEnZip, cueParaIso, regionDelDiscoMcd, regionPorNombre, sistemaDelChd, destinoSbi, discoDelEstado, nombreSbiPbp, tieneSbi, cueParaBin, discosQueFaltan, esChd, esCdi, esPbp, esSectorCd, ficherosDeGrupo, ficherosDelCue, ficherosDelGdi, listaDeDiscos, numeroDeDisco, numerosDeDisco, pareceDePlayStation, planJuntar, sistemaDelDisco, reescribirCue, reescribirGdi, seLeeEntero, type Disco } from './discos'
 import { Sha1 } from './sha1'
+import { leerBlob } from './zipFichero'
+import { zipSync } from 'fflate'
 
 const fixture = (n: string) => new Uint8Array(readFileSync(new URL(`../../tests/fixtures/${n}`, import.meta.url)))
 const fichero = (nombre: string, datos: Uint8Array | string) => new File([datos as BlobPart], nombre)
@@ -476,6 +478,28 @@ describe('Dreamcast (v0.87.0)', () => {
     const mal = await agruparDiscos([gdi(), pista('prueba-dc-01.bin')])
     expect(mal.discos).toHaveLength(0)
     expect(mal.incompletos).toEqual(['prueba-dc.gdi'])
+  })
+
+  it('un GDI cortado va a incompletos con todas sus pistas, y los nombres con espacios sin comillas se encuentran (v0.94.1)', async () => {
+    const pistas = () => [pista('prueba-dc-01.bin'), pista('prueba-dc-02.raw'), pista('prueba-dc-03.bin')]
+    const lineas = new TextDecoder().decode(fixture('prueba-dc.gdi')).trim().split(/\r?\n/)
+    const corto = await agruparDiscos([fichero('prueba-dc.gdi', lineas.slice(0, -1).join('\n') + '\n'), ...pistas().slice(0, 2)])
+    expect(corto.discos).toHaveLength(0)
+    expect(corto.incompletos).toEqual(['prueba-dc.gdi'])
+    expect(ficherosDelGdi('2\n1 0 4 2352 Juego (Track 1).bin 0\n2 756 0 2352 Juego (Track 2).raw 0\n')).toEqual(['Juego (Track 1).bin', 'Juego (Track 2).raw'])
+  })
+
+  it('un disco dentro de un .zip se ve en su índice, sin leerlo; un juego de cartucho, no (v0.94.1)', async () => {
+    const mirar = (nombres: Record<string, number>) => {
+      const b = new Blob([zipSync(Object.fromEntries(Object.entries(nombres).map(([n, tam]) => [n, new Uint8Array(tam)]))) as BlobPart])
+      return discoEnZip(leerBlob(b), b.size)
+    }
+    expect(await mirar({ 'Juego/Juego.cue': 10, 'Juego/Juego.bin': 5000 })).toBe(true)
+    expect(await mirar({ 'juego.iso': 5000, 'leeme.txt': 1 })).toBe(true)
+    expect(await mirar({ 'Juego.3ds': 5000 })).toBe(true)
+    expect(await mirar({ 'Sonic.bin': 5000, 'leeme.txt': 1 })).toBe(false)
+    expect(await mirar({ 'juego.gba': 5000 })).toBe(false)
+    expect(await discoEnZip(leerBlob(new Blob(['no es un zip'])), 12)).toBe(false)
   })
 
   it('el CHD de GD-ROM se reconoce por sus metadatos, también desde otra biblioteca', async () => {

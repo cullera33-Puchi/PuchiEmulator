@@ -32,6 +32,17 @@ describe('juegos de Nintendo 3DS (v0.89.0)', () => {
     expect(paquete.new3ds).toBeUndefined()
   })
 
+  it('una copia cortada se rechaza y lo dice; una recortada, sin el relleno del final, vale (v0.94.1)', async () => {
+    const motivo = { motivo: expect.stringContaining('incompleto') }
+    const cia = fixture('prueba-3ds.cia')
+    expect(await reconocer3ds(fichero('corto.cia', cia.subarray(0, cia.length - 4096)))).toEqual(motivo)
+    const cartucho = fixture('prueba-3ds.3ds')
+    const v = new DataView(cartucho.buffer)
+    const fin = (v.getUint32(0x120, true) + v.getUint32(0x124, true)) * 0x200
+    expect(await reconocer3ds(fichero('corto.3ds', cartucho.subarray(0, fin - 1)))).toEqual(motivo)
+    expect(await reconocer3ds(fichero('recortado.3ds', cartucho.subarray(0, fin)))).toMatchObject({ formato: 'cci' })
+  })
+
   it('un juego cifrado se rechaza con su motivo; uno descifrado sin la marca se arregla', async () => {
     const b = fixture('prueba-3ds.3ds')
     const p = programaDe(b)

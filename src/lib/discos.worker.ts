@@ -6,7 +6,7 @@
 import { CARPETA_DISCOS, type FicheroEscrito } from './discos'
 import { CARPETA_ROMS } from './romsFichero'
 import { abrirJuegoVita } from './juegoVita'
-import { finalDePaquete, PAQUETE_VITA, sobraDelJuego, type EntradaPaquete } from './paqueteVita'
+import { finalDePaquete, idDeVita, PAQUETE_VITA, sobraDelJuego, type EntradaPaquete } from './paqueteVita'
 import { Sha1 } from './sha1'
 
 const TROZO = 8 * 1024 * 1024
@@ -86,7 +86,7 @@ async function atenderRom(o: { orden: 'rom'; id: string; datos: ArrayBuffer }): 
 
 /**
  * Un juego de PS Vita (v0.94.0) a un solo fichero: los suyos, sin comprimir y uno detrás de otro, con el índice al
- * final. El identificador sale del código del juego, y no de los datos: la partida vale aunque la copia sea otra
+ * final. El identificador, de `idDeVita`
  */
 async function copiarVita(o: { carpeta: string; ficheros: File[]; rutas?: string[] }): Promise<void> {
   try {
@@ -123,9 +123,7 @@ async function copiarVita(o: { carpeta: string; ficheros: File[]; rutas?: string
     } finally {
       await acceso.close()
     }
-    const id = new Sha1()
-    id.actualizar(new TextEncoder().encode(`ps vita ${juego.serie || juego.titulo}`))
-    self.postMessage({ hecho: { sha1: id.resumen(), tam: en } })
+    self.postMessage({ hecho: { sha1: idDeVita(juego), tam: en } })
   } catch (err) {
     const error = err as DOMException
     self.postMessage({ error: error?.name === 'QuotaExceededError' ? 'No cabe en el iPhone: libera espacio y vuelve a intentarlo.' : (error?.message ?? String(err)) })

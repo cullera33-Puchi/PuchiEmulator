@@ -50,7 +50,7 @@ if [ -n "${PRUEBAS:-}" ]; then SALIDA="$TRABAJO/prueba.js"; else SALIDA="$RAIZ/p
 emcc -O3 -fwasm-exceptions -DPF_GL -DPF_TRUCOS -DPF_GATILLOS -I"$RAIZ/nucleos" -c "$RAIZ/nucleos/puente.c" -o "$CONSTRUCCION/puente.o"
 # --profiling-funcs: con los nombres de las funciones, un fallo en el iPhone dice dónde ha sido
 # -sALLOW_TABLE_GROWTH: el código traducido se apunta en la tabla de funciones del núcleo
-em++ -O3 -fwasm-exceptions "$CONSTRUCCION/puente.o" -Wl,--start-group $(find "$CONSTRUCCION" -name '*.a') -Wl,--end-group -o "$SALIDA" \
+em++ -O3 -fwasm-exceptions "$CONSTRUCCION/puente.o" -Wl,--start-group $(find "$CONSTRUCCION/" -name '*.a') -Wl,--end-group -o "$SALIDA" \
 	-sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=crearNucleo -sENVIRONMENT=web,worker \
 	-sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=134217728 -sSTACK_SIZE=1048576 -sFILESYSTEM=1 -sINVOKE_RUN=0 \
 	"-sEXPORTED_FUNCTIONS=$EXPORTADAS" \

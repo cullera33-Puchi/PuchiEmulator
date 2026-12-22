@@ -17,7 +17,10 @@ int puchi_ajustes_arm[PUCHI_ARM_NUM_AJUSTES] = {
     0,      // paso exacto
     1,      // avisos sin efecto
     0,      // medir tiempos
-    8,      // regiones por módulo
+    1,      // regiones por módulo: juntar varias no ha salido a cuenta
     2,      // veces vistas
+    0,      // NaN fijo
+    64,     // KB para llamadas anidadas
+    32,     // espera
 };
 }

@@ -8,7 +8,7 @@ import { cambiarAjustes, useAjustes } from '../lib/ajustes'
 import { CLAVES_PANTALLA, cambiarMandoJuego, controlesDe, tieneControlesPropios, usarControlesGenerales, type ControlesMando } from '../lib/mandoJuego'
 import type { PackGuardado } from '../lib/almacen'
 import type { Sistema } from '../lib/sistemas'
-import { esLibro, type Pantallas3ds } from '../emulador/pantallasDS'
+import { esLibro, type Pantallas3ds, type PantallasDS } from '../emulador/pantallasDS'
 import { Check } from 'lucide-react'
 import { Interruptor, Segmentado } from './Interfaz'
 import { soloUnHiloGc } from '../lib/discoGc'
@@ -30,11 +30,14 @@ const OPCIONES_3DS: [Pantallas3ds, string, string][] = [
   ['una', 'Solo una', 'Lo más grande posible, y un botón con flechas para pasar a la otra'],
 ]
 
-export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sistema; serie?: string; texturas?: PackGuardado } } = {}) {
+export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sistema; serie?: string; texturas?: PackGuardado; pantallas?: string } } = {}) {
   const ajustes = useAjustes()
   const a = juego ? controlesDe(ajustes, juego.id) : ajustes
   const cambiar = (cambio: Partial<ControlesMando>) => (juego ? cambiarMandoJuego(juego.id, cambio) : cambiarAjustes(cambio))
   const s = juego?.sistema
+  // La disposición que se ve (v0.94.1): con el mando enganchado, la app pone otra si no se ha elegido ninguna
+  const pantallasDS = s === 'nds' && juego?.pantallas ? (juego.pantallas as PantallasDS) : a.pantallasDS
+  const pantallas3ds = s === 'n3ds' && juego?.pantallas ? (juego.pantallas as Pantallas3ds) : a.pantallas3ds
   const verSnes = !s || s === 'snes'
   const verDS = !s || s === 'nds'
   const verN64 = !s || s === 'n64'
@@ -197,7 +200,7 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
                   <button
                     key={valor}
                     role="radio"
-                    aria-checked={a.pantallas3ds === valor}
+                    aria-checked={pantallas3ds === valor}
                     aria-label={titulo}
                     onClick={() => cambiar({ pantallas3ds: valor })}
                     className={`flex w-full items-center gap-3 px-3 py-2.5 text-left ${i > 0 ? 'border-t border-zinc-200 dark:border-zinc-700' : ''}`}
@@ -206,7 +209,7 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
                       <span className="block texto-16">{titulo}</span>
                       <span className="block texto-13 text-zinc-500">{detalle}</span>
                     </span>
-                    {a.pantallas3ds === valor && <Check size={20} className="shrink-0 text-acento dark:text-acento-oscuro" />}
+                    {pantallas3ds === valor && <Check size={20} className="shrink-0 text-acento dark:text-acento-oscuro" />}
                   </button>
                 ))}
               </div>
@@ -345,14 +348,14 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
               <span>{juego ? 'Pantallas' : 'Pantallas de Nintendo DS'}</span>
               <div className="overflow-hidden rounded-[10px] bg-zinc-100 dark:bg-zinc-800" role="radiogroup" aria-label="Pantallas de Nintendo DS">
                 {OPCIONES_DS.map(([valor, titulo, detalle], i) => {
-                  const elegida = valor === 'libro' ? esLibro(a.pantallasDS) : a.pantallasDS === valor
+                  const elegida = valor === 'libro' ? esLibro(pantallasDS) : pantallasDS === valor
                   return (
                     <button
                       key={valor}
                       role="radio"
                       aria-checked={elegida}
                       aria-label={titulo}
-                      onClick={() => cambiar({ pantallasDS: valor === 'libro' ? (esLibro(a.pantallasDS) ? a.pantallasDS : 'libro-derecha') : valor })}
+                      onClick={() => cambiar({ pantallasDS: valor === 'libro' ? (esLibro(pantallasDS) ? pantallasDS : 'libro-derecha') : valor })}
                       className={`flex w-full items-center gap-3 px-3 py-2.5 text-left ${i > 0 ? 'border-t border-zinc-200 dark:border-zinc-700' : ''}`}
                     >
                       <span className="min-w-0 flex-1">
@@ -364,10 +367,10 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
                   )
                 })}
               </div>
-              {esLibro(a.pantallasDS) && (
+              {esLibro(pantallasDS) && (
                 <Segmentado
                   etiqueta="Pantalla táctil"
-                  valor={a.pantallasDS}
+                  valor={pantallasDS}
                   opciones={[
                     ['libro-izquierda', 'Táctil a la izquierda'],
                     ['libro-derecha', 'Táctil a la derecha'],
@@ -375,7 +378,7 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
                   alCambiar={(v) => cambiar({ pantallasDS: v })}
                 />
               )}
-              {a.pantallasDS === 'grande' && (
+              {pantallasDS === 'grande' && (
                 <Segmentado
                   etiqueta="Tamaño de la miniatura"
                   valor={a.tamanoMiniDS}
@@ -466,7 +469,7 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
         {verPs2 &&
           ' PlayStation 2 (en pruebas): «Redondear como la consola» hace las cuentas con decimales como la PS2; sin él, algunos juegos atraviesan paredes o suelos. «Redondear también la geometría» lo aplica a las figuras en 3D: prueba para sombras y polígonos que salen estirados, y puede frenar algo. «Dos hilos» hace el dibujo a la vez que el resto de la consola, en otro hilo del iPhone: los juegos más cargados van más fluidos; quítalo si un juego va peor o falla. «Saltar dibujos repetidos» no manda a la tarjeta gráfica lo que ya tiene puesto: va más fluido; quítalo si algo se ve mal. «Copiar lo dibujado» pasa a la memoria de la consola lo que el juego dibuja para usarlo después como imagen (sombras, reflejos, efectos): sin él, salen negros o con rayas; si un juego va lento con él, se apaga solo. Dentro de un juego, se aplica al cerrar el menú: el juego se vuelve a abrir solo y sigue en el mismo punto.'}
         {verDS && ' Pantallas de DS: «Libro» es para los juegos que se juegan con la consola de lado (Hotel Dusk, Last Window, Brain Training): gira el iPhone y elige el lado de la táctil como en el juego. En «Grande y pequeña», arrastra la miniatura para moverla y tócala para cambiar cuál va grande. «Lado a lado» se ve mejor con el iPhone en horizontal.'}
-        {' Filtro «Consola»: la rejilla de la pantalla LCD en las portátiles y las líneas de la tele en Super Nintendo.'}
+        {' Filtro «Consola»: la rejilla de la pantalla LCD en las portátiles y las líneas de la tele en las de sobremesa.'}
         {' Ahorrar batería: el juego va a su velocidad, pero la imagen se actualiza 30 veces por segundo en lugar de 60. Se ve algo menos fluido y el iPhone dibuja la mitad de veces; la emulación cuesta lo mismo.'}
       </p>
     </>

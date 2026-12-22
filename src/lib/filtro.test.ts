@@ -5,7 +5,7 @@ const f = (...a: Parameters<typeof filtroPintado>) => filtroPintado(...a).filtro
 
 describe('filtro de imagen (v0.54.2 y v0.55.0)', () => {
   it('«Consola» es la rejilla en las portátiles y las líneas en las de sobremesa', () => {
-    for (const s of ['gb', 'gbc', 'gba', 'gg', 'nds'] as const) expect(f('consola', s, 3, 3)).toBe('lcd')
+    for (const s of ['gb', 'gbc', 'gba', 'gg', 'nds', 'psp'] as const) expect(f('consola', s, 3, 3)).toBe('lcd')
     for (const s of ['nes', 'snes', 'n64', 'psx', 'md', 'mcd', 'sms', 'saturn', 'neogeo'] as const) expect(f('consola', s, 3, 3)).toBe('tv')
   })
   it('lo elegido a mano se respeta si el píxel del juego es grande', () => {

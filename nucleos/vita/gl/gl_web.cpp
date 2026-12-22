@@ -50,6 +50,7 @@ struct Mapa {
 struct Muestra {
     GLint donde = -1; // uniform con el orden de los canales
     int unidad = 0;
+    int hueco = 0; // de qué clase es: 0, 2D; 1, cubo; 2, 2D por capas
     GLint puesto[4] = { -1, -1, -1, -1 };
 };
 struct Programa {
@@ -103,6 +104,7 @@ bool es_profundidad(GLenum f) {
 bool es_comprimido(GLenum f) {
     return (f >= 0x83F0 && f <= 0x83F3) || (f >= 0x8C4C && f <= 0x8C4F) || (f >= 0x9270 && f <= 0x9279) || (f >= 0x93B0 && f <= 0x93DD) || (f >= 0x8DBB && f <= 0x8DBE) || (f >= 0x8E8C && f <= 0x8E8F);
 }
+bool es_srgb(GLenum f) { return f == GL_SRGB8_ALPHA8 || f == GL_SRGB8; }
 struct Pareja {
     GLenum formato, tipo;
     int bytes;
@@ -557,6 +559,19 @@ static void w_GetSynciv(GLsync, GLenum, GLsizei, GLsizei *l, GLint *v) {
 static void w_Finish() {}
 static void w_BeginQuery(GLenum d, GLuint q) { glBeginQuery(d == SAMPLES_PASSED ? GL_ANY_SAMPLES_PASSED : d, q); }
 static void w_EndQuery(GLenum d) { glEndQuery(d == SAMPLES_PASSED ? GL_ANY_SAMPLES_PASSED : d); }
+// WebGL solo da el resultado de una consulta cuando la página ha vuelto a su bucle: preguntado antes, dice 0 («no se
+// ve»). El parche de Vita3K (complete_readbacks) espera al siguiente fotograma; aquí, si se pregunta antes, «se ve»
+static void w_GetQueryObjectuiv(GLuint q, GLenum que, GLuint *v) {
+    if (que == GL_QUERY_RESULT) {
+        GLuint lista = 0;
+        glGetQueryObjectuiv(q, GL_QUERY_RESULT_AVAILABLE, &lista);
+        if (!lista) {
+            *v = 1;
+            return;
+        }
+    }
+    glGetQueryObjectuiv(q, que, v);
+}
 
 // ------------------------------------------------------------------ texturas
 static GLint envoltura(GLint v) {
@@ -798,7 +813,10 @@ static void leer(GLuint t, GLint nivel, GLint x, GLint y, GLsizei a, GLsizei h, 
     const Pareja p = pareja(texturas[t].interno);
     if (tipo == INT_8888_REV)
         tipo = GL_UNSIGNED_BYTE;
-    if (formato == GL_RGBA && (tipo == GL_UNSIGNED_BYTE || tipo == GL_FLOAT)) {
+    // WebGL lee en bytes lo de bytes y en coma flotante lo de coma flotante: lo cruzado se convierte (v0.94.1)
+    const bool flota = p.tipo == GL_HALF_FLOAT || p.tipo == GL_FLOAT || p.tipo == GL_UNSIGNED_INT_10F_11F_11F_REV;
+    const bool cruzada = flota ? tipo == GL_UNSIGNED_BYTE : p.tipo == GL_UNSIGNED_BYTE && (tipo == GL_FLOAT || tipo == GL_HALF_FLOAT);
+    if (!cruzada && formato == GL_RGBA && (tipo == GL_UNSIGNED_BYTE || tipo == GL_FLOAT)) {
         glReadPixels(x, y, a, h, formato, tipo, datos);
         return;
     }
@@ -816,14 +834,26 @@ static void leer(GLuint t, GLint nivel, GLint x, GLint y, GLsizei a, GLsizei h, 
     const GLuint pbo = bufers[GL_PIXEL_PACK_BUFFER];
     if (pbo)
         glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
-    if (tipo == GL_UNSIGNED_BYTE) {
+    if (cruzada && flota) {
+        std::vector<float> v(static_cast<size_t>(a) * h * 4);
+        glReadPixels(x, y, a, h, GL_RGBA, GL_FLOAT, v.data());
+        for (size_t i = 0; i < static_cast<size_t>(a) * h; i++)
+            for (int c = 0; c < n; c++)
+                sal[i * n + c] = static_cast<uint8_t>(std::clamp(v[i * 4 + c], 0.f, 1.f) * 255.f + 0.5f);
+    } else if (tipo == GL_UNSIGNED_BYTE) {
         std::vector<uint8_t> v(static_cast<size_t>(a) * h * 4);
         glReadPixels(x, y, a, h, GL_RGBA, GL_UNSIGNED_BYTE, v.data());
         for (size_t i = 0; i < static_cast<size_t>(a) * h; i++)
             memcpy(&sal[i * n], &v[i * 4], n);
     } else {
         std::vector<float> v(static_cast<size_t>(a) * h * 4);
-        glReadPixels(x, y, a, h, GL_RGBA, GL_FLOAT, v.data());
+        if (cruzada) {
+            std::vector<uint8_t> b(v.size());
+            glReadPixels(x, y, a, h, GL_RGBA, GL_UNSIGNED_BYTE, b.data());
+            for (size_t i = 0; i < b.size(); i++)
+                v[i] = b[i] / 255.f;
+        } else
+            glReadPixels(x, y, a, h, GL_RGBA, GL_FLOAT, v.data());
         for (size_t i = 0; i < static_cast<size_t>(a) * h; i++)
             for (int c = 0; c < n; c++) {
                 if (tipo == GL_FLOAT)
@@ -876,7 +906,36 @@ static void w_CopyImageSubData(GLuint o, GLenum, GLint no, GLint xo, GLint yo, G
         return;
     }
     const Pareja po = pareja(to.interno), ps = pareja(ts.interno);
-    if (po.formato == ps.formato && po.tipo == ps.tipo && !es_comprimido(to.interno)) {
+    const bool iguales = po.formato == ps.formato && po.tipo == ps.tipo && !es_comprimido(to.interno);
+    if (iguales && es_srgb(to.interno) != es_srgb(ts.interno)) {
+        // WebGL no deja copiar entre una imagen normal y una sRGB (v0.94.1): los mismos bytes por un búfer de la
+        // tarjeta gráfica, sin pasar por la memoria
+        static GLuint paso = 0;
+        static GLsizeiptr hay = 0;
+        const GLsizeiptr hace = static_cast<GLsizeiptr>(a) * h * po.bytes;
+        const GLuint pp = bufers[GL_PIXEL_PACK_BUFFER], pu = bufers[GL_PIXEL_UNPACK_BUFFER];
+        if (!paso)
+            glGenBuffers(1, &paso);
+        w_BindBuffer(GL_PIXEL_PACK_BUFFER, paso);
+        if (hay < hace) {
+            glBufferData(GL_PIXEL_PACK_BUFFER, hace, nullptr, GL_STREAM_COPY);
+            hay = hace;
+        }
+        {
+            Lectura marco(o, no);
+            glReadPixels(xo, yo, a, h, po.formato, po.tipo, nullptr);
+        }
+        w_BindBuffer(GL_PIXEL_PACK_BUFFER, pp);
+        w_BindBuffer(GL_PIXEL_UNPACK_BUFFER, paso);
+        {
+            SinPaso sp;
+            Atado at(GL_TEXTURE_2D, s);
+            glTexSubImage2D(GL_TEXTURE_2D, ns, xs, ys, a, h, ps.formato, ps.tipo, nullptr);
+        }
+        w_BindBuffer(GL_PIXEL_UNPACK_BUFFER, pu);
+        return;
+    }
+    if (iguales) {
         Lectura marco(o, no);
         Atado at(GL_TEXTURE_2D, s);
         glCopyTexSubImage2D(GL_TEXTURE_2D, ns, xs, ys, xo, yo, a, h);
@@ -1152,6 +1211,14 @@ static void prepara(GLuint p) {
                 glGetUniformiv(p, u, &v);
             m.unidad = v;
         }
+        const char *nombre = o.c_str();
+        GLuint indice = GL_INVALID_INDEX;
+        glGetUniformIndices(p, 1, &nombre, &indice);
+        if (indice != GL_INVALID_INDEX) {
+            GLint clase = 0;
+            glGetActiveUniformsiv(p, 1, &indice, GL_UNIFORM_TYPE, &clase);
+            m.hueco = clase == GL_SAMPLER_CUBE ? 1 : clase == GL_SAMPLER_2D_ARRAY ? 2 : 0;
+        }
         if (m.donde >= 0)
             x.muestras.push_back(m);
     }
@@ -1171,8 +1238,8 @@ static void ordena() {
     if (it == programas.end())
         return;
     for (Muestra &m : it->second.muestras) {
-        const auto &u = puestas[m.unidad];
-        const GLuint t = u[0] ? u[0] : u[1];
+        // La textura de su clase (v0.94.1): en la misma unidad puede haber quedado puesta otra de 2D
+        const GLuint t = puestas[m.unidad][m.hueco];
         static const GLint propio[4] = { GL_RED, GL_GREEN, GL_BLUE, GL_ALPHA };
         const auto tt = texturas.find(t);
         const GLint *c = tt == texturas.end() ? propio : tt->second.canales;
@@ -1231,7 +1298,7 @@ const Funcion FUNCIONES[] = {
     F(PixelStorei), F(ActiveTexture), F(BindTexture), F(DeleteTextures), F(BindSampler), F(BindFramebuffer), F(DeleteFramebuffers), F(BindBuffer),
     F(BindBufferRange), F(BindBufferBase), F(DeleteBuffers), F(BufferData), F(BufferSubData), F(BufferStorage), F(MapBufferRange), F(UnmapBuffer),
     F(GetBufferSubData), F(BindVertexArray), F(DeleteVertexArrays), F(FenceSync), F(ClientWaitSync), F(DeleteSync), F(GetSynciv), F(Finish), F(BeginQuery),
-    F(EndQuery), F(TexParameteri), F(TexParameterf), F(TexParameteriv), F(GetTexParameteriv), F(GetTexLevelParameteriv), F(SamplerParameteri),
+    F(EndQuery), F(GetQueryObjectuiv), F(TexParameteri), F(TexParameterf), F(TexParameteriv), F(GetTexParameteriv), F(GetTexLevelParameteriv), F(SamplerParameteri),
     F(TexImage2D), F(TexSubImage2D), F(TexStorage2D), F(CompressedTexImage2D), F(CompressedTexSubImage2D), F(ReadPixels), F(GetTexImage),
     F(GetTextureSubImage), F(GetTextureLevelParameteriv), F(CopyImageSubData), F(ClearTexSubImage), F(ClearTexImage), F(FramebufferTexture),
     F(CreateShader), F(DeleteShader), F(ShaderSource), F(GetShaderiv), F(AttachShader), F(LinkProgram), F(DeleteProgram), F(UseProgram), F(DrawArrays),

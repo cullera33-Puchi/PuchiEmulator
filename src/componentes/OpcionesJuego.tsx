@@ -8,7 +8,7 @@ import { useRef, useState, type ReactElement } from 'react'
 import { altavoz } from '../emulador/audio'
 import { leerAjustes } from '../lib/ajustes'
 import {
-  actualizarJuego,
+  modificarJuego,
   borrarEstado,
   borrarProgreso,
   borrarSoloPartida,
@@ -31,7 +31,7 @@ import { conEstado as estadoNuevo, ESTADOS, estadoDe, NOMBRE_ESTADO, quitarDeLaB
 import { compartirFichero } from '../lib/copias'
 import { duracion, porJuego } from '../lib/estadisticas'
 import { cuando, plural, tamano } from '../lib/formato'
-import { avisoTamano, extensionPartida, nombreFicheroPartida, problemaPartida } from '../lib/partidaFichero'
+import { avisoTamano, extensionPartida, nombreFicheroPartida, partidaEnCarpeta, problemaPartida } from '../lib/partidaFichero'
 import { registrar } from '../lib/registro'
 import { crearCopia } from '../lib/seguridad'
 import { SISTEMAS } from '../lib/sistemas'
@@ -94,16 +94,15 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
   }
 
   const cambiarFavorito = async (j: Juego) => {
-    const nuevo = { ...j, favorito: !j.favorito }
-    await actualizarJuego(nuevo)
+    // Sobre la ficha de ahora (v0.94.1): entretanto puede haberse guardado su carátula o su versión
+    const nuevo = (await modificarJuego(j.id, (x) => ({ ...x, favorito: !j.favorito }))) ?? j
     setDetalle((d) => (d ? { ...d, juego: nuevo } : d))
     await alCambiar()
     avisar(nuevo.favorito ? 'Añadido a favoritos' : 'Quitado de favoritos')
   }
 
   const cambiarEstado = async (j: Juego, estado: EstadoJuego) => {
-    const nuevo = estadoNuevo(j, estado)
-    await actualizarJuego(nuevo)
+    const nuevo = (await modificarJuego(j.id, (x) => estadoNuevo(x, estado))) ?? j
     setDetalle((d) => (d ? { ...d, juego: nuevo } : d))
     registrar('info', 'Estado del juego cambiado', { estado })
     await alCambiar()
@@ -112,10 +111,10 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
   const renombrar = async (j: Juego) => {
     const nombre = window.prompt('Nombre del juego', j.nombre)?.trim()
     if (!nombre || nombre === j.nombre) return
-    await actualizarJuego({ ...j, nombre })
+    await modificarJuego(j.id, (x) => ({ ...x, nombre }))
     setDetalle(null)
     await alCambiar()
-    avisar('Nombre cambiado', { fn: () => void actualizarJuego(j).then(alCambiar) })
+    avisar('Nombre cambiado', { fn: () => void modificarJuego(j.id, (x) => ({ ...x, nombre: j.nombre })).then(alCambiar) })
   }
 
   const quitar = async (j: Juego) => {
@@ -150,13 +149,13 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
     const j = importandoEn.current
     if (selectorPartida.current) selectorPartida.current.value = ''
     if (!f || !j) return
-    const problema = problemaPartida(f.size)
+    const problema = problemaPartida(f.size, j.sistema, new Uint8Array(await f.slice(0, 16).arrayBuffer()))
     if (problema) {
       avisar(problema)
       return
     }
     const [anterior, auto] = await Promise.all([leerPartida(j.id), leerEstado(j.id, 'auto')])
-    const aviso = avisoTamano(f.size, anterior?.datos.byteLength)
+    const aviso = avisoTamano(f.size, anterior?.datos.byteLength, j.sistema)
     const ok = await confirmar({
       titulo: `¿Usar «${f.name}» como partida de «${j.nombre}»?`,
       mensaje: [
@@ -374,7 +373,11 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
                 Importar una partida desde Archivos
               </button>
             </div>
-            <p className="pie-grupo">La partida que guardas dentro del juego, en el formato de la mayoría de emuladores: para llevarla a otro o traerla de otro. Los estados guardados no van en el fichero.</p>
+            <p className="pie-grupo">
+              {partidaEnCarpeta(detalle.juego.sistema)
+                ? 'La partida que guardas dentro del juego, en un formato propio de esta app: para tener una copia o llevarla a otro iPhone. Los estados guardados no van en el fichero.'
+                : 'La partida que guardas dentro del juego, en el formato de la mayoría de emuladores: para llevarla a otro o traerla de otro. Los estados guardados no van en el fichero.'}
+            </p>
 
             <div className="lista mt-5">
               <button className="fila text-red-600 dark:text-red-500" onClick={() => void quitar(detalle.juego)}>

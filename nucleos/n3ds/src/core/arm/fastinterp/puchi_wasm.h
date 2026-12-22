@@ -51,17 +51,34 @@ struct PuchiEspacio {
         std::vector<std::pair<u32, u32>> rangos; // de código, para invalidar
         std::vector<std::unique_ptr<BasicBlock>> pasos;
         std::unique_ptr<u32[]> tabla;
+        std::vector<u32> paginas; // las que toca, sin repetir
+        u32 sitio = 0;            // en `regiones`
+        double nacida = 0;        // cuándo se tradujo (ms)
     };
     static constexpr u32 TAM = 1 << 14;
     std::shared_ptr<Memory::PageTable> tablaPaginas;
     std::vector<Entrada> rapida;
     std::unordered_map<u32, Entrada> todas;
-    std::unordered_set<u32> vistos; // principios de bloque ya ejecutados
+    // Por página, para que invalidar unos pocos bytes no recorra todo (v0.94.1): los módulos .cro invalidan de 4 en 4
+    // bytes al colocarse, y con miles de bloques cada uno costaba más de un milisegundo
+    std::unordered_map<u32, std::vector<Region*>> porPagina;
+    std::unordered_map<u32, std::unordered_set<u32>> vistos; // principios de bloque ya ejecutados
+    bool visto(u32 k) const {
+        const auto it = vistos.find(k >> 12);
+        return it != vistos.end() && it->second.count(k);
+    }
+    void ver(u32 k) {
+        vistos[k >> 12].insert(k);
+    }
     std::unordered_map<u32, u32> tiradas;
     std::unordered_map<u32, u32> veces;
     std::vector<std::unique_ptr<Region>> regiones;
     std::vector<u32> calientes;
-    std::vector<bool> conCodigo; // páginas con algo de lo anterior
+    // Cambia cuando se tira todo por no pasar del tope: cada núcleo tira entonces los bloques de su intérprete, que
+    // si no, ya pasaron de la cuenta y no volverían a traducirse
+    u32 generacion = 0;
+    bool lleno() const;
+    void quitar(Region& r);
 
     PuchiEspacio();
     ~PuchiEspacio();

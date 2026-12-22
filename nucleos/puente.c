@@ -547,6 +547,9 @@ void pf_descargar(void) {
 
 EMSCRIPTEN_KEEPALIVE
 void pf_reiniciar(void) {
+#ifdef PF_TRUCOS
+	trDeshacer();
+#endif
 	retro_reset();
 #ifdef PF_TRUCOS
 	trOlvidar(true);
@@ -685,6 +688,7 @@ EMSCRIPTEN_KEEPALIVE bool pf_guardar_estado(void *destino, size_t tam) {
 }
 EMSCRIPTEN_KEEPALIVE bool pf_cargar_estado(const void *origen, size_t tam) {
 	size_t extra = trBuscar(origen, tam);
+	trDeshacer();
 	resultado = retro_unserialize(origen, tam - extra) ? 1 : 0;
 	if (resultado) trCargado((const uint8_t *) origen + tam - extra, extra);
 	return resultado != 0;

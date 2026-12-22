@@ -13,7 +13,7 @@
  * (src/lib/codigosTrucos.ts): «#» y órdenes separadas por «;», cada una letra, tamaño, dirección y valor en
  * hexadecimal, «w1:10E3B7:5». Letras:
  *   w  escribe el valor en cada fotograma
- *   u  lo escribe una sola vez (al ponerlo y al reiniciar la consola)
+ *   u  lo escribe una sola vez (al ponerlo, al reiniciar la consola y al cargar un estado, v0.94.1)
  *   e, n, m, g  condición: igual, distinto, menor o mayor. Si no se cumple, se salta la orden siguiente que
  *               no sea condición
  *
@@ -103,22 +103,30 @@ static bool trCumpleParaDeshacer(int i) {
 	return ok;
 }
 
-static void trVaciar(void) {
+/*
+ * Devuelve a la memoria lo de antes de los trucos, sin quitarlos. También antes de cargar un estado y de reiniciar
+ * (v0.94.1): los que cambian la ROM (Neo Geo) no van en el estado, y al olvidar lo de antes ya no se podían quitar.
+ */
+static void trDeshacer(void) {
 	for (int i = nOrdenes - 1; i >= 0; i--) {
 		struct orden_truco *o = &ordenes[i];
 		if (!o->capturado || puchi_leer(o->dir, o->tam) != o->valor) continue;
 		if (i > 0 && trEsCondicion(ordenes[i - 1].tipo) && !trCumpleParaDeshacer(i)) continue;
 		puchi_escribir(o->dir, o->antes, o->tam);
 	}
+}
+
+static void trVaciar(void) {
+	trDeshacer();
 	nOrdenes = 0;
 }
 
-/* La memoria ha cambiado entera (estado cargado o consola reiniciada): lo de antes ya no vale */
+/*
+ * La memoria ha cambiado entera (estado cargado o consola reiniciada): lo de antes ya no vale, y los de una sola
+ * vez se vuelven a escribir (v0.94.1; al cargar un estado se quedaban sin efecto con el interruptor puesto)
+ */
 static void trOlvidar(bool encendida) {
-	for (int i = 0; i < nOrdenes; i++) {
-		ordenes[i].capturado = false;
-		if (encendida) ordenes[i].hecho = false;
-	}
+	for (int i = 0; i < nOrdenes; i++) ordenes[i].capturado = ordenes[i].hecho = false;
 	esperaTrucos = encendida ? TR_ESPERA : 0;
 }
 

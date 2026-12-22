@@ -735,6 +735,24 @@ inline Destino* EjecutaBloque(Estado& e, Bloque& b, u8* mem, u32 mascara) {
 
 }  // namespace
 
+/// Un bloque que ya se ejecuta bastante: lo apunta para traducirlo y dice si
+/// toca traducir. Se juntan unos cuantos por módulo, que cuesta menos, pero un
+/// bucle no espera a que haya más.
+static bool Toca(Espacio& esp, Bloque* b, u32 umbral) {
+    if (b->banderas & BLOQUE_NO_TRADUCIBLE)
+        return false;
+    const u32 pide = (b->banderas & BLOQUE_DENTRO) ? umbral * 4 : umbral;
+    if (b->veces < pide)
+        return false;
+    if (!(b->banderas & BLOQUE_PEDIDO)) {
+        b->banderas |= BLOQUE_PEDIDO;
+        esp.cola.push_back(b);
+        if (esp.cola.size() >= static_cast<size_t>(std::max(1, puchi_ajustes_arm[PUCHI_ARM_LOTE])))
+            return true;
+    }
+    return b->veces >= pide + static_cast<u32>(std::max(0, puchi_ajustes_arm[PUCHI_ARM_ESPERA])) && !esp.cola.empty();
+}
+
 u32 Ejecuta(Estado& e, Espacio& esp) {
     u8* const mem = esp.mem;
     const u32 mascara = esp.mascara;
@@ -768,18 +786,34 @@ u32 Ejecuta(Estado& e, Espacio& esp) {
             // Código traducido: devuelve el siguiente PC con el bit de Thumb, o
             // 1 si ha dejado el PC y el estado escritos (a mitad de un IT).
             const int antes = puchi_presupuesto;
+            const Salto* const saltos = esp.Saltos(static_cast<u32>(modo >> 32));
+            Salto s{0, b->fn | (b->entrada << 24)};
             u32 sig;
-            do {
+            for (;;) {
                 puchi_medidas_arm.entradas++;
-                sig = reinterpret_cast<Traducida>(static_cast<std::uintptr_t>(b->fn))(&e, b->entrada);
-                if (sig == 1) [[unlikely]] {
+                sig = reinterpret_cast<Traducida>(static_cast<std::uintptr_t>(s.fn & 0xFFFFFF))(&e, s.fn >> 24);
+                if (puchi_presupuesto <= 0)
+                    break;
+                s = saltos[Espacio::IndiceSalto(sig)];
+                if (s.pc == sig) [[likely]]
+                    continue;
+                if (!(sig & 1))
+                    sig &= ~3u;  // BX a ARM: el código traducido no lo alinea.
+                if (sig == 1) [[unlikely]]
                     b = esp.Busca(HazClave(e.regs[15], e.upper, e.fpscr_modo), cb);
-                } else {
+                else
                     b = esp.Busca(modo | (u64(sig & 1) << 32) | (sig & ~1u), cb);
-                    e.regs[15] = sig & ~1u;
-                    e.upper = sig & 1;
-                }
-            } while (b->fn && puchi_presupuesto > 0);
+                if (!b->fn)
+                    break;
+                esp.PonSalto(b);
+                s.fn = b->fn | (b->entrada << 24);
+            }
+            if (sig != 1) {
+                if (!(sig & 1))
+                    sig &= ~3u;
+                e.regs[15] = sig & ~1u;
+                e.upper = sig & 1;
+            }
             puchi_medidas_arm.instrTraducido += static_cast<u32>(antes - puchi_presupuesto);
 #ifdef __EMSCRIPTEN__
             if (medir) {
@@ -798,14 +832,14 @@ u32 Ejecuta(Estado& e, Espacio& esp) {
         if (e.fpscr.tipo != MARCAS_EMPAQUETADAS)
             e.fpscr.Lee();
         do {
-            if (++b->veces >= umbral && traductor && !(b->banderas & (BLOQUE_PEDIDO | BLOQUE_NO_TRADUCIBLE))) [[unlikely]] {
-                b->banderas |= BLOQUE_PEDIDO;
-                esp.cola.push_back(b);
-                e.regs[15] = b->Pc();
-                e.upper = b->Upper();
-                TraduceCola(esp, cb);
-                if (b->fn)
-                    break;
+            if (++b->veces >= umbral && traductor) [[unlikely]] {
+                if (Toca(esp, b, umbral)) {
+                    e.regs[15] = b->Pc();
+                    e.upper = b->Upper();
+                    TraduceCola(esp, cb);
+                    if (b->fn)
+                        break;
+                }
             }
             if (!(b->banderas & BLOQUE_LLAMA)) [[likely]] {
                 // Nada de fuera puede cambiar la caché: se sigue por los
@@ -821,7 +855,11 @@ u32 Ejecuta(Estado& e, Espacio& esp) {
                     e.upper = s->upper;
                     b = n;
                 } else {
-                    b->aprendido = e.regs[15] | (e.upper & 1);
+                    if (b->fin == FIN_DINAMICO && !(b->banderas & BLOQUE_VUELTA) && e.upper < 2) {
+                        if (!b->vistos)
+                            b->vistos = new Destinos;
+                        b->vistos->Ve(e.regs[15] | e.upper);
+                    }
                     modo = u64(e.fpscr_modo & kModoFpscr) << 32;
                     b = esp.Busca(HazClave(e.regs[15], e.upper, e.fpscr_modo), cb);
                 }

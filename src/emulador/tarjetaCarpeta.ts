@@ -62,7 +62,7 @@ const FICHERO = 2
  * `aunqueVacia` (v0.59.5): el juego tenía partida y se han borrado sus datos desde el propio juego.
  */
 export function empaquetarTarjeta(entradas: EntradaTarjeta[], aunqueVacia = false): Uint8Array | null {
-  if (!entradas.some((e) => e.datos) && !(aunqueVacia && entradas.length)) return null
+  if (!entradas.some((e) => e.datos) && !aunqueVacia) return null
   const texto = new TextEncoder()
   const partes = entradas.map((e) => ({ ruta: texto.encode(e.ruta), datos: e.datos }))
   const tam = 8 + partes.reduce((s, p) => s + 1 + 2 + p.ruta.length + (p.datos ? 4 + p.datos.length : 0), 0)
@@ -87,8 +87,32 @@ export function empaquetarTarjeta(entradas: EntradaTarjeta[], aunqueVacia = fals
   return salida
 }
 
+/** Lo que tiene que seguir vacía una tarjeta que tenía partida para darla por borrada desde el juego */
+export const MS_TARJETA_VACIA = 5000
+
+/**
+ * PSP, 3DS y PS Vita (v0.94.1): al borrar la única partida, la carpeta se queda sin nada, y antes no se guardaba el
+ * cambio (al reabrir, volvía). Un juego puede vaciarla un momento al guardar encima, y ese instante no es la partida.
+ */
+export class TarjetaVacia {
+  private desde: number | null = null
+
+  /** Acaba de quedarse vacía: aún no se puede dar por borrada */
+  reciente(entradas: EntradaTarjeta[], conPartida: boolean, ahora = Date.now()): boolean {
+    if (!conPartida || entradas.some((e) => e.datos)) {
+      this.desde = null
+      return false
+    }
+    this.desde ??= ahora
+    return ahora - this.desde < MS_TARJETA_VACIA
+  }
+}
+
+/** Si unos datos son el bloque de una carpeta de partidas (`empaquetarTarjeta`) */
+export const esTarjetaCarpeta = (datos: Uint8Array): boolean => datos.length >= 8 && MAGIA.every((b, k) => datos[k] === b)
+
 export function desempaquetarTarjeta(datos: Uint8Array): EntradaTarjeta[] {
-  if (datos.length < 8 || MAGIA.some((b, k) => datos[k] !== b)) return []
+  if (!esTarjetaCarpeta(datos)) return []
   const dv = new DataView(datos.buffer, datos.byteOffset, datos.byteLength)
   const texto = new TextDecoder()
   const entradas: EntradaTarjeta[] = []

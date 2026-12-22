@@ -964,6 +964,7 @@ Bloque* Compacta(IR::Block& ir, u64 clave, const OpcionesA32& op) {
 }
 
 void Libera(Bloque* b) {
+    delete b->vistos;
     std::free(b);
 }
 

@@ -139,6 +139,27 @@ enum BanderasBloque : u8 {
     BLOQUE_PEDIDO = 8,         ///< Ya está en la cola del traductor o se ha traducido.
     BLOQUE_LLAMADA = 16,       ///< Acaba en una llamada a función.
     BLOQUE_VUELTA = 32,        ///< Acaba volviendo de una función (bx lr, pop {pc}).
+    BLOQUE_DENTRO = 64,        ///< Ya está en una región, detrás de una llamada: solo se entra en él si la llamada se corta.
+};
+
+/// Destinos vistos de un salto dinámico, con el bit de Thumb.
+struct Destinos {
+    static constexpr u32 kMax = 8;
+    u32 n = 0;
+    struct {
+        u32 pc, veces;
+    } d[kMax];
+
+    void Ve(u32 pc) {
+        for (u32 i = 0; i < n; i++) {
+            if (d[i].pc == pc) {
+                d[i].veces++;
+                return;
+            }
+        }
+        if (n < kMax)
+            d[n++] = {pc, 1};
+    }
 };
 
 struct Bloque {
@@ -158,7 +179,7 @@ struct Bloque {
     u8 banderas = 0;
     u16 tam = 0;       ///< Bytes de código del juego.
     u32 vuelta = 0;    ///< Si acaba en una llamada, a dónde vuelve (con el bit de Thumb).
-    u32 aprendido = 0; ///< Último destino de un salto dinámico (con el bit de Thumb).
+    Destinos* vistos = nullptr;  ///< Lo que se ha visto de un salto dinámico que no es una vuelta.
     Destino si, no, falla;
 
     u32 Pc() const { return static_cast<u32>(clave); }

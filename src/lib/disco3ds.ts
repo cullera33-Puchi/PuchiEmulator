@@ -29,6 +29,7 @@ const leer = async (f: Blob, desde: number, n: number) => new Uint8Array(await f
 const vista = (b: Uint8Array) => new DataView(b.buffer, b.byteOffset, b.byteLength)
 const alinear = (n: number, a = 64) => Math.ceil(n / a) * a
 
+const INCOMPLETO = 'está incompleto: vuelve a copiarlo'
 const CIFRADO = 'está cifrado y la app no lleva las claves de la consola. Descífralo antes en tu 3DS con GodMode9 (botón A sobre el fichero, «Decrypt file»)'
 
 /** Nombre del juego en su ficha (SMDH), en español o, si no está, en inglés o en japonés */
@@ -124,9 +125,12 @@ export async function reconocer3ds(f: File): Promise<Juego3ds | { motivo: string
     if (texto(c, 0x100, 4) === 'NCSD') {
       formato = 'cci'
       desde = vista(c).getUint32(0x120, true) * 0x200
+      // Las copias recortadas quitan el relleno del final, no el programa (v0.94.1)
+      if (desde + vista(c).getUint32(0x124, true) * 0x200 > f.size) return { motivo: INCOMPLETO }
     } else if (texto(c, 0x100, 4) !== 'NCCH') {
       const cia = await dentroDelCia(f)
       if (!cia || 'motivo' in cia) return cia
+      if (cia.desde + cia.tam > f.size) return { motivo: INCOMPLETO }
       datos = new File([f.slice(cia.desde, cia.desde + cia.tam)], f.name)
     }
     const p = await programa(datos, desde)

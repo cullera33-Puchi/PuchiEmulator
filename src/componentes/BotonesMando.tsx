@@ -54,7 +54,7 @@ export function BotonesMando({ id, sistema }: { id: string; sistema: Sistema }) 
           <ChevronRight size={18} className="text-zinc-400" />
         </span>
       </button>
-      <Hoja abierta={abierta} alCerrar={() => setAbierta(false)} titulo="Qué hace cada botón">
+      <Hoja oscura abierta={abierta} alCerrar={() => setAbierta(false)} titulo="Qué hace cada botón">
         <Segmentado
           etiqueta="Para qué juegos"
           valor={ambito}
@@ -89,7 +89,7 @@ export function BotonesMando({ id, sistema }: { id: string; sistema: Sistema }) 
           Toca un botón del mando para cambiar lo que hace. En azul, lo que has cambiado. Lo de «Solo este juego» manda sobre lo de todos. La cruceta, Select y Start no se cambian, para que los atajos funcionen siempre.
         </p>
       </Hoja>
-      <Hoja abierta={elegido !== null} alCerrar={() => setElegido(null)} titulo={elegido === null ? '' : nombreFisico(elegido, modelo)}>
+      <Hoja oscura abierta={elegido !== null} alCerrar={() => setElegido(null)} titulo={elegido === null ? '' : nombreFisico(elegido, modelo)}>
         {elegido !== null && (
           <>
             <div className="lista">

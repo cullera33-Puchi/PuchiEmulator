@@ -1,5 +1,41 @@
 # Cambios
 
+## 0.94.1 (22/12/2026)
+
+Revisión de las quince últimas versiones (de la v0.82.1 a la v0.94.0), pedida por el usuario: cuatro revisiones independientes (motor, datos, pantallas y núcleos nuevos) y unos 40 fallos corregidos.
+
+Partidas y datos
+
+- Una partida que el iPhone no dejaba escribir (sin espacio, o al pasar a segundo plano) se perdía hasta el siguiente guardado del juego: ahora se reintenta cada segundo y al cerrar y, si sigue sin poder, se avisa.
+- PSP, Nintendo 3DS y PS Vita: borrar la única partida desde el juego no se guardaba y al volver a abrirlo reaparecía. Se da por borrada tras 5 segundos vacía.
+- Sin espacio, «Añadiendo…» se quedaba en la pantalla para siempre (el error de IndexedDB llegaba vacío) y las copias de seguridad podían quedarse esperando.
+- Al añadir juegos: un CHD de DVD añadido desde el inicio pregunta si es de PlayStation 2 o de PSP y, si acabó en la consola equivocada, se puede pasar a la otra sin perder la partida; un GDI cortado o con nombres con espacios sin comillas; un .cia o un .3ds incompletos se rechazan con su motivo; un disco dentro de un .zip se dice; y una copia de PS Vita incompleta se puede cambiar por otra.
+- Restos de copias cortadas (discos y packs de texturas), que ocupaban sitio sin verse: se borran al abrir la app.
+- La partida de PlayStation 2, PSP, 3DS y PS Vita se exporta como `.partida`, un formato propio, y solo se importan las de la app (antes valía cualquier fichero y el juego empezaba sin partida). Tope de 128 MB.
+- Cambiar el favorito, el estado o el nombre ya no pisa lo que se haya guardado entretanto en la ficha (carátula o versión del juego).
+
+Motor y núcleos
+
+- Trucos (Nintendo 64, Saturn, Mega CD, Mega Drive y Neo Geo): al cargar un estado o reiniciar con un truco puesto, en Neo Geo ya no se podía quitar, y los de una sola vez se quedaban sin efecto.
+- Nintendo 3DS: el código que un juego carga encima de otro acababa en el intérprete para siempre (el juego iba cada vez más lento), la memoria del código traducido no tenía tope y cada escritura junto a código miraba todas las regiones. Las tablas de luz, a salvo si se llena su textura a mitad de una imagen.
+- Dreamcast: lo mismo con el código que cambia, y las texturas se vigilaban en trozos de 64 KB en lugar de 4 (se rehacían las que estaban al lado de la que cambiaba).
+- PS Vita: la copia entre texturas normales y sRGB no copiaba nada en WebGL, un muestreador sin textura podía parar el dibujo, las imágenes de 16 bits con decimales se leían mal y la consulta de visibilidad paraba el juego esperando a la tarjeta gráfica.
+- PS Vita: traductor nuevo, de dos a tres veces más rápido con un programa propio que mueve muchas funciones (de unos 26 a unos 10 ms por imagen), y arreglado un fallo que podía cambiar el resultado de una instrucción que usa a la vez el acarreo y las marcas.
+- Al cerrar un juego de 3DS, PSP, Dreamcast o PS Vita se termina el hilo del motor, como en GameCube: la memoria se devuelve en el momento y no cuando Safari quiera. Los demás sueltan también lo que tienen en la tarjeta gráfica.
+- Modo tele: con el segundo disco puesto en PlayStation, la imagen adelantada se hacía con el primero.
+
+Pantallas y mando
+
+- El velo de «Añadiendo…» (y el de juntar discos y copiar texturas) no paraba el mando: A abría un juego por debajo.
+- «Hora de dormir» encima de la pausa por no tocar: el mando respondía a la de debajo.
+- El lápiz de DS y 3DS se queda levantado si la app pasa a segundo plano con el dedo puesto.
+- Con el mando usado o enganchado, «Mover y cambiar de tamaño» enseñaba la pantalla sin botones.
+- Un gatillo mantenido con Select (un atajo) ya no llega al juego en GameCube y Dreamcast.
+- Con una mano y los botones grandes, en vertical, las palancas y los botones se pisaban o se salían en PlayStation con palancas, PlayStation 2, PSP, GameCube, Dreamcast, 3DS y PS Vita. También la palanca de recreativa de Neo Geo.
+- Filtro «Consola» en PSP: la rejilla de las portátiles y no las líneas de tele.
+- El botón «Cambiar de pantalla» del mando dice por qué no hace nada en las disposiciones donde no hay una principal, y Pantalla enseña la disposición que se ve de verdad con el mando enganchado.
+- La bienvenida ya no ofrece rebobinar, y las hojas de «Qué hace cada botón» dentro de un juego salen en oscuro.
+
 ## 0.94.0 (22/12/2026)
 
 PS Vita en pruebas en la app, para Persona 4 Golden: la consola entera, con un programa de prueba propio para saber si arranca en el iPhone antes de tener el juego.

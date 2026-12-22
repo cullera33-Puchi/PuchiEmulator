@@ -772,7 +772,8 @@ export class NucleoPlay implements NucleoMotor {
     } catch {
       return null
     }
-    const datos = empaquetarTarjeta(entradas, this.conPartida)
+    // Sin las carpetas de las tarjetas (Play! las crea al arrancar) no hay nada que leer: no es una tarjeta borrada
+    const datos = empaquetarTarjeta(entradas, this.conPartida && entradas.length > 0)
     return datos ? { datos } : null
   }
 

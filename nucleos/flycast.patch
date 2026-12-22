@@ -65,7 +65,7 @@ index 6ea5355..b008214 100755
  #elif defined(__i386__) || defined(_M_IX86)
  	#define HOST_CPU CPU_X86
 diff --git a/core/emulator.cpp b/core/emulator.cpp
-index 67344ad..f24ece9 100644
+index 67344ad..7a40564 100644
 --- a/core/emulator.cpp
 +++ b/core/emulator.cpp
 @@ -16,6 +16,7 @@
@@ -84,6 +84,14 @@ index 67344ad..f24ece9 100644
  			do {
  				resetRequested = false;
  
+@@ -1139,3 +1141,7 @@ void Emulator::diskChange()
+ }
+ 
+ Emulator emu;
++
++#ifdef __EMSCRIPTEN__
++static_assert(PAGE_SIZE == 4096);
++#endif
 diff --git a/core/hw/aica/aica.cpp b/core/hw/aica/aica.cpp
 index 18b440f..49d50b1 100644
 --- a/core/hw/aica/aica.cpp
@@ -1074,10 +1082,10 @@ index 0000000..f3da7dc
 +}
 diff --git a/core/rec-wasm/rec_wasm.cpp b/core/rec-wasm/rec_wasm.cpp
 new file mode 100644
-index 0000000..fe0cee0
+index 0000000..52ae7ae
 --- /dev/null
 +++ b/core/rec-wasm/rec_wasm.cpp
-@@ -0,0 +1,1541 @@
+@@ -0,0 +1,1552 @@
 +// PuchiEmulator: traductor del SH-4 a WebAssembly (GPLv2, como Flycast)
 +//
 +// - Lo frío lo hace el intérprete de Flycast. Cuando un bloque se repite, se traduce una región: ese
@@ -1157,6 +1165,8 @@ index 0000000..fe0cee0
 +	std::vector<u32> pcs;	// dirección de cada bloque, por número de entrada (la función la lee)
 +	std::vector<Rango> rangos;
 +	u8 modo;
++	u32 entrada;		// el sitio que la pidió: por él se cuentan las veces que se ha tirado
++	double nacida;
 +};
 +
 +struct Entrada
@@ -1366,7 +1376,14 @@ index 0000000..fe0cee0
 +					if (g.literal)
 +						ponerLinea(lineasSinLiteral, g.desde >> 5);
 +					else
-+						invalidaciones[r->pcs[0]]++;
++					{
++						// El freno es para el código que cambia a cada momento: si ha durado, es que se ha
++						// cargado otro y se traduce como si fuera nuevo
++						if (emscripten_get_now() - r->nacida > 5000)
++							invalidaciones.erase(r->entrada);
++						else
++							invalidaciones[r->entrada]++;
++					}
 +					fuera.push_back(r);
 +					break;
 +				}
@@ -2355,6 +2372,8 @@ index 0000000..fe0cee0
 +		Region *r = new Region;
 +		r->id = ++idRegion;
 +		r->modo = p.modo;
++		r->entrada = p.pc;
++		r->nacida = t0;
 +		for (auto& b : t->bloques)
 +			r->pcs.push_back(b->vaddr);
 +		r->casilla = nuevaCasilla();
@@ -2436,7 +2455,7 @@ index 0000000..fe0cee0
 +		// No debería pasar. Sin esas regiones, y sin volver a intentarlo pronto
 +		for (Region *r : nuevas)
 +		{
-+			invalidaciones[r->pcs[0]] += 6;
++			invalidaciones[r->entrada] += 6;
 +			quitarRegion(r);
 +		}
 +		ERROR_LOG(DYNAREC, "módulo rechazado: %d regiones, desde %08x", (int)nuevas.size(), lote[0].pc);
@@ -2658,6 +2677,18 @@ index 99c493c..6331531 100644
  	else
  	{
  		for (u32 i = 0; i < size; i++)
+diff --git a/core/rend/TexCache.cpp b/core/rend/TexCache.cpp
+index 6d45ead..9ff8fc0 100644
+--- a/core/rend/TexCache.cpp
++++ b/core/rend/TexCache.cpp
+@@ -1269,3 +1269,7 @@ void dump_screenshot(u8 *buffer, u32 width, u32 height, bool alpha, u32 rowPitch
+ 	stbi_write_png("screenshot.png", width, height, alpha ? 4 : 3, buffer, rowPitch);
+ }
+ #endif
++
++#ifdef __EMSCRIPTEN__
++static_assert(PAGE_SIZE == 4096);
++#endif
 diff --git a/core/rend/gles/gldraw.cpp b/core/rend/gles/gldraw.cpp
 index 76bb580..e9e5510 100644
 --- a/core/rend/gles/gldraw.cpp
@@ -2747,7 +2778,7 @@ index cae5ec4..3fbee8b 100755
  	}
  
 diff --git a/core/rend/gles/gltex.cpp b/core/rend/gles/gltex.cpp
-index 075b8eb..8ae2225 100644
+index 075b8eb..9d176b0 100644
 --- a/core/rend/gles/gltex.cpp
 +++ b/core/rend/gles/gltex.cpp
 @@ -1,3 +1,4 @@
@@ -2763,6 +2794,14 @@ index 075b8eb..8ae2225 100644
  		glCheck();
  	}
  	else
+@@ -541,3 +543,7 @@ bool testBlitFramebuffer()
+ 	return true;
+ #endif
+ }
++
++#ifdef __EMSCRIPTEN__
++static_assert(PAGE_SIZE == 4096);
++#endif
 diff --git a/core/rend/gles/postprocess.h b/core/rend/gles/postprocess.h
 index a92e336..52de0f3 100644
 --- a/core/rend/gles/postprocess.h
@@ -2781,6 +2820,24 @@ index a92e336..52de0f3 100644
  
  private:
  	void init(int width, int height);
+diff --git a/core/stdclass.h b/core/stdclass.h
+index e618087..2f21238 100644
+--- a/core/stdclass.h
++++ b/core/stdclass.h
+@@ -23,6 +23,13 @@ extern const unsigned long PAGE_SIZE;
+ #define MAX_PAGE_SIZE 16384
+ #elif defined(__APPLE__) && defined(__aarch64__)
+ #define PAGE_SIZE 16384
++#elif defined(__EMSCRIPTEN__)
++// PuchiEmulator: la de Emscripten es de 64 KB y con ella una escritura tiraba las texturas de 64 KB a la redonda
++#include <climits>
++#undef PAGE_SIZE
++#undef PAGE_MASK
++#define PAGE_SIZE 4096
++#define PAGE_MASK (PAGE_SIZE-1)
+ #elif !defined(PAGE_SIZE)
+ #define PAGE_SIZE 4096
+ #endif
 diff --git a/shell/cmake/DetectArchitecture.cmake b/shell/cmake/DetectArchitecture.cmake
 index 9a4b855..8d9ccc7 100644
 --- a/shell/cmake/DetectArchitecture.cmake

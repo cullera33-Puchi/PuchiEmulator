@@ -3,7 +3,7 @@
  * dirección: la app instalada se abre siempre en el inicio, y vuelve a él si se pasa más de dos
  * horas fuera (salvo en un juego). Al salir de un juego se vuelve a la biblioteca de su consola.
  */
-import { Gamepad2, Hand, Rewind } from 'lucide-react'
+import { Gamepad2, Hand, FastForward } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useRegisterSW } from 'virtual:pwa-register/react'
 import { seVolvioDeslizando } from './componentes/gestos'
@@ -102,7 +102,7 @@ function Bienvenida() {
   const consejos = [
     { icono: Gamepad2, titulo: 'Añade tus juegos', texto: 'Con «+» eliges los ficheros en Archivos y cada uno va a su consola. Toca una consola para ver sus juegos.' },
     { icono: Hand, titulo: 'Mantén pulsado un juego', texto: 'Para poner su carátula, cambiarle el nombre o empezar desde el principio.' },
-    { icono: Rewind, titulo: 'Guarda, carga y rebobina', texto: 'En el juego tienes guardar y cargar rápido, y rebobinar manteniendo pulsado. Tu partida se guarda sola.' },
+    { icono: FastForward, titulo: 'Guarda, carga y acelera', texto: 'En el juego tienes guardar y cargar rápido, y avance rápido. Tu partida se guarda sola.' },
   ]
   return (
     <Hoja abierta={!bienvenidaVista} alCerrar={() => cambiarAjustes({ bienvenidaVista: true })} titulo="Bienvenido">

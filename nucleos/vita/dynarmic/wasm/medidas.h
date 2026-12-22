@@ -32,6 +32,7 @@ struct PuchiMedidasArm {
     std::uint32_t fallosTraducir;       ///< Regiones que el motor no ha querido compilar.
     std::uint32_t opsConAyuda;          ///< Operaciones traducidas como llamada a C++.
     std::uint32_t limpiezas;            ///< Veces que se ha liberado memoria de bloques quitados.
+    double msModulos;                   ///< De msTraducir, lo que tarda el motor en compilar e instanciar.
 };
 
 enum PuchiAjusteArm {
@@ -47,6 +48,8 @@ enum PuchiAjusteArm {
     PUCHI_ARM_LOTE = 9,           ///< Regiones por módulo como mucho.
     PUCHI_ARM_MIN_VECES = 10,     ///< Veces que tiene que haberse visto un bloque para entrar en la región de otro.
     PUCHI_ARM_NAN_FIJO = 11,      ///< Deja los NaN con el valor por defecto, para comparar en las pruebas.
+    PUCHI_ARM_HONDO = 12,         ///< KB de pila para las llamadas anidadas entre regiones, contando por lo alto; 0, siempre se vuelve al bucle de C++.
+    PUCHI_ARM_ESPERA = 13,        ///< Ejecuciones de más que espera un bloque pedido a que se junten otros en el mismo módulo.
     PUCHI_ARM_NUM_AJUSTES = 16,
 };
 

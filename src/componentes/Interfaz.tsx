@@ -18,17 +18,23 @@ export interface Accion {
   fn: () => void
 }
 
-interface Confirmacion {
+interface Pregunta {
   titulo: string
   mensaje?: string
-  aceptar: string
   destructivo?: boolean
-  resolver: (si: boolean) => void
+}
+
+interface Confirmacion extends Pregunta {
+  opciones: string[]
+  /** El índice de la opción, o null con «Cancelar» o tocando fuera */
+  resolver: (cual: number | null) => void
 }
 
 interface ValorInterfaz {
   avisar: (texto: string, accion?: Accion) => void
-  confirmar: (o: Omit<Confirmacion, 'resolver'>) => Promise<boolean>
+  confirmar: (o: Pregunta & { aceptar: string }) => Promise<boolean>
+  /** Elegir entre varias (v0.94.1), en la misma hoja: el índice de la elegida o null */
+  elegir: (o: Pregunta & { opciones: string[] }) => Promise<number | null>
   /** Quita el aviso que haya en pantalla (v0.46.0) */
   quitarAviso: () => void
 }
@@ -62,21 +68,22 @@ export function ProveedorInterfaz({ children }: { children: ReactNode }) {
     setAviso(null)
   }, [])
 
-  const confirmar = useCallback(
-    (o: Omit<Confirmacion, 'resolver'>) =>
-      new Promise<boolean>((resolver) => {
+  const elegir = useCallback(
+    (o: Pregunta & { opciones: string[] }) =>
+      new Promise<number | null>((resolver) => {
         abiertaDesde.current = Date.now()
         setConfirmacion({ ...o, resolver })
       }),
     [],
   )
+  const confirmar = useCallback(async ({ aceptar, ...o }: Pregunta & { aceptar: string }) => (await elegir({ ...o, opciones: [aceptar] })) === 0, [elegir])
 
   // El mismo objeto siempre (v0.43.2): si no, cada aviso que salía o se iba redibujaba todo el juego
-  const valor = useMemo(() => ({ avisar, confirmar, quitarAviso }), [avisar, confirmar, quitarAviso])
+  const valor = useMemo(() => ({ avisar, confirmar, elegir, quitarAviso }), [avisar, confirmar, elegir, quitarAviso])
 
-  const responder = (si: boolean) => {
+  const responder = (cual: number | null) => {
     if (Date.now() - abiertaDesde.current < GUARDIA_MS) return
-    confirmacion?.resolver(si)
+    confirmacion?.resolver(cual)
     setConfirmacion(null)
   }
 
@@ -113,7 +120,7 @@ export function ProveedorInterfaz({ children }: { children: ReactNode }) {
             style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 8px)' }}
             role="alertdialog"
             aria-label={confirmacion.titulo}
-            onClick={(e) => e.target === e.currentTarget && responder(false)}
+            onClick={(e) => e.target === e.currentTarget && responder(null)}
           >
             <div className="hoja mx-auto w-full max-w-lg">
               <div className="overflow-hidden rounded-[14px] bg-white/95 text-center backdrop-blur-xl dark:bg-zinc-800/95">
@@ -121,14 +128,17 @@ export function ProveedorInterfaz({ children }: { children: ReactNode }) {
                   <p className="texto-13 font-semibold text-zinc-500">{confirmacion.titulo}</p>
                   {confirmacion.mensaje && <p className="mt-1 texto-13 text-zinc-500">{confirmacion.mensaje}</p>}
                 </div>
-                <button
-                  className={`h-14 w-full border-t border-zinc-200 texto-20 dark:border-zinc-700 ${confirmacion.destructivo ? 'text-red-600 dark:text-red-500' : 'text-acento dark:text-acento-oscuro'}`}
-                  onClick={() => responder(true)}
-                >
-                  {confirmacion.aceptar}
-                </button>
+                {confirmacion.opciones.map((o, i) => (
+                  <button
+                    key={o}
+                    className={`h-14 w-full border-t border-zinc-200 texto-20 dark:border-zinc-700 ${confirmacion.destructivo ? 'text-red-600 dark:text-red-500' : 'text-acento dark:text-acento-oscuro'}`}
+                    onClick={() => responder(i)}
+                  >
+                    {o}
+                  </button>
+                ))}
               </div>
-              <button className="mt-2 h-14 w-full rounded-[14px] bg-white texto-20 font-semibold text-acento dark:bg-zinc-800 dark:text-acento-oscuro" onClick={() => responder(false)}>
+              <button className="mt-2 h-14 w-full rounded-[14px] bg-white texto-20 font-semibold text-acento dark:bg-zinc-800 dark:text-acento-oscuro" onClick={() => responder(null)}>
                 Cancelar
               </button>
             </div>

@@ -39,7 +39,7 @@ EM_JS(void, puchiArmQuita, (int casilla), {
 EM_JS(int, puchiArmTabla, (), { return wasmTable.length; });
 EM_JS(int, puchiArmPon, (const unsigned char* p, int n, int tabla), {
     try {
-        if (wasmTable.length < tabla) wasmTable.grow(tabla - wasmTable.length + 1024);
+        if (wasmTable.length < tabla) wasmTable.grow(tabla - wasmTable.length + 4096);
         new WebAssembly.Instance(new WebAssembly.Module(HEAPU8.slice(p, p + n)), { e: { m: wasmMemory, t: wasmTable } });
         return 1;
     } catch (x) {
@@ -180,14 +180,20 @@ struct Nodo {
     bool cabeza = false;  ///< Principio de un bucle: aquí se mira el presupuesto.
     std::unique_ptr<IR::Block> ir;
     Arista si, no, falla;
-    bool con_adivina = false;
-    u32 valor_adivina = 0;
-    Arista adivina;
+    std::vector<std::pair<u32, Arista>> adivinas;  ///< Destinos conocidos de un salto dinámico.
+    bool llama = false;  ///< Acaba llamando a una función que está en otra región...
+    Arista vuelve;       ///< ... y aquí sigue cuando vuelve.
     std::vector<int> sucs;
     std::vector<int> preds;
     std::vector<u8> sucesos;
     std::vector<size_t> sin_acarreo;  ///< SetCpsrNZC que dejan C como estaba.
     Tipos marcas = 0, fmarcas = 0;  ///< Al entrar en el nodo.
+    // Registros: de la 0 a la 14, los de siempre; los S, aparte.
+    std::vector<std::pair<u64, bool>> accesos;  ///< A registros S, en orden; cierto, escritura.
+    u32 lee = 0, pone = 0;      ///< Leídos antes de escribirlos y escritos.
+    u64 lee_s = 0, pone_s = 0, mata_s = 0;
+    u32 vivos = 0, sucios = 0;  ///< Al entrar: los que hacen falta y los que no están en el estado.
+    u64 vivos_s = 0, sucios_s = 0;
 };
 
 /// Función del juego metida en línea.
@@ -206,7 +212,8 @@ public:
             , max_bloques(static_cast<size_t>(std::max(1, puchi_ajustes_arm[PUCHI_ARM_MAX_BLOQUES])))
             , max_instr(static_cast<u32>(std::max(1, puchi_ajustes_arm[PUCHI_ARM_MAX_INSTR])))
             , en_linea(static_cast<u32>(std::max(0, puchi_ajustes_arm[PUCHI_ARM_EN_LINEA])))
-            , min_veces(static_cast<u32>(std::max(0, puchi_ajustes_arm[PUCHI_ARM_MIN_VECES]))) {}
+            , min_veces(static_cast<u32>(std::max(0, puchi_ajustes_arm[PUCHI_ARM_MIN_VECES])))
+            , hondo(puchi_ajustes_arm[PUCHI_ARM_HONDO]) {}
 
     std::vector<Nodo> nodos;
     std::vector<Contexto> ctxs;
@@ -231,9 +238,11 @@ public:
             };
             if (n.b->cond != static_cast<u8>(IR::Cond::AL))
                 sucesor(n.falla);
+            if (n.llama)
+                sucesor(n.vuelve);
             if (n.b->fin == FIN_DINAMICO) {
-                if (n.con_adivina)
-                    sucesor(n.adivina);
+                for (const auto& [pc, a] : n.adivinas)
+                    sucesor(a);
             } else {
                 sucesor(n.si);
                 if (n.b->fin != FIN_SALTO)
@@ -249,6 +258,7 @@ private:
     const u32 max_instr;
     const u32 en_linea;
     const u32 min_veces;
+    const int hondo;
     u64 modo = 0;
     std::map<std::pair<Bloque*, int>, int> puestos;
 
@@ -284,28 +294,18 @@ private:
         Bloque* b = Visto(pc, upper);
         if (!b)
             return a;
-        if (b->banderas & BLOQUE_NO_TRADUCIBLE) {
-            // Lo hace el intérprete; se vuelve a la región justo después.
-            if (b->fin == FIN_SALTO)
-                Entra(b->si.pc, b->si.upper, ctx);
-            return a;
-        }
+        if (b->banderas & BLOQUE_NO_TRADUCIBLE)
+            return a;  // Lo hace el intérprete.
         a.n = Mete(b, ctx);
         return a;
     }
 
-    /// Punto por el que se vuelve a la región desde fuera.
-    void Entra(u32 pc, u32 upper, int ctx) {
-        Bloque* b = Visto(pc, upper);
-        if (!b || b->fn || (b->banderas & BLOQUE_NO_TRADUCIBLE))
+    /// Lo que hay detrás de una llamada a otra región.
+    void Vuelve(Nodo& n, u32 vuelta, int ctx) {
+        if (hondo == 0)
             return;
-        const int i = Mete(b, ctx);
-        if (i < 0)
-            return;
-        for (const Nodo& n : nodos)
-            if (n.entrada && n.b == b)
-                return;
-        nodos[static_cast<size_t>(i)].entrada = true;
+        n.vuelve = Une(vuelta & ~1u, vuelta & 1, ctx);
+        n.llama = n.vuelve.n >= 0;
     }
 
     /// Bloques de una función, sin contar las que llama. Muy grande o sin
@@ -334,6 +334,12 @@ private:
             } else if (b->fin == FIN_CONDICION || b->fin == FIN_COMPRUEBA) {
                 mira(b->si.pc, b->si.upper);
                 mira(b->no.pc, b->no.upper);
+            } else if (!(b->banderas & BLOQUE_VUELTA)) {
+                // Un salto calculado (switch): sin saber a dónde, no.
+                if (!b->vistos)
+                    return 0;
+                for (u32 k = 0; k < b->vistos->n; k++)
+                    mira(b->vistos->d[k].pc & ~1u, b->vistos->d[k].pc & 1);
             }
         }
         return vuelve ? static_cast<u32>(vistos.size()) : 0;
@@ -374,7 +380,7 @@ private:
                     n.si = Une(b->si.pc, b->si.upper, c);
                 } else {
                     n.si = fuera(b->si);
-                    Entra(b->vuelta & ~1u, b->vuelta & 1, ctx);
+                    Vuelve(n, b->vuelta, ctx);
                 }
             } else {
                 n.si = Une(b->si.pc, b->si.upper, ctx);
@@ -386,26 +392,40 @@ private:
             n.no = Une(b->no.pc, b->no.upper, ctx);
             break;
         default: {
-            const u32 sabe = b->aprendido;
+            const auto prueba = [&](u32 pc, int c) {
+                const Arista a = Une(pc & ~1u, pc & 1, c);
+                if (a.n >= 0)
+                    n.adivinas.push_back({pc, a});
+            };
             if (b->banderas & BLOQUE_VUELTA) {
                 if (ctx > 0) {
                     const Contexto x = ctxs[static_cast<size_t>(ctx)];
-                    n.valor_adivina = x.vuelta;
-                    n.adivina = Une(x.vuelta & ~1u, x.vuelta & 1, x.padre);
-                    n.con_adivina = n.adivina.n >= 0;
+                    prueba(x.vuelta, x.padre);
                 }
-            } else if (b->banderas & BLOQUE_LLAMADA) {
-                const int c = sabe ? EnLinea(sabe & ~1u, sabe & 1, b->vuelta, ctx) : -1;
-                if (c >= 0) {
-                    n.valor_adivina = sabe;
-                    n.adivina = Une(sabe & ~1u, sabe & 1, c);
-                    n.con_adivina = n.adivina.n >= 0;
+                break;
+            }
+            // De más a menos visto.
+            std::vector<std::pair<u32, u32>> v;
+            u32 total = 0;
+            if (b->vistos) {
+                for (u32 k = 0; k < b->vistos->n; k++) {
+                    v.push_back({b->vistos->d[k].veces, b->vistos->d[k].pc});
+                    total += b->vistos->d[k].veces;
                 }
-                Entra(b->vuelta & ~1u, b->vuelta & 1, ctx);
-            } else if (sabe) {
-                n.valor_adivina = sabe;
-                n.adivina = Une(sabe & ~1u, sabe & 1, ctx);
-                n.con_adivina = n.adivina.n >= 0;
+                std::stable_sort(v.begin(), v.end(), [](const auto& x, const auto& y) { return x.first > y.first; });
+            }
+            if (b->banderas & BLOQUE_LLAMADA) {
+                for (const auto& [veces, pc] : v) {
+                    if (n.adivinas.size() == 2 || veces * 3 < total)
+                        break;
+                    const int c = EnLinea(pc & ~1u, pc & 1, b->vuelta, ctx);
+                    if (c >= 0)
+                        prueba(pc, c);
+                }
+                Vuelve(n, b->vuelta, ctx);
+            } else {
+                for (const auto& [veces, pc] : v)
+                    prueba(pc, ctx);
             }
             break;
         }
@@ -426,9 +446,16 @@ private:
         for (int i : orden)
             nuevos.push_back(std::move(nodos[static_cast<size_t>(i)]));
         for (Nodo& n : nuevos)
-            for (Arista* a : {&n.si, &n.no, &n.falla, &n.adivina})
-                if (a->n >= 0)
-                    a->n = donde[static_cast<size_t>(a->n)];
+        {
+            const auto mueve = [&](Arista& a) {
+                if (a.n >= 0)
+                    a.n = donde[static_cast<size_t>(a.n)];
+            };
+            for (Arista* a : {&n.si, &n.no, &n.falla, &n.vuelve})
+                mueve(*a);
+            for (auto& [pc, a] : n.adivinas)
+                mueve(a);
+        }
         nodos = std::move(nuevos);
     }
 };
@@ -484,6 +511,8 @@ public:
             , mem(static_cast<u32>(reinterpret_cast<std::uintptr_t>(esp.mem)))
             , mascara(esp.mascara)
             , margen(puchi_ajustes_arm[PUCHI_ARM_MARGEN])
+            , hondo(static_cast<u32>(std::clamp(puchi_ajustes_arm[PUCHI_ARM_HONDO], 0, 4096)) * (1024 / kPorcion))
+            , saltos(static_cast<u32>(reinterpret_cast<std::uintptr_t>(esp.Saltos(static_cast<u32>(arm.nodos[0].b->clave >> 32)))))
             , nan_fijo(puchi_ajustes_arm[PUCHI_ARM_NAN_FIJO] != 0)
             , paso_exacto(puchi_ajustes_arm[PUCHI_ARM_PASO_EXACTO] != 0) {}
 
@@ -491,9 +520,6 @@ public:
     Codigo Haz() {
         Prepara();
         Locales();
-        Entrada();
-        o.O(W_BLOQUE, 0x40);
-        pila.push_back({ETI_SALIDA, {}, false});
         std::vector<int> todos, entradas;
         for (size_t i = 0; i < nodos.size(); i++) {
             todos.push_back(static_cast<int>(i));
@@ -503,8 +529,10 @@ public:
         en_cabeza.assign(nodos.size(), 0);
         Zona(todos, entradas, {}, {}, true);
         o.O(W_INALCANZABLE);
-        o.O(W_FIN);
-        Salida();
+        Codigo cuerpo;
+        std::swap(o, cuerpo);
+        Entrada();
+        o.Mete(cuerpo);
 
         Codigo f;
         std::vector<std::pair<u32, TipoW>> grupos;
@@ -530,6 +558,9 @@ private:
     const u32 mem;
     const u32 mascara;
     const s32 margen;
+    static constexpr u32 kPorcion = 64;
+    const u32 hondo;   ///< Pila que pueden gastar las llamadas anidadas, en porciones de 64 bytes.
+    const u32 saltos;  ///< Tabla de saltos del modo del FPSCR de la región.
     const bool nan_fijo;
     const bool paso_exacto;
 
@@ -541,12 +572,26 @@ private:
     static constexpr u32 L_EST = 0;
     static constexpr u32 L_SEL = 1;
     u32 l_reg[15]{};
-    u32 l_pres = 0, l_ret = 0;
-    u32 fl_tipo = 0, fl_a = 0, fl_b = 0, fl_r = 0, fl_c = 0, fl_fa = 0, fl_fb = 0, fl_da = 0, fl_db = 0;
-    u32 ff_tipo = 0, ff_a = 0, ff_fa = 0, ff_fb = 0, ff_da = 0, ff_db = 0;
+    u32 l_pres = 0;
+    /// Variable que solo existe si se usa: las que sobran cuestan al entrar.
+    struct Perezosa {
+        Emisor* e;
+        TipoW t;
+        u32 v = 0;
+        bool Usada() const { return v != 0; }
+        operator u32() {
+            if (!v)
+                v = e->NuevaVar(t);
+            return v;
+        }
+    };
+    Perezosa l_ret{this, I32}, l_elige{this, I32}, l_fn{this, I32}, l_salto{this, I64};
+    Perezosa fl_tipo{this, I32}, fl_a{this, I32}, fl_b{this, I32}, fl_r{this, I32}, fl_c{this, I32};
+    Perezosa fl_fa{this, F32}, fl_fb{this, F32}, fl_da{this, F64}, fl_db{this, F64};
+    Perezosa ff_tipo{this, I32}, ff_a{this, I32}, ff_fa{this, F32}, ff_fb{this, F32}, ff_da{this, F64}, ff_db{this, F64};
 
-    u32 regs_usados = 0, regs_escritos = 0;
-    u64 ext_usados = 0, ext_escritos = 0;
+    u32 regs_usados = 0;
+    u64 ext_usados = 0;
     ClaseQ clase[16]{};
     u32 l_s[64]{};
     u32 l_d[32]{};
@@ -554,14 +599,13 @@ private:
 
     // ---- Etiquetas ----
 
-    enum TipoEti : u8 { ETI_SALIDA,
-                        ETI_NODOS,
+    enum TipoEti : u8 { ETI_NODOS,
                         ETI_BUCLE,
                         ETI_OTRA };
     struct Etiqueta {
         TipoEti t;
         std::vector<int> nodos;
-        bool elige;  ///< Hay que dejar en L_SEL a cuál se va.
+        bool elige;  ///< Hay que dejar en `l_elige` a cuál se va.
     };
     std::vector<Etiqueta> pila;
     std::vector<int> en_cabeza;
@@ -576,6 +620,8 @@ private:
     std::vector<u8> prefiere;  ///< Tipo con el que se quiere el valor (coma flotante).
     std::vector<IR::Inst*> insts;
     size_t suceso = 0;
+    u32 sucios = 0;     ///< Registros cambiados que no están en el estado.
+    u64 sucios_s = 0;
     bool pc_puesto = false;
     IR::Value comprueba;
 
@@ -627,14 +673,18 @@ private:
             for (auto& inst : *x.ir) {
                 const Opcode op = inst.GetOpcode();
                 switch (op) {
-                case Opcode::A32GetRegister:
-                    regs_usados |= 1u << NumReg(inst.GetArg(0));
+                case Opcode::A32GetRegister: {
+                    const u32 r = NumReg(inst.GetArg(0));
+                    regs_usados |= 1u << r;
+                    if (!((x.pone >> r) & 1))
+                        x.lee |= 1u << r;
                     break;
+                }
                 case Opcode::A32SetRegister: {
                     const u32 r = NumReg(inst.GetArg(0));
                     if (r < 15) {
                         regs_usados |= 1u << r;
-                        regs_escritos |= 1u << r;
+                        x.pone |= 1u << r;
                     }
                     break;
                 }
@@ -647,8 +697,7 @@ private:
                     const A32::ExtReg r = inst.GetArg(0).GetA32ExtRegRef();
                     const u64 m = MascaraExt(r);
                     ext_usados |= m;
-                    if (op == Opcode::A32SetExtendedRegister32 || op == Opcode::A32SetExtendedRegister64 || op == Opcode::A32SetVector)
-                        ext_escritos |= m;
+                    x.accesos.push_back({m, op == Opcode::A32SetExtendedRegister32 || op == Opcode::A32SetExtendedRegister64 || op == Opcode::A32SetVector});
                     const int q = std::countr_zero(m) / 4;
                     int c = 0;
                     if (op == Opcode::A32GetVector || op == Opcode::A32SetVector) {
@@ -742,6 +791,109 @@ private:
             }
         }
         Marcados();
+        Repasa();
+    }
+
+    /// Registros S que entran en las mismas variables que los de la máscara.
+    u64 Enteros(u64 m) const {
+        u64 r = 0;
+        for (u32 q = 0; q < 16; q++) {
+            const u64 k = (m >> (q * 4)) & 15;
+            if (!k)
+                continue;
+            u64 e = k;
+            if (clase[q] == Q_V1)
+                e = 15;
+            else if (clase[q] != Q_F4)
+                e = ((k & 3) ? 3 : 0) | ((k & 12) ? 12 : 0);
+            r |= e << (q * 4);
+        }
+        return r;
+    }
+
+    /// Qué registros hay que leer del estado al entrar en cada nodo y cuáles
+    /// hay que escribir al salir. Una salida usa todo lo que esté sin escribir.
+    void Repasa() {
+        for (Nodo& x : nodos) {
+            for (const auto& [m, escribe] : x.accesos) {
+                const u64 e = Enteros(m);
+                if (!escribe || e != m)
+                    x.lee_s |= e & ~x.mata_s;
+                if (escribe) {
+                    x.pone_s |= e;
+                    if (e == m)
+                        x.mata_s |= m;
+                }
+            }
+        }
+        bool cambia = true;
+        while (cambia) {
+            cambia = false;
+            for (Nodo& x : nodos) {
+                const u32 s = x.sucios | x.pone;
+                const u64 ss = x.sucios_s | x.pone_s;
+                const auto lleva = [&](const Arista& a, u32 r, u64 rs) {
+                    if (a.n < 0)
+                        return;
+                    Nodo& y = nodos[static_cast<size_t>(a.n)];
+                    if ((y.sucios | r) != y.sucios || (y.sucios_s | rs) != y.sucios_s) {
+                        y.sucios |= r;
+                        y.sucios_s |= rs;
+                        cambia = true;
+                    }
+                };
+                if (x.b->cond != static_cast<u8>(IR::Cond::AL))
+                    lleva(x.falla, x.sucios, x.sucios_s);
+                for (const auto& [pc, a] : x.adivinas)
+                    lleva(a, s, ss);
+                lleva(x.si, s, ss);
+                lleva(x.no, s, ss);
+            }
+        }
+        cambia = true;
+        while (cambia) {
+            cambia = false;
+            for (size_t i = nodos.size(); i-- > 0;) {
+                Nodo& x = nodos[i];
+                u32 v = 0;
+                u64 vs = 0;
+                const auto trae = [&](const Arista& a, u32 r, u64 rs) {
+                    if (a.n < 0) {
+                        v |= r;
+                        vs |= rs;
+                    } else {
+                        v |= nodos[static_cast<size_t>(a.n)].vivos;
+                        vs |= nodos[static_cast<size_t>(a.n)].vivos_s;
+                    }
+                };
+                const u32 s = x.sucios | x.pone;
+                const u64 ss = x.sucios_s | x.pone_s;
+                for (const auto& [pc, a] : x.adivinas)
+                    trae(a, 0, 0);
+                if (x.b->fin == FIN_DINAMICO) {
+                    trae({}, s, ss);
+                } else {
+                    trae(x.si, s, ss);
+                    if (x.b->fin != FIN_SALTO)
+                        trae(x.no, s, ss);
+                }
+                const bool siempre = x.b->cond == static_cast<u8>(IR::Cond::AL);
+                if (siempre) {
+                    v &= ~x.pone;
+                    vs &= ~x.mata_s;
+                } else {
+                    trae(x.falla, x.sucios, x.sucios_s);
+                }
+                // Cualquier nodo puede ser el principio de un bucle, con su salida.
+                v |= x.lee | x.sucios;
+                vs |= x.lee_s | x.sucios_s;
+                if (v != x.vivos || vs != x.vivos_s) {
+                    x.vivos = v;
+                    x.vivos_s = vs;
+                    cambia = true;
+                }
+            }
+        }
     }
 
     static bool EsDoble(Opcode op) {
@@ -824,9 +976,16 @@ private:
                         lleva(x.falla);
                     for (u8 s : x.sucesos)
                         Aplica(s, m, f);
+                    if (x.llama) {
+                        const Tipos m0 = m, f0 = f;
+                        m = f = UnTipo(MARCAS_INTACTAS);
+                        lleva(x.vuelve);
+                        m = m0;
+                        f = f0;
+                    }
                     if (x.b->fin == FIN_DINAMICO) {
-                        if (x.con_adivina)
-                            lleva(x.adivina);
+                        for (const auto& [pc, a] : x.adivinas)
+                            lleva(a);
                     } else {
                         lleva(x.si);
                         if (x.b->fin != FIN_SALTO)
@@ -847,13 +1006,6 @@ private:
             if ((regs_usados >> r) & 1)
                 l_reg[r] = NuevaVar(I32);
         l_pres = NuevaVar(I32);
-        l_ret = NuevaVar(I32);
-        for (u32* p : {&fl_tipo, &fl_a, &fl_b, &fl_r, &fl_c, &ff_tipo, &ff_a})
-            *p = NuevaVar(I32);
-        for (u32* p : {&fl_fa, &fl_fb, &ff_fa, &ff_fb})
-            *p = NuevaVar(F32);
-        for (u32* p : {&fl_da, &fl_db, &ff_da, &ff_db})
-            *p = NuevaVar(F64);
         for (u32 q = 0; q < 16; q++) {
             const u32 m = static_cast<u32>(ext_usados >> (q * 4)) & 15;
             switch (clase[q]) {
@@ -882,21 +1034,59 @@ private:
     }
 
     void Entrada() {
+        LeePresupuesto();
+        if (l_fn.Usada()) {
+            // Llama a otras: se suma lo que puede ocupar esta en la pila, con
+            // todas las variables en ella y a 16 bytes cada una, como hace el
+            // intérprete de Safari antes de compilar.
+            const u32 bytes = 320 + static_cast<u32>(tipos_locales.size()) * 16;
+            o.Lee(L_SEL);
+            o.I((bytes / kPorcion + 1) << 8);
+            o.O(W_SUMA);
+            o.Pon(L_SEL);
+        }
+        for (Perezosa* p : {&fl_tipo, &ff_tipo}) {
+            if (p->Usada()) {
+                o.I(MARCAS_INTACTAS);
+                o.Pon(*p);
+            }
+        }
+        u32 v = 0;
+        u64 vs = 0;
+        for (const Nodo& x : nodos) {
+            if (x.entrada) {
+                v |= x.vivos;
+                vs |= x.vivos_s;
+            }
+        }
+        Carga(v, vs);
+    }
+
+    void LeePresupuesto() {
         o.I(0);
         o.M(W_L32, DirPresupuesto());
         o.Pon(l_pres);
-        o.I(MARCAS_INTACTAS);
-        o.PonYLee(fl_tipo);
-        o.Pon(ff_tipo);
+    }
+
+    void PonPresupuesto() {
+        o.I(0);
+        o.Lee(l_pres);
+        o.M(W_E32, DirPresupuesto());
+    }
+
+    /// Trae registros del estado a sus variables.
+    void Carga(u32 v, u64 vs) {
         for (u32 r = 0; r < 15; r++) {
-            if ((regs_usados >> r) & 1) {
+            if ((v >> r) & 1) {
                 o.Lee(L_EST);
                 o.M(W_L32, kRegs + r * 4);
                 o.Pon(l_reg[r]);
             }
         }
         for (u32 q = 0; q < 16; q++) {
-            const u32 m = static_cast<u32>(ext_usados >> (q * 4)) & 15;
+            const u32 m = static_cast<u32>(vs >> (q * 4)) & 15;
+            if (!m)
+                continue;
             const u32 base = kExt + q * 16;
             if (clase[q] == Q_F4) {
                 for (u32 k = 0; k < 4; k++) {
@@ -917,7 +1107,7 @@ private:
                         o.Pon(l_d[q * 2 + k]);
                     }
                 }
-            } else if (clase[q] == Q_V1) {
+            } else {
                 o.Lee(L_EST);
                 o.MV(V_load, base);
                 o.Pon(l_q[q]);
@@ -925,16 +1115,17 @@ private:
         }
     }
 
-    void Salida() {
+    /// Deja en el estado los registros cambiados.
+    void Guarda() {
         for (u32 r = 0; r < 15; r++) {
-            if ((regs_escritos >> r) & 1) {
+            if ((sucios >> r) & 1) {
                 o.Lee(L_EST);
                 o.Lee(l_reg[r]);
                 o.M(W_E32, kRegs + r * 4);
             }
         }
         for (u32 q = 0; q < 16; q++) {
-            const u32 m = static_cast<u32>(ext_escritos >> (q * 4)) & 15;
+            const u32 m = static_cast<u32>(sucios_s >> (q * 4)) & 15;
             if (!m)
                 continue;
             const u32 base = kExt + q * 16;
@@ -965,10 +1156,14 @@ private:
                 o.MV(V_store, base);
             }
         }
-        o.I(0);
-        o.Lee(l_pres);
-        o.M(W_E32, DirPresupuesto());
+    }
+
+    /// Deja la región con el siguiente PC en `l_ret`.
+    void Vuelve() {
+        Guarda();
+        PonPresupuesto();
         o.Lee(l_ret);
+        o.O(W_VUELVE);
     }
 
     // ==== Estructura ============================================================
@@ -1089,7 +1284,7 @@ private:
                         }
                 if (llegan != 1 || (nu.b->cond != static_cast<u8>(IR::Cond::AL) && nu.falla.n >= 0 && Esta(c, nu.falla.n)))
                     cae = false;
-                if (nu.b->fin == FIN_DINAMICO)
+                if (nu.b->fin == FIN_DINAMICO && !(nu.llama && Esta(c, nu.vuelve.n)))
                     cae = false;
             }
             eti[i] = !cae;
@@ -1103,13 +1298,15 @@ private:
         if (entradas.size() > 1) {
             if (principal) {
                 o.Lee(L_SEL);
+                o.I(255);
+                o.O(W_Y);
                 o.O(W_BR_TABLA);
                 o.U(static_cast<u32>(entradas.size() - 1));
                 for (int e : entradas)
                     o.U(Hondo(e));
             } else {
                 for (size_t k = 1; k < entradas.size(); k++) {
-                    o.Lee(L_SEL);
+                    o.Lee(l_elige);
                     o.I(static_cast<u32>(entradas[k]));
                     o.O(W_EQ);
                     o.O(W_BR_SI, Hondo(entradas[k]));
@@ -1150,8 +1347,6 @@ private:
         ASSERT_MSG(false, "Salto a un nodo sin etiqueta");
         return 0;
     }
-
-    u32 HondoSalida() const { return static_cast<u32>(pila.size() - 1); }
 
     void AbreSi() {
         o.O(W_SI, 0x40);
@@ -1194,7 +1389,7 @@ private:
         Ajusta(nodos[static_cast<size_t>(a.n)]);
         if (Elige(a.n)) {
             o.I(static_cast<u32>(a.n));
-            o.Pon(L_SEL);
+            o.Pon(l_elige);
         }
         o.O(W_BR, Hondo(a.n));
     }
@@ -1205,7 +1400,7 @@ private:
             Ajusta(nodos[static_cast<size_t>(a.n)]);
             if (elige) {
                 o.I(static_cast<u32>(a.n));
-                o.Pon(L_SEL);
+                o.Pon(l_elige);
             }
             return;
         }
@@ -1244,7 +1439,80 @@ private:
             o.I(pc | upper);
         }
         o.Pon(l_ret);
-        o.O(W_BR, HondoSalida());
+        Vuelve();
+    }
+
+    /// Llama a la función de `l_ret`, en otra región, y sigue en `vuelve` si
+    /// vuelve ahí. Si no está traducida, si se acaba el presupuesto o si las
+    /// anidadas ocupan ya mucha pila (en un Worker del iPhone hay 512 KB en
+    /// total), se sale y lo resuelve quien llamó a esta región.
+    /// Es una llamada normal por la tabla compartida, nunca de cola: una de
+    /// cola a otra instancia cierra Safari en el iPhone.
+    void Llama(u32 fijo, const std::vector<int>& detras, bool elige) {
+        GuardaMarcas();
+        Guarda();
+        PonPresupuesto();
+        o.O(W_BUCLE, 0x40);
+        pila.push_back({ETI_OTRA, {}, false});
+        // Lo que hay en la tabla de saltos para esa dirección.
+        o.Lee(l_ret);
+        o.I(1);
+        o.O(W_SHR_U);
+        o.Lee(l_ret);
+        o.I(14);
+        o.O(W_SHR_U);
+        o.O(W_OX);
+        o.I(Espacio::kSaltos - 1);
+        o.O(W_Y);
+        o.I(3);
+        o.O(W_SHL);
+        o.M(W_L64, saltos);
+        o.PonYLee(l_salto);
+        o.O(W_BAJA);
+        o.Lee(l_ret);
+        o.O(W_NE);
+        o.Lee(l_pres);
+        o.I(0);
+        o.O(W_LE_S);
+        o.O(W_O);
+        o.Lee(L_SEL);
+        o.I(hondo << 8);
+        o.O(W_GE_U);
+        o.O(W_O);
+        AbreSi();
+        o.Lee(l_ret);
+        o.O(W_VUELVE);
+        CierraSi();
+        o.Lee(L_EST);
+        o.Lee(l_salto);
+        o.L(32);
+        o.O(W_SHR_U64);
+        o.O(W_BAJA);
+        o.PonYLee(l_fn);
+        o.I(24);
+        o.O(W_SHR_U);
+        o.Lee(L_SEL);
+        o.I(~255u);
+        o.O(W_Y);
+        o.O(W_O);
+        o.Lee(l_fn);
+        o.I(0xFFFFFF);
+        o.O(W_Y);
+        o.O(W_LLAMA_IND, T_REGION);
+        o.O(0);
+        o.Pon(l_ret);
+        LeePresupuesto();
+        o.Lee(l_ret);
+        o.I(fijo);
+        o.O(W_NE);
+        o.O(W_BR_SI, 0);
+        CierraSi();
+        const Nodo& d = nodos[static_cast<size_t>(n->vuelve.n)];
+        Carga(d.vivos, d.vivos_s);
+        sucios = 0;
+        sucios_s = 0;
+        marcas = fmarcas = UnTipo(MARCAS_INTACTAS);
+        VaAlFinal(n->vuelve, detras, elige);
     }
 
     void Gasta(u32 k) {
@@ -1327,32 +1595,65 @@ bool PonModulo(const std::vector<Codigo>& cuerpos, const std::vector<u32>& casil
     return bien;
 }
 
-void TraduceUno(Espacio& esp, A32::UserCallbacks* cb, Bloque* cabeza) {
+/// Una región ya escrita, a falta de que la compile el motor.
+struct Hecha {
+    std::unique_ptr<Region> region;
+    Bloque* cabeza;
+    Codigo cuerpo;
+    std::vector<Bloque*> detras;  ///< Lo que sigue a las llamadas a otras regiones.
+    u32 instrucciones;
+};
+
+Hecha TraduceUno(Espacio& esp, A32::UserCallbacks* cb, Bloque* cabeza) {
     Armador arm{esp, cb};
     arm.Haz(cabeza);
     Emisor em{esp, cb, arm};
-    const Codigo f = em.Haz();
-    const u32 casilla = NuevaCasilla();
-    if (!PonModulo({f}, {casilla}, cabeza->Pc())) {
-        casillas_libres.push_back(casilla);
-        if (puchi_medidas_arm.fallosTraducir++ == 0)
-            std::fprintf(stderr, "Región que no compila, en %08x:\n%s\n", cabeza->Pc(), IR::DumpBlock(*arm.nodos[0].ir).c_str());
-        return;
-    }
-    auto r = std::make_unique<Region>();
-    r->fn = casilla;
+    Hecha h{std::make_unique<Region>(), cabeza, em.Haz(), {}, arm.instrucciones};
+    h.region->fn = NuevaCasilla();
     for (size_t i = 0; i < arm.nodos.size(); i++) {
         const Nodo& n = arm.nodos[i];
-        r->miembros.push_back(n.b);
+        h.region->miembros.push_back(n.b);
         if (n.entrada) {
-            n.b->fn = casilla;
             n.b->entrada = static_cast<u32>(i);
-            n.b->banderas |= BLOQUE_PEDIDO;
-            r->entradas.push_back(n.b);
+            h.region->entradas.push_back(n.b);
         }
+        if (n.llama)
+            h.detras.push_back(arm.nodos[static_cast<size_t>(n.vuelve.n)].b);
     }
-    puchi_medidas_arm.instrRegiones += arm.instrucciones;
-    esp.Pon(std::move(r));
+    return h;
+}
+
+/// Compila unas cuantas en un módulo y las pone.
+void Pon(Espacio& esp, std::vector<Hecha>& hechas) {
+    std::vector<Codigo> cuerpos;
+    std::vector<u32> casillas;
+    for (Hecha& h : hechas) {
+        cuerpos.push_back(std::move(h.cuerpo));
+        casillas.push_back(h.region->fn);
+    }
+    const double hora = emscripten_get_now();
+    const bool todas = PonModulo(cuerpos, casillas, hechas[0].cabeza->Pc());
+    for (size_t k = 0; k < hechas.size(); k++) {
+        Hecha& h = hechas[k];
+        // Si el motor no quiere el módulo, una a una.
+        if (!todas && (hechas.size() == 1 || !PonModulo({cuerpos[k]}, {casillas[k]}, h.cabeza->Pc()))) {
+            casillas_libres.push_back(casillas[k]);
+            if (puchi_medidas_arm.fallosTraducir++ == 0)
+                std::fprintf(stderr, "Región que no compila, en %08x\n", h.cabeza->Pc());
+            continue;
+        }
+        for (Bloque* b : h.region->entradas) {
+            b->fn = h.region->fn;
+            b->banderas |= BLOQUE_PEDIDO;
+            esp.PonSalto(b);
+        }
+        for (Bloque* b : h.detras)
+            b->banderas |= BLOQUE_DENTRO;
+        puchi_medidas_arm.instrRegiones += h.instrucciones;
+        esp.Pon(std::move(h.region));
+    }
+    puchi_medidas_arm.msModulos += emscripten_get_now() - hora;
+    hechas.clear();
 }
 
 }  // namespace
@@ -1363,9 +1664,25 @@ void TraduceCola(Espacio& esp, A32::UserCallbacks* cb) {
     // quita ninguno: los punteros de la cola valen.
     std::vector<Bloque*> cola;
     cola.swap(esp.cola);
-    for (Bloque* b : cola)
-        if (!b->fn && !(b->banderas & BLOQUE_MUERTO))
-            TraduceUno(esp, cb, b);
+    std::vector<Hecha> hechas;
+    for (Bloque* b : cola) {
+        if (b->fn || (b->banderas & BLOQUE_MUERTO))
+            continue;
+        // Si ya va dentro de otra, seguramente no haga falta aparte: se vuelve
+        // a contar desde cero.
+        const bool dentro = std::any_of(hechas.begin(), hechas.end(), [&](const Hecha& h) {
+            const auto& m = h.region->miembros;
+            return std::find(m.begin(), m.end(), b) != m.end();
+        });
+        if (dentro) {
+            b->banderas &= ~BLOQUE_PEDIDO;
+            b->veces = 0;
+            continue;
+        }
+        hechas.push_back(TraduceUno(esp, cb, b));
+    }
+    if (!hechas.empty())
+        Pon(esp, hechas);
     puchi_medidas_arm.msTraducir += emscripten_get_now() - hora;
 }
 

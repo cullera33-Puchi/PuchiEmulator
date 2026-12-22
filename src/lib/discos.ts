@@ -11,6 +11,7 @@ import { EXTENSIONES_3DS, nombreDeJuego3ds, reconocer3ds } from './disco3ds'
 import { EXTENSIONES_GC, reconocerDiscoGc } from './discoGc'
 import { nombreDeDiscoPsp, reconocerDiscoPsp, reconocerPbp } from './discoPsp'
 import { extensionDe, nombreDesdeFichero, type Consola } from './sistemas'
+import { indiceZip, type LeerTrozo } from './zipFichero'
 
 /** Disco guardado en el iPhone: su carpeta en OPFS, el fichero que se abre y todos los que tiene */
 export interface Disco {
@@ -73,6 +74,8 @@ export interface GrupoDisco {
   serie?: string
   /** Nintendo 3DS (v0.89.0): hecho solo para la New 3DS */
   new3ds?: boolean
+  /** Un CHD de DVD añadido desde fuera de sus bibliotecas (v0.94.1): puede ser de PlayStation 2 o de PSP */
+  ps2OPsp?: true
 }
 
 export const CARPETA_DISCOS = 'discos'
@@ -131,7 +134,13 @@ export function reescribirCue(texto: string, nombres: Map<string, string>): stri
  * siguientes, número, sector, tipo (0, música; 4, datos), bytes por sector, fichero (con comillas si lleva
  * espacios) y posición
  */
-const LINEA_GDI = /^(\s*\d+\s+\d+\s+\d+\s+\d+\s+)(?:"([^"]+)"|(\S+))(\s+-?\d+\s*)$/
+const LINEA_GDI = /^(\s*\d+\s+\d+\s+\d+\s+\d+\s+)(?:"([^"]+)"|(\S.*?))(\s+-?\d+\s*)$/
+
+/** Cuántas pistas dice la primera línea del GDI; null si no lo dice */
+export function pistasDelGdi(texto: string): number | null {
+  const m = /^\s*(\d+)\s*(?:\r?\n|$)/.exec(texto)
+  return m ? Number(m[1]) : null
+}
 
 export function ficherosDelGdi(texto: string): string[] {
   const nombres: string[] = []
@@ -234,6 +243,8 @@ export interface DiscoSuelto {
   sbi?: Uint8Array
   /** Mega CD (v0.75.0): la región del disco */
   region?: RegionMcd
+  /** CHD de DVD que puede ser de PlayStation 2 o de PSP (v0.94.1) */
+  ps2OPsp?: true
 }
 
 /** Los ficheros con que se guarda un disco suelto y el que se abre, con un prefijo («disco2») */
@@ -362,6 +373,15 @@ export async function sistemaDelChd(f: File): Promise<SistemaDisco | undefined> 
   return e === 'DVD ' ? 'ps2' : e === 'CHGD' || e === 'CHGT' ? 'dc' : undefined
 }
 
+/** Lo que cabe en un disco de PSP (UMD de dos capas), con margen */
+const TAM_UMD = 1_900_000_000
+
+/** Lo que ocupa sin comprimir el disco de un CHD 5; 0 si no se sabe */
+async function tamDelChd(f: File): Promise<number> {
+  const cab = new DataView(await f.slice(0, 124).arrayBuffer())
+  return cab.byteLength === 124 && cab.getUint32(12, false) === 5 ? Number(cab.getBigUint64(32, false)) : 0
+}
+
 /** El primer dato de la lista de metadatos de un CHD */
 async function etiquetaDelChd(f: File): Promise<string | null> {
   try {
@@ -472,6 +492,7 @@ function montarGrupo(partes: { numero: number | null; suelto: DiscoSuelto }[], d
     ...(suelto.titulo ? { titulo: suelto.titulo } : {}),
     ...(suelto.serie ? { serie: suelto.serie } : {}),
     ...(suelto.new3ds ? { new3ds: true } : {}),
+    ...(suelto.ps2OPsp ? { ps2OPsp: true as const } : {}),
   }
 }
 
@@ -520,7 +541,9 @@ export async function agruparDiscos(
     // Dreamcast (v0.87.0): el GDI nombra sus pistas como un CUE; es un formato solo suyo
     const nombres = hoja === 'gdi' ? ficherosDelGdi(texto) : ficherosDelCue(texto)
     const datos = nombres.map((n) => porNombre.get(clave(n)))
-    if (!nombres.length || datos.some((d) => !d)) {
+    // Un GDI cortado (v0.94.1) dice más pistas de las que nombra: entraba con una menos y la otra salía como otro juego
+    const cortado = hoja === 'gdi' && nombres.length < (pistasDelGdi(texto) ?? 0)
+    if (!nombres.length || cortado || datos.some((d) => !d)) {
       incompletos.push(f.name)
       // Las pistas que sí están son de este disco (v0.43.2): no se añaden como otro juego con la
       // pista 1 sola (sin música y con otra tarjeta de memoria)
@@ -608,7 +631,10 @@ export async function agruparDiscos(
           sueltos.push({ nombreFichero: f.name, tipo: 'psp', extension: 'chd', datos: [f], sistema: 'psp' })
           continue
         }
-        sueltos.push({ nombreFichero: f.name, tipo: 'chd', datos: [f], ...(sistema ? { sistema } : {}) })
+        // Desde el inicio o desde otra consola, uno de DVD se pregunta (v0.94.1: iba a PlayStation 2 y uno de PSP no
+        // arrancaba), salvo si no cabe en un disco de PSP
+        const duda = sistema === 'ps2' && desde !== 'ps2' && (await tamDelChd(f)) <= TAM_UMD
+        sueltos.push({ nombreFichero: f.name, tipo: 'chd', datos: [f], ...(sistema ? { sistema } : {}), ...(duda ? { ps2OPsp: true as const } : {}) })
         continue
       }
       if (esPbp(b)) {
@@ -678,6 +704,18 @@ export function seLeeEntero(nombre: string, tam: number): boolean {
   if (ext === 'iso' || ext === 'cso' || ext === 'img' || ext === 'cdi' || ext === 'raw' || EXTENSIONES_GC.includes(ext) || EXTENSIONES_3DS.includes(ext)) return false
   if (ext === 'bin') return tam <= 64 * 1024 * 1024
   return tam <= 640 * 1024 * 1024
+}
+
+/** Extensiones que son siempre un disco o un programa que la app no lee dentro de un .zip */
+const DE_DISCO_EN_ZIP = new Set(['iso', 'cso', 'chd', 'cue', 'gdi', 'cdi', 'pbp', 'img', 'mdf', 'gcm', 'ciso', 'rvz', 'wia', 'gcz', ...EXTENSIONES_3DS])
+
+/** Si un .zip lleva dentro un disco (v0.94.1), mirando solo su índice */
+export async function discoEnZip(leer: LeerTrozo, tam: number): Promise<boolean> {
+  const dentro = await indiceZip(leer, tam).catch(() => null)
+  return !!dentro?.some((e) => {
+    const ext = extensionDe(e.nombre.split('/').pop()!)
+    return DE_DISCO_EN_ZIP.has(ext) || (ext === 'bin' && e.tam > 64 * 1024 * 1024)
+  })
 }
 
 /** Ficheros con los que se guarda un disco en su carpeta, y cuál se abre */
@@ -987,6 +1025,35 @@ export async function limpiarDiscosHuerfanos(enUso: Set<string>, ahora = Date.no
     borradas++
   }
   return borradas
+}
+
+/**
+ * Borra de la carpeta de cada juego lo que no es suyo (v0.94.1): una copia que se cortó al cerrarse la app (un pack de
+ * texturas o un disco añadido) ocupaba su sitio sin que se viera hasta quitar el juego. Solo lo de hace más de una hora.
+ */
+export async function limpiarSobrasDeDiscos(discos: { carpeta: string; ficheros: string[] }[], ahora = Date.now()): Promise<number> {
+  if (!navigator.storage?.getDirectory) return 0
+  const raiz = await raizDiscos()
+  let borrados = 0
+  for (const d of discos) {
+    const carpeta = await raiz.getDirectoryHandle(d.carpeta).catch(() => null)
+    if (!carpeta) continue
+    const suyos = new Set(d.ficheros)
+    // Si no está ni lo suyo, la ficha no describe la carpeta: no se toca nada
+    const hay: [string, FileSystemFileHandle][] = []
+    for await (const [nombre, h] of (carpeta as unknown as { entries(): AsyncIterable<[string, FileSystemHandle]> }).entries()) if (h.kind === 'file') hay.push([nombre, h as FileSystemFileHandle])
+    if (!hay.some(([n]) => suyos.has(n))) continue
+    for (const [nombre, h] of hay) {
+      if (suyos.has(nombre)) continue
+      const f = await h.getFile().catch(() => null)
+      if (!f || ahora - f.lastModified < 3_600_000) continue
+      await carpeta.removeEntry(nombre).then(
+        () => borrados++,
+        () => undefined,
+      )
+    }
+  }
+  return borrados
 }
 
 /** Un fichero de la carpeta de un disco que no es del disco (el pack de texturas de PSP, v0.90.0) */

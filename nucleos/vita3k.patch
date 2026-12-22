@@ -434,6 +434,33 @@ index f009a7f5..208c45ef 100644
      GLint handle() const {
          return buffer_[0];
      }
+diff --git a/vita3k/renderer/include/renderer/gl/state.h b/vita3k/renderer/include/renderer/gl/state.h
+index 149c9687..ca605968 100644
+--- a/vita3k/renderer/include/renderer/gl/state.h
++++ b/vita3k/renderer/include/renderer/gl/state.h
+@@ -132,6 +132,12 @@ struct GLState : public renderer::State {
+     GLuint raw_readback_framebuffer = 0;
+     std::shared_ptr<CpuReadWatch> cpu_read_watch = std::make_shared<CpuReadWatch>();
+     std::vector<GLuint> free_visibility_queries;
++#ifdef __EMSCRIPTEN__
++    // PuchiEmulator: WebGL only has the result of a query once the page is back in its event loop, so the queries of a
++    // frame are read in the next one and the guest gets the last known result of each slot
++    std::map<Address, uint32_t> last_visibility;
++    std::vector<std::vector<GLContext::VisibilityQuery>> late_visibility;
++#endif
+ 
+     // Does the driver expose GL_ARB_parallel_shader_compile (or its KHR variant)?
+     bool support_parallel_shader_compile = false;
+@@ -220,6 +226,9 @@ struct GLState : public renderer::State {
+         return !pending_readbacks.empty();
+     }
+     void complete_readbacks(MemState &mem, bool wait) override;
++#ifdef __EMSCRIPTEN__
++    void read_late_visibility();
++#endif
+     void complete_readbacks_overlapping(MemState &mem, Address begin, Address end) override;
+     bool defer_notifications(const SceGxmNotification &vertex_notification, const SceGxmNotification &fragment_notification) override;
+     // the results are written to guest memory once the GPU is done with the scene
 diff --git a/vita3k/renderer/include/renderer/gl/surface_cache.h b/vita3k/renderer/include/renderer/gl/surface_cache.h
 index 4d510fca..b8185ba1 100644
 --- a/vita3k/renderer/include/renderer/gl/surface_cache.h
@@ -504,7 +531,7 @@ index e84695b2..a0f94f86 100644
      if (order_primitives) {
          const std::size_t per_primitive = mode == GL_POINTS ? 1 : (mode == GL_LINES ? 2 : 3);
 diff --git a/vita3k/renderer/src/gl/renderer.cpp b/vita3k/renderer/src/gl/renderer.cpp
-index 156b473e..248a72af 100644
+index 156b473e..35c9f423 100644
 --- a/vita3k/renderer/src/gl/renderer.cpp
 +++ b/vita3k/renderer/src/gl/renderer.cpp
 @@ -292,6 +292,9 @@ bool create(std::unique_ptr<State> &state, const Config &config) {
@@ -517,6 +544,88 @@ index 156b473e..248a72af 100644
      if (gl_state.features.direct_fragcolor) {
          LOG_INFO("Your GPU supports direct access to last fragment color. Your performance with programmable blending games will be optimized.");
      } else if (gl_state.features.support_shader_interlock) {
+@@ -975,7 +978,47 @@ GLuint GLState::get_downscale_framebuffer(uint32_t width, uint32_t height, GLenu
+     return target.framebuffer;
+ }
+ 
++#ifdef __EMSCRIPTEN__
++// The queries of earlier frames that already have their result
++void GLState::read_late_visibility() {
++    size_t done = 0;
++    for (; done < late_visibility.size(); done++) {
++        const auto &queries = late_visibility[done];
++        GLuint available = 1;
++        for (auto it = queries.rbegin(); it != queries.rend(); ++it) {
++            if (it->query) {
++                // in order: with the last one ready, so are the rest
++                glGetQueryObjectuiv(it->query, GL_QUERY_RESULT_AVAILABLE, &available);
++                break;
++            }
++        }
++        if (!available)
++            break;
++        std::map<Address, uint32_t> results;
++        for (const auto &query : queries) {
++            GLuint samples = 1;
++            if (query.query) {
++                glGetQueryObjectuiv(query.query, GL_QUERY_RESULT, &samples);
++                free_visibility_queries.push_back(query.query);
++            }
++            uint32_t &result = results[query.slot.address()];
++            if (query.increment)
++                result += samples;
++            else if (samples != 0)
++                result = 1;
++        }
++        for (const auto &[address, result] : results)
++            last_visibility[address] = result;
++    }
++    late_visibility.erase(late_visibility.begin(), late_visibility.begin() + done);
++}
++#endif
++
+ void GLState::complete_readbacks(MemState &mem, bool wait) {
++#ifdef __EMSCRIPTEN__
++    if (!late_visibility.empty())
++        read_late_visibility();
++#endif
+     while (!pending_readbacks.empty()) {
+         PendingReadback &readback = pending_readbacks.front();
+ 
+@@ -991,6 +1034,17 @@ void GLState::complete_readbacks(MemState &mem, bool wait) {
+             glDeleteSync(readback.fence);
+         }
+ 
++#ifdef __EMSCRIPTEN__
++        if (!readback.visibility.empty()) {
++            for (const auto &query : readback.visibility) {
++                const auto last = last_visibility.find(query.slot.address());
++                // a slot without a result yet is counted as visible
++                *query.slot.get(mem) = last == last_visibility.end() ? 1 : last->second;
++            }
++            late_visibility.push_back(std::move(readback.visibility));
++            readback.visibility.clear();
++        }
++#endif
+         if (!readback.visibility.empty()) {
+             // same results as the Vulkan reduction: samples are summed with INCREMENT, SET only writes 1 when visible
+             std::map<Address, uint32_t> results;
+@@ -1543,6 +1597,15 @@ void GLState::cleanup() {
+         }
+     }
+     pending_readbacks.clear();
++#ifdef __EMSCRIPTEN__
++    for (const auto &queries : late_visibility) {
++        for (const auto &query : queries) {
++            if (query.query)
++                glDeleteQueries(1, &query.query);
++        }
++    }
++    late_visibility.clear();
++#endif
+     if (!free_visibility_queries.empty())
+         glDeleteQueries(static_cast<GLsizei>(free_visibility_queries.size()), free_visibility_queries.data());
+     free_visibility_queries.clear();
 diff --git a/vita3k/renderer/src/gl/ring_buffer.cpp b/vita3k/renderer/src/gl/ring_buffer.cpp
 index 306044b0..70ddaaf4 100644
 --- a/vita3k/renderer/src/gl/ring_buffer.cpp

@@ -199,7 +199,7 @@ export function Biblioteca({ consola, alJugar, alVolver }: Props) {
       )}
       {juntando &&
         createPortal(
-          <div className="velo fixed inset-0 z-50 grid place-items-center bg-black/40">
+          <div className="velo fixed inset-0 z-50 grid place-items-center bg-black/40" role="alertdialog" aria-label="Juntando los discos">
             <p className="rounded-2xl bg-white px-6 py-4 texto-15 dark:bg-zinc-800">{juntando}</p>
           </div>,
           document.body,

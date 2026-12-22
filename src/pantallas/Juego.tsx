@@ -430,6 +430,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
               setMotivoPausa('inactividad')
               setPausaFondo(true)
             },
+            alFallarPartida: () => avisar('No se ha podido guardar la partida del juego en el iPhone. Mira si te queda espacio; se sigue intentando mientras el juego esté abierto'),
             alDejarDeAdelantar: () => avisar('Este juego no llega a su velocidad con la imagen adelantada: sigue sin adelantarla'),
             alFallar: () => {
               // Con el dibujo rápido de N64, algunos juegos hacen fallar al núcleo (v0.51.6): ese juego
@@ -932,6 +933,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
         void sesion.current?.guardarTodo()
         registrar('info', 'Temporizador de sueño terminado')
         setMenu(false)
+        setPausaFondo(false)
         setDormir(true)
       }
     }
@@ -1052,8 +1054,9 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
   const avisoMando = useRef(false)
   // Jugar en la tele (v0.83.0): con el mando, solo la imagen
   const tele = teleDe(ajustes)
-  const soloImagen = mandoEnUso && (tele.activo || soloImagenCon(ajustes.mandoFisico?.soloImagen, modelo))
-  const conMando = mandoEnUso && (soloImagen || ajustes.mandoFisico?.ocultarBotones !== false)
+  // Al mover los botones se ven, aunque se haya abierto con el mando (v0.94.1)
+  const soloImagen = mandoEnUso && !borrador && (tele.activo || soloImagenCon(ajustes.mandoFisico?.soloImagen, modelo))
+  const conMando = mandoEnUso && !borrador && (soloImagen || ajustes.mandoFisico?.ocultarBotones !== false)
   // Mando que tapa la parte de abajo de la pantalla (v0.52.0, GameSir Pocket Taco): solo con el iPhone en
   // vertical y sin «Girar la pantalla». La imagen va a todo lo ancho entre la isla y el mando
   const tapado = !!ajustes.mandoFisico?.tapa && orientacionIPhone === 'vertical' && !girada
@@ -1121,7 +1124,10 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
         else avisar('Aún no hay guardado rápido')
       } else if (f === 'avance') ponerVelocidad(siguienteVelocidad(velocidad))
       else if (f === 'lenta') ponerVelocidad(velocidad < 1 ? 1 : 0.5)
-      else if (f === 'pantalla' && (pantallas === 'grande' || pantallas === 'una')) cambiarPrincipal()
+      else if (f === 'pantalla') {
+        if (pantallas === 'grande' || pantallas === 'una') cambiarPrincipal()
+        else avisar('Cambiar de pantalla es para «Grande y pequeña» y «Solo una» (Menú, Pantalla)')
+      }
       else if (mando.jrpg) cambiarCorrer()
     }
   }
@@ -1496,7 +1502,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
       </Hoja>
 
       <Hoja oscura abierta={menu && verPantalla} alCerrar={() => setVerPantalla(false)} titulo="Pantalla">
-        <AjustesPantalla juego={{ id, sistema, serie: serie ?? sesion.current?.juego.serie, texturas: sesion.current?.juego.texturas }} />
+        <AjustesPantalla juego={{ id, sistema, serie: serie ?? sesion.current?.juego.serie, texturas: sesion.current?.juego.texturas, pantallas }} />
         <button className="boton-texto mt-4 w-full py-2" onClick={() => setVerPantalla(false)}>
           Volver al menú
         </button>

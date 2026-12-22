@@ -208,6 +208,12 @@ class Hilo {
  */
 const soloEnHilo = (n: NombreNucleo) => n === 'play' || n === 'dolphin' || n === 'vita'
 
+/**
+ * Núcleos que reservan mucha memoria (v0.94.1): al cerrar el juego se termina el hilo, que se la lleva entera, en
+ * lugar de esperar al recolector de Safari. GameCube y PS Vita, además, no se sueltan del todo por dentro.
+ */
+const NUCLEOS_GRANDES: Partial<Record<NombreNucleo, string>> = { dolphin: 'GameCube', vita: 'PS Vita', azahar: 'Nintendo 3DS', ppsspp: 'PSP', flycast: 'Dreamcast' }
+
 let hilo: Hilo | null = null
 /** Número de la última partida abierta en el hilo */
 let partidas = 0
@@ -235,21 +241,19 @@ class ConexionHilo implements ConexionMotor {
     this.nucleo = c.nucleo
     let espera = 0
     const limite = new Promise<never>((_, rechazar) => {
-      espera = window.setTimeout(() => rechazar(new ErrorHilo('El hilo del motor no contesta')), c.sombreadores?.length || soloEnHilo(c.nucleo) ? ESPERA_CREAR_CON_SOMBREADORES_MS : ESPERA_CREAR_MS)
+      espera = window.setTimeout(() => rechazar(new ErrorHilo('El hilo del motor no contesta')), c.sombreadores?.length || c.disco || soloEnHilo(c.nucleo) ? ESPERA_CREAR_CON_SOMBREADORES_MS : ESPERA_CREAR_MS)
     })
     try {
       // La ROM viaja sin copiarse (v0.43.0): con una DS de 256 MB, la copia de la página y la del hilo
       // sumaban otro tanto a lo que ya ocupa el núcleo, y el iPhone se quedaba sin memoria
       const info = await Promise.race([this.h.llamar<InfoMotor>('crear', [c, this.partida], c.rom ? [c.rom] : []), limite])
-      // GameCube: Dolphin guarda su estado en todo el módulo y no se suelta del todo por dentro; al cerrar el
-      // juego se termina el hilo, que se lleva toda su memoria
-      this.conHilos = (info.hilos ?? 1) > 1 || c.nucleo === 'dolphin'
-      if (this.conHilos) this.h.desechable = true
+      this.seTermina = (info.hilos ?? 1) > 1 || !!NUCLEOS_GRANDES[c.nucleo]
+      if (this.seTermina) this.h.desechable = true
       return info
     } catch (e) {
       // Si no contesta, se descarta: la próxima vez se crea otro. Con PlayStation 2, también si falla:
       // Play! puede haber arrancado ya su hilo con toda su memoria, y reabrir el juego cargaría otro (v0.60.0)
-      if (e instanceof ErrorHilo || soloEnHilo(c.nucleo)) {
+      if (e instanceof ErrorHilo || soloEnHilo(c.nucleo) || NUCLEOS_GRANDES[c.nucleo]) {
         this.h.desechable = true
         this.h.terminar()
       }
@@ -282,8 +286,8 @@ class ConexionHilo implements ConexionMotor {
   recogerCaptura = () => this.h.llamar<Uint8Array | null>('recogerCaptura')
   /** El manejador de eventos de esta partida: al descargar se quita solo si sigue siendo el suyo */
   private miEvento: ((e: EventoRitmo) => void) | null = null
-  /** El núcleo usa hilos de Emscripten (v0.60.0, PlayStation 2 con dos hilos) */
-  private conHilos = false
+  /** Al cerrar el juego se termina el hilo: PlayStation 2 con dos hilos (v0.60.0) y los `NUCLEOS_GRANDES` */
+  private seTermina = false
   descargar = async () => {
     if (this.h.alEvento === this.miEvento) this.h.alEvento = null
     try {
@@ -292,9 +296,9 @@ class ConexionHilo implements ConexionMotor {
       // Los hilos de Play! viven dentro del hilo del motor con toda la memoria compartida del juego, y Play!
       // no se puede parar por dentro: se termina el hilo del motor. Nadie más lo usa (desechable): la
       // siguiente partida, aunque se abra antes de acabar este cierre, ya va en otro
-      if (this.conHilos && !this.h.caido) {
+      if (this.seTermina && !this.h.caido) {
         this.h.terminar()
-        registrar('info', this.nucleo === 'dolphin' ? 'Hilo del motor cerrado tras GameCube' : this.nucleo === 'vita' ? 'Hilo del motor cerrado tras PS Vita' : 'Hilo del motor cerrado tras PlayStation 2 con dos hilos')
+        registrar('info', `Hilo del motor cerrado tras ${(this.nucleo && NUCLEOS_GRANDES[this.nucleo]) ?? 'PlayStation 2 con dos hilos'}`)
       }
     }
   }
@@ -330,9 +334,9 @@ export async function abrirMotor(
       const conexion = new ConexionHilo()
       return { conexion, info: await conexion.crear(c) }
     } catch (e) {
-      // La PlayStation 2 solo funciona en el hilo aparte (lee el disco con FileReaderSync): sin él, el
-      // error del hilo, no otro del principal (v0.60.0)
-      if (!(e instanceof ErrorHilo) || soloEnHilo(c.nucleo)) throw e
+      // Los juegos en disco solo funcionan en el hilo aparte (se leen con FileReaderSync): sin él, el error del
+      // hilo, no otro del principal (v0.60.0, PlayStation 2; v0.94.1, todos)
+      if (!(e instanceof ErrorHilo) || soloEnHilo(c.nucleo) || c.disco) throw e
       // La ROM se fue al hilo (v0.43.0): se vuelve a leer para abrirlo aquí
       const rom = c.rom && c.rom.byteLength === 0 ? await releerRom?.() : c.rom
       const local = new ConexionLocal()

@@ -519,7 +519,7 @@ test('buscar actualización en Ajustes, Acerca de (v0.45.0)', async ({ page }) =
   await expect(page.getByRole('link', { name: /Letra del sistema de GameCube.*Droid Sans.*Apache 2\.0/ })).toBeVisible()
 })
 
-test('juego de PS Vita en Ajustes: dice si la copia vale y prepara los .zip para el chat (v0.93.0)', async ({ page }) => {
+test('juego de PS Vita en Ajustes: dice si la copia vale y prepara los .zip para el chat (v0.93.0)', async ({ page, browserName }) => {
   const letras = (s: string) => new TextEncoder().encode(s)
   const programa = (cifrado: number) => {
     const b = new Uint8Array(3000)
@@ -570,10 +570,20 @@ test('juego de PS Vita en Ajustes: dice si la copia vale y prepara los .zip para
   expect(Buffer.from(dos.contenido['data.cpk@0x20000']).equals(Buffer.from(datos.subarray(0x20000, 0x20000 + 1000)))).toBe(true)
 
   // A la biblioteca (v0.94.0): el juego que vale, una sola vez, y el programa de prueba de la app
+  // En el WebKit de Linux, no: sin acceso a los ficheros privados (`SIN_OPFS`)
+  if (browserName === 'webkit') return
   await page.getByRole('button', { name: 'Añadir el juego a la app' }).click()
   await expect(page.getByText('Añadido a la biblioteca de PS Vita')).toBeVisible({ timeout: 20_000 })
-  await page.getByRole('button', { name: 'Añadir el juego a la app' }).click()
+  // Otra vez (v0.94.1): se pregunta antes de copiar nada
+  const responder = async (boton: string) => {
+    await page.getByRole('button', { name: 'Añadir el juego a la app' }).click()
+    await page.waitForTimeout(500)
+    await page.getByRole('alertdialog').getByRole('button', { name: boton }).click()
+  }
+  await responder('Cancelar')
   await expect(page.getByText('Ya estaba en la biblioteca de PS Vita')).toBeVisible({ timeout: 20_000 })
+  await responder('Cambiar la copia')
+  await expect(page.getByText('Copia cambiada')).toBeVisible({ timeout: 20_000 })
 })
 
 test('comprobación en el iPhone: marcar, recordar y enviar con el registro (v0.44.0)', async ({ page }) => {
@@ -2445,16 +2455,20 @@ test('apertura: el núcleo se prepara al abrir la app y el registro anota lo que
   const registro = () => page.evaluate(() => JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[])
   await page.goto('/')
   await anadir(page, 'prueba.gba')
-  // La primera apertura compila el núcleo: no estaba preparado
   await page.getByRole('button', { name: /prueba.*Game Boy Advance/i }).click()
   await expect(page.getByText('Cargando…')).toBeHidden()
-  await expect.poll(async () => (await registro()).find((e) => e.m === 'Juego abierto')?.x ?? '').toMatch(/"nucleoPreparado":false/)
+  await expect.poll(async () => (await registro()).find((e) => e.m === 'Juego abierto')?.x ?? '').toMatch(/"nucleoPreparado":(true|false)/)
   const datos = JSON.parse((await registro()).find((e) => e.m === 'Juego abierto')!.x!)
   for (const k of ['leer', 'nucleo', 'juego', 'estado', 'total']) expect(datos.ms[k]).toBeGreaterThanOrEqual(0)
 
   // Al volver a abrir la app, se prepara el núcleo de GBA (último juego y consola más jugada)
   await page.reload()
-  await expect.poll(async () => (await registro()).some((e) => e.m === 'Núcleo preparado' && /mgba/.test(e.x ?? '')), { timeout: 10_000 }).toBe(true)
+  // Solo lo de después de volver a abrir: también se prepara al añadir el primer juego
+  const preparado = async () => {
+    const r = await registro()
+    return r.slice(r.map((e) => e.m).lastIndexOf('Juego abierto')).some((e) => e.m === 'Núcleo preparado' && /mgba/.test(e.x ?? ''))
+  }
+  await expect.poll(preparado, { timeout: 10_000 }).toBe(true)
   await page.getByRole('button', { name: /Seguir jugando a prueba/ }).click()
   await expect(page.getByText('Cargando…')).toBeHidden()
   await expect.poll(async () => (await registro()).filter((e) => e.m === 'Juego abierto').at(-1)?.x ?? '').toMatch(/"nucleoPreparado":true/)
@@ -4292,6 +4306,144 @@ test('mando Bluetooth: oculta los botones, atajos, menú con el mando y Ajustes 
   await expect(page.getByText('Configurados')).toBeHidden()
 })
 
+test('con el mando, el velo de «Añadiendo» no deja abrir un juego por debajo (v0.94.1)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_OPFS)
+  const { pulsar: boton } = await mandoSimulado(page)
+  await page.goto('/')
+  await anadir(page, 'prueba.gba')
+  // Se deja la escritura del disco esperando, para que el velo siga puesto
+  await page.addInitScript(() => {
+    const Original = window.Worker
+    window.Worker = class extends Original {
+      constructor(url: string | URL, opciones?: WorkerOptions) {
+        super(url, opciones)
+        if (!String(url).includes('discos')) return
+        const enviar = this.postMessage.bind(this) as (...a: unknown[]) => void
+        this.postMessage = ((...a: unknown[]) => {
+          if (!(window as unknown as { __parar?: boolean }).__parar) enviar(...a)
+        }) as Worker['postMessage']
+      }
+    }
+  })
+  await page.reload()
+  await entrar(page, 'Game Boy Advance')
+  await expect(page.getByRole('button', { name: /prueba.*Game Boy Advance/i }).first()).toBeVisible()
+  await boton(13)
+  await expect(page.locator('.foco-mando')).toHaveCount(1)
+  await page.evaluate(() => void ((window as unknown as { __parar: boolean }).__parar = true))
+  await selector(page).setInputFiles(rom('prueba-ps2.iso'))
+  const velo = page.getByRole('alertdialog', { name: 'Añadiendo juegos' })
+  await expect(velo).toBeVisible()
+  for (const b of [0, 1, 13, 1]) await boton(b)
+  await expect(velo).toBeVisible()
+  await expect(page.getByTestId('juego')).toHaveCount(0)
+})
+
+test('el temporizador de sueño que acaba con la pausa de «sin tocar» puesta no deja dos avisos (v0.94.1)', async ({ page }) => {
+  const { pulsar: boton } = await mandoSimulado(page)
+  await page.clock.install()
+  await page.addInitScript(() => {
+    const a = JSON.parse(localStorage.getItem('puchiemulator-ajustes') ?? '{}')
+    localStorage.setItem('puchiemulator-ajustes', JSON.stringify({ ...a, pausaSinTocar: 3 }))
+  })
+  await page.goto('/')
+  await anadir(page, 'prueba.gba')
+  await page.getByRole('button', { name: /prueba.*Game Boy Advance/i }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden()
+  await page.getByRole('button', { name: 'Menú', exact: true }).click()
+  await page.getByRole('button', { name: /Temporizador de sueño/ }).click()
+  await page.getByRole('radio', { name: '15 minutos' }).click()
+  await page.getByRole('button', { name: 'Seguir jugando' }).click()
+  await page.clock.fastForward('03:05')
+  await expect(page.getByText(/Llevabas 3 minutos sin tocar nada/)).toBeVisible()
+  await page.clock.fastForward('12:01')
+  await expect(page.getByTestId('hora-de-dormir')).toBeVisible()
+  await expect(page.getByText(/Llevabas 3 minutos sin tocar nada/)).toHaveCount(0)
+  // El mando responde a la única que hay
+  await expect(async () => {
+    await boton(1)
+    await expect(page.getByTestId('hora-de-dormir')).toHaveCount(0, { timeout: 500 })
+  }).toPass({ timeout: 10_000 })
+})
+
+test('editar los botones después de usar el mando: se ven y se pueden mover (v0.94.1)', async ({ page }) => {
+  const { pulsar: boton, atajo } = await mandoSimulado(page, 'Razer Kishi V3 Extended Gamepad')
+  await page.goto('/')
+  await anadir(page, 'prueba.gba')
+  await page.getByRole('button', { name: /prueba.*Game Boy Advance/i }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden()
+  await boton(12)
+  await expect(page.getByTestId('juego')).toHaveClass(/con-mando/)
+  // El menú, con Select y Start
+  await expect(async () => {
+    await atajo(9)
+    await expect(page.getByRole('button', { name: 'Seguir jugando' })).toBeVisible({ timeout: 1000 })
+  }).toPass({ timeout: 10_000 })
+  await page.getByRole('button', { name: /^Mando/ }).click()
+  await page.getByRole('button', { name: /Mover y cambiar de tamaño/ }).click()
+  await expect(page.getByTestId('juego')).not.toHaveClass(/con-mando|solo-imagen/)
+  await expect(page.locator('[data-pieza="cruceta"]')).toBeVisible()
+  await expect(page.locator('[data-pieza="botones"]')).toBeVisible()
+})
+
+/** Lo que separa dos piezas del mando: redondas por sus radios y las demás por sus lados; negativo, se pisan */
+type Pieza = { x: number; y: number; w: number; h: number; redondo: boolean }
+function distancia(a: Pieza, b: Pieza): number {
+  if (a.redondo && b.redondo) return Math.hypot(a.x + a.w / 2 - b.x - b.w / 2, a.y + a.h / 2 - b.y - b.h / 2) - (a.w + b.w) / 2
+  if (b.redondo) return distancia(b, a)
+  if (a.redondo) {
+    const [cx, cy] = [a.x + a.w / 2, a.y + a.h / 2]
+    const dx = Math.max(b.x - cx, 0, cx - b.x - b.w)
+    const dy = Math.max(b.y - cy, 0, cy - b.y - b.h)
+    return Math.hypot(dx, dy) - a.w / 2
+  }
+  return Math.max(Math.max(a.x, b.x) - Math.min(a.x + a.w, b.x + b.w), Math.max(a.y, b.y) - Math.min(a.y + a.h, b.y + b.h))
+}
+
+test('con una mano y los botones enormes, nada se pisa ni se sale en las consolas con palanca (v0.94.1)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_OPFS)
+  test.setTimeout(120_000)
+  await page.addInitScript(() => {
+    const a = JSON.parse(localStorage.getItem('puchiemulator-ajustes') ?? '{}')
+    localStorage.setItem('puchiemulator-ajustes', JSON.stringify({ ...a, modoMando: 'una-mano', mano: 'derecha', escalaMando: 1.3 }))
+  })
+  for (const [fichero, consola] of [
+    ['prueba-ps2.iso', 'PlayStation 2'],
+    ['prueba-gc.iso', 'GameCube'],
+    ['prueba-psp.iso', 'PSP'],
+  ] as const) {
+    await page.goto('/')
+    await selector(page).setInputFiles(rom(fichero))
+    await expect(page.getByText(new RegExp(`Juego añadido a ${consola}`))).toBeVisible({ timeout: 20_000 })
+    await entrar(page, consola)
+    await page.getByRole('button', { name: new RegExp(`^${fichero.replace(/\.iso$/, '')}, ${consola}`) }).first().click()
+    await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+    await expect(page.getByTestId('juego')).toHaveClass(/una-mano/)
+    const cajas = await page
+      .getByTestId('mando')
+      .locator('.cruceta .brazo, .palanca, .botones-accion .control, .hombro, .pequeno')
+      .evaluateAll((els) =>
+        els
+          .filter((e) => getComputedStyle(e).display !== 'none' && e.getBoundingClientRect().width > 0)
+          .map((e) => ({ n: e.getAttribute('aria-label') ?? e.className, grupo: e.closest('.botones-accion, .cruceta') !== null ? e.closest('.botones-accion') !== null ? 1 : 2 : 0, redondo: e.matches('.palanca, .botones-accion .control'), ...(({ x, y, width, height }) => ({ x, y, w: width, h: height }))(e.getBoundingClientRect()) })),
+      )
+    expect(cajas.length, consola).toBeGreaterThan(5)
+    const ancho = page.viewportSize()!.width
+    for (const c of cajas) {
+      expect(c.x, `${consola}, ${c.n}`).toBeGreaterThanOrEqual(-1)
+      expect(c.x + c.w, `${consola}, ${c.n}`).toBeLessThanOrEqual(ancho + 1)
+    }
+    for (let i = 0; i < cajas.length; i++)
+      for (let j = i + 1; j < cajas.length; j++) {
+        const [a, b] = [cajas[i], cajas[j]]
+        // Los cuatro botones y la cruceta, cada uno con su propio dibujo
+        if (a.grupo && a.grupo === b.grupo) continue
+        const pisa = distancia(a, b) < -1.5
+        expect(pisa, `${consola}: ${a.n} y ${b.n}`).toBe(false)
+      }
+  }
+})
+
 test('jugar en la tele: la imagen adelantada, solo la imagen con el mando y el juego y su partida como siempre (v0.83.0)', async ({ page }) => {
   const { poner, pulsar, atajo } = await mandoSimulado(page)
   // Los nodos de retraso del sonido y la pantalla encendida, anotados
@@ -5033,6 +5185,14 @@ async function probarTruco(page: Page, nombre: string) {
   await cambiar(true)
   await cargar('rojo')
   await cambiar(false)
+  // Un estado de antes de poner el truco, cargado con él puesto: el truco se pone y, al quitarlo, vuelve lo
+  // de ese estado (v0.94.1)
+  await page.getByRole('button', { name: 'Guardar rápido', exact: true }).click()
+  await expect(page.getByText('Guardado rápido', { exact: true })).toBeVisible()
+  await cambiar(true)
+  await cargar('rojo')
+  await cambiar(false)
+  await cargar('azul')
 }
 
 /** El fichero de trucos que descarga la app, de mentira; devuelve la dirección que ha pedido */

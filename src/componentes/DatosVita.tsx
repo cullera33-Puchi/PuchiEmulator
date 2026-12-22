@@ -16,7 +16,7 @@ import { registrar } from '../lib/registro'
 const mensajeDe = (e: unknown) => (e instanceof ErrorJuegoVita ? e.message : 'No se ha podido leer el juego. Comprueba que el fichero está completo.')
 
 export function DatosVita() {
-  const { avisar } = useInterfaz()
+  const { avisar, confirmar } = useInterfaz()
   const selector = useRef<HTMLInputElement>(null)
   const selectorCarpeta = useRef<HTMLInputElement>(null)
   const [juego, setJuego] = useState<JuegoVita | null>(null)
@@ -85,8 +85,14 @@ export function DatosVita() {
     setError('')
     setMarcha('Copiando…')
     try {
-      const r: ResultadoAnadir = await anadirJuegoVita(await ficheros(), nombre, (x) => setMarcha(`Copiando… ${Math.floor(x * 100)} %`))
-      avisar(r.tipo === 'repetido' ? 'Ya estaba en la biblioteca de PS Vita' : r.tipo === 'nuevo' ? 'Añadido a la biblioteca de PS Vita' : 'No se ha podido añadir')
+      const r: ResultadoAnadir = await anadirJuegoVita(
+        await ficheros(),
+        nombre,
+        (x) => setMarcha(`Copiando… ${Math.floor(x * 100)} %`),
+        (j) => confirmar({ titulo: `«${j.nombre}» ya está en la biblioteca`, mensaje: '¿Cambiar su copia por esta? Tu partida se conserva.', aceptar: 'Cambiar la copia' }),
+      )
+      if (r.tipo === 'no-reconocido' && r.motivo) setError(`No se ha añadido: ${r.motivo}.`)
+      avisar(r.tipo === 'sustituido' ? 'Copia cambiada' : r.tipo === 'repetido' ? 'Ya estaba en la biblioteca de PS Vita' : r.tipo === 'nuevo' ? 'Añadido a la biblioteca de PS Vita' : 'No se ha podido añadir')
     } catch (e) {
       const mensaje = (e as Error).message
       setError(e instanceof ErrorJuegoVita || /no cabe|incompleto/i.test(mensaje) ? mensaje : 'No se ha podido copiar el juego.')

@@ -865,10 +865,15 @@
             if (!EsRaiz(i) && cuenta[k] == 0)
                 continue;
             const Opcode op = i.GetOpcode();
+            // Las marcas se calculan en cada sitio que las usa: sus operandos
+            // hacen falta tantas veces.
+            const u32 veces = op == Opcode::GetNZCVFromOp || op == Opcode::GetNZFromOp || op == Opcode::FPCompare32 || op == Opcode::FPCompare64 ? cuenta[k] : 1;
             if (EsDerivada(op) && !i.GetArg(0).IsImmediate()) {
                 const IR::Inst& p = *i.GetArg(0).GetInst();
-                for (size_t a = 0; a < p.NumArgs(); a++)
-                    mas(p.GetArg(a));
+                for (u32 v = 0; v < veces; v++) {
+                    for (size_t a = 0; a < p.NumArgs(); a++)
+                        mas(p.GetArg(a));
+                }
                 continue;
             }
             if (op == Opcode::VectorTableLookup64) {
@@ -884,8 +889,8 @@
                 continue;
             }
             const bool fp = op >= Opcode::FPAbs16 && op <= Opcode::FPSingleToFixedU64;
-            for (size_t a = 0; a < i.NumArgs(); a++) {
-                const IR::Value v = i.GetArg(a);
+            for (size_t a = 0; a < i.NumArgs() * veces; a++) {
+                const IR::Value v = i.GetArg(a % i.NumArgs());
                 u8 p = 0;
                 if ((fp || op == Opcode::A32SetExtendedRegister32 || op == Opcode::A32SetExtendedRegister64) && !v.IsImmediate())
                     p = v.GetType() == IR::Type::U32 ? F32 : v.GetType() == IR::Type::U64 ? F64 : 0;
@@ -915,6 +920,8 @@
         del_nodo.clear();
         marcas = n->marcas;
         fmarcas = n->fmarcas;
+        sucios = n->sucios;
+        sucios_s = n->sucios_s;
         const Bloque& b = *n->b;
         if (n->cabeza) {
             o.Lee(l_pres);
@@ -957,9 +964,17 @@
             CierraSi();
         }
         Cuerpo();
+        sucios |= n->pone;
+        sucios_s |= n->pone_s;
         Gasta(b.n_inst);
         switch (b.fin) {
         case FIN_SALTO:
+            if (n->llama && n->si.n < 0 && n->si.upper < 2) {
+                o.I(n->si.pc | n->si.upper);
+                o.Pon(l_ret);
+                Llama(b.vuelta, detras, elige);
+                break;
+            }
             VaAlFinal(n->si, detras, elige);
             break;
         case FIN_CONDICION:
@@ -983,18 +998,30 @@
         default: {
             ASSERT_MSG(pc_puesto, "Final sin PC");
             const u32 upper = static_cast<u32>(A32::LocationDescriptor{n->ir->EndLocation()}.SetSingleStepping(false).UniqueHash() >> 32) & 0xFFFE;
-            if (n->con_adivina && !upper) {
-                o.Lee(l_ret);
-                o.I(n->valor_adivina);
-                o.O(W_EQ);
-                VaSi(n->adivina);
+            if (!upper) {
+                for (const auto& [pc, a] : n->adivinas) {
+                    o.Lee(l_ret);
+                    o.I(pc);
+                    o.O(W_EQ);
+                    VaSi(a);
+                }
+            }
+            if (n->llama && !upper) {
+                Llama(b.vuelta, detras, elige);
+                break;
             }
             GuardaMarcas();
             if (upper) {
                 // A mitad de un IT o con los datos al revés: el estado, escrito.
                 o.Lee(L_EST);
                 o.Lee(l_ret);
-                o.I(~1u);
+                o.I(~3u);
+                o.Lee(l_ret);
+                o.I(1);
+                o.O(W_Y);
+                o.I(1);
+                o.O(W_SHL);
+                o.O(W_O);
                 o.O(W_Y);
                 o.M(W_E32, kRegs + 60);
                 o.Lee(L_EST);
@@ -1007,7 +1034,7 @@
                 o.I(1);
                 o.Pon(l_ret);
             }
-            o.O(W_BR, HondoSalida());
+            Vuelve();
             break;
         }
         }
@@ -1462,7 +1489,115 @@
                 break;
             }
         }
+        if (op == Opcode::GetGEFromOp && GeDePar(i, p))
+            return;
         PorAyuda(i, p, kOpDerivada + static_cast<u32>(po));
+    }
+
+    // Sumas y restas de cuatro bytes o dos mitades: en un vector.
+
+    void Par(const IR::Inst& i, u32 op) {
+        Val& r = Nuevo(i, I32);
+        for (size_t k = 0; k < 2; k++) {
+            Arg(r, i.GetArg(k), I32);
+            r.c.V(V_i32x4_splat);
+        }
+        r.c.V(op);
+        r.c.VCarril(V_i32x4_extract, 0);
+        Listo(i);
+    }
+
+    /// La mitad de la suma o de la resta. Suma: (a y b) + (a ox b) / 2;
+    /// resta: (a ox b) / 2 - (no a y b).
+    void ParMedia(const IR::Inst& i, u32 tam, bool con_signo, bool resta) {
+        const IR::Value a = i.GetArg(0), b = i.GetArg(1);
+        Repite(a, I32);
+        Repite(b, I32);
+        Codigo x, y;
+        Usa(x, a, I32);
+        Usa(y, b, I32);
+        Val& r = Nuevo(i, I32);
+        Depende(r, a);
+        Depende(r, b);
+        r.c.Mete(x);
+        r.c.Mete(y);
+        r.c.O(W_OX);
+        r.c.V(V_i32x4_splat);
+        r.c.I(1);
+        r.c.V(tam == 1 ? (con_signo ? V_i8x16_shr_s : V_i8x16_shr_u) : (con_signo ? V_i16x8_shr_s : V_i16x8_shr_u));
+        r.c.Mete(x);
+        if (resta) {
+            r.c.I(0xFFFFFFFF);
+            r.c.O(W_OX);
+        }
+        r.c.Mete(y);
+        r.c.O(W_Y);
+        r.c.V(V_i32x4_splat);
+        r.c.V(tam == 1 ? (resta ? V_i8x16_sub : V_i8x16_add) : (resta ? V_i16x8_sub : V_i16x8_add));
+        r.c.VCarril(V_i32x4_extract, 0);
+        Listo(i);
+    }
+
+    /// Marcas GE de una de ellas: un byte de unos donde no hay acarreo de la
+    /// resta, hay acarreo de la suma o el resultado con signo no es negativo.
+    bool GeDePar(const IR::Inst& i, const IR::Inst& p) {
+        u32 op, comp;
+        bool con_cero = false, con_a = false;
+        switch (p.GetOpcode()) {
+        case Opcode::PackedAddU8:
+            op = V_i8x16_add, comp = V_i8x16_lt_u, con_a = true;
+            break;
+        case Opcode::PackedAddU16:
+            op = V_i16x8_add, comp = V_i16x8_lt_u, con_a = true;
+            break;
+        case Opcode::PackedAddS8:
+            op = V_i8x16_add_sat_s, comp = V_i8x16_ge_s, con_cero = true;
+            break;
+        case Opcode::PackedAddS16:
+            op = V_i16x8_add_sat_s, comp = V_i16x8_ge_s, con_cero = true;
+            break;
+        case Opcode::PackedSubU8:
+            op = 0, comp = V_i8x16_ge_u;
+            break;
+        case Opcode::PackedSubU16:
+            op = 0, comp = V_i16x8_ge_u;
+            break;
+        case Opcode::PackedSubS8:
+            op = 0, comp = V_i8x16_ge_s;
+            break;
+        case Opcode::PackedSubS16:
+            op = 0, comp = V_i16x8_ge_s;
+            break;
+        default:
+            return false;
+        }
+        const IR::Value a = p.GetArg(0), b = p.GetArg(1);
+        if (con_a)
+            Repite(a, I32);
+        Val& r = Nuevo(i, I32);
+        Codigo x;
+        if (con_a) {
+            Depende(r, a);
+            Usa(x, a, I32);
+            r.c.Mete(x);
+        } else {
+            Arg(r, a, I32);
+        }
+        r.c.V(V_i32x4_splat);
+        Arg(r, b, I32);
+        r.c.V(V_i32x4_splat);
+        if (op)
+            r.c.V(op);
+        if (con_a) {
+            r.c.Mete(x);
+            r.c.V(V_i32x4_splat);
+        } else if (con_cero) {
+            r.c.Vector(0, 0);
+        }
+        r.c.V(comp);
+        r.c.VCarril(V_i32x4_extract, 0);
+        Listo(i);
+        return true;
     }
 
     /// NZCV de una suma o resta con acarreo, o de cualquier otra cosa.
@@ -1766,21 +1901,11 @@
             return;
         }
         case Opcode::A32BXWritePC: {
-            // En ARM el PC va alineado a 4; en Thumb, a 2, con el bit 0 puesto.
-            Repite(i.GetArg(0), I32);
+            // Con el bit de Thumb. Si no lo lleva y no está alineado a 4, lo
+            // arregla quien lo reciba: no saldrá en ninguna tabla.
             Codigo s;
             Usa(s, i.GetArg(0), I32);
             o.Mete(s);
-            o.Mete(s);
-            o.I(0xFFFFFFFF);
-            o.O(W_OX);
-            o.I(1);
-            o.O(W_Y);
-            o.I(1);
-            o.O(W_SHL);
-            o.I(0xFFFFFFFF);
-            o.O(W_OX);
-            o.O(W_Y);
             o.Pon(l_ret);
             pc_puesto = true;
             return;
@@ -2468,6 +2593,62 @@
             Listo(i);
             return;
         }
+        case Opcode::PackedAddU8:
+        case Opcode::PackedAddS8:
+            Par(i, V_i8x16_add);
+            return;
+        case Opcode::PackedAddU16:
+        case Opcode::PackedAddS16:
+            Par(i, V_i16x8_add);
+            return;
+        case Opcode::PackedSubU8:
+        case Opcode::PackedSubS8:
+            Par(i, V_i8x16_sub);
+            return;
+        case Opcode::PackedSubU16:
+        case Opcode::PackedSubS16:
+            Par(i, V_i16x8_sub);
+            return;
+        case Opcode::PackedSaturatedAddU8:
+            Par(i, V_i8x16_add_sat_u);
+            return;
+        case Opcode::PackedSaturatedAddS8:
+            Par(i, V_i8x16_add_sat_s);
+            return;
+        case Opcode::PackedSaturatedSubU8:
+            Par(i, V_i8x16_sub_sat_u);
+            return;
+        case Opcode::PackedSaturatedSubS8:
+            Par(i, V_i8x16_sub_sat_s);
+            return;
+        case Opcode::PackedSaturatedAddU16:
+            Par(i, V_i16x8_add_sat_u);
+            return;
+        case Opcode::PackedSaturatedAddS16:
+            Par(i, V_i16x8_add_sat_s);
+            return;
+        case Opcode::PackedSaturatedSubU16:
+            Par(i, V_i16x8_sub_sat_u);
+            return;
+        case Opcode::PackedSaturatedSubS16:
+            Par(i, V_i16x8_sub_sat_s);
+            return;
+        case Opcode::PackedHalvingAddU8:
+        case Opcode::PackedHalvingAddS8:
+            ParMedia(i, 1, op == Opcode::PackedHalvingAddS8, false);
+            return;
+        case Opcode::PackedHalvingAddU16:
+        case Opcode::PackedHalvingAddS16:
+            ParMedia(i, 2, op == Opcode::PackedHalvingAddS16, false);
+            return;
+        case Opcode::PackedHalvingSubU8:
+        case Opcode::PackedHalvingSubS8:
+            ParMedia(i, 1, op == Opcode::PackedHalvingSubS8, true);
+            return;
+        case Opcode::PackedHalvingSubU16:
+        case Opcode::PackedHalvingSubS16:
+            ParMedia(i, 2, op == Opcode::PackedHalvingSubS16, true);
+            return;
         case Opcode::PackedSelect: {
             // (GE y b) o (no GE y a)
             const IR::Value g = i.GetArg(0);

@@ -970,6 +970,14 @@
   .juego.una-mano .palanca-derecha {
     --tam-palanca: calc(74px * var(--escala));
   }
+  /* PlayStation con palancas y botones grandes: Start no se mete debajo de la derecha (v0.94.1) */
+  .juego[data-sistema='psx']:not(.una-mano):not(.tapado):has(.palanca-derecha) {
+    --tam-palanca-psx: min(calc(84px * var(--escala)), 92px);
+    --ancho-pequeno: min(calc(78px * var(--escala)), calc(50cqw - 28px - var(--tam-palanca-psx)));
+  }
+  .juego[data-sistema='psx']:not(.una-mano):not(.tapado) .palanca-derecha {
+    --tam-palanca: var(--tam-palanca-psx);
+  }
 }
 
 /* PlayStation 2 (v0.59.0): la palanca izquierda aparte, como la derecha pero en el otro lado: en vertical, en
@@ -1002,7 +1010,8 @@
 .juego:is([data-sistema='ps2'], [data-sistema='vita']):not(.una-mano):not(.tapado) {
   --tam-mando: min(calc(132px * var(--escala)), 34cqw);
   --tam-palanca-ps2: min(calc(112px * var(--escala)), 28cqw);
-  --ancho-pequeno: calc(62px * var(--escala));
+  /* Select y Start no crecen por encima del hueco que dejan las palancas (v0.94.1) */
+  --ancho-pequeno: min(calc(62px * var(--escala)), calc(50cqw - 26px - var(--tam-palanca-ps2)));
   --base-mando: calc(var(--seguro-abajo) + 14px + var(--tam-palanca-ps2));
 }
 .juego:is([data-sistema='ps2'], [data-sistema='vita']):not(.una-mano):not(.tapado) .cruceta {
@@ -2646,5 +2655,53 @@ body.en-juego .aviso {
   .juego.una-mano[data-sistema='psp'][data-mano='izquierda'] .palanca-izquierda {
     right: auto;
     left: calc(var(--seguro-izq) + var(--lado-col) + var(--col) + 10px);
+  }
+}
+
+/* Una mano en vertical con palanca y cruceta (v0.94.1): a lo ancho tienen que caber los botones, la cruceta y la
+   palanca. Con los botones al 115 % o al 130 %, la palanca tapaba parte de la cruceta y esa flecha no respondía.
+   `--hueco-una`: lo que queda libre al otro lado; `--bajo-una`: lo que queda debajo de la pieza que va más alta */
+@container juego (orientation: portrait) {
+  .juego.una-mano:is([data-sistema='ps2'], [data-sistema='vita'], [data-sistema='gc'], [data-sistema='dc'], [data-sistema='n3ds'], [data-sistema='psp']) {
+    --tam-una: min(calc(132px * var(--escala)), 35cqw);
+    --hueco-una: calc(100cqw - var(--seguro-izq) - var(--seguro-der) - 2 * var(--tam-una) - 38px);
+    --bajo-una: calc(24px + var(--tam-una) * 0.45 - 10px);
+  }
+  .juego.una-mano[data-sistema='psx']:has(.palanca-derecha) {
+    --tam-una: min(calc(132px * var(--escala)), 35cqw);
+    --hueco-una: calc(100cqw - var(--seguro-izq) - var(--seguro-der) - 2 * var(--tam-una) - 38px);
+    --bajo-una: calc(24px + var(--tam-una) * 0.45 - 10px);
+  }
+  .juego.una-mano:is([data-sistema='ps2'], [data-sistema='vita'], [data-sistema='gc'])[data-mano='derecha'] .palanca-izquierda {
+    --tam-palanca: min(calc(84px * var(--escala)), var(--hueco-una));
+    left: calc(var(--seguro-izq) + 12px);
+  }
+  .juego.una-mano:is([data-sistema='psx'], [data-sistema='ps2'], [data-sistema='vita'], [data-sistema='gc'])[data-mano='derecha'] .palanca-derecha {
+    --tam-palanca: min(calc(74px * var(--escala)), var(--bajo-una));
+  }
+  .juego.una-mano:is([data-sistema='ps2'], [data-sistema='vita'], [data-sistema='gc'])[data-mano='izquierda'] .palanca-izquierda {
+    --tam-palanca: min(calc(84px * var(--escala)), var(--bajo-una));
+  }
+  .juego.una-mano:is([data-sistema='psx'], [data-sistema='ps2'], [data-sistema='vita'], [data-sistema='gc'])[data-mano='izquierda'] .palanca-derecha {
+    --tam-palanca: min(calc(74px * var(--escala)), var(--hueco-una));
+    right: calc(var(--seguro-der) + 12px);
+  }
+  .juego.una-mano:is([data-sistema='dc'], [data-sistema='n3ds']) .cruceta {
+    width: min(calc(84px * var(--escala)), var(--hueco-una));
+    height: min(calc(84px * var(--escala)), var(--hueco-una));
+  }
+  .juego.una-mano[data-sistema='psp'] .palanca-izquierda {
+    --tam-palanca: min(calc(96px * var(--escala)), var(--hueco-una));
+  }
+}
+
+/* Neo Geo con la palanca de recreativa y los botones al 115 % o al 130 % (v0.94.1): al ser redonda, la palanca se
+   metía debajo de A */
+@container juego (orientation: portrait) {
+  .juego[data-sistema='neogeo']:not(.una-mano):not(.tapado):has(.palanca.arcade) {
+    --tam-mando: min(calc(168px * var(--escala)), 43cqw);
+  }
+  .juego[data-sistema='neogeo']:not(.una-mano):not(.tapado) .palanca.arcade {
+    left: calc(var(--seguro-izq) + 8px);
   }
 }

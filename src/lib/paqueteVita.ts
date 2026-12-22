@@ -4,10 +4,22 @@
  * núcleo lee cada fichero como un trozo del grande, sin copiarlo ni cargarlo en la memoria.
  */
 
+import { Sha1 } from './sha1'
+
 /** El fichero del juego dentro de la carpeta de su «disco» */
 export const PAQUETE_VITA = 'juego.vita'
 const MAGIA = 'PUCHVITA'
 const TAM_FINAL = 16
+
+/**
+ * El identificador del juego: sale del código que dice, y no de los datos, para que la partida valga aunque la copia
+ * sea otra. Se sabe antes de copiar nada
+ */
+export function idDeVita(juego: { serie: string; titulo: string }): string {
+  const id = new Sha1()
+  id.actualizar(new TextEncoder().encode(`ps vita ${juego.serie || juego.titulo}`))
+  return id.resumen()
+}
 
 export interface EntradaPaquete {
   ruta: string

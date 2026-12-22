@@ -5,16 +5,17 @@
 import { useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { leerAjustes } from '../lib/ajustes'
-import { listarJuegos, modificarJuego, pedirPersistencia } from '../lib/almacen'
+import { esSinEspacio, listarJuegos, modificarJuego, pedirPersistencia } from '../lib/almacen'
 import { anadirDisco, anadirFichero, anadirJuegoVita, type ResultadoAnadir } from '../lib/biblioteca'
-import { agruparDiscos, anadirSbi, destinoSbi, seLeeEntero, type GrupoDisco } from '../lib/discos'
-import { esJuegoVita } from '../lib/juegoVita'
+import { agruparDiscos, anadirSbi, destinoSbi, discoEnZip, seLeeEntero, type GrupoDisco } from '../lib/discos'
+import { ErrorJuegoVita, esJuegoVita } from '../lib/juegoVita'
 import { buscarCaratulasPendientes } from '../lib/caratulasAuto'
 import { plural } from '../lib/formato'
 import { mirarPack, ponerPack } from '../lib/packsTexturas'
 import { registrar } from '../lib/registro'
 import { CONSOLAS_APP, consolaDe, type Consola } from '../lib/sistemas'
 import { deOtraVersion, juegosParaElPack } from '../lib/texturasPsp'
+import { leerBlob } from '../lib/zipFichero'
 import { useInterfaz } from './Interfaz'
 
 /** «2», «2 y 3», «2, 3 y 4» */
@@ -26,12 +27,25 @@ function enumerar(n: number[]): string {
 const discosTexto = (n: number[]) => `${n.length === 1 ? 'el disco' : 'los discos'} ${enumerar(n)}`
 
 export function useAnadirJuegos(alTerminar: () => void | Promise<void>, desde?: Consola) {
-  const { avisar, confirmar } = useInterfaz()
+  const { avisar, confirmar, elegir } = useInterfaz()
   const selector = useRef<HTMLInputElement>(null)
   const [anadiendo, setAnadiendo] = useState<string | null>(null)
 
   const alElegir = async (ficheros: FileList | null) => {
     if (!ficheros?.length) return
+    try {
+      await anadir(ficheros)
+    } catch (e) {
+      // Cualquier fallo inesperado (v0.94.1): el velo de «Añadiendo…» no se puede quedar en la pantalla
+      registrar('error', 'No se pudieron añadir los juegos', (e as Error | null)?.message ?? String(e))
+      avisar(esSinEspacio(e) ? 'No queda espacio en el iPhone' : 'No se han podido añadir los juegos')
+    } finally {
+      setAnadiendo(null)
+      if (selector.current) selector.current.value = ''
+    }
+  }
+
+  const anadir = async (ficheros: FileList) => {
     const inicio = Date.now()
     let nuevos = 0
     let repetidos = 0
@@ -57,8 +71,16 @@ export function useAnadirJuegos(alTerminar: () => void | Promise<void>, desde?: 
       } else if (r.tipo === 'juntado') {
         juntados.push(`${r.anadidos.length === 1 ? 'Disco' : 'Discos'} ${enumerar(r.anadidos)} ${r.anadidos.length === 1 ? 'añadido' : 'añadidos'} a «${r.juego.nombre}»`)
         if (r.faltan.length) faltan.push(`le ${r.faltan.length === 1 ? 'falta' : 'faltan'} ${discosTexto(r.faltan)}`)
-      } else if (r.tipo === 'repetido') repetidos++
+      } else if (r.tipo === 'sustituido') juntados.push(`copia de «${r.juego.nombre}» cambiada`)
+      else if (r.tipo === 'repetido') repetidos++
       else fallidos.push(nombre)
+    }
+    /** Una pregunta en mitad de la copia, sin el velo encima */
+    const preguntar = async (o: { titulo: string; mensaje: string; aceptar: string }) => {
+      setAnadiendo(null)
+      const si = await confirmar(o)
+      setAnadiendo('Añadiendo…')
+      return si
     }
     setAnadiendo('Añadiendo…')
     // Packs de texturas en HD de PSP (v0.90.0): no son juegos, van con el suyo. Se miran solo los .zip
@@ -98,12 +120,20 @@ export function useAnadirJuegos(alTerminar: () => void | Promise<void>, desde?: 
       await pedirPersistencia().catch(() => false)
       setAnadiendo('Copiando el juego…')
       try {
-        contar(await anadirJuegoVita([f], f.name, (x) => setAnadiendo(`Copiando el juego, ${Math.floor(x * 100)} %`)), f.name)
+        const r = await anadirJuegoVita(
+          [f],
+          f.name,
+          (x) => setAnadiendo(`Copiando el juego, ${Math.floor(x * 100)} %`),
+          (j) => preguntar({ titulo: `«${j.nombre}» ya está en la biblioteca`, mensaje: `¿Cambiar su copia por «${f.name}»? Tu partida se conserva.`, aceptar: 'Cambiar la copia' }),
+        )
+        contar(r, f.name)
       } catch (e) {
         const mensaje = (e as Error)?.message ?? String(e)
         registrar('error', 'No se pudo añadir un juego de PS Vita', mensaje)
-        if (/no cabe/i.test(mensaje)) sinEspacio = true
-        fallidos.push(f.name)
+        // El motivo, si se sabe (v0.94.1): antes solo decía que no era un juego
+        if (esSinEspacio(e)) sinEspacio = true
+        else if (e instanceof ErrorJuegoVita || /incompleto/i.test(mensaje)) motivos.push(`«${f.name}» no se ha añadido: ${mensaje.charAt(0).toLowerCase()}${mensaje.slice(1).replace(/\.$/, '')}`)
+        else fallidos.push(f.name)
       }
     }
     let discos: GrupoDisco[] = []
@@ -146,17 +176,36 @@ export function useAnadirJuegos(alTerminar: () => void | Promise<void>, desde?: 
       }
       setAnadiendo('Añadiendo…')
     }
+    // Un CHD de DVD puede ser de PlayStation 2 o de PSP (v0.94.1): comprimido, no lo dice
+    for (const g of discos.filter((x) => x.ps2OPsp)) {
+      setAnadiendo(null)
+      const cual = await elegir({ titulo: `¿De qué consola es «${g.nombre}»?`, mensaje: 'Un disco en .chd va comprimido y no lo dice.', opciones: ['PlayStation 2', 'PSP'] })
+      setAnadiendo('Añadiendo…')
+      const nuevo = cual === 1 ? (await agruparDiscos(g.datos, 'psp')).discos : cual === 0 ? [g] : []
+      discos.splice(discos.indexOf(g), 1, ...nuevo)
+    }
     if (discos.length) await pedirPersistencia().catch(() => false)
     const total = discos.length + resto.length
     for (const [i, g] of discos.entries()) {
       const cual = total > 1 ? `${i + 1} de ${total}: ` : ''
       setAnadiendo(`${cual}copiando el disco…`)
       try {
-        contar(await anadirDisco(g, (f) => setAnadiendo(`${cual}copiando el disco, ${Math.floor(f * 100)} %`)), g.nombreFichero)
+        const r = await anadirDisco(
+          g,
+          (f) => setAnadiendo(`${cual}copiando el disco, ${Math.floor(f * 100)} %`),
+          // Solo desde la biblioteca de su consola: desde otra parte no se sabe si la buena es la de antes
+          async (j) =>
+            desde === g.sistema &&
+            (await preguntar({
+              titulo: `«${j.nombre}» ya está en ${CONSOLAS_APP[consolaDe(j.sistema)].nombre}`,
+              mensaje: `¿Pasarlo a ${CONSOLAS_APP[g.sistema].nombre}? Hazlo solo si el juego es de esta consola: allí no arrancaría.`,
+              aceptar: `Pasar a ${CONSOLAS_APP[g.sistema].nombre}`,
+            })),
+        )
+        contar(r, g.nombreFichero)
       } catch (e) {
-        const mensaje = (e as Error).message
-        registrar('error', 'No se pudo añadir un disco', mensaje)
-        if (/no cabe/i.test(mensaje)) sinEspacio = true
+        registrar('error', 'No se pudo añadir un disco', (e as Error | null)?.message)
+        if (esSinEspacio(e)) sinEspacio = true
         fallidos.push(g.nombreFichero)
       }
     }
@@ -209,9 +258,15 @@ export function useAnadirJuegos(alTerminar: () => void | Promise<void>, desde?: 
           fallidos.push(f.name)
           continue
         }
+        // Un disco dentro de un .zip no se abre, y leerlo entero para verlo podía cerrar la app (v0.94.1)
+        if (/\.zip$/i.test(f.name) && (await discoEnZip(leerBlob(f), f.size))) {
+          motivos.push(`«${f.name}» lleva un disco dentro: descomprímelo antes en Archivos (tócalo una vez) y añade lo que salga`)
+          continue
+        }
         contar(await anadirFichero(f.name, await f.arrayBuffer()), f.name)
       } catch (e) {
-        registrar('error', 'No se pudo añadir un juego', (e as Error).message)
+        registrar('error', 'No se pudo añadir un juego', (e as Error | null)?.message)
+        if (esSinEspacio(e)) sinEspacio = true
         fallidos.push(f.name)
       }
     }
@@ -230,7 +285,7 @@ export function useAnadirJuegos(alTerminar: () => void | Promise<void>, desde?: 
     if (biosNeoGeo) partes.push('BIOS de Neo Geo guardada: ya puedes jugar a sus juegos')
     partes.push(...necesitan, ...motivos)
     if (repetidos) partes.push(repetidos === 1 ? 'uno ya estaba en la biblioteca' : `${repetidos} ya estaban en la biblioteca`)
-    if (sinEspacio) partes.push('no queda espacio en el iPhone para el disco')
+    if (sinEspacio) partes.push('no queda espacio en el iPhone')
     else if (fallidos.length) partes.push(fallidos.length === 1 ? `«${fallidos[0]}» no es un juego que se pueda abrir` : `${fallidos.length} ficheros no se han reconocido`)
     if (faltan.length) partes.push(`${faltan.join(', ')}: añádelos cuando quieras y se juntan`)
     const texto = partes.join(', ')
@@ -257,7 +312,7 @@ export function useAnadirJuegos(alTerminar: () => void | Promise<void>, desde?: 
       {/* En el body (v0.37.3): el inicio va en su propia capa y lo fijo dentro quedaría atado a ella */}
       {anadiendo &&
         createPortal(
-          <div className="velo fixed inset-0 z-50 grid place-items-center bg-black/40">
+          <div className="velo fixed inset-0 z-50 grid place-items-center bg-black/40" role="alertdialog" aria-label="Añadiendo juegos">
             <p className="rounded-2xl bg-white px-6 py-4 texto-15 dark:bg-zinc-800">{anadiendo}</p>
           </div>,
           document.body,

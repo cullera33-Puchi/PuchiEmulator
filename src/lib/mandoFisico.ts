@@ -88,7 +88,7 @@ interface Contexto {
 }
 
 /**
- * Lo que hacen L3 y R3 donde el juego no los usa: en la DS y la 3DS, soplar y cambiar de pantalla; con el mando
+ * Lo que hacen L3 y R3 donde el juego no los usa: en la DS, soplar y cambiar de pantalla; en la 3DS, cambiar de pantalla; con el mando
  * para juegos de rol, correr; y con el Kishi, avance rápido al mantener y el menú, para sus botones traseros
  */
 export function repartoBase(sistema: Sistema, c: Contexto, modelo: ModeloMando): Reparto {

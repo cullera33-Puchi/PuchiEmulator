@@ -3,7 +3,7 @@
  * funciones del puente de nucleos/puente.c.
  */
 import { comprimirEstado, descomprimirEstado } from './estadoComprimido'
-import { desempaquetarTarjeta, empaquetarTarjeta, entradasDeCarpeta, firmaDeCarpeta } from './tarjetaCarpeta'
+import { desempaquetarTarjeta, empaquetarTarjeta, entradasDeCarpeta, firmaDeCarpeta, TarjetaVacia } from './tarjetaCarpeta'
 import { romsetNeoGeo, type NombreNucleo } from '../lib/sistemas'
 import { TexturasHd, type ModuloConTexturas, type TexturasDelJuego } from './texturasHd'
 
@@ -802,8 +802,10 @@ export class Nucleo {
       // Tras un fallo a medias, el núcleo puede fallar también al cerrarse (v0.88.1): el módulo se descarta igual, y
       // este segundo error no puede tapar el primero ni impedir abrir otro juego
       console.warn(`El núcleo ha fallado al cerrarse: ${this.mensajeDe(e) ?? (e as Error)?.message ?? String(e)}`)
-      this.lienzoGL?.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext()
     }
+    // Lo que el juego tiene en la tarjeta gráfica se suelta ya (v0.94.1; antes, solo si el cierre fallaba): si se
+    // deja al recolector de Safari, dos juegos grandes seguidos pueden coincidir en memoria
+    this.lienzoGL?.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext()
   }
 
   reiniciar(): void {
@@ -865,6 +867,7 @@ export class Nucleo {
   private cAntes = 0
   /** Dreamcast (v0.87.0): si el juego ya tenía tarjeta guardada; una recién formateada no cuenta */
   private tarjetaPuesta = false
+  private readonly vacia = new TarjetaVacia()
   /** Texturas en HD de PSP (v0.90.0) */
   private texturas?: TexturasHd
   /** Partidas en carpeta (v0.89.0): lo último leído y cómo estaban sus ficheros */
@@ -1055,6 +1058,7 @@ export class Nucleo {
         const cuando = Date.now()
         // Con todo borrado desde el propio juego, una tarjeta vacía también es la partida
         const entradas = entradasDeCarpeta(this.m.FS, carpeta)
+        if (this.vacia.reciente(entradas, this.tarjetaPuesta, cuando)) return null
         // 3DS: la configuración de la consola va detrás de lo guardado, si hay algo guardado
         const guardado = this.nombre === 'azahar' && (this.tarjetaPuesta || entradas.some((e) => e.datos)) && this.m.FS.analyzePath(CONSOLA_3DS).exists
         const consola = guardado ? entradasDeCarpeta(this.m.FS, CONSOLA_3DS).map((e) => ({ ...e, ruta: PREFIJO_CONSOLA + e.ruta })) : []

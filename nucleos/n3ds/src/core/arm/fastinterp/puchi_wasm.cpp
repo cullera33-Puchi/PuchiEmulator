@@ -25,8 +25,8 @@
 #include "core/memory.h"
 
 PuchiMedidas3ds puchiMedidas;
-// 0: traducir, 1: veces, 2: bloques por región, 3: instrucciones por región
-int puchiAjustes[16] = {1, 60, 96, 3000};
+// 0: traducir, 1: veces, 2: bloques por región, 3: instrucciones por región, 4: tope de código (MB)
+int puchiAjustes[16] = {1, 60, 96, 3000, 48};
 
 EM_JS_DEPS(puchi_traductor, "$wasmTable");
 EM_JS(void, puchiQuitarFunciones, (const u32* p, int n), {
@@ -2577,7 +2577,7 @@ std::shared_ptr<PuchiEspacio> PuchiEspacioDe(const std::shared_ptr<Memory::PageT
     return espacios.back();
 }
 
-PuchiEspacio::PuchiEspacio() : rapida(TAM, Entrada{0xFFFFFFFF, 0, 0}), conCodigo(1 << 20, false) {}
+PuchiEspacio::PuchiEspacio() : rapida(TAM, Entrada{0xFFFFFFFF, 0, 0}) {}
 
 PuchiEspacio::~PuchiEspacio() {
     vaciar();
@@ -2620,50 +2620,115 @@ void PuchiEspacio::vaciar() {
     for (auto& r : regiones)
         muertas.push_back(r->casilla);
     puchiMedidas.vivas -= static_cast<u32>(regiones.size());
+    if (!regiones.empty())
+        puchiMedidas.vaciados++;
+    puchiMedidas.kb = 0;
     regiones.clear();
+    porPagina.clear();
     todas.clear();
     calientes.clear();
+    vistos.clear();
     veces.clear();
+    tiradas.clear();
     destinos.clear();
     std::fill(rapida.begin(), rapida.end(), Entrada{0xFFFFFFFF, 0, 0});
 }
 
-void PuchiEspacio::invalidar(u32 desde, u32 largo) {
-    const u64 hasta = static_cast<u64>(desde) + largo;
-    bool alguna = false;
-    for (u64 p = desde >> 12; p < std::min<u64>((hasta + 0xFFF) >> 12, 1 << 20) && !alguna; p++)
-        alguna = conCodigo[p];
-    if (!alguna)
-        return;
-    alguna = false;
-    for (std::size_t i = 0; i < regiones.size();) {
-        Region& r = *regiones[i];
-        bool toca = false;
-        for (const auto& [a, b] : r.rangos)
-            toca |= a < hasta && b > desde;
-        if (!toca) {
-            i++;
-            continue;
-        }
-        alguna = true;
-        puchiMedidas.invalidadas++;
-        puchiMedidas.vivas--;
-        for (u32 k : r.entradas) {
-            const auto it = todas.find(k);
-            if (it != todas.end() && it->second.casilla == r.casilla)
-                todas.erase(it);
-            tiradas[k]++;
-        }
-        muertas.push_back(r.casilla);
-        regiones[i] = std::move(regiones.back());
-        regiones.pop_back();
+// El código traducido no puede crecer sin fin (v0.94.1): al pasar de aquí se tira todo y se traduce otra vez lo que se
+// use, como en PSP y Dreamcast. Antes no había tope, y en una partida larga iOS podía cerrar la app
+bool PuchiEspacio::lleno() const {
+    return puchiMedidas.kb > static_cast<u32>(puchiAjustes[4]) * 1024 || regiones.size() > 12000;
+}
+
+// Quita una región; su casilla se libera más tarde (enterrar)
+void PuchiEspacio::quitar(Region& r) {
+    puchiMedidas.invalidadas++;
+    puchiMedidas.vivas--;
+    for (u32 k : r.entradas) {
+        const auto it = todas.find(k);
+        if (it != todas.end() && it->second.casilla == r.casilla)
+            todas.erase(it);
+        Entrada& e = rapida[hueco(k)];
+        if (e.clave == k)
+            e = Entrada{0xFFFFFFFF, 0, 0};
     }
-    if (largo >= 0x100000)
-        vistos.clear();
-    else
-        std::erase_if(vistos, [&](u32 k) { return k < hasta && k >= desde; });
-    if (alguna)
-        std::fill(rapida.begin(), rapida.end(), Entrada{0xFFFFFFFF, 0, 0});
+    for (u32 p : r.paginas) {
+        const auto it = porPagina.find(p);
+        if (it == porPagina.end())
+            continue;
+        std::erase(it->second, &r);
+        if (it->second.empty())
+            porPagina.erase(it);
+    }
+    muertas.push_back(r.casilla);
+    const u32 sitio = r.sitio;
+    if (sitio + 1 != regiones.size()) {
+        std::swap(regiones[sitio], regiones.back());
+        regiones[sitio]->sitio = sitio;
+    }
+    regiones.pop_back(); // r ya no existe
+}
+
+void PuchiEspacio::invalidar(u32 desde, u32 largo) {
+    const u64 hasta = std::min<u64>(static_cast<u64>(desde) + largo, 1ull << 32);
+    if (!largo)
+        return;
+    // Páginas enteras: es código que se carga o se descarga (un módulo .cro), no que se cambia a sí mismo
+    const bool carga = largo >= 0x1000;
+    const auto enPagina = [&](u32 p) {
+        const auto it = porPagina.find(p);
+        if (it != porPagina.end()) {
+            std::vector<Region*> tocadas;
+            for (Region* r : it->second)
+                for (const auto& [a, b] : r->rangos)
+                    if (a < hasta && b > desde) {
+                        tocadas.push_back(r);
+                        break;
+                    }
+            const double ahora = tocadas.empty() ? 0 : emscripten_get_now();
+            for (Region* r : tocadas) {
+                // El freno (`veces` y `tiradas`) es para el código que cambia a cada momento. Si se ha cargado otro o
+                // la región ha durado, se traduce otra vez como si fuera nueva (v0.94.1): antes, a la cuarta carga de
+                // un módulo en el mismo sitio, su código se quedaba en el intérprete hasta cerrar el juego
+                const bool deNuevo = carga || ahora - r->nacida > 5000;
+                for (u32 k : r->entradas) {
+                    if (deNuevo) {
+                        veces.erase(k);
+                        tiradas.erase(k);
+                    } else
+                        tiradas[k]++;
+                }
+                quitar(*r);
+            }
+        }
+        const auto v = vistos.find(p);
+        if (v != vistos.end()) {
+            std::erase_if(v->second, [&](u32 k) { return k < hasta && k >= desde; });
+            if (v->second.empty())
+                vistos.erase(v);
+        }
+    };
+    const u32 primera = desde >> 12, ultima = static_cast<u32>((hasta - 1) >> 12);
+    if (ultima - primera < 4096) {
+        for (u32 p = primera; p <= ultima; p++)
+            enPagina(p);
+    } else {
+        // Un trozo enorme (toda la memoria): por las páginas que hay, no por las que podría haber
+        std::vector<u32> hay;
+        for (const auto& [p, _] : porPagina)
+            hay.push_back(p);
+        for (const auto& [p, _] : vistos)
+            hay.push_back(p);
+        for (u32 p : hay)
+            if (p >= primera && p <= ultima)
+                enPagina(p);
+    }
+    if (carga) {
+        const auto dentro = [&](const auto& x) { return x.first < hasta && x.first >= desde; };
+        std::erase_if(veces, dentro);
+        std::erase_if(tiradas, dentro);
+        std::erase_if(destinos, dentro);
+    }
 }
 
 void PuchiEspacio::traducir(ARM_FastInterp& cpu) {
@@ -2685,7 +2750,7 @@ void PuchiEspacio::traducir(ARM_FastInterp& cpu) {
         u32 cuantas = 0;
         for (std::size_t i = 0; i < porMirar.size() && static_cast<int>(juntos.size()) < puchiAjustes[2] && cuantas < static_cast<u32>(puchiAjustes[3]); i++) {
             const u32 k = porMirar[i];
-            if (juntos.count(k) || (k != primera && !vistos.count(k)))
+            if (juntos.count(k) || (k != primera && !visto(k)))
                 continue;
             if (i > 0) {
                 const auto it = tiradas.find(k);
@@ -2736,8 +2801,9 @@ void PuchiEspacio::traducir(ARM_FastInterp& cpu) {
             const u32 pc = b.clave & ~1u;
             const PuchiInstr& u = b.ins.back();
             r->rangos.push_back({pc, u.pc + u.d.inst_size});
-            for (u32 p = pc >> 12; p <= u.pc >> 12; p++)
-                conCodigo[p] = true;
+            for (u32 p = pc >> 12; p <= (u.pc + u.d.inst_size - 1) >> 12; p++)
+                if (std::find(r->paginas.begin(), r->paginas.end(), p) == r->paginas.end())
+                    r->paginas.push_back(p);
             puchiMedidas.instrucciones += static_cast<u32>(b.ins.size());
             if (!t.entrada[i])
                 continue;
@@ -2751,8 +2817,14 @@ void PuchiEspacio::traducir(ARM_FastInterp& cpu) {
         puchiMedidas.regiones += static_cast<u32>(nuevas.size());
         if (instanciar(cuerpos, casillas)) {
             puchiMedidas.vivas += static_cast<u32>(nuevas.size());
-            for (auto& r : nuevas)
+            const double ahora = emscripten_get_now();
+            for (auto& r : nuevas) {
+                r->nacida = ahora;
+                r->sitio = static_cast<u32>(regiones.size());
+                for (u32 p : r->paginas)
+                    porPagina[p].push_back(r.get());
                 regiones.push_back(std::move(r));
+            }
         } else {
             // No debería pasar. Ese código se queda en el intérprete
             puchiMedidas.rechazados++;

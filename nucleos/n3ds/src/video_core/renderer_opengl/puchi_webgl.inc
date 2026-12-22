@@ -358,17 +358,20 @@ void RasterizerOpenGL::PuchiTablasLuz() {
         return PuchiFila(puchi_rg, texture_buffer_lut_lf.handle, TextureUnits::TextureBufferLUT_LF.id,
                          GL_RG, &datos[0].x, static_cast<u32>(tabla.size()), 2);
     };
-    while (pica.lighting.lut_dirty) {
-        const u32 index = std::countr_zero(pica.lighting.lut_dirty);
-        const int donde = subir(pica.lighting.luts[index]);
-        pica.lighting.lut_dirty &= ~(1 << index);
-        fs_data.lighting_lut_offset[index / 4][index % 4] = donde;
-        fs_data_dirty = true;
-    }
-    if (pica.fog.lut_dirty) {
-        fs_data.fog_lut_offset = subir(pica.fog.lut);
-        fs_data_dirty = true;
-        pica.fog.lut_dirty = false;
+    // Si la textura se llena al subir la de la niebla, las de la luz vuelven a hacer falta (v0.94.1)
+    while (pica.lighting.lut_dirty || pica.fog.lut_dirty) {
+        while (pica.lighting.lut_dirty) {
+            const u32 index = std::countr_zero(pica.lighting.lut_dirty);
+            const int donde = subir(pica.lighting.luts[index]);
+            pica.lighting.lut_dirty &= ~(1 << index);
+            fs_data.lighting_lut_offset[index / 4][index % 4] = donde;
+            fs_data_dirty = true;
+        }
+        if (pica.fog.lut_dirty) {
+            fs_data.fog_lut_offset = subir(pica.fog.lut);
+            fs_data_dirty = true;
+            pica.fog.lut_dirty = false;
+        }
     }
 }
 
@@ -388,16 +391,21 @@ void RasterizerOpenGL::PuchiTablasProc() {
                          TextureUnits::TextureBufferLUT_RGBA.id, GL_RGBA, &rgba[0].x,
                          static_cast<u32>(tabla.size()), 4);
     };
-    if (pica.proctex.noise_lut_dirty)
-        fs_data.proctex_noise_lut_offset = valores(pica.proctex.noise_table);
-    if (pica.proctex.color_map_dirty)
-        fs_data.proctex_color_map_offset = valores(pica.proctex.color_map_table);
-    if (pica.proctex.alpha_map_dirty)
-        fs_data.proctex_alpha_map_offset = valores(pica.proctex.alpha_map_table);
-    if (pica.proctex.color_lut_dirty)
-        fs_data.proctex_lut_offset = colores(pica.proctex.color_table);
-    if (pica.proctex.color_diff_lut_dirty)
-        fs_data.proctex_diff_lut_offset = colores(pica.proctex.color_diff_table);
+    // Si la textura se llena a mitad, lo ya subido hay que subirlo otra vez (v0.94.1): PuchiFila lo deja marcado
+    while (pica.proctex.table_dirty) {
+        const bool ruido = pica.proctex.noise_lut_dirty, color = pica.proctex.color_map_dirty, alfa = pica.proctex.alpha_map_dirty,
+                   tabla = pica.proctex.color_lut_dirty, diferencias = pica.proctex.color_diff_lut_dirty;
+        pica.proctex.table_dirty = 0;
+        if (ruido)
+            fs_data.proctex_noise_lut_offset = valores(pica.proctex.noise_table);
+        if (color)
+            fs_data.proctex_color_map_offset = valores(pica.proctex.color_map_table);
+        if (alfa)
+            fs_data.proctex_alpha_map_offset = valores(pica.proctex.alpha_map_table);
+        if (tabla)
+            fs_data.proctex_lut_offset = colores(pica.proctex.color_table);
+        if (diferencias)
+            fs_data.proctex_diff_lut_offset = colores(pica.proctex.color_diff_table);
+    }
     fs_data_dirty = true;
-    pica.proctex.table_dirty = 0;
 }

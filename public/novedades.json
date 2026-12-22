@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.94.1",
+    "fecha": "22/12/2026",
+    "cambios": [
+      "Repaso a fondo de las quince últimas versiones: unos 40 fallos corregidos.",
+      "Partidas: si el iPhone no deja escribir una, se reintenta y te avisa. En PSP, 3DS y PS Vita, borrar la partida desde el juego ya se guarda.",
+      "Nintendo 3DS y Dreamcast ya no van a menos según cargan zonas nuevas; PS Vita, con un traductor bastante más rápido.",
+      "Con el mando: nada se abre por debajo de un aviso. Con una mano y botones grandes, ya no se pisan.",
+      "Al añadir juegos, la app dice qué falla y pregunta la consola cuando un disco no la dice."
+    ]
+  },
+  {
     "version": "0.94.0",
     "fecha": "22/12/2026",
     "cambios": [

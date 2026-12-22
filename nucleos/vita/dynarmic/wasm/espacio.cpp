@@ -54,15 +54,44 @@ Bloque* Espacio::BuscaLento(u64 clave, A32::UserCallbacks* cb) {
     return b;
 }
 
+Salto* Espacio::Saltos(u32 modo) {
+    auto& t = saltos[modo & kModoFpscr];
+    if (!t) {
+        t = std::make_unique<Salto[]>(kSaltos);
+        // Ninguna dirección es ~0 con el bit de Thumb y alineada.
+        for (u32 i = 0; i < kSaltos; i++)
+            t[i] = {0xFFFFFFFE, 0};
+    }
+    return t.get();
+}
+
+void Espacio::PonSalto(const Bloque* b) {
+    if (b->Upper() > 1 || b->entrada > 255)
+        return;
+    const u32 pc = b->Pc() | b->Upper();
+    if (pc == 1)
+        return;  // Es lo que devuelve una región que deja el estado escrito.
+    Saltos(static_cast<u32>(b->clave >> 32))[IndiceSalto(pc)] = {pc, b->fn | (b->entrada << 24)};
+}
+
+void Espacio::QuitaSalto(const Bloque* b) {
+    const u32 pc = b->Pc() | b->Upper();
+    Salto& s = Saltos(static_cast<u32>(b->clave >> 32))[IndiceSalto(pc)];
+    if (s.pc == pc)
+        s = {0xFFFFFFFE, 0};
+}
+
 void Espacio::QuitaRegion(Region* r) {
     for (Bloque* b : r->entradas) {
         if (b->fn == r->fn) {
+            QuitaSalto(b);
             b->fn = 0;
             b->veces = 0;
             b->banderas &= ~BLOQUE_PEDIDO;
         }
     }
     for (Bloque* b : r->miembros) {
+        b->banderas &= ~BLOQUE_DENTRO;
         auto [i, f] = de_bloque.equal_range(b);
         while (i != f)
             i = i->second == r ? de_bloque.erase(i) : std::next(i);

@@ -265,11 +265,23 @@ function esperar<T>(peticion: IDBRequest<T>): Promise<T> {
   })
 }
 
-function terminar(tx: IDBTransaction): Promise<void> {
+/**
+ * El motivo por el que ha fallado una escritura (v0.94.1). Dentro de `onerror`, la transacción aún no lo tiene
+ * (`tx.error` es null): lo lleva la petición que ha fallado. Antes se rechazaba con null y quien esperaba un error
+ * con su mensaje fallaba a su vez: sin espacio, «Añadiendo…» se quedaba para siempre en la pantalla.
+ */
+export function errorDe(tx: IDBTransaction, evento?: Event): Error {
+  return tx.error ?? (evento?.target as IDBRequest | null | undefined)?.error ?? new Error('No se ha podido escribir en el iPhone')
+}
+
+/** Si un fallo al escribir es por falta de espacio */
+export const esSinEspacio = (e: unknown): boolean => (e as DOMException | null)?.name === 'QuotaExceededError' || /no cabe|quota|exceed/i.test((e as Error | null)?.message ?? '')
+
+export function terminar(tx: IDBTransaction): Promise<void> {
   return new Promise((resolver, rechazar) => {
     tx.oncomplete = () => resolver()
-    tx.onerror = () => rechazar(tx.error)
-    tx.onabort = () => rechazar(tx.error ?? new Error('Transacción cancelada'))
+    tx.onerror = (e) => rechazar(errorDe(tx, e))
+    tx.onabort = (e) => rechazar(errorDe(tx, e))
   })
 }
 

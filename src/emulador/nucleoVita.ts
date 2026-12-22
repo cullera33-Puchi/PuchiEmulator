@@ -9,7 +9,7 @@
  */
 import { prepararNucleo, type FicheroSombreadores, type NucleoMotor } from './nucleo'
 import type { MensajeRegistro } from './ritmoPropio'
-import { desempaquetarTarjeta, empaquetarTarjeta, entradasDeCarpeta, firmaDeCarpeta } from './tarjetaCarpeta'
+import { desempaquetarTarjeta, empaquetarTarjeta, entradasDeCarpeta, firmaDeCarpeta, TarjetaVacia } from './tarjetaCarpeta'
 import { leerSfo } from '../lib/discoPsp'
 import { indiceDePaquete } from '../lib/paqueteVita'
 
@@ -137,6 +137,7 @@ export class NucleoVita implements NucleoMotor {
   private cambiosAntes = 0
   private cpuAntes: number[] = []
   private tarjetaPuesta = false
+  private readonly vacia = new TarjetaVacia()
   private partidaLeida: { firma: string; cuando: number; datos: { datos: Uint8Array } | null } | null = null
   private muestras: Int16Array = new Int16Array(0)
 
@@ -283,7 +284,9 @@ export class NucleoVita implements NucleoMotor {
       const firma = firmaDeCarpeta(FS, PARTIDAS)
       if (this.partidaLeida && firma.texto === this.partidaLeida.firma && firma.ultimo + 20 < this.partidaLeida.cuando) return this.partidaLeida.datos
       const cuando = Date.now()
-      const datos = empaquetarTarjeta(entradasDeCarpeta(FS, PARTIDAS), this.tarjetaPuesta)
+      const entradas = entradasDeCarpeta(FS, PARTIDAS)
+      if (this.vacia.reciente(entradas, this.tarjetaPuesta, cuando)) return null
+      const datos = empaquetarTarjeta(entradas, this.tarjetaPuesta)
       if (datos) this.tarjetaPuesta = true
       const partida = datos ? { datos } : null
       this.partidaLeida = { firma: firma.texto, cuando, datos: partida }

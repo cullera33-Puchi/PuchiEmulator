@@ -309,7 +309,7 @@ struct PuchiPrueba {
                     }
                 } else {
                     for (u32 i = 0; i < 0x200; i += esThumb ? 2 : 4)
-                        cpu.puchi_->vistos.insert((CODIGO + i) | esThumb);
+                        cpu.puchi_->ver((CODIGO + i) | esThumb);
                     cpu.puchi_->calientes = {CODIGO | static_cast<u32>(esThumb)};
                     cpu.puchi_->veces.clear();
                     cpu.puchi_->traducir(cpu);
@@ -379,6 +379,113 @@ struct PuchiPrueba {
         cpu.state_ = antes;
         return malas;
     }
+
+    // Código que se carga una y otra vez en el mismo sitio, trozos pequeños que se invalidan y el tope (v0.94.1)
+    int recarga() {
+        auto tabla = std::make_shared<Memory::PageTable>();
+        tabla->Clear();
+        for (int i = 0; i < 2; i++)
+            tabla->GetPointerArray()[(CODIGO >> 12) + i] = MemoryRef(codigo, i * 0x1000);
+        const auto antesTabla = cpu.page_table_;
+        const InterpreterState antes = cpu.state_;
+        const auto antesMemoria = cpu.memory_.GetCurrentPageTable();
+        cpu.memory_.SetCurrentPageTable(tabla);
+        cpu.SetPageTable(tabla);
+        auto& t = *cpu.puchi_;
+        int malas = 0;
+        const auto espera = [&](bool bien, const char* que, int k) {
+            if (!bien) {
+                malas++;
+                printf("recarga: %s (%d)\n", que, k);
+            }
+        };
+        const auto pone = [&](u32 k) {
+            const u32 c[4] = {0xE3A00000 | k, 0xE2800001, 0xE2800001, 0xEA000000 | (((FIN_ - CODIGO) / 4 - 3 - 2) & 0xFFFFFF)}; // mov r0, #k; add; add; b
+            std::memcpy(codigo.data(), c, sizeof c);
+        };
+        const auto traduce = [&] {
+            bool acierto;
+            cpu.state_.regs[15] = CODIGO;
+            cpu.state_.thumb_mode = false;
+            BasicBlock* b = cpu.cache_.LookupOrAllocate(CODIGO, acierto);
+            if (!acierto)
+                cpu.DecodeBlockInto(b, CODIGO);
+            t.calientes = {CODIGO};
+            t.traducir(cpu);
+            return t.buscar(CODIGO) != nullptr;
+        };
+        const auto corre = [&] {
+            const auto* x = t.buscar(CODIGO);
+            cpu.state_.regs[15] = CODIGO;
+            reinterpret_cast<s32 (*)(InterpreterState*, u32, s32)>(static_cast<uintptr_t>(x->casilla))(&cpu.state_, x->numero, 1000);
+            return cpu.state_.regs[0];
+        };
+        cpu.ClearInstructionCache();
+        for (int k = 0; k < 20; k++) {
+            pone(k);
+            espera(traduce(), "sin traducir al recargar", k);
+            espera(t.buscar(CODIGO) && corre() == static_cast<u32>(k + 2), "código viejo", k);
+            cpu.InvalidateCacheRange(CODIGO, 0x1000);
+            espera(!t.buscar(CODIGO) && t.regiones.empty() && t.porPagina.empty() && t.vistos.empty(), "queda algo tras descargar", k);
+            espera(!cpu.puchi_paginas_[CODIGO >> 12] && !cpu.cache_.Lookup(CODIGO), "queda algo en el intérprete", k);
+        }
+        // Cuatro bytes de fuera no la tocan; los de dentro, sí. Lo que cambia a cada momento acaba en el intérprete
+        espera(traduce(), "sin traducir", 0);
+        cpu.InvalidateCacheRange(CODIGO + 0x40, 4);
+        espera(t.buscar(CODIGO), "tirada sin tocarla", 0);
+        int veces = 0;
+        for (int k = 0; k < 10; k++) {
+            cpu.InvalidateCacheRange(CODIGO + 4, 4);
+            espera(!t.buscar(CODIGO) && !cpu.cache_.Lookup(CODIGO), "sigue tras cambiarla", k);
+            veces += traduce();
+        }
+        espera(veces > 0 && veces < 5, "sin freno", veces);
+        cpu.InvalidateCacheRange(CODIGO, 0x1000);
+        espera(traduce(), "el freno sigue tras cargar otro código", 0);
+        // El tope
+        const int tope = puchiAjustes[4];
+        puchiMedidas.kb = 100;
+        puchiAjustes[4] = 0;
+        espera(t.lleno(), "no se llena", 0);
+        puchiAjustes[4] = tope;
+        t.vaciar();
+        t.enterrar();
+        cpu.cache_.Clear();
+        espera(!t.lleno() && !t.buscar(CODIGO) && puchiMedidas.kb == 0, "sin vaciar", 0);
+        espera(traduce() && corre() == 21, "sin traducir después de vaciar", 0);
+        // La caché de bloques del intérprete: lo rápido, igual que recorrerla entera
+        for (int v = 0; v < 400; v++) {
+            cpu.cache_.Clear();
+            std::vector<std::pair<u32, u32>> puestos;
+            for (int i = 0; i < 40; i++) {
+                bool acierto;
+                const u32 pc = CODIGO + a(0x300) * 2;
+                BasicBlock* b = cpu.cache_.LookupOrAllocate(pc, acierto);
+                b->end_pc = pc + 2 + a(127) * 2;
+                b->inst_count = 1;
+                puestos.push_back({pc, b->end_pc});
+            }
+            const u32 d = CODIGO + a(0x700), n = 1 + a(64);
+            cpu.cache_.InvalidateRange(d, n);
+            for (std::size_t i = 0; i < puestos.size(); i++) {
+                const auto [pc, fin] = puestos[i];
+                bool ultimo = true;
+                for (std::size_t j = i + 1; j < puestos.size(); j++)
+                    ultimo &= puestos[j].first != pc;
+                if (ultimo && (cpu.cache_.Lookup(pc) == nullptr) != (pc < d + n && fin > d) && !(pc >= d + n || fin <= d))
+                    espera(false, "bloque sin invalidar", v);
+                if (ultimo && (pc >= d + n || fin <= d) && !cpu.cache_.Lookup(pc))
+                    sobran++;
+            }
+        }
+        espera(sobran < 40, "invalida de más", sobran); // alguno lo echa otro del mismo sitio
+        cpu.ClearInstructionCache();
+        cpu.memory_.SetCurrentPageTable(antesMemoria);
+        cpu.SetPageTable(antesTabla);
+        cpu.state_ = antes;
+        return malas;
+    }
+    int sobran = 0;
 };
 } // namespace Core::FastInterp
 
@@ -386,4 +493,10 @@ extern "C" __attribute__((used, export_name("puchi_prueba"))) int puchi_prueba(u
     auto& cpu = static_cast<Core::FastInterp::ARM_FastInterp&>(Core::System::GetInstance().GetCore(0));
     Core::FastInterp::PuchiPrueba p(cpu);
     return p.probar(semilla, veces, thumb);
+}
+
+extern "C" __attribute__((used, export_name("puchi_prueba_recarga"))) int puchi_prueba_recarga() {
+    auto& cpu = static_cast<Core::FastInterp::ARM_FastInterp&>(Core::System::GetInstance().GetCore(0));
+    Core::FastInterp::PuchiPrueba p(cpu);
+    return p.recarga();
 }

@@ -227,6 +227,9 @@ export function Mando({ hombros, cuatro, alCambiar, alToque, tactil, jrpg, cuatr
   n64Ref.current = n64
   const palancasRef = useRef(palancasPsx)
   palancasRef.current = palancasPsx
+  // Al perder el foco se usa el de ahora (v0.94.1): el del primer dibujado, sin el juego cargado, no levantaba el lápiz
+  const tactilRef = useRef(tactil)
+  tactilRef.current = tactil
   const arcadeRef = useRef(arcade)
   arcadeRef.current = arcade
   /** Hay palanca en el sitio de la cruceta: Nintendo 64, PlayStation con las palancas o la de recreativa */
@@ -443,7 +446,7 @@ export function Mando({ hombros, cuatro, alCambiar, alToque, tactil, jrpg, cuatr
     const soltar = () => {
       const lados = new Set([...dedos.current.values()].flatMap((d) => (d.palanca === undefined ? [] : [d.palanca])))
       // El lápiz de la DS también se levanta (v0.43.2): se quedaba apoyado en la pantalla táctil
-      if ([...dedos.current.values()].some((d) => d.tactil)) tactil?.alTocar(null)
+      if ([...dedos.current.values()].some((d) => d.tactil)) tactilRef.current?.alTocar(null)
       dedos.current.clear()
       for (const lado of lados) moverPalanca(lado)
       recalcular()

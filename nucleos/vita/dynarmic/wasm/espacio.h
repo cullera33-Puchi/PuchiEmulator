@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include <map>
 #include <memory>
 #include <unordered_map>
 #include <vector>
@@ -26,6 +27,13 @@ struct Region {
     u32 modulo = 0;
     std::vector<Bloque*> miembros;
     std::vector<Bloque*> entradas;
+};
+
+/// Entrada de la tabla de saltos: de la dirección (con el bit de Thumb) a la
+/// función traducida, con la entrada en los 8 bits de arriba.
+struct Salto {
+    u32 pc;
+    u32 fn;
 };
 
 class Espacio {
@@ -56,6 +64,15 @@ public:
     /// Pone una región traducida.
     void Pon(std::unique_ptr<Region> r);
 
+    /// Tabla de saltos de un modo del FPSCR. Vale siempre: no se mueve.
+    Salto* Saltos(u32 modo);
+
+    static constexpr u32 kSaltos = 1u << 14;
+    static u32 IndiceSalto(u32 pc) { return ((pc >> 1) ^ (pc >> 14)) & (kSaltos - 1); }
+
+    /// Apunta en su tabla un bloque traducido.
+    void PonSalto(const Bloque* b);
+
     /// Memoria del juego: `mem + (dir & mascara)`. Nula, por funciones de vuelta.
     u8* mem = nullptr;
     u32 mascara = 0xFFFFFFFF;
@@ -77,6 +94,9 @@ private:
     void QuitaRegion(Region* r);
     void Barre();
 
+    void QuitaSalto(const Bloque* b);
+
+    std::map<u32, std::unique_ptr<Salto[]>> saltos;
     std::vector<Bloque*> rapida = std::vector<Bloque*>(kRapida, nullptr);
     tsl::robin_map<u64, Bloque*> bloques;
     std::unordered_map<u32, std::vector<Bloque*>> paginas;

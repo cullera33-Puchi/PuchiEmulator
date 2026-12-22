@@ -173,7 +173,7 @@ function TraserosKishi() {
         </ol>
       </div>
       <p className="pie-grupo">
-        Con eso, el izquierdo hace avance rápido mientras lo mantienes y el derecho abre el menú. En PlayStation 2 y en los juegos de PlayStation con palancas hacen de L3 y R3; en la DS y la 3DS, soplar y cambiar de pantalla. Todo se cambia en Menú, Mando, «Qué hace cada botón». Compruébalo arriba, en «Pulsado ahora».
+        Con eso, el izquierdo hace avance rápido mientras lo mantienes y el derecho abre el menú. En PlayStation 2 y en los juegos de PlayStation con palancas hacen de L3 y R3; en la DS, soplar y cambiar de pantalla, y en la 3DS, avance rápido y cambiar de pantalla. Todo se cambia en Menú, Mando, «Qué hace cada botón». Compruébalo arriba, en «Pulsado ahora».
       </p>
     </div>
   )

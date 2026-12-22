@@ -4,8 +4,9 @@
  * se queda donde estaba.
  */
 import { borrarCaratula, contarEstados, guardarBiosNeoGeo, guardarCaratula, guardarJuego, hayPartida, leerCaratula, leerJuego, leerRomGuardada, limpiarRomsHuerfanas, listarJuegos, moverRomsAFicheros, quitarJuego, type EstadoJuego, type Juego } from './almacen'
-import { agruparDiscos, borrarCarpetaDisco, copiarDisco, copiarJuegoVita, copiarPlanJuntar, discosQueFaltan, ficherosDelDisco, limpiarDiscosHuerfanos, listaDeDiscos, numeroDeDisco, numerosDeDisco, planJuntar, type GrupoDisco } from './discos'
+import { agruparDiscos, borrarCarpetaDisco, copiarDisco, copiarJuegoVita, copiarPlanJuntar, discosQueFaltan, ficherosDelDisco, limpiarDiscosHuerfanos, limpiarSobrasDeDiscos, listaDeDiscos, numeroDeDisco, numerosDeDisco, planJuntar, type GrupoDisco } from './discos'
 import { abrirJuegoVita, motivoNoListo } from './juegoVita'
+import { idDeVita } from './paqueteVita'
 import { registrar } from './registro'
 import { cambiarAjustes } from './ajustes'
 import { esBiosMcd } from './bios'
@@ -20,6 +21,8 @@ export type ResultadoAnadir =
   /** `necesita` (Neo Geo, v0.53.0): el romset del original, que el núcleo necesita también y no está */
   | { tipo: 'nuevo'; juego: Juego; faltan?: number[]; necesita?: string }
   | { tipo: 'repetido'; juego: Juego }
+  /** El juego que ya estaba, con la copia de ahora (v0.94.1): PS Vita, o un disco que estaba en otra consola */
+  | { tipo: 'sustituido'; juego: Juego }
   /** `motivo`: por qué no se puede abrir, si se sabe (Neo Geo: el nombre del ZIP) */
   | { tipo: 'no-reconocido'; fichero: string; motivo?: string }
   /** La BIOS de Neo Geo (neogeo.zip), guardada como en Ajustes (v0.53.0) */
@@ -97,9 +100,10 @@ export async function juegoNeoGeo(romset: string): Promise<Juego | undefined> {
 
 /**
  * Añade un disco de PlayStation (v0.37.0) o de Saturn (v0.54.0, `g.sistema`): se copia a los ficheros de la app por trozos, con su SHA-1
- * (el de los BIN o el CHD) como identificador. Si ya estaba, se borra la copia nueva.
+ * (el de los BIN o el CHD) como identificador. Si ya estaba, se borra la copia nueva; si estaba en otra consola (un
+ * CHD, comprimido, no dice de cuál es), se puede pasar a esta (v0.94.1, `alEstarEnOtra`).
  */
-export async function anadirDisco(g: GrupoDisco, alProgreso?: (fraccion: number) => void): Promise<ResultadoAnadir> {
+export async function anadirDisco(g: GrupoDisco, alProgreso?: (fraccion: number) => void, alEstarEnOtra?: (juego: Juego) => Promise<boolean>): Promise<ResultadoAnadir> {
   // Discos con número de un juego que ya está (v0.47.0): se le añaden en lugar de ser otro juego. Si hay
   // varios con ese nombre (discos sueltos sin juntar), al que tiene más discos (v0.51.8; antes, al primero)
   const candidatos = g.base ? (await listarJuegos()).filter((j) => j.sistema === g.sistema && j.disco && !j.disco.principal.endsWith('.pbp') && numerosDeDisco(j.disco, j.nombreFichero)?.base === g.base) : []
@@ -107,6 +111,12 @@ export async function anadirDisco(g: GrupoDisco, alProgreso?: (fraccion: number)
   if (mismoJuego && !g.datos.some((f) => /\.pbp$/i.test(f.name))) return juntarDiscos(mismoJuego, g, alProgreso)
   const { disco, sha1, tam, porDisco } = await copiarDisco(g, alProgreso)
   const existente = await leerJuego(sha1)
+  if (existente && existente.sistema !== g.sistema && existente.disco && (await alEstarEnOtra?.(existente))) {
+    // Lo que es de la otra consola (su código, su región o su pack) no pasa; el nombre, la fecha y lo del usuario, sí
+    const { serie: _s, region: _r, texturas: _t, new3ds: _n, ...suyo } = existente
+    const juego: Juego = { ...suyo, sistema: g.sistema, titulo: g.titulo ?? '', tam, disco, ...(g.region ? { region: g.region } : {}), ...(g.serie ? { serie: g.serie } : {}) }
+    return cambiarCopia(existente, juego)
+  }
   if (existente) {
     await borrarCarpetaDisco(disco.carpeta).catch(() => undefined)
     return { tipo: 'repetido', juego: existente }
@@ -123,20 +133,35 @@ export async function anadirDisco(g: GrupoDisco, alProgreso?: (fraccion: number)
   return faltan.length ? { tipo: 'nuevo', juego, faltan } : { tipo: 'nuevo', juego }
 }
 
+/** Deja la ficha con su copia nueva y borra la de antes; si la ficha no se puede guardar, todo queda como estaba */
+async function cambiarCopia(antes: Juego, juego: Juego): Promise<ResultadoAnadir> {
+  try {
+    await guardarJuego(juego)
+  } catch (e) {
+    await borrarCarpetaDisco(juego.disco!.carpeta).catch(() => undefined)
+    throw e
+  }
+  if (antes.disco) await borrarCarpetaDisco(antes.disco.carpeta).catch(() => undefined)
+  registrar('info', 'Copia de un juego sustituida', { de: antes.sistema, a: juego.sistema })
+  return { tipo: 'sustituido', juego }
+}
+
 /**
  * Añade un juego de PS Vita (v0.94.0): su .zip o .vpk (o los de una carpeta), ya descifrado. Se copia sin comprimir a
- * los ficheros de la app. Si está cifrado, no se copia y se dice qué hacer
+ * los ficheros de la app. Si está cifrado, no se copia y se dice qué hacer. Si ya estaba, `alEstar` pregunta si se
+ * sustituye (v0.94.1: una copia incompleta no se podía cambiar por otra, y los gigas se copiaban para nada); la
+ * partida es la misma
  */
-export async function anadirJuegoVita(ficheros: File[], nombre: string, alProgreso?: (fraccion: number) => void): Promise<ResultadoAnadir> {
+export async function anadirJuegoVita(ficheros: File[], nombre: string, alProgreso?: (fraccion: number) => void, alEstar?: (juego: Juego) => Promise<boolean>): Promise<ResultadoAnadir> {
   const juego = await abrirJuegoVita(ficheros)
   const motivo = motivoNoListo(juego)
   if (motivo) return { tipo: 'no-reconocido', fichero: nombre, motivo }
+  const yaEsta = await leerJuego(idDeVita(juego))
+  if (yaEsta && !(await alEstar?.(yaEsta))) return { tipo: 'repetido', juego: yaEsta }
   const { disco, sha1, tam } = await copiarJuegoVita(ficheros, alProgreso)
+  // La ficha de ahora, por si ha cambiado mientras se copiaba
   const existente = await leerJuego(sha1)
-  if (existente) {
-    await borrarCarpetaDisco(disco.carpeta).catch(() => undefined)
-    return { tipo: 'repetido', juego: existente }
-  }
+  if (existente) return cambiarCopia(existente, { ...existente, titulo: juego.titulo, nombreFichero: nombre, tam, disco })
   const nuevo: Juego = { id: sha1, nombre: juego.titulo || nombreDesdeFichero(nombre), sistema: 'vita', titulo: juego.titulo, nombreFichero: nombre, tam, anadido: Date.now(), disco, ...(juego.serie ? { serie: juego.serie } : {}) }
   try {
     await guardarJuego(nuevo)
@@ -328,6 +353,8 @@ export async function limpiarDiscosQuitados(): Promise<void> {
   const enUso = new Set(juegos.flatMap((j) => (j.disco ? [j.disco.carpeta] : [])))
   const borrados = await limpiarDiscosHuerfanos(enUso)
   if (borrados) registrar('info', 'Discos de juegos quitados borrados', { borrados })
+  const sobras = await limpiarSobrasDeDiscos(juegos.flatMap((j) => (j.disco ? [{ carpeta: j.disco.carpeta, ficheros: [...j.disco.ficheros, ...(j.texturas ? [j.texturas.fichero] : [])] }] : [])))
+  if (sobras) registrar('info', 'Copias a medias borradas', { ficheros: sobras })
 }
 
 let romsRevisadas = false

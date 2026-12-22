@@ -52,6 +52,8 @@ export const TOQUES_PARADO = 10
 export const INACTIVIDAD_MS = 10 * 60_000
 /** Cada cuánto se guarda el tiempo jugado mientras se juega */
 const GUARDAR_TIEMPO_MS = 30_000
+/** Intentos seguidos de escribir la partida que tienen que fallar para avisar (v0.94.1); se reintenta cada segundo */
+const FALLOS_PARA_AVISAR = 5
 
 export interface OpcionesSesion {
   juego: Juego
@@ -82,6 +84,8 @@ export interface OpcionesSesion {
   principal?: PrincipalDS
   alCambiarTamano?: (ancho: number, alto: number) => void
   alGuardar?: () => void
+  /** La partida del juego no se puede escribir en el iPhone (v0.94.1): varios intentos seguidos */
+  alFallarPartida?: () => void
   /** Se ha pausado (y guardado) por llevar un rato sin tocar nada */
   alInactividad?: () => void
   /** El núcleo ha fallado: la sesión se para y ya no guarda nada (para no estropear la partida) */
@@ -1152,7 +1156,8 @@ export class Sesion {
       const tabla = leerAjustes().mandoFisico?.tabla
       for (const mando of navigator.getGamepads?.() ?? []) {
         if (!mando) continue
-        const [a, b] = gatillosDeMando(mando, { tabla, ignorar: this.bloqueados | this.repartidos })
+        // Mientras se mantiene un atajo (Select con un gatillo), el gatillo tampoco llega apretado (v0.94.1)
+        const [a, b] = gatillosDeMando(mando, { tabla, ignorar: this.bloqueados | this.repartidos | (this.reteniendo ? MANDO.L2 | MANDO.R2 : 0) })
         l = Math.max(l, a)
         r = Math.max(r, b)
       }
@@ -1181,6 +1186,8 @@ export class Sesion {
    */
   private bloquearAlLeer = false
   private bloqueados = 0
+  /** Hay un atajo mantenido: sus botones no llegan al juego */
+  private reteniendo = false
 
   private botonesMandos(): number {
     const mandos: Gamepad[] = []
@@ -1230,6 +1237,7 @@ export class Sesion {
       registrar('info', 'Atajo del mando', { atajo })
       this.avisarMando({ tipo: 'atajo', atajo })
     }
+    this.reteniendo = a.retener
     if (a.retener) {
       m = this.sinAtajo(m)
       // Los hombros cambiados por otro botón, tampoco
@@ -1379,20 +1387,39 @@ export class Sesion {
     this.enviarEntrada()
   }
 
-  /** Guarda la partida del juego si ha cambiado desde la última vez. */
+  /**
+   * Partida que el motor ya ha dado por entregada y no se ha podido escribir (v0.94.1: sin espacio, o iOS corta
+   * IndexedDB al pasar a segundo plano). Antes se perdía: el motor no la volvía a dar hasta que el juego guardara otra vez
+   */
+  private sinEscribir: { datos: Uint8Array; rtc?: Uint8Array } | null = null
+  /** Escrituras seguidas de la partida que han fallado */
+  private fallosPartida = 0
+
+  /** Guarda la partida del juego si ha cambiado desde la última vez, o si la última no se pudo escribir. */
   guardarPartidaSiCambia(): Promise<void> {
-    if (this.cerrada || this.roto || !this.motor) return this.guardando
+    // Con el núcleo caído ya no se le pide nada, pero lo que quedara de antes sin escribir se sigue intentando
+    if (this.cerrada || !this.motor || (this.roto && !this.sinEscribir)) return this.guardando
     const id = this.o.juego.id
     this.guardando = this.guardando
       .then(async () => {
-        if (this.cerrada || this.roto) return
-        const actual = await this.motor.partidaSiCambia()
+        if (this.cerrada) return
+        const nueva = this.roto ? null : await this.motor.partidaSiCambia()
         // Si el núcleo ha fallado mientras tanto, lo que traiga no se guarda
-        if (!actual || this.roto) return
+        if (nueva && !this.roto) this.sinEscribir = nueva
+        const actual = this.sinEscribir
+        if (!actual) return
         await guardarPartida({ id, datos: actual.datos.slice().buffer, rtc: actual.rtc?.slice().buffer, fecha: Date.now() })
+        this.sinEscribir = null
+        this.fallosPartida = 0
         this.o.alGuardar?.()
       })
-      .catch((e) => registrar('error', 'No se pudo guardar la partida', (e as Error)?.message))
+      .catch((e) => {
+        const veces = ++this.fallosPartida
+        // Se reintenta cada segundo: al registro, la primera vez y después una de cada 30
+        if (veces === 1 || veces % 30 === 0) registrar('error', 'No se pudo guardar la partida', { mensaje: (e as Error)?.message, veces })
+        // Un fallo suelto (al pasar a segundo plano) se arregla solo al volver; varios seguidos, el usuario tiene que saberlo
+        if (veces === FALLOS_PARA_AVISAR) this.o.alFallarPartida?.()
+      })
     return this.guardando
   }
 
@@ -1749,6 +1776,12 @@ export class Sesion {
     // Lo que quede de la última medida, si es una partida corta
     if (this.medida.tiempo >= 5000) this.anotarRendimiento()
     await this.guardarTodo()
+    // Última oportunidad de una partida que no se ha podido escribir (v0.94.1)
+    for (let i = 0; i < 3 && this.sinEscribir; i++) {
+      await new Promise((r) => setTimeout(r, 400))
+      await this.guardarPartidaSiCambia()
+    }
+    if (this.sinEscribir) this.o.alFallarPartida?.()
     if (this.cargaAutoPendiente && !this.roto) marcarCargaAuto(null)
     this.cerrada = true
     clearInterval(this.temporizadorGuardado)

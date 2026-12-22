@@ -246,6 +246,182 @@
         Fija(vals[i.GetName()]);
     }
 
+    /// VRECPE y VRSQRTE de f32. La estimación tiene 9 bits y sale igual que la
+    /// de la tabla (comprobado con las 256 y 512 entradas). Lo que no sea
+    /// normal o cero lo hace la ayuda en C++.
+    void VEstima(const IR::Inst& i, bool raiz) {
+        const IR::Value a = i.GetArg(0);
+        if (a.IsImmediate()) {
+            Ayudada(i);
+            return;
+        }
+        Repite(a, V128);
+        Codigo x;
+        Saca(x, De(a), V128);
+        const auto k = [&](u32 v) { o.Vector(u64(v) << 32 | v, u64(v) << 32 | v); };
+        const u32 cero = Temporal(V128), sale = Temporal(V128);
+        // ¿Todos cero o normales (y positivos, para la raíz)?
+        o.Mete(x);
+        k(0x7FFFFFFF);
+        o.V(V_and);
+        o.Vector(0, 0);
+        o.V(V_i32x4_eq);
+        o.Pon(cero);
+        o.Mete(x);
+        if (!raiz) {
+            k(0x7FFFFFFF);
+            o.V(V_and);
+        }
+        k(0x00800000);
+        o.V(V_i32x4_sub);
+        k(raiz ? 0x7F000000 : 0x7E000000);
+        o.V(V_i32x4_lt_u);
+        o.Lee(cero);
+        o.V(V_or);
+        o.V(V_i32x4_all_true);
+        AbreSi();
+        // Un cero da infinito con su signo.
+        o.Mete(x);
+        k(0x7F800000);
+        o.V(V_or);
+        // Exponente.
+        if (raiz) {
+            k(380);
+            o.Mete(x);
+            o.I(23);
+            o.V(V_i32x4_shr_u);
+            o.V(V_i32x4_sub);
+            o.I(1);
+            o.V(V_i32x4_shr_u);
+        } else {
+            k(253);
+            o.Mete(x);
+            o.I(23);
+            o.V(V_i32x4_shr_u);
+            k(0xFF);
+            o.V(V_and);
+            o.V(V_i32x4_sub);
+        }
+        o.I(23);
+        o.V(V_i32x4_shl);
+        // Mantisa.
+        if (raiz) {
+            const u32 m = Temporal(V128);
+            k(0x4D800000);  // 2^28
+            o.Mete(x);
+            o.I(15);
+            o.V(V_i32x4_shr_u);
+            k(0xFF);
+            o.V(V_and);
+            k(0x101);
+            o.V(V_or);
+            o.Pon(m);
+            // Con el exponente par, el doble.
+            o.Lee(m);
+            o.Lee(m);
+            o.Mete(x);
+            k(0x00800000);
+            o.V(V_and);
+            o.Vector(0, 0);
+            o.V(V_i32x4_eq);
+            o.V(V_and);
+            o.V(V_i32x4_add);
+            o.V(V_f32x4_convert_s);
+            o.V(V_f32x4_div);
+            o.V(V_f32x4_sqrt);
+            o.V(V_f32x4_ceil);
+            o.V(V_i32x4_trunc_sat_s);
+        } else {
+            k(0x49000000);  // 2^19
+            o.Mete(x);
+            o.I(14);
+            o.V(V_i32x4_shr_u);
+            k(0x1FE);
+            o.V(V_and);
+            k(0x201);
+            o.V(V_or);
+            o.V(V_f32x4_convert_s);
+            o.V(V_f32x4_div);
+            o.V(V_i32x4_trunc_sat_s);
+            k(1);
+            o.V(V_i32x4_add);
+        }
+        o.I(1);
+        o.V(V_i32x4_shr_u);
+        k(0xFF);
+        o.V(V_and);
+        o.I(15);
+        o.V(V_i32x4_shl);
+        o.V(V_or);
+        if (!raiz) {
+            o.Mete(x);
+            k(0x80000000);
+            o.V(V_and);
+            o.V(V_or);
+        }
+        o.Lee(cero);
+        o.V(V_bitselect);
+        o.Pon(sale);
+        o.O(W_SINO);
+        Ayudada(i);
+        o.Mete(vals[i.GetName()].c);
+        o.Pon(sale);
+        CierraSi();
+        Val& r = Nuevo(i, V128);
+        r.c.Lee(sale);
+        r.barato = true;
+    }
+
+    /// Suma o resta de 32 bits con saturación.
+    void VSatura(const IR::Inst& i, bool resta, bool con_signo) {
+        Codigo x, y;
+        VDos(i, x, y);
+        const u32 t = Temporal(V128);
+        Val& r = VNuevoDos(i);
+        if (!con_signo) {
+            r.c.Mete(x);
+            r.c.Mete(y);
+            if (resta) {
+                r.c.V(V_i32x4_max_u);
+                r.c.Mete(y);
+                r.c.V(V_i32x4_sub);
+            } else {
+                r.c.V(V_i32x4_add);
+                r.c.PonYLee(t);
+                r.c.Lee(t);
+                r.c.Mete(x);
+                r.c.V(V_i32x4_lt_u);
+                r.c.V(V_or);
+            }
+            Listo(i);
+            return;
+        }
+        // Si se pasa, el tope con el signo de `a`.
+        r.c.Mete(x);
+        r.c.I(31);
+        r.c.V(V_i32x4_shr_s);
+        r.c.Vector(0x7FFFFFFF7FFFFFFF, 0x7FFFFFFF7FFFFFFF);
+        r.c.V(V_xor);
+        r.c.Mete(x);
+        r.c.Mete(y);
+        r.c.V(resta ? V_i32x4_sub : V_i32x4_add);
+        r.c.PonYLee(t);
+        r.c.Mete(x);
+        r.c.Lee(t);
+        r.c.V(V_xor);
+        r.c.Mete(y);
+        if (resta)
+            r.c.Mete(x);
+        else
+            r.c.Lee(t);
+        r.c.V(V_xor);
+        r.c.V(V_and);
+        r.c.I(31);
+        r.c.V(V_i32x4_shr_s);
+        r.c.V(V_bitselect);
+        Listo(i);
+    }
+
     void VAFijo(const IR::Inst& i, bool sin_signo) {
         const auto modo = static_cast<FP::RoundingMode>(Redondeo(i.GetArg(2)));
         const u32 fbits = i.GetArg(1).GetU8();
@@ -415,6 +591,19 @@
         __VA_ARGS__;             \
         return true;             \
     }
+
+        case Opcode::FPVectorRecipEstimate32:
+        case Opcode::FPVectorRSqrtEstimate32:
+            VEstima(i, i.GetOpcode() == Opcode::FPVectorRSqrtEstimate32);
+            return true;
+        case Opcode::VectorSignedSaturatedAdd32:
+        case Opcode::VectorSignedSaturatedSub32:
+            VSatura(i, i.GetOpcode() == Opcode::VectorSignedSaturatedSub32, true);
+            return true;
+        case Opcode::VectorUnsignedSaturatedAdd32:
+        case Opcode::VectorUnsignedSaturatedSub32:
+            VSatura(i, i.GetOpcode() == Opcode::VectorUnsignedSaturatedSub32, false);
+            return true;
 
             CUATRO_TAM(VectorAdd, add);
             CUATRO_TAM(VectorSub, sub);

@@ -484,7 +484,7 @@ index e67df42..ce8e5bb 100644
  extern char trans_cache_buf[TRANS_CACHE_SIZE];
  extern std::size_t trans_cache_buf_top;
 diff --git a/src/core/arm/fastinterp/fastinterp.cpp b/src/core/arm/fastinterp/fastinterp.cpp
-index cd24691..a66d26d 100644
+index cd24691..5bfde24 100644
 --- a/src/core/arm/fastinterp/fastinterp.cpp
 +++ b/src/core/arm/fastinterp/fastinterp.cpp
 @@ -40,9 +40,18 @@ ARM_FastInterp::ARM_FastInterp(Core::System& system, Memory::MemorySystem& memor
@@ -507,7 +507,7 @@ index cd24691..a66d26d 100644
  
  // Log each unique unhandled encoding once: a bad decode in a loop would
  // otherwise flood the log on every block entry.
-@@ -73,7 +82,36 @@ void ARM_FastInterp::Run() {
+@@ -73,7 +82,46 @@ void ARM_FastInterp::Run() {
      // "capture the budget once, flush at the end" model. The live downcount lets events that
      // are force-scheduled mid-slice (ForceExceptionCheck) stop execution promptly instead of
      // being overshot, keeping multi-threaded scheduling aligned with Dynarmic.
@@ -520,7 +520,17 @@ index cd24691..a66d26d 100644
 +        if (puchi_ && puchiAjustes[0]) {
 +            if (!puchi_->calientes.empty() && (puchi_->calientes.size() >= 16 || ++puchi_espera_ >= 200)) {
 +                puchi_espera_ = 0;
-+                puchi_->traducir(*this);
++                if (puchi_->lleno()) {
++                    puchi_->vaciar();
++                    puchi_->enterrar();
++                    puchi_->generacion++;
++                } else
++                    puchi_->traducir(*this);
++            }
++            if (puchi_generacion_ != puchi_->generacion) {
++                puchi_generacion_ = puchi_->generacion;
++                cache_.Clear();
++                puchi_paginas_.assign(1 << 20, false);
 +            }
 +            const u32 clave = state_.PC() | (state_.thumb_mode ? 1 : 0);
 +            if (const auto* e = puchi_->buscar(clave)) {
@@ -544,7 +554,7 @@ index cd24691..a66d26d 100644
          u32 pc = state_.PC();
  
          // PC in unmapped memory: consume the slice so other threads still run
-@@ -116,6 +154,10 @@ void ARM_FastInterp::Run() {
+@@ -116,6 +164,10 @@ void ARM_FastInterp::Run() {
          // Flush this block's ticks to the timer immediately (Dynarmic-style incremental
          // accounting), keeping the downcount live for the loop condition above. SVC blocks
          // flush inside their handler and return executed==0, so they are not double-counted.
@@ -555,7 +565,7 @@ index cd24691..a66d26d 100644
          if (executed > 0) {
              timer->AddTicks(executed);
          }
-@@ -549,6 +591,17 @@ u64 ARM_FastInterp::ExecuteBlock(BasicBlock* block) {
+@@ -549,6 +601,17 @@ u64 ARM_FastInterp::ExecuteBlock(BasicBlock* block) {
      // local_pc syncs back to regs[15] at chain/done (SYNC_PC) and before SVC.
      u32 local_pc = state_.regs[15];
  
@@ -573,7 +583,7 @@ index cd24691..a66d26d 100644
  // Macros for PC access through local variable (synced at chain/done)
  #define GET_PC() local_pc
  #define SET_PC(val) (local_pc = (val))
-@@ -788,6 +841,16 @@ u64 ARM_FastInterp::ExecuteBlock(BasicBlock* block) {
+@@ -788,6 +851,16 @@ u64 ARM_FastInterp::ExecuteBlock(BasicBlock* block) {
  
  chain:
      SYNC_PC();
@@ -590,7 +600,7 @@ index cd24691..a66d26d 100644
  
      // Try to chain to the next block instead of returning to Run()
      if (chain_count < MAX_CHAINS) {
-@@ -796,7 +859,7 @@ chain:
+@@ -796,7 +869,7 @@ chain:
          // Self-loop fast path: branch back to the same block (tight loops)
          if (next_pc == block->start_pc) {
              chain_count++;
@@ -599,7 +609,7 @@ index cd24691..a66d26d 100644
              inst = block->instructions.data();
              end = inst + block->inst_count;
              if (inst < end) {
-@@ -808,7 +871,7 @@ chain:
+@@ -808,7 +881,7 @@ chain:
          BasicBlock* next = block->chain_target;
          if (next && next->start_pc == next_pc && next->IsThumb() == state_.thumb_mode) {
              chain_count++;
@@ -608,7 +618,7 @@ index cd24691..a66d26d 100644
              block = next;
              inst = block->instructions.data();
              end = inst + block->inst_count;
-@@ -825,7 +888,7 @@ chain:
+@@ -825,7 +898,7 @@ chain:
                  block->chain_target = next; // Cache for next time
              }
              chain_count++;
@@ -617,7 +627,7 @@ index cd24691..a66d26d 100644
              block = next;
              inst = block->instructions.data();
              end = inst + block->inst_count;
-@@ -837,7 +900,7 @@ chain:
+@@ -837,7 +910,7 @@ chain:
  
  done:
      SYNC_PC();
@@ -626,7 +636,7 @@ index cd24691..a66d26d 100644
      // Track and reoptimize hot block when threshold is first reached. The chain
      // paths increment exec_count without this check, so a self-chaining block
      // strides past the exact threshold - compare with >= (IsHot() prevents
-@@ -1008,9 +1071,25 @@ u32 ARM_FastInterp::ReadMemory32(u32 addr) {
+@@ -1008,10 +1081,29 @@ u32 ARM_FastInterp::ReadMemory32(u32 addr) {
  
  void ARM_FastInterp::ClearInstructionCache() {
      cache_.Clear();
@@ -650,9 +660,13 @@ index cd24691..a66d26d 100644
 +    if (!alguna)
 +        return;
      cache_.InvalidateRange(start_address, static_cast<u32>(length));
++    // Las páginas que se invalidan enteras se quedan sin bloques: hasta que se decodifique algo, no hay que mirar
++    for (u64 p = (static_cast<u64>(start_address) + 0xFFF) >> 12; p < (static_cast<u64>(start_address) + length) >> 12 && p < puchi_paginas_.size(); p++)
++        puchi_paginas_[p] = false;
  }
  
-@@ -1031,7 +1110,14 @@ void ARM_FastInterp::SetPageTable(const std::shared_ptr<Memory::PageTable>& page
+ void ARM_FastInterp::ClearExclusiveState() {
+@@ -1031,7 +1123,14 @@ void ARM_FastInterp::SetPageTable(const std::shared_ptr<Memory::PageTable>& page
      } else {
          state_.page_pointers = empty_page_table; // Never null
      }
@@ -669,7 +683,7 @@ index cd24691..a66d26d 100644
  
  std::shared_ptr<Memory::PageTable> ARM_FastInterp::GetPageTable() const {
 diff --git a/src/core/arm/fastinterp/fastinterp.h b/src/core/arm/fastinterp/fastinterp.h
-index bb1d464..95be29f 100644
+index bb1d464..4aa3426 100644
 --- a/src/core/arm/fastinterp/fastinterp.h
 +++ b/src/core/arm/fastinterp/fastinterp.h
 @@ -8,6 +8,9 @@
@@ -718,19 +732,54 @@ index bb1d464..95be29f 100644
      bool HasSingleInstructionBreakAccuracy() override {
          return false;
      }
-@@ -135,6 +159,10 @@ private:
+@@ -135,6 +159,11 @@ private:
  
      bool halted_{false};
  
 +    std::shared_ptr<PuchiEspacio> puchi_;
 +    u32 puchi_espera_{0};
++    u32 puchi_generacion_{0};
 +    std::vector<bool> puchi_paginas_; // páginas con bloques decodificados
 +
      FusionStats fusion_stats_;
  
      // Flag to disable hot block reoptimization (for benchmarking)
+diff --git a/src/core/arm/fastinterp/fastinterp_cache.h b/src/core/arm/fastinterp/fastinterp_cache.h
+index de26f90..a5a949a 100644
+--- a/src/core/arm/fastinterp/fastinterp_cache.h
++++ b/src/core/arm/fastinterp/fastinterp_cache.h
+@@ -4,6 +4,7 @@
+ 
+ #pragma once
+ 
++#include <algorithm>
+ #include <array>
+ #include <cstring>
+ #include "core/arm/fastinterp/fastinterp_types.h"
+@@ -53,6 +54,21 @@ public:
+         // inst_count is zeroed so surviving pointers to the entry (chain
+         // targets) fizzle instead of executing the stale decode.
+         const u64 end_addr = static_cast<u64>(start_addr) + length;
++        // PuchiEmulator: unos pocos bytes (un módulo .cro que se coloca, de 4 en 4). Un bloque tiene 32 instrucciones
++        // como mucho (el doble si van fundidas): basta con mirar los sitios de los que podrían llegar hasta ahí
++        if (length <= 64) {
++            const u32 atras = std::min<u32>(start_addr & ~1u, 2 * MAX_BLOCK_SIZE * 4);
++            for (u64 pc = (start_addr & ~1u) - atras; pc < end_addr; pc += 2) {
++                const u32 base = GetSetIndex(static_cast<u32>(pc)) * CACHE_WAYS;
++                for (u32 i = base; i < base + CACHE_WAYS; i++)
++                    if (tags_[i] == static_cast<u32>(pc) && blocks_[i].end_pc > start_addr) {
++                        tags_[i] = INVALID_TAG;
++                        blocks_[i].inst_count = 0;
++                        blocks_[i].chain_target = nullptr;
++                    }
++            }
++            return;
++        }
+         for (size_t i = 0; i < CACHE_SIZE; ++i) {
+             if (tags_[i] == INVALID_TAG) {
+                 continue;
 diff --git a/src/core/arm/fastinterp/fastinterp_decode.cpp b/src/core/arm/fastinterp/fastinterp_decode.cpp
-index 6804f00..5fb2f46 100644
+index 6804f00..bcce4d1 100644
 --- a/src/core/arm/fastinterp/fastinterp_decode.cpp
 +++ b/src/core/arm/fastinterp/fastinterp_decode.cpp
 @@ -183,11 +183,11 @@ static u8 ComputeTicks(const DecodedInst& inst, bool is_thumb) {
@@ -747,17 +796,15 @@ index 6804f00..5fb2f46 100644
  
      // Fused Thumb: ALU(1) + B(1) = 2
      case Opcode::ThumbFusedSubsBcc:
-@@ -1415,6 +1415,14 @@ void ARM_FastInterp::DecodeBlockInto(BasicBlock* block, u32 pc) {
+@@ -1415,6 +1415,12 @@ void ARM_FastInterp::DecodeBlockInto(BasicBlock* block, u32 pc) {
      }
  
      block->end_pc = current_pc;
 +    for (u32 p = pc >> 12; p <= (current_pc - 1) >> 12; p++)
 +        puchi_paginas_[p] = true;
 +#ifdef __EMSCRIPTEN__
-+    if (puchi_) {
-+        puchi_->vistos.insert(pc | (state_.thumb_mode ? 1 : 0));
-+        puchi_->conCodigo[pc >> 12] = true;
-+    }
++    if (puchi_)
++        puchi_->ver(pc | (state_.thumb_mode ? 1 : 0));
 +#endif
  
      // Compute tick costs. Delegate every real (non-fused) instruction to the canonical

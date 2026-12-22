@@ -644,6 +644,8 @@ export class Motor {
 
   cambiarDisco(indice: number): boolean {
     const ok = this.nucleo.cambiarDisco(indice)
+    // El segundo núcleo de la imagen adelantada, si se crea después, tiene que abrir el disco puesto (v0.94.1)
+    if (ok && this.espejoDe.disco) this.espejoDe.disco = { ...this.espejoDe.disco, actual: indice }
     if (this.adelanto) {
       this.adelanto.olvidar()
       try {
@@ -735,9 +737,12 @@ export class Motor {
       for (const f of material.sistema ?? []) espejo.escribirSistema(f.nombre, new Uint8Array(f.datos))
       const ficheros = de.disco ? await ficherosDelDisco(de.disco) : []
       if (this.descargado) throw new Error(NO_ABRE)
-      const cargado = de.disco ? espejo.cargarDisco(ficheros, de.disco.principal, discoInicial(de.disco), partida) : !!rom && espejo.cargarJuego(new Uint8Array(rom), de.extension, partida, de.fichero)
+      const inicial = de.disco ? discoInicial(de.disco) : undefined
+      const cargado = de.disco ? espejo.cargarDisco(ficheros, de.disco.principal, inicial, partida) : !!rom && espejo.cargarJuego(new Uint8Array(rom), de.extension, partida, de.fichero)
       if (!cargado) throw new Error(NO_ABRE)
       if (partida) espejo.escribirPartida(partida.datos, partida.rtc)
+      // Como al abrir: en un PBP de varios discos, el disco se cambia después de cargar (v0.94.1)
+      if (de.disco?.actual && !inicial) espejo.cambiarDisco(de.disco.actual)
       if (de.mando) espejo.ponerMando(de.mando)
       espejo.fotograma()
       if (de.trucos.length) espejo.ponerTrucos(de.trucos)

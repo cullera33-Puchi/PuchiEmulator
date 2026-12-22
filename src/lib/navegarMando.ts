@@ -187,7 +187,8 @@ export function useNavegarConMando(activo: boolean, alCerrar: () => void): void 
     let usado = false
     const parar = escucharMandos((nuevos, dir) => {
       const capa = capaDeArriba()
-      const tapa = capa ? null : document.querySelector<HTMLElement>('[data-capa-mando]')
+      // La última es la que se ve encima (v0.94.1): con «Hora de dormir» sobre «En pausa», A reanudaba el juego por debajo
+      const tapa = capa ? null : (Array.from(document.querySelectorAll<HTMLElement>('[data-capa-mando]')).at(-1) ?? null)
       if (!capa && !tapa) return
       if (!usado) {
         usado = true
