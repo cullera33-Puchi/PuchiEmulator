@@ -13,6 +13,9 @@ export type IdTema =
   | 'super'
   // Dreamcast (v0.87.0)
   | 'niebla'
+  // PSP (v0.88.0)
+  | 'azabache'
+  | 'perla'
   | 'negra'
   | 'carbon'
   | 'plata'
@@ -507,6 +510,9 @@ export const TEMAS: Tema[] = [
   // PlayStation (v0.51.3): el gris de la consola, negro, blanco, el azul de las de pruebas y verde
   // PlayStation 2 (v0.59.0): negro de arriba abajo con un toque azul oscuro y los botones grafito. Diseño propio
   temaPsx('obsidiana', 'Obsidiana', '#1f2a44', '#07090f', { marco: '#000000', boton: '#2a3247', pulsado: '#45507a', simbolo: 'rgb(255 255 255 / 0.92)' }, ['ps2']),
+  // PSP (v0.88.0): negro brillante, como la primera, y blanca
+  temaPsx('azabache', 'Azabache', '#26272c', '#050506', { marco: '#000000', boton: '#33343b', pulsado: '#565862', simbolo: 'rgb(255 255 255 / 0.92)' }, ['psp']),
+  temaPsx('perla', 'Perla', '#f3f4f6', '#d3d6db', { marco: '#1d1e22', boton: '#a4a8b0', pulsado: '#82868f', simbolo: '#202228', claro: true }, ['psp']),
   temaPsx('gris-original', 'Gris original', '#d2cfc8', '#b4b0a8', { marco: '#2e2e33', boton: '#6b6a70', pulsado: '#8b8a92', simbolo: 'rgb(255 255 255 / 0.92)', claro: true }),
   temaPsx('medianoche', 'Medianoche', '#23232b', '#0b0b10', { marco: '#000000', boton: '#3a3a44', pulsado: '#5c5c68', simbolo: 'rgb(255 255 255 / 0.9)' }),
   // Botones en gris medio (v0.51.8): en gris claro, la cruceta y los hombros casi no se distinguían del fondo
@@ -521,7 +527,7 @@ export const TEMAS: Tema[] = [
 ]
 
 /** Tema que se usa con «Según la consola». */
-export const TEMA_DE_CONSOLA: Record<Sistema, IdTema> = { gb: 'clasica', gbc: 'uva', gba: 'advance', nes: 'ochobits', snes: 'super', n64: 'carbon', gc: 'indigo', psx: 'plata', ps2: 'obsidiana', nds: 'oscuro', sms: 'negra', gg: 'negra', md: 'negra', mcd: 'antracita', saturn: 'pizarra', dc: 'niebla', neogeo: 'recreativa' }
+export const TEMA_DE_CONSOLA: Record<Sistema, IdTema> = { gb: 'clasica', gbc: 'uva', gba: 'advance', nes: 'ochobits', snes: 'super', n64: 'carbon', gc: 'indigo', psx: 'plata', ps2: 'obsidiana', psp: 'azabache', nds: 'oscuro', sms: 'negra', gg: 'negra', md: 'negra', mcd: 'antracita', saturn: 'pizarra', dc: 'niebla', neogeo: 'recreativa' }
 
 /** Temas en el orden del selector de una consola: primero los pensados para ella (v0.51.3) */
 export function temasPara(sistema: Sistema): Tema[] {

@@ -12,6 +12,7 @@ La app usa núcleos libretro existentes compilados a WebAssembly. El resultado e
 | Mupen64Plus-Next (con GLideN64) | Nintendo 64 | GPLv2 | https://github.com/libretro/mupen64plus-libretro-nx | `15bada85906593376e8fd697f1b0b3af3a20f512` |
 | Yabause | Saturn | GPLv2 | https://github.com/libretro/yabause | `8926b0c6c347f8c5c755911ddb0ac695420ffbf8` |
 | Flycast | Dreamcast | GPLv2 | https://github.com/flyinghead/flycast | `ec8e7148994762bc5f6778add4f460558a19c96a` |
+| PPSSPP | PSP | GPLv2 o posterior | https://github.com/hrydgard/ppsspp | `161d8cfd7f0f7b5327a786b1db1f9cd28ab36866` |
 | PCSX ReARMed | PlayStation | GPLv2 | https://github.com/libretro/pcsx_rearmed | `7b0e8f8fadfbce3d170d195b9d9eecaabfa08c8e` |
 | FinalBurn Neo (solo Neo Geo) | Neo Geo | Propia, solo uso no comercial | https://github.com/libretro/FBNeo | `9ca62cec02f6b9a59213bfb510ab42951c1d27a3` |
 
@@ -112,6 +113,26 @@ Prueba del traductor (`PRUEBAS=1 nucleos/compilar_dc.sh`, `core/rec-wasm/prueba_
 Velocidad en el navegador de pruebas (Chromium, dibujo por software): con el procesador de la consola ocupado todo el tiempo, de 4,5 a 5,7 ms por fotograma en total; con el intérprete, 12 ms yendo ocho veces más lento. Los estados ocupan 37,7 MB, casi todo ceros: la app los guarda sin las páginas vacías (`src/emulador/estadoComprimido.ts`; 313 KB con el disco de prueba, bastante más con un juego).
 
 Sin BIOS del usuario, la imitada de Flycast (`reicast_hle_bios`). Con la suya, `dc_boot.bin` en `/sistema/dc`; la memoria flash (idioma, región y hora) la prepara Flycast. Disco de prueba propio, en `scripts/dc_disco`.
+
+## PSP (v0.88.0, en pruebas)
+
+PPSSPP (https://github.com/hrydgard/ppsspp, commit `161d8cfd7f0f7b5327a786b1db1f9cd28ab36866`, GPLv2 o posterior) como núcleo de libretro, con nuestro puente (`-DPF_GL`). Lo compila `nucleos/compilar_psp.sh` con CMake y Ninja: en un hilo, con `-fwasm-exceptions`, SIMD y `--profiling-funcs`, dibujo con OpenGL ES 3 sobre WebGL 2 en el lienzo de la app, y el disco leído por su ruta con WORKERFS (ISO, CSO, CHD y PBP). No necesita BIOS: PPSSPP imita el sistema de la consola. Sus fuentes de letra libres, los ajustes por juego y los textos en español van dentro (`--embed-file`, en `/sistema/PPSSPP`), y por eso ocupa 20,6 MB (9,3 comprimido). Vídeos y música con FFmpeg, el que lleva PPSSPP, compilado con él y sin hilos.
+
+El parche (`nucleos/ppsspp.patch`, con `patch -p1`, porque una parte es de un submódulo) lleva:
+
+- Un solo hilo: el dibujo, los trabajos en segundo plano, la descarga de estados y la profundidad por software se hacen en el del juego. La red, vacía (`nucleos/psp/red.cpp`).
+- La memoria de la consola en un bloque de 256 MB de direcciones (`Core/MemMap.cpp`), sin mmap. El navegador solo ocupa lo que se usa.
+- El traductor de su código intermedio (IR) a WebAssembly, propio (`nucleos/psp/IRWasm.cpp`), que se copia al árbol antes de compilar:
+  - Lo que se ejecuta poco lo hace el intérprete de PPSSPP. Al repetirse un bloque 50 veces, se traduce su región: hasta 48 bloques alcanzados con saltos fijos, en una función con los registros en variables locales, un bucle con `br_table` y los saltos hacia delante directos.
+  - La función devuelve el control con la siguiente dirección y nunca llama a otra región, como en el de Dreamcast: nada de llamadas de cola entre módulos, que cierran Safari en el iPhone.
+  - Las cuentas con vectores (VFPU), con SIMD donde se puede; lo que el traductor no sabe hacer va a la función del intérprete, instrucción a instrucción.
+- Medidas para el registro (`puchi_medida`, `nucleos/psp/PuchiMedida.h`) y el código del juego (`puchi_id`).
+
+Prueba del traductor (`PRUEBAS=1 nucleos/compilar_psp.sh`, `nucleos/psp/prueba_ir.inc`, función `puchi_prueba`): programas al azar con las instrucciones del código intermedio, hechos por el traductor y por el intérprete, con los registros y la memoria comparados. 200.000 programas y 4 millones de instrucciones, de 149 tipos, sin diferencias.
+
+Velocidad en el navegador de pruebas (Chromium, dibujo por software), con un programa propio que carga el procesador: 3,8 ms por fotograma con el traductor y 8,8 con el intérprete de PPSSPP.
+
+La partida es la carpeta de datos guardados (`/sistema/PSP/SAVEDATA`), que la app empaqueta entera (`src/emulador/tarjetaCarpeta.ts`, como las tarjetas de PS2). Los estados ocupan 40 MB, casi todo ceros: la app los guarda sin las páginas vacías (`src/emulador/estadoComprimido.ts`). PPSSPP entrega una imagen en cada refresco y siempre la vuelve a pintar, también si el juego va a 30: ninguna llega vacía (comprobado con su disco de prueba, `scripts/psp_disco`).
 
 ## Compilar
 

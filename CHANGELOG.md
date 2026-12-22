@@ -1,5 +1,21 @@
 # Cambios
 
+## 0.88.0 (22/12/2026)
+
+PSP en pruebas (fila 43 de la hoja de ruta), pedida por el usuario.
+
+- Núcleo PPSSPP (GPLv2 o posterior, commit `161d8cfd`) como núcleo de libretro con nuestro puente: un hilo, dibujo con WebGL 2 en su lienzo y el disco leído por su ruta. Sin BIOS. Lo compila `nucleos/compilar_psp.sh`; su parche es `nucleos/ppsspp.patch` y lo propio va en `nucleos/psp`.
+- Traductor propio de su código intermedio a WebAssembly (`IRWasm.cpp`), por regiones de hasta 48 bloques y sin llamadas entre módulos, como el de Dreamcast. Comparado con el intérprete en 200.000 programas al azar, sin diferencias. Con un programa propio que carga el procesador, 3,8 ms por fotograma en lugar de 8,8 en el navegador de pruebas.
+- Vídeos y música con FFmpeg, dentro del núcleo y sin hilos.
+- Consola `psp` en la app: tarjeta propia después de la PlayStation 2, icono, temas «Azabache» y «Perla», carátulas (1.797) y mando con cruceta, palanca, equis, círculo, cuadrado, triángulo, L, R, Select y Start. Mando para juegos de rol como en PlayStation (aceptar con equis o círculo).
+- Discos en ISO, CSO, CHD y PBP, reconocidos por su contenido. El nombre sale del fichero.
+- La partida son los datos guardados de la consola (carpeta SAVEDATA), por juego. Estados sin las páginas vacías.
+- Resolución x1, x2 (por defecto) o x3 por juego (Pantalla) y medidas en el registro (`detalle` de «Rendimiento»).
+- Disco de prueba propio (`scripts/psp_disco`), sin código de Sony.
+- La app guarda para usar sin conexión ficheros de hasta 24 MB (el núcleo de PSP ocupa 20,6).
+- Limitaciones: sin multijugador ni trucos por ahora.
+- Comprobación en el iPhone (Ajustes): lista renovada con lo que falta por confirmar desde la v0.82.0 y sin lo ya confirmado. Lo marcado antes empieza de nuevo; las notas se conservan.
+
 ## 0.87.1 (22/12/2026)
 
 Parpadeo en Dreamcast, informado por el usuario con Ecco the Dolphin.

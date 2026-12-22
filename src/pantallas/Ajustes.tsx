@@ -51,6 +51,7 @@ const NUCLEOS: [string, string, string, string][] = [
   ['GameCube', 'Dolphin', 'GPLv2', 'https://github.com/dolphin-emu/dolphin'],
   ['PlayStation', 'PCSX ReARMed', 'GPLv2', 'https://github.com/libretro/pcsx_rearmed'],
   ['PlayStation 2', 'Play!', 'BSD', 'https://github.com/jpd002/Play-'],
+  ['PSP', 'PPSSPP', 'GPLv2', 'https://github.com/hrydgard/ppsspp'],
   ['Saturn', 'Yabause', 'GPLv2', 'https://github.com/libretro/yabause'],
   ['Dreamcast', 'Flycast', 'GPLv2', 'https://github.com/flyinghead/flycast'],
   ['Neo Geo', 'FinalBurn Neo', 'No comercial', 'https://github.com/libretro/FBNeo'],

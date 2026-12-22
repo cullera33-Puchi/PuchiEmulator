@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.88.0",
+    "fecha": "22/12/2026",
+    "cambios": [
+      "PSP, en pruebas. Añade tus juegos en ISO, CSO, CHD o PBP. No hace falta BIOS.",
+      "Mando con cruceta, palanca, los cuatro botones de PlayStation, L, R, Select y Start, y el mando para juegos de rol.",
+      "Cada juego guarda sus datos y sus estados, y puedes elegir la resolución (x1, x2 o x3) en Menú, Pantalla.",
+      "Si un juego va lento, baja la resolución. Si falla, envía el registro."
+    ]
+  },
+  {
     "version": "0.87.1",
     "fecha": "22/12/2026",
     "cambios": [

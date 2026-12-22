@@ -2,7 +2,7 @@
  * Preferencias del usuario. Son comodidades de este iPhone, así que van en localStorage; si no
  * está disponible, la app funciona con los valores por defecto.
  */
-import type { DibujoN64, ResolucionDc, ResolucionGc, ResolucionN64, ResolucionPsx } from './resolucion'
+import type { DibujoN64, ResolucionDc, ResolucionGc, ResolucionN64, ResolucionPsp, ResolucionPsx } from './resolucion'
 import { useSyncExternalStore } from 'react'
 import type { Sistema } from './sistemas'
 import type { IdTema, PaletaGb } from './temas'
@@ -72,6 +72,8 @@ export interface Ajustes {
   resolucionGc: ResolucionGc
   /** Dreamcast (v0.87.0): resolución con la que dibuja, x1, x1,5 o x2 */
   resolucionDc: ResolucionDc
+  /** PSP (v0.88.0): resolución con la que dibuja, x1, x2 o x3 */
+  resolucionPsp: ResolucionPsp
   /**
    * GameCube (v0.81.0): el código del juego traducido a WebAssembly hace de procesador; sin él, el intérprete
    * de Dolphin, mucho más lento. Al volver a abrir el juego
@@ -246,6 +248,7 @@ export const POR_DEFECTO: Ajustes = {
   resolucionPsx: '1',
   resolucionGc: '1',
   resolucionDc: '1',
+  resolucionPsp: '2',
   traductorGc: true,
   dosHilosGc: false,
   sombreadoresGc: true,

@@ -128,6 +128,25 @@ export function opcionesDc(c: { resolucionDc?: ResolucionDc | string }, conBios:
   return { reicast_internal_resolution: medidaDc(c.resolucionDc), reicast_hle_bios: conBios ? 'disabled' : 'enabled' }
 }
 
+/**
+ * PSP (v0.88.0): PPSSPP dibuja a un múltiplo entero de la pantalla de la consola (480 x 272). Por defecto x2: a x1,
+ * en la pantalla del iPhone, la imagen queda muy basta
+ */
+export const FACTORES_PSP = ['1', '2', '3'] as const
+export type ResolucionPsp = (typeof FACTORES_PSP)[number]
+
+export function factorPsp(v: ResolucionPsp | string | undefined): ResolucionPsp {
+  return (FACTORES_PSP as readonly string[]).includes(v ?? '') ? (v as ResolucionPsp) : '2'
+}
+
+/** La medida de la imagen de PSP («960x544»), como la pide PPSSPP */
+export function medidaPsp(v: ResolucionPsp | string | undefined): string {
+  const f = Number(factorPsp(v))
+  return `${480 * f}x${272 * f}`
+}
+
+export const opcionesPsp = (c: { resolucionPsp?: ResolucionPsp | string }): Record<string, string> => ({ ppsspp_internal_resolution: medidaPsp(c.resolucionPsp) })
+
 /** La medida de la imagen de GameCube, para Ajustes */
 export function medidaGc(v: ResolucionGc | string | undefined): string {
   const f = Number(factorGc(v))

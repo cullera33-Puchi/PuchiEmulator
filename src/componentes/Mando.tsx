@@ -84,6 +84,11 @@ interface Props {
    * los cuatro botones en rombo con sus nombres (`etiquetas`). Necesita `palancasPsx` para la palanca
    */
   dc?: boolean
+  /**
+   * PSP (v0.88.0): los cuatro botones con los símbolos de la PlayStation, L y R sueltos, la cruceta arriba a la
+   * izquierda y la palanca debajo, como en la consola. Necesita `palancasPsx` para la palanca
+   */
+  psp?: boolean
 }
 
 /** Palanca: 0, la izquierda (o la única, en N64); 1, la derecha (PlayStation) */
@@ -191,7 +196,7 @@ const BOTONES_C: [NombreBoton, string, string, typeof ChevronUp][] = [
   ['C_ABAJO', 'c-abajo', 'C abajo', ChevronDown],
 ]
 
-export function Mando({ hombros, cuatro, alCambiar, alToque, tactil, jrpg, cuatroDirecciones, correr, turbo = 0, colocaciones, orientacion = 'vertical', editando, tres, seis, neogeo, arcade, saturn, etiquetas, sinSelect, n64, psx, palancasPsx, ps2, gc, dc }: Props) {
+export function Mando({ hombros, cuatro, alCambiar, alToque, tactil, jrpg, cuatroDirecciones, correr, turbo = 0, colocaciones, orientacion = 'vertical', editando, tres, seis, neogeo, arcade, saturn, etiquetas, sinSelect, n64, psx, palancasPsx, ps2, gc, dc, psp }: Props) {
   // Lo que pone en cada botón: el nombre de la consola o, si no, el de libretro
   const nombre = (b: 'A' | 'B' | 'X' | 'Y' | 'START') => etiquetas?.[b] ?? (b === 'START' ? 'Start' : b)
   // Atributos de cada pieza: su nombre (para el editor) y, si se ha movido, su sitio y su tamaño
@@ -206,9 +211,9 @@ export function Mando({ hombros, cuatro, alCambiar, alToque, tactil, jrpg, cuatr
   cuatroRef.current = cuatroDirecciones
   const palancaDer = useRef<HTMLDivElement>(null)
   const palancaIzq = useRef<HTMLDivElement>(null)
-  /** La palanca izquierda va aparte y la cruceta se queda (PlayStation 2 y GameCube) */
-  const ps2Ref = useRef(ps2 || gc || !!dc)
-  ps2Ref.current = ps2 || gc || !!dc
+  /** La palanca izquierda va aparte y la cruceta se queda (PlayStation 2, GameCube, Dreamcast y PSP) */
+  const ps2Ref = useRef(ps2 || gc || !!dc || !!psp)
+  ps2Ref.current = ps2 || gc || !!dc || !!psp
   const pomos = [useRef<HTMLSpanElement>(null), useRef<HTMLSpanElement>(null)] as const
   const aros = [useRef<HTMLSpanElement>(null), useRef<HTMLSpanElement>(null)] as const
   const n64Ref = useRef(n64)
@@ -455,7 +460,7 @@ export function Mando({ hombros, cuatro, alCambiar, alToque, tactil, jrpg, cuatr
       onContextMenu={(e) => e.preventDefault()}
       data-testid="mando"
     >
-      {n64 || arcade || (palancasPsx && !ps2 && !gc && !dc) ? (
+      {n64 || arcade || (palancasPsx && !ps2 && !gc && !dc && !psp) ? (
         <div ref={cruceta} className={`control cruceta palanca ${arcade ? 'arcade' : ''}`} aria-label={palancasPsx ? 'Palanca izquierda' : 'Palanca'} data-testid="palanca" {...pieza('cruceta')}>
           <span ref={aros[0]} className="aro">
             <span ref={pomos[0]} className="pomo" />
@@ -563,7 +568,7 @@ export function Mando({ hombros, cuatro, alCambiar, alToque, tactil, jrpg, cuatr
             {nombre('Y')}
           </span>
         )}
-        {psx ? (
+        {psx || psp ? (
           <>
             {SIMBOLOS_PSX.map(([b, clase, etiqueta, simbolo]) => (
               <span key={b} data-boton={b} className={`control ${clase} simbolo`} role="button" aria-label={etiqueta}>
@@ -594,15 +599,15 @@ export function Mando({ hombros, cuatro, alCambiar, alToque, tactil, jrpg, cuatr
       </div>
       )}
 
-      {palancasPsx && (ps2 || gc || dc) && (
-        <div ref={palancaIzq} className="control palanca-izquierda palanca" aria-label={gc || dc ? 'Palanca' : 'Palanca izquierda'} data-testid="palanca-izquierda" {...pieza('palancaIzq')}>
+      {palancasPsx && (ps2 || gc || dc || psp) && (
+        <div ref={palancaIzq} className="control palanca-izquierda palanca" aria-label={gc || dc || psp ? 'Palanca' : 'Palanca izquierda'} data-testid="palanca-izquierda" {...pieza('palancaIzq')}>
           <span ref={aros[0]} className="aro">
             <span ref={pomos[0]} className="pomo" />
           </span>
         </div>
       )}
 
-      {palancasPsx && !dc && (
+      {palancasPsx && !dc && !psp && (
         <div ref={palancaDer} className="control palanca-derecha palanca" aria-label={gc ? 'Palanca C' : 'Palanca derecha'} data-testid="palanca-derecha" {...pieza('palanca')}>
           <span ref={aros[1]} className="aro">
             <span ref={pomos[1]} className="pomo">

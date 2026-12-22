@@ -324,8 +324,8 @@ export class Sesion {
     this.dc = !!SISTEMAS[o.juego.sistema].dc
     if (this.gc) this.msMedidaCorta = 3000
     // PlayStation 2 (v0.59.0): DualShock 2, con las dos palancas siempre. GameCube, también las dos: la
-    // principal y la C
-    this.palancasPsx = (!!SISTEMAS[o.juego.sistema].psx && o.mando === MANDO_DUALSHOCK) || !!SISTEMAS[o.juego.sistema].ps2 || this.gc || this.dc
+    // principal y la C. Dreamcast y PSP, la suya
+    this.palancasPsx = (!!SISTEMAS[o.juego.sistema].psx && o.mando === MANDO_DUALSHOCK) || !!SISTEMAS[o.juego.sistema].ps2 || this.gc || this.dc || !!SISTEMAS[o.juego.sistema].psp
     this.seisBotones = admiteSeis(o.juego.sistema) && o.mando === MANDO_SEIS
     this.pantallas = o.pantallas ?? 'apiladas'
     this.principal = o.principal ?? 'abajo'

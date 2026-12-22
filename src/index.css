@@ -1187,6 +1187,61 @@
   }
 }
 
+/* PSP (v0.88.0): como en la consola, la cruceta arriba a la izquierda con la palanca debajo, los cuatro botones a la
+   derecha, a la altura de la cruceta, y Select y Start debajo de ellos. En la consola la palanca es pequeña; aquí es
+   casi como la cruceta, porque muchos juegos se manejan con ella. Con una mano o con un mando que tapa, la de siempre */
+.juego[data-sistema='psp']:not(.una-mano):not(.tapado) {
+  --tam-mando: min(calc(136px * var(--escala)), 35cqw);
+  --tam-palanca-psp: min(calc(108px * var(--escala)), 27cqw);
+  --ancho-pequeno: calc(62px * var(--escala));
+  --base-mando: calc(var(--seguro-abajo) + 14px + var(--tam-palanca-psp));
+}
+.juego[data-sistema='psp']:not(.una-mano):not(.tapado) .cruceta {
+  width: calc(var(--tam-mando) * 0.92);
+  height: calc(var(--tam-mando) * 0.92);
+  bottom: calc(var(--base-mando) + var(--tam-mando) * 0.04);
+}
+.juego[data-sistema='psp']:not(.una-mano):not(.tapado) .palanca-izquierda {
+  --tam-palanca: var(--tam-palanca-psp);
+  left: calc(var(--seguro-izq) + 16px + var(--tam-mando) * 0.46 - var(--tam-palanca-psp) / 2);
+  bottom: calc(var(--seguro-abajo) + 6px);
+}
+.juego[data-sistema='psp']:not(.una-mano):not(.tapado) .pequeno {
+  bottom: calc(var(--seguro-abajo) + 6px + var(--tam-palanca-psp) / 2 - 15px * var(--escala));
+}
+.juego[data-sistema='psp']:not(.una-mano):not(.tapado) .pequeno.select {
+  left: auto;
+  right: calc(var(--seguro-der) + 16px + var(--ancho-pequeno) + 12px);
+}
+.juego[data-sistema='psp']:not(.una-mano):not(.tapado) .pequeno.start {
+  left: auto;
+  right: calc(var(--seguro-der) + 16px);
+}
+@container juego (orientation: landscape) {
+  .juego[data-sistema='psp']:not(.una-mano):not(.tapado) {
+    --tam-mando: min(calc(124px * var(--escala)), 31cqh);
+    --tam-palanca-psp: min(calc(104px * var(--escala)), 26cqh);
+    --base-mando: calc(var(--seguro-abajo) + 12px + var(--tam-palanca-psp));
+  }
+  .juego[data-sistema='psp']:not(.una-mano):not(.tapado) .cruceta {
+    left: calc(var(--seguro-izq) + 12px);
+  }
+  .juego[data-sistema='psp']:not(.una-mano):not(.tapado) .palanca-izquierda {
+    left: calc(var(--seguro-izq) + 12px + var(--tam-mando) * 0.46 - var(--tam-palanca-psp) / 2);
+  }
+  .juego[data-sistema='psp']:not(.una-mano):not(.tapado) .pequeno {
+    bottom: calc(var(--seguro-abajo) + 4px);
+  }
+  .juego[data-sistema='psp']:not(.una-mano):not(.tapado) .pequeno.select {
+    left: calc(50% - 6px - var(--ancho-pequeno));
+    right: auto;
+  }
+  .juego[data-sistema='psp']:not(.una-mano):not(.tapado) .pequeno.start {
+    left: calc(50% + 6px);
+    right: auto;
+  }
+}
+
 /* PlayStation (v0.37.0): dos botones en cada hombro, L2 y L1 a la izquierda y R1 y R2 a la derecha */
 .hombro.doble {
   display: flex;
@@ -2181,6 +2236,38 @@ body.en-juego .aviso {
     left: calc(var(--seguro-izq) + var(--lado-col) + var(--col) * 0.03);
   }
   .juego.una-mano[data-sistema='dc'][data-mano='izquierda'] .cruceta {
+    right: auto;
+    left: calc(var(--seguro-izq) + var(--lado-col) + var(--col) + 10px);
+  }
+}
+
+/* PSP con una mano (v0.88.0): la cruceta en su sitio de siempre y la palanca en el hueco que queda: en vertical, la
+   esquina de abajo del otro lado; en horizontal, junto a la columna */
+@container juego (orientation: portrait) {
+  .juego.una-mano[data-sistema='psp'] .palanca-izquierda {
+    --tam-palanca: calc(96px * min(var(--escala), 1.15));
+    bottom: calc(var(--seguro-abajo) + 8px);
+  }
+  .juego.una-mano[data-sistema='psp'][data-mano='derecha'] .palanca-izquierda {
+    right: auto;
+    left: calc(var(--seguro-izq) + 12px);
+  }
+  .juego.una-mano[data-sistema='psp'][data-mano='izquierda'] .palanca-izquierda {
+    left: auto;
+    right: calc(var(--seguro-der) + 12px);
+  }
+}
+@container juego (orientation: landscape) {
+  .juego.una-mano[data-sistema='psp'] .palanca-izquierda {
+    --tam-palanca: calc(88px * min(var(--escala), 1.15));
+    top: auto;
+    bottom: calc(var(--seguro-abajo) + 12px);
+  }
+  .juego.una-mano[data-sistema='psp'][data-mano='derecha'] .palanca-izquierda {
+    left: auto;
+    right: calc(var(--seguro-der) + var(--lado-col) + var(--col) + 10px);
+  }
+  .juego.una-mano[data-sistema='psp'][data-mano='izquierda'] .palanca-izquierda {
     right: auto;
     left: calc(var(--seguro-izq) + var(--lado-col) + var(--col) + 10px);
   }

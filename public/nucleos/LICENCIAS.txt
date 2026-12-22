@@ -92,6 +92,20 @@ flycast.js y flycast.wasm
   nucleos/puente.c. Su código lleva un parche propio (nucleos/flycast.patch, GPLv2): lo que falta en el
   navegador y un traductor del procesador SH-4 a WebAssembly.
 
+ppsspp.js y ppsspp.wasm
+  PPSSPP, Copyright (c) 2012-2026 PPSSPP Project (Henrik Rydgård y colaboradores).
+  Licencia: GNU General Public License v2 o posterior
+  (https://www.gnu.org/licenses/old-licenses/gpl-2.0.html).
+  Código fuente: https://github.com/hrydgard/ppsspp
+  Commit: 161d8cfd7f0f7b5327a786b1db1f9cd28ab36866
+  Incluye FFmpeg (LGPL 2.1 o posterior), at3_standalone (LGPL 2.1), armips (MIT), glslang (BSD),
+  SPIRV-Cross (Apache 2.0), libchdr (BSD), zlib y libpng (sus licencias), zstd (BSD), xxHash (BSD),
+  FreeType (licencia FreeType), libkirk (GPL), xBRZ (GPLv3), snappy (BSD), SFMT (BSD), rcheevos (MIT),
+  RapidJSON (MIT), Lua (MIT) y partes de libretro-common (MIT), y las fuentes de letra libres de PPSSPP para no necesitar las de la consola. Compilado con
+  Emscripten 4.0.10, en un hilo, con WebGL 2, junto con el puente de nucleos/puente.c. Su código lleva un
+  parche propio (nucleos/ppsspp.patch) y los ficheros de nucleos/psp, GPLv2 o posterior: lo que falta en
+  el navegador y un traductor de su código intermedio a WebAssembly. Se compila con nucleos/compilar_psp.sh.
+
 dolphin.js y dolphin.wasm
   Dolphin, Copyright (c) 2003-2026 Dolphin Emulator Project.
   Licencia: GNU General Public License v2 o posterior

@@ -54,6 +54,12 @@ describe('mando para JRPG', () => {
     expect(mandoDe({}, 'j', 'dc').palancas).toBe(true)
     expect(mandoDe({ j: { jrpg: true } }, 'j', 'dc').jrpg).toBe(false)
     expect(botonesTurbo('dc')).toEqual(['A', 'B', 'X', 'Y', 'L', 'R'])
+    // PSP (v0.88.0): su palanca, siempre, y el mando para juegos de rol como el de PlayStation (✕ acepta, ○ corre)
+    expect(mandoDe({}, 'j', 'psp').palancas).toBe(true)
+    expect(mandoDe({ j: { jrpg: true } }, 'j', 'psp')).toMatchObject({ jrpg: true, aceptar: 'B', correr: 'A' })
+    expect(correrDe('psp')).toEqual(['A', 'B', 'Y'])
+    expect(aceptarDe('psp')).toEqual(['B', 'A'])
+    expect(botonesTurbo('psp')).toEqual(['A', 'B', 'X', 'Y', 'L', 'R'])
     expect(mandoDe({ otro: { jrpg: true } }, 'j', 'gba').jrpg).toBe(false)
   })
 
@@ -182,6 +188,9 @@ describe('claveImagen (v0.51.2)', () => {
     // Dreamcast (v0.87.0): la resolución reabre el juego
     expect(claveImagen(a, 'j', 'dc')).toBe('1')
     expect(claveImagen({ ...a, mandos: { j: { resolucionDc: '1.5' } } }, 'j', 'dc')).toBe('1.5')
+    // PSP (v0.88.0): la resolución, x2 por defecto
+    expect(claveImagen(a, 'j', 'psp')).toBe('2')
+    expect(claveImagen({ ...a, mandos: { j: { resolucionPsp: '3' } } }, 'j', 'psp')).toBe('3')
     // GameCube: la resolución interna
     expect(claveImagen(a, 'j', 'gc')).toBe('1|si|no|si')
     expect(claveImagen({ ...a, mandos: { j: { resolucionGc: '2' } } }, 'j', 'gc')).toBe('2|si|no|si')

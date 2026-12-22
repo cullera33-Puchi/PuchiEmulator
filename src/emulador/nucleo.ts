@@ -3,6 +3,7 @@
  * funciones del puente de nucleos/puente.c.
  */
 import { comprimirEstado, descomprimirEstado } from './estadoComprimido'
+import { desempaquetarTarjeta, empaquetarTarjeta, entradasDeCarpeta } from './tarjetaCarpeta'
 import { romsetNeoGeo, type NombreNucleo } from '../lib/sistemas'
 
 interface Modulo {
@@ -38,7 +39,7 @@ interface Modulo {
   _pf_analogico?(lado: number, x: number, y: number): void
   /** Gatillos analógicos (Dreamcast, v0.87.0), de 0 a 0x7FFF */
   _pf_gatillos?(l: number, r: number): void
-  /** Medidas y ajustes del traductor del SH-4 (Dreamcast, v0.87.0) */
+  /** Medidas, ajustes y código del juego de los núcleos con traductor propio (Dreamcast, v0.87.0; PSP, v0.88.0) */
   _puchi_medida?(i: number): number
   _puchi_ajuste?(i: number, v: number): void
   _puchi_id?(): number
@@ -65,6 +66,8 @@ interface Modulo {
     readFile(ruta: string): Uint8Array
     analyzePath(ruta: string): { exists: boolean }
     readdir(ruta: string): string[]
+    stat(ruta: string): { mode: number }
+    isDir(modo: number): boolean
     unlink(ruta: string): void
     mount(tipo: unknown, opciones: { files: File[] }, ruta: string): void
     filesystems: { WORKERFS?: unknown }
@@ -228,6 +231,15 @@ export interface FicheroSombreadores {
 
 const PARTIDA_EN_FICHERO: Partial<Record<NombreNucleo, string>> = { melonds: '/sistema/juego.sav', flycast: '/sistema/dc/vmu_save_A1.bin' }
 
+/**
+ * Partidas en una carpeta con ficheros (PSP, v0.88.0): los datos guardados de la tarjeta de memoria, que van a la
+ * app en un bloque (`empaquetarTarjeta`)
+ */
+const PARTIDA_EN_CARPETA: Partial<Record<NombreNucleo, string>> = { ppsspp: '/sistema/PSP/SAVEDATA' }
+
+/** Núcleos con estados de decenas de megas, casi todo ceros: se guardan sin las páginas vacías */
+const ESTADO_COMPRIMIDO: NombreNucleo[] = ['flycast', 'ppsspp']
+
 /** Error cuando el núcleo no carga el juego (el Mega CD lo explica aparte, v0.75.0) */
 export const NO_ABRE = 'El núcleo no ha podido abrir el juego.'
 
@@ -344,12 +356,23 @@ export const OPCIONES: Record<NombreNucleo, Record<string, string>> = {
     reicast_analog_stick_deadzone: '0%',
     reicast_trigger_deadzone: '0%',
   },
+  // PSP (v0.88.0): el código intermedio de PPSSPP, traducido a WebAssembly (nucleos/psp/IRWasm.cpp); la imagen
+  // entera, de 480 x 272 (con el recorte a 16:9 exacto salía una línea negra); en español y sin saltos de imágenes
+  ppsspp: {
+    ppsspp_cpu_core: 'IR JIT',
+    ppsspp_internal_resolution: '960x544',
+    ppsspp_cropto16x9: 'disabled',
+    ppsspp_language: 'Spanish',
+    ppsspp_frameskip: 'Off',
+    ppsspp_auto_frameskip: 'disabled',
+    ppsspp_analog_is_circular: 'disabled',
+  },
 }
 
 /** Núcleos que dibujan ellos mismos con WebGL 2 (v0.32.0): la imagen está en su lienzo */
-const CON_WEBGL: Partial<Record<NombreNucleo, { ancho: number; alto: number }>> = { n64: { ancho: 640, alto: 480 }, flycast: { ancho: 640, alto: 480 } }
+const CON_WEBGL: Partial<Record<NombreNucleo, { ancho: number; alto: number }>> = { n64: { ancho: 640, alto: 480 }, flycast: { ancho: 640, alto: 480 }, ppsspp: { ancho: 960, alto: 544 } }
 /** Para los avisos */
-const CONSOLA_WEBGL: Partial<Record<NombreNucleo, string>> = { n64: 'la Nintendo 64', flycast: 'la Dreamcast' }
+const CONSOLA_WEBGL: Partial<Record<NombreNucleo, string>> = { n64: 'la Nintendo 64', flycast: 'la Dreamcast', ppsspp: 'la PSP' }
 
 /** Bits de los botones C de Nintendo 64 (ver `BOTON` en botones.ts): van a la palanca derecha */
 const C_ARRIBA = 1 << 16
@@ -370,8 +393,9 @@ export function aDreamcast(mascara: number): number {
 
 const iguales = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((v, i) => v === b[i])
 
-/** Lo que da `puchi_medida` de Flycast, en orden (nucleos/flycast.patch, puchi_base.cpp) */
+/** Lo que dan `puchi_medida` de Flycast (nucleos/flycast.patch, puchi_base.cpp) y la de PPSSPP (nucleos/psp/IRWasm.cpp), en orden */
 const MEDIDAS_DC = ['regiones', 'vivas', 'bloques', 'instrucciones', 'invalidadas', 'modulos', 'kb', 'msTraducir', 'entradas', 'interpretados', 'tramos', 'vaciados', 'escenas', 'msDibujo', 'msSonido', 'msCpu'] as const
+const MEDIDAS_PSP = ['regiones', 'vivas', 'bloques', 'instrucciones', 'invalidadas', 'modulos', 'kb', 'msTraducir', 'entradas', 'interpretados', 'vaciados', 'msListas', 'msWebgl', 'msSombreadores', 'sombreadores'] as const
 
 /**
  * Neo Geo (v0.53.0): FinalBurn Neo lleva Select del mando de la consola de casa en L3 (el Select de
@@ -476,7 +500,7 @@ export class Nucleo {
       if (!new OffscreenCanvas(1, 1).getContext('webgl2')) throw new Error(`Este aparato no puede dibujar ${CONSOLA_WEBGL[nombre]} (sin WebGL 2 en el hilo del juego; hace falta una versión más reciente de iOS).`)
       // A la medida con la que va a dibujar el núcleo (v0.34.0: se puede elegir 320 x 240)
       const opciones: Record<string, string> = { ...OPCIONES[nombre], ...extra }
-      const medida = /^(\d+)x(\d+)$/.exec(opciones['mupen64plus-43screensize'] ?? opciones.reicast_internal_resolution ?? '')
+      const medida = /^(\d+)x(\d+)$/.exec(opciones['mupen64plus-43screensize'] ?? opciones.reicast_internal_resolution ?? opciones.ppsspp_internal_resolution ?? '')
       lienzoGL = new OffscreenCanvas(medida ? Number(medida[1]) : gl.ancho, medida ? Number(medida[2]) : gl.alto)
       m.specialHTMLTargets['!lienzo'] = lienzoGL
     }
@@ -564,6 +588,19 @@ export class Nucleo {
       this.tarjetaPuesta = !!partida
       this.tarjetaNueva = undefined
     }
+    // PSP (v0.88.0): los datos guardados, en su carpeta antes de cargar
+    const carpeta = PARTIDA_EN_CARPETA[this.nombre]
+    if (carpeta) {
+      fs.mkdirTree(carpeta)
+      this.tarjetaPuesta = !!partida
+      for (const e of partida ? desempaquetarTarjeta(partida.datos) : []) {
+        const ruta = `${carpeta}/${e.ruta}`
+        if (e.datos) {
+          fs.mkdirTree(ruta.slice(0, ruta.lastIndexOf('/')))
+          fs.writeFile(ruta, e.datos)
+        } else fs.mkdirTree(ruta)
+      }
+    }
     // Varios discos (v0.38.0): el núcleo arranca con el que estaba puesto (se elige antes de cargar)
     if (inicial && this.m._pf_disco_inicial) {
       const r = this.texto(`/disco/${inicial.fichero}`)
@@ -579,8 +616,8 @@ export class Nucleo {
 
   /** Código del disco que ha cargado el núcleo (PlayStation, v0.51.0), o '' */
   idDisco(): string {
-    // Dreamcast (v0.87.0): el código del producto de la cabecera del disco
-    const p = this.nombre === 'flycast' ? this.m._puchi_id?.() : this.m._pf_id_disco?.()
+    // Dreamcast (v0.87.0): el código del producto de la cabecera del disco; PSP (v0.88.0), el de PARAM.SFO
+    const p = this.nombre === 'flycast' || this.nombre === 'ppsspp' ? this.m._puchi_id?.() : this.m._pf_id_disco?.()
     if (!p) return ''
     let t = ''
     for (let i = p; i < p + 15 && this.m.HEAPU8[i]; i++) t += String.fromCharCode(this.m.HEAPU8[i])
@@ -697,28 +734,31 @@ export class Nucleo {
     this.m._pf_gatillos?.(Math.round(l * 0x7fff), Math.round(r * 0x7fff))
   }
 
-  /** Medidas del núcleo para el registro (Dreamcast, v0.87.0): por fotograma, desde la última vez */
+  /** Medidas del núcleo para el registro (Dreamcast, v0.87.0, y PSP, v0.88.0): por fotograma, desde la última vez */
   medida(): Record<string, number | string> {
     const f = this.m._puchi_medida
     if (!f) return {}
-    const v = MEDIDAS_DC.map((_, i) => f(i))
+    const nombres: readonly string[] = this.nombre === 'ppsspp' ? MEDIDAS_PSP : MEDIDAS_DC
+    const v = nombres.map((_, i) => f(i))
     const antes = this.medidaAntes
     this.medidaAntes = { v, n: this.hechos }
     const n = Math.max(1, this.hechos - (antes?.n ?? 0))
-    const d = (k: (typeof MEDIDAS_DC)[number]) => v[MEDIDAS_DC.indexOf(k)] - (antes?.v[MEDIDAS_DC.indexOf(k)] ?? 0)
+    const total = (k: string) => v[nombres.indexOf(k)]
+    const d = (k: string) => total(k) - (antes?.v[nombres.indexOf(k)] ?? 0)
     const r = (x: number) => Math.round(x * 100) / 100
     return {
-      msProcesador: r((d('msCpu') - d('msDibujo') - d('msSonido') - d('msTraducir')) / n),
-      msDibujo: r(d('msDibujo') / n),
-      msSonido: r(d('msSonido') / n),
-      escenas: r(d('escenas') / n),
+      ...(this.nombre === 'ppsspp'
+        ? // PSP: las órdenes de dibujo del juego, lo que va a WebGL y, de ello, los sombreadores nuevos. El resto del
+          // fotograma (`msFotograma`) es el procesador de la consola y el sonido
+          { msListas: r(d('msListas') / n), msWebgl: r(d('msWebgl') / n), sombreadores: d('sombreadores'), msSombreadores: Math.round(d('msSombreadores')) }
+        : { msProcesador: r((d('msCpu') - d('msDibujo') - d('msSonido') - d('msTraducir')) / n), msDibujo: r(d('msDibujo') / n), msSonido: r(d('msSonido') / n), escenas: r(d('escenas') / n) }),
       entradas: Math.round(d('entradas') / n),
       interpretados: Math.round(d('interpretados') / n),
       regionesNuevas: d('regiones'),
       invalidadas: d('invalidadas'),
       msTraducir: Math.round(d('msTraducir')),
-      regiones: v[MEDIDAS_DC.indexOf('vivas')],
-      kbCodigo: v[MEDIDAS_DC.indexOf('kb')],
+      regiones: total('vivas'),
+      kbCodigo: total('kb'),
       vaciados: d('vaciados'),
       memMb: Math.round(this.m.HEAPU8.length / 1048576),
     }
@@ -804,6 +844,19 @@ export class Nucleo {
 
   /** Copia de la partida guardada (y del reloj del cartucho, si lo tiene). */
   leerPartida(): { datos: Uint8Array; rtc?: Uint8Array } | null {
+    const carpeta = PARTIDA_EN_CARPETA[this.nombre]
+    if (carpeta) {
+      try {
+        if (!this.m.FS?.analyzePath(carpeta).exists) return null
+        // Con todo borrado desde el propio juego, una tarjeta vacía también es la partida
+        const entradas = entradasDeCarpeta(this.m.FS, carpeta)
+        const datos = empaquetarTarjeta(entradas, this.tarjetaPuesta)
+        if (datos) this.tarjetaPuesta = true
+        return datos ? { datos } : null
+      } catch {
+        return null
+      }
+    }
     const fichero = PARTIDA_EN_FICHERO[this.nombre]
     if (fichero) {
       try {
@@ -829,7 +882,7 @@ export class Nucleo {
 
   /** Escribe la partida guardada. Hay que llamarlo después de cargar el juego y antes del primer fotograma. */
   escribirPartida(datos: Uint8Array, rtc?: Uint8Array): void {
-    if (PARTIDA_EN_FICHERO[this.nombre]) return // ya se dejó en el fichero al cargar
+    if (PARTIDA_EN_FICHERO[this.nombre] || PARTIDA_EN_CARPETA[this.nombre]) return // ya se dejó en su sitio al cargar
     const destino = this.memoria(MEMORIA_PARTIDA)
     if (destino) destino.set(datos.subarray(0, destino.length))
     const reloj = this.memoria(MEMORIA_RELOJ)
@@ -845,8 +898,8 @@ export class Nucleo {
     if (!p) return null
     try {
       if (this.llamar(() => this.resultado(this.m._pf_guardar_estado(p, tam))) !== 1) return null
-      // Dreamcast (v0.87.0): 38 MB, casi todo ceros en muchos momentos
-      if (this.nombre === 'flycast') return comprimirEstado(this.m.HEAPU8.subarray(p, p + tam))
+      // Dreamcast (v0.87.0) y PSP (v0.88.0): unos 40 MB, casi todo ceros en muchos momentos
+      if (ESTADO_COMPRIMIDO.includes(this.nombre)) return comprimirEstado(this.m.HEAPU8.subarray(p, p + tam))
       return this.m.HEAPU8.slice(p, p + tam)
     } finally {
       this.m._free(p)
@@ -854,7 +907,7 @@ export class Nucleo {
   }
 
   cargarEstado(comprimido: Uint8Array): boolean {
-    const datos = this.nombre === 'flycast' ? descomprimirEstado(comprimido) : comprimido
+    const datos = ESTADO_COMPRIMIDO.includes(this.nombre) ? descomprimirEstado(comprimido) : comprimido
     if (!datos) return false
     const p = this.m._malloc(datos.byteLength)
     if (!p) return false

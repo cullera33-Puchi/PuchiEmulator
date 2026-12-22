@@ -1,0 +1,893 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 773b7c9..d6bfb5c 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -279,7 +279,9 @@ if(LIBRETRO)
+ 	add_compile_definitions(__LIBRETRO__)
+ 	add_compile_definitions(GLEW_NO_GLU)
+ 	if(NOT MSVC)
+-		add_compile_options(-fPIC)
++		if(NOT EMSCRIPTEN)
++			add_compile_options(-fPIC)
++		endif()
+ 	endif()
+ 	add_compile_definitions(HAVE_LIBRETRO_VFS)
+ endif()
+@@ -523,7 +525,9 @@ if(NOT MSVC)
+ 		# Before C++23, libc++ headers pull in many others just for old code that relied on it
+ 		# (<vector> brings in <locale>, for one). Dropping those makes the standard headers about
+ 		# half as expensive to parse. libstdc++ ignores this.
+-		add_compile_definitions(_LIBCPP_REMOVE_TRANSITIVE_INCLUDES)
++		if(NOT EMSCRIPTEN)
++			add_compile_definitions(_LIBCPP_REMOVE_TRANSITIVE_INCLUDES)
++		endif()
+ 		add_compile_options(
+ 			-Wno-nullability-completeness
+ 			-Wno-tautological-pointer-compare
+diff --git a/Common/GPU/OpenGL/GLQueueRunner.cpp b/Common/GPU/OpenGL/GLQueueRunner.cpp
+index 7273678..25e2f0b 100644
+--- a/Common/GPU/OpenGL/GLQueueRunner.cpp
++++ b/Common/GPU/OpenGL/GLQueueRunner.cpp
+@@ -15,6 +15,9 @@
+ #include "GLQueueRunner.h"
+ #include "GLRenderManager.h"
+ #include "DataFormatGL.h"
++#ifdef __EMSCRIPTEN__
++#include "Common/PuchiMedida.h"
++#endif
+ 
+ // These are the same value, alias for simplicity.
+ #if defined(GL_CLIP_DISTANCE0_EXT) && !defined(GL_CLIP_DISTANCE0)
+@@ -238,6 +241,10 @@ void GLQueueRunner::RunInitSteps(const FastVec<GLRInitStep> &steps, bool dryRun)
+ 				glBindFragDataLocationIndexedEXT(program->program, 0, 0, "fragColor0");
+ 				glBindFragDataLocationIndexedEXT(program->program, 0, 1, "fragColor1");
+ 			}
++#endif
++#ifdef __EMSCRIPTEN__
++			PuchiReloj reloj(puchiMsSombreadores);
++			puchiSombreadores++;
+ #endif
+ 			glLinkProgram(program->program);
+ 
+@@ -310,6 +317,9 @@ void GLQueueRunner::RunInitSteps(const FastVec<GLRInitStep> &steps, bool dryRun)
+ 			step.create_shader.shader->shader = shader;
+ 			const char *code = step.create_shader.code;
+ 			glShaderSource(shader, 1, &code, nullptr);
++#ifdef __EMSCRIPTEN__
++			PuchiReloj reloj(puchiMsSombreadores);
++#endif
+ 			glCompileShader(shader);
+ 			GLint success = 0;
+ 			glGetShaderiv(shader, GL_COMPILE_STATUS, &success);
+diff --git a/Common/GPU/OpenGL/GLRenderManager.cpp b/Common/GPU/OpenGL/GLRenderManager.cpp
+index 100d1ae..d11915e 100644
+--- a/Common/GPU/OpenGL/GLRenderManager.cpp
++++ b/Common/GPU/OpenGL/GLRenderManager.cpp
+@@ -9,6 +9,9 @@
+ #include "Common/MemoryUtil.h"
+ #include "Common/StringUtils.h"
+ #include "Common/Math/math_util.h"
++#ifdef __EMSCRIPTEN__
++#include "Common/PuchiMedida.h"
++#endif
+ 
+ #if 0 // def _DEBUG
+ #define VLOG(...) INFO_LOG(Log::G3D, __VA_ARGS__)
+@@ -434,7 +437,22 @@ void GLRenderManager::Finish() {
+ 		steps_.clear();
+ 		pushCondVar_.notify_one();
+ 	}
++#ifdef __EMSCRIPTEN__
++	EjecutarCola();
++#endif
++}
++
++#ifdef __EMSCRIPTEN__
++// En el navegador, un solo hilo: lo que se manda a dibujar se dibuja en el momento
++void GLRenderManager::EjecutarCola() {
++	while (!renderThreadQueue_.empty()) {
++		GLRRenderThreadTask *task = renderThreadQueue_.front();
++		renderThreadQueue_.pop();
++		Run(*task);
++		delete task;
++	}
+ }
++#endif
+ 
+ void GLRenderManager::Present() {
+ 	GLRRenderThreadTask *presentTask = new GLRRenderThreadTask(GLRRunType::PRESENT);
+@@ -444,6 +462,9 @@ void GLRenderManager::Present() {
+ 		renderThreadQueue_.push(presentTask);
+ 		pushCondVar_.notify_one();
+ 	}
++#ifdef __EMSCRIPTEN__
++	EjecutarCola();
++#endif
+ 
+ 	int newCurFrame = curFrame_ + 1;
+ 	if (newCurFrame >= inflightFrames_) {
+@@ -456,6 +477,9 @@ void GLRenderManager::Present() {
+ 
+ // Render thread. Returns true if the caller should handle a swap.
+ bool GLRenderManager::Run(GLRRenderThreadTask &task) {
++#ifdef __EMSCRIPTEN__
++	PuchiReloj reloj(puchiMsWebgl);
++#endif
+ 	_dbg_assert_(task.frame >= 0);
+ 
+ 	GLFrameData &frameData = frameData_[task.frame];
+@@ -569,6 +593,9 @@ void GLRenderManager::FlushSync() {
+ 		pushCondVar_.notify_one();
+ 		steps_.clear();
+ 	}
++#ifdef __EMSCRIPTEN__
++	EjecutarCola();
++#endif
+ 
+ 	{
+ 		std::unique_lock<std::mutex> lock(syncMutex_);
+diff --git a/Common/GPU/OpenGL/GLRenderManager.h b/Common/GPU/OpenGL/GLRenderManager.h
+index 2e11c70..72b60b7 100644
+--- a/Common/GPU/OpenGL/GLRenderManager.h
++++ b/Common/GPU/OpenGL/GLRenderManager.h
+@@ -918,6 +918,9 @@ class GLRenderManager {
+ 
+ 	// Bad for performance but sometimes necessary for synchronous CPU readbacks (screenshots and whatnot).
+ 	void FlushSync();
++#ifdef __EMSCRIPTEN__
++	void EjecutarCola();
++#endif
+ 
+ 	// When using legacy functionality for push buffers (glBufferData), we need to flush them
+ 	// before actually making the glDraw* calls. It's best if the render manager handles that.
+diff --git a/Common/MemArenaPosix.cpp b/Common/MemArenaPosix.cpp
+index 8db293a..39a5b83 100644
+--- a/Common/MemArenaPosix.cpp
++++ b/Common/MemArenaPosix.cpp
+@@ -25,6 +25,7 @@
+ #include <unistd.h>
+ #include <cerrno>
+ #include <cstring>
++#include <cstdlib>
+ #include <string>
+ 
+ #ifndef MAP_NORESERVE
+@@ -174,8 +175,21 @@ u8* MemArena::Find4GBBase() {
+ 		return hardcoded_ptr;
+ 	}
+ #elif defined(NO_MMAP)
++#if defined(__EMSCRIPTEN__)
++    // Las direcciones de la consola se recortan a 28 bits: con 256 MB, ninguna se sale. Se reserva una vez
++    // como datos sin valor inicial, que empiezan a cero y no ocupan hasta que se tocan
++    alignas(65536) static u8 memoria[0x10000000 + 65536];
++    static bool usada = false;
++    if (usada) {
++        for (u64 *p = (u64 *)memoria; p < (u64 *)(memoria + 0x0C000000); p++)
++            if (*p) *p = 0;
++    }
++    usada = true;
++    return memoria;
++#else
+     void* base = std::malloc(0x0A000000);
+     return static_cast<u8*>(base);
++#endif
+ #else
+ 	// Keep the range reserved and map the views over it, so nothing else can be allocated in the gaps
+ 	// between them, or where a view is about to go (see MemArenaAndroid.cpp).
+diff --git a/Common/Thread/ThreadManager.cpp b/Common/Thread/ThreadManager.cpp
+index 5f7f916..358468d 100644
+--- a/Common/Thread/ThreadManager.cpp
++++ b/Common/Thread/ThreadManager.cpp
+@@ -71,6 +71,10 @@ ThreadManager::~ThreadManager() {
+ }
+ 
+ void ThreadManager::Teardown() {
++#ifdef __EMSCRIPTEN__
++	numThreads_ = numComputeThreads_ = 0;
++	return;
++#endif
+ 	for (TaskThreadContext *&threadCtx : global_->threads_) {
+ 		std::unique_lock<std::mutex> lock(threadCtx->mutex);
+ 		threadCtx->cancelled = true;
+@@ -255,7 +259,13 @@ void ThreadManager::Init(int numRealCores, int numLogicalCoresPerCpu) {
+ 	if (IsInitialized()) {
+ 		Teardown();
+ 	}
+-	
++#ifdef __EMSCRIPTEN__
++	// En el navegador no hay hilos: cada tarea se hace en el momento, en EnqueueTask
++	numComputeThreads_ = 1;
++	numThreads_ = 2;
++	return;
++#endif
++
+ 	numComputeThreads_ = std::min(32, numRealCores * numLogicalCoresPerCpu);
+ 	// Double it for the IO blocking threads.
+ 	const int numIOThreads = std::min(32, std::max(MIN_IO_BLOCKING_THREADS, numComputeThreads_) * 2);
+@@ -274,6 +284,11 @@ void ThreadManager::Init(int numRealCores, int numLogicalCoresPerCpu) {
+ }
+ 
+ void ThreadManager::EnqueueTask(Task *task) {
++#ifdef __EMSCRIPTEN__
++	task->Run();
++	task->Release();
++	return;
++#endif
+ #if !PPSSPP_PLATFORM(SWITCH)
+ 	// libnx can't detach threads, so there dedicated tasks go to the IO blocking threads below.
+ 	if (task->Type() == TaskType::DEDICATED_THREAD) {
+@@ -348,6 +363,11 @@ void ThreadManager::EnqueueTask(Task *task) {
+ }
+ 
+ void ThreadManager::EnqueueTaskOnThread(int threadNum, Task *task) {
++#ifdef __EMSCRIPTEN__
++	task->Run();
++	task->Release();
++	return;
++#endif
+ 	_assert_msg_(task->Type() != TaskType::DEDICATED_THREAD, "Dedicated thread tasks can't be put on specific threads");
+ 
+ 	_assert_msg_(threadNum >= 0 && threadNum < (int)global_->threads_.size(), "Bad threadnum %d(/%d) or not initialized", threadNum, (int)global_->threads_.size());
+@@ -366,5 +386,8 @@ int ThreadManager::GetNumLooperThreads() const {
+ }
+ 
+ bool ThreadManager::IsInitialized() const {
++#ifdef __EMSCRIPTEN__
++	return numThreads_ != 0;
++#endif
+ 	return !global_->threads_.empty();
+ }
+diff --git a/Core/CMakeLists.txt b/Core/CMakeLists.txt
+index 55e2b70..bf94aea 100644
+--- a/Core/CMakeLists.txt
++++ b/Core/CMakeLists.txt
+@@ -15,6 +15,7 @@ list(APPEND CoreExtra
+ 	MIPS/IR/IRInterpreter.cpp
+ 	MIPS/IR/IRInterpreter.h
+ 	MIPS/IR/IRJit.cpp
++	MIPS/IR/IRWasm.cpp
+ 	MIPS/IR/IRJit.h
+ 	MIPS/IR/IRNativeCommon.cpp
+ 	MIPS/IR/IRNativeCommon.h
+diff --git a/Core/Debugger/MemBlockInfo.cpp b/Core/Debugger/MemBlockInfo.cpp
+index ad26af4..de2be7f 100644
+--- a/Core/Debugger/MemBlockInfo.cpp
++++ b/Core/Debugger/MemBlockInfo.cpp
+@@ -776,7 +776,9 @@ void MemBlockInfoInit() {
+ 
+ 	flushThreadRunning = true;
+ 	flushThreadPending = false;
++#ifndef __EMSCRIPTEN__
+ 	flushThread = std::thread(&FlushMemInfoThread);
++#endif
+ }
+ 
+ void MemBlockInfoShutdown() {
+@@ -796,7 +798,9 @@ void MemBlockInfoShutdown() {
+ 		flushThreadPending = true;
+ 	}
+ 	flushCond.notify_one();
++#ifndef __EMSCRIPTEN__
+ 	flushThread.join();
++#endif
+ }
+ 
+ void MemBlockInfoDoState(PointerWrap &p) {
+diff --git a/Core/Dialog/PSPSaveDialog.cpp b/Core/Dialog/PSPSaveDialog.cpp
+index ab40ae9..000e352 100755
+--- a/Core/Dialog/PSPSaveDialog.cpp
++++ b/Core/Dialog/PSPSaveDialog.cpp
+@@ -1263,11 +1263,15 @@ void PSPSaveDialog::StartIOThread() {
+ 	}
+ 
+ 	ioThreadStatus = SAVEIO_PENDING;
++#ifdef __EMSCRIPTEN__
++	this->ExecuteIOAction();
++#else
+ 	ioThread = std::thread([this]() {
+ 		SetCurrentThreadName("SaveIO");
+ 		AndroidJNIThreadContext jniContext;
+ 		this->ExecuteIOAction();
+ 	});
++#endif
+ }
+ 
+ // Takes the IO thread's results back. Without wait, only if it's done: returns whether it was.
+diff --git a/Core/FileSystems/DiscImageMemstickFileSystem.cpp b/Core/FileSystems/DiscImageMemstickFileSystem.cpp
+index 173c6f1..b134796 100644
+--- a/Core/FileSystems/DiscImageMemstickFileSystem.cpp
++++ b/Core/FileSystems/DiscImageMemstickFileSystem.cpp
+@@ -124,6 +124,9 @@ u32 DiscImageMemstickFileSystem::Image::PartOffset(int part) const {
+ DiscImageMemstickFileSystem::DiscImageMemstickFileSystem(IHandleAllocator *hAlloc, const Path &basePath, FileSystemFlags flags, const Path &imageDir)
+ 	: DirectoryFileSystem(hAlloc, basePath, flags), alloc_(hAlloc) {
+ 	// The XMB takes a few seconds to get to its game list, so start reading the images now.
++#ifdef __EMSCRIPTEN__
++	return;
++#endif
+ 	scanThread_ = std::thread([this, imageDir] {
+ 		SetCurrentThreadName("DiscImageScan");
+ 		AndroidJNIThreadContext jniContext;
+diff --git a/Core/HLE/sceIo.cpp b/Core/HLE/sceIo.cpp
+index a7defb5..793cba3 100644
+--- a/Core/HLE/sceIo.cpp
++++ b/Core/HLE/sceIo.cpp
+@@ -724,10 +724,15 @@ void __IoInit() {
+ 	memset(g_mscmhcCounters, 0, sizeof(g_mscmhcCounters));
+ 	g_usbPspcmThread = -1;
+ 
++#ifdef __EMSCRIPTEN__
++	ioManagerThreadEnabled = false;
++	ioManager.SetThreadEnabled(false);
++#else
+ 	ioManagerThreadEnabled = true;
+ 	ioManager.SetThreadEnabled(true);
+ 	Core_ListenLifecycle(&__IoWakeManager);
+ 	ioManagerThread = std::thread(&__IoManagerThread);
++#endif
+ 
+ 	__KernelRegisterWaitTypeFuncs(WAITTYPE_ASYNCIO, __IoAsyncBeginCallback, __IoAsyncEndCallback);
+ 
+@@ -749,6 +754,9 @@ void __IoShutdown() {
+ 		ioManagerThread.join();
+ 		ioManager.Shutdown();
+ 	}
++#ifdef __EMSCRIPTEN__
++	ioManager.Shutdown();
++#endif
+ 
+ 	for (int i = 0; i < PSP_COUNT_FDS; ++i) {
+ 		asyncParams[i].op = IoAsyncOp::NONE;
+diff --git a/Core/HLE/sceNetAdhoc.cpp b/Core/HLE/sceNetAdhoc.cpp
+index ed200ff..6d866ea 100644
+--- a/Core/HLE/sceNetAdhoc.cpp
++++ b/Core/HLE/sceNetAdhoc.cpp
+@@ -1712,6 +1712,9 @@ static void SetupAdhocRelayMode() {
+ }
+ 
+ static void StartFriendFinder() {
++#ifdef __EMSCRIPTEN__
++	return; // sin red: en el navegador no hay hilos ni conexiones entre consolas
++#endif
+ 	if (!friendFinderRunning) {
+ 		friendFinderStart();
+ 		friendFinderRunning = true;
+diff --git a/Core/HLE/sceSas.cpp b/Core/HLE/sceSas.cpp
+index 71066b7..661aa15 100644
+--- a/Core/HLE/sceSas.cpp
++++ b/Core/HLE/sceSas.cpp
+@@ -182,7 +182,11 @@ void __SasInit() {
+ 
+ 	// Off by default. The mix is short, and the game soon waits for it, so it's usually faster on the emulation thread:
+ 	// phones tend to run this thread on a slow core.
++#ifdef __EMSCRIPTEN__
++	if (false) {
++#else
+ 	if (g_Config.bSASMixingThread) {
++#endif
+ 		sasThreadState = SasThreadState::READY;
+ 		g_sasThread = std::thread(__SasThread);
+ 	} else {
+diff --git a/Core/MIPS/IR/IRInst.cpp b/Core/MIPS/IR/IRInst.cpp
+index 7801d39..fb0f8a3 100644
+--- a/Core/MIPS/IR/IRInst.cpp
++++ b/Core/MIPS/IR/IRInst.cpp
+@@ -220,6 +220,8 @@ static const IRMeta irMeta[] = {
+ 	{ IROp::UpdateRoundingMode, "UpdateRoundingMode", "" },
+ 
+ 	{ IROp::LogIRBlock, "LogIRBlock", "" },
++	{ IROp::PuchiCuenta, "PuchiCuenta", "_C" },
++	{ IROp::PuchiRegion, "PuchiRegion", "_C" },
+ };
+ 
+ const IRMeta *metaIndex[256];
+diff --git a/Core/MIPS/IR/IRInst.h b/Core/MIPS/IR/IRInst.h
+index 1286ef9..501aea7 100644
+--- a/Core/MIPS/IR/IRInst.h
++++ b/Core/MIPS/IR/IRInst.h
+@@ -277,6 +277,11 @@ enum class IROp : uint8_t {
+ 	// Tracing support.
+ 	LogIRBlock,
+ 
++	// PuchiEmulator (IRWasm.cpp): la primera instrucción de un bloque. Un Downcount que cuenta las veces
++	// que se pasa por él (en los 16 bits altos), y la entrada a su traducción a WebAssembly.
++	PuchiCuenta,
++	PuchiRegion,
++
+ 	Nop,
+ 	Bad,
+ };
+diff --git a/Core/MIPS/IR/IRInterpreter.cpp b/Core/MIPS/IR/IRInterpreter.cpp
+index 01eb4df..8a74697 100644
+--- a/Core/MIPS/IR/IRInterpreter.cpp
++++ b/Core/MIPS/IR/IRInterpreter.cpp
+@@ -23,6 +23,7 @@
+ #include "Core/MIPS/MIPSVFPUUtils.h"
+ #include "Core/MIPS/IR/IRInst.h"
+ #include "Core/MIPS/IR/IRInterpreter.h"
++#include "Core/MIPS/IR/IRWasm.h"
+ #include "Core/System.h"
+ #include "Core/MIPS/MIPSTracer.h"
+ 
+@@ -375,6 +376,10 @@ u32 IRInterpret(MIPSState *mips, const IRInst *inst, const IRInst *chainArena) {
+ 		dispatch[(int)IROp::ValidateAddress128] = &&L_ValidateAddress128;
+ 		dispatch[(int)IROp::LogIRBlock] = &&L_LogIRBlock;
+ 		dispatch[(int)IROp::Nop] = &&L_Nop;
++#if defined(__EMSCRIPTEN__)
++		dispatch[(int)IROp::PuchiCuenta] = &&L_PuchiCuenta;
++		dispatch[(int)IROp::PuchiRegion] = &&L_PuchiRegion;
++#endif
+ 		dispatch[(int)IROp::Bad] = &&L_Bad;
+ 		dispatchReady = true;
+ 	}
+@@ -1626,6 +1631,23 @@ u32 IRInterpret(MIPSState *mips, const IRInst *inst, const IRInst *chainArena) {
+ 			}
+ 			IR_NEXT;
+ 
++#if defined(__EMSCRIPTEN__)
++		IR_CASE(PuchiCuenta)
++		{
++			IRInst *cuenta = const_cast<IRInst *>(inst);
++			mips->downcount -= cuenta->constant & 0xFFFF;
++			cuenta->constant -= 0x10000;
++			if (cuenta->constant < 0x10000) {
++				cuenta->op = IROp::Downcount;
++				MIPSComp::puchiCaliente(cuenta, chainArena);
++			}
++			IR_NEXT;
++		}
++		IR_CASE(PuchiRegion)
++			// Traducido: lo sigue el bucle principal, que está en pc
++			return mips->pc;
++#endif
++
+ 		IR_CASE(Nop)  // Unused, add a break if we start using it to avoid UNREACHABLE.
+ 		IR_CASE(Bad)
+ 		default:
+diff --git a/Core/MIPS/IR/IRJit.cpp b/Core/MIPS/IR/IRJit.cpp
+index 0248c79..4c67a7c 100644
+--- a/Core/MIPS/IR/IRJit.cpp
++++ b/Core/MIPS/IR/IRJit.cpp
+@@ -291,6 +291,15 @@ void IRJit::InvalidateCacheAt(u32 em_address, int length) {
+ 	invalidatedBlocks_ += (int)numbers.size();
+ 
+ 	for (int block_num : numbers) {
++#if defined(__EMSCRIPTEN__)
++		// PuchiEmulator: muchos juegos piden repasar toda la memoria sin haber cambiado nada, y volver a
++		// traducir es caro. En los rangos grandes, solo los bloques cuyo código ya no es el mismo.
++		if (length >= 1024) {
++			const JitBlock *block = blocks_.GetBlock(block_num);
++			if (block->IsValid() && !block->CodeChanged())
++				continue;
++		}
++#endif
+ 		// TODO: We are invalidating a lot of blocks that are already invalid (yu gi oh).
+ 		InvalidateBlock(block_num);
+ 	}
+diff --git a/Core/MIPS/IR/IRJit.h b/Core/MIPS/IR/IRJit.h
+index 42df71f..5f7cf36 100644
+--- a/Core/MIPS/IR/IRJit.h
++++ b/Core/MIPS/IR/IRJit.h
+@@ -286,7 +286,7 @@ class IRInterpreterJit : public IRJit {
+ 		return profiling_;
+ 	}
+ 
+-private:
++protected:
+ 	// In IR instructions (8 bytes each).
+ 	static constexpr u32 MAX_ARENA_SIZE = 4 * 1024 * 1024;
+ 
+diff --git a/Core/MIPS/JitCommon/JitCommon.cpp b/Core/MIPS/JitCommon/JitCommon.cpp
+index a26c7e1..3e101e1 100644
+--- a/Core/MIPS/JitCommon/JitCommon.cpp
++++ b/Core/MIPS/JitCommon/JitCommon.cpp
+@@ -35,6 +35,7 @@
+ #include "Core/Util/DisArm64.h"
+ 
+ #include "Core/MIPS/IR/IRJit.h"
++#include "Core/MIPS/IR/IRWasm.h"
+ #include "Core/MIPS/JitCommon/JitCommon.h"
+ #include "Core/MIPS/JitCommon/JitState.h"
+ #include "Core/MIPS/MIPSCodeUtils.h"
+@@ -94,7 +95,9 @@ namespace MIPSComp {
+ 	}
+ 
+ 	JitInterface *CreateNativeJit(MIPSState *mipsState) {
+-#if PPSSPP_ARCH(ARM)
++#if defined(__EMSCRIPTEN__)
++		return new MIPSComp::IRWasmJit(mipsState);
++#elif PPSSPP_ARCH(ARM)
+ 		IRNativeJit *jit = new MIPSComp::ArmIRJit(mipsState);
+ #elif PPSSPP_ARCH(ARM64)
+ 		IRNativeJit *jit = new MIPSComp::Arm64IRJit(mipsState);
+@@ -108,7 +111,7 @@ namespace MIPSComp {
+ 		// No native JIT for this architecture.
+ 		return new MIPSComp::IRInterpreterJit(mipsState);
+ #endif
+-#if PPSSPP_ARCH(ARM) || PPSSPP_ARCH(ARM64) || PPSSPP_ARCH(X86) || PPSSPP_ARCH(AMD64) || PPSSPP_ARCH(RISCV64) || PPSSPP_ARCH(LOONGARCH64)
++#if !defined(__EMSCRIPTEN__) && (PPSSPP_ARCH(ARM) || PPSSPP_ARCH(ARM64) || PPSSPP_ARCH(X86) || PPSSPP_ARCH(AMD64) || PPSSPP_ARCH(RISCV64) || PPSSPP_ARCH(LOONGARCH64))
+ 		if (jit->Failed()) {
+ 			delete jit;
+ 			return nullptr;
+diff --git a/Core/MIPS/MIPS.cpp b/Core/MIPS/MIPS.cpp
+index 5793e20..d98c122 100644
+--- a/Core/MIPS/MIPS.cpp
++++ b/Core/MIPS/MIPS.cpp
+@@ -107,6 +107,9 @@ static u32 g_savedHostMode;
+ #endif
+ 
+ void ApplyHostRoundingMode(const MIPSState *mips) {
++#if defined(__EMSCRIPTEN__)
++	return; // WebAssembly solo redondea al más cercano y no tiene registro de control
++#else
+ 	u32 fcr1Bits = mips->fcr31 & 0x01000003;
+ 	if (!fcr1Bits) {
+ 		// The default: the host's own mode is the right one.
+@@ -160,9 +163,11 @@ void ApplyHostRoundingMode(const MIPSState *mips) {
+ 	g_hostModeSaved = true;
+ 	(void)ftz;
+ #endif
++#endif
+ }
+ 
+ void RestoreHostRoundingMode(bool force) {
++#if !defined(__EMSCRIPTEN__)
+ 	if (!g_hostModeSaved) {
+ 		if (force) {
+ #if PPSSPP_ARCH(SSE2)
+@@ -187,6 +192,7 @@ void RestoreHostRoundingMode(bool force) {
+ #else
+ 	fesetround(FE_TONEAREST);
+ #endif
++#endif
+ }
+ 
+ u8 voffset[128];
+@@ -357,7 +363,11 @@ void MIPSState::Init() {
+ 			PSP_CoreParameter().cpuCore = CPUCore::INTERPRETER;
+ 		}
+ 	} else if (PSP_CoreParameter().cpuCore == CPUCore::IR_INTERPRETER) {
++#if defined(__EMSCRIPTEN__)
++		jit = MIPSComp::CreateNativeJit(this);
++#else
+ 		jit = new MIPSComp::IRInterpreterJit(this);
++#endif
+ 	} else {
+ 		jit = nullptr;
+ 	}
+@@ -433,7 +443,11 @@ void MIPSState::UpdateCore(CPUCore desired) {
+ 
+ 	case CPUCore::IR_INTERPRETER:
+ 		INFO_LOG(Log::CPU, "Switching to IR interpreter");
++#if defined(__EMSCRIPTEN__)
++		newjit = MIPSComp::CreateNativeJit(this);
++#else
+ 		newjit = new MIPSComp::IRInterpreterJit(this);
++#endif
+ 		break;
+ 
+ 	case CPUCore::INTERPRETER:
+diff --git a/Core/MemMap.cpp b/Core/MemMap.cpp
+index f05d1cb..b0cfbbd 100644
+--- a/Core/MemMap.cpp
++++ b/Core/MemMap.cpp
+@@ -471,6 +471,14 @@ void MemoryMap_Shutdown() {
+ // Commits the shadow under every view, so exactly the addresses that are valid PSP memory have entries.
+ // Mirrors fold onto the same range under the mask, and committing it again is harmless.
+ static bool BlockShadow_Setup(MemMapSetupFlags flags) {
++#if defined(__EMSCRIPTEN__)
++	// Como la memoria (MemArenaPosix.cpp): siempre la misma, sin tocar lo que ya está a cero
++	alignas(65536) static u8 sombra[SOMBRA_TAM];
++	for (u64 *p = (u64 *)sombra; p < (u64 *)(sombra + SOMBRA_TAM); p++)
++		if (*p) *p = 0;
++	blockShadow = sombra;
++	return true;
++#endif
+ 	blockShadow = (u8 *)ReserveMemoryPages(BLOCK_SHADOW_SIZE);
+ 	if (!blockShadow) {
+ 		return false;
+@@ -520,7 +528,9 @@ bool Init(MemMapSetupFlags flags) {
+ 	}
+ 
+ 	if (!MemoryMap_Setup(flags)) {
++#if !defined(__EMSCRIPTEN__)
+ 		FreeMemoryPages(blockShadow, BLOCK_SHADOW_SIZE);
++#endif
+ 		blockShadow = nullptr;
+ 		return false;
+ 	}
+@@ -709,7 +719,9 @@ void Shutdown() {
+ 	DestroyMESpace();
+ 	MemoryMap_Shutdown();
+ 	base = nullptr;
++#if !defined(__EMSCRIPTEN__)  // Se reutiliza: ver BlockShadow_Setup
+ 	FreeMemoryPages(blockShadow, BLOCK_SHADOW_SIZE);
++#endif
+ 	blockShadow = nullptr;
+ 	g_mainSpace = AddressSpace();
+ 	DEBUG_LOG(Log::MemMap, "Memory system shut down.");
+diff --git a/Core/MemMap.h b/Core/MemMap.h
+index 802c668..6ef2dc4 100644
+--- a/Core/MemMap.h
++++ b/Core/MemMap.h
+@@ -151,8 +151,16 @@ enum : u32 {
+ // an address that isn't valid. Reallocated by Init(), along with base.
+ extern u8 *blockShadow;
+ 
++#if defined(__EMSCRIPTEN__)
++// 64 MB para la memoria principal y 128 KB para el resto (la memoria rápida), donde casi nunca hay código
++constexpr u32 SOMBRA_TAM = 0x04020000;
++inline u32 PosicionSombra(u32 address) { return address & 0x08000000 ? address & 0x03FFFFFC : 0x04000000 + (address & 0x0001FFFC); }
++#else
++inline u32 PosicionSombra(u32 address) { return address & BLOCK_SHADOW_ENTRY_MASK; }
++#endif
++
+ inline u32 *GetBlockShadowEntry(u32 address) {
+-	return (u32 *)(blockShadow + (address & BLOCK_SHADOW_ENTRY_MASK));
++	return (u32 *)(blockShadow + PosicionSombra(address));
+ }
+ 
+ // These check the address, and are safe to call when there's no shadow (after Shutdown()).
+@@ -371,7 +379,7 @@ struct AddressSpace {
+ 	u32 Mirrored16(u32 address) const { return IsMediaEngine() ? address : DepthMirrored16(address); }
+ 
+ 	u32 *GetBlockShadowEntry(u32 address) const {
+-		return (u32 *)(blockShadow + (address & BLOCK_SHADOW_ENTRY_MASK));
++		return (u32 *)(blockShadow + PosicionSombra(address));
+ 	}
+ 	// As the functions of the same name above, for this space's shadow.
+ 	u32 ReadBlockShadow(u32 address) const;
+diff --git a/Core/SaveState.cpp b/Core/SaveState.cpp
+index 2ed28ec..bb997bb 100644
+--- a/Core/SaveState.cpp
++++ b/Core/SaveState.cpp
+@@ -358,6 +358,10 @@ int g_screenshotFailures;
+ 	}
+ 
+ 	void RunOnWorker(std::function<void()> job) {
++#ifdef __EMSCRIPTEN__
++		job();
++		return;
++#endif
+ 		std::lock_guard<std::mutex> guard(g_workerMutex);
+ 		if (!g_workerThread.joinable()) {
+ 			g_workerQuit = false;
+diff --git a/Core/System.cpp b/Core/System.cpp
+index 5fd1c2d..8d92945 100644
+--- a/Core/System.cpp
++++ b/Core/System.cpp
+@@ -104,6 +104,10 @@ static FileLoader *g_loadedFile;
+ // For background loading thread.
+ static std::mutex loadingLock;
+ static std::thread g_loadingThread;
++#ifdef __EMSCRIPTEN__
++// Sin hilos, la carga se hace dentro de PSP_InitStart y PSP_InitUpdate la da por terminada
++static bool g_cargaPendiente = false;
++#endif
+ 
+ bool g_coreCollectDebugStats = false;
+ static int g_coreCollectDebugStatsCounter = 0;
+@@ -923,7 +927,11 @@ bool PSP_InitStart(const CoreParameter &coreParam) {
+ 
+ 	Core_NotifyLifecycle(CoreLifecycle::STARTING);
+ 
++#ifdef __EMSCRIPTEN__
++	auto carga = [errorString]() {
++#else
+ 	g_loadingThread = std::thread([errorString]() {
++#endif
+ 		SetCurrentThreadName("ExecLoader");
+ 
+ 		AndroidJNIThreadContext jniContext;
+@@ -999,7 +1007,13 @@ bool PSP_InitStart(const CoreParameter &coreParam) {
+ 
+ 		// The GPU is created by PSP_InitUpdate, on the thread that owns the graphics device.
+ 		g_loaderDone = true;
++#ifdef __EMSCRIPTEN__
++	};
++	carga();
++	g_cargaPendiente = true;
++#else
+ 	});
++#endif
+ 
+ 	return true;
+ }
+@@ -1010,11 +1024,19 @@ BootState PSP_InitUpdate(std::string *error_string) {
+ 		return g_bootState;
+ 	}
+ 
++#ifdef __EMSCRIPTEN__
++	if (g_cargaPendiente) {
++#else
+ 	if (g_loadingThread.joinable()) {
++#endif
+ 		if (!g_loaderDone) {
+ 			return BootState::Booting;
+ 		}
++#ifdef __EMSCRIPTEN__
++		g_cargaPendiente = false;
++#else
+ 		g_loadingThread.join();
++#endif
+ 
+ 		// The loader thread has already shut the CPU down if it failed, and so has InitGPU.
+ 		if (g_loaderFailed || !InitGPU(&g_CoreParameter.errorString)) {
+@@ -1102,9 +1124,14 @@ void PSP_Shutdown(bool success) {
+ 
+ 	_assert_(g_bootState != BootState::Failed);
+ 
++#ifdef __EMSCRIPTEN__
++	if (g_cargaPendiente) {
++		g_cargaPendiente = false;
++#else
+ 	if (g_loadingThread.joinable()) {
+ 		// Exiting during boot, before PSP_InitUpdate got to create the GPU.
+ 		g_loadingThread.join();
++#endif
+ 		if (g_loaderFailed) {
+ 			Core_NotifyLifecycle(CoreLifecycle::START_COMPLETE);
+ 			g_bootState = BootState::Off;
+diff --git a/GPU/Common/DepthRaster.h b/GPU/Common/DepthRaster.h
+index 499587a..7bc857e 100644
+--- a/GPU/Common/DepthRaster.h
++++ b/GPU/Common/DepthRaster.h
+@@ -138,7 +138,7 @@ class DepthRasterWorker {
+ 	std::thread thread_;
+ 	// On phones the OS picks the cores, and puts the worker on a slow one: Wipeout Pure at 3x took 37%
+ 	// longer on a POCO F1 and 12% on a Mali-G57 phone than rasterizing on the emulator thread.
+-#if PPSSPP_PLATFORM(ANDROID) || PPSSPP_PLATFORM(IOS)
++#if defined(__EMSCRIPTEN__) || PPSSPP_PLATFORM(ANDROID) || PPSSPP_PLATFORM(IOS)
+ 	static constexpr bool threaded_ = false;
+ #else
+ 	static constexpr bool threaded_ = true;
+diff --git a/GPU/Common/DrawEngineCommon.cpp b/GPU/Common/DrawEngineCommon.cpp
+index 1298d5b..0504531 100644
+--- a/GPU/Common/DrawEngineCommon.cpp
++++ b/GPU/Common/DrawEngineCommon.cpp
+@@ -49,7 +49,12 @@ enum {
+ };
+ 
+ DrawEngineCommon::DrawEngineCommon() : decoderMap_(32) {
++	// En WebAssembly no se puede ejecutar el código x86 que genera
++#if defined(__EMSCRIPTEN__)
++	if (false) {
++#else
+ 	if (g_Config.bVertexDecoderJit && PSP_CoreParameter().bUseVertexDecoderJit) {
++#endif
+ 		decJitCache_ = new VertexDecoderJitCache();
+ 	}
+ 	transformed_ = (TransformedVertex *)AllocateMemoryPages(TRANSFORMED_VERTEX_BUFFER_SIZE, MEM_PROT_READ | MEM_PROT_WRITE);
+diff --git a/GPU/GPUCommon.cpp b/GPU/GPUCommon.cpp
+index 2411de9..800265d 100644
+--- a/GPU/GPUCommon.cpp
++++ b/GPU/GPUCommon.cpp
+@@ -38,6 +38,9 @@
+ #include "GPU/Debugger/Debugger.h"
+ #include "GPU/Debugger/Record.h"
+ #include "GPU/Debugger/Stepping.h"
++#ifdef __EMSCRIPTEN__
++#include "Common/PuchiMedida.h"
++#endif
+ 
+ bool __KernelIsDispatchEnabled();
+ 
+@@ -967,6 +970,9 @@ inline void GPUCommon::UpdateState(GPURunState state) {
+ 
+ // This is now called when coreState == CORE_RUNNING_GE, in addition to from the various sceGe commands.
+ DLResult GPUCommon::ProcessDLQueue() {
++#ifdef __EMSCRIPTEN__
++	PuchiReloj reloj(puchiMsListas);
++#endif
+ 	if (!resumingFromDebugBreak_) {
+ 		startingTicks = CoreTiming::GetTicks(currentMIPS);
+ 		cyclesExecuted = 0;
+diff --git a/ext/SPIRV-Cross-build/CMakeLists.txt b/ext/SPIRV-Cross-build/CMakeLists.txt
+index 0ac2934..b3edcc0 100644
+--- a/ext/SPIRV-Cross-build/CMakeLists.txt
++++ b/ext/SPIRV-Cross-build/CMakeLists.txt
+@@ -79,7 +79,9 @@ if (NOT "${MSVC}")
+   set(spirv-compiler-defines ${spirv-compiler-defines} __STDC_LIMIT_MACROS)
+ 
+   if(SPIRV_CROSS_EXCEPTIONS_TO_ASSERTIONS)
+-    set(spirv-compiler-options ${spirv-compiler-options} -fno-exceptions)
++    if(NOT EMSCRIPTEN)
++        set(spirv-compiler-options ${spirv-compiler-options} -fno-exceptions)
++    endif()
+   endif()
+ endif()
+ 
+diff --git a/ext/jpge/jpgd.cpp b/ext/jpge/jpgd.cpp
+index 61487d1..b479382 100644
+--- a/ext/jpge/jpgd.cpp
++++ b/ext/jpge/jpgd.cpp
+@@ -26,6 +26,9 @@
+ // Important:
+ // #define JPGD_USE_SSE2 to 0 to completely disable SSE2 usage.
+ //
++#if defined(__EMSCRIPTEN__)
++#include <immintrin.h> // fuera del espacio de nombres
++#endif
+ #include "jpgd.h"
+ #include <string.h>
+ #include <algorithm>
+diff --git a/ext/xxhash.h b/ext/xxhash.h
+index 79ead5f..0b946c8 100644
+--- a/ext/xxhash.h
++++ b/ext/xxhash.h
+@@ -1,3 +1,7 @@
++#if defined(__EMSCRIPTEN__) && !defined(XXH_NO_PREFETCH)
++#define XXH_NO_PREFETCH
++#define XXH_VECTOR 1 /* SSE2, que Emscripten pasa a SIMD de WebAssembly */
++#endif
+ /*
+  * xxHash - Extremely Fast Hash algorithm
+  * Header File
+@@ -3878,7 +3882,7 @@ XXH_PUBLIC_API XXH64_hash_t XXH64_hashFromCanonical(XXH_NOESCAPE const XXH64_can
+ #  if defined(__ARM_NEON__) || defined(__ARM_NEON) \
+    || (defined(_M_ARM) && _M_ARM >= 7) \
+    || defined(_M_ARM64) || defined(_M_ARM64EC) \
+-   || (defined(__wasm_simd128__) && XXH_HAS_INCLUDE(<arm_neon.h>)) /* WASM SIMD128 via SIMDe */
++   || (defined(__wasm_simd128__) && !defined(__EMSCRIPTEN__) && XXH_HAS_INCLUDE(<arm_neon.h>)) /* WASM SIMD128 via SIMDe */
+ #    define inline __inline__  /* circumvent a clang bug */
+ #    include <arm_neon.h>
+ #    undef inline
+diff --git a/libretro/libretro.cpp b/libretro/libretro.cpp
+index 2bc9921..dad52ef 100644
+--- a/libretro/libretro.cpp
++++ b/libretro/libretro.cpp
+@@ -628,7 +628,11 @@ static void check_variables(CoreParameter &coreParam)
+        g_Config.iCpuCore = (int)CPUCore::IR_INTERPRETER;
+    }
+ #else
+-   g_Config.iCpuCore = (int)CPUCore::INTERPRETER;
++   // En el navegador, el traductor propio a WebAssembly (JIT) o el intérprete intermedio de PPSSPP
++   var.key = "ppsspp_cpu_core";
++   g_Config.iCpuCore = (int)CPUCore::IR_INTERPRETER;
++   if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value && !strcmp(var.value, "Interpreter"))
++      g_Config.iCpuCore = (int)CPUCore::INTERPRETER;
+ #endif
+ 
+    var.key = "ppsspp_fast_memory";
+@@ -1636,7 +1640,11 @@ bool retro_load_game(const struct retro_game_info *game) {
+    Core_SetGraphicsContext(ctx);
+    SetGPUBackend((GPUBackend)g_Config.iGPUBackend);
+ 
++#ifdef __EMSCRIPTEN__
++   useEmuThread              = false; // un solo hilo: el dibujo se hace en el momento
++#else
+    useEmuThread              = ctx->GetGPUCore() == GPUCORE_GLES;
++#endif
+ 
+    // default to interpreter to allow startup in platforms w/o JIT capability
+    // TODO: I guess we should auto detect? And also, default to IR Interpreter...
+@@ -1920,7 +1928,17 @@ void retro_run(void) {
+       }
+    }
+    else
++   {
++#ifdef __EMSCRIPTEN__
++      static LibretroGraphicsContext *preparado = nullptr;
++      if (preparado != ctx)
++      {
++         preparado = ctx;
++         ctx->ThreadStart();
++      }
++#endif
+       EmuFrame();
++   }
+ 
+    VsyncSwapIntervalDetect();
+    ctx->SwapBuffers();
+diff --git a/ext/armips/ext/filesystem/include/ghc/filesystem.hpp b/ext/armips/ext/filesystem/include/ghc/filesystem.hpp
+index 5cd76ae..2f86e64 100644
+--- a/ext/armips/ext/filesystem/include/ghc/filesystem.hpp
++++ b/ext/armips/ext/filesystem/include/ghc/filesystem.hpp
+@@ -64,6 +64,8 @@
+ #define GHC_OS_SYS5R4
+ #elif defined(BSD)
+ #define GHC_OS_BSD
++#elif defined(__EMSCRIPTEN__)
++#define GHC_OS_LINUX
+ #else
+ #error "Operating system currently not supported!"
+ #endif

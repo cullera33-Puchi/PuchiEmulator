@@ -51,7 +51,8 @@ export default defineConfig({
         globPatterns: ['**/*.{js,css,html,svg,png,webmanifest,wasm}'],
         // La prueba de GameCube (public/pruebas) no se guarda en el iPhone: se abre con conexión
         globIgnores: ['**/novedades.json', '**/pruebas/**'],
-        maximumFileSizeToCacheInBytes: 12 * 1024 * 1024,
+        // El de PSP, con sus fuentes de letra, pesa unos 21 MB (v0.88.0)
+        maximumFileSizeToCacheInBytes: 24 * 1024 * 1024,
       },
     }),
   ],

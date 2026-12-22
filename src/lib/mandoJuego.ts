@@ -7,7 +7,7 @@
  */
 import { cambiarAjustes, leerAjustes, type Ajustes } from './ajustes'
 import { admiteSeis, SISTEMAS, type Sistema } from './sistemas'
-import { factorDc, factorN64, factorPsx, opcionesGc } from './resolucion'
+import { factorDc, factorN64, factorPsp, factorPsx, opcionesGc } from './resolucion'
 import { bit, type NombreBoton } from '../emulador/botones'
 import type { PrincipalDS } from '../emulador/pantallasDS'
 import type { DisposicionPiezas, Orientacion } from './disposicionMando'
@@ -43,7 +43,7 @@ export interface MandoJuego {
  * Ajustes son los de por defecto para los juegos que no tienen los suyos.
  */
 /** Apartado «Pantalla» (v0.18.0): imagen, por juego. */
-export const CLAVES_PANTALLA = ['pantallaGrande', 'nitido', 'coloresConsola', 'snesAspecto', 'resolucionN64', 'resolucionPsx', 'resolucionGc', 'resolucionDc', 'traductorGc', 'dosHilosGc', 'sombreadoresGc', 'dibujoN64', 'redondeoPs2', 'redondeoVuPs2', 'filtroGlPs2', 'dosHilosPs2', 'dibujadoPs2', 'lotesPs2', 'esperasIopPs2', 'enLineaPs2', 'esperasEePs2', 'pantallasDS', 'tamanoMiniDS', 'filtro', 'intensidadFiltro', 'limite30'] as const
+export const CLAVES_PANTALLA = ['pantallaGrande', 'nitido', 'coloresConsola', 'snesAspecto', 'resolucionN64', 'resolucionPsx', 'resolucionGc', 'resolucionDc', 'resolucionPsp', 'traductorGc', 'dosHilosGc', 'sombreadoresGc', 'dibujoN64', 'redondeoPs2', 'redondeoVuPs2', 'filtroGlPs2', 'dosHilosPs2', 'dibujadoPs2', 'lotesPs2', 'esperasIopPs2', 'enLineaPs2', 'esperasEePs2', 'pantallasDS', 'tamanoMiniDS', 'filtro', 'intensidadFiltro', 'limite30'] as const
 /** Apartado «Mando»: botones, por juego. */
 export const CLAVES_MANDO = ['escalaMando', 'modoMando', 'mano', 'opacidadMando'] as const
 export const CLAVES_CONTROL = [...CLAVES_PANTALLA, ...CLAVES_MANDO] as const
@@ -83,6 +83,7 @@ export function claveImagen(a: Ajustes, juegoId: string, sistema: Sistema): stri
   if (sistema === 'psx') return factorPsx(c.resolucionPsx)
   if (sistema === 'gc') return Object.values(opcionesGc(c)).join('|')
   if (sistema === 'dc') return factorDc(c.resolucionDc)
+  if (sistema === 'psp') return factorPsp(c.resolucionPsp)
   // PlayStation 2 (v0.59.4): Play! solo los lee al arrancar el disco
   if (sistema === 'ps2') return Object.values(opcionesPs2(c)).join('|')
   return ''
@@ -147,15 +148,18 @@ export function menusDe(sistema: Sistema): BotonMenu[] {
   return info.sinSelect ? todos.filter((b) => b !== 'SELECT') : todos
 }
 
-/** Botones con los que se puede correr: Y solo si la consola lo tiene; en PlayStation, ○, ✕ o □. */
+/** Consolas con los cuatro botones de la PlayStation y mando para juegos de rol: PlayStation y PSP (v0.88.0) */
+export const conSimbolos = (sistema: Sistema) => !!SISTEMAS[sistema].psx || !!SISTEMAS[sistema].psp
+
+/** Botones con los que se puede correr: Y solo si la consola lo tiene; en PlayStation y PSP, ○, ✕ o □. */
 export function correrDe(sistema: Sistema): BotonCorrer[] {
-  if (SISTEMAS[sistema].psx) return ['A', 'B', 'Y']
+  if (conSimbolos(sistema)) return ['A', 'B', 'Y']
   return SISTEMAS[sistema].cuatroBotones ? ['B', 'Y'] : ['B']
 }
 
-/** Botones que pueden ir grandes, como el de aceptar: solo PlayStation elige entre ✕ y ○. */
+/** Botones que pueden ir grandes, como el de aceptar: solo PlayStation y PSP eligen entre ✕ y ○. */
 export function aceptarDe(sistema: Sistema): BotonAceptar[] {
-  return SISTEMAS[sistema].psx ? ['B', 'A'] : ['A']
+  return conSimbolos(sistema) ? ['B', 'A'] : ['A']
 }
 
 /** El otro de ✕ y ○: con ✕ para aceptar, se corre con ○ (el de cancelar), y al revés. */
@@ -163,7 +167,7 @@ export const otroAceptar = (b: BotonAceptar): BotonAceptar => (b === 'A' ? 'B' :
 
 export function mandoPorDefecto(sistema: Sistema): MandoJuego {
   // PlayStation (v0.74.0): ✕ para aceptar y ○ para correr, como en la mayoría de los juegos europeos
-  const aceptar: BotonAceptar = SISTEMAS[sistema].psx ? 'B' : 'A'
+  const aceptar: BotonAceptar = conSimbolos(sistema) ? 'B' : 'A'
   return { jrpg: false, menu: SISTEMAS[sistema].cuatroBotones ? 'X' : 'START', correr: otroAceptar(aceptar), aceptar, direcciones: 8, palancas: false, seis: false, arcade: false }
 }
 
@@ -179,7 +183,7 @@ export function mandoDe(mandos: Ajustes['mandos'], juegoId: string, sistema: Sis
     correr: correrGuardado(guardado, sistema) ?? base.correr,
     aceptar: guardado.aceptar && aceptarDe(sistema).includes(guardado.aceptar) ? guardado.aceptar : base.aceptar,
     direcciones: guardado.direcciones === 4 ? 4 : 8,
-    palancas: (!!SISTEMAS[sistema].psx && !!guardado.palancas) || !!SISTEMAS[sistema].ps2 || !!SISTEMAS[sistema].gc || !!SISTEMAS[sistema].dc,
+    palancas: (!!SISTEMAS[sistema].psx && !!guardado.palancas) || !!SISTEMAS[sistema].ps2 || !!SISTEMAS[sistema].gc || !!SISTEMAS[sistema].dc || !!SISTEMAS[sistema].psp,
     seis: admiteSeis(sistema) && !!guardado.seis,
     arcade: !!SISTEMAS[sistema].neogeo && !!guardado.arcade,
   }

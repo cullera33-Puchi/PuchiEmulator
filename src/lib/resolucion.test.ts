@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { etiquetaFactor, FACTORES_GC, FACTORES_N64, FACTORES_PSX, factorDc, factorGc, factorN64, factorPsx, medidaDc, medidaGc, medidaN64, medidaPsx, opcionesDibujoN64, opcionesDc, opcionesGc, opcionesPsx, reduccionPsx } from './resolucion'
+import { factorPsp, medidaPsp, opcionesPsp, etiquetaFactor, FACTORES_GC, FACTORES_N64, FACTORES_PSX, factorDc, factorGc, factorN64, factorPsx, medidaDc, medidaGc, medidaN64, medidaPsx, opcionesDibujoN64, opcionesDc, opcionesGc, opcionesPsx, reduccionPsx } from './resolucion'
 
 describe('resolución de Nintendo 64', () => {
   it('lee lo guardado de antes y lo que no se reconoce', () => {
@@ -79,5 +79,15 @@ describe('resolución de Dreamcast (v0.87.0)', () => {
     expect(medidaDc('2')).toBe('1280x960')
     expect(opcionesDc({}, false)).toEqual({ reicast_internal_resolution: '640x480', reicast_hle_bios: 'enabled' })
     expect(opcionesDc({ resolucionDc: '2' }, true)).toEqual({ reicast_internal_resolution: '1280x960', reicast_hle_bios: 'disabled' })
+  })
+})
+
+describe('resolución de PSP (v0.88.0)', () => {
+  it('x2 por defecto; múltiplos de la pantalla de la consola', () => {
+    expect(factorPsp(undefined)).toBe('2')
+    expect(factorPsp('1.5')).toBe('2')
+    expect(medidaPsp('1')).toBe('480x272')
+    expect(opcionesPsp({})).toEqual({ ppsspp_internal_resolution: '960x544' })
+    expect(opcionesPsp({ resolucionPsp: '3' })).toEqual({ ppsspp_internal_resolution: '1440x816' })
   })
 })

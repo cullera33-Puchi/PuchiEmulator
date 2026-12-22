@@ -23,6 +23,7 @@ export const ICONOS_CONSOLA: Partial<Record<Consola, readonly string[]>> = {
   dc: ['dc'],
   psx: ['psx'],
   ps2: ['ps2'],
+  psp: ['psp'],
 }
 
 function Icono({ nombre, className }: { nombre: string; className: string }) {

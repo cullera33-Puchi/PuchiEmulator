@@ -3,7 +3,7 @@
  * los cambios son solo para ese juego y solo salen las opciones de su consola; en Ajustes, son los
  * de por defecto para los juegos que no tienen los suyos.
  */
-import { etiquetaFactor, FACTORES_DC, FACTORES_GC, FACTORES_N64, FACTORES_PSX, factorDc, factorGc, factorN64, factorPsx, medidaDc, medidaGc, medidaN64, medidaPsx, type FactorN64, type ResolucionDc, type ResolucionGc, type ResolucionPsx } from '../lib/resolucion'
+import { etiquetaFactor, FACTORES_DC, FACTORES_GC, FACTORES_N64, FACTORES_PSP, FACTORES_PSX, factorDc, factorGc, factorN64, factorPsp, factorPsx, medidaDc, medidaGc, medidaN64, medidaPsp, medidaPsx, type FactorN64, type ResolucionDc, type ResolucionGc, type ResolucionPsp, type ResolucionPsx } from '../lib/resolucion'
 import { cambiarAjustes, useAjustes } from '../lib/ajustes'
 import { CLAVES_PANTALLA, cambiarMandoJuego, controlesDe, tieneControlesPropios, usarControlesGenerales, type ControlesMando } from '../lib/mandoJuego'
 import type { Sistema } from '../lib/sistemas'
@@ -33,6 +33,7 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
   const verPs2 = !s || s === 'ps2'
   const verGc = !s || s === 'gc'
   const verDc = !s || s === 'dc'
+  const verPsp = !s || s === 'psp'
   // La corrección de color es de mGBA: Game Boy Color y GBA
   const verColores = !s || s === 'gb' || s === 'gbc' || s === 'gba'
   return (
@@ -114,6 +115,21 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
                 alCambiar={(v) => cambiar({ resolucionPsx: v })}
               />
               <span className="texto-13 text-zinc-500">{medidaPsx(a.resolucionPsx)}</span>
+            </div>
+          </>
+        )}
+        {verPsp && (
+          <>
+            <div className="separador" />
+            <div className="fila flex-col items-stretch gap-2 py-3">
+              <span>Resolución de PSP</span>
+              <Segmentado
+                etiqueta="Resolución de PSP"
+                valor={factorPsp(a.resolucionPsp)}
+                opciones={FACTORES_PSP.map((f) => [f, etiquetaFactor(f)] as [ResolucionPsp, string])}
+                alCambiar={(v) => cambiar({ resolucionPsp: v })}
+              />
+              <span className="texto-13 text-zinc-500">{`${medidaPsp(a.resolucionPsp).replace('x', ' x ')}${factorPsp(a.resolucionPsp) === '1' ? ', la de la consola' : ''}`}</span>
             </div>
           </>
         )}

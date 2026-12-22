@@ -7,7 +7,7 @@ import {
   correrDe,
   ETIQUETAS_SATURN,
   ETIQUETAS_SEIS,
-  aceptarDe,
+  aceptarDe, conSimbolos,
   mandoDe,
   menusDe,
   nombreBoton,
@@ -38,7 +38,7 @@ function MandoDelJuego({ id, sistema }: { id: string; sistema: Sistema }) {
   const cambiar = (cambio: Partial<MandoJuego>) => cambiarMandoJuego(id, { ...m, ...cambio })
   const correr = correrDe(sistema)
   const aceptar = aceptarDe(sistema)
-  const psx = !!SISTEMAS[sistema].psx
+  const psx = conSimbolos(sistema)
   return (
     <>
       <p className="cabecera-grupo">Este juego</p>
@@ -114,7 +114,7 @@ function MandoDelJuego({ id, sistema }: { id: string; sistema: Sistema }) {
       )}
       <p className="pie-grupo mb-4">
         {psx
-          ? 'Solo para este juego. Los cuatro botones en su sitio del mando de PlayStation, con el de aceptar más grande: ✕ en la mayoría de los juegos europeos y americanos, ○ en los japoneses y en algunos otros. «Correr» deja pulsado el botón elegido (en casi todos, el de cancelar); tócalo otra vez para soltarlo.'
+          ? 'Solo para este juego. Los cuatro botones en su sitio del mando de la consola, con el de aceptar más grande: ✕ en la mayoría de los juegos europeos y americanos, ○ en los japoneses y en algunos otros. «Correr» deja pulsado el botón elegido (en casi todos, el de cancelar); tócalo otra vez para soltarlo.'
           : `Solo para este juego. A más grande donde descansa el pulgar, y B y el botón de menú a su alrededor. «Correr», debajo de la A, deja ${correr.length > 1 ? 'el botón elegido' : 'B'} pulsado; tócalo otra vez para soltarlo.`}{' '}
         Sin diagonales, la cruceta solo da arriba, abajo, izquierda y derecha: va mejor en los juegos que se mueven por casillas.
       </p>

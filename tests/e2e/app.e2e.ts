@@ -149,7 +149,7 @@ async function pulsar(page: Page, etiqueta: string, ms = 300) {
 test('inicio sin juegos, añadir un juego de GBA y jugar con los botones', async ({ page }) => {
   await page.goto('/')
   await expect(page.getByText(/Añade tus juegos con/)).toBeVisible()
-  await expect(page.getByTestId('consolas').getByRole('button', { name: /sin juegos/ })).toHaveCount(15)
+  await expect(page.getByTestId('consolas').getByRole('button', { name: /sin juegos/ })).toHaveCount(16)
 
   await anadir(page, 'prueba.gba')
   await expect(page.getByRole('button', { name: /prueba.*Game Boy Advance/i })).toBeVisible()
@@ -238,7 +238,7 @@ test('un fichero que no es un juego se rechaza', async ({ page }) => {
   await page.goto('/')
   await selector(page).setInputFiles({ name: 'notas.txt', mimeType: 'text/plain', buffer: Buffer.from('hola') })
   await expect(page.getByText(/no es un juego/)).toBeVisible()
-  await expect(page.getByTestId('consolas').getByRole('button', { name: /sin juegos/ })).toHaveCount(15)
+  await expect(page.getByTestId('consolas').getByRole('button', { name: /sin juegos/ })).toHaveCount(16)
 })
 
 test.describe('en horizontal', () => {
@@ -377,7 +377,7 @@ test('comprobación en el iPhone: marcar, recordar y enviar con el registro (v0.
   // Se recuerda al volver a abrir la app
   await page.reload()
   await page.getByRole('button', { name: 'Ajustes', exact: true }).click()
-  await expect(page.getByRole('button', { name: /^Comprobación en el iPhone/ })).toContainText('2 de 30')
+  await expect(page.getByRole('button', { name: /^Comprobación en el iPhone/ })).toContainText('2 de 29')
   await page.getByRole('button', { name: /^Comprobación en el iPhone/ }).click()
   await expect(page.getByRole('radiogroup', { name: /^Abre un juego donde lo dejaste/ }).getByRole('radio', { name: 'Bien' })).toHaveAttribute('aria-checked', 'true')
   await expect(page.getByRole('textbox', { name: 'Notas de la comprobación' })).toHaveValue('Se para a los 3 segundos')
@@ -1003,8 +1003,8 @@ test('Game Boy y Game Boy Color comparten consola y biblioteca, GBA va aparte, y
   ])
   await expect(page.getByText('2 juegos añadidos')).toBeVisible()
   const consolas = page.getByTestId('consolas')
-  await expect(consolas.getByRole('button')).toHaveCount(16) // su tarjeta con el botón de opciones y las catorce vacías juntas (v0.26.0; la N64, desde la v0.32.0; la PlayStation, desde la v0.37.0; la Neo Geo, desde la v0.53.0; la Saturn, desde la v0.54.0; la PlayStation 2, desde la v0.59.0; el Mega CD, desde la v0.75.0; la GameCube; la Dreamcast, desde la v0.87.0)
-  await expect(page.getByTestId('sin-juegos').getByRole('button')).toHaveCount(14)
+  await expect(consolas.getByRole('button')).toHaveCount(17) // su tarjeta con el botón de opciones y las quince vacías juntas (v0.26.0; la N64, desde la v0.32.0; la PlayStation, desde la v0.37.0; la Neo Geo, desde la v0.53.0; la Saturn, desde la v0.54.0; la PlayStation 2, desde la v0.59.0; el Mega CD, desde la v0.75.0; la GameCube; la Dreamcast, desde la v0.87.0; la PSP, desde la v0.88.0)
+  await expect(page.getByTestId('sin-juegos').getByRole('button')).toHaveCount(15)
   await expect(consolas.getByRole('button', { name: 'Game Boy y Game Boy Color, 2 juegos', exact: true })).toBeVisible()
 
   await entrar(page, 'Game Boy y Game Boy Color')
@@ -5966,10 +5966,8 @@ test('Dreamcast (en pruebas): GDI con sus pistas, imagen, mando con palanca y ga
   await expect.poll(async () => { const [r, , b] = await puntoDc(page, 20, 20); return r > 100 && b < 70 }, { timeout: 30_000 }).toBe(true)
 })
 
-test('Dreamcast: ninguna imagen llega vacía si el juego enseña una y empieza la siguiente en el mismo refresco (v0.87.1)', async ({ page, browserName }) => {
-  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
-  test.setTimeout(90_000)
-  // Cada imagen que llega del hilo se mira antes de pintarla: en Safari una vacía se ve en negro; en Chromium, no se nota
+/** Cuenta las imágenes del juego que llegan vacías del hilo: en Safari se ven en negro; en Chromium no se notan (v0.87.1) */
+async function contarImagenesVacias(page: Page) {
   await page.addInitScript(() => {
     const cuenta = ((window as unknown as { imagenes: { todas: number; vacias: number } }).imagenes = { todas: 0, vacias: 0 })
     const original = CanvasRenderingContext2D.prototype.drawImage as (this: CanvasRenderingContext2D, ...a: unknown[]) => void
@@ -5985,7 +5983,13 @@ test('Dreamcast: ninguna imagen llega vacía si el juego enseña una y empieza l
       original.apply(this, a)
     } as typeof CanvasRenderingContext2D.prototype.drawImage
   })
-  const cuenta = () => page.evaluate(() => ({ ...(window as unknown as { imagenes: { todas: number; vacias: number } }).imagenes }))
+  return () => page.evaluate(() => ({ ...(window as unknown as { imagenes: { todas: number; vacias: number } }).imagenes }))
+}
+
+test('Dreamcast: ninguna imagen llega vacía si el juego enseña una y empieza la siguiente en el mismo refresco (v0.87.1)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(90_000)
+  const cuenta = await contarImagenesVacias(page)
   await page.goto('/')
   await selector(page).setInputFiles(GDI.map(rom))
   await expect(page.getByText('Juego añadido a Dreamcast')).toBeVisible({ timeout: 20_000 })
@@ -6066,4 +6070,133 @@ test('Dreamcast: BIOS propia opcional en Ajustes, el .bin o un .zip que lo lleve
   await page.waitForTimeout(500)
   await page.getByRole('alertdialog').getByRole('button', { name: 'Quitar', exact: true }).click()
   await expect(page.getByTestId('bios-dc')).toContainText('La imitada del núcleo')
+})
+
+/** Color de un punto de la imagen de PSP, en píxeles de la consola (480 x 272), sea cual sea la resolución elegida */
+const puntoPsp = (page: Page, x: number, y: number) =>
+  page.getByTestId('pantalla').evaluate(
+    (c: HTMLCanvasElement, [x, y]) => {
+      const t = document.createElement('canvas')
+      t.width = c.width
+      t.height = c.height
+      const g = t.getContext('2d')!
+      g.drawImage(c, 0, 0)
+      return [...g.getImageData(Math.floor(c.width * x), Math.floor(c.height * y), 1, 1).data.slice(0, 3)]
+    },
+    [x / 480, y / 272],
+  )
+/** Las comprobaciones del programa: la profundidad, el código que se cambia a sí mismo y las cuentas (scripts/psp_disco) */
+const comprobadoPsp = async (page: Page) => [parecido(await puntoPsp(page, 355, 185), [0, 255, 0]), parecido(await puntoPsp(page, 395, 185), [0, 255, 0]), parecido(await puntoPsp(page, 355, 225), [0, 255, 0])]
+
+test('PSP (en pruebas): ISO, imagen, mando con cruceta y palanca, datos guardados y estados (v0.88.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(150_000)
+  await page.goto('/')
+  await selector(page).setInputFiles(rom('prueba-psp.iso'))
+  await expect(page.getByText('Juego añadido a PSP')).toBeVisible({ timeout: 20_000 })
+  await entrar(page, 'PSP')
+  await expect(page.getByRole('heading', { name: 'PSP' })).toBeVisible()
+  await page.getByRole('button', { name: /^prueba-psp, PSP/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  await expect(page.getByTestId('juego')).toHaveAttribute('data-tema', 'azabache')
+  const abierto = (await deRegistro(page, 'Juego abierto')).pop()
+  expect(abierto).toMatchObject({ sistema: 'psp', ritmo: 'propio', resolucion: 'x2' })
+  const mando = page.getByTestId('mando')
+  const botones = [['Equis', 0], ['Círculo', 1], ['Cuadrado', 2], ['Triángulo', 3], ['L', 4], ['R', 5], ['Start', 6], ['Select', 7]] as const
+  for (const [n] of botones) await expect(mando.getByRole('button', { name: n, exact: true })).toBeVisible()
+  await expect(mando.getByTestId('palanca-izquierda')).toBeVisible()
+  await expect(mando.getByTestId('palanca-derecha')).toHaveCount(0)
+  await expect(mando.getByLabel('Cruceta')).toBeVisible()
+  // Nada se pisa: la cruceta y la palanca, cada una en su sitio, y dentro de la pantalla
+  const caja = async (l: ReturnType<typeof mando.getByLabel>) => (await l.boundingBox())!
+  const [cru, pal] = [await caja(mando.getByLabel('Cruceta')), await caja(mando.getByTestId('palanca-izquierda'))]
+  expect(cru.y + cru.height).toBeLessThanOrEqual(pal.y + 1)
+
+  await expect.poll(() => comprobadoPsp(page), { timeout: 60_000 }).toEqual([true, true, true])
+  expect(parecido(await puntoPsp(page, 5, 100), [192, 0, 0])).toBe(true)
+  // A x2, la imagen que llega es de 960 x 544
+  expect(await page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => `${c.width}x${c.height}`)).toBe('960x544')
+
+  // Cada botón enciende su cuadro: así se comprueba que cada uno llega a su sitio. Start guarda la partida
+  for (const [n, i] of botones) {
+    expect(parecido(await puntoPsp(page, 31 + i * 38, 31), [64, 64, 64]), n).toBe(true)
+    await pulsar(page, n, 100)
+    await expect.poll(async () => parecido(await puntoPsp(page, 31 + i * 38, 31), [255, 255, 255]), { timeout: 15_000, message: n }).toBe(true)
+    await page.mouse.up()
+    await expect.poll(async () => parecido(await puntoPsp(page, 31 + i * 38, 31), [64, 64, 64]), { timeout: 15_000 }).toBe(true)
+  }
+  await expect.poll(async () => parecido(await puntoPsp(page, 395, 225), [0, 255, 0]), { timeout: 15_000 }).toBe(true)
+  // La palanca, a la derecha: el cuadro amarillo se va a ese lado
+  await page.mouse.move(pal.x + pal.width / 2, pal.y + pal.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(pal.x + pal.width, pal.y + pal.height / 2, { steps: 4 })
+  await expect.poll(async () => parecido(await puntoPsp(page, 92, 210), [255, 255, 0]), { timeout: 15_000 }).toBe(true)
+  await page.mouse.up()
+  // Con la cruceta abajo, la imagen la escribe el procesador (los vídeos): cuatro cuadrantes; al soltar, vuelve la de siempre
+  await page.mouse.move(cru.x + cru.width / 2, cru.y + cru.height * 0.88)
+  await page.mouse.down()
+  const cuadrantes = async () => [parecido(await puntoPsp(page, 60, 60), [255, 255, 0]), parecido(await puntoPsp(page, 420, 60), [255, 0, 255]), parecido(await puntoPsp(page, 60, 220), [0, 255, 255]), parecido(await puntoPsp(page, 420, 220), [255, 255, 255])]
+  await expect.poll(cuadrantes, { timeout: 15_000 }).toEqual([true, true, true, true])
+  await page.mouse.up()
+  await expect.poll(() => comprobadoPsp(page), { timeout: 15_000 }).toEqual([true, true, true])
+
+  await page.getByRole('button', { name: 'Guardar rápido' }).click()
+  await expect(page.getByText('Guardado rápido', { exact: true })).toBeVisible({ timeout: 20_000 })
+  await page.getByRole('button', { name: 'Cargar rápido' }).click()
+  await expect(page.getByText('Guardado rápido cargado')).toBeVisible({ timeout: 20_000 })
+  await expect.poll(() => comprobadoPsp(page), { timeout: 30_000 }).toEqual([true, true, true])
+  // Sonido y el código del juego traducido a WebAssembly, en la primera medida
+  await expect.poll(async () => Math.max(0, ...(await deRegistro(page, 'Rendimiento')).map((r) => r.detalle?.regiones ?? 0)), { timeout: 40_000 }).toBeGreaterThan(0)
+  expect(Math.max(...(await deRegistro(page, 'Rendimiento')).map((r) => r.sonidoSeg ?? 0))).toBeGreaterThan(0)
+
+  // Los datos guardados son la partida del juego: al volver a abrirlo desde el principio, el fondo es azul
+  await page.waitForTimeout(1500)
+  await page.reload()
+  await entrar(page, 'PSP')
+  await page.getByRole('button', { name: /Opciones de/ }).first().click()
+  await page.getByRole('button', { name: /^(Jugar|Arrancar el juego desde el principio)$/ }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  await expect.poll(async () => parecido(await puntoPsp(page, 5, 100), [0, 0, 192]), { timeout: 30_000 }).toBe(true)
+})
+
+test('PSP: CSO y CHD, la resolución reabre el juego en el mismo punto y el mando para juegos de rol acepta con equis (v0.88.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(150_000)
+  const cuenta = await contarImagenesVacias(page)
+  await page.goto('/')
+  // El CSO se reconoce desde el inicio; el CHD, comprimido, desde la biblioteca de PSP
+  await selector(page).setInputFiles(rom('prueba-psp.cso'))
+  await expect(page.getByText('Juego añadido a PSP')).toBeVisible({ timeout: 20_000 })
+  await entrar(page, 'PSP')
+  await selector(page).setInputFiles({ name: 'Prueba CHD.chd', mimeType: 'application/octet-stream', buffer: readFileSync(rom('prueba-psp.chd')) })
+  await page.getByRole('button', { name: /^Prueba CHD, PSP/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  await expect.poll(() => comprobadoPsp(page), { timeout: 60_000 }).toEqual([true, true, true])
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: /^Pantalla/ }).click()
+  await page.getByRole('radiogroup', { name: 'Resolución de PSP' }).getByRole('radio', { name: 'x3' }).click()
+  await expect(page.getByText('1440 x 816')).toBeVisible()
+  await page.getByRole('button', { name: 'Volver al menú' }).click()
+  await page.getByRole('button', { name: /^Mando/ }).click()
+  await page.getByRole('switch', { name: /juegos de rol/i }).click()
+  await expect(page.getByText('Palancas analógicas')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Volver al menú' }).click()
+  await page.getByRole('button', { name: 'Seguir jugando' }).click()
+  await expect.poll(async () => page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => `${c.width}x${c.height}`), { timeout: 60_000 }).toBe('1440x816')
+  await expect.poll(() => comprobadoPsp(page), { timeout: 60_000 }).toEqual([true, true, true])
+  // Con el mando para juegos de rol, la equis sigue siendo la equis y la palanca se queda
+  const mando = page.getByTestId('mando')
+  await expect(mando.getByTestId('palanca-izquierda')).toBeVisible()
+  await pulsar(page, '✕', 100)
+  await expect.poll(async () => parecido(await puntoPsp(page, 31, 31), [255, 255, 255]), { timeout: 15_000 }).toBe(true)
+  await page.mouse.up()
+  // Con la cruceta arriba, el juego va a menos imágenes y sin ritmo fijo: ninguna llega vacía
+  const cruceta = (await mando.getByLabel('Cruceta').boundingBox())!
+  await page.mouse.move(cruceta.x + cruceta.width / 2, cruceta.y + cruceta.height * 0.12)
+  await page.mouse.down()
+  await expect.poll(async () => parecido(await puntoPsp(page, 31 + 8 * 38, 31), [255, 255, 255]), { timeout: 15_000 }).toBe(true)
+  const antes = await cuenta()
+  await expect.poll(async () => (await cuenta()).todas - antes.todas, { timeout: 30_000 }).toBeGreaterThan(60)
+  expect((await cuenta()).vacias - antes.vacias).toBe(0)
+  await page.mouse.up()
 })

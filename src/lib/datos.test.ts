@@ -161,7 +161,7 @@ describe('copia de partidas', () => {
 
   it('una copia con sesiones de una consola desconocida o colecciones que no son listas se rechaza', () => {
     const base = { formato: 'puchiemulator-partidas', version: 4, fecha: 1, app: '0.29.0', partidas: [] }
-    expect(() => leerArchivo(JSON.stringify({ ...base, sesiones: [{ juegoId: id, nombre: 'x', sistema: 'psp', inicio: 1, fin: 2, ms: 1 }] }))).toThrow(ErrorArchivo)
+    expect(() => leerArchivo(JSON.stringify({ ...base, sesiones: [{ juegoId: id, nombre: 'x', sistema: 'vita', inicio: 1, fin: 2, ms: 1 }] }))).toThrow(ErrorArchivo)
     expect(() => leerArchivo(JSON.stringify({ ...base, estados: {} }))).toThrow(ErrorArchivo)
     expect(() => leerArchivo(JSON.stringify({ ...base, sesiones: {} }))).toThrow(ErrorArchivo)
   })

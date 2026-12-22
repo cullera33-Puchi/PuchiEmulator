@@ -47,6 +47,7 @@ playwright-report
 *.iso
 *.img
 *.pbp
+*.cso
 *.mdf
 *.m3u
 !tests/fixtures/prueba-psx.bin
@@ -106,3 +107,8 @@ __pycache__/
 !tests/fixtures/prueba-dc*.bin
 !tests/fixtures/prueba-dc*.raw
 !tests/fixtures/prueba-dc*.chd
+# Disco de prueba de PSP (scripts/psp_disco), propio y sin código de Sony (v0.88.0)
+!tests/fixtures/prueba-psp.iso
+!tests/fixtures/prueba-psp.cso
+!tests/fixtures/prueba-psp.chd
+!tests/fixtures/prueba-psp-carga.iso

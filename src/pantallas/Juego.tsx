@@ -8,7 +8,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { CapturaEstado } from '../componentes/CapturaEstado'
 import { Mando } from '../componentes/Mando'
 import { Hoja, Interruptor, Segmentado, useInterfaz } from '../componentes/Interfaz'
-import { etiquetaFactor, factorDc, factorGc, factorPsx, medidaN64, opcionesDibujoN64, opcionesDc, opcionesGc, opcionesPsx, reduccionPsx } from '../lib/resolucion'
+import { etiquetaFactor, factorDc, factorGc, factorPsp, factorPsx, medidaN64, opcionesDibujoN64, opcionesDc, opcionesGc, opcionesPsp, opcionesPsx, reduccionPsx } from '../lib/resolucion'
 import { bit, TECLAS } from '../emulador/botones'
 import { cargaAutoFallida, MANDO_DUALSHOCK, MANDO_SEIS, olvidarCargaAuto, Sesion, type EventoMando, type TiempoSesion } from '../emulador/sesion'
 import { usandoMando, useNavegarConMando } from '../lib/navegarMando'
@@ -146,7 +146,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
   // Mando de este juego (modo JRPG) y correr fijo
   const mando = mandoDe(ajustes.mandos, id, sistema)
   // PlayStation 2 (v0.59.0) y GameCube: las dos palancas siempre, junto a la cruceta
-  const palancasPsx = (!!SISTEMAS[sistema].psx && mando.palancas) || !!SISTEMAS[sistema].ps2 || !!SISTEMAS[sistema].gc || !!SISTEMAS[sistema].dc
+  const palancasPsx = (!!SISTEMAS[sistema].psx && mando.palancas) || !!SISTEMAS[sistema].ps2 || !!SISTEMAS[sistema].gc || !!SISTEMAS[sistema].dc || !!SISTEMAS[sistema].psp
   const esMgba = SISTEMAS[sistema].nucleo === 'mgba'
   // Al activar o quitar las palancas con el juego abierto, el mando cambia en marcha (v0.38.0)
   useEffect(() => {
@@ -366,6 +366,8 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
               ...(juego.sistema === 'gc' ? { ...opcionesGc(c), ...(sinModulosGc(juego.serie) ? { 'gc-modulos': 'no' } : {}), ...(soloUnHiloGc(juego.serie) ? { 'gc-hilos': 'no' } : {}), ...pruebaTraductorGc() } : {}),
               // Dreamcast (v0.87.0): la resolución (el lienzo del núcleo se crea a esa medida) y la BIOS
               ...(juego.sistema === 'dc' ? opcionesDc(c, !!biosDc) : {}),
+              // PSP (v0.88.0): la resolución (el lienzo del núcleo se crea a esa medida)
+              ...(juego.sistema === 'psp' ? opcionesPsp(c) : {}),
               // Neo Geo en las pruebas (v0.53.0): la BIOS y el juego de prueba propios, con los nombres y
               // tamaños de los de verdad, desde la carpeta de romsets modificados (el núcleo no mira su contenido)
               ...(juego.sistema === 'neogeo' && pruebasNeoGeo() ? { 'fbneo-allow-patched-romsets': 'enabled' } : {}),
@@ -461,6 +463,8 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
           ...(juego.sistema === 'gc' ? { resolucion: etiquetaFactor(factorGc(c.resolucionGc)), id: juego.serie ?? 'ninguno', hilos: creada.hilosNucleo, aislada: globalThis.crossOriginIsolated === true } : {}),
           // Dreamcast (v0.87.0): la resolución y si va con la BIOS del usuario
           ...(juego.sistema === 'dc' ? { resolucion: etiquetaFactor(factorDc(c.resolucionDc)), bios: biosDc ? 'propia' : 'imitada' } : {}),
+          // PSP (v0.88.0): la resolución
+          ...(juego.sistema === 'psp' ? { resolucion: etiquetaFactor(factorPsp(c.resolucionPsp)) } : {}),
           // Ajustes de emulación de PlayStation 2 (v0.59.4)
           // y los hilos con que ha abierto de verdad (v0.60.0): uno si la app no está aislada
           ...(juego.sistema === 'ps2' ? { ps2: opcionesPs2(c), hilos: creada.hilosNucleo, aislada: globalThis.crossOriginIsolated === true } : {}),
@@ -511,8 +515,8 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
             // Leída y escrita de una vez (v0.51.9): con la ficha del arranque se podían pisar cambios de en medio
             await modificarJuego(juego.id, (j) => ({ ...alAbrir(j), ...(serie ? { serie } : {}) }))
           })
-        else if (juego.sistema === 'saturn' || juego.sistema === 'dc')
-          // Saturn (v0.84.0): el código del disco y su región, también para sus trucos; Dreamcast (v0.87.0), para el registro
+        else if (juego.sistema === 'saturn' || juego.sistema === 'dc' || juego.sistema === 'psp')
+          // Saturn (v0.84.0): el código del disco y su región, también para sus trucos; Dreamcast (v0.87.0) y PSP (v0.88.0), para el registro
           void creada.idDisco().then(async (serie) => {
             if (cancelado) return
             if (serie) setSerie(serie)
@@ -998,7 +1002,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
   // vertical y sin «Girar la pantalla». La imagen va a todo lo ancho entre la isla y el mando
   const tapado = !!ajustes.mandoFisico?.tapa && orientacionIPhone === 'vertical' && !girada
   // Contador de FPS, en las consolas donde se mira la velocidad (v0.81.18, petición del usuario)
-  const conContadorFps = sistema === 'ps2' || sistema === 'gc' || sistema === 'dc'
+  const conContadorFps = sistema === 'ps2' || sistema === 'gc' || sistema === 'dc' || sistema === 'psp'
   // La imagen adelantada y el sonido retrasado, al abrir el juego y al cambiarlos. Con el deslizador, cuando
   // se para un momento: cada cambio obliga a copiar el juego en el segundo núcleo
   useEffect(() => {
@@ -1189,6 +1193,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
         ps2={SISTEMAS[sistema].ps2}
         gc={SISTEMAS[sistema].gc}
         dc={SISTEMAS[sistema].dc}
+        psp={SISTEMAS[sistema].psp}
         palancasPsx={palancasPsx ? { alMover: (lado, x, y) => sesion.current?.ponerPalanca(x, y, lado) } : undefined}
         colocaciones={colocaciones}
         orientacion={orientacion}
