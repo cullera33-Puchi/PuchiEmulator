@@ -4540,12 +4540,14 @@ test('mando Bluetooth: moverse por el inicio, la biblioteca y los ajustes, y abr
 })
 
 /** Mantiene pulsado un elemento `ms` con el ratón (como el dedo: el gesto va por eventos de puntero) */
-async function mantener(page: Page, que: Locator, ms = 700) {
+/** Mantiene pulsado hasta que sale lo que se espera, como se hace con el dedo. Con un tiempo fijo, en una máquina
+ *  lenta se soltaba antes de que la página atendiera al temporizador (v0.87.0) */
+async function mantener(page: Page, que: Locator, sale: Locator) {
   const c = (await que.boundingBox())!
   // Cerca de arriba: con una sola consola, su tarjeta es más alta que la pantalla
-  await page.mouse.move(c.x + c.width / 2, c.y + Math.min(c.height / 2, 60))
+  await que.hover({ position: { x: c.width / 2, y: Math.min(c.height / 2, 60) } })
   await page.mouse.down()
-  await page.waitForTimeout(ms)
+  await expect(sale).toBeVisible({ timeout: 10_000 })
   await page.mouse.up()
 }
 
@@ -4568,9 +4570,8 @@ test('inicio: al mantener pulsada una carátula salen las opciones del juego, y 
   // En el inicio: el toque normal juega; mantener pulsado abre las opciones y no el juego
   const portada = page.getByRole('button', { name: 'Seguir jugando a prueba' })
   await expect(portada).toBeVisible()
-  await mantener(page, portada)
   const hoja = page.getByRole('dialog')
-  await expect(hoja.getByText('Seguir donde lo dejé')).toBeVisible()
+  await mantener(page, portada, hoja.getByText('Seguir donde lo dejé'))
   await expect(page.getByTestId('juego')).toHaveCount(0)
   await page.waitForTimeout(500)
   await hoja.getByText('Añadir a favoritos').click()
@@ -4597,8 +4598,7 @@ test('inicio: al mantener pulsada una carátula salen las opciones del juego, y 
   await page.getByRole('button', { name: 'Deshacer' }).click()
   await expect(portada).toBeVisible()
   // Una consola, sus opciones; un toque corto sigue abriendo su biblioteca
-  await mantener(page, page.getByRole('button', { name: /^Game Boy Advance, 1 juego/ }))
-  await expect(hoja.getByText('Poner una foto')).toBeVisible()
+  await mantener(page, page.getByRole('button', { name: /^Game Boy Advance, 1 juego/ }), hoja.getByText('Poner una foto'))
 })
 
 test('la letra de la app sigue el tamaño elegido en el iPhone, sin tocar el juego (v0.86.0)', async ({ page }) => {
