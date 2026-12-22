@@ -120,6 +120,14 @@ export class Altavoz {
     return { cola: Math.round((this.objetivo / c.sampleRate) * 1000), base: ms(c.baseLatency), salida: ms((c as AudioContext & { outputLatency?: number }).outputLatency) }
   }
 
+  /**
+   * Safari no ha dejado arrancar el sonido (v0.85.0): solo lo permite dentro de un toque en la pantalla, y
+   * un juego abierto con el mando no lo es
+   */
+  get esperaToque(): boolean {
+    return !!this.contexto && this.contexto.state !== 'running'
+  }
+
   get activo(): boolean {
     return this.contexto?.state === 'running' && !!this.nodo
   }

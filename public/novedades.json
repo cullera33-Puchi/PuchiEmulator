@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.85.0",
+    "fecha": "22/12/2026",
+    "cambios": [
+      "Con el mando Bluetooth ya puedes moverte por toda la app: inicio, juegos, opciones y ajustes, sin tocar la pantalla.",
+      "A abre, B vuelve, X o Y enseñan las opciones del juego marcado, y L y R bajan y suben más deprisa.",
+      "También quita la pausa y cierra los avisos que tapan el juego.",
+      "Para elegir ficheros hay que tocar la pantalla, y para el sonido, una vez al abrir la app: el iPhone no lo permite de otra forma. La vibración del mando tampoco."
+    ]
+  },
+  {
     "version": "0.84.0",
     "fecha": "22/12/2026",
     "cambios": [

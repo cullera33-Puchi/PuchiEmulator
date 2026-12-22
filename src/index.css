@@ -2049,3 +2049,15 @@ body.en-juego .aviso {
   outline-offset: 2px;
   scroll-margin: 12px;
 }
+
+/* Las filas de una lista, por dentro (v0.85.0): la lista recorta lo que sale y el contorno perdía los lados */
+.lista button.fila.foco-mando,
+.lista > button.foco-mando {
+  outline-offset: -3px;
+  border-radius: 10px;
+}
+
+/* En las pantallas, por debajo de la cabecera fija y con sitio para ver que hay más (v0.85.0) */
+.capa .foco-mando {
+  scroll-margin: calc(var(--aire-arriba, 20px) + env(safe-area-inset-top) + 64px) 16px 48px;
+}

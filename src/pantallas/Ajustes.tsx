@@ -67,7 +67,7 @@ function PaginaApartado({ saliendo, alVolverDeslizando, fondo, children }: { sal
   const mover = useCallback(() => ref.current, [])
   useVolverDeslizando(ref, alVolverDeslizando, { mover, fondo })
   return (
-    <div ref={ref} className={`${saliendo ? 'apartado-sale' : 'apartado-entra'} fixed inset-0 z-20 overflow-y-auto overscroll-contain bg-[#F2F2F7] dark:bg-black`}>
+    <div ref={ref} data-pagina={saliendo ? undefined : ''} className={`${saliendo ? 'apartado-sale' : 'apartado-entra'} fixed inset-0 z-20 overflow-y-auto overscroll-contain bg-[#F2F2F7] dark:bg-black`}>
       <div className="mx-auto max-w-lg px-4" style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 32px)' }}>
         {children}
       </div>
@@ -554,7 +554,7 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
 
   const cabecera = (titulo: string, atras: string, alAtras: () => void) => (
     <div className="cabecera-fija sticky top-0 z-10 -mx-4 mb-3 grid grid-cols-[1fr_auto_1fr] items-center bg-[#F2F2F7]/85 px-2 backdrop-blur-xl dark:bg-black/85">
-      <button className="boton-texto flex items-center justify-self-start" onClick={alAtras}>
+      <button className="boton-texto flex items-center justify-self-start" data-volver onClick={alAtras}>
         <ChevronLeft size={26} /> {atras}
       </button>
       <h1 className="text-[17px] font-semibold">{titulo}</h1>

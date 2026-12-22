@@ -1,5 +1,16 @@
 # Cambios
 
+## 0.85.0 (22/12/2026)
+
+Moverse por toda la app con el mando Bluetooth, pedido por el usuario.
+
+- Inicio, bibliotecas, estadísticas, ajustes y todas sus hojas (`useMandoEnLaApp` en `src/lib/navegarMando.ts`): la cruceta o la palanca van al elemento más cercano en esa dirección (`masCercano`), A abre, B vuelve atrás, X o Y enseñan las opciones del juego o la consola marcada, y L y R saltan cuatro filas. A y B siguen la distribución elegida en Ajustes, Mando. A los lados, los controles segmentados cambian de opción y los deslizadores se mueven.
+- Al llegar a una pantalla ya hay algo marcado: el juego o la consola de la última vez y, si no, el primer juego. Un toque en la pantalla quita la marca. La primera pulsación solo marca.
+- En el juego, el mando maneja también lo que tapa la partida: «En pausa», un error, la tapa de la DS y «Hora de dormir» (antes había que tocar la pantalla).
+- Lo que Safari solo permite con un toque: elegir ficheros en Archivos o Fotos (la app lo dice) y el sonido si no se ha tocado la pantalla desde que se abrió la app (aviso «Toca la pantalla una vez para oír el juego»).
+- Vibración del mando: no se hace. Safari en el iPhone no la permite a las páginas web (en Mac, sí). «Mando conectado» en el registro lleva `vibra`, para saber si algún día cambia.
+- Configurando los botones pulsándolos, el mando ya no mueve también la hoja.
+
 ## 0.84.0 (22/12/2026)
 
 Trucos en Nintendo 64, Saturn, Mega CD y Neo Geo, pedidos por el usuario.

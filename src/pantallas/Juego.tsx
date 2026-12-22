@@ -10,7 +10,7 @@ import { Hoja, Interruptor, Segmentado, useInterfaz } from '../componentes/Inter
 import { etiquetaFactor, factorGc, factorPsx, medidaN64, opcionesDibujoN64, opcionesGc, opcionesPsx, reduccionPsx } from '../lib/resolucion'
 import { bit, TECLAS } from '../emulador/botones'
 import { cargaAutoFallida, MANDO_DUALSHOCK, MANDO_SEIS, olvidarCargaAuto, Sesion, type EventoMando, type TiempoSesion } from '../emulador/sesion'
-import { useNavegarConMando } from '../lib/navegarMando'
+import { usandoMando, useNavegarConMando } from '../lib/navegarMando'
 import { altavoz } from '../emulador/audio'
 import { aplicarTema, cambiarAjustes, COLOR_NOCHE, leerAjustes, useAjustes } from '../lib/ajustes'
 import { NOMBRE_BIOS_SATURN, nombreBiosPsx } from '../lib/bios'
@@ -528,6 +528,16 @@ export function Juego({ id, reanudar, alSalir }: Props) {
           // Con «Hora de dormir» (que pudo saltar mientras se reabría) o un error delante, no arranca
           // por detrás (v0.51.8)
         } else if (!dormirRef.current && !errorRef.current) await creada.jugar(ajustesRef.current.sonido, ajustesRef.current.sonarEnSilencio)
+        // Abierto con el mando sin haber tocado antes la pantalla (v0.85.0): el iPhone no deja sonar
+        if (ajustesRef.current.sonido && usandoMando())
+          setTimeout(() => {
+            if (cancelado || !usandoMando() || !altavoz.esperaToque || document.visibilityState === 'hidden') return
+            registrar('info', 'Sonido a la espera de un toque')
+            avisar('Toca la pantalla una vez para oír el juego', { texto: 'Vale', fn: () => undefined })
+            const activar = () => void altavoz.activar(ajustesRef.current.sonarEnSilencio)
+            window.addEventListener('click', activar, { once: true, capture: true })
+            window.addEventListener('touchend', activar, { once: true, capture: true })
+          }, 1200)
       } catch (e) {
         reabriendo.current = false
         registrar('error', 'No se pudo abrir el juego', (e as Error).message)
@@ -1012,7 +1022,7 @@ export function Juego({ id, reanudar, alSalir }: Props) {
   // Conectar y desconectar, al registro
   useEffect(() => {
     const conectado = (e: GamepadEvent) =>
-      registrar('info', 'Mando conectado', { modelo: e.gamepad.id.slice(0, 80), estandar: e.gamepad.mapping === 'standard', botones: e.gamepad.buttons.length, ejes: e.gamepad.axes.length })
+      registrar('info', 'Mando conectado', { modelo: e.gamepad.id.slice(0, 80), estandar: e.gamepad.mapping === 'standard', botones: e.gamepad.buttons.length, ejes: e.gamepad.axes.length, vibra: !!(e.gamepad as Gamepad & { vibrationActuator?: unknown }).vibrationActuator })
     const desconectado = () => {
       registrar('info', 'Mando desconectado')
       let quedan = false
@@ -1031,7 +1041,8 @@ export function Juego({ id, reanudar, alSalir }: Props) {
     }
   }, [])
   // Con el menú abierto, el mando lo maneja: cruceta, A, B y Start
-  useNavegarConMando(menu, seguir)
+  // y también lo que tapa la partida: en pausa, un error, la tapa de la DS o «Hora de dormir» (v0.85.0)
+  useNavegarConMando(menu || pausaFondo || !!error || dormir || tapaCerrada, seguir)
 
   const rebobinar = (activo: boolean) => {
     setRebobinando(activo)
@@ -1235,7 +1246,7 @@ export function Juego({ id, reanudar, alSalir }: Props) {
       {ajustes.modoNoche && <div className="capa-noche" style={{ background: COLOR_NOCHE[ajustes.intensidadNoche] }} data-testid="modo-noche" aria-hidden />}
 
       {(cargando || error) && (
-        <div className="absolute inset-0 z-10 grid place-items-center bg-black/80 p-8 text-center">
+        <div className="absolute inset-0 z-10 grid place-items-center bg-black/80 p-8 text-center" data-capa-mando={error ? '' : undefined}>
           {error ? (
             <div>
               <p className="text-[17px] font-semibold">{cargando ? 'No se ha podido abrir el juego' : 'El juego se ha parado'}</p>
@@ -1257,7 +1268,7 @@ export function Juego({ id, reanudar, alSalir }: Props) {
       )}
 
       {pausaFondo && !menu && (
-        <button className="absolute inset-0 z-10 grid place-items-center bg-black/70" onClick={seguir} aria-label="Seguir jugando">
+        <button className="absolute inset-0 z-10 grid place-items-center bg-black/70" data-capa-mando onClick={seguir} aria-label="Seguir jugando">
           <span className="flex flex-col items-center gap-3">
             <span className="grid size-16 place-items-center rounded-full bg-white/15">
               <Play size={30} />
@@ -1282,7 +1293,7 @@ export function Juego({ id, reanudar, alSalir }: Props) {
       )}
 
       {tapaCerrada && !menu && (
-        <button className="absolute inset-0 z-10 grid place-items-center bg-black/85 p-8 text-center" onClick={() => cambiarTapa(false)} data-testid="tapa-cerrada">
+        <button className="absolute inset-0 z-10 grid place-items-center bg-black/85 p-8 text-center" onClick={() => cambiarTapa(false)} data-capa-mando data-testid="tapa-cerrada">
           <span className="flex flex-col items-center gap-3">
             <BookOpen size={40} strokeWidth={1.5} className="text-zinc-400" />
             <span className="text-[17px] font-semibold">Tapa cerrada</span>
@@ -1292,7 +1303,7 @@ export function Juego({ id, reanudar, alSalir }: Props) {
       )}
 
       {dormir && (
-        <div className="absolute inset-0 z-20 grid place-items-center bg-black p-8 text-center" data-testid="hora-de-dormir">
+        <div className="absolute inset-0 z-20 grid place-items-center bg-black p-8 text-center" data-capa-mando data-testid="hora-de-dormir">
           <div className="flex flex-col items-center gap-3">
             <BedDouble size={44} strokeWidth={1.5} className="text-zinc-400" />
             <p className="text-[20px] font-semibold">Hora de dormir</p>

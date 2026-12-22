@@ -135,7 +135,7 @@ function Ficha({ juego, caratula, tiempo, alJugar, alOpciones }: { juego: Juego;
           <p className="line-clamp-2 text-[13px] leading-tight">{juego.nombre}</p>
           <p className="truncate text-[11px] text-zinc-500">{tiempo?.ms ? `${duracion(tiempo.ms)}${juego.ultimaVez ? `, ${cuandoCorto(juego.ultimaVez)}` : ''}` : juego.ultimaVez ? `Jugado ${cuandoCorto(juego.ultimaVez)}` : 'Sin jugar'}</p>
         </div>
-        <button className="-mt-2 -mr-2 grid size-10 shrink-0 place-items-center text-zinc-500 active:opacity-50" aria-label={`Opciones de ${juego.nombre}`} onClick={alOpciones}>
+        <button className="-mt-2 -mr-2 grid size-10 shrink-0 place-items-center text-zinc-500 active:opacity-50" data-opciones aria-label={`Opciones de ${juego.nombre}`} onClick={alOpciones}>
           <Ellipsis size={18} />
         </button>
       </div>
@@ -352,7 +352,7 @@ export function Biblioteca({ consola, alJugar, alVolver }: Props) {
     <div ref={pantalla} className="min-h-dvh bg-[#F2F2F7] dark:bg-black">
     <div className="mx-auto min-h-dvh max-w-lg px-4" style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 24px)' }}>
       <div className="cabecera-fija sticky top-0 z-10 -mx-4 mb-3 grid grid-cols-[1fr_auto_1fr] items-center bg-[#F2F2F7]/85 px-2 backdrop-blur-xl dark:bg-black/85">
-        <button className="boton-texto flex items-center justify-self-start" onClick={alVolver}>
+        <button className="boton-texto flex items-center justify-self-start" data-volver onClick={alVolver}>
           <ChevronLeft size={26} /> Consolas
         </button>
         <h1 className="truncate text-[17px] font-semibold">{info.titulo}</h1>
@@ -445,7 +445,7 @@ export function Biblioteca({ consola, alJugar, alVolver }: Props) {
             )}
           </div>
 
-          <div data-testid="biblioteca">
+          <div data-testid="biblioteca" data-foco-inicial>
             {vista.favoritos.length > 0 && (
               <>
                 <p className="cabecera-grupo">Favoritos</p>

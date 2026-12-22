@@ -242,7 +242,7 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alJugar,
               </button>
             )}
           </label>
-          <button className="boton-texto shrink-0" tabIndex={buscando ? 0 : -1} onClick={terminarBusqueda}>
+          <button className="boton-texto shrink-0" tabIndex={buscando ? 0 : -1} data-volver onClick={terminarBusqueda}>
             Cancelar
           </button>
         </div>
@@ -316,7 +316,7 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alJugar,
         <>
           <p className="cabecera-grupo">Seguir jugando</p>
           {/* Fila deslizable (v0.26.0): el último juego más grande, con su botón de jugar */}
-          <div className="sin-barra -mx-4 mb-5 flex items-start snap-x snap-mandatory scroll-px-4 gap-3 overflow-x-auto px-4 pb-1" data-testid="seguir-jugando">
+          <div className="sin-barra -mx-4 mb-5 flex items-start snap-x snap-mandatory scroll-px-4 gap-3 overflow-x-auto px-4 pb-1" data-testid="seguir-jugando" data-foco-inicial>
             <button
               className="w-[150px] shrink-0 snap-start text-left active:opacity-70"
               aria-label={`Seguir jugando a ${ultimo.juego.nombre}`}
@@ -374,7 +374,7 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alJugar,
       {/* Consolas en dos columnas (v0.26.0): las que tienen juegos, de la más jugada a la menos, y
           las vacías juntas al final. Sin ningún juego, todas como tarjeta. */}
       {juegos && <p className="cabecera-grupo">{orden.conJuegos.length ? 'Tus consolas' : 'Consolas'}</p>}
-      <div className="grid grid-cols-2 gap-3" data-testid="consolas">
+      <div className="grid grid-cols-2 gap-3" data-testid="consolas" data-foco-inicial>
         {(orden.conJuegos.length ? orden.conJuegos : orden.sinJuegos).map((s) => {
           const info = CONSOLAS_APP[s]
           const n = cuantos(s)
@@ -393,7 +393,7 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alJugar,
                 <span className="relative z-[1] mt-2 block text-[15px] leading-tight font-semibold">{info.titulo}</span>
                 <span className="relative z-[1] block text-[13px] text-zinc-500">{n ? plural(n, 'juego', 'juegos') : 'Sin juegos'}</span>
               </button>
-              <button className="absolute top-1.5 right-1.5 z-[2] grid size-8 place-items-center rounded-full text-zinc-500 active:opacity-50 dark:text-zinc-400" aria-label={`Opciones de ${info.nombre}`} onClick={() => setOpciones(s)}>
+              <button className="absolute top-1.5 right-1.5 z-[2] grid size-8 place-items-center rounded-full text-zinc-500 active:opacity-50 dark:text-zinc-400" data-opciones aria-label={`Opciones de ${info.nombre}`} onClick={() => setOpciones(s)}>
                 <Ellipsis size={18} />
               </button>
             </div>

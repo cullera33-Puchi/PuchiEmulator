@@ -9,6 +9,7 @@ import { useRegisterSW } from 'virtual:pwa-register/react'
 import { seVolvioDeslizando } from './componentes/gestos'
 import { Hoja, ProveedorInterfaz, useInterfaz } from './componentes/Interfaz'
 import { cambiarAjustes, useAjustes } from './lib/ajustes'
+import { useMandoEnLaApp } from './lib/navegarMando'
 import { registrar } from './lib/registro'
 import { ponerActualizacion, ponerRegistroSW } from './lib/actualizacion'
 import { cargarNovedades, novedadesPosteriores, type Novedad } from './lib/version'
@@ -181,6 +182,10 @@ function Pantallas() {
     clearTimeout(temporizador.current)
     temporizador.current = window.setTimeout(() => setVista((v) => ({ ...v, saliente: null, transicion: 'ninguna' })), DURACION_MS)
   }, [])
+
+  // El mando Bluetooth por toda la app (v0.85.0); dentro de un juego, lo lleva la pantalla del juego
+  const { avisar } = useInterfaz()
+  useMandoEnLaApp(vista.actual.tipo !== 'juego', avisar)
 
   const volver = useCallback((destino: Pantalla) => ir(destino, seVolvioDeslizando() ? 'volver-deslizando' : 'volver'), [ir])
 

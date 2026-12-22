@@ -225,6 +225,8 @@ test('Game Boy: sin L ni R, tema Clásica con el verde original y la pantalla re
   await page.getByRole('radio', { name: 'Turquesa' }).click()
   await page.getByRole('radio', { name: 'Gris', exact: true }).click()
   await expect(page.getByTestId('juego')).toHaveAttribute('data-tema', 'turquesa')
+  // Abierto con un toque, sin el aviso del sonido, que es para el mando (v0.85.0)
+  await expect(page.getByText(/para oír el juego/)).toHaveCount(0)
   // Pasada la guardia contra toques fantasma (450 ms), tocar el fondo cierra la hoja
   await page.waitForTimeout(500)
   await page.mouse.click(200, 30)
@@ -1850,6 +1852,43 @@ test('pausa con guardado si se deja de tocar', async ({ page }) => {
   await expect(page.getByText('Cargando…')).toBeHidden()
   await page.clock.fastForward('03:05')
   await expect(page.getByText(/Llevabas 3 minutos sin tocar nada/)).toBeVisible()
+})
+
+test('con el mando se quita la pausa y se responde a «Hora de dormir» (v0.85.0)', async ({ page }) => {
+  const { pulsar: boton } = await mandoSimulado(page)
+  await page.clock.install()
+  await page.addInitScript(() => {
+    const a = JSON.parse(localStorage.getItem('puchiemulator-ajustes') ?? '{}')
+    localStorage.setItem('puchiemulator-ajustes', JSON.stringify({ ...a, pausaSinTocar: 3 }))
+  })
+  await page.goto('/')
+  await anadir(page, 'prueba.gba')
+  await page.getByRole('button', { name: /prueba.*Game Boy Advance/i }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden()
+  await page.clock.fastForward('03:05')
+  await expect(page.getByText(/Llevabas 3 minutos sin tocar nada/)).toBeVisible()
+  await expect(page.locator('[data-capa-mando]')).toHaveCount(1)
+  // Con la máquina cargada, una pulsación corta puede caer entre dos lecturas del mando: se insiste
+  const insistir = (b: number, hecho: () => Promise<void>) =>
+    expect(async () => {
+      await boton(b)
+      await hecho()
+    }).toPass({ timeout: 10_000 })
+  await insistir(1, () => expect(page.locator('[data-capa-mando]')).toHaveCount(0, { timeout: 500 }))
+  // «Hora de dormir»: la primera pulsación marca «Seguir 10 minutos más»; A la elige
+  await page.getByRole('button', { name: 'Menú', exact: true }).click()
+  await page.getByRole('button', { name: /Temporizador de sueño/ }).click()
+  await page.getByRole('radio', { name: '15 minutos' }).click()
+  await page.getByRole('button', { name: 'Seguir jugando' }).click()
+  for (let i = 0; i < 6; i++) {
+    await page.clock.fastForward('02:32')
+    await boton(12)
+  }
+  await expect(page.getByTestId('hora-de-dormir')).toBeVisible()
+  // La cruceta baja a «Salir del juego» y vuelve
+  await insistir(13, () => expect(page.getByRole('button', { name: 'Salir del juego' })).toHaveClass(/foco-mando/, { timeout: 500 }))
+  await insistir(12, () => expect(page.getByRole('button', { name: 'Seguir 10 minutos más' })).toHaveClass(/foco-mando/, { timeout: 500 }))
+  await insistir(1, () => expect(page.getByTestId('hora-de-dormir')).toHaveCount(0, { timeout: 500 }))
 })
 
 test('DS con una mano: pantallas a todo lo ancho y los botones juntos encima de la táctil', async ({ page }) => {
@@ -4398,6 +4437,106 @@ test('PlayStation: quitar un truco no escribe lo de otro con su condición sin c
   await expect.poll(() => tono(page), { timeout: 10_000 }).toBe('rojo')
   await cambiar('Max Gil', false)
   await expect.poll(() => tono(page), { timeout: 10_000 }).toBe('azul')
+})
+
+/** El nombre de lo que tiene marcado el mando */
+const marcado = (page: Page) => page.evaluate(() => {
+  const e = document.querySelector('.foco-mando')
+  return (e?.getAttribute('aria-label') ?? e?.textContent ?? '').trim()
+})
+// Botones de la distribución estándar
+const [M_ABAJO, M_DERECHA, M_IZQUIERDA, M_START, M_R1] = [0, 1, 2, 9, 5]
+const [C_ARRIBA, C_ABAJO, C_IZQ, C_DER] = [12, 13, 14, 15]
+
+test('mando Bluetooth: moverse por el inicio, la biblioteca y los ajustes, y abrir un juego sin tocar la pantalla (v0.85.0)', async ({ page }) => {
+  test.setTimeout(90_000)
+  const { pulsar: boton } = await mandoSimulado(page)
+  await page.goto('/')
+  await selector(page).setInputFiles([rom('prueba.gba'), rom('prueba.gb'), rom('prueba.sfc'), rom('prueba.nes')])
+  await expect(page.getByText(/juegos añadidos/i)).toBeVisible()
+  expect(await marcado(page)).toBe('')
+
+  // La primera pulsación solo marca; después, la cruceta va por las dos columnas de consolas
+  await boton(C_ABAJO)
+  await expect.poll(() => marcado(page)).toMatch(/, 1 juego$/)
+  const primera = await marcado(page)
+  await boton(C_DER)
+  const segunda = await marcado(page)
+  expect(segunda).not.toBe(primera)
+  await boton(C_ABAJO)
+  const cuarta = await marcado(page)
+  expect(cuarta).toMatch(/, 1 juego$/)
+  await boton(C_IZQ)
+  await boton(C_ARRIBA)
+  expect(await marcado(page)).toBe(primera)
+
+  // A la biblioteca de Game Boy Advance: su juego sale ya marcado. X o Y, sus opciones; B las cierra
+  for (let i = 0; i < 6 && !(await marcado(page)).startsWith('Game Boy Advance'); i++) await boton([C_DER, C_ABAJO, C_IZQ, C_ARRIBA][i % 4])
+  expect(await marcado(page)).toMatch(/^Game Boy Advance, 1 juego/)
+  await boton(M_DERECHA)
+  await expect(page.getByRole('heading', { name: 'Game Boy Advance' })).toBeVisible()
+  await expect.poll(() => marcado(page)).toBe('prueba, Game Boy Advance')
+  await boton(M_IZQUIERDA)
+  await expect(page.getByRole('dialog').getByText('Añadir a favoritos')).toBeVisible()
+  await expect.poll(() => marcado(page)).toBe('Jugar')
+  await boton(C_ABAJO)
+  await expect.poll(() => marcado(page)).toBe('Añadir a favoritos')
+  await boton(M_DERECHA)
+  await expect(page.getByText('Añadido a favoritos')).toBeVisible()
+  await page.waitForTimeout(500)
+  await boton(M_ABAJO)
+  await expect(page.getByRole('dialog')).toBeHidden()
+  await expect.poll(() => marcado(page)).toBe('prueba, Game Boy Advance')
+
+  // A abre el juego, y lo que siga pulsado no le llega. Select y Start, el menú; Salir vuelve a su biblioteca
+  await boton(M_DERECHA)
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 15_000 })
+  await expect(page.getByTestId('juego')).toBeVisible()
+  await boton(8, M_START)
+  await expect(page.getByRole('button', { name: 'Seguir jugando' })).toBeVisible()
+  await page.waitForTimeout(500)
+  await boton(C_ABAJO)
+  for (let i = 0; i < 40 && !/^Salir/.test(await marcado(page)); i++) await boton(C_ABAJO)
+  expect(await marcado(page)).toMatch(/^Salir/)
+  await boton(M_DERECHA)
+  await expect(page.getByRole('heading', { name: 'Game Boy Advance' })).toBeVisible({ timeout: 15_000 })
+  await expect.poll(() => marcado(page)).toBe('prueba, Game Boy Advance')
+
+  // B vuelve al inicio, con la consola de antes marcada; arriba, la fila de «Seguir jugando» y la cabecera
+  await boton(M_ABAJO)
+  await expect(page.getByRole('heading', { name: 'Consolas' })).toBeVisible()
+  await expect.poll(() => marcado(page)).toMatch(/^Game Boy Advance, 1 juego/)
+  for (let i = 0; i < 6 && !(await marcado(page)).startsWith('Seguir jugando'); i++) await boton(C_ARRIBA)
+  expect(await marcado(page)).toBe('Seguir jugando a prueba')
+  await boton(C_ARRIBA)
+  for (let i = 0; i < 5 && (await marcado(page)) !== 'Ajustes'; i++) await boton(C_DER)
+  expect(await marcado(page)).toBe('Ajustes')
+
+  // Ajustes: por la lista, dentro de un apartado y de vuelta con B
+  await boton(M_DERECHA)
+  await expect(page.getByRole('heading', { name: 'Ajustes' })).toBeVisible()
+  await expect.poll(() => marcado(page)).toMatch(/^Sonido/)
+  await boton(M_DERECHA)
+  await expect(page.getByRole('heading', { name: 'Sonido' })).toBeVisible()
+  await expect.poll(() => marcado(page)).toBe('Sonido')
+  // Se quita el sonido: la fila de la lista cambia de nombre y se sigue volviendo a ella
+  await boton(M_DERECHA)
+  await expect(page.getByRole('switch', { name: 'Sonido', exact: true })).toHaveAttribute('aria-checked', 'false')
+  await boton(M_R1)
+  await boton(M_ABAJO)
+  await expect(page.getByRole('heading', { name: 'Ajustes' })).toBeVisible()
+  await expect.poll(() => marcado(page)).toMatch(/^Sonido/)
+  await boton(M_ABAJO)
+  await expect(page.getByRole('heading', { name: 'Consolas' })).toBeVisible()
+
+  // «+» no puede abrir Archivos sin un toque: lo dice. Al tocar la pantalla, la marca se va
+  await expect.poll(() => marcado(page)).toBe('Ajustes')
+  await boton(C_IZQ)
+  expect(await marcado(page)).toBe('Añadir juegos')
+  await boton(M_DERECHA)
+  await expect(page.getByText(/Para elegir un fichero, toca la pantalla/)).toBeVisible()
+  await page.mouse.click(200, 700)
+  await expect.poll(() => marcado(page)).toBe('')
 })
 
 /**
