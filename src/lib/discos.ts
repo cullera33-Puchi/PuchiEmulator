@@ -120,6 +120,35 @@ export function reescribirCue(texto: string, nombres: Map<string, string>): stri
     .join('\r\n')
 }
 
+/**
+ * Ficheros de un GDI de Dreamcast (v0.87.0), en orden. La primera línea dice cuántas pistas hay y cada una de las
+ * siguientes, número, sector, tipo (0, música; 4, datos), bytes por sector, fichero (con comillas si lleva
+ * espacios) y posición
+ */
+const LINEA_GDI = /^(\s*\d+\s+\d+\s+\d+\s+\d+\s+)(?:"([^"]+)"|(\S+))(\s+-?\d+\s*)$/
+
+export function ficherosDelGdi(texto: string): string[] {
+  const nombres: string[] = []
+  for (const linea of texto.split(/\r?\n/)) {
+    const m = LINEA_GDI.exec(linea)
+    if (m) nombres.push((m[2] ?? m[3]).split(/[\\/]/).pop()!)
+  }
+  return nombres
+}
+
+/** El mismo GDI con otros nombres de fichero (los de la copia en el iPhone, sin espacios ni comillas) */
+export function reescribirGdi(texto: string, nombres: Map<string, string>): string {
+  return texto
+    .split(/\r?\n/)
+    .map((linea) => {
+      const m = LINEA_GDI.exec(linea)
+      if (!m) return linea
+      const nuevo = nombres.get((m[2] ?? m[3]).split(/[\\/]/).pop()!.toLowerCase())
+      return nuevo ? `${m[1]}${nuevo}${m[4]}` : linea
+    })
+    .join('\r\n')
+}
+
 /** Hoja para un BIN suelto: una pista de datos, en modo 1 o 2 según su primer sector. */
 export function cueParaBin(nombre: string, modo: number): string {
   return `FILE "${nombre}" BINARY\r\n  TRACK 01 MODE${modo === 1 ? 1 : 2}/2352\r\n    INDEX 01 00:00:00\r\n`
@@ -178,14 +207,14 @@ export const claveBase = (base: string) => base.normalize('NFC').toLowerCase()
 /** Un disco suelto, antes de juntarlo con los demás de su juego */
 export interface DiscoSuelto {
   nombreFichero: string
-  tipo: 'cue' | 'chd' | 'pbp' | 'iso' | 'gc'
+  tipo: 'cue' | 'gdi' | 'chd' | 'pbp' | 'iso' | 'cdi' | 'gc'
   /** GameCube: la extensión con la que se guarda (iso, gcm, ciso, rvz, wia o gcz) */
   extension?: string
   /** GameCube: el nombre y el código del juego en la cabecera */
   titulo?: string
   serie?: string
   datos: File[]
-  /** Hoja CUE original (o la de un BIN suelto), con los nombres de los BIN de `datos` */
+  /** Hoja CUE original (o la de un BIN suelto) o, en Dreamcast, el GDI, con los nombres de los ficheros de `datos` */
   cue?: string
   nombresCue?: string[]
   /**
@@ -204,21 +233,22 @@ function nombresDeParte(p: DiscoSuelto, prefijo: string, conPrefijoEnPistas: boo
   // El núcleo busca el .sbi junto al fichero que abre, con su mismo nombre (v0.51.5), también en un PBP
   // de un disco (v0.51.9); los de un PBP con varios discos, «disco_N.sbi», van por `destinoSbi`
   const sbi = p.sbi ? { nombre: `${prefijo}.sbi`, contenido: p.sbi } : undefined
-  if (p.tipo !== 'cue') {
+  if (p.tipo !== 'cue' && p.tipo !== 'gdi') {
     // GameCube: con su extensión, que es la que mira el núcleo para saber el formato
     const ext = p.tipo === 'gc' ? (p.extension ?? 'iso') : p.tipo
     return { datos: [p.datos[0]], nombres: [`${prefijo}.${ext}`], sbi, principal: `${prefijo}.${ext}` }
   }
   const pistas = p.datos.map((_, n) => (conPrefijoEnPistas ? `${prefijo}-pista${n + 1}.bin` : `pista${n + 1}.bin`))
   const cambios = new Map(p.nombresCue!.map((n, k) => [n.toLowerCase(), pistas[k]]))
-  return { datos: p.datos, nombres: pistas, texto: { nombre: `${prefijo}.cue`, contenido: reescribirCue(p.cue!, cambios) }, sbi, principal: `${prefijo}.cue` }
+  return { datos: p.datos, nombres: pistas, texto: { nombre: `${prefijo}.${p.tipo}`, contenido: (p.tipo === 'gdi' ? reescribirGdi : reescribirCue)(p.cue!, cambios) }, sbi, principal: `${prefijo}.${p.tipo}` }
 }
 
 /** Consolas de disco de la app (v0.54.0; el Mega CD, desde la v0.75.0) */
-export type SistemaDisco = 'psx' | 'saturn' | 'ps2' | 'mcd' | 'gc'
+export type SistemaDisco = 'psx' | 'saturn' | 'ps2' | 'mcd' | 'gc' | 'dc'
 
 const SATURN = 'SEGA SEGASATURN'
 const MEGA_CD = 'SEGADISCSYSTEM'
+const DREAMCAST = 'SEGA SEGAKATANA'
 
 /**
  * De qué consola es un disco por su primer fichero de datos (v0.54.0): la Saturn lleva «SEGA SEGASATURN»
@@ -228,9 +258,10 @@ const MEGA_CD = 'SEGADISCSYSTEM'
  */
 export async function sistemaDelDisco(f: File, b: Uint8Array): Promise<SistemaDisco | null> {
   const texto = (desde: number, t = SATURN) => String.fromCharCode(...b.subarray(desde, desde + t.length))
-  if (!esSectorCd(b)) return texto(0) === SATURN ? 'saturn' : texto(0, MEGA_CD) === MEGA_CD ? 'mcd' : null
+  if (!esSectorCd(b)) return texto(0) === SATURN ? 'saturn' : texto(0) === DREAMCAST ? 'dc' : texto(0, MEGA_CD) === MEGA_CD ? 'mcd' : null
   const datos = b[15] === 1 ? 16 : 24
   if (texto(datos) === SATURN) return 'saturn'
+  if (texto(datos) === DREAMCAST) return 'dc'
   if (texto(datos, MEGA_CD) === MEGA_CD) return 'mcd'
   if (!(await pareceDePlayStation(f, b[15]))) return null
   // Unos pocos juegos de PlayStation 2 venían en CD (v0.59.0): su SYSTEM.CNF dice «BOOT2»
@@ -314,22 +345,28 @@ export async function arrancaComoPs2(f: File, tamSector = 2048, desplazamiento =
 }
 
 /**
- * Un CHD de DVD (v0.59.0): el primer dato de su lista de metadatos es «DVD » (los de CD, «CHT2» o
- * «CHCD»). Los DVD son de PlayStation 2; con un CD no se sabe sin descomprimirlo.
+ * De qué consola es un CHD, si lo dice su lista de metadatos: los de DVD («DVD ») son de PlayStation 2
+ * (v0.59.0) y los de GD-ROM («CHGD» o «CHGT»), de Dreamcast (v0.87.0). Con un CD («CHT2» o «CHCD») no se
+ * sabe sin descomprimirlo.
  */
-export async function esChdDeDvd(f: File): Promise<boolean> {
+export async function sistemaDelChd(f: File): Promise<SistemaDisco | undefined> {
+  const e = await etiquetaDelChd(f)
+  return e === 'DVD ' ? 'ps2' : e === 'CHGD' || e === 'CHGT' ? 'dc' : undefined
+}
+
+/** El primer dato de la lista de metadatos de un CHD */
+async function etiquetaDelChd(f: File): Promise<string | null> {
   try {
     const cab = new Uint8Array(await f.slice(0, 124).arrayBuffer())
-    if (!esChd(cab)) return false
+    if (!esChd(cab)) return null
     const dv = new DataView(cab.buffer)
     // CHD 5: tamaño de la cabecera 124 y la posición de los metadatos en el byte 48 (en orden de red)
-    if (dv.getUint32(12, false) !== 5) return false
+    if (dv.getUint32(12, false) !== 5) return null
     const posicion = Number(dv.getBigUint64(48, false))
-    if (!posicion || posicion + 4 > f.size) return false
-    const etiqueta = String.fromCharCode(...new Uint8Array(await f.slice(posicion, posicion + 4).arrayBuffer()))
-    return etiqueta === 'DVD '
+    if (!posicion || posicion + 4 > f.size) return null
+    return String.fromCharCode(...new Uint8Array(await f.slice(posicion, posicion + 4).arrayBuffer()))
   } catch {
-    return false
+    return null
   }
 }
 
@@ -355,6 +392,19 @@ export function discosQueFaltan(numeros: number[], total: number | null): number
   return faltan
 }
 
+/** Si alguna pista de un CUE lleva la cabecera de Dreamcast al principio (v0.87.0) */
+async function algunaDeDreamcast(datos: File[]): Promise<boolean> {
+  for (const f of datos.slice(1)) if ((await sistemaDelDisco(f, await cabecera(f))) === 'dc') return true
+  return false
+}
+
+/** Fichero CDI (v0.87.0): los ocho últimos bytes son su versión (0x80000004, 5 o 6) y dónde está su índice */
+export async function esCdi(f: File): Promise<boolean> {
+  if (f.size < 16) return false
+  const v = new DataView(await f.slice(f.size - 8).arrayBuffer()).getUint32(0, true)
+  return v >= 0x80000004 && v <= 0x80000006
+}
+
 async function cabecera(f: File, bytes = 48): Promise<Uint8Array> {
   return new Uint8Array(await f.slice(0, bytes).arrayBuffer())
 }
@@ -370,7 +420,7 @@ function montarGrupo(partes: { numero: number | null; suelto: DiscoSuelto }[], d
       ? 'psx'
       : partes.some((p) => p.suelto.tipo === 'iso')
         ? 'ps2'
-        : (partes.find((p) => p.suelto.sistema)?.suelto.sistema ?? (desde === 'saturn' || desde === 'ps2' || desde === 'mcd' ? desde : 'psx'))
+        : (partes.find((p) => p.suelto.sistema)?.suelto.sistema ?? (desde === 'saturn' || desde === 'ps2' || desde === 'mcd' || desde === 'dc' ? desde : 'psx'))
   const datos: File[] = []
   const nombres: string[] = []
   const textos: FicheroEscrito[] = []
@@ -450,10 +500,12 @@ export async function agruparDiscos(
   const clave = (n: string) => n.normalize('NFC').toLowerCase()
   const porNombre = new Map(ficheros.map((f) => [clave(f.name), f]))
   for (const f of ficheros) {
-    if (extensionDe(f.name) !== 'cue') continue
+    const hoja = extensionDe(f.name)
+    if (hoja !== 'cue' && hoja !== 'gdi') continue
     usados.add(f)
     const texto = await f.text()
-    const nombres = ficherosDelCue(texto)
+    // Dreamcast (v0.87.0): el GDI nombra sus pistas como un CUE; es un formato solo suyo
+    const nombres = hoja === 'gdi' ? ficherosDelGdi(texto) : ficherosDelCue(texto)
     const datos = nombres.map((n) => porNombre.get(clave(n)))
     if (!nombres.length || datos.some((d) => !d)) {
       incompletos.push(f.name)
@@ -463,6 +515,16 @@ export async function agruparDiscos(
       continue
     }
     datos.forEach((d) => usados.add(d!))
+    if (hoja === 'gdi') {
+      sueltos.push({ nombreFichero: f.name, tipo: 'gdi', datos: datos as File[], cue: texto, nombresCue: nombres, sistema: 'dc' })
+      continue
+    }
+    // Los CUE de Dreamcast dicen dónde empieza la zona de alta densidad; en los de un CD-R, la cabecera del
+    // juego va en la última pista de datos
+    if (/^\s*REM\s+HIGH-DENSITY\s+AREA/im.test(texto) || (await algunaDeDreamcast(datos as File[]))) {
+      sueltos.push({ nombreFichero: f.name, tipo: 'cue', datos: datos as File[], cue: texto, nombresCue: nombres, sistema: 'dc' })
+      continue
+    }
     // La primera pista es la de datos: si es música o no dice de qué consola es, se pregunta (v0.47.0)
     const b = await cabecera(datos[0]!)
     const sistema = await sistemaDelDisco(datos[0]!, b)
@@ -490,6 +552,11 @@ export async function agruparDiscos(
         continue
       }
     }
+    // CDI de Dreamcast (v0.87.0): se reconoce por la marca de su final
+    if (ext === 'cdi' && (await esCdi(f))) {
+      sueltos.push({ nombreFichero: f.name, tipo: 'cdi', datos: [f], sistema: 'dc' })
+      continue
+    }
     // PlayStation 2 (v0.59.0): ISO (sectores de 2048 bytes). Si no arranca como de PlayStation 2, se pregunta
     if (ext === 'iso') {
       // Mega CD (v0.75.0): la pista de datos en una ISO, con su cabecera al principio; se abre con una hoja
@@ -504,8 +571,9 @@ export async function agruparDiscos(
     if (ext === 'chd' || ext === 'bin' || ext === 'pbp') {
       const b = await cabecera(f)
       if (esChd(b)) {
-        // Un CHD de DVD es de PlayStation 2; uno de CD, de la consola de la biblioteca
-        sueltos.push({ nombreFichero: f.name, tipo: 'chd', datos: [f], ...((await esChdDeDvd(f)) ? { sistema: 'ps2' as const } : {}) })
+        // Un CHD de DVD es de PlayStation 2 y uno de GD-ROM, de Dreamcast; uno de CD, de la consola de la biblioteca
+        const sistema = await sistemaDelChd(f)
+        sueltos.push({ nombreFichero: f.name, tipo: 'chd', datos: [f], ...(sistema ? { sistema } : {}) })
         continue
       }
       if (esPbp(b)) {
@@ -566,7 +634,7 @@ export async function agruparDiscos(
  */
 export function seLeeEntero(nombre: string, tam: number): boolean {
   const ext = extensionDe(nombre)
-  if (ext === 'iso' || ext === 'img' || EXTENSIONES_GC.includes(ext)) return false
+  if (ext === 'iso' || ext === 'img' || ext === 'cdi' || ext === 'raw' || EXTENSIONES_GC.includes(ext)) return false
   if (ext === 'bin') return tam <= 64 * 1024 * 1024
   return tam <= 640 * 1024 * 1024
 }
@@ -585,7 +653,7 @@ export function listaDeDiscos(d: Disco): string[] {
   if (!d.principal.endsWith('.m3u')) return [d.principal]
   const lista: string[] = []
   for (let i = 1; i <= (d.discos ?? 0); i++) {
-    const f = d.ficheros.find((x) => new RegExp(`^disco${i}\\.(cue|chd|pbp|iso|gcm|ciso|rvz|wia|gcz)$`).test(x))
+    const f = d.ficheros.find((x) => new RegExp(`^disco${i}\\.(cue|gdi|chd|pbp|iso|cdi|gcm|ciso|rvz|wia|gcz)$`).test(x))
     if (f) lista.push(f)
   }
   return lista

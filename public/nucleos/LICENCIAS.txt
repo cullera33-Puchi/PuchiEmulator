@@ -56,6 +56,52 @@ n64.js y n64.wasm
   WebGL 2 en GLideN64 (nucleos/n64_webgl.patch): lectura de la imagen sin glMapBufferRange y
   vértices subidos una vez por dibujo.
 
+psx.js y psx.wasm
+  PCSX ReARMed, de los autores de PCSX, PCSX-Reloaded, notaz y colaboradores.
+  Licencia: GNU General Public License v2 (https://www.gnu.org/licenses/old-licenses/gpl-2.0.html).
+  Código fuente: https://github.com/libretro/pcsx_rearmed
+  Commit: 7b0e8f8fadfbce3d170d195b9d9eecaabfa08c8e
+  Incluye libchdr (BSD), zlib (licencia zlib) y partes de libretro-common (licencia MIT). Compilado con
+  Emscripten 4.0.10 junto con el puente de nucleos/puente.c y un parche propio (nucleos/psx_trucos.patch).
+
+yabause.js y yabause.wasm
+  Yabause, de Guillaume Duhamel, Theo Berkau y colaboradores.
+  Licencia: GNU General Public License v2 (https://www.gnu.org/licenses/old-licenses/gpl-2.0.html).
+  Código fuente: https://github.com/libretro/yabause
+  Commit: 8926b0c6c347f8c5c755911ddb0ac695420ffbf8
+  Compilado con Emscripten 4.0.10 junto con el puente de nucleos/puente.c y un parche propio
+  (nucleos/yabause.patch).
+
+fbneo.js y fbneo.wasm
+  FinalBurn Neo, Copyright (c) Team FBNeo, con MAME (c) sus autores.
+  Licencia: propia de FinalBurn Neo, solo para uso no comercial
+  (https://github.com/finalburnneo/FBNeo/blob/master/src/license.txt).
+  Código fuente: https://github.com/libretro/FBNeo
+  Commit: 9ca62cec02f6b9a59213bfb510ab42951c1d27a3
+  Compilado con Emscripten 4.0.10, solo con Neo Geo, junto con el puente de nucleos/puente.c y un parche
+  propio (nucleos/fbneo_partida.patch).
+
+flycast.js y flycast.wasm
+  Flycast, Copyright (c) 2015-2026 flyinghead, los autores de reicast y colaboradores.
+  Licencia: GNU General Public License v2 (https://www.gnu.org/licenses/old-licenses/gpl-2.0.html).
+  Código fuente: https://github.com/flyinghead/flycast
+  Commit: ec8e7148994762bc5f6778add4f460558a19c96a
+  Incluye libchdr (BSD), zlib (licencia zlib), zstd (BSD), xxHash (BSD), el SDK de LZMA (dominio
+  público), Dear ImGui (MIT), glslang (BSD), rcheevos (MIT), asio (Boost) y partes de libretro-common
+  (MIT). Compilado con Emscripten 4.0.10, en un hilo, con WebGL 2, junto con el puente de
+  nucleos/puente.c. Su código lleva un parche propio (nucleos/flycast.patch, GPLv2): lo que falta en el
+  navegador y un traductor del procesador SH-4 a WebAssembly.
+
+dolphin.js y dolphin.wasm
+  Dolphin, Copyright (c) 2003-2026 Dolphin Emulator Project.
+  Licencia: GNU General Public License v2 o posterior
+  (https://www.gnu.org/licenses/old-licenses/gpl-2.0.html).
+  Código fuente: https://github.com/dolphin-emu/dolphin
+  Commit: 2a1bcd93
+  También dolphin2h.js y dolphin2h.wasm (dos hilos). Incluye sus fuentes de letra (Droid Sans, Apache 2.0)
+  y las bibliotecas de su carpeta Externals, cada una con su licencia. Compilado con Emscripten 4.0.10 con
+  nucleos/gc/main.cpp (no usa el puente de libretro) y un parche propio (nucleos/dolphin.patch).
+
 play.js y play.wasm
   Play!, Copyright (c) 2006-2026 Jean-Philip Desjardins y colaboradores.
   Licencia: BSD de 2 cláusulas (https://github.com/jpd002/Play-/blob/master/License.txt).

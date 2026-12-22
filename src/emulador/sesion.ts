@@ -219,6 +219,8 @@ export class Sesion {
   private readonly n64: boolean
   /** GameCube: dos palancas (la principal y la C) y gatillos analógicos con un mando físico */
   private readonly gc: boolean
+  /** Dreamcast (v0.87.0): una palanca y gatillos analógicos con un mando físico */
+  private readonly dc: boolean
   /**
    * Ritmo propio (v0.33.0 en Nintendo 64; desde la v0.41.0, todas las consolas con el motor en el hilo
    * y sin rebobinar): el hilo hace los fotogramas y manda las imágenes; aquí solo se le pasan los
@@ -319,10 +321,11 @@ export class Sesion {
     this.o = o
     this.n64 = !!SISTEMAS[o.juego.sistema].n64
     this.gc = !!SISTEMAS[o.juego.sistema].gc
+    this.dc = !!SISTEMAS[o.juego.sistema].dc
     if (this.gc) this.msMedidaCorta = 3000
     // PlayStation 2 (v0.59.0): DualShock 2, con las dos palancas siempre. GameCube, también las dos: la
     // principal y la C
-    this.palancasPsx = (!!SISTEMAS[o.juego.sistema].psx && o.mando === MANDO_DUALSHOCK) || !!SISTEMAS[o.juego.sistema].ps2 || this.gc
+    this.palancasPsx = (!!SISTEMAS[o.juego.sistema].psx && o.mando === MANDO_DUALSHOCK) || !!SISTEMAS[o.juego.sistema].ps2 || this.gc || this.dc
     this.seisBotones = admiteSeis(o.juego.sistema) && o.mando === MANDO_SEIS
     this.pantallas = o.pantallas ?? 'apiladas'
     this.principal = o.principal ?? 'abajo'
@@ -525,7 +528,7 @@ export class Sesion {
       extra: this.extra,
       palanca: this.n64 || this.palancasPsx ? this.palanca(0) : undefined,
       palancaDer: this.palancasPsx ? this.palanca(1) : undefined,
-      gatillos: this.gc ? this.gatillos() : undefined,
+      gatillos: this.gc || this.dc ? this.gatillos() : undefined,
     }
   }
 
@@ -860,7 +863,7 @@ export class Sesion {
   /** Pide `n` fotogramas al motor y, al volver, enseña la imagen, suena y guarda lo de rebobinar. */
   private enviar(n: number, mascara: number, frecuenciaSonido: number): void {
     this.enVuelo = true
-    this.motor.fotogramas({ n, mascara, turbo: this.turbo, correr: this.correr, extra: this.extra, sinSonido: sinSonidoA(this.velocidad), sinAdelanto: this.velocidad !== 1, palanca: this.n64 || this.palancasPsx ? this.palanca(0) : undefined, palancaDer: this.palancasPsx ? this.palanca(1) : undefined, gatillos: this.gc ? this.gatillos() : undefined }).then(
+    this.motor.fotogramas({ n, mascara, turbo: this.turbo, correr: this.correr, extra: this.extra, sinSonido: sinSonidoA(this.velocidad), sinAdelanto: this.velocidad !== 1, palanca: this.n64 || this.palancasPsx ? this.palanca(0) : undefined, palancaDer: this.palancasPsx ? this.palanca(1) : undefined, gatillos: this.gc || this.dc ? this.gatillos() : undefined }).then(
       (r) => {
         this.enVuelo = false
         if (this.cerrada || this.roto) {

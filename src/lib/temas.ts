@@ -11,6 +11,8 @@ export type IdTema =
   | 'advance'
   | 'ochobits'
   | 'super'
+  // Dreamcast (v0.87.0)
+  | 'niebla'
   | 'negra'
   | 'carbon'
   | 'plata'
@@ -378,6 +380,38 @@ export const TEMAS: Tema[] = [
     },
   },
   {
+    // Dreamcast (v0.87.0): blanco roto con un toque de gris azulado, como su carcasa, y los cuatro botones de
+    // colores de su mando (en libretro, su A es la B, su B la A, su X la Y y su Y la X). Diseño propio
+    id: 'niebla',
+    nombre: 'Niebla',
+    consolas: ['dc'],
+    arriba: '#e9ebee',
+    abajo: '#c9ced5',
+    vars: {
+      '--fondo': 'linear-gradient(180deg, #e9ebee, #c9ced5)',
+      '--marco': '#23262c',
+      '--marco-relleno': '10px',
+      '--marco-radio': '14px',
+      '--ab': '#6b727c',
+      '--boton-b': '#cf3a33',
+      '--boton-b-texto': 'rgb(255 255 255 / 0.92)',
+      '--boton-a': '#2f68bd',
+      '--boton-y': '#d69b10',
+      '--boton-x': '#2f8f57',
+      '--ab-texto': 'rgb(255 255 255 / 0.92)',
+      '--ab-pulsado': '#8a919c',
+      '--cruceta': '#3b4049',
+      '--cruceta-pulsado': '#666d79',
+      '--pequeno': '#8b929d',
+      '--pequeno-texto': 'rgb(255 255 255 / 0.92)',
+      '--hombro': '#b3b9c2',
+      '--hombro-texto': '#2f343c',
+      '--herramienta': 'rgb(0 0 0 / 0.07)',
+      '--herramienta-texto': '#3a3f48',
+      '--borde': 'transparent',
+    },
+  },
+  {
     // GameCube: índigo de arriba abajo, A grande en verde, B en rojo y el resto del color del cuerpo,
     // como en el mando de la consola. Diseño propio
     id: 'indigo',
@@ -487,7 +521,7 @@ export const TEMAS: Tema[] = [
 ]
 
 /** Tema que se usa con «Según la consola». */
-export const TEMA_DE_CONSOLA: Record<Sistema, IdTema> = { gb: 'clasica', gbc: 'uva', gba: 'advance', nes: 'ochobits', snes: 'super', n64: 'carbon', gc: 'indigo', psx: 'plata', ps2: 'obsidiana', nds: 'oscuro', sms: 'negra', gg: 'negra', md: 'negra', mcd: 'antracita', saturn: 'pizarra', neogeo: 'recreativa' }
+export const TEMA_DE_CONSOLA: Record<Sistema, IdTema> = { gb: 'clasica', gbc: 'uva', gba: 'advance', nes: 'ochobits', snes: 'super', n64: 'carbon', gc: 'indigo', psx: 'plata', ps2: 'obsidiana', nds: 'oscuro', sms: 'negra', gg: 'negra', md: 'negra', mcd: 'antracita', saturn: 'pizarra', dc: 'niebla', neogeo: 'recreativa' }
 
 /** Temas en el orden del selector de una consola: primero los pensados para ella (v0.51.3) */
 export function temasPara(sistema: Sistema): Tema[] {

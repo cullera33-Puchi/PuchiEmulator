@@ -1,0 +1,2733 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 0115233..1bb7c90 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -213,6 +213,11 @@ if(NINTENDO_SWITCH)
+ 		SA_NOCLDWAIT=0
+ 		IMGUI_DISABLE_DEFAULT_SHELL_FUNCTIONS)
+ 
++elseif(EMSCRIPTEN)
++	# PuchiEmulator: biblioteca estática que se enlaza con el puente (nucleos/compilar_dc.sh)
++	add_library(${PROJECT_NAME} STATIC core/emulator.cpp)
++	target_compile_definitions(${PROJECT_NAME} PRIVATE LIBRETRO GLES GLES3 HAVE_OPENGLES HAVE_OPENGLES3)
++	target_sources(${PROJECT_NAME} PRIVATE core/rec-wasm/rec_wasm.cpp)
+ elseif(LIBRETRO)
+ 	add_library(${PROJECT_NAME} SHARED core/emulator.cpp)
+ 	if(APPLE)
+@@ -606,6 +611,9 @@ if(NOT WITH_SYSTEM_ZLIB)
+     option(ZLIB_BUILD_EXAMPLES "Enable Zlib Examples" OFF)
+     add_subdirectory("core/deps/libchdr/deps/zlib-1.3.1" EXCLUDE_FROM_ALL)
+ 	set_target_properties(zlibstatic PROPERTIES POSITION_INDEPENDENT_CODE ON)
++	if(EMSCRIPTEN)
++		set_target_properties(zlib PROPERTIES OUTPUT_NAME zcompartida)
++	endif()
+ 	target_link_libraries(${PROJECT_NAME} PRIVATE zlibstatic)
+ 	# help libzip find the package
+ 	set(ZLIB_RELATIVE_PATH "core/deps/libchdr/deps/zlib-1.3.1")
+@@ -1590,3 +1598,11 @@ if(${CMAKE_GENERATOR} MATCHES "^Xcode.*|^Visual Studio.*")
+ 	file(GLOB_RECURSE SRC_FILES *.h *.cpp *.c *.cc *.mm)
+ 	source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${SRC_FILES})
+ endif()
++
++if(EMSCRIPTEN)
++	# PuchiEmulator: sin memoria protegida, sin red ni mandos externos (core/rec-wasm/puchi_base.cpp)
++	get_target_property(puchi_fuentes ${PROJECT_NAME} SOURCES)
++	list(FILTER puchi_fuentes EXCLUDE REGEX "core/linux/(common|context|posix_vmem)\\.cpp$|core/network/(dcnet|picoppp)\\.cpp$|core/input/dreampotato\\.cpp$|core/hw/sh4/dyna/(driver|blockmanager)\\.cpp$")
++	list(APPEND puchi_fuentes core/rec-wasm/puchi_base.cpp)
++	set_target_properties(${PROJECT_NAME} PROPERTIES SOURCES "${puchi_fuentes}")
++endif()
+diff --git a/core/build.h b/core/build.h
+index 6ea5355..b008214 100755
+--- a/core/build.h
++++ b/core/build.h
+@@ -17,6 +17,7 @@
+ #define CPU_ARM      0x20000002
+ #define CPU_ARM64    0x20000003
+ #define CPU_X64      0x20000004
++#define CPU_WASM     0x20000005
+ 
+ //FEAT_SHREC, FEAT_AREC, FEAT_DSPREC
+ #define DYNAREC_NONE	0x40000001
+@@ -24,7 +25,14 @@
+ 
+ //automatic
+ 
+-#if defined(__x86_64__) || defined(_M_X64)
++#if defined(__EMSCRIPTEN__)
++	#define HOST_CPU CPU_WASM
++	#ifndef PUCHI_SIN_REC
++	#define FEAT_SHREC DYNAREC_JIT
++	#endif
++	#define FEAT_AREC DYNAREC_NONE
++	#define FEAT_DSPREC DYNAREC_NONE
++#elif defined(__x86_64__) || defined(_M_X64)
+ 	#define HOST_CPU CPU_X64
+ #elif defined(__i386__) || defined(_M_IX86)
+ 	#define HOST_CPU CPU_X86
+diff --git a/core/emulator.cpp b/core/emulator.cpp
+index 67344ad..f24ece9 100644
+--- a/core/emulator.cpp
++++ b/core/emulator.cpp
+@@ -16,6 +16,7 @@
+     You should have received a copy of the GNU General Public License
+     along with Flycast.  If not, see <https://www.gnu.org/licenses/>.
+  */
++#include "rec-wasm/puchi.h"
+ #include "emulator.h"
+ #include "types.h"
+ #include "stdclass.h"
+@@ -732,6 +733,7 @@ void Emulator::runInternal()
+ 		}
+ 		else
+ 		{
++			PuchiReloj reloj(puchiMedidas.msCpu);
+ 			do {
+ 				resetRequested = false;
+ 
+diff --git a/core/hw/aica/aica.cpp b/core/hw/aica/aica.cpp
+index 18b440f..49d50b1 100644
+--- a/core/hw/aica/aica.cpp
++++ b/core/hw/aica/aica.cpp
+@@ -1,3 +1,4 @@
++#include "rec-wasm/puchi.h"
+ #include "aica.h"
+ #include "aica_if.h"
+ #include "aica_mem.h"
+@@ -86,6 +87,7 @@ constexpr int AICA_TICK = 4535;		// 44.1 KHz
+ 
+ static int AicaUpdate(int tag, int cycles, int jitter, void *arg)
+ {
++	PuchiReloj reloj(puchiMedidas.msSonido);
+ 	arm::run(1);
+ 
+ 	return AICA_TICK;
+diff --git a/core/hw/maple/maple_devs.cpp b/core/hw/maple/maple_devs.cpp
+index ecb89c7..0653da9 100755
+--- a/core/hw/maple/maple_devs.cpp
++++ b/core/hw/maple/maple_devs.cpp
+@@ -370,7 +370,13 @@ struct maple_sega_vmu: maple_base
+ 	void deserialize(Deserializer& deser) override
+ 	{
+ 		maple_base::deserialize(deser);
++#if HOST_CPU == CPU_WASM
++		// Cargar un estado no cambia la tarjeta: la partida guardada del juego se queda como está
++		static u8 delEstado[sizeof(flash_data)];
++		deser >> delEstado;
++#else
+ 		deser >> flash_data;
++#endif
+ 		deser >> lcd_data;
+ 		deser >> lcd_data_decoded;
+ 		for (u8 b : lcd_data)
+@@ -380,7 +386,9 @@ struct maple_sega_vmu: maple_base
+ 				updateMapleLinkScreen();
+ 				break;
+ 			}
++#if HOST_CPU != CPU_WASM
+ 		fullSaveNeeded = true;
++#endif
+ 	}
+ 
+ 	void updateMapleLinkScreen()
+@@ -464,6 +472,12 @@ struct maple_sega_vmu: maple_base
+ 			}
+         }
+ 
++#if HOST_CPU == CPU_WASM
++		// La app lee el fichero en cuanto cambia: nada se queda en la memoria intermedia de stdio
++		if (file != nullptr)
++			std::setvbuf(file, nullptr, _IONBF, 0);
++#endif
++
+ 		u8 sum = 0;
+ 		for (u32 i = 0; i < sizeof(flash_data); i++)
+ 			sum |= flash_data[i];
+diff --git a/core/hw/maple/maple_if.cpp b/core/hw/maple/maple_if.cpp
+index 0cade32..5d17e22 100644
+--- a/core/hw/maple/maple_if.cpp
++++ b/core/hw/maple/maple_if.cpp
+@@ -1,3 +1,4 @@
++#include "rec-wasm/puchi.h"
+ #include "maple_if.h"
+ #include "maple_cfg.h"
+ #include "maple_helper.h"
+@@ -326,6 +327,7 @@ static int maple_schd(int tag, int cycles, int jitter, void *arg)
+ 			size_t size = pair.second.size() * sizeof(u32);
+ 			u32 *p = (u32 *)GetMemPtr(pair.first, size);
+ 			memcpy(p, pair.second.data(), size);
++			puchiEscrito(p, size);
+ 		}
+ 		SB_MDST = 0;
+ 		asic_RaiseInterrupt(holly_MAPLE_DMA);
+diff --git a/core/hw/mem/addrspace.cpp b/core/hw/mem/addrspace.cpp
+index 8cf3722..0c71f03 100644
+--- a/core/hw/mem/addrspace.cpp
++++ b/core/hw/mem/addrspace.cpp
+@@ -1,3 +1,4 @@
++#include "rec-wasm/puchi.h"
+ #include "addrspace.h"
+ #include "hw/aica/aica_if.h"
+ #include "hw/pvr/pvr_mem.h"
+@@ -172,6 +173,7 @@ void DYNACALL writet(u32 addr, T data)
+ 		addr >>= (iirf & HANDLER_MAX);
+ 
+ 		*(T *)&((u8 *)ptr)[addr] = data;
++		puchiEscrito(&((u8 *)ptr)[addr], sizeof(T));
+ 	}
+ 	else
+ 	{
+diff --git a/core/hw/pvr/Renderer_if.cpp b/core/hw/pvr/Renderer_if.cpp
+index 09e5e24..b1b0d47 100644
+--- a/core/hw/pvr/Renderer_if.cpp
++++ b/core/hw/pvr/Renderer_if.cpp
+@@ -1,3 +1,4 @@
++#include "rec-wasm/puchi.h"
+ #include "Renderer_if.h"
+ #include "spg.h"
+ #include "rend/texconv.h"
+@@ -203,6 +204,8 @@ private:
+ 		TA_context *taContext = DequeueRender();
+ 		if (taContext == nullptr)
+ 			return;
++		PuchiReloj reloj(puchiMedidas.msDibujo);
++		puchiMedidas.escenas++;
+ 
+ 		// tile clipping is used to calculate framebuffer size in RTT below
+ 		setTileClipping(taContext->rend);
+diff --git a/core/hw/pvr/pvr_mem.cpp b/core/hw/pvr/pvr_mem.cpp
+index 4b809d6..81170ff 100644
+--- a/core/hw/pvr/pvr_mem.cpp
++++ b/core/hw/pvr/pvr_mem.cpp
+@@ -4,6 +4,7 @@
+ 
+ 	Most of this was hacked together when i needed support for YUV-dma for thps2 ;)
+ */
++#include "rec-wasm/puchi.h"
+ #include "pvr_mem.h"
+ #include "Renderer_if.h"
+ #include "ta.h"
+@@ -101,6 +102,7 @@ static void YUV_ConvertMacroBlock(const u8 *datap)
+ 	TA_YUV_TEX_CNT++;
+ 
+ 	YUV_Block384(datap, &vram[YUV_dest]);
++	puchiEscrito(&vram[YUV_dest], YUV_x_size * 15 * 2 + 32);
+ 
+ 	YUV_dest+=32;
+ 
+@@ -231,6 +233,7 @@ void DYNACALL pvr_write32p(u32 addr, T data)
+ 		fb_dirty = true;
+ 
+ 	*(T *)&vram[pvr_map32(addr)] = data;
++	puchiEscrito(&vram[pvr_map32(addr)], sizeof(T));
+ }
+ template void pvr_write32p<u8, false>(u32 addr, u8 data);
+ template void pvr_write32p<u8, true>(u32 addr, u8 data);
+@@ -272,6 +275,7 @@ void DYNACALL TAWriteSQ(u32 address, const SQBuffer *sqb)
+ 			// 64b path
+ 			SQBuffer *dest = (SQBuffer *)&vram[address_w & VRAM_MASK];
+ 			*dest = *sq;
++			puchiEscrito(dest, sizeof(SQBuffer));
+ 		}
+ 		else
+ 		{
+@@ -326,7 +330,10 @@ void DYNACALL pvr_write_area4(u32 addr, T data)
+ 	if (access32)
+ 		pvr_write32p(addr, data);
+ 	else
++	{
+ 		*(T*)&vram[addr & VRAM_MASK] = data;
++		puchiEscrito(&vram[addr & VRAM_MASK], sizeof(T));
++	}
+ }
+ template void pvr_write_area4<u8, false>(u32 addr, u8 data);
+ template void pvr_write_area4<u16, false>(u32 addr, u16 data);
+diff --git a/core/hw/sh4/dyna/shil_canonical.h b/core/hw/sh4/dyna/shil_canonical.h
+index a1be200..2ca6bca 100644
+--- a/core/hw/sh4/dyna/shil_canonical.h
++++ b/core/hw/sh4/dyna/shil_canonical.h
+@@ -731,7 +731,7 @@ u32,f1,(f32 f1),
+ 	}
+ 	return res;
+ )
+-#elif HOST_CPU == CPU_ARM || HOST_CPU == CPU_ARM64
++#elif HOST_CPU == CPU_ARM || HOST_CPU == CPU_ARM64 || HOST_CPU == CPU_WASM
+ shil_canonical
+ (
+ u32,f1,(f32 f1),
+diff --git a/core/hw/sh4/dyna/ssa.cpp b/core/hw/sh4/dyna/ssa.cpp
+index 85c1fdf..7d961ec 100644
+--- a/core/hw/sh4/dyna/ssa.cpp
++++ b/core/hw/sh4/dyna/ssa.cpp
+@@ -489,8 +489,13 @@ void SSAOptimizer::ConstPropPass()
+ 				// and if those pages are read-only, then we can directly read the memory at compile time
+ 				// and propagate the read value as a constant.
+ 				if (op.op == shop_readm  && block->read_only
++#if HOST_CPU == CPU_WASM
++						// Constantes que van detrás del código: si alguna cambia, se vuelve a traducir
++						&& op.rs1._imm - block->vaddr < 2048
++#else
+ 						&& (op.rs1._imm >> 12) >= (block->vaddr >> 12)
+ 						&& (op.rs1._imm >> 12) <= ((block->vaddr + block->sh4_code_size - 1) >> 12)
++#endif
+ 						&& op.size <= 4)
+ 				{
+ 					void *ptr;
+@@ -551,7 +556,12 @@ void SSAOptimizer::ConstPropPass()
+ 			u32 r2 = op.rs2.imm_value();
+ 			if (r2 != 0)	// r2 == 0 is nop, handled in SimplifyExpressionPass()
+ 			{
+-				if ((r2 & 0x1F) == 0)
++				if ((r2 & 0x8000001F) == 0)
++				{
++					// rd = r1
++					ReplaceByMov32(op);
++				}
++				else if ((r2 & 0x1F) == 0)
+ 				{
+ 					if (op.op == shop_shld) {
+ 						// rd = 0
+@@ -678,7 +688,7 @@ void SSAOptimizer::DeadCodeRemovalPass()
+ 			}
+ 			dead_code = dead_code && unused_rd;
+ 		}
+-		if (dead_code && op.op != shop_readm)	// memory read on registers can have side effects
++		if (dead_code && op.op != shop_readm && op.op != shop_div1)	// memory read on registers can have side effects, div1 updates sr.Q
+ 		{
+ 			//printf("%08x DEAD %s\n", block->vaddr + op.guest_offs, op.dissasm().c_str());
+ 			block->oplist.erase(block->oplist.begin() + opnum);
+@@ -745,8 +755,8 @@ void SSAOptimizer::SimplifyExpressionPass()
+ 				}
+ 			}
+ 			// a * 1 == a
+-			else if (op.rs2.imm_value() == 1
+-					&& (op.op == shop_mul_i32 || op.op == shop_mul_s16 || op.op == shop_mul_u16))
++			// (not for the 16-bit ones: they also extend a)
++			else if (op.rs2.imm_value() == 1 && op.op == shop_mul_i32)
+ 			{
+ 				//printf("%08x IDEN %s\n", block->vaddr + op.guest_offs, op.dissasm().c_str());
+ 				ReplaceByMov32(op);
+diff --git a/core/hw/sh4/interpr/sh4_fpu.cpp b/core/hw/sh4/interpr/sh4_fpu.cpp
+index 46eefc6..db265f7 100644
+--- a/core/hw/sh4/interpr/sh4_fpu.cpp
++++ b/core/hw/sh4/interpr/sh4_fpu.cpp
+@@ -1,3 +1,4 @@
++#include "rec-wasm/puchi.h"
+ #include "types.h"
+ #include <cmath>
+ 
+@@ -27,6 +28,26 @@ static void iNimp(const char *str);
+ 
+ #define CHECK_FPU_32(v) v = fixNaN(v)
+ 
++#if HOST_CPU == CPU_WASM
++// WebAssembly solo redondea al más cercano: si el juego pide redondear hacia cero (casi todos), se calcula
++// en doble precisión y se quitan los bits que no caben, como hace el código traducido (rec-wasm)
++static inline float redondear(double d, const Sh4Context *ctx)
++{
++	if (ctx->fpscr.RM == 1 && puchiAjustes[0])
++	{
++		u64 b;
++		memcpy(&b, &d, 8);
++		b &= ~0x1FFFFFFFULL;
++		memcpy(&d, &b, 8);
++	}
++	return (float)d;
++}
++#define DOBLE(v) (double)(v)
++#else
++static inline float redondear(float f, const Sh4Context *ctx) { return f; }
++#define DOBLE(v) (v)
++#endif
++
+ //fadd <FREG_M>,<FREG_N>
+ sh4op(i1111_nnnn_mmmm_0000)
+ {
+@@ -34,7 +55,7 @@ sh4op(i1111_nnnn_mmmm_0000)
+ 	{
+ 		u32 n = GetN(op);
+ 		u32 m = GetM(op);
+-		ctx->fr[n] += ctx->fr[m];
++		ctx->fr[n] = redondear(DOBLE(ctx->fr[n]) + ctx->fr[m], ctx);
+ 		CHECK_FPU_32(ctx->fr[n]);
+ 	}
+ 	else
+@@ -53,7 +74,7 @@ sh4op(i1111_nnnn_mmmm_0001)
+ 		u32 n = GetN(op);
+ 		u32 m = GetM(op);
+ 
+-		ctx->fr[n] -= ctx->fr[m];
++		ctx->fr[n] = redondear(DOBLE(ctx->fr[n]) - ctx->fr[m], ctx);
+ 		CHECK_FPU_32(ctx->fr[n]);
+ 	}
+ 	else
+@@ -70,7 +91,7 @@ sh4op(i1111_nnnn_mmmm_0010)
+ 	{
+ 		u32 n = GetN(op);
+ 		u32 m = GetM(op);
+-		ctx->fr[n] *= ctx->fr[m];
++		ctx->fr[n] = redondear(DOBLE(ctx->fr[n]) * ctx->fr[m], ctx);
+ 		CHECK_FPU_32(ctx->fr[n]);
+ 	}
+ 	else
+@@ -88,7 +109,7 @@ sh4op(i1111_nnnn_mmmm_0011)
+ 		u32 n = GetN(op);
+ 		u32 m = GetM(op);
+ 
+-		ctx->fr[n] /= ctx->fr[m];
++		ctx->fr[n] = redondear(DOBLE(ctx->fr[n]) / ctx->fr[m], ctx);
+ 
+ 		CHECK_FPU_32(ctx->fr[n]);
+ 	}
+@@ -460,7 +481,7 @@ sh4op(i1111_nnnn_0010_1101)
+ 	if (ctx->fpscr.PR == 0)
+ 	{
+ 		u32 n = GetN(op);
+-		ctx->fr[n] = (float)(int)ctx->fpul;
++		ctx->fr[n] = redondear((int)ctx->fpul, ctx);
+ 	}
+ 	else
+ 	{
+@@ -498,7 +519,7 @@ sh4op(i1111_nnnn_0110_1101)
+ 	{
+ 		u32 n = GetN(op);
+ 
+-		ctx->fr[n] = sqrtf(ctx->fr[n]);
++		ctx->fr[n] = redondear(sqrt(DOBLE(ctx->fr[n])), ctx);
+ 		CHECK_FPU_32(ctx->fr[n]);
+ 	}
+ 	else
+@@ -556,7 +577,11 @@ sh4op(i1111_nnnn_mmmm_1110)
+ 		u32 n = GetN(op);
+ 		u32 m = GetM(op);
+ 
++#if HOST_CPU == CPU_WASM
++		ctx->fr[n] = redondear((double)ctx->fr[0] * ctx->fr[m] + ctx->fr[n], ctx);
++#else
+ 		ctx->fr[n] = std::fma(ctx->fr[0], ctx->fr[m], ctx->fr[n]);
++#endif
+ 		CHECK_FPU_32(ctx->fr[n]);
+ 	}
+ 	else
+diff --git a/core/hw/sh4/modules/ccn.cpp b/core/hw/sh4/modules/ccn.cpp
+index ae5003b..00469ea 100644
+--- a/core/hw/sh4/modules/ccn.cpp
++++ b/core/hw/sh4/modules/ccn.cpp
+@@ -1,6 +1,7 @@
+ //gah , ccn emulation
+ //CCN: Cache and TLB controller
+ 
++#include "rec-wasm/puchi.h"
+ #include "ccn.h"
+ #include "mmu.h"
+ #include "hw/sh4/sh4_if.h"
+@@ -69,6 +70,10 @@ static void CCN_CCR_write(u32 addr, u32 value)
+ 		//Shikigami No Shiro II uses ICI frequently
+ 		if (!config::DynarecEnabled)
+ 			icache.Invalidate();
++#if HOST_CPU == CPU_WASM && !defined(PUCHI_SIN_REC)
++		else
++			puchiVaciadaCache();
++#endif
+ 		temp.ICI = 0;
+ 	}
+ 	if (temp.OCI) {
+diff --git a/core/hw/sh4/sh4_core_regs.cpp b/core/hw/sh4/sh4_core_regs.cpp
+index 88c1405..4e13920 100644
+--- a/core/hw/sh4/sh4_core_regs.cpp
++++ b/core/hw/sh4/sh4_core_regs.cpp
+@@ -120,6 +120,8 @@ static void setHostRoundingMode(u32 roundingMode, u32 denorm2zero)
+                 : "r"(off_mask), "r"(on_mask)
+ 				: "x10"
+             );
++    #elif HOST_CPU == CPU_WASM
++	// WebAssembly solo redondea al más cercano: lo imita el código traducido
+     #else
+ 	#error "SetFloatStatusReg: Unsupported platform"
+     #endif
+diff --git a/core/hw/sh4/sh4_cycles.h b/core/hw/sh4/sh4_cycles.h
+index 246a1bd..d7f02c5 100644
+--- a/core/hw/sh4/sh4_cycles.h
++++ b/core/hw/sh4/sh4_cycles.h
+@@ -27,6 +27,8 @@ class Sh4Cycles
+ public:
+ 	Sh4Cycles(int cpuRatio = 1) : cpuRatio(cpuRatio) {}
+ 
++	void setRatio(int r) { cpuRatio = r; }
++
+ 	void init(Sh4Context *ctx) {
+ 		this->ctx = ctx;
+ 	}
+@@ -78,7 +80,7 @@ private:
+ 	static int writeExternalAccessCycles(u32 addr, u32 size);
+ 
+ 	sh4_eu lastUnit = CO;
+-	const int cpuRatio;
++	int cpuRatio;
+ 	int memOps = 0;
+ 	Sh4Context *ctx = nullptr;
+ };
+diff --git a/core/hw/sh4/sh4_if.h b/core/hw/sh4/sh4_if.h
+index 8cf2497..5a990fc 100644
+--- a/core/hw/sh4/sh4_if.h
++++ b/core/hw/sh4/sh4_if.h
+@@ -215,7 +215,12 @@ private:
+ };
+ static_assert(sizeof(Sh4Context) == 512, "Invalid Sh4Context size");
+ 
++#if HOST_CPU == CPU_WASM
++// Sin uso: el traductor lleva sus propias tablas (core/rec-wasm)
++#define FPCB_SIZE 16384
++#else
+ #define FPCB_SIZE (RAM_SIZE_MAX/2)
++#endif
+ #define FPCB_MASK (FPCB_SIZE -1)
+ #if HOST_CPU == CPU_ARM
+ // The arm32 dynarec context register (r8) points past the end of the Sh4RCB struct.
+diff --git a/core/hw/sh4/sh4_interpreter.h b/core/hw/sh4/sh4_interpreter.h
+index 47dd2e4..fbb9a8a 100644
+--- a/core/hw/sh4/sh4_interpreter.h
++++ b/core/hw/sh4/sh4_interpreter.h
+@@ -23,7 +23,6 @@ public:
+ protected:
+ 	Sh4Context *ctx = nullptr;
+ 
+-private:
+ 	void ExecuteOpcode(u16 op);
+ 	u16 ReadNexOp();
+ 
+diff --git a/core/hw/sh4/sh4_mem.cpp b/core/hw/sh4/sh4_mem.cpp
+index 196cdf5..0264e57 100644
+--- a/core/hw/sh4/sh4_mem.cpp
++++ b/core/hw/sh4/sh4_mem.cpp
+@@ -2,6 +2,7 @@
+ 	Mostly buggy, old, glue code that somehow still works
+ 	Most of the work is now delegated on vtlb and only helpers are here
+ */
++#include "rec-wasm/puchi.h"
+ #include "types.h"
+ 
+ #include "sh4_mem.h"
+@@ -210,6 +211,7 @@ void WriteMemBlock_nommu_dma(u32 dst, u32 src, u32 size)
+ 	if (dst_ismem && src_ismem)
+ 	{
+ 		memcpy(dst_ptr, src_ptr, size);
++		puchiEscrito(dst_ptr, size);
+ 	}
+ 	else if (src_ismem)
+ 	{
+@@ -232,6 +234,7 @@ void WriteMemBlock_nommu_ptr(u32 dst, const u32 *src, u32 size)
+ 	if (dst_ismem)
+ 	{
+ 		memcpy(dst_ptr, src, size);
++		puchiEscrito(dst_ptr, size);
+ 	}
+ 	else
+ 	{
+@@ -264,6 +267,7 @@ void WriteMemBlock_nommu_sq(u32 dst, const SQBuffer *src)
+ 	if (pdst != nullptr)
+ 	{
+ 		*pdst = *src;
++		puchiEscrito(pdst, sizeof(SQBuffer));
+ 	}
+ 	else
+ 	{
+diff --git a/core/hw/sh4/storeq.cpp b/core/hw/sh4/storeq.cpp
+index 2f4f712..1cd0493 100644
+--- a/core/hw/sh4/storeq.cpp
++++ b/core/hw/sh4/storeq.cpp
+@@ -14,6 +14,7 @@
+     You should have received a copy of the GNU General Public License
+     along with Flycast.  If not, see <https://www.gnu.org/licenses/>.
+ */
++#include "rec-wasm/puchi.h"
+ #include "sh4_if.h"
+ #include "sh4_mem.h"
+ #include "modules/mmu.h"
+@@ -64,6 +65,7 @@ static void DYNACALL sqWrite_nommu_area_3_nonvmem(u32 dest, Sh4Context *ctx)
+ 	u8* pmem = &mem_b[0];
+ 
+ 	memcpy((SQBuffer *)&pmem[dest & (RAM_MASK - 0x1F)], &ctx->sq_buffer[(dest >> 5) & 1], sizeof(SQBuffer));
++	puchiEscrito(&pmem[dest & (RAM_MASK - 0x1F)], sizeof(SQBuffer));
+ }
+ 
+ static void DYNACALL sqWriteTA(u32 dest, Sh4Context *ctx)
+diff --git a/core/oslib/virtmem.h b/core/oslib/virtmem.h
+index a5fc72c..4647cee 100644
+--- a/core/oslib/virtmem.h
++++ b/core/oslib/virtmem.h
+@@ -1,7 +1,7 @@
+ #pragma once
+ #include "types.h"
+ 
+-#if defined(_WIN32) || defined(__APPLE__) || defined(__SWITCH2__)
++#if defined(_WIN32) || defined(__APPLE__) || defined(__SWITCH2__) || defined(__EMSCRIPTEN__)
+ #define DECLARE_CODE_CACHE(Name, Size) static u8 *Name;
+ #elif defined(__ANDROID__)
+ #define DECLARE_CODE_CACHE(Name, Size) alignas(4096) static u8 Name[Size];
+diff --git a/core/rec-wasm/prueba_rec.inc b/core/rec-wasm/prueba_rec.inc
+new file mode 100644
+index 0000000..d30429c
+--- /dev/null
++++ b/core/rec-wasm/prueba_rec.inc
+@@ -0,0 +1,313 @@
++// Prueba del traductor: programas al azar que se ejecutan con el intérprete de Flycast y traducidos, y
++// tienen que dejar los mismos registros y la misma memoria. Solo se compila con PUCHI_PRUEBAS.
++#include <string>
++#include <cmath>
++namespace prueba
++{
++constexpr u32 CODIGO = 0x8C400000, DATOS = 0x8C410000, FIN_ = 0x8C400F00, TAM_DATOS = 0x4000;
++u64 semilla;
++u32 azar() { semilla = semilla * 6364136223846793005ULL + 1442695040888963407ULL; return semilla >> 33; }
++u32 azar(u32 n) { return azar() % n; }
++
++// n, m: datos (r1 a r7); b, w, l: puntero a byte, palabra o doble palabra en el campo n; B, W, L: en el campo m
++// i: inmediato de 8 bits; d: desplazamiento de 4; D: de 8 (pequeño); 0 detrás: hay que rehacer r0
++// f, g: registros de coma flotante; F, G: pares
++struct Plantilla { const char *t; u8 clase; };	// clase: 0 enteros, 1 coma flotante simple, 2 doble, 3 cambia de modo
++const Plantilla P[] = {
++#define O(t) { t, 0 }
++	O("6nm3"), O("3nmC"), O("3nmE"), O("3nmF"), O("2nm9"), O("2nmB"), O("2nmA"), O("2nm8"), O("3nm8"), O("3nmA"), O("3nmB"), O("6nmB"), O("6nmA"), O("6nm7"),
++	O("6nmC"), O("6nmD"), O("6nmE"), O("6nmF"), O("6nm8"), O("6nm9"), O("2nmD"), O("3nm0"), O("3nm2"), O("3nm3"), O("3nm6"), O("3nm7"), O("2nmC"), O("3nm4"), O("2nm7"),
++	O("3nm5"), O("3nmD"), O("0nm7"), O("2nmE"), O("2nmF"), O("4nmC"), O("4nmD"), O("7nii"), O("Enii"), O("4n00"), O("4n20"), O("4n01"), O("4n21"), O("4n04"), O("4n05"),
++	O("4n24"), O("4n25"), O("4n08"), O("4n18"), O("4n28"), O("4n09"), O("4n19"), O("4n29"), O("4n10"), O("4n11"), O("4n15"), O("0n29"), O("0n0A"), O("0n1A"), O("0n2A"), O("0n5A"),
++	O("0n12"), O("0n02"), O("0n22"), O("4n0A"), O("4n1A"), O("4n5A"), O("4n2A"), O("0008"), O("0018"), O("0028"), O("0019"), O("0009"), O("0048"),
++	O("C9ii0"), O("C8ii0"), O("CAii0"), O("CBii0"), O("88ii0"), O("C7ee0"), O("6nB0"), O("6nW1"), O("6nL2"), O("6nB4"), O("6nW5"), O("6nL6"), O("2bm0"), O("2wm1"), O("2lm2"), O("2bm4"), O("2wm5"), O("2lm6"),
++	O("80bd"), O("81wd"), O("84Bd0"), O("85Wd0"), O("5nLd"), O("1lmd"), O("0nLC"), O("0nLD"), O("0nLE"), O("0lm4"), O("0lm5"), O("0lm6"),
++	O("C0ee"), O("C1ee"), O("C2ee"), O("C4ee0"), O("C5ee0"), O("C6ee0"), O("9nee"), O("Dnee"), O("CDii"), O("CCii"), O("CEii"), O("CFii"), O("4b1B"), O("0lLF"), O("4wWF"),
++	O("4l02"), O("4l12"), O("4l22"), O("4l52"), O("4l06"), O("4l16"), O("4l26"), O("4l56"), O("4l13"), O("4l03"), O("0lC3"), O("0l83"), O("0l93"), O("0lA3"), O("0lB3"), O("4l62"),
++	{ "Ffg0", 1 }, { "Ffg1", 1 }, { "Ffg2", 1 }, { "Ffg3", 1 }, { "Ffg4", 1 }, { "Ffg5", 1 }, { "FfgC", 1 }, { "FfgE", 1 }, { "Ff0D", 1 }, { "Ff1D", 1 }, { "Ff2D", 1 }, { "Ff3D", 1 }, { "Ff4D", 1 }, { "Ff5D", 1 },
++	{ "Ff6D", 1 }, { "Ff7D", 1 }, { "Ff8D", 1 }, { "Ff9D", 1 }, { "FFFD", 4 }, { "F_ED", 5 }, { "FvFD", 6 }, { "FflA", 7 }, { "FlgA", 1 }, { "FflB", 7 }, { "FlgB", 1 }, { "FfL8", 1 }, { "FfL9", 1 }, { "FfL6", 1 }, { "Flg7", 1 },
++	{ "FFG0", 2 }, { "FFG1", 2 }, { "FFG2", 2 }, { "FFG3", 2 }, { "FFG4", 2 }, { "FFG5", 2 }, { "FF2D", 2 }, { "FF3D", 2 }, { "FF4D", 2 }, { "FF5D", 2 }, { "FF6D", 2 }, { "FFAD", 2 }, { "FFBD", 2 }, { "FFGC", 2 },
++	{ "F3FD", 3 }, { "FBFD", 3 },
++};
++
++struct Estado { Sh4Context c; std::vector<u8> datos; };
++std::vector<u16> programa;
++
++u32 hex(char c) { return c <= '9' ? c - '0' : c - 'A' + 10; }
++
++void poner(std::vector<u16>& v, bool doble)
++{
++	for (;;)
++	{
++		const Plantilla& p = P[azar(std::size(P))];
++		if (doble ? (p.clase == 1 || p.clase >= 3) : p.clase == 2)
++			continue;
++		if (p.clase == 3 && azar(4)) continue;
++		if (p.clase == 4) { v.push_back(0xF0FD | azar(8) << 9); return; }				// fsca
++		if (p.clase == 5) { v.push_back(0xF0ED | azar(16) << 8); return; }				// fipr
++		if (p.clase == 6) { v.push_back(0xF1FD | azar(4) << 10); return; }				// ftrv
++		if (p.clase == 7) continue;
++		u32 op = 0;
++		const char *t = p.t;
++		for (int i = 0; i < 4; i++)
++		{
++			u32 x;
++			switch (t[i])
++			{
++			case 'n': case 'm': x = 1 + azar(7); break;
++			case 'b': x = 8 + azar(2); break;
++			case 'w': x = 10 + azar(2); break;
++			case 'l': x = 12 + azar(3); break;
++			case 'L': x = 12 + azar(3); break;
++			case 'W': x = 10 + azar(2); break;
++			case 'f': case 'g': x = azar(16); break;
++			case 'G': x = azar(8) * 2; break;
++			case 'i': case 'd': x = azar(16); break;
++			case 'e': x = azar(i == 2 ? 4 : 16); break;
++			case 'B': if (i == 2) x = 8 + azar(2); else x = 11; break;
++			case 'F': if (i == 1 && p.clase == 2) x = azar(8) * 2; else x = 15; break;
++			default: x = hex(t[i]);
++			}
++			op = op << 4 | x;
++		}
++		v.push_back(op);
++		if (t[4] == '0') v.push_back(0xE000 | azar(16) << 2);
++		return;
++	}
++}
++
++void generar(bool doble)
++{
++	programa.clear();
++	const int trozos = 2 + azar(6);
++	std::vector<std::vector<u16>> t(trozos);
++	struct Salto { int de, a; u16 op; bool hueco; };
++	std::vector<Salto> saltos;
++	for (int i = 0; i < trozos; i++)
++	{
++		const int n = azar(12);
++		for (int k = 0; k < n; k++) poner(t[i], doble);
++		if (i + 1 < trozos && azar(3))
++		{
++			const int tipo = azar(6);
++			if (i > 0 && azar(4) == 0)
++			{
++				// Bucle: r7 no vale de contador (lo cambian las demás), así que se lleva en memoria con r15
++				t[i].insert(t[i].end(), { 0x67F2, 0x4710, 0x2F72 });	// mov.l @r15,r7; dt r7; mov.l r7,@r15
++				saltos.push_back({ i, (int)azar(i), 0x8B00, false });
++			}
++			else if (tipo < 2) saltos.push_back({ i, i + 1 + (int)azar(trozos - i - 1), (u16)(tipo ? 0x8900 : 0x8B00), false });
++			else if (tipo < 4) saltos.push_back({ i, i + 1 + (int)azar(trozos - i - 1), (u16)(tipo & 1 ? 0x8D00 : 0x8F00), true });
++			else saltos.push_back({ i, i + 1 + (int)azar(trozos - i - 1), 0xA000, true });
++		}
++	}
++	std::vector<int> inicio(trozos), sitio;
++	int pos = 0;
++	size_t s = 0;
++	for (int i = 0; i < trozos; i++)
++	{
++		inicio[i] = pos;
++		pos += t[i].size();
++		if (s < saltos.size() && saltos[s].de == i) { sitio.push_back(pos); pos += saltos[s].hueco ? 2 : 1; s++; }
++	}
++	s = 0;
++	for (int i = 0; i < trozos; i++)
++	{
++		programa.insert(programa.end(), t[i].begin(), t[i].end());
++		if (s < saltos.size() && saltos[s].de == i)
++		{
++			const int d = inicio[saltos[s].a] - sitio[s] - 2;
++			programa.push_back(saltos[s].op | (d & (saltos[s].op == 0xA000 ? 0xFFF : 0xFF)));
++			if (saltos[s].hueco)
++			{
++				static const u16 huecos[] = { 0x0009, 0x7101, 0x6123, 0x4400, 0x2322, 0x0018, 0x0008, 0x4610, 0x6532, 0x3560 };
++				programa.push_back(huecos[azar(std::size(huecos))] == 0x2322 || true ? huecos[azar(3)] : 9);
++			}
++			s++;
++		}
++	}
++	// Al final, a la dirección de salida por un registro que nadie toca (r0 se rehace)
++	programa.push_back(0xD001);	// mov.l @(1,pc),r0
++	programa.push_back(0x402B);	// jmp @r0
++	programa.push_back(0x0009);
++	while ((programa.size() & 1)) programa.push_back(0x0009);
++	programa.push_back(0x0009); programa.push_back(0x0009);
++}
++
++void escribirPrograma()
++{
++	// La constante con la dirección de salida va detrás: el mov.l apunta a pc alineado + 4 + 4
++	memset(&mem_b[CODIGO & RAM_MASK], 0, 0x1000);
++	for (size_t i = 0; i < programa.size(); i++)
++		*(u16 *)&mem_b[(CODIGO & RAM_MASK) + i * 2] = programa[i];
++	for (size_t i = 0; i < programa.size(); i++)
++		if (programa[i] == 0xD001 && programa[i + 1] == 0x402B)
++		{
++			const u32 a = ((CODIGO + i * 2) & ~3u) + 8;
++			*(u32 *)&mem_b[a & RAM_MASK] = FIN_;
++		}
++	*(u16 *)&mem_b[FIN_ & RAM_MASK] = 0x0009;
++}
++
++float flotante()
++{
++	switch (azar(8))
++	{
++	case 0: return 0;
++	case 1: return 1;
++	case 2: return -(float)azar(1000);
++	case 3: return ldexpf(1 + azar() / 2147483648.f, (int)azar(60) - 30);
++	default: return ((int)azar(200000) - 100000) / 64.f;
++	}
++}
++
++void preparar(Estado& e, bool doble)
++{
++	Sh4Context& c = e.c;
++	for (int i = 0; i < 8; i++) c.r[i] = azar(3) ? azar() * 2 + azar(2) : azar(20) - 10;
++	c.r[0] = azar(16) * 4;
++	for (int i = 8; i < 15; i++) c.r[i] = DATOS + 0x1000 + azar(0x800) * 4;
++	c.r[15] = DATOS + 0x3F00;
++	c.gbr = DATOS + 0x1000;
++	c.mac.full = (u64)azar() << 32 | azar();
++	c.pr = azar(); c.fpul = azar(3) ? azar(10000) : azar();
++	for (int i = 0; i < 16; i++) { c.fr[i] = flotante(); c.xf[i] = flotante(); }
++	if (doble)
++		for (int i = 0; i < 16; i += 2) { const double d = flotante(); const u64 b = *(u64 *)&d; *(u32 *)&c.fr[i] = b >> 32; *(u32 *)&c.fr[i + 1] = b; }
++	c.fpscr.full = 0x00040000 | (doble ? 1 << 19 : azar(2) << 20) | azar(2) << 21;
++	c.old_fpscr.full = c.fpscr.full;
++	c.sr.T = azar(2); c.sr.Q = azar(2); c.sr.M = azar(2); c.sr.S = 0;
++	c.pc = CODIGO;
++	c.cycle_counter = 1000000000;
++	c.interrupt_pend = 0;
++	e.datos.resize(TAM_DATOS);
++	for (u32 i = 0; i < TAM_DATOS; i += 4) *(u32 *)&e.datos[i] = azar(2) ? azar() * 2 : *(u32 *)std::initializer_list<float>{ flotante() }.begin();
++	*(u32 *)&e.datos[0x3F00] = 3 + azar(20);
++}
++
++void cargar(const Estado& e) { *ctx = e.c; memcpy(&mem_b[DATOS & RAM_MASK], e.datos.data(), TAM_DATOS); }
++void sacar(Estado& e) { e.c = *ctx; e.datos.assign(&mem_b[DATOS & RAM_MASK], &mem_b[DATOS & RAM_MASK] + TAM_DATOS); }
++
++bool hayNan(const Estado& e)
++{
++	for (int i = 0; i < 16; i++) if (std::isnan(e.c.fr[i]) || std::isnan(e.c.xf[i])) return true;
++	for (u32 i = 0; i < TAM_DATOS; i += 4) if ((*(u32 *)&e.datos[i] & 0x7FFFFFFF) == 0x7FBFFFFF || (*(u32 *)&e.datos[i] & 0x7FFFFFFF) == 0x7FC00000) return true;
++	return false;
++}
++
++std::string diferencias(const Estado& a, const Estado& b)
++{
++	std::string s;
++	auto mira = [&](const std::string& n, u32 x, u32 y) { if (x != y) { char t[80]; snprintf(t, sizeof t, " %s %08x/%08x", n.c_str(), x, y); s += t; } };
++	for (int i = 0; i < 16; i++) mira("r" + std::to_string(i), a.c.r[i], b.c.r[i]);
++	for (int i = 0; i < 16; i++)
++	{
++		if (!(std::isnan(a.c.fr[i]) && std::isnan(b.c.fr[i]))) mira("fr" + std::to_string(i), *(u32 *)&a.c.fr[i], *(u32 *)&b.c.fr[i]);
++		if (!(std::isnan(a.c.xf[i]) && std::isnan(b.c.xf[i]))) mira("xf" + std::to_string(i), *(u32 *)&a.c.xf[i], *(u32 *)&b.c.xf[i]);
++	}
++	mira("T", a.c.sr.T, b.c.sr.T); mira("sr", a.c.sr.status & ~0x300, b.c.sr.status & ~0x300);
++	mira("mach", a.c.mac.h, b.c.mac.h); mira("macl", a.c.mac.l, b.c.mac.l); mira("pr", a.c.pr, b.c.pr); mira("fpul", a.c.fpul, b.c.fpul);
++	mira("gbr", a.c.gbr, b.c.gbr); mira("fpscr", a.c.fpscr.full & ~0x3F000, b.c.fpscr.full & ~0x3F000); mira("pc", a.c.pc, b.c.pc);
++	int n = 0;
++	for (u32 i = 0; i < TAM_DATOS && n < 4; i += 4)
++		if (*(u32 *)&a.datos[i] != *(u32 *)&b.datos[i]) { n++; mira("m" + std::to_string(i), *(u32 *)&a.datos[i], *(u32 *)&b.datos[i]); }
++	return s;
++}
++
++PuchiSh4 *sh;
++bool interprete(const Estado& ini, Estado& fin)
++{
++	cargar(ini);
++	for (int i = 0; i < 20000 && ctx->pc != FIN_; i++)
++	{
++		const u32 op = sh->ReadNexOp();
++		sh->ExecuteOpcode(op);
++	}
++	sacar(fin);
++	return ctx->pc == FIN_;
++}
++
++bool traducido(const Estado& ini, Estado& fin)
++{
++	vaciarTodo();
++	cargar(ini);
++	forzado = 1;	// sale de la región cuando se acaban los ciclos
++	ctx->cycle_counter = 300000;
++	int vueltas = 0;
++	for (int i = 0; i < 4000 && ctx->pc != FIN_ && vueltas < 20; i++)
++	{
++		const u32 pc = ctx->pc;
++		const u8 modo = modoDe(ctx->fpscr);
++		u32 *cel = celda(pc);
++		Entrada *e = *cel & COMPILADO ? buscar(*cel, pc, modo) : nullptr;
++		if (e == nullptr)
++		{
++			cola.push_back({ pc, modo });
++			traducirCola();
++			e = *cel & COMPILADO ? buscar(*cel, pc, modo) : nullptr;
++			if (e == nullptr) return false;
++		}
++		dentro = true;
++		((int (*)(int))(uintptr_t)e->region->casilla)(e->num);
++		dentro = false;
++		forzado = 1; forzar = false; cicloPendiente = 0;
++		if (ctx->cycle_counter < 100000) { ctx->cycle_counter = 300000; vueltas++; }
++	}
++	forzado = 0;
++	sacar(fin);
++	return ctx->pc == FIN_;
++}
++
++std::string comparar(const Estado& ini)
++{
++	Estado a, b;
++	escribirPrograma();
++	try { if (!interprete(ini, a)) return ""; } catch (const SH4ThrownException&) { return ""; }	// no sirve
++	if (!traducido(ini, b)) return " el traducido no acaba";
++	std::string d = diferencias(a, b);
++	if (!d.empty() && (hayNan(a) || hayNan(b))) d = "";
++	return d;
++}
++}
++
++extern "C" __attribute__((used, export_name("puchi_probar"))) int puchi_probar(int primera, int n)
++{
++	using namespace prueba;
++	sh = (PuchiSh4 *)emu.getSh4Executor();
++	Sh4Interpreter::Instance = sh;
++	const Sh4Context guarda = *ctx;
++	const int redondeo = puchiAjustes[0];
++	puchiAjustes[0] = (primera & 1);	// con y sin redondeo hacia cero
++	int mal = 0, sirven = 0;
++	for (int i = 0; i < n; i++)
++	{
++		semilla = (primera + i) * 0x9E3779B97F4A7C15ULL + 1; azar(); azar();
++		const bool doble = azar(5) == 0;
++		generar(doble);
++		Estado ini;
++		ini.c = guarda;
++		preparar(ini, doble);
++		std::string d = comparar(ini);
++		if (ctx->pc == FIN_) sirven++;
++		if (d.empty()) continue;
++		if (++mal > 6) continue;
++		// Se reduce: instrucciones por nop mientras siga fallando
++		for (int v = 0; v < 2; v++)
++			for (size_t k = 0; k + 6 < programa.size(); k++)
++			{
++				if (programa[k] == 9) continue;
++				const u16 antes = programa[k];
++				programa[k] = 9;
++				if (comparar(ini).empty()) programa[k] = antes;
++			}
++		d = comparar(ini);
++		std::string t;
++		for (u16 o : programa) if (o != 9) { char x[80]; snprintf(x, sizeof x, " %04X", o); t += x; t += "(" + std::string(OpDesc[o]->diss) + ")"; }
++		printf("semilla %d%s:%s\n   fr %f %f\n  %s\n", primera + i, doble ? " doble" : "", t.c_str(), ini.c.fr[0], ini.c.fr[1], d.c_str());
++	}
++	vaciarTodo();
++	*ctx = guarda;
++	puchiAjustes[0] = redondeo;
++	printf("probados %d, sirven %d, mal %d\n", n, sirven, mal);
++	return mal;
++}
+diff --git a/core/rec-wasm/puchi.h b/core/rec-wasm/puchi.h
+new file mode 100644
+index 0000000..65f56b3
+--- /dev/null
++++ b/core/rec-wasm/puchi.h
+@@ -0,0 +1,45 @@
++// PuchiEmulator: Flycast en WebAssembly (GPLv2, como Flycast)
++//
++// En WebAssembly no hay protección de memoria: nadie avisa cuando el juego escribe encima de un código
++// ya traducido o de una textura ya subida a la tarjeta gráfica. Aquí se imita con marcas por página de
++// 4 KB, que miran todos los que escriben en la RAM o en la memoria de vídeo.
++#pragma once
++#include "types.h"
++
++// Páginas de 4 KB de la RAM con código traducido: ahí el código traducido no escribe directamente
++extern u8 puchiPagRam[RAM_SIZE_MAX / 4096];
++
++// Alguien ha escrito `size` bytes en `p` sin pasar por el código traducido
++void puchiEscrito(const void *p, u32 size);
++// Lo mismo, en la RAM: tira lo traducido de lo que haya cambiado
++void puchiCodigoEscrito(u32 offset, u32 size);
++// El juego ha vaciado la caché de instrucciones: lo que se está ejecutando vuelve al bucle principal
++void puchiVaciadaCache();
++
++struct PuchiMedidas
++{
++	u32 regiones;		// traducidas desde que se abrió
++	u32 vivas;			// las que hay ahora
++	u32 bloques, instrucciones;	// bloques e instrucciones del SH-4 traducidos
++	u32 invalidadas;	// tiradas porque el juego ha cambiado su código
++	u32 modulos, kb;	// módulos de WebAssembly y lo que ocupan
++	double ms;			// tiempo traduciendo y compilando
++	u32 entradas;		// entradas en código traducido
++	u32 interpretadas;	// bloques hechos con el intérprete
++	u32 tramos;			// tramos de 448 ciclos cerrados fuera del código traducido
++	u32 vaciados;		// veces que se ha empezado de cero
++	u32 escenas;
++	double msDibujo, msSonido, msCpu;
++};
++extern PuchiMedidas puchiMedidas;
++// Suma a una medida lo que dura un bloque de C++
++extern "C" double emscripten_get_now();
++struct PuchiReloj
++{
++	double& suma;
++	double t0;
++	explicit PuchiReloj(double& suma) : suma(suma), t0(emscripten_get_now()) {}
++	~PuchiReloj() { suma += emscripten_get_now() - t0; }
++};
++// Ajustes: 0 redondear hacia cero cuando lo pide el juego, 1 veces que se interpreta antes de traducir
++extern int puchiAjustes[8];
+diff --git a/core/rec-wasm/puchi_base.cpp b/core/rec-wasm/puchi_base.cpp
+new file mode 100644
+index 0000000..f3da7dc
+--- /dev/null
++++ b/core/rec-wasm/puchi_base.cpp
+@@ -0,0 +1,132 @@
++// PuchiEmulator: lo que Flycast pide al sistema y aquí no existe (memoria protegida, red, hilos)
++#include "types.h"
++#include "puchi.h"
++#include "oslib/virtmem.h"
++#include "hw/mem/addrspace.h"
++#include "hw/pvr/pvr_mem.h"
++#include "hw/sh4/sh4_mem.h"
++#include "rend/TexCache.h"
++#include "network/dcnet.h"
++#include "network/picoppp.h"
++#include "input/dreampotato.h"
++
++u8 puchiPagRam[RAM_SIZE_MAX / 4096];
++
++static u8 vramPaginas[VRAM_SIZE_MAX / 4096];
++
++
++void puchiEscrito(const void *p, u32 size)
++{
++	if (size == 0)
++		return;
++	const uintptr_t o = (uintptr_t)p;
++	const uintptr_t v = o - (uintptr_t)&vram[0];
++	if (v < VRAM_SIZE)
++	{
++		const u32 fin = std::min<u32>(v + size - 1, VRAM_SIZE - 1) >> 12;
++		for (u32 i = (u32)v >> 12; i <= fin; i++)
++			if (vramPaginas[i])
++				VramLockedWriteOffset(i << 12);
++		return;
++	}
++	const uintptr_t r = o - (uintptr_t)&mem_b[0];
++	if (r < RAM_SIZE)
++		puchiCodigoEscrito((u32)r, size);
++}
++
++namespace virtmem
++{
++// Solo se usa con la memoria de vídeo (addrspace::protectVram): marca las páginas con texturas
++static void marcar(void *start, size_t len, u8 valor)
++{
++	const uintptr_t v = (uintptr_t)start - (uintptr_t)&vram[0];
++	if (v >= VRAM_SIZE || len == 0)
++		return;
++	const u32 fin = std::min<u32>(v + len - 1, VRAM_SIZE - 1) >> 12;
++	for (u32 i = (u32)v >> 12; i <= fin; i++)
++		vramPaginas[i] = valor;
++}
++bool region_lock(void *start, size_t len) { marcar(start, len, 1); return true; }
++bool region_unlock(void *start, size_t len) { marcar(start, len, 0); return true; }
++bool region_set_exec(void *start, size_t len) { return true; }
++bool init(void **vmem_base_addr, void **sh4rcb_addr, size_t ramSize) { return false; }
++void destroy() {}
++void reset_mem(void *ptr, unsigned size_bytes) { memset(ptr, 0, size_bytes); }
++void ondemand_page(void *address, unsigned size_bytes) {}
++void create_mappings(const Mapping *vmem_maps, unsigned nummaps) {}
++bool prepare_jit_block(void *code_area, size_t size, void **code_area_rwx) { return false; }
++bool prepare_jit_block(void *code_area, size_t size, void **code_area_rw, ptrdiff_t *rx_offset) { return false; }
++void release_jit_block(void *code_area, size_t size) {}
++void release_jit_block(void *code_area1, void *code_area2, size_t size) {}
++}
++
++void os_InstallFaultHandler() {}
++void os_UninstallFaultHandler() {}
++void common_linux_setup() {}
++void os_SetThreadName(const char *name) {}
++
++// Trucos de la app (nucleos/trucos.h): la RAM de la consola, en su orden (el byte bajo primero)
++extern "C" uint32_t puchi_leer(uint32_t dir, int tam)
++{
++	dir &= RAM_MASK;
++	if (&mem_b[0] == nullptr || dir + tam > RAM_SIZE)
++		return 0;
++	u32 v = 0;
++	memcpy(&v, &mem_b[dir], tam);
++	return v;
++}
++extern "C" void puchi_escribir(uint32_t dir, uint32_t valor, int tam)
++{
++	dir &= RAM_MASK;
++	if (&mem_b[0] == nullptr || dir + tam > RAM_SIZE)
++		return;
++	memcpy(&mem_b[dir], &valor, tam);
++	puchiEscrito(&mem_b[dir], tam);
++}
++
++// Sin red: ni módem ni adaptador
++namespace net::modbba
++{
++bool DCNetService::start() { return false; }
++void DCNetService::stop() {}
++void DCNetService::writeModem(u8 b) {}
++int DCNetService::readModem() { return -1; }
++int DCNetService::modemAvailable() { return 0; }
++void DCNetService::receiveEthFrame(const u8 *frame, u32 size) {}
++bool PicoTcpService::start() { return false; }
++void PicoTcpService::stop() {}
++void PicoTcpService::writeModem(u8 b) {}
++int PicoTcpService::readModem() { return -1; }
++int PicoTcpService::modemAvailable() { return 0; }
++void PicoTcpService::receiveEthFrame(const u8 *frame, u32 size) {}
++}
++namespace dreampotato
++{
++void update() {}
++void term() {}
++}
++
++#ifdef PUCHI_SIN_REC
++void puchiCodigoEscrito(u32 offset, u32 size) {}
++PuchiMedidas puchiMedidas;
++int puchiAjustes[8] = { 1 };
++#endif
++
++// ---- Medidas y ajustes para la app ----
++extern "C" __attribute__((used, export_name("puchi_medida"))) double puchi_medida(int i)
++{
++	const PuchiMedidas& m = puchiMedidas;
++	const double v[] = { (double)m.regiones, (double)m.vivas, (double)m.bloques, (double)m.instrucciones, (double)m.invalidadas, (double)m.modulos,
++		(double)m.kb, m.ms, (double)m.entradas, (double)m.interpretadas, (double)m.tramos, (double)m.vaciados, (double)m.escenas, m.msDibujo, m.msSonido, m.msCpu };
++	return i >= 0 && i < (int)std::size(v) ? v[i] : 0;
++}
++/* Código del producto del disco (cabecera IP.BIN), para el registro de la app */
++extern "C" __attribute__((used, export_name("puchi_id"))) const char *puchi_id()
++{
++	return settings.content.gameId.c_str();
++}
++extern "C" __attribute__((used, export_name("puchi_ajuste"))) void puchi_ajuste(int i, int v)
++{
++	if (i >= 0 && i < (int)std::size(puchiAjustes))
++		puchiAjustes[i] = v;
++}
+diff --git a/core/rec-wasm/rec_wasm.cpp b/core/rec-wasm/rec_wasm.cpp
+new file mode 100644
+index 0000000..fe0cee0
+--- /dev/null
++++ b/core/rec-wasm/rec_wasm.cpp
+@@ -0,0 +1,1541 @@
++// PuchiEmulator: traductor del SH-4 a WebAssembly (GPLv2, como Flycast)
++//
++// - Lo frío lo hace el intérprete de Flycast. Cuando un bloque se repite, se traduce una región: ese
++//   bloque y los que alcanza con saltos fijos, en una sola función de WebAssembly con los registros del
++//   SH-4 en variables locales. Un bucle con br_table reparte entre sus bloques; los saltos hacia delante
++//   van directos y un bloque que salta a sí mismo es un bucle de verdad.
++// - La función devuelve el control (nunca llama a otra región) con la siguiente dirección en pc, cuando
++//   el salto es variable, sale de la región o se acaba el tramo de 448 ciclos con algo pendiente.
++// - Los bloques se decodifican y optimizan con el SHIL de Flycast (decoder.cpp y ssa.cpp).
++// - Sin memoria protegida: cada región guarda una copia de su código (y de las constantes que ha leído);
++//   quien escribe en una página con código lo mira aquí.
++#include "types.h"
++
++#ifndef PUCHI_SIN_REC
++#include "puchi.h"
++#include "hw/sh4/sh4_if.h"
++#include "hw/sh4/sh4_core.h"
++#include "hw/sh4/sh4_interpreter.h"
++#include "hw/sh4/sh4_interrupts.h"
++#include "hw/sh4/sh4_mem.h"
++#include "hw/sh4/sh4_mmr.h"
++#include "hw/sh4/sh4_rom.h"
++#include "hw/sh4/sh4_opcode_list.h"
++#include "hw/sh4/modules/mmu.h"
++#include "hw/sh4/dyna/blockmanager.h"
++#include "hw/sh4/dyna/decoder.h"
++#include "hw/sh4/dyna/ngen.h"
++#include "hw/sh4/dyna/shil.h"
++#include "debug/gdb_server.h"
++#include <emscripten.h>
++#include <algorithm>
++#include <bitset>
++#include <memory>
++#include <unordered_map>
++#include <vector>
++
++PuchiMedidas puchiMedidas;
++int puchiAjustes[8] = { 1, 60, 0, 0, 0, 0, 0, 0 };
++
++void AnalyseBlock(RuntimeBlockInfo *blk);
++
++// ---- Lo que Flycast espera de su propio gestor de bloques (driver.cpp y blockmanager.cpp, que aquí no van)
++
++static bool sinPagina;
++bool *unprotected_pages = &sinPagina;
++Sh4Dynarec *sh4Dynarec;
++RuntimeBlockInfo::~RuntimeBlockInfo() {}
++void bm_Reset() {}
++void bm_Periodical_1s() {}
++void bm_vmem_pagefill(void **ptr, u32 size_bytes) { memset(ptr, 0, size_bytes); }
++bool bm_RamWriteAccess(void *p) { return false; }
++void bm_RamWriteAccess(u32 addr) {}
++void bm_LockPage(u32 addr, u32 size) {}
++void bm_UnlockPage(u32 addr, u32 size) {}
++u32 bm_getRamOffset(void *p) { return -1; }
++
++EM_JS_DEPS(puchi_traductor, "$wasmTable");
++EM_JS(void, puchiQuitarFunciones, (const u32 *p, int n), {
++	for (let i = 0; i < n; i++) wasmTable.set(HEAPU32[(p >> 2) + i], null);
++});
++
++// ---- Regiones ----
++
++namespace
++{
++struct Rango
++{
++	u32 desde, tam;		// en la RAM
++	bool literal;		// constante leída al traducir, no instrucciones
++	std::vector<u8> copia;
++};
++
++struct Region
++{
++	u32 id;
++	u32 casilla;		// en la tabla de funciones
++	std::vector<u32> pcs;	// dirección de cada bloque, por número de entrada (la función la lee)
++	std::vector<Rango> rangos;
++	u8 modo;
++};
++
++struct Entrada
++{
++	u32 pc;
++	u8 modo;
++	u16 num;
++	Region *region;
++	u32 sig;	// otra traducción del mismo sitio con otro modo de coma flotante o por otro segmento
++};
++
++constexpr u32 COMPILADO = 0x80000000;
++constexpr u32 EN_COLA = 0x40000000;
++
++struct Pendiente { u32 pc; u8 modo; };
++
++Sh4Context *ctx;
++std::vector<Entrada> entradas(1);
++std::vector<u32> entradasLibres;
++u32 *celdasRam[RAM_SIZE_MAX / 4096];
++u32 *celdasBios[0x200000 / 4096];
++std::vector<Region *> regionesPag[RAM_SIZE_MAX / 4096];
++u32 lineas[RAM_SIZE_MAX / 32 / 32];			// líneas de 32 bytes con código o constantes
++u32 lineasSinLiteral[RAM_SIZE_MAX / 32 / 32];	// líneas cuyos valores cambian: no son constantes
++std::unordered_map<u32, u32> invalidaciones;
++std::vector<Pendiente> cola;
++std::vector<Region *> muertas;
++std::vector<u32> casillasLibres;
++u32 idRegion;
++bool forzar;			// la región en marcha tiene que volver al bucle principal
++u32 forzado;			// lo mismo, visto desde el código traducido
++int cicloPendiente;
++bool dentro;			// hay una región en marcha
++
++inline bool bitLinea(const u32 *t, u32 l) { return t[l >> 5] >> (l & 31) & 1; }
++inline void ponerLinea(u32 *t, u32 l) { t[l >> 5] |= 1u << (l & 31); }
++
++inline u8 modoDe(fpscr_t f) { return f.PR | f.SZ << 1 | f.RM << 2; }
++
++u32 *celda(u32 pc)
++{
++	const u32 a = pc & 0x1FFFFFFF;
++	u32 **pag;
++	if (a >> 26 == 3)
++		pag = &celdasRam[(a & RAM_MASK) >> 12];
++	else if (a < 0x200000)
++		pag = &celdasBios[a >> 12];
++	else
++		return nullptr;
++	if (*pag == nullptr)
++		*pag = (u32 *)calloc(2048, sizeof(u32));
++	return *pag + ((a & 0xFFF) >> 1);
++}
++
++Entrada *buscar(u32 v, u32 pc, u8 modo)
++{
++	for (u32 i = v & ~COMPILADO; i != 0; i = entradas[i].sig)
++		if (entradas[i].pc == pc && entradas[i].modo == modo)
++			return &entradas[i];
++	return nullptr;
++}
++
++void quitarEntrada(Region *r, u32 pc)
++{
++	u32 *c = celda(pc);
++	if (c == nullptr || !(*c & COMPILADO))
++		return;
++	u32 anterior = 0;
++	for (u32 i = *c & ~COMPILADO; i != 0; anterior = i, i = entradas[i].sig)
++		if (entradas[i].region == r && entradas[i].pc == pc)
++		{
++			if (anterior)
++				entradas[anterior].sig = entradas[i].sig;
++			else
++				*c = entradas[i].sig ? entradas[i].sig | COMPILADO : 0;
++			entradas[i].region = nullptr;
++			entradasLibres.push_back(i);
++			return;
++		}
++}
++
++void rehacerPagina(u32 pag)
++{
++	memset(&lineas[pag * 4], 0, 16);
++	for (Region *r : regionesPag[pag])
++		for (const Rango& g : r->rangos)
++			for (u32 l = g.desde >> 5; l <= (g.desde + g.tam - 1) >> 5; l++)
++				if (l >> 7 == pag)
++					ponerLinea(lineas, l);
++	puchiPagRam[pag] = !regionesPag[pag].empty();
++}
++
++void quitarRegion(Region *r)
++{
++	for (u32 pc : r->pcs)
++		quitarEntrada(r, pc);
++	std::vector<u32> pags;
++	for (const Rango& g : r->rangos)
++		for (u32 p = g.desde >> 12; p <= (g.desde + g.tam - 1) >> 12; p++)
++			if (std::find(pags.begin(), pags.end(), p) == pags.end())
++				pags.push_back(p);
++	for (u32 p : pags)
++	{
++		auto& v = regionesPag[p];
++		v.erase(std::remove(v.begin(), v.end(), r), v.end());
++		rehacerPagina(p);
++	}
++	muertas.push_back(r);
++	puchiMedidas.vivas--;
++	if (dentro)
++		forzar = true;
++}
++
++void enterrar()
++{
++	if (muertas.empty())
++		return;
++	std::vector<u32> cs;
++	for (Region *r : muertas)
++	{
++		cs.push_back(r->casilla);
++		casillasLibres.push_back(r->casilla);
++		delete r;
++	}
++	puchiQuitarFunciones(cs.data(), cs.size());
++	muertas.clear();
++}
++
++void vaciarTodo()
++{
++	std::vector<Region *> todas;
++	for (auto& v : regionesPag)
++		for (Region *r : v)
++			if (std::find(todas.begin(), todas.end(), r) == todas.end())
++				todas.push_back(r);
++	for (const Entrada& e : entradas)
++		if (e.region != nullptr && std::find(todas.begin(), todas.end(), e.region) == todas.end())
++			todas.push_back(e.region);
++	for (auto& p : celdasRam)
++		if (p) memset(p, 0, 2048 * sizeof(u32));
++	for (auto& p : celdasBios)
++		if (p) memset(p, 0, 2048 * sizeof(u32));
++	for (auto& v : regionesPag)
++		v.clear();
++	memset(lineas, 0, sizeof(lineas));
++	memset(puchiPagRam, 0, sizeof(puchiPagRam));
++	entradas.assign(1, Entrada{});
++	entradasLibres.clear();
++	cola.clear();
++	for (Region *r : todas)
++		if (std::find(muertas.begin(), muertas.end(), r) == muertas.end())
++			muertas.push_back(r);
++	puchiMedidas.vivas = 0;
++	puchiMedidas.kb = 0;
++	puchiMedidas.vaciados++;
++	if (dentro)
++		forzar = true;
++	else
++		enterrar();
++}
++
++// ---- Lectura de constantes al traducir ----
++
++std::vector<Rango> *rangosActuales;
++bool conLiterales = true;
++}
++
++bool rdv_readMemImmediate(u32 addr, int size, void*& ptr, bool& isRam, u32& physAddr, RuntimeBlockInfo *block)
++{
++	physAddr = addr;
++	isRam = false;
++	const u32 a = addr & 0x1FFFFFFF;
++	if (a >> 26 != 3 || !conLiterales || rangosActuales == nullptr || (addr & (size - 1)))
++		return false;
++	const u32 off = a & RAM_MASK;
++	if (bitLinea(lineasSinLiteral, off >> 5))
++		return false;
++	rangosActuales->push_back({ off, (u32)size, true, {} });
++	ptr = &mem_b[off];
++	isRam = true;
++	return true;
++}
++bool rdv_writeMemImmediate(u32 addr, int size, void*& ptr, bool& isRam, u32& physAddr, RuntimeBlockInfo *block) { return false; }
++
++void puchiCodigoEscrito(u32 offset, u32 size)
++{
++	const u32 fin = std::min<u32>(offset + size, RAM_SIZE) - 1;
++	for (u32 p = offset >> 12; p <= fin >> 12; p++)
++	{
++		if (!puchiPagRam[p])
++			continue;
++		const u32 d = std::max(offset, p << 12), h = std::min(fin, (p << 12) + 0xFFF);
++		bool toca = false;
++		for (u32 l = d >> 5; l <= h >> 5 && !toca; l++)
++			toca = bitLinea(lineas, l);
++		if (!toca)
++			continue;
++		std::vector<Region *> fuera;
++		for (Region *r : regionesPag[p])
++			for (const Rango& g : r->rangos)
++			{
++				if (g.desde > h || g.desde + g.tam <= d)
++					continue;
++				const u32 a = std::max(d, g.desde), b = std::min(h + 1, g.desde + g.tam);
++				if (memcmp(&mem_b[a], &g.copia[a - g.desde], b - a) != 0)
++				{
++					if (g.literal)
++						ponerLinea(lineasSinLiteral, g.desde >> 5);
++					else
++						invalidaciones[r->pcs[0]]++;
++					fuera.push_back(r);
++					break;
++				}
++			}
++		for (Region *r : fuera)
++		{
++			puchiMedidas.invalidadas++;
++			quitarRegion(r);
++		}
++	}
++}
++
++void puchiVaciadaCache()
++{
++	if (dentro)
++		forzar = true;
++}
++
++// ---- Funciones que llama el código traducido ----
++
++namespace
++{
++inline s32 salida()
++{
++	if (forzar)
++	{
++		forzar = false;
++		forzado = 1;
++		cicloPendiente += ctx->cycle_counter;
++		ctx->cycle_counter = 0;
++	}
++	return ctx->cycle_counter;
++}
++}
++
++extern "C"
++{
++u32 pl8(u32 a) { return (s32)(s8)ReadMem8(a); }
++u32 pl16(u32 a) { return (s32)(s16)ReadMem16(a); }
++u32 pl32(u32 a) { return ReadMem32(a); }
++u64 pl64(u32 a) { return ReadMem64(a); }
++s32 pe8(u32 a, u32 v) { WriteMem8(a, v); return salida(); }
++s32 pe16(u32 a, u32 v) { WriteMem16(a, v); return salida(); }
++s32 pe32(u32 a, u32 v) { WriteMem32(a, v); return salida(); }
++s32 pe64(u32 a, u32 b, u32 c) { WriteMem64(a, (u64)c << 32 | b); return salida(); }
++s32 psq(u32 a) { ctx->doSqWrite(a, ctx); return salida(); }
++s32 pifb(u32 op) { OpPtr[op](ctx, op); return salida(); }
++void psr() { UpdateSR(); }
++void pfpscr() { Sh4Context::UpdateFPSCR(ctx); }
++u64 pdiv32s(u32 r1, s32 r2, s32 r3)
++{
++	s64 dividendo = ((s64)r3 << 32) | r1;
++	if (dividendo < 0)
++		dividendo++;
++	s32 quo = (s32)(r2 ? dividendo / r2 : 0);
++	s32 rem = dividendo - quo * r2;
++	const u32 negativo = (r3 ^ r2) & 0x80000000;
++	if (negativo)
++		quo--;
++	else if (r3 < 0)
++		rem--;
++	return (u32)quo | (u64)(u32)rem << 32;
++}
++u64 pdiv1(u32 a, s32 b, u32 T)
++{
++	sr_t& sr = ctx->sr;
++	const bool qxm = sr.Q ^ sr.M;
++	sr.Q = (int)a < 0;
++	a = (a << 1) | T;
++	const u32 antes = a;
++	a += (qxm ? 1 : -1) * b;
++	sr.Q ^= sr.M ^ (qxm ? a < antes : a > antes);
++	T = !(sr.Q ^ sr.M);
++	return a | ((u64)T << 32);
++}
++void pilegal(u32 epc, u32 hueco)
++{
++	if (hueco == 1)
++		Do_Exception(epc - 2, Sh4Ex_SlotIllegalInstr);
++	else
++		Do_Exception(epc, Sh4Ex_IllegalInstr);
++}
++}
++
++EM_JS(int, puchiInstanciar, (const u8 *p, int n, const u32 *ayudas, int nAyudas, int tabla), {
++	try {
++		if (wasmTable.length < tabla) wasmTable.grow(tabla - wasmTable.length + 1024);
++		if (!Module.puchiImporta) {
++			const e = { m: wasmMemory, t: wasmTable };
++			for (let i = 0; i < nAyudas; i++) e['f' + i] = wasmTable.get(HEAPU32[(ayudas >> 2) + i]);
++			Module.puchiImporta = { e };
++		}
++		new WebAssembly.Instance(new WebAssembly.Module(HEAPU8.slice(p, p + n)), Module.puchiImporta);
++		return 1;
++	} catch (x) {
++		err('[traductor] ' + x);
++		return 0;
++	}
++});
++EM_JS(int, puchiTamTabla, (), { return wasmTable.length; });
++
++namespace
++{
++// ---- Emisor de WebAssembly ----
++
++enum Ayuda { A_L8, A_L16, A_L32, A_L64, A_E8, A_E16, A_E32, A_E64, A_SQ, A_IFB, A_SR, A_FPSCR, A_DIV32S, A_DIV1, A_ILEGAL, A_TOTAL };
++const u8 tipoAyuda[A_TOTAL] = { 0, 0, 0, 1, 2, 2, 2, 3, 0, 0, 4, 4, 5, 5, 6 };
++
++enum Tipo : u8 { I32 = 0x7F, I64 = 0x7E, F32 = 0x7D, F64 = 0x7C, V128 = 0x7B };
++
++struct Codigo
++{
++	std::vector<u8> b;
++	void op(u8 o) { b.push_back(o); }
++	void u(u32 v) { do { u8 x = v & 0x7F; v >>= 7; b.push_back(v ? x | 0x80 : x); } while (v); }
++	void s(s64 v) { for (;;) { u8 x = v & 0x7F; v >>= 7; if ((v == 0 && !(x & 0x40)) || (v == -1 && (x & 0x40))) { b.push_back(x); return; } b.push_back(x | 0x80); } }
++	void op(u8 o, u32 v) { op(o); u(v); }
++	void i32(u32 v) { op(0x41); s((s32)v); }
++	void i64(s64 v) { op(0x42); s(v); }
++	void f32(u32 bits) { op(0x43); for (int i = 0; i < 4; i++) b.push_back(bits >> (8 * i)); }
++	void mem(u8 o, u32 alin, u32 off) { op(o); u(alin); u(off); }
++	void simd(u32 o) { op(0xFD); u(o); }
++	void bloque(const Codigo& c) { u(c.b.size()); b.insert(b.end(), c.b.begin(), c.b.end()); }
++};
++
++// instrucciones con nombre
++enum : u8 { LGET = 0x20, LSET = 0x21, LTEE = 0x22, CALL = 0x10, BR = 0x0C, BRIF = 0x0D, BRTABLE = 0x0E, SI = 0x04, SINO = 0x05, FIN = 0x0B, BLOQUE = 0x02, BUCLE = 0x03, VACIO = 0x40,
++	SELECT = 0x1B, DROP = 0x1A, UNREACH = 0x00,
++	L32 = 0x28, L64 = 0x29, LF32 = 0x2A, LF64 = 0x2B, L8S = 0x2C, L8U = 0x2D, L16S = 0x2E, L16U = 0x2F, E32 = 0x36, E64 = 0x37, EF32 = 0x38, E8 = 0x3A, E16 = 0x3B,
++	EQZ = 0x45, EQ = 0x46, NE = 0x47, LT_S = 0x48, LT_U = 0x49, GT_S = 0x4A, GT_U = 0x4B, LE_S = 0x4C, GE_S = 0x4E, GE_U = 0x4F,
++	ADD = 0x6A, SUB = 0x6B, MUL = 0x6C, AND = 0x71, OR = 0x72, XOR = 0x73, SHL = 0x74, SHR_S = 0x75, SHR_U = 0x76, ROTL = 0x77, ROTR = 0x78 };
++
++using Regs = std::bitset<sh4_reg_count>;
++
++struct Traductor
++{
++	std::vector<std::unique_ptr<RuntimeBlockInfo>> bloques;
++	std::unordered_map<u32, int> porPc;
++	std::vector<Rango> rangos;
++	std::vector<bool> finDesconocido;	// tras el bloque no se sabe el modo de la coma flotante
++	u32 modo, rm;
++	u32 instrucciones = 0;
++
++	Codigo c;
++	std::vector<u8> locales;	// tipos, sin contar el parámetro
++	int loc[sh4_reg_count];
++	Regs usados, escritos;
++	int lCiclos, lSalida, lA, lI, lJ, lL, lF, lD, lV[6];
++	int hondo;	// etiquetas abiertas desde la salida (que es la 0)
++	int etqBucle, etqBloque0;	// profundidad de «bucle» y del bloque 0
++	Region *region;
++	bool rz;
++
++	int local(Tipo t) { locales.push_back(t); return locales.size(); }
++	static bool esF(u32 r) { return r >= reg_fr_0 && r <= reg_fr_15; }
++	static bool enLocal(u32 r)
++	{
++		return r <= reg_r15 || esF(r) || r == reg_sr_T || r == reg_pr || r == reg_gbr || r == reg_macl || r == reg_mach || r == reg_fpul || r == reg_temp || r == reg_pc_dyn;
++	}
++	static bool soloLocal(u32 r) { return r == reg_temp || r == reg_pc_dyn; }
++	static u32 dirReg(u32 r) { return (u32)(uintptr_t)ctx + getRegOffset((Sh4RegType)r); }
++	static u32 dirCtx(size_t off) { return (u32)(uintptr_t)ctx + off; }
++
++	// ---- Decodificación ----
++
++	bool decodificar(u32 pc, u8 m, int maxBloques)
++	{
++		modo = m;
++		rm = m >> 2;
++		std::vector<u32> porMirar{ pc };
++		u32 ops = 0;
++		for (size_t i = 0; i < porMirar.size() && (int)bloques.size() < maxBloques && ops < 1600; i++)
++		{
++			const u32 p = porMirar[i];
++			if (porPc.count(p))
++				continue;
++			if (i > 0)
++			{
++#ifdef PUCHI_PRUEBAS
++				if (p == 0x8C400F00) continue;
++#endif
++				const u32 *cel = celda(p);
++				if (cel == nullptr || ((*cel & COMPILADO) && buscar(*cel, p, m)))
++					continue;
++				if (p >> 26 != pc >> 26)
++					continue;
++			}
++			auto b = std::make_unique<RuntimeBlockInfo>();
++			rangosActuales = &rangos;
++			const size_t antes = rangos.size();
++			if (!preparar(b.get(), p))
++			{
++				rangos.resize(antes);
++				rangosActuales = nullptr;
++				if (i == 0)
++					return false;
++				continue;
++			}
++			rangosActuales = nullptr;
++			if (p >> 26 != 0 && (p >> 26 & 7) == 3)
++				rangos.push_back({ p & RAM_MASK, b->sh4_code_size, false, {} });
++			ops += b->guest_opcodes;
++			bool desconocido = false, cambiaSZ = false;
++			for (const shil_opcode& o : b->oplist)
++			{
++				if (o.op == shop_sync_fpscr || (o.op == shop_ifb && OpDesc[o.rs3._imm]->SetFPSCR()))
++					desconocido = true;
++				if (o.op == shop_xor && o.rd.is_reg() && o.rd._reg == reg_fpscr && o.rs2.is_imm() && o.rs2._imm == 1 << 20)
++					cambiaSZ = !cambiaSZ;
++			}
++			desconocido = desconocido || cambiaSZ;
++			porPc[p] = bloques.size();
++			if (!desconocido)
++			{
++				if (b->BlockType != BET_StaticCall && b->BranchBlock != NullAddress)
++					porMirar.push_back(b->BranchBlock);
++				if (b->NextBlock != NullAddress)
++					porMirar.push_back(b->NextBlock);
++				if (b->BlockType == BET_StaticCall)
++					porMirar.push_back(b->vaddr + b->sh4_code_size);
++			}
++			finDesconocido.push_back(desconocido);
++			bloques.push_back(std::move(b));
++		}
++		instrucciones = ops;
++		// En el orden del programa: los saltos hacia delante van directos
++		std::vector<int> orden(bloques.size());
++		for (size_t i = 0; i < orden.size(); i++) orden[i] = i;
++		std::sort(orden.begin(), orden.end(), [&](int a, int b) { return bloques[a]->vaddr < bloques[b]->vaddr; });
++		std::vector<std::unique_ptr<RuntimeBlockInfo>> nb;
++		std::vector<bool> nf;
++		for (size_t i = 0; i < orden.size(); i++)
++		{
++			nf.push_back(finDesconocido[orden[i]]);
++			nb.push_back(std::move(bloques[orden[i]]));
++			porPc[nb[i]->vaddr] = i;
++		}
++		bloques = std::move(nb);
++		finDesconocido = nf;
++		return true;
++	}
++
++	bool preparar(RuntimeBlockInfo *b, u32 pc)
++	{
++		b->addr = b->vaddr = pc;
++		b->host_code_size = b->guest_cycles = b->guest_opcodes = b->host_opcodes = b->sh4_code_size = 0;
++		b->pBranchBlock = b->pNextBlock = nullptr;
++		b->code = nullptr;
++		b->has_jcond = b->has_fpu_op = b->temp_block = false;
++		b->BranchBlock = b->NextBlock = NullAddress;
++		b->BlockType = BET_SCL_Intr;
++		b->fpu_cfg.full = 0;
++		b->fpu_cfg.PR = modo & 1;
++		b->fpu_cfg.SZ = modo >> 1 & 1;
++		b->fpu_cfg.RM = rm;
++		b->read_only = true;
++		if (pc & 1)
++			return false;
++		try {
++			if (!dec_DecodeBlock(b, SH4_TIMESLICE / 2))
++				return false;
++		} catch (const SH4ThrownException&) {
++			return false;
++		} catch (const FlycastException&) {
++			return false;
++		}
++		AnalyseBlock(b);
++		return true;
++	}
++
++	// ---- Registros ----
++
++	template<typename F> static void cadaReg(const shil_param& p, F f)
++	{
++		if (p.is_reg())
++			for (u32 i = 0; i < p.count(); i++)
++				f((u32)p._reg + i);
++	}
++
++	void anotarRegs()
++	{
++		for (auto& b : bloques)
++			for (const shil_opcode& o : b->oplist)
++			{
++				auto usa = [&](u32 r) { if (enLocal(r)) usados[r] = true; };
++				auto escribe = [&](u32 r) { if (enLocal(r)) { usados[r] = true; escritos[r] = true; } };
++				cadaReg(o.rs1, usa); cadaReg(o.rs2, usa); cadaReg(o.rs3, usa);
++				cadaReg(o.rd, escribe); cadaReg(o.rd2, escribe);
++				if (o.op == shop_div1)
++					escribe(reg_sr_T);
++			}
++		for (auto& b : bloques)
++			if (BET_GET_CLS(b->BlockType) == BET_CLS_COND)
++				usados[b->has_jcond ? reg_pc_dyn : reg_sr_T] = true;
++		for (u32 r = 0; r < sh4_reg_count; r++)
++			loc[r] = usados[r] ? local(esF(r) ? F32 : I32) : -1;
++	}
++
++	void cargarReg(Codigo& d, u32 r) { d.i32(0); d.mem(esF(r) ? LF32 : L32, 2, dirReg(r)); d.op(LSET, loc[r]); }
++	void guardarReg(Codigo& d, u32 r) { d.i32(0); d.op(LGET, loc[r]); d.mem(esF(r) ? EF32 : E32, 2, dirReg(r)); }
++	void guardar(Codigo& d, u32 desde = 0, u32 hasta = sh4_reg_count - 1)
++	{
++		for (u32 r = desde; r <= hasta; r++)
++			if (escritos[r] && !soloLocal(r)) guardarReg(d, r);
++	}
++	void recargar(Codigo& d, u32 desde = 0, u32 hasta = sh4_reg_count - 1)
++	{
++		for (u32 r = desde; r <= hasta; r++)
++			if (usados[r] && !soloLocal(r)) cargarReg(d, r);
++	}
++	void guardarCiclos() { c.i32(0); c.op(LGET, lCiclos); c.mem(E32, 2, dirCtx(offsetof(Sh4Context, cycle_counter))); }
++
++	// Valor de un registro o constante, como entero o como coma flotante
++	void gi(const shil_param& p, int i = 0)
++	{
++		if (p.is_imm()) { c.i32(p._imm); return; }
++		const u32 r = p._reg + i;
++		if (enLocal(r)) { c.op(LGET, loc[r]); if (esF(r)) c.op(0xBC); }
++		else { c.i32(0); c.mem(L32, 2, dirReg(r)); }
++	}
++	void gf(const shil_param& p, int i = 0)
++	{
++		if (p.is_imm()) { c.f32(p._imm); return; }
++		const u32 r = p._reg + i;
++		if (enLocal(r)) { c.op(LGET, loc[r]); if (!esF(r)) c.op(0xBE); }
++		else { c.i32(0); c.mem(LF32, 2, dirReg(r)); }
++	}
++	void gd(const shil_param& p, int i = 0) { gf(p, i); c.op(0xBB); }
++	// Antes y después de calcular el valor que se guarda
++	void ini(const shil_param& p, int i = 0) { if (!enLocal(p._reg + i)) c.i32(0); }
++	void si(const shil_param& p, int i = 0)
++	{
++		const u32 r = p._reg + i;
++		if (enLocal(r)) { if (esF(r)) c.op(0xBE); c.op(LSET, loc[r]); }
++		else c.mem(E32, 2, dirReg(r));
++	}
++	void sf(const shil_param& p, int i = 0)
++	{
++		const u32 r = p._reg + i;
++		if (enLocal(r)) { if (!esF(r)) c.op(0xBC); c.op(LSET, loc[r]); }
++		else c.mem(EF32, 2, dirReg(r));
++	}
++
++	// ---- Memoria ----
++
++	static u32 baseRam() { return (u32)(uintptr_t)&mem_b[0]; }
++
++	void direccion(const shil_opcode& o)
++	{
++		gi(o.rs1);
++		if (!o.rs3.is_null()) { gi(o.rs3); c.op(ADD); }
++	}
++	void enRam() { c.op(LGET, lA); c.i32(0x1C000000); c.op(AND); c.i32(0x0C000000); }
++	void posRam() { c.op(LGET, lA); c.i32(RAM_MASK); c.op(AND); }
++	static bool dirDirecta(const shil_opcode& o, u32& a)	// dirección conocida
++	{
++		if (!o.rs1.is_imm() || o.rs3.is_reg()) return false;
++		a = o.rs1._imm + (o.rs3.is_imm() ? o.rs3._imm : 0);
++		return true;
++	}
++
++	void leer(const shil_opcode& o)
++	{
++		static const u8 cargas[5] = { 0, L8S, L16S, 0, L32 };
++		static const u8 ayudas[5] = { 0, A_L8, A_L16, 0, A_L32 };
++		u32 fija = 0;
++		const bool conocida = dirDirecta(o, fija);
++		const bool ram = conocida && (fija & 0x1C000000) == 0x0C000000;
++		if (o.size == 8)
++		{
++			if (!ram)
++			{
++				direccion(o); c.op(LSET, lA);
++				enRam(); c.op(EQ);
++				c.op(SI, VACIO);
++			}
++			for (int i = 0; i < 2; i++)
++			{
++				ini(o.rd, i);
++				if (ram) { c.i32(0); c.mem(LF32, 2, baseRam() + (fija & RAM_MASK) + 4 * i); }
++				else { posRam(); c.mem(LF32, 2, baseRam() + 4 * i); }
++				sf(o.rd, i);
++			}
++			if (!ram)
++			{
++				c.op(SINO);
++				guardarCiclos();
++				c.op(LGET, lA); c.op(CALL, A_L64); c.op(LSET, lL);
++				ini(o.rd, 0); c.op(LGET, lL); c.op(0xA7); si(o.rd, 0);
++				ini(o.rd, 1); c.op(LGET, lL); c.i64(32); c.op(0x88); c.op(0xA7); si(o.rd, 1);
++				c.op(FIN);
++			}
++			return;
++		}
++		const bool f = o.size == 4 && enLocal(o.rd._reg) && esF(o.rd._reg);
++		ini(o.rd);
++		if (ram)
++		{
++			c.i32(0);
++			c.mem(f ? LF32 : cargas[o.size], 0, baseRam() + (fija & RAM_MASK));
++		}
++		else if (conocida)
++		{
++			guardarCiclos();
++			c.i32(fija); c.op(CALL, ayudas[o.size]);
++			if (f) c.op(0xBE);
++		}
++		else
++		{
++			direccion(o); c.op(LSET, lA);
++			enRam(); c.op(EQ);
++			c.op(SI, f ? F32 : I32);
++			posRam(); c.mem(f ? LF32 : cargas[o.size], 0, baseRam());
++			c.op(SINO);
++			// Leer un registro del hardware o la memoria de vídeo es lento también en la consola: sin
++			// contarlo, un bucle que espera a un registro da miles de vueltas de más
++			c.op(LGET, lCiclos); c.i32(16); c.op(SUB); c.op(LSET, lCiclos);
++			guardarCiclos();
++			c.op(LGET, lA); c.op(CALL, ayudas[o.size]);
++			if (f) c.op(0xBE);
++			c.op(FIN);
++		}
++		if (f) sf(o.rd); else si(o.rd);
++	}
++
++	void valorA(const shil_opcode& o, u32 base)	// en la pila: la posición. Guarda el valor
++	{
++		if (o.size == 8)
++		{
++			c.op(LTEE, lI);
++			gf(o.rs2, 0); c.mem(EF32, 2, base);
++			c.op(LGET, lI);
++			gf(o.rs2, 1); c.mem(EF32, 2, base + 4);
++		}
++		else if (o.size == 4 && o.rs2.is_reg() && enLocal(o.rs2._reg) && esF(o.rs2._reg)) { gf(o.rs2); c.mem(EF32, 2, base); }
++		else { gi(o.rs2); c.mem(o.size == 4 ? E32 : o.size == 2 ? E16 : E8, 0, base); }
++	}
++
++	void escribirLento(const shil_opcode& o)
++	{
++		guardarCiclos();
++		c.op(LGET, lA);
++		if (o.size == 8) { gi(o.rs2, 0); gi(o.rs2, 1); c.op(CALL, A_E64); }
++		else { gi(o.rs2); c.op(CALL, o.size == 4 ? A_E32 : o.size == 2 ? A_E16 : A_E8); }
++		c.op(LSET, lCiclos);
++	}
++
++	void escribir(const shil_opcode& o)
++	{
++		u32 fija = 0;
++		direccion(o); c.op(LSET, lA);
++		if (dirDirecta(o, fija) && (fija & 0x1C000000) != 0x0C000000 && fija >> 26 != 0x38)
++		{
++			escribirLento(o);
++			return;
++		}
++		enRam(); c.op(XOR);
++		c.op(LGET, lA); c.i32(12); c.op(SHR_U); c.i32(RAM_MASK >> 12); c.op(AND);
++		c.mem(L8U, 0, (u32)(uintptr_t)puchiPagRam);
++		c.op(OR); c.op(EQZ);
++		c.op(SI, VACIO);
++		posRam();
++		valorA(o, baseRam());
++		c.op(SINO);
++		if (o.size >= 4)
++		{
++			// Colas de escritura: por ellas van los vértices
++			c.op(LGET, lA); c.i32(26); c.op(SHR_U); c.i32(0x38); c.op(EQ);
++			c.op(SI, VACIO);
++			c.op(LGET, lA); c.i32(0x3F); c.op(AND);
++			valorA(o, dirCtx(offsetof(Sh4Context, sq_buffer)));
++			c.op(SINO);
++			escribirLento(o);
++			c.op(FIN);
++		}
++		else
++			escribirLento(o);
++		c.op(FIN);
++	}
++
++	// ---- Coma flotante ----
++
++	// Un f64 en la pila pasa a f32 redondeando como la consola: hacia cero si lo pide el juego (WebAssembly
++	// solo redondea al más cercano, así que se quitan los bits que no caben antes de convertir)
++	void aSimple()
++	{
++		if (rz)
++		{
++			c.op(0xBD); c.i64(-0x20000000LL); c.op(0x83); c.op(0xBF);
++		}
++		c.op(0xB6);
++	}
++	void binF(const shil_opcode& o, u8 op32, u8 op64)
++	{
++		ini(o.rd);
++		if (rz) { gd(o.rs1); gd(o.rs2); c.op(op64); aSimple(); }
++		else { gf(o.rs1); gf(o.rs2); c.op(op32); }
++		sf(o.rd);
++	}
++
++	void ftrv(const shil_opcode& o)
++	{
++		// Cuatro productos escalares en doble precisión, como Flycast: dos columnas de f64x2 por fila de la matriz
++		const u32 xf = dirReg(reg_xf_0);
++		for (int mitad = 0; mitad < 2; mitad++)
++		{
++			for (int i = 0; i < 4; i++)
++			{
++				gd(o.rs1, i); c.simd(0x14);			// f64x2.splat
++				c.i32(0); c.simd(0x5D); c.u(3); c.u(xf + i * 16 + mitad * 8);	// v128.load64_zero
++				c.simd(0x5F);						// f64x2.promote_low_f32x4
++				c.simd(0xF2);						// f64x2.mul
++				if (i > 0) c.simd(0xF0);			// f64x2.add
++			}
++			c.simd(0x5E);							// f32x4.demote_f64x2_zero
++			c.op(LSET, lV[mitad]);
++		}
++		for (int i = 0; i < 4; i++)
++		{
++			ini(o.rd, i);
++			c.op(LGET, lV[i / 2]); c.simd(0x1F); c.op(i & 1);	// f32x4.extract_lane
++			sf(o.rd, i);
++		}
++	}
++
++	// ---- Control ----
++
++	int bloqueActual;
++	void br(u8 o, int etiqueta) { c.op(o, hondo - 1 - etiqueta); }
++	void abrir(u8 o, u8 t = VACIO) { c.op(o, t); hondo++; }
++	void cerrar() { c.op(FIN); hondo--; }
++
++	void fijarPc(u32 pc) { c.i32(0); c.i32(pc); c.mem(E32, 2, dirCtx(offsetof(Sh4Context, pc))); }
++
++	int destino(u32 pc) const
++	{
++		if (finDesconocido[bloqueActual]) return -1;
++		auto it = porPc.find(pc);
++		return it == porPc.end() ? -1 : it->second;
++	}
++
++	void irA(u32 pc, bool ocioso, int bucleProp)
++	{
++		const int k = destino(pc);
++		if (k < 0) { fijarPc(pc); br(BR, 0); return; }
++		if (k == bloqueActual && bucleProp >= 0)
++		{
++			if (ocioso)
++			{
++				// Espera sin cuenta: nada cambia hasta el siguiente tramo, así que se da por pasado
++				c.op(LGET, lCiclos); c.i32(0); c.op(LGET, lCiclos); c.i32(0); c.op(LT_S); c.op(SELECT); c.op(LSET, lCiclos);
++			}
++			br(BR, bucleProp);
++			return;
++		}
++		if (k > bloqueActual) { br(BR, etqBloque0 - k); return; }
++		c.i32(k); c.op(LSET, 0);
++		br(BR, etqBucle);
++	}
++
++	// Un bucle de un solo bloque que solo mira la memoria y no lleva ninguna cuenta: espera a que pase algo
++	bool esEspera(const RuntimeBlockInfo& b) const
++	{
++		Regs hechos, previos, tocados;
++		for (const shil_opcode& o : b.oplist)
++		{
++			switch (o.op)
++			{
++			case shop_ifb: case shop_writem: case shop_sync_sr: case shop_sync_fpscr: case shop_pref: case shop_div1: case shop_illegal: case shop_frswap:
++				return false;
++			default:
++				break;
++			}
++			auto usa = [&](u32 r) { if (!hechos[r]) previos[r] = true; };
++			cadaReg(o.rs1, usa); cadaReg(o.rs2, usa); cadaReg(o.rs3, usa);
++			auto escribe = [&](u32 r) { hechos[r] = true; tocados[r] = true; };
++			cadaReg(o.rd, escribe); cadaReg(o.rd2, escribe);
++		}
++		return (previos & tocados).none();
++	}
++
++	void op(const shil_opcode& o, const RuntimeBlockInfo& b);
++	void bloque(int i);
++	Codigo funcion(Region *r);
++};
++
++void Traductor::op(const shil_opcode& o, const RuntimeBlockInfo& b)
++{
++	auto bin = [&](u8 w) { ini(o.rd); gi(o.rs1); gi(o.rs2); c.op(w); si(o.rd); };
++	auto dos = [&]() {	// resultado de 64 bits en lL: parte baja en rd y alta en rd2
++		c.op(LSET, lL);
++		ini(o.rd); c.op(LGET, lL); c.op(0xA7); si(o.rd);
++		ini(o.rd2); c.op(LGET, lL); c.i64(32); c.op(0x88); c.op(0xA7); si(o.rd2);
++	};
++	auto gu64 = [&](const shil_param& p) { gi(p); c.op(0xAD); };
++	switch (o.op)
++	{
++	case shop_mov32:
++		ini(o.rd);
++		if (enLocal(o.rd._reg) && esF(o.rd._reg)) { gf(o.rs1); sf(o.rd); }
++		else { gi(o.rs1); si(o.rd); }
++		break;
++	case shop_mov64:
++		// Puede ser un intercambio parcial: primero se leen los dos
++		gf(o.rs1, 0); c.op(LSET, lF);
++		ini(o.rd, 1); 
++		if (o.rd._reg + 1 == o.rs1._reg) { /* no pasa: las parejas empiezan en par */ }
++		gf(o.rs1, 1); sf(o.rd, 1);
++		ini(o.rd, 0); c.op(LGET, lF); sf(o.rd, 0);
++		break;
++	case shop_jdyn:
++		gi(o.rs1);
++		if (o.rs2.is_imm()) { c.i32(o.rs2._imm); c.op(ADD); }
++		c.op(LSET, loc[reg_pc_dyn]);
++		break;
++	case shop_jcond:
++		gi(o.rs1); c.op(LSET, loc[reg_pc_dyn]);
++		break;
++	case shop_ifb:
++		guardar(c);
++		guardarCiclos();
++		if (o.rs1._imm) fijarPc(o.rs2._imm);
++		c.i32(o.rs3._imm); c.op(CALL, A_IFB); c.op(LSET, lCiclos);
++		recargar(c);
++		break;
++	case shop_illegal:
++		guardar(c);
++		guardarCiclos();
++		gi(o.rs1); gi(o.rs2); c.op(CALL, A_ILEGAL);
++		recargar(c);
++		break;
++	case shop_readm: leer(o); break;
++	case shop_writem: escribir(o); break;
++	case shop_sync_sr:
++		guardar(c, reg_r0, reg_r7);
++		c.op(CALL, A_SR);
++		recargar(c, reg_r0, reg_r7);
++		break;
++	case shop_sync_fpscr:
++		// Casi siempre cambia la precisión y no el banco: solo entonces hay que cambiar los registros
++		c.i32(0); c.mem(L32, 2, dirReg(reg_fpscr));
++		c.i32(0); c.mem(L32, 2, dirReg(reg_old_fpscr));
++		c.op(XOR); c.i32(1 << 21); c.op(AND);
++		c.op(SI, VACIO);
++		guardar(c, reg_fr_0, reg_fr_15);
++		c.op(CALL, A_FPSCR);
++		recargar(c, reg_fr_0, reg_fr_15);
++		c.op(SINO);
++		c.op(CALL, A_FPSCR);
++		c.op(FIN);
++		break;
++	case shop_frswap:
++		for (int i = 0; i < 16; i++)
++		{
++			c.i32(0); c.mem(LF32, 2, dirReg(reg_xf_0 + i)); c.op(LSET, lF);
++			c.i32(0); c.op(LGET, loc[reg_fr_0 + i]); c.mem(EF32, 2, dirReg(reg_xf_0 + i));
++			c.op(LGET, lF); c.op(LSET, loc[reg_fr_0 + i]);
++		}
++		break;
++	case shop_and: bin(AND); break;
++	case shop_or: bin(OR); break;
++	case shop_xor: bin(XOR); break;
++	case shop_add: bin(ADD); break;
++	case shop_sub: bin(SUB); break;
++	case shop_shl: bin(SHL); break;
++	case shop_shr: bin(SHR_U); break;
++	case shop_sar: bin(SHR_S); break;
++	case shop_ror: bin(ROTR); break;
++	case shop_mul_i32: bin(MUL); break;
++	case shop_not: ini(o.rd); gi(o.rs1); c.i32(-1); c.op(XOR); si(o.rd); break;
++	case shop_neg: ini(o.rd); c.i32(0); gi(o.rs1); c.op(SUB); si(o.rd); break;
++	case shop_adc:
++		gu64(o.rs1); gu64(o.rs2); c.op(0x7C); gu64(o.rs3); c.op(0x7C); dos(); break;
++	case shop_sbc:
++		gu64(o.rs1); gu64(o.rs2); c.op(0x7D); gu64(o.rs3); c.op(0x7D);
++		c.i64(0x1FFFFFFFFLL); c.op(0x83); dos(); break;
++	case shop_negc:
++		c.i64(0); gu64(o.rs1); c.op(0x7D); gu64(o.rs2); c.op(0x7D);
++		c.i64(0x1FFFFFFFFLL); c.op(0x83); dos(); break;
++	case shop_rocl:
++		gi(o.rs1); c.op(LSET, lI); gi(o.rs2); c.op(LSET, lJ);
++		ini(o.rd); c.op(LGET, lI); c.i32(1); c.op(SHL); c.op(LGET, lJ); c.op(OR); si(o.rd);
++		ini(o.rd2); c.op(LGET, lI); c.i32(31); c.op(SHR_U); si(o.rd2);
++		break;
++	case shop_rocr:
++		gi(o.rs1); c.op(LSET, lI); gi(o.rs2); c.op(LSET, lJ);
++		ini(o.rd); c.op(LGET, lI); c.i32(1); c.op(SHR_U); c.op(LGET, lJ); c.i32(31); c.op(SHL); c.op(OR); si(o.rd);
++		ini(o.rd2); c.op(LGET, lI); c.i32(1); c.op(AND); si(o.rd2);
++		break;
++	case shop_swaplb:
++		ini(o.rd);
++		gi(o.rs1); c.i32(0xFFFF0000); c.op(AND);
++		gi(o.rs1); c.i32(8); c.op(SHL); c.i32(0xFF00); c.op(AND); c.op(OR);
++		gi(o.rs1); c.i32(8); c.op(SHR_U); c.i32(0xFF); c.op(AND); c.op(OR);
++		si(o.rd);
++		break;
++	case shop_shld:
++	case shop_shad:
++	{
++		const u8 der = o.op == shop_shld ? SHR_U : SHR_S;
++		gi(o.rs1); c.op(LSET, lI); gi(o.rs2); c.op(LSET, lJ);
++		ini(o.rd);
++		// A la izquierda si es positivo; a la derecha, (~n & 31) + 1: de una en una para llegar a 32
++		c.op(LGET, lI); c.op(LGET, lJ); c.op(SHL);
++		c.op(LGET, lI); c.op(LGET, lJ); c.i32(-1); c.op(XOR); c.i32(31); c.op(AND); c.op(der); c.i32(1); c.op(der);
++		c.op(LGET, lJ); c.i32(0); c.op(GE_S);
++		c.op(SELECT);
++		si(o.rd);
++		break;
++	}
++	case shop_ext_s8: ini(o.rd); gi(o.rs1); c.op(0xC0); si(o.rd); break;
++	case shop_ext_s16: ini(o.rd); gi(o.rs1); c.op(0xC1); si(o.rd); break;
++	case shop_mul_u16:
++		ini(o.rd); gi(o.rs1); c.i32(0xFFFF); c.op(AND); gi(o.rs2); c.i32(0xFFFF); c.op(AND); c.op(MUL); si(o.rd); break;
++	case shop_mul_s16:
++		ini(o.rd); gi(o.rs1); c.op(0xC1); gi(o.rs2); c.op(0xC1); c.op(MUL); si(o.rd); break;
++	case shop_mul_u64: gi(o.rs1); c.op(0xAD); gi(o.rs2); c.op(0xAD); c.op(0x7E); dos(); break;
++	case shop_mul_s64: gi(o.rs1); c.op(0xAC); gi(o.rs2); c.op(0xAC); c.op(0x7E); dos(); break;
++	case shop_div32u:
++		gu64(o.rs3); c.i64(32); c.op(0x86); gu64(o.rs1); c.op(0x84); c.op(LSET, lL);
++		gi(o.rs2); c.op(LTEE, lI);
++		c.op(SI, I64);
++		// cociente (32 bits) | resto << 32
++		c.op(LGET, lL); c.op(LGET, lI); c.op(0xAD); c.op(0x80); c.i64(0xFFFFFFFFLL); c.op(0x83);
++		c.op(LGET, lL); c.op(LGET, lI); c.op(0xAD); c.op(0x82); c.i64(32); c.op(0x86); c.op(0x84);
++		c.op(SINO);
++		c.op(LGET, lL); c.i64(32); c.op(0x86);
++		c.op(FIN);
++		dos();
++		break;
++	case shop_div32s:
++		gi(o.rs1); gi(o.rs2); gi(o.rs3); c.op(CALL, A_DIV32S); dos(); break;
++	case shop_div32p2:
++		// Corrección final de la división: T lleva el signo del cociente en el bit 31
++		gi(o.rs1); c.op(LSET, lI); gi(o.rs2); c.op(LSET, lJ); gi(o.rs3); c.op(LSET, lA);
++		ini(o.rd);
++		c.op(LGET, lA); c.i32(0); c.op(GE_S);
++		c.op(SI, I32);
++		c.op(LGET, lI); c.i32(0); c.op(LGET, lJ); c.op(LGET, lA); c.i32(1); c.op(AND); c.op(SELECT); c.op(SUB);
++		c.op(SINO);
++		c.op(LGET, lI); c.op(LGET, lJ); c.i32(0); c.op(GT_S); c.op(SUB);
++		c.op(LGET, lJ); c.i32(0); c.op(LGET, lA); c.i32(1); c.op(AND); c.op(SELECT); c.op(ADD);
++		c.op(FIN);
++		si(o.rd);
++		break;
++	case shop_div1:
++		gi(o.rs1); gi(o.rs2); gi(o.rs3); c.op(CALL, A_DIV1); dos(); break;
++	case shop_cvt_f2i_t:
++		// Un valor que no es un número da 0x80000000; el resto se recorta como aquí
++		gf(o.rs1); c.op(LSET, lF);
++		ini(o.rd);
++		c.op(LGET, lF); c.op(0xFC); c.u(0);
++		c.i32(0x80000000);
++		c.op(LGET, lF); c.op(LGET, lF); c.op(0x5B);
++		c.op(SELECT);
++		si(o.rd);
++		break;
++	case shop_cvt_i2f_n:
++	case shop_cvt_i2f_z:
++		ini(o.rd);
++		gi(o.rs1);
++		if (rz) { c.op(0xB7); aSimple(); }
++		else c.op(0xB2);
++		sf(o.rd);
++		break;
++	case shop_pref:
++		gi(o.rs1); c.op(LTEE, lA); c.i32(26); c.op(SHR_U); c.i32(0x38); c.op(EQ);
++		c.op(SI, VACIO);
++		guardarCiclos();
++		c.op(LGET, lA); c.op(CALL, A_SQ); c.op(LSET, lCiclos);
++		c.op(FIN);
++		break;
++	case shop_test: ini(o.rd); gi(o.rs1); gi(o.rs2); c.op(AND); c.op(EQZ); si(o.rd); break;
++	case shop_seteq: bin(EQ); break;
++	case shop_setge: bin(GE_S); break;
++	case shop_setgt: bin(GT_S); break;
++	case shop_setae: bin(GE_U); break;
++	case shop_setab: bin(GT_U); break;
++	case shop_setpeq:
++		// Algún byte igual: (x - 0x01010101) & ~x & 0x80808080
++		gi(o.rs1); gi(o.rs2); c.op(XOR); c.op(LSET, lI);
++		ini(o.rd);
++		c.op(LGET, lI); c.i32(0x01010101); c.op(SUB); c.op(LGET, lI); c.i32(-1); c.op(XOR); c.op(AND); c.i32(0x80808080); c.op(AND);
++		c.i32(0); c.op(NE);
++		si(o.rd);
++		break;
++	case shop_xtrct: ini(o.rd); gi(o.rs1); c.i32(16); c.op(SHR_U); gi(o.rs2); c.i32(16); c.op(SHL); c.op(OR); si(o.rd); break;
++	case shop_fadd: binF(o, 0x92, 0xA0); break;
++	case shop_fsub: binF(o, 0x93, 0xA1); break;
++	case shop_fmul: binF(o, 0x94, 0xA2); break;
++	case shop_fdiv: binF(o, 0x95, 0xA3); break;
++	case shop_fabs: ini(o.rd); gf(o.rs1); c.op(0x8B); sf(o.rd); break;
++	case shop_fneg: ini(o.rd); gf(o.rs1); c.op(0x8C); sf(o.rd); break;
++	case shop_fsqrt:
++		ini(o.rd);
++		if (rz) { gd(o.rs1); c.op(0x9F); aSimple(); }
++		else { gf(o.rs1); c.op(0x91); }
++		sf(o.rd);
++		break;
++	case shop_fsrra: ini(o.rd); c.f32(0x3F800000); gf(o.rs1); c.op(0x91); c.op(0x95); sf(o.rd); break;
++	case shop_fmac:
++		ini(o.rd);
++		gd(o.rs2); gd(o.rs3); c.op(0xA2); gd(o.rs1); c.op(0xA0); aSimple();
++		sf(o.rd);
++		break;
++	case shop_fipr:
++		ini(o.rd);
++		for (int i = 0; i < 4; i++) { gd(o.rs1, i); gd(o.rs2, i); c.op(0xA2); if (i) c.op(0xA0); }
++		c.op(0xB6);
++		sf(o.rd);
++		break;
++	case shop_ftrv: ftrv(o); break;
++	case shop_fsca:
++		gi(o.rs1); c.i32(0xFFFF); c.op(AND); c.i32(3); c.op(SHL); c.op(LSET, lI);
++		for (int i = 0; i < 2; i++) { ini(o.rd, i); c.op(LGET, lI); c.mem(LF32, 2, (u32)(uintptr_t)sin_table + 4 * i); sf(o.rd, i); }
++		break;
++	case shop_fseteq: ini(o.rd); gf(o.rs1); gf(o.rs2); c.op(0x5B); si(o.rd); break;
++	case shop_fsetgt: ini(o.rd); gf(o.rs1); gf(o.rs2); c.op(0x5E); si(o.rd); break;
++	default:
++		die("Operación sin traducir");
++	}
++}
++
++void Traductor::bloque(int i)
++{
++	const RuntimeBlockInfo& b = *bloques[i];
++	bloqueActual = i;
++	const bool cond = BET_GET_CLS(b.BlockType) == BET_CLS_COND;
++	const bool propio = (cond || b.BlockType == BET_StaticJump) && (destino(b.BranchBlock) == i || (b.NextBlock != NullAddress && destino(b.NextBlock) == i));
++	const bool ocioso = propio && esEspera(b);
++	int bucle = -1;
++	const int fuera = hondo;
++	if (propio) { bucle = hondo; abrir(BUCLE); }
++
++	// ¿Se ha acabado el tramo? La cabecera del bucle principal lo mira
++	c.op(LGET, lCiclos); c.i32(0); c.op(LE_S);
++	abrir(SI);
++	c.i32(i); c.op(LSET, 0); br(BR, etqBucle);
++	cerrar();
++	c.op(LGET, lCiclos); c.i32(b.guest_cycles); c.op(SUB); c.op(LSET, lCiclos);
++
++	for (const shil_opcode& o : b.oplist)
++		op(o, b);
++
++	switch (b.BlockType)
++	{
++	case BET_StaticJump:
++	case BET_StaticCall:
++		irA(b.BranchBlock, ocioso, bucle);
++		break;
++	case BET_Cond_0:
++	case BET_Cond_1:
++		c.op(LGET, loc[b.has_jcond ? reg_pc_dyn : reg_sr_T]);
++		if (b.BlockType == BET_Cond_0) c.op(EQZ);
++		abrir(SI);
++		irA(b.BranchBlock, ocioso, bucle);
++		cerrar();
++		irA(b.NextBlock, ocioso, bucle);
++		break;
++	case BET_StaticIntr:
++	{
++		const u32 sig = b.NextBlock != NullAddress ? b.NextBlock : b.BranchBlock;
++		c.i32(0); c.mem(L32, 2, dirCtx(offsetof(Sh4Context, interrupt_pend)));
++		abrir(SI);
++		fijarPc(sig);
++		c.i32(1); c.op(LSET, lSalida); br(BR, 0);
++		cerrar();
++		irA(sig, false, bucle);
++		break;
++	}
++	case BET_DynamicIntr:
++		c.i32(1); c.op(LSET, lSalida);
++		[[fallthrough]];
++	default:
++		c.i32(0); c.op(LGET, loc[reg_pc_dyn]); c.mem(E32, 2, dirCtx(offsetof(Sh4Context, pc)));
++		br(BR, 0);
++		break;
++	}
++	if (propio) cerrar();
++	c.op(UNREACH);
++	verify(hondo == fuera);
++}
++
++Codigo Traductor::funcion(Region *r)
++{
++	region = r;
++	rz = rm == 1 && puchiAjustes[0];
++	anotarRegs();
++	// pc_dyn hace falta aunque ninguna operación lo nombre
++	if (loc[reg_pc_dyn] < 0) loc[reg_pc_dyn] = local(I32);
++	lCiclos = local(I32); lSalida = local(I32); lA = local(I32); lI = local(I32); lJ = local(I32);
++	lL = local(I64); lF = local(F32);
++	lV[0] = local(V128); lV[1] = local(V128);
++
++	const int n = bloques.size();
++	hondo = 0;
++	abrir(BLOQUE);					// 0: salida
++	etqBucle = hondo; abrir(BUCLE);	// 1: bucle principal
++	etqBloque0 = hondo + n - 1;
++	for (int i = 0; i < n; i++) abrir(BLOQUE);	// el último abierto es el del bloque 0
++	// Cabecera: si se ha acabado el tramo, se empieza otro aquí mismo cuando no hay nada pendiente
++	c.op(LGET, lCiclos); c.i32(0); c.op(LE_S);
++	abrir(SI);
++	c.i32(0); c.mem(L32, 2, dirCtx(offsetof(Sh4Context, sh4_sched_next))); c.i32(SH4_TIMESLICE); c.op(SUB); c.op(LTEE, lI);
++	c.i32(0); c.op(LT_S);
++	c.i32(0); c.mem(L32, 2, dirCtx(offsetof(Sh4Context, interrupt_pend))); c.op(OR);
++	c.i32(0); c.mem(L32, 2, (u32)(uintptr_t)&forzado); c.op(OR);
++	abrir(SI);
++	c.i32(0);
++	c.op(LGET, 0); c.i32(2); c.op(SHL); c.mem(L32, 2, (u32)(uintptr_t)r->pcs.data());
++	c.mem(E32, 2, dirCtx(offsetof(Sh4Context, pc)));
++	br(BR, 0);
++	cerrar();
++	c.i32(0); c.op(LGET, lI); c.mem(E32, 2, dirCtx(offsetof(Sh4Context, sh4_sched_next)));
++	c.op(LGET, lCiclos); c.i32(SH4_TIMESLICE); c.op(ADD); c.op(LSET, lCiclos);
++	cerrar();
++	c.op(LGET, 0); c.op(BRTABLE); c.u(n - 1);
++	for (int i = 0; i < n; i++) c.u(i);
++	for (int i = 0; i < n; i++)
++	{
++		cerrar();
++		bloque(i);
++	}
++	cerrar();
++	c.op(UNREACH);
++	cerrar();
++	verify(hondo == 0);
++
++	Codigo f;
++	f.u(locales.size());
++	for (u8 t : locales) { f.u(1); f.op(t); }
++	recargar(f);
++	f.i32(0); f.mem(L32, 2, dirCtx(offsetof(Sh4Context, cycle_counter))); f.op(LSET, lCiclos);
++	f.b.insert(f.b.end(), c.b.begin(), c.b.end());
++	guardar(f);
++	f.i32(0); f.op(LGET, lCiclos); f.mem(E32, 2, dirCtx(offsetof(Sh4Context, cycle_counter)));
++	f.op(LGET, lSalida);
++	f.op(FIN);
++	return f;
++}
++
++// ---- Módulo con varias regiones ----
++
++void seccion(Codigo& m, u8 id, const Codigo& c) { m.op(id); m.bloque(c); }
++
++u32 nuevaCasilla()
++{
++	if (casillasLibres.empty())
++	{
++		static u32 siguiente = 0;
++		if (siguiente == 0)
++			siguiente = puchiTamTabla();
++		for (u32 i = 0; i < 256; i++)
++			casillasLibres.push_back(siguiente + 255 - i);
++		siguiente += 256;
++	}
++	const u32 c = casillasLibres.back();
++	casillasLibres.pop_back();
++	return c;
++}
++
++void traducirCola()
++{
++	if (cola.empty())
++		return;
++	const double t0 = emscripten_get_now();
++	std::vector<Pendiente> lote;
++	lote.swap(cola);
++	std::vector<Region *> nuevas;
++	std::vector<Codigo> cuerpos;
++	for (const Pendiente& p : lote)
++	{
++		u32 *cel = celda(p.pc);
++		if (cel == nullptr)
++			continue;
++		if (*cel & COMPILADO)
++		{
++			if (buscar(*cel, p.pc, p.modo))
++				continue;
++		}
++		else
++			*cel = 0;
++		auto t = std::make_unique<Traductor>();
++		if (!t->decodificar(p.pc, p.modo, 48))
++			continue;
++		Region *r = new Region;
++		r->id = ++idRegion;
++		r->modo = p.modo;
++		for (auto& b : t->bloques)
++			r->pcs.push_back(b->vaddr);
++		r->casilla = nuevaCasilla();
++		cuerpos.push_back(t->funcion(r));
++		r->rangos = std::move(t->rangos);
++		nuevas.push_back(r);
++		puchiMedidas.bloques += t->bloques.size();
++		puchiMedidas.instrucciones += t->instrucciones;
++		// Se apunta ya, para que las siguientes del lote no repitan sus bloques
++		for (size_t i = 0; i < r->pcs.size(); i++)
++		{
++			u32 *k = celda(r->pcs[i]);
++			u32 e;
++			if (entradasLibres.empty()) { e = entradas.size(); entradas.push_back({}); }
++			else { e = entradasLibres.back(); entradasLibres.pop_back(); }
++			entradas[e] = { r->pcs[i], r->modo, (u16)i, r, *k & COMPILADO ? *k & ~COMPILADO : 0 };
++			*k = e | COMPILADO;
++		}
++		for (Rango& g : r->rangos)
++		{
++			g.copia.assign(&mem_b[g.desde], &mem_b[g.desde] + g.tam);
++			for (u32 l = g.desde >> 5; l <= (g.desde + g.tam - 1) >> 5; l++)
++				ponerLinea(lineas, l);
++			for (u32 q = g.desde >> 12; q <= (g.desde + g.tam - 1) >> 12; q++)
++			{
++				auto& v = regionesPag[q];
++				if (std::find(v.begin(), v.end(), r) == v.end())
++					v.push_back(r);
++				puchiPagRam[q] = 1;
++			}
++		}
++	}
++	if (nuevas.empty())
++		return;
++
++	Codigo m;
++	static const u8 cabecera[8] = { 0, 'a', 's', 'm', 1, 0, 0, 0 };
++	m.b.assign(cabecera, cabecera + 8);
++	Codigo s;
++	s.u(7);
++	auto tipo = [&](std::initializer_list<u8> e, std::initializer_list<u8> r) { s.op(0x60); s.u(e.size()); for (u8 x : e) s.op(x); s.u(r.size()); for (u8 x : r) s.op(x); };
++	tipo({ I32 }, { I32 }); tipo({ I32 }, { I64 }); tipo({ I32, I32 }, { I32 }); tipo({ I32, I32, I32 }, { I32 });
++	tipo({}, {}); tipo({ I32, I32, I32 }, { I64 }); tipo({ I32, I32 }, {});
++	seccion(m, 1, s);
++	s = {};
++	s.u(A_TOTAL + 2);
++	auto nombre = [&](const std::string& n) { s.u(1); s.op('e'); s.u(n.size()); for (char x : n) s.op(x); };
++	for (int i = 0; i < A_TOTAL; i++) { nombre("f" + std::to_string(i)); s.op(0); s.u(tipoAyuda[i]); }
++	nombre("m"); s.op(2); s.op(0); s.u(0);
++	nombre("t"); s.op(1); s.op(0x70); s.op(0); s.u(0);
++	seccion(m, 2, s);
++	s = {};
++	s.u(nuevas.size());
++	for (size_t i = 0; i < nuevas.size(); i++) s.u(0);
++	seccion(m, 3, s);
++	s = {};
++	s.u(nuevas.size());
++	u32 mayor = 0;
++	for (size_t i = 0; i < nuevas.size(); i++)
++	{
++		s.u(0); s.i32(nuevas[i]->casilla); s.op(FIN); s.u(1); s.u(A_TOTAL + i);
++		mayor = std::max(mayor, nuevas[i]->casilla);
++	}
++	seccion(m, 9, s);
++	s = {};
++	s.u(cuerpos.size());
++	for (const Codigo& f : cuerpos) s.bloque(f);
++	seccion(m, 10, s);
++
++	static const u32 ayudas[A_TOTAL] = {
++		(u32)(uintptr_t)&pl8, (u32)(uintptr_t)&pl16, (u32)(uintptr_t)&pl32, (u32)(uintptr_t)&pl64,
++		(u32)(uintptr_t)&pe8, (u32)(uintptr_t)&pe16, (u32)(uintptr_t)&pe32, (u32)(uintptr_t)&pe64,
++		(u32)(uintptr_t)&psq, (u32)(uintptr_t)&pifb, (u32)(uintptr_t)&psr, (u32)(uintptr_t)&pfpscr,
++		(u32)(uintptr_t)&pdiv32s, (u32)(uintptr_t)&pdiv1, (u32)(uintptr_t)&pilegal,
++	};
++	puchiMedidas.vivas += nuevas.size();
++	if (!puchiInstanciar(m.b.data(), m.b.size(), ayudas, A_TOTAL, mayor + 1))
++	{
++		// No debería pasar. Sin esas regiones, y sin volver a intentarlo pronto
++		for (Region *r : nuevas)
++		{
++			invalidaciones[r->pcs[0]] += 6;
++			quitarRegion(r);
++		}
++		ERROR_LOG(DYNAREC, "módulo rechazado: %d regiones, desde %08x", (int)nuevas.size(), lote[0].pc);
++	}
++	puchiMedidas.regiones += nuevas.size();
++	puchiMedidas.modulos++;
++	puchiMedidas.kb += m.b.size() / 1024;
++	puchiMedidas.ms += emscripten_get_now() - t0;
++}
++}
++
++// ---- Bucle principal ----
++
++class PuchiSh4 : public Sh4Interpreter
++{
++public:
++	using Sh4Interpreter::ReadNexOp;
++	using Sh4Interpreter::ExecuteOpcode;
++	void Init() override
++	{
++		Sh4Interpreter::Init();
++		::ctx = Sh4Interpreter::ctx;
++	}
++	void Reset(bool hard) override
++	{
++		Sh4Interpreter::Reset(hard);
++		::ctx = Sh4Interpreter::ctx;
++		vaciarTodo();
++		invalidaciones.clear();
++		memset(lineasSinLiteral, 0, sizeof(lineasSinLiteral));
++	}
++	void ResetCache() override { vaciarTodo(); }
++	void Term() override
++	{
++		vaciarTodo();
++		Sh4Interpreter::Term();
++	}
++	void Stop() override
++	{
++		cicloPendiente = 0;
++		Sh4Interpreter::Stop();
++	}
++	void Run() override;
++
++	void bloqueInterpretado();
++};
++
++void PuchiSh4::bloqueInterpretado()
++{
++	puchiMedidas.interpretadas++;
++	for (int i = 0; i < 512; i++)
++	{
++		const u32 op = ReadNexOp();
++		ExecuteOpcode(op);
++		const sh4_opcodelistentry *d = OpDesc[op];
++		if (d->SetPC() || d->SetSR() || d->SetFPSCR())
++			break;
++	}
++}
++
++void PuchiSh4::Run()
++{
++	Sh4Context *c = Sh4Interpreter::ctx;
++	Instance = this;
++	dentro = false;
++	int espera = 0;
++	try {
++		do
++		{
++			try {
++				if (mmu_enabled())
++				{
++					// Windows CE: con la memoria virtual, todo con el intérprete
++					sh4cycles.setRatio(8);
++					do {
++						const u32 op = ReadNexOp();
++						ExecuteOpcode(op);
++					} while (c->cycle_counter > 0);
++				}
++				else
++				{
++					sh4cycles.setRatio(1);
++					while (c->cycle_counter > 0)
++					{
++						const u32 pc = c->pc;
++						u32 *cel = celda(pc);
++						if (cel == nullptr || c->sr.FD)
++						{
++							bloqueInterpretado();
++							continue;
++						}
++						const u8 modo = modoDe(c->fpscr);
++						const u32 v = *cel;
++						if (v & COMPILADO)
++						{
++							u32 i = v & ~COMPILADO;
++							const Entrada *e = &entradas[i];
++							if (e->pc != pc || e->modo != modo)
++								e = buscar(v, pc, modo);
++							if (e != nullptr)
++							{
++								puchiMedidas.entradas++;
++								dentro = true;
++								const int r = ((int (*)(int))(uintptr_t)e->region->casilla)(e->num);
++								dentro = false;
++								if (r && c->interrupt_pend)
++									UpdateINTC();
++								continue;
++							}
++							// El mismo sitio con otro modo: se cuenta aparte
++							cola.push_back({ pc, modo });
++							traducirCola();
++							if (buscar(*cel, pc, modo) == nullptr)
++								bloqueInterpretado();
++							continue;
++						}
++						if (!(v & EN_COLA))
++						{
++							u32 limite = puchiAjustes[1];
++							if (v + 1 >= limite)
++							{
++								const auto it = invalidaciones.find(pc);
++								if (it != invalidaciones.end())
++									limite <<= std::min<u32>(it->second, 12);
++							}
++							if (v + 1 >= limite)
++							{
++								*cel = EN_COLA;
++								cola.push_back({ pc, modo });
++							}
++							else
++								*cel = v + 1;
++						}
++						bloqueInterpretado();
++					}
++				}
++				// Fin del tramo
++				forzado = 0;
++				forzar = false;
++				if (!muertas.empty())
++					enterrar();
++				if (cicloPendiente > 0)
++				{
++					c->cycle_counter += cicloPendiente;
++					cicloPendiente = 0;
++					if (c->cycle_counter > 0)
++						continue;
++				}
++				if (!cola.empty() && (cola.size() >= 24 || ++espera >= 40))
++				{
++					espera = 0;
++					if (puchiMedidas.kb > 48 * 1024 || puchiMedidas.vivas > 12000)
++						vaciarTodo();
++					else
++						traducirCola();
++				}
++				puchiMedidas.tramos++;
++				c->cycle_counter += SH4_TIMESLICE;
++				UpdateSystem_INTC();
++			} catch (const SH4ThrownException& ex) {
++				dentro = false;
++				Do_Exception(ex.epc, ex.expEvn);
++				sh4cycles.addCycles(5);
++			}
++		} while (c->CpuRunning);
++	} catch (const debugger::Stop&) {
++	}
++	dentro = false;
++	c->CpuRunning = false;
++	Instance = nullptr;
++}
++
++Sh4Executor *Get_Sh4Recompiler()
++{
++	return new PuchiSh4();
++}
++
++#ifdef PUCHI_PRUEBAS
++#include "emulator.h"
++#include "prueba_rec.inc"
++#endif
++#endif
+diff --git a/core/reios/gdrom_hle.cpp b/core/reios/gdrom_hle.cpp
+index 99c493c..6331531 100644
+--- a/core/reios/gdrom_hle.cpp
++++ b/core/reios/gdrom_hle.cpp
+@@ -4,6 +4,7 @@
+ 	Bits and pieces from redream (https://github.com/inolen/redream)
+ */
+ 
++#include "rec-wasm/puchi.h"
+ #include <cstdio>
+ #include "types.h"
+ #include "hw/sh4/sh4_mem.h"
+@@ -175,6 +176,7 @@ static void GDROM_HLE_ReadTOC()
+ 		if (pDst != NULL)
+ 		{
+ 			memcpy(pDst, toc, sizeof(toc));
++			puchiEscrito(pDst, sizeof(toc));
+ 			return;
+ 		}
+ 	}
+@@ -192,6 +194,7 @@ static void readSectors(u32 addr, u32 sector, u32 count, bool virtualAddr)
+ 		if (pDst != NULL)
+ 		{
+ 			libGDR_ReadSector(pDst, sector, count, 2048);
++			puchiEscrito(pDst, count * 2048);
+ 			return;
+ 		}
+ 	}
+@@ -292,7 +295,10 @@ static void GDCC_HLE_GETSCD()
+ 	verify(scd[3] == size);
+ 
+ 	if (!mmu_enabled() && GetMemPtr(dest, size) != NULL)
++	{
+ 		memcpy(GetMemPtr(dest, size), scd, size);
++		puchiEscrito(GetMemPtr(dest, size), size);
++	}
+ 	else
+ 	{
+ 		for (u32 i = 0; i < size; i++)
+diff --git a/core/rend/gles/gles.cpp b/core/rend/gles/gles.cpp
+index 945ecf7..2ce3985 100644
+--- a/core/rend/gles/gles.cpp
++++ b/core/rend/gles/gles.cpp
+@@ -1184,7 +1184,7 @@ bool OpenGLRenderer::renderFrame(int width, int height)
+ 		ShaderUniforms.Set(&it.second);
+ 		resetN2UniformCache(&it.second);
+ 	}
+-#ifndef GLES2
++#if !defined(GLES2) && !defined(__EMSCRIPTEN__) /* en WebGL 2 está siempre activado y pedirlo es un error */
+ 	if (gl.prim_restart_fixed_supported)
+ 		glEnable(GL_PRIMITIVE_RESTART_FIXED_INDEX);
+ #ifndef GLES
+diff --git a/core/rend/gles/gltex.cpp b/core/rend/gles/gltex.cpp
+index 075b8eb..8ae2225 100644
+--- a/core/rend/gles/gltex.cpp
++++ b/core/rend/gles/gltex.cpp
+@@ -1,3 +1,4 @@
++#include "rec-wasm/puchi.h"
+ #include "glcache.h"
+ #include "gles.h"
+ #include "hw/pvr/pvr_mem.h"
+@@ -266,6 +267,7 @@ void ReadRTTBuffer()
+ 
+ 			WriteTextureToVRam(w, h, p, dst, gl.rendContext->fb_W_CTRL, linestride, gl.rendContext->fbClip);
+ 		}
++		puchiEscrito(dst, linestride * h);
+ 		glCheck();
+ 	}
+ 	else
+diff --git a/shell/cmake/DetectArchitecture.cmake b/shell/cmake/DetectArchitecture.cmake
+index 9a4b855..8d9ccc7 100644
+--- a/shell/cmake/DetectArchitecture.cmake
++++ b/shell/cmake/DetectArchitecture.cmake
+@@ -21,6 +21,7 @@ function(detect_architecture symbol arch)
+     endif()
+ endfunction()
+ 
++detect_architecture("__EMSCRIPTEN__" wasm32)
+ detect_architecture("__ARM64__" arm64)
+ detect_architecture("__aarch64__" arm64)
+ detect_architecture("_M_ARM64" arm64)
+diff --git a/shell/libretro/libretro.cpp b/shell/libretro/libretro.cpp
+index 1117ca1..e7145ff 100644
+--- a/shell/libretro/libretro.cpp
++++ b/shell/libretro/libretro.cpp
+@@ -786,8 +786,26 @@ static bool retro_refresh_av_info()
+ 	return false;
+ }
+ 
++#ifdef __EMSCRIPTEN__
++#include <emscripten.h>
++// El lienzo de la app, a la medida de la imagen del juego antes de dibujarla: un juego puede pasar de 640 x 480
++// a 320 x 240 (vídeos y menús que pinta el procesador) y se quedaría en una esquina
++EM_JS_DEPS(puchi_lienzo, "$specialHTMLTargets");
++EM_JS(void, puchiLienzo, (int w, int h), {
++	const l = specialHTMLTargets['!lienzo'];
++	if (l && (l.width !== w || l.height !== h)) {
++		l.width = w;
++		l.height = h;
++	}
++});
++#endif
++
+ void retro_resize_renderer(int w, int h, float aspectRatio)
+ {
++#ifdef __EMSCRIPTEN__
++	if (w >= 4 && h >= 4)
++		puchiLienzo(w, h);
++#endif
+ 	if (w == framebufferWidth && h == framebufferHeight && aspectRatio == framebufferAspectRatio)
+ 		return;
+ 	if (w < 4 || h < 4)

@@ -2,7 +2,7 @@
  * Preferencias del usuario. Son comodidades de este iPhone, así que van en localStorage; si no
  * está disponible, la app funciona con los valores por defecto.
  */
-import type { DibujoN64, ResolucionGc, ResolucionN64, ResolucionPsx } from './resolucion'
+import type { DibujoN64, ResolucionDc, ResolucionGc, ResolucionN64, ResolucionPsx } from './resolucion'
 import { useSyncExternalStore } from 'react'
 import type { Sistema } from './sistemas'
 import type { IdTema, PaletaGb } from './temas'
@@ -70,6 +70,8 @@ export interface Ajustes {
   resolucionPsx: ResolucionPsx
   /** Resolución interna de GameCube: x1 (640 x 480, la de la consola), x2 o x3. Al volver a abrir el juego */
   resolucionGc: ResolucionGc
+  /** Dreamcast (v0.87.0): resolución con la que dibuja, x1, x1,5 o x2 */
+  resolucionDc: ResolucionDc
   /**
    * GameCube (v0.81.0): el código del juego traducido a WebAssembly hace de procesador; sin él, el intérprete
    * de Dolphin, mucho más lento. Al volver a abrir el juego
@@ -186,6 +188,8 @@ export interface Ajustes {
   biosNeoGeo?: { nombre: string; tam: number }
   /** BIOS de Saturn del usuario (v0.54.0, opcional): su nombre y tamaño; los datos van en IndexedDB */
   biosSaturn?: { nombre: string; tam: number }
+  /** BIOS de Dreamcast del usuario (v0.87.0, opcional): su nombre y tamaño; los datos van en IndexedDB */
+  biosDc?: { nombre: string; tam: number }
   /** BIOS del Mega CD del usuario (v0.75.0, obligatorias): una por región, con su nombre y tamaño; los datos van en IndexedDB */
   biosMcd?: Partial<Record<'U' | 'E' | 'J', { nombre: string; tam: number }>>
   /** Última copia de partidas guardada fuera del iPhone (compartida o descargada) */
@@ -241,6 +245,7 @@ export const POR_DEFECTO: Ajustes = {
   migradoResolucion: true,
   resolucionPsx: '1',
   resolucionGc: '1',
+  resolucionDc: '1',
   traductorGc: true,
   dosHilosGc: false,
   sombreadoresGc: true,

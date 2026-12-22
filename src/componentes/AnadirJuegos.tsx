@@ -70,7 +70,7 @@ export function useAnadirJuegos(alTerminar: () => void | Promise<void>, desde?: 
       discos = grupos.discos
       resto = grupos.resto
       sbis = grupos.sbis
-      for (const n of grupos.incompletos) fallidos.push(`${n} (falta su .bin: elígelos juntos)`)
+      for (const n of grupos.incompletos) fallidos.push(/\.gdi$/i.test(n) ? `${n} (faltan pistas: elige el .gdi y todos sus ficheros juntos)` : `${n} (falta su .bin: elígelos juntos)`)
       for (const n of grupos.sinHoja) fallidos.push(`${n} (falta su .cue: elígelos juntos)`)
       // Discos que se reconocen pero no se abren (de Wii, con las extensiones de los de GameCube)
       for (const r of grupos.rechazados) motivos.push(`«${r.nombre}» no se ha añadido: ${r.motivo}`)

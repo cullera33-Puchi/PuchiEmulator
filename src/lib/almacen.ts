@@ -355,6 +355,21 @@ export async function guardarBiosSaturn(datos: ArrayBuffer | null): Promise<void
   await terminar(tx)
 }
 
+/** BIOS de Dreamcast del usuario (v0.87.0, opcional): 2 MB */
+const CLAVE_BIOS_DC = 'bios:dc'
+
+export function leerBiosDc(): Promise<ArrayBuffer | undefined> {
+  return leer<ArrayBuffer>('roms', CLAVE_BIOS_DC)
+}
+
+export async function guardarBiosDc(datos: ArrayBuffer | null): Promise<void> {
+  const bd = await abrir()
+  const tx = bd.transaction(['roms'], 'readwrite')
+  if (datos) tx.objectStore('roms').put(datos, CLAVE_BIOS_DC)
+  else tx.objectStore('roms').delete(CLAVE_BIOS_DC)
+  await terminar(tx)
+}
+
 /** BIOS del Mega CD del usuario (v0.75.0, obligatoria): una por región (U, E y J), de 128 KB cada una */
 const claveBiosMcd = (region: 'U' | 'E' | 'J') => `bios:mcd-${region.toLowerCase()}`
 

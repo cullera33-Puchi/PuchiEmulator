@@ -27,6 +27,8 @@ REPOS = {
     'gg': 'Sega_-_Game_Gear',
     'md': 'Sega_-_Mega_Drive_-_Genesis',
     'saturn': 'Sega_-_Saturn',
+    # Dreamcast (v0.87.0)
+    'dc': 'Sega_-_Dreamcast',
     # Mega CD (v0.75.0)
     'mcd': 'Sega_-_Mega-CD_-_Sega_CD',
     # Neo Geo (v0.53.0): las de FinalBurn Neo, con los nombres de sus juegos, solo las de Neo Geo

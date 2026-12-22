@@ -4,8 +4,8 @@
  */
 import { unzipSync } from 'fflate'
 
-export type Sistema = 'gb' | 'gbc' | 'gba' | 'nes' | 'snes' | 'n64' | 'gc' | 'psx' | 'ps2' | 'nds' | 'sms' | 'gg' | 'md' | 'mcd' | 'neogeo' | 'saturn'
-export type NombreNucleo = 'mgba' | 'snes9x' | 'melonds' | 'fceumm' | 'genesis' | 'n64' | 'psx' | 'fbneo' | 'yabause' | 'play' | 'play2h' | 'dolphin' | 'dolphin2h'
+export type Sistema = 'gb' | 'gbc' | 'gba' | 'nes' | 'snes' | 'n64' | 'gc' | 'psx' | 'ps2' | 'nds' | 'sms' | 'gg' | 'md' | 'mcd' | 'neogeo' | 'saturn' | 'dc'
+export type NombreNucleo = 'mgba' | 'snes9x' | 'melonds' | 'fceumm' | 'genesis' | 'n64' | 'psx' | 'fbneo' | 'yabause' | 'play' | 'play2h' | 'dolphin' | 'dolphin2h' | 'flycast'
 
 export interface InfoSistema {
   nombre: string
@@ -70,6 +70,13 @@ export interface InfoSistema {
    * núcleo con WebGL. La partida es la tarjeta de memoria del juego
    */
   gc?: boolean
+  /**
+   * Dreamcast (v0.87.0), con Flycast: disco como la PlayStation (GDI con sus pistas, CHD, CDI o CUE, leído
+   * por su ruta desde los ficheros de la app), mando con palanca, cruceta, A, B, X e Y en rombo, L y R
+   * analógicos y Start, y la imagen dibujada por el núcleo con WebGL, como la Nintendo 64. La partida es la
+   * tarjeta de memoria (VMU) del juego
+   */
+  dc?: boolean
 }
 
 export const SISTEMAS: Record<Sistema, InfoSistema> = {
@@ -97,6 +104,9 @@ export const SISTEMAS: Record<Sistema, InfoSistema> = {
   // Neo Geo (v0.53.0), con FinalBurn Neo: sin rebobinado (como N64 y PlayStation, por el tamaño de sus estados)
   // Saturn (v0.54.0), con Yabause: sin rebobinado (estados de 4,5 MB) y con el reloj del hilo, como la PlayStation
   saturn: { nombre: 'Saturn', corto: 'SAT', nucleo: 'yabause', extension: 'cue', hombros: true, cuatroBotones: false, rebobinado: false, tactil: false, color: '#3B3F4A', saturn: true, relojHilo: true, sinSelect: true },
+  // Dreamcast (v0.87.0), con Flycast: sin rebobinado (estados de decenas de megas) y con el reloj del hilo. En
+  // libretro, A es la B, B la A, X la Y e Y la X: así cada botón cae en su sitio del mando de la consola
+  dc: { nombre: 'Dreamcast', corto: 'DC', nucleo: 'flycast', extension: 'gdi', hombros: true, cuatroBotones: true, rebobinado: false, tactil: false, color: '#8C949E', dc: true, relojHilo: true, sinSelect: true, etiquetas: { A: 'B', B: 'A', X: 'Y', Y: 'X' } },
   neogeo: { nombre: 'Neo Geo', corto: 'NG', nucleo: 'fbneo', extension: 'zip', hombros: false, cuatroBotones: false, rebobinado: false, tactil: false, color: '#202024', neogeo: true, etiquetas: { B: 'A', A: 'B', Y: 'C', X: 'D' } },
 }
 
@@ -105,7 +115,7 @@ export const SISTEMAS: Record<Sistema, InfoSistema> = {
  * Color van juntas; por dentro siguen siendo dos sistemas, cada uno con su tema y sus opciones.
  * Game Boy Advance va aparte (decisión del usuario).
  */
-export type Consola = 'gb' | 'gba' | 'nes' | 'snes' | 'n64' | 'gc' | 'psx' | 'ps2' | 'nds' | 'sms' | 'md' | 'mcd' | 'saturn' | 'neogeo'
+export type Consola = 'gb' | 'gba' | 'nes' | 'snes' | 'n64' | 'gc' | 'psx' | 'ps2' | 'nds' | 'sms' | 'md' | 'mcd' | 'saturn' | 'dc' | 'neogeo'
 
 export interface InfoConsola {
   nombre: string
@@ -138,12 +148,14 @@ export const CONSOLAS_APP: Record<Consola, InfoConsola> = {
   mcd: { nombre: 'Mega CD', titulo: 'Mega CD', descripcion: 'También Sega CD, en pruebas', sistemas: ['mcd'], color: '#2B2B33', extensiones: '.chd, .cue y .bin' },
   // Saturn (v0.54.0): discos en CHD o CUE con BIN, como los de PlayStation; la BIOS del usuario, opcional
   saturn: { nombre: 'Saturn', titulo: 'Saturn', descripcion: 'En pruebas', sistemas: ['saturn'], color: '#3B3F4A', extensiones: '.chd, .cue y .bin' },
+  // Dreamcast (v0.87.0): GDI con sus pistas, CHD, CDI o CUE con BIN; la BIOS del usuario, opcional
+  dc: { nombre: 'Dreamcast', titulo: 'Dreamcast', descripcion: 'En pruebas', sistemas: ['dc'], color: '#8C949E', extensiones: '.gdi con sus pistas, .chd, .cdi y .cue' },
   // Neo Geo (v0.53.0): el ZIP de cada juego con el nombre de su romset (mslug.zip) y la BIOS del usuario
   neogeo: { nombre: 'Neo Geo', titulo: 'Neo Geo', descripcion: 'En pruebas', sistemas: ['neogeo'], color: '#202024', extensiones: '.zip con el nombre del juego, como mslug.zip' },
 }
 
 /** Orden en el que se enseñan las consolas */
-export const CONSOLAS: Consola[] = ['gb', 'gba', 'nes', 'snes', 'n64', 'gc', 'psx', 'ps2', 'nds', 'sms', 'md', 'mcd', 'saturn', 'neogeo']
+export const CONSOLAS: Consola[] = ['gb', 'gba', 'nes', 'snes', 'n64', 'gc', 'psx', 'ps2', 'nds', 'sms', 'md', 'mcd', 'saturn', 'dc', 'neogeo']
 
 export const consolaDe = (s: Sistema): Consola => (s === 'gbc' ? 'gb' : s === 'gg' ? 'sms' : s)
 

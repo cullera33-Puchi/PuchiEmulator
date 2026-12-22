@@ -11,6 +11,7 @@ La app usa núcleos libretro existentes compilados a WebAssembly. El resultado e
 | Snes9x | Super Nintendo | Propia, solo uso no comercial | https://github.com/libretro/snes9x | `fae2fea08f74180759ef540ee94259213f503480` |
 | Mupen64Plus-Next (con GLideN64) | Nintendo 64 | GPLv2 | https://github.com/libretro/mupen64plus-libretro-nx | `15bada85906593376e8fd697f1b0b3af3a20f512` |
 | Yabause | Saturn | GPLv2 | https://github.com/libretro/yabause | `8926b0c6c347f8c5c755911ddb0ac695420ffbf8` |
+| Flycast | Dreamcast | GPLv2 | https://github.com/flyinghead/flycast | `ec8e7148994762bc5f6778add4f460558a19c96a` |
 | PCSX ReARMed | PlayStation | GPLv2 | https://github.com/libretro/pcsx_rearmed | `7b0e8f8fadfbce3d170d195b9d9eecaabfa08c8e` |
 | FinalBurn Neo (solo Neo Geo) | Neo Geo | Propia, solo uso no comercial | https://github.com/libretro/FBNeo | `9ca62cec02f6b9a59213bfb510ab42951c1d27a3` |
 
@@ -87,6 +88,29 @@ Yabause de libretro (https://github.com/libretro/yabause, commit `8926b0c6c347f8
 - Parche propio (`nucleos/yabause.patch`): la RAM de respaldo interna (64 KB) como memoria de partida de libretro y sin fichero (el núcleo la leía y escribía en un .srm con el nombre del disco, «disco.srm» en todos los juegos); cargar un estado no la toca (el estado la lleva dentro: la partida volvía a la de cuando se guardó el estado); `FetchVram` y `FetchInvalid` de `sh2int.c` con la firma de la tabla que las llama (en WebAssembly, ejecutar desde la VRAM de VDP1 o desde una dirección no válida paraba el núcleo).
 
 Disco de prueba: `scripts/saturn_prueba.s` (SH-2), en `scripts/roms_prueba.py` (`saturn_bin`, con el reparto de cada disco en su configuración). Medidas de la prueba de viabilidad en `CLAUDE.md` (Hoja de ruta, Sega Saturn).
+
+## Dreamcast (v0.87.0, en pruebas)
+
+Flycast (https://github.com/flyinghead/flycast, commit `ec8e7148994762bc5f6778add4f460558a19c96a`, GPLv2) como núcleo de libretro, con nuestro puente (`-DPF_GL -DPF_TRUCOS -DPF_GATILLOS`). Lo compila `nucleos/compilar_dc.sh` con CMake y Ninja: en un hilo, con `-fwasm-exceptions`, SIMD y `--profiling-funcs`, dibujo con OpenGL ES 3 sobre WebGL 2 en el lienzo de la app, como la Nintendo 64, y el disco leído por su ruta con WORKERFS (GDI, CUE, CHD y CDI). Unos 6,4 MB. El parche (`nucleos/flycast.patch`) lleva:
+
+- Lo que no existe en el navegador (`core/rec-wasm/puchi_base.cpp`): memoria de la consola sin páginas protegidas, sin red, sin mandos propios ni capturas, y las medidas para la app (`puchi_medida`, `puchi_ajuste` y `puchi_id`, el código del producto del disco). Flycast lee y escribe de 4 en 4 u 8 bytes sin alinear, que en WebAssembly vale.
+- El traductor del SH-4 a WebAssembly (`core/rec-wasm/rec_wasm.cpp`). El port conocido de Flycast al navegador (nasomers/flycast-wasm) no se ha usado: el traductor es propio, sobre la representación intermedia de Flycast (SHIL).
+  - Lo que se ejecuta poco lo hace el intérprete de Flycast. Al repetirse un bloque 60 veces (`puchi_ajuste(1, n)`), se traduce su región: hasta 48 bloques alcanzados con saltos fijos, en una función con los registros del SH-4 en variables locales, un bucle con `br_table` y los saltos hacia delante directos. Los bucles de espera se saltan hasta la siguiente interrupción.
+  - La función devuelve el control con la siguiente dirección y nunca llama a otra región: nada de llamadas de cola entre módulos, que cierran Safari en el iPhone (v0.67.1 y v0.81.7).
+  - La RAM y las colas de escritura van directas; el resto del hardware, a las funciones de Flycast, y cada lectura cuesta 16 ciclos más, como en la consola (sin ese coste, los juegos que esperan leyendo un registro gastaban mucho más procesador del debido).
+  - Redondeo hacia cero cuando el juego lo pide (FPSCR): WebAssembly solo redondea al más cercano y se corrige con la cuenta en 64 bits. Mismo resultado que el intérprete, también corregido.
+  - Sin páginas protegidas, cada región guarda una copia de su código; al escribir en una página que lo tiene se compara, y si ha cambiado se tira.
+  - Los juegos de Windows CE (con la MMU activada) van con el intérprete, unas ocho veces más lentos que la consola: no son jugables.
+- Tres fallos del optimizador de Flycast (`core/hw/sh4/dyna/ssa.cpp`) encontrados con la prueba del traductor: quitaba un `div1` cuyo resultado no se usaba, aunque cambia el bit Q; `mul_s16` y `mul_u16` por 1 perdían la extensión de 16 bits; y `shad` y `shld` por un múltiplo positivo de 32 se trataban como negativos.
+- La tarjeta de memoria (VMU) es la partida del juego: el fichero `/sistema/dc/vmu_save_A1.bin` (128 KB), escrito sin memoria intermedia. Cargar un estado no la cambia, como en el resto de consolas.
+- El lienzo toma la medida de la imagen del juego antes de dibujarla (`puchiLienzo` en `libretro.cpp`): al pasar de 640 x 480 a los 320 x 240 de un vídeo o de un menú pintado por el procesador, la imagen se quedaba en una esquina.
+- `GL_PRIMITIVE_RESTART_FIXED_INDEX` no se activa: en WebGL 2 lo está siempre y pedirlo es un error en cada imagen.
+
+Prueba del traductor (`PRUEBAS=1 nucleos/compilar_dc.sh`, `core/rec-wasm/prueba_rec.inc`): programas al azar hechos por el traductor y por el intérprete, con todos los registros, la memoria y los ciclos comparados. Unos 400.000 programas sin diferencias, salvo una de la última cifra de un `fmac`.
+
+Velocidad en el navegador de pruebas (Chromium, dibujo por software): con el procesador de la consola ocupado todo el tiempo, de 4,5 a 5,7 ms por fotograma en total; con el intérprete, 12 ms yendo ocho veces más lento. Los estados ocupan 37,7 MB, casi todo ceros: la app los guarda sin las páginas vacías (`src/emulador/estadoComprimido.ts`; 313 KB con el disco de prueba, bastante más con un juego).
+
+Sin BIOS del usuario, la imitada de Flycast (`reicast_hle_bios`). Con la suya, `dc_boot.bin` en `/sistema/dc`; la memoria flash (idioma, región y hora) la prepara Flycast. Disco de prueba propio, en `scripts/dc_disco`.
 
 ## Compilar
 

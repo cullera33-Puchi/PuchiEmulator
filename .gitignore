@@ -100,3 +100,9 @@ juegos_locales/
 !tests/fixtures/prueba-gc.ciso
 !tests/fixtures/prueba-gc-cambia.iso
 __pycache__/
+
+# Dreamcast (v0.87.0): los discos de prueba propios
+!tests/fixtures/prueba-dc*.gdi
+!tests/fixtures/prueba-dc*.bin
+!tests/fixtures/prueba-dc*.raw
+!tests/fixtures/prueba-dc*.chd

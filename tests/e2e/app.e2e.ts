@@ -149,7 +149,7 @@ async function pulsar(page: Page, etiqueta: string, ms = 300) {
 test('inicio sin juegos, añadir un juego de GBA y jugar con los botones', async ({ page }) => {
   await page.goto('/')
   await expect(page.getByText(/Añade tus juegos con/)).toBeVisible()
-  await expect(page.getByTestId('consolas').getByRole('button', { name: /sin juegos/ })).toHaveCount(14)
+  await expect(page.getByTestId('consolas').getByRole('button', { name: /sin juegos/ })).toHaveCount(15)
 
   await anadir(page, 'prueba.gba')
   await expect(page.getByRole('button', { name: /prueba.*Game Boy Advance/i })).toBeVisible()
@@ -238,7 +238,7 @@ test('un fichero que no es un juego se rechaza', async ({ page }) => {
   await page.goto('/')
   await selector(page).setInputFiles({ name: 'notas.txt', mimeType: 'text/plain', buffer: Buffer.from('hola') })
   await expect(page.getByText(/no es un juego/)).toBeVisible()
-  await expect(page.getByTestId('consolas').getByRole('button', { name: /sin juegos/ })).toHaveCount(14)
+  await expect(page.getByTestId('consolas').getByRole('button', { name: /sin juegos/ })).toHaveCount(15)
 })
 
 test.describe('en horizontal', () => {
@@ -1003,8 +1003,8 @@ test('Game Boy y Game Boy Color comparten consola y biblioteca, GBA va aparte, y
   ])
   await expect(page.getByText('2 juegos añadidos')).toBeVisible()
   const consolas = page.getByTestId('consolas')
-  await expect(consolas.getByRole('button')).toHaveCount(15) // su tarjeta con el botón de opciones y las trece vacías juntas (v0.26.0; la N64, desde la v0.32.0; la PlayStation, desde la v0.37.0; la Neo Geo, desde la v0.53.0; la Saturn, desde la v0.54.0; la PlayStation 2, desde la v0.59.0; el Mega CD, desde la v0.75.0; la GameCube)
-  await expect(page.getByTestId('sin-juegos').getByRole('button')).toHaveCount(13)
+  await expect(consolas.getByRole('button')).toHaveCount(16) // su tarjeta con el botón de opciones y las catorce vacías juntas (v0.26.0; la N64, desde la v0.32.0; la PlayStation, desde la v0.37.0; la Neo Geo, desde la v0.53.0; la Saturn, desde la v0.54.0; la PlayStation 2, desde la v0.59.0; el Mega CD, desde la v0.75.0; la GameCube; la Dreamcast, desde la v0.87.0)
+  await expect(page.getByTestId('sin-juegos').getByRole('button')).toHaveCount(14)
   await expect(consolas.getByRole('button', { name: 'Game Boy y Game Boy Color, 2 juegos', exact: true })).toBeVisible()
 
   await entrar(page, 'Game Boy y Game Boy Color')
@@ -5864,4 +5864,168 @@ test('GameCube con Dolphin: abre el disco de prueba, mando de GameCube, estados 
   expect(reabierto?.x).toContain('"sombreadores":true')
   expect(Number((await leerRastro()).filter((r) => r.listaSombreadores).pop()?.listaSombreadores)).toBeGreaterThan(0)
   await expect.poll(async () => cerca(await punto(80, 80), [220, 41, 40]), { timeout: 60_000 }).toBe(true)
+})
+
+/** Dreamcast (v0.87.0): color de un punto de la imagen del disco de prueba, en coordenadas de 640 x 480 */
+const puntoDc = (page: Page, x: number, y: number) =>
+  page.getByTestId('pantalla').evaluate(
+    (c: HTMLCanvasElement, [x, y]) => {
+      const t = document.createElement('canvas')
+      t.width = c.width
+      t.height = c.height
+      const g = t.getContext('2d')!
+      g.drawImage(c, 0, 0)
+      return [...g.getImageData(Math.floor(c.width * x), Math.floor(c.height * y), 1, 1).data.slice(0, 3)]
+    },
+    [x / 640, y / 480],
+  )
+const parecido = (a: number[], b: number[]) => a.every((v, i) => Math.abs(v - b[i]) <= 30)
+const GDI = ['prueba-dc.gdi', 'prueba-dc-01.bin', 'prueba-dc-02.raw', 'prueba-dc-03.bin']
+const deRegistro = (page: Page, que: string) =>
+  page.evaluate((que) => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === que).map((e) => JSON.parse(e.x ?? '{}')), que)
+
+test('Dreamcast (en pruebas): GDI con sus pistas, imagen, mando con palanca y gatillos, tarjeta y estados (v0.87.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(120_000)
+  await page.goto('/')
+  await selector(page).setInputFiles(GDI.map(rom))
+  await expect(page.getByText('Juego añadido a Dreamcast')).toBeVisible({ timeout: 20_000 })
+  await entrar(page, 'Dreamcast')
+  await expect(page.getByRole('heading', { name: 'Dreamcast' })).toBeVisible()
+  await page.getByRole('button', { name: /^prueba-dc, Dreamcast/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  await expect(page.getByTestId('juego')).toHaveAttribute('data-tema', 'niebla')
+  const abierto = (await deRegistro(page, 'Juego abierto')).pop()
+  expect(abierto).toMatchObject({ sistema: 'dc', ritmo: 'propio', resolucion: 'x1', bios: 'imitada' })
+  const mando = page.getByTestId('mando')
+  for (const n of ['A', 'B', 'X', 'Y', 'L', 'R', 'Start']) await expect(mando.getByRole('button', { name: n, exact: true })).toBeVisible()
+  await expect(mando.getByRole('button', { name: 'Select', exact: true })).toHaveCount(0)
+  await expect(mando.getByTestId('palanca-izquierda')).toBeVisible()
+  await expect(mando.getByTestId('palanca-derecha')).toHaveCount(0)
+  await expect(mando.getByLabel('Cruceta')).toBeVisible()
+
+  // Las tres comprobaciones del programa, en verde: la profundidad, el código que se cambia a sí mismo y el resto
+  // (scripts/dc_disco/README.md), y la textura
+  const comprobado = async () => [parecido(await puntoDc(page, 520, 350), [0, 255, 0]), parecido(await puntoDc(page, 570, 350), [0, 255, 0]), parecido(await puntoDc(page, 520, 400), [0, 255, 0]), parecido(await puntoDc(page, 300, 180), [0, 255, 255])]
+  await expect.poll(comprobado, { timeout: 60_000 }).toEqual([true, true, true, true])
+  expect(parecido(await puntoDc(page, 20, 20), [0, 0, 192])).toBe(true)
+
+  // Cada botón enciende su cuadro: así se comprueba que cada uno llega a su sitio
+  for (const [n, i] of [['A', 0], ['B', 1], ['X', 2], ['Y', 3], ['Start', 4]] as const) {
+    expect(parecido(await puntoDc(page, 65 + i * 62, 65), [64, 64, 64]), n).toBe(true)
+    await pulsar(page, n, 100)
+    await expect.poll(async () => parecido(await puntoDc(page, 65 + i * 62, 65), [255, 255, 255]), { timeout: 15_000, message: n }).toBe(true)
+    await page.mouse.up()
+    await expect.poll(async () => parecido(await puntoDc(page, 65 + i * 62, 65), [64, 64, 64]), { timeout: 15_000 }).toBe(true)
+  }
+  // Los gatillos: L y R, a tope
+  for (const [n, x] of [['L', 210], ['R', 240]] as const) {
+    await pulsar(page, n, 100)
+    await expect.poll(async () => parecido(await puntoDc(page, x, 430), [255, 128, 0]), { timeout: 15_000, message: n }).toBe(true)
+    await page.mouse.up()
+  }
+  // La palanca, a la derecha: el cuadro amarillo se va a ese lado
+  const palanca = (await mando.getByTestId('palanca-izquierda').boundingBox())!
+  await page.mouse.move(palanca.x + palanca.width / 2, palanca.y + palanca.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(palanca.x + palanca.width, palanca.y + palanca.height / 2, { steps: 4 })
+  await expect.poll(async () => parecido(await puntoDc(page, 157, 385), [255, 255, 0]), { timeout: 15_000 }).toBe(true)
+  await page.mouse.up()
+
+  // Con la cruceta abajo, la imagen la escribe el procesador a 320 x 240 (vídeos y menús de algunos juegos): el
+  // lienzo toma esa medida y la imagen lo llena, sin quedarse en una esquina; al soltar, vuelve la de siempre
+  const cruceta = (await mando.getByLabel('Cruceta').boundingBox())!
+  await page.mouse.move(cruceta.x + cruceta.width / 2, cruceta.y + cruceta.height * 0.88)
+  await page.mouse.down()
+  const cuadrantes = async () => [parecido(await puntoDc(page, 30, 30), [255, 255, 0]), parecido(await puntoDc(page, 610, 30), [255, 0, 255]), parecido(await puntoDc(page, 30, 450), [0, 255, 255]), parecido(await puntoDc(page, 610, 450), [255, 255, 255])]
+  await expect.poll(cuadrantes, { timeout: 15_000 }).toEqual([true, true, true, true])
+  await page.mouse.up()
+  await expect.poll(async () => (await comprobado()).slice(0, 3), { timeout: 15_000 }).toEqual([true, true, true])
+
+  // B ha cambiado la textura en la memoria de vídeo: se ve la nueva, también al cargar el estado
+  const nueva = await puntoDc(page, 300, 180)
+  expect(parecido(nueva, [0, 255, 255])).toBe(false)
+  await page.getByRole('button', { name: 'Guardar rápido' }).click()
+  await expect(page.getByText('Guardado rápido', { exact: true })).toBeVisible({ timeout: 20_000 })
+  await page.getByRole('button', { name: 'Cargar rápido' }).click()
+  await expect(page.getByText('Guardado rápido cargado')).toBeVisible({ timeout: 20_000 })
+  await expect.poll(comprobado, { timeout: 30_000 }).toEqual([true, true, true, false])
+  expect(parecido(await puntoDc(page, 300, 180), nueva)).toBe(true)
+  // Sonido y el código del juego traducido a WebAssembly, en la primera medida
+  await expect.poll(async () => Math.max(0, ...(await deRegistro(page, 'Rendimiento')).map((r) => r.detalle?.regiones ?? 0)), { timeout: 40_000 }).toBeGreaterThan(0)
+  expect(Math.max(...(await deRegistro(page, 'Rendimiento')).map((r) => r.sonidoSeg ?? 0))).toBeGreaterThan(0)
+
+  // Start ha escrito en la tarjeta de memoria (VMU), que es la partida del juego: al volver a abrirlo desde el
+  // principio, el fondo es rojo
+  await page.waitForTimeout(1500)
+  await page.reload()
+  await entrar(page, 'Dreamcast')
+  await page.getByRole('button', { name: /Opciones de/ }).first().click()
+  await page.getByRole('button', { name: /^(Jugar|Arrancar el juego desde el principio)$/ }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  await expect.poll(async () => { const [r, , b] = await puntoDc(page, 20, 20); return r > 100 && b < 70 }, { timeout: 30_000 }).toBe(true)
+})
+
+test('Dreamcast: el CHD se reconoce solo, un GDI sin todas sus pistas no se añade, y la resolución reabre el juego en el mismo punto (v0.87.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(120_000)
+  await page.goto('/')
+  await selector(page).setInputFiles([rom('prueba-dc.gdi'), rom('prueba-dc-01.bin')])
+  await expect(page.getByText(/prueba-dc\.gdi \(faltan pistas/)).toBeVisible({ timeout: 20_000 })
+  await expect(page.getByTestId('consolas').getByRole('button', { name: /^Dreamcast, sin juegos/ })).toBeVisible()
+  await selector(page).setInputFiles(rom('prueba-dc.chd'))
+  await expect(page.getByText('Juego añadido a Dreamcast')).toBeVisible({ timeout: 20_000 })
+  await entrar(page, 'Dreamcast')
+  await page.getByRole('button', { name: /^prueba-dc, Dreamcast/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  await expect.poll(async () => parecido(await puntoDc(page, 570, 350), [0, 255, 0]), { timeout: 60_000 }).toBe(true)
+  // Sin tocar la tarjeta, no hay partida que guardar: una recién formateada no cuenta
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: /^Pantalla/ }).click()
+  await page.getByRole('radiogroup', { name: 'Resolución de Dreamcast' }).getByRole('radio', { name: 'x2' }).click()
+  await expect(page.getByText('1280 x 960')).toBeVisible()
+  await page.getByRole('button', { name: 'Volver al menú' }).click()
+  await page.getByRole('button', { name: 'Seguir jugando' }).click()
+  await expect.poll(async () => page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => `${c.width}x${c.height}`), { timeout: 60_000 }).toBe('1280x960')
+  await expect.poll(async () => parecido(await puntoDc(page, 570, 350), [0, 255, 0]), { timeout: 60_000 }).toBe(true)
+  expect((await deRegistro(page, 'Juego abierto')).pop()).toMatchObject({ resolucion: 'x2' })
+})
+
+test('Dreamcast: varios discos juntos, con el cambio de disco en el menú (v0.87.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(120_000)
+  const disco = (n: number) => {
+    const datos = Buffer.from(readFileSync(rom('prueba-dc.chd')))
+    return { name: `Prueba DC (Disc ${n}).chd`, mimeType: 'application/octet-stream', buffer: n === 1 ? datos : Buffer.concat([datos, Buffer.from([n])]) }
+  }
+  await page.goto('/')
+  await selector(page).setInputFiles([disco(1), disco(2)])
+  await expect(page.getByText('Juego añadido a Dreamcast')).toBeVisible({ timeout: 20_000 })
+  await entrar(page, 'Dreamcast')
+  await page.getByRole('button', { name: /^Prueba DC, Dreamcast/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  await expect.poll(async () => parecido(await puntoDc(page, 570, 350), [0, 255, 0]), { timeout: 60_000 }).toBe(true)
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: /^Disco 1 de 2/ }).click()
+  await page.getByRole('radio', { name: 'Disco 2' }).click()
+  await expect(page.getByText('Disco 2 puesto')).toBeVisible({ timeout: 20_000 })
+})
+
+test('Dreamcast: BIOS propia opcional en Ajustes, el .bin o un .zip que lo lleve (v0.87.0)', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Ajustes' }).click()
+  await page.getByRole('button', { name: /^BIOS/ }).click()
+  await expect(page.getByTestId('bios-dc')).toContainText('La imitada del núcleo')
+  await page.getByTestId('selector-bios-dc').setInputFiles({ name: 'dc_boot.bin', mimeType: 'application/octet-stream', buffer: Buffer.alloc(2 * 1024 * 1024) })
+  await expect(page.getByText('No parece la BIOS de Dreamcast.')).toBeVisible()
+  // Una de mentira: 2 MB con el nombre de la marca donde lo busca la app, sin código de nadie
+  const falsa = Buffer.alloc(2 * 1024 * 1024)
+  falsa.write('SEGA', 0x400, 'latin1')
+  await page.getByTestId('selector-bios-dc').setInputFiles({ name: 'Dreamcast.zip', mimeType: 'application/zip', buffer: Buffer.from(zipSync({ 'dc_boot.bin': new Uint8Array(falsa) })) })
+  await expect(page.getByText(/BIOS añadida: se usa al abrir el siguiente juego de Dreamcast/)).toBeVisible()
+  await expect(page.getByTestId('bios-dc')).toContainText('Dreamcast.zip')
+  await page.getByRole('button', { name: 'Quitar la BIOS de Dreamcast' }).click()
+  await page.waitForTimeout(500)
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Quitar', exact: true }).click()
+  await expect(page.getByTestId('bios-dc')).toContainText('La imitada del núcleo')
 })

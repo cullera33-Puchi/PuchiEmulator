@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
-import { esBiosMcd, NOMBRE_BIOS_MCD, nombreBiosPsx, problemaBiosNeoGeo, problemaBiosPsx, TAM_BIOS_MCD, TAM_BIOS_PSX, TAM_BIOS_SATURN, validarBiosMcd, validarBiosSaturn } from './bios'
+import { esBiosMcd, NOMBRE_BIOS_MCD, nombreBiosPsx, problemaBiosNeoGeo, problemaBiosPsx, TAM_BIOS_DC, TAM_BIOS_MCD, TAM_BIOS_PSX, TAM_BIOS_SATURN, validarBiosDc, validarBiosMcd, validarBiosSaturn } from './bios'
 import { faltaBiosMcd } from './megacd'
 import { zipSync } from 'fflate'
-import { aNeoGeo } from '../emulador/nucleo'
+import { aDreamcast, aNeoGeo } from '../emulador/nucleo'
 import { bit } from '../emulador/botones'
 
 describe('BIOS de PlayStation', () => {
@@ -80,5 +80,24 @@ describe('BIOS del Mega CD (v0.75.0)', () => {
     expect(faltaBiosMcd('E', [])).toMatch(/de Europa/)
     expect(faltaBiosMcd(undefined, ['J'])).toBeNull()
     expect(faltaBiosMcd(undefined, [])).toMatch(/Falta la BIOS del Mega CD/)
+  })
+})
+
+describe('BIOS y mando de Dreamcast (v0.87.0)', () => {
+  it('vale el .bin de 2 MB o un .zip que lo lleve; nada más', () => {
+    // Una BIOS inventada: 2 MB con la marca en sus primeros KB, sin código de nadie
+    const falsa = new Uint8Array(TAM_BIOS_DC)
+    falsa.set(new TextEncoder().encode('SEGA'), 0x400)
+    expect(validarBiosDc(falsa)).toBe(falsa)
+    expect(validarBiosDc(zipSync({ 'leeme.txt': new Uint8Array(4), 'dc_boot.bin': falsa }))).toHaveLength(TAM_BIOS_DC)
+    expect(validarBiosDc(new Uint8Array(TAM_BIOS_DC))).toMatch(/No parece/)
+    expect(validarBiosDc(new Uint8Array(128 * 1024))).toMatch(/2 MB/)
+    expect(validarBiosDc(zipSync({ 'dc_flash.bin': new Uint8Array(128 * 1024) }))).toMatch(/2 MB/)
+  })
+
+  it('L y R son los gatillos de la consola (L2 y R2 de libretro); el resto de botones no cambia', () => {
+    expect(aDreamcast(bit('L') | bit('A') | bit('START'))).toBe(bit('L2') | bit('A') | bit('START'))
+    expect(aDreamcast(bit('R'))).toBe(bit('R2'))
+    expect(aDreamcast(bit('X') | bit('Y') | bit('B'))).toBe(bit('X') | bit('Y') | bit('B'))
   })
 })

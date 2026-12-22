@@ -1,13 +1,11 @@
+import { comprimirEstado, descomprimirEstado, estadoComprimido } from './estadoComprimido'
 import { describe, expect, it } from 'vitest'
 import { BOTON } from './botones'
 import {
   aGc,
   avisosDolphin,
-  comprimirEstado,
-  descomprimirEstado,
   ejeGcX,
   ejeGcY,
-  estadoComprimido,
   gatilloGc,
   iguales,
   medidaLienzoGc,

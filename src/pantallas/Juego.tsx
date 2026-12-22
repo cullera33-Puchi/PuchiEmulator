@@ -8,16 +8,16 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { CapturaEstado } from '../componentes/CapturaEstado'
 import { Mando } from '../componentes/Mando'
 import { Hoja, Interruptor, Segmentado, useInterfaz } from '../componentes/Interfaz'
-import { etiquetaFactor, factorGc, factorPsx, medidaN64, opcionesDibujoN64, opcionesGc, opcionesPsx, reduccionPsx } from '../lib/resolucion'
+import { etiquetaFactor, factorDc, factorGc, factorPsx, medidaN64, opcionesDibujoN64, opcionesDc, opcionesGc, opcionesPsx, reduccionPsx } from '../lib/resolucion'
 import { bit, TECLAS } from '../emulador/botones'
 import { cargaAutoFallida, MANDO_DUALSHOCK, MANDO_SEIS, olvidarCargaAuto, Sesion, type EventoMando, type TiempoSesion } from '../emulador/sesion'
 import { usandoMando, useNavegarConMando } from '../lib/navegarMando'
 import { altavoz } from '../emulador/audio'
 import { aplicarTema, cambiarAjustes, COLOR_NOCHE, leerAjustes, useAjustes } from '../lib/ajustes'
-import { NOMBRE_BIOS_SATURN, nombreBiosPsx } from '../lib/bios'
+import { NOMBRE_BIOS_DC, NOMBRE_BIOS_SATURN, nombreBiosPsx } from '../lib/bios'
 import { ficherosMcd, MCD_NO_CARGA } from '../lib/megacd'
 import { filtroPintado } from '../lib/filtro'
-import { hayEstado, modificarJuego, leerBiosPsx, leerBiosSaturn, leerJuego, leerRomGuardada, leerTrucos, RANURAS_USUARIO, renombrarEstado, resumenEstados, type Ranura, type ResumenEstado } from '../lib/almacen'
+import { hayEstado, modificarJuego, leerBiosDc, leerBiosPsx, leerBiosSaturn, leerJuego, leerRomGuardada, leerTrucos, RANURAS_USUARIO, renombrarEstado, resumenEstados, type Ranura, type ResumenEstado } from '../lib/almacen'
 import { cuando, plural, tamano } from '../lib/formato'
 import { compartirFichero, compartirFicheros, partirZip, prepararEstadosPorPartes, sellarFecha } from '../lib/copias'
 import { APP_VERSION } from '../lib/version'
@@ -146,7 +146,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
   // Mando de este juego (modo JRPG) y correr fijo
   const mando = mandoDe(ajustes.mandos, id, sistema)
   // PlayStation 2 (v0.59.0) y GameCube: las dos palancas siempre, junto a la cruceta
-  const palancasPsx = (!!SISTEMAS[sistema].psx && mando.palancas) || !!SISTEMAS[sistema].ps2 || !!SISTEMAS[sistema].gc
+  const palancasPsx = (!!SISTEMAS[sistema].psx && mando.palancas) || !!SISTEMAS[sistema].ps2 || !!SISTEMAS[sistema].gc || !!SISTEMAS[sistema].dc
   const esMgba = SISTEMAS[sistema].nucleo === 'mgba'
   // Al activar o quitar las palancas con el juego abierto, el mando cambia en marcha (v0.38.0)
   useEffect(() => {
@@ -304,6 +304,8 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
         // Mega CD (v0.75.0): la BIOS del usuario de la región del disco, obligatoria
         esMcd = juego?.sistema === 'mcd'
         const mcd = esMcd && juego ? await ficherosMcd(juego) : undefined
+        // Dreamcast (v0.87.0): la BIOS del usuario, opcional
+        const biosDc = juego?.sistema === 'dc' ? await leerBiosDc() : undefined
         const msLeer = Math.round(performance.now() - t0)
         const preparado = !!juego && (preparadoEnHilo(SISTEMAS[juego.sistema].nucleo) || nucleoPreparado(SISTEMAS[juego.sistema].nucleo))
         // Los discos (PlayStation) no tienen ROM guardada: los abre el motor desde los ficheros de la app
@@ -337,7 +339,9 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
                 ? [{ nombre: nombreBiosPsx(ajustesRef.current.biosPsx?.nombre), datos: bios }]
                 : juego.sistema === 'saturn' && biosSaturn
                   ? [{ nombre: NOMBRE_BIOS_SATURN, datos: biosSaturn }]
-                  : (neogeo ?? mcd),
+                  : biosDc
+                    ? [{ nombre: NOMBRE_BIOS_DC, datos: biosDc }]
+                    : (neogeo ?? mcd),
             lienzo: lienzo.current!,
             reanudar: desdeAuto,
             // Al reabrir, el tiempo sigue en la misma partida de las estadísticas (v0.51.8)
@@ -360,6 +364,8 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
               ...(juego.sistema === 'ps2' ? opcionesPs2(c) : {}),
               // GameCube: la resolución interna (el lienzo de Dolphin se crea a esa medida)
               ...(juego.sistema === 'gc' ? { ...opcionesGc(c), ...(sinModulosGc(juego.serie) ? { 'gc-modulos': 'no' } : {}), ...(soloUnHiloGc(juego.serie) ? { 'gc-hilos': 'no' } : {}), ...pruebaTraductorGc() } : {}),
+              // Dreamcast (v0.87.0): la resolución (el lienzo del núcleo se crea a esa medida) y la BIOS
+              ...(juego.sistema === 'dc' ? opcionesDc(c, !!biosDc) : {}),
               // Neo Geo en las pruebas (v0.53.0): la BIOS y el juego de prueba propios, con los nombres y
               // tamaños de los de verdad, desde la carpeta de romsets modificados (el núcleo no mira su contenido)
               ...(juego.sistema === 'neogeo' && pruebasNeoGeo() ? { 'fbneo-allow-patched-romsets': 'enabled' } : {}),
@@ -453,6 +459,8 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
           ...(juego.sistema === 'psx' ? { resolucion: etiquetaFactor(factorPsx(c.resolucionPsx)) } : {}),
           // GameCube: la resolución interna y el código del juego de la cabecera del disco
           ...(juego.sistema === 'gc' ? { resolucion: etiquetaFactor(factorGc(c.resolucionGc)), id: juego.serie ?? 'ninguno', hilos: creada.hilosNucleo, aislada: globalThis.crossOriginIsolated === true } : {}),
+          // Dreamcast (v0.87.0): la resolución y si va con la BIOS del usuario
+          ...(juego.sistema === 'dc' ? { resolucion: etiquetaFactor(factorDc(c.resolucionDc)), bios: biosDc ? 'propia' : 'imitada' } : {}),
           // Ajustes de emulación de PlayStation 2 (v0.59.4)
           // y los hilos con que ha abierto de verdad (v0.60.0): uno si la app no está aislada
           ...(juego.sistema === 'ps2' ? { ps2: opcionesPs2(c), hilos: creada.hilosNucleo, aislada: globalThis.crossOriginIsolated === true } : {}),
@@ -503,8 +511,8 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
             // Leída y escrita de una vez (v0.51.9): con la ficha del arranque se podían pisar cambios de en medio
             await modificarJuego(juego.id, (j) => ({ ...alAbrir(j), ...(serie ? { serie } : {}) }))
           })
-        else if (juego.sistema === 'saturn')
-          // Saturn (v0.84.0): el código del disco y su región, también para sus trucos
+        else if (juego.sistema === 'saturn' || juego.sistema === 'dc')
+          // Saturn (v0.84.0): el código del disco y su región, también para sus trucos; Dreamcast (v0.87.0), para el registro
           void creada.idDisco().then(async (serie) => {
             if (cancelado) return
             if (serie) setSerie(serie)
@@ -642,7 +650,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
     sesion.current?.pausar()
     void sesion.current?.guardarPartidaSiCambia()
     setMenu(true)
-    if (SISTEMAS[sistema].psx || SISTEMAS[sistema].saturn || SISTEMAS[sistema].mcd) void sesion.current?.discos().then(setDiscos)
+    if (SISTEMAS[sistema].psx || SISTEMAS[sistema].saturn || SISTEMAS[sistema].mcd || SISTEMAS[sistema].dc) void sesion.current?.discos().then(setDiscos)
   }
 
   const cambiarDisco = async (indice: number) => {
@@ -990,7 +998,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
   // vertical y sin «Girar la pantalla». La imagen va a todo lo ancho entre la isla y el mando
   const tapado = !!ajustes.mandoFisico?.tapa && orientacionIPhone === 'vertical' && !girada
   // Contador de FPS, en las consolas donde se mira la velocidad (v0.81.18, petición del usuario)
-  const conContadorFps = sistema === 'ps2' || sistema === 'gc'
+  const conContadorFps = sistema === 'ps2' || sistema === 'gc' || sistema === 'dc'
   // La imagen adelantada y el sonido retrasado, al abrir el juego y al cambiarlos. Con el deslizador, cuando
   // se para un momento: cada cambio obliga a copiar el juego en el segundo núcleo
   useEffect(() => {
@@ -1085,7 +1093,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
   // se elija el píxel exacto. 256 x 224 a 4:3 ocupa en horizontal un 17 % más de ancho. PlayStation,
   // siempre 4:3 (v0.42.3): sus juegos cambian de resolución en marcha (320 x 240, 512 x 240, 368 x 480…)
   // y con la proporción de cada una la imagen se estrechaba o encogía; en la tele, siempre 4:3
-  const aspecto = (sistema === 'snes' && controles.snesAspecto === 'tv') || sistema === 'psx' || sistema === 'ps2' || sistema === 'saturn' || sistema === 'gc' ? 4 / 3 : nativo.ancho / nativo.alto
+  const aspecto = (sistema === 'snes' && controles.snesAspecto === 'tv') || sistema === 'psx' || sistema === 'ps2' || sistema === 'saturn' || sistema === 'gc' || sistema === 'dc' ? 4 / 3 : nativo.ancho / nativo.alto
   const proporcion = 1 / aspecto
 
   // El lienzo se dimensiona a mano para poder estirar la imagen a otra proporción; ocupa lo máximo que
@@ -1180,6 +1188,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
         psx={SISTEMAS[sistema].psx || SISTEMAS[sistema].ps2}
         ps2={SISTEMAS[sistema].ps2}
         gc={SISTEMAS[sistema].gc}
+        dc={SISTEMAS[sistema].dc}
         palancasPsx={palancasPsx ? { alMover: (lado, x, y) => sesion.current?.ponerPalanca(x, y, lado) } : undefined}
         colocaciones={colocaciones}
         orientacion={orientacion}

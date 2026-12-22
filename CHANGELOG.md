@@ -1,5 +1,21 @@
 # Cambios
 
+## 0.87.0 (22/12/2026)
+
+Dreamcast en pruebas (fila 44 de la hoja de ruta), pedida por el usuario.
+
+- Núcleo Flycast (GPLv2, commit `ec8e7148`) como núcleo de libretro con nuestro puente: un hilo, dibujo con WebGL 2 en su lienzo, como la Nintendo 64, y el disco leído por su ruta. Lo compila `nucleos/compilar_dc.sh` y su parche es `nucleos/flycast.patch`.
+- Traductor propio del procesador (SH-4) a WebAssembly (`core/rec-wasm` del parche): por regiones de hasta 48 bloques, con los registros en variables locales y sin llamadas entre módulos. No se ha usado el del port conocido al navegador. Unas 15 veces más rápido que el intérprete con programas propios: con el procesador de la consola ocupado todo el tiempo, unos 5 ms por fotograma en el navegador de pruebas. Comparado con el intérprete en unos 400.000 programas al azar; de paso, corregidos tres fallos del optimizador de Flycast.
+- Consola `dc` en la app: tarjeta propia después de la Saturn, icono, tema «Niebla», carátulas (1.332) y mando con palanca grande, cruceta debajo, A, B, X e Y en rombo con sus colores, L, R y Start. Con una mano, la palanca ocupa el sitio de la cruceta, en vertical y en horizontal. L y R son analógicos con un mando Bluetooth (`pf_gatillos` en el puente).
+- Discos en GDI con sus pistas, CHD, CUE con BIN y CDI, reconocidos por su contenido (el CHD de GD-ROM, por sus metadatos), y varios discos por juego. Un GDI sin todas sus pistas no se añade y lo dice.
+- La partida es la tarjeta de memoria (VMU) del juego, que se exporta como `.bin`; una recién formateada no cuenta como partida y cargar un estado no la cambia. Estados sin las páginas vacías, como en GameCube (`estadoComprimido.ts`).
+- BIOS del usuario opcional (`dc_boot.bin`, 2 MB) en Ajustes, BIOS; sin ella, la imitada de Flycast.
+- Resolución x1, x1,5 o x2 por juego (Pantalla), contador de FPS y medidas en el registro (`detalle` de «Rendimiento»: procesador, dibujo, sonido, código traducido).
+- El lienzo toma la medida de la imagen del juego, para que los vídeos y menús a 320 x 240 no se queden en una esquina.
+- Disco de prueba propio (`scripts/dc_disco`), sin código de Sega.
+- Limitaciones: los juegos de Windows CE van con el intérprete y no son jugables; sin trucos ni mando para juegos de rol por ahora.
+- Ajustes, Acerca de: la lista de núcleos lleva los de todas las consolas, y `LICENCIAS.txt`, los que faltaban.
+
 ## 0.86.0 (22/12/2026)
 
 Opciones de un juego desde el inicio y tamaño de letra del iPhone, pedidos por el usuario.

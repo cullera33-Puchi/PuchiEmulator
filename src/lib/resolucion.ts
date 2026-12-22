@@ -106,6 +106,28 @@ export function opcionesGc(c: { resolucionGc?: ResolucionGc | string; traductorG
   }
 }
 
+/**
+ * Dreamcast (v0.87.0): Flycast dibuja a la resolución elegida (x1, la de la consola, 640 x 480; x1,5 y x2), que es
+ * la de su lienzo. Por defecto x1, como en GameCube
+ */
+export const FACTORES_DC = ['1', '1.5', '2'] as const
+export type ResolucionDc = (typeof FACTORES_DC)[number]
+
+export function factorDc(v: ResolucionDc | string | undefined): ResolucionDc {
+  return (FACTORES_DC as readonly string[]).includes(v ?? '') ? (v as ResolucionDc) : '1'
+}
+
+/** La medida de la imagen de Dreamcast («960x720»), como la pide Flycast */
+export function medidaDc(v: ResolucionDc | string | undefined): string {
+  const f = Number(factorDc(v))
+  return `${640 * f}x${480 * f}`
+}
+
+/** Opciones de Flycast que dependen de los ajustes: la resolución y la BIOS (la del usuario, si la ha añadido) */
+export function opcionesDc(c: { resolucionDc?: ResolucionDc | string }, conBios: boolean): Record<string, string> {
+  return { reicast_internal_resolution: medidaDc(c.resolucionDc), reicast_hle_bios: conBios ? 'disabled' : 'enabled' }
+}
+
 /** La medida de la imagen de GameCube, para Ajustes */
 export function medidaGc(v: ResolucionGc | string | undefined): string {
   const f = Number(factorGc(v))

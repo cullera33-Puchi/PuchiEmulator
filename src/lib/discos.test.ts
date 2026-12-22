@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { agruparDiscos, arrancaComoPs2, cueParaIso, regionDelDiscoMcd, regionPorNombre, esChdDeDvd, destinoSbi, discoDelEstado, nombreSbiPbp, tieneSbi, cueParaBin, discosQueFaltan, esChd, esPbp, esSectorCd, ficherosDeGrupo, ficherosDelCue, listaDeDiscos, numeroDeDisco, numerosDeDisco, pareceDePlayStation, planJuntar, sistemaDelDisco, reescribirCue, seLeeEntero, type Disco } from './discos'
+import { agruparDiscos, arrancaComoPs2, cueParaIso, regionDelDiscoMcd, regionPorNombre, sistemaDelChd, destinoSbi, discoDelEstado, nombreSbiPbp, tieneSbi, cueParaBin, discosQueFaltan, esChd, esCdi, esPbp, esSectorCd, ficherosDeGrupo, ficherosDelCue, ficherosDelGdi, listaDeDiscos, numeroDeDisco, numerosDeDisco, pareceDePlayStation, planJuntar, sistemaDelDisco, reescribirCue, reescribirGdi, seLeeEntero, type Disco } from './discos'
 import { Sha1 } from './sha1'
 
 const fixture = (n: string) => new Uint8Array(readFileSync(new URL(`../../tests/fixtures/${n}`, import.meta.url)))
@@ -353,9 +353,9 @@ describe('PlayStation 2 (v0.59.0)', () => {
   })
 
   it('un CHD de DVD es de PlayStation 2; los de CD, no se sabe', async () => {
-    expect(await esChdDeDvd(fichero('juego.chd', fixture('prueba-ps2.chd')))).toBe(true)
-    expect(await esChdDeDvd(fichero('juego.chd', fixture('prueba-psx.chd')))).toBe(false)
-    expect(await esChdDeDvd(fichero('juego.iso', fixture('prueba-ps2.iso')))).toBe(false)
+    expect(await sistemaDelChd(fichero('juego.chd', fixture('prueba-ps2.chd')))).toBe('ps2')
+    expect(await sistemaDelChd(fichero('juego.chd', fixture('prueba-psx.chd')))).toBeUndefined()
+    expect(await sistemaDelChd(fichero('juego.iso', fixture('prueba-ps2.iso')))).toBeUndefined()
   })
 
   it('agrupa una ISO y un CHD de DVD como discos de PlayStation 2, cada uno solo, aunque lleven número', async () => {
@@ -447,5 +447,55 @@ describe('Mega CD (v0.75.0)', () => {
     const r = await agruparDiscos([fichero('Juego (USA).iso', isoDe(bin()))])
     expect(r.discos.map((d) => [d.sistema, d.region, d.principal, d.dudosos])).toEqual([['mcd', 'U', 'disco.cue', []]])
     expect(cueParaIso('juego.iso')).toMatch(/FILE "juego.iso" BINARY\r\n {2}TRACK 01 MODE1\/2048/)
+  })
+})
+
+describe('Dreamcast (v0.87.0)', () => {
+  const pista = (n: string) => fichero(n, fixture(n))
+  const gdi = () => fichero('prueba-dc.gdi', fixture('prueba-dc.gdi'))
+
+  it('el GDI nombra sus pistas, con comillas si llevan espacios, y se reescribe con los nombres de la copia', () => {
+    const texto = '3\r\n1 0 4 2352 "Juego (Track 1).bin" 0\r\n2 756 0 2352 track02.raw 0\r\n3 45000 4 2352 "Juego (Track 3).bin" 0\r\n'
+    expect(ficherosDelGdi(texto)).toEqual(['Juego (Track 1).bin', 'track02.raw', 'Juego (Track 3).bin'])
+    const nuevo = reescribirGdi(texto, new Map([['juego (track 1).bin', 'pista1.bin'], ['track02.raw', 'pista2.raw'], ['juego (track 3).bin', 'pista3.bin']]))
+    expect(nuevo.split('\r\n')).toEqual(['3', '1 0 4 2352 pista1.bin 0', '2 756 0 2352 pista2.raw 0', '3 45000 4 2352 pista3.bin 0', ''])
+  })
+
+  it('un GDI con todas sus pistas es un juego; si falta alguna, va a incompletos y sus pistas no son otros juegos', async () => {
+    const bien = await agruparDiscos([gdi(), pista('prueba-dc-01.bin'), pista('prueba-dc-02.raw'), pista('prueba-dc-03.bin')])
+    expect(bien.discos).toHaveLength(1)
+    expect(bien.discos[0].sistema).toBe('dc')
+    expect(bien.resto).toHaveLength(0)
+    const { nombres, principal } = ficherosDeGrupo(bien.discos[0])
+    expect(principal).toMatch(/\.gdi$/)
+    expect(nombres).toHaveLength(4)
+    // La hoja que se escribe en el iPhone apunta a las pistas con el nombre con el que se copian
+    const pistas = ficherosDelGdi(bien.discos[0].textos.find((t) => t.nombre === principal)!.contenido as string)
+    expect(pistas).toHaveLength(3)
+    for (const n of pistas) expect(nombres).toContain(n)
+    const mal = await agruparDiscos([gdi(), pista('prueba-dc-01.bin')])
+    expect(mal.discos).toHaveLength(0)
+    expect(mal.incompletos).toEqual(['prueba-dc.gdi'])
+  })
+
+  it('el CHD de GD-ROM se reconoce por sus metadatos, también desde otra biblioteca', async () => {
+    expect(await sistemaDelChd(pista('prueba-dc.chd'))).toBe('dc')
+    const g = await agruparDiscos([pista('prueba-dc.chd')], 'psx')
+    expect(g.discos[0].sistema).toBe('dc')
+  })
+
+  it('CUE con la zona de alta densidad o con la cabecera en una pista de después, y CDI por su final', async () => {
+    const cue = 'REM SINGLE-DENSITY AREA\r\nFILE "a.bin" BINARY\r\n  TRACK 01 MODE1/2352\r\n    INDEX 01 00:00:00\r\nREM HIGH-DENSITY AREA\r\nFILE "b.bin" BINARY\r\n  TRACK 03 MODE1/2352\r\n    INDEX 01 00:00:00\r\n'
+    const datos = [fichero('a.bin', fixture('prueba-dc-01.bin')), fichero('b.bin', fixture('prueba-dc-03.bin'))]
+    expect((await agruparDiscos([fichero('juego.cue', cue), ...datos])).discos[0].sistema).toBe('dc')
+    const sin = cue.replace(/REM .*\r\n/g, '')
+    expect((await agruparDiscos([fichero('juego.cue', sin), ...datos])).discos[0].sistema).toBe('dc')
+    const cdi = new Uint8Array(64)
+    new DataView(cdi.buffer).setUint32(56, 0x80000006, true)
+    expect(await esCdi(fichero('juego.cdi', cdi))).toBe(true)
+    expect(await esCdi(fichero('juego.cdi', new Uint8Array(64)))).toBe(false)
+    const g = await agruparDiscos([fichero('juego.cdi', cdi)])
+    expect(g.discos[0].sistema).toBe('dc')
+    expect((await ficherosDeGrupo(g.discos[0])).principal).toMatch(/\.cdi$/)
   })
 })

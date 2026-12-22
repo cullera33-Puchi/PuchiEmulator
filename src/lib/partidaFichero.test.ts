@@ -11,6 +11,8 @@ describe('partida como fichero', () => {
     expect(extensionPartida('n64')).toBe('srm')
     // GameCube: la tarjeta de memoria de Dolphin
     expect(extensionPartida('gc')).toBe('raw')
+    // Dreamcast (v0.87.0): la tarjeta de Flycast
+    expect(extensionPartida('dc')).toBe('bin')
   })
 
   it('nombre del fichero sin caracteres prohibidos', () => {

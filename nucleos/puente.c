@@ -47,6 +47,10 @@ static char rutaJuego[256];
 
 /* Palancas analógicas (Nintendo 64, v0.32.0): izquierda (la palanca) y derecha (los botones C) */
 static int16_t analogico[2][2];
+#ifdef PF_GATILLOS
+/* Gatillos analógicos (Dreamcast, v0.87.0): L2 y R2, de 0 a 0x7FFF */
+static int16_t gatillos[2];
+#endif
 
 #ifdef PF_GL
 /*
@@ -403,6 +407,11 @@ static int16_t estadoMando(unsigned puerto, unsigned dispositivo, unsigned indic
 		}
 	}
 	if ((dispositivo & RETRO_DEVICE_MASK) == RETRO_DEVICE_ANALOG) {
+#ifdef PF_GATILLOS
+		if (indice == RETRO_DEVICE_INDEX_ANALOG_BUTTON) {
+			return id == RETRO_DEVICE_ID_JOYPAD_L2 ? gatillos[0] : id == RETRO_DEVICE_ID_JOYPAD_R2 ? gatillos[1] : 0;
+		}
+#endif
 		if (indice > RETRO_DEVICE_INDEX_ANALOG_RIGHT || id > RETRO_DEVICE_ID_ANALOG_Y) {
 			return 0;
 		}
@@ -687,6 +696,15 @@ void pf_analogico(int lado, int x, int y) {
 	analogico[lado][0] = (int16_t) x;
 	analogico[lado][1] = (int16_t) y;
 }
+
+#ifdef PF_GATILLOS
+/* Lo apretados que están los gatillos de un mando físico (0: el núcleo mira si el botón está pulsado) */
+EMSCRIPTEN_KEEPALIVE
+void pf_gatillos(int l, int r) {
+	gatillos[0] = (int16_t) l;
+	gatillos[1] = (int16_t) r;
+}
+#endif
 
 /* 1 si el último fotograma se pintó con la tarjeta gráfica (la imagen está en el lienzo). */
 EMSCRIPTEN_KEEPALIVE int pf_imagen_gl(void) { return imagenGL ? 1 : 0; }

@@ -79,6 +79,24 @@ function validarDentroDeZip(bytes: Uint8Array, tam: number, sinFichero: string, 
   return problema(datos) ?? datos
 }
 
+/** Una BIOS de Dreamcast ocupa 2 MB (v0.87.0) */
+export const TAM_BIOS_DC = 2 * 1024 * 1024
+
+/** Nombre con el que se deja en /sistema: el que busca Flycast */
+export const NOMBRE_BIOS_DC = 'dc/dc_boot.bin'
+
+/**
+ * BIOS de Dreamcast del usuario (v0.87.0, opcional): el dc_boot.bin de 2 MB o un ZIP que lo lleve. Lleva el nombre de
+ * Sega en sus primeros KB
+ */
+export function validarBiosDc(bytes: Uint8Array): Uint8Array | string {
+  return validarDentroDeZip(bytes, TAM_BIOS_DC, 'El ZIP no lleva una BIOS de Dreamcast (un fichero de 2 MB).', (datos) => {
+    if (datos.length !== TAM_BIOS_DC) return 'Una BIOS de Dreamcast ocupa 2 MB: este fichero no lo es.'
+    if (!contiene(datos, 'SEGA', 64 * 1024)) return 'No parece la BIOS de Dreamcast.'
+    return null
+  })
+}
+
 /** Una BIOS del Mega CD ocupa 128 KB (v0.75.0) */
 export const TAM_BIOS_MCD = 128 * 1024
 

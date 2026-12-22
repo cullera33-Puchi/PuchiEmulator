@@ -15,11 +15,11 @@ import { SISTEMAS, type Sistema } from '../lib/sistemas'
 import { temaPara } from '../lib/temas'
 import { Hoja, Interruptor, Segmentado, useInterfaz } from '../componentes/Interfaz'
 import { aplicarTema, cambiarAjustes, leerAjustes, useAjustes, type Ajustes as TipoAjustes } from '../lib/ajustes'
-import { NOMBRE_REGION_MCD, problemaBiosNeoGeo, problemaBiosPsx, validarBiosMcd, validarBiosSaturn } from '../lib/bios'
+import { NOMBRE_REGION_MCD, problemaBiosNeoGeo, problemaBiosPsx, validarBiosDc, validarBiosMcd, validarBiosSaturn } from '../lib/bios'
 import { quitarDeLaBiblioteca } from '../lib/biblioteca'
 import { calcularSobrante, guardadoSinJuego, ocupacionPorJuego, type JuegoQuitado, type OcupacionJuego } from '../lib/ocupacion'
 import { aplicarLetra } from '../lib/letra'
-import { borrarEstadosDe, borrarProgreso, espacioUsado, liberarEspacio, listarSesiones, moverRomsAFicheros, OtraVentana, pesoDelResto, guardarBiosMcd, guardarBiosNeoGeo, guardarBiosPsx, guardarBiosSaturn, listarJuegos, ocupacionGuardada, restaurarEstados, listarPartidas, pedirPersistencia, sustituirPartidas } from '../lib/almacen'
+import { borrarEstadosDe, borrarProgreso, espacioUsado, liberarEspacio, listarSesiones, moverRomsAFicheros, OtraVentana, pesoDelResto, guardarBiosDc, guardarBiosMcd, guardarBiosNeoGeo, guardarBiosPsx, guardarBiosSaturn, listarJuegos, ocupacionGuardada, restaurarEstados, listarPartidas, pedirPersistencia, sustituirPartidas } from '../lib/almacen'
 import { ErrorArchivo, exportarCopia, guardarCopia, importarCopia, type CopiaPreparada } from '../lib/copias'
 import { cuando, plural, tamano } from '../lib/formato'
 import { borrarRegistro, copiarTexto, enviarTexto, leerRegistro, registrar, suscribirRegistro, textoRegistro } from '../lib/registro'
@@ -46,7 +46,14 @@ const NUCLEOS: [string, string, string, string][] = [
   ['NES', 'FCEUmm', 'GPLv2', 'https://github.com/libretro/libretro-fceumm'],
   ['Super Nintendo', 'Snes9x', 'No comercial', 'https://github.com/libretro/snes9x'],
   ['Nintendo DS', 'melonDS', 'GPLv3', 'https://github.com/libretro/melonDS'],
-  ['Mega Drive, Master System y Game Gear', 'Genesis Plus GX', 'No comercial', 'https://github.com/libretro/Genesis-Plus-GX'],
+  ['Mega Drive, Mega CD, Master System y Game Gear', 'Genesis Plus GX', 'No comercial', 'https://github.com/libretro/Genesis-Plus-GX'],
+  ['Nintendo 64', 'Mupen64Plus-Next', 'GPLv2', 'https://github.com/libretro/mupen64plus-libretro-nx'],
+  ['GameCube', 'Dolphin', 'GPLv2', 'https://github.com/dolphin-emu/dolphin'],
+  ['PlayStation', 'PCSX ReARMed', 'GPLv2', 'https://github.com/libretro/pcsx_rearmed'],
+  ['PlayStation 2', 'Play!', 'BSD', 'https://github.com/jpd002/Play-'],
+  ['Saturn', 'Yabause', 'GPLv2', 'https://github.com/libretro/yabause'],
+  ['Dreamcast', 'Flycast', 'GPLv2', 'https://github.com/flyinghead/flycast'],
+  ['Neo Geo', 'FinalBurn Neo', 'No comercial', 'https://github.com/libretro/FBNeo'],
 ]
 
 /**
@@ -54,10 +61,10 @@ const NUCLEOS: [string, string, string, string][] = [
  * entra desde la derecha y vuelve con «‹ Ajustes» o deslizando desde el borde, con la lista detrás.
  */
 /** Valor de la fila de las BIOS (v0.54.0): las consolas que tienen la del usuario */
-function valorBios(a: { biosPsx?: unknown; biosSaturn?: unknown; biosNeoGeo?: unknown; biosMcd?: Record<string, unknown> }): string | undefined {
+function valorBios(a: { biosPsx?: unknown; biosSaturn?: unknown; biosDc?: unknown; biosNeoGeo?: unknown; biosMcd?: Record<string, unknown> }): string | undefined {
   const mcd = !!a.biosMcd && Object.values(a.biosMcd).some(Boolean)
-  const con = [a.biosPsx && 'PlayStation', mcd && 'Mega CD', a.biosSaturn && 'Saturn', a.biosNeoGeo && 'Neo Geo'].filter((x): x is string => !!x)
-  if (con.length === 4) return 'Las cuatro'
+  const con = [a.biosPsx && 'PlayStation', mcd && 'Mega CD', a.biosSaturn && 'Saturn', a.biosDc && 'Dreamcast', a.biosNeoGeo && 'Neo Geo'].filter((x): x is string => !!x)
+  if (con.length === 5) return 'Las cinco'
   return con.length > 1 ? `${con.slice(0, -1).join(', ')} y ${con[con.length - 1]}` : con[0]
 }
 
@@ -395,6 +402,30 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
     cambiar({ biosSaturn: undefined })
     registrar('info', 'BIOS de Saturn quitada')
     avisar('BIOS de Saturn quitada')
+  }
+
+  // BIOS de Dreamcast (v0.87.0): opcional, el .bin de 2 MB o un ZIP que lo lleve
+  const selectorBiosDc = useRef<HTMLInputElement>(null)
+  const alElegirBiosDc = async (f: File | undefined) => {
+    if (selectorBiosDc.current) selectorBiosDc.current.value = ''
+    if (!f) return
+    const bios = validarBiosDc(new Uint8Array(await f.arrayBuffer()))
+    if (typeof bios === 'string') {
+      avisar(bios)
+      return
+    }
+    await guardarBiosDc(bios.slice().buffer)
+    cambiar({ biosDc: { nombre: f.name, tam: bios.length } })
+    registrar('info', 'BIOS de Dreamcast añadida')
+    avisar('BIOS añadida: se usa al abrir el siguiente juego de Dreamcast')
+  }
+  const quitarBiosDc = async () => {
+    const ok = await confirmar({ titulo: '¿Quitar la BIOS de Dreamcast?', mensaje: 'Los juegos de Dreamcast pasan a usar la BIOS imitada del núcleo. Las partidas no cambian.', aceptar: 'Quitar', destructivo: true })
+    if (!ok) return
+    await guardarBiosDc(null)
+    cambiar({ biosDc: undefined })
+    registrar('info', 'BIOS de Dreamcast quitada')
+    avisar('BIOS de Dreamcast quitada')
   }
 
   // BIOS del Mega CD (v0.75.0): obligatorias, una por región (la del disco), el .bin de 128 KB o un ZIP
@@ -788,6 +819,29 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
               Recomendada: sin ella, los juegos usan una BIOS emulada con la que muchos fallan o no arrancan. Con la de tu consola funcionan más juegos, se guarda desde el menú de la consola y se puede cambiar de disco. Vale el .bin de 512 KB o un .zip que lo lleve. Se guarda solo en este iPhone: no va en las copias de partidas.
             </p>
             <input ref={selectorBiosSaturn} type="file" className="hidden" data-testid="selector-bios-saturn" onChange={(e) => void alElegirBiosSaturn(e.target.files?.[0])} />
+            <p className="cabecera-grupo mt-5">Dreamcast</p>
+            <div className="lista" data-testid="bios-dc">
+              <div className="fila justify-between">
+                <span>BIOS</span>
+                <span className="text-zinc-500">{a.biosDc ? `${a.biosDc.nombre}, ${tamano(a.biosDc.tam)}` : 'La imitada del núcleo'}</span>
+              </div>
+              <div className="separador" />
+              <button className="fila text-acento dark:text-acento-oscuro" onClick={() => selectorBiosDc.current?.click()}>
+                {a.biosDc ? 'Cambiar por otra desde Archivos' : 'Añadir una BIOS desde Archivos'}
+              </button>
+              {a.biosDc && (
+                <>
+                  <div className="separador" />
+                  <button className="fila text-red-600 dark:text-red-500" onClick={() => void quitarBiosDc()}>
+                    Quitar la BIOS de Dreamcast
+                  </button>
+                </>
+              )}
+            </div>
+            <p className="pie-grupo">
+              Opcional: sin ella, los juegos usan una BIOS imitada, sin el arranque de la consola. Con la tuya (dc_boot.bin) pueden funcionar algunos juegos más. Vale el .bin de 2 MB o un .zip que lo lleve. Se guarda solo en este iPhone: no va en las copias de partidas.
+            </p>
+            <input ref={selectorBiosDc} type="file" className="hidden" data-testid="selector-bios-dc" onChange={(e) => void alElegirBiosDc(e.target.files?.[0])} />
             <p className="cabecera-grupo mt-5">Neo Geo</p>
             <div className="lista" data-testid="bios-neogeo">
               <div className="fila justify-between">

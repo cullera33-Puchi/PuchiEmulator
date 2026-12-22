@@ -1144,6 +1144,49 @@
   }
 }
 
+/* Dreamcast (v0.87.0): como su mando, la palanca grande arriba a la izquierda con la cruceta debajo, y los cuatro
+   botones a la derecha, a la altura de la palanca, donde descansa el pulgar. Start, abajo en el centro. Con una mano o
+   con un mando que tapa, la de siempre; lo movido con el editor manda */
+.juego[data-sistema='dc']:not(.una-mano):not(.tapado) {
+  --tam-mando: min(calc(140px * var(--escala)), 36cqw);
+  --tam-cruceta-dc: min(calc(98px * var(--escala)), 25cqw);
+  --base-mando: calc(var(--seguro-abajo) + 14px + var(--tam-cruceta-dc) * 0.8);
+}
+.juego[data-sistema='dc']:not(.una-mano):not(.tapado) .palanca-izquierda {
+  --tam-palanca: calc(var(--tam-mando) * 0.92);
+  left: calc(var(--seguro-izq) + 16px);
+  bottom: calc(var(--base-mando) + var(--tam-cruceta-dc) * 0.24);
+}
+.juego[data-sistema='dc']:not(.una-mano):not(.tapado) .cruceta {
+  width: var(--tam-cruceta-dc);
+  height: var(--tam-cruceta-dc);
+  left: calc(var(--seguro-izq) + 16px + var(--tam-mando) * 0.46 - var(--tam-cruceta-dc) / 2);
+  bottom: calc(var(--seguro-abajo) + 4px);
+}
+.juego[data-sistema='dc']:not(.una-mano):not(.tapado) .pequeno.start {
+  left: calc(50% - var(--ancho-pequeno) / 2);
+  right: auto;
+  bottom: calc(var(--seguro-abajo) + 10px);
+}
+@container juego (orientation: landscape) {
+  .juego[data-sistema='dc']:not(.una-mano):not(.tapado) {
+    --tam-mando: min(calc(128px * var(--escala)), 32cqh);
+    --tam-cruceta-dc: min(calc(90px * var(--escala)), 23cqh);
+    --base-mando: calc(var(--seguro-abajo) + 10px + var(--tam-cruceta-dc) * 0.8);
+  }
+  .juego[data-sistema='dc']:not(.una-mano):not(.tapado) .palanca-izquierda {
+    left: calc(var(--seguro-izq) + 12px);
+    bottom: calc(var(--seguro-abajo) + 10px + var(--tam-cruceta-dc));
+  }
+  .juego[data-sistema='dc']:not(.una-mano):not(.tapado) .cruceta {
+    left: calc(var(--seguro-izq) + 12px + var(--tam-mando) * 0.46 - var(--tam-cruceta-dc) / 2);
+    bottom: calc(var(--seguro-abajo) + 4px);
+  }
+  .juego[data-sistema='dc']:not(.una-mano):not(.tapado) .pequeno.start {
+    bottom: calc(var(--seguro-abajo) + 4px);
+  }
+}
+
 /* PlayStation (v0.37.0): dos botones en cada hombro, L2 y L1 a la izquierda y R1 y R2 a la derecha */
 .hombro.doble {
   display: flex;
@@ -2081,4 +2124,64 @@ body.en-juego .aviso {
 /* En las pantallas, por debajo de la cabecera fija y con sitio para ver que hay más (v0.85.0) */
 .capa .foco-mando {
   scroll-margin: calc(var(--aire-arriba, 20px) + env(safe-area-inset-top) + 64px) 16px 48px;
+}
+
+/* Dreamcast con una mano (v0.87.0): en sus juegos manda la palanca, así que ocupa el sitio de la cruceta, y la cruceta,
+   pequeña, el hueco que queda: en vertical, la esquina de abajo del otro lado; en horizontal, junto a la columna */
+@container juego (orientation: portrait) {
+  .juego.una-mano[data-sistema='dc'] .palanca-izquierda {
+    --tam-palanca: var(--tam-una);
+  }
+  .juego.una-mano[data-sistema='dc'] .cruceta {
+    width: calc(84px * min(var(--escala), 1.15));
+    height: calc(84px * min(var(--escala), 1.15));
+    bottom: calc(var(--seguro-abajo) + 8px);
+  }
+  .juego.una-mano[data-sistema='dc'][data-mano='derecha'] .palanca-izquierda {
+    left: auto;
+    right: calc(var(--seguro-der) + var(--lado) + var(--tam-una) + 6px);
+    bottom: var(--base-una);
+  }
+  .juego.una-mano[data-sistema='dc'][data-mano='derecha'] .cruceta {
+    right: auto;
+    left: calc(var(--seguro-izq) + 12px);
+  }
+  .juego.una-mano[data-sistema='dc'][data-mano='izquierda'] .palanca-izquierda {
+    right: auto;
+    left: calc(var(--seguro-izq) + 12px);
+    bottom: calc(var(--base-una) + var(--tam-una) * 0.45);
+  }
+  .juego.una-mano[data-sistema='dc'][data-mano='izquierda'] .cruceta {
+    left: auto;
+    right: calc(var(--seguro-der) + 12px);
+  }
+}
+@container juego (orientation: landscape) {
+  .juego.una-mano[data-sistema='dc'] .palanca-izquierda {
+    --tam-palanca: calc(var(--col) * 0.94);
+    top: calc(64px + var(--col) * 0.8);
+    bottom: auto;
+  }
+  .juego.una-mano[data-sistema='dc'] .cruceta {
+    width: calc(72px * min(var(--escala), 1.15));
+    height: calc(72px * min(var(--escala), 1.15));
+    top: auto;
+    bottom: calc(var(--seguro-abajo) + 14px);
+  }
+  .juego.una-mano[data-sistema='dc'][data-mano='derecha'] .palanca-izquierda {
+    left: auto;
+    right: calc(var(--seguro-der) + var(--lado-col) + var(--col) * 0.03);
+  }
+  .juego.una-mano[data-sistema='dc'][data-mano='derecha'] .cruceta {
+    left: auto;
+    right: calc(var(--seguro-der) + var(--lado-col) + var(--col) + 10px);
+  }
+  .juego.una-mano[data-sistema='dc'][data-mano='izquierda'] .palanca-izquierda {
+    right: auto;
+    left: calc(var(--seguro-izq) + var(--lado-col) + var(--col) * 0.03);
+  }
+  .juego.una-mano[data-sistema='dc'][data-mano='izquierda'] .cruceta {
+    right: auto;
+    left: calc(var(--seguro-izq) + var(--lado-col) + var(--col) + 10px);
+  }
 }

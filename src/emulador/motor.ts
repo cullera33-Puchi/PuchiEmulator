@@ -248,7 +248,7 @@ export class Motor {
     for (const f of c.sistema ?? []) nucleo.escribirSistema(f.nombre, new Uint8Array(f.datos))
     if (c.sombreadores) nucleo.escribirSombreadores(c.sombreadores.map((f) => ({ nombre: f.nombre, datos: new Uint8Array(f.datos) })))
     const inicial = c.disco ? discoInicial(c.disco) : undefined
-    const cargado = c.disco ? nucleo.cargarDisco(await ficherosDelDisco(c.disco), c.disco.principal, inicial) : !!c.rom && nucleo.cargarJuego(new Uint8Array(c.rom), c.extension, partida, c.fichero)
+    const cargado = c.disco ? nucleo.cargarDisco(await ficherosDelDisco(c.disco), c.disco.principal, inicial, partida) : !!c.rom && nucleo.cargarJuego(new Uint8Array(c.rom), c.extension, partida, c.fichero)
     if (!cargado) throw new Error(NO_ABRE)
     if (partida) nucleo.escribirPartida(partida.datos, partida.rtc)
     // Varios discos en un PBP (v0.38.0): sin lista .m3u, el disco se cambia después de cargar

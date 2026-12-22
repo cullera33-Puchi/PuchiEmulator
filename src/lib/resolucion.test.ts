@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { etiquetaFactor, FACTORES_GC, FACTORES_N64, FACTORES_PSX, factorGc, factorN64, factorPsx, medidaGc, medidaN64, medidaPsx, opcionesDibujoN64, opcionesGc, opcionesPsx, reduccionPsx } from './resolucion'
+import { etiquetaFactor, FACTORES_GC, FACTORES_N64, FACTORES_PSX, factorDc, factorGc, factorN64, factorPsx, medidaDc, medidaGc, medidaN64, medidaPsx, opcionesDibujoN64, opcionesDc, opcionesGc, opcionesPsx, reduccionPsx } from './resolucion'
 
 describe('resolución de Nintendo 64', () => {
   it('lee lo guardado de antes y lo que no se reconoce', () => {
@@ -67,5 +67,17 @@ describe('resolución de GameCube', () => {
     expect(medidaGc('1')).toBe('640 x 480, la de la consola')
     expect(medidaGc('3')).toBe('1920 x 1440')
     expect(medidaGc('1.5')).toBe('960 x 720')
+  })
+})
+
+describe('resolución de Dreamcast (v0.87.0)', () => {
+  it('x1 por defecto; la medida va a Flycast y al lienzo, y la BIOS del usuario quita la imitada', () => {
+    expect(factorDc(undefined)).toBe('1')
+    expect(factorDc('3')).toBe('1')
+    expect(medidaDc('1')).toBe('640x480')
+    expect(medidaDc('1.5')).toBe('960x720')
+    expect(medidaDc('2')).toBe('1280x960')
+    expect(opcionesDc({}, false)).toEqual({ reicast_internal_resolution: '640x480', reicast_hle_bios: 'enabled' })
+    expect(opcionesDc({ resolucionDc: '2' }, true)).toEqual({ reicast_internal_resolution: '1280x960', reicast_hle_bios: 'disabled' })
   })
 })

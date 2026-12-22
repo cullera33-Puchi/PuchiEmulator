@@ -2,6 +2,7 @@
  * Envoltorio de un núcleo compilado a WebAssembly (public/nucleos/<nombre>.js y .wasm), con las
  * funciones del puente de nucleos/puente.c.
  */
+import { comprimirEstado, descomprimirEstado } from './estadoComprimido'
 import { romsetNeoGeo, type NombreNucleo } from '../lib/sistemas'
 
 interface Modulo {
@@ -35,6 +36,12 @@ interface Modulo {
   _pf_puntero(x: number, y: number, pulsado: number): void
   // Desde la v0.32.0 (núcleos anteriores sin ellas)
   _pf_analogico?(lado: number, x: number, y: number): void
+  /** Gatillos analógicos (Dreamcast, v0.87.0), de 0 a 0x7FFF */
+  _pf_gatillos?(l: number, r: number): void
+  /** Medidas y ajustes del traductor del SH-4 (Dreamcast, v0.87.0) */
+  _puchi_medida?(i: number): number
+  _puchi_ajuste?(i: number, v: number): void
+  _puchi_id?(): number
   _pf_imagen_gl?(): number
   _pf_resultado?(): number
   // Desde la v0.37.0 (PlayStation): cargar por la ruta, sin copiar el juego a la memoria
@@ -219,7 +226,7 @@ export interface FicheroSombreadores {
   datos: Uint8Array
 }
 
-const PARTIDA_EN_FICHERO: Partial<Record<NombreNucleo, string>> = { melonds: '/sistema/juego.sav' }
+const PARTIDA_EN_FICHERO: Partial<Record<NombreNucleo, string>> = { melonds: '/sistema/juego.sav', flycast: '/sistema/dc/vmu_save_A1.bin' }
 
 /** Error cuando el núcleo no carga el juego (el Mega CD lo explica aparte, v0.75.0) */
 export const NO_ABRE = 'El núcleo no ha podido abrir el juego.'
@@ -324,10 +331,25 @@ export const OPCIONES: Record<NombreNucleo, Record<string, string>> = {
     yabause_force_hle_bios: 'disabled',
     yabause_addon_cartridge: 'none',
   },
+  // Dreamcast (v0.87.0): un hilo, con el dibujo en el mismo; un fotograma por cada barrido de la pantalla, que
+  // el ritmo lo lleva la app; en español; por VGA (imagen progresiva; Flycast pasa a la tele en los juegos que
+  // no lo admiten) y con la BIOS imitada de Flycast si el usuario no ha añadido la suya (`opcionesDc`)
+  flycast: {
+    reicast_threaded_rendering: 'disabled',
+    reicast_vblank_pacing: 'enabled',
+    reicast_hle_bios: 'enabled',
+    reicast_internal_resolution: '640x480',
+    reicast_cable_type: 'VGA',
+    reicast_language: 'Spanish',
+    reicast_analog_stick_deadzone: '0%',
+    reicast_trigger_deadzone: '0%',
+  },
 }
 
 /** Núcleos que dibujan ellos mismos con WebGL 2 (v0.32.0): la imagen está en su lienzo */
-const CON_WEBGL: Partial<Record<NombreNucleo, { ancho: number; alto: number }>> = { n64: { ancho: 640, alto: 480 } }
+const CON_WEBGL: Partial<Record<NombreNucleo, { ancho: number; alto: number }>> = { n64: { ancho: 640, alto: 480 }, flycast: { ancho: 640, alto: 480 } }
+/** Para los avisos */
+const CONSOLA_WEBGL: Partial<Record<NombreNucleo, string>> = { n64: 'la Nintendo 64', flycast: 'la Dreamcast' }
 
 /** Bits de los botones C de Nintendo 64 (ver `BOTON` en botones.ts): van a la palanca derecha */
 const C_ARRIBA = 1 << 16
@@ -335,6 +357,21 @@ const C_ABAJO = 1 << 17
 const C_IZQUIERDA = 1 << 18
 const C_DERECHA = 1 << 19
 const PALANCA_MAX = 0x7fff
+
+/**
+ * Dreamcast (v0.87.0): L y R de la app son los gatillos de la consola, que Flycast lee en L2 y R2 de libretro
+ * (L y R son botones que el mando de la Dreamcast no tiene)
+ */
+export function aDreamcast(mascara: number): number {
+  const L = 1 << 10
+  const R = 1 << 11
+  return (mascara & ~(L | R)) | (mascara & L ? 1 << 12 : 0) | (mascara & R ? 1 << 13 : 0)
+}
+
+const iguales = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((v, i) => v === b[i])
+
+/** Lo que da `puchi_medida` de Flycast, en orden (nucleos/flycast.patch, puchi_base.cpp) */
+const MEDIDAS_DC = ['regiones', 'vivas', 'bloques', 'instrucciones', 'invalidadas', 'modulos', 'kb', 'msTraducir', 'entradas', 'interpretados', 'tramos', 'vaciados', 'escenas', 'msDibujo', 'msSonido', 'msCpu'] as const
 
 /**
  * Neo Geo (v0.53.0): FinalBurn Neo lleva Select del mando de la consola de casa en L3 (el Select de
@@ -434,11 +471,12 @@ export class Nucleo {
     const gl = CON_WEBGL[nombre]
     let lienzoGL: OffscreenCanvas | null = null
     if (gl) {
-      if (typeof OffscreenCanvas === 'undefined' || !m.specialHTMLTargets) throw new Error('Este aparato no puede dibujar la Nintendo 64 (sin OffscreenCanvas).')
+      if (typeof OffscreenCanvas === 'undefined' || !m.specialHTMLTargets) throw new Error(`Este aparato no puede dibujar ${CONSOLA_WEBGL[nombre]} (sin OffscreenCanvas).`)
       // Antes de cargar (v0.36.0): sin WebGL 2 en el lienzo, el núcleo fallaba al descargar con un error sin explicación
-      if (!new OffscreenCanvas(1, 1).getContext('webgl2')) throw new Error('Este aparato no puede dibujar la Nintendo 64 (sin WebGL 2 en el hilo del juego; hace falta una versión más reciente de iOS).')
+      if (!new OffscreenCanvas(1, 1).getContext('webgl2')) throw new Error(`Este aparato no puede dibujar ${CONSOLA_WEBGL[nombre]} (sin WebGL 2 en el hilo del juego; hace falta una versión más reciente de iOS).`)
       // A la medida con la que va a dibujar el núcleo (v0.34.0: se puede elegir 320 x 240)
-      const medida = /^(\d+)x(\d+)$/.exec({ ...OPCIONES[nombre], ...extra }['mupen64plus-43screensize'] ?? '')
+      const opciones: Record<string, string> = { ...OPCIONES[nombre], ...extra }
+      const medida = /^(\d+)x(\d+)$/.exec(opciones['mupen64plus-43screensize'] ?? opciones.reicast_internal_resolution ?? '')
       lienzoGL = new OffscreenCanvas(medida ? Number(medida[1]) : gl.ancho, medida ? Number(medida[2]) : gl.alto)
       m.specialHTMLTargets['!lienzo'] = lienzoGL
     }
@@ -512,12 +550,20 @@ export class Nucleo {
    * con WORKERFS, que los lee por trozos con FileReaderSync cuando el núcleo los pide. Solo en el hilo
    * del motor: en el hilo principal no hay lectura síncrona de ficheros.
    */
-  cargarDisco(ficheros: File[], principal: string, inicial?: { indice: number; fichero: string }): boolean {
+  cargarDisco(ficheros: File[], principal: string, inicial?: { indice: number; fichero: string }, partida?: { datos: Uint8Array }): boolean {
     const fs = this.m.FS
     if (!fs?.filesystems.WORKERFS || !this.m._pf_cargar_ruta) throw new Error('Este núcleo no puede abrir discos.')
     if (!('FileReaderSync' in globalThis)) throw new Error('Los juegos en disco solo funcionan con la emulación en un hilo aparte (Ajustes, Acerca de).')
     fs.mkdirTree('/disco')
     fs.mount(fs.filesystems.WORKERFS, { files: ficheros }, '/disco')
+    // Dreamcast (v0.87.0): la tarjeta de memoria (VMU), en su fichero antes de cargar
+    const tarjeta = PARTIDA_EN_FICHERO[this.nombre]
+    if (tarjeta) {
+      fs.mkdirTree(tarjeta.slice(0, tarjeta.lastIndexOf('/')))
+      if (partida) fs.writeFile(tarjeta, partida.datos)
+      this.tarjetaPuesta = !!partida
+      this.tarjetaNueva = undefined
+    }
     // Varios discos (v0.38.0): el núcleo arranca con el que estaba puesto (se elige antes de cargar)
     if (inicial && this.m._pf_disco_inicial) {
       const r = this.texto(`/disco/${inicial.fichero}`)
@@ -527,12 +573,14 @@ export class Nucleo {
     const ruta = this.texto(`/disco/${principal}`)
     const ok = this.llamar(() => this.resultado(this.m._pf_cargar_ruta!(ruta))) === 1
     this.m._free(ruta)
+    if (tarjeta && !partida && ok && fs.analyzePath(tarjeta).exists) this.tarjetaNueva = fs.readFile(tarjeta).slice()
     return ok
   }
 
   /** Código del disco que ha cargado el núcleo (PlayStation, v0.51.0), o '' */
   idDisco(): string {
-    const p = this.m._pf_id_disco?.()
+    // Dreamcast (v0.87.0): el código del producto de la cabecera del disco
+    const p = this.nombre === 'flycast' ? this.m._puchi_id?.() : this.m._pf_id_disco?.()
     if (!p) return ''
     let t = ''
     for (let i = p; i < p + 15 && this.m.HEAPU8[i]; i++) t += String.fromCharCode(this.m.HEAPU8[i])
@@ -630,10 +678,54 @@ export class Nucleo {
       this.m._pf_analogico(1, x, y)
       this.cAntes = c
     }
-    this.m._pf_botones(this.nombre === 'n64' ? aN64(mascara) : this.nombre === 'fbneo' ? aNeoGeo(mascara) : mascara)
+    this.m._pf_botones(this.nombre === 'n64' ? aN64(mascara) : this.nombre === 'fbneo' ? aNeoGeo(mascara) : this.nombre === 'flycast' ? aDreamcast(mascara) : mascara)
   }
 
   private cAntes = 0
+  /** Dreamcast (v0.87.0): si el juego ya tenía tarjeta guardada; una recién formateada no cuenta */
+  private tarjetaPuesta = false
+  private tarjetaNueva: Uint8Array | undefined
+  /** Dreamcast (v0.87.0): lo apretados que están los gatillos de un mando físico */
+  private gatilloL = 0
+  private gatilloR = 0
+
+  /** Gatillos analógicos de un mando físico (Dreamcast, v0.87.0), de 0 a 1; a 0 manda el botón */
+  gatillos(l: number, r: number): void {
+    if (l === this.gatilloL && r === this.gatilloR) return
+    this.gatilloL = l
+    this.gatilloR = r
+    this.m._pf_gatillos?.(Math.round(l * 0x7fff), Math.round(r * 0x7fff))
+  }
+
+  /** Medidas del núcleo para el registro (Dreamcast, v0.87.0): por fotograma, desde la última vez */
+  medida(): Record<string, number | string> {
+    const f = this.m._puchi_medida
+    if (!f) return {}
+    const v = MEDIDAS_DC.map((_, i) => f(i))
+    const antes = this.medidaAntes
+    this.medidaAntes = { v, n: this.hechos }
+    const n = Math.max(1, this.hechos - (antes?.n ?? 0))
+    const d = (k: (typeof MEDIDAS_DC)[number]) => v[MEDIDAS_DC.indexOf(k)] - (antes?.v[MEDIDAS_DC.indexOf(k)] ?? 0)
+    const r = (x: number) => Math.round(x * 100) / 100
+    return {
+      msProcesador: r((d('msCpu') - d('msDibujo') - d('msSonido') - d('msTraducir')) / n),
+      msDibujo: r(d('msDibujo') / n),
+      msSonido: r(d('msSonido') / n),
+      escenas: r(d('escenas') / n),
+      entradas: Math.round(d('entradas') / n),
+      interpretados: Math.round(d('interpretados') / n),
+      regionesNuevas: d('regiones'),
+      invalidadas: d('invalidadas'),
+      msTraducir: Math.round(d('msTraducir')),
+      regiones: v[MEDIDAS_DC.indexOf('vivas')],
+      kbCodigo: v[MEDIDAS_DC.indexOf('kb')],
+      vaciados: d('vaciados'),
+      memMb: Math.round(this.m.HEAPU8.length / 1048576),
+    }
+  }
+
+  private medidaAntes: { v: number[]; n: number } | undefined
+  private hechos = 0
 
   /** Palanca izquierda (Nintendo 64), de -1 a 1 en cada eje; y hacia abajo es positivo. */
   palanca(x: number, y: number): void {
@@ -665,6 +757,7 @@ export class Nucleo {
   /** Ejecuta un fotograma; true si hay imagen nueva. */
   fotograma(): boolean {
     if (this.contextoPerdido) throw new Error('El iPhone ha retirado la tarjeta gráfica al juego. Vuelve a abrirlo para seguir donde lo dejaste.')
+    this.hechos++
     return this.llamar(() => this.resultado(this.m._pf_fotograma())) === 1
   }
 
@@ -715,7 +808,15 @@ export class Nucleo {
     if (fichero) {
       try {
         if (!this.m.FS?.analyzePath(fichero).exists) return null
-        return { datos: this.m.FS.readFile(fichero).slice() }
+        const datos = this.m.FS.readFile(fichero).slice()
+        // Una tarjeta de Dreamcast recién formateada no es una partida hasta que el juego escribe en ella: la
+        // primera lectura (al segundo de empezar) es la de recién formateada
+        if (this.nombre === 'flycast' && !this.tarjetaPuesta) {
+          this.tarjetaNueva ??= datos
+          if (iguales(datos, this.tarjetaNueva)) return null
+          this.tarjetaPuesta = true
+        }
+        return { datos }
       } catch {
         return null
       }
@@ -744,13 +845,17 @@ export class Nucleo {
     if (!p) return null
     try {
       if (this.llamar(() => this.resultado(this.m._pf_guardar_estado(p, tam))) !== 1) return null
+      // Dreamcast (v0.87.0): 38 MB, casi todo ceros en muchos momentos
+      if (this.nombre === 'flycast') return comprimirEstado(this.m.HEAPU8.subarray(p, p + tam))
       return this.m.HEAPU8.slice(p, p + tam)
     } finally {
       this.m._free(p)
     }
   }
 
-  cargarEstado(datos: Uint8Array): boolean {
+  cargarEstado(comprimido: Uint8Array): boolean {
+    const datos = this.nombre === 'flycast' ? descomprimirEstado(comprimido) : comprimido
+    if (!datos) return false
     const p = this.m._malloc(datos.byteLength)
     if (!p) return false
     try {

@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.87.0",
+    "fecha": "22/12/2026",
+    "cambios": [
+      "Dreamcast, en pruebas. Añade tus juegos en GDI (con todas sus pistas), CHD, CUE o CDI. No hace falta BIOS; si tienes la tuya, se añade en Ajustes, BIOS.",
+      "Mando con palanca, cruceta, A, B, X, Y, L, R y Start. Con un mando Bluetooth, los gatillos son analógicos.",
+      "Cada juego tiene su tarjeta de memoria y sus estados, y puedes elegir la resolución (x1, x1,5 o x2) en Menú, Pantalla.",
+      "Si un juego va lento o falla, activa el contador de FPS en el menú y envía el registro."
+    ]
+  },
+  {
     "version": "0.86.0",
     "fecha": "22/12/2026",
     "cambios": [

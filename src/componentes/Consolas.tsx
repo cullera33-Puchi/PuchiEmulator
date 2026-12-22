@@ -20,6 +20,7 @@ export const ICONOS_CONSOLA: Partial<Record<Consola, readonly string[]>> = {
   md: ['md'],
   sms: ['sms', 'gg'],
   saturn: ['saturn'],
+  dc: ['dc'],
   psx: ['psx'],
   ps2: ['ps2'],
 }
