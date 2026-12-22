@@ -178,8 +178,9 @@ export class SonidoHilo {
     this.ritmo = new ControlRitmo(frecuenciaSalida, objetivo)
     // El procesador avisa cada 50 ms de lo que le queda en la cola y de las veces que se ha quedado vacía
     puerto.onmessage = (e) => {
-      const { lleno, cortes, estirado, anadido } = leerAviso(e.data)
-      this.ritmo.aviso(lleno, performance.now())
+      const aviso = leerAviso(e.data)
+      const { lleno, cortes, estirado, anadido } = aviso
+      this.ritmo.aviso(lleno, performance.now(), aviso)
       this.cortes += cortes
       this.sumaCola += lleno
       this.avisos++
@@ -218,7 +219,7 @@ export class SonidoHilo {
     const salida = this.remuestreo.procesar(muestras, paso)
     if (!salida.length) return
     this.ritmo.enviado(salida.length >> 1)
-    this.puerto.postMessage({ tipo: 'muestras', muestras: salida }, [salida.buffer])
+    this.puerto.postMessage({ tipo: 'muestras', muestras: salida, objetivo: this.ritmo.objetivoActual }, [salida.buffer])
   }
 
   vaciar(): void {

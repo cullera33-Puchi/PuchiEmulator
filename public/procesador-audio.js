@@ -7,33 +7,48 @@
  * manda las muestras directamente; mientras exista, los avisos van por ese canal.
  *
  * Cortes (v0.49.0): si la cola se vacía, el sonido se apaga en unas 64 muestras desde la última en
- * lugar de caer a cero de golpe (eso es el chasquido), y vuelve igual de suave. El aviso lleva también
- * las veces que ha pasado, para el registro: `[lleno, cortes]`.
+ * lugar de caer a cero de golpe (eso es el chasquido), y vuelve igual de suave.
  *
- * Sonido estirado con el tono normal (v0.73.0): si el juego va más lento que la consola, llegan menos
- * muestras de las que suenan y la cola se vacía una y otra vez (cortes seguidos: sonido metálico y a
- * trozos). Entonces el sonido se estira sin cambiar el tono, repitiendo trozos de unos 30 ms que
- * encajan con lo anterior (WSOLA, como SoundTouch): cada trozo se busca en los 12 ms siguientes donde
- * la forma de la onda se parece más a la continuación natural y se funde con ella en 8 ms. Se activa
- * cuando llega menos del 95 % de lo que suena en dos medidas seguidas y se quita por encima del 98,5 %. El aviso lleva además
- * lo que ha sonado estirado y lo que se ha añadido: `[lleno, cortes, estirado, anadido]`.
+ * Alargar y acortar (v0.94.2). Cuando la cola está a punto de vaciarse, el sonido vuelve atrás de 8 a
+ * 28 ms, al punto de lo ya oído que mejor encaja con lo que viene, y se funde con él en 5 ms: el tono no
+ * cambia y la cola gana ese tiempo. Con el juego más lento que la consola pasa unas cuantas veces por
+ * segundo; con un parón suelto, una o dos. Y si sobra cola (el juego ha recuperado de golpe), se salta un
+ * trozo del mismo modo. Hasta la v0.94.1 se decidía por la velocidad media del último segundo: entre el
+ * 95 y el 99 % de la velocidad, o al cambiar de una zona a otra, no se estiraba a tiempo y la cola se
+ * vaciaba decenas de veces (F-Zero GX: de 40 a 50 cortes cada 30 s, el sonido «rascaba»).
+ *
+ * El aviso es `[lleno, cortes, estirado, anadido, valle]`: lo que queda en cola, las veces que se ha
+ * vaciado, los pares que han sonado con el sonido alargándose, los añadidos, y el valle: lo menos que
+ * habría quedado en la cola sin alargar ni acortar, contado desde la última vez que se vació a propósito
+ * (puede ser negativo; null si no ha sonado). De él saca el emulador cuánta cola hace falta (`ControlRitmo`).
  */
 const RAMPA = 1 / 64
-/** Llegada media por debajo de la que se estira y por encima de la que se deja de estirar */
-const ESTIRAR_DESDE = 0.95
-const ESTIRAR_HASTA = 0.985
-/** Estirado máximo: 2,5 veces (el juego a un 40 % de su velocidad) */
-const ESTIRADO_MAXIMO = 2.5
+/** Fundido de cada salto, lo que se compara además hacia atrás y lo que se salta, en segundos */
+const FUNDIDO = 0.005
+const CONTEXTO = 0.005
+const SALTO_MINIMO = 0.008
+const SALTO_MAXIMO = 0.028
+/** Sin que llegue nada, se sigue alargando hasta este tiempo, apagándose desde el primero: después, silencio */
+const APAGAR_DESDE = 0.06
+const APAGAR_HASTA = 0.12
+/** Cada cuánto se mira si sobra cola, y cuánto tiene que sobrar además del salto */
+const TRAMO_SOBRA = 0.4
+const MARGEN_SOBRA = 0.004
+/** Cola con la que se empieza a sonar y lo más que se espera a tenerla */
+const COLA_ARRANQUE = 0.02
+const ESPERA_ARRANQUE = 0.06
 
 class ProcesadorAudio extends AudioWorkletProcessor {
   constructor() {
     super()
-    this.capacidad = 48000 // pares estéreo: un segundo como máximo
+    const sr = sampleRate
+    this.capacidad = sr // pares estéreo: un segundo como máximo
     this.cola = new Float32Array(this.capacidad * 2)
     this.lectura = 0
     this.escritura = 0
     this.lleno = 0
-    this.maximo = this.capacidad
+    this.maximo = this.capacidad >> 1
+    this.limite = Math.round(this.capacidad * 0.9)
     this.cuentaAviso = 0
     this.ganancia = 0
     this.ultimaI = 0
@@ -41,51 +56,49 @@ class ProcesadorAudio extends AudioWorkletProcessor {
     this.sonando = false
     this.cortes = 0
     this.externo = null
-    // Estirado (v0.73.0)
-    const sr = sampleRate
+    // Alargar y acortar (v0.94.2)
     this.permitirEstirar = true
-    this.secuencia = Math.round(0.03 * sr)
-    this.solape = Math.round(0.008 * sr)
-    this.busqueda = Math.round(0.012 * sr)
-    this.necesario = this.secuencia + this.busqueda
-    // Cola que se busca mientras se estira: lo necesario para un trozo y unos 24 ms de margen
-    this.objetivoEstirado = this.necesario + Math.round(0.024 * sr)
-    this.medio = new Float32Array(this.solape * 2)
-    this.posMedio = 0
-    this.fraccion = 0
-    this.estirando = false
-    this.salida = new Float32Array(4096 * 2)
-    this.salidaInicio = 0
-    this.salidaLleno = 0
-    this.ventana = new Float32Array(this.solape)
-    for (let i = 0; i < this.solape; i++) this.ventana[i] = 0.5 - 0.5 * Math.cos((Math.PI * (i + 0.5)) / this.solape)
-    this.referencia = new Float32Array(this.solape)
-    this.mono = new Float32Array(this.necesario)
-    this.energia = new Float64Array(this.necesario + 1)
-    // Llegada media: muestras que entran frente a las que suenan, por tramos de un cuarto de segundo
-    this.llegadas = 0
-    this.sonadas = 0
-    this.llegada = -1
-    // Tramos seguidos con la llegada media por debajo del 95 %: hacen falta dos para empezar a estirar,
-    // para que un parón suelto del juego (que después recupera) no lo active
-    this.tramosLentos = 0
+    this.fundido = Math.round(FUNDIDO * sr)
+    this.contexto = Math.round(CONTEXTO * sr)
+    this.saltoMinimo = Math.round(SALTO_MINIMO * sr)
+    this.saltoMaximo = Math.round(SALTO_MAXIMO * sr)
+    this.ventana = new Float32Array(this.fundido)
+    for (let i = 0; i < this.fundido; i++) this.ventana[i] = 0.5 - 0.5 * Math.cos((Math.PI * (i + 0.5)) / this.fundido)
+    this.referencia = new Float32Array(this.contexto + this.fundido)
+    this.mono = new Float32Array(this.saltoMaximo + this.contexto + this.fundido)
+    this.energia = new Float64Array(this.mono.length + 1)
+    /** Pares ya oídos que siguen en la cola circular, detrás de la lectura */
+    this.historia = 0
+    /** Fundido en marcha: lo que queda, dónde está lo que se apaga respecto a la lectura y su parecido */
+    this.quedaFundido = 0
+    this.desfase = 0
+    this.parecido = 0
+    /** Lo que se busca que quede en la cola antes de cada bloque: lo manda el emulador con las muestras */
+    this.objetivo = 0
     this.sinLlegar = 0
+    this.desdeAlargado = Infinity
     this.estirado = 0
     this.anadido = 0
+    /** Añadido menos quitado desde la última vez que se vació a propósito */
+    this.saldo = 0
+    this.valle = Infinity
+    this.valleSobra = Infinity
+    this.cuentaSobra = 0
+    this.arrancando = true
+    this.esperado = 0
     this.port.onmessage = (e) => this.mensaje(e.data)
   }
 
   mensaje(d) {
-    if (d.tipo === 'muestras') this.encolar(d.muestras)
-    else if (d.tipo === 'vaciar') {
+    if (d.tipo === 'muestras') {
+      if (d.objetivo > 0) this.objetivo = d.objetivo
+      this.encolar(d.muestras)
+    } else if (d.tipo === 'vaciar') {
       // Vaciar a propósito (pausa, cargar un estado) no es un corte
       this.vaciarTodo()
-    }
-    else if (d.tipo === 'maximo') this.maximo = Math.min(this.capacidad, d.pares)
-    else if (d.tipo === 'estirar') {
-      this.permitirEstirar = !!d.activo
-      if (!this.permitirEstirar) this.salirDeEstirado()
-    } else if (d.tipo === 'puerto') {
+    } else if (d.tipo === 'maximo') this.maximo = Math.min(this.capacidad >> 1, d.pares)
+    else if (d.tipo === 'estirar') this.permitirEstirar = !!d.activo
+    else if (d.tipo === 'puerto') {
       this.soltar()
       this.idExterno = d.id
       this.externo = d.puerto
@@ -96,12 +109,26 @@ class ProcesadorAudio extends AudioWorkletProcessor {
 
   vaciarTodo() {
     this.lectura = this.escritura = this.lleno = 0
+    this.historia = 0
+    this.quedaFundido = 0
     this.sonando = false
-    this.estirando = false
-    this.salidaInicio = this.salidaLleno = 0
-    this.llegadas = this.sonadas = 0
-    this.llegada = -1
-    this.tramosLentos = 0
+    this.saldo = 0
+    this.valle = Infinity
+    this.objetivo = 0
+    this.desdeAlargado = Infinity
+    this.medirSobra()
+    this.arrancar()
+  }
+
+  /** Lo siguiente que llegue espera a tener algo de cola (al empezar y tras un rato sin sonido) */
+  arrancar() {
+    this.arrancando = true
+    this.esperado = 0
+  }
+
+  medirSobra() {
+    this.valleSobra = Infinity
+    this.cuentaSobra = 0
   }
 
   soltar() {
@@ -113,15 +140,11 @@ class ProcesadorAudio extends AudioWorkletProcessor {
 
   encolar(muestras) {
     const pares = muestras.length >> 1
-    this.llegadas += pares
     this.sinLlegar = 0
     for (let i = 0; i < pares; i++) {
-      if (this.lleno >= this.maximo) {
-        // Cola llena (el emulador va adelantado): se descarta lo más antiguo
-        this.lectura = (this.lectura + 1) % this.capacidad
-        this.lleno--
-        if (this.estirando && this.posMedio > 0) this.posMedio--
-      }
+      // Más de lo que cabe sin pisar lo ya oído: se descarta lo más antiguo (de lo que pasa del máximo se
+      // encarga `recortar`, sin que se note)
+      if (this.lleno >= this.limite) this.avanzar()
       this.cola[this.escritura * 2] = muestras[i * 2]
       this.cola[this.escritura * 2 + 1] = muestras[i * 2 + 1]
       this.escritura = (this.escritura + 1) % this.capacidad
@@ -129,155 +152,106 @@ class ProcesadorAudio extends AudioWorkletProcessor {
     }
   }
 
-  /** Quita `n` pares del principio de la cola */
-  consumir(n) {
-    n = Math.min(n, this.lleno)
-    this.lectura = (this.lectura + n) % this.capacidad
-    this.lleno -= n
-    return n
+  avanzar() {
+    this.lectura = (this.lectura + 1) % this.capacidad
+    this.lleno--
+    if (this.historia < this.saltoMaximo + this.contexto) this.historia++
   }
 
-  /** Par `k` de la cola, contando desde la lectura (canal 0 o 1) */
-  muestra(k, canal) {
-    return this.cola[((this.lectura + k) % this.capacidad) * 2 + canal]
-  }
-
-  ponerEnSalida(i, d) {
-    const pos = ((this.salidaInicio + this.salidaLleno) % 4096) * 2
-    this.salida[pos] = i
-    this.salida[pos + 1] = d
-    this.salidaLleno++
-  }
-
-  /** Empieza a estirar: la continuación natural de lo que ha sonado es el principio de la cola */
-  entrarEnEstirado() {
-    for (let i = 0; i < this.solape; i++) {
-      this.medio[i * 2] = this.muestra(i, 0)
-      this.medio[i * 2 + 1] = this.muestra(i, 1)
-    }
-    this.posMedio = 0
-    this.fraccion = 0
-    this.estirando = true
+  /** Índice en la cola circular del par `k`, contando desde la lectura (negativo: lo ya oído) */
+  indice(k) {
+    return (((this.lectura + k) % this.capacidad) + this.capacidad) % this.capacidad
   }
 
   /**
-   * Deja de estirar sin salto: suena el trozo pendiente (la continuación natural de lo último) y la
-   * cola sigue justo después de él, que es donde estaba en lo que llegó del juego.
+   * Busca, entre `desde` y `hasta` pares desde la lectura, el punto que mejor encaja con lo que va a sonar
+   * (y con lo último que ha sonado). Devuelve el punto y su parecido, de -1 a 1
    */
-  salirDeEstirado() {
-    if (!this.estirando) return
-    this.estirando = false
-    for (let i = 0; i < this.solape; i++) this.ponerEnSalida(this.medio[i * 2], this.medio[i * 2 + 1])
-    this.consumir(this.posMedio + this.solape)
-  }
-
-  /** Factor de estirado: lo que falta por llegar, corregido para que la cola vuelva a su objetivo */
-  factorEstirado() {
-    const r = Math.max(this.llegada, 1 / ESTIRADO_MAXIMO)
-    const correccion = 1 + (0.5 * (this.objetivoEstirado - this.lleno)) / this.objetivoEstirado
-    return Math.min(ESTIRADO_MAXIMO, Math.max(1, correccion / r))
-  }
-
-  /** Busca en la cola el punto, entre 0 y `busqueda`, que mejor continúa el trozo pendiente */
-  buscarEncaje() {
-    const sol = this.solape
-    const total = this.busqueda + sol
-    // Mezcla en mono de la zona de búsqueda y su energía acumulada, para normalizar
+  buscarEncaje(desde, hasta) {
+    const antes = Math.min(this.contexto, this.historia, this.historia + desde)
+    const largo = antes + this.fundido
+    let eRef = 0
+    for (let i = 0; i < largo; i++) {
+      const p = this.indice(i - antes) * 2
+      const v = this.cola[p] + this.cola[p + 1]
+      this.referencia[i] = v
+      eRef += v * v
+    }
+    const total = hasta - desde + largo
     for (let k = 0; k < total; k++) {
-      const p = ((this.lectura + k) % this.capacidad) * 2
-      this.mono[k] = this.cola[p] + this.cola[p + 1]
-      this.energia[k + 1] = this.energia[k] + this.mono[k] * this.mono[k]
+      const p = this.indice(desde - antes + k) * 2
+      const v = this.cola[p] + this.cola[p + 1]
+      this.mono[k] = v
+      this.energia[k + 1] = this.energia[k] + v * v
     }
-    // Referencia: el trozo pendiente, con más peso en el centro (como SoundTouch)
-    for (let i = 0; i < sol; i++) this.referencia[i] = (this.medio[i * 2] + this.medio[i * 2 + 1]) * i * (sol - i)
-    const parecido = (k, paso) => {
+    const valor = (k, paso) => {
       let suma = 0
-      for (let i = 0; i < sol; i += paso) suma += this.referencia[i] * this.mono[k + i]
-      const e = this.energia[k + sol] - this.energia[k]
-      return suma / Math.sqrt(e + 1e-9)
+      for (let i = 0; i < largo; i += paso) suma += this.referencia[i] * this.mono[k + i]
+      return (suma * paso) / Math.sqrt((this.energia[k + largo] - this.energia[k]) * eRef + 1e-9)
     }
-    // Primero de 4 en 4 y con la mitad de las muestras; después, fino alrededor del mejor
+    // Entre dos que encajan casi igual, el salto más largo: menos fundidos por segundo
+    const n = hasta - desde
+    const atras = desde < 0
+    const nota = (k, v) => v + (0.03 * (atras ? n - k : k)) / (n + 1)
     let mejor = 0
-    let mejorValor = -Infinity
-    for (let k = 0; k < this.busqueda; k += 4) {
-      const v = parecido(k, 2)
-      if (v > mejorValor) {
-        mejorValor = v
+    let mejorNota = -Infinity
+    for (let k = 0; k <= n; k += 4) {
+      const v = nota(k, valor(k, 4))
+      if (v > mejorNota) {
+        mejorNota = v
         mejor = k
       }
     }
     const centro = mejor
-    mejorValor = -Infinity
-    for (let k = Math.max(0, centro - 3); k <= Math.min(this.busqueda - 1, centro + 3); k++) {
-      const v = parecido(k, 1)
-      if (v > mejorValor) {
-        mejorValor = v
+    let parecido = 0
+    mejorNota = -Infinity
+    for (let k = Math.max(0, centro - 3); k <= Math.min(n, centro + 3); k++) {
+      const r = valor(k, 1)
+      const v = nota(k, r)
+      if (v > mejorNota) {
+        mejorNota = v
         mejor = k
+        parecido = r
       }
     }
-    return mejor
+    return { punto: desde + mejor, parecido: Math.max(-0.5, Math.min(1, parecido)) }
   }
 
-  /** Un trozo estirado: fundido con el pendiente, el resto del trozo y el nuevo pendiente */
-  estirarTrozo() {
-    const sol = this.solape
-    const desde = this.buscarEncaje()
-    for (let i = 0; i < sol; i++) {
-      const w = this.ventana[i]
-      this.ponerEnSalida(
-        this.medio[i * 2] * (1 - w) + this.muestra(desde + i, 0) * w,
-        this.medio[i * 2 + 1] * (1 - w) + this.muestra(desde + i, 1) * w,
-      )
-    }
-    const fin = this.secuencia - sol
-    for (let k = desde + sol; k < desde + fin; k++) this.ponerEnSalida(this.muestra(k, 0), this.muestra(k, 1))
-    for (let i = 0; i < sol; i++) {
-      this.medio[i * 2] = this.muestra(desde + fin + i, 0)
-      this.medio[i * 2 + 1] = this.muestra(desde + fin + i, 1)
-    }
-    // Se avanza en la cola menos de lo que ha sonado: eso es lo estirado
-    this.fraccion += (this.secuencia - sol) / this.factorEstirado()
-    const avance = Math.floor(this.fraccion)
-    this.fraccion -= avance
-    this.consumir(avance)
-    this.posMedio = desde + fin - avance
-    this.anadido += this.secuencia - sol - avance
+  /** La lectura pasa a `punto` (desde ella) y lo que iba a sonar se apaga mientras entra lo de allí */
+  saltar({ punto, parecido }) {
+    this.lectura = this.indice(punto)
+    this.lleno -= punto
+    this.historia = Math.max(0, Math.min(this.saltoMaximo + this.contexto, this.historia + punto))
+    this.desfase = -punto
+    this.parecido = parecido
+    this.quedaFundido = this.fundido
+    this.saldo -= punto
+    this.medirSobra()
   }
 
-  /**
-   * Siguiente par que suena; false si no hay. Con el juego lento, lo que llega suena en cuanto llega y
-   * la cola nunca junta lo que hace falta para un trozo: se espera a tenerlo (un solo corte al empezar
-   * a estirar, o tras un parón del juego) y desde ahí se estira.
-   */
-  tomar() {
-    if (this.salidaLleno === 0) {
-      const lento = this.permitirEstirar && this.llegada >= 0
-      if (this.estirando) {
-        if (lento && this.llegada < ESTIRAR_HASTA && this.lleno >= this.necesario) this.estirarTrozo()
-        else this.salirDeEstirado()
-      } else if (lento && this.tramosLentos >= 2) {
-        if (this.lleno < this.necesario) return false
-        this.entrarEnEstirado()
-        this.estirarTrozo()
-      }
-    }
-    if (this.salidaLleno > 0) {
-      const p = this.salidaInicio * 2
-      this.ultimaI = this.salida[p]
-      this.ultimaD = this.salida[p + 1]
-      this.salidaInicio = (this.salidaInicio + 1) % 4096
-      this.salidaLleno--
-      if (this.estirando) this.estirado++
-      return true
-    }
-    if (this.lleno > 0) {
-      this.ultimaI = this.cola[this.lectura * 2]
-      this.ultimaD = this.cola[this.lectura * 2 + 1]
-      this.lectura = (this.lectura + 1) % this.capacidad
-      this.lleno--
-      return true
-    }
-    return false
+  /** La cola se va a vaciar: se vuelve atrás, si hay de dónde y el juego no lleva parado demasiado */
+  alargar() {
+    const maximo = Math.min(this.saltoMaximo, this.historia)
+    if (maximo < this.saltoMinimo || this.sinLlegar > APAGAR_HASTA * sampleRate) return
+    const e = this.buscarEncaje(-maximo, -this.saltoMinimo)
+    this.saltar(e)
+    this.anadido -= e.punto
+    this.desdeAlargado = 0
+  }
+
+  /** Sobra cola desde hace un rato: se salta un trozo, sin bajar de lo que se busca */
+  acortar() {
+    const sobra = this.valleSobra - this.objetivo - MARGEN_SOBRA * sampleRate
+    this.medirSobra()
+    const maximo = Math.min(this.saltoMaximo, sobra, this.lleno - this.fundido)
+    if (!(this.objetivo > 0) || maximo < this.saltoMinimo) return
+    this.saltar(this.buscarEncaje(this.saltoMinimo, Math.floor(maximo)))
+  }
+
+  /** Cola por encima del máximo (el juego ha llegado de golpe): se salta lo que sobra, con su fundido */
+  recortar() {
+    const sobra = this.lleno - this.maximo
+    this.saltar(this.buscarEncaje(sobra, sobra + this.saltoMinimo))
   }
 
   process(_entradas, salidas) {
@@ -285,9 +259,44 @@ class ProcesadorAudio extends AudioWorkletProcessor {
     const izquierda = salida[0]
     const derecha = salida[1] ?? salida[0]
     const n = izquierda.length
+    const sr = sampleRate
+    if (this.arrancando && this.lleno > 0) {
+      this.esperado += n
+      if (this.lleno >= COLA_ARRANQUE * sr || this.esperado > ESPERA_ARRANQUE * sr) this.arrancando = false
+    }
+    if (!this.arrancando) {
+      if (this.lleno < this.valleSobra) this.valleSobra = this.lleno
+      this.cuentaSobra += n
+      const virtual = this.lleno - this.saldo
+      if (virtual < this.valle) this.valle = virtual
+      if (this.quedaFundido === 0 && this.lleno > this.maximo) this.recortar()
+      else if (this.permitirEstirar && this.quedaFundido === 0) {
+        if (this.lleno < n + this.fundido && this.lleno >= this.fundido) this.alargar()
+        else if (this.cuentaSobra >= TRAMO_SOBRA * sr) this.acortar()
+      }
+    }
+    // Sin nada nuevo desde hace un rato, lo repetido se va apagando
+    const apagado = (this.sinLlegar / sr - APAGAR_DESDE) / (APAGAR_HASTA - APAGAR_DESDE)
+    const meta = this.permitirEstirar && apagado > 0 ? Math.max(0, 1 - apagado) : 1
     for (let i = 0; i < n; i++) {
-      if (this.tomar()) {
-        if (this.ganancia < 1) this.ganancia = Math.min(1, this.ganancia + RAMPA)
+      if (!this.arrancando && this.lleno > 0) {
+        let p = this.lectura * 2
+        let izq = this.cola[p]
+        let der = this.cola[p + 1]
+        if (this.quedaFundido > 0) {
+          // Lo que entra y lo que se apaga, con el mismo volumen durante el fundido aunque no se parezcan
+          const b = this.ventana[this.fundido - this.quedaFundido]
+          const a = 1 - b
+          const g = 1 / Math.sqrt(a * a + b * b + 2 * a * b * this.parecido)
+          p = this.indice(this.desfase) * 2
+          izq = (izq * b + this.cola[p] * a) * g
+          der = (der * b + this.cola[p + 1] * a) * g
+          this.quedaFundido--
+        }
+        this.ultimaI = izq
+        this.ultimaD = der
+        this.avanzar()
+        this.ganancia = this.ganancia < meta ? Math.min(meta, this.ganancia + RAMPA) : Math.max(meta, this.ganancia - RAMPA)
         this.sonando = true
       } else {
         // Sin muestras: se apaga suave desde la última. Se cuenta un corte si estaba sonando
@@ -300,25 +309,19 @@ class ProcesadorAudio extends AudioWorkletProcessor {
       izquierda[i] = this.ultimaI * this.ganancia
       derecha[i] = this.ultimaD * this.ganancia
     }
-    // Llegada media: la parte de lo que suena que llega del juego, suavizada en torno a un segundo.
-    // Si no llega nada en 200 ms, el juego no va lento sino parado (menú, avance rápido sin sonido o una
-    // carga): se empieza a medir de nuevo, para no estirar lo que llegue después
-    this.sonadas += n
-    this.sinLlegar += n
-    if (this.sinLlegar > sampleRate / 5) {
-      this.llegadas = this.sonadas = 0
-      this.llegada = -1
-      this.tramosLentos = 0
-    } else if (this.sonadas >= sampleRate / 4) {
-      const ahora = this.llegadas / this.sonadas
-      this.llegada = this.llegada < 0 ? ahora : this.llegada + (ahora - this.llegada) * 0.35
-      this.tramosLentos = this.llegada < ESTIRAR_DESDE ? this.tramosLentos + 1 : 0
-      this.llegadas = this.sonadas = 0
+    // Suena estirado mientras no pase un cuarto de segundo sin alargar
+    if (this.desdeAlargado < sr / 4) {
+      this.desdeAlargado += n
+      this.estirado += n
     }
+    this.sinLlegar += n
+    // Si no llega nada en 200 ms, el juego está parado (menú, avance rápido sin sonido o una carga)
+    if (this.sinLlegar > sr / 5 && this.lleno === 0) this.arrancar()
     this.cuentaAviso += n
-    if (this.cuentaAviso >= sampleRate / 20) {
+    if (this.cuentaAviso >= sr / 20) {
       this.cuentaAviso = 0
-      ;(this.externo ?? this.port).postMessage([this.lleno, this.cortes, this.estirado, this.anadido])
+      ;(this.externo ?? this.port).postMessage([this.lleno, this.cortes, this.estirado, this.anadido, this.sonando && this.valle < Infinity ? this.valle : null])
+      this.valle = Infinity
       this.cortes = 0
       this.estirado = 0
       this.anadido = 0

@@ -49,8 +49,9 @@ export class Altavoz {
         .then(() => {
           this.nodo = new AudioWorkletNode(ctx, 'procesador-audio', { numberOfInputs: 0, outputChannelCount: [2] })
           this.nodo.port.onmessage = (e) => {
-            const { lleno, cortes, estirado, anadido } = leerAviso(e.data)
-            this.ritmo?.aviso(lleno, performance.now())
+            const aviso = leerAviso(e.data)
+            const { lleno, cortes, estirado, anadido } = aviso
+            this.ritmo?.aviso(lleno, performance.now(), aviso)
             this.cortes += cortes
             this.estirado += estirado
             this.anadido += anadido
@@ -153,7 +154,7 @@ export class Altavoz {
     const salida = this.remuestreo.procesar(muestras, paso)
     if (salida.length) {
       this.ritmo.enviado(salida.length >> 1)
-      this.nodo.port.postMessage({ tipo: 'muestras', muestras: salida }, [salida.buffer])
+      this.nodo.port.postMessage({ tipo: 'muestras', muestras: salida, objetivo: this.ritmo.objetivoActual }, [salida.buffer])
     }
   }
 

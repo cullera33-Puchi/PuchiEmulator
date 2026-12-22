@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.94.2",
+    "fecha": "22/12/2026",
+    "cambios": [
+      "Sonido sin cortes cuando el juego no llega a su velocidad: es lo que rascaba en F-Zero GX en carrera.",
+      "Menos retraso del sonido en todas las consolas: más o menos la mitad que antes.",
+      "Si el juego se para un instante, el sonido lo tapa en lugar de cortarse, y después no se queda atrasado."
+    ]
+  },
+  {
     "version": "0.94.1",
     "fecha": "22/12/2026",
     "cambios": [

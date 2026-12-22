@@ -162,10 +162,50 @@ describe('ControlRitmo', () => {
   })
 
   it('lee el aviso del procesador, el de antes (solo la cola) y el nuevo con los cortes (v0.49.0)', () => {
-    expect(leerAviso(3000)).toEqual({ lleno: 3000, cortes: 0, estirado: 0, anadido: 0 })
-    expect(leerAviso([2500, 2])).toEqual({ lleno: 2500, cortes: 2, estirado: 0, anadido: 0 })
-    // v0.73.0: lo que ha sonado estirado y lo añadido
-    expect(leerAviso([2500, 0, 2400, 480])).toEqual({ lleno: 2500, cortes: 0, estirado: 2400, anadido: 480 })
+    expect(leerAviso(3000)).toEqual({ lleno: 3000, cortes: 0, estirado: 0, anadido: 0, valle: null })
+    expect(leerAviso([2500, 2])).toEqual({ lleno: 2500, cortes: 2, estirado: 0, anadido: 0, valle: null })
+    // v0.73.0: lo que ha sonado estirado y lo añadido; v0.94.2: el valle, que puede ser negativo o no estar
+    expect(leerAviso([2500, 0, 2400, 480, -900])).toEqual({ lleno: 2500, cortes: 0, estirado: 2400, anadido: 480, valle: -900 })
+    expect(leerAviso([2500, 0, 0, 0, null]).valle).toBe(null)
+  })
+
+  /** Avisos cada 50 ms durante `s` segundos con el valle que diga `valle` y lo añadido en cada uno */
+  function conAvisos(c: ControlRitmo, desde: number, s: number, valle: (k: number) => number, anadido = 0): number {
+    let t = desde
+    for (let k = 0; k < s * 20; k++, t += 50) c.aviso(1500, t, { valle: valle(k), anadido })
+    return t
+  }
+
+  it('cola adaptable: con las muestras a su hora encoge a unos 11 ms; con retrasos de 15, sube a cubrirlos (v0.94.2)', () => {
+    const ms = 48
+    const c = new ControlRitmo(48000, 40 * ms)
+    expect(c.objetivoActual).toBe(19 * ms)
+    let t = conAvisos(c, 1000, 20, () => 20 * ms)
+    expect(c.objetivoActual).toBe(11 * ms)
+    // Un retraso de 15 ms cada segundo
+    t = conAvisos(c, t, 5, (k) => (k % 20 === 10 ? 5 * ms : 20 * ms))
+    expect(c.objetivoActual).toBeGreaterThan(22 * ms)
+    expect(c.objetivoActual).toBeLessThan(27 * ms)
+    // Y cuando dejan de pasar, tras un rato vuelve a encoger
+    conAvisos(c, t, 30, () => 20 * ms)
+    expect(c.objetivoActual).toBe(11 * ms)
+  })
+
+  it('un parón que la cola no puede cubrir, o el juego lento, no la hacen crecer (v0.94.2)', () => {
+    const ms = 48
+    const c = new ControlRitmo(48000, 40 * ms)
+    let t = conAvisos(c, 1000, 20, () => 20 * ms)
+    t = conAvisos(c, t, 5, (k) => (k === 40 ? -50 * ms : k === 41 ? -20 * ms : 20 * ms))
+    expect(c.objetivoActual).toBe(11 * ms)
+    // Al 80 %: cada aviso, 10 ms menos de valle y 10 añadidos
+    conAvisos(c, t, 10, (k) => 20 * ms - k * 10 * ms, 10 * ms)
+    expect(c.objetivoActual).toBe(11 * ms)
+  })
+
+  it('sin «Menos retraso» (base de 70 ms), la cola fija de siempre', () => {
+    const c = new ControlRitmo(48000, 70 * 48)
+    conAvisos(c, 1000, 20, () => 60 * 48)
+    expect(c.objetivoActual).toBe(70 * 48)
   })
 
   it('tras reiniciar va a ritmo normal hasta el primer aviso', () => {

@@ -1,5 +1,15 @@
 # Cambios
 
+## 0.94.2 (22/12/2026)
+
+Sonido: menos retraso y sin cortes cuando el juego no llega a su velocidad, en todas las consolas, a partir de los registros del usuario con Twilight Princess («el audio va con retraso») y F-Zero GX («en carrera continúa rascando»).
+
+- El sonido «rascaba» por un fallo de la app: con el juego entre el 95 y el 99 % de su velocidad, o cambiando de una zona ligera a otra cargada, el estirado se decidía por la velocidad media del último segundo, no entraba a tiempo y la cola se vaciaba una y otra vez (F-Zero GX: de 40 a 50 cortes cada 30 s; en una simulación al 97 %, más de 700 en 45 s). Ahora el procesador de audio alarga el sonido justo cuando la cola está a punto de vaciarse: vuelve atrás de 8 a 28 ms, al punto de lo ya oído que mejor encaja, y se funde con él en 5 ms. En las simulaciones (del 50 al 100 % de la velocidad, con parones y con zonas), ningún corte. Con un acorde de prueba, el empalme mete entre 10 y 32 dB menos de ruido que el método anterior.
+- Un parón suelto se tapa igual, sin silencio; si dura más de una décima, se va apagando.
+- Si después sobra cola, porque el juego ha recuperado de golpe, se salta un trozo del mismo modo: antes el sonido se quedaba atrasado un buen rato.
+- Cola adaptable con «Menos retraso» (activado por defecto): en lugar de 40 ms fijos, que en la práctica eran de 50 a 75, la que hace falta según lo irregular que llegue el sonido. En las simulaciones, unos 20 ms en los cartuchos y de 25 a 30 en GameCube, frente a unos 50.
+- El aviso del procesador lleva el valle de la cola (lo que habría quedado sin alargar), de donde sale la cola que hace falta (`ControlRitmo`).
+
 ## 0.94.1 (22/12/2026)
 
 Revisión de las quince últimas versiones (de la v0.82.1 a la v0.94.0), pedida por el usuario: cuatro revisiones independientes (motor, datos, pantallas y núcleos nuevos) y unos 40 fallos corregidos.

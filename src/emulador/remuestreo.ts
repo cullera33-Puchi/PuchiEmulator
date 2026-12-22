@@ -140,14 +140,37 @@ export function factorRitmo(lleno: number, objetivo: number): number {
 }
 
 /**
- * Aviso del procesador de audio: lo que le queda en cola (pares) y, desde la v0.49.0, las veces que
- * se ha quedado vacía desde el aviso anterior (`[lleno, cortes]`). Desde la v0.73.0, también los pares
- * que han sonado estirados y los que el estirado ha añadido (`[lleno, cortes, estirado, anadido]`).
+ * Aviso del procesador de audio, cada 50 ms (`[lleno, cortes, estirado, anadido, valle]`), en pares: lo que le
+ * queda en cola, las veces que se ha quedado vacía (v0.49.0), lo que ha sonado estirado y lo que se ha añadido
+ * al estirarlo (v0.73.0) y, desde la v0.94.2, el valle: lo menos que habría quedado en cola sin alargar ni
+ * acortar el sonido; null si no ha sonado.
  */
-export function leerAviso(d: unknown): { lleno: number; cortes: number; estirado: number; anadido: number } {
-  if (Array.isArray(d)) return { lleno: Number(d[0]) || 0, cortes: Number(d[1]) || 0, estirado: Number(d[2]) || 0, anadido: Number(d[3]) || 0 }
-  return { lleno: Number(d) || 0, cortes: 0, estirado: 0, anadido: 0 }
+export interface AvisoCola {
+  lleno: number
+  cortes: number
+  estirado: number
+  anadido: number
+  valle: number | null
 }
+
+export function leerAviso(d: unknown): AvisoCola {
+  if (!Array.isArray(d)) return { lleno: Number(d) || 0, cortes: 0, estirado: 0, anadido: 0, valle: null }
+  return { lleno: Number(d[0]) || 0, cortes: Number(d[1]) || 0, estirado: Number(d[2]) || 0, anadido: Number(d[3]) || 0, valle: typeof d[4] === 'number' ? d[4] : null }
+}
+
+/**
+ * Cola adaptable (v0.94.2). La que se busca se mide justo antes de que llegue cada bloque (el valle): con los
+ * 40 ms fijos de «Menos retraso», de media había unos 50, y tras un parón, casi 60. Con las muestras llegando a
+ * su hora sobra casi todo: la cola que hace falta es lo que se retrasa su llegada alguna vez. Si aun así no
+ * llega, el procesador alarga el sonido un momento en lugar de cortarlo.
+ */
+const VALLE_MINIMO_MS = 11
+/** Por debajo de esto el procesador alarga el sonido (su fundido de 5 ms y un bloque de 128 muestras) */
+const FONDO_MS = 9
+/** Tras una bajada, la cola se queda grande este tiempo; después encoge poco a poco (ms de cola por segundo) */
+const MEMORIA_MS = 12_000
+const ENCOGER_MS_SEG = 2
+const BAJADA_INICIAL_MS = 10
 
 /**
  * Cola que se busca según cada cuánto llegan las muestras (v0.49.0): con la pantalla a 30 Hz (modo
@@ -169,6 +192,15 @@ export function objetivoCola(base: number, intervaloMs: number, frecuenciaSalida
  * suaviza para que tarde en torno a un segundo en cambiar.
  */
 export class ControlRitmo {
+  /** Con «Menos retraso» (cola de 40 ms), adaptable; con la de 70, la fija de siempre */
+  private readonly adaptable: boolean
+  /** Valle habitual de la cola (null, aún sin medir) y lo más que ha bajado de él hace poco, en pares */
+  private valle: number | null = null
+  private bajada = 0
+  private enCurso = 0
+  private memoriaHasta = 0
+  /** Lo añadido al sonido en el último segundo: el juego va lento, y no es la cola lo que falta */
+  private anadidoReciente = 0
   private reportado = 0
   private momento = 0
   private enviados = 0
@@ -187,13 +219,43 @@ export class ControlRitmo {
   constructor(frecuenciaSalida: number, objetivo: number) {
     this.frecuenciaSalida = frecuenciaSalida
     this.objetivo = objetivo
+    this.adaptable = objetivo <= frecuenciaSalida * 0.045
+    this.reiniciar()
   }
 
-  /** Aviso del procesador: pares que le quedan en cola, recibido en el momento `t` (ms). */
-  aviso(lleno: number, t: number): void {
+  /** Aviso del procesador: pares que le quedan en cola, recibido en el momento `t` (ms), y lo demás que dice. */
+  aviso(lleno: number, t: number, a?: Pick<AvisoCola, 'valle' | 'anadido'>): void {
+    if (this.adaptable && a) this.medirValle(a, t)
     this.reportado = lleno
     this.momento = t
     this.enviados = 0
+  }
+
+  /** Cuánto baja la cola de su valle habitual: es lo que tiene que sobrar en ella (v0.94.2) */
+  private medirValle({ valle, anadido }: Pick<AvisoCola, 'valle' | 'anadido'>, t: number): void {
+    const ms = this.frecuenciaSalida / 1000
+    this.anadidoReciente = this.anadidoReciente * 0.95 + anadido
+    if (valle === null) {
+      this.valle = null
+      return
+    }
+    const baja = this.valle === null ? 0 : this.valle - valle
+    this.valle = this.valle === null ? valle : this.valle + (valle - this.valle) * 0.2
+    // La bajada se toma cuando ya ha pasado, entera
+    if (baja > this.enCurso) {
+      this.enCurso = baja
+      return
+    }
+    if (baja > this.enCurso / 2) return
+    const toda = this.enCurso
+    this.enCurso = 0
+    // Con el juego lento o tras un parón largo, lo que falta no lo puede poner la cola: agrandarla solo
+    // retrasaría lo que viene después
+    const cabe = toda <= this.objetivo - FONDO_MS * ms && this.anadidoReciente < 45 * ms
+    if (toda >= this.bajada && cabe) {
+      this.bajada = toda
+      this.memoriaHasta = t + MEMORIA_MS
+    } else if (t > this.memoriaHasta) this.bajada = Math.max(0, this.bajada - ENCOGER_MS_SEG * ms * 0.05)
   }
 
   /** Pares enviados al procesador después del último aviso. */
@@ -208,7 +270,13 @@ export class ControlRitmo {
 
   /** La cola que se busca ahora, en pares (v0.49.0) */
   get objetivoActual(): number {
-    return Math.max(objetivoCola(this.objetivo, this.intervalo, this.frecuenciaSalida), Math.round((Math.min(this.minimoMs, 100) / 1000) * this.frecuenciaSalida))
+    return Math.max(this.objetivoValle(), Math.round((Math.min(this.minimoMs, 100) / 1000) * this.frecuenciaSalida))
+  }
+
+  private objetivoValle(): number {
+    if (!this.adaptable) return objetivoCola(this.objetivo, this.intervalo, this.frecuenciaSalida)
+    const ms = this.frecuenciaSalida / 1000
+    return Math.round(Math.max(VALLE_MINIMO_MS * ms, FONDO_MS * ms + this.bajada))
   }
 
   /** Factor de ritmo para el bloque que se va a enviar en `t`, suavizado. */
@@ -234,6 +302,11 @@ export class ControlRitmo {
     this.factor = 1
     this.ultimo = 0
     this.intervalo = 0
+    this.valle = null
+    this.enCurso = this.anadidoReciente = 0
+    // Para empezar, algo de margen: el juego puede estar cargando. Lo que se sabe de antes se conserva
+    this.bajada = Math.max(this.bajada, (BAJADA_INICIAL_MS * this.frecuenciaSalida) / 1000)
+    this.memoriaHasta = 0
   }
 }
 

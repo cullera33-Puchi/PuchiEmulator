@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest'
 
 /**
  * El procesador de audio (`public/procesador-audio.js`) se carga aquí con un AudioWorkletProcessor de
- * mentira, para probar el sonido estirado con el tono normal (v0.73.0) sin navegador.
+ * mentira, para probar sin navegador el sonido que se alarga con el tono normal cuando el juego no llega
+ * (v0.73.0; desde la v0.94.2, justo cuando la cola se va a vaciar y no por la velocidad media).
  */
 const SR = 48000
 const BLOQUE = 128
@@ -45,14 +46,14 @@ function tono(frecuencia: number, inicio: number, pares: number): Float32Array {
  * Simula un juego que da `velocidad` del sonido que tocaría, en tandas de 20 ms, durante `segundos`.
  * Devuelve el canal izquierdo de lo que suena.
  */
-function simular(velocidad: number, segundos: number, estirar = true): { salida: Float32Array; avisos: number[][] } {
+function simular(velocidad: number | ((t: number) => number), segundos: number, estirar = true): { salida: Float32Array; avisos: number[][] } {
   const { p, avisos } = crear()
   mandar(p, { tipo: 'maximo', pares: Math.round(SR * 0.16) })
   if (!estirar) mandar(p, { tipo: 'estirar', activo: false })
   const total = Math.round(segundos * SR)
   const salida = new Float32Array(total)
   const tanda = Math.round(SR * 0.02)
-  const cadaTanda = tanda / velocidad // muestras que suenan entre tanda y tanda
+  const cadaTanda = (t: number) => tanda / (typeof velocidad === 'number' ? velocidad : velocidad(t / SR)) // muestras que suenan entre tanda y tanda
   // Como la app, con algo de cola al empezar
   mandar(p, { tipo: 'muestras', muestras: tono(440, 0, tanda * 2) })
   let enviado = tanda * 2
@@ -61,7 +62,7 @@ function simular(velocidad: number, segundos: number, estirar = true): { salida:
     while (t >= siguiente) {
       mandar(p, { tipo: 'muestras', muestras: tono(440, enviado, tanda) })
       enviado += tanda
-      siguiente += cadaTanda
+      siguiente += cadaTanda(t)
     }
     const izq = new Float32Array(BLOQUE)
     const der = new Float32Array(BLOQUE)
@@ -101,29 +102,32 @@ describe('procesador de audio: sonido estirado con el tono normal (v0.73.0)', ()
     expect(suma(avisos, 1)).toBeGreaterThan(20)
   })
 
-  it('con el juego al 80 %, se estira sin cortes y el tono sigue siendo el mismo', () => {
+  it('con el juego al 80 %, se estira sin un solo corte y el tono sigue siendo el mismo', () => {
     const { salida, avisos } = simular(0.8, 4)
-    // Tras el primer segundo (lo que tarda en medir la llegada), sin cortes y con el tono de 440 Hz
-    const cortesDespues = avisos.slice(25).reduce((t, a) => t + a[1], 0)
-    expect(cortesDespues).toBe(0)
-    expect(suma(avisos, 2)).toBeGreaterThan(SR)
-    // Lo añadido es en torno al 20 % de lo que suena estirado
+    expect(suma(avisos, 1)).toBe(0)
+    // Lo añadido es el 20 % que falta
     const anadido = avisos.slice(25).reduce((t, a) => t + a[3], 0)
-    const estirado = avisos.slice(25).reduce((t, a) => t + a[2], 0)
-    expect(anadido / estirado).toBeGreaterThan(0.12)
-    expect(anadido / estirado).toBeLessThan(0.3)
-    expect(frecuencia(salida, 2 * SR, 4 * SR)).toBeGreaterThan(430)
-    expect(frecuencia(salida, 2 * SR, 4 * SR)).toBeLessThan(450)
+    expect(anadido / (55 * SR * 0.05)).toBeGreaterThan(0.15)
+    expect(anadido / (55 * SR * 0.05)).toBeLessThan(0.25)
+    expect(frecuencia(salida, 2 * SR, 4 * SR)).toBeGreaterThan(436)
+    expect(frecuencia(salida, 2 * SR, 4 * SR)).toBeLessThan(444)
   })
 
-  it('con el juego al 50 % también, y la cola se queda cerca de su objetivo', () => {
-    const { salida, avisos } = simular(0.5, 4)
-    expect(avisos.slice(30).reduce((t, a) => t + a[1], 0)).toBe(0)
-    expect(frecuencia(salida, 2 * SR, 4 * SR)).toBeGreaterThan(430)
-    expect(frecuencia(salida, 2 * SR, 4 * SR)).toBeLessThan(450)
+  // Del 95 al 99 % de la velocidad, hasta la v0.94.1 no se estiraba y la cola se vaciaba en cada bloque
+  it.each([0.5, 0.9, 0.96, 0.985])('con el juego al %f de su velocidad, sin cortes, con el tono igual y poca cola', (velocidad) => {
+    const { salida, avisos } = simular(velocidad, 5)
+    expect(suma(avisos, 1)).toBe(0)
+    expect(frecuencia(salida, 2 * SR, 5 * SR)).toBeGreaterThan(436)
+    expect(frecuencia(salida, 2 * SR, 5 * SR)).toBeLessThan(444)
     const colaMedia = avisos.slice(30).reduce((t, a) => t + a[0], 0) / avisos.slice(30).length
-    expect(colaMedia / SR).toBeGreaterThan(0.03)
-    expect(colaMedia / SR).toBeLessThan(0.12)
+    expect(colaMedia / SR).toBeLessThan(0.045)
+  })
+
+  it('si la velocidad cambia cada poco (una zona cargada y otra no), tampoco se corta', () => {
+    const { salida, avisos } = simular((t) => (Math.floor(t / 2) % 2 ? 0.7 : 1), 12)
+    expect(suma(avisos, 1)).toBe(0)
+    expect(frecuencia(salida, 2 * SR, 12 * SR)).toBeGreaterThan(436)
+    expect(frecuencia(salida, 2 * SR, 12 * SR)).toBeLessThan(444)
   })
 
   it('el sonido estirado no salta: entre muestra y muestra, como mucho lo que da el tono', () => {
@@ -162,27 +166,60 @@ describe('procesador de audio: sonido estirado con el tono normal (v0.73.0)', ()
     expect(avisos.slice(-40).reduce((t, a) => t + a[2], 0)).toBe(0)
   })
 
-  it('un parón suelto del juego, que después recupera lo perdido, no hace estirar', () => {
+  /** Un parón de `ms` a los 2 s; al volver, llega de golpe todo lo que faltaba (como el ritmo propio) */
+  function conParon(ms: number) {
     const { p, avisos } = crear()
+    mandar(p, { tipo: 'maximo', pares: Math.round(SR * 0.16) })
     const tanda = Math.round(SR * 0.02)
-    mandar(p, { tipo: 'muestras', muestras: tono(440, 0, tanda * 2) })
-    let enviado = tanda * 2
+    let enviado = 0
     let siguiente = 0
-    for (let t = 0; t < 4 * SR; t += BLOQUE) {
-      // De 2,2 a 2,35 s no llega nada (a caballo entre dos tramos de la medida); al volver, llega todo lo que
-      // faltaba de golpe (como el ritmo propio)
-      const parado = t >= 2.2 * SR && t < 2.35 * SR
+    const total = 6 * SR
+    const salida = new Float32Array(total + BLOQUE)
+    for (let t = 0; t < total; t += BLOQUE) {
+      const parado = t >= 2 * SR && t < (2 + ms / 1000) * SR
       while (!parado && t >= siguiente) {
-        mandar(p, { tipo: 'muestras', muestras: tono(440, enviado, tanda) })
+        mandar(p, { tipo: 'muestras', muestras: tono(440, enviado, tanda), objetivo: Math.round(SR * 0.012) })
         enviado += tanda
         siguiente += tanda
       }
-      p.process([], [[new Float32Array(BLOQUE), new Float32Array(BLOQUE)]])
+      const izq = new Float32Array(BLOQUE)
+      p.process([], [[izq, new Float32Array(BLOQUE)]])
+      salida.set(izq, t)
     }
-    expect(suma(avisos, 2)).toBe(0)
+    return { salida, avisos }
+  }
+
+  it('un parón suelto se tapa sin corte, y lo que sobra después se quita sin saltos', () => {
+    const { salida, avisos } = conParon(60)
+    expect(suma(avisos, 1)).toBe(0)
+    // Se ha alargado durante el parón y, al final, la cola vuelve a ser corta
+    expect(suma(avisos, 3)).toBeGreaterThan(SR * 0.03)
+    expect(avisos.slice(-20).reduce((t, a) => t + a[0], 0) / 20 / SR).toBeLessThan(0.05)
+    let mayor = 0
+    for (let i = SR + 1; i < 6 * SR; i++) mayor = Math.max(mayor, Math.abs(salida[i] - salida[i - 1]))
+    expect(mayor).toBeLessThan(0.06)
   })
 
-  it('tras un rato sin sonido (menú, avance rápido) no estira lo que llega después', () => {
+  it('un parón largo (una carga) no se queda repitiendo: se apaga y vuelve suave', () => {
+    const { salida } = conParon(500)
+    let fuerte = 0
+    for (let i = Math.round(2.25 * SR); i < 2.45 * SR; i++) fuerte = Math.max(fuerte, Math.abs(salida[i]))
+    expect(fuerte).toBeLessThan(0.001)
+    let mayor = 0
+    for (let i = SR + 1; i < 6 * SR; i++) mayor = Math.max(mayor, Math.abs(salida[i] - salida[i - 1]))
+    expect(mayor).toBeLessThan(0.06)
+  })
+
+  it('el valle del aviso es lo que habría quedado en cola sin alargar', () => {
+    const { avisos } = simular(0.8, 4)
+    // Al 80 %, cada segundo faltan 200 ms: el valle baja a ese ritmo aunque la cola no se vacíe
+    const a = avisos[30][4]
+    const b = avisos[70][4]
+    expect((a - b) / SR / 2).toBeGreaterThan(0.17)
+    expect((a - b) / SR / 2).toBeLessThan(0.23)
+  })
+
+  it('tras un rato sin sonido (menú, avance rápido) lo que llega después suena seguido y casi sin alargar', () => {
     const { p, avisos } = crear()
     const tanda = Math.round(SR * 0.02)
     let enviado = 0
@@ -194,6 +231,8 @@ describe('procesador de audio: sonido estirado con el tono normal (v0.73.0)', ()
       }
       p.process([], [[new Float32Array(BLOQUE), new Float32Array(BLOQUE)]])
     }
-    expect(suma(avisos, 2)).toBe(0)
+    expect(suma(avisos, 1)).toBe(0)
+    // Como mucho, un salto al empezar
+    expect(suma(avisos, 3)).toBeLessThan(SR * 0.03)
   })
 })
