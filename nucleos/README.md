@@ -121,6 +121,7 @@ PPSSPP (https://github.com/hrydgard/ppsspp, commit `161d8cfd7f0f7b5327a786b1db1f
 El parche (`nucleos/ppsspp.patch`, con `patch -p1`, porque una parte es de un submódulo) lleva:
 
 - Un solo hilo: el dibujo, los trabajos en segundo plano, la descarga de estados y la profundidad por software se hacen en el del juego. La red, vacía (`nucleos/psp/red.cpp`).
+- Sin el firmware de los discos comerciales (v0.88.1): PPSSPP lo instala al arrancar con 8 hilos (`AutoInstallFirmwareFromDisc`), y crear un hilo aquí lanza una excepción que cortaba la carga. Una excepción durante la carga cuenta como carga fallida y `puchi_error` da el motivo.
 - La memoria de la consola en un bloque de 256 MB de direcciones (`Core/MemMap.cpp`), sin mmap. El navegador solo ocupa lo que se usa.
 - El traductor de su código intermedio (IR) a WebAssembly, propio (`nucleos/psp/IRWasm.cpp`), que se copia al árbol antes de compilar:
   - Lo que se ejecuta poco lo hace el intérprete de PPSSPP. Al repetirse un bloque 50 veces, se traduce su región: hasta 48 bloques alcanzados con saltos fijos, en una función con los registros en variables locales, un bucle con `br_table` y los saltos hacia delante directos.

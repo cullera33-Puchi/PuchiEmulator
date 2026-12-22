@@ -1,5 +1,13 @@
 # Cambios
 
+## 0.88.1 (22/12/2026)
+
+Los juegos comerciales de PSP no se abrían (captura del usuario: «call_indirect to a signature that does not match… _pf_descargar»).
+
+- PPSSPP instala al arrancar el firmware que llevan casi todos los discos comerciales (`PSP_GAME/SYSDIR/UPDATE`), escribiendo con 8 hilos. En el núcleo de la app no hay hilos: crear uno lanza una excepción, que dejaba el arranque a medias. El disco de prueba propio no lleva ese actualizador y por eso no salió antes. Ahora no se instala (`nucleos/ppsspp.patch`): se siguen usando las funciones y las letras propias de PPSSPP, y no hay que repetir la instalación cada vez que se abre el juego. Tampoco se recorre ese firmware en mitad de la partida para sacar sus letras.
+- Repasado el resto de hilos de PPSSPP que podía usar un juego: la conexión entre consolas responde que no hay red en lugar de fallar.
+- Un fallo durante la carga cuenta como carga fallida, y la app dice por qué no ha arrancado el juego (`puchi_error`). Antes, el segundo fallo, al cerrar el núcleo, tapaba el primero. En todas las consolas, un núcleo que falla al cerrarse ya no impide abrir otro juego.
+
 ## 0.88.0 (22/12/2026)
 
 PSP en pruebas (fila 43 de la hoja de ruta), pedida por el usuario.

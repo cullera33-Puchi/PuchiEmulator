@@ -307,6 +307,34 @@ index 173c6f1..b134796 100644
  	scanThread_ = std::thread([this, imageDir] {
  		SetCurrentThreadName("DiscImageScan");
  		AndroidJNIThreadContext jniContext;
+diff --git a/Core/HLE/AdhocTransportRelay.cpp b/Core/HLE/AdhocTransportRelay.cpp
+index 19f9023..76941df 100644
+--- a/Core/HLE/AdhocTransportRelay.cpp
++++ b/Core/HLE/AdhocTransportRelay.cpp
+@@ -666,6 +666,9 @@ int RelayTransport::DoBlockingPtpAccept(AdhocSocketRequest &req, s64 &result) {
+ }
+ 
+ static int ptp_connect_postoffice(int idx, const char *caller) {
++#ifdef __EMSCRIPTEN__
++	return SCE_NET_ADHOC_ERROR_CONNECTION_REFUSED; // sin red ni hilos (v0.88.1)
++#endif
+ 	if (relayDisabled) {
+ 		return SCE_NET_ADHOC_ERROR_CONNECTION_REFUSED;
+ 	}
+diff --git a/Core/HLE/sceFont.cpp b/Core/HLE/sceFont.cpp
+index f670599..15381fc 100644
+--- a/Core/HLE/sceFont.cpp
++++ b/Core/HLE/sceFont.cpp
+@@ -923,6 +923,9 @@ bool NandFontsComplete() {
+ // whatever game is running rather than making the user find an updater themselves. Our bundled
+ // substitutes are a good deal worse - some homebrew even trips over them.
+ static bool InstallFontsFromDiscUpdater() {
++#ifdef __EMSCRIPTEN__
++	return false; // recorrer el firmware del disco pararía el juego varios segundos en cada partida (v0.88.1)
++#endif
+ 	if (!MountedDiscHasUpdater()) {
+ 		return false;
+ 	}
 diff --git a/Core/HLE/sceIo.cpp b/Core/HLE/sceIo.cpp
 index a7defb5..793cba3 100644
 --- a/Core/HLE/sceIo.cpp
@@ -652,7 +680,7 @@ index 2ed28ec..bb997bb 100644
  		if (!g_workerThread.joinable()) {
  			g_workerQuit = false;
 diff --git a/Core/System.cpp b/Core/System.cpp
-index 5fd1c2d..8d92945 100644
+index 5fd1c2d..92b29f8 100644
 --- a/Core/System.cpp
 +++ b/Core/System.cpp
 @@ -104,6 +104,10 @@ static FileLoader *g_loadedFile;
@@ -678,13 +706,21 @@ index 5fd1c2d..8d92945 100644
  		SetCurrentThreadName("ExecLoader");
  
  		AndroidJNIThreadContext jniContext;
-@@ -999,7 +1007,13 @@ bool PSP_InitStart(const CoreParameter &coreParam) {
+@@ -999,7 +1007,21 @@ bool PSP_InitStart(const CoreParameter &coreParam) {
  
  		// The GPU is created by PSP_InitUpdate, on the thread that owns the graphics device.
  		g_loaderDone = true;
 +#ifdef __EMSCRIPTEN__
 +	};
-+	carga();
++	// Sin otro hilo que la recoja, una excepción aquí dejaría el arranque a medias (v0.88.1): cuenta como carga fallida
++	try {
++		carga();
++	} catch (const std::exception &e) {
++		ERROR_LOG(Log::Loader, "Loading failed: %s", e.what());
++		*errorString = e.what();
++		g_loaderFailed = true;
++		g_loaderDone = true;
++	}
 +	g_cargaPendiente = true;
 +#else
  	});
@@ -692,7 +728,7 @@ index 5fd1c2d..8d92945 100644
  
  	return true;
  }
-@@ -1010,11 +1024,19 @@ BootState PSP_InitUpdate(std::string *error_string) {
+@@ -1010,11 +1032,19 @@ BootState PSP_InitUpdate(std::string *error_string) {
  		return g_bootState;
  	}
  
@@ -712,7 +748,7 @@ index 5fd1c2d..8d92945 100644
  
  		// The loader thread has already shut the CPU down if it failed, and so has InitGPU.
  		if (g_loaderFailed || !InitGPU(&g_CoreParameter.errorString)) {
-@@ -1102,9 +1124,14 @@ void PSP_Shutdown(bool success) {
+@@ -1102,9 +1132,14 @@ void PSP_Shutdown(bool success) {
  
  	_assert_(g_bootState != BootState::Failed);
  
@@ -727,6 +763,22 @@ index 5fd1c2d..8d92945 100644
  		if (g_loaderFailed) {
  			Core_NotifyLifecycle(CoreLifecycle::START_COMPLETE);
  			g_bootState = BootState::Off;
+diff --git a/Core/Util/PSARUnpack.cpp b/Core/Util/PSARUnpack.cpp
+index 4248a90..23e60b3 100644
+--- a/Core/Util/PSARUnpack.cpp
++++ b/Core/Util/PSARUnpack.cpp
+@@ -1819,6 +1819,11 @@ bool InstallFirmware(const Path &updater, const Path &nandRoot, const PSARUnpack
+ static const char *AUTO_INSTALL_OSD_ID = "firmware_install";
+ 
+ bool AutoInstallFirmwareFromDisc() {
++#ifdef __EMSCRIPTEN__
++	// El firmware del disco se instala con 8 hilos, que aquí no hay, y habría que repetirlo cada vez que se abre el
++	// juego (v0.88.1): se sigue con las funciones y las letras propias de PPSSPP
++	return false;
++#endif
+ 	if (!g_Config.bAutoUpgradeFirmware || !MountedDiscHasUpdater()) {
+ 		return false;
+ 	}
 diff --git a/GPU/Common/DepthRaster.h b/GPU/Common/DepthRaster.h
 index 499587a..7bc857e 100644
 --- a/GPU/Common/DepthRaster.h
@@ -832,10 +884,21 @@ index 79ead5f..0b946c8 100644
  #    include <arm_neon.h>
  #    undef inline
 diff --git a/libretro/libretro.cpp b/libretro/libretro.cpp
-index 2bc9921..dad52ef 100644
+index 2bc9921..01e4f39 100644
 --- a/libretro/libretro.cpp
 +++ b/libretro/libretro.cpp
-@@ -628,7 +628,11 @@ static void check_variables(CoreParameter &coreParam)
+@@ -132,6 +132,10 @@ namespace Libretro
+ 
+    bool g_pendingBoot = false;
+    std::string g_bootErrorString;
++#ifdef __EMSCRIPTEN__
++   // Por qué no ha arrancado el juego (v0.88.1), o vacío
++   extern "C" __attribute__((used, export_name("puchi_error"))) const char *puchi_error() { return g_bootErrorString.c_str(); }
++#endif
+ 
+    // Rumble: hand PPSSPP's emulated vibration (set by the CwCheat 0xA0/0xA1
+    // codes, which plugins can drive by writing to RAM) to the frontend.
+@@ -628,7 +632,11 @@ static void check_variables(CoreParameter &coreParam)
         g_Config.iCpuCore = (int)CPUCore::IR_INTERPRETER;
     }
  #else
@@ -848,7 +911,7 @@ index 2bc9921..dad52ef 100644
  #endif
  
     var.key = "ppsspp_fast_memory";
-@@ -1636,7 +1640,11 @@ bool retro_load_game(const struct retro_game_info *game) {
+@@ -1636,7 +1644,11 @@ bool retro_load_game(const struct retro_game_info *game) {
     Core_SetGraphicsContext(ctx);
     SetGPUBackend((GPUBackend)g_Config.iGPUBackend);
  
@@ -860,7 +923,18 @@ index 2bc9921..dad52ef 100644
  
     // default to interpreter to allow startup in platforms w/o JIT capability
     // TODO: I guess we should auto detect? And also, default to IR Interpreter...
-@@ -1920,7 +1928,17 @@ void retro_run(void) {
+@@ -1650,6 +1662,10 @@ bool retro_load_game(const struct retro_game_info *game) {
+    coreParam.graphicsContext = ctx;
+    coreParam.gpuCore         = ctx->GetGPUCore();
+    check_variables(coreParam);
++#ifdef __EMSCRIPTEN__
++   g_Config.bEnableWlan = false; // sin red ni hilos (v0.88.1)
++   g_Config.bAdhocUseUdp = false;
++#endif
+ 
+    // TODO: OpenGL goes black when inited with software rendering,
+    // therefore start without, set back after init, and reset.
+@@ -1920,7 +1936,17 @@ void retro_run(void) {
        }
     }
     else

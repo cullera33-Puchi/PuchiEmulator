@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.88.1",
+    "fecha": "22/12/2026",
+    "cambios": [
+      "PSP: corregido el error al abrir juegos comerciales («call_indirect…»). La app fallaba al intentar instalar el firmware que llevan sus discos, y ya no lo hace.",
+      "Si un juego de PSP no arranca, la pantalla dice ahora el motivo. Mándame una captura o el registro.",
+      "En todas las consolas, un juego que falla al abrirse ya no impide abrir el siguiente."
+    ]
+  },
+  {
     "version": "0.88.0",
     "fecha": "22/12/2026",
     "cambios": [

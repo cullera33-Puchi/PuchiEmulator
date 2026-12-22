@@ -6159,6 +6159,28 @@ test('PSP (en pruebas): ISO, imagen, mando con cruceta y palanca, datos guardado
   await expect.poll(async () => parecido(await puntoPsp(page, 5, 100), [0, 0, 192]), { timeout: 30_000 }).toBe(true)
 })
 
+test('PSP: un disco que no arranca dice por qué y deja abrir otro juego (v0.88.1)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(90_000)
+  await page.goto('/')
+  // El mismo disco con el programa borrado: la carpeta PSP_GAME está, pero el ejecutable no vale
+  const roto = readFileSync(rom('prueba-psp.iso'))
+  const elf = roto.indexOf(Buffer.from([0x7f, 0x45, 0x4c, 0x46]))
+  expect(elf).toBeGreaterThan(0)
+  roto.fill(0, elf, elf + 64)
+  await selector(page).setInputFiles({ name: 'Disco roto.iso', mimeType: 'application/octet-stream', buffer: roto })
+  await expect(page.getByText('Juego añadido a PSP')).toBeVisible({ timeout: 20_000 })
+  await entrar(page, 'PSP')
+  await page.getByRole('button', { name: /^Disco roto, PSP/ }).first().click()
+  await expect(page.getByText('No se ha podido abrir el juego')).toBeVisible({ timeout: 60_000 })
+  await expect(page.getByText(/^El juego no ha arrancado: /)).toBeVisible()
+  await page.getByRole('button', { name: 'Volver a la biblioteca' }).click()
+  await selector(page).setInputFiles(rom('prueba-psp.iso'))
+  await page.getByRole('button', { name: /^prueba-psp, PSP/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  await expect.poll(async () => (await deRegistro(page, 'Juego abierto')).length, { timeout: 20_000 }).toBeGreaterThan(0)
+})
+
 test('PSP: CSO y CHD, la resolución reabre el juego en el mismo punto y el mando para juegos de rol acepta con equis (v0.88.0)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
   test.setTimeout(150_000)

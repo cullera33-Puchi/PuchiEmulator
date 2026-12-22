@@ -256,6 +256,9 @@ export class Motor {
     if (c.mando) nucleo.ponerMando(c.mando)
     // El primer fotograma aplica la partida guardada; después se puede cargar el estado
     nucleo.fotograma()
+    // La PSP arranca el juego en ese primer fotograma y dice si no ha podido (v0.88.1)
+    const porQue = nucleo.errorArranque?.()
+    if (porQue) throw new Error(`El juego no ha arrancado: ${porQue}`)
     // Nintendo 64 dibuja en su propio lienzo: el pintor no se usa y no se gasta otro contexto de WebGL
     const { pintor, ms: pintorMs } = nucleo.lienzoGL ? { pintor: new Pintor2D(), ms: undefined } : elegirPintor(c.pintor, nucleo.video(), c.reduccion)
     const motor = new Motor(nucleo, pintor, c)

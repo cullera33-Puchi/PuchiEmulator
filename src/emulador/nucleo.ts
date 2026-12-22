@@ -43,6 +43,8 @@ interface Modulo {
   _puchi_medida?(i: number): number
   _puchi_ajuste?(i: number, v: number): void
   _puchi_id?(): number
+  _puchi_error?(): number
+  getExceptionMessage?(e: unknown): string[]
   _pf_imagen_gl?(): number
   _pf_resultado?(): number
   // Desde la v0.37.0 (PlayStation): cargar por la ruta, sin copiar el juego a la memoria
@@ -187,6 +189,8 @@ export type NucleoMotor = Pick<
 > & {
   /** Medidas propias del núcleo para el registro, desde la última vez (v0.59.3, PlayStation 2) */
   medida?(): Record<string, number | string>
+  /** Por qué no ha arrancado el juego, tras el primer fotograma (PSP, v0.88.1), o '' */
+  errorArranque?(): string
   /** Gatillos analógicos de un mando físico, de 0 a 1 (GameCube: L y R) */
   gatillos?(l: number, r: number): void
   /** Hilos del núcleo (v0.60.0): 2 con Play! de dos hilos y con Dolphin de dos hilos (v0.81.14) */
@@ -458,6 +462,25 @@ export class Nucleo {
     return this.m._pf_resultado ? this.m._pf_resultado() : devuelto
   }
 
+  /** Una excepción de C++ no trae texto: se lo pide al núcleo (v0.88.1) */
+  private mensajeDe(e: unknown): string | null {
+    if (typeof WebAssembly.Exception !== 'function' || !(e instanceof WebAssembly.Exception)) return null
+    try {
+      return this.m.getExceptionMessage?.(e).filter(Boolean).join(': ') || 'Excepción del núcleo'
+    } catch {
+      return 'Excepción del núcleo'
+    }
+  }
+
+  /** Por qué no ha arrancado el juego, si el núcleo lo dice (PSP, v0.88.1), o '' */
+  errorArranque(): string {
+    const p = this.m._puchi_error?.()
+    if (!p) return ''
+    let fin = p
+    while (fin < p + 400 && this.m.HEAPU8[fin]) fin++
+    return new TextDecoder().decode(this.m.HEAPU8.slice(p, fin)).trim()
+  }
+
   /** Llama al núcleo; si falla, el error lleva las funciones donde ha ocurrido (v0.32.1). */
   private llamar<T>(f: () => T): T {
     try {
@@ -469,8 +492,9 @@ export class Nucleo {
       this.m.errorOriginal = undefined
       const pila = original?.stack ?? (e as { stack?: string } | undefined)?.stack
       const funciones = pila ? funcionesDelFallo(pila) : []
-      if (!funciones.length) throw e
-      throw new Error(`${(e as Error)?.message ?? String(e)} | en: ${funciones.join(' < ')}`)
+      const mensaje = this.mensajeDe(e)
+      if (!funciones.length) throw mensaje ? new Error(mensaje) : e
+      throw new Error(`${mensaje ?? (e as Error)?.message ?? String(e)} | en: ${funciones.join(' < ')}`)
     }
   }
 
@@ -698,7 +722,14 @@ export class Nucleo {
 
   descargar(): void {
     this.lienzoGL?.removeEventListener('webglcontextlost', this.alPerderContexto)
-    this.m._pf_descargar()
+    try {
+      this.m._pf_descargar()
+    } catch (e) {
+      // Tras un fallo a medias, el núcleo puede fallar también al cerrarse (v0.88.1): el módulo se descarta igual, y
+      // este segundo error no puede tapar el primero ni impedir abrir otro juego
+      console.warn(`El núcleo ha fallado al cerrarse: ${this.mensajeDe(e) ?? (e as Error)?.message ?? String(e)}`)
+      this.lienzoGL?.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext()
+    }
   }
 
   reiniciar(): void {
