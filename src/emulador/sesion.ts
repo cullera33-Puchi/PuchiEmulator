@@ -24,7 +24,7 @@ import { admiteAdelanto, admiteSeis, SISTEMAS } from '../lib/sistemas'
 import { fotogramasDeAdelanto } from './adelanto'
 import { altavoz } from './audio'
 import { AtajosMando, bit, botonesDeMando, botonesDeMandoGc, gatillosDeMando, MANDO, palancaDeMando, pulsadosMando, type AtajoMando, type LecturaMando, type NombreBoton } from './botones'
-import { cuatroHombros, DE_NINTENDO, type FuncionMando, type Reparto } from '../lib/mandoFisico'
+import { ajustePalancas, cuatroHombros, DE_NINTENDO, type FuncionMando, type Reparto } from '../lib/mandoFisico'
 import { horaComun, type EntradaRitmo, type EventoRitmo } from './ritmoPropio'
 import { Historial } from './historial'
 import { contarRefrescos, limitarRecuperacion, planRitmo, Refresco } from './ritmo'
@@ -1134,9 +1134,10 @@ export class Sesion {
     const t = this.palancaTactil[lado]
     if (t[0] || t[1]) return t
     try {
+      const ajuste = ajustePalancas(leerAjustes().mandoFisico)
       for (const mando of navigator.getGamepads?.() ?? []) {
         if (!mando) continue
-        const p = palancaDeMando(mando, lado)
+        const p = palancaDeMando(mando, lado, ajuste)
         if (p[0] || p[1]) return p
       }
     } catch {

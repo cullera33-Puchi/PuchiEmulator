@@ -9,6 +9,7 @@ import { createPortal } from 'react-dom'
 import { useVolverDeslizando } from '../componentes/gestos'
 import { SelectorTema } from '../componentes/SelectorTema'
 import { AjustesMando } from '../componentes/AjustesMando'
+import { MandoBluetooth } from '../componentes/MandoBluetooth'
 import { AjustesPantalla } from '../componentes/AjustesPantalla'
 import { JugarEnLaTele } from '../componentes/JugarEnLaTele'
 import { SISTEMAS, type Sistema } from '../lib/sistemas'
@@ -661,9 +662,14 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
             <AjustesPantalla />
           </>
         )
-      case 'mando':
+      case 'mando': {
+        // Con un mando ya conocido, lo suyo va antes que los botones de la pantalla (v0.95.0)
+        const conocido = !!a.mandoFisico?.modelo
+        const mandoFisico = <MandoBluetooth />
         return (
           <>
+            {conocido && mandoFisico}
+            <p className={`cabecera-grupo ${conocido ? 'mt-6' : ''}`}>Botones de la pantalla</p>
             <div className="lista mb-3">
               <div className="fila justify-between">
                 <span>Vibrar al pulsar</span>
@@ -671,9 +677,11 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
               </div>
             </div>
             <AjustesMando />
+            {!conocido && mandoFisico}
             <p className="pie-grupo">También funcionan un teclado y los mandos de PlayStation, Xbox o MFi conectados al iPhone.</p>
           </>
         )
+      }
       case 'tele':
         return <JugarEnLaTele />
       case 'cama':

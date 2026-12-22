@@ -108,13 +108,33 @@ export function direccionCruceta(dx: number, dy: number, anterior = 0, cuatro = 
 }
 
 /** Inclinación de una palanca a partir de la que cuenta (de 0 a 1) */
-const ZONA_PALANCA = 0.15
+export const ZONA_PALANCA = 0.15
+/** A partir de aquí ya es el tope (v0.95.0): muchas palancas no llegan a 1 en todas las direcciones */
+const TOPE_PALANCA = 0.97
 
-/** Palanca izquierda de un mando físico (Nintendo 64), con zona muerta; [0, 0] si está suelta. */
-export function palancaDeMando(mando: Gamepad, lado: 0 | 1 = 0): [number, number] {
+/** Cómo se leen las palancas de un mando físico (v0.95.0) */
+export interface AjustePalanca {
+  /** Zona muerta, de 0 a 1 */
+  zona: number
+  /** Exponente de la curva: 1, la palanca tal cual; más, movimientos pequeños más finos */
+  curva: number
+}
+
+/**
+ * Una palanca de un mando físico, de -1 a 1 en cada eje; [0, 0] si está suelta. Desde la v0.95.0, lo que queda por
+ * encima de la zona muerta empieza en 0: antes, al salir de ella el juego recibía de golpe un 15 % y no se podía girar
+ * poco. La dirección no cambia
+ */
+export function palancaDeMando(mando: Gamepad, lado: 0 | 1 = 0, ajuste: AjustePalanca = { zona: ZONA_PALANCA, curva: 1 }): [number, number] {
   const x = mando.axes[lado * 2] ?? 0
   const y = mando.axes[lado * 2 + 1] ?? 0
-  return Math.hypot(x, y) < ZONA_PALANCA ? [0, 0] : [x, y]
+  const largo = Math.hypot(x, y)
+  if (largo <= ajuste.zona) return [0, 0]
+  const nuevo = Math.min(1, (largo - ajuste.zona) / (TOPE_PALANCA - ajuste.zona)) ** ajuste.curva
+  const limitar = (v: number) => Math.max(-1, Math.min(1, v))
+  // En una esquina, las palancas de recorrido cuadrado pasan de 1: se respeta lo que se salen
+  const k = (nuevo * Math.max(1, largo)) / largo
+  return [limitar(x * k), limitar(y * k)]
 }
 
 /**
@@ -151,7 +171,14 @@ export function botonesDeMando(mando: Gamepad, n64 = false, psx = false, palanca
   const { tabla, porEtiqueta, ignorar = 0 } = lectura
   const p = (i: number) => !(ignorar & (1 << i)) && (mando.buttons[tabla?.[i] ?? i]?.pressed ?? false)
   let m = 0
-  if (porEtiqueta) {
+  if (n64) {
+    // Nintendo 64 (v0.95.0), por su sitio en el mando de la consola: A abajo y B a su izquierda, y los otros dos hacen
+    // de C abajo y C izquierda, los botones C que van a su derecha. Antes, A a la derecha y B abajo
+    if (p(0)) m |= bit('A')
+    if (p(2)) m |= bit('B')
+    if (p(1)) m |= bit('C_ABAJO')
+    if (p(3)) m |= bit('C_IZQUIERDA')
+  } else if (porEtiqueta) {
     // Por su nombre, como en Xbox: A el de abajo, B el de la derecha, X el de la izquierda, Y el de arriba
     if (p(0)) m |= bit('A')
     if (p(1)) m |= bit('B')

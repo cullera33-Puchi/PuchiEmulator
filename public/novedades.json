@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.95.0",
+    "fecha": "22/12/2026",
+    "cambios": [
+      "Con el Kishi puesto, el inicio y las bibliotecas van en filas, con todo a la vista. L1 y R1 pasan de una consola a otra.",
+      "Abajo ves lo que hace cada botón. En los menús, A acepta y B vuelve, como pone en el mando.",
+      "«Qué hace cada botón» tiene ahora el mando dibujado: pulsa uno y elige lo que hace, en el juego o en Ajustes, por consola.",
+      "Palancas más precisas, con zona muerta y respuesta a tu gusto en Ajustes, Mando.",
+      "El menú del juego, en dos columnas en horizontal. En Nintendo 64, A y B van donde en su mando."
+    ]
+  },
+  {
     "version": "0.94.2",
     "fecha": "22/12/2026",
     "cambios": [

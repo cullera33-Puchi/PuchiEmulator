@@ -8,7 +8,7 @@
  * Botones traseros: Safari solo da a la app los botones estándar, así que los del Kishi llegan como el botón que
  * se les asigne en el propio mando. Lo cómodo es L3 y R3 (pulsar las palancas), que casi ningún juego usa.
  */
-import { bit, botonesDeMando, botonesDeMandoGc, type NombreBoton } from '../emulador/botones'
+import { bit, botonesDeMando, botonesDeMandoGc, ZONA_PALANCA, type AjustePalanca, type NombreBoton } from '../emulador/botones'
 import { cambiarAjustes, leerAjustes, type Ajustes } from './ajustes'
 import { botonesTurbo, ETIQUETAS_SATURN, ETIQUETAS_SEIS, mandoDe } from './mandoJuego'
 import { consolaDe, SISTEMAS, type Consola, type Sistema } from './sistemas'
@@ -20,6 +20,8 @@ export type Destino = NombreBoton | `turbo:${NombreBoton}` | `app:${FuncionMando
 /** Por botón de la distribución estándar (`MANDO`); los que no están hacen lo de siempre */
 export type Reparto = Partial<Record<number, Destino>>
 export type SoloImagen = 'auto' | 'si' | 'no'
+export type ZonaMuerta = 'auto' | 'pequena' | 'normal' | 'grande'
+export type RespuestaPalanca = 'directa' | 'precisa'
 
 export interface ModeloMando {
   /** Se engancha al iPhone, a los dos lados */
@@ -27,8 +29,13 @@ export interface ModeloMando {
   kishi: boolean
   /** Los nombres de sus botones */
   letras: 'xbox' | 'playstation' | 'nintendo'
+  /** La app sabe qué letras lleva (v0.95.0); con uno desconocido se suponen las de Xbox */
+  conocido: boolean
   nombre: string
 }
+
+const DE_PLAYSTATION = /dualsense|dualshock|playstation|^wireless controller/i
+const CON_LETRAS_NINTENDO = /joy-?con|nintendo|switch|^pro controller/i
 
 /** El mando por lo que dice Safari de él: su nombre y «Extended Gamepad» detrás */
 export function modeloDe(id: string | undefined): ModeloMando {
@@ -37,9 +44,21 @@ export function modeloDe(id: string | undefined): ModeloMando {
   return {
     acoplado: kishi || /backbone/i.test(nombre),
     kishi,
-    letras: /dualsense|dualshock|playstation|^wireless controller/i.test(nombre) ? 'playstation' : /joy-?con|nintendo|switch|^pro controller/i.test(nombre) ? 'nintendo' : 'xbox',
+    letras: DE_PLAYSTATION.test(nombre) ? 'playstation' : CON_LETRAS_NINTENDO.test(nombre) ? 'nintendo' : 'xbox',
+    conocido: kishi || /backbone|xbox/i.test(nombre) || DE_PLAYSTATION.test(nombre) || CON_LETRAS_NINTENDO.test(nombre),
     nombre,
   }
+}
+
+/**
+ * En los menús de la app, el que acepta es el de abajo (v0.95.0): en los mandos con las letras de Xbox (el Kishi) y en
+ * los de PlayStation, como en sus consolas. En los de Nintendo, el de la derecha, que es su A. Con uno que la app no
+ * conoce, lo elegido en Ajustes, Mando. En los juegos no cambia nada: eso es `porEtiqueta`
+ */
+export function aceptaAbajo(fisico: { porEtiqueta?: boolean; modelo?: string } | undefined): boolean {
+  if (fisico?.porEtiqueta) return true
+  const m = modeloDe(fisico?.modelo)
+  return m.conocido && m.letras !== 'nintendo'
 }
 
 /** Consolas donde «por su nombre» cambia los cuatro botones (Ajustes, Mando) */
@@ -195,3 +214,24 @@ export function anotarModelo(id = mandoConectado()): void {
 }
 
 export type RepartosConsola = Partial<Record<Consola, Reparto>>
+
+/**
+ * Zona muerta y curva de las palancas (v0.95.0). Las del Kishi V3 no tienen holgura, y con la zona de siempre se perdían
+ * los giros pequeños (F-Zero GX): en automático, la mitad
+ */
+export function ajustePalancas(fisico: Pick<Ajustes['mandoFisico'], 'zonaMuerta' | 'respuesta' | 'modelo'> | undefined): AjustePalanca {
+  const zona = { pequena: 0.05, normal: ZONA_PALANCA, grande: 0.25, auto: modeloDe(fisico?.modelo).kishi ? 0.07 : ZONA_PALANCA }[fisico?.zonaMuerta ?? 'auto']
+  return { zona, curva: fisico?.respuesta === 'precisa' ? 1.6 : 1 }
+}
+
+/** Lo que no se cambia, para el esquema del mando (v0.95.0): la cruceta y las palancas en cada consola */
+export function loFijo(sistema: Sistema, c: Pick<Contexto, 'palancas'>): { cruceta: string; izquierda: string; derecha: string } {
+  const info = SISTEMAS[sistema]
+  const cruceta = 'Cruceta'
+  if (info.n64) return { cruceta, izquierda: 'Palanca', derecha: 'Botones C' }
+  if (info.gc) return { cruceta, izquierda: 'Palanca', derecha: 'Palanca C' }
+  if (info.n3ds) return { cruceta, izquierda: 'Palanca', derecha: 'Palanca C' }
+  if (info.dc || info.psp) return { cruceta, izquierda: 'Palanca', derecha: 'Nada' }
+  if (usaL3(sistema, c.palancas) || info.vita) return { cruceta, izquierda: 'Palanca izquierda', derecha: 'Palanca derecha' }
+  return { cruceta, izquierda: 'Como la cruceta', derecha: 'Nada' }
+}

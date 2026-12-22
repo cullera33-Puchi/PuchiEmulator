@@ -1,5 +1,33 @@
 # Cambios
 
+## 0.95.0 (22/12/2026)
+
+La app a la medida del Razer Kishi V3 del usuario, pedido por él («ajústame la app para que esté optimizada para este mando, en controles, navegación por la app y personalización, déjalo fetén»). Vale también para los demás mandos que se enganchan al iPhone y, la navegación, para cualquiera.
+
+Por la app:
+
+- Vista de consola (`useVistaMando`, `InicioMando`): con el iPhone en horizontal y un mando de los que se enganchan, o jugando en la tele, el inicio son dos filas que se deslizan, los últimos juegos (hasta 14, con su carátula entera) y las consolas, todo a la vista y sin bajar. Debajo de los juegos, el nombre, la consola y las horas del que está marcado. Arriba, la hora, que el iPhone no enseña en horizontal. Se quita en Ajustes, Mando.
+- En las bibliotecas, L1 y R1 pasan a la consola de antes y a la siguiente, los filtros van en una sola línea y los favoritos, los primeros de la misma rejilla.
+- Barra de ayuda (`AyudaMando`, `usoMando.ts`): abajo, lo que hace cada botón en cada momento, con las letras del mando que se usa. Solo con el mando en uso; un toque en la pantalla la quita.
+- En los menús acepta el botón que lleva la A y vuelve el que lleva la B (`aceptaAbajo`), también en los mandos de Xbox y con ✕ y ○ en los de PlayStation. Hasta ahora iban por su sitio, como en Nintendo, y en el Kishi quedaban al revés de lo que ponen. En los juegos no cambia nada.
+- Y pone y quita de favoritos el juego marcado; X, sus opciones. Los gatillos saltan varias filas y la palanca derecha desplaza la pantalla.
+- La pantalla no se apaga mientras se busca un juego con el mando (hasta 3 minutos sin pulsar nada): el iPhone no lo cuenta como tocarla.
+- Lo marcado no se pierde al cambiar una opción (React volvía a dibujarla sin la marca), al volver de una hoja se sigue donde se estaba y al abrir el menú del juego lo primero ya está marcado.
+- Desde una fila ancha se bajaba a la segunda si la siguiente no llegaba al centro.
+
+En el juego:
+
+- El menú del juego en horizontal, ancho y en dos columnas (con cualquier mando o sin él): casi todo a la vista. «Girar la pantalla» no sale en horizontal, donde no hace nada.
+- Los atajos se explican las tres primeras veces con cada mando, y no en cada juego.
+- Palancas: al salir de la zona muerta empiezan en 0 (`palancaDeMando`). Antes el juego recibía de golpe un 15 % y no se podía girar poco. Con el Kishi, la zona es más pequeña porque sus palancas no tienen holgura. «Zona muerta» y «Respuesta» (directa o precisa) en Ajustes, Mando.
+- Nintendo 64: A es el botón de abajo y B el de su izquierda, como en el mando de la consola, y los otros dos hacen de C abajo y C izquierda. Antes, A a la derecha y B abajo.
+
+Personalización:
+
+- «Qué hace cada botón», con el mando dibujado (diseño propio) y lo que hace cada botón a su lado. Se ilumina lo que se pulsa, y pulsar un botón en el mando lo elige para cambiarlo: así se encuentran también los traseros. Las opciones, por grupos y a la vista.
+- También en Ajustes, Mando, por consola y sin abrir ningún juego.
+- Ajustes, Mando: con un mando conocido, lo suyo va lo primero, con el dibujo en vivo, y los atajos en una tabla en lugar de un párrafo.
+
 ## 0.94.2 (22/12/2026)
 
 Sonido: menos retraso y sin cortes cuando el juego no llega a su velocidad, en todas las consolas, a partir de los registros del usuario con Twilight Princess («el audio va con retraso») y F-Zero GX («en carrera continúa rascando»).

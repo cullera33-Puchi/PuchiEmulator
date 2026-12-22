@@ -7,6 +7,7 @@ import { Gamepad2, Hand, FastForward } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useRegisterSW } from 'virtual:pwa-register/react'
 import { seVolvioDeslizando } from './componentes/gestos'
+import { AyudaMando } from './componentes/AyudaMando'
 import { Hoja, ProveedorInterfaz, useInterfaz } from './componentes/Interfaz'
 import { cambiarAjustes, useAjustes } from './lib/ajustes'
 import { anotarModelo } from './lib/mandoFisico'
@@ -226,7 +227,7 @@ function Pantallas() {
           />
         )
       case 'biblioteca':
-        return <Biblioteca consola={p.consola} alJugar={jugar} alVolver={() => volver({ tipo: 'inicio' })} />
+        return <Biblioteca consola={p.consola} alJugar={jugar} alVolver={() => volver({ tipo: 'inicio' })} alCambiarConsola={(consola) => ir({ tipo: 'biblioteca', consola }, 'ninguna')} />
       case 'estadisticas':
         return <Estadisticas alVolver={() => volver({ tipo: 'inicio' })} />
       case 'ajustes':
@@ -270,6 +271,7 @@ function Pantallas() {
           {dibujar(p, rol)}
         </div>
       ))}
+      <AyudaMando />
       <AvisoVersion visible={actual.tipo !== 'juego'} />
       {actual.tipo === 'inicio' && <Bienvenida />}
     </>

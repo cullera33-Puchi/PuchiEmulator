@@ -153,7 +153,7 @@ export function ProveedorInterfaz({ children }: { children: ReactNode }) {
  * Hoja que sube desde abajo. Se cierra tocando el fondo o arrastrando hacia abajo (más de 110 px o
  * con un lanzamiento rápido) desde el asa o desde el contenido cuando está arriba del todo.
  */
-export function Hoja({ abierta, alCerrar, titulo, oscura, children }: { abierta: boolean; alCerrar: () => void; titulo?: string; oscura?: boolean; children: ReactNode }) {
+export function Hoja({ abierta, alCerrar, titulo, oscura, ancha, children }: { abierta: boolean; alCerrar: () => void; titulo?: string; oscura?: boolean; /** Más ancha con el iPhone en horizontal (v0.95.0) */ ancha?: boolean; children: ReactNode }) {
   const abiertaDesde = useRef(0)
   const panel = useRef<HTMLDivElement>(null)
   const velo = useRef<HTMLDivElement>(null)
@@ -251,7 +251,7 @@ export function Hoja({ abierta, alCerrar, titulo, oscura, children }: { abierta:
         ref={panel}
         role="dialog"
         aria-label={titulo}
-        className="hoja relative mx-auto max-h-[85dvh] w-full max-w-lg overflow-y-auto overscroll-contain rounded-t-2xl bg-[#F2F2F7] px-4 pt-2 text-zinc-900 transition-transform duration-500 dark:bg-zinc-950 dark:text-zinc-100"
+        className={`hoja ${ancha ? 'ancha' : ''} relative mx-auto max-h-[85dvh] w-full max-w-lg overflow-y-auto overscroll-contain rounded-t-2xl bg-[#F2F2F7] px-4 pt-2 text-zinc-900 transition-transform duration-500 dark:bg-zinc-950 dark:text-zinc-100`}
         style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 16px)', transitionTimingFunction: 'cubic-bezier(.32,.72,0,1)' }}
       >
         <div className="mx-auto mb-2 h-[5px] w-9 rounded-full bg-zinc-300 dark:bg-zinc-700" />

@@ -1,12 +1,16 @@
 /**
- * Mando Bluetooth en Ajustes, Mando (v0.50.0): A y B por su sitio o por su nombre en las consolas de
- * Nintendo, ocultar los botones de la pantalla al usarlo, configurar los botones pulsándolos (para los
- * mandos que iOS no reconoce del todo) y probar el mando. Es general: vale para todos los juegos.
+ * Mando Bluetooth o USB en Ajustes, Mando (v0.50.0): qué hace cada botón por consola, cómo responden las palancas, A y B
+ * por su sitio o por su nombre en las consolas de Nintendo, qué se ve al usarlo, los atajos y configurar los botones
+ * pulsándolos (para los mandos que iOS no reconoce del todo). Es general: vale para todos los juegos. Desde la v0.95.0,
+ * con el mando dibujado arriba, que se mueve con el de verdad.
  */
 import { useEffect, useState } from 'react'
 import { cambiarAjustes, leerAjustes, useAjustes } from '../lib/ajustes'
-import { modeloDe } from '../lib/mandoFisico'
+import { aceptaAbajo, modeloDe, type RespuestaPalanca, type ZonaMuerta } from '../lib/mandoFisico'
 import { registrar } from '../lib/registro'
+import { Glifo } from './AyudaMando'
+import { BotonesPorConsola } from './BotonesMando'
+import { DibujoMando, useEstadoMando } from './DibujoMando'
 import { Hoja, Interruptor, Segmentado } from './Interfaz'
 import { MandoQueTapa, TEXTO_TAPA } from './MandoQueTapa'
 
@@ -123,35 +127,83 @@ function Configurar({ alTerminar }: { alTerminar: () => void }) {
   )
 }
 
-/** Lo que se está pulsando ahora en el mando, para probarlo */
-function Prueba() {
-  const [texto, setTexto] = useState('')
-  useEffect(() => {
-    let peticion = 0
-    const mirar = () => {
-      peticion = requestAnimationFrame(mirar)
-      const tabla = leerAjustes().mandoFisico?.tabla
-      const nombres: string[] = []
-      try {
-        for (const m of navigator.getGamepads?.() ?? []) {
-          if (!m) continue
-          for (let i = 0; i <= 16; i++) if (m.buttons[tabla?.[i] ?? i]?.pressed) nombres.push(NOMBRES[i])
-        }
-      } catch {
-        // sin mandos
-      }
-      const t = nombres.join(', ')
-      setTexto((v) => (v === t ? v : t))
-    }
-    peticion = requestAnimationFrame(mirar)
-    return () => cancelAnimationFrame(peticion)
-  }, [])
+/** El mando dibujado, que se mueve con el de verdad, con su nombre y lo que se está pulsando (v0.95.0; antes, solo el texto) */
+function TuMando() {
+  const a = useAjustes()
+  const estado = useEstadoMando()
+  const modelo = modeloDe(a.mandoFisico?.modelo)
+  const nombres = Object.entries(NOMBRES).flatMap(([i, n]) => (estado.pulsados & (1 << Number(i)) ? [n] : []))
   return (
-    <div className="fila justify-between">
-      <span>Pulsado ahora</span>
-      <span className="text-zinc-500" data-testid="prueba-mando">
-        {texto || 'Nada'}
-      </span>
+    <div className="tu-mando">
+      <DibujoMando letras={modelo.letras} estado={estado} />
+      <div className="min-w-0">
+        {modelo.nombre && (
+          <p className="texto-17 font-semibold" data-testid="modelo-mando">
+            {modelo.nombre}
+          </p>
+        )}
+        <p className="texto-13 text-zinc-500">{estado.hay ? 'Conectado' : 'Conéctalo al iPhone y pulsa cualquier botón'}</p>
+        <p className="mt-1.5 texto-15">
+          Pulsado ahora:{' '}
+          <span className="text-zinc-500" data-testid="prueba-mando">
+            {nombres.join(', ') || 'Nada'}
+          </span>
+        </p>
+      </div>
+    </div>
+  )
+}
+
+/** Los atajos con Select dentro de un juego y lo que hace cada botón por la app (v0.95.0; antes, todo en un párrafo) */
+function Atajos() {
+  const a = useAjustes()
+  const { letras } = modeloDe(a.mandoFisico?.modelo)
+  const abajo = aceptaAbajo(a.mandoFisico)
+  const grupos: [titulo: string, filas: [botones: number[], texto: string][]][] = [
+    [
+      'Dentro de un juego',
+      [
+        [[8, 9], 'Menú'],
+        [[8, 4], 'Guardar'],
+        [[8, 5], 'Cargar'],
+        [[8, 7], 'Avance rápido'],
+        [[8, 6], 'Cámara lenta'],
+      ],
+    ],
+    [
+      'Por la app',
+      [
+        [[abajo ? 0 : 1], 'Elegir'],
+        [[abajo ? 1 : 0], 'Volver'],
+        [[2], 'Opciones'],
+        [[3], 'Favorito'],
+        [[4, 5], 'Otra consola'],
+        [[6, 7], 'Saltar filas'],
+      ],
+    ],
+  ]
+  return (
+    <div className="grid gap-x-3 grid-cols-2" data-testid="lista-atajos">
+      {grupos.map(([titulo, filas]) => (
+        <div key={titulo}>
+          <p className="cabecera-grupo mt-5">{titulo}</p>
+          <div className="lista">
+            {filas.map(([botones, texto], n) => (
+              <div key={texto}>
+                {n > 0 && <div className="separador" />}
+                <div className="flex min-h-10 items-center justify-between gap-3 px-4 py-1.5 texto-15">
+                  <span>{texto}</span>
+                  <span className="flex shrink-0 items-center gap-1">
+                    {botones.map((b) => (
+                      <Glifo key={b} boton={b} letras={letras} />
+                    ))}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      ))}
     </div>
   )
 }
@@ -173,7 +225,7 @@ function TraserosKishi() {
         </ol>
       </div>
       <p className="pie-grupo">
-        Con eso, el izquierdo hace avance rápido mientras lo mantienes y el derecho abre el menú. En PlayStation 2 y en los juegos de PlayStation con palancas hacen de L3 y R3; en la DS, soplar y cambiar de pantalla, y en la 3DS, avance rápido y cambiar de pantalla. Todo se cambia en Menú, Mando, «Qué hace cada botón». Compruébalo arriba, en «Pulsado ahora».
+        Con eso, el izquierdo hace avance rápido mientras lo mantienes y el derecho abre el menú. En PlayStation 2 y en los juegos de PlayStation con palancas hacen de L3 y R3; en la DS, soplar y cambiar de pantalla, y en la 3DS, avance rápido y cambiar de pantalla. Todo se cambia en «Qué hace cada botón». Compruébalo arriba: al pulsarlos se iluminan las palancas del dibujo.
       </p>
     </div>
   )
@@ -190,17 +242,70 @@ export function MandoBluetooth() {
     <>
       <p className="cabecera-grupo mt-5">Mando Bluetooth o USB</p>
       <div className="lista">
-        {modelo.nombre && (
+        <TuMando />
+        <div className="separador" />
+        <BotonesPorConsola />
+        <div className="separador" />
+        <button className="fila justify-between text-acento dark:text-acento-oscuro" onClick={() => setConfigurando(true)}>
+          <span>Configurar los botones</span>
+          {configurado && <span className="texto-15 text-zinc-500">Configurados</span>}
+        </button>
+        {configurado && (
           <>
-            <div className="fila justify-between">
-              <span>Último mando</span>
-              <span className="min-w-0 truncate text-zinc-500" data-testid="modelo-mando">
-                {modelo.nombre}
-              </span>
-            </div>
             <div className="separador" />
+            <button className="fila text-red-600 dark:text-red-500" onClick={() => cambiar({ tabla: undefined })}>
+              Restablecer los botones
+            </button>
           </>
         )}
+      </div>
+      <p className="pie-grupo">Para todos los juegos. «Configurar los botones» solo hace falta si en el dibujo se ilumina otro distinto del que pulsas.</p>
+
+      <p className="cabecera-grupo mt-5">Palancas</p>
+      <div className="lista">
+        <div className="fila flex-col items-stretch gap-2 py-3">
+          <span>Zona muerta</span>
+          <Segmentado
+            etiqueta="Zona muerta de las palancas"
+            valor={fisico.zonaMuerta ?? 'auto'}
+            opciones={
+              [
+                ['auto', 'Automática'],
+                ['pequena', 'Pequeña'],
+                ['normal', 'Normal'],
+                ['grande', 'Grande'],
+              ] as [ZonaMuerta, string][]
+            }
+            alCambiar={(v) => cambiar({ zonaMuerta: v })}
+          />
+        </div>
+        <div className="separador" />
+        <div className="fila flex-col items-stretch gap-2 py-3">
+          <span>Respuesta</span>
+          <Segmentado
+            etiqueta="Respuesta de las palancas"
+            valor={fisico.respuesta ?? 'directa'}
+            opciones={
+              [
+                ['directa', 'Directa'],
+                ['precisa', 'Precisa'],
+              ] as [RespuestaPalanca, string][]
+            }
+            alCambiar={(v) => cambiar({ respuesta: v })}
+          />
+        </div>
+      </div>
+      <p className="pie-grupo">
+        En las consolas con palanca analógica. La zona muerta es lo que hay que mover la palanca para que el juego lo note{modelo.kishi ? ': en automático es pequeña, porque las del Kishi no tienen holgura' : ''}. Si el personaje se mueve solo, súbela. «Precisa»: los movimientos pequeños giran menos, para apuntar o trazar curvas; al fondo, lo mismo.
+      </p>
+
+      <p className="cabecera-grupo mt-5">Al usar el mando</p>
+      <div className="lista">
+        <div className="fila justify-between">
+          <span>Vista de consola en horizontal</span>
+          <Interruptor etiqueta="Vista de consola en horizontal" activo={fisico.vista !== false} alCambiar={(v) => cambiar({ vista: v })} />
+        </div>
+        <div className="separador" />
         <div className="fila flex-col items-stretch gap-2 py-3">
           <span>Solo la imagen al jugar con el mando</span>
           <Segmentado
@@ -215,6 +320,11 @@ export function MandoBluetooth() {
           />
         </div>
         <div className="separador" />
+        <div className="fila justify-between">
+          <span>Ocultar los botones de la pantalla</span>
+          <Interruptor etiqueta="Ocultar los botones de la pantalla al usar el mando" activo={fisico.ocultarBotones !== false} alCambiar={(v) => cambiar({ ocultarBotones: v })} />
+        </div>
+        <div className="separador" />
         <div className="fila flex-col items-stretch gap-2 py-3">
           <span>A y B en las consolas de Nintendo</span>
           <Segmentado
@@ -227,32 +337,14 @@ export function MandoBluetooth() {
             alCambiar={(v) => cambiar({ porEtiqueta: v === 'nombre' })}
           />
         </div>
-        <div className="separador" />
-        <div className="fila justify-between">
-          <span>Ocultar los botones de la pantalla</span>
-          <Interruptor etiqueta="Ocultar los botones de la pantalla al usar el mando" activo={fisico.ocultarBotones !== false} alCambiar={(v) => cambiar({ ocultarBotones: v })} />
-        </div>
-        <div className="separador" />
-        <button className="fila justify-between text-acento dark:text-acento-oscuro" onClick={() => setConfigurando(true)}>
-          <span>Configurar los botones</span>
-          {configurado && <span className="texto-15 text-zinc-500">Configurados</span>}
-        </button>
-        {configurado && (
-          <>
-            <div className="separador" />
-            <button className="fila text-red-600 dark:text-red-500" onClick={() => cambiar({ tabla: undefined })}>
-              Restablecer los botones
-            </button>
-          </>
-        )}
-        <div className="separador" />
-        <Prueba />
       </div>
       <p className="pie-grupo">
-        Para todos los juegos. «Solo la imagen» quita los botones, el menú y el fondo de color mientras juegas con el mando; en automático, con los que se enganchan al iPhone, como el Razer Kishi. Qué hace cada botón se cambia dentro de un juego, en Menú, Mando. «Por su sitio»: A es el botón de la derecha, como en los mandos de Nintendo. «Por su nombre»: A es el de abajo, como en Xbox. En el resto de consolas, los botones van siempre por su sitio. Si al probar el mando un botón sale con otro nombre, configúralos pulsándolos uno a uno. Fuera de los juegos, la cruceta o la palanca se mueven por la app, A abre, B vuelve, X o Y enseñan las opciones del juego marcado y L y R bajan y suben más deprisa. Atajos dentro de un juego: Select y Start abren el menú del juego, donde la cruceta se mueve, A elige, B vuelve y Start lo cierra; Select y L guardan rápido; Select y R cargan; Select y el gatillo derecho, avance rápido; Select y el izquierdo, cámara lenta. Palanca izquierda pulsada: soplar en la DS. Palanca derecha pulsada: cambiar la pantalla grande de la DS y la 3DS o correr, en el mando para juegos de rol. Al tocar la pantalla vuelven sus botones.
+        «Vista de consola»: con un mando de los que se enganchan al iPhone, el inicio y las bibliotecas van en filas, todo a la vista. «Solo la imagen» quita los botones, el menú y el fondo de color mientras juegas; en automático, con esos mismos mandos. Al tocar la pantalla vuelven. «Por su sitio»: en los juegos de Nintendo, A es el botón de la derecha, como en sus mandos. «Por su nombre»: A es el que lleva la A. En el resto de consolas van siempre por su sitio, y en los menús de la app elige siempre el que {modelo.letras === 'playstation' ? 'lleva la ✕' : 'lleva la A'}.
       </p>
+
+      <Atajos />
       {modelo.kishi && <TraserosKishi />}
-      <div className="lista mt-3">
+      <div className="lista mt-5">
         <MandoQueTapa />
       </div>
       <p className="pie-grupo">{TEXTO_TAPA}</p>

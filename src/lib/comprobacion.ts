@@ -38,7 +38,7 @@ export const COMPROBACION: GrupoComprobacion[] = [
     minutos: 5,
     puntos: [
       { id: 'liberar', texto: 'Ajustes, Almacenamiento: apunta lo que dice «Espacio usado», pulsa «Liberar espacio» y mira cuánto baja. Tus juegos y partidas siguen ahí.' },
-      { id: 'kishi', texto: 'Con el Razer Kishi puesto y sin tocar la pantalla: entra en una consola, abre un juego y juega un rato. ¿Se ve solo la imagen, sin botones ni menú, y suena? En Ajustes, Mando, ¿sale su nombre en «Último mando»? Manda el registro.' },
+      { id: 'kishi', texto: 'Con el Razer Kishi puesto y sin tocar la pantalla: muévete por el inicio, pasa de una consola a otra con L1 y R1, abre un juego y juega un rato. ¿Se ve todo sin bajar, la ayuda de abajo dice lo que hace cada botón y el juego se ve solo, sin botones ni menú, y suena? Manda el registro.' },
       { id: 'caratula', texto: 'Mantén pulsada una carátula en el inicio: sale el menú con los estados guardados, y al tocar uno el juego se abre en ese momento.' },
       { id: 'letra', texto: 'En los Ajustes del iPhone, Pantalla y brillo, Tamaño del texto, súbelo: los textos de la app crecen y nada se corta.' },
       { id: 'tele', texto: 'Jugar en la tele, si tienes AirPlay a mano: mide el retraso con la prueba y apunta en las notas con cuántos milisegundos juegas a gusto.' },
@@ -70,7 +70,7 @@ export const COMPROBACION: GrupoComprobacion[] = [
       { id: 'volver-abrir', texto: 'Vuelve a abrir ese juego: sigue donde lo dejaste.' },
       { id: 'copia-partidas', texto: 'Ajustes, Guardar y recuperar partidas, con «Incluir los estados guardados»: guarda la copia en Archivos y después recupérala. ¿Termina sin cerrarse la app y dice cuántas partidas y estados?' },
       { id: 'ds-vertical-3', texto: 'Nintendo DS en vertical: la fila de guardar, Select, Start y menú se ve entera y responde (si iOS deja un hueco abajo, es suyo).' },
-      { id: 'kishi-traseros', texto: 'Botones traseros del Kishi: asígnalos a L3 y R3 con los pasos de Ajustes, Mando. En un juego de Super Nintendo o GBA, ¿el izquierdo acelera mientras lo mantienes y el derecho abre el menú? En Menú, Mando, cambia uno en «Qué hace cada botón».' },
+      { id: 'kishi-traseros', texto: 'Botones traseros del Kishi: asígnalos a L3 y R3 con los pasos de Ajustes, Mando. En un juego de Super Nintendo o GBA, ¿el izquierdo acelera mientras lo mantienes y el derecho abre el menú? En Menú, Mando, «Qué hace cada botón», pulsa uno en el mando y cámbialo.' },
       { id: 'mando-tapa', texto: 'Mando que tapa la pantalla (GameSir Pocket Taco), cuando lo tengas: en Ajustes, Mando, actívalo y ajusta la zona tapada con el mando puesto. En vertical, la imagen ocupa a todo lo ancho lo que deja libre el mando, sin tapar la isla, y el botón de la esquina abre el menú.' },
     ],
   },

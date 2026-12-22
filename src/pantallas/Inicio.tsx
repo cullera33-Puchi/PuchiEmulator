@@ -5,10 +5,11 @@
  */
 import { actualizarUrls, type UrlGuardada } from '../lib/urlsCaratulas'
 import { BarChart3, ChevronRight, Ellipsis, Play, Plus, Search, Settings, ShieldCheck, X } from 'lucide-react'
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ButtonHTMLAttributes } from 'react'
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { useAnadirJuegos } from '../componentes/AnadirJuegos'
 import { DibujoConsola } from '../componentes/Consolas'
-import { usePulsacionLarga } from '../componentes/gestos'
+import { BotonLargo } from '../componentes/BotonLargo'
+import { useFavoritoConMando } from '../componentes/favoritoMando'
 import { Hoja, useInterfaz } from '../componentes/Interfaz'
 import { useOpcionesJuego } from '../componentes/OpcionesJuego'
 import { altavoz } from '../emulador/audio'
@@ -24,6 +25,8 @@ import { cuando, plural } from '../lib/formato'
 import { registrar } from '../lib/registro'
 import { CONSOLAS_APP, SISTEMAS, type Consola, type NombreNucleo } from '../lib/sistemas'
 import { prepararMotor } from '../emulador/conexion'
+import { useVistaMando } from '../lib/vistaMando'
+import { InicioMando } from './InicioMando'
 
 interface Props {
   /** Falso mientras está debajo de otra pantalla (v0.26.1): al volver a ser la de arriba, se recarga */
@@ -40,9 +43,26 @@ let nucleosPreparados = false
 
 export const claveFotoConsola = (c: Consola) => `consola-${c}`
 
+/** Los de «Seguir jugando»: cinco, o más en la vista de consola, donde la fila ocupa todo el ancho (v0.95.0) */
+const RECIENTES = 5
+const RECIENTES_MANDO = 14
+
+/** La hora (v0.95.0): en horizontal, el iPhone no la enseña */
+function Reloj() {
+  const hora = () => new Date().toLocaleTimeString('es-ES', { hour: 'numeric', minute: '2-digit' })
+  const [texto, setTexto] = useState(hora)
+  useEffect(() => {
+    const t = window.setInterval(() => setTexto(hora()), 5000)
+    return () => window.clearInterval(t)
+  }, [])
+  return <span className="texto-15 font-semibold text-zinc-500 tabular-nums">{texto}</span>
+}
+
 export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alJugar, alAjustes }: Props) {
   const { avisar } = useInterfaz()
   const [juegos, setJuegos] = useState<Juego[] | null>(null)
+  const vistaMando = useVistaMando()
+  const pantalla = useRef<HTMLDivElement>(null)
   // «Seguir jugando»: el último en grande y hasta cuatro más (v0.15.0)
   const [recientes, setRecientes] = useState<{ juego: Juego; caratula?: string; reanudar: boolean }[]>([])
   const ultimo = recientes[0] ?? null
@@ -72,7 +92,7 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alJugar,
     const urls = new Map([...direcciones.current].map(([id, d]) => [id, d.url]))
     setFotos(urls)
     setJuegos(lista)
-    const ultimos = seguirJugando(lista)
+    const ultimos = seguirJugando(lista, RECIENTES_MANDO)
     // Sin leer los estados (v0.51.8): solo hace falta saber si hay
     const autos = await Promise.all(ultimos.map((j) => hayEstado(j.id, 'auto')))
     if (llamada !== ultimaRecarga.current) return
@@ -143,6 +163,7 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alJugar,
   }
 
   const anadir = useAnadirJuegos(recargar)
+  useFavoritoConMando(pantalla, recargar)
   // Mantener pulsada una carátula (v0.86.0): las mismas opciones que en la biblioteca
   const opcionesJuego = useOpcionesJuego({ alJugar, alCambiar: recargar })
 
@@ -199,10 +220,11 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alJugar,
   }
 
   return (
-    <div className="pantalla-ancha mx-auto min-h-dvh max-w-lg px-4" style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 24px)' }}>
+    <div ref={pantalla} className={`pantalla-ancha mx-auto min-h-dvh max-w-lg px-4 ${vistaMando ? 'vista-mando' : ''}`} style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 24px)' }}>
       <div className="cabecera-fija sticky top-0 z-10 -mx-4 mb-3 flex items-center justify-between bg-[#F2F2F7]/85 px-4 backdrop-blur-xl dark:bg-black/85">
         <h1 className="texto-22 font-bold">Consolas</h1>
         <div className="-mr-2 flex items-center">
+          {vistaMando && <Reloj />}
           {sesiones.length > 0 && (
             <button className="boton-icono" aria-label="Estadísticas" onClick={alEstadisticas}>
               <BarChart3 size={22} />
@@ -268,6 +290,8 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alJugar,
                     {i > 0 && <div className="separador ml-[68px]" />}
                     <BotonLargo
                       alMantener={() => void opcionesJuego.abrir(j)}
+                      data-juego={j.id}
+                      data-ayuda="Jugar"
                       className="fila gap-3 py-2 active:opacity-70"
                       aria-label={`${j.nombre}, ${SISTEMAS[j.sistema].nombre}: jugar`}
                       onClick={() => {
@@ -318,13 +342,32 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alJugar,
         />
       )}
 
-      {ultimo && (
+      {vistaMando && juegos && (
+        <InicioMando
+          recientes={recientes}
+          consolas={orden}
+          foto={(c) => fotos.get(claveFotoConsola(c))}
+          cuantos={cuantos}
+          tiempoDe={tiempoDe}
+          alJugar={(r) => {
+            void altavoz.activar(leerAjustes().sonarEnSilencio)
+            alJugar(r.juego, r.reanudar)
+          }}
+          alOpciones={(j) => void opcionesJuego.abrir(j)}
+          alAbrirConsola={alAbrirConsola}
+          alOpcionesConsola={setOpciones}
+        />
+      )}
+
+      {!vistaMando && ultimo && (
         <>
           <p className="cabecera-grupo">Seguir jugando</p>
           {/* Fila deslizable (v0.26.0): el último juego más grande, con su botón de jugar */}
-          <div className="sin-barra -mx-4 mb-5 flex items-start snap-x snap-mandatory scroll-px-4 gap-3 overflow-x-auto px-4 pb-1" data-testid="seguir-jugando" data-foco-inicial>
+          <div className="sin-barra -mx-4 -mt-1.5 mb-5 flex items-start snap-x snap-mandatory scroll-px-4 gap-3 overflow-x-auto px-4 pt-1.5 pb-1.5" data-testid="seguir-jugando" data-foco-inicial>
             <BotonLargo
               alMantener={() => void opcionesJuego.abrir(ultimo.juego)}
+              data-juego={ultimo.juego.id}
+              data-ayuda="Jugar"
               className="w-[150px] shrink-0 snap-start text-left active:opacity-70"
               aria-label={`Seguir jugando a ${ultimo.juego.nombre}`}
               onClick={() => {
@@ -351,10 +394,12 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alJugar,
             </BotonLargo>
             {recientes.length > 1 && (
               <div className="flex shrink-0 gap-3" data-testid="otros-recientes">
-                {recientes.slice(1).map((r) => (
+                {recientes.slice(1, RECIENTES).map((r) => (
                   <BotonLargo
                     key={r.juego.id}
                     alMantener={() => void opcionesJuego.abrir(r.juego)}
+                    data-juego={r.juego.id}
+                    data-ayuda="Jugar"
                     className="w-24 shrink-0 snap-start text-left active:opacity-70"
                     aria-label={`${r.juego.nombre}, ${SISTEMAS[r.juego.sistema].nombre}: seguir`}
                     onClick={() => {
@@ -381,6 +426,8 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alJugar,
 
       {/* Consolas en dos columnas (v0.26.0): las que tienen juegos, de la más jugada a la menos, y
           las vacías juntas al final. Sin ningún juego, todas como tarjeta. */}
+      {!vistaMando && (
+        <>
       {juegos && <p className="cabecera-grupo">{orden.conJuegos.length ? 'Tus consolas' : 'Consolas'}</p>}
       <div className="grid grid-cols-2 gap-3 landscape:grid-cols-4" data-testid="consolas" data-foco-inicial>
         {(orden.conJuegos.length ? orden.conJuegos : orden.sinJuegos).map((s) => {
@@ -391,6 +438,7 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alJugar,
             <div key={s} className="relative">
               <BotonLargo
                 alMantener={() => setOpciones(s)}
+                data-ayuda="Abrir"
                 className="relative flex h-full min-h-[142px] w-full flex-col overflow-hidden rounded-2xl bg-white p-3 text-left shadow-sm transition-transform active:scale-[0.97] dark:bg-zinc-900"
                 aria-label={`${info.nombre}, ${n ? plural(n, 'juego', 'juegos') : 'sin juegos'}`}
                 onClick={() => alAbrirConsola(s)}
@@ -424,6 +472,8 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alJugar,
           </div>
         )}
       </div>
+        </>
+      )}
       {juegos && juegos.length === 0 && <p className="pie-grupo mt-3 text-center">Añade tus juegos con «+». Cada uno va solo a su consola.</p>}
         </>
       )}
@@ -451,21 +501,6 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alJugar,
       </Hoja>
       <input ref={selectorFoto} type="file" accept="image/*" className="hidden" data-testid="selector-foto-consola" onChange={(e) => void ponerFoto(e.target.files?.[0])} />
     </div>
-  )
-}
-
-/** Un botón con otra acción al mantenerlo pulsado (v0.86.0) */
-function BotonLargo({ alMantener, onClick, className, ...resto }: { alMantener: () => void } & ButtonHTMLAttributes<HTMLButtonElement>) {
-  const { fueLarga, ...gestos } = usePulsacionLarga(alMantener)
-  return (
-    <button
-      {...resto}
-      {...gestos}
-      className={`${className ?? ''} touch-manipulation`}
-      onClick={(e) => {
-        if (!fueLarga()) onClick?.(e)
-      }}
-    />
   )
 }
 

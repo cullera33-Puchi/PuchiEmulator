@@ -2705,3 +2705,361 @@ body.en-juego .aviso {
     left: calc(var(--seguro-izq) + 8px);
   }
 }
+
+/* Vista de consola (v0.95.0, `useVistaMando`): el inicio y las bibliotecas con un mando enganchado al iPhone, o en la
+   tele. Todo cabe en la altura del iPhone en horizontal, y lo de abajo deja sitio a la barra de ayuda */
+.vista-mando {
+  padding-bottom: calc(max(env(safe-area-inset-bottom) - 14px, 4px) + 28px) !important;
+}
+.vista-mando > .cabecera-fija {
+  margin-bottom: 0;
+}
+.fila-mando {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  margin: 0 calc(-1 * var(--lado-app));
+  padding: 10px var(--lado-app);
+  overflow-x: auto;
+  scroll-padding: 0 var(--lado-app);
+}
+.caratula-mando {
+  --alto-caratula: clamp(120px, 38vh, 240px);
+  position: relative;
+  flex: none;
+  height: var(--alto-caratula);
+  border-radius: 12px;
+  overflow: hidden;
+  background: #fff;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.25);
+  transition: transform 160ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+[data-theme='dark'] .caratula-mando {
+  background: #18181b;
+}
+.caratula-mando > img {
+  height: 100%;
+  width: auto;
+  min-width: calc(var(--alto-caratula) * 0.6);
+  max-width: calc(var(--alto-caratula) * 1.45);
+  object-fit: cover;
+}
+.caratula-mando .sin-caratula {
+  display: flex;
+  align-items: flex-end;
+  height: 100%;
+  width: calc(var(--alto-caratula) * 0.75);
+  padding: 10px;
+  color: #fff;
+  font-weight: 600;
+  text-align: left;
+  font-size: calc(14px * var(--letra, 1));
+  line-height: 1.2;
+}
+.caratula-mando.foco-mando,
+.consola-mando.foco-mando {
+  transform: scale(1.05);
+}
+.consola-mando {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: 116px;
+  padding: 9px 8px 7px;
+  border-radius: 14px;
+  overflow: hidden;
+  background: #fff;
+  text-align: center;
+  transition: transform 160ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+[data-theme='dark'] .consola-mando {
+  background: #18181b;
+}
+.consola-mando .dibujo {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: clamp(44px, 13vh, 80px);
+}
+.consola-mando .dibujo svg {
+  max-width: 100%;
+  max-height: 100%;
+}
+.consola-mando.vacia > * {
+  opacity: 0.4;
+}
+.barra-biblioteca {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 4px 0 12px;
+}
+.barra-biblioteca > label {
+  flex: 1 0 100%;
+}
+.barra-biblioteca > [role='radiogroup'] {
+  flex: 0 1 auto;
+}
+.barra-biblioteca > .grid {
+  width: 330px;
+}
+.vista-mando .rejilla-juegos {
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+}
+
+/* Barra de ayuda del mando (v0.95.0): lo que hace cada botón. Por encima de todo y sin recoger toques */
+.ayuda-mando {
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 60;
+  display: flex;
+  justify-content: flex-end;
+  padding: 6px max(16px, env(safe-area-inset-right)) calc(max(env(safe-area-inset-bottom) - 14px, 4px) + 2px) max(16px, env(safe-area-inset-left));
+  overflow: hidden;
+  background: linear-gradient(to top, rgb(242 242 247 / 0.96) 65%, rgb(242 242 247 / 0));
+  color: #3f3f46;
+  font-size: calc(13px * min(var(--letra-iphone, 1), 1.2));
+  font-weight: 500;
+  white-space: nowrap;
+  pointer-events: none;
+}
+[data-theme='dark'] .ayuda-mando,
+body.en-juego .ayuda-mando {
+  background: linear-gradient(to top, rgb(0 0 0 / 0.92) 65%, rgb(0 0 0 / 0));
+  color: #d4d4d8;
+}
+.glifo-mando {
+  display: inline-grid;
+  place-items: center;
+  height: 1.55em;
+  min-width: 1.55em;
+  padding: 0 0.45em;
+  border-radius: 0.5em;
+  background: #3f3f46;
+  color: #fff;
+  font-size: 0.92em;
+  font-weight: 700;
+  line-height: 1;
+}
+.glifo-mando.redondo {
+  padding: 0;
+  border-radius: 50%;
+}
+[data-theme='dark'] .glifo-mando,
+body.en-juego .glifo-mando {
+  background: #e4e4e7;
+  color: #18181b;
+}
+.ayuda-mando .tira {
+  display: flex;
+  gap: 18px;
+}
+/* Con una hoja abierta, en una cápsula: la franja de lado a lado se veía sobre el velo */
+body:has(.hoja) .ayuda-mando {
+  background: none;
+}
+body:has(.hoja) .ayuda-mando .tira {
+  margin-right: -10px;
+  padding: 4px 10px;
+  border-radius: 99px;
+  background: rgb(242 242 247 / 0.94);
+  box-shadow: 0 1px 6px rgb(0 0 0 / 0.18);
+}
+[data-theme='dark'] body:has(.hoja) .ayuda-mando .tira,
+[data-theme='dark']:has(.hoja) .ayuda-mando .tira,
+body.en-juego:has(.hoja) .ayuda-mando .tira {
+  background: rgb(39 39 42 / 0.95);
+}
+@media (orientation: portrait) {
+  .ayuda-mando {
+    justify-content: center;
+  }
+  .ayuda-mando .tira {
+    gap: 14px;
+  }
+  body:has(.hoja) .ayuda-mando .tira {
+    margin-right: 0;
+  }
+}
+/* Las hojas dejan ver su final por encima de la barra */
+body:has(.ayuda-mando) .hoja {
+  padding-bottom: calc(max(env(safe-area-inset-bottom), 8px) + 40px) !important;
+}
+
+/* El menú del juego en horizontal (v0.95.0): hoja ancha y dos columnas, casi todo a la vista. Con el mando se pasa de
+   una a otra con la cruceta (`masCercano`) */
+@media (orientation: landscape) {
+  .hoja.ancha {
+    max-width: min(820px, calc(100vw - 2 * max(env(safe-area-inset-left), env(safe-area-inset-right), 12px)));
+    max-height: 94dvh;
+  }
+  .menu-dos-columnas {
+    columns: 2;
+    column-gap: 14px;
+    column-rule: 1px solid rgb(120 120 128 / 0.24);
+  }
+  .menu-dos-columnas > * {
+    break-inside: avoid;
+  }
+  /* La raya de debajo no se queda sola al principio de la segunda columna */
+  .menu-dos-columnas > .separador {
+    break-before: avoid;
+  }
+}
+
+/* El esquema del mando (v0.95.0): el dibujo en medio y lo que hace cada botón a su lado; en vertical, el dibujo arriba */
+.esquema-mando {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+  margin-top: 10px;
+}
+.esquema-mando .centro {
+  grid-column: 1 / -1;
+  order: -1;
+}
+.esquema-mando .lado-izquierdo,
+.esquema-mando .lado-derecho {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.fila-esquema {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  width: 100%;
+  padding: 0 10px;
+  border-radius: 10px;
+  text-align: left;
+  font-size: calc(14px * var(--letra, 1));
+}
+.fila-esquema.cambiable {
+  background: #fff;
+}
+[data-theme='dark'] .fila-esquema.cambiable {
+  background: #18181b;
+}
+.fila-esquema.pulsada {
+  box-shadow: inset 0 0 0 2px var(--color-acento);
+}
+.fila-esquema .glifo-mando {
+  min-width: 2em;
+}
+.fila-esquema .glifo-mando.redondo {
+  min-width: 1.55em;
+  margin: 0 0.225em;
+}
+.glifo-mando.fijo {
+  background: transparent !important;
+  color: inherit !important;
+}
+.destino-mando {
+  min-height: 40px;
+  padding: 6px 14px;
+  border-radius: 12px;
+  background: #fff;
+  font-size: calc(15px * var(--letra, 1));
+}
+[data-theme='dark'] .destino-mando {
+  background: #27272a;
+}
+.destino-mando.puesto {
+  background: var(--color-acento) !important;
+  color: #fff;
+  font-weight: 600;
+}
+.dibujo-mando {
+  display: block;
+  width: 100%;
+  max-width: 380px;
+  margin: 0 auto;
+}
+.dibujo-mando .iphone {
+  fill: #d4d4d8;
+}
+.dibujo-mando .pantalla {
+  fill: #e4e4e7;
+}
+.dibujo-mando .lado {
+  fill: #3f3f46;
+}
+.dibujo-mando .hueco {
+  fill: #27272a;
+}
+.dibujo-mando .pieza {
+  fill: #71717a;
+  transition: fill 80ms;
+}
+.dibujo-mando .pieza.elegida {
+  fill: #ff9f0a;
+}
+.dibujo-mando .pieza.pulsada {
+  fill: var(--color-acento-oscuro);
+}
+.dibujo-mando .letra {
+  fill: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  text-anchor: middle;
+}
+[data-theme='dark'] .dibujo-mando .iphone {
+  fill: #3f3f46;
+}
+[data-theme='dark'] .dibujo-mando .pantalla {
+  fill: #18181b;
+}
+.tu-mando {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  text-align: center;
+}
+.tu-mando .dibujo-mando {
+  max-width: 300px;
+}
+@media (orientation: landscape) {
+  .esquema-mando {
+    grid-template-columns: minmax(0, 1fr) 260px minmax(0, 1fr);
+    gap: 14px;
+  }
+  .esquema-mando .centro {
+    grid-column: auto;
+    order: 0;
+    align-self: center;
+  }
+  .fila-esquema {
+    min-height: 30px;
+  }
+  .esquema-mando .lado-izquierdo,
+  .esquema-mando .lado-derecho {
+    gap: 4px;
+  }
+  .esquema-mando .lado-izquierdo {
+    justify-content: center;
+  }
+  .tu-mando {
+    flex-direction: row;
+    align-items: center;
+    gap: 18px;
+    text-align: left;
+  }
+  .tu-mando .dibujo-mando {
+    width: 210px;
+    margin: 0;
+  }
+}
+
+.boton-texto.foco-mando {
+  border-radius: 8px;
+}

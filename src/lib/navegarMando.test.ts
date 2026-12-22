@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { masCercano, type Caja } from './navegarMando'
+import { columnaTras, masCercano, type Caja } from './navegarMando'
 
 const c = (x: number, y: number, ancho: number, alto: number): Caja => ({ x, y, ancho, alto })
 
@@ -35,6 +35,27 @@ describe('moverse con el mando por una pantalla (v0.85.0)', () => {
     expect(masCercano(biblioteca, 2, 'abajo')).toBe(3)
     expect(masCercano(biblioteca, 3, 'abajo', 319)).toBe(6)
     expect(masCercano(biblioteca, 3, 'arriba', 319)).toBe(2)
+  })
+
+  it('desde una fila ancha, a la primera de la fila siguiente aunque no llegue al centro, y por ahí se sigue (v0.95.0)', () => {
+    // «Lo de siempre» y las opciones de debajo, en «Qué hace cada botón»
+    const hoja = [c(43, 100, 788, 48), c(43, 180, 38, 40), c(89, 180, 38, 40), c(135, 180, 80, 40), c(43, 260, 110, 40), c(161, 260, 110, 40), c(398, 260, 110, 40)]
+    expect(masCercano(hoja, 0, 'abajo')).toBe(1)
+    const columna = columnaTras(hoja[0], hoja[1])
+    expect(columna).toBe(62)
+    expect(masCercano(hoja, 1, 'abajo', columna)).toBe(4)
+    expect(masCercano(hoja, 4, 'arriba', columna)).toBe(1)
+    // Con la columna de antes, una ancha no la cambia
+    expect(columnaTras(hoja[0], hoja[1], 300)).toBe(300)
+  })
+
+  it('en dos columnas con filas a distinta altura se baja por la suya (v0.95.0)', () => {
+    const menu = [c(43, 100, 390, 48), c(43, 150, 390, 90), c(43, 242, 390, 48), c(445, 100, 385, 48), c(445, 149, 385, 48), c(445, 198, 385, 48)]
+    expect(masCercano(menu, 0, 'abajo')).toBe(1)
+    expect(masCercano(menu, 1, 'abajo')).toBe(2)
+    expect(masCercano(menu, 3, 'abajo')).toBe(4)
+    expect(masCercano(menu, 4, 'izquierda')).toBe(1)
+    expect(masCercano(menu, 0, 'derecha')).toBe(3)
   })
 
   it('la última fila de una rejilla incompleta: a la carátula más cercana', () => {

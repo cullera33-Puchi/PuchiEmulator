@@ -2,7 +2,7 @@
  * Preferencias del usuario. Son comodidades de este iPhone, así que van en localStorage; si no
  * está disponible, la app funciona con los valores por defecto.
  */
-import type { RepartosConsola, SoloImagen } from './mandoFisico'
+import type { RepartosConsola, RespuestaPalanca, SoloImagen, ZonaMuerta } from './mandoFisico'
 import type { DibujoN64, Resolucion3ds, ResolucionDc, ResolucionGc, ResolucionN64, ResolucionPsp, ResolucionPsx } from './resolucion'
 import type { TexturasPsp } from './texturasPsp'
 import { useSyncExternalStore } from 'react'
@@ -172,6 +172,12 @@ export interface Ajustes {
     soloImagen?: SoloImagen
     /** Qué hace cada botón, por consola (v0.91.0) */
     repartos?: RepartosConsola
+    /** La vista de consola en horizontal (v0.95.0, `vistaMando.ts`); sin decir nada, sí */
+    vista?: boolean
+    /** Zona muerta de las palancas (v0.95.0): en automático, pequeña con el Kishi y la de siempre con el resto */
+    zonaMuerta?: ZonaMuerta
+    /** Cómo responden las palancas (v0.95.0): «precisa» da más recorrido a los movimientos pequeños */
+    respuesta?: RespuestaPalanca
   }
   /**
    * Filtro de imagen (v0.15.0): ninguno, el de la consola (rejilla en las portátiles, líneas en las de

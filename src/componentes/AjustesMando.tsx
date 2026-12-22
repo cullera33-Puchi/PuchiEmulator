@@ -1,5 +1,7 @@
 /** Botones: tamaño, distribución (dos manos o una), mano y opacidad en horizontal, y el modo JRPG del juego. La imagen va aparte, en AjustesPantalla. */
+import { useState } from 'react'
 import { cambiarAjustes, useAjustes } from '../lib/ajustes'
+import { usandoMando } from '../lib/usoMando'
 import {
   botonesTurbo,
   cambiarMandoJuego,
@@ -22,7 +24,6 @@ import { admiteSeis, SISTEMAS, type Sistema } from '../lib/sistemas'
 import type { NombreBoton } from '../emulador/botones'
 import { Interruptor, Segmentado } from './Interfaz'
 import { BotonesMando } from './BotonesMando'
-import { MandoBluetooth } from './MandoBluetooth'
 import { MandoQueTapa, TEXTO_TAPA } from './MandoQueTapa'
 
 export const ESCALAS: [number, string][] = [
@@ -144,8 +145,19 @@ export function AjustesMando({ juego, alEditar }: { juego?: { id: string; sistem
   const ajustes = useAjustes()
   const a = juego ? controlesDe(ajustes, juego.id) : ajustes
   const cambiar = (cambio: Partial<ControlesMando>) => (juego ? cambiarMandoJuego(juego.id, cambio) : cambiarAjustes(cambio))
+  // Con el mando en la mano, lo suyo va lo primero (v0.95.0). Lo decide al abrir la hoja: un toque no lo mueve de sitio
+  const [mandoPrimero] = useState(usandoMando)
+  const delMando = juego && (
+    <>
+      <p className={`cabecera-grupo ${mandoPrimero ? '' : 'mt-5'}`}>Mando Bluetooth o USB</p>
+      <div className={`lista ${mandoPrimero ? 'mb-5' : 'mb-3'}`}>
+        <BotonesMando id={juego.id} sistema={juego.sistema} />
+      </div>
+    </>
+  )
   return (
     <>
+      {mandoPrimero && delMando}
       {juego && !SISTEMAS[juego.sistema].n64 && !SISTEMAS[juego.sistema].neogeo && !SISTEMAS[juego.sistema].saturn && !SISTEMAS[juego.sistema].ps2 && !SISTEMAS[juego.sistema].vita && !SISTEMAS[juego.sistema].gc && !SISTEMAS[juego.sistema].dc && <MandoDelJuego id={juego.id} sistema={juego.sistema} />}
       {juego && SISTEMAS[juego.sistema].neogeo && <PalancaArcade id={juego.id} sistema={juego.sistema} />}
       {juego && <p className="cabecera-grupo">Botones de este juego</p>}
@@ -204,15 +216,11 @@ export function AjustesMando({ juego, alEditar }: { juego?: { id: string; sistem
         </div>
       </div>
       {juego && <Turbo id={juego.id} sistema={juego.sistema} />}
-      {!juego && <MandoBluetooth />}
       {/* Dentro del juego, también aquí (v0.52.0): para cambiar rápido entre un mando que tapa y otro normal */}
       {juego && (
         <>
-          <p className="cabecera-grupo mt-5">Mando Bluetooth o USB</p>
-          <div className="lista mb-3">
-            <BotonesMando id={juego.id} sistema={juego.sistema} />
-          </div>
-          <div className="lista">
+          {!mandoPrimero && delMando}
+          <div className={mandoPrimero ? 'lista mt-5' : 'lista'}>
             <MandoQueTapa />
           </div>
           <p className="pie-grupo">{TEXTO_TAPA}</p>

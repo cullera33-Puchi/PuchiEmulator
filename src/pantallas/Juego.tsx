@@ -13,6 +13,7 @@ import { escalaMaxima } from '../lib/texturasPsp'
 import { bit, TECLAS } from '../emulador/botones'
 import { cargaAutoFallida, MANDO_DUALSHOCK, MANDO_SEIS, olvidarCargaAuto, Sesion, type EventoMando, type TiempoSesion } from '../emulador/sesion'
 import { usandoMando, useNavegarConMando } from '../lib/navegarMando'
+import { ponerUso } from '../lib/usoMando'
 import { altavoz } from '../emulador/audio'
 import { aplicarTema, cambiarAjustes, COLOR_NOCHE, leerAjustes, useAjustes } from '../lib/ajustes'
 import { NOMBRE_BIOS_DC, NOMBRE_BIOS_SATURN, nombreBiosPsx } from '../lib/bios'
@@ -73,6 +74,21 @@ function pruebaTraductorGc(): Record<string, string> {
   } catch {
     return {}
   }
+}
+
+/** Los atajos se explican las tres primeras veces con cada mando (v0.95.0; antes, en cada juego): están en Menú, Mando */
+function explicarAtajos(): boolean {
+  const clave = 'puchiemulator-atajos-explicados'
+  try {
+    const modelo = leerAjustes().mandoFisico?.modelo ?? ''
+    const { de, n } = JSON.parse(localStorage.getItem(clave) ?? '{}') as { de?: string; n?: number }
+    const veces = de === modelo ? (n ?? 0) : 0
+    if (veces >= 3) return false
+    localStorage.setItem(clave, JSON.stringify({ de: modelo, n: veces + 1 }))
+  } catch {
+    // sin localStorage: se explican
+  }
+  return true
 }
 
 export function Juego({ id, reanudar, cargar, alSalir }: Props) {
@@ -1085,12 +1101,14 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
   const avanceMantenido = useRef<Velocidad | null>(null)
   alMandoRef.current = (e) => {
     if (e.tipo === 'uso') {
+      // Para que el menú se abra con lo primero ya marcado y con la ayuda de los botones (v0.95.0)
+      ponerUso(true)
       setMandoEnUso(true)
       setHayMando(true)
       anotarModelo()
       if (!avisoMando.current) {
         avisoMando.current = true
-        avisar(sinEstados ? 'Mando conectado. Select y Start: menú' : 'Mando conectado. Select y Start: menú; Select y L: guardar; Select y R: cargar')
+        if (explicarAtajos()) avisar(sinEstados ? 'Mando conectado. Select y Start: menú' : 'Mando conectado. Select y Start: menú; Select y L: guardar; Select y R: cargar')
       }
     } else if (e.tipo === 'atajo') {
       if (editandoRef.current) return
@@ -1515,7 +1533,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
         </button>
       </Hoja>
 
-      <Hoja oscura abierta={menu && verMando} alCerrar={() => setVerMando(false)} titulo="Mando">
+      <Hoja oscura abierta={menu && verMando} alCerrar={() => setVerMando(false)} titulo="Mando" ancha={hayMando}>
         <AjustesMando juego={{ id, sistema }} alEditar={editarBotones} />
         <button className="boton-texto mt-4 w-full py-2" onClick={() => setVerMando(false)}>
           Volver al menú
@@ -1543,8 +1561,8 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
         </button>
       </Hoja>
 
-      <Hoja oscura abierta={menu && !verEstados && !verTemas && !verMando && !verPantalla && !verTele && !verSueno && !verDiscos} alCerrar={seguir} titulo={nombre}>
-        <div className="lista">
+      <Hoja oscura abierta={menu && !verEstados && !verTemas && !verMando && !verPantalla && !verTele && !verSueno && !verDiscos} alCerrar={seguir} titulo={nombre} ancha>
+        <div className="lista menu-dos-columnas">
           <button className="fila font-semibold text-acento dark:text-acento-oscuro" onClick={seguir}>
             <Play size={20} /> Seguir jugando
           </button>
@@ -1655,22 +1673,27 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
             <span className="min-w-14 shrink-0 whitespace-nowrap text-right text-zinc-500 tabular-nums">{Math.round(ajustes.volumen * 100)} %</span>
           </div>
           <div className="separador" />
-          <div className="fila flex-col items-stretch gap-2 py-3">
-            <span className="flex items-center gap-3">
-              <RotateCw size={20} className="text-acento dark:text-acento-oscuro" /> Girar la pantalla
-            </span>
-            <Segmentado
-              etiqueta="Girar la pantalla"
-              valor={ajustes.girarPantalla}
-              opciones={[
-                ['no', 'No'],
-                ['izquierda', 'A la izquierda'],
-                ['derecha', 'A la derecha'],
-              ]}
-              alCambiar={(v) => cambiarAjustes({ girarPantalla: v })}
-            />
-          </div>
-          <div className="separador" />
+          {/* Solo sirve con el iPhone en vertical (v0.95.0: en horizontal no sale) */}
+          {orientacionIPhone === 'vertical' && (
+            <>
+              <div className="fila flex-col items-stretch gap-2 py-3">
+                <span className="flex items-center gap-3">
+                  <RotateCw size={20} className="text-acento dark:text-acento-oscuro" /> Girar la pantalla
+                </span>
+                <Segmentado
+                  etiqueta="Girar la pantalla"
+                  valor={ajustes.girarPantalla}
+                  opciones={[
+                    ['no', 'No'],
+                    ['izquierda', 'A la izquierda'],
+                    ['derecha', 'A la derecha'],
+                  ]}
+                  alCambiar={(v) => cambiarAjustes({ girarPantalla: v })}
+                />
+              </div>
+              <div className="separador" />
+            </>
+          )}
           <button className="fila" onClick={() => setVerPantalla(true)}>
             <Monitor size={20} className="text-acento dark:text-acento-oscuro" />
             <span className="flex-1">Pantalla</span>
@@ -1688,7 +1711,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
             <Gamepad2 size={20} className="text-acento dark:text-acento-oscuro" />
             <span className="flex-1">Mando</span>
             <span className="text-zinc-500">
-              {controles.modoMando === 'una-mano' ? 'Una mano' : 'Dos manos'}, {ESCALAS.find(([v]) => v === controles.escalaMando)?.[1].toLowerCase() ?? 'normales'}
+              {hayMando && modelo.nombre ? modelo.nombre : `${controles.modoMando === 'una-mano' ? 'Una mano' : 'Dos manos'}, ${ESCALAS.find(([v]) => v === controles.escalaMando)?.[1].toLowerCase() ?? 'normales'}`}
             </span>
           </button>
           <div className="separador" />

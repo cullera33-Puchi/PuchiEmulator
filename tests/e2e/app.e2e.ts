@@ -373,9 +373,9 @@ test.describe('mando enganchado al iPhone: Razer Kishi V3 (v0.91.0)', () => {
     const a = await guardado(page)
     expect(a.mandoFisico.repartos).toEqual({ gba: { 7: 'A' } })
     expect(Object.values(a.mandos as Record<string, { reparto?: unknown }>).map((m) => m.reparto)).toEqual([{ 6: 'app:guardar' }])
-    // Las hojas se cierran con B y el juego sigue: R2 es la A y L2 guarda
+    // Las hojas se cierran con B (la que lleva la letra, v0.95.0) y el juego sigue: R2 es la A y L2 guarda
     for (let i = 0; i < 4 && (await page.getByRole('dialog').count()); i++) {
-      await pulsar(0)
+      await pulsar(1)
       await page.waitForTimeout(500)
     }
     await expect(page.getByRole('dialog')).toHaveCount(0)
@@ -419,6 +419,158 @@ test.describe('mando enganchado al iPhone: Razer Kishi V3 (v0.91.0)', () => {
     await expect(solo.getByRole('radio', { name: 'Automático' })).toHaveAttribute('aria-checked', 'true')
     await solo.getByRole('radio', { name: 'Nunca' }).click()
     expect((await guardado(page)).mandoFisico.soloImagen).toBe('no')
+  })
+
+  const conKishi = (page: Page) =>
+    page.addInitScript((id) => {
+      const a = JSON.parse(localStorage.getItem('puchiemulator-ajustes') ?? '{}')
+      a.mandoFisico ??= { porEtiqueta: false, ocultarBotones: true, modelo: id }
+      localStorage.setItem('puchiemulator-ajustes', JSON.stringify(a))
+    }, KISHI)
+
+  test('vista de consola: todo a la vista, la ayuda de los botones, L1 y R1 cambian de consola, Y a favoritos y el menú en dos columnas (v0.95.0)', async ({ page }) => {
+    test.setTimeout(90_000)
+    await conKishi(page)
+    const { pulsar, atajo, ejes } = await mandoSimulado(page, KISHI)
+    await page.goto('/')
+    await selector(page).setInputFiles(['prueba.gba', 'prueba.gb', 'prueba.sfc', 'prueba.nes'].map(rom))
+    await expect(page.getByText(/añadidos/i)).toBeVisible()
+    const consolas = page.getByTestId('consolas')
+    // Una fila, sin barra de ayuda hasta usar el mando
+    await expect(consolas.getByRole('button', { name: /, 1 juego$/ })).toHaveCount(4)
+    expect(await consolas.locator(':scope > button').evaluateAll((l) => new Set(l.map((e) => Math.round(e.getBoundingClientRect().top))).size)).toBe(1)
+    const ayuda = page.getByTestId('ayuda-mando')
+    await expect(ayuda).toHaveCount(0)
+    await pulsar(13)
+    await expect(ayuda).toContainText('Abrir')
+    // A, la de abajo, abre; en la biblioteca, R1 y L1 pasan de una consola a otra
+    await pulsar(0)
+    await expect(ayuda).toContainText('Otra consola')
+    const titulo = page.locator('.capa:not(.fondo) h1')
+    const primera = await titulo.textContent()
+    await pulsar(5)
+    await expect(titulo).not.toHaveText(primera!)
+    const segunda = await titulo.textContent()
+    await expect.poll(() => marcado(page)).toMatch(/^prueba, /)
+    await pulsar(4)
+    await expect(titulo).toHaveText(primera!)
+    // En la primera, L1 no hace nada
+    await pulsar(4)
+    await expect(titulo).toHaveText(primera!)
+    await expect.poll(() => marcado(page)).toMatch(/^prueba, /)
+    // Y, a favoritos; otra vez, fuera
+    await pulsar(3)
+    await expect(page.getByText('«prueba», en favoritos')).toBeVisible()
+    await expect(page.getByLabel('Favorito')).toBeVisible()
+    await pulsar(3)
+    await expect(page.getByText('«prueba», fuera de favoritos')).toBeVisible()
+
+    // A abre el juego. Select y Start: el menú, ancho y en dos columnas, con lo primero ya marcado
+    await pulsar(0)
+    await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 15_000 })
+    await pulsar(12)
+    await atajo(9)
+    await expect.poll(() => marcado(page)).toBe('Seguir jugando')
+    await expect(ayuda).toContainText('Cerrar')
+    const filas = page.locator('.menu-dos-columnas > .fila')
+    expect(await filas.evaluateAll((l) => new Set(l.map((e) => Math.round(e.getBoundingClientRect().left))).size)).toBe(2)
+    // A la derecha, la otra columna; y la palanca derecha baja la hoja
+    await pulsar(15)
+    const otra = await page.locator('.foco-mando').boundingBox()
+    expect(otra!.x).toBeGreaterThan(437)
+    const hoja = page.getByRole('dialog', { name: 'prueba' })
+    const antes = await hoja.evaluate((e) => e.scrollTop)
+    await ejes(0, 0, 0, 1)
+    await expect.poll(() => hoja.evaluate((e) => e.scrollTop)).toBeGreaterThan(antes)
+    await ejes(0, 0, 0, 0)
+    // Cambiar una opción a los lados no pierde lo marcado (React lo volvía a dibujar sin la marca)
+    await pulsar(1)
+    await expect(hoja).toHaveCount(0)
+    await atajo(9)
+    await expect.poll(() => marcado(page)).toBe('Seguir jugando')
+    await pulsar(13)
+    for (let i = 0; i < 3 && (await page.locator('.foco-mando').getAttribute('role')) !== 'radio'; i++) await pulsar(13)
+    for (let i = 0; i < 4 && (await marcado(page)) !== 'Normal'; i++) await pulsar(15)
+    await pulsar(15)
+    await expect.poll(() => marcado(page)).toBe('x2')
+    await expect(page.getByRole('radio', { name: 'x2' })).toHaveAttribute('aria-checked', 'true')
+    await pulsar(14)
+    await expect.poll(() => marcado(page)).toBe('Normal')
+    await page.getByRole('button', { name: /^Salir/ }).click()
+
+    // Al volver al inicio, el juego en la fila de arriba con sus datos, y todo cabe sin bajar
+    await expect(titulo).toHaveText(primera!)
+    // Al cerrar el juego la página puede estar ocupada y perderse una pulsación corta
+    await expect(async () => {
+      await pulsar(1)
+      await expect(page.getByTestId('seguir-jugando').getByRole('button')).toHaveCount(1, { timeout: 1000 })
+    }).toPass({ timeout: 10_000 })
+    await expect(page.getByTestId('detalle-mando')).toContainText('prueba')
+    const { alto, ventana } = await page.locator('.capa-inicio').evaluate((e) => ({ alto: e.scrollHeight, ventana: e.clientHeight }))
+    expect(alto).toBeLessThanOrEqual(ventana + 1)
+    // Un toque en la pantalla quita la ayuda
+    await expect(ayuda).toBeVisible()
+    await page.mouse.click(600, 390)
+    await expect(ayuda).toHaveCount(0)
+    expect(segunda).not.toBe(primera)
+  })
+
+  test('qué hace cada botón: pulsarlo en el mando lo elige, y en Ajustes se cambia por consola (v0.95.0)', async ({ page }) => {
+    await conKishi(page)
+    const { pulsar, poner, atajo } = await mandoSimulado(page, KISHI)
+    await page.goto('/')
+    await selector(page).setInputFiles(rom('prueba.gba'))
+    await expect(page.getByText(/añadido/i)).toBeVisible()
+    await entrar(page, 'Game Boy Advance')
+    await page.getByRole('button', { name: /^prueba, Game Boy Advance/ }).click()
+    await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 15_000 })
+    await pulsar(12)
+    await atajo(9)
+    await expect.poll(() => marcado(page)).toBe('Seguir jugando')
+    // Con el mando en la mano, Mando enseña el Kishi y lo primero es qué hace cada botón
+    const fila = page.getByRole('button', { name: /^Mando/ })
+    await expect(fila).toContainText('Razer Kishi V3')
+    // Está en la segunda columna
+    await pulsar(15)
+    for (let i = 0; i < 30 && !(await marcado(page)).startsWith('Mando'); i++) await pulsar(13)
+    await pulsar(0)
+    await expect.poll(() => marcado(page)).toMatch(/^Qué hace cada botón/)
+    await pulsar(0)
+    const reparto = page.getByTestId('reparto-mando')
+    await expect(reparto).toBeVisible()
+    // El dibujo se ilumina con lo que se pulsa
+    await poner(12)
+    await expect(reparto.locator('.pieza.pulsada')).toHaveCount(1)
+    await poner()
+    // X, en el mando: sale su hoja. Se elige con la cruceta y A
+    await pulsar(2)
+    const destinos = page.getByRole('dialog', { name: 'X, el de la izquierda' })
+    await expect(destinos).toBeVisible()
+    await expect.poll(() => marcado(page)).toMatch(/^Lo de siempre/)
+    await pulsar(13)
+    await expect.poll(() => marcado(page)).toBe('A')
+    await page.waitForTimeout(500)
+    await pulsar(0)
+    await expect(destinos).toHaveCount(0)
+    await expect(reparto.getByRole('button', { name: 'X, el de la izquierda: A', exact: true })).toBeVisible()
+    expect((await guardado(page)).mandoFisico.repartos).toEqual({ gba: { 2: 'A' } })
+
+    // En Ajustes, sin abrir un juego: la GameCube, con el gatillo izquierdo pulsado en el mando
+    await page.goto('/')
+    await page.getByRole('button', { name: 'Ajustes', exact: true }).click()
+    await page.getByRole('button', { name: /^Mando/ }).click()
+    await expect(page.getByTestId('modelo-mando')).toHaveText('Razer Kishi V3')
+    await page.getByRole('radio', { name: 'Precisa' }).click()
+    await page.getByRole('button', { name: /^Qué hace cada botón/ }).click()
+    await page.getByRole('radio', { name: 'GameCube' }).click()
+    await expect(reparto.getByLabel('Palanca derecha: Palanca C')).toBeVisible()
+    await pulsar(13)
+    await pulsar(6)
+    await page.getByRole('dialog', { name: 'L2, el gatillo' }).getByRole('button', { name: 'Avance rápido', exact: true }).click()
+    await expect(reparto.getByRole('button', { name: 'L2, el gatillo: Avance rápido' })).toBeVisible()
+    const f = (await guardado(page)).mandoFisico
+    expect(f.repartos).toEqual({ gba: { 2: 'A' }, gc: { 6: 'app:avance' } })
+    expect(f.respuesta).toBe('precisa')
   })
 })
 
@@ -4633,7 +4785,8 @@ test('jugar en la tele: PlayStation con la imagen adelantada, a x1,5, con palanc
   expect(await registro()).not.toContain('No se pudo adelantar')
 
   // La tarjeta guardada es la del juego de verdad: desde el principio, rojo, también con la imagen adelantada
-  await page.getByRole('button', { name: /Opciones de Tele/ }).click()
+  // En la vista de consola (v0.95.0), las opciones salen al mantener pulsado el juego
+  await mantener(page, page.getByRole('button', { name: /^Tele/ }), page.getByRole('button', { name: /^(Jugar|Arrancar el juego desde el principio)$/ }))
   await page.getByRole('button', { name: /^(Jugar|Arrancar el juego desde el principio)$/ }).click()
   await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
   await expect.poll(() => tono(page), { timeout: 15_000 }).toBe('rojo')
@@ -4679,7 +4832,7 @@ test('jugar en la tele: Neo Geo con la imagen adelantada (v0.92.0)', async ({ pa
   expect(medidas.reduce((n, m) => n + m.desajustes, 0)).toBe(0)
   await page.getByRole('button', { name: 'Salir' }).click()
   await expect(page.getByTestId('juego')).toBeHidden({ timeout: 15_000 })
-  await page.getByRole('button', { name: /Opciones de/ }).click()
+  await mantener(page, page.getByTestId('biblioteca').getByRole('button', { name: /, Neo Geo/ }), page.getByRole('button', { name: /^(Jugar|Arrancar el juego desde el principio)$/ }))
   await page.getByRole('button', { name: /^(Jugar|Arrancar el juego desde el principio)$/ }).click()
   await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 15_000 })
   await expect.poll(() => tono(page), { timeout: 10_000 }).toBe('rojo')

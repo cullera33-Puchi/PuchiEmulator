@@ -70,13 +70,38 @@ describe('botonesDeMando', () => {
 
   it('Nintendo 64: la palanca izquierda va aparte, la derecha da los botones C y el gatillo izquierdo es Z', () => {
     expect(botonesDeMando(mando([], [0.9, 0]), true)).toBe(0)
-    expect(palancaDeMando(mando([], [0.9, -0.3]))).toEqual([0.9, -0.3])
+    expect(palancaDeMando(mando([], [0.9, -0.3]))[0]).toBeGreaterThan(0.88)
     expect(palancaDeMando(mando([], [0.05, 0.05]))).toEqual([0, 0])
     expect(botonesDeMando(mando([], [0, 0, 0.9, 0]), true)).toBe(bit('C_DERECHA'))
     expect(botonesDeMando(mando([], [0, 0, 0, -0.9]), true)).toBe(bit('C_ARRIBA'))
     expect(botonesDeMando(mando([6]), true)).toBe(bit('Z'))
     expect(botonesDeMando(mando([4]), true)).toBe(bit('L'))
     expect(botonesDeMando(mando([7]), true)).toBe(bit('R'))
+  })
+
+  it('Nintendo 64: A abajo y B a su izquierda, como en su mando, y los otros dos, botones C (v0.95.0)', () => {
+    expect(botonesDeMando(mando([0]), true)).toBe(bit('A'))
+    expect(botonesDeMando(mando([2]), true)).toBe(bit('B'))
+    expect(botonesDeMando(mando([1]), true)).toBe(bit('C_ABAJO'))
+    expect(botonesDeMando(mando([3]), true)).toBe(bit('C_IZQUIERDA'))
+  })
+
+  it('las palancas empiezan en 0 al salir de la zona muerta, llegan al tope y conservan la dirección (v0.95.0)', () => {
+    const p = (x: number, y: number, zona = 0.15, curva = 1) => palancaDeMando(mando([], [x, y]), 0, { zona, curva })
+    expect(p(0.15, 0)).toEqual([0, 0])
+    expect(p(0.17, 0)[0]).toBeGreaterThan(0)
+    expect(p(0.17, 0)[0]).toBeLessThan(0.03)
+    expect(p(0.98, 0)).toEqual([1, 0])
+    expect(p(-1, 0)).toEqual([-1, 0])
+    // La mitad del recorrido, con la zona pequeña del Kishi y con la curva precisa
+    expect(p(0.5, 0, 0.07)[0]).toBeCloseTo(0.478, 2)
+    expect(p(0.5, 0, 0.07, 1.6)[0]).toBeCloseTo(0.307, 2)
+    expect(p(1, 0, 0.07, 1.6)[0]).toBe(1)
+    const [x, y] = p(0.4, -0.3)
+    expect(y / x).toBeCloseTo(-0.75, 5)
+    // Las esquinas de una palanca de recorrido cuadrado, enteras
+    expect(p(1, 1)).toEqual([1, 1])
+    for (const [a, b] of [[0.9, 0.9], [1, -1], [-1, 0.7]]) for (const v of p(a, b)) expect(Math.abs(v)).toBeLessThanOrEqual(1)
   })
 
   it('PlayStation: L1, L2, R1 y R2 por separado; la X (abajo) es la B de libretro', () => {

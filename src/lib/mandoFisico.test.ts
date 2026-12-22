@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { leerAjustes, type Ajustes } from './ajustes'
-import { CAMBIABLES, destinosDe, deSiempre, modeloDe, nombreFisico, repartoBase, repartoDe, soloImagenCon, textoDestino } from './mandoFisico'
+import { aceptaAbajo, ajustePalancas, loFijo, CAMBIABLES, destinosDe, deSiempre, modeloDe, nombreFisico, repartoBase, repartoDe, soloImagenCon, textoDestino } from './mandoFisico'
 import { mandoDe } from './mandoJuego'
 import { CONSOLAS_APP, SISTEMAS, type Sistema } from './sistemas'
+import { quiereVistaMando } from './vistaMando'
 
 const KISHI = modeloDe('Razer Kishi V3 Extended Gamepad')
 const XBOX = modeloDe('Xbox Wireless Controller Extended Gamepad')
@@ -12,7 +13,7 @@ const fisico = (repartos: NonNullable<Ajustes['mandoFisico']['repartos']>) => ({
 
 describe('qué mando es (v0.91.0)', () => {
   it('reconoce el Kishi y los que se enganchan al iPhone por el nombre que da Safari', () => {
-    expect(KISHI).toEqual({ acoplado: true, kishi: true, letras: 'xbox', nombre: 'Razer Kishi V3' })
+    expect(KISHI).toEqual({ acoplado: true, kishi: true, conocido: true, letras: 'xbox', nombre: 'Razer Kishi V3' })
     expect(modeloDe('Razer Kishi V3 Pro (STANDARD GAMEPAD Vendor: 1532 Product: 0721)').nombre).toBe('Razer Kishi V3 Pro')
     expect(modeloDe('Backbone One Extended Gamepad')).toMatchObject({ acoplado: true, kishi: false })
     expect(XBOX).toMatchObject({ acoplado: false, letras: 'xbox', nombre: 'Xbox Wireless Controller' })
@@ -31,6 +32,44 @@ describe('qué mando es (v0.91.0)', () => {
     expect(soloImagenCon('auto', XBOX)).toBe(false)
     expect(soloImagenCon('si', XBOX)).toBe(true)
     expect(soloImagenCon('no', KISHI)).toBe(false)
+  })
+})
+
+describe('el Kishi a su medida (v0.95.0)', () => {
+  const con = (modelo?: string, porEtiqueta = false) => ({ porEtiqueta, modelo })
+
+  it('en los menús acepta el que lleva la A (o la ✕); con un mando desconocido, lo elegido en Ajustes', () => {
+    expect(aceptaAbajo(con('Razer Kishi V3 Extended Gamepad'))).toBe(true)
+    expect(aceptaAbajo(con('Xbox Wireless Controller Extended Gamepad'))).toBe(true)
+    expect(aceptaAbajo(con('DualSense Wireless Controller Extended Gamepad'))).toBe(true)
+    expect(aceptaAbajo(con('Pro Controller Extended Gamepad'))).toBe(false)
+    expect(aceptaAbajo(con('Un mando cualquiera'))).toBe(false)
+    expect(aceptaAbajo(con('Un mando cualquiera', true))).toBe(true)
+    expect(aceptaAbajo(undefined)).toBe(false)
+  })
+
+  it('zona muerta pequeña con el Kishi en automático, y la elegida con cualquiera', () => {
+    const kishi = 'Razer Kishi V3 Extended Gamepad'
+    expect(ajustePalancas({ modelo: kishi })).toEqual({ zona: 0.07, curva: 1 })
+    expect(ajustePalancas(undefined)).toEqual({ zona: 0.15, curva: 1 })
+    expect(ajustePalancas({ modelo: kishi, zonaMuerta: 'grande', respuesta: 'precisa' })).toEqual({ zona: 0.25, curva: 1.6 })
+  })
+
+  it('las palancas y la cruceta, por consola', () => {
+    expect(loFijo('gba', normal)).toEqual({ cruceta: 'Cruceta', izquierda: 'Como la cruceta', derecha: 'Nada' })
+    expect(loFijo('gc', normal).derecha).toBe('Palanca C')
+    expect(loFijo('psx', normal).derecha).toBe('Nada')
+    expect(loFijo('psx', { palancas: true }).derecha).toBe('Palanca derecha')
+    expect(loFijo('n64', normal)).toMatchObject({ izquierda: 'Palanca', derecha: 'Botones C' })
+  })
+
+  it('la vista de consola, con los que se enganchan o jugando en la tele, si no se quita', () => {
+    const tele = { activo: false, imagenMs: 0, sonidoMs: 0 }
+    const f = (c: object) => ({ porEtiqueta: false, ocultarBotones: true, ...c })
+    expect(quiereVistaMando({ mandoFisico: f({ modelo: 'Razer Kishi V3 Extended Gamepad' }), tele })).toBe(true)
+    expect(quiereVistaMando({ mandoFisico: f({ modelo: 'Razer Kishi V3 Extended Gamepad', vista: false }), tele })).toBe(false)
+    expect(quiereVistaMando({ mandoFisico: f({ modelo: 'Xbox Wireless Controller' }), tele })).toBe(false)
+    expect(quiereVistaMando({ mandoFisico: f({}), tele: { ...tele, activo: true } })).toBe(true)
   })
 })
 
