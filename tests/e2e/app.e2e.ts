@@ -5966,6 +5966,44 @@ test('Dreamcast (en pruebas): GDI con sus pistas, imagen, mando con palanca y ga
   await expect.poll(async () => { const [r, , b] = await puntoDc(page, 20, 20); return r > 100 && b < 70 }, { timeout: 30_000 }).toBe(true)
 })
 
+test('Dreamcast: ninguna imagen llega vacía si el juego enseña una y empieza la siguiente en el mismo refresco (v0.87.1)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(90_000)
+  // Cada imagen que llega del hilo se mira antes de pintarla: en Safari una vacía se ve en negro; en Chromium, no se nota
+  await page.addInitScript(() => {
+    const cuenta = ((window as unknown as { imagenes: { todas: number; vacias: number } }).imagenes = { todas: 0, vacias: 0 })
+    const original = CanvasRenderingContext2D.prototype.drawImage as (this: CanvasRenderingContext2D, ...a: unknown[]) => void
+    const mirar = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true })!
+    CanvasRenderingContext2D.prototype.drawImage = function (this: CanvasRenderingContext2D, ...a: unknown[]) {
+      if (this.canvas.dataset.testid === 'pantalla' && a[0] instanceof ImageBitmap) {
+        mirar.clearRect(0, 0, 1, 1)
+        mirar.drawImage(a[0], 20, 20, 1, 1, 0, 0, 1, 1)
+        const [r, g, b] = mirar.getImageData(0, 0, 1, 1).data
+        cuenta.todas++
+        if (r + g + b < 30) cuenta.vacias++
+      }
+      original.apply(this, a)
+    } as typeof CanvasRenderingContext2D.prototype.drawImage
+  })
+  const cuenta = () => page.evaluate(() => ({ ...(window as unknown as { imagenes: { todas: number; vacias: number } }).imagenes }))
+  await page.goto('/')
+  await selector(page).setInputFiles(GDI.map(rom))
+  await expect(page.getByText('Juego añadido a Dreamcast')).toBeVisible({ timeout: 20_000 })
+  await entrar(page, 'Dreamcast')
+  await page.getByRole('button', { name: /^prueba-dc, Dreamcast/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  await expect.poll(async () => parecido(await puntoDc(page, 20, 20), [0, 0, 192]), { timeout: 60_000 }).toBe(true)
+  // Con la cruceta arriba, el disco de prueba va con una imagen de adelanto y sin ritmo fijo, como Ecco the Dolphin
+  const cruceta = (await page.getByTestId('mando').getByLabel('Cruceta').boundingBox())!
+  await page.mouse.move(cruceta.x + cruceta.width / 2, cruceta.y + cruceta.height * 0.12)
+  await page.mouse.down()
+  await expect.poll(async () => parecido(await puntoDc(page, 65 + 5 * 62, 65), [255, 255, 255]), { timeout: 15_000 }).toBe(true)
+  const antes = await cuenta()
+  await expect.poll(async () => (await cuenta()).todas - antes.todas, { timeout: 30_000 }).toBeGreaterThan(60)
+  expect((await cuenta()).vacias - antes.vacias).toBe(0)
+  await page.mouse.up()
+})
+
 test('Dreamcast: el CHD se reconoce solo, un GDI sin todas sus pistas no se añade, y la resolución reabre el juego en el mismo punto (v0.87.0)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
   test.setTimeout(120_000)

@@ -31,6 +31,7 @@ python3 scripts/dc_disco/generar.py --obj DIR  # deja los intermedios en DIR
 - Abajo a la izquierda, un cuadro amarillo que sigue a la palanca y dos barras con los gatillos.
 - Abajo a la derecha, cuatro cuadros de comprobación, verdes si va bien: la profundidad, el código que se cambia a sí mismo, las cuentas y, después de pulsar Start, la marca escrita en la tarjeta.
 - Suena un tono de 441 Hz, de 882 con X.
+- Con la cruceta arriba, el programa va con una imagen de adelanto y sin ritmo fijo: en el mismo refresco enseña una imagen y empieza la siguiente, y una de cada dos veces la siguiente espera a otro refresco (como Ecco the Dolphin, que parpadeaba hasta la v0.87.1).
 - Con la cruceta abajo, la imagen la escribe el procesador, a 320 x 240 y sin el PowerVR: cuatro cuadrantes, amarillo, magenta, cian y blanco.
 
 El programa deja su estado en la RAM, en 0x8C00E000 (`ESTADO` en `prueba.c`): la marca, las imágenes, los botones, la tarjeta, los tics del reloj, las comprobaciones, una suma y las vueltas de la carga.

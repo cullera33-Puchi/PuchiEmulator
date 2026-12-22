@@ -398,6 +398,18 @@ int main(void) {
 		cuadro(480, 120, 100, 100, 0.7f, 0x80FFFFFF);
 		fin_lista();
 		esperar(1 << 9);
+		if (bot & 0x10) {
+			/* Con la cruceta arriba, como los juegos que van con una imagen de adelanto: en el refresco se enseña la ya
+			   dibujada y en el mismo momento se empieza la siguiente; una de cada dos veces, no llega y empieza un
+			   refresco después */
+			esperar(1 << 3);
+			PVR(0x50) = bufer ? FB0 : FB1; PVR(0x54) = (bufer ? FB0 : FB1) + 1280;
+			if (imagen & 1) esperar(1 << 3);
+			pintar(bufer);
+			esperar(1 << 2);
+			bufer ^= 1;
+			continue;
+		}
 		pintar(bufer);
 		esperar(1 << 2);
 		if (config[1] == 1) ESTADO->suma = trabajo(config[3]);

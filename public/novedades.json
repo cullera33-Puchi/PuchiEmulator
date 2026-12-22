@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.87.1",
+    "fecha": "22/12/2026",
+    "cambios": [
+      "Dreamcast: corregido un parpadeo en juegos como Ecco the Dolphin, que no dibujan una imagen nueva en cada refresco.",
+      "Las imágenes salen también en su momento exacto: antes, algunas se adelantaban un refresco y el movimiento podía verse a saltos.",
+      "Si aún ves algo que parpadea, dime qué es (toda la pantalla o solo una parte) y mándame el estado con «Enviar los estados de este juego», en el menú del juego."
+    ]
+  },
+  {
     "version": "0.87.0",
     "fecha": "22/12/2026",
     "cambios": [

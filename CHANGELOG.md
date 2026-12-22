@@ -1,5 +1,12 @@
 # Cambios
 
+## 0.87.1 (22/12/2026)
+
+Parpadeo en Dreamcast, informado por el usuario con Ecco the Dolphin.
+
+- Flycast pasaba cada imagen al lienzo de la app en cuanto la dibujaba, y no cuando el juego la enseña. Los juegos que empiezan una imagen en el mismo refresco en que enseñan la anterior, sin ritmo fijo, sacaban unas imágenes adelantadas y otras vacías, porque la app se lleva el lienzo con cada imagen y lo deja en blanco. Ahora la imagen se queda en su sitio y pasa al lienzo al enseñarla (`puchiEnsenar` en `nucleos/flycast.patch`). No cuesta más: es la misma copia, hecha después.
+- El disco de prueba lo reproduce con la cruceta arriba: con el núcleo de la v0.87.0, 39 de cada 79 imágenes salían vacías; ahora, ninguna. Prueba de navegador nueva, que falla con el núcleo anterior.
+
 ## 0.87.0 (22/12/2026)
 
 Dreamcast en pruebas (fila 44 de la hoja de ruta), pedida por el usuario.
