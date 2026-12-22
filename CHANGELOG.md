@@ -1,5 +1,14 @@
 # Cambios
 
+## 0.95.2 (22/12/2026)
+
+F-Zero GX en carrera seguía perdiendo muchas imágenes con la v0.95.1 (registro del usuario: de 40 a 210 cada 30 segundos, y el juego entre 53 y 59 campos por segundo de 60).
+
+- El juego ya no espera al dibujo. En el registro, el procesador de la consola tardaba unos 12 ms por campo y se quedaba de 2 a 5 más esperando a que el otro hilo acabara de dibujar, porque la app se lo decía al juego solo cuando era verdad. Ahora sigue, con el dibujo como mucho una imagen por detrás (`gc_ajuste(12, 1)`, detalle en `nucleos/README.md`). En el banco de pruebas, la espera pasa de 2,8 a 0,15 ms por campo.
+- Solo en F-Zero GX. Para que salga bien, el juego no puede cambiar lo que el dibujo está leyendo (listas, texturas y vértices) hasta la imagen siguiente. Se ha comprobado con sus guardados: en siete momentos de carrera, nada cambia antes, y en un cambio de escena, unas listas que ahora se copian. Los demás juegos con «Dibujar en otro hilo» siguen esperando.
+- Imagen idéntica píxel a píxel a la de la v0.95.1 en cinco guardados, y guardar y cargar en plena carrera, bien.
+- Registro: `orden` dice `libre` (sin esperar) o `espera`.
+
 ## 0.95.1 (22/12/2026)
 
 F-Zero GX en carrera, a partir del registro del usuario («F-Zero en carrera continúa rascando»): el juego iba a 48 campos por segundo de 60. El sonido se arregló en la v0.94.2; esto es la velocidad.

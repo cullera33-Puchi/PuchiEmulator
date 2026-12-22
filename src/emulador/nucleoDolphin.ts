@@ -363,7 +363,8 @@ export class NucleoDolphin implements NucleoMotor {
     // Solo era para saber si hay WebGL 2: se suelta en seguida (Safari limita los contextos abiertos)
     prueba.getExtension('WEBGL_lose_context')?.loseContext()
     const raiz = `${import.meta.env.BASE_URL}nucleos/`
-    const enOrden = opciones['gc-hilos'] === 'orden'
+    const libre = opciones['gc-hilos'] === 'libre'
+    const enOrden = libre || opciones['gc-hilos'] === 'orden'
     const hilos: 1 | 2 = (enOrden || opciones['gc-hilos'] === 'si') && puedeDosHilos() ? 2 : 1
     const { crear, modulo } = await prepararNucleo(hilos === 2 ? 'dolphin2h' : 'dolphin')
     let fallo: (e: unknown) => void = () => undefined
@@ -403,6 +404,8 @@ export class NucleoDolphin implements NucleoMotor {
     // Y con las órdenes en orden, en los juegos que sin eso fallan (F-Zero GX, v0.95.1): manda sobre los ajustes
     // de Dolphin para el juego
     if (hilos === 2 && enOrden) m._gc_ajuste(11, RITMO_ORDEN)
+    // Y sin esperar al dibujo, que va como mucho una imagen por detrás (v0.95.2)
+    if (hilos === 2 && libre) m._gc_ajuste(12, 1)
     // Sombreadores sin parar el juego (v0.81.17)
     m._gc_ajuste(8, opciones['gc-sombreadores'] === 'no' ? 0 : 1)
     let traductor: Traductor | null = null
@@ -415,6 +418,7 @@ export class NucleoDolphin implements NucleoMotor {
       }
     }
     const n = new NucleoDolphin(m, lienzo, traductor, errorTr, hilos)
+    n.libre = libre
     n.sinModulos = opciones['gc-modulos'] === 'no'
     n.modulosPorCierre = n.sinModulos
     n.trAparte = opciones['gc-tr-aparte'] !== 'no' && typeof Worker !== 'undefined'
@@ -423,6 +427,9 @@ export class NucleoDolphin implements NucleoMotor {
     n.raiz = raiz
     return n
   }
+
+  /** El dibujo aparte, en orden y sin esperarlo (v0.95.2): para «Rendimiento» */
+  private libre = false
 
   private readonly alPerderContexto = () => {
     this.contextoPerdido = true
@@ -921,7 +928,7 @@ export class NucleoDolphin implements NucleoMotor {
         const o = [this.m._gc_medida(MEDIDA.avisosDibujo), this.m._gc_medida(MEDIDA.avisosEsperados), this.m._gc_medida(MEDIDA.lecturasDibujo)]
         const [avisos, esperados, lecturas] = o.map((v, i) => redondeo((v - (this.ordenAntes[i] ?? 0)) / f, 2))
         this.ordenAntes = o
-        Object.assign(r, { orden: 1, avisosDibujo: avisos, avisosEsperados: esperados, lecturasDibujo: lecturas })
+        Object.assign(r, { orden: this.libre ? 'libre' : 'espera', avisosDibujo: avisos, avisosEsperados: esperados, lecturasDibujo: lecturas })
       }
     }
     // Accesos a direcciones que no existen (v0.81.22)

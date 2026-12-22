@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.95.2",
+    "fecha": "22/12/2026",
+    "cambios": [
+      "F-Zero GX: el juego ya no espera a que se acabe de dibujar cada imagen. Debería perder muchas menos en las carreras.",
+      "Juega una carrera y mándame el registro: con él sé cuánto margen queda.",
+      "Lo siguiente es acelerar la física de las carreras, que es lo que más pesa ahora."
+    ]
+  },
+  {
     "version": "0.95.1",
     "fecha": "22/12/2026",
     "cambios": [

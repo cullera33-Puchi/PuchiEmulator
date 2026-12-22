@@ -6420,7 +6420,7 @@ test('GameCube con el dibujo en otro hilo (F-Zero GX, v0.95.1): activado solo, l
   await expect.poll(imagen, { timeout: 60_000 }).toEqual(bien)
   await boton()
   // Las órdenes en orden, con sus avisos de «dibujado»
-  await expect.poll(async () => (await anotado('Rendimiento')).pop() ?? '', { timeout: 60_000 }).toMatch(/"hilos":2.*"orden":1,"avisosDibujo":[1-9]/)
+  await expect.poll(async () => (await anotado('Rendimiento')).pop() ?? '', { timeout: 60_000 }).toMatch(/"hilos":2.*"orden":"libre","avisosDibujo":[1-9]/)
   // Estados: guardar, cargar, y el juego sigue
   await page.getByRole('button', { name: 'Guardar rápido', exact: true }).click()
   await expect(page.getByText('Guardado rápido', { exact: true })).toBeVisible({ timeout: 30_000 })

@@ -348,7 +348,10 @@ export function soloUnHiloGc(serie?: string | null): boolean {
   return !!serie && SOLO_UN_HILO_GC.has(serie.slice(0, 3).toUpperCase())
 }
 
-/** De esos, los que se han comprobado con el dibujo en otro hilo y en orden: lo llevan activado (v0.95.1) */
+/**
+ * De esos, los que se han comprobado con el dibujo en otro hilo y en orden: lo llevan activado (v0.95.1) y, desde
+ * la v0.95.2, sin esperar al dibujo: se ha visto que no tocan lo que el dibujo lee hasta la imagen siguiente
+ */
 const EN_ORDEN_PROBADOS_GC = new Set(['GFZ'])
 
 /** Si el juego dibuja en otro hilo con las órdenes en orden: lo elegido o, sin elegir, solo en los probados */
@@ -359,9 +362,10 @@ export function dibujoAparteGc(serie: string | null | undefined, elegido: boolea
 /**
  * Los hilos de Dolphin (v0.95.1): «si», el dibujo en el suyo sin esperarse (`dosHilosGc`, en pruebas); «orden», el
  * dibujo en el suyo con las órdenes repasadas antes por el procesador, que espera a que esté acabado de verdad
- * antes de decírselo al juego (los que Dolphin juega solo con un hilo); y «no», todo en uno
+ * antes de decírselo al juego (los que Dolphin juega solo con un hilo); «libre» (v0.95.2), lo mismo sin esperar,
+ * con el dibujo como mucho una imagen por detrás (solo los comprobados); y «no», todo en uno
  */
-export function hilosGc(serie: string | null | undefined, c: { dosHilosGc?: boolean; dibujoAparteGc?: boolean }): 'no' | 'si' | 'orden' {
-  if (soloUnHiloGc(serie)) return dibujoAparteGc(serie, c.dibujoAparteGc) ? 'orden' : 'no'
+export function hilosGc(serie: string | null | undefined, c: { dosHilosGc?: boolean; dibujoAparteGc?: boolean }): 'no' | 'si' | 'orden' | 'libre' {
+  if (soloUnHiloGc(serie)) return !dibujoAparteGc(serie, c.dibujoAparteGc) ? 'no' : dibujoAparteGc(serie, undefined) ? 'libre' : 'orden'
   return c.dosHilosGc === true ? 'si' : 'no'
 }

@@ -427,6 +427,11 @@ EMSCRIPTEN_KEEPALIVE void gc_ajuste(int clave, int valor)
     }
 #endif
     break;
+  case 12:  // con la 11, sin esperar al dibujo (v0.95.2, Puchi::g_orden_libre)
+#ifdef __EMSCRIPTEN_PTHREADS__
+    Puchi::g_orden_libre = valor != 0;
+#endif
+    break;
   default:
     break;
   }

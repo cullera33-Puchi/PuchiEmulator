@@ -273,8 +273,10 @@ describe('añadir discos de GameCube a la biblioteca', () => {
 
 describe('los hilos de Dolphin en cada juego (v0.95.1)', () => {
   it('F-Zero GX, con el dibujo en otro hilo mientras no se quite; los demás de un hilo, solo si se activa', () => {
-    expect(hilosGc('GFZE01', {})).toBe('orden')
-    expect(hilosGc('gfzp01', {})).toBe('orden')
+    // Sin esperar al dibujo (v0.95.2), solo en los comprobados
+    expect(hilosGc('GFZE01', {})).toBe('libre')
+    expect(hilosGc('gfzp01', {})).toBe('libre')
+    expect(hilosGc('GFZE01', { dibujoAparteGc: true })).toBe('libre')
     expect(hilosGc('GFZE01', { dibujoAparteGc: false })).toBe('no')
     // «Dos hilos» (en pruebas) no los cambia: sin ese orden fallan
     expect(hilosGc('GFZE01', { dibujoAparteGc: false, dosHilosGc: true })).toBe('no')

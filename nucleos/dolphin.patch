@@ -1749,10 +1749,10 @@ index d57e5f2..3c02d25 100644
        PanicAlertFmtT(
 diff --git a/Source/Core/Core/Puchi.cpp b/Source/Core/Core/Puchi.cpp
 new file mode 100644
-index 0000000..e069033
+index 0000000..7042d79
 --- /dev/null
 +++ b/Source/Core/Core/Puchi.cpp
-@@ -0,0 +1,529 @@
+@@ -0,0 +1,530 @@
 +// PuchiEmulator: enganches entre Dolphin y la envoltura de la app (ver Puchi.h).
 +#include "Core/Puchi.h"
 +
@@ -1769,6 +1769,7 @@ index 0000000..e069033
 +double g_us_gpu_hilo = 0;
 +double g_us_espera_gpu = 0;
 +int g_orden = 0;
++bool g_orden_libre = false;
 +u64 g_orden_avisos = 0, g_orden_esperas = 0, g_orden_lecturas = 0;
 +u64 g_dibujos = 0;
 +u64 g_sombreadores = 0;
@@ -2284,10 +2285,10 @@ index 0000000..e069033
 +}  // namespace Puchi
 diff --git a/Source/Core/Core/Puchi.h b/Source/Core/Core/Puchi.h
 new file mode 100644
-index 0000000..cfa3c3e
+index 0000000..af99aa6
 --- /dev/null
 +++ b/Source/Core/Core/Puchi.h
-@@ -0,0 +1,153 @@
+@@ -0,0 +1,157 @@
 +// PuchiEmulator: enganches entre Dolphin y la envoltura de la app (nucleos/gc/main.cpp).
 +// Sin hilos de Emscripten, la consola corre en una fibra: al acabar cada campo de vídeo, la CPU
 +// vuelve al bucle de CPUManager::Run y desde allí cede el control a la app hasta el siguiente.
@@ -2333,6 +2334,10 @@ index 0000000..cfa3c3e
 +// pasado el tiempo de la consola y el hilo de dibujo ha terminado de verdad: hasta entonces lo que lee (listas,
 +// vértices y texturas) no cambia. 0, apagado; si no, el tiempo de la consola por orden, en dieciseisavos.
 +extern int g_orden;
++// Con las órdenes en su sitio, sin esperar al dibujo (v0.95.2, gc_ajuste 12): solo para juegos que no tocan lo que
++// se está leyendo hasta la imagen siguiente (comprobado juego a juego). El dibujo puede ir como mucho una
++// imagen por detrás del procesador
++extern bool g_orden_libre;
 +// Avisos de token o finish, los que han tenido que esperar al dibujo y las lecturas de la imagen (peeks)
 +extern u64 g_orden_avisos, g_orden_esperas, g_orden_lecturas;
 +extern u64 g_dibujos;
@@ -3195,7 +3200,7 @@ index 2ca2275..af1043d 100644
    {
      m_worker_threads.emplace_back(&CustomAssetLoader::WorkerThreadRun, this, i);
 diff --git a/Source/Core/VideoCommon/AsyncRequests.cpp b/Source/Core/VideoCommon/AsyncRequests.cpp
-index 7348724..0393aa1 100644
+index 7348724..ef98fa2 100644
 --- a/Source/Core/VideoCommon/AsyncRequests.cpp
 +++ b/Source/Core/VideoCommon/AsyncRequests.cpp
 @@ -3,6 +3,7 @@
@@ -3224,8 +3229,8 @@ index 7348724..0393aa1 100644
 +  if (Puchi::g_orden)
 +  {
 +    // Detrás de las órdenes de dibujo que ya se han dado, y despertando al hilo (RunGpu no lo hace así)
-+    system.GetFifo().PuchiMarcar();
 +    m_queue.Push(std::move(event));
++    system.GetFifo().PuchiMarcar();
 +    system.GetFifo().PuchiDespertar();
 +    return;
 +  }
@@ -3260,20 +3265,19 @@ index 7348724..0393aa1 100644
  void AsyncRequests::SetPassthrough(bool enable)
  {
 diff --git a/Source/Core/VideoCommon/AsyncRequests.h b/Source/Core/VideoCommon/AsyncRequests.h
-index 2c3e84f..ace5820 100644
+index 2c3e84f..e2c31a2 100644
 --- a/Source/Core/VideoCommon/AsyncRequests.h
 +++ b/Source/Core/VideoCommon/AsyncRequests.h
-@@ -20,6 +20,9 @@ public:
+@@ -20,6 +20,8 @@ public:
  
    // Called from the Video thread.
    void PullEvents();
 +  // PuchiEmulator (dos hilos con las órdenes en su sitio, v0.95.1)
-+  bool PuchiVacio() const { return m_queue.Empty(); }
 +  void PuchiUno();
  
    // The following are called from the CPU thread.
    void WaitForEmptyQueue();
-@@ -45,7 +48,16 @@ public:
+@@ -45,7 +47,16 @@ public:
      std::packaged_task task{std::forward<F>(callback)};
      QueueEvent(Event{[&] { task(); }});
  
@@ -3290,7 +3294,7 @@ index 2c3e84f..ace5820 100644
    }
  
    // Not thread-safe. Only set during initialization.
-@@ -53,6 +65,11 @@ public:
+@@ -53,6 +64,11 @@ public:
  
    static AsyncRequests* GetInstance() { return &s_singleton; }
  
@@ -3532,7 +3536,7 @@ index 2c02d2f..71bf194 100644
        [&, framebuffer_manager = framebuffer_manager] {
          INCSTAT(g_stats.this_frame.num_efb_peeks);
 diff --git a/Source/Core/VideoCommon/Fifo.cpp b/Source/Core/VideoCommon/Fifo.cpp
-index d396d31..5d18876 100644
+index d396d31..fdcf26b 100644
 --- a/Source/Core/VideoCommon/Fifo.cpp
 +++ b/Source/Core/VideoCommon/Fifo.cpp
 @@ -1,8 +1,11 @@
@@ -3557,6 +3561,24 @@ index d396d31..5d18876 100644
  }
  
  void FifoManager::PauseAndLock()
+@@ -98,7 +104,7 @@ void FifoManager::Init()
+   RefreshConfig();
+ 
+   // Padded so that SIMD overreads in the vertex loader are safe
+-  m_video_buffer = static_cast<u8*>(Common::AllocateMemoryPages(FIFO_SIZE + 4));
++  m_video_buffer = static_cast<u8*>(Common::AllocateMemoryPages(PUCHI_BUFER + 4));
+   ResetVideoBuffer();
+   if (m_system.IsDualCoreMode())
+     m_gpu_mainloop.Prepare();
+@@ -110,7 +116,7 @@ void FifoManager::Shutdown()
+   if (m_gpu_mainloop.IsRunning())
+     PanicAlertFmt("FIFO shutting down while active");
+ 
+-  Common::FreeMemoryPages(m_video_buffer, FIFO_SIZE + 4);
++  Common::FreeMemoryPages(m_video_buffer, PUCHI_BUFER + 4);
+   m_video_buffer = nullptr;
+   m_video_buffer_write_ptr = nullptr;
+   m_video_buffer_pp_read_ptr = nullptr;
 @@ -155,7 +161,13 @@ void FifoManager::SyncGPU(SyncGPUReason reason, bool may_move_read_ptr)
  {
    if (m_use_deterministic_gpu_thread)
@@ -3571,7 +3593,25 @@ index d396d31..5d18876 100644
      if (!m_gpu_mainloop.IsRunning())
        return;
  
-@@ -241,11 +253,100 @@ void FifoManager::ReadDataFromFifo(u32 read_ptr)
+@@ -191,7 +203,7 @@ void FifoManager::SyncGPU(SyncGPUReason reason, bool may_move_read_ptr)
+ 
+ void FifoManager::PushFifoAuxBuffer(const void* ptr, size_t size)
+ {
+-  if (size > (size_t)(m_fifo_aux_data + FIFO_SIZE - m_fifo_aux_write_ptr))
++  if (size > (size_t)(m_fifo_aux_data + PUCHI_AUX - m_fifo_aux_write_ptr))
+   {
+     SyncGPU(SyncGPUReason::AuxSpace, /* may_move_read_ptr */ false);
+     if (!m_gpu_mainloop.IsRunning())
+@@ -199,7 +211,7 @@ void FifoManager::PushFifoAuxBuffer(const void* ptr, size_t size)
+       // GPU is shutting down
+       return;
+     }
+-    if (size > (size_t)(m_fifo_aux_data + FIFO_SIZE - m_fifo_aux_write_ptr))
++    if (size > (size_t)(m_fifo_aux_data + PUCHI_AUX - m_fifo_aux_write_ptr))
+     {
+       // That will sync us up to the last 32 bytes, so this short region
+       // of FIFO would have to point to a 2MB display list or something.
+@@ -241,11 +253,139 @@ void FifoManager::ReadDataFromFifo(u32 read_ptr)
    m_video_buffer_write_ptr += GPFifo::GATHER_PIPE_SIZE;
  }
  
@@ -3600,13 +3640,38 @@ index d396d31..5d18876 100644
 +    return false;
 +  if (static_cast<s64>(m_system.GetCoreTiming().GetTicks()) < m_puchi_fin)
 +    return true;
++  if (Puchi::g_orden_libre)
++    return false;
 +  PuchiEsperarDibujo();
 +  return false;
 +}
 +
 +void FifoManager::PuchiMarcar()
 +{
-+  m_puchi_marcas.Push(m_video_buffer_write_ptr.load());
++  m_puchi_marcas.Push({m_video_buffer_write_ptr.load(), 0});
++}
++
++bool FifoManager::PuchiEsperarFinal()
++{
++  const u32 meta = m_puchi_finales - 1;
++  const auto falta = [&] {
++    return static_cast<s32>(m_puchi_finales_hechos.load() - meta) < 0 && m_gpu_mainloop.IsRunning();
++  };
++  if (!falta())
++    return false;
++  const double puchi_t = Puchi::Ahora();
++  m_puchi_esperando.store(true);
++  while (falta())
++    m_puchi_final.WaitFor(std::chrono::milliseconds(20));
++  m_puchi_esperando.store(false);
++  Puchi::g_us_espera_gpu += Puchi::Ahora() - puchi_t;
++  return true;
++}
++
++void FifoManager::PuchiRecoger()
++{
++  if (m_gpu_mainloop.IsDone())
++    SyncGPU(SyncGPUReason::Other);
 +}
 +
 +void FifoManager::PuchiDespertar()
@@ -3631,15 +3696,23 @@ index d396d31..5d18876 100644
 +{
 +  // Sin nada que hacer, el hilo se duerme (no da vueltas en vacío: calor y batería)
 +  m_gpu_mainloop.AllowSleep();
-+  auto* const avisos = AsyncRequests::GetInstance();
 +  const bool en_marcha = m_emu_running_state.IsSet();
-+  while (!avisos->PuchiVacio())
++  while (!m_puchi_marcas.Empty())
 +  {
-+    u8* const marca = m_puchi_marcas.Front();
++    const PuchiMarca marca = m_puchi_marcas.Front();
 +    m_puchi_marcas.Pop();
 +    if (en_marcha)
-+      PuchiDibujar(nullptr, marca);
-+    avisos->PuchiUno();
++      PuchiDibujar(nullptr, marca.hasta);
++    if (marca.finales)
++    {
++      m_puchi_finales_hechos += marca.finales;
++      if (m_puchi_esperando.load())
++        m_puchi_final.Set();
++    }
++    else
++    {
++      AsyncRequests::GetInstance()->PuchiUno();
++    }
 +  }
 +  if (en_marcha)
 +    PuchiDibujar(&m_video_buffer_write_ptr, nullptr);
@@ -3668,13 +3741,19 @@ index d396d31..5d18876 100644
 -void FifoManager::ReadDataFromFifoOnCPU(u32 read_ptr)
 +u32 FifoManager::ReadDataFromFifoOnCPU(u32 read_ptr, u32 size)
  {
++  // PuchiEmulator (v0.95.2): con los búferes a la mitad, si el dibujo no tiene nada pendiente, desde el principio
++  if (Puchi::g_orden_libre && (m_video_buffer_write_ptr.load() - m_video_buffer > PUCHI_BUFER / 2 ||
++                               m_fifo_aux_write_ptr - m_fifo_aux_data > PUCHI_AUX / 2))
++  {
++    PuchiRecoger();
++  }
    u8* write_ptr = m_video_buffer_write_ptr;
 -  if (GPFifo::GATHER_PIPE_SIZE > static_cast<size_t>(m_video_buffer + FIFO_SIZE - write_ptr))
-+  if (size > static_cast<size_t>(m_video_buffer + FIFO_SIZE - write_ptr))
++  if (size > static_cast<size_t>(m_video_buffer + PUCHI_BUFER - write_ptr))
    {
      // We can't wrap around while the GPU is working on the data.
      // This should be very rare due to the reset in SyncGPU.
-@@ -253,29 +354,30 @@ void FifoManager::ReadDataFromFifoOnCPU(u32 read_ptr)
+@@ -253,29 +393,39 @@ void FifoManager::ReadDataFromFifoOnCPU(u32 read_ptr)
      if (!m_gpu_mainloop.IsRunning())
      {
        // GPU is shutting down, so the next asserts may fail
@@ -3691,7 +3770,7 @@ index d396d31..5d18876 100644
      write_ptr = m_video_buffer_write_ptr;
      const size_t existing_len = write_ptr - m_video_buffer_pp_read_ptr;
 -    if (GPFifo::GATHER_PIPE_SIZE > static_cast<size_t>(FIFO_SIZE - existing_len))
-+    if (size > static_cast<size_t>(FIFO_SIZE - existing_len))
++    if (size > static_cast<size_t>(PUCHI_BUFER - existing_len))
      {
 -      PanicAlertFmt("FIFO out of bounds (existing {} + new {} > {})", existing_len,
 -                    GPFifo::GATHER_PIPE_SIZE, FIFO_SIZE);
@@ -3710,11 +3789,20 @@ index d396d31..5d18876 100644
    // This would have to be locked if the GPU thread didn't spin.
 -  m_video_buffer_write_ptr = write_ptr + GPFifo::GATHER_PIPE_SIZE;
 +  m_video_buffer_write_ptr = write_ptr + size;
++  if (m_puchi_finales_tramo)
++  {
++    if (Puchi::g_orden_libre)
++    {
++      m_puchi_finales += m_puchi_finales_tramo;
++      m_puchi_marcas.Push({write_ptr + size, m_puchi_finales_tramo});
++    }
++    m_puchi_finales_tramo = 0;
++  }
 +  return cycles;
  }
  
  void FifoManager::ResetVideoBuffer()
-@@ -294,6 +396,17 @@ void FifoManager::RunGpuLoop()
+@@ -294,6 +444,17 @@ void FifoManager::RunGpuLoop()
  {
    m_gpu_mainloop.Run(
        [this] {
@@ -3732,7 +3820,7 @@ index d396d31..5d18876 100644
          // Run events from the CPU thread.
          AsyncRequests::GetInstance()->PullEvents();
  
-@@ -400,6 +513,11 @@ void FifoManager::FlushGpu()
+@@ -400,6 +561,11 @@ void FifoManager::FlushGpu()
    if (!m_system.IsDualCoreMode() || m_use_deterministic_gpu_thread)
      return;
  
@@ -3744,7 +3832,7 @@ index d396d31..5d18876 100644
    m_gpu_mainloop.Wait();
  }
  
-@@ -441,6 +559,11 @@ void FifoManager::RunGpu()
+@@ -441,6 +607,11 @@ void FifoManager::RunGpu()
  
  int FifoManager::RunGpuOnCpu(int ticks)
  {
@@ -3756,7 +3844,7 @@ index d396d31..5d18876 100644
    auto& command_processor = m_system.GetCommandProcessor();
    auto& fifo = command_processor.GetFifo();
    bool reset_simd_state = false;
-@@ -451,8 +574,23 @@ int FifoManager::RunGpuOnCpu(int ticks)
+@@ -451,8 +622,23 @@ int FifoManager::RunGpuOnCpu(int ticks)
    {
      if (m_use_deterministic_gpu_thread)
      {
@@ -3781,7 +3869,7 @@ index d396d31..5d18876 100644
      }
      else
      {
-@@ -585,7 +723,9 @@ void FifoManager::SyncGPUCallback(Core::System& system, u64 ticks, s64 cyclesLat
+@@ -585,7 +771,9 @@ void FifoManager::SyncGPUCallback(Core::System& system, u64 ticks, s64 cyclesLat
  
  void FifoManager::SyncGPUForRegisterAccess()
  {
@@ -3793,7 +3881,7 @@ index d396d31..5d18876 100644
    if (!m_system.IsDualCoreMode() || m_use_deterministic_gpu_thread)
      RunGpuOnCpu(GPU_TIME_SLOT_SIZE);
 diff --git a/Source/Core/VideoCommon/Fifo.h b/Source/Core/VideoCommon/Fifo.h
-index 2afa110..8e20df7 100644
+index 2afa110..3fda8b1 100644
 --- a/Source/Core/VideoCommon/Fifo.h
 +++ b/Source/Core/VideoCommon/Fifo.h
 @@ -12,6 +12,7 @@
@@ -3804,7 +3892,7 @@ index 2afa110..8e20df7 100644
  
  class PointerWrap;
  
-@@ -65,6 +66,17 @@ public:
+@@ -65,6 +66,23 @@ public:
    // In dual core mode, this synchronizes with the GPU thread.
    void SyncGPUForRegisterAccess();
  
@@ -3817,12 +3905,18 @@ index 2afa110..8e20df7 100644
 +  bool PuchiDibujando();
 +  // Un aviso para el hilo de dibujo, en su sitio entre las órdenes: antes de ponerlo en la cola, y después
 +  void PuchiMarcar();
++  // Sin esperar al dibujo (v0.95.2, Puchi::g_orden_libre): un finish en lo que se está repasando; espera a que
++  // el dibujo haya acabado la imagen anterior (true si ha hecho falta); y si no le queda nada, empieza los
++  // búferes desde el principio
++  void PuchiFinal() { m_puchi_finales_tramo++; }
++  bool PuchiEsperarFinal();
++  void PuchiRecoger();
 +  void PuchiDespertar();
 +
    void PushFifoAuxBuffer(const void* ptr, size_t size);
    void* PopFifoAuxBuffer(size_t size);
  
-@@ -79,7 +91,13 @@ public:
+@@ -79,19 +97,34 @@ public:
  private:
    void RefreshConfig();
    void ReadDataFromFifo(u32 read_ptr);
@@ -3837,7 +3931,29 @@ index 2afa110..8e20df7 100644
    int RunGpuOnCpu(int ticks);
    int WaitForGpuThread(int ticks);
    static void SyncGPUCallback(Core::System& system, u64 ticks, s64 cyclesLate);
-@@ -130,6 +148,12 @@ private:
+ 
+   static constexpr u32 FIFO_SIZE = 2 * 1024 * 1024;
++#ifdef __EMSCRIPTEN_PTHREADS__
++  // Sin esperar al dibujo, los búferes no empiezan de nuevo en cada imagen. El estado solo lleva los primeros
++  // FIFO_SIZE, y antes de guardarlo se espera al dibujo
++  static constexpr u32 PUCHI_BUFER = 4 * 1024 * 1024;
++  static constexpr u32 PUCHI_AUX = 8 * 1024 * 1024;
++#else
++  static constexpr u32 PUCHI_BUFER = FIFO_SIZE;
++  static constexpr u32 PUCHI_AUX = FIFO_SIZE;
++#endif
+ 
+   Common::BlockingLoop m_gpu_mainloop;
+ 
+   Common::Flag m_emu_running_state;
+ 
+   // Most of this array is unlikely to be faulted in...
+-  u8 m_fifo_aux_data[FIFO_SIZE]{};
++  u8 m_fifo_aux_data[PUCHI_AUX]{};
+   u8* m_fifo_aux_write_ptr = nullptr;
+   u8* m_fifo_aux_read_ptr = nullptr;
+ 
+@@ -130,6 +163,22 @@ private:
    float m_config_sync_gpu_overclock = 0.0f;
  
    Core::System& m_system;
@@ -3845,8 +3961,18 @@ index 2afa110..8e20df7 100644
 +  // Cuándo acaba el dibujo ya leído, en ciclos de la consola, y lo que falta para eso al empezar un tramo
 +  s64 m_puchi_fin = 0;
 +  s64 m_puchi_base = 0;
-+  // Por dónde iban las órdenes al poner cada aviso
-+  Common::SPSCQueue<u8*> m_puchi_marcas;
++  // Por dónde iban las órdenes al poner cada aviso (finales a 0) o al acabar un tramo con finish (cuántos)
++  struct PuchiMarca
++  {
++    u8* hasta;
++    u32 finales;
++  };
++  Common::SPSCQueue<PuchiMarca> m_puchi_marcas;
++  u32 m_puchi_finales_tramo = 0;
++  u32 m_puchi_finales = 0;
++  std::atomic<u32> m_puchi_finales_hechos = 0;
++  std::atomic<bool> m_puchi_esperando = false;
++  Common::Event m_puchi_final;
  };
  
  bool AtBreakpoint(Core::System& system);
@@ -3931,26 +4057,35 @@ index 9f10918..3a4fd35 100644
    // Use this to upscale native EFB coordinates to IDEAL internal resolution
    int EFBToScaledX(int x) const;
 diff --git a/Source/Core/VideoCommon/OpcodeDecoding.cpp b/Source/Core/VideoCommon/OpcodeDecoding.cpp
-index fc6f896..7479b66 100644
+index fc6f896..349f7ea 100644
 --- a/Source/Core/VideoCommon/OpcodeDecoding.cpp
 +++ b/Source/Core/VideoCommon/OpcodeDecoding.cpp
-@@ -159,7 +159,9 @@ public:
+@@ -18,6 +18,7 @@
+ #include "Common/Logging/Log.h"
+ #include "Core/FifoPlayer/FifoRecorder.h"
+ #include "Core/HW/Memmap.h"
++#include "Core/Puchi.h"
+ #include "Core/System.h"
+ #include "VideoCommon/BPMemory.h"
+ #include "VideoCommon/CPMemory.h"
+@@ -159,7 +160,10 @@ public:
          auto& memory = system.GetMemory();
          const u8* const start_address = memory.GetPointerForRange(address, size);
  
 -        system.GetFifo().PushFifoAuxBuffer(start_address, size);
-+        // PuchiEmulator (v0.95.1): con las órdenes en su sitio, la lista no cambia hasta que se dibuja: sin copiarla
-+        if (!system.GetFifo().PuchiOrden())
++        // PuchiEmulator (v0.95.1): con las órdenes en su sitio, la lista no cambia hasta que se dibuja: sin copiarla.
++        // Sin esperar al dibujo (v0.95.2) sí, porque una lista a medias lo estropearía todo
++        if (!system.GetFifo().PuchiOrden() || Puchi::g_orden_libre)
 +          system.GetFifo().PushFifoAuxBuffer(start_address, size);
  
          if (start_address != nullptr)
          {
-@@ -171,7 +173,7 @@ public:
+@@ -171,7 +175,7 @@ public:
          const u8* start_address;
  
          auto& fifo = system.GetFifo();
 -        if (fifo.UseDeterministicGPUThread())
-+        if (fifo.UseDeterministicGPUThread() && !fifo.PuchiOrden())
++        if (fifo.UseDeterministicGPUThread() && (!fifo.PuchiOrden() || Puchi::g_orden_libre))
          {
            start_address = static_cast<u8*>(fifo.PopFifoAuxBuffer(size));
          }
@@ -3981,7 +4116,7 @@ index 7562c99..a3b8cbe 100644
      blend.use_dual_src = false;
    }
 diff --git a/Source/Core/VideoCommon/PixelEngine.cpp b/Source/Core/VideoCommon/PixelEngine.cpp
-index 63642d0..592483c 100644
+index 63642d0..0f8200a 100644
 --- a/Source/Core/VideoCommon/PixelEngine.cpp
 +++ b/Source/Core/VideoCommon/PixelEngine.cpp
 @@ -17,6 +17,7 @@
@@ -3992,7 +4127,7 @@ index 63642d0..592483c 100644
  #include "VideoCommon/BoundingBox.h"
  #include "VideoCommon/Fifo.h"
  #include "VideoCommon/PerfQueryBase.h"
-@@ -177,8 +178,42 @@ void PixelEngineManager::SetTokenFinish_OnMainThread_Static(Core::System& system
+@@ -177,8 +178,54 @@ void PixelEngineManager::SetTokenFinish_OnMainThread_Static(Core::System& system
    system.GetPixelEngine().SetTokenFinish_OnMainThread(userdata, cycles_late);
  }
  
@@ -4014,7 +4149,19 @@ index 63642d0..592483c 100644
 +  if (userdata & PUCHI_AVISO)
 +  {
 +    Puchi::g_orden_avisos++;
-+    if (m_system.GetFifo().PuchiEsperarDibujo())
++    auto& fifo = m_system.GetFifo();
++    bool espera;
++    if (Puchi::g_orden_libre)
++    {
++      // Sin esperar a esta imagen (v0.95.2): solo a que esté acabada la anterior
++      espera = (userdata & PUCHI_FINISH) && fifo.PuchiEsperarFinal();
++      fifo.PuchiRecoger();
++    }
++    else
++    {
++      espera = fifo.PuchiEsperarDibujo();
++    }
++    if (espera)
 +      Puchi::g_orden_esperas++;
 +    if (userdata & PUCHI_FINISH)
 +    {
@@ -4035,7 +4182,7 @@ index 63642d0..592483c 100644
    std::unique_lock lk(m_token_finish_mutex);
    m_event_raised = false;
  
-@@ -230,6 +265,9 @@ void PixelEngineManager::SetToken(const u16 token, const bool interrupt, int cyc
+@@ -230,6 +277,9 @@ void PixelEngineManager::SetToken(const u16 token, const bool interrupt, int cyc
  {
    DEBUG_LOG_FMT(PIXELENGINE, "VIDEO Backend raises INT_CAUSE_PE_TOKEN (btw, token: {:04x})", token);
  
@@ -4045,12 +4192,15 @@ index 63642d0..592483c 100644
    std::lock_guard lk(m_token_finish_mutex);
  
    m_token_pending = token;
-@@ -244,6 +282,9 @@ void PixelEngineManager::SetFinish(int cycles_into_future)
+@@ -244,6 +294,12 @@ void PixelEngineManager::SetFinish(int cycles_into_future)
  {
    DEBUG_LOG_FMT(PIXELENGINE, "VIDEO Set Finish");
  
 +  if (m_system.GetFifo().PuchiOrden())
++  {
++    m_system.GetFifo().PuchiFinal();
 +    return PuchiAvisar(PUCHI_FINISH, cycles_into_future);
++  }
 +
    std::lock_guard lk(m_token_finish_mutex);
  
