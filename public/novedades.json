@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.91.0",
+    "fecha": "22/12/2026",
+    "cambios": [
+      "Preparada para tu Razer Kishi: al jugar con él se ve solo la imagen, sin botones ni menú. En la DS y la 3DS, las pantallas se colocan para jugar en horizontal.",
+      "Elige qué hace cada botón del mando, para toda la consola o para un solo juego: Menú, Mando, «Qué hace cada botón». También con turbo, avance rápido o guardado rápido.",
+      "En Ajustes, Mando, tienes los pasos para usar los dos botones traseros del Kishi. De entrada, uno acelera mientras lo mantienes y el otro abre el menú.",
+      "En horizontal y sin mando, el menú y las herramientas ya no tapan la imagen en PlayStation, GameCube y casi todas las demás.",
+      "El inicio y la biblioteca aprovechan todo el ancho con el iPhone en horizontal."
+    ]
+  },
+  {
     "version": "0.90.0",
     "fecha": "22/12/2026",
     "cambios": [

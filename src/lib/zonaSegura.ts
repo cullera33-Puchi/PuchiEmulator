@@ -117,6 +117,26 @@ function altos(): Record<string, number | boolean> {
   }
 }
 
+/**
+ * En horizontal, a qué lado queda la isla (v0.91.0): iOS deja la misma zona segura a los dos, pero en el otro
+ * no hay nada y los controles pueden ir más al borde. Con 90 grados, el iPhone está girado hacia la izquierda y
+ * lo de arriba queda a la izquierda. null si no se sabe: entonces, los dos lados cuentan como si la tuvieran
+ */
+export function ladoDeLaIsla(grados: number | undefined, tipo?: string): 'izquierda' | 'derecha' | null {
+  if (grados === 90) return 'izquierda'
+  if (grados === -90 || grados === 270) return 'derecha'
+  if (grados !== undefined) return null
+  return tipo === 'landscape-primary' ? 'izquierda' : tipo === 'landscape-secondary' ? 'derecha' : null
+}
+
+function ponerIsla(): string {
+  const isla = ladoDeLaIsla((window as Window & { orientation?: number }).orientation, screen.orientation?.type)
+  const raiz = document.documentElement
+  if (isla) raiz.dataset.isla = isla
+  else delete raiz.dataset.isla
+  return isla ?? 'no'
+}
+
 function orientacion(): Orientacion {
   return window.innerWidth > window.innerHeight ? 'horizontal' : 'vertical'
 }
@@ -173,13 +193,14 @@ function actualizar(): void {
   // alto de la pantalla (874 en el iPhone 17) y otras con 62 puntos menos (812); lo que pase de ella
   // no se ve. El juego mide esto, ni más (se cortaba) ni menos (quedaba una franja)
   ponerTamanoVentana()
+  const isla = ponerIsla()
   // En el registro, para ver en el iPhone si iOS falla al girar (solo cuando cambia algo)
   // También cuando solo cambia el alto (v0.48.1)
   const alto = altos()
-  const firma = `${o}:${JSON.stringify(medida)}:${JSON.stringify(recordada)}:${JSON.stringify(alto)}`
+  const firma = `${o}:${isla}:${JSON.stringify(medida)}:${JSON.stringify(recordada)}:${JSON.stringify(alto)}`
   if (firma !== ultimaRegistrada) {
     ultimaRegistrada = firma
-    registrar('info', 'Zona segura', { orientacion: o, ios: medida, usada: recordada, alto })
+    registrar('info', 'Zona segura', { orientacion: o, isla, ios: medida, usada: recordada, alto })
   }
 }
 

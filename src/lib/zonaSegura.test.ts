@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { combinar, encaja, leerRecordadas } from './zonaSegura'
+import { combinar, encaja, ladoDeLaIsla, leerRecordadas } from './zonaSegura'
 
 describe('combinar', () => {
   it('un 0 pasajero de iOS tras girar no borra la zona segura conocida', () => {
@@ -34,5 +34,21 @@ describe('zona segura de la otra orientación (v0.75.1)', () => {
   it('sin nada guardado o con un valor roto, todo a 0', () => {
     expect(leerRecordadas(null).vertical).toEqual({ arriba: 0, abajo: 0, izquierda: 0, derecha: 0 })
     expect(leerRecordadas('{roto').horizontal).toEqual({ arriba: 0, abajo: 0, izquierda: 0, derecha: 0 })
+  })
+})
+
+describe('lado de la isla (v0.91.0)', () => {
+  it('con la parte de arriba del iPhone a la izquierda, la isla a la izquierda; y al revés', () => {
+    expect(ladoDeLaIsla(90)).toBe('izquierda')
+    expect(ladoDeLaIsla(-90)).toBe('derecha')
+    expect(ladoDeLaIsla(270)).toBe('derecha')
+  })
+
+  it('en vertical, ninguno; sin los grados, por el nombre de la orientación', () => {
+    expect(ladoDeLaIsla(0)).toBeNull()
+    expect(ladoDeLaIsla(undefined, 'landscape-primary')).toBe('izquierda')
+    expect(ladoDeLaIsla(undefined, 'landscape-secondary')).toBe('derecha')
+    expect(ladoDeLaIsla(undefined, 'portrait-primary')).toBeNull()
+    expect(ladoDeLaIsla(undefined)).toBeNull()
   })
 })

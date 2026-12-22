@@ -5,6 +5,7 @@
  */
 import { useEffect, useState } from 'react'
 import { cambiarAjustes, leerAjustes, useAjustes } from '../lib/ajustes'
+import { modeloDe } from '../lib/mandoFisico'
 import { registrar } from '../lib/registro'
 import { Hoja, Interruptor, Segmentado } from './Interfaz'
 import { MandoQueTapa, TEXTO_TAPA } from './MandoQueTapa'
@@ -155,16 +156,65 @@ function Prueba() {
   )
 }
 
+/**
+ * Los dos botones traseros del Kishi (v0.91.0): Safari no los enseña, así que se asignan en el mando a L3 y R3, que
+ * casi ningún juego usa, y la app les da una función. Los pasos son los del manual de Razer
+ */
+function TraserosKishi() {
+  return (
+    <div data-testid="traseros-kishi">
+      <p className="cabecera-grupo mt-5">Botones traseros del Kishi</p>
+      <div className="lista px-4 py-3 texto-15">
+        <p>El iPhone no se los enseña a la app por separado: se les da en el mando el papel de otro botón. Se hace una vez:</p>
+        <ol className="mt-2 list-decimal space-y-1.5 pl-5">
+          <li>Mantén a la vez el botón de Razer (el que abre su app) y el trasero izquierdo hasta que la luz parpadee en blanco.</li>
+          <li>Pulsa la palanca izquierda hacia dentro (L3). La luz parpadea en verde: ya está.</li>
+          <li>Lo mismo con el trasero derecho y la palanca derecha (R3).</li>
+        </ol>
+      </div>
+      <p className="pie-grupo">
+        Con eso, el izquierdo hace avance rápido mientras lo mantienes y el derecho abre el menú. En PlayStation 2 y en los juegos de PlayStation con palancas hacen de L3 y R3; en la DS y la 3DS, soplar y cambiar de pantalla. Todo se cambia en Menú, Mando, «Qué hace cada botón». Compruébalo arriba, en «Pulsado ahora».
+      </p>
+    </div>
+  )
+}
+
 export function MandoBluetooth() {
   const a = useAjustes()
   const fisico = a.mandoFisico ?? { porEtiqueta: false, ocultarBotones: true }
   const [configurando, setConfigurando] = useState(false)
   const cambiar = (c: Partial<typeof fisico>) => cambiarAjustes({ mandoFisico: { ...fisico, ...c } })
   const configurado = !!fisico.tabla?.some((v, i) => v !== i)
+  const modelo = modeloDe(fisico.modelo)
   return (
     <>
-      <p className="cabecera-grupo mt-5">Mando Bluetooth</p>
+      <p className="cabecera-grupo mt-5">Mando Bluetooth o USB</p>
       <div className="lista">
+        {modelo.nombre && (
+          <>
+            <div className="fila justify-between">
+              <span>Último mando</span>
+              <span className="min-w-0 truncate text-zinc-500" data-testid="modelo-mando">
+                {modelo.nombre}
+              </span>
+            </div>
+            <div className="separador" />
+          </>
+        )}
+        <div className="fila flex-col items-stretch gap-2 py-3">
+          <span>Solo la imagen al jugar con el mando</span>
+          <Segmentado
+            etiqueta="Solo la imagen al jugar con el mando"
+            valor={fisico.soloImagen ?? 'auto'}
+            opciones={[
+              ['auto', 'Automático'],
+              ['si', 'Siempre'],
+              ['no', 'Nunca'],
+            ]}
+            alCambiar={(v) => cambiar({ soloImagen: v })}
+          />
+        </div>
+        <div className="separador" />
         <div className="fila flex-col items-stretch gap-2 py-3">
           <span>A y B en las consolas de Nintendo</span>
           <Segmentado
@@ -199,8 +249,9 @@ export function MandoBluetooth() {
         <Prueba />
       </div>
       <p className="pie-grupo">
-        Para todos los juegos. «Por su sitio»: A es el botón de la derecha, como en los mandos de Nintendo. «Por su nombre»: A es el de abajo, como en Xbox. En el resto de consolas, los botones van siempre por su sitio. Si al probar el mando un botón sale con otro nombre, configúralos pulsándolos uno a uno. Fuera de los juegos, la cruceta o la palanca se mueven por la app, A abre, B vuelve, X o Y enseñan las opciones del juego marcado y L y R bajan y suben más deprisa. Atajos dentro de un juego: Select y Start abren el menú del juego, donde la cruceta se mueve, A elige, B vuelve y Start lo cierra; Select y L guardan rápido; Select y R cargan; Select y el gatillo derecho, avance rápido; Select y el izquierdo, cámara lenta. Palanca izquierda pulsada: soplar en la DS. Palanca derecha pulsada: cambiar la pantalla grande de la DS o correr, en el mando para juegos de rol. Al tocar la pantalla vuelven sus botones.
+        Para todos los juegos. «Solo la imagen» quita los botones, el menú y el fondo de color mientras juegas con el mando; en automático, con los que se enganchan al iPhone, como el Razer Kishi. Qué hace cada botón se cambia dentro de un juego, en Menú, Mando. «Por su sitio»: A es el botón de la derecha, como en los mandos de Nintendo. «Por su nombre»: A es el de abajo, como en Xbox. En el resto de consolas, los botones van siempre por su sitio. Si al probar el mando un botón sale con otro nombre, configúralos pulsándolos uno a uno. Fuera de los juegos, la cruceta o la palanca se mueven por la app, A abre, B vuelve, X o Y enseñan las opciones del juego marcado y L y R bajan y suben más deprisa. Atajos dentro de un juego: Select y Start abren el menú del juego, donde la cruceta se mueve, A elige, B vuelve y Start lo cierra; Select y L guardan rápido; Select y R cargan; Select y el gatillo derecho, avance rápido; Select y el izquierdo, cámara lenta. Palanca izquierda pulsada: soplar en la DS. Palanca derecha pulsada: cambiar la pantalla grande de la DS y la 3DS o correr, en el mando para juegos de rol. Al tocar la pantalla vuelven sus botones.
       </p>
+      {modelo.kishi && <TraserosKishi />}
       <div className="lista mt-3">
         <MandoQueTapa />
       </div>

@@ -19,7 +19,7 @@ describe('comprobación en el iPhone (v0.44.0)', () => {
   it('el primer punto marcado pone el inicio; se guarda y se recupera', () => {
     let e = leerComprobacion()
     expect(e).toEqual({ resultados: {}, notas: '', inicio: undefined, lista: FIRMA_LISTA })
-    e = marcar(e, 'snes-seguir', 'bien', 1000)
+    e = marcar(e, 'horizontal', 'bien', 1000)
     e = marcar(e, 'salir', 'falla', 2000)
     expect(e.inicio).toBe(1000)
     guardarComprobacion({ ...e, notas: 'Se para en el castillo' })

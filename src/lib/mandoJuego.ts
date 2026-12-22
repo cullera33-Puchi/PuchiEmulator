@@ -11,6 +11,7 @@ import { factorDc, factorN64, factorPsp, factorPsx, opcionesGc } from './resoluc
 import { bit, type NombreBoton } from '../emulador/botones'
 import type { PrincipalDS } from '../emulador/pantallasDS'
 import type { DisposicionPiezas, Orientacion } from './disposicionMando'
+import type { Reparto } from './mandoFisico'
 
 export type BotonMenu = 'X' | 'Y' | 'START' | 'SELECT'
 export type BotonCorrer = 'A' | 'B' | 'Y'
@@ -59,6 +60,8 @@ export type MandoGuardado = Partial<MandoJuego & ControlesMando> & {
   miniDS?: { x: number; y: number }
   /** Botones con turbo en este juego (v0.19.0) */
   turbo?: NombreBoton[]
+  /** Qué hace cada botón del mando Bluetooth o USB, solo en este juego (v0.91.0) */
+  reparto?: Reparto
   /** Botones movidos por el usuario, por orientación (v0.20.0) */
   disposicion?: Partial<Record<Orientacion, DisposicionPiezas>>
 }

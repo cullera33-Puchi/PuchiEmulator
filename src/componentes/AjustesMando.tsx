@@ -21,6 +21,7 @@ import {
 import { admiteSeis, SISTEMAS, type Sistema } from '../lib/sistemas'
 import type { NombreBoton } from '../emulador/botones'
 import { Interruptor, Segmentado } from './Interfaz'
+import { BotonesMando } from './BotonesMando'
 import { MandoBluetooth } from './MandoBluetooth'
 import { MandoQueTapa, TEXTO_TAPA } from './MandoQueTapa'
 
@@ -207,7 +208,10 @@ export function AjustesMando({ juego, alEditar }: { juego?: { id: string; sistem
       {/* Dentro del juego, también aquí (v0.52.0): para cambiar rápido entre un mando que tapa y otro normal */}
       {juego && (
         <>
-          <p className="cabecera-grupo mt-5">Mando Bluetooth</p>
+          <p className="cabecera-grupo mt-5">Mando Bluetooth o USB</p>
+          <div className="lista mb-3">
+            <BotonesMando id={juego.id} sistema={juego.sistema} />
+          </div>
           <div className="lista">
             <MandoQueTapa />
           </div>

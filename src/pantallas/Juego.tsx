@@ -4,7 +4,7 @@
  * se guarda todo.
  */
 import { BedDouble, BookOpen, Check, ChevronRight, Disc, RotateCw, Wind, FastForward, Pencil, FolderOpen, Gamepad2, Menu, Monitor, Moon, NotebookPen, Palette, Play, Rewind, RotateCcw, Save, Upload, Volume1, Volume2, VolumeX, X, ScrollText, Sparkles, Camera, Share, FileCode, Gauge, Turtle, ArrowUpDown, Tv } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CapturaEstado } from '../componentes/CapturaEstado'
 import { Mando } from '../componentes/Mando'
 import { Hoja, Interruptor, Segmentado, useInterfaz } from '../componentes/Interfaz'
@@ -44,6 +44,7 @@ import { AjustesPantalla } from '../componentes/AjustesPantalla'
 import { JugarEnLaTele } from '../componentes/JugarEnLaTele'
 import { EditorMando } from '../componentes/EditorMando'
 import { estiloPieza, type DisposicionPiezas, type Orientacion, type Pieza } from '../lib/disposicionMando'
+import { anotarModelo, mandoConectado, modeloDe, repartoDe, soloImagenCon } from '../lib/mandoFisico'
 import { bitCorrer, cambiarMandoJuego, claveImagen, controlesDe, extrasJrpg, mandoDe, mascaraTurbo, opcionesPs2 } from '../lib/mandoJuego'
 import { esLibro, opcionesPantallas3ds, type Pantallas3ds, type PrincipalDS } from '../emulador/pantallasDS'
 import { siguienteVelocidad, textoVelocidad, VELOCIDADES, type Velocidad } from '../emulador/velocidad'
@@ -176,7 +177,20 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
   }, [controles.filtro, controles.intensidadFiltro, filtro])
   // Pantallas de DS (v0.17.0): en «libro», la columna de botones del modo una mano, en el lado libre
   // Las de 3DS (v0.89.0) las coloca el núcleo en su lienzo (`ponerPantallas3ds`); aquí, para el mando y los estilos
-  const pantallas = sistema === 'nds' ? controles.pantallasDS : sistema === 'n3ds' ? controles.pantallas3ds : 'apiladas'
+  // Qué mando es (v0.91.0) y qué hace cada botón en este juego. El Kishi y los que se enganchan al iPhone, con
+  // la imagen sola: sin botones ni menú encima
+  const modelo = useMemo(() => modeloDe(ajustes.mandoFisico?.modelo), [ajustes.mandoFisico?.modelo])
+  const [hayMando, setHayMando] = useState(() => !!mandoConectado())
+  // Con el mando enganchado, el iPhone va en horizontal y una pantalla encima de otra quedan pequeñas: si no se ha
+  // elegido otra cosa, la DS va lado a lado y la 3DS, con la de arriba grande
+  const enganchado = hayMando && orientacionIPhone === 'horizontal' && soloImagenCon(ajustes.mandoFisico?.soloImagen, modelo)
+  const propias = ajustes.mandos[id]
+  const pantallas =
+    sistema === 'nds'
+      ? enganchado && !propias?.pantallasDS && controles.pantallasDS === 'apiladas' ? 'lado' : controles.pantallasDS
+      : sistema === 'n3ds'
+        ? enganchado && !propias?.pantallas3ds && controles.pantallas3ds === 'apiladas' ? 'grande' : controles.pantallas3ds
+        : 'apiladas'
   const libro = esLibro(pantallas)
   const unaMano = libro || controles.modoMando === 'una-mano'
   const mano = libro ? (pantallas === 'libro-derecha' ? 'izquierda' : 'derecha') : controles.mano
@@ -1012,12 +1026,16 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
   // Mando Bluetooth (v0.50.0). Al usarlo, los botones de la pantalla se ocultan (si está activado en
   // Ajustes, Mando) y vuelven al tocar la pantalla
   const [mandoEnUso, setMandoEnUso] = useState(false)
+  // Qué hace cada botón del mando en este juego (v0.91.0)
+  const reparto = useMemo(() => repartoDe(ajustes, id, sistema, modelo), [ajustes, id, sistema, modelo])
+  useEffect(() => sesion.current?.ponerReparto(reparto), [reparto, cargando])
   // Código del disco de PlayStation (v0.51.0), para sus trucos
   const [serie, setSerie] = useState<string | undefined>(undefined)
   const avisoMando = useRef(false)
   // Jugar en la tele (v0.83.0): con el mando, solo la imagen
   const tele = teleDe(ajustes)
-  const conMando = mandoEnUso && (tele.activo || ajustes.mandoFisico?.ocultarBotones !== false)
+  const soloImagen = mandoEnUso && (tele.activo || soloImagenCon(ajustes.mandoFisico?.soloImagen, modelo))
+  const conMando = mandoEnUso && (soloImagen || ajustes.mandoFisico?.ocultarBotones !== false)
   // Mando que tapa la parte de abajo de la pantalla (v0.52.0, GameSir Pocket Taco): solo con el iPhone en
   // vertical y sin «Girar la pantalla». La imagen va a todo lo ancho entre la isla y el mando
   const tapado = !!ajustes.mandoFisico?.tapa && orientacionIPhone === 'vertical' && !girada
@@ -1040,9 +1058,13 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
     return () => mantenerEncendida(false)
   }, [tele.activo, mandoEnUso, cargando, error, menu, pausaFondo, dormir])
   const alMandoRef = useRef<(e: EventoMando) => void>(() => undefined)
+  // La velocidad que había al empezar a mantener el avance rápido
+  const avanceMantenido = useRef<Velocidad | null>(null)
   alMandoRef.current = (e) => {
     if (e.tipo === 'uso') {
       setMandoEnUso(true)
+      setHayMando(true)
+      anotarModelo()
       if (!avisoMando.current) {
         avisoMando.current = true
         avisar('Mando conectado. Select y Start: menú; Select y L: guardar; Select y R: cargar')
@@ -1056,17 +1078,39 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
         else avisar('Aún no hay guardado rápido')
       } else if (e.atajo === 'lenta') ponerVelocidad(velocidad < 1 ? 1 : 0.5)
       else ponerVelocidad(siguienteVelocidad(velocidad))
-    } else if (e.tipo === 'l3') {
-      // DS: soplar al micrófono mientras se mantiene la palanca izquierda pulsada
-      if (sistema === 'nds') soplar(e.pulsado)
-    } else if ((sistema === 'nds' || sistema === 'n3ds') && (pantallas === 'grande' || pantallas === 'una')) {
-      cambiarPrincipal()
-    } else if (mando.jrpg) cambiarCorrer()
+    } else {
+      // Algo de la app en un botón suelto (v0.91.0): L3 y R3 de siempre y lo que elija el usuario. Al soltar, siempre:
+      // si no, el avance rápido se quedaría puesto
+      if (editandoRef.current && e.pulsado) return
+      const f = e.funcion
+      if (f === 'soplar') soplar(e.pulsado)
+      else if (f === 'avance-mantener') {
+        if (e.pulsado) {
+          avanceMantenido.current = velocidad
+          ponerVelocidad(4)
+        } else if (avanceMantenido.current !== null) {
+          ponerVelocidad(avanceMantenido.current)
+          avanceMantenido.current = null
+        }
+      } else if (!e.pulsado) return
+      else if (f === 'menu') abrirMenu()
+      else if (f === 'guardar') void guardarRapido()
+      else if (f === 'cargar') {
+        if (hayRapido) void cargarRapido()
+        else avisar('Aún no hay guardado rápido')
+      } else if (f === 'avance') ponerVelocidad(siguienteVelocidad(velocidad))
+      else if (f === 'lenta') ponerVelocidad(velocidad < 1 ? 1 : 0.5)
+      else if (f === 'pantalla' && (pantallas === 'grande' || pantallas === 'una')) cambiarPrincipal()
+      else if (mando.jrpg) cambiarCorrer()
+    }
   }
   // Conectar y desconectar, al registro
   useEffect(() => {
-    const conectado = (e: GamepadEvent) =>
+    const conectado = (e: GamepadEvent) => {
+      setHayMando(true)
+      anotarModelo(e.gamepad.id)
       registrar('info', 'Mando conectado', { modelo: e.gamepad.id.slice(0, 80), estandar: e.gamepad.mapping === 'standard', botones: e.gamepad.buttons.length, ejes: e.gamepad.axes.length, vibra: !!(e.gamepad as Gamepad & { vibrationActuator?: unknown }).vibrationActuator })
+    }
     const desconectado = () => {
       registrar('info', 'Mando desconectado')
       let quedan = false
@@ -1075,7 +1119,10 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
       } catch {
         // sin mandos
       }
-      if (!quedan) setMandoEnUso(false)
+      if (!quedan) {
+        setMandoEnUso(false)
+        setHayMando(false)
+      }
     }
     window.addEventListener('gamepadconnected', conectado)
     window.addEventListener('gamepaddisconnected', desconectado)
@@ -1149,10 +1196,13 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
   return (
     <div className={`giro ${girada ? `girada ${ajustes.girarPantalla}` : ''}`} data-giro={girada ? (ajustes.girarPantalla === 'derecha' ? 90 : -90) : 0}>
     <div
-      className={`juego ${controles.nitido ? '' : 'suave'} ${unaMano ? 'una-mano' : ''} ${controles.pantallaGrande ? 'grande' : ''} ${mando.jrpg ? 'jrpg' : ''} ${conMando ? 'con-mando' : ''} ${tapado ? 'tapado' : ''} ${tele.activo ? 'tele' : ''}`}
+      className={`juego ${controles.nitido ? '' : 'suave'} ${unaMano ? 'una-mano' : ''} ${controles.pantallaGrande ? 'grande' : ''} ${mando.jrpg ? 'jrpg' : ''} ${conMando ? 'con-mando' : ''} ${tapado ? 'tapado' : ''} ${soloImagen ? 'solo-imagen' : ''}`}
       onPointerDownCapture={(e) => {
-        // En la DS, la imagen es la pantalla táctil y se toca para jugar (v0.51.8): solo fuera de ella
-        if (conMando && !(esTactil && e.target instanceof HTMLCanvasElement)) setMandoEnUso(false)
+        // En la DS y la 3DS, la imagen es la pantalla táctil y se toca para jugar (v0.51.8): solo fuera de ella. Se
+        // mira el sitio y no lo tocado (v0.91.0), porque la capa de los botones está encima de la imagen
+        if (!conMando) return
+        const r = esTactil ? lienzo.current?.getBoundingClientRect() : undefined
+        if (!r || e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) setMandoEnUso(false)
       }}
       data-tema={tema.id}
       data-mano={mano}

@@ -2,6 +2,7 @@
  * Preferencias del usuario. Son comodidades de este iPhone, así que van en localStorage; si no
  * está disponible, la app funciona con los valores por defecto.
  */
+import type { RepartosConsola, SoloImagen } from './mandoFisico'
 import type { DibujoN64, Resolucion3ds, ResolucionDc, ResolucionGc, ResolucionN64, ResolucionPsp, ResolucionPsx } from './resolucion'
 import type { TexturasPsp } from './texturasPsp'
 import { useSyncExternalStore } from 'react'
@@ -157,7 +158,19 @@ export interface Ajustes {
    * Mando Bluetooth (v0.50.0). `tapa` y `limiteTapa` (v0.52.0): mando que se engancha abajo del iPhone en
    * vertical y tapa la pantalla (GameSir Pocket Taco), y dónde empieza, en fracción del alto (`src/lib/tapa.ts`)
    */
-  mandoFisico: { porEtiqueta: boolean; tabla?: number[]; ocultarBotones: boolean; tapa?: boolean; limiteTapa?: number }
+  mandoFisico: {
+    porEtiqueta: boolean
+    tabla?: number[]
+    ocultarBotones: boolean
+    tapa?: boolean
+    limiteTapa?: number
+    /** El último mando conectado (v0.91.0), como lo llama Safari: sus ajustes valen antes de pulsar nada */
+    modelo?: string
+    /** Solo la imagen al usar el mando (v0.91.0): en automático, con los que se enganchan al iPhone */
+    soloImagen?: SoloImagen
+    /** Qué hace cada botón, por consola (v0.91.0) */
+    repartos?: RepartosConsola
+  }
   /**
    * Filtro de imagen (v0.15.0): ninguno, el de la consola (rejilla en las portátiles, líneas en las de
    * sobremesa), rejilla LCD, líneas de TV o, desde la v0.55.0, «tele retro» (líneas, puntos de color de la

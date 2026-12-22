@@ -97,15 +97,15 @@ async function entrar(page: Page, consola: string) {
 }
 
 /** Un mando Bluetooth simulado: lo pulsado está en window.__pulsados (botones estándar). Antes de abrir la app */
-async function mandoSimulado(page: Page) {
-  await page.addInitScript(() => {
+async function mandoSimulado(page: Page, id = 'Mando de prueba') {
+  await page.addInitScript((id) => {
     const w = window as unknown as { __pulsados: number[] }
     w.__pulsados = []
     Object.defineProperty(navigator, 'getGamepads', {
       configurable: true,
       value: () => [
         {
-          id: 'Mando de prueba',
+          id,
           index: 0,
           connected: true,
           mapping: 'standard',
@@ -115,7 +115,7 @@ async function mandoSimulado(page: Page) {
         },
       ],
     })
-  })
+  }, id)
   const poner = (...b: number[]) => page.evaluate((x) => void ((window as unknown as { __pulsados: number[] }).__pulsados = x), b)
   const pulsar = async (...b: number[]) => {
     await poner(...b)
@@ -267,6 +267,156 @@ test.describe('en horizontal', () => {
   })
 })
 
+// El iPhone 17 en horizontal: 62 puntos de zona segura a los lados y la isla en uno de ellos (v0.91.0)
+test.describe('en horizontal, nada encima de la imagen (v0.91.0)', () => {
+  test.use({ viewport: { width: 874, height: 402 } })
+
+  const consolas: { ficheros: string[]; consola: string; sin?: string }[] = [
+    { ficheros: ['prueba.sfc'], consola: 'Super Nintendo' },
+    { ficheros: ['prueba-psx.cue', 'prueba-psx.bin'], consola: 'PlayStation', sin: SIN_WEBGL_HILO },
+    { ficheros: ['prueba-gc.iso'], consola: 'GameCube', sin: SIN_WEBGL_HILO },
+  ]
+  for (const { ficheros, consola, sin } of consolas)
+    for (const isla of ['izquierda', 'derecha'] as const)
+      test(`${consola} con la isla a la ${isla}: el menú, las herramientas, L y R, Select y Start fuera de la imagen, y nada debajo de la isla`, async ({ page, browserName }) => {
+        test.skip(!!sin && browserName === 'webkit', sin)
+        test.setTimeout(90_000)
+        await page.addInitScript((isla) => {
+          localStorage.setItem('puchiemulator-zona-segura', JSON.stringify({ vertical: { arriba: 62, abajo: 34, izquierda: 0, derecha: 0 }, horizontal: { arriba: 0, abajo: 20, izquierda: 62, derecha: 62 } }))
+          Object.defineProperty(window, 'orientation', { configurable: true, value: isla === 'izquierda' ? 90 : -90 })
+        }, isla)
+        await page.goto('/')
+        await selector(page).setInputFiles(ficheros.map(rom))
+        await expect(page.getByText(/añadido/i)).toBeVisible({ timeout: 30_000 })
+        await entrar(page, consola)
+        await page.locator('.capa:not(.fondo)').getByRole('button', { name: /^prueba/ }).first().click()
+        await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+        await expect(page.locator('html')).toHaveAttribute('data-isla', isla)
+        await page.waitForTimeout(600)
+        const piezas = await page.evaluate(() => {
+          const img = document.querySelector('[data-testid="pantalla"]')!.getBoundingClientRect()
+          const zonas = [...document.querySelectorAll<HTMLElement>('.juego [data-pieza]')].filter((e) => e.offsetWidth).map((e) => [e.dataset.pieza!, e.getBoundingClientRect()] as const)
+          return zonas.map(([n, r]) => ({ n, encima: Math.max(0, Math.min(r.right, img.right) - Math.max(r.left, img.left)), x: r.left, y: r.top, ancho: r.width, alto: r.height }))
+        })
+        expect(piezas.map((p) => p.n)).toEqual(expect.arrayContaining(['cruceta', 'botones', 'menu', 'guardar', 'herramientas', 'l', 'r', 'start']))
+        for (const p of piezas) {
+          // La cruceta y los botones pueden pisar un poco el borde: son más cómodos grandes que del todo fuera
+          expect(p.encima, p.n).toBeLessThanOrEqual(['cruceta', 'botones', 'palanca', 'palancaIzq'].includes(p.n) ? 32 : 1)
+          expect(p.x >= 0 && p.x + p.ancho <= 874 && p.y >= 0 && p.y + p.alto <= 402, p.n).toBe(true)
+          // La isla: de 14 a 51 puntos del borde y de 138 a 264 de alto
+          const [i0, i1] = isla === 'izquierda' ? [14, 51] : [823, 860]
+          expect(p.x + p.ancho <= i0 || p.x >= i1 || p.y + p.alto <= 138 || p.y >= 264, `${p.n} y la isla`).toBe(true)
+        }
+        // Las piezas pequeñas no se pisan entre ellas ni con la cruceta y los botones
+        for (let i = 0; i < piezas.length; i++)
+          for (let j = i + 1; j < piezas.length; j++) {
+            const [a, b] = [piezas[i], piezas[j]]
+            expect(a.x < b.x + b.ancho - 1 && b.x < a.x + a.ancho - 1 && a.y < b.y + b.alto - 1 && b.y < a.y + a.alto - 1, `${a.n} y ${b.n}`).toBe(false)
+          }
+      })
+})
+
+test.describe('mando enganchado al iPhone: Razer Kishi V3 (v0.91.0)', () => {
+  test.use({ viewport: { width: 874, height: 402 } })
+  const KISHI = 'Razer Kishi V3 Extended Gamepad'
+  const guardado = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem('puchiemulator-ajustes') ?? '{}'))
+
+  test('solo la imagen, L3 acelera mientras se mantiene, R3 abre el menú, y cada botón hace lo que se elija', async ({ page }) => {
+    const { poner, pulsar } = await mandoSimulado(page, KISHI)
+    await page.goto('/')
+    // El inicio, en horizontal, a cuatro columnas
+    await selector(page).setInputFiles(['prueba.gba', 'prueba.gb', 'prueba.sfc', 'prueba.nes'].map(rom))
+    await expect(page.getByText(/añadidos/i)).toBeVisible()
+    const filas = await page.getByTestId('consolas').locator(':scope > div').evaluateAll((l) => new Set(l.slice(0, 4).map((e) => Math.round(e.getBoundingClientRect().top))).size)
+    expect(filas).toBe(1)
+    await entrar(page, 'Game Boy Advance')
+    await page.getByRole('button', { name: /prueba, Game Boy Advance/ }).first().click()
+    await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
+    const juego = page.getByTestId('juego')
+    await pulsar(1)
+    await expect(juego).toHaveClass(/solo-imagen/)
+    await expect(page.getByTestId('mando').getByLabel('Cruceta')).toBeHidden()
+    await expect(page.getByRole('button', { name: 'Menú', exact: true })).toBeHidden()
+    expect((await page.getByTestId('pantalla').boundingBox())!.height).toBe(402)
+    expect((await guardado(page)).mandoFisico.modelo).toBe(KISHI)
+
+    // L3 (un botón trasero): avance rápido solo mientras se mantiene
+    await poner(10)
+    await expect(page.getByTestId('marca-avance')).toBeVisible()
+    await poner()
+    await expect(page.getByTestId('marca-avance')).toBeHidden()
+
+    // R2 es la R en la GBA. R3 (el otro botón trasero): el menú. Ahí se le da la A a R2, para toda la consola
+    await poner(7)
+    await page.waitForTimeout(400)
+    expect(await colorCentral(page)).not.toEqual([0, 251, 0])
+    await poner()
+    await pulsar(11)
+    await page.getByRole('button', { name: /^Mando/ }).click()
+    await page.getByRole('button', { name: /^Qué hace cada botón/ }).click()
+    const reparto = page.getByTestId('reparto-mando')
+    await expect(reparto.getByRole('button', { name: 'L3, pulsar la palanca izquierda: Avance rápido mientras lo mantienes' })).toBeVisible()
+    await expect(reparto.getByRole('button', { name: 'R3, pulsar la palanca derecha: Menú del juego' })).toBeVisible()
+    await reparto.getByRole('button', { name: 'R2, el gatillo: R' }).click()
+    await page.getByRole('button', { name: 'A', exact: true }).last().click()
+    await expect(reparto.getByRole('button', { name: 'R2, el gatillo: A' })).toBeVisible()
+    // Y, solo en este juego, L2 guarda
+    await page.getByRole('radio', { name: 'Solo este juego' }).click()
+    await reparto.getByRole('button', { name: 'L2, el gatillo: L' }).click()
+    await page.getByRole('button', { name: 'Guardado rápido', exact: true }).last().click()
+    await expect(reparto.getByRole('button', { name: 'L2, el gatillo: Guardado rápido' })).toBeVisible()
+    const a = await guardado(page)
+    expect(a.mandoFisico.repartos).toEqual({ gba: { 7: 'A' } })
+    expect(Object.values(a.mandos as Record<string, { reparto?: unknown }>).map((m) => m.reparto)).toEqual([{ 6: 'app:guardar' }])
+    // Las hojas se cierran con B y el juego sigue: R2 es la A y L2 guarda
+    for (let i = 0; i < 4 && (await page.getByRole('dialog').count()); i++) {
+      await pulsar(0)
+      await page.waitForTimeout(500)
+    }
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await poner(7)
+    await expect.poll(() => colorCentral(page)).toEqual([0, 251, 0])
+    await poner()
+    await pulsar(6)
+    await expect(page.getByText('Guardado rápido', { exact: true })).toBeVisible()
+    // Al tocar la pantalla vuelven los botones y el menú
+    await page.mouse.click(437, 200)
+    await expect(juego).not.toHaveClass(/solo-imagen/)
+    await expect(page.getByRole('button', { name: 'Menú', exact: true })).toBeVisible()
+  })
+
+  test('la DS se ve lado a lado si no se ha elegido otra cosa, y tocar su pantalla no saca los botones', async ({ page }) => {
+    const { pulsar } = await mandoSimulado(page, KISHI)
+    await page.goto('/')
+    await anadir(page, 'prueba.nds')
+    await page.getByRole('button', { name: /prueba, Nintendo DS/ }).first().click()
+    await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
+    const juego = page.getByTestId('juego')
+    await pulsar(1)
+    await expect(juego).toHaveClass(/solo-imagen/)
+    await expect(juego).toHaveAttribute('data-disposicion', 'lado')
+    const caja = (await page.getByTestId('pantalla').boundingBox())!
+    expect(caja.width / caja.height).toBeCloseTo(512 / 192, 1)
+    await page.mouse.click(caja.x + caja.width * 0.75, caja.y + caja.height / 2)
+    await expect(juego).toHaveClass(/solo-imagen/)
+    // No se guarda como elegido: sin el mando, el juego sigue como lo tenía
+    expect((await guardado(page)).pantallasDS ?? 'apiladas').toBe('apiladas')
+  })
+
+  test('Ajustes, Mando: el último mando, solo la imagen y los pasos de los botones traseros', async ({ page }) => {
+    await page.addInitScript((id) => localStorage.setItem('puchiemulator-ajustes', JSON.stringify({ bienvenidaVista: true, ultimaCopia: Date.now(), mandoFisico: { porEtiqueta: false, ocultarBotones: true, modelo: id } })), KISHI)
+    await page.goto('/')
+    await page.getByRole('button', { name: 'Ajustes', exact: true }).click()
+    await page.getByRole('button', { name: /^Mando/ }).click()
+    await expect(page.getByTestId('modelo-mando')).toHaveText('Razer Kishi V3')
+    await expect(page.getByTestId('traseros-kishi')).toContainText('L3')
+    const solo = page.getByRole('radiogroup', { name: 'Solo la imagen al jugar con el mando' })
+    await expect(solo.getByRole('radio', { name: 'Automático' })).toHaveAttribute('aria-checked', 'true')
+    await solo.getByRole('radio', { name: 'Nunca' }).click()
+    expect((await guardado(page)).mandoFisico.soloImagen).toBe('no')
+  })
+})
+
 test('en vertical, los controles quedan debajo de la pantalla', async ({ page }) => {
   await page.goto('/')
   await anadir(page, 'prueba.gba')
@@ -370,7 +520,7 @@ test('comprobación en el iPhone: marcar, recordar y enviar con el registro (v0.
   await page.getByRole('button', { name: /^Comprobación en el iPhone/ }).click()
   await expect(page.getByRole('heading', { name: 'Comprobación en el iPhone' })).toBeVisible()
   await expect(page.getByText(/Unos 15 minutos/)).toBeVisible()
-  const primero = page.getByRole('radiogroup', { name: /^Abre un juego donde lo dejaste/ })
+  const primero = page.getByRole('radiogroup', { name: /^Vuelve a abrir ese juego/ })
   await primero.getByRole('radio', { name: 'Bien' }).click()
   await page.getByRole('radiogroup', { name: /^Sal de un juego/ }).getByRole('radio', { name: 'Falla' }).click()
   await page.getByRole('textbox', { name: 'Notas de la comprobación' }).fill('Se para a los 3 segundos')
@@ -379,7 +529,7 @@ test('comprobación en el iPhone: marcar, recordar y enviar con el registro (v0.
   await page.getByRole('button', { name: 'Ajustes', exact: true }).click()
   await expect(page.getByRole('button', { name: /^Comprobación en el iPhone/ })).toContainText('2 de 29')
   await page.getByRole('button', { name: /^Comprobación en el iPhone/ }).click()
-  await expect(page.getByRole('radiogroup', { name: /^Abre un juego donde lo dejaste/ }).getByRole('radio', { name: 'Bien' })).toHaveAttribute('aria-checked', 'true')
+  await expect(page.getByRole('radiogroup', { name: /^Vuelve a abrir ese juego/ }).getByRole('radio', { name: 'Bien' })).toHaveAttribute('aria-checked', 'true')
   await expect(page.getByRole('textbox', { name: 'Notas de la comprobación' })).toHaveValue('Se para a los 3 segundos')
   await page.getByRole('button', { name: 'Enviar resultados' }).click()
   await expect(page.getByText(/Resultados copiados|No se ha podido enviar/)).toBeVisible()
@@ -1037,10 +1187,10 @@ test.describe('pantalla de Super Nintendo', () => {
     const lienzo = (await page.getByTestId('pantalla').boundingBox())!
     expect(lienzo.height).toBe(390)
     expect(lienzo.width).toBe(520)
-    // Ninguna herramienta (tampoco el menú) en el centro de la imagen
-    for (const n of ['Menú', 'Guardar rápido', 'Cargar rápido']) {
+    // Ninguna herramienta (tampoco el menú, desde la v0.91.0 en la esquina de la derecha) encima de la imagen
+    for (const n of ['Menú', 'Guardar rápido', 'Cargar rápido', 'Avance rápido (desactivado)']) {
       const c = (await page.getByRole('button', { name: n, exact: true }).boundingBox())!
-      expect(c.x + c.width, n).toBeLessThan(lienzo.x + 60)
+      expect(c.x + c.width <= lienzo.x || c.x >= lienzo.x + lienzo.width, n).toBe(true)
     }
     await page.getByRole('button', { name: 'Menú' }).click()
     await page.getByRole('button', { name: /^Pantalla/ }).click()
@@ -1658,9 +1808,13 @@ test.describe('pantallas de Nintendo DS', () => {
     // Las herramientas caben y no se pisan
     const cajas = []
     for (const n of ['Guardar rápido', 'Cargar rápido', 'Menú', /^Soplar/, 'Cambiar a la pantalla de arriba', /^Avance rápido/]) cajas.push((await page.getByRole('button', { name: n, exact: typeof n === 'string' }).boundingBox())!)
-    for (let i = 1; i < cajas.length; i++) expect(cajas[i].x).toBeGreaterThanOrEqual(cajas[i - 1].x + cajas[i - 1].width - 0.5)
+    for (const [i, a] of cajas.entries())
+      for (const b of cajas.slice(i + 1)) expect(a.x + a.width <= b.x + 0.5 || b.x + b.width <= a.x + 0.5 || a.y + a.height <= b.y + 0.5 || b.y + b.height <= a.y + 0.5).toBe(true)
     const vista = page.viewportSize()!
-    expect(cajas.at(-1)!.x + cajas.at(-1)!.width).toBeLessThanOrEqual(vista.width)
+    for (const c of cajas) expect(c.x >= 0 && c.x + c.width <= vista.width).toBe(true)
+    // En horizontal (v0.91.0), ninguna encima de la imagen
+    const imagen = (await lienzo.boundingBox())!
+    if (vista.width > vista.height) for (const c of cajas) expect(c.x + c.width <= imagen.x + 1 || c.x >= imagen.x + imagen.width - 1).toBe(true)
     if (vista.height > vista.width) expect(Math.abs((cajas[0].x + cajas.at(-1)!.x + cajas.at(-1)!.width) / 2 - vista.width / 2)).toBeLessThan(2)
   })
 
@@ -4125,7 +4279,7 @@ test('jugar en la tele: la imagen adelantada, solo la imagen con el mando y el j
   await expect.poll(() => colorCentral(page)).toEqual([0, 251, 0])
   await poner()
   await expect.poll(() => colorCentral(page)).toEqual([0, 0, 255])
-  await expect(page.getByTestId('juego')).toHaveClass(/con-mando.*tele/)
+  await expect(page.getByTestId('juego')).toHaveClass(/con-mando.*solo-imagen/)
   await expect(page.getByRole('button', { name: 'Menú', exact: true })).toBeHidden()
   await expect(page.getByRole('button', { name: 'Guardar rápido' })).toBeHidden()
   await expect.poll(async () => (await page.getByTestId('pantalla').boundingBox())!.height).toBeGreaterThan(395)

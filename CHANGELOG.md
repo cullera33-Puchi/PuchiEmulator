@@ -1,5 +1,20 @@
 # Cambios
 
+## 0.91.0 (22/12/2026)
+
+Mando enganchado al iPhone (el Razer Kishi V3 del usuario) ajustado por defecto, qué hace cada botón del mando y pantalla en horizontal sin el menú encima de la imagen, pedido por el usuario.
+
+- En horizontal, sin mando: el menú pasa a la esquina de la derecha, y las herramientas, L y R, Select y Start quedan fuera de la imagen en todas las consolas de 4:3 y en la GBA (en la GBA, Select y Start la rozan 11 puntos). Antes, en PlayStation y GameCube el menú la tapaba 37 de sus 40 puntos y la cruceta y los botones, 65; ahora los botones, la cruceta y las palancas quedan fuera o la pisan 30 como mucho (en la GBA, 57 en el lado de la isla). En PSP, cuya imagen es casi tan ancha como la pantalla, la pisan los botones, la cruceta y la palanca y, con la isla a la derecha, Select y Start; en la 3DS con una pantalla grande, el menú sigue encima.
+- DS en horizontal: la miniatura de «Grande y pequeña» sale en la esquina de la imagen y ya no encima de R y del menú (la que se ha movido a mano se queda donde está), y con «Solo una» las herramientas no se meten en la imagen.
+- La app sabe a qué lado queda la isla (`data-isla`) y usa el otro lado casi hasta el borde. Con una mano en horizontal, PlayStation 2 y GameCube tienen su disposición: la palanca izquierda caía encima de la imagen y la derecha encima de los botones.
+- Mando enganchado: la app reconoce por su nombre los que se ponen a los lados del iPhone (Razer Kishi y Backbone) y enseña solo la imagen, en negro, sin botones, menú ni fondo de color. En Ajustes, Mando, «Solo la imagen al jugar con el mando»: automático, siempre o nunca. Al tocar la pantalla vuelve todo.
+- Con él, si no se ha elegido otra disposición, la DS va lado a lado y la 3DS con la pantalla de arriba grande, sin meterse debajo de la isla.
+- «Qué hace cada botón» (en el juego, Menú, Mando): cada botón del mando puede hacer de otro de la consola, con turbo o sin él, o algo de la app (menú, guardar, cargar, avance rápido, avance mientras se mantiene, cámara lenta, correr, cambiar de pantalla o soplar), para todos los juegos de la consola o solo para uno.
+- Botones traseros del Kishi: Safari no los enseña a la app, así que se asignan en el propio mando a L3 y R3 (pasos en Ajustes, Mando). Con él, donde el juego no los usa, L3 es avance rápido mientras se mantiene y R3 abre el menú.
+- Con cualquier mando: en la 3DS, los gatillos son ZL y ZR (antes hacían de L y R y no había forma de pulsarlos) y R3 cambia de pantalla (no hacía nada); en la DS y la 3DS, tocar su pantalla con el mando puesto ya no saca los botones.
+- Inicio y bibliotecas en horizontal: a todo el ancho, con cuatro consolas y cinco juegos por fila.
+- «Mando Bluetooth» pasa a llamarse «Mando Bluetooth o USB». «Zona segura» en el registro lleva `isla`, y «Botón del mando cambiado» dice qué se ha cambiado.
+
 ## 0.90.0 (22/12/2026)
 
 Packs de texturas en HD en PSP, pedidos por el usuario para Persona 3 Portable.

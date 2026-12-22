@@ -21,7 +21,8 @@ import { registrar } from '../lib/registro'
 import { admiteAdelanto, admiteSeis, SISTEMAS } from '../lib/sistemas'
 import { fotogramasDeAdelanto } from './adelanto'
 import { altavoz } from './audio'
-import { AtajosMando, bit, botonesDeMando, botonesDeMandoGc, gatillosDeMando, MANDO, palancaDeMando, pulsadosMando, type AtajoMando, type LecturaMando } from './botones'
+import { AtajosMando, bit, botonesDeMando, botonesDeMandoGc, gatillosDeMando, MANDO, palancaDeMando, pulsadosMando, type AtajoMando, type LecturaMando, type NombreBoton } from './botones'
+import { cuatroHombros, DE_NINTENDO, type FuncionMando, type Reparto } from '../lib/mandoFisico'
 import { horaComun, type EntradaRitmo, type EventoRitmo } from './ritmoPropio'
 import { Historial } from './historial'
 import { contarRefrescos, limitarRecuperacion, planRitmo, Refresco } from './ritmo'
@@ -94,10 +95,7 @@ export interface TiempoSesion {
 }
 
 /** Lo que el mando físico pide a la pantalla del juego (v0.50.0) */
-export type EventoMando = { tipo: 'atajo'; atajo: AtajoMando } | { tipo: 'l3'; pulsado: boolean } | { tipo: 'r3' } | { tipo: 'uso' }
-
-/** Consolas de Nintendo: en ellas se puede leer el mando por el nombre de los botones (v0.50.0) */
-const DE_NINTENDO = new Set(['gb', 'gbc', 'gba', 'nes', 'snes', 'nds', 'gc', 'n3ds'])
+export type EventoMando = { tipo: 'atajo'; atajo: AtajoMando } | { tipo: 'funcion'; funcion: FuncionMando; pulsado: boolean } | { tipo: 'uso' }
 
 /**
  * Marca de «cargando el punto donde se dejó». Se pone antes de cargarlo y se quita a los 3 s de juego
@@ -529,7 +527,7 @@ export class Sesion {
   private entrada(): EntradaRitmo {
     return {
       mascara: this.botonesTactil | this.botonesTeclado | this.botonesMandos(),
-      turbo: this.turbo,
+      turbo: this.turbo | this.turboMando,
       correr: this.correr,
       extra: this.extra,
       palanca: this.n64 || this.palancasPsx ? this.palanca(0) : undefined,
@@ -594,9 +592,11 @@ export class Sesion {
     this.altavoz.pausar()
     // Soplar de la DS con L3: al parar se suelta (v0.51.8). Si se soltaba con el menú abierto, la suelta
     // se perdía y el juego seguía oyendo soplar
-    if (this.mandoAntes & MANDO.L3) {
-      this.mandoAntes &= ~MANDO.L3
-      this.avisarMando({ tipo: 'l3', pulsado: false })
+    // Desde la v0.91.0, con cualquier botón que haga algo de la app (también el avance rápido al mantener)
+    for (const [i, funcion] of this.funciones) {
+      if (!(this.mandoAntes & (1 << i))) continue
+      this.mandoAntes &= ~(1 << i)
+      this.avisarMando({ tipo: 'funcion', funcion, pulsado: false })
     }
     void this.guardarTiempo()
   }
@@ -869,7 +869,7 @@ export class Sesion {
   /** Pide `n` fotogramas al motor y, al volver, enseña la imagen, suena y guarda lo de rebobinar. */
   private enviar(n: number, mascara: number, frecuenciaSonido: number): void {
     this.enVuelo = true
-    this.motor.fotogramas({ n, mascara, turbo: this.turbo, correr: this.correr, extra: this.extra, sinSonido: sinSonidoA(this.velocidad), sinAdelanto: this.velocidad !== 1, palanca: this.n64 || this.palancasPsx ? this.palanca(0) : undefined, palancaDer: this.palancasPsx ? this.palanca(1) : undefined, gatillos: this.gc || this.dc ? this.gatillos() : undefined }).then(
+    this.motor.fotogramas({ n, mascara, turbo: this.turbo | this.turboMando, correr: this.correr, extra: this.extra, sinSonido: sinSonidoA(this.velocidad), sinAdelanto: this.velocidad !== 1, palanca: this.n64 || this.palancasPsx ? this.palanca(0) : undefined, palancaDer: this.palancasPsx ? this.palanca(1) : undefined, gatillos: this.gc || this.dc ? this.gatillos() : undefined }).then(
       (r) => {
         this.enVuelo = false
         if (this.cerrada || this.roto) {
@@ -1133,7 +1133,7 @@ export class Sesion {
       const tabla = leerAjustes().mandoFisico?.tabla
       for (const mando of navigator.getGamepads?.() ?? []) {
         if (!mando) continue
-        const [a, b] = gatillosDeMando(mando, { tabla, ignorar: this.bloqueados })
+        const [a, b] = gatillosDeMando(mando, { tabla, ignorar: this.bloqueados | this.repartidos })
         l = Math.max(l, a)
         r = Math.max(r, b)
       }
@@ -1184,22 +1184,24 @@ export class Sesion {
       this.bloqueados = pulsados
     }
     this.bloqueados &= pulsados
-    let m = 0
-    // L1, L2, R1 y R2 por separado en PlayStation y Saturn (v0.54.0: Z y C en L1 y R1, L y R en los gatillos)
-    const info = SISTEMAS[this.o.juego.sistema]
-    const cuatroHombros = !!info.psx || !!info.saturn || !!info.ps2
-    for (const mando of mandos)
-      m |= this.gc ? botonesDeMandoGc(mando, { ...lectura, ignorar: this.bloqueados }) : botonesDeMando(mando, this.n64, cuatroHombros, this.palancasPsx, { ...lectura, ignorar: this.bloqueados })
     const libres = pulsados & ~this.bloqueados
+    // Lo que el usuario ha cambiado (v0.91.0) no se lee como siempre
+    lectura.ignorar = this.bloqueados | this.repartidos
+    let m = this.leerReparto(libres)
+    const cuatro = cuatroHombros(this.o.juego.sistema)
+    for (const mando of mandos)
+      m |= this.gc ? botonesDeMandoGc(mando, lectura) : botonesDeMando(mando, this.n64, cuatro, this.palancasPsx, lectura)
     const antes = this.mandoAntes
     if (libres !== antes) {
       this.mandoAntes = libres
       if (libres && !antes) this.avisarMando({ tipo: 'uso' })
-      // Las palancas pulsadas, donde el juego no las usa: soplar en la DS (L3) y cambiar de pantalla o
-      // correr (R3)
-      if (!this.palancasPsx) {
-        if ((libres ^ antes) & MANDO.L3) this.avisarMando({ tipo: 'l3', pulsado: !!(libres & MANDO.L3) })
-        if (libres & MANDO.R3 && !(antes & MANDO.R3)) this.avisarMando({ tipo: 'r3' })
+      // Lo que hace la app con un botón (v0.91.0; antes, solo las palancas pulsadas). Con Select, es un atajo
+      for (const [i, funcion] of this.funciones) {
+        const b = 1 << i
+        if (!((libres ^ antes) & b)) continue
+        const pulsado = !!(libres & b)
+        if (pulsado && libres & MANDO.SELECT) continue
+        this.avisarMando({ tipo: 'funcion', funcion, pulsado })
       }
     }
     // Atajos (v0.50.0): Select con Start, L, R o el gatillo derecho. Mientras se mantienen, esos botones
@@ -1209,9 +1211,44 @@ export class Sesion {
       registrar('info', 'Atajo del mando', { atajo })
       this.avisarMando({ tipo: 'atajo', atajo })
     }
-    if (a.retener) m = this.sinAtajo(m)
+    if (a.retener) {
+      m = this.sinAtajo(m)
+      // Los hombros cambiados por otro botón, tampoco
+      for (const [i, mascara] of this.botonesReparto) if (i >= 4 && i <= 7 && libres & (1 << i)) m &= ~mascara
+    }
     if (a.retenerSelect) m &= ~bit('SELECT')
     if (a.toqueSelect) m |= bit('SELECT')
+    return m
+  }
+
+  /** Qué hace cada botón cambiado (v0.91.0): los de la consola, con turbo o sin él, y los de la app */
+  private repartidos = 0
+  private botonesReparto: [indice: number, mascara: number, turbo: boolean][] = []
+  private funciones: [indice: number, funcion: FuncionMando][] = []
+  private turboMando = 0
+
+  ponerReparto(reparto: Reparto): void {
+    this.repartidos = 0
+    this.botonesReparto = []
+    this.funciones = []
+    for (const [clave, d] of Object.entries(reparto)) {
+      if (!d) continue
+      const i = Number(clave)
+      this.repartidos |= 1 << i
+      if (d.startsWith('app:')) this.funciones.push([i, d.slice(4) as FuncionMando])
+      else if (d.startsWith('turbo:')) this.botonesReparto.push([i, bit(d.slice(6) as NombreBoton), true])
+      else if (d !== 'nada') this.botonesReparto.push([i, bit(d as NombreBoton), false])
+    }
+  }
+
+  private leerReparto(libres: number): number {
+    let m = 0
+    this.turboMando = 0
+    for (const [i, mascara, turbo] of this.botonesReparto) {
+      if (!(libres & (1 << i))) continue
+      m |= mascara
+      if (turbo) this.turboMando |= mascara
+    }
     return m
   }
 

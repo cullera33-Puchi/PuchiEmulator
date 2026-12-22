@@ -161,7 +161,7 @@ export function Biblioteca({ consola, alJugar, alVolver }: Props) {
 
   return (
     <div ref={pantalla} className="min-h-dvh bg-[#F2F2F7] dark:bg-black">
-    <div className="mx-auto min-h-dvh max-w-lg px-4" style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 24px)' }}>
+    <div className="pantalla-ancha mx-auto min-h-dvh max-w-lg px-4" style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 24px)' }}>
       <div className="cabecera-fija sticky top-0 z-10 -mx-4 mb-3 grid grid-cols-[1fr_auto_1fr] items-center gap-x-2 bg-[#F2F2F7]/85 px-2 backdrop-blur-xl dark:bg-black/85">
         <button className="boton-texto flex items-center justify-self-start" data-volver onClick={alVolver}>
           <ChevronLeft size={26} /> Consolas
@@ -260,11 +260,11 @@ export function Biblioteca({ consola, alJugar, alVolver }: Props) {
             {vista.favoritos.length > 0 && (
               <>
                 <p className="cabecera-grupo">Favoritos</p>
-                <div className="mb-5 grid grid-cols-3 gap-x-3 gap-y-4 letra-grande:grid-cols-2">{vista.favoritos.map(ficha)}</div>
+                <div className="mb-5 grid grid-cols-3 gap-x-3 gap-y-4 landscape:grid-cols-5 letra-grande:grid-cols-2 letra-grande:landscape:grid-cols-4">{vista.favoritos.map(ficha)}</div>
                 {vista.resto.length > 0 && <p className="cabecera-grupo">Todos los juegos</p>}
               </>
             )}
-            <div className="grid grid-cols-3 gap-x-3 gap-y-4 letra-grande:grid-cols-2">{vista.resto.map(ficha)}</div>
+            <div className="grid grid-cols-3 gap-x-3 gap-y-4 landscape:grid-cols-5 letra-grande:grid-cols-2 letra-grande:landscape:grid-cols-4">{vista.resto.map(ficha)}</div>
           </div>
           {!vista.favoritos.length && !vista.resto.length && (
             <p className="mt-10 text-center texto-15 text-zinc-500">

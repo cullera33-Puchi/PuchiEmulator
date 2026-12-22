@@ -199,7 +199,7 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alJugar,
   }
 
   return (
-    <div className="mx-auto min-h-dvh max-w-lg px-4" style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 24px)' }}>
+    <div className="pantalla-ancha mx-auto min-h-dvh max-w-lg px-4" style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 24px)' }}>
       <div className="cabecera-fija sticky top-0 z-10 -mx-4 mb-3 flex items-center justify-between bg-[#F2F2F7]/85 px-4 backdrop-blur-xl dark:bg-black/85">
         <h1 className="texto-22 font-bold">Consolas</h1>
         <div className="-mr-2 flex items-center">
@@ -382,7 +382,7 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alJugar,
       {/* Consolas en dos columnas (v0.26.0): las que tienen juegos, de la más jugada a la menos, y
           las vacías juntas al final. Sin ningún juego, todas como tarjeta. */}
       {juegos && <p className="cabecera-grupo">{orden.conJuegos.length ? 'Tus consolas' : 'Consolas'}</p>}
-      <div className="grid grid-cols-2 gap-3" data-testid="consolas" data-foco-inicial>
+      <div className="grid grid-cols-2 gap-3 landscape:grid-cols-4" data-testid="consolas" data-foco-inicial>
         {(orden.conJuegos.length ? orden.conJuegos : orden.sinJuegos).map((s) => {
           const info = CONSOLAS_APP[s]
           const n = cuantos(s)
@@ -409,7 +409,7 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alJugar,
           )
         })}
         {orden.conJuegos.length > 0 && orden.sinJuegos.length > 0 && (
-          <div className={`lista flex flex-col justify-center py-1 ${orden.conJuegos.length % 2 === 0 ? 'col-span-2' : ''}`} data-testid="sin-juegos">
+          <div className={`lista flex flex-col justify-center py-1 ${orden.conJuegos.length % 2 === 0 ? 'col-span-2' : ''} landscape:col-span-2`} data-testid="sin-juegos">
             <p className="px-3 pt-2 pb-1 texto-13 text-zinc-500">Sin juegos</p>
             {orden.sinJuegos.map((s) => (
               <button key={s} className="flex items-center gap-1 px-3 py-1.5 text-left texto-15 leading-tight active:opacity-50" aria-label={`${CONSOLAS_APP[s].nombre}, sin juegos`} onClick={() => alAbrirConsola(s)}>

@@ -9,6 +9,7 @@ import { useRegisterSW } from 'virtual:pwa-register/react'
 import { seVolvioDeslizando } from './componentes/gestos'
 import { Hoja, ProveedorInterfaz, useInterfaz } from './componentes/Interfaz'
 import { cambiarAjustes, useAjustes } from './lib/ajustes'
+import { anotarModelo } from './lib/mandoFisico'
 import { useMandoEnLaApp } from './lib/navegarMando'
 import { registrar } from './lib/registro'
 import { ponerActualizacion, ponerRegistroSW } from './lib/actualizacion'
@@ -186,6 +187,12 @@ function Pantallas() {
   // El mando Bluetooth por toda la app (v0.85.0); dentro de un juego, lo lleva la pantalla del juego
   const { avisar } = useInterfaz()
   useMandoEnLaApp(vista.actual.tipo !== 'juego', avisar)
+  // Qué mando es, también si se conecta fuera de un juego (v0.91.0)
+  useEffect(() => {
+    const conectado = (e: GamepadEvent) => anotarModelo(e.gamepad.id)
+    window.addEventListener('gamepadconnected', conectado)
+    return () => window.removeEventListener('gamepadconnected', conectado)
+  }, [])
 
   const volver = useCallback((destino: Pantalla) => ir(destino, seVolvioDeslizando() ? 'volver-deslizando' : 'volver'), [ir])
 

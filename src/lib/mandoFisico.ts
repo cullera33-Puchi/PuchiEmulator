@@ -1,0 +1,197 @@
+/**
+ * Mandos Bluetooth y USB (v0.91.0): qué mando es y qué hace cada botón. Lo que cambia el usuario se guarda por
+ * consola (`mandoFisico.repartos`) y, si lo prefiere, solo para un juego (`mandos[juego].reparto`), que manda.
+ *
+ * Un mando que se engancha al iPhone (el Razer Kishi V3 del usuario) obliga a jugar en horizontal con las dos
+ * manos en él: los botones de la pantalla y el menú sobran, y la imagen va sola (`soloImagen`).
+ *
+ * Botones traseros: Safari solo da a la app los botones estándar, así que los del Kishi llegan como el botón que
+ * se les asigne en el propio mando. Lo cómodo es L3 y R3 (pulsar las palancas), que casi ningún juego usa.
+ */
+import { bit, botonesDeMando, botonesDeMandoGc, type NombreBoton } from '../emulador/botones'
+import { cambiarAjustes, leerAjustes, type Ajustes } from './ajustes'
+import { botonesTurbo, ETIQUETAS_SATURN, ETIQUETAS_SEIS, mandoDe } from './mandoJuego'
+import { consolaDe, SISTEMAS, type Consola, type Sistema } from './sistemas'
+
+/** Lo que hace la app con un botón, fuera del juego */
+export type FuncionMando = 'menu' | 'guardar' | 'cargar' | 'avance' | 'avance-mantener' | 'lenta' | 'correr' | 'pantalla' | 'soplar'
+/** Lo que hace un botón del mando: uno de la consola, el mismo con turbo, algo de la app o nada */
+export type Destino = NombreBoton | `turbo:${NombreBoton}` | `app:${FuncionMando}` | 'nada'
+/** Por botón de la distribución estándar (`MANDO`); los que no están hacen lo de siempre */
+export type Reparto = Partial<Record<number, Destino>>
+export type SoloImagen = 'auto' | 'si' | 'no'
+
+export interface ModeloMando {
+  /** Se engancha al iPhone, a los dos lados */
+  acoplado: boolean
+  kishi: boolean
+  /** Los nombres de sus botones */
+  letras: 'xbox' | 'playstation' | 'nintendo'
+  nombre: string
+}
+
+/** El mando por lo que dice Safari de él: su nombre y «Extended Gamepad» detrás */
+export function modeloDe(id: string | undefined): ModeloMando {
+  const nombre = (id ?? '').replace(/\s*\(.*$/, '').replace(/\s*(Extended )?Gamepad$/i, '').trim()
+  const kishi = /kishi/i.test(nombre)
+  return {
+    acoplado: kishi || /backbone/i.test(nombre),
+    kishi,
+    letras: /dualsense|dualshock|playstation|^wireless controller/i.test(nombre) ? 'playstation' : /joy-?con|nintendo|switch|^pro controller/i.test(nombre) ? 'nintendo' : 'xbox',
+    nombre,
+  }
+}
+
+/** Consolas donde «por su nombre» cambia los cuatro botones (Ajustes, Mando) */
+export const DE_NINTENDO: ReadonlySet<Sistema> = new Set<Sistema>(['gb', 'gbc', 'gba', 'nes', 'snes', 'nds', 'gc', 'n3ds'])
+
+/** Los botones que se pueden cambiar. Select, Start y la cruceta no: con ellos van los atajos y los menús */
+export const CAMBIABLES = [0, 1, 2, 3, 4, 5, 6, 7, 10, 11] as const
+
+const NOMBRES: Record<ModeloMando['letras'], string[]> = {
+  xbox: ['A, el de abajo', 'B, el de la derecha', 'X, el de la izquierda', 'Y, el de arriba'],
+  playstation: ['✕, el de abajo', '○, el de la derecha', '□, el de la izquierda', '△, el de arriba'],
+  nintendo: ['B, el de abajo', 'A, el de la derecha', 'Y, el de la izquierda', 'X, el de arriba'],
+}
+const OTROS: Record<number, string> = { 4: 'L1', 5: 'R1', 6: 'L2, el gatillo', 7: 'R2, el gatillo', 10: 'L3, pulsar la palanca izquierda', 11: 'R3, pulsar la palanca derecha' }
+
+export const nombreFisico = (i: number, m: ModeloMando): string => NOMBRES[m.letras][i] ?? OTROS[i] ?? `Botón ${i}`
+
+export const NOMBRE_FUNCION: Record<FuncionMando, string> = {
+  menu: 'Menú del juego',
+  guardar: 'Guardado rápido',
+  cargar: 'Cargar el guardado rápido',
+  avance: 'Avance rápido',
+  'avance-mantener': 'Avance rápido mientras lo mantienes',
+  lenta: 'Cámara lenta',
+  correr: 'Correr',
+  pantalla: 'Cambiar la pantalla grande',
+  soplar: 'Soplar',
+}
+
+/**
+ * L1, L2, R1 y R2 por separado en el mando: PlayStation, PlayStation 2, Saturn (Z y C en L1 y R1, L y R en los
+ * gatillos) y, desde la v0.91.0, la 3DS (los gatillos son ZL y ZR; antes hacían también de L y R)
+ */
+export function cuatroHombros(sistema: Sistema): boolean {
+  const info = SISTEMAS[sistema]
+  return !!info.psx || !!info.ps2 || !!info.saturn || !!info.n3ds
+}
+
+/** El juego usa L3 y R3 (las palancas pulsadas): PlayStation con palancas y PlayStation 2 */
+export const usaL3 = (sistema: Sistema, palancas: boolean): boolean => !!SISTEMAS[sistema].ps2 || (!!SISTEMAS[sistema].psx && palancas)
+
+interface Contexto {
+  jrpg: boolean
+  palancas: boolean
+  seis: boolean
+}
+
+/**
+ * Lo que hacen L3 y R3 donde el juego no los usa: en la DS y la 3DS, soplar y cambiar de pantalla; con el mando
+ * para juegos de rol, correr; y con el Kishi, avance rápido al mantener y el menú, para sus botones traseros
+ */
+export function repartoBase(sistema: Sistema, c: Contexto, modelo: ModeloMando): Reparto {
+  if (usaL3(sistema, c.palancas)) return {}
+  const r: Reparto = modelo.kishi ? { 10: 'app:avance-mantener', 11: 'app:menu' } : {}
+  if (sistema === 'nds') r[10] = 'app:soplar'
+  if (SISTEMAS[sistema].tactil) r[11] = 'app:pantalla'
+  else if (c.jrpg) r[11] = 'app:correr'
+  return r
+}
+
+/** El reparto que vale en un juego: lo de siempre, lo de la consola y lo del juego */
+export function repartoDe(a: Ajustes, juegoId: string | undefined, sistema: Sistema, modelo: ModeloMando): Reparto {
+  const m = mandoDe(a.mandos, juegoId ?? '', sistema)
+  const validos = new Set<Destino>(destinosDe(sistema, m).flatMap((g) => g.opciones.map(([d]) => d)))
+  const r: Reparto = { ...repartoBase(sistema, m, modelo) }
+  for (const propio of [a.mandoFisico?.repartos?.[consolaDe(sistema)], juegoId ? a.mandos[juegoId]?.reparto : undefined])
+    for (const [i, d] of Object.entries(propio ?? {})) {
+      const n = Number(i)
+      if (d && validos.has(d) && (CAMBIABLES as readonly number[]).includes(n)) r[n] = d
+    }
+  return r
+}
+
+/** Nombre de un botón de la consola */
+export function nombreEnConsola(sistema: Sistema, b: NombreBoton, seis = false): string {
+  const fijos: Partial<Record<NombreBoton, string>> = { START: 'Start', SELECT: 'Select', C_ARRIBA: 'C arriba', C_ABAJO: 'C abajo', C_IZQUIERDA: 'C izquierda', C_DERECHA: 'C derecha' }
+  const info = SISTEMAS[sistema]
+  const propio = (seis ? ETIQUETAS_SEIS[b] : info.saturn ? ETIQUETAS_SATURN[b] : undefined) ?? info.etiquetas?.[b as 'A'] ?? fijos[b]
+  if (propio) return propio
+  if (info.n3ds) return b === 'L2' ? 'ZL' : b === 'R2' ? 'ZR' : b
+  if (info.psx || info.ps2) return b === 'L' ? 'L1' : b === 'R' ? 'R1' : b
+  return b
+}
+
+/** Los botones de la consola a los que se puede llevar uno del mando */
+function botonesConsola(sistema: Sistema, c: Contexto): NombreBoton[] {
+  const info = SISTEMAS[sistema]
+  const lista = [...botonesTurbo(sistema, c.seis)]
+  if (info.n64) lista.push('C_ARRIBA', 'C_ABAJO', 'C_IZQUIERDA', 'C_DERECHA')
+  if (cuatroHombros(sistema)) lista.push('L2', 'R2')
+  if (usaL3(sistema, c.palancas)) lista.push('L3', 'R3')
+  lista.push('START')
+  if (!info.sinSelect || c.seis) lista.push('SELECT')
+  return lista
+}
+
+export interface GrupoDestinos {
+  titulo: string
+  opciones: [Destino, string][]
+}
+
+/** Todo lo que puede hacer un botón en esa consola, por grupos */
+export function destinosDe(sistema: Sistema, c: Contexto): GrupoDestinos[] {
+  const funciones: FuncionMando[] = ['menu', 'guardar', 'cargar', 'avance', 'avance-mantener', 'lenta']
+  if (c.jrpg) funciones.push('correr')
+  if (SISTEMAS[sistema].tactil) funciones.push('pantalla')
+  if (sistema === 'nds') funciones.push('soplar')
+  return [
+    { titulo: 'Botones de la consola', opciones: botonesConsola(sistema, c).map((b) => [b, nombreEnConsola(sistema, b, c.seis)]) },
+    { titulo: 'Con turbo', opciones: botonesTurbo(sistema, c.seis).map((b) => [`turbo:${b}`, `${nombreEnConsola(sistema, b, c.seis)} con turbo`]) },
+    { titulo: 'De la app', opciones: funciones.map((f) => [`app:${f}`, NOMBRE_FUNCION[f]]) },
+    { titulo: 'Sin uso', opciones: [['nada', 'Nada']] },
+  ]
+}
+
+/** Lo que hace un botón si no se cambia, leyéndolo como en el juego */
+export function deSiempre(sistema: Sistema, i: number, c: Contexto, porEtiqueta: boolean): string {
+  const info = SISTEMAS[sistema]
+  const mando = { buttons: Array.from({ length: 17 }, (_, k) => ({ pressed: k === i, touched: k === i, value: k === i ? 1 : 0 })), axes: [0, 0, 0, 0] } as unknown as Gamepad
+  const m = info.gc ? botonesDeMandoGc(mando, { porEtiqueta }) : botonesDeMando(mando, info.n64, cuatroHombros(sistema), usaL3(sistema, c.palancas), { porEtiqueta })
+  // mGBA hace turbo de A y de B con los otros dos botones
+  if (sistema === 'gba' || sistema === 'gb' || sistema === 'gbc') {
+    if (m === bit('X')) return 'A con turbo'
+    if (m === bit('Y')) return 'B con turbo'
+  }
+  const b = botonesConsola(sistema, c).find((x) => bit(x) === m)
+  return b ? nombreEnConsola(sistema, b, c.seis) : 'Nada'
+}
+
+export function textoDestino(sistema: Sistema, d: Destino, c: Contexto): string {
+  for (const g of destinosDe(sistema, c)) for (const [v, t] of g.opciones) if (v === d) return t
+  return 'Nada'
+}
+
+/** La imagen sola, sin botones ni menú, al usar el mando: lo elegido o, en automático, con los que se enganchan */
+export function soloImagenCon(modo: SoloImagen | undefined, modelo: ModeloMando): boolean {
+  return modo === 'si' || (modo !== 'no' && modelo.acoplado)
+}
+
+/** Los mandos conectados que Safari enseña (hace falta pulsar un botón antes) */
+export function mandoConectado(): string | undefined {
+  try {
+    return (navigator.getGamepads?.() ?? []).find(Boolean)?.id
+  } catch {
+    return undefined
+  }
+}
+
+/** Guarda qué mando se ha conectado, para que sus ajustes valgan la próxima vez antes de pulsar nada */
+export function anotarModelo(id = mandoConectado()): void {
+  const fisico = leerAjustes().mandoFisico
+  if (id && id !== fisico?.modelo) cambiarAjustes({ mandoFisico: { ...fisico, modelo: id.slice(0, 80) } })
+}
+
+export type RepartosConsola = Partial<Record<Consola, Reparto>>
