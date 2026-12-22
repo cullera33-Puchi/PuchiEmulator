@@ -11,7 +11,7 @@ import type { Sistema } from '../lib/sistemas'
 import { esLibro, type Pantallas3ds, type PantallasDS } from '../emulador/pantallasDS'
 import { Check } from 'lucide-react'
 import { Interruptor, Segmentado } from './Interfaz'
-import { soloUnHiloGc } from '../lib/discoGc'
+import { dibujoAparteGc, soloUnHiloGc } from '../lib/discoGc'
 
 /** Disposiciones de DS, con una línea que explica cada una. */
 const OPCIONES_DS: ['apiladas' | 'lado' | 'libro' | 'grande' | 'una', string, string][] = [
@@ -263,17 +263,29 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
               </span>
             </div>
             <div className="separador" />
-            <div className="fila flex-col items-stretch gap-1 py-3">
-              <div className="flex items-center justify-between">
-                <span>{juego ? 'Dos hilos (en pruebas)' : 'GameCube: dos hilos (en pruebas)'}</span>
-                <Interruptor etiqueta="Dos hilos de GameCube" activo={a.dosHilosGc === true} alCambiar={(v) => cambiar({ dosHilosGc: v })} />
+            {soloUnHiloGc(juego?.serie) ? (
+              <div className="fila flex-col items-stretch gap-1 py-3">
+                <div className="flex items-center justify-between">
+                  <span>Dibujar en otro hilo</span>
+                  <Interruptor etiqueta="Dibujar en otro hilo" activo={dibujoAparteGc(juego?.serie, a.dibujoAparteGc)} alCambiar={(v) => cambiar({ dibujoAparteGc: v })} />
+                </div>
+                <span className="texto-13 text-zinc-500">
+                  {dibujoAparteGc(juego?.serie, undefined)
+                    ? 'El procesador sigue mientras se dibuja y el juego va más fluido. Si falla o la app se cierra, quítalo.'
+                    : 'El procesador sigue mientras se dibuja. En este juego está en pruebas: si falla o la app se cierra, quítalo.'}
+                </span>
               </div>
-              <span className="texto-13 text-zinc-500">
-                {soloUnHiloGc(juego?.serie)
-                  ? 'Este juego va siempre con un hilo: con el dibujo aparte falla (lo dice Dolphin en sus ajustes del juego).'
-                  : 'El dibujo a la vez que el procesador, en otro hilo. Sin probar aún en el iPhone: si el juego falla o la app se cierra, quítalo. Algunos juegos, como F-Zero GX, van siempre con un hilo.'}
-              </span>
-            </div>
+            ) : (
+              <div className="fila flex-col items-stretch gap-1 py-3">
+                <div className="flex items-center justify-between">
+                  <span>{juego ? 'Dos hilos (en pruebas)' : 'GameCube: dos hilos (en pruebas)'}</span>
+                  <Interruptor etiqueta="Dos hilos de GameCube" activo={a.dosHilosGc === true} alCambiar={(v) => cambiar({ dosHilosGc: v })} />
+                </div>
+                <span className="texto-13 text-zinc-500">
+                  El dibujo a la vez que el procesador, en otro hilo. Si el juego falla o la app se cierra, quítalo. Algunos juegos, como F-Zero GX, llevan el suyo en su apartado Pantalla.
+                </span>
+              </div>
+            )}
           </>
         )}
         {verVita && (

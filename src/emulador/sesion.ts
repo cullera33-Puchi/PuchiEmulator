@@ -1069,6 +1069,8 @@ export class Sesion {
           huecoMax: Math.round(h.huecoMax),
           // Lo que pierde el hilo entre fotogramas cuando va atrasado, de media (v0.81.22)
           ...(h.seguidas ? { seguidas: h.seguidas, huecoMs: Math.round((100 * h.huecoSeguidas) / h.seguidas) / 100, seguir: h.via } : {}),
+          // Lo de cada tanda que no es el motor: mandar la imagen, el sonido y las medidas (v0.95.1)
+          fueraMs: h.tandas ? Math.round((100 * h.fuera) / h.tandas) / 100 : 0,
           // Fotogramas en tandas de uno con el siguiente adelantado, por ir atrasado (v0.70.0, PS2)
           ...(h.adelantados ? { adelantados: h.adelantados } : {}),
           ...(h.deUno && h.deUno !== h.adelantados ? { deUno: h.deUno } : {}),

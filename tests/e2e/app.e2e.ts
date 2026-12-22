@@ -6383,6 +6383,103 @@ test('GameCube a x1,5: el núcleo dibuja a 960 x 720 con la misma imagen (v0.81.
   await expect(page.getByText('960 x 720')).toBeVisible()
 })
 
+test('GameCube con el dibujo en otro hilo (F-Zero GX, v0.95.1): activado solo, la misma imagen, mando, avance rápido, captura y estados, que valen también con un hilo', async ({ page, browserName }, info) => {
+  const nucleo = fileURLToPath(new URL('../../public/nucleos/dolphin2h.wasm', import.meta.url))
+  const disco = rom('prueba-gc.iso')
+  test.skip(!existsSync(nucleo) || !existsSync(disco), 'Sin el núcleo de Dolphin o el disco de prueba de GameCube')
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(240_000)
+  type Entrada = { m: string; x?: string }
+  const anotado = (m: string) => page.evaluate((m) => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as Entrada[]).filter((e) => e.m === m).map((e) => e.x ?? ''), m)
+  // La app aislada, como desde la segunda vez que se abre
+  await page.goto('/')
+  await page.evaluate(() => navigator.serviceWorker.ready)
+  await page.reload()
+  await expect.poll(() => page.evaluate(() => crossOriginIsolated), { timeout: 15_000 }).toBe(true)
+  // El disco de prueba propio con el código de F-Zero GX: Dolphin le pone sus ajustes, que piden un hilo
+  const datos = Buffer.from(readFileSync(disco))
+  datos.write('GFZE99', 0, 'latin1')
+  await selector(page).setInputFiles([{ name: 'orden.iso', mimeType: 'application/octet-stream', buffer: datos }])
+  await expect(page.getByText('Juego añadido a GameCube')).toBeVisible({ timeout: 20_000 })
+  await entrar(page, 'GameCube')
+  await page.getByRole('button', { name: /^orden, GameCube/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 90_000 })
+  expect((await anotado('Juego abierto')).pop()).toContain('"hilos":2')
+
+  const punto = (x: number, y: number) =>
+    page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement, [x, y]) => [...((t) => { t.width = c.width; t.height = c.height; const g = t.getContext('2d')!; g.drawImage(c, 0, 0); return g })(document.createElement('canvas')).getImageData(Math.floor(c.width * x), Math.floor(c.height * y), 1, 1).data.slice(0, 3)], [x / 640, y / 480])
+  const cerca = (a: number[], b: number[]) => a.every((v, i) => Math.abs(v - b[i]) <= 30)
+  const imagen = async () => [cerca(await punto(80, 80), [220, 41, 40]), cerca(await punto(480, 80), [0, 254, 255]), cerca(await punto(620, 80), [40, 200, 40]), cerca(await punto(620, 170), [0, 255, 0]), cerca(await punto(168, 170), [127, 127, 127])]
+  const bien = [true, true, true, true, true]
+  const boton = async () => {
+    await pulsar(page, 'A', 100)
+    await expect.poll(async () => cerca(await punto(60, 240), [240, 240, 240]), { timeout: 30_000 }).toBe(true)
+    await page.mouse.up()
+    await expect.poll(async () => cerca(await punto(60, 240), [64, 64, 64]), { timeout: 30_000 }).toBe(true)
+  }
+  await expect.poll(imagen, { timeout: 60_000 }).toEqual(bien)
+  await boton()
+  // Las órdenes en orden, con sus avisos de «dibujado»
+  await expect.poll(async () => (await anotado('Rendimiento')).pop() ?? '', { timeout: 60_000 }).toMatch(/"hilos":2.*"orden":1,"avisosDibujo":[1-9]/)
+  // Estados: guardar, cargar, y el juego sigue
+  await page.getByRole('button', { name: 'Guardar rápido', exact: true }).click()
+  await expect(page.getByText('Guardado rápido', { exact: true })).toBeVisible({ timeout: 30_000 })
+  await page.getByRole('button', { name: 'Cargar rápido' }).click()
+  await expect(page.getByText('Guardado rápido cargado')).toBeVisible({ timeout: 30_000 })
+  await boton()
+
+  // Avance rápido, y vuelta a la velocidad normal
+  for (const v of ['x2', 'x4', 'x1']) {
+    await page.getByRole('button', { name: /^Avance rápido/ }).click()
+    if (v !== 'x1') await expect(page.getByTestId('marca-avance')).toHaveText(v)
+    else await expect(page.getByTestId('marca-avance')).toHaveCount(0)
+  }
+  await boton()
+  // La captura de un fotograma, que graba el hilo de dibujo
+  await page.getByRole('button', { name: 'Menú' }).click()
+  const descarga = page.waitForEvent('download', { timeout: 60_000 })
+  await page.getByRole('button', { name: 'Capturar fotograma' }).click()
+  await page.getByRole('button', { name: 'Guardar', exact: true }).click({ timeout: 30_000 })
+  const ruta = info.outputPath('fotograma.zip')
+  await (await descarga).saveAs(ruta)
+  const grabacion = Object.values(unzipSync(new Uint8Array(readFileSync(ruta))))[0]
+  expect(new DataView(grabacion.buffer, grabacion.byteOffset).getUint32(0, true)).toBe(0x0d01f1f0)
+  await boton()
+
+  // Quitar el interruptor lo reabre en el mismo punto con un hilo; y al revés
+  for (const hilos of [1, 2]) {
+    await page.getByRole('button', { name: 'Menú' }).click()
+    await page.getByRole('button', { name: /^Pantalla/ }).click()
+    const interruptor = page.getByRole('switch', { name: 'Dibujar en otro hilo' })
+    await expect(interruptor).toHaveAttribute('aria-checked', hilos === 1 ? 'true' : 'false')
+    await expect(page.getByRole('switch', { name: 'Dos hilos de GameCube' })).toHaveCount(0)
+    await interruptor.click()
+    await page.getByRole('button', { name: 'Volver' }).click()
+    await page.getByRole('button', { name: 'Seguir jugando' }).click()
+    await expect.poll(async () => (await anotado('Juego abierto')).pop() ?? '', { timeout: 90_000 }).toMatch(new RegExp(`"hilos":${hilos}\\b`))
+    await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 90_000 })
+    expect((await anotado('Juego abierto')).pop()).toContain('"reabierto":true')
+    await expect.poll(imagen, { timeout: 60_000 }).toEqual(bien)
+    // Un estado guardado con el dibujo aparte, cargado con un hilo (y otra vez con el dibujo aparte)
+    await page.getByRole('button', { name: 'Cargar rápido' }).click()
+    await expect(page.getByText('Guardado rápido cargado')).toBeVisible({ timeout: 30_000 })
+    await boton()
+    if (hilos === 1) {
+      // Y al revés: el que queda es de un hilo
+      await page.getByRole('button', { name: 'Guardar rápido', exact: true }).click()
+      await expect(page.getByText('Guardado rápido', { exact: true })).toBeVisible({ timeout: 30_000 })
+    }
+  }
+  // Salir y volver a abrirlo donde se dejó
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: 'Salir a la biblioteca' }).click()
+  await page.getByRole('button', { name: /^orden, GameCube/ }).first().click()
+  await expect.poll(async () => (await anotado('Juego abierto')).length, { timeout: 90_000 }).toBe(4)
+  await expect.poll(imagen, { timeout: 60_000 }).toEqual(bien)
+  await boton()
+  expect(await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')).not.toContain('El emulador ha fallado')
+})
+
 test('GameCube: los discos se reconocen por su cabecera, con su tarjeta en el inicio, y los de Wii no se añaden', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_OPFS)
   await page.goto('/')

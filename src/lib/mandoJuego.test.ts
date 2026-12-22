@@ -202,6 +202,9 @@ describe('claveImagen (v0.51.2)', () => {
     expect(claveImagen({ ...a, mandos: { j: { traductorGc: false } } }, 'j', 'gc')).toBe('1|no|no|si')
     // Dos hilos (v0.81.14, en pruebas): apagado por defecto; cambiarlo reabre el juego
     expect(claveImagen({ ...a, mandos: { j: { dosHilosGc: true } } }, 'j', 'gc')).toBe('1|si|si|si')
+    // F-Zero GX (v0.95.1): el dibujo en otro hilo, activado; quitarlo reabre el juego
+    expect(claveImagen(a, 'j', 'gc', 'GFZE01')).toBe('1|si|orden|si')
+    expect(claveImagen({ ...a, mandos: { j: { dibujoAparteGc: false } } }, 'j', 'gc', 'GFZE01')).toBe('1|si|no|si')
     // Sombreadores sin parar el juego (v0.81.17): activado por defecto; quitarlo reabre el juego
     expect(claveImagen({ ...a, mandos: { j: { sombreadoresGc: false } } }, 'j', 'gc')).toBe('1|si|no|no')
   })

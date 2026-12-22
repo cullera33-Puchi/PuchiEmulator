@@ -387,6 +387,8 @@ EMSCRIPTEN_KEEPALIVE void gc_ajuste(int clave, int valor)
     break;
   case 6:
 #ifdef __EMSCRIPTEN_PTHREADS__
+    if (Puchi::g_orden)
+      break;  // la 11 manda
     s_dos_hilos = valor != 0;
     // Por debajo de los ajustes de cada juego: si Dolphin juega uno con un hilo (CPUThread = False, como
     // F-Zero GX), manda el del juego. gc_medida(13) dice después si ha arrancado con dos
@@ -412,6 +414,18 @@ EMSCRIPTEN_KEEPALIVE void gc_ajuste(int clave, int valor)
     break;
   case 10:  // traza del código traducido: una de cada 2^valor entradas (0: nada)
     Puchi::g_tr_traza = valor > 0 && valor < 63 ? (1ull << valor) : 0;
+    break;
+  case 11:  // dos hilos con las órdenes en su sitio (v0.95.1, Puchi::g_orden), después de la 6
+#ifdef __EMSCRIPTEN_PTHREADS__
+    Puchi::g_orden = valor < 0 ? 0 : valor;
+    if (valor)
+    {
+      // Por encima de los ajustes del juego: así pueden ir con dos hilos los que Dolphin juega con uno
+      s_dos_hilos = true;
+      Config::SetCurrent(Config::MAIN_CPU_THREAD, true);
+      Config::SetCurrent(Config::MAIN_GPU_DETERMINISM_MODE, std::string("fake-completion"));
+    }
+#endif
     break;
   default:
     break;
@@ -488,9 +502,11 @@ EMSCRIPTEN_KEEPALIVE int gc_fotograma()
       s_error = "Falta el disco.";
       return 1;
     }
-    s_pila_c = std::malloc(PILA_C);
-    s_pila_app = std::malloc(PILA_ASYNCIFY);
-    s_pila_consola = std::malloc(PILA_ASYNCIFY);
+    // A 16 bytes (v0.95.1): malloc solo asegura 8, y con la pila de C a 8 el código compilado se equivoca al
+    // leer lo que guarda en ella (salían mal las texturas comprimidas, según cayera la memoria al abrir)
+    s_pila_c = std::aligned_alloc(16, PILA_C);
+    s_pila_app = std::aligned_alloc(16, PILA_ASYNCIFY);
+    s_pila_consola = std::aligned_alloc(16, PILA_ASYNCIFY);
     if (!s_pila_c || !s_pila_app || !s_pila_consola)
     {
       s_error = "Sin memoria para arrancar la consola.";
@@ -828,6 +844,16 @@ EMSCRIPTEN_KEEPALIVE double gc_medida(int cual)
     return static_cast<double>(Puchi::g_texturas_nuevas);
   case 35:  // copias del EFB reinterpretadas o con paleta reutilizadas en lugar de rehacerlas (v0.81.20)
     return static_cast<double>(Puchi::g_derivadas_reusadas);
+  // Dos hilos con las órdenes en su sitio (v0.95.1). 36: si va así; 37: avisos de token y finish; 38: los que
+  // han esperado al dibujo; 39: lecturas de la imagen (también con un hilo)
+  case 36:
+    return s_arrancado && Core::System::GetInstance().GetFifo().PuchiOrden() ? 1 : 0;
+  case 37:
+    return static_cast<double>(Puchi::g_orden_avisos);
+  case 38:
+    return static_cast<double>(Puchi::g_orden_esperas);
+  case 39:
+    return static_cast<double>(Puchi::g_orden_lecturas);
   default:
     return 0;
   }

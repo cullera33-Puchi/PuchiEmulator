@@ -41,7 +41,7 @@ static void arrancar(void *arg) {
 
 cothread_t co_active(void) {
 	if (!principal_listo) {
-		principal.pila_asyncify = malloc(PILA_ASYNCIFY);
+		principal.pila_asyncify = aligned_alloc(16, PILA_ASYNCIFY);
 		emscripten_fiber_init_from_current_context(&principal.fibra, principal.pila_asyncify, PILA_ASYNCIFY);
 		principal_listo = 1;
 		activo = &principal;
@@ -54,8 +54,11 @@ cothread_t co_create(unsigned int tam, void (*entrada)(void)) {
 	hilo_co *h = (hilo_co *)calloc(1, sizeof(hilo_co));
 	if (!h) return NULL;
 	if (tam < 256 * 1024) tam = 256 * 1024;
-	h->pila_c = malloc(tam);
-	h->pila_asyncify = malloc(PILA_ASYNCIFY);
+	/* A 16 bytes (v0.95.1): malloc solo asegura 8 y, con la pila de C a 8, el código compilado se equivoca
+	   al leer lo que guarda en ella (visto en GameCube) */
+	tam = (tam + 15) & ~15u;
+	h->pila_c = aligned_alloc(16, tam);
+	h->pila_asyncify = aligned_alloc(16, PILA_ASYNCIFY);
 	h->entrada = entrada;
 	if (!h->pila_c || !h->pila_asyncify) {
 		free(h->pila_c);

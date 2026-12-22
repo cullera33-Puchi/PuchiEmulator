@@ -164,7 +164,12 @@ const CARPETA_CACHE = '/usuario/Cache'
 const ES_LISTA_SOMBREADORES = /^[\w-]+\.uidcache$/
 
 /** Medida acumulada del núcleo (`gc_medida`) */
-const MEDIDA = { msConsola: 0, msGpu: 1, dibujos: 2, sombreadores: 3, discoKb: 4, presentadas: 5, campos: 6, dspCrc: 7, axListas: 8, aiBloques: 9, aiMax: 10, msGpuHilo: 11, msEsperaGpu: 12, dosHilos: 13, listaSombreadores: 14, msListaSombreadores: 15, kbParametros: 16, kbVertices: 17, glSaltadas: 18, sombModo: 23, sombDiferidos: 24, sombListos: 25, sombSaltados: 26, sombPendientes: 27, msSombPedir: 28, msSombConsulta: 29, msSombTerminar: 30, msSombMax: 31, sombFallidos: 32, paletas: 33, texNuevas: 34, copiasReusadas: 35 } as const
+const MEDIDA = { msConsola: 0, msGpu: 1, dibujos: 2, sombreadores: 3, discoKb: 4, presentadas: 5, campos: 6, dspCrc: 7, axListas: 8, aiBloques: 9, aiMax: 10, msGpuHilo: 11, msEsperaGpu: 12, dosHilos: 13, listaSombreadores: 14, msListaSombreadores: 15, kbParametros: 16, kbVertices: 17, glSaltadas: 18, sombModo: 23, sombDiferidos: 24, sombListos: 25, sombSaltados: 26, sombPendientes: 27, msSombPedir: 28, msSombConsulta: 29, msSombTerminar: 30, msSombMax: 31, sombFallidos: 32, paletas: 33, texNuevas: 34, copiasReusadas: 35, orden: 36, avisosDibujo: 37, avisosEsperados: 38, lecturasDibujo: 39 } as const
+/**
+ * Dos hilos con las órdenes en orden (v0.95.1): lo que tarda la consola en cada orden de dibujo, en dieciseisavos de
+ * lo que dice Dolphin (16: lo de siempre). Decide cuándo sabe el juego que el dibujo ha acabado
+ */
+const RITMO_ORDEN = 16
 /** `gc_cpu` */
 const CPU = { pc: 0, lr: 1, parches: 5, mmu: 6 } as const
 
@@ -284,6 +289,7 @@ export class NucleoDolphin implements NucleoMotor {
   private sombAntes = [0, 0, 0, 0, 0, 0, 0]
   /** Medidas para el registro: lecturas anteriores de `gc_medida` y parones */
   private antes: number[] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  private ordenAntes: number[] = [0, 0, 0]
   private parones = { sombreadores: 0, disco: 0, otros: 0, msMax: 0 }
   private msCampos = 0
   private camposMedidos = 0
@@ -357,7 +363,8 @@ export class NucleoDolphin implements NucleoMotor {
     // Solo era para saber si hay WebGL 2: se suelta en seguida (Safari limita los contextos abiertos)
     prueba.getExtension('WEBGL_lose_context')?.loseContext()
     const raiz = `${import.meta.env.BASE_URL}nucleos/`
-    const hilos: 1 | 2 = opciones['gc-hilos'] === 'si' && puedeDosHilos() ? 2 : 1
+    const enOrden = opciones['gc-hilos'] === 'orden'
+    const hilos: 1 | 2 = (enOrden || opciones['gc-hilos'] === 'si') && puedeDosHilos() ? 2 : 1
     const { crear, modulo } = await prepararNucleo(hilos === 2 ? 'dolphin2h' : 'dolphin')
     let fallo: (e: unknown) => void = () => undefined
     const fallado = new Promise<never>((_, rechazar) => (fallo = rechazar))
@@ -393,6 +400,9 @@ export class NucleoDolphin implements NucleoMotor {
     m._gc_ajuste(2, opciones['gc-medir'] === 'si' ? 1 : 0)
     // Con dos hilos (v0.81.14): el hilo de dibujo se crea al arrancar la consola, en el primer campo
     if (hilos === 2) m._gc_ajuste(6, 1)
+    // Y con las órdenes en orden, en los juegos que sin eso fallan (F-Zero GX, v0.95.1): manda sobre los ajustes
+    // de Dolphin para el juego
+    if (hilos === 2 && enOrden) m._gc_ajuste(11, RITMO_ORDEN)
     // Sombreadores sin parar el juego (v0.81.17)
     m._gc_ajuste(8, opciones['gc-sombreadores'] === 'no' ? 0 : 1)
     let traductor: Traductor | null = null
@@ -905,6 +915,14 @@ export class NucleoDolphin implements NucleoMotor {
       r.hilos = 2
       r.msEsperaGpu = redondeo(d[MEDIDA.msEsperaGpu] / f)
       r.dosHilosActivo = this.m._gc_medida(MEDIDA.dosHilos)
+      // En orden (v0.95.1): los avisos de «dibujado» por campo, los que han esperado al hilo de dibujo y las
+      // veces que el juego ha leído lo dibujado (cada una para al procesador)
+      if (this.m._gc_medida(MEDIDA.orden)) {
+        const o = [this.m._gc_medida(MEDIDA.avisosDibujo), this.m._gc_medida(MEDIDA.avisosEsperados), this.m._gc_medida(MEDIDA.lecturasDibujo)]
+        const [avisos, esperados, lecturas] = o.map((v, i) => redondeo((v - (this.ordenAntes[i] ?? 0)) / f, 2))
+        this.ordenAntes = o
+        Object.assign(r, { orden: 1, avisosDibujo: avisos, avisosEsperados: esperados, lecturasDibujo: lecturas })
+      }
     }
     // Accesos a direcciones que no existen (v0.81.22)
     Object.assign(r, leerInvalidos(this.m, d[MEDIDA.campos]))

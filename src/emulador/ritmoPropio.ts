@@ -89,6 +89,11 @@ export interface MedidaRitmo {
   seguidas: number
   huecoSeguidas: number
   via?: string
+  /**
+   * Lo que tarda cada tanda fuera del trabajo del motor, en total (v0.95.1): preparar lo que se le pide y mandar la
+   * imagen, el sonido y las medidas
+   */
+  fuera: number
   /** Fotogramas hechos en tandas de uno con el siguiente adelantado, porque el juego va atrasado (v0.70.0) */
   adelantados: number
   /** Fotogramas hechos de uno en uno por ir atrasado (v0.81.10; con adelanto, también en adelantados) */
@@ -234,7 +239,7 @@ export class SonidoHilo {
   }
 }
 
-const medidaVacia = (): MedidaRitmo => ({ ms: 0, tandas: 0, fotogramas: 0, imagenes: 0, trabajo: 0, pintar: 0, maximo: 0, largos: 0, parones: 0, perdidos: 0, pulsos: 0, distintas: 0, conSonido: 0, relevos: 0, viejos: 0, cortesSonido: 0, colaMs: 0, estiradoMs: 0, anadidoMs: 0, huecoMax: 0, seguidas: 0, huecoSeguidas: 0, adelantados: 0, deUno: 0 })
+const medidaVacia = (): MedidaRitmo => ({ ms: 0, tandas: 0, fotogramas: 0, imagenes: 0, trabajo: 0, pintar: 0, maximo: 0, largos: 0, parones: 0, perdidos: 0, pulsos: 0, distintas: 0, conSonido: 0, relevos: 0, viejos: 0, cortesSonido: 0, colaMs: 0, estiradoMs: 0, anadidoMs: 0, huecoMax: 0, seguidas: 0, huecoSeguidas: 0, fuera: 0, adelantados: 0, deUno: 0 })
 
 export class RitmoPropio {
   private activo = false
@@ -699,6 +704,7 @@ export class RitmoPropio {
     m.fotogramas += n
     m.trabajo += r.msTrabajo
     m.pintar += r.msPintar
+    m.fuera -= r.msTrabajo
     if (r.msTrabajo > m.maximo) m.maximo = r.msTrabajo
     if (r.msTrabajo > paso * 0.8) m.largos++
     if (r.msTrabajo > MS_PARON) m.parones++
@@ -706,6 +712,7 @@ export class RitmoPropio {
       this.inicioTandaImagen = this.inicioTanda
       this.mandar(r.imagenes)
     }
+    m.fuera += performance.now() - this.inicioTanda
   }
 
   /** Cuándo empezó la tanda que dio la última imagen (v0.81.15) */

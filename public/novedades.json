@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.95.1",
+    "fecha": "22/12/2026",
+    "cambios": [
+      "F-Zero GX dibuja ahora a la vez que calcula la carrera: debería ir más fluido. Se quita en Menú, Pantalla, «Dibujar en otro hilo».",
+      "Arreglado un fallo que a veces dejaba texturas a cuadros en los juegos de GameCube.",
+      "El registro dice mejor en qué se va el tiempo: juega una carrera y mándamelo."
+    ]
+  },
+  {
     "version": "0.95.0",
     "fecha": "22/12/2026",
     "cambios": [

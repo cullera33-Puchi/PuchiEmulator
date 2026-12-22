@@ -95,6 +95,11 @@ export interface Ajustes {
    */
   dosHilosGc: boolean
   /**
+   * GameCube (v0.95.1): el dibujo en otro hilo en los juegos que Dolphin juega solo con uno, como F-Zero GX. Sin
+   * elegir, activado solo en los comprobados (`dibujoAparteGc` en discoGc.ts). Al volver a abrir el juego
+   */
+  dibujoAparteGc?: boolean
+  /**
    * GameCube (v0.81.17): los sombreadores nuevos se compilan sin parar el juego; mientras, lo que los necesita no
    * se dibuja (unas imágenes). Sin ello, el juego espera a la tarjeta gráfica. Al volver a abrir el juego
    */

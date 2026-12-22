@@ -1,6 +1,6 @@
 import { unzipSync, zlibSync } from 'fflate'
 import { describe, expect, it } from 'vitest'
-import { abrirLectorGc, ErrorDiscoGc, extraerCodigo, listaDeFicheros, MAGIA_GC, MAGIA_WII, nombreDeCabecera, reconocerDiscoGc, tamDol } from './discoGc'
+import { abrirLectorGc, dibujoAparteGc, ErrorDiscoGc, extraerCodigo, hilosGc, listaDeFicheros, MAGIA_GC, MAGIA_WII, nombreDeCabecera, reconocerDiscoGc, tamDol } from './discoGc'
 import { agruparDiscos, nombreDeDiscoGc, seLeeEntero } from './discos'
 
 const fichero = (nombre: string, datos: Uint8Array) => new File([datos as BlobPart], nombre)
@@ -268,5 +268,24 @@ describe('añadir discos de GameCube a la biblioteca', () => {
 
   it('no se leen enteros al elegirlos', () => {
     for (const n of ['j.iso', 'j.gcm', 'j.ciso', 'j.rvz', 'j.wia', 'j.gcz']) expect(seLeeEntero(n, 1024)).toBe(false)
+  })
+})
+
+describe('los hilos de Dolphin en cada juego (v0.95.1)', () => {
+  it('F-Zero GX, con el dibujo en otro hilo mientras no se quite; los demás de un hilo, solo si se activa', () => {
+    expect(hilosGc('GFZE01', {})).toBe('orden')
+    expect(hilosGc('gfzp01', {})).toBe('orden')
+    expect(hilosGc('GFZE01', { dibujoAparteGc: false })).toBe('no')
+    // «Dos hilos» (en pruebas) no los cambia: sin ese orden fallan
+    expect(hilosGc('GFZE01', { dibujoAparteGc: false, dosHilosGc: true })).toBe('no')
+    expect(hilosGc('GM2E8P', { dosHilosGc: true })).toBe('no')
+    expect(hilosGc('GM2E8P', { dibujoAparteGc: true })).toBe('orden')
+    expect(dibujoAparteGc('GM2E8P', undefined)).toBe(false)
+  })
+  it('el resto, con «Dos hilos» o con uno', () => {
+    expect(hilosGc('GZ2E01', {})).toBe('no')
+    expect(hilosGc('GZ2E01', { dosHilosGc: true })).toBe('si')
+    expect(hilosGc('GZ2E01', { dibujoAparteGc: true })).toBe('no')
+    expect(hilosGc(undefined, {})).toBe('no')
   })
 })

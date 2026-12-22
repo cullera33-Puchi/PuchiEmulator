@@ -1,5 +1,16 @@
 # Cambios
 
+## 0.95.1 (22/12/2026)
+
+F-Zero GX en carrera, a partir del registro del usuario («F-Zero en carrera continúa rascando»): el juego iba a 48 campos por segundo de 60. El sonido se arregló en la v0.94.2; esto es la velocidad.
+
+- Dibujo en otro hilo en F-Zero GX. En el iPhone, cada campo tardaba 20,8 ms (el límite es 16,7): unos 11 del procesador de la consola, 5 del dibujo y el resto en llevar la imagen a la pantalla, uno detrás de otro. Ahora el procesador sigue mientras el otro hilo dibuja y manda la imagen. Dolphin juega F-Zero GX con un solo hilo porque con dos se desincroniza; aquí el procesador repasa antes las órdenes de dibujo en su orden, y al juego no se le dice que se ha acabado de dibujar hasta que es verdad (`gc_ajuste(11)`, detalle en `nucleos/README.md`).
+- Comprobado con los guardados de carrera del usuario: la imagen es la misma píxel a píxel que con un hilo en nueve momentos distintos, 260 campos seguidos en dos carreras sin fallos, y los estados guardados valen de un modo al otro. La ganancia no se puede medir aquí (sin tarjeta gráfica): la dirá el registro.
+- Activado solo en F-Zero GX, con su interruptor en Menú, Pantalla, «Dibujar en otro hilo». En los otros juegos que Dolphin juega con un hilo se puede activar, en pruebas.
+- Texturas a cuadros en GameCube: según cayera la memoria al abrir un juego, las texturas comprimidas salían mal (el suelo y la pista de F-Zero GX, por ejemplo). La pila de la consola no estaba alineada a 16 bytes y el código compilado leía un color por otro. Podía pasar en cualquier juego de GameCube con un hilo desde la v0.81.0. La misma corrección en Nintendo 64, por precaución.
+- «Capturar fotograma» en F-Zero GX sale bien con el dibujo en otro hilo: ya no avisa de que puede fallar.
+- Registro: `orden`, `avisosDibujo`, `avisosEsperados` y `lecturasDibujo` en el detalle de GameCube, y `fueraMs`, lo de cada tanda que no es el núcleo.
+
 ## 0.95.0 (22/12/2026)
 
 La app a la medida del Razer Kishi V3 del usuario, pedido por él («ajústame la app para que esté optimizada para este mando, en controles, navegación por la app y personalización, déjalo fetén»). Vale también para los demás mandos que se enganchan al iPhone y, la navegación, para cualquiera.

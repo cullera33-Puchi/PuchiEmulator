@@ -44,7 +44,7 @@ export interface MandoJuego {
  * Ajustes son los de por defecto para los juegos que no tienen los suyos.
  */
 /** Apartado «Pantalla» (v0.18.0): imagen, por juego. */
-export const CLAVES_PANTALLA = ['pantallaGrande', 'nitido', 'coloresConsola', 'snesAspecto', 'resolucionN64', 'resolucionPsx', 'resolucionGc', 'resolucionDc', 'resolucionPsp', 'texturasPsp', 'resolucion3ds', 'pantallas3ds', 'traductorGc', 'traductorVita', 'dosHilosGc', 'sombreadoresGc', 'dibujoN64', 'redondeoPs2', 'redondeoVuPs2', 'filtroGlPs2', 'dosHilosPs2', 'dibujadoPs2', 'lotesPs2', 'esperasIopPs2', 'enLineaPs2', 'esperasEePs2', 'pantallasDS', 'tamanoMiniDS', 'filtro', 'intensidadFiltro', 'limite30'] as const
+export const CLAVES_PANTALLA = ['pantallaGrande', 'nitido', 'coloresConsola', 'snesAspecto', 'resolucionN64', 'resolucionPsx', 'resolucionGc', 'resolucionDc', 'resolucionPsp', 'texturasPsp', 'resolucion3ds', 'pantallas3ds', 'traductorGc', 'traductorVita', 'dosHilosGc', 'dibujoAparteGc', 'sombreadoresGc', 'dibujoN64', 'redondeoPs2', 'redondeoVuPs2', 'filtroGlPs2', 'dosHilosPs2', 'dibujadoPs2', 'lotesPs2', 'esperasIopPs2', 'enLineaPs2', 'esperasEePs2', 'pantallasDS', 'tamanoMiniDS', 'filtro', 'intensidadFiltro', 'limite30'] as const
 /** Apartado «Mando»: botones, por juego. */
 export const CLAVES_MANDO = ['escalaMando', 'modoMando', 'mano', 'opacidadMando'] as const
 export const CLAVES_CONTROL = [...CLAVES_PANTALLA, ...CLAVES_MANDO] as const
@@ -76,15 +76,16 @@ export function controlesDe(a: Ajustes, juegoId: string): ControlesMando {
 
 /**
  * Lo que el núcleo solo lee al abrir el juego (v0.51.2): resolución de N64, PlayStation y GameCube y
- * dibujo de N64. Si cambia con el juego abierto, se reabre en el mismo punto al cerrar el menú.
+ * dibujo de N64. Si cambia con el juego abierto, se reabre en el mismo punto al cerrar el menú. `serie`: el
+ * código del disco de GameCube, que decide sus hilos.
  */
-export function claveImagen(a: Ajustes, juegoId: string, sistema: Sistema): string {
+export function claveImagen(a: Ajustes, juegoId: string, sistema: Sistema, serie?: string | null): string {
   const c = controlesDe(a, juegoId)
   // Por el factor (v0.51.8): con «normal» o «alta» guardados de antes, tocar la opción ya marcada
   // reabría el juego a la misma resolución
   if (sistema === 'n64') return `${factorN64(c.resolucionN64)}|${c.dibujoN64 === 'rapido' ? 'rapido' : 'completo'}`
   if (sistema === 'psx') return factorPsx(c.resolucionPsx)
-  if (sistema === 'gc') return Object.values(opcionesGc(c)).join('|')
+  if (sistema === 'gc') return Object.values(opcionesGc(c, serie)).join('|')
   if (sistema === 'dc') return factorDc(c.resolucionDc)
   if (sistema === 'psp') return `${factorPsp(c.resolucionPsp)}|${c.texturasPsp}`
   // PlayStation 2 (v0.59.4): Play! solo los lee al arrancar el disco

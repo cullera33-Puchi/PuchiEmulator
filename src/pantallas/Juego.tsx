@@ -105,7 +105,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
   const [reapertura, setReapertura] = useState(0)
   const estadoReabrir = useRef<{ datos: ArrayBuffer; sesion?: TiempoSesion } | null>(null)
   /** Con qué se abrió el juego: la clave de la imagen y si va con el dibujo rápido de N64 */
-  const abiertoCon = useRef<{ sistema: Sistema; clave: string; rapido: boolean } | null>(null)
+  const abiertoCon = useRef<{ sistema: Sistema; serie?: string; clave: string; rapido: boolean } | null>(null)
   /** Mientras se reabre (v0.51.8): un segundo «Seguir» reanudaba la sesión vieja bajo «Cargando…» */
   const reabriendo = useRef(false)
   const [nombre, setNombre] = useState('')
@@ -241,7 +241,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
     // La resolución o el dibujo han cambiado con el juego abierto (v0.51.2): se reabre con la opción
     // nueva y sigue en el mismo punto
     const abierto = abiertoCon.current
-    if (s && abierto && claveImagen(ajustesRef.current, id, abierto.sistema) !== abierto.clave) {
+    if (s && abierto && claveImagen(ajustesRef.current, id, abierto.sistema, abierto.serie) !== abierto.clave) {
       reabrirEnElMismoPunto()
       return
     }
@@ -278,7 +278,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
     const s = sesion.current
     const abierto = abiertoCon.current
     if (!s || !abierto || reabriendo.current) return
-    const ahora = claveImagen(ajustesRef.current, id, abierto.sistema)
+    const ahora = claveImagen(ajustesRef.current, id, abierto.sistema, abierto.serie)
     // Sin el estado del momento, no se reabre (v0.51.8): antes se volvía sin avisar al punto donde se
     // dejó, que podía ser de antes o de otra partida. El juego sigue como estaba y lo nuevo vale la
     // próxima vez que se abra. Tampoco con el juego que parece parado: su estado pisaría el bueno
@@ -372,7 +372,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
         // la clave se calculaba después de abrir, y abrir puede esperar al cierre del anterior
         const alAbrirAjustes = ajustesRef.current
         const c = controlesDe(alAbrirAjustes, juego.id)
-        const clave = claveImagen(alAbrirAjustes, juego.id, juego.sistema)
+        const clave = claveImagen(alAbrirAjustes, juego.id, juego.sistema, juego.serie)
         const abrir = (desdeAuto: boolean, estadoInicial?: ArrayBuffer) =>
           Sesion.iniciar({
             juego,
@@ -411,7 +411,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
               // PS Vita (v0.94.0): el código del juego, traducido o en el intérprete
               ...(juego.sistema === 'vita' ? { 'vita-traductor': c.traductorVita === false ? 'no' : 'si' } : {}),
               // GameCube: la resolución interna (el lienzo de Dolphin se crea a esa medida)
-              ...(juego.sistema === 'gc' ? { ...opcionesGc(c), ...(sinModulosGc(juego.serie) ? { 'gc-modulos': 'no' } : {}), ...(soloUnHiloGc(juego.serie) ? { 'gc-hilos': 'no' } : {}), ...pruebaTraductorGc() } : {}),
+              ...(juego.sistema === 'gc' ? { ...opcionesGc(c, juego.serie), ...(sinModulosGc(juego.serie) ? { 'gc-modulos': 'no' } : {}), ...pruebaTraductorGc() } : {}),
               // Dreamcast (v0.87.0): la resolución (el lienzo del núcleo se crea a esa medida) y la BIOS
               ...(juego.sistema === 'dc' ? opcionesDc(c, !!biosDc) : {}),
               // PSP (v0.88.0): la resolución (el lienzo del núcleo se crea a esa medida)
@@ -495,7 +495,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
           return
         }
         sesion.current = creada
-        abiertoCon.current = { sistema: juego.sistema, clave, rapido: juego.sistema === 'n64' && c.dibujoN64 === 'rapido' }
+        abiertoCon.current = { sistema: juego.sistema, serie: juego.serie, clave, rapido: juego.sistema === 'n64' && c.dibujoN64 === 'rapido' }
         reabriendo.current = false
         // Lo que ha tardado en abrirse (v0.28.0): leer la ROM, el núcleo (compilarlo si no estaba
         // preparado), cargar el juego y su partida, y el estado donde se dejó
@@ -877,8 +877,9 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
     registrar('info', 'Fotograma capturado', { kb: Math.round(tam / 1024), ficheros: ficheros.length })
     const partes = ficheros.length > 1 ? `, ${ficheros.length} ficheros` : ''
     // GameCube con dos hilos (v0.81.15): Dolphin graba lo que lee el hilo de dibujo mientras el procesador
-    // sigue, y la grabación puede salir mal aunque el juego se vea bien (la de Eternal Darkness salía con basura)
-    const dosHilos = sistema === 'gc' && s.hilosNucleo > 1 ? '; con dos hilos puede salir mal, mejor sin ellos' : ''
+    // sigue, y la grabación puede salir mal aunque el juego se vea bien (la de Eternal Darkness salía con basura).
+    // Con el dibujo aparte y en orden (F-Zero GX, v0.95.1), lo que se lee no cambia: sale bien
+    const dosHilos = sistema === 'gc' && s.hilosNucleo > 1 && !soloUnHiloGc(abiertoCon.current?.serie) ? '; con dos hilos puede salir mal, mejor sin ellos' : ''
     // Con un toque: la hoja de compartir del iPhone lo pide
     const ofrecer = () =>
       avisar(`Fotograma capturado (${tamano(tam)}${partes}${dosHilos})`, {
