@@ -15,6 +15,7 @@
 import { sinSonidoA, vecesDe } from './velocidad'
 import { actualizarJuego, guardarEstado, guardarPartida, guardarSesionJuego, guardarSombreadores, leerEstado, leerJuego, leerPartida, leerRomGuardada, leerSombreadores, type Juego, type Ranura, type Truco } from '../lib/almacen'
 import { discoDelEstado, listaDeDiscos } from '../lib/discos'
+import type { PackTexturas } from '../lib/texturasPsp'
 import { envios } from '../lib/trucos'
 import { registrar } from '../lib/registro'
 import { admiteAdelanto, admiteSeis, SISTEMAS } from '../lib/sistemas'
@@ -58,6 +59,8 @@ export interface OpcionesSesion {
   sistema?: { nombre: string; datos: ArrayBuffer }[]
   /** PlayStation de x1,25 a x1,75 (v0.51.8): la imagen doble se reduce en el hilo a esta fracción */
   reduccion?: number
+  /** PSP (v0.90.0): el pack de texturas en HD del juego y cuánto se agrandan como mucho */
+  texturas?: { fichero: string; pack: PackTexturas; escala: number }
   /** Al reabrir con otra imagen (v0.51.8): el tiempo sigue en la misma partida de las estadísticas */
   continuar?: TiempoSesion
   lienzo: HTMLCanvasElement
@@ -386,6 +389,7 @@ export class Sesion {
         opciones: this.o.opciones ?? {},
         rom,
         disco: juego.disco,
+        texturas: this.o.texturas,
         mando: this.o.mando,
         sistema: this.o.sistema,
         extension: info.extension,

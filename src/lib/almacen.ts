@@ -13,6 +13,7 @@ import type { Disco } from './discos'
 import type { SesionJuego } from './estadisticas'
 import { borrarRomFichero, guardarRomFichero, leerRomFichero, listarRomsFichero } from './romsFichero'
 import type { Sistema } from './sistemas'
+import type { PackTexturas } from './texturasPsp'
 
 export interface Juego {
   id: string
@@ -42,6 +43,16 @@ export interface Juego {
   region?: 'U' | 'E' | 'J'
   /** Nintendo 3DS (v0.89.0): hecho solo para la New 3DS */
   new3ds?: boolean
+  /** PSP (v0.90.0): el pack de texturas en HD, en la carpeta del disco con el nombre `fichero` */
+  texturas?: PackGuardado
+}
+
+/** Un pack de texturas en HD guardado con su juego */
+export interface PackGuardado extends PackTexturas {
+  fichero: string
+  /** Cómo se llamaba el .zip */
+  nombre: string
+  tam: number
 }
 
 export type EstadoJuego = 'pendiente' | 'jugando' | 'terminado' | 'abandonado'

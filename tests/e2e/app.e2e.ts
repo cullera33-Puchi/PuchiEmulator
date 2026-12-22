@@ -6159,6 +6159,89 @@ test('PSP (en pruebas): ISO, imagen, mando con cruceta y palanca, datos guardado
   await expect.poll(async () => parecido(await puntoPsp(page, 5, 100), [0, 0, 192]), { timeout: 30_000 }).toBe(true)
 })
 
+test('PSP: pack de texturas en HD, ajustado, completo o quitado, también de otra versión del juego (v0.90.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(150_000)
+  await page.goto('/')
+  // Sin su juego, el pack no se añade y se dice
+  await selector(page).setInputFiles(rom('prueba-psp-texturas.zip'))
+  await expect(page.getByText(/es un pack de texturas de PSP: añade antes su juego/)).toBeVisible({ timeout: 20_000 })
+  await selector(page).setInputFiles(rom('prueba-psp.iso'))
+  await expect(page.getByText('Juego añadido a PSP')).toBeVisible({ timeout: 20_000 })
+  await entrar(page, 'PSP')
+  const opciones = async () => page.getByRole('button', { name: /Opciones de/ }).first().click()
+  await opciones()
+  const elegir = async (fichero: string) => {
+    const [c] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Añadir un pack (.zip)' }).click()])
+    await c.setFiles(rom(fichero))
+  }
+  // Un .zip con otra cosa no vale
+  await elegir('prueba.zip')
+  await expect(page.getByText(/no es un pack de texturas de PSP/)).toBeVisible({ timeout: 20_000 })
+  await elegir('prueba-psp-texturas.zip')
+  await expect(page.getByText(/^Pack añadido\. Es de otra versión del juego \(ULUS00000\)/)).toBeVisible({ timeout: 20_000 })
+  await expect(page.getByTestId('texturas-hd').getByText('prueba-psp-texturas.zip')).toBeVisible()
+  await expect(page.getByTestId('texturas-hd').getByText(/^2 imágenes, /)).toBeVisible()
+  await page.getByRole('button', { name: /^(Jugar|Seguir donde lo dejé)$/ }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  expect((await deRegistro(page, 'Juego abierto')).pop()).toMatchObject({ sistema: 'psp', texturas: 'ajustadas', imagenesHd: 2 })
+  // La textura del juego, cambiada por el PNG del pack; con el círculo, la otra, por el DDS
+  const cuadrantes = async (c: [number, number, number][]) => Promise.all(([[205, 85], [255, 85], [205, 135], [255, 135]] as const).map(async ([x, y], i) => parecido(await puntoPsp(page, x, y), c[i])))
+  const PNG: [number, number, number][] = [[255, 128, 0], [0, 128, 255], [128, 0, 255], [128, 255, 0]]
+  const DDS: [number, number, number][] = [[66, 65, 66], [198, 0, 66], [0, 190, 66], [66, 0, 198]]
+  const SUYA: [number, number, number][] = [[255, 0, 255], [0, 255, 255], [255, 255, 255], [255, 128, 0]]
+  const todas = [true, true, true, true]
+  await expect.poll(() => cuadrantes(PNG), { timeout: 60_000 }).toEqual(todas)
+  await pulsar(page, 'Círculo', 100)
+  await page.mouse.up()
+  await expect.poll(() => cuadrantes(DDS), { timeout: 20_000 }).toEqual(todas)
+  expect(await comprobadoPsp(page)).toEqual([true, true, true])
+  await expect.poll(async () => (await deRegistro(page, 'Rendimiento')).pop()?.detalle, { timeout: 40_000 }).toMatchObject({ hdPuestas: 2, hdPendientes: 0, hdOtraVersion: 1 })
+  expect((await deRegistro(page, 'Rendimiento')).pop()?.detalle.hdFallo).toBeUndefined()
+
+  // Completas y sin ellas: se reabre en el mismo punto al cerrar el menú
+  const poner = async (cual: string) => {
+    await page.getByRole('button', { name: 'Menú' }).click()
+    await page.getByRole('button', { name: /^Pantalla/ }).click()
+    await page.getByRole('radiogroup', { name: 'Texturas en HD' }).getByRole('radio', { name: cual }).click()
+    await page.getByRole('button', { name: 'Volver al menú' }).click()
+    await page.getByRole('button', { name: 'Seguir jugando' }).click()
+  }
+  await poner('Sin ellas')
+  await expect.poll(() => cuadrantes(SUYA), { timeout: 60_000 }).toEqual(todas)
+  await poner('Completas')
+  await expect.poll(() => cuadrantes(DDS), { timeout: 60_000 }).toEqual(todas)
+  await page.waitForTimeout(1200)
+
+  // Quitar el pack lo borra del iPhone y el juego sigue abriéndose
+  await page.reload()
+  await entrar(page, 'PSP')
+  await opciones()
+  await page.getByRole('button', { name: 'Quitar el pack' }).click()
+  // Las confirmaciones no responden a un toque en su primer medio segundo
+  await page.waitForTimeout(600)
+  await page.getByRole('button', { name: 'Quitar', exact: true }).click()
+  await expect(page.getByText('Pack quitado')).toBeVisible()
+  const packs = () =>
+    page.evaluate(async () => {
+      const discos = await (await navigator.storage.getDirectory()).getDirectoryHandle('discos')
+      const n: string[] = []
+      for await (const [, d] of (discos as unknown as { entries(): AsyncIterable<[string, FileSystemDirectoryHandle]> }).entries()) for await (const [f] of (d as unknown as { entries(): AsyncIterable<[string, unknown]> }).entries()) n.push(f)
+      return n.filter((f) => f.startsWith('texturas'))
+    })
+  expect(await packs()).toEqual([])
+  await page.keyboard.press('Escape')
+  await page.reload()
+  // Desde «+», con el juego en la biblioteca: se ofrece ponerlo en él
+  await entrar(page, 'PSP')
+  await selector(page).setInputFiles(rom('prueba-psp-texturas.zip'))
+  await expect(page.getByText('¿Poner estas texturas en «prueba-psp»?')).toBeVisible({ timeout: 20_000 })
+  await page.waitForTimeout(600)
+  await page.getByRole('button', { name: 'Poner las texturas' }).click()
+  await expect(page.getByText('Texturas puestas en «prueba-psp»')).toBeVisible({ timeout: 20_000 })
+  expect((await packs()).length).toBe(1)
+})
+
 test('PSP: un disco que no arranca dice por qué y deja abrir otro juego (v0.88.1)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
   test.setTimeout(90_000)

@@ -3,7 +3,7 @@
 # como núcleo de libretro con nuestro puente (como el de Dreamcast: dibuja con WebGL 2 en el lienzo «!lienzo» y lee
 # el disco por su ruta). Lleva un parche propio (nucleos/ppsspp.patch), que quita los hilos y la memoria con mmap, y
 # los ficheros de nucleos/psp: el traductor de su código intermedio a WebAssembly (IRWasm), las medidas para el
-# registro y las funciones de red, vacías. Los ficheros que PPSSPP necesita para arrancar sin BIOS (sus fuentes libres,
+# registro, las texturas en HD que prepara la app en otro hilo (PuchiTexturas) y las funciones de red, vacías. Los ficheros que PPSSPP necesita para arrancar sin BIOS (sus fuentes libres,
 # la lista de ajustes por juego, los textos en español...) van dentro del núcleo.
 #
 # Requisitos: Emscripten 4.0.10 activado, git, patch, cmake y ninja.
@@ -41,6 +41,7 @@ if [ "${SIN_PARCHE:-0}" != 1 ]; then
 fi
 IR="$PPSSPP/Core/MIPS/IR"
 cp "$RAIZ/nucleos/psp/PuchiMedida.h" "$PPSSPP/Common/"
+cp "$RAIZ/nucleos/psp/PuchiTexturas.inc" "$PPSSPP/GPU/Common/"
 cp "$RAIZ/nucleos/psp/IRWasm.cpp" "$RAIZ/nucleos/psp/IRWasm.h" "$RAIZ/nucleos/psp/prueba_ir.inc" "$IR/"
 
 # shellcheck disable=SC1091
@@ -80,3 +81,12 @@ em++ -O2 -fwasm-exceptions "$CONSTRUCCION/puente.o" "$CONSTRUCCION/red.o" -Wl,--
 	-sEXPORT_EXCEPTION_HANDLING_HELPERS=1 -sALLOW_TABLE_GROWTH=1 -lworkerfs.js \
 	-sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sFULL_ES3 -sGL_ENABLE_GET_PROC_ADDRESS --profiling-funcs
 ls -la "${SALIDA%.js}.js" "${SALIDA%.js}.wasm"
+
+# El descodificador de las texturas en HD (v0.90.0): un módulo aparte, para su propio hilo, con las bibliotecas de
+# imagen que ya ha compilado PPSSPP y bcdec para los DDS
+em++ -O3 -msimd128 -fwasm-exceptions -std=c++17 -Wno-everything -I"$PPSSPP" -I"$PPSSPP/ext/libpng17" -I"$PPSSPP/ext/zlib" \
+	-I"$PPSSPP/ext/zstd/lib" -I"$CONSTRUCCION" -c "$RAIZ/nucleos/psp/texturas.cpp" -o "$CONSTRUCCION/texturas.o"
+em++ -O3 -fwasm-exceptions "$CONSTRUCCION/texturas.o" "$CONSTRUCCION"/lib/{libbasis_universal,libpng17,libzlib,liblibzstd_static}.a \
+	-o "$RAIZ/public/nucleos/texturas.js" -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=crearTexturas -sENVIRONMENT=web,worker \
+	-sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=1073741824 -sFILESYSTEM=0 -sINVOKE_RUN=0 --no-entry '-sEXPORTED_RUNTIME_METHODS=["HEAPU8"]'
+ls -la "$RAIZ/public/nucleos/texturas.js" "$RAIZ/public/nucleos/texturas.wasm"

@@ -6,6 +6,7 @@
 import { etiquetaFactor, factor3ds, FACTORES_3DS, FACTORES_DC, FACTORES_GC, FACTORES_N64, FACTORES_PSP, FACTORES_PSX, factorDc, factorGc, factorN64, factorPsp, factorPsx, medida3ds, medidaDc, medidaGc, medidaN64, medidaPsp, medidaPsx, type FactorN64, type Resolucion3ds, type ResolucionDc, type ResolucionGc, type ResolucionPsp, type ResolucionPsx } from '../lib/resolucion'
 import { cambiarAjustes, useAjustes } from '../lib/ajustes'
 import { CLAVES_PANTALLA, cambiarMandoJuego, controlesDe, tieneControlesPropios, usarControlesGenerales, type ControlesMando } from '../lib/mandoJuego'
+import type { PackGuardado } from '../lib/almacen'
 import type { Sistema } from '../lib/sistemas'
 import { esLibro, type Pantallas3ds } from '../emulador/pantallasDS'
 import { Check } from 'lucide-react'
@@ -29,7 +30,7 @@ const OPCIONES_3DS: [Pantallas3ds, string, string][] = [
   ['una', 'Solo una', 'Lo más grande posible, y un botón con flechas para pasar a la otra'],
 ]
 
-export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sistema; serie?: string } } = {}) {
+export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sistema; serie?: string; texturas?: PackGuardado } } = {}) {
   const ajustes = useAjustes()
   const a = juego ? controlesDe(ajustes, juego.id) : ajustes
   const cambiar = (cambio: Partial<ControlesMando>) => (juego ? cambiarMandoJuego(juego.id, cambio) : cambiarAjustes(cambio))
@@ -140,6 +141,38 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
               />
               <span className="texto-13 text-zinc-500">{`${medidaPsp(a.resolucionPsp).replace('x', ' x ')}${factorPsp(a.resolucionPsp) === '1' ? ', la de la consola' : ''}`}</span>
             </div>
+            {/* Dentro de un juego, solo si tiene su pack; en Ajustes, cómo se usan los que se añadan */}
+            {(!juego || juego.texturas) && (
+              <>
+                <div className="separador" />
+                <div className="fila flex-col items-stretch gap-2 py-3">
+                  <span>{juego ? 'Texturas en HD' : 'Texturas en HD de PSP'}</span>
+                  <Segmentado
+                    etiqueta="Texturas en HD"
+                    valor={a.texturasPsp}
+                    opciones={[
+                      ['no', 'Sin ellas'],
+                      ['ajustadas', 'Ajustadas'],
+                      ['completas', 'Completas'],
+                    ]}
+                    alCambiar={(v) => cambiar({ texturasPsp: v })}
+                  />
+                  <span className="texto-13 text-zinc-500">
+                    {a.texturasPsp === 'no'
+                      ? 'Las del juego, sin el pack'
+                      : a.texturasPsp === 'completas'
+                        ? 'Como vienen en el pack: ocupan más memoria, y en juegos grandes la app podría cerrarse'
+                        : 'Con el detalle que se llega a ver con la resolución elegida'}
+                  </span>
+                </div>
+              </>
+            )}
+            {juego && !juego.texturas && (
+              <>
+                <div className="separador" />
+                <p className="px-4 py-3 texto-13 text-zinc-500">Para ponerle un pack de texturas en HD, sal del juego, mantén pulsada su carátula y elige «Añadir un pack».</p>
+              </>
+            )}
           </>
         )}
         {ver3ds && (

@@ -7,6 +7,7 @@
 | `prueba.c` | El programa: listas de dibujo para la tarjeta gráfica, mando, sonido, partida guardada y las comprobaciones |
 | `enlazar.ld` | Dónde va cada parte del programa en la memoria |
 | `generar.py` | Compila el programa, lo convierte en un ejecutable de PSP y escribe la ISO, el CSO y el CHD |
+| `texturas.py` | Escribe `prueba-psp-texturas.zip`, un pack de texturas en HD con imágenes propias para las dos del cuadro con textura (v0.90.0) |
 
 ## Cómo se regenera
 

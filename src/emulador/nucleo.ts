@@ -5,8 +5,9 @@
 import { comprimirEstado, descomprimirEstado } from './estadoComprimido'
 import { desempaquetarTarjeta, empaquetarTarjeta, entradasDeCarpeta, firmaDeCarpeta } from './tarjetaCarpeta'
 import { romsetNeoGeo, type NombreNucleo } from '../lib/sistemas'
+import { TexturasHd, type ModuloConTexturas, type TexturasDelJuego } from './texturasHd'
 
-interface Modulo {
+interface Modulo extends ModuloConTexturas {
   HEAPU8: Uint8Array
   _malloc(n: number): number
   _free(p: number): void
@@ -75,7 +76,7 @@ interface Modulo {
     stat(ruta: string): { mode: number; size?: number; mtime?: Date | number }
     isDir(modo: number): boolean
     unlink(ruta: string): void
-    mount(tipo: unknown, opciones: { files: File[] }, ruta: string): void
+    mount(tipo: unknown, opciones: { files?: File[]; blobs?: { name: string; data: Blob }[] }, ruta: string): void
     filesystems: { WORKERFS?: unknown }
   }
 }
@@ -675,6 +676,19 @@ export class Nucleo {
     return ok
   }
 
+  /**
+   * El pack de texturas en HD del juego (PSP, v0.90.0), antes de cargarlo: el .zip se monta en /texturas, sin
+   * copiarlo, con lo que la app sabe de él, y sus imágenes se preparan en otro hilo.
+   */
+  ponerTexturas(t: TexturasDelJuego): void {
+    const fs = this.m.FS
+    if (!fs?.filesystems.WORKERFS || !this.m._puchi_texturas) return
+    fs.mkdirTree('/texturas')
+    const pack = new Blob([`${t.pack.codigos.join(' ')}\n${t.pack.carpeta}`])
+    fs.mount(fs.filesystems.WORKERFS, { blobs: [{ name: 'textures.zip', data: t.fichero }, { name: 'pack.txt', data: pack }] }, '/texturas')
+    this.texturas = new TexturasHd(this.m, t, new URL(raizNucleos(), self.location.href).href)
+  }
+
   /** Código del disco que ha cargado el núcleo (PlayStation, v0.51.0), o '' */
   idDisco(): string {
     // Dreamcast (v0.87.0): el código del producto de la cabecera del disco; PSP (v0.88.0), el de PARAM.SFO
@@ -761,6 +775,8 @@ export class Nucleo {
   }
 
   descargar(): void {
+    this.texturas?.cerrar()
+    this.texturas = undefined
     this.lienzoGL?.removeEventListener('webglcontextlost', this.alPerderContexto)
     try {
       this.m._pf_descargar()
@@ -792,6 +808,8 @@ export class Nucleo {
   private cAntes = 0
   /** Dreamcast (v0.87.0): si el juego ya tenía tarjeta guardada; una recién formateada no cuenta */
   private tarjetaPuesta = false
+  /** Texturas en HD de PSP (v0.90.0) */
+  private texturas?: TexturasHd
   /** Partidas en carpeta (v0.89.0): lo último leído y cómo estaban sus ficheros */
   private partidaLeida: { firma: string; cuando: number; datos: { datos: Uint8Array } | null } | undefined
   private tarjetaNueva: Uint8Array | undefined
@@ -835,6 +853,7 @@ export class Nucleo {
       kbCodigo: total('kb'),
       vaciados: d('vaciados'),
       memMb: Math.round(this.m.HEAPU8.length / 1048576),
+      ...this.texturas?.medida(),
     }
   }
 
@@ -920,6 +939,7 @@ export class Nucleo {
 
   /** Ejecuta un fotograma; true si hay imagen nueva. */
   fotograma(): boolean {
+    this.texturas?.poner()
     if (this.contextoPerdido) throw new Error('El iPhone ha retirado la tarjeta gráfica al juego. Vuelve a abrirlo para seguir donde lo dejaste.')
     this.hechos++
     return this.llamar(() => this.resultado(this.m._pf_fotograma())) === 1

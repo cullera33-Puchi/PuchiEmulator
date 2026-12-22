@@ -29,7 +29,7 @@ const leer = async (f: Blob, desde: number, n: number) => new Uint8Array(await f
 const vista = (b: Uint8Array) => new DataView(b.buffer, b.byteOffset, b.byteLength)
 const alinear = (n: number, a = 64) => Math.ceil(n / a) * a
 
-const CIFRADO = 'está cifrado. La app solo abre juegos ya descifrados'
+const CIFRADO = 'está cifrado y la app no lleva las claves de la consola. Descífralo antes en tu 3DS con GodMode9 (botón A sobre el fichero, «Decrypt file»)'
 
 /** Nombre del juego en su ficha (SMDH), en español o, si no está, en inglés o en japonés */
 export function tituloDeFicha(b: Uint8Array): string | undefined {
@@ -100,8 +100,10 @@ async function dentroDelCia(f: File): Promise<{ desde: number; tam: number } | {
   if (clase === 0x0004000e) return { motivo: 'es una actualización, no un juego, y la app aún no las instala' }
   if (clase === 0x0004008c) return { motivo: 'es un contenido adicional, no un juego, y la app aún no los instala' }
   if (clase >>> 15 === 0x00048000 >>> 15) return { motivo: 'es un programa de Nintendo DSi, no de 3DS' }
-  if (t.getUint16(lista + 6) & 1) return { motivo: CIFRADO }
-  return { desde: tmdEn + alinear(tamTmd), tam: Number(t.getBigUint64(lista + 8)) }
+  const desde = tmdEn + alinear(tamTmd)
+  // Algunos programas descifran el paquete y dejan la marca puesta: manda lo que hay dentro (v0.90.0)
+  if (t.getUint16(lista + 6) & 1 && texto(await leer(f, desde, 0x104), 0x100, 4) !== 'NCCH') return { motivo: CIFRADO }
+  return { desde, tam: Number(t.getBigUint64(lista + 8)) }
 }
 
 /** Si un fichero es un juego de 3DS: lo que hay que copiar, el motivo por el que no se abre o null si no lo es */

@@ -106,6 +106,11 @@ ppsspp.js y ppsspp.wasm
   parche propio (nucleos/ppsspp.patch) y los ficheros de nucleos/psp, GPLv2 o posterior: lo que falta en
   el navegador y un traductor de su código intermedio a WebAssembly. Se compila con nucleos/compilar_psp.sh.
 
+texturas.js y texturas.wasm
+  Descodificador de las texturas en HD de PSP (nucleos/psp/texturas.cpp), de PuchiEmulator, GPLv3.
+  Incluye libpng y zlib (sus licencias), zstd (BSD), Basis Universal (Apache 2.0) y bcdec, de Sergii Kudlai
+  (MIT o dominio público, https://github.com/iOrange/bcdec). Se compila con nucleos/compilar_psp.sh.
+
 azahar.js y azahar.wasm
   Azahar, Copyright (c) 2014-2026 Citra Emulator Project / Azahar Emulator Project.
   Licencia: GNU General Public License v2 o posterior

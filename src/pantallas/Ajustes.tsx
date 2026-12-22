@@ -1206,6 +1206,15 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
                 <span>{ocupacionElegida.juego.disco ? 'Disco' : 'Juego'}</span>
                 <span className="text-zinc-500">{tamano(ocupacionElegida.bytesJuego)}</span>
               </div>
+              {ocupacionElegida.bytesTexturas > 0 && (
+                <>
+                  <div className="separador" />
+                  <div className="fila justify-between">
+                    <span>Texturas en HD</span>
+                    <span className="text-zinc-500">{tamano(ocupacionElegida.bytesTexturas)}</span>
+                  </div>
+                </>
+              )}
               <div className="separador" />
               <div className="fila justify-between">
                 <span>Estados guardados</span>

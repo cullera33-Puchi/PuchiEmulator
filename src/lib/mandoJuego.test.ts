@@ -191,8 +191,9 @@ describe('claveImagen (v0.51.2)', () => {
     expect(claveImagen(a, 'j', 'dc')).toBe('1')
     expect(claveImagen({ ...a, mandos: { j: { resolucionDc: '1.5' } } }, 'j', 'dc')).toBe('1.5')
     // PSP (v0.88.0): la resolución, x2 por defecto
-    expect(claveImagen(a, 'j', 'psp')).toBe('2')
-    expect(claveImagen({ ...a, mandos: { j: { resolucionPsp: '3' } } }, 'j', 'psp')).toBe('3')
+    // PSP: la resolución y, desde la v0.90.0, el pack de texturas en HD
+    expect(claveImagen(a, 'j', 'psp')).toBe('2|ajustadas')
+    expect(claveImagen({ ...a, mandos: { j: { resolucionPsp: '3', texturasPsp: 'no' } } }, 'j', 'psp')).toBe('3|no')
     // La 3DS cambia la resolución y las pantallas con el juego en marcha: no se reabre
     expect(claveImagen({ ...a, mandos: { j: { resolucion3ds: '3', pantallas3ds: 'una' } } }, 'j', 'n3ds')).toBe('')
     // GameCube: la resolución interna

@@ -108,11 +108,15 @@ function escucharMandos(alPulsar: Pulsaciones, alFotograma?: (ahora: number) => 
   let antes = -1
   let desde = 0
   let ultimaRepeticion = 0
+  // Con un mando, en cada refresco de la pantalla; si no llega en 50 ms, igual (v0.90.0): con la página quieta, Safari
+  // puede dejar de pedirlos (en su versión de Linux, casi no llega ninguno) y una pulsación corta se perdía
   const siguiente = (hay: boolean) => {
     if (hay) peticion = requestAnimationFrame(paso)
-    else espera = window.setTimeout(() => paso(performance.now()), 400)
+    espera = window.setTimeout(() => paso(performance.now()), hay ? 50 : 400)
   }
   const paso = (ahora: number) => {
+    cancelAnimationFrame(peticion)
+    clearTimeout(espera)
     let mandos: readonly (Gamepad | null)[] = []
     try {
       mandos = navigator.getGamepads()
@@ -147,7 +151,7 @@ function escucharMandos(alPulsar: Pulsaciones, alFotograma?: (ahora: number) => 
     }
     alFotograma?.(ahora)
   }
-  peticion = requestAnimationFrame(paso)
+  siguiente(true)
   return () => {
     cancelAnimationFrame(peticion)
     clearTimeout(espera)

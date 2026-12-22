@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.90.0",
+    "fecha": "22/12/2026",
+    "cambios": [
+      "Texturas en HD en los juegos de PSP. Mantén pulsada la carátula del juego y elige «Añadir un pack (.zip)», o añádelo con «+» en la biblioteca.",
+      "Sirven los packs de PPSSPP en .zip, con su textures.ini. Si lo tienes en una carpeta, en Archivos mantenla pulsada y toca «Comprimir».",
+      "Dentro del juego, en Menú, Pantalla, eliges «Sin ellas», «Ajustadas» o «Completas». Las ajustadas se ven igual de bien en el iPhone y ocupan menos memoria.",
+      "Si el pack es de otra versión del juego, la app te avisa e intenta ponerlo igualmente.",
+      "Nintendo 3DS: se añaden los .cia ya descifrados que antes se rechazaban por error y, si el juego está cifrado, el aviso dice cómo descifrarlo en tu consola."
+    ]
+  },
+  {
     "version": "0.89.0",
     "fecha": "22/12/2026",
     "cambios": [

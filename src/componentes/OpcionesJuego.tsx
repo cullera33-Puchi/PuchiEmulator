@@ -39,6 +39,7 @@ import { CapturaEstado } from './CapturaEstado'
 import { HojaCaratula } from './HojaCaratula'
 import { Hoja, useInterfaz } from './Interfaz'
 import { EditorNotas } from './Notas'
+import { useTexturasHd } from './TexturasHd'
 
 /** Los estados que se pueden abrir desde aquí; el de seguir donde se dejó ya es «Seguir donde lo dejé» */
 const RANURAS_ELEGIBLES: readonly Ranura[] = ['rapida', ...RANURAS_USUARIO]
@@ -213,6 +214,12 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
     })
   }
 
+  /* ---- Texturas en HD de PSP (v0.90.0) ---- */
+  const texturas = useTexturasHd(async (j) => {
+    setDetalle((d) => (d && d.juego.id === j.id ? { ...d, juego: { ...d.juego, texturas: j.texturas } } : d))
+    await alCambiar()
+  })
+
   const elementos = (
     <>
       <Hoja abierta={!!detalle && !verEstados} alCerrar={() => setDetalle(null)} titulo={detalle?.juego.nombre}>
@@ -303,6 +310,43 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
               </button>
             </div>
 
+            {detalle.juego.sistema === 'psp' && detalle.juego.disco && (
+              <>
+                <p className="cabecera-grupo mt-5">Texturas en HD</p>
+                <div className="lista" data-testid="texturas-hd">
+                  {detalle.juego.texturas ? (
+                    <>
+                      <div className="fila">
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate">{detalle.juego.texturas.nombre}</span>
+                          <span className="block truncate texto-13 text-zinc-500">
+                            {plural(detalle.juego.texturas.imagenes, 'imagen', 'imágenes')}, {tamano(detalle.juego.texturas.tam)}
+                          </span>
+                        </span>
+                      </div>
+                      <div className="separador" />
+                      <button className="fila text-acento dark:text-acento-oscuro" onClick={() => texturas.elegir(detalle.juego)}>
+                        Cambiar el pack
+                      </button>
+                      <div className="separador" />
+                      <button className="fila text-red-600 dark:text-red-500" onClick={() => void texturas.quitar(detalle.juego)}>
+                        Quitar el pack
+                      </button>
+                    </>
+                  ) : (
+                    <button className="fila text-acento dark:text-acento-oscuro" onClick={() => texturas.elegir(detalle.juego)}>
+                      Añadir un pack (.zip)
+                    </button>
+                  )}
+                </div>
+                <p className="pie-grupo">
+                  {detalle.juego.texturas
+                    ? 'Dentro del juego, en Menú, Pantalla, se quitan y se ponen. Mientras se prepara cada imagen, ves la original.'
+                    : 'Un .zip con las imágenes y su textures.ini, como los de PPSSPP. Si lo tienes en una carpeta, en Archivos mantenla pulsada y toca «Comprimir».'}
+                </p>
+              </>
+            )}
+
             <p className="cabecera-grupo mt-5">Información</p>
             <div className="lista">
               <Dato titulo="Consola" valor={SISTEMAS[detalle.juego.sistema].nombre} />
@@ -385,6 +429,8 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
 
       {/* Solo con la hoja abierta: las opciones están montadas en el inicio y en la biblioteca a la vez */}
       {detalle && <input ref={selectorPartida} type="file" className="hidden" data-testid="selector-partida" onChange={(e) => void importarPartida(e.target.files?.[0])} />}
+
+      {detalle && texturas.elementos}
 
       <HojaCaratula juego={eligiendoCaratula} alCerrar={() => setEligiendoCaratula(null)} alCambiar={() => void alCambiar()} />
     </>

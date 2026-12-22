@@ -66,7 +66,11 @@ describe('juegos de Nintendo 3DS (v0.89.0)', () => {
     expect(await reconocer3ds(con(clase, 0x0004008c))).toEqual({ motivo: expect.stringContaining('contenido adicional') })
     const cifrado = b.slice()
     cifrado[tmd + 0x140 + 0xc4 + 64 * 0x24 + 7] |= 1
-    expect(await reconocer3ds(fichero('paquete.cia', cifrado))).toEqual({ motivo: expect.stringContaining('cifrado') })
+    // Con la marca puesta y el contenido legible, está descifrado (v0.90.0); con el contenido revuelto, no
+    expect(await reconocer3ds(fichero('paquete.cia', cifrado))).toMatchObject({ formato: 'cxi' })
+    const dentro = tmd + alinear(v.getUint32(16, true))
+    for (let i = dentro; i < cifrado.length; i++) cifrado[i] = (i * 73) & 0xff
+    expect(await reconocer3ds(fichero('paquete.cia', cifrado))).toEqual({ motivo: expect.stringMatching(/cifrado.*GodMode9/) })
     expect(await reconocer3ds(fichero('paquete.zcia', 'Z3DSCIA\0' + '\0'.repeat(100)))).toEqual({ motivo: expect.stringContaining('zcia') })
     expect(await reconocer3ds(fichero('juego.zcci', 'Z3DSNCSD' + '\0'.repeat(100)))).toMatchObject({ formato: 'zcci' })
     expect(await reconocer3ds(fichero('programa.3dsx', '3DSX' + '\0'.repeat(100)))).toMatchObject({ formato: '3dsx' })

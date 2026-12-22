@@ -26,6 +26,8 @@ interface Orden {
   textos: FicheroEscrito[]
   /** Cuántos de `ficheros` son de cada disco (v0.51.9): con varios, también el SHA-1 de cada uno */
   porDisco?: number[]
+  /** Sin SHA-1 (v0.90.0): los packs de texturas no lo usan, y es casi todo lo que tarda la copia */
+  sinSuma?: boolean
 }
 
 async function escribir(carpeta: FileSystemDirectoryHandle, nombre: string, trozos: AsyncIterable<Uint8Array>): Promise<void> {
@@ -111,7 +113,7 @@ self.onmessage = async (e: MessageEvent<Orden | { orden: 'probar' } | { orden: '
         (async function* () {
           for (let desde = 0; desde < fichero.size; desde += TROZO) {
             const t = new Uint8Array(await fichero.slice(desde, desde + TROZO).arrayBuffer())
-            resumen.actualizar(t)
+            if (!o.sinSuma) resumen.actualizar(t)
             propio?.actualizar(t)
             hecho += t.length
             self.postMessage({ progreso: hecho })

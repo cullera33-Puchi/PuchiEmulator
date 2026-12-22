@@ -19,6 +19,11 @@ describe('ocupación por juego', () => {
     expect(r[2]).toMatchObject({ estados: 0, bytesEstados: 0, bytesPartida: 0, total: 1_000 })
   })
 
+  it('el pack de texturas en HD de un juego de PSP cuenta en lo suyo (v0.90.0)', () => {
+    const psp: Juego = { ...juego('p', 'PSP', 1_000_000), texturas: { fichero: 'texturas-x.zip', nombre: 'Pack.zip', tam: 500_000, carpeta: '', imagenes: 2, codigos: [] } }
+    expect(ocupacionPorJuego([psp], new Map())[0]).toMatchObject({ bytesJuego: 1_000_000, bytesTexturas: 500_000, total: 1_500_000 })
+  })
+
   it('cuenta lo guardado de juegos que ya no están en la biblioteca', () => {
     expect(guardadoSinJuego(juegos, guardado)).toMatchObject([{ bytes: 1_512, nombre: undefined }])
   })

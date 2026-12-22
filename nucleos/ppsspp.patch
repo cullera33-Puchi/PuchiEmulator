@@ -24,6 +24,19 @@ index 773b7c9..d6bfb5c 100644
  		add_compile_options(
  			-Wno-nullability-completeness
  			-Wno-tautological-pointer-compare
+diff --git a/Common/File/VFS/ZipFileReader.cpp b/Common/File/VFS/ZipFileReader.cpp
+index 7deade3..61387c0 100644
+--- a/Common/File/VFS/ZipFileReader.cpp
++++ b/Common/File/VFS/ZipFileReader.cpp
+@@ -357,7 +357,7 @@ class ZipFileReaderOpenFile : public VFSOpenFile {
+ };
+ 
+ VFSFileReference *ZipFileReader::GetFile(std::string_view path) {
+-	std::string p(path);
++	std::string p = join(inZipPath_, path);
+ 	// Texture replacement looks up files from several threads. libzip isn't thread safe, and the lookup
+ 	// writes to the archive (it caches each name's encoding, and a converted copy for CP437 names).
+ 	std::lock_guard<std::mutex> guard(lock_);
 diff --git a/Common/GPU/OpenGL/GLQueueRunner.cpp b/Common/GPU/OpenGL/GLQueueRunner.cpp
 index 7273678..25e2f0b 100644
 --- a/Common/GPU/OpenGL/GLQueueRunner.cpp
@@ -809,6 +822,194 @@ index 1298d5b..0504531 100644
  		decJitCache_ = new VertexDecoderJitCache();
  	}
  	transformed_ = (TransformedVertex *)AllocateMemoryPages(TRANSFORMED_VERTEX_BUFFER_SIZE, MEM_PROT_READ | MEM_PROT_WRITE);
+diff --git a/GPU/Common/ReplacedTexture.cpp b/GPU/Common/ReplacedTexture.cpp
+index 4974c22..da1b917 100644
+--- a/GPU/Common/ReplacedTexture.cpp
++++ b/GPU/Common/ReplacedTexture.cpp
+@@ -133,6 +133,9 @@ ReplacedTexture::ReplacedTexture(VFSBackend *vfs, const ReplacementDesc &desc) :
+ }
+ 
+ ReplacedTexture::~ReplacedTexture() {
++#ifdef __EMSCRIPTEN__
++	PuchiSoltar();
++#endif
+ 	if (threadWaitable_) {
+ 		SetState(ReplacementState::CANCEL_INIT);
+ 
+@@ -155,6 +158,9 @@ void ReplacedTexture::ReleaseLevels() {
+ }
+ 
+ void ReplacedTexture::Unload() {
++#ifdef __EMSCRIPTEN__
++	PuchiSoltar();
++#endif
+ 	if (threadWaitable_) {
+ 		// The task holds its own copy of the VFS pointer, so it has to finish first.
+ 		threadWaitable_->WaitAndRelease();
+@@ -243,6 +249,10 @@ bool ReplacedTexture::Poll(double budget) {
+ 	_assert_(!threadWaitable_);
+ 	threadWaitable_ = new LimitedWaitable();
+ 	SetState(ReplacementState::PENDING);
++#ifdef __EMSCRIPTEN__
++	if (PuchiPedir())
++		return false;
++#endif
+ 	g_threadManager.EnqueueTask(new ReplacedTextureTask(vfs_, *this, threadWaitable_));
+ 	if (threadWaitable_->WaitFor(budget)) {
+ 		// If we successfully wait here, we're done. The thread will set state accordingly.
+@@ -255,6 +265,10 @@ bool ReplacedTexture::Poll(double budget) {
+ 	return false;
+ }
+ 
++#ifdef __EMSCRIPTEN__
++#include "GPU/Common/PuchiTexturas.inc"
++#endif
++
+ inline uint32_t RoundUpTo4(uint32_t value) {
+ 	return (value + 3) & ~3;
+ }
+diff --git a/GPU/Common/ReplacedTexture.h b/GPU/Common/ReplacedTexture.h
+index 02bb745..dcf914d 100644
+--- a/GPU/Common/ReplacedTexture.h
++++ b/GPU/Common/ReplacedTexture.h
+@@ -119,6 +119,14 @@ struct ReplacementDesc {
+ 
+ class ReplacedTexture;
+ 
++#ifdef __EMSCRIPTEN__
++struct PuchiTexturasMedida {
++	int puestas = 0, fallidas = 0, soltadas = 0, sustituciones = 0, otraVersion = 0;
++	double bytes = 0;
++};
++extern PuchiTexturasMedida puchiTexturas;
++#endif
++
+ // These aren't actually all replaced, they can also represent a placeholder for a not-found
+ // replacement (texture == nullptr).
+ struct ReplacedTextureRef {
+@@ -231,9 +239,21 @@ class ReplacedTexture {
+ 	bool Poll(double budget);
+ 	bool CopyLevelTo(int level, uint8_t *out, size_t outDataSize, int rowPitch);
+ 
++#ifdef __EMSCRIPTEN__
++	// PuchiEmulator (nucleos/psp/PuchiTexturas.inc): preparadas en otro hilo de la app
++	uint8_t *PuchiSitio(int nivel, int w, int h);
++	void PuchiLista(int niveles);
++	double UltimoUso() const { return lastUsed_; }
++#endif
++
+ 	std::string logId_;
+ 
+ private:
++#ifdef __EMSCRIPTEN__
++	bool PuchiPedir();
++	void PuchiSoltar();
++	int puchiPedido_ = 0;
++#endif
+ 	enum class LoadLevelResult {
+ 		LOAD_ERROR = 0,
+ 		CONTINUE = 1,
+diff --git a/GPU/Common/TextureReplacer.cpp b/GPU/Common/TextureReplacer.cpp
+index cda03da..3f905d7 100644
+--- a/GPU/Common/TextureReplacer.cpp
++++ b/GPU/Common/TextureReplacer.cpp
+@@ -98,6 +98,10 @@ void TextureReplacer::NotifyConfigChanged() {
+ 	saveEnabled_ = g_Config.bSaveNewTextures;
+ 	if (replaceEnabled_ || saveEnabled_) {
+ 		basePath_ = GetSysDirectory(DIRECTORY_TEXTURES) / gameID_;
++#ifdef __EMSCRIPTEN__
++		// PuchiEmulator: el pack que pone la app para este juego, sea cual sea su código
++		basePath_ = Path("/texturas");
++#endif
+ 		replaceEnabled_ = replaceEnabled_ && File::IsDirectory(basePath_);
+ 		newTextureDir_ = basePath_ / NEW_TEXTURE_DIR;
+ 
+@@ -167,7 +171,20 @@ bool TextureReplacer::LoadIni(std::string *error, bool notify) {
+ 	Path zipPath = basePath_ / ZIP_FILENAME;
+ 
+ 	// First, check for textures.zip, which is used to reduce IO.
++#ifdef __EMSCRIPTEN__
++	// PuchiEmulator: los códigos de juego que nombra el pack y, en otra línea, la carpeta del .zip con las texturas
++	std::string puchiCarpeta, puchiCodigos;
++	File::ReadBinaryFileToString(Path("/texturas/pack.txt"), &puchiCodigos);
++	if (const size_t salto = puchiCodigos.find('\n'); salto != std::string::npos) {
++		puchiCarpeta = puchiCodigos.substr(salto + 1);
++		puchiCodigos.resize(salto);
++	}
++	const bool puchiOtraVersion = !puchiCodigos.empty() && puchiCodigos.find(gameID_) == std::string::npos;
++	puchiTexturas.otraVersion = puchiOtraVersion;
++	VFSBackend *dir = ZipFileReader::Create(zipPath, puchiCarpeta, false);
++#else
+ 	VFSBackend *dir = ZipFileReader::Create(zipPath, "", false);
++#endif
+ 	if (!dir) {
+ 		INFO_LOG(Log::TexReplacement, "%s wasn't a zip file - opening the directory %s instead.", zipPath.c_str(), basePath_.c_str());
+ 		vfsIsZip_ = false;
+@@ -226,7 +243,12 @@ bool TextureReplacer::LoadIni(std::string *error, bool notify) {
+ 			}
+ 		}
+ 	} else {
+-		if (vfsIsZip_) {
++#ifdef __EMSCRIPTEN__
++		const bool sinIni = false;  // PuchiEmulator: también valen los que solo llevan imágenes
++#else
++		const bool sinIni = vfsIsZip_;
++#endif
++		if (sinIni) {
+ 			// We don't accept zip files without inis.
+ 			ERROR_LOG(Log::TexReplacement, "Texture pack lacking ini file: %s", basePath_.c_str());
+ 			*error = "Zip files without ini files will not load";
+@@ -250,6 +272,22 @@ bool TextureReplacer::LoadIni(std::string *error, bool notify) {
+ 		}
+ 	}
+ 
++#ifdef __EMSCRIPTEN__
++	// PuchiEmulator: en otra versión del juego, las mismas texturas están en otra dirección: también se buscan sin ella
++	if (puchiOtraVersion) {
++		std::vector<std::pair<ReplacementCacheKey, std::string>> sin;
++		for (const auto &[k, v] : aliases_) {
++			ReplacementCacheKey c = k;
++			c.ZeroAddress();
++			if (c.hash && c.cachekey != k.cachekey)
++				sin.emplace_back(c, v);
++		}
++		for (auto &a : sin)
++			aliases_.emplace(std::move(a.first), std::move(a.second));
++	}
++	puchiTexturas.sustituciones = (int)aliases_.size();
++#endif
++
+ 	auto gr = GetI18NCategory(I18NCat::GRAPHICS);
+ 	if (replaceEnabled_ && notify) {
+ 		g_OSD.Show(OSDType::MESSAGE_SUCCESS, gr->T("Texture replacement pack activated"), 3.0f);
+@@ -1136,6 +1174,27 @@ void TextureReplacer::Decimate(ReplacerDecimateMode mode) {
+ 		// don't actually delete the items here, just clean out the data.
+ 	}
+ 
++#ifdef __EMSCRIPTEN__
++	// PuchiEmulator: en el iPhone caben muchas menos. Pasado el tope, fuera las que llevan más tiempo sin usarse; se
++	// vuelven a preparar si hacen falta. Lo que ya está en la tarjeta gráfica no se toca
++	constexpr size_t PUCHI_TOPE = 128 * 1024 * 1024;
++	while (totalSize > PUCHI_TOPE) {
++		ReplacedTexture *vieja = nullptr;
++		for (auto &item : levelCache_)
++			if (item.second->State() == ReplacementState::ACTIVE && (!vieja || item.second->UltimoUso() < vieja->UltimoUso()))
++				vieja = item.second;
++		if (!vieja)
++			break;
++		const size_t suyo = vieja->GetTotalDataSize();
++		vieja->PurgeIfNotUsedSinceTime(time_now_d() + 1.0);
++		if (vieja->State() == ReplacementState::ACTIVE)
++			break;
++		puchiTexturas.soltadas++;
++		totalSize -= suyo;
++	}
++	puchiTexturas.bytes = totalSize;
++#endif
++
+ 	double totalSizeGB = totalSize / (1024.0 * 1024.0 * 1024.0);
+ 	if (totalSizeGB >= 1.0) {
+ 		WARN_LOG(Log::TexReplacement, "Decimated replacements older than %fs, currently using %f GB of RAM", age, totalSizeGB);
 diff --git a/GPU/GPUCommon.cpp b/GPU/GPUCommon.cpp
 index 2411de9..800265d 100644
 --- a/GPU/GPUCommon.cpp

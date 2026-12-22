@@ -9,6 +9,7 @@ import { CapturaEstado } from '../componentes/CapturaEstado'
 import { Mando } from '../componentes/Mando'
 import { Hoja, Interruptor, Segmentado, useInterfaz } from '../componentes/Interfaz'
 import { etiquetaFactor, factor3ds, factorDc, factorGc, factorPsp, factorPsx, medidaN64, opciones3ds, opcionesDibujoN64, opcionesDc, opcionesGc, opcionesPsp, opcionesPsx, reduccionPsx } from '../lib/resolucion'
+import { escalaMaxima } from '../lib/texturasPsp'
 import { bit, TECLAS } from '../emulador/botones'
 import { cargaAutoFallida, MANDO_DUALSHOCK, MANDO_SEIS, olvidarCargaAuto, Sesion, type EventoMando, type TiempoSesion } from '../emulador/sesion'
 import { usandoMando, useNavegarConMando } from '../lib/navegarMando'
@@ -369,7 +370,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
               // Dreamcast (v0.87.0): la resolución (el lienzo del núcleo se crea a esa medida) y la BIOS
               ...(juego.sistema === 'dc' ? opcionesDc(c, !!biosDc) : {}),
               // PSP (v0.88.0): la resolución (el lienzo del núcleo se crea a esa medida)
-              ...(juego.sistema === 'psp' ? opcionesPsp(c) : {}),
+              ...(juego.sistema === 'psp' ? opcionesPsp(c, !!juego.texturas) : {}),
               // Nintendo 3DS (v0.89.0): la resolución, las pantallas y la New 3DS en los juegos hechos para ella
               ...(juego.sistema === 'n3ds'
                 ? { ...opciones3ds(c), ...opcionesPantallas3ds(c.pantallas3ds, alAbrirAjustes.mandos[juego.id]?.principalDS ?? 'arriba'), ...(juego.new3ds ? { citra_is_new_3ds: 'New 3DS' } : {}) }
@@ -378,6 +379,11 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
               // tamaños de los de verdad, desde la carpeta de romsets modificados (el núcleo no mira su contenido)
               ...(juego.sistema === 'neogeo' && pruebasNeoGeo() ? { 'fbneo-allow-patched-romsets': 'enabled' } : {}),
             },
+            // PSP (v0.90.0): el pack de texturas en HD, reducido a lo que se ve con la resolución elegida
+            texturas:
+              juego.sistema === 'psp' && juego.texturas && c.texturasPsp !== 'no'
+                ? { fichero: juego.texturas.fichero, pack: juego.texturas, escala: escalaMaxima(c.texturasPsp, Number(factorPsp(c.resolucionPsp))) }
+                : undefined,
             // PlayStation de x1,25 a x1,75 (v0.51.8): dibuja al doble y el hilo reduce la imagen
             reduccion: juego.sistema === 'psx' ? reduccionPsx(c.resolucionPsx) : undefined,
             // Palancas analógicas de PlayStation, si el juego las tiene activadas (v0.38.0): mando DualShock
@@ -470,7 +476,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
           // Dreamcast (v0.87.0): la resolución y si va con la BIOS del usuario
           ...(juego.sistema === 'dc' ? { resolucion: etiquetaFactor(factorDc(c.resolucionDc)), bios: biosDc ? 'propia' : 'imitada' } : {}),
           // PSP (v0.88.0): la resolución
-          ...(juego.sistema === 'psp' ? { resolucion: etiquetaFactor(factorPsp(c.resolucionPsp)) } : {}),
+          ...(juego.sistema === 'psp' ? { resolucion: etiquetaFactor(factorPsp(c.resolucionPsp)), ...(juego.texturas ? { texturas: c.texturasPsp, imagenesHd: juego.texturas.imagenes } : {}) } : {}),
           // Nintendo 3DS (v0.89.0): la resolución, las pantallas, el código del juego y si es de New 3DS
           ...(juego.sistema === 'n3ds' ? { resolucion: etiquetaFactor(factor3ds(c.resolucion3ds)), pantallas: c.pantallas3ds, id: juego.serie ?? 'ninguno', formato: juego.disco?.principal.split('.').pop(), ...(juego.new3ds ? { new3ds: true } : {}) } : {}),
           // Ajustes de emulación de PlayStation 2 (v0.59.4)
@@ -1416,7 +1422,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
       </Hoja>
 
       <Hoja oscura abierta={menu && verPantalla} alCerrar={() => setVerPantalla(false)} titulo="Pantalla">
-        <AjustesPantalla juego={{ id, sistema, serie: serie ?? sesion.current?.juego.serie }} />
+        <AjustesPantalla juego={{ id, sistema, serie: serie ?? sesion.current?.juego.serie, texturas: sesion.current?.juego.texturas }} />
         <button className="boton-texto mt-4 w-full py-2" onClick={() => setVerPantalla(false)}>
           Volver al menú
         </button>

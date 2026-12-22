@@ -10,6 +10,8 @@ export interface OcupacionJuego {
   juego: Juego
   /** La ROM o el disco */
   bytesJuego: number
+  /** El pack de texturas en HD (PSP, v0.90.0) */
+  bytesTexturas: number
   estados: number
   bytesEstados: number
   bytesPartida: number
@@ -23,10 +25,11 @@ export function ocupacionPorJuego(juegos: Juego[], guardado: Map<string, { estad
       return {
         juego,
         bytesJuego: juego.tam,
+        bytesTexturas: juego.texturas?.tam ?? 0,
         estados: g.estados,
         bytesEstados: g.bytesEstados,
         bytesPartida: g.partida,
-        total: juego.tam + g.bytesEstados + g.partida,
+        total: juego.tam + (juego.texturas?.tam ?? 0) + g.bytesEstados + g.partida,
       }
     })
     .sort((a, b) => b.total - a.total || a.juego.nombre.localeCompare(b.juego.nombre, 'es'))

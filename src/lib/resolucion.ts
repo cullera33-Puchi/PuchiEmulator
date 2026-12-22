@@ -10,6 +10,8 @@
  *   Los escalones de x1,25 a x1,75 (v0.51.8, petición del usuario) dibujan a x2 y el hilo reduce la
  *   imagen antes de mandarla a la pantalla (`reduccionPsx`).
  */
+import type { TexturasPsp } from './texturasPsp'
+
 export const FACTORES_N64 = ['1', '1.25', '1.5', '1.75', '2', '3'] as const
 export type FactorN64 = (typeof FACTORES_N64)[number]
 /** Lo que se guarda: un factor o, de antes de la v0.50.0, «alta» (x2) y «normal» (x1) */
@@ -145,7 +147,11 @@ export function medidaPsp(v: ResolucionPsp | string | undefined): string {
   return `${480 * f}x${272 * f}`
 }
 
-export const opcionesPsp = (c: { resolucionPsp?: ResolucionPsp | string }): Record<string, string> => ({ ppsspp_internal_resolution: medidaPsp(c.resolucionPsp) })
+export const opcionesPsp = (c: { resolucionPsp?: ResolucionPsp | string; texturasPsp?: TexturasPsp }, conPack = false): Record<string, string> => ({
+  ppsspp_internal_resolution: medidaPsp(c.resolucionPsp),
+  // El pack de texturas en HD del juego (v0.90.0), si lo tiene
+  ...(conPack && c.texturasPsp !== 'no' ? { ppsspp_texture_replacement: 'enabled' } : {}),
+})
 
 /** La medida de la imagen de GameCube, para Ajustes */
 export function medidaGc(v: ResolucionGc | string | undefined): string {

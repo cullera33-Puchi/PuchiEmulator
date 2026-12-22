@@ -1,5 +1,20 @@
 # Cambios
 
+## 0.90.0 (22/12/2026)
+
+Packs de texturas en HD en PSP, pedidos por el usuario para Persona 3 Portable.
+
+- Cada juego de PSP admite un pack: un .zip como los de PPSSPP, con las imágenes y su `textures.ini`. Se añade desde las opciones del juego («Añadir un pack (.zip)») o con «+» en la biblioteca, que lo reconoce y pregunta en qué juego ponerlo.
+- El .zip se lee por trozos (también ZIP64, de más de 4 GB) y no se descomprime: va en la carpeta del disco del juego, cuenta en Almacenamiento y se borra al quitar el pack o el juego. Encuentra sola la carpeta con las texturas y no hace caso de los ficheros que añade el Mac. Un .7z o un .rar se rechazan con su explicación.
+- Las imágenes (PNG, DDS, KTX2 y ZIM) se preparan en otro hilo, con un módulo propio (`texturas.wasm`), y se copian al núcleo entre fotogramas, 8 MB como mucho en cada uno. Mientras llega cada una, se ve la original.
+- Por juego, en Pantalla: «Sin ellas», «Ajustadas» (por defecto: como mucho, una vez más de detalle que la resolución elegida) y «Completas». El cambio reabre el juego en el mismo punto.
+- Si el pack es de otra versión del juego (otra región), las texturas se buscan también por su contenido, sin la dirección de memoria, y la app avisa.
+- 128 MB como mucho de texturas en la memoria del núcleo.
+- Comprobado con un pack propio (PNG y DDS), con el tope de memoria forzado y con un pack de 9.000 imágenes y 542 MB: se copia en 5 s y el juego tarda 1,2 s más en abrirse.
+- Nintendo 3DS: un .cia ya descifrado que conserva la marca de cifrado del paquete se añade (antes se rechazaba): manda lo que hay dentro. El aviso de los cifrados dice cómo descifrarlos en la consola.
+- Mando Bluetooth: moverse por la app ya no depende de que la pantalla se refresque. Con la página quieta, el motor de Safari para Linux casi no pide refrescos y las pulsaciones cortas se perdían; ahora el mando se lee como mucho cada 50 ms. Lo encontró la prueba con WebKit de GitHub y se ha reproducido aquí; falta saber si pasaba en el iPhone.
+- «Rendimiento» lleva `hdPuestas`, `hdPendientes`, `hdMb`, `hdFallidas`, `hdSoltadas`, `hdSustituciones`, `hdOtraVersion`, `hdMs` y `hdFallo`.
+
 ## 0.89.0 (22/12/2026)
 
 Nintendo 3DS en pruebas (fila 45 de la hoja de ruta), pedida por el usuario.

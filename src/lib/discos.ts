@@ -861,6 +861,7 @@ async function copiarEnCarpeta(
   textos: FicheroEscrito[],
   alProgreso?: (fraccion: number) => void,
   porDisco?: number[],
+  sinSuma?: boolean,
 ): Promise<{ sha1: string; tam: number; porDisco?: string[] }> {
   const total = datos.reduce((s, f) => s + f.size, 0)
   const hilo = new Worker(new URL('./discos.worker.ts', import.meta.url), { type: 'module' })
@@ -872,7 +873,7 @@ async function copiarEnCarpeta(
         else rechazar(new Error(e.data.error))
       }
       hilo.onerror = (e) => rechazar(new Error(e.message || 'El hilo de los discos no ha arrancado'))
-      hilo.postMessage({ orden: 'copiar', carpeta, ficheros: datos.map((f, i) => ({ fichero: f, nombre: nombres[i] })), textos, porDisco })
+      hilo.postMessage({ orden: 'copiar', carpeta, ficheros: datos.map((f, i) => ({ fichero: f, nombre: nombres[i] })), textos, porDisco, sinSuma })
     })
   } finally {
     hilo.terminate()
@@ -958,6 +959,21 @@ export async function limpiarDiscosHuerfanos(enUso: Set<string>, ahora = Date.no
     borradas++
   }
   return borradas
+}
+
+/** Un fichero de la carpeta de un disco que no es del disco (el pack de texturas de PSP, v0.90.0) */
+export async function ficheroDelDisco(d: Disco, nombre: string): Promise<File> {
+  return (await (await (await raizDiscos()).getDirectoryHandle(d.carpeta)).getFileHandle(nombre)).getFile()
+}
+
+/** Copia un fichero grande a la carpeta de un disco, por trozos (v0.90.0). Si falla a medias, no lo deja */
+export async function copiarJuntoAlDisco(d: Disco, f: File, nombre: string, alProgreso?: (fraccion: number) => void): Promise<void> {
+  try {
+    await copiarEnCarpeta(d.carpeta, [f], [nombre], [], alProgreso, undefined, true)
+  } catch (e) {
+    await borrarFicherosDelDisco(d.carpeta, [nombre])
+    throw e
+  }
 }
 
 /** Los ficheros de un disco, para montarlos en el núcleo (en el hilo del motor). */

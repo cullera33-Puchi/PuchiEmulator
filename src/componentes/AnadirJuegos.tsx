@@ -10,8 +10,10 @@ import { anadirDisco, anadirFichero, type ResultadoAnadir } from '../lib/bibliot
 import { agruparDiscos, anadirSbi, destinoSbi, seLeeEntero, type GrupoDisco } from '../lib/discos'
 import { buscarCaratulasPendientes } from '../lib/caratulasAuto'
 import { plural } from '../lib/formato'
+import { mirarPack, ponerPack } from '../lib/packsTexturas'
 import { registrar } from '../lib/registro'
 import { CONSOLAS_APP, consolaDe, type Consola } from '../lib/sistemas'
+import { deOtraVersion, juegosParaElPack } from '../lib/texturasPsp'
 import { useInterfaz } from './Interfaz'
 
 /** «2», «2 y 3», «2, 3 y 4» */
@@ -58,6 +60,36 @@ export function useAnadirJuegos(alTerminar: () => void | Promise<void>, desde?: 
       else fallidos.push(nombre)
     }
     setAnadiendo('Añadiendo…')
+    // Packs de texturas en HD de PSP (v0.90.0): no son juegos, van con el suyo. Se miran solo los .zip
+    let elegidos = Array.from(ficheros)
+    const deTexturas: string[] = []
+    for (const f of elegidos.filter((x) => /\.zip$/i.test(x.name))) {
+      const pack = await mirarPack(f).catch(() => null)
+      if (!pack) continue
+      elegidos = elegidos.filter((x) => x !== f)
+      const posibles = juegosParaElPack(await listarJuegos(), pack)
+      const j = posibles.length === 1 ? posibles[0] : undefined
+      setAnadiendo(null)
+      const ok =
+        j &&
+        (await confirmar({
+          titulo: `¿Poner estas texturas en «${j.nombre}»?`,
+          mensaje: `«${f.name}» es un pack de texturas en HD de PSP, con ${plural(pack.imagenes, 'imagen', 'imágenes')}.${deOtraVersion(pack, j.serie) ? ` Es de otra versión del juego (${pack.codigos[0]}): puede que algunas no cambien.` : ''}${j.texturas ? ' Sustituye al pack que tiene.' : ''}`,
+          aceptar: 'Poner las texturas',
+        }))
+      setAnadiendo('Añadiendo…')
+      if (!j) deTexturas.push(`«${f.name}» es un pack de texturas de PSP: ${posibles.length ? 'mantén pulsada la carátula de su juego y elige «Añadir un pack»' : 'añade antes su juego'}`)
+      if (!ok) continue
+      try {
+        await ponerPack(j, f, pack, (x) => setAnadiendo(`Copiando el pack, ${Math.floor(x * 100)} %`))
+        registrar('info', 'Pack de texturas añadido', { serie: j.serie ?? 'ninguna', imagenes: pack.imagenes, mb: Math.round(f.size / 1048576), codigos: pack.codigos.slice(0, 4).join(' ') || 'ninguno', otra: deOtraVersion(pack, j.serie), desde: 'biblioteca' })
+        deTexturas.push(`texturas puestas en «${j.nombre}»`)
+      } catch (e) {
+        const mensaje = (e as Error)?.message ?? String(e)
+        registrar('error', 'No se pudo añadir el pack de texturas', mensaje)
+        deTexturas.push(/no cabe/i.test(mensaje) ? 'no queda espacio en el iPhone para el pack de texturas' : 'no se ha podido añadir el pack de texturas')
+      }
+    }
     let discos: GrupoDisco[] = []
     let resto: File[] = []
     let sbis: File[] = []
@@ -66,7 +98,7 @@ export function useAnadirJuegos(alTerminar: () => void | Promise<void>, desde?: 
       // un BIN suelto; y de GameCube, por su cabecera. Se copian al iPhone por trozos, sin leerlos enteros
       // a la memoria. Un CHD va a la consola desde la que se añade (Saturn o Mega CD) o a PlayStation:
       // comprimido, no se sabe de cuál es
-      const grupos = await agruparDiscos(Array.from(ficheros), desde)
+      const grupos = await agruparDiscos(elegidos, desde)
       discos = grupos.discos
       resto = grupos.resto
       sbis = grupos.sbis
@@ -178,7 +210,7 @@ export function useAnadirJuegos(alTerminar: () => void | Promise<void>, desde?: 
       const destino = otra && otra !== desde ? ` a ${CONSOLAS_APP[otra].nombre}` : consolas.size > 1 ? ' a sus consolas' : ''
       partes.push((nuevos === 1 ? 'Juego añadido' : plural(nuevos, 'juego añadido', 'juegos añadidos')) + destino)
     }
-    partes.push(...juntados)
+    partes.push(...juntados, ...deTexturas)
     if (biosNeoGeo) partes.push('BIOS de Neo Geo guardada: ya puedes jugar a sus juegos')
     partes.push(...necesitan, ...motivos)
     if (repetidos) partes.push(repetidos === 1 ? 'uno ya estaba en la biblioteca' : `${repetidos} ya estaban en la biblioteca`)
@@ -191,7 +223,7 @@ export function useAnadirJuegos(alTerminar: () => void | Promise<void>, desde?: 
       return
     }
     // Con discos que faltan, el aviso dura más (12 s) y se cierra con «Vale»
-    avisar(texto.charAt(0).toUpperCase() + texto.slice(1), faltan.length || necesitan.length || motivos.length ? { texto: 'Vale', fn: () => undefined } : undefined)
+    avisar(texto.charAt(0).toUpperCase() + texto.slice(1), faltan.length || necesitan.length || motivos.length || deTexturas.length ? { texto: 'Vale', fn: () => undefined } : undefined)
     // Carátulas de los nuevos, por detrás
     if (nuevos && leerAjustes().caratulasAuto) {
       const r = await buscarCaratulasPendientes()

@@ -129,6 +129,9 @@ El parche (`nucleos/ppsspp.patch`, con `patch -p1`, porque una parte es de un su
   - La función devuelve el control con la siguiente dirección y nunca llama a otra región, como en el de Dreamcast: nada de llamadas de cola entre módulos, que cierran Safari en el iPhone.
   - Las cuentas con vectores (VFPU), con SIMD donde se puede; lo que el traductor no sabe hacer va a la función del intérprete, instrucción a instrucción.
 - Medidas para el registro (`puchi_medida`, `nucleos/psp/PuchiMedida.h`) y el código del juego (`puchi_id`).
+- Texturas en HD (v0.90.0, `nucleos/psp/PuchiTexturas.inc`): el pack se lee de `/texturas/textures.zip`, con su carpeta y los códigos de juego que nombra en `/texturas/pack.txt`. El núcleo pide cada imagen a la app (`puchi_pedir_textura`), que la prepara en otro hilo, y la recoge entre dos fotogramas (`puchi_textura_sitio`, `puchi_textura_lista`); mientras, el juego usa la suya. Si el pack es de otra versión del juego, las texturas se buscan también sin su dirección de memoria. Como mucho, 128 MB en la memoria del núcleo: pasado el tope, fuera las que llevan más tiempo sin usarse.
+
+El descodificador va en su propio módulo, `texturas.js` y `texturas.wasm` (`nucleos/psp/texturas.cpp`, 0,8 MB, lo compila también `compilar_psp.sh`): PNG, DDS (BC1, BC2, BC3 y BC7, con `bcdec.h`), KTX2 de Basis Universal y ZIM, siempre a RGBA de 8 bits, porque Safari no admite todos los formatos comprimidos, y reducidos a la mitad las veces que haga falta. Las texturas con paleta de PPSSPP (`[indexed]`) las prepara el núcleo, en el hilo del juego.
 
 Prueba del traductor (`PRUEBAS=1 nucleos/compilar_psp.sh`, `nucleos/psp/prueba_ir.inc`, función `puchi_prueba`): programas al azar con las instrucciones del código intermedio, hechos por el traductor y por el intérprete, con los registros y la memoria comparados. 200.000 programas y 4 millones de instrucciones, de 149 tipos, sin diferencias.
 

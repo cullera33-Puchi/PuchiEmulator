@@ -7,7 +7,8 @@
  */
 import { Adelanto } from './adelanto'
 import type { Disco } from '../lib/discos'
-import { ficherosDelDisco, listaDeDiscos } from '../lib/discos'
+import { ficheroDelDisco, ficherosDelDisco, listaDeDiscos } from '../lib/discos'
+import type { PackTexturas } from '../lib/texturasPsp'
 import type { NombreNucleo } from '../lib/sistemas'
 import { mascaraConCorrer, mascaraConTurbo } from './mascaras'
 import { NO_ABRE, Nucleo, type FicheroSombreadores, type NucleoMotor } from './nucleo'
@@ -37,6 +38,8 @@ export interface ConfigMotor {
   rom?: ArrayBuffer
   /** El disco en los ficheros de la app, para la PlayStation (v0.37.0): el motor lo abre él mismo */
   disco?: Disco
+  /** Texturas en HD de PSP (v0.90.0): el .zip del pack, en la carpeta del disco, y hasta cuánto se agrandan */
+  texturas?: { fichero: string; pack: PackTexturas; escala: number }
   /** Tipo de mando del puerto 1, si no es el normal (PlayStation con palancas: DualShock, v0.38.0) */
   mando?: number
   /** Ficheros para /sistema antes de cargar (la BIOS de PlayStation del usuario, v0.37.0) */
@@ -250,6 +253,11 @@ export class Motor {
     for (const f of c.sistema ?? []) nucleo.escribirSistema(f.nombre, new Uint8Array(f.datos))
     if (c.sombreadores) nucleo.escribirSombreadores(c.sombreadores.map((f) => ({ nombre: f.nombre, datos: new Uint8Array(f.datos) })))
     const inicial = c.disco ? discoInicial(c.disco) : undefined
+    if (c.texturas && c.disco && nucleo instanceof Nucleo) {
+      // Sin el pack (borrado o dañado), el juego se abre igual con sus texturas
+      const fichero = await ficheroDelDisco(c.disco, c.texturas.fichero).catch(() => null)
+      if (fichero) nucleo.ponerTexturas({ ...c.texturas, fichero })
+    }
     const cargado = c.disco ? nucleo.cargarDisco(await ficherosDelDisco(c.disco), c.disco.principal, inicial, partida) : !!c.rom && nucleo.cargarJuego(new Uint8Array(c.rom), c.extension, partida, c.fichero)
     if (!cargado) {
       const porQue = nucleo.errorArranque?.()

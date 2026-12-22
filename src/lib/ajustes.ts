@@ -3,6 +3,7 @@
  * está disponible, la app funciona con los valores por defecto.
  */
 import type { DibujoN64, Resolucion3ds, ResolucionDc, ResolucionGc, ResolucionN64, ResolucionPsp, ResolucionPsx } from './resolucion'
+import type { TexturasPsp } from './texturasPsp'
 import { useSyncExternalStore } from 'react'
 import type { Sistema } from './sistemas'
 import type { IdTema, PaletaGb } from './temas'
@@ -74,6 +75,8 @@ export interface Ajustes {
   resolucionDc: ResolucionDc
   /** PSP (v0.88.0): resolución con la que dibuja, x1, x2 o x3 */
   resolucionPsp: ResolucionPsp
+  /** PSP (v0.90.0): el pack de texturas en HD de los juegos que lo tienen */
+  texturasPsp: TexturasPsp
   /** Nintendo 3DS (v0.89.0): resolución con la que dibuja, x1, x2 o x3 */
   resolucion3ds: Resolucion3ds
   /** Nintendo 3DS (v0.89.0): cómo se colocan sus dos pantallas; en cada consola, lo suyo */
@@ -253,6 +256,7 @@ export const POR_DEFECTO: Ajustes = {
   resolucionGc: '1',
   resolucionDc: '1',
   resolucionPsp: '2',
+  texturasPsp: 'ajustadas',
   resolucion3ds: '2',
   pantallas3ds: 'apiladas',
   traductorGc: true,

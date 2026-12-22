@@ -99,5 +99,9 @@ describe('resolución de PSP (v0.88.0)', () => {
     expect(medidaPsp('1')).toBe('480x272')
     expect(opcionesPsp({})).toEqual({ ppsspp_internal_resolution: '960x544' })
     expect(opcionesPsp({ resolucionPsp: '3' })).toEqual({ ppsspp_internal_resolution: '1440x816' })
+    // Las texturas en HD (v0.90.0), solo si el juego tiene su pack y no se han quitado
+    expect(opcionesPsp({ texturasPsp: 'ajustadas' })).toEqual({ ppsspp_internal_resolution: '960x544' })
+    expect(opcionesPsp({ texturasPsp: 'ajustadas' }, true)).toEqual({ ppsspp_internal_resolution: '960x544', ppsspp_texture_replacement: 'enabled' })
+    expect(opcionesPsp({ texturasPsp: 'no' }, true)).toEqual({ ppsspp_internal_resolution: '960x544' })
   })
 })

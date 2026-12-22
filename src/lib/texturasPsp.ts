@@ -1,0 +1,70 @@
+/**
+ * Packs de texturas en HD de PSP (v0.90.0, petición del usuario para Persona 3 Portable): un .zip como los de PPSSPP,
+ * con las imágenes y un «textures.ini» que dice a qué textura del juego sustituye cada una. Va con el juego, en su
+ * carpeta de OPFS, y el núcleo lo lee de ahí sin descomprimirlo.
+ */
+import { indiceZip, leerDeZip, type LeerTrozo } from './zipFichero'
+
+/** Cómo se cargan: `ajustadas` reduce las que tienen más detalle del que se ve con la resolución elegida */
+export type TexturasPsp = 'no' | 'ajustadas' | 'completas'
+
+export interface PackTexturas {
+  /** Carpeta del .zip con las texturas, con su barra final («» si están en la raíz) */
+  carpeta: string
+  imagenes: number
+  /** Códigos de juego que nombra el pack */
+  codigos: string[]
+}
+
+const IMAGEN = /\.(png|dds|ktx2|zim)$/i
+const INI = 'textures.ini'
+/** Un código de juego de PSP: ULUS10512, ULES01523, NPEZ00001… */
+const CODIGO = /\b([UN][A-Z]{3}\d{5})\b/g
+/** Nombre de una textura suelta: 24 cifras (dirección, colores y contenido), con su nivel o sin él */
+const CON_HASH = /^[0-9a-f]{24}(_\d+)?\.(png|dds|ktx2|zim)$/i
+
+/** Mira un .zip y dice qué pack de texturas lleva; null si no lleva ninguno */
+export async function reconocerTexturas(leer: LeerTrozo, tam: number, serie?: string): Promise<PackTexturas | null> {
+  const todas = await indiceZip(leer, tam)
+  if (!todas) return null
+  // Los Mac añaden una copia con datos suyos de cada fichero
+  const entradas = todas.filter((e) => !/(^|\/)(__MACOSX|\.[^/]*)(\/|$)/.test(e.nombre))
+  const imagenes = entradas.filter((e) => IMAGEN.test(e.nombre))
+  if (!imagenes.length) return null
+  const carpetaDe = (n: string) => n.slice(0, n.lastIndexOf('/') + 1)
+  const inis = entradas.filter((e) => e.nombre.slice(carpetaDe(e.nombre).length).toLowerCase() === INI)
+  // La carpeta con el código del juego y, si no, la de menos profundidad
+  const orden = (c: string) => (serie && c.toUpperCase().includes(serie) ? 0 : 1000) + c.split('/').length
+  let carpeta: string | undefined
+  let texto = ''
+  if (inis.length) {
+    const ini = inis.sort((a, b) => orden(carpetaDe(a.nombre)) - orden(carpetaDe(b.nombre)))[0]
+    carpeta = carpetaDe(ini.nombre)
+    texto = new TextDecoder().decode(await leerDeZip(leer, ini))
+  } else {
+    // Sin el fichero de ajustes, valen las que llevan el código de la textura en el nombre, todas en una carpeta
+    const carpetas = [...new Set(imagenes.filter((e) => CON_HASH.test(e.nombre.slice(carpetaDe(e.nombre).length))).map((e) => carpetaDe(e.nombre)))]
+    carpeta = carpetas.sort((a, b) => orden(a) - orden(b))[0]
+  }
+  if (carpeta === undefined) return null
+  const dentro = imagenes.filter((e) => e.nombre.startsWith(carpeta))
+  if (!dentro.length) return null
+  const codigos = [...new Set([...`${carpeta} ${texto}`.toUpperCase().matchAll(CODIGO)].map((m) => m[1]))]
+  return { carpeta, imagenes: dentro.length, codigos }
+}
+
+/** El pack nombra juegos y ninguno es este: las direcciones de memoria no coincidirán (otra región) */
+export const deOtraVersion = (pack: Pick<PackTexturas, 'codigos'>, serie?: string): boolean => !!serie && pack.codigos.length > 0 && !pack.codigos.includes(serie)
+
+/**
+ * Cuántas veces más grande que la original puede ser una textura: con la resolución x2, más de tres veces no se nota
+ * y ocupa mucho. Sin límite si se piden completas.
+ */
+export const escalaMaxima = (modo: TexturasPsp, factor: number): number => (modo === 'completas' ? 0 : Math.max(2, factor + 1))
+
+/** Los juegos de PSP a los que puede ir un pack: el que nombra o, si no nombra ninguno, todos */
+export function juegosParaElPack<J extends { sistema: string; serie?: string; disco?: unknown }>(juegos: J[], pack: PackTexturas): J[] {
+  const psp = juegos.filter((j) => j.sistema === 'psp' && j.disco)
+  const suyos = psp.filter((j) => !deOtraVersion(pack, j.serie) && pack.codigos.length > 0)
+  return suyos.length ? suyos : psp
+}

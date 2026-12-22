@@ -43,7 +43,7 @@ export interface MandoJuego {
  * Ajustes son los de por defecto para los juegos que no tienen los suyos.
  */
 /** Apartado «Pantalla» (v0.18.0): imagen, por juego. */
-export const CLAVES_PANTALLA = ['pantallaGrande', 'nitido', 'coloresConsola', 'snesAspecto', 'resolucionN64', 'resolucionPsx', 'resolucionGc', 'resolucionDc', 'resolucionPsp', 'resolucion3ds', 'pantallas3ds', 'traductorGc', 'dosHilosGc', 'sombreadoresGc', 'dibujoN64', 'redondeoPs2', 'redondeoVuPs2', 'filtroGlPs2', 'dosHilosPs2', 'dibujadoPs2', 'lotesPs2', 'esperasIopPs2', 'enLineaPs2', 'esperasEePs2', 'pantallasDS', 'tamanoMiniDS', 'filtro', 'intensidadFiltro', 'limite30'] as const
+export const CLAVES_PANTALLA = ['pantallaGrande', 'nitido', 'coloresConsola', 'snesAspecto', 'resolucionN64', 'resolucionPsx', 'resolucionGc', 'resolucionDc', 'resolucionPsp', 'texturasPsp', 'resolucion3ds', 'pantallas3ds', 'traductorGc', 'dosHilosGc', 'sombreadoresGc', 'dibujoN64', 'redondeoPs2', 'redondeoVuPs2', 'filtroGlPs2', 'dosHilosPs2', 'dibujadoPs2', 'lotesPs2', 'esperasIopPs2', 'enLineaPs2', 'esperasEePs2', 'pantallasDS', 'tamanoMiniDS', 'filtro', 'intensidadFiltro', 'limite30'] as const
 /** Apartado «Mando»: botones, por juego. */
 export const CLAVES_MANDO = ['escalaMando', 'modoMando', 'mano', 'opacidadMando'] as const
 export const CLAVES_CONTROL = [...CLAVES_PANTALLA, ...CLAVES_MANDO] as const
@@ -83,7 +83,7 @@ export function claveImagen(a: Ajustes, juegoId: string, sistema: Sistema): stri
   if (sistema === 'psx') return factorPsx(c.resolucionPsx)
   if (sistema === 'gc') return Object.values(opcionesGc(c)).join('|')
   if (sistema === 'dc') return factorDc(c.resolucionDc)
-  if (sistema === 'psp') return factorPsp(c.resolucionPsp)
+  if (sistema === 'psp') return `${factorPsp(c.resolucionPsp)}|${c.texturasPsp}`
   // PlayStation 2 (v0.59.4): Play! solo los lee al arrancar el disco
   if (sistema === 'ps2') return Object.values(opcionesPs2(c)).join('|')
   return ''
