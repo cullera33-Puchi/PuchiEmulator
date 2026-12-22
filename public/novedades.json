@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.93.0",
+    "fecha": "22/12/2026",
+    "cambios": [
+      "Ajustes, «Juego de PS Vita»: elige tu copia de Persona 4 Golden y te dice si vale o si le falta descifrar algo.",
+      "«Preparar los datos» saca el programa del juego y la lista de sus ficheros en .zip que admite el chat. El juego no se copia en la app.",
+      "Si después hace falta algo más, pega la petición que te dé en el chat y prepara solo esos trozos. También funciona en el navegador de un ordenador."
+    ]
+  },
+  {
     "version": "0.92.0",
     "fecha": "22/12/2026",
     "cambios": [

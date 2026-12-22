@@ -1,5 +1,15 @@
 # Cambios
 
+## 0.93.0 (22/12/2026)
+
+«Juego de PS Vita» en Ajustes, pedido por el usuario para poder pasar los datos de Persona 4 Golden: la PS Vita aún no está en la app.
+
+- Se elige la copia del juego (.zip, .vpk o, en un ordenador, la carpeta) y dice si se puede usar: programas y datos descifrados o no. Los programas ya descifrados pueden venir en otra carpeta y sustituyen a los del juego.
+- «Preparar los datos»: los programas, `param.sfo`, los ficheros pequeños, la lista de todos con su tamaño y sus primeros bytes, y los índices de los .cpk, en .zip de menos de 24 MB para el chat.
+- «Petición del chat»: un texto con los trozos que hacen falta («trozo desde largo ruta» o «fichero ruta») y prepara un .zip solo con eso.
+- El juego se lee por trozos, sin copiarlo ni cargarlo entero en la memoria; dentro de un .zip comprimido, se descomprime saltando hasta cada trozo (`src/lib/juegoVita.ts`, `src/componentes/DatosVita.tsx`).
+- La app no descifra nada ni lleva claves de Sony.
+
 ## 0.92.0 (22/12/2026)
 
 «Adelantar la imagen» para jugar en la tele, también en PlayStation y Neo Geo, pedido por el usuario.

@@ -3,7 +3,7 @@
  * seguridad, registro, aspecto y versión. Es una pantalla apilada: «‹ Juegos» o deslizar desde el
  * borde izquierdo para volver.
  */
-import { ArchiveRestore, ChevronLeft, ChevronRight, Disc, FolderOpen, Gamepad2, HardDrive, Image as ImageIcon, Info, ListChecks, Monitor, Moon, Palette, ScrollText, SunMoon, Tv, Volume2, type LucideIcon } from 'lucide-react'
+import { ArchiveRestore, ChevronLeft, ChevronRight, Disc, FolderOpen, Gamepad2, HardDrive, Joystick, Image as ImageIcon, Info, ListChecks, Monitor, Moon, Palette, ScrollText, SunMoon, Tv, Volume2, type LucideIcon } from 'lucide-react'
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useVolverDeslizando } from '../componentes/gestos'
@@ -27,6 +27,7 @@ import { buscarCaratulasPendientes } from '../lib/caratulasAuto'
 import { borrarCopia, borrarTodasLasCopias, crearCopia, listarCopias, restaurarCopia, tamanoCopias, type MetaCopia } from '../lib/seguridad'
 import { APP_VERSION, cargarNovedades, type Novedad } from '../lib/version'
 import { Comprobacion, useResumenComprobacion } from '../componentes/Comprobacion'
+import { DatosVita } from '../componentes/DatosVita'
 import { aplicarActualizacion, buscarActualizacion, useActualizacionPendiente } from '../lib/actualizacion'
 
 function useRegistro() {
@@ -38,7 +39,7 @@ function useRegistro() {
 const MOTIVOS: Record<MetaCopia['motivo'], string> = { diaria: 'Diaria', manual: 'Manual', previa: 'Antes de recuperar' }
 
 /** Apartados de Ajustes (v0.25.0): una lista corta, como en los Ajustes del iPhone, y una pantalla por apartado. */
-type Apartado = 'sonido' | 'pantalla' | 'mando' | 'tele' | 'cama' | 'temas' | 'caratulas' | 'bios' | 'partidas' | 'copias' | 'almacenamiento' | 'aspecto' | 'comprobacion' | 'registro' | 'acerca'
+type Apartado = 'sonido' | 'pantalla' | 'mando' | 'tele' | 'cama' | 'temas' | 'caratulas' | 'bios' | 'partidas' | 'copias' | 'almacenamiento' | 'aspecto' | 'vita' | 'comprobacion' | 'registro' | 'acerca'
 
 /** Consolas, núcleo, licencia y código fuente. */
 const NUCLEOS: [string, string, string, string][] = [
@@ -611,6 +612,7 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
     copias: { titulo: 'Copias de seguridad', icono: ArchiveRestore, color: '#34C759', valor: copias ? String(copias.length) : undefined },
     almacenamiento: { titulo: 'Almacenamiento', icono: HardDrive, color: '#8E8E93', valor: espacio ? tamano(espacio.usado) : undefined },
     aspecto: { titulo: 'Aspecto', icono: SunMoon, color: '#007AFF', valor: NOMBRE_TEMA[a.tema] },
+    vita: { titulo: 'Juego de PS Vita', icono: Joystick, color: '#0A3D91' },
     comprobacion: { titulo: 'Comprobación en el iPhone', icono: ListChecks, color: '#34C759', valor: resumenComprobacion },
     registro: { titulo: 'Registro', icono: ScrollText, color: '#8E8E93', valor: String(entradas) },
     acerca: { titulo: 'Acerca de', icono: Info, color: '#8E8E93', valor: APP_VERSION },
@@ -620,7 +622,7 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
     ['sonido', 'pantalla', 'mando', 'tele', 'cama', 'temas', 'caratulas', 'bios'],
     ['partidas', 'copias', 'almacenamiento'],
     ['aspecto'],
-    ['comprobacion', 'registro', 'acerca'],
+    ['vita', 'comprobacion', 'registro', 'acerca'],
   ]
 
   const contenido = (ap: Apartado) => {
@@ -1060,6 +1062,8 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
             <p className="pie-grupo">Si algo falla, envía la última partida (o copia el registro entero) y pégalo en el chat. No lleva nombres de juegos ni partidas.</p>
           </>
         )
+      case 'vita':
+        return <DatosVita />
       case 'comprobacion':
         return <Comprobacion recuentos={recuentos} />
       case 'acerca':

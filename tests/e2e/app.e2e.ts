@@ -517,6 +517,57 @@ test('buscar actualización en Ajustes, Acerca de (v0.45.0)', async ({ page }) =
   await expect(page.getByRole('link', { name: /Letra del sistema de GameCube.*Droid Sans.*Apache 2\.0/ })).toBeVisible()
 })
 
+test('juego de PS Vita en Ajustes: dice si la copia vale y prepara los .zip para el chat (v0.93.0)', async ({ page }) => {
+  const letras = (s: string) => new TextEncoder().encode(s)
+  const programa = (cifrado: number) => {
+    const b = new Uint8Array(3000)
+    b.set(letras('SCE\0'))
+    b[0x59] = 2
+    b[0x200 + 24] = cifrado
+    return b
+  }
+  // param.sfo con el título y el código
+  const sfo = new Uint8Array(120)
+  const v = new DataView(sfo.buffer)
+  sfo.set(letras('\0PSF'))
+  for (const [i, n] of [[8, 52], [12, 72], [16, 2], [20, 0x2040000], [24, 7], [28, 16], [32, 0], [36, 0x2040006], [40, 10], [44, 16], [48, 16]]) v.setUint32(i, n, true)
+  sfo.set(letras('TITLE\0TITLE_ID\0'), 52)
+  sfo.set(letras('Prueba\0'), 72)
+  sfo.set(letras('PUCH00001\0'), 88)
+  const datos = new Uint8Array(200_000).map((_, i) => (i ^ (i >> 7)) & 255)
+  datos.set(letras('CPK '))
+  const zip = (cifrado: number) => ({ name: 'juego.zip', mimeType: 'application/zip', buffer: Buffer.from(zipSync({ 'PUCH00001/eboot.bin': programa(cifrado), 'PUCH00001/data.cpk': datos, 'PUCH00001/sce_sys/param.sfo': sfo })) })
+
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Ajustes', exact: true }).click()
+  await page.getByRole('button', { name: 'Juego de PS Vita' }).click()
+  await page.getByTestId('selector-vita').setInputFiles({ name: 'nada.zip', mimeType: 'application/zip', buffer: Buffer.from(zipSync({ 'a.txt': letras('a') })) })
+  await expect(page.getByText(/No encuentro el juego/)).toBeVisible()
+  await page.getByTestId('selector-vita').setInputFiles(zip(1))
+  await expect(page.getByTestId('juego-vita')).toContainText('PUCH00001')
+  await expect(page.getByTestId('juego-vita')).toContainText('Cifrado (1 de 1)')
+  await expect(page.getByText(/Falta descifrar el programa/)).toBeVisible()
+  await page.getByTestId('selector-vita').setInputFiles(zip(2))
+  await expect(page.getByTestId('juego-vita')).toContainText('Descifrado')
+  await expect(page.getByText('Esta copia vale.')).toBeVisible()
+
+  // Sin hoja de compartir, el fichero se descarga
+  await page.evaluate(() => Object.defineProperty(navigator, 'canShare', { value: undefined, configurable: true }))
+  const guardado = async () => {
+    const [d] = await Promise.all([page.waitForEvent('download'), page.getByTestId('partes-vita').getByRole('button', { name: /^Guardar/ }).click()])
+    return { nombre: d.suggestedFilename(), contenido: unzipSync(new Uint8Array(readFileSync(await d.path()))) }
+  }
+  await page.getByRole('button', { name: 'Preparar los datos' }).click()
+  const uno = await guardado()
+  expect(uno.nombre).toMatch(/^PuchiEmulator-vita-datos-.*\.zip$/)
+  expect(Object.keys(uno.contenido).sort()).toEqual(['data.cpk@0x0', 'eboot.bin', 'ficheros.txt', 'sce_sys/param.sfo'])
+  await page.getByRole('textbox', { name: 'Petición del chat' }).fill('trozo 0x20000 1000 data.cpk')
+  await page.getByRole('button', { name: 'Preparar lo que pide' }).click()
+  await expect(page.getByText('Preparando')).toBeHidden()
+  const dos = await guardado()
+  expect(Buffer.from(dos.contenido['data.cpk@0x20000']).equals(Buffer.from(datos.subarray(0x20000, 0x20000 + 1000)))).toBe(true)
+})
+
 test('comprobación en el iPhone: marcar, recordar y enviar con el registro (v0.44.0)', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('button', { name: 'Ajustes', exact: true }).click()
