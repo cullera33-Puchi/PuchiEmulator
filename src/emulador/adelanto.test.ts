@@ -94,6 +94,25 @@ describe('adelantar la imagen', () => {
     expect(a.correcciones).toBe(1)
   })
 
+  it('un botón que cambia o un estado que se carga justo en la comprobación no es un desajuste (v0.86.0)', () => {
+    for (let cambio = 40; cambio < 110; cambio++)
+      for (const cargar of [false, true]) {
+        const real = new Consola()
+        const a = new Adelanto(espejoDe(new Consola()), 6)
+        for (let t = 0; t < 130; t++) {
+          const b = !cargar && t >= cambio ? 1 : 0
+          if (cargar && t === cambio) {
+            real.valor = 12345
+            a.olvidar()
+          }
+          real.botones(b)
+          real.fotograma()
+          a.paso(real, b, () => b)
+        }
+        expect([cambio, a.desajustes, a.correcciones]).toEqual([cambio, 0, 2])
+      }
+  })
+
   it('si el espejo se desvía, se da cuenta y vuelve a copiar', () => {
     const real = new Consola()
     const espejo = new Consola()

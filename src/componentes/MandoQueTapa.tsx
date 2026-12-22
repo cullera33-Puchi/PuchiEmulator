@@ -38,13 +38,13 @@ function AjusteZona({ fraccion, alGuardar, alCancelar }: { fraccion: number | un
       <div className="absolute inset-x-0 bottom-0 bg-[repeating-linear-gradient(45deg,#27272a_0,#27272a_10px,#18181b_10px,#18181b_20px)]" style={{ top: y }} />
       <div className="absolute inset-x-0 h-1 bg-acento" style={{ top: y - 2 }} data-testid="linea-tapa" />
       <div className="absolute inset-x-0 px-4 text-center" style={{ top: 'calc(env(safe-area-inset-top) + 20px)' }}>
-        <p className="text-[17px] font-semibold">Zona que tapa el mando</p>
-        <p className="mt-1 text-[15px] text-zinc-300">Pon el mando y arrastra la línea hasta su borde de arriba.</p>
+        <p className="texto-17 font-semibold">Zona que tapa el mando</p>
+        <p className="mt-1 texto-15 text-zinc-300">Pon el mando y arrastra la línea hasta su borde de arriba.</p>
         <div className="mt-4 flex justify-center gap-3" onPointerDown={(e) => e.stopPropagation()}>
-          <button className="rounded-full bg-zinc-600 px-5 py-2 text-[17px]" onClick={alCancelar}>
+          <button className="rounded-full bg-zinc-600 px-5 py-2 texto-17" onClick={alCancelar}>
             Cancelar
           </button>
-          <button className="rounded-full bg-acento px-5 py-2 text-[17px] font-semibold text-white" onClick={() => alGuardar(fraccionDeLimite(y))}>
+          <button className="rounded-full bg-acento px-5 py-2 texto-17 font-semibold text-white" onClick={() => alGuardar(fraccionDeLimite(y))}>
             Guardar
           </button>
         </div>
@@ -77,7 +77,7 @@ export function MandoQueTapa() {
           <div className="separador" />
           <button className="fila justify-between text-acento dark:text-acento-oscuro" onClick={() => setAjustando(true)}>
             <span>Ajustar la zona tapada</span>
-            {fisico.limiteTapa === undefined && <span className="text-[15px] text-zinc-500">Sin ajustar</span>}
+            {fisico.limiteTapa === undefined && <span className="texto-15 text-zinc-500">Sin ajustar</span>}
           </button>
         </>
       )}

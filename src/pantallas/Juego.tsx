@@ -5,6 +5,7 @@
  */
 import { BedDouble, BookOpen, Check, ChevronRight, Disc, RotateCw, Wind, FastForward, Pencil, FolderOpen, Gamepad2, Menu, Monitor, Moon, NotebookPen, Palette, Play, Rewind, RotateCcw, Save, Upload, Volume1, Volume2, VolumeX, X, ScrollText, Sparkles, Camera, Share, FileCode, Gauge, Turtle, ArrowUpDown, Tv } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { CapturaEstado } from '../componentes/CapturaEstado'
 import { Mando } from '../componentes/Mando'
 import { Hoja, Interruptor, Segmentado, useInterfaz } from '../componentes/Interfaz'
 import { etiquetaFactor, factorGc, factorPsx, medidaN64, opcionesDibujoN64, opcionesGc, opcionesPsx, reduccionPsx } from '../lib/resolucion'
@@ -53,6 +54,8 @@ import { estadoSueno, MINUTOS_SUENO, textoRestante } from '../lib/sueno'
 interface Props {
   id: string
   reanudar: boolean
+  /** Estado guardado con el que abrir (v0.86.0), elegido en las opciones del juego */
+  cargar?: Ranura
   alSalir: () => void
 }
 
@@ -70,7 +73,7 @@ function pruebaTraductorGc(): Record<string, string> {
   }
 }
 
-export function Juego({ id, reanudar, alSalir }: Props) {
+export function Juego({ id, reanudar, cargar, alSalir }: Props) {
   const ajustes = useAjustes()
   const { avisar, confirmar, quitarAviso } = useInterfaz()
   // Al entrar, fuera el aviso de la biblioteca (v0.46.0): su «Deshacer» (de importar una partida, de quitar
@@ -518,6 +521,15 @@ export function Juego({ id, reanudar, alSalir }: Props) {
             await creada.ponerTrucos(guardados.trucos)
             setTrucosPuestos(guardados.trucos.filter((t) => t.activo).length)
           }
+        }
+        // Abierto con uno de sus estados (v0.86.0): se carga encima, con el juego aún parado, y «Deshacer»
+        // vuelve a donde se dejó
+        if (cargar && !reabrir && !cancelado) {
+          const abierta = creada
+          const ok = await conAviso('abrir con un estado', () => abierta.cargarEstado(cargar))
+          if (cancelado) return
+          if (ok) avisar(cargar === 'rapida' ? 'Guardado rápido cargado' : 'Estado cargado', { fn: () => void abierta.deshacerCarga() })
+          else avisar('No se ha podido cargar el estado')
         }
         setCargando(false)
         // Si la app ha pasado a segundo plano mientras cargaba (v0.43.2), no arranca sola: el hilo
@@ -1239,7 +1251,7 @@ export function Juego({ id, reanudar, alSalir }: Props) {
           aria-label={velocidad < 1 ? `Cámara lenta (${textoVelocidad(velocidad)}): volver a la velocidad normal` : `Avance rápido (${velocidad > 1 ? textoVelocidad(velocidad) : 'desactivado'})`}
           onClick={() => ponerVelocidad(siguienteVelocidad(velocidad))}
         >
-          {velocidad !== 1 ? <span className={`${velocidad < 1 ? 'text-[12px]' : 'text-[14px]'} font-bold`}>{textoVelocidad(velocidad)}</span> : <FastForward size={20} />}
+          {velocidad !== 1 ? <span className={`${velocidad < 1 ? 'texto-12' : 'texto-14'} font-bold`}>{textoVelocidad(velocidad)}</span> : <FastForward size={20} />}
         </button>
       </div>
 
@@ -1249,21 +1261,21 @@ export function Juego({ id, reanudar, alSalir }: Props) {
         <div className="absolute inset-0 z-10 grid place-items-center bg-black/80 p-8 text-center" data-capa-mando={error ? '' : undefined}>
           {error ? (
             <div>
-              <p className="text-[17px] font-semibold">{cargando ? 'No se ha podido abrir el juego' : 'El juego se ha parado'}</p>
-              <p className="mt-2 text-[15px] text-zinc-400">{error}</p>
+              <p className="texto-17 font-semibold">{cargando ? 'No se ha podido abrir el juego' : 'El juego se ha parado'}</p>
+              <p className="mt-2 texto-15 text-zinc-400">{error}</p>
               <button className="boton-lleno mt-6" onClick={alSalir}>
                 Volver a la biblioteca
               </button>
             </div>
           ) : (
-            <p className="text-[15px] text-zinc-400">Cargando…</p>
+            <p className="texto-15 text-zinc-400">Cargando…</p>
           )}
         </div>
       )}
 
       {saliendo && (
         <div className="absolute inset-0 z-20 grid place-items-center bg-black/60" data-testid="saliendo">
-          <p className="text-[15px] text-zinc-300">Guardando…</p>
+          <p className="texto-15 text-zinc-300">Guardando…</p>
         </div>
       )}
 
@@ -1273,11 +1285,11 @@ export function Juego({ id, reanudar, alSalir }: Props) {
             <span className="grid size-16 place-items-center rounded-full bg-white/15">
               <Play size={30} />
             </span>
-            <span className="text-[17px] font-semibold">En pausa</span>
+            <span className="texto-17 font-semibold">En pausa</span>
             {motivoPausa === 'inactividad' && (
-              <span className="max-w-64 text-center text-[13px] text-zinc-400">Llevabas {ajustes.pausaSinTocar} minutos sin tocar nada. La partida está guardada.</span>
+              <span className="max-w-64 text-center texto-13 text-zinc-400">Llevabas {ajustes.pausaSinTocar} minutos sin tocar nada. La partida está guardada.</span>
             )}
-            <span className="text-[13px] text-zinc-400">Toca para seguir</span>
+            <span className="texto-13 text-zinc-400">Toca para seguir</span>
           </span>
         </button>
       )}
@@ -1296,8 +1308,8 @@ export function Juego({ id, reanudar, alSalir }: Props) {
         <button className="absolute inset-0 z-10 grid place-items-center bg-black/85 p-8 text-center" onClick={() => cambiarTapa(false)} data-capa-mando data-testid="tapa-cerrada">
           <span className="flex flex-col items-center gap-3">
             <BookOpen size={40} strokeWidth={1.5} className="text-zinc-400" />
-            <span className="text-[17px] font-semibold">Tapa cerrada</span>
-            <span className="text-[13px] text-zinc-400">Toca para abrirla</span>
+            <span className="texto-17 font-semibold">Tapa cerrada</span>
+            <span className="texto-13 text-zinc-400">Toca para abrirla</span>
           </span>
         </button>
       )}
@@ -1306,8 +1318,8 @@ export function Juego({ id, reanudar, alSalir }: Props) {
         <div className="absolute inset-0 z-20 grid place-items-center bg-black p-8 text-center" data-capa-mando data-testid="hora-de-dormir">
           <div className="flex flex-col items-center gap-3">
             <BedDouble size={44} strokeWidth={1.5} className="text-zinc-400" />
-            <p className="text-[20px] font-semibold">Hora de dormir</p>
-            <p className="text-[15px] text-zinc-400">La partida está guardada. Mañana sigues donde lo dejaste.</p>
+            <p className="texto-20 font-semibold">Hora de dormir</p>
+            <p className="texto-15 text-zinc-400">La partida está guardada. Mañana sigues donde lo dejaste.</p>
             <button
               className="boton-texto mt-4 py-2"
               onClick={() => {
@@ -1521,7 +1533,7 @@ export function Juego({ id, reanudar, alSalir }: Props) {
               aria-label="Volumen del juego"
               className="deslizador flex-1"
             />
-            <span className="w-14 shrink-0 whitespace-nowrap text-right text-zinc-500 tabular-nums">{Math.round(ajustes.volumen * 100)} %</span>
+            <span className="min-w-14 shrink-0 whitespace-nowrap text-right text-zinc-500 tabular-nums">{Math.round(ajustes.volumen * 100)} %</span>
           </div>
           <div className="separador" />
           <div className="fila flex-col items-stretch gap-2 py-3">
@@ -1615,10 +1627,10 @@ export function Juego({ id, reanudar, alSalir }: Props) {
               <div key={r}>
                 {i > 0 && <div className="separador" />}
                 <div className="fila">
-                  <Captura estado={e} />
+                  <CapturaEstado estado={e} />
                   <div className="min-w-0 flex-1">
                     <p className="truncate">{e?.nombre ?? `Ranura ${r}`}</p>
-                    <p className="truncate text-[13px] text-zinc-500">{e ? `${e.nombre ? `Ranura ${r}, ` : ''}${cuando(e.fecha)}${discoDe(e)}` : 'Vacía'}</p>
+                    <p className="truncate texto-13 text-zinc-500">{e ? `${e.nombre ? `Ranura ${r}, ` : ''}${cuando(e.fecha)}${discoDe(e)}` : 'Vacía'}</p>
                   </div>
                   {e && (
                     <button className="boton-icono" aria-label={`Poner nombre a la ranura ${r}`} onClick={() => void renombrar(r)}>
@@ -1642,23 +1654,5 @@ export function Juego({ id, reanudar, alSalir }: Props) {
       </Hoja>
     </div>
     </div>
-  )
-}
-
-function Captura({ estado }: { estado?: ResumenEstado }) {
-  const [url, setUrl] = useState<string | null>(null)
-  useEffect(() => {
-    if (!estado?.captura) {
-      setUrl(null)
-      return
-    }
-    const u = URL.createObjectURL(new Blob([estado.captura], { type: 'image/png' }))
-    setUrl(u)
-    return () => URL.revokeObjectURL(u)
-  }, [estado])
-  return (
-    <span className="grid h-10 w-14 shrink-0 place-items-center overflow-hidden rounded-md bg-zinc-200 dark:bg-zinc-800">
-      {url && <img src={url} alt="" className="h-full w-full object-cover [image-rendering:pixelated]" />}
-    </span>
   )
 }

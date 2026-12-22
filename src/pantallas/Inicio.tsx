@@ -5,13 +5,15 @@
  */
 import { actualizarUrls, type UrlGuardada } from '../lib/urlsCaratulas'
 import { BarChart3, ChevronRight, Ellipsis, Play, Plus, Search, Settings, ShieldCheck, X } from 'lucide-react'
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ButtonHTMLAttributes } from 'react'
 import { useAnadirJuegos } from '../componentes/AnadirJuegos'
 import { DibujoConsola } from '../componentes/Consolas'
+import { usePulsacionLarga } from '../componentes/gestos'
 import { Hoja, useInterfaz } from '../componentes/Interfaz'
+import { useOpcionesJuego } from '../componentes/OpcionesJuego'
 import { altavoz } from '../emulador/audio'
 import { leerAjustes, useAjustes } from '../lib/ajustes'
-import { borrarCaratula, contarPartidas, guardarCaratula, hayEstado, leerCaratula, listarCaratulas, listarJuegos, listarSesiones, type Juego } from '../lib/almacen'
+import { borrarCaratula, contarPartidas, guardarCaratula, hayEstado, leerCaratula, listarCaratulas, listarJuegos, listarSesiones, type Juego, type Ranura } from '../lib/almacen'
 import { duracion, type SesionJuego } from '../lib/estadisticas'
 import { reducirImagen } from '../lib/caratulas'
 import { limpiarDiscosQuitados, revisarRoms, ordenarConsolas, prepararBiblioteca, seguirJugando } from '../lib/biblioteca'
@@ -28,7 +30,8 @@ interface Props {
   activa?: boolean
   alEstadisticas: () => void
   alAbrirConsola: (c: Consola) => void
-  alJugar: (juego: Juego, reanudar: boolean) => void
+  /** `cargar`: el estado guardado con el que abrir, en lugar de donde se dejó (v0.86.0) */
+  alJugar: (juego: Juego, reanudar: boolean, cargar?: Ranura) => void
   alAjustes: () => void
 }
 
@@ -140,6 +143,8 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alJugar,
   }
 
   const anadir = useAnadirJuegos(recargar)
+  // Mantener pulsada una carátula (v0.86.0): las mismas opciones que en la biblioteca
+  const opcionesJuego = useOpcionesJuego({ alJugar, alCambiar: recargar })
 
   const tiempoDe = (id: string) => sesiones.filter((x) => x.juegoId === id).reduce((a, x) => a + x.ms, 0)
 
@@ -196,7 +201,7 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alJugar,
   return (
     <div className="mx-auto min-h-dvh max-w-lg px-4" style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 24px)' }}>
       <div className="cabecera-fija sticky top-0 z-10 -mx-4 mb-3 flex items-center justify-between bg-[#F2F2F7]/85 px-4 backdrop-blur-xl dark:bg-black/85">
-        <h1 className="text-[22px] font-bold">Consolas</h1>
+        <h1 className="texto-22 font-bold">Consolas</h1>
         <div className="-mr-2 flex items-center">
           {sesiones.length > 0 && (
             <button className="boton-icono" aria-label="Estadísticas" onClick={alEstadisticas}>
@@ -221,8 +226,8 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alJugar,
       {/* Buscador (v0.29.0): el campo está siempre en la página, plegado, para poder enfocarlo en
           el mismo toque del icono (si no, el iPhone no saca el teclado) */}
       {!!juegos?.length && (
-        <div className={`flex items-center gap-2 overflow-hidden transition-[height,margin] duration-200 ${buscando ? 'mb-4 h-9' : 'h-0'}`} aria-hidden={!buscando}>
-          <label className="flex h-9 min-w-0 flex-1 items-center gap-1.5 rounded-[10px] bg-zinc-200/80 px-2 text-zinc-500 dark:bg-zinc-800">
+        <div className={`flex items-center gap-2 overflow-hidden transition-[height,margin] duration-200 ${buscando ? 'mb-4 h-9 letra-grande:h-11' : 'h-0'}`} aria-hidden={!buscando}>
+          <label className="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-[10px] bg-zinc-200/80 px-2 text-zinc-500 dark:bg-zinc-800">
             <Search size={17} className="shrink-0" />
             <input
               ref={campoBusqueda}
@@ -234,7 +239,7 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alJugar,
               aria-label="Buscar en todas las consolas"
               enterKeyHint="search"
               tabIndex={buscando ? 0 : -1}
-              className="h-full min-w-0 flex-1 bg-transparent text-[17px] text-black outline-none placeholder:text-zinc-500 dark:text-white [&::-webkit-search-cancel-button]:hidden"
+              className="h-full min-w-0 flex-1 bg-transparent texto-17 text-black outline-none placeholder:text-zinc-500 dark:text-white [&::-webkit-search-cancel-button]:hidden"
             />
             {texto && (
               <button className="grid size-6 shrink-0 place-items-center rounded-full bg-zinc-400 text-white dark:bg-zinc-600" aria-label="Borrar la búsqueda" onClick={() => setTexto('')}>
@@ -261,7 +266,8 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alJugar,
                 {resultados.map((j, i) => (
                   <div key={j.id}>
                     {i > 0 && <div className="separador ml-[68px]" />}
-                    <button
+                    <BotonLargo
+                      alMantener={() => void opcionesJuego.abrir(j)}
                       className="fila gap-3 py-2 active:opacity-70"
                       aria-label={`${j.nombre}, ${SISTEMAS[j.sistema].nombre}: jugar`}
                       onClick={() => {
@@ -274,13 +280,13 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alJugar,
                       </span>
                       <span className="min-w-0 flex-1">
                         <span className="block truncate">{j.nombre}</span>
-                        <span className="block truncate text-[13px] text-zinc-500">
+                        <span className="block truncate texto-13 text-zinc-500">
                           {SISTEMAS[j.sistema].nombre}
                           {j.ultimaVez ? `, ${cuando(j.ultimaVez)}` : ''}
                         </span>
                       </span>
                       <Play size={18} className="shrink-0 text-acento dark:text-acento-oscuro" fill="currentColor" />
-                    </button>
+                    </BotonLargo>
                   </div>
                 ))}
               </div>
@@ -317,7 +323,8 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alJugar,
           <p className="cabecera-grupo">Seguir jugando</p>
           {/* Fila deslizable (v0.26.0): el último juego más grande, con su botón de jugar */}
           <div className="sin-barra -mx-4 mb-5 flex items-start snap-x snap-mandatory scroll-px-4 gap-3 overflow-x-auto px-4 pb-1" data-testid="seguir-jugando" data-foco-inicial>
-            <button
+            <BotonLargo
+              alMantener={() => void opcionesJuego.abrir(ultimo.juego)}
               className="w-[150px] shrink-0 snap-start text-left active:opacity-70"
               aria-label={`Seguir jugando a ${ultimo.juego.nombre}`}
               onClick={() => {
@@ -329,24 +336,25 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alJugar,
                 {ultimo.caratula ? (
                   <img decoding="sync" src={ultimo.caratula} alt="" className="h-full w-full object-cover" />
                 ) : (
-                  <span className="flex h-full items-end p-2.5 pr-12 text-[14px] leading-tight font-semibold text-white">{ultimo.juego.nombre}</span>
+                  <span className="flex h-full items-end p-2.5 pr-12 texto-14 leading-tight font-semibold text-white">{ultimo.juego.nombre}</span>
                 )}
                 <span className="absolute right-2 bottom-2 grid size-9 place-items-center rounded-full bg-acento text-white shadow-md dark:bg-acento-oscuro">
                   <Play size={17} fill="currentColor" />
                 </span>
               </span>
-              <span className="mt-1.5 block truncate text-[14px] font-semibold">{ultimo.juego.nombre}</span>
-              <span className="block truncate text-[12px] text-zinc-500">{SISTEMAS[ultimo.juego.sistema].nombre}</span>
-              <span className="block truncate text-[12px] text-zinc-500">
+              <span className="mt-1.5 block truncate texto-14 font-semibold">{ultimo.juego.nombre}</span>
+              <span className="block truncate texto-12 text-zinc-500">{SISTEMAS[ultimo.juego.sistema].nombre}</span>
+              <span className="block truncate texto-12 text-zinc-500">
                 {cuando(ultimo.juego.ultimaVez ?? 0)}
                 {tiempoDe(ultimo.juego.id) > 0 && `, ${duracion(tiempoDe(ultimo.juego.id))}`}
               </span>
-            </button>
+            </BotonLargo>
             {recientes.length > 1 && (
               <div className="flex shrink-0 gap-3" data-testid="otros-recientes">
                 {recientes.slice(1).map((r) => (
-                  <button
+                  <BotonLargo
                     key={r.juego.id}
+                    alMantener={() => void opcionesJuego.abrir(r.juego)}
                     className="w-24 shrink-0 snap-start text-left active:opacity-70"
                     aria-label={`${r.juego.nombre}, ${SISTEMAS[r.juego.sistema].nombre}: seguir`}
                     onClick={() => {
@@ -358,12 +366,12 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alJugar,
                       {r.caratula ? (
                         <img decoding="sync" src={r.caratula} alt="" className="h-full w-full object-cover" />
                       ) : (
-                        <span className="flex h-full items-end p-1.5 text-[11px] leading-tight font-semibold text-white">{r.juego.nombre}</span>
+                        <span className="flex h-full items-end p-1.5 texto-11 leading-tight font-semibold text-white">{r.juego.nombre}</span>
                       )}
                     </span>
-                    <span className="mt-1.5 block truncate text-[12px] text-zinc-600 dark:text-zinc-400">{r.juego.nombre}</span>
-                    <span className="block truncate text-[12px] text-zinc-500">{cuando(r.juego.ultimaVez ?? 0)}</span>
-                  </button>
+                    <span className="mt-1.5 block truncate texto-12 text-zinc-600 dark:text-zinc-400">{r.juego.nombre}</span>
+                    <span className="block truncate texto-12 text-zinc-500">{cuando(r.juego.ultimaVez ?? 0)}</span>
+                  </BotonLargo>
                 ))}
               </div>
             )}
@@ -381,7 +389,8 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alJugar,
           const foto = fotos.get(claveFotoConsola(s))
           return (
             <div key={s} className="relative">
-              <button
+              <BotonLargo
+                alMantener={() => setOpciones(s)}
                 className="relative flex h-full min-h-[142px] w-full flex-col overflow-hidden rounded-2xl bg-white p-3 text-left shadow-sm transition-transform active:scale-[0.97] dark:bg-zinc-900"
                 aria-label={`${info.nombre}, ${n ? plural(n, 'juego', 'juegos') : 'sin juegos'}`}
                 onClick={() => alAbrirConsola(s)}
@@ -390,9 +399,9 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alJugar,
                 <span className="relative z-[1] flex h-[78px] items-center justify-center px-5 [&_svg]:max-w-full">
                   {foto ? <img decoding="sync" src={foto} alt="" className="h-full w-full rounded-xl object-cover" /> : <DibujoConsola consola={s} />}
                 </span>
-                <span className="relative z-[1] mt-2 block text-[15px] leading-tight font-semibold">{info.titulo}</span>
-                <span className="relative z-[1] block text-[13px] text-zinc-500">{n ? plural(n, 'juego', 'juegos') : 'Sin juegos'}</span>
-              </button>
+                <span className="relative z-[1] mt-2 block texto-15 leading-tight font-semibold">{info.titulo}</span>
+                <span className="relative z-[1] block texto-13 text-zinc-500">{n ? plural(n, 'juego', 'juegos') : 'Sin juegos'}</span>
+              </BotonLargo>
               <button className="absolute top-1.5 right-1.5 z-[2] grid size-8 place-items-center rounded-full text-zinc-500 active:opacity-50 dark:text-zinc-400" data-opciones aria-label={`Opciones de ${info.nombre}`} onClick={() => setOpciones(s)}>
                 <Ellipsis size={18} />
               </button>
@@ -401,9 +410,9 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alJugar,
         })}
         {orden.conJuegos.length > 0 && orden.sinJuegos.length > 0 && (
           <div className={`lista flex flex-col justify-center py-1 ${orden.conJuegos.length % 2 === 0 ? 'col-span-2' : ''}`} data-testid="sin-juegos">
-            <p className="px-3 pt-2 pb-1 text-[13px] text-zinc-500">Sin juegos</p>
+            <p className="px-3 pt-2 pb-1 texto-13 text-zinc-500">Sin juegos</p>
             {orden.sinJuegos.map((s) => (
-              <button key={s} className="flex items-center gap-1 px-3 py-1.5 text-left text-[15px] leading-tight active:opacity-50" aria-label={`${CONSOLAS_APP[s].nombre}, sin juegos`} onClick={() => alAbrirConsola(s)}>
+              <button key={s} className="flex items-center gap-1 px-3 py-1.5 text-left texto-15 leading-tight active:opacity-50" aria-label={`${CONSOLAS_APP[s].nombre}, sin juegos`} onClick={() => alAbrirConsola(s)}>
                 {/* Icono pequeño de la consola (v0.81.3) */}
                 <span className="mr-2 flex h-7 w-10 shrink-0 items-center justify-center [&_svg]:max-w-full" aria-hidden>
                   <DibujoConsola consola={s} />
@@ -419,6 +428,7 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alJugar,
         </>
       )}
 
+      {opcionesJuego.elementos}
       <Hoja abierta={!!opciones} alCerrar={() => setOpciones(null)} titulo={opciones ? CONSOLAS_APP[opciones].nombre : undefined}>
         {opciones && (
           <>
@@ -444,6 +454,21 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alJugar,
   )
 }
 
+/** Un botón con otra acción al mantenerlo pulsado (v0.86.0) */
+function BotonLargo({ alMantener, onClick, className, ...resto }: { alMantener: () => void } & ButtonHTMLAttributes<HTMLButtonElement>) {
+  const { fueLarga, ...gestos } = usePulsacionLarga(alMantener)
+  return (
+    <button
+      {...resto}
+      {...gestos}
+      className={`${className ?? ''} touch-manipulation`}
+      onClick={(e) => {
+        if (!fueLarga()) onClick?.(e)
+      }}
+    />
+  )
+}
+
 /**
  * Recordatorio de la copia de partidas (v0.14.0): si se borran los datos de la app o se cambia de
  * iPhone, lo único que queda es la copia guardada en Archivos.
@@ -456,8 +481,8 @@ function AvisoCopia({ dias, partidas, alGuardar }: { dias: number | null; partid
           <ShieldCheck size={20} />
         </span>
         <div className="min-w-0 flex-1">
-          <p className="text-[15px] font-semibold">Guarda una copia de tus partidas</p>
-          <p className="mt-0.5 text-[13px] text-zinc-500">
+          <p className="texto-15 font-semibold">Guarda una copia de tus partidas</p>
+          <p className="mt-0.5 texto-13 text-zinc-500">
             {dias === null ? 'Aún no has guardado ninguna fuera del iPhone.' : `La última es de hace ${plural(dias, 'día', 'días')}.`} Si se borran los datos de la app o
             cambias de iPhone, la copia en Archivos es lo que te queda ({plural(partidas, 'partida', 'partidas')}).
           </p>

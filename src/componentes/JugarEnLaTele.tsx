@@ -172,13 +172,13 @@ function MedirRetraso({ alCerrar, alUsar }: { alCerrar: () => void; alUsar: (ms:
     >
       {!listo ? (
         <div className="flex flex-col items-center">
-          <p className="text-[17px] font-semibold">Mira la tele y pulsa a la vez que el destello</p>
-          <p className="mt-1 max-w-sm text-[15px] text-zinc-400">Con el mando o tocando la pantalla. El anillo te marca el ritmo: pulsa justo cuando toca el círculo.</p>
+          <p className="texto-17 font-semibold">Mira la tele y pulsa a la vez que el destello</p>
+          <p className="mt-1 max-w-sm texto-15 text-zinc-400">Con el mando o tocando la pantalla. El anillo te marca el ritmo: pulsa justo cuando toca el círculo.</p>
           <div className="relative my-16 size-24">
             <div ref={circulo} className="absolute inset-0 rounded-full bg-[#3a3a3c]" />
             <div ref={anillo} className="absolute inset-0 rounded-full border-4 border-white" />
           </div>
-          <p className="text-[15px] text-zinc-400 tabular-nums" data-testid="pulsaciones">
+          <p className="texto-15 text-zinc-400 tabular-nums" data-testid="pulsaciones">
             {desfases.length} de {PULSACIONES}
           </p>
           <button className="boton-texto mt-4 py-2" onClick={alCerrar}>
@@ -187,8 +187,8 @@ function MedirRetraso({ alCerrar, alUsar }: { alCerrar: () => void; alUsar: (ms:
         </div>
       ) : (
         <div className="flex max-w-sm flex-col items-center">
-          <p className="text-[34px] font-bold tabular-nums">{resultado?.ms ?? 0} ms</p>
-          <p className="mt-1 text-[15px] text-zinc-400">
+          <p className="texto-34 font-bold tabular-nums">{resultado?.ms ?? 0} ms</p>
+          <p className="mt-1 texto-15 text-zinc-400">
             {resultado?.regular ? 'Es lo que tarda en verse en la tele lo que dibuja el iPhone.' : 'Las pulsaciones han sido muy distintas entre sí: mejor repítelo.'}
           </p>
           <button className="boton-lleno mt-6" onClick={() => alUsar(resultado?.ms ?? 0)}>

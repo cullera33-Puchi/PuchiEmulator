@@ -61,7 +61,7 @@ export function EditorNotas({ juegoId, oscura, alCambiar }: { juegoId: string; o
         placeholder="Dónde te quedaste, contraseñas, lo que te falta por hacer…"
         aria-label="Notas del juego"
         rows={8}
-        className={`block w-full resize-none rounded-xl p-3 text-[17px] leading-snug outline-none ${oscura ? 'bg-zinc-800 text-white placeholder:text-zinc-500' : 'bg-white placeholder:text-zinc-400 dark:bg-zinc-900'}`}
+        className={`block w-full resize-none rounded-xl p-3 texto-17 leading-snug outline-none ${oscura ? 'bg-zinc-800 text-white placeholder:text-zinc-500' : 'bg-white placeholder:text-zinc-400 dark:bg-zinc-900'}`}
       />
       <p className="pie-grupo">{estado === 'guardando' ? 'Guardando…' : estado === 'guardada' ? 'Guardada' : fecha ? `Última vez, ${cuando(fecha)}` : 'Se guarda sola mientras escribes.'}</p>
     </div>

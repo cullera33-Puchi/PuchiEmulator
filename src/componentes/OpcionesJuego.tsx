@@ -1,0 +1,402 @@
+/**
+ * Las opciones de un juego (v0.86.0, antes solo en la biblioteca): seguir, empezar de cero, abrir uno de sus
+ * estados, favorito, notas, estado, carátula, nombre, partida en un fichero y quitarlo. Se abren al mantener
+ * pulsada su carátula en el inicio o en la biblioteca, con «…» o con X o Y en el mando.
+ */
+import { Check, ChevronRight, NotebookPen, Play, Star } from 'lucide-react'
+import { useRef, useState, type ReactElement } from 'react'
+import { altavoz } from '../emulador/audio'
+import { leerAjustes } from '../lib/ajustes'
+import {
+  actualizarJuego,
+  borrarEstado,
+  borrarProgreso,
+  borrarSoloPartida,
+  estadosDe,
+  guardarPartida,
+  importarProgreso,
+  leerCaratula,
+  leerEstado,
+  leerNota,
+  leerPartida,
+  listarSesiones,
+  RANURAS_USUARIO,
+  resumenEstados,
+  type EstadoJuego,
+  type Juego,
+  type Ranura,
+  type ResumenEstado,
+} from '../lib/almacen'
+import { conEstado as estadoNuevo, ESTADOS, estadoDe, NOMBRE_ESTADO, quitarDeLaBiblioteca } from '../lib/biblioteca'
+import { compartirFichero } from '../lib/copias'
+import { duracion, porJuego } from '../lib/estadisticas'
+import { cuando, plural, tamano } from '../lib/formato'
+import { avisoTamano, extensionPartida, nombreFicheroPartida, problemaPartida } from '../lib/partidaFichero'
+import { registrar } from '../lib/registro'
+import { crearCopia } from '../lib/seguridad'
+import { SISTEMAS } from '../lib/sistemas'
+import { CapturaEstado } from './CapturaEstado'
+import { HojaCaratula } from './HojaCaratula'
+import { Hoja, useInterfaz } from './Interfaz'
+import { EditorNotas } from './Notas'
+
+/** Los estados que se pueden abrir desde aquí; el de seguir donde se dejó ya es «Seguir donde lo dejé» */
+const RANURAS_ELEGIBLES: readonly Ranura[] = ['rapida', ...RANURAS_USUARIO]
+
+export const nombreDeRanura = (e: Pick<ResumenEstado, 'ranura' | 'nombre'>) => e.nombre ?? (e.ranura === 'rapida' ? 'Guardado rápido' : `Ranura ${e.ranura}`)
+
+interface Detalle {
+  juego: Juego
+  tiempo?: { ms: number; sesiones: number }
+  partida?: number
+  estado?: number
+  caratula: boolean
+  nota?: string
+  /** Los estados guardados por el usuario, sin sus datos (v0.86.0): el rápido y las ranuras */
+  estados: ResumenEstado[]
+}
+
+interface Opciones {
+  /** `cargar`: el estado guardado con el que abrir, en lugar de donde se dejó */
+  alJugar: (juego: Juego, reanudar: boolean, cargar?: Ranura) => void
+  /** Ha cambiado algo del juego o se ha quitado: hay que volver a leer la lista */
+  alCambiar: () => Promise<void>
+}
+
+export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (juego: Juego) => Promise<void>; elementos: ReactElement } {
+  const { avisar, confirmar } = useInterfaz()
+  const [detalle, setDetalle] = useState<Detalle | null>(null)
+  const [verEstados, setVerEstados] = useState(false)
+  const [notasDe, setNotasDe] = useState<Juego | null>(null)
+  const [eligiendoCaratula, setEligiendoCaratula] = useState<Juego | null>(null)
+
+  const jugar = (j: Juego, reanudar: boolean, cargar?: Ranura) => {
+    // El sonido de Safari se desbloquea en este mismo toque
+    void altavoz.activar(leerAjustes().sonarEnSilencio)
+    setDetalle(null)
+    alJugar(j, reanudar, cargar)
+  }
+
+  const abrirDetalle = async (juego: Juego) => {
+    const [p, estados, c, n, sesiones] = await Promise.all([leerPartida(juego.id), resumenEstados(juego.id), leerCaratula(juego.id), leerNota(juego.id), listarSesiones()])
+    const t = porJuego(sesiones.filter((s) => s.juegoId === juego.id))[0]
+    setVerEstados(false)
+    setDetalle({
+      juego,
+      partida: p?.fecha,
+      estado: estados.find((e) => e.ranura === 'auto')?.fecha,
+      caratula: !!c,
+      tiempo: t && { ms: t.ms, sesiones: t.sesiones },
+      nota: n?.texto,
+      estados: RANURAS_ELEGIBLES.flatMap((r) => estados.find((e) => e.ranura === r) ?? []),
+    })
+  }
+
+  const cambiarFavorito = async (j: Juego) => {
+    const nuevo = { ...j, favorito: !j.favorito }
+    await actualizarJuego(nuevo)
+    setDetalle((d) => (d ? { ...d, juego: nuevo } : d))
+    await alCambiar()
+    avisar(nuevo.favorito ? 'Añadido a favoritos' : 'Quitado de favoritos')
+  }
+
+  const cambiarEstado = async (j: Juego, estado: EstadoJuego) => {
+    const nuevo = estadoNuevo(j, estado)
+    await actualizarJuego(nuevo)
+    setDetalle((d) => (d ? { ...d, juego: nuevo } : d))
+    registrar('info', 'Estado del juego cambiado', { estado })
+    await alCambiar()
+  }
+
+  const renombrar = async (j: Juego) => {
+    const nombre = window.prompt('Nombre del juego', j.nombre)?.trim()
+    if (!nombre || nombre === j.nombre) return
+    await actualizarJuego({ ...j, nombre })
+    setDetalle(null)
+    await alCambiar()
+    avisar('Nombre cambiado', { fn: () => void actualizarJuego(j).then(alCambiar) })
+  }
+
+  const quitar = async (j: Juego) => {
+    const deshacer = await quitarDeLaBiblioteca(j)
+    setDetalle(null)
+    await alCambiar()
+    avisar('Juego quitado. La partida se conserva', {
+      fn: async () => {
+        await deshacer()
+        await alCambiar()
+      },
+    })
+  }
+
+  /* ---- La partida como fichero (v0.38.0) ---- */
+
+  const exportarPartida = async (j: Juego) => {
+    const p = await leerPartida(j.id)
+    if (!p) return
+    const r = await compartirFichero(p.datos, nombreFicheroPartida(j), 'application/octet-stream')
+    registrar('info', 'Partida de un juego exportada', { r, bytes: p.datos.byteLength })
+    if (r === 'descargado') avisar('Partida descargada')
+  }
+
+  const selectorPartida = useRef<HTMLInputElement>(null)
+  const importandoEn = useRef<Juego | null>(null)
+  const elegirPartida = (j: Juego) => {
+    importandoEn.current = j
+    selectorPartida.current?.click()
+  }
+  const importarPartida = async (f: File | undefined) => {
+    const j = importandoEn.current
+    if (selectorPartida.current) selectorPartida.current.value = ''
+    if (!f || !j) return
+    const problema = problemaPartida(f.size)
+    if (problema) {
+      avisar(problema)
+      return
+    }
+    const [anterior, auto] = await Promise.all([leerPartida(j.id), leerEstado(j.id, 'auto')])
+    const aviso = avisoTamano(f.size, anterior?.datos.byteLength)
+    const ok = await confirmar({
+      titulo: `¿Usar «${f.name}» como partida de «${j.nombre}»?`,
+      mensaje: [
+        aviso,
+        anterior ? 'Sustituye a la partida actual (antes se hace una copia de seguridad).' : null,
+        auto ? 'El juego arrancará desde el principio con esta partida, no donde lo dejaste.' : null,
+        'Podrás deshacerlo durante unos segundos.',
+      ]
+        .filter(Boolean)
+        .join(' '),
+      aceptar: 'Importar',
+    })
+    if (!ok) return
+    // Copia de seguridad de todas las partidas, como al recuperar una copia. Si hay una partida que se
+    // va a sustituir y la copia falla, no se importa (v0.43.2): se había prometido hacerla antes
+    try {
+      await crearCopia('previa')
+    } catch (e) {
+      registrar('error', 'No se pudo hacer la copia de seguridad antes de importar una partida', (e as Error)?.message)
+      if (anterior) {
+        avisar('No se ha podido hacer la copia de seguridad: no se ha importado nada')
+        return
+      }
+    }
+    const datos = await f.arrayBuffer()
+    await guardarPartida({ id: j.id, datos, rtc: anterior?.rtc, fecha: Date.now() })
+    // El estado de seguir donde se dejó lleva dentro la partida anterior: al cargarlo, el juego volvería
+    // a ella y la guardaría encima de la importada. Se aparta (vuelve con «Deshacer»)
+    if (auto) await borrarEstado(j.id, 'auto')
+    setDetalle(null)
+    registrar('info', 'Partida de un juego importada', { bytes: datos.byteLength, sustituye: !!anterior })
+    await alCambiar()
+    avisar('Partida importada', {
+      fn: async () => {
+        if (!anterior) await borrarSoloPartida(j.id)
+        await importarProgreso(anterior ? [anterior] : [], auto ? [auto] : [])
+        registrar('info', 'Importar partida deshecho')
+        await alCambiar()
+      },
+    })
+  }
+
+  const borrarPartida = async (j: Juego) => {
+    const [partida, estados] = await Promise.all([leerPartida(j.id), estadosDe(j.id)])
+    await borrarProgreso(j.id)
+    setDetalle(null)
+    registrar('info', 'Partida borrada', { estados: estados.length })
+    await alCambiar()
+    avisar('Partida y estados borrados', {
+      fn: async () => {
+        await importarProgreso(partida ? [partida] : [], estados)
+        registrar('info', 'Borrar partida deshecho')
+        await alCambiar()
+      },
+    })
+  }
+
+  const elementos = (
+    <>
+      <Hoja abierta={!!detalle && !verEstados} alCerrar={() => setDetalle(null)} titulo={detalle?.juego.nombre}>
+        {detalle && (
+          <>
+            <div className="lista">
+              <button className="fila" onClick={() => jugar(detalle.juego, !!detalle.estado)}>
+                <span className="flex-1 text-acento dark:text-acento-oscuro">{detalle.estado ? 'Seguir donde lo dejé' : 'Jugar'}</span>
+                <ChevronRight size={18} className="text-zinc-400" />
+              </button>
+              {detalle.estado && (
+                <>
+                  <div className="separador" />
+                  <button className="fila" onClick={() => jugar(detalle.juego, false)}>
+                    <span className="flex-1 text-acento dark:text-acento-oscuro">Arrancar el juego desde el principio</span>
+                    <ChevronRight size={18} className="text-zinc-400" />
+                  </button>
+                </>
+              )}
+              {detalle.estados.length > 0 && (
+                <>
+                  <div className="separador" />
+                  <button className="fila" onClick={() => setVerEstados(true)}>
+                    <span className="flex-1 text-acento dark:text-acento-oscuro">Estados guardados</span>
+                    <span className="texto-15 text-zinc-500">{detalle.estados.length}</span>
+                    <ChevronRight size={18} className="text-zinc-400" />
+                  </button>
+                </>
+              )}
+            </div>
+            <p className="pie-grupo">
+              {detalle.estado ? `Lo dejaste ${cuando(detalle.estado)}. ` : ''}
+              Arrancar desde el principio carga la partida que guardaste dentro del juego.
+            </p>
+
+            <div className="lista mt-5">
+              <button className="fila text-acento dark:text-acento-oscuro" onClick={() => void cambiarFavorito(detalle.juego)}>
+                <Star size={20} fill={detalle.juego.favorito ? 'currentColor' : 'none'} />
+                <span className="flex-1">{detalle.juego.favorito ? 'Quitar de favoritos' : 'Añadir a favoritos'}</span>
+              </button>
+              <div className="separador" />
+              <button
+                className="fila"
+                onClick={() => {
+                  setNotasDe(detalle.juego)
+                  setDetalle(null)
+                }}
+              >
+                <NotebookPen size={20} className="text-acento dark:text-acento-oscuro" />
+                <span className="min-w-0 flex-1">
+                  <span className="block text-acento dark:text-acento-oscuro">Notas</span>
+                  {detalle.nota && <span className="block truncate texto-13 text-zinc-500">{detalle.nota}</span>}
+                </span>
+                <ChevronRight size={18} className="text-zinc-400" />
+              </button>
+            </div>
+
+            <p className="cabecera-grupo mt-5">Estado</p>
+            <div className="lista" role="radiogroup" aria-label="Estado del juego">
+              {ESTADOS.map((e, i) => (
+                <div key={e}>
+                  {i > 0 && <div className="separador" />}
+                  <button className="fila" role="radio" aria-checked={estadoDe(detalle.juego) === e} onClick={() => void cambiarEstado(detalle.juego, e)}>
+                    <span className="flex-1">{NOMBRE_ESTADO[e]}</span>
+                    {e === 'terminado' && detalle.juego.terminado && estadoDe(detalle.juego) === 'terminado' && (
+                      <span className="texto-15 text-zinc-500">{cuando(detalle.juego.terminado)}</span>
+                    )}
+                    {estadoDe(detalle.juego) === e && <Check size={20} className="text-acento dark:text-acento-oscuro" />}
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            <div className="lista mt-5">
+              <button
+                className="fila text-acento dark:text-acento-oscuro"
+                onClick={() => {
+                  setEligiendoCaratula(detalle.juego)
+                  setDetalle(null)
+                }}
+              >
+                <span className="flex-1">{detalle.caratula ? 'Cambiar la carátula' : 'Poner carátula'}</span>
+                <ChevronRight size={18} className="text-zinc-400" />
+              </button>
+              <div className="separador" />
+              <button className="fila text-acento dark:text-acento-oscuro" onClick={() => void renombrar(detalle.juego)}>
+                Cambiar el nombre
+              </button>
+            </div>
+
+            <p className="cabecera-grupo mt-5">Información</p>
+            <div className="lista">
+              <Dato titulo="Consola" valor={SISTEMAS[detalle.juego.sistema].nombre} />
+              <div className="separador" />
+              <Dato titulo="Fichero" valor={detalle.juego.nombreFichero} />
+              <div className="separador" />
+              <Dato titulo="Tamaño" valor={tamano(detalle.juego.tam)} />
+              <div className="separador" />
+              <Dato titulo="Partida guardada" valor={detalle.partida ? cuando(detalle.partida) : 'Ninguna'} />
+              <div className="separador" />
+              <Dato titulo="Tiempo jugado" valor={detalle.tiempo?.ms ? `${duracion(detalle.tiempo.ms)} en ${plural(detalle.tiempo.sesiones, 'partida', 'partidas')}` : 'Aún nada'} />
+            </div>
+
+            <p className="cabecera-grupo mt-5">Partida en un fichero</p>
+            <div className="lista">
+              {detalle.partida && (
+                <>
+                  <button className="fila text-acento dark:text-acento-oscuro" onClick={() => void exportarPartida(detalle.juego)}>
+                    Exportar la partida (.{extensionPartida(detalle.juego.sistema)})
+                  </button>
+                  <div className="separador" />
+                </>
+              )}
+              <button className="fila text-acento dark:text-acento-oscuro" onClick={() => elegirPartida(detalle.juego)}>
+                Importar una partida desde Archivos
+              </button>
+            </div>
+            <p className="pie-grupo">La partida que guardas dentro del juego, en el formato de la mayoría de emuladores: para llevarla a otro o traerla de otro. Los estados guardados no van en el fichero.</p>
+
+            <div className="lista mt-5">
+              <button className="fila text-red-600 dark:text-red-500" onClick={() => void quitar(detalle.juego)}>
+                Quitar de la biblioteca
+              </button>
+              {(detalle.partida || detalle.estado) && (
+                <>
+                  <div className="separador" />
+                  <button className="fila text-red-600 dark:text-red-500" onClick={() => void borrarPartida(detalle.juego)}>
+                    Borrar la partida y los estados
+                  </button>
+                </>
+              )}
+            </div>
+            <p className="pie-grupo">Al quitar un juego, su partida se conserva: si lo vuelves a añadir, la encuentra. Las dos acciones se pueden deshacer durante unos segundos.</p>
+          </>
+        )}
+      </Hoja>
+
+      <Hoja abierta={!!detalle && verEstados} alCerrar={() => setDetalle(null)} titulo="Estados guardados">
+        {detalle && (
+          <>
+            <p className="pie-grupo mb-2">Toca uno para abrir el juego en ese momento. Una vez dentro, «Deshacer» te lleva a donde lo dejaste.</p>
+            <div className="lista">
+              {detalle.estados.map((e, i) => (
+                <div key={e.ranura}>
+                  {i > 0 && <div className="separador" />}
+                  <button className="fila active:opacity-60" onClick={() => jugar(detalle.juego, !!detalle.estado, e.ranura)}>
+                    <CapturaEstado estado={e} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate">{nombreDeRanura(e)}</span>
+                      <span className="block truncate texto-13 text-zinc-500">
+                        {e.nombre && e.ranura !== 'rapida' ? `Ranura ${e.ranura}, ` : ''}
+                        {cuando(e.fecha)}
+                      </span>
+                    </span>
+                    <Play size={18} className="shrink-0 text-acento dark:text-acento-oscuro" fill="currentColor" />
+                  </button>
+                </div>
+              ))}
+            </div>
+            <button className="boton-texto mt-4 w-full py-2" onClick={() => setVerEstados(false)}>
+              Volver
+            </button>
+          </>
+        )}
+      </Hoja>
+
+      <Hoja abierta={!!notasDe} alCerrar={() => setNotasDe(null)} titulo={notasDe ? `Notas de ${notasDe.nombre}` : undefined}>
+        {notasDe && <EditorNotas juegoId={notasDe.id} />}
+      </Hoja>
+
+      {/* Solo con la hoja abierta: las opciones están montadas en el inicio y en la biblioteca a la vez */}
+      {detalle && <input ref={selectorPartida} type="file" className="hidden" data-testid="selector-partida" onChange={(e) => void importarPartida(e.target.files?.[0])} />}
+
+      <HojaCaratula juego={eligiendoCaratula} alCerrar={() => setEligiendoCaratula(null)} alCambiar={() => void alCambiar()} />
+    </>
+  )
+  return { abrir: abrirDetalle, elementos }
+}
+
+function Dato({ titulo, valor }: { titulo: string; valor: string }) {
+  return (
+    <div className="fila justify-between">
+      <span>{titulo}</span>
+      <span className="min-w-0 truncate pl-4 text-right text-zinc-500">{valor}</span>
+    </div>
+  )
+}

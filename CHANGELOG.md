@@ -1,5 +1,15 @@
 # Cambios
 
+## 0.86.0 (22/12/2026)
+
+Opciones de un juego desde el inicio y tamaño de letra del iPhone, pedidos por el usuario.
+
+- Mantener pulsada una carátula en el inicio (`BotonLargo`, en «Seguir jugando» y en los resultados del buscador) abre las opciones del juego, las mismas que en la biblioteca: seguir, empezar de cero, favorito, notas, estado, carátula, nombre, partida en un fichero y quitarlo. La pieza es común (`useOpcionesJuego` en `src/componentes/OpcionesJuego.tsx`). Con el mando, X o Y. Mantener pulsada una consola abre las suyas.
+- Nuevo en esas opciones, aquí y en la biblioteca: «Estados guardados», con el guardado rápido y las ranuras. Tocar uno abre el juego en ese momento, y «Deshacer» vuelve a donde se dejó. Con varios discos, se pone el del estado, como dentro del juego.
+- La letra de la app sigue el tamaño elegido en el iPhone (`src/lib/letra.ts`, por `-apple-system-body`): del 90 al 150 %, con las cabeceras casi fijas y, a partir del 130 %, dos columnas de carátulas en lugar de tres. Los botones y las marcas del juego no cambian. Se mide al abrir y al volver a la app, y se puede quitar en Ajustes, Aspecto. En el código, `texto-N` en lugar de `text-[Npx]`.
+- Una pulsación larga que no abre nada ya no deja sin efecto el toque siguiente.
+- Jugar en la tele: un botón que cambiaba justo en el fotograma de la comprobación contaba como desajuste en el registro, sin serlo (`adelanto.ts`). La imagen no cambiaba.
+
 ## 0.85.0 (22/12/2026)
 
 Moverse por toda la app con el mando Bluetooth, pedido por el usuario.

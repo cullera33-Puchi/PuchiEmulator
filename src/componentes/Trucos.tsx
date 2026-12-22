@@ -45,7 +45,7 @@ const tituloDe = (f: FicheroTrucos) => f.titulo ?? nombreVisible(f.nombre)
 
 type Fase = 'cargando' | 'buscando' | 'elegir' | 'lista' | 'sin-conexion'
 
-const campo = 'block w-full rounded-xl bg-zinc-800 px-3 py-2.5 text-[16px] text-white outline-none placeholder:text-zinc-500'
+const campo = 'block w-full rounded-xl bg-zinc-800 px-3 py-2.5 texto-16 text-white outline-none placeholder:text-zinc-500'
 
 export function Trucos({ juego, alPoner, alVolver }: Props) {
   const { avisar, confirmar } = useInterfaz()
@@ -234,7 +234,7 @@ export function Trucos({ juego, alPoner, alVolver }: Props) {
       <div className="fila">
         <div className="min-w-0 flex-1">
           <p className="truncate">{t.nombre}</p>
-          <p className="truncate font-mono text-[12px] text-zinc-500">{t.codigo}</p>
+          <p className="truncate font-mono texto-12 text-zinc-500">{t.codigo}</p>
         </div>
         {t.propio && (
           <button className="boton-icono" aria-label={`Quitar el código «${t.nombre}»`} onClick={() => void quitar(i)}>
@@ -248,7 +248,7 @@ export function Trucos({ juego, alPoner, alVolver }: Props) {
 
   return (
     <div data-testid="trucos">
-      {(fase === 'cargando' || fase === 'buscando') && <p className="py-6 text-center text-[15px] text-zinc-400">Buscando trucos…</p>}
+      {(fase === 'cargando' || fase === 'buscando') && <p className="py-6 text-center texto-15 text-zinc-400">Buscando trucos…</p>}
 
       {fase === 'sin-conexion' && (
         <div className="mb-4">

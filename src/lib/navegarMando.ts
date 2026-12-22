@@ -435,12 +435,11 @@ export function useMandoEnLaApp(activo: boolean, avisar: (texto: string) => void
           return
         }
         if (nuevos & (MANDO.ARRIBA | MANDO.IZQUIERDA)) {
-          // El botón «…» del mismo juego o de la misma consola
-          for (let p = foco.parentElement; p && p !== capa; p = p.parentElement) {
-            const opciones = p.querySelectorAll<HTMLElement>('[data-opciones]')
-            if (opciones.length === 1) return clic(opciones[0])
-            if (opciones.length) return
-          }
+          // El botón «…» del mismo juego o de la misma consola, que va a su lado
+          const opciones = foco.parentElement?.querySelectorAll<HTMLElement>('[data-opciones]')
+          if (opciones?.length === 1) return clic(opciones[0])
+          // Sin botón «…» (las carátulas del inicio, v0.86.0): lo mismo que mantenerlo pulsado
+          foco.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
           return
         }
         if (nuevos & (MANDO.L1 | MANDO.R1)) {

@@ -270,7 +270,7 @@ function Turbo({ id, sistema }: { id: string; sistema: Sistema }) {
               aria-checked={activo}
               aria-label={`Turbo en ${etiqueta(b)}`}
               onClick={() => cambiar(b)}
-              className={`h-10 min-w-12 rounded-full px-4 text-[15px] font-semibold ${activo ? 'bg-acento text-white dark:bg-acento-oscuro' : 'bg-zinc-200 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300'}`}
+              className={`h-10 min-w-12 rounded-full px-4 texto-15 font-semibold ${activo ? 'bg-acento text-white dark:bg-acento-oscuro' : 'bg-zinc-200 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300'}`}
             >
               {etiqueta(b)}
             </button>

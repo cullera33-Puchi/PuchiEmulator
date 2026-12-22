@@ -84,7 +84,7 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
                 opciones={FACTORES_N64.map((f) => [f, etiquetaFactor(f)] as [FactorN64, string])}
                 alCambiar={(v) => cambiar({ resolucionN64: v })}
               />
-              <span className="text-[13px] text-zinc-500">{medidaN64(a.resolucionN64).replace('x', ' x ')}</span>
+              <span className="texto-13 text-zinc-500">{medidaN64(a.resolucionN64).replace('x', ' x ')}</span>
             </div>
             <div className="separador" />
             <div className="fila flex-col items-stretch gap-2 py-3">
@@ -112,7 +112,7 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
                 opciones={FACTORES_PSX.map((f) => [f, etiquetaFactor(f)] as [ResolucionPsx, string])}
                 alCambiar={(v) => cambiar({ resolucionPsx: v })}
               />
-              <span className="text-[13px] text-zinc-500">{medidaPsx(a.resolucionPsx)}</span>
+              <span className="texto-13 text-zinc-500">{medidaPsx(a.resolucionPsx)}</span>
             </div>
           </>
         )}
@@ -127,7 +127,7 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
                 opciones={FACTORES_GC.map((f) => [f, etiquetaFactor(f)] as [ResolucionGc, string])}
                 alCambiar={(v) => cambiar({ resolucionGc: v })}
               />
-              <span className="text-[13px] text-zinc-500">{medidaGc(a.resolucionGc)}</span>
+              <span className="texto-13 text-zinc-500">{medidaGc(a.resolucionGc)}</span>
             </div>
             <div className="separador" />
             <div className="fila flex-col items-stretch gap-1 py-3">
@@ -135,7 +135,7 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
                 <span>{juego ? 'Traducir el código del juego' : 'GameCube: traducir el código del juego'}</span>
                 <Interruptor etiqueta="Traducir el código del juego" activo={a.traductorGc !== false} alCambiar={(v) => cambiar({ traductorGc: v })} />
               </div>
-              <span className="text-[13px] text-zinc-500">Mucho más rápido. Quítalo solo si un juego falla con él.</span>
+              <span className="texto-13 text-zinc-500">Mucho más rápido. Quítalo solo si un juego falla con él.</span>
             </div>
             <div className="separador" />
             <div className="fila flex-col items-stretch gap-1 py-3">
@@ -143,7 +143,7 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
                 <span>{juego ? 'Sombreadores sin parar el juego' : 'GameCube: sombreadores sin parar el juego'}</span>
                 <Interruptor etiqueta="Sombreadores sin parar el juego" activo={a.sombreadoresGc !== false} alCambiar={(v) => cambiar({ sombreadoresGc: v })} />
               </div>
-              <span className="text-[13px] text-zinc-500">
+              <span className="texto-13 text-zinc-500">
                 Lo que el juego dibuja por primera vez (un circuito nuevo) se prepara sin parar la imagen ni el sonido; mientras, eso no se ve durante unas imágenes. Quítalo si prefieres que el juego espere.
               </span>
             </div>
@@ -153,7 +153,7 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
                 <span>{juego ? 'Dos hilos (en pruebas)' : 'GameCube: dos hilos (en pruebas)'}</span>
                 <Interruptor etiqueta="Dos hilos de GameCube" activo={a.dosHilosGc === true} alCambiar={(v) => cambiar({ dosHilosGc: v })} />
               </div>
-              <span className="text-[13px] text-zinc-500">
+              <span className="texto-13 text-zinc-500">
                 {soloUnHiloGc(juego?.serie)
                   ? 'Este juego va siempre con un hilo: con el dibujo aparte falla (lo dice Dolphin en sus ajustes del juego).'
                   : 'El dibujo a la vez que el procesador, en otro hilo. Sin probar aún en el iPhone: si el juego falla o la app se cierra, quítalo. Algunos juegos, como F-Zero GX, van siempre con un hilo.'}
@@ -232,8 +232,8 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
                       className={`flex w-full items-center gap-3 px-3 py-2.5 text-left ${i > 0 ? 'border-t border-zinc-200 dark:border-zinc-700' : ''}`}
                     >
                       <span className="min-w-0 flex-1">
-                        <span className="block text-[16px]">{titulo}</span>
-                        <span className="block text-[13px] text-zinc-500">{detalle}</span>
+                        <span className="block texto-16">{titulo}</span>
+                        <span className="block texto-13 text-zinc-500">{detalle}</span>
                       </span>
                       {elegida && <Check size={20} className="shrink-0 text-acento dark:text-acento-oscuro" />}
                     </button>
@@ -316,7 +316,7 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
           </>
         )}
       </div>
-      <p className="mt-2 px-4 text-[13px] text-zinc-500">
+      <p className="mt-2 px-4 texto-13 text-zinc-500">
         {juego && ajustes.ahorroTodos
           ? 'Activado para todos los juegos en Ajustes, Pantalla.'
           : juego

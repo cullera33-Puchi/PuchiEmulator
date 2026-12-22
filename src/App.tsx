@@ -18,10 +18,10 @@ import { Biblioteca } from './pantallas/Biblioteca'
 import { Estadisticas } from './pantallas/Estadisticas'
 import { Inicio } from './pantallas/Inicio'
 import { Juego } from './pantallas/Juego'
-import type { Juego as TipoJuego } from './lib/almacen'
+import type { Juego as TipoJuego, Ranura } from './lib/almacen'
 import { consolaDe, type Consola } from './lib/sistemas'
 
-type Pantalla = { tipo: 'inicio' } | { tipo: 'estadisticas' } | { tipo: 'biblioteca'; consola: Consola } | { tipo: 'ajustes' } | { tipo: 'juego'; id: string; reanudar: boolean; consola: Consola }
+type Pantalla = { tipo: 'inicio' } | { tipo: 'estadisticas' } | { tipo: 'biblioteca'; consola: Consola } | { tipo: 'ajustes' } | { tipo: 'juego'; id: string; reanudar: boolean; consola: Consola; cargar?: Ranura }
 
 const DOS_HORAS = 2 * 60 * 60 * 1000
 
@@ -75,7 +75,7 @@ function AvisoVersion({ visible }: { visible: boolean }) {
           <p className="cabecera-grupo">
             Versión {n.version}, {n.fecha}
           </p>
-          <ul className="lista list-none px-4 py-2 text-[15px]">
+          <ul className="lista list-none px-4 py-2 texto-15">
             {n.cambios.map((c) => (
               <li key={c} className="py-1">
                 {c}
@@ -85,7 +85,7 @@ function AvisoVersion({ visible }: { visible: boolean }) {
         </div>
       ))}
       <div className="grid grid-cols-2 gap-2">
-        <button className="h-12 rounded-xl bg-zinc-200 text-[17px] font-semibold dark:bg-zinc-800" onClick={() => setNovedades(null)}>
+        <button className="h-12 rounded-xl bg-zinc-200 texto-17 font-semibold dark:bg-zinc-800" onClick={() => setNovedades(null)}>
           Más tarde
         </button>
         <button className="boton-lleno" onClick={actualizar}>
@@ -113,7 +113,7 @@ function Bienvenida() {
               <Icono size={26} strokeWidth={1.5} className="mt-0.5 shrink-0 text-acento dark:text-acento-oscuro" />
               <div>
                 <p className="font-semibold">{titulo}</p>
-                <p className="text-[15px] text-zinc-500">{texto}</p>
+                <p className="texto-15 text-zinc-500">{texto}</p>
               </div>
             </div>
           </div>
@@ -204,7 +204,7 @@ function Pantallas() {
     return () => document.removeEventListener('visibilitychange', alCambiar)
   }, [])
 
-  const jugar = (j: TipoJuego, reanudar: boolean) => ir({ tipo: 'juego', id: j.id, reanudar, consola: consolaDe(j.sistema) }, 'abrir-juego')
+  const jugar = (j: TipoJuego, reanudar: boolean, cargar?: Ranura) => ir({ tipo: 'juego', id: j.id, reanudar, consola: consolaDe(j.sistema), cargar }, 'abrir-juego')
 
   const dibujar = (p: Pantalla, rol: Rol) => {
     switch (p.tipo) {
@@ -225,7 +225,7 @@ function Pantallas() {
       case 'ajustes':
         return <Ajustes alVolver={() => volver({ tipo: 'inicio' })} />
       case 'juego':
-        return <Juego id={p.id} reanudar={p.reanudar} alSalir={() => ir({ tipo: 'biblioteca', consola: p.consola }, 'cerrar-juego')} />
+        return <Juego id={p.id} reanudar={p.reanudar} cargar={p.cargar} alSalir={() => ir({ tipo: 'biblioteca', consola: p.consola }, 'cerrar-juego')} />
     }
   }
 

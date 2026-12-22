@@ -84,8 +84,9 @@ export class Adelanto {
    */
   paso(real: Pick<NucleoMotor, 'guardarEstado' | 'video'>, enviada: number, previstos: (k: number) => number): { hayImagen: boolean; audio: Int16Array } | null {
     if (this.espera && --this.espera.faltan === 0) {
-      // El juego ha llegado al fotograma que el espejo hizo antes: tienen que ser iguales
-      if (this.espera.firma !== firmaDe(real)) {
+      // El juego ha llegado al fotograma que el espejo hizo antes: tienen que ser iguales, salvo que justo en
+      // este haya cambiado un botón o se haya cargado un estado (v0.86.0; se contaba como un desajuste)
+      if (this.valido && this.supuestos[0] === enviada && this.espera.firma !== firmaDe(real)) {
         this.desajustes++
         this.valido = false
       }

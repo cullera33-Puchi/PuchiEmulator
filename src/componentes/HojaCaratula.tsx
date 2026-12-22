@@ -120,10 +120,10 @@ export function HojaCaratula({ juego, alCerrar, alCambiar }: Props) {
         />
       </form>
 
-      {estado === 'buscando' && <p className="py-6 text-center text-[15px] text-zinc-500">Buscando…</p>}
-      {estado === 'error' && <p className="py-6 text-center text-[15px] text-zinc-500">No se ha podido buscar. Comprueba la conexión.</p>}
+      {estado === 'buscando' && <p className="py-6 text-center texto-15 text-zinc-500">Buscando…</p>}
+      {estado === 'error' && <p className="py-6 text-center texto-15 text-zinc-500">No se ha podido buscar. Comprueba la conexión.</p>}
       {estado === 'listo' && candidatos && candidatos.length === 0 && (
-        <p className="py-6 text-center text-[15px] text-zinc-500">No hay carátulas con ese nombre. Prueba con otras palabras o elige una foto.</p>
+        <p className="py-6 text-center texto-15 text-zinc-500">No hay carátulas con ese nombre. Prueba con otras palabras o elige una foto.</p>
       )}
       {estado === 'listo' && candidatos && candidatos.length > 0 && (
         <div className="grid grid-cols-3 gap-3" data-testid="candidatos">
@@ -132,7 +132,7 @@ export function HojaCaratula({ juego, alCerrar, alCambiar }: Props) {
               <span className="block aspect-square overflow-hidden rounded-lg bg-zinc-200 dark:bg-zinc-800">
                 <img src={urlCaratula(repo, c.nombre)} alt="" loading="lazy" className="h-full w-full object-contain" crossOrigin="anonymous" />
               </span>
-              <span className="mt-1 line-clamp-2 text-[11px] leading-tight text-zinc-600 dark:text-zinc-400">{guardando === c.nombre ? 'Guardando…' : nombreVisible(c.nombre)}</span>
+              <span className="mt-1 line-clamp-2 texto-11 leading-tight text-zinc-600 dark:text-zinc-400">{guardando === c.nombre ? 'Guardando…' : nombreVisible(c.nombre)}</span>
             </button>
           ))}
         </div>

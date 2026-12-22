@@ -88,10 +88,10 @@ function Configurar({ alTerminar }: { alTerminar: () => void }) {
     <div className="px-1 pb-2" data-prueba-mando={terminado ? undefined : ''}>
       {!terminado ? (
         <>
-          <p className="text-center text-[13px] text-zinc-500">
+          <p className="text-center texto-13 text-zinc-500">
             {paso + 1} de {PASOS.length}
           </p>
-          <p className="my-4 text-center text-[19px] font-semibold" data-testid="paso-mando">
+          <p className="my-4 text-center texto-19 font-semibold" data-testid="paso-mando">
             Pulsa {PASOS[paso][1].charAt(0).toLowerCase() + PASOS[paso][1].slice(1)}
           </p>
           <div className="flex justify-center gap-3">
@@ -105,7 +105,7 @@ function Configurar({ alTerminar }: { alTerminar: () => void }) {
         </>
       ) : (
         <>
-          <p className="my-4 text-center text-[17px]">Listo. Pruébalo en un juego; si algo no va, vuelve a configurarlo o restablécelo.</p>
+          <p className="my-4 text-center texto-17">Listo. Pruébalo en un juego; si algo no va, vuelve a configurarlo o restablécelo.</p>
           <button
             className="boton-lleno w-full"
             onClick={() => {
@@ -185,7 +185,7 @@ export function MandoBluetooth() {
         <div className="separador" />
         <button className="fila justify-between text-acento dark:text-acento-oscuro" onClick={() => setConfigurando(true)}>
           <span>Configurar los botones</span>
-          {configurado && <span className="text-[15px] text-zinc-500">Configurados</span>}
+          {configurado && <span className="texto-15 text-zinc-500">Configurados</span>}
         </button>
         {configurado && (
           <>

@@ -18,6 +18,7 @@ import { aplicarTema, cambiarAjustes, leerAjustes, useAjustes, type Ajustes as T
 import { NOMBRE_REGION_MCD, problemaBiosNeoGeo, problemaBiosPsx, validarBiosMcd, validarBiosSaturn } from '../lib/bios'
 import { quitarDeLaBiblioteca } from '../lib/biblioteca'
 import { calcularSobrante, guardadoSinJuego, ocupacionPorJuego, type JuegoQuitado, type OcupacionJuego } from '../lib/ocupacion'
+import { aplicarLetra } from '../lib/letra'
 import { borrarEstadosDe, borrarProgreso, espacioUsado, liberarEspacio, listarSesiones, moverRomsAFicheros, OtraVentana, pesoDelResto, guardarBiosMcd, guardarBiosNeoGeo, guardarBiosPsx, guardarBiosSaturn, listarJuegos, ocupacionGuardada, restaurarEstados, listarPartidas, pedirPersistencia, sustituirPartidas } from '../lib/almacen'
 import { ErrorArchivo, exportarCopia, guardarCopia, importarCopia, type CopiaPreparada } from '../lib/copias'
 import { cuando, plural, tamano } from '../lib/formato'
@@ -553,11 +554,11 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
   }
 
   const cabecera = (titulo: string, atras: string, alAtras: () => void) => (
-    <div className="cabecera-fija sticky top-0 z-10 -mx-4 mb-3 grid grid-cols-[1fr_auto_1fr] items-center bg-[#F2F2F7]/85 px-2 backdrop-blur-xl dark:bg-black/85">
+    <div className="cabecera-fija sticky top-0 z-10 -mx-4 mb-3 grid grid-cols-[1fr_auto_1fr] items-center gap-x-2 bg-[#F2F2F7]/85 px-2 backdrop-blur-xl dark:bg-black/85">
       <button className="boton-texto flex items-center justify-self-start" data-volver onClick={alAtras}>
         <ChevronLeft size={26} /> {atras}
       </button>
-      <h1 className="text-[17px] font-semibold">{titulo}</h1>
+      <h1 className="texto-17 font-semibold">{titulo}</h1>
     </div>
   )
 
@@ -851,7 +852,7 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
                   <button className="fila" onClick={() => setCopiaElegida(c)}>
                     <span className="min-w-0 flex-1">
                       <span className="block">{cuando(c.creada)}</span>
-                      <span className="block text-[13px] text-zinc-500">
+                      <span className="block texto-13 text-zinc-500">
                         {MOTIVOS[c.motivo]}, {plural(c.partidas, 'partida', 'partidas')}
                       </span>
                     </span>
@@ -925,7 +926,7 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
                   <button className="fila gap-3" onClick={() => setOcupacionElegida(o)} aria-label={`${o.juego.nombre}, ${SISTEMAS[o.juego.sistema].nombre}, ${tamano(o.total)}`}>
                     <span className="min-w-0 flex-1">
                       <span className="block truncate">{o.juego.nombre}</span>
-                      <span className="block text-[13px] text-zinc-500">
+                      <span className="block texto-13 text-zinc-500">
                         {SISTEMAS[o.juego.sistema].nombre}
                         {o.estados ? `, ${plural(o.estados, 'estado', 'estados')}` : ''}
                       </span>
@@ -958,6 +959,20 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
               </div>
             </div>
             <p className="pie-grupo">Colores de las pantallas de la app. Los del juego se eligen en Temas del juego.</p>
+            <div className="lista mt-5">
+              <div className="fila justify-between">
+                <span>Tamaño de letra del iPhone</span>
+                <Interruptor
+                  etiqueta="Tamaño de letra del iPhone"
+                  activo={a.letraIphone !== false}
+                  alCambiar={(v) => {
+                    cambiar({ letraIphone: v })
+                    aplicarLetra(v)
+                  }}
+                />
+              </div>
+            </div>
+            <p className="pie-grupo">La app usa el tamaño que tengas en Ajustes del iPhone, Pantalla y brillo, Tamaño del texto. Los botones del juego no cambian.</p>
           </>
         )
       case 'registro':
@@ -1037,7 +1052,7 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
                   <a className="fila justify-between gap-3" href={url} target="_blank" rel="noreferrer">
                     <span className="min-w-0">
                       <span className="block">{nombre}</span>
-                      <span className="block text-[13px] text-zinc-500">{consolas}</span>
+                      <span className="block texto-13 text-zinc-500">{consolas}</span>
                     </span>
                     <span className="shrink-0 text-zinc-500">{licencia}</span>
                   </a>
@@ -1052,7 +1067,7 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
               <a className="fila justify-between gap-3" href="https://github.com/libretro/retroarch-assets" target="_blank" rel="noreferrer">
                 <span className="min-w-0">
                   <span className="block">Iconos de las consolas</span>
-                  <span className="block text-[13px] text-zinc-500">Tema Systematic, de baxysquare y colaboradores</span>
+                  <span className="block texto-13 text-zinc-500">Tema Systematic, de baxysquare y colaboradores</span>
                 </span>
                 <span className="shrink-0 text-zinc-500">CC BY 4.0</span>
               </a>
@@ -1060,7 +1075,7 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
               <a className="fila justify-between gap-3" href="https://github.com/dolphin-emu/dolphin/tree/master/Data/Sys/GC" target="_blank" rel="noreferrer">
                 <span className="min-w-0">
                   <span className="block">Letra del sistema de GameCube</span>
-                  <span className="block text-[13px] text-zinc-500">De Dolphin, basada en Droid Sans de Google</span>
+                  <span className="block texto-13 text-zinc-500">De Dolphin, basada en Droid Sans de Google</span>
                 </span>
                 <span className="shrink-0 text-zinc-500">Apache 2.0</span>
               </a>
@@ -1092,7 +1107,7 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
                         <span className="grid size-[29px] shrink-0 place-items-center rounded-[7px] text-white" style={{ background: color }} aria-hidden>
                           <Icono size={18} strokeWidth={2} />
                         </span>
-                        <span className="min-w-0 flex-1 truncate">{titulo}</span>
+                        <span className="min-w-0 flex-1 truncate letra-grande:whitespace-normal">{titulo}</span>
                         {valor && <span className="shrink-0 text-zinc-500">{valor}</span>}
                         <ChevronRight size={18} className="shrink-0 text-zinc-400" />
                       </button>
@@ -1172,7 +1187,7 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
               <button className="fila gap-3" onClick={() => void borrarQuitados([q])}>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate">{q.nombre ?? 'Juego sin nombre'}</span>
-                  <span className="block text-[13px] text-zinc-500">
+                  <span className="block texto-13 text-zinc-500">
                     {[q.sistema && SISTEMAS[q.sistema]?.nombre, q.hayPartida && 'partida', q.estados && plural(q.estados, 'estado', 'estados')].filter(Boolean).join(', ')}
                   </span>
                 </span>
@@ -1195,9 +1210,9 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
         createPortal(
           <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 px-8" role="alertdialog" aria-label="Liberando espacio">
             <div className="w-full max-w-xs rounded-2xl bg-white p-5 text-center dark:bg-zinc-900">
-              <p className="text-[17px] font-semibold">Liberando espacio</p>
-              <p className="mt-1 text-[15px] text-zinc-500">{liberando}</p>
-              <p className="mt-3 text-[13px] text-zinc-500">No cierres la app hasta que termine.</p>
+              <p className="texto-17 font-semibold">Liberando espacio</p>
+              <p className="mt-1 texto-15 text-zinc-500">{liberando}</p>
+              <p className="mt-3 texto-13 text-zinc-500">No cierres la app hasta que termine.</p>
             </div>
           </div>,
           document.body,
@@ -1207,18 +1222,18 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
         <textarea
           readOnly
           value={verRegistro ? textoRegistro() : ''}
-          className="h-[50dvh] w-full resize-none rounded-xl bg-white p-3 font-mono text-[12px] leading-snug dark:bg-zinc-900"
+          className="h-[50dvh] w-full resize-none rounded-xl bg-white p-3 font-mono texto-12 leading-snug dark:bg-zinc-900"
           style={{ fontSize: 12 }}
           aria-label="Registro"
         />
         <div className="mt-3 grid grid-cols-3 gap-2">
-          <button className="boton-lleno text-[15px]" onClick={() => void copiarRegistro()}>
+          <button className="boton-lleno texto-15" onClick={() => void copiarRegistro()}>
             Copiar
           </button>
-          <button className="boton-lleno text-[15px]" disabled={typeof navigator.share !== 'function'} onClick={() => void compartirRegistro()}>
+          <button className="boton-lleno texto-15" disabled={typeof navigator.share !== 'function'} onClick={() => void compartirRegistro()}>
             Compartir
           </button>
-          <button className="boton-lleno bg-red-600 text-[15px] dark:bg-red-600" disabled={!entradas} onClick={() => void borrarElRegistro()}>
+          <button className="boton-lleno bg-red-600 texto-15 dark:bg-red-600" disabled={!entradas} onClick={() => void borrarElRegistro()}>
             Borrar
           </button>
         </div>
@@ -1231,7 +1246,7 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
               Versión {n.version}, {n.fecha}
               {n.version === APP_VERSION ? ' (instalada)' : ''}
             </p>
-            <ul className="lista list-none px-4 py-2 text-[15px]">
+            <ul className="lista list-none px-4 py-2 texto-15">
               {n.cambios.map((c) => (
                 <li key={c} className="py-1">
                   {c}

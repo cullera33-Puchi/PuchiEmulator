@@ -35,6 +35,8 @@ export interface Ajustes {
   intensidadNoche: IntensidadNoche
   /** Contador de imágenes por segundo en la esquina de la imagen, en PlayStation 2 y GameCube (v0.81.18) */
   contadorFps: boolean
+  /** La letra de la app, al tamaño elegido en el iPhone (v0.86.0) */
+  letraIphone: boolean
   /** Pausar y guardar tras estos minutos sin tocar nada (0: nunca), v0.19.0 */
   pausaSinTocar: 0 | 3 | 5 | 10
   /** Girar el juego un cuarto de vuelta con el iPhone en vertical, para jugar tumbado de lado con el bloqueo de orientación puesto (v0.22.0) */
@@ -222,6 +224,7 @@ export const POR_DEFECTO: Ajustes = {
   modoNoche: false,
   intensidadNoche: 'media',
   contadorFps: false,
+  letraIphone: true,
   pausaSinTocar: 10,
   girarPantalla: 'no',
   volumen: 1,

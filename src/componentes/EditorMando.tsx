@@ -112,13 +112,13 @@ export function EditorMando({ colocaciones, orientacion, alCambiar, alRestablece
       data-elegida={elegida ?? undefined}
     >
       <div className="editor-barra" onPointerDown={(e) => e.stopPropagation()}>
-        <p className="text-[13px] text-zinc-300">{elegida ? `${nombreDe(elegida)}: arrástrala o cambia su tamaño` : 'Arrastra cada botón a donde lo quieras'}</p>
+        <p className="texto-13 text-zinc-300">{elegida ? `${nombreDe(elegida)}: arrástrala o cambia su tamaño` : 'Arrastra cada botón a donde lo quieras'}</p>
         <div className="mt-2 flex items-center justify-between gap-2">
           <div className="flex items-center gap-1">
             <button className="boton-icono" aria-label="Más pequeño" disabled={!elegida} onClick={() => tamano(-1)}>
               <Minus size={20} />
             </button>
-            <span className="w-12 text-center text-[15px] tabular-nums">{elegida ? `${Math.round((colocacionDe(elegida)?.escala ?? 1) * 100)} %` : ''}</span>
+            <span className="min-w-12 text-center texto-15 tabular-nums">{elegida ? `${Math.round((colocacionDe(elegida)?.escala ?? 1) * 100)} %` : ''}</span>
             <button className="boton-icono" aria-label="Más grande" disabled={!elegida} onClick={() => tamano(1)}>
               <Plus size={20} />
             </button>

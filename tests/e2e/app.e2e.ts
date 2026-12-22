@@ -2,7 +2,7 @@
  * Recorrido de la app en un iPhone simulado con las ROMs de prueba propias (tests/fixtures):
  * añadir juegos, jugar, botones, estados, salir y seguir, y la distribución en horizontal.
  */
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -4537,6 +4537,102 @@ test('mando Bluetooth: moverse por el inicio, la biblioteca y los ajustes, y abr
   await expect(page.getByText(/Para elegir un fichero, toca la pantalla/)).toBeVisible()
   await page.mouse.click(200, 700)
   await expect.poll(() => marcado(page)).toBe('')
+})
+
+/** Mantiene pulsado un elemento `ms` con el ratón (como el dedo: el gesto va por eventos de puntero) */
+async function mantener(page: Page, que: Locator, ms = 700) {
+  const c = (await que.boundingBox())!
+  // Cerca de arriba: con una sola consola, su tarjeta es más alta que la pantalla
+  await page.mouse.move(c.x + c.width / 2, c.y + Math.min(c.height / 2, 60))
+  await page.mouse.down()
+  await page.waitForTimeout(ms)
+  await page.mouse.up()
+}
+
+test('inicio: al mantener pulsada una carátula salen las opciones del juego, y sus estados lo abren en ese momento (v0.86.0)', async ({ page }) => {
+  test.setTimeout(60_000)
+  const { pulsar: boton } = await mandoSimulado(page)
+  await page.goto('/')
+  await anadir(page, 'prueba.gba')
+  await page.getByRole('button', { name: /prueba.*Game Boy Advance/i }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden()
+  // Un estado en la ranura 2 y se sale
+  await page.getByRole('button', { name: 'Menú', exact: true }).click()
+  await page.getByRole('button', { name: /^Estados guardados/ }).click()
+  await page.getByRole('button', { name: 'Guardar en la ranura 2' }).click()
+  await expect(page.getByText('Guardado en «Ranura 2»')).toBeVisible()
+  await page.getByRole('button', { name: 'Volver al menú' }).click()
+  await page.getByRole('button', { name: /^Salir/ }).click()
+  await page.getByRole('button', { name: 'Consolas' }).click()
+
+  // En el inicio: el toque normal juega; mantener pulsado abre las opciones y no el juego
+  const portada = page.getByRole('button', { name: 'Seguir jugando a prueba' })
+  await expect(portada).toBeVisible()
+  await mantener(page, portada)
+  const hoja = page.getByRole('dialog')
+  await expect(hoja.getByText('Seguir donde lo dejé')).toBeVisible()
+  await expect(page.getByTestId('juego')).toHaveCount(0)
+  await page.waitForTimeout(500)
+  await hoja.getByText('Añadir a favoritos').click()
+  await expect(page.getByText('Añadido a favoritos')).toBeVisible()
+  await hoja.getByRole('button', { name: /^Estados guardados/ }).click()
+  await page.getByRole('button', { name: /^Ranura 2/ }).click()
+  await expect(page.getByTestId('juego')).toBeVisible()
+  await expect(page.getByText('Estado cargado')).toBeVisible({ timeout: 10_000 })
+  await page.getByRole('button', { name: 'Deshacer' }).click()
+  await page.getByRole('button', { name: 'Menú', exact: true }).click()
+  await page.getByRole('button', { name: /^Salir/ }).click()
+  await page.getByRole('button', { name: 'Consolas' }).click()
+
+  // Con el mando, X o Y hacen lo mismo sobre lo marcado
+  await expect(portada).toBeVisible()
+  for (let i = 0; i < 6 && (await marcado(page)) !== 'Seguir jugando a prueba'; i++) await boton(C_ARRIBA)
+  expect(await marcado(page)).toBe('Seguir jugando a prueba')
+  await boton(M_IZQUIERDA)
+  await expect(hoja.getByText('Quitar de favoritos')).toBeVisible()
+  await page.waitForTimeout(500)
+  // Quitar el juego desde aquí, con Deshacer
+  await hoja.getByText('Quitar de la biblioteca').click()
+  await expect(portada).toHaveCount(0)
+  await page.getByRole('button', { name: 'Deshacer' }).click()
+  await expect(portada).toBeVisible()
+  // Una consola, sus opciones; un toque corto sigue abriendo su biblioteca
+  await mantener(page, page.getByRole('button', { name: /^Game Boy Advance, 1 juego/ }))
+  await expect(hoja.getByText('Poner una foto')).toBeVisible()
+})
+
+test('la letra de la app sigue el tamaño elegido en el iPhone, sin tocar el juego (v0.86.0)', async ({ page }) => {
+  const letra = (q: Locator) => q.evaluate((e) => parseFloat(getComputedStyle(e).fontSize))
+  await page.goto('/')
+  await anadir(page, 'prueba.gba')
+  const nombre = page.getByTestId('biblioteca').getByText('prueba', { exact: true }).last()
+  const normal = await letra(nombre)
+  // El iPhone, a su tamaño más grande sin accesibilidad (23 puntos en lugar de 17)
+  await page.evaluate(() => localStorage.setItem('puchiemulator-letra', '23'))
+  await page.reload()
+  await page.getByRole('button', { name: /^Game Boy Advance, 1 juego/ }).click()
+  expect(await letra(nombre)).toBeCloseTo(normal * 1.35, 1)
+  // Nada se sale por los lados
+  const sobra = () => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)
+  expect(await sobra()).toBeLessThanOrEqual(0)
+  await page.getByRole('button', { name: /prueba.*Game Boy Advance/i }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden()
+  // El botón A, como siempre: 22 puntos por su escala
+  const a = await letra(page.getByTestId('mando').getByRole('button', { name: 'A', exact: true }))
+  await page.getByRole('button', { name: 'Menú', exact: true }).click()
+  await page.getByRole('button', { name: /^Salir/ }).click()
+  await page.getByRole('button', { name: 'Consolas' }).click()
+  // En Ajustes, Aspecto, se puede quitar
+  await page.getByRole('button', { name: 'Ajustes', exact: true }).click()
+  await page.getByRole('button', { name: /^Aspecto/ }).click()
+  await page.getByRole('switch', { name: 'Tamaño de letra del iPhone' }).click()
+  expect(await page.evaluate(() => document.documentElement.style.getPropertyValue('--letra-iphone'))).toBe('')
+  await page.goto('/')
+  await page.getByRole('button', { name: /^Game Boy Advance, 1 juego/ }).click()
+  expect(await letra(nombre)).toBeCloseTo(normal, 1)
+  await page.getByRole('button', { name: /prueba.*Game Boy Advance/i }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden()
+  expect(await letra(page.getByTestId('mando').getByRole('button', { name: 'A', exact: true }))).toBe(a)
 })
 
 /**

@@ -210,7 +210,7 @@ export function useAnadirJuegos(alTerminar: () => void | Promise<void>, desde?: 
       {anadiendo &&
         createPortal(
           <div className="velo fixed inset-0 z-50 grid place-items-center bg-black/40">
-            <p className="rounded-2xl bg-white px-6 py-4 text-[15px] dark:bg-zinc-800">{anadiendo}</p>
+            <p className="rounded-2xl bg-white px-6 py-4 texto-15 dark:bg-zinc-800">{anadiendo}</p>
           </div>,
           document.body,
         )}

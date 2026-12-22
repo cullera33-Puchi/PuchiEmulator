@@ -3,6 +3,15 @@
 /* Modo oscuro según el tema elegido (data-theme en <html>), no solo el del sistema */
 @custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
 
+/* Con la letra del iPhone muy grande (v0.86.0), las rejillas llevan una columna menos */
+@custom-variant letra-grande (&:where([data-letra='grande'] *));
+
+/* Tamaño de letra: el de la app por el que tenga puesto el iPhone (v0.86.0, `src/lib/letra.ts`). Se usa en lugar
+   de text-[Npx] en toda la app, menos en los mandos y las marcas del juego, que van con el tamaño de los botones */
+@utility texto-* {
+  font-size: calc(--value(integer) * 1px * var(--letra, 1));
+}
+
 @theme {
   --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --color-acento: #007aff;
@@ -19,7 +28,11 @@
     -webkit-tap-highlight-color: transparent;
     overscroll-behavior: none;
   }
+  :root {
+    --letra: var(--letra-iphone, 1);
+  }
   body {
+    font-size: calc(16px * var(--letra));
     -webkit-user-select: none;
     user-select: none;
     -webkit-touch-callout: none;
@@ -31,8 +44,13 @@
     -webkit-user-select: text;
     user-select: text;
     /* 16px evita el zoom automático de Safari al enfocar un campo */
-    font-size: 16px;
+    font-size: max(16px, calc(16px * var(--letra)));
   }
+}
+
+/* Las cabeceras casi no crecen, como las barras del iPhone */
+.cabecera-fija {
+  --letra: min(var(--letra-iphone, 1), 1.12);
 }
 
 @utility lista {
@@ -48,15 +66,15 @@
 }
 
 @utility cabecera-grupo {
-  @apply px-4 pb-1.5 text-[13px] font-medium text-zinc-500 uppercase;
+  @apply px-4 pb-1.5 texto-13 font-medium text-zinc-500 uppercase;
 }
 
 @utility pie-grupo {
-  @apply px-4 pt-1.5 text-[13px] text-zinc-500;
+  @apply px-4 pt-1.5 texto-13 text-zinc-500;
 }
 
 @utility boton-texto {
-  @apply text-[17px] text-acento active:opacity-50 disabled:opacity-40 dark:text-acento-oscuro;
+  @apply texto-17 text-acento active:opacity-50 disabled:opacity-40 dark:text-acento-oscuro;
 }
 
 @utility boton-icono {
@@ -64,7 +82,7 @@
 }
 
 @utility boton-lleno {
-  @apply inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-acento px-5 text-[17px] font-semibold text-white active:opacity-70 disabled:opacity-40 dark:bg-acento-oscuro;
+  @apply inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-acento px-5 texto-17 font-semibold text-white active:opacity-70 disabled:opacity-40 dark:bg-acento-oscuro;
 }
 
 /* ---------- Pantalla de juego ---------- */
@@ -158,6 +176,9 @@
   background: var(--fondo, #000);
   color: #fff;
   overflow: hidden;
+  /* La letra del iPhone (v0.86.0) no cambia los botones ni las marcas del juego */
+  --letra: 1;
+  font-size: 16px;
   touch-action: none;
   /* Lo que dice iOS o, si tras girar lo deja a 0, lo recordado de esa orientación (zonaSegura.ts) */
   --seguro-arriba: max(env(safe-area-inset-top), var(--zona-arriba, 0px));

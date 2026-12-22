@@ -73,7 +73,7 @@ export function Comprobacion({ recuentos }: { recuentos: () => Promise<string> }
               <div key={p.id}>
                 {i > 0 && <div className="separador" />}
                 <div className="flex flex-col gap-2 px-4 py-3">
-                  <p className={`text-[15px] ${estado.resultados[p.id] === 'falla' ? 'text-red-600 dark:text-red-500' : ''}`}>{p.texto}</p>
+                  <p className={`texto-15 ${estado.resultados[p.id] === 'falla' ? 'text-red-600 dark:text-red-500' : ''}`}>{p.texto}</p>
                   <Segmentado etiqueta={p.texto} valor={estado.resultados[p.id] ?? 'pendiente'} opciones={OPCIONES} alCambiar={(r) => cambiar(marcar(estado, p.id, r))} />
                 </div>
               </div>
@@ -84,7 +84,7 @@ export function Comprobacion({ recuentos }: { recuentos: () => Promise<string> }
       <p className="cabecera-grupo">Notas</p>
       <div className="lista">
         <textarea
-          className="block min-h-24 w-full resize-none bg-transparent px-4 py-3 text-[15px] outline-none"
+          className="block min-h-24 w-full resize-none bg-transparent px-4 py-3 texto-15 outline-none"
           placeholder="Qué ha fallado y en qué juego (opcional)"
           aria-label="Notas de la comprobación"
           value={estado.notas}

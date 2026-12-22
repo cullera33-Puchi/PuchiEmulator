@@ -3,7 +3,7 @@
  * la pantalla sigue al dedo y vuelve si pasa de un tercio del ancho o con un lanzamiento rápido.
  */
 import { flushSync } from 'react-dom'
-import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useRef, type MouseEvent as EventoRaton, type PointerEvent as EventoPuntero, type RefObject } from 'react'
 import { vibrar } from '../lib/vibracion'
 
 const BORDE = 28
@@ -174,4 +174,49 @@ export function useVolverDeslizando(ref: RefObject<HTMLElement | null>, alVolver
       }
     }
   }, [ref])
+}
+
+/** Pulsación larga de 500 ms; si el dedo se mueve, es desplazamiento y no cuenta. */
+export function usePulsacionLarga(alMantener: () => void) {
+  const temporizador = useRef(0)
+  const inicio = useRef<{ x: number; y: number; dedo: boolean } | null>(null)
+  const disparada = useRef(false)
+  const cancelar = () => {
+    clearTimeout(temporizador.current)
+    inicio.current = null
+  }
+  return {
+    onPointerDown: (e: EventoPuntero) => {
+      clearTimeout(temporizador.current)
+      disparada.current = false
+      inicio.current = { x: e.clientX, y: e.clientY, dedo: e.pointerType === 'touch' }
+      temporizador.current = window.setTimeout(() => {
+        disparada.current = true
+        vibrar()
+        alMantener()
+      }, 500)
+    },
+    onPointerMove: (e: EventoPuntero) => {
+      const i = inicio.current
+      if (i && (Math.abs(e.clientY - i.y) > 8 || Math.abs(e.clientX - i.x) > 10)) cancelar()
+    },
+    onPointerUp: cancelar,
+    onPointerCancel: cancelar,
+    // El botón derecho del ratón y las opciones con el mando (v0.86.0). En una pantalla táctil, algunos
+    // navegadores lo lanzan también al mantener pulsado: entonces ya se ha encargado el temporizador
+    onContextMenu: (e: EventoRaton) => {
+      e.preventDefault()
+      if (disparada.current) return
+      const conDedo = inicio.current?.dedo
+      cancelar()
+      disparada.current = !!conDedo
+      alMantener()
+    },
+    /** true si el toque que acaba fue una pulsación larga (para no abrir el juego) */
+    fueLarga: () => {
+      const si = disparada.current
+      disparada.current = false
+      return si
+    },
+  }
 }

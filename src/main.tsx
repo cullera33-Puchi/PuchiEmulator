@@ -5,6 +5,7 @@ import './index.css'
 import { aplicarTema, leerAjustes } from './lib/ajustes'
 import { listarJuegos, pedirPersistencia } from './lib/almacen'
 import { capturarErrores, modoApp, registrar } from './lib/registro'
+import { aplicarLetra, letraPuesta } from './lib/letra'
 import { revisarCierreGc } from './lib/cierreGc'
 import { limpiarRestosPruebaPs2 } from './lib/restosPrueba'
 import { copiaDiaria } from './lib/seguridad'
@@ -13,6 +14,7 @@ import { APP_VERSION } from './lib/version'
 
 capturarErrores()
 aplicarTema()
+aplicarLetra(leerAjustes().letraIphone !== false)
 vigilarZonaSegura()
 try {
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
@@ -36,14 +38,17 @@ void pedirPersistencia()
 revisarCierreGc()
 void listarJuegos()
   // Aislada (v0.60.0): con las cabeceras del service worker, que permiten los dos hilos de la PS2
-  .then((j) => registrar('info', `Inicio v${APP_VERSION} (${modoApp()})`, { juegos: j.length, aislada: globalThis.crossOriginIsolated === true }))
-  .catch(() => registrar('info', `Inicio v${APP_VERSION} (${modoApp()})`, { aislada: globalThis.crossOriginIsolated === true }))
+  .then((j) => registrar('info', `Inicio v${APP_VERSION} (${modoApp()})`, { juegos: j.length, aislada: globalThis.crossOriginIsolated === true, letra: letraPuesta }))
+  .catch(() => registrar('info', `Inicio v${APP_VERSION} (${modoApp()})`, { aislada: globalThis.crossOriginIsolated === true, letra: letraPuesta }))
 // Copia de las partidas del día, y otra vez si la app sigue abierta al cambiar de día
 void copiaDiaria()
 // Lo que dejó la página de prueba de PS2, ya quitada (v0.60.0); un rato después, para no frenar el arranque
 setTimeout(() => void limpiarRestosPruebaPs2(), 5000)
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') void copiaDiaria()
+  if (document.visibilityState !== 'visible') return
+  void copiaDiaria()
+  // Por si se ha cambiado el tamaño del texto en los Ajustes del iPhone (v0.86.0)
+  aplicarLetra(leerAjustes().letraIphone !== false)
 })
 
 createRoot(document.getElementById('root')!).render(

@@ -38,7 +38,7 @@ export function SelectorTema({ sistema, alCerrar, oscura, alCambiarPaleta }: { s
             <span className={`block rounded-[14px] p-0.5 ${elegido === id ? 'ring-2 ring-acento dark:ring-acento-oscuro' : ''}`}>
               <Muestra tema={tema} />
             </span>
-            <span className="mt-1 flex items-center gap-1 text-[12px] leading-tight">
+            <span className="mt-1 flex items-center gap-1 texto-12 leading-tight">
               {elegido === id && <Check size={12} className="shrink-0 text-acento dark:text-acento-oscuro" />}
               <span className="line-clamp-2">{nombre}</span>
             </span>

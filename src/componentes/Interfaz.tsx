@@ -88,7 +88,7 @@ export function ProveedorInterfaz({ children }: { children: ReactNode }) {
           <div
             key={aviso.id}
             role="status"
-            className={`aviso velo fixed inset-x-4 z-50 mx-auto flex max-w-sm items-center gap-3 rounded-2xl bg-zinc-800/90 px-4 py-3 text-[15px] text-white shadow-lg backdrop-blur-xl ${aviso.accion ? 'justify-between' : 'pointer-events-none justify-center text-center'}`}
+            className={`aviso velo fixed inset-x-4 z-50 mx-auto flex max-w-sm items-center gap-3 rounded-2xl bg-zinc-800/90 px-4 py-3 texto-15 text-white shadow-lg backdrop-blur-xl ${aviso.accion ? 'justify-between' : 'pointer-events-none justify-center text-center'}`}
             style={{ bottom: 'calc(env(safe-area-inset-bottom) + 24px)' }}
           >
             <span>{aviso.texto}</span>
@@ -118,17 +118,17 @@ export function ProveedorInterfaz({ children }: { children: ReactNode }) {
             <div className="hoja mx-auto w-full max-w-lg">
               <div className="overflow-hidden rounded-[14px] bg-white/95 text-center backdrop-blur-xl dark:bg-zinc-800/95">
                 <div className="px-4 py-3.5">
-                  <p className="text-[13px] font-semibold text-zinc-500">{confirmacion.titulo}</p>
-                  {confirmacion.mensaje && <p className="mt-1 text-[13px] text-zinc-500">{confirmacion.mensaje}</p>}
+                  <p className="texto-13 font-semibold text-zinc-500">{confirmacion.titulo}</p>
+                  {confirmacion.mensaje && <p className="mt-1 texto-13 text-zinc-500">{confirmacion.mensaje}</p>}
                 </div>
                 <button
-                  className={`h-14 w-full border-t border-zinc-200 text-[20px] dark:border-zinc-700 ${confirmacion.destructivo ? 'text-red-600 dark:text-red-500' : 'text-acento dark:text-acento-oscuro'}`}
+                  className={`h-14 w-full border-t border-zinc-200 texto-20 dark:border-zinc-700 ${confirmacion.destructivo ? 'text-red-600 dark:text-red-500' : 'text-acento dark:text-acento-oscuro'}`}
                   onClick={() => responder(true)}
                 >
                   {confirmacion.aceptar}
                 </button>
               </div>
-              <button className="mt-2 h-14 w-full rounded-[14px] bg-white text-[20px] font-semibold text-acento dark:bg-zinc-800 dark:text-acento-oscuro" onClick={() => responder(false)}>
+              <button className="mt-2 h-14 w-full rounded-[14px] bg-white texto-20 font-semibold text-acento dark:bg-zinc-800 dark:text-acento-oscuro" onClick={() => responder(false)}>
                 Cancelar
               </button>
             </div>
@@ -245,7 +245,7 @@ export function Hoja({ abierta, alCerrar, titulo, oscura, children }: { abierta:
         style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 16px)', transitionTimingFunction: 'cubic-bezier(.32,.72,0,1)' }}
       >
         <div className="mx-auto mb-2 h-[5px] w-9 rounded-full bg-zinc-300 dark:bg-zinc-700" />
-        {titulo && <p className="mb-3 truncate px-2 text-center text-[17px] font-semibold">{titulo}</p>}
+        {titulo && <p className="mb-3 truncate px-2 text-center texto-17 font-semibold">{titulo}</p>}
         {children}
       </div>
     </div>,
@@ -279,7 +279,7 @@ export function Segmentado<T extends string | number>({ valor, opciones, alCambi
           role="radio"
           aria-checked={v === valor}
           onClick={() => alCambiar(v)}
-          className={`rounded-[7px] py-1.5 text-[13px] font-medium ${v === valor ? 'bg-white shadow-sm dark:bg-zinc-600' : 'text-zinc-600 dark:text-zinc-300'}`}
+          className={`rounded-[7px] py-1.5 texto-13 font-medium ${v === valor ? 'bg-white shadow-sm dark:bg-zinc-600' : 'text-zinc-600 dark:text-zinc-300'}`}
         >
           {texto}
         </button>

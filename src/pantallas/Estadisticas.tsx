@@ -55,8 +55,8 @@ function Cifra({ icono: Icono, valor, texto }: { icono: typeof Clock; valor: str
   return (
     <div className="lista flex flex-col gap-1 p-3.5">
       <Icono size={18} className="text-acento dark:text-acento-oscuro" aria-hidden />
-      <span className="text-[22px] leading-tight font-bold tabular-nums">{valor}</span>
-      <span className="text-[13px] leading-tight text-zinc-500">{texto}</span>
+      <span className="texto-22 leading-tight font-bold tabular-nums">{valor}</span>
+      <span className="texto-13 leading-tight text-zinc-500">{texto}</span>
     </div>
   )
 }
@@ -69,7 +69,7 @@ function GraficoColumnas({ datos, etiquetaCada = 1, resumen, testid }: { datos: 
   const detalle = elegida !== null ? datos[elegida] : null
   return (
     <div data-testid={testid}>
-      <p className="mb-3 min-h-5 text-[15px]" aria-live="polite">
+      <p className="mb-3 min-h-5 texto-15" aria-live="polite">
         {detalle ? (
           <>
             <span>{detalle.titulo.charAt(0).toUpperCase() + detalle.titulo.slice(1)}</span>: <span className="font-semibold tabular-nums">{detalle.ms ? duracion(detalle.ms) : 'sin jugar'}</span>
@@ -81,7 +81,7 @@ function GraficoColumnas({ datos, etiquetaCada = 1, resumen, testid }: { datos: 
       <div className="relative h-36" role="group" aria-label={resumen} onPointerLeave={(e) => e.pointerType === 'mouse' && setElegida(null)}>
         {/* Referencia: el máximo, con una línea fina y recesiva */}
         <span className="absolute top-0 right-0 left-0 border-t border-zinc-200 dark:border-zinc-800" aria-hidden />
-        <span className="absolute -top-2.5 left-0 bg-white pr-1 text-[11px] text-zinc-400 tabular-nums dark:bg-zinc-900" aria-hidden>
+        <span className="absolute -top-2.5 left-0 bg-white pr-1 texto-11 text-zinc-400 tabular-nums dark:bg-zinc-900" aria-hidden>
           {duracionCorta(max)}
         </span>
         <div className="absolute inset-0 flex items-end gap-[2px] border-b border-zinc-300 dark:border-zinc-700">
@@ -106,7 +106,7 @@ function GraficoColumnas({ datos, etiquetaCada = 1, resumen, testid }: { datos: 
       </div>
       <div className="mt-1 flex gap-[2px]" aria-hidden>
         {datos.map((d, i) => (
-          <span key={d.clave} className="min-w-0 flex-1 text-center text-[11px] text-zinc-500">
+          <span key={d.clave} className="min-w-0 flex-1 text-center texto-11 text-zinc-500">
             {i % etiquetaCada === 0 || i === datos.length - 1 ? d.etiqueta : ''}
           </span>
         ))}
@@ -122,13 +122,13 @@ function FilaBarra({ izquierda, titulo, subtitulo, valor, proporcion }: { izquie
       {izquierda}
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline justify-between gap-2">
-          <span className="truncate text-[15px]">{titulo}</span>
-          <span className="shrink-0 text-[15px] font-semibold tabular-nums">{valor}</span>
+          <span className="truncate texto-15">{titulo}</span>
+          <span className="shrink-0 texto-15 font-semibold tabular-nums">{valor}</span>
         </div>
         <div className="mt-1 h-1.5 rounded-full bg-zinc-100 dark:bg-zinc-800">
           <div className="h-full rounded-full bg-acento dark:bg-acento-oscuro" style={{ width: `${Math.max(2, proporcion * 100)}%` }} />
         </div>
-        {subtitulo && <p className="mt-1 truncate text-[12px] text-zinc-500">{subtitulo}</p>}
+        {subtitulo && <p className="mt-1 truncate texto-12 text-zinc-500">{subtitulo}</p>}
       </div>
     </div>
   )
@@ -190,11 +190,11 @@ export function Estadisticas({ alVolver }: { alVolver: () => void }) {
   return (
     <div ref={pantalla} className="min-h-dvh bg-[#F2F2F7] dark:bg-black">
       <div className="mx-auto max-w-lg px-4" style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 32px)' }}>
-        <div className="cabecera-fija sticky top-0 z-10 -mx-4 mb-3 grid grid-cols-[1fr_auto_1fr] items-center bg-[#F2F2F7]/85 px-2 backdrop-blur-xl dark:bg-black/85">
+        <div className="cabecera-fija sticky top-0 z-10 -mx-4 mb-3 grid grid-cols-[1fr_auto_1fr] items-center gap-x-2 bg-[#F2F2F7]/85 px-2 backdrop-blur-xl dark:bg-black/85">
           <button className="boton-texto flex items-center justify-self-start" data-volver onClick={alVolver}>
             <ChevronLeft size={26} /> Consolas
           </button>
-          <h1 className="text-[17px] font-semibold">Estadísticas</h1>
+          <h1 className="texto-17 font-semibold">Estadísticas</h1>
         </div>
 
         <div className="mb-5">
@@ -204,16 +204,16 @@ export function Estadisticas({ alVolver }: { alVolver: () => void }) {
         {d && sesiones && sesiones.length === 0 && (
           <div className="mt-16 flex flex-col items-center px-6 text-center">
             <BarChart3 size={56} strokeWidth={1.25} className="text-zinc-400" />
-            <p className="mt-4 text-[20px] font-semibold">Aún no hay partidas</p>
-            <p className="mt-2 text-[15px] text-zinc-500">Juega un rato y aquí verás cuánto tiempo llevas, a qué juegas más y cuándo.</p>
+            <p className="mt-4 texto-20 font-semibold">Aún no hay partidas</p>
+            <p className="mt-2 texto-15 text-zinc-500">Juega un rato y aquí verás cuánto tiempo llevas, a qué juegas más y cuándo.</p>
           </div>
         )}
 
         {d && sesiones && sesiones.length > 0 && (
           <>
             <section className="mb-5 px-1" data-testid="total">
-              <p className="text-[40px] leading-none font-bold tracking-tight tabular-nums">{d.total ? duracion(d.total) : '0 min'}</p>
-              <p className="mt-1.5 text-[15px] text-zinc-500">
+              <p className="texto-40 leading-none font-bold tracking-tight tabular-nums">{d.total ? duracion(d.total) : '0 min'}</p>
+              <p className="mt-1.5 texto-15 text-zinc-500">
                 jugadas {TEXTO_PERIODO[periodo]}
                 {d.media >= 60_000 ? `, unos ${duracion(d.media)} al día` : ''}
               </p>
@@ -244,8 +244,8 @@ export function Estadisticas({ alVolver }: { alVolver: () => void }) {
                       key={j.juegoId}
                       izquierda={
                         <span className="relative size-11 shrink-0 overflow-hidden rounded-lg" style={{ background: info.color }}>
-                          {imagen ? <img decoding="sync" src={imagen} alt="" className="h-full w-full object-cover" /> : <span className="grid h-full place-items-center text-[10px] font-bold text-white">{info.corto}</span>}
-                          <span className="absolute top-0.5 left-0.5 grid size-4 place-items-center rounded-full bg-black/55 text-[10px] font-bold text-white">{i + 1}</span>
+                          {imagen ? <img decoding="sync" src={imagen} alt="" className="h-full w-full object-cover" /> : <span className="grid h-full place-items-center texto-10 font-bold text-white">{info.corto}</span>}
+                          <span className="absolute top-0.5 left-0.5 grid size-4 place-items-center rounded-full bg-black/55 texto-10 font-bold text-white">{i + 1}</span>
                         </span>
                       }
                       titulo={j.nombre}
@@ -256,7 +256,7 @@ export function Estadisticas({ alVolver }: { alVolver: () => void }) {
                   )
                 })}
                 {d.juegos.length > 6 && (
-                  <button className="boton-texto mt-1 text-[15px]" onClick={() => setTodos(!todos)}>
+                  <button className="boton-texto mt-1 texto-15" onClick={() => setTodos(!todos)}>
                     {todos ? 'Ver menos' : `Ver los ${d.juegos.length}`}
                   </button>
                 )}
@@ -280,12 +280,12 @@ export function Estadisticas({ alVolver }: { alVolver: () => void }) {
             </Tarjeta>
 
             <Tarjeta titulo="Récords">
-              <div className="flex flex-col gap-3 text-[15px]">
+              <div className="flex flex-col gap-3 texto-15">
                 {d.records.sesionMasLarga && (
                   <div className="flex items-center justify-between gap-3">
                     <span className="min-w-0">
                       <span className="block">Partida más larga</span>
-                      <span className="block truncate text-[13px] text-zinc-500">
+                      <span className="block truncate texto-13 text-zinc-500">
                         {d.records.sesionMasLarga.nombre}, {cuandoCorto(d.records.sesionMasLarga.inicio, ahora)}
                       </span>
                     </span>
@@ -297,7 +297,7 @@ export function Estadisticas({ alVolver }: { alVolver: () => void }) {
                     <span>Día con más juego</span>
                     <span className="shrink-0 text-right">
                       <span className="block font-semibold tabular-nums">{duracion(d.records.mejorDia.ms)}</span>
-                      <span className="block text-[13px] text-zinc-500">{cuandoCorto(new Date(d.records.mejorDia.clave + 'T12:00').getTime(), ahora)}</span>
+                      <span className="block texto-13 text-zinc-500">{cuandoCorto(new Date(d.records.mejorDia.clave + 'T12:00').getTime(), ahora)}</span>
                     </span>
                   </div>
                 )}
@@ -335,14 +335,14 @@ function TusJuegosPorEstado({ juegos, caratulas, ahora }: { juegos: Juego[]; car
         <div className="grid grid-cols-4 gap-2 text-center">
           {ESTADOS.map((e) => (
             <div key={e}>
-              <p className="text-[22px] font-bold tabular-nums">{r[e]}</p>
-              <p className="text-[12px] text-zinc-500">{NOMBRE_ESTADO[e]}</p>
+              <p className="texto-22 font-bold tabular-nums">{r[e]}</p>
+              <p className="texto-12 text-zinc-500">{NOMBRE_ESTADO[e]}</p>
             </div>
           ))}
         </div>
         {fin.length > 0 && (
           <>
-            <p className="mt-4 mb-2 text-[15px] font-semibold">
+            <p className="mt-4 mb-2 texto-15 font-semibold">
               Terminados{esteAño ? `: ${esteAño} este año` : ''}
             </p>
             <div className="space-y-2">
@@ -352,7 +352,7 @@ function TusJuegosPorEstado({ juegos, caratulas, ahora }: { juegos: Juego[]; car
                     {caratulas.get(j.id) && <img decoding="sync" src={caratulas.get(j.id)} alt="" className="h-full w-full object-cover" />}
                   </span>
                   <span className="min-w-0 flex-1 truncate">{j.nombre}</span>
-                  <span className="shrink-0 text-[13px] text-zinc-500">{j.terminado ? cuandoCorto(j.terminado, ahora) : ''}</span>
+                  <span className="shrink-0 texto-13 text-zinc-500">{j.terminado ? cuandoCorto(j.terminado, ahora) : ''}</span>
                 </div>
               ))}
             </div>
