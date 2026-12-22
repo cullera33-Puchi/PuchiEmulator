@@ -4,8 +4,8 @@
  */
 import { unzipSync } from 'fflate'
 
-export type Sistema = 'gb' | 'gbc' | 'gba' | 'nes' | 'snes' | 'n64' | 'gc' | 'psx' | 'ps2' | 'nds' | 'sms' | 'gg' | 'md' | 'mcd' | 'neogeo' | 'saturn' | 'dc' | 'psp'
-export type NombreNucleo = 'mgba' | 'snes9x' | 'melonds' | 'fceumm' | 'genesis' | 'n64' | 'psx' | 'fbneo' | 'yabause' | 'play' | 'play2h' | 'dolphin' | 'dolphin2h' | 'flycast' | 'ppsspp'
+export type Sistema = 'gb' | 'gbc' | 'gba' | 'nes' | 'snes' | 'n64' | 'gc' | 'psx' | 'ps2' | 'nds' | 'sms' | 'gg' | 'md' | 'mcd' | 'neogeo' | 'saturn' | 'dc' | 'psp' | 'n3ds'
+export type NombreNucleo = 'mgba' | 'snes9x' | 'melonds' | 'fceumm' | 'genesis' | 'n64' | 'psx' | 'fbneo' | 'yabause' | 'play' | 'play2h' | 'dolphin' | 'dolphin2h' | 'flycast' | 'ppsspp' | 'azahar'
 
 export interface InfoSistema {
   nombre: string
@@ -83,6 +83,12 @@ export interface InfoSistema {
    * imagen (16:9) dibujada por el núcleo con WebGL. La partida son sus datos guardados en la tarjeta de memoria
    */
   psp?: boolean
+  /**
+   * Nintendo 3DS (v0.89.0), con Azahar: el juego (CCI, CXI o lo que lleva dentro un CIA) se lee por su ruta desde los
+   * ficheros de la app, como un disco. Dos pantallas, la de abajo táctil, que coloca el propio núcleo; mando con el
+   * botón deslizante (la palanca), cruceta, A, B, X e Y, L, R, Select y Start. La partida es la carpeta de la tarjeta SD
+   */
+  n3ds?: boolean
 }
 
 export const SISTEMAS: Record<Sistema, InfoSistema> = {
@@ -101,6 +107,8 @@ export const SISTEMAS: Record<Sistema, InfoSistema> = {
   // PlayStation 2 (v0.59.0), con Play!: sin rebobinado (estados de decenas de megas) y con el reloj del hilo
   ps2: { nombre: 'PlayStation 2', corto: 'PS2', nucleo: 'play', extension: 'iso', hombros: true, cuatroBotones: true, rebobinado: false, tactil: false, color: '#1F2A44', ps2: true, relojHilo: true, etiquetas: { A: '○', B: '✕', X: '△', Y: '□' } },
   nds: { nombre: 'Nintendo DS', corto: 'DS', nucleo: 'melonds', extension: 'nds', hombros: true, cuatroBotones: true, rebobinado: false, tactil: true, color: '#34343C' },
+  // Nintendo 3DS (v0.89.0), con Azahar: sin rebobinado (estados de decenas de megas) y con el reloj del hilo
+  n3ds: { nombre: 'Nintendo 3DS', corto: '3DS', nucleo: 'azahar', extension: '3ds', hombros: true, cuatroBotones: true, rebobinado: false, tactil: true, color: '#1B8A94', n3ds: true, relojHilo: true },
   // Sega (v0.24.0), con Genesis Plus GX
   sms: { nombre: 'Master System', corto: 'SMS', nucleo: 'genesis', extension: 'sms', hombros: false, cuatroBotones: false, rebobinado: true, tactil: false, color: '#1C1C1E', etiquetas: { B: '1', A: '2', START: 'Pausa' }, sinSelect: true },
   gg: { nombre: 'Game Gear', corto: 'GG', nucleo: 'genesis', extension: 'gg', hombros: false, cuatroBotones: false, rebobinado: true, tactil: false, color: '#2C2C30', etiquetas: { B: '1', A: '2' }, sinSelect: true },
@@ -124,7 +132,7 @@ export const SISTEMAS: Record<Sistema, InfoSistema> = {
  * Color van juntas; por dentro siguen siendo dos sistemas, cada uno con su tema y sus opciones.
  * Game Boy Advance va aparte (decisión del usuario).
  */
-export type Consola = 'gb' | 'gba' | 'nes' | 'snes' | 'n64' | 'gc' | 'psx' | 'ps2' | 'nds' | 'sms' | 'md' | 'mcd' | 'saturn' | 'dc' | 'psp' | 'neogeo'
+export type Consola = 'gb' | 'gba' | 'nes' | 'snes' | 'n64' | 'gc' | 'psx' | 'ps2' | 'nds' | 'sms' | 'md' | 'mcd' | 'saturn' | 'dc' | 'psp' | 'n3ds' | 'neogeo'
 
 export interface InfoConsola {
   nombre: string
@@ -149,6 +157,8 @@ export const CONSOLAS_APP: Record<Consola, InfoConsola> = {
   // PlayStation 2 (v0.59.0): discos en ISO o CHD (decisión del usuario), uno por juego, sin BIOS
   ps2: { nombre: 'PlayStation 2', titulo: 'PlayStation 2', descripcion: 'En pruebas', sistemas: ['ps2'], color: '#1F2A44', extensiones: '.iso y .chd' },
   nds: { nombre: 'Nintendo DS', titulo: 'Nintendo DS', descripcion: 'En pruebas', sistemas: ['nds'], color: '#34343C', extensiones: '.nds' },
+  // Nintendo 3DS (v0.89.0): cartuchos, programas y paquetes, ya descifrados; sin BIOS
+  n3ds: { nombre: 'Nintendo 3DS', titulo: 'Nintendo 3DS', descripcion: 'En pruebas', sistemas: ['n3ds'], color: '#1B8A94', extensiones: '.3ds, .cci, .cxi y .cia, sin cifrar' },
   // Master System y Game Gear juntas; Mega Drive aparte (decisión del usuario, 16/11/2026)
   sms: { nombre: 'Master System y Game Gear', titulo: 'Master System y Game Gear', sistemas: ['sms', 'gg'], color: '#1C1C1E', extensiones: '.sms, .gg' },
   md: { nombre: 'Mega Drive', titulo: 'Mega Drive', descripcion: 'También Genesis', sistemas: ['md'], color: '#111113', extensiones: '.md, .gen, .bin, .smd' },
@@ -166,7 +176,7 @@ export const CONSOLAS_APP: Record<Consola, InfoConsola> = {
 }
 
 /** Orden en el que se enseñan las consolas */
-export const CONSOLAS: Consola[] = ['gb', 'gba', 'nes', 'snes', 'n64', 'gc', 'psx', 'ps2', 'psp', 'nds', 'sms', 'md', 'mcd', 'saturn', 'dc', 'neogeo']
+export const CONSOLAS: Consola[] = ['gb', 'gba', 'nes', 'snes', 'n64', 'gc', 'psx', 'ps2', 'psp', 'nds', 'n3ds', 'sms', 'md', 'mcd', 'saturn', 'dc', 'neogeo']
 
 export const consolaDe = (s: Sistema): Consola => (s === 'gbc' ? 'gb' : s === 'gg' ? 'sms' : s)
 

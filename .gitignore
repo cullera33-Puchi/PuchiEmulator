@@ -112,3 +112,17 @@ __pycache__/
 !tests/fixtures/prueba-psp.cso
 !tests/fixtures/prueba-psp.chd
 !tests/fixtures/prueba-psp-carga.iso
+# Nintendo 3DS (v0.89.0): cartuchos, programas y paquetes; solo los de prueba propios (scripts/n3ds_disco)
+*.3ds
+*.cci
+*.cxi
+*.cia
+*.3dsx
+*.zcci
+*.zcxi
+*.zcia
+*.z3dsx
+!tests/fixtures/prueba-3ds.3ds
+!tests/fixtures/prueba-3ds.cxi
+!tests/fixtures/prueba-3ds.cia
+!tests/fixtures/prueba-3ds-carga.3ds

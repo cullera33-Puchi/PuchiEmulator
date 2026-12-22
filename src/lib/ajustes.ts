@@ -2,13 +2,13 @@
  * Preferencias del usuario. Son comodidades de este iPhone, así que van en localStorage; si no
  * está disponible, la app funciona con los valores por defecto.
  */
-import type { DibujoN64, ResolucionDc, ResolucionGc, ResolucionN64, ResolucionPsp, ResolucionPsx } from './resolucion'
+import type { DibujoN64, Resolucion3ds, ResolucionDc, ResolucionGc, ResolucionN64, ResolucionPsp, ResolucionPsx } from './resolucion'
 import { useSyncExternalStore } from 'react'
 import type { Sistema } from './sistemas'
 import type { IdTema, PaletaGb } from './temas'
 import type { MandoGuardado } from './mandoJuego'
 import type { OrdenBiblioteca } from './biblioteca'
-import type { PantallasDS } from '../emulador/pantallasDS'
+import type { Pantallas3ds, PantallasDS } from '../emulador/pantallasDS'
 
 export interface Ajustes {
   sonido: boolean
@@ -74,6 +74,10 @@ export interface Ajustes {
   resolucionDc: ResolucionDc
   /** PSP (v0.88.0): resolución con la que dibuja, x1, x2 o x3 */
   resolucionPsp: ResolucionPsp
+  /** Nintendo 3DS (v0.89.0): resolución con la que dibuja, x1, x2 o x3 */
+  resolucion3ds: Resolucion3ds
+  /** Nintendo 3DS (v0.89.0): cómo se colocan sus dos pantallas; en cada consola, lo suyo */
+  pantallas3ds: Pantallas3ds
   /**
    * GameCube (v0.81.0): el código del juego traducido a WebAssembly hace de procesador; sin él, el intérprete
    * de Dolphin, mucho más lento. Al volver a abrir el juego
@@ -249,6 +253,8 @@ export const POR_DEFECTO: Ajustes = {
   resolucionGc: '1',
   resolucionDc: '1',
   resolucionPsp: '2',
+  resolucion3ds: '2',
+  pantallas3ds: 'apiladas',
   traductorGc: true,
   dosHilosGc: false,
   sombreadoresGc: true,

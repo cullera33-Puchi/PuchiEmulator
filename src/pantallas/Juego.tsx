@@ -8,7 +8,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { CapturaEstado } from '../componentes/CapturaEstado'
 import { Mando } from '../componentes/Mando'
 import { Hoja, Interruptor, Segmentado, useInterfaz } from '../componentes/Interfaz'
-import { etiquetaFactor, factorDc, factorGc, factorPsp, factorPsx, medidaN64, opcionesDibujoN64, opcionesDc, opcionesGc, opcionesPsp, opcionesPsx, reduccionPsx } from '../lib/resolucion'
+import { etiquetaFactor, factor3ds, factorDc, factorGc, factorPsp, factorPsx, medidaN64, opciones3ds, opcionesDibujoN64, opcionesDc, opcionesGc, opcionesPsp, opcionesPsx, reduccionPsx } from '../lib/resolucion'
 import { bit, TECLAS } from '../emulador/botones'
 import { cargaAutoFallida, MANDO_DUALSHOCK, MANDO_SEIS, olvidarCargaAuto, Sesion, type EventoMando, type TiempoSesion } from '../emulador/sesion'
 import { usandoMando, useNavegarConMando } from '../lib/navegarMando'
@@ -44,7 +44,7 @@ import { JugarEnLaTele } from '../componentes/JugarEnLaTele'
 import { EditorMando } from '../componentes/EditorMando'
 import { estiloPieza, type DisposicionPiezas, type Orientacion, type Pieza } from '../lib/disposicionMando'
 import { bitCorrer, cambiarMandoJuego, claveImagen, controlesDe, extrasJrpg, mandoDe, mascaraTurbo, opcionesPs2 } from '../lib/mandoJuego'
-import { esLibro, type PrincipalDS } from '../emulador/pantallasDS'
+import { esLibro, opcionesPantallas3ds, type Pantallas3ds, type PrincipalDS } from '../emulador/pantallasDS'
 import { siguienteVelocidad, textoVelocidad, VELOCIDADES, type Velocidad } from '../emulador/velocidad'
 import { MiniaturaDS } from '../componentes/MiniaturaDS'
 import { alAbrir } from '../lib/biblioteca'
@@ -146,7 +146,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
   // Mando de este juego (modo JRPG) y correr fijo
   const mando = mandoDe(ajustes.mandos, id, sistema)
   // PlayStation 2 (v0.59.0) y GameCube: las dos palancas siempre, junto a la cruceta
-  const palancasPsx = (!!SISTEMAS[sistema].psx && mando.palancas) || !!SISTEMAS[sistema].ps2 || !!SISTEMAS[sistema].gc || !!SISTEMAS[sistema].dc || !!SISTEMAS[sistema].psp
+  const palancasPsx = (!!SISTEMAS[sistema].psx && mando.palancas) || !!SISTEMAS[sistema].ps2 || !!SISTEMAS[sistema].gc || !!SISTEMAS[sistema].dc || !!SISTEMAS[sistema].psp || !!SISTEMAS[sistema].n3ds
   const esMgba = SISTEMAS[sistema].nucleo === 'mgba'
   // Al activar o quitar las palancas con el juego abierto, el mando cambia en marcha (v0.38.0)
   useEffect(() => {
@@ -174,11 +174,13 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
     filtroAnotado.current = clave
   }, [controles.filtro, controles.intensidadFiltro, filtro])
   // Pantallas de DS (v0.17.0): en «libro», la columna de botones del modo una mano, en el lado libre
-  const pantallas = sistema === 'nds' ? controles.pantallasDS : 'apiladas'
+  // Las de 3DS (v0.89.0) las coloca el núcleo en su lienzo (`ponerPantallas3ds`); aquí, para el mando y los estilos
+  const pantallas = sistema === 'nds' ? controles.pantallasDS : sistema === 'n3ds' ? controles.pantallas3ds : 'apiladas'
   const libro = esLibro(pantallas)
   const unaMano = libro || controles.modoMando === 'una-mano'
   const mano = libro ? (pantallas === 'libro-derecha' ? 'izquierda' : 'derecha') : controles.mano
-  const principal: PrincipalDS = ajustes.mandos[id]?.principalDS ?? 'abajo'
+  // En la DS manda la táctil; en la 3DS, la de arriba, que es más grande y donde pasa casi todo
+  const principal: PrincipalDS = ajustes.mandos[id]?.principalDS ?? (sistema === 'n3ds' ? 'arriba' : 'abajo')
   const cambiarPrincipal = () => cambiarMandoJuego(id, { principalDS: principal === 'abajo' ? 'arriba' : 'abajo' })
   const mini = useRef<HTMLCanvasElement>(null)
   const [corriendo, setCorriendo] = useState(false)
@@ -368,6 +370,10 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
               ...(juego.sistema === 'dc' ? opcionesDc(c, !!biosDc) : {}),
               // PSP (v0.88.0): la resolución (el lienzo del núcleo se crea a esa medida)
               ...(juego.sistema === 'psp' ? opcionesPsp(c) : {}),
+              // Nintendo 3DS (v0.89.0): la resolución, las pantallas y la New 3DS en los juegos hechos para ella
+              ...(juego.sistema === 'n3ds'
+                ? { ...opciones3ds(c), ...opcionesPantallas3ds(c.pantallas3ds, alAbrirAjustes.mandos[juego.id]?.principalDS ?? 'arriba'), ...(juego.new3ds ? { citra_is_new_3ds: 'New 3DS' } : {}) }
+                : {}),
               // Neo Geo en las pruebas (v0.53.0): la BIOS y el juego de prueba propios, con los nombres y
               // tamaños de los de verdad, desde la carpeta de romsets modificados (el núcleo no mira su contenido)
               ...(juego.sistema === 'neogeo' && pruebasNeoGeo() ? { 'fbneo-allow-patched-romsets': 'enabled' } : {}),
@@ -455,7 +461,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
           ...(creada.pintorMs ? { pintorMs: { webgl: Math.round(creada.pintorMs.webgl * 100) / 100, '2d': Math.round(creada.pintorMs['2d'] * 100) / 100 } } : {}),
           ...(creada.motivoLocal ? { motivo: creada.motivoLocal } : {}),
           // Nintendo 64: si había lista de sombreadores de la vez anterior (v0.40.0)
-          ...(creada.juego.sistema === 'n64' || creada.juego.sistema === 'gc' ? { sombreadores: creada.sombreadoresAlAbrir > 0 } : {}),
+          ...(creada.juego.sistema === 'n64' || creada.juego.sistema === 'gc' || creada.juego.sistema === 'n3ds' ? { sombreadores: creada.sombreadoresAlAbrir > 0 } : {}),
           // Resolución de N64 y PlayStation (v0.50.0)
           ...(juego.sistema === 'n64' ? { resolucion: medidaN64(c.resolucionN64), dibujo: c.dibujoN64 === 'rapido' ? 'rapido' : 'completo' } : {}),
           ...(juego.sistema === 'psx' ? { resolucion: etiquetaFactor(factorPsx(c.resolucionPsx)) } : {}),
@@ -465,6 +471,8 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
           ...(juego.sistema === 'dc' ? { resolucion: etiquetaFactor(factorDc(c.resolucionDc)), bios: biosDc ? 'propia' : 'imitada' } : {}),
           // PSP (v0.88.0): la resolución
           ...(juego.sistema === 'psp' ? { resolucion: etiquetaFactor(factorPsp(c.resolucionPsp)) } : {}),
+          // Nintendo 3DS (v0.89.0): la resolución, las pantallas, el código del juego y si es de New 3DS
+          ...(juego.sistema === 'n3ds' ? { resolucion: etiquetaFactor(factor3ds(c.resolucion3ds)), pantallas: c.pantallas3ds, id: juego.serie ?? 'ninguno', formato: juego.disco?.principal.split('.').pop(), ...(juego.new3ds ? { new3ds: true } : {}) } : {}),
           // Ajustes de emulación de PlayStation 2 (v0.59.4)
           // y los hilos con que ha abierto de verdad (v0.60.0): uno si la app no está aislada
           ...(juego.sistema === 'ps2' ? { ps2: opcionesPs2(c), hilos: creada.hilosNucleo, aislada: globalThis.crossOriginIsolated === true } : {}),
@@ -858,8 +866,14 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
   // Pantallas de DS: se aplican al abrir el juego y al cambiarlas
   useEffect(() => {
     if (cargando) return
-    sesion.current?.ponerPantallas(pantallas, principal, pantallas === 'grande' ? mini.current : null)
-  }, [pantallas, principal, cargando])
+    // En la 3DS (v0.89.0) las coloca el núcleo, y la segunda de «grande» va en la misma imagen
+    if (sistema === 'n3ds') sesion.current?.ponerPantallas3ds(pantallas as Pantallas3ds, principal)
+    else sesion.current?.ponerPantallas(pantallas, principal, pantallas === 'grande' ? mini.current : null)
+  }, [pantallas, principal, cargando, sistema])
+  // La resolución de la 3DS (v0.89.0), también con el juego en marcha
+  useEffect(() => {
+    if (!cargando && sistema === 'n3ds') for (const [k, v] of Object.entries(opciones3ds({ resolucion3ds: controles.resolucion3ds }))) sesion.current?.opcion(k, v)
+  }, [controles.resolucion3ds, cargando, sistema])
 
   // Temporizador de sueño: aviso a 5 minutos y, al acabar, pausa con todo guardado
   useEffect(() => {
@@ -1002,7 +1016,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
   // vertical y sin «Girar la pantalla». La imagen va a todo lo ancho entre la isla y el mando
   const tapado = !!ajustes.mandoFisico?.tapa && orientacionIPhone === 'vertical' && !girada
   // Contador de FPS, en las consolas donde se mira la velocidad (v0.81.18, petición del usuario)
-  const conContadorFps = sistema === 'ps2' || sistema === 'gc' || sistema === 'dc' || sistema === 'psp'
+  const conContadorFps = sistema === 'ps2' || sistema === 'gc' || sistema === 'dc' || sistema === 'psp' || sistema === 'n3ds'
   // La imagen adelantada y el sonido retrasado, al abrir el juego y al cambiarlos. Con el deslizador, cuando
   // se para un momento: cada cambio obliga a copiar el juego en el segundo núcleo
   useEffect(() => {
@@ -1039,7 +1053,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
     } else if (e.tipo === 'l3') {
       // DS: soplar al micrófono mientras se mantiene la palanca izquierda pulsada
       if (sistema === 'nds') soplar(e.pulsado)
-    } else if (sistema === 'nds' && (pantallas === 'grande' || pantallas === 'una')) {
+    } else if ((sistema === 'nds' || sistema === 'n3ds') && (pantallas === 'grande' || pantallas === 'una')) {
       cambiarPrincipal()
     } else if (mando.jrpg) cambiarCorrer()
   }
@@ -1165,7 +1179,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
         </span>
       </div>
 
-      {pantallas === 'grande' && (
+      {sistema === 'nds' && pantallas === 'grande' && (
         <MiniaturaDS
           ref={mini}
           posicion={ajustes.mandos[id]?.miniDS}
@@ -1194,6 +1208,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
         gc={SISTEMAS[sistema].gc}
         dc={SISTEMAS[sistema].dc}
         psp={SISTEMAS[sistema].psp}
+        n3ds={SISTEMAS[sistema].n3ds}
         palancasPsx={palancasPsx ? { alMover: (lado, x, y) => sesion.current?.ponerPalanca(x, y, lado) } : undefined}
         colocaciones={colocaciones}
         orientacion={orientacion}
@@ -1255,7 +1270,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
             <Wind size={20} />
           </button>
         )}
-        {pantallas === 'una' && (
+        {(pantallas === 'una' || (sistema === 'n3ds' && pantallas === 'grande')) && (
           <button className="herramienta" aria-label={`Cambiar a la pantalla de ${principal === 'abajo' ? 'arriba' : 'abajo'}`} onClick={cambiarPrincipal}>
             <ArrowUpDown size={20} />
           </button>

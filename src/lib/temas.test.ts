@@ -22,6 +22,7 @@ describe('temas (v0.51.3)', () => {
     // PSP (v0.88.0)
     expect(TEMA_DE_CONSOLA.psp).toBe('azabache')
     expect(temasPara('psp').slice(0, 2).map((t) => t.id)).toEqual(['azabache', 'perla'])
+    expect(temasPara('n3ds').slice(0, 2).map((t) => t.id)).toEqual(['laguna', 'granate'])
     expect(temaPara('n64', 'humo').vars['--boton-c']).toBe('#e6b41e')
   })
 })

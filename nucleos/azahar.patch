@@ -1,0 +1,2670 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index bee4155..4b0129b 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -318,14 +318,16 @@ function(check_submodules_present)
+         endif()
+     endforeach()
+ endfunction()
+-if (EXISTS "${PROJECT_SOURCE_DIR}/.git/objects")
++if (EXISTS "${PROJECT_SOURCE_DIR}/.git/objects" AND NOT EMSCRIPTEN)
+     # only check submodules when source is obtained via Git
+     check_submodules_present()
+ endif()
+ 
++if (NOT EMSCRIPTEN)
+ configure_file(${PROJECT_SOURCE_DIR}/dist/compatibility_list/compatibility_list.qrc
+                ${PROJECT_BINARY_DIR}/dist/compatibility_list/compatibility_list.qrc
+                COPYONLY)
++endif()
+ if (EXISTS ${PROJECT_SOURCE_DIR}/dist/compatibility_list/compatibility_list.json)
+     file(COPY "${PROJECT_SOURCE_DIR}/dist/compatibility_list/compatibility_list.json"
+         DESTINATION "${PROJECT_BINARY_DIR}/dist/compatibility_list/")
+diff --git a/externals/CMakeLists.txt b/externals/CMakeLists.txt
+index 50dd278..d75c488 100644
+--- a/externals/CMakeLists.txt
++++ b/externals/CMakeLists.txt
+@@ -132,6 +132,13 @@ if ("x86_64" IN_LIST ARCHITECTURE OR "arm64" IN_LIST ARCHITECTURE)
+     endif()
+ endif()
+ 
++# PuchiEmulator: robin_map viene con dynarmic, que aquí no se compila
++if (EMSCRIPTEN AND NOT TARGET tsl::robin_map)
++    add_library(puchi_robin_map INTERFACE)
++    target_include_directories(puchi_robin_map INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/dynarmic/externals/robin-map/include)
++    add_library(tsl::robin_map ALIAS puchi_robin_map)
++endif()
++
+ # getopt
+ if (MSVC)
+     add_subdirectory(getopt EXCLUDE_FROM_ALL)
+@@ -331,7 +338,9 @@ else()
+ endif()
+ 
+ # OpenSSL
+-if (USE_SYSTEM_OPENSSL)
++if (EMSCRIPTEN)
++    set(OPENSSL_LIBRARIES "")
++elseif (USE_SYSTEM_OPENSSL)
+     find_package(OpenSSL 1.1)
+     set(OPENSSL_LIBRARIES OpenSSL::SSL OpenSSL::Crypto)
+ else()
+@@ -372,10 +381,12 @@ else()
+     target_include_directories(httplib INTERFACE ./httplib)
+     target_disable_warnings(httplib)
+ endif()
+-target_compile_options(httplib INTERFACE -DCPPHTTPLIB_OPENSSL_SUPPORT)
++if (NOT EMSCRIPTEN)
++    target_compile_options(httplib INTERFACE -DCPPHTTPLIB_OPENSSL_SUPPORT)
++endif()
+ target_link_libraries(httplib INTERFACE ${OPENSSL_LIBRARIES})
+ 
+-if (UNIX AND NOT APPLE)
++if (UNIX AND NOT APPLE AND NOT EMSCRIPTEN)
+     add_subdirectory(gamemode EXCLUDE_FROM_ALL)
+ endif()
+ 
+diff --git a/src/citra_libretro/CMakeLists.txt b/src/citra_libretro/CMakeLists.txt
+index 5a589f3..f28c182 100644
+--- a/src/citra_libretro/CMakeLists.txt
++++ b/src/citra_libretro/CMakeLists.txt
+@@ -102,3 +102,8 @@ else()
+ endif()
+ 
+ add_custom_target(azahar_libretro DEPENDS citra_libretro)
++
++if (EMSCRIPTEN) # PuchiEmulator: WebGL 2
++  target_compile_definitions(citra_libretro_common PRIVATE USING_GLES)
++  target_compile_definitions(citra_libretro PRIVATE USING_GLES)
++endif()
+diff --git a/src/citra_libretro/citra_libretro.cpp b/src/citra_libretro/citra_libretro.cpp
+index 3acf136..8625ba3 100644
+--- a/src/citra_libretro/citra_libretro.cpp
++++ b/src/citra_libretro/citra_libretro.cpp
+@@ -59,7 +59,11 @@
+ 
+ class CitraLibRetro {
+ public:
++#ifdef __EMSCRIPTEN__ // solo los errores: los demás no se escriben
++    CitraLibRetro() : log_filter(Common::Log::Level::Error) {}
++#else
+     CitraLibRetro() : log_filter(Common::Log::Level::Debug) {}
++#endif
+ 
+     Common::Log::Filter log_filter;
+     std::unique_ptr<EmuWindow_LibRetro> emu_window;
+@@ -78,6 +82,16 @@ public:
+ 
+ CitraLibRetro* emu_instance;
+ 
++#ifdef __EMSCRIPTEN__
++// PuchiEmulator (v0.89.0): por qué no ha arrancado el juego, o '' si ha arrancado
++extern "C" __attribute__((used, visibility("default"))) const char* puchi_error() {
++    if (!emu_instance || emu_instance->game_loaded) {
++        return "";
++    }
++    return LibRetro::PuchiMensaje().empty() ? "el núcleo no lo ha podido cargar" : LibRetro::PuchiMensaje().c_str();
++}
++#endif
++
+ void retro_init() {
+     emu_instance = new CitraLibRetro();
+     Common::Log::LibRetroStart(LibRetro::GetLoggingBackend());
+@@ -497,7 +511,10 @@ static bool do_load_game() {
+     Core::System::GetInstance().GetAppLoader().ReadProgramId(program_id);
+     Core::System::GetInstance().GPU().ApplyPerProgramSettings(program_id);
+ 
+-    if (Settings::values.use_disk_shader_cache) {
++#ifndef __EMSCRIPTEN__ // sombreadores: la lista es la nuestra, pero el gestor se crea aquí
++    if (Settings::values.use_disk_shader_cache)
++#endif
++    {
+         Core::System::GetInstance().GPU().Renderer().Rasterizer()->LoadDefaultDiskResources(
+             false, nullptr);
+     }
+diff --git a/src/citra_libretro/core_settings.cpp b/src/citra_libretro/core_settings.cpp
+index c3061d2..3225f87 100644
+--- a/src/citra_libretro/core_settings.cpp
++++ b/src/citra_libretro/core_settings.cpp
+@@ -911,6 +911,9 @@ void RegisterCoreOptions(void) {
+ }
+ 
+ static void ParseCpuOptions(void) {
++#ifdef __EMSCRIPTEN__ // PuchiEmulator: sin hilos, todo se hace en el momento
++    Settings::values.deterministic_async_operations = true;
++#endif
+     Settings::values.use_cpu_jit =
+ #ifdef IOS
+         false;
+diff --git a/src/citra_libretro/emu_window/libretro_window.cpp b/src/citra_libretro/emu_window/libretro_window.cpp
+index 81bc925..893c6da 100644
+--- a/src/citra_libretro/emu_window/libretro_window.cpp
++++ b/src/citra_libretro/emu_window/libretro_window.cpp
+@@ -3,6 +3,9 @@
+ // Refer to the LICENSE.txt file included.
+ 
+ #ifdef ENABLE_OPENGL
++#ifdef __EMSCRIPTEN__
++#include <emscripten/html5.h>
++#endif
+ #include <glad/glad.h>
+ #endif
+ #include <libretro.h>
+@@ -48,7 +51,9 @@ void ResetGLState() {
+     glBlendFuncSeparate(GL_ONE, GL_ZERO, GL_ONE, GL_ZERO);
+     glBlendColor(0, 0, 0, 0);
+ 
++#ifndef __EMSCRIPTEN__
+     glDisable(GL_COLOR_LOGIC_OP);
++#endif
+ 
+     glDisable(GL_DITHER);
+ 
+@@ -235,6 +240,18 @@ void EmuWindow_LibRetro::DoneCurrent() {
+ 
+ void EmuWindow_LibRetro::OnMinimalClientAreaChangeRequest(std::pair<u32, u32> _minimal_size) {}
+ 
++#ifdef __EMSCRIPTEN__ // PuchiEmulator: la imagen, a la resolución elegida y con la proporción de la opción
++constexpr bool PUCHI = true;
++static float PEQUENA() {
++    return Settings::values.large_screen_proportion.GetValue();
++}
++#else
++constexpr bool PUCHI = false;
++static float PEQUENA() {
++    return 4.0f;
++}
++#endif
++
+ LayoutGeometry ComputeLayoutGeometry() {
+     const auto& views = LibRetro::VideoViews::CurrentMode();
+     if (views.active) {
+@@ -267,14 +284,14 @@ LayoutGeometry ComputeLayoutGeometry() {
+         break;
+     case Settings::LayoutOption::LargeScreen:
+         if (swapped) { // Bottom screen biggest
+-            baseX = Core::kScreenBottomWidth + Core::kScreenTopWidth / 4;
++            baseX = Core::kScreenBottomWidth + static_cast<unsigned>(Core::kScreenTopWidth / PEQUENA());
+             baseY = Core::kScreenBottomHeight;
+         } else { // Top screen biggest
+-            baseX = Core::kScreenTopWidth + Core::kScreenBottomWidth / 4;
++            baseX = Core::kScreenTopWidth + static_cast<unsigned>(Core::kScreenBottomWidth / PEQUENA());
+             baseY = Core::kScreenTopHeight;
+         }
+ 
+-        if (scaling < 4) {
++        if (scaling < 4 && !PUCHI) {
+             // Unfortunately, to get this aspect ratio correct (and have non-blurry 1x scaling),
+             //  we have to have a pretty large buffer for the minimum ratio.
+             baseX *= 4;
+@@ -323,6 +340,11 @@ void EmuWindow_LibRetro::UpdateLayout() {
+ 
+     width = baseX;
+     height = baseY;
++#ifdef __EMSCRIPTEN__ // la pequeña, arriba (abajo están los botones), y el lienzo, con la misma medida
++    Settings::values.small_screen_position = Settings::SmallScreenPosition::TopRight;
++    if (Settings::values.graphics_api.GetValue() == Settings::GraphicsAPI::OpenGL)
++        emscripten_set_canvas_element_size("!lienzo", static_cast<int>(baseX), static_cast<int>(baseY));
++#endif
+ 
+     UpdateCurrentFramebufferLayout(baseX, baseY);
+ 
+diff --git a/src/citra_libretro/environment.cpp b/src/citra_libretro/environment.cpp
+index 311d42d..5e61cff 100644
+--- a/src/citra_libretro/environment.cpp
++++ b/src/citra_libretro/environment.cpp
+@@ -183,7 +183,31 @@ bool Shutdown() {
+ }
+ 
+ /// Displays the specified message to the screen.
++#ifdef __EMSCRIPTEN__
++// PuchiEmulator: el último mensaje, para decir en la app por qué no arranca un juego
++static std::string puchi_mensaje;
++const std::string& PuchiMensaje() {
++    return puchi_mensaje;
++}
++static const std::pair<const char*, const char*> PUCHI_TEXTOS[] = {
++    {"decrypted", "está cifrado"},
++    {"format is not supported", "el formato no es de Nintendo 3DS"},
++    {"GBA Virtual Console", "es un juego de Game Boy Advance de la consola virtual"},
++    {"3DS system archive", "le falta un archivo del sistema de la consola"},
++};
++#endif
++
+ bool DisplayMessage(const char* sg) {
++#ifdef __EMSCRIPTEN__
++    puchi_mensaje = sg;
++    for (const auto& [ingles, texto] : PUCHI_TEXTOS) {
++        if (puchi_mensaje.find(ingles) != std::string::npos) {
++            puchi_mensaje = texto;
++            break;
++        }
++    }
++    LOG_ERROR(Frontend, "{}", sg);
++#endif
+     retro_message msg;
+     msg.msg = sg;
+     msg.frames = 60 * 10;
+diff --git a/src/citra_libretro/environment.h b/src/citra_libretro/environment.h
+index 7bb208f..0fc721f 100644
+--- a/src/citra_libretro/environment.h
++++ b/src/citra_libretro/environment.h
+@@ -131,6 +131,9 @@ bool Shutdown();
+ 
+ /// Displays the specified message to the screen.
+ bool DisplayMessage(const char* sg);
++#ifdef __EMSCRIPTEN__
++const std::string& PuchiMensaje();
++#endif
+ 
+ /// Sets serialization quirks for the core.
+ bool SetSerializationQuirks(uint64_t quirks);
+diff --git a/src/common/CMakeLists.txt b/src/common/CMakeLists.txt
+index 5a00858..ac6862b 100644
+--- a/src/common/CMakeLists.txt
++++ b/src/common/CMakeLists.txt
+@@ -106,13 +106,15 @@ add_library(citra_common STATIC EXCLUDE_FROM_ALL
+     x64/cpu_detect.h
+     x64/xbyak_abi.h
+     x64/xbyak_util.h
++    puchi_estado.cpp
++    puchi_estado.h
+     zstd_compression.cpp
+     zstd_compression.h
+   )
+ 
+ target_include_directories(citra_common PUBLIC ${CMAKE_BINARY_DIR}/src)
+ 
+-if (UNIX AND NOT APPLE)
++if (UNIX AND NOT APPLE AND NOT EMSCRIPTEN)
+   target_sources(citra_common PRIVATE
+     linux/gamemode.cpp
+     linux/gamemode.h
+diff --git a/src/common/logging/backend.cpp b/src/common/logging/backend.cpp
+index 256c528..8e4dd6b 100644
+--- a/src/common/logging/backend.cpp
++++ b/src/common/logging/backend.cpp
+@@ -350,7 +350,11 @@ public:
+             !boost::regex_search(FormatLogMessage(new_entry), regex_filter)) {
+             return;
+         }
++#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
++        if (true) {
++#else
+         if (Settings::values.instant_debug_log.GetValue()) {
++#endif
+             ForEachBackend([&new_entry](Backend& backend) {
+                 backend.Write(new_entry);
+                 backend.Flush();
+@@ -449,6 +453,9 @@ private:
+     }
+ 
+     void StartBackendThread() {
++#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
++        return;
++#endif
+         backend_thread = std::jthread([this](std::stop_token stop_token) {
+             Common::SetCurrentThreadName("citra:Log");
+             Entry entry;
+@@ -595,6 +602,66 @@ void SetColorConsoleBackendEnabled(bool enabled) {
+     Impl::Instance().SetColorConsoleBackendEnabled(enabled);
+ }
+ 
++#ifdef __EMSCRIPTEN__
++// Avisos del emulador para el registro de la app (v0.89.0): el primero de cada sitio del código, con las veces que se ha
++// repetido. Los repetidos no llegan a escribirse: un juego puede dar miles por segundo
++namespace {
++struct Aviso {
++    const char* fichero;
++    unsigned int linea;
++    u32 veces;
++    std::string texto;
++};
++std::vector<Aviso> puchi_lista;
++u32 puchi_perdidos = 0;
++bool puchi_consola = false;
++
++bool PuchiAvisoRepetido(const char* fichero, unsigned int linea) {
++    for (auto& a : puchi_lista) {
++        if (a.linea == linea && a.fichero == fichero) {
++            ++a.veces;
++            return true;
++        }
++    }
++    if (puchi_lista.size() < 60) {
++        return false;
++    }
++    ++puchi_perdidos;
++    return true;
++}
++
++void PuchiAviso(const char* fichero, unsigned int linea, const char* funcion, std::string texto) {
++    if (texto.size() > 160) {
++        texto.resize(160);
++    }
++    puchi_lista.push_back({fichero, linea, 1, fmt::format("{}: {}", funcion, texto)});
++}
++} // Anonymous namespace
++
++extern "C" {
++/// Los avisos que han cambiado desde la última vez, uno por línea («veces x función: texto»)
++__attribute__((used, visibility("default"))) const char* puchi_avisos() {
++    static std::string salida;
++    static std::vector<u32> dichos;
++    salida.clear();
++    dichos.resize(puchi_lista.size(), 0);
++    for (std::size_t i = 0; i < puchi_lista.size(); ++i) {
++        // Los que se repiten, solo cuando crecen mucho
++        if (dichos[i] && puchi_lista[i].veces < dichos[i] * 8) {
++            continue;
++        }
++        salida += fmt::format("{} x {}\n", puchi_lista[i].veces, puchi_lista[i].texto);
++        dichos[i] = puchi_lista[i].veces;
++    }
++    return salida.c_str();
++}
++/// En las pruebas, los avisos también a la consola
++__attribute__((used, visibility("default"))) void puchi_avisos_consola(int si) {
++    puchi_consola = si != 0;
++}
++}
++#endif
++
+ void FmtLogMessageImpl(Class log_class, Level log_level, const char* filename,
+                        unsigned int line_num, const char* function, fmt::string_view format,
+                        const fmt::format_args& args) {
+@@ -606,6 +673,17 @@ void FmtLogMessageImpl(Class log_class, Level log_level, const char* filename,
+         if (!Impl::Instance().GetFilter().CheckMessage(log_class, log_level)) {
+             return;
+         }
++#ifdef __EMSCRIPTEN__ // PuchiEmulator: al registro de la app, uno por sitio y con las veces
++        if (log_level >= Level::Error && PuchiAvisoRepetido(filename, line_num)) {
++            return;
++        }
++        if (log_level >= Level::Error) {
++            PuchiAviso(filename, line_num, function, fmt::vformat(format, args));
++            if (!puchi_consola) {
++                return;
++            }
++        }
++#endif
+         Impl::Instance().PushEntry(log_class, log_level, filename, line_num, function,
+                                    fmt::vformat(format, args));
+     } else {
+diff --git a/src/common/thread_worker.h b/src/common/thread_worker.h
+index 40e46e2..e6f5d11 100644
+--- a/src/common/thread_worker.h
++++ b/src/common/thread_worker.h
+@@ -69,6 +69,11 @@ public:
+             ++workers_stopped;
+             wait_condition.notify_all();
+         };
++#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
++        // PuchiEmulator: sin hilos, cada trabajo se hace al pedirlo
++        (void)lambda;
++        num_workers = 0;
++#endif
+         threads.reserve(num_workers);
+         for (std::size_t i = 0; i < num_workers; ++i) {
+             threads.emplace_back(lambda, i);
+@@ -82,6 +87,12 @@ public:
+     StatefulThreadWorker(StatefulThreadWorker&&) = delete;
+ 
+     void QueueWork(Task work) {
++#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
++        if constexpr (!with_state) {
++            work();
++            return;
++        }
++#endif
+         {
+             std::unique_lock lock{queue_mutex};
+             requests.emplace(std::move(work));
+@@ -91,6 +102,9 @@ public:
+     }
+ 
+     void WaitForRequests(std::stop_token stop_token = {}) {
++#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
++        return;
++#endif
+         std::stop_callback callback(stop_token, [this] {
+             for (auto& thread : threads) {
+                 thread.request_stop();
+diff --git a/src/core/CMakeLists.txt b/src/core/CMakeLists.txt
+index 76859be..12c30b5 100644
+--- a/src/core/CMakeLists.txt
++++ b/src/core/CMakeLists.txt
+@@ -330,7 +330,7 @@ add_library(citra_core STATIC EXCLUDE_FROM_ALL
+     hle/service/hid/hid_spvr.h
+     hle/service/hid/hid_user.cpp
+     hle/service/hid/hid_user.h
+-    hle/service/http/http_c.cpp
++    $<IF:$<BOOL:${EMSCRIPTEN}>,hle/service/http/http_vacio.cpp,hle/service/http/http_c.cpp>
+     hle/service/http/http_c.h
+     hle/service/ir/extra_hid.cpp
+     hle/service/ir/extra_hid.h
+@@ -513,6 +513,15 @@ endif()
+ 
+ create_target_directory_groups(citra_core)
+ 
++# PuchiEmulator: sin OpenSSL, solo hacen falta sus números al azar
++if (EMSCRIPTEN)
++    set_source_files_properties(hle/service/am/am.cpp hle/service/ssl/ssl_c.cpp PROPERTIES
++        INCLUDE_DIRECTORIES ${PROJECT_SOURCE_DIR}/externals/puchi)
++    if (PUCHI_PRUEBAS)
++        set_source_files_properties(arm/fastinterp/puchi_wasm.cpp PROPERTIES COMPILE_DEFINITIONS PUCHI_PRUEBAS)
++    endif()
++endif()
++
+ target_link_libraries(citra_core PUBLIC citra_common PRIVATE audio_core network video_core input_common)
+ target_link_libraries(citra_core PRIVATE Boost::boost Boost::serialization Boost::iostreams httplib)
+ target_link_libraries(citra_core PUBLIC dds-ktx PRIVATE cryptopp fmt lodepng open_source_archives)
+@@ -580,6 +589,8 @@ if (NOT MSVC)
+         arm/fastinterp/fastinterp_decode.cpp
+         arm/fastinterp/fastinterp_flags.h
+         arm/fastinterp/fastinterp_types.h
++        arm/fastinterp/puchi_wasm.cpp
++        arm/fastinterp/puchi_wasm.h
+     )
+ endif()
+ 
+diff --git a/src/core/arm/dyncom/arm_dyncom_trans.h b/src/core/arm/dyncom/arm_dyncom_trans.h
+index e67df42..ce8e5bb 100644
+--- a/src/core/arm/dyncom/arm_dyncom_trans.h
++++ b/src/core/arm/dyncom/arm_dyncom_trans.h
+@@ -493,6 +493,10 @@ typedef ARM_INST_PTR (*transop_fp_t)(unsigned int, int);
+ extern const transop_fp_t arm_instruction_trans[];
+ extern const std::size_t arm_instruction_trans_len;
+ 
++#ifdef __EMSCRIPTEN__ // PuchiEmulator: este intérprete no se usa (va FastInterp); no reserva sus 125 MB
++#define TRANS_CACHE_SIZE (64 * 1024)
++#else
+ #define TRANS_CACHE_SIZE (64 * 1024 * 2000)
++#endif
+ extern char trans_cache_buf[TRANS_CACHE_SIZE];
+ extern std::size_t trans_cache_buf_top;
+diff --git a/src/core/arm/fastinterp/fastinterp.cpp b/src/core/arm/fastinterp/fastinterp.cpp
+index cd24691..a66d26d 100644
+--- a/src/core/arm/fastinterp/fastinterp.cpp
++++ b/src/core/arm/fastinterp/fastinterp.cpp
+@@ -40,9 +40,18 @@ ARM_FastInterp::ARM_FastInterp(Core::System& system, Memory::MemorySystem& memor
+     state_.fpexc = 0;
+     state_.thumb_mode = false;
+     state_.page_pointers = empty_page_table; // Never null
++    state_.puchi_cpu = this;
++    puchi_paginas_.assign(1 << 20, false);
++#ifdef __EMSCRIPTEN__
++    PuchiMemoria(&memory);
++#endif
+ }
+ 
+-ARM_FastInterp::~ARM_FastInterp() = default;
++ARM_FastInterp::~ARM_FastInterp() {
++#ifdef __EMSCRIPTEN__
++    PuchiEspacioDe(nullptr);
++#endif
++}
+ 
+ // Log each unique unhandled encoding once: a bad decode in a loop would
+ // otherwise flood the log on every block entry.
+@@ -73,7 +82,36 @@ void ARM_FastInterp::Run() {
+     // "capture the budget once, flush at the end" model. The live downcount lets events that
+     // are force-scheduled mid-slice (ForceExceptionCheck) stop execution promptly instead of
+     // being overshot, keeping multi-threaded scheduling aligned with Dynarmic.
++#ifdef __EMSCRIPTEN__
++    if (puchi_)
++        puchi_->enterrar();
++#endif
+     while (!halted_ && timer->GetDowncount() > 0) {
++#ifdef __EMSCRIPTEN__
++        if (puchi_ && puchiAjustes[0]) {
++            if (!puchi_->calientes.empty() && (puchi_->calientes.size() >= 16 || ++puchi_espera_ >= 200)) {
++                puchi_espera_ = 0;
++                puchi_->traducir(*this);
++            }
++            const u32 clave = state_.PC() | (state_.thumb_mode ? 1 : 0);
++            if (const auto* e = puchi_->buscar(clave)) {
++                // De una región a otra sin volver al bucle de fuera hasta que se acaba el tramo
++                const s32 hay = static_cast<s32>(std::min<s64>(timer->GetDowncount(), 1 << 28));
++                s32 queda = hay;
++                u32 entradas = 0;
++                do {
++                    state_.lazy_flags.Materialize();
++                    queda = reinterpret_cast<s32 (*)(InterpreterState*, u32, s32)>(
++                        static_cast<uintptr_t>(e->casilla))(&state_, e->numero, queda);
++                    entradas++;
++                } while (queda > 0 && (e = puchi_->buscar(state_.regs[15] | (state_.thumb_mode ? 1 : 0))));
++                timer->AddTicks(static_cast<u64>(hay - queda));
++                puchiMedidas.entradas += entradas;
++                puchiMedidas.mTicksTraducido += (hay - queda) * 1e-6;
++                continue;
++            }
++        }
++#endif
+         u32 pc = state_.PC();
+ 
+         // PC in unmapped memory: consume the slice so other threads still run
+@@ -116,6 +154,10 @@ void ARM_FastInterp::Run() {
+         // Flush this block's ticks to the timer immediately (Dynarmic-style incremental
+         // accounting), keeping the downcount live for the loop condition above. SVC blocks
+         // flush inside their handler and return executed==0, so they are not double-counted.
++#ifdef __EMSCRIPTEN__
++        puchiMedidas.interpretados++;
++        puchiMedidas.mTicksInterprete += static_cast<double>(executed) * 1e-6;
++#endif
+         if (executed > 0) {
+             timer->AddTicks(executed);
+         }
+@@ -549,6 +591,17 @@ u64 ARM_FastInterp::ExecuteBlock(BasicBlock* block) {
+     // local_pc syncs back to regs[15] at chain/done (SYNC_PC) and before SVC.
+     u32 local_pc = state_.regs[15];
+ 
++#ifdef __EMSCRIPTEN__
++#define PUCHI_CUENTA()                                                                             \
++    do {                                                                                           \
++        const u32 _n = ++block->exec_count;                                                        \
++        if ((_n == static_cast<u32>(puchiAjustes[1]) || _n == 16 * static_cast<u32>(puchiAjustes[1])) && puchi_)     \
++            puchi_->calientes.push_back(block->start_pc | (block->IsThumb() ? 1 : 0));             \
++    } while (0)
++#else
++#define PUCHI_CUENTA() block->exec_count++
++#endif
++
+ // Macros for PC access through local variable (synced at chain/done)
+ #define GET_PC() local_pc
+ #define SET_PC(val) (local_pc = (val))
+@@ -788,6 +841,16 @@ u64 ARM_FastInterp::ExecuteBlock(BasicBlock* block) {
+ 
+ chain:
+     SYNC_PC();
++#ifdef __EMSCRIPTEN__
++    if (puchi_) {
++        const u32 _clave = local_pc | (state_.thumb_mode ? 1 : 0);
++        if (block->exec_count < 200)
++            puchi_->anotarSalto(*block, _clave);
++        // Lo que viene ya está traducido
++        if (puchi_->buscar(_clave))
++            goto done;
++    }
++#endif
+ 
+     // Try to chain to the next block instead of returning to Run()
+     if (chain_count < MAX_CHAINS) {
+@@ -796,7 +859,7 @@ chain:
+         // Self-loop fast path: branch back to the same block (tight loops)
+         if (next_pc == block->start_pc) {
+             chain_count++;
+-            block->exec_count++;
++            PUCHI_CUENTA();
+             inst = block->instructions.data();
+             end = inst + block->inst_count;
+             if (inst < end) {
+@@ -808,7 +871,7 @@ chain:
+         BasicBlock* next = block->chain_target;
+         if (next && next->start_pc == next_pc && next->IsThumb() == state_.thumb_mode) {
+             chain_count++;
+-            block->exec_count++;
++            PUCHI_CUENTA();
+             block = next;
+             inst = block->instructions.data();
+             end = inst + block->inst_count;
+@@ -825,7 +888,7 @@ chain:
+                 block->chain_target = next; // Cache for next time
+             }
+             chain_count++;
+-            block->exec_count++;
++            PUCHI_CUENTA();
+             block = next;
+             inst = block->instructions.data();
+             end = inst + block->inst_count;
+@@ -837,7 +900,7 @@ chain:
+ 
+ done:
+     SYNC_PC();
+-    block->exec_count++;
++    PUCHI_CUENTA();
+     // Track and reoptimize hot block when threshold is first reached. The chain
+     // paths increment exec_count without this check, so a self-chaining block
+     // strides past the exact threshold - compare with >= (IsHot() prevents
+@@ -1008,9 +1071,25 @@ u32 ARM_FastInterp::ReadMemory32(u32 addr) {
+ 
+ void ARM_FastInterp::ClearInstructionCache() {
+     cache_.Clear();
++    puchi_paginas_.assign(1 << 20, false);
++#ifdef __EMSCRIPTEN__
++    if (puchi_)
++        puchi_->vaciar();
++#endif
+ }
+ 
+ void ARM_FastInterp::InvalidateCacheRange(u32 start_address, std::size_t length) {
++#ifdef __EMSCRIPTEN__
++    if (puchi_)
++        puchi_->invalidar(start_address, static_cast<u32>(length));
++#endif
++    // Sin bloques en esas páginas no hay nada que buscar (los módulos .cro invalidan de 4 en 4 bytes)
++    const u64 fin = (static_cast<u64>(start_address) + length + 0xFFF) >> 12;
++    bool alguna = false;
++    for (u64 p = start_address >> 12; p < fin && p < puchi_paginas_.size() && !alguna; p++)
++        alguna = puchi_paginas_[p];
++    if (!alguna)
++        return;
+     cache_.InvalidateRange(start_address, static_cast<u32>(length));
+ }
+ 
+@@ -1031,7 +1110,14 @@ void ARM_FastInterp::SetPageTable(const std::shared_ptr<Memory::PageTable>& page
+     } else {
+         state_.page_pointers = empty_page_table; // Never null
+     }
+-    ClearInstructionCache();
++    cache_.Clear();
++    puchi_paginas_.assign(1 << 20, false);
++#ifdef __EMSCRIPTEN__
++    if (page_table)
++        puchi_ = PuchiEspacioDe(page_table);
++    else
++        puchi_ = nullptr;
++#endif
+ }
+ 
+ std::shared_ptr<Memory::PageTable> ARM_FastInterp::GetPageTable() const {
+diff --git a/src/core/arm/fastinterp/fastinterp.h b/src/core/arm/fastinterp/fastinterp.h
+index bb1d464..95be29f 100644
+--- a/src/core/arm/fastinterp/fastinterp.h
++++ b/src/core/arm/fastinterp/fastinterp.h
+@@ -8,6 +8,9 @@
+ #include "core/arm/arm_interface.h"
+ #include "core/arm/fastinterp/fastinterp_cache.h"
+ #include "core/arm/fastinterp/fastinterp_types.h"
++#include "core/arm/fastinterp/puchi_wasm.h"
++#include <limits>
++#include <map>
+ 
+ namespace Memory {
+ class MemorySystem;
+@@ -23,7 +26,23 @@ class SVCContext;
+ 
+ namespace Core::FastInterp {
+ 
++// PuchiEmulator: como en ARM, lo que no cabe se queda en el límite y lo que no es un número da 0
++template <typename E, typename R>
++inline E PuchiAEntero(R v) {
++    if (!(v == v))
++        return 0;
++    if (v <= static_cast<R>(std::numeric_limits<E>::min()))
++        return std::numeric_limits<E>::min();
++    if (v >= static_cast<R>(std::numeric_limits<E>::max()))
++        return std::numeric_limits<E>::max();
++    return static_cast<E>(v);
++}
++
++struct PuchiPrueba;
++
+ class ARM_FastInterp final : public ARM_Interface {
++    friend struct PuchiPrueba;
++
+ public:
+     ARM_FastInterp(Core::System& system, Memory::MemorySystem& memory, u32 id,
+                    std::shared_ptr<Core::Timing::Timer> timer);
+@@ -56,6 +75,11 @@ public:
+     /// Block execution with chaining does not stop at single-instruction
+     /// boundaries, and the PC is not kept current between memory accesses within
+     /// a block, so watchpoints and memory-exception PCs are not exact.
++    // PuchiEmulator: traductor a WebAssembly (puchi_wasm.cpp)
++    static void PuchiPaso(InterpreterState* estado, BasicBlock* bloque);
++    bool PuchiDecodificar(u32 clave, PuchiBloque& b, const std::map<u32, PuchiBloque>* cortes);
++    u8** PuchiPaginas() const;
++
+     bool HasSingleInstructionBreakAccuracy() override {
+         return false;
+     }
+@@ -135,6 +159,10 @@ private:
+ 
+     bool halted_{false};
+ 
++    std::shared_ptr<PuchiEspacio> puchi_;
++    u32 puchi_espera_{0};
++    std::vector<bool> puchi_paginas_; // páginas con bloques decodificados
++
+     FusionStats fusion_stats_;
+ 
+     // Flag to disable hot block reoptimization (for benchmarking)
+diff --git a/src/core/arm/fastinterp/fastinterp_decode.cpp b/src/core/arm/fastinterp/fastinterp_decode.cpp
+index 6804f00..5fb2f46 100644
+--- a/src/core/arm/fastinterp/fastinterp_decode.cpp
++++ b/src/core/arm/fastinterp/fastinterp_decode.cpp
+@@ -183,11 +183,11 @@ static u8 ComputeTicks(const DecodedInst& inst, bool is_thumb) {
+     case Opcode::FusedTstRegBcc:
+     case Opcode::FusedTeqBcc:
+     case Opcode::FusedTeqRegBcc:
+-        return 5;
++        return 2; // PuchiEmulator: lo que cuentan por separado (Core::TicksForInstruction)
+ 
+     // Fused ARM: ADD(1) + CMP(1) + B(4) = 6
+     case Opcode::FusedAddCmpBcc:
+-        return 6;
++        return 3;
+ 
+     // Fused Thumb: ALU(1) + B(1) = 2
+     case Opcode::ThumbFusedSubsBcc:
+@@ -1415,6 +1415,14 @@ void ARM_FastInterp::DecodeBlockInto(BasicBlock* block, u32 pc) {
+     }
+ 
+     block->end_pc = current_pc;
++    for (u32 p = pc >> 12; p <= (current_pc - 1) >> 12; p++)
++        puchi_paginas_[p] = true;
++#ifdef __EMSCRIPTEN__
++    if (puchi_) {
++        puchi_->vistos.insert(pc | (state_.thumb_mode ? 1 : 0));
++        puchi_->conCodigo[pc >> 12] = true;
++    }
++#endif
+ 
+     // Compute tick costs. Delegate every real (non-fused) instruction to the canonical
+     // Core::TicksForInstruction (the per-instruction model the Dynarmic JIT charges) so
+diff --git a/src/core/arm/fastinterp/fastinterp_types.h b/src/core/arm/fastinterp/fastinterp_types.h
+index 18a6de5..43289f5 100644
+--- a/src/core/arm/fastinterp/fastinterp_types.h
++++ b/src/core/arm/fastinterp/fastinterp_types.h
+@@ -706,6 +706,8 @@ struct InterpreterState {
+     // Execution state
+     bool thumb_mode;
+ 
++    void* puchi_cpu{nullptr}; // PuchiEmulator: el ARM_FastInterp de este estado
++
+     // Helper to get/set PC
+     u32 PC() const {
+         return regs[15];
+diff --git a/src/core/arm/fastinterp/handlers/arm_vfp.inc b/src/core/arm/fastinterp/handlers/arm_vfp.inc
+index 3ab215f..491ade9 100644
+--- a/src/core/arm/fastinterp/handlers/arm_vfp.inc
++++ b/src/core/arm/fastinterp/handlers/arm_vfp.inc
+@@ -291,10 +291,10 @@ handle_VcvtSToInt:
+         s32 result;
+         if (inst->vfp.flags & 1) {
+             // Unsigned
+-            result = static_cast<s32>(static_cast<u32>(val));
++            result = static_cast<s32>(PuchiAEntero<u32>(val));
+         } else {
+             // Signed
+-            result = static_cast<s32>(val);
++            result = PuchiAEntero<s32>(val);
+         }
+         VFP_S_WRITE_U32(inst->vfp.sd, static_cast<u32>(result));
+     }
+@@ -335,10 +335,10 @@ handle_VcvtDToInt:
+         s32 result;
+         if (inst->vfp.flags & 1) {
+             // Unsigned
+-            result = static_cast<s32>(static_cast<u32>(val));
++            result = static_cast<s32>(PuchiAEntero<u32>(val));
+         } else {
+             // Signed
+-            result = static_cast<s32>(val);
++            result = PuchiAEntero<s32>(val);
+         }
+         VFP_S_WRITE_U32(inst->vfp.sd, static_cast<u32>(result));
+     }
+diff --git a/src/core/hle/kernel/hle_ipc.h b/src/core/hle/kernel/hle_ipc.h
+index a5d5e9e..9989a08 100644
+--- a/src/core/hle/kernel/hle_ipc.h
++++ b/src/core/hle/kernel/hle_ipc.h
+@@ -316,6 +316,9 @@ public:
+     void RunAsync(AsyncFunctor async_section, ResultFunctor result_function,
+                   bool really_async = true) {
+ 
++#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
++        really_async = false; // PuchiEmulator: un solo hilo
++#endif
+         if (!Settings::values.deterministic_async_operations && really_async) {
+             kernel.ReportAsyncState(true);
+             this->SleepClientThread(
+@@ -358,6 +361,9 @@ public:
+     void RunOnThreadWorker(Common::ThreadWorker& worker, AsyncFunctor async_section,
+                            ResultFunctor result_function, bool really_async = true) {
+ 
++#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
++        really_async = false; // PuchiEmulator: un solo hilo
++#endif
+         if (!Settings::values.deterministic_async_operations && really_async) {
+             kernel.ReportAsyncState(true);
+ 
+diff --git a/src/core/hle/service/cam/cam.cpp b/src/core/hle/service/cam/cam.cpp
+index 6283dfd..d2161f6 100644
+--- a/src/core/hle/service/cam/cam.cpp
++++ b/src/core/hle/service/cam/cam.cpp
+@@ -187,7 +187,12 @@ void Module::StartReceiving(int port_id) {
+ 
+     // launches a capture task asynchronously
+     CameraConfig& camera = cameras[port.camera_id];
+-    port.capture_result = std::async(std::launch::async, [&camera, &port, this] {
++#ifdef __EMSCRIPTEN__ // PuchiEmulator: sin hilos
++    constexpr auto como = std::launch::deferred;
++#else
++    constexpr auto como = std::launch::async;
++#endif
++    port.capture_result = std::async(como, [&camera, &port, this] {
+         if (is_camera_reload_pending.exchange(false)) {
+             // reinitialize the camera according to new settings
+             camera.impl->StopCapture();
+diff --git a/src/core/hle/service/dlp/dlp_clt_base.cpp b/src/core/hle/service/dlp/dlp_clt_base.cpp
+index 335d66d..76fce6e 100644
+--- a/src/core/hle/service/dlp/dlp_clt_base.cpp
++++ b/src/core/hle/service/dlp/dlp_clt_base.cpp
+@@ -300,7 +300,9 @@ bool DLP_Clt_Base::OnConnectCallback() {
+ 
+     is_connected = true;
+ 
++#ifndef __EMSCRIPTEN__ // PuchiEmulator: sin hilos ni red
+     client_connection_worker = std::thread([this] { ClientConnectionManager(); });
++#endif
+ 
+     return true;
+ }
+diff --git a/src/core/hle/service/dlp/dlp_srvr.cpp b/src/core/hle/service/dlp/dlp_srvr.cpp
+index c7b23c3..9fda511 100644
+--- a/src/core/hle/service/dlp/dlp_srvr.cpp
++++ b/src/core/hle/service/dlp/dlp_srvr.cpp
+@@ -302,7 +302,9 @@ void DLP_SRVR::StartHosting(Kernel::HLERequestContext& ctx) {
+ 
+     is_hosting = true;
+     dlp_srvr_poll_rate_ms = dlp_poll_rate_normal;
++#ifndef __EMSCRIPTEN__ // PuchiEmulator: sin hilos ni red
+     server_connection_worker = std::thread([this] { ServerConnectionManager(); });
++#endif
+ 
+     IPC::RequestBuilder rb = rp.MakeBuilder(1, 0);
+     rb.Push(ResultSuccess);
+diff --git a/src/core/memory.cpp b/src/core/memory.cpp
+index b54f887..d51bcfd 100644
+--- a/src/core/memory.cpp
++++ b/src/core/memory.cpp
+@@ -102,7 +102,9 @@ class MemorySystem::Impl {
+ public:
+     // Visual Studio would try to allocate these on compile time
+     // if they are std::array which would exceed the memory limit.
+-    std::unique_ptr<u8[]> fcram = std::make_unique<u8[]>(Memory::FCRAM_N3DS_SIZE);
++    // PuchiEmulator: la de la consola elegida. Azahar reserva siempre los 256 MB de la New 3DS
++    const std::size_t fcram_tam = Settings::values.is_new_3ds.GetValue() ? Memory::FCRAM_N3DS_SIZE : Memory::FCRAM_SIZE;
++    std::unique_ptr<u8[]> fcram = std::make_unique<u8[]>(fcram_tam);
+     std::unique_ptr<u8[]> vram = std::make_unique<u8[]>(Memory::VRAM_SIZE);
+     std::unique_ptr<u8[]> n3ds_extra_ram = std::make_unique<u8[]>(Memory::N3DS_EXTRA_RAM_SIZE);
+     std::unique_ptr<u8[]> dsp_ram = std::make_unique<u8[]>(Memory::DSP_RAM_SIZE);
+@@ -158,7 +160,7 @@ public:
+         case Region::DSP:
+             return DSP_RAM_SIZE;
+         case Region::FCRAM:
+-            return FCRAM_N3DS_SIZE;
++            return static_cast<u32>(fcram_tam);
+         case Region::N3DS:
+             return N3DS_EXTRA_RAM_SIZE;
+         default:
+@@ -899,12 +901,12 @@ MemorySystem::PhysMemRegionInfo MemorySystem::GetPhysMemRegionInfo(PAddr address
+         return region_info;
+     }
+ 
+-    constexpr std::array memory_areas = {
+-        std::make_pair(VRAM_PADDR, VRAM_SIZE),
+-        std::make_pair(DSP_RAM_PADDR, DSP_RAM_SIZE),
+-        std::make_pair(FCRAM_PADDR, FCRAM_N3DS_SIZE),
+-        std::make_pair(N3DS_EXTRA_RAM_PADDR, N3DS_EXTRA_RAM_SIZE),
+-    };
++    const std::array<std::pair<PAddr, u32>, 4> memory_areas = {{
++        {VRAM_PADDR, VRAM_SIZE},
++        {DSP_RAM_PADDR, DSP_RAM_SIZE},
++        {FCRAM_PADDR, static_cast<u32>(impl->fcram_tam)},
++        {N3DS_EXTRA_RAM_PADDR, N3DS_EXTRA_RAM_SIZE},
++    }};
+ 
+     const auto area = std::find_if(memory_areas.begin(), memory_areas.end(), [&](const auto& area) {
+         // Note: the region end check is inclusive because the user can pass in an address that
+@@ -1272,22 +1274,22 @@ void MemorySystem::CopyBlock(const Kernel::Process& dest_process,
+ }
+ 
+ u32 MemorySystem::GetFCRAMOffset(const u8* pointer) const {
+-    ASSERT(pointer >= impl->fcram.get() && pointer <= impl->fcram.get() + Memory::FCRAM_N3DS_SIZE);
++    ASSERT(pointer >= impl->fcram.get() && pointer <= impl->fcram.get() + impl->fcram_tam);
+     return static_cast<u32>(pointer - impl->fcram.get());
+ }
+ 
+ u8* MemorySystem::GetFCRAMPointer(std::size_t offset) {
+-    ASSERT(offset <= Memory::FCRAM_N3DS_SIZE);
++    ASSERT(offset <= impl->fcram_tam);
+     return impl->fcram.get() + offset;
+ }
+ 
+ const u8* MemorySystem::GetFCRAMPointer(std::size_t offset) const {
+-    ASSERT(offset <= Memory::FCRAM_N3DS_SIZE);
++    ASSERT(offset <= impl->fcram_tam);
+     return impl->fcram.get() + offset;
+ }
+ 
+ MemoryRef MemorySystem::GetFCRAMRef(std::size_t offset) const {
+-    ASSERT(offset <= Memory::FCRAM_N3DS_SIZE);
++    ASSERT(offset <= impl->fcram_tam);
+     return MemoryRef(impl->fcram_mem, offset);
+ }
+ 
+diff --git a/src/core/savestate.cpp b/src/core/savestate.cpp
+index eab1312..5dca5c2 100644
+--- a/src/core/savestate.cpp
++++ b/src/core/savestate.cpp
+@@ -13,6 +13,7 @@
+ #include "common/logging/log.h"
+ #include "common/scm_rev.h"
+ #include "common/swap.h"
++#include "common/puchi_estado.h"
+ #include "common/zstd_compression.h"
+ #include "core/core.h"
+ #include "core/loader/loader.h"
+@@ -248,6 +249,19 @@ void System::LoadStateData(std::span<const u8> compressed) {
+ }
+ 
+ std::vector<u8> System::SaveStateBuffer() const {
++#ifdef __EMSCRIPTEN__ // PuchiEmulator: comprimido según se escribe, detrás del sitio de la cabecera
++    std::vector<u8> result(sizeof(CSTHeader));
++    {
++        Common::Compression::PuchiSalidaZstd salida{result};
++        std::ostream flujo{&salida};
++        flujo.exceptions(std::ios_base::badbit);
++        {
++            oarchive oa{flujo};
++            oa&* this;
++        }
++        salida.Terminar();
++    }
++#else
+     std::ostringstream sstream{std::ios_base::binary};
+     // Serialize
+     oarchive oa{sstream};
+@@ -256,6 +270,7 @@ std::vector<u8> System::SaveStateBuffer() const {
+     const std::string str{std::move(sstream).str()};
+     const auto data = std::span<const u8>{reinterpret_cast<const u8*>(str.data()), str.size()};
+     auto buffer = Common::Compression::CompressDataZSTDDefault(data);
++#endif
+ 
+     CSTHeader header{};
+     header.filetype = header_magic_bytes;
+@@ -277,8 +292,12 @@ std::vector<u8> System::SaveStateBuffer() const {
+     std::memcpy(header.build_version.data(), build_version.c_str(),
+                 std::min(build_version.length(), sizeof(header.build_version) - 1));
+ 
++#ifdef __EMSCRIPTEN__
++    std::memcpy(result.data(), &header, sizeof(header));
++#else
+     std::vector<u8> result((u8*)&header, (u8*)&header + sizeof(header));
+     std::copy(buffer.begin(), buffer.end(), std::back_inserter(result));
++#endif
+ 
+     return result;
+ }
+diff --git a/src/video_core/CMakeLists.txt b/src/video_core/CMakeLists.txt
+index 1eafa2d..026f13b 100644
+--- a/src/video_core/CMakeLists.txt
++++ b/src/video_core/CMakeLists.txt
+@@ -147,6 +147,8 @@ if (ENABLE_OPENGL)
+         renderer_opengl/gl_state.h
+         renderer_opengl/gl_stream_buffer.cpp
+         renderer_opengl/gl_stream_buffer.h
++        renderer_opengl/puchi_sombreadores.cpp
++        renderer_opengl/puchi_sombreadores.h
+         renderer_opengl/gl_texture_mailbox.cpp
+         renderer_opengl/gl_texture_mailbox.h
+         renderer_opengl/gl_texture_runtime.cpp
+diff --git a/src/video_core/rasterizer_accelerated.cpp b/src/video_core/rasterizer_accelerated.cpp
+index 5f459ea..9d80a98 100644
+--- a/src/video_core/rasterizer_accelerated.cpp
++++ b/src/video_core/rasterizer_accelerated.cpp
+@@ -176,6 +176,15 @@ void RasterizerAccelerated::SyncDrawUniforms() {
+         fs_data_dirty = true;
+     }
+ 
++    // PuchiEmulator
++    if (const bool directa = Pica::Shader::FramebufferConfig::PuchiProfundidad(regs);
++        directa != puchi_directa || (directa && vs_data.puchi_z.x != fs_data.depth_scale)) {
++        puchi_directa = directa;
++        vs_data.puchi_z = directa ? Common::Vec2f{fs_data.depth_scale, 0.0f}
++                                  : Common::Vec2f{-0.5f, 0.5f};
++        vs_data_dirty = true;
++    }
++
+     // Sync alpha testing and blending uniforms
+     if (dirty.CheckBlend()) {
+         fs_data.alphatest_ref = regs.framebuffer.output_merger.alpha_test.ref;
+diff --git a/src/video_core/rasterizer_accelerated.h b/src/video_core/rasterizer_accelerated.h
+index 2497643..8b00569 100644
+--- a/src/video_core/rasterizer_accelerated.h
++++ b/src/video_core/rasterizer_accelerated.h
+@@ -73,6 +73,7 @@ protected:
+     Pica::Shader::Generator::VSUniformData vs_data{};
+     Pica::Shader::Generator::FSUniformData fs_data{};
+     bool vs_data_dirty = true;
++    bool puchi_directa = false;
+     bool fs_data_dirty = true;
+ };
+ 
+diff --git a/src/video_core/renderer_opengl/gl_blit_helper.cpp b/src/video_core/renderer_opengl/gl_blit_helper.cpp
+index 09501d8..ab142a6 100644
+--- a/src/video_core/renderer_opengl/gl_blit_helper.cpp
++++ b/src/video_core/renderer_opengl/gl_blit_helper.cpp
+@@ -49,12 +49,30 @@ OGLSampler CreateSampler(GLenum filter) {
+     return sampler;
+ }
+ 
++#ifdef __EMSCRIPTEN__
++void PuchiUniforme(GLuint programa, const char* nombre, float x, float y) {
++    glUseProgram(programa);
++    glUniform2f(glGetUniformLocation(programa, nombre), x, y);
++    glUseProgram(OpenGLState::GetCurState().draw.shader_program);
++}
++#endif
++
+ OGLProgram CreateProgram(std::string_view frag, std::string_view debug_name) {
+     OGLProgram program;
++#ifdef __EMSCRIPTEN__
++    // Los filtros de texturas y el dibujo con varias muestras no están en WebGL
++    if (debug_name.find("COLOR16") == debug_name.npos)
++        return program;
++#endif
+     program.SetDebugName(debug_name);
+     program.Create(HostShaders::FULL_SCREEN_TRIANGLE_VERT, frag);
++#ifdef __EMSCRIPTEN__
++    PuchiUniforme(program.handle, "tex_scale", 1.f, 1.f);
++    PuchiUniforme(program.handle, "tex_offset", 0.f, 0.f);
++#else
+     glProgramUniform2f(program.handle, 0, 1.f, 1.f);
+     glProgramUniform2f(program.handle, 1, 0.f, 0.f);
++#endif
+     return program;
+ }
+ 
+@@ -106,6 +124,9 @@ BlitHelper::BlitHelper(const Driver& driver_)
+     for (u32 i = 0; i < 3; i++) {
+         state.texture_units[i].sampler = i == 2 ? nearest_sampler.handle : linear_sampler.handle;
+     }
++#ifdef __EMSCRIPTEN__
++    PuchiIniciar();
++#endif
+     if (driver.IsOpenGLES()) {
+         LOG_INFO(Render_OpenGL,
+                  "Texture views are unsupported, reinterpretation will do intermediate copy");
+@@ -116,11 +137,19 @@ BlitHelper::BlitHelper(const Driver& driver_)
+ 
+ BlitHelper::~BlitHelper() = default;
+ 
++#ifdef __EMSCRIPTEN__
++#include "video_core/renderer_opengl/puchi_copias.inc"
++#endif
++
+ bool BlitHelper::ConvertDS24S8ToRGBA8(Surface& source, Surface& dest,
+                                       const VideoCore::TextureCopy& copy) {
+     OpenGLState prev_state = OpenGLState::GetCurState();
+     SCOPE_EXIT({ prev_state.Apply(); });
+ 
++#ifdef __EMSCRIPTEN__
++    return PuchiConvertir(source, dest, copy);
++#endif
++
+     const bool multisample = (source.sample_count > 1) && (dest.sample_count > 1);
+     const GLuint textarget = multisample ? GL_TEXTURE_2D_MULTISAMPLE : GL_TEXTURE_2D;
+ 
+@@ -281,6 +310,9 @@ bool BlitHelper::Filter(Surface& surface, const VideoCore::TextureBlit& blit) {
+     const auto filter = Settings::values.texture_filter.GetValue();
+     const bool is_depth =
+         surface.type == SurfaceType::Depth || surface.type == SurfaceType::DepthStencil;
++#ifdef __EMSCRIPTEN__
++    return false;
++#endif
+     if (filter == Settings::TextureFilter::NoFilter || is_depth) {
+         return false;
+     }
+@@ -395,7 +427,9 @@ void BlitHelper::FilterXbrz(Surface& surface, const VideoCore::TextureBlit& blit
+     SCOPE_EXIT({ prev_state.Apply(); });
+     state.texture_units[0].texture_2d = surface.Handle(0);
+     state.texture_units[0].target = GL_TEXTURE_2D;
++#ifndef __EMSCRIPTEN__
+     glProgramUniform1f(xbrz_program.handle, 2, static_cast<GLfloat>(surface.res_scale));
++#endif
+     SetParams(xbrz_program, surface.RealExtent(false), blit.src_rect);
+     Draw(xbrz_program, surface.Handle(), draw_fbo.handle, blit.dst_level, blit.dst_rect);
+ }
+@@ -411,6 +445,16 @@ void BlitHelper::FilterMMPX(Surface& surface, const VideoCore::TextureBlit& blit
+ 
+ void BlitHelper::SetParams(OGLProgram& program, const VideoCore::Extent& src_extent,
+                            Common::Rectangle<u32> src_rect) {
++#ifdef __EMSCRIPTEN__
++    PuchiUniforme(
++        program.handle, "tex_scale",
++        static_cast<float>(src_rect.right - src_rect.left) / static_cast<float>(src_extent.width),
++        static_cast<float>(src_rect.top - src_rect.bottom) / static_cast<float>(src_extent.height));
++    PuchiUniforme(program.handle, "tex_offset",
++                  static_cast<float>(src_rect.left) / static_cast<float>(src_extent.width),
++                  static_cast<float>(src_rect.bottom) / static_cast<float>(src_extent.height));
++    return;
++#else
+     glProgramUniform2f(
+         program.handle, 0,
+         static_cast<float>(src_rect.right - src_rect.left) / static_cast<float>(src_extent.width),
+@@ -418,6 +462,7 @@ void BlitHelper::SetParams(OGLProgram& program, const VideoCore::Extent& src_ext
+     glProgramUniform2f(program.handle, 1,
+                        static_cast<float>(src_rect.left) / static_cast<float>(src_extent.width),
+                        static_cast<float>(src_rect.bottom) / static_cast<float>(src_extent.height));
++#endif
+ }
+ 
+ void BlitHelper::Draw(OGLProgram& program, GLuint dst_tex, GLuint dst_fbo, u32 dst_level,
+diff --git a/src/video_core/renderer_opengl/gl_blit_helper.h b/src/video_core/renderer_opengl/gl_blit_helper.h
+index 87d4c9f..d2a6037 100644
+--- a/src/video_core/renderer_opengl/gl_blit_helper.h
++++ b/src/video_core/renderer_opengl/gl_blit_helper.h
+@@ -35,6 +35,16 @@ public:
+ 
+     // Resolve the MSAA texture into the non-msaa base/scaled texture
+     void ResolveTexture(Surface& surface, u32 level = 0, u32 layer = 0);
++#ifdef __EMSCRIPTEN__
++    // WebGL 2 (PuchiEmulator, puchi_copias.inc)
++    void PuchiIniciar();
++    bool PuchiConvertir(Surface& source, Surface& dest, const VideoCore::TextureCopy& copy);
++    /// Pasa la profundidad (y el estarcido) a color: R el estarcido y G, B y A la profundidad, de
++    /// los bits altos a los bajos. Deja el resultado en read_fbo
++    void PuchiProfundidad(GLuint textura, u32 nivel, u32 ancho, u32 alto, bool estarcido);
++    /// Profundidad de un mapa de sombras a partir de su color
++    void PuchiSombra(GLuint color, GLuint fbo, u32 ancho, u32 alto);
++#endif
+     // Copy the non-MSAA based/scaled texture into the msaa texture
+     void BlitMultisample(Surface& surface, const VideoCore::TextureBlit& blit);
+ 
+@@ -74,6 +84,11 @@ private:
+     OGLTexture temp_tex;
+     VideoCore::Extent temp_extent{};
+     bool use_texture_view{true};
++#ifdef __EMSCRIPTEN__
++    OGLProgram puchi_a_color, puchi_bit, puchi_a_profundidad;
++    OGLTexture puchi_temp;
++    VideoCore::Extent puchi_medida{};
++#endif
+ };
+ 
+ } // namespace OpenGL
+diff --git a/src/video_core/renderer_opengl/gl_driver.cpp b/src/video_core/renderer_opengl/gl_driver.cpp
+index 0c02521..23849c7 100644
+--- a/src/video_core/renderer_opengl/gl_driver.cpp
++++ b/src/video_core/renderer_opengl/gl_driver.cpp
+@@ -6,6 +6,9 @@
+ #include "common/assert.h"
+ #include "common/settings.h"
+ #include "video_core/custom_textures/custom_format.h"
++#ifdef __EMSCRIPTEN__
++#include "video_core/renderer_opengl/puchi_sombreadores.h"
++#endif
+ #include "video_core/renderer_opengl/gl_driver.h"
+ #include "video_core/renderer_opengl/gl_vars.h"
+ 
+@@ -177,7 +180,13 @@ void Driver::CheckExtensionSupport() {
+     nv_fragment_shader_interlock = GLAD_GL_NV_fragment_shader_interlock;
+     intel_fragment_shader_ordering = GLAD_GL_INTEL_fragment_shader_ordering;
+     blend_minmax_factor = GLAD_GL_AMD_blend_minmax_factor || GLAD_GL_NV_blend_minmax_factor;
++#ifdef __EMSCRIPTEN__
++    clip_cull_distance = false; // los planos de corte, en el sombreador
++    is_suitable = true;
++    Puchi::ReiniciarSombreadores();
++#else
+     is_suitable = GLAD_GL_VERSION_4_3 || GLAD_GL_ES_VERSION_3_2;
++#endif
+ }
+ 
+ void Driver::FindBugs() {
+diff --git a/src/video_core/renderer_opengl/gl_rasterizer.cpp b/src/video_core/renderer_opengl/gl_rasterizer.cpp
+index d6eb0bb..94bda7c 100644
+--- a/src/video_core/renderer_opengl/gl_rasterizer.cpp
++++ b/src/video_core/renderer_opengl/gl_rasterizer.cpp
+@@ -12,6 +12,9 @@
+ #include "video_core/pica/pica_core.h"
+ #include "video_core/renderer_opengl/gl_rasterizer.h"
+ #include "video_core/renderer_opengl/pica_to_gl.h"
++#include "common/hash.h"
++#include "video_core/renderer_opengl/gl_stream_buffer.h"
++#include "video_core/renderer_opengl/puchi_sombreadores.h"
+ #include "video_core/renderer_opengl/renderer_opengl.h"
+ #include "video_core/shader/generator/shader_gen.h"
+ #include "video_core/texture/texture_decode.h"
+@@ -65,6 +68,9 @@ GLenum MakeAttributeType(Pica::PipelineRegs::VertexAttributeFormat format) {
+ }
+ 
+ [[nodiscard]] GLsizeiptr TextureBufferSize(const Driver& driver, bool is_lf) {
++#ifdef __EMSCRIPTEN__
++    return TEXTURE_BUFFER_SIZE;
++#endif
+     // Use the smallest texel size from the texel views
+     // which corresponds to GL_RG32F
+     GLint max_texel_buffer_size;
+@@ -143,6 +149,11 @@ RasterizerOpenGL::RasterizerOpenGL(Memory::MemorySystem& memory, Pica::PicaCore&
+                           (GLvoid*)offsetof(HardwareVertex, view));
+     glEnableVertexAttribArray(ATTRIBUTE_VIEW);
+ 
++#ifdef __EMSCRIPTEN__
++    PuchiIniciar();
++    return;
++#endif
++
+     // Allocate and bind texture buffer lut textures
+     texture_buffer_lut_lf.Create();
+     texture_buffer_lut_rg.Create();
+@@ -173,6 +184,10 @@ RasterizerOpenGL::RasterizerOpenGL(Memory::MemorySystem& memory, Pica::PicaCore&
+ 
+ RasterizerOpenGL::~RasterizerOpenGL() = default;
+ 
++#ifdef __EMSCRIPTEN__
++#include "video_core/renderer_opengl/puchi_webgl.inc"
++#endif
++
+ void RasterizerOpenGL::TickFrame() {
+     res_cache.TickFrame();
+ }
+@@ -459,6 +474,11 @@ bool RasterizerOpenGL::SetupGeometryShader() {
+         return false;
+     }
+ 
++#ifdef __EMSCRIPTEN__
++    curr_shader_manager->UseTrivialGeometryShader();
++    return true;
++#endif
++
+     // Enable the quaternion fix-up geometry-shader only if we are actually doing per-fragment
+     // lighting and care about proper quaternions. Otherwise just use standard vertex+fragment
+     // shaders
+@@ -494,7 +514,11 @@ bool RasterizerOpenGL::AccelerateDrawBatch(bool is_indexed) {
+ 
+ bool RasterizerOpenGL::AccelerateDrawBatchInternal(bool is_indexed) {
+     const GLenum primitive_mode = MakePrimitiveMode(regs.pipeline.triangle_topology);
++#ifdef __EMSCRIPTEN__
++    const auto vertex_array_info = AnalyzeVertexArray(is_indexed, 4);
++#else
+     const auto vertex_array_info = AnalyzeVertexArray(is_indexed);
++#endif
+ 
+     if (vertex_array_info.Invalid()) {
+         // Do not draw anything if the vertex array is invalid.
+@@ -507,6 +531,10 @@ bool RasterizerOpenGL::AccelerateDrawBatchInternal(bool is_indexed) {
+         return false;
+     }
+ 
++#ifdef __EMSCRIPTEN__
++    return PuchiMallaDibujar(is_indexed, vertex_array_info);
++#endif
++
+     state.draw.vertex_buffer = vertex_buffer.GetHandle();
+     state.Apply();
+ 
+@@ -591,6 +619,24 @@ bool RasterizerOpenGL::Draw(bool accelerate, bool is_indexed) {
+         return true;
+     }
+ 
++#ifdef __EMSCRIPTEN__
++    if (shadow_rendering) {
++        // Ver FragmentModule::WriteShadow: en rojo va la intensidad, que se queda como estaba
++        state.color_mask = {GL_FALSE, GL_TRUE, GL_TRUE, GL_TRUE};
++        state.depth.test_enabled = true;
++        state.depth.test_func = GL_LESS;
++        state.depth.write_mask = GL_TRUE;
++        state.stencil.test_enabled = false;
++        state.blend.enabled = false;
++        if (runtime.puchi_sombra != framebuffer->Handle()) {
++            runtime.PuchiPrepararSombra(res_cache.GetSurface(framebuffer->color_id),
++                                        framebuffer->Handle());
++        }
++    } else {
++        runtime.puchi_sombra = 0;
++    }
++#endif
++
+     // Bind the framebuffer surfaces
+     if (shadow_rendering) {
+         state.image_shadow_buffer = framebuffer->Attachment(SurfaceType::Color);
+@@ -654,6 +700,10 @@ bool RasterizerOpenGL::Draw(bool accelerate, bool is_indexed) {
+         curr_shader_manager->UseTrivialVertexShader();
+         curr_shader_manager->UseTrivialGeometryShader();
+         curr_shader_manager->ApplyTo(state, accurate_mul);
++#ifdef __EMSCRIPTEN__
++        if (state.draw.shader_program == 0)
++            continue; // aún se está preparando
++#endif
+         state.Apply();
+ 
+         std::size_t max_vertices = 3 * (VERTEX_BUFFER_SIZE / (3 * sizeof(HardwareVertex)));
+@@ -666,6 +716,11 @@ bool RasterizerOpenGL::Draw(bool accelerate, bool is_indexed) {
+             std::memcpy(vbo, vertex_batch.data() + base_vertex, vertex_size);
+             vertex_buffer.Unmap(vertex_size);
+ 
++#ifdef __EMSCRIPTEN__
++            puchiGl.dibujos++;
++            puchiGl.sinAcelerar++;
++            puchiGl.triangulos += vertices / 3;
++#endif
+             glDrawArrays(GL_TRIANGLES, static_cast<GLint>(offset / sizeof(HardwareVertex)),
+                          static_cast<GLsizei>(vertices));
+         }
+@@ -689,10 +744,12 @@ bool RasterizerOpenGL::Draw(bool accelerate, bool is_indexed) {
+ 
+     vertex_batch.clear();
+ 
++#ifndef __EMSCRIPTEN__
+     if (shadow_rendering) {
+         glMemoryBarrier(GL_TEXTURE_FETCH_BARRIER_BIT | GL_SHADER_IMAGE_ACCESS_BARRIER_BIT |
+                         GL_TEXTURE_UPDATE_BARRIER_BIT | GL_FRAMEBUFFER_BARRIER_BIT);
+     }
++#endif
+ 
+     return succeeded;
+ }
+@@ -735,6 +792,14 @@ void RasterizerOpenGL::SyncTextureUnits(const Framebuffer* framebuffer) {
+                 Surface& surface = res_cache.GetTextureSurface(texture);
+                 surface.flags |= VideoCore::SurfaceFlagBits::ShadowSource;
+                 state.image_shadow_texture_px = surface.Handle();
++#ifdef __EMSCRIPTEN__
++                state.texture_units[0].texture_2d =
++                    res_cache.GetSurface(VideoCore::NULL_SURFACE_ID).Handle();
++                state.texture_units[0].target = GL_TEXTURE_2D;
++                PuchiSombra(0, surface.Handle() == framebuffer->Attachment(SurfaceType::Color)
++                                   ? surface.CopyHandle()
++                                   : surface.Handle());
++#endif
+                 continue;
+             }
+             case TextureType::ShadowCube: {
+@@ -763,8 +828,17 @@ void RasterizerOpenGL::SyncTextureUnits(const Framebuffer* framebuffer) {
+         }
+     }
+ 
+-    if (emulate_minmax_blend && !driver.HasShaderFramebufferFetch()) {
++    const auto& mezcla = regs.framebuffer.output_merger;
++    const bool logica = !mezcla.alphablend_enable &&
++                        Pica::Shader::FramebufferConfig::PuchiLogica(mezcla.logic_op.Value());
++    if ((emulate_minmax_blend || logica) && !driver.HasShaderFramebufferFetch()) {
++#ifdef __EMSCRIPTEN__
++        // WebGL no deja leer la imagen en la que se dibuja
++        if (framebuffer->color_id)
++            state.color_buffer.texture_2d = res_cache.GetSurface(framebuffer->color_id).CopyHandle();
++#else
+         state.color_buffer.texture_2d = framebuffer->Attachment(SurfaceType::Color);
++#endif
+     }
+ }
+ 
+@@ -784,6 +858,9 @@ void RasterizerOpenGL::BindShadowCube(const Pica::TexturingRegs::FullTextureConf
+         Surface& surface = res_cache.GetSurface(surface_id);
+         surface.flags |= VideoCore::SurfaceFlagBits::ShadowSource;
+         state.image_shadow_texture[binding] = surface.Handle();
++#ifdef __EMSCRIPTEN__
++        PuchiSombra(binding, surface.Handle());
++#endif
+     }
+ }
+ 
+@@ -964,6 +1041,10 @@ void RasterizerOpenGL::SyncAndUploadLUTsLF() {
+     if (!pica.lighting.lut_dirty && !pica.fog.lut_dirty) {
+         return;
+     }
++#ifdef __EMSCRIPTEN__
++    PuchiTablasLuz();
++    return;
++#endif
+ 
+     std::size_t bytes_used = 0;
+     glBindBuffer(GL_TEXTURE_BUFFER, texture_lf_buffer.GetHandle());
+@@ -1015,6 +1096,10 @@ void RasterizerOpenGL::SyncAndUploadLUTs() {
+     if (!pica.proctex.table_dirty) {
+         return;
+     }
++#ifdef __EMSCRIPTEN__
++    PuchiTablasProc();
++    return;
++#endif
+ 
+     std::size_t bytes_used = 0;
+     glBindBuffer(GL_TEXTURE_BUFFER, texture_buffer.GetHandle());
+@@ -1080,6 +1165,10 @@ void RasterizerOpenGL::SyncAndUploadLUTs() {
+ }
+ 
+ void RasterizerOpenGL::UploadUniforms(bool accelerate_draw) {
++#ifdef __EMSCRIPTEN__
++    PuchiUniformes(accelerate_draw);
++    return;
++#endif
+     // glBindBufferRange also changes the generic buffer binding point, so we sync the state
+     // first.
+     state.draw.uniform_buffer = uniform_buffer.GetHandle();
+diff --git a/src/video_core/renderer_opengl/gl_rasterizer.h b/src/video_core/renderer_opengl/gl_rasterizer.h
+index 17d3367..ff705dc 100644
+--- a/src/video_core/renderer_opengl/gl_rasterizer.h
++++ b/src/video_core/renderer_opengl/gl_rasterizer.h
+@@ -4,6 +4,9 @@
+ 
+ #pragma once
+ 
++#include <unordered_map>
++#include <vector>
++
+ #include "video_core/rasterizer_accelerated.h"
+ #include "video_core/rasterizer_interface.h"
+ #include "video_core/renderer_opengl/gl_shader_manager.h"
+@@ -145,6 +148,60 @@ private:
+     OGLTexture texture_buffer_lut_rg;
+     OGLTexture texture_buffer_lut_rgba;
+     bool emulate_minmax_blend{};
++
++#ifdef __EMSCRIPTEN__
++    // WebGL 2 (PuchiEmulator, puchi_webgl.inc)
++    void PuchiIniciar();
++    struct PuchiAtributo {
++        GLint n = 0;
++        GLenum tipo = 0;
++        GLsizei paso = 0;
++        GLintptr donde = -1;
++    };
++    struct PuchiVao {
++        std::array<PuchiAtributo, 16> atributos{};
++        u32 activos = 0;
++    };
++    /// Una malla que se repite, ya en la tarjeta gráfica
++    struct PuchiMalla {
++        OGLVertexArray vao;
++        OGLBuffer vertices, indices;
++        PuchiVao forma;
++        u32 bytes = 0;
++        u32 ultima = 0;
++        GLsizei n = 0; ///< Índices, o 0 si va sin ellos
++    };
++    bool PuchiMallaDibujar(bool con_indices, const VertexArrayInfo& info);
++    u64 PuchiClave(bool con_indices, const VertexArrayInfo& info);
++    void PuchiVertices(PuchiVao& vao, u8* destino, u32 primero, u32 ultimo);
++    void PuchiFijos(u32 activos);
++    u32 PuchiIndices(bool con_indices, u32 primero, u16* destino);
++    void PuchiLimpiarMallas();
++    void PuchiUniformes(bool acelerado);
++    void PuchiTablasLuz();
++    void PuchiTablasProc();
++    void PuchiSombra(u32 cara, GLuint textura);
++
++    PuchiVao puchi_vao{};
++    std::unordered_map<u64, PuchiMalla> puchi_mallas;
++    std::unordered_map<u64, u32> puchi_vistas; ///< Cuántas veces se ha visto cada malla
++    std::size_t puchi_bytes = 0;
++    u32 puchi_limpieza = 0;
++    std::array<Common::Vec4f, 16> puchi_fijos{};
++    std::array<OGLBuffer, 3> puchi_bloques;
++    OGLSampler puchi_cerca;
++    std::array<GLuint, 6> puchi_sombras{};
++    /// Tablas ya subidas, por su contenido: cada una es una fila de 256 de la textura
++    struct PuchiTablas {
++        std::unordered_map<u64, int> filas;
++        int libre = 0;
++    };
++    PuchiTablas puchi_rg, puchi_rgba;
++    int PuchiFila(PuchiTablas& t, GLuint textura, u32 unidad, GLenum formato, const float* datos,
++                  u32 n, u32 componentes);
++    std::vector<u8> puchi_temporal;
++    std::vector<u16> puchi_indices;
++#endif
+ };
+ 
+ } // namespace OpenGL
+diff --git a/src/video_core/renderer_opengl/gl_shader_manager.cpp b/src/video_core/renderer_opengl/gl_shader_manager.cpp
+index 78b2b96..c4bd907 100644
+--- a/src/video_core/renderer_opengl/gl_shader_manager.cpp
++++ b/src/video_core/renderer_opengl/gl_shader_manager.cpp
+@@ -18,6 +18,11 @@
+ #include "video_core/renderer_opengl/gl_shader_disk_cache.h"
+ #include "video_core/renderer_opengl/gl_shader_manager.h"
+ #include "video_core/renderer_opengl/gl_state.h"
++#ifdef __EMSCRIPTEN__
++#include <emscripten.h>
++#include "video_core/renderer_opengl/gl_stream_buffer.h"
++#include "video_core/renderer_opengl/puchi_sombreadores.h"
++#endif
+ #include "video_core/shader/generator/glsl_fs_shader_gen.h"
+ #include "video_core/shader/generator/glsl_shader_gen.h"
+ #include "video_core/shader/generator/profile.h"
+@@ -27,6 +32,12 @@ using Pica::Shader::FSConfig;
+ 
+ namespace OpenGL {
+ 
++#ifdef __EMSCRIPTEN__
++constexpr bool PUCHI = true; // la lista de sombreadores es la de puchi_sombreadores
++#else
++constexpr bool PUCHI = false;
++#endif
++
+ static u64 GetUniqueIdentifier(const Pica::RegsInternal& regs, const ProgramCode& code) {
+     std::size_t hash = 0;
+     u64 regs_uid =
+@@ -110,7 +121,16 @@ public:
+         }
+     }
+ 
++#ifdef __EMSCRIPTEN__
++    // Compartidos por su texto y de todo el contexto: no se borran con esta copia
++    GLuint puchi = 0;
++#endif
++
+     void Create(const char* source, GLenum type) {
++#ifdef __EMSCRIPTEN__
++        puchi = Puchi::Compilar(source, type);
++        return;
++#endif
+         if (shader_or_program.index() == 0) {
+             std::get<OGLShader>(shader_or_program).Create(source, type);
+         } else {
+@@ -122,6 +142,9 @@ public:
+     }
+ 
+     GLuint GetHandle() const {
++#ifdef __EMSCRIPTEN__
++        return puchi;
++#endif
+         if (shader_or_program.index() == 0) {
+             return std::get<OGLShader>(shader_or_program).handle;
+         } else {
+@@ -272,8 +295,13 @@ public:
+         profile = Pica::Shader::Profile{
+             .has_separable_shaders = separable,
+             .has_clip_planes = driver.HasClipCullDistance(),
++#ifdef __EMSCRIPTEN__
++            .has_geometry_shader = false,
++            .has_custom_border_color = false,
++#else
+             .has_geometry_shader = true,
+             .has_custom_border_color = true,
++#endif
+             .has_fragment_shader_interlock = driver.HasArbFragmentShaderInterlock(),
+             // TODO: This extension requires GLSL 450 / OpenGL 4.5 context.
+             .has_fragment_shader_barycentric = false,
+@@ -345,7 +373,11 @@ public:
+ 
+         // Enable the geometry-shader only if we are actually doing per-fragment lighting
+         // and care about proper quaternions. Otherwise just use standard vertex+fragment shaders.
++#ifdef __EMSCRIPTEN__
++        const bool use_geometry_shader = false; // la normal ya sale del de vértices
++#else
+         const bool use_geometry_shader = !config.state.lighting_disable;
++#endif
+ 
+         res.use_clip_planes = profile.has_clip_planes;
+         res.use_geometry_shader = use_geometry_shader;
+@@ -379,7 +411,7 @@ bool ShaderProgramManager::UseProgrammableVertexShader(const Pica::RegsInternal&
+     impl->current.vs_hash = hash;
+ 
+     // Save VS to the disk cache if its a new shader
+-    if (result) {
++    if (result && !PUCHI) {
+         auto& disk_cache = impl->disk_cache;
+         const auto& program_code = setup.GetProgramCode();
+         const auto& swizzle_data = setup.GetSwizzleData();
+@@ -431,7 +463,7 @@ void ShaderProgramManager::UseFragmentShader(const Pica::RegsInternal& regs,
+     impl->current.fs = handle;
+     impl->current.fs_hash = hash;
+     // Save FS to the disk cache if its a new shader
+-    if (result) {
++    if (result && !PUCHI) {
+         auto& disk_cache = impl->disk_cache;
+         u64 unique_identifier = GetUniqueIdentifier(regs, {});
+         ShaderDiskCacheRaw raw{unique_identifier, ProgramType::FS, regs, {}};
+@@ -454,13 +486,25 @@ void ShaderProgramManager::ApplyTo(OpenGLState& state, bool accurate_mul) {
+         state.draw.shader_program = 0;
+         state.draw.program_pipeline = impl->pipeline.handle;
+     } else {
++#ifdef __EMSCRIPTEN__
++        state.draw.shader_program = Puchi::Programa(impl->current.vs, impl->current.fs);
++        return;
++#endif
+         const u64 unique_identifier = impl->current.GetConfigHash();
+         OGLProgram& cached_program = impl->program_cache[unique_identifier];
+         if (cached_program.handle == 0) {
++#ifdef __EMSCRIPTEN__
++            const double t0 = emscripten_get_now();
++#endif
+             cached_program.Create(false,
+                                   std::array{impl->current.vs, impl->current.gs, impl->current.fs});
++#ifdef __EMSCRIPTEN__
++            puchiGl.programas++;
++            puchiGl.msSombreadores += emscripten_get_now() - t0;
++#else
+             auto& disk_cache = impl->disk_cache;
+             disk_cache.SaveDumpToFile(unique_identifier, cached_program.handle, accurate_mul);
++#endif
+         }
+         state.draw.shader_program = cached_program.handle;
+     }
+@@ -473,6 +517,8 @@ u64 ShaderProgramManager::GetProgramID() const {
+ void ShaderProgramManager::LoadDiskCache(const std::atomic_bool& stop_loading,
+                                          const VideoCore::DiskResourceLoadCallback& callback,
+                                          bool accurate_mul) {
++    if (PUCHI)
++        return;
+     auto& disk_cache = impl->disk_cache;
+     const auto transferable = disk_cache.LoadTransferable();
+     if (!transferable) {
+diff --git a/src/video_core/renderer_opengl/gl_shader_util.cpp b/src/video_core/renderer_opengl/gl_shader_util.cpp
+index 8f02213..1456663 100644
+--- a/src/video_core/renderer_opengl/gl_shader_util.cpp
++++ b/src/video_core/renderer_opengl/gl_shader_util.cpp
+@@ -7,14 +7,141 @@
+ #include <vector>
+ #include <glad/glad.h>
+ #include "common/assert.h"
++#include <array>
++#include <cctype>
++#include <cstdlib>
++#include <string>
++#include <unordered_map>
+ #include "common/logging/log.h"
++#include "video_core/renderer_opengl/gl_state.h"
+ #include "video_core/renderer_opengl/gl_shader_util.h"
+ #include "video_core/renderer_opengl/gl_vars.h"
+ 
+ namespace OpenGL {
+ 
++#ifdef __EMSCRIPTEN__
++// WebGL 2 (PuchiEmulator): lo que GLSL ES 3.00 no admite se quita del texto y los enlaces se
++// apuntan por nombre para ponerlos al enlazar el programa
++
++static std::string ParaWebGL(std::string_view texto, GLenum tipo, Puchi::Enlaces& enlaces) {
++    std::string s;
++    s.reserve(texto.size() + 512);
++    std::size_t i = 0;
++    while (i < texto.size()) {
++        std::size_t fin = texto.find('\n', i);
++        if (fin == texto.npos)
++            fin = texto.size();
++        std::string l{texto.substr(i, fin - i)};
++        i = fin + 1;
++        const std::size_t p = l.find_first_not_of(" \t");
++        if (p == l.npos) {
++            s += '\n';
++            continue;
++        }
++        if (l.compare(p, 10, "#extension") == 0 || l.find("samplerBuffer;") != l.npos ||
++            l.find("uimage2D;") != l.npos)
++            continue;
++        if (l.find("out gl_PerVertex") != l.npos) { // el bloque entero sobra
++            const std::size_t f = texto.find("};", i);
++            i = f == texto.npos ? i : f + 2;
++            continue;
++        }
++        if (l.compare(p, 6, "layout") == 0) {
++            const std::size_t a = l.find('(', p), c = l.find(')', a);
++            std::string dentro = l.substr(a + 1, c - a - 1), resto = l.substr(c + 1);
++            int enlace = -1;
++            const std::size_t b = dentro.find("binding");
++            if (b != dentro.npos)
++                enlace = std::atoi(dentro.c_str() + dentro.find_first_of("0123456789", b));
++            const bool uniforme = resto.find("uniform") != resto.npos;
++            if (enlace >= 0) {
++                // El nombre es lo último antes de «{» o de «;»
++                std::size_t f = resto.find_first_of("{;");
++                while (f > 0 && (f == resto.npos || resto[f - 1] == ' '))
++                    f = f == resto.npos ? resto.size() : f - 1;
++                std::size_t d = f;
++                while (d > 0 && (std::isalnum(static_cast<unsigned char>(resto[d - 1])) || resto[d - 1] == '_'))
++                    d--;
++                enlaces.emplace_back(resto.substr(d, f - d), enlace);
++            }
++            // Lo que va de una etapa a otra se une por el nombre, no por el número
++            const std::size_t loc = dentro.find("location");
++            const bool entreEtapas =
++                loc != dentro.npos && !uniforme &&
++                resto.find(tipo == GL_VERTEX_SHADER ? "out " : "in ") != resto.npos;
++            if (entreEtapas) {
++                const std::size_t f = resto.find(';');
++                std::size_t d = f;
++                while (d > 0 && (std::isalnum(static_cast<unsigned char>(resto[d - 1])) || resto[d - 1] == '_'))
++                    d--;
++                const std::string n =
++                    "puchiPaso" + std::to_string(std::atoi(dentro.c_str() + dentro.find_first_of("0123456789", loc)));
++                l = "#define " + resto.substr(d, f - d) + " " + n + "\n" + resto.substr(0, d) + n + ";";
++            } else if (dentro.find("std140") != dentro.npos)
++                l = "layout(std140)" + resto;
++            else if (uniforme || dentro.find("location") == dentro.npos)
++                l = resto;
++            else
++                l = l.substr(p);
++        }
++        s += l;
++        s += '\n';
++    }
++    const auto cambia = [&s](std::string_view a, std::string_view b) {
++        for (std::size_t k = s.find(a); k != s.npos; k = s.find(a, k + b.size()))
++            s.replace(k, a.size(), b);
++    };
++    cambia("samplerBuffer", "sampler2D");
++    cambia("layout (location = n) uniform", "uniform");
++    cambia("texelFetch(texture_buffer_lut_", "puchiTabla(texture_buffer_lut_");
++    return s;
++}
++
++static constexpr std::string_view CABECERA = R"(#version 300 es
++precision highp float;
++precision highp int;
++precision highp sampler2D;
++precision highp usampler2D;
++precision highp samplerCube;
++#define fma(a, b, c) ((a) * (b) + (c))
++#define puchiTabla(t, i) texelFetch(t, ivec2((i) & 255, (i) >> 8), 0)
++#define imageSize(t) textureSize(t, 0)
++#define imageLoad(t, p) puchiSombra(texelFetch(t, p, 0))
++uvec4 puchiSombra(vec4 c) {
++    uvec4 b = uvec4(round(c * 255.0));
++    return uvec4(b.r | b.g << 8 | b.b << 16 | b.a << 24);
++}
++)";
++
++GLuint PuchiPedirSombreador(std::string_view texto, GLenum tipo, Puchi::Enlaces& enlaces) {
++    const std::string traducido = ParaWebGL(texto, tipo, enlaces);
++    const std::array<const GLchar*, 2> partes{CABECERA.data(), traducido.data()};
++    const std::array<GLint, 2> medidas{static_cast<GLint>(CABECERA.size()),
++                                       static_cast<GLint>(traducido.size())};
++    const GLuint id = glCreateShader(tipo);
++    glShaderSource(id, 2, partes.data(), medidas.data());
++    glCompileShader(id);
++    return id;
++}
++
++static std::unordered_map<GLuint, Puchi::Enlaces> enlacesDe;
++#endif
++
+ GLuint LoadShader(std::string_view source, GLenum type, const std::string& debug_name) {
+     std::string preamble;
++#ifdef __EMSCRIPTEN__
++    Puchi::Enlaces enlaces;
++    const GLuint sombreador = PuchiPedirSombreador(source, type, enlaces);
++    enlacesDe[sombreador] = std::move(enlaces);
++    GLint vale = GL_FALSE;
++    glGetShaderiv(sombreador, GL_COMPILE_STATUS, &vale);
++    if (vale != GL_TRUE) {
++        std::array<char, 2048> aviso{};
++        glGetShaderInfoLog(sombreador, static_cast<GLsizei>(aviso.size()) - 1, nullptr, aviso.data());
++        LOG_ERROR(Render_OpenGL, "Error compiling shader {}:\n{}\n{}", debug_name, aviso.data(), source);
++    }
++    return sombreador;
++#endif
+     if (GLES) {
+         preamble = R"(#version 320 es
+ 
+@@ -83,6 +210,25 @@ GLuint LoadShader(std::string_view source, GLenum type, const std::string& debug
+     return shader_id;
+ }
+ 
++#ifdef __EMSCRIPTEN__
++void PuchiEnlazar(GLuint programa, std::initializer_list<const Puchi::Enlaces*> listas) {
++    glUseProgram(programa);
++    for (const auto* lista : listas) {
++        for (const auto& [nombre, enlace] : *lista) {
++            const GLint donde = glGetUniformLocation(programa, nombre.c_str());
++            if (donde >= 0) {
++                glUniform1i(donde, enlace);
++                continue;
++            }
++            const GLuint bloque = glGetUniformBlockIndex(programa, nombre.c_str());
++            if (bloque != GL_INVALID_INDEX)
++                glUniformBlockBinding(programa, bloque, enlace);
++        }
++    }
++    glUseProgram(OpenGLState::GetCurState().draw.shader_program);
++}
++#endif
++
+ GLuint LoadProgram(bool separable_program, std::span<const GLuint> shaders,
+                    const std::string& debug_name) {
+     // Link the program
+@@ -96,11 +242,13 @@ GLuint LoadProgram(bool separable_program, std::span<const GLuint> shaders,
+         }
+     }
+ 
++#ifndef __EMSCRIPTEN__
+     if (separable_program) {
+         glProgramParameteri(program_id, GL_PROGRAM_SEPARABLE, GL_TRUE);
+     }
+ 
+     glProgramParameteri(program_id, GL_PROGRAM_BINARY_RETRIEVABLE_HINT, GL_TRUE);
++#endif
+     glLinkProgram(program_id);
+ 
+     // Check the program
+@@ -128,6 +276,10 @@ GLuint LoadProgram(bool separable_program, std::span<const GLuint> shaders,
+         }
+     }
+ 
++#ifdef __EMSCRIPTEN__
++    for (GLuint shader : shaders)
++        PuchiEnlazar(program_id, {&enlacesDe[shader]});
++#endif
+     return program_id;
+ }
+ 
+diff --git a/src/video_core/renderer_opengl/gl_shader_util.h b/src/video_core/renderer_opengl/gl_shader_util.h
+index ee67b93..2d20ff4 100644
+--- a/src/video_core/renderer_opengl/gl_shader_util.h
++++ b/src/video_core/renderer_opengl/gl_shader_util.h
+@@ -4,11 +4,27 @@
+ 
+ #pragma once
+ 
++#include <initializer_list>
++#include <string>
++#include <string_view>
++#include <utility>
++#include <vector>
++
+ #include <span>
+ #include <glad/glad.h>
+ 
+ namespace OpenGL {
+ 
++#ifdef __EMSCRIPTEN__
++/// WebGL 2: pone las unidades de textura y los bloques que el texto del sombreador ya no lleva
++namespace Puchi {
++using Enlaces = std::vector<std::pair<std::string, int>>;
++}
++void PuchiEnlazar(GLuint programa, std::initializer_list<const Puchi::Enlaces*> listas);
++/// Pide compilar, sin esperar al resultado
++GLuint PuchiPedirSombreador(std::string_view texto, GLenum tipo, Puchi::Enlaces& enlaces);
++#endif
++
+ /**
+  * Utility function to create and compile an OpenGL GLSL shader
+  * @param source String of the GLSL shader program
+diff --git a/src/video_core/renderer_opengl/gl_state.cpp b/src/video_core/renderer_opengl/gl_state.cpp
+index 1fbaa1f..5a76ec6 100644
+--- a/src/video_core/renderer_opengl/gl_state.cpp
++++ b/src/video_core/renderer_opengl/gl_state.cpp
+@@ -8,6 +8,12 @@
+ 
+ namespace OpenGL {
+ 
++#ifdef __EMSCRIPTEN__
++constexpr GLenum PUCHI_TABLA = GL_TEXTURE_2D; // WebGL 2 no tiene búferes de textura
++#else
++constexpr GLenum PUCHI_TABLA = GL_TEXTURE_BUFFER;
++#endif
++
+ OpenGLState OpenGLState::cur_state;
+ 
+ OpenGLState::OpenGLState() {
+@@ -113,6 +119,7 @@ void OpenGLState::Apply() const {
+     }
+ 
+     // Multisampleing
++#ifndef __EMSCRIPTEN__
+     if (multisample.sample_shading != cur_state.multisample.sample_shading) {
+         if (multisample.sample_shading) {
+             glEnable(GL_SAMPLE_SHADING);
+@@ -120,6 +127,7 @@ void OpenGLState::Apply() const {
+             glDisable(GL_SAMPLE_SHADING);
+         }
+     }
++#endif
+ 
+     // Depth test
+     if (depth.test_enabled != cur_state.depth.test_enabled) {
+@@ -234,20 +242,20 @@ void OpenGLState::Apply() const {
+     // Texture buffer LUTs
+     if (texture_buffer_lut_lf.texture_buffer != cur_state.texture_buffer_lut_lf.texture_buffer) {
+         glActiveTexture(TextureUnits::TextureBufferLUT_LF.Enum());
+-        glBindTexture(GL_TEXTURE_BUFFER, texture_buffer_lut_lf.texture_buffer);
++        glBindTexture(PUCHI_TABLA, texture_buffer_lut_lf.texture_buffer);
+     }
+ 
+     // Texture buffer LUTs
+     if (texture_buffer_lut_rg.texture_buffer != cur_state.texture_buffer_lut_rg.texture_buffer) {
+         glActiveTexture(TextureUnits::TextureBufferLUT_RG.Enum());
+-        glBindTexture(GL_TEXTURE_BUFFER, texture_buffer_lut_rg.texture_buffer);
++        glBindTexture(PUCHI_TABLA, texture_buffer_lut_rg.texture_buffer);
+     }
+ 
+     // Texture buffer LUTs
+     if (texture_buffer_lut_rgba.texture_buffer !=
+         cur_state.texture_buffer_lut_rgba.texture_buffer) {
+         glActiveTexture(TextureUnits::TextureBufferLUT_RGBA.Enum());
+-        glBindTexture(GL_TEXTURE_BUFFER, texture_buffer_lut_rgba.texture_buffer);
++        glBindTexture(PUCHI_TABLA, texture_buffer_lut_rgba.texture_buffer);
+     }
+ 
+     // Color buffer
+@@ -256,6 +264,7 @@ void OpenGLState::Apply() const {
+         glBindTexture(GL_TEXTURE_2D, color_buffer.texture_2d);
+     }
+ 
++#ifndef __EMSCRIPTEN__
+     // Shadow Images
+     if (image_shadow_buffer != cur_state.image_shadow_buffer) {
+         glBindImageTexture(ImageUnits::ShadowBuffer, image_shadow_buffer, 0, GL_FALSE, 0,
+@@ -291,6 +300,7 @@ void OpenGLState::Apply() const {
+         glBindImageTexture(ImageUnits::ShadowTextureNZ, image_shadow_texture_nz, 0, GL_FALSE, 0,
+                            GL_READ_ONLY, GL_R32UI);
+     }
++#endif
+ 
+     // Framebuffer
+     if (draw.read_framebuffer != cur_state.draw.read_framebuffer) {
+@@ -321,9 +331,11 @@ void OpenGLState::Apply() const {
+     }
+ 
+     // Program pipeline
++#ifndef __EMSCRIPTEN__
+     if (draw.program_pipeline != cur_state.draw.program_pipeline) {
+         glBindProgramPipeline(draw.program_pipeline);
+     }
++#endif
+ 
+     // Scissor test
+     if (scissor.enabled != cur_state.scissor.enabled) {
+diff --git a/src/video_core/renderer_opengl/gl_stream_buffer.cpp b/src/video_core/renderer_opengl/gl_stream_buffer.cpp
+index aac24a4..395640a 100644
+--- a/src/video_core/renderer_opengl/gl_stream_buffer.cpp
++++ b/src/video_core/renderer_opengl/gl_stream_buffer.cpp
+@@ -13,10 +13,20 @@ MICROPROFILE_DEFINE(OpenGL_StreamBuffer, "OpenGL", "Stream Buffer Orphaning",
+ 
+ namespace OpenGL {
+ 
++#ifdef __EMSCRIPTEN__
++PuchiGl puchiGl;
++#endif
++
+ OGLStreamBuffer::OGLStreamBuffer(Driver& driver, GLenum target, GLsizeiptr size,
+                                  bool prefer_coherent)
+     : gl_target(target), buffer_size(size) {
+     gl_buffer.Create();
++#ifdef __EMSCRIPTEN__
++    // WebGL 2 (PuchiEmulator): sin mapear. Cada envío sustituye el búfer entero (glBufferData):
++    // escribir en uno que se está usando corta el pase de dibujo en Metal
++    (void)driver;
++    return;
++#endif
+     glBindBuffer(gl_target, gl_buffer.handle);
+ 
+     GLsizeiptr allocate_size = size;
+@@ -57,6 +67,11 @@ std::tuple<u8*, GLintptr, bool> OGLStreamBuffer::Map(GLsizeiptr size, GLintptr a
+     ASSERT_MSG(size <= buffer_size, "Requested size {} exceeds buffer size {}", size, buffer_size);
+     ASSERT(alignment <= buffer_size);
+     mapped_size = size;
++#ifdef __EMSCRIPTEN__
++    if (puchi_datos.size() < static_cast<std::size_t>(size))
++        puchi_datos.resize(size);
++    return std::make_tuple(puchi_datos.data(), GLintptr{0}, false);
++#endif
+ 
+     if (alignment > 0) {
+         buffer_pos = Common::AlignUp<std::size_t>(buffer_pos, alignment);
+@@ -87,6 +102,14 @@ std::tuple<u8*, GLintptr, bool> OGLStreamBuffer::Map(GLsizeiptr size, GLintptr a
+ 
+ void OGLStreamBuffer::Unmap(GLsizeiptr size) {
+     ASSERT(size <= mapped_size);
++#ifdef __EMSCRIPTEN__
++    if (size > 0) {
++        puchiGl.kb += size;
++        glBindBuffer(gl_target, gl_buffer.handle);
++        glBufferData(gl_target, size, puchi_datos.data(), GL_STREAM_DRAW);
++    }
++    return;
++#endif
+ 
+     if (!coherent && size > 0) {
+         glFlushMappedBufferRange(gl_target, buffer_pos - mapped_offset, size);
+diff --git a/src/video_core/renderer_opengl/gl_stream_buffer.h b/src/video_core/renderer_opengl/gl_stream_buffer.h
+index 8b3e29f..42508ba 100644
+--- a/src/video_core/renderer_opengl/gl_stream_buffer.h
++++ b/src/video_core/renderer_opengl/gl_stream_buffer.h
+@@ -5,12 +5,24 @@
+ #pragma once
+ 
+ #include <tuple>
++#include <vector>
+ #include "video_core/renderer_opengl/gl_resource_manager.h"
+ 
+ namespace OpenGL {
+ 
+ class Driver;
+ 
++#ifdef __EMSCRIPTEN__
++/// Lo que mide la app («Rendimiento»)
++struct PuchiGl {
++    double dibujos = 0, triangulos = 0, kb = 0, programas = 0, lecturas = 0, tablas = 0, copias = 0,
++           sinAcelerar = 0, mallas = 0, repetidas = 0, saltados = 0, fallidos = 0, sinEsperar = 0, lista = 0, msLista = 0;
++    unsigned campo = 0;
++    double msDibujo = 0, msSombreadores = 0, msLecturas = 0;
++};
++extern PuchiGl puchiGl;
++#endif
++
+ class OGLStreamBuffer : private NonCopyable {
+ public:
+     explicit OGLStreamBuffer(Driver& driver, GLenum target, GLsizeiptr size,
+@@ -44,6 +56,9 @@ private:
+     GLintptr mapped_offset = 0;
+     GLsizeiptr mapped_size = 0;
+     u8* mapped_ptr = nullptr;
++#ifdef __EMSCRIPTEN__
++    std::vector<u8> puchi_datos;
++#endif
+ };
+ 
+ } // namespace OpenGL
+diff --git a/src/video_core/renderer_opengl/gl_texture_runtime.cpp b/src/video_core/renderer_opengl/gl_texture_runtime.cpp
+index 842c32c..8ff7174 100644
+--- a/src/video_core/renderer_opengl/gl_texture_runtime.cpp
++++ b/src/video_core/renderer_opengl/gl_texture_runtime.cpp
+@@ -11,6 +11,10 @@
+ #include "video_core/renderer_opengl/gl_texture_mailbox.h"
+ #include "video_core/renderer_opengl/gl_texture_runtime.h"
+ #include "video_core/renderer_opengl/pica_to_gl.h"
++#ifdef __EMSCRIPTEN__
++#include <emscripten.h>
++#include "video_core/renderer_opengl/gl_stream_buffer.h"
++#endif
+ 
+ namespace OpenGL {
+ 
+@@ -29,7 +33,11 @@ constexpr FormatTuple DEFAULT_TUPLE = {GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE};
+ static constexpr std::array<FormatTuple, 4> DEPTH_TUPLES = {{
+     {GL_DEPTH_COMPONENT16, GL_DEPTH_COMPONENT, GL_UNSIGNED_SHORT}, // D16
+     {},
++#ifdef __EMSCRIPTEN__
++    {GL_DEPTH_COMPONENT32F, GL_DEPTH_COMPONENT, GL_FLOAT}, // D24
++#else
+     {GL_DEPTH_COMPONENT24, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT},   // D24
++#endif
+     {GL_DEPTH24_STENCIL8, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8}, // D24S8
+ }};
+ 
+@@ -111,9 +119,11 @@ static constexpr std::array<FormatTuple, 8> CUSTOM_TUPLES = {{
+     glTexParameteri(target, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+     glTexParameteri(target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+ 
++#ifndef __EMSCRIPTEN__
+     if (!debug_name.empty()) {
+         glObjectLabel(GL_TEXTURE, texture.handle, debug_name.size(), debug_name.data());
+     }
++#endif
+ 
+     return texture;
+ }
+@@ -138,6 +148,10 @@ void TextureRuntime::Finish() {}
+ 
+ bool TextureRuntime::NeedsConversion(const Surface& surface) const {
+     const auto& pixel_format = surface.pixel_format;
++#ifdef __EMSCRIPTEN__
++    if (pixel_format == PixelFormat::D24)
++        return true;
++#endif
+     const bool should_convert = pixel_format == PixelFormat::RGBA8 || // Needs byteswap
+                                 pixel_format == PixelFormat::RGB8;    // Is converted to RGBA8
+     return driver.IsOpenGLES() && should_convert;
+@@ -211,6 +225,9 @@ bool TextureRuntime::ClearTextureWithoutFbo(Surface& surface,
+         *this, Common::Vec4f{}, "TextureRuntime::ClearTextureWithoutFbo ({}, {}, {}, {})",
+         clear.value.color.r(), clear.value.color.g(), clear.value.color.b(), clear.value.color.a());
+ 
++#ifdef __EMSCRIPTEN__
++    return false;
++#endif
+     if (!driver.HasArbClearTexture() || driver.HasBug(DriverBug::BrokenClearTexture)) {
+         return false;
+     }
+@@ -256,6 +273,9 @@ void TextureRuntime::ClearTexture(Surface& surface, const VideoCore::TextureClea
+     if (ClearTextureWithoutFbo(surface, clear)) {
+         return;
+     }
++#ifdef __EMSCRIPTEN__
++    puchi_sombra = 0;
++#endif
+ 
+     OpenGLState state = OpenGLState::GetCurState();
+     state.scissor.enabled = true;
+@@ -308,6 +328,11 @@ bool TextureRuntime::CopyTextures(Surface& source, Surface& dest,
+     const DebugScope scope(*this, Common::Vec4f{}, "TextureRuntime::CopyTexture ({} copies)",
+                            copies.size());
+ 
++#ifdef __EMSCRIPTEN__
++    PuchiCopiar(source, dest, copies);
++    return true;
++#endif
++
+     const GLenum src_textarget = source.texture_type == VideoCore::TextureType::CubeMap
+                                      ? GL_TEXTURE_CUBE_MAP
+                                      : GL_TEXTURE_2D;
+@@ -326,6 +351,9 @@ bool TextureRuntime::CopyTextures(Surface& source, Surface& dest,
+ bool TextureRuntime::BlitTextures(Surface& source, Surface& dest,
+                                   const VideoCore::TextureBlit& blit) {
+     const DebugScope scope(*this, Common::Vec4f{}, "TextureRuntime::BlitTextures");
++#ifdef __EMSCRIPTEN__
++    puchi_sombra = 0;
++#endif
+ 
+     // Must resolve images first
+     // Todo(wunk): Add a "dirty" flag for msaa resolves to avoid redundant image resolves
+@@ -432,6 +460,10 @@ Surface::Surface(TextureRuntime& runtime_, const VideoCore::SurfaceBase& surface
+ 
+ Surface::~Surface() = default;
+ 
++#ifdef __EMSCRIPTEN__
++#include "video_core/renderer_opengl/puchi_texturas.inc"
++#endif
++
+ GLuint Surface::Handle(u32 index) const noexcept {
+     if (!textures[index].handle) {
+         return textures[0].handle;
+@@ -447,6 +479,11 @@ GLuint Surface::CopyHandle() noexcept {
+                                   tuple, DebugName(true));
+     }
+ 
++#ifdef __EMSCRIPTEN__
++    runtime->PuchiDuplicar(*this, copy_texture.handle);
++    return copy_texture.handle;
++#endif
++
+     for (u32 level = 0; level < levels; level++) {
+         const u32 width = GetScaledWidth() >> level;
+         const u32 height = GetScaledHeight() >> level;
+@@ -465,6 +502,9 @@ void Surface::Upload(const VideoCore::BufferTextureCopy& upload,
+ 
+     const u32 unscaled_width = upload.texture_rect.GetWidth();
+     const u32 unscaled_height = upload.texture_rect.GetHeight();
++#ifdef __EMSCRIPTEN__
++    runtime->puchi_sombra = 0;
++#endif
+     glPixelStorei(GL_UNPACK_ROW_LENGTH, unscaled_width);
+ 
+     glActiveTexture(TEMP_UNIT);
+@@ -557,6 +597,12 @@ void Surface::Download(const VideoCore::BufferTextureCopy& download,
+         BlitScale(blit, false);
+     }
+ 
++#ifdef __EMSCRIPTEN__
++    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
++    PuchiDescargar(download, staging);
++    return;
++#endif
++
+     // Try to download without using an fbo. This should succeed on recent desktop drivers
+     if (DownloadWithoutFbo(download, staging)) {
+         return;
+@@ -753,6 +799,18 @@ Framebuffer::Framebuffer(TextureRuntime& runtime, const VideoCore::FramebufferPa
+     state.draw.draw_framebuffer = framebuffer.handle;
+     state.Apply();
+ 
++#ifdef __EMSCRIPTEN__
++    if (shadow_rendering) {
++        puchi_profundidad = MakeHandle(GL_TEXTURE_2D, color->width * res_scale,
++                                       color->height * res_scale, 1, 1,
++                                       {GL_DEPTH_COMPONENT32F, GL_DEPTH_COMPONENT, GL_FLOAT});
++        glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
++                               color->Handle(), color_level);
++        glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D,
++                               puchi_profundidad.handle, 0);
++        return;
++    }
++#endif
+     if (shadow_rendering) {
+         glFramebufferParameteri(GL_DRAW_FRAMEBUFFER, GL_FRAMEBUFFER_DEFAULT_WIDTH,
+                                 color->width * res_scale);
+@@ -807,8 +865,18 @@ Framebuffer::~Framebuffer() = default;
+ Sampler::Sampler(TextureRuntime&, VideoCore::SamplerParams params) {
+     const GLenum mag_filter = PicaToGL::TextureMagFilterMode(params.mag_filter);
+     const GLenum min_filter = PicaToGL::TextureMinFilterMode(params.min_filter, params.mip_filter);
++#ifdef __EMSCRIPTEN__
++    // Sin borde de color en WebGL 2: lo hace el sombreador
++    const auto envolver = [](auto modo) {
++        const GLenum g = PicaToGL::WrapMode(modo);
++        return g == GL_CLAMP_TO_BORDER ? static_cast<GLenum>(GL_CLAMP_TO_EDGE) : g;
++    };
++    const GLenum wrap_s = envolver(params.wrap_s);
++    const GLenum wrap_t = envolver(params.wrap_t);
++#else
+     const GLenum wrap_s = PicaToGL::WrapMode(params.wrap_s);
+     const GLenum wrap_t = PicaToGL::WrapMode(params.wrap_t);
++#endif
+     const Common::Vec4f gl_color = PicaToGL::ColorRGBA8(params.border_color);
+     const auto lod_min = static_cast<float>(params.lod_min);
+     const auto lod_max = static_cast<float>(params.lod_max);
+@@ -822,7 +890,9 @@ Sampler::Sampler(TextureRuntime&, VideoCore::SamplerParams params) {
+     glSamplerParameteri(handle, GL_TEXTURE_WRAP_S, wrap_s);
+     glSamplerParameteri(handle, GL_TEXTURE_WRAP_T, wrap_t);
+ 
++#ifndef __EMSCRIPTEN__
+     glSamplerParameterfv(handle, GL_TEXTURE_BORDER_COLOR, gl_color.AsArray());
++#endif
+ 
+     glSamplerParameterf(handle, GL_TEXTURE_MIN_LOD, lod_min);
+     glSamplerParameterf(handle, GL_TEXTURE_MAX_LOD, lod_max);
+diff --git a/src/video_core/renderer_opengl/gl_texture_runtime.h b/src/video_core/renderer_opengl/gl_texture_runtime.h
+index ea883d3..57f8517 100644
+--- a/src/video_core/renderer_opengl/gl_texture_runtime.h
++++ b/src/video_core/renderer_opengl/gl_texture_runtime.h
+@@ -99,6 +99,14 @@ public:
+         blit_helper.ResolveTexture(surface, level, layer);
+     }
+ 
++#ifdef __EMSCRIPTEN__
++    // WebGL 2 (PuchiEmulator, puchi_texturas.inc)
++    void PuchiCopiar(Surface& source, Surface& dest, std::span<const VideoCore::TextureCopy> copias);
++    void PuchiDuplicar(Surface& surface, GLuint destino);
++    void PuchiPrepararSombra(Surface& surface, GLuint fbo);
++    GLuint puchi_sombra = 0; ///< Mapa de sombras en el que se está dibujando
++#endif
++
+ private:
+     /// Returns the OpenGL driver class
+     const Driver& GetDriver() const {
+@@ -171,6 +179,11 @@ private:
+     /// Performs blit between the scaled/unscaled images
+     void BlitScale(const VideoCore::TextureBlit& blit, bool up_scale);
+ 
++#ifdef __EMSCRIPTEN__
++    void PuchiDescargar(const VideoCore::BufferTextureCopy& download,
++                        const VideoCore::StagingData& staging);
++#endif
++
+     /// Attempts to download without using an fbo
+     bool DownloadWithoutFbo(const VideoCore::BufferTextureCopy& download,
+                             const VideoCore::StagingData& staging);
+@@ -220,6 +233,9 @@ private:
+     u32 sample_count{1};
+     std::array<GLuint, 4> attachments{};
+     OGLFramebuffer framebuffer;
++#ifdef __EMSCRIPTEN__
++    OGLTexture puchi_profundidad; ///< De los mapas de sombras
++#endif
+ };
+ 
+ class Sampler {
+diff --git a/src/video_core/renderer_opengl/renderer_opengl.cpp b/src/video_core/renderer_opengl/renderer_opengl.cpp
+index 92121df..9ffa9ee 100644
+--- a/src/video_core/renderer_opengl/renderer_opengl.cpp
++++ b/src/video_core/renderer_opengl/renderer_opengl.cpp
+@@ -11,6 +11,8 @@
+ #include "core/memory.h"
+ #include "video_core/pica/pica_core.h"
+ #include "video_core/renderer_opengl/gl_state.h"
++#include "video_core/renderer_opengl/gl_stream_buffer.h"
++#include "video_core/renderer_opengl/puchi_sombreadores.h"
+ #include "video_core/renderer_opengl/gl_texture_mailbox.h"
+ #include "video_core/renderer_opengl/post_processing_opengl.h"
+ #include "video_core/renderer_opengl/renderer_opengl.h"
+@@ -93,6 +95,10 @@ RendererOpenGL::~RendererOpenGL() {
+ }
+ 
+ void RendererOpenGL::SwapBuffers() {
++#ifdef __EMSCRIPTEN__
++    puchiGl.campo++;
++    Puchi::RevisarPendientes();
++#endif
+     system.perf_stats->StartSwap();
+     // Maintain the rasterizer's state as a priority
+     OpenGLState prev_state = OpenGLState::GetCurState();
+@@ -158,6 +164,9 @@ void RendererOpenGL::SwapBuffers() {
+ }
+ 
+ void RendererOpenGL::LimitFramesAheadOfGpu() {
++#ifdef __EMSCRIPTEN__
++    return;
++#endif
+     const GLsync game_frame_fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+     glFlush();
+     if (previous_game_frame_fence) {
+diff --git a/src/video_core/shader/generator/glsl_fs_shader_gen.cpp b/src/video_core/shader/generator/glsl_fs_shader_gen.cpp
+index 0259092..cb227ba 100644
+--- a/src/video_core/shader/generator/glsl_fs_shader_gen.cpp
++++ b/src/video_core/shader/generator/glsl_fs_shader_gen.cpp
+@@ -12,7 +12,7 @@ using ProcTexCombiner = TexturingRegs::ProcTexCombiner;
+ using ProcTexFilter = TexturingRegs::ProcTexFilter;
+ using TextureType = Pica::TexturingRegs::TextureConfig::TextureType;
+ 
+-constexpr static std::size_t RESERVE_SIZE = 8 * 1024 * 1024;
++constexpr static std::size_t RESERVE_SIZE = 32 * 1024;
+ 
+ enum class Semantic : u32 {
+     Position,
+@@ -199,7 +199,8 @@ vec4 secondary_fragment_color = vec4(0.0);
+     if (config.framebuffer.shadow_rendering) {
+         WriteShadow();
+     } else {
+-        out += "gl_FragDepth = depth;\n";
++        if (!config.framebuffer.puchi_profundidad)
++            out += "gl_FragDepth = depth;\n";
+         // Round the final fragment color to maintain the PICA's 8 bits of precision
+         out += "combiner_output = byteround(combiner_output);\n";
+         WriteBlending();
+@@ -221,6 +222,17 @@ void FragmentModule::WriteDepth() {
+     // original range of [-1, 0]. If the depth range is [0, 1], so all we need to do is
+     // un-negate the value to range [-1, 0]. Once we have z_over_w, we can do our own transformation
+     // according to PICA specification.
++#ifdef __EMSCRIPTEN__
++    if (config.framebuffer.puchi_corte) {
++        out += "if (puchiCorte < 0.0) discard;\n";
++    }
++    if (config.framebuffer.puchi_profundidad) {
++        out += "float depth = gl_FragCoord.z;\n";
++        return;
++    }
++    // El plano de corte fijo de la PICA (z <= 0)
++    out += "if (gl_FragCoord.z < 0.5) discard;\n";
++#endif
+     if (profile.has_minus_one_to_one_range) {
+         out += "float z_over_w = -2.0 * gl_FragCoord.z + 1.0;\n";
+     } else {
+@@ -580,9 +592,17 @@ void FragmentModule::WriteLighting() {
+ 
+     // Rotate the surface-local normal by the interpolated normal quaternion to convert it to
+     // eyespace.
++#ifdef __EMSCRIPTEN__
++    out += "vec3 ejeZ = normalize(puchiNormal);\n"
++           "vec3 ejeX = normalize(puchiTangente - ejeZ * dot(ejeZ, puchiTangente));\n"
++           "mat3 ejes = mat3(ejeX, cross(ejeZ, ejeX), ejeZ);\n"
++           "vec3 normal = ejes * surface_normal;\n"
++           "vec3 tangent = ejes * surface_tangent;\n";
++#else
+     out += "medp vec4 normalized_normquat = normalize(normquat);\n"
+            "medp vec3 normal = quaternion_rotate(normalized_normquat, surface_normal);\n"
+            "medp vec3 tangent = quaternion_rotate(normalized_normquat, surface_tangent);\n";
++#endif
+ 
+     if (lighting.enable_shadow) {
+         std::string shadow_texture =
+@@ -873,6 +893,16 @@ uint d = uint(clamp(depth, 0.0, 1.0) * float(0xFFFFFF));
+ uint s = uint(combiner_output.g * float(0xFF));
+ ivec2 image_coord = ivec2(gl_FragCoord.xy);
+ )";
++#ifdef __EMSCRIPTEN__
++    // WebGL 2 no escribe en imágenes: el menor lo elige la prueba de profundidad y el borde suave
++    // (s distinto de 0) no se dibuja
++    out += R"(
++if (s != 0u) discard;
++gl_FragDepth = float(d) / 16777215.0;
++color = vec4(1.0, vec3(float(d & 0xFFu), float((d >> 8) & 0xFFu), float(d >> 16)) / 255.0);
++)";
++    return;
++#endif
+ 
+     if (use_fragment_shader_interlock) {
+         out += R"(
+@@ -908,15 +938,40 @@ void FragmentModule::WriteLogicOp() {
+         // Take the color output as-is
+         break;
+     case FramebufferRegs::LogicOp::CopyInverted:
+-        out += "color = ~color;\n";
++        out += "color = vec4(1.0) - color;\n";
+         break;
+     case FramebufferRegs::LogicOp::NoOp:
+         // We need to discard the color, but not necessarily the depth. This is not possible
+         // with fragment shader alone, so we emulate this behavior on GLES with glColorMask.
+         break;
++#ifdef __EMSCRIPTEN__
++    default: {
++        using Op = FramebufferRegs::LogicOp;
++        const auto expresion = [&]() -> const char* {
++            switch (logic_op) {
++            case Op::And: return "s & d";
++            case Op::AndReverse: return "s & ~d";
++            case Op::Invert: return "~d";
++            case Op::Nand: return "~(s & d)";
++            case Op::Or: return "s | d";
++            case Op::Nor: return "~(s | d)";
++            case Op::Xor: return "s ^ d";
++            case Op::Equiv: return "~(s ^ d)";
++            case Op::AndInverted: return "~s & d";
++            case Op::OrReverse: return "s | ~d";
++            default: return "~s | d";
++            }
++        }();
++        out += fmt::format("{{ uvec4 s = uvec4(round(color * 255.0)), d = uvec4(round(destFactor * "
++                           "255.0)); color = vec4(({}) & 255u) / 255.0; }}\n",
++                           expresion);
++        break;
++    }
++#else
+     default:
+         LOG_CRITICAL(HW_GPU, "Unhandled logic_op {:x}", logic_op);
+         UNIMPLEMENTED();
++#endif
+     }
+ }
+ 
+@@ -1304,6 +1359,12 @@ void FragmentModule::DefineExtensions() {
+         }
+     }
+ 
++#ifdef __EMSCRIPTEN__
++    if (config.framebuffer.PuchiLogica() && !use_blend_fallback) {
++        out += "#define destFactor texelFetch(tex_color, ivec2(gl_FragCoord.xy), 0)\n";
++        use_blend_fallback = true;
++    }
++#endif
+     if (!profile.is_vulkan) {
+         out += fragment_shader_precision_OES;
+     }
+@@ -1335,7 +1396,13 @@ void FragmentModule::DefineInterface() {
+     if (use_fragment_shader_barycentric) {
+         define_input("pervertex vec4 normquats[]", Semantic::Normquat);
+     } else {
++#ifdef __EMSCRIPTEN__
++        define_input("vec3 puchiNormal", Semantic::Normquat);
++        define_input("vec3 puchiTangente", Semantic::Normquat);
++        define_input("float puchiCorte", Semantic::Normquat);
++#else
+         define_input("vec4 normquat", Semantic::Normquat);
++#endif
+     }
+     define_input("vec3 view", Semantic::View);
+ 
+@@ -1410,13 +1477,20 @@ void FragmentModule::DefineBindingsGL() {
+     if (texture_type == TextureType::Shadow2D || texture_type == TextureType::ShadowCube) {
+         static constexpr std::array postfixes = {"px", "nx", "py", "ny", "pz", "nz"};
+         for (u32 i = 0; i < postfixes.size(); i++) {
++#ifdef __EMSCRIPTEN__
++            out += fmt::format("layout(binding = {}) uniform sampler2D shadow_texture_{};\n", 8 + i,
++                               postfixes[i]);
++#else
+             out += fmt::format(
+                 "layout(binding = {}, r32ui) uniform readonly uimage2D shadow_texture_{};\n", i,
+                 postfixes[i]);
++#endif
+         }
+     }
+     if (config.framebuffer.shadow_rendering) {
++#ifndef __EMSCRIPTEN__
+         out += "layout(binding = 6, r32ui) uniform uimage2D shadow_buffer;\n\n";
++#endif
+     }
+ }
+ 
+@@ -1747,7 +1821,7 @@ void FragmentModule::DefineTexUnitSampler(u32 texture_unit) {
+             texture_unit == 2 && config.texture.texture2_use_coord1 ? 1 : texture_unit;
+         if (config.texture.texture_border_color[texture_unit].enable_s) {
+             out += fmt::format(R"(
+-                if (texcoord{}.x < 0 || texcoord{}.x > 1) {{
++                if (texcoord{}.x < 0.0 || texcoord{}.x > 1.0) {{
+                     return tex_border_color[{}];
+                 }}
+                 )",
+@@ -1755,7 +1829,7 @@ void FragmentModule::DefineTexUnitSampler(u32 texture_unit) {
+         }
+         if (config.texture.texture_border_color[texture_unit].enable_t) {
+             out += fmt::format(R"(
+-                if (texcoord{}.y < 0 || texcoord{}.y > 1) {{
++                if (texcoord{}.y < 0.0 || texcoord{}.y > 1.0) {{
+                     return tex_border_color[{}];
+                 }}
+                 )",
+diff --git a/src/video_core/shader/generator/glsl_shader_gen.cpp b/src/video_core/shader/generator/glsl_shader_gen.cpp
+index 19c82bf..28869d3 100644
+--- a/src/video_core/shader/generator/glsl_shader_gen.cpp
++++ b/src/video_core/shader/generator/glsl_shader_gen.cpp
+@@ -35,6 +35,7 @@ layout (binding = 1, std140) uniform vs_data {
+ #endif
+     bool enable_clip1;
+     bool flip_viewport;
++    vec2 puchi_z;
+     vec4 clip_coef;
+ )"
+ #ifdef ENABLE_FREECAM
+@@ -74,9 +75,30 @@ vec4 ApplyFreeCam(vec4 clip_pos) {
+ constexpr std::string_view PositionOutput =
+     "    gl_Position = ApplyFreeCam(vec4(vtx_pos.x, vtx_pos.y, -vtx_pos.z, vtx_pos.w));\n";
+ #else
++#ifdef __EMSCRIPTEN__
++constexpr std::string_view PositionOutput =
++    "    gl_Position = vec4(vtx_pos.x, vtx_pos.y, 2.0 * (puchi_z.x * vtx_pos.z + puchi_z.y * "
++    "vtx_pos.w) - vtx_pos.w, vtx_pos.w);\n"
++    "    puchiCorte = enable_clip1 ? dot(clip_coef, vtx_pos) : 0.0;\n";
++#else
+ constexpr std::string_view PositionOutput =
+     "    gl_Position = vec4(vtx_pos.x, vtx_pos.y, -vtx_pos.z, vtx_pos.w);\n";
+ #endif
++#endif
++
++#ifdef __EMSCRIPTEN__
++// Sin sombreador de geometría no se puede igualar el signo de los cuaterniones de un triángulo, así
++// que se interpolan la normal y la tangente, que son las mismas con los dos signos
++constexpr std::string_view PuchiNormal = R"(
++void PuchiEje(vec4 q) {
++    float l = length(q);
++    q = l > 0.0 ? q / l : vec4(0.0, 0.0, 0.0, 1.0);
++    vec3 z = vec3(0.0, 0.0, 1.0), x = vec3(1.0, 0.0, 0.0);
++    puchiNormal = z + 2.0 * cross(q.xyz, cross(q.xyz, z) + q.w * z);
++    puchiTangente = x + 2.0 * cross(q.xyz, cross(q.xyz, x) + q.w * x);
++}
++)";
++#endif
+ 
+ static std::string GetVertexInterfaceDeclaration(bool is_output, bool use_clip_planes,
+                                                  bool separable_shader) {
+@@ -94,7 +116,14 @@ static std::string GetVertexInterfaceDeclaration(bool is_output, bool use_clip_p
+     append_variable("vec2 texcoord1", ATTRIBUTE_TEXCOORD1);
+     append_variable("vec2 texcoord2", ATTRIBUTE_TEXCOORD2);
+     append_variable("float texcoord0_w", ATTRIBUTE_TEXCOORD0_W);
++#ifdef __EMSCRIPTEN__
++    out += is_output ? "invariant gl_Position;\n" : "";
++    append_variable("vec3 puchiNormal", ATTRIBUTE_NORMQUAT);
++    append_variable("vec3 puchiTangente", 14);
++    append_variable("float puchiCorte", 15);
++#else
+     append_variable("vec4 normquat", ATTRIBUTE_NORMQUAT);
++#endif
+     append_variable("vec3 view", ATTRIBUTE_VIEW);
+ 
+     if (is_output && separable_shader) {
+@@ -136,6 +165,12 @@ std::string GenerateTrivialVertexShader(bool use_clip_planes, bool separable_sha
+ 
+     out += GetVertexInterfaceDeclaration(true, use_clip_planes, separable_shader);
+     out += VSUniformBlockDef;
++#ifdef __EMSCRIPTEN__
++    out += PuchiNormal;
++    out += "#define PUCHI_EJE(q) PuchiEje(q)\n";
++#else
++    out += "#define PUCHI_EJE(q) normquat = q\n";
++#endif
+ 
+     out += R"(
+ void main() {
+@@ -144,7 +179,7 @@ void main() {
+     texcoord1 = vert_texcoord1;
+     texcoord2 = vert_texcoord2;
+     texcoord0_w = vert_texcoord0_w;
+-    normquat = vert_normquat;
++    PUCHI_EJE(vert_normquat);
+     view = vert_view;
+     vec4 vtx_pos = SanitizeVertex(vert_position);
+     if (flip_viewport) {
+@@ -256,6 +291,9 @@ std::string GenerateVertexShader(const ShaderSetup& setup, const PicaVSConfig& c
+             return "1.0";
+         };
+ 
++#ifdef __EMSCRIPTEN__
++        out += PuchiNormal;
++#endif
+         out += "vec4 GetVertexQuaternion() {\n";
+         out += "    return vec4(" + semantic(VSOutputAttributes::QUATERNION_X) + ", " +
+                semantic(VSOutputAttributes::QUATERNION_Y) + ", " +
+@@ -282,7 +320,11 @@ std::string GenerateVertexShader(const ShaderSetup& setup, const PicaVSConfig& c
+             out += "    }\n\n";
+         }
+ 
++#ifdef __EMSCRIPTEN__
++        out += "    PuchiEje(GetVertexQuaternion());\n";
++#else
+         out += "    normquat = GetVertexQuaternion();\n";
++#endif
+         out += "    vec4 vtx_color = vec4(" + semantic(VSOutputAttributes::COLOR_R) + ", " +
+                semantic(VSOutputAttributes::COLOR_G) + ", " +
+                semantic(VSOutputAttributes::COLOR_B) + ", " +
+diff --git a/src/video_core/shader/generator/pica_fs_config.cpp b/src/video_core/shader/generator/pica_fs_config.cpp
+index 957af97..978ad9f 100644
+--- a/src/video_core/shader/generator/pica_fs_config.cpp
++++ b/src/video_core/shader/generator/pica_fs_config.cpp
+@@ -10,7 +10,21 @@
+ 
+ namespace Pica::Shader {
+ 
++bool FramebufferConfig::PuchiProfundidad(const Pica::RegsInternal& regs) {
++#ifdef __EMSCRIPTEN__
++    const float escala = f24::FromRaw(regs.rasterizer.viewport_depth_range).ToFloat32();
++    const float desde = f24::FromRaw(regs.rasterizer.viewport_depth_near_plane).ToFloat32();
++    return regs.rasterizer.depthmap_enable == Pica::RasterizerRegs::DepthBuffering::ZBuffering &&
++           !regs.framebuffer.IsShadowRendering() && desde == 0.0f && escala < 0.0f &&
++           escala >= -1.0f;
++#else
++    return false;
++#endif
++}
++
+ FramebufferConfig::FramebufferConfig(const Pica::RegsInternal& regs, bool store_color_format) {
++    puchi_profundidad.Assign(PuchiProfundidad(regs));
++    puchi_corte.Assign(regs.rasterizer.clip_enable != 0);
+     const auto& output_merger = regs.framebuffer.output_merger;
+     scissor_test_mode.Assign(regs.rasterizer.scissor_test.mode);
+     depthmap_enable.Assign(regs.rasterizer.depthmap_enable);
+diff --git a/src/video_core/shader/generator/pica_fs_config.h b/src/video_core/shader/generator/pica_fs_config.h
+index 366c03d..42bf393 100644
+--- a/src/video_core/shader/generator/pica_fs_config.h
++++ b/src/video_core/shader/generator/pica_fs_config.h
+@@ -70,6 +70,19 @@ struct FramebufferConfig {
+ 
+     void Normalize();
+ 
++    /// PuchiEmulator: sin escribir gl_FragDepth (la tarjeta gráfica descarta antes lo tapado). Solo
++    /// si la profundidad va de cerca (0) a lejos (hasta 1) y no es la de la W
++    static bool PuchiProfundidad(const Pica::RegsInternal& regs);
++    /// PuchiEmulator: la operación lógica necesita el color que ya hay
++    static bool PuchiLogica(Pica::FramebufferRegs::LogicOp op) {
++        using Op = Pica::FramebufferRegs::LogicOp;
++        return op != Op::Clear && op != Op::Copy && op != Op::Set && op != Op::CopyInverted &&
++               op != Op::NoOp;
++    }
++    bool PuchiLogica() const {
++        return PuchiLogica(logic_op.Value());
++    }
++
+     union {
+         u32 raw{};
+         BitField<0, 3, Pica::FramebufferRegs::CompareFunc> alpha_test_func;
+@@ -81,6 +94,9 @@ struct FramebufferConfig {
+         /// Color buffer format, only stored for the titles that need the accurate color truncation
+         BitField<12, 3, Pica::FramebufferRegs::ColorFormat> color_format;
+         BitField<15, 1, u32> truncate_color;
++        /// PuchiEmulator: la profundidad la pone ya el sombreador de vértices
++        BitField<16, 1, u32> puchi_profundidad;
++        BitField<17, 1, u32> puchi_corte;
+     };
+     BlendConfig requested_rgb_blend{};
+     BlendConfig requested_alpha_blend{};
+diff --git a/src/video_core/shader/generator/shader_uniforms.h b/src/video_core/shader/generator/shader_uniforms.h
+index f71c527..6216205 100644
+--- a/src/video_core/shader/generator/shader_uniforms.h
++++ b/src/video_core/shader/generator/shader_uniforms.h
+@@ -78,6 +78,7 @@ static_assert(sizeof(FSUniformData) < 16384,
+ struct VSUniformData {
+     u32 enable_clip1;
+     u32 flip_viewport;
++    Common::Vec2f puchi_z{-0.5f, 0.5f}; // PuchiEmulator: escala y desplazamiento
+     alignas(16) Common::Vec4f clip_coef;
+ #ifdef ENABLE_FREECAM
+     alignas(16) std::array<Common::Vec4f, 4> freecam_matrix{

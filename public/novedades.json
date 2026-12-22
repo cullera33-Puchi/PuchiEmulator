@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.89.0",
+    "fecha": "22/12/2026",
+    "cambios": [
+      "Nintendo 3DS, en pruebas. Añade tus juegos ya descifrados en .3ds, .cci, .cxi o .cia. No hace falta ningún fichero de la consola.",
+      "Las dos pantallas, con la táctil: apiladas, lado a lado, grande y pequeña o solo una. Se cambian en Menú, Pantalla, sin cerrar el juego.",
+      "Cada juego guarda su partida y sus estados, y puedes elegir la resolución (x1, x2 o x3).",
+      "Los primeros minutos de un juego pueden ir a tirones, porque la app prepara su código. Si va lento o falla, envía el registro."
+    ]
+  },
+  {
     "version": "0.88.1",
     "fecha": "22/12/2026",
     "cambios": [

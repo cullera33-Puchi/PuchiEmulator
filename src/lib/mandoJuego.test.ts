@@ -60,6 +60,8 @@ describe('mando para JRPG', () => {
     expect(correrDe('psp')).toEqual(['A', 'B', 'Y'])
     expect(aceptarDe('psp')).toEqual(['B', 'A'])
     expect(botonesTurbo('psp')).toEqual(['A', 'B', 'X', 'Y', 'L', 'R'])
+    // Nintendo 3DS (v0.89.0): la palanca, y el mando para juegos de rol de las consolas de Nintendo
+    expect(mandoDe({ j: { jrpg: true } }, 'j', 'n3ds')).toMatchObject({ palancas: true, jrpg: true, aceptar: 'A', correr: 'B', menu: 'X' })
     expect(mandoDe({ otro: { jrpg: true } }, 'j', 'gba').jrpg).toBe(false)
   })
 
@@ -191,6 +193,8 @@ describe('claveImagen (v0.51.2)', () => {
     // PSP (v0.88.0): la resolución, x2 por defecto
     expect(claveImagen(a, 'j', 'psp')).toBe('2')
     expect(claveImagen({ ...a, mandos: { j: { resolucionPsp: '3' } } }, 'j', 'psp')).toBe('3')
+    // La 3DS cambia la resolución y las pantallas con el juego en marcha: no se reabre
+    expect(claveImagen({ ...a, mandos: { j: { resolucion3ds: '3', pantallas3ds: 'una' } } }, 'j', 'n3ds')).toBe('')
     // GameCube: la resolución interna
     expect(claveImagen(a, 'j', 'gc')).toBe('1|si|no|si')
     expect(claveImagen({ ...a, mandos: { j: { resolucionGc: '2' } } }, 'j', 'gc')).toBe('2|si|no|si')

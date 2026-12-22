@@ -1,0 +1,389 @@
+// Prueba del traductor: programas al azar, primero con el intérprete y después traducidos
+#include <cstdio>
+#include "core/core.h"
+#include "core/core_timing.h"
+
+namespace Core::FastInterp {
+struct PuchiPrueba {
+    static constexpr u32 CODIGO = 0x00100000, DATOS = 0x00200000, FIN_ = 0x00300000;
+    ARM_FastInterp& cpu;
+    std::vector<u8> codigo, datos;
+    u32 r = 1;
+    u32 azar() {
+        r ^= r << 13;
+        r ^= r >> 17;
+        r ^= r << 5;
+        return r;
+    }
+    u32 a(u32 n) {
+        return azar() % n;
+    }
+    u32 valor() {
+        static const u32 raros[] = {0, 1, 0xFFFFFFFF, 0x80000000, 0x7FFFFFFF, 0xFF, 0x100, 31, 32, 33, 0x8000, 0xFFFF8000};
+        return a(3) == 0 ? raros[a(std::size(raros))] : azar();
+    }
+    u32 real() {
+        static const float raros[] = {0.0f, -0.0f, 1.0f, -1.0f, 1e30f, -1e30f, 0.5f, 3e9f, -3e9f, INFINITY, -INFINITY, NAN};
+        if (a(4) == 0)
+            return std::bit_cast<u32>(raros[a(std::size(raros))]);
+        return std::bit_cast<u32>((static_cast<s32>(azar()) >> a(24)) * 0.01f);
+    }
+    int reg() { // cualquiera menos las bases, el contador, pc y lr
+        static const int t[] = {0, 1, 2, 3, 4, 5, 6, 7, 11};
+        return t[a(9)];
+    }
+    int base() {
+        return 8 + a(3);
+    }
+    u32 cond() {
+        return a(3) ? 0xE : a(14);
+    }
+
+    u32 arm(int quedan) {
+        const u32 cc = cond() << 28;
+        const int rd = reg(), rn = reg(), rm = reg(), rs = reg();
+        const int sd = a(32), sn = a(32), sm = a(32), dd = a(16), dn = a(16), dm = a(16);
+        auto S = [](int x, int alto, int bajo) { return (static_cast<u32>(x) >> 1) << alto | (static_cast<u32>(x) & 1) << bajo; };
+        switch (a(34)) {
+        case 0: case 1: case 2: case 3: case 4: { // aritmética
+            const u32 op = a(16);
+            const bool prueba = op >= 8 && op < 12;
+            const u32 s = prueba ? 1 : a(2);
+            u32 i = cc | op << 21 | s << 20 | (prueba ? 0 : rd << 12) | (op == 13 || op == 15 ? 0 : (a(12) ? rn : 15) << 16);
+            switch (a(3)) {
+            case 0: return i | 1u << 25 | a(16) << 8 | a(256);
+            case 1: return i | a(32) << 7 | a(4) << 5 | rm;
+            default:
+                if (((i >> 16) & 15) == 15)
+                    i &= ~(15u << 16);
+                return i | rs << 8 | a(4) << 5 | 1 << 4 | rm;
+            }
+        }
+        case 5: { // mul, mla
+            const bool mla = a(2);
+            return cc | mla << 21 | a(2) << 20 | rd << 16 | (mla ? rn << 12 : 0) | rs << 8 | 9 << 4 | rm;
+        }
+        case 6: { // largas
+            int hi = reg();
+            if (hi == rd)
+                hi = (rd + 1) & 7;
+            return cc | 1 << 23 | a(8) << 20 | hi << 16 | rd << 12 | rs << 8 | 9 << 4 | rm;
+        }
+        case 7: { // de 16 bits
+            const u32 op = a(4);
+            int hi = reg();
+            if (hi == rd)
+                hi = (rd + 1) & 7;
+            const u32 xy = a(4) << 5;
+            if (op == 0) return cc | 0x01000080 | rd << 16 | rn << 12 | rs << 8 | xy | rm;
+            if (op == 1) return cc | 0x01200080 | rd << 16 | (xy & 0x20 ? 0 : rn << 12) | rs << 8 | xy | rm;
+            if (op == 2) return cc | 0x01400080 | hi << 16 | rd << 12 | rs << 8 | xy | rm;
+            return cc | 0x01600080 | rd << 16 | rs << 8 | xy | rm;
+        }
+        case 8: case 9: case 10: { // ldr, str, con la base y un desplazamiento pequeño
+            const u32 pw = a(3); // sin, antes, después
+            const u32 p = pw != 2, w = pw == 1;
+            u32 i = cc | 1 << 26 | p << 24 | a(2) << 23 | a(2) << 22 | w << 21 | a(2) << 20 | base() << 16 | rd << 12;
+            return i | (a(3) ? a(64) : (1u << 25 | a(3) << 7 | 12));
+        }
+        case 11: case 12: { // medias palabras, con signo, dobles
+            const u32 pw = a(3), p = pw != 2, w = pw == 1;
+            static const u32 sh[] = {1, 2, 3};
+            const u32 t = sh[a(3)], l = a(2);
+            int d = rd;
+            if (!l && t != 1)
+                d = 2 * a(3);
+            u32 i = cc | p << 24 | a(2) << 23 | w << 21 | l << 20 | base() << 16 | d << 12 | 1 << 7 | t << 5 | 1 << 4;
+            return a(3) ? i | 1 << 22 | a(3) << 8 | a(16) : i | 12;
+        }
+        case 13: case 14: { // ldm, stm
+            u32 lista = azar() & 0x08FF;
+            if (!lista)
+                lista = 3;
+            return cc | 1 << 27 | a(4) << 23 | a(2) << 21 | a(2) << 20 | base() << 16 | lista;
+        }
+        case 15: { // extender
+            const u32 op[] = {0x06A00070, 0x06B00070, 0x06E00070, 0x06F00070};
+            return cc | op[a(4)] | (a(2) ? 15 : rn) << 16 | rd << 12 | a(4) << 10 | rm;
+        }
+        case 16: { // varias
+            switch (a(9)) {
+            case 0: return cc | 0x016F0F10 | rd << 12 | rm;
+            case 1: return cc | 0x06BF0F30 | rd << 12 | rm;
+            case 2: return cc | 0x06BF0FB0 | rd << 12 | rm;
+            case 3: return cc | 0x06FF0FB0 | rd << 12 | rm;
+            case 4: return cc | 0x06800010 | rn << 16 | rd << 12 | a(32) << 7 | a(2) << 6 | rm;
+            case 5: return cc | 0x06A00010 | a(32) << 16 | rd << 12 | a(32) << 7 | a(2) << 6 | rm;
+            case 6: return cc | 0x06E00010 | a(32) << 16 | rd << 12 | a(32) << 7 | a(2) << 6 | rm;
+            case 7: return cc | 0x01000050 | a(4) << 21 | rn << 16 | rd << 12 | rm;
+            default: return cc | 0x06800FB0 | rn << 16 | rd << 12 | rm;
+            }
+        }
+        case 17: { // paralelas
+            static const u32 o1[] = {1, 2, 3, 5, 6, 7}, o2[] = {0, 3, 4, 7};
+            return cc | 0x06000F10 | o1[a(6)] << 20 | o2[a(4)] << 5 | rn << 16 | rd << 12 | rm;
+        }
+        case 18: case 19: case 20: case 21: { // coma flotante sencilla
+            const u32 z = S(sd, 12, 22) | S(sn, 16, 7) | S(sm, 0, 5);
+            static const u32 op[] = {0x0E000A00, 0x0E000A40, 0x0E100A00, 0x0E100A40, 0x0E200A00, 0x0E200A40, 0x0E300A00, 0x0E300A40, 0x0E800A00};
+            return cc | op[a(9)] | z;
+        }
+        case 22: { // doble
+            const u32 z = dd << 12 | dn << 16 | dm;
+            static const u32 op[] = {0x0E000B00, 0x0E000B40, 0x0E100B00, 0x0E100B40, 0x0E200B00, 0x0E200B40, 0x0E300B00, 0x0E300B40, 0x0E800B00};
+            return cc | op[a(9)] | z;
+        }
+        case 23: { // de un operando
+            static const u32 op[] = {0x0EB00A40, 0x0EB00AC0, 0x0EB10A40, 0x0EB10AC0};
+            return a(2) ? cc | op[a(4)] | S(sd, 12, 22) | S(sm, 0, 5) : cc | (op[a(4)] | 0x100) | dd << 12 | dm;
+        }
+        case 24: case 25: // comparar
+            switch (a(4)) {
+            case 0: return cc | 0x0EB40A40 | S(sd, 12, 22) | S(sm, 0, 5);
+            case 1: return cc | 0x0EB50A40 | S(sd, 12, 22);
+            case 2: return cc | 0x0EB40B40 | dd << 12 | dm;
+            default: return cc | 0x0EB50B40 | dd << 12;
+            }
+        case 26: // vmrs, vmsr
+            return a(4) == 0 ? cc | 0x0EF10A10 | rd << 12 : cc | 0x0EF1FA10;
+        case 27: { // convertir
+            switch (a(6)) {
+            case 0: return cc | 0x0EBD0AC0 | S(sd, 12, 22) | S(sm, 0, 5);
+            case 1: return cc | 0x0EBC0AC0 | S(sd, 12, 22) | S(sm, 0, 5);
+            case 2: return cc | 0x0EB80A40 | a(2) << 7 | S(sd, 12, 22) | S(sm, 0, 5);
+            case 3: return cc | 0x0EB70AC0 | dd << 12 | S(sm, 0, 5);
+            case 4: return cc | 0x0EB70BC0 | S(sd, 12, 22) | dm;
+            default: return cc | 0x0EB80B40 | a(2) << 7 | dd << 12 | S(sm, 0, 5);
+            }
+        }
+        case 28: // pasar
+            switch (a(3)) {
+            case 0: return cc | 0x0E000A10 | a(2) << 20 | S(sn, 16, 7) | rd << 12;
+            case 1: return cc | 0x0C400B10 | a(2) << 20 | ((rd + 1) & 7) << 16 | (rd & 7) << 12 | dm;
+            default: return cc | 0x0EB00A00 | a(16) << 16 | S(sd, 12, 22) | a(16);
+            }
+        case 29: case 30: { // vldr, vstr
+            return cc | 0x0D000A00 | a(2) << 23 | a(2) << 20 | base() << 16 | (a(2) ? S(sd, 12, 22) : dd << 12 | 0x100) | a(16);
+        }
+        case 31: { // vldm, vstm
+            const u32 n = 1 + a(8);
+            const bool doble = a(2), antes = a(2);
+            const u32 pu = antes ? 0x01200000 : 0x00800000 | a(2) << 21;
+            if (doble)
+                return cc | 0x0C000B00 | pu | a(2) << 20 | base() << 16 | (dd % (17 - n)) << 12 | n * 2;
+            return cc | 0x0C000A00 | pu | a(2) << 20 | base() << 16 | S(sd % (33 - n), 12, 22) | n;
+        }
+        default: // salto hacia delante
+            if (quedan > 2)
+                return cc | 0x0A000000 | (a(quedan - 1));
+            return 0xE1A00000;
+        }
+    }
+
+    u32 thumb(int quedan) {
+        const u32 rd = a(8), rn = a(8), rm = a(8);
+        switch (a(16)) {
+        case 0: case 1: return a(3) << 11 | a(32) << 6 | rn << 3 | rd;
+        case 2: return 0x1800 | a(4) << 9 | rm << 6 | rn << 3 | rd;
+        case 3: case 4: return 0x2000 | a(4) << 11 | rd << 8 | a(256);
+        case 5: case 6: case 7: case 8: return 0x4000 | a(16) << 6 | rn << 3 | rd;
+        case 9: { // registros altos
+            const u32 op = a(3);
+            const u32 alto = a(2) ? 11 : rd;
+            return 0x4400 | op << 8 | (alto >> 3) << 7 | (alto & 7) | (a(2) ? 8 + a(3) : rm) << 3;
+        }
+        case 10: return 0xB200 | a(4) << 6 | rn << 3 | rd;
+        case 11: { static const u32 t[] = {0, 1, 3}; return 0xBA00 | t[a(3)] << 6 | rn << 3 | rd; }
+        case 12: return 0x9000 | a(2) << 11 | rd << 8 | a(64);
+        case 13: return a(2) ? 0xB400 | (1 + a(255)) : 0xBC00 | (1 + a(255));
+        case 14: return 0xA800 | rd << 8 | a(256);
+        default: return quedan > 3 ? 0xD000 | a(14) << 8 | a(quedan - 2) : 0x46C0;
+        }
+    }
+
+    struct Foto {
+        InterpreterState e;
+        std::vector<u8> d;
+        u64 ticks;
+    };
+    int dudosas = 0;
+    static bool nan(u32 x) {
+        return (x & 0x7FFFFFFF) > 0x7F800000;
+    }
+
+    explicit PuchiPrueba(ARM_FastInterp& c) : cpu(c), codigo(0x2000), datos(0x4000) {}
+
+    int probar(u32 semilla, int veces, int ajusteThumb) {
+        auto tabla = std::make_shared<Memory::PageTable>();
+        tabla->Clear();
+        auto& p = tabla->GetPointerArray();
+        for (int i = 0; i < 2; i++)
+            p[(CODIGO >> 12) + i] = MemoryRef(codigo, i * 0x1000);
+        for (int i = 0; i < 4; i++)
+            p[(DATOS >> 12) + i] = MemoryRef(datos, i * 0x1000);
+        (void)p;
+        return correr(tabla, semilla, veces, ajusteThumb);
+    }
+    static u8* MemoryRef(std::vector<u8>& v, u32 d) {
+        return v.data() + d;
+    }
+
+    int correr(std::shared_ptr<Memory::PageTable> tabla, u32 semilla, int veces, int esThumb) {
+        const auto antesTabla = cpu.page_table_;
+        const InterpreterState antes = cpu.state_;
+        const int ajuste = puchiAjustes[0];
+        const auto antesMemoria = cpu.memory_.GetCurrentPageTable();
+        cpu.memory_.SetCurrentPageTable(tabla);
+        cpu.SetPageTable(tabla);
+        int malas = 0;
+        for (int v = 0; v < veces && malas < 5; v++) {
+            r = (semilla + v) * 2654435761u | 1;
+            const int n = 4 + a(24);
+            std::fill(codigo.begin(), codigo.end(), 0);
+            std::vector<u32> palabras;
+            const int lazo = a(3) == 0 ? a(n) : -1; // bucle: desde aquí hasta el final
+            if (!esThumb) {
+                for (int i = 0; i < n; i++)
+                    palabras.push_back(arm(n - i));
+                if (lazo >= 0) {
+                    palabras.push_back(0xE25CC001); // subs r12, r12, #1
+                    palabras.push_back(0x1A000000 | ((lazo - (n + 1) - 2) & 0xFFFFFF));
+                }
+                if (a(4) == 0) { // llamada a una función que hay detrás
+                    palabras.push_back(0xEB000001);
+                    palabras.push_back(arm(1));
+                    palabras.push_back(0xEA000000 | (((FIN_ - CODIGO) / 4 - palabras.size() - 2) & 0xFFFFFF));
+                    for (int i = 0; i < 3; i++)
+                        palabras.push_back(arm(1));
+                    palabras.push_back(a(2) ? 0xE12FFF1E : 0xE1A0F00E); // bx lr, mov pc, lr
+                } else
+                    palabras.push_back(0xEA000000 | (((FIN_ - CODIGO) / 4 - palabras.size() - 2) & 0xFFFFFF));
+                std::memcpy(codigo.data(), palabras.data(), palabras.size() * 4);
+            } else {
+                std::vector<u16> m;
+                for (int i = 0; i < n; i++)
+                    m.push_back(static_cast<u16>(thumb(n - i)));
+                m.push_back(0x4770); // bx lr
+                std::memcpy(codigo.data(), m.data(), m.size() * 2);
+                for (u16 x : m)
+                    palabras.push_back(x);
+            }
+            for (u8& x : datos)
+                x = static_cast<u8>(a(4) ? azar() : 0);
+            InterpreterState e = cpu.state_;
+            for (int i = 0; i < 16; i++)
+                e.regs[i] = valor();
+            for (int i = 8; i < 11; i++)
+                e.regs[i] = DATOS + 0x1000 + a(2) * 0xF80 + a(16) * 4;
+            e.regs[12] = 1 + a(6);
+            e.regs[13] = DATOS + 0x1800;
+            e.regs[14] = FIN_;
+            e.regs[15] = CODIGO;
+            for (u32& x : e.vfp_regs)
+                x = real();
+            e.fpscr = a(16) << 28;
+            e.cpsr_other = 0x10 | a(16) << 16;
+            e.thumb_mode = esThumb;
+            e.lazy_flags = LazyFlags{};
+            e.lazy_flags.nzcv = a(16) << 28;
+            const std::vector<u8> datos0 = datos;
+            Foto foto[2];
+            for (int modo = 0; modo < 2; modo++) {
+                datos = datos0;
+                for (int i = 0; i < 4; i++)
+                    tabla->GetPointerArray()[(DATOS >> 12) + i] = MemoryRef(datos, i * 0x1000);
+                cpu.state_ = e;
+                cpu.cache_.Clear();
+                cpu.puchi_->vaciar();
+                cpu.puchi_->enterrar();
+                u64 ticks = 0;
+                if (modo == 0) {
+                    puchiAjustes[1] = 1 << 30;
+                    for (int k = 0; k < 400 && (cpu.state_.PC() & ~1u) != FIN_; k++) {
+                        bool acierto;
+                        const u32 pc = cpu.state_.PC();
+                        BasicBlock* b = cpu.cache_.LookupOrAllocate(pc, acierto);
+                        if (!acierto)
+                            cpu.DecodeBlockInto(b, pc);
+                        ticks += cpu.ExecuteBlock(b);
+                    }
+                } else {
+                    for (u32 i = 0; i < 0x200; i += esThumb ? 2 : 4)
+                        cpu.puchi_->vistos.insert((CODIGO + i) | esThumb);
+                    cpu.puchi_->calientes = {CODIGO | static_cast<u32>(esThumb)};
+                    cpu.puchi_->veces.clear();
+                    cpu.puchi_->traducir(cpu);
+                    const auto* x = cpu.puchi_->buscar(CODIGO | esThumb);
+                    if (!x) {
+                        printf("sin traducir %u\n", semilla + v);
+                        malas++;
+                        break;
+                    }
+                    const int trozo = a(3) == 0 ? 40 : 1000000;
+                    for (int k = 0; k < 100000 && (cpu.state_.PC() & ~1u) != FIN_ && x; k++) {
+                        const s32 q = reinterpret_cast<s32 (*)(InterpreterState*, u32, s32)>(static_cast<uintptr_t>(x->casilla))(&cpu.state_, x->numero, trozo);
+                        ticks += trozo - q;
+                        cpu.state_.lazy_flags.Materialize();
+                        x = cpu.puchi_->buscar(cpu.state_.PC() | (cpu.state_.thumb_mode ? 1 : 0));
+                    }
+                }
+                cpu.state_.GetCPSR();
+                foto[modo] = {cpu.state_, datos, ticks};
+            }
+            std::string que;
+            char l[200];
+            for (int i = 0; i < 16; i++)
+                if (foto[0].e.regs[i] != foto[1].e.regs[i] && !(nan(foto[0].e.regs[i]) && nan(foto[1].e.regs[i])))
+                    snprintf(l, 200, " r%d %08x %08x", i, foto[0].e.regs[i], foto[1].e.regs[i]), que += l;
+            for (int i = 0; i < 32; i++)
+                if (foto[0].e.vfp_regs[i] != foto[1].e.vfp_regs[i] && !(nan(foto[0].e.vfp_regs[i]) && nan(foto[1].e.vfp_regs[i])))
+                    snprintf(l, 200, " s%d %08x %08x", i, foto[0].e.vfp_regs[i], foto[1].e.vfp_regs[i]), que += l;
+            const u32 c0 = foto[0].e.GetCPSR(), c1 = foto[1].e.GetCPSR();
+            if (c0 != c1)
+                snprintf(l, 200, " cpsr %08x %08x", c0, c1), que += l;
+            if (foto[0].e.fpscr != foto[1].e.fpscr)
+                snprintf(l, 200, " fpscr %08x %08x", foto[0].e.fpscr, foto[1].e.fpscr), que += l;
+            if (foto[0].ticks != foto[1].ticks)
+                snprintf(l, 200, " ticks %d %d", (int)foto[0].ticks, (int)foto[1].ticks), que += l;
+            for (std::size_t i = 0; i < datos.size(); i += 4) {
+                u32 x, y;
+                std::memcpy(&x, &foto[0].d[i], 4);
+                std::memcpy(&y, &foto[1].d[i], 4);
+                if (x != y && !(nan(x) && nan(y))) {
+                    snprintf(l, 200, " mem %x %08x %08x", (int)i, x, y), que += l;
+                    break;
+                }
+            }
+            // Los bits de un NaN no están fijados en WebAssembly, y por mitades llegan a otros registros
+            bool hayNan = false;
+            for (int m = 0; m < 2; m++)
+                for (int i = 0; i < 32; i++)
+                    hayNan |= nan(foto[m].e.vfp_regs[i]);
+            if (!que.empty() && hayNan && que.find(" cpsr") == std::string::npos && que.find(" fpscr") == std::string::npos && que.find(" ticks") == std::string::npos) {
+                dudosas++;
+                que.clear();
+            }
+            if (!que.empty()) {
+                malas++;
+                printf("semilla %u:%s\n ", semilla + v, que.c_str());
+                for (u32 w : palabras)
+                    printf(" %0*x", esThumb ? 4 : 8, w);
+                printf("\n");
+            }
+        }
+        printf("dudosas por NaN: %d\n", dudosas);
+        puchiAjustes[0] = ajuste;
+        puchiAjustes[1] = 60;
+        cpu.memory_.SetCurrentPageTable(antesMemoria);
+        cpu.SetPageTable(antesTabla);
+        cpu.state_ = antes;
+        return malas;
+    }
+};
+} // namespace Core::FastInterp
+
+extern "C" __attribute__((used, export_name("puchi_prueba"))) int puchi_prueba(u32 semilla, int veces, int thumb) {
+    auto& cpu = static_cast<Core::FastInterp::ARM_FastInterp&>(Core::System::GetInstance().GetCore(0));
+    Core::FastInterp::PuchiPrueba p(cpu);
+    return p.probar(semilla, veces, thumb);
+}

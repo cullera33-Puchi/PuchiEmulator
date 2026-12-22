@@ -3,7 +3,7 @@
  * funciones del puente de nucleos/puente.c.
  */
 import { comprimirEstado, descomprimirEstado } from './estadoComprimido'
-import { desempaquetarTarjeta, empaquetarTarjeta, entradasDeCarpeta } from './tarjetaCarpeta'
+import { desempaquetarTarjeta, empaquetarTarjeta, entradasDeCarpeta, firmaDeCarpeta } from './tarjetaCarpeta'
 import { romsetNeoGeo, type NombreNucleo } from '../lib/sistemas'
 
 interface Modulo {
@@ -44,6 +44,10 @@ interface Modulo {
   _puchi_ajuste?(i: number, v: number): void
   _puchi_id?(): number
   _puchi_error?(): number
+  /** Nintendo 3DS (v0.89.0): guardar la lista de sombreadores, medidas del dibujo y avisos del emulador */
+  _puchi_guardar_sombreadores?(): void
+  _puchi_gl?(i: number): number
+  _puchi_avisos?(): number
   getExceptionMessage?(e: unknown): string[]
   _pf_imagen_gl?(): number
   _pf_resultado?(): number
@@ -68,7 +72,7 @@ interface Modulo {
     readFile(ruta: string): Uint8Array
     analyzePath(ruta: string): { exists: boolean }
     readdir(ruta: string): string[]
-    stat(ruta: string): { mode: number }
+    stat(ruta: string): { mode: number; size?: number; mtime?: Date | number }
     isDir(modo: number): boolean
     unlink(ruta: string): void
     mount(tipo: unknown, opciones: { files: File[] }, ruta: string): void
@@ -149,6 +153,8 @@ const MEMORIA_RELOJ = 1
  * de la carpeta del sistema
  */
 const CARPETA_SOMBREADORES = '/sistema/Mupen64plus/shaders'
+/** Y la de Azahar (Nintendo 3DS, v0.89.0), que la escribe cuando se le pide (`puchi_guardar_sombreadores`) */
+const CARPETA_SOMBREADORES_3DS = '/sistema/sombreadores'
 
 /**
  * Lo que usa el motor de un núcleo (v0.59.0): `Nucleo`, el de los núcleos de libretro, o `NucleoPlay`, el
@@ -236,10 +242,16 @@ export interface FicheroSombreadores {
 const PARTIDA_EN_FICHERO: Partial<Record<NombreNucleo, string>> = { melonds: '/sistema/juego.sav', flycast: '/sistema/dc/vmu_save_A1.bin' }
 
 /**
- * Partidas en una carpeta con ficheros (PSP, v0.88.0): los datos guardados de la tarjeta de memoria, que van a la
- * app en un bloque (`empaquetarTarjeta`)
+ * Partidas en una carpeta con ficheros (PSP, v0.88.0, y 3DS, v0.89.0): los datos guardados de la tarjeta de memoria,
+ * que van a la app en un bloque (`empaquetarTarjeta`)
  */
-const PARTIDA_EN_CARPETA: Partial<Record<NombreNucleo, string>> = { ppsspp: '/sistema/PSP/SAVEDATA' }
+const PARTIDA_EN_CARPETA: Partial<Record<NombreNucleo, string>> = { ppsspp: '/sistema/PSP/SAVEDATA', azahar: '/sistema/Azahar/sdmc' }
+/**
+ * Nintendo 3DS (v0.89.0): la configuración de la consola que crea Azahar la primera vez, con su número de consola al
+ * azar. Va con la partida (en «consola/»), porque algunos juegos no aceptan una partida de otra consola
+ */
+const CONSOLA_3DS = '/sistema/Azahar/nand/data'
+const PREFIJO_CONSOLA = 'consola/'
 
 /** Núcleos con estados de decenas de megas, casi todo ceros: se guardan sin las páginas vacías */
 const ESTADO_COMPRIMIDO: NombreNucleo[] = ['flycast', 'ppsspp']
@@ -371,12 +383,31 @@ export const OPCIONES: Record<NombreNucleo, Record<string, string>> = {
     ppsspp_auto_frameskip: 'disabled',
     ppsspp_analog_is_circular: 'disabled',
   },
+  // Nintendo 3DS (v0.89.0): Azahar con su intérprete y el traductor propio a WebAssembly (nucleos/n3ds), el dibujo en
+  // WebGL 2 y la consola normal (la New 3DS, solo en los juegos hechos para ella: `opciones3ds`). La lista de
+  // sombreadores es la de la app; en español; en «grande y pequeña», la pequeña a algo menos de la mitad
+  azahar: {
+    citra_graphics_api: 'OpenGL',
+    citra_use_cpu_jit: 'disabled',
+    citra_use_fastinterp: 'enabled',
+    citra_use_shader_jit: 'disabled',
+    citra_use_disk_shader_cache: 'disabled',
+    citra_is_new_3ds: 'Old 3DS',
+    citra_language_value: 'Spanish',
+    citra_resolution_factor: '2',
+    citra_layout_option: 'default',
+    citra_swap_screen: 'Top',
+    citra_large_screen_proportion: '2.25',
+    citra_analog_function: 'c_stick',
+    citra_analog_deadzone: '0',
+    citra_enable_mouse_touchscreen: 'disabled',
+  },
 }
 
 /** Núcleos que dibujan ellos mismos con WebGL 2 (v0.32.0): la imagen está en su lienzo */
-const CON_WEBGL: Partial<Record<NombreNucleo, { ancho: number; alto: number }>> = { n64: { ancho: 640, alto: 480 }, flycast: { ancho: 640, alto: 480 }, ppsspp: { ancho: 960, alto: 544 } }
+const CON_WEBGL: Partial<Record<NombreNucleo, { ancho: number; alto: number }>> = { n64: { ancho: 640, alto: 480 }, flycast: { ancho: 640, alto: 480 }, ppsspp: { ancho: 960, alto: 544 }, azahar: { ancho: 800, alto: 960 } }
 /** Para los avisos */
-const CONSOLA_WEBGL: Partial<Record<NombreNucleo, string>> = { n64: 'la Nintendo 64', flycast: 'la Dreamcast', ppsspp: 'la PSP' }
+const CONSOLA_WEBGL: Partial<Record<NombreNucleo, string>> = { n64: 'la Nintendo 64', flycast: 'la Dreamcast', ppsspp: 'la PSP', azahar: 'la Nintendo 3DS' }
 
 /** Bits de los botones C de Nintendo 64 (ver `BOTON` en botones.ts): van a la palanca derecha */
 const C_ARRIBA = 1 << 16
@@ -395,11 +426,20 @@ export function aDreamcast(mascara: number): number {
   return (mascara & ~(L | R)) | (mascara & L ? 1 << 12 : 0) | (mascara & R ? 1 << 13 : 0)
 }
 
+/**
+ * Nintendo 3DS (v0.89.0): sin L3 ni R3, que en Azahar cambian las pantallas de sitio y tocan la táctil. L2 y R2 son ZL
+ * y ZR, que solo tiene la New 3DS
+ */
+export const a3ds = (mascara: number): number => mascara & 0x3fff
+
 const iguales = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((v, i) => v === b[i])
 
 /** Lo que dan `puchi_medida` de Flycast (nucleos/flycast.patch, puchi_base.cpp) y la de PPSSPP (nucleos/psp/IRWasm.cpp), en orden */
 const MEDIDAS_DC = ['regiones', 'vivas', 'bloques', 'instrucciones', 'invalidadas', 'modulos', 'kb', 'msTraducir', 'entradas', 'interpretados', 'tramos', 'vaciados', 'escenas', 'msDibujo', 'msSonido', 'msCpu'] as const
 const MEDIDAS_PSP = ['regiones', 'vivas', 'bloques', 'instrucciones', 'invalidadas', 'modulos', 'kb', 'msTraducir', 'entradas', 'interpretados', 'vaciados', 'msListas', 'msWebgl', 'msSombreadores', 'sombreadores'] as const
+/** Nintendo 3DS (v0.89.0): las del traductor (nucleos/n3ds/puchi_wasm.cpp) y las del dibujo (`puchi_gl`, puchi_webgl.inc) */
+const MEDIDAS_3DS = ['regiones', 'vivas', 'bloques', 'instrucciones', 'invalidadas', 'modulos', 'kb', 'msTraducir', 'entradas', 'interpretados', 'vaciados'] as const
+const MEDIDAS_GL_3DS = ['dibujos', 'triangulos', 'kbVertices', 'programas', 'lecturas', 'tablas', 'copias', 'sinAcelerar', 'mallas', 'repetidas', 'msDibujo', 'msSombreadores', 'msLecturas', 'saltados', 'fallidos', 'sinEsperar', 'lista', 'msLista', 'pendientes'] as const
 
 /**
  * Neo Geo (v0.53.0): FinalBurn Neo lleva Select del mando de la consola de casa en L3 (el Select de
@@ -474,11 +514,7 @@ export class Nucleo {
 
   /** Por qué no ha arrancado el juego, si el núcleo lo dice (PSP, v0.88.1), o '' */
   errorArranque(): string {
-    const p = this.m._puchi_error?.()
-    if (!p) return ''
-    let fin = p
-    while (fin < p + 400 && this.m.HEAPU8[fin]) fin++
-    return new TextDecoder().decode(this.m.HEAPU8.slice(p, fin)).trim()
+    return this.textoDe(this.m._puchi_error?.(), 400)
   }
 
   /** Llama al núcleo; si falla, el error lleva las funciones donde ha ocurrido (v0.32.1). */
@@ -522,7 +558,8 @@ export class Nucleo {
       if (typeof OffscreenCanvas === 'undefined' || !m.specialHTMLTargets) throw new Error(`Este aparato no puede dibujar ${CONSOLA_WEBGL[nombre]} (sin OffscreenCanvas).`)
       // Antes de cargar (v0.36.0): sin WebGL 2 en el lienzo, el núcleo fallaba al descargar con un error sin explicación
       if (!new OffscreenCanvas(1, 1).getContext('webgl2')) throw new Error(`Este aparato no puede dibujar ${CONSOLA_WEBGL[nombre]} (sin WebGL 2 en el hilo del juego; hace falta una versión más reciente de iOS).`)
-      // A la medida con la que va a dibujar el núcleo (v0.34.0: se puede elegir 320 x 240)
+      // A la medida con la que va a dibujar el núcleo (v0.34.0: se puede elegir 320 x 240). La 3DS lo cambia ella
+      // misma según la disposición de las pantallas (v0.89.0)
       const opciones: Record<string, string> = { ...OPCIONES[nombre], ...extra }
       const medida = /^(\d+)x(\d+)$/.exec(opciones['mupen64plus-43screensize'] ?? opciones.reicast_internal_resolution ?? opciones.ppsspp_internal_resolution ?? '')
       lienzoGL = new OffscreenCanvas(medida ? Number(medida[1]) : gl.ancho, medida ? Number(medida[2]) : gl.alto)
@@ -618,7 +655,7 @@ export class Nucleo {
       fs.mkdirTree(carpeta)
       this.tarjetaPuesta = !!partida
       for (const e of partida ? desempaquetarTarjeta(partida.datos) : []) {
-        const ruta = `${carpeta}/${e.ruta}`
+        const ruta = this.nombre === 'azahar' && e.ruta.startsWith(PREFIJO_CONSOLA) ? `${CONSOLA_3DS}/${e.ruta.slice(PREFIJO_CONSOLA.length)}` : `${carpeta}/${e.ruta}`
         if (e.datos) {
           fs.mkdirTree(ruta.slice(0, ruta.lastIndexOf('/')))
           fs.writeFile(ruta, e.datos)
@@ -685,12 +722,14 @@ export class Nucleo {
    */
   leerSombreadores(): FicheroSombreadores[] {
     const fs = this.m.FS
-    if (!fs?.analyzePath(CARPETA_SOMBREADORES).exists) return []
+    this.m._puchi_guardar_sombreadores?.()
+    const carpeta = this.nombre === 'azahar' ? CARPETA_SOMBREADORES_3DS : CARPETA_SOMBREADORES
+    if (!fs?.analyzePath(carpeta).exists) return []
     const lista: FicheroSombreadores[] = []
-    for (const nombre of fs.readdir(CARPETA_SOMBREADORES)) {
-      if (!nombre.endsWith('.keys')) continue
+    for (const nombre of fs.readdir(carpeta)) {
+      if (!nombre.endsWith('.keys') && nombre !== 'lista.bin') continue
       try {
-        lista.push({ nombre, datos: fs.readFile(`${CARPETA_SOMBREADORES}/${nombre}`).slice() })
+        lista.push({ nombre, datos: fs.readFile(`${carpeta}/${nombre}`).slice() })
       } catch {
         /* sin el fichero, nada */
       }
@@ -701,8 +740,9 @@ export class Nucleo {
   escribirSombreadores(lista: FicheroSombreadores[]): void {
     const fs = this.m.FS
     if (!fs || !lista.length) return
-    fs.mkdirTree(CARPETA_SOMBREADORES)
-    for (const f of lista) if (/^[\w.-]+\.keys$/.test(f.nombre)) fs.writeFile(`${CARPETA_SOMBREADORES}/${f.nombre}`, f.datos)
+    const carpeta = this.nombre === 'azahar' ? CARPETA_SOMBREADORES_3DS : CARPETA_SOMBREADORES
+    fs.mkdirTree(carpeta)
+    for (const f of lista) if (/^[\w.-]+\.(keys|bin)$/.test(f.nombre)) fs.writeFile(`${carpeta}/${f.nombre}`, f.datos)
   }
 
   /** Deja un fichero en /sistema, donde el núcleo busca la BIOS (PlayStation, v0.37.0) */
@@ -746,12 +786,14 @@ export class Nucleo {
       this.m._pf_analogico(1, x, y)
       this.cAntes = c
     }
-    this.m._pf_botones(this.nombre === 'n64' ? aN64(mascara) : this.nombre === 'fbneo' ? aNeoGeo(mascara) : this.nombre === 'flycast' ? aDreamcast(mascara) : mascara)
+    this.m._pf_botones(this.nombre === 'n64' ? aN64(mascara) : this.nombre === 'fbneo' ? aNeoGeo(mascara) : this.nombre === 'flycast' ? aDreamcast(mascara) : this.nombre === 'azahar' ? a3ds(mascara) : mascara)
   }
 
   private cAntes = 0
   /** Dreamcast (v0.87.0): si el juego ya tenía tarjeta guardada; una recién formateada no cuenta */
   private tarjetaPuesta = false
+  /** Partidas en carpeta (v0.89.0): lo último leído y cómo estaban sus ficheros */
+  private partidaLeida: { firma: string; cuando: number; datos: { datos: Uint8Array } | null } | undefined
   private tarjetaNueva: Uint8Array | undefined
   /** Dreamcast (v0.87.0): lo apretados que están los gatillos de un mando físico */
   private gatilloL = 0
@@ -769,6 +811,7 @@ export class Nucleo {
   medida(): Record<string, number | string> {
     const f = this.m._puchi_medida
     if (!f) return {}
+    if (this.nombre === 'azahar') return this.medida3ds(f)
     const nombres: readonly string[] = this.nombre === 'ppsspp' ? MEDIDAS_PSP : MEDIDAS_DC
     const v = nombres.map((_, i) => f(i))
     const antes = this.medidaAntes
@@ -793,6 +836,56 @@ export class Nucleo {
       vaciados: d('vaciados'),
       memMb: Math.round(this.m.HEAPU8.length / 1048576),
     }
+  }
+
+  /**
+   * Nintendo 3DS (v0.89.0). Por fotograma: lo que tarda el dibujo, los triángulos y los dibujos; desde la última vez:
+   * lo traducido, los sombreadores nuevos y lo que se ha saltado mientras se preparaban. Y los avisos de Azahar que
+   * no habían salido (funciones de la consola que no imita, errores del juego)
+   */
+  private medida3ds(f: (i: number) => number): Record<string, number | string> {
+    const gl = this.m._puchi_gl
+    const nombres: readonly string[] = [...MEDIDAS_3DS, ...(gl ? MEDIDAS_GL_3DS.map((n) => `gl_${n}`) : [])]
+    const v = [...MEDIDAS_3DS.map((_, i) => f(i)), ...(gl ? MEDIDAS_GL_3DS.map((_, i) => gl(i)) : [])]
+    const antes = this.medidaAntes
+    this.medidaAntes = { v, n: this.hechos }
+    const n = Math.max(1, this.hechos - (antes?.n ?? 0))
+    const total = (k: string) => v[nombres.indexOf(k)] ?? 0
+    const d = (k: string) => total(k) - (antes?.v[nombres.indexOf(k)] ?? 0)
+    const r = (x: number) => Math.round(x * 100) / 100
+    const avisos = this.textoDe(this.m._puchi_avisos?.(), 1500)
+    return {
+      msDibujo: r(d('gl_msDibujo') / n),
+      dibujos: Math.round(d('gl_dibujos') / n),
+      triangulos: Math.round(d('gl_triangulos') / n),
+      msLecturas: r(d('gl_msLecturas') / n),
+      sinAcelerar: Math.round(d('gl_sinAcelerar') / n),
+      sombreadores: d('gl_programas'),
+      msSombreadores: Math.round(d('gl_msSombreadores')),
+      saltados: d('gl_saltados'),
+      fallidos: d('gl_fallidos'),
+      sinEsperar: total('gl_sinEsperar'),
+      deLaLista: total('gl_lista'),
+      msLista: Math.round(total('gl_msLista')),
+      entradas: Math.round(d('entradas') / n),
+      interpretados: Math.round(d('interpretados') / n),
+      regionesNuevas: d('regiones'),
+      invalidadas: d('invalidadas'),
+      msTraducir: Math.round(d('msTraducir')),
+      regiones: total('vivas'),
+      kbCodigo: total('kb'),
+      vaciados: d('vaciados'),
+      memMb: Math.round(this.m.HEAPU8.length / 1048576),
+      ...(avisos ? { avisos } : {}),
+    }
+  }
+
+  /** Un texto del núcleo, terminado en cero */
+  private textoDe(p: number | undefined, maximo: number): string {
+    if (!p) return ''
+    let fin = p
+    while (fin < p + maximo && this.m.HEAPU8[fin]) fin++
+    return new TextDecoder().decode(this.m.HEAPU8.slice(p, fin)).trim()
   }
 
   private medidaAntes: { v: number[]; n: number } | undefined
@@ -879,11 +972,20 @@ export class Nucleo {
     if (carpeta) {
       try {
         if (!this.m.FS?.analyzePath(carpeta).exists) return null
+        // Sin releer los ficheros si ninguno ha cambiado (v0.89.0: en 3DS pueden ser varios megas y se mira cada segundo)
+        const firma = firmaDeCarpeta(this.m.FS, carpeta)
+        if (this.partidaLeida && firma.texto === this.partidaLeida.firma && firma.ultimo + 20 < this.partidaLeida.cuando) return this.partidaLeida.datos
+        const cuando = Date.now()
         // Con todo borrado desde el propio juego, una tarjeta vacía también es la partida
         const entradas = entradasDeCarpeta(this.m.FS, carpeta)
-        const datos = empaquetarTarjeta(entradas, this.tarjetaPuesta)
+        // 3DS: la configuración de la consola va detrás de lo guardado, si hay algo guardado
+        const guardado = this.nombre === 'azahar' && (this.tarjetaPuesta || entradas.some((e) => e.datos)) && this.m.FS.analyzePath(CONSOLA_3DS).exists
+        const consola = guardado ? entradasDeCarpeta(this.m.FS, CONSOLA_3DS).map((e) => ({ ...e, ruta: PREFIJO_CONSOLA + e.ruta })) : []
+        const datos = empaquetarTarjeta([...entradas, ...consola], this.tarjetaPuesta)
         if (datos) this.tarjetaPuesta = true
-        return datos ? { datos } : null
+        const partida = datos ? { datos } : null
+        this.partidaLeida = { firma: firma.texto, cuando, datos: partida }
+        return partida
       } catch {
         return null
       }

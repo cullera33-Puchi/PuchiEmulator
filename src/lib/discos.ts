@@ -5,6 +5,7 @@
  * sector desde el hilo del motor. Admite CHD (un fichero) y BIN con CUE (la hoja que dice qué pistas
  * hay); un BIN sin CUE vale si es de una sola pista de datos.
  */
+import { EXTENSIONES_3DS, nombreDeJuego3ds, reconocer3ds } from './disco3ds'
 import { EXTENSIONES_GC, reconocerDiscoGc } from './discoGc'
 import { nombreDeDiscoPsp, reconocerDiscoPsp, reconocerPbp } from './discoPsp'
 import { extensionDe, nombreDesdeFichero, type Consola } from './sistemas'
@@ -68,6 +69,8 @@ export interface GrupoDisco {
   /** GameCube: el nombre del juego que dice la cabecera del disco (para buscarlo) y su código («GFZE01») */
   titulo?: string
   serie?: string
+  /** Nintendo 3DS (v0.89.0): hecho solo para la New 3DS */
+  new3ds?: boolean
 }
 
 export const CARPETA_DISCOS = 'discos'
@@ -208,12 +211,14 @@ export const claveBase = (base: string) => base.normalize('NFC').toLowerCase()
 /** Un disco suelto, antes de juntarlo con los demás de su juego */
 export interface DiscoSuelto {
   nombreFichero: string
-  tipo: 'cue' | 'gdi' | 'chd' | 'pbp' | 'iso' | 'cdi' | 'gc' | 'psp'
-  /** GameCube y PSP: la extensión con la que se guarda (iso, gcm, ciso, rvz, wia, gcz, cso, chd o pbp) */
+  tipo: 'cue' | 'gdi' | 'chd' | 'pbp' | 'iso' | 'cdi' | 'gc' | 'psp' | '3ds'
+  /** GameCube, PSP y 3DS: la extensión con la que se guarda (iso, gcm, ciso, rvz, wia, gcz, cso, chd, pbp, cci, cxi…) */
   extension?: string
-  /** GameCube y PSP: el nombre y el código del juego en la cabecera */
+  /** GameCube, PSP y 3DS: el nombre y el código del juego en la cabecera */
   titulo?: string
   serie?: string
+  /** Nintendo 3DS (v0.89.0): hecho solo para la New 3DS */
+  new3ds?: boolean
   datos: File[]
   /** Hoja CUE original (o la de un BIN suelto) o, en Dreamcast, el GDI, con los nombres de los ficheros de `datos` */
   cue?: string
@@ -235,8 +240,8 @@ function nombresDeParte(p: DiscoSuelto, prefijo: string, conPrefijoEnPistas: boo
   // de un disco (v0.51.9); los de un PBP con varios discos, «disco_N.sbi», van por `destinoSbi`
   const sbi = p.sbi ? { nombre: `${prefijo}.sbi`, contenido: p.sbi } : undefined
   if (p.tipo !== 'cue' && p.tipo !== 'gdi') {
-    // GameCube y PSP: con su extensión, que es la que mira el núcleo para saber el formato
-    const ext = p.tipo === 'gc' || p.tipo === 'psp' ? (p.extension ?? 'iso') : p.tipo
+    // GameCube, PSP y 3DS: con su extensión, que es la que mira el núcleo para saber el formato
+    const ext = p.tipo === 'gc' || p.tipo === 'psp' || p.tipo === '3ds' ? (p.extension ?? 'iso') : p.tipo
     return { datos: [p.datos[0]], nombres: [`${prefijo}.${ext}`], sbi, principal: `${prefijo}.${ext}` }
   }
   const pistas = p.datos.map((_, n) => (conPrefijoEnPistas ? `${prefijo}-pista${n + 1}.bin` : `pista${n + 1}.bin`))
@@ -245,7 +250,7 @@ function nombresDeParte(p: DiscoSuelto, prefijo: string, conPrefijoEnPistas: boo
 }
 
 /** Consolas de disco de la app (v0.54.0; el Mega CD, desde la v0.75.0) */
-export type SistemaDisco = 'psx' | 'saturn' | 'ps2' | 'mcd' | 'gc' | 'dc' | 'psp'
+export type SistemaDisco = 'psx' | 'saturn' | 'ps2' | 'mcd' | 'gc' | 'dc' | 'psp' | 'n3ds'
 
 const SATURN = 'SEGA SEGASATURN'
 const MEGA_CD = 'SEGADISCSYSTEM'
@@ -415,8 +420,10 @@ function montarGrupo(partes: { numero: number | null; suelto: DiscoSuelto }[], d
   const varios = partes.length > 1
   // GameCube y PSP, por su cabecera; PBP, de PlayStation; la ISO, de PlayStation 2. Los CHD de CD, sin
   // saber de qué consola son, van a la de la biblioteca (PlayStation 2 desde la v0.59.0)
-  const sistema: SistemaDisco = partes.some((p) => p.suelto.tipo === 'gc')
-    ? 'gc'
+  const sistema: SistemaDisco = partes.some((p) => p.suelto.tipo === 'gc' || p.suelto.tipo === '3ds')
+    ? partes[0].suelto.tipo === '3ds'
+      ? 'n3ds'
+      : 'gc'
     : partes.some((p) => p.suelto.tipo === 'psp')
       ? 'psp'
       : partes.some((p) => p.suelto.tipo === 'pbp')
@@ -443,7 +450,7 @@ function montarGrupo(partes: { numero: number | null; suelto: DiscoSuelto }[], d
   const numerados = partes.every((p) => p.numero !== null)
   const suelto = partes[0].suelto
   return {
-    nombre: suelto.tipo === 'gc' ? nombreDeDiscoGc(suelto) : suelto.tipo === 'psp' ? nombreDeDiscoPsp(suelto) : nombreDesdeFichero(varios || numerados ? `${primero.base}.x` : suelto.nombreFichero),
+    nombre: suelto.tipo === 'gc' ? nombreDeDiscoGc(suelto) : suelto.tipo === 'psp' ? nombreDeDiscoPsp(suelto) : suelto.tipo === '3ds' ? nombreDeJuego3ds(suelto) : nombreDesdeFichero(varios || numerados ? `${primero.base}.x` : suelto.nombreFichero),
     nombreFichero: partes[0].suelto.nombreFichero,
     datos,
     nombres,
@@ -462,6 +469,7 @@ function montarGrupo(partes: { numero: number | null; suelto: DiscoSuelto }[], d
     ...(sistema === 'mcd' ? { region: partes[0].suelto.region ?? regionPorNombre(partes[0].suelto.nombreFichero) } : {}),
     ...(suelto.titulo ? { titulo: suelto.titulo } : {}),
     ...(suelto.serie ? { serie: suelto.serie } : {}),
+    ...(suelto.new3ds ? { new3ds: true } : {}),
   }
 }
 
@@ -538,6 +546,14 @@ export async function agruparDiscos(
   for (const f of ficheros) {
     if (usados.has(f)) continue
     const ext = extensionDe(f.name)
+    // Nintendo 3DS (v0.89.0): cartuchos, programas y paquetes, por su cabecera; los cifrados, con su motivo
+    if (EXTENSIONES_3DS.includes(ext)) {
+      const j = await reconocer3ds(f)
+      if (!j) resto.push(f)
+      else if ('motivo' in j) rechazados.push({ nombre: f.name, motivo: j.motivo })
+      else sueltos.push({ nombreFichero: f.name, tipo: '3ds', extension: j.formato, datos: [j.datos], sistema: 'n3ds', ...(j.titulo ? { titulo: j.titulo } : {}), ...(j.serie ? { serie: j.serie } : {}), ...(j.new3ds ? { new3ds: true } : {}) })
+      continue
+    }
     // PSP (v0.88.0): ISO o CSO con «PSP GAME» en su descriptor de volumen
     if (ext === 'iso' || ext === 'cso') {
       const psp = await reconocerDiscoPsp(f)
@@ -633,8 +649,8 @@ export async function agruparDiscos(
     // Play! no cambia de disco: los de PlayStation 2 van cada uno solo (v0.59.0), también los CHD de CD
     // añadidos desde su biblioteca (v0.60.0: juntos, se abría una lista de discos que Play! no sabe arrancar)
     const dePs2 = d.sistema === 'ps2' || d.tipo === 'iso' || (d.tipo === 'chd' && !d.sistema && desde === 'ps2')
-    // GameCube y PSP: cada disco solo (los juegos de dos discos van como dos juegos)
-    if (numero === null || dePs2 || d.tipo === 'gc' || d.tipo === 'psp') {
+    // GameCube, PSP y 3DS: cada disco solo (los juegos de dos discos van como dos juegos)
+    if (numero === null || dePs2 || d.tipo === 'gc' || d.tipo === 'psp' || d.tipo === '3ds') {
       discos.push(montarGrupo([{ numero: null, suelto: d }], desde))
       continue
     }
@@ -657,7 +673,7 @@ export async function agruparDiscos(
  */
 export function seLeeEntero(nombre: string, tam: number): boolean {
   const ext = extensionDe(nombre)
-  if (ext === 'iso' || ext === 'cso' || ext === 'img' || ext === 'cdi' || ext === 'raw' || EXTENSIONES_GC.includes(ext)) return false
+  if (ext === 'iso' || ext === 'cso' || ext === 'img' || ext === 'cdi' || ext === 'raw' || EXTENSIONES_GC.includes(ext) || EXTENSIONES_3DS.includes(ext)) return false
   if (ext === 'bin') return tam <= 64 * 1024 * 1024
   return tam <= 640 * 1024 * 1024
 }

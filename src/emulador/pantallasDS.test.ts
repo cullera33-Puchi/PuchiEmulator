@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { aNucleo, tamanoSalida, cuadrosDS } from './pantallasDS'
+import { aNucleo, opcionesPantallas3ds, tamanoSalida, cuadrosDS } from './pantallasDS'
 
 /** Punto de la táctil (u, v en píxeles de la pantalla de abajo) en la imagen del núcleo, de 0 a 1. */
 const tactil = (u: number, v: number): [number, number] => [u / 256, (192 + v) / 384]
@@ -103,5 +103,14 @@ describe('cuadrosDS (pintar con la tarjeta gráfica, v0.31.0)', () => {
     expect(u1).toBeCloseTo(0.5, 6)
     const [, v2] = muestra('libro-izquierda', 'abajo', 288, 128)
     expect(v2).toBeLessThan(0.5)
+  })
+})
+
+describe('pantallas de Nintendo 3DS (v0.89.0)', () => {
+  it('las coloca el núcleo; la principal solo cuenta en «grande» y «solo una»', () => {
+    expect(opcionesPantallas3ds('apiladas', 'abajo')).toEqual({ citra_layout_option: 'default', citra_swap_screen: 'Top' })
+    expect(opcionesPantallas3ds('lado', 'abajo')).toEqual({ citra_layout_option: 'side_by_side', citra_swap_screen: 'Top' })
+    expect(opcionesPantallas3ds('grande', 'arriba')).toEqual({ citra_layout_option: 'large_screen', citra_swap_screen: 'Top' })
+    expect(opcionesPantallas3ds('una', 'abajo')).toEqual({ citra_layout_option: 'single_screen', citra_swap_screen: 'Bottom' })
   })
 })

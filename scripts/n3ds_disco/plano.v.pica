@@ -1,0 +1,26 @@
+; Pasa los vértices tal cual (posición ya en pantalla), con color y tres coordenadas de textura
+.fvec proy[4]
+.constf uno(0.0, 1.0, 0.5, -1.0)
+.constf escala(0.0039215686, 0.0039215686, 0.0039215686, 0.0039215686)
+.out opos position
+.out oclr color
+.out otc0 texcoord0
+.out otc0w texcoord0w
+.out otc1 texcoord1
+.alias ipos v0
+.alias iclr v1
+.alias itc v2
+.proc main
+	mov r0.xyz, ipos
+	mov r0.w, uno.y
+	dp4 opos.x, proy[0], r0
+	dp4 opos.y, proy[1], r0
+	dp4 opos.z, proy[2], r0
+	dp4 opos.w, proy[3], r0
+	mov r7, iclr
+	mul oclr, escala, r7
+	mov otc0, itc.xy
+	mov otc0w.x, itc.z
+	mov otc1, itc.xy
+	end
+.end

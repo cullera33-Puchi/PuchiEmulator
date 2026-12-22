@@ -1,5 +1,23 @@
 # Cambios
 
+## 0.89.0 (22/12/2026)
+
+Nintendo 3DS en pruebas (fila 45 de la hoja de ruta), pedida por el usuario.
+
+- Núcleo Azahar (GPLv2 o posterior, commit `47578f8e`) como núcleo de libretro con nuestro puente: un hilo, dibujo con WebGL 2 en su lienzo y el juego leído por su ruta. Sin ficheros de la consola, sin claves y sin certificados. Lo compila `nucleos/compilar_3ds.sh`; su parche es `nucleos/azahar.patch` y lo propio va en `nucleos/n3ds`.
+- Traductor propio de ARM y Thumb a WebAssembly (`puchi_wasm.cpp`), por regiones de hasta 96 bloques y sin llamadas entre módulos. Comparado con el intérprete de Azahar en unos 20.000 programas al azar, sin diferencias.
+- Dibujo adaptado a WebGL 2, comparado con el motor por software de Azahar en escenas propias. Los sombreadores se preparan sin parar el juego y la lista de cada juego se guarda para la siguiente vez.
+- Memoria: 230 MB con el juego de prueba (538 sin los cambios propios).
+- Consola `n3ds` en la app: tarjeta propia después de la DS, icono del tema Systematic, temas «Laguna» y «Granate», carátulas (2.147) y mando con palanca, cruceta, A, B, X, Y, L, R, Select y Start. Con un mando Bluetooth, los gatillos son ZL y ZR y la palanca derecha, la palanca C.
+- Juegos descifrados en .3ds, .cci, .cxi, .cia, .app, .3dsx, .zcci y .zcxi, reconocidos por su contenido. De un .cia se guarda solo el juego. Los cifrados, las actualizaciones y los contenidos adicionales no se añaden y la app dice por qué.
+- Los juegos hechos solo para la New 3DS se abren en ese modo.
+- Pantallas por juego: apiladas, lado a lado, grande y pequeña, y solo una, con el botón para cambiar. La táctil responde en todas. Las pantallas y la resolución (x1, x2 por defecto o x3) cambian sin reabrir el juego.
+- Partida por juego y estados. Medidas y avisos del emulador en el registro (`detalle` de «Rendimiento»).
+- Lo guardado en una carpeta (PSP y 3DS) solo se vuelve a leer si algún fichero ha cambiado.
+- Juego de prueba propio (`scripts/n3ds_disco`), sin código de Nintendo.
+- Comprobación en el iPhone con dos puntos de 3DS.
+- Limitaciones: sin 3D, cámara, micrófono, multijugador ni trucos por ahora.
+
 ## 0.88.1 (22/12/2026)
 
 Los juegos comerciales de PSP no se abrían (captura del usuario: «call_indirect to a signature that does not match… _pf_descargar»).

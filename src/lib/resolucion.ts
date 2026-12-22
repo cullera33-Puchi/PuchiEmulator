@@ -152,3 +152,22 @@ export function medidaGc(v: ResolucionGc | string | undefined): string {
   const f = Number(factorGc(v))
   return f === 1 ? '640 x 480, la de la consola' : `${640 * f} x ${480 * f}`
 }
+
+/**
+ * Nintendo 3DS (v0.89.0): Azahar dibuja a un múltiplo entero de las pantallas de la consola (400 x 240 la de arriba y
+ * 320 x 240 la táctil). Por defecto x2, como la PSP: a x1 la imagen queda muy basta en la pantalla del iPhone
+ */
+export const FACTORES_3DS = ['1', '2', '3'] as const
+export type Resolucion3ds = (typeof FACTORES_3DS)[number]
+
+export function factor3ds(v: Resolucion3ds | string | undefined): Resolucion3ds {
+  return (FACTORES_3DS as readonly string[]).includes(v ?? '') ? (v as Resolucion3ds) : '2'
+}
+
+/** La medida de la pantalla de arriba («800x480») */
+export function medida3ds(v: Resolucion3ds | string | undefined): string {
+  const f = Number(factor3ds(v))
+  return `${400 * f}x${240 * f}`
+}
+
+export const opciones3ds = (c: { resolucion3ds?: Resolucion3ds | string }): Record<string, string> => ({ citra_resolution_factor: factor3ds(c.resolucion3ds) })

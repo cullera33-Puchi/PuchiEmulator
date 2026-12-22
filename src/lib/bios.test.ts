@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { esBiosMcd, NOMBRE_BIOS_MCD, nombreBiosPsx, problemaBiosNeoGeo, problemaBiosPsx, TAM_BIOS_DC, TAM_BIOS_MCD, TAM_BIOS_PSX, TAM_BIOS_SATURN, validarBiosDc, validarBiosMcd, validarBiosSaturn } from './bios'
 import { faltaBiosMcd } from './megacd'
 import { zipSync } from 'fflate'
-import { aDreamcast, aNeoGeo } from '../emulador/nucleo'
+import { a3ds, aDreamcast, aNeoGeo } from '../emulador/nucleo'
 import { bit } from '../emulador/botones'
 
 describe('BIOS de PlayStation', () => {
@@ -98,6 +98,8 @@ describe('BIOS y mando de Dreamcast (v0.87.0)', () => {
   it('L y R son los gatillos de la consola (L2 y R2 de libretro); el resto de botones no cambia', () => {
     expect(aDreamcast(bit('L') | bit('A') | bit('START'))).toBe(bit('L2') | bit('A') | bit('START'))
     expect(aDreamcast(bit('R'))).toBe(bit('R2'))
+    // Nintendo 3DS (v0.89.0): L3 y R3 no llegan (en Azahar cambian las pantallas); L2 y R2 son ZL y ZR
+    expect(a3ds((1 << 14) | (1 << 15) | bit('L2') | bit('R2') | bit('A'))).toBe(bit('L2') | bit('R2') | bit('A'))
     expect(aDreamcast(bit('X') | bit('Y') | bit('B'))).toBe(bit('X') | bit('Y') | bit('B'))
   })
 })

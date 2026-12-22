@@ -3,11 +3,11 @@
  * los cambios son solo para ese juego y solo salen las opciones de su consola; en Ajustes, son los
  * de por defecto para los juegos que no tienen los suyos.
  */
-import { etiquetaFactor, FACTORES_DC, FACTORES_GC, FACTORES_N64, FACTORES_PSP, FACTORES_PSX, factorDc, factorGc, factorN64, factorPsp, factorPsx, medidaDc, medidaGc, medidaN64, medidaPsp, medidaPsx, type FactorN64, type ResolucionDc, type ResolucionGc, type ResolucionPsp, type ResolucionPsx } from '../lib/resolucion'
+import { etiquetaFactor, factor3ds, FACTORES_3DS, FACTORES_DC, FACTORES_GC, FACTORES_N64, FACTORES_PSP, FACTORES_PSX, factorDc, factorGc, factorN64, factorPsp, factorPsx, medida3ds, medidaDc, medidaGc, medidaN64, medidaPsp, medidaPsx, type FactorN64, type Resolucion3ds, type ResolucionDc, type ResolucionGc, type ResolucionPsp, type ResolucionPsx } from '../lib/resolucion'
 import { cambiarAjustes, useAjustes } from '../lib/ajustes'
 import { CLAVES_PANTALLA, cambiarMandoJuego, controlesDe, tieneControlesPropios, usarControlesGenerales, type ControlesMando } from '../lib/mandoJuego'
 import type { Sistema } from '../lib/sistemas'
-import { esLibro } from '../emulador/pantallasDS'
+import { esLibro, type Pantallas3ds } from '../emulador/pantallasDS'
 import { Check } from 'lucide-react'
 import { Interruptor, Segmentado } from './Interfaz'
 import { soloUnHiloGc } from '../lib/discoGc'
@@ -18,6 +18,14 @@ const OPCIONES_DS: ['apiladas' | 'lado' | 'libro' | 'grande' | 'una', string, st
   ['lado', 'Lado a lado', 'Una junto a otra, con el iPhone en horizontal'],
   ['libro', 'Libro', 'Giradas, para Hotel Dusk y juegos parecidos'],
   ['grande', 'Grande y pequeña', 'Una grande y la otra en miniatura, que se mueve'],
+  ['una', 'Solo una', 'Lo más grande posible, y un botón con flechas para pasar a la otra'],
+]
+
+/** Las de 3DS (v0.89.0): las coloca el núcleo, sin «libro» */
+const OPCIONES_3DS: [Pantallas3ds, string, string][] = [
+  ['apiladas', 'Apiladas', 'Una encima de otra, como en la consola'],
+  ['lado', 'Lado a lado', 'Una junto a otra, con el iPhone en horizontal'],
+  ['grande', 'Grande y pequeña', 'Una grande y la otra pequeña a su derecha, y un botón con flechas para cambiarlas'],
   ['una', 'Solo una', 'Lo más grande posible, y un botón con flechas para pasar a la otra'],
 ]
 
@@ -34,6 +42,7 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
   const verGc = !s || s === 'gc'
   const verDc = !s || s === 'dc'
   const verPsp = !s || s === 'psp'
+  const ver3ds = !s || s === 'n3ds'
   // La corrección de color es de mGBA: Game Boy Color y GBA
   const verColores = !s || s === 'gb' || s === 'gbc' || s === 'gba'
   return (
@@ -130,6 +139,43 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
                 alCambiar={(v) => cambiar({ resolucionPsp: v })}
               />
               <span className="texto-13 text-zinc-500">{`${medidaPsp(a.resolucionPsp).replace('x', ' x ')}${factorPsp(a.resolucionPsp) === '1' ? ', la de la consola' : ''}`}</span>
+            </div>
+          </>
+        )}
+        {ver3ds && (
+          <>
+            <div className="separador" />
+            <div className="fila flex-col items-stretch gap-2 py-3">
+              <span>Resolución de Nintendo 3DS</span>
+              <Segmentado
+                etiqueta="Resolución de Nintendo 3DS"
+                valor={factor3ds(a.resolucion3ds)}
+                opciones={FACTORES_3DS.map((f) => [f, etiquetaFactor(f)] as [Resolucion3ds, string])}
+                alCambiar={(v) => cambiar({ resolucion3ds: v })}
+              />
+              <span className="texto-13 text-zinc-500">{`${medida3ds(a.resolucion3ds).replace('x', ' x ')} la pantalla de arriba${factor3ds(a.resolucion3ds) === '1' ? ', como en la consola' : ''}`}</span>
+            </div>
+            <div className="separador" />
+            <div className="fila flex-col items-stretch gap-2 py-3">
+              <span>{juego ? 'Pantallas' : 'Pantallas de Nintendo 3DS'}</span>
+              <div className="overflow-hidden rounded-[10px] bg-zinc-100 dark:bg-zinc-800" role="radiogroup" aria-label="Pantallas de Nintendo 3DS">
+                {OPCIONES_3DS.map(([valor, titulo, detalle], i) => (
+                  <button
+                    key={valor}
+                    role="radio"
+                    aria-checked={a.pantallas3ds === valor}
+                    aria-label={titulo}
+                    onClick={() => cambiar({ pantallas3ds: valor })}
+                    className={`flex w-full items-center gap-3 px-3 py-2.5 text-left ${i > 0 ? 'border-t border-zinc-200 dark:border-zinc-700' : ''}`}
+                  >
+                    <span className="min-w-0 flex-1">
+                      <span className="block texto-16">{titulo}</span>
+                      <span className="block texto-13 text-zinc-500">{detalle}</span>
+                    </span>
+                    {a.pantallas3ds === valor && <Check size={20} className="shrink-0 text-acento dark:text-acento-oscuro" />}
+                  </button>
+                ))}
+              </div>
             </div>
           </>
         )}

@@ -13,6 +13,7 @@ La app usa núcleos libretro existentes compilados a WebAssembly. El resultado e
 | Yabause | Saturn | GPLv2 | https://github.com/libretro/yabause | `8926b0c6c347f8c5c755911ddb0ac695420ffbf8` |
 | Flycast | Dreamcast | GPLv2 | https://github.com/flyinghead/flycast | `ec8e7148994762bc5f6778add4f460558a19c96a` |
 | PPSSPP | PSP | GPLv2 o posterior | https://github.com/hrydgard/ppsspp | `161d8cfd7f0f7b5327a786b1db1f9cd28ab36866` |
+| Azahar | Nintendo 3DS | GPLv2 o posterior | https://github.com/azahar-emu/azahar | `47578f8e8a46557774abd4d3b50d8b60d27ba694` |
 | PCSX ReARMed | PlayStation | GPLv2 | https://github.com/libretro/pcsx_rearmed | `7b0e8f8fadfbce3d170d195b9d9eecaabfa08c8e` |
 | FinalBurn Neo (solo Neo Geo) | Neo Geo | Propia, solo uso no comercial | https://github.com/libretro/FBNeo | `9ca62cec02f6b9a59213bfb510ab42951c1d27a3` |
 
@@ -134,6 +135,30 @@ Prueba del traductor (`PRUEBAS=1 nucleos/compilar_psp.sh`, `nucleos/psp/prueba_i
 Velocidad en el navegador de pruebas (Chromium, dibujo por software), con un programa propio que carga el procesador: 3,8 ms por fotograma con el traductor y 8,8 con el intérprete de PPSSPP.
 
 La partida es la carpeta de datos guardados (`/sistema/PSP/SAVEDATA`), que la app empaqueta entera (`src/emulador/tarjetaCarpeta.ts`, como las tarjetas de PS2). Los estados ocupan 40 MB, casi todo ceros: la app los guarda sin las páginas vacías (`src/emulador/estadoComprimido.ts`). PPSSPP entrega una imagen en cada refresco y siempre la vuelve a pintar, también si el juego va a 30: ninguna llega vacía (comprobado con su disco de prueba, `scripts/psp_disco`).
+
+## Nintendo 3DS (v0.89.0, en pruebas)
+
+Azahar (https://github.com/azahar-emu/azahar, heredero de Citra, commit `47578f8e8a46557774abd4d3b50d8b60d27ba694`, GPLv2 o posterior) como núcleo de libretro, con nuestro puente (`-DPF_GL`). Lo compila `nucleos/compilar_3ds.sh` con CMake y Ninja: en un hilo, con `-fwasm-exceptions`, SIMD y `--profiling-funcs`, dibujo con su motor de OpenGL sobre WebGL 2 en el lienzo de la app, y el juego leído por su ruta con WORKERFS (.cci o .3ds, .cxi, .3dsx y los comprimidos de Azahar). `nucleos/aligerar.py` acorta los nombres de las funciones y quita las de Boost que quedan a la vista: de 16 a 10,7 MB (3,5 comprimido). No necesita ficheros de la consola: usa la fuente de letra y los datos libres que trae Azahar.
+
+Sin claves ni certificados: `ENABLE_BUILTIN_KEYBLOB` va apagado y el servicio HTTP de Azahar, que lleva un certificado de la consola, se sustituye por uno vacío (`http_vacio.cpp`). Los juegos tienen que estar ya descifrados.
+
+Lo propio va en `nucleos/azahar.patch` y en los ficheros de `nucleos/n3ds`, con las mismas carpetas que Azahar:
+
+- El traductor de ARM y Thumb a WebAssembly (`puchi_wasm.cpp`), sobre el intérprete FastInterp de Azahar:
+  - Lo que se ejecuta poco lo hace FastInterp. Al repetirse un bloque 60 veces, se traduce su región: hasta 96 bloques o 3.000 instrucciones, también las funciones que llama, en una función con los registros en variables locales.
+  - La función devuelve el control con la siguiente dirección y nunca llama a otra región, como en Dreamcast y PSP: las llamadas de cola entre módulos cierran Safari en el iPhone.
+  - Las cuentas con decimales (VFP) también van traducidas; lo que no sabe hacer, a FastInterp.
+- El dibujo en WebGL 2 (`puchi_webgl.inc`, `puchi_texturas.inc` y `puchi_copias.inc`): las tablas de luz y de colores en texturas 2D en lugar de búferes de texturas, los formatos que WebGL no tiene, el plano de corte y la profundidad en el sombreador de vértices, y las sombras de la consola con la prueba de profundidad (el borde suave de las sombras no se dibuja: WebGL 2 no escribe en imágenes).
+- Sombreadores sin parar el juego (`puchi_sombreadores.cpp`): se piden sin esperar, lo que los necesita se salta mientras tanto y la lista de los que ha usado cada juego se guarda para prepararlos al abrir.
+- Memoria: 128 MB para la consola normal (256 con la New 3DS) y sin los 125 MB de un búfer del traductor antiguo que no se usa. Con el juego de prueba, 230 MB en total.
+- Estados comprimidos mientras se escriben (`puchi_estado.cpp`, zstd). Cargar uno no toca las partidas del juego.
+- Medidas y avisos del emulador para el registro (`puchi_medida`, `puchi_gl` y `puchi_avisos`) y el motivo cuando un juego no abre (`puchi_error`), en español.
+
+Prueba del traductor (`PRUEBAS=1 nucleos/compilar_3ds.sh`, `prueba_arm.inc`, función `puchi_prueba`): programas al azar de ARM y de Thumb hechos por el traductor y por FastInterp, con los registros y la memoria comparados. Unos 20.000 programas, sin diferencias. El dibujo se ha comparado con el motor por software de Azahar en escenas propias: diferencia media de 1 a 4 sobre 255.
+
+Velocidad con el motor de Safari en Linux (WebKitGTK) y el juego de prueba propio: de 4,5 a 10 ms por fotograma, con parones de hasta 0,3 s al principio, mientras se traduce el código. Un juego de verdad pide mucho más.
+
+La partida es la tarjeta SD de Azahar (`/sistema/Azahar/sdmc`, con lo guardado y los datos adicionales) más la configuración de la consola, empaquetadas por la app (`src/emulador/tarjetaCarpeta.ts`). Las pantallas las coloca el núcleo con sus opciones (`citra_layout_option` y `citra_swap_screen`), que se pueden cambiar en marcha, igual que la resolución. Juego de prueba propio, en `scripts/n3ds_disco`.
 
 ## Compilar
 

@@ -139,6 +139,8 @@ export class Motor {
   private basePrevia = 0
   private contadorFotogramas = 0
   private ultimaPartida: Uint8Array | null = null
+  /** La última lectura del núcleo, para no volver a compararla si es la misma (v0.89.0) */
+  private partidaVista: Uint8Array | null = null
   private antesDeCargar: Uint8Array | null = null
   private ultimosSombreadores = ''
   private audio = new Int16Array(8192)
@@ -249,7 +251,10 @@ export class Motor {
     if (c.sombreadores) nucleo.escribirSombreadores(c.sombreadores.map((f) => ({ nombre: f.nombre, datos: new Uint8Array(f.datos) })))
     const inicial = c.disco ? discoInicial(c.disco) : undefined
     const cargado = c.disco ? nucleo.cargarDisco(await ficherosDelDisco(c.disco), c.disco.principal, inicial, partida) : !!c.rom && nucleo.cargarJuego(new Uint8Array(c.rom), c.extension, partida, c.fichero)
-    if (!cargado) throw new Error(NO_ABRE)
+    if (!cargado) {
+      const porQue = nucleo.errorArranque?.()
+      throw new Error(porQue ? `El juego no ha arrancado: ${porQue}` : NO_ABRE)
+    }
     if (partida) nucleo.escribirPartida(partida.datos, partida.rtc)
     // Varios discos en un PBP (v0.38.0): sin lista .m3u, el disco se cambia después de cargar
     if (c.disco?.actual && !inicial) nucleo.cambiarDisco(c.disco.actual)
@@ -484,6 +489,9 @@ export class Motor {
   partidaSiCambia(): { datos: Uint8Array; rtc?: Uint8Array } | null {
     const actual = this.nucleo.leerPartida()
     if (!actual) return null
+    // La misma lectura que la última vez: el núcleo no ha visto cambios (v0.89.0)
+    if (actual.datos === this.partidaVista) return null
+    this.partidaVista = actual.datos
     const antes = this.ultimaPartida
     if (antes && antes.length === actual.datos.length && antes.every((b, i) => b === actual.datos[i])) return null
     this.ultimaPartida = actual.datos.slice()

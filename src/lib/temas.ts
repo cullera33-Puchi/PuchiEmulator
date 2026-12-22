@@ -15,6 +15,8 @@ export type IdTema =
   | 'niebla'
   // PSP (v0.88.0)
   | 'azabache'
+  | 'laguna'
+  | 'granate'
   | 'perla'
   | 'negra'
   | 'carbon'
@@ -151,6 +153,35 @@ function temaPsx(
       '--herramienta': o.claro ? 'rgb(0 0 0 / 0.12)' : 'rgb(255 255 255 / 0.1)',
       '--herramienta-texto': o.claro ? 'rgb(0 0 0 / 0.7)' : 'rgb(255 255 255 / 0.88)',
       '--borde': o.claro ? 'rgb(0 0 0 / 0.12)' : 'rgb(255 255 255 / 0.12)',
+    },
+  }
+}
+
+/** Temas de Nintendo 3DS (v0.89.0): la carcasa de color, los botones oscuros y el marco de las pantallas en negro */
+function tema3ds(id: IdTema, nombre: string, arriba: string, abajo: string, o: { boton: string; pulsado: string }): Tema {
+  return {
+    id,
+    nombre,
+    arriba,
+    abajo,
+    consolas: ['n3ds'],
+    vars: {
+      '--fondo': `linear-gradient(180deg, ${arriba}, ${abajo})`,
+      '--marco': '#050708',
+      '--marco-relleno': '10px',
+      '--marco-radio': '12px',
+      '--ab': o.boton,
+      '--ab-texto': 'rgb(255 255 255 / 0.9)',
+      '--ab-pulsado': o.pulsado,
+      '--cruceta': o.boton,
+      '--cruceta-pulsado': o.pulsado,
+      '--pequeno': o.boton,
+      '--pequeno-texto': 'rgb(255 255 255 / 0.85)',
+      '--hombro': 'rgb(0 0 0 / 0.28)',
+      '--hombro-texto': 'rgb(255 255 255 / 0.9)',
+      '--herramienta': 'rgb(0 0 0 / 0.2)',
+      '--herramienta-texto': 'rgb(255 255 255 / 0.9)',
+      '--borde': 'rgb(255 255 255 / 0.12)',
     },
   }
 }
@@ -513,6 +544,9 @@ export const TEMAS: Tema[] = [
   // PSP (v0.88.0): negro brillante, como la primera, y blanca
   temaPsx('azabache', 'Azabache', '#26272c', '#050506', { marco: '#000000', boton: '#33343b', pulsado: '#565862', simbolo: 'rgb(255 255 255 / 0.92)' }, ['psp']),
   temaPsx('perla', 'Perla', '#f3f4f6', '#d3d6db', { marco: '#1d1e22', boton: '#a4a8b0', pulsado: '#82868f', simbolo: '#202228', claro: true }, ['psp']),
+  // Nintendo 3DS (v0.89.0): turquesa de arriba abajo con la parte de las pantallas en negro, y negro con rojo oscuro
+  tema3ds('laguna', 'Laguna', '#0f7f8a', '#07474f', { boton: '#0a2f35', pulsado: '#1f7480' }),
+  tema3ds('granate', 'Granate', '#8f1f2b', '#4a0d15', { boton: '#2b0a0f', pulsado: '#8a3a44' }),
   temaPsx('gris-original', 'Gris original', '#d2cfc8', '#b4b0a8', { marco: '#2e2e33', boton: '#6b6a70', pulsado: '#8b8a92', simbolo: 'rgb(255 255 255 / 0.92)', claro: true }),
   temaPsx('medianoche', 'Medianoche', '#23232b', '#0b0b10', { marco: '#000000', boton: '#3a3a44', pulsado: '#5c5c68', simbolo: 'rgb(255 255 255 / 0.9)' }),
   // Botones en gris medio (v0.51.8): en gris claro, la cruceta y los hombros casi no se distinguían del fondo
@@ -527,7 +561,7 @@ export const TEMAS: Tema[] = [
 ]
 
 /** Tema que se usa con «Según la consola». */
-export const TEMA_DE_CONSOLA: Record<Sistema, IdTema> = { gb: 'clasica', gbc: 'uva', gba: 'advance', nes: 'ochobits', snes: 'super', n64: 'carbon', gc: 'indigo', psx: 'plata', ps2: 'obsidiana', psp: 'azabache', nds: 'oscuro', sms: 'negra', gg: 'negra', md: 'negra', mcd: 'antracita', saturn: 'pizarra', dc: 'niebla', neogeo: 'recreativa' }
+export const TEMA_DE_CONSOLA: Record<Sistema, IdTema> = { gb: 'clasica', gbc: 'uva', gba: 'advance', nes: 'ochobits', snes: 'super', n64: 'carbon', gc: 'indigo', psx: 'plata', ps2: 'obsidiana', psp: 'azabache', nds: 'oscuro', n3ds: 'laguna', sms: 'negra', gg: 'negra', md: 'negra', mcd: 'antracita', saturn: 'pizarra', dc: 'niebla', neogeo: 'recreativa' }
 
 /** Temas en el orden del selector de una consola: primero los pensados para ella (v0.51.3) */
 export function temasPara(sistema: Sistema): Tema[] {

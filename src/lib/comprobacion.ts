@@ -1,5 +1,5 @@
 /**
- * Comprobación en el iPhone (v0.44.0, mejora 20; la DS en vertical, revisada en la v0.45.0, el avance rápido, en la v0.46.0, los discos de PlayStation, en la v0.47.0, los trucos, en la v0.48.0, la resolución y el mando Bluetooth, en la v0.50.0, y renovada en la v0.88.0, sin lo ya confirmado): una lista de unos 15 minutos con lo que queda por
+ * Comprobación en el iPhone (v0.44.0, mejora 20; la DS en vertical, revisada en la v0.45.0, el avance rápido, en la v0.46.0, los discos de PlayStation, en la v0.47.0, los trucos, en la v0.48.0, la resolución y el mando Bluetooth, en la v0.50.0, renovada en la v0.88.0, sin lo ya confirmado, y con la 3DS desde la v0.89.0): una lista de unos 15 minutos con lo que queda por
  * confirmar de las últimas versiones. El usuario marca cada punto como «Bien» o «Falla» mientras juega
  * y manda los resultados con el registro de ese rato. Se guarda en localStorage (no son datos de juego).
  */
@@ -21,9 +21,11 @@ export interface GrupoComprobacion {
 /** Lo que queda por confirmar en el iPhone, en el orden en que se hace */
 export const COMPROBACION: GrupoComprobacion[] = [
   {
-    titulo: 'PSP y Dreamcast',
-    minutos: 4,
+    titulo: 'Nintendo 3DS, PSP y Dreamcast',
+    minutos: 5,
     puntos: [
+      { id: 'n3ds', texto: 'Nintendo 3DS: añade un juego ya descifrado (.3ds, .cci, .cxi o .cia) desde el inicio, con el contador de FPS puesto. ¿Arranca, se ven las dos pantallas y suena? ¿Responden la palanca, los botones y la pantalla táctil? Los primeros minutos puede dar tirones. Manda el registro.' },
+      { id: 'n3ds-partida', texto: 'Nintendo 3DS: guarda dentro del juego, sal y vuelve a entrar: ¿sigue la partida? Guarda rápido y carga: ¿sigue donde estaba? En Menú, Pantalla, prueba las otras disposiciones en horizontal.' },
       { id: 'psp', texto: 'PSP: añade un juego (ISO, CSO, CHD o PBP) desde el inicio. ¿Arranca, se ve y suena bien? ¿Responden la cruceta, la palanca y los botones? Si va lento, prueba x1 en Menú, Pantalla. Manda el registro.' },
       { id: 'psp-partida', texto: 'PSP: guarda dentro del juego, sal y vuelve a entrar: ¿sigue la partida? Guarda rápido y carga: ¿sigue donde estaba? Si el juego tiene vídeos, ¿se ven y se oyen?' },
       { id: 'dc-ecco', texto: 'Dreamcast, Ecco the Dolphin: juega un par de minutos. ¿Ha dejado de parpadear? Si no, apunta en las notas qué parpadea: toda la pantalla o solo una parte.' },
@@ -47,7 +49,7 @@ export const COMPROBACION: GrupoComprobacion[] = [
   },
   {
     titulo: 'Otras consolas',
-    minutos: 4,
+    minutos: 3,
     puntos: [
       { id: 'gc-fzero', texto: 'GameCube, F-Zero GX: una carrera con rivales, con el contador de FPS. ¿Se mantiene en 60 y el sonido va limpio? Haz un guardado rápido en mitad de la carrera, para mandármelo si baja.' },
       { id: 'n64-efectos', texto: 'Nintendo 64: tus juegos vuelven a abrir con «Con todos los efectos». ¿Arrancan todos? Si alguno va lento, prueba x1 en Menú, Pantalla.' },
@@ -56,7 +58,6 @@ export const COMPROBACION: GrupoComprobacion[] = [
       { id: 'psx-intermedia', texto: 'PlayStation: en Menú, Pantalla, pon x1,5 y juega un rato en 3D. ¿Va más fluida que con x2 y se ve más fina que con x1? Si va bien, prueba x1,75.' },
       { id: 'psx-libcrypt', texto: 'PlayStation, Final Fantasy IX: añade con «+» los ficheros .sbi de sus discos, con el mismo nombre que cada disco. ¿Arranca y pasa de la primera pantalla?' },
       { id: 'trucos-psx', texto: 'Trucos de PlayStation: en Final Fantasy VII (o Koudelka), Menú, Trucos. Sale el de tu versión, con los de juegos de rol arriba; pon uno (por ejemplo, dinero) y comprueba que hace efecto.' },
-      { id: 'ds-seguir', texto: 'Nintendo DS: abre donde lo dejaste y no sale «El emulador ha fallado».' },
     ],
   },
   {
@@ -64,7 +65,6 @@ export const COMPROBACION: GrupoComprobacion[] = [
     minutos: 2,
     puntos: [
       { id: 'snes-seguir', texto: 'Abre un juego donde lo dejaste y juega un minuto: imagen y sonido normales.' },
-      { id: 'snes-cargar', texto: 'Guarda rápido, juega unos segundos y carga rápido: a los 10 segundos sigue respondiendo.' },
       { id: 'salir', texto: 'Sal de un juego desde el menú: sale «Guardando…» y vuelves a la biblioteca.' },
       { id: 'volver-abrir', texto: 'Vuelve a abrir ese juego: sigue donde lo dejaste.' },
       { id: 'copia-partidas', texto: 'Ajustes, Guardar y recuperar partidas, con «Incluir los estados guardados»: guarda la copia en Archivos y después recupérala. ¿Termina sin cerrarse la app y dice cuántas partidas y estados?' },

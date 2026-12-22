@@ -106,6 +106,22 @@ ppsspp.js y ppsspp.wasm
   parche propio (nucleos/ppsspp.patch) y los ficheros de nucleos/psp, GPLv2 o posterior: lo que falta en
   el navegador y un traductor de su código intermedio a WebAssembly. Se compila con nucleos/compilar_psp.sh.
 
+azahar.js y azahar.wasm
+  Azahar, Copyright (c) 2014-2026 Citra Emulator Project / Azahar Emulator Project.
+  Licencia: GNU General Public License v2 o posterior
+  (https://www.gnu.org/licenses/old-licenses/gpl-2.0.html).
+  Código fuente: https://github.com/azahar-emu/azahar
+  Commit: 47578f8e8a46557774abd4d3b50d8b60d27ba694
+  Incluye Boost (licencia Boost), Crypto++ (licencia Boost), FAAD2 (GPLv2), fmt (MIT), glslang (BSD), sirit
+  (BSD), Teakra (MIT), nihstro (BSD), dynarmic (0BSD), robin-map (MIT), SoundTouch (LGPL 2.1), OpenAL Soft
+  (LGPL 2), libyuv (BSD), LodePNG (licencia zlib), inih (BSD), microtar (MIT), dds-ktx (BSD), ENet (MIT),
+  Zstandard (BSD), xxHash (BSD), partes de libretro-common (MIT) y los datos libres de sustitución de Azahar,
+  con su fuente de letra, para no necesitar los de la consola. Sin claves ni certificados de la consola:
+  los juegos tienen que estar descifrados. Compilado con Emscripten 4.0.10, en un hilo, con WebGL 2, junto
+  con el puente de nucleos/puente.c. Su código lleva un parche propio (nucleos/azahar.patch) y los ficheros
+  de nucleos/n3ds, GPLv2 o posterior: lo que falta en el navegador, el dibujo en WebGL 2 y un traductor de
+  ARM a WebAssembly. Se compila con nucleos/compilar_3ds.sh.
+
 dolphin.js y dolphin.wasm
   Dolphin, Copyright (c) 2003-2026 Dolphin Emulator Project.
   Licencia: GNU General Public License v2 o posterior

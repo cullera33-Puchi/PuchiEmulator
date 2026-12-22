@@ -1242,6 +1242,39 @@
   }
 }
 
+/* Nintendo 3DS (v0.89.0): como en la consola, la palanca arriba a la izquierda con la cruceta debajo, A, B, X e Y a la
+   derecha a la altura de la palanca, y Select y Start debajo. En vertical, las pantallas arriba, tan grandes como quepan,
+   y entre ellas y los botones una fila con L, las herramientas y R. La disposición de las pantallas la hace el núcleo:
+   aquí solo cambia la proporción de la imagen. Con una mano o con un mando que tapa, la de siempre */
+.juego[data-sistema='n3ds']:not(.una-mano):not(.tapado) {
+  --tam-mando: min(calc(132px * var(--escala)), 34cqw);
+  --tam-cruceta-3ds: min(calc(100px * var(--escala)), 26cqw);
+  --ancho-pequeno: calc(60px * min(var(--escala), 1.15));
+  --base-mando: calc(var(--seguro-abajo) + 10px + var(--tam-cruceta-3ds) * 0.8);
+}
+.juego[data-sistema='n3ds']:not(.una-mano):not(.tapado) .palanca-izquierda {
+  --tam-palanca: calc(var(--tam-mando) * 0.92);
+  left: calc(var(--seguro-izq) + 16px);
+  bottom: calc(var(--base-mando) + var(--tam-cruceta-3ds) * 0.22);
+}
+.juego[data-sistema='n3ds']:not(.una-mano):not(.tapado) .cruceta {
+  width: var(--tam-cruceta-3ds);
+  height: var(--tam-cruceta-3ds);
+  left: calc(var(--seguro-izq) + 16px + var(--tam-mando) * 0.46 - var(--tam-cruceta-3ds) / 2);
+  bottom: calc(var(--seguro-abajo) + 2px);
+}
+.juego[data-sistema='n3ds']:not(.una-mano):not(.tapado) .pequeno {
+  bottom: calc(var(--seguro-abajo) + 14px);
+}
+.juego[data-sistema='n3ds']:not(.una-mano):not(.tapado) .pequeno.select {
+  left: auto;
+  right: calc(var(--seguro-der) + 14px + var(--ancho-pequeno) + 10px);
+}
+.juego[data-sistema='n3ds']:not(.una-mano):not(.tapado) .pequeno.start {
+  left: auto;
+  right: calc(var(--seguro-der) + 14px);
+}
+
 /* PlayStation (v0.37.0): dos botones en cada hombro, L2 y L1 a la izquierda y R1 y R2 a la derecha */
 .hombro.doble {
   display: flex;
@@ -1604,6 +1637,53 @@ body.en-juego .aviso {
   }
 }
 
+/* Nintendo 3DS en vertical (v0.89.0) */
+@container juego (orientation: portrait) {
+  .juego[data-sistema='n3ds']:not(.una-mano):not(.tapado) {
+    --alto-pantallas: min(
+      calc(100cqw * var(--proporcion, 1.2)),
+      calc(100cqh - var(--seguro-arriba) - var(--aire-pantalla) - var(--base-mando) - var(--tam-mando) - 58px)
+    );
+    --fila-3ds: calc(var(--seguro-arriba) + var(--aire-pantalla) + var(--alto-pantallas) + 8px);
+    /* Con el botón de cambiar de pantalla hay una herramienta más: la fila se corre para seguir en el centro */
+    --corre-3ds: 0px;
+  }
+  .juego[data-sistema='n3ds'][data-disposicion='una']:not(.una-mano):not(.tapado),
+  .juego[data-sistema='n3ds'][data-disposicion='grande']:not(.una-mano):not(.tapado) {
+    --corre-3ds: -23px;
+  }
+  .juego[data-sistema='n3ds']:not(.una-mano):not(.tapado) .zona-pantalla {
+    top: calc(var(--seguro-arriba) + var(--aire-pantalla));
+    height: var(--alto-pantallas);
+  }
+  .juego[data-sistema='n3ds']:not(.una-mano):not(.tapado) .hombro {
+    top: var(--fila-3ds);
+    bottom: auto;
+    width: 17cqw;
+    height: 40px;
+  }
+  .juego[data-sistema='n3ds']:not(.una-mano):not(.tapado) :is(.herramientas, .boton-menu) {
+    top: var(--fila-3ds);
+    gap: 6px;
+  }
+  .juego[data-sistema='n3ds']:not(.una-mano):not(.tapado) .herramienta {
+    width: 40px;
+    height: 40px;
+  }
+  .juego[data-sistema='n3ds']:not(.una-mano):not(.tapado) .herramientas.izquierda {
+    left: calc(50% - 89px + var(--corre-3ds));
+    right: auto;
+  }
+  .juego[data-sistema='n3ds']:not(.una-mano):not(.tapado) .boton-menu {
+    left: calc(50% + 3px + var(--corre-3ds));
+    right: auto;
+  }
+  .juego[data-sistema='n3ds']:not(.una-mano):not(.tapado) .herramientas.derecha {
+    left: calc(50% + 49px + var(--corre-3ds));
+    right: auto;
+  }
+}
+
 .juego.grande .zona-pantalla {
   margin: 0 !important;
   padding: 0;
@@ -1728,6 +1808,65 @@ body.en-juego .aviso {
   .juego[data-disposicion='lado']:not(.una-mano) .pequeno.start {
     right: auto;
     left: calc(50% + 4px);
+  }
+
+  /* Nintendo 3DS en horizontal (v0.89.0) */
+  .juego[data-sistema='n3ds']:not(.una-mano):not(.tapado) {
+    --tam-mando: min(calc(128px * var(--escala)), 32cqh);
+    --tam-cruceta-3ds: min(calc(94px * var(--escala)), 24cqh);
+    --base-mando: calc(var(--seguro-abajo) + 10px + var(--tam-cruceta-3ds) * 0.8);
+  }
+  .juego[data-sistema='n3ds']:not(.una-mano):not(.tapado) .palanca-izquierda {
+    left: calc(var(--seguro-izq) + 12px);
+    bottom: calc(var(--seguro-abajo) + 6px + var(--tam-cruceta-3ds));
+  }
+  .juego[data-sistema='n3ds']:not(.una-mano):not(.tapado) .cruceta {
+    left: calc(var(--seguro-izq) + 12px + var(--tam-mando) * 0.46 - var(--tam-cruceta-3ds) / 2);
+  }
+  /* «Grande y pequeña»: la pequeña va arriba a la derecha y es la táctil; sin nada encima */
+  .juego[data-sistema='n3ds'][data-disposicion='grande']:not(.una-mano):not(.tapado) .hombro.r {
+    top: auto;
+    bottom: calc(var(--seguro-abajo) + 10px);
+    right: calc(var(--seguro-der) + 14px + 2 * var(--ancho-pequeno) + 22px);
+  }
+  .juego[data-sistema='n3ds'][data-disposicion='grande']:not(.una-mano):not(.tapado) .herramientas.derecha {
+    right: auto;
+    left: calc(var(--seguro-izq) + 12px + 138px);
+  }
+  /* «Lado a lado»: en la franja de abajo, la palanca y la cruceta una junto a otra */
+  .juego[data-sistema='n3ds'][data-disposicion='lado']:not(.una-mano):not(.tapado) {
+    --tam-mando: min(calc(112px * var(--escala)), 30cqh);
+    --tam-cruceta-3ds: calc(var(--tam-mando) * 0.85);
+    --base-mando: calc(var(--seguro-abajo) + 2px);
+  }
+  .juego[data-sistema='n3ds'][data-disposicion='lado']:not(.una-mano):not(.tapado) .palanca-izquierda {
+    bottom: calc(var(--seguro-abajo) + 6px);
+  }
+  .juego[data-sistema='n3ds'][data-disposicion='lado']:not(.una-mano):not(.tapado) .cruceta {
+    left: calc(var(--seguro-izq) + 22px + var(--tam-mando) * 0.92);
+    bottom: calc(var(--seguro-abajo) + 8px);
+  }
+  .juego[data-sistema='n3ds'][data-disposicion='lado']:not(.una-mano):not(.tapado) .hombro {
+    height: 30px;
+    width: 66px;
+    bottom: calc(var(--base-mando) + var(--tam-mando) - 30px);
+  }
+  .juego[data-sistema='n3ds'][data-disposicion='lado']:not(.una-mano):not(.tapado) .hombro.l {
+    left: calc(var(--seguro-izq) + 30px + var(--tam-mando) * 1.77);
+  }
+  .juego[data-sistema='n3ds'][data-disposicion='lado']:not(.una-mano):not(.tapado) :is(.herramientas, .boton-menu) {
+    bottom: calc(var(--seguro-abajo) + 42px);
+  }
+  .juego[data-sistema='n3ds'][data-disposicion='lado']:not(.una-mano):not(.tapado) .pequeno {
+    bottom: calc(var(--seguro-abajo) + 6px);
+  }
+  .juego[data-sistema='n3ds'][data-disposicion='lado']:not(.una-mano):not(.tapado) .pequeno.select {
+    left: calc(50% - 4px - var(--ancho-pequeno));
+    right: auto;
+  }
+  .juego[data-sistema='n3ds'][data-disposicion='lado']:not(.una-mano):not(.tapado) .pequeno.start {
+    left: calc(50% + 4px);
+    right: auto;
   }
 
   /* En horizontal los controles quedan encima del borde de la imagen: se hacen translúcidos */
@@ -2181,61 +2320,61 @@ body.en-juego .aviso {
   scroll-margin: calc(var(--aire-arriba, 20px) + env(safe-area-inset-top) + 64px) 16px 48px;
 }
 
-/* Dreamcast con una mano (v0.87.0): en sus juegos manda la palanca, así que ocupa el sitio de la cruceta, y la cruceta,
+/* Dreamcast (v0.87.0) y 3DS (v0.89.0) con una mano: en sus juegos manda la palanca, así que ocupa el sitio de la cruceta, y la cruceta,
    pequeña, el hueco que queda: en vertical, la esquina de abajo del otro lado; en horizontal, junto a la columna */
 @container juego (orientation: portrait) {
-  .juego.una-mano[data-sistema='dc'] .palanca-izquierda {
+  .juego.una-mano:is([data-sistema='dc'], [data-sistema='n3ds']) .palanca-izquierda {
     --tam-palanca: var(--tam-una);
   }
-  .juego.una-mano[data-sistema='dc'] .cruceta {
+  .juego.una-mano:is([data-sistema='dc'], [data-sistema='n3ds']) .cruceta {
     width: calc(84px * min(var(--escala), 1.15));
     height: calc(84px * min(var(--escala), 1.15));
     bottom: calc(var(--seguro-abajo) + 8px);
   }
-  .juego.una-mano[data-sistema='dc'][data-mano='derecha'] .palanca-izquierda {
+  .juego.una-mano:is([data-sistema='dc'], [data-sistema='n3ds'])[data-mano='derecha'] .palanca-izquierda {
     left: auto;
     right: calc(var(--seguro-der) + var(--lado) + var(--tam-una) + 6px);
     bottom: var(--base-una);
   }
-  .juego.una-mano[data-sistema='dc'][data-mano='derecha'] .cruceta {
+  .juego.una-mano:is([data-sistema='dc'], [data-sistema='n3ds'])[data-mano='derecha'] .cruceta {
     right: auto;
     left: calc(var(--seguro-izq) + 12px);
   }
-  .juego.una-mano[data-sistema='dc'][data-mano='izquierda'] .palanca-izquierda {
+  .juego.una-mano:is([data-sistema='dc'], [data-sistema='n3ds'])[data-mano='izquierda'] .palanca-izquierda {
     right: auto;
     left: calc(var(--seguro-izq) + 12px);
     bottom: calc(var(--base-una) + var(--tam-una) * 0.45);
   }
-  .juego.una-mano[data-sistema='dc'][data-mano='izquierda'] .cruceta {
+  .juego.una-mano:is([data-sistema='dc'], [data-sistema='n3ds'])[data-mano='izquierda'] .cruceta {
     left: auto;
     right: calc(var(--seguro-der) + 12px);
   }
 }
 @container juego (orientation: landscape) {
-  .juego.una-mano[data-sistema='dc'] .palanca-izquierda {
+  .juego.una-mano:is([data-sistema='dc'], [data-sistema='n3ds']) .palanca-izquierda {
     --tam-palanca: calc(var(--col) * 0.94);
     top: calc(64px + var(--col) * 0.8);
     bottom: auto;
   }
-  .juego.una-mano[data-sistema='dc'] .cruceta {
+  .juego.una-mano:is([data-sistema='dc'], [data-sistema='n3ds']) .cruceta {
     width: calc(72px * min(var(--escala), 1.15));
     height: calc(72px * min(var(--escala), 1.15));
     top: auto;
     bottom: calc(var(--seguro-abajo) + 14px);
   }
-  .juego.una-mano[data-sistema='dc'][data-mano='derecha'] .palanca-izquierda {
+  .juego.una-mano:is([data-sistema='dc'], [data-sistema='n3ds'])[data-mano='derecha'] .palanca-izquierda {
     left: auto;
     right: calc(var(--seguro-der) + var(--lado-col) + var(--col) * 0.03);
   }
-  .juego.una-mano[data-sistema='dc'][data-mano='derecha'] .cruceta {
+  .juego.una-mano:is([data-sistema='dc'], [data-sistema='n3ds'])[data-mano='derecha'] .cruceta {
     left: auto;
     right: calc(var(--seguro-der) + var(--lado-col) + var(--col) + 10px);
   }
-  .juego.una-mano[data-sistema='dc'][data-mano='izquierda'] .palanca-izquierda {
+  .juego.una-mano:is([data-sistema='dc'], [data-sistema='n3ds'])[data-mano='izquierda'] .palanca-izquierda {
     right: auto;
     left: calc(var(--seguro-izq) + var(--lado-col) + var(--col) * 0.03);
   }
-  .juego.una-mano[data-sistema='dc'][data-mano='izquierda'] .cruceta {
+  .juego.una-mano:is([data-sistema='dc'], [data-sistema='n3ds'])[data-mano='izquierda'] .cruceta {
     right: auto;
     left: calc(var(--seguro-izq) + var(--lado-col) + var(--col) + 10px);
   }

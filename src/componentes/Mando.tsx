@@ -89,6 +89,11 @@ interface Props {
    * izquierda y la palanca debajo, como en la consola. Necesita `palancasPsx` para la palanca
    */
   psp?: boolean
+  /**
+   * Nintendo 3DS (v0.89.0): el botón deslizante (la palanca) arriba a la izquierda con la cruceta debajo, y A, B, X e
+   * Y a la derecha, como en la consola. Necesita `palancasPsx` para la palanca
+   */
+  n3ds?: boolean
 }
 
 /** Palanca: 0, la izquierda (o la única, en N64); 1, la derecha (PlayStation) */
@@ -196,7 +201,7 @@ const BOTONES_C: [NombreBoton, string, string, typeof ChevronUp][] = [
   ['C_ABAJO', 'c-abajo', 'C abajo', ChevronDown],
 ]
 
-export function Mando({ hombros, cuatro, alCambiar, alToque, tactil, jrpg, cuatroDirecciones, correr, turbo = 0, colocaciones, orientacion = 'vertical', editando, tres, seis, neogeo, arcade, saturn, etiquetas, sinSelect, n64, psx, palancasPsx, ps2, gc, dc, psp }: Props) {
+export function Mando({ hombros, cuatro, alCambiar, alToque, tactil, jrpg, cuatroDirecciones, correr, turbo = 0, colocaciones, orientacion = 'vertical', editando, tres, seis, neogeo, arcade, saturn, etiquetas, sinSelect, n64, psx, palancasPsx, ps2, gc, dc, psp, n3ds }: Props) {
   // Lo que pone en cada botón: el nombre de la consola o, si no, el de libretro
   const nombre = (b: 'A' | 'B' | 'X' | 'Y' | 'START') => etiquetas?.[b] ?? (b === 'START' ? 'Start' : b)
   // Atributos de cada pieza: su nombre (para el editor) y, si se ha movido, su sitio y su tamaño
@@ -211,9 +216,9 @@ export function Mando({ hombros, cuatro, alCambiar, alToque, tactil, jrpg, cuatr
   cuatroRef.current = cuatroDirecciones
   const palancaDer = useRef<HTMLDivElement>(null)
   const palancaIzq = useRef<HTMLDivElement>(null)
-  /** La palanca izquierda va aparte y la cruceta se queda (PlayStation 2, GameCube, Dreamcast y PSP) */
-  const ps2Ref = useRef(ps2 || gc || !!dc || !!psp)
-  ps2Ref.current = ps2 || gc || !!dc || !!psp
+  /** La palanca izquierda va aparte y la cruceta se queda (PlayStation 2, GameCube, Dreamcast, PSP y 3DS) */
+  const ps2Ref = useRef(ps2 || gc || !!dc || !!psp || !!n3ds)
+  ps2Ref.current = ps2 || gc || !!dc || !!psp || !!n3ds
   const pomos = [useRef<HTMLSpanElement>(null), useRef<HTMLSpanElement>(null)] as const
   const aros = [useRef<HTMLSpanElement>(null), useRef<HTMLSpanElement>(null)] as const
   const n64Ref = useRef(n64)
@@ -460,7 +465,7 @@ export function Mando({ hombros, cuatro, alCambiar, alToque, tactil, jrpg, cuatr
       onContextMenu={(e) => e.preventDefault()}
       data-testid="mando"
     >
-      {n64 || arcade || (palancasPsx && !ps2 && !gc && !dc && !psp) ? (
+      {n64 || arcade || (palancasPsx && !ps2 && !gc && !dc && !psp && !n3ds) ? (
         <div ref={cruceta} className={`control cruceta palanca ${arcade ? 'arcade' : ''}`} aria-label={palancasPsx ? 'Palanca izquierda' : 'Palanca'} data-testid="palanca" {...pieza('cruceta')}>
           <span ref={aros[0]} className="aro">
             <span ref={pomos[0]} className="pomo" />
@@ -599,15 +604,15 @@ export function Mando({ hombros, cuatro, alCambiar, alToque, tactil, jrpg, cuatr
       </div>
       )}
 
-      {palancasPsx && (ps2 || gc || dc || psp) && (
-        <div ref={palancaIzq} className="control palanca-izquierda palanca" aria-label={gc || dc || psp ? 'Palanca' : 'Palanca izquierda'} data-testid="palanca-izquierda" {...pieza('palancaIzq')}>
+      {palancasPsx && (ps2 || gc || dc || psp || n3ds) && (
+        <div ref={palancaIzq} className="control palanca-izquierda palanca" aria-label={gc || dc || psp || n3ds ? 'Palanca' : 'Palanca izquierda'} data-testid="palanca-izquierda" {...pieza('palancaIzq')}>
           <span ref={aros[0]} className="aro">
             <span ref={pomos[0]} className="pomo" />
           </span>
         </div>
       )}
 
-      {palancasPsx && !dc && !psp && (
+      {palancasPsx && !dc && !psp && !n3ds && (
         <div ref={palancaDer} className="control palanca-derecha palanca" aria-label={gc ? 'Palanca C' : 'Palanca derecha'} data-testid="palanca-derecha" {...pieza('palanca')}>
           <span ref={aros[1]} className="aro">
             <span ref={pomos[1]} className="pomo">

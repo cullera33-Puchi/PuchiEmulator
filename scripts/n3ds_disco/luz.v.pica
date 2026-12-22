@@ -1,0 +1,49 @@
+; Sombreador de vértices propio: transforma, color, textura y cuaternión de la normal
+.fvec proy[4], modelo[4], tinte
+.constf uno(0.0, 1.0, 0.5, -1.0)
+.out opos position
+.out onor normalquat
+.out oclr color
+.out otc0 texcoord0
+.out ovis view
+.alias ipos v0
+.alias itc v1
+.alias inor v2
+.proc main
+	mov r0.xyz, ipos
+	mov r0.w, uno.y
+	dp4 r1.x, modelo[0], r0
+	dp4 r1.y, modelo[1], r0
+	dp4 r1.z, modelo[2], r0
+	mov r1.w, uno.y
+	dp4 opos.x, proy[0], r1
+	dp4 opos.y, proy[1], r1
+	dp4 opos.z, proy[2], r1
+	dp4 opos.w, proy[3], r1
+	mov ovis, -r1
+	dp3 r2.x, modelo[0], inor
+	dp3 r2.y, modelo[1], inor
+	dp3 r2.z, modelo[2], inor
+	dp3 r3.x, r2, r2
+	rsq r3.x, r3.x
+	mul r2.xyz, r2.xyz, r3.x
+	; giro que lleva el eje z a la normal
+	add r4.z, uno.y, r2.z
+	mul r4.z, uno.z, r4.z
+	cmp uno.x, ge, ge, r4.z
+	jmpc cmp.x, degenerado
+	rsq r5.x, r4.z
+	rcp r4.w, r5.x
+	mul r4.z, uno.z, r5.x
+	mov onor.w, r4.w
+	mul onor.y, r4.z, r2.x
+	mul onor.x, r4.z, -r2.y
+	mov onor.z, uno.x
+	jmpc !cmp.x, fin
+degenerado:
+	mov onor.xyzw, uno.yxxx
+fin:
+	mov oclr, tinte
+	mov otc0, itc
+	end
+.end

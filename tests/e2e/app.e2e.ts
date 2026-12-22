@@ -149,7 +149,7 @@ async function pulsar(page: Page, etiqueta: string, ms = 300) {
 test('inicio sin juegos, añadir un juego de GBA y jugar con los botones', async ({ page }) => {
   await page.goto('/')
   await expect(page.getByText(/Añade tus juegos con/)).toBeVisible()
-  await expect(page.getByTestId('consolas').getByRole('button', { name: /sin juegos/ })).toHaveCount(16)
+  await expect(page.getByTestId('consolas').getByRole('button', { name: /sin juegos/ })).toHaveCount(17)
 
   await anadir(page, 'prueba.gba')
   await expect(page.getByRole('button', { name: /prueba.*Game Boy Advance/i })).toBeVisible()
@@ -238,7 +238,7 @@ test('un fichero que no es un juego se rechaza', async ({ page }) => {
   await page.goto('/')
   await selector(page).setInputFiles({ name: 'notas.txt', mimeType: 'text/plain', buffer: Buffer.from('hola') })
   await expect(page.getByText(/no es un juego/)).toBeVisible()
-  await expect(page.getByTestId('consolas').getByRole('button', { name: /sin juegos/ })).toHaveCount(16)
+  await expect(page.getByTestId('consolas').getByRole('button', { name: /sin juegos/ })).toHaveCount(17)
 })
 
 test.describe('en horizontal', () => {
@@ -372,7 +372,7 @@ test('comprobación en el iPhone: marcar, recordar y enviar con el registro (v0.
   await expect(page.getByText(/Unos 15 minutos/)).toBeVisible()
   const primero = page.getByRole('radiogroup', { name: /^Abre un juego donde lo dejaste/ })
   await primero.getByRole('radio', { name: 'Bien' }).click()
-  await page.getByRole('radiogroup', { name: /^Guarda rápido/ }).getByRole('radio', { name: 'Falla' }).click()
+  await page.getByRole('radiogroup', { name: /^Sal de un juego/ }).getByRole('radio', { name: 'Falla' }).click()
   await page.getByRole('textbox', { name: 'Notas de la comprobación' }).fill('Se para a los 3 segundos')
   // Se recuerda al volver a abrir la app
   await page.reload()
@@ -1003,8 +1003,8 @@ test('Game Boy y Game Boy Color comparten consola y biblioteca, GBA va aparte, y
   ])
   await expect(page.getByText('2 juegos añadidos')).toBeVisible()
   const consolas = page.getByTestId('consolas')
-  await expect(consolas.getByRole('button')).toHaveCount(17) // su tarjeta con el botón de opciones y las quince vacías juntas (v0.26.0; la N64, desde la v0.32.0; la PlayStation, desde la v0.37.0; la Neo Geo, desde la v0.53.0; la Saturn, desde la v0.54.0; la PlayStation 2, desde la v0.59.0; el Mega CD, desde la v0.75.0; la GameCube; la Dreamcast, desde la v0.87.0; la PSP, desde la v0.88.0)
-  await expect(page.getByTestId('sin-juegos').getByRole('button')).toHaveCount(15)
+  await expect(consolas.getByRole('button')).toHaveCount(18) // su tarjeta con el botón de opciones y las dieciséis vacías juntas (v0.26.0; la N64, desde la v0.32.0; la PlayStation, desde la v0.37.0; la Neo Geo, desde la v0.53.0; la Saturn, desde la v0.54.0; la PlayStation 2, desde la v0.59.0; el Mega CD, desde la v0.75.0; la GameCube; la Dreamcast, desde la v0.87.0; la PSP, desde la v0.88.0; la 3DS, desde la v0.89.0)
+  await expect(page.getByTestId('sin-juegos').getByRole('button')).toHaveCount(16)
   await expect(consolas.getByRole('button', { name: 'Game Boy y Game Boy Color, 2 juegos', exact: true })).toBeVisible()
 
   await entrar(page, 'Game Boy y Game Boy Color')
@@ -6221,4 +6221,147 @@ test('PSP: CSO y CHD, la resolución reabre el juego en el mismo punto y el mand
   await expect.poll(async () => (await cuenta()).todas - antes.todas, { timeout: 30_000 }).toBeGreaterThan(60)
   expect((await cuenta()).vacias - antes.vacias).toBe(0)
   await page.mouse.up()
+})
+
+/** Color de un punto de la 3DS, en fracción de la imagen: las disposiciones cambian su medida */
+const punto3ds = (page: Page, x: number, y: number) => puntoPsp(page, x * 480, y * 272)
+/** Con las pantallas apiladas (400 x 480): un punto de la de arriba y uno de la táctil, que va centrada debajo */
+const arriba3ds = (page: Page, x: number, y: number) => punto3ds(page, x / 400, y / 480)
+const abajo3ds = (page: Page, x: number, y: number) => punto3ds(page, (40 + x) / 400, (240 + y) / 480)
+/** Las comprobaciones del programa: la profundidad, las cuentas y el sonido (scripts/n3ds_disco) */
+const VERDE_3DS = [32, 192, 64]
+const comprobado3ds = async (page: Page) => [parecido(await arriba3ds(page, 16, 16), VERDE_3DS), parecido(await arriba3ds(page, 38, 16), VERDE_3DS), parecido(await arriba3ds(page, 82, 16), VERDE_3DS)]
+const medida3ds = (page: Page) => page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => `${c.width}x${c.height}`)
+
+test('Nintendo 3DS (en pruebas): cartucho, dos pantallas, mando, táctil, partida y estados (v0.89.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(180_000)
+  await page.goto('/')
+  await selector(page).setInputFiles(rom('prueba-3ds.3ds'))
+  await expect(page.getByText('Juego añadido a Nintendo 3DS')).toBeVisible({ timeout: 20_000 })
+  await entrar(page, 'Nintendo 3DS')
+  await page.getByRole('button', { name: /^prueba-3ds, Nintendo 3DS/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  await expect(page.getByTestId('juego')).toHaveAttribute('data-tema', 'laguna')
+  expect((await deRegistro(page, 'Juego abierto')).pop()).toMatchObject({ sistema: 'n3ds', ritmo: 'propio', resolucion: 'x2' })
+  const mando = page.getByTestId('mando')
+  // En el orden de los cuadros del programa
+  const botones = [['A', 0], ['B', 1], ['X', 2], ['Y', 3], ['L', 4], ['R', 5], ['Start', 6], ['Select', 7]] as const
+  for (const [n] of botones) await expect(mando.getByRole('button', { name: n, exact: true })).toBeVisible()
+  await expect(mando.getByTestId('palanca-derecha')).toHaveCount(0)
+
+  await expect.poll(() => comprobado3ds(page), { timeout: 60_000 }).toEqual([true, true, true])
+  // A x2, las dos pantallas van en una imagen de 800 x 960; sin partida, la franja de abajo es marrón
+  expect(await medida3ds(page)).toBe('800x960')
+  expect(parecido(await abajo3ds(page, 160, 236), [128, 64, 16])).toBe(true)
+
+  for (const [n, i] of botones) {
+    const cuadro = () => abajo3ds(page, 18 + 26 * i, 18)
+    expect(parecido(await cuadro(), [88, 88, 88]), n).toBe(true)
+    await pulsar(page, n, 100)
+    await expect.poll(async () => parecido(await cuadro(), [255, 255, 255]), { timeout: 15_000, message: n }).toBe(true)
+    await page.mouse.up()
+    await expect.poll(async () => parecido(await cuadro(), [88, 88, 88]), { timeout: 15_000 }).toBe(true)
+  }
+  // La cruceta, hacia arriba, y la palanca, a la derecha: el cuadro amarillo se va a ese lado
+  const caja = async (l: ReturnType<typeof mando.getByLabel>) => (await l.boundingBox())!
+  const [cru, pal] = [await caja(mando.getByLabel('Cruceta')), await caja(mando.getByTestId('palanca-izquierda'))]
+  expect(pal.y + pal.height).toBeLessThanOrEqual(cru.y + 1)
+  await page.mouse.move(cru.x + cru.width / 2, cru.y + cru.height * 0.12)
+  await page.mouse.down()
+  await expect.poll(async () => parecido(await abajo3ds(page, 18 + 26 * 8, 18), [255, 255, 255]), { timeout: 15_000 }).toBe(true)
+  await page.mouse.up()
+  await page.mouse.move(pal.x + pal.width / 2, pal.y + pal.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(pal.x + pal.width, pal.y + pal.height / 2, { steps: 4 })
+  await expect.poll(async () => parecido(await abajo3ds(page, 82, 80), [240, 208, 32]), { timeout: 15_000 }).toBe(true)
+  await page.mouse.up()
+  // El dedo en la pantalla de abajo: un cuadro magenta justo ahí
+  const imagen = (await page.getByTestId('pantalla').boundingBox())!
+  await page.mouse.move(imagen.x + (imagen.width * (40 + 220)) / 400, imagen.y + (imagen.height * (240 + 150)) / 480)
+  await page.mouse.down()
+  await expect.poll(async () => parecido(await abajo3ds(page, 220, 150), [224, 32, 192]), { timeout: 15_000 }).toBe(true)
+  await page.mouse.up()
+  await expect.poll(async () => parecido(await abajo3ds(page, 220, 150), [64, 48, 32]), { timeout: 15_000 }).toBe(true)
+  // Start ha guardado la partida: el cuadro que faltaba, verde
+  await expect.poll(async () => parecido(await arriba3ds(page, 60, 16), VERDE_3DS), { timeout: 15_000 }).toBe(true)
+
+  await page.getByRole('button', { name: 'Guardar rápido' }).click()
+  await expect(page.getByText('Guardado rápido', { exact: true })).toBeVisible({ timeout: 20_000 })
+  await page.getByRole('button', { name: 'Cargar rápido' }).click()
+  await expect(page.getByText('Guardado rápido cargado')).toBeVisible({ timeout: 20_000 })
+  await expect.poll(() => comprobado3ds(page), { timeout: 30_000 }).toEqual([true, true, true])
+  // Sonido y el código del juego traducido a WebAssembly, en la primera medida
+  await expect.poll(async () => Math.max(0, ...(await deRegistro(page, 'Rendimiento')).map((r) => r.detalle?.regiones ?? 0)), { timeout: 40_000 }).toBeGreaterThan(0)
+  expect(Math.max(...(await deRegistro(page, 'Rendimiento')).map((r) => r.sonidoSeg ?? 0))).toBeGreaterThan(0)
+
+  // La partida del juego se conserva: al volver a abrirlo desde el principio, la franja es azul
+  await page.waitForTimeout(1500)
+  await page.reload()
+  await entrar(page, 'Nintendo 3DS')
+  await page.getByRole('button', { name: /Opciones de/ }).first().click()
+  await page.getByRole('button', { name: /^(Jugar|Arrancar el juego desde el principio)$/ }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  await expect.poll(async () => parecido(await abajo3ds(page, 160, 236), [32, 96, 224]), { timeout: 30_000 }).toBe(true)
+})
+
+test('Nintendo 3DS: paquete .cia, las disposiciones y la resolución sin reabrir, el toque en cada una y los juegos cifrados (v0.89.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(150_000)
+  await page.goto('/')
+  // Un cartucho cifrado: no se añade y dice por qué
+  const cifrado = readFileSync(rom('prueba-3ds.3ds'))
+  cifrado.fill(0xa5, cifrado.readUInt32LE(0x120) * 0x200)
+  await selector(page).setInputFiles({ name: 'Cifrado.3ds', mimeType: 'application/octet-stream', buffer: cifrado })
+  await expect(page.getByText(/«Cifrado.3ds» no se ha añadido: .*cifrado/)).toBeVisible({ timeout: 20_000 })
+  await selector(page).setInputFiles(rom('prueba-3ds.cia'))
+  await expect(page.getByText('Juego añadido a Nintendo 3DS')).toBeVisible({ timeout: 20_000 })
+  await entrar(page, 'Nintendo 3DS')
+  await page.getByRole('button', { name: /^prueba-3ds, Nintendo 3DS/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  await expect.poll(() => comprobado3ds(page), { timeout: 60_000 }).toEqual([true, true, true])
+
+  const elegir = async (grupo: string, opcion: string) => {
+    await page.getByRole('button', { name: 'Menú', exact: true }).click()
+    await page.getByRole('button', { name: /^Pantalla/ }).click()
+    await page.getByRole('radiogroup', { name: grupo }).getByRole('radio', { name: opcion }).click()
+    await page.getByRole('button', { name: 'Volver al menú' }).click()
+    await page.getByRole('button', { name: 'Seguir jugando' }).click()
+  }
+  /** Toca la táctil, que está en ese recuadro de la imagen (en puntos de la consola), y mira el cuadro magenta */
+  const tocar = async (ancho: number, alto: number, x: number, y: number, escala: number) => {
+    // La página coloca la imagen un momento después de que cambie de medida
+    const proporcion = () => page.getByTestId('pantalla').evaluate((c) => c.getBoundingClientRect().width / c.getBoundingClientRect().height)
+    await expect.poll(async () => Math.abs((await proporcion()) - ancho / alto), { timeout: 15_000 }).toBeLessThan(0.02)
+    const c = (await page.getByTestId('pantalla').boundingBox())!
+    const [px, py] = [(x + 160 * escala) / ancho, (y + 170 * escala) / alto]
+    await page.mouse.move(c.x + c.width * px, c.y + c.height * py)
+    await page.mouse.down()
+    await expect.poll(async () => parecido(await punto3ds(page, px, py), [224, 32, 192]), { timeout: 15_000 }).toBe(true)
+    await page.mouse.up()
+    await expect.poll(async () => parecido(await punto3ds(page, px, py), [64, 48, 32]), { timeout: 15_000 }).toBe(true)
+  }
+  await tocar(400, 480, 40, 240, 1)
+  await elegir('Pantallas de Nintendo 3DS', 'Lado a lado')
+  await expect.poll(() => medida3ds(page), { timeout: 15_000 }).toBe('1440x480')
+  await tocar(720, 240, 400, 0, 1)
+  await elegir('Pantallas de Nintendo 3DS', 'Solo una')
+  await expect.poll(() => medida3ds(page), { timeout: 15_000 }).toBe('800x480')
+  await page.getByRole('button', { name: 'Cambiar a la pantalla de abajo' }).click()
+  await expect.poll(() => medida3ds(page), { timeout: 15_000 }).toBe('640x480')
+  await tocar(320, 240, 0, 0, 1)
+  await page.getByRole('button', { name: 'Cambiar a la pantalla de arriba' }).click()
+  await expect.poll(() => medida3ds(page), { timeout: 15_000 }).toBe('800x480')
+  // En «grande», la otra va arriba a la derecha y también se toca
+  await elegir('Pantallas de Nintendo 3DS', 'Grande y pequeña')
+  const ancho3ds = async () => Number((await medida3ds(page)).split('x')[0]) / 2
+  await expect.poll(ancho3ds, { timeout: 15_000 }).toBeGreaterThan(520)
+  const ancho = await ancho3ds()
+  await tocar(ancho, 240, 400, 0, (ancho - 400) / 320)
+  // La resolución, también en marcha
+  await elegir('Pantallas de Nintendo 3DS', 'Apiladas')
+  await elegir('Resolución de Nintendo 3DS', 'x3')
+  await expect.poll(() => medida3ds(page), { timeout: 15_000 }).toBe('1200x1440')
+  await expect.poll(() => comprobado3ds(page), { timeout: 15_000 }).toEqual([true, true, true])
+  expect(await deRegistro(page, 'Juego abierto')).toHaveLength(1)
 })

@@ -40,6 +40,8 @@ export interface Juego {
   serie?: string
   /** Mega CD (v0.75.0): región del disco (U, E o J), que decide la BIOS que hace falta; sin ella, no se sabe */
   region?: 'U' | 'E' | 'J'
+  /** Nintendo 3DS (v0.89.0): hecho solo para la New 3DS */
+  new3ds?: boolean
 }
 
 export type EstadoJuego = 'pendiente' | 'jugando' | 'terminado' | 'abandonado'

@@ -28,6 +28,30 @@ export function entradasDeCarpeta(fs: Ficheros, carpeta: string, relativa = ''):
   return entradas
 }
 
+/**
+ * Cómo están los ficheros de una carpeta, sin leerlos (v0.89.0): su ruta, su tamaño y cuándo se escribieron por última
+ * vez. `ultimo` es la hora de la escritura más reciente: lo leído en ese mismo momento podría no estar completo
+ */
+export function firmaDeCarpeta(fs: Pick<Ficheros, 'readdir' | 'isDir'> & { stat(ruta: string): { mode: number; size?: number; mtime?: Date | number } }, carpeta: string): { texto: string; ultimo: number } {
+  let texto = ''
+  let ultimo = 0
+  const ver = (c: string) => {
+    for (const nombre of fs.readdir(c)) {
+      if (nombre === '.' || nombre === '..') continue
+      const ruta = `${c}/${nombre}`
+      const s = fs.stat(ruta)
+      const hora = Number(s.mtime ?? 0)
+      if (hora > ultimo) ultimo = hora
+      if (fs.isDir(s.mode)) {
+        texto += `${ruta}/\n`
+        ver(ruta)
+      } else texto += `${ruta} ${s.size} ${hora}\n`
+    }
+  }
+  ver(carpeta)
+  return { texto, ultimo }
+}
+
 const MAGIA = [0x50, 0x32, 0x4d, 0x43] // «P2MC»
 const DIRECTORIO = 1
 const FICHERO = 2

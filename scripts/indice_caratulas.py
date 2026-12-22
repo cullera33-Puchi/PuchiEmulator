@@ -31,6 +31,8 @@ REPOS = {
     'dc': 'Sega_-_Dreamcast',
     # PSP (v0.88.0)
     'psp': 'Sony_-_PlayStation_Portable',
+    # Nintendo 3DS (v0.89.0)
+    'n3ds': 'Nintendo_-_Nintendo_3DS',
     # Mega CD (v0.75.0)
     'mcd': 'Sega_-_Mega-CD_-_Sega_CD',
     # Neo Geo (v0.53.0): las de FinalBurn Neo, con los nombres de sus juegos, solo las de Neo Geo

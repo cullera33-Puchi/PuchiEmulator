@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { factorPsp, medidaPsp, opcionesPsp, etiquetaFactor, FACTORES_GC, FACTORES_N64, FACTORES_PSX, factorDc, factorGc, factorN64, factorPsx, medidaDc, medidaGc, medidaN64, medidaPsx, opcionesDibujoN64, opcionesDc, opcionesGc, opcionesPsx, reduccionPsx } from './resolucion'
+import { factor3ds, medida3ds, opciones3ds, factorPsp, medidaPsp, opcionesPsp, etiquetaFactor, FACTORES_GC, FACTORES_N64, FACTORES_PSX, factorDc, factorGc, factorN64, factorPsx, medidaDc, medidaGc, medidaN64, medidaPsx, opcionesDibujoN64, opcionesDc, opcionesGc, opcionesPsx, reduccionPsx } from './resolucion'
 
 describe('resolución de Nintendo 64', () => {
   it('lee lo guardado de antes y lo que no se reconoce', () => {
@@ -79,6 +79,16 @@ describe('resolución de Dreamcast (v0.87.0)', () => {
     expect(medidaDc('2')).toBe('1280x960')
     expect(opcionesDc({}, false)).toEqual({ reicast_internal_resolution: '640x480', reicast_hle_bios: 'enabled' })
     expect(opcionesDc({ resolucionDc: '2' }, true)).toEqual({ reicast_internal_resolution: '1280x960', reicast_hle_bios: 'disabled' })
+  })
+})
+
+describe('resolución de Nintendo 3DS (v0.89.0)', () => {
+  it('x2 por defecto; solo múltiplos enteros de las pantallas de la consola', () => {
+    expect(factor3ds(undefined)).toBe('2')
+    expect(factor3ds('1.5')).toBe('2')
+    expect(medida3ds('1')).toBe('400x240')
+    expect(opciones3ds({})).toEqual({ citra_resolution_factor: '2' })
+    expect(opciones3ds({ resolucion3ds: '3' })).toEqual({ citra_resolution_factor: '3' })
   })
 })
 

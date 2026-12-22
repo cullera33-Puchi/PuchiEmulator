@@ -17,6 +17,20 @@
  */
 export type PantallasDS = 'apiladas' | 'lado' | 'libro-derecha' | 'libro-izquierda' | 'grande' | 'una'
 export type PrincipalDS = 'arriba' | 'abajo'
+/** Nintendo 3DS (v0.89.0): las mismas sin «libro», y las coloca el propio núcleo (`opcionesPantallas3ds`) */
+export type Pantallas3ds = Exclude<PantallasDS, 'libro-derecha' | 'libro-izquierda'>
+
+/**
+ * Nintendo 3DS (v0.89.0): las opciones de Azahar que colocan las dos pantallas. El núcleo dibuja en su lienzo ya con
+ * la disposición y lleva los toques a la táctil; en «grande», la otra va arriba a la derecha, a menos de la mitad
+ * (abajo están los botones). Se pueden cambiar con el juego en marcha.
+ */
+export function opcionesPantallas3ds(d: Pantallas3ds, principal: PrincipalDS): Record<string, string> {
+  return {
+    citra_layout_option: d === 'lado' ? 'side_by_side' : d === 'grande' ? 'large_screen' : d === 'una' ? 'single_screen' : 'default',
+    citra_swap_screen: soloUna(d) && principal === 'abajo' ? 'Bottom' : 'Top',
+  }
+}
 
 /** Ancho y alto de una pantalla de DS. */
 export const ANCHO = 256

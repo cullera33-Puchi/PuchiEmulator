@@ -27,7 +27,7 @@ import { contarRefrescos, limitarRecuperacion, planRitmo, Refresco } from './rit
 import { medidaEstirado, sumarEstirado } from './remuestreo'
 import { tocaPausar } from '../lib/sueno'
 import { leerAjustes } from '../lib/ajustes'
-import type { PantallasDS, PrincipalDS } from './pantallasDS'
+import { opcionesPantallas3ds, type Pantallas3ds, type PantallasDS, type PrincipalDS } from './pantallasDS'
 import { abrirMotor, type ConexionMotor } from './conexion'
 import type { Imagenes, PreferenciaPintor, TipoPintor } from './pintor'
 
@@ -94,7 +94,7 @@ export interface TiempoSesion {
 export type EventoMando = { tipo: 'atajo'; atajo: AtajoMando } | { tipo: 'l3'; pulsado: boolean } | { tipo: 'r3' } | { tipo: 'uso' }
 
 /** Consolas de Nintendo: en ellas se puede leer el mando por el nombre de los botones (v0.50.0) */
-const DE_NINTENDO = new Set(['gb', 'gbc', 'gba', 'nes', 'snes', 'nds', 'gc'])
+const DE_NINTENDO = new Set(['gb', 'gbc', 'gba', 'nes', 'snes', 'nds', 'gc', 'n3ds'])
 
 /**
  * Marca de «cargando el punto donde se dejó». Se pone antes de cargarlo y se quita a los 3 s de juego
@@ -221,6 +221,7 @@ export class Sesion {
   private readonly gc: boolean
   /** Dreamcast (v0.87.0): una palanca y gatillos analógicos con un mando físico */
   private readonly dc: boolean
+  private readonly n3ds: boolean
   /**
    * Ritmo propio (v0.33.0 en Nintendo 64; desde la v0.41.0, todas las consolas con el motor en el hilo
    * y sin rebobinar): el hilo hace los fotogramas y manda las imágenes; aquí solo se le pasan los
@@ -322,10 +323,11 @@ export class Sesion {
     this.n64 = !!SISTEMAS[o.juego.sistema].n64
     this.gc = !!SISTEMAS[o.juego.sistema].gc
     this.dc = !!SISTEMAS[o.juego.sistema].dc
+    this.n3ds = !!SISTEMAS[o.juego.sistema].n3ds
     if (this.gc) this.msMedidaCorta = 3000
     // PlayStation 2 (v0.59.0): DualShock 2, con las dos palancas siempre. GameCube, también las dos: la
     // principal y la C. Dreamcast y PSP, la suya
-    this.palancasPsx = (!!SISTEMAS[o.juego.sistema].psx && o.mando === MANDO_DUALSHOCK) || !!SISTEMAS[o.juego.sistema].ps2 || this.gc || this.dc || !!SISTEMAS[o.juego.sistema].psp
+    this.palancasPsx = (!!SISTEMAS[o.juego.sistema].psx && o.mando === MANDO_DUALSHOCK) || !!SISTEMAS[o.juego.sistema].ps2 || this.gc || this.dc || !!SISTEMAS[o.juego.sistema].psp || !!SISTEMAS[o.juego.sistema].n3ds
     this.seisBotones = admiteSeis(o.juego.sistema) && o.mando === MANDO_SEIS
     this.pantallas = o.pantallas ?? 'apiladas'
     this.principal = o.principal ?? 'abajo'
@@ -370,7 +372,7 @@ export class Sesion {
     const partida = await leerPartida(juego.id)
     // Nintendo 64: la lista de sombreadores de la vez anterior, para prepararlos al abrir (v0.40.0)
     // y GameCube (v0.81.15): la lista de combinaciones de Dolphin
-    const sombreadores = info.n64 || juego.sistema === 'gc' ? await leerSombreadores(juego.id).catch(() => undefined) : undefined
+    const sombreadores = info.n64 || juego.sistema === 'gc' || info.n3ds ? await leerSombreadores(juego.id).catch(() => undefined) : undefined
     this.sombreadoresAlAbrir = sombreadores?.length ?? 0
     const estadoAuto = this.o.estadoInicial ? { datos: this.o.estadoInicial } : this.o.reanudar ? await leerEstado(juego.id, 'auto') : undefined
     this.o.estadoInicial = undefined
@@ -417,7 +419,7 @@ export class Sesion {
     let segundos = 0
     this.temporizadorGuardado = window.setInterval(() => {
       void this.guardarPartidaSiCambia()
-      if ((this.n64 || this.gc) && ++segundos % 10 === 0) void this.guardarSombreadoresSiCambian()
+      if ((this.n64 || this.gc || this.n3ds) && ++segundos % 10 === 0) void this.guardarSombreadoresSiCambian()
     }, 1000)
   }
 
@@ -1238,6 +1240,14 @@ export class Sesion {
     )
   }
 
+  /**
+   * Nintendo 3DS (v0.89.0): las pantallas las coloca el núcleo, con sus opciones, y él mismo lleva los toques a la
+   * táctil. Con el juego en marcha se ve en el fotograma siguiente
+   */
+  ponerPantallas3ds(d: Pantallas3ds, principal: PrincipalDS): void {
+    for (const [k, v] of Object.entries(opcionesPantallas3ds(d, principal))) this.opcion(k, v)
+  }
+
   /** Toque en la imagen que se ve, de 0 a 1 (o null al soltar). Fuera de la táctil, no toca. */
   ponerPuntero(x: number | null, y = 0): void {
     // El lápiz también cuenta como actividad (en Hotel Dusk casi no se tocan botones)
@@ -1332,7 +1342,7 @@ export class Sesion {
    * (los parones)
    */
   guardarSombreadoresSiCambian(): Promise<void> {
-    if (!(this.n64 || this.gc) || this.cerrada || this.roto || !this.motor) return this.guardando
+    if (!(this.n64 || this.gc || this.n3ds) || this.cerrada || this.roto || !this.motor) return this.guardando
     const id = this.o.juego.id
     this.guardando = this.guardando
       .then(async () => {
