@@ -351,6 +351,27 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
         {verPs2 && (
           <>
             <div className="separador" />
+            <div className="fila flex-col items-stretch gap-2 py-3">
+              <span>{juego ? 'Imágenes por segundo' : 'PS2: imágenes por segundo'}</span>
+              <Segmentado
+                etiqueta="Imágenes por segundo de PlayStation 2"
+                valor={a.imagenesPs2 ?? 'auto'}
+                opciones={[
+                  ['auto', 'Automático'],
+                  ['todas', 'Todas'],
+                  ['mitad', 'La mitad'],
+                ]}
+                alCambiar={(v) => cambiar({ imagenesPs2: v })}
+              />
+              <span className="texto-13 text-zinc-500">
+                {(a.imagenesPs2 ?? 'auto') === 'auto'
+                  ? 'Si el juego no llega a su velocidad y sabe ir con menos imágenes, hace menos.'
+                  : a.imagenesPs2 === 'mitad'
+                    ? '25 o 30 por segundo, con menos trabajo y menos calor. Algunos juegos van entonces a cámara lenta: en esos, mejor Automático.'
+                    : 'Todas las que se ven, aunque el juego no llegue a su velocidad.'}
+              </span>
+            </div>
+            <div className="separador" />
             <div className="fila justify-between">
               <span>{juego ? 'Redondear como la consola' : 'PS2: redondear como la consola'}</span>
               <Interruptor etiqueta="Redondear como la consola" activo={a.redondeoPs2 !== false} alCambiar={(v) => cambiar({ redondeoPs2: v })} />

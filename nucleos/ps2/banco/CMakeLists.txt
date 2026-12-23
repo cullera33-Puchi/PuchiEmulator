@@ -5,7 +5,7 @@ project(BancoEE)
 include(Header)
 add_compile_options(-msimd128)
 add_link_options(-msimd128)
-include_directories(${CMAKE_CURRENT_SOURCE_DIR}/../ee)
+include_directories(${CMAKE_CURRENT_SOURCE_DIR}/../ee ${CMAKE_CURRENT_SOURCE_DIR}/../gs)
 add_subdirectory(${PLAY_ROOT}/Source ${CMAKE_CURRENT_BINARY_DIR}/Source)
 add_executable(banco main.cpp ../ee/EeInterprete.cpp ../ee/EeDespacho.cpp ../ee/EeTraductor.cpp ../ee/VuTraductor.cpp ../ee/IopInterprete.cpp)
 # vu.inc pone el TOP y el ITOP del VIF, que son privados

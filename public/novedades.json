@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.110.0",
+    "fecha": "23/12/2026",
+    "cambios": [
+      "PlayStation en alta resolución: encontrado por qué fallaba el menú de Xenogears. El oscurecido de la escena se perdía en el iPhone; ahora debería verse en alta resolución también ahí.",
+      "PlayStation 2: algunos juegos, como Los Simpson: Hit & Run, hacían imágenes que no llegaban a verse. Ahora no las hacen y el iPhone trabaja bastante menos.",
+      "Si uno de esos juegos no llega a su velocidad, hace menos imágenes por segundo en lugar de ir a cámara lenta. En Menú, Pantalla, «Imágenes por segundo» se puede cambiar por juego.",
+      "PlayStation 2: menos trabajo del procesador también en el resto de juegos, con texturas que se cargan antes."
+    ]
+  },
+  {
     "version": "0.109.0",
     "fecha": "23/12/2026",
     "cambios": [

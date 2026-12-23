@@ -5881,7 +5881,7 @@ test('PlayStation 2 en la app: código reescrito, redondeo como la consola, dibu
   // Código que el juego reescribe (v0.58.3): se vuelve a traducir y el centro sale verde
   await abrir('prueba-ps2-codigo')
   await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
-  expect(await abierto()).toContain('"play-redondeo":"si","play-redondeo-vu":"no","play-filtro-gl":"si","play-dibujado":"si","play-lotes":"si","play-traductor":"si","play-traductor-vu":"si","play-esperas-iop":"si","play-en-linea":"si","play-esperas-ee":"si"}')
+  expect(await abierto()).toContain('"play-redondeo":"si","play-redondeo-vu":"no","play-filtro-gl":"si","play-dibujado":"si","play-lotes":"si","play-traductor":"si","play-traductor-vu":"si","play-imagenes":"auto","play-esperas-iop":"si","play-en-linea":"si","play-esperas-ee":"si"}')
   // Las esperas del IOP y del EE, activadas; los dos ajustes en pruebas que cerraban la app, quitados (v0.73.0)
   await page.getByRole('button', { name: 'Menú' }).click()
   await page.getByRole('button', { name: /^Pantalla/ }).click()
@@ -6315,6 +6315,43 @@ test('PlayStation 2: la espera de dos bloques (como Manhunt 2) se salta y el jue
   expect(r.detalle.esperasDos).toBeGreaterThan(0)
   // Y sale de cada espera: el fondo cambia de color en cada imagen, así que siguen llegando imágenes distintas
   expect(r.distintasSeg).toBeGreaterThan(20)
+  const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
+  expect(registro).not.toContain('El emulador ha fallado')
+})
+
+test('PlayStation 2: un juego que no espera a la pantalla no hace imágenes de más, y con «La mitad» hace una cada dos (v0.110.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(150_000)
+  const rendimientos = () =>
+    page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Rendimiento').map((e) => JSON.parse(e.x ?? '{}') as { detalle: Record<string, number> }))
+  // Con los dos hilos, como en el iPhone
+  await page.goto('/')
+  await page.evaluate(() => navigator.serviceWorker.ready)
+  await page.reload()
+  await expect.poll(() => page.evaluate(() => crossOriginIsolated), { timeout: 15_000 }).toBe(true)
+  // Como Los Simpson: Hit & Run: enseña cada imagen en cuanto la acaba, dos por pantalla. Con el freno, una
+  await selector(page).setInputFiles(rom('prueba-ps2-sin-esperar.iso'))
+  await entrar(page, 'PlayStation 2')
+  await page.getByRole('button', { name: /^prueba-ps2-sin-esperar, PlayStation 2/ }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
+  // Los primeros segundos las hace todas, mientras la app comprueba que no espera a la pantalla
+  const ultimo = async () => (await rendimientos()).at(-1)?.detalle ?? {}
+  await expect.poll(async () => (await ultimo()).imagenesDeMas ?? 0, { timeout: 25_000 }).toBeGreaterThan(20)
+  await expect.poll(async () => (await ultimo()).pasoImagen ?? 0, { timeout: 50_000 }).toBeGreaterThan(0)
+  // Con esta máquina cargada puede pedirle ya la mitad: nunca más de una por pantalla
+  await expect.poll(async () => (await ultimo()).imagenesJuego, { timeout: 50_000 }).toBeLessThan(62)
+  expect((await ultimo()).imagenesJuego).toBeGreaterThan(15)
+
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: /^Pantalla/ }).click()
+  await page.getByRole('radiogroup', { name: 'Imágenes por segundo de PlayStation 2' }).getByRole('radio', { name: 'La mitad' }).click()
+  await page.getByRole('button', { name: 'Volver al menú' }).click()
+  await page.getByRole('button', { name: 'Seguir jugando' }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
+  await expect.poll(async () => (await ultimo()).imagenesJuego, { timeout: 45_000 }).toBeLessThan(33)
+  expect((await ultimo()).imagenesJuego).toBeGreaterThan(26)
   const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
   expect(registro).not.toContain('El emulador ha fallado')
 })

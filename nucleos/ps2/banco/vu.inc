@@ -228,7 +228,14 @@ static std::string Diferencia(const Prog& p, bool& propio, const char*& porque)
 		char q[20];
 		for(int r = 0; r < 32; r++) for(int k = 0; k < 4; k++) { snprintf(q, 20, "vf%d.%d", r, k); U(q, a.nCOP2[r].nV[k], st.nCOP2[r].nV[k]); }
 		for(int k = 0; k < 4; k++) U("acc", a.nCOP2A.nV[k], st.nCOP2A.nV[k]);
-		for(int r = 0; r < 16; r++) { snprintf(q, 20, "vi%d", r); U(q, a.nCOP2VI[r] & 0xFFFF, st.nCOP2VI[r] & 0xFFFF); }
+		for(int r = 0; r < 16; r++)
+		{
+			const uint32 x = a.nCOP2VI[r] & 0xFFFF, y = st.nCOP2VI[r] & 0xFFFF;
+			//La vuelta de un JALR hecho después de un salto fuera de los 16 KB: Play! no la recorta, y el chip sí
+			bool vuelta = false;
+			if(x > 0x7FF && (x & 0x7FF) == y) for(int i = 0; i < 16384; i += 8) { const uint32 w = *reinterpret_cast<const uint32*>(p.micro + i); vuelta |= (w >> 25) == 0x25 && ((w >> 16) & 15) == uint32(r); }
+			if(!vuelta) { snprintf(q, 20, "vi%d", r); U(q, x, y); }
+		}
 		U("q", a.pipeQ.counter ? a.pipeQ.heldValue : a.nCOP2Q, st.pipeQ.counter ? st.pipeQ.heldValue : st.nCOP2Q);
 		U("p", a.pipeP.counter ? a.pipeP.heldValue : a.nCOP2P, st.pipeP.counter ? st.pipeP.heldValue : st.nCOP2P);
 		U("i", a.nCOP2I, st.nCOP2I); U("r", a.nCOP2R, st.nCOP2R);

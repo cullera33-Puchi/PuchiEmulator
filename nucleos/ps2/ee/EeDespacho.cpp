@@ -1,6 +1,7 @@
 /* PuchiEmulator: bucle del procesador principal de la PlayStation 2 con el traductor propio. Busca lo que toca
  * ejecutar en la dirección actual: una región traducida, un bloque en el intérprete o un bloque de los que hace Play!. */
 #include "EeTraductor.h"
+#include "COP_SCU.h"
 #include <algorithm>
 #include <cstring>
 #include <emscripten.h>
@@ -16,11 +17,14 @@ namespace PuchiEe
 	Medidas g_medidas;
 	CMIPS* g_ctx = nullptr;
 	u8* g_ram = nullptr;
+	const u8* g_bios = nullptr;
+	static bool (*g_pendiente)(void*) = nullptr;
+	static void* g_consola = nullptr;
 	static CEeExecutor* g_ejecutor = nullptr;
 
-	static constexpr u32 PAGINAS = TAM_RAM >> 12;
+	static constexpr u32 PAGINAS = TAM_CODIGO >> 12;
 	static Bloque** g_paginas[PAGINAS];
-	static u32 g_codigo[TAM_RAM / 4 / 32];	//un bit por palabra que es código
+	static u32 g_codigo[TAM_CODIGO / 4 / 32];	//un bit por palabra que es código
 	static u32 g_escriturasSueltas[PAGINAS];
 	static std::vector<std::unique_ptr<Region>> g_regiones;
 	static std::vector<Bloque*> g_basura;	//quitados con el procesador en marcha
@@ -45,6 +49,21 @@ namespace PuchiEe
 		g_ejecutor = &ejecutor;
 		g_ctx = &ctx;
 		g_ram = ram;
+	}
+
+	void PonConsola(const u8* bios, bool (*pendiente)(void*), void* consola)
+	{
+		g_bios = bios;
+		g_pendiente = pendiente;
+		g_consola = consola;
+	}
+
+	bool HayInterrupcion()
+	{
+		//Las condiciones de CPS2OS::HandleInterrupt
+		constexpr u32 abiertas = CMIPS::STATUS_IE | CMIPS::STATUS_EIE;
+		const u32 status = g_ctx->m_State.nCOP0[CCOP_SCU::STATUS];
+		return (status & abiertas) == abiertas && !(status & CMIPS::STATUS_EXL) && g_pendiente(g_consola);
 	}
 
 	Bloque* BuscaBloque(u32 f)
@@ -209,24 +228,24 @@ namespace PuchiEe
 
 	Bloque* PreparaBloque(u32 virt)
 	{
-		const u32 f = virt & 0x1FFFFFFF;
-		if(f >= TAM_RAM) return nullptr;
+		const u32 f = DirCodigo(virt);
+		if(f >= TAM_CODIGO) return nullptr;
 		if(Bloque* b = BuscaBloque(f)) return b;
 		std::vector<Ins> v;
 		s16 salto = -1;
-		for(u32 a = f; a < TAM_RAM && a - f < 0x1000; a += 4)
+		const u32 tope = f < TAM_RAM ? TAM_RAM : TAM_CODIGO;
+		for(u32 a = f; a < tope && a - f < 0x1000; a += 4)
 		{
-			u32 op;
-			memcpy(&op, g_ram + a, 4);
+			u32 op = Palabra(a);
 			const Id id = Decodifica(op);
 			v.push_back({static_cast<u16>(id), 0, 0, op});
 			if(id == I_CFC2 && (RD(op) == 16 || RD(op) == 17)) ConBanderas();
 			if(EsSalto(id))
 			{
 				salto = static_cast<s16>(v.size() - 1);
-				if(a + 4 < TAM_RAM)
+				if(a + 4 < tope)
 				{
-					memcpy(&op, g_ram + a + 4, 4);
+					op = Palabra(a + 4);
 					const Id h = Decodifica(op);
 					//Un salto en el hueco no se hace, como en Play!
 					if(!EsSalto(h)) v.push_back({static_cast<u16>(h), 1, 0, op});
@@ -243,7 +262,7 @@ namespace PuchiEe
 		b->salto = salto;
 		b->ins = std::make_unique<Ins[]>(v.size());
 		std::copy(v.begin(), v.end(), b->ins.get());
-		b->tipo = static_cast<Tipo>(g_ejecutor->PuchiTipoBloque(f, f + (b->n - 1) * 4, b->finEspera));
+		if(f < TAM_RAM) b->tipo = static_cast<Tipo>(g_ejecutor->PuchiTipoBloque(f, f + (b->n - 1) * 4, b->finEspera));
 		if(b->tipo == T_EXACTO)
 		{
 			for(u32 i = 0; i < b->n; i++)
@@ -259,7 +278,7 @@ namespace PuchiEe
 		}
 		p[(f & 0xFFF) >> 2] = b;
 		Marca(f, b->Fin());
-		if(f >= 0x100000) g_ejecutor->PuchiProteger(f, b->n * 4, true);
+		if(f >= 0x100000 && f < TAM_RAM) g_ejecutor->PuchiProteger(f, b->n * 4, true);
 		g_medidas.bloques++;
 		return b;
 	}
@@ -343,7 +362,7 @@ namespace PuchiEe
 		for(auto& d : nuevo) memcpy(d.b, d.p, 16);
 		for(size_t i = g_diario.size(); i-- > 0;) memcpy(g_diario[i].p, g_diario[i].b, 16);
 		e = antes;
-		g_ejecutor->PuchiEjecutarBloque(b.ini);
+		g_ejecutor->PuchiEjecutarBloque(Fisica(b.ini));
 		mio.nCOP2T = e.nCOP2T; //variable auxiliar de Play!
 		bool mal = memcmp(&mio, &e, sizeof(e)) != 0;
 		for(auto& d : nuevo) if(memcmp(d.b, d.p, 16)) { mal = true; if(g_comparar < 4) printf("memoria distinta en %x\n", unsigned(d.p - g_ram)); }
@@ -369,6 +388,7 @@ namespace PuchiEe
 #ifdef PUCHI_EE_COMPARA
 	std::unordered_map<u32, u32> g_quien[4];	//para el banco: 0 interpretados, 1 regiones, 2 Play!, 3 vuelta que sigue en
 	u32 g_parar = 0;
+	u32 g_espia[8] = {}, g_espiadas[8] = {};	//direcciones que se quieren ver pasar (en el intérprete), y cuántas veces
 #define QUIEN(k, a, n) g_quien[k][a] += n
 #else
 #define QUIEN(k, a, n)
@@ -381,17 +401,19 @@ namespace PuchiEe
 		while(e.nHasException == 0)
 		{
 			g_medidas.entradas++;
-			const u32 pc = e.nPC, f = pc & 0x1FFFFFFF;
+			const u32 pc = e.nPC, f = DirCodigo(pc);
 #ifdef PUCHI_EE_COMPARA
 			if(g_parar && pc == g_parar) break;
+			for(u32 k = 0; k < 8; k++)
+				if(g_espia[k] && pc == g_espia[k] && g_espiadas[k]++ < 6) printf("en %08x: ra %08x a0 %08x a1 %08x a2 %08x v0 %08x v1 %08x f0 %08x f1 %08x\n", pc, e.nGPR[31].nV0, e.nGPR[4].nV0, e.nGPR[5].nV0, e.nGPR[6].nV0, e.nGPR[2].nV0, e.nGPR[3].nV0, e.nCOP1[0], e.nCOP1[1]);
 #endif
-			Bloque* b = f < TAM_RAM ? BuscaBloque(f) : nullptr;
-			if(!b && f < TAM_RAM) b = PreparaBloque(pc);
+			Bloque* b = f < TAM_CODIGO ? BuscaBloque(f) : nullptr;
+			if(!b && f < TAM_CODIGO) b = PreparaBloque(pc);
 			if(!b || b->tipo == T_PLAY)
 			{
 				g_medidas.dePlay++;
 				QUIEN(2, pc, 1);
-				g_ejecutor->PuchiEjecutarBloque(f);
+				g_ejecutor->PuchiEjecutarBloque(pc & 0x1FFFFFFF);
 				continue;
 			}
 			if(b->casilla && b->virt == pc)

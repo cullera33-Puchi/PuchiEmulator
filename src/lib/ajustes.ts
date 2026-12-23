@@ -12,6 +12,9 @@ import type { MandoGuardado } from './mandoJuego'
 import type { OrdenBiblioteca } from './biblioteca'
 import type { Pantallas3ds, PantallasDS } from '../emulador/pantallasDS'
 
+/** Imágenes que hace un juego de PlayStation 2 (v0.110.0) */
+export type ImagenesPs2 = 'auto' | 'todas' | 'mitad'
+
 export interface Ajustes {
   sonido: boolean
   /** Suena aunque el interruptor de silencio del iPhone esté activado */
@@ -149,6 +152,11 @@ export interface Ajustes {
    * (nucleos/ps2/ee/VuTraductor.cpp). Sin él, los traduce Play!. Al volver a abrir el juego
    */
   traductorVuPs2: boolean
+  /**
+   * PlayStation 2 (v0.110.0): imágenes que hace el juego. «auto», ninguna de más y, si no llega a su velocidad y no espera
+   * a la pantalla, menos (src/emulador/pasoImagenes.ts); «todas»; o «mitad», también en los que esperan. Al volver a abrir el juego
+   */
+  imagenesPs2: ImagenesPs2
   /**
    * PlayStation 2 (v0.69.0): dar por pasado el resto de la porción del IOP cuando un hilo pregunta la hora sin
    * parar (Manhunt 2). Al volver a abrir el juego
@@ -323,6 +331,7 @@ export const POR_DEFECTO: Ajustes = {
   traductorPs2: true,
   traductorPsx: true,
   traductorVuPs2: true,
+  imagenesPs2: 'auto',
   esperasIopPs2: true,
   enLineaPs2: true,
   esperasEePs2: true,

@@ -111,6 +111,15 @@ namespace PuchiEe
 	}
 	static s32 Ay_Corta(s32 c) { return Corta(c); }
 	static s32 Ay_Mira(s32 c) { return Mira(c); }
+	//`ei`: abre las interrupciones. Si hay una esperando, la región tiene que salir
+	static s32 Ay_Abre(s32 c)
+	{
+		auto& e = g_ctx->m_State;
+		e.nCOP0[CCOP_SCU::STATUS] |= CMIPS::STATUS_EIE;
+		if(!HayInterrupcion()) return c;
+		e.nHasException = MIPS_EXCEPTION_CHECKPENDINGINT;
+		return Corta(c);
+	}
 	static void Ay_Banderas(u32 dest, u32 r) { PonBanderas(dest, r); }
 
 	//Lo que hay en la casilla de una función que aún no está traducida: devuelve 1, que no es una dirección
@@ -154,7 +163,8 @@ namespace PuchiEe
 
 #ifdef PUCHI_EE_COMPARA
 	//Banco de pruebas: guarda el módulo de cada región, para verlo con wasm-dis
-	static bool g_vuelca = false;
+	static u32 g_vuelca = 0;	//1, todas; una dirección, solo la suya
+	void Vuelca(u32 cual) { g_vuelca = cual; }
 	EM_JS(void, puchi_ee_vuelca, (const void* p, int n, int dir), { if(typeof require != 'undefined') require('fs').writeFileSync('region_' + dir.toString(16) + '.wasm', HEAPU8.slice(p, p + n)); });
 #endif
 	static u32 Puntero(const void* f) { return static_cast<u32>(reinterpret_cast<uintptr_t>(f)); }
@@ -253,12 +263,14 @@ namespace PuchiEe
 			switch(b.ins[i].id)
 			{
 			case I_TLBR: case I_TLBWI: case I_TLBWR: case I_ERET:
-			//Una interrupción pendiente se atiende al acabar el bloque del `ei`, como en Play!: en una región, el juego
-			//podía cerrarlas otra vez antes de salir y no se atendían nunca (v0.106.0)
-			case I_EI:
 			case I_BLTZAL: case I_BGEZAL: case I_BLTZALL: case I_BGEZALL: return false;
 			case I_BC1F: case I_BC1T: case I_BC1FL: case I_BC1TL:
 				if((b.ins[i].op >> 18) & 7) return false;
+				break;
+			//Una interrupción pendiente se atiende en el `ei` (Cuerpo). Para comparar con Play!, que lo hace al acabar el
+			//bloque, y en el hueco de un salto, el bloque se queda en el intérprete
+			case I_EI:
+				if(g_opciones.exacto || b.ins[i].hueco) return false;
 				break;
 			case I_SYSCALL: case I_VCALLMS: case I_VCALLMSR:
 				if(b.ins[i].hueco) return false;
@@ -303,7 +315,7 @@ namespace PuchiEe
 			{
 				const s32 k = cola[q];
 				const u32 dir = n[k].dir;
-				Bloque* b = (dir & 3) || (dir & 0x1FFFFFFF) >= TAM_RAM ? nullptr : PreparaBloque(dir);
+				Bloque* b = (dir & 3) ? nullptr : PreparaBloque(dir);
 				if(!b || b->virt != dir || !Sirve(*b) || (q && total + b->n > g_opciones.maxInstrucciones))
 				{
 					n[k].fuera = true;
@@ -1026,6 +1038,23 @@ namespace PuchiEe
 					SaleA(pc + 4);
 					return;
 				}
+				if(b.ins[i].id == I_EI)
+				{
+					//Si hay una interrupción esperando, se sale aquí mismo para atenderla: más adelante, el juego podría
+					//haberlas cerrado otra vez y no se atendería nunca (v0.106.0). Si no la hay, se sigue (v0.110.0)
+					c->Lee(vCiclos);
+					Llama(A_ABRE);
+					c->PonYLee(vCiclos);
+					c->I(static_cast<u32>(-0x20000000));
+					c->O(W_LT_S);
+					Si();
+					Copia copia(*this);
+					pend += i + 1;
+					SaleA(x.dir + (i + 1) * 4);
+					copia.Vuelve();
+					Fin();
+					continue;
+				}
 				Instruccion(b.ins[i], x.dir + i * 4);
 			}
 			pend += b.n;
@@ -1221,7 +1250,7 @@ namespace PuchiEe
 	static const void* const g_ayudas[AYUDAS] = {
 	    (const void*)&Ay_Lee8, (const void*)&Ay_Lee16, (const void*)&Ay_Lee32, (const void*)&Ay_Lee64, (const void*)&Ay_Lee128, (const void*)&Ay_Lee32U, (const void*)&Ay_Lee64U,
 	    (const void*)&Ay_G8, (const void*)&Ay_G16, (const void*)&Ay_G32, (const void*)&Ay_G64, (const void*)&Ay_G128, (const void*)&Ay_G32U, (const void*)&Ay_G64U,
-	    (const void*)&Ay_Interpreta, (const void*)&Ay_Corta, (const void*)&Ay_Banderas, (const void*)&Ay_Mira};
+	    (const void*)&Ay_Interpreta, (const void*)&Ay_Corta, (const void*)&Ay_Banderas, (const void*)&Ay_Mira, (const void*)&Ay_Abre};
 
 	//Un módulo con una función por región
 	static void Modulo(Codigo& m, const std::vector<Traduccion*>& f)
@@ -1249,7 +1278,7 @@ namespace PuchiEe
 		tipo({I32}, {I32});
 		tipo({I32, I32}, {});
 		m.Seccion(1, s);
-		static const u8 deAyuda[AYUDAS] = {1, 1, 1, 2, 3, 1, 2, 4, 4, 4, 5, 6, 4, 5, 7, 8, 9, 8};
+		static const u8 deAyuda[AYUDAS] = {1, 1, 1, 2, 3, 1, 2, 4, 4, 4, 5, 6, 4, 5, 7, 8, 9, 8, 8};
 		s.b.clear();
 		s.U(AYUDAS + 2);
 		s.Nombre("e");
@@ -1300,6 +1329,23 @@ namespace PuchiEe
 			s.Trozo(fn);
 		}
 		m.Seccion(10, s);
+#ifdef PUCHI_EE_COMPARA
+		//Banco de pruebas: cada función, con la dirección de su región, para los perfiles
+		s.b.clear();
+		s.Nombre("name");
+		Codigo nombres;
+		nombres.U(static_cast<u32>(f.size()));
+		for(size_t i = 0; i < f.size(); i++)
+		{
+			char nom[20];
+			snprintf(nom, sizeof(nom), "r_%08x", f[i]->n[0].dir);
+			nombres.U(static_cast<u32>(AYUDAS + i));
+			nombres.Nombre(nom);
+		}
+		s.O(1);
+		s.Trozo(nombres);
+		m.Seccion(0, s);
+#endif
 	}
 
 	Region* TraduceRegion(Bloque& e)
@@ -1322,7 +1368,7 @@ namespace PuchiEe
 		r->virt = e.virt;
 		r->casilla = CasillaDe(e.virt);
 #ifdef PUCHI_EE_COMPARA
-		if(g_vuelca) puchi_ee_vuelca(m.b.data(), static_cast<int>(m.b.size()), static_cast<int>(e.virt));
+		if(g_vuelca == 1 || g_vuelca == e.virt) puchi_ee_vuelca(m.b.data(), static_cast<int>(m.b.size()), static_cast<int>(e.virt));
 #endif
 		const double t1 = emscripten_get_now();
 		if(!puchi_ee_modulo(m.b.data(), static_cast<int>(m.b.size()), g_ayudas, AYUDAS, &r->casilla, 1)) return nullptr;

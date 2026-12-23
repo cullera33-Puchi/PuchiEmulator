@@ -1,0 +1,34 @@
+import { describe, expect, it } from 'vitest'
+import { PasoImagenes } from './pasoImagenes'
+
+describe('PlayStation 2: imágenes que no se ven (v0.110.0)', () => {
+  const suelto = (carga: number) => ({ imagenes: 100, repetidas: 50, carga })
+  const tandas = (p: PasoImagenes, n: number, t: Parameters<PasoImagenes['tanda']>[0]) => Array.from({ length: n }, () => p.tanda(t))
+
+  it('a un juego que espera a la pantalla no se le toca, aunque no llegue', () => {
+    const p = new PasoImagenes()
+    expect(tandas(p, 10, { imagenes: 100, repetidas: 3, carga: 1.8 })).toEqual(Array(10).fill(0))
+    // Ni por un cambio de escena con alguna de más
+    p.tanda(suelto(1))
+    expect(tandas(p, 3, { imagenes: 100, repetidas: 0, carga: 1.8 })).toEqual([0, 0, 0])
+    // Ni en una carga con pocas imágenes
+    expect(tandas(p, 5, { imagenes: 4, repetidas: 4, carga: 1.8 })).toEqual(Array(5).fill(0))
+  })
+
+  it('si no espera y no se llega, menos imágenes, como mucho una de cada tres pantallas', () => {
+    expect(tandas(new PasoImagenes(), 7, suelto(1.5))).toEqual([0, 0, 1, 2, 3, 3, 3])
+    // Si llega, todas
+    expect(tandas(new PasoImagenes(), 5, suelto(0.6))).toEqual([0, 0, 1, 1, 1])
+    // «Todas»: solo se quitan las que no se ven
+    expect(tandas(new PasoImagenes(1), 7, suelto(1.5))).toEqual([0, 0, 1, 1, 1, 1, 1])
+  })
+
+  it('vuelve a hacer más cuando sobra tiempo un buen rato, sin ir y venir', () => {
+    const p = new PasoImagenes()
+    tandas(p, 4, suelto(1.5))
+    expect(p.paso).toBe(2)
+    // Con una imagen por pantalla ocuparía 0,9: se queda
+    expect(tandas(p, 6, suelto(0.45))).toEqual(Array(6).fill(2))
+    expect(tandas(p, 4, suelto(0.3))).toEqual([2, 2, 2, 1])
+  })
+})

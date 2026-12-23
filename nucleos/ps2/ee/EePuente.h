@@ -12,6 +12,8 @@ namespace PuchiEe
 	extern bool g_activo;
 
 	void Inicia(CEeExecutor&, CMIPS&, uint8_t* ram);
+	//La BIOS imitada y a quién preguntar si hay una interrupción pendiente (CSubSystem)
+	void PonConsola(const uint8_t* bios, bool (*pendiente)(void*), void* consola);
 	int Ejecuta(int ciclos);
 	void Reinicia();
 	//Código de Play! (bloques que no hace el traductor), para saber qué palabras de la memoria son código

@@ -339,6 +339,17 @@ En `nucleos/ps2/ee`, `VuTraductor.cpp` y `VuGenera.inc`, con el emisor del EE. L
 - Banco: `nucleos/ps2/banco/vu.cjs`. `azar` genera microprogramas, los ejecuta con Play! y con el traductor y compara registros, memoria, tuberías y envíos a la GS; el que no coincide se reduce al mínimo. Unos 35.000 programas: quedan 1 o 2 distintos por cada 1.000, los revisados por lo que Play! no hace (banderas MAC tras una espera entre bloques, `OPMULA` sin banderas y la dirección de `JALR` sin recortar) o por el contenido de un NaN; en un 1 %, el módulo de Play! no es válido y no se compara. Con `puchi_vu1` de una captura, repite los microprogramas del juego.
 - Medido con las cinco capturas y el motor de Safari en Linux, sin contar los números desnormalizados, que en este ordenador van mucho más lentos que en el iPhone: de 2,9 a 4,7 veces más rápido que Play!. Los 6.469 programas comparados dan lo mismo. Traducir todos los de una captura cuesta de 18 a 39 ms.
 
+### Imágenes que no se ven, interrupciones y subidas (v0.110.0)
+
+Con guardados de Los Simpson: Hit & Run (SLES-51897), que hacía dos imágenes por campo de vídeo y tardaba unas cuatro veces lo que dura.
+
+- **Freno de imágenes** (`CSubSystem::PuchiImagen`, `CPS2OS::PuchiAparcar` y `PuchiDespertar`): al escribir DISPFB, si no han pasado `g_puchiPaso` campos desde la imagen anterior, el hilo del juego se aparca hasta que empieza el campo que toca. No cuenta como imagen una escritura sin nada dibujado desde la anterior, y las que se hacen desde una interrupción no se frenan. `ps2_ajuste(33, paso)`: 0, nada (así empieza); 1, ninguna de más en el mismo campo; 2 o 3, una cada tantos campos, sin tocar las que llegan en el primer 10 % del campo; con 256 más, todas. `ps2_pasos`: 0, imágenes; 1, las de más; 2 y 3, ms del procesador y de la GS (dos hilos).
+- Lo decide la app (`src/emulador/pasoImagenes.ts`): solo si durante unos 6 s más de un 20 % de las imágenes son de más.
+- Un hilo aparcado va como `THREAD_WAITING` con `semaWait` a 0x50554348, así que un estado guardado en ese momento vale: al cargarlo se despierta. Con las interrupciones cerradas o sin hilo principal (los discos de prueba que no llaman a SetupThread) no se aparca.
+- **Interrupciones en el traductor del EE**: la BIOS imitada de Play! se traduce como el código del juego (va detrás de la RAM, `DirCodigo`), y `ei`, `di` y `mfc0` van dentro de las regiones. Un `ei` con una interrupción pendiente sale en el sitio.
+- **Subidas a la memoria de la GS por filas** (`gs/PuchiTexeles.h`): en 32, 8 y 4 bits, entre 2 y 8 veces más rápidas; en el resto, igual. Banco: `nucleos/ps2/banco/texeles.cjs`, que tiene que dar «BIEN».
+- Disco de prueba: `prueba-ps2-sin-esperar.iso`.
+
 ### Revisión de la v0.106.0
 
 Nueve fallos encontrados por una revisión independiente, cada uno con un programa propio que lo enseña en el banco (`node nucleos/ps2/banco/casos.cjs .nucleos/banco_ee`; con el núcleo de la v0.105.0 salen 10 mal):

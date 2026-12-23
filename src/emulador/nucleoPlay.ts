@@ -12,6 +12,7 @@
  *   guardarlas como la partida del juego.
  * - Los estados los escribe y lee Play! en su sistema de ficheros.
  */
+import { PasoImagenes } from './pasoImagenes'
 import type { NombreNucleo } from '../lib/sistemas'
 import type { FicheroSombreadores, NucleoMotor } from './nucleo'
 import { prepararNucleo } from './nucleo'
@@ -80,6 +81,7 @@ interface ModuloPlay {
   _ps2_esperar_arranque?(maxMs: number): number
   _ps2_esperar_estado?(maxMs: number): number
   _ps2_ms_procesador?(): number
+  _ps2_pasos?(cual: number): number
   /** Capturar fotograma (v0.61.0): pedir el volcado de la GS; 0 mientras se hace, 1 escrito en /volcado.zip, 2 fallo */
   _ps2_capturar?(): number
   _ps2_captura_lista?(): number
@@ -532,6 +534,7 @@ export class NucleoPlay implements NucleoMotor {
       // la memoria y lo que han costado (ms por fotograma), y si se ha apagado por lento
       ...this.medidaDibujado(f),
       // Con dos hilos (v0.60.0): lo que tarda el procesador de la consola en cada fotograma (la GS va a la vez)
+      ...this.medidaImagenes(f),
       ...(this.hilos === 2 ? { msProcesador: redondeo((this.m._ps2_ms_procesador?.() ?? 0) / f) } : {}),
     }
   }
@@ -593,7 +596,11 @@ export class NucleoPlay implements NucleoMotor {
     m._ps2_ajuste(12, opciones['play-en-linea'] === 'no' ? 0 : 1)
     // Esperas del EE repartidas en dos bloques (v0.73.0)
     m._ps2_ajuste(13, opciones['play-esperas-ee'] === 'no' ? 0 : 1)
+    // Imágenes que no se ven (v0.110.0): la mitad a propósito o, si el juego no espera a la pantalla, ninguna de más
+    const imagenes = opciones['play-imagenes'] ?? 'auto'
+    m._ps2_ajuste(33, imagenes === 'mitad' ? 256 + 2 : 0)
     const n = new NucleoPlay(m, lienzo, hilos)
+    n.pasoAuto = imagenes !== 'mitad' && typeof m._ps2_pasos === 'function' ? new PasoImagenes(imagenes === 'todas' ? 1 : 3) : null
     n.dibujadoActivo = dibujado
     n.traductor = traductor
     n.traductorVu = traductorVu
@@ -662,6 +669,7 @@ export class NucleoPlay implements NucleoMotor {
     c.ee += this.m._ps2_ciclos(0) >>> 0
     c.eeLibre += this.m._ps2_ciclos(1) >>> 0
     if (this.dibujadoActivo) this.vigilarDibujado(ms)
+    if (this.pasoAuto) this.vigilarImagenes(ms)
     if (ms > MS_PARON) {
       if (this.m._ps2_bloques() !== bloques) c.paronCodigo++
       else if (c.programas > programas) c.paronGraficos++
@@ -759,6 +767,34 @@ export class NucleoPlay implements NucleoMotor {
     this.usDibujadoVentana = 0
     this.msVentana = 0
     this.fotogramasVentana = 0
+  }
+
+  /** Cuántas pantallas dura cada imagen, según lo que se tarda (v0.110.0, pasoImagenes.ts) */
+  private pasoAuto: PasoImagenes | null = null
+  private tandaImagenes = { campos: 0, ms: 0, antes: [0, 0, 0, 0] }
+  private imagenesAntes = [0, 0]
+
+  private vigilarImagenes(ms: number): void {
+    const t = this.tandaImagenes
+    t.ms += ms
+    if (++t.campos < 2 * this.hz) return
+    const ahora = [0, 1, 2, 3].map((k) => this.m._ps2_pasos!(k))
+    const [imagenes, repetidas, procesador, gs] = ahora.map((v, k) => v - t.antes[k])
+    // Con dos hilos, el que más trabaja; con uno, todo va en el fotograma
+    const carga = ((this.hilos === 2 ? Math.max(procesador, gs) : t.ms) / t.campos) * (this.hz / 1000)
+    this.tandaImagenes = { campos: 0, ms: 0, antes: ahora }
+    const antes = this.pasoAuto!.paso
+    const paso = this.pasoAuto!.tanda({ imagenes, repetidas, carga })
+    if (paso !== antes) this.m._ps2_ajuste(33, paso)
+  }
+
+  /** Para el registro: imágenes por segundo que hace el juego (las de la consola), las de más y lo que dura cada una */
+  private medidaImagenes(f: number): Record<string, number> {
+    if (!this.m._ps2_pasos) return {}
+    const ahora = [0, 1].map((k) => this.m._ps2_pasos!(k))
+    const [i, r] = ahora.map((v, k) => v - this.imagenesAntes[k])
+    this.imagenesAntes = ahora
+    return { imagenesJuego: redondeo((i / f) * this.hz), ...(r ? { imagenesDeMas: r } : {}), ...(this.pasoAuto?.paso ? { pasoImagen: this.pasoAuto.paso } : {}) }
   }
 
   get fps(): number {

@@ -4,7 +4,7 @@
 	{
 		A_LEE8, A_LEE16, A_LEE32, A_LEE64, A_LEE128, A_LEE32U, A_LEE64U,
 		A_G8, A_G16, A_G32, A_G64, A_G128, A_G32U, A_G64U,
-		A_INTERPRETA, A_CORTA, A_BANDERAS, A_MIRA, AYUDAS
+		A_INTERPRETA, A_CORTA, A_BANDERAS, A_MIRA, A_ABRE, AYUDAS
 	};
 
 	struct Instrucciones : Registros
@@ -597,6 +597,27 @@
 			t32 = t64 = tv = 0;
 			//Un registro cero como destino: nada que hacer (las cargas sí se hacen, por el hardware)
 			const u32 usos = g_usos[id];
+			//Lo que usan las funciones que cierran y abren las interrupciones, que son muchas (v0.110.0)
+			if(id == I_DI)
+			{
+				const u32 status = Ctx(offsetof(MIPSSTATE, nCOP0) + CCOP_SCU::STATUS * 4);
+				c->I(Codigo::Alta(status));
+				c->I(Codigo::Alta(status));
+				c->M(W_L32, Codigo::Baja(status));
+				c->I(~static_cast<u32>(CMIPS::STATUS_EIE));
+				c->O(W_Y);
+				c->M(W_E32, Codigo::Baja(status));
+				return;
+			}
+			if(id == I_MFC0 && rd != 25 && rd != CCOP_SCU::COUNT)
+			{
+				if(!rt) return;
+				const u32 dir = Ctx(offsetof(MIPSSTATE, nCOP0) + rd * 4);
+				c->I(Codigo::Alta(dir));
+				c->M(W_L32, Codigo::Baja(dir));
+				EscW(rt);
+				return;
+			}
 			if((usos & RARO) && id != I_PMFHL && id != I_PEXT5 && id != I_PPAC5) { PorInterprete(id, op, pc); return; }
 			if((usos & (ERD | VRD)) && rd == 0 && !(usos & (EHL | EH1))) return;
 			if((usos & (ERT | VRT)) && rt == 0 && !(usos & MEM)) return;

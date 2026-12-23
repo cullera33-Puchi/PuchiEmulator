@@ -1,5 +1,22 @@
 # Cambios
 
+## 0.110.0 (23/12/2026)
+
+PlayStation 2 con menos trabajo, a partir de los guardados del usuario de Los Simpson: Hit & Run (SLES-51897), que tardaba unas cuatro veces lo que dura cada pantalla. En el ordenador de pruebas, con su guardado rápido, de unos 150 a unos 80 ms por pantalla, y a unos 45 con una imagen cada dos pantallas. Aún le falta: el objetivo son 20.
+
+- El juego no espera a la pantalla y hacía dos imágenes en cada una: la mitad de su trabajo no se veía nunca. La app cuenta ahora las imágenes que hace de más cada juego y, si son muchas durante unos segundos, no le deja empezar la siguiente hasta la pantalla que toca. Si aun así el iPhone no llega, una imagen cada dos pantallas (25 o 30 por segundo) o, como mucho, cada tres. Estos juegos miden el tiempo que pasa, así que no van a cámara lenta.
+- A los juegos que esperan a la pantalla no se les toca: con cuatro de los capturados, la memoria queda idéntica.
+- Ajuste por juego en Pantalla, «Imágenes por segundo»: Automático (por defecto), Todas o La mitad.
+- Traductor del procesador principal: las interrupciones y la BIOS imitada van también traducidas. En Los Simpson, el código que abre y cierra las interrupciones iba siempre en el intérprete.
+- Subidas de texturas a la memoria de la consola por filas: en 32, 8 y 4 bits, entre 2 y 8 veces más rápidas.
+- «Rendimiento» lleva `imagenesJuego` (por segundo), `imagenesDeMas` y `pasoImagen`.
+- Disco de prueba propio que no espera a la pantalla (`prueba-ps2-sin-esperar.iso`).
+
+PlayStation en alta resolución: el menú de Xenogears, con el registro del usuario de la v0.109.0 (que ya enseñaba la imagen normal en su lugar).
+
+- El juego copia la escena de un sitio a otro de la memoria de vídeo y la oscurece encima. La app hacía esa copia con `blitFramebuffer`, y en el iPhone lo que se dibuja justo después en el mismo sitio no llega a verse: la escena salía sin oscurecer hasta que la app rehacía la imagen. Las copias se hacen ahora dibujando. La imagen es idéntica en 400 fotogramas de tres escenas, y con ese defecto imitado aquí, el código anterior da el fallo del registro y el nuevo no. Sin confirmar en el iPhone.
+- Las fotos para volver atrás en el modo tele se copian igual.
+
 ## 0.109.0 (23/12/2026)
 
 PlayStation en alta resolución: Xenogears seguía fallando en el menú del juego con las texturas en HD (registro del usuario con la v0.108.0). Lo que dice el registro:

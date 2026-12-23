@@ -31,7 +31,7 @@ namespace PuchiEe
 	//Un bloque como los de Play!: hasta un salto con su hueco, SYSCALL, ERET o VCALLMS
 	struct Bloque
 	{
-		u32 ini = 0;		//dirección física
+		u32 ini = 0;		//dirección de código (DirCodigo): la física en la RAM
 		u32 virt = 0;		//la del programa
 		u32 n = 0;		//instrucciones
 		u32 finEspera = 0;	//una espera de dos bloques: hasta dónde llega el segundo
@@ -86,9 +86,28 @@ namespace PuchiEe
 
 	extern CMIPS* g_ctx;
 	extern u8* g_ram;
+	extern const u8* g_bios;
 	constexpr u32 TAM_RAM = 32 << 20;
+	//La BIOS imitada de Play! (0x1FC00000): atiende las interrupciones. Aquí va detrás de la RAM (v0.110.0)
+	constexpr u32 DIR_BIOS = 0x1FC00000, TAM_BIOS = 0x4000, TAM_CODIGO = TAM_RAM + TAM_BIOS;
+	//Dónde está el código de una dirección del programa, contando la BIOS; TAM_CODIGO si no es de ninguna de las dos
+	inline u32 DirCodigo(u32 virt)
+	{
+		const u32 f = virt & 0x1FFFFFFF;
+		if(f < TAM_RAM) return f;
+		return f - DIR_BIOS < TAM_BIOS ? f - DIR_BIOS + TAM_RAM : TAM_CODIGO;
+	}
+	inline u32 Fisica(u32 dirCodigo) { return dirCodigo < TAM_RAM ? dirCodigo : dirCodigo - TAM_RAM + DIR_BIOS; }
+	inline u32 Palabra(u32 dirCodigo)
+	{
+		u32 op;
+		memcpy(&op, dirCodigo < TAM_RAM ? g_ram + dirCodigo : g_bios + (dirCodigo - TAM_RAM), 4);
+		return op;
+	}
+	//Si hay una interrupción que el procesador atendería ahora mismo
+	bool HayInterrupcion();
 
-	//El bloque que empieza en una dirección física de la RAM (se prepara si no estaba)
+	//El bloque que empieza en una dirección de código, la de DirCodigo (se prepara si no estaba)
 	Bloque* BuscaBloque(u32 fisica);
 	Bloque* PreparaBloque(u32 virt);
 	//Traduce la región que empieza en el bloque. Nulo si no se puede

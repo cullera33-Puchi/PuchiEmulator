@@ -147,6 +147,16 @@ void main() {
   gl_Position = vec4((caja.xy + q * caja.zw) / destino * 2.0 - 1.0, 0.0, 1.0);
 }`
 
+/** Un trozo de una imagen, tal cual, en otra del mismo tipo. `desde` es lo que hay del destino al origen */
+const copiaTal = (entera: boolean) => `#version 300 es
+precision highp float;
+precision highp int;
+precision highp usampler2D;
+uniform ${entera ? 'usampler2D vram' : 'sampler2D fb'};
+uniform ivec2 desde;
+out ${entera ? 'uvec4' : 'vec4'} sale;
+void main() { sale = texelFetch(${entera ? 'vram' : 'fb'}, ivec2(gl_FragCoord.xy) + desde, 0); }`
+
 /** De `vram` a `fb`. El bit de arriba va en el alfa, para que lo que no se dibuja vuelva igual; lo dibujado lo deja a 0 */
 const FS_SUBE = `#version 300 es
 precision highp float;
@@ -234,6 +244,8 @@ export class DibujoPsx {
   private pDibujo: WebGLProgram
   private readonly pSube: WebGLProgram
   private readonly pBaja: WebGLProgram
+  /** Copias tal cual, de `fb` y de `vram` */
+  private readonly pCopias: WebGLProgram[]
   private readonly pPantalla: WebGLProgram
   private readonly uniformes = new Map<WebGLProgram, Record<string, WebGLUniformLocation | null>>()
   private readonly vao: WebGLVertexArrayObject
@@ -302,6 +314,7 @@ export class DibujoPsx {
     this.pDibujo = this.programa(VS, sombreador(false), ['vram', 'paso'])
     this.pSube = this.programa(VS_CAJA, FS_SUBE, ['vram', 'escala', 'soloMascara', 'caja', 'destino'])
     this.pBaja = this.programa(VS_CAJA, FS_BAJA, ['fb', 'escala', 'caja', 'destino'])
+    this.pCopias = [this.programa(VS_CAJA, copiaTal(false), ['fb', 'desde', 'caja', 'destino']), this.programa(VS_CAJA, copiaTal(true), ['vram', 'desde', 'caja', 'destino'])]
     this.pPantalla = this.programa(VS_CAJA, FS_PANTALLA, ['fb', 'vram', 'factor', 'caja', 'destino', 'color24', 'origen', 'caja0', 'alto'])
     this.vaoVacio = gl.createVertexArray()!
     this.vao = gl.createVertexArray()!
@@ -734,31 +747,41 @@ export class DibujoPsx {
     this.bajar(sx, sy, w, h)
     this.bajar(dx, dy, w, h, !fina)
     const gl = this.gl
-    const pasa = (de: WebGLFramebuffer, por: Imagen, k: number) => {
-      // Por otra textura: el origen y el destino están en la misma
-      gl.disable(gl.SCISSOR_TEST)
-      this.texturas(false, false)
-      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, de)
-      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, por[1])
-      gl.blitFramebuffer(sx * k, sy * k, (sx + w) * k, (sy + h) * k, sx * k, sy * k, (sx + w) * k, (sy + h) * k, gl.COLOR_BUFFER_BIT, gl.NEAREST)
-      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, por[1])
-      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, de)
-      gl.blitFramebuffer(sx * k, sy * k, (sx + w) * k, (sy + h) * k, dx * k, dy * k, (dx + w) * k, (dy + h) * k, gl.COLOR_BUFFER_BIT, gl.NEAREST)
+    // Por otra textura: el origen y el destino están en la misma
+    const pasa = (entera: boolean, de: Imagen, por: Imagen, k: number) => {
+      this.tal(entera, de[0], por[1], k, sx, sy, sx, sy, w, h)
+      this.tal(entera, por[0], de[1], k, sx, sy, dx, dy, w, h)
     }
     this.copiaVram ??= this.textura(gl.R16UI, ANCHO, ALTO)
-    pasa(this.fboVram, this.copiaVram, 1)
+    pasa(true, [this.texVram, this.fboVram], this.copiaVram, 1)
     if (fina) {
       this.alzar(sx, sy, w, h)
       this.alzar(dx, dy, w, h)
       this.desproteger(dx, dy, w, h)
       this.copiaFb ??= this.textura(gl.RGBA8, ANCHO * this.escala, ALTO * this.escala)
-      pasa(this.fboFb, this.copiaFb, this.escala)
+      pasa(false, [this.texFb, this.fboFb], this.copiaFb, this.escala)
       for (let cy = dy >> 4; cy <= (dy + h - 1) >> 4; cy++) this.fino.fill(1, cy * CX + (dx >> 4), cy * CX + ((dx + w - 1) >> 4) + 1)
     } else this.cambiada(dx, dy, w, h)
     const espejo = this.espejo
     const filas = Array.from({ length: h }, (_, i) => espejo.slice((sy + i) * ANCHO + sx, (sy + i) * ANCHO + sx + w))
     filas.forEach((f, i) => espejo.set(f, (dy + i) * ANCHO + dx))
     this.hd?.copia(sx, sy, dx, dy, w, h)
+  }
+
+  /**
+   * Un trozo de una imagen en otra, dibujando (v0.110.0; `entera`, de `vram`) y no con `blitFramebuffer`: en el iPhone, lo que se dibujaba
+   * encima justo después de copiar no llegaba a verse. Xenogears oscurece así la escena en su menú, y salía sin oscurecer
+   */
+  private tal(entera: boolean, de: WebGLTexture, a: WebGLFramebuffer, k: number, sx: number, sy: number, dx: number, dy: number, w: number, h: number): void {
+    const gl = this.gl
+    const p = this.pCopias[entera ? 1 : 0]
+    this.texturas(false, false)
+    gl.activeTexture(entera ? gl.TEXTURE0 : gl.TEXTURE1)
+    gl.bindTexture(gl.TEXTURE_2D, de)
+    gl.useProgram(p)
+    gl.uniform2i(this.uniformes.get(p)!.desde, (sx - dx) * k, (sy - dy) * k)
+    this.caja(p, a, ANCHO * k, ALTO * k, dx * k, dy * k, w * k, h * k)
+    gl.bindTexture(gl.TEXTURE_2D, null)
   }
 
   // ---- Órdenes de dibujo ----
@@ -1339,8 +1362,9 @@ export class DibujoPsx {
       gl.bindFramebuffer(gl.FRAMEBUFFER, f.fb[1])
       gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_STENCIL_ATTACHMENT, gl.RENDERBUFFER, f.plantilla)
     }
-    this.copiarEntera(this.fboFb, f.fb[1], this.escala, !!f.plantilla)
-    this.copiarEntera(this.fboVram, f.vram[1], 1)
+    this.tal(false, this.texFb, f.fb[1], this.escala, 0, 0, 0, 0, ANCHO, ALTO)
+    if (f.plantilla) this.copiarPlantilla(this.fboFb, f.fb[1])
+    this.tal(true, this.texVram, f.vram[1], 1, 0, 0, 0, 0, ANCHO, ALTO)
     f.espejo.set(this.espejo)
     f.estado.set(this.estado)
     f.fino.set(this.fino)
@@ -1353,10 +1377,11 @@ export class DibujoPsx {
     const f = this.fotos[i]
     if (!f) return false
     this.n = 0
-    this.copiarEntera(f.fb[1], this.fboFb, this.escala, !!f.plantilla)
+    if (f.plantilla) this.copiarPlantilla(f.fb[1], this.fboFb)
+    this.tal(false, f.fb[0], this.fboFb, this.escala, 0, 0, 0, 0, ANCHO, ALTO)
     // Los protegidos que se han empezado a usar después de la foto
     if (!f.plantilla) this.desproteger(0, 0, ANCHO, ALTO)
-    this.copiarEntera(f.vram[1], this.fboVram, 1)
+    this.tal(true, f.vram[0], this.fboVram, 1, 0, 0, 0, 0, ANCHO, ALTO)
     this.espejo.set(f.espejo)
     if (f.hd) this.hd?.volverAFoto(f.hd)
     this.estado.set(f.estado)
@@ -1376,13 +1401,14 @@ export class DibujoPsx {
     this.fotos = []
   }
 
-  private copiarEntera(de: WebGLFramebuffer, a: WebGLFramebuffer, s: number, plantilla = false): void {
+  private copiarPlantilla(de: WebGLFramebuffer, a: WebGLFramebuffer): void {
     const gl = this.gl
+    const s = this.escala
     gl.disable(gl.SCISSOR_TEST)
     this.texturas(false, false)
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, de)
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, a)
-    gl.blitFramebuffer(0, 0, ANCHO * s, ALTO * s, 0, 0, ANCHO * s, ALTO * s, gl.COLOR_BUFFER_BIT | (plantilla ? gl.STENCIL_BUFFER_BIT : 0), gl.NEAREST)
+    gl.blitFramebuffer(0, 0, ANCHO * s, ALTO * s, 0, 0, ANCHO * s, ALTO * s, gl.STENCIL_BUFFER_BIT, gl.NEAREST)
   }
 
   /**

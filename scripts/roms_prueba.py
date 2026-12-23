@@ -976,7 +976,7 @@ def neogeo_juego_zip() -> bytes:
 # DISPFB1 y DISPLAY1) y, en cada vblank (CSR, VSINT), manda por DMA a la GIF un paquete que pinta el
 # fondo, cuyo color cambia con cada imagen, y un cuadrado verde en el centro. Sube un contador en
 # 0x00200000. Sin código ni datos de Sony: la BIOS la imita Play!.
-_R = {'zero': 0, 'v0': 2, 'v1': 3, 'a0': 4, 'a1': 5, 'a2': 6, 't0': 8, 't1': 9, 't2': 10, 't3': 11, 's0': 16, 's1': 17, 's2': 18,
+_R = {'zero': 0, 'v0': 2, 'v1': 3, 'a0': 4, 'a1': 5, 'a2': 6, 'a3': 7, 't0': 8, 't1': 9, 't2': 10, 't3': 11, 's0': 16, 's1': 17, 's2': 18,
       's3': 19, 's4': 20, 's5': 21, 's6': 22, 'ra': 31}
 PS2_BASE = 0x00100000
 PS2_PAQUETE = 0x00101000
@@ -1615,7 +1615,7 @@ def _ps2_alfa_destino() -> list:
 def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo: bool | str = False, dibujado: bool = False,
             lote: bool = False, recorte: bool = False, llamadas: bool = False, banderas: bool = False,
             cuelgue: bool = False, profundidad: bool | str = False, alfa_destino: bool = False, en_linea: int = 0,
-            espera_dos: bool = False, pantalla: bool | str = False, alfa_indice: bool = False) -> bytes:
+            espera_dos: bool = False, pantalla: bool | str = False, alfa_indice: bool = False, sin_esperar: bool = False) -> bytes:
     # Con carga, el TEST_1 vuelve a su valor antes del cuadrado verde (el último sprite deja la prueba de alfa)
     if pantalla:
         gif = _ps2_pantalla()
@@ -1664,6 +1664,9 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
         *(_ps2_lote_preparar() if lote else []),
         *(_ps2_banderas() if banderas else []),
         *(_ps2_en_linea_preparar() if en_linea else []),
+        # SetupThread, como el arranque de cualquier juego: sin hilo principal, la app no puede pararlo
+        *([('addiu', 'v1', 'zero', 0x3C), ('addu', 'a0', 'zero', 'zero'), *_li('a1', 0x00700000), *_li('a2', 0x10000),
+           *_li('a3', 0x00720000), ('syscall',), ('nop',)] if sin_esperar else []),
         ('addu', 's0', 'zero', 'zero'),
         ('lui', 's1', 0x0020),                                       # contador en 0x00200000
         *_li('s2', color),
@@ -1676,6 +1679,11 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
            'espera_dos:', ('beql', 't1', 't3', 'fuera_espera'), ('lw', 't2', 0x1000, 't0'),
            ('lw', 't1', 0x1000, 't0'), ('andi', 't1', 't1', 8), ('beq', 'zero', 'zero', 'espera_dos'), ('nop',),
            'fuera_espera:'] if espera_dos else
+          # Sin esperar a la pantalla (v0.110.0), como Los Simpson: Hit & Run: enseña cada imagen en cuanto la acaba, con
+          # un cambio de una fila (DBY), y trabaja unos 2,4 millones de ciclos en cada una (medio campo; la palabra es sll t1,t1,11)
+          [('andi', 't1', 's0', 1), ('.word', 0x00094AC0), ('ori', 't2', 'zero', 0x1400), ('sw', 't2', 0x70, 't0'),
+           ('sw', 't1', 0x74, 't0'), *_li('t1', 600_000), 'trabajo:', ('addiu', 't1', 't1', -1), ('addu', 't2', 't2', 't1'),
+           ('bne', 't1', 'zero', 'trabajo'), ('nop',)] if sin_esperar else
           ['espera:', ('lw', 't1', 0x1000, 't0'), ('andi', 't1', 't1', 8), ('beq', 't1', 'zero', 'espera'), ('nop',)]),
         ('addiu', 't1', 'zero', 8), ('sw', 't1', 0x1000, 't0'),     # borra VSINT
         ('addiu', 's0', 's0', 1), ('sw', 's0', 0, 's1'),
@@ -1715,12 +1723,12 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
 def ps2_iso(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo: bool | str = False, dibujado: bool = False,
             lote: bool = False, recorte: bool = False, llamadas: bool = False, banderas: bool = False,
             cuelgue: bool = False, profundidad: bool | str = False, alfa_destino: bool = False, en_linea: int = 0,
-            espera_dos: bool = False, pantalla: bool | str = False, alfa_indice: bool = False) -> bytes:
+            espera_dos: bool = False, pantalla: bool | str = False, alfa_indice: bool = False, sin_esperar: bool = False) -> bytes:
     """DVD en ISO 9660 (sectores de 2 KB) con SYSTEM.CNF y el programa en la raíz. Con dibujos, el de la
     prueba de carga (v0.58.0); con texturas, el de los lotes con textura (v0.58.2); con código, el que se
     reescribe a sí mismo (v0.58.3)."""
     elf = ps2_elf(dibujos, texturas, codigo, redondeo, dibujado, lote, recorte, llamadas, banderas, cuelgue,
-                  profundidad, alfa_destino, en_linea, espera_dos, pantalla, alfa_indice)
+                  profundidad, alfa_destino, en_linea, espera_dos, pantalla, alfa_indice, sin_esperar)
     cnf = b'BOOT2 = cdrom0:\\SLUS_000.01;1\r\nVER = 1.00\r\nVMODE = NTSC\r\n'
     RAIZ, CNF, ELF = 20, 21, 22
     total = ELF + (len(elf) + 2047) // 2048 + 8
@@ -1849,6 +1857,7 @@ def main() -> None:
     (SALIDA / 'prueba-ps2-enlinea.iso').write_bytes(ps2_iso(en_linea=500))
     # Espera de dos bloques (v0.73.0), como la de Manhunt 2
     (SALIDA / 'prueba-ps2-espera.iso').write_bytes(ps2_iso(espera_dos=True))
+    (SALIDA / 'prueba-ps2-sin-esperar.iso').write_bytes(ps2_iso(sin_esperar=True))
     if shutil.which('chdman'):
         chd = SALIDA / 'prueba-ps2.chd'
         chd.unlink(missing_ok=True)

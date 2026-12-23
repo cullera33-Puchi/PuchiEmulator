@@ -216,12 +216,13 @@ describe('claveImagen (v0.51.2)', () => {
 
 describe('ajustes de emulación de PlayStation 2 (v0.59.4)', () => {
   it('por defecto, redondeo como la consola y filtro de WebGL; la geometría, solo si se pide y con el redondeo puesto', () => {
-    expect(opcionesPs2(POR_DEFECTO)).toEqual({ 'play-hilos': 'si', 'play-redondeo': 'si', 'play-redondeo-vu': 'no', 'play-filtro-gl': 'si', 'play-dibujado': 'si', 'play-lotes': 'si', 'play-traductor': 'si', 'play-traductor-vu': 'si', 'play-esperas-iop': 'si', 'play-en-linea': 'si', 'play-esperas-ee': 'si' })
-    expect(opcionesPs2({ redondeoPs2: true, redondeoVuPs2: true, filtroGlPs2: false, dosHilosPs2: false, dibujadoPs2: false, lotesPs2: false })).toEqual({ 'play-hilos': 'no', 'play-redondeo': 'si', 'play-redondeo-vu': 'si', 'play-filtro-gl': 'no', 'play-dibujado': 'no', 'play-lotes': 'no', 'play-traductor': 'si', 'play-traductor-vu': 'si', 'play-esperas-iop': 'si', 'play-en-linea': 'si', 'play-esperas-ee': 'si' })
+    expect(opcionesPs2(POR_DEFECTO)).toEqual({ 'play-hilos': 'si', 'play-redondeo': 'si', 'play-redondeo-vu': 'no', 'play-filtro-gl': 'si', 'play-dibujado': 'si', 'play-lotes': 'si', 'play-traductor': 'si', 'play-traductor-vu': 'si', 'play-imagenes': 'auto', 'play-esperas-iop': 'si', 'play-en-linea': 'si', 'play-esperas-ee': 'si' })
+    expect(opcionesPs2({ redondeoPs2: true, redondeoVuPs2: true, filtroGlPs2: false, dosHilosPs2: false, dibujadoPs2: false, lotesPs2: false })).toEqual({ 'play-hilos': 'no', 'play-redondeo': 'si', 'play-redondeo-vu': 'si', 'play-filtro-gl': 'no', 'play-dibujado': 'no', 'play-lotes': 'no', 'play-traductor': 'si', 'play-traductor-vu': 'si', 'play-imagenes': 'auto', 'play-esperas-iop': 'si', 'play-en-linea': 'si', 'play-esperas-ee': 'si' })
     // Las esperas del IOP (v0.69.0), las funciones en línea (v0.72.0) y las esperas del EE (v0.73.0) se pueden quitar
     expect(opcionesPs2({ esperasIopPs2: false, enLineaPs2: false, esperasEePs2: false })).toMatchObject({ 'play-esperas-iop': 'no', 'play-en-linea': 'no', 'play-esperas-ee': 'no' })
     // El traductor propio del procesador (v0.96.0) se puede quitar
     expect(opcionesPs2({ traductorPs2: false })).toMatchObject({ 'play-traductor': 'no', 'play-traductor-vu': 'si' })
+    expect(opcionesPs2({ imagenesPs2: 'mitad' })).toMatchObject({ 'play-imagenes': 'mitad' })
     expect(opcionesPs2({ traductorVuPs2: false })).toMatchObject({ 'play-traductor': 'si', 'play-traductor-vu': 'no' })
     // Los dos ajustes en pruebas que cerraban la app ya no existen (v0.73.0)
     expect(Object.keys(opcionesPs2(POR_DEFECTO))).not.toContain('play-lotes-iop')

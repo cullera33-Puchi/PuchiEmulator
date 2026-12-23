@@ -229,6 +229,22 @@
 			printf("\n");
 		}
 	}
+	extern std::unordered_map<u32, u32> g_quien[4];
+	//Cuántas veces se ha hecho cada bloque en el intérprete, agrupado: el número que más se repite dice cuántas
+	//imágenes ha preparado el juego en ese tiempo
+	void Veces()
+	{
+		std::unordered_map<u32, u32> h;
+		for(auto& q : g_quien[0])
+			if(Bloque* b = BuscaBloque(DirCodigo(q.first))) if(b->n) h[q.second / b->n]++;
+		std::vector<std::pair<u32, u32>> v;
+		for(auto& x : h) v.push_back({x.second, x.first});
+		std::sort(v.rbegin(), v.rend());
+		printf("  veces (bloques):");
+		for(size_t i = 0; i < 16 && i < v.size(); i++) printf(" %u (%u)", v[i].second, v[i].first);
+		printf("\n");
+	}
+
 	u32 PruebaAzar(u32 semilla, u32 cuantas, u32 enseña)
 	{
 		auto& e = g_ctx->m_State;
@@ -309,9 +325,9 @@
 						}
 				if(!quita) break;
 			}
-			g_vuelca = true;
+			g_vuelca = 1;
 			if(!prueba()) printf("(ya no sale distinto)\n");
-			g_vuelca = false;
+			g_vuelca = 0;
 			printf("--- semilla %u: %s ciclos %lld y %lld\n", s, cero ? "cambia r0 o vf0" : fin ? "" : "no acaba", c1, c2);
 			const u32* x = reinterpret_cast<const u32*>(&uno); const u32* y = reinterpret_cast<const u32*>(&dos); const u32* z = reinterpret_cast<const u32*>(&antes);
 			for(u32 i = 0; i < sizeof(uno) / 4; i++)

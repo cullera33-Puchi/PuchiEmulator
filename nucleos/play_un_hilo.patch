@@ -1159,7 +1159,7 @@ index a152ce2..18ec744 100644
  	case CMemoryMap::MEMORYMAP_TYPE_FUNCTION:
  		for(unsigned int i = 0; i < 4; i++)
 diff --git a/Source/PS2VM.cpp b/Source/PS2VM.cpp
-index 5c8ded9..89b4a3c 100644
+index 5c8ded9..1156989 100644
 --- a/Source/PS2VM.cpp
 +++ b/Source/PS2VM.cpp
 @@ -2,6 +2,7 @@
@@ -1245,7 +1245,7 @@ index 5c8ded9..89b4a3c 100644
  void CPS2VM::Destroy()
  {
  	m_mailBox.SendCall(std::bind(&CPS2VM::DestroyImpl, this));
-@@ -713,6 +778,36 @@ void CPS2VM::DestroySoundHandlerImpl()
+@@ -713,6 +778,44 @@ void CPS2VM::DestroySoundHandlerImpl()
  	m_soundHandler = nullptr;
  }
  
@@ -1279,10 +1279,18 @@ index 5c8ded9..89b4a3c 100644
 +#define PUCHI_CRONO(parte)
 +#endif
 +
++#ifdef __EMSCRIPTEN__
++//PuchiEmulator (v0.110.0): cuánto trabajo cabe en cada porción del procesador, en tantos por ciento. Play! cuenta un
++//ciclo por instrucción, y el de verdad hace menos (fallos de caché, esperas de la memoria). Con menos del 100 %, cada
++//instrucción dura más: los relojes, las interrupciones, la VU y el IOP siguen a su hora, y el juego dibuja menos
++//imágenes en lugar de ir entero más despacio
++std::atomic<uint32> g_puchiEeRitmo(100);
++#endif
++
  void CPS2VM::UpdateEe()
  {
  #ifdef PROFILE
-@@ -721,7 +816,12 @@ void CPS2VM::UpdateEe()
+@@ -721,7 +824,21 @@ void CPS2VM::UpdateEe()
  
  	while(m_eeExecutionTicks > 0)
  	{
@@ -1290,13 +1298,22 @@ index 5c8ded9..89b4a3c 100644
 +		int executed;
 +		{
 +			PUCHI_CRONO(0);
-+			executed = m_ee->ExecuteCpu(m_singleStepEe ? 1 : m_eeExecutionTicks);
++#ifdef __EMSCRIPTEN__
++			const uint32 ritmo = g_puchiEeRitmo;
++			if(ritmo != 100)
++			{
++				executed = m_ee->ExecuteCpu(std::max<int>(1, static_cast<int>(static_cast<int64>(m_eeExecutionTicks) * ritmo / 100)));
++				executed = static_cast<int>(static_cast<int64>(executed) * 100 / ritmo);
++			}
++			else
++#endif
++				executed = m_ee->ExecuteCpu(m_singleStepEe ? 1 : m_eeExecutionTicks);
 +		}
 +		PUCHI_CRONO(1);
  		if(m_ee->IsCpuIdle())
  		{
  			m_cpuUtilisation.eeIdleTicks += (m_eeExecutionTicks - executed);
-@@ -729,12 +829,21 @@ void CPS2VM::UpdateEe()
+@@ -729,12 +846,21 @@ void CPS2VM::UpdateEe()
  		}
  		m_cpuUtilisation.eeTotalTicks += executed;
  
@@ -1321,7 +1338,7 @@ index 5c8ded9..89b4a3c 100644
  		m_hblankTicks -= executed;
  		m_vblankTicks -= executed;
  
-@@ -745,6 +854,52 @@ void CPS2VM::UpdateEe()
+@@ -745,6 +871,52 @@ void CPS2VM::UpdateEe()
  	}
  }
  
@@ -1374,7 +1391,7 @@ index 5c8ded9..89b4a3c 100644
  void CPS2VM::UpdateIop()
  {
  #ifdef PROFILE
-@@ -753,7 +908,19 @@ void CPS2VM::UpdateIop()
+@@ -753,7 +925,19 @@ void CPS2VM::UpdateIop()
  
  	while(m_iopExecutionTicks > 0)
  	{
@@ -1394,7 +1411,7 @@ index 5c8ded9..89b4a3c 100644
  		if(m_iop->IsCpuIdle())
  		{
  			m_cpuUtilisation.iopIdleTicks += (m_iopExecutionTicks - executed);
-@@ -773,6 +940,7 @@ void CPS2VM::UpdateIop()
+@@ -773,6 +957,7 @@ void CPS2VM::UpdateIop()
  
  void CPS2VM::UpdateSpu()
  {
@@ -2929,7 +2946,7 @@ index 0e8ab92..4fbc1ad 100644
  	BasicBlockPtr BlockFactory(CMIPS&, uint32, uint32) override;
  
 diff --git a/Source/ee/Ee_SubSystem.cpp b/Source/ee/Ee_SubSystem.cpp
-index ba72195..a2527c8 100644
+index ba72195..0d80a1c 100644
 --- a/Source/ee/Ee_SubSystem.cpp
 +++ b/Source/ee/Ee_SubSystem.cpp
 @@ -1,4 +1,5 @@
@@ -2938,7 +2955,17 @@ index ba72195..a2527c8 100644
  #include "EeExecutor.h"
  #include "VuExecutor.h"
  #include "AppConfig.h"
-@@ -134,6 +135,8 @@ CSubSystem::CSubSystem(uint8* iopRam, CIopBios& iopBios)
+@@ -9,6 +10,9 @@
+ #include "../iop/IopBios.h"
+ #include "Vif.h"
+ #include "placeholder_def.h"
++#ifdef __EMSCRIPTEN__
++#include "EePuente.h"
++#endif
+ 
+ using namespace Ee;
+ 
+@@ -134,6 +138,8 @@ CSubSystem::CSubSystem(uint8* iopRam, CIopBios& iopBios)
  	//Vector Unit 1 context setup
  	{
  		m_VU1.m_executor = std::make_unique<CVuExecutor>(m_VU1, PS2::MICROMEM1SIZE);
@@ -2947,7 +2974,23 @@ index ba72195..a2527c8 100644
  
  		m_VU1.m_pMemoryMap->InsertReadMap(0x00000000, 0x00003FFF, m_vuMem1, 0x00);
  		m_VU1.m_pMemoryMap->InsertReadMap(0x00008000, 0x00008FFF, std::bind(&CSubSystem::Vu1IoPortReadHandler, this, PLACEHOLDER_1), 0x01);
-@@ -235,6 +238,11 @@ void CSubSystem::Reset(uint32 ramSize)
+@@ -161,6 +167,15 @@ CSubSystem::CSubSystem(uint8* iopRam, CIopBios& iopBios)
+ 	m_ipu.SetDMA3ReceiveHandler(std::bind(&CDMAC::ResumeDMA3, &m_dmac, PLACEHOLDER_1, PLACEHOLDER_2));
+ 
+ 	m_os = new CPS2OS(m_EE, m_ram, m_bios, m_spr, m_gs, m_sif, iopBios);
++#ifdef __EMSCRIPTEN__
++	//PuchiEmulator (v0.110.0): el traductor propio hace también la BIOS imitada, y tras un `ei` solo sale si hay algo
++	PuchiEe::PonConsola(
++	    m_bios, [](void* p) {
++		    auto s = static_cast<CSubSystem*>(p);
++		    return s->m_intc.IsInterruptPending() || s->m_dmac.IsInterruptPending();
++	    },
++	    this);
++#endif
+ 	m_OnRequestInstructionCacheFlushConnection = m_os->OnRequestInstructionCacheFlush.Connect(std::bind(&CSubSystem::FlushInstructionCache, this));
+ 
+ 	SetupEePageTable();
+@@ -235,10 +250,20 @@ void CSubSystem::Reset(uint32 ramSize)
  	m_isIdle = false;
  }
  
@@ -2959,7 +3002,16 @@ index ba72195..a2527c8 100644
  int CSubSystem::ExecuteCpu(int quota)
  {
  	m_isIdle = false;
-@@ -252,6 +260,22 @@ int CSubSystem::ExecuteCpu(int quota)
+ 	int executed = 0;
++	if(m_puchiPide && !m_EE.m_State.nHasException && !m_EE.m_State.callMsEnabled && m_os->PuchiAparcar())
++	{
++		m_puchiPide = false;
++		m_puchiAparcado = true;
++	}
+ 	if(m_EE.m_State.callMsEnabled)
+ 	{
+ 		if(m_vpu0->IsVuReady())
+@@ -252,6 +277,22 @@ int CSubSystem::ExecuteCpu(int quota)
  	{
  		executed = (quota - m_EE.m_executor->Execute(quota));
  	}
@@ -2982,7 +3034,72 @@ index ba72195..a2527c8 100644
  	if(m_EE.m_State.nHasException)
  	{
  		switch(m_EE.m_State.nHasException)
-@@ -395,6 +419,7 @@ void CSubSystem::LoadState(Framework::CZipArchiveReader& archive)
+@@ -348,8 +389,64 @@ void CSubSystem::CountTicks(int ticks)
+ 	CheckPendingInterrupts();
+ }
+ 
++//PuchiEmulator (v0.110.0): muchos juegos enseñan cada imagen en cuanto la acaban, sin esperar a la pantalla. En la
++//consola, con la memoria y las unidades vectoriales de verdad, da igual: casi nunca les da tiempo a más de una por
++//pantalla. Aquí el procesador va más suelto y Los Simpson: Hit & Run hacía dos por campo de vídeo: la mitad de su
++//trabajo no se veía nunca. Un juego pone los registros de la pantalla (DISPFB) al acabar cada imagen, aunque no
++//cambien. Cuando lo hace antes de que pasen `g_puchiPaso` campos desde la anterior, el hilo espera a que pasen. Con 0 no
++//se frena a nadie, y así empieza: la app cuenta cuántas hace el juego en el mismo campo (`g_puchiRepetidas`) y, si son
++//muchas durante un rato, sabe que no espera a la pantalla y pone 1. Con 2 o más, solo se frenan las que llegan lejos del
++//principio del campo, que son las de los juegos que miden el tiempo que pasa y no van más despacio con menos imágenes;
++//con 256 más, todas, porque lo ha pedido el usuario
++std::atomic<uint32> g_puchiPaso(0);
++std::atomic<uint32> g_puchiImagenes(0);
++std::atomic<uint32> g_puchiRepetidas(0);
++static constexpr uint32 PUCHI_JUNTO_A_LA_PANTALLA = PS2::EE_CLOCK_FREQ / 60 / 10;
++static constexpr uint32 PUCHI_DIBUJO_MINIMO = 128;
++
++void CSubSystem::PuchiImagen(uint32 circuito)
++{
++	//Con los dos circuitos a la vez, cuenta uno
++	if((circuito != m_puchiCircuito) && (m_puchiCampo - m_puchiCircuitoCampo < 60)) return;
++	m_puchiCircuito = circuito;
++	m_puchiCircuitoCampo = m_puchiCampo;
++	//Escribirlos otra vez sin haber dibujado nada no es otra imagen
++	if(m_gif.m_puchiRecibido - m_puchiRecibido < PUCHI_DIBUJO_MINIMO) return;
++	m_puchiRecibido = m_gif.m_puchiRecibido;
++	g_puchiImagenes++;
++	//Desde una interrupción, la de la pantalla casi siempre: el juego ya la espera
++	if(m_EE.m_State.nCOP0[CCOP_SCU::STATUS] & CMIPS::STATUS_EXL)
++	{
++		m_puchiUltima = m_puchiCampo;
++		return;
++	}
++	const uint32 pasados = m_puchiCampo - m_puchiUltima;
++	if(pasados == 0) g_puchiRepetidas++;
++	uint32 paso = g_puchiPaso;
++	const bool todas = (paso & 0x100) != 0;
++	paso &= 0xFF;
++	if(!todas && (m_EE.m_State.nCOP0[CCOP_SCU::COUNT] - m_puchiCuenta < PUCHI_JUNTO_A_LA_PANTALLA)) paso = std::min<uint32>(paso, 1);
++	if(pasados >= paso)
++	{
++		m_puchiUltima = m_puchiCampo;
++		return;
++	}
++	m_puchiHasta = m_puchiUltima + paso;
++	m_puchiUltima = m_puchiHasta;
++	m_puchiPide = true;
++	if(m_EE.m_State.nHasException == MIPS_EXCEPTION_NONE) m_EE.m_State.nHasException = MIPS_EXCEPTION_CHECKPENDINGINT;
++}
++
+ void CSubSystem::NotifyVBlankStart()
+ {
++	m_puchiCampo++;
++	m_puchiCuenta = m_EE.m_State.nCOP0[CCOP_SCU::COUNT];
++	if((m_puchiAparcado || m_puchiPide) && (static_cast<int32>(m_puchiCampo - m_puchiHasta) >= 0))
++	{
++		m_puchiPide = false;
++		if(m_puchiAparcado) m_os->PuchiDespertar();
++		m_puchiAparcado = false;
++	}
+ 	m_timer.NotifyVBlankStart();
+ 	m_intc.AssertLine(CINTC::INTC_LINE_VBLANK_START);
+ 	m_os->GetLibMc2().NotifyVBlankStart();
+@@ -395,6 +492,7 @@ void CSubSystem::LoadState(Framework::CZipArchiveReader& archive)
  	m_EE.m_executor->ClearActiveBlocksInRange(0, PS2::EE_RAM_SIZE, false);
  	m_vpu0->GetContext().m_executor->ClearActiveBlocksInRange(0, PS2::MICROMEM0SIZE, false);
  	m_vpu1->GetContext().m_executor->ClearActiveBlocksInRange(0, PS2::MICROMEM1SIZE, false);
@@ -2990,6 +3107,83 @@ index ba72195..a2527c8 100644
  
  	archive.BeginReadFile(STATE_EE)->Read(&m_EE.m_State, sizeof(MIPSSTATE));
  	archive.BeginReadFile(STATE_VU0)->Read(&m_VU0.m_State, sizeof(MIPSSTATE));
+@@ -415,6 +513,12 @@ void CSubSystem::LoadState(Framework::CZipArchiveReader& archive)
+ 	m_gif.LoadState(archive);
+ 	m_ipu.LoadState(archive);
+ 	m_os->GetLibMc2().LoadState(archive);
++
++	//Si el estado se guardó con un hilo esperando a la pantalla, sigue
++	m_puchiPide = m_puchiAparcado = false;
++	m_puchiUltima = m_puchiCampo - 60;
++	m_puchiCuenta = m_EE.m_State.nCOP0[CCOP_SCU::COUNT];
++	m_os->PuchiDespertar();
+ }
+ 
+ void CSubSystem::SetupEePageTable()
+@@ -587,6 +691,8 @@ uint32 CSubSystem::IOPortWriteHandler(uint32 nAddress, uint32 nData)
+ 		if(m_gs != NULL)
+ 		{
+ 			m_gs->WritePrivRegister(nAddress, nData);
++			if(nAddress == CGSHandler::GS_DISPFB1 + 4) PuchiImagen(0);
++			if(nAddress == CGSHandler::GS_DISPFB2 + 4) PuchiImagen(1);
+ 		}
+ 	}
+ 	else
+diff --git a/Source/ee/Ee_SubSystem.h b/Source/ee/Ee_SubSystem.h
+index 8628a45..fecd008 100644
+--- a/Source/ee/Ee_SubSystem.h
++++ b/Source/ee/Ee_SubSystem.h
+@@ -104,6 +104,7 @@ namespace Ee
+ 		void ExecuteIpu();
+ 
+ 		void CheckPendingInterrupts();
++		void PuchiImagen(uint32);
+ 
+ 		void FlushInstructionCache();
+ 
+@@ -113,6 +114,17 @@ namespace Ee
+ 		StatusRegisterCheckerMap m_statusRegisterCheckers;
+ 		bool m_isIdle = false;
+ 
++		//PuchiEmulator (v0.110.0), ver PuchiImagen
++		uint32 m_puchiCampo = 60;      //campos de vídeo desde que se abrió (60 más: la primera imagen no llega pronto)
++		uint32 m_puchiCuenta = 0;      //el reloj del procesador al empezar este
++		uint32 m_puchiUltima = 0;      //en cuál se enseñó la última imagen
++		uint32 m_puchiHasta = 0;       //el hilo está aparcado hasta ese
++		uint32 m_puchiCircuito = 0;    //el que marca cada imagen (DISPFB1 o DISPFB2), y cuándo fue la última
++		uint32 m_puchiCircuitoCampo = 0;
++		uint32 m_puchiRecibido = 0;    //lo que había recibido la GIF al enseñarla
++		bool m_puchiPide = false;
++		bool m_puchiAparcado = false;
++
+ 		CMA_VU m_MAVU0;
+ 		CMA_VU m_MAVU1;
+ 		CMA_EE m_EEArch;
+diff --git a/Source/ee/GIF.cpp b/Source/ee/GIF.cpp
+index f6e90ac..e855f48 100644
+--- a/Source/ee/GIF.cpp
++++ b/Source/ee/GIF.cpp
+@@ -407,6 +407,7 @@ uint32 CGIF::ProcessSinglePacket(const uint8* memory, uint32 memorySize, uint32
+ 	CLog::GetInstance().Print(LOG_NAME, "Processed 0x%08X bytes.\r\n", address - start);
+ #endif
+ 
++	m_puchiRecibido += address - start;
+ 	return address - start;
+ }
+ 
+diff --git a/Source/ee/GIF.h b/Source/ee/GIF.h
+index 2713062..66f8a67 100644
+--- a/Source/ee/GIF.h
++++ b/Source/ee/GIF.h
+@@ -69,6 +69,8 @@ public:
+ 	void LoadState(Framework::CZipArchiveReader&);
+ 	void SaveState(Framework::CZipArchiveWriter&);
+ 
++	uint32 m_puchiRecibido = 0; //PuchiEmulator (v0.110.0): bytes desde que se abrió, para saber si se ha dibujado algo
++
+ private:
+ 	enum
+ 	{
 diff --git a/Source/ee/INTC.cpp b/Source/ee/INTC.cpp
 index c19c77c..9440f82 100644
 --- a/Source/ee/INTC.cpp
@@ -3052,7 +3246,7 @@ index 09e3ccc..5950db8 100644
  	operandSet.readElemF0 = VUShared::MakeDestFromComponent(fsf);
  }
 diff --git a/Source/ee/PS2OS.cpp b/Source/ee/PS2OS.cpp
-index b6a0efe..124aad3 100644
+index b6a0efe..402148c 100644
 --- a/Source/ee/PS2OS.cpp
 +++ b/Source/ee/PS2OS.cpp
 @@ -1,3 +1,4 @@
@@ -3060,7 +3254,68 @@ index b6a0efe..124aad3 100644
  #include <cstring>
  #include <stddef.h>
  #include <stdlib.h>
-@@ -3175,6 +3176,11 @@ void CPS2OS::sc_GetMemorySize()
+@@ -1460,6 +1461,48 @@ void CPS2OS::ResumeThread(uint32 threadId)
+ 	LinkThread(threadId);
+ }
+ 
++//PuchiEmulator (v0.110.0): el hilo que ha enseñado una imagen espera a que pase la pantalla (Ee_SubSystem.cpp). Es una
++//espera más, como la de un semáforo, con un número que no es de ninguno: las interrupciones y los demás hilos siguen.
++//El número va en la memoria de la consola: tras cargar un estado se sabe a quién hay que despertar
++static constexpr uint32 PUCHI_APARCADO = 0x50554348;
++
++bool CPS2OS::PuchiAparcar()
++{
++	constexpr uint32 mascara = CMIPS::STATUS_EXL | INTERRUPTS_ENABLED_MASK;
++	if((m_ee.m_State.nCOP0[CCOP_SCU::STATUS] & mascara) != INTERRUPTS_ENABLED_MASK) return false;
++	if((m_currentThreadId == 0) || (m_currentThreadId == m_idleThreadId)) return false;
++	auto thread = m_threads[m_currentThreadId];
++	if(!thread || (thread->status != THREAD_RUNNING) || (thread->semaWait != 0)) return false;
++	thread->status = THREAD_WAITING;
++	thread->semaWait = PUCHI_APARCADO;
++	UnlinkThread(m_currentThreadId);
++	ThreadShakeAndBake();
++	return true;
++}
++
++void CPS2OS::PuchiDespertar()
++{
++	bool alguno = false;
++	for(uint32 i = 1; i < MAX_THREAD; i++)
++	{
++		auto thread = m_threads[i];
++		if(!thread || (thread->semaWait != PUCHI_APARCADO)) continue;
++		if((thread->status != THREAD_WAITING) && (thread->status != THREAD_SUSPENDED_WAITING)) continue;
++		thread->semaWait = 0;
++		if(thread->status == THREAD_WAITING)
++		{
++			thread->status = THREAD_RUNNING;
++			LinkThread(i);
++			alguno = true;
++		}
++		else
++		{
++			thread->status = THREAD_SUSPENDED;
++		}
++	}
++	if(alguno) ThreadShakeAndBake();
++}
++
+ void CPS2OS::UpdateTLBEnabledState()
+ {
+ 	bool TLBenabled = (m_tlblExceptionHandler != 0) || (m_tlbsExceptionHandler != 0);
+@@ -2154,7 +2197,10 @@ void CPS2OS::sc_TerminateThread()
+ 		break;
+ 	case THREAD_WAITING:
+ 	case THREAD_SUSPENDED_WAITING:
+-		SemaUnlinkThread(thread->semaWait, id);
++		if(thread->semaWait == PUCHI_APARCADO)
++			thread->semaWait = 0;
++		else
++			SemaUnlinkThread(thread->semaWait, id);
+ 		break;
+ 	default:
+ 		assert(0);
+@@ -3175,6 +3221,11 @@ void CPS2OS::sc_GetMemorySize()
  //System Call Handler
  //////////////////////////////////////////////////
  
@@ -3072,7 +3327,7 @@ index b6a0efe..124aad3 100644
  void CPS2OS::HandleSyscall()
  {
  	uint32 searchAddress = m_ee.m_State.nCOP0[CCOP_SCU::EPC];
-@@ -3189,6 +3195,9 @@ void CPS2OS::HandleSyscall()
+@@ -3189,6 +3240,9 @@ void CPS2OS::HandleSyscall()
  	}
  
  	uint32 func = m_ee.m_State.nGPR[CMIPS::V1].nV[0];
@@ -3082,6 +3337,19 @@ index b6a0efe..124aad3 100644
  
  	if(func == SYSCALL_CUSTOM_RESCHEDULE)
  	{
+diff --git a/Source/ee/PS2OS.h b/Source/ee/PS2OS.h
+index 8dab342..25fbcf0 100644
+--- a/Source/ee/PS2OS.h
++++ b/Source/ee/PS2OS.h
+@@ -52,6 +52,8 @@ public:
+ 
+ 	uint32 SuspendCurrentThread();
+ 	void ResumeThread(uint32);
++	bool PuchiAparcar();
++	void PuchiDespertar();
+ 
+ 	uint8* GetStructPtr(uint32) const;
+ 
 diff --git a/Source/ee/SIF.cpp b/Source/ee/SIF.cpp
 index 0a65c8a..55b72d3 100644
 --- a/Source/ee/SIF.cpp
@@ -5377,10 +5645,18 @@ index 01a1217..ed96b9b 100644
  	if(!texture)
  	{
 diff --git a/Source/gs/GSHandler.cpp b/Source/gs/GSHandler.cpp
-index 57e58ba..4d9afa2 100644
+index 57e58ba..240bbb4 100644
 --- a/Source/gs/GSHandler.cpp
 +++ b/Source/gs/GSHandler.cpp
-@@ -60,7 +60,13 @@
+@@ -9,6 +9,7 @@
+ #include "../ee/INTC.h"
+ #include "GSHandler.h"
+ #include "GsPixelFormats.h"
++#include "PuchiTexeles.h"
+ #include "string_format.h"
+ #include "ThreadUtils.h"
+ 
+@@ -60,7 +61,13 @@
  #define LOG_NAME ("gs")
  
  CGSHandler::CGSHandler(bool gsThreaded)
@@ -5394,20 +5670,38 @@ index 57e58ba..4d9afa2 100644
  {
  	RegisterPreferences();
  
-@@ -90,6 +96,12 @@ CGSHandler::CGSHandler(bool gsThreaded)
- 	m_transferWriteHandlers[PSMT8H] = &CGSHandler::TransferWriteHandlerPSMT8H;
- 	m_transferWriteHandlers[PSMT4HL] = &CGSHandler::TransferWriteHandlerPSMT4H<24, 0x0F000000>;
- 	m_transferWriteHandlers[PSMT4HH] = &CGSHandler::TransferWriteHandlerPSMT4H<28, 0xF0000000>;
+@@ -81,15 +88,21 @@ CGSHandler::CGSHandler(bool gsThreaded)
+ 		m_transferReadHandlers[i] = &CGSHandler::TransferReadHandlerInvalid;
+ 	}
+ 
+-	m_transferWriteHandlers[PSMCT32] = &CGSHandler::TransferWriteHandlerGeneric<CGsPixelFormats::STORAGEPSMCT32>;
+-	m_transferWriteHandlers[PSMCT24] = &CGSHandler::TransferWriteHandlerPSMCT24;
+-	m_transferWriteHandlers[PSMCT16] = &CGSHandler::TransferWriteHandlerGeneric<CGsPixelFormats::STORAGEPSMCT16>;
+-	m_transferWriteHandlers[PSMCT16S] = &CGSHandler::TransferWriteHandlerGeneric<CGsPixelFormats::STORAGEPSMCT16S>;
+-	m_transferWriteHandlers[PSMT8] = &CGSHandler::TransferWriteHandlerGeneric<CGsPixelFormats::STORAGEPSMT8>;
+-	m_transferWriteHandlers[PSMT4] = &CGSHandler::TransferWriteHandlerPSMT4;
+-	m_transferWriteHandlers[PSMT8H] = &CGSHandler::TransferWriteHandlerPSMT8H;
+-	m_transferWriteHandlers[PSMT4HL] = &CGSHandler::TransferWriteHandlerPSMT4H<24, 0x0F000000>;
+-	m_transferWriteHandlers[PSMT4HH] = &CGSHandler::TransferWriteHandlerPSMT4H<28, 0xF0000000>;
++	m_transferWriteHandlers[PSMCT32] = &CGSHandler::PuchiTransferWrite<CGsPixelFormats::STORAGEPSMCT32>;
++	m_transferWriteHandlers[PSMCT24] = &CGSHandler::PuchiTransferWriteParte<CGsPixelFormats::STORAGEPSMCT32, 0x00FFFFFF>;
++	m_transferWriteHandlers[PSMCT16] = &CGSHandler::PuchiTransferWrite<CGsPixelFormats::STORAGEPSMCT16>;
++	m_transferWriteHandlers[PSMCT16S] = &CGSHandler::PuchiTransferWrite<CGsPixelFormats::STORAGEPSMCT16S>;
++	m_transferWriteHandlers[PSMT8] = &CGSHandler::PuchiTransferWrite<CGsPixelFormats::STORAGEPSMT8>;
++	m_transferWriteHandlers[PSMT4] = &CGSHandler::PuchiTransferWrite<CGsPixelFormats::STORAGEPSMT4>;
++	m_transferWriteHandlers[PSMT8H] = &CGSHandler::PuchiTransferWriteParte<CGsPixelFormats::STORAGEPSMCT32, 0xFF000000>;
++	m_transferWriteHandlers[PSMT4HL] = &CGSHandler::PuchiTransferWriteParte<CGsPixelFormats::STORAGEPSMCT32, 0x0F000000>;
++	m_transferWriteHandlers[PSMT4HH] = &CGSHandler::PuchiTransferWriteParte<CGsPixelFormats::STORAGEPSMCT32, 0xF0000000>;
 +	//PuchiEmulator (v0.68.0): las subidas en formato de profundidad se escribían en ningún sitio (Shin Megami Tensei:
 +	//Nocturne sube así la profundidad del escenario en cada imagen)
-+	m_transferWriteHandlers[PSMZ32] = &CGSHandler::TransferWriteHandlerGeneric<CGsPixelFormats::STORAGEPSMZ32>;
-+	m_transferWriteHandlers[PSMZ24] = &CGSHandler::TransferWriteHandlerPuchiZ24;
-+	m_transferWriteHandlers[PSMZ16] = &CGSHandler::TransferWriteHandlerGeneric<CGsPixelFormats::STORAGEPSMZ16>;
-+	m_transferWriteHandlers[PSMZ16S] = &CGSHandler::TransferWriteHandlerGeneric<CGsPixelFormats::STORAGEPSMZ16S>;
++	m_transferWriteHandlers[PSMZ32] = &CGSHandler::PuchiTransferWrite<CGsPixelFormats::STORAGEPSMZ32>;
++	m_transferWriteHandlers[PSMZ24] = &CGSHandler::PuchiTransferWriteParte<CGsPixelFormats::STORAGEPSMZ32, 0x00FFFFFF>;
++	m_transferWriteHandlers[PSMZ16] = &CGSHandler::PuchiTransferWrite<CGsPixelFormats::STORAGEPSMZ16>;
++	m_transferWriteHandlers[PSMZ16S] = &CGSHandler::PuchiTransferWrite<CGsPixelFormats::STORAGEPSMZ16S>;
  
  	m_transferReadHandlers[PSMCT32] = &CGSHandler::TransferReadHandlerGeneric<CGsPixelFormats::STORAGEPSMCT32>;
  	m_transferReadHandlers[PSMCT24] = &CGSHandler::TransferReadHandler24<CGsPixelFormats::STORAGEPSMCT32>;
-@@ -100,18 +112,28 @@ CGSHandler::CGSHandler(bool gsThreaded)
+@@ -100,18 +113,28 @@ CGSHandler::CGSHandler(bool gsThreaded)
  	m_transferReadHandlers[PSMZ24] = &CGSHandler::TransferReadHandler24<CGsPixelFormats::STORAGEPSMZ32>;
  	m_transferReadHandlers[PSMZ16S] = &CGSHandler::TransferReadHandlerGeneric<CGsPixelFormats::STORAGEPSMZ16S>;
  
@@ -5436,7 +5730,7 @@ index 57e58ba..4d9afa2 100644
  	{
  		SendGSCall([this]() { m_threadDone = true; });
  		m_thread.join();
-@@ -338,23 +360,28 @@ void CGSHandler::Copy(CGSHandler* source)
+@@ -338,23 +361,28 @@ void CGSHandler::Copy(CGSHandler* source)
  
  void CGSHandler::TriggerFrameDump(const FrameDumpCallback& frameDumpCallback)
  {
@@ -5468,7 +5762,7 @@ index 57e58ba..4d9afa2 100644
  	}
  	else if(m_frameDumpCallback)
  	{
-@@ -366,6 +393,12 @@ void CGSHandler::UpdateFrameDumpState()
+@@ -366,6 +394,12 @@ void CGSHandler::UpdateFrameDumpState()
  		memcpy(m_frameDump->GetInitialGsRam(), GetRam(), RAMSIZE);
  		memcpy(m_frameDump->GetInitialGsRegisters(), GetRegisters(), CGSHandler::REGISTER_MAX * sizeof(uint64));
  		m_frameDump->SetInitialSMODE2(GetSMODE2());
@@ -5481,7 +5775,7 @@ index 57e58ba..4d9afa2 100644
  	}
  #endif
  }
-@@ -635,7 +668,7 @@ void CGSHandler::FeedImageData(const void* data, uint32 length)
+@@ -635,7 +669,7 @@ void CGSHandler::FeedImageData(const void* data, uint32 length)
  
  	SendGSCall(
  	    [this, imageData, length]() {
@@ -5490,7 +5784,7 @@ index 57e58ba..4d9afa2 100644
  		    if(m_frameDump)
  		    {
  			    m_frameDump->AddImagePacket(imageData, length);
-@@ -657,8 +690,9 @@ void CGSHandler::ProcessWriteBuffer(const CGsPacketMetadata* metadata)
+@@ -657,8 +691,9 @@ void CGSHandler::ProcessWriteBuffer(const CGsPacketMetadata* metadata)
  {
  	assert(m_writeBufferProcessIndex <= m_writeBufferSize);
  	assert(m_writeBufferSubmitIndex <= m_writeBufferProcessIndex);
@@ -5502,7 +5796,98 @@ index 57e58ba..4d9afa2 100644
  	{
  		SendGSCall(
  		    [this,
-@@ -1037,6 +1071,38 @@ bool CGSHandler::TransferWriteHandlerPSMCT24(const void* pData, uint32 nLength)
+@@ -954,6 +989,7 @@ void CGSHandler::BeginTransfer()
+ void CGSHandler::BeginTransferWrite()
+ {
+ 	m_trxCtx.nDirty = false;
++	m_puchiResto = m_puchiRestos = 0;
+ }
+ 
+ void CGSHandler::TransferWrite(const uint8* imageData, uint32 length)
+@@ -968,6 +1004,65 @@ bool CGSHandler::TransferWriteHandlerInvalid(const void* pData, uint32 nLength)
+ 	return false;
+ }
+ 
++//PuchiEmulator (v0.110.0): por filas (PuchiTexeles.h). Las de Play!, de abajo, quedan para comparar en el banco
++#define PUCHI_SUBIDA(s)                                                                                                   \
++	auto trxPos = make_convertible<TRXPOS>(m_nReg[GS_REG_TRXPOS]);                                                        \
++	auto trxReg = make_convertible<TRXREG>(m_nReg[GS_REG_TRXREG]);                                                        \
++	auto trxBuf = make_convertible<BITBLTBUF>(m_nReg[GS_REG_BITBLTBUF]);                                                  \
++	PuchiTexeles::Subida s{m_pRAM, trxBuf.GetDstPtr(), trxBuf.nDstWidth, trxPos.nDSAX, trxPos.nDSAY, trxReg.nRRW, trxReg.nRRH, m_trxCtx.nRRX, m_trxCtx.nRRY}
++
++template <typename Storage>
++bool CGSHandler::PuchiTransferWrite(const void* pData, uint32 nLength)
++{
++	PUCHI_SUBIDA(s);
++	auto src = static_cast<const uint8*>(pData);
++	if constexpr(std::is_same_v<Storage, CGsPixelFormats::STORAGEPSMT4>)
++		return PuchiTexeles::Sube4(s, src, nLength);
++	else if constexpr(std::is_same_v<Storage, CGsPixelFormats::STORAGEPSMT8>)
++		return PuchiTexeles::Sube8(s, src, nLength);
++	else
++		return PuchiTexeles::SubeEnteros<Storage>(s, src, nLength);
++}
++
++template <typename Storage, uint32 nMask>
++bool CGSHandler::PuchiTransferWriteParte(const void* pData, uint32 nLength)
++{
++	PUCHI_SUBIDA(s);
++	auto src = static_cast<const uint8*>(pData);
++	if constexpr(nMask == 0x00FFFFFF)
++	{
++		//Un píxel puede venir partido entre dos paquetes: sus primeros bytes esperan al siguiente
++		const uint8* fin = src + nLength;
++		while(m_puchiRestos && (src < fin))
++		{
++			m_puchiResto |= static_cast<uint32>(*src++) << (m_puchiRestos * 8);
++			if(++m_puchiRestos < 3) continue;
++			PuchiTexeles::SubeParte<Storage, nMask>(s, 1, [&]() { return m_puchiResto; });
++			m_puchiResto = m_puchiRestos = 0;
++		}
++		PuchiTexeles::SubeParte<Storage, nMask>(s, static_cast<uint32>(fin - src) / 3, [&]() {
++			const uint32 v = src[0] | (src[1] << 8) | (src[2] << 16);
++			src += 3;
++			return v;
++		});
++		for(; src < fin; m_puchiRestos++) m_puchiResto |= static_cast<uint32>(*src++) << (m_puchiRestos * 8);
++	}
++	else if constexpr(nMask == 0xFF000000)
++	{
++		PuchiTexeles::SubeParte<Storage, nMask>(s, nLength, [&]() { return static_cast<uint32>(*src++) << 24; });
++	}
++	else
++	{
++		uint32 i = 0;
++		PuchiTexeles::SubeParte<Storage, nMask>(s, nLength * 2, [&]() {
++			const uint32 v = (src[i >> 1] >> ((i & 1) * 4)) & 0x0F;
++			i++;
++			return v << (nMask == 0x0F000000 ? 24 : 28);
++		});
++	}
++	return true;
++}
++
+ template <typename Storage>
+ bool CGSHandler::TransferWriteHandlerGeneric(const void* pData, uint32 nLength)
+ {
+@@ -1006,6 +1101,16 @@ bool CGSHandler::TransferWriteHandlerGeneric(const void* pData, uint32 nLength)
+ 	return nDirty;
+ }
+ 
++#ifdef PUCHI_EE_COMPARA
++template bool CGSHandler::TransferWriteHandlerGeneric<CGsPixelFormats::STORAGEPSMCT32>(const void*, uint32);
++template bool CGSHandler::TransferWriteHandlerGeneric<CGsPixelFormats::STORAGEPSMCT16>(const void*, uint32);
++template bool CGSHandler::TransferWriteHandlerGeneric<CGsPixelFormats::STORAGEPSMCT16S>(const void*, uint32);
++template bool CGSHandler::TransferWriteHandlerGeneric<CGsPixelFormats::STORAGEPSMT8>(const void*, uint32);
++template bool CGSHandler::TransferWriteHandlerGeneric<CGsPixelFormats::STORAGEPSMZ32>(const void*, uint32);
++template bool CGSHandler::TransferWriteHandlerGeneric<CGsPixelFormats::STORAGEPSMZ16>(const void*, uint32);
++template bool CGSHandler::TransferWriteHandlerGeneric<CGsPixelFormats::STORAGEPSMZ16S>(const void*, uint32);
++#endif
++
+ bool CGSHandler::TransferWriteHandlerPSMCT24(const void* pData, uint32 nLength)
+ {
+ 	auto trxPos = make_convertible<TRXPOS>(m_nReg[GS_REG_TRXPOS]);
+@@ -1037,6 +1142,38 @@ bool CGSHandler::TransferWriteHandlerPSMCT24(const void* pData, uint32 nLength)
  	return true;
  }
  
@@ -5541,7 +5926,19 @@ index 57e58ba..4d9afa2 100644
  bool CGSHandler::TransferWriteHandlerPSMT4(const void* pData, uint32 nLength)
  {
  	bool dirty = false;
-@@ -1389,6 +1455,8 @@ CGSHandler::DISPLAY_INFO CGSHandler::GetCurrentDisplayInfo()
+@@ -1162,6 +1299,11 @@ bool CGSHandler::TransferWriteHandlerPSMT8H(const void* pData, uint32 nLength)
+ 	return true;
+ }
+ 
++#ifdef PUCHI_EE_COMPARA
++template bool CGSHandler::TransferWriteHandlerPSMT4H<24, 0x0F000000>(const void*, uint32);
++template bool CGSHandler::TransferWriteHandlerPSMT4H<28, 0xF0000000>(const void*, uint32);
++#endif
++
+ void CGSHandler::TransferReadHandlerInvalid(void*, uint32)
+ {
+ 	assert(0);
+@@ -1389,6 +1531,8 @@ CGSHandler::DISPLAY_INFO CGSHandler::GetCurrentDisplayInfo()
  			layer.bufPtr = dispFb.GetBufPtr();
  			layer.bufWidth = dispFb.GetBufWidth();
  			layer.psm = dispFb.nPSM;
@@ -5550,7 +5947,7 @@ index 57e58ba..4d9afa2 100644
  		}
  
  		return info;
-@@ -1458,6 +1526,8 @@ CGSHandler::DISPLAY_INFO CGSHandler::GetCurrentDisplayInfo()
+@@ -1458,6 +1602,8 @@ CGSHandler::DISPLAY_INFO CGSHandler::GetCurrentDisplayInfo()
  			layer.bufPtr = dispFb2.GetBufPtr();
  			layer.bufWidth = dispFb2.GetBufWidth();
  			layer.psm = dispFb2.nPSM;
@@ -5559,7 +5956,7 @@ index 57e58ba..4d9afa2 100644
  		}
  
  		{
-@@ -1470,6 +1540,8 @@ CGSHandler::DISPLAY_INFO CGSHandler::GetCurrentDisplayInfo()
+@@ -1470,6 +1616,8 @@ CGSHandler::DISPLAY_INFO CGSHandler::GetCurrentDisplayInfo()
  			layer.bufPtr = dispFb1.GetBufPtr();
  			layer.bufWidth = dispFb1.GetBufWidth();
  			layer.psm = dispFb1.nPSM;
@@ -5568,7 +5965,7 @@ index 57e58ba..4d9afa2 100644
  			layer.useConstantAlpha = (pmode.mmod != 0);
  			layer.constantAlpha = pmode.alp;
  		}
-@@ -2171,6 +2243,29 @@ void CGSHandler::WriteToDelayedRegister(uint32 address, uint32 value, DELAYED_RE
+@@ -2171,6 +2319,29 @@ void CGSHandler::WriteToDelayedRegister(uint32 address, uint32 value, DELAYED_RE
  	}
  }
  
@@ -5598,7 +5995,7 @@ index 57e58ba..4d9afa2 100644
  void CGSHandler::ThreadProc()
  {
  	while(!m_threadDone)
-@@ -2183,6 +2278,12 @@ void CGSHandler::ThreadProc()
+@@ -2183,6 +2354,12 @@ void CGSHandler::ThreadProc()
  	}
  }
  
@@ -5611,7 +6008,7 @@ index 57e58ba..4d9afa2 100644
  void CGSHandler::SendGSCall(const CMailBox::FunctionType& function, bool waitForCompletion, bool forceWaitForCompletion)
  {
  	if(!m_gsThreaded)
-@@ -2190,12 +2291,41 @@ void CGSHandler::SendGSCall(const CMailBox::FunctionType& function, bool waitFor
+@@ -2190,12 +2367,41 @@ void CGSHandler::SendGSCall(const CMailBox::FunctionType& function, bool waitFor
  		waitForCompletion = false;
  	}
  	waitForCompletion |= forceWaitForCompletion;
@@ -5654,7 +6051,7 @@ index 57e58ba..4d9afa2 100644
  
  void CGSHandler::ProcessSingleFrame()
 diff --git a/Source/gs/GSHandler.h b/Source/gs/GSHandler.h
-index 66bfe59..4f99496 100644
+index 66bfe59..d4ea0ca 100644
 --- a/Source/gs/GSHandler.h
 +++ b/Source/gs/GSHandler.h
 @@ -1,5 +1,8 @@
@@ -5704,7 +6101,16 @@ index 66bfe59..4f99496 100644
  
  	void InitFromFrameDump(CFrameDump*);
  
-@@ -1063,6 +1083,7 @@ protected:
+@@ -1060,9 +1080,16 @@ protected:
+ 
+ 	bool TransferWriteHandlerInvalid(const void*, uint32);
+ 	template <typename Storage>
++	bool PuchiTransferWrite(const void*, uint32);
++	template <typename Storage, uint32 nMask>
++	bool PuchiTransferWriteParte(const void*, uint32);
++	uint32 m_puchiResto = 0;
++	uint32 m_puchiRestos = 0;
++	template <typename Storage>
  	bool TransferWriteHandlerGeneric(const void*, uint32);
  	bool TransferWriteHandlerPSMT4(const void*, uint32);
  	bool TransferWriteHandlerPSMCT24(const void*, uint32);

@@ -183,6 +183,11 @@ extern bool g_puchiEsperasDos;
 extern bool g_puchiPantallaDesplazada;
 extern bool g_puchiCopiaPropia;
 extern bool g_puchiBorrarProfundidad;
+// Imágenes que no se ven (v0.110.0, parche en Ee_SubSystem.cpp)
+extern std::atomic<uint32> g_puchiPaso;
+extern std::atomic<uint32> g_puchiImagenes;
+extern std::atomic<uint32> g_puchiRepetidas;
+
 extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 {
 	// Copiar a la memoria de la GS lo dibujado que se usa como textura (v0.60.0); se puede cambiar en marcha
@@ -227,6 +232,9 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 	if(clave == 28) PuchiVu::g_activo = valor != 0;
 	// Veces que se interpreta un bloque del IOP antes de compilarlo (v0.102.0); 0, a la primera
 	if(clave == 31) PuchiIop::g_umbral = static_cast<uint32>(valor);
+	// Campos que dura cada imagen, por lo menos (v0.110.0): 0, sin tocar; con 256 más, también las de los juegos que
+	// esperan a la pantalla. En marcha
+	if(clave == 33) g_puchiPaso = static_cast<uint32>(valor);
 }
 
 // Traductor propio del EE, desde el arranque (v0.96.0): 0, regiones traducidas; 1, las que valen ahora; 2, las
@@ -627,6 +635,8 @@ static std::atomic<int> estado{0}; // 0 arrancando, 1 en marcha, 2 parado por un
 static std::atomic<uint32> pedidos{0};  // fotogramas pedidos (sube el hilo del motor)
 static std::atomic<uint32> hechos{0};   // fotogramas hechos (sube el hilo del procesador)
 static std::atomic<uint32> usProcesador{0};
+static std::atomic<uint64> usProcesadorTotal{0};
+static double msGsTotal = 0;
 static std::atomic<uint32> usPeor{0};
 static double msGsBomba = 0;
 // Fotogramas que el procesador puede llevar por delante de lo que ha recogido el motor
@@ -667,6 +677,7 @@ static void* hiloProcesador(void*)
 			maquina->RunFrame();
 			uint32 us = static_cast<uint32>((emscripten_get_now() - t0) * 1000.0);
 			usProcesador += us;
+			usProcesadorTotal += us;
 			if(us > usPeor) usPeor = us;
 			hechos++;
 			// Despierta al hilo del motor si espera a la GS: así ve en seguida que el fotograma está hecho
@@ -710,7 +721,9 @@ static bool atenderGs()
 	if(!g) return false;
 	double t0 = emscripten_get_now();
 	bool imagen = g->PumpCalls();
-	msGsBomba += emscripten_get_now() - t0;
+	const double ms = emscripten_get_now() - t0;
+	msGsBomba += ms;
+	msGsTotal += ms;
 	return imagen;
 }
 
@@ -937,6 +950,19 @@ extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_hz()
 {
 	CGSHandler* g = gs;
 	return g ? g->GetCrtFrameRate() : 60;
+}
+
+// Desde el arranque (v0.110.0): 0, imágenes que ha enseñado el juego; 1, las que hacía de más en el mismo campo; con dos
+// hilos, 2, ms de trabajo del procesador, y 3, de la GS
+extern "C" EMSCRIPTEN_KEEPALIVE double ps2_pasos(int cual)
+{
+	if(cual == 0) return g_puchiImagenes;
+	if(cual == 1) return g_puchiRepetidas;
+#ifdef PUCHI_GS_EXTERNAL
+	return cual == 2 ? usProcesadorTotal / 1000.0 : msGsTotal;
+#else
+	return 0;
+#endif
 }
 
 // Imágenes que ha terminado la GS y llamadas de dibujo, desde la última vez
