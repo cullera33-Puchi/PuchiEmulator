@@ -48,6 +48,8 @@ interface ModuloDolphin extends ModuloConTraductor {
   _gc_presentadas(): number
   /** Con dos hilos (v0.81.14): lo llama el hilo de dibujo con cada imagen */
   puchiImagen?: (imagen: ImageBitmap, ancho: number, alto: number) => void
+  /** Un paso del arranque, con lo hecho y el total (v0.98.1) */
+  puchiPaso?: (que: string, hechas: number, total: number) => void
   _gc_mando(botones: number, sx: number, sy: number, cx: number, cy: number, l: number, r: number): void
   _gc_audio_copiar(destino: number, max: number): number
   _gc_frecuencia(): number
@@ -165,7 +167,7 @@ const CARPETA_CACHE = '/usuario/Cache'
 const ES_LISTA_SOMBREADORES = /^[\w-]+\.uidcache$/
 
 /** Medida acumulada del núcleo (`gc_medida`) */
-const MEDIDA = { msConsola: 0, msGpu: 1, dibujos: 2, sombreadores: 3, discoKb: 4, presentadas: 5, campos: 6, dspCrc: 7, axListas: 8, aiBloques: 9, aiMax: 10, msGpuHilo: 11, msEsperaGpu: 12, dosHilos: 13, listaSombreadores: 14, msListaSombreadores: 15, kbParametros: 16, kbVertices: 17, glSaltadas: 18, sombModo: 23, sombDiferidos: 24, sombListos: 25, sombSaltados: 26, sombPendientes: 27, msSombPedir: 28, msSombConsulta: 29, msSombTerminar: 30, msSombMax: 31, sombFallidos: 32, paletas: 33, texNuevas: 34, copiasReusadas: 35, orden: 36, avisosDibujo: 37, avisosEsperados: 38, lecturasDibujo: 39, glLotes: 40, glDibujos: 41, glFundidos: 42, glSubidas: 43 } as const
+const MEDIDA = { msConsola: 0, msGpu: 1, dibujos: 2, sombreadores: 3, discoKb: 4, presentadas: 5, campos: 6, dspCrc: 7, axListas: 8, aiBloques: 9, aiMax: 10, msGpuHilo: 11, msEsperaGpu: 12, dosHilos: 13, listaSombreadores: 14, msListaSombreadores: 15, kbParametros: 16, kbVertices: 17, glSaltadas: 18, sombModo: 23, sombDiferidos: 24, sombListos: 25, sombSaltados: 26, sombPendientes: 27, msSombPedir: 28, msSombConsulta: 29, msSombTerminar: 30, msSombMax: 31, sombFallidos: 32, paletas: 33, texNuevas: 34, copiasReusadas: 35, orden: 36, avisosDibujo: 37, avisosEsperados: 38, lecturasDibujo: 39, glLotes: 40, glDibujos: 41, glFundidos: 42, glSubidas: 43, listaPendientes: 44 } as const
 /**
  * Dos hilos con las órdenes en orden (v0.95.1): lo que tarda la consola en cada orden de dibujo, en dieciseisavos de
  * lo que dice Dolphin (16: lo de siempre). Decide cuándo sabe el juego que el dibujo ha acabado
@@ -273,6 +275,8 @@ export class NucleoDolphin implements NucleoMotor {
   private partidaAlAbrir: Uint8Array | null = null
   /** La lista de sombreadores ya ha ido a «Rendimiento» (v0.81.15) */
   private listaInformada = false
+  /** Cuándo empezó el primer campo (v0.98.1) */
+  private inicioArranque = 0
   /** KB subidos a la tarjeta gráfica y llamadas saltadas, en la medida anterior (v0.81.15) */
   private kbAntes = [0, 0, 0]
   private glAntes: number[] = []
@@ -412,6 +416,8 @@ export class NucleoDolphin implements NucleoMotor {
       }
     }
     const n = new NucleoDolphin(m, lienzo, traductor, errorTr, hilos)
+    // Pasos del arranque dentro del primer campo (v0.98.1): el motor de dibujo y cómo va la lista de gráficos
+    m.puchiPaso = (que, a, b) => n.pasoArranque(que, a, b)
     if (opciones['gc-palanca'] === 'fzero') n.calibrado = 'fzero'
     n.libre = libre
     n.sinModulos = opciones['gc-modulos'] === 'no'
@@ -466,7 +472,10 @@ export class NucleoDolphin implements NucleoMotor {
     const sombreadores = this.m._gc_medida(MEDIDA.sombreadores)
     const disco = this.m._gc_medida(MEDIDA.discoKb)
     // El primer campo arranca la consola
-    if (this.camposTotales === 0) this.rastro('consola')
+    if (this.camposTotales === 0) {
+      this.inicioArranque = performance.now()
+      this.rastro('consola')
+    }
     const t = performance.now()
     if (this.m._gc_fotograma() !== 0) throw new Error(this.error() || 'Dolphin se ha parado')
     const ms = performance.now() - t
@@ -632,6 +641,14 @@ export class NucleoDolphin implements NucleoMotor {
   }
 
   /**
+   * Un paso dentro del primer campo, que dura lo que tarda en arrancar la consola (v0.98.1). El hilo está ocupado y el
+   * núcleo, a medias: la línea sale al momento y sin preguntarle nada
+   */
+  private pasoArranque(que: string, hechas: number, total: number): void {
+    enviarRegistro('Arranque de GameCube', { paso: que, ...(total ? { listaListas: hechas, listaSombreadores: total } : {}), ms: Math.round(performance.now() - this.inicioArranque) })
+  }
+
+  /**
    * Una línea del rastro del arranque (v0.81.4): lo acumulado desde que se abrió el juego, sin tocar las
    * medidas de «Rendimiento», y los últimos avisos de Dolphin
    */
@@ -653,6 +670,9 @@ export class NucleoDolphin implements NucleoMotor {
       if (lista > 0) {
         datos.listaSombreadores = lista
         datos.msListaSombreadores = Math.round(m._gc_medida(MEDIDA.msListaSombreadores))
+        // Las que siguen de fondo (v0.98.1)
+        const faltan = m._gc_medida(MEDIDA.listaPendientes)
+        if (faltan > 0) datos.listaPendientes = faltan
       }
       if (m._gc_cpu) {
         // Dónde está la consola (v0.81.5): si el juego se queda o se cierra, en qué parte de su código
@@ -912,6 +932,9 @@ export class NucleoDolphin implements NucleoMotor {
       r.msSombMax = redondeo(this.m._gc_medida(MEDIDA.msSombMax))
       if (ds[6]) r.sombFallidos = ds[6]
     }
+    // De la lista de la vez anterior, las que aún se preparan de fondo (v0.98.1)
+    const faltan = this.m._gc_medida(MEDIDA.listaPendientes)
+    if (faltan > 0) r.listaPendientes = faltan
     if (!this.listaInformada && d[MEDIDA.campos] > 0) {
       // Una vez: la lista de sombreadores de la vez anterior y lo que tardó en prepararla al arrancar
       this.listaInformada = true

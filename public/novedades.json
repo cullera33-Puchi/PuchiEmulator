@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.98.1",
+    "fecha": "23/12/2026",
+    "cambios": [
+      "GameCube: arreglados los juegos que se quedaban en «Cargando…». Ahora arrancan en pocos segundos.",
+      "La primera vez que abras cada juego con esta versión, puede que algún gráfico tarde un momento en aparecer. Solo pasa una vez.",
+      "Si algún juego sigue sin arrancar, mándame el registro: ahora dice en qué paso se queda."
+    ]
+  },
+  {
     "version": "0.98.0",
     "fecha": "23/12/2026",
     "cambios": [

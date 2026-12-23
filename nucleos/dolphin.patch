@@ -2256,14 +2256,17 @@ index f6d0935..07edca0 100644
    p.DoArray(m_ppc_state.gpr);
 diff --git a/Source/Core/Core/Puchi.cpp b/Source/Core/Core/Puchi.cpp
 new file mode 100644
-index 0000000..6160169
+index 0000000..4f10e69
 --- /dev/null
 +++ b/Source/Core/Core/Puchi.cpp
-@@ -0,0 +1,561 @@
+@@ -0,0 +1,571 @@
 +// PuchiEmulator: enganches entre Dolphin y la envoltura de la app (ver Puchi.h).
 +#include "Core/Puchi.h"
 +
 +#include <chrono>
++#ifdef __EMSCRIPTEN__
++#include <emscripten.h>
++#endif
 +
 +namespace Puchi
 +{
@@ -2283,6 +2286,13 @@ index 0000000..6160169
 +u64 g_sombreadores = 0;
 +u32 g_lista_sombreadores = 0;
 +double g_ms_lista_sombreadores = 0;
++u32 g_lista_pendientes = 0;
++void Paso(const char* que, int a, int b)
++{
++#ifdef __EMSCRIPTEN__
++  MAIN_THREAD_ASYNC_EM_ASM({ if (Module['puchiPaso']) Module['puchiPaso'](UTF8ToString($0), $1, $2); }, que, a, b);
++#endif
++}
 +bool g_somb_sin_esperar = false;
 +bool g_somb_diferir = false;
 +bool g_somb_en_cola = false;
@@ -2823,10 +2833,10 @@ index 0000000..6160169
 +}  // namespace Puchi
 diff --git a/Source/Core/Core/Puchi.h b/Source/Core/Core/Puchi.h
 new file mode 100644
-index 0000000..3a35cbd
+index 0000000..201beee
 --- /dev/null
 +++ b/Source/Core/Core/Puchi.h
-@@ -0,0 +1,164 @@
+@@ -0,0 +1,169 @@
 +// PuchiEmulator: enganches entre Dolphin y la envoltura de la app (nucleos/gc/main.cpp).
 +// Sin hilos de Emscripten, la consola corre en una fibra: al acabar cada campo de vídeo, la CPU
 +// vuelve al bucle de CPUManager::Run y desde allí cede el control a la app hasta el siguiente.
@@ -2886,6 +2896,11 @@ index 0000000..3a35cbd
 +// Lista de combinaciones de sombreadores de la vez anterior, preparada al arrancar (v0.81.15)
 +extern u32 g_lista_sombreadores;
 +extern double g_ms_lista_sombreadores;
++// Las de esa lista que aún no están (v0.98.1): al arrancar se preparan durante 3 s como mucho y el resto, de fondo
++extern u32 g_lista_pendientes;
++// Un paso del arranque para el registro de la app (v0.98.1), sin esperar: Module.puchiPaso(que, a, b), en el hilo del
++// motor. `que`, un texto fijo
++void Paso(const char* que, int a, int b);
 +// Sombreadores sin parar el juego (v0.81.17, gc_ajuste 8): en mitad de la partida, Dolphin pide compilar y
 +// enlazar y no espera al resultado. Al acabar cada imagen mira si ya está (KHR_parallel_shader_compile) y,
 +// mientras, salta los dibujos que lo necesitan. g_somb_diferir: activo (tras preparar la lista de la vez
@@ -4033,7 +4048,7 @@ index 2c3e84f..e2c31a2 100644
    using Event = Common::MoveOnlyFunction<void()>;
  
 diff --git a/Source/Core/VideoCommon/AsyncShaderCompiler.cpp b/Source/Core/VideoCommon/AsyncShaderCompiler.cpp
-index 83eaa2e..4fea9c2 100644
+index 83eaa2e..3bb0783 100644
 --- a/Source/Core/VideoCommon/AsyncShaderCompiler.cpp
 +++ b/Source/Core/VideoCommon/AsyncShaderCompiler.cpp
 @@ -10,8 +10,11 @@
@@ -4048,7 +4063,7 @@ index 83eaa2e..4fea9c2 100644
  namespace VideoCommon
  {
  AsyncShaderCompiler::AsyncShaderCompiler()
-@@ -30,6 +33,24 @@ void AsyncShaderCompiler::QueueWorkItem(WorkItemPtr item, u32 priority)
+@@ -30,6 +33,26 @@ void AsyncShaderCompiler::QueueWorkItem(WorkItemPtr item, u32 priority)
    // If no worker threads are available, compile synchronously.
    if (!HasWorkerThreads())
    {
@@ -4065,6 +4080,8 @@ index 83eaa2e..4fea9c2 100644
 +          std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count();
 +      if (item->PuchiAlMomento())
 +        item->Retrieve();
++      else if (priority >= PUCHI_PRIORIDAD_FONDO)
++        m_puchi_fondo.push_back(std::move(item));
 +      else
 +        m_completed_work.push_back(std::move(item));
 +      return;
@@ -4073,7 +4090,16 @@ index 83eaa2e..4fea9c2 100644
      item->Compile();
      m_completed_work.push_back(std::move(item));
    }
-@@ -49,6 +70,45 @@ void AsyncShaderCompiler::RetrieveWorkItems()
+@@ -41,7 +64,7 @@ void AsyncShaderCompiler::QueueWorkItem(WorkItemPtr item, u32 priority)
+   }
+ }
+ 
+-void AsyncShaderCompiler::RetrieveWorkItems()
++void AsyncShaderCompiler::RetrieveWorkItems(bool fondo)
+ {
+   std::deque<WorkItemPtr> completed_work;
+   {
+@@ -49,6 +72,52 @@ void AsyncShaderCompiler::RetrieveWorkItems()
      m_completed_work.swap(completed_work);
    }
  
@@ -4081,32 +4107,39 @@ index 83eaa2e..4fea9c2 100644
 +  // PuchiEmulator (v0.81.17): lo pedido sin esperar se recoge cuando la tarjeta gráfica dice que ha acabado.
 +  // En orden: en cuanto uno no está, los de detrás (pedidos después) no se consultan hasta la próxima imagen;
 +  // y como mucho unos 4 ms de consultas por imagen (cada una espera a la tarjeta gráfica)
-+  if (Puchi::g_somb_diferir || !m_puchi_esperando.empty())
++  if (Puchi::g_somb_diferir || !m_puchi_esperando.empty() || !m_puchi_fondo.empty())
 +  {
 +    for (auto& w : completed_work)
 +      m_puchi_esperando.push_back(std::move(w));
 +    completed_work.clear();
 +    const auto t0 = std::chrono::steady_clock::now();
-+    bool consultar = true;
-+    std::deque<WorkItemPtr> siguen;
-+    while (!m_puchi_esperando.empty())
-+    {
-+      WorkItemPtr w = std::move(m_puchi_esperando.front());
-+      m_puchi_esperando.pop_front();
-+      if (consultar &&
-+          std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() > 4.0)
-+        consultar = false;
-+      if (w->PuchiListo(consultar))
++    const auto recoger = [&t0](std::deque<WorkItemPtr>& cola) {
++      bool consultar = true;
++      std::deque<WorkItemPtr> estos, siguen;
++      estos.swap(cola);
++      for (auto& w : estos)
 +      {
-+        w->Retrieve();
++        if (consultar &&
++            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() > 4.0)
++          consultar = false;
++        if (w->PuchiListo(consultar))
++        {
++          w->Retrieve();
++        }
++        else
++        {
++          consultar = false;
++          siguen.push_back(std::move(w));
++        }
 +      }
-+      else
-+      {
-+        consultar = false;
++      // Retrieve puede haber encolado algo más
++      for (auto& w : cola)
 +        siguen.push_back(std::move(w));
-+      }
-+    }
-+    m_puchi_esperando.swap(siguen);
++      cola.swap(siguen);
++    };
++    recoger(m_puchi_esperando);
++    if (fondo)
++      recoger(m_puchi_fondo);
 +    Puchi::g_somb_pendientes = static_cast<u32>(m_puchi_esperando.size());
 +    const double us =
 +        std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count();
@@ -4119,24 +4152,25 @@ index 83eaa2e..4fea9c2 100644
    while (!completed_work.empty())
    {
      completed_work.front()->Retrieve();
-@@ -65,7 +125,7 @@ bool AsyncShaderCompiler::HasPendingWork()
+@@ -65,7 +134,7 @@ bool AsyncShaderCompiler::HasPendingWork()
  bool AsyncShaderCompiler::HasCompletedWork()
  {
    std::lock_guard guard(m_completed_work_lock);
 -  return !m_completed_work.empty();
-+  return !m_completed_work.empty() || !m_puchi_esperando.empty();
++  return !m_completed_work.empty() || !m_puchi_esperando.empty() || !m_puchi_fondo.empty();
  }
  
  void AsyncShaderCompiler::ClearAllWork()
-@@ -78,6 +138,7 @@ void AsyncShaderCompiler::ClearAllWork()
+@@ -78,6 +147,8 @@ void AsyncShaderCompiler::ClearAllWork()
    {
      std::lock_guard guard(m_completed_work_lock);
      m_completed_work.clear();
 +    m_puchi_esperando.clear();
++    m_puchi_fondo.clear();
    }
  }
  
-@@ -128,6 +189,10 @@ bool AsyncShaderCompiler::StartWorkerThreads(u32 num_worker_threads)
+@@ -128,6 +199,10 @@ bool AsyncShaderCompiler::StartWorkerThreads(u32 num_worker_threads)
  {
    if (num_worker_threads == 0)
      return true;
@@ -4148,7 +4182,7 @@ index 83eaa2e..4fea9c2 100644
    for (u32 i = 0; i < num_worker_threads; i++)
    {
 diff --git a/Source/Core/VideoCommon/AsyncShaderCompiler.h b/Source/Core/VideoCommon/AsyncShaderCompiler.h
-index ffcca0c..25e2805 100644
+index ffcca0c..37ac69e 100644
 --- a/Source/Core/VideoCommon/AsyncShaderCompiler.h
 +++ b/Source/Core/VideoCommon/AsyncShaderCompiler.h
 @@ -29,6 +29,11 @@ public:
@@ -4163,12 +4197,27 @@ index ffcca0c..25e2805 100644
    };
  
    using WorkItemPtr = std::unique_ptr<WorkItem>;
-@@ -86,6 +91,8 @@ private:
+@@ -45,7 +50,11 @@ public:
+   // Queues a new work item to the compiler threads. The lower the priority, the sooner
+   // this work item will be compiled, relative to the other work items.
+   void QueueWorkItem(WorkItemPtr item, u32 priority);
+-  void RetrieveWorkItems();
++  // PuchiEmulator (v0.98.1): lo que se prepara de fondo (PUCHI_PRIORIDAD_FONDO o más: la lista de la vez anterior)
++  // espera aparte y solo se consulta con fondo, para que nunca haga esperar a lo que el juego necesita ya
++  static constexpr u32 PUCHI_PRIORIDAD_FONDO = 300;
++  void RetrieveWorkItems(bool fondo = true);
++  size_t PuchiEnFondo() const { return m_puchi_fondo.size(); }
+   bool HasPendingWork();
+   bool HasCompletedWork();
+ 
+@@ -86,6 +95,10 @@ private:
  
    std::deque<WorkItemPtr> m_completed_work;
    std::mutex m_completed_work_lock;
 +  // PuchiEmulator (v0.81.17): lo compilado sin esperar que la tarjeta gráfica aún no ha acabado, en orden
 +  std::deque<WorkItemPtr> m_puchi_esperando;
++  // Lo mismo, de fondo (v0.98.1)
++  std::deque<WorkItemPtr> m_puchi_fondo;
  };
  
  }  // namespace VideoCommon
@@ -5069,18 +5118,19 @@ index 41d05f3..f0c109c 100644
    // Determine amount of pixels to crop from the source rect.
    const int source_crop_left =
 diff --git a/Source/Core/VideoCommon/ShaderCache.cpp b/Source/Core/VideoCommon/ShaderCache.cpp
-index 2627656..88e963b 100644
+index 2627656..d4d8a80 100644
 --- a/Source/Core/VideoCommon/ShaderCache.cpp
 +++ b/Source/Core/VideoCommon/ShaderCache.cpp
-@@ -3,6 +3,7 @@
+@@ -3,6 +3,8 @@
  
  #include "VideoCommon/ShaderCache.h"
  
 +#include <chrono>
++#include <thread>
  #include <utility>
  
  #include <fmt/format.h>
-@@ -11,6 +12,7 @@
+@@ -11,6 +13,7 @@
  #include "Common/FileUtil.h"
  #include "Common/MsgHandler.h"
  #include "Core/ConfigManager.h"
@@ -5088,32 +5138,124 @@ index 2627656..88e963b 100644
  
  #include "VideoCommon/AbstractGfx.h"
  #include "VideoCommon/ConstantManager.h"
-@@ -70,7 +72,24 @@ void ShaderCache::InitializeShaderCache()
-     QueueUberShaderPipelines();
+@@ -71,6 +74,17 @@ void ShaderCache::InitializeShaderCache()
  
    // Compile all known UIDs.
-+  // PuchiEmulator (v0.81.15): sin hilos de compilación, la lista de la vez anterior (el .uidcache del
-+  // juego) se prepara aquí entera, en el arranque, y no en mitad de la partida. Las etapas se compilan
-+  // al encolarlas y cada combinación se enlaza en la segunda recogida (hasta entonces queda pendiente).
-+  const auto puchi_t0 = std::chrono::steady_clock::now();
-+  Puchi::g_lista_sombreadores = static_cast<u32>(m_gx_pipeline_cache.size());
    CompileMissingPipelines();
-+  if (!m_async_shader_compiler->HasWorkerThreads())
-+  {
-+    for (int i = 0; i < 4 && m_async_shader_compiler->HasCompletedWork(); i++)
-+      m_async_shader_compiler->RetrieveWorkItems();
-+  }
-+  Puchi::g_ms_lista_sombreadores =
-+      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - puchi_t0).count();
-+  // Desde aquí, en mitad de la partida, sin esperar a la tarjeta gráfica (v0.81.17)
++  // PuchiEmulator (v0.81.17): sin esperar a la tarjeta gráfica
 +  Puchi::g_somb_diferir =
 +      Puchi::g_somb_sin_esperar &&
 +      g_ActiveConfig.iShaderCompilationMode == ShaderCompilationMode::AsynchronousSkipRendering &&
 +      !m_async_shader_compiler->HasWorkerThreads();
++  // PuchiEmulator (v0.81.15): la lista de la vez anterior (el .uidcache del juego) se prepara en el arranque y no en
++  // mitad de la partida. Desde la v0.98.1, con un tope de tiempo: el iPhone guarda lo que ha compilado y la lista
++  // entera tarda cerca de 1 s, pero si una versión nueva cambia el texto de los sombreadores hay que compilarlos
++  // todos otra vez (unos 60 ms cada uno; con más de 1.000, el juego se quedaba en «Cargando…» más de un minuto).
++  // Lo que falte sigue de fondo (PuchiSeguirLista)
++  PuchiPrepararLista(3000.0);
    if (g_ActiveConfig.bWaitForShadersBeforeStarting)
      WaitForAsyncCompiler();
  
-@@ -109,6 +128,7 @@ void ShaderCache::RetrieveAsyncShaders()
+@@ -102,13 +116,105 @@ void ShaderCache::Reload()
+   m_async_shader_compiler->ResizeWorkerThreads(g_ActiveConfig.GetShaderCompilerThreads());
+ }
+ 
++bool ShaderCache::PuchiPedirSiguiente(bool esperar)
++{
++  while (m_puchi_lista_siguiente < m_puchi_lista.size())
++  {
++    const GXPipelineUid& uid = m_puchi_lista[m_puchi_lista_siguiente++];
++    // La que el juego ha necesitado antes ya está pedida
++    if (!m_puchi_sin_pedir.contains(uid))
++      continue;
++    if (esperar)
++    {
++      GetPipelineForUid(uid);
++    }
++    else
++    {
++      m_puchi_sin_pedir.erase(uid);
++      QueuePipelineCompile(uid, COMPILE_PRIORITY_SHADERCACHE_PIPELINE);
++    }
++    return true;
++  }
++  return false;
++}
++
++void ShaderCache::PuchiContarLista()
++{
++  Puchi::g_lista_pendientes =
++      static_cast<u32>(m_puchi_sin_pedir.size() + m_async_shader_compiler->PuchiEnFondo());
++}
++
++void ShaderCache::PuchiPrepararLista(double ms)
++{
++  const auto t0 = std::chrono::steady_clock::now();
++  const auto pasado = [&t0] {
++    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
++  };
++  const int total = static_cast<int>(m_puchi_lista.size());
++  Puchi::g_lista_sombreadores = static_cast<u32>(total);
++  // Con la extensión, muchas a la vez: la tarjeta gráfica las compila en paralelo. Sin ella, de una en una
++  const size_t a_la_vez = Puchi::g_somb_kpsc ? 24 : 1;
++  double aviso = 1000.0;
++  if (total)
++    Puchi::Paso("lista", 0, total);
++  while (pasado() < ms)
++  {
++    bool quedan;
++    if (Puchi::g_somb_diferir)
++    {
++      quedan = true;
++      while (quedan && m_async_shader_compiler->PuchiEnFondo() < a_la_vez)
++        quedan = PuchiPedirSiguiente(false);
++      const size_t antes = m_async_shader_compiler->PuchiEnFondo();
++      m_async_shader_compiler->RetrieveWorkItems();
++      const size_t ahora = m_async_shader_compiler->PuchiEnFondo();
++      quedan |= ahora > 0;
++      if (ahora && ahora == antes)
++        std::this_thread::sleep_for(std::chrono::milliseconds(1));
++    }
++    else
++    {
++      quedan = PuchiPedirSiguiente(true);
++    }
++    if (!quedan)
++      break;
++    if (pasado() > aviso)
++    {
++      aviso += 1000.0;
++      PuchiContarLista();
++      Puchi::Paso("lista", total - static_cast<int>(Puchi::g_lista_pendientes), total);
++    }
++  }
++  PuchiContarLista();
++  Puchi::g_ms_lista_sombreadores = pasado();
++  if (total)
++    Puchi::Paso("lista", total - static_cast<int>(Puchi::g_lista_pendientes), total);
++}
++
++void ShaderCache::PuchiSeguirLista()
++{
++  // Sin la extensión, cada una pararía el juego: se preparan cuando el juego las pide. Y lo que el juego necesita
++  // ahora va siempre delante
++  if (!Puchi::g_lista_pendientes || !Puchi::g_somb_diferir || !Puchi::g_somb_kpsc)
++    return;
++  if (!Puchi::g_somb_pendientes)
++  {
++    for (int i = 0; i < 2 && m_async_shader_compiler->PuchiEnFondo() < 6; i++)
++      PuchiPedirSiguiente(false);
++  }
++  PuchiContarLista();
++}
++
+ void ShaderCache::RetrieveAsyncShaders()
+ {
+-  m_async_shader_compiler->RetrieveWorkItems();
++  // Lo de fondo, una imagen sí y otra no: cada consulta espera a la tarjeta gráfica
++  m_async_shader_compiler->RetrieveWorkItems((m_puchi_imagenes++ & 1) == 0);
++  PuchiSeguirLista();
+ }
  
  void ShaderCache::Shutdown()
  {
@@ -5121,7 +5263,29 @@ index 2627656..88e963b 100644
    // This may leave shaders uncommitted to the cache, but it's better than blocking shutdown
    // until everything has finished compiling.
    if (m_async_shader_compiler)
-@@ -853,6 +873,8 @@ void ShaderCache::LoadPipelineUIDCache()
+@@ -126,7 +232,9 @@ const AbstractPipeline* ShaderCache::GetPipelineForUid(const GXPipelineUid& uid)
+   if (it != m_gx_pipeline_cache.end() && !it->second.second)
+     return it->second.first.get();
+ 
+-  const bool exists_in_cache = it != m_gx_pipeline_cache.end();
++  // De la lista de la vez anterior (v0.98.1): ya está en el fichero
++  const bool exists_in_cache =
++      it != m_gx_pipeline_cache.end() || m_puchi_sin_pedir.erase(uid) > 0;
+   std::unique_ptr<AbstractPipeline> pipeline;
+   std::optional<AbstractPipelineConfig> pipeline_config = GetGXPipelineConfig(uid);
+   if (pipeline_config)
+@@ -148,7 +256,9 @@ std::optional<const AbstractPipeline*> ShaderCache::GetPipelineForUidAsync(const
+       return {};
+   }
+ 
+-  AppendGXPipelineUID(uid);
++  // De la lista de la vez anterior (v0.98.1): ya está en el fichero, y pasa delante de las demás
++  if (!m_puchi_sin_pedir.erase(uid))
++    AppendGXPipelineUID(uid);
+   QueuePipelineCompile(uid, COMPILE_PRIORITY_ONDEMAND_PIPELINE);
+   return {};
+ }
+@@ -853,21 +963,26 @@ void ShaderCache::LoadPipelineUIDCache()
        m_gx_pipeline_uid_cache_file.WriteBytes(&CACHE_FILE_MAGIC, sizeof(GX_PIPELINE_UID_VERSION));
        m_gx_pipeline_uid_cache_file.WriteBytes(&GX_PIPELINE_UID_VERSION,
                                                sizeof(GX_PIPELINE_UID_VERSION));
@@ -5130,7 +5294,18 @@ index 2627656..88e963b 100644
  
        // Write any current UIDs out to the file.
        // This way, if we load a UID cache where the data was incomplete (e.g. Dolphin crashed),
-@@ -868,6 +890,7 @@ void ShaderCache::LoadPipelineUIDCache()
+       // we don't lose the existing UIDs which were previously at the beginning.
+       for (const auto& it : m_gx_pipeline_cache)
+         AppendGXPipelineUID(it.first);
++      for (const auto& it : m_puchi_lista)
++        AppendGXPipelineUID(it);
+     }
+   }
+ 
+-  INFO_LOG_FMT(VIDEO, "Read {} pipeline UIDs from {}", m_gx_pipeline_cache.size(), filename);
++  INFO_LOG_FMT(VIDEO, "Read {} pipeline UIDs from {}", m_puchi_lista.size(), filename);
+ }
+ 
  void ShaderCache::ClosePipelineUIDCache()
  {
    // This is left as a method in case we need to append extra data to the file in the future.
@@ -5138,7 +5313,21 @@ index 2627656..88e963b 100644
    m_gx_pipeline_uid_cache_file.Close();
  }
  
-@@ -892,11 +915,28 @@ void ShaderCache::AppendGXPipelineUID(const GXPipelineUid& config)
+@@ -880,9 +995,10 @@ void ShaderCache::AddSerializedGXPipelineUID(const SerializedGXPipelineUid& uid)
+   if (iter != m_gx_pipeline_cache.end())
+     return;
+ 
+-  // Flag it as empty with a null pipeline object, for later compilation.
+-  auto& entry = m_gx_pipeline_cache[real_uid];
+-  entry.second = false;
++  // PuchiEmulator (v0.98.1): a la lista, en el orden en que salieron, y no al mapa: así se sabe cuáles faltan por
++  // pedir (PuchiPrepararLista y PuchiSeguirLista)
++  if (m_puchi_sin_pedir.insert(real_uid).second)
++    m_puchi_lista.push_back(real_uid);
+ }
+ 
+ void ShaderCache::AppendGXPipelineUID(const GXPipelineUid& config)
+@@ -892,11 +1008,28 @@ void ShaderCache::AppendGXPipelineUID(const GXPipelineUid& config)
  
    SerializedGXPipelineUid disk_uid;
    SerializePipelineUid(config, disk_uid);
@@ -5168,7 +5357,7 @@ index 2627656..88e963b 100644
  }
  
  void ShaderCache::QueueVertexShaderCompile(const VertexShaderUid& uid, u32 priority)
-@@ -916,6 +956,7 @@ void ShaderCache::QueueVertexShaderCompile(const VertexShaderUid& uid, u32 prior
+@@ -916,6 +1049,7 @@ void ShaderCache::QueueVertexShaderCompile(const VertexShaderUid& uid, u32 prior
      }
  
      void Retrieve() override { shader_cache->InsertVertexShader(uid, std::move(shader)); }
@@ -5176,7 +5365,7 @@ index 2627656..88e963b 100644
  
    private:
      ShaderCache* shader_cache;
-@@ -974,6 +1015,7 @@ void ShaderCache::QueuePixelShaderCompile(const PixelShaderUid& uid, u32 priorit
+@@ -974,6 +1108,7 @@ void ShaderCache::QueuePixelShaderCompile(const PixelShaderUid& uid, u32 priorit
      }
  
      void Retrieve() override { shader_cache->InsertPixelShader(uid, std::move(shader)); }
@@ -5184,7 +5373,7 @@ index 2627656..88e963b 100644
  
    private:
      ShaderCache* shader_cache;
-@@ -1035,18 +1077,25 @@ void ShaderCache::QueuePipelineCompile(const GXPipelineUid& uid, u32 priority)
+@@ -1035,18 +1170,25 @@ void ShaderCache::QueuePipelineCompile(const GXPipelineUid& uid, u32 priority)
  
        GXPipelineUid actual_uid = ApplyDriverBugs(uid);
  
@@ -5212,7 +5401,7 @@ index 2627656..88e963b 100644
  
        return stages_ready;
      }
-@@ -1058,6 +1107,16 @@ void ShaderCache::QueuePipelineCompile(const GXPipelineUid& uid, u32 priority)
+@@ -1058,6 +1200,16 @@ void ShaderCache::QueuePipelineCompile(const GXPipelineUid& uid, u32 priority)
        return true;
      }
  
@@ -5230,10 +5419,18 @@ index 2627656..88e963b 100644
      {
        if (stages_ready)
 diff --git a/Source/Core/VideoCommon/ShaderCache.h b/Source/Core/VideoCommon/ShaderCache.h
-index c76f7da..7ff5ec9 100644
+index c76f7da..e7eea36 100644
 --- a/Source/Core/VideoCommon/ShaderCache.h
 +++ b/Source/Core/VideoCommon/ShaderCache.h
-@@ -114,6 +114,9 @@ public:
+@@ -9,6 +9,7 @@
+ #include <map>
+ #include <memory>
+ #include <optional>
++#include <set>
+ #include <string>
+ #include <unordered_map>
+ #include <utility>
+@@ -114,7 +115,17 @@ public:
    const AbstractShader* GetTextureDecodingShader(TextureFormat format,
                                                   std::optional<TLUTFormat> palette_format);
  
@@ -5241,9 +5438,17 @@ index c76f7da..7ff5ec9 100644
 +  void PuchiEscribirUids();
 +
  private:
++  // PuchiEmulator (v0.98.1): prepara la lista de la vez anterior durante `ms` como mucho, al arrancar
++  void PuchiPrepararLista(double ms);
++  // Pide la siguiente combinación de la lista que aún haga falta; false si ya no queda ninguna
++  bool PuchiPedirSiguiente(bool esperar);
++  // En cada imagen: sigue con la lista de fondo
++  void PuchiSeguirLista();
++  void PuchiContarLista();
    static constexpr size_t NUM_PALETTE_CONVERSION_SHADERS = 3;
  
-@@ -229,6 +232,10 @@ private:
+   void WaitForAsyncCompiler();
+@@ -229,6 +240,16 @@ private:
    std::map<GXUberPipelineUid, std::pair<std::unique_ptr<AbstractPipeline>, bool>>
        m_gx_uber_pipeline_cache;
    File::IOFile m_gx_pipeline_uid_cache_file;
@@ -5251,6 +5456,12 @@ index c76f7da..7ff5ec9 100644
 +  // hilo y cada escritura esperaba a que acabase el campo
 +  std::mutex m_puchi_uids_cierre;
 +  std::vector<SerializedGXPipelineUid> m_puchi_uids;
++  // PuchiEmulator (v0.98.1): la lista de la vez anterior, en el orden en que salieron, por dónde va y las que aún
++  // no se han pedido (las que el juego necesita antes salen de aquí sin volver a escribirse en el fichero)
++  std::vector<GXPipelineUid> m_puchi_lista;
++  size_t m_puchi_lista_siguiente = 0;
++  std::set<GXPipelineUid> m_puchi_sin_pedir;
++  u32 m_puchi_imagenes = 0;
    Common::LinearDiskCache<SerializedGXPipelineUid, u8> m_gx_pipeline_disk_cache;
    Common::LinearDiskCache<SerializedGXUberPipelineUid, u8> m_gx_uber_pipeline_disk_cache;
  
@@ -5553,7 +5764,7 @@ index 84d0c54..4323097 100644
  
    VertexManagerBase();
 diff --git a/Source/Core/VideoCommon/VideoBackendBase.cpp b/Source/Core/VideoCommon/VideoBackendBase.cpp
-index 4f6eec1..8ace794 100644
+index 4f6eec1..d844f05 100644
 --- a/Source/Core/VideoCommon/VideoBackendBase.cpp
 +++ b/Source/Core/VideoCommon/VideoBackendBase.cpp
 @@ -1,6 +1,8 @@
@@ -5565,7 +5776,15 @@ index 4f6eec1..8ace794 100644
  #include "VideoCommon/VideoBackendBase.h"
  
  #include <algorithm>
-@@ -97,13 +99,20 @@ void VideoBackendBase::Video_OutputXFB(u32 xfb_addr, u32 fb_width, u32 fb_stride
+@@ -21,6 +23,7 @@
+ #include "Core/Core.h"
+ #include "Core/CoreTiming.h"
+ #include "Core/DolphinAnalytics.h"
++#include "Core/Puchi.h"
+ #include "Core/HW/SystemTimers.h"
+ #include "Core/HW/VideoInterface.h"
+ #include "Core/System.h"
+@@ -97,13 +100,20 @@ void VideoBackendBase::Video_OutputXFB(u32 xfb_addr, u32 fb_width, u32 fb_stride
  {
    if (!m_initialized || !g_presenter)
      return;
@@ -5587,6 +5806,14 @@ index 4f6eec1..8ace794 100644
  
      const TimePoint presentation_time = core_timing.GetTargetHostTime(ticks);
      AsyncRequests::GetInstance()->PushEvent([=] {
+@@ -329,6 +339,7 @@ bool VideoBackendBase::InitializeShared(std::unique_ptr<AbstractGfx> gfx,
+   g_graphics_mod_manager = std::make_unique<GraphicsModManager>();
+   g_widescreen = std::make_unique<WidescreenManager>();
+ 
++  Puchi::Paso("dibujo", 0, 0);
+   if (!g_vertex_manager->Initialize() || !g_shader_cache->Initialize() ||
+       !g_perf_query->Initialize() || !g_presenter->Initialize() ||
+       !g_framebuffer_manager->Initialize(g_ActiveConfig.iEFBScale) ||
 diff --git a/Externals/SFML/SFML/include/SFML/Config.hpp b/Externals/SFML/SFML/include/SFML/Config.hpp
 index 36a8b1a..e717122 100644
 --- a/Externals/SFML/SFML/include/SFML/Config.hpp

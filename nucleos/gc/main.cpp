@@ -878,6 +878,8 @@ EMSCRIPTEN_KEEPALIVE double gc_medida(int cual)
     return static_cast<double>(PuchiGL::g_cuenta.fundidos);
   case 43:
     return static_cast<double>(PuchiGL::g_cuenta.subidas);
+  case 44:  // de la lista de combinaciones de la vez anterior, las que aún no están (v0.98.1)
+    return Puchi::g_lista_pendientes;
   default:
     return 0;
   }

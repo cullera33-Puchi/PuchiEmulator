@@ -6652,7 +6652,8 @@ test('GameCube con Dolphin: abre el disco de prueba, mando de GameCube, estados 
   // Memoria de Dolphin ampliada al abrir (v0.81.6): 256 MB más 160
   expect(Number(rastro.find((r) => r.paso === 'consola')?.memMb)).toBeGreaterThanOrEqual(416)
   expect(rastro.find((r) => r.paso === 'traducido')?.trFunciones).toBeGreaterThan(0)
-  for (const r of rastro) expect(Number(r.memMb)).toBeLessThanOrEqual(480)
+  // Los pasos de los gráficos (`dibujo` y `lista`, v0.98.1) llegan del hilo de dibujo, sin la memoria
+  for (const r of rastro.filter((r) => r.memMb !== undefined)) expect(Number(r.memMb)).toBeLessThanOrEqual(480)
   // Dónde está la consola en cada paso (v0.81.5): el código del disco de prueba está en 0x80003100
   const campo30 = rastro.find((r) => r.paso === 'campo' && r.campos === 30)
   expect(String(campo30?.pc)).toMatch(/^80[0-9a-f]{6}$/)
@@ -6713,6 +6714,76 @@ test('GameCube con Dolphin: abre el disco de prueba, mando de GameCube, estados 
   expect(reabierto?.x).toContain('"sombreadores":true')
   expect(Number((await leerRastro()).filter((r) => r.listaSombreadores).pop()?.listaSombreadores)).toBeGreaterThan(0)
   await expect.poll(async () => cerca(await punto(80, 80), [220, 41, 40]), { timeout: 60_000 }).toBe(true)
+})
+
+/**
+ * Una tarjeta gráfica lenta, delante del núcleo de Dolphin (v0.98.1): cada programa del juego tarda `ms` en estar, de uno
+ * en uno, y con KHR_parallel_shader_compile se puede preguntar sin esperar, como en el iPhone. Es lo que pasa la
+ * primera vez que se abre un juego con una versión que ha cambiado el texto de los sombreadores
+ */
+const TARJETA_LENTA = (ms: number) => `(() => {
+  const P = WebGL2RenderingContext.prototype, o = {}
+  for (const k of ['getSupportedExtensions', 'getExtension', 'linkProgram', 'getProgramParameter', 'useProgram', 'shaderSource', 'attachShader']) o[k] = P[k]
+  let libre = 0
+  const fin = new WeakMap(), fuente = new WeakMap(), delJuego = new WeakSet()
+  const hasta = (t) => { while (performance.now() < t); }
+  P.getSupportedExtensions = function () { return [...o.getSupportedExtensions.call(this), 'KHR_parallel_shader_compile'] }
+  P.getExtension = function (x) { return x === 'KHR_parallel_shader_compile' ? { COMPLETION_STATUS_KHR: 0x91b1 } : o.getExtension.call(this, x) }
+  P.shaderSource = function (s, t) { fuente.set(s, t); return o.shaderSource.call(this, s, t) }
+  P.attachShader = function (p, s) { if ((fuente.get(s) || '').includes('ivec4 prev = ')) delJuego.add(p); return o.attachShader.call(this, p, s) }
+  P.linkProgram = function (p) { if (delJuego.has(p)) fin.set(p, (libre = Math.max(libre, performance.now()) + ${ms})); return o.linkProgram.call(this, p) }
+  P.getProgramParameter = function (p, q) { if (q === 0x91b1) return performance.now() >= (fin.get(p) || 0); hasta(fin.get(p) || 0); return o.getProgramParameter.call(this, p, q) }
+  P.useProgram = function (p) { if (p) hasta(fin.get(p) || 0); return o.useProgram.call(this, p) }
+})();
+`
+
+test.describe('GameCube con la tarjeta gráfica lenta', () => {
+  // Sin service worker, para poder cambiar el núcleo que se carga
+  test.use({ serviceWorkers: 'block' })
+
+  test('la lista de gráficos de la vez anterior no retrasa el arranque: 3 s como mucho y el resto, de fondo (v0.98.1)', async ({ page, browserName }) => {
+    const nucleo = fileURLToPath(new URL('../../public/nucleos/dolphin.js', import.meta.url))
+    const disco = rom('prueba-gc.iso')
+    test.skip(!existsSync(nucleo) || !existsSync(disco), 'Sin el núcleo de Dolphin o el disco de prueba de GameCube')
+    test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+    test.setTimeout(150_000)
+    await page.goto('/')
+    await selector(page).setInputFiles(disco)
+    await expect(page.getByText('Juego añadido a GameCube')).toBeVisible({ timeout: 20_000 })
+    await entrar(page, 'GameCube')
+    const punto = (x: number, y: number) =>
+      page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement, [x, y]) => [...((t) => { t.width = c.width; t.height = c.height; const g = t.getContext('2d')!; g.drawImage(c, 0, 0); return g })(document.createElement('canvas')).getImageData(Math.floor(c.width * x), Math.floor(c.height * y), 1, 1).data.slice(0, 3)], [x / 640, y / 480])
+    const cerca = (a: number[], b: number[]) => a.every((v, i) => Math.abs(v - b[i]) <= 30)
+    const imagen = async () => [cerca(await punto(80, 80), [220, 41, 40]), cerca(await punto(180, 80), [40, 200, 41]), cerca(await punto(480, 80), [0, 254, 255]), cerca(await punto(620, 80), [40, 200, 40]), cerca(await punto(620, 170), [0, 255, 0])]
+    // La primera vez, para que se guarde la lista
+    await page.getByRole('button', { name: /^prueba-gc, GameCube/ }).first().click()
+    await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+    await expect.poll(imagen, { timeout: 60_000 }).toEqual([true, true, true, true, true])
+    await page.getByRole('button', { name: 'Menú' }).click()
+    await page.getByRole('button', { name: 'Salir a la biblioteca' }).click()
+    await expect(page.getByRole('heading', { name: 'GameCube' })).toBeVisible()
+    await page.evaluate(() => localStorage.removeItem('puchiemulator-registro'))
+
+    // La segunda, con 2,5 s por programa: antes, la primera imagen esperaba a todos
+    await page.route('**/nucleos/dolphin.js', (r) => r.fulfill({ contentType: 'text/javascript', body: TARJETA_LENTA(2500) + readFileSync(nucleo, 'utf8') }))
+    await page.reload()
+    await page.evaluate(() => localStorage.removeItem('puchiemulator-registro'))
+    if (await page.getByTestId('consolas').isVisible()) await entrar(page, 'GameCube')
+    await page.getByRole('button', { name: /^prueba-gc, GameCube/ }).first().click()
+    await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+    const rastro = () => deRegistro(page, 'Arranque de GameCube')
+    await expect.poll(async () => (await rastro()).some((r) => r.paso === 'campo'), { timeout: 30_000 }).toBe(true)
+    const pasos = await rastro()
+    // El arranque, paso a paso, y antes del primer campo
+    expect(pasos.map((r) => r.paso).slice(0, 3)).toEqual(['consola', 'dibujo', 'lista'])
+    const campo = pasos.find((r) => r.paso === 'campo')
+    expect(campo.listaSombreadores).toBeGreaterThanOrEqual(3)
+    expect(campo.msListaSombreadores).toBeLessThan(4000)
+    expect(campo.listaPendientes).toBeGreaterThan(0)
+    // Y al final la imagen sale entera, sin gráficos perdidos ni repetidos en la lista
+    await expect.poll(imagen, { timeout: 60_000 }).toEqual([true, true, true, true, true])
+    await expect.poll(async () => (await deRegistro(page, 'Rendimiento')).some((r) => r.detalle && !r.detalle.listaPendientes), { timeout: 60_000 }).toBe(true)
+  })
 })
 
 /** Dreamcast (v0.87.0): color de un punto de la imagen del disco de prueba, en coordenadas de 640 x 480 */

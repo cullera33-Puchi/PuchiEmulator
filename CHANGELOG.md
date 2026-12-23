@@ -1,5 +1,14 @@
 # Cambios
 
+## 0.98.1 (23/12/2026)
+
+Los juegos de GameCube se quedaban en «Cargando…» (registro del usuario con la v0.98.0: el arranque no pasaba de la primera imagen).
+
+- Causa: al abrir un juego, la app prepara todos los gráficos que se vieron en las partidas anteriores, antes de la primera imagen. El iPhone los tenía guardados y tardaba cerca de 1 segundo con más de 1.200. La v0.95.3 cambió cómo se escriben y hubo que prepararlos todos de nuevo, a unos 60 ms cada uno: más de un minuto con la pantalla parada, y cada vez que se cerraba la app antes de acabar seguía faltando casi todo. Fallo de la v0.95.3, no de PlayStation 2.
+- Ahora esa preparación dura 3 segundos como mucho al abrir. Lo que falte se prepara mientras se juega, sin parar el juego, y lo que la pantalla necesita en cada momento pasa siempre delante.
+- Reproducido y comprobado imitando la tarjeta gráfica del iPhone con una lista de 1.200: la primera imagen tarda 5 segundos en lugar de 43. Y en una carrera de F-Zero GX, primero sale lo que pide la carrera y el resto avanza de fondo.
+- Registro: el arranque dice sus pasos aunque no llegue a la primera imagen (`dibujo` y `lista`, con los gráficos listos y el total), y `listaPendientes`, los que quedan de fondo.
+
 ## 0.98.0 (23/12/2026)
 
 PlayStation 2 con el dibujo en lotes, como el de la GameCube de la v0.95.3. Es la tercera parte del trabajo de PS2, después de los dos traductores: ayuda a los juegos con miles de dibujos por imagen, como Viewtiful Joe.
