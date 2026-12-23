@@ -75,5 +75,5 @@ describe('EscritorZip (v0.100.0)', () => {
 
   it('lo que escribe se vuelve a leer', async () => void (await comprobar(0, 3)))
   it('con más de 4 GB por delante', async () => void (await comprobar(5_000_000_000, 3)))
-  it('con más de 65.535 ficheros', async () => void (await comprobar(0, 66_000)))
+  it('con más de 65.535 ficheros', async () => void (await comprobar(0, 66_000)), 30_000)
 })

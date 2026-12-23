@@ -128,7 +128,7 @@
     // tramos: false para mirar la dirección en cada acceso a memoria, como antes de la v0.95.3 (pruebas)
     // entre: false para guardar y dar por leídas todas las ranuras en cada llamada y vuelta, como antes de la v0.95.3 (pruebas)
     const extra = { entre: opciones.entre !== false, enLinea: opciones.enLinea !== false, simplesNo: opciones.simples === false, tramos: opciones.tramos !== false && opciones.mmio !== false && opciones.hw !== false };
-    const ctx = { ...extra, usos: new Map(), cuerpos: new Map(), dolphin: !!opciones.dolphin, mmio: opciones.mmio !== false, modo, pausa: opciones.pausa || 'bucles', fmaRapida: opciones.fmaRapida !== false, gqrRapido: opciones.gqrRapido !== false, nanPpc: opciones.nanPpc !== false, imp: impCodigo, ayu, tipoFunc, colas, flujo, textoLo, textoLen, an: anVista, indice,
+    const ctx = { ...extra, maxBytes: opciones.maxBytes || MAX_BYTES, usos: new Map(), cuerpos: new Map(), dolphin: !!opciones.dolphin, mmio: opciones.mmio !== false, modo, pausa: opciones.pausa || 'bucles', fmaRapida: opciones.fmaRapida !== false, gqrRapido: opciones.gqrRapido !== false, nanPpc: opciones.nanPpc !== false, imp: impCodigo, ayu, tipoFunc, colas, flujo, textoLo, textoLen, an: anVista, indice,
       // Llamadas de cola por la tabla: solo dentro de la misma instancia (a otra, cierran Safari, v0.81.7)
       colasTabla: colas && !enModulo,
       // Módulo (v0.81.19): las llamadas a funciones que no son suyas ni del DOL (las de otros módulos) buscan su
@@ -150,6 +150,7 @@
     for (const u of unidades) {
       const f = u.pieza ? Object.assign({}, u.fn, { inicio: u.inicio, bloques: u.pieza.bloques, porDir: u.pieza.porDir, conservaLR: false, hojaCorta: false }) : an.materializar(u.fn);
       const { locales, codigo } = emitirFuncion(ctx, f);
+      if (ctx.buf.n > ctx.maxBytes && enTrozos(ctx, mod, f, indice.get(u.inicio))) { u.pieza = null; continue; }
       mod.definir(indice.get(u.inicio), comprimirLocales(locales), codigo);
       u.pieza = null;
     }
@@ -193,6 +194,105 @@
     if (off >= MAPA_TAM) return 0;
     const p = dv.getUint32(M.MAPA + (off >>> 12) * 4, true);
     return p ? dv.getUint32(p + (off & 0xFFC), true) : 0;
+  }
+
+  // ------------------------------------------------------------------ funciones en trozos (v0.107.0)
+  // Safari no pasa a su compilador definitivo las funciones de más de 100.000 bytes, y las de la física de los coches
+  // de F-Zero GX lo son: se quedaban para siempre en el provisional. Una función así va en varios trozos, cada uno una
+  // función de WebAssembly; de uno a otro, una llamada de cola con los registros en la memoria. Lo que se sabe de cada
+  // registro (flujo) es de la función entera: el resultado y las pausas son los mismos que sin cortar
+  const MAX_BYTES = 95000;
+  function enTrozos(ctx, mod, fn, idx) {
+    const TROZO_BYTES = Math.round(ctx.maxBytes * 0.75), COLA_BYTES = Math.round(ctx.maxBytes / 16);
+    if (!ctx.colas || !ctx.marcas) return false;
+    const tam = new Map(); { const m = ctx.marcas; for (let i = 0; i < m.length; i += 2) tam.set(m[i], (tam.get(m[i]) || 0) + (i + 3 < m.length ? m[i + 3] : ctx.buf.n) - m[i + 1]); }
+    const B = fn.bloques.slice().sort((x, y) => x.inicio - y.inicio), n = B.length;
+    const pos = new Map(B.map((b, i) => [b.inicio, i]));
+    const suc = B.map((b) => b.sucs.map((x) => pos.get(x >>> 0)).filter((j) => j !== undefined));
+    const peso = B.map((b) => tam.get(b.inicio) || 0);
+    // Las salidas (lo que restaura los registros y vuelve): lo que se alcanza desde ellas es poco. Van repetidas en cada trozo
+    const cola = B.map((b, i) => { const v = new Set([i]), p = [i]; let s = 0; while (p.length) { const j = p.pop(); s += peso[j]; if (s > COLA_BYTES) return null; for (const k of suc[j]) { if (k === i) return null; if (!v.has(k)) { v.add(k); p.push(k); } } } return v; });
+    for (let c = true; c;) { c = false; for (let i = 0; i < n; i++) if (cola[i]) for (const j of cola[i]) if (!cola[j]) { cola[i] = null; c = true; break; } }   // sin bucles dentro
+    // Cada trozo, un bloque de entrada y lo que solo se alcanza pasando por él (sus dominados, menos los de otra entrada
+    // más cercana): así nadie llega a la mitad de un trozo. Lo que cruza de uno a otro tiene que ir a una entrada
+    const ent = pos.get(fn.inicio >>> 0), rpo = [], ord = new Int32Array(n).fill(-1);
+    {
+      const vis = new Uint8Array(n), p = [[ent, 0]]; vis[ent] = 1;
+      while (p.length) { const x = p[p.length - 1]; if (x[1] < suc[x[0]].length) { const v = suc[x[0]][x[1]++]; if (!vis[v] && !cola[v]) { vis[v] = 1; p.push([v, 0]); } } else { rpo.push(x[0]); p.pop(); } }
+      rpo.reverse(); rpo.forEach((b, i) => { ord[b] = i; });
+    }
+    if (cola[ent]) return false;
+    const pred = B.map(() => []); for (const u of rpo) for (const v of suc[u]) if (!cola[v]) pred[v].push(u);
+    const idom = new Int32Array(n).fill(-1); idom[ent] = ent;
+    for (let c = true; c;) {
+      c = false;
+      for (const v of rpo) if (v !== ent) {
+        let d = -1;
+        for (let u of pred[v]) if (idom[u] >= 0) { if (d < 0) { d = u; continue; } while (u !== d) { while (ord[u] > ord[d]) u = idom[u]; while (ord[d] > ord[u]) d = idom[d]; } }
+        if (d !== idom[v]) { idom[v] = d; c = true; }
+      }
+    }
+    // Con un bucle de varias entradas no se corta: iría con otras cabeceras y haría las pausas en otros sitios
+    const domina = (d, v) => { while (ord[v] > ord[d]) v = idom[v]; return v === d; };
+    for (const u of rpo) for (const v of suc[u]) if (!cola[v] && ord[v] <= ord[u] && !domina(v, u)) return false;
+    // Con las entradas E: el trozo de cada bloque y lo que pesa cada uno, después de añadir las entradas que falten
+    const repartir = (E) => {
+      const de = new Int32Array(n).fill(-1);
+      for (let c = true; c;) {
+        c = false;
+        for (const v of rpo) de[v] = E.has(v) ? v : de[idom[v]];
+        for (const u of rpo) for (const v of suc[u]) if (!cola[v] && de[u] !== de[v] && !E.has(v)) { E.add(v); c = true; }
+      }
+      const w = new Map(), con = new Map(); for (const v of rpo) w.set(de[v], (w.get(de[v]) || 0) + peso[v]);
+      for (const u of rpo) for (const v of suc[u]) if (cola[v]) { const e = de[u]; let s = con.get(e); if (!s) con.set(e, s = new Set()); for (const x of cola[v]) if (!s.has(x)) { s.add(x); w.set(e, w.get(e) + peso[x]); } }
+      return { E, de, w, max: Math.max(...w.values()) };
+    };
+    let R = repartir(new Set([ent]));
+    while (R.max > TROZO_BYTES && R.E.size < 24) {
+      let g = -1; for (const [e, w] of R.w) if (w === R.max) g = e;
+      let mejor = null, nota = R.max + ctx.maxBytes / 24 * R.E.size;
+      for (const v of rpo) if (R.de[v] === g && v !== g) { const q = repartir(new Set([...R.E, v])), x = Math.max(q.max, TROZO_BYTES * 0.7) + ctx.maxBytes / 24 * q.E.size; if (x < nota) { nota = x; mejor = q; } }
+      if (!mejor) break;
+      R = mejor;
+    }
+    ctx.estad.enormes = (ctx.estad.enormes || 0) + 1;
+    if (R.E.size < 2) return false;
+    const enLinea = llamadasEnLinea(ctx, fn), conFP = fn.usados.w1 !== 0 || fn.usados.w2 !== 0;
+    let fp = conFP; for (const q of enLinea.values()) if (q.fp) fp = true;
+    const F = flujoDatos(ctx, fn, enLinea, fp ? conFP : null);
+    const todos = new Map(), trozos = [];
+    for (const e of [ent, ...[...R.E].filter((x) => x !== ent).sort((x, y) => x - y)]) {
+      const dentro = new Set([e]), p = [e];
+      while (p.length) { const i = p.pop(); for (const j of suc[i]) if (!dentro.has(j) && (cola[j] || (R.de[j] === e && j !== e))) { dentro.add(j); p.push(j); } }
+      const bs = [B[e], ...[...dentro].filter((i) => i !== e).sort((x, y) => x - y).map((i) => B[i])];
+      // al que se vuelve desde otro trozo es la cabecera de un bucle: mira el tiempo, como todas
+      trozos.push({ e: B[e].inicio, bs, vuelta: pred[e].some((u) => R.de[u] !== e && ord[u] >= ord[e]) });
+      todos.set(B[e].inicio >>> 0, e !== ent ? mod.reservar([], ['i32']) : idx);
+    }
+    for (let t = 0; t < trozos.length; t++) {
+      const { e, bs, vuelta } = trozos[t], usados = new Bits(), wPropio = new Bits();
+      for (const b of bs) {
+        for (const d of b.instrs) {
+          const cl = claseFlujo(d);
+          if (cl === 'llamada' || cl === 'condll' || cl === 'ctrll' || cl === 'retll') { usados.add(S.LR); wPropio.add(S.LR); if (cl === 'ctrll') usados.add(S.CTR); const q = enLinea.get(d.pc); if (q) { usados.unir(q.usados); wPropio.unir(q.wPropio); } continue; }
+          if (cl || d.n === '?') continue;
+          const u = usosDe(ctx, d); usados.unir(u.l); usados.unir(u.e); wPropio.unir(u.e);
+        }
+        const x = b.term;
+        if (x.tipo === 'cond' || x.tipo === 'retcond' || x.tipo === 'ctrcond') { usados.unir(usosCondicion(ctx, x.d)); if (!(x.d.bo & 4)) wPropio.add(S.CTR); }
+        if (x.tipo === 'ret' || x.tipo === 'retcond') usados.add(S.LR);
+        if (x.tipo === 'ctr' || x.tipo === 'ctrcond') usados.add(S.CTR);
+      }
+      usados.unir(wPropio);
+      const suyo = (v) => v && bs.map((b) => v[fn.porDir.get(b.inicio)]);
+      const porDir = new Map(bs.map((b, i) => [b.inicio, i]));
+      const flujo = { vivas: suyo(F.vivas), simples: suyo(F.simples), K: suyo(F.K), salidas: F.salidas, sucs: bs.map((b) => b.sucs.map((x) => porDir.get(x >>> 0)).filter((j) => j !== undefined)) };
+      const f = Object.assign({}, fn, { inicio: e, bloques: bs, porDir, usados, wPropio, parte: { n: t, vuelta, flujo, enLinea, conFP, todos, vivas: (x) => F.vivas[fn.porDir.get(x >>> 0)] } });
+      const { locales, codigo } = emitirFuncion(ctx, f);
+      ctx.estad.trozos = (ctx.estad.trozos || 0) + 1;
+      mod.definir(todos.get(e >>> 0), comprimirLocales(locales), codigo);
+    }
+    return true;
   }
 
   // Parte una función materializada en piezas de como mucho K instrucciones: los bloques largos se
@@ -448,17 +548,19 @@
     const c = ctx.buf || (ctx.buf = new Codigo(1 << 16)); c.n = 0;
     const em = new Emisor(ctx, c);
     em.fprf = !!fn.fprf;
+    let nInstr = 0; for (const b of fn.bloques) nInstr += b.instrs.length;
+    if (nInstr >= MIN_FIJAS) c.conFijas(ctx.fijas32 || (ctx.fijas32 = new Set([M.ESTADO | 0, M.RAM | 0, M.RAM_MASK | 0, 0x80000000 | 0, LIMITE_CORTO, LIMITE_LARGO, 0x00FF00FF, 0xFF00FF00 | 0, 0x7F800000])), FIJAS64, (t) => em.nuevoLocal(t));
     // Reanudación: parámetros 0 (el bloque de entrada) y 1 (su dirección)
     if (fn.entradas) em.nParams = 2;
     const pcEntrada = () => { if (fn.entradas) c.get(1); else c.i32(fn.inicio | 0); };
     // Las hojas pequeñas a las que llama van en línea: sus registros son también de esta función
-    const enLinea = llamadasEnLinea(ctx, fn);
-    const conFP = fn.usados.w1 !== 0 || fn.usados.w2 !== 0;
+    const parte = fn.parte || null, enLinea = parte ? parte.enLinea : llamadasEnLinea(ctx, fn);
+    const conFP = parte ? parte.conFP : fn.usados.w1 !== 0 || fn.usados.w2 !== 0;
     const bUsados = fn.usados.copia(), bEscritos = fn.wPropio.copia();
-    for (const q of enLinea.values()) { bUsados.unir(q.usados); bEscritos.unir(q.wPropio); }
+    if (!parte) for (const q of enLinea.values()) { bUsados.unir(q.usados); bEscritos.unir(q.wPropio); }
     ctx.estad.enLinea = (ctx.estad.enLinea || 0) + enLinea.size;
     const usados = [...bUsados], wPropio = [...bEscritos];
-    const flujo = flujoDatos(ctx, fn, enLinea, bUsados.w1 !== 0 || bUsados.w2 !== 0 ? conFP : null);
+    const flujo = parte ? parte.flujo : flujoDatos(ctx, fn, enLinea, bUsados.w1 !== 0 || bUsados.w2 !== 0 ? conFP : null);
     // las vivas a la entrada: lo que se escribe antes de leerlo no se carga
     const vivasEntrada = new Bits();
     if (fn.entradas) for (const v of flujo.vivas) vivasEntrada.unir(v); else vivasEntrada.poner(flujo.vivas[0]);
@@ -471,7 +573,8 @@
     if (fn.entradas) { c.get(0); c.set(L); }
     // Con Dolphin, una función con coma flotante y MSR[FP] a 0 la empieza Dolphin, que lanza la
     // excepción de FPU no disponible (el sistema guarda y cambia la FPU de cada hilo así).
-    if (ctx.dolphin && conFP) {
+    const sigue = parte !== null && parte.n > 0;   // un trozo que no es el primero: lo de la entrada ya está mirado
+    if (ctx.dolphin && conFP && !sigue) {
       c.i32(M.ESTADO | 0); c.mem(O.i32_load, 2, M.MSR); c.i32(0x2000); c.op(O.i32_and); c.op(O.i32_eqz); c.si();
       c.i32(M.ESTADO | 0); c.i32(2); c.mem(O.i32_store, 2, M.ERR); c.i32(M.ESTADO | 0); pcEntrada(); c.mem(O.i32_store, 2, M.PC);
       pcEntrada(); c.op(O.return);
@@ -501,7 +604,7 @@
     // Con 'bucles', una hoja corta (sin bucles ni llamadas) no comprueba nada: termina en pocas
     // instrucciones y la pausa o el tiempo los atiende la siguiente comprobación de quien la llamó
     // (su cabecera de bucle, la entrada de otra función o la vuelta al despachador).
-    if (!(pausaBucles && fn.hojaCorta)) comprobarTiempo(c, ctx, dc, pausa && (() => {
+    if (sigue ? parte.vuelta : !(pausaBucles && fn.hojaCorta)) comprobarTiempo(c, ctx, dc, pausa && (() => {
       c.i32(M.ESTADO | 0); c.i32(4); c.mem(O.i32_store, 2, M.ERR); c.i32(M.ESTADO | 0); pcEntrada(); c.mem(O.i32_store, 2, M.PC);
       pcEntrada(); c.op(O.return); }));
 
@@ -521,6 +624,7 @@
     };
     // Ir a una dirección que no es de esta función: llamada de cola o vuelta al despachador.
     const irFuera = (dest) => {
+      if (parte && parte.todos.has(dest >>> 0)) { guardarPropios(parte.vivas(dest)); c.llamarCola(parte.todos.get(dest >>> 0)); return; }
       const idx = ctx.indice.get(dest >>> 0);
       const slot = idx === undefined ? ctx.slot.get(dest >>> 0) : undefined;
       guardarPropios(vivasFuera(ctx, fn, dest, new Bits()));
@@ -739,7 +843,9 @@
       return null;
     };
 
+    const marcas = ctx.marcas = parte || fn.entradas ? null : [];   // lo que ocupa cada bloque (enTrozos)
     const cuerpoBloque = (b) => {
+      if (marcas) marcas.push(b.inicio, c.n);
       em.limpio.clear(); em.pendiente.clear(); em.empezarBloque();
       em.simples = flujo.simples ? flujo.simples[fn.porDir.get(b.inicio)].copia() : null;
       descontar(b.cuenta);
@@ -893,6 +999,7 @@
     else { ctx.estad.bucle++; conBucle(fn, { c, abrir, cerrar, prof, etiquetas, cuerpoBloque, terminal, irFuera, L, comprobarTiempo: comprobar }); }
     c.op(O.unreachable);
     c.fin();
+    if (c.fijas !== null) c.ponerFijas();
     // (sin cierres sobre este ámbito: retendrían la función materializada y el emisor)
     // El código es una vista del búfer de trabajo: definir() lo copia antes de la siguiente función.
     return { locales: em.locales.slice(), codigo: trozo(c.b.subarray(0, c.n)) };
@@ -922,6 +1029,9 @@
   // deja en un registro para todas. Lo que cae al final de la memoria lo mira `arregla`, que es exacta
   const LIMITE_CORTO = LIMITE_RAM - 0x10000, LIMITE_LARGO = LIMITE_RAM - 0x40000;
   const PLAN_LENTO = { modo: LENTO };
+  // Las constantes de 64 bits que se repiten (los pasos a simple y las cuentas exactas)
+  const MIN_FIJAS = 48;   // instrucciones de PowerPC a partir de las que compensa ponerlas en locales
+  const FIJAS64 = new Set([0x00FF00FF00FF00FFn, 0x0000FFFF0000FFFFn, 0x1FFFFFFFn, 0x10000000n, 0x7FFFFFFn, -0x8000000n, 0x08000000n]);
   // forma: d (base y desplazamiento) o x (base e índice); tam en bytes; g: guarda; p: psq
   const ACCESOS = {};
   const acc = (n, forma, tam, mas) => { ACCESOS[n] = Object.assign({ forma, tam, guarda: false, psq: false, varios: false }, mas); };

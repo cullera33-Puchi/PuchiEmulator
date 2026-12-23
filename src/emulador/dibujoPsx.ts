@@ -29,6 +29,8 @@ const PANTALLA = 5
 const MAX_PUNTOS = 1280 * 960
 /** Texturas en HD: capas de 256 x 256 puntos de la consola, con 16 bloques de 64 x 64 cada una. A x4, 128 MB */
 const CAPAS = 32
+/** Puntos de la muestra con la que se comprueba que la imagen no sale negra (v0.107.0) */
+export const MUESTRA = [16, 12] as const
 
 const VS = `#version 300 es
 layout(location=0) in vec2 pos;
@@ -389,9 +391,21 @@ export class DibujoPsx {
     return this.hd
   }
 
+  /** Sin las texturas del pack desde el fotograma siguiente, que tiene que empezar con la memoria de vídeo entera (v0.107.0) */
+  quitarPack(): void {
+    const gl = this.gl
+    this.hd = null
+    for (const f of this.fotos) if (f) f.hd = undefined
+    gl.deleteTexture(this.texHd)
+    gl.deleteTexture(this.texTabla)
+    this.texHd = this.texTabla = null
+    this.pDibujo = this.programa(VS, sombreador(false), ['vram', 'paso'])
+  }
+
   /** Lo que ha apuntado el núcleo en un fotograma */
   leer(d: Uint32Array): void {
     this.hd?.empezar()
+    this.cuentas.fill(0)
     for (let i = 0; i < d.length; ) {
       const tipo = d[i] & 255
       const n = d[i] >>> 8
@@ -611,6 +625,7 @@ export class DibujoPsx {
   }
 
   private envio(q: Uint32Array): void {
+    this.cuentas[0xa0]++
     this.vaciar()
     const x = q[0] & 0xffff
     const y = q[0] >>> 16
@@ -633,6 +648,7 @@ export class DibujoPsx {
   }
 
   private copia(q: Uint32Array): void {
+    this.cuentas[0x80]++
     this.vaciar()
     const sx = q[0] & 1023
     const sy = (q[0] >>> 16) & 511
@@ -723,6 +739,7 @@ export class DibujoPsx {
     for (let i = 0; i < d.length; ) {
       const v = d[i]
       const c = v >>> 24
+      this.cuentas[c]++
       if (c >= 0x20 && c < 0x40) i += this.poligono(d, i, c)
       else if (c >= 0x60 && c < 0x80) i += this.rectangulo(d, i, c)
       else if (c >= 0x40 && c < 0x60) i += this.linea(d, i, c)
@@ -1057,6 +1074,7 @@ export class DibujoPsx {
     const ancho0 = q[3] & 0xffff
     const alto0 = q[3] >>> 16
     if (!ancho0 || !alto0) return
+    this.ultimaPantalla.set(q.subarray(0, 5))
     // Las imágenes de 480 líneas ya son grandes: más de 1.280 x 960 puntos no se ven y cuestan de llevar a la pantalla
     let k = this.escala
     while (k > 1 && ancho0 * alto0 * k * k > MAX_PUNTOS) k--
@@ -1096,6 +1114,101 @@ export class DibujoPsx {
     gl.uniform1i(u.alto, alto)
     this.caja(this.pPantalla, null, ancho, alto, x, alto - y - h, w, h)
     gl.bindSampler(1, null)
+  }
+
+  // ---- Comprobación (v0.107.0) ----
+
+  private mini: Imagen | null = null
+  private paso: WebGLBuffer | null = null
+  private espera: WebGLSync | null = null
+
+  /**
+   * Pide una muestra de la imagen que se acaba de dibujar en el lienzo, sin esperar a la tarjeta gráfica: la da `muestra`
+   * unos fotogramas después. Si la tarjeta gráfica no hace la copia o la lectura, la muestra queda en blanco y no en negro
+   */
+  pedirMuestra(): void {
+    if (this.espera) return
+    const gl = this.gl
+    const [w, h] = MUESTRA
+    this.mini ??= this.textura(gl.RGBA8, w, h)
+    gl.disable(gl.SCISSOR_TEST)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.mini[1])
+    gl.clearColor(1, 1, 1, 1)
+    gl.clear(gl.COLOR_BUFFER_BIT)
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null)
+    gl.blitFramebuffer(0, 0, this.lienzo.width, this.lienzo.height, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.mini[1])
+    this.paso ??= gl.createBuffer()
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.paso)
+    gl.bufferData(gl.PIXEL_PACK_BUFFER, new Uint8Array(w * h * 4).fill(255), gl.STREAM_READ)
+    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, 0)
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null)
+    this.espera = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
+    gl.flush()
+  }
+
+  /** La muestra pedida: puntos de `MUESTRA` en RGBA, o null si aún no está */
+  muestra(): Uint8Array | null {
+    const gl = this.gl
+    if (!this.espera || gl.getSyncParameter(this.espera, gl.SYNC_STATUS) !== gl.SIGNALED) return null
+    gl.deleteSync(this.espera)
+    this.espera = null
+    const d = new Uint8Array(MUESTRA[0] * MUESTRA[1] * 4)
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.paso)
+    gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, d)
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null)
+    return d
+  }
+
+  /** Cómo está todo, para el registro cuando la imagen sale mal */
+  diagnostico(): Record<string, number | string> {
+    const gl = this.gl
+    const q = this.ultimaPantalla
+    const [vx, vy, w, h] = [q[4] & 0xffff, q[4] >>> 16, q[2] & 0xffff, q[2] >>> 16]
+    const cuadros = [0, 0, 0]
+    let finos = 0
+    for (let cy = vy >> 4; cy <= Math.min(CY - 1, (vy + h - 1) >> 4); cy++)
+      for (let cx = vx >> 4; cx <= Math.min(CX - 1, (vx + w - 1) >> 4); cx++) {
+        cuadros[this.estado[cy * CX + cx]]++
+        finos += this.fino[cy * CX + cx]
+      }
+    return {
+      glError: gl.getError(),
+      perdido: gl.isContextLost() ? 1 : 0,
+      pantalla: `${vx},${vy} ${w}x${h}${q[0] & 1 ? ' apagada' : ''}${q[0] & 2 ? ' 24 bits' : ''}`,
+      zona: `${this.x0},${this.y0} ${this.x1},${this.y1}`,
+      protege: `${this.mascara}${this.plantilla ? ' plantilla' : ''}${this.comprueba ? ' comprueba' : ''}`,
+      cuadros: cuadros.join(' '),
+      finos,
+      copias: `${this.copiaVram ? 1 : 0} ${this.copiaFb ? 1 : 0}`,
+      enFb: this.conAlgo(this.fboFb, this.escala, false),
+      enVram: this.conAlgo(this.fboVram, 1, true),
+      ordenes: [...this.cuentas].flatMap((n, c) => (n && c ? [`${c.toString(16)}:${n}`] : [])).slice(0, 24).join(' '),
+      glErrorLeer: gl.getError(),
+      fotos: this.fotos.length,
+    }
+  }
+  private readonly ultimaPantalla = new Uint32Array(5)
+  /** Órdenes de cada tipo en el último fotograma, para `diagnostico` */
+  private readonly cuentas = new Uint32Array(256)
+
+  /** Puntos con algo en la zona que se enseña, de una muestra de 16 x 12 leída esperando a la tarjeta gráfica */
+  private conAlgo(f: WebGLFramebuffer, s: number, entera: boolean): number {
+    const gl = this.gl
+    const q = this.ultimaPantalla
+    const [vx, vy, w, h] = [q[4] & 0xffff, q[4] >>> 16, q[2] & 0xffff, q[2] >>> 16]
+    gl.bindFramebuffer(gl.FRAMEBUFFER, f)
+    const d = entera ? new Uint32Array(4) : new Uint8Array(4)
+    let n = 0
+    for (let j = 0; j < MUESTRA[1]; j++)
+      for (let i = 0; i < MUESTRA[0]; i++) {
+        const x = (vx + Math.floor(((i + 0.5) * w) / MUESTRA[0])) & (ANCHO - 1)
+        const y = (vy + Math.floor(((j + 0.5) * h) / MUESTRA[1])) & (ALTO - 1)
+        if (entera) gl.readPixels(x, y, 1, 1, gl.RGBA_INTEGER, gl.UNSIGNED_INT, d)
+        else gl.readPixels(x * s, y * s, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, d)
+        if (entera ? d[0] & 0x7fff : Math.max(d[0], d[1], d[2]) > 10) n++
+      }
+    return n
   }
 
   // ---- Fotos, para volver atrás al adelantar la imagen en la tele ----

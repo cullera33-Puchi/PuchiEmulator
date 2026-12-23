@@ -172,11 +172,16 @@
     dcAlDia() { if (this.dcFuera) this.sacaDc(); }
     fL() { return this.ctx.imp.mmioL; }   // también hace la RAM y la caché bloqueada (ayudas, hwL y hwE)
     fE() { return this.ctx.imp.mmioE; }
-    girar(orden) { const v = this.t('v128'); this.c.tee(v); this.c.get(v); this.c.barajar(orden); }   // baraja los bytes del v128 de la cima
+    girar(orden) { if (this.c.fijas !== null) { this.c.gira(orden); return; } const v = this.t('v128'); this.c.tee(v); this.c.get(v); this.c.barajar(orden); }   // baraja los bytes del v128 de la cima
+    // Medio v128 de la memoria y a la memoria (v0.107.0). Con las cargas «zero» y los guardados por carril, Safari gasta
+    // dos instrucciones y un registro a cero en la mitad que nadie lee, y pasa el valor por un registro entero
+    carga4(o) { const c = this.c; c.mem(O.f32_load, 2, o); c.simd(V.f32x4_splat); }
+    carga8(a, o) { const c = this.c; c.mem(O.f64_load, a, o); c.simd(V.f64x2_splat); }
+    deja8(a, o) { const c = this.c; c.simdCarril(V.f64x2_extract, 0); c.mem(O.f64_store, a, o); }
     // Con la dirección en la pila: un simple de la memoria de la consola, como doble
-    cargaSimple(o) { const c = this.c; c.simdMem(V.load32_zero, 2, o); this.girar(GIRA32); c.simdCarril(V.f32x4_extract, 0); c.op(O.f64_promote_f32); }
+    cargaSimple(o) { const c = this.c; this.carga4(o); this.girar(GIRA32); c.simdCarril(V.f32x4_extract, 0); c.op(O.f64_promote_f32); }
     // Con la dirección y un f32 en la pila: lo guarda con los bytes de la consola
-    guardaF32(o) { const c = this.c; c.simd(V.f32x4_splat); this.girar(GIRA32); c.simdMemCarril(V.store32_lane, 2, o, 0); }
+    guardaF32(o) { const c = this.c; c.simd(V.f32x4_splat); this.girar(GIRA32); c.simdCarril(V.f32x4_extract, 0); c.mem(O.f32_store, 2, o); }
     // Deja en la pila el f32 con los bits de stfs (o, con ftz, de psq_st) de la ranura s
     valorF32(s, ftz) {
       const c = this.c;
@@ -402,11 +407,11 @@
         // los mismos de la última carga junta, en el mismo orden: una copia, sin girar los bytes
         if (j !== null && j.regs.length === n && j.regs.every((x, k) => x === r[k])) c.get(j.v);
         else { this.R(r[0]); c.simd(V.i32x4_splat); for (let k = 1; k < n; k++) { this.R(r[k]); c.simdCarril(V.i32x4_replace, k); } this.girar(GIRA32); }
-        if (n === 4) c.simdMem(V.store, 2, h); else c.simdMemCarril(V.store64_lane, 2, h, 0);
+        if (n === 4) c.simdMem(V.store, 2, h); else this.deja8(2, h);
         return;
       }
       const v = this.t('v128'), crudo = this.plan.crudo ? this.tp('v128') : -1;
-      c.simdMem(n === 4 ? V.load : V.load64_zero, 2, h); if (crudo >= 0) c.tee(crudo); this.girar(GIRA32); c.set(v);
+      if (n === 4) c.simdMem(V.load, 2, h); else this.carga8(2, h); if (crudo >= 0) c.tee(crudo); this.girar(GIRA32); c.set(v);
       for (let k = 0; k < n; k++) this.W(r[k], () => { c.get(v); c.simdCarril(V.i32x4_extract, k); });
       if (crudo >= 0) this.juntos = { v: crudo, regs: r };
     }
@@ -468,8 +473,7 @@
       this.ponMemI32(M.FPSCR, () => c.get(t));
     }
     fcmp(crf, fa, fb) {
-      const c = this.c, ta = this.t('f64'), tb = this.t('f64');
-      fa(); c.set(ta); fb(); c.set(tb);
+      const ta = this.operando(fa), tb = this.operando(fb);
       this.comparar(crf, 'f', ta, tb);
     }
     // NaN como el Gekko (algoritmo del Interpreter de Dolphin): con el resultado en la pila y los
@@ -481,26 +485,26 @@
       const c = this.c, t = this.t('f64');
       c.tee(t); c.get(t); c.op(O.f64_ne);
       c.si(0x7C);
-      c.i64(0x7FF8000000000000n); c.op(O.f64_reinterpret_i64); c.set(t);
-      for (let i = ops.length - 1; i >= 0; i--) {
+      // x + x: un NaN silenciado, con su signo y sus bits, en los dos procesadores (ARM y x86)
+      const sigue = (i) => {
+        if (i === ops.length) { if (c.fijas !== null) c.get(c.fija('nan', 0)); else { c.i64(0x7FF8000000000000n); c.op(O.f64_reinterpret_i64); } return; }
         const x = ops[i];
-        c.get(x); c.op(O.i64_reinterpret_f64); c.i64(0x0008000000000000n); c.op(O.i64_or); c.op(O.f64_reinterpret_i64);
-        c.get(t); c.get(x); c.get(x); c.op(O.f64_ne); c.op(O.select); c.set(t);
-      }
-      c.get(t);
+        c.get(x); c.get(x); c.op(O.f64_add); sigue(i + 1); c.get(x); c.get(x); c.op(O.f64_ne); c.op(O.select);
+      };
+      sigue(0);
       c.sino(); c.get(t); c.fin();
     }
     // a op b con el NaN del Gekko
     bin(fa, fb, op) {
-      const c = this.c, ta = this.t('f64'), tb = this.t('f64');
-      fa(); c.set(ta); fb(); c.set(tb); c.get(ta); c.get(tb); c.op(op); this.nanPpc([ta, tb]);
+      const c = this.c, ta = this.operando(fa), tb = this.operando(fb);
+      c.get(ta); c.get(tb); c.op(op); this.nanPpc([ta, tb]);
     }
     // fma(a, c, b) (con -b si neg) llamando a la ayuda importada; s = simple.
     // exacta: a y c en precisión simple (24 bits): a*c es exacto en doble sin mirar nada.
     fma(fa, fc, fb, simple, negB, negar, exacta) {
       const c = this.c;
-      const ta = this.t('f64'), tc = this.t('f64'), tb = this.t('f64'), tb0 = negB ? this.t('f64') : tb;
-      fa(); c.set(ta); fc(); c.set(tc); fb(); if (negB) { c.tee(tb0); c.op(O.f64_neg); } c.set(tb);
+      const ta = this.operando(fa), tc = this.operando(fc), tb0 = this.operando(fb), tb = negB ? this.t('f64') : tb0;
+      if (negB) { c.get(tb0); c.op(O.f64_neg); c.set(tb); }
       if (!this.ctx.fmaRapida) {
         c.get(ta); c.get(tc); c.get(tb);
         c.llamar(simple ? this.ctx.imp.fmaS : this.ctx.imp.fmaD);
@@ -548,7 +552,7 @@
     }
     f25(f) { return () => { f(); this.force25(); }; }
     // El operando frC con la mantisa a 25 bits: uno en simple ya la tiene
-    C25(s) { return this.simple(s) ? () => this.R(s) : this.f25(() => this.R(s)); }
+    C25(s) { return this.simple(s) ? this.F(s) : this.f25(() => this.R(s)); }
     // Deja en la pila los 32 bits de la ranura s como stfs (trunca) o, con ftz, como psq_st (lo subnormal, a 0)
     bitsSimple(s, ftz) {
       const c = this.c;
@@ -565,8 +569,14 @@
       c.si(I32); c.get(tf); c.op(O.i32_reinterpret_f32); ultimo();
       c.sino(); this.R(s); c.op(O.i64_reinterpret_f64); c.i32(ftz ? 1 : 0); c.llamar(this.ctx.ayu.cvt); c.fin();
     }
-    F0(i) { return () => this.R(S.F0 + i); }
-    F1(i) { return () => this.R(S.F1 + i); }
+    F(s) { const f = () => this.R(s); f.s = s; return f; }
+    F0(i) { return this.F(S.F0 + i); }
+    F1(i) { return this.F(S.F1 + i); }
+    // El local con un operando: el de su registro, si es uno tal cual, o uno nuevo con lo que da f
+    operando(f) {
+      if (f.s !== undefined && this.loc[f.s] >= 0) { if (this.lee) this.lee.add(f.s); return this.loc[f.s]; }
+      const t = this.t('f64'); f(); this.c.set(t); return t;
+    }
     // Bit de CR (0 o 1) en la pila.
     bitCr(bi) {
       const c = this.c;
@@ -954,7 +964,7 @@
           const te = this.sinBase() && !upd ? -1 : x ? this.eaX(ra, rb, upd) : this.eaD(ra, simm, upd);
           this.W(S.F0 + rd, () => {
             const h = this.directo();
-            if (h >= 0) { c.simdMem(V.load64_zero, 3, h); this.girar(GIRA64); c.simdCarril(V.f64x2_extract, 0); return; }
+            if (h >= 0) { this.carga8(3, h); this.girar(GIRA64); c.simdCarril(V.f64x2_extract, 0); return; }
             this.acc(te, 0, I64, (o) => { c.mem(O.i64_load, 3, o); this.bs64(); }, () => {
               const tq = this.t('i32');
               c.tee(tq); c.i32(4); this.hw(this.fL()); c.op(O.i64_extend_i32_u); c.i64(32); c.op(O.i64_shl);
@@ -979,7 +989,7 @@
           const upd = d.n === 'stfdu' || d.n === 'stfdux', x = d.n === 'stfdx' || d.n === 'stfdux';
           const te = this.sinBase() && !upd ? -1 : x ? this.eaX(ra, rb, upd) : this.eaD(ra, simm, upd);
           const h = this.enTubo() ? this.tubo(8) : this.directo();
-          if (h >= 0) { this.R(S.F0 + rd); c.simd(V.f64x2_splat); this.girar(GIRA64); c.simdMemCarril(V.store64_lane, 3, h, 0); }
+          if (h >= 0) { this.R(S.F0 + rd); c.simd(V.f64x2_splat); this.girar(GIRA64); this.deja8(3, h); }
           else this.acc(te, 0, VACIO, (o) => { this.R(S.F0 + rd); c.op(O.i64_reinterpret_f64); this.bs64(); c.mem(O.i64_store, 3, o); }, () => {
             const tq = this.t('i32');
             c.tee(tq); this.R(S.F0 + rd); c.op(O.i64_reinterpret_f64); c.i64(32); c.op(O.i64_shr_u); c.op(O.i32_wrap_i64); c.i32(4); this.hw(this.fE());
@@ -1004,11 +1014,11 @@
               if (d.w) { const t = this.t('f64'); this.cargaSimple(h); c.set(t); this.W(S.F0 + rd, () => c.get(t)); this.W(S.F1 + rd, () => c.f64c(1)); }
               else {
                 const v = this.t('v128');
-                c.simdMem(V.load64_zero, 3, h); this.girar(GIRA32); c.simd(V.f64x2_promote); c.set(v);
+                this.carga8(3, h); this.girar(GIRA32); c.simd(V.f64x2_promote); c.set(v);
                 this.W(S.F0 + rd, () => { c.get(v); c.simdCarril(V.f64x2_extract, 0); }); this.W(S.F1 + rd, () => { c.get(v); c.simdCarril(V.f64x2_extract, 1); });
               }
             } else if (d.w) { this.valorF32(S.F0 + rd, true); this.guardaF32(h); }
-            else { this.parPsq(rd); c.simdMemCarril(V.store64_lane, 3, h, 0); }
+            else { this.parPsq(rd); this.deja8(3, h); }
             if (upd) this.W(ra, () => c.get(te));
             return true;
           }

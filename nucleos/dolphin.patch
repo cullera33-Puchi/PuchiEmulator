@@ -1580,6 +1580,32 @@ index 826ee77..f6cb677 100644
    // Blocking.
    void RunCommand(CommandFunction cmd)
    {
+diff --git a/Source/Core/Core/Boot/Boot_BS2Emu.cpp b/Source/Core/Core/Boot/Boot_BS2Emu.cpp
+index a44796d..f88af10 100644
+--- a/Source/Core/Core/Boot/Boot_BS2Emu.cpp
++++ b/Source/Core/Core/Boot/Boot_BS2Emu.cpp
+@@ -32,6 +32,7 @@
+ #include "Core/IOS/IOS.h"
+ #include "Core/IOS/IOSC.h"
+ #include "Core/IOS/Uids.h"
++#include "Core/PowerPC/Interpreter/Interpreter.h"
+ #include "Core/PowerPC/MMU.h"
+ #include "Core/PowerPC/PowerPC.h"
+ #include "Core/System.h"
+@@ -65,8 +66,13 @@ void CBoot::RunFunction(Core::System& system, u32 address)
+   ppc_state.pc = address;
+   LR(ppc_state) = 0x00;
+ 
++#ifdef __EMSCRIPTEN__
++  // PuchiEmulator (v0.107.0): sin pasar por CoreTiming en cada instrucción
++  system.GetInterpreter().PuchiHastaCero();
++#else
+   while (ppc_state.pc != 0x00)
+     power_pc.SingleStep();
++#endif
+ }
+ 
+ void CBoot::SetupMSR(Core::System& system)
 diff --git a/Source/Core/Core/CMakeLists.txt b/Source/Core/Core/CMakeLists.txt
 index 93102fa..af8c69f 100644
 --- a/Source/Core/Core/CMakeLists.txt
@@ -1594,7 +1620,7 @@ index 93102fa..af8c69f 100644
    CoreTiming.h
    CPUThreadConfigCallback.cpp
 diff --git a/Source/Core/Core/Core.cpp b/Source/Core/Core/Core.cpp
-index fc614fd..a9d1d0f 100644
+index fc614fd..3e33673 100644
 --- a/Source/Core/Core/Core.cpp
 +++ b/Source/Core/Core/Core.cpp
 @@ -13,6 +13,10 @@
@@ -1657,19 +1683,25 @@ index fc614fd..a9d1d0f 100644
    // In single-core mode: This holds a video backend shutdown function.
    // In dual-core mode: This holds a GPU thread stopping function (which does the backend shutdown).
    const auto video_guard = GetInitializedVideoGuard(system, wsi);
-@@ -604,6 +627,7 @@ static void EmuThread(Core::System& system, std::unique_ptr<BootParameters> boot
+@@ -604,7 +627,9 @@ static void EmuThread(Core::System& system, std::unique_ptr<BootParameters> boot
      PanicAlertFmt("Failed to initialize video backend!");
      return;
    }
 +  Puchi::Paso("dibujo preparado", 0, 0);
  
++  Puchi::g_instr_cargador = 0;
    if (cpu_info.HTT)
      Config::SetBaseOrCurrent(Config::MAIN_DSP_THREAD, cpu_info.num_cores > 4);
-@@ -639,6 +663,7 @@ static void EmuThread(Core::System& system, std::unique_ptr<BootParameters> boot
+   else
+@@ -636,9 +661,11 @@ static void EmuThread(Core::System& system, std::unique_ptr<BootParameters> boot
+   {
+     ASSERT(IsCPUThread());
+     CPUThreadGuard guard(system);
++    Puchi::Paso("sonido preparado", 0, 0);
      if (!CBoot::BootUp(system, guard, std::move(boot)))
        return;
    }
-+  Puchi::Paso("juego cargado", 0, 0);
++  Puchi::Paso("juego cargado", static_cast<int>(Puchi::g_instr_cargador), 0);
  
    // Initialise Wii filesystem contents.
    // This is done here after Boot and not in BootManager to ensure that we operate
@@ -2223,7 +2255,7 @@ index 5717ba1..62360f0 100644
      } while (m_ppc_state.downcount > 0 && *state_ptr == CPU::State::Running);
    }
 diff --git a/Source/Core/Core/PowerPC/Interpreter/Interpreter.cpp b/Source/Core/Core/PowerPC/Interpreter/Interpreter.cpp
-index affdc43..5f52309 100644
+index affdc43..40bef28 100644
 --- a/Source/Core/Core/PowerPC/Interpreter/Interpreter.cpp
 +++ b/Source/Core/Core/PowerPC/Interpreter/Interpreter.cpp
 @@ -2,6 +2,7 @@
@@ -2234,7 +2266,40 @@ index affdc43..5f52309 100644
  
  #include <array>
  #include <string>
-@@ -236,6 +237,11 @@ void Interpreter::Run()
+@@ -216,6 +217,32 @@ void Interpreter::SingleStep()
+   }
+ }
+ 
++// PuchiEmulator (v0.107.0): lo mismo que SingleStep hasta que el PC vale 0, con los eventos cada 256 instrucciones y no
++// en cada una. El tiempo que pasa es el mismo: un ciclo por instrucción
++void Interpreter::PuchiHastaCero()
++{
++  auto& core_timing = m_system.GetCoreTiming();
++  auto& core_timing_globals = core_timing.GetGlobals();
++  while (m_ppc_state.pc != 0)
++  {
++    core_timing.Advance();
++    int n = 0;
++    do
++    {
++      SingleStepInner();
++      n++;
++    } while (n < 256 && m_ppc_state.pc != 0 && m_ppc_state.Exceptions == 0);
++    Puchi::g_instr_cargador += n;
++    core_timing_globals.slice_length = n;
++    m_ppc_state.downcount = 0;
++    if (m_ppc_state.Exceptions != 0)
++    {
++      m_system.GetPowerPC().CheckExceptions();
++      m_ppc_state.pc = m_ppc_state.npc;
++    }
++  }
++}
++
+ // #define SHOW_HISTORY
+ #ifdef SHOW_HISTORY
+ static std::vector<u32> s_pc_vec;
+@@ -236,6 +263,11 @@ void Interpreter::Run()
      // one so it must always be called at the start. At boot, we are in slice -1 and must
      // advance into slice 0 to get a correct slice length before executing any cycles.
      core_timing.Advance();
@@ -2246,6 +2311,19 @@ index affdc43..5f52309 100644
  
      // we have to check exceptions at branches apparently (or maybe just rfi?)
      if (Config::IsDebuggingEnabled())
+diff --git a/Source/Core/Core/PowerPC/Interpreter/Interpreter.h b/Source/Core/Core/PowerPC/Interpreter/Interpreter.h
+index d051ae9..eb2a3bd 100644
+--- a/Source/Core/Core/PowerPC/Interpreter/Interpreter.h
++++ b/Source/Core/Core/PowerPC/Interpreter/Interpreter.h
+@@ -36,6 +36,8 @@ public:
+   void Shutdown() override;
+   void SingleStep() override;
+   int SingleStepInner();
++  // PuchiEmulator (v0.107.0): el cargador del disco, hasta que vuelve (PC a 0)
++  void PuchiHastaCero();
+ 
+   void Run() override;
+   void ClearCache() override;
 diff --git a/Source/Core/Core/PowerPC/Interpreter/Interpreter_FloatingPoint.cpp b/Source/Core/Core/PowerPC/Interpreter/Interpreter_FloatingPoint.cpp
 index 641a233..2a7cbaa 100644
 --- a/Source/Core/Core/PowerPC/Interpreter/Interpreter_FloatingPoint.cpp
@@ -2431,10 +2509,10 @@ index f6d0935..07edca0 100644
    p.DoArray(m_ppc_state.gpr);
 diff --git a/Source/Core/Core/Puchi.cpp b/Source/Core/Core/Puchi.cpp
 new file mode 100644
-index 0000000..a577b56
+index 0000000..b0b0be3
 --- /dev/null
 +++ b/Source/Core/Core/Puchi.cpp
-@@ -0,0 +1,588 @@
+@@ -0,0 +1,589 @@
 +// PuchiEmulator: enganches entre Dolphin y la envoltura de la app (ver Puchi.h).
 +#include "Core/Puchi.h"
 +
@@ -2463,6 +2541,7 @@ index 0000000..a577b56
 +u32 g_lista_sombreadores = 0;
 +double g_ms_lista_sombreadores = 0;
 +u32 g_lista_pendientes = 0;
++u32 g_instr_cargador = 0;
 +void Paso(const char* que, int a, int b)
 +{
 +#ifdef __EMSCRIPTEN__
@@ -3025,10 +3104,10 @@ index 0000000..a577b56
 +}  // namespace Puchi
 diff --git a/Source/Core/Core/Puchi.h b/Source/Core/Core/Puchi.h
 new file mode 100644
-index 0000000..082b49d
+index 0000000..6101e93
 --- /dev/null
 +++ b/Source/Core/Core/Puchi.h
-@@ -0,0 +1,185 @@
+@@ -0,0 +1,187 @@
 +// PuchiEmulator: enganches entre Dolphin y la envoltura de la app (nucleos/gc/main.cpp).
 +// Sin hilos de Emscripten, la consola corre en una fibra: al acabar cada campo de vídeo, la CPU
 +// vuelve al bucle de CPUManager::Run y desde allí cede el control a la app hasta el siguiente.
@@ -3090,6 +3169,8 @@ index 0000000..082b49d
 +extern double g_ms_lista_sombreadores;
 +// Las de esa lista que aún no están (v0.98.1): al arrancar se preparan durante 3 s como mucho y el resto, de fondo
 +extern u32 g_lista_pendientes;
++// Instrucciones del cargador del disco (v0.107.0), para el registro
++extern u32 g_instr_cargador;
 +// Un paso del arranque para el registro de la app (v0.98.1), sin esperar: Module.puchiPaso(que, a, b), en el hilo del
 +// motor. `que`, un texto fijo
 +void Paso(const char* que, int a, int b);
@@ -4275,7 +4356,7 @@ index 2c3e84f..e2c31a2 100644
    using Event = Common::MoveOnlyFunction<void()>;
  
 diff --git a/Source/Core/VideoCommon/AsyncShaderCompiler.cpp b/Source/Core/VideoCommon/AsyncShaderCompiler.cpp
-index 83eaa2e..3bb0783 100644
+index 83eaa2e..e08b068 100644
 --- a/Source/Core/VideoCommon/AsyncShaderCompiler.cpp
 +++ b/Source/Core/VideoCommon/AsyncShaderCompiler.cpp
 @@ -10,8 +10,11 @@
@@ -4290,7 +4371,7 @@ index 83eaa2e..3bb0783 100644
  namespace VideoCommon
  {
  AsyncShaderCompiler::AsyncShaderCompiler()
-@@ -30,6 +33,26 @@ void AsyncShaderCompiler::QueueWorkItem(WorkItemPtr item, u32 priority)
+@@ -30,6 +33,27 @@ void AsyncShaderCompiler::QueueWorkItem(WorkItemPtr item, u32 priority)
    // If no worker threads are available, compile synchronously.
    if (!HasWorkerThreads())
    {
@@ -4300,9 +4381,10 @@ index 83eaa2e..3bb0783 100644
 +    if (Puchi::g_somb_diferir)
 +    {
 +      const auto t0 = std::chrono::steady_clock::now();
++      const bool en_cola = Puchi::g_somb_en_cola;
 +      Puchi::g_somb_en_cola = true;
 +      item->Compile();
-+      Puchi::g_somb_en_cola = false;
++      Puchi::g_somb_en_cola = en_cola;
 +      Puchi::g_somb_us_compilar +=
 +          std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count();
 +      if (item->PuchiAlMomento())
@@ -4317,7 +4399,7 @@ index 83eaa2e..3bb0783 100644
      item->Compile();
      m_completed_work.push_back(std::move(item));
    }
-@@ -41,7 +64,7 @@ void AsyncShaderCompiler::QueueWorkItem(WorkItemPtr item, u32 priority)
+@@ -41,7 +65,7 @@ void AsyncShaderCompiler::QueueWorkItem(WorkItemPtr item, u32 priority)
    }
  }
  
@@ -4326,7 +4408,7 @@ index 83eaa2e..3bb0783 100644
  {
    std::deque<WorkItemPtr> completed_work;
    {
-@@ -49,6 +72,52 @@ void AsyncShaderCompiler::RetrieveWorkItems()
+@@ -49,6 +73,52 @@ void AsyncShaderCompiler::RetrieveWorkItems()
      m_completed_work.swap(completed_work);
    }
  
@@ -4379,7 +4461,7 @@ index 83eaa2e..3bb0783 100644
    while (!completed_work.empty())
    {
      completed_work.front()->Retrieve();
-@@ -65,7 +134,7 @@ bool AsyncShaderCompiler::HasPendingWork()
+@@ -65,7 +135,7 @@ bool AsyncShaderCompiler::HasPendingWork()
  bool AsyncShaderCompiler::HasCompletedWork()
  {
    std::lock_guard guard(m_completed_work_lock);
@@ -4388,7 +4470,7 @@ index 83eaa2e..3bb0783 100644
  }
  
  void AsyncShaderCompiler::ClearAllWork()
-@@ -78,6 +147,8 @@ void AsyncShaderCompiler::ClearAllWork()
+@@ -78,6 +148,8 @@ void AsyncShaderCompiler::ClearAllWork()
    {
      std::lock_guard guard(m_completed_work_lock);
      m_completed_work.clear();
@@ -4397,7 +4479,7 @@ index 83eaa2e..3bb0783 100644
    }
  }
  
-@@ -128,6 +199,10 @@ bool AsyncShaderCompiler::StartWorkerThreads(u32 num_worker_threads)
+@@ -128,6 +200,10 @@ bool AsyncShaderCompiler::StartWorkerThreads(u32 num_worker_threads)
  {
    if (num_worker_threads == 0)
      return true;
@@ -6761,7 +6843,7 @@ index 84d0c54..4323097 100644
  
    VertexManagerBase();
 diff --git a/Source/Core/VideoCommon/VideoBackendBase.cpp b/Source/Core/VideoCommon/VideoBackendBase.cpp
-index 4f6eec1..d844f05 100644
+index 4f6eec1..00f52b8 100644
 --- a/Source/Core/VideoCommon/VideoBackendBase.cpp
 +++ b/Source/Core/VideoCommon/VideoBackendBase.cpp
 @@ -1,6 +1,8 @@
@@ -6803,11 +6885,18 @@ index 4f6eec1..d844f05 100644
  
      const TimePoint presentation_time = core_timing.GetTargetHostTime(ticks);
      AsyncRequests::GetInstance()->PushEvent([=] {
-@@ -329,6 +339,7 @@ bool VideoBackendBase::InitializeShared(std::unique_ptr<AbstractGfx> gfx,
+@@ -329,6 +339,14 @@ bool VideoBackendBase::InitializeShared(std::unique_ptr<AbstractGfx> gfx,
    g_graphics_mod_manager = std::make_unique<GraphicsModManager>();
    g_widescreen = std::make_unique<WidescreenManager>();
  
 +  Puchi::Paso("dibujo", 0, 0);
++#ifdef __EMSCRIPTEN__
++  // PuchiEmulator (v0.107.0): los sombreadores del propio Dolphin, todos pedidos a la vez y sin esperar a cada uno (la
++  // tarjeta gráfica los compila en paralelo). Cada uno se comprueba al usarlo por primera vez (PuchiTerminar)
++  const bool en_cola = Puchi::g_somb_en_cola;
++  Puchi::g_somb_en_cola = Puchi::g_somb_sin_esperar && Puchi::g_somb_kpsc;
++  Common::ScopeGuard cola_guard{[en_cola] { Puchi::g_somb_en_cola = en_cola; }};
++#endif
    if (!g_vertex_manager->Initialize() || !g_shader_cache->Initialize() ||
        !g_perf_query->Initialize() || !g_presenter->Initialize() ||
        !g_framebuffer_manager->Initialize(g_ActiveConfig.iEFBScale) ||

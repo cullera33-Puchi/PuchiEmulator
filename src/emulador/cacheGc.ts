@@ -4,8 +4,9 @@
  * juego) comprimido con gzip: una cabecera, el módulo de WebAssembly y, en los módulos, sus datos (con ellos
  * el hilo del traductor vuelve a analizarlo igual, para las continuaciones).
  *
- * La clave es un SHA-256 de todo lo que decide el resultado: el código traducido, la versión de la app, las
- * direcciones de Dolphin que lleva dentro el código y las opciones. Los de otras versiones se borran solos.
+ * La clave es un SHA-256 de todo lo que decide el resultado: el código traducido, la versión, las direcciones de
+ * Dolphin que lleva dentro el código y las opciones. La versión es la de lo que hace la traducción (el traductor y
+ * los núcleos, `vite.config.ts`, v0.107.0), no la de la app. Los de otras versiones se borran solos.
  * Todo esto es la traducción de un juego del usuario: se queda en su iPhone y nunca sale de él.
  */
 
@@ -205,7 +206,7 @@ export async function leerPuntosGc(clave: string): Promise<number[]> {
   }
 }
 
-/** Borra lo de otras versiones de la app y lo que quedó a medias (los puntos de reanudar se quedan) */
+/** Borra lo de otras versiones del traductor y lo que quedó a medias (los puntos de reanudar se quedan) */
 export async function limpiarCacheGc(version: string): Promise<number> {
   let borrados = 0
   try {

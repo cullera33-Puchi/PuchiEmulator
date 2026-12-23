@@ -36,7 +36,7 @@
 
   // SIMD (prefijo 0xFD), lo que usa el traductor
   const V = {
-    load32_zero: 0x5C, load64_zero: 0x5D, store32_lane: 0x5A, store64_lane: 0x5B, load: 0x00, store: 0x0B, constante: 0x0C, shuffle: 0x0D,
+    load32_zero: 0x5C, load64_zero: 0x5D, store32_lane: 0x5A, store64_lane: 0x5B, load: 0x00, store: 0x0B, constante: 0x0C, shuffle: 0x0D, swizzle: 0x0E,
     i32x4_splat: 0x11, f32x4_splat: 0x13, f64x2_splat: 0x14, i32x4_extract: 0x1B, i32x4_replace: 0x1C, f32x4_extract: 0x1F, f64x2_extract: 0x21, f64x2_replace: 0x22,
     f32x4_demote: 0x5E, f64x2_promote: 0x5F, and: 0x4E, andnot: 0x4F, or: 0x50, any_true: 0x53, i32x4_eq: 0x37, f64x2_ne: 0x48,
   };
@@ -79,10 +79,11 @@
 
   // Cuerpo de función: emisión de instrucciones.
   class Codigo extends Bytes {
+    constructor(cap) { super(cap); this.fijas = null; }
     op(o) { return this.u8(o); }
-    i32(v) { this.u8(O.i32_const); return this.s32(v); }
-    i64(v) { this.u8(O.i64_const); return this.s64(v); }
-    f64c(v) { this.u8(O.f64_const); return this.f64(v); }
+    i32(v) { if (this.fijas !== null && this.fijas.i32.has(v | 0)) return this.get(this.fija('i32', v | 0)); this.u8(O.i32_const); return this.s32(v); }
+    i64(v) { if (this.fijas !== null && this.fijas.i64.has(BigInt.asIntN(64, BigInt(v)))) return this.get(this.fija('i64', BigInt.asIntN(64, BigInt(v)))); this.u8(O.i64_const); return this.s64(v); }
+    f64c(v) { if (this.fijas !== null) return this.get(this.fija('f64', Object.is(v, -0) ? '-0' : v)); this.u8(O.f64_const); return this.f64(v); }
     get(i) { this.u8(O.local_get); return this.u32(i); }
     set(i) { this.u8(O.local_set); return this.u32(i); }
     tee(i) { this.u8(O.local_tee); return this.u32(i); }
@@ -91,8 +92,33 @@
     simdCarril(o, k) { this.u8(0xFD); this.u32(o); return this.u8(k); }
     simdMem(o, alin, off) { this.u8(0xFD); this.u32(o); this.u32(alin); return this.u32(off >>> 0); }
     simdMemCarril(o, alin, off, k) { this.simdMem(o, alin, off); return this.u8(k); }
+    // Las constantes grandes que una función repite, en locales que se ponen al empezar (v0.107.0): cada uso ocupa 2 bytes
+    // en lugar de 5 a 18. Al compilador definitivo le da igual, pero Safari no pasa a él las funciones de más de 100.000
+    // bytes, y todo lo demás (validar, guardar, compilar) cuesta por byte. conFijas empieza; ponerFijas las pone delante
+    conFijas(i32, i64, nuevoLocal) { this.fijas = { i32, i64, nuevoLocal, mapa: new Map() }; }
+    fija(tipo, v) {
+      const k = tipo + ':' + v; let l = this.fijas.mapa.get(k);
+      if (l === undefined) this.fijas.mapa.set(k, l = this.fijas.nuevoLocal(tipo === 'nan' ? 'f64' : tipo));
+      return l;
+    }
+    ponerFijas() {
+      const m = this.fijas.mapa; this.fijas = null;
+      if (!m.size) return;
+      const fin = this.n;
+      for (const [k, l] of m) {
+        const v = k.slice(k.indexOf(':') + 1);
+        if (k.startsWith('i32')) this.i32(+v); else if (k.startsWith('i64')) this.i64(BigInt(v)); else if (k.startsWith('f64')) this.f64c(v === '-0' ? -0 : +v);
+        else if (k.startsWith('nan')) { this.i64(0x7FF8000000000000n); this.op(O.f64_reinterpret_i64); }
+        else { this.u8(0xFD); this.u32(V.constante); this.todos(v.split(',').map(Number)); }
+        this.set(l);
+      }
+      const z = this.b.slice(fin, this.n);
+      this.b.copyWithin(z.length, 0, fin); this.b.set(z, 0);
+    }
+    // Baraja los bytes del v128 de la cima
+    gira(orden) { this.get(this.fija('v128', orden.join(','))); return this.simd(V.swizzle); }
     barajar(orden) { this.u8(0xFD); this.u32(V.shuffle); return this.todos(orden); }
-    v128i32(v) { this.u8(0xFD); this.u32(V.constante); for (let k = 0; k < 4; k++) for (let j = 0; j < 4; j++) this.u8((v >>> (8 * j)) & 0xFF); return this; }
+    v128i32(v) { if (this.fijas !== null) { const b = []; for (let k = 0; k < 16; k++) b.push((v >>> (8 * (k & 3))) & 0xFF); return this.get(this.fija('v128', b.join(','))); } this.u8(0xFD); this.u32(V.constante); for (let k = 0; k < 4; k++) for (let j = 0; j < 4; j++) this.u8((v >>> (8 * j)) & 0xFF); return this; }
     bloque(t) { this.u8(O.block); return this.u8(t === undefined ? T.vacio : t); }
     bucle(t) { this.u8(O.loop); return this.u8(t === undefined ? T.vacio : t); }
     si(t) { this.u8(O.if); return this.u8(t === undefined ? T.vacio : t); }

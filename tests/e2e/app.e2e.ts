@@ -3609,6 +3609,51 @@ test('PlayStation de x1,25 a x1,75: dibuja al doble y el hilo reduce la imagen (
   expect(await abierto()).toContain('"reabierto":true')
 })
 
+test('PlayStation en alta resolución: si la imagen se queda en negro, se rehace sola y, si no puede, el juego sigue con el dibujo de siempre (v0.107.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_OPFS)
+  test.setTimeout(120_000)
+  await page.addInitScript(() => localStorage.setItem('puchiemulator-ajustes', JSON.stringify({ bienvenidaVista: true, ultimaCopia: Date.now(), dibujoPsx: 'grafica', escalaPsx: '2' })))
+  await page.goto('/')
+  await selector(page).setInputFiles(rom('prueba-psx-dibujo.bin'))
+  await expect(page.getByText(/añadido|ya estaba/i)).toBeVisible({ timeout: 15_000 })
+  await entrar(page, 'PlayStation')
+  await page.getByRole('button', { name: /prueba-psx-dibujo, PlayStation/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
+  const claros = () =>
+    page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => {
+      const d = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data
+      let n = 0
+      for (let i = 0; i < d.length; i += 400) if (Math.max(d[i], d[i + 1], d[i + 2]) > 40) n++
+      return n
+    })
+  const registro = () => page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
+  await expect.poll(claros, { timeout: 15_000 }).toBeGreaterThan(50)
+  // En el hilo del motor, que es el que dibuja: la tarjeta gráfica deja de hacer caso un rato
+  const enElMotor = async (que: string) => {
+    for (const w of page.workers()) if (w.url().includes('motor')) await w.evaluate(que)
+  }
+  await enElMotor(`(() => {
+    const P = WebGL2RenderingContext.prototype
+    self.dibujar ??= P.drawArrays
+    P.drawArrays = function () {}
+  })()`)
+  await expect.poll(claros, { timeout: 15_000 }).toBe(0)
+  await expect.poll(registro, { timeout: 15_000 }).toContain('PlayStation: imagen negra en alta resolución')
+  await enElMotor('WebGL2RenderingContext.prototype.drawArrays = self.dibujar')
+  await expect.poll(claros, { timeout: 15_000 }).toBeGreaterThan(50)
+  await expect.poll(registro, { timeout: 15_000 }).toContain('PlayStation: la imagen en alta resolución vuelve a verse')
+  // Y si no vuelve, el juego se reabre donde estaba con el dibujo de siempre
+  await enElMotor('WebGL2RenderingContext.prototype.drawArrays = function () {}')
+  await expect(page.getByText(/el juego sigue con el dibujo de siempre/)).toBeVisible({ timeout: 30_000 })
+  // El hilo es el mismo y el dibujo de siempre también puede usar WebGL para llevar la imagen a la pantalla
+  await enElMotor('WebGL2RenderingContext.prototype.drawArrays = self.dibujar')
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
+  await expect.poll(claros, { timeout: 15_000 }).toBeGreaterThan(50)
+  const abierto = await page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Juego abierto').pop()?.x ?? '')
+  expect(abierto).toContain('"reabierto":true')
+  expect(abierto).not.toContain('grafica')
+})
+
 test('PlayStation en alta resolución: el dibujo con la tarjeta gráfica sale como el de siempre, a x1 y a x3, y tras cargar un estado (v0.103.0)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_OPFS)
   test.setTimeout(120_000)
@@ -7447,6 +7492,21 @@ test('PlayStation: pack de texturas en HD de DuckStation, por envío y por pági
   await interruptor()
   // El punto donde se reabre se guardó sin verlas y el disco no vuelve a mandarlas: vienen de la lista que lleva el estado
   await expect.poll(() => colores(PUNTOS), { timeout: 30_000 }).toEqual(con)
+
+  // Si la imagen se queda en negro por culpa del pack, la app lo quita y el juego sigue sin reabrirse (v0.107.0). Aquí no
+  // se dibuja nada hasta que la app suelta sus texturas
+  const veces = (await deRegistro(page, 'Juego abierto')).length
+  for (const w of page.workers())
+    if (w.url().includes('motor'))
+      await w.evaluate(`(() => {
+        const P = WebGL2RenderingContext.prototype, [dibujar, borrar] = [P.drawArrays, P.deleteTexture]
+        P.drawArrays = function () {}
+        P.deleteTexture = function (t) { P.drawArrays = dibujar; P.deleteTexture = borrar; borrar.call(this, t) }
+      })()`)
+  await expect(page.getByText(/^Las texturas en HD dejaban la imagen en negro/)).toBeVisible({ timeout: 30_000 })
+  await expect.poll(() => colores(PUNTOS.slice(0, 5)), { timeout: 15_000 }).toEqual(['333', '333', '300', '300', '333'])
+  expect((await deRegistro(page, 'Juego abierto')).length).toBe(veces)
+  expect((await deRegistro(page, 'PlayStation: imagen negra en alta resolución')).map((d) => d.remedio)).toEqual(['rehacer', 'sinPack'])
 
   // Con la imagen adelantada para la tele, la consola va y vuelve sin perderlas
   await page.getByRole('button', { name: 'Menú' }).click()

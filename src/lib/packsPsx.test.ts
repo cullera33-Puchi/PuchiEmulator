@@ -83,4 +83,4 @@ it('un pack de más de 65.535 imágenes y de más de 4 GB: el .zip que escribe l
   const k = 69_999
   expect([ind.alto[k], ind.donde[k] > base]).toEqual([k, true])
   expect([...(await leerDeZip(leer, { nombre: '', metodo: ind.metodo[k], comprimido: ind.ocupa[k], tam: 0, desde: ind.donde[k] }))]).toEqual([k & 255, k >> 8 & 255])
-})
+}, 30_000)

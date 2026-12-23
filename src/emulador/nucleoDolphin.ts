@@ -23,7 +23,7 @@ import { palancaGc, RECORRIDO_C_GC, type CalibradoGc } from '../lib/palancaGc'
 import type { InfoTraductor, ModuloConTraductor, Traductor } from './traductorGc'
 import { activarTraductor, adoptarTextoDeRam, cargarTraductor, compararDol, dolEnRam, leerCalientes, leerInvalidos, leerMedidasTr, medidaTraductor, revisarModulos, MEDIDA_TR, MUESTREO_HW, TABLA_CALIENTE, textoCalientes } from './traductorGc'
 import { TraductorAparte } from './traductorGcAparte'
-import type { MensajeRegistro } from './ritmoPropio'
+import { enviarRegistro } from './registroHilo'
 
 interface SistemaFicheros {
   mkdirTree(ruta: string): void
@@ -132,17 +132,6 @@ const CAMPOS_RASTRO_CARGA = 90
  */
 const MB_AMPLIAR_MEMORIA = 160
 const AVISO_DOLPHIN = /warning|invalid|error|unknown|panic|fail|unhandled|exception/i
-
-/** Una línea para el registro de la app, desde el hilo del motor (la GameCube solo funciona en él) */
-function enviarRegistro(registro: string, datos: Record<string, number | string>): void {
-  if (typeof (globalThis as { WorkerGlobalScope?: unknown }).WorkerGlobalScope === 'undefined') return
-  try {
-    const mensaje: MensajeRegistro = { registro, datos }
-    ;(globalThis as unknown as Worker).postMessage(mensaje)
-  } catch {
-    // Sin página que lo reciba
-  }
-}
 
 /**
  * Los últimos avisos del registro de Dolphin (como mucho `max`, sin repetir), sin la hora ni el fichero
@@ -662,7 +651,7 @@ export class NucleoDolphin implements NucleoMotor {
    * núcleo, a medias: la línea sale al momento y sin preguntarle nada
    */
   private pasoArranque(que: string, hechas: number, total: number, hora: number): void {
-    enviarRegistro('Arranque de GameCube', { paso: que, ...(total ? { listaListas: hechas, listaSombreadores: total } : {}), ms: Math.round(hora - this.horaArranque) })
+    enviarRegistro('Arranque de GameCube', { paso: que, ...(total ? { listaListas: hechas, listaSombreadores: total } : hechas ? { instrucciones: hechas } : {}), ms: Math.round(hora - this.horaArranque) })
   }
 
   /**

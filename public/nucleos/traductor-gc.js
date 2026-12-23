@@ -38,7 +38,7 @@
 
   // SIMD (prefijo 0xFD), lo que usa el traductor
   const V = {
-    load32_zero: 0x5C, load64_zero: 0x5D, store32_lane: 0x5A, store64_lane: 0x5B, load: 0x00, store: 0x0B, constante: 0x0C, shuffle: 0x0D,
+    load32_zero: 0x5C, load64_zero: 0x5D, store32_lane: 0x5A, store64_lane: 0x5B, load: 0x00, store: 0x0B, constante: 0x0C, shuffle: 0x0D, swizzle: 0x0E,
     i32x4_splat: 0x11, f32x4_splat: 0x13, f64x2_splat: 0x14, i32x4_extract: 0x1B, i32x4_replace: 0x1C, f32x4_extract: 0x1F, f64x2_extract: 0x21, f64x2_replace: 0x22,
     f32x4_demote: 0x5E, f64x2_promote: 0x5F, and: 0x4E, andnot: 0x4F, or: 0x50, any_true: 0x53, i32x4_eq: 0x37, f64x2_ne: 0x48,
   };
@@ -81,10 +81,11 @@
 
   // Cuerpo de función: emisión de instrucciones.
   class Codigo extends Bytes {
+    constructor(cap) { super(cap); this.fijas = null; }
     op(o) { return this.u8(o); }
-    i32(v) { this.u8(O.i32_const); return this.s32(v); }
-    i64(v) { this.u8(O.i64_const); return this.s64(v); }
-    f64c(v) { this.u8(O.f64_const); return this.f64(v); }
+    i32(v) { if (this.fijas !== null && this.fijas.i32.has(v | 0)) return this.get(this.fija('i32', v | 0)); this.u8(O.i32_const); return this.s32(v); }
+    i64(v) { if (this.fijas !== null && this.fijas.i64.has(BigInt.asIntN(64, BigInt(v)))) return this.get(this.fija('i64', BigInt.asIntN(64, BigInt(v)))); this.u8(O.i64_const); return this.s64(v); }
+    f64c(v) { if (this.fijas !== null) return this.get(this.fija('f64', Object.is(v, -0) ? '-0' : v)); this.u8(O.f64_const); return this.f64(v); }
     get(i) { this.u8(O.local_get); return this.u32(i); }
     set(i) { this.u8(O.local_set); return this.u32(i); }
     tee(i) { this.u8(O.local_tee); return this.u32(i); }
@@ -93,8 +94,33 @@
     simdCarril(o, k) { this.u8(0xFD); this.u32(o); return this.u8(k); }
     simdMem(o, alin, off) { this.u8(0xFD); this.u32(o); this.u32(alin); return this.u32(off >>> 0); }
     simdMemCarril(o, alin, off, k) { this.simdMem(o, alin, off); return this.u8(k); }
+    // Las constantes grandes que una función repite, en locales que se ponen al empezar (v0.107.0): cada uso ocupa 2 bytes
+    // en lugar de 5 a 18. Al compilador definitivo le da igual, pero Safari no pasa a él las funciones de más de 100.000
+    // bytes, y todo lo demás (validar, guardar, compilar) cuesta por byte. conFijas empieza; ponerFijas las pone delante
+    conFijas(i32, i64, nuevoLocal) { this.fijas = { i32, i64, nuevoLocal, mapa: new Map() }; }
+    fija(tipo, v) {
+      const k = tipo + ':' + v; let l = this.fijas.mapa.get(k);
+      if (l === undefined) this.fijas.mapa.set(k, l = this.fijas.nuevoLocal(tipo === 'nan' ? 'f64' : tipo));
+      return l;
+    }
+    ponerFijas() {
+      const m = this.fijas.mapa; this.fijas = null;
+      if (!m.size) return;
+      const fin = this.n;
+      for (const [k, l] of m) {
+        const v = k.slice(k.indexOf(':') + 1);
+        if (k.startsWith('i32')) this.i32(+v); else if (k.startsWith('i64')) this.i64(BigInt(v)); else if (k.startsWith('f64')) this.f64c(v === '-0' ? -0 : +v);
+        else if (k.startsWith('nan')) { this.i64(0x7FF8000000000000n); this.op(O.f64_reinterpret_i64); }
+        else { this.u8(0xFD); this.u32(V.constante); this.todos(v.split(',').map(Number)); }
+        this.set(l);
+      }
+      const z = this.b.slice(fin, this.n);
+      this.b.copyWithin(z.length, 0, fin); this.b.set(z, 0);
+    }
+    // Baraja los bytes del v128 de la cima
+    gira(orden) { this.get(this.fija('v128', orden.join(','))); return this.simd(V.swizzle); }
     barajar(orden) { this.u8(0xFD); this.u32(V.shuffle); return this.todos(orden); }
-    v128i32(v) { this.u8(0xFD); this.u32(V.constante); for (let k = 0; k < 4; k++) for (let j = 0; j < 4; j++) this.u8((v >>> (8 * j)) & 0xFF); return this; }
+    v128i32(v) { if (this.fijas !== null) { const b = []; for (let k = 0; k < 16; k++) b.push((v >>> (8 * (k & 3))) & 0xFF); return this.get(this.fija('v128', b.join(','))); } this.u8(0xFD); this.u32(V.constante); for (let k = 0; k < 4; k++) for (let j = 0; j < 4; j++) this.u8((v >>> (8 * j)) & 0xFF); return this; }
     bloque(t) { this.u8(O.block); return this.u8(t === undefined ? T.vacio : t); }
     bucle(t) { this.u8(O.loop); return this.u8(t === undefined ? T.vacio : t); }
     si(t) { this.u8(O.if); return this.u8(t === undefined ? T.vacio : t); }
@@ -515,11 +541,16 @@
     dcAlDia() { if (this.dcFuera) this.sacaDc(); }
     fL() { return this.ctx.imp.mmioL; }   // también hace la RAM y la caché bloqueada (ayudas, hwL y hwE)
     fE() { return this.ctx.imp.mmioE; }
-    girar(orden) { const v = this.t('v128'); this.c.tee(v); this.c.get(v); this.c.barajar(orden); }   // baraja los bytes del v128 de la cima
+    girar(orden) { if (this.c.fijas !== null) { this.c.gira(orden); return; } const v = this.t('v128'); this.c.tee(v); this.c.get(v); this.c.barajar(orden); }   // baraja los bytes del v128 de la cima
+    // Medio v128 de la memoria y a la memoria (v0.107.0). Con las cargas «zero» y los guardados por carril, Safari gasta
+    // dos instrucciones y un registro a cero en la mitad que nadie lee, y pasa el valor por un registro entero
+    carga4(o) { const c = this.c; c.mem(O.f32_load, 2, o); c.simd(V.f32x4_splat); }
+    carga8(a, o) { const c = this.c; c.mem(O.f64_load, a, o); c.simd(V.f64x2_splat); }
+    deja8(a, o) { const c = this.c; c.simdCarril(V.f64x2_extract, 0); c.mem(O.f64_store, a, o); }
     // Con la dirección en la pila: un simple de la memoria de la consola, como doble
-    cargaSimple(o) { const c = this.c; c.simdMem(V.load32_zero, 2, o); this.girar(GIRA32); c.simdCarril(V.f32x4_extract, 0); c.op(O.f64_promote_f32); }
+    cargaSimple(o) { const c = this.c; this.carga4(o); this.girar(GIRA32); c.simdCarril(V.f32x4_extract, 0); c.op(O.f64_promote_f32); }
     // Con la dirección y un f32 en la pila: lo guarda con los bytes de la consola
-    guardaF32(o) { const c = this.c; c.simd(V.f32x4_splat); this.girar(GIRA32); c.simdMemCarril(V.store32_lane, 2, o, 0); }
+    guardaF32(o) { const c = this.c; c.simd(V.f32x4_splat); this.girar(GIRA32); c.simdCarril(V.f32x4_extract, 0); c.mem(O.f32_store, 2, o); }
     // Deja en la pila el f32 con los bits de stfs (o, con ftz, de psq_st) de la ranura s
     valorF32(s, ftz) {
       const c = this.c;
@@ -745,11 +776,11 @@
         // los mismos de la última carga junta, en el mismo orden: una copia, sin girar los bytes
         if (j !== null && j.regs.length === n && j.regs.every((x, k) => x === r[k])) c.get(j.v);
         else { this.R(r[0]); c.simd(V.i32x4_splat); for (let k = 1; k < n; k++) { this.R(r[k]); c.simdCarril(V.i32x4_replace, k); } this.girar(GIRA32); }
-        if (n === 4) c.simdMem(V.store, 2, h); else c.simdMemCarril(V.store64_lane, 2, h, 0);
+        if (n === 4) c.simdMem(V.store, 2, h); else this.deja8(2, h);
         return;
       }
       const v = this.t('v128'), crudo = this.plan.crudo ? this.tp('v128') : -1;
-      c.simdMem(n === 4 ? V.load : V.load64_zero, 2, h); if (crudo >= 0) c.tee(crudo); this.girar(GIRA32); c.set(v);
+      if (n === 4) c.simdMem(V.load, 2, h); else this.carga8(2, h); if (crudo >= 0) c.tee(crudo); this.girar(GIRA32); c.set(v);
       for (let k = 0; k < n; k++) this.W(r[k], () => { c.get(v); c.simdCarril(V.i32x4_extract, k); });
       if (crudo >= 0) this.juntos = { v: crudo, regs: r };
     }
@@ -811,8 +842,7 @@
       this.ponMemI32(M.FPSCR, () => c.get(t));
     }
     fcmp(crf, fa, fb) {
-      const c = this.c, ta = this.t('f64'), tb = this.t('f64');
-      fa(); c.set(ta); fb(); c.set(tb);
+      const ta = this.operando(fa), tb = this.operando(fb);
       this.comparar(crf, 'f', ta, tb);
     }
     // NaN como el Gekko (algoritmo del Interpreter de Dolphin): con el resultado en la pila y los
@@ -824,26 +854,26 @@
       const c = this.c, t = this.t('f64');
       c.tee(t); c.get(t); c.op(O.f64_ne);
       c.si(0x7C);
-      c.i64(0x7FF8000000000000n); c.op(O.f64_reinterpret_i64); c.set(t);
-      for (let i = ops.length - 1; i >= 0; i--) {
+      // x + x: un NaN silenciado, con su signo y sus bits, en los dos procesadores (ARM y x86)
+      const sigue = (i) => {
+        if (i === ops.length) { if (c.fijas !== null) c.get(c.fija('nan', 0)); else { c.i64(0x7FF8000000000000n); c.op(O.f64_reinterpret_i64); } return; }
         const x = ops[i];
-        c.get(x); c.op(O.i64_reinterpret_f64); c.i64(0x0008000000000000n); c.op(O.i64_or); c.op(O.f64_reinterpret_i64);
-        c.get(t); c.get(x); c.get(x); c.op(O.f64_ne); c.op(O.select); c.set(t);
-      }
-      c.get(t);
+        c.get(x); c.get(x); c.op(O.f64_add); sigue(i + 1); c.get(x); c.get(x); c.op(O.f64_ne); c.op(O.select);
+      };
+      sigue(0);
       c.sino(); c.get(t); c.fin();
     }
     // a op b con el NaN del Gekko
     bin(fa, fb, op) {
-      const c = this.c, ta = this.t('f64'), tb = this.t('f64');
-      fa(); c.set(ta); fb(); c.set(tb); c.get(ta); c.get(tb); c.op(op); this.nanPpc([ta, tb]);
+      const c = this.c, ta = this.operando(fa), tb = this.operando(fb);
+      c.get(ta); c.get(tb); c.op(op); this.nanPpc([ta, tb]);
     }
     // fma(a, c, b) (con -b si neg) llamando a la ayuda importada; s = simple.
     // exacta: a y c en precisión simple (24 bits): a*c es exacto en doble sin mirar nada.
     fma(fa, fc, fb, simple, negB, negar, exacta) {
       const c = this.c;
-      const ta = this.t('f64'), tc = this.t('f64'), tb = this.t('f64'), tb0 = negB ? this.t('f64') : tb;
-      fa(); c.set(ta); fc(); c.set(tc); fb(); if (negB) { c.tee(tb0); c.op(O.f64_neg); } c.set(tb);
+      const ta = this.operando(fa), tc = this.operando(fc), tb0 = this.operando(fb), tb = negB ? this.t('f64') : tb0;
+      if (negB) { c.get(tb0); c.op(O.f64_neg); c.set(tb); }
       if (!this.ctx.fmaRapida) {
         c.get(ta); c.get(tc); c.get(tb);
         c.llamar(simple ? this.ctx.imp.fmaS : this.ctx.imp.fmaD);
@@ -891,7 +921,7 @@
     }
     f25(f) { return () => { f(); this.force25(); }; }
     // El operando frC con la mantisa a 25 bits: uno en simple ya la tiene
-    C25(s) { return this.simple(s) ? () => this.R(s) : this.f25(() => this.R(s)); }
+    C25(s) { return this.simple(s) ? this.F(s) : this.f25(() => this.R(s)); }
     // Deja en la pila los 32 bits de la ranura s como stfs (trunca) o, con ftz, como psq_st (lo subnormal, a 0)
     bitsSimple(s, ftz) {
       const c = this.c;
@@ -908,8 +938,14 @@
       c.si(I32); c.get(tf); c.op(O.i32_reinterpret_f32); ultimo();
       c.sino(); this.R(s); c.op(O.i64_reinterpret_f64); c.i32(ftz ? 1 : 0); c.llamar(this.ctx.ayu.cvt); c.fin();
     }
-    F0(i) { return () => this.R(S.F0 + i); }
-    F1(i) { return () => this.R(S.F1 + i); }
+    F(s) { const f = () => this.R(s); f.s = s; return f; }
+    F0(i) { return this.F(S.F0 + i); }
+    F1(i) { return this.F(S.F1 + i); }
+    // El local con un operando: el de su registro, si es uno tal cual, o uno nuevo con lo que da f
+    operando(f) {
+      if (f.s !== undefined && this.loc[f.s] >= 0) { if (this.lee) this.lee.add(f.s); return this.loc[f.s]; }
+      const t = this.t('f64'); f(); this.c.set(t); return t;
+    }
     // Bit de CR (0 o 1) en la pila.
     bitCr(bi) {
       const c = this.c;
@@ -1297,7 +1333,7 @@
           const te = this.sinBase() && !upd ? -1 : x ? this.eaX(ra, rb, upd) : this.eaD(ra, simm, upd);
           this.W(S.F0 + rd, () => {
             const h = this.directo();
-            if (h >= 0) { c.simdMem(V.load64_zero, 3, h); this.girar(GIRA64); c.simdCarril(V.f64x2_extract, 0); return; }
+            if (h >= 0) { this.carga8(3, h); this.girar(GIRA64); c.simdCarril(V.f64x2_extract, 0); return; }
             this.acc(te, 0, I64, (o) => { c.mem(O.i64_load, 3, o); this.bs64(); }, () => {
               const tq = this.t('i32');
               c.tee(tq); c.i32(4); this.hw(this.fL()); c.op(O.i64_extend_i32_u); c.i64(32); c.op(O.i64_shl);
@@ -1322,7 +1358,7 @@
           const upd = d.n === 'stfdu' || d.n === 'stfdux', x = d.n === 'stfdx' || d.n === 'stfdux';
           const te = this.sinBase() && !upd ? -1 : x ? this.eaX(ra, rb, upd) : this.eaD(ra, simm, upd);
           const h = this.enTubo() ? this.tubo(8) : this.directo();
-          if (h >= 0) { this.R(S.F0 + rd); c.simd(V.f64x2_splat); this.girar(GIRA64); c.simdMemCarril(V.store64_lane, 3, h, 0); }
+          if (h >= 0) { this.R(S.F0 + rd); c.simd(V.f64x2_splat); this.girar(GIRA64); this.deja8(3, h); }
           else this.acc(te, 0, VACIO, (o) => { this.R(S.F0 + rd); c.op(O.i64_reinterpret_f64); this.bs64(); c.mem(O.i64_store, 3, o); }, () => {
             const tq = this.t('i32');
             c.tee(tq); this.R(S.F0 + rd); c.op(O.i64_reinterpret_f64); c.i64(32); c.op(O.i64_shr_u); c.op(O.i32_wrap_i64); c.i32(4); this.hw(this.fE());
@@ -1347,11 +1383,11 @@
               if (d.w) { const t = this.t('f64'); this.cargaSimple(h); c.set(t); this.W(S.F0 + rd, () => c.get(t)); this.W(S.F1 + rd, () => c.f64c(1)); }
               else {
                 const v = this.t('v128');
-                c.simdMem(V.load64_zero, 3, h); this.girar(GIRA32); c.simd(V.f64x2_promote); c.set(v);
+                this.carga8(3, h); this.girar(GIRA32); c.simd(V.f64x2_promote); c.set(v);
                 this.W(S.F0 + rd, () => { c.get(v); c.simdCarril(V.f64x2_extract, 0); }); this.W(S.F1 + rd, () => { c.get(v); c.simdCarril(V.f64x2_extract, 1); });
               }
             } else if (d.w) { this.valorF32(S.F0 + rd, true); this.guardaF32(h); }
-            else { this.parPsq(rd); c.simdMemCarril(V.store64_lane, 3, h, 0); }
+            else { this.parPsq(rd); this.deja8(3, h); }
             if (upd) this.W(ra, () => c.get(te));
             return true;
           }
@@ -2294,7 +2330,7 @@
     // tramos: false para mirar la dirección en cada acceso a memoria, como antes de la v0.95.3 (pruebas)
     // entre: false para guardar y dar por leídas todas las ranuras en cada llamada y vuelta, como antes de la v0.95.3 (pruebas)
     const extra = { entre: opciones.entre !== false, enLinea: opciones.enLinea !== false, simplesNo: opciones.simples === false, tramos: opciones.tramos !== false && opciones.mmio !== false && opciones.hw !== false };
-    const ctx = { ...extra, usos: new Map(), cuerpos: new Map(), dolphin: !!opciones.dolphin, mmio: opciones.mmio !== false, modo, pausa: opciones.pausa || 'bucles', fmaRapida: opciones.fmaRapida !== false, gqrRapido: opciones.gqrRapido !== false, nanPpc: opciones.nanPpc !== false, imp: impCodigo, ayu, tipoFunc, colas, flujo, textoLo, textoLen, an: anVista, indice,
+    const ctx = { ...extra, maxBytes: opciones.maxBytes || MAX_BYTES, usos: new Map(), cuerpos: new Map(), dolphin: !!opciones.dolphin, mmio: opciones.mmio !== false, modo, pausa: opciones.pausa || 'bucles', fmaRapida: opciones.fmaRapida !== false, gqrRapido: opciones.gqrRapido !== false, nanPpc: opciones.nanPpc !== false, imp: impCodigo, ayu, tipoFunc, colas, flujo, textoLo, textoLen, an: anVista, indice,
       // Llamadas de cola por la tabla: solo dentro de la misma instancia (a otra, cierran Safari, v0.81.7)
       colasTabla: colas && !enModulo,
       // Módulo (v0.81.19): las llamadas a funciones que no son suyas ni del DOL (las de otros módulos) buscan su
@@ -2316,6 +2352,7 @@
     for (const u of unidades) {
       const f = u.pieza ? Object.assign({}, u.fn, { inicio: u.inicio, bloques: u.pieza.bloques, porDir: u.pieza.porDir, conservaLR: false, hojaCorta: false }) : an.materializar(u.fn);
       const { locales, codigo } = emitirFuncion(ctx, f);
+      if (ctx.buf.n > ctx.maxBytes && enTrozos(ctx, mod, f, indice.get(u.inicio))) { u.pieza = null; continue; }
       mod.definir(indice.get(u.inicio), comprimirLocales(locales), codigo);
       u.pieza = null;
     }
@@ -2359,6 +2396,105 @@
     if (off >= MAPA_TAM) return 0;
     const p = dv.getUint32(M.MAPA + (off >>> 12) * 4, true);
     return p ? dv.getUint32(p + (off & 0xFFC), true) : 0;
+  }
+
+  // ------------------------------------------------------------------ funciones en trozos (v0.107.0)
+  // Safari no pasa a su compilador definitivo las funciones de más de 100.000 bytes, y las de la física de los coches
+  // de F-Zero GX lo son: se quedaban para siempre en el provisional. Una función así va en varios trozos, cada uno una
+  // función de WebAssembly; de uno a otro, una llamada de cola con los registros en la memoria. Lo que se sabe de cada
+  // registro (flujo) es de la función entera: el resultado y las pausas son los mismos que sin cortar
+  const MAX_BYTES = 95000;
+  function enTrozos(ctx, mod, fn, idx) {
+    const TROZO_BYTES = Math.round(ctx.maxBytes * 0.75), COLA_BYTES = Math.round(ctx.maxBytes / 16);
+    if (!ctx.colas || !ctx.marcas) return false;
+    const tam = new Map(); { const m = ctx.marcas; for (let i = 0; i < m.length; i += 2) tam.set(m[i], (tam.get(m[i]) || 0) + (i + 3 < m.length ? m[i + 3] : ctx.buf.n) - m[i + 1]); }
+    const B = fn.bloques.slice().sort((x, y) => x.inicio - y.inicio), n = B.length;
+    const pos = new Map(B.map((b, i) => [b.inicio, i]));
+    const suc = B.map((b) => b.sucs.map((x) => pos.get(x >>> 0)).filter((j) => j !== undefined));
+    const peso = B.map((b) => tam.get(b.inicio) || 0);
+    // Las salidas (lo que restaura los registros y vuelve): lo que se alcanza desde ellas es poco. Van repetidas en cada trozo
+    const cola = B.map((b, i) => { const v = new Set([i]), p = [i]; let s = 0; while (p.length) { const j = p.pop(); s += peso[j]; if (s > COLA_BYTES) return null; for (const k of suc[j]) { if (k === i) return null; if (!v.has(k)) { v.add(k); p.push(k); } } } return v; });
+    for (let c = true; c;) { c = false; for (let i = 0; i < n; i++) if (cola[i]) for (const j of cola[i]) if (!cola[j]) { cola[i] = null; c = true; break; } }   // sin bucles dentro
+    // Cada trozo, un bloque de entrada y lo que solo se alcanza pasando por él (sus dominados, menos los de otra entrada
+    // más cercana): así nadie llega a la mitad de un trozo. Lo que cruza de uno a otro tiene que ir a una entrada
+    const ent = pos.get(fn.inicio >>> 0), rpo = [], ord = new Int32Array(n).fill(-1);
+    {
+      const vis = new Uint8Array(n), p = [[ent, 0]]; vis[ent] = 1;
+      while (p.length) { const x = p[p.length - 1]; if (x[1] < suc[x[0]].length) { const v = suc[x[0]][x[1]++]; if (!vis[v] && !cola[v]) { vis[v] = 1; p.push([v, 0]); } } else { rpo.push(x[0]); p.pop(); } }
+      rpo.reverse(); rpo.forEach((b, i) => { ord[b] = i; });
+    }
+    if (cola[ent]) return false;
+    const pred = B.map(() => []); for (const u of rpo) for (const v of suc[u]) if (!cola[v]) pred[v].push(u);
+    const idom = new Int32Array(n).fill(-1); idom[ent] = ent;
+    for (let c = true; c;) {
+      c = false;
+      for (const v of rpo) if (v !== ent) {
+        let d = -1;
+        for (let u of pred[v]) if (idom[u] >= 0) { if (d < 0) { d = u; continue; } while (u !== d) { while (ord[u] > ord[d]) u = idom[u]; while (ord[d] > ord[u]) d = idom[d]; } }
+        if (d !== idom[v]) { idom[v] = d; c = true; }
+      }
+    }
+    // Con un bucle de varias entradas no se corta: iría con otras cabeceras y haría las pausas en otros sitios
+    const domina = (d, v) => { while (ord[v] > ord[d]) v = idom[v]; return v === d; };
+    for (const u of rpo) for (const v of suc[u]) if (!cola[v] && ord[v] <= ord[u] && !domina(v, u)) return false;
+    // Con las entradas E: el trozo de cada bloque y lo que pesa cada uno, después de añadir las entradas que falten
+    const repartir = (E) => {
+      const de = new Int32Array(n).fill(-1);
+      for (let c = true; c;) {
+        c = false;
+        for (const v of rpo) de[v] = E.has(v) ? v : de[idom[v]];
+        for (const u of rpo) for (const v of suc[u]) if (!cola[v] && de[u] !== de[v] && !E.has(v)) { E.add(v); c = true; }
+      }
+      const w = new Map(), con = new Map(); for (const v of rpo) w.set(de[v], (w.get(de[v]) || 0) + peso[v]);
+      for (const u of rpo) for (const v of suc[u]) if (cola[v]) { const e = de[u]; let s = con.get(e); if (!s) con.set(e, s = new Set()); for (const x of cola[v]) if (!s.has(x)) { s.add(x); w.set(e, w.get(e) + peso[x]); } }
+      return { E, de, w, max: Math.max(...w.values()) };
+    };
+    let R = repartir(new Set([ent]));
+    while (R.max > TROZO_BYTES && R.E.size < 24) {
+      let g = -1; for (const [e, w] of R.w) if (w === R.max) g = e;
+      let mejor = null, nota = R.max + ctx.maxBytes / 24 * R.E.size;
+      for (const v of rpo) if (R.de[v] === g && v !== g) { const q = repartir(new Set([...R.E, v])), x = Math.max(q.max, TROZO_BYTES * 0.7) + ctx.maxBytes / 24 * q.E.size; if (x < nota) { nota = x; mejor = q; } }
+      if (!mejor) break;
+      R = mejor;
+    }
+    ctx.estad.enormes = (ctx.estad.enormes || 0) + 1;
+    if (R.E.size < 2) return false;
+    const enLinea = llamadasEnLinea(ctx, fn), conFP = fn.usados.w1 !== 0 || fn.usados.w2 !== 0;
+    let fp = conFP; for (const q of enLinea.values()) if (q.fp) fp = true;
+    const F = flujoDatos(ctx, fn, enLinea, fp ? conFP : null);
+    const todos = new Map(), trozos = [];
+    for (const e of [ent, ...[...R.E].filter((x) => x !== ent).sort((x, y) => x - y)]) {
+      const dentro = new Set([e]), p = [e];
+      while (p.length) { const i = p.pop(); for (const j of suc[i]) if (!dentro.has(j) && (cola[j] || (R.de[j] === e && j !== e))) { dentro.add(j); p.push(j); } }
+      const bs = [B[e], ...[...dentro].filter((i) => i !== e).sort((x, y) => x - y).map((i) => B[i])];
+      // al que se vuelve desde otro trozo es la cabecera de un bucle: mira el tiempo, como todas
+      trozos.push({ e: B[e].inicio, bs, vuelta: pred[e].some((u) => R.de[u] !== e && ord[u] >= ord[e]) });
+      todos.set(B[e].inicio >>> 0, e !== ent ? mod.reservar([], ['i32']) : idx);
+    }
+    for (let t = 0; t < trozos.length; t++) {
+      const { e, bs, vuelta } = trozos[t], usados = new Bits(), wPropio = new Bits();
+      for (const b of bs) {
+        for (const d of b.instrs) {
+          const cl = claseFlujo(d);
+          if (cl === 'llamada' || cl === 'condll' || cl === 'ctrll' || cl === 'retll') { usados.add(S.LR); wPropio.add(S.LR); if (cl === 'ctrll') usados.add(S.CTR); const q = enLinea.get(d.pc); if (q) { usados.unir(q.usados); wPropio.unir(q.wPropio); } continue; }
+          if (cl || d.n === '?') continue;
+          const u = usosDe(ctx, d); usados.unir(u.l); usados.unir(u.e); wPropio.unir(u.e);
+        }
+        const x = b.term;
+        if (x.tipo === 'cond' || x.tipo === 'retcond' || x.tipo === 'ctrcond') { usados.unir(usosCondicion(ctx, x.d)); if (!(x.d.bo & 4)) wPropio.add(S.CTR); }
+        if (x.tipo === 'ret' || x.tipo === 'retcond') usados.add(S.LR);
+        if (x.tipo === 'ctr' || x.tipo === 'ctrcond') usados.add(S.CTR);
+      }
+      usados.unir(wPropio);
+      const suyo = (v) => v && bs.map((b) => v[fn.porDir.get(b.inicio)]);
+      const porDir = new Map(bs.map((b, i) => [b.inicio, i]));
+      const flujo = { vivas: suyo(F.vivas), simples: suyo(F.simples), K: suyo(F.K), salidas: F.salidas, sucs: bs.map((b) => b.sucs.map((x) => porDir.get(x >>> 0)).filter((j) => j !== undefined)) };
+      const f = Object.assign({}, fn, { inicio: e, bloques: bs, porDir, usados, wPropio, parte: { n: t, vuelta, flujo, enLinea, conFP, todos, vivas: (x) => F.vivas[fn.porDir.get(x >>> 0)] } });
+      const { locales, codigo } = emitirFuncion(ctx, f);
+      ctx.estad.trozos = (ctx.estad.trozos || 0) + 1;
+      mod.definir(todos.get(e >>> 0), comprimirLocales(locales), codigo);
+    }
+    return true;
   }
 
   // Parte una función materializada en piezas de como mucho K instrucciones: los bloques largos se
@@ -2614,17 +2750,19 @@
     const c = ctx.buf || (ctx.buf = new Codigo(1 << 16)); c.n = 0;
     const em = new Emisor(ctx, c);
     em.fprf = !!fn.fprf;
+    let nInstr = 0; for (const b of fn.bloques) nInstr += b.instrs.length;
+    if (nInstr >= MIN_FIJAS) c.conFijas(ctx.fijas32 || (ctx.fijas32 = new Set([M.ESTADO | 0, M.RAM | 0, M.RAM_MASK | 0, 0x80000000 | 0, LIMITE_CORTO, LIMITE_LARGO, 0x00FF00FF, 0xFF00FF00 | 0, 0x7F800000])), FIJAS64, (t) => em.nuevoLocal(t));
     // Reanudación: parámetros 0 (el bloque de entrada) y 1 (su dirección)
     if (fn.entradas) em.nParams = 2;
     const pcEntrada = () => { if (fn.entradas) c.get(1); else c.i32(fn.inicio | 0); };
     // Las hojas pequeñas a las que llama van en línea: sus registros son también de esta función
-    const enLinea = llamadasEnLinea(ctx, fn);
-    const conFP = fn.usados.w1 !== 0 || fn.usados.w2 !== 0;
+    const parte = fn.parte || null, enLinea = parte ? parte.enLinea : llamadasEnLinea(ctx, fn);
+    const conFP = parte ? parte.conFP : fn.usados.w1 !== 0 || fn.usados.w2 !== 0;
     const bUsados = fn.usados.copia(), bEscritos = fn.wPropio.copia();
-    for (const q of enLinea.values()) { bUsados.unir(q.usados); bEscritos.unir(q.wPropio); }
+    if (!parte) for (const q of enLinea.values()) { bUsados.unir(q.usados); bEscritos.unir(q.wPropio); }
     ctx.estad.enLinea = (ctx.estad.enLinea || 0) + enLinea.size;
     const usados = [...bUsados], wPropio = [...bEscritos];
-    const flujo = flujoDatos(ctx, fn, enLinea, bUsados.w1 !== 0 || bUsados.w2 !== 0 ? conFP : null);
+    const flujo = parte ? parte.flujo : flujoDatos(ctx, fn, enLinea, bUsados.w1 !== 0 || bUsados.w2 !== 0 ? conFP : null);
     // las vivas a la entrada: lo que se escribe antes de leerlo no se carga
     const vivasEntrada = new Bits();
     if (fn.entradas) for (const v of flujo.vivas) vivasEntrada.unir(v); else vivasEntrada.poner(flujo.vivas[0]);
@@ -2637,7 +2775,8 @@
     if (fn.entradas) { c.get(0); c.set(L); }
     // Con Dolphin, una función con coma flotante y MSR[FP] a 0 la empieza Dolphin, que lanza la
     // excepción de FPU no disponible (el sistema guarda y cambia la FPU de cada hilo así).
-    if (ctx.dolphin && conFP) {
+    const sigue = parte !== null && parte.n > 0;   // un trozo que no es el primero: lo de la entrada ya está mirado
+    if (ctx.dolphin && conFP && !sigue) {
       c.i32(M.ESTADO | 0); c.mem(O.i32_load, 2, M.MSR); c.i32(0x2000); c.op(O.i32_and); c.op(O.i32_eqz); c.si();
       c.i32(M.ESTADO | 0); c.i32(2); c.mem(O.i32_store, 2, M.ERR); c.i32(M.ESTADO | 0); pcEntrada(); c.mem(O.i32_store, 2, M.PC);
       pcEntrada(); c.op(O.return);
@@ -2667,7 +2806,7 @@
     // Con 'bucles', una hoja corta (sin bucles ni llamadas) no comprueba nada: termina en pocas
     // instrucciones y la pausa o el tiempo los atiende la siguiente comprobación de quien la llamó
     // (su cabecera de bucle, la entrada de otra función o la vuelta al despachador).
-    if (!(pausaBucles && fn.hojaCorta)) comprobarTiempo(c, ctx, dc, pausa && (() => {
+    if (sigue ? parte.vuelta : !(pausaBucles && fn.hojaCorta)) comprobarTiempo(c, ctx, dc, pausa && (() => {
       c.i32(M.ESTADO | 0); c.i32(4); c.mem(O.i32_store, 2, M.ERR); c.i32(M.ESTADO | 0); pcEntrada(); c.mem(O.i32_store, 2, M.PC);
       pcEntrada(); c.op(O.return); }));
 
@@ -2687,6 +2826,7 @@
     };
     // Ir a una dirección que no es de esta función: llamada de cola o vuelta al despachador.
     const irFuera = (dest) => {
+      if (parte && parte.todos.has(dest >>> 0)) { guardarPropios(parte.vivas(dest)); c.llamarCola(parte.todos.get(dest >>> 0)); return; }
       const idx = ctx.indice.get(dest >>> 0);
       const slot = idx === undefined ? ctx.slot.get(dest >>> 0) : undefined;
       guardarPropios(vivasFuera(ctx, fn, dest, new Bits()));
@@ -2905,7 +3045,9 @@
       return null;
     };
 
+    const marcas = ctx.marcas = parte || fn.entradas ? null : [];   // lo que ocupa cada bloque (enTrozos)
     const cuerpoBloque = (b) => {
+      if (marcas) marcas.push(b.inicio, c.n);
       em.limpio.clear(); em.pendiente.clear(); em.empezarBloque();
       em.simples = flujo.simples ? flujo.simples[fn.porDir.get(b.inicio)].copia() : null;
       descontar(b.cuenta);
@@ -3059,6 +3201,7 @@
     else { ctx.estad.bucle++; conBucle(fn, { c, abrir, cerrar, prof, etiquetas, cuerpoBloque, terminal, irFuera, L, comprobarTiempo: comprobar }); }
     c.op(O.unreachable);
     c.fin();
+    if (c.fijas !== null) c.ponerFijas();
     // (sin cierres sobre este ámbito: retendrían la función materializada y el emisor)
     // El código es una vista del búfer de trabajo: definir() lo copia antes de la siguiente función.
     return { locales: em.locales.slice(), codigo: trozo(c.b.subarray(0, c.n)) };
@@ -3088,6 +3231,9 @@
   // deja en un registro para todas. Lo que cae al final de la memoria lo mira `arregla`, que es exacta
   const LIMITE_CORTO = LIMITE_RAM - 0x10000, LIMITE_LARGO = LIMITE_RAM - 0x40000;
   const PLAN_LENTO = { modo: LENTO };
+  // Las constantes de 64 bits que se repiten (los pasos a simple y las cuentas exactas)
+  const MIN_FIJAS = 48;   // instrucciones de PowerPC a partir de las que compensa ponerlas en locales
+  const FIJAS64 = new Set([0x00FF00FF00FF00FFn, 0x0000FFFF0000FFFFn, 0x1FFFFFFFn, 0x10000000n, 0x7FFFFFFn, -0x8000000n, 0x08000000n]);
   // forma: d (base y desplazamiento) o x (base e índice); tam en bytes; g: guarda; p: psq
   const ACCESOS = {};
   const acc = (n, forma, tam, mas) => { ACCESOS[n] = Object.assign({ forma, tam, guarda: false, psq: false, varios: false }, mas); };

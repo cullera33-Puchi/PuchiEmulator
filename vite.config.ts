@@ -1,11 +1,27 @@
 /// <reference types="vitest/config" />
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { defineConfig } from 'vite'
 import { VitePWA } from 'vite-plugin-pwa'
 
 const { version } = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version: string }
+
+// El código traducido de la GameCube que queda guardado en el iPhone vale mientras no cambie nada de lo que lo hace
+// (v0.107.0): así una versión que no toca la GameCube no obliga a traducir los juegos otra vez
+const LO_QUE_TRADUCE_GC = [
+  'public/nucleos/traductor-gc.js',
+  'public/nucleos/dolphin.wasm',
+  'public/nucleos/dolphin2h.wasm',
+  'src/emulador/traductorGc.ts',
+  'src/emulador/traductorGcAparte.ts',
+  'src/emulador/traductorGc.worker.ts',
+  'src/emulador/cacheGc.ts',
+]
+const versionTraduccionGc = LO_QUE_TRADUCE_GC.reduce((h, f) => h.update(readFileSync(new URL(f, import.meta.url))), createHash('sha256'))
+  .digest('hex')
+  .slice(0, 16)
 
 // Ruta de publicación: en GitHub Pages, /<repositorio>/ (la pone el flujo de publicación); en local, /
 const base = process.env.BASE_PATH ?? '/'
@@ -14,6 +30,7 @@ export default defineConfig({
   base,
   define: {
     __APP_VERSION__: JSON.stringify(version),
+    __VERSION_TRADUCCION_GC__: JSON.stringify(versionTraduccionGc),
   },
   plugins: [
     react(),

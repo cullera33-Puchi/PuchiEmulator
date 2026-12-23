@@ -143,6 +143,8 @@ export interface ResultadoFotogramas {
   conSonido?: boolean
   /** Se acaba de dejar de adelantar la imagen porque los dos núcleos no caben (v0.92.0) */
   adelantoLento?: boolean
+  /** PlayStation: la imagen en alta resolución salía negra y la del juego no (v0.107.0) */
+  avisoDibujo?: 'sinPack' | 'fallido'
 }
 
 /**
@@ -585,6 +587,7 @@ export class Motor {
       distinta,
       conSonido,
       tiempos: cambio ? { fps: this.nucleo.fps, frecuencia: this.nucleo.frecuenciaAudio } : undefined,
+      ...(this.nucleo.avisoDibujo ? { avisoDibujo: this.nucleo.avisoDibujo } : {}),
     }
   }
 

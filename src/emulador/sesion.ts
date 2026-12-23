@@ -91,6 +91,8 @@ export interface OpcionesSesion {
   alFallar?: (mensaje: string) => void
   /** Se ha dejado de adelantar la imagen para la tele: el juego no llegaba a su velocidad (v0.92.0) */
   alDejarDeAdelantar?: () => void
+  /** La imagen en alta resolución de PlayStation salía negra y la del juego no (v0.107.0): sin las texturas del pack ya se ve, o no se ve */
+  alAvisarDibujo?: (que: 'sinPack' | 'fallido') => void
   /** Mando físico (v0.50.0): atajos, palancas pulsadas (L3 y R3, donde el juego no las usa) y uso */
   alMando?: (e: EventoMando) => void
 }
@@ -524,6 +526,10 @@ export class Sesion {
       this.dejarDeAdelantar()
       return
     }
+    if (e.evento === 'avisoDibujo') {
+      this.avisarDibujo(e.que)
+      return
+    }
     if (!this.corriendo || this.roto) {
       e.imagenes.imagen.close()
       e.imagenes.mini?.close()
@@ -913,6 +919,7 @@ export class Sesion {
         for (const e of r.rebobinado) this.historial.guardar(e.estado, e.botones)
         if (r.tiempos) this.ponerTiempos(r.tiempos.fps, r.tiempos.frecuencia)
         if (r.adelantoLento) this.dejarDeAdelantar()
+        if (r.avisoDibujo) this.avisarDibujo(r.avisoDibujo)
         if (r.hechos > 0 && this.velocidad === 1) {
           const coste = r.msTrabajo / r.hechos
           this.costeFotograma = this.costeFotograma ? this.costeFotograma * 0.9 + coste * 0.1 : coste
@@ -1618,6 +1625,14 @@ export class Sesion {
     this.poniendoAdelanto ??= this.aplicarAdelanto().finally(() => (this.poniendoAdelanto = null))
     return this.poniendoAdelanto
   }
+
+  /** PlayStation: la imagen en alta resolución salía negra (v0.107.0). Cada cosa, una vez por sesión */
+  private avisarDibujo(que: 'sinPack' | 'fallido'): void {
+    if (this.cerrada || this.roto || this.avisadoDibujo === que) return
+    this.avisadoDibujo = que
+    this.o.alAvisarDibujo?.(que)
+  }
+  private avisadoDibujo = ''
 
   /** El motor ha dejado de adelantar porque este juego no iba a su velocidad con los dos núcleos (v0.92.0) */
   private dejarDeAdelantar(): void {

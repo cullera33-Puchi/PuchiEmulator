@@ -37,6 +37,8 @@ export type EventoRitmo =
   | { evento: 'tiempos'; fps: number; frecuencia: number }
   /** Se ha dejado de adelantar la imagen para la tele: los dos núcleos no caben (v0.92.0) */
   | { evento: 'adelantoLento' }
+  /** PlayStation: la imagen en alta resolución salía negra (v0.107.0) */
+  | { evento: 'avisoDibujo'; que: 'sinPack' | 'fallido' }
 
 /**
  * Una línea para el registro que manda el núcleo desde el hilo (v0.81.4, el rastro del arranque de la
@@ -689,6 +691,10 @@ export class RitmoPropio {
       if (cambia) this.emitir({ evento: 'tiempos', fps: this.fps, frecuencia: this.frecuencia }, [])
     }
     if (r.adelantoLento) this.emitir({ evento: 'adelantoLento' }, [])
+    if (r.avisoDibujo && r.avisoDibujo !== this.avisadoDibujo) {
+      this.avisadoDibujo = r.avisoDibujo
+      this.emitir({ evento: 'avisoDibujo', que: r.avisoDibujo }, [])
+    }
     // Lo que tarda en rehacerse la imagen adelantada, más un fotograma y algo de margen (v0.92.0)
     const parada = this.motor.msCorregir?.() ?? 0
     this.sonido?.ponerMinimo(parada ? parada + 1000 / this.fps + 20 : 0)
@@ -714,6 +720,8 @@ export class RitmoPropio {
     }
     m.fuera += performance.now() - this.inicioTanda
   }
+
+  private avisadoDibujo = ''
 
   /** Cuándo empezó la tanda que dio la última imagen (v0.81.15) */
   private inicioTandaImagen = 0

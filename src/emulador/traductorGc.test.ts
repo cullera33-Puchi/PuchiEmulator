@@ -445,6 +445,58 @@ describe('redondeo con el FPSCR (GameCube, v0.81.13)', () => {
   })
 })
 
+describe('funciones grandes en trozos (GameCube, v0.107.0)', () => {
+  /** Dos bucles, uno dentro del otro, con una bifurcación: 5 vueltas por fuera y 4 por dentro, con bloques largos */
+  function programa(): number[] {
+    const d = (op: number, rd: number, ra: number, i: number) => ((op << 26) | (rd << 21) | (ra << 16) | (i & 0xffff)) >>> 0
+    const veces = (n: number, ...p: number[]) => Array.from({ length: n }, () => p).flat()
+    const salto = (bo: number, bi: number, palabras: number) => ((16 << 26) | (bo << 21) | (bi << 16) | ((palabras * 4) & 0xfffc)) >>> 0
+    const dentro = veces(12, d(7, 3, 3, 3), d(26, 3, 3, 0x55)) // mulli r3,r3,3 ; xori r3,r3,0x55
+    const impar = veces(12, d(14, 3, 3, 7), d(27, 3, 3, 0x21)) // addi r3,r3,7 ; xoris r3,r3,0x21
+    const par = veces(12, d(26, 3, 3, 0x1234), d(12, 3, 3, -3)) // xori r3,r3,0x1234 ; addic r3,r3,-3
+    const vuelta = [d(14, 6, 0, 4), ...dentro, d(13, 6, 6, -1), salto(4, 2, -(dentro.length + 1)), d(28, 5, 7, 1), salto(12, 2, impar.length + 2)]
+    const cuerpo = [...vuelta, ...impar, (0x48000000 | ((par.length + 1) * 4)) >>> 0, ...par, d(13, 5, 5, -1)]
+    return [
+      0x48000011, // bl f
+      d(14, 8, 5, 0), // addi r8,r5,0 (lo que nadie lee después no se guarda)
+      d(14, 9, 6, 0), // addi r9,r6,0
+      0x48000000, // b .
+      d(14, 3, 0, 1),
+      d(14, 5, 0, 5),
+      ...cuerpo,
+      salto(4, 2, -cuerpo.length),
+      0x4e800020, // blr
+    ]
+  }
+
+  async function correr(maxBytes: number | undefined, dc: number) {
+    const { GC, M, memoria, dv, env, r } = await entornoDePrueba()
+    const dol = dolCon(programa())
+    GC.entorno.cargarDol(dol, new Uint8Array(memoria.buffer).subarray(0x100000, 0x100000 + 0x2000000))
+    const tr = GC.traductor.traducir(GC.entorno.imagen(dol), { dolphin: true, pausa: 'bucles', ...(maxBytes ? { maxBytes } : {}) })
+    const x = new WebAssembly.Instance(new WebAssembly.Module(tr.bytes), { env } as WebAssembly.Imports).exports as Record<string, any>
+    GC.traductor.ponerEnMapa(memoria, tr.mapa)
+    dv.setInt32(0x80000 + M.DC, dc, true)
+    const pc = x.correr(0x80003100) >>> 0
+    const E = 0x80000
+    return { tr, tras: { pc, err: dv.getInt32(E + M.ERR, true), dc: dv.getInt32(E + M.DC, true), r3: r(3), r5: r(5), r9: r(9), lr: dv.getInt32(E + M.LR, true) } }
+  }
+
+  it('da lo mismo entera que en trozos, también si se para a mitad', async () => {
+    // Entero gasta unos 670 ciclos
+    for (const dc of [1_000_000, 600, 300, 90, 20]) {
+      const entera = await correr(undefined, dc)
+      const cortada = await correr(500, dc)
+      expect(entera.tr.estad.trozos ?? 0).toBe(0)
+      expect(cortada.tr.estad.trozos).toBeGreaterThan(1)
+      expect(cortada.tras, `con ${dc} ciclos`).toEqual(entera.tras)
+      expect(entera.tras.err).toBe(dc > 600 ? 1 : 4)
+      // Las casillas de la tabla no cambian: los trozos no se ven desde fuera
+      expect(cortada.tr.mapa).toEqual(entera.tr.mapa)
+    }
+  })
+})
+
 describe('reanudación por función (GameCube, v0.81.13)', () => {
   /** E llama a f; f guarda LR, llama a g (r3 += 10), suma 1 y vuelve */
   const PALABRAS = [

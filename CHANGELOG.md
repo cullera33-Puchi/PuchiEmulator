@@ -1,5 +1,21 @@
 # Cambios
 
+## 0.107.0 (23/12/2026)
+
+PlayStation en alta resolución, a partir de una partida de Xenogears que se quedó en negro al volver al menú con el juego en marcha:
+
+- Una vez por segundo, la app compara una muestra pequeña de la imagen que se ve con la del dibujo de siempre, que va por debajo y es la que manda. No frena el juego: la muestra se recoge unos fotogramas después.
+- Si la que se ve está en negro y la otra no, la rehace desde la memoria de vídeo de la consola. Si sigue, quita las texturas del pack hasta que se vuelva a abrir el juego. Y si aún sigue, reabre el juego en el mismo punto con el dibujo de siempre. Todo solo y con un aviso.
+- El registro guarda qué estaba dibujando el juego en ese momento, para encontrar la causa, que sigue sin conocerse. «Rendimiento» lleva los puntos con imagen de los dos dibujos (`glClaros`).
+
+GameCube:
+
+- El código traducido de cada juego ya no se tira con cada versión de la app, solo cuando cambia algo de la GameCube. Esta versión sí cambia, así que la primera vez se traduce de nuevo.
+- Al abrir un juego, los sombreadores propios de Dolphin se piden todos juntos y no de uno en uno. Con la compilación en paralelo del iPhone imitada en el navegador de pruebas, de 1,2 a 0,2 segundos.
+- El cargador del disco del juego tarda menos: los eventos de la consola se miran cada 256 instrucciones y no en cada una.
+- Las funciones muy grandes del juego se traducen en trozos. Safari no optimiza del todo las que pasan de 100.000 bytes, y las de la física de F-Zero GX pasaban. El código traducido de una carrera ocupa un 23 % menos.
+- El registro dice cuántas instrucciones ha hecho el cargador del disco y cuándo está listo el sonido.
+
 ## 0.106.0 (23/12/2026)
 
 Revisión de las versiones v0.95.0 a v0.104.0, segunda parte: PlayStation 2 y GameCube. Dos revisiones independientes, con cada fallo comprobado con un programa propio antes de arreglarlo.

@@ -32,7 +32,7 @@ import {
   type Traductor,
 } from './traductorGc'
 
-declare const __APP_VERSION__: string
+declare const __VERSION_TRADUCCION_GC__: string
 
 /** Las medidas que lee «Rendimiento» (las de siempre y las de este modo) */
 export interface MedidasAparte {
@@ -153,7 +153,8 @@ export class TraductorAparte {
     this.GC = GC
     this.opciones = opciones
     this.prep = prepararTraductor(m, GC, opciones)
-    this.version = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : 'pruebas'
+    // La de lo que hace la traducción y no la de la app (v0.107.0, vite.config.ts)
+    this.version = typeof __VERSION_TRADUCCION_GC__ === 'string' ? __VERSION_TRADUCCION_GC__ : 'pruebas'
     // Lo que decide el código traducido además del código: las direcciones de Dolphin y las opciones
     this.descripcion = JSON.stringify({ v: this.version, b: this.prep.bases, o: { hw: opciones.hw !== false, reloj: opciones.reloj !== false } })
     this.hilo = (opciones.crearHilo ?? (() => new Worker(new URL('./traductorGc.worker.ts', import.meta.url), { type: 'module' })))()

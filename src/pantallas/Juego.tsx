@@ -464,6 +464,17 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
             },
             alFallarPartida: () => avisar('No se ha podido guardar la partida del juego en el iPhone. Mira si te queda espacio; se sigue intentando mientras el juego esté abierto'),
             alDejarDeAdelantar: () => avisar('Este juego no llega a su velocidad con la imagen adelantada: sigue sin adelantarla'),
+            // La imagen en alta resolución se queda en negro (v0.107.0): el juego sigue por debajo, así que se reabre en el
+            // mismo punto con el dibujo de siempre
+            alAvisarDibujo: (que) => {
+              if (que === 'sinPack') {
+                avisar('Las texturas en HD dejaban la imagen en negro: el juego sigue sin ellas hasta que lo vuelvas a abrir')
+                return
+              }
+              cambiarMandoJuego(juego.id, { dibujoPsx: 'procesador' })
+              avisar('La imagen en alta resolución no se veía: el juego sigue con el dibujo de siempre. Puedes volver a probarla en Menú, Pantalla')
+              if (!menuRef.current) setTimeout(() => reabrirEnElMismoPunto(), 0)
+            },
             alFallar: () => {
               // Con el dibujo rápido de N64, algunos juegos hacen fallar al núcleo (v0.51.6): ese juego
               // pasa a todos los efectos para la próxima vez

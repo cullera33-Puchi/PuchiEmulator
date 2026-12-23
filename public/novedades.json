@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.107.0",
+    "fecha": "23/12/2026",
+    "cambios": [
+      "PlayStation en alta resolución: si la imagen se queda en negro, la app la rehace sola y, si no puede, el juego sigue en el mismo punto con el dibujo de siempre.",
+      "GameCube: los juegos se abren antes, y ya no hay que preparar su código otra vez con cada versión de la app (esta, la última).",
+      "GameCube: el código de las partes más grandes de cada juego, en trozos que el iPhone puede optimizar mejor."
+    ]
+  },
+  {
     "version": "0.106.0",
     "fecha": "23/12/2026",
     "cambios": [

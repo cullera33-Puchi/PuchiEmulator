@@ -4,7 +4,9 @@
  */
 import { comprimirEstado, descomprimirEstado } from './estadoComprimido'
 import { desempaquetarTarjeta, empaquetarTarjeta, entradasDeCarpeta, firmaDeCarpeta, TarjetaVacia } from './tarjetaCarpeta'
-import { DibujoPsx } from './dibujoPsx'
+import { DibujoPsx, MUESTRA } from './dibujoPsx'
+import { enviarRegistro } from './registroHilo'
+import { puntosClaros, VigiaDibujo } from './vigiaDibujo'
 import { PackPsx } from './packPsx'
 import type { SumasPsx } from './texturasPsx'
 import { OPCION_ESCALA_PSX } from '../lib/resolucion'
@@ -218,7 +220,7 @@ export type NucleoMotor = Pick<
   | 'cambiarDisco'
 > &
   // PlayStation (v0.99.1)
-  Partial<Pick<Nucleo, 'imagenVista' | 'memoriaMb' | 'conFotos' | 'sacarFoto' | 'volverAFoto' | 'soltarFotos' | 'sinVer'>> & {
+  Partial<Pick<Nucleo, 'avisoDibujo' | 'imagenVista' | 'memoriaMb' | 'conFotos' | 'sacarFoto' | 'volverAFoto' | 'soltarFotos' | 'sinVer'>> & {
   /** Una promesa en la PS Vita (v0.94.0) */
   cargarDisco(...datos: Parameters<Nucleo['cargarDisco']>): boolean | Promise<boolean>
   /** Medidas propias del núcleo para el registro, desde la última vez (v0.59.3, PlayStation 2) */
@@ -1078,7 +1080,7 @@ export class Nucleo {
     const antes = this.dibujoAntes
     this.dibujoAntes = [this.msDibujar, d.dibujos, d.piezas]
     const [ms, dibujos, piezas] = this.dibujoAntes.map((v, i) => (v - antes[i]) / n)
-    return { glMs: Math.round(ms * 100) / 100, glDibujos: Math.round(dibujos), glPiezas: Math.round(piezas), glEscala: d.escala, ...this.packPsx?.medida(), ...(this.falloPack ? { hdFallo: this.falloPack.slice(0, 80) } : {}) }
+    return { glMs: Math.round(ms * 100) / 100, glDibujos: Math.round(dibujos), glPiezas: Math.round(piezas), glEscala: d.escala, ...(this.ultimosClaros ? { glClaros: this.ultimosClaros } : {}), ...this.packPsx?.medida(), ...(this.falloPack ? { hdFallo: this.falloPack.slice(0, 80) } : {}) }
   }
   private dibujoAntes = [0, 0, 0]
 
@@ -1185,9 +1187,66 @@ export class Nucleo {
     if (this.m._puchi_hd_perdido()) this.apuntando = false
     this.m._puchi_hd_vaciar()
     this.packPsx?.pedir()
+    this.vigilar(d)
     this.msDibujar += performance.now() - t0
   }
   private msDibujar = 0
+
+  /** Una muestra por segundo de la imagen que se ve y de la del dibujo de siempre (v0.107.0, ver vigiaDibujo.ts) */
+  private vigilar(d: DibujoPsx): void {
+    if (this.muestraSoftware < 0) {
+      if (this.hechos - this.ultimaMuestra < 60 || !d.nueva) return
+      this.ultimaMuestra = this.hechos
+      this.muestraSoftware = this.clarosDeSoftware()
+      d.pedirMuestra()
+      return
+    }
+    const m = d.muestra()
+    if (!m) return
+    const [claros, vistos] = [this.muestraSoftware, puntosClaros(m, 10)]
+    this.muestraSoftware = -1
+    this.ultimosClaros = `${claros} ${vistos}`
+    const v = this.vigia
+    const antes = v.negras
+    const remedio = v.muestra(claros, vistos, !!this.packPsx)
+    if (remedio === 'nada') return
+    if (remedio === 'vuelve') {
+      enviarRegistro('PlayStation: la imagen en alta resolución vuelve a verse', { muestras: antes, ...(v.sinPack ? { sinPack: 1 } : {}) })
+      if (v.sinPack) this.avisoDibujo = 'sinPack'
+      return
+    }
+    if (antes === 1 || remedio !== 'rehacer') enviarRegistro('PlayStation: imagen negra en alta resolución', { remedio, muestras: v.negras, claros, ...d.diagnostico(), ...this.packPsx?.medida() })
+    if (remedio === 'fallido') {
+      this.avisoDibujo = 'fallido'
+      return
+    }
+    if (remedio === 'sinPack') {
+      this.packPsx?.cerrar()
+      this.packPsx = undefined
+      d.quitarPack()
+    }
+    this.apuntando = false
+  }
+  private readonly vigia = new VigiaDibujo()
+  /** Puntos claros del dibujo de siempre cuando se pidió la muestra en marcha, o -1 */
+  private muestraSoftware = -1
+  private ultimaMuestra = 0
+  /** De la última muestra, para el registro: puntos claros del dibujo de siempre y de la imagen que se ve, de 192 */
+  private ultimosClaros = ''
+  /** Para la página: se han quitado las texturas del pack porque la dejaban en negro, o no se ve de ninguna manera */
+  avisoDibujo: '' | 'sinPack' | 'fallido' = ''
+
+  private clarosDeSoftware(): number {
+    const [w, h, p] = [this.m._pf_video_ancho(), this.m._pf_video_alto(), this.m._pf_video()]
+    if (!p || !w || !h) return 0
+    const d = new Uint8Array(MUESTRA[0] * MUESTRA[1] * 4)
+    for (let j = 0; j < MUESTRA[1]; j++)
+      for (let i = 0; i < MUESTRA[0]; i++) {
+        const o = p + (Math.floor(((j + 0.5) * h) / MUESTRA[1]) * w + Math.floor(((i + 0.5) * w) / MUESTRA[0])) * 4
+        d.set(this.m.HEAPU8.subarray(o, o + 4), (j * MUESTRA[0] + i) * 4)
+      }
+    return puntosClaros(d, 40)
+  }
 
   /** La imagen del lienzo ya se ha llevado a la pantalla: hasta la siguiente no hay otra */
   imagenVista(): void {
