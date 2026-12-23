@@ -1,5 +1,21 @@
 # Cambios
 
+## 0.109.0 (23/12/2026)
+
+PlayStation en alta resolución: Xenogears seguía fallando en el menú del juego con las texturas en HD (registro del usuario con la v0.108.0). Lo que dice el registro:
+
+- El iPhone no se lleva la tarjeta gráfica, que era la sospecha de la v0.108.0. El juego va a su velocidad.
+- En el menú, la imagen en alta resolución no se parece a la normal: tiene luz en 64 a 74 de 192 puntos, y la normal, en 174 a 183. La app lo notaba cada pocos segundos y rehacía la imagen a la vista del usuario, y esos arreglos también se veían como saltos.
+- Sus guardados son de la habitación y no del menú, y no se ha podido reproducir aquí. Con un pack de prueba igual que las texturas originales y órdenes al azar, la imagen sale siempre bien.
+
+Cambios:
+
+- Mientras la imagen en alta resolución no cuadre, se enseña la normal, que el juego dibuja siempre por debajo. Los arreglos se hacen sin que se vean, y la de alta resolución vuelve tras varias comprobaciones buenas seguidas. Si falla a menudo, tarda cada vez más en volver.
+- La comprobación usa la media de 300 partes de la imagen y no puntos sueltos, y mira las dos imágenes que alterna el juego (antes, casi siempre la misma). En una escena que sale bien, la diferencia baja de 0,19 a 0,03, así que ya no hay avisos por error. Se hace cuatro veces por segundo.
+- Transparencias del pack como en DuckStation, con el que se preparan estos packs. En las texturas normales, lo que no llega a la mitad de opaco es transparente; antes se dibujaba opaco y podía tapar lo de debajo. En las que llevan «STP» en el nombre, lo que no es del todo opaco es semitransparente. Es un fallo real y puede ser la causa del menú, sin confirmar.
+- La primera vez que la imagen no cuadra, la app guarda en la memoria del iPhone lo que se estaba dibujando y lo añade a «Enviar los estados de este juego». Con eso se puede repetir el fallo fuera.
+- «Capturar fotograma» en el menú del juego, también en PlayStation con el dibujo en alta resolución.
+
 ## 0.108.0 (23/12/2026)
 
 PlayStation en alta resolución, a partir de los estados de Xenogears del usuario, que se le queda en negro al abrir el menú del juego con las texturas en HD:

@@ -647,7 +647,7 @@ export interface EstadosPorPartes {
  * borra nada), repartidas en .zip sin comprimir de `limite` bytes como mucho. Con una sola parte, el
  * nombre de siempre; con varias, «parte N de M».
  */
-export async function prepararEstadosPorPartes(id: string, version: string, fecha = new Date(), limite = BYTES_PARTE): Promise<EstadosPorPartes | null> {
+export async function prepararEstadosPorPartes(id: string, version: string, fecha = new Date(), limite = BYTES_PARTE, captura: Uint8Array | null = null): Promise<EstadosPorPartes | null> {
   const ranuras = (await listarClavesEstados()).filter((c) => c.id === id).map((c) => c.ranura)
   const sello = sellarFecha(fecha)
   const copias: { nombre: string; fichero: File }[] = []
@@ -665,7 +665,9 @@ export async function prepararEstadosPorPartes(id: string, version: string, fech
     copias.push({ nombre: `PuchiEmulator-estado-${r}-${sello}.puchicopia`, fichero: c.fichero })
     estados += c.estados
   }
-  if (!copias.length || (!partidas && !estados)) return null
+  // El dibujo que no cuadraba, si la app lo ha guardado (PlayStation, v0.109.0)
+  if (captura) copias.push({ nombre: `PuchiEmulator-dibujo-${sello}.gz`, fichero: new File([captura as Uint8Array<ArrayBuffer>], 'dibujo.gz') })
+  if (!copias.length || (!partidas && !estados && !captura)) return null
   const grupos = repartirEnPartes(
     copias.map((c) => c.fichero.size),
     limite,
@@ -682,6 +684,9 @@ export async function prepararEstadosPorPartes(id: string, version: string, fech
   }
   return { ficheros, partidas, estados, bytes }
 }
+
+/** Un fichero en su .zip, sin comprimir otra vez */
+export const enZip = (nombre: string, datos: Uint8Array): Uint8Array => zipSync({ [nombre]: [datos, { level: 0 }] })
 
 /**
  * Un .zip ya hecho, en trozos para el chat si pasa de `limite` (v0.81.9, «Capturar fotograma»): cada trozo

@@ -1,12 +1,20 @@
+const MITAD = 128
+const OPACO = 243
+
 /**
  * Prepara una imagen de un pack de PlayStation (v0.104.0): a la medida justa y con el alfa como lo lee el sombreador de
  * `DibujoPsx`. 0, transparente; 128, un punto semitransparente si el dibujo lo es; 255, opaco.
  *
- * `marcada`: su nombre dice «STP» y el alfa del fichero distingue los semitransparentes (128). En las demás, todo lo que
- * no es transparente es opaco.
+ * `marcada`: su nombre dice «STP», y lo que no es opaco del todo es semitransparente; transparente solo es lo que está
+ * vacío del todo. En las demás, lo que no llega a la mitad es transparente, y el resto, opaco. Es lo que hace DuckStation,
+ * con el que se preparan los packs: hasta la v0.108.0, un fondo casi transparente salía opaco y tapaba lo de debajo
  */
 export function ajustarImagen(d: Uint8Array, w: number, h: number, ancho: number, alto: number, marcada: boolean): Uint8Array {
-  for (let i = 3; i < w * h * 4; i += 4) d[i] = !d[i] ? 0 : marcada && d[i] < 192 ? 128 : 255
+  for (let i = 3; i < w * h * 4; i += 4) {
+    const a = d[i]
+    if (marcada) d[i] = a >= OPACO ? 255 : a || d[i - 1] || d[i - 2] || d[i - 3] ? 128 : 0
+    else d[i] = a >= MITAD ? 255 : 0
+  }
   const s = w === ancho && h === alto ? d : medir(d, w, h, ancho, alto)
   // Los transparentes toman el color de al lado: al suavizar, el borde no se oscurece
   for (let y = 0; y < alto; y++)

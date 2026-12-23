@@ -49,6 +49,11 @@ export interface MensajeRegistro {
   datos?: Record<string, number | string>
 }
 
+/** La captura de un dibujo de PlayStation que no cuadra (v0.109.0) */
+export interface MensajeCaptura {
+  captura: Uint8Array
+}
+
 /** Medidas para el registro, acumuladas desde la última vez que se pidieron */
 export interface MedidaRitmo {
   ms: number

@@ -696,6 +696,46 @@ export class TexturasPsx {
     return [...l]
   }
 
+  /**
+   * Para la captura (v0.109.0): los envíos, las páginas que se han usado en el último fotograma, sus imágenes y sus
+   * bloques como están en la tarjeta gráfica (`leer`)
+   */
+  volcar(leer: (sitio: number) => Uint8Array): { datos: Record<string, unknown>; trozos: Record<string, Uint8Array> } {
+    const { ind } = this
+    const trozos: Record<string, Uint8Array> = { dibujados: this.dibujados.slice() }
+    const entradas = new Set<number>()
+    for (const n of this.envios) for (let i = n.a; i < n.b; i++) entradas.add(i)
+    let bytes = 0
+    const paginas = []
+    for (const p of this.filaDe) {
+      if (!p || this.fotograma - p.fotograma > 1) continue
+      paginas.push({ clave: p.clave, fila: p.fila, puestas: p.puestas, bloques: [...p.bloques], sitios: [...p.sitio], valen: [...p.sitio].map((s, k) => (this.turnos[s] === p.turno[k] ? 1 : 0)), tabla: [...this.tabla.subarray(p.fila * 16, p.fila * 16 + 16)] })
+      for (const { e } of p.puestas) {
+        entradas.add(e)
+        const im = this.imagenes.get(e)
+        if (!im || trozos[`imagen-${e}`] || bytes > 24e6) continue
+        bytes += im.length
+        trozos[`imagen-${e}`] = im
+      }
+      p.bloques.forEach((b, k) => {
+        if (b !== PUESTO || trozos[`sitio-${p.sitio[k]}`] || bytes > 24e6) return
+        bytes += BYTES_BLOQUE
+        trozos[`sitio-${p.sitio[k]}`] = leer(p.sitio[k])
+      })
+    }
+    const sitios = Object.keys(trozos).flatMap((k) => (k.startsWith('sitio-') ? [[Number(k.slice(6)), this.firmaDe[Number(k.slice(6))]]] : []))
+    return {
+      datos: {
+        envios: this.envios,
+        paginas,
+        sitios,
+        cuantos: this.sitios.cuantos,
+        entradas: [...entradas].slice(0, 20_000).map((i) => [i, ind.alto[i], ind.bajo[i], ind.paletaAlto[i], ind.paletaBajo[i], ind.modo[i], ind.desde[i], ind.hasta[i], ...ind.caja.subarray(i * 4, i * 4 + 4), this.imagenes.has(i) ? 1 : 0]),
+      },
+      trozos,
+    }
+  }
+
   private usar(e: number): void {
     const im = this.imagenes.get(e)
     if (im === undefined) return

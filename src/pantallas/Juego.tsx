@@ -22,7 +22,8 @@ import { ficherosMcd, MCD_NO_CARGA } from '../lib/megacd'
 import { filtroPintado } from '../lib/filtro'
 import { hayEstado, modificarJuego, leerBiosDc, leerBiosPsx, leerBiosSaturn, leerJuego, leerRomGuardada, leerTrucos, RANURAS_USUARIO, renombrarEstado, resumenEstados, type Ranura, type ResumenEstado } from '../lib/almacen'
 import { cuando, plural, tamano } from '../lib/formato'
-import { compartirFichero, compartirFicheros, partirZip, prepararEstadosPorPartes, sellarFecha } from '../lib/copias'
+import { capturaDibujo } from '../lib/capturaPsx'
+import { compartirFichero, compartirFicheros, enZip, partirZip, prepararEstadosPorPartes, sellarFecha } from '../lib/copias'
 import { APP_VERSION } from '../lib/version'
 import { conLibCrypt } from '../lib/libcrypt'
 import { limiteTapaPx } from '../lib/tapa'
@@ -825,12 +826,13 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
     if (enviandoEstados) return
     setEnviandoEstados(true)
     try {
-      const c = await prepararEstadosPorPartes(id, APP_VERSION)
+      const captura = capturaDibujo(id)
+      const c = await prepararEstadosPorPartes(id, APP_VERSION, undefined, undefined, captura)
       if (!c) {
         avisar('Este juego no tiene estados ni partida guardada')
         return
       }
-      registrar('info', 'Estados del juego preparados', { estados: c.estados, partidas: c.partidas, ficheros: c.ficheros.length, kb: Math.round(c.bytes / 1024) })
+      registrar('info', 'Estados del juego preparados', { estados: c.estados, partidas: c.partidas, ficheros: c.ficheros.length, kb: Math.round(c.bytes / 1024), ...(captura ? { dibujo: Math.round(captura.length / 1024) } : {}) })
       const partes = c.ficheros.length > 1 ? `, ${c.ficheros.length} ficheros` : ''
       const ofrecer = () =>
         avisar(`Estados listos (${plural(c.estados, 'estado', 'estados')}${partes}, ${tamano(c.bytes)})`, {
@@ -893,6 +895,8 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
     let datos: Uint8Array | null = null
     try {
       datos = await s.capturarFotograma()
+      // El de PlayStation (v0.109.0) no viene en un .zip
+      if (datos && sistema === 'psx') datos = enZip('PuchiEmulator-dibujo.gz', datos)
     } catch (e) {
       registrar('aviso', 'Fotograma sin capturar', (e as Error).message)
     }
@@ -1774,7 +1778,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
               </button>
             </>
           )}
-          {(sistema === 'ps2' || sistema === 'gc') && (
+          {(sistema === 'ps2' || sistema === 'gc' || (sistema === 'psx' && controles.dibujoPsx === 'grafica')) && (
             <>
               <div className="separador" />
               <button className="fila" onClick={() => void capturarFotograma()}>

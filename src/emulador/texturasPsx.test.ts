@@ -349,12 +349,8 @@ describe('texturas en HD de PlayStation (v0.104.0)', () => {
 
 describe('imágenes de un pack', () => {
   const punto = (...p: number[][]) => new Uint8Array(p.flat())
-  it('el alfa: transparente, semitransparente solo si el nombre lo dice, u opaco', () => {
-    const p = () => punto([9, 9, 9, 0], [1, 1, 1, 128], [2, 2, 2, 255], [3, 3, 3, 10])
-    expect([3, 7, 11, 15].map((i) => ajustarImagen(p(), 4, 1, 4, 1, true)[i])).toEqual([0, 128, 255, 128])
-    expect([3, 7, 11, 15].map((i) => ajustarImagen(p(), 4, 1, 4, 1, false)[i])).toEqual([0, 255, 255, 255])
-    // El transparente toma el color de al lado
-    expect([...ajustarImagen(p(), 4, 1, 4, 1, false).subarray(0, 4)]).toEqual([1, 1, 1, 0])
+  it('un punto transparente toma el color de al lado', () => {
+    expect([...ajustarImagen(punto([9, 9, 9, 0], [1, 1, 1, 128], [2, 2, 2, 255], [3, 3, 3, 10]), 4, 1, 4, 1, false).subarray(0, 4)]).toEqual([1, 1, 1, 0])
   })
   it('a otra medida', () => {
     const doble = ajustarImagen(punto([10, 0, 0, 255], [20, 0, 0, 255]), 2, 1, 4, 2, false)

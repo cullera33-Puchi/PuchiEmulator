@@ -3637,12 +3637,23 @@ test('PlayStation en alta resolución: si la imagen se queda en negro, se rehace
     self.dibujar ??= P.drawArrays
     P.drawArrays = function () {}
   })()`)
-  await expect.poll(claros, { timeout: 15_000 }).toBe(0)
-  await expect.poll(registro, { timeout: 15_000 }).toMatch(/alta resolución no cuadra.*negra/)
+  // Mientras no se arregla se ve la imagen normal, sin un solo momento en negro (v0.109.0)
+  await expect.poll(async () => (await deRegistro(page, 'PlayStation: se enseña la imagen normal')).length, { timeout: 15_000 }).toBe(1)
+  await expect.poll(claros, { timeout: 5000 }).toBeGreaterThan(50)
+  await expect.poll(async () => ((await claros()) > 50 ? await registro() : 'la pantalla está en negro'), { timeout: 15_000 }).toMatch(/alta resolución no cuadra.*negra/)
   await enElMotor('WebGL2RenderingContext.prototype.drawArrays = self.dibujar')
   await expect.poll(claros, { timeout: 15_000 }).toBeGreaterThan(50)
   await expect.poll(registro, { timeout: 15_000 }).toContain('PlayStation: la imagen en alta resolución vuelve a verse')
-  // El iPhone se lleva la tarjeta gráfica y no da otra a la primera: la pantalla se queda con la última imagen y, en cuanto
+  // La app ha guardado lo que se estaba dibujando, y va con los estados del juego (v0.109.0)
+  await page.getByRole('button', { name: 'Guardar rápido' }).click()
+  await expect(page.getByText('Guardado rápido', { exact: true })).toBeVisible({ timeout: 15_000 })
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: 'Enviar los estados de este juego' }).click()
+  await expect.poll(async () => (await deRegistro(page, 'Estados del juego preparados')).pop()?.dibujo ?? 0, { timeout: 15_000 }).toBeGreaterThan(10)
+  // También a mano
+  await page.getByRole('button', { name: /^Capturar fotograma/ }).click()
+  await expect(page.getByText(/^Fotograma capturado/)).toBeVisible({ timeout: 15_000 })
+  // El iPhone se lleva la tarjeta gráfica y no da otra a la primera: la pantalla sigue con la imagen normal y, en cuanto
   // la hay, el juego sigue sin reabrirse (v0.108.0)
   const medida = () => page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => `${c.width}x${c.height}`)
   await enElMotor(`(() => {

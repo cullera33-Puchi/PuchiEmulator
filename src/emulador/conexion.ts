@@ -11,7 +11,8 @@ import { OPCION_ESCALA_PSX } from '../lib/resolucion'
 import { prepararNucleo, type FicheroSombreadores } from './nucleo'
 import type { PantallasDS, PrincipalDS } from './pantallasDS'
 import type { Disposicion, Imagenes } from './pintor'
-import { horaComun, type EntradaRitmo, type EventoRitmo, type MedidaRitmo, type MensajeRegistro } from './ritmoPropio'
+import { guardarCapturaDibujo } from '../lib/capturaPsx'
+import { horaComun, type EntradaRitmo, type EventoRitmo, type MedidaRitmo, type MensajeCaptura, type MensajeRegistro } from './ritmoPropio'
 
 /** El hilo no ha arrancado o ha dejado de contestar (no es un fallo del juego) */
 export class ErrorHilo extends Error {}
@@ -132,7 +133,11 @@ class Hilo {
 
   constructor() {
     this.hilo = new Worker(new URL('./motor.worker.ts', import.meta.url), { type: 'module' })
-    this.hilo.onmessage = (e: MessageEvent<{ id: number; r?: unknown; error?: string } | EventoRitmo | MensajeRegistro>) => {
+    this.hilo.onmessage = (e: MessageEvent<{ id: number; r?: unknown; error?: string } | EventoRitmo | MensajeRegistro | MensajeCaptura>) => {
+      if ('captura' in e.data) {
+        guardarCapturaDibujo(e.data.captura)
+        return
+      }
       if ('registro' in e.data) {
         registrar('info', e.data.registro, e.data.datos)
         // Por si la app se cierra sola con el juego abierto (v0.81.6)

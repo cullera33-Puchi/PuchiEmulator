@@ -12,6 +12,7 @@
  *   segundo), al pausar y al salir.
  * - Al salir o al pasar la app a segundo plano se guarda un estado «auto» para seguir donde se dejó.
  */
+import { juegoDeCaptura } from '../lib/capturaPsx'
 import { sinSonidoA, vecesDe } from './velocidad'
 import { actualizarJuego, guardarEstado, guardarPartida, guardarSesionJuego, guardarSombreadores, leerEstado, leerJuego, leerPartida, leerRomGuardada, leerSombreadores, type Juego, type Ranura, type Truco } from '../lib/almacen'
 import { discoDelEstado, listaDeDiscos } from '../lib/discos'
@@ -380,6 +381,7 @@ export class Sesion {
 
   private async preparar(): Promise<void> {
     const { juego, lienzo } = this.o
+    juegoDeCaptura(juego.id)
     // La ROM va al hilo sin copiarse (v0.43.0) y aquí se queda vacía: si se vuelve a abrir (por ejemplo,
     // sin el punto donde se dejó), se lee otra vez
     const releerRom = () => leerRomGuardada(juego.id)

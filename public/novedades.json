@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.109.0",
+    "fecha": "23/12/2026",
+    "cambios": [
+      "PlayStation en alta resolución: si la imagen en alta resolución no sale bien, se ve la normal mientras se arregla, en lugar de quedarse en negro o dar saltos.",
+      "PlayStation con texturas en HD: las transparencias del pack se leen como en DuckStation. Antes, algunas zonas casi transparentes se dibujaban opacas y tapaban lo de debajo.",
+      "Si vuelve a pasar en Xenogears, «Enviar los estados de este juego» lleva también el dibujo que ha fallado, para poder estudiarlo.",
+      "PlayStation en alta resolución: «Capturar fotograma» en el menú del juego, para enviar lo que se vea mal."
+    ]
+  },
+  {
     "version": "0.108.0",
     "fecha": "23/12/2026",
     "cambios": [

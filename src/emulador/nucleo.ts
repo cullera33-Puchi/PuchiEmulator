@@ -5,8 +5,9 @@
 import { comprimirEstado, descomprimirEstado } from './estadoComprimido'
 import { desempaquetarTarjeta, empaquetarTarjeta, entradasDeCarpeta, firmaDeCarpeta, TarjetaVacia } from './tarjetaCarpeta'
 import { DibujoPsx, MUESTRA } from './dibujoPsx'
-import { enviarRegistro } from './registroHilo'
-import { diferencia, puntosClaros, VigiaDibujo, type RemedioDibujo } from './vigiaDibujo'
+import { enviarCaptura, enviarRegistro } from './registroHilo'
+import { diferencia, enLetras, esNegra, luz, reducir, VigiaDibujo, type RemedioDibujo } from './vigiaDibujo'
+import { comprimirCaptura } from './capturaDibujo'
 import { PackPsx } from './packPsx'
 import type { SumasPsx } from './texturasPsx'
 import { OPCION_ESCALA_PSX } from '../lib/resolucion'
@@ -220,7 +221,7 @@ export type NucleoMotor = Pick<
   | 'cambiarDisco'
 > &
   // PlayStation (v0.99.1)
-  Partial<Pick<Nucleo, 'avisoDibujo' | 'videoDebajo' | 'imagenVista' | 'memoriaMb' | 'conFotos' | 'sacarFoto' | 'volverAFoto' | 'soltarFotos' | 'sinVer'>> & {
+  Partial<Pick<Nucleo, 'avisoDibujo' | 'imagenDebajo' | 'videoDebajo' | 'imagenVista' | 'memoriaMb' | 'conFotos' | 'sacarFoto' | 'volverAFoto' | 'soltarFotos' | 'sinVer'>> & {
   /** Una promesa en la PS Vita (v0.94.0) */
   cargarDisco(...datos: Parameters<Nucleo['cargarDisco']>): boolean | Promise<boolean>
   /** Medidas propias del núcleo para el registro, desde la última vez (v0.59.3, PlayStation 2) */
@@ -556,6 +557,9 @@ function sumasPsx(m: Modulo): SumasPsx | null {
     },
   }
 }
+
+/** Los que lleva la captura de un dibujo que no cuadra: el juego alterna dos imágenes, así que dos de cada (v0.109.0) */
+const FOTOGRAMAS_CAPTURA = 4
 
 /**
  * El final de un estado de PlayStation (v0.104.0): lo que el juego ha mandado a la memoria de vídeo, para que las texturas
@@ -1087,7 +1091,7 @@ export class Nucleo {
     const antes = this.dibujoAntes
     this.dibujoAntes = [this.msDibujar, d.dibujos, d.piezas]
     const [ms, dibujos, piezas] = this.dibujoAntes.map((v, i) => (v - antes[i]) / n)
-    return { glMs: Math.round(ms * 100) / 100, glDibujos: Math.round(dibujos), glPiezas: Math.round(piezas), glEscala: d.escala, ...(this.packPsx ? { hdMb: d.mbPack } : {}), ...(this.ultimosClaros ? { glClaros: this.ultimosClaros } : {}), ...this.packPsx?.medida(), ...(this.falloPack ? { hdFallo: this.falloPack.slice(0, 80) } : {}) }
+    return { glMs: Math.round(ms * 100) / 100, glDibujos: Math.round(dibujos), glPiezas: Math.round(piezas), glEscala: d.escala, ...(this.packPsx ? { hdMb: d.mbPack } : {}), ...(this.ultimaLuz ? { glLuz: this.ultimaLuz } : {}), ...(this.vecesDebajo ? { glDebajo: this.vecesDebajo } : {}), ...this.packPsx?.medida(), ...(this.falloPack ? { hdFallo: this.falloPack.slice(0, 80) } : {}) }
   }
   private dibujoAntes = [0, 0, 0]
 
@@ -1158,8 +1162,8 @@ export class Nucleo {
 
   /** La imagen del último fotograma está en `lienzoGL` y no en la memoria del núcleo. */
   get imagenGL(): boolean {
-    // Sin tarjeta gráfica no hay imagen nueva: se queda la última hasta que haya otra (v0.108.0)
-    return this.dibujo ? this.dibujo.nueva && !this.dibujo.perdida : !!this.lienzoGL && this.m._pf_imagen_gl?.() === 1
+    // Mientras no cuadre, o sin tarjeta gráfica, la del dibujo de siempre (v0.109.0)
+    return this.dibujo ? this.vigia.debajo || (this.dibujo.nueva && !this.dibujo.perdida) : !!this.lienzoGL && this.m._pf_imagen_gl?.() === 1
   }
 
   /** Toque en la imagen (Nintendo DS): x e y de 0 a 1 sobre todo el fotograma, o null al soltar. */
@@ -1191,12 +1195,21 @@ export class Nucleo {
   private dibujar(d: DibujoPsx): void {
     const t0 = performance.now()
     const p = this.m._puchi_hd_datos()
-    d.leer(new Uint32Array(this.m.HEAPU8.buffer, p, this.m._puchi_hd_largo()))
+    const ordenes = new Uint32Array(this.m.HEAPU8.buffer, p, this.m._puchi_hd_largo())
+    if (this.captura && !d.capturable) this.captura = null
+    if (this.captura) this.capturarAntes(d, ordenes)
+    const sinVer = d.nueva
+    d.nueva = false
+    d.leer(ordenes)
+    const esta = d.nueva
+    d.nueva ||= sinVer
+    if (esta) this.presentadas++
     // Si algo no ha cabido, el fotograma siguiente empieza con la memoria de vídeo entera
     if (this.m._puchi_hd_perdido()) this.apuntando = false
     this.m._puchi_hd_vaciar()
+    if (this.captura) this.capturarDespues(d)
+    else this.vigilar(d, esta)
     this.packPsx?.pedir()
-    this.vigilar(d)
     this.msDibujar += performance.now() - t0
   }
   private msDibujar = 0
@@ -1263,14 +1276,19 @@ export class Nucleo {
     }
   }
 
-  /** Una muestra por segundo de la imagen que se ve y de la del dibujo de siempre (v0.107.0, ver vigiaDibujo.ts) */
-  private vigilar(d: DibujoPsx): void {
+  /** Muestras de la imagen y de la del dibujo de siempre, para ver si cuadran (v0.107.0, ver vigiaDibujo.ts) */
+  private vigilar(d: DibujoPsx, esta: boolean): void {
     const p = this.muestraPedida
     const v = this.vigia
     if (!p) {
-      if (this.oculto || !d.nueva || this.avisoDibujo === 'fallido' || this.hechos - this.ultimaMuestra < v.cada) return
+      if (this.oculto || !esta || this.avisoDibujo === 'fallido' || this.hechos - this.ultimaMuestra < v.cada) return
+      // El juego alterna dos imágenes: cada vez, una distinta de la anterior
+      if (!((this.presentadas - this.presentadaMuestra) & 1)) return
+      const video = this.videoDebajo()
+      if (!video) return
       this.ultimaMuestra = this.hechos
-      this.muestraPedida = { software: this.muestraDeSoftware(), hechos: this.hechos, cuando: performance.now() }
+      this.presentadaMuestra = this.presentadas
+      this.muestraPedida = { software: reducir(video.datos, video.ancho, video.alto, MUESTRA[0], MUESTRA[1]), hechos: this.hechos, cuando: performance.now() }
       d.pedirMuestra()
       return
     }
@@ -1279,9 +1297,19 @@ export class Nucleo {
     if (!m && !muda) return
     this.muestraPedida = null
     if (muda) d.olvidarMuestra()
-    const r = m && { claros: puntosClaros(p.software, 40), vistos: puntosClaros(m, 10), diferencia: diferencia(p.software, m) }
-    this.ultimosClaros = r ? `${r.claros} ${r.vistos} ${r.diferencia.toFixed(2)}` : 'sin respuesta'
+    const r = m && { luz: luz(p.software), vista: luz(m), diferencia: diferencia(p.software, m) }
+    this.ultimaLuz = r ? `${Math.round(r.luz)} ${Math.round(r.vista)} ${r.diferencia.toFixed(2)}` : 'sin respuesta'
+    const antes = v.debajo
     const remedio = v.muestra(r, !!this.packPsx)
+    if (v.debajo && !antes) {
+      enviarRegistro('PlayStation: se enseña la imagen normal', {
+        muestra: this.ultimaLuz,
+        // Las tres primeras veces, las dos imágenes en letras
+        ...(this.vecesDebajo++ < 3 && m ? { normal: enLetras(p.software, MUESTRA[0]), alta: enLetras(m, MUESTRA[0]) } : {}),
+        texturas: this.packPsx?.enUso() ?? '',
+      })
+      if (!this.capturado) this.empezarCaptura(d, true)
+    }
     if (remedio === 'nada') return
     if (remedio === 'vuelve') {
       enviarRegistro('PlayStation: la imagen en alta resolución vuelve a verse', { tarjetas: v.tarjetas, ...(v.sinPack ? { sinPack: 1 } : {}) })
@@ -1290,10 +1318,10 @@ export class Nucleo {
     }
     enviarRegistro('PlayStation: la imagen en alta resolución no cuadra', {
       remedio,
-      que: !r ? 'sin respuesta' : r.vistos ? 'distinta' : 'negra',
+      que: !r ? 'sin respuesta' : esNegra(r) ? 'negra' : 'distinta',
       malas: v.malas,
-      muestra: this.ultimosClaros,
-      ...d.diagnostico(!!r),
+      muestra: this.ultimaLuz,
+      ...d.diagnostico(),
       ...this.packPsx?.medida(),
       texturas: this.packPsx?.enUso() ?? '',
     })
@@ -1303,24 +1331,93 @@ export class Nucleo {
   /** La muestra que se ha pedido a la tarjeta gráfica y la del dibujo de siempre de ese mismo fotograma */
   private muestraPedida: { software: Uint8Array; hechos: number; cuando: number } | null = null
   private ultimaMuestra = 0
+  /** Imágenes que ha enseñado el juego, y cuál fue la última que se miró */
+  private presentadas = 0
+  private presentadaMuestra = 0
+  private vecesDebajo = 0
   /** Fotogramas que no se van a ver (el modo tele, al corregir): el núcleo no prepara su imagen */
   private oculto = false
-  /** De la última muestra, para el registro: puntos claros del dibujo de siempre y de la imagen que se ve, de 192, y su diferencia */
-  private ultimosClaros = ''
+  /** De la última muestra, para el registro: luz media del dibujo de siempre y de la imagen, y su diferencia */
+  private ultimaLuz = ''
   /** Para la página: se han quitado las texturas del pack porque la dejaban en negro, o no se ve de ninguna manera */
   avisoDibujo: '' | 'sinPack' | 'fallido' = ''
 
-  /** Como la de `DibujoPsx.muestra`: la primera fila, la de abajo */
-  private muestraDeSoftware(): Uint8Array {
-    const d = new Uint8Array(MUESTRA[0] * MUESTRA[1] * 4)
-    const [w, h, p] = [this.m._pf_video_ancho(), this.m._pf_video_alto(), this.m._pf_video()]
-    if (!p || !w || !h) return d
-    for (let j = 0; j < MUESTRA[1]; j++)
-      for (let i = 0; i < MUESTRA[0]; i++) {
-        const o = p + (Math.floor(((MUESTRA[1] - 0.5 - j) * h) / MUESTRA[1]) * w + Math.floor(((i + 0.5) * w) / MUESTRA[0])) * 4
-        d.set(this.m.HEAPU8.subarray(o, o + 4), (j * MUESTRA[0] + i) * 4)
-      }
-    return d
+  /**
+   * La imagen del dibujo de siempre, mientras la de alta resolución no cuadre (v0.109.0). A la medida de la otra, para que
+   * la pantalla no cambie de tamaño
+   */
+  imagenDebajo(): ImageBitmap | null {
+    if (!this.dibujo || !this.vigia.debajo) return null
+    const v = this.videoDebajo()
+    if (!v) return null
+    const k = Math.max(1, Math.min(this.dibujo.escala, Math.floor(1280 / v.ancho)))
+    this.lienzoDebajo ??= [new OffscreenCanvas(1, 1), new OffscreenCanvas(1, 1)]
+    const [justo, grande] = this.lienzoDebajo
+    if (justo.width !== v.ancho || justo.height !== v.alto) [justo.width, justo.height] = [v.ancho, v.alto]
+    justo.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(v.datos), v.ancho, v.alto), 0, 0)
+    if (grande.width !== v.ancho * k || grande.height !== v.alto * k) [grande.width, grande.height] = [v.ancho * k, v.alto * k]
+    const g = grande.getContext('2d', { alpha: false })!
+    g.imageSmoothingEnabled = false
+    g.drawImage(justo, 0, 0, grande.width, grande.height)
+    return grande.transferToImageBitmap()
+  }
+  private lienzoDebajo: [OffscreenCanvas, OffscreenCanvas] | null = null
+
+  // ---- Captura de un dibujo que no cuadra (v0.109.0) ----
+
+  /** Lo de antes, y lo que llega y lo que sale en unos fotogramas. `sola`, la ha empezado la app */
+  private captura: { sola: boolean; quedan: number; datos: Record<string, unknown>; trozos: Record<string, Uint8Array> } | null = null
+  private capturado = false
+  private capturaLista: Uint8Array | null = null
+
+  private empezarCaptura(d: DibujoPsx, sola: boolean): boolean {
+    if (this.captura || !d.capturable) return false
+    this.captura = { sola, quedan: FOTOGRAMAS_CAPTURA, datos: { fotogramas: [] }, trozos: {} }
+    if (sola) this.capturado = true
+    return true
+  }
+
+  /** Antes de dibujar un fotograma: cómo está todo (solo el primero) y lo que ha apuntado el núcleo */
+  private capturarAntes(d: DibujoPsx, ordenes: Uint32Array): void {
+    const c = this.captura!
+    if (c.quedan === FOTOGRAMAS_CAPTURA) {
+      const v = d.volcar()
+      Object.assign(c.datos, v.datos)
+      Object.assign(c.trozos, v.trozos)
+    }
+    c.trozos[`ordenes-${FOTOGRAMAS_CAPTURA - c.quedan}`] = new Uint8Array(ordenes.slice().buffer)
+  }
+
+  /** Y después: las dos imágenes */
+  private capturarDespues(d: DibujoPsx): void {
+    const c = this.captura!
+    const k = FOTOGRAMAS_CAPTURA - c.quedan
+    const v = this.videoDebajo()
+    const l = d.leerLienzo()
+    if (v) c.trozos[`normal-${k}`] = v.datos.slice()
+    c.trozos[`alta-${k}`] = l.d
+    ;(c.datos.fotogramas as unknown[]).push({ nueva: d.nueva, normal: v && [v.ancho, v.alto], alta: [l.w, l.h] })
+    if (--c.quedan) return
+    this.captura = null
+    void comprimirCaptura(c.datos, c.trozos).then(
+      (datos) => {
+        if (c.sola) enviarCaptura(datos)
+        else this.capturaLista = datos
+      },
+      () => undefined,
+    )
+  }
+
+  /** «Capturar fotograma» en PlayStation con el dibujo en alta resolución (v0.109.0) */
+  pedirCaptura(): boolean {
+    this.capturaLista = null
+    return !!this.dibujo && this.empezarCaptura(this.dibujo, false)
+  }
+
+  recogerCaptura(): Uint8Array | null {
+    const c = this.capturaLista
+    this.capturaLista = null
+    return c
   }
 
   /** La imagen del lienzo ya se ha llevado a la pantalla: hasta la siguiente no hay otra */

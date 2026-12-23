@@ -415,6 +415,8 @@ export class Motor {
       if (!this.glNuevo || !this.nucleo.imagenGL) return null
       this.glNuevo = false
       this.nucleo.imagenVista?.()
+      const debajo = this.nucleo.imagenDebajo?.()
+      if (debajo) return { imagen: debajo, ancho: debajo.width, alto: debajo.height }
       try {
         return { imagen: gl.transferToImageBitmap(), ancho: gl.width, alto: gl.height }
       } catch {
