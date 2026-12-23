@@ -194,6 +194,14 @@ describe('la palanca derecha como lápiz en la partida (v0.111.0)', () => {
     gatillo(true)
     expect(leer()).toBe(suyo)
     expect(toques).toHaveLength(2)
+    // Sin la táctil a la vista («Solo una» con la de arriba), la palanca es la C del juego (v0.115.0)
+    gatillo(false)
+    leer()
+    s.palancasPsx = true
+    axes[2] = 1
+    expect(s.palancaDer()).toEqual([0, 0])
+    s.ponerLapiz(true, zonaTactil('n3ds', 'una', 'arriba'))
+    expect(s.palancaDer()[0]).toBeGreaterThan(0.9)
     vi.restoreAllMocks()
   })
 })

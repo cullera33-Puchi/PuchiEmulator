@@ -29,7 +29,7 @@ void PuchiMuestrearBloque(uint32 d){ muestras[d]++; }
 void PuchiMuestrearBloqueIop(uint32){}
 static CPs2VmPuchi* maquina = nullptr;
 int main() { return 0; }
-namespace PuchiEe { extern uint32_t g_espia[8], g_espiadas[8]; void Veces(); void Vuelca(uint32_t); uint32_t PruebaAzar(uint32_t, uint32_t, uint32_t); extern std::unordered_map<uint32_t, uint32_t> g_quien[4]; extern bool g_cuentaQuien; }
+namespace PuchiEe { extern uint32_t g_espia[8], g_espiadas[8]; void Veces(); void Vuelca(uint32_t); void Llamadas(uint32_t); uint32_t PruebaAzar(uint32_t, uint32_t, uint32_t); extern std::unordered_map<uint32_t, uint32_t> g_quien[4]; extern bool g_cuentaQuien; }
 extern "C" {
 EMSCRIPTEN_KEEPALIVE int b_crear()
 {
@@ -143,11 +143,31 @@ EMSCRIPTEN_KEEPALIVE void b_traductor()
 	printf("  IOP: %u interpretados, %u compilados\n", PuchiIop::g_interpretados, PuchiIop::g_compilados);
 	m.entradas = m.deRegiones = m.dePlay = m.interpretadas = m.enRegiones = 0;
 }
+//Lo aprendido del código de una vez para otra (v0.115.0): ponerlo, adelantar las regiones tras un estado y sacarlo
+EMSCRIPTEN_KEEPALIVE void b_aprende(const uint8_t* datos, int bytes) { PuchiEe::PonAprendido(datos, static_cast<uint32_t>(bytes)); }
+EMSCRIPTEN_KEEPALIVE void b_adelanta(double ms) { PuchiEe::Adelanta(ms); }
+EMSCRIPTEN_KEEPALIVE void b_saca() { PuchiEe::SacaAprendido(); }
+EMSCRIPTEN_KEEPALIVE int b_sacado(int k) { return k ? static_cast<int>(PuchiEe::g_sacado.size()) : static_cast<int>(reinterpret_cast<uintptr_t>(PuchiEe::g_sacado.data())); }
+EMSCRIPTEN_KEEPALIVE double b_tr(int k)
+{
+	auto& m = PuchiEe::g_medidas;
+	switch(k)
+	{
+	case 0: return m.regiones;
+	case 5: return m.msTraducir;
+	case 7: return static_cast<double>(m.interpretadas);
+	case 21: return m.modulos;
+	case 22: return m.sabidos;
+	case 23: return m.adelantadas;
+	}
+	return 0;
+}
 //Imágenes que ha enseñado el juego (0) y las que hacía de más en el mismo campo (1)
 EMSCRIPTEN_KEEPALIVE uint32 b_imagenes(int k) { return k ? g_puchiRepetidas : g_puchiImagenes; }
 EMSCRIPTEN_KEEPALIVE uint32 b_pantalla(int k) { return k ? maquina->m_ee->m_gs->m_nDISPFB2.value.d0 : maquina->m_ee->m_gs->m_nDISPFB1.value.d0; }
 EMSCRIPTEN_KEEPALIVE uint32 b_espia(int k, uint32 dir) { if(dir) { PuchiEe::g_espia[k] = dir; PuchiEe::g_espiadas[k] = 0; } return PuchiEe::g_espiadas[k]; }
 EMSCRIPTEN_KEEPALIVE void b_veces() { PuchiEe::Veces(); }
+EMSCRIPTEN_KEEPALIVE void b_llamadas(int campos) { PuchiEe::Llamadas(campos); }
 EMSCRIPTEN_KEEPALIVE void b_vuelca(uint32 cual) { PuchiEe::Vuelca(cual); }
 EMSCRIPTEN_KEEPALIVE int b_azar(int s, int n, int v) { return PuchiEe::PruebaAzar(s, n, v); }
 EMSCRIPTEN_KEEPALIVE void b_quien(int n, int reps)

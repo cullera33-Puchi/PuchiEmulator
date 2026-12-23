@@ -208,6 +208,43 @@ describe('PlayStation 2: tarjetas de memoria (v0.59.5)', () => {
     vi.unstubAllGlobals()
   })
 
+  it('lo aprendido del código del juego se deja antes de arrancar y se recoge cuando el procesador lo ha sacado (v0.115.0)', () => {
+    const pasos: string[] = []
+    let sacado = false
+    const m = {
+      HEAPU8: new Uint8Array(64),
+      _malloc: () => 32,
+      _free: (p: number) => void pasos.push(`libera ${p}`),
+      _ps2_traductor: () => 0,
+      _ps2_aprende: (p: number, n: number) => void pasos.push(`aprende ${[...m.HEAPU8.slice(p, p + n)].join()}`),
+      _ps2_aprendido: (cual: number) => (cual === 0 ? 8 : sacado ? 14 : 12),
+      ccall: (nombre: string, _r: string, _t: string[], [tipo]: number[]) => {
+        pasos.push(`${nombre} ${tipo}`)
+        m.HEAPU8.set([1, 2, 3], 8)
+        return 0
+      },
+      _ps2_estado_resultado: () => 0,
+    }
+    const lienzo = { addEventListener: () => undefined, removeEventListener: () => undefined, getContext: () => null }
+    const Clase = NucleoPlay as unknown as new (m: unknown, lienzo: unknown, hilos: 1 | 2) => NucleoPlay & { traductor: boolean }
+    const n = new Clase(m, lienzo, 1)
+    // Con el traductor de Play!, no hay nada que aprender
+    n.traductor = false
+    n.ponerAprendido(new Uint8Array([7]))
+    expect(n.leerAprendido()).toBeNull()
+    expect(pasos).toEqual([])
+    n.traductor = true
+    n.ponerAprendido(new Uint8Array([9, 8]))
+    expect(pasos).toEqual(['aprende 9,8', 'libera 32'])
+    // Solo la cabecera: nada que guardar
+    expect(n.leerAprendido()).toBeNull()
+    sacado = true
+    const datos = n.leerAprendido()!
+    expect(pasos.at(-1)).toBe('ps2_estado_pedir 4')
+    expect(datos).toHaveLength(14)
+    expect([...datos.slice(0, 3)]).toEqual([1, 2, 3])
+  })
+
   it('sin la carpeta de Play!, el juego no se abre (no se perderían las partidas en silencio)', () => {
     const m = {
       HEAPU8: new Uint8Array(16),

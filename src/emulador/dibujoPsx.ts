@@ -1482,8 +1482,10 @@ export class DibujoPsx {
     const f = this.fotos[i]
     if (!f) return false
     this.n = 0
-    if (f.plantilla) this.copiarPlantilla(f.fb[1], this.fboFb)
     this.tal(false, f.fb[0], this.fboFb, this.escala, 0, 0, 0, 0, ANCHO, ALTO)
+    // Después de la imagen, y con otra pasada detrás: en el iPhone se pierde lo que se dibuja tras una copia en el mismo
+    // sitio (v0.115.0)
+    if (f.plantilla) this.copiarPlantilla(f.fb[1], this.fboFb)
     // Los protegidos que se han empezado a usar después de la foto
     if (!f.plantilla) this.desproteger(0, 0, ANCHO, ALTO)
     this.tal(true, f.vram[0], this.fboVram, 1, 0, 0, 0, 0, ANCHO, ALTO)

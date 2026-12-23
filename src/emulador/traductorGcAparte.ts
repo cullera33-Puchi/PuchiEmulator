@@ -149,6 +149,8 @@ export class TraductorAparte {
   private envModulo: Record<string, WebAssembly.ExportValue> | null = null
   /** Pedidas al hilo: cuándo y con qué módulos puestos (`generacion`) */
   private readonly pedidas = new Map<number, { t: number; gen: number }>()
+  /** Pedidas de algo que ya se ha quitado: si el hilo contesta que no sabe, no es de lo que hay ahora (v0.115.0) */
+  private readonly olvidadas = new Set<number>()
   /**
    * Las que el hilo no sabe hacer con los módulos de ahora. Se olvidan al poner o quitar un módulo: una
    * dirección del módulo que no tenía continuación mientras no estaba puesto ya la tiene.
@@ -165,6 +167,7 @@ export class TraductorAparte {
   /** Módulos (con la suma de su código) ya buscados en la caché al verlos por primera vez */
   private readonly probadosCache = new Set<string>()
   private cerrado = false
+  private numeroSuelto = 0
   /** Trozos sueltos que han cambiado sin avisar, por su dirección */
   private readonly sueltosMal = new Map<number, number>()
   /** Y lo que ha cambiado de ellos, por el trozo: eran datos, y no se traducen */
@@ -246,11 +249,15 @@ export class TraductorAparte {
     this.casillas = new Casillas(this.tabla)
     this.envModulo = { ...env, tabla: this.tabla, cvt: x.cvt, psqL: x.psqL, psqSt: x.psqSt, recip: x.recip, rsqrte: x.rsqrte, arregla: x.arregla, vacia: x.vacia, mmioL: x.hwL ?? env.mmioL, mmioE: x.hwE ?? env.mmioE }
     // Páginas del mapa para todo el código del ejecutable (v0.113.0): sin ellas, lo que no está traducido no se llega a pedir
-    for (const t of this.prep.img.textos) for (let a = t.dir & ~0xfff; a < t.dir + t.tam; a += 4096) m._gc_tr_pagina(a >>> 0)
+    for (const t of this.prep.img.textos) for (let a = (t.dir & ~0xfff) >>> 0; a < t.dir + t.tam; a += 4096) m._gc_tr_pagina(a >>> 0)
     ponerEnMapa(m, mapa)
     this.vigilar(tramos)
     m.puchiTraductor = { continuacion: (pc: number) => this.continuacion(pc) }
-    m._gc_tr_activar(m.addFunction(x.correr as unknown as (...args: number[]) => number, 'ii'))
+    // Al traducir otra vez el ejecutable, en el mismo sitio (v0.115.0): si no, la traducción anterior se quedaba entera en
+    // la memoria, hasta doce veces
+    if (m.puchiCorrer) m.wasmTable.set(m.puchiCorrer, x.correr as unknown as (...args: number[]) => number)
+    else m.puchiCorrer = m.addFunction(x.correr as unknown as (...args: number[]) => number, 'ii')
+    m._gc_tr_activar(m.puchiCorrer)
     this.info = {
       funciones: estad.funciones,
       esperas: estad.esperas ?? 0,
@@ -269,6 +276,11 @@ export class TraductorAparte {
   private vigilar(tramos: Tramo[]): void {
     for (const t of tramos) this.tramosDol.push(t)
     vigilarCodigo(this.m, tramos)
+  }
+
+  /** De esos tramos, los del ejecutable */
+  private delDol(tramos: Tramo[]): Tramo[] {
+    return tramos.filter((t) => this.prep.img.textos.some((x) => t.dir >= x.dir && t.dir + t.tam <= x.dir + x.tam))
   }
 
   /** Las funciones del ejecutable ya traducidas que llevan esa dirección */
@@ -303,7 +315,9 @@ export class TraductorAparte {
     // Una página más por cada lado: la función del borde puede empezar o acabar ahí
     if (libre(lo - 4096)) lo -= 4096
     if (libre(hi)) hi += 4096
-    const clave = `suelto ${lo.toString(16)}+${(hi - lo).toString(16)}`
+    // Con su número (v0.115.0): si se quita y se vuelve a copiar, lo que el hilo estaba traduciendo del anterior llega tarde y
+    // lleva dentro casillas que ya son de otros
+    const clave = `suelto ${lo.toString(16)}+${(hi - lo).toString(16)}@${++this.numeroSuelto}`
     if ((this.sueltosMal.get(lo) ?? 0) >= MAX_SUELTO_MAL) return false
     const textos = [{ dir: lo, tam: hi - lo }]
     const bytes = copiarRam(m, lo, hi - lo)
@@ -327,7 +341,11 @@ export class TraductorAparte {
 
   /** Quita del registro de pedidas las direcciones de unos textos: lo que haya después ahí se pide otra vez */
   private olvidarPedidas(textos: { dir: number; tam: number }[]): void {
-    for (const pc of [...this.pedidas.keys()]) if (textos.some((t) => pc >= t.dir && pc < t.dir + t.tam)) this.pedidas.delete(pc)
+    for (const pc of [...this.pedidas.keys()])
+      if (textos.some((t) => pc >= t.dir && pc < t.dir + t.tam)) {
+        this.pedidas.delete(pc)
+        this.olvidadas.add(pc)
+      }
   }
 
   private cambiaronModulos(): void {
@@ -559,14 +577,22 @@ export class TraductorAparte {
           if (this.cerrado || !casillas || !env) return
           const { tramos } = msg
           // Mientras tanto, el juego ha podido poner otra cosa ahí
-          if (zona && (m._gc_tr_region(zona.textos[0].dir, zona.textos[0].tam, 2) !== 1 || !this.modulos.includes(zona) || (zona.tramos && this.sueltoCambiado(zona, tramos).length))) {
+          const puesta = !zona || (m._gc_tr_region(zona.textos[0].dir, zona.textos[0].tam, 2) === 1 && this.modulos.includes(zona))
+          const malas = puesta && zona?.tramos ? this.sueltoCambiado(zona, tramos) : []
+          if (!puesta || malas.length) {
             soltar()
             this.enviar({ tipo: 'quitar', claves: [msg.clave] })
+            // El trozo ya no es el que se copió: fuera, y se vuelve a copiar en cuanto se ejecute algo de él (v0.115.0)
+            if (zona && malas.length) {
+              this.anotarMalas(zona, malas, tramos.length)
+              this.quitarModulos(new Set([zona.clave]))
+            }
             return
           }
-          const distintas = zona ? [] : tramosDistintos(m, tramos)
+          const distintas = tramosDistintos(m, tramos)
           if (distintas.length) {
-            // Del ejecutable, pero en la memoria no está así: sin esas funciones, y lo demás del lote se pedirá otra vez
+            // Del ejecutable (también las que solo llama un trozo suelto o un módulo, v0.115.0), pero en la memoria no están
+            // así: sin esas funciones, y lo demás del lote se pedirá otra vez
             soltar()
             this.enviar({ tipo: 'quitar', claves: [msg.clave] })
             this.enviar({ tipo: 'tapar', tramos: distintas })
@@ -579,7 +605,7 @@ export class TraductorAparte {
           for (const t of tramos) m._gc_tr_region(t.dir, t.tam, 3)
           soltar()
           if (zona?.tramos) zona.tramos.push(...tramos)
-          else if (!zona) this.vigilar(tramos)
+          this.vigilar(this.delDol(tramos))
           this.enviar({ tipo: 'instalado', clave: msg.clave, base })
           this.medidas.nuevas += msg.funciones
           this.medidas.lotesNuevas++
@@ -600,7 +626,8 @@ export class TraductorAparte {
         // Si entretanto han cambiado los módulos, se volverá a pedir con los de ahora
         const pedida = this.pedidas.get(msg.pc)
         this.pedidas.delete(msg.pc)
-        if (!pedida || pedida.gen === this.generacion) this.imposibles.add(msg.pc)
+        const deAntes = this.olvidadas.delete(msg.pc)
+        if (!deAntes && (!pedida || pedida.gen === this.generacion)) this.imposibles.add(msg.pc)
         // Dolphin la marcó como pedida, y con la marca no vuelve a preguntar: se le quita (v0.95.3). Sin esto, lo que el
         // juego ejecutaba mientras se traducía su módulo se quedaba en el intérprete para toda la partida (la ordenación
         // de los coches de F-Zero GX: unas 19.000 vueltas del intérprete por campo)
@@ -634,6 +661,8 @@ export class TraductorAparte {
     ponerEnMapa(m, mapa.map(([a, k]) => [a, base + k] as [number, number]))
     // Las funciones de fuera que solo llama el módulo pierden las marcas de «sin traducción» (v0.81.12)
     for (const x of fuera) m._gc_tr_region(x.dir, x.tam, 3)
+    // Y se vigilan como las demás, por si el juego las cambia (v0.115.0)
+    this.vigilar(this.delDol(fuera))
     this.modulos.push({ clave: c.clave, id: c.mod.id, base, textos: c.mod.textos, copias: c.copias, depende: c.externas })
     this.cambiaronModulos()
     return base
@@ -657,12 +686,8 @@ export class TraductorAparte {
       // Lo que cambia de un trozo suelto sin que el juego vacíe la caché de instrucciones no era código: la próxima vez, sin
       // eso. Si la vacía, hay código nuevo y se vuelve a mirar todo
       // (o si cambia casi todo: se ha cargado un estado). Y si no para de cambiar, se deja
-      if (malas.length && t.tramos) {
-        const pocas = malas.length <= 3 || malas.length * 4 < t.tramos.length
-        this.sueltosMal.set(t.id, (this.sueltosMal.get(t.id) ?? 0) + (pocas ? 1 : 0.2))
-        if (pocas) this.tapadosSueltos.set(t.id, [...(this.tapadosSueltos.get(t.id) ?? []), ...malas])
-        else this.tapadosSueltos.delete(t.id)
-      } else if (t.tramos && !puesto) this.tapadosSueltos.delete(t.id)
+      if (malas.length && t.tramos) this.anotarMalas(t, malas, t.tramos.length)
+      else if (t.tramos && !puesto) this.tapadosSueltos.delete(t.id)
       const sigue = puesto && !cambiado && (!!t.tramos || claves.has(t.clave))
       if (!sigue) quitar.add(t.clave)
     }
@@ -670,21 +695,7 @@ export class TraductorAparte {
       cambio = false
       for (const t of this.modulos) if (!quitar.has(t.clave) && t.depende.some((d) => quitar.has(d))) quitar.add(t.clave), (cambio = true)
     }
-    if (quitar.size) {
-      for (const t of this.modulos) {
-        if (!quitar.has(t.clave)) continue
-        for (const x of t.textos) m._gc_tr_region(x.dir, x.tam, 0)
-        this.casillas?.soltar(m, t.clave)
-        this.olvidarPedidas(t.textos)
-        r.quitados.push(t.id)
-        this.medidas.quitados++
-      }
-      const quedan = this.modulos.filter((t) => !quitar.has(t.clave))
-      this.modulos.length = 0
-      this.modulos.push(...quedan)
-      this.cambiaronModulos()
-      this.enviar({ tipo: 'quitar', claves: [...quitar] })
-    }
+    if (quitar.size) r.quitados.push(...this.quitarModulos(quitar))
     if (this.enCurso) return r
     for (const [clave, mod] of claves) {
       if (this.modulos.some((t) => t.clave === clave) || this.fallidos.has(clave)) continue
@@ -708,6 +719,34 @@ export class TraductorAparte {
     }
     for (const k of [...this.pendientes.keys()]) if (!claves.has(k)) this.pendientes.delete(k)
     return r
+  }
+
+  /** Lo que cambia de un trozo suelto: si es poco, eran datos y la próxima vez va sin ello; si no para de cambiar, se deja */
+  private anotarMalas(t: ModuloPuesto, malas: Tramo[], de: number): void {
+    const pocas = malas.length <= 3 || malas.length * 4 < de
+    this.sueltosMal.set(t.id, (this.sueltosMal.get(t.id) ?? 0) + (pocas ? 1 : 0.2))
+    if (pocas) this.tapadosSueltos.set(t.id, [...(this.tapadosSueltos.get(t.id) ?? []), ...malas])
+    else this.tapadosSueltos.delete(t.id)
+  }
+
+  /** Quita módulos y trozos sueltos, con sus casillas; devuelve sus números */
+  private quitarModulos(quitar: Set<string>): number[] {
+    const m = this.m
+    const quitados: number[] = []
+    for (const t of this.modulos) {
+      if (!quitar.has(t.clave)) continue
+      for (const x of t.textos) m._gc_tr_region(x.dir, x.tam, 0)
+      this.casillas?.soltar(m, t.clave)
+      this.olvidarPedidas(t.textos)
+      quitados.push(t.id)
+      this.medidas.quitados++
+    }
+    const quedan = this.modulos.filter((t) => !quitar.has(t.clave))
+    this.modulos.length = 0
+    this.modulos.push(...quedan)
+    this.cambiaronModulos()
+    this.enviar({ tipo: 'quitar', claves: [...quitar] })
+    return quitados
   }
 
   /** Los tramos del trozo suelto que han cambiado desde que se copió */

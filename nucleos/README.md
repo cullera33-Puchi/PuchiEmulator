@@ -428,6 +428,25 @@ Pasadas por imagen, con los estados y las capturas del usuario:
 
 La copia de lo dibujado para la prueba de alfa de destino lleva solo el rectángulo del dibujo y va en la cola de órdenes.
 
+### Lo aprendido de una vez para otra (v0.115.0)
+
+Antes de traducir un bloque, el intérprete lo ejecuta 200 veces: así se sabe qué código se usa, a qué memoria accede cada
+instrucción y a dónde va cada salto por registro. Cada vez que se abre un juego se aprendía lo mismo, con parones y
+cientos de módulos pequeños. `PonAprendido`, `SacaAprendido` y `Adelanta` (`EeDespacho.cpp`) lo guardan: por bloque, su
+dirección, una suma de sus instrucciones, lo visto, los destinos y si era entrada de una región. No lleva código del
+juego y son solo pistas: lo que se traduce sale siempre de la memoria, y un bloque con otra suma no usa ninguna. Tras
+cargar un estado, `Adelanta` traduce las entradas conocidas en tandas de 64 regiones durante 700 ms como mucho. Lo que no
+se ve en 20 sesiones se quita, y hay un tope de 40.000 bloques.
+
+Se pone con `ps2_aprende` antes de arrancar y se saca con la petición de estado 4 y `ps2_aprendido`; `ps2_traductor` 22 y
+23 llevan los bloques recordados y las regiones adelantadas. Con el guardado de Los Simpson: Hit & Run y el motor de
+Safari en Linux, los campos 0 a 10 pasan de interpretar 1,2 millones de instrucciones a 80 mil, y de 582 módulos a 43.
+
+En la misma versión, de la revisión de la v0.110.0 a la v0.114.0: el freno de imágenes solo para al hilo que ha enseñado
+la imagen (`PuchiAparcar`), las texturas en formatos de profundidad van por el camino de Play! (`PuchiConClave`), la
+cuenta de páginas de una textura que no empieza en una página (`GsCachedArea`) y el resto de una subida de 24 bits a
+medias al cargar un estado.
+
 ## GameCube (v0.81.0)
 
 Dolphin (https://github.com/dolphin-emu/dolphin, commit `2a1bcd932f370a4f315ea4599426a4bc6c4a5661`, GPLv2+), compilado con `nucleos/compilar_gc.sh` (Emscripten 4.0.10, CMake y Ninja) en `public/nucleos/dolphin.js` y `dolphin.wasm` (unos 8,5 MB). No es un núcleo de libretro: su envoltura es `nucleos/gc/main.cpp` (funciones `gc_*`, enlazada como arnés con `PUCHI_ARNES_DIR`) y el adaptador de la app, `src/emulador/nucleoDolphin.ts`.

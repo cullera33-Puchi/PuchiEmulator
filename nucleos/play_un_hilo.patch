@@ -2946,7 +2946,7 @@ index 0e8ab92..4fbc1ad 100644
  	BasicBlockPtr BlockFactory(CMIPS&, uint32, uint32) override;
  
 diff --git a/Source/ee/Ee_SubSystem.cpp b/Source/ee/Ee_SubSystem.cpp
-index ba72195..2307fb9 100644
+index ba72195..233b802 100644
 --- a/Source/ee/Ee_SubSystem.cpp
 +++ b/Source/ee/Ee_SubSystem.cpp
 @@ -1,4 +1,5 @@
@@ -3042,7 +3042,7 @@ index ba72195..2307fb9 100644
  {
  	m_isIdle = false;
  	int executed = 0;
-+	if(m_puchiPide && !m_EE.m_State.nHasException && !m_EE.m_State.callMsEnabled && m_os->PuchiAparcar())
++	if(m_puchiPide && !m_EE.m_State.nHasException && !m_EE.m_State.callMsEnabled && m_os->PuchiAparcar(m_puchiHilo))
 +	{
 +		m_puchiPide = false;
 +		m_puchiAparcado = true;
@@ -3073,7 +3073,7 @@ index ba72195..2307fb9 100644
  	if(m_EE.m_State.nHasException)
  	{
  		switch(m_EE.m_State.nHasException)
-@@ -348,8 +428,64 @@ void CSubSystem::CountTicks(int ticks)
+@@ -348,8 +428,66 @@ void CSubSystem::CountTicks(int ticks)
  	CheckPendingInterrupts();
  }
  
@@ -3122,6 +3122,8 @@ index ba72195..2307fb9 100644
 +	m_puchiHasta = m_puchiUltima + paso;
 +	m_puchiUltima = m_puchiHasta;
 +	m_puchiPide = true;
++	//Solo al que la ha enseñado: antes de parar puede haber un cambio de hilo (v0.115.0)
++	m_puchiHilo = m_os->PuchiHiloActual();
 +	if(m_EE.m_State.nHasException == MIPS_EXCEPTION_NONE) m_EE.m_State.nHasException = MIPS_EXCEPTION_CHECKPENDINGINT;
 +}
 +
@@ -3138,7 +3140,7 @@ index ba72195..2307fb9 100644
  	m_timer.NotifyVBlankStart();
  	m_intc.AssertLine(CINTC::INTC_LINE_VBLANK_START);
  	m_os->GetLibMc2().NotifyVBlankStart();
-@@ -395,6 +531,7 @@ void CSubSystem::LoadState(Framework::CZipArchiveReader& archive)
+@@ -395,6 +533,7 @@ void CSubSystem::LoadState(Framework::CZipArchiveReader& archive)
  	m_EE.m_executor->ClearActiveBlocksInRange(0, PS2::EE_RAM_SIZE, false);
  	m_vpu0->GetContext().m_executor->ClearActiveBlocksInRange(0, PS2::MICROMEM0SIZE, false);
  	m_vpu1->GetContext().m_executor->ClearActiveBlocksInRange(0, PS2::MICROMEM1SIZE, false);
@@ -3146,7 +3148,7 @@ index ba72195..2307fb9 100644
  
  	archive.BeginReadFile(STATE_EE)->Read(&m_EE.m_State, sizeof(MIPSSTATE));
  	archive.BeginReadFile(STATE_VU0)->Read(&m_VU0.m_State, sizeof(MIPSSTATE));
-@@ -415,6 +552,12 @@ void CSubSystem::LoadState(Framework::CZipArchiveReader& archive)
+@@ -415,6 +554,12 @@ void CSubSystem::LoadState(Framework::CZipArchiveReader& archive)
  	m_gif.LoadState(archive);
  	m_ipu.LoadState(archive);
  	m_os->GetLibMc2().LoadState(archive);
@@ -3159,7 +3161,7 @@ index ba72195..2307fb9 100644
  }
  
  void CSubSystem::SetupEePageTable()
-@@ -587,6 +730,8 @@ uint32 CSubSystem::IOPortWriteHandler(uint32 nAddress, uint32 nData)
+@@ -587,6 +732,8 @@ uint32 CSubSystem::IOPortWriteHandler(uint32 nAddress, uint32 nData)
  		if(m_gs != NULL)
  		{
  			m_gs->WritePrivRegister(nAddress, nData);
@@ -3169,7 +3171,7 @@ index ba72195..2307fb9 100644
  	}
  	else
 diff --git a/Source/ee/Ee_SubSystem.h b/Source/ee/Ee_SubSystem.h
-index 8628a45..e59f764 100644
+index 8628a45..4be8345 100644
 --- a/Source/ee/Ee_SubSystem.h
 +++ b/Source/ee/Ee_SubSystem.h
 @@ -104,6 +104,8 @@ namespace Ee
@@ -3181,7 +3183,7 @@ index 8628a45..e59f764 100644
  
  		void FlushInstructionCache();
  
-@@ -113,6 +115,17 @@ namespace Ee
+@@ -113,6 +115,18 @@ namespace Ee
  		StatusRegisterCheckerMap m_statusRegisterCheckers;
  		bool m_isIdle = false;
  
@@ -3194,6 +3196,7 @@ index 8628a45..e59f764 100644
 +		uint32 m_puchiCircuitoCampo = 0;
 +		uint32 m_puchiRecibido = 0;    //lo que había recibido la GIF al enseñarla
 +		bool m_puchiPide = false;
++		uint32 m_puchiHilo = 0;	//el que ha enseñado la imagen
 +		bool m_puchiAparcado = false;
 +
  		CMA_VU m_MAVU0;
@@ -3434,7 +3437,7 @@ index 09e3ccc..5950db8 100644
  	operandSet.readElemF0 = VUShared::MakeDestFromComponent(fsf);
  }
 diff --git a/Source/ee/PS2OS.cpp b/Source/ee/PS2OS.cpp
-index b6a0efe..402148c 100644
+index b6a0efe..d4c2db2 100644
 --- a/Source/ee/PS2OS.cpp
 +++ b/Source/ee/PS2OS.cpp
 @@ -1,3 +1,4 @@
@@ -3442,7 +3445,7 @@ index b6a0efe..402148c 100644
  #include <cstring>
  #include <stddef.h>
  #include <stdlib.h>
-@@ -1460,6 +1461,48 @@ void CPS2OS::ResumeThread(uint32 threadId)
+@@ -1460,6 +1461,54 @@ void CPS2OS::ResumeThread(uint32 threadId)
  	LinkThread(threadId);
  }
  
@@ -3451,8 +3454,14 @@ index b6a0efe..402148c 100644
 +//El número va en la memoria de la consola: tras cargar un estado se sabe a quién hay que despertar
 +static constexpr uint32 PUCHI_APARCADO = 0x50554348;
 +
-+bool CPS2OS::PuchiAparcar()
++uint32 CPS2OS::PuchiHiloActual() const
 +{
++	return m_currentThreadId;
++}
++
++bool CPS2OS::PuchiAparcar(uint32 hilo)
++{
++	if(m_currentThreadId != hilo) return false;
 +	constexpr uint32 mascara = CMIPS::STATUS_EXL | INTERRUPTS_ENABLED_MASK;
 +	if((m_ee.m_State.nCOP0[CCOP_SCU::STATUS] & mascara) != INTERRUPTS_ENABLED_MASK) return false;
 +	if((m_currentThreadId == 0) || (m_currentThreadId == m_idleThreadId)) return false;
@@ -3491,7 +3500,7 @@ index b6a0efe..402148c 100644
  void CPS2OS::UpdateTLBEnabledState()
  {
  	bool TLBenabled = (m_tlblExceptionHandler != 0) || (m_tlbsExceptionHandler != 0);
-@@ -2154,7 +2197,10 @@ void CPS2OS::sc_TerminateThread()
+@@ -2154,7 +2203,10 @@ void CPS2OS::sc_TerminateThread()
  		break;
  	case THREAD_WAITING:
  	case THREAD_SUSPENDED_WAITING:
@@ -3503,7 +3512,7 @@ index b6a0efe..402148c 100644
  		break;
  	default:
  		assert(0);
-@@ -3175,6 +3221,11 @@ void CPS2OS::sc_GetMemorySize()
+@@ -3175,6 +3227,11 @@ void CPS2OS::sc_GetMemorySize()
  //System Call Handler
  //////////////////////////////////////////////////
  
@@ -3515,7 +3524,7 @@ index b6a0efe..402148c 100644
  void CPS2OS::HandleSyscall()
  {
  	uint32 searchAddress = m_ee.m_State.nCOP0[CCOP_SCU::EPC];
-@@ -3189,6 +3240,9 @@ void CPS2OS::HandleSyscall()
+@@ -3189,6 +3246,9 @@ void CPS2OS::HandleSyscall()
  	}
  
  	uint32 func = m_ee.m_State.nGPR[CMIPS::V1].nV[0];
@@ -3526,14 +3535,15 @@ index b6a0efe..402148c 100644
  	if(func == SYSCALL_CUSTOM_RESCHEDULE)
  	{
 diff --git a/Source/ee/PS2OS.h b/Source/ee/PS2OS.h
-index 8dab342..25fbcf0 100644
+index 8dab342..c98e917 100644
 --- a/Source/ee/PS2OS.h
 +++ b/Source/ee/PS2OS.h
-@@ -52,6 +52,8 @@ public:
+@@ -52,6 +52,9 @@ public:
  
  	uint32 SuspendCurrentThread();
  	void ResumeThread(uint32);
-+	bool PuchiAparcar();
++	bool PuchiAparcar(uint32 hilo);
++	uint32 PuchiHiloActual() const;
 +	void PuchiDespertar();
  
  	uint8* GetStructPtr(uint32) const;
@@ -6275,7 +6285,7 @@ index 3f37572..4da237a 100644
  
  		pixelShader.SetSource(shaderBuilder.str().c_str());
 diff --git a/Source/gs/GSH_OpenGL/GSH_OpenGL_Texture.cpp b/Source/gs/GSH_OpenGL/GSH_OpenGL_Texture.cpp
-index 01a1217..d08d286 100644
+index 01a1217..e7f073e 100644
 --- a/Source/gs/GSH_OpenGL/GSH_OpenGL_Texture.cpp
 +++ b/Source/gs/GSH_OpenGL/GSH_OpenGL_Texture.cpp
 @@ -161,6 +161,9 @@ CGSH_OpenGL::TEXTURE_INFO CGSH_OpenGL::SearchTextureFramebuffer(const TEX0& tex0
@@ -6288,11 +6298,31 @@ index 01a1217..d08d286 100644
  	if(framebuffer)
  	{
  		CommitFramebufferDirtyPages(framebuffer, 0, tex0.GetHeight());
-@@ -183,6 +186,117 @@ CGSH_OpenGL::TEXTURE_INFO CGSH_OpenGL::SearchTextureFramebuffer(const TEX0& tex0
+@@ -183,6 +186,137 @@ CGSH_OpenGL::TEXTURE_INFO CGSH_OpenGL::SearchTextureFramebuffer(const TEX0& tex0
  	}
  }
  
 +#ifdef __EMSCRIPTEN__
++static bool PuchiConClave(uint32 psm)
++{
++	switch(psm)
++	{
++	case CGSHandler::PSMCT32:
++	case CGSHandler::PSMCT24:
++	case CGSHandler::PSMCT32_UNK:
++	case CGSHandler::PSMCT24_UNK:
++	case CGSHandler::PSMCT16:
++	case CGSHandler::PSMCT16S:
++	case CGSHandler::PSMT8:
++	case CGSHandler::PSMT4:
++	case CGSHandler::PSMT8H:
++	case CGSHandler::PSMT4HL:
++	case CGSHandler::PSMT4HH:
++		return true;
++	}
++	return false;
++}
++
 +//PuchiEmulator (v0.114.0): la textura por su contenido y no por su dirección (PuchiTexturas.h). false si ese formato
 +//va por el camino de Play!
 +bool CGSH_OpenGL::PuchiPreparaTextura(TextureCache::CTexture& texture, const TEX0& tex0, TEXTURE_INFO& texInfo)
@@ -6406,7 +6436,7 @@ index 01a1217..d08d286 100644
  CGSH_OpenGL::TEXTURE_INFO CGSH_OpenGL::PrepareTexture(const TEX0& tex0)
  {
  	auto texInfo = SearchTextureFramebuffer(tex0);
-@@ -191,7 +305,24 @@ CGSH_OpenGL::TEXTURE_INFO CGSH_OpenGL::PrepareTexture(const TEX0& tex0)
+@@ -191,7 +325,25 @@ CGSH_OpenGL::TEXTURE_INFO CGSH_OpenGL::PrepareTexture(const TEX0& tex0)
  		return texInfo;
  	}
  
@@ -6417,7 +6447,8 @@ index 01a1217..d08d286 100644
 +
  	auto texture = m_textureCache.Search(tex0);
 +#ifdef __EMSCRIPTEN__
-+	if(PuchiTexturas::g_activo)
++	//Un formato que no conoce (los de la profundidad), entero por el camino de Play! (v0.115.0)
++	if(PuchiTexturas::g_activo && PuchiConClave(tex0.nPsm))
 +	{
 +		if(!texture)
 +		{
@@ -6431,7 +6462,7 @@ index 01a1217..d08d286 100644
  	if(!texture)
  	{
  		//Validate texture dimensions to prevent problems
-@@ -218,9 +349,14 @@ CGSH_OpenGL::TEXTURE_INFO CGSH_OpenGL::PrepareTexture(const TEX0& tex0)
+@@ -218,9 +370,14 @@ CGSH_OpenGL::TEXTURE_INFO CGSH_OpenGL::PrepareTexture(const TEX0& tex0)
  	texInfo.textureHandle = texture->m_textureHandle;
  
  	glBindTexture(GL_TEXTURE_2D, texture->m_textureHandle);
@@ -6448,7 +6479,7 @@ index 01a1217..d08d286 100644
  
  	while(cachedArea.HasDirtyPages())
  	{
-@@ -248,8 +384,6 @@ CGSH_OpenGL::TEXTURE_INFO CGSH_OpenGL::PrepareTexture(const TEX0& tex0)
+@@ -248,8 +405,6 @@ CGSH_OpenGL::TEXTURE_INFO CGSH_OpenGL::PrepareTexture(const TEX0& tex0)
  	}
  
  	cachedArea.ClearDirtyPages();
@@ -6458,7 +6489,7 @@ index 01a1217..d08d286 100644
  
  GLuint CGSH_OpenGL::PreparePalette(const TEX0& tex0)
 diff --git a/Source/gs/GSHandler.cpp b/Source/gs/GSHandler.cpp
-index 57e58ba..6fbbc39 100644
+index 57e58ba..850c265 100644
 --- a/Source/gs/GSHandler.cpp
 +++ b/Source/gs/GSHandler.cpp
 @@ -9,6 +9,7 @@
@@ -6543,7 +6574,23 @@ index 57e58ba..6fbbc39 100644
  	{
  		SendGSCall([this]() { m_threadDone = true; });
  		m_thread.join();
-@@ -338,23 +361,28 @@ void CGSHandler::Copy(CGSHandler* source)
+@@ -153,6 +176,7 @@ void CGSHandler::ResetBase()
+ 	memset(m_pRAM, 0, RAMSIZE);
+ 	memset(m_pCLUT, 0, CLUTSIZE);
+ 	memset(&m_trxCtx, 0, sizeof(m_trxCtx));
++	m_puchiResto = m_puchiRestos = 0;
+ 	m_nPMODE = 0;
+ 	m_nSMODE2 = 0x3; // Interlacing with fullframe
+ 	m_nDISPFB1.heldValue = 0;
+@@ -288,6 +312,7 @@ void CGSHandler::LoadState(Framework::CZipArchiveReader& archive)
+ 	archive.BeginReadFile(STATE_RAM)->Read(GetRam(), RAMSIZE);
+ 	archive.BeginReadFile(STATE_REGS)->Read(m_nReg, sizeof(uint64) * CGSHandler::REGISTER_MAX);
+ 	archive.BeginReadFile(STATE_TRXCTX)->Read(&m_trxCtx, sizeof(TRXCONTEXT));
++	m_puchiResto = m_puchiRestos = 0;
+ 
+ 	{
+ 		CRegisterStateFile registerFile(*archive.BeginReadFile(STATE_PRIVREGS));
+@@ -338,23 +363,28 @@ void CGSHandler::Copy(CGSHandler* source)
  
  void CGSHandler::TriggerFrameDump(const FrameDumpCallback& frameDumpCallback)
  {
@@ -6575,7 +6622,7 @@ index 57e58ba..6fbbc39 100644
  	}
  	else if(m_frameDumpCallback)
  	{
-@@ -366,6 +394,12 @@ void CGSHandler::UpdateFrameDumpState()
+@@ -366,6 +396,12 @@ void CGSHandler::UpdateFrameDumpState()
  		memcpy(m_frameDump->GetInitialGsRam(), GetRam(), RAMSIZE);
  		memcpy(m_frameDump->GetInitialGsRegisters(), GetRegisters(), CGSHandler::REGISTER_MAX * sizeof(uint64));
  		m_frameDump->SetInitialSMODE2(GetSMODE2());
@@ -6588,7 +6635,7 @@ index 57e58ba..6fbbc39 100644
  	}
  #endif
  }
-@@ -635,7 +669,7 @@ void CGSHandler::FeedImageData(const void* data, uint32 length)
+@@ -635,7 +671,7 @@ void CGSHandler::FeedImageData(const void* data, uint32 length)
  
  	SendGSCall(
  	    [this, imageData, length]() {
@@ -6597,7 +6644,7 @@ index 57e58ba..6fbbc39 100644
  		    if(m_frameDump)
  		    {
  			    m_frameDump->AddImagePacket(imageData, length);
-@@ -657,8 +691,9 @@ void CGSHandler::ProcessWriteBuffer(const CGsPacketMetadata* metadata)
+@@ -657,8 +693,9 @@ void CGSHandler::ProcessWriteBuffer(const CGsPacketMetadata* metadata)
  {
  	assert(m_writeBufferProcessIndex <= m_writeBufferSize);
  	assert(m_writeBufferSubmitIndex <= m_writeBufferProcessIndex);
@@ -6609,7 +6656,7 @@ index 57e58ba..6fbbc39 100644
  	{
  		SendGSCall(
  		    [this,
-@@ -672,7 +707,7 @@ void CGSHandler::ProcessWriteBuffer(const CGsPacketMetadata* metadata)
+@@ -672,7 +709,7 @@ void CGSHandler::ProcessWriteBuffer(const CGsPacketMetadata* metadata)
  		    });
  	}
  #endif
@@ -6618,7 +6665,7 @@ index 57e58ba..6fbbc39 100644
  	{
  		const auto& write = m_currentWriteBuffer[writeIndex];
  		switch(write.first)
-@@ -704,6 +739,7 @@ void CGSHandler::ProcessWriteBuffer(const CGsPacketMetadata* metadata)
+@@ -704,6 +741,7 @@ void CGSHandler::ProcessWriteBuffer(const CGsPacketMetadata* metadata)
  		break;
  		}
  	}
@@ -6626,7 +6673,7 @@ index 57e58ba..6fbbc39 100644
  	m_writeBufferProcessIndex = m_writeBufferSize;
  	uint32 submitPending = m_writeBufferProcessIndex - m_writeBufferSubmitIndex;
  	if(submitPending >= REGISTERWRITEBUFFER_SUBMIT_THRESHOLD)
-@@ -954,6 +990,7 @@ void CGSHandler::BeginTransfer()
+@@ -954,6 +992,7 @@ void CGSHandler::BeginTransfer()
  void CGSHandler::BeginTransferWrite()
  {
  	m_trxCtx.nDirty = false;
@@ -6634,7 +6681,7 @@ index 57e58ba..6fbbc39 100644
  }
  
  void CGSHandler::TransferWrite(const uint8* imageData, uint32 length)
-@@ -968,6 +1005,65 @@ bool CGSHandler::TransferWriteHandlerInvalid(const void* pData, uint32 nLength)
+@@ -968,6 +1007,65 @@ bool CGSHandler::TransferWriteHandlerInvalid(const void* pData, uint32 nLength)
  	return false;
  }
  
@@ -6700,7 +6747,7 @@ index 57e58ba..6fbbc39 100644
  template <typename Storage>
  bool CGSHandler::TransferWriteHandlerGeneric(const void* pData, uint32 nLength)
  {
-@@ -1006,6 +1102,16 @@ bool CGSHandler::TransferWriteHandlerGeneric(const void* pData, uint32 nLength)
+@@ -1006,6 +1104,16 @@ bool CGSHandler::TransferWriteHandlerGeneric(const void* pData, uint32 nLength)
  	return nDirty;
  }
  
@@ -6717,7 +6764,7 @@ index 57e58ba..6fbbc39 100644
  bool CGSHandler::TransferWriteHandlerPSMCT24(const void* pData, uint32 nLength)
  {
  	auto trxPos = make_convertible<TRXPOS>(m_nReg[GS_REG_TRXPOS]);
-@@ -1037,6 +1143,38 @@ bool CGSHandler::TransferWriteHandlerPSMCT24(const void* pData, uint32 nLength)
+@@ -1037,6 +1145,38 @@ bool CGSHandler::TransferWriteHandlerPSMCT24(const void* pData, uint32 nLength)
  	return true;
  }
  
@@ -6756,7 +6803,7 @@ index 57e58ba..6fbbc39 100644
  bool CGSHandler::TransferWriteHandlerPSMT4(const void* pData, uint32 nLength)
  {
  	bool dirty = false;
-@@ -1162,6 +1300,11 @@ bool CGSHandler::TransferWriteHandlerPSMT8H(const void* pData, uint32 nLength)
+@@ -1162,6 +1302,11 @@ bool CGSHandler::TransferWriteHandlerPSMT8H(const void* pData, uint32 nLength)
  	return true;
  }
  
@@ -6768,7 +6815,7 @@ index 57e58ba..6fbbc39 100644
  void CGSHandler::TransferReadHandlerInvalid(void*, uint32)
  {
  	assert(0);
-@@ -1389,6 +1532,8 @@ CGSHandler::DISPLAY_INFO CGSHandler::GetCurrentDisplayInfo()
+@@ -1389,6 +1534,8 @@ CGSHandler::DISPLAY_INFO CGSHandler::GetCurrentDisplayInfo()
  			layer.bufPtr = dispFb.GetBufPtr();
  			layer.bufWidth = dispFb.GetBufWidth();
  			layer.psm = dispFb.nPSM;
@@ -6777,7 +6824,7 @@ index 57e58ba..6fbbc39 100644
  		}
  
  		return info;
-@@ -1458,6 +1603,8 @@ CGSHandler::DISPLAY_INFO CGSHandler::GetCurrentDisplayInfo()
+@@ -1458,6 +1605,8 @@ CGSHandler::DISPLAY_INFO CGSHandler::GetCurrentDisplayInfo()
  			layer.bufPtr = dispFb2.GetBufPtr();
  			layer.bufWidth = dispFb2.GetBufWidth();
  			layer.psm = dispFb2.nPSM;
@@ -6786,7 +6833,7 @@ index 57e58ba..6fbbc39 100644
  		}
  
  		{
-@@ -1470,6 +1617,8 @@ CGSHandler::DISPLAY_INFO CGSHandler::GetCurrentDisplayInfo()
+@@ -1470,6 +1619,8 @@ CGSHandler::DISPLAY_INFO CGSHandler::GetCurrentDisplayInfo()
  			layer.bufPtr = dispFb1.GetBufPtr();
  			layer.bufWidth = dispFb1.GetBufWidth();
  			layer.psm = dispFb1.nPSM;
@@ -6795,7 +6842,7 @@ index 57e58ba..6fbbc39 100644
  			layer.useConstantAlpha = (pmode.mmod != 0);
  			layer.constantAlpha = pmode.alp;
  		}
-@@ -2171,6 +2320,29 @@ void CGSHandler::WriteToDelayedRegister(uint32 address, uint32 value, DELAYED_RE
+@@ -2171,6 +2322,29 @@ void CGSHandler::WriteToDelayedRegister(uint32 address, uint32 value, DELAYED_RE
  	}
  }
  
@@ -6825,7 +6872,7 @@ index 57e58ba..6fbbc39 100644
  void CGSHandler::ThreadProc()
  {
  	while(!m_threadDone)
-@@ -2183,6 +2355,12 @@ void CGSHandler::ThreadProc()
+@@ -2183,6 +2357,12 @@ void CGSHandler::ThreadProc()
  	}
  }
  
@@ -6838,7 +6885,7 @@ index 57e58ba..6fbbc39 100644
  void CGSHandler::SendGSCall(const CMailBox::FunctionType& function, bool waitForCompletion, bool forceWaitForCompletion)
  {
  	if(!m_gsThreaded)
-@@ -2190,12 +2368,41 @@ void CGSHandler::SendGSCall(const CMailBox::FunctionType& function, bool waitFor
+@@ -2190,12 +2370,41 @@ void CGSHandler::SendGSCall(const CMailBox::FunctionType& function, bool waitFor
  		waitForCompletion = false;
  	}
  	waitForCompletion |= forceWaitForCompletion;
@@ -6984,6 +7031,19 @@ index 66bfe59..4b5054d 100644
  	uint32 m_writeBufferIndex = 0;
  	uint32 m_writeBufferSize = 0;
  	uint32 m_writeBufferProcessIndex = 0;
+diff --git a/Source/gs/GsCachedArea.cpp b/Source/gs/GsCachedArea.cpp
+index 7a805ae..982e6a3 100644
+--- a/Source/gs/GsCachedArea.cpp
++++ b/Source/gs/GsCachedArea.cpp
+@@ -116,6 +116,8 @@ void CGsCachedArea::Invalidate(uint32 memoryStart, uint32 memorySize)
+ 		//Find the pages that are touched by this transfer
+ 		uint32 pageStart = (memoryStart < m_bufPtr) ? 0 : ((memoryStart - m_bufPtr) / CGsPixelFormats::PAGESIZE);
+ 		uint32 pageCount = (memorySize + CGsPixelFormats::PAGESIZE - 1) / CGsPixelFormats::PAGESIZE;
++		//Una textura que no empieza en una página: la última que toca puede ser una más (PuchiEmulator, v0.115.0)
++		if(memoryStart >= m_bufPtr) pageCount = (memoryStart - m_bufPtr + memorySize - 1) / CGsPixelFormats::PAGESIZE - pageStart + 1;
+ 		uint32 areaPageCount = GetPageCount();
+ 
+ 		for(unsigned int i = 0; i < pageCount; i++)
 diff --git a/Source/gs/GsTextureCache.h b/Source/gs/GsTextureCache.h
 index 67b0882..b611eae 100644
 --- a/Source/gs/GsTextureCache.h

@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.115.0",
+    "fecha": "24/12/2026",
+    "cambios": [
+      "PlayStation 2: el juego arranca más suelto a partir de la segunda vez. La app recuerda qué código usa y lo prepara al abrir o al cargar un guardado.",
+      "GameCube: corregido un fallo que podía cerrar Mario Golf y Mario Power Tennis, y menos memoria ocupada.",
+      "«Empezar desde el principio» ya no vuelve a cargar el guardado que estaba parado.",
+      "PlayStation en la tele con alta resolución: los colores ya no vuelven a estropearse al pulsar un botón.",
+      "Nintendo 3DS: con «Solo una» pantalla, la de arriba, la palanca derecha vuelve a funcionar en el juego."
+    ]
+  },
+  {
     "version": "0.114.0",
     "fecha": "24/12/2026",
     "cambios": [

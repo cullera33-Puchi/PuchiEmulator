@@ -44,6 +44,9 @@ interface ModuloPlay {
   /** Con dos hilos, maxMs es lo que espera como mucho a que el procesador termine el fotograma */
   _ps2_fotograma(maxMs: number, adelantar: number): number
   _ps2_reiniciar(): number
+  /** Lo aprendido del código del juego (v0.115.0): ponerlo antes de arrancar; 0, dónde está; 1, cuántos bytes */
+  _ps2_aprende?(datos: number, bytes: number): void
+  _ps2_aprendido?(cual: number): number
   _ps2_mando(mascara: number, lx: number, ly: number, rx: number, ry: number): void
   _ps2_audio_copiar(destino: number, max: number): number
   _ps2_ejecutados(): number
@@ -323,7 +326,7 @@ export class NucleoPlay implements NucleoMotor {
   private medidaTraductor(f: number): Record<string, number> {
     const l = this.m._ps2_traductor
     if (!this.traductor || !l) return {}
-    const ahora = Array.from({ length: 13 }, (_, i) => l(i < 12 ? i : 21))
+    const ahora = Array.from({ length: 15 }, (_, i) => l(i < 12 ? i : 9 + i))
     // Al reiniciar la consola, las cuentas empiezan de cero
     const antes = ahora[8] >= (this.traductorAntes[8] ?? 0) ? this.traductorAntes : []
     const d = (i: number) => ahora[i] - (antes[i] ?? 0)
@@ -333,6 +336,9 @@ export class NucleoPlay implements NucleoMotor {
       trPct: total ? redondeo((100 * d(8)) / total) : 0,
       trNuevas: d(0),
       trModulos: d(12),
+      // Lo que ya se sabía de otra vez (v0.115.0): bloques reconocidos y regiones hechas al cargar un estado
+      trSabidos: ahora[13],
+      trAdelantadas: ahora[14],
       trMs: Math.round(d(5)),
       trMsModulos: Math.round(d(6)),
       trRegiones: ahora[1],
@@ -956,6 +962,25 @@ export class NucleoPlay implements NucleoMotor {
     } finally {
       this.borrar(RUTA_ESTADO)
     }
+  }
+
+  /** Lo aprendido la vez anterior del código de este juego (v0.115.0). Antes de cargar el disco */
+  ponerAprendido(datos: Uint8Array): void {
+    if (!this.traductor || !this.m._ps2_aprende) return
+    const p = this.m._malloc(datos.length)
+    if (!p) return
+    this.m.HEAPU8.set(datos, p)
+    this.m._ps2_aprende(p, datos.length)
+    this.m._free(p)
+  }
+
+  /** Lo que se sabe ya del código del juego, para guardarlo; null si no hay nada */
+  leerAprendido(): Uint8Array | null {
+    if (!this.traductor || !this.m._ps2_aprendido) return null
+    if (this.m.ccall('ps2_estado_pedir', 'number', ['number', 'string'], [4, '']) !== 0 || this.resultadoEstado() !== 0) return null
+    const p = this.m._ps2_aprendido(0) >>> 0
+    const n = this.m._ps2_aprendido(1)
+    return n > 12 ? this.m.HEAPU8.slice(p, p + n) : null
   }
 
   reiniciar(): void {

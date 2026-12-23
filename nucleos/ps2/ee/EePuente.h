@@ -2,6 +2,7 @@
 #pragma once
 
 #include <cstdint>
+#include <vector>
 
 class CEeExecutor;
 class CMIPS;
@@ -28,13 +29,22 @@ namespace PuchiEe
 	//Una página protegida en la que se escribe mucho sin tocar código: si ya no tiene código vivo
 	bool PaginaSuelta(uint32_t pagina);
 
+	//Lo que se ha aprendido del código del juego (v0.115.0): qué bloques son entrada de una región, a qué memoria acceden y
+	//a dónde van sus saltos. La app lo guarda entre sesiones. Pone: antes de arrancar. Saca: en el hilo del procesador
+	void PonAprendido(const uint8_t* datos, uint32_t bytes);
+	void SacaAprendido();	//en g_sacado
+	extern std::vector<uint8_t> g_sacado;
+	//Con la memoria del juego recién cargada de un estado: traduce de una vez lo que ya se sabe que se usa, lo más usado
+	//primero y como mucho durante esos milisegundos
+	void Adelanta(double ms);
+
 	//Ajustes, antes de arrancar el juego: 20, activado; el resto, en EeTraductor.h (Opciones)
 	void Ajusta(int cual, int valor);
 	struct Medidas
 	{
 		uint32_t bloques = 0, bloquesPlay = 0, regiones = 0, regionesVivas = 0, instrTraducidas = 0;
 		double kbCodigo = 0;
-		uint32_t invalidadas = 0, reactivadas = 0, fallidas = 0, modulos = 0;
+		uint32_t invalidadas = 0, reactivadas = 0, fallidas = 0, modulos = 0, sabidos = 0, adelantadas = 0;
 		uint64_t entradas = 0, interpretadas = 0, deRegiones = 0, dePlay = 0, enRegiones = 0;
 		double msTraducir = 0, msModulos = 0;	//los de crear los módulos, incluidos en los primeros
 	};

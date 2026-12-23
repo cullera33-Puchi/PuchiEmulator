@@ -359,6 +359,8 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
     estadoReabrir.current = null
     const inicial = reabrir?.datos
     const desdeAutoAlAbrir = reanudar && !sinPunto.current
+    // «Empezar desde el principio»: tampoco el estado guardado con el que se abrió el juego (v0.115.0)
+    const desdeElPrincipio = sinPunto.current
     sinPunto.current = false
     // Mega CD (v0.75.0): para explicar un disco que no carga (casi siempre, por la BIOS de su región)
     let esMcd = false
@@ -638,7 +640,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
         }
         // Abierto con uno de sus estados (v0.86.0): se carga encima, con el juego aún parado, y «Deshacer»
         // vuelve a donde se dejó
-        if (cargar && !reabrir && !cancelado) {
+        if (cargar && !reabrir && !desdeElPrincipio && !cancelado) {
           const abierta = creada
           const ok = await conAviso('abrir con un estado', () => abierta.cargarEstado(cargar))
           if (cancelado) return

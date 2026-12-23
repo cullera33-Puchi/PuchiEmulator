@@ -1380,7 +1380,7 @@ namespace PuchiEe
 #endif
 	}
 
-	std::vector<Region*> TraduceRegiones(const std::vector<Bloque*>& entradas)
+	std::vector<Region*> TraduceRegiones(const std::vector<Bloque*>& entradas, u32 maximo)
 	{
 		const double t0 = emscripten_get_now();
 		PreparaMapa();
@@ -1393,7 +1393,7 @@ namespace PuchiEe
 		{
 			Bloque& e = *entradas[i];
 			//Tampoco una tanda tan larga que se note al traducirla
-			if(largo > 4000 || (cubiertos.count(e.ini) && e.usos < g_opciones.umbral * g_opciones.dentro))
+			if(largo > maximo || (cubiertos.count(e.ini) && e.usos < g_opciones.umbral * g_opciones.dentro))
 			{
 				e.enCola = false;
 				continue;

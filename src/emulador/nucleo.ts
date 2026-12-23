@@ -927,6 +927,12 @@ export class Nucleo {
       // este segundo error no puede tapar el primero ni impedir abrir otro juego
       console.warn(`El núcleo ha fallado al cerrarse: ${this.mensajeDe(e) ?? (e as Error)?.message ?? String(e)}`)
     }
+    // Con el contexto perdido, Safari no suelta las texturas de la alta resolución: antes, una a una (v0.115.0)
+    try {
+      this.dibujo?.cerrar()
+    } catch {
+      /* ya sin tarjeta gráfica */
+    }
     // Lo que el juego tiene en la tarjeta gráfica se suelta ya (v0.94.1; antes, solo si el cierre fallaba): si se
     // deja al recolector de Safari, dos juegos grandes seguidos pueden coincidir en memoria
     this.lienzoGL?.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext()
@@ -1223,7 +1229,10 @@ export class Nucleo {
     d.nueva ||= sinVer
     if (esta) this.presentadas++
     // Si algo no ha cabido, el fotograma siguiente empieza con la memoria de vídeo entera
-    if (this.m._puchi_hd_perdido()) this.apuntando = false
+    if (this.m._puchi_hd_perdido()) {
+      this.apuntando = false
+      d.soltarFotos()
+    }
     this.m._puchi_hd_vaciar()
     if (this.captura) this.capturarDespues(d)
     else this.vigilar(d, esta)
@@ -1321,6 +1330,8 @@ export class Nucleo {
     if (m && d.paletaMala) {
       if (this.paletasMalas++ < 8) enviarRegistro('PlayStation: colores que no cuadran en la tarjeta gráfica', { ...d.paletaMala })
       this.apuntando = false
+      // Las fotos del modo tele la llevan igual de mal: al corregir un botón volvería (v0.115.0)
+      d.soltarFotos()
     }
     const antes = v.debajo
     const remedio = v.muestra(r, !!this.packPsx)

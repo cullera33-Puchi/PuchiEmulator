@@ -8,6 +8,7 @@
 import { Adelanto, AdelantoUnico, palancaEstable, type NucleoConFotos, type Palancas } from './adelanto'
 import type { Disco } from '../lib/discos'
 import { ficheroDelDisco, ficherosDelDisco, listaDeDiscos } from '../lib/discos'
+import { guardarAprendido, leerAprendido } from '../lib/aprendido'
 import type { PackTexturas } from '../lib/texturasPsp'
 import type { NombreNucleo } from '../lib/sistemas'
 import { mascaraConCorrer, mascaraConTurbo } from './mascaras'
@@ -53,6 +54,8 @@ export interface ConfigMotor {
   partida?: { datos: ArrayBuffer; rtc?: ArrayBuffer }
   /** Estado donde se dejó, si se sigue desde ahí */
   estadoAuto?: ArrayBuffer
+  /** PlayStation 2 (v0.115.0): sin lo aprendido del código la vez anterior, porque esa vez la app se cerró al abrir */
+  sinAprendido?: boolean
   conRebobinado: boolean
   disposicion: Disposicion
   pintor: PreferenciaPintor
@@ -288,6 +291,11 @@ export class Motor {
     const partida = c.partida ? { datos: new Uint8Array(c.partida.datos), rtc: c.partida.rtc ? new Uint8Array(c.partida.rtc) : undefined } : undefined
     for (const f of c.sistema ?? []) nucleo.escribirSistema(f.nombre, new Uint8Array(f.datos))
     if (c.sombreadores) nucleo.escribirSombreadores(c.sombreadores.map((f) => ({ nombre: f.nombre, datos: new Uint8Array(f.datos) })))
+    const conAprendido = c.disco && nucleo instanceof NucleoPlay ? nucleo : null
+    if (conAprendido && !c.sinAprendido) {
+      const datos = await leerAprendido(c.disco!)
+      if (datos) conAprendido.ponerAprendido(datos)
+    }
     const inicial = c.disco ? discoInicial(c.disco) : undefined
     if (c.texturas && c.disco && nucleo instanceof Nucleo) {
       // Sin el pack (borrado o dañado), el juego se abre igual con sus texturas
@@ -312,6 +320,7 @@ export class Motor {
     // Nintendo 64 dibuja en su propio lienzo: el pintor no se usa y no se gasta otro contexto de WebGL
     const { pintor, ms: pintorMs } = nucleo.lienzoGL ? { pintor: new Pintor2D(), ms: undefined } : elegirPintor(c.pintor, nucleo.video(), c.reduccion)
     const motor = new Motor(nucleo, pintor, c)
+    motor.disco = c.disco
     motor.glNuevo = true
     paso('juego')
     let autoCargado = false
@@ -635,10 +644,25 @@ export class Motor {
     this.unico?.asentar()
     const datos = this.nucleo.guardarEstado()
     if (!datos) return null
+    // Como mucho un segundo: el estado no espera a esto
+    await Promise.race([this.guardarLoAprendido(), new Promise((r) => setTimeout(r, 1000))])
     const v = this.nucleo.video()
     const captura = v ? await this.pintor.captura(v.datos, v.ancho, v.alto, this.disposicion) : undefined
     return { datos, captura }
   }
+
+  /**
+   * PlayStation 2 (v0.115.0): lo que el traductor ha aprendido del código, con cada estado (también el de salir) y
+   * como mucho cada 20 s. Se espera a que esté escrito: después de guardar, el hilo se puede terminar.
+   */
+  private async guardarLoAprendido(): Promise<void> {
+    const n = this.nucleo
+    if (!this.disco || !(n instanceof NucleoPlay) || performance.now() - this.ultimoAprendido < 20_000) return
+    const datos = n.leerAprendido()
+    if (datos && (await guardarAprendido(this.disco, datos))) this.ultimoAprendido = performance.now()
+  }
+  private ultimoAprendido = -Infinity
+  private disco: Disco | undefined
 
   cargarEstado(datos: Uint8Array): { ok: boolean; imagenes: Imagenes | null } {
     this.olvidarAdelanto()

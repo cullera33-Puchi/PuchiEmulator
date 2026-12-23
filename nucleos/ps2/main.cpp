@@ -283,6 +283,9 @@ extern "C" EMSCRIPTEN_KEEPALIVE double ps2_traductor(int cual)
 	case 20: return PuchiIop::g_compilados;
 	// Del EE (v0.112.0): módulos, con varias regiones cada uno
 	case 21: return m.modulos;
+	// Lo aprendido de otra vez (v0.115.0): bloques que ya se conocían y regiones traducidas al cargar un estado
+	case 22: return m.sabidos;
+	case 23: return m.adelantadas;
 	default: return 0;
 	}
 }
@@ -549,7 +552,14 @@ static int hacerEstado(int tipo, const std::string& ruta)
 			maquina->Resume();
 			return 0;
 		}
+		// Lo que el traductor ha aprendido del código del juego (v0.115.0), para guardarlo entre sesiones
+		if(tipo == 4)
+		{
+			PuchiEe::SacaAprendido();
+			return 0;
+		}
 		bool bien = (tipo == 1) ? maquina->SaveState(ruta).get() : maquina->LoadState(ruta).get();
+		if(tipo == 2 && bien) PuchiEe::Adelanta(700);
 		// Un estado que falla a medias deja la consola en pausa (PauseImpl en LoadVMState), y RunFrame no
 		// hace nada en pausa: la app volvería al estado de antes y el juego se quedaría quieto sin avisar
 		if(tipo == 2 && maquina->GetStatus() != CVirtualMachine::RUNNING) maquina->Resume();
@@ -574,6 +584,17 @@ extern "C" EMSCRIPTEN_KEEPALIVE int ps2_estado_pedir(int tipo, const char* ruta)
 	resultadoEstado = hacerEstado(tipo, ruta);
 #endif
 	return 0;
+}
+
+// Lo aprendido del código del juego: ponerlo antes de arrancar y, tras la petición 4, dónde está y cuántos bytes son
+extern "C" EMSCRIPTEN_KEEPALIVE void ps2_aprende(const uint8_t* datos, int bytes)
+{
+	PuchiEe::PonAprendido(datos, static_cast<uint32_t>(bytes));
+}
+extern "C" EMSCRIPTEN_KEEPALIVE int ps2_aprendido(int cual)
+{
+	const auto& v = PuchiEe::g_sacado;
+	return cual == 0 ? static_cast<int>(reinterpret_cast<uintptr_t>(v.data())) : static_cast<int>(v.size());
 }
 
 // -1 mientras se hace; 0 bien; 1 o 2 si ha fallado

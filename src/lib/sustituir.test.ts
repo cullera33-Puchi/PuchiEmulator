@@ -126,7 +126,7 @@ describe('copias a medias en la carpeta de un juego (v0.94.1)', () => {
   it('se borra lo que no es del juego y lleva más de una hora, y nada si la carpeta no se parece a su ficha', async () => {
     const hora = 3_600_000
     const carpetas: Record<string, Record<string, number>> = {
-      buena: { 'disco.iso': 0, 'texturas-ok.zip': 0, 'texturas-vieja.zip': 0, 'texturas-nueva.zip': 10 * hora },
+      buena: { 'disco.iso': 0, 'texturas-ok.zip': 0, 'texturas-vieja.zip': 0, 'texturas-nueva.zip': 10 * hora, 'aprendido-ps2.bin': 0 },
       rara: { 'otra.iso': 0 },
     }
     vi.stubGlobal('navigator', {
@@ -151,7 +151,7 @@ describe('copias a medias en la carpeta de un juego (v0.94.1)', () => {
     })
     const n = await limpiarSobrasDeDiscos([{ carpeta: 'buena', ficheros: ['disco.iso', 'texturas-ok.zip'] }, { carpeta: 'rara', ficheros: ['disco.iso'] }, { carpeta: 'no-esta', ficheros: ['x'] }], 10 * hora)
     expect(n).toBe(1)
-    expect(Object.keys(carpetas.buena)).toEqual(['disco.iso', 'texturas-ok.zip', 'texturas-nueva.zip'])
+    expect(Object.keys(carpetas.buena)).toEqual(['disco.iso', 'texturas-ok.zip', 'texturas-nueva.zip', 'aprendido-ps2.bin'])
     expect(Object.keys(carpetas.rara)).toEqual(['otra.iso'])
   })
 })

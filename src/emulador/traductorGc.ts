@@ -30,6 +30,8 @@ export interface ModuloConTraductor {
   wasmMemory: WebAssembly.Memory
   wasmTable: WebAssembly.Table
   addFunction(f: (...args: number[]) => number, firma: string): number
+  /** La casilla de la función que ejecuta el código traducido, para la siguiente vez que se traduzca (v0.115.0) */
+  puchiCorrer?: number
   _malloc(n: number): number
   _free(p: number): void
   _gc_dol_tam(): number

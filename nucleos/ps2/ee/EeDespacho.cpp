@@ -28,6 +28,9 @@ namespace PuchiEe
 	static u32 g_escriturasSueltas[PAGINAS];
 	static std::vector<std::unique_ptr<Region>> g_regiones;
 	static std::vector<Bloque*> g_basura;	//quitados con el procesador en marcha
+	static void Aprende(const Bloque& b);
+	static void Recuerda(Bloque& b);
+	static bool g_sabeBanderas = false;	//el juego lee las banderas de la unidad vectorial: calcularlas desde el principio
 
 	void Ajusta(int cual, int valor)
 	{
@@ -101,6 +104,7 @@ namespace PuchiEe
 	{
 		if(Bloque* b = BuscaBloque(r.entrada); b && b->region == &r)
 		{
+			Aprende(*b);
 			b->region = nullptr;
 			b->casilla = 0;
 			b->usos = 0;
@@ -124,6 +128,7 @@ namespace PuchiEe
 	//había traducido sin ellas no vale. Pocos juegos lo hacen, y calcularlas cuesta más que la propia operación
 	static void ConBanderas()
 	{
+		g_sabeBanderas = true;
 		if(g_banderasVu) return;
 		g_banderasVu = true;
 		for(auto& r : g_regiones) if(r->viva) QuitaRegion(*r);
@@ -165,6 +170,7 @@ namespace PuchiEe
 
 	static void QuitaBloque(Bloque* b)
 	{
+		Aprende(*b);
 		g_paginas[b->ini >> 12][(b->ini & 0xFFF) >> 2] = nullptr;
 		if(b->region)
 		{
@@ -215,6 +221,7 @@ namespace PuchiEe
 			for(u32 i = 0; i < 1024; i++)
 				if(p[i])
 				{
+					Aprende(*p[i]);
 					if(p[i]->region) SueltaRegion(*p[i]->region);
 					delete p[i];
 				}
@@ -227,7 +234,7 @@ namespace PuchiEe
 		memset(g_codigo, 0, sizeof(g_codigo));
 		memset(g_escriturasSueltas, 0, sizeof(g_escriturasSueltas));
 		g_medidas = Medidas();
-		g_banderasVu = g_opciones.banderas;
+		g_banderasVu = g_opciones.banderas || g_sabeBanderas;
 		g_credito = 200;
 		g_ultimoReloj = emscripten_get_now();
 		g_saltar = 0;
@@ -285,6 +292,7 @@ namespace PuchiEe
 			memset(p, 0, 1024 * sizeof(Bloque*));
 		}
 		p[(f & 0xFFF) >> 2] = b;
+		Recuerda(*b);
 		Marca(f, b->Fin());
 		if(f >= 0x100000 && f < TAM_RAM) g_ejecutor->PuchiProteger(f, b->n * 4, true);
 		g_medidas.bloques++;
@@ -407,10 +415,10 @@ namespace PuchiEe
 	static std::vector<u32> g_cola;
 	static u32 g_colaEspera = 0;
 
-	static bool TraduceTanda(const std::vector<Bloque*>& bloques)
+	static bool TraduceTanda(const std::vector<Bloque*>& bloques, u32 largo = 4000)
 	{
 		const double antes = g_medidas.msTraducir;
-		const auto regiones = TraduceRegiones(bloques);
+		const auto regiones = TraduceRegiones(bloques, largo);
 		bool alguna = false;
 		for(size_t i = 0; i < bloques.size(); i++)
 		{
@@ -435,6 +443,192 @@ namespace PuchiEe
 		if(!alguna && bloques.size() > 1)
 			for(Bloque* b : bloques) if(b->enCola) alguna |= TraduceTanda({b});
 		return alguna;
+	}
+
+	//---- Lo aprendido de una vez para otra (v0.115.0) ----
+	//
+	//Un bloque se traduce tras 200 pasadas por el intérprete, y las 200 sirven para saber a qué memoria accede y a dónde
+	//saltan sus tablas de casos. Al abrir un juego, eso son varios segundos con el procesador muy por debajo de su
+	//velocidad, y todas las veces se aprende lo mismo. Aquí se guarda, por dirección y suma de las instrucciones: si el
+	//código es el mismo, el bloque empieza sabiéndolo. Son solo pistas: lo que se traduce sale siempre de la memoria
+
+	struct Sabido
+	{
+		u32 suma = 0;
+		u16 n = 0;
+		u8 calor = 0;		//lo que se ha usado, en potencias de dos
+		u8 edad = 0;		//sesiones desde que se vio
+		bool entrada = false;	//es entrada de una región
+		std::vector<u8> visto;
+		std::vector<u32> destinos;
+	};
+	static std::unordered_multimap<u32, Sabido> g_sabido;	//por la dirección del programa
+	std::vector<uint8_t> g_sacado;
+	static constexpr u32 MAGIA_SABIDO = 0x31454550, SABIDOS_MAX = 40000;	//«PEE1»
+
+	static u32 SumaCodigo(u32 f, u32 n)
+	{
+		u32 h = 0x811C9DC5 ^ n;
+		for(u32 i = 0; i < n; i++)
+		{
+			h = (h ^ Palabra(f + i * 4)) * 0x9E3779B1;
+			h ^= h >> 15;
+		}
+		return h;
+	}
+	static u32 SumaBloque(const Bloque& b)
+	{
+		u32 h = 0x811C9DC5 ^ b.n;
+		for(u32 i = 0; i < b.n; i++)
+		{
+			h = (h ^ b.ins[i].op) * 0x9E3779B1;
+			h ^= h >> 15;
+		}
+		return h;
+	}
+	static Sabido* BuscaSabido(u32 virt, u32 n, u32 suma)
+	{
+		auto [a, z] = g_sabido.equal_range(virt);
+		for(; a != z; ++a)
+			if(a->second.n == n && a->second.suma == suma) return &a->second;
+		return nullptr;
+	}
+
+	//Lo que se sabe de un bloque que se quita, o al guardar
+	static void Aprende(const Bloque& b)
+	{
+		if(b.tipo != T_NORMAL || b.ini >= TAM_RAM) return;
+		const bool entrada = b.region != nullptr || b.enCola;
+		bool visto = b.cuantosDestinos != 0;
+		for(u32 i = 0; i < b.n && !visto; i++) visto = b.ins[i].visto != 0;
+		if(!entrada && !b.dentro && !(b.usos >= 16 && visto)) return;
+		const u32 suma = SumaBloque(b);
+		Sabido* s = BuscaSabido(b.virt, b.n, suma);
+		if(!s)
+		{
+			if(g_sabido.size() >= SABIDOS_MAX) return;
+			s = &g_sabido.emplace(b.virt, Sabido())->second;
+			s->suma = suma;
+			s->n = static_cast<u16>(b.n);
+			s->visto.resize(b.n);
+		}
+		s->edad = 0;
+		s->entrada |= entrada;
+		for(u32 i = 0; i < b.n; i++) s->visto[i] |= b.ins[i].visto;
+		for(u32 k = 0; k < b.cuantosDestinos && s->destinos.size() < 6; k++)
+			if(std::find(s->destinos.begin(), s->destinos.end(), b.destinos[k]) == s->destinos.end()) s->destinos.push_back(b.destinos[k]);
+		u8 calor = 0;
+		for(u32 u = b.usos; u; u >>= 1) calor++;
+		s->calor = std::max(s->calor, calor);
+	}
+	static void Recuerda(Bloque& b)
+	{
+		if(g_sabido.empty() || b.tipo != T_NORMAL || b.ini >= TAM_RAM) return;
+		auto [a, z] = g_sabido.equal_range(b.virt);
+		if(a == z) return;
+		Sabido* s = BuscaSabido(b.virt, b.n, SumaBloque(b));
+		if(!s) return;
+		s->edad = 0;
+		b.sabido = true;
+		g_medidas.sabidos++;
+		for(u32 i = 0; i < b.n; i++) b.ins[i].visto = s->visto[i];
+		//Un destino, solo si allí está ahora el código que había: puede ser de otra parte del juego, sin cargar
+		for(u32 d : s->destinos)
+		{
+			const u32 f = DirCodigo(d);
+			auto [x, y] = g_sabido.equal_range(d);
+			for(; x != y; ++x)
+				if(f + x->second.n * 4 <= TAM_RAM && SumaCodigo(f, x->second.n) == x->second.suma) { b.destinos[b.cuantosDestinos++] = d; break; }
+		}
+		//Ya se ganó su región: a la cola en cuanto se use
+		if(s->entrada) b.usos = g_opciones.umbral * std::max(g_opciones.dentro, 1u);
+	}
+
+	void PonAprendido(const uint8_t* d, uint32_t bytes)
+	{
+		g_sabido.clear();
+		auto u32de = [&](u32 p) { u32 v; memcpy(&v, d + p, 4); return v; };
+		g_sabeBanderas = false;
+		if(bytes < 12 || u32de(0) != MAGIA_SABIDO) return;
+		const u32 cuantos = std::min(u32de(4), SABIDOS_MAX);
+		g_sabeBanderas = u32de(8) & 1;
+		u32 p = 12;
+		for(u32 i = 0; i < cuantos; i++)
+		{
+			if(p + 16 > bytes) break;
+			const u32 virt = u32de(p);
+			Sabido s;
+			s.suma = u32de(p + 4);
+			memcpy(&s.n, d + p + 8, 2);
+			s.calor = d[p + 10];
+			s.edad = static_cast<u8>(std::min(d[p + 11] + 1, 255));
+			s.entrada = d[p + 12] != 0;
+			const u32 destinos = d[p + 13], vistos = (s.n + 1) / 2;
+			p += 16;
+			if(!s.n || s.n > 0x401 || destinos > 6 || p + destinos * 4 + vistos > bytes) break;
+			for(u32 k = 0; k < destinos; k++, p += 4) s.destinos.push_back(u32de(p));
+			s.visto.resize(s.n);
+			for(u32 k = 0; k < s.n; k++) s.visto[k] = (d[p + k / 2] >> ((k & 1) * 4)) & 7;
+			p += vistos;
+			//Lo que lleva muchas sesiones sin salir, fuera
+			if(s.edad < 20) g_sabido.emplace(virt, std::move(s));
+		}
+	}
+	void SacaAprendido()
+	{
+		for(auto& p : g_paginas)
+			for(u32 i = 0; p && i < 1024; i++)
+				if(p[i]) Aprende(*p[i]);
+		auto& v = g_sacado;
+		v.clear();
+		auto pon = [&](u32 x) { v.insert(v.end(), reinterpret_cast<const uint8_t*>(&x), reinterpret_cast<const uint8_t*>(&x) + 4); };
+		pon(MAGIA_SABIDO);
+		pon(static_cast<u32>(g_sabido.size()));
+		pon(g_sabeBanderas ? 1 : 0);
+		for(auto& [virt, s] : g_sabido)
+		{
+			pon(virt);
+			pon(s.suma);
+			pon(s.n | (static_cast<u32>(s.calor) << 16) | (static_cast<u32>(s.edad) << 24));
+			pon((s.entrada ? 1u : 0u) | (static_cast<u32>(s.destinos.size()) << 8));
+			for(u32 d : s.destinos) pon(d);
+			for(u32 k = 0; k < s.n; k += 2) v.push_back(static_cast<uint8_t>(s.visto[k] | (k + 1 < s.n ? s.visto[k + 1] << 4 : 0)));
+		}
+	}
+
+	void Adelanta(double ms)
+	{
+		if(!g_activo || !g_opciones.regiones || g_opciones.lote <= 1 || g_sabido.empty()) return;
+		std::vector<std::pair<u32, const Sabido*>> lista;
+		for(auto& [virt, s] : g_sabido)
+			if(s.entrada) lista.push_back({virt, &s});
+		std::sort(lista.begin(), lista.end(), [](auto& a, auto& b) { return a.second->calor != b.second->calor ? a.second->calor > b.second->calor : a.first < b.first; });
+		const double t0 = emscripten_get_now(), credito = g_credito;
+		std::vector<Bloque*> tanda;
+		auto traduce = [&]() {
+			if(tanda.empty()) return;
+			const u32 antes = g_medidas.regiones;
+			TraduceTanda(tanda, 30000);
+			g_medidas.adelantadas += g_medidas.regiones - antes;
+			tanda.clear();
+		};
+		for(auto& [virt, s] : lista)
+		{
+			const u32 f = DirCodigo(virt);
+			if(f >= TAM_RAM || f + s->n * 4 > TAM_RAM || SumaCodigo(f, s->n) != s->suma) continue;
+			Bloque* b = PreparaBloque(virt);
+			if(!b || b->virt != virt || b->tipo != T_NORMAL || b->casilla || b->enCola || !b->sabido) continue;
+			b->enCola = true;
+			tanda.push_back(b);
+			if(tanda.size() >= 64)
+			{
+				traduce();
+				if(emscripten_get_now() - t0 > ms) break;
+			}
+		}
+		traduce();
+		g_credito = credito;
+		g_ultimoReloj = emscripten_get_now();
 	}
 
 	//Entre porciones del procesador: una tanda, si ya hay bastantes o llevan un campo esperando
@@ -492,6 +686,7 @@ namespace PuchiEe
 				SinCambios();
 				g_medidas.enRegiones += static_cast<u32>(antes - quedan);
 				g_medidas.deRegiones++;
+				b->usos++;
 				QUIEN(1, pc, 1);
 				if(quedan > 0) QUIEN(3, e.nPC, 1);
 				if(quedan <= 0) e.nHasException |= MIPS_EXCEPTION_STATUS_QUOTADONE;

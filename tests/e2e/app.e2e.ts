@@ -843,6 +843,29 @@ test('el punto donde se dejó no avanza: ofrece empezar desde el principio (v0.1
   const abiertos = await page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Juego abierto').map((e) => e.x ?? ''))
   expect(abiertos.at(-2)).toContain('"reanudar":true')
   expect(abiertos.at(-1)).toContain('"reanudar":false')
+
+  // Abierto con uno de sus estados, igual de parado: empezar desde el principio no lo vuelve a cargar (v0.115.0)
+  await page.getByRole('button', { name: 'Guardar rápido' }).click()
+  await page.waitForTimeout(500)
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: 'Salir a la biblioteca' }).click()
+  await page.getByRole('button', { name: /Opciones de/ }).click()
+  await page.getByRole('button', { name: /^Estados guardados/ }).click()
+  await page.getByRole('button', { name: /^Guardado rápido/ }).click()
+  await expect(page.getByText('Guardado rápido cargado')).toBeVisible({ timeout: 10_000 })
+  await expect(page.getByText('Guardado rápido cargado')).toBeHidden({ timeout: 15_000 })
+  for (let i = 0; i < 4; i++) {
+    await page.keyboard.down('KeyZ')
+    await page.waitForTimeout(150)
+    await page.keyboard.up('KeyZ')
+    await page.waitForTimeout(150)
+  }
+  await expect(aviso).toBeVisible({ timeout: 20_000 })
+  await page.getByRole('button', { name: 'Empezar desde el principio' }).click()
+  await expect(aviso).toBeHidden()
+  await expect(page.getByText('Cargando…')).toBeHidden()
+  await page.waitForTimeout(1000)
+  await expect(page.getByText('Guardado rápido cargado')).toBeHidden()
 })
 
 test('buscar actualización en Ajustes, Acerca de (v0.45.0)', async ({ page }) => {
@@ -6284,6 +6307,22 @@ for (const propio of [true, false]) test(`PlayStation 2: ${propio ? 'el código 
   const final = JSON.parse(await rendimiento())
   expect(typeof final.detalle.bloquesLotesIop).toBe('number')
   if (propio) expect(final.detalle.trPct).toBeGreaterThan(50)
+  if (!propio) return
+  // Al volver a abrirlo donde se dejó, ya se sabe qué código se usa: se traduce antes de empezar (v0.115.0)
+  expect(final.detalle.trSabidos).toBe(0)
+  await page.getByRole('button', { name: 'Menú', exact: true }).click()
+  await page.getByRole('button', { name: 'Salir a la biblioteca' }).click()
+  await expect(page.getByTestId('juego')).toHaveCount(0)
+  await page.getByRole('button', { name: /^prueba-ps2-lote, PlayStation 2/ }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  // Con el juego ya abierto: la última medida de la partida anterior se apunta después de cerrarla
+  await expect.poll(() => page.evaluate(() => (localStorage.getItem('puchiemulator-registro') ?? '').split('"Juego abierto"').length)).toBe(3)
+  await page.evaluate(() => localStorage.removeItem('puchiemulator-registro'))
+  await expect.poll(rendimiento, { timeout: 25_000 }).toContain('"trSabidos":')
+  const otra = JSON.parse(await rendimiento())
+  expect(otra.detalle.trSabidos).toBeGreaterThan(0)
+  expect(otra.detalle.trAdelantadas).toBeGreaterThan(0)
+  expect(await tono(page)).toBe('verde')
 })
 
 test('PlayStation 2: lo dibujado que se usa como textura con otro ancho se copia a la memoria; sin copiarlo, sale negro (v0.60.0)', async ({ page, browserName }) => {

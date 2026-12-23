@@ -245,6 +245,58 @@
 		printf("\n");
 	}
 
+	//Con todo en el intérprete: a qué funciones se llama y cómo son (v0.115.0)
+	void Llamadas(u32 campos)
+	{
+		std::unordered_map<u32, double> veces;	//de cada bloque
+		double instr = 0;
+		for(auto& q : g_quien[0])
+			if(Bloque* b = BuscaBloque(DirCodigo(q.first))) if(b->n) { veces[q.first] = static_cast<double>(q.second) / b->n; instr += q.second; }
+		struct F { double llamadas = 0; u32 n = 0, bloques = 0; bool hoja = true; double dentro = 0; };
+		std::unordered_map<u32, F> f;
+		double jal = 0, jalr = 0, jr = 0;
+		for(auto& [pc, v] : veces)
+		{
+			Bloque* b = BuscaBloque(DirCodigo(pc));
+			if(b->salto < 0) continue;
+			const Ins& i = b->ins[b->salto];
+			if(i.id == I_JAL) { jal += v; f[Destino(I_JAL, i.op, pc + b->salto * 4)].llamadas += v; }
+			else if(i.id == I_JALR) jalr += v;
+			else if(i.id == I_JR && RS(i.op) != 31) jr += v;
+		}
+		for(auto& [dir, x] : f)
+		{
+			std::vector<u32> cola{dir};
+			std::unordered_set<u32> vistos{dir};
+			for(size_t q = 0; q < cola.size() && x.n < 400; q++)
+			{
+				Bloque* b = BuscaBloque(DirCodigo(cola[q]));
+				if(!b) continue;	//no se ha ejecutado
+				x.n += b->n;
+				x.bloques++;
+				x.dentro += veces[cola[q]] * b->n;
+				auto va = [&](u32 d) { if(vistos.insert(d).second) cola.push_back(d); };
+				const u32 sigue = cola[q] + b->n * 4;
+				if(b->salto < 0) { if(g_usos[b->ins[b->n - 1].id] & CORTA) x.hoja = false; else va(sigue); continue; }
+				const Ins& i = b->ins[b->salto];
+				if(i.id == I_JAL || i.id == I_JALR) { x.hoja = false; va(sigue); }
+				else if(i.id == I_JR) { if(RS(i.op) != 31) x.hoja = false; }
+				else { va(Destino(static_cast<Id>(i.id), i.op, cola[q] + b->salto * 4)); if(i.id != I_J) va(sigue); }
+			}
+		}
+		printf("  por campo: %.0f mil instrucciones, %.0f jal, %.0f jalr, %.0f saltos por registro; funciones %zu\n", instr / campos / 1000, jal / campos, jalr / campos, jr / campos, f.size());
+		for(u32 tope : {8u, 16u, 32u, 64u, 128u, 400u})
+		{
+			double v = 0, d = 0; u32 cuantas = 0;
+			for(auto& [dir, x] : f) if(x.hoja && x.n <= tope) { v += x.llamadas; d += x.dentro; cuantas++; }
+			printf("  hojas de hasta %u: %u, %.0f llamadas (%.0f %%), %.0f mil instrucciones\n", tope, cuantas, v / campos, 100 * v / jal, d / campos / 1000);
+		}
+		std::vector<std::pair<double, u32>> l;
+		for(auto& [dir, x] : f) l.push_back({x.llamadas, dir});
+		std::sort(l.rbegin(), l.rend());
+		for(size_t i = 0; i < 40 && i < l.size(); i++) { auto& x = f[l[i].second]; printf("   %08x %7.0f %s %u instr %u bloques\n", static_cast<unsigned>(l[i].second), l[i].first / campos, x.hoja ? "hoja" : "    ", x.n, x.bloques); }
+	}
+
 	u32 PruebaAzar(u32 semilla, u32 cuantas, u32 enseña)
 	{
 		auto& e = g_ctx->m_State;

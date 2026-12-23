@@ -490,7 +490,7 @@ async function atender(msg: MensajeAlTraductor): Promise<void> {
       textosDe.set(msg.clave, msg.textos)
       imagenDe.set(msg.clave, { ...suya, otrosTextos: delDol?.textos ?? [], leer32: (a) => suya.leer32(a) ?? delDol?.leer32(a) ?? null })
       try {
-        const h = await claveCacheGc(msg.trozos.filter((t) => msg.textos.some((x) => x.dir === t.dir)).map((t) => t.bytes), `zona ${msg.clave}`)
+        const h = await claveCacheGc(msg.trozos.filter((t) => msg.textos.some((x) => x.dir === t.dir)).map((t) => t.bytes), `zona ${sinNumero(msg.clave)}`)
         cacheDe.set(msg.clave, h)
         await nuevasDeAntes(msg.clave)
       } catch {
@@ -500,8 +500,8 @@ async function atender(msg: MensajeAlTraductor): Promise<void> {
     }
     case 'tapar': {
       if (bytesDol) taparEnDol(bytesDol, msg.tramos)
-      // Lo ya intentado con ellas puede salir ahora bien
-      nuevasPedidas.delete('dol')
+      // Lo ya intentado con ellas puede salir ahora bien, también desde un trozo suelto o un módulo
+      nuevasPedidas.clear()
       return
     }
     case 'quitar':
@@ -596,6 +596,8 @@ let relojNuevas: ReturnType<typeof setTimeout> | null = null
 const deAntesHechas = new Set<string>()
 
 const zonaDe = (clave: string) => clave.split('#')[0]
+/** La de un trozo suelto sin el número de la vez que se ha puesto, que no puede ir a la caché */
+const sinNumero = (clave: string) => clave.replace(/@\d+$/, '')
 
 function apuntarNueva(pc: number, vigentes: string[]): boolean {
   if (!dol) return false
@@ -676,22 +678,25 @@ async function descubrir(zona: string, pcs: number[], deAntes = false): Promise<
   let cache = ''
   if (deAntes && !sinCache && !lotesZona.length) {
     try {
-      cache = await claveCacheGc([new Uint8Array(Uint32Array.from(lista).buffer)], `nuevas ${zona} ${claveDol} ${cacheDe.get(zona) ?? ''}@${baseDe.get(zona) ?? ''} ${descripcion}`)
+      cache = await claveCacheGc([new Uint8Array(Uint32Array.from(lista).buffer)], `nuevas ${sinNumero(zona)} ${claveDol} ${cacheDe.get(zona) ?? ''}@${baseDe.get(zona) ?? ''} ${descripcion}`)
       const e = await leerCacheGc(version, cache)
       if (e && e.cab.inicios.length === e.cab.nTabla) {
         textosDe.set(clave, e.cab.fuera)
         analizando.add(clave)
         await enviarCodigo({ tipo: 'nuevas', zona, clave, mapa: e.cab.inicios.map((a, k) => [a, k]), tramos: e.cab.fuera, funciones: e.cab.funciones, pcs: resueltas, ms: Math.round(performance.now() - t0), desdeCache: true }, e.bytes)
         despues(async () => {
-          if (nuevas.get(zona)?.includes(clave)) {
-            const tr = G.traductor.traducir(imagen, { ...opciones, soloAnalisis: true })
-            const igual = mismoOrden(e.cab.inicios, tr.mapa)
-            tr.mapa = []
-            // Si no sale igual, sin análisis: sus continuaciones las hace el intérprete (y fuera de la caché)
-            if (igual) registrar(tr)
-            else void borrarCacheGc(version, cache)
+          try {
+            if (nuevas.get(zona)?.includes(clave)) {
+              const tr = G.traductor.traducir(imagen, { ...opciones, soloAnalisis: true })
+              const igual = mismoOrden(e.cab.inicios, tr.mapa)
+              tr.mapa = []
+              // Si no sale igual, sin análisis: sus continuaciones las hace el intérprete (y fuera de la caché)
+              if (igual) registrar(tr)
+              else void borrarCacheGc(version, cache)
+            }
+          } finally {
+            await analizada(clave)
           }
-          await analizada(clave)
         }, clave)
         return
       }

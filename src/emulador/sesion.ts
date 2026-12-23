@@ -411,6 +411,7 @@ export class Sesion {
     this.sombreadoresAlAbrir = sombreadores?.length ?? 0
     const estadoAuto = this.o.estadoInicial ? { datos: this.o.estadoInicial } : this.o.reanudar ? await leerEstado(juego.id, 'auto') : undefined
     this.o.estadoInicial = undefined
+    const sinAprendido = cargaAutoFallida(juego.id)
     if (estadoAuto && this.o.reanudar) marcarCargaAuto(juego.id)
     else if (cargaAutoFallida(juego.id)) marcarCargaAuto(null)
     // Rebobinar, desactivado salvo que se active en los ajustes (v0.37.3)
@@ -429,6 +430,7 @@ export class Sesion {
         sombreadores,
         partida: partida ? { datos: partida.datos, rtc: partida.rtc } : undefined,
         estadoAuto: estadoAuto?.datos,
+        ...(sinAprendido ? { sinAprendido } : {}),
         conRebobinado,
         disposicion: { pantallas: this.pantallas, principal: this.principal, conMini: false },
         pintor: pintorElegido(),
@@ -1328,18 +1330,17 @@ export class Sesion {
   /** La palanca derecha como lápiz de la DS y la 3DS (v0.111.0) */
   private readonly lapiz = new LapizMando()
   private zonaLapiz: ZonaTactil | null = null
-  private lapizActivo = false
 
   /** Dónde está la pantalla táctil, para el lápiz del mando; null si no se ve o si está desactivado */
   ponerLapiz(activo: boolean, zona: ZonaTactil | null): void {
-    this.lapizActivo = activo
     this.zonaLapiz = activo ? zona : null
   }
 
   /** La palanca derecha para el juego: en la 3DS, la palanca C, si no hace de lápiz */
   private palancaDer(): [number, number] | undefined {
     if (!this.palancasPsx) return undefined
-    return this.lapizActivo ? [0, 0] : this.palanca(1)
+    // Sin la pantalla táctil a la vista («Solo una» con la de arriba) no hay lápiz: es la palanca C (v0.115.0)
+    return this.zonaLapiz ? [0, 0] : this.palanca(1)
   }
 
   /** Mueve el cursor y toca con él; devuelve los botones que se queda */

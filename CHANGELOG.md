@@ -1,5 +1,32 @@
 # Cambios
 
+## 0.115.0 (24/12/2026)
+
+Arranque de PlayStation 2 más rápido y revisión de lo publicado de la v0.104.0 a la v0.114.0, dentro del plan de la noche del usuario. Tres revisiones independientes, una por zona, con 16 fallos encontrados y corregidos, los graves con una prueba que falla con el código anterior.
+
+PlayStation 2:
+
+- El traductor recuerda de una vez para otra qué código usa más cada juego, a qué memoria accede y a dónde van sus saltos (`PuchiEe::PonAprendido`, `SacaAprendido` y `Adelanta`). Antes, cada bloque pasaba 200 veces por el intérprete para aprenderlo, y todas las veces se aprendía lo mismo. Al abrir el juego donde se dejó o al cargar un estado, el código más usado se traduce de una vez y en pocos módulos. Con el guardado de Los Simpson: Hit & Run, los diez primeros campos interpretan 80 mil instrucciones en lugar de 1,2 millones, se crean 43 módulos de WebAssembly en lugar de 582 y los campos 10 a 60 van entre un 21 y un 31 % más rápidos con el motor de Safari en Linux.
+- Lo aprendido va en la carpeta del disco (`aprendido-ps2.bin`, unos 200 KB en Los Simpson): direcciones y sumas, sin código del juego. Se guarda con cada estado, también el de salir, y se borra con el juego. Si la app se cerró al abrirlo, se empieza sin ello.
+- El freno de imágenes (v0.110.0) para solo al hilo que ha enseñado la imagen. Con un cambio de hilo justo antes, podía parar a otro, como el del sonido.
+- Las texturas en un formato de profundidad vuelven a ir por el camino de Play! (v0.114.0: se quedaban sin textura y podían salir en negro), una textura que no empieza en una página marca también la última que toca, y cargar un estado a mitad de una subida de 24 bits no la desplaza.
+- «Rendimiento» lleva `trSabidos` y `trAdelantadas`.
+
+GameCube:
+
+- Código que carga el propio juego (v0.113.0, Mario Golf y Mario Power Tennis): una traducción que llegaba tarde, cuando el juego ya había cambiado ese trozo, se ponía en el nuevo con casillas que ya eran de otras funciones. Una función podía acabar llamándose a sí misma y cerrar el juego. Cada trozo lleva ahora su número.
+- Al poner el ejecutable se recorría la memoria entera y se creaban las páginas del mapa de toda la RAM: 25 MB de más, y se pedía traducir código que solo se ejecuta una vez.
+- Al traducir otra vez el ejecutable (hasta doce veces en esos juegos), la traducción anterior se quedaba entera en la memoria. Ahora ocupa su sitio.
+- Las funciones del ejecutable que solo llama código cargado por el juego se comparan con la memoria antes de ponerlas y se vigilan después. Un trozo que cambia antes de traducirse se vuelve a copiar, y una respuesta a una petición antigua ya no deja sin traducir el código nuevo.
+- Relieve sin tangentes: se manda la luz que lee de verdad el sombreador (v0.114.0).
+
+PlayStation y la app:
+
+- «Empezar desde el principio» volvía a cargar el estado con el que se había abierto el juego, si se abrió con uno guardado.
+- Modo tele en alta resolución: el arreglo de los colores malos se deshacía al pulsar un botón, porque las fotos para volver atrás llevaban los mismos.
+- Si falla la apertura en alta resolución, las texturas se sueltan de la tarjeta gráfica antes de probar otra vez.
+- Nintendo 3DS con «Solo una» y la pantalla de arriba: la palanca derecha vuelve a ser la palanca C.
+
 ## 0.114.0 (24/12/2026)
 
 Menos trabajo para la tarjeta gráfica en PlayStation 2 y GameCube, dentro de lo prioritario para el usuario (bajar el consumo). Medido con sus estados y capturas en el banco de pruebas, con la imagen idéntica; en el iPhone, sin medir.

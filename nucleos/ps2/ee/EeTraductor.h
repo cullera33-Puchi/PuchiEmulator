@@ -37,6 +37,7 @@ namespace PuchiEe
 		u32 finEspera = 0;	//una espera de dos bloques: hasta dónde llega el segundo
 		Tipo tipo = T_NORMAL;
 		bool enCola = false;
+		bool sabido = false;	//ya se conocía de otra vez (Aprendido)
 		s16 salto = -1;		//posición del salto, si acaba en uno con hueco
 		u32 usos = 0;
 		u32 casilla = 0;	//función de su región en la tabla de funciones, si es entrada de una
@@ -117,7 +118,7 @@ namespace PuchiEe
 	Bloque* PreparaBloque(u32 virt);
 	//Traduce las regiones que empiezan en esos bloques, todas en un módulo. Nulo donde no se puede; las que ya cubre otra
 	//de la tanda y no tienen usos para dos, también, y el bloque sale de la cola
-	std::vector<Region*> TraduceRegiones(const std::vector<Bloque*>&);
+	std::vector<Region*> TraduceRegiones(const std::vector<Bloque*>&, u32 largo = 4000);
 	//Pide a la consola que haga ahora la llamada al sistema o el microprograma que se acaba de poner (EePuente.h)
 	bool EnSuSitio(bool sistema);
 	//Los ciclos con los que sale una región que no puede seguir: una excepción o un cambio en el código

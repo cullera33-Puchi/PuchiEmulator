@@ -34,3 +34,31 @@ describe('fallos del núcleo al abrir (v0.88.1)', () => {
     expect(conModulo({ HEAPU8 }).errorArranque()).toBe('')
   })
 })
+
+describe('PlayStation en alta resolución (v0.115.0)', () => {
+  it('con una paleta mala se sueltan también las fotos del modo tele, que la llevan igual', () => {
+    const soltarFotos = vi.fn()
+    const pocos = new Uint8Array(20 * 15 * 4).fill(90)
+    const d = { paletaMala: null as null | { x: number }, muestra: () => pocos, soltarFotos, olvidarMuestra: vi.fn() }
+    const n = conModulo({})
+    const vigia = { debajo: false, cada: 15, muestra: () => 'nada' }
+    const interno = Object.assign(n as unknown as { vigilar(d: unknown, esta: boolean): void; apuntando: boolean; muestraPedida: unknown }, { vigia, hechos: 10, paletasMalas: 0, apuntando: true })
+    interno.muestraPedida = { software: pocos, hechos: 5, cuando: 0 }
+    interno.vigilar(d, true)
+    expect(interno.apuntando).toBe(true)
+    expect(soltarFotos).not.toHaveBeenCalled()
+    d.paletaMala = { x: 1 }
+    interno.muestraPedida = { software: pocos, hechos: 5, cuando: 0 }
+    interno.vigilar(d, true)
+    expect(interno.apuntando).toBe(false)
+    expect(soltarFotos).toHaveBeenCalledOnce()
+  })
+
+  it('al cerrar el juego se borran sus texturas antes de soltar la tarjeta gráfica', () => {
+    const pasos: string[] = []
+    const lienzo = { removeEventListener: vi.fn(), getContext: () => ({ getExtension: () => ({ loseContext: () => pasos.push('contexto') }) }) }
+    const n = Object.assign(conModulo({ _pf_descargar: () => pasos.push('núcleo') }, lienzo), { dibujo: { lienzo, cerrar: () => pasos.push('texturas') } })
+    n.descargar()
+    expect(pasos).toEqual(['núcleo', 'texturas', 'contexto'])
+  })
+})

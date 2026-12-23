@@ -5,6 +5,7 @@
  * sector desde el hilo del motor. Admite CHD (un fichero) y BIN con CUE (la hoja que dice qué pistas
  * hay); un BIN sin CUE vale si es de una sola pista de datos.
  */
+import { FICHERO_APRENDIDO } from './aprendido'
 import { rutaDe } from './juegoVita'
 import { PAQUETE_VITA } from './paqueteVita'
 import { EXTENSIONES_3DS, nombreDeJuego3ds, reconocer3ds } from './disco3ds'
@@ -1054,7 +1055,7 @@ export async function limpiarSobrasDeDiscos(discos: { carpeta: string; ficheros:
     for await (const [nombre, h] of (carpeta as unknown as { entries(): AsyncIterable<[string, FileSystemHandle]> }).entries()) if (h.kind === 'file') hay.push([nombre, h as FileSystemFileHandle])
     if (!hay.some(([n]) => suyos.has(n))) continue
     for (const [nombre, h] of hay) {
-      if (suyos.has(nombre)) continue
+      if (suyos.has(nombre) || nombre === FICHERO_APRENDIDO) continue
       const f = await h.getFile().catch(() => null)
       if (!f || ahora - f.lastModified < 3_600_000) continue
       await carpeta.removeEntry(nombre).then(
