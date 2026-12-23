@@ -12,6 +12,7 @@
  */
 import type { TexturasPsp } from './texturasPsp'
 import { hilosGc } from './discoGc'
+import { calibradoGc } from './palancaGc'
 
 export const FACTORES_N64 = ['1', '1.25', '1.5', '1.75', '2', '3'] as const
 export type FactorN64 = (typeof FACTORES_N64)[number]
@@ -97,8 +98,9 @@ export function factorGc(v: ResolucionGc | string | undefined): ResolucionGc {
 }
 
 /**
- * Opciones del adaptador de Dolphin (`NucleoDolphin.cargar`): la resolución, el código traducido, los dos hilos y
- * los sombreadores sin parar el juego (v0.81.17). Los hilos dependen del juego (`hilosGc`, por su código)
+ * Opciones del adaptador de Dolphin (`NucleoDolphin.cargar`): la resolución, el código traducido, los dos hilos,
+ * los sombreadores sin parar el juego (v0.81.17) y cómo lee el juego la palanca (`calibradoGc`, v0.95.3). Los hilos
+ * y la palanca dependen del juego, por su código (`hilosGc`)
  */
 export function opcionesGc(c: { resolucionGc?: ResolucionGc | string; traductorGc?: boolean; dosHilosGc?: boolean; dibujoAparteGc?: boolean; sombreadoresGc?: boolean }, serie?: string | null): Record<string, string> {
   return {
@@ -106,6 +108,7 @@ export function opcionesGc(c: { resolucionGc?: ResolucionGc | string; traductorG
     'gc-traductor': c.traductorGc === false ? 'no' : 'si',
     'gc-hilos': hilosGc(serie, c),
     'gc-sombreadores': c.sombreadoresGc === false ? 'no' : 'si',
+    'gc-palanca': calibradoGc(serie),
   }
 }
 

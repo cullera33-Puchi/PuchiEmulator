@@ -6,7 +6,7 @@
 // LR, CTR y SO, OV y CA de XER. Cada ranura vive en un local de la función de WebAssembly
 // (modo 'locales') o siempre en la memoria compartida (modo 'memoria').
 (function (G) {
-  const { O } = G.wasm;
+  const { O, V } = G.wasm;
 
   // ---------------------------------------------------------------- disposición de la memoria
   const M = {
@@ -84,27 +84,112 @@
   // ---------------------------------------------------------------- emisor de una función
   // ctx: { modo, fn (función analizada o null), imp: {fmaD, fmaS, tiempo}, ayu: {cvt, psqL, psqSt},
   //        indiceFuncion(dir) -> índice o -1, tipoFunc, resumen(dir) -> {r, w}, todo }
+  // Plan de un acceso a memoria (v0.95.3): GRUPO, con la base ya comprobada en un local; CONSTANTE, una dirección
+  // que se sabe al traducir; LENTO, por las ayudas, que miran la dirección en cada acceso
+  const GRUPO = 1, CONSTANTE = 2, LENTO = 3;
+  const GIRA32 = [3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12];
+  const GIRA64 = [7, 6, 5, 4, 3, 2, 1, 0, 15, 14, 13, 12, 11, 10, 9, 8];
+  // Dónde está en la memoria del anfitrión una dirección de la consola (RAM o caché bloqueada), o -1
+  function anfitrion(ea, tam) {
+    ea >>>= 0;
+    if (ea < 0x80000000) return -1;
+    const f = ea & 0x3FFFFFFF; if (f + tam <= 0x01800000) return M.RAM + f;
+    const d = ea - 0xE0000000; return d >= 0 && d + tam <= M.L1TAM ? M.L1 + d : -1;
+  }
+  function esTubo(ea) { return M.FIFO_PTR !== 0 && ((ea & 0xFFFFF000) >>> 0) === 0xCC008000; }
+
   class Emisor {
     constructor(ctx, codigo) {
       this.ctx = ctx; this.c = codigo;
       this.locales = [];               // tipos de los locales (sin parámetros)
       this.nParams = 0;
       this.loc = new Int32Array(NS).fill(-1);
-      this.pool = { i32: [], i64: [], f64: [] }; this.usoPool = { i32: 0, i64: 0, f64: 0 };
+      this.pool = { i32: [], i64: [], f64: [], f32: [], v128: [] }; this.usoPool = { i32: 0, i64: 0, f64: 0, f32: 0, v128: 0 };
       this.lee = null; this.escribe = null;    // registro de usos (modo grabación)
       this.segura = -1;   // local con una base que siempre es RAM (r1, r2 o r13): sin comprobación MMIO
       this.limpio = new Set();         // ranuras cuyo local coincide con la memoria (en un tramo recto)
       this.pendiente = new Set();      // ranuras que una llamada ha cambiado en memoria: el local está viejo
+      // Accesos por grupos (v0.95.3): el plan de la instrucción (lo pone el traductor, planTramo), los locales que duran
+      // todo el bloque y la tubería de órdenes abierta (bytes ya escritos, -1 cerrada)
+      this.plan = null; this.poolP = { i32: [], f64: [], v128: [] }; this.usoP = { i32: 0, f64: 0, v128: 0 };
+      this.crudos = new Int32Array(32).fill(-1); this.juntos = null;   // GPR con su palabra sin girar en un local (de un tramo) y los de la última carga junta
+      this.aplaza = null; this.dAct = null;   // la comparación que espera a su salto (v0.95.3) y la instrucción en curso
+      this.tuboP = -1; this.tuboN = -1;
+      this.simples = null;             // ranuras FPR que se sabe que tienen un valor de precisión simple (Bits), o null
     }
-    // Carga las ranuras pendientes (antes de cualquier instrucción que no sea otra llamada).
-    cargarPendientes() { if (this.pendiente.size) { const p = [...this.pendiente]; this.pendiente.clear(); for (const s of p) this.cargarRanura(s); } }
+    // ¿La ranura tiene seguro un valor de precisión simple (o NaN o infinito con los 29 bits bajos a 0)?
+    simple(s) { return this.simples !== null && this.simples.has(s); }
+    // Carga las ranuras pendientes de un conjunto (Bits); el resto se queda en la memoria
+    cargarPendientesDe(b) { if (this.pendiente.size) for (const s of [...this.pendiente]) if (b.has(s)) { this.pendiente.delete(s); this.cargarRanura(s); } }
     nuevoLocal(t) { this.locales.push(t); return this.nParams + this.locales.length - 1; }
     t(tipo) {
       const p = this.pool[tipo];
       if (this.usoPool[tipo] >= p.length) p.push(this.nuevoLocal(tipo));
       return p[this.usoPool[tipo]++];
     }
-    liberarTemporales() { this.usoPool.i32 = 0; this.usoPool.i64 = 0; this.usoPool.f64 = 0; }
+    liberarTemporales() { this.usoPool.i32 = 0; this.usoPool.i64 = 0; this.usoPool.f64 = 0; this.usoPool.f32 = 0; this.usoPool.v128 = 0; }
+    // Local que dura hasta el final del bloque
+    tp(tipo) { const p = this.poolP[tipo]; if (this.usoP[tipo] >= p.length) p.push(this.nuevoLocal(tipo)); return p[this.usoP[tipo]++]; }
+    empezarBloque() { this.usoP.i32 = 0; this.usoP.f64 = 0; this.usoP.v128 = 0; this.tuboN = -1; this.aplaza = null; }
+
+    // --- accesos con plan (v0.95.3)
+    // Si el acceso va derecho a la memoria, deja su dirección en la pila y devuelve el desplazamiento; si no, -1
+    directo() {
+      const p = this.plan;
+      if (!p) return -1;
+      if (p.modo === GRUPO) { this.c.get(p.g.local); return p.disp - p.g.lo + M.RAM; }
+      if (p.modo === CONSTANTE) { const h = anfitrion(p.ea, p.tam); if (h >= 0) this.c.i32(0); return h; }
+      return -1;
+    }
+    sinBase() { return this.plan !== null && this.plan.modo !== LENTO; }   // la dirección no hace falta
+    enTubo() { const p = this.plan; return p !== null && p.modo === CONSTANTE && esTubo(p.ea); }
+    // La tubería de órdenes de dibujo: escrituras seguidas en el búfer de Dolphin con un solo puntero y una sola
+    // comprobación de los 32 bytes al cerrar. Deja el puntero en la pila y devuelve el desplazamiento
+    tubo(bytes) {
+      const c = this.c;
+      if (this.tuboN < 0) { if (this.tuboP < 0) this.tuboP = this.nuevoLocal('i32'); this.tuboN = 0; c.i32(0); c.mem(O.i32_load, 2, M.FIFO_PTR); c.set(this.tuboP); }
+      c.get(this.tuboP); const o = this.tuboN; this.tuboN += bytes; return o;
+    }
+    cerrarTubo() {
+      const c = this.c, n = this.tuboN;
+      this.tuboN = -1;
+      if (n <= 0) return;
+      c.i32(0); c.get(this.tuboP); c.i32(n); c.op(O.i32_add); c.tee(this.tuboP); c.mem(O.i32_store, 2, M.FIFO_PTR);
+      c.get(this.tuboP); c.i32((M.FIFO_BASE + 32) | 0); c.op(O.i32_ge_u); c.si(); c.llamar(this.ctx.ayu.vacia); c.fin();
+    }
+    fL() { return this.ctx.imp.mmioL; }   // también hace la RAM y la caché bloqueada (ayudas, hwL y hwE)
+    fE() { return this.ctx.imp.mmioE; }
+    girar(orden) { const v = this.t('v128'); this.c.tee(v); this.c.get(v); this.c.barajar(orden); }   // baraja los bytes del v128 de la cima
+    // Con la dirección en la pila: un simple de la memoria de la consola, como doble
+    cargaSimple(o) { const c = this.c; c.simdMem(V.load32_zero, 2, o); this.girar(GIRA32); c.simdCarril(V.f32x4_extract, 0); c.op(O.f64_promote_f32); }
+    // Con la dirección y un f32 en la pila: lo guarda con los bytes de la consola
+    guardaF32(o) { const c = this.c; c.simd(V.f32x4_splat); this.girar(GIRA32); c.simdMemCarril(V.store32_lane, 2, o, 0); }
+    // Deja en la pila el f32 con los bits de stfs (o, con ftz, de psq_st) de la ranura s
+    valorF32(s, ftz) {
+      const c = this.c;
+      if (ftz) { this.bitsSimple(s, true); c.op(O.f32_reinterpret_i32); return; }
+      if (this.simple(s)) { this.R(s); c.op(O.f32_demote_f64); return; }
+      const tf = this.t('f32');
+      this.R(s); c.op(O.f32_demote_f64); c.tee(tf); c.op(O.f64_promote_f32); this.R(s); c.op(O.f64_ne);
+      c.si(); this.R(s); c.op(O.i64_reinterpret_f64); c.i32(0); c.llamar(this.ctx.ayu.cvt); c.op(O.f32_reinterpret_i32); c.set(tf); c.fin();
+      c.get(tf);
+    }
+    // Los dos valores de un FPR como dos simples con los bytes de la consola (psq_st en float): un v128 en la pila
+    parPsq(r) {
+      const c = this.c, a = S.F0 + r, b = S.F1 + r;
+      const vd = this.t('v128'), vf = this.t('v128');
+      this.R(a); c.simd(V.f64x2_splat); this.R(b); c.simdCarril(V.f64x2_replace, 1); c.tee(vd); c.simd(V.f32x4_demote); c.set(vf);
+      if (!(this.simple(a) && this.simple(b))) {
+        c.get(vf); c.simd(V.f64x2_promote); c.get(vd); c.simd(V.f64x2_ne); c.simd(V.any_true);
+        c.si();
+        this.R(a); c.op(O.i64_reinterpret_f64); c.i32(1); c.llamar(this.ctx.ayu.cvt); c.simd(V.i32x4_splat);
+        this.R(b); c.op(O.i64_reinterpret_f64); c.i32(1); c.llamar(this.ctx.ayu.cvt); c.simdCarril(V.i32x4_replace, 1); c.set(vf);
+        c.fin();
+      }
+      // lo subnormal, a 0 con su signo
+      c.get(vf); c.get(vf); c.v128i32(0x7F800000); c.simd(V.and); c.v128i32(0); c.simd(V.i32x4_eq); c.v128i32(0x7FFFFFFF); c.simd(V.and); c.simd(V.andnot);
+      this.girar(GIRA32);
+    }
 
     // --- acceso a ranuras
     R(s) {
@@ -116,6 +201,7 @@
     W(s, f) {
       if (this.escribe) this.escribe.add(s);
       this.limpio.delete(s); this.pendiente.delete(s);
+      if (s < 32) { this.crudos[s] = -1; if (this.juntos !== null && this.juntos.regs.includes(s)) this.juntos = null; }
       const c = this.c;
       if (this.loc[s] >= 0) { f(); c.set(this.loc[s]); return; }
       c.i32(0); f(); c.mem(tipoRanura(s) === 'f64' ? O.f64_store : O.i32_store, tipoRanura(s) === 'f64' ? 3 : 2, dirRanura(s));
@@ -163,17 +249,30 @@
       c.get(t); c.i64(0x08000000n); c.op(O.i64_and); c.op(O.i64_add); c.op(O.f64_reinterpret_i64);
     }
     // Pone el resultado de select(8, select(4, 2, a>b), a<b) | so con a y b en locales i32.
-    crCompara(ta, tb, signo) {
-      const c = this.c;
-      c.i32(8); c.i32(4); c.i32(2); c.get(ta); c.get(tb); c.op(signo ? O.i32_gt_s : O.i32_gt_u); c.op(O.select);
-      c.get(ta); c.get(tb); c.op(signo ? O.i32_lt_s : O.i32_lt_u); c.op(O.select);
+    // Una comparación que pone el campo crf: tipo 's' o 'u' (enteros con y sin signo) o 'f' (dobles); ta, un local; tb,
+    // un local o { k: constante }. Si es la que espera el salto del bloque (aplaza), solo se guardan sus operandos: el
+    // salto compara derecho y el campo se calcula solo en los caminos donde alguien lo lee
+    comparar(crf, tipo, ta, tb) {
+      const c = this.c, q = this.aplaza, s = S.CR + crf;
+      if (q && q.d === this.dAct && q.s === s) {
+        c.get(ta); c.set(q.a); if (typeof tb === 'number') { c.get(tb); c.set(q.bl); q.b = q.bl; } else q.b = tb;
+        q.tipo = tipo; q.hecha = true; this.limpio.delete(s); this.pendiente.delete(s); return;
+      }
+      this.W(s, () => this.valorCr(tipo, ta, tb));
+    }
+    valorCr(tipo, ta, tb) {
+      const c = this.c, b = () => { if (typeof tb === 'number') c.get(tb); else c.i32(tb.k); };
+      if (tipo === 'f') {
+        c.i32(8); c.i32(4); c.i32(2); c.i32(1); c.get(ta); b(); c.op(O.f64_eq); c.op(O.select);
+        c.get(ta); b(); c.op(O.f64_gt); c.op(O.select); c.get(ta); b(); c.op(O.f64_lt); c.op(O.select); return;
+      }
+      c.i32(8); c.i32(4); c.i32(2); c.get(ta); b(); c.op(tipo === 's' ? O.i32_gt_s : O.i32_gt_u); c.op(O.select);
+      c.get(ta); b(); c.op(tipo === 's' ? O.i32_lt_s : O.i32_lt_u); c.op(O.select);
       this.R(S.SO); c.op(O.i32_or);
     }
-    cr0(tv) { // CR0 según el valor del local tv
-      const c = this.c;
-      this.W(S.CR, () => { c.i32(8); c.i32(4); c.i32(2); c.get(tv); c.i32(0); c.op(O.i32_gt_s); c.op(O.select);
-        c.get(tv); c.i32(0); c.op(O.i32_lt_s); c.op(O.select); this.R(S.SO); c.op(O.i32_or); });
-    }
+    // El campo de la comparación aplazada, en su ranura
+    materializarCr() { const q = this.aplaza; this.W(q.s, () => this.valorCr(q.tipo, q.a, q.b)); }
+    cr0(tv) { this.comparar(0, 's', tv, { k: 0 }); }   // CR0 según el valor del local tv
     ponOv(tov) { // OV = tov; SO |= tov
       const c = this.c;
       this.W(S.OV, () => c.get(tov));
@@ -210,7 +309,13 @@
     // rapido(o): con la dirección física en la pila, el acceso con desplazamiento o.
     // lento(): con la EA completa en la pila, el acceso por las importaciones (MMIO).
     acc(base, off, tipo, rapido, lento) {
-      const c = this.c;
+      const c = this.c, p = this.plan;
+      if (p !== null) {
+        const h = this.directo();
+        if (h >= 0) { rapido(h); return; }
+        if (p.modo === CONSTANTE) c.i32(p.ea | 0); else if (base === null) c.i32(off); else { c.get(base); if (off) { c.i32(off); c.op(O.i32_add); } }
+        lento(); return;
+      }
       if (base === null) {   // dirección constante
         const ea = off | 0;
         if (this.ctx.mmio && ((ea & M.MMIO) || ea >= 0)) { c.i32(ea); lento(); } else { c.i32(ea & M.RAM_MASK); rapido(M.RAM); }
@@ -229,7 +334,11 @@
       const c = this.c;
       this.acc(base, off, I32, (o) => {
         switch (tam) {
-          case 'w': c.mem(O.i32_load, 2, o); this.bs32(); break;
+          case 'w':
+            c.mem(O.i32_load, 2, o);
+            // lo guarda tal cual un stw posterior del tramo: sus bytes sin girar
+            if (this.plan !== null && this.plan.crudo) { const l = this.tp('i32'); c.tee(l); this.crudos[this.dAct.rd] = l; }
+            this.bs32(); break;
           case 'h': c.mem(O.i32_load16_u, 1, o); this.bs16(); break;
           case 'ha': c.mem(O.i32_load16_u, 1, o); this.bs16(); c.op(O.i32_extend16_s); break;
           case 'b': c.mem(O.i32_load8_u, 0, o); break;
@@ -237,13 +346,23 @@
           case 'hbr': c.mem(O.i32_load16_u, 1, o); break;
         }
       }, () => {
-        c.i32(BYTES[tam]); c.llamar(this.ctx.imp.mmioL);
+        c.i32(BYTES[tam]); c.llamar(this.fL());
         if (tam === 'ha') c.op(O.i32_extend16_s); else if (tam === 'wbr') this.bs32(); else if (tam === 'hbr') this.bs16();
       });
     }
-    cargarD(tam, ra, simm) { const { base, off } = this.baseD(ra, simm); this.cargarEn(tam, base, off); }
+    cargarD(tam, ra, simm) { if (this.sinBase()) { this.cargarEn(tam, -1, 0); return; } const { base, off } = this.baseD(ra, simm); this.cargarEn(tam, base, off); }
     guardarEn(tam, base, off, valor) {
       const c = this.c;
+      if (this.enTubo() && BYTES[tam] <= 4) {
+        const o = this.tubo(BYTES[tam]); valor();
+        if (tam === 'w') { this.bs32(); c.mem(O.i32_store, 0, o); } else if (tam === 'h') { this.bs16pre(); c.mem(O.i32_store16, 0, o); } else if (tam === 'b') c.mem(O.i32_store8, 0, o);
+        else c.mem(tam === 'wbr' ? O.i32_store : O.i32_store16, 0, o);
+        return;
+      }
+      if (tam === 'w' && this.plan !== null && this.plan.modo !== LENTO && this.crudos[this.dAct.rd] >= 0) {   // una palabra leída en el tramo: tal cual
+        const h = this.directo();
+        if (h >= 0) { c.get(this.crudos[this.dAct.rd]); c.mem(O.i32_store, 2, h); return; }
+      }
       this.acc(base, off, VACIO, (o) => {
         valor();
         switch (tam) {
@@ -256,9 +375,25 @@
       }, () => {
         valor();
         if (tam === 'wbr') this.bs32(); else if (tam === 'hbr') this.bs16pre();
-        c.i32(BYTES[tam]); c.llamar(this.ctx.imp.mmioE);
+        c.i32(BYTES[tam]); c.llamar(this.fE());
       });
     }
+    // Cuatro o dos GPR seguidos en la memoria (con la base del plan) de una vez
+    cuatro(guardar, r, o) {
+      const c = this.c, h = this.directo() + o, n = r.length, j = this.juntos;
+      if (guardar) {
+        // los mismos de la última carga junta, en el mismo orden: una copia, sin girar los bytes
+        if (j !== null && j.regs.length === n && j.regs.every((x, k) => x === r[k])) c.get(j.v);
+        else { this.R(r[0]); c.simd(V.i32x4_splat); for (let k = 1; k < n; k++) { this.R(r[k]); c.simdCarril(V.i32x4_replace, k); } this.girar(GIRA32); }
+        if (n === 4) c.simdMem(V.store, 2, h); else c.simdMemCarril(V.store64_lane, 2, h, 0);
+        return;
+      }
+      const v = this.t('v128'), crudo = this.plan.crudo ? this.tp('v128') : -1;
+      c.simdMem(n === 4 ? V.load : V.load64_zero, 2, h); if (crudo >= 0) c.tee(crudo); this.girar(GIRA32); c.set(v);
+      for (let k = 0; k < n; k++) this.W(r[k], () => { c.get(v); c.simdCarril(V.i32x4_extract, k); });
+      if (crudo >= 0) this.juntos = { v: crudo, regs: r };
+    }
+    sinCrudos() { this.crudos.fill(-1); this.juntos = null; }
     bs16pre() { // valor de 32 bits en la cima: intercambia los dos bytes bajos (los altos dan igual)
       const c = this.c, t = this.t('i32');
       c.tee(t); c.i32(8); c.op(O.i32_shl); c.get(t); c.i32(8); c.op(O.i32_shr_u); c.i32(0xFF); c.op(O.i32_and); c.op(O.i32_or);
@@ -318,10 +453,7 @@
     fcmp(crf, fa, fb) {
       const c = this.c, ta = this.t('f64'), tb = this.t('f64');
       fa(); c.set(ta); fb(); c.set(tb);
-      this.W(S.CR + crf, () => {
-        c.i32(8); c.i32(4); c.i32(2); c.i32(1); c.get(ta); c.get(tb); c.op(O.f64_eq); c.op(O.select);
-        c.get(ta); c.get(tb); c.op(O.f64_gt); c.op(O.select); c.get(ta); c.get(tb); c.op(O.f64_lt); c.op(O.select);
-      });
+      this.comparar(crf, 'f', ta, tb);
     }
     // NaN como el Gekko (algoritmo del Interpreter de Dolphin): con el resultado en la pila y los
     // operandos en los locales ops (en el orden de la instrucción: frA, frB, frC), si el resultado
@@ -347,13 +479,23 @@
       fa(); c.set(ta); fb(); c.set(tb); c.get(ta); c.get(tb); c.op(op); this.nanPpc([ta, tb]);
     }
     // fma(a, c, b) (con -b si neg) llamando a la ayuda importada; s = simple.
-    fma(fa, fc, fb, simple, negB, negar) {
+    // exacta: a y c en precisión simple (24 bits): a*c es exacto en doble sin mirar nada.
+    fma(fa, fc, fb, simple, negB, negar, exacta) {
       const c = this.c;
       const ta = this.t('f64'), tc = this.t('f64'), tb = this.t('f64'), tb0 = negB ? this.t('f64') : tb;
       fa(); c.set(ta); fc(); c.set(tc); fb(); if (negB) { c.tee(tb0); c.op(O.f64_neg); } c.set(tb);
       if (!this.ctx.fmaRapida) {
         c.get(ta); c.get(tc); c.get(tb);
         c.llamar(simple ? this.ctx.imp.fmaS : this.ctx.imp.fmaD);
+      } else if (exacta) {
+        c.get(ta); c.get(tc); c.op(O.f64_mul); c.get(tb); c.op(O.f64_add);
+        if (simple) {   // en un empate (los 29 bits de abajo, justo a la mitad), la ayuda: el primer redondeo pudo crearlo
+          const trr = this.t('f64');
+          c.tee(trr); c.op(O.i64_reinterpret_f64); c.i64(0x1FFFFFFFn); c.op(O.i64_and); c.i64(0x10000000n); c.op(O.i64_ne);
+          c.si(0x7C); c.get(trr); c.op(O.f32_demote_f64); c.op(O.f64_promote_f32);
+          c.sino(); c.get(ta); c.get(tc); c.get(tb); c.llamar(this.ctx.imp.fmaS);
+          c.fin();
+        }
       } else {
         // Camino rápido: si a y c tienen como mucho 26 bits de mantisa, a*c es exacto en doble y
         // a*c+b redondea una sola vez, igual que la fma. Si no (o en un empate en simple), la ayuda.
@@ -388,6 +530,24 @@
       }
     }
     f25(f) { return () => { f(); this.force25(); }; }
+    // El operando frC con la mantisa a 25 bits: uno en simple ya la tiene
+    C25(s) { return this.simple(s) ? () => this.R(s) : this.f25(() => this.R(s)); }
+    // Deja en la pila los 32 bits de la ranura s como stfs (trunca) o, con ftz, como psq_st (lo subnormal, a 0)
+    bitsSimple(s, ftz) {
+      const c = this.c;
+      if (this.ctx.simplesNo) { this.R(s); c.op(O.i64_reinterpret_f64); c.i32(ftz ? 1 : 0); c.llamar(this.ctx.ayu.cvt); return; }
+      const ultimo = () => {   // un simple exacto en los 32 bits de la cima: lo subnormal, a 0 con su signo
+        if (!ftz) return;
+        const t = this.t('i32');
+        c.set(t); c.get(t); c.get(t); c.i32(0x80000000 | 0); c.op(O.i32_and); c.get(t); c.i32(0x7F800000); c.op(O.i32_and); c.op(O.select);
+      };
+      if (this.simple(s)) { this.R(s); c.op(O.f32_demote_f64); c.op(O.i32_reinterpret_f32); ultimo(); return; }
+      // sin saberlo: si pasarlo a simple no lo cambia, es lo mismo; si no (o NaN), la ayuda
+      const tf = this.t('f32');
+      this.R(s); c.op(O.f32_demote_f64); c.tee(tf); c.op(O.f64_promote_f32); this.R(s); c.op(O.f64_eq);
+      c.si(I32); c.get(tf); c.op(O.i32_reinterpret_f32); ultimo();
+      c.sino(); this.R(s); c.op(O.i64_reinterpret_f64); c.i32(ftz ? 1 : 0); c.llamar(this.ctx.ayu.cvt); c.fin();
+    }
     F0(i) { return () => this.R(S.F0 + i); }
     F1(i) { return () => this.R(S.F1 + i); }
     // Bit de CR (0 o 1) en la pila.
@@ -486,6 +646,7 @@
       return true;
     }
     instrBase(d) {
+      this.dAct = d;
       this.liberarTemporales(); this.segura = -1;
       const c = this.c, ctx = this.ctx;
       const { rd, ra, rb, simm, uimm } = d;
@@ -501,9 +662,9 @@
         case 'addi': this.W(rd, () => { if (ra) { this.R(ra); c.i32(simm); c.op(O.i32_add); } else c.i32(simm); }); return true;
         case 'addis': this.W(rd, () => { if (ra) { this.R(ra); c.i32(uimm << 16); c.op(O.i32_add); } else c.i32(uimm << 16); }); return true;
         case 'cmpli': case 'cmpi': {
-          const ta = this.t('i32'), tb = this.t('i32');
-          this.R(ra); c.set(ta); c.i32(d.n === 'cmpi' ? simm : uimm); c.set(tb);
-          this.W(S.CR + d.crf, () => this.crCompara(ta, tb, d.n === 'cmpi'));
+          const ta = this.t('i32');
+          this.R(ra); c.set(ta);
+          this.comparar(d.crf, d.n === 'cmpi' ? 's' : 'u', ta, { k: d.n === 'cmpi' ? simm : uimm });
           return true;
         }
         case 'ori': this.W(ra, () => { this.R(rd); c.i32(uimm); c.op(O.i32_or); }); return true;
@@ -577,7 +738,7 @@
         case 'cmp': case 'cmpl': {
           const ta = this.t('i32'), tb = this.t('i32');
           this.R(ra); c.set(ta); this.R(rb); c.set(tb);
-          this.W(S.CR + d.crf, () => this.crCompara(ta, tb, d.n === 'cmp'));
+          this.comparar(d.crf, d.n === 'cmp' ? 's' : 'u', ta, tb);
           return true;
         }
         case 'and': this.gprRc(ra, d.Rc, () => { this.R(rd); this.R(rb); c.op(O.i32_and); }); return true;
@@ -675,7 +836,7 @@
         }
         case 'stw': case 'stb': case 'sth': {
           const tam = { stw: 'w', stb: 'b', sth: 'h' }[d.n];
-          const { base, off } = this.baseD(ra, simm);
+          const { base, off } = this.sinBase() ? { base: -1, off: 0 } : this.baseD(ra, simm);
           this.guardarEn(tam, base, off, () => this.R(rd));
           return true;
         }
@@ -687,14 +848,24 @@
           return true;
         }
         case 'lmw': case 'stmw': {
+          if (this.sinBase()) {
+            for (let r = rd, o = 0; r < 32;) {
+              if (r + 4 <= 32) { this.cuatro(d.n === 'stmw', [r, r + 1, r + 2, r + 3], o); r += 4; o += 16; continue; }
+              const h = this.directo();
+              if (d.n === 'lmw') { const v = this.t('i32'); c.mem(O.i32_load, 2, h + o); this.bs32(); c.set(v); this.W(r, () => c.get(v)); }
+              else { this.R(r); this.bs32(); c.mem(O.i32_store, 2, h + o); }
+              r++; o += 4;
+            }
+            return true;
+          }
           const te = this.eaD(ra, simm);
           const tm = this.t('i32');
           const conM = this.ctx.mmio && !BASE_RAM.has(ra);
           if (conM) {   // fuera de la RAM: palabra a palabra por las importaciones
             this.noRam(te); c.si();
             for (let r = rd, o = 0; r < 32; r++, o += 4) {
-              if (d.n === 'lmw') this.W(r, () => { c.get(te); c.i32(o); c.op(O.i32_add); c.i32(4); c.llamar(this.ctx.imp.mmioL); });
-              else { c.get(te); c.i32(o); c.op(O.i32_add); this.R(r); c.i32(4); c.llamar(this.ctx.imp.mmioE); }
+              if (d.n === 'lmw') this.W(r, () => { c.get(te); c.i32(o); c.op(O.i32_add); c.i32(4); c.llamar(this.fL()); });
+              else { c.get(te); c.i32(o); c.op(O.i32_add); this.R(r); c.i32(4); c.llamar(this.fE()); }
             }
             c.sino();
           }
@@ -708,7 +879,7 @@
         }
         case 'lwzx': case 'lbzx': case 'lhzx': case 'lhax': case 'lwbrx': case 'lhbrx': {
           const tam = { lwzx: 'w', lbzx: 'b', lhzx: 'h', lhax: 'ha', lwbrx: 'wbr', lhbrx: 'hbr' }[d.n];
-          const te = this.eaX(ra, rb);
+          const te = this.sinBase() ? -1 : this.eaX(ra, rb);
           this.W(rd, () => this.cargarEn(tam, te, 0));
           return true;
         }
@@ -721,7 +892,7 @@
         }
         case 'stwx': case 'stbx': case 'sthx': case 'stwbrx': case 'sthbrx': {
           const tam = { stwx: 'w', stbx: 'b', sthx: 'h', stwbrx: 'wbr', sthbrx: 'hbr' }[d.n];
-          const te = this.eaX(ra, rb);
+          const te = this.sinBase() ? -1 : this.eaX(ra, rb);
           this.guardarEn(tam, te, 0, () => this.R(rd));
           return true;
         }
@@ -747,22 +918,29 @@
         // ---- coma flotante: cargas y guardados
         case 'lfs': case 'lfsu': case 'lfsx': case 'lfsux': {
           const upd = d.n === 'lfsu' || d.n === 'lfsux', x = d.n === 'lfsx' || d.n === 'lfsux';
-          const te = x ? this.eaX(ra, rb, upd) : this.eaD(ra, simm, upd);
+          const te = this.sinBase() && !upd ? -1 : x ? this.eaX(ra, rb, upd) : this.eaD(ra, simm, upd);
           const tv = this.t('f64');
-          this.acc(te, 0, I32, (o) => { c.mem(O.i32_load, 2, o); this.bs32(); }, () => { c.i32(4); c.llamar(ctx.imp.mmioL); });
-          c.op(O.f32_reinterpret_i32); c.op(O.f64_promote_f32); c.set(tv);
+          const h = this.directo();
+          if (h >= 0) this.cargaSimple(h);
+          else {
+            this.acc(te, 0, I32, (o) => { c.mem(O.i32_load, 2, o); this.bs32(); }, () => { c.i32(4); c.llamar(this.fL()); });
+            c.op(O.f32_reinterpret_i32); c.op(O.f64_promote_f32);
+          }
+          c.set(tv);
           this.W(S.F0 + rd, () => c.get(tv)); this.W(S.F1 + rd, () => c.get(tv));
           if (upd) this.W(ra, () => c.get(te));
           return true;
         }
         case 'lfd': case 'lfdu': case 'lfdx': case 'lfdux': {
           const upd = d.n === 'lfdu' || d.n === 'lfdux', x = d.n === 'lfdx' || d.n === 'lfdux';
-          const te = x ? this.eaX(ra, rb, upd) : this.eaD(ra, simm, upd);
+          const te = this.sinBase() && !upd ? -1 : x ? this.eaX(ra, rb, upd) : this.eaD(ra, simm, upd);
           this.W(S.F0 + rd, () => {
+            const h = this.directo();
+            if (h >= 0) { c.simdMem(V.load64_zero, 3, h); this.girar(GIRA64); c.simdCarril(V.f64x2_extract, 0); return; }
             this.acc(te, 0, I64, (o) => { c.mem(O.i64_load, 3, o); this.bs64(); }, () => {
               const tq = this.t('i32');
-              c.tee(tq); c.i32(4); c.llamar(ctx.imp.mmioL); c.op(O.i64_extend_i32_u); c.i64(32); c.op(O.i64_shl);
-              c.get(tq); c.i32(4); c.op(O.i32_add); c.i32(4); c.llamar(ctx.imp.mmioL); c.op(O.i64_extend_i32_u); c.op(O.i64_or);
+              c.tee(tq); c.i32(4); c.llamar(this.fL()); c.op(O.i64_extend_i32_u); c.i64(32); c.op(O.i64_shl);
+              c.get(tq); c.i32(4); c.op(O.i32_add); c.i32(4); c.llamar(this.fL()); c.op(O.i64_extend_i32_u); c.op(O.i64_or);
             });
             c.op(O.f64_reinterpret_i64);
           });
@@ -771,37 +949,58 @@
         }
         case 'stfs': case 'stfsu': case 'stfsx': case 'stfsux': {
           const upd = d.n === 'stfsu' || d.n === 'stfsux', x = d.n === 'stfsx' || d.n === 'stfsux';
-          const te = x ? this.eaX(ra, rb, upd) : this.eaD(ra, simm, upd);
-          const simple = () => { this.R(S.F0 + rd); c.op(O.i64_reinterpret_f64); c.i32(0); c.llamar(ctx.ayu.cvt); };
-          this.acc(te, 0, VACIO, (o) => { simple(); this.bs32(); c.mem(O.i32_store, 2, o); }, () => { simple(); c.i32(4); c.llamar(ctx.imp.mmioE); });
+          const te = this.sinBase() && !upd ? -1 : x ? this.eaX(ra, rb, upd) : this.eaD(ra, simm, upd);
+          const simple = () => this.bitsSimple(S.F0 + rd, false);
+          const h = this.enTubo() ? this.tubo(4) : this.directo();
+          if (h >= 0) { this.valorF32(S.F0 + rd, false); this.guardaF32(h); }
+          else this.acc(te, 0, VACIO, (o) => { simple(); this.bs32(); c.mem(O.i32_store, 2, o); }, () => { simple(); c.i32(4); c.llamar(this.fE()); });
           if (upd) this.W(ra, () => c.get(te));
           return true;
         }
         case 'stfd': case 'stfdu': case 'stfdx': case 'stfdux': {
           const upd = d.n === 'stfdu' || d.n === 'stfdux', x = d.n === 'stfdx' || d.n === 'stfdux';
-          const te = x ? this.eaX(ra, rb, upd) : this.eaD(ra, simm, upd);
-          this.acc(te, 0, VACIO, (o) => { this.R(S.F0 + rd); c.op(O.i64_reinterpret_f64); this.bs64(); c.mem(O.i64_store, 3, o); }, () => {
+          const te = this.sinBase() && !upd ? -1 : x ? this.eaX(ra, rb, upd) : this.eaD(ra, simm, upd);
+          const h = this.enTubo() ? this.tubo(8) : this.directo();
+          if (h >= 0) { this.R(S.F0 + rd); c.simd(V.f64x2_splat); this.girar(GIRA64); c.simdMemCarril(V.store64_lane, 3, h, 0); }
+          else this.acc(te, 0, VACIO, (o) => { this.R(S.F0 + rd); c.op(O.i64_reinterpret_f64); this.bs64(); c.mem(O.i64_store, 3, o); }, () => {
             const tq = this.t('i32');
-            c.tee(tq); this.R(S.F0 + rd); c.op(O.i64_reinterpret_f64); c.i64(32); c.op(O.i64_shr_u); c.op(O.i32_wrap_i64); c.i32(4); c.llamar(ctx.imp.mmioE);
-            c.get(tq); c.i32(4); c.op(O.i32_add); this.R(S.F0 + rd); c.op(O.i64_reinterpret_f64); c.op(O.i32_wrap_i64); c.i32(4); c.llamar(ctx.imp.mmioE);
+            c.tee(tq); this.R(S.F0 + rd); c.op(O.i64_reinterpret_f64); c.i64(32); c.op(O.i64_shr_u); c.op(O.i32_wrap_i64); c.i32(4); c.llamar(this.fE());
+            c.get(tq); c.i32(4); c.op(O.i32_add); this.R(S.F0 + rd); c.op(O.i64_reinterpret_f64); c.op(O.i32_wrap_i64); c.i32(4); c.llamar(this.fE());
           });
           if (upd) this.W(ra, () => c.get(te));
           return true;
         }
         case 'stfiwx': {
-          const te = this.eaX(ra, rb);
+          const te = this.sinBase() ? -1 : this.eaX(ra, rb);
           const bajo = () => { this.R(S.F0 + rd); c.op(O.i64_reinterpret_f64); c.op(O.i32_wrap_i64); };
-          this.acc(te, 0, VACIO, (o) => { bajo(); this.bs32(); c.mem(O.i32_store, 2, o); }, () => { bajo(); c.i32(4); c.llamar(ctx.imp.mmioE); });
+          this.acc(te, 0, VACIO, (o) => { bajo(); this.bs32(); c.mem(O.i32_store, 2, o); }, () => { bajo(); c.i32(4); c.llamar(this.fE()); });
           return true;
         }
         case 'psq_l': case 'psq_lu': case 'psq_lx': case 'psq_lux': case 'psq_st': case 'psq_stu': case 'psq_stx': case 'psq_stux': {
           const upd = d.n.endsWith('u') || d.n.endsWith('ux'), x = d.n.endsWith('x');
-          const te = x ? this.eaX(ra, rb, upd) : this.eaD(ra, d.d12, upd);
+          const te = this.sinBase() && !upd ? -1 : x ? this.eaX(ra, rb, upd) : this.eaD(ra, d.d12, upd);
+          // con plan, el GQR ya se ha mirado: es float (el traductor lo comprueba una vez por tramo)
+          const h = this.enTubo() ? this.tubo(d.w ? 4 : 8) : this.directo();
+          if (h >= 0) {
+            if (d.n.startsWith('psq_l')) {
+              if (d.w) { const t = this.t('f64'); this.cargaSimple(h); c.set(t); this.W(S.F0 + rd, () => c.get(t)); this.W(S.F1 + rd, () => c.f64c(1)); }
+              else {
+                const v = this.t('v128');
+                c.simdMem(V.load64_zero, 3, h); this.girar(GIRA32); c.simd(V.f64x2_promote); c.set(v);
+                this.W(S.F0 + rd, () => { c.get(v); c.simdCarril(V.f64x2_extract, 0); }); this.W(S.F1 + rd, () => { c.get(v); c.simdCarril(V.f64x2_extract, 1); });
+              }
+            } else if (d.w) { this.valorF32(S.F0 + rd, true); this.guardaF32(h); }
+            else { this.parPsq(rd); c.simdMemCarril(V.store64_lane, 3, h, 0); }
+            if (upd) this.W(ra, () => c.get(te));
+            return true;
+          }
+          const lento = this.plan !== null;   // sin plan, como siempre; con él (LENTO), la ayuda
           const tg = this.t('i32');
           c.i32(0); c.mem(O.i32_load, 2, sprDir(912 + d.i)); c.set(tg);
           if (d.n.startsWith('psq_l')) {
             const t1 = this.t('f64'), t0 = this.t('f64');
-            if (ctx.gqrRapido) {   // tipo 0 (float): en línea; el resto, la ayuda
+            const rapido = ctx.gqrRapido && !lento;
+            if (rapido) {   // tipo 0 (float): en línea; el resto, la ayuda
               const ta = this.t('i32'), tt = this.t('i32');
               c.get(tg); c.i32(0x70000); c.op(O.i32_and);
               if (ctx.mmio) { this.noRam(te); c.op(O.i32_or); }   // fuera de la RAM: la ayuda
@@ -815,21 +1014,22 @@
             }
             c.get(te); c.get(tg); c.i32(d.w); c.llamar(ctx.ayu.psqL);
             c.set(t1); c.set(t0);
-            if (ctx.gqrRapido) c.fin();
+            if (rapido) c.fin();
             this.W(S.F0 + rd, () => c.get(t0)); this.W(S.F1 + rd, () => c.get(t1));
           } else {
-            if (ctx.gqrRapido) {
+            const rapido = ctx.gqrRapido && !lento;
+            if (rapido) {
               const ta = this.t('i32');
               c.get(tg); c.i32(7); c.op(O.i32_and);
               if (ctx.mmio) { this.noRam(te); c.op(O.i32_or); }
               c.op(O.i32_eqz); c.si();
               c.get(te); c.i32(M.RAM_MASK); c.op(O.i32_and); c.tee(ta);
-              this.R(S.F0 + rd); c.op(O.i64_reinterpret_f64); c.i32(1); c.llamar(ctx.ayu.cvt); this.bs32(); c.mem(O.i32_store, 2, M.RAM);
-              if (!d.w) { c.get(ta); this.R(S.F1 + rd); c.op(O.i64_reinterpret_f64); c.i32(1); c.llamar(ctx.ayu.cvt); this.bs32(); c.mem(O.i32_store, 2, M.RAM + 4); }
+              this.bitsSimple(S.F0 + rd, true); this.bs32(); c.mem(O.i32_store, 2, M.RAM);
+              if (!d.w) { c.get(ta); this.bitsSimple(S.F1 + rd, true); this.bs32(); c.mem(O.i32_store, 2, M.RAM + 4); }
               c.sino();
             }
             c.get(te); c.get(tg); c.i32(d.w); this.R(S.F0 + rd); this.R(S.F1 + rd); c.llamar(ctx.ayu.psqSt);
-            if (ctx.gqrRapido) c.fin();
+            if (rapido) c.fin();
           }
           if (upd) this.W(ra, () => c.get(te));
           return true;
@@ -864,10 +1064,10 @@
         case 'fdivs': this.ponSimple(rd, () => this.bin(this.F0(ra), this.F0(rb), O.f64_div)); return true;
         case 'fsubs': this.ponSimple(rd, () => this.bin(this.F0(ra), this.F0(rb), O.f64_sub)); return true;
         case 'fadds': this.ponSimple(rd, () => this.bin(this.F0(ra), this.F0(rb), O.f64_add)); return true;
-        case 'fmuls': this.ponSimple(rd, () => this.bin(this.F0(ra), this.f25(this.F0(d.rc)), O.f64_mul)); return true;
+        case 'fmuls': this.ponSimple(rd, () => this.bin(this.F0(ra), this.C25(S.F0 + d.rc), O.f64_mul)); return true;
         case 'fmsubs': case 'fmadds': case 'fnmsubs': case 'fnmadds': {
           const sub = d.n === 'fmsubs' || d.n === 'fnmsubs', neg = d.n[1] === 'n';
-          this.ponSimple(rd, () => this.fma(this.F0(ra), this.f25(this.F0(d.rc)), this.F0(rb), true, sub, neg));
+          this.ponSimple(rd, () => this.fma(this.F0(ra), this.C25(S.F0 + d.rc), this.F0(rb), true, sub, neg, this.simple(S.F0 + ra) && this.simple(S.F0 + d.rc)));
           return true;
         }
         // ---- coma flotante doble (63)
@@ -880,7 +1080,7 @@
         }); return true;
         case 'fmsub': case 'fmadd': case 'fnmsub': case 'fnmadd': {
           const sub = d.n === 'fmsub' || d.n === 'fnmsub', neg = d.n[1] === 'n';
-          this.W(S.F0 + rd, () => this.fma(this.F0(ra), this.F0(d.rc), this.F0(rb), false, sub, neg));
+          this.W(S.F0 + rd, () => this.fma(this.F0(ra), this.F0(d.rc), this.F0(rb), false, sub, neg, this.simple(S.F0 + ra) && this.simple(S.F0 + d.rc)));
           return true;
         }
         case 'fcmpu': case 'fcmpo': this.fcmp(d.crf, this.F0(ra), this.F0(rb)); return true;
@@ -939,15 +1139,17 @@
         case 'ps_sum0': this.pon2(rd, () => this.bin(this.F0(ra), this.F1(rb), O.f64_add), this.F1(d.rc)); return true;
         case 'ps_sum1': this.pon2(rd, this.F0(d.rc), () => this.bin(this.F0(ra), this.F1(rb), O.f64_add)); return true;
         case 'ps_muls0': case 'ps_muls1': {
-          const tc = this.t('f64'); this.R((d.n === 'ps_muls0' ? S.F0 : S.F1) + d.rc); this.force25(); c.set(tc);
+          const tc = this.t('f64'); this.C25((d.n === 'ps_muls0' ? S.F0 : S.F1) + d.rc)(); c.set(tc);
           const gc = () => c.get(tc);
           this.pon2(rd, () => this.bin(this.F0(ra), gc, O.f64_mul), () => this.bin(this.F1(ra), gc, O.f64_mul));
           return true;
         }
         case 'ps_madds0': case 'ps_madds1': {
-          const tc = this.t('f64'); this.R((d.n === 'ps_madds0' ? S.F0 : S.F1) + d.rc); this.force25(); c.set(tc);
+          const sc = (d.n === 'ps_madds0' ? S.F0 : S.F1) + d.rc, simC = this.simple(sc);
+          const tc = this.t('f64'); this.C25(sc)(); c.set(tc);
           const gc = () => c.get(tc);
-          this.pon2(rd, () => this.fma(this.F0(ra), gc, this.F0(rb), true), () => this.fma(this.F1(ra), gc, this.F1(rb), true));
+          this.pon2(rd, () => this.fma(this.F0(ra), gc, this.F0(rb), true, false, false, simC && this.simple(S.F0 + ra)),
+            () => this.fma(this.F1(ra), gc, this.F1(rb), true, false, false, simC && this.simple(S.F1 + ra)));
           return true;
         }
         case 'ps_div': this.pon2(rd, () => this.bin(this.F0(ra), this.F0(rb), O.f64_div), () => this.bin(this.F1(ra), this.F1(rb), O.f64_div)); return true;
@@ -956,12 +1158,12 @@
         case 'ps_sel': this.pon2(rd,
           () => { this.R(S.F0 + d.rc); this.R(S.F0 + rb); this.R(S.F0 + ra); c.f64c(-0); c.op(O.f64_ge); c.op(O.select); },
           () => { this.R(S.F1 + d.rc); this.R(S.F1 + rb); this.R(S.F1 + ra); c.f64c(-0); c.op(O.f64_ge); c.op(O.select); }, true); return true;
-        case 'ps_mul': this.pon2(rd, () => this.bin(this.F0(ra), this.f25(this.F0(d.rc)), O.f64_mul),
-          () => this.bin(this.F1(ra), this.f25(this.F1(d.rc)), O.f64_mul)); return true;
+        case 'ps_mul': this.pon2(rd, () => this.bin(this.F0(ra), this.C25(S.F0 + d.rc), O.f64_mul),
+          () => this.bin(this.F1(ra), this.C25(S.F1 + d.rc), O.f64_mul)); return true;
         case 'ps_msub': case 'ps_madd': case 'ps_nmsub': case 'ps_nmadd': {
           const sub = d.n === 'ps_msub' || d.n === 'ps_nmsub', neg = d.n[3] === 'n';
-          this.pon2(rd, () => this.fma(this.F0(ra), this.f25(this.F0(d.rc)), this.F0(rb), true, sub, neg),
-            () => this.fma(this.F1(ra), this.f25(this.F1(d.rc)), this.F1(rb), true, sub, neg));
+          this.pon2(rd, () => this.fma(this.F0(ra), this.C25(S.F0 + d.rc), this.F0(rb), true, sub, neg, this.simple(S.F0 + ra) && this.simple(S.F0 + d.rc)),
+            () => this.fma(this.F1(ra), this.C25(S.F1 + d.rc), this.F1(rb), true, sub, neg, this.simple(S.F1 + ra) && this.simple(S.F1 + d.rc)));
           return true;
         }
         case 'ps_cmpu0': case 'ps_cmpo0': this.fcmp(d.crf, this.F0(ra), this.F0(rb)); return true;
@@ -984,9 +1186,22 @@
       let partes = 0;
       if (!(bo & 4) && decrementa) this.W(S.CTR, () => { this.R(S.CTR); c.i32(1); c.op(O.i32_sub); });
       if (!(bo & 4)) { this.R(S.CTR); c.i32(0); c.op((bo & 2) ? O.i32_eq : O.i32_ne); partes++; }
-      if (!(bo & 16)) {
+      const q = this.aplaza;
+      if (!(bo & 16) && q && q.hecha && q.s === S.CR + (bi >> 2)) {   // la comparación, derecha en el salto
+        const f = q.tipo === 'f', u = q.tipo === 'u', si = (bo & 8) !== 0, bit = bi & 3;
+        c.get(q.a);
+        if (!f && typeof q.b !== 'number' && q.b.k === 0 && bit === 2) { if (si) c.op(O.i32_eqz); else if (partes) { c.i32(0); c.op(O.i32_ne); } }
+        else {
+          if (typeof q.b === 'number') c.get(q.b); else c.i32(q.b.k);
+          if (f) { c.op(bit === 0 ? O.f64_lt : bit === 1 ? O.f64_gt : O.f64_eq); if (!si) c.op(O.i32_eqz); }
+          else if (bit === 2) c.op(si ? O.i32_eq : O.i32_ne);
+          else if (bit === 0) c.op(si ? (u ? O.i32_lt_u : O.i32_lt_s) : (u ? O.i32_ge_u : O.i32_ge_s));
+          else c.op(si ? (u ? O.i32_gt_u : O.i32_gt_s) : (u ? O.i32_le_u : O.i32_le_s));
+        }
+        partes++;
+      } else if (!(bo & 16)) {
         this.R(S.CR + (bi >> 2)); c.i32(8 >>> (bi & 3)); c.op(O.i32_and);
-        if (!(bo & 8)) c.op(O.i32_eqz); else { c.i32(0); c.op(O.i32_ne); }
+        if (!(bo & 8)) c.op(O.i32_eqz); else if (partes) { c.i32(0); c.op(O.i32_ne); }
         partes++;
       }
       if (partes === 2) c.op(O.i32_and);
@@ -994,5 +1209,5 @@
     }
   }
 
-  G.gen = { M, S, NS, Emisor, tipoRanura, dirRanura, nombreRanura, MASCARAS, ponerBases, sprDir };
+  G.gen = { GRUPO, CONSTANTE, LENTO, BASE_RAM, anfitrion, esTubo, M, S, NS, Emisor, tipoRanura, dirRanura, nombreRanura, MASCARAS, ponerBases, sprDir };
 })(globalThis.GC || (globalThis.GC = {}));

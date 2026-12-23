@@ -617,7 +617,10 @@ export async function estadosDe(id: string): Promise<Estado[]> {
 }
 
 /** Un estado sin sus datos: lo que hace falta para enseñarlo en la lista de ranuras */
-export type ResumenEstado = Omit<Estado, 'datos'>
+export type ResumenEstado = Omit<Estado, 'datos'> & {
+  /** Lo que ocupa (v0.95.3) */
+  bytes: number
+}
 
 /**
  * Los estados de un juego sin sus datos (v0.43.2), uno a uno. La lista de ranuras guardaba los estados
@@ -634,7 +637,7 @@ export async function resumenEstados(id: string): Promise<ResumenEstado[]> {
       const cursor = peticion.result
       if (!cursor) return resolver(lista)
       const e = cursor.value as Estado
-      lista.push({ clave: e.clave, id: e.id, ranura: e.ranura, fecha: e.fecha, captura: e.captura, nombre: e.nombre, disco: e.disco })
+      lista.push({ clave: e.clave, id: e.id, ranura: e.ranura, fecha: e.fecha, captura: e.captura, nombre: e.nombre, disco: e.disco, bytes: e.datos.byteLength })
       cursor.continue()
     }
   })

@@ -330,7 +330,7 @@ export function activarTraductor(m: ModuloConTraductor, GC: Traductor, opciones:
   const estado: EstadoTr = {
     GC,
     // Los módulos y las continuaciones llaman al hardware por las ayudas del principal, si las tiene (v0.81.13)
-    envModulo: { ...env, tabla, cvt: x.cvt, psqL: x.psqL, psqSt: x.psqSt, recip: x.recip, rsqrte: x.rsqrte, mmioL: x.hwL ?? mmioL, mmioE: x.hwE ?? mmioE },
+    envModulo: { ...env, tabla, cvt: x.cvt, psqL: x.psqL, psqSt: x.psqSt, recip: x.recip, rsqrte: x.rsqrte, arregla: x.arregla, vacia: x.vacia, mmioL: x.hwL ?? mmioL, mmioE: x.hwE ?? mmioE },
     tabla,
     dol: { tr, textos: img.textos },
     modulos: [],

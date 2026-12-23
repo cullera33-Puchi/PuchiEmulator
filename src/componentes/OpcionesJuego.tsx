@@ -3,7 +3,7 @@
  * estados, favorito, notas, estado, carátula, nombre, partida en un fichero y quitarlo. Se abren al mantener
  * pulsada su carátula en el inicio o en la biblioteca, con «…» o con X o Y en el mando.
  */
-import { Check, ChevronRight, NotebookPen, Play, Star } from 'lucide-react'
+import { Check, ChevronRight, NotebookPen, Play, Star, Trash2 } from 'lucide-react'
 import { useRef, useState, type ReactElement } from 'react'
 import { altavoz } from '../emulador/audio'
 import { leerAjustes } from '../lib/ajustes'
@@ -20,7 +20,6 @@ import {
   leerNota,
   leerPartida,
   listarSesiones,
-  RANURAS_USUARIO,
   resumenEstados,
   type EstadoJuego,
   type Juego,
@@ -35,16 +34,12 @@ import { avisoTamano, extensionPartida, nombreFicheroPartida, partidaEnCarpeta, 
 import { registrar } from '../lib/registro'
 import { crearCopia } from '../lib/seguridad'
 import { SISTEMAS } from '../lib/sistemas'
+import { BorrarEstados, elegibles, nombreDeRanura } from './BorrarEstados'
 import { CapturaEstado } from './CapturaEstado'
 import { HojaCaratula } from './HojaCaratula'
 import { Hoja, useInterfaz } from './Interfaz'
 import { EditorNotas } from './Notas'
 import { useTexturasHd } from './TexturasHd'
-
-/** Los estados que se pueden abrir desde aquí; el de seguir donde se dejó ya es «Seguir donde lo dejé» */
-const RANURAS_ELEGIBLES: readonly Ranura[] = ['rapida', ...RANURAS_USUARIO]
-
-export const nombreDeRanura = (e: Pick<ResumenEstado, 'ranura' | 'nombre'>) => e.nombre ?? (e.ranura === 'rapida' ? 'Guardado rápido' : `Ranura ${e.ranura}`)
 
 interface Detalle {
   juego: Juego
@@ -68,6 +63,9 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
   const { avisar, confirmar } = useInterfaz()
   const [detalle, setDetalle] = useState<Detalle | null>(null)
   const [verEstados, setVerEstados] = useState(false)
+  const [borrando, setBorrando] = useState(false)
+  // Sin ninguno (se acaban de borrar todos), de vuelta a las opciones del juego
+  const enEstados = verEstados && (borrando || !!detalle?.estados.length)
   const [notasDe, setNotasDe] = useState<Juego | null>(null)
   const [eligiendoCaratula, setEligiendoCaratula] = useState<Juego | null>(null)
 
@@ -82,6 +80,7 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
     const [p, estados, c, n, sesiones] = await Promise.all([leerPartida(juego.id), resumenEstados(juego.id), leerCaratula(juego.id), leerNota(juego.id), listarSesiones()])
     const t = porJuego(sesiones.filter((s) => s.juegoId === juego.id))[0]
     setVerEstados(false)
+    setBorrando(false)
     setDetalle({
       juego,
       partida: p?.fecha,
@@ -89,7 +88,8 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
       caratula: !!c,
       tiempo: t && { ms: t.ms, sesiones: t.sesiones },
       nota: n?.texto,
-      estados: RANURAS_ELEGIBLES.flatMap((r) => estados.find((e) => e.ranura === r) ?? []),
+      // Los que se pueden abrir desde aquí; el de seguir donde se dejó ya es «Seguir donde lo dejé»
+      estados: elegibles(estados),
     })
   }
 
@@ -221,7 +221,7 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
 
   const elementos = (
     <>
-      <Hoja abierta={!!detalle && !verEstados} alCerrar={() => setDetalle(null)} titulo={detalle?.juego.nombre}>
+      <Hoja abierta={!!detalle && !enEstados} alCerrar={() => setDetalle(null)} titulo={detalle?.juego.nombre}>
         {detalle && (
           <>
             <div className="lista">
@@ -397,8 +397,20 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
         )}
       </Hoja>
 
-      <Hoja abierta={!!detalle && verEstados} alCerrar={() => setDetalle(null)} titulo="Estados guardados">
-        {detalle && (
+      <Hoja abierta={!!detalle && enEstados} alCerrar={() => setDetalle(null)} titulo={borrando ? 'Borrar estados' : 'Estados guardados'}>
+        {detalle && borrando && (
+          <BorrarEstados
+            estados={detalle.estados}
+            alCambiar={async () => {
+              const estados = elegibles(await resumenEstados(detalle.juego.id))
+              setDetalle((d) => (d?.juego.id === detalle.juego.id ? { ...d, estados } : d))
+            }}
+            alTerminar={() => {
+              setBorrando(false)
+            }}
+          />
+        )}
+        {detalle && !borrando && (
           <>
             <p className="pie-grupo mb-2">Toca uno para abrir el juego en ese momento. Una vez dentro, «Deshacer» te lleva a donde lo dejaste.</p>
             <div className="lista">
@@ -419,6 +431,13 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
                 </div>
               ))}
             </div>
+            {detalle.estados.length > 0 && (
+              <div className="lista mt-4">
+                <button className="fila text-red-600 dark:text-red-500" onClick={() => setBorrando(true)}>
+                  <Trash2 size={20} /> Borrar estados…
+                </button>
+              </div>
+            )}
             <button className="boton-texto mt-4 w-full py-2" onClick={() => setVerEstados(false)}>
               Volver
             </button>

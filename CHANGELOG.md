@@ -1,5 +1,28 @@
 # Cambios
 
+## 0.95.3 (23/12/2026)
+
+F-Zero GX y GameCube con mucho menos trabajo para el iPhone, la palanca más fina y borrar los estados guardados: lo que pidió el usuario tras probar la v0.95.2 («mucho más estable, pero se puede mejorar», «el móvil se calienta un poquito», «me falta un pelín de sensibilidad en el joystick»).
+
+GameCube, rendimiento y calor:
+
+- El procesador de la consola trabaja menos: en el banco de pruebas, un campo de carrera pasa de 14,3 a 7,8 ms. El código traducido es más corto (comprobaciones de memoria agrupadas, comparaciones dentro de su salto, registros que nadie va a leer sin guardar), pasa menos veces por Dolphin y copia menos registros al entrar y salir.
+- El dibujo hace muchas menos llamadas a la tarjeta gráfica. Dolphin subía los vértices, los índices y los parámetros en cada dibujo: en una carrera, unas 3.000 subidas por imagen. Ahora van por lotes: 29. El resto de llamadas baja a menos de la mitad (`PuchiCola` en el parche, detalle en `nucleos/README.md`). Vale para todos los juegos de GameCube.
+- Arreglado: lo que el juego ejecutaba mientras se traducía uno de sus módulos se podía quedar en el intérprete de Dolphin toda la partida. En F-Zero GX le pasaba a la ordenación de los coches, unas 19.000 vueltas por campo.
+- Imagen idéntica píxel a píxel a la de la v0.95.2 en dos carreras y en siete grabaciones de fotogramas de tres juegos (F-Zero GX, Twilight Princess y Eternal Darkness).
+
+Palanca:
+
+- En GameCube, el recorrido entero de la palanca es el del mando de la consola. Antes la app mandaba hasta 127, y los juegos dan el máximo mucho antes (F-Zero GX, con 69): la palanca llegaba al tope a la mitad de su recorrido y los giros pequeños salían bruscos.
+- F-Zero GX tiene su propia calibración, sacada de su código: su zona muerta no se nota y las diagonales llegan al máximo (`src/lib/palancaGc.ts`).
+- Zona muerta del Kishi, de 0,07 a 0,04 en automático. Y el mando se lee también a mitad de cada refresco en las consolas que van con el reloj del hilo, para que lo que lee el juego sea más reciente.
+
+Estados guardados:
+
+- Borrar estados: en «Estados guardados», dentro del juego y en las opciones de su carátula. Uno a uno, con «Deshacer», o todos, con confirmación. Cada uno dice lo que ocupa. La partida del juego y el punto donde se dejó no se tocan.
+
+Registro: `glLotes`, `glDibujos`, `glFundidos` y `glSubidas` en el detalle de GameCube, y `palancaReposo` y `palancaReposoP95`, dónde se queda la palanca al soltarla.
+
 ## 0.95.2 (22/12/2026)
 
 F-Zero GX en carrera seguía perdiendo muchas imágenes con la v0.95.1 (registro del usuario: de 40 a 210 cada 30 segundos, y el juego entre 53 y 59 campos por segundo de 60).

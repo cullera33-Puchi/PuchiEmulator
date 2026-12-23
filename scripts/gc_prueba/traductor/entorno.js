@@ -201,7 +201,7 @@
     if (!k) return null;
     const x = inst.exports;
     const i2 = new WebAssembly.Instance(new WebAssembly.Module(k.bytes), { env: {
-      mem: memoria, tabla: x.tabla, fmaD: env.fmaD, fmaS: env.fmaS, tiempo: env.tiempo, mmioL: env.mmioL, mmioE: env.mmioE, cvt: x.cvt, psqL: x.psqL, psqSt: x.psqSt, recip: x.recip, rsqrte: x.rsqrte } });
+      mem: memoria, tabla: x.tabla, fmaD: env.fmaD, fmaS: env.fmaS, tiempo: env.tiempo, mmioL: x.hwL || env.mmioL, mmioE: x.hwE || env.mmioE, cvt: x.cvt, psqL: x.psqL, psqSt: x.psqSt, recip: x.recip, rsqrte: x.rsqrte, arregla: x.arregla, vacia: x.vacia } });
     const slot = x.tabla.grow(1);
     x.tabla.set(slot, i2.exports.f);
     G.traductor.ponerEnMapa(memoria, [[pc >>> 0, slot]]);

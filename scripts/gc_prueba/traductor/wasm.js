@@ -3,7 +3,7 @@
 // Pensado para correr en el navegador (Safari del iPhone) igual que en node o jsc: solo
 // usa Uint8Array y aritmética de JavaScript.
 (function (G) {
-  const T = { i32: 0x7F, i64: 0x7E, f32: 0x7D, f64: 0x7C, funcref: 0x70, vacio: 0x40 };
+  const T = { i32: 0x7F, i64: 0x7E, f32: 0x7D, f64: 0x7C, v128: 0x7B, funcref: 0x70, vacio: 0x40 };
 
   // Códigos de operación usados por el traductor.
   const O = {
@@ -32,6 +32,13 @@
     f32_demote_f64: 0xB6, f64_promote_f32: 0xBB,
     i32_reinterpret_f32: 0xBC, i64_reinterpret_f64: 0xBD, f32_reinterpret_i32: 0xBE, f64_reinterpret_i64: 0xBF,
     i32_extend8_s: 0xC0, i32_extend16_s: 0xC1,
+  };
+
+  // SIMD (prefijo 0xFD), lo que usa el traductor
+  const V = {
+    load32_zero: 0x5C, load64_zero: 0x5D, store32_lane: 0x5A, store64_lane: 0x5B, load: 0x00, store: 0x0B, constante: 0x0C, shuffle: 0x0D,
+    i32x4_splat: 0x11, f32x4_splat: 0x13, f64x2_splat: 0x14, i32x4_extract: 0x1B, i32x4_replace: 0x1C, f32x4_extract: 0x1F, f64x2_extract: 0x21, f64x2_replace: 0x22,
+    f32x4_demote: 0x5E, f64x2_promote: 0x5F, and: 0x4E, andnot: 0x4F, or: 0x50, any_true: 0x53, i32x4_eq: 0x37, f64x2_ne: 0x48,
   };
 
   class Bytes {
@@ -80,6 +87,12 @@
     set(i) { this.u8(O.local_set); return this.u32(i); }
     tee(i) { this.u8(O.local_tee); return this.u32(i); }
     mem(o, alin, off) { this.u8(o); this.u32(alin); return this.u32(off >>> 0); }
+    simd(o) { this.u8(0xFD); return this.u32(o); }
+    simdCarril(o, k) { this.u8(0xFD); this.u32(o); return this.u8(k); }
+    simdMem(o, alin, off) { this.u8(0xFD); this.u32(o); this.u32(alin); return this.u32(off >>> 0); }
+    simdMemCarril(o, alin, off, k) { this.simdMem(o, alin, off); return this.u8(k); }
+    barajar(orden) { this.u8(0xFD); this.u32(V.shuffle); return this.todos(orden); }
+    v128i32(v) { this.u8(0xFD); this.u32(V.constante); for (let k = 0; k < 4; k++) for (let j = 0; j < 4; j++) this.u8((v >>> (8 * j)) & 0xFF); return this; }
     bloque(t) { this.u8(O.block); return this.u8(t === undefined ? T.vacio : t); }
     bucle(t) { this.u8(O.loop); return this.u8(t === undefined ? T.vacio : t); }
     si(t) { this.u8(O.if); return this.u8(t === undefined ? T.vacio : t); }
@@ -205,5 +218,5 @@
     }
   }
 
-  G.wasm = { T, O, Bytes, Codigo, Modulo };
+  G.wasm = { T, O, V, Bytes, Codigo, Modulo };
 })(globalThis.GC || (globalThis.GC = {}));

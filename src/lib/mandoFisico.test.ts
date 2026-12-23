@@ -50,7 +50,7 @@ describe('el Kishi a su medida (v0.95.0)', () => {
 
   it('zona muerta pequeña con el Kishi en automático, y la elegida con cualquiera', () => {
     const kishi = 'Razer Kishi V3 Extended Gamepad'
-    expect(ajustePalancas({ modelo: kishi })).toEqual({ zona: 0.07, curva: 1 })
+    expect(ajustePalancas({ modelo: kishi })).toEqual({ zona: 0.04, curva: 1 })
     expect(ajustePalancas(undefined)).toEqual({ zona: 0.15, curva: 1 })
     expect(ajustePalancas({ modelo: kishi, zonaMuerta: 'grande', respuesta: 'precisa' })).toEqual({ zona: 0.25, curva: 1.6 })
   })

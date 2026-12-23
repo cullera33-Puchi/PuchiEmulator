@@ -29,6 +29,7 @@
 #include "Common/Config/Config.h"
 #include "Common/FileUtil.h"
 #include "Common/GL/GLExtensions/GLExtensions.h"
+#include "Common/GL/GLExtensions/PuchiCola.h"
 #include "Common/IOFile.h"
 #include "Common/Logging/LogManager.h"
 #include "Common/MsgHandler.h"
@@ -68,6 +69,7 @@
 #include "UICommon/UICommon.h"
 #include "VideoCommon/Fifo.h"
 #include "VideoCommon/OpcodeDecoding.h"
+#include "VideoCommon/ShaderCache.h"
 #include "VideoCommon/VideoConfig.h"
 
 // ---- Funciones de la interfaz que Dolphin espera (vacías) ----
@@ -432,6 +434,12 @@ EMSCRIPTEN_KEEPALIVE void gc_ajuste(int clave, int valor)
     Puchi::g_orden_libre = valor != 0;
 #endif
     break;
+  case 13:  // con la 11, cada cuántos ciclos se repasa la tubería de órdenes (v0.95.3; 30.000 por defecto)
+    Puchi::g_orden_ciclos = valor < 1000 ? 1000 : valor > 200000 ? 200000 : valor;
+    break;
+  case 14:  // dibujos por lote como mucho (v0.95.3; 128 por defecto, 0: cada uno por su cuenta)
+    PuchiGL::g_dibujos_por_lote = valor < 0 ? 0 : valor;
+    break;
   default:
     break;
   }
@@ -525,6 +533,8 @@ EMSCRIPTEN_KEEPALIVE int gc_fotograma()
   FrecuenciaMezclador(Core::System::GetInstance());
   const double t = Puchi::Ahora();
   emscripten_fiber_swap(&s_fibra_app, &s_fibra_consola);
+  if (g_shader_cache)
+    g_shader_cache->PuchiEscribirUids();
   s_ms_total += (Puchi::Ahora() - t) / 1000.0;
   if (s_terminado)
     return 1;
@@ -859,6 +869,15 @@ EMSCRIPTEN_KEEPALIVE double gc_medida(int cual)
     return static_cast<double>(Puchi::g_orden_esperas);
   case 39:
     return static_cast<double>(Puchi::g_orden_lecturas);
+  // Órdenes de OpenGL en lotes (v0.95.3). 40: lotes; 41: dibujos; 42: unidos al anterior; 43: subidas de datos
+  case 40:
+    return static_cast<double>(PuchiGL::g_cuenta.lotes);
+  case 41:
+    return static_cast<double>(PuchiGL::g_cuenta.dibujos);
+  case 42:
+    return static_cast<double>(PuchiGL::g_cuenta.fundidos);
+  case 43:
+    return static_cast<double>(PuchiGL::g_cuenta.subidas);
   default:
     return 0;
   }
@@ -919,7 +938,8 @@ EMSCRIPTEN_KEEPALIVE u32 gc_cpu(int cual)
   if (!s_arrancado || s_terminado)
     return 0;
   auto& system = Core::System::GetInstance();
-  const auto& p = system.GetPPCState();
+  auto& p = system.GetPPCState();
+  Puchi::Soltar(p);
   switch (cual)
   {
   case 0:

@@ -4,8 +4,6 @@ import { BOTON } from './botones'
 import {
   aGc,
   avisosDolphin,
-  ejeGcX,
-  ejeGcY,
   gatilloGc,
   iguales,
   medidaLienzoGc,
@@ -31,17 +29,6 @@ describe('GameCube con Dolphin', () => {
     // Select no existe en la consola (solo cuenta para los atajos del mando)
     expect(aGc(b('SELECT'))).toBe(0)
     expect(aGc(0)).toBe(0)
-  })
-
-  it('palancas de 0 a 255 con el centro en 128; arriba es mayor (en la app, abajo es positivo)', () => {
-    expect(ejeGcX(0)).toBe(128)
-    expect(ejeGcY(0)).toBe(128)
-    expect(ejeGcX(1)).toBe(255)
-    expect(ejeGcX(-1)).toBe(1)
-    expect(ejeGcY(-1)).toBe(255)
-    expect(ejeGcY(1)).toBe(1)
-    expect(ejeGcX(5)).toBe(255)
-    expect(ejeGcY(5)).toBe(0)
   })
 
   it('gatillos: lo apretado en el mando o, pulsado del todo, entero', () => {

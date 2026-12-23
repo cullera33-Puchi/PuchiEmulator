@@ -214,7 +214,7 @@ export class TraductorAparte {
     const inst = new WebAssembly.Instance(modulo, { env })
     const x = inst.exports as Record<string, WebAssembly.ExportValue>
     this.tabla = x.tabla as WebAssembly.Table
-    this.envModulo = { ...env, tabla: this.tabla, cvt: x.cvt, psqL: x.psqL, psqSt: x.psqSt, recip: x.recip, rsqrte: x.rsqrte, mmioL: x.hwL ?? env.mmioL, mmioE: x.hwE ?? env.mmioE }
+    this.envModulo = { ...env, tabla: this.tabla, cvt: x.cvt, psqL: x.psqL, psqSt: x.psqSt, recip: x.recip, rsqrte: x.rsqrte, arregla: x.arregla, vacia: x.vacia, mmioL: x.hwL ?? env.mmioL, mmioE: x.hwE ?? env.mmioE }
     ponerEnMapa(m, mapa)
     m.puchiTraductor = { continuacion: (pc: number) => this.continuacion(pc) }
     m._gc_tr_activar(m.addFunction(x.correr as unknown as (...args: number[]) => number, 'ii'))
@@ -442,6 +442,10 @@ export class TraductorAparte {
         const pedida = this.pedidas.get(msg.pc)
         this.pedidas.delete(msg.pc)
         if (!pedida || pedida.gen === this.generacion) this.imposibles.add(msg.pc)
+        // Dolphin la marcó como pedida, y con la marca no vuelve a preguntar: se le quita (v0.95.3). Sin esto, lo que el
+        // juego ejecutaba mientras se traducía su módulo se quedaba en el intérprete para toda la partida (la ordenación
+        // de los coches de F-Zero GX: unas 19.000 vueltas del intérprete por campo)
+        else this.m._gc_tr_region(msg.pc, 4, 3)
         this.medidas.sinContinuacion++
         return
       }

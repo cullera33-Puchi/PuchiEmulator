@@ -5,7 +5,7 @@
 // Pensado para correr en el navegador (Safari del iPhone) igual que en node o jsc: solo
 // usa Uint8Array y aritmética de JavaScript.
 (function (G) {
-  const T = { i32: 0x7F, i64: 0x7E, f32: 0x7D, f64: 0x7C, funcref: 0x70, vacio: 0x40 };
+  const T = { i32: 0x7F, i64: 0x7E, f32: 0x7D, f64: 0x7C, v128: 0x7B, funcref: 0x70, vacio: 0x40 };
 
   // Códigos de operación usados por el traductor.
   const O = {
@@ -34,6 +34,13 @@
     f32_demote_f64: 0xB6, f64_promote_f32: 0xBB,
     i32_reinterpret_f32: 0xBC, i64_reinterpret_f64: 0xBD, f32_reinterpret_i32: 0xBE, f64_reinterpret_i64: 0xBF,
     i32_extend8_s: 0xC0, i32_extend16_s: 0xC1,
+  };
+
+  // SIMD (prefijo 0xFD), lo que usa el traductor
+  const V = {
+    load32_zero: 0x5C, load64_zero: 0x5D, store32_lane: 0x5A, store64_lane: 0x5B, load: 0x00, store: 0x0B, constante: 0x0C, shuffle: 0x0D,
+    i32x4_splat: 0x11, f32x4_splat: 0x13, f64x2_splat: 0x14, i32x4_extract: 0x1B, i32x4_replace: 0x1C, f32x4_extract: 0x1F, f64x2_extract: 0x21, f64x2_replace: 0x22,
+    f32x4_demote: 0x5E, f64x2_promote: 0x5F, and: 0x4E, andnot: 0x4F, or: 0x50, any_true: 0x53, i32x4_eq: 0x37, f64x2_ne: 0x48,
   };
 
   class Bytes {
@@ -82,6 +89,12 @@
     set(i) { this.u8(O.local_set); return this.u32(i); }
     tee(i) { this.u8(O.local_tee); return this.u32(i); }
     mem(o, alin, off) { this.u8(o); this.u32(alin); return this.u32(off >>> 0); }
+    simd(o) { this.u8(0xFD); return this.u32(o); }
+    simdCarril(o, k) { this.u8(0xFD); this.u32(o); return this.u8(k); }
+    simdMem(o, alin, off) { this.u8(0xFD); this.u32(o); this.u32(alin); return this.u32(off >>> 0); }
+    simdMemCarril(o, alin, off, k) { this.simdMem(o, alin, off); return this.u8(k); }
+    barajar(orden) { this.u8(0xFD); this.u32(V.shuffle); return this.todos(orden); }
+    v128i32(v) { this.u8(0xFD); this.u32(V.constante); for (let k = 0; k < 4; k++) for (let j = 0; j < 4; j++) this.u8((v >>> (8 * j)) & 0xFF); return this; }
     bloque(t) { this.u8(O.block); return this.u8(t === undefined ? T.vacio : t); }
     bucle(t) { this.u8(O.loop); return this.u8(t === undefined ? T.vacio : t); }
     si(t) { this.u8(O.if); return this.u8(t === undefined ? T.vacio : t); }
@@ -207,7 +220,7 @@
     }
   }
 
-  G.wasm = { T, O, Bytes, Codigo, Modulo };
+  G.wasm = { T, O, V, Bytes, Codigo, Modulo };
 })(globalThis.GC || (globalThis.GC = {}));
 
 'use strict';
@@ -336,7 +349,7 @@
 // LR, CTR y SO, OV y CA de XER. Cada ranura vive en un local de la función de WebAssembly
 // (modo 'locales') o siempre en la memoria compartida (modo 'memoria').
 (function (G) {
-  const { O } = G.wasm;
+  const { O, V } = G.wasm;
 
   // ---------------------------------------------------------------- disposición de la memoria
   const M = {
@@ -414,27 +427,112 @@
   // ---------------------------------------------------------------- emisor de una función
   // ctx: { modo, fn (función analizada o null), imp: {fmaD, fmaS, tiempo}, ayu: {cvt, psqL, psqSt},
   //        indiceFuncion(dir) -> índice o -1, tipoFunc, resumen(dir) -> {r, w}, todo }
+  // Plan de un acceso a memoria (v0.95.3): GRUPO, con la base ya comprobada en un local; CONSTANTE, una dirección
+  // que se sabe al traducir; LENTO, por las ayudas, que miran la dirección en cada acceso
+  const GRUPO = 1, CONSTANTE = 2, LENTO = 3;
+  const GIRA32 = [3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12];
+  const GIRA64 = [7, 6, 5, 4, 3, 2, 1, 0, 15, 14, 13, 12, 11, 10, 9, 8];
+  // Dónde está en la memoria del anfitrión una dirección de la consola (RAM o caché bloqueada), o -1
+  function anfitrion(ea, tam) {
+    ea >>>= 0;
+    if (ea < 0x80000000) return -1;
+    const f = ea & 0x3FFFFFFF; if (f + tam <= 0x01800000) return M.RAM + f;
+    const d = ea - 0xE0000000; return d >= 0 && d + tam <= M.L1TAM ? M.L1 + d : -1;
+  }
+  function esTubo(ea) { return M.FIFO_PTR !== 0 && ((ea & 0xFFFFF000) >>> 0) === 0xCC008000; }
+
   class Emisor {
     constructor(ctx, codigo) {
       this.ctx = ctx; this.c = codigo;
       this.locales = [];               // tipos de los locales (sin parámetros)
       this.nParams = 0;
       this.loc = new Int32Array(NS).fill(-1);
-      this.pool = { i32: [], i64: [], f64: [] }; this.usoPool = { i32: 0, i64: 0, f64: 0 };
+      this.pool = { i32: [], i64: [], f64: [], f32: [], v128: [] }; this.usoPool = { i32: 0, i64: 0, f64: 0, f32: 0, v128: 0 };
       this.lee = null; this.escribe = null;    // registro de usos (modo grabación)
       this.segura = -1;   // local con una base que siempre es RAM (r1, r2 o r13): sin comprobación MMIO
       this.limpio = new Set();         // ranuras cuyo local coincide con la memoria (en un tramo recto)
       this.pendiente = new Set();      // ranuras que una llamada ha cambiado en memoria: el local está viejo
+      // Accesos por grupos (v0.95.3): el plan de la instrucción (lo pone el traductor, planTramo), los locales que duran
+      // todo el bloque y la tubería de órdenes abierta (bytes ya escritos, -1 cerrada)
+      this.plan = null; this.poolP = { i32: [], f64: [], v128: [] }; this.usoP = { i32: 0, f64: 0, v128: 0 };
+      this.crudos = new Int32Array(32).fill(-1); this.juntos = null;   // GPR con su palabra sin girar en un local (de un tramo) y los de la última carga junta
+      this.aplaza = null; this.dAct = null;   // la comparación que espera a su salto (v0.95.3) y la instrucción en curso
+      this.tuboP = -1; this.tuboN = -1;
+      this.simples = null;             // ranuras FPR que se sabe que tienen un valor de precisión simple (Bits), o null
     }
-    // Carga las ranuras pendientes (antes de cualquier instrucción que no sea otra llamada).
-    cargarPendientes() { if (this.pendiente.size) { const p = [...this.pendiente]; this.pendiente.clear(); for (const s of p) this.cargarRanura(s); } }
+    // ¿La ranura tiene seguro un valor de precisión simple (o NaN o infinito con los 29 bits bajos a 0)?
+    simple(s) { return this.simples !== null && this.simples.has(s); }
+    // Carga las ranuras pendientes de un conjunto (Bits); el resto se queda en la memoria
+    cargarPendientesDe(b) { if (this.pendiente.size) for (const s of [...this.pendiente]) if (b.has(s)) { this.pendiente.delete(s); this.cargarRanura(s); } }
     nuevoLocal(t) { this.locales.push(t); return this.nParams + this.locales.length - 1; }
     t(tipo) {
       const p = this.pool[tipo];
       if (this.usoPool[tipo] >= p.length) p.push(this.nuevoLocal(tipo));
       return p[this.usoPool[tipo]++];
     }
-    liberarTemporales() { this.usoPool.i32 = 0; this.usoPool.i64 = 0; this.usoPool.f64 = 0; }
+    liberarTemporales() { this.usoPool.i32 = 0; this.usoPool.i64 = 0; this.usoPool.f64 = 0; this.usoPool.f32 = 0; this.usoPool.v128 = 0; }
+    // Local que dura hasta el final del bloque
+    tp(tipo) { const p = this.poolP[tipo]; if (this.usoP[tipo] >= p.length) p.push(this.nuevoLocal(tipo)); return p[this.usoP[tipo]++]; }
+    empezarBloque() { this.usoP.i32 = 0; this.usoP.f64 = 0; this.usoP.v128 = 0; this.tuboN = -1; this.aplaza = null; }
+
+    // --- accesos con plan (v0.95.3)
+    // Si el acceso va derecho a la memoria, deja su dirección en la pila y devuelve el desplazamiento; si no, -1
+    directo() {
+      const p = this.plan;
+      if (!p) return -1;
+      if (p.modo === GRUPO) { this.c.get(p.g.local); return p.disp - p.g.lo + M.RAM; }
+      if (p.modo === CONSTANTE) { const h = anfitrion(p.ea, p.tam); if (h >= 0) this.c.i32(0); return h; }
+      return -1;
+    }
+    sinBase() { return this.plan !== null && this.plan.modo !== LENTO; }   // la dirección no hace falta
+    enTubo() { const p = this.plan; return p !== null && p.modo === CONSTANTE && esTubo(p.ea); }
+    // La tubería de órdenes de dibujo: escrituras seguidas en el búfer de Dolphin con un solo puntero y una sola
+    // comprobación de los 32 bytes al cerrar. Deja el puntero en la pila y devuelve el desplazamiento
+    tubo(bytes) {
+      const c = this.c;
+      if (this.tuboN < 0) { if (this.tuboP < 0) this.tuboP = this.nuevoLocal('i32'); this.tuboN = 0; c.i32(0); c.mem(O.i32_load, 2, M.FIFO_PTR); c.set(this.tuboP); }
+      c.get(this.tuboP); const o = this.tuboN; this.tuboN += bytes; return o;
+    }
+    cerrarTubo() {
+      const c = this.c, n = this.tuboN;
+      this.tuboN = -1;
+      if (n <= 0) return;
+      c.i32(0); c.get(this.tuboP); c.i32(n); c.op(O.i32_add); c.tee(this.tuboP); c.mem(O.i32_store, 2, M.FIFO_PTR);
+      c.get(this.tuboP); c.i32((M.FIFO_BASE + 32) | 0); c.op(O.i32_ge_u); c.si(); c.llamar(this.ctx.ayu.vacia); c.fin();
+    }
+    fL() { return this.ctx.imp.mmioL; }   // también hace la RAM y la caché bloqueada (ayudas, hwL y hwE)
+    fE() { return this.ctx.imp.mmioE; }
+    girar(orden) { const v = this.t('v128'); this.c.tee(v); this.c.get(v); this.c.barajar(orden); }   // baraja los bytes del v128 de la cima
+    // Con la dirección en la pila: un simple de la memoria de la consola, como doble
+    cargaSimple(o) { const c = this.c; c.simdMem(V.load32_zero, 2, o); this.girar(GIRA32); c.simdCarril(V.f32x4_extract, 0); c.op(O.f64_promote_f32); }
+    // Con la dirección y un f32 en la pila: lo guarda con los bytes de la consola
+    guardaF32(o) { const c = this.c; c.simd(V.f32x4_splat); this.girar(GIRA32); c.simdMemCarril(V.store32_lane, 2, o, 0); }
+    // Deja en la pila el f32 con los bits de stfs (o, con ftz, de psq_st) de la ranura s
+    valorF32(s, ftz) {
+      const c = this.c;
+      if (ftz) { this.bitsSimple(s, true); c.op(O.f32_reinterpret_i32); return; }
+      if (this.simple(s)) { this.R(s); c.op(O.f32_demote_f64); return; }
+      const tf = this.t('f32');
+      this.R(s); c.op(O.f32_demote_f64); c.tee(tf); c.op(O.f64_promote_f32); this.R(s); c.op(O.f64_ne);
+      c.si(); this.R(s); c.op(O.i64_reinterpret_f64); c.i32(0); c.llamar(this.ctx.ayu.cvt); c.op(O.f32_reinterpret_i32); c.set(tf); c.fin();
+      c.get(tf);
+    }
+    // Los dos valores de un FPR como dos simples con los bytes de la consola (psq_st en float): un v128 en la pila
+    parPsq(r) {
+      const c = this.c, a = S.F0 + r, b = S.F1 + r;
+      const vd = this.t('v128'), vf = this.t('v128');
+      this.R(a); c.simd(V.f64x2_splat); this.R(b); c.simdCarril(V.f64x2_replace, 1); c.tee(vd); c.simd(V.f32x4_demote); c.set(vf);
+      if (!(this.simple(a) && this.simple(b))) {
+        c.get(vf); c.simd(V.f64x2_promote); c.get(vd); c.simd(V.f64x2_ne); c.simd(V.any_true);
+        c.si();
+        this.R(a); c.op(O.i64_reinterpret_f64); c.i32(1); c.llamar(this.ctx.ayu.cvt); c.simd(V.i32x4_splat);
+        this.R(b); c.op(O.i64_reinterpret_f64); c.i32(1); c.llamar(this.ctx.ayu.cvt); c.simdCarril(V.i32x4_replace, 1); c.set(vf);
+        c.fin();
+      }
+      // lo subnormal, a 0 con su signo
+      c.get(vf); c.get(vf); c.v128i32(0x7F800000); c.simd(V.and); c.v128i32(0); c.simd(V.i32x4_eq); c.v128i32(0x7FFFFFFF); c.simd(V.and); c.simd(V.andnot);
+      this.girar(GIRA32);
+    }
 
     // --- acceso a ranuras
     R(s) {
@@ -446,6 +544,7 @@
     W(s, f) {
       if (this.escribe) this.escribe.add(s);
       this.limpio.delete(s); this.pendiente.delete(s);
+      if (s < 32) { this.crudos[s] = -1; if (this.juntos !== null && this.juntos.regs.includes(s)) this.juntos = null; }
       const c = this.c;
       if (this.loc[s] >= 0) { f(); c.set(this.loc[s]); return; }
       c.i32(0); f(); c.mem(tipoRanura(s) === 'f64' ? O.f64_store : O.i32_store, tipoRanura(s) === 'f64' ? 3 : 2, dirRanura(s));
@@ -493,17 +592,30 @@
       c.get(t); c.i64(0x08000000n); c.op(O.i64_and); c.op(O.i64_add); c.op(O.f64_reinterpret_i64);
     }
     // Pone el resultado de select(8, select(4, 2, a>b), a<b) | so con a y b en locales i32.
-    crCompara(ta, tb, signo) {
-      const c = this.c;
-      c.i32(8); c.i32(4); c.i32(2); c.get(ta); c.get(tb); c.op(signo ? O.i32_gt_s : O.i32_gt_u); c.op(O.select);
-      c.get(ta); c.get(tb); c.op(signo ? O.i32_lt_s : O.i32_lt_u); c.op(O.select);
+    // Una comparación que pone el campo crf: tipo 's' o 'u' (enteros con y sin signo) o 'f' (dobles); ta, un local; tb,
+    // un local o { k: constante }. Si es la que espera el salto del bloque (aplaza), solo se guardan sus operandos: el
+    // salto compara derecho y el campo se calcula solo en los caminos donde alguien lo lee
+    comparar(crf, tipo, ta, tb) {
+      const c = this.c, q = this.aplaza, s = S.CR + crf;
+      if (q && q.d === this.dAct && q.s === s) {
+        c.get(ta); c.set(q.a); if (typeof tb === 'number') { c.get(tb); c.set(q.bl); q.b = q.bl; } else q.b = tb;
+        q.tipo = tipo; q.hecha = true; this.limpio.delete(s); this.pendiente.delete(s); return;
+      }
+      this.W(s, () => this.valorCr(tipo, ta, tb));
+    }
+    valorCr(tipo, ta, tb) {
+      const c = this.c, b = () => { if (typeof tb === 'number') c.get(tb); else c.i32(tb.k); };
+      if (tipo === 'f') {
+        c.i32(8); c.i32(4); c.i32(2); c.i32(1); c.get(ta); b(); c.op(O.f64_eq); c.op(O.select);
+        c.get(ta); b(); c.op(O.f64_gt); c.op(O.select); c.get(ta); b(); c.op(O.f64_lt); c.op(O.select); return;
+      }
+      c.i32(8); c.i32(4); c.i32(2); c.get(ta); b(); c.op(tipo === 's' ? O.i32_gt_s : O.i32_gt_u); c.op(O.select);
+      c.get(ta); b(); c.op(tipo === 's' ? O.i32_lt_s : O.i32_lt_u); c.op(O.select);
       this.R(S.SO); c.op(O.i32_or);
     }
-    cr0(tv) { // CR0 según el valor del local tv
-      const c = this.c;
-      this.W(S.CR, () => { c.i32(8); c.i32(4); c.i32(2); c.get(tv); c.i32(0); c.op(O.i32_gt_s); c.op(O.select);
-        c.get(tv); c.i32(0); c.op(O.i32_lt_s); c.op(O.select); this.R(S.SO); c.op(O.i32_or); });
-    }
+    // El campo de la comparación aplazada, en su ranura
+    materializarCr() { const q = this.aplaza; this.W(q.s, () => this.valorCr(q.tipo, q.a, q.b)); }
+    cr0(tv) { this.comparar(0, 's', tv, { k: 0 }); }   // CR0 según el valor del local tv
     ponOv(tov) { // OV = tov; SO |= tov
       const c = this.c;
       this.W(S.OV, () => c.get(tov));
@@ -540,7 +652,13 @@
     // rapido(o): con la dirección física en la pila, el acceso con desplazamiento o.
     // lento(): con la EA completa en la pila, el acceso por las importaciones (MMIO).
     acc(base, off, tipo, rapido, lento) {
-      const c = this.c;
+      const c = this.c, p = this.plan;
+      if (p !== null) {
+        const h = this.directo();
+        if (h >= 0) { rapido(h); return; }
+        if (p.modo === CONSTANTE) c.i32(p.ea | 0); else if (base === null) c.i32(off); else { c.get(base); if (off) { c.i32(off); c.op(O.i32_add); } }
+        lento(); return;
+      }
       if (base === null) {   // dirección constante
         const ea = off | 0;
         if (this.ctx.mmio && ((ea & M.MMIO) || ea >= 0)) { c.i32(ea); lento(); } else { c.i32(ea & M.RAM_MASK); rapido(M.RAM); }
@@ -559,7 +677,11 @@
       const c = this.c;
       this.acc(base, off, I32, (o) => {
         switch (tam) {
-          case 'w': c.mem(O.i32_load, 2, o); this.bs32(); break;
+          case 'w':
+            c.mem(O.i32_load, 2, o);
+            // lo guarda tal cual un stw posterior del tramo: sus bytes sin girar
+            if (this.plan !== null && this.plan.crudo) { const l = this.tp('i32'); c.tee(l); this.crudos[this.dAct.rd] = l; }
+            this.bs32(); break;
           case 'h': c.mem(O.i32_load16_u, 1, o); this.bs16(); break;
           case 'ha': c.mem(O.i32_load16_u, 1, o); this.bs16(); c.op(O.i32_extend16_s); break;
           case 'b': c.mem(O.i32_load8_u, 0, o); break;
@@ -567,13 +689,23 @@
           case 'hbr': c.mem(O.i32_load16_u, 1, o); break;
         }
       }, () => {
-        c.i32(BYTES[tam]); c.llamar(this.ctx.imp.mmioL);
+        c.i32(BYTES[tam]); c.llamar(this.fL());
         if (tam === 'ha') c.op(O.i32_extend16_s); else if (tam === 'wbr') this.bs32(); else if (tam === 'hbr') this.bs16();
       });
     }
-    cargarD(tam, ra, simm) { const { base, off } = this.baseD(ra, simm); this.cargarEn(tam, base, off); }
+    cargarD(tam, ra, simm) { if (this.sinBase()) { this.cargarEn(tam, -1, 0); return; } const { base, off } = this.baseD(ra, simm); this.cargarEn(tam, base, off); }
     guardarEn(tam, base, off, valor) {
       const c = this.c;
+      if (this.enTubo() && BYTES[tam] <= 4) {
+        const o = this.tubo(BYTES[tam]); valor();
+        if (tam === 'w') { this.bs32(); c.mem(O.i32_store, 0, o); } else if (tam === 'h') { this.bs16pre(); c.mem(O.i32_store16, 0, o); } else if (tam === 'b') c.mem(O.i32_store8, 0, o);
+        else c.mem(tam === 'wbr' ? O.i32_store : O.i32_store16, 0, o);
+        return;
+      }
+      if (tam === 'w' && this.plan !== null && this.plan.modo !== LENTO && this.crudos[this.dAct.rd] >= 0) {   // una palabra leída en el tramo: tal cual
+        const h = this.directo();
+        if (h >= 0) { c.get(this.crudos[this.dAct.rd]); c.mem(O.i32_store, 2, h); return; }
+      }
       this.acc(base, off, VACIO, (o) => {
         valor();
         switch (tam) {
@@ -586,9 +718,25 @@
       }, () => {
         valor();
         if (tam === 'wbr') this.bs32(); else if (tam === 'hbr') this.bs16pre();
-        c.i32(BYTES[tam]); c.llamar(this.ctx.imp.mmioE);
+        c.i32(BYTES[tam]); c.llamar(this.fE());
       });
     }
+    // Cuatro o dos GPR seguidos en la memoria (con la base del plan) de una vez
+    cuatro(guardar, r, o) {
+      const c = this.c, h = this.directo() + o, n = r.length, j = this.juntos;
+      if (guardar) {
+        // los mismos de la última carga junta, en el mismo orden: una copia, sin girar los bytes
+        if (j !== null && j.regs.length === n && j.regs.every((x, k) => x === r[k])) c.get(j.v);
+        else { this.R(r[0]); c.simd(V.i32x4_splat); for (let k = 1; k < n; k++) { this.R(r[k]); c.simdCarril(V.i32x4_replace, k); } this.girar(GIRA32); }
+        if (n === 4) c.simdMem(V.store, 2, h); else c.simdMemCarril(V.store64_lane, 2, h, 0);
+        return;
+      }
+      const v = this.t('v128'), crudo = this.plan.crudo ? this.tp('v128') : -1;
+      c.simdMem(n === 4 ? V.load : V.load64_zero, 2, h); if (crudo >= 0) c.tee(crudo); this.girar(GIRA32); c.set(v);
+      for (let k = 0; k < n; k++) this.W(r[k], () => { c.get(v); c.simdCarril(V.i32x4_extract, k); });
+      if (crudo >= 0) this.juntos = { v: crudo, regs: r };
+    }
+    sinCrudos() { this.crudos.fill(-1); this.juntos = null; }
     bs16pre() { // valor de 32 bits en la cima: intercambia los dos bytes bajos (los altos dan igual)
       const c = this.c, t = this.t('i32');
       c.tee(t); c.i32(8); c.op(O.i32_shl); c.get(t); c.i32(8); c.op(O.i32_shr_u); c.i32(0xFF); c.op(O.i32_and); c.op(O.i32_or);
@@ -648,10 +796,7 @@
     fcmp(crf, fa, fb) {
       const c = this.c, ta = this.t('f64'), tb = this.t('f64');
       fa(); c.set(ta); fb(); c.set(tb);
-      this.W(S.CR + crf, () => {
-        c.i32(8); c.i32(4); c.i32(2); c.i32(1); c.get(ta); c.get(tb); c.op(O.f64_eq); c.op(O.select);
-        c.get(ta); c.get(tb); c.op(O.f64_gt); c.op(O.select); c.get(ta); c.get(tb); c.op(O.f64_lt); c.op(O.select);
-      });
+      this.comparar(crf, 'f', ta, tb);
     }
     // NaN como el Gekko (algoritmo del Interpreter de Dolphin): con el resultado en la pila y los
     // operandos en los locales ops (en el orden de la instrucción: frA, frB, frC), si el resultado
@@ -677,13 +822,23 @@
       fa(); c.set(ta); fb(); c.set(tb); c.get(ta); c.get(tb); c.op(op); this.nanPpc([ta, tb]);
     }
     // fma(a, c, b) (con -b si neg) llamando a la ayuda importada; s = simple.
-    fma(fa, fc, fb, simple, negB, negar) {
+    // exacta: a y c en precisión simple (24 bits): a*c es exacto en doble sin mirar nada.
+    fma(fa, fc, fb, simple, negB, negar, exacta) {
       const c = this.c;
       const ta = this.t('f64'), tc = this.t('f64'), tb = this.t('f64'), tb0 = negB ? this.t('f64') : tb;
       fa(); c.set(ta); fc(); c.set(tc); fb(); if (negB) { c.tee(tb0); c.op(O.f64_neg); } c.set(tb);
       if (!this.ctx.fmaRapida) {
         c.get(ta); c.get(tc); c.get(tb);
         c.llamar(simple ? this.ctx.imp.fmaS : this.ctx.imp.fmaD);
+      } else if (exacta) {
+        c.get(ta); c.get(tc); c.op(O.f64_mul); c.get(tb); c.op(O.f64_add);
+        if (simple) {   // en un empate (los 29 bits de abajo, justo a la mitad), la ayuda: el primer redondeo pudo crearlo
+          const trr = this.t('f64');
+          c.tee(trr); c.op(O.i64_reinterpret_f64); c.i64(0x1FFFFFFFn); c.op(O.i64_and); c.i64(0x10000000n); c.op(O.i64_ne);
+          c.si(0x7C); c.get(trr); c.op(O.f32_demote_f64); c.op(O.f64_promote_f32);
+          c.sino(); c.get(ta); c.get(tc); c.get(tb); c.llamar(this.ctx.imp.fmaS);
+          c.fin();
+        }
       } else {
         // Camino rápido: si a y c tienen como mucho 26 bits de mantisa, a*c es exacto en doble y
         // a*c+b redondea una sola vez, igual que la fma. Si no (o en un empate en simple), la ayuda.
@@ -718,6 +873,24 @@
       }
     }
     f25(f) { return () => { f(); this.force25(); }; }
+    // El operando frC con la mantisa a 25 bits: uno en simple ya la tiene
+    C25(s) { return this.simple(s) ? () => this.R(s) : this.f25(() => this.R(s)); }
+    // Deja en la pila los 32 bits de la ranura s como stfs (trunca) o, con ftz, como psq_st (lo subnormal, a 0)
+    bitsSimple(s, ftz) {
+      const c = this.c;
+      if (this.ctx.simplesNo) { this.R(s); c.op(O.i64_reinterpret_f64); c.i32(ftz ? 1 : 0); c.llamar(this.ctx.ayu.cvt); return; }
+      const ultimo = () => {   // un simple exacto en los 32 bits de la cima: lo subnormal, a 0 con su signo
+        if (!ftz) return;
+        const t = this.t('i32');
+        c.set(t); c.get(t); c.get(t); c.i32(0x80000000 | 0); c.op(O.i32_and); c.get(t); c.i32(0x7F800000); c.op(O.i32_and); c.op(O.select);
+      };
+      if (this.simple(s)) { this.R(s); c.op(O.f32_demote_f64); c.op(O.i32_reinterpret_f32); ultimo(); return; }
+      // sin saberlo: si pasarlo a simple no lo cambia, es lo mismo; si no (o NaN), la ayuda
+      const tf = this.t('f32');
+      this.R(s); c.op(O.f32_demote_f64); c.tee(tf); c.op(O.f64_promote_f32); this.R(s); c.op(O.f64_eq);
+      c.si(I32); c.get(tf); c.op(O.i32_reinterpret_f32); ultimo();
+      c.sino(); this.R(s); c.op(O.i64_reinterpret_f64); c.i32(ftz ? 1 : 0); c.llamar(this.ctx.ayu.cvt); c.fin();
+    }
     F0(i) { return () => this.R(S.F0 + i); }
     F1(i) { return () => this.R(S.F1 + i); }
     // Bit de CR (0 o 1) en la pila.
@@ -816,6 +989,7 @@
       return true;
     }
     instrBase(d) {
+      this.dAct = d;
       this.liberarTemporales(); this.segura = -1;
       const c = this.c, ctx = this.ctx;
       const { rd, ra, rb, simm, uimm } = d;
@@ -831,9 +1005,9 @@
         case 'addi': this.W(rd, () => { if (ra) { this.R(ra); c.i32(simm); c.op(O.i32_add); } else c.i32(simm); }); return true;
         case 'addis': this.W(rd, () => { if (ra) { this.R(ra); c.i32(uimm << 16); c.op(O.i32_add); } else c.i32(uimm << 16); }); return true;
         case 'cmpli': case 'cmpi': {
-          const ta = this.t('i32'), tb = this.t('i32');
-          this.R(ra); c.set(ta); c.i32(d.n === 'cmpi' ? simm : uimm); c.set(tb);
-          this.W(S.CR + d.crf, () => this.crCompara(ta, tb, d.n === 'cmpi'));
+          const ta = this.t('i32');
+          this.R(ra); c.set(ta);
+          this.comparar(d.crf, d.n === 'cmpi' ? 's' : 'u', ta, { k: d.n === 'cmpi' ? simm : uimm });
           return true;
         }
         case 'ori': this.W(ra, () => { this.R(rd); c.i32(uimm); c.op(O.i32_or); }); return true;
@@ -907,7 +1081,7 @@
         case 'cmp': case 'cmpl': {
           const ta = this.t('i32'), tb = this.t('i32');
           this.R(ra); c.set(ta); this.R(rb); c.set(tb);
-          this.W(S.CR + d.crf, () => this.crCompara(ta, tb, d.n === 'cmp'));
+          this.comparar(d.crf, d.n === 'cmp' ? 's' : 'u', ta, tb);
           return true;
         }
         case 'and': this.gprRc(ra, d.Rc, () => { this.R(rd); this.R(rb); c.op(O.i32_and); }); return true;
@@ -1005,7 +1179,7 @@
         }
         case 'stw': case 'stb': case 'sth': {
           const tam = { stw: 'w', stb: 'b', sth: 'h' }[d.n];
-          const { base, off } = this.baseD(ra, simm);
+          const { base, off } = this.sinBase() ? { base: -1, off: 0 } : this.baseD(ra, simm);
           this.guardarEn(tam, base, off, () => this.R(rd));
           return true;
         }
@@ -1017,14 +1191,24 @@
           return true;
         }
         case 'lmw': case 'stmw': {
+          if (this.sinBase()) {
+            for (let r = rd, o = 0; r < 32;) {
+              if (r + 4 <= 32) { this.cuatro(d.n === 'stmw', [r, r + 1, r + 2, r + 3], o); r += 4; o += 16; continue; }
+              const h = this.directo();
+              if (d.n === 'lmw') { const v = this.t('i32'); c.mem(O.i32_load, 2, h + o); this.bs32(); c.set(v); this.W(r, () => c.get(v)); }
+              else { this.R(r); this.bs32(); c.mem(O.i32_store, 2, h + o); }
+              r++; o += 4;
+            }
+            return true;
+          }
           const te = this.eaD(ra, simm);
           const tm = this.t('i32');
           const conM = this.ctx.mmio && !BASE_RAM.has(ra);
           if (conM) {   // fuera de la RAM: palabra a palabra por las importaciones
             this.noRam(te); c.si();
             for (let r = rd, o = 0; r < 32; r++, o += 4) {
-              if (d.n === 'lmw') this.W(r, () => { c.get(te); c.i32(o); c.op(O.i32_add); c.i32(4); c.llamar(this.ctx.imp.mmioL); });
-              else { c.get(te); c.i32(o); c.op(O.i32_add); this.R(r); c.i32(4); c.llamar(this.ctx.imp.mmioE); }
+              if (d.n === 'lmw') this.W(r, () => { c.get(te); c.i32(o); c.op(O.i32_add); c.i32(4); c.llamar(this.fL()); });
+              else { c.get(te); c.i32(o); c.op(O.i32_add); this.R(r); c.i32(4); c.llamar(this.fE()); }
             }
             c.sino();
           }
@@ -1038,7 +1222,7 @@
         }
         case 'lwzx': case 'lbzx': case 'lhzx': case 'lhax': case 'lwbrx': case 'lhbrx': {
           const tam = { lwzx: 'w', lbzx: 'b', lhzx: 'h', lhax: 'ha', lwbrx: 'wbr', lhbrx: 'hbr' }[d.n];
-          const te = this.eaX(ra, rb);
+          const te = this.sinBase() ? -1 : this.eaX(ra, rb);
           this.W(rd, () => this.cargarEn(tam, te, 0));
           return true;
         }
@@ -1051,7 +1235,7 @@
         }
         case 'stwx': case 'stbx': case 'sthx': case 'stwbrx': case 'sthbrx': {
           const tam = { stwx: 'w', stbx: 'b', sthx: 'h', stwbrx: 'wbr', sthbrx: 'hbr' }[d.n];
-          const te = this.eaX(ra, rb);
+          const te = this.sinBase() ? -1 : this.eaX(ra, rb);
           this.guardarEn(tam, te, 0, () => this.R(rd));
           return true;
         }
@@ -1077,22 +1261,29 @@
         // ---- coma flotante: cargas y guardados
         case 'lfs': case 'lfsu': case 'lfsx': case 'lfsux': {
           const upd = d.n === 'lfsu' || d.n === 'lfsux', x = d.n === 'lfsx' || d.n === 'lfsux';
-          const te = x ? this.eaX(ra, rb, upd) : this.eaD(ra, simm, upd);
+          const te = this.sinBase() && !upd ? -1 : x ? this.eaX(ra, rb, upd) : this.eaD(ra, simm, upd);
           const tv = this.t('f64');
-          this.acc(te, 0, I32, (o) => { c.mem(O.i32_load, 2, o); this.bs32(); }, () => { c.i32(4); c.llamar(ctx.imp.mmioL); });
-          c.op(O.f32_reinterpret_i32); c.op(O.f64_promote_f32); c.set(tv);
+          const h = this.directo();
+          if (h >= 0) this.cargaSimple(h);
+          else {
+            this.acc(te, 0, I32, (o) => { c.mem(O.i32_load, 2, o); this.bs32(); }, () => { c.i32(4); c.llamar(this.fL()); });
+            c.op(O.f32_reinterpret_i32); c.op(O.f64_promote_f32);
+          }
+          c.set(tv);
           this.W(S.F0 + rd, () => c.get(tv)); this.W(S.F1 + rd, () => c.get(tv));
           if (upd) this.W(ra, () => c.get(te));
           return true;
         }
         case 'lfd': case 'lfdu': case 'lfdx': case 'lfdux': {
           const upd = d.n === 'lfdu' || d.n === 'lfdux', x = d.n === 'lfdx' || d.n === 'lfdux';
-          const te = x ? this.eaX(ra, rb, upd) : this.eaD(ra, simm, upd);
+          const te = this.sinBase() && !upd ? -1 : x ? this.eaX(ra, rb, upd) : this.eaD(ra, simm, upd);
           this.W(S.F0 + rd, () => {
+            const h = this.directo();
+            if (h >= 0) { c.simdMem(V.load64_zero, 3, h); this.girar(GIRA64); c.simdCarril(V.f64x2_extract, 0); return; }
             this.acc(te, 0, I64, (o) => { c.mem(O.i64_load, 3, o); this.bs64(); }, () => {
               const tq = this.t('i32');
-              c.tee(tq); c.i32(4); c.llamar(ctx.imp.mmioL); c.op(O.i64_extend_i32_u); c.i64(32); c.op(O.i64_shl);
-              c.get(tq); c.i32(4); c.op(O.i32_add); c.i32(4); c.llamar(ctx.imp.mmioL); c.op(O.i64_extend_i32_u); c.op(O.i64_or);
+              c.tee(tq); c.i32(4); c.llamar(this.fL()); c.op(O.i64_extend_i32_u); c.i64(32); c.op(O.i64_shl);
+              c.get(tq); c.i32(4); c.op(O.i32_add); c.i32(4); c.llamar(this.fL()); c.op(O.i64_extend_i32_u); c.op(O.i64_or);
             });
             c.op(O.f64_reinterpret_i64);
           });
@@ -1101,37 +1292,58 @@
         }
         case 'stfs': case 'stfsu': case 'stfsx': case 'stfsux': {
           const upd = d.n === 'stfsu' || d.n === 'stfsux', x = d.n === 'stfsx' || d.n === 'stfsux';
-          const te = x ? this.eaX(ra, rb, upd) : this.eaD(ra, simm, upd);
-          const simple = () => { this.R(S.F0 + rd); c.op(O.i64_reinterpret_f64); c.i32(0); c.llamar(ctx.ayu.cvt); };
-          this.acc(te, 0, VACIO, (o) => { simple(); this.bs32(); c.mem(O.i32_store, 2, o); }, () => { simple(); c.i32(4); c.llamar(ctx.imp.mmioE); });
+          const te = this.sinBase() && !upd ? -1 : x ? this.eaX(ra, rb, upd) : this.eaD(ra, simm, upd);
+          const simple = () => this.bitsSimple(S.F0 + rd, false);
+          const h = this.enTubo() ? this.tubo(4) : this.directo();
+          if (h >= 0) { this.valorF32(S.F0 + rd, false); this.guardaF32(h); }
+          else this.acc(te, 0, VACIO, (o) => { simple(); this.bs32(); c.mem(O.i32_store, 2, o); }, () => { simple(); c.i32(4); c.llamar(this.fE()); });
           if (upd) this.W(ra, () => c.get(te));
           return true;
         }
         case 'stfd': case 'stfdu': case 'stfdx': case 'stfdux': {
           const upd = d.n === 'stfdu' || d.n === 'stfdux', x = d.n === 'stfdx' || d.n === 'stfdux';
-          const te = x ? this.eaX(ra, rb, upd) : this.eaD(ra, simm, upd);
-          this.acc(te, 0, VACIO, (o) => { this.R(S.F0 + rd); c.op(O.i64_reinterpret_f64); this.bs64(); c.mem(O.i64_store, 3, o); }, () => {
+          const te = this.sinBase() && !upd ? -1 : x ? this.eaX(ra, rb, upd) : this.eaD(ra, simm, upd);
+          const h = this.enTubo() ? this.tubo(8) : this.directo();
+          if (h >= 0) { this.R(S.F0 + rd); c.simd(V.f64x2_splat); this.girar(GIRA64); c.simdMemCarril(V.store64_lane, 3, h, 0); }
+          else this.acc(te, 0, VACIO, (o) => { this.R(S.F0 + rd); c.op(O.i64_reinterpret_f64); this.bs64(); c.mem(O.i64_store, 3, o); }, () => {
             const tq = this.t('i32');
-            c.tee(tq); this.R(S.F0 + rd); c.op(O.i64_reinterpret_f64); c.i64(32); c.op(O.i64_shr_u); c.op(O.i32_wrap_i64); c.i32(4); c.llamar(ctx.imp.mmioE);
-            c.get(tq); c.i32(4); c.op(O.i32_add); this.R(S.F0 + rd); c.op(O.i64_reinterpret_f64); c.op(O.i32_wrap_i64); c.i32(4); c.llamar(ctx.imp.mmioE);
+            c.tee(tq); this.R(S.F0 + rd); c.op(O.i64_reinterpret_f64); c.i64(32); c.op(O.i64_shr_u); c.op(O.i32_wrap_i64); c.i32(4); c.llamar(this.fE());
+            c.get(tq); c.i32(4); c.op(O.i32_add); this.R(S.F0 + rd); c.op(O.i64_reinterpret_f64); c.op(O.i32_wrap_i64); c.i32(4); c.llamar(this.fE());
           });
           if (upd) this.W(ra, () => c.get(te));
           return true;
         }
         case 'stfiwx': {
-          const te = this.eaX(ra, rb);
+          const te = this.sinBase() ? -1 : this.eaX(ra, rb);
           const bajo = () => { this.R(S.F0 + rd); c.op(O.i64_reinterpret_f64); c.op(O.i32_wrap_i64); };
-          this.acc(te, 0, VACIO, (o) => { bajo(); this.bs32(); c.mem(O.i32_store, 2, o); }, () => { bajo(); c.i32(4); c.llamar(ctx.imp.mmioE); });
+          this.acc(te, 0, VACIO, (o) => { bajo(); this.bs32(); c.mem(O.i32_store, 2, o); }, () => { bajo(); c.i32(4); c.llamar(this.fE()); });
           return true;
         }
         case 'psq_l': case 'psq_lu': case 'psq_lx': case 'psq_lux': case 'psq_st': case 'psq_stu': case 'psq_stx': case 'psq_stux': {
           const upd = d.n.endsWith('u') || d.n.endsWith('ux'), x = d.n.endsWith('x');
-          const te = x ? this.eaX(ra, rb, upd) : this.eaD(ra, d.d12, upd);
+          const te = this.sinBase() && !upd ? -1 : x ? this.eaX(ra, rb, upd) : this.eaD(ra, d.d12, upd);
+          // con plan, el GQR ya se ha mirado: es float (el traductor lo comprueba una vez por tramo)
+          const h = this.enTubo() ? this.tubo(d.w ? 4 : 8) : this.directo();
+          if (h >= 0) {
+            if (d.n.startsWith('psq_l')) {
+              if (d.w) { const t = this.t('f64'); this.cargaSimple(h); c.set(t); this.W(S.F0 + rd, () => c.get(t)); this.W(S.F1 + rd, () => c.f64c(1)); }
+              else {
+                const v = this.t('v128');
+                c.simdMem(V.load64_zero, 3, h); this.girar(GIRA32); c.simd(V.f64x2_promote); c.set(v);
+                this.W(S.F0 + rd, () => { c.get(v); c.simdCarril(V.f64x2_extract, 0); }); this.W(S.F1 + rd, () => { c.get(v); c.simdCarril(V.f64x2_extract, 1); });
+              }
+            } else if (d.w) { this.valorF32(S.F0 + rd, true); this.guardaF32(h); }
+            else { this.parPsq(rd); c.simdMemCarril(V.store64_lane, 3, h, 0); }
+            if (upd) this.W(ra, () => c.get(te));
+            return true;
+          }
+          const lento = this.plan !== null;   // sin plan, como siempre; con él (LENTO), la ayuda
           const tg = this.t('i32');
           c.i32(0); c.mem(O.i32_load, 2, sprDir(912 + d.i)); c.set(tg);
           if (d.n.startsWith('psq_l')) {
             const t1 = this.t('f64'), t0 = this.t('f64');
-            if (ctx.gqrRapido) {   // tipo 0 (float): en línea; el resto, la ayuda
+            const rapido = ctx.gqrRapido && !lento;
+            if (rapido) {   // tipo 0 (float): en línea; el resto, la ayuda
               const ta = this.t('i32'), tt = this.t('i32');
               c.get(tg); c.i32(0x70000); c.op(O.i32_and);
               if (ctx.mmio) { this.noRam(te); c.op(O.i32_or); }   // fuera de la RAM: la ayuda
@@ -1145,21 +1357,22 @@
             }
             c.get(te); c.get(tg); c.i32(d.w); c.llamar(ctx.ayu.psqL);
             c.set(t1); c.set(t0);
-            if (ctx.gqrRapido) c.fin();
+            if (rapido) c.fin();
             this.W(S.F0 + rd, () => c.get(t0)); this.W(S.F1 + rd, () => c.get(t1));
           } else {
-            if (ctx.gqrRapido) {
+            const rapido = ctx.gqrRapido && !lento;
+            if (rapido) {
               const ta = this.t('i32');
               c.get(tg); c.i32(7); c.op(O.i32_and);
               if (ctx.mmio) { this.noRam(te); c.op(O.i32_or); }
               c.op(O.i32_eqz); c.si();
               c.get(te); c.i32(M.RAM_MASK); c.op(O.i32_and); c.tee(ta);
-              this.R(S.F0 + rd); c.op(O.i64_reinterpret_f64); c.i32(1); c.llamar(ctx.ayu.cvt); this.bs32(); c.mem(O.i32_store, 2, M.RAM);
-              if (!d.w) { c.get(ta); this.R(S.F1 + rd); c.op(O.i64_reinterpret_f64); c.i32(1); c.llamar(ctx.ayu.cvt); this.bs32(); c.mem(O.i32_store, 2, M.RAM + 4); }
+              this.bitsSimple(S.F0 + rd, true); this.bs32(); c.mem(O.i32_store, 2, M.RAM);
+              if (!d.w) { c.get(ta); this.bitsSimple(S.F1 + rd, true); this.bs32(); c.mem(O.i32_store, 2, M.RAM + 4); }
               c.sino();
             }
             c.get(te); c.get(tg); c.i32(d.w); this.R(S.F0 + rd); this.R(S.F1 + rd); c.llamar(ctx.ayu.psqSt);
-            if (ctx.gqrRapido) c.fin();
+            if (rapido) c.fin();
           }
           if (upd) this.W(ra, () => c.get(te));
           return true;
@@ -1194,10 +1407,10 @@
         case 'fdivs': this.ponSimple(rd, () => this.bin(this.F0(ra), this.F0(rb), O.f64_div)); return true;
         case 'fsubs': this.ponSimple(rd, () => this.bin(this.F0(ra), this.F0(rb), O.f64_sub)); return true;
         case 'fadds': this.ponSimple(rd, () => this.bin(this.F0(ra), this.F0(rb), O.f64_add)); return true;
-        case 'fmuls': this.ponSimple(rd, () => this.bin(this.F0(ra), this.f25(this.F0(d.rc)), O.f64_mul)); return true;
+        case 'fmuls': this.ponSimple(rd, () => this.bin(this.F0(ra), this.C25(S.F0 + d.rc), O.f64_mul)); return true;
         case 'fmsubs': case 'fmadds': case 'fnmsubs': case 'fnmadds': {
           const sub = d.n === 'fmsubs' || d.n === 'fnmsubs', neg = d.n[1] === 'n';
-          this.ponSimple(rd, () => this.fma(this.F0(ra), this.f25(this.F0(d.rc)), this.F0(rb), true, sub, neg));
+          this.ponSimple(rd, () => this.fma(this.F0(ra), this.C25(S.F0 + d.rc), this.F0(rb), true, sub, neg, this.simple(S.F0 + ra) && this.simple(S.F0 + d.rc)));
           return true;
         }
         // ---- coma flotante doble (63)
@@ -1210,7 +1423,7 @@
         }); return true;
         case 'fmsub': case 'fmadd': case 'fnmsub': case 'fnmadd': {
           const sub = d.n === 'fmsub' || d.n === 'fnmsub', neg = d.n[1] === 'n';
-          this.W(S.F0 + rd, () => this.fma(this.F0(ra), this.F0(d.rc), this.F0(rb), false, sub, neg));
+          this.W(S.F0 + rd, () => this.fma(this.F0(ra), this.F0(d.rc), this.F0(rb), false, sub, neg, this.simple(S.F0 + ra) && this.simple(S.F0 + d.rc)));
           return true;
         }
         case 'fcmpu': case 'fcmpo': this.fcmp(d.crf, this.F0(ra), this.F0(rb)); return true;
@@ -1269,15 +1482,17 @@
         case 'ps_sum0': this.pon2(rd, () => this.bin(this.F0(ra), this.F1(rb), O.f64_add), this.F1(d.rc)); return true;
         case 'ps_sum1': this.pon2(rd, this.F0(d.rc), () => this.bin(this.F0(ra), this.F1(rb), O.f64_add)); return true;
         case 'ps_muls0': case 'ps_muls1': {
-          const tc = this.t('f64'); this.R((d.n === 'ps_muls0' ? S.F0 : S.F1) + d.rc); this.force25(); c.set(tc);
+          const tc = this.t('f64'); this.C25((d.n === 'ps_muls0' ? S.F0 : S.F1) + d.rc)(); c.set(tc);
           const gc = () => c.get(tc);
           this.pon2(rd, () => this.bin(this.F0(ra), gc, O.f64_mul), () => this.bin(this.F1(ra), gc, O.f64_mul));
           return true;
         }
         case 'ps_madds0': case 'ps_madds1': {
-          const tc = this.t('f64'); this.R((d.n === 'ps_madds0' ? S.F0 : S.F1) + d.rc); this.force25(); c.set(tc);
+          const sc = (d.n === 'ps_madds0' ? S.F0 : S.F1) + d.rc, simC = this.simple(sc);
+          const tc = this.t('f64'); this.C25(sc)(); c.set(tc);
           const gc = () => c.get(tc);
-          this.pon2(rd, () => this.fma(this.F0(ra), gc, this.F0(rb), true), () => this.fma(this.F1(ra), gc, this.F1(rb), true));
+          this.pon2(rd, () => this.fma(this.F0(ra), gc, this.F0(rb), true, false, false, simC && this.simple(S.F0 + ra)),
+            () => this.fma(this.F1(ra), gc, this.F1(rb), true, false, false, simC && this.simple(S.F1 + ra)));
           return true;
         }
         case 'ps_div': this.pon2(rd, () => this.bin(this.F0(ra), this.F0(rb), O.f64_div), () => this.bin(this.F1(ra), this.F1(rb), O.f64_div)); return true;
@@ -1286,12 +1501,12 @@
         case 'ps_sel': this.pon2(rd,
           () => { this.R(S.F0 + d.rc); this.R(S.F0 + rb); this.R(S.F0 + ra); c.f64c(-0); c.op(O.f64_ge); c.op(O.select); },
           () => { this.R(S.F1 + d.rc); this.R(S.F1 + rb); this.R(S.F1 + ra); c.f64c(-0); c.op(O.f64_ge); c.op(O.select); }, true); return true;
-        case 'ps_mul': this.pon2(rd, () => this.bin(this.F0(ra), this.f25(this.F0(d.rc)), O.f64_mul),
-          () => this.bin(this.F1(ra), this.f25(this.F1(d.rc)), O.f64_mul)); return true;
+        case 'ps_mul': this.pon2(rd, () => this.bin(this.F0(ra), this.C25(S.F0 + d.rc), O.f64_mul),
+          () => this.bin(this.F1(ra), this.C25(S.F1 + d.rc), O.f64_mul)); return true;
         case 'ps_msub': case 'ps_madd': case 'ps_nmsub': case 'ps_nmadd': {
           const sub = d.n === 'ps_msub' || d.n === 'ps_nmsub', neg = d.n[3] === 'n';
-          this.pon2(rd, () => this.fma(this.F0(ra), this.f25(this.F0(d.rc)), this.F0(rb), true, sub, neg),
-            () => this.fma(this.F1(ra), this.f25(this.F1(d.rc)), this.F1(rb), true, sub, neg));
+          this.pon2(rd, () => this.fma(this.F0(ra), this.C25(S.F0 + d.rc), this.F0(rb), true, sub, neg, this.simple(S.F0 + ra) && this.simple(S.F0 + d.rc)),
+            () => this.fma(this.F1(ra), this.C25(S.F1 + d.rc), this.F1(rb), true, sub, neg, this.simple(S.F1 + ra) && this.simple(S.F1 + d.rc)));
           return true;
         }
         case 'ps_cmpu0': case 'ps_cmpo0': this.fcmp(d.crf, this.F0(ra), this.F0(rb)); return true;
@@ -1314,9 +1529,22 @@
       let partes = 0;
       if (!(bo & 4) && decrementa) this.W(S.CTR, () => { this.R(S.CTR); c.i32(1); c.op(O.i32_sub); });
       if (!(bo & 4)) { this.R(S.CTR); c.i32(0); c.op((bo & 2) ? O.i32_eq : O.i32_ne); partes++; }
-      if (!(bo & 16)) {
+      const q = this.aplaza;
+      if (!(bo & 16) && q && q.hecha && q.s === S.CR + (bi >> 2)) {   // la comparación, derecha en el salto
+        const f = q.tipo === 'f', u = q.tipo === 'u', si = (bo & 8) !== 0, bit = bi & 3;
+        c.get(q.a);
+        if (!f && typeof q.b !== 'number' && q.b.k === 0 && bit === 2) { if (si) c.op(O.i32_eqz); else if (partes) { c.i32(0); c.op(O.i32_ne); } }
+        else {
+          if (typeof q.b === 'number') c.get(q.b); else c.i32(q.b.k);
+          if (f) { c.op(bit === 0 ? O.f64_lt : bit === 1 ? O.f64_gt : O.f64_eq); if (!si) c.op(O.i32_eqz); }
+          else if (bit === 2) c.op(si ? O.i32_eq : O.i32_ne);
+          else if (bit === 0) c.op(si ? (u ? O.i32_lt_u : O.i32_lt_s) : (u ? O.i32_ge_u : O.i32_ge_s));
+          else c.op(si ? (u ? O.i32_gt_u : O.i32_gt_s) : (u ? O.i32_le_u : O.i32_le_s));
+        }
+        partes++;
+      } else if (!(bo & 16)) {
         this.R(S.CR + (bi >> 2)); c.i32(8 >>> (bi & 3)); c.op(O.i32_and);
-        if (!(bo & 8)) c.op(O.i32_eqz); else { c.i32(0); c.op(O.i32_ne); }
+        if (!(bo & 8)) c.op(O.i32_eqz); else if (partes) { c.i32(0); c.op(O.i32_ne); }
         partes++;
       }
       if (partes === 2) c.op(O.i32_and);
@@ -1324,7 +1552,7 @@
     }
   }
 
-  G.gen = { M, S, NS, Emisor, tipoRanura, dirRanura, nombreRanura, MASCARAS, ponerBases, sprDir };
+  G.gen = { GRUPO, CONSTANTE, LENTO, BASE_RAM, anfitrion, esTubo, M, S, NS, Emisor, tipoRanura, dirRanura, nombreRanura, MASCARAS, ponerBases, sprDir };
 })(globalThis.GC || (globalThis.GC = {}));
 
 'use strict';
@@ -1353,6 +1581,24 @@
       const cambio = a !== this.w0 || b !== this.w1 || c !== this.w2 || d !== this.w3;
       this.w0 = a; this.w1 = b; this.w2 = c; this.w3 = d; return cambio;
     }
+    quitar(s) {
+      const m = ~(1 << (s & 31));
+      switch (s >>> 5) { case 0: this.w0 &= m; break; case 1: this.w1 &= m; break; case 2: this.w2 &= m; break; default: this.w3 &= m; }
+      return this;
+    }
+    // this &= o; devuelve si ha cambiado
+    cortar(o) {
+      const a = this.w0 & o.w0, b = this.w1 & o.w1, c = this.w2 & o.w2, d = this.w3 & o.w3;
+      const cambio = a !== this.w0 || b !== this.w1 || c !== this.w2 || d !== this.w3;
+      this.w0 = a; this.w1 = b; this.w2 = c; this.w3 = d; return cambio;
+    }
+    // this = (this y o) o r: lo que hace un tramo de código con las ranuras vivas (o: las que lo atraviesan; r: las que lee)
+    pasar(o, r) { this.w0 = (this.w0 & o.w0) | r.w0; this.w1 = (this.w1 & o.w1) | r.w1; this.w2 = (this.w2 & o.w2) | r.w2; this.w3 = (this.w3 & o.w3) | r.w3; return this; }
+    // this = (this sin e) o r
+    antes(r, e) { this.w0 = (this.w0 & ~e.w0) | r.w0; this.w1 = (this.w1 & ~e.w1) | r.w1; this.w2 = (this.w2 & ~e.w2) | r.w2; this.w3 = (this.w3 & ~e.w3) | r.w3; return this; }
+    igual(o) { return this.w0 === o.w0 && this.w1 === o.w1 && this.w2 === o.w2 && this.w3 === o.w3; }
+    poner(o) { this.w0 = o.w0; this.w1 = o.w1; this.w2 = o.w2; this.w3 = o.w3; return this; }
+    todas() { this.w0 = this.w1 = this.w2 = this.w3 = -1; return this; }
     copia() { const r = new Bits(); r.w0 = this.w0; r.w1 = this.w1; r.w2 = this.w2; r.w3 = this.w3; return r; }
     *[Symbol.iterator]() { for (let s = 0; s < 128; s++) if (this.has(s)) yield s; }
   }
@@ -1391,6 +1637,19 @@
       tablaQueContiene.get(e).push(t);
     }
 
+    // ¿Empieza en a una función corta y seguida, sin saltos hasta su blr? Las que caen en ella o le pasan el turno la
+    // llevan dentro (v0.95.3): las que guardan y recuperan registros (_savegpr y _restgpr) son una cadena de entradas, una
+    // por registro, y cada una era una llamada (en la carrera de F-Zero GX, más de la mitad de todas)
+    const CADENA = 40, cadenas = new Map();
+    const cadena = (a) => {
+      let r = cadenas.get(a);
+      if (r === undefined) {
+        r = false;
+        for (let k = 0; k < CADENA && enTexto(a + 4 * k); k++) { const d = dec((a + 4 * k) >>> 0); if (d.n === '?') break; const cl = claseFlujo(d); if (cl) { r = cl === 'ret' && siempre(d.bo); break; } }
+        cadenas.set(a, r);
+      }
+      return r;
+    };
     // --- recorrido de una función desde su entrada
     // Las direcciones (0x8...) no caben en un entero de 31 bits con signo: como claves de Map y Set
     // son números de coma flotante y van varias veces más lentas. Dentro de una función se usa la
@@ -1404,7 +1663,7 @@
         for (;;) {
           const o = off(a);
           if (visit.has(o)) break;
-          if (a !== inicio && (E.has(a) || (ext && (a < tLo || a >= tHi) && ext(a)))) { lideres.add(o); break; }   // otra función: llamada de cola
+          if (a !== inicio && (E.has(a) || (ext && (a < tLo || a >= tHi) && ext(a))) && !cadena(a)) { lideres.add(o); break; }   // otra función: llamada de cola
           if (!enTexto(a)) break;                                    // fuera del código
           const d = dec(a); visit.set(o, d);
           const cl = claseFlujo(d);
@@ -1510,11 +1769,16 @@
           const d = ins[i];
           if (d.n !== 'addis' || d.ra !== 0) continue;
           const r = d.rd;
-          for (let j = i + 1; j < Math.min(ins.length, i + 8); j++) {
+          // Las dos mitades pueden ir lejos: el compilador entrelaza varias (v0.95.3; con 8 instrucciones, dos funciones que
+          // la carrera de F-Zero GX llama por puntero una vez por coche se quedaban sin traducir)
+          for (let j = i + 1; j < Math.min(ins.length, i + 32); j++) {
             const e = ins[j];
             if ((e.n === 'addi' || e.n === 'addic') && e.ra === r) { salida.push(((d.uimm << 16) + e.simm) >>> 0); break; }
             if (e.n === 'ori' && e.rd === r) { salida.push(((d.uimm << 16) | e.uimm) >>> 0); break; }
-            if ((e.n === 'addis' || e.n === 'addi') && e.rd === r) break;
+            const cl = claseFlujo(e);
+            if (cl) { if (r < 13) break; continue; }   // tras una llamada, los registros bajos ya no valen
+            if (e.rd === r && !/^(st|cmp|psq_st|dcb|icb|f|ps_|lf|psq_l)/.test(e.n)) break;   // otro valor en ese registro
+            if (e.ra === r && /^(and|or|xor|nor|nand|eqv|slw|srw|sraw|srawi|rlw|ext|cntlzw)/.test(e.n)) break;
           }
         }
       }
@@ -1599,6 +1863,21 @@
     const em = new G.gen.Emisor({ modo: 'memoria', dolphin: !!opciones.dolphin, imp: { fmaD: 0, fmaS: 0, tiempo: 0, mmioL: 0, mmioE: 0 }, ayu: { cvt: 0, psqL: 0, psqSt: 0, recip: 0, rsqrte: 0 } }, new G.wasm.Codigo(64));
     const S = G.gen.S;
     const funciones = new Map();
+    // Lo que lee y escribe cada instrucción que no es de salto, por su palabra (no depende de la dirección):
+    // { l, e, bien, sale }. Lo usa también el traductor (usosDe)
+    const usos = new Map();
+    const usosDe = (d) => {
+      let u = usos.get(d.ins);
+      if (u) return u;
+      const l = new Bits(), x = new Bits();
+      em.lee = l; em.escribe = x; em.c.n = 0; em.liberarTemporales();
+      const bien = em.instr(d);
+      if (!bien) l.add(d.rd).add(d.ra).add(d.rb);   // la hace Dolphin: sus registros, en la memoria
+      u = { l, e: x, bien, sale: !bien || (!!opciones.dolphin && d.n === 'mtmsr') };
+      usos.set(d.ins, u);
+      return u;
+    };
+    const entre = new Entre(ext);
     for (const e of orden) {
       const fn = recorrer(e, E, reclamos);
       const lee = new Bits(), escribe = new Bits(), callees = new Set();
@@ -1609,12 +1888,10 @@
       // ¿Lee el FPSCR (mcrfs o mffs)? Entonces sus instrucciones de coma flotante ponen FPRF (generador)
       // Un mffs que solo guarda el FPSCR para devolverlo después con mtfsf (floor de F-Zero GX) no lee FPRF.
       let fprf = false, conMffs = false, conMtfsf = false;
-      em.lee = lee; em.escribe = escribe;
       for (const b of fn.bloques) {
         if (b.inicio < min) min = b.inicio;
         if (b.fin > max) max = b.fin;
         for (const d of b.instrs) {
-          em.c.n = 0;
           const cl = claseFlujo(d);
           if (cl === 'llamada' || cl === 'condll') { escribe.add(S.LR); if (cl === 'llamada' || d.destino !== d.pc + 4) callees.add(d.destino); continue; }
           if (cl === 'ctrll') { lee.add(S.CTR); escribe.add(S.LR); indirecta = true; continue; }
@@ -1625,23 +1902,26 @@
           if (d.n === 'mtfsf') conMtfsf = true;
           if (d.n === '?' ) continue;
           if (opciones.dolphin && d.n === 'mtmsr') saleDolphin = true;
-          if (!em.instr(d)) noSoportadas++;
+          const u = usosDe(d);
+          lee.unir(u.l); escribe.unir(u.e);
+          if (!u.bien) noSoportadas++;
         }
         const t = b.term;
-        em.c.n = 0;
-        if (t.tipo === 'cond' || t.tipo === 'retcond' || t.tipo === 'ctrcond') em.condicion(t.d.bo, t.d.bi, true);
+        if (t.tipo === 'cond' || t.tipo === 'retcond' || t.tipo === 'ctrcond') { usosCondicion(t.d, lee); if (!(t.d.bo & 4)) escribe.add(S.CTR); }
         if (t.tipo === 'ret' || t.tipo === 'retcond') lee.add(S.LR);
         if (t.tipo === 'ctr' || t.tipo === 'ctrcond') { lee.add(S.CTR); indirecta = true; }   // puede salir al despachador
         if (t.tipo === 'error' || t.tipo === 'parar') puedeFallar = true;
         for (const s of b.sucs) if (fn.porDir.has(s)) { if (s <= b.inicio) bucle = true; } else { puedeFallar = true; if (E.has(s) || X.has(s) || (ext && ext(s))) callees.add(s); else indirecta = true; }
       }
       if (conMffs && !conMtfsf) fprf = true;
+      entre.apuntar(fn, usosDe, (a) => E.has(a) || X.has(a));
       const usados = lee.copia(); usados.unir(escribe);
       if (opciones.dolphin && (usados.w1 !== 0 || usados.w2 !== 0)) saleDolphin = true;   // F0 y F1: ranuras 32 a 95
       funciones.set(e, { inicio: e, min, max, rPropio: lee, wPropio: escribe, usados, callees: [...callees], indirecta,
         puedeFallar: puedeFallar || noSoportadas > 0, saleDolphin, fprf, rT: lee.copia(), wT: escribe.copia(), todo: indirecta, conservaLR: false, bucle });
     }
     em.lee = em.escribe = null;
+    entre.resolver(funciones, !!opciones.vueltaExacta);
     // transitivos (punto fijo)
     const NS = G.gen.NS;
     // Las de fuera (ext) ya tienen sus resúmenes transitivos hechos
@@ -1692,10 +1972,178 @@
       return null;
     };
 
-    return { funciones, rondas, materializar, funcionDe, enTexto };
+    // El cuerpo de la función que empieza en a (para ponerlo en línea), o null
+    const cuerpo = (a) => { const f = funciones.get(a >>> 0); return f ? materializar(f) : null; };
+    return { funciones, rondas, materializar, cuerpo, funcionDe, enTexto, usos, fugas: entre.fugas };
   }
 
-  G.analisis = { analizar, Bits };
+  // Lo que lee un salto condicional
+  function usosCondicion(d, l) {
+    const S = G.gen.S;
+    if (!(d.bo & 4)) l.add(S.CTR);
+    if (!(d.bo & 16)) l.add(S.CR + (d.bi >> 2));
+    return l;
+  }
+
+  // ------------------------------------------------------------------ ranuras vivas entre funciones (v0.95.3)
+  // Al volver de una función y antes de llamar a otra se guardaban todos los registros que había tocado, aunque nadie
+  // los fuera a leer (los temporales, los campos de CR de una comparación ya usada, LR y CTR). Ahora se sabe, de cada
+  // función: LE, lo que lee de quien la llama; T, lo que puede atravesarla sin que lo escriba; y VV, lo que hace falta
+  // a su vuelta: lo de la norma de llamadas de la consola (los que se conservan y los del resultado) más lo que de
+  // verdad leen después sus llamadas. En las llamadas y saltos a sitios que no se conocen, la norma.
+  const NORMA = {
+    // a la vuelta: r1 a r4, r13 a r31, f1, f14 a f31, CR2 a CR4, SO y OV
+    vuelta: () => { const b = new Bits(), S = G.gen.S; for (let r = 0; r < 32; r++) { if ((r >= 1 && r <= 4) || r >= 13) b.add(r); if (r === 1 || r >= 14) { b.add(S.F0 + r); b.add(S.F1 + r); } } for (let f = 2; f <= 4; f++) b.add(S.CR + f); return b.add(S.SO).add(S.OV); },
+    // lo que puede leer una función que no se conoce: además, los argumentos (r5 a r10, f2 a f8, CR6), r11, r12 y LR
+    entrada: () => { const b = NORMA.vuelta(), S = G.gen.S; for (let r = 5; r <= 12; r++) b.add(r); for (let r = 2; r <= 8; r++) { b.add(S.F0 + r); b.add(S.F1 + r); } return b.add(S.CR + 6).add(S.LR); },
+  };
+  // (Donde una función sale a un sitio que no se sabe, como un salto por CTR sin su tabla, ella guarda todo lo suyo; de quien
+  // la llama solo puede hacer falta lo de la norma. En rfi y en las instrucciones que no se conocen hace falta todo)
+  const DESCONOCIDA = -2, NINGUNA = -1;
+  // Una función, apuntada por bloques: [marcas (1 vuelve, 2 sale a no se sabe dónde), n.º de siguientes, siguientes..., n.º de
+  // saltos a otra función, funciones..., n.º de tramos, y del último tramo al primero: lo que lee (4), lo que deja
+  // pasar (4) y la llamada que lo precede]
+  class Entre {
+    constructor(ext) { this.ext = ext; this.num = new Map(); this.fns = []; this.dir = []; this.fugas = 0; }
+    numero(a) { let k = this.num.get(a); if (k === undefined) { k = this.dir.length; this.num.set(a, k); this.dir.push(a); } return k; }
+    apuntar(fn, usosDe, esFuncion) {
+      const S = G.gen.S, s = [], conocida = (a) => esFuncion(a) || !!(this.ext && this.ext(a));
+      for (const b of fn.bloques) {
+        const t = b.term;
+        let marcas = t.tipo === 'ret' || t.tipo === 'retcond' ? 1 : 0;
+        if (t.tipo === 'ctr' || t.tipo === 'ctrcond' || t.tipo === 'error' || t.tipo === 'parar') marcas |= 2;
+        const suc = [], cola = [];
+        for (const x of b.sucs) { const j = fn.porDir.get(x); if (j !== undefined) suc.push(j); else if (conocida(x)) cola.push(this.numero(x >>> 0)); else marcas |= 2; }
+        s.push(marcas, suc.length, ...suc, cola.length, ...cola, 0);
+        const iseg = s.length - 1;
+        let l = new Bits(), p = new Bits().todas(), n = 0;
+        // rfi vuelve al código que se interrumpió, en cualquier punto: ahí puede estar vivo todo, también lo que
+        // acaba de restaurar una función llamada (el cambio de contexto de la FPU)
+        if (t.tipo === 'error') l.todas();
+        const cierra = (llamada) => { s.push(l.w0, l.w1, l.w2, l.w3, p.w0, p.w1, p.w2, p.w3, llamada); n++; l = new Bits(); p = new Bits().todas(); };
+        if (t.tipo === 'cond' || t.tipo === 'retcond' || t.tipo === 'ctrcond') { if (!(t.d.bo & 4)) p.quitar(S.CTR); usosCondicion(t.d, l); }
+        if (t.tipo === 'ret' || t.tipo === 'retcond') l.add(S.LR);
+        if (t.tipo === 'ctr' || t.tipo === 'ctrcond') l.add(S.CTR);
+        for (let k = b.instrs.length - 1; k >= 0; k--) {
+          const d = b.instrs[k];
+          if (t.d === d) continue;
+          const cl = claseFlujo(d);
+          if (cl === 'llamada' || (cl === 'condll' && d.destino !== d.pc + 4)) cierra(conocida(d.destino) ? this.numero(d.destino >>> 0) : DESCONOCIDA);
+          else if (cl === 'condll') { l.quitar(S.LR); p.quitar(S.LR); }
+          else if (cl === 'ctrll' || cl === 'retll') { cierra(DESCONOCIDA); l.add(cl === 'ctrll' ? S.CTR : S.LR); }
+          else if (!cl) { const u = usosDe(d); l.antes(u.l, u.e); p.w0 &= ~u.e.w0; p.w1 &= ~u.e.w1; p.w2 &= ~u.e.w2; p.w3 &= ~u.e.w3; }
+        }
+        cierra(NINGUNA);
+        s[iseg] = n;
+      }
+      this.fns.push([this.numero(fn.inicio >>> 0), fn.bloques.length, Int32Array.from(s)]);
+    }
+    resolver(funciones, exacta) {
+      const S = G.gen.S, N = this.dir.length, LR3 = 1 << (S.LR & 31);   // LR, CTR y los CR están en la cuarta palabra
+      // LV: como LE, pero sin lo que solo podría leer una función desconocida. Un temporal que nadie ha
+      // escrito desde la última vuelta no es un argumento, así que para VV cuenta esta
+      const LE = new Int32Array(4 * N), LV = new Int32Array(4 * N), T = new Int32Array(4 * N), VV = new Int32Array(4 * N);
+      const pon = (V, k, b) => { V[4 * k] = b.w0; V[4 * k + 1] = b.w1; V[4 * k + 2] = b.w2; V[4 * k + 3] = b.w3; };
+      const norma = NORMA.vuelta(), entrada = NORMA.entrada();
+      const datos = new Array(N).fill(null), llamadores = Array.from({ length: N }, () => []);
+      for (const [k, nb, s] of this.fns) datos[k] = { nb, s, llama: null };
+      for (let k = 0; k < N; k++) {
+        if (datos[k]) { pon(VV, k, norma); continue; }
+        const g = this.ext && this.ext(this.dir[k]);
+        if (g && g.LE) { pon(LE, k, g.LE); pon(LV, k, g.LV); pon(T, k, g.T); pon(VV, k, g.VV); } else { pon(LE, k, entrada); pon(LV, k, norma); pon(T, k, new Bits().todas()); pon(VV, k, norma); }
+      }
+      let mayor = 0; for (const f of this.fns) mayor = Math.max(mayor, f[1]);
+      const vin = new Int32Array(4 * mayor), ini = new Int32Array(mayor);
+      let fugas = 0;
+      // Las vivas a la entrada de la función k con v a su vuelta (en ent). Con alLlamar, lo vivo tras cada llamada
+      const ent = new Int32Array(4);
+      const evaluar = (k, LE, entrada, v0, v1, v2, v3, alLlamar) => {
+        const { nb, s } = datos[k];
+        let p = 0;
+        for (let i = 0; i < nb; i++) { ini[i] = p; p += 2 + s[p + 1]; p += 1 + s[p]; p += 1 + 9 * s[p]; }
+        vin.fill(0, 0, 4 * nb);
+        const vuelta = (avisa) => {
+          let cambio = false;
+          for (let i = nb - 1; i >= 0; i--) {
+            let q = ini[i], a = 0, b = 0, c = 0, d = 0;
+            const marcas = s[q++];
+            for (let n = s[q++]; n; n--) { const j = 4 * s[q++]; a |= vin[j]; b |= vin[j + 1]; c |= vin[j + 2]; d |= vin[j + 3]; }
+            for (let n = s[q++]; n; n--) {
+              const g = s[q++], j = 4 * g;
+              if (avisa) avisa(g, v0, v1, v2, v3);
+              a |= LE[j] | (v0 & T[j]); b |= LE[j + 1] | (v1 & T[j + 1]); c |= LE[j + 2] | (v2 & T[j + 2]); d |= LE[j + 3] | (v3 & T[j + 3]);
+            }
+            if (marcas) { a |= v0; b |= v1; c |= v2; d |= v3; }
+            if (marcas & 2) { a |= entrada.w0; b |= entrada.w1; c |= entrada.w2; d |= entrada.w3; }
+            for (let n = s[q++]; n; n--, q += 9) {
+              a = (a & s[q + 4]) | s[q]; b = (b & s[q + 5]) | s[q + 1]; c = (c & s[q + 6]) | s[q + 2]; d = (d & s[q + 7]) | s[q + 3];
+              const g = s[q + 8];
+              if (g === NINGUNA) continue;
+              if (avisa) avisa(g, a, b, c, d);
+              if (g === DESCONOCIDA) { a |= entrada.w0; b |= entrada.w1; c |= entrada.w2; d |= entrada.w3; }
+              else { const j = 4 * g; a = (a & T[j]) | LE[j]; b = (b & T[j + 1]) | LE[j + 1]; c = (c & T[j + 2]) | LE[j + 2]; d = (d & T[j + 3]) | LE[j + 3]; }
+              d &= ~LR3;   // LR lo pone la llamada
+            }
+            const j = 4 * i;
+            if (a !== vin[j] || b !== vin[j + 1] || c !== vin[j + 2] || d !== vin[j + 3]) { vin[j] = a; vin[j + 1] = b; vin[j + 2] = c; vin[j + 3] = d; cambio = true; }
+          }
+          return cambio;
+        };
+        while (vuelta(null));
+        if (alLlamar) vuelta(alLlamar);
+        ent[0] = vin[0]; ent[1] = vin[1]; ent[2] = vin[2]; ent[3] = vin[3];
+      };
+      // a quién llama cada una
+      for (const [k] of this.fns) {
+        const l = new Set(), { nb, s } = datos[k];
+        for (let i = 0, q = 0; i < nb; i++) { q += 1; q += 1 + s[q]; for (let n = s[q++]; n; n--) l.add(s[q++]); for (let n = s[q++]; n; n--, q += 9) if (s[q + 8] >= 0) l.add(s[q + 8]); }
+        datos[k].llama = [...l];
+        for (const g of l) llamadores[g].push(k);
+      }
+      // LE y T, de abajo arriba: primero las llamadas (postorden) y otra vez quien llama si algo cambia
+      const orden = [], visto = new Uint8Array(N);
+      for (const [r] of this.fns) {
+        if (visto[r]) continue;
+        const pila = [[r, 0]]; visto[r] = 1;
+        while (pila.length) {
+          const t = pila[pila.length - 1], l = datos[t[0]].llama;
+          if (t[1] < l.length) { const g = l[t[1]++]; if (!visto[g] && datos[g]) { visto[g] = 1; pila.push([g, 0]); } } else { orden.push(t[0]); pila.pop(); }
+        }
+      }
+      const cola = (lista, f) => {
+        const en = new Uint8Array(N); let act = lista.slice(); for (const k of act) en[k] = 1;
+        while (act.length) { const sig = []; for (const k of act) { en[k] = 0; f(k, (g) => { if (!en[g] && datos[g]) { en[g] = 1; sig.push(g); } }); } act = sig; }
+      };
+      const guarda = (V, k) => { let c = false; for (let w = 0; w < 4; w++) { const x = V[4 * k + w] | ent[w]; if (x !== V[4 * k + w]) { V[4 * k + w] = x; c = true; } } return c; };
+      cola(orden, (k, otra) => {
+        evaluar(k, LE, entrada, 0, 0, 0, 0, null); let c = guarda(LE, k);
+        evaluar(k, LV, norma, 0, 0, 0, 0, null); c = guarda(LV, k) || c;
+        evaluar(k, LE, entrada, -1, -1, -1, -1, null); c = guarda(T, k) || c;
+        if (c) for (const g of llamadores[k]) otra(g);
+      });
+      // VV, de arriba abajo: lo vivo tras cada llamada es lo que necesita la función llamada a su vuelta. A las llamadas a sitios
+      // desconocidos les vale la norma: lo que leen de más después es basura que guardan en la pila las funciones con un
+      // número variable de argumentos (OSReport). Con `exacta` (pruebas), también eso, en todas
+      const des = new Int32Array(4), nor = [norma.w0, norma.w1, norma.w2, norma.w3];
+      cola(orden.slice().reverse(), (k, otra) => {
+        const j = 4 * k;
+        evaluar(k, LV, norma, VV[j], VV[j + 1], VV[j + 2], VV[j + 3], (g, a, b, c, d) => {
+          const v = [a, b, c, d];
+          if (g === DESCONOCIDA && !exacta) return;
+          if (g === DESCONOCIDA) { let mas = false; for (let w = 0; w < 4; w++) { const x = v[w] & ~nor[w] & ~des[w]; if (x) { des[w] |= x; mas = true; } } if (mas) for (const [h] of this.fns) { let y = false; for (let w = 0; w < 4; w++) { const x = VV[4 * h + w] | des[w]; if (x !== VV[4 * h + w]) { VV[4 * h + w] = x; y = true; } } if (y) otra(h); } return; }
+          let y = false;
+          for (let w = 0; w < 4; w++) { const x = VV[4 * g + w] | v[w]; if (x === VV[4 * g + w]) continue; if (datos[g]) { VV[4 * g + w] = x; y = true; } else fugas++; }
+          if (y) otra(g);
+        });
+      });
+      this.fugas = fugas; this.des = des;
+      const saca = (V, k) => { const b = new Bits(); b.w0 = V[4 * k]; b.w1 = V[4 * k + 1]; b.w2 = V[4 * k + 2]; b.w3 = V[4 * k + 3]; return b; };
+      for (const fn of funciones.values()) { const k = this.num.get(fn.inicio >>> 0); fn.LE = saca(LE, k); fn.LV = saca(LV, k); fn.T = saca(T, k); fn.VV = saca(VV, k); }
+      this.fns = null; this.num = null;
+    }
+  }
+
+  G.analisis = { analizar, Bits, NORMA, usosCondicion };
 })(globalThis.GC || (globalThis.GC = {}));
 
 'use strict';
@@ -1707,8 +2155,9 @@
 //                  si la función no es reducible, se usa 'bucle' para esa función.
 (function (G) {
   const { O, Codigo, Modulo } = G.wasm;
-  const { M, S, NS, Emisor, tipoRanura } = G.gen;
+  const { M, S, NS, Emisor, tipoRanura, GRUPO, CONSTANTE, LENTO, anfitrion, esTubo, BASE_RAM, sprDir } = G.gen;
   const { claseFlujo } = G.ppc;
+  const { Bits, NORMA } = G.analisis;
 
   // Mapa de dos niveles (v0.81.11): la RAM [0x80000000, +24 MB) en páginas de 4 KB. En M.MAPA, una
   // palabra por página con la dirección de su página del mapa (0: nada traducido en ella); cada página
@@ -1757,7 +2206,8 @@
     // Caché bloqueada y tubería de órdenes sin pasar por Dolphin (v0.81.13): en el módulo principal, con las bases
     // puestas, hwL y hwE hacen esos accesos y llaman a mmioL y mmioE para el resto; todo el código (y los módulos y
     // las continuaciones, que los importan como mmioL y mmioE) los usa a ellos
-    const hw = !enModulo && opciones.mmio !== false && opciones.hw !== false && !!(M.L1TAM || M.FIFO_PTR);
+    // Desde la v0.95.3, siempre que haya mmio: también hacen la RAM, que es lo que piden los tramos lentos (planTramo)
+    const hw = !enModulo && opciones.mmio !== false && opciones.hw !== false;
     const imp = {
       fmaD: mod.importarFunc('env', 'fmaD', ['f64', 'f64', 'f64'], ['f64']),
       fmaS: mod.importarFunc('env', 'fmaS', ['f64', 'f64', 'f64'], ['f64']),
@@ -1772,6 +2222,8 @@
       psqSt: mod.importarFunc('env', 'psqSt', ['i32', 'i32', 'i32', 'f64', 'f64'], []),
       recip: mod.importarFunc('env', 'recip', ['f64'], ['f64']),
       rsqrte: mod.importarFunc('env', 'rsqrte', ['f64'], ['f64']),
+      arregla: mod.importarFunc('env', 'arregla', ['i32', 'i32'], ['i32']),
+      vacia: mod.importarFunc('env', 'vacia', [], []),
     } : {
       cvt: mod.reservar(['i64', 'i32'], ['i32']),
       psqL: mod.reservar(['i32', 'i32', 'i32'], ['f64', 'f64']),
@@ -1780,6 +2232,7 @@
       rsqrte: mod.reservar(['f64'], ['f64']),
     };
     if (hw) { ayu.hwL = mod.reservar(['i32', 'i32'], ['i32']); ayu.hwE = mod.reservar(['i32', 'i32', 'i32'], []); }
+    if (!enModulo) { ayu.arregla = mod.reservar(['i32', 'i32'], ['i32']); ayu.vacia = mod.reservar([], []); }
     const impCodigo = hw ? Object.assign({}, imp, { mmioL: ayu.hwL, mmioE: ayu.hwE }) : imp;
     const tipoFunc = mod.tipo([], ['i32']);
     // excluir: funciones que no se traducen (para probar el respaldo con el intérprete)
@@ -1817,8 +2270,13 @@
     const propias = new Map(unidades.map((u) => [u.inicio, slotBase + u.k]));
     const slot = externas.length ? { get: (a) => { const v = propias.get(a); if (v !== undefined) return v; for (const t of externas) { const w = t.base.slot.get(a); if (w !== undefined) return w; } return undefined; } } : propias;
     // en un módulo, las funciones del DOL y de los otros módulos también se conocen (llamadas directas)
-    const anVista = funcExterna ? Object.assign({}, an, { funciones: { get: (a) => an.funciones.get(a) || funcExterna(a), has: (a) => an.funciones.has(a) || !!funcExterna(a) } }) : an;
-    const ctx = { dolphin: !!opciones.dolphin, mmio: opciones.mmio !== false, modo, pausa: opciones.pausa || 'bucles', fmaRapida: opciones.fmaRapida !== false, gqrRapido: opciones.gqrRapido !== false, nanPpc: opciones.nanPpc !== false, imp: impCodigo, ayu, tipoFunc, colas, flujo, textoLo, textoLen, an: anVista, indice,
+    const anVista = funcExterna ? Object.assign({}, an, { funciones: { get: (a) => an.funciones.get(a) || funcExterna(a), has: (a) => an.funciones.has(a) || !!funcExterna(a) },
+      cuerpo: (a) => { if (an.funciones.has(a)) return an.cuerpo(a); for (const t of externas) if (t.base.an.funciones.has(a)) return t.base.an.cuerpo(a); return null; } }) : an;
+    // enLinea: false para no poner hojas en línea; simples: false para no seguir los valores en precisión simple (pruebas)
+    // tramos: false para mirar la dirección en cada acceso a memoria, como antes de la v0.95.3 (pruebas)
+    // entre: false para guardar y dar por leídas todas las ranuras en cada llamada y vuelta, como antes de la v0.95.3 (pruebas)
+    const extra = { entre: opciones.entre !== false, enLinea: opciones.enLinea !== false, simplesNo: opciones.simples === false, tramos: opciones.tramos !== false && opciones.mmio !== false && opciones.hw !== false };
+    const ctx = { ...extra, usos: new Map(), cuerpos: new Map(), dolphin: !!opciones.dolphin, mmio: opciones.mmio !== false, modo, pausa: opciones.pausa || 'bucles', fmaRapida: opciones.fmaRapida !== false, gqrRapido: opciones.gqrRapido !== false, nanPpc: opciones.nanPpc !== false, imp: impCodigo, ayu, tipoFunc, colas, flujo, textoLo, textoLen, an: anVista, indice,
       // Llamadas de cola por la tabla: solo dentro de la misma instancia (a otra, cierran Safari, v0.81.7)
       colasTabla: colas && !enModulo,
       // Módulo (v0.81.19): las llamadas a funciones que no son suyas ni del DOL (las de otros módulos) buscan su
@@ -1830,7 +2288,7 @@
     // Lo que devuelve la traducción además del código: las casillas de cada función en el mapa (las pone el
     // anfitrión, ponerEnMapa: [dirección, casilla]) y lo que usan las continuaciones y las reanudaciones
     const resultado = (bytes, t2) => ({ bytes, analisis: an, estad: ctx.estad, ms: { analisis: t1 - t0, generar: t2 - t1, total: t2 - t0 }, textoLo, textoLen, paginas,
-      base: { dolphin: ctx.dolphin, mmio: ctx.mmio, nanPpc: ctx.nanPpc, modo, pausa: ctx.pausa, fmaRapida: ctx.fmaRapida, gqrRapido: ctx.gqrRapido, colas, flujo, textoLo, textoLen, an: anVista, slot, dinamicas: ctx.dinamicas },
+      base: { ...extra, usos: new Map(), cuerpos: new Map(), dolphin: ctx.dolphin, mmio: ctx.mmio, nanPpc: ctx.nanPpc, modo, pausa: ctx.pausa, fmaRapida: ctx.fmaRapida, gqrRapido: ctx.gqrRapido, colas, flujo, textoLo, textoLen, an: anVista, slot, dinamicas: ctx.dinamicas },
       mapa: unidades.map((u) => [u.inicio, slotBase + u.k]), nTabla: slotBase + unidades.length, propias, reubicable });
     // Solo el análisis (v0.81.17): lo que sale de la caché ya tiene su código, y para sus continuaciones basta
     // con esto (generar el código no cambia el análisis: lo único que lo toca, partir, va antes). La mitad de tiempo
@@ -1852,6 +2310,7 @@
       mod.exportar('cvt', 0, ayu.cvt); mod.exportar('psqL', 0, ayu.psqL); mod.exportar('psqSt', 0, ayu.psqSt);
       mod.exportar('recip', 0, ayu.recip); mod.exportar('rsqrte', 0, ayu.rsqrte);
       if (hw) { mod.exportar('hwL', 0, ayu.hwL); mod.exportar('hwE', 0, ayu.hwE); }
+      mod.exportar('arregla', 0, ayu.arregla); mod.exportar('vacia', 0, ayu.vacia);
       mod.datos.push({ offset: M.ESTADO + M.TABLAS, bytes: tablasEstimacion() });
     }
     mod.elementos.push({ offset: slotBase, global: globalBase, funcs: unidades.map((u) => indice.get(u.inicio)) });
@@ -1968,7 +2427,7 @@
     }
     bloques.sort((x, y) => (x === primero ? -1 : y === primero ? 1 : x.inicio - y.inicio));
     const pf = { inicio: A, bloques, porDir: new Map(bloques.map((b, i) => [b.inicio, i])),
-      usados: F.usados, wPropio: F.wPropio, rPropio: F.rPropio, fprf: F.fprf, conservaLR: false, hojaCorta: false };
+      usados: F.usados, wPropio: F.wPropio, rPropio: F.rPropio, VV: F.VV, fprf: F.fprf, conservaLR: false, hojaCorta: false };
     const mod = new Modulo();
     mod.importarMemoria('env', 'mem', tr.paginas, undefined, !!M.COMPARTIDA);
     mod.importarTabla('env', 'tabla', tr.nTabla);
@@ -2080,7 +2539,7 @@
       funciones++;
       nBloques += bloques.length;
       const pf = { inicio: F.inicio, bloques, porDir: new Map(bloques.map((b, i) => [b.inicio, i])), entradas: true,
-        usados: F.usados, wPropio: F.wPropio, rPropio: F.rPropio, fprf: F.fprf, conservaLR: false, hojaCorta: false };
+        usados: F.usados, wPropio: F.wPropio, rPropio: F.rPropio, VV: F.VV, fprf: F.fprf, conservaLR: false, hojaCorta: false };
       const idx = mod.reservar(['i32', 'i32'], ['i32']);
       const ctx = Object.assign({}, tr.base, { colas: false, colasTabla: false, imp, ayu, tipoFunc, indice: new Map(),
         estad: { funciones: 1, estructuradas: 0, bucle: 0, bloques: 0, instrucciones: 0, noSoportadas: 0 } });
@@ -2115,6 +2574,8 @@
       psqSt: mod.importarFunc('env', 'psqSt', ['i32', 'i32', 'i32', 'f64', 'f64'], []),
       recip: mod.importarFunc('env', 'recip', ['f64'], ['f64']),
       rsqrte: mod.importarFunc('env', 'rsqrte', ['f64'], ['f64']),
+      arregla: mod.importarFunc('env', 'arregla', ['i32', 'i32'], ['i32']),
+      vacia: mod.importarFunc('env', 'vacia', [], []),
     };
     return { imp, ayu };
   }
@@ -2138,18 +2599,27 @@
     // Reanudación: parámetros 0 (el bloque de entrada) y 1 (su dirección)
     if (fn.entradas) em.nParams = 2;
     const pcEntrada = () => { if (fn.entradas) c.get(1); else c.i32(fn.inicio | 0); };
-    const usados = [...fn.usados].sort((a, b) => a - b);
-    const wPropio = [...fn.wPropio].sort((a, b) => a - b);
+    // Las hojas pequeñas a las que llama van en línea: sus registros son también de esta función
+    const enLinea = llamadasEnLinea(ctx, fn);
+    const conFP = fn.usados.w1 !== 0 || fn.usados.w2 !== 0;
+    const bUsados = fn.usados.copia(), bEscritos = fn.wPropio.copia();
+    for (const q of enLinea.values()) { bUsados.unir(q.usados); bEscritos.unir(q.wPropio); }
+    ctx.estad.enLinea = (ctx.estad.enLinea || 0) + enLinea.size;
+    const usados = [...bUsados], wPropio = [...bEscritos];
+    const flujo = flujoDatos(ctx, fn, enLinea, bUsados.w1 !== 0 || bUsados.w2 !== 0 ? conFP : null);
+    // las vivas a la entrada: lo que se escribe antes de leerlo no se carga
+    const vivasEntrada = new Bits();
+    if (fn.entradas) for (const v of flujo.vivas) vivasEntrada.unir(v); else vivasEntrada.poner(flujo.vivas[0]);
     if (ctx.modo === 'locales') for (const s of usados) em.loc[s] = em.nuevoLocal(tipoRanura(s));
     const L = em.nuevoLocal('i32'), dc = em.nuevoLocal('i32'), tr = em.nuevoLocal('i32');
     em.dc = dc;   // mftb (generador, tiempoBase)
     // prólogo
-    for (const s of usados) em.cargarRanura(s);
+    for (const s of usados) if (vivasEntrada.has(s)) em.cargarRanura(s);
     c.i32(0); c.mem(O.i32_load, 2, M.ESTADO + M.DC); c.set(dc);
     if (fn.entradas) { c.get(0); c.set(L); }
     // Con Dolphin, una función con coma flotante y MSR[FP] a 0 la empieza Dolphin, que lanza la
     // excepción de FPU no disponible (el sistema guarda y cambia la FPU de cada hilo así).
-    if (ctx.dolphin && usados.some((s) => s >= S.F0 && s < S.CR)) {
+    if (ctx.dolphin && conFP) {
       c.i32(0); c.mem(O.i32_load, 2, M.ESTADO + M.MSR); c.i32(0x2000); c.op(O.i32_and); c.op(O.i32_eqz); c.si();
       c.i32(0); c.i32(2); c.mem(O.i32_store, 2, M.ESTADO + M.ERR); c.i32(0); pcEntrada(); c.mem(O.i32_store, 2, M.ESTADO + M.PC);
       pcEntrada(); c.op(O.return);
@@ -2165,13 +2635,11 @@
     // bucle y sale allí mismo. Guardar todas (una salida común) alargaba la vida de las ranuras que
     // el bucle no usa: más registros ocupados en el bucle y, en JSC, un 35 % más lento.
     const pausaBucles = ctx.pausa === 'bucles';
-    let vivas = null;
     const comprobar = (pc) => {
-      em.limpio.clear();
+      em.limpio.clear(); em.pendiente.clear();
       comprobarTiempo(c, ctx, dc, pausaBucles && (() => {
-        if (!vivas) vivas = vivasPorBloque(ctx, fn);
-        const v = vivas.get(pc >>> 0);
-        for (const s of wPropio) if (!v || ((v[s >>> 5] >>> (s & 31)) & 1)) em.guardarRanura(s);
+        const v = flujo.vivas[fn.porDir.get(pc >>> 0)];
+        for (const s of wPropio) if (v.has(s)) em.guardarRanura(s);
         c.i32(0); c.i32(4); c.mem(O.i32_store, 2, M.ESTADO + M.ERR);
         c.i32(0); c.i32(pc | 0); c.mem(O.i32_store, 2, M.ESTADO + M.PC);
         c.i32(pc | 0); c.op(O.return);
@@ -2190,8 +2658,9 @@
     const abrir = (tipo, et) => { if (tipo === 'loop') c.bucle(); else if (tipo === 'if') c.si(); else c.bloque(); etiquetas.push(et || {}); };
     const cerrar = () => { c.fin(); etiquetas.pop(); };
 
-    const guardarPropios = () => { for (const s of wPropio) em.guardarRanura(s); c.i32(0); c.get(dc); c.mem(O.i32_store, 2, M.ESTADO + M.DC); };
-        const salir = (empujaPc) => { guardarPropios(); empujaPc(); c.op(O.return); };
+    // Guarda en la memoria las ranuras escritas que hacen falta al salir (v: las vivas allí; sin v, todas) y el contador
+    const guardarPropios = (v) => { const q = em.aplaza; if (q && q.hecha && (!v || v.has(q.s))) em.materializarCr(); for (const s of wPropio) if (!v || v.has(s)) em.guardarRanura(s); c.i32(0); c.get(dc); c.mem(O.i32_store, 2, M.ESTADO + M.DC); };
+    const salir = (empujaPc, v) => { guardarPropios(v); empujaPc(); c.op(O.return); };
     const salirError = (pc, codigo) => {
       guardarPropios();
       c.i32(0); c.i32(codigo); c.mem(O.i32_store, 2, M.ESTADO + M.ERR);
@@ -2202,7 +2671,7 @@
     const irFuera = (dest) => {
       const idx = ctx.indice.get(dest >>> 0);
       const slot = idx === undefined ? ctx.slot.get(dest >>> 0) : undefined;
-      guardarPropios();
+      guardarPropios(vivasFuera(ctx, fn, dest, new Bits()));
       if (idx !== undefined) { if (ctx.colas) c.llamarCola(idx); else { c.llamar(idx); c.op(O.return); } }
       else if (slot !== undefined) { c.i32(slot); if (ctx.colasTabla) c.llamarIndCola(ctx.tipoFunc); else { c.llamarInd(ctx.tipoFunc); c.op(O.return); } }
       else { c.i32(dest | 0); c.op(O.return); }
@@ -2218,16 +2687,19 @@
     // Al salir a mitad de bloque, las instrucciones que quedan (ya descontadas) se devuelven al
     // contador: las hará otro (el despachador, el intérprete).
     const devolver = (k) => { if (k > 0) { c.get(dc); c.i32(k); c.op(O.i32_add); c.set(dc); } };
-    const comprobarVuelta = (ret, resto) => {
-      c.tee(tr); c.i32(ret | 0); c.op(O.i32_ne); c.si(); devolver(resto); guardarPropios(); c.get(tr); c.op(O.return); c.fin();
+    // desp: las ranuras vivas después de la llamada
+    const comprobarVuelta = (ret, resto, desp) => {
+      c.tee(tr); c.i32(ret | 0); c.op(O.i32_ne); c.si(); devolver(resto); guardarPropios(desp); c.get(tr); c.op(O.return); c.fin();
     };
-    const llamadaDirecta = (dest, ret, resto) => {
+    const llamadaDirecta = (dest, ret, resto, desp) => {
       const idx = ctx.indice.get(dest >>> 0);
       const g = ctx.an.funciones.get(dest >>> 0);
       const slot = idx === undefined ? ctx.slot.get(dest >>> 0) : undefined;   // otro módulo: por la tabla
-      if (idx === undefined && slot === undefined && ctx.dinamicas) { llamadaPorMapa(() => c.i32(dest | 0), ret, resto); return; }
+      if (idx === undefined && slot === undefined && ctx.dinamicas) { llamadaPorMapa(() => c.i32(dest | 0), ret, resto, desp); return; }
       if ((idx === undefined && slot === undefined) || !g) { devolver(resto); salir(() => c.i32(dest | 0)); return; }
-      for (const s of wPropio) if (g.rT.has(s) || g.wT.has(s)) em.guardarRanura(s, true);
+      // en la memoria, lo que la función puede leer o cambiar, si a partir de aquí alguien lo va a leer
+      const antes = desp.copia(); antesLlamada(ctx, g, antes);
+      for (const s of wPropio) if (ctx.entre ? g.LE.has(s) || (g.wT.has(s) && antes.has(s)) : g.rT.has(s) || g.wT.has(s)) em.guardarRanura(s, true);
       c.i32(0); c.get(dc); c.mem(O.i32_store, 2, M.ESTADO + M.DC);
       if (idx !== undefined) c.llamar(idx); else { c.i32(slot); c.llamarInd(ctx.tipoFunc); }
       // Una hoja que conserva LR solo vuelve a otro sitio si se ha pausado; una hoja corta con
@@ -2235,53 +2707,245 @@
       const sinComprobar = g.conservaLR && (ctx.pausa === 'no' || (ctx.pausa === 'bucles' && g.hojaCorta));
       if (sinComprobar) c.op(O.drop);
       recargar(g.wT);
-      if (!sinComprobar) comprobarVuelta(ret, resto);
+      if (!sinComprobar) comprobarVuelta(ret, resto, desp);
     };
     // Llamada por el mapa: el destino lo pone ponerDest (un local o una constante); sin traducir, vuelve con él.
     // Sin saber qué toca la función llamada: se guarda todo y se vuelve a cargar todo
-    function llamadaPorMapa(ponerDest, ret, resto) {
-      for (const s of wPropio) em.guardarRanura(s, true);
+    function llamadaPorMapa(ponerDest, ret, resto, desp) {
+      const antes = desp.copia(); antesLlamada(ctx, null, antes);
+      for (const s of wPropio) if (antes.has(s)) em.guardarRanura(s, true);
       c.i32(0); c.get(dc); c.mem(O.i32_store, 2, M.ESTADO + M.DC);
       const tidx = em.t('i32'), tpag = em.t('i32');
       buscarMapa(c, ponerDest, tidx, tpag);
-      c.tee(tidx); c.op(O.i32_eqz); c.si(); devolver(resto); guardarPropios(); ponerDest(); c.op(O.return); c.fin();   // destino sin traducir
+      c.tee(tidx); c.op(O.i32_eqz); c.si(); devolver(resto); guardarPropios(antes); ponerDest(); c.op(O.return); c.fin();   // destino sin traducir
       c.get(tidx); c.llamarInd(ctx.tipoFunc);
       recargar(null);
-      comprobarVuelta(ret, resto);
+      comprobarVuelta(ret, resto, desp);
     }
     // Llamada indirecta: el destino está en el local tdest.
-    const llamadaIndirecta = (tdest, ret, resto) => llamadaPorMapa(() => c.get(tdest), ret, resto);
+    const llamadaIndirecta = (tdest, ret, resto, desp) => llamadaPorMapa(() => c.get(tdest), ret, resto, desp);
 
     // --- código de un bloque (sin el terminal)
+    // Una instrucción que no es de salto: carga antes lo pendiente que lee y apunta los FPR en simple
+    const instruccion = (d) => {
+      const u = usosDe(ctx, d);
+      em.cargarPendientesDe(u.l);
+      const bien = em.instr(d);
+      if (em.simples && (u.e.w1 | u.e.w2)) simplesTras(d, em.simples, u.e);
+      return bien;
+    };
+    // Un tramo: instrucciones seguidas sin saltos ni salidas (y lo que ponen las hojas en línea: LR y su cuenta de
+    // ciclos). Cada base de sus accesos a memoria se comprueba una vez, entera; si alguna no está en la RAM ni en la
+    // caché bloqueada, sigue por una copia lenta de lo que queda, que mira cada dirección (v0.95.3)
+    const pieza = (x, plan) => {
+      em.liberarTemporales();
+      if (x.d === undefined) { em.W(S.LR, () => c.i32(x.lr)); descontar(x.cuenta); return; }
+      em.plan = plan; instruccion(x.d); em.plan = null;
+    };
+    const foto = () => ({ l: new Set(em.limpio), p: new Set(em.pendiente), s: em.simples ? em.simples.copia() : null });
+    const volverA = (f) => { em.limpio = new Set(f.l); em.pendiente = new Set(f.p); em.simples = f.s ? f.s.copia() : null; };
+    const tramo = (xs, K) => {
+      const n = xs.length;
+      const P = ctx.tramos ? planTramo(ctx, xs, K) : null;
+      if (!P) { for (const x of xs) pieza(x, null); return; }
+      const { planes } = P;
+      // los puntos con algo que comprobar tienen su entrada a la copia lenta; los de bases que se suponen en la RAM, no
+      const puntos = P.puntos.filter((p) => p.mira), libres = P.puntos.filter((p) => !p.mira);
+      let kl = 0;
+      const prepararLibres = (i) => { if (kl < libres.length && libres[kl].i === i) { em.cargarPendientesDe(libres[kl].bases); comprobarBases(libres[kl], null); kl++; } };
+      const rapida = (i) => {
+        const p = planes[i];
+        if (p && p.saltar) return;
+        // la tubería abierta se cierra antes de cualquier otro acceso que haga Dolphin
+        if (em.tuboN >= 0 && (p ? em.tuboN + p.tam > 480 || (p.modo === CONSTANTE && !esTubo(p.ea) && anfitrion(p.ea, p.tam) < 0) : xs[i].d !== undefined && ACCESOS[xs[i].d.n] !== undefined)) em.cerrarTubo();
+        if (p && p.cuatro) {
+          em.liberarTemporales(); if (p.guardar) { const l = new Bits(); for (const r of p.cuatro) l.add(r); em.cargarPendientesDe(l); }
+          em.plan = p; em.cuatro(p.guardar, p.cuatro, 0); em.plan = null; return;
+        }
+        pieza(xs[i], p);
+      };
+      em.sinCrudos();
+      if (!puntos.length) { for (let i = 0; i < n; i++) { prepararLibres(i); rapida(i); } em.cerrarTubo(); em.sinCrudos(); return; }
+      ctx.estad.tramos = (ctx.estad.tramos || 0) + 1; ctx.estad.puntos = (ctx.estad.puntos || 0) + puntos.length;
+      const FIN = {}, Le = puntos.map(() => ({})), fotos = [];
+      abrir('block', FIN);
+      for (let k = puntos.length - 1; k >= 0; k--) abrir('block', Le[k]);
+      for (let i = 0, k = 0; i < n; i++) {
+        if (k < puntos.length && puntos[k].i === i) {
+          em.cerrarTubo();
+          em.cargarPendientesDe(puntos[k].bases);
+          fotos.push(foto());
+          const et = Le[k];
+          comprobarBases(puntos[k], () => c.brIf(prof(et)));
+          k++;
+        }
+        prepararLibres(i);
+        rapida(i);
+      }
+      em.cerrarTubo(); em.sinCrudos();
+      const fin = foto();
+      c.br(prof(FIN));
+      for (let k = 0; k < puntos.length; k++) {
+        cerrar();
+        volverA(fotos[k]);
+        const hasta = k + 1 < puntos.length ? puntos[k + 1].i : n;
+        for (let i = puntos[k].i; i < hasta; i++) {
+          const p = planes[i];
+          if (em.tuboN >= 0 && p) em.cerrarTubo();
+          pieza(xs[i], !p ? null : p.modo === CONSTANTE && !p.psq ? p : PLAN_LENTO);
+        }
+        em.cerrarTubo();
+        if (k + 1 < puntos.length) em.cargarPendientesDe(puntos[k + 1].bases);
+      }
+      cerrar();
+      volverA(fin);
+    };
+    // Las direcciones de los grupos que empiezan en un punto y su comprobación, juntas en un solo salto
+    const comprobarBases = (p, aLento) => {
+      const base = (g) => {
+        em.R(g.reg); if (g.reg2 >= 0) { em.R(g.reg2); c.op(O.i32_add); }
+      };
+      let n = 0;
+      const o = () => { if (n++) c.op(O.i32_or); };
+      for (const g of p.grupos) {
+        g.local = em.tp('i32');
+        const dif = g.lo - g.off;
+        if (g.sinMirar) { base(g); if (dif) { c.i32(dif); c.op(O.i32_add); } c.i32(M.RAM_MASK); c.op(O.i32_and); c.set(g.local); continue; }
+        base(g); c.i32((dif + 0x80000000) | 0); c.op(O.i32_add); c.tee(g.local); c.i32(LIMITE_RAM - (g.hi - g.lo)); c.op(O.i32_gt_u); o();
+      }
+      const gqr = () => { c.i32(0); c.mem(O.i32_load, 2, sprDir(912)); c.i32(p.gqr); c.op(O.i32_and); };
+      if (p.gqr) { gqr(); o(); }
+      if (!n) return;
+      const mirar = p.grupos.filter((g) => !g.sinMirar);
+      if (!mirar.length) { aLento(); return; }
+      c.si();
+      n = 0;
+      for (const g of mirar) { c.get(g.local); c.i32(g.hi - g.lo); c.llamar(ctx.ayu.arregla); c.tee(g.local); c.i32(-1); c.op(O.i32_eq); o(); }
+      if (p.gqr) { gqr(); o(); }
+      etiquetas.push(null); aLento(); etiquetas.pop();
+      c.fin();
+    };
+    const descontar = (k) => { if (k) { c.get(dc); c.i32(k); c.op(O.i32_sub); c.set(dc); } };
+    // El cuerpo de una hoja en el sitio de la llamada (LR ya está puesto)
+    const cuerpoLlamado = (q) => {
+      const uno = q.bloques.length === 1, B = q.bloques, FIN = {}, Bk = B.map(() => ({}));
+      const ent = em.simples && q.fp && !uno ? new Array(B.length).fill(null) : null;
+      const despues = em.simples ? em.simples.copia() : null;
+      if (despues && q.fp) simplesCuerpo(ctx, q, despues, ent);
+      if (!uno) {
+        em.cargarPendientesDe(q.usados);   // dentro hay ramas: lo que toca, cargado antes
+        abrir('block', FIN);
+        for (let k = B.length - 1; k > 0; k--) abrir('block', Bk[k]);
+      }
+      for (let i = 0; i < B.length; i++) {
+        const b = B[i], t = b.term;
+        if (i) { cerrar(); if (ent) em.simples = ent[i] || new Bits(); }
+        if (!uno) em.limpio.clear();
+        descontar(b.cuenta);
+        tramo(b.instrs.filter((d) => t.d !== d).map((d) => ({ d })), null);
+        em.liberarTemporales();
+        const irA = (dest, final) => { const j = q.porDir.get(dest); if (!(final && j === i + 1)) c.br(prof(Bk[j])); };
+        if (t.tipo === 'cond' || t.tipo === 'retcond') {
+          em.cargarPendientesDe(usosCondicion(ctx, t.d));
+          em.condicion(t.d.bo, t.d.bi, true);
+          abrir('if'); if (t.tipo === 'cond') irA(t.destino, false); else c.br(prof(FIN)); cerrar();
+          irA(t.sigue, true);
+        } else if (t.tipo === 'salto') irA(t.destino, true);
+        else if (i < B.length - 1) c.br(prof(FIN));   // ret; el último cae al final
+      }
+      if (!uno) { cerrar(); em.limpio.clear(); }
+      em.simples = despues;
+    };
+
+    // La comparación del bloque que solo espera a su salto (la última que escribe el campo que mira, si nada más lo lee y
+    // no hay llamadas ni salidas entre medias): su campo de CR se calcula solo donde alguien lo lea después
+    const aplazable = (b) => {
+      const t = b.term;
+      if (!ctx.entre || (t.tipo !== 'cond' && t.tipo !== 'retcond') || (t.d.bo & 16) || (t.d.bi & 3) === 3) return null;
+      const s = S.CR + (t.d.bi >> 2);
+      for (let i = b.instrs.length - 1; i >= 0; i--) {
+        const d = b.instrs[i];
+        if (d === t.d) continue;
+        if (claseFlujo(d)) return null;
+        const u = usosDe(ctx, d);
+        if (u.sale || u.e.has(S.SO)) return null;
+        if (u.e.has(s)) {
+          const f = d.n === 'fcmpu' || d.n === 'fcmpo' || d.n.startsWith('ps_cmp');
+          if (f ? em.fprf : !(d.n.startsWith('cmp') || (!d.n.startsWith('cr') && !d.n.startsWith('mc') && d.n !== 'mtcrf' && !d.n.startsWith('st')))) return null;
+          const tipo = f ? 'f64' : 'i32';
+          return { d, s, a: em.tp(tipo), bl: em.tp(tipo), b: null, tipo: '', hecha: false };
+        }
+        if (u.l.has(s)) return null;
+      }
+      return null;
+    };
+
     const cuerpoBloque = (b) => {
-      em.limpio.clear();
-      if (b.cuenta) { c.get(dc); c.i32(b.cuenta); c.op(O.i32_sub); c.set(dc); }
+      em.limpio.clear(); em.pendiente.clear(); em.empezarBloque();
+      em.simples = flujo.simples ? flujo.simples[fn.porDir.get(b.inicio)].copia() : null;
+      descontar(b.cuenta);
       const n = b.instrs.length;
+      em.aplaza = aplazable(b);
+      // las vivas tras cada llamada del bloque
+      let desp = null;
+      for (let i = 0; i < n; i++) if (b.term.d !== b.instrs[i] && claseFlujo(b.instrs[i])) { desp = new Array(n); break; }
+      if (desp) {
+        const w = flujo.salidas(b);
+        for (let i = n - 1; i >= 0; i--) { const d = b.instrs[i]; if (b.term.d === d) continue; if (claseFlujo(d)) desp[i] = w.copia(); antesDe(ctx, d, w, enLinea, conFP); }
+      }
+      // Las instrucciones seguidas que no salen del bloque van juntas (tramo): sus accesos a memoria comprueban la
+      // dirección una vez por base. Las hojas en línea de un solo bloque son parte del tramo
+      const K = flujo.K ? flujo.K[fn.porDir.get(b.inicio)].copia() : new Constantes();
+      let lote = [];
+      const soltar = () => { if (lote.length) { tramo(lote, K); lote = []; } };
       for (let i = 0; i < n; i++) {
         const d = b.instrs[i];
         const esTerm = i === n - 1 && b.term.d === d;
         if (esTerm) break;
         const cl = claseFlujo(d);
+        if (ctx.tramos) {
+          if (!cl && !usosDe(ctx, d).sale) { lote.push({ d }); ctx.estad.instrucciones++; continue; }
+          const q = cl === 'llamada' ? enLinea.get(d.pc) : undefined;
+          if (q && q.bloques.length === 1 && !(ctx.dolphin && q.fp && !conFP)) {
+            const qb = q.bloques[0];
+            lote.push({ lr: (d.pc + 4) | 0, cuenta: qb.cuenta });
+            for (const x of qb.instrs) if (x !== qb.term.d) lote.push({ d: x });
+            ctx.estad.instrucciones++; continue;
+          }
+          soltar(); trasK(ctx, d, K, enLinea);
+        }
         em.liberarTemporales();
-        if (cl !== 'llamada' && cl !== 'condll') em.cargarPendientes();
         if (cl === 'llamada' || cl === 'condll') {
+          const q = cl === 'llamada' ? enLinea.get(d.pc) : undefined;
           em.W(S.LR, () => c.i32((d.pc + 4) | 0));
-          if (cl === 'llamada' || d.destino !== d.pc + 4) llamadaDirecta(d.destino, d.pc + 4, b.cuenta - (i + 1));
+          if (q) {
+            if (ctx.dolphin && q.fp && !conFP) {   // la FPU apagada: la hoja la empieza Dolphin, como en su entrada
+              c.i32(0); c.mem(O.i32_load, 2, M.ESTADO + M.MSR); c.i32(0x2000); c.op(O.i32_and); c.op(O.i32_eqz);
+              abrir('if'); devolver(b.cuenta - (i + 1)); salirError(q.inicio, 2); cerrar();
+            }
+            cuerpoLlamado(q);
+          } else if (cl === 'llamada' || d.destino !== d.pc + 4) {
+            llamadaDirecta(d.destino, d.pc + 4, b.cuenta - (i + 1), desp[i]);
+            if (em.simples) simplesInstr(ctx, d, em.simples, enLinea);
+          }
         } else if (cl === 'ctrll' || cl === 'retll') {
           const td = em.t('i32');
+          em.cargarPendientesDe(new Bits().add(cl === 'ctrll' ? S.CTR : S.LR));
           em.R(cl === 'ctrll' ? S.CTR : S.LR); c.i32(~3); c.op(O.i32_and); c.set(td);
           em.W(S.LR, () => c.i32((d.pc + 4) | 0));
-          llamadaIndirecta(td, d.pc + 4, b.cuenta - (i + 1));
+          llamadaIndirecta(td, d.pc + 4, b.cuenta - (i + 1), desp[i]);
+          if (em.simples) simplesInstr(ctx, d, em.simples, enLinea);
         } else {
           // Con Dolphin, mtmsr que activa las interrupciones (MSR[EE]) con una externa pendiente (decrementador,
           // externa o monitor): la hace Dolphin, que la atiende en ese punto, como su intérprete.
           if (ctx.dolphin && M.EXC && d.n === 'mtmsr') {
+            em.cargarPendientesDe(usosDe(ctx, d).l);
             em.R(d.rd); c.i32(0x8000); c.op(O.i32_and); c.si();
             c.i32(0); c.mem(O.i32_load, 2, M.EXC); c.i32(0x105); c.op(O.i32_and); c.si();
             devolver(b.cuenta - i); salirError(d.pc, 2);
             c.fin(); c.fin();
           }
-          if (!em.instr(d)) {
+          if (!instruccion(d)) {
             ctx.estad.noSoportadas++;
             devolver(b.cuenta - i);
             salirError(d.pc, 2);
@@ -2289,13 +2953,32 @@
         }
         ctx.estad.instrucciones++;
       }
+      soltar();
     };
 
     // --- terminal de un bloque; irA(dest, final) salta a otra dirección
     const terminal = (b, irA) => {
       const t = b.term;
       em.liberarTemporales();
-      em.cargarPendientes();
+      // Lo pendiente que hace falta en los locales: lo que lee el salto y lo vivo en los bloques a los que va. El
+      // resto ya está en la memoria, que es lo que vale en una salida
+      const falta = new Bits();
+      if (em.pendiente.size) {
+        if (t.tipo === 'cond' || t.tipo === 'retcond' || t.tipo === 'ctrcond') falta.unir(usosCondicion(ctx, t.d));
+        if (t.tipo === 'ret' || t.tipo === 'retcond') falta.add(S.LR);
+        if (t.tipo === 'ctr' || t.tipo === 'ctrcond') falta.add(S.CTR);
+        for (const j of flujo.sucs[fn.porDir.get(b.inicio)]) falta.unir(flujo.vivas[j]);
+        em.cargarPendientesDe(falta);
+      }
+      // Al escribir otro bloque dentro de esta rama, lo que se sabe de las ranuras es de ese camino: al volver, lo de aquí
+      const irAsin = irA;
+      irA = (dest, final) => {
+        const l = em.limpio, p = em.pendiente, s = em.simples, q = em.aplaza, j = fn.porDir.get(dest >>> 0);
+        em.limpio = new Set(l); em.pendiente = new Set(p);
+        if (q && j !== undefined) { if (flujo.vivas[j].has(q.s)) em.materializarCr(); em.aplaza = null; }
+        irAsin(dest, final);
+        em.limpio = l; em.pendiente = p; em.simples = s; em.aplaza = q;
+      };
       // Bucle de espera (como el «idle skip» de Dolphin): al volver a su principio, el resto de
       // la rebanada pasa sin trabajo y sale a Dolphin con ERR 5 (CoreTiming::Idle).
       const espera = ctx.dolphin && (t.tipo === 'salto' || t.tipo === 'cond') && t.destino === b.inicio && esEspera(b);
@@ -2309,7 +2992,7 @@
           irA(t.sigue, true); return;
         case 'ret': case 'retcond': {
           if (t.tipo === 'retcond') { em.condicion(t.d.bo, t.d.bi, true); abrir('if'); }
-          salir(() => { em.R(S.LR); c.i32(~3); c.op(O.i32_and); });
+          salir(() => { em.R(S.LR); c.i32(~3); c.op(O.i32_and); }, ctx.entre ? fn.VV : undefined);
           if (t.tipo === 'retcond') { cerrar(); irA(t.sigue, true); }
           return;
         }
@@ -2356,53 +3039,481 @@
     return { locales: em.locales.slice(), codigo: trozo(c.b.subarray(0, c.n)) };
   }
 
-  // Ranuras vivas a la entrada de cada bloque (análisis hacia atrás). Las salidas de la función,
-  // las llamadas y lo que no se sabe traducir cuentan como que lo leen todo.
-  function vivasPorBloque(ctx, fn) {
-    const B = fn.bloques, n = B.length, W4 = 4;
-    const em = new Emisor(Object.assign({}, ctx, { modo: 'memoria' }), new Codigo(256));
-    const todo = new Uint32Array(W4).fill(0xFFFFFFFF);
-    const lee = new Set(), escribe = new Set();
-    em.lee = lee; em.escribe = escribe;
-    const grabar = (f) => { lee.clear(); escribe.clear(); em.c.n = 0; em.liberarTemporales(); return f(); };
-    // por bloque: sucesores internos, si sale y una función que pasa las vivas de la salida a la entrada
-    const sucs = [], sale = new Uint8Array(n), pasos = [];
+  // Las ranuras que alguien puede leer a partir de la dirección pc, en la función que la contiene, o null (pruebas:
+  // las demás no tienen por qué estar bien en la memoria al salir allí). vuelta: las que hacen falta al volver ella
+  function vivasEn(tr, pc, vuelta) {
+    const hit = tr.base.an.funcionDe(pc);
+    if (!hit) return null;
+    const { fn, bloque: b } = hit;
+    if (vuelta) fn.VV = vuelta;
+    const nada = { fmaD: 0, fmaS: 0, tiempo: 0, mmioL: 0, mmioE: 0, cvt: 0, psqL: 0, psqSt: 0, recip: 0, rsqrte: 0, arregla: 0, vacia: 0 };
+    const ctx = Object.assign({}, tr.base, { imp: nada, ayu: nada, deVerdad: true, enLinea: false });
+    const f = flujoDatos(ctx, fn, new Map(), null), w = f.salidas(b);
+    for (let i = b.instrs.length - 1; i >= 0; i--) { const d = b.instrs[i]; if (b.term.d !== d) antesDe(ctx, d, w, new Map(), null); if (d.pc === (pc >>> 0)) break; }
+    return w;
+  }
+
+  // ------------------------------------------------------------------ accesos a memoria por grupos (v0.95.3)
+  // En la carrera de F-Zero GX, casi la mitad de las operaciones de WebAssembly eran de los accesos a memoria: en
+  // cada uno, sumar la base, mirar si la dirección es de la RAM, quitarle el espejo y girar los bytes; y los de la
+  // caché bloqueada, donde el juego hace sus cuentas, con una llamada. Ahora, por tramos sin saltos: los accesos con
+  // la misma base (también tras addi, mr y las formas con actualización) son un grupo, y se mira una vez.
+  const LIMITE_RAM = 0x01800000, SALTO_MAXIMO = 0x20000;
+  const PLAN_LENTO = { modo: LENTO };
+  // forma: d (base y desplazamiento) o x (base e índice); tam en bytes; g: guarda; p: psq
+  const ACCESOS = {};
+  const acc = (n, forma, tam, mas) => { ACCESOS[n] = Object.assign({ forma, tam, guarda: false, psq: false, varios: false }, mas); };
+  for (const [n, tam] of [['lwz', 4], ['lbz', 1], ['lhz', 2], ['lha', 2], ['lfs', 4], ['lfd', 8]]) { acc(n, 'd', tam); acc(n + 'u', 'd', tam); acc(n + 'x', 'x', tam); acc(n + 'ux', 'x', tam); }
+  for (const [n, tam] of [['stw', 4], ['stb', 1], ['sth', 2], ['stfs', 4], ['stfd', 8]]) { const m = { guarda: true }; acc(n, 'd', tam, m); acc(n + 'u', 'd', tam, m); acc(n + 'x', 'x', tam, m); acc(n + 'ux', 'x', tam, m); }
+  acc('lwbrx', 'x', 4); acc('lhbrx', 'x', 2); acc('stwbrx', 'x', 4, { guarda: true }); acc('sthbrx', 'x', 2, { guarda: true }); acc('stfiwx', 'x', 4, { guarda: true });
+  acc('lmw', 'd', 4, { varios: true }); acc('stmw', 'd', 4, { varios: true, guarda: true });
+  for (const [n, guarda] of [['psq_l', false], ['psq_st', true]]) { const m = { guarda, psq: true }; acc(n, 'd', 8, m); acc(n + 'u', 'd', 8, m); acc(n + 'x', 'x', 8, m); acc(n + 'ux', 'x', 8, m); }
+
+  // Los GPR con un valor que se sabe al traducir (lis, addi, ori, mr)
+  class Constantes {
+    constructor() { this.m = 0; this.v = new Int32Array(32); }
+    copia() { const k = new Constantes(); k.m = this.m; k.v.set(this.v); return k; }
+    sabe(r) { return ((this.m >>> r) & 1) !== 0; }
+    pon(r, x) { this.v[r] = x; this.m |= 1 << r; }
+    // la intersección con otra; true si cambia
+    cortar(o) { let m = this.m & o.m; for (let r = 0; r < 32; r++) if ((m >>> r) & 1 && this.v[r] !== o.v[r]) m &= ~(1 << r); const c = m !== this.m; this.m = m; return c; }
+  }
+  // El valor que deja d en su registro si se sabe: [registro, valor], o null
+  function constanteDe(d, K) {
+    const { rd, ra, rb } = d;
+    switch (d.n) {
+      case 'addi': return !ra ? [rd, d.simm] : K.sabe(ra) ? [rd, (K.v[ra] + d.simm) | 0] : null;
+      case 'addis': return !ra ? [rd, (d.uimm << 16) | 0] : K.sabe(ra) ? [rd, (K.v[ra] + (d.uimm << 16)) | 0] : null;
+      case 'ori': return K.sabe(rd) ? [ra, K.v[rd] | d.uimm] : null;
+      case 'oris': return K.sabe(rd) ? [ra, K.v[rd] | (d.uimm << 16)] : null;
+      case 'or': return !d.Rc && rd === rb && K.sabe(rd) ? [ra, K.v[rd]] : null;
+    }
+    return null;
+  }
+  // Las constantes tras una instrucción cualquiera
+  function trasK(ctx, d, K, enLinea) {
+    const cl = claseFlujo(d);
+    if (!cl) {
+      if (!K.m && d.n !== 'addis' && d.n !== 'addi') return;
+      const k = constanteDe(d, K); K.m &= ~usosDe(ctx, d).e.w0; if (k) K.pon(k[0], k[1]); return;
+    }
+    if (cl === 'llamada') { const q = enLinea.get(d.pc), g = q ? null : ctx.an.funciones.get(d.destino >>> 0); K.m &= q ? ~q.wPropio.w0 : g ? ~g.wT.w0 : 0; return; }
+    if (cl === 'condll' && d.destino === d.pc + 4) return;
+    K.m = 0;
+  }
+
+  // El plan de un tramo: para cada instrucción, cómo hace su acceso, y los puntos donde se comprueban las bases
+  // ({ i, grupos, gqr, bases }). null si no tiene accesos. K: las constantes a la entrada (se queda con las de la salida)
+  function planTramo(ctx, xs, K) {
+    const n = xs.length;
+    let hay = false;
+    for (let i = 0; i < n && !hay; i++) hay = xs[i].d !== undefined && ACCESOS[xs[i].d.n] !== undefined;
+    if (!hay) { if (K) for (const x of xs) if (x.d) { const k = constanteDe(x.d, K); K.m &= ~usosDe(ctx, x.d).e.w0; if (k) K.pon(k[0], k[1]); } return null; }
+    if (!K) K = new Constantes();
+    // valor de cada GPR: raíz (menos de 32, lo que había en ese registro a la entrada) y lo que se le ha sumado
+    const raiz = new Int32Array(32), mas = new Int32Array(32);
+    for (let r = 0; r < 32; r++) raiz[r] = r;
+    let sig = 32;
+    const grupos = new Map(), planes = new Array(n).fill(null);
+    const porPunto = new Map();
+    const punto = (i) => { let p = porPunto.get(i); if (!p) porPunto.set(i, p = { i, grupos: [], gqr: 0, bases: new Bits() }); return p; };
+    let gqrVale = true, gqrPunto = null;   // GQR0: float, comprobado en este punto
     for (let i = 0; i < n; i++) {
-      const b = B[i], t = b.term;
-      sucs.push(b.sucs.map((x) => fn.porDir.get(x >>> 0)).filter((j) => j !== undefined));
-      if (t.tipo !== 'salto' && t.tipo !== 'cond' || b.sucs.some((x) => !fn.porDir.has(x >>> 0))) sale[i] = 1;
-      const p = [];   // de atrás adelante: null = todo vivo, si no [lee, escribe]
-      const fija = () => [new Set(lee), new Set(escribe)];
-      if (t.tipo === 'cond' || t.tipo === 'retcond' || t.tipo === 'ctrcond') p.push(grabar(() => { em.condicion(t.d.bo, t.d.bi, true); return fija(); }));
+      const d = xs[i].d;
+      if (d === undefined) continue;   // LR y la cuenta de una hoja en línea
+      const a = ACCESOS[d.n];
+      if (a) {
+        const { ra, rb } = d;
+        let tam = a.varios ? 4 * (32 - d.rd) : a.psq && d.w ? 4 : a.tam;
+        let r0 = -1, r1 = -1, des = 0;   // base: r0 (+ r1) + des; r0 < 0, constante
+        if (a.forma === 'd') { des = a.psq ? d.d12 : d.simm; if (ra) { if (K.sabe(ra)) des = (des + K.v[ra]) | 0; else r0 = ra; } }
+        else {
+          if (ra) { if (K.sabe(ra)) des = K.v[ra]; else r0 = ra; }
+          if (K.sabe(rb)) des = (des + K.v[rb]) | 0; else if (r0 < 0) r0 = rb; else r1 = rb;
+        }
+        const q = a.psq ? d.i : 0;
+        if (a.psq && (q || !ctx.gqrRapido)) {
+          // otro GQR: su tipo se mira en cada acceso, como sin plan
+        } else if (r0 < 0) {
+          planes[i] = { modo: CONSTANTE, ea: des >>> 0, tam };
+          if ((a.varios || a.psq) && anfitrion(des, tam) < 0 && !(a.psq && a.guarda && esTubo(des >>> 0))) planes[i] = null;
+        } else {
+          let g = null, off = des;
+          if (r1 < 0) {
+            off = (mas[r0] + des) | 0;
+            const clave = raiz[r0];
+            g = grupos.get(clave);
+            if (g && (Math.max(g.hi, off + tam) - Math.min(g.lo, off) > SALTO_MAXIMO)) g = null;
+            if (!g) {
+              // la raíz es lo que había en un registro a la entrada del tramo: se comprueba allí; si no, aquí
+              const ini = clave < 32, reg = ini ? clave : r0;
+              g = { reg, reg2: -1, off: ini ? 0 : mas[r0], lo: off, hi: off + tam, local: -1, sinMirar: BASE_RAM.has(reg) };
+              grupos.set(clave, g);
+              const p = punto(ini ? 0 : i); p.grupos.push(g); p.bases.add(reg);
+            } else { if (off < g.lo) g.lo = off; if (off + tam > g.hi) g.hi = off + tam; }
+          } else {
+            g = { reg: r0, reg2: r1, off: 0, lo: off, hi: off + tam, local: -1, sinMirar: false };
+            const p = punto(i); p.grupos.push(g); p.bases.add(r0); p.bases.add(r1);
+          }
+          planes[i] = { modo: GRUPO, g, disp: off, tam };
+        }
+        const p = planes[i];
+        if (p && a.psq) {
+          if (!gqrVale) { gqrVale = true; gqrPunto = punto(i); } else if (!gqrPunto) gqrPunto = punto(0);
+          gqrPunto.gqr |= a.guarda ? 7 : 0x70000;
+          p.psq = true;
+        }
+      } else if (d.n === 'mtspr' && d.spr === 912) gqrVale = false;
+      // lo que deja en los registros
+      const e = usosDe(ctx, d).e.w0;
+      if (e) {
+        let nr = -1, nraiz = 0, nmas = 0;
+        const k = constanteDe(d, K);
+        if (!k) {
+          if (d.n === 'addi' && d.ra) { nr = d.rd; nraiz = raiz[d.ra]; nmas = (mas[d.ra] + d.simm) | 0; }
+          else if (d.n === 'or' && !d.Rc && d.rd === d.rb) { nr = d.ra; nraiz = raiz[d.rd]; nmas = mas[d.rd]; }
+          else if (a && a.forma === 'd' && d.n.endsWith('u') && !K.sabe(d.ra)) { nr = d.ra; nraiz = raiz[d.ra]; nmas = (mas[d.ra] + (a.psq ? d.d12 : d.simm)) | 0; }
+        }
+        const kra = a && a.forma === 'd' && d.n.endsWith('u') && K.sabe(d.ra) ? (K.v[d.ra] + (a.psq ? d.d12 : d.simm)) | 0 : null;
+        for (let m = e; m; m &= m - 1) { const r = 31 - Math.clz32(m & -m); raiz[r] = sig++; mas[r] = 0; }
+        K.m &= ~e;
+        if (k) K.pon(k[0], k[1]);
+        if (kra !== null) K.pon(d.ra, kra);
+        if (nr >= 0) { raiz[nr] = nraiz; mas[nr] = nmas; }
+      }
+    }
+    const puntos = [...porPunto.values()].sort((x, y) => x.i - y.i);
+    for (const p of puntos) p.mira = p.gqr !== 0 || p.grupos.some((g) => !g.sinMirar);
+    juntar(ctx, xs, planes);
+    return { planes, puntos };
+  }
+
+  // Las palabras seguidas en la memoria que un tramo lee o guarda por separado (los registros que una función guarda en la
+  // pila, las copias de vectores y matrices) van juntas, de cuatro en cuatro o de dos en dos, en el sitio de la primera.
+  // Solo se adelantan si nada de en medio toca esos registros ni puede tocar esa memoria
+  const JUNTAR_LEJOS = 28;
+  function juntar(ctx, xs, planes) {
+    const n = xs.length;
+    for (let i = 0; i < n; i++) {
+      const d = xs[i].d, p = planes[i];
+      if (d === undefined || p === null || p.modo !== GRUPO || p.saltar || (d.n !== 'lwz' && d.n !== 'stw')) continue;
+      const guardar = d.n === 'stw', g = p.g;
+      // candidatas: desplazamiento -> índice
+      const cand = new Map([[p.disp, i]]);
+      let leidos = 0, escritos = 0, tomados = 1 << d.rd;
+      for (let j = i + 1; j < n && j < i + JUNTAR_LEJOS; j++) {
+        const e = xs[j].d;
+        if (e === undefined) continue;
+        const q = planes[j], a = ACCESOS[e.n];
+        if (a) {
+          if (q !== null && q.modo === GRUPO && q.g === g && e.n === d.n && !q.saltar && !cand.has(q.disp) && ((q.disp - p.disp) & 3) === 0) {
+            const bit = 1 << e.rd;
+            const vale = guardar ? !(escritos & bit) : !((leidos | escritos | tomados) & bit);
+            if (vale && Math.abs(q.disp - p.disp) <= 12) { cand.set(q.disp, j); tomados |= bit; if (guardar) continue; continue; }
+          }
+          // otro acceso: una lectura no estorba a las lecturas; lo demás, solo si es del mismo grupo y no se pisa
+          const lejos = q !== null && q.modo === GRUPO && q.g === g && (q.disp + q.tam <= p.disp - 12 || q.disp >= p.disp + 16);
+          const lee = !a.guarda && !guardar;
+          if (!lee && !lejos) break;
+        }
+        const u = usosDe(ctx, e);
+        if (u.sale || e.n === 'dcbz') break;
+        leidos |= u.l.w0; escritos |= u.e.w0;
+      }
+      if (cand.size < 2) continue;
+      let mejor = null;
+      for (let o = p.disp - 12; o <= p.disp && !mejor; o += 4) if (cand.has(o) && cand.has(o + 4) && cand.has(o + 8) && cand.has(o + 12)) mejor = [o, 4];
+      if (!mejor) for (const o of [p.disp, p.disp - 4]) if (cand.has(o) && cand.has(o + 4)) { mejor = [o, 2]; break; }
+      if (!mejor) continue;
+      const is = []; for (let k = 0; k < mejor[1]; k++) is.push(cand.get(mejor[0] + 4 * k));
+      const regs = is.map((k) => xs[k].d.rd);
+      for (const k of is) if (k !== i) planes[k] = { modo: GRUPO, g, disp: planes[k].disp, tam: 4, saltar: true };
+      planes[i] = { modo: GRUPO, g, disp: mejor[0], tam: 4 * mejor[1], cuatro: regs, guardar, crudo: false };
+      ctx.estad.juntas = (ctx.estad.juntas || 0) + 1;
+    }
+    // copias: lo que se lee y se guarda tal cual en el tramo no se gira para guardarlo
+    for (let i = 0; i < n; i++) {
+      const d = xs[i].d, p = planes[i];
+      if (d === undefined || p === null || p.saltar || p.modo === LENTO) continue;
+      const regs = p.cuatro && !p.guardar ? p.cuatro : d.n === 'lwz' && !p.cuatro ? [d.rd] : null;
+      if (!regs) continue;
+      let m = 0; for (const r of regs) m |= 1 << r;
+      for (let j = i + 1; j < n; j++) {
+        const e = xs[j].d, q = planes[j];
+        if (e === undefined) continue;
+        if (q !== null && q.saltar) { if (e.n === 'lwz' && (m >>> e.rd) & 1 && !regs.includes(e.rd)) break; continue; }
+        if (q !== null && q.guardar && q.cuatro && q.cuatro.length === regs.length && q.cuatro.every((r, k) => r === regs[k])) { p.crudo = true; break; }
+        if (q !== null && regs.length === 1 && e.n === 'stw' && !q.cuatro && e.rd === regs[0]) { p.crudo = true; break; }
+        const w = q !== null && q.cuatro && !q.guardar ? q.cuatro.reduce((a, r) => a | (1 << r), 0) : usosDe(ctx, e).e.w0;
+        if (w & m) break;
+      }
+    }
+  }
+
+  // ------------------------------------------------------------------ análisis de una función (v0.95.3)
+  // Lo que lee y escribe una instrucción que no es de salto ({ l, e, sale }; sale: puede volver a Dolphin sin
+  // acabarla), por su palabra: no depende de la dirección
+  function usosDe(ctx, d) {
+    let u = ctx.usos.get(d.ins);
+    if (u) return u;
+    let em = ctx.emUsos;
+    if (!em) {
+      em = ctx.emUsos = new Emisor(Object.assign({}, ctx, { modo: 'memoria' }), new Codigo(256));
+      em.vacio = new Bits();
+    }
+    const l = new Bits(), e = new Bits();
+    em.lee = l; em.escribe = e; em.c.n = 0; em.liberarTemporales();
+    const bien = em.instr(d);
+    if (!bien) l.add(d.rd).add(d.ra).add(d.rb);
+    u = { l, e, bien, sale: !bien || (ctx.dolphin && d.n === 'mtmsr') };
+    ctx.usos.set(d.ins, u);
+    return u;
+  }
+  function usosCondicion(ctx, d) {
+    const l = new Bits();
+    if (!(d.bo & 4)) l.add(S.CTR);
+    if (!(d.bo & 16)) l.add(S.CR + (d.bi >> 2));
+    return l;
+  }
+
+  // Qué FPR tienen un valor de precisión simple después de la instrucción d (X: Bits, se cambia)
+  function simplesTras(d, X, e) {
+    const F0 = S.F0, F1 = S.F1, rd = d.rd, ra = d.ra, rb = d.rb, rc = d.rc;
+    const pon = (s, v) => { if (v) X.add(s); else X.quitar(s); };
+    switch (d.n) {
+      case 'lfs': case 'lfsu': case 'lfsx': case 'lfsux':
+      case 'psq_l': case 'psq_lu': case 'psq_lx': case 'psq_lux':
+      case 'fadds': case 'fsubs': case 'fmuls': case 'fdivs': case 'fmadds': case 'fmsubs': case 'fnmadds': case 'fnmsubs': case 'frsp':
+      case 'ps_sum0': case 'ps_sum1': case 'ps_muls0': case 'ps_muls1': case 'ps_madds0': case 'ps_madds1': case 'ps_div': case 'ps_sub':
+      case 'ps_add': case 'ps_mul': case 'ps_msub': case 'ps_madd': case 'ps_nmsub': case 'ps_nmadd': case 'ps_rsqrte':
+        X.add(F0 + rd); X.add(F1 + rd); return;
+      case 'fres': { const v = X.has(F0 + rb); pon(F0 + rd, v); pon(F1 + rd, v); return; }
+      case 'ps_res': case 'ps_neg': case 'ps_mr': case 'ps_abs': case 'ps_nabs': { const a = X.has(F0 + rb), b = X.has(F1 + rb); pon(F0 + rd, a); pon(F1 + rd, b); return; }
+      case 'ps_sel': { const a = X.has(F0 + rc) && X.has(F0 + rb), b = X.has(F1 + rc) && X.has(F1 + rb); pon(F0 + rd, a); pon(F1 + rd, b); return; }
+      case 'ps_merge00': { const a = X.has(F0 + ra), b = X.has(F0 + rb); pon(F0 + rd, a); pon(F1 + rd, b); return; }
+      case 'ps_merge01': { const a = X.has(F0 + ra), b = X.has(F1 + rb); pon(F0 + rd, a); pon(F1 + rd, b); return; }
+      case 'ps_merge10': { const a = X.has(F1 + ra), b = X.has(F0 + rb); pon(F0 + rd, a); pon(F1 + rd, b); return; }
+      case 'ps_merge11': { const a = X.has(F1 + ra), b = X.has(F1 + rb); pon(F0 + rd, a); pon(F1 + rd, b); return; }
+      case 'fmr': case 'fneg': case 'fabs': case 'fnabs': pon(F0 + rd, X.has(F0 + rb)); return;
+      case 'fsel': pon(F0 + rd, X.has(F0 + rc) && X.has(F0 + rb)); return;
+    }
+    X.w1 &= ~e.w1; X.w2 &= ~e.w2;
+  }
+
+  // Llamadas en línea: el cuerpo de una hoja corta (sin llamadas ni bucles) de pocas instrucciones se repite en
+  // quien la llama, con sus registros en los locales de quien la llama. Sin eso, cada llamada guarda en la memoria
+  // lo que la hoja toca, lo carga en la hoja, lo guarda al salir y lo vuelve a cargar: en la carrera de F-Zero GX,
+  // hojas como la que copia una matriz (17 instrucciones) o las que guardan y devuelven los registros costaban más
+  // en eso que en su trabajo. Hace lo mismo y en el mismo orden: LR, la cuenta de ciclos de cada bloque y la
+  // comprobación de la FPU (si quien llama no la hace), y la hoja sigue teniendo su propia función.
+  const EN_LINEA_UN_BLOQUE = 48, EN_LINEA_VARIOS = 40, EN_LINEA_BLOQUES = 10, EN_LINEA_TOTAL = 1500;
+  function cuerpoEnLinea(ctx, dest) {
+    dest >>>= 0;
+    let r = ctx.cuerpos.get(dest);
+    if (r !== undefined) return r;
+    r = null;
+    const g = ctx.an.funciones.get(dest);
+    if (g && g.hojaCorta && !g.fprf && ((g.max - g.min) >>> 2) <= EN_LINEA_UN_BLOQUE) {
+      const m = ctx.an.cuerpo(dest);
+      let n = 0, vale = !!m && m.bloques.length <= EN_LINEA_BLOQUES;
+      if (vale) for (const b of m.bloques) {
+        n += b.instrs.length;
+        const t = b.term.tipo;
+        if (t !== 'ret' && t !== 'retcond' && t !== 'salto' && t !== 'cond') vale = false;
+        for (const x of b.sucs) if (!m.porDir.has(x) || x <= b.inicio) vale = false;
+        for (const d of b.instrs) if (b.term.d !== d && (claseFlujo(d) || usosDe(ctx, d).sale)) vale = false;
+      }
+      if (vale && n <= (m.bloques.length === 1 ? EN_LINEA_UN_BLOQUE : EN_LINEA_VARIOS)) {
+        r = { inicio: dest, bloques: m.bloques, porDir: m.porDir, n, usados: g.usados, wPropio: g.wPropio, fp: g.usados.w1 !== 0 || g.usados.w2 !== 0, lee: null, pasa: null };
+        // lo que lee de fuera y lo que la atraviesa sin escribirlo, para las ranuras vivas de quien la llama
+        const nb = m.bloques.length;
+        for (const fuera of [false, true]) {
+          const vin = new Array(nb);
+          for (let i = nb - 1; i >= 0; i--) {
+            const b = m.bloques[i], v = new Bits();
+            if (fuera && (b.term.tipo === 'ret' || b.term.tipo === 'retcond')) v.todas();
+            for (const x of b.sucs) v.unir(vin[m.porDir.get(x)]);
+            if (b.term.tipo === 'cond' || b.term.tipo === 'retcond') { const u = usosCondicion(ctx, b.term.d); if (!(b.term.d.bo & 4)) v.quitar(S.CTR); v.unir(u); }
+            for (let k = b.instrs.length - 1; k >= 0; k--) { const d = b.instrs[k]; if (b.term.d === d) continue; const u = usosDe(ctx, d); v.antes(u.l, u.e); }
+            vin[i] = v;
+          }
+          if (fuera) r.pasa = vin[0]; else r.lee = vin[0];
+        }
+      }
+    }
+    ctx.cuerpos.set(dest, r);
+    return r;
+  }
+  // Los FPR en simple tras pasar por el cuerpo de una hoja (X: los de la entrada; se cambia). Con `entradas`, deja
+  // ahí los de la entrada de cada uno de sus bloques
+  function simplesCuerpo(ctx, r, X, entradas) {
+    const nb = r.bloques.length, vin = new Array(nb).fill(null);
+    vin[0] = X.copia();
+    let fin = null;
+    const llega = (v, Y) => { if (v) v.cortar(Y); return v || Y.copia(); };
+    for (let i = 0; i < nb; i++) {
+      if (!vin[i]) continue;   // no se llega
+      if (entradas) entradas[i] = vin[i].copia();
+      const b = r.bloques[i], Y = vin[i].copia();
+      for (const d of b.instrs) if (b.term.d !== d) simplesTras(d, Y, usosDe(ctx, d).e);
+      for (const x of b.sucs) { const j = r.porDir.get(x); vin[j] = llega(vin[j], Y); }
+      if (b.term.tipo === 'ret' || b.term.tipo === 'retcond') fin = llega(fin, Y);
+    }
+    X.poner(fin);
+  }
+
+  // Las llamadas de fn que van en línea: Map(dirección de la llamada -> cuerpo). Con un tope de instrucciones
+  function llamadasEnLinea(ctx, fn) {
+    const r = new Map();
+    if (ctx.enLinea === false) return r;
+    let total = 0;
+    for (const b of fn.bloques) for (const d of b.instrs) {
+      if (claseFlujo(d) !== 'llamada' || (d.destino >>> 0) === (fn.inicio >>> 0)) continue;
+      const q = cuerpoEnLinea(ctx, d.destino);
+      if (!q || total + q.n > EN_LINEA_TOTAL || (q.bloques[0] && fn.fprf && q.fp)) continue;
+      total += q.n; r.set(d.pc, q);
+    }
+    return r;
+  }
+
+  // Flujo de datos de una función: las ranuras vivas a la entrada de cada bloque (las salidas de la función, las
+  // llamadas y lo que puede volver a Dolphin las leen todas) y los FPR en simple a la entrada de cada bloque
+  function flujoDatos(ctx, fn, enLinea, conFP) {
+    const B = fn.bloques, n = B.length;
+    const sucs = B.map((b) => b.sucs.map((x) => fn.porDir.get(x >>> 0)).filter((j) => j !== undefined));
+    const vin = B.map(() => new Bits()), v = new Bits();
+    // por bloque, de una vez: f(vivas a la salida) = (vivas y pasa) o lee
+    const lee = new Array(n), pasa = new Array(n);
+    // lo que hace falta al salir de la función desde un bloque (además de lo de sus siguientes): a la vuelta, lo que
+    // necesitan sus llamadas (VV); en un salto a otra función, lo que lee y lo que la atraviesa; a un sitio que no se
+    // sabe, todo
+    const fuera = B.map((b) => {
+      const w = new Bits(), t = b.term;
+      if (!ctx.entre) {
+        if ((t.tipo !== 'salto' && t.tipo !== 'cond') || b.sucs.some((x) => !fn.porDir.has(x >>> 0)) || (ctx.dolphin && t.destino === b.inicio && esEspera(b))) w.todas();   // un bucle de espera sale a Dolphin en cada vuelta
+        return w;
+      }
+      if (t.tipo === 'ret' || t.tipo === 'retcond') w.poner(fn.VV); else if (t.tipo !== 'salto' && t.tipo !== 'cond') { if (ctx.deVerdad && t.tipo !== 'error') { w.unir(NORMA.entrada()); w.unir(fn.VV); } else w.todas(); }
+      for (const x of b.sucs) if (!fn.porDir.has(x >>> 0)) vivasFuera(ctx, fn, x, w);
+      return w;
+    });
+    // de las vivas al salir del bloque a las de antes de su salto
+    const terminal = (b, w) => {
+      const t = b.term;
+      if (t.tipo === 'cond' || t.tipo === 'retcond' || t.tipo === 'ctrcond') { const u = usosCondicion(ctx, t.d); if (!(t.d.bo & 4)) w.quitar(S.CTR); w.unir(u); }
+      if (t.tipo === 'ret' || t.tipo === 'retcond') w.add(S.LR);
+      if (t.tipo === 'ctr' || t.tipo === 'ctrcond') w.add(S.CTR);
+      return w;
+    };
+    const retro = (b, w) => {
+      const t = b.term;
+      terminal(b, w);
       for (let k = b.instrs.length - 1; k >= 0; k--) {
         const d = b.instrs[k];
-        if (k === b.instrs.length - 1 && t.d === d) continue;
-        const cl = G.ppc.claseFlujo(d);
-        if (cl) { p.push(null); continue; }
-        p.push(grabar(() => (em.instr(d) ? fija() : null)));
+        if (t.d === d) continue;
+        antesDe(ctx, d, w, enLinea, conFP);
       }
-      pasos.push(p);
-    }
-    em.lee = em.escribe = null;
-    const vin = B.map(() => new Uint32Array(W4));
+      return w;
+    };
+    for (let i = 0; i < n; i++) { lee[i] = retro(B[i], new Bits()); pasa[i] = retro(B[i], new Bits().todas()); }
     let cambio = true;
-    const v = new Uint32Array(W4);
     while (cambio) {
       cambio = false;
       for (let i = n - 1; i >= 0; i--) {
-        if (sale[i]) v.set(todo); else v.fill(0);
-        for (const j of sucs[i]) for (let w = 0; w < W4; w++) v[w] |= vin[j][w];
-        for (const x of pasos[i]) {
-          if (x === null) { v.set(todo); continue; }
-          for (const s of x[1]) v[s >>> 5] &= ~(1 << (s & 31));
-          for (const s of x[0]) v[s >>> 5] |= 1 << (s & 31);
-        }
-        for (let w = 0; w < W4; w++) if (v[w] !== vin[i][w]) { vin[i].set(v); cambio = true; break; }
+        v.poner(fuera[i]); for (const j of sucs[i]) v.unir(vin[j]);
+        v.pasar(pasa[i], lee[i]);
+        if (!v.igual(vin[i])) { vin[i].poner(v); cambio = true; }
       }
     }
-    const m = new Map();
-    B.forEach((b, i) => m.set(b.inicio >>> 0, vin[i]));
-    return m;
+    // simples: hacia delante, la intersección de lo que llega. En una reanudación se puede entrar por cualquier bloque
+    let sin = null;
+    if (conFP !== null && ctx.simplesNo !== true) {
+      sin = new Array(n).fill(null);
+      if (fn.entradas) for (let i = 0; i < n; i++) sin[i] = new Bits();
+      else {
+        sin[0] = new Bits();
+        const pend = [0], en = new Uint8Array(n); en[0] = 1;
+        while (pend.length) {
+          const i = pend.shift(); en[i] = 0;
+          const X = sin[i].copia();
+          for (const d of B[i].instrs) if (B[i].term.d !== d) simplesInstr(ctx, d, X, enLinea);
+          for (const j of sucs[i]) {
+            let c = false;
+            if (!sin[j]) { sin[j] = X.copia(); c = true; } else c = sin[j].cortar(X);
+            if (c && !en[j]) { en[j] = 1; pend.push(j); }
+          }
+        }
+        for (let i = 0; i < n; i++) if (!sin[i]) sin[i] = new Bits();
+      }
+    }
+    // constantes: hacia delante, como los simples. En una reanudación, ninguna
+    let kin = null;
+    if (ctx.tramos && !fn.entradas && n > 1) {
+      let lis = false;
+      for (let i = 0; i < n && !lis; i++) for (const d of B[i].instrs) if (d.n === 'addis' && !d.ra) { lis = true; break; }
+      if (lis) {
+        kin = new Array(n).fill(null); kin[0] = new Constantes();
+        const pend = [0], en = new Uint8Array(n); en[0] = 1;
+        while (pend.length) {
+          const i = pend.shift(); en[i] = 0;
+          const X = kin[i].copia();
+          for (const d of B[i].instrs) if (B[i].term.d !== d) trasK(ctx, d, X, enLinea);
+          for (const j of sucs[i]) {
+            let c = false;
+            if (!kin[j]) { kin[j] = X.copia(); c = true; } else c = kin[j].cortar(X);
+            if (c && !en[j]) { en[j] = 1; pend.push(j); }
+          }
+        }
+        for (let i = 0; i < n; i++) if (!kin[i]) kin[i] = new Constantes();
+      }
+    }
+    // las vivas de un bloque antes de su salto (después de su última instrucción)
+    const salidas = (b) => { const i = fn.porDir.get(b.inicio), w = fuera[i].copia(); for (const j of sucs[i]) w.unir(vin[j]); return terminal(b, w); };
+    return { vivas: vin, simples: sin, sucs, K: kin, salidas };
+  }
+  // Las vivas antes de una llamada a g (null, a no se sabe quién) a partir de las de después (w, se cambia)
+  let NORMA_ENTRADA = null;
+  function antesLlamada(ctx, g, w) {
+    if (!ctx.entre) { w.todas(); return; }
+    if (g) w.pasar(g.T, g.LE); else w.unir(NORMA_ENTRADA || (NORMA_ENTRADA = NORMA.entrada()));
+  }
+  // Lo que hace falta al saltar desde fn a la dirección x, que no es suya (w, se le suma)
+  function vivasFuera(ctx, fn, x, w) {
+    const g = ctx.entre ? ctx.an.funciones.get(x >>> 0) : undefined;
+    if (!g || !fn.VV) return w.todas();
+    const v = fn.VV.copia(); v.pasar(g.T, g.LE); w.unir(v); return w;
+  }
+  // Las ranuras vivas antes de la instrucción d, a partir de las de después (w, se cambia)
+  function antesDe(ctx, d, w, enLinea, conFP) {
+    const cl = claseFlujo(d);
+    if (cl === 'llamada') {
+      const q = enLinea.get(d.pc);
+      if (q && (!q.fp || conFP || ctx.entre)) { w.pasar(q.pasa, q.lee); w.quitar(S.LR); return; }
+      const g = ctx.entre ? ctx.an.funciones.get(d.destino >>> 0) : undefined;
+      if (g) antesLlamada(ctx, g, w); else if (ctx.entre && ctx.dinamicas) antesLlamada(ctx, null, w); else w.todas();
+      w.quitar(S.LR); return;
+    }
+    if (cl === 'condll' && d.destino === d.pc + 4) { w.quitar(S.LR); return; }
+    if (cl) {
+      if (!ctx.entre || (cl !== 'ctrll' && cl !== 'retll')) { w.todas(); return; }
+      antesLlamada(ctx, null, w); w.quitar(S.LR); w.add(cl === 'ctrll' ? S.CTR : S.LR); return;
+    }
+    const u = usosDe(ctx, d);
+    if (u.sale && !ctx.deVerdad) w.todas(); else w.antes(u.l, u.e);
+  }
+  // Los FPR en simple tras una instrucción cualquiera, llamadas incluidas
+  function simplesInstr(ctx, d, X, enLinea) {
+    const cl = claseFlujo(d);
+    if (!cl) { const u = usosDe(ctx, d); if (u.e.w1 | u.e.w2) simplesTras(d, X, u.e); return; }
+    if (cl === 'llamada') {
+      const q = enLinea.get(d.pc);
+      if (q) { if (q.fp) simplesCuerpo(ctx, q, X, null); return; }
+      const g = ctx.an.funciones.get(d.destino >>> 0);
+      if (g) { X.w1 &= ~g.wT.w1; X.w2 &= ~g.wT.w2; } else X.w1 = X.w2 = 0;
+      return;
+    }
+    if (cl === 'condll' && d.destino === d.pc + 4) return;
+    X.w1 = X.w2 = 0;
   }
 
   // ¿Es un bucle de espera? Las reglas de PPCAnalyzer::IsBusyWaitLoop de Dolphin: el bloque vuelve
@@ -2599,16 +3710,22 @@
     // las hace Dolphin (MMU::ReadFromHardware y WriteToHardware, GPFifoManager::Write); lo demás, a Dolphin
     if (ayu.hwL !== undefined) {
       const L1 = M.L1 >>> 0, L1T = M.L1TAM >>> 0, FP = M.FIFO_PTR >>> 0, FB = M.FIFO_BASE >>> 0;
+      // la RAM (con y sin caché), como los accesos sin plan del generador: D, la dirección dentro de ella
+      const enRam = (c, EA, D) => { c.get(EA); c.i32(M.RAM_MASK); c.op(O.i32_and); c.set(D); c.get(EA); c.i32(0x80000000 | 0); c.op(O.i32_xor); c.i32((M.MMIO | 0x80000000) | 0); c.op(O.i32_and); c.op(O.i32_eqz); };
       const enL1 = (c, EA, D) => { c.get(EA); c.i32(0xE0000000 | 0); c.op(O.i32_sub); c.tee(D); c.i32(L1T | 0); c.op(O.i32_lt_u); };
       {
         const c = new Codigo();
         const EA = 0, B = 1, D = 2, T = 3;
+        const leer = (base) => {
+          c.get(B); c.i32(4); c.op(O.i32_eq); c.si(); c.get(D); c.mem(O.i32_load, 0, base); bs32(c, T); c.op(O.return); c.fin();
+          c.get(B); c.i32(2); c.op(O.i32_eq); c.si(); c.get(D); c.mem(O.i32_load16_u, 0, base); bs16(c, T); c.op(O.return); c.fin();
+          c.get(D); c.mem(O.i32_load8_u, 0, base); c.op(O.return);
+        };
+        enRam(c, EA, D); c.si(); leer(M.RAM); c.fin();
         if (L1T) {
           enL1(c, EA, D);
           c.si();
-          c.get(B); c.i32(4); c.op(O.i32_eq); c.si(); c.get(D); c.mem(O.i32_load, 0, L1); bs32(c, T); c.op(O.return); c.fin();
-          c.get(B); c.i32(2); c.op(O.i32_eq); c.si(); c.get(D); c.mem(O.i32_load16_u, 0, L1); bs16(c, T); c.op(O.return); c.fin();
-          c.get(D); c.mem(O.i32_load8_u, 0, L1); c.op(O.return);
+          leer(L1);
           c.fin();
         }
         c.get(EA); c.get(B); c.llamar(real.mmioL);
@@ -2618,6 +3735,12 @@
       {
         const c = new Codigo();
         const EA = 0, V = 1, B = 2, P = 3, T = 4, D = 5;
+        const guardar = (base) => {
+          c.get(B); c.i32(4); c.op(O.i32_eq); c.si(); c.get(D); c.get(V); bs32(c, T); c.mem(O.i32_store, 0, base); c.op(O.return); c.fin();
+          c.get(B); c.i32(2); c.op(O.i32_eq); c.si(); c.get(D); c.get(V); c.i32(0xFFFF); c.op(O.i32_and); bs16(c, T); c.mem(O.i32_store16, 0, base); c.op(O.return); c.fin();
+          c.get(B); c.i32(1); c.op(O.i32_eq); c.si(); c.get(D); c.get(V); c.mem(O.i32_store8, 0, base); c.op(O.return); c.fin();
+        };
+        enRam(c, EA, D); c.si(); guardar(M.RAM); c.fin();
         if (FP) {
           // la tubería: los bytes en orden de la consola donde dice gather_pipe_ptr, que avanza; con 32 o más, Dolphin
           c.get(EA); c.i32(0xFFFFF000 | 0); c.op(O.i32_and); c.i32(0xCC008000 | 0); c.op(O.i32_eq);
@@ -2640,9 +3763,7 @@
         if (L1T) {
           enL1(c, EA, D);
           c.si();
-          c.get(B); c.i32(4); c.op(O.i32_eq); c.si(); c.get(D); c.get(V); bs32(c, T); c.mem(O.i32_store, 0, L1); c.op(O.return); c.fin();
-          c.get(B); c.i32(2); c.op(O.i32_eq); c.si(); c.get(D); c.get(V); c.i32(0xFFFF); c.op(O.i32_and); bs16(c, T); c.mem(O.i32_store16, 0, L1); c.op(O.return); c.fin();
-          c.get(B); c.i32(1); c.op(O.i32_eq); c.si(); c.get(D); c.get(V); c.mem(O.i32_store8, 0, L1); c.op(O.return); c.fin();
+          guardar(L1);
           // dcbz (32 bytes, alineados)
           c.get(B); c.i32(32); c.op(O.i32_eq); c.si();
           for (let k = 0; k < 32; k += 8) { c.get(D); c.i64(0); c.mem(O.i64_store, 0, L1 + k); }
@@ -2654,6 +3775,26 @@
         mod.definir(ayu.hwE, [[3, 'i32']], c);
       }
     }
+    // arregla(t, ancho) -> t (v0.95.3): t es una dirección menos 0x80000000 que, con los `ancho` bytes que siguen, tiene
+    // que caer en la RAM. Sirve también la RAM sin caché (0xC0000000) y la caché bloqueada (0xE0000000, que en la
+    // memoria de Dolphin va detrás de la RAM); lo demás, -1: el tramo sigue por su copia lenta
+    // La caché primero: es lo que más llega aquí
+    {
+      const c = new Codigo();
+      const T = 0, A = 1, X = 2;
+      const cabe = (tam) => { c.get(X); c.i32(tam); c.get(A); c.op(O.i32_sub); c.op(O.i32_le_u); };
+      if (M.L1TAM && (M.L1 >>> 0) > (M.RAM >>> 0)) {
+        c.get(A); c.i32(M.L1TAM | 0); c.op(O.i32_le_u); c.si();
+        c.get(T); c.i32(0x60000000); c.op(O.i32_sub); c.set(X); cabe(M.L1TAM); c.si(); c.get(X); c.i32(((M.L1 >>> 0) - (M.RAM >>> 0)) | 0); c.op(O.i32_add); c.op(O.return); c.fin();
+        c.fin();
+      }
+      c.get(T); c.set(X); cabe(LIMITE_RAM); c.si(); c.get(X); c.op(O.return); c.fin();
+      c.get(T); c.i32(0x40000000); c.op(O.i32_sub); c.set(X); cabe(LIMITE_RAM); c.si(); c.get(X); c.op(O.return); c.fin();
+      c.i32(-1); c.fin();
+      mod.definir(ayu.arregla, [[1, 'i32']], c);
+    }
+    // vacia(): la tubería de órdenes tiene 32 bytes o más
+    { const c = new Codigo(); if (real.fifo !== undefined) c.llamar(real.fifo); c.fin(); mod.definir(ayu.vacia, [], c); }
     // psqL(ea, gqr, w) -> (ps0, ps1)
     {
       const c = new Codigo();
@@ -2870,7 +4011,7 @@
     mod.definir(idx, [[3, 'i32']], c);
   }
 
-  G.traductor = { traducir, continuacion, reanudacion, reanudaciones, reubicar, ponerEnMapa, leerMapa, MAPA_BASE, MAPA_TAM };
+  G.traductor = { vivasEn, traducir, continuacion, reanudacion, reanudaciones, reubicar, ponerEnMapa, leerMapa, MAPA_BASE, MAPA_TAM };
 })(globalThis.GC || (globalThis.GC = {}));
 
 'use strict';
@@ -3085,7 +4226,7 @@
     if (!k) return null;
     const x = inst.exports;
     const i2 = new WebAssembly.Instance(new WebAssembly.Module(k.bytes), { env: {
-      mem: memoria, tabla: x.tabla, fmaD: env.fmaD, fmaS: env.fmaS, tiempo: env.tiempo, mmioL: env.mmioL, mmioE: env.mmioE, cvt: x.cvt, psqL: x.psqL, psqSt: x.psqSt, recip: x.recip, rsqrte: x.rsqrte } });
+      mem: memoria, tabla: x.tabla, fmaD: env.fmaD, fmaS: env.fmaS, tiempo: env.tiempo, mmioL: x.hwL || env.mmioL, mmioE: x.hwE || env.mmioE, cvt: x.cvt, psqL: x.psqL, psqSt: x.psqSt, recip: x.recip, rsqrte: x.rsqrte, arregla: x.arregla, vacia: x.vacia } });
     const slot = x.tabla.grow(1);
     x.tabla.set(slot, i2.exports.f);
     G.traductor.ponerEnMapa(memoria, [[pc >>> 0, slot]]);

@@ -24,6 +24,24 @@
       const cambio = a !== this.w0 || b !== this.w1 || c !== this.w2 || d !== this.w3;
       this.w0 = a; this.w1 = b; this.w2 = c; this.w3 = d; return cambio;
     }
+    quitar(s) {
+      const m = ~(1 << (s & 31));
+      switch (s >>> 5) { case 0: this.w0 &= m; break; case 1: this.w1 &= m; break; case 2: this.w2 &= m; break; default: this.w3 &= m; }
+      return this;
+    }
+    // this &= o; devuelve si ha cambiado
+    cortar(o) {
+      const a = this.w0 & o.w0, b = this.w1 & o.w1, c = this.w2 & o.w2, d = this.w3 & o.w3;
+      const cambio = a !== this.w0 || b !== this.w1 || c !== this.w2 || d !== this.w3;
+      this.w0 = a; this.w1 = b; this.w2 = c; this.w3 = d; return cambio;
+    }
+    // this = (this y o) o r: lo que hace un tramo de código con las ranuras vivas (o: las que lo atraviesan; r: las que lee)
+    pasar(o, r) { this.w0 = (this.w0 & o.w0) | r.w0; this.w1 = (this.w1 & o.w1) | r.w1; this.w2 = (this.w2 & o.w2) | r.w2; this.w3 = (this.w3 & o.w3) | r.w3; return this; }
+    // this = (this sin e) o r
+    antes(r, e) { this.w0 = (this.w0 & ~e.w0) | r.w0; this.w1 = (this.w1 & ~e.w1) | r.w1; this.w2 = (this.w2 & ~e.w2) | r.w2; this.w3 = (this.w3 & ~e.w3) | r.w3; return this; }
+    igual(o) { return this.w0 === o.w0 && this.w1 === o.w1 && this.w2 === o.w2 && this.w3 === o.w3; }
+    poner(o) { this.w0 = o.w0; this.w1 = o.w1; this.w2 = o.w2; this.w3 = o.w3; return this; }
+    todas() { this.w0 = this.w1 = this.w2 = this.w3 = -1; return this; }
     copia() { const r = new Bits(); r.w0 = this.w0; r.w1 = this.w1; r.w2 = this.w2; r.w3 = this.w3; return r; }
     *[Symbol.iterator]() { for (let s = 0; s < 128; s++) if (this.has(s)) yield s; }
   }
@@ -62,6 +80,19 @@
       tablaQueContiene.get(e).push(t);
     }
 
+    // ¿Empieza en a una función corta y seguida, sin saltos hasta su blr? Las que caen en ella o le pasan el turno la
+    // llevan dentro (v0.95.3): las que guardan y recuperan registros (_savegpr y _restgpr) son una cadena de entradas, una
+    // por registro, y cada una era una llamada (en la carrera de F-Zero GX, más de la mitad de todas)
+    const CADENA = 40, cadenas = new Map();
+    const cadena = (a) => {
+      let r = cadenas.get(a);
+      if (r === undefined) {
+        r = false;
+        for (let k = 0; k < CADENA && enTexto(a + 4 * k); k++) { const d = dec((a + 4 * k) >>> 0); if (d.n === '?') break; const cl = claseFlujo(d); if (cl) { r = cl === 'ret' && siempre(d.bo); break; } }
+        cadenas.set(a, r);
+      }
+      return r;
+    };
     // --- recorrido de una función desde su entrada
     // Las direcciones (0x8...) no caben en un entero de 31 bits con signo: como claves de Map y Set
     // son números de coma flotante y van varias veces más lentas. Dentro de una función se usa la
@@ -75,7 +106,7 @@
         for (;;) {
           const o = off(a);
           if (visit.has(o)) break;
-          if (a !== inicio && (E.has(a) || (ext && (a < tLo || a >= tHi) && ext(a)))) { lideres.add(o); break; }   // otra función: llamada de cola
+          if (a !== inicio && (E.has(a) || (ext && (a < tLo || a >= tHi) && ext(a))) && !cadena(a)) { lideres.add(o); break; }   // otra función: llamada de cola
           if (!enTexto(a)) break;                                    // fuera del código
           const d = dec(a); visit.set(o, d);
           const cl = claseFlujo(d);
@@ -181,11 +212,16 @@
           const d = ins[i];
           if (d.n !== 'addis' || d.ra !== 0) continue;
           const r = d.rd;
-          for (let j = i + 1; j < Math.min(ins.length, i + 8); j++) {
+          // Las dos mitades pueden ir lejos: el compilador entrelaza varias (v0.95.3; con 8 instrucciones, dos funciones que
+          // la carrera de F-Zero GX llama por puntero una vez por coche se quedaban sin traducir)
+          for (let j = i + 1; j < Math.min(ins.length, i + 32); j++) {
             const e = ins[j];
             if ((e.n === 'addi' || e.n === 'addic') && e.ra === r) { salida.push(((d.uimm << 16) + e.simm) >>> 0); break; }
             if (e.n === 'ori' && e.rd === r) { salida.push(((d.uimm << 16) | e.uimm) >>> 0); break; }
-            if ((e.n === 'addis' || e.n === 'addi') && e.rd === r) break;
+            const cl = claseFlujo(e);
+            if (cl) { if (r < 13) break; continue; }   // tras una llamada, los registros bajos ya no valen
+            if (e.rd === r && !/^(st|cmp|psq_st|dcb|icb|f|ps_|lf|psq_l)/.test(e.n)) break;   // otro valor en ese registro
+            if (e.ra === r && /^(and|or|xor|nor|nand|eqv|slw|srw|sraw|srawi|rlw|ext|cntlzw)/.test(e.n)) break;
           }
         }
       }
@@ -270,6 +306,21 @@
     const em = new G.gen.Emisor({ modo: 'memoria', dolphin: !!opciones.dolphin, imp: { fmaD: 0, fmaS: 0, tiempo: 0, mmioL: 0, mmioE: 0 }, ayu: { cvt: 0, psqL: 0, psqSt: 0, recip: 0, rsqrte: 0 } }, new G.wasm.Codigo(64));
     const S = G.gen.S;
     const funciones = new Map();
+    // Lo que lee y escribe cada instrucción que no es de salto, por su palabra (no depende de la dirección):
+    // { l, e, bien, sale }. Lo usa también el traductor (usosDe)
+    const usos = new Map();
+    const usosDe = (d) => {
+      let u = usos.get(d.ins);
+      if (u) return u;
+      const l = new Bits(), x = new Bits();
+      em.lee = l; em.escribe = x; em.c.n = 0; em.liberarTemporales();
+      const bien = em.instr(d);
+      if (!bien) l.add(d.rd).add(d.ra).add(d.rb);   // la hace Dolphin: sus registros, en la memoria
+      u = { l, e: x, bien, sale: !bien || (!!opciones.dolphin && d.n === 'mtmsr') };
+      usos.set(d.ins, u);
+      return u;
+    };
+    const entre = new Entre(ext);
     for (const e of orden) {
       const fn = recorrer(e, E, reclamos);
       const lee = new Bits(), escribe = new Bits(), callees = new Set();
@@ -280,12 +331,10 @@
       // ¿Lee el FPSCR (mcrfs o mffs)? Entonces sus instrucciones de coma flotante ponen FPRF (generador)
       // Un mffs que solo guarda el FPSCR para devolverlo después con mtfsf (floor de F-Zero GX) no lee FPRF.
       let fprf = false, conMffs = false, conMtfsf = false;
-      em.lee = lee; em.escribe = escribe;
       for (const b of fn.bloques) {
         if (b.inicio < min) min = b.inicio;
         if (b.fin > max) max = b.fin;
         for (const d of b.instrs) {
-          em.c.n = 0;
           const cl = claseFlujo(d);
           if (cl === 'llamada' || cl === 'condll') { escribe.add(S.LR); if (cl === 'llamada' || d.destino !== d.pc + 4) callees.add(d.destino); continue; }
           if (cl === 'ctrll') { lee.add(S.CTR); escribe.add(S.LR); indirecta = true; continue; }
@@ -296,23 +345,26 @@
           if (d.n === 'mtfsf') conMtfsf = true;
           if (d.n === '?' ) continue;
           if (opciones.dolphin && d.n === 'mtmsr') saleDolphin = true;
-          if (!em.instr(d)) noSoportadas++;
+          const u = usosDe(d);
+          lee.unir(u.l); escribe.unir(u.e);
+          if (!u.bien) noSoportadas++;
         }
         const t = b.term;
-        em.c.n = 0;
-        if (t.tipo === 'cond' || t.tipo === 'retcond' || t.tipo === 'ctrcond') em.condicion(t.d.bo, t.d.bi, true);
+        if (t.tipo === 'cond' || t.tipo === 'retcond' || t.tipo === 'ctrcond') { usosCondicion(t.d, lee); if (!(t.d.bo & 4)) escribe.add(S.CTR); }
         if (t.tipo === 'ret' || t.tipo === 'retcond') lee.add(S.LR);
         if (t.tipo === 'ctr' || t.tipo === 'ctrcond') { lee.add(S.CTR); indirecta = true; }   // puede salir al despachador
         if (t.tipo === 'error' || t.tipo === 'parar') puedeFallar = true;
         for (const s of b.sucs) if (fn.porDir.has(s)) { if (s <= b.inicio) bucle = true; } else { puedeFallar = true; if (E.has(s) || X.has(s) || (ext && ext(s))) callees.add(s); else indirecta = true; }
       }
       if (conMffs && !conMtfsf) fprf = true;
+      entre.apuntar(fn, usosDe, (a) => E.has(a) || X.has(a));
       const usados = lee.copia(); usados.unir(escribe);
       if (opciones.dolphin && (usados.w1 !== 0 || usados.w2 !== 0)) saleDolphin = true;   // F0 y F1: ranuras 32 a 95
       funciones.set(e, { inicio: e, min, max, rPropio: lee, wPropio: escribe, usados, callees: [...callees], indirecta,
         puedeFallar: puedeFallar || noSoportadas > 0, saleDolphin, fprf, rT: lee.copia(), wT: escribe.copia(), todo: indirecta, conservaLR: false, bucle });
     }
     em.lee = em.escribe = null;
+    entre.resolver(funciones, !!opciones.vueltaExacta);
     // transitivos (punto fijo)
     const NS = G.gen.NS;
     // Las de fuera (ext) ya tienen sus resúmenes transitivos hechos
@@ -363,8 +415,176 @@
       return null;
     };
 
-    return { funciones, rondas, materializar, funcionDe, enTexto };
+    // El cuerpo de la función que empieza en a (para ponerlo en línea), o null
+    const cuerpo = (a) => { const f = funciones.get(a >>> 0); return f ? materializar(f) : null; };
+    return { funciones, rondas, materializar, cuerpo, funcionDe, enTexto, usos, fugas: entre.fugas };
   }
 
-  G.analisis = { analizar, Bits };
+  // Lo que lee un salto condicional
+  function usosCondicion(d, l) {
+    const S = G.gen.S;
+    if (!(d.bo & 4)) l.add(S.CTR);
+    if (!(d.bo & 16)) l.add(S.CR + (d.bi >> 2));
+    return l;
+  }
+
+  // ------------------------------------------------------------------ ranuras vivas entre funciones (v0.95.3)
+  // Al volver de una función y antes de llamar a otra se guardaban todos los registros que había tocado, aunque nadie
+  // los fuera a leer (los temporales, los campos de CR de una comparación ya usada, LR y CTR). Ahora se sabe, de cada
+  // función: LE, lo que lee de quien la llama; T, lo que puede atravesarla sin que lo escriba; y VV, lo que hace falta
+  // a su vuelta: lo de la norma de llamadas de la consola (los que se conservan y los del resultado) más lo que de
+  // verdad leen después sus llamadas. En las llamadas y saltos a sitios que no se conocen, la norma.
+  const NORMA = {
+    // a la vuelta: r1 a r4, r13 a r31, f1, f14 a f31, CR2 a CR4, SO y OV
+    vuelta: () => { const b = new Bits(), S = G.gen.S; for (let r = 0; r < 32; r++) { if ((r >= 1 && r <= 4) || r >= 13) b.add(r); if (r === 1 || r >= 14) { b.add(S.F0 + r); b.add(S.F1 + r); } } for (let f = 2; f <= 4; f++) b.add(S.CR + f); return b.add(S.SO).add(S.OV); },
+    // lo que puede leer una función que no se conoce: además, los argumentos (r5 a r10, f2 a f8, CR6), r11, r12 y LR
+    entrada: () => { const b = NORMA.vuelta(), S = G.gen.S; for (let r = 5; r <= 12; r++) b.add(r); for (let r = 2; r <= 8; r++) { b.add(S.F0 + r); b.add(S.F1 + r); } return b.add(S.CR + 6).add(S.LR); },
+  };
+  // (Donde una función sale a un sitio que no se sabe, como un salto por CTR sin su tabla, ella guarda todo lo suyo; de quien
+  // la llama solo puede hacer falta lo de la norma. En rfi y en las instrucciones que no se conocen hace falta todo)
+  const DESCONOCIDA = -2, NINGUNA = -1;
+  // Una función, apuntada por bloques: [marcas (1 vuelve, 2 sale a no se sabe dónde), n.º de siguientes, siguientes..., n.º de
+  // saltos a otra función, funciones..., n.º de tramos, y del último tramo al primero: lo que lee (4), lo que deja
+  // pasar (4) y la llamada que lo precede]
+  class Entre {
+    constructor(ext) { this.ext = ext; this.num = new Map(); this.fns = []; this.dir = []; this.fugas = 0; }
+    numero(a) { let k = this.num.get(a); if (k === undefined) { k = this.dir.length; this.num.set(a, k); this.dir.push(a); } return k; }
+    apuntar(fn, usosDe, esFuncion) {
+      const S = G.gen.S, s = [], conocida = (a) => esFuncion(a) || !!(this.ext && this.ext(a));
+      for (const b of fn.bloques) {
+        const t = b.term;
+        let marcas = t.tipo === 'ret' || t.tipo === 'retcond' ? 1 : 0;
+        if (t.tipo === 'ctr' || t.tipo === 'ctrcond' || t.tipo === 'error' || t.tipo === 'parar') marcas |= 2;
+        const suc = [], cola = [];
+        for (const x of b.sucs) { const j = fn.porDir.get(x); if (j !== undefined) suc.push(j); else if (conocida(x)) cola.push(this.numero(x >>> 0)); else marcas |= 2; }
+        s.push(marcas, suc.length, ...suc, cola.length, ...cola, 0);
+        const iseg = s.length - 1;
+        let l = new Bits(), p = new Bits().todas(), n = 0;
+        // rfi vuelve al código que se interrumpió, en cualquier punto: ahí puede estar vivo todo, también lo que
+        // acaba de restaurar una función llamada (el cambio de contexto de la FPU)
+        if (t.tipo === 'error') l.todas();
+        const cierra = (llamada) => { s.push(l.w0, l.w1, l.w2, l.w3, p.w0, p.w1, p.w2, p.w3, llamada); n++; l = new Bits(); p = new Bits().todas(); };
+        if (t.tipo === 'cond' || t.tipo === 'retcond' || t.tipo === 'ctrcond') { if (!(t.d.bo & 4)) p.quitar(S.CTR); usosCondicion(t.d, l); }
+        if (t.tipo === 'ret' || t.tipo === 'retcond') l.add(S.LR);
+        if (t.tipo === 'ctr' || t.tipo === 'ctrcond') l.add(S.CTR);
+        for (let k = b.instrs.length - 1; k >= 0; k--) {
+          const d = b.instrs[k];
+          if (t.d === d) continue;
+          const cl = claseFlujo(d);
+          if (cl === 'llamada' || (cl === 'condll' && d.destino !== d.pc + 4)) cierra(conocida(d.destino) ? this.numero(d.destino >>> 0) : DESCONOCIDA);
+          else if (cl === 'condll') { l.quitar(S.LR); p.quitar(S.LR); }
+          else if (cl === 'ctrll' || cl === 'retll') { cierra(DESCONOCIDA); l.add(cl === 'ctrll' ? S.CTR : S.LR); }
+          else if (!cl) { const u = usosDe(d); l.antes(u.l, u.e); p.w0 &= ~u.e.w0; p.w1 &= ~u.e.w1; p.w2 &= ~u.e.w2; p.w3 &= ~u.e.w3; }
+        }
+        cierra(NINGUNA);
+        s[iseg] = n;
+      }
+      this.fns.push([this.numero(fn.inicio >>> 0), fn.bloques.length, Int32Array.from(s)]);
+    }
+    resolver(funciones, exacta) {
+      const S = G.gen.S, N = this.dir.length, LR3 = 1 << (S.LR & 31);   // LR, CTR y los CR están en la cuarta palabra
+      // LV: como LE, pero sin lo que solo podría leer una función desconocida. Un temporal que nadie ha
+      // escrito desde la última vuelta no es un argumento, así que para VV cuenta esta
+      const LE = new Int32Array(4 * N), LV = new Int32Array(4 * N), T = new Int32Array(4 * N), VV = new Int32Array(4 * N);
+      const pon = (V, k, b) => { V[4 * k] = b.w0; V[4 * k + 1] = b.w1; V[4 * k + 2] = b.w2; V[4 * k + 3] = b.w3; };
+      const norma = NORMA.vuelta(), entrada = NORMA.entrada();
+      const datos = new Array(N).fill(null), llamadores = Array.from({ length: N }, () => []);
+      for (const [k, nb, s] of this.fns) datos[k] = { nb, s, llama: null };
+      for (let k = 0; k < N; k++) {
+        if (datos[k]) { pon(VV, k, norma); continue; }
+        const g = this.ext && this.ext(this.dir[k]);
+        if (g && g.LE) { pon(LE, k, g.LE); pon(LV, k, g.LV); pon(T, k, g.T); pon(VV, k, g.VV); } else { pon(LE, k, entrada); pon(LV, k, norma); pon(T, k, new Bits().todas()); pon(VV, k, norma); }
+      }
+      let mayor = 0; for (const f of this.fns) mayor = Math.max(mayor, f[1]);
+      const vin = new Int32Array(4 * mayor), ini = new Int32Array(mayor);
+      let fugas = 0;
+      // Las vivas a la entrada de la función k con v a su vuelta (en ent). Con alLlamar, lo vivo tras cada llamada
+      const ent = new Int32Array(4);
+      const evaluar = (k, LE, entrada, v0, v1, v2, v3, alLlamar) => {
+        const { nb, s } = datos[k];
+        let p = 0;
+        for (let i = 0; i < nb; i++) { ini[i] = p; p += 2 + s[p + 1]; p += 1 + s[p]; p += 1 + 9 * s[p]; }
+        vin.fill(0, 0, 4 * nb);
+        const vuelta = (avisa) => {
+          let cambio = false;
+          for (let i = nb - 1; i >= 0; i--) {
+            let q = ini[i], a = 0, b = 0, c = 0, d = 0;
+            const marcas = s[q++];
+            for (let n = s[q++]; n; n--) { const j = 4 * s[q++]; a |= vin[j]; b |= vin[j + 1]; c |= vin[j + 2]; d |= vin[j + 3]; }
+            for (let n = s[q++]; n; n--) {
+              const g = s[q++], j = 4 * g;
+              if (avisa) avisa(g, v0, v1, v2, v3);
+              a |= LE[j] | (v0 & T[j]); b |= LE[j + 1] | (v1 & T[j + 1]); c |= LE[j + 2] | (v2 & T[j + 2]); d |= LE[j + 3] | (v3 & T[j + 3]);
+            }
+            if (marcas) { a |= v0; b |= v1; c |= v2; d |= v3; }
+            if (marcas & 2) { a |= entrada.w0; b |= entrada.w1; c |= entrada.w2; d |= entrada.w3; }
+            for (let n = s[q++]; n; n--, q += 9) {
+              a = (a & s[q + 4]) | s[q]; b = (b & s[q + 5]) | s[q + 1]; c = (c & s[q + 6]) | s[q + 2]; d = (d & s[q + 7]) | s[q + 3];
+              const g = s[q + 8];
+              if (g === NINGUNA) continue;
+              if (avisa) avisa(g, a, b, c, d);
+              if (g === DESCONOCIDA) { a |= entrada.w0; b |= entrada.w1; c |= entrada.w2; d |= entrada.w3; }
+              else { const j = 4 * g; a = (a & T[j]) | LE[j]; b = (b & T[j + 1]) | LE[j + 1]; c = (c & T[j + 2]) | LE[j + 2]; d = (d & T[j + 3]) | LE[j + 3]; }
+              d &= ~LR3;   // LR lo pone la llamada
+            }
+            const j = 4 * i;
+            if (a !== vin[j] || b !== vin[j + 1] || c !== vin[j + 2] || d !== vin[j + 3]) { vin[j] = a; vin[j + 1] = b; vin[j + 2] = c; vin[j + 3] = d; cambio = true; }
+          }
+          return cambio;
+        };
+        while (vuelta(null));
+        if (alLlamar) vuelta(alLlamar);
+        ent[0] = vin[0]; ent[1] = vin[1]; ent[2] = vin[2]; ent[3] = vin[3];
+      };
+      // a quién llama cada una
+      for (const [k] of this.fns) {
+        const l = new Set(), { nb, s } = datos[k];
+        for (let i = 0, q = 0; i < nb; i++) { q += 1; q += 1 + s[q]; for (let n = s[q++]; n; n--) l.add(s[q++]); for (let n = s[q++]; n; n--, q += 9) if (s[q + 8] >= 0) l.add(s[q + 8]); }
+        datos[k].llama = [...l];
+        for (const g of l) llamadores[g].push(k);
+      }
+      // LE y T, de abajo arriba: primero las llamadas (postorden) y otra vez quien llama si algo cambia
+      const orden = [], visto = new Uint8Array(N);
+      for (const [r] of this.fns) {
+        if (visto[r]) continue;
+        const pila = [[r, 0]]; visto[r] = 1;
+        while (pila.length) {
+          const t = pila[pila.length - 1], l = datos[t[0]].llama;
+          if (t[1] < l.length) { const g = l[t[1]++]; if (!visto[g] && datos[g]) { visto[g] = 1; pila.push([g, 0]); } } else { orden.push(t[0]); pila.pop(); }
+        }
+      }
+      const cola = (lista, f) => {
+        const en = new Uint8Array(N); let act = lista.slice(); for (const k of act) en[k] = 1;
+        while (act.length) { const sig = []; for (const k of act) { en[k] = 0; f(k, (g) => { if (!en[g] && datos[g]) { en[g] = 1; sig.push(g); } }); } act = sig; }
+      };
+      const guarda = (V, k) => { let c = false; for (let w = 0; w < 4; w++) { const x = V[4 * k + w] | ent[w]; if (x !== V[4 * k + w]) { V[4 * k + w] = x; c = true; } } return c; };
+      cola(orden, (k, otra) => {
+        evaluar(k, LE, entrada, 0, 0, 0, 0, null); let c = guarda(LE, k);
+        evaluar(k, LV, norma, 0, 0, 0, 0, null); c = guarda(LV, k) || c;
+        evaluar(k, LE, entrada, -1, -1, -1, -1, null); c = guarda(T, k) || c;
+        if (c) for (const g of llamadores[k]) otra(g);
+      });
+      // VV, de arriba abajo: lo vivo tras cada llamada es lo que necesita la función llamada a su vuelta. A las llamadas a sitios
+      // desconocidos les vale la norma: lo que leen de más después es basura que guardan en la pila las funciones con un
+      // número variable de argumentos (OSReport). Con `exacta` (pruebas), también eso, en todas
+      const des = new Int32Array(4), nor = [norma.w0, norma.w1, norma.w2, norma.w3];
+      cola(orden.slice().reverse(), (k, otra) => {
+        const j = 4 * k;
+        evaluar(k, LV, norma, VV[j], VV[j + 1], VV[j + 2], VV[j + 3], (g, a, b, c, d) => {
+          const v = [a, b, c, d];
+          if (g === DESCONOCIDA && !exacta) return;
+          if (g === DESCONOCIDA) { let mas = false; for (let w = 0; w < 4; w++) { const x = v[w] & ~nor[w] & ~des[w]; if (x) { des[w] |= x; mas = true; } } if (mas) for (const [h] of this.fns) { let y = false; for (let w = 0; w < 4; w++) { const x = VV[4 * h + w] | des[w]; if (x !== VV[4 * h + w]) { VV[4 * h + w] = x; y = true; } } if (y) otra(h); } return; }
+          let y = false;
+          for (let w = 0; w < 4; w++) { const x = VV[4 * g + w] | v[w]; if (x === VV[4 * g + w]) continue; if (datos[g]) { VV[4 * g + w] = x; y = true; } else fugas++; }
+          if (y) otra(g);
+        });
+      });
+      this.fugas = fugas; this.des = des;
+      const saca = (V, k) => { const b = new Bits(); b.w0 = V[4 * k]; b.w1 = V[4 * k + 1]; b.w2 = V[4 * k + 2]; b.w3 = V[4 * k + 3]; return b; };
+      for (const fn of funciones.values()) { const k = this.num.get(fn.inicio >>> 0); fn.LE = saca(LE, k); fn.LV = saca(LV, k); fn.T = saca(T, k); fn.VV = saca(VV, k); }
+      this.fns = null; this.num = null;
+    }
+  }
+
+  G.analisis = { analizar, Bits, NORMA, usosCondicion };
 })(globalThis.GC || (globalThis.GC = {}));

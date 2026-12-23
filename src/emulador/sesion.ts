@@ -829,6 +829,14 @@ export class Sesion {
    */
   private avanzarPropio(dt: number): void {
     this.enviarEntrada()
+    // Con el reloj del hilo, el fotograma empieza en cualquier momento del refresco: el mando se vuelve a mirar a la
+    // mitad, para que lo que lee el juego sea de hace menos (v0.95.3; el iPhone lo actualiza 120 veces por segundo)
+    if (this.conMando && !this.conPulso && !this.relojMando) {
+      this.relojMando = setTimeout(() => {
+        this.relojMando = undefined
+        this.enviarEntrada()
+      }, Math.max(4, (this.refresco.ms || 1000 / 60) / 2)) as unknown as number
+    }
     if (this.conPulso) this.mandarPulso(dt)
     if (this.canalSonido === null && this.altavoz.activo) {
       const canal = this.altavoz.canalParaHilo()
@@ -1079,6 +1087,7 @@ export class Sesion {
           ...medidaEstirado(sumarEstirado(h, this.altavoz.tomarEstirado()), seg),
           entradas: m.entradas,
           ...this.tomarRetrasosMando(),
+          ...this.tomarReposo(),
           // Imagen adelantada para la tele (v0.83.0)
           ...(h.tele ?? {}),
           cambiosTamano: m.cambiosTamano,
@@ -1139,6 +1148,7 @@ export class Sesion {
       const ajuste = ajustePalancas(leerAjustes().mandoFisico)
       for (const mando of navigator.getGamepads?.() ?? []) {
         if (!mando) continue
+        if (lado === 0) this.anotarReposo(mando)
         const p = palancaDeMando(mando, lado, ajuste)
         if (p[0] || p[1]) return p
       }
@@ -1178,6 +1188,34 @@ export class Sesion {
     this.enviarEntrada()
   }
 
+  /** Hay un mando físico conectado, y la lectura a mitad de refresco (v0.95.3) */
+  private conMando = false
+  private relojMando: number | undefined
+
+  /**
+   * Dónde se queda la palanca izquierda al soltarla, para el registro (v0.95.3): con eso se sabe cuánta zona muerta
+   * necesita ese mando. Solo cuentan las lecturas iguales a la anterior: la palanca quieta y no de paso
+   */
+  private reposo: number[] = []
+  private reposoAntes = ''
+
+  private anotarReposo(mando: Gamepad): void {
+    const x = mando.axes[0] ?? 0
+    const y = mando.axes[1] ?? 0
+    const clave = `${x}|${y}`
+    const largo = Math.hypot(x, y)
+    if (clave === this.reposoAntes && largo < 0.2 && this.reposo.length < 4000) this.reposo.push(largo)
+    this.reposoAntes = clave
+  }
+
+  private tomarReposo(): Record<string, number> {
+    const r = this.reposo.sort((a, b) => a - b)
+    this.reposo = []
+    if (r.length < 30) return {}
+    const mil = (v: number) => Math.round(v * 1000) / 1000
+    return { palancaReposo: mil(r[r.length >> 1]), palancaReposoP95: mil(r[Math.floor(r.length * 0.95)]) }
+  }
+
   /** Lo pulsado en el mando la vez anterior (botones estándar, `pulsadosMando`, sin lo bloqueado) */
   private mandoAntes = 0
   /** Atajos con Select (v0.50.0; guardar y cargar al soltar, y Select retenido, desde la v0.51.8) */
@@ -1208,6 +1246,7 @@ export class Sesion {
     } catch {
       // sin mandos
     }
+    this.conMando = mandos.length > 0
     if (this.bloquearAlLeer) {
       this.bloquearAlLeer = false
       this.bloqueados = pulsados

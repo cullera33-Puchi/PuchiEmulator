@@ -2157,6 +2157,52 @@ test('nueve ranuras de estado con nombre', async ({ page }) => {
   await expect(page.getByText('«Antes del jefe» cargado')).toBeVisible()
 })
 
+test('borrar estados: uno a uno con Deshacer o todos, en el juego y en las opciones de la carátula (v0.95.3)', async ({ page }) => {
+  await page.goto('/')
+  await anadir(page, 'prueba.gba')
+  await page.getByRole('button', { name: /prueba.*Game Boy Advance/i }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden()
+  await page.getByRole('button', { name: 'Guardar rápido' }).click()
+  await expect(page.getByRole('button', { name: 'Cargar rápido' })).toBeEnabled()
+  await page.getByRole('button', { name: 'Menú', exact: true }).click()
+  await page.getByRole('button', { name: 'Estados guardados' }).click()
+  for (const r of ['2', '4', '6']) {
+    await page.getByRole('button', { name: `Guardar en la ranura ${r}`, exact: true }).click()
+    await expect(page.getByText(`Guardado en «Ranura ${r}»`)).toBeVisible()
+  }
+  await page.getByRole('button', { name: 'Borrar estados…' }).click()
+  const lista = page.getByTestId('borrar-estados')
+  await expect(lista.getByRole('button')).toHaveCount(4)
+  // Uno, y vuelve con «Deshacer»
+  await lista.getByRole('button', { name: 'Borrar Ranura 4' }).click()
+  await expect(page.getByText('«Ranura 4» borrado')).toBeVisible()
+  await expect(lista.getByRole('button')).toHaveCount(3)
+  await page.getByRole('button', { name: 'Deshacer' }).click()
+  await expect(lista.getByRole('button')).toHaveCount(4)
+  // El rápido: su botón de cargar se apaga
+  await lista.getByRole('button', { name: 'Borrar Guardado rápido' }).click()
+  await expect(lista.getByRole('button')).toHaveCount(3)
+  await page.getByRole('button', { name: 'Listo' }).click()
+  await expect(page.getByRole('button', { name: 'Cargar la ranura 4', exact: true })).toBeEnabled()
+  await page.getByRole('button', { name: 'Volver al menú' }).click()
+  await page.getByRole('button', { name: 'Seguir jugando' }).click()
+  await expect(page.getByRole('button', { name: 'Cargar rápido' })).toBeDisabled()
+  await page.getByRole('button', { name: 'Menú', exact: true }).click()
+  await page.getByRole('button', { name: /^Salir/ }).click()
+
+  // Desde la biblioteca, todos; el punto donde se dejó se queda
+  await page.getByRole('button', { name: /^Opciones de prueba/ }).click()
+  const hoja = page.getByRole('dialog')
+  await hoja.getByRole('button', { name: /^Estados guardados/ }).click()
+  await page.getByRole('button', { name: 'Borrar estados…' }).click()
+  await page.getByRole('button', { name: 'Borrar todos' }).click()
+  await page.waitForTimeout(500) // la guardia de las confirmaciones
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Borrar todos' }).click()
+  await expect(page.getByText('3 estados borrados')).toBeVisible()
+  await expect(hoja.getByText('Seguir donde lo dejé')).toBeVisible()
+  await expect(hoja.getByRole('button', { name: /^Estados guardados/ })).toHaveCount(0)
+})
+
 test('turbo: por juego, con su marca, y el botón se pulsa y se suelta solo', async ({ page }) => {
   await page.goto('/')
   await anadir(page, 'prueba.gba')

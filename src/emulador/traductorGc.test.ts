@@ -123,7 +123,9 @@ describe('continuaciones del traductor (GameCube, v0.81.7)', () => {
       0x2c030064, // 80003114: cmpwi r3,100
       0x4180fff8, // 80003118: blt 80003110
       0x48000004, // 8000311c: b f2
-      0x4e800020, // 80003120: f2: blr
+      0x2c030000, // 80003120: f2: cmpwi r3,0   (con un salto: una función seguida iría dentro de quien la llama)
+      0x4d820020, // 80003124: beqlr
+      0x4e800020, // 80003128: blr
     ]
     const dol = new Uint8Array(0x100 + palabras.length * 4)
     const v = new DataView(dol.buffer)
@@ -195,6 +197,20 @@ function dolCon(palabras: number[]): Uint8Array {
   palabras.forEach((p, i) => v.setUint32(0x100 + i * 4, p))
   return dol
 }
+
+describe('lo que restaura el cambio de contexto de la FPU (GameCube, v0.95.3)', () => {
+  it('una función llamada antes de rfi guarda todos los registros que cambia; antes de blr, los que pide la norma', async () => {
+    const GC = (await import('../../public/nucleos/traductor-gc.js' as string)).default
+    GC.gen.ponerBases({ ram: 0x100000, estado: 0x80000, mapa: 0x90000, spr: 0x70000, exc: 0x60000 })
+    const S = GC.gen.S
+    // bl carga; <fin>; carga: lfd f2,0(r4); lfd f1,8(r4); lwz r12,16(r4); blr
+    const vivas = (fin: number) => GC.traductor.traducir(GC.entorno.imagen(dolCon([0x48000009, fin, 0xc8440000, 0xc8240008, 0x81840010, 0x4e800020])), { dolphin: true }).analisis.funciones.get(0x80003108).VV
+    // rfi: el código interrumpido puede tener vivo cualquier registro
+    expect([S.F0 + 2, S.F1 + 2, S.F0 + 1, 12].map((r) => vivas(0x4c000064).has(r))).toEqual([true, true, true, true])
+    // blr: f1 puede ser el resultado; f2 y r12 no los lee nadie
+    expect([S.F0 + 2, S.F0 + 1, 12].map((r) => vivas(0x4e800020).has(r))).toEqual([false, true, false])
+  })
+})
 
 /** Memoria de prueba con el traductor: RAM en 0x100000, estado en 0x80000 y mapa en 0x90000 */
 async function entornoDePrueba() {
@@ -304,7 +320,7 @@ describe('módulos del juego (.rel) traducidos aparte (GameCube, v0.81.11)', () 
     for (let i = 2; i + 2 < b.length; i++) if (b[i] === 0x13 && b[i + 2] === 0 && b[i - 2] === 0x41) cola++
     expect(cola).toBe(0)
     x.tabla.grow(trM.nTabla - slotBase)
-    new WebAssembly.Instance(new WebAssembly.Module(trM.bytes), { env: { ...env, tabla: x.tabla, cvt: x.cvt, psqL: x.psqL, psqSt: x.psqSt, recip: x.recip, rsqrte: x.rsqrte } } as WebAssembly.Imports)
+    new WebAssembly.Instance(new WebAssembly.Module(trM.bytes), { env: { ...env, tabla: x.tabla, cvt: x.cvt, psqL: x.psqL, psqSt: x.psqSt, recip: x.recip, rsqrte: x.rsqrte, arregla: x.arregla, vacia: x.vacia } } as WebAssembly.Imports)
     GC.traductor.ponerEnMapa(memoria, trM.mapa)
     expect(GC.traductor.leerMapa(memoria, 0x80400000)).toBe(slotBase + 1)
     dv.setInt32(0x80000 + GC.gen.M.DC, 20000, true)
@@ -463,7 +479,7 @@ describe('reanudación por función (GameCube, v0.81.13)', () => {
     // la segunda pausa en f ya no pide otra: se usa la de antes (o una continuación si no es una entrada)
     expect(GC.traductor.reanudacion(tr, 0x8000311c)).toBeNull()
     const ins = new WebAssembly.Instance(new WebAssembly.Module(k.bytes), {
-      env: { ...env, tabla: x.tabla, cvt: x.cvt, psqL: x.psqL, psqSt: x.psqSt, recip: x.recip, rsqrte: x.rsqrte },
+      env: { ...env, tabla: x.tabla, cvt: x.cvt, psqL: x.psqL, psqSt: x.psqSt, recip: x.recip, rsqrte: x.rsqrte, arregla: x.arregla, vacia: x.vacia },
     } as WebAssembly.Imports).exports as Record<string, any>
     // seguir en la vuelta de g: r3 = 5, la pila con el LR guardado de E
     const M = GC.gen.M
@@ -504,7 +520,7 @@ describe('reanudación por función (GameCube, v0.81.13)', () => {
     const x = new WebAssembly.Instance(new WebAssembly.Module(entero.bytes), { env } as WebAssembly.Imports).exports as Record<string, any>
     GC.traductor.ponerEnMapa(memoria, entero.mapa)
     const ins = new WebAssembly.Instance(new WebAssembly.Module(lote.bytes), {
-      env: { ...env, tabla: x.tabla, cvt: x.cvt, psqL: x.psqL, psqSt: x.psqSt, recip: x.recip, rsqrte: x.rsqrte },
+      env: { ...env, tabla: x.tabla, cvt: x.cvt, psqL: x.psqL, psqSt: x.psqSt, recip: x.recip, rsqrte: x.rsqrte, arregla: x.arregla, vacia: x.vacia },
     } as WebAssembly.Imports).exports as Record<string, any>
     // Igual que con la de una en una: seguir en la vuelta de g
     const M = GC.gen.M
@@ -541,10 +557,12 @@ describe('caché bloqueada y tubería de órdenes en el código traducido (GameC
       const e2 = {
         ...env,
         mmioE: (ea: number) => escriturasHw.push(ea >>> 0),
-        // Dolphin manda los 32 bytes a la GPU y deja el puntero al principio
+        // Dolphin manda a la GPU los bytes de 32 en 32 y deja el resto al principio
         fifo: () => {
           vaciados++
-          dv.setUint32(0x30000, 0x30100, true)
+          const n = dv.getUint32(0x30000, true) - 0x30100
+          new Uint8Array(memoria.buffer).copyWithin(0x30100, 0x30100 + (n & ~31), 0x30100 + n)
+          dv.setUint32(0x30000, 0x30100 + (n & 31), true)
         },
       }
       const dol = dolCon([
@@ -695,7 +713,7 @@ describe('módulos reubicables para la traducción aparte (GameCube, v0.81.14)',
     const base = x.tabla.length + 5
     x.tabla.grow(trM.nTabla + 5)
     const glob = new WebAssembly.Global({ value: 'i32', mutable: false }, base)
-    new WebAssembly.Instance(new WebAssembly.Module(trM.bytes), { env: { ...env, base: glob, tabla: x.tabla, cvt: x.cvt, psqL: x.psqL, psqSt: x.psqSt, recip: x.recip, rsqrte: x.rsqrte } } as WebAssembly.Imports)
+    new WebAssembly.Instance(new WebAssembly.Module(trM.bytes), { env: { ...env, base: glob, tabla: x.tabla, cvt: x.cvt, psqL: x.psqL, psqSt: x.psqSt, recip: x.recip, rsqrte: x.rsqrte, arregla: x.arregla, vacia: x.vacia } } as WebAssembly.Imports)
     GC.traductor.ponerEnMapa(memoria, trM.mapa.map(([a, k]: [number, number]) => [a, base + k]))
     expect(x.tabla.get(base + 1)).toBeTruthy()
     dv.setInt32(0x80000 + GC.gen.M.DC, 20000, true)
@@ -730,7 +748,7 @@ describe('módulos reubicables para la traducción aparte (GameCube, v0.81.14)',
       const base = x.tabla.length
       x.tabla.grow(tr.nTabla)
       const glob = new WebAssembly.Global({ value: 'i32', mutable: false }, base)
-      new WebAssembly.Instance(new WebAssembly.Module(tr.bytes), { env: { ...env, base: glob, tabla: x.tabla, cvt: x.cvt, psqL: x.psqL, psqSt: x.psqSt, recip: x.recip, rsqrte: x.rsqrte } } as WebAssembly.Imports)
+      new WebAssembly.Instance(new WebAssembly.Module(tr.bytes), { env: { ...env, base: glob, tabla: x.tabla, cvt: x.cvt, psqL: x.psqL, psqSt: x.psqSt, recip: x.recip, rsqrte: x.rsqrte, arregla: x.arregla, vacia: x.vacia } } as WebAssembly.Imports)
       GC.traductor.ponerEnMapa(memoria, tr.mapa.map(([a, k]: [number, number]) => [a, base + k]))
     }
     // B se traduce solo con el DOL (A no está): lo mismo antes y después de poner A

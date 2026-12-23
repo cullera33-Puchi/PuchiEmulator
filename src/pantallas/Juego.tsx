@@ -3,8 +3,9 @@
  * según la orientación). El menú pausa el juego; al pasar la app a segundo plano también se pausa y
  * se guarda todo.
  */
-import { BedDouble, BookOpen, Check, ChevronRight, Disc, RotateCw, Wind, FastForward, Pencil, FolderOpen, Gamepad2, Menu, Monitor, Moon, NotebookPen, Palette, Play, Rewind, RotateCcw, Save, Upload, Volume1, Volume2, VolumeX, X, ScrollText, Sparkles, Camera, Share, FileCode, Gauge, Turtle, ArrowUpDown, Tv } from 'lucide-react'
+import { BedDouble, BookOpen, Check, ChevronRight, Disc, RotateCw, Wind, FastForward, Pencil, FolderOpen, Gamepad2, Menu, Monitor, Moon, NotebookPen, Palette, Play, Rewind, RotateCcw, Save, Upload, Volume1, Volume2, VolumeX, X, ScrollText, Sparkles, Camera, Share, FileCode, Gauge, Turtle, ArrowUpDown, Trash2, Tv } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { BorrarEstados, elegibles } from '../componentes/BorrarEstados'
 import { CapturaEstado } from '../componentes/CapturaEstado'
 import { Mando } from '../componentes/Mando'
 import { Hoja, Interruptor, Segmentado, useInterfaz } from '../componentes/Interfaz'
@@ -148,6 +149,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
   const [tapaCerrada, setTapaCerrada] = useState(false)
   const [estados, setEstados] = useState<ResumenEstado[] | null>(null)
   const [verEstados, setVerEstados] = useState(false)
+  const [borrandoEstados, setBorrandoEstados] = useState(false)
   const [velocidad, setVelocidad] = useState<Velocidad>(1)
   const [rebobinando, setRebobinando] = useState(false)
   const [hayRapido, setHayRapido] = useState(false)
@@ -731,6 +733,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
 
   const abrirEstados = () => {
     setVerEstados(true)
+    setBorrandoEstados(false)
     void cargarListaEstados()
   }
 
@@ -1761,7 +1764,18 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
         </div>
       </Hoja>
 
-      <Hoja oscura abierta={menu && verEstados} alCerrar={() => setVerEstados(false)} titulo="Estados guardados">
+      <Hoja oscura abierta={menu && verEstados} alCerrar={() => setVerEstados(false)} titulo={borrandoEstados ? 'Borrar estados' : 'Estados guardados'}>
+        {borrandoEstados ? (
+          <BorrarEstados
+            estados={elegibles(estados ?? [])}
+            alCambiar={async () => {
+              await cargarListaEstados()
+              setHayRapido(await hayEstado(id, 'rapida'))
+            }}
+            alTerminar={() => setBorrandoEstados(false)}
+          />
+        ) : (
+        <>
         <p className="pie-grupo mb-2">Un estado guarda el momento exacto del juego. Hay nueve ranuras por juego y puedes ponerles nombre con el lápiz; al salir se guarda otro aparte para seguir donde lo dejaste.</p>
         <div className="lista">
           {RANURAS_USUARIO.map((r, i) => {
@@ -1791,9 +1805,18 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
             )
           })}
         </div>
+        {elegibles(estados ?? []).length > 0 && (
+          <div className="lista mt-4">
+            <button className="fila text-red-600 dark:text-red-500" onClick={() => setBorrandoEstados(true)}>
+              <Trash2 size={20} /> Borrar estados…
+            </button>
+          </div>
+        )}
         <button className="boton-texto mt-4 w-full py-2" onClick={() => setVerEstados(false)}>
           Volver al menú
         </button>
+        </>
+        )}
       </Hoja>
     </div>
     </div>

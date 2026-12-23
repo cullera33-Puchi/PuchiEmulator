@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.95.3",
+    "fecha": "23/12/2026",
+    "cambios": [
+      "GameCube: el procesador y la tarjeta gráfica trabajan mucho menos. F-Zero GX debería ir más estable y el iPhone, calentarse menos.",
+      "La palanca es más fina en GameCube: usa todo su recorrido, con un ajuste propio para F-Zero GX.",
+      "Ya puedes borrar estados guardados, uno a uno o todos, en «Estados guardados».",
+      "Juega una carrera y mándame el registro para ver cuánto ha bajado."
+    ]
+  },
+  {
     "version": "0.95.2",
     "fecha": "22/12/2026",
     "cambios": [

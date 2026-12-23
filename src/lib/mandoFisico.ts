@@ -217,10 +217,10 @@ export type RepartosConsola = Partial<Record<Consola, Reparto>>
 
 /**
  * Zona muerta y curva de las palancas (v0.95.0). Las del Kishi V3 no tienen holgura, y con la zona de siempre se perdían
- * los giros pequeños (F-Zero GX): en automático, la mitad
+ * los giros pequeños (F-Zero GX): en automático, 0,07 y, desde la v0.95.3, 0,04
  */
 export function ajustePalancas(fisico: Pick<Ajustes['mandoFisico'], 'zonaMuerta' | 'respuesta' | 'modelo'> | undefined): AjustePalanca {
-  const zona = { pequena: 0.05, normal: ZONA_PALANCA, grande: 0.25, auto: modeloDe(fisico?.modelo).kishi ? 0.07 : ZONA_PALANCA }[fisico?.zonaMuerta ?? 'auto']
+  const zona = { pequena: 0.05, normal: ZONA_PALANCA, grande: 0.25, auto: modeloDe(fisico?.modelo).kishi ? 0.04 : ZONA_PALANCA }[fisico?.zonaMuerta ?? 'auto']
   return { zona, curva: fisico?.respuesta === 'precisa' ? 1.6 : 1 }
 }
 

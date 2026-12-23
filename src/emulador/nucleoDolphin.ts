@@ -19,6 +19,7 @@ import type { NombreNucleo } from '../lib/sistemas'
 import type { FicheroSombreadores, NucleoMotor } from './nucleo'
 import { prepararNucleo } from './nucleo'
 import { puedeDosHilos } from './nucleoPlay'
+import { palancaGc, RECORRIDO_C_GC, type CalibradoGc } from '../lib/palancaGc'
 import type { InfoTraductor, ModuloConTraductor, Traductor } from './traductorGc'
 import { activarTraductor, adoptarTextoDeRam, cargarTraductor, compararDol, dolEnRam, leerCalientes, leerInvalidos, leerMedidasTr, medidaTraductor, revisarModulos, MUESTREO_HW, TABLA_CALIENTE, textoCalientes } from './traductorGc'
 import { TraductorAparte } from './traductorGcAparte'
@@ -164,7 +165,7 @@ const CARPETA_CACHE = '/usuario/Cache'
 const ES_LISTA_SOMBREADORES = /^[\w-]+\.uidcache$/
 
 /** Medida acumulada del núcleo (`gc_medida`) */
-const MEDIDA = { msConsola: 0, msGpu: 1, dibujos: 2, sombreadores: 3, discoKb: 4, presentadas: 5, campos: 6, dspCrc: 7, axListas: 8, aiBloques: 9, aiMax: 10, msGpuHilo: 11, msEsperaGpu: 12, dosHilos: 13, listaSombreadores: 14, msListaSombreadores: 15, kbParametros: 16, kbVertices: 17, glSaltadas: 18, sombModo: 23, sombDiferidos: 24, sombListos: 25, sombSaltados: 26, sombPendientes: 27, msSombPedir: 28, msSombConsulta: 29, msSombTerminar: 30, msSombMax: 31, sombFallidos: 32, paletas: 33, texNuevas: 34, copiasReusadas: 35, orden: 36, avisosDibujo: 37, avisosEsperados: 38, lecturasDibujo: 39 } as const
+const MEDIDA = { msConsola: 0, msGpu: 1, dibujos: 2, sombreadores: 3, discoKb: 4, presentadas: 5, campos: 6, dspCrc: 7, axListas: 8, aiBloques: 9, aiMax: 10, msGpuHilo: 11, msEsperaGpu: 12, dosHilos: 13, listaSombreadores: 14, msListaSombreadores: 15, kbParametros: 16, kbVertices: 17, glSaltadas: 18, sombModo: 23, sombDiferidos: 24, sombListos: 25, sombSaltados: 26, sombPendientes: 27, msSombPedir: 28, msSombConsulta: 29, msSombTerminar: 30, msSombMax: 31, sombFallidos: 32, paletas: 33, texNuevas: 34, copiasReusadas: 35, orden: 36, avisosDibujo: 37, avisosEsperados: 38, lecturasDibujo: 39, glLotes: 40, glDibujos: 41, glFundidos: 42, glSubidas: 43 } as const
 /**
  * Dos hilos con las órdenes en orden (v0.95.1): lo que tarda la consola en cada orden de dibujo, en dieciseisavos de
  * lo que dice Dolphin (16: lo de siempre). Decide cuándo sabe el juego que el dibujo ha acabado
@@ -206,16 +207,6 @@ export function aGc(mascara: number): number {
   let m = 0
   for (const [libretro, gc] of A_GC) if (mascara & (1 << libretro)) m |= gc
   return m
-}
-
-/** Eje horizontal de la app (de -1 a 1, a la derecha positivo) al de la consola (de 0 a 255, centro 128) */
-export function ejeGcX(v: number): number {
-  return Math.max(0, Math.min(255, Math.round(128 + v * 127)))
-}
-
-/** Eje vertical: en la app, hacia abajo es positivo (como la pantalla); en la consola, hacia arriba es mayor */
-export function ejeGcY(v: number): number {
-  return Math.max(0, Math.min(255, Math.round(128 - v * 127)))
 }
 
 /**
@@ -270,6 +261,8 @@ export class NucleoDolphin implements NucleoMotor {
   private readonly sonidoPtr: number
   private mascara = 0
   private palancas: [number, number, number, number] = [128, 128, 128, 128]
+  /** Cómo lee el juego la palanca (v0.95.3) */
+  private calibrado: CalibradoGc = 'normal'
   private gatilloL = 0
   private gatilloR = 0
   private hz = 60
@@ -282,6 +275,7 @@ export class NucleoDolphin implements NucleoMotor {
   private listaInformada = false
   /** KB subidos a la tarjeta gráfica y llamadas saltadas, en la medida anterior (v0.81.15) */
   private kbAntes = [0, 0, 0]
+  private glAntes: number[] = []
   private paletasAntes = 0
   /** Texturas creadas por Dolphin y copias del EFB reinterpretadas o con paleta reutilizadas, en la medida anterior (v0.81.20) */
   private texAntes = [0, 0]
@@ -418,6 +412,7 @@ export class NucleoDolphin implements NucleoMotor {
       }
     }
     const n = new NucleoDolphin(m, lienzo, traductor, errorTr, hilos)
+    if (opciones['gc-palanca'] === 'fzero') n.calibrado = 'fzero'
     n.libre = libre
     n.sinModulos = opciones['gc-modulos'] === 'no'
     n.modulosPorCierre = n.sinModulos
@@ -722,14 +717,16 @@ export class NucleoDolphin implements NucleoMotor {
   }
 
   palanca(x: number, y: number): void {
-    this.palancas[0] = ejeGcX(x)
-    this.palancas[1] = ejeGcY(y)
+    const p = palancaGc(x, y, this.calibrado)
+    this.palancas[0] = p[0]
+    this.palancas[1] = p[1]
   }
 
   /** La palanca C */
   palancaDerecha(x: number, y: number): void {
-    this.palancas[2] = ejeGcX(x)
-    this.palancas[3] = ejeGcY(y)
+    const p = palancaGc(x, y, this.calibrado, RECORRIDO_C_GC)
+    this.palancas[2] = p[0]
+    this.palancas[3] = p[1]
   }
 
   video(): null {
@@ -880,6 +877,12 @@ export class NucleoDolphin implements NucleoMotor {
     // Y las llamadas de estado repetidas que no han ido a WebGL
     r.glSaltadas = Math.round((kb[2] - this.kbAntes[2]) / f)
     this.kbAntes = kb
+    // Órdenes de dibujo por lotes (v0.95.3): los lotes que se mandan a WebGL, los dibujos que llevan, los que se han juntado
+    // con el anterior y las subidas de vértices, índices y parámetros (antes, tres por dibujo), por campo
+    const gl = [MEDIDA.glLotes, MEDIDA.glDibujos, MEDIDA.glFundidos, MEDIDA.glSubidas].map((i) => this.m._gc_medida(i))
+    const [glLotes, glDibujos, glFundidos, glSubidas] = gl.map((v, i) => redondeo((v - (this.glAntes[i] ?? 0)) / f, 1))
+    this.glAntes = gl
+    Object.assign(r, { glLotes, glDibujos, glFundidos, glSubidas })
     // Copias del EFB leídas como texturas con paleta, por campo (v0.81.19; el mapa de Twilight Princess)
     const paletas = this.m._gc_medida(MEDIDA.paletas)
     if (paletas > this.paletasAntes) r.paletas = redondeo((paletas - this.paletasAntes) / f, 1)
