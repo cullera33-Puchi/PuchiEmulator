@@ -298,6 +298,10 @@
 				mete(mem[0]);
 				e = antes;
 				g_opciones.umbral = umbral;
+				//Al momento o en tandas de varias por módulo (v0.112.0)
+				g_opciones.lote = 1 + s % 5;
+				g_opciones.esperaLote = 2;
+				g_opciones.dentro = 1 + (s & 2);
 				fin = AzarCorre(0x0A000000, true, s + 77, c2);
 				dos = e;
 				saca(mem[2]);

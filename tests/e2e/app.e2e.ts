@@ -3843,6 +3843,109 @@ test('PlayStation en alta resolución: si la imagen se queda en negro, se rehace
   expect(abierto).not.toContain('grafica')
 })
 
+test('PlayStation en alta resolución: lo que manda el juego no se adelanta a una copia ya pedida, y una paleta mala se nota (v0.112.0)', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'WebGL 2 en Linux')
+  const { rolldown } = await import('rolldown')
+  const { output } = await (await rolldown({ input: fileURLToPath(new URL('../../src/emulador/dibujoPsx.ts', import.meta.url)) })).generate({ format: 'iife', name: 'Dibujo' })
+  await page.goto('/')
+  await page.addScriptTag({ content: `${output[0].code}\nwindow.Dibujo = Dibujo` })
+  const r = await page.evaluate(async () => {
+    // Una tarjeta gráfica que hace lo que se sube a una textura antes que los dibujos ya pedidos, como parece hacer la del
+    // iPhone: todo a una cola, menos eso, hasta que se le pregunta algo
+    type Gl = WebGL2RenderingContext
+    const P = WebGL2RenderingContext.prototype as unknown as Record<string, (...a: unknown[]) => unknown>
+    const { getParameter, activeTexture, bindTexture } = WebGL2RenderingContext.prototype
+    const cola: (() => void)[] = []
+    let unidad = 0
+    const puestas = new Map<number, unknown>()
+    const espera = /^(activeTexture|bind|useProgram|uniform|viewport|enable$|disable$|scissor|bufferData|draw|blend|stencil|colorMask|clear)/
+    for (const n of Object.getOwnPropertyNames(P)) {
+      const de = Object.getOwnPropertyDescriptor(P, n)?.value
+      if (typeof de !== 'function' || n === 'isContextLost') continue
+      const hace = de as (...a: unknown[]) => unknown
+      P[n] = function (this: Gl, ...a: unknown[]) {
+        if (n === 'texSubImage2D') {
+          const ahora = getParameter.call(this, this.ACTIVE_TEXTURE) as number
+          activeTexture.call(this, this.TEXTURE7)
+          bindTexture.call(this, this.TEXTURE_2D, puestas.get(unidad) as WebGLTexture)
+          hace.apply(this, a)
+          return void activeTexture.call(this, ahora)
+        }
+        if (!espera.test(n)) {
+          for (const f of cola.splice(0)) f()
+          return hace.apply(this, a)
+        }
+        if (n === 'activeTexture') unidad = a[0] as number
+        if (n === 'bindTexture' && a[0] === this.TEXTURE_2D) puestas.set(unidad, a[1])
+        if (n === 'bufferData' && ArrayBuffer.isView(a[1])) a[1] = (a[1] as Uint8Array).slice()
+        cola.push(() => hace.apply(this, a))
+      }
+    }
+
+    const { DibujoPsx } = (window as unknown as { Dibujo: { DibujoPsx: new (escala: number) => Record<string, never> } }).Dibujo
+    const d = new DibujoPsx(2) as unknown as {
+      leer(q: Uint32Array): void
+      bajar(x: number, y: number, w: number, h: number): void
+      volcar(): { trozos: { vram: Uint8Array } }
+      pedirMuestra(): void
+      muestra(): Uint8Array | null
+      paletaMala: { x: number; y: number } | null
+      gl: Gl
+      texVram: WebGLTexture
+      lienzo: OffscreenCanvas
+    }
+    let s = 1
+    const azar = () => (s = (Math.imul(s, 1103515245) + 12345) >>> 0) >>> 12
+    const orden = (tipo: number, q: Uint32Array | number[]) => Uint32Array.from([tipo | (q.length << 8), ...q])
+    const memoria = new Uint32Array(8 + 1024 * 256)
+    const m = new Uint16Array(memoria.buffer, 32)
+    for (let i = 0; i < m.length; i++) m[i] = azar()
+    d.leer(orden(4, memoria))
+    const ordenes: number[] = []
+    const copia = (sx: number, sy: number, dx: number, dy: number, w: number, h: number) => {
+      const antes = m.slice()
+      for (let y = 0; y < h; y++) m.set(antes.subarray((sy + y) * 1024 + sx, (sy + y) * 1024 + sx + w), (dy + y) * 1024 + dx)
+      ordenes.push(...orden(3, [sx | (sy << 16), dx | (dy << 16), w | (h << 16)]))
+    }
+    const envio = (x: number, y: number, w: number, h: number) => {
+      const q = new Uint32Array(4 + (w * h) / 2)
+      q[0] = x | (y << 16)
+      q[1] = w | (h << 16)
+      const u = new Uint16Array(q.buffer, 16).map(() => azar())
+      new Uint16Array(q.buffer, 16).set(u)
+      for (let k = 0; k < h; k++) m.set(u.subarray(k * w, (k + 1) * w), (y + k) * 1024 + x)
+      ordenes.push(...orden(2, q))
+    }
+    // El fondo pasa por donde luego van una textura y unas paletas; y las paletas, por donde acaba de copiarse
+    copia(0, 224, 704, 256, 320, 224)
+    copia(704, 256, 0, 224, 320, 224)
+    envio(960, 256, 64, 256)
+    for (const y of [224, 243, 245]) envio(256, y, 16, 1)
+    copia(960, 256, 512, 0, 64, 128)
+    d.leer(Uint32Array.from(ordenes))
+    d.bajar(0, 0, 1024, 512)
+    const sale = new Uint16Array(d.volcar().trozos.vram.slice().buffer)
+    let distintos = 0
+    for (let i = 0; i < m.length; i++) if (sale[i] !== m[i]) distintos++
+
+    // Un dibujo con la paleta de (256, 224), y la comprobación: primero está bien y después alguien la ha cambiado
+    const usa = orden(1, [0xe1000008, 0x65ffffff, 0, ((256 >> 4) | (224 << 6)) << 16, (16 << 16) | 16])
+    const mirar = async () => {
+      d.leer(usa)
+      d.pedirMuestra()
+      for (let i = 0; i < 100 && !d.muestra(); i++) await new Promise((r) => setTimeout(r, 20))
+      return d.paletaMala && [d.paletaMala.x, d.paletaMala.y]
+    }
+    const bien = await mirar()
+    const { gl } = d
+    gl.activeTexture(gl.TEXTURE0)
+    gl.bindTexture(gl.TEXTURE_2D, d.texVram)
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 256, 224, 16, 1, gl.RED_INTEGER, gl.UNSIGNED_SHORT, new Uint16Array(16).fill(0x1234))
+    return { distintos, bien, mal: await mirar(), error: gl.getError() }
+  })
+  expect(r).toEqual({ distintos: 0, bien: null, mal: [256, 224], error: 0 })
+})
+
 test('PlayStation en alta resolución: el dibujo con la tarjeta gráfica sale como el de siempre, a x1 y a x3, y tras cargar un estado (v0.103.0)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_OPFS)
   test.setTimeout(120_000)
@@ -7315,16 +7418,32 @@ test('Dreamcast (en pruebas): GDI con sus pistas, imagen, mando con palanca y ga
 })
 
 /** El motor se queda sin la tarjeta gráfica con la que dibuja la PlayStation, como cuando el iPhone se la lleva (v0.108.0) */
-async function perderTarjeta(page: Page): Promise<void> {
+async function perderTarjeta(page: Page, alCrear = false): Promise<void> {
   for (const w of page.workers())
     if (w.url().includes('motor'))
       await w.evaluate(`(() => {
-        const P = WebGL2RenderingContext.prototype, dibujar = P.drawArrays
+        const P = WebGL2RenderingContext.prototype, dibujar = P.drawArrays, crear = P.texStorage2D
+        const perder = (gl) => gl.getExtension('WEBGL_lose_context').loseContext()
+        let primera = null, otra = null
         P.drawArrays = function (...a) {
-          P.drawArrays = dibujar
           dibujar.apply(this, a)
-          this.getExtension('WEBGL_lose_context').loseContext()
+          if (!primera) {
+            primera = this
+            perder(this)
+            if (!${alCrear}) P.drawArrays = dibujar
+          } else if (this !== primera) {
+            otra = this
+            P.drawArrays = dibujar
+          }
         }
+        if (${alCrear})
+          P.texStorage2D = function (...a) {
+            if (this === otra) {
+              P.texStorage2D = crear
+              perder(this)
+            }
+            crear.apply(this, a)
+          }
       })()`)
 }
 
@@ -7734,8 +7853,9 @@ test('PlayStation: pack de texturas en HD de DuckStation, por envío y por pági
   await expect.poll(() => colores(PUNTOS), { timeout: 30_000 }).toEqual(con)
 
   // El iPhone se lleva la tarjeta gráfica con el juego en marcha: sigue con otra, con las mismas texturas y sin reabrirse
-  // (v0.108.0)
-  await perderTarjeta(page)
+  // (v0.108.0). La nueva también se pierde, a mitad de un fotograma y al crear una textura: el juego no
+  // se para (v0.112.0)
+  await perderTarjeta(page, true)
   await expect.poll(async () => (await deRegistro(page, 'PlayStation: el iPhone ha retirado la tarjeta gráfica')).pop(), { timeout: 15_000 }).toMatchObject({ remedio: 'tarjeta' })
   await expect.poll(() => colores(PUNTOS), { timeout: 15_000 }).toEqual(con)
   await expect.poll(async () => (await deRegistro(page, 'PlayStation: la imagen en alta resolución vuelve a verse')).length, { timeout: 15_000 }).toBe(1)

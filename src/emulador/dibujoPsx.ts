@@ -32,6 +32,10 @@ const CAPAS = 32
 const CAPAS_AL_ABRIR = 8
 /** Partes de la muestra con la que se comprueba que la imagen sale como la de siempre (v0.107.0; por partes, v0.109.0) */
 export const MUESTRA = [20, 15] as const
+/** Paletas que se miran con cada muestra (v0.112.0) */
+const PALETAS_MUESTRA = 4
+/** Hojas para llevar datos a `vram` (v0.112.0), de 1 MB cada una. Con una o dos basta */
+const MAX_HOJAS = 6
 
 const VS = `#version 300 es
 layout(location=0) in vec2 pos;
@@ -260,7 +264,9 @@ export class DibujoPsx {
   /** Texturas en HD (v0.104.0) */
   private hd: TexturasPsx | null = null
   private texHd: WebGLTexture | null = null
-  private texTabla: WebGLTexture | null = null
+  /** La tabla de dónde está cada textura, varias veces: cada cambio va a la siguiente, por lo mismo que en `subir` */
+  private tablas: WebGLTexture[] = []
+  private tabla = 0
   /**
    * Cada cuadro de 16 x 16: 0, igual en `vram` y en `fb`; EN_FB, lo último está en `fb`; EN_VRAM, en `vram`. Casi todo lo
    * que envía el juego son texturas, que nunca hacen falta en `fb`, y casi nada de lo dibujado se usa como textura: cada
@@ -331,7 +337,9 @@ export class DibujoPsx {
     gl.disable(gl.DEPTH_TEST)
     gl.disable(gl.DITHER)
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
+    this.empezada = true
   }
+  private empezada = false
 
   /** Lo que hay que borrar al cerrar */
   private readonly texturasMias = new Set<WebGLTexture>()
@@ -352,7 +360,9 @@ export class DibujoPsx {
     const f = gl.createFramebuffer()!
     gl.bindFramebuffer(gl.FRAMEBUFFER, f)
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0)
-    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error('La tarjeta gráfica no puede con esa resolución')
+    // Sin tarjeta gráfica (el iPhone la retira cuando quiere, también a mitad de un fotograma) nada está completo, y no es
+    // un fallo: `Nucleo.mirarTarjeta` sigue con otra en el siguiente. Al empezar sí, para que no se quede con una perdida (v0.112.0)
+    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE && !(this.empezada && gl.isContextLost())) throw new Error('La tarjeta gráfica no puede con esa resolución')
     return [t, f]
   }
 
@@ -386,11 +396,14 @@ export class DibujoPsx {
     const gl = this.gl
     let capas = CAPAS_AL_ABRIR
     this.texHd = this.atlas(capas)
-    this.texTabla = this.mia(gl.createTexture()!)
     gl.activeTexture(gl.TEXTURE3)
-    gl.bindTexture(gl.TEXTURE_2D, this.texTabla)
-    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R16UI, 16, PAGINAS)
-    for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.NEAREST)
+    this.tablas = Array.from({ length: 8 }, () => {
+      const t = this.mia(gl.createTexture()!)
+      gl.bindTexture(gl.TEXTURE_2D, t)
+      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R16UI, 16, PAGINAS)
+      for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.NEAREST)
+      return t
+    })
     if (gl.getError() === gl.OUT_OF_MEMORY) throw new Error('No hay memoria para las texturas en HD')
     this.pDibujo = this.programa(VS, sombreador(true), ['vram', 'paso', 'hd', 'tabla'])
     const u = this.uniformes.get(this.pDibujo)!
@@ -468,8 +481,9 @@ export class DibujoPsx {
     this.hd = null
     for (const f of this.fotos) if (f) f.hd = undefined
     gl.deleteTexture(this.texHd)
-    gl.deleteTexture(this.texTabla)
-    this.texHd = this.texTabla = null
+    for (const t of this.tablas) gl.deleteTexture(t)
+    this.texHd = null
+    this.tablas = []
     this.pDibujo = this.programa(VS, sombreador(false), ['vram', 'paso'])
   }
 
@@ -508,11 +522,50 @@ export class DibujoPsx {
     for (let i = 1; i < 7; i++) this.registro(q[i])
   }
 
+  /**
+   * Datos a `vram`, por una hoja y dibujando (v0.112.0). En Xenogears, las paletas del personaje y de la brújula acababan
+   * en el iPhone con un trozo de la textura que se mandaba detrás. Es lo que sale si lo que se sube directamente a `vram`
+   * se adelanta a una copia que ya estaba pedida. Un dibujo espera su turno, y el sitio de la hoja no se vuelve a usar
+   * hasta que la tarjeta gráfica ha acabado con él
+   */
   private subir(x: number, y: number, w: number, h: number, datos: Uint16Array): void {
     const gl = this.gl
+    if (this.hojaX + w > ANCHO) {
+      this.hojaY += this.hojaAlto
+      this.hojaX = this.hojaAlto = 0
+    }
+    if (!this.hoja || this.hojaY + h > ALTO) this.otraHoja()
+    const de = this.hoja!.imagen[0]
+    const [sx, sy] = [this.hojaX, this.hojaY]
+    this.hojaX += w
+    this.hojaAlto = Math.max(this.hojaAlto, h)
     gl.activeTexture(gl.TEXTURE0)
-    gl.bindTexture(gl.TEXTURE_2D, this.texVram)
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, w, h, gl.RED_INTEGER, gl.UNSIGNED_SHORT, datos)
+    gl.bindTexture(gl.TEXTURE_2D, de)
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, sx, sy, w, h, gl.RED_INTEGER, gl.UNSIGNED_SHORT, datos)
+    this.tal(true, de, this.fboVram, 1, sx, sy, x, y, w, h)
+  }
+  private hojas: { imagen: Imagen; acaba: WebGLSync | null }[] = []
+  private hoja: { imagen: Imagen; acaba: WebGLSync | null } | null = null
+  /** Por filas: dónde va lo siguiente y lo más alto de la fila */
+  private hojaX = 0
+  private hojaY = 0
+  private hojaAlto = 0
+
+  private otraHoja(): void {
+    const gl = this.gl
+    if (this.hoja) this.hoja.acaba = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
+    let libre = this.hojas.find((h) => h !== this.hoja && h.acaba && gl.getSyncParameter(h.acaba, gl.SYNC_STATUS) === gl.SIGNALED)
+    if (!libre && this.hojas.length >= MAX_HOJAS) {
+      // No debería pasar: son varias veces la memoria de vídeo en un momento
+      gl.finish()
+      libre = this.hojas.find((h) => h !== this.hoja)
+    }
+    if (libre) {
+      gl.deleteSync(libre.acaba)
+      libre.acaba = null
+    } else this.hojas.push((libre = { imagen: this.textura(gl.R16UI, ANCHO, ALTO), acaba: null }))
+    this.hoja = libre
+    this.hojaX = this.hojaY = this.hojaAlto = 0
   }
 
   private caja(p: WebGLProgram, f: WebGLFramebuffer | null, w: number, h: number, x: number, y: number, cw: number, ch: number): void {
@@ -891,6 +944,7 @@ export class DibujoPsx {
         const cy = (clut >> 6) & 511
         const cw = modo ? 256 : 16
         this.bajar(cx, cy, cw, 1)
+        this.paletas[this.nPaletas++ & 63] = clut
         if (cx + cw > ANCHO) this.bajar(0, cy, cx + cw - ANCHO, 1)
       }
       if (this.hd) hd = this.hd.fila(textura, clut, u0, v0, u1, v1)
@@ -1097,6 +1151,7 @@ export class DibujoPsx {
     if (w <= 0 || h <= 0) return
     if (this.hd?.tablaCambiada) {
       gl.activeTexture(gl.TEXTURE3)
+      gl.bindTexture(gl.TEXTURE_2D, this.tablas[++this.tabla & 7])
       gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 16, PAGINAS, gl.RED_INTEGER, gl.UNSIGNED_SHORT, this.hd.tabla)
       this.hd.tablaCambiada = false
     }
@@ -1204,6 +1259,14 @@ export class DibujoPsx {
   private minis: { w: number; h: number; imagen: Imagen }[] = []
   private paso: WebGLBuffer | null = null
   private espera: WebGLSync | null = null
+  /** Las últimas paletas usadas, y cuándo se ha mirado cada una y las veces que ha salido mal (v0.112.0) */
+  private readonly paletas = new Uint16Array(64)
+  private nPaletas = 0
+  private readonly miradas = new Map<number, { cuando: number; malas: number }>()
+  private nMiradas = 0
+  private mirando: { clut: number; debe: Uint16Array }[] = []
+  /** De la última muestra: una paleta que en la tarjeta gráfica no es la que ha mandado el juego */
+  paletaMala: { x: number; y: number; esta: string; debe: string } | null = null
 
   /**
    * Pide una muestra de la imagen que se acaba de dibujar en el lienzo, sin esperar a la tarjeta gráfica: la da `muestra`
@@ -1227,11 +1290,50 @@ export class DibujoPsx {
     gl.bindFramebuffer(gl.FRAMEBUFFER, de)
     this.paso ??= gl.createBuffer()
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.paso)
-    gl.bufferData(gl.PIXEL_PACK_BUFFER, new Uint8Array(w * h * 4).fill(255), gl.STREAM_READ)
+    gl.bufferData(gl.PIXEL_PACK_BUFFER, new Uint8Array(w * h * 4 + PALETAS_MUESTRA * 256).fill(255), gl.STREAM_READ)
     gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, 0)
+    this.pedirPaletas(w * h * 4)
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null)
     this.espera = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
     gl.flush()
+  }
+
+  /**
+   * Con cada muestra, unas pocas de las paletas en uso, de la que hace más que no se mira: una mala deja un personaje con
+   * otros colores y en la imagen entera no se nota (v0.112.0)
+   */
+  private pedirPaletas(desde: number): void {
+    const gl = this.gl
+    const usadas = [...new Set(this.paletas.subarray(0, Math.min(64, this.nPaletas)))]
+    const cuando = (c: number) => this.miradas.get(c)?.cuando ?? -1
+    this.mirando = usadas
+      // La que sale mal después de repetirlo todo es que la dibuja el juego, y `espejo` no lleva lo dibujado
+      .filter((c) => c >> 6 < ALTO && this.estado[(c >> 10) * CX + (c & 63)] !== EN_FB && (this.miradas.get(c)?.malas ?? 0) < 2)
+      .sort((a, b) => cuando(a) - cuando(b))
+      .slice(0, PALETAS_MUESTRA)
+      .map((clut) => {
+        const o = (clut >> 6) * ANCHO + (clut & 63) * 16
+        return { clut, debe: this.espejo.slice(o, o + 16) }
+      })
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fboVram)
+    this.mirando.forEach(({ clut }, i) => {
+      this.miradas.set(clut, { cuando: this.nMiradas++, malas: this.miradas.get(clut)?.malas ?? 0 })
+      gl.readPixels((clut & 63) * 16, clut >> 6, 16, 1, gl.RGBA_INTEGER, gl.UNSIGNED_INT, desde + i * 256)
+    })
+    this.nPaletas = 0
+  }
+
+  private mirarPaletas(d: Uint32Array): void {
+    this.paletaMala = null
+    this.mirando.forEach(({ clut, debe }, i) => {
+      const esta = Uint16Array.from(debe, (_, k) => d[i * 64 + k * 4])
+      // Sin leer (todo a unos), no dice nada
+      if (d[i * 64] === 0xffffffff || esta.every((v, k) => v === debe[k])) return
+      this.miradas.get(clut)!.malas++
+      const letras = (p: Uint16Array) => Array.from(p, (v) => v.toString(16)).join(' ')
+      this.paletaMala ??= { x: (clut & 63) * 16, y: clut >> 6, esta: letras(esta), debe: letras(debe) }
+    })
+    this.mirando = []
   }
 
   /** La muestra pedida: puntos de `MUESTRA` en RGBA, o null si aún no está */
@@ -1243,7 +1345,10 @@ export class DibujoPsx {
     const d = new Uint8Array(MUESTRA[0] * MUESTRA[1] * 4)
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.paso)
     gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, d)
+    const paletas = new Uint32Array(PALETAS_MUESTRA * 64)
+    gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, d.length, paletas)
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null)
+    this.mirarPaletas(paletas)
     return d
   }
 
@@ -1419,7 +1524,8 @@ export class DibujoPsx {
     const { gl } = this
     this.soltarFotos()
     for (const t of this.texturasMias) gl.deleteTexture(t)
-    for (const f of [this.fboVram, this.fboFb, this.copiaFb?.[1] ?? null, this.copiaVram?.[1] ?? null, ...this.minis.map((m) => m.imagen[1])]) gl.deleteFramebuffer(f)
+    for (const f of [this.fboVram, this.fboFb, this.copiaFb?.[1] ?? null, this.copiaVram?.[1] ?? null, ...this.minis.map((m) => m.imagen[1]), ...this.hojas.map((h) => h.imagen[1])]) gl.deleteFramebuffer(f)
+    for (const h of this.hojas) gl.deleteSync(h.acaba)
     for (const b of [this.buf, this.paso]) gl.deleteBuffer(b)
     for (const r of this.plantillas) gl.deleteRenderbuffer(r)
     this.lienzo.width = this.lienzo.height = 1

@@ -2946,7 +2946,7 @@ index 0e8ab92..4fbc1ad 100644
  	BasicBlockPtr BlockFactory(CMIPS&, uint32, uint32) override;
  
 diff --git a/Source/ee/Ee_SubSystem.cpp b/Source/ee/Ee_SubSystem.cpp
-index ba72195..0d80a1c 100644
+index ba72195..2307fb9 100644
 --- a/Source/ee/Ee_SubSystem.cpp
 +++ b/Source/ee/Ee_SubSystem.cpp
 @@ -1,4 +1,5 @@
@@ -2974,7 +2974,7 @@ index ba72195..0d80a1c 100644
  
  		m_VU1.m_pMemoryMap->InsertReadMap(0x00000000, 0x00003FFF, m_vuMem1, 0x00);
  		m_VU1.m_pMemoryMap->InsertReadMap(0x00008000, 0x00008FFF, std::bind(&CSubSystem::Vu1IoPortReadHandler, this, PLACEHOLDER_1), 0x01);
-@@ -161,6 +167,15 @@ CSubSystem::CSubSystem(uint8* iopRam, CIopBios& iopBios)
+@@ -161,6 +167,16 @@ CSubSystem::CSubSystem(uint8* iopRam, CIopBios& iopBios)
  	m_ipu.SetDMA3ReceiveHandler(std::bind(&CDMAC::ResumeDMA3, &m_dmac, PLACEHOLDER_1, PLACEHOLDER_2));
  
  	m_os = new CPS2OS(m_EE, m_ram, m_bios, m_spr, m_gs, m_sif, iopBios);
@@ -2986,17 +2986,56 @@ index ba72195..0d80a1c 100644
 +		    return s->m_intc.IsInterruptPending() || s->m_dmac.IsInterruptPending();
 +	    },
 +	    this);
++	PuchiEe::PonEnSuSitio([](void* p, bool sistema) { return static_cast<CSubSystem*>(p)->PuchiEnSuSitio(sistema); });
 +#endif
  	m_OnRequestInstructionCacheFlushConnection = m_os->OnRequestInstructionCacheFlush.Connect(std::bind(&CSubSystem::FlushInstructionCache, this));
  
  	SetupEePageTable();
-@@ -235,10 +250,20 @@ void CSubSystem::Reset(uint32 ramSize)
+@@ -235,10 +251,58 @@ void CSubSystem::Reset(uint32 ramSize)
  	m_isIdle = false;
  }
  
 +#ifdef __EMSCRIPTEN__
 +//Llamadas al sistema tras las que se ha seguido sin volver al bucle (v0.64.0), para el registro
 +std::atomic<uint32> g_puchiSyscallsSeguidas{0};
++#endif
++
++#ifdef __EMSCRIPTEN__
++//PuchiEmulator (v0.112.0): los microprogramas de la VU0 (VCALLMS) y las llamadas al sistema de cada momento, hechos sin
++//salir del código traducido. Los Simpson: Hit & Run multiplica sus matrices con la VU0 unas 1.300 veces por campo, y
++//con cada una se deshacía toda la cadena de llamadas del juego. Es lo mismo que hace ExecuteCpu tras la excepción,
++//menos mirar las DMA y las interrupciones, que se miran al acabar la porción, como con cualquier otro código. Devuelve
++//falso si no toca hacerlo aquí: la excepción se queda puesta
++bool CSubSystem::PuchiEnSuSitio(bool sistema)
++{
++	auto& estado = m_EE.m_State;
++	if(sistema)
++	{
++		//Las que no paran, no cargan otro programa ni tocan el código: interrupciones, hilos, semáforos y estado de la SIF
++		static constexpr uint32 permitidas[4] = {0x3CF00000, 0x07FF8E00, 0x000001FF, 0x004B0000};
++		uint32 func = estado.nGPR[CMIPS::V1].nV[0];
++		if(func & 0x80000000) func = 0 - func;
++		if((func >= 0x80) || !((permitidas[func / 32] >> (func & 31)) & 1) || estado.callMsEnabled) return false;
++		m_os->HandleSyscall();
++		g_puchiSyscallsSeguidas++;
++		if(!estado.nHasException && m_os->IsIdle()) estado.nHasException = MIPS_EXCEPTION_STATUS_QUOTADONE;
++		return true;
++	}
++	if(m_vpu0->IsVuRunning()) return false;
++	m_vpu0->ExecuteMicroProgram(estado.callMsAddr);
++	if(m_vpu0->IsVuReady())
++	{
++		estado.nHasException = MIPS_EXCEPTION_NONE;
++		estado.callMsAddr = m_VU0.m_State.nPC;
++		estado.callMsEnabled = 0;
++	}
++	else
++	{
++		//Uno muy largo: sigue en UpdateEe
++		estado.nHasException = MIPS_EXCEPTION_STATUS_QUOTADONE;
++	}
++	return true;
++}
 +#endif
 +
  int CSubSystem::ExecuteCpu(int quota)
@@ -3011,7 +3050,7 @@ index ba72195..0d80a1c 100644
  	if(m_EE.m_State.callMsEnabled)
  	{
  		if(m_vpu0->IsVuReady())
-@@ -252,6 +277,22 @@ int CSubSystem::ExecuteCpu(int quota)
+@@ -252,6 +316,22 @@ int CSubSystem::ExecuteCpu(int quota)
  	{
  		executed = (quota - m_EE.m_executor->Execute(quota));
  	}
@@ -3034,7 +3073,7 @@ index ba72195..0d80a1c 100644
  	if(m_EE.m_State.nHasException)
  	{
  		switch(m_EE.m_State.nHasException)
-@@ -348,8 +389,64 @@ void CSubSystem::CountTicks(int ticks)
+@@ -348,8 +428,64 @@ void CSubSystem::CountTicks(int ticks)
  	CheckPendingInterrupts();
  }
  
@@ -3099,7 +3138,7 @@ index ba72195..0d80a1c 100644
  	m_timer.NotifyVBlankStart();
  	m_intc.AssertLine(CINTC::INTC_LINE_VBLANK_START);
  	m_os->GetLibMc2().NotifyVBlankStart();
-@@ -395,6 +492,7 @@ void CSubSystem::LoadState(Framework::CZipArchiveReader& archive)
+@@ -395,6 +531,7 @@ void CSubSystem::LoadState(Framework::CZipArchiveReader& archive)
  	m_EE.m_executor->ClearActiveBlocksInRange(0, PS2::EE_RAM_SIZE, false);
  	m_vpu0->GetContext().m_executor->ClearActiveBlocksInRange(0, PS2::MICROMEM0SIZE, false);
  	m_vpu1->GetContext().m_executor->ClearActiveBlocksInRange(0, PS2::MICROMEM1SIZE, false);
@@ -3107,7 +3146,7 @@ index ba72195..0d80a1c 100644
  
  	archive.BeginReadFile(STATE_EE)->Read(&m_EE.m_State, sizeof(MIPSSTATE));
  	archive.BeginReadFile(STATE_VU0)->Read(&m_VU0.m_State, sizeof(MIPSSTATE));
-@@ -415,6 +513,12 @@ void CSubSystem::LoadState(Framework::CZipArchiveReader& archive)
+@@ -415,6 +552,12 @@ void CSubSystem::LoadState(Framework::CZipArchiveReader& archive)
  	m_gif.LoadState(archive);
  	m_ipu.LoadState(archive);
  	m_os->GetLibMc2().LoadState(archive);
@@ -3120,7 +3159,7 @@ index ba72195..0d80a1c 100644
  }
  
  void CSubSystem::SetupEePageTable()
-@@ -587,6 +691,8 @@ uint32 CSubSystem::IOPortWriteHandler(uint32 nAddress, uint32 nData)
+@@ -587,6 +730,8 @@ uint32 CSubSystem::IOPortWriteHandler(uint32 nAddress, uint32 nData)
  		if(m_gs != NULL)
  		{
  			m_gs->WritePrivRegister(nAddress, nData);
@@ -3130,18 +3169,19 @@ index ba72195..0d80a1c 100644
  	}
  	else
 diff --git a/Source/ee/Ee_SubSystem.h b/Source/ee/Ee_SubSystem.h
-index 8628a45..fecd008 100644
+index 8628a45..e59f764 100644
 --- a/Source/ee/Ee_SubSystem.h
 +++ b/Source/ee/Ee_SubSystem.h
-@@ -104,6 +104,7 @@ namespace Ee
+@@ -104,6 +104,8 @@ namespace Ee
  		void ExecuteIpu();
  
  		void CheckPendingInterrupts();
 +		void PuchiImagen(uint32);
++		bool PuchiEnSuSitio(bool);
  
  		void FlushInstructionCache();
  
-@@ -113,6 +114,17 @@ namespace Ee
+@@ -113,6 +115,17 @@ namespace Ee
  		StatusRegisterCheckerMap m_statusRegisterCheckers;
  		bool m_isIdle = false;
  

@@ -41,6 +41,7 @@ namespace PuchiEe
 		u32 usos = 0;
 		u32 casilla = 0;	//función de su región en la tabla de funciones, si es entrada de una
 		Region* region = nullptr;
+		u32 dentro = 0;		//en cuántas regiones vivas está, sin ser la entrada
 		std::unique_ptr<Ins[]> ins;
 		//Destinos vistos en un salto por registro (tablas de casos), para la región
 		u32 destinos[6] = {};
@@ -69,6 +70,10 @@ namespace PuchiEe
 		bool regiones = true;
 		u32 exacto = 0;	//para comparar con Play!: 1, los decimales con el mismo redondeo en cada paso; 2, mira los ciclos al acabar cada bloque
 		u32 umbral = 200;	//ejecuciones en el intérprete antes de traducir
+		u32 dentro = 16;	//cuántas veces más para un bloque que ya está dentro de otra región
+		u32 lote = 12;		//regiones por módulo: crear uno es lo que más cuesta en Safari. 1, cada una al momento
+		u32 enSitio = 3;	//sin salir de la región: 1, los microprogramas de la VU0; 2, las llamadas al sistema
+		u32 esperaLote = 1000;	//porciones del procesador que espera una tanda sin llenar (1.200 son un campo)
 		u32 maxInstrucciones = 2000;
 		bool redondeo = true;
 		bool comparar = false;	//banco de pruebas
@@ -110,8 +115,11 @@ namespace PuchiEe
 	//El bloque que empieza en una dirección de código, la de DirCodigo (se prepara si no estaba)
 	Bloque* BuscaBloque(u32 fisica);
 	Bloque* PreparaBloque(u32 virt);
-	//Traduce la región que empieza en el bloque. Nulo si no se puede
-	Region* TraduceRegion(Bloque&);
+	//Traduce las regiones que empiezan en esos bloques, todas en un módulo. Nulo donde no se puede; las que ya cubre otra
+	//de la tanda y no tienen usos para dos, también, y el bloque sale de la cola
+	std::vector<Region*> TraduceRegiones(const std::vector<Bloque*>&);
+	//Pide a la consola que haga ahora la llamada al sistema o el microprograma que se acaba de poner (EePuente.h)
+	bool EnSuSitio(bool sistema);
 	//Los ciclos con los que sale una región que no puede seguir: una excepción o un cambio en el código
 	constexpr s32 CORTE = 0x40000000;
 	inline s32 Corta(s32 ciclos) { return ciclos > -0x20000000 ? ciclos - CORTE : ciclos; }

@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.112.0",
+    "fecha": "23/12/2026",
+    "cambios": [
+      "PlayStation 2: menos parones al entrar en una zona nueva. El código del juego se prepara en menos de la mitad de tiempo y ocupa la tercera parte.",
+      "PlayStation 2: menos trabajo para el iPhone en los juegos que calculan mucho en sus unidades vectoriales, como Los Simpson: Hit & Run.",
+      "GameCube: arreglado Burnout, que no arrancaba. Mantén pulsado el juego y elige «Arrancar el juego desde el principio»: el punto guardado es el del fallo.",
+      "PlayStation con texturas en HD: los personajes y las letras que salían con otros colores en Xenogears.",
+      "PlayStation en alta resolución: el juego ya no se para si el iPhone retira la tarjeta gráfica en mal momento."
+    ]
+  },
+  {
     "version": "0.111.0",
     "fecha": "23/12/2026",
     "cambios": [

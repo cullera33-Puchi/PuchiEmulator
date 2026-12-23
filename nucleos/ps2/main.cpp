@@ -227,7 +227,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 	if(clave == 16) g_puchiBorrarProfundidad = valor != 0;
 	// Traductor propio del EE (v0.96.0, nucleos/ps2/ee): 20, activado; del 21 al 27, sus ajustes (EePuente.h).
 	// Antes de arrancar
-	if(clave >= 20 && clave < 28) PuchiEe::Ajusta(clave, valor);
+	if((clave >= 20 && clave < 28) || clave == 35 || clave == 36 || clave == 37) PuchiEe::Ajusta(clave, valor);
 	// Traductor propio de la VU1 (v0.97.0, VuTraductor.h): los microprogramas de la geometría. Antes de arrancar.
 	// Con el redondeo también en la VU (3), los hace Play!
 	if(clave == 28) PuchiVu::g_activo = valor != 0;
@@ -279,6 +279,8 @@ extern "C" EMSCRIPTEN_KEEPALIVE double ps2_traductor(int cual)
 	// El IOP (v0.102.0): bloques hechos en el intérprete y los compilados por usarse bastante
 	case 19: return PuchiIop::g_interpretados;
 	case 20: return PuchiIop::g_compilados;
+	// Del EE (v0.112.0): módulos, con varias regiones cada uno
+	case 21: return m.modulos;
 	default: return 0;
 	}
 }

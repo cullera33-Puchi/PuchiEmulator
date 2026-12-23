@@ -360,6 +360,15 @@ Lo que un juego manda a dibujar pasa por tres sitios, y Play! lo hacía dato a d
 
 `ps2_ajuste` 34 apaga cada uno (1, 2 y 4) para comparar. Los dos primeros se comprueban con `node nucleos/ps2/banco/paquetes.cjs <build> [semilla] [vueltas]`, con paquetes al azar por los dos caminos, que tiene que dar «BIEN»; el tercero, con capturas: `scripts/reproducir_fotograma.mjs` con y sin `--sin-atajos` tiene que dar lo mismo.
 
+### Regiones en tandas y sin deshacer las llamadas (v0.112.0)
+
+Crear un módulo de WebAssembly es lo que más cuesta de traducir en Safari, y cada salida a mitad de una función deshacía toda la cadena de llamadas del juego y abría otra región en el sitio donde se había quedado. Con un guardado de Los Simpson: Hit & Run, en 500 campos de vídeo, de 5.275 módulos y 33 MB de código a unos 650 y 12 MB, con el mismo resultado:
+
+- Un bloque que ya está dentro de otra región, sin ser su entrada (`Bloque::dentro`), espera 16 veces más usos para tener una propia (`ps2_ajuste` 35). Mientras, lo hace el intérprete, que pasa por él pocas veces.
+- Las regiones se traducen por tandas de hasta 12 en un solo módulo (`TraduceRegiones`, `TraduceCola`), al acabar una porción del procesador, cuando hay bastantes en la cola o llevan casi un campo esperando (`ps2_ajuste` 36: el tamaño, más 256 por las porciones de espera; con 1, cada una al momento, como antes). Una tanda no pasa de 4.000 instrucciones, y si el navegador no quiere el módulo se prueban de una en una.
+- Los microprogramas de la VU0 (`VCALLMS`) y las llamadas al sistema de cada momento se hacen en su sitio (`F_SISTEMA`, `Ay_Sistema` y `CSubSystem::PuchiEnSuSitio`; `ps2_ajuste` 37: 1 y 2). La región guarda los registros, la consola lo hace y, si el juego sigue en la instrucción de detrás, la región también; si ha cambiado de hilo o el procesador se queda parado, sale a `nPC`. Las que cargan otro programa, tocan el código o paran la consola siguen saliendo como antes. En ese juego eran 1.700 salidas por campo.
+- Para comparar con Play! (`20=1,21=3`) no se usa lo último. Casos nuevos en `casos.cjs`: «microprograma», «microprograma largo» y «dos hilos».
+
 ### Revisión de la v0.106.0
 
 Nueve fallos encontrados por una revisión independiente, cada uno con un programa propio que lo enseña en el banco (`node nucleos/ps2/banco/casos.cjs .nucleos/banco_ee`; con el núcleo de la v0.105.0 salen 10 mal):

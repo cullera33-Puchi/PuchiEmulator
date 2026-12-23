@@ -11,6 +11,7 @@
 #include <emscripten.h>
 #include <functional>
 #include <unordered_map>
+#include <unordered_set>
 #include <wasm_simd128.h>
 #include "COP_SCU.h"
 #include "EeEmisor.h"
@@ -108,6 +109,16 @@ namespace PuchiEe
 	{
 		Interpreta(*g_ctx, static_cast<Id>(id), op, pc);
 		return Mira(c);
+	}
+	//SYSCALL y VCALLMS sin salir (v0.112.0): los hace la consola y, si el juego sigue en la instrucción de detrás, la
+	//región también. Si no (otro hilo, el procesador parado), sale a donde diga nPC
+	static s32 Ay_Sistema(u32 id, u32 op, u32 pc, s32 c)
+	{
+		auto& e = g_ctx->m_State;
+		Interpreta(*g_ctx, static_cast<Id>(id), op, pc);
+		e.nPC = pc + 4;
+		EnSuSitio(id == I_SYSCALL);
+		return e.nPC == pc + 4 ? Mira(c) : Corta(c);
 	}
 	static s32 Ay_Corta(s32 c) { return Corta(c); }
 	static s32 Ay_Mira(s32 c) { return Mira(c); }
@@ -228,6 +239,7 @@ namespace PuchiEe
 		F_LLAMA_R,	//JALR
 		F_REGISTRO,	//JR
 		F_CORTA,	//SYSCALL, VCALLMS
+		F_SISTEMA,	//los mismos, siguiendo detrás
 	};
 
 	struct Nodo
@@ -327,7 +339,9 @@ namespace PuchiEe
 				if(b->salto < 0)
 				{
 					const u32 id = b->ins[b->n - 1].id;
-					if(g_usos[id] & CORTA) n[k].fin = F_CORTA;
+					const u32 sitio = g_opciones.exacto ? 0 : g_opciones.enSitio;
+					if((id == I_SYSCALL && (sitio & 2)) || ((id == I_VCALLMS || id == I_VCALLMSR) && (sitio & 1))) { n[k].fin = F_SISTEMA; const s32 x = nodo(sigue); n[k].cae = x; }
+					else if(g_usos[id] & CORTA) n[k].fin = F_CORTA;
 					else { n[k].fin = F_CAE; const s32 x = nodo(sigue); n[k].cae = x; }
 					continue;
 				}
@@ -493,7 +507,7 @@ namespace PuchiEe
 				Nodo& x = n[k];
 				Bloque& b = *x.b;
 				x.usos = Usos();
-				x.llama = x.fin == F_LLAMA || x.fin == F_LLAMA_R;
+				x.llama = x.fin == F_LLAMA || x.fin == F_LLAMA_R || x.fin == F_SISTEMA;
 				for(s32 i = static_cast<s32>(b.n) - 1; i >= 0; i--)
 				{
 					Usos u;
@@ -1024,7 +1038,7 @@ namespace PuchiEe
 					hecha[j] = true;
 					continue;
 				}
-				if(x.fin == F_CORTA && i + 1 == b.n)
+				if((x.fin == F_CORTA || x.fin == F_SISTEMA) && i + 1 == b.n)
 				{
 					pend += b.n;
 					VuelcaTodo();
@@ -1032,10 +1046,28 @@ namespace PuchiEe
 					c->I(b.ins[i].id);
 					c->I(b.ins[i].op);
 					c->I(pc);
+					if(x.fin == F_CORTA)
+					{
+						c->Lee(vCiclos);
+						Llama(A_INTERPRETA);
+						c->Pon(vCiclos);
+						SaleA(pc + 4);
+						return;
+					}
+					RestaCiclos();
 					c->Lee(vCiclos);
-					Llama(A_INTERPRETA);
-					c->Pon(vCiclos);
-					SaleA(pc + 4);
+					Llama(A_SISTEMA);
+					c->PonYLee(vCiclos);
+					OlvidaTodo();
+					saK = -1;
+					c->I(0);
+					c->O(W_LE_S);
+					Si();
+					Copia copia(*this);
+					Sale([&]() { CargaI(W_L32, Ctx(offsetof(MIPSSTATE, nPC))); c->O(W_EXT_U); });
+					copia.Vuelve();
+					Fin();
+					Arista(k, x.cae);
 					return;
 				}
 				if(b.ins[i].id == I_EI)
@@ -1250,7 +1282,7 @@ namespace PuchiEe
 	static const void* const g_ayudas[AYUDAS] = {
 	    (const void*)&Ay_Lee8, (const void*)&Ay_Lee16, (const void*)&Ay_Lee32, (const void*)&Ay_Lee64, (const void*)&Ay_Lee128, (const void*)&Ay_Lee32U, (const void*)&Ay_Lee64U,
 	    (const void*)&Ay_G8, (const void*)&Ay_G16, (const void*)&Ay_G32, (const void*)&Ay_G64, (const void*)&Ay_G128, (const void*)&Ay_G32U, (const void*)&Ay_G64U,
-	    (const void*)&Ay_Interpreta, (const void*)&Ay_Corta, (const void*)&Ay_Banderas, (const void*)&Ay_Mira, (const void*)&Ay_Abre};
+	    (const void*)&Ay_Interpreta, (const void*)&Ay_Corta, (const void*)&Ay_Banderas, (const void*)&Ay_Mira, (const void*)&Ay_Abre, (const void*)&Ay_Sistema};
 
 	//Un módulo con una función por región
 	static void Modulo(Codigo& m, const std::vector<Traduccion*>& f)
@@ -1278,7 +1310,7 @@ namespace PuchiEe
 		tipo({I32}, {I32});
 		tipo({I32, I32}, {});
 		m.Seccion(1, s);
-		static const u8 deAyuda[AYUDAS] = {1, 1, 1, 2, 3, 1, 2, 4, 4, 4, 5, 6, 4, 5, 7, 8, 9, 8, 8};
+		static const u8 deAyuda[AYUDAS] = {1, 1, 1, 2, 3, 1, 2, 4, 4, 4, 5, 6, 4, 5, 7, 8, 9, 8, 8, 7};
 		s.b.clear();
 		s.U(AYUDAS + 2);
 		s.Nombre("e");
@@ -1348,39 +1380,73 @@ namespace PuchiEe
 #endif
 	}
 
-	Region* TraduceRegion(Bloque& e)
+	std::vector<Region*> TraduceRegiones(const std::vector<Bloque*>& entradas)
 	{
 		const double t0 = emscripten_get_now();
 		PreparaMapa();
-		auto t = std::make_unique<Traduccion>();
-		t->exacto = g_opciones.exacto & 1;
-		t->porBloques = g_opciones.exacto & 2;
-		t->redondeo = g_puchiRedondeoCero;
-		if(!t->Descubre(e)) return nullptr;
-		t->banderas = g_banderasVu;	//después: al descubrir el código se puede ver que el juego las lee
-		t->Ordena();
-		t->Resume();
-		t->Traduce();
+		std::vector<Region*> hechas(entradas.size());
+		std::vector<std::unique_ptr<Traduccion>> ts;
+		std::vector<size_t> cual;
+		std::unordered_set<u32> cubiertos;
+		u32 largo = 0;
+		for(size_t i = 0; i < entradas.size(); i++)
+		{
+			Bloque& e = *entradas[i];
+			//Tampoco una tanda tan larga que se note al traducirla
+			if(largo > 4000 || (cubiertos.count(e.ini) && e.usos < g_opciones.umbral * g_opciones.dentro))
+			{
+				e.enCola = false;
+				continue;
+			}
+			auto t = std::make_unique<Traduccion>();
+			t->exacto = g_opciones.exacto & 1;
+			t->porBloques = g_opciones.exacto & 2;
+			t->redondeo = g_puchiRedondeoCero;
+			if(!t->Descubre(e)) continue;
+			for(auto& x : t->n) if(x.b) cubiertos.insert(x.b->ini);
+			largo += t->total;
+			ts.push_back(std::move(t));
+			cual.push_back(i);
+		}
+		if(ts.empty()) return hechas;
+		std::vector<Traduccion*> f;
+		std::vector<u32> casillas;
+		for(size_t i = 0; i < ts.size(); i++)
+		{
+			ts[i]->banderas = g_banderasVu;	//después: al descubrir el código se puede ver que el juego las lee
+			ts[i]->Ordena();
+			ts[i]->Resume();
+			ts[i]->Traduce();
+			f.push_back(ts[i].get());
+			casillas.push_back(CasillaDe(entradas[cual[i]]->virt));
+		}
 		Codigo m;
-		Modulo(m, {t.get()});
-		auto r = std::make_unique<Region>();
-		r->entrada = e.ini;
-		r->virt = e.virt;
-		r->casilla = CasillaDe(e.virt);
+		Modulo(m, f);
 #ifdef PUCHI_EE_COMPARA
-		if(g_vuelca == 1 || g_vuelca == e.virt) puchi_ee_vuelca(m.b.data(), static_cast<int>(m.b.size()), static_cast<int>(e.virt));
+		for(size_t i : cual)
+			if(g_vuelca == 1 || (g_vuelca && g_vuelca == entradas[i]->virt)) puchi_ee_vuelca(m.b.data(), static_cast<int>(m.b.size()), static_cast<int>(entradas[i]->virt));
 #endif
 		const double t1 = emscripten_get_now();
-		if(!puchi_ee_modulo(m.b.data(), static_cast<int>(m.b.size()), g_ayudas, AYUDAS, &r->casilla, 1)) return nullptr;
-		for(s32 k : t->rpo) r->tramos.push_back({t->n[k].b->ini, t->n[k].b->Fin()});
-		std::sort(r->tramos.begin(), r->tramos.end());
-		r->instrucciones = t->total;
-		g_medidas.instrTraducidas += t->total;
+		if(!puchi_ee_modulo(m.b.data(), static_cast<int>(m.b.size()), g_ayudas, AYUDAS, casillas.data(), static_cast<int>(casillas.size()))) return hechas;
+		for(size_t i = 0; i < ts.size(); i++)
+		{
+			auto& t = *ts[i];
+			auto* r = new Region;
+			r->entrada = entradas[cual[i]]->ini;
+			r->virt = entradas[cual[i]]->virt;
+			r->casilla = casillas[i];
+			for(s32 k : t.rpo) r->tramos.push_back({t.n[k].b->ini, t.n[k].b->Fin()});
+			std::sort(r->tramos.begin(), r->tramos.end());
+			r->instrucciones = t.total;
+			g_medidas.instrTraducidas += t.total;
+			hechas[cual[i]] = r;
+		}
+		g_medidas.modulos++;
 		g_medidas.kbCodigo += static_cast<double>(m.b.size()) / 1024;
 		const double t2 = emscripten_get_now();
 		g_medidas.msTraducir += t2 - t0;
 		g_medidas.msModulos += t2 - t1;
-		return r.release();
+		return hechas;
 	}
 #ifdef PUCHI_EE_COMPARA
 #include "EeAzar.inc"

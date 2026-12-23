@@ -1,5 +1,26 @@
 # Cambios
 
+## 0.112.0 (23/12/2026)
+
+PlayStation 2: menos trabajo del procesador al jugar y al entrar en una zona nueva, dentro de lo que el usuario ha puesto como prioritario (bajar el consumo). Medido con el guardado de Los Simpson: Hit & Run, en 500 pantallas de juego y con el motor de Safari en el banco de pruebas:
+
+- El código traducido ocupa 12 MB en lugar de 33 y se reparte en unos 650 módulos en lugar de 5.275. Traducirlo cuesta 2 segundos en lugar de 5,2, y las primeras 50 pantallas van de 165 a 115 ms cada una. La velocidad cuando ya está todo traducido sube menos.
+- Lo que un juego calcula en la otra unidad vectorial (la VU0) y las llamadas al sistema de cada momento se hacen sin salir del código traducido. Antes, cada una deshacía toda la cadena de llamadas del juego: en Los Simpson, unas 1.700 veces por pantalla, sobre todo en sus matrices.
+- Mismo resultado que antes en 2.700 programas al azar, en seis capturas de juegos (idénticas a Play!) y en tres programas nuevos del banco: un microprograma dentro de una función, uno que no cabe en una porción y dos hilos que se despiertan uno a otro.
+- «Rendimiento» lleva `trModulos`, los módulos nuevos de cada tanda.
+
+GameCube: Burnout no arrancaba (estado del usuario).
+
+- El hilo principal del juego estaba parado para siempre en la espera del sistema, con su pila estropeada. El traductor no guarda los registros que el código ya no va a leer y, en esa espera, uno de ellos es el puntero de la pila (r1). Si el tiempo de la consola se acababa justo ahí, la interrupción siguiente usaba el valor de antes y escribía encima de lo que el hilo iba a leer al volver.
+- Pasa desde la v0.95.3, no solo en este juego, y según el momento: puede explicar otros juegos de GameCube que se quedaban parados. Ahora r1, r2 y r13 se guardan siempre.
+- Con el estado reparado a mano, el juego sigue y llega a su aviso de la tarjeta de memoria. La prueba nueva falla con el traductor anterior. El punto guardado en el iPhone ya está estropeado: hay que arrancar el juego desde el principio.
+
+PlayStation en alta resolución: Xenogears con el personaje y las letras de la brújula con otros colores (estados y captura del usuario).
+
+- Con esos estados, aquí sale bien. En la captura, esas paletas tienen justo un trozo de la textura que el juego manda detrás de una copia. Es lo que sale si la tarjeta gráfica hace lo que se le manda antes que una copia ya pedida, y con una tarjeta que lo hace a propósito se repite igual. Las copias ya se hacían dibujando (v0.110.0); ahora, también los datos que manda el juego, así que van en su orden. Falta verlo en el iPhone.
+- La app comprueba además las paletas que se están usando. Si una no es la que ha mandado el juego, repite la memoria de vídeo entera y lo apunta: «colores que no cuadran en la tarjeta gráfica» y `glPaletas` en «Rendimiento».
+- Si el iPhone retira la tarjeta gráfica justo al preparar una textura, el juego sigue con otra. Antes se paraba con un aviso.
+
 ## 0.111.0 (23/12/2026)
 
 Los tres puntos pedidos por el usuario: el mando para juegos de rol en Saturn y Dreamcast, la palanca derecha del mando como lápiz en la DS y la 3DS, y seguir bajando el trabajo de la PlayStation 2.

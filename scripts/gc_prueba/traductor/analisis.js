@@ -7,6 +7,10 @@
 
   // Conjunto de ranuras (0..127) en cuatro palabras: con 40.000 funciones, los Set de antes
   // ocupaban cientos de MB.
+  // Lo que hace falta siempre, aunque el código no lo vaya a leer (v0.112.0): r1, la pila, y r2 y r13, las zonas de datos.
+  // Una interrupción usa los del punto en el que llega, y puede llegar en cualquier vuelta a Dolphin. En la espera de
+  // un hilo de Burnout r1 ya no se leía, no se guardaba, y la interrupción escribía encima de la pila del hilo.
+  const FIJAS = (1 << 1) | (1 << 2) | (1 << 13);
   class Bits {
     constructor() { this.w0 = 0; this.w1 = 0; this.w2 = 0; this.w3 = 0; }
     add(s) {
@@ -36,9 +40,9 @@
       this.w0 = a; this.w1 = b; this.w2 = c; this.w3 = d; return cambio;
     }
     // this = (this y o) o r: lo que hace un tramo de código con las ranuras vivas (o: las que lo atraviesan; r: las que lee)
-    pasar(o, r) { this.w0 = (this.w0 & o.w0) | r.w0; this.w1 = (this.w1 & o.w1) | r.w1; this.w2 = (this.w2 & o.w2) | r.w2; this.w3 = (this.w3 & o.w3) | r.w3; return this; }
+    pasar(o, r) { this.w0 = (this.w0 & o.w0) | r.w0 | FIJAS; this.w1 = (this.w1 & o.w1) | r.w1; this.w2 = (this.w2 & o.w2) | r.w2; this.w3 = (this.w3 & o.w3) | r.w3; return this; }
     // this = (this sin e) o r
-    antes(r, e) { this.w0 = (this.w0 & ~e.w0) | r.w0; this.w1 = (this.w1 & ~e.w1) | r.w1; this.w2 = (this.w2 & ~e.w2) | r.w2; this.w3 = (this.w3 & ~e.w3) | r.w3; return this; }
+    antes(r, e) { this.w0 = (this.w0 & ~e.w0) | r.w0 | FIJAS; this.w1 = (this.w1 & ~e.w1) | r.w1; this.w2 = (this.w2 & ~e.w2) | r.w2; this.w3 = (this.w3 & ~e.w3) | r.w3; return this; }
     igual(o) { return this.w0 === o.w0 && this.w1 === o.w1 && this.w2 === o.w2 && this.w3 === o.w3; }
     poner(o) { this.w0 = o.w0; this.w1 = o.w1; this.w2 = o.w2; this.w3 = o.w3; return this; }
     todas() { this.w0 = this.w1 = this.w2 = this.w3 = -1; return this; }
@@ -519,7 +523,7 @@
             if (marcas) { a |= v0; b |= v1; c |= v2; d |= v3; }
             if (marcas & 2) { a |= entrada.w0; b |= entrada.w1; c |= entrada.w2; d |= entrada.w3; }
             for (let n = s[q++]; n; n--, q += 9) {
-              a = (a & s[q + 4]) | s[q]; b = (b & s[q + 5]) | s[q + 1]; c = (c & s[q + 6]) | s[q + 2]; d = (d & s[q + 7]) | s[q + 3];
+              a = (a & s[q + 4]) | s[q] | FIJAS; b = (b & s[q + 5]) | s[q + 1]; c = (c & s[q + 6]) | s[q + 2]; d = (d & s[q + 7]) | s[q + 3];
               const g = s[q + 8];
               if (g === NINGUNA) continue;
               if (avisa) avisa(g, a, b, c, d);

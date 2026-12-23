@@ -38,6 +38,9 @@ namespace PuchiEe
 		case 22: g_opciones.umbral = static_cast<u32>(valor); break;
 		case 23: g_opciones.regiones = valor != 0; break;
 		case 24: g_opciones.maxInstrucciones = static_cast<u32>(valor); break;
+		case 35: g_opciones.dentro = static_cast<u32>(valor); break;
+		case 36: g_opciones.lote = static_cast<u32>(valor) & 0xFF; if(valor >> 8) g_opciones.esperaLote = static_cast<u32>(valor) >> 8; break;
+		case 37: g_opciones.enSitio = static_cast<u32>(valor); break;
 		case 25: g_opciones.banderas = g_banderasVu = valor != 0; break;
 		case 26: g_opciones.comparar = valor != 0; break;
 		case 27: g_opciones.presupuesto = valor != 0; break;
@@ -57,6 +60,9 @@ namespace PuchiEe
 		g_pendiente = pendiente;
 		g_consola = consola;
 	}
+	static bool (*g_enSuSitio)(void*, bool) = nullptr;
+	void PonEnSuSitio(bool (*hace)(void*, bool)) { g_enSuSitio = hace; }
+	bool EnSuSitio(bool sistema) { return g_enSuSitio && g_enSuSitio(g_consola, sistema); }
 
 	bool HayInterrupcion()
 	{
@@ -100,6 +106,8 @@ namespace PuchiEe
 			b->usos = 0;
 			b->enCola = false;
 		}
+		for(auto& [ini, fin] : r.tramos)
+			if(Bloque* x = ini == r.entrada ? nullptr : BuscaBloque(ini); x && x->dentro) x->dentro--;
 		r.viva = false;
 		g_medidas.invalidadas++;
 		g_medidas.regionesVivas--;
@@ -389,10 +397,65 @@ namespace PuchiEe
 	std::unordered_map<u32, u32> g_quien[4];	//para el banco: 0 interpretados, 1 regiones, 2 Play!, 3 vuelta que sigue en
 	u32 g_parar = 0;
 	u32 g_espia[8] = {}, g_espiadas[8] = {};	//direcciones que se quieren ver pasar (en el intérprete), y cuántas veces
-#define QUIEN(k, a, n) g_quien[k][a] += n
+	bool g_cuentaQuien = false;	//solo cuando se pide (b_quien): cuesta como el despacho
+#define QUIEN(k, a, n) do { if(g_cuentaQuien) g_quien[k][a] += n; } while(0)
 #else
 #define QUIEN(k, a, n)
 #endif
+
+	//Las entradas que esperan a traducirse juntas (v0.112.0)
+	static std::vector<u32> g_cola;
+	static u32 g_colaEspera = 0;
+
+	static bool TraduceTanda(const std::vector<Bloque*>& bloques)
+	{
+		const double antes = g_medidas.msTraducir;
+		const auto regiones = TraduceRegiones(bloques);
+		bool alguna = false;
+		for(size_t i = 0; i < bloques.size(); i++)
+		{
+			Bloque& b = *bloques[i];
+			Region* r = regiones[i];
+			if(!r)
+			{
+				if(b.enCola) g_medidas.fallidas++;
+				continue;
+			}
+			alguna = true;
+			g_regiones.emplace_back(r);
+			b.region = r;
+			b.casilla = r->casilla;
+			for(auto& [ini, fin] : r->tramos)
+				if(Bloque* x = ini == r->entrada ? nullptr : BuscaBloque(ini)) x->dentro++;
+			g_medidas.regiones++;
+			g_medidas.regionesVivas++;
+		}
+		g_credito -= g_medidas.msTraducir - antes;
+		//Si el navegador no ha querido el módulo, de una en una: que una mala no deje fuera a las demás
+		if(!alguna && bloques.size() > 1)
+			for(Bloque* b : bloques) if(b->enCola) alguna |= TraduceTanda({b});
+		return alguna;
+	}
+
+	//Entre porciones del procesador: una tanda, si ya hay bastantes o llevan un campo esperando
+	static void TraduceCola()
+	{
+		g_colaEspera++;
+		if((g_cola.size() < g_opciones.lote && g_colaEspera < g_opciones.esperaLote) || !HayTiempo()) return;
+		g_colaEspera = 0;
+		std::vector<Bloque*> bloques;
+		size_t i = 0;
+		for(; i < g_cola.size() && bloques.size() < g_opciones.lote; i++)
+		{
+			//Puede que el juego haya cambiado ese código mientras esperaba
+			Bloque* b = BuscaBloque(DirCodigo(g_cola[i]));
+			if(!b || !b->enCola || b->virt != g_cola[i] || b->casilla || b->tipo != T_NORMAL) continue;
+			if(b->dentro && b->usos < g_opciones.umbral * g_opciones.dentro) b->enCola = false;
+			else if(std::find(bloques.begin(), bloques.end(), b) == bloques.end()) bloques.push_back(b);
+		}
+		g_cola.erase(g_cola.begin(), g_cola.begin() + i);
+		if(!bloques.empty()) TraduceTanda(bloques);
+	}
 
 	int Ejecuta(int ciclos)
 	{
@@ -436,21 +499,11 @@ namespace PuchiEe
 			}
 			b->usos++;
 			QUIEN(0, pc, b->n);
-			if(b->usos >= g_opciones.umbral && g_opciones.regiones && b->tipo == T_NORMAL && b->virt == pc && !b->enCola && HayTiempo())
+			if(b->usos >= (b->dentro ? g_opciones.umbral * g_opciones.dentro : g_opciones.umbral) && g_opciones.regiones && b->tipo == T_NORMAL && b->virt == pc && !b->enCola && (g_opciones.lote > 1 || HayTiempo()))
 			{
 				b->enCola = true;
-				const double antes = g_medidas.msTraducir;
-				if(Region* r = TraduceRegion(*b))
-				{
-					g_regiones.emplace_back(r);
-					b->region = r;
-					b->casilla = r->casilla;
-					g_medidas.regiones++;
-					g_medidas.regionesVivas++;
-					g_credito -= g_medidas.msTraducir - antes;
-					continue;
-				}
-				g_medidas.fallidas++;
+				if(g_opciones.lote > 1) g_cola.push_back(pc);
+				else if(TraduceTanda({b})) continue;
 			}
 #ifdef PUCHI_EE_COMPARA
 			if(g_opciones.comparar)
@@ -464,6 +517,8 @@ namespace PuchiEe
 		//Dónde está el juego al acabarse cada porción: es una muestra por tiempo, la de «Rendimiento» (calienteDir)
 		if(e.nHasException == MIPS_EXCEPTION_STATUS_QUOTADONE) PuchiMuestrearBloque(e.nPC & 0x1FFFFFFF);
 		e.nHasException &= ~MIPS_EXCEPTION_STATUS_QUOTADONE;
+		if(e.nHasException) QUIEN(2, (e.nHasException << 24) | (e.nHasException == MIPS_EXCEPTION_SYSCALL ? e.nGPR[3].nV0 & 0xFFFFFF : 0), 1);
+		if(!g_cola.empty()) TraduceCola();
 		if(!g_basura.empty())
 		{
 			for(auto* b : g_basura) delete b;

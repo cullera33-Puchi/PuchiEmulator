@@ -16,6 +16,11 @@ const li = (t, v) => [lui(t, v >>> 16), I(13, t, t, v & 0xffff)]
 const lw = (t, i, s) => I(35, s, t, i), sw = (t, i, s) => I(43, s, t, i)
 const jr = (s) => R(0, s, 0, 0, 0, 8), jal = (a) => ((3 << 26) | (a >>> 2)) >>> 0, j = (a) => ((2 << 26) | (a >>> 2)) >>> 0
 const fpu = (f, d, s, t) => R(17, 16, t, s, d, f)
+// La VU0: VCALLMS, CFC2 y CTC2, y sus microprogramas, por parejas [abajo, arriba]
+const vcallms = (d) => (0x4a000038 | ((d >>> 3) << 6)) >>> 0, cfc2 = (t, d) => R(18, 2, t, d, 0, 0), ctc2 = (t, d) => R(18, 6, t, d, 0, 0)
+const VNOP = 0x8000033c, VARRIBA = 0x2ff, VFIN = 0x400002ff
+const isumau = (t, s, i) => ((8 << 25) | (t << 16) | (s << 11) | ((i & 0x7800) << 10) | (i & 0x7ff)) >>> 0, irestau = (t, s, i) => ((9 << 25) | (t << 16) | (s << 11) | ((i & 0x7800) << 10) | (i & 0x7ff)) >>> 0
+const ibne = (t, s, i) => ((0x29 << 25) | (t << 16) | (s << 11) | (i & 0x7ff)) >>> 0
 const beq = (s, t, e) => (rel) => I(4, s, t, rel(e)), bne = (s, t, e) => (rel) => I(5, s, t, rel(e))
 // ['etiqueta:', instrucción, bne(4, 0, 'etiqueta'), ...]
 const monta = (L) => {
@@ -48,6 +53,10 @@ async function consola(ajustes, nombre) {
     salta: (d) => { M.HEAPU32[S] = d; M.HEAPU32[S + 1] = 1; M.HEAPU32[S + 2] = 0 },
     // Bloques que se han vuelto a preparar o a traducir
     quitadas: () => { salida.length = 0; M._b_traductor(); return +(salida.join(' ').match(/(\d+) bloques/)?.[1] ?? 0) + +(salida.join(' ').match(/(\d+) invalidadas/)?.[1] ?? 0) },
+    // Cuántas veces se ha entrado en una región desde la última vez
+    entradas: () => { salida.length = 0; M._b_traductor(); return +(salida.join(' ').match(/regiones (\d+), Play/)?.[1] ?? 0) },
+    // Un microprograma de la VU0, escrito como lo haría el juego
+    micro: (d, parejas) => parejas.flat().forEach((w, i) => M._b_registro_hw(0x11000000 + d + i * 4, w | 0)),
     cpu: (veces) => { for (let i = 0; i < veces; i++) M._b_cpu(4800) },
   }
 }
@@ -150,6 +159,58 @@ const CASOS = {
       if (c.f(1) !== 0x40800000 || c.f(4) !== 0x7f7fffff) return `8 / raíz(-4) = ${c.f(1).toString(16)}, 0 / raíz(0) = ${c.f(4).toString(16)}`
     }
     return ''
+  },
+  // Un microprograma de la VU0 dentro de una función: se hace y se sigue, sin deshacer las llamadas (v0.112.0)
+  async 'microprograma'(a) {
+    const c = await consola(a), F = 0x200100, G = 0x200140
+    c.micro(0, [[isumau(1, 1, 1), VFIN], [VNOP, VARRIBA]])
+    c.pon(G, [vcallms(0), cfc2(2, 1), jr(31), NOP])
+    c.pon(F, [addiu(29, 29, -16), sw(31, 0, 29), jal(G), NOP, addiu(17, 2, 0), lw(31, 0, 29), jr(31), addiu(29, 29, 16)])
+    c.pon(B, monta([li(29, 0x21f000), ctc2(0, 1), addiu(16, 0, 0), lui(18, 0x7fff), 'otra:', jal(F), addiu(16, 16, 1), andi(19, 16, 0xffff), bne(19, 17, 'mal'), NOP, bne(16, 18, 'otra'), NOP, 'mal:', beq(0, 0, 'mal'), NOP]))
+    c.M._b_vaciar()
+    c.salta(B)
+    c.cpu(2000)
+    const antes = c.g(16)
+    c.entradas()
+    c.cpu(2000)
+    const vueltas = c.g(16) - antes, entradas = c.entradas()
+    if (vueltas < 1000 || ((c.g(16) - c.g(17) + 1) & 0xffff) > 2) return `${c.g(16)} vueltas y ${c.g(17)} microprogramas`
+    return a[0][1] && entradas > vueltas / 4 ? `${entradas} entradas para ${vueltas} vueltas` : ''
+  },
+  // Uno que no cabe en una porción (más de 500.000 ciclos): el EE espera a que acabe
+  async 'microprograma largo'(a) {
+    const c = await consola(a)
+    c.micro(0, [[isumau(2, 0, 4), VARRIBA], [isumau(3, 0, 26000), VARRIBA], [irestau(3, 3, 1), VARRIBA], [VNOP, VARRIBA], [ibne(3, 0, -3), VARRIBA], [VNOP, VARRIBA], [irestau(2, 2, 1), VARRIBA], [VNOP, VARRIBA], [ibne(2, 0, -8), VARRIBA], [VNOP, VARRIBA], [isumau(1, 1, 1), VFIN], [VNOP, VARRIBA]])
+    c.pon(B, monta([ctc2(0, 1), addiu(16, 0, 0), addiu(17, 0, 300), 'otra:', vcallms(4096 - 16), vcallms(0), cfc2(2, 1), addiu(16, 16, 1), bne(16, 2, 'mal'), sw(16, 0x100, 4), bne(16, 17, 'otra'), NOP, 'fin:', beq(0, 0, 'fin'), NOP, 'mal:', addiu(5, 0, 1), sw(5, 0x104, 4), beq(0, 0, 'mal'), NOP]))
+    c.micro(4096 - 16, [[VNOP, VFIN], [VNOP, VARRIBA]])
+    c.pon(0x210100, [0, 0])
+    c.M._b_vaciar()
+    c.M.HEAPU32[c.S + 4 + 16] = 0x210000
+    c.salta(B)
+    for (let i = 0; i < 12; i++) c.M._b_fotograma()
+    const n = c.lee(0x210100)
+    return n === 300 && !c.lee(0x210104) ? '' : `${n} veces, aviso ${c.lee(0x210104)}`
+  },
+  // Llamadas al sistema que siguen en el mismo hilo y otras que cambian a otro: cada señal despierta al de más prioridad
+  async 'dos hilos'(a) {
+    const c = await consola(a), D = 0x210000, H = 0x201000, SEM = D + 0x40, HILO = D + 0x60, PILA = 0x220000
+    const llama = (n) => [addiu(3, 0, n), SYSCALL]
+    const SENAL = 0x200200, ESPERA = 0x200220, QUIEN = 0x200240
+    c.pon(SENAL, [llama(0x42), jr(31), NOP].flat())
+    c.pon(ESPERA, [llama(0x44), jr(31), NOP].flat())
+    c.pon(QUIEN, [llama(0x2f), jr(31), NOP].flat())
+    c.pon(SEM, [0, 0x7fff, 0, 0, 0, 0])
+    c.pon(HILO, [0, H, PILA, 0x1000, 0, 1, 1, 0, 0])
+    c.pon(D, [0, 0, 0, 0, 99])
+    for (let i = 0; i < 10; i++) c.M._b_fotograma()
+    c.pon(H, monta([li(20, D), addiu(18, 0, 0), 'otra:', lw(4, 0, 20), jal(ESPERA), NOP, addiu(18, 18, 1), sw(18, 4, 20), beq(0, 0, 'otra'), NOP]))
+    c.pon(B, monta([li(9, 0x10001), R(16, 4, 9, 12, 0, 0), EI, NOP, addiu(4, 0, 0), li(5, 0x230000), addiu(6, 0, 0x1000), li(7, D + 0x80), addiu(8, 0, 0), llama(0x3c), addiu(29, 2, 0), addiu(4, 0, 1), addiu(5, 0, 10), llama(0x29), li(20, D), addiu(4, 20, 0x40), llama(0x40), sw(2, 0, 20), addiu(4, 20, 0x60), llama(0x20), addiu(4, 2, 0), addiu(5, 0, 0), llama(0x22), sw(2, 16, 20), addiu(18, 0, 0), jal(QUIEN), NOP, addiu(19, 2, 0),
+      'otra:', lw(4, 0, 20), jal(SENAL), NOP, addiu(18, 18, 1), sw(18, 8, 20), jal(QUIEN), NOP, beq(2, 19, 'otra'), NOP, addiu(5, 0, 1), sw(5, 12, 20), 'mal:', beq(0, 0, 'mal'), NOP]))
+    c.M._b_vaciar()
+    c.salta(B)
+    for (let i = 0; i < 6; i++) c.M._b_fotograma()
+    const [otro, este, mal] = [c.lee(D + 4), c.lee(D + 8), c.lee(D + 12)]
+    return este > 1000 && Math.abs(otro - este) < 2 && !mal ? '' : `${este} señales, ${otro} despertares, aviso ${mal}`
   },
 }
 

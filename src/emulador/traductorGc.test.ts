@@ -445,6 +445,37 @@ describe('redondeo con el FPSCR (GameCube, v0.81.13)', () => {
   })
 })
 
+describe('la pila en la espera de un hilo (GameCube, v0.112.0)', () => {
+  it('al pararse en la espera, r1 va a la memoria aunque el código ya no lo lea: la interrupción siguiente lo usa', async () => {
+    const { GC, M, memoria, dv, env, r } = await entornoDePrueba()
+    // Como el cambio de hilo del sistema: hace su hueco en la pila, espera a que haya un hilo y salta a él con rfi
+    const dol = dolCon([
+      0x48000009, 0x48000000, // bl f ; b .
+      0x9421fff0, 0x38c00001, 0x38c60001, 0x38c60001, 0x38c60001, 0x38c60001, // stwu r1,-16(r1) ; li r6,1 ; addi r6,r6,1...
+      0x80070000, 0x28000000, 0x4182fff8, // lwz r0,0(r7) ; cmplwi r0,0 ; beq -8
+      0x38670000, 0x4800000d, 0x38210010, 0x4e800020, // addi r3,r7,0 ; bl g ; addi r1,r1,16 ; blr
+      0x80230004, 0x4c000064, // g: lwz r1,4(r3) ; rfi
+    ])
+    GC.entorno.cargarDol(dol, new Uint8Array(memoria.buffer).subarray(0x100000, 0x100000 + 0x2000000))
+    const tr = GC.traductor.traducir(GC.entorno.imagen(dol), { dolphin: true, pausa: 'bucles' })
+    const x = new WebAssembly.Instance(new WebAssembly.Module(tr.bytes), { env } as WebAssembly.Imports).exports as Record<string, any>
+    GC.traductor.ponerEnMapa(memoria, tr.mapa)
+    const E = 0x80000
+    const paradas = new Set<number>()
+    for (let dc = 0; dc < 24; dc++) {
+      dv.setInt32(E + M.GPR + 4, 0x80010000 | 0, true)
+      dv.setInt32(E + M.GPR + 28, 0x80020000 | 0, true)
+      dv.setInt32(E + M.DC, dc, true)
+      const pc = x.correr(0x80003100) >>> 0
+      if (pc !== 0x80003120) continue
+      paradas.add(dv.getInt32(E + M.ERR, true))
+      expect(r(1) >>> 0, `con ${dc} ciclos`).toBe(0x8000fff0)
+    }
+    // Las dos formas de pararse ahí: sin tiempo (4) y en espera (5)
+    expect([...paradas].sort()).toEqual([4, 5])
+  })
+})
+
 describe('funciones grandes en trozos (GameCube, v0.107.0)', () => {
   /** Dos bucles, uno dentro del otro, con una bifurcación: 5 vueltas por fuera y 4 por dentro, con bloques largos */
   function programa(): number[] {

@@ -321,7 +321,7 @@ export class NucleoPlay implements NucleoMotor {
   private medidaTraductor(f: number): Record<string, number> {
     const l = this.m._ps2_traductor
     if (!this.traductor || !l) return {}
-    const ahora = Array.from({ length: 12 }, (_, i) => l(i))
+    const ahora = Array.from({ length: 13 }, (_, i) => l(i < 12 ? i : 21))
     // Al reiniciar la consola, las cuentas empiezan de cero
     const antes = ahora[8] >= (this.traductorAntes[8] ?? 0) ? this.traductorAntes : []
     const d = (i: number) => ahora[i] - (antes[i] ?? 0)
@@ -330,6 +330,7 @@ export class NucleoPlay implements NucleoMotor {
     return {
       trPct: total ? redondeo((100 * d(8)) / total) : 0,
       trNuevas: d(0),
+      trModulos: d(12),
       trMs: Math.round(d(5)),
       trMsModulos: Math.round(d(6)),
       trRegiones: ahora[1],

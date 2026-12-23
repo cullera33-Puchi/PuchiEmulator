@@ -14,6 +14,9 @@ namespace PuchiEe
 	void Inicia(CEeExecutor&, CMIPS&, uint8_t* ram);
 	//La BIOS imitada y a quién preguntar si hay una interrupción pendiente (CSubSystem)
 	void PonConsola(const uint8_t* bios, bool (*pendiente)(void*), void* consola);
+	//Un microprograma de la VU0 (VCALLMS) o una llamada al sistema en su sitio, sin salir de lo traducido (v0.112.0).
+	//Devuelve falso si no la hace, y entonces la región sale con la excepción puesta
+	void PonEnSuSitio(bool (*hace)(void*, bool sistema));
 	int Ejecuta(int ciclos);
 	void Reinicia();
 	//Código de Play! (bloques que no hace el traductor), para saber qué palabras de la memoria son código
@@ -31,7 +34,7 @@ namespace PuchiEe
 	{
 		uint32_t bloques = 0, bloquesPlay = 0, regiones = 0, regionesVivas = 0, instrTraducidas = 0;
 		double kbCodigo = 0;
-		uint32_t invalidadas = 0, reactivadas = 0, fallidas = 0;
+		uint32_t invalidadas = 0, reactivadas = 0, fallidas = 0, modulos = 0;
 		uint64_t entradas = 0, interpretadas = 0, deRegiones = 0, dePlay = 0, enRegiones = 0;
 		double msTraducir = 0, msModulos = 0;	//los de crear los módulos, incluidos en los primeros
 	};

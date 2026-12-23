@@ -1091,7 +1091,7 @@ export class Nucleo {
     const antes = this.dibujoAntes
     this.dibujoAntes = [this.msDibujar, d.dibujos, d.piezas]
     const [ms, dibujos, piezas] = this.dibujoAntes.map((v, i) => (v - antes[i]) / n)
-    return { glMs: Math.round(ms * 100) / 100, glDibujos: Math.round(dibujos), glPiezas: Math.round(piezas), glEscala: d.escala, ...(this.packPsx ? { hdMb: d.mbPack } : {}), ...(this.ultimaLuz ? { glLuz: this.ultimaLuz } : {}), ...(this.vecesDebajo ? { glDebajo: this.vecesDebajo } : {}), ...this.packPsx?.medida(), ...(this.falloPack ? { hdFallo: this.falloPack.slice(0, 80) } : {}) }
+    return { glMs: Math.round(ms * 100) / 100, glDibujos: Math.round(dibujos), glPiezas: Math.round(piezas), glEscala: d.escala, ...(this.packPsx ? { hdMb: d.mbPack } : {}), ...(this.ultimaLuz ? { glLuz: this.ultimaLuz } : {}), ...(this.vecesDebajo ? { glDebajo: this.vecesDebajo } : {}), ...(this.paletasMalas ? { glPaletas: this.paletasMalas } : {}), ...this.packPsx?.medida(), ...(this.falloPack ? { hdFallo: this.falloPack.slice(0, 80) } : {}) }
   }
   private dibujoAntes = [0, 0, 0]
 
@@ -1187,8 +1187,26 @@ export class Nucleo {
       this.apuntando = true
     }
     const hay = this.llamar(() => this.resultado(this.m._pf_fotograma())) === 1
-    if (this.dibujo) this.dibujar(this.dibujo)
+    if (this.dibujo) this.dibujarSinParar(this.dibujo)
     return hay
+  }
+
+  /**
+   * El dibujo en alta resolución va encima del de siempre: si falla, el juego no se para (v0.112.0). Con la tarjeta gráfica
+   * retirada a mitad del fotograma, `mirarTarjeta` sigue con otra en el siguiente; si no, el dibujo de siempre
+   */
+  private dibujarSinParar(d: DibujoPsx): void {
+    try {
+      this.dibujar(d)
+    } catch (e) {
+      this.captura = null
+      this.apuntando = false
+      this.m._puchi_hd_vaciar()
+      if (d.perdida || this.avisoDibujo === 'fallido') return
+      enviarRegistro('PlayStation: fallo al dibujar en alta resolución', { motivo: ((e as Error)?.message ?? String(e)).slice(0, 120) })
+      this.vigia.debajo = true
+      this.avisoDibujo = 'fallido'
+    }
   }
 
   /** Lo que el núcleo ha apuntado en este fotograma, a la tarjeta gráfica (v0.103.0) */
@@ -1299,6 +1317,11 @@ export class Nucleo {
     if (muda) d.olvidarMuestra()
     const r = m && { luz: luz(p.software), vista: luz(m), diferencia: diferencia(p.software, m) }
     this.ultimaLuz = r ? `${Math.round(r.luz)} ${Math.round(r.vista)} ${r.diferencia.toFixed(2)}` : 'sin respuesta'
+    // Una paleta mala no se nota en la imagen entera, y sí en un personaje: la memoria de vídeo, otra vez (v0.112.0)
+    if (m && d.paletaMala) {
+      if (this.paletasMalas++ < 8) enviarRegistro('PlayStation: colores que no cuadran en la tarjeta gráfica', { ...d.paletaMala })
+      this.apuntando = false
+    }
     const antes = v.debajo
     const remedio = v.muestra(r, !!this.packPsx)
     if (v.debajo && !antes) {
@@ -1335,6 +1358,7 @@ export class Nucleo {
   private presentadas = 0
   private presentadaMuestra = 0
   private vecesDebajo = 0
+  private paletasMalas = 0
   /** Fotogramas que no se van a ver (el modo tele, al corregir): el núcleo no prepara su imagen */
   private oculto = false
   /** De la última muestra, para el registro: luz media del dibujo de siempre y de la imagen, y su diferencia */
