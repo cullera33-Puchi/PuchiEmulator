@@ -6,6 +6,7 @@
 #include "psxmem.h"
 #include "cheat.h"
 #include "Foto.h"
+#include "Hd.h"
 #include "Traductor.h"
 
 #define FOTOS 17
@@ -16,6 +17,7 @@ static void recorre(struct puchi_foto *f)
 	int trucos = NumCodes;
 	puchi_trozo(f, psxRegs.ptrs.psxM, 0x200000);
 	puchi_foto_gpu(f);
+	puchi_foto_hd(f);
 	puchi_foto_spu(f);
 	puchi_trozo(f, psxRegs.ptrs.psxH, 0x10000);
 	puchi_foto_sio(f);

@@ -1,9 +1,10 @@
-/** Texturas en HD de un juego de PSP (v0.90.0): elegir el pack en Archivos (.zip y, desde la v0.100.0, .rar o .7z), copiarlo con su avance y quitarlo. */
+/** Texturas en HD de un juego de PSP (v0.90.0) o de PlayStation (v0.104.0): elegir el pack en Archivos (.zip y, desde la v0.100.0, .rar o .7z), copiarlo con su avance y quitarlo. */
 import { useRef, useState, type ReactElement } from 'react'
 import { createPortal } from 'react-dom'
 import type { Juego } from '../lib/almacen'
 import { tamano } from '../lib/formato'
 import { ErrorComprimido } from '../lib/comprimidos'
+import { cambiarMandoJuego } from '../lib/mandoJuego'
 import { packsElegidos, ponerPack, quitarPack, type PackElegido } from '../lib/packsTexturas'
 import { registrar } from '../lib/registro'
 import { deOtraVersion } from '../lib/texturasPsp'
@@ -20,8 +21,13 @@ export function datosDelPack(j: Juego, p: PackElegido) {
 /** El motivo, si es de los que ayudan a arreglarlo */
 export function motivoDelFallo(e: unknown): string {
   const motivo = (e as Error)?.message ?? String(e)
-  if (/no cabe/i.test(motivo)) return 'No queda espacio en el iPhone para el pack'
-  return e instanceof ErrorComprimido ? motivo : 'No se ha podido añadir el pack'
+  if (e instanceof ErrorComprimido) return motivo
+  return /no cabe/i.test(motivo) ? 'No queda espacio en el iPhone para el pack' : 'No se ha podido añadir el pack'
+}
+
+/** Los packs de PlayStation se ven con el dibujo en alta resolución (v0.104.0): se pone solo, en ese juego */
+export function prepararParaElPack(j: Juego): void {
+  if (j.sistema === 'psx') cambiarMandoJuego(j.id, { dibujoPsx: 'grafica', texturasPsx: true })
 }
 
 export function useTexturasHd(alCambiar: (j: Juego) => void | Promise<void>): { elegir: (j: Juego) => void; quitar: (j: Juego) => Promise<void>; elementos: ReactElement } {
@@ -48,6 +54,7 @@ export function useTexturasHd(alCambiar: (j: Juego) => void | Promise<void>): { 
       const pack = nuevo.texturas!
       const otra = deOtraVersion(pack, j.serie)
       registrar('info', 'Pack de texturas añadido', datosDelPack(nuevo, p))
+      prepararParaElPack(nuevo)
       await alCambiar(nuevo)
       avisar(otra ? `Pack añadido. Es de otra versión del juego (${pack.codigos[0]}): puede que algunas texturas no cambien` : 'Pack añadido: se verá al abrir el juego')
     } catch (e) {

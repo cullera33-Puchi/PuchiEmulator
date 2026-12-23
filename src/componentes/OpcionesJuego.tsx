@@ -40,6 +40,7 @@ import { HojaCaratula } from './HojaCaratula'
 import { Hoja, useInterfaz } from './Interfaz'
 import { EditorNotas } from './Notas'
 import { useTexturasHd } from './TexturasHd'
+import { consolaDePack } from '../lib/packsTexturas'
 
 interface Detalle {
   juego: Juego
@@ -213,7 +214,7 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
     })
   }
 
-  /* ---- Texturas en HD de PSP (v0.90.0) ---- */
+  /* ---- Texturas en HD de PSP (v0.90.0) y de PlayStation (v0.104.0) ---- */
   const texturas = useTexturasHd(async (j) => {
     setDetalle((d) => (d && d.juego.id === j.id ? { ...d, juego: { ...d.juego, texturas: j.texturas } } : d))
     await alCambiar()
@@ -309,7 +310,7 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
               </button>
             </div>
 
-            {detalle.juego.sistema === 'psp' && detalle.juego.disco && (
+            {consolaDePack(detalle.juego.sistema) && detalle.juego.disco && (
               <>
                 <p className="cabecera-grupo mt-5">Texturas en HD</p>
                 <div className="lista" data-testid="texturas-hd">
@@ -341,7 +342,7 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
                 <p className="pie-grupo">
                   {detalle.juego.texturas
                     ? 'Dentro del juego, en Menú, Pantalla, se quitan y se ponen. Mientras se prepara cada imagen, ves la original.'
-                    : 'Los de PPSSPP, tal como los descargas. Si el .rar o el .7z viene en varias partes, elígelas todas a la vez. Si lo tienes en una carpeta, en Archivos mantenla pulsada y toca «Comprimir».'}
+                    : `Los de ${detalle.juego.sistema === 'psx' ? 'DuckStation' : 'PPSSPP'}, tal como los descargas. Si el .rar o el .7z viene en varias partes, elígelas todas a la vez. Si lo tienes en una carpeta, en Archivos mantenla pulsada y toca «Comprimir».`}
                 </p>
               </>
             )}

@@ -1,8 +1,9 @@
 /**
  * Packs de texturas en HD de PlayStation (v0.101.0, petición del usuario para Xenogears), con los nombres que usa
  * DuckStation: cada imagen dice en su nombre la suma del envío de la textura a la memoria de vídeo, la de su paleta,
- * el tamaño del envío y qué trozo sustituye. De momento la app solo los mira y dice qué llevan, para preparar su dibujo.
+ * el tamaño del envío y qué trozo sustituye. Desde la v0.104.0 se ponen en el juego (src/emulador/texturasPsx.ts).
  */
+import type { EntradaZip } from './zipFichero'
 
 /** Lo que dice el nombre de una imagen */
 export interface TexturaPsx {
@@ -61,97 +62,96 @@ export function texturaPsx(ruta: string): TexturaPsx | null {
   }
 }
 
-/** Ancho y alto de una imagen por sus primeros bytes (PNG, JPEG, WebP o DDS); null si no se sabe */
-export function medidaImagen(b: Uint8Array): { w: number; h: number } | null {
-  if (b.length < 30) return null
-  const v = new DataView(b.buffer, b.byteOffset, b.byteLength)
-  if (v.getUint32(0) === 0x89504e47) return { w: v.getUint32(16), h: v.getUint32(20) }
-  if (v.getUint32(0) === 0x44445320) return { w: v.getUint32(16, true), h: v.getUint32(12, true) }
-  if (v.getUint32(0) === 0x52494646 && v.getUint32(8) === 0x57454250) {
-    const tipo = String.fromCharCode(...b.subarray(12, 16))
-    if (tipo === 'VP8X') return { w: 1 + (b[24] | (b[25] << 8) | (b[26] << 16)), h: 1 + (b[27] | (b[28] << 8) | (b[29] << 16)) }
-    if (tipo === 'VP8L') {
-      const n = v.getUint32(21, true)
-      return { w: 1 + (n & 0x3fff), h: 1 + ((n >>> 14) & 0x3fff) }
+/** Lo que hace falta de un pack de PlayStation al pasarlo de .rar o .7z a .zip */
+export const deTexturasPsx = (ruta: string): boolean => !DE_MAC.test(ruta) && (texturaPsx(ruta) !== null || /(^|\/)config\.ya?ml$/i.test(ruta))
+
+/** Las que la app sabe poner: las de envío y las de página, en PNG, JPEG o WebP */
+const seUsa = (ruta: string, t: TexturaPsx | null): t is TexturaPsx => !!t && t.de !== 'imagen' && t.w > 0 && t.h > 0 && t.x + t.w <= 4096 && t.y + t.h <= 512 && !/\.dds$/i.test(ruta) && !DE_MAC.test(ruta)
+
+/** Qué pack de PlayStation lleva un .zip, por sus nombres; null si no lleva ninguna textura que se pueda poner */
+export function packPsx(entradas: Pick<EntradaZip, 'nombre'>[]): { carpeta: string; imagenes: number; codigos: string[] } | null {
+  const codigos = new Set<string>()
+  let imagenes = 0
+  let carpeta = ''
+  for (const { nombre } of entradas) {
+    if (!seUsa(nombre, texturaPsx(nombre))) continue
+    if (!imagenes++) carpeta = partir(nombre).carpeta
+    const m = /\b(S[A-Z]{3})[-_]?(\d{3})\.?(\d{2})\b/i.exec(partir(nombre).carpeta)
+    if (m) codigos.add(`${m[1]}${m[2]}${m[3]}`.toUpperCase())
+  }
+  return imagenes ? { carpeta, imagenes, codigos: [...codigos] } : null
+}
+
+/**
+ * El índice de un pack, para buscar rápido por suma. En columnas, porque un pack grande pasa de 80.000 imágenes y va de
+ * un hilo a otro. Las de envío (las primeras `envios`), por orden de su suma; las de página, detrás
+ */
+export interface IndicePsx {
+  n: number
+  envios: number
+  alto: Uint32Array
+  bajo: Uint32Array
+  /** La de la paleta */
+  paletaAlto: Uint32Array
+  paletaBajo: Uint32Array
+  /** 0, 4 bits; 1, 8 bits; 2, 16 bits. Más 4 si lleva puntos semitransparentes */
+  modo: Uint8Array
+  /** Colores de la paleta que entran en su suma */
+  desde: Uint8Array
+  hasta: Uint8Array
+  /** Trozo que sustituye, en puntos de la textura: x, y, ancho, alto */
+  caja: Uint16Array
+  /** Dónde está en el .zip */
+  donde: Float64Array
+  ocupa: Uint32Array
+  metodo: Uint8Array
+}
+
+export function indicePsx(entradas: EntradaZip[]): IndicePsx {
+  const vistas = new Set<string>()
+  const l: { t: TexturaPsx; e: EntradaZip; a: number; b: number }[] = []
+  for (const e of entradas) {
+    const t = texturaPsx(e.nombre)
+    if (!seUsa(e.nombre, t)) continue
+    // La misma en dos carpetas (los discos de un juego): con una basta
+    const fichero = partir(e.nombre).fichero.toLowerCase()
+    if (vistas.has(fichero)) continue
+    vistas.add(fichero)
+    l.push({ t, e, a: parseInt(t.suma.slice(0, 8), 16), b: parseInt(t.suma.slice(8), 16) })
+  }
+  const pagina = (x: { t: TexturaPsx }) => (x.t.de === 'pagina' ? 1 : 0)
+  l.sort((x, y) => pagina(x) - pagina(y) || x.a - y.a || x.b - y.b)
+  const n = l.length
+  const r: IndicePsx = {
+    n,
+    envios: l.filter((x) => !pagina(x)).length,
+    alto: new Uint32Array(n),
+    bajo: new Uint32Array(n),
+    paletaAlto: new Uint32Array(n),
+    paletaBajo: new Uint32Array(n),
+    modo: new Uint8Array(n),
+    desde: new Uint8Array(n),
+    hasta: new Uint8Array(n),
+    caja: new Uint16Array(n * 4),
+    donde: new Float64Array(n),
+    ocupa: new Uint32Array(n),
+    metodo: new Uint8Array(n),
+  }
+  l.forEach(({ t, e, a, b }, i) => {
+    const modo = t.modo.endsWith('P4') ? 0 : t.modo.endsWith('P8') ? 1 : 2
+    r.alto[i] = a
+    r.bajo[i] = b
+    if (t.paleta) {
+      r.paletaAlto[i] = parseInt(t.paleta.slice(0, 8), 16)
+      r.paletaBajo[i] = parseInt(t.paleta.slice(8), 16)
     }
-    return tipo === 'VP8 ' ? { w: v.getUint16(26, true) & 0x3fff, h: v.getUint16(28, true) & 0x3fff } : null
-  }
-  if (v.getUint16(0) !== 0xffd8) return null
-  // JPEG: se salta de marca en marca hasta la que lleva las medidas
-  for (let i = 2; i + 9 < b.length && b[i] === 0xff; ) {
-    const marca = b[i + 1]
-    if (marca >= 0xc0 && marca <= 0xcf && marca !== 0xc4 && marca !== 0xc8 && marca !== 0xcc) return { w: v.getUint16(i + 7), h: v.getUint16(i + 5) }
-    i += 2 + v.getUint16(i + 2)
-  }
-  return null
-}
-
-const mas = (m: Map<string, number>, k: string, n = 1) => m.set(k, (m.get(k) ?? 0) + n)
-const lista = (m: Map<string, number>, tope: number) => {
-  const l = [...m].sort((a, b) => b[1] - a[1])
-  return l.slice(0, tope).map(([k, n]) => `${k}: ${n}`).join(', ') + (l.length > tope ? ` y ${l.length - tope} más` : '')
-}
-const megas = (n: number) => `${Math.round(n / 1048576)} MB`
-
-/** Va juntando lo que hay en un pack, fichero a fichero, para contarlo en un texto corto */
-export class ResumenPack {
-  private ficheros = 0
-  private tam = 0
-  /** Las que se reconocen como de DuckStation */
-  texturas = 0
-  /** Si quedan ficheros por mirar porque se ha acabado el tiempo */
-  cortado = false
-  private readonly tipos = new Map<string, number>()
-  private readonly carpetas = new Map<string, number>()
-  private readonly extensiones = new Map<string, number>()
-  private readonly escalas = new Map<string, number>()
-  private readonly muestras = new Map<string, string[]>()
-  private readonly textos: { nombre: string; texto: string }[] = []
-
-  /** Dice qué más interesa del fichero: su texto entero, sus medidas o nada */
-  anadir(ruta: string, tam: number): 'texto' | 'medidas' | null {
-    if (DE_MAC.test(ruta)) return null
-    this.ficheros++
-    this.tam += tam
-    const { carpeta, fichero } = partir(ruta)
-    mas(this.carpetas, carpeta || '(raíz)')
-    mas(this.extensiones, /\.([a-z0-9]{1,5})$/i.exec(fichero)?.[1].toLowerCase() ?? 'sin extensión')
-    if (/\.(ya?ml|ini|txt|md)$/i.test(fichero)) return tam < 200_000 && this.textos.length < 6 ? 'texto' : null
-    const t = texturaPsx(ruta)
-    const tipo = t ? `${t.de} ${t.modo}` : IMAGEN.test(fichero) ? 'imagen con otro nombre' : ''
-    if (!tipo) return null
-    if (t) this.texturas++
-    mas(this.tipos, tipo)
-    const m = this.muestras.get(tipo) ?? []
-    this.muestras.set(tipo, m)
-    // De cada tipo, tres nombres repartidos: los primeros suelen ser casi iguales
-    const cuantas = this.tipos.get(tipo)!
-    if (cuantas === 1 || cuantas === 50 || cuantas === 1000) m.push(fichero)
-    return t && cuantas <= 12 ? 'medidas' : null
-  }
-
-  texto(ruta: string, texto: string): void {
-    this.textos.push({ nombre: ruta, texto: texto.slice(0, 3000) })
-  }
-
-  /** Las medidas de una imagen: dicen cuántas veces más grande es que la textura del juego */
-  medidas(ruta: string, m: { w: number; h: number }): void {
-    const t = texturaPsx(ruta)
-    if (t) mas(this.escalas, t.w ? `x${Math.round((m.w / t.w) * 100) / 100}` : `${m.w} x ${m.h}`)
-  }
-
-  /** Para copiarlo en el chat */
-  toString(): string {
-    const l = [
-      `Ficheros: ${this.ficheros} (${megas(this.tam)} sin comprimir)${this.cortado ? ', sin acabar de mirarlos todos' : ''}`,
-      `Texturas de DuckStation: ${this.texturas}`,
-      `Tipos: ${lista(this.tipos, 12) || 'ninguno'}`,
-      `Aumento: ${lista(this.escalas, 8) || 'sin medir'}`,
-      `Extensiones: ${lista(this.extensiones, 8)}`,
-      `Carpetas: ${lista(this.carpetas, 12)}`,
-    ]
-    for (const [tipo, n] of this.muestras) l.push(`Ejemplos de ${tipo}: ${n.join(', ')}`)
-    for (const t of this.textos) l.push(`--- ${t.nombre}`, t.texto.trim())
-    return l.join('\n')
-  }
+    r.modo[i] = modo | (t.modo.startsWith('ST') ? 4 : 0)
+    r.desde[i] = t.desde ?? 0
+    r.hasta[i] = Math.min(t.hasta ?? 255, modo ? 255 : 15)
+    r.caja.set([t.x, t.y, t.w, t.h], i * 4)
+    r.donde[i] = e.desde
+    r.ocupa[i] = e.comprimido
+    r.metodo[i] = e.metodo
+  })
+  return r
 }

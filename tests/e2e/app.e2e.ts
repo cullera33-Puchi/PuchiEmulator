@@ -7314,7 +7314,7 @@ test('PSP: packs de texturas en .rar y .7z, desde la biblioteca, con «+» y den
 
   // El botón está en la biblioteca: el juego y después su pack
   await page.getByRole('button', { name: /^Texturas en HD/ }).click()
-  const packs = page.getByTestId('packs-psp')
+  const packs = page.getByTestId('packs-hd')
   const poner = async (ficheros: string[]) => {
     const [c] = await Promise.all([page.waitForEvent('filechooser'), packs.getByRole('button', { name: /prueba-psp/ }).click()])
     await c.setFiles(ficheros.map(rom))
@@ -7360,27 +7360,98 @@ test('PSP: packs de texturas en .rar y .7z, desde la biblioteca, con «+» y den
   expect((await enDisco()).length).toBe(1)
 })
 
-test('PlayStation: mirar un pack de texturas en HD y copiar lo que lleva, sin tocar el juego (v0.101.0)', async ({ page }) => {
+test('PlayStation: pack de texturas en HD de DuckStation, por envío y por página, con estados, apagado y quitado (v0.104.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_OPFS)
+  test.setTimeout(150_000)
   await page.goto('/')
-  await selector(page).setInputFiles(['prueba-psx.cue', 'prueba-psx.bin'].map(rom))
+  await selector(page).setInputFiles(rom('prueba-psx-dibujo.bin'))
   await expect(page.getByText('Juego añadido a PlayStation')).toBeVisible({ timeout: 20_000 })
   await entrar(page, 'PlayStation')
-  await page.getByRole('button', { name: /^Texturas en HD/ }).click()
-  const mirar = async (nombre: string) => {
-    const [c] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: /^Mirar un pack/ }).click()])
+  const packs = page.getByTestId('packs-hd')
+  const poner = async (nombre: string) => {
+    const [c] = await Promise.all([page.waitForEvent('filechooser'), packs.getByRole('button', { name: /prueba-psx-dibujo/ }).click()])
     await c.setFiles(rom(nombre))
   }
-  await mirar('prueba.gba')
-  await expect(page.getByText('Elige un solo pack: un .zip, un .rar o un .7z, con todas sus partes.')).toBeVisible()
-  // Uno de PSP no lleva texturas de DuckStation
-  await mirar('prueba-psp-texturas.zip')
-  await expect(page.getByText('No lleva texturas de DuckStation')).toBeVisible({ timeout: 20_000 })
-  await mirar('prueba-psx-texturas.rar')
-  await expect(page.getByText('3 texturas de DuckStation')).toBeVisible({ timeout: 20_000 })
-  const resumen = page.getByTestId('resumen-pack')
-  for (const x of ['envio P4: 1, envio STP8: 1, imagen C16: 1', 'Aumento: x4: 2, 64 x 32: 1', 'config.yaml', 'ReducePaletteRange: true']) await expect(resumen).toContainText(x)
-  await expect(page.getByRole('button', { name: 'Copiar el resultado' })).toBeVisible()
-  expect((await deRegistro(page, 'Pack de PlayStation mirado')).pop()).toMatchObject({ texturas: 3 })
+  await page.getByRole('button', { name: /^Texturas en HD/ }).click()
+  await poner('prueba-psp-texturas.zip')
+  await expect(page.getByText(/^Ese fichero no es un pack de texturas de PlayStation/)).toBeVisible({ timeout: 20_000 })
+  await poner('prueba-psx-texturas.rar')
+  await expect(packs.getByText(/^prueba-psx-texturas\.rar, 4 imágenes, /)).toBeVisible({ timeout: 20_000 })
+  expect((await deRegistro(page, 'Pack de texturas añadido')).pop()).toMatchObject({ imagenes: 4, codigos: 'SLUS00000', tipo: 'rar' })
+  await page.reload()
+  await entrar(page, 'PlayStation')
+  await page.getByRole('button', { name: /prueba-psx-dibujo, PlayStation/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
+
+  // La escena de scripts/psx_dibujo.s y las imágenes de scripts/psx_texturas.py, en puntos de la consola
+  const colores = (puntos: number[][]) =>
+    page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement, puntos) => {
+      const g = c.getContext('2d')!
+      return puntos.map(([x, y]) => [...g.getImageData(Math.floor((x * c.width) / 320), Math.floor((y * c.height) / 240), 1, 1).data.slice(0, 3)].map((v) => Math.round(v / 85)).join(''))
+    }, puntos)
+  // Dos con la textura de 16 colores (tal cual y al doble): el marco amarillo, las rayas y el hueco, donde sigue el fondo.
+  // Girada, el marco. En la de 256: con luz (64, 128, 255), arriba naranja, en medio la del juego y abajo cian
+  const PUNTOS = [[18.5, 18.5], [100, 20], [48.5, 48.5], [160, 80], [270, 22.5], [48, 100], [48, 124], [48, 140]]
+  await expect.poll(() => colores(PUNTOS.slice(0, 5)), { timeout: 20_000 }).toEqual(['330', '330', '001', '001', '330'])
+  if (process.env.FOTO) await page.getByTestId('pantalla').screenshot({ path: process.env.FOTO })
+  const con = await colores(PUNTOS)
+  // Las rayas de la imagen, de un cuarto de punto: al doble de tamaño y a x2 se ven una a una
+  const rayas = await page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => {
+    const g = c.getContext('2d')!
+    return [...Array(8)].map((_, i) => g.getImageData(230 + i, 80, 1, 1).data[0] > 128)
+  })
+  expect(rayas.filter(Boolean).length).toBe(4)
+  // Semitransparente, sumada al fondo: cian con algo del azul del fondo
+  expect((await colores([[268, 160]]))[0]).toBe('033')
+  await expect.poll(async () => (await deRegistro(page, 'Rendimiento')).pop()?.detalle, { timeout: 30_000 }).toMatchObject({ hdImagenes: 3, hdPendientes: 0 })
+  expect((await deRegistro(page, 'Rendimiento')).pop()!.detalle).not.toHaveProperty('hdFallo')
+  expect((await deRegistro(page, 'Juego abierto')).pop()).toMatchObject({ resolucion: 'grafica-x2', texturas: true, imagenesHd: 4 })
+
+  // El disco manda las texturas una sola vez: tras cargar un estado solo vuelven si el estado dice qué había
+  await page.getByRole('button', { name: 'Guardar rápido' }).click()
+  await expect(page.getByText('Guardado rápido', { exact: true })).toBeVisible({ timeout: 15_000 })
+  await page.getByRole('button', { name: 'Cargar rápido' }).click()
+  await expect(page.getByText('Guardado rápido cargado')).toBeVisible({ timeout: 15_000 })
+  await page.waitForTimeout(1000)
+  expect(await colores(PUNTOS)).toEqual(con)
+
+  // Sin ellas, y otra vez con ellas: se reabre en el mismo punto
+  const interruptor = async () => {
+    await page.getByRole('button', { name: 'Menú' }).click()
+    await page.getByRole('button', { name: /^Pantalla/ }).click()
+    await page.getByRole('switch', { name: 'Texturas en HD' }).click()
+    await page.getByRole('button', { name: 'Volver al menú' }).click()
+    await page.getByRole('button', { name: 'Seguir jugando' }).click()
+  }
+  await interruptor()
+  await expect.poll(() => colores(PUNTOS.slice(0, 5)), { timeout: 30_000 }).toEqual(['333', '333', '300', '300', '333'])
+  await interruptor()
+  // El punto donde se reabre se guardó sin verlas y el disco no vuelve a mandarlas: vienen de la lista que lleva el estado
+  await expect.poll(() => colores(PUNTOS), { timeout: 30_000 }).toEqual(con)
+
+  // Con la imagen adelantada para la tele, la consola va y vuelve sin perderlas
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: 'Salir a la biblioteca' }).click()
+  await page.evaluate(() => {
+    const a = JSON.parse(localStorage.getItem('puchiemulator-ajustes') ?? '{}')
+    localStorage.setItem('puchiemulator-ajustes', JSON.stringify({ ...a, tele: { activo: true, imagenMs: 100, sonidoMs: 0 } }))
+  })
+  await page.reload()
+  await entrar(page, 'PlayStation')
+  await page.getByRole('button', { name: /prueba-psx-dibujo, PlayStation/ }).first().click()
+  await expect.poll(async () => (await deRegistro(page, 'Imagen adelantada para la tele')).length, { timeout: 30_000 }).toBeGreaterThan(0)
+  await expect.poll(() => colores(PUNTOS), { timeout: 30_000 }).toEqual(con)
+
+  // Quitar el pack no toca el juego ni su partida
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: 'Salir a la biblioteca' }).click()
+  await page.getByRole('button', { name: /^Opciones de prueba-psx-dibujo/ }).first().click()
+  await page.getByRole('button', { name: 'Quitar el pack' }).click()
+  await page.waitForTimeout(600)
+  await page.getByRole('button', { name: 'Quitar', exact: true }).click()
+  await expect(page.getByText('Pack quitado')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Añadir un pack (.zip, .rar o .7z)' })).toBeVisible()
+  expect(await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')).not.toContain('El emulador ha fallado')
 })
 
 test('PSP: un disco que no arranca dice por qué y deja abrir otro juego (v0.88.1)', async ({ page, browserName }) => {

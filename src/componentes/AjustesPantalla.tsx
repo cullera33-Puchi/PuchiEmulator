@@ -50,6 +50,18 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
   const verVita = !s || s === 'vita'
   // La corrección de color es de mGBA: Game Boy Color y GBA
   const verColores = !s || s === 'gb' || s === 'gbc' || s === 'gba'
+  // Desde el mismo juego (v0.100.0); antes había que salir a la biblioteca
+  const elegirPack = juego?.alElegirTexturas && (
+    <>
+      <div className="separador" />
+      <button className="fila" onClick={juego.alElegirTexturas}>
+        <span className="min-w-0 flex-1">
+          <span className="block text-acento dark:text-acento-oscuro">{juego.texturas ? 'Cambiar el pack de texturas en HD' : 'Añadir un pack de texturas en HD'}</span>
+          <span className="block truncate texto-13 text-zinc-500">{juego.texturas ? juego.texturas.nombre : 'Un .zip, un .rar o un .7z de Archivos'}</span>
+        </span>
+      </button>
+    </>
+  )
   return (
     <>
       {juego && <p className="cabecera-grupo">Pantalla de este juego</p>}
@@ -134,6 +146,7 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
               {a.dibujoPsx === 'grafica' && (
                 <span className="texto-13 text-zinc-500">En pruebas: la tarjeta gráfica del iPhone repite el dibujo con más detalle. Si algo se ve mal en un juego, vuelve al de siempre</span>
               )}
+              {a.dibujoPsx !== 'grafica' && juego?.texturas && <span className="texto-13 text-zinc-500">Con «El de siempre» no se ven las texturas en HD del pack</span>}
             </div>
             <div className="separador" />
             <div className="fila flex-col items-stretch gap-2 py-3">
@@ -155,6 +168,16 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
               )}
               <span className="texto-13 text-zinc-500">{a.dibujoPsx === 'grafica' ? medidaEscalaPsx(a.escalaPsx) : medidaPsx(a.resolucionPsx)}</span>
             </div>
+            {juego?.texturas && a.dibujoPsx === 'grafica' && (
+              <>
+                <div className="separador" />
+                <div className="fila justify-between">
+                  <span>Texturas en HD</span>
+                  <Interruptor etiqueta="Texturas en HD" activo={a.texturasPsx} alCambiar={(v) => cambiar({ texturasPsx: v })} />
+                </div>
+              </>
+            )}
+            {elegirPack}
             <div className="separador" />
             <div className="fila justify-between">
               <span>{juego ? 'Traducir el código del juego' : 'PlayStation: traducir el código'}</span>
@@ -201,18 +224,7 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
                 </div>
               </>
             )}
-            {/* Desde aquí mismo (v0.100.0); antes había que salir del juego */}
-            {juego?.alElegirTexturas && (
-              <>
-                <div className="separador" />
-                <button className="fila" onClick={juego.alElegirTexturas}>
-                  <span className="min-w-0 flex-1">
-                    <span className="block text-acento dark:text-acento-oscuro">{juego.texturas ? 'Cambiar el pack de texturas en HD' : 'Añadir un pack de texturas en HD'}</span>
-                    <span className="block truncate texto-13 text-zinc-500">{juego.texturas ? juego.texturas.nombre : 'Un .zip, un .rar o un .7z de Archivos'}</span>
-                  </span>
-                </button>
-              </>
-            )}
+            {elegirPack}
           </>
         )}
         {ver3ds && (

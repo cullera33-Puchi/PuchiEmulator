@@ -11,6 +11,7 @@ import { registrar } from './registro'
 import { cambiarAjustes } from './ajustes'
 import { esBiosMcd } from './bios'
 import { CONSOLAS, CONSOLAS_APP, consolaDe, leerRom, nombreDesdeFichero, romsetNeoGeo, tituloInterno, type Consola, type RomLeida, type Sistema } from './sistemas'
+import { conPantallaEncendida } from './tele'
 
 export async function sha1(bytes: Uint8Array): Promise<string> {
   const resumen = await crypto.subtle.digest('SHA-1', bytes as Uint8Array<ArrayBuffer>)
@@ -109,7 +110,7 @@ export async function anadirDisco(g: GrupoDisco, alProgreso?: (fraccion: number)
   const candidatos = g.base ? (await listarJuegos()).filter((j) => j.sistema === g.sistema && j.disco && !j.disco.principal.endsWith('.pbp') && numerosDeDisco(j.disco, j.nombreFichero)?.base === g.base) : []
   const mismoJuego = candidatos.sort((a, b) => listaDeDiscos(b.disco!).length - listaDeDiscos(a.disco!).length)[0]
   if (mismoJuego && !g.datos.some((f) => /\.pbp$/i.test(f.name))) return juntarDiscos(mismoJuego, g, alProgreso)
-  const { disco, sha1, tam, porDisco } = await copiarDisco(g, alProgreso)
+  const { disco, sha1, tam, porDisco } = await conPantallaEncendida(() => copiarDisco(g, alProgreso))
   const existente = await leerJuego(sha1)
   if (existente && existente.sistema !== g.sistema && existente.disco && (await alEstarEnOtra?.(existente))) {
     // Lo que es de la otra consola (su código, su región o su pack) no pasa; el nombre, la fecha y lo del usuario, sí
@@ -158,7 +159,7 @@ export async function anadirJuegoVita(ficheros: File[], nombre: string, alProgre
   if (motivo) return { tipo: 'no-reconocido', fichero: nombre, motivo }
   const yaEsta = await leerJuego(idDeVita(juego))
   if (yaEsta && !(await alEstar?.(yaEsta))) return { tipo: 'repetido', juego: yaEsta }
-  const { disco, sha1, tam } = await copiarJuegoVita(ficheros, alProgreso)
+  const { disco, sha1, tam } = await conPantallaEncendida(() => copiarJuegoVita(ficheros, alProgreso))
   // La ficha de ahora, por si ha cambiado mientras se copiaba
   const existente = await leerJuego(sha1)
   if (existente) return cambiarCopia(existente, { ...existente, titulo: juego.titulo, nombreFichero: nombre, tam, disco })

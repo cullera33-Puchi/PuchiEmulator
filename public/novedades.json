@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.104.0",
+    "fecha": "23/12/2026",
+    "cambios": [
+      "PlayStation: ya puedes poner packs de texturas en HD de DuckStation, como el de Xenogears. En la biblioteca de PlayStation, «Texturas en HD», elige el juego y el .zip, .rar o .7z.",
+      "El pack no toca la partida ni los estados. Para recuperar el espacio, mantén pulsada la carátula del juego y toca «Quitar el pack».",
+      "Uno de 8 GB necesita otros 8 GB libres mientras tengas el fichero en Archivos. Tarda unos minutos: deja la app abierta, la pantalla no se apaga.",
+      "Al continuar una partida guardada antes de esta versión, las texturas van apareciendo según el juego las carga: al cambiar de zona o entrar en un combate.",
+      "En Menú, Pantalla, x3 las enseña mejor que x2. Si el juego no va fino, baja a x2."
+    ]
+  },
+  {
     "version": "0.103.0",
     "fecha": "23/12/2026",
     "cambios": [

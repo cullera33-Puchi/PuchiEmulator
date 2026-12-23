@@ -73,6 +73,8 @@ export interface Ajustes {
   /** Dibujo de PlayStation (v0.103.0): el de siempre, por software, o con la tarjeta gráfica, y su escala */
   dibujoPsx: DibujoDePsx
   escalaPsx: EscalaPsx
+  /** Con un pack puesto en el juego (v0.104.0), si se ven sus texturas; hace falta el dibujo «grafica» */
+  texturasPsx: boolean
   /** Resolución interna de GameCube: x1 (640 x 480, la de la consola), x2 o x3. Al volver a abrir el juego */
   resolucionGc: ResolucionGc
   /** Dreamcast (v0.87.0): resolución con la que dibuja, x1, x1,5 o x2 */
@@ -299,6 +301,7 @@ export const POR_DEFECTO: Ajustes = {
   resolucionPsx: '1',
   dibujoPsx: 'procesador',
   escalaPsx: '2',
+  texturasPsx: true,
   resolucionGc: '1',
   resolucionDc: '1',
   resolucionPsp: '2',

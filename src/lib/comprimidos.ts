@@ -4,6 +4,7 @@
  * la memoria, y deja un .zip con sus imágenes en la carpeta del juego.
  */
 import { borrarFicherosDelDisco } from './discos'
+import type { ConsolaDePack } from './texturasPsp'
 
 /** Un fichero comprimido con todas sus partes, en orden */
 export interface Comprimido {
@@ -17,18 +18,13 @@ export interface Comprimido {
 
 /** Lo que se ve al mirar un comprimido, sin descomprimirlo entero */
 export interface VistaComprimido {
-  esPack: boolean
+  /** De qué consola es el pack; null si no es ninguno */
+  consola: ConsolaDePack | null
   codigos: string[]
 }
 
-/** Lo que lleva un pack de PlayStation, en un texto para el chat (`packsPsx.ts`) */
-export interface ResumenDePack {
-  texturas: number
-  texto: string
-}
-
-export type OrdenComprimidos = { raiz: string; partes: File[] } & ({ orden: 'mirar' } | { orden: 'convertir'; carpeta: string; fichero: string } | { orden: 'resumen'; ms: number })
-export type RespuestaComprimidos = { progreso: number } | { vista: VistaComprimido } | { hecho: { ficheros: number; tam: number } } | { resumen: ResumenDePack } | { error: string }
+export type OrdenComprimidos = { raiz: string; partes: File[] } & ({ orden: 'mirar' } | { orden: 'convertir'; consola: ConsolaDePack; carpeta: string; fichero: string })
+export type RespuestaComprimidos = { progreso: number } | { vista: VistaComprimido } | { hecho: { ficheros: number; tam: number } } | { error: string }
 
 /** El nombre sin la parte y el número de parte (desde 1); null si no es un .rar ni un .7z */
 export function parteDe(nombre: string): { base: string; parte: number } | null {
@@ -93,17 +89,11 @@ export async function mirarComprimido(c: Comprimido): Promise<VistaComprimido> {
   return enHilo({ orden: 'mirar', raiz: raiz(), partes: c.partes }, (r) => ('vista' in r ? r.vista : undefined))
 }
 
-/** Qué lleva un pack de PlayStation (v0.101.0), mirando sus nombres durante `ms` como mucho */
-export async function resumirComprimido(c: Comprimido, ms: number, alProgreso?: (fraccion: number) => void): Promise<ResumenDePack> {
-  conTodasSusPartes(c)
-  return enHilo({ orden: 'resumen', raiz: raiz(), partes: c.partes, ms }, (r) => ('resumen' in r ? r.resumen : undefined), alProgreso)
-}
-
-/** Deja sus imágenes y sus .ini en un .zip de la carpeta de un disco. Si falla a medias, no lo deja */
-export async function convertirComprimido(c: Comprimido, carpeta: string, fichero: string, alProgreso?: (fraccion: number) => void): Promise<{ ficheros: number; tam: number }> {
+/** Deja lo que sirve del pack para esa consola en un .zip de la carpeta de un disco. Si falla a medias, no lo deja */
+export async function convertirComprimido(c: Comprimido, consola: ConsolaDePack, carpeta: string, fichero: string, alProgreso?: (fraccion: number) => void): Promise<{ ficheros: number; tam: number }> {
   conTodasSusPartes(c)
   try {
-    return await enHilo({ orden: 'convertir', raiz: raiz(), partes: c.partes, carpeta, fichero }, (r) => ('hecho' in r ? r.hecho : undefined), alProgreso)
+    return await enHilo({ orden: 'convertir', raiz: raiz(), partes: c.partes, consola, carpeta, fichero }, (r) => ('hecho' in r ? r.hecho : undefined), alProgreso)
   } catch (e) {
     await borrarFicherosDelDisco(carpeta, [fichero])
     throw e

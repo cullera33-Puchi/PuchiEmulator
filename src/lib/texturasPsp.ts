@@ -34,7 +34,15 @@ export const esIniDeTexturas = (nombre: string): boolean => sinCarpeta(nombre).t
 export const nombraTexturas = (nombre: string): boolean => esIniDeTexturas(nombre) || CON_HASH.test(sinCarpeta(nombre))
 export const codigosDe = (texto: string): string[] => [...new Set([...texto.toUpperCase().matchAll(CODIGO)].map((m) => m[1]))]
 
-/** Mira un .zip y dice qué pack de texturas lleva; null si no lleva ninguno */
+export type ConsolaDePack = 'psp' | 'psx'
+
+/** Lo que se sabe de un pack antes de ponerlo */
+export interface PackVisto {
+  consola: ConsolaDePack
+  codigos: string[]
+}
+
+/** Mira un .zip y dice qué pack de texturas de PSP lleva; null si no lleva ninguno */
 export async function reconocerTexturas(leer: LeerTrozo, tam: number, serie?: string): Promise<PackTexturas | null> {
   const todas = await indiceZip(leer, tam)
   if (!todas) return null
@@ -63,7 +71,10 @@ export async function reconocerTexturas(leer: LeerTrozo, tam: number, serie?: st
 }
 
 /** El pack nombra juegos y ninguno es este: las direcciones de memoria no coincidirán (otra región) */
-export const deOtraVersion = (pack: Pick<PackTexturas, 'codigos'>, serie?: string): boolean => !!serie && pack.codigos.length > 0 && !pack.codigos.includes(serie)
+export const deOtraVersion = (pack: Pick<PackTexturas, 'codigos'>, serie?: string): boolean => !!serie && pack.codigos.length > 0 && !pack.codigos.some((c) => mismoJuego(c, serie))
+
+/** En PlayStation, cada disco de un juego lleva su código (SLUS-00664 y SLUS-00669) y el pack nombra uno */
+const mismoJuego = (a: string, b: string): boolean => a === b || (/^S[A-Z]{3}\d{5}$/.test(a) && a.slice(0, 4) === b.slice(0, 4) && Math.abs(Number(a.slice(4)) - Number(b.slice(4))) <= 10)
 
 /**
  * Cuántas veces más grande que la original puede ser una textura: con la resolución x2, más de tres veces no se nota
@@ -71,9 +82,10 @@ export const deOtraVersion = (pack: Pick<PackTexturas, 'codigos'>, serie?: strin
  */
 export const escalaMaxima = (modo: TexturasPsp, factor: number): number => (modo === 'completas' ? 0 : Math.max(2, factor + 1))
 
-/** Los juegos de PSP a los que puede ir un pack: el que nombra o, si no nombra ninguno, todos */
-export function juegosParaElPack<J extends { sistema: string; serie?: string; disco?: unknown }>(juegos: J[], pack: Pick<PackTexturas, 'codigos'>): J[] {
-  const psp = juegos.filter((j) => j.sistema === 'psp' && j.disco)
-  const suyos = psp.filter((j) => !deOtraVersion(pack, j.serie) && pack.codigos.length > 0)
-  return suyos.length ? suyos : psp
+/** Los juegos de su consola a los que puede ir un pack: el que nombra o, si no nombra ninguno, todos */
+export function juegosParaElPack<J extends { sistema: string; serie?: string; disco?: unknown }>(juegos: J[], pack: PackVisto): J[] {
+  const suyos = juegos.filter((j) => j.sistema === pack.consola && j.disco)
+  // Uno de PlayStation que no se ha abierto aún no dice su código: no se descarta, pero tampoco se da por el suyo
+  const nombrados = suyos.filter((j) => j.serie && pack.codigos.some((c) => mismoJuego(c, j.serie!)))
+  return nombrados.length ? nombrados : suyos
 }

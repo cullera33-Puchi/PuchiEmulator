@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { POR_DEFECTO } from './ajustes'
 import { admiteAdelanto } from './sistemas'
-import { desfase, mantenerEncendida, medirRetraso, PULSACIONES, teleDe } from './tele'
+import { conPantallaEncendida, desfase, mantenerEncendida, medirRetraso, PULSACIONES, teleDe } from './tele'
 
 describe('jugar en la tele', () => {
   it('lo que va retrasada una pulsación, también si se adelanta un poco', () => {
@@ -65,7 +65,14 @@ describe('jugar en la tele', () => {
       await Promise.resolve()
       await Promise.resolve()
       expect(bloqueos).toHaveLength(2)
+      // Una copia larga la mantiene aunque el mando la suelte
+      let acabar = () => {}
+      const tarea = conPantallaEncendida(() => new Promise<void>((r) => (acabar = r)))
       mantenerEncendida(false)
+      expect(bloqueos[1].released).toBe(false)
+      acabar()
+      await tarea
+      expect(bloqueos).toHaveLength(2)
       expect(bloqueos[1].released).toBe(true)
       expect(oyentes.size).toBe(0)
     })

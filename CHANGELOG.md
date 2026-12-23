@@ -1,5 +1,21 @@
 # Cambios
 
+## 0.104.0 (23/12/2026)
+
+Packs de texturas en HD en PlayStation, los de DuckStation, pedidos por el usuario para Xenogears.
+
+- El pack se añade desde la biblioteca de PlayStation («Texturas en HD»), con «+», desde las opciones del juego o en Menú, Pantalla: un .zip, un .rar o un .7z, tal como se descarga. Va en la carpeta del disco, no toca la partida ni los estados, y se quita desde las opciones del juego para recuperar el espacio.
+- Al ponerlo, el juego pasa al dibujo «En alta resolución», que hace falta para verlo. En Menú, Pantalla, un interruptor quita y pone las texturas en el mismo punto.
+- Las imágenes se buscan como en DuckStation: por la suma de lo que el juego manda a la memoria de vídeo o de un trozo de la página de texturas, y la de su paleta. Con los estados de Xenogears del usuario y los 26 nombres que enseña el resumen de su pack, coinciden 4 texturas y 9 paletas, de los dos tipos.
+- Se preparan en dos hilos aparte y se guardan por bloques de 64 x 64 puntos en la tarjeta gráfica (128 MB como mucho). Mientras una no está lista, se ve la del juego.
+- Cada estado de PlayStation lleva desde ahora qué ha mandado el juego a la memoria de vídeo, también sin pack: al cargarlo, las texturas vuelven al momento. Con un estado de antes, vuelven según el juego las manda otra vez.
+- Lo que el juego dibuja en la memoria de vídeo no toma nunca una imagen del pack.
+- Copias largas (packs y discos): la pantalla no se apaga mientras duran. Antes de copiar un pack se mira si cabe, y los restos de un intento cortado se borran al volver a intentarlo.
+- Los discos de un mismo juego de PlayStation llevan códigos distintos: el pack no avisa de que es de otra versión por eso.
+- «Mirar un pack» deja su sitio al botón de añadirlo.
+- «Rendimiento» lleva `hdPuestas`, `hdPendientes`, `hdImagenes`, `hdMs`, `hdFallidas` y `hdFallo`.
+- Pack de prueba propio (`scripts/psx_texturas.py`), pruebas unitarias y prueba de navegador con estados, con el modo tele, quitando las texturas y quitando el pack. Con cuatro escenas de Xenogears y un pack hecho con sus mismas texturas ampliadas, la imagen sale igual que sin él, salvo el suavizado de los bordes.
+
 ## 0.103.0 (23/12/2026)
 
 PlayStation en alta resolución, dibujada con la tarjeta gráfica del iPhone. Es la base de los packs de texturas.

@@ -3,9 +3,69 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "Foto.h"
 #include "Hd.h"
 
 int puchi_hd;
+
+/*
+ * Qué ha mandado el juego a la memoria de vídeo y sigue en ella (v0.104.0): por esas sumas se reconocen las texturas de los
+ * packs en HD. Se lleva siempre, también sin pack y con el dibujo por software, para que cada estado guardado lo tenga:
+ * si no, tras cargarlo las texturas no volverían hasta que el juego las mandara otra vez.
+ */
+struct envio {
+	uint16_t x, y, w, h;
+	uint32_t suma[2]; /* baja y alta; 0, algo que tapa: una copia o un relleno */
+};
+#define ENVIOS 2048
+static struct envio s_envios[ENVIOS];
+static int s_cuantos;
+
+static void anotar(int x, int y, int w, int h, uint64_t suma)
+{
+	int n = 0;
+	if (w <= 0 || h <= 0)
+		return;
+	for (int i = 0; i < s_cuantos; i++) {
+		const struct envio *e = &s_envios[i];
+		/* lo tapado entero, fuera */
+		if (e->x >= x && e->y >= y && e->x + e->w <= x + w && e->y + e->h <= y + h)
+			continue;
+		if (n != i)
+			s_envios[n] = *e;
+		n++;
+	}
+	/* algo que tapa sin nada debajo no hace falta */
+	int debajo = suma != 0;
+	for (int i = 0; i < n && !debajo; i++) {
+		const struct envio *e = &s_envios[i];
+		debajo = e->x < x + w && e->x + e->w > x && e->y < y + h && e->y + e->h > y;
+	}
+	if (debajo) {
+		if (n == ENVIOS) {
+			/* sin sitio: el más antiguo */
+			memmove(s_envios, s_envios + 1, sizeof(*s_envios) * (ENVIOS - 1));
+			n--;
+		}
+		s_envios[n++] = (struct envio){(uint16_t)x, (uint16_t)y, (uint16_t)w, (uint16_t)h, {(uint32_t)suma, (uint32_t)(suma >> 32)}};
+	}
+	s_cuantos = n;
+}
+
+/* Las palabras de la lista (4 por envío) y dónde está; con `n`, la deja preparada para escribirla */
+EMSCRIPTEN_KEEPALIVE int puchi_hd_envios(void) { return s_cuantos * 4; }
+EMSCRIPTEN_KEEPALIVE struct envio *puchi_hd_envios_poner(int n)
+{
+	if (n >= 0)
+		s_cuantos = n / 4 > ENVIOS ? ENVIOS : n / 4;
+	return s_envios;
+}
+
+void puchi_foto_hd(struct puchi_foto *f)
+{
+	puchi_dato(f, s_cuantos);
+	puchi_trozo(f, s_envios, sizeof(*s_envios) * (size_t)s_cuantos);
+}
 
 static uint32_t *s_d;
 static size_t s_n, s_cabe;
@@ -44,18 +104,26 @@ void puchi_hd_lista(const uint32_t *l, int n)
 
 void puchi_hd_envio(const uint16_t *vram, int x, int y, int w, int h)
 {
-	if (!puchi_hd)
-		return;
+	static uint16_t aparte[1024 * 512];
 	if (x + w > 1024)
 		w = 1024 - x;
+	if (w <= 0 || h <= 0 || h > 512)
+		return;
 	const size_t puntos = (size_t)w * h;
 	uint32_t *p = sitio(HD_ENVIO, 4 + (puntos + 1) / 2);
-	if (!p)
-		return;
-	uint16_t *d = (uint16_t *)(p + 4);
+	uint16_t *d = p ? (uint16_t *)(p + 4) : aparte;
 	for (int i = 0; i < h; i++)
 		memcpy(d + (size_t)i * w, vram + ((y + i) & 511) * 1024 + x, (size_t)w * 2);
 	const uint64_t suma = puchi_xxh3((const uint8_t *)d, puntos * 2);
+	if (y + h <= 512)
+		/* una fila sola es una paleta: solo cuenta por lo que tapa */
+		anotar(x, y, w, h, h > 1 ? suma : 0);
+	else {
+		anotar(x, y, w, 512 - y, 0);
+		anotar(x, 0, w, y + h - 512, 0);
+	}
+	if (!p)
+		return;
 	p[0] = x | y << 16;
 	p[1] = w | h << 16;
 	p[2] = (uint32_t)suma;
@@ -64,9 +132,17 @@ void puchi_hd_envio(const uint16_t *vram, int x, int y, int w, int h)
 
 void puchi_hd_copia(uint32_t de, uint32_t a, uint32_t medidas)
 {
+	const int x = (int)(a & 1023), y = (int)(a >> 16 & 511), w = (int)((medidas - 1) & 1023) + 1, h = (int)(((medidas >> 16) - 1) & 511) + 1;
+	anotar(x, y, x + w > 1024 ? 1024 - x : w, y + h > 512 ? 512 - y : h, 0);
 	uint32_t *p = sitio(HD_COPIA, 3);
 	if (p)
 		p[0] = de, p[1] = a, p[2] = medidas;
+}
+
+/* Solo para la lista de envíos: al dibujo le llega con las órdenes */
+void puchi_hd_relleno(int x, int y, int w, int h)
+{
+	anotar(x, y, x + w > 1024 ? 1024 - x : w, y + h > 512 ? 512 - y : h, 0);
 }
 
 void puchi_hd_todo(const uint16_t *vram, const uint32_t *registros)
@@ -76,11 +152,12 @@ void puchi_hd_todo(const uint16_t *vram, const uint32_t *registros)
 	/* Lo de antes ya no hace falta */
 	s_n = 0;
 	s_perdido = 0;
-	uint32_t *p = sitio(HD_TODO, 8 + 1024 * 512 / 2);
+	uint32_t *p = sitio(HD_TODO, 8 + 1024 * 512 / 2 + (size_t)s_cuantos * 4);
 	if (!p)
 		return;
 	memcpy(p, registros, 32);
 	memcpy(p + 8, vram, 1024 * 512 * 2);
+	memcpy(p + 8 + 1024 * 512 / 2, s_envios, sizeof(*s_envios) * (size_t)s_cuantos);
 }
 
 void puchi_hd_pantalla(int apagada, int x, int y, int w, int h, int ancho, int alto, int vx, int vy, int color24)
@@ -101,10 +178,57 @@ EMSCRIPTEN_KEEPALIVE uint32_t puchi_hd_largo(void) { return (uint32_t)s_n; }
 EMSCRIPTEN_KEEPALIVE int puchi_hd_perdido(void) { return s_perdido; }
 EMSCRIPTEN_KEEPALIVE void puchi_hd_vaciar(void) { s_n = 0; }
 
-/* La suma de hasta 1 KB dejado en `puchi_hd_hueco()`; vuelve en el mismo sitio */
-static uint64_t s_hueco[128];
-EMSCRIPTEN_KEEPALIVE void *puchi_hd_hueco(void) { return s_hueco; }
-EMSCRIPTEN_KEEPALIVE void puchi_hd_suma(int n) { s_hueco[0] = puchi_xxh3((const uint8_t *)s_hueco, (size_t)n); }
+/*
+ * Para los packs de texturas (v0.104.0, src/emulador/texturasPsx.ts): la memoria de vídeo sin lo dibujado, que lleva la app
+ * (`puchi_hd_espejo`), y las sumas de sus trozos y de sus paletas. Los resultados van en `puchi_hd_hueco`.
+ */
+static uint16_t s_espejo[1024 * 512];
+static uint32_t s_hueco[1024];
+EMSCRIPTEN_KEEPALIVE uint16_t *puchi_hd_espejo(void) { return s_espejo; }
+EMSCRIPTEN_KEEPALIVE uint32_t *puchi_hd_hueco(void) { return s_hueco; }
+
+static uint64_t zona(int x, int y, int w, int h)
+{
+	static uint16_t d[1024 * 512];
+	for (int i = 0; i < h; i++)
+		memcpy(d + i * w, s_espejo + (y + i) * 1024 + x, (size_t)w * 2);
+	return puchi_xxh3((const uint8_t *)d, (size_t)w * h * 2);
+}
+
+/* La suma de un trozo; tiene que caber entero */
+EMSCRIPTEN_KEEPALIVE void puchi_hd_zona(int x, int y, int w, int h)
+{
+	const uint64_t v = zona(x, y, w, h);
+	s_hueco[0] = (uint32_t)v;
+	s_hueco[1] = (uint32_t)(v >> 32);
+}
+
+/*
+ * Qué entradas de un pack llevan esta paleta. `t` son grupos: desde | hasta << 16, cuántas, y de cada una la suma (2
+ * palabras) y su número. Los packs hechos con versiones antiguas de DuckStation sumaban los mismos colores contados
+ * desde el primero. Devuelve cuántas hay; en el hueco, las primeras 1024
+ */
+EMSCRIPTEN_KEEPALIVE int puchi_hd_paleta(const uint32_t *t, int n, int x, int y)
+{
+	const uint8_t *p = (const uint8_t *)(s_espejo + y * 1024 + x);
+	int hay = 0;
+	for (int i = 0; i < n;) {
+		const int desde = t[i] & 0xFFFF, hasta = t[i] >> 16, cuantas = (int)t[i + 1];
+		i += 2;
+		if (x + hasta < 1024) {
+			const uint64_t a = puchi_xxh3(p + desde * 2, (size_t)(hasta - desde + 1) * 2);
+			const uint64_t b = desde ? puchi_xxh3(p, (size_t)(hasta - desde + 1) * 2) : a;
+			for (int k = 0; k < cuantas; k++) {
+				const uint32_t *e = t + i + k * 3;
+				const uint64_t v = e[0] | (uint64_t)e[1] << 32;
+				if ((v == a || v == b) && hay++ < 1024)
+					s_hueco[hay - 1] = e[2];
+			}
+		}
+		i += cuantas * 3;
+	}
+	return hay;
+}
 
 /*
  * XXH3 de 64 bits, escrita a partir de su especificación pública. Los números de K son los de xxHash (de Yann Collet,

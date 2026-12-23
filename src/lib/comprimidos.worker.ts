@@ -4,8 +4,8 @@
  */
 import type { OrdenComprimidos, RespuestaComprimidos } from './comprimidos'
 import { CARPETA_DISCOS } from './discos'
-import { medidaImagen, ResumenPack } from './packsPsx'
-import { deTexturas, esIniDeTexturas, nombraTexturas, codigosDe } from './texturasPsp'
+import { deTexturasPsx, packPsx } from './packsPsx'
+import { codigosDe, deTexturas, esIniDeTexturas, nombraTexturas, type ConsolaDePack } from './texturasPsp'
 import { EscritorZip } from './zipFichero'
 
 interface ModuloComprimidos {
@@ -101,6 +101,9 @@ function mirar(): void {
   let esPack = false
   let limite = Infinity
   for (let n = siguiente(); n !== null; n = siguiente()) {
+    // Los de PlayStation dicen el código en la carpeta de cada imagen (v0.104.0)
+    const psx = packPsx([{ nombre: n }])
+    if (psx) return mandar({ vista: { consola: 'psx', codigos: psx.codigos } })
     if (!deTexturas(n)) continue
     const ini = esIniDeTexturas(n)
     for (const c of codigosDe(`${n} ${ini && m._pc_tam() < 1 << 24 ? new TextDecoder().decode(contenido()) : ''}`)) codigos.add(c)
@@ -110,38 +113,10 @@ function mirar(): void {
     }
     if (esPack && (codigos.size || performance.now() > limite)) break
   }
-  mandar({ vista: { esPack, codigos: [...codigos] } })
+  mandar({ vista: { consola: esPack ? 'psp' : null, codigos: [...codigos] } })
 }
 
-/** El primer trozo del fichero: basta para las medidas de una imagen */
-function principio(): Uint8Array {
-  const n = m._pc_trozo()
-  const p = m._pc_datos() >>> 0
-  return n > 0 ? m.HEAPU8.slice(p, p + Math.min(n, 1 << 16)) : new Uint8Array()
-}
-
-function resumir(ms: number, total: number): void {
-  const r = new ResumenPack()
-  const fin = performance.now() + ms
-  let dicho = 0
-  for (let n = siguiente(); n !== null; n = siguiente()) {
-    const que = r.anadir(n, m._pc_tam())
-    if (que === 'texto') r.texto(n, new TextDecoder().decode(contenido()))
-    else if (que) {
-      const medida = medidaImagen(principio())
-      if (medida) r.medidas(n, medida)
-    }
-    const f = Math.min(0.99, leidos / total)
-    if (f >= dicho + 0.01) mandar({ progreso: (dicho = f) })
-    if (performance.now() > fin) {
-      r.cortado = true
-      break
-    }
-  }
-  mandar({ resumen: { texturas: r.texturas, texto: r.toString() } })
-}
-
-async function convertir(carpeta: string, nombre: string, total: number): Promise<void> {
+async function convertir(consola: ConsolaDePack, carpeta: string, nombre: string, total: number): Promise<void> {
   const raiz = await (await navigator.storage.getDirectory()).getDirectoryHandle(CARPETA_DISCOS, { create: true })
   const fichero = await (await raiz.getDirectoryHandle(carpeta)).getFileHandle(nombre, { create: true })
   const acceso = await (fichero as unknown as { createSyncAccessHandle(): Promise<AccesoSincrono> }).createSyncAccessHandle()
@@ -154,7 +129,7 @@ async function convertir(carpeta: string, nombre: string, total: number): Promis
     })
     let dicho = 0
     for (let n = siguiente(); n !== null; n = siguiente()) {
-      if (deTexturas(n) && m._pc_tam() <= MAXIMO) {
+      if ((consola === 'psx' ? deTexturasPsx(n) : deTexturas(n)) && m._pc_tam() <= MAXIMO) {
         const datos = contenido()
         zip.anadir(n, datos, m._pc_crc() >>> 0)
         ficheros++
@@ -176,8 +151,7 @@ self.onmessage = async (e: MessageEvent<OrdenComprimidos>) => {
     await abrir(o)
     const total = o.partes.reduce((s, f) => s + f.size, 0)
     if (o.orden === 'mirar') mirar()
-    else if (o.orden === 'resumen') resumir(o.ms, total)
-    else await convertir(o.carpeta, o.fichero, total)
+    else await convertir(o.consola, o.carpeta, o.fichero, total)
   } catch (err) {
     const x = err as DOMException
     mandar({ error: x?.name === 'QuotaExceededError' ? 'No cabe en el iPhone: libera espacio y vuelve a intentarlo.' : (x?.message ?? String(err)) })

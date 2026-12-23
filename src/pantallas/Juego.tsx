@@ -53,6 +53,7 @@ import { esLibro, opcionesPantallas3ds, type Pantallas3ds, type PrincipalDS } fr
 import { siguienteVelocidad, textoVelocidad, VELOCIDADES, type Velocidad } from '../emulador/velocidad'
 import { MiniaturaDS } from '../componentes/MiniaturaDS'
 import { useTexturasHd } from '../componentes/TexturasHd'
+import { consolaDePack } from '../lib/packsTexturas'
 import { alAbrir } from '../lib/biblioteca'
 import { ficherosNeoGeo, pruebasNeoGeo } from '../lib/neogeo'
 import { estadoSueno, MINUTOS_SUENO, textoRestante } from '../lib/sueno'
@@ -109,7 +110,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
   const estadoReabrir = useRef<{ datos: ArrayBuffer; sesion?: TiempoSesion } | null>(null)
   /** Con qué se abrió el juego: la clave de la imagen y si va con el dibujo rápido de N64 */
   const abiertoCon = useRef<{ sistema: Sistema; serie?: string; clave: string; rapido: boolean } | null>(null)
-  // Pack de texturas en HD puesto con el juego abierto (PSP, v0.100.0): al cerrar el menú se reabre en el mismo punto
+  // Pack de texturas en HD puesto con el juego abierto (PSP, v0.100.0; PlayStation, v0.104.0): al cerrar el menú se reabre en el mismo punto
   const [packNuevo, setPackNuevo] = useState<Awaited<ReturnType<typeof leerJuego>>>()
   const texturasHd = useTexturasHd((j) => {
     setPackNuevo(j)
@@ -436,11 +437,14 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
               // tamaños de los de verdad, desde la carpeta de romsets modificados (el núcleo no mira su contenido)
               ...(juego.sistema === 'neogeo' && pruebasNeoGeo() ? { 'fbneo-allow-patched-romsets': 'enabled' } : {}),
             },
-            // PSP (v0.90.0): el pack de texturas en HD, reducido a lo que se ve con la resolución elegida
+            // PSP (v0.90.0): el pack de texturas en HD, reducido a lo que se ve con la resolución elegida.
+            // PlayStation (v0.104.0): con el dibujo en alta resolución
             texturas:
               juego.sistema === 'psp' && juego.texturas && c.texturasPsp !== 'no'
                 ? { fichero: juego.texturas.fichero, pack: juego.texturas, escala: escalaMaxima(c.texturasPsp, Number(factorPsp(c.resolucionPsp))) }
-                : undefined,
+                : juego.sistema === 'psx' && juego.texturas && c.dibujoPsx === 'grafica' && c.texturasPsx
+                  ? { fichero: juego.texturas.fichero, pack: juego.texturas, escala: 0 }
+                  : undefined,
             // PlayStation de x1,25 a x1,75 (v0.51.8): dibuja al doble y el hilo reduce la imagen
             reduccion: juego.sistema === 'psx' && c.dibujoPsx !== 'grafica' ? reduccionPsx(c.resolucionPsx) : undefined,
             // Palancas analógicas de PlayStation, si el juego las tiene activadas (v0.38.0): mando DualShock
@@ -530,7 +534,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
           ...(creada.juego.sistema === 'n64' || creada.juego.sistema === 'gc' || creada.juego.sistema === 'n3ds' ? { sombreadores: creada.sombreadoresAlAbrir > 0 } : {}),
           // Resolución de N64 y PlayStation (v0.50.0)
           ...(juego.sistema === 'n64' ? { resolucion: medidaN64(c.resolucionN64), dibujo: c.dibujoN64 === 'rapido' ? 'rapido' : 'completo' } : {}),
-          ...(juego.sistema === 'psx' ? { resolucion: clavePsx(c), traductor: c.traductorPsx !== false } : {}),
+          ...(juego.sistema === 'psx' ? { resolucion: clavePsx(c), traductor: c.traductorPsx !== false, ...(juego.texturas ? { texturas: c.dibujoPsx === 'grafica' && c.texturasPsx, imagenesHd: juego.texturas.imagenes } : {}) } : {}),
           // GameCube: la resolución interna y el código del juego de la cabecera del disco
           ...(juego.sistema === 'gc' ? { resolucion: etiquetaFactor(factorGc(c.resolucionGc)), id: juego.serie ?? 'ninguno', hilos: creada.hilosNucleo, aislada: globalThis.crossOriginIsolated === true } : {}),
           // Dreamcast (v0.87.0): la resolución y si va con la BIOS del usuario
@@ -1538,7 +1542,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
 
       {texturasHd.elementos}
       <Hoja oscura abierta={menu && verPantalla} alCerrar={() => setVerPantalla(false)} titulo="Pantalla">
-        <AjustesPantalla juego={{ id, sistema, serie: serie ?? sesion.current?.juego.serie, texturas: (packNuevo ?? sesion.current?.juego)?.texturas, alElegirTexturas: sistema === 'psp' ? () => sesion.current && texturasHd.elegir(packNuevo ?? sesion.current.juego) : undefined, pantallas }} />
+        <AjustesPantalla juego={{ id, sistema, serie: serie ?? sesion.current?.juego.serie, texturas: (packNuevo ?? sesion.current?.juego)?.texturas, alElegirTexturas: consolaDePack(sistema) && sesion.current?.juego.disco ? () => sesion.current && texturasHd.elegir(packNuevo ?? sesion.current.juego) : undefined, pantallas }} />
         <button className="boton-texto mt-4 w-full py-2" onClick={() => setVerPantalla(false)}>
           Volver al menú
         </button>

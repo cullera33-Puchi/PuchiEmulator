@@ -290,7 +290,7 @@ export class Motor {
     if (c.texturas && c.disco && nucleo instanceof Nucleo) {
       // Sin el pack (borrado o dañado), el juego se abre igual con sus texturas
       const fichero = await ficheroDelDisco(c.disco, c.texturas.fichero).catch(() => null)
-      if (fichero) nucleo.ponerTexturas({ ...c.texturas, fichero })
+      if (fichero) await nucleo.ponerTexturas({ ...c.texturas, fichero })
     }
     const cargado = c.disco ? await nucleo.cargarDisco(await ficherosDelDisco(c.disco), c.disco.principal, inicial, partida) : !!c.rom && nucleo.cargarJuego(new Uint8Array(c.rom), c.extension, partida, c.fichero)
     if (!cargado) {

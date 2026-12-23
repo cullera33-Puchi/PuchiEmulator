@@ -105,6 +105,8 @@ describe('packs de texturas en HD de PSP (v0.90.0)', () => {
     expect(deOtraVersion({ codigos: ['ULUS10512', 'ULES01523'] }, 'ULES01523')).toBe(false)
     expect(deOtraVersion({ codigos: [] }, 'ULES01523')).toBe(false)
     expect(deOtraVersion({ codigos: ['ULUS10512'] }, undefined)).toBe(false)
+    // Cada disco de un juego de PlayStation lleva su código
+    expect(['SLUS00664', 'SLUS00669', 'SLPS00664', 'SLUS00700'].map((s) => deOtraVersion({ codigos: ['SLUS00664'] }, s))).toEqual([false, false, true, true])
   })
   it('a qué juego va: el que nombra o, si no está, los de PSP', () => {
     const juegos = [
@@ -112,9 +114,9 @@ describe('packs de texturas en HD de PSP (v0.90.0)', () => {
       { sistema: 'psp', serie: 'ULES00001', disco: {} },
       { sistema: 'gba' },
     ]
-    expect(juegosParaElPack(juegos, { carpeta: '', imagenes: 1, codigos: ['ULUS10512'] })).toEqual([juegos[0]])
-    expect(juegosParaElPack(juegos, { carpeta: '', imagenes: 1, codigos: ['ULJM05489'] })).toEqual(juegos.slice(0, 2))
-    expect(juegosParaElPack(juegos, { carpeta: '', imagenes: 1, codigos: [] })).toEqual(juegos.slice(0, 2))
+    expect(juegosParaElPack(juegos, { consola: 'psp', codigos: ['ULUS10512'] })).toEqual([juegos[0]])
+    expect(juegosParaElPack(juegos, { consola: 'psp', codigos: ['ULJM05489'] })).toEqual(juegos.slice(0, 2))
+    expect(juegosParaElPack(juegos, { consola: 'psp', codigos: [] })).toEqual(juegos.slice(0, 2))
   })
   it('ajustadas a la resolución: una vez más de lo que se dibuja, como poco el doble', () => {
     expect([1, 2, 3].map((f) => escalaMaxima('ajustadas', f))).toEqual([2, 3, 4])

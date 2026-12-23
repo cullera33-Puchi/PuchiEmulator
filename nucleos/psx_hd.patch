@@ -87,3 +87,21 @@
  }
  
  long GPUopen(unsigned long *disp, char *cap, char *cfg)
+--- a/plugins/gpu_neon/psx_gpu/psx_gpu_parse.c
++++ b/plugins/gpu_neon/psx_gpu/psx_gpu_parse.c
+@@ -17,6 +17,7 @@
+ #include "common.h"
+ #include "../../gpulib/gpu_timing.h"
+ #include "../../gpulib/gpu.h"
++#include "Hd.h" /* PuchiEmulator (nucleos/psx) */
+ 
+ #ifndef command_lengths
+ const u8 command_lengths[256] =
+@@ -161,6 +162,7 @@
+ {
+   x &= ~0xF;
+   width = ((width + 0xF) & ~0xF);
++  puchi_hd_relleno(x, y, width, height);
+ 
+   flush_render_block_buffer(psx_gpu);
+ 

@@ -47,6 +47,8 @@ type Bloqueo = { released?: boolean; release(): Promise<void> }
 
 let bloqueo: Bloqueo | null = null
 let quiere = false
+/** Tareas largas en marcha, aparte de lo que pida el juego o el mando */
+let tareas = 0
 let pidiendo = false
 
 async function pedir(): Promise<void> {
@@ -61,7 +63,7 @@ async function pedir(): Promise<void> {
   } finally {
     pidiendo = false
   }
-  if (!quiere) soltar()
+  if (!quiere && !tareas) soltar()
 }
 
 function soltar(): void {
@@ -71,7 +73,7 @@ function soltar(): void {
 }
 
 const alVolver = () => {
-  if (quiere) void pedir()
+  if (quiere || tareas) void pedir()
 }
 
 /**
@@ -81,6 +83,27 @@ const alVolver = () => {
 export function mantenerEncendida(activo: boolean): void {
   if (activo === quiere) return
   quiere = activo
+  revisar()
+}
+
+/** Que no se apague mientras dura algo largo (v0.104.0): con la pantalla bloqueada, el iPhone para la app a medias */
+export async function conPantallaEncendida<T>(tarea: () => Promise<T>): Promise<T> {
+  if (typeof document === 'undefined') return tarea()
+  tareas++
+  revisar()
+  try {
+    return await tarea()
+  } finally {
+    tareas--
+    revisar()
+  }
+}
+
+let atento = false
+function revisar(): void {
+  const activo = quiere || tareas > 0
+  if (activo === atento) return
+  atento = activo
   if (activo) {
     document.addEventListener('visibilitychange', alVolver)
     void pedir()

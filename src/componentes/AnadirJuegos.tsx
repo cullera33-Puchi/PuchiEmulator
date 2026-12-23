@@ -18,7 +18,7 @@ import { CONSOLAS_APP, consolaDe, type Consola } from '../lib/sistemas'
 import { deOtraVersion, juegosParaElPack } from '../lib/texturasPsp'
 import { leerBlob } from '../lib/zipFichero'
 import { useInterfaz } from './Interfaz'
-import { datosDelPack, motivoDelFallo } from './TexturasHd'
+import { datosDelPack, motivoDelFallo, prepararParaElPack } from './TexturasHd'
 
 /** «2», «2 y 3», «2, 3 y 4» */
 function enumerar(n: number[]): string {
@@ -85,7 +85,7 @@ export function useAnadirJuegos(alTerminar: () => void | Promise<void>, desde?: 
       return si
     }
     setAnadiendo('Añadiendo…')
-    // Packs de texturas en HD de PSP (v0.90.0): no son juegos, van con el suyo. Se miran los .zip y, desde la
+    // Packs de texturas en HD de PSP (v0.90.0) y de PlayStation (v0.104.0): no son juegos, van con el suyo. Se miran los .zip y, desde la
     // v0.100.0, los .rar y .7z, que solo pueden ser eso
     let elegidos = Array.from(ficheros)
     const deTexturas: string[] = []
@@ -97,7 +97,7 @@ export function useAnadirJuegos(alTerminar: () => void | Promise<void>, desde?: 
         setAnadiendo('Mirando el fichero…')
         try {
           pack = await mirarPack(p)
-          if (!pack) motivos.push(`«${p.nombre}» no lleva texturas de PSP: si es un juego, descomprímelo antes de añadirlo`)
+          if (!pack) motivos.push(`«${p.nombre}» no lleva texturas de PSP ni de PlayStation: si es un juego, descomprímelo antes de añadirlo`)
         } catch (e) {
           registrar('aviso', 'Comprimido que no se ha podido abrir', (e as Error)?.message)
           const motivo = e instanceof ErrorComprimido ? e.message : 'No se ha podido abrir'
@@ -106,12 +106,13 @@ export function useAnadirJuegos(alTerminar: () => void | Promise<void>, desde?: 
       } else pack = await mirarPack(p).catch(() => null)
       if (!pack) continue
       elegidos = elegidos.filter((x) => !suyos.includes(x))
+      const de = pack.consola === 'psx' ? 'PlayStation' : 'PSP'
       const posibles = juegosParaElPack(await listarJuegos(), pack)
       let j = posibles.length === 1 ? posibles[0] : undefined
       setAnadiendo(null)
       if (posibles.length > 1) {
         // Con varios juegos posibles se pregunta (v0.100.0); antes había que ir al juego
-        const cual = await elegir({ titulo: `¿En qué juego pongo «${p.nombre}»?`, mensaje: 'Es un pack de texturas en HD de PSP.', opciones: posibles.map((x) => x.nombre) })
+        const cual = await elegir({ titulo: `¿En qué juego pongo «${p.nombre}»?`, mensaje: `Es un pack de texturas en HD de ${de}.`, opciones: posibles.map((x) => x.nombre) })
         if (cual === null || cual === undefined) continue
         j = posibles[cual]
       }
@@ -120,16 +121,17 @@ export function useAnadirJuegos(alTerminar: () => void | Promise<void>, desde?: 
         (posibles.length > 1 ||
           (await confirmar({
           titulo: `¿Poner estas texturas en «${j.nombre}»?`,
-          mensaje: `«${p.nombre}» es un pack de texturas en HD de PSP.${deOtraVersion(pack, j.serie) ? ` Es de otra versión del juego (${pack.codigos[0]}): puede que algunas no cambien.` : ''}${j.texturas ? ' Sustituye al pack que tiene.' : ''}`,
+          mensaje: `«${p.nombre}» es un pack de texturas en HD de ${de}.${deOtraVersion(pack, j.serie) ? ` Es de otra versión del juego (${pack.codigos[0]}): puede que algunas no cambien.` : ''}${j.texturas ? ' Sustituye al pack que tiene.' : ''}`,
           aceptar: 'Poner las texturas',
         })))
       setAnadiendo('Añadiendo…')
-      if (!j) deTexturas.push(`«${p.nombre}» es un pack de texturas de PSP: añade antes su juego`)
+      if (!j) deTexturas.push(`«${p.nombre}» es un pack de texturas de ${de}: añade antes su juego`)
       if (!ok || !j) continue
       const haciendo = 'zip' in p ? 'Copiando el pack' : 'Descomprimiendo el pack'
       try {
         const nuevo = await ponerPack(j, p, (x) => setAnadiendo(`${haciendo}, ${Math.floor(x * 100)} %`))
         registrar('info', 'Pack de texturas añadido', { ...datosDelPack(nuevo, p), desde: 'biblioteca' })
+        prepararParaElPack(nuevo)
         deTexturas.push(`texturas puestas en «${j.nombre}»`)
       } catch (e) {
         registrar('error', 'No se pudo añadir el pack de texturas', (e as Error)?.message ?? String(e))

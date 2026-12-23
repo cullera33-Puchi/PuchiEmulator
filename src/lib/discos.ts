@@ -981,6 +981,16 @@ export async function copiarPlanJuntar(plan: PlanJuntar, alProgreso?: (fraccion:
 }
 
 /** Quita unos ficheros de la carpeta de un disco (los que se copiaron de más) */
+/** Los packs de texturas de esa carpeta que no son el que está puesto: intentos que se cortaron (v0.104.0) */
+export async function borrarPacksAMedias(carpeta: string, puesto?: string): Promise<number> {
+  const c = await (await raizDiscos()).getDirectoryHandle(carpeta).catch(() => null)
+  if (!c) return 0
+  const sobran: string[] = []
+  for await (const [n] of (c as unknown as { entries(): AsyncIterable<[string, FileSystemHandle]> }).entries()) if (/^texturas-\w+\.zip$/.test(n) && n !== puesto) sobran.push(n)
+  for (const n of sobran) await c.removeEntry(n).catch(() => undefined)
+  return sobran.length
+}
+
 export async function borrarFicherosDelDisco(carpeta: string, nombres: string[]): Promise<void> {
   const c = await (await raizDiscos()).getDirectoryHandle(carpeta).catch(() => null)
   if (!c) return

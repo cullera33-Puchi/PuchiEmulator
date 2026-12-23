@@ -1,10 +1,12 @@
-/** Poner y quitar el pack de texturas en HD de un juego de PSP (v0.90.0): va en la carpeta de su disco. */
+/** Poner y quitar el pack de texturas en HD de un juego de PSP (v0.90.0) o de PlayStation (v0.104.0): va en la carpeta de su disco. */
 import { modificarJuego, pedirPersistencia, type Juego, type PackGuardado } from './almacen'
-import { convertirComprimido, ErrorComprimido, juntarPartes, mirarComprimido, resumirComprimido, type Comprimido, type ResumenDePack, type VistaComprimido } from './comprimidos'
-import { borrarFicherosDelDisco, copiarJuntoAlDisco, ficheroDelDisco } from './discos'
-import { medidaImagen, ResumenPack } from './packsPsx'
-import { reconocerTexturas, type PackTexturas } from './texturasPsp'
-import { indiceZip, leerBlob, leerDeZip } from './zipFichero'
+import { convertirComprimido, ErrorComprimido, juntarPartes, mirarComprimido, type Comprimido } from './comprimidos'
+import { borrarFicherosDelDisco, borrarPacksAMedias, copiarJuntoAlDisco, ficheroDelDisco } from './discos'
+import { tamano } from './formato'
+import { packPsx } from './packsPsx'
+import { conPantallaEncendida } from './tele'
+import { reconocerTexturas, type ConsolaDePack, type PackTexturas, type PackVisto } from './texturasPsp'
+import { indiceZip, leerBlob } from './zipFichero'
 
 /** Lo elegido en Archivos: un .zip o, desde la v0.100.0, un .rar o un .7z con todas sus partes */
 export type PackElegido = { zip: File; nombre: string; tam: number } | { comprimido: Comprimido; nombre: string; tam: number }
@@ -19,56 +21,63 @@ export function packsElegidos(ficheros: File[]): { packs: PackElegido[]; resto: 
   }
 }
 
-/** Qué juegos nombra el pack; null si no lleva texturas de PSP. Un comprimido no se abre entero para saberlo */
-export async function mirarPack(p: PackElegido, serie?: string): Promise<Pick<PackTexturas, 'codigos'> | null> {
-  if ('zip' in p) return reconocerTexturas(leerBlob(p.zip), p.tam, serie)
-  const v: VistaComprimido = await mirarComprimido(p.comprimido)
-  return v.esPack ? v : null
-}
-
-/** Qué lleva un pack de PlayStation (v0.101.0): no se copia nada. Con un comprimido grande, un minuto y medio como mucho */
-export async function resumirPackPsx(p: PackElegido, alProgreso?: (fraccion: number) => void): Promise<ResumenDePack> {
-  if ('comprimido' in p) return resumirComprimido(p.comprimido, 90_000, alProgreso)
-  const leer = leerBlob(p.zip)
-  const entradas = await indiceZip(leer, p.tam)
-  if (!entradas) throw new ErrorComprimido('El .zip está dañado o no se ha descargado entero')
-  const r = new ResumenPack()
-  for (const e of entradas) {
-    const que = r.anadir(e.nombre, e.tam)
-    if (!que) continue
-    const datos = await leerDeZip(leer, e)
-    const medida = que === 'medidas' ? medidaImagen(datos) : null
-    if (que === 'texto') r.texto(e.nombre, new TextDecoder().decode(datos))
-    else if (medida) r.medidas(e.nombre, medida)
+/** De qué consola es el pack y qué juegos nombra; null si no lleva texturas. Un comprimido no se abre entero para saberlo */
+export async function mirarPack(p: PackElegido): Promise<PackVisto | null> {
+  if ('comprimido' in p) {
+    const { consola, codigos } = await mirarComprimido(p.comprimido)
+    return consola && { consola, codigos }
   }
-  return { texturas: r.texturas, texto: r.toString() }
+  for (const consola of ['psp', 'psx'] as const) {
+    const pack = await reconocer(consola, p.zip)
+    if (pack) return { consola, codigos: pack.codigos }
+  }
+  return null
 }
 
-/** Copia el pack a la carpeta del juego. `noEsPack` si no llevaba texturas de PSP */
-export async function ponerPack(j: Juego, p: PackElegido, alProgreso?: (fraccion: number) => void): Promise<Juego> {
+/** Qué pack lleva un .zip para esa consola: los de PSP son los de PPSSPP y los de PlayStation, los de DuckStation */
+async function reconocer(consola: ConsolaDePack, zip: File, serie?: string): Promise<PackTexturas | null> {
+  if (consola === 'psp') return reconocerTexturas(leerBlob(zip), zip.size, serie)
+  const entradas = await indiceZip(leerBlob(zip), zip.size)
+  return entradas && packPsx(entradas)
+}
+
+/** Copia el pack a la carpeta del juego. Falla si no lleva texturas de su consola */
+export const ponerPack = (j: Juego, p: PackElegido, alProgreso?: (fraccion: number) => void): Promise<Juego> => conPantallaEncendida(() => copiarPack(j, p, alProgreso))
+
+async function copiarPack(j: Juego, p: PackElegido, alProgreso?: (fraccion: number) => void): Promise<Juego> {
   const disco = j.disco
-  if (!disco) throw new Error('El juego no tiene disco')
+  const consola = consolaDePack(j.sistema)
+  if (!disco || !consola) throw new Error('El juego no admite packs de texturas')
   await pedirPersistencia().catch(() => false)
+  await borrarPacksAMedias(disco.carpeta, j.texturas?.fichero)
+  // Uno grande tarda minutos en copiarse: si no cabe, mejor decirlo antes de empezar
+  const libre = await navigator.storage?.estimate?.().catch(() => undefined)
+  if (libre?.quota && libre.quota - (libre.usage ?? 0) < p.tam) throw new ErrorComprimido(`No cabe en el iPhone: hacen falta unos ${tamano(p.tam)} libres, además de lo que ocupa el fichero`)
   // Con otro nombre que el de antes: si la copia falla, el juego sigue con el que tenía
   const fichero = `texturas-${Date.now().toString(36)}.zip`
   let pack: PackTexturas | null
   if ('zip' in p) {
-    pack = await reconocerTexturas(leerBlob(p.zip), p.tam, j.serie)
+    pack = await reconocer(consola, p.zip, j.serie)
     if (pack) await copiarJuntoAlDisco(disco, p.zip, fichero, alProgreso)
   } else {
-    await convertirComprimido(p.comprimido, disco.carpeta, fichero, alProgreso)
-    const f = await ficheroDelDisco(disco, fichero)
-    pack = await reconocerTexturas(leerBlob(f), f.size, j.serie)
+    await convertirComprimido(p.comprimido, consola, disco.carpeta, fichero, alProgreso)
+    pack = await reconocer(consola, await ficheroDelDisco(disco, fichero), j.serie)
     if (!pack) await borrarFicherosDelDisco(disco.carpeta, [fichero])
   }
-  if (!pack) throw new ErrorComprimido(NO_ES_PACK)
+  if (!pack) throw new ErrorComprimido(NO_ES_PACK[consola])
   const texturas: PackGuardado = { ...pack, fichero, nombre: p.nombre, tam: (await ficheroDelDisco(disco, fichero)).size }
   await modificarJuego(j.id, (x) => ({ ...x, texturas }))
   if (j.texturas) await borrarFicherosDelDisco(disco.carpeta, [j.texturas.fichero])
   return { ...j, texturas }
 }
 
-export const NO_ES_PACK = 'Ese fichero no es un pack de texturas de PSP: tiene que llevar las imágenes y su textures.ini'
+/** Las consolas que admiten packs */
+export const consolaDePack = (sistema: string): ConsolaDePack | null => (sistema === 'psp' || sistema === 'psx' ? sistema : null)
+
+export const NO_ES_PACK: Record<ConsolaDePack, string> = {
+  psp: 'Ese fichero no es un pack de texturas de PSP: tiene que llevar las imágenes y su textures.ini',
+  psx: 'Ese fichero no es un pack de texturas de PlayStation: tiene que llevar imágenes con los nombres de DuckStation (texupload o texpage)',
+}
 
 export async function quitarPack(j: Juego): Promise<Juego> {
   await modificarJuego(j.id, (x) => ({ ...x, texturas: undefined }))

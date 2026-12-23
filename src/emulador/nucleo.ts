@@ -5,6 +5,8 @@
 import { comprimirEstado, descomprimirEstado } from './estadoComprimido'
 import { desempaquetarTarjeta, empaquetarTarjeta, entradasDeCarpeta, firmaDeCarpeta, TarjetaVacia } from './tarjetaCarpeta'
 import { DibujoPsx } from './dibujoPsx'
+import { PackPsx } from './packPsx'
+import type { SumasPsx } from './texturasPsx'
 import { OPCION_ESCALA_PSX } from '../lib/resolucion'
 import { romsetNeoGeo, type NombreNucleo } from '../lib/sistemas'
 import { TexturasHd, type ModuloConTexturas, type TexturasDelJuego } from './texturasHd'
@@ -74,6 +76,13 @@ interface Modulo extends ModuloConTexturas {
   _puchi_hd_largo(): number
   _puchi_hd_perdido(): number
   _puchi_hd_vaciar(): void
+  // Para los packs de texturas (v0.104.0)
+  _puchi_hd_espejo?(): number
+  _puchi_hd_envios(): number
+  _puchi_hd_envios_poner(n: number): number
+  _puchi_hd_hueco(): number
+  _puchi_hd_zona(x: number, y: number, w: number, h: number): void
+  _puchi_hd_paleta(t: number, n: number, x: number, y: number): number
   _pf_trucos_vaciar?(): void
   // Desde la v0.51.0 (PlayStation): el código del disco («SLES02965»)
   _pf_id_disco?(): number
@@ -510,6 +519,66 @@ export function funcionesDelFallo(pila: string, maximo = 10): string[] {
   return nombres
 }
 
+/** Lo que hace el núcleo de PlayStation para las texturas en HD (v0.104.0, nucleos/psx/Hd.c); null si es uno anterior */
+function sumasPsx(m: Modulo): SumasPsx | null {
+  if (!m._puchi_hd_espejo) return null
+  // La memoria del núcleo puede crecer, y las vistas de antes dejan de valer
+  let buffer: ArrayBufferLike | null = null
+  let espejo: Uint16Array = new Uint16Array()
+  let hueco: Uint32Array = new Uint32Array()
+  const alDia = () => {
+    if (m.HEAPU8.buffer === buffer) return
+    buffer = m.HEAPU8.buffer
+    espejo = new Uint16Array(buffer, m._puchi_hd_espejo!(), 1024 * 512)
+    hueco = new Uint32Array(buffer, m._puchi_hd_hueco(), 1024)
+  }
+  return {
+    espejo: () => {
+      alDia()
+      return espejo
+    },
+    zona: (x, y, w, h) => {
+      m._puchi_hd_zona(x, y, w, h)
+      alDia()
+      return [hueco[1], hueco[0]]
+    },
+    buscador: (grupos) => {
+      const p = m._malloc(grupos.byteLength)
+      if (!p) return () => []
+      new Uint32Array(m.HEAPU8.buffer, p, grupos.length).set(grupos)
+      return (x, y) => {
+        const n = m._puchi_hd_paleta(p, grupos.length, x, y)
+        alDia()
+        return Array.from(hueco.subarray(0, Math.min(n, 1024)))
+      }
+    },
+  }
+}
+
+/**
+ * El final de un estado de PlayStation (v0.104.0): lo que el juego ha mandado a la memoria de vídeo, para que las texturas
+ * de un pack vuelvan al cargarlo. Sus palabras, cuántas son y esta marca
+ */
+const MARCA_ENVIOS = [0x48434850, 0x31564e45]
+
+function conEnvios(estado: Uint8Array, envios: Uint32Array): Uint8Array {
+  const s = new Uint8Array(estado.length + envios.byteLength + 12)
+  s.set(estado)
+  s.set(new Uint8Array(new Uint32Array([...envios, envios.length, ...MARCA_ENVIOS]).buffer), estado.length)
+  return s
+}
+
+/** El estado como lo entiende el núcleo y sus envíos: ninguno en los de antes */
+export function sinEnvios(d: Uint8Array): { estado: Uint8Array; envios: Uint32Array } {
+  const v = new DataView(d.buffer, d.byteOffset, d.byteLength)
+  const f = d.length
+  if (f < 12 || v.getUint32(f - 8, true) !== MARCA_ENVIOS[0] || v.getUint32(f - 4, true) !== MARCA_ENVIOS[1]) return { estado: d, envios: new Uint32Array(0) }
+  const n = v.getUint32(f - 12, true)
+  const desde = f - 12 - n * 4
+  if (desde < 0) return { estado: d, envios: new Uint32Array(0) }
+  return { estado: d.subarray(0, desde), envios: new Uint32Array(d.slice(desde, f - 12).buffer) }
+}
+
 export class Nucleo {
   private readonly m: Modulo
   readonly nombre: NombreNucleo
@@ -605,7 +674,7 @@ export class Nucleo {
     let dibujo: DibujoPsx | null = null
     if (nombre === 'psx' && extra[OPCION_ESCALA_PSX] && m._puchi_hd_pon && typeof OffscreenCanvas !== 'undefined') {
       try {
-        dibujo = new DibujoPsx(Number(extra[OPCION_ESCALA_PSX]))
+        dibujo = new DibujoPsx(Number(extra[OPCION_ESCALA_PSX]), undefined, sumasPsx(m))
         lienzoGL = dibujo.lienzo
       } catch (e) {
         console.warn(`PlayStation, sin dibujo con la tarjeta gráfica: ${(e as Error)?.message ?? e}`)
@@ -725,7 +794,22 @@ export class Nucleo {
    * El pack de texturas en HD del juego (PSP, v0.90.0), antes de cargarlo: el .zip se monta en /texturas, sin
    * copiarlo, con lo que la app sabe de él, y sus imágenes se preparan en otro hilo.
    */
-  ponerTexturas(t: TexturasDelJuego): void {
+  async ponerTexturas(t: TexturasDelJuego): Promise<void> {
+    if (this.dibujo) {
+      // PlayStation (v0.104.0): hay que saber qué lleva antes de que el juego mande sus texturas
+      let pack: PackPsx | undefined
+      try {
+        const abierto = await PackPsx.abrir(t.fichero, new URL(raizNucleos(), self.location.href).href)
+        pack = abierto.pack
+        pack.usar(this.dibujo.ponerPack(abierto.indice))
+        this.packPsx = pack
+      } catch (e) {
+        // El juego se abre igual, con sus texturas; el motivo va en el registro
+        pack?.cerrar()
+        this.falloPack = (e as Error)?.message ?? String(e)
+      }
+      return
+    }
     const fs = this.m.FS
     if (!fs?.filesystems.WORKERFS || !this.m._puchi_texturas) return
     fs.mkdirTree('/texturas')
@@ -822,6 +906,8 @@ export class Nucleo {
   descargar(): void {
     this.texturas?.cerrar()
     this.texturas = undefined
+    this.packPsx?.cerrar()
+    this.packPsx = undefined
     this.lienzoGL?.removeEventListener('webglcontextlost', this.alPerderContexto)
     try {
       this.m._pf_descargar()
@@ -915,6 +1001,9 @@ export class Nucleo {
   private readonly vacia = new TarjetaVacia()
   /** Texturas en HD de PSP (v0.90.0) */
   private texturas?: TexturasHd
+  /** Las de PlayStation (v0.104.0) */
+  private packPsx?: PackPsx
+  private falloPack = ''
   /** Partidas en carpeta (v0.89.0): lo último leído y cómo estaban sus ficheros */
   private partidaLeida: { firma: string; cuando: number; datos: { datos: Uint8Array } | null } | undefined
   private tarjetaNueva: Uint8Array | undefined
@@ -977,13 +1066,13 @@ export class Nucleo {
   }
 
   /** PlayStation con la tarjeta gráfica (v0.103.0), por fotograma: ms de repetir el dibujo, órdenes a WebGL y piezas */
-  private medidaDibujo(n: number): Record<string, number> {
+  private medidaDibujo(n: number): Record<string, number | string> {
     const d = this.dibujo
     if (!d) return {}
     const antes = this.dibujoAntes
     this.dibujoAntes = [this.msDibujar, d.dibujos, d.piezas]
     const [ms, dibujos, piezas] = this.dibujoAntes.map((v, i) => (v - antes[i]) / n)
-    return { glMs: Math.round(ms * 100) / 100, glDibujos: Math.round(dibujos), glPiezas: Math.round(piezas), glEscala: d.escala }
+    return { glMs: Math.round(ms * 100) / 100, glDibujos: Math.round(dibujos), glPiezas: Math.round(piezas), glEscala: d.escala, ...this.packPsx?.medida(), ...(this.falloPack ? { hdFallo: this.falloPack.slice(0, 80) } : {}) }
   }
   private dibujoAntes = [0, 0, 0]
 
@@ -1089,6 +1178,7 @@ export class Nucleo {
     // Si algo no ha cabido, el fotograma siguiente empieza con la memoria de vídeo entera
     if (this.m._puchi_hd_perdido()) this.apuntando = false
     this.m._puchi_hd_vaciar()
+    this.packPsx?.pedir()
     this.msDibujar += performance.now() - t0
   }
   private msDibujar = 0
@@ -1207,15 +1297,29 @@ export class Nucleo {
       if (this.llamar(() => this.resultado(this.m._pf_guardar_estado(p, tam))) !== 1) return null
       // Dreamcast (v0.87.0) y PSP (v0.88.0): unos 40 MB, casi todo ceros en muchos momentos
       if (ESTADO_COMPRIMIDO.includes(this.nombre)) return comprimirEstado(this.m.HEAPU8.subarray(p, p + tam))
-      return this.m.HEAPU8.slice(p, p + tam)
+      const estado = this.m.HEAPU8.subarray(p, p + tam)
+      return this.nombre === 'psx' ? conEnvios(estado, this.enviosPsx()) : estado.slice()
     } finally {
       this.m._free(p)
     }
   }
 
+  /** Lo que el juego ha mandado a la memoria de vídeo de la PlayStation, o dejarlo como estaba al guardar un estado */
+  private enviosPsx(d?: Uint32Array): Uint32Array {
+    const p = this.m._puchi_hd_envios_poner(d ? d.length : -1)
+    const lista = new Uint32Array(this.m.HEAPU8.buffer, p, this.m._puchi_hd_envios())
+    if (d) lista.set(d.subarray(0, lista.length))
+    return lista
+  }
+
   cargarEstado(comprimido: Uint8Array): boolean {
-    const datos = ESTADO_COMPRIMIDO.includes(this.nombre) ? descomprimirEstado(comprimido) : comprimido
+    let datos = ESTADO_COMPRIMIDO.includes(this.nombre) ? descomprimirEstado(comprimido) : comprimido
     if (!datos) return false
+    if (this.nombre === 'psx') {
+      const { estado, envios } = sinEnvios(datos)
+      datos = estado
+      this.enviosPsx(envios)
+    }
     const p = this.m._malloc(datos.byteLength)
     if (!p) return false
     try {

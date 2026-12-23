@@ -1,5 +1,8 @@
+import type { IndicePsx } from '../lib/packsPsx'
+import { BYTES_BLOQUE, DETALLE, PAGINAS, TexturasPsx, type FotoTexturas, type SumasPsx } from './texturasPsx'
+
 /**
- * El dibujo de la PlayStation, otra vez, con WebGL 2 (v0.102.0): a más resolución que la consola y, si el juego tiene un
+ * El dibujo de la PlayStation, otra vez, con WebGL 2 (v0.103.0): a más resolución que la consola y, si el juego tiene un
  * pack, con sus texturas en HD. El dibujo por software de siempre sigue debajo y es el que manda para el juego: aquí solo
  * se repite, para enseñarlo, lo que apunta el núcleo en cada fotograma (nucleos/psx/Hd.h).
  *
@@ -24,6 +27,8 @@ const TODO = 4
 const PANTALLA = 5
 /** Puntos de la imagen que se manda a la pantalla, como mucho */
 const MAX_PUNTOS = 1280 * 960
+/** Texturas en HD: capas de 256 x 256 puntos de la consola, con 16 bloques de 64 x 64 cada una. A x4, 128 MB */
+const CAPAS = 32
 
 const VS = `#version 300 es
 layout(location=0) in vec2 pos;
@@ -37,6 +42,7 @@ out vec2 v_uv;
 flat out uvec4 v_lim;
 flat out uvec2 v_pag;
 flat out uvec4 v_ven;
+flat out uint v_hd;
 void main() {
   gl_Position = vec4(pos.x / 512.0 - 1.0, pos.y / 256.0 - 1.0, 0.0, 1.0);
   v_col = col.rgb;
@@ -44,29 +50,63 @@ void main() {
   v_lim = lim;
   v_pag = pag;
   v_ven = ven;
+  v_hd = uint(col.a * 255.0 + 0.5);
 }`
 
-/** Lo común: de la dirección de un punto de la textura a su color de 16 bits */
-const FS = `#version 300 es
+/**
+ * De la dirección de un punto de la textura a su color de 16 bits o, con un pack, al de su imagen en HD: `tabla` dice en
+ * qué sitio de `hd` está cada bloque de 64 x 64 de cada página. En `hd`, alfa 0 es transparente, 128 es un punto
+ * semitransparente si el dibujo lo es, y 255, uno opaco
+ */
+const sombreador = (conHd: boolean) => `#version 300 es
 precision highp float;
 precision highp int;
 precision highp usampler2D;
+precision highp sampler2DArray;
 uniform usampler2D vram;
+uniform usampler2D tabla;
+uniform sampler2DArray hd;
 uniform int paso;
 in vec3 v_col;
 in vec2 v_uv;
 flat in uvec4 v_lim;
 flat in uvec2 v_pag;
 flat in uvec4 v_ven;
+flat in uint v_hd;
 out vec4 sale;
 void main() {
   uint p = v_pag.x;
   vec3 c = v_col;
   bool semi = (p & 1024u) != 0u;
   if ((p & 512u) != 0u) {
-    ivec2 t = clamp(ivec2(floor(v_uv)), ivec2(v_lim.xy), ivec2(v_lim.zw)) & 255;
+    ivec2 t0 = clamp(ivec2(floor(v_uv)), ivec2(v_lim.xy), ivec2(v_lim.zw));
+    ivec2 t = t0 & 255;
     ivec2 m = ivec2(v_ven.xy) * 8;
     t = (t & ~m) | ((ivec2(v_ven.zw) * 8) & m);
+    vec3 x;
+    bool marcado;
+    ${
+      conHd
+        ? `uint q = v_hd == 0u ? 0u : texelFetch(tabla, ivec2((t.y >> 6) * 4 + (t.x >> 6), int(v_hd) - 1), 0).r;
+    if (q != 0u) {
+      q -= 1u;
+      vec2 b = vec2(t & ~63);
+      vec2 p = vec2(t & 63) + clamp(v_uv - vec2(t0), 0.0, 1.0);
+      const float medio = 0.5 / ${DETALLE}.0;
+      vec2 a = vec2(medio), z = vec2(64.0 - medio);
+      // Sin suavizar con lo que hay fuera del trozo que usa la pieza
+      if (v_ven.x == 0u && v_ven.y == 0u) {
+        a = max(a, vec2(v_lim.xy) - b + medio);
+        z = min(z, vec2(v_lim.zw) + 1.0 - b - medio);
+      }
+      p = clamp(p, a, z);
+      vec4 h = textureLod(hd, vec3((vec2(q & 3u, (q >> 2) & 3u) * 64.0 + p) / 256.0, float(q >> 4)), 0.0);
+      if (h.a < 0.25) discard;
+      x = h.rgb;
+      marcado = h.a < 0.75;
+    } else`
+        : ''
+    } {
     int modo = int((p >> 5) & 3u);
     ivec2 b = ivec2(int(p & 15u) * 64, int((p >> 4) & 1u) * 256 + t.y);
     uint w;
@@ -77,10 +117,13 @@ void main() {
       uint i = modo == 0 ? (q >> uint((t.x & 3) * 4)) & 15u : (q >> uint((t.x & 1) * 8)) & 255u;
       w = texelFetch(vram, ivec2((int(v_pag.y & 63u) * 16 + int(i)) & 1023, int(v_pag.y >> 6)), 0).r;
     }
-    if (w == 0u || (paso == 3 && w < 0x8000u)) discard;
-    vec3 x = vec3(uvec3(w, w >> 5, w >> 10) & 31u) / 31.0;
+    if (w == 0u) discard;
+    x = vec3(uvec3(w, w >> 5, w >> 10) & 31u) / 31.0;
+    marcado = w >= 0x8000u;
+    }
+    if (paso == 3 && !marcado) discard;
     c = (p & 256u) != 0u ? x : min(x * v_col * (255.0 / 128.0), 1.0);
-    semi = semi && (w & 0x8000u) != 0u;
+    semi = semi && marcado;
   }
   else if (paso == 3) discard;
   uint mezcla = (p >> 11) & 3u;
@@ -165,6 +208,7 @@ interface Foto {
   estado: Uint8Array
   fino: Uint8Array
   registros: number[]
+  hd?: FotoTexturas
 }
 
 const s11 = (v: number) => (v << 21) >> 21
@@ -182,7 +226,7 @@ export class DibujoPsx {
   private copiaFb: Imagen | null = null
   private copiaVram: Imagen | null = null
   private fotos: (Foto | undefined)[] = []
-  private readonly pDibujo: WebGLProgram
+  private pDibujo: WebGLProgram
   private readonly pSube: WebGLProgram
   private readonly pBaja: WebGLProgram
   private readonly pPantalla: WebGLProgram
@@ -190,8 +234,16 @@ export class DibujoPsx {
   private readonly vao: WebGLVertexArrayObject
   private readonly vaoVacio: WebGLVertexArrayObject
   private readonly buf: WebGLBuffer
-  /** La memoria de vídeo sin lo dibujado: para las paletas y las sumas */
-  readonly espejo = new Uint16Array(ANCHO * ALTO)
+  /** La memoria de vídeo sin lo dibujado: para las paletas y las sumas. Con un pack está en la memoria del núcleo, que las hace */
+  private readonly sumas: SumasPsx | null
+  private readonly propio: Uint16Array | null
+  get espejo(): Uint16Array {
+    return this.propio ?? this.sumas!.espejo()
+  }
+  /** Texturas en HD (v0.104.0) */
+  private hd: TexturasPsx | null = null
+  private texHd: WebGLTexture | null = null
+  private texTabla: WebGLTexture | null = null
   /**
    * Cada cuadro de 16 x 16: 0, igual en `vram` y en `fb`; EN_FB, lo último está en `fb`; EN_VRAM, en `vram`. Casi todo lo
    * que envía el juego son texturas, que nunca hacen falta en `fb`, y casi nada de lo dibujado se usa como textura: cada
@@ -229,8 +281,10 @@ export class DibujoPsx {
   dibujos = 0
   piezas = 0
 
-  constructor(escala: number, lienzo = new OffscreenCanvas(320, 240)) {
+  constructor(escala: number, lienzo = new OffscreenCanvas(320, 240), sumas: SumasPsx | null = null) {
     this.escala = escala
+    this.sumas = sumas
+    this.propio = sumas ? null : new Uint16Array(ANCHO * ALTO)
     this.lienzo = lienzo
     const gl = lienzo.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance' }) as WebGL2RenderingContext | null
     if (!gl) throw new Error('Sin WebGL 2')
@@ -240,7 +294,7 @@ export class DibujoPsx {
     this.filtrada = gl.createSampler()!
     for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.samplerParameteri(this.filtrada, k, gl.LINEAR)
     for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.samplerParameteri(this.filtrada, k, gl.REPEAT)
-    this.pDibujo = this.programa(VS, FS, ['vram', 'paso'])
+    this.pDibujo = this.programa(VS, sombreador(false), ['vram', 'paso'])
     this.pSube = this.programa(VS_CAJA, FS_SUBE, ['vram', 'escala', 'soloMascara', 'caja', 'destino'])
     this.pBaja = this.programa(VS_CAJA, FS_BAJA, ['fb', 'escala', 'caja', 'destino'])
     this.pPantalla = this.programa(VS_CAJA, FS_PANTALLA, ['fb', 'vram', 'factor', 'caja', 'destino', 'color24', 'origen', 'caja0', 'alto'])
@@ -297,8 +351,45 @@ export class DibujoPsx {
     return p
   }
 
+  /**
+   * Pone un pack de texturas en HD (v0.104.0). Quien lo pone mira `texturas.siguiente()`, prepara esas imágenes y las da
+   * con `texturas.llega()`
+   */
+  ponerPack(ind: IndicePsx): TexturasPsx {
+    if (!this.sumas) throw new Error('Este núcleo no sabe sumar las texturas')
+    const gl = this.gl
+    const lado = 256 * DETALLE
+    this.texHd = gl.createTexture()
+    gl.activeTexture(gl.TEXTURE2)
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.texHd)
+    gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.RGBA8, lado, lado, CAPAS)
+    for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D_ARRAY, k, gl.LINEAR)
+    for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D_ARRAY, k, gl.CLAMP_TO_EDGE)
+    this.texTabla = gl.createTexture()
+    gl.activeTexture(gl.TEXTURE3)
+    gl.bindTexture(gl.TEXTURE_2D, this.texTabla)
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R16UI, 16, PAGINAS)
+    for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.NEAREST)
+    if (gl.getError() === gl.OUT_OF_MEMORY) throw new Error('No hay memoria para las texturas en HD')
+    this.pDibujo = this.programa(VS, sombreador(true), ['vram', 'paso', 'hd', 'tabla'])
+    const u = this.uniformes.get(this.pDibujo)!
+    gl.uniform1i(u.hd, 2)
+    gl.uniform1i(u.tabla, 3)
+    const trozo = 64 * DETALLE
+    this.hd = new TexturasPsx(ind, this.sumas, {
+      cuantos: CAPAS * 16,
+      vaciar: () => this.vaciar(),
+      poner: (sitio, datos) => {
+        gl.activeTexture(gl.TEXTURE2)
+        gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, (sitio & 3) * trozo, ((sitio >> 2) & 3) * trozo, sitio >> 4, trozo, trozo, 1, gl.RGBA, gl.UNSIGNED_BYTE, datos.subarray(0, BYTES_BLOQUE))
+      },
+    })
+    return this.hd
+  }
+
   /** Lo que ha apuntado el núcleo en un fotograma */
   leer(d: Uint32Array): void {
+    this.hd?.empezar()
     for (let i = 0; i < d.length; ) {
       const tipo = d[i] & 255
       const n = d[i] >>> 8
@@ -321,6 +412,10 @@ export class DibujoPsx {
     this.subir(0, 0, ANCHO, ALTO, this.espejo)
     this.estado.fill(EN_VRAM)
     this.fino.fill(0)
+    if (this.hd) {
+      this.hd.todo()
+      this.hd.recuperar(q.subarray(8 + (ANCHO * ALTO) / 2))
+    }
     for (let i = 1; i < 7; i++) this.registro(q[i])
   }
 
@@ -473,6 +568,7 @@ export class DibujoPsx {
     x1 = Math.min(x1, this.x1)
     y1 = Math.min(y1, this.y1)
     if (x1 < x0 || y1 < y0) return
+    this.hd?.dibujado(x0, y0, x1 - x0 + 1, y1 - y0 + 1)
     this.alzar(x0, y0, x1 - x0 + 1, y1 - y0 + 1)
     for (let cy = y0 >> 4; cy <= y1 >> 4; cy++) {
       const [a, b] = [cy * CX + (x0 >> 4), cy * CX + (x1 >> 4) + 1]
@@ -514,7 +610,10 @@ export class DibujoPsx {
       this.bajar(x, yy, w, hh, true)
       this.subir(x, yy, w, hh, trozo)
       this.cambiada(x, yy, w, hh)
-      for (let i = 0; i < hh; i++) this.espejo.set(trozo.subarray(i * w, (i + 1) * w), (yy + i) * ANCHO + x)
+      const espejo = this.espejo
+      for (let i = 0; i < hh; i++) espejo.set(trozo.subarray(i * w, (i + 1) * w), (yy + i) * ANCHO + x)
+      if (hh < h) this.hd?.cambia(x, yy, w, hh)
+      else this.hd?.envio(x, y, w, h, q[3], q[2])
     }
   }
 
@@ -553,8 +652,10 @@ export class DibujoPsx {
       pasa(this.fboFb, this.copiaFb, this.escala)
       for (let cy = dy >> 4; cy <= (dy + h - 1) >> 4; cy++) this.fino.fill(1, cy * CX + (dx >> 4), cy * CX + ((dx + w - 1) >> 4) + 1)
     } else this.cambiada(dx, dy, w, h)
-    const filas = Array.from({ length: h }, (_, i) => this.espejo.slice((sy + i) * ANCHO + sx, (sy + i) * ANCHO + sx + w))
-    filas.forEach((f, i) => this.espejo.set(f, (dy + i) * ANCHO + dx))
+    const espejo = this.espejo
+    const filas = Array.from({ length: h }, (_, i) => espejo.slice((sy + i) * ANCHO + sx, (sy + i) * ANCHO + sx + w))
+    filas.forEach((f, i) => espejo.set(f, (dy + i) * ANCHO + dx))
+    this.hd?.copia(sx, sy, dx, dy, w, h)
   }
 
   // ---- Órdenes de dibujo ----
@@ -629,11 +730,37 @@ export class DibujoPsx {
     gl.clearColor(r / 31, g / 31, b / 31, 0)
     gl.clear(gl.COLOR_BUFFER_BIT)
     const color = r | (g << 5) | (b << 10)
-    for (let k = 0; k < h; k++) this.espejo.fill(color, (y + k) * ANCHO + x, (y + k) * ANCHO + x + w)
+    const espejo = this.espejo
+    for (let k = 0; k < h; k++) espejo.fill(color, (y + k) * ANCHO + x, (y + k) * ANCHO + x + w)
+    this.hd?.cambia(x, y, w, h)
   }
 
-  /** Antes de cada pieza: sitio en el lote, la mezcla que toca y, si usa algo dibujado como textura, que esté en `vram` */
-  private preparar(xa: number, ya: number, xb: number, yb: number, vertices: number, mezcla: number, semi: boolean, textura: number, clut: number, u0: number, v0: number, u1: number, v1: number): void {
+  /**
+   * Antes de cada pieza: sitio en el lote, la mezcla que toca y, si usa algo dibujado como textura, que esté en `vram`.
+   * Devuelve su fila de texturas en HD, o 0
+   */
+  private preparar(xa: number, ya: number, xb: number, yb: number, vertices: number, mezcla: number, semi: boolean, textura: number, clut: number, u0: number, v0: number, u1: number, v1: number): number {
+    let hd = 0
+    if (textura >= 0) {
+      const modo = Math.min(2, (textura >> 7) & 3)
+      const s = 2 - modo
+      const px = (textura & 15) * 64
+      const py = ((textura >> 4) & 1) * 256
+      if (this.ventana) {
+        u0 = v0 = 0
+        u1 = v1 = 255
+      }
+      const x = px + (u0 >> s)
+      const w = (u1 >> s) - (u0 >> s) + 1
+      this.bajar(x & 1023, py + v0, w, v1 - v0 + 1)
+      if (modo < 2) {
+        const cx = (clut & 63) * 16
+        const cy = (clut >> 6) & 511
+        const cw = modo ? 256 : 16
+        this.bajar(cx, cy, cw, 1)
+      }
+      if (this.hd) hd = this.hd.fila(textura, clut, u0, v0, u1, v1)
+    }
     const resta = semi && mezcla === 2 ? 1 : 0
     if (this.n + vertices > VERTICES || resta !== this.resta) this.vaciar()
     this.resta = resta
@@ -643,32 +770,15 @@ export class DibujoPsx {
       if (textura >= 0 && (this.cajas.length > 256 || this.cajas.some((k) => a <= k[2] && c >= k[0] && b <= k[3] && d >= k[1]))) this.vaciar()
       this.cajas.push([a, b, c, d])
     }
-    if (textura < 0) return
-    const modo = Math.min(2, (textura >> 7) & 3)
-    const s = 2 - modo
-    const px = (textura & 15) * 64
-    const py = ((textura >> 4) & 1) * 256
-    if (this.ventana) {
-      u0 = v0 = 0
-      u1 = v1 = 255
-    }
-    const x = px + (u0 >> s)
-    const w = (u1 >> s) - (u0 >> s) + 1
-    this.bajar(x & 1023, py + v0, w, v1 - v0 + 1)
-    if (modo < 2) {
-      const cx = (clut & 63) * 16
-      const cy = (clut >> 6) & 511
-      const cw = modo ? 256 : 16
-      this.bajar(cx, cy, cw, 1)
-    }
+    return hd
   }
 
-  private vertice(x: number, y: number, color: number, u: number, v: number, lim: number, pag: number, clut: number): void {
+  private vertice(x: number, y: number, color: number, u: number, v: number, lim: number, pag: number, clut: number, hd = 0): void {
     const b = this.n * 12
     const q = this.n++ * 6
     this.i16[b] = x
     this.i16[b + 1] = y
-    this.u32[q + 1] = color
+    this.u32[q + 1] = (color & 0xffffff) | (hd << 24)
     this.i16[b + 4] = u
     this.i16[b + 5] = v
     this.u32[q + 3] = lim
@@ -716,6 +826,7 @@ export class DibujoPsx {
     // Antes que nada: lo que haya que subir a `fb` va debajo de esta pieza
     this.ensuciar(xa, ya, xb, yb)
     let lim = 0
+    let hd = 0
     if (tex) {
       const nu = (f: (...v: number[]) => number, a: number[]) => (n > 3 ? f(a[0], a[1], a[2], a[3]) : f(a[0], a[1], a[2]))
       const u0 = nu(Math.min, vu)
@@ -741,7 +852,7 @@ export class DibujoPsx {
       if (u1 < u0) u1 = u0
       if (v1 < v0) v1 = v0
       lim = u0 | (v0 << 8) | (u1 << 16) | (v1 << 24)
-      this.preparar(xa, ya, xb, yb, 6, (this.e1 >> 5) & 3, (c & 2) !== 0, this.e1, clut, u0, v0, u1, v1)
+      hd = this.preparar(xa, ya, xb, yb, 6, (this.e1 >> 5) & 3, (c & 2) !== 0, this.e1, clut, u0, v0, u1, v1)
     } else this.preparar(xa, ya, xb, yb, 6, (this.e1 >> 5) & 3, (c & 2) !== 0, -1, 0, 0, 0, 0, 0)
     const pag = this.pagina(c, tex)
     for (let t = 0; t + 3 <= n; t++) {
@@ -749,7 +860,7 @@ export class DibujoPsx {
       const anchoT = Math.max(vx[a], vx[b], vx[e]) - Math.min(vx[a], vx[b], vx[e])
       const altoT = Math.max(vy[a], vy[b], vy[e]) - Math.min(vy[a], vy[b], vy[e])
       if (anchoT >= 1024 || altoT >= 512) continue
-      for (const j of [a, b, e]) this.vertice(vx[j], vy[j], vc[j], vu[j], vv[j], lim, pag, clut)
+      for (const j of [a, b, e]) this.vertice(vx[j], vy[j], vc[j], vu[j], vv[j], lim, pag, clut, hd)
     }
     return k - i
   }
@@ -782,15 +893,15 @@ export class DibujoPsx {
         const ww = tex ? Math.min(w - xx, 256 - u) : w
         const u1 = u + ww
         const v1 = v + hh
-        this.preparar(x + xx, y + yy, x + xx + ww - 1, y + yy + hh - 1, 6, mezcla, semi, tex ? this.e1 : -1, clut, u, v, u1 - 1, v1 - 1)
+        const hd = this.preparar(x + xx, y + yy, x + xx + ww - 1, y + yy + hh - 1, 6, mezcla, semi, tex ? this.e1 : -1, clut, u, v, u1 - 1, v1 - 1)
         const lim = tex ? u | (v << 8) | ((u1 - 1) << 16) | ((v1 - 1) << 24) : 0
         const [xa, ya, xb, yb] = [x + xx, y + yy, x + xx + ww, y + yy + hh]
-        this.vertice(xa, ya, d[i], u, v, lim, pag, clut)
-        this.vertice(xb, ya, d[i], u1, v, lim, pag, clut)
-        this.vertice(xa, yb, d[i], u, v1, lim, pag, clut)
-        this.vertice(xb, ya, d[i], u1, v, lim, pag, clut)
-        this.vertice(xa, yb, d[i], u, v1, lim, pag, clut)
-        this.vertice(xb, yb, d[i], u1, v1, lim, pag, clut)
+        this.vertice(xa, ya, d[i], u, v, lim, pag, clut, hd)
+        this.vertice(xb, ya, d[i], u1, v, lim, pag, clut, hd)
+        this.vertice(xa, yb, d[i], u, v1, lim, pag, clut, hd)
+        this.vertice(xb, ya, d[i], u1, v, lim, pag, clut, hd)
+        this.vertice(xa, yb, d[i], u, v1, lim, pag, clut, hd)
+        this.vertice(xb, yb, d[i], u1, v1, lim, pag, clut, hd)
         xx += ww
       }
       yy += hh
@@ -848,6 +959,11 @@ export class DibujoPsx {
     const w = this.x1 - this.x0 + 1
     const h = this.y1 - this.y0 + 1
     if (w <= 0 || h <= 0) return
+    if (this.hd?.tablaCambiada) {
+      gl.activeTexture(gl.TEXTURE3)
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 16, PAGINAS, gl.RED_INTEGER, gl.UNSIGNED_SHORT, this.hd.tabla)
+      this.hd.tablaCambiada = false
+    }
     this.texturas(true, false)
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.fboFb)
     gl.viewport(0, 0, ANCHO * s, ALTO * s)
@@ -954,6 +1070,7 @@ export class DibujoPsx {
     f.espejo.set(this.espejo)
     f.estado.set(this.estado)
     f.fino.set(this.fino)
+    f.hd = this.hd?.sacarFoto()
     f.registros = [this.e1, this.ventana, this.x0, this.y0, this.x1, this.y1, this.dx, this.dy, this.mascara]
   }
 
@@ -964,6 +1081,7 @@ export class DibujoPsx {
     this.copiarEntera(f.fb[1], this.fboFb, this.escala)
     this.copiarEntera(f.vram[1], this.fboVram, 1)
     this.espejo.set(f.espejo)
+    if (f.hd) this.hd?.volverAFoto(f.hd)
     this.estado.set(f.estado)
     this.fino.set(f.fino)
     ;[this.e1, this.ventana, this.x0, this.y0, this.x1, this.y1, this.dx, this.dy, this.mascara] = f.registros
