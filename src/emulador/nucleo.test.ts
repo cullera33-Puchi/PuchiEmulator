@@ -2,8 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Nucleo } from './nucleo'
 
 /** Un núcleo con un módulo de mentira, sin pasar por la descarga */
-function conModulo(m: Record<string, unknown>, lienzoGL: unknown = null): Nucleo {
-  return Object.assign(Object.create(Nucleo.prototype) as Nucleo, { m, nombre: 'ppsspp', lienzoGL })
+function conModulo(m: Record<string, unknown>, lienzoNucleo: unknown = null): Nucleo {
+  return Object.assign(Object.create(Nucleo.prototype) as Nucleo, { m, nombre: 'ppsspp', dibujo: null, lienzoNucleo })
 }
 
 afterEach(() => vi.restoreAllMocks())

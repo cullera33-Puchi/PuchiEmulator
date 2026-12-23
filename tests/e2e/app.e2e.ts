@@ -3638,10 +3638,28 @@ test('PlayStation en alta resolución: si la imagen se queda en negro, se rehace
     P.drawArrays = function () {}
   })()`)
   await expect.poll(claros, { timeout: 15_000 }).toBe(0)
-  await expect.poll(registro, { timeout: 15_000 }).toContain('PlayStation: imagen negra en alta resolución')
+  await expect.poll(registro, { timeout: 15_000 }).toMatch(/alta resolución no cuadra.*negra/)
   await enElMotor('WebGL2RenderingContext.prototype.drawArrays = self.dibujar')
   await expect.poll(claros, { timeout: 15_000 }).toBeGreaterThan(50)
   await expect.poll(registro, { timeout: 15_000 }).toContain('PlayStation: la imagen en alta resolución vuelve a verse')
+  // El iPhone se lleva la tarjeta gráfica y no da otra a la primera: la pantalla se queda con la última imagen y, en cuanto
+  // la hay, el juego sigue sin reabrirse (v0.108.0)
+  const medida = () => page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => `${c.width}x${c.height}`)
+  await enElMotor(`(() => {
+    const P = OffscreenCanvas.prototype, dar = P.getContext
+    let quedan = 2
+    P.getContext = function (tipo, ...a) {
+      if (tipo === 'webgl2' && quedan-- > 0) return null
+      return dar.call(this, tipo, ...a)
+    }
+  })()`)
+  await perderTarjeta(page)
+  await expect.poll(async () => (await deRegistro(page, 'PlayStation: sin otra tarjeta gráfica')).length, { timeout: 15_000 }).toBeGreaterThan(0)
+  expect([await medida(), (await claros()) > 50]).toEqual(['640x480', true])
+  await expect.poll(async () => (await deRegistro(page, 'PlayStation: la imagen en alta resolución vuelve a verse')).length, { timeout: 15_000 }).toBe(2)
+  expect([await medida(), (await claros()) > 50]).toEqual(['640x480', true])
+  expect((await deRegistro(page, 'PlayStation: sin otra tarjeta gráfica')).length).toBe(2)
+  expect((await deRegistro(page, 'Juego abierto')).length).toBe(1)
   // Y si no vuelve, el juego se reabre donde estaba con el dibujo de siempre
   await enElMotor('WebGL2RenderingContext.prototype.drawArrays = function () {}')
   await expect(page.getByText(/el juego sigue con el dibujo de siempre/)).toBeVisible({ timeout: 30_000 })
@@ -7088,6 +7106,20 @@ test('Dreamcast (en pruebas): GDI con sus pistas, imagen, mando con palanca y ga
   await expect.poll(async () => { const [r, , b] = await puntoDc(page, 20, 20); return r > 100 && b < 70 }, { timeout: 30_000 }).toBe(true)
 })
 
+/** El motor se queda sin la tarjeta gráfica con la que dibuja la PlayStation, como cuando el iPhone se la lleva (v0.108.0) */
+async function perderTarjeta(page: Page): Promise<void> {
+  for (const w of page.workers())
+    if (w.url().includes('motor'))
+      await w.evaluate(`(() => {
+        const P = WebGL2RenderingContext.prototype, dibujar = P.drawArrays
+        P.drawArrays = function (...a) {
+          P.drawArrays = dibujar
+          dibujar.apply(this, a)
+          this.getExtension('WEBGL_lose_context').loseContext()
+        }
+      })()`)
+}
+
 /** Cuenta las imágenes del juego que llegan vacías del hilo: en Safari se ven en negro; en Chromium no se notan (v0.87.1) */
 async function contarImagenesVacias(page: Page) {
   await page.addInitScript(() => {
@@ -7493,20 +7525,32 @@ test('PlayStation: pack de texturas en HD de DuckStation, por envío y por pági
   // El punto donde se reabre se guardó sin verlas y el disco no vuelve a mandarlas: vienen de la lista que lleva el estado
   await expect.poll(() => colores(PUNTOS), { timeout: 30_000 }).toEqual(con)
 
-  // Si la imagen se queda en negro por culpa del pack, la app lo quita y el juego sigue sin reabrirse (v0.107.0). Aquí no
-  // se dibuja nada hasta que la app suelta sus texturas
+  // El iPhone se lleva la tarjeta gráfica con el juego en marcha: sigue con otra, con las mismas texturas y sin reabrirse
+  // (v0.108.0)
+  await perderTarjeta(page)
+  await expect.poll(async () => (await deRegistro(page, 'PlayStation: el iPhone ha retirado la tarjeta gráfica')).pop(), { timeout: 15_000 }).toMatchObject({ remedio: 'tarjeta' })
+  await expect.poll(() => colores(PUNTOS), { timeout: 15_000 }).toEqual(con)
+  await expect.poll(async () => (await deRegistro(page, 'PlayStation: la imagen en alta resolución vuelve a verse')).length, { timeout: 15_000 }).toBe(1)
+
+  // Si la imagen se queda en negro por culpa del pack, la app lo quita y el juego sigue sin reabrirse (v0.107.0). Aquí,
+  // con sus texturas puestas no se dibuja nada, tampoco en otra tarjeta gráfica
   const veces = (await deRegistro(page, 'Juego abierto')).length
   for (const w of page.workers())
     if (w.url().includes('motor'))
       await w.evaluate(`(() => {
-        const P = WebGL2RenderingContext.prototype, [dibujar, borrar] = [P.drawArrays, P.deleteTexture]
-        P.drawArrays = function () {}
-        P.deleteTexture = function (t) { P.drawArrays = dibujar; P.deleteTexture = borrar; borrar.call(this, t) }
+        const P = WebGL2RenderingContext.prototype, dibujar = P.drawArrays
+        P.drawArrays = function (...a) {
+          const unidad = this.getParameter(this.ACTIVE_TEXTURE)
+          this.activeTexture(this.TEXTURE2)
+          const pack = this.getParameter(this.TEXTURE_BINDING_2D_ARRAY)
+          this.activeTexture(unidad)
+          if (!pack) dibujar.apply(this, a)
+        }
       })()`)
   await expect(page.getByText(/^Las texturas en HD dejaban la imagen en negro/)).toBeVisible({ timeout: 30_000 })
   await expect.poll(() => colores(PUNTOS.slice(0, 5)), { timeout: 15_000 }).toEqual(['333', '333', '300', '300', '333'])
   expect((await deRegistro(page, 'Juego abierto')).length).toBe(veces)
-  expect((await deRegistro(page, 'PlayStation: imagen negra en alta resolución')).map((d) => d.remedio)).toEqual(['rehacer', 'sinPack'])
+  expect((await deRegistro(page, 'PlayStation: la imagen en alta resolución no cuadra')).map((d) => d.remedio)).toEqual(['rehacer', 'tarjeta', 'sinPack'])
 
   // Con la imagen adelantada para la tele, la consola va y vuelve sin perderlas
   await page.getByRole('button', { name: 'Menú' }).click()
@@ -7520,6 +7564,10 @@ test('PlayStation: pack de texturas en HD de DuckStation, por envío y por pági
   await page.getByRole('button', { name: /prueba-psx-dibujo, PlayStation/ }).first().click()
   await expect.poll(async () => (await deRegistro(page, 'Imagen adelantada para la tele')).length, { timeout: 30_000 }).toBeGreaterThan(0)
   await expect.poll(() => colores(PUNTOS), { timeout: 30_000 }).toEqual(con)
+  // Y sin tarjeta gráfica a mitad: las fotos con las que vuelve atrás ya no están (v0.108.0)
+  await perderTarjeta(page)
+  await expect.poll(async () => (await deRegistro(page, 'PlayStation: el iPhone ha retirado la tarjeta gráfica')).length, { timeout: 15_000 }).toBe(2)
+  await expect.poll(() => colores(PUNTOS), { timeout: 15_000 }).toEqual(con)
 
   // Quitar el pack no toca la partida, y el dibujo que cambió la app al ponerlo vuelve al de siempre (v0.105.0)
   await page.getByRole('button', { name: 'Menú' }).click()

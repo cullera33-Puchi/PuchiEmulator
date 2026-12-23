@@ -386,7 +386,7 @@ export class Motor {
    * un juego de DS en un menú se dio por parado. Cualquier cosa de 5 puntos de ancho cae en alguno.
    */
   private imagenCambiada(): boolean {
-    const v = this.video()
+    const v = this.video() ?? this.nucleo.videoDebajo?.()
     if (!v) return true
     const px = v.datos.length >> 2
     if (!px) return false
@@ -415,7 +415,12 @@ export class Motor {
       if (!this.glNuevo || !this.nucleo.imagenGL) return null
       this.glNuevo = false
       this.nucleo.imagenVista?.()
-      return { imagen: gl.transferToImageBitmap(), ancho: gl.width, alto: gl.height }
+      try {
+        return { imagen: gl.transferToImageBitmap(), ancho: gl.width, alto: gl.height }
+      } catch {
+        // El iPhone se acaba de llevar la tarjeta gráfica (v0.108.0): el fotograma siguiente sigue con otra o lo dice
+        return null
+      }
     }
     const v = this.video()
     if (!v) return null
@@ -843,6 +848,7 @@ export class Motor {
     this.esperaAparte = null
     this.aparte?.imagen.close()
     this.aparte = null
+    this.pintor.soltar()
     this.nucleo.descargar()
   }
 }

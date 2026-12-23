@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { indicePsx } from '../lib/packsPsx'
 import { ajustarImagen } from './imagenPsx'
 import { sinEnvios } from './nucleo'
-import { DETALLE, grupos, TexturasPsx, type SumasPsx } from './texturasPsx'
+import { DETALLE, grupos, TexturasPsx, type SumasPsx, type SitiosPsx } from './texturasPsx'
 
 vi.mock('./dibujoPsx', () => ({}))
 
@@ -24,6 +24,7 @@ class Consola {
   readonly sitios = new Map<number, Uint8Array>()
   t!: TexturasPsx
   vaciados = 0
+  tarjeta: SitiosPsx | null = null
   /** Los números que da el índice a cada nombre */
   readonly numero = new Map<string, number>()
 
@@ -54,11 +55,22 @@ class Consola {
     this.t.envio(x, y, w, h, a, b)
   }
 
-  abrir(cuantos = 16): TexturasPsx {
+  abrir(cuantos = 16, maximo = cuantos): TexturasPsx {
     const entradas = this.nombres.map((nombre, i) => ({ nombre, metodo: 0, comprimido: 1, tam: 1, desde: i }))
     const ind = indicePsx(entradas)
     for (let i = 0; i < ind.n; i++) this.numero.set(this.nombres[ind.donde[i]], i)
-    this.t = new TexturasPsx(ind, this.sumas, { cuantos, poner: (s, d) => void this.sitios.set(s, d.slice()), vaciar: () => void this.vaciados++ })
+    const tarjeta = {
+      cuantos,
+      maximo,
+      crecer: () => {
+        tarjeta.cuantos *= 2
+        return true
+      },
+      poner: (s: number, d: Uint8Array) => void this.sitios.set(s, d.slice()),
+      vaciar: () => void this.vaciados++,
+    }
+    this.tarjeta = tarjeta
+    this.t = new TexturasPsx(ind, this.sumas, tarjeta)
     this.t.todo()
     return this.t
   }
@@ -251,6 +263,27 @@ describe('texturas en HD de PlayStation (v0.104.0)', () => {
     c.t.empezar()
     expect(usar(c)).toBe(1)
     expect(c.punto(1, 0, 0, 0)).toBe(una + 1)
+  })
+
+  it('empieza con pocos sitios y crece antes de quitar algo que se acaba de ver (v0.108.0)', () => {
+    const c = conUna()
+    c.escribir(640, 0, 16, 64, 0x9999)
+    c.nombres.push(c.nombres[0].replace(/P4-\w{16}/, `P4-${enTexto(c.de(640, 0, 16, 64))}`))
+    c.abrir(1, 2)
+    const [una, otra] = c.nombres.map((n) => c.numero.get(n)!)
+    c.mandar(640, 0, 16, 64, 0x1234)
+    c.mandar(704, 0, 16, 64, 0x9999)
+    const en704 = () => c.t.fila(PAGINA + 1, CLUT, 0, 0, 63, 63)
+    for (let i = 0; i < 2; i++) {
+      c.t.empezar()
+      usar(c)
+      en704()
+      c.servir()
+    }
+    c.t.empezar()
+    expect([usar(c), en704()]).toEqual([1, 2])
+    expect([c.punto(1, 0, 0, 0), c.punto(2, 0, 0, 0)]).toEqual([una + 1, otra + 1])
+    expect(c.tarjeta?.cuantos).toBe(2)
   })
 
   it('una imagen que no se puede leer no se pide más', () => {

@@ -1,5 +1,5 @@
 import type { IndicePsx } from '../lib/packsPsx'
-import { BYTES_BLOQUE, DETALLE, PAGINAS, TexturasPsx, type FotoTexturas, type SumasPsx } from './texturasPsx'
+import { BYTES_BLOQUE, DETALLE, PAGINAS, TexturasPsx, type FotoTexturas, type SitiosPsx, type SumasPsx } from './texturasPsx'
 
 /**
  * El dibujo de la PlayStation, otra vez, con WebGL 2 (v0.103.0): a más resolución que la consola y, si el juego tiene un
@@ -29,6 +29,7 @@ const PANTALLA = 5
 const MAX_PUNTOS = 1280 * 960
 /** Texturas en HD: capas de 256 x 256 puntos de la consola, con 16 bloques de 64 x 64 cada una. A x4, 128 MB */
 const CAPAS = 32
+const CAPAS_AL_ABRIR = 8
 /** Puntos de la muestra con la que se comprueba que la imagen no sale negra (v0.107.0) */
 export const MUESTRA = [16, 12] as const
 
@@ -319,9 +320,17 @@ export class DibujoPsx {
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
   }
 
+  /** Lo que hay que borrar al cerrar */
+  private readonly texturasMias = new Set<WebGLTexture>()
+  private readonly plantillas: (WebGLRenderbuffer | null)[] = []
+  private mia(t: WebGLTexture): WebGLTexture {
+    this.texturasMias.add(t)
+    return t
+  }
+
   private textura(formato: number, w: number, h: number): Imagen {
     const gl = this.gl
-    const t = gl.createTexture()!
+    const t = this.mia(gl.createTexture()!)
     gl.activeTexture(gl.TEXTURE0)
     gl.bindTexture(gl.TEXTURE_2D, t)
     gl.texStorage2D(gl.TEXTURE_2D, 1, formato, w, h)
@@ -357,19 +366,14 @@ export class DibujoPsx {
 
   /**
    * Pone un pack de texturas en HD (v0.104.0). Quien lo pone mira `texturas.siguiente()`, prepara esas imágenes y las da
-   * con `texturas.llega()`
+   * con `texturas.llega()`. Cada capa son 4 MB de la tarjeta gráfica: empieza con pocas y crece hasta `maximo` (v0.108.0)
    */
-  ponerPack(ind: IndicePsx): TexturasPsx {
+  ponerPack(ind: IndicePsx, maximo = CAPAS): TexturasPsx {
     if (!this.sumas) throw new Error('Este núcleo no sabe sumar las texturas')
     const gl = this.gl
-    const lado = 256 * DETALLE
-    this.texHd = gl.createTexture()
-    gl.activeTexture(gl.TEXTURE2)
-    gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.texHd)
-    gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.RGBA8, lado, lado, CAPAS)
-    for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D_ARRAY, k, gl.LINEAR)
-    for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D_ARRAY, k, gl.CLAMP_TO_EDGE)
-    this.texTabla = gl.createTexture()
+    let capas = CAPAS_AL_ABRIR
+    this.texHd = this.atlas(capas)
+    this.texTabla = this.mia(gl.createTexture()!)
     gl.activeTexture(gl.TEXTURE3)
     gl.bindTexture(gl.TEXTURE_2D, this.texTabla)
     gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R16UI, 16, PAGINAS)
@@ -380,15 +384,69 @@ export class DibujoPsx {
     gl.uniform1i(u.hd, 2)
     gl.uniform1i(u.tabla, 3)
     const trozo = 64 * DETALLE
-    this.hd = new TexturasPsx(ind, this.sumas, {
-      cuantos: CAPAS * 16,
+    const sitios: SitiosPsx = {
+      get cuantos() {
+        return capas * 16
+      },
+      maximo: maximo * 16,
+      crecer: () => {
+        // Lo que está por dibujar lleva la de antes
+        this.vaciar()
+        if (!this.crecerAtlas(capas, capas * 2)) {
+          sitios.maximo = capas * 16
+          return false
+        }
+        capas *= 2
+        this.mbPack = capas * 4
+        return true
+      },
       vaciar: () => this.vaciar(),
       poner: (sitio, datos) => {
         gl.activeTexture(gl.TEXTURE2)
         gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, (sitio & 3) * trozo, ((sitio >> 2) & 3) * trozo, sitio >> 4, trozo, trozo, 1, gl.RGBA, gl.UNSIGNED_BYTE, datos.subarray(0, BYTES_BLOQUE))
       },
-    })
+    }
+    this.mbPack = capas * 4
+    this.hd = new TexturasPsx(ind, this.sumas, sitios)
     return this.hd
+  }
+
+  /** Lo que ocupan las texturas del pack en la tarjeta gráfica, para el registro */
+  mbPack = 0
+
+  private atlas(capas: number): WebGLTexture {
+    const gl = this.gl
+    const t = this.mia(gl.createTexture()!)
+    gl.activeTexture(gl.TEXTURE2)
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, t)
+    gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.RGBA8, 256 * DETALLE, 256 * DETALLE, capas)
+    for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D_ARRAY, k, gl.LINEAR)
+    for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D_ARRAY, k, gl.CLAMP_TO_EDGE)
+    return t
+  }
+
+  /** Otra más grande con lo que había. Sin memoria, se queda la de antes */
+  private crecerAtlas(capas: number, otras: number): boolean {
+    const gl = this.gl
+    const antes = this.texHd
+    while (gl.getError() !== gl.NO_ERROR && !gl.isContextLost());
+    const t = this.atlas(otras)
+    if (gl.getError() !== gl.NO_ERROR) {
+      gl.deleteTexture(t)
+      gl.bindTexture(gl.TEXTURE_2D_ARRAY, antes)
+      return false
+    }
+    const f = gl.createFramebuffer()
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, f)
+    for (let i = 0; i < capas; i++) {
+      gl.framebufferTextureLayer(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, antes, 0, i)
+      gl.copyTexSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, i, 0, 0, 256 * DETALLE, 256 * DETALLE)
+    }
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null)
+    gl.deleteFramebuffer(f)
+    gl.deleteTexture(antes)
+    this.texHd = t
+    return true
   }
 
   /** Sin las texturas del pack desde el fotograma siguiente, que tiene que empezar con la memoria de vídeo entera (v0.107.0) */
@@ -496,6 +554,7 @@ export class DibujoPsx {
     }
     const gl = this.gl
     const b = gl.createRenderbuffer()
+    this.plantillas.push(b)
     gl.bindRenderbuffer(gl.RENDERBUFFER, b)
     gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH24_STENCIL8, ANCHO * this.escala, ALTO * this.escala)
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.fboFb)
@@ -1160,8 +1219,19 @@ export class DibujoPsx {
     return d
   }
 
+  /** La muestra no llega: la siguiente, desde cero (v0.108.0) */
+  olvidarMuestra(): void {
+    if (this.espera) this.gl.deleteSync(this.espera)
+    this.espera = null
+  }
+
+  /** El iPhone se ha llevado la tarjeta gráfica: nada de lo que se dibuje se verá (v0.108.0) */
+  get perdida(): boolean {
+    return this.gl.isContextLost()
+  }
+
   /** Cómo está todo, para el registro cuando la imagen sale mal */
-  diagnostico(): Record<string, number | string> {
+  diagnostico(leer = true): Record<string, number | string> {
     const gl = this.gl
     const q = this.ultimaPantalla
     const [vx, vy, w, h] = [q[4] & 0xffff, q[4] >>> 16, q[2] & 0xffff, q[2] >>> 16]
@@ -1181,8 +1251,8 @@ export class DibujoPsx {
       cuadros: cuadros.join(' '),
       finos,
       copias: `${this.copiaVram ? 1 : 0} ${this.copiaFb ? 1 : 0}`,
-      enFb: this.conAlgo(this.fboFb, this.escala, false),
-      enVram: this.conAlgo(this.fboVram, 1, true),
+      // Si no contesta, leer puede dejar parado el juego
+      ...(leer ? { enFb: this.conAlgo(this.fboFb, this.escala, false), enVram: this.conAlgo(this.fboVram, 1, true) } : {}),
       ordenes: [...this.cuentas].flatMap((n, c) => (n && c ? [`${c.toString(16)}:${n}`] : [])).slice(0, 24).join(' '),
       glErrorLeer: gl.getError(),
       fotos: this.fotos.length,
@@ -1232,9 +1302,10 @@ export class DibujoPsx {
     f.registros = [this.e1, this.ventana, this.x0, this.y0, this.x1, this.y1, this.dx, this.dy, this.mascara]
   }
 
-  volverAFoto(i: number): void {
+  /** False si no hay foto: hay que empezar con la memoria de vídeo entera */
+  volverAFoto(i: number): boolean {
     const f = this.fotos[i]
-    if (!f) return
+    if (!f) return false
     this.n = 0
     this.copiarEntera(f.fb[1], this.fboFb, this.escala, !!f.plantilla)
     // Los protegidos que se han empezado a usar después de la foto
@@ -1245,6 +1316,7 @@ export class DibujoPsx {
     this.estado.set(f.estado)
     this.fino.set(f.fino)
     ;[this.e1, this.ventana, this.x0, this.y0, this.x1, this.y1, this.dx, this.dy, this.mascara] = f.registros
+    return true
   }
 
   soltarFotos(): void {
@@ -1267,7 +1339,18 @@ export class DibujoPsx {
     gl.blitFramebuffer(0, 0, ANCHO * s, ALTO * s, 0, 0, ANCHO * s, ALTO * s, gl.COLOR_BUFFER_BIT | (plantilla ? gl.STENCIL_BUFFER_BIT : 0), gl.NEAREST)
   }
 
+  /**
+   * Suelta la tarjeta gráfica. Borrándolo todo antes (v0.108.0): Safari no suelta la memoria al perder el contexto, sino
+   * cuando su recolector se lleva el lienzo, y reabrir el juego varias veces la iba sumando
+   */
   cerrar(): void {
-    this.gl.getExtension('WEBGL_lose_context')?.loseContext()
+    const { gl } = this
+    this.soltarFotos()
+    for (const t of this.texturasMias) gl.deleteTexture(t)
+    for (const f of [this.fboVram, this.fboFb, this.mini?.[1] ?? null]) gl.deleteFramebuffer(f)
+    for (const b of [this.buf, this.paso]) gl.deleteBuffer(b)
+    for (const r of this.plantillas) gl.deleteRenderbuffer(r)
+    this.lienzo.width = this.lienzo.height = 1
+    gl.getExtension('WEBGL_lose_context')?.loseContext()
   }
 }

@@ -22,10 +22,10 @@ it('un hilo que falla con el pack abierto deja lo suyo al otro (v0.105.0)', asyn
   const n = 8
   const indice = { n, donde: new Float64Array(n), ocupa: new Uint32Array(n), metodo: new Uint8Array(n), modo: new Uint8Array(n), caja: new Uint16Array(n * 4) } as IndicePsx
   hilos[0].onmessage({ data: { indice } })
-  const { pack } = await abriendo
+  const pack = await abriendo
   const pedidas = new Map(Array.from({ length: n }, (_, i) => [i, 0]))
   const llegadas: number[] = []
-  pack.usar({
+  const texturas = {
     pedidas,
     siguiente: () => {
       const [k] = pedidas.keys()
@@ -37,7 +37,8 @@ it('un hilo que falla con el pack abierto deja lo suyo al otro (v0.105.0)', asyn
     puestas: 0,
     esperando: 0,
     fallidas: 0,
-  } as unknown as TexturasPsx)
+  } as unknown as TexturasPsx
+  pack.usar(() => texturas)
   pack.pedir()
   expect(hilos.map((h) => h.recibidos.length)).toEqual([2, 2])
   hilos[1].onerror({ preventDefault() {}, message: 'caído' })

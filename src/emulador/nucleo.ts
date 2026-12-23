@@ -6,7 +6,7 @@ import { comprimirEstado, descomprimirEstado } from './estadoComprimido'
 import { desempaquetarTarjeta, empaquetarTarjeta, entradasDeCarpeta, firmaDeCarpeta, TarjetaVacia } from './tarjetaCarpeta'
 import { DibujoPsx, MUESTRA } from './dibujoPsx'
 import { enviarRegistro } from './registroHilo'
-import { puntosClaros, VigiaDibujo } from './vigiaDibujo'
+import { diferencia, puntosClaros, VigiaDibujo, type RemedioDibujo } from './vigiaDibujo'
 import { PackPsx } from './packPsx'
 import type { SumasPsx } from './texturasPsx'
 import { OPCION_ESCALA_PSX } from '../lib/resolucion'
@@ -220,7 +220,7 @@ export type NucleoMotor = Pick<
   | 'cambiarDisco'
 > &
   // PlayStation (v0.99.1)
-  Partial<Pick<Nucleo, 'avisoDibujo' | 'imagenVista' | 'memoriaMb' | 'conFotos' | 'sacarFoto' | 'volverAFoto' | 'soltarFotos' | 'sinVer'>> & {
+  Partial<Pick<Nucleo, 'avisoDibujo' | 'videoDebajo' | 'imagenVista' | 'memoriaMb' | 'conFotos' | 'sacarFoto' | 'volverAFoto' | 'soltarFotos' | 'sinVer'>> & {
   /** Una promesa en la PS Vita (v0.94.0) */
   cargarDisco(...datos: Parameters<Nucleo['cargarDisco']>): boolean | Promise<boolean>
   /** Medidas propias del núcleo para el registro, desde la última vez (v0.59.3, PlayStation 2) */
@@ -585,19 +585,22 @@ export class Nucleo {
   private readonly m: Modulo
   readonly nombre: NombreNucleo
   /** Lienzo donde dibuja el núcleo con WebGL (Nintendo 64); null en los demás */
-  readonly lienzoGL: OffscreenCanvas | null
+  get lienzoGL(): OffscreenCanvas | null {
+    return this.dibujo?.lienzo ?? this.lienzoNucleo
+  }
+  private readonly lienzoNucleo: OffscreenCanvas | null
   /**
    * PlayStation dibujada con WebGL 2 (v0.103.0): repite, a más resolución, lo que el núcleo dibuja por software. Su
    * lienzo es `lienzoGL`
    */
-  private readonly dibujo: DibujoPsx | null
+  private dibujo: DibujoPsx | null
   /** El núcleo apunta lo que se dibuja: desde el primer fotograma y otra vez tras cargar un estado o reiniciar */
   private apuntando = false
 
   private constructor(m: Modulo, nombre: NombreNucleo, lienzoGL: OffscreenCanvas | null, dibujo: DibujoPsx | null = null) {
     this.m = m
     this.nombre = nombre
-    this.lienzoGL = dibujo?.lienzo ?? lienzoGL
+    this.lienzoNucleo = dibujo ? null : lienzoGL
     this.dibujo = dibujo
   }
 
@@ -677,7 +680,6 @@ export class Nucleo {
     if (nombre === 'psx' && extra[OPCION_ESCALA_PSX] && m._puchi_hd_pon && typeof OffscreenCanvas !== 'undefined') {
       try {
         dibujo = new DibujoPsx(Number(extra[OPCION_ESCALA_PSX]), undefined, sumasPsx(m))
-        lienzoGL = dibujo.lienzo
       } catch (e) {
         console.warn(`PlayStation, sin dibujo con la tarjeta gráfica: ${(e as Error)?.message ?? e}`)
       }
@@ -692,6 +694,8 @@ export class Nucleo {
     // un contexto muerto y la pantalla se quedaría en negro sin aviso: el siguiente fotograma falla con
     // su explicación y la sesión se para (v0.36.0)
     lienzoGL?.addEventListener('webglcontextlost', n.alPerderContexto)
+    // En PlayStation no hace falta parar: la imagen se rehace con otra (v0.108.0)
+    dibujo?.lienzo.addEventListener('webglcontextlost', n.alPerderTarjeta)
     return n
   }
 
@@ -801,9 +805,9 @@ export class Nucleo {
       // PlayStation (v0.104.0): hay que saber qué lleva antes de que el juego mande sus texturas
       let pack: PackPsx | undefined
       try {
-        const abierto = await PackPsx.abrir(t.fichero, new URL(raizNucleos(), self.location.href).href)
-        pack = abierto.pack
-        pack.usar(this.dibujo.ponerPack(abierto.indice))
+        pack = await PackPsx.abrir(t.fichero, new URL(raizNucleos(), self.location.href).href)
+        const { dibujo } = this
+        pack.usar((indice) => dibujo.ponerPack(indice))
         this.packPsx = pack
       } catch (e) {
         // El juego se abre igual, con sus texturas; el motivo va en el registro
@@ -911,6 +915,7 @@ export class Nucleo {
     this.packPsx?.cerrar()
     this.packPsx = undefined
     this.lienzoGL?.removeEventListener('webglcontextlost', this.alPerderContexto)
+    this.lienzoGL?.removeEventListener('webglcontextlost', this.alPerderTarjeta)
     try {
       this.m._pf_descargar()
     } catch (e) {
@@ -990,7 +995,8 @@ export class Nucleo {
 
   volverAFoto(i: number): void {
     if (this.llamar(() => this.m._puchi_foto_volver!(i)) !== 1) throw new Error('No se ha podido volver al momento del juego')
-    this.dibujo?.volverAFoto(i)
+    // Sin la foto de la imagen (se han soltado o es otra tarjeta gráfica), la memoria de vídeo entera (v0.108.0)
+    if (this.dibujo?.volverAFoto(i) === false) this.apuntando = false
   }
 
   soltarFotos(): void {
@@ -1000,6 +1006,7 @@ export class Nucleo {
 
   /** Los fotogramas siguientes no se ven: el núcleo no prepara la imagen, solo dibuja */
   sinVer(si: boolean): void {
+    this.oculto = si
     this.m._puchi_sin_ver?.(si ? 1 : 0)
   }
 
@@ -1080,7 +1087,7 @@ export class Nucleo {
     const antes = this.dibujoAntes
     this.dibujoAntes = [this.msDibujar, d.dibujos, d.piezas]
     const [ms, dibujos, piezas] = this.dibujoAntes.map((v, i) => (v - antes[i]) / n)
-    return { glMs: Math.round(ms * 100) / 100, glDibujos: Math.round(dibujos), glPiezas: Math.round(piezas), glEscala: d.escala, ...(this.ultimosClaros ? { glClaros: this.ultimosClaros } : {}), ...this.packPsx?.medida(), ...(this.falloPack ? { hdFallo: this.falloPack.slice(0, 80) } : {}) }
+    return { glMs: Math.round(ms * 100) / 100, glDibujos: Math.round(dibujos), glPiezas: Math.round(piezas), glEscala: d.escala, ...(this.packPsx ? { hdMb: d.mbPack } : {}), ...(this.ultimosClaros ? { glClaros: this.ultimosClaros } : {}), ...this.packPsx?.medida(), ...(this.falloPack ? { hdFallo: this.falloPack.slice(0, 80) } : {}) }
   }
   private dibujoAntes = [0, 0, 0]
 
@@ -1151,7 +1158,8 @@ export class Nucleo {
 
   /** La imagen del último fotograma está en `lienzoGL` y no en la memoria del núcleo. */
   get imagenGL(): boolean {
-    return this.dibujo ? this.dibujo.nueva : !!this.lienzoGL && this.m._pf_imagen_gl?.() === 1
+    // Sin tarjeta gráfica no hay imagen nueva: se queda la última hasta que haya otra (v0.108.0)
+    return this.dibujo ? this.dibujo.nueva && !this.dibujo.perdida : !!this.lienzoGL && this.m._pf_imagen_gl?.() === 1
   }
 
   /** Toque en la imagen (Nintendo DS): x e y de 0 a 1 sobre todo el fotograma, o null al soltar. */
@@ -1169,6 +1177,7 @@ export class Nucleo {
     this.texturas?.poner()
     if (this.contextoPerdido) throw new Error('El iPhone ha retirado la tarjeta gráfica al juego. Vuelve a abrirlo para seguir donde lo dejaste.')
     this.hechos++
+    if (this.dibujo) this.mirarTarjeta(this.dibujo)
     if (this.dibujo && !this.apuntando) {
       this.m._puchi_hd_pon!(1)
       this.apuntando = true
@@ -1192,60 +1201,126 @@ export class Nucleo {
   }
   private msDibujar = 0
 
-  /** Una muestra por segundo de la imagen que se ve y de la del dibujo de siempre (v0.107.0, ver vigiaDibujo.ts) */
-  private vigilar(d: DibujoPsx): void {
-    if (this.muestraSoftware < 0) {
-      if (this.hechos - this.ultimaMuestra < 60 || !d.nueva) return
-      this.ultimaMuestra = this.hechos
-      this.muestraSoftware = this.clarosDeSoftware()
-      d.pedirMuestra()
-      return
-    }
-    const m = d.muestra()
-    if (!m) return
-    const [claros, vistos] = [this.muestraSoftware, puntosClaros(m, 10)]
-    this.muestraSoftware = -1
-    this.ultimosClaros = `${claros} ${vistos}`
-    const v = this.vigia
-    const antes = v.negras
-    const remedio = v.muestra(claros, vistos, !!this.packPsx)
-    if (remedio === 'nada') return
-    if (remedio === 'vuelve') {
-      enviarRegistro('PlayStation: la imagen en alta resolución vuelve a verse', { muestras: antes, ...(v.sinPack ? { sinPack: 1 } : {}) })
-      if (v.sinPack) this.avisoDibujo = 'sinPack'
-      return
-    }
-    if (antes === 1 || remedio !== 'rehacer') enviarRegistro('PlayStation: imagen negra en alta resolución', { remedio, muestras: v.negras, claros, ...d.diagnostico(), ...this.packPsx?.medida() })
+  /** El iPhone se ha llevado la tarjeta gráfica (memoria, segundo plano), lo haya avisado o no: se sigue con otra (v0.108.0) */
+  private mirarTarjeta(d: DibujoPsx): void {
+    if (this.avisoDibujo === 'fallido' || (!this.tarjetaPerdida && !d.perdida) || this.hechos < this.otroIntento) return
+    const remedio = this.vigia.perdida(!!this.packPsx, performance.now())
+    enviarRegistro('PlayStation: el iPhone ha retirado la tarjeta gráfica', { remedio, avisado: this.tarjetaPerdida ? 1 : 0, ...this.packPsx?.medida() })
+    this.remediar(d, remedio, true)
+  }
+  private tarjetaPerdida = false
+  /** Sin otra tarjeta gráfica todavía (al volver de segundo plano puede tardar): hasta qué fotograma se espera */
+  private otroIntento = 0
+  private readonly alPerderTarjeta = () => {
+    this.tarjetaPerdida = true
+  }
+
+  private remediar(d: DibujoPsx, remedio: RemedioDibujo, perdida: boolean): void {
     if (remedio === 'fallido') {
       this.avisoDibujo = 'fallido'
       return
     }
-    if (remedio === 'sinPack') {
-      this.packPsx?.cerrar()
-      this.packPsx = undefined
-      d.quitarPack()
-    }
+    if (remedio === 'sinPack') this.cerrarPack()
+    if (remedio === 'tarjeta' || perdida) this.otraTarjeta(d)
+    else if (remedio === 'sinPack') d.quitarPack()
+    // Las fotos del modo tele llevan la misma imagen mala
+    this.dibujo?.soltarFotos()
     this.apuntando = false
   }
+
+  private cerrarPack(): void {
+    this.packPsx?.cerrar()
+    this.packPsx = undefined
+  }
+
+  /** Empieza a dibujar en otra tarjeta gráfica, con las texturas que ya estaban preparadas */
+  private otraTarjeta(d: DibujoPsx): void {
+    d.lienzo.removeEventListener('webglcontextlost', this.alPerderTarjeta)
+    // Antes se suelta la que había: las dos a la vez pueden no caber
+    d.cerrar()
+    this.tarjetaPerdida = false
+    this.muestraPedida = null
+    try {
+      const otro = new DibujoPsx(d.escala, undefined, sumasPsx(this.m))
+      otro.dibujos = d.dibujos
+      otro.piezas = d.piezas
+      otro.lienzo.addEventListener('webglcontextlost', this.alPerderTarjeta)
+      this.dibujo = otro
+      try {
+        // Con la mitad de sitio: puede haber sido por la memoria
+        this.packPsx?.usar((indice) => otro.ponerPack(indice, 16))
+      } catch (e) {
+        this.falloPack = (e as Error)?.message ?? String(e)
+        this.cerrarPack()
+        otro.quitarPack()
+        this.avisoDibujo = 'sinPack'
+      }
+    } catch (e) {
+      enviarRegistro('PlayStation: sin otra tarjeta gráfica', { motivo: ((e as Error)?.message ?? String(e)).slice(0, 120) })
+      // La que había sigue perdida: `mirarTarjeta` lo vuelve a probar, y a la quinta seguida se queda el dibujo de siempre
+      this.tarjetaPerdida = true
+      this.otroIntento = this.hechos + 45
+    }
+  }
+
+  /** Una muestra por segundo de la imagen que se ve y de la del dibujo de siempre (v0.107.0, ver vigiaDibujo.ts) */
+  private vigilar(d: DibujoPsx): void {
+    const p = this.muestraPedida
+    const v = this.vigia
+    if (!p) {
+      if (this.oculto || !d.nueva || this.avisoDibujo === 'fallido' || this.hechos - this.ultimaMuestra < v.cada) return
+      this.ultimaMuestra = this.hechos
+      this.muestraPedida = { software: this.muestraDeSoftware(), hechos: this.hechos, cuando: performance.now() }
+      d.pedirMuestra()
+      return
+    }
+    const m = d.muestra()
+    const muda = !m && this.hechos - p.hechos > 120 && performance.now() - p.cuando > 1500
+    if (!m && !muda) return
+    this.muestraPedida = null
+    if (muda) d.olvidarMuestra()
+    const r = m && { claros: puntosClaros(p.software, 40), vistos: puntosClaros(m, 10), diferencia: diferencia(p.software, m) }
+    this.ultimosClaros = r ? `${r.claros} ${r.vistos} ${r.diferencia.toFixed(2)}` : 'sin respuesta'
+    const remedio = v.muestra(r, !!this.packPsx)
+    if (remedio === 'nada') return
+    if (remedio === 'vuelve') {
+      enviarRegistro('PlayStation: la imagen en alta resolución vuelve a verse', { tarjetas: v.tarjetas, ...(v.sinPack ? { sinPack: 1 } : {}) })
+      if (v.sinPack) this.avisoDibujo = 'sinPack'
+      return
+    }
+    enviarRegistro('PlayStation: la imagen en alta resolución no cuadra', {
+      remedio,
+      que: !r ? 'sin respuesta' : r.vistos ? 'distinta' : 'negra',
+      malas: v.malas,
+      muestra: this.ultimosClaros,
+      ...d.diagnostico(!!r),
+      ...this.packPsx?.medida(),
+      texturas: this.packPsx?.enUso() ?? '',
+    })
+    this.remediar(d, remedio, false)
+  }
   private readonly vigia = new VigiaDibujo()
-  /** Puntos claros del dibujo de siempre cuando se pidió la muestra en marcha, o -1 */
-  private muestraSoftware = -1
+  /** La muestra que se ha pedido a la tarjeta gráfica y la del dibujo de siempre de ese mismo fotograma */
+  private muestraPedida: { software: Uint8Array; hechos: number; cuando: number } | null = null
   private ultimaMuestra = 0
-  /** De la última muestra, para el registro: puntos claros del dibujo de siempre y de la imagen que se ve, de 192 */
+  /** Fotogramas que no se van a ver (el modo tele, al corregir): el núcleo no prepara su imagen */
+  private oculto = false
+  /** De la última muestra, para el registro: puntos claros del dibujo de siempre y de la imagen que se ve, de 192, y su diferencia */
   private ultimosClaros = ''
   /** Para la página: se han quitado las texturas del pack porque la dejaban en negro, o no se ve de ninguna manera */
   avisoDibujo: '' | 'sinPack' | 'fallido' = ''
 
-  private clarosDeSoftware(): number {
-    const [w, h, p] = [this.m._pf_video_ancho(), this.m._pf_video_alto(), this.m._pf_video()]
-    if (!p || !w || !h) return 0
+  /** Como la de `DibujoPsx.muestra`: la primera fila, la de abajo */
+  private muestraDeSoftware(): Uint8Array {
     const d = new Uint8Array(MUESTRA[0] * MUESTRA[1] * 4)
+    const [w, h, p] = [this.m._pf_video_ancho(), this.m._pf_video_alto(), this.m._pf_video()]
+    if (!p || !w || !h) return d
     for (let j = 0; j < MUESTRA[1]; j++)
       for (let i = 0; i < MUESTRA[0]; i++) {
-        const o = p + (Math.floor(((j + 0.5) * h) / MUESTRA[1]) * w + Math.floor(((i + 0.5) * w) / MUESTRA[0])) * 4
+        const o = p + (Math.floor(((MUESTRA[1] - 0.5 - j) * h) / MUESTRA[1]) * w + Math.floor(((i + 0.5) * w) / MUESTRA[0])) * 4
         d.set(this.m.HEAPU8.subarray(o, o + 4), (j * MUESTRA[0] + i) * 4)
       }
-    return puntosClaros(d, 40)
+    return d
   }
 
   /** La imagen del lienzo ya se ha llevado a la pantalla: hasta la siguiente no hay otra */
@@ -1272,7 +1347,15 @@ export class Nucleo {
 
   /** Fotograma en RGBA. Es una vista sobre la memoria del núcleo: se copia antes del siguiente. */
   video(): { datos: Uint8Array; ancho: number; alto: number } | null {
-    if (this.lienzoGL) return null
+    return this.lienzoGL ? null : this.videoDebajo()
+  }
+
+  /**
+   * La imagen que ha hecho el núcleo por software, o null. Con el dibujo en alta resolución de PlayStation no es la que se
+   * ve, pero dice si el juego está parado
+   */
+  videoDebajo(): { datos: Uint8Array; ancho: number; alto: number } | null {
+    if (this.lienzoGL && !this.dibujo) return null
     const ancho = this.m._pf_video_ancho()
     const alto = this.m._pf_video_alto()
     const p = this.m._pf_video()

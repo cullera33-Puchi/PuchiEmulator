@@ -1,5 +1,19 @@
 # Cambios
 
+## 0.108.0 (23/12/2026)
+
+PlayStation en alta resolución, a partir de los estados de Xenogears del usuario, que se le queda en negro al abrir el menú del juego con las texturas en HD:
+
+- En su guardado, el juego seguía en la habitación, con la imagen normal, y lo que había en la pantalla era un fotograma viejo: el final del fundido de entrada al menú. Es decir, el juego iba bien y la imagen en alta resolución había dejado de llegar. Encaja con que el iPhone se lleve la tarjeta gráfica del juego. No se ha podido reproducir aquí con su caso.
+- Memoria de la tarjeta gráfica: al cerrar o reabrir un juego en alta resolución, Safari no soltaba lo que ocupaba (unos 145 MB con un pack) hasta que pasaba su recolector, y se iba sumando con cada reapertura. Ahora se borra todo al cerrar y el hilo del juego se termina, como ya se hacía en las consolas grandes. También en Nintendo 64.
+- Las texturas del pack empiezan ocupando 32 MB en lugar de 128, y crecen solo si hacen falta.
+- Si el iPhone se lleva la tarjeta gráfica con el juego en marcha, la app sigue al momento con otra, con las mismas texturas y sin reabrir el juego. Si se la vuelve a llevar seguido, quita el pack y, por último, vuelve al dibujo de siempre.
+- La comprobación de cada segundo ya no busca solo el negro: compara la imagen que se ve con la del dibujo de siempre, así que también nota una imagen que se ha quedado parada y una tarjeta gráfica que no contesta. Los remedios, en este orden: rehacer la imagen, otra tarjeta gráfica, sin pack y el dibujo de siempre.
+- El registro dice qué texturas del pack se estaban viendo cuando la imagen no cuadra, y cuántas son negras o transparentes enteras.
+- Con la imagen en alta resolución, «Enviar registro» ya dice si la imagen cambia (`distintasSeg`), y el punto donde se dejó no se guarda si el juego está parado, como en el dibujo de siempre.
+
+Traductor de PlayStation: si el programa del juego se estrella (una excepción detrás de otra), el fotograma se acaba igual. Antes, la app se quedaba parada.
+
 ## 0.107.0 (23/12/2026)
 
 PlayStation en alta resolución, a partir de una partida de Xenogears que se quedó en negro al volver al menú con el juego en marcha:

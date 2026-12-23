@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.108.0",
+    "fecha": "23/12/2026",
+    "cambios": [
+      "PlayStation en alta resolución: si el iPhone se lleva la tarjeta gráfica del juego y la imagen se queda en negro o parada, la app sigue sola con otra, con las texturas en HD y sin reabrir el juego.",
+      "PlayStation con texturas en HD: gasta bastante menos memoria, sobre todo al reabrir el juego varias veces. Es la causa más probable del negro al abrir el menú de Xenogears.",
+      "Nintendo 64: al cerrar un juego se suelta toda su memoria."
+    ]
+  },
+  {
     "version": "0.107.0",
     "fecha": "23/12/2026",
     "cambios": [

@@ -55,6 +55,9 @@ export abstract class Pintor {
     this.salida = salida
   }
 
+  /** Al cerrar el juego: suelta la tarjeta gráfica. En un hilo, Safari solo deja cuatro a la vez (v0.108.0) */
+  soltar(): void {}
+
   /** Pinta el fotograma (RGBA, ancho x alto) y devuelve las imágenes para enseñar. */
   pintar(datos: Uint8Array, ancho: number, alto: number, d: Disposicion, reduccion = 1): Imagenes {
     const { ancho: w, alto: h } = recolocar(ancho, alto, d) ? tamanoSalida(d.pantallas) : tamanoReducido(ancho, alto, reduccion)
@@ -178,6 +181,12 @@ export class PintorGL extends Pintor {
   private lineal = false
   private readonly vertices = new Float32Array(2 * 6 * 4)
 
+  soltar(): void {
+    this.gl.deleteTexture(this.textura)
+    this.gl.deleteBuffer(this.bufer)
+    this.gl.getExtension('WEBGL_lose_context')?.loseContext()
+  }
+
   constructor(salida = new OffscreenCanvas(240, 160)) {
     super(salida)
     const gl = salida.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, premultipliedAlpha: false, preserveDrawingBuffer: false })
@@ -293,8 +302,11 @@ export function elegirPintor(
   }
   try {
     const ms = { webgl: medir(gl), '2d': medir(p2) }
-    return { pintor: ms.webgl <= ms['2d'] ? gl : p2, ms }
+    if (ms.webgl <= ms['2d']) return { pintor: gl, ms }
+    gl.soltar()
+    return { pintor: p2, ms }
   } catch {
+    gl.soltar()
     return { pintor: p2 }
   }
 }

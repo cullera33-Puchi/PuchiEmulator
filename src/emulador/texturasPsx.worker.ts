@@ -44,13 +44,19 @@ async function decodificar(datos: Uint8Array): Promise<{ w: number; h: number; d
   }
 }
 
+/** Tiene algo que se vea: ni transparente ni negra entera */
+const conColor = (d: Uint8Array) => {
+  for (let i = 0; i < d.length; i += 4) if (d[i + 3] && Math.max(d[i], d[i + 1], d[i + 2]) > 8) return true
+  return false
+}
+
 async function preparar(o: Exclude<OrdenTexturasPsx, { abrir: File }>): Promise<void> {
   const t0 = performance.now()
   try {
     const fichero = await leerDeZip(leer, { nombre: '', metodo: o.metodo, comprimido: o.ocupa, tam: 0, desde: o.donde })
     const { w, h, d } = await decodificar(fichero)
     const datos = ajustarImagen(d, w, h, o.ancho * DETALLE, o.alto * DETALLE, o.marcada)
-    mandar({ id: o.id, datos: datos.buffer as ArrayBuffer, ms: performance.now() - t0 }, [datos.buffer as ArrayBuffer])
+    mandar({ id: o.id, datos: datos.buffer as ArrayBuffer, ms: performance.now() - t0, vacia: !conColor(datos) }, [datos.buffer as ArrayBuffer])
   } catch (e) {
     mandar({ id: o.id, datos: null, ms: performance.now() - t0, error: (e as Error)?.message ?? String(e) })
   }

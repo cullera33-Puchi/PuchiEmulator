@@ -86,16 +86,18 @@
  	dloadClear(&psxRegs);
  	psxRegs.subCycle = 0;
  }
-@@ -1193,7 +1197,23 @@
+@@ -1193,7 +1197,25 @@
  	psxBSC[regs->code >> 26](regs, regs->code);
  }
  
 +// PuchiEmulator: lo que el traductor propio (nucleos/psx) le pide al intérprete, un bloque hasta su salto y una
-+// instrucción suelta
++// instrucción suelta. Con el programa estrellado (una excepción detrás de otra) no hay ningún salto: el fotograma se
++// acaba igual (v0.108.0; antes, la app se quedaba parada)
 +void puchi_interpreta(psxRegisters *regs) {
 +	regs->branchSeen = 0;
-+	while (!regs->branchSeen)
++	do
 +		execI_(fetchNoCache, regs->ptrs.memRLUT, regs);
++	while (!regs->branchSeen && !regs->stop);
 +}
 +void puchi_rara(psxRegisters *regs, u32 op) {
 +	regs->code = op;
@@ -110,7 +112,7 @@
  	u32 (INT_ATTR *fetch)(struct psxRegisters *r, const uintptr_t *luts, u32 pc) =
  		regs->ptrs.intFetch;
  	const uintptr_t *memRLUT = regs->ptrs.memRLUT;
-@@ -1212,6 +1232,10 @@
+@@ -1212,6 +1234,10 @@
  }
  
  static void intExecuteBlock(psxRegisters *regs, enum blockExecCaller caller) {
@@ -121,7 +123,7 @@
  	u32 (INT_ATTR *fetch)(struct psxRegisters *r, const uintptr_t *luts, u32 pc) =
  		regs->ptrs.intFetch;
  	const uintptr_t *memRLUT = regs->ptrs.memRLUT;
-@@ -1232,6 +1256,7 @@
+@@ -1232,6 +1258,7 @@
  }
  
  static void intClear(u32 Addr, u32 Size) {
@@ -129,7 +131,7 @@
  }
  
  static void intNotify(enum R3000Anote note, void *data) {
-@@ -1255,6 +1280,8 @@
+@@ -1255,6 +1282,8 @@
  		break;
  	case R3000ACPU_NOTIFY_AFTER_LOAD:
  	case R3000ACPU_NOTIFY_AFTER_LOAD_STATE:
@@ -138,7 +140,7 @@
  		dloadClear(&psxRegs);
  		psxRegs.subCycle = 0;
  		setupCop(psxRegs.CP0.n.SR);
-@@ -1287,6 +1314,10 @@
+@@ -1287,6 +1316,10 @@
  void intApplyConfig() {
  	int cycle_mult;
  
@@ -149,7 +151,7 @@
  	assert(psxSPC[16] == psxMFHI  || psxSPC[16] == psxMFHI_stall);
  	assert(psxSPC[18] == psxMFLO  || psxSPC[18] == psxMFLO_stall);
  	assert(psxSPC[24] == psxMULT  || psxSPC[24] == psxMULT_stall);
-@@ -1358,7 +1389,7 @@
+@@ -1358,7 +1391,7 @@
  
  	// the dynarec may occasionally call the interpreter, in such a case the
  	// cache won't work (cache only works right if all fetches go through it)
@@ -158,7 +160,7 @@
  		psxRegs.ptrs.intFetch = fetchNoCache;
  		memset(&ICache, 0xff, sizeof(ICache));
  	}
-@@ -1368,6 +1399,16 @@
+@@ -1368,6 +1401,16 @@
  	cycle_mult = Config.cycle_multiplier_override && Config.cycle_multiplier == CYCLE_MULT_DEFAULT
  		? Config.cycle_multiplier_override : Config.cycle_multiplier;
  	psxRegs.subCycleStep = 0x10000 * cycle_mult / 100;

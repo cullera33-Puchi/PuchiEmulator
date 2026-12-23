@@ -22,6 +22,8 @@ const BYTES_IMAGENES = 96 * 1024 * 1024
 const PALETAS = 1024
 /** Cuadros de 16 x 16 por fila de la memoria de vídeo */
 const CUADROS = 64
+/** Fotogramas en los que un bloque puede volver a hacer falta (al salir de un menú, por ejemplo) */
+const RECIENTE = 600
 
 type Caja = readonly [number, number, number, number]
 
@@ -37,7 +39,11 @@ export interface SumasPsx {
 
 /** Dónde se dejan los bloques: la tarjeta gráfica */
 export interface SitiosPsx {
+  /** Los que hay ahora: empiezan pocos y crecen cuando hacen falta, porque cada uno son 256 KB (v0.108.0) */
   cuantos: number
+  maximo: number
+  /** Hace sitio para más, sin perder lo que hay. False si no puede */
+  crecer(): boolean
   poner(sitio: number, datos: Uint8Array): void
   /** Lo que está por dibujar tiene que salir antes de cambiar la tabla */
   vaciar(): void
@@ -171,9 +177,9 @@ export class TexturasPsx {
     this.ind = ind
     this.sumas = sumas
     this.sitios = sitios
-    this.firmaDe = Array.from({ length: sitios.cuantos }, () => '')
-    this.usado = new Uint32Array(sitios.cuantos)
-    this.turnos = new Uint32Array(sitios.cuantos)
+    this.firmaDe = Array.from({ length: sitios.maximo }, () => '')
+    this.usado = new Uint32Array(sitios.maximo)
+    this.turnos = new Uint32Array(sitios.maximo)
     this.buscadores = [0, 1].map((modo) => {
       const g = grupos(ind, modo)
       return g.length ? sumas.buscador(g) : null
@@ -582,7 +588,7 @@ export class TexturasPsx {
 
   /** Un sitio que no se use en este fotograma: ni en lo dibujado ni en lo que está por dibujar */
   private sitioLibre(): number {
-    const n = this.usado.length
+    const n = this.sitios.cuantos
     let mejor = -1
     for (let i = 0; i < n; i++) {
       const s = (this.aguja + i) % n
@@ -592,8 +598,10 @@ export class TexturasPsx {
       }
       if (this.usado[s] < this.fotograma && (mejor < 0 || this.usado[s] < this.usado[mejor])) mejor = s
     }
+    // Antes de quitar algo que se acaba de ver, más sitio
+    if ((mejor < 0 || (this.usado[mejor] && this.fotograma - this.usado[mejor] < RECIENTE)) && n < this.sitios.maximo && this.sitios.crecer()) mejor = n
     if (mejor >= 0) {
-      this.aguja = (mejor + 1) % n
+      this.aguja = (mejor + 1) % this.sitios.cuantos
       this.usado[mejor] = this.fotograma
     }
     return mejor
@@ -664,6 +672,28 @@ export class TexturasPsx {
       this.bytes -= im.length
       this.imagenes.delete(k)
     }
+  }
+
+  /** Con otra tarjeta gráfica (v0.108.0): las imágenes que ya estaban preparadas o en camino siguen valiendo */
+  heredar(de: TexturasPsx): void {
+    for (const [e, im] of de.imagenes) this.imagenes.set(e, im)
+    this.bytes = de.bytes
+    for (const e of de.enCamino) this.enCamino.add(e)
+    this.puestas = de.puestas
+    this.fallidas = de.fallidas
+  }
+
+  /** Las imágenes de lo que se ha dibujado en este fotograma, por la suma de su nombre: para el registro (v0.108.0) */
+  enUso(max: number): string[] {
+    const l = new Set<string>()
+    const { ind } = this
+    for (const p of this.filaDe)
+      if (p?.fotograma === this.fotograma)
+        for (const { e } of p.puestas) {
+          if (l.size >= max) return [...l]
+          l.add(`${e < ind.envios ? 'e' : 'p'}${ind.modo[e] & 4 ? 'S' : ''}${['4', '8', '16'][ind.modo[e] & 3]}-${ind.alto[e].toString(16).padStart(8, '0')}${ind.bajo[e].toString(16).padStart(8, '0')}`)
+        }
+    return [...l]
   }
 
   private usar(e: number): void {

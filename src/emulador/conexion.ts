@@ -7,6 +7,7 @@ import { registrar } from '../lib/registro'
 import { anotarRastroGc } from '../lib/cierreGc'
 import type { NombreNucleo } from '../lib/sistemas'
 import { Motor, type ConfigMotor, type InfoMotor, type MaterialAdelanto, type PeticionFotogramas, type ResultadoAdelanto, type ResultadoFotogramas } from './motor'
+import { OPCION_ESCALA_PSX } from '../lib/resolucion'
 import { prepararNucleo, type FicheroSombreadores } from './nucleo'
 import type { PantallasDS, PrincipalDS } from './pantallasDS'
 import type { Disposicion, Imagenes } from './pintor'
@@ -210,9 +211,10 @@ const soloEnHilo = (n: NombreNucleo) => n === 'play' || n === 'dolphin' || n ===
 
 /**
  * Núcleos que reservan mucha memoria (v0.94.1): al cerrar el juego se termina el hilo, que se la lleva entera, en
- * lugar de esperar al recolector de Safari. GameCube y PS Vita, además, no se sueltan del todo por dentro.
+ * lugar de esperar al recolector de Safari. GameCube y PS Vita, además, no se sueltan del todo por dentro. Desde la
+ * v0.108.0, también la Nintendo 64 y la PlayStation en alta resolución: lo de la tarjeta gráfica se iba sumando al reabrir.
  */
-const NUCLEOS_GRANDES: Partial<Record<NombreNucleo, string>> = { dolphin: 'GameCube', vita: 'PS Vita', azahar: 'Nintendo 3DS', ppsspp: 'PSP', flycast: 'Dreamcast' }
+const NUCLEOS_GRANDES: Partial<Record<NombreNucleo, string>> = { dolphin: 'GameCube', vita: 'PS Vita', azahar: 'Nintendo 3DS', ppsspp: 'PSP', flycast: 'Dreamcast', n64: 'Nintendo 64' }
 
 let hilo: Hilo | null = null
 /** Número de la última partida abierta en el hilo */
@@ -247,7 +249,7 @@ class ConexionHilo implements ConexionMotor {
       // La ROM viaja sin copiarse (v0.43.0): con una DS de 256 MB, la copia de la página y la del hilo
       // sumaban otro tanto a lo que ya ocupa el núcleo, y el iPhone se quedaba sin memoria
       const info = await Promise.race([this.h.llamar<InfoMotor>('crear', [c, this.partida], c.rom ? [c.rom] : []), limite])
-      this.seTermina = (info.hilos ?? 1) > 1 || !!NUCLEOS_GRANDES[c.nucleo]
+      this.seTermina = (info.hilos ?? 1) > 1 || !!NUCLEOS_GRANDES[c.nucleo] || !!c.opciones?.[OPCION_ESCALA_PSX]
       if (this.seTermina) this.h.desechable = true
       return info
     } catch (e) {
@@ -298,7 +300,7 @@ class ConexionHilo implements ConexionMotor {
       // siguiente partida, aunque se abra antes de acabar este cierre, ya va en otro
       if (this.seTermina && !this.h.caido) {
         this.h.terminar()
-        registrar('info', `Hilo del motor cerrado tras ${(this.nucleo && NUCLEOS_GRANDES[this.nucleo]) ?? 'PlayStation 2 con dos hilos'}`)
+        registrar('info', `Hilo del motor cerrado tras ${(this.nucleo && NUCLEOS_GRANDES[this.nucleo]) ?? (this.nucleo === 'psx' ? 'PlayStation en alta resolución' : 'PlayStation 2 con dos hilos')}`)
       }
     }
   }
