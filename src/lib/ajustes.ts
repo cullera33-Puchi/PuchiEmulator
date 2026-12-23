@@ -3,7 +3,7 @@
  * está disponible, la app funciona con los valores por defecto.
  */
 import type { RepartosConsola, RespuestaPalanca, SoloImagen, ZonaMuerta } from './mandoFisico'
-import type { DibujoN64, Resolucion3ds, ResolucionDc, ResolucionGc, ResolucionN64, ResolucionPsp, ResolucionPsx } from './resolucion'
+import type { DibujoDePsx, DibujoN64, EscalaPsx, Resolucion3ds, ResolucionDc, ResolucionGc, ResolucionN64, ResolucionPsp, ResolucionPsx } from './resolucion'
 import type { TexturasPsp } from './texturasPsp'
 import { useSyncExternalStore } from 'react'
 import type { Sistema } from './sistemas'
@@ -70,6 +70,9 @@ export interface Ajustes {
   resolucionN64: ResolucionN64
   /** Resolución de PlayStation (v0.50.0): la de la consola o el doble en 3D. Al volver a abrir el juego */
   resolucionPsx: ResolucionPsx
+  /** Dibujo de PlayStation (v0.103.0): el de siempre, por software, o con la tarjeta gráfica, y su escala */
+  dibujoPsx: DibujoDePsx
+  escalaPsx: EscalaPsx
   /** Resolución interna de GameCube: x1 (640 x 480, la de la consola), x2 o x3. Al volver a abrir el juego */
   resolucionGc: ResolucionGc
   /** Dreamcast (v0.87.0): resolución con la que dibuja, x1, x1,5 o x2 */
@@ -294,6 +297,8 @@ export const POR_DEFECTO: Ajustes = {
   resolucionN64: '1.5',
   migradoResolucion: true,
   resolucionPsx: '1',
+  dibujoPsx: 'procesador',
+  escalaPsx: '2',
   resolucionGc: '1',
   resolucionDc: '1',
   resolucionPsp: '2',

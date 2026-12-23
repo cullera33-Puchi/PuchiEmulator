@@ -1,5 +1,17 @@
 # Cambios
 
+## 0.103.0 (23/12/2026)
+
+PlayStation en alta resolución, dibujada con la tarjeta gráfica del iPhone. Es la base de los packs de texturas.
+
+- En Menú, Pantalla, «Dibujo de PlayStation»: «El de siempre», que sigue siendo el de por defecto, o «En alta resolución» (en pruebas), con la resolución de x1 a x4 (de 320 x 240 a 1280 x 960). Es por juego y se nota al cerrar el menú, en el mismo punto.
+- El núcleo sigue dibujando como siempre, y eso es lo que ve el juego y lo que se guarda en los estados. Además apunta cada orden de dibujo y la app la repite con WebGL 2 a más resolución. Los bordes de las figuras en 3D salen lisos; las texturas son las del juego.
+- También con el modo tele: al corregir la imagen adelantada, el dibujo vuelve atrás con la consola.
+- Comparado con el dibujo de siempre en cuatro escenas de Xenogears, en una escena propia y con miles de órdenes al azar: rectángulos, texturas planas, rellenos y copias salen iguales; los polígonos cambian en los bordes y en algún punto de la textura.
+- Si WebGL 2 falla al abrir, se usa el dibujo de siempre.
+- «Juego abierto» lleva `resolucion` con `grafica-x2` y «Rendimiento», `glMs`, `glDibujos`, `glPiezas` y `glEscala`.
+- Disco de prueba propio (`scripts/psx_dibujo.s`) y pruebas de navegador a x1 y a x3, con estados y con el modo tele.
+
 ## 0.102.0 (23/12/2026)
 
 PlayStation 2: tirones más cortos la primera vez que se entra en una zona o empieza algo nuevo.

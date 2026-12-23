@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { factor3ds, medida3ds, opciones3ds, factorPsp, medidaPsp, opcionesPsp, etiquetaFactor, FACTORES_GC, FACTORES_N64, FACTORES_PSX, factorDc, factorGc, factorN64, factorPsx, medidaDc, medidaGc, medidaN64, medidaPsx, opcionesDibujoN64, opcionesDc, opcionesGc, opcionesPsx, reduccionPsx } from './resolucion'
+import { clavePsx, medidaEscalaPsx, factor3ds, medida3ds, opciones3ds, factorPsp, medidaPsp, opcionesPsp, etiquetaFactor, FACTORES_GC, FACTORES_N64, FACTORES_PSX, factorDc, factorGc, factorN64, factorPsx, medidaDc, medidaGc, medidaN64, medidaPsx, opcionesDibujoN64, opcionesDc, opcionesGc, opcionesPsx, reduccionPsx } from './resolucion'
 
 describe('resolución de Nintendo 64', () => {
   it('lee lo guardado de antes y lo que no se reconoce', () => {
@@ -33,9 +33,15 @@ describe('resolución de PlayStation (v0.51.8)', () => {
   })
 
   it('de x1,25 en adelante, el núcleo dibuja al doble', () => {
-    expect(opcionesPsx('1')).toEqual({ pcsx_rearmed_neon_enhancement_enable: 'disabled' })
-    for (const f of ['1.25', '1.5', '1.75', '2']) expect(opcionesPsx(f)).toEqual({ pcsx_rearmed_neon_enhancement_enable: 'enabled' })
-    expect(opcionesPsx('raro')).toEqual({ pcsx_rearmed_neon_enhancement_enable: 'disabled' })
+    expect(opcionesPsx({ resolucionPsx: '1' })).toEqual({ pcsx_rearmed_neon_enhancement_enable: 'disabled' })
+    for (const f of ['1.25', '1.5', '1.75', '2']) expect(opcionesPsx({ resolucionPsx: f })).toEqual({ pcsx_rearmed_neon_enhancement_enable: 'enabled' })
+    expect(opcionesPsx({ resolucionPsx: 'raro' })).toEqual({ pcsx_rearmed_neon_enhancement_enable: 'disabled' })
+    // Con la tarjeta gráfica (v0.103.0), el núcleo dibuja a x1 y la escala va aparte; sin dato, x2
+    expect(opcionesPsx({ dibujoPsx: 'grafica', resolucionPsx: '2', escalaPsx: '3' })).toEqual({ pcsx_rearmed_neon_enhancement_enable: 'disabled', 'psx-escala': '3' })
+    expect(opcionesPsx({ dibujoPsx: 'grafica' })['psx-escala']).toBe('2')
+    expect(clavePsx({ dibujoPsx: 'grafica', escalaPsx: '4' })).toBe('grafica-x4')
+    expect(clavePsx({ dibujoPsx: 'procesador', escalaPsx: '4', resolucionPsx: '1.5' })).toBe('x1,5')
+    expect(medidaEscalaPsx('3')).toBe('960 x 720, también en los juegos en 2D')
   })
 
   it('los escalones intermedios reducen la imagen doble; x1 y x2 no', () => {

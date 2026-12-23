@@ -1,0 +1,993 @@
+/**
+ * El dibujo de la PlayStation, otra vez, con WebGL 2 (v0.102.0): a más resolución que la consola y, si el juego tiene un
+ * pack, con sus texturas en HD. El dibujo por software de siempre sigue debajo y es el que manda para el juego: aquí solo
+ * se repite, para enseñarlo, lo que apunta el núcleo en cada fotograma (nucleos/psx/Hd.h).
+ *
+ * Dos copias de la memoria de vídeo (1024 x 512 puntos de 16 bits): `vram`, tal cual, de donde salen las texturas y las
+ * paletas; y `fb`, en color y a `escala` veces más puntos, donde se dibuja. Lo que envía el juego va a las dos. Lo
+ * dibujado solo está en `fb` hasta que el juego lo usa como textura: entonces pasa a `vram`, por cuadros de 16 x 16.
+ */
+const ANCHO = 1024
+const ALTO = 512
+/** Cuadros de 16 x 16 en los que se lleva la cuenta de lo que solo está en `fb` */
+const CX = ANCHO / 16
+const CY = ALTO / 16
+const EN_FB = 1
+const EN_VRAM = 2
+const BYTES_VERTICE = 24
+const VERTICES = 16384
+
+const LISTA = 1
+const ENVIO = 2
+const COPIA = 3
+const TODO = 4
+const PANTALLA = 5
+/** Puntos de la imagen que se manda a la pantalla, como mucho */
+const MAX_PUNTOS = 1280 * 960
+
+const VS = `#version 300 es
+layout(location=0) in vec2 pos;
+layout(location=1) in vec4 col;
+layout(location=2) in vec2 uv;
+layout(location=3) in uvec4 lim;
+layout(location=4) in uvec2 pag;
+layout(location=5) in uvec4 ven;
+out vec3 v_col;
+out vec2 v_uv;
+flat out uvec4 v_lim;
+flat out uvec2 v_pag;
+flat out uvec4 v_ven;
+void main() {
+  gl_Position = vec4(pos.x / 512.0 - 1.0, pos.y / 256.0 - 1.0, 0.0, 1.0);
+  v_col = col.rgb;
+  v_uv = uv;
+  v_lim = lim;
+  v_pag = pag;
+  v_ven = ven;
+}`
+
+/** Lo común: de la dirección de un punto de la textura a su color de 16 bits */
+const FS = `#version 300 es
+precision highp float;
+precision highp int;
+precision highp usampler2D;
+uniform usampler2D vram;
+uniform int paso;
+in vec3 v_col;
+in vec2 v_uv;
+flat in uvec4 v_lim;
+flat in uvec2 v_pag;
+flat in uvec4 v_ven;
+out vec4 sale;
+void main() {
+  uint p = v_pag.x;
+  vec3 c = v_col;
+  bool semi = (p & 1024u) != 0u;
+  if ((p & 512u) != 0u) {
+    ivec2 t = clamp(ivec2(floor(v_uv)), ivec2(v_lim.xy), ivec2(v_lim.zw)) & 255;
+    ivec2 m = ivec2(v_ven.xy) * 8;
+    t = (t & ~m) | ((ivec2(v_ven.zw) * 8) & m);
+    int modo = int((p >> 5) & 3u);
+    ivec2 b = ivec2(int(p & 15u) * 64, int((p >> 4) & 1u) * 256 + t.y);
+    uint w;
+    if (modo == 2) w = texelFetch(vram, ivec2((b.x + t.x) & 1023, b.y), 0).r;
+    else {
+      int s = 2 - modo;
+      uint q = texelFetch(vram, ivec2((b.x + (t.x >> s)) & 1023, b.y), 0).r;
+      uint i = modo == 0 ? (q >> uint((t.x & 3) * 4)) & 15u : (q >> uint((t.x & 1) * 8)) & 255u;
+      w = texelFetch(vram, ivec2((int(v_pag.y & 63u) * 16 + int(i)) & 1023, int(v_pag.y >> 6)), 0).r;
+    }
+    if (w == 0u || (paso == 3 && w < 0x8000u)) discard;
+    vec3 x = vec3(uvec3(w, w >> 5, w >> 10) & 31u) / 31.0;
+    c = (p & 256u) != 0u ? x : min(x * v_col * (255.0 / 128.0), 1.0);
+    semi = semi && (w & 0x8000u) != 0u;
+  }
+  else if (paso == 3) discard;
+  uint mezcla = (p >> 11) & 3u;
+  if (paso == 1 && semi) discard;
+  if (paso == 2 && !semi) discard;
+  if (!semi) sale = vec4(c, 0.0);
+  else if (mezcla == 0u) sale = vec4(c * 0.5, 0.5);
+  else if (mezcla == 3u) sale = vec4(c * 0.25, 1.0);
+  else sale = vec4(c, 1.0);
+}`
+
+/** Un rectángulo entero, en puntos del destino */
+const VS_CAJA = `#version 300 es
+uniform vec4 caja;
+uniform vec2 destino;
+void main() {
+  vec2 q = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1));
+  gl_Position = vec4((caja.xy + q * caja.zw) / destino * 2.0 - 1.0, 0.0, 1.0);
+}`
+
+/** De `vram` a `fb`. El bit de arriba va en el alfa, para que lo que no se dibuja vuelva igual; lo dibujado lo deja a 0 */
+const FS_SUBE = `#version 300 es
+precision highp float;
+precision highp int;
+precision highp usampler2D;
+uniform usampler2D vram;
+uniform int escala;
+uniform int soloMascara;
+out vec4 sale;
+void main() {
+  uint w = texelFetch(vram, ivec2(gl_FragCoord.xy) / escala, 0).r;
+  if (soloMascara == 1 && w < 0x8000u) discard;
+  sale = vec4(vec3(uvec3(w, w >> 5, w >> 10) & 31u) / 31.0, float(w >> 15));
+}`
+
+/** De `fb` a `vram`: el punto del centro */
+const FS_BAJA = `#version 300 es
+precision highp float;
+precision highp int;
+uniform sampler2D fb;
+uniform int escala;
+out uvec4 sale;
+void main() {
+  vec4 p = texelFetch(fb, ivec2(gl_FragCoord.xy) * escala + escala / 2, 0);
+  uvec3 c = uvec3(p.rgb * 31.0 + 0.5);
+  sale = uvec4(c.r | (c.g << 5) | (c.b << 10) | (p.a > 0.5 ? 0x8000u : 0u), 0u, 0u, 1u);
+}`
+
+/** A la pantalla, con la primera fila arriba. En color de 24 bits (vídeos), directamente de `vram` */
+const FS_PANTALLA = `#version 300 es
+precision highp float;
+precision highp int;
+precision highp usampler2D;
+uniform sampler2D fb;
+uniform usampler2D vram;
+uniform int factor;
+uniform int color24;
+uniform ivec2 origen;
+uniform ivec2 caja0;
+uniform int alto;
+out vec4 sale;
+int octeto(int x, int y) {
+  uint w = texelFetch(vram, ivec2((origen.x + (x >> 1)) & 1023, y), 0).r;
+  return int((x & 1) == 0 ? w & 255u : w >> 8);
+}
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.x, alto - 1 - int(gl_FragCoord.y)) - caja0;
+  if (color24 != 0) {
+    ivec2 q = p / factor;
+    int y = (origen.y + q.y) & 511;
+    sale = vec4(vec3(octeto(q.x * 3, y), octeto(q.x * 3 + 1, y), octeto(q.x * 3 + 2, y)) / 255.0, 1.0);
+    return;
+  }
+  sale = vec4(texture(fb, (vec2(origen) + (vec2(p) + 0.5) / float(factor)) / vec2(1024.0, 512.0)).rgb, 1.0);
+}`
+
+type Imagen = [WebGLTexture, WebGLFramebuffer]
+interface Foto {
+  fb: Imagen
+  vram: Imagen
+  espejo: Uint16Array
+  estado: Uint8Array
+  fino: Uint8Array
+  registros: number[]
+}
+
+const s11 = (v: number) => (v << 21) >> 21
+
+export class DibujoPsx {
+  readonly lienzo: OffscreenCanvas
+  readonly escala: number
+  private readonly gl: WebGL2RenderingContext
+  private readonly texVram: WebGLTexture
+  private readonly texFb: WebGLTexture
+  private readonly fboVram: WebGLFramebuffer
+  private readonly fboFb: WebGLFramebuffer
+  private readonly filtrada: WebGLSampler
+  /** Para copiar de un sitio a otro de la misma memoria: se hacen la primera vez que hacen falta */
+  private copiaFb: Imagen | null = null
+  private copiaVram: Imagen | null = null
+  private fotos: (Foto | undefined)[] = []
+  private readonly pDibujo: WebGLProgram
+  private readonly pSube: WebGLProgram
+  private readonly pBaja: WebGLProgram
+  private readonly pPantalla: WebGLProgram
+  private readonly uniformes = new Map<WebGLProgram, Record<string, WebGLUniformLocation | null>>()
+  private readonly vao: WebGLVertexArrayObject
+  private readonly vaoVacio: WebGLVertexArrayObject
+  private readonly buf: WebGLBuffer
+  /** La memoria de vídeo sin lo dibujado: para las paletas y las sumas */
+  readonly espejo = new Uint16Array(ANCHO * ALTO)
+  /**
+   * Cada cuadro de 16 x 16: 0, igual en `vram` y en `fb`; EN_FB, lo último está en `fb`; EN_VRAM, en `vram`. Casi todo lo
+   * que envía el juego son texturas, que nunca hacen falta en `fb`, y casi nada de lo dibujado se usa como textura: cada
+   * paso de una a otra corta el dibujo, y en la tarjeta gráfica del iPhone eso cuesta más que dibujar
+   */
+  private readonly estado = new Uint8Array(CX * CY)
+  /** 1, el cuadro tiene en `fb` algo dibujado con más detalle del que cabe en `vram` */
+  private readonly fino = new Uint8Array(CX * CY)
+  private readonly datos = new ArrayBuffer(VERTICES * BYTES_VERTICE)
+  private readonly i16 = new Int16Array(this.datos)
+  private readonly u16 = new Uint16Array(this.datos)
+  private readonly u32 = new Uint32Array(this.datos)
+  private n = 0
+  /** Resta (modo 2) con textura: dos pasadas */
+  private resta = 0
+  /** Lo que ocupa cada pieza del lote que resta */
+  private cajas: number[][] = []
+  /** Registros E1 a E6 */
+  private e1 = 0
+  private ventana = 0
+  private x0 = 0
+  private y0 = 0
+  private x1 = 0
+  private y1 = 0
+  private dx = 0
+  private dy = 0
+  /** E6: 1, lo que se dibuja queda protegido; 2, lo protegido no se pisa */
+  private mascara = 0
+  private plantilla = false
+  /** El juego mira alguna vez lo protegido: hay que llevar también el de las texturas y los envíos */
+  private comprueba = false
+  /** Hay una imagen nueva en el lienzo */
+  nueva = false
+  /** Desde que se abrió, para el registro */
+  dibujos = 0
+  piezas = 0
+
+  constructor(escala: number, lienzo = new OffscreenCanvas(320, 240)) {
+    this.escala = escala
+    this.lienzo = lienzo
+    const gl = lienzo.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance' }) as WebGL2RenderingContext | null
+    if (!gl) throw new Error('Sin WebGL 2')
+    this.gl = gl
+    ;[this.texVram, this.fboVram] = this.textura(gl.R16UI, ANCHO, ALTO)
+    ;[this.texFb, this.fboFb] = this.textura(gl.RGBA8, ANCHO * escala, ALTO * escala)
+    this.filtrada = gl.createSampler()!
+    for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.samplerParameteri(this.filtrada, k, gl.LINEAR)
+    for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.samplerParameteri(this.filtrada, k, gl.REPEAT)
+    this.pDibujo = this.programa(VS, FS, ['vram', 'paso'])
+    this.pSube = this.programa(VS_CAJA, FS_SUBE, ['vram', 'escala', 'soloMascara', 'caja', 'destino'])
+    this.pBaja = this.programa(VS_CAJA, FS_BAJA, ['fb', 'escala', 'caja', 'destino'])
+    this.pPantalla = this.programa(VS_CAJA, FS_PANTALLA, ['fb', 'vram', 'factor', 'caja', 'destino', 'color24', 'origen', 'caja0', 'alto'])
+    this.vaoVacio = gl.createVertexArray()!
+    this.vao = gl.createVertexArray()!
+    this.buf = gl.createBuffer()!
+    gl.bindVertexArray(this.vao)
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.buf)
+    gl.vertexAttribPointer(0, 2, gl.SHORT, false, BYTES_VERTICE, 0)
+    gl.vertexAttribPointer(1, 4, gl.UNSIGNED_BYTE, true, BYTES_VERTICE, 4)
+    gl.vertexAttribPointer(2, 2, gl.SHORT, false, BYTES_VERTICE, 8)
+    gl.vertexAttribIPointer(3, 4, gl.UNSIGNED_BYTE, BYTES_VERTICE, 12)
+    gl.vertexAttribIPointer(4, 2, gl.UNSIGNED_SHORT, BYTES_VERTICE, 16)
+    gl.vertexAttribIPointer(5, 4, gl.UNSIGNED_BYTE, BYTES_VERTICE, 20)
+    for (let i = 0; i < 6; i++) gl.enableVertexAttribArray(i)
+    gl.disable(gl.DEPTH_TEST)
+    gl.disable(gl.DITHER)
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
+  }
+
+  private textura(formato: number, w: number, h: number): Imagen {
+    const gl = this.gl
+    const t = gl.createTexture()!
+    gl.activeTexture(gl.TEXTURE0)
+    gl.bindTexture(gl.TEXTURE_2D, t)
+    gl.texStorage2D(gl.TEXTURE_2D, 1, formato, w, h)
+    for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.NEAREST)
+    for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE)
+    const f = gl.createFramebuffer()!
+    gl.bindFramebuffer(gl.FRAMEBUFFER, f)
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0)
+    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error('La tarjeta gráfica no puede con esa resolución')
+    return [t, f]
+  }
+
+  private programa(vs: string, fs: string, nombres: string[]): WebGLProgram {
+    const gl = this.gl
+    const p = gl.createProgram()!
+    for (const [tipo, texto] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]] as const) {
+      const s = gl.createShader(tipo)!
+      gl.shaderSource(s, texto)
+      gl.compileShader(s)
+      gl.attachShader(p, s)
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) ?? 'sombreador')
+    }
+    gl.linkProgram(p)
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p) ?? 'programa')
+    this.uniformes.set(p, Object.fromEntries(nombres.map((n) => [n, gl.getUniformLocation(p, n)])))
+    gl.useProgram(p)
+    const u = this.uniformes.get(p)!
+    if (u.vram) gl.uniform1i(u.vram, 0)
+    if (u.fb) gl.uniform1i(u.fb, 1)
+    if (u.escala) gl.uniform1i(u.escala, this.escala)
+    return p
+  }
+
+  /** Lo que ha apuntado el núcleo en un fotograma */
+  leer(d: Uint32Array): void {
+    for (let i = 0; i < d.length; ) {
+      const tipo = d[i] & 255
+      const n = d[i] >>> 8
+      const q = d.subarray(i + 1, i + 1 + n)
+      if (tipo === LISTA) this.lista(q)
+      else if (tipo === ENVIO) this.envio(q)
+      else if (tipo === COPIA) this.copia(q)
+      else if (tipo === TODO) this.todo(q)
+      else if (tipo === PANTALLA) this.pantalla(q)
+      i += n + 1
+    }
+    this.vaciar()
+  }
+
+  // ---- La memoria de vídeo ----
+
+  private todo(q: Uint32Array): void {
+    this.n = 0
+    this.espejo.set(new Uint16Array(q.buffer, q.byteOffset + 32, ANCHO * ALTO))
+    this.subir(0, 0, ANCHO, ALTO, this.espejo)
+    this.estado.fill(EN_VRAM)
+    this.fino.fill(0)
+    for (let i = 1; i < 7; i++) this.registro(q[i])
+  }
+
+  private subir(x: number, y: number, w: number, h: number, datos: Uint16Array): void {
+    const gl = this.gl
+    gl.activeTexture(gl.TEXTURE0)
+    gl.bindTexture(gl.TEXTURE_2D, this.texVram)
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, w, h, gl.RED_INTEGER, gl.UNSIGNED_SHORT, datos)
+  }
+
+  private caja(p: WebGLProgram, f: WebGLFramebuffer | null, w: number, h: number, x: number, y: number, cw: number, ch: number): void {
+    const gl = this.gl
+    const u = this.uniformes.get(p)!
+    gl.bindFramebuffer(gl.FRAMEBUFFER, f)
+    gl.viewport(0, 0, w, h)
+    gl.disable(gl.SCISSOR_TEST)
+    gl.disable(gl.BLEND)
+    gl.bindVertexArray(this.vaoVacio)
+    gl.useProgram(p)
+    gl.uniform4f(u.caja, x, y, cw, ch)
+    gl.uniform2f(u.destino, w, h)
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+  }
+
+  private texturas(vram: boolean, fb: boolean): void {
+    const gl = this.gl
+    gl.activeTexture(gl.TEXTURE1)
+    gl.bindTexture(gl.TEXTURE_2D, fb ? this.texFb : null)
+    gl.activeTexture(gl.TEXTURE0)
+    gl.bindTexture(gl.TEXTURE_2D, vram ? this.texVram : null)
+  }
+
+  private aFb(x: number, y: number, w: number, h: number): void {
+    const gl = this.gl
+    const s = this.escala
+    this.texturas(true, false)
+    this.caja(this.pSube, this.fboFb, ANCHO * s, ALTO * s, x * s, y * s, w * s, h * s)
+    if (!this.comprueba) return
+    // Lo que llega ya protegido (el bit de arriba de cada punto)
+    this.desproteger(x, y, w, h)
+    const u = this.uniformes.get(this.pSube)!.soloMascara
+    gl.uniform1i(u, 1)
+    gl.colorMask(false, false, false, false)
+    gl.enable(gl.STENCIL_TEST)
+    gl.stencilFunc(gl.ALWAYS, 1, 1)
+    this.caja(this.pSube, this.fboFb, ANCHO * s, ALTO * s, x * s, y * s, w * s, h * s)
+    gl.disable(gl.STENCIL_TEST)
+    gl.colorMask(true, true, true, true)
+    gl.uniform1i(u, 0)
+  }
+
+  /**
+   * Los puntos protegidos (E6), en la plantilla de `fb`: pocos juegos lo usan, y solo se crea si uno lo pide. Lo de
+   * antes de pedirlo no se sabe, y se da por no protegido
+   */
+  private ponerPlantilla(): void {
+    if (!this.mascara || this.plantilla) {
+      this.comprueba ||= this.plantilla && (this.mascara & 2) !== 0
+      return
+    }
+    const gl = this.gl
+    const b = gl.createRenderbuffer()
+    gl.bindRenderbuffer(gl.RENDERBUFFER, b)
+    gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH24_STENCIL8, ANCHO * this.escala, ALTO * this.escala)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fboFb)
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_STENCIL_ATTACHMENT, gl.RENDERBUFFER, b)
+    gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE)
+    this.plantilla = true
+    this.comprueba = (this.mascara & 2) !== 0
+    this.desproteger(0, 0, ANCHO, ALTO)
+  }
+
+  private desproteger(x: number, y: number, w: number, h: number): void {
+    if (!this.plantilla) return
+    const gl = this.gl
+    const s = this.escala
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fboFb)
+    gl.enable(gl.SCISSOR_TEST)
+    gl.scissor(x * s, y * s, w * s, h * s)
+    gl.clearStencil(0)
+    gl.clear(gl.STENCIL_BUFFER_BIT)
+    gl.disable(gl.SCISSOR_TEST)
+  }
+
+  /**
+   * Los cuadros de esa zona que estén en `estado`, por rectángulos. Con `tapado`, los que se van a tapar enteros no hacen
+   * falta. Quedan iguales en los dos sitios
+   */
+  private cuadros(x: number, y: number, w: number, h: number, estado: number, tapado: boolean): number[][] {
+    const cx0 = x >> 4
+    const cx1 = Math.min(CX - 1, (x + w - 1) >> 4)
+    const cy1 = Math.min(CY - 1, (y + h - 1) >> 4)
+    const salen: number[][] = []
+    let abiertos: number[][] = []
+    for (let cy = y >> 4; cy <= cy1; cy++) {
+      const fila: number[][] = []
+      for (let cx = cx0; cx <= cx1; cx++) {
+        const k = cy * CX + cx
+        if (this.estado[k] !== estado) continue
+        this.estado[k] = 0
+        if (tapado && cx * 16 >= x && cx * 16 + 16 <= x + w && cy * 16 >= y && cy * 16 + 16 <= y + h) continue
+        const u = fila[fila.length - 1]
+        if (u && u[2] === cx) u[2] = cx + 1
+        else fila.push([cx, cy, cx + 1, cy + 1])
+      }
+      // Seguidos hacia abajo con el mismo ancho, en el mismo rectángulo
+      abiertos = fila.map((f) => {
+        const a = abiertos.find((a) => a[0] === f[0] && a[2] === f[2])
+        if (a) {
+          a[3] = f[3]
+          return a
+        }
+        salen.push(f)
+        return f
+      })
+    }
+    return salen
+  }
+
+  /** Lo dibujado en esa zona, a `vram` */
+  private bajar(x: number, y: number, w: number, h: number, tapado = false): void {
+    if (!this.hay(x, y, w, h, EN_FB)) return
+    const l = this.cuadros(x, y, w, h, EN_FB, tapado)
+    if (!l.length) return
+    this.vaciar()
+    this.texturas(false, true)
+    for (const [a, b, c, d] of l) this.caja(this.pBaja, this.fboVram, ANCHO, ALTO, a * 16, b * 16, (c - a) * 16, (d - b) * 16)
+  }
+
+  /** Lo que está solo en `vram` de esa zona, a `fb`. Lo que hay por dibujar no lo pisa: si no, ya estaría en `fb` */
+  private alzar(x: number, y: number, w: number, h: number, tapado = false): void {
+    if (!this.hay(x, y, w, h, EN_VRAM)) return
+    for (const [a, b, c, d] of this.cuadros(x, y, w, h, EN_VRAM, tapado)) {
+      this.aFb(a * 16, b * 16, (c - a) * 16, (d - b) * 16)
+      for (let cy = b; cy < d; cy++) this.fino.fill(0, cy * CX + a, cy * CX + c)
+    }
+  }
+
+  private hay(x: number, y: number, w: number, h: number, estado: number): boolean {
+    const cx1 = Math.min(CX - 1, (x + w - 1) >> 4)
+    const cy1 = Math.min(CY - 1, (y + h - 1) >> 4)
+    for (let cy = y >> 4; cy <= cy1; cy++) for (let cx = x >> 4; cx <= cx1; cx++) if (this.estado[cy * CX + cx] === estado) return true
+    return false
+  }
+
+  /** Se va a dibujar en esa zona (dentro de la de dibujo): lo último queda en `fb` */
+  private ensuciar(x0: number, y0: number, x1: number, y1: number): void {
+    x0 = Math.max(x0, this.x0)
+    y0 = Math.max(y0, this.y0)
+    x1 = Math.min(x1, this.x1)
+    y1 = Math.min(y1, this.y1)
+    if (x1 < x0 || y1 < y0) return
+    this.alzar(x0, y0, x1 - x0 + 1, y1 - y0 + 1)
+    for (let cy = y0 >> 4; cy <= y1 >> 4; cy++) {
+      const [a, b] = [cy * CX + (x0 >> 4), cy * CX + (x1 >> 4) + 1]
+      this.estado.fill(EN_FB, a, b)
+      this.fino.fill(1, a, b)
+    }
+  }
+
+  /** Esa zona de `vram` acaba de cambiar. Donde había algo con más detalle y solo se tapa una parte, se sube ya lo justo */
+  private cambiada(x: number, y: number, w: number, h: number): void {
+    let resto = false
+    const cx1 = Math.min(CX - 1, (x + w - 1) >> 4)
+    const cy1 = Math.min(CY - 1, (y + h - 1) >> 4)
+    for (let cy = y >> 4; cy <= cy1; cy++)
+      for (let cx = x >> 4; cx <= cx1; cx++) {
+        const k = cy * CX + cx
+        const entero = cx * 16 >= x && cx * 16 + 16 <= x + w && cy * 16 >= y && cy * 16 + 16 <= y + h
+        if (this.fino[k] && !entero && this.estado[k] === 0) resto = true
+        else {
+          this.estado[k] = EN_VRAM
+          this.fino[k] = 0
+        }
+      }
+    if (resto) this.aFb(x, y, w, h)
+  }
+
+  private envio(q: Uint32Array): void {
+    this.vaciar()
+    const x = q[0] & 0xffff
+    const y = q[0] >>> 16
+    const w = q[1] & 0xffff
+    const h = q[1] >>> 16
+    const p = new Uint16Array(q.buffer, q.byteOffset + 16, w * h)
+    // Puede dar la vuelta por abajo
+    const h1 = Math.min(h, ALTO - y)
+    for (const [yy, hh, de] of [[y, h1, 0], [0, h - h1, h1]]) {
+      if (hh <= 0) continue
+      const trozo = p.subarray(de * w, (de + hh) * w)
+      this.bajar(x, yy, w, hh, true)
+      this.subir(x, yy, w, hh, trozo)
+      this.cambiada(x, yy, w, hh)
+      for (let i = 0; i < hh; i++) this.espejo.set(trozo.subarray(i * w, (i + 1) * w), (yy + i) * ANCHO + x)
+    }
+  }
+
+  private copia(q: Uint32Array): void {
+    this.vaciar()
+    const sx = q[0] & 1023
+    const sy = (q[0] >>> 16) & 511
+    const dx = q[1] & 1023
+    const dy = (q[1] >>> 16) & 511
+    const w = Math.min((((q[2] & 0xffff) - 1) & 1023) + 1, ANCHO - sx, ANCHO - dx)
+    const h = Math.min((((q[2] >>> 16) - 1) & 511) + 1, ALTO - sy, ALTO - dy)
+    // Si lo que se copia tiene más detalle en `fb`, también allí
+    let fina = false
+    for (let cy = sy >> 4; cy <= (sy + h - 1) >> 4; cy++) for (let cx = sx >> 4; cx <= (sx + w - 1) >> 4; cx++) fina ||= this.fino[cy * CX + cx] === 1
+    this.bajar(sx, sy, w, h)
+    this.bajar(dx, dy, w, h, !fina)
+    const gl = this.gl
+    const pasa = (de: WebGLFramebuffer, por: Imagen, k: number) => {
+      // Por otra textura: el origen y el destino están en la misma
+      gl.disable(gl.SCISSOR_TEST)
+      this.texturas(false, false)
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, de)
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, por[1])
+      gl.blitFramebuffer(sx * k, sy * k, (sx + w) * k, (sy + h) * k, sx * k, sy * k, (sx + w) * k, (sy + h) * k, gl.COLOR_BUFFER_BIT, gl.NEAREST)
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, por[1])
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, de)
+      gl.blitFramebuffer(sx * k, sy * k, (sx + w) * k, (sy + h) * k, dx * k, dy * k, (dx + w) * k, (dy + h) * k, gl.COLOR_BUFFER_BIT, gl.NEAREST)
+    }
+    this.copiaVram ??= this.textura(gl.R16UI, ANCHO, ALTO)
+    pasa(this.fboVram, this.copiaVram, 1)
+    if (fina) {
+      this.alzar(sx, sy, w, h)
+      this.alzar(dx, dy, w, h)
+      this.desproteger(dx, dy, w, h)
+      this.copiaFb ??= this.textura(gl.RGBA8, ANCHO * this.escala, ALTO * this.escala)
+      pasa(this.fboFb, this.copiaFb, this.escala)
+      for (let cy = dy >> 4; cy <= (dy + h - 1) >> 4; cy++) this.fino.fill(1, cy * CX + (dx >> 4), cy * CX + ((dx + w - 1) >> 4) + 1)
+    } else this.cambiada(dx, dy, w, h)
+    const filas = Array.from({ length: h }, (_, i) => this.espejo.slice((sy + i) * ANCHO + sx, (sy + i) * ANCHO + sx + w))
+    filas.forEach((f, i) => this.espejo.set(f, (dy + i) * ANCHO + dx))
+  }
+
+  // ---- Órdenes de dibujo ----
+
+  private registro(v: number): void {
+    switch (v >>> 24) {
+      case 0xe1:
+        this.e1 = v & 0xffffff
+        break
+      case 0xe2:
+        // máscara x, máscara y, desplazamiento x, desplazamiento y, un octeto cada uno
+        this.ventana = (v & 31) | (((v >> 5) & 31) << 8) | (((v >> 10) & 31) << 16) | (((v >> 15) & 31) << 24)
+        break
+      case 0xe3:
+        this.vaciar()
+        this.x0 = v & 1023
+        this.y0 = (v >> 10) & 511
+        break
+      case 0xe4:
+        this.vaciar()
+        this.x1 = v & 1023
+        this.y1 = (v >> 10) & 511
+        break
+      case 0xe5:
+        this.dx = s11(v)
+        this.dy = s11(v >> 11)
+        break
+      case 0xe6:
+        if ((v & 3) === this.mascara) break
+        this.vaciar()
+        this.mascara = v & 3
+        this.ponerPlantilla()
+    }
+  }
+
+  private lista(d: Uint32Array): void {
+    for (let i = 0; i < d.length; ) {
+      const v = d[i]
+      const c = v >>> 24
+      if (c >= 0x20 && c < 0x40) i += this.poligono(d, i, c)
+      else if (c >= 0x60 && c < 0x80) i += this.rectangulo(d, i, c)
+      else if (c >= 0x40 && c < 0x60) i += this.linea(d, i, c)
+      else if (c === 0x02) {
+        this.relleno(d, i)
+        i += 3
+      } else {
+        if (c >= 0xe1 && c < 0xe7) this.registro(v)
+        i++
+      }
+    }
+  }
+
+  private relleno(d: Uint32Array, i: number): void {
+    this.vaciar()
+    const gl = this.gl
+    const s = this.escala
+    const x = d[i + 1] & 0x3f0
+    const y = (d[i + 1] >>> 16) & 511
+    const w = Math.min(((d[i + 2] & 1023) + 15) & ~15, ANCHO - x)
+    const h = Math.min((d[i + 2] >>> 16) & 511, ALTO - y)
+    if (!w || !h) return
+    const r = (d[i] >> 3) & 31
+    const g = (d[i] >> 11) & 31
+    const b = (d[i] >> 19) & 31
+    // Solo en `fb`: si algo de ahí se usa como textura, bajará
+    this.alzar(x, y, w, h, true)
+    for (let cy = y >> 4; cy <= (y + h - 1) >> 4; cy++) this.estado.fill(EN_FB, cy * CX + (x >> 4), cy * CX + ((x + w - 1) >> 4) + 1)
+    this.desproteger(x, y, w, h)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fboFb)
+    gl.enable(gl.SCISSOR_TEST)
+    gl.scissor(x * s, y * s, w * s, h * s)
+    gl.clearColor(r / 31, g / 31, b / 31, 0)
+    gl.clear(gl.COLOR_BUFFER_BIT)
+    const color = r | (g << 5) | (b << 10)
+    for (let k = 0; k < h; k++) this.espejo.fill(color, (y + k) * ANCHO + x, (y + k) * ANCHO + x + w)
+  }
+
+  /** Antes de cada pieza: sitio en el lote, la mezcla que toca y, si usa algo dibujado como textura, que esté en `vram` */
+  private preparar(xa: number, ya: number, xb: number, yb: number, vertices: number, mezcla: number, semi: boolean, textura: number, clut: number, u0: number, v0: number, u1: number, v1: number): void {
+    const resta = semi && mezcla === 2 ? 1 : 0
+    if (this.n + vertices > VERTICES || resta !== this.resta) this.vaciar()
+    this.resta = resta
+    if (resta) {
+      // La resta va en dos pasadas (lo opaco de las texturas y lo que resta): lo que se pisa, en lotes distintos
+      const [a, b, c, d] = [xa, ya, xb, yb]
+      if (textura >= 0 && (this.cajas.length > 256 || this.cajas.some((k) => a <= k[2] && c >= k[0] && b <= k[3] && d >= k[1]))) this.vaciar()
+      this.cajas.push([a, b, c, d])
+    }
+    if (textura < 0) return
+    const modo = Math.min(2, (textura >> 7) & 3)
+    const s = 2 - modo
+    const px = (textura & 15) * 64
+    const py = ((textura >> 4) & 1) * 256
+    if (this.ventana) {
+      u0 = v0 = 0
+      u1 = v1 = 255
+    }
+    const x = px + (u0 >> s)
+    const w = (u1 >> s) - (u0 >> s) + 1
+    this.bajar(x & 1023, py + v0, w, v1 - v0 + 1)
+    if (modo < 2) {
+      const cx = (clut & 63) * 16
+      const cy = (clut >> 6) & 511
+      const cw = modo ? 256 : 16
+      this.bajar(cx, cy, cw, 1)
+    }
+  }
+
+  private vertice(x: number, y: number, color: number, u: number, v: number, lim: number, pag: number, clut: number): void {
+    const b = this.n * 12
+    const q = this.n++ * 6
+    this.i16[b] = x
+    this.i16[b + 1] = y
+    this.u32[q + 1] = color
+    this.i16[b + 4] = u
+    this.i16[b + 5] = v
+    this.u32[q + 3] = lim
+    this.u16[b + 8] = pag
+    this.u16[b + 9] = clut
+    this.u32[q + 5] = this.ventana
+  }
+
+  private readonly vx = [0, 0, 0, 0]
+  private readonly vy = [0, 0, 0, 0]
+  private readonly vc = [0, 0, 0, 0]
+  private readonly vu = [0, 0, 0, 0]
+  private readonly vv = [0, 0, 0, 0]
+
+  /** Página, modo y banderas, como las lee el sombreador */
+  private pagina(c: number, textura: boolean): number {
+    const modo = Math.min(2, (this.e1 >> 7) & 3)
+    return (this.e1 & 31) | (modo << 5) | (textura ? 512 | ((c & 1) << 8) : 0) | (c & 2 ? 1024 : 0) | (((this.e1 >> 5) & 3) << 11)
+  }
+
+  private poligono(d: Uint32Array, i: number, c: number): number {
+    const { vx, vy, vc, vu, vv } = this
+    const n = c & 8 ? 4 : 3
+    const tex = (c & 4) !== 0
+    let k = i + 1
+    let clut = 0
+    for (let j = 0; j < n; j++) {
+      vc[j] = c & 16 && j ? d[k++] : d[i]
+      const p = d[k++]
+      vx[j] = s11(p) + this.dx
+      vy[j] = s11(p >> 16) + this.dy
+      if (tex) {
+        const t = d[k++]
+        vu[j] = t & 255
+        vv[j] = (t >> 8) & 255
+        if (j === 0) clut = (t >>> 16) & 0x7fff
+        else if (j === 1) this.e1 = (this.e1 & ~0x1ff) | ((t >>> 16) & 0x1ff)
+      }
+    }
+    const xa = Math.min(vx[0], vx[1], vx[2], n > 3 ? vx[3] : vx[0])
+    const xb = Math.max(vx[0], vx[1], vx[2], n > 3 ? vx[3] : vx[0])
+    const ya = Math.min(vy[0], vy[1], vy[2], n > 3 ? vy[3] : vy[0])
+    const yb = Math.max(vy[0], vy[1], vy[2], n > 3 ? vy[3] : vy[0])
+    if (xb < this.x0 || xa > this.x1 || yb < this.y0 || ya > this.y1) return k - i
+    // Antes que nada: lo que haya que subir a `fb` va debajo de esta pieza
+    this.ensuciar(xa, ya, xb, yb)
+    let lim = 0
+    if (tex) {
+      const nu = (f: (...v: number[]) => number, a: number[]) => (n > 3 ? f(a[0], a[1], a[2], a[3]) : f(a[0], a[1], a[2]))
+      const u0 = nu(Math.min, vu)
+      let u1 = nu(Math.max, vu)
+      const v0 = nu(Math.min, vv)
+      let v1 = nu(Math.max, vv)
+      if (n > 3) {
+        // Un dibujo plano al revés (de derecha a izquierda): la consola empieza en el punto de la izquierda, y no a mitad
+        const recto = (vx[0] === vx[2] && vx[1] === vx[3] && vy[0] === vy[1] && vy[2] === vy[3]) || (vy[0] === vy[2] && vy[1] === vy[3] && vx[0] === vx[1] && vx[2] === vx[3])
+        if (recto) {
+          const a = vx[0] === vx[2] ? 1 : 2
+          const du = (vu[a] - vu[0]) * (vx[a] - vx[0])
+          const b = 3 - a
+          const dv = (vv[b] - vv[0]) * (vy[b] - vy[0])
+          if (vv[a] === vv[0] && vu[b] === vu[0]) {
+            if (du < 0) for (let j = 0; j < 4; j++) vu[j]++
+            else if (u1 - u0 === xb - xa) u1--
+            if (dv < 0) for (let j = 0; j < 4; j++) vv[j]++
+            else if (v1 - v0 === yb - ya) v1--
+          }
+        }
+      }
+      if (u1 < u0) u1 = u0
+      if (v1 < v0) v1 = v0
+      lim = u0 | (v0 << 8) | (u1 << 16) | (v1 << 24)
+      this.preparar(xa, ya, xb, yb, 6, (this.e1 >> 5) & 3, (c & 2) !== 0, this.e1, clut, u0, v0, u1, v1)
+    } else this.preparar(xa, ya, xb, yb, 6, (this.e1 >> 5) & 3, (c & 2) !== 0, -1, 0, 0, 0, 0, 0)
+    const pag = this.pagina(c, tex)
+    for (let t = 0; t + 3 <= n; t++) {
+      const [a, b, e] = [t, t + 1, t + 2]
+      const anchoT = Math.max(vx[a], vx[b], vx[e]) - Math.min(vx[a], vx[b], vx[e])
+      const altoT = Math.max(vy[a], vy[b], vy[e]) - Math.min(vy[a], vy[b], vy[e])
+      if (anchoT >= 1024 || altoT >= 512) continue
+      for (const j of [a, b, e]) this.vertice(vx[j], vy[j], vc[j], vu[j], vv[j], lim, pag, clut)
+    }
+    return k - i
+  }
+
+  private rectangulo(d: Uint32Array, i: number, c: number): number {
+    let k = i + 1
+    const p = d[k++]
+    const x = s11(p) + this.dx
+    const y = s11(p >> 16) + this.dy
+    const tex = (c & 4) !== 0
+    const t = tex ? d[k++] : 0
+    const tam = (c >> 3) & 3
+    let w = tam === 1 ? 1 : tam === 2 ? 8 : 16
+    let h = w
+    if (!tam) {
+      w = d[k] & 1023
+      h = (d[k++] >>> 16) & 511
+    }
+    if (!w || !h || x > this.x1 || y > this.y1 || x + w <= this.x0 || y + h <= this.y0) return k - i
+    this.ensuciar(x, y, x + w - 1, y + h - 1)
+    const clut = (t >>> 16) & 0x7fff
+    const pag = this.pagina(c, tex)
+    const semi = (c & 2) !== 0
+    const mezcla = (this.e1 >> 5) & 3
+    // La textura da la vuelta cada 256 puntos: por trozos, para que los límites sigan valiendo
+    const v0 = (t >> 8) & 255
+    for (let yy = 0, v = v0; yy < h; v = 0) {
+      const hh = tex ? Math.min(h - yy, 256 - v) : h
+      for (let xx = 0, u = t & 255; xx < w; u = 0) {
+        const ww = tex ? Math.min(w - xx, 256 - u) : w
+        const u1 = u + ww
+        const v1 = v + hh
+        this.preparar(x + xx, y + yy, x + xx + ww - 1, y + yy + hh - 1, 6, mezcla, semi, tex ? this.e1 : -1, clut, u, v, u1 - 1, v1 - 1)
+        const lim = tex ? u | (v << 8) | ((u1 - 1) << 16) | ((v1 - 1) << 24) : 0
+        const [xa, ya, xb, yb] = [x + xx, y + yy, x + xx + ww, y + yy + hh]
+        this.vertice(xa, ya, d[i], u, v, lim, pag, clut)
+        this.vertice(xb, ya, d[i], u1, v, lim, pag, clut)
+        this.vertice(xa, yb, d[i], u, v1, lim, pag, clut)
+        this.vertice(xb, ya, d[i], u1, v, lim, pag, clut)
+        this.vertice(xa, yb, d[i], u, v1, lim, pag, clut)
+        this.vertice(xb, yb, d[i], u1, v1, lim, pag, clut)
+        xx += ww
+      }
+      yy += hh
+    }
+    return k - i
+  }
+
+  private linea(d: Uint32Array, i: number, c: number): number {
+    const pag = this.pagina(c, false)
+    let k = i + 1
+    let color = d[i]
+    let x = s11(d[k]) + this.dx
+    let y = s11(d[k++] >> 16) + this.dy
+    const varias = (c & 8) !== 0
+    for (let j = 1; varias || j < 2; j++) {
+      if (k >= d.length) break
+      if (varias && (d[k] & 0xf000f000) === 0x50005000) {
+        k++
+        break
+      }
+      const color2 = c & 16 ? d[k++] : color
+      const x2 = s11(d[k]) + this.dx
+      const y2 = s11(d[k++] >> 16) + this.dy
+      const ax = Math.abs(x2 - x)
+      const ay = Math.abs(y2 - y)
+      if (ax < 1024 && ay < 512) {
+        this.ensuciar(Math.min(x, x2), Math.min(y, y2), Math.max(x, x2), Math.max(y, y2))
+        this.preparar(Math.min(x, x2), Math.min(y, y2), Math.max(x, x2), Math.max(y, y2), 6, (this.e1 >> 5) & 3, (c & 2) !== 0, -1, 0, 0, 0, 0, 0)
+        // Un punto de la consola de grueso, con los dos extremos incluidos
+        const ancha = ax >= ay
+        const alReves = ancha ? x2 < x : y2 < y
+        const [xa, ya, ca, xb, yb, cb] = alReves ? [x2, y2, color2, x, y, color] : [x, y, color, x2, y2, color2]
+        const [fx, fy, gx, gy] = ancha ? [1, 0, 0, 1] : [0, 1, 1, 0]
+        this.vertice(xa, ya, ca, 0, 0, 0, pag, 0)
+        this.vertice(xb + fx, yb + fy, cb, 0, 0, 0, pag, 0)
+        this.vertice(xa + gx, ya + gy, ca, 0, 0, 0, pag, 0)
+        this.vertice(xb + fx, yb + fy, cb, 0, 0, 0, pag, 0)
+        this.vertice(xa + gx, ya + gy, ca, 0, 0, 0, pag, 0)
+        this.vertice(xb + fx + gx, yb + fy + gy, cb, 0, 0, 0, pag, 0)
+      }
+      x = x2
+      y = y2
+      color = color2
+    }
+    return k - i
+  }
+
+  private vaciar(): void {
+    const n = this.n
+    this.cajas.length = 0
+    if (!n) return
+    this.n = 0
+    const gl = this.gl
+    const s = this.escala
+    const w = this.x1 - this.x0 + 1
+    const h = this.y1 - this.y0 + 1
+    if (w <= 0 || h <= 0) return
+    this.texturas(true, false)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fboFb)
+    gl.viewport(0, 0, ANCHO * s, ALTO * s)
+    gl.enable(gl.SCISSOR_TEST)
+    gl.scissor(this.x0 * s, this.y0 * s, w * s, h * s)
+    gl.bindVertexArray(this.vao)
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.buf)
+    gl.bufferData(gl.ARRAY_BUFFER, new Uint8Array(this.datos, 0, n * BYTES_VERTICE), gl.STREAM_DRAW)
+    gl.useProgram(this.pDibujo)
+    if (this.plantilla) {
+      // Con lo protegido a la vista, solo pasa lo que no lo está; lo que se dibuja queda protegido o no
+      const pone = this.mascara & 1
+      gl.enable(gl.STENCIL_TEST)
+      gl.stencilFunc(this.mascara & 2 ? (pone ? gl.NOTEQUAL : gl.EQUAL) : gl.ALWAYS, pone, 1)
+    }
+    const paso = this.uniformes.get(this.pDibujo)!.paso
+    if (!this.resta) {
+      gl.uniform1i(paso, 0)
+      gl.enable(gl.BLEND)
+      gl.blendEquation(gl.FUNC_ADD)
+      gl.blendFuncSeparate(gl.ONE, gl.SRC_ALPHA, gl.ZERO, gl.ZERO)
+      gl.drawArrays(gl.TRIANGLES, 0, n)
+    } else {
+      gl.uniform1i(paso, 1)
+      gl.disable(gl.BLEND)
+      gl.drawArrays(gl.TRIANGLES, 0, n)
+      gl.uniform1i(paso, 2)
+      gl.enable(gl.BLEND)
+      gl.blendEquation(gl.FUNC_REVERSE_SUBTRACT)
+      gl.blendFuncSeparate(gl.ONE, gl.ONE, gl.ZERO, gl.ZERO)
+      gl.drawArrays(gl.TRIANGLES, 0, n)
+    }
+    if (this.plantilla) {
+      if (this.comprueba && !(this.mascara & 1)) {
+        // Los puntos de la textura con el bit de arriba quedan protegidos aunque el juego no lo pida. Los que no han
+        // pasado ya lo estaban
+        gl.uniform1i(paso, 3)
+        gl.stencilFunc(gl.ALWAYS, 1, 1)
+        gl.colorMask(false, false, false, false)
+        gl.drawArrays(gl.TRIANGLES, 0, n)
+        gl.colorMask(true, true, true, true)
+      }
+      gl.disable(gl.STENCIL_TEST)
+    }
+    this.dibujos++
+    this.piezas += n / 6
+  }
+
+  // ---- La pantalla ----
+
+  private pantalla(q: Uint32Array): void {
+    this.vaciar()
+    const gl = this.gl
+    const ancho0 = q[3] & 0xffff
+    const alto0 = q[3] >>> 16
+    if (!ancho0 || !alto0) return
+    // Las imágenes de 480 líneas ya son grandes: más de 1.280 x 960 puntos no se ven y cuestan de llevar a la pantalla
+    let k = this.escala
+    while (k > 1 && ancho0 * alto0 * k * k > MAX_PUNTOS) k--
+    const ancho = ancho0 * k
+    const alto = alto0 * k
+    if (this.lienzo.width !== ancho || this.lienzo.height !== alto) {
+      this.lienzo.width = ancho
+      this.lienzo.height = alto
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+    gl.disable(gl.SCISSOR_TEST)
+    gl.clearColor(0, 0, 0, 1)
+    gl.clear(gl.COLOR_BUFFER_BIT)
+    this.nueva = true
+    if (q[0] & 1) return
+    const x = ((q[1] << 16) >> 16) * k
+    const y = (q[1] >> 16) * k
+    const w = Math.min((q[2] & 0xffff) * k, ancho - x)
+    const h = Math.min((q[2] >>> 16) * k, alto - y)
+    if (w <= 0 || h <= 0) return
+    const color24 = (q[0] >> 1) & 1
+    const [vx, vy] = [q[4] & 0xffff, q[4] >>> 16]
+    const [vw, vh] = [color24 ? Math.ceil(((q[2] & 0xffff) * 3) / 2) + 1 : q[2] & 0xffff, q[2] >>> 16]
+    // Puede dar la vuelta por la derecha y por abajo
+    for (const [a, b] of vx + vw > ANCHO ? [[vx, ANCHO - vx], [0, vx + vw - ANCHO]] : [[vx, vw]])
+      for (const [c, d] of vy + vh > ALTO ? [[vy, ALTO - vy], [0, vy + vh - ALTO]] : [[vy, vh]])
+        if (color24) this.bajar(a, c, b, d)
+        else this.alzar(a, c, b, d)
+    const u = this.uniformes.get(this.pPantalla)!
+    this.texturas(true, true)
+    gl.bindSampler(1, this.filtrada)
+    gl.useProgram(this.pPantalla)
+    gl.uniform1i(u.factor, k)
+    gl.uniform1i(u.color24, color24)
+    gl.uniform2i(u.origen, vx, vy)
+    gl.uniform2i(u.caja0, x, y)
+    gl.uniform1i(u.alto, alto)
+    this.caja(this.pPantalla, null, ancho, alto, x, alto - y - h, w, h)
+    gl.bindSampler(1, null)
+  }
+
+  // ---- Fotos, para volver atrás al adelantar la imagen en la tele ----
+
+  sacarFoto(i: number): void {
+    const f = (this.fotos[i] ??= { fb: this.textura(this.gl.RGBA8, ANCHO * this.escala, ALTO * this.escala), vram: this.textura(this.gl.R16UI, ANCHO, ALTO), espejo: new Uint16Array(ANCHO * ALTO), estado: new Uint8Array(CX * CY), fino: new Uint8Array(CX * CY), registros: [] })
+    this.copiarEntera(this.fboFb, f.fb[1], this.escala)
+    this.copiarEntera(this.fboVram, f.vram[1], 1)
+    f.espejo.set(this.espejo)
+    f.estado.set(this.estado)
+    f.fino.set(this.fino)
+    f.registros = [this.e1, this.ventana, this.x0, this.y0, this.x1, this.y1, this.dx, this.dy, this.mascara]
+  }
+
+  volverAFoto(i: number): void {
+    const f = this.fotos[i]
+    if (!f) return
+    this.n = 0
+    this.copiarEntera(f.fb[1], this.fboFb, this.escala)
+    this.copiarEntera(f.vram[1], this.fboVram, 1)
+    this.espejo.set(f.espejo)
+    this.estado.set(f.estado)
+    this.fino.set(f.fino)
+    ;[this.e1, this.ventana, this.x0, this.y0, this.x1, this.y1, this.dx, this.dy, this.mascara] = f.registros
+  }
+
+  soltarFotos(): void {
+    for (const f of this.fotos)
+      for (const [t, b] of f ? [f.fb, f.vram] : []) {
+        this.gl.deleteFramebuffer(b)
+        this.gl.deleteTexture(t)
+      }
+    this.fotos = []
+  }
+
+  private copiarEntera(de: WebGLFramebuffer, a: WebGLFramebuffer, s: number): void {
+    const gl = this.gl
+    gl.disable(gl.SCISSOR_TEST)
+    this.texturas(false, false)
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, de)
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, a)
+    gl.blitFramebuffer(0, 0, ANCHO * s, ALTO * s, 0, 0, ANCHO * s, ALTO * s, gl.COLOR_BUFFER_BIT, gl.NEAREST)
+  }
+
+  cerrar(): void {
+    this.gl.getExtension('WEBGL_lose_context')?.loseContext()
+  }
+}

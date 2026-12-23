@@ -9,7 +9,7 @@ import { BorrarEstados, elegibles } from '../componentes/BorrarEstados'
 import { CapturaEstado } from '../componentes/CapturaEstado'
 import { Mando } from '../componentes/Mando'
 import { Hoja, Interruptor, Segmentado, useInterfaz } from '../componentes/Interfaz'
-import { etiquetaFactor, factor3ds, factorDc, factorGc, factorPsp, factorPsx, medidaN64, opciones3ds, opcionesDibujoN64, opcionesDc, opcionesGc, opcionesPsp, opcionesPsx, reduccionPsx } from '../lib/resolucion'
+import { clavePsx, etiquetaFactor, factor3ds, factorDc, factorGc, factorPsp, medidaN64, opciones3ds, opcionesDibujoN64, opcionesDc, opcionesGc, opcionesPsp, opcionesPsx, reduccionPsx } from '../lib/resolucion'
 import { escalaMaxima } from '../lib/texturasPsp'
 import { bit, TECLAS } from '../emulador/botones'
 import { cargaAutoFallida, MANDO_DUALSHOCK, MANDO_SEIS, olvidarCargaAuto, Sesion, type EventoMando, type TiempoSesion } from '../emulador/sesion'
@@ -417,7 +417,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
               // PlayStation (v0.38.0): L1, R1 y Select a la vez hacen de botón ANALOG del DualShock; y la
               // resolución, la de la consola o el doble en 3D (v0.50.0); y el código del juego, traducido o en el
               // intérprete (v0.99.0)
-              ...(juego.sistema === 'psx' ? { pcsx_rearmed_analog_combo: 'l1+r1+select', ...opcionesPsx(c.resolucionPsx), puchi_traductor: c.traductorPsx === false ? 'disabled' : 'enabled' } : {}),
+              ...(juego.sistema === 'psx' ? { pcsx_rearmed_analog_combo: 'l1+r1+select', ...opcionesPsx(c), puchi_traductor: c.traductorPsx === false ? 'disabled' : 'enabled' } : {}),
               // PlayStation 2 (v0.59.4): redondeo como la consola, también en la geometría, y filtro de WebGL
               ...(juego.sistema === 'ps2' ? opcionesPs2(c) : {}),
               // PS Vita (v0.94.0): el código del juego, traducido o en el intérprete
@@ -442,7 +442,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
                 ? { fichero: juego.texturas.fichero, pack: juego.texturas, escala: escalaMaxima(c.texturasPsp, Number(factorPsp(c.resolucionPsp))) }
                 : undefined,
             // PlayStation de x1,25 a x1,75 (v0.51.8): dibuja al doble y el hilo reduce la imagen
-            reduccion: juego.sistema === 'psx' ? reduccionPsx(c.resolucionPsx) : undefined,
+            reduccion: juego.sistema === 'psx' && c.dibujoPsx !== 'grafica' ? reduccionPsx(c.resolucionPsx) : undefined,
             // Palancas analógicas de PlayStation, si el juego las tiene activadas (v0.38.0): mando DualShock
             mando:
               juego.sistema === 'psx' && mandoDe(ajustesRef.current.mandos, juego.id, juego.sistema).palancas
@@ -530,7 +530,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
           ...(creada.juego.sistema === 'n64' || creada.juego.sistema === 'gc' || creada.juego.sistema === 'n3ds' ? { sombreadores: creada.sombreadoresAlAbrir > 0 } : {}),
           // Resolución de N64 y PlayStation (v0.50.0)
           ...(juego.sistema === 'n64' ? { resolucion: medidaN64(c.resolucionN64), dibujo: c.dibujoN64 === 'rapido' ? 'rapido' : 'completo' } : {}),
-          ...(juego.sistema === 'psx' ? { resolucion: etiquetaFactor(factorPsx(c.resolucionPsx)), traductor: c.traductorPsx !== false } : {}),
+          ...(juego.sistema === 'psx' ? { resolucion: clavePsx(c), traductor: c.traductorPsx !== false } : {}),
           // GameCube: la resolución interna y el código del juego de la cabecera del disco
           ...(juego.sistema === 'gc' ? { resolucion: etiquetaFactor(factorGc(c.resolucionGc)), id: juego.serie ?? 'ninguno', hilos: creada.hilosNucleo, aislada: globalThis.crossOriginIsolated === true } : {}),
           // Dreamcast (v0.87.0): la resolución y si va con la BIOS del usuario

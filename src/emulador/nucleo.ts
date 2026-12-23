@@ -4,6 +4,8 @@
  */
 import { comprimirEstado, descomprimirEstado } from './estadoComprimido'
 import { desempaquetarTarjeta, empaquetarTarjeta, entradasDeCarpeta, firmaDeCarpeta, TarjetaVacia } from './tarjetaCarpeta'
+import { DibujoPsx } from './dibujoPsx'
+import { OPCION_ESCALA_PSX } from '../lib/resolucion'
 import { romsetNeoGeo, type NombreNucleo } from '../lib/sistemas'
 import { TexturasHd, type ModuloConTexturas, type TexturasDelJuego } from './texturasHd'
 
@@ -66,6 +68,12 @@ interface Modulo extends ModuloConTexturas {
   _puchi_foto_volver?(i: number): number
   _puchi_fotos_soltar?(): void
   _puchi_sin_ver?(si: number): void
+  /** Lo que recibe la tarjeta gráfica de la PlayStation, para dibujarlo con WebGL (v0.103.0, nucleos/psx/Hd.h) */
+  _puchi_hd_pon?(si: number): void
+  _puchi_hd_datos(): number
+  _puchi_hd_largo(): number
+  _puchi_hd_perdido(): number
+  _puchi_hd_vaciar(): void
   _pf_trucos_vaciar?(): void
   // Desde la v0.51.0 (PlayStation): el código del disco («SLES02965»)
   _pf_id_disco?(): number
@@ -201,7 +209,7 @@ export type NucleoMotor = Pick<
   | 'cambiarDisco'
 > &
   // PlayStation (v0.99.1)
-  Partial<Pick<Nucleo, 'memoriaMb' | 'conFotos' | 'sacarFoto' | 'volverAFoto' | 'soltarFotos' | 'sinVer'>> & {
+  Partial<Pick<Nucleo, 'imagenVista' | 'memoriaMb' | 'conFotos' | 'sacarFoto' | 'volverAFoto' | 'soltarFotos' | 'sinVer'>> & {
   /** Una promesa en la PS Vita (v0.94.0) */
   cargarDisco(...datos: Parameters<Nucleo['cargarDisco']>): boolean | Promise<boolean>
   /** Medidas propias del núcleo para el registro, desde la última vez (v0.59.3, PlayStation 2) */
@@ -507,11 +515,19 @@ export class Nucleo {
   readonly nombre: NombreNucleo
   /** Lienzo donde dibuja el núcleo con WebGL (Nintendo 64); null en los demás */
   readonly lienzoGL: OffscreenCanvas | null
+  /**
+   * PlayStation dibujada con WebGL 2 (v0.103.0): repite, a más resolución, lo que el núcleo dibuja por software. Su
+   * lienzo es `lienzoGL`
+   */
+  private readonly dibujo: DibujoPsx | null
+  /** El núcleo apunta lo que se dibuja: desde el primer fotograma y otra vez tras cargar un estado o reiniciar */
+  private apuntando = false
 
-  private constructor(m: Modulo, nombre: NombreNucleo, lienzoGL: OffscreenCanvas | null) {
+  private constructor(m: Modulo, nombre: NombreNucleo, lienzoGL: OffscreenCanvas | null, dibujo: DibujoPsx | null = null) {
     this.m = m
     this.nombre = nombre
-    this.lienzoGL = lienzoGL
+    this.lienzoGL = dibujo?.lienzo ?? lienzoGL
+    this.dibujo = dibujo
   }
 
   /**
@@ -585,11 +601,21 @@ export class Nucleo {
       lienzoGL = new OffscreenCanvas(medida ? Number(medida[1]) : gl.ancho, medida ? Number(medida[2]) : gl.alto)
       m.specialHTMLTargets['!lienzo'] = lienzoGL
     }
-    const n = new Nucleo(m, nombre, lienzoGL)
+    // PlayStation con la tarjeta gráfica (v0.103.0). Sin WebGL 2, se queda el dibujo de siempre
+    let dibujo: DibujoPsx | null = null
+    if (nombre === 'psx' && extra[OPCION_ESCALA_PSX] && m._puchi_hd_pon && typeof OffscreenCanvas !== 'undefined') {
+      try {
+        dibujo = new DibujoPsx(Number(extra[OPCION_ESCALA_PSX]))
+        lienzoGL = dibujo.lienzo
+      } catch (e) {
+        console.warn(`PlayStation, sin dibujo con la tarjeta gráfica: ${(e as Error)?.message ?? e}`)
+      }
+    }
+    const n = new Nucleo(m, nombre, lienzoGL, dibujo)
     // Las opciones de la app, antes de iniciar el núcleo (v0.40.0): el puente guarda 64 y al iniciar el
     // núcleo apunta las suyas por defecto. La N64 declara 85 y la PlayStation 76: con las de la app
     // después, las que no estaban ya en la lista se perdían sin aviso (la de los sombreadores de la N64)
-    for (const [k, v] of Object.entries({ ...OPCIONES[nombre], ...extra })) n.opcion(k, v)
+    for (const [k, v] of Object.entries({ ...OPCIONES[nombre], ...extra })) if (k !== OPCION_ESCALA_PSX) n.opcion(k, v)
     m._pf_iniciar()
     // Si el iPhone se lleva la tarjeta gráfica (memoria, segundo plano), el núcleo seguiría dibujando en
     // un contexto muerto y la pantalla se quedaría en negro sin aviso: el siguiente fotograma falla con
@@ -810,6 +836,7 @@ export class Nucleo {
   }
 
   reiniciar(): void {
+    this.apuntando = false
     this.llamar(() => this.m._pf_reiniciar())
   }
 
@@ -862,15 +889,19 @@ export class Nucleo {
 
   /** False si no hay memoria */
   sacarFoto(i: number): boolean {
-    return this.llamar(() => this.m._puchi_foto_sacar!(i)) === 1
+    if (this.llamar(() => this.m._puchi_foto_sacar!(i)) !== 1) return false
+    this.dibujo?.sacarFoto(i)
+    return true
   }
 
   volverAFoto(i: number): void {
     if (this.llamar(() => this.m._puchi_foto_volver!(i)) !== 1) throw new Error('No se ha podido volver al momento del juego')
+    this.dibujo?.volverAFoto(i)
   }
 
   soltarFotos(): void {
     this.m._puchi_fotos_soltar?.()
+    this.dibujo?.soltarFotos()
   }
 
   /** Los fotogramas siguientes no se ven: el núcleo no prepara la imagen, solo dibuja */
@@ -922,6 +953,7 @@ export class Nucleo {
         trMs: Math.round(d('msTraducir')),
         trRegiones: total('vivas'),
         trKb: Math.round(total('kb')),
+        ...this.medidaDibujo(n),
         memMb: Math.round(this.m.HEAPU8.length / 1048576),
       }
     }
@@ -943,6 +975,17 @@ export class Nucleo {
       ...this.texturas?.medida(),
     }
   }
+
+  /** PlayStation con la tarjeta gráfica (v0.103.0), por fotograma: ms de repetir el dibujo, órdenes a WebGL y piezas */
+  private medidaDibujo(n: number): Record<string, number> {
+    const d = this.dibujo
+    if (!d) return {}
+    const antes = this.dibujoAntes
+    this.dibujoAntes = [this.msDibujar, d.dibujos, d.piezas]
+    const [ms, dibujos, piezas] = this.dibujoAntes.map((v, i) => (v - antes[i]) / n)
+    return { glMs: Math.round(ms * 100) / 100, glDibujos: Math.round(dibujos), glPiezas: Math.round(piezas), glEscala: d.escala }
+  }
+  private dibujoAntes = [0, 0, 0]
 
   /**
    * Nintendo 3DS (v0.89.0). Por fotograma: lo que tarda el dibujo, los triángulos y los dibujos; desde la última vez:
@@ -1011,7 +1054,7 @@ export class Nucleo {
 
   /** La imagen del último fotograma está en `lienzoGL` y no en la memoria del núcleo. */
   get imagenGL(): boolean {
-    return !!this.lienzoGL && this.m._pf_imagen_gl?.() === 1
+    return this.dibujo ? this.dibujo.nueva : !!this.lienzoGL && this.m._pf_imagen_gl?.() === 1
   }
 
   /** Toque en la imagen (Nintendo DS): x e y de 0 a 1 sobre todo el fotograma, o null al soltar. */
@@ -1029,7 +1072,30 @@ export class Nucleo {
     this.texturas?.poner()
     if (this.contextoPerdido) throw new Error('El iPhone ha retirado la tarjeta gráfica al juego. Vuelve a abrirlo para seguir donde lo dejaste.')
     this.hechos++
-    return this.llamar(() => this.resultado(this.m._pf_fotograma())) === 1
+    if (this.dibujo && !this.apuntando) {
+      this.m._puchi_hd_pon!(1)
+      this.apuntando = true
+    }
+    const hay = this.llamar(() => this.resultado(this.m._pf_fotograma())) === 1
+    if (this.dibujo) this.dibujar(this.dibujo)
+    return hay
+  }
+
+  /** Lo que el núcleo ha apuntado en este fotograma, a la tarjeta gráfica (v0.103.0) */
+  private dibujar(d: DibujoPsx): void {
+    const t0 = performance.now()
+    const p = this.m._puchi_hd_datos()
+    d.leer(new Uint32Array(this.m.HEAPU8.buffer, p, this.m._puchi_hd_largo()))
+    // Si algo no ha cabido, el fotograma siguiente empieza con la memoria de vídeo entera
+    if (this.m._puchi_hd_perdido()) this.apuntando = false
+    this.m._puchi_hd_vaciar()
+    this.msDibujar += performance.now() - t0
+  }
+  private msDibujar = 0
+
+  /** La imagen del lienzo ya se ha llevado a la pantalla: hasta la siguiente no hay otra */
+  imagenVista(): void {
+    if (this.dibujo) this.dibujo.nueva = false
   }
 
   get fps(): number {
@@ -1154,6 +1220,7 @@ export class Nucleo {
     if (!p) return false
     try {
       this.m.HEAPU8.set(datos, p)
+      this.apuntando = false
       return this.llamar(() => this.resultado(this.m._pf_cargar_estado(p, datos.byteLength))) === 1
     } finally {
       this.m._free(p)

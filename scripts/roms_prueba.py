@@ -514,9 +514,74 @@ PSX_AZUL = bytes.fromhex('ff00113c')
 PSX_AMARILLO = bytes.fromhex('ffff1134')
 
 
-def psx_exe(segundo: bool = False) -> bytes:
+# Tercer disco (v0.103.0): una escena con texturas, transparencias y figuras, para comparar el dibujo por software con el
+# de la tarjeta gráfica y para los packs de texturas. El programa es scripts/psx_dibujo.s; las listas, psx_escena
+PSX_DIBUJO = bytes.fromhex(
+    '801f103c141800ae0008083c01000835141808aec606083c60020835141808ae0407083c10000835141808ae0005083c141808ae0003083c141808ae0180113c'
+    '000431360e00110400000000259020027010088e0000000001000831fcff001100000000feff0824701008ae258840020300110400000000f5ff001000000000'
+    '0000298e040031261418088e00100a3c24400a01fcff0011000000000000288effff2925101808aef7ff2015040031260800e00300000000'
+)
+
+
+def psx_escena() -> bytes:
+    """Las dos listas de órdenes de la tarjeta gráfica: lo que se manda una vez y la escena de cada imagen."""
+    def xy(x: int, y: int) -> int:
+        return (x & 0xFFFF) | (y & 0xFFFF) << 16
+
+    def color(r: int, g: int, b: int) -> int:
+        return r | g << 5 | b << 10
+
+    def envio(x: int, y: int, w: int, h: int, puntos: list[int]) -> list[int]:
+        assert len(puntos) == w * h and w * h % 2 == 0
+        return [0xA0000000, xy(x, y), xy(w, h)] + [puntos[i] | puntos[i + 1] << 16 for i in range(0, w * h, 2)]
+
+    # Textura de 16 colores y 64 x 64 en (640, 0): un marco, un aspa y cuadros; el 0 no se dibuja
+    def cuatro(x: int, y: int) -> int:
+        if x < 4 or y < 4 or x > 59 or y > 59:
+            return 1
+        if abs(x - y) < 4 or abs(63 - x - y) < 4:
+            return 2
+        return 0 if (x - 32) ** 2 + (y - 32) ** 2 < 100 else 3 + (x // 8 + y // 8) % 4
+    una = [sum(cuatro(x * 4 + k, y) << k * 4 for k in range(4)) for y in range(64) for x in range(16)]
+    paleta = [0, color(31, 31, 31), color(31, 4, 4), color(4, 20, 8), color(6, 24, 10), color(4, 20, 8), color(8, 28, 12)] + [color(16, 16, 16)] * 9
+    # Textura de 256 colores y 64 x 64 en (704, 0): un degradado. La mitad de abajo, semitransparente si el dibujo lo pide
+    otra = [(y * 4 + (x * 2) // 16) | (y * 4 + (x * 2 + 1) // 16) << 8 for y in range(64) for x in range(32)]
+    paleta2 = [max(1, color(i // 8, 31 - i // 8, (i * 5) % 32)) | (0x8000 if i >= 128 else 0) for i in range(256)]
+    una_vez = envio(640, 0, 16, 64, una) + envio(0, 480, 16, 1, paleta) + envio(704, 0, 32, 64, otra) + envio(0, 481, 256, 1, paleta2)
+    p1, p2, p3 = 10, 11 | 1 << 7, 8 | 2 << 7  # páginas: 16 colores en 640, 256 en 704 y color directo en 512
+    cl1, cl2 = 480 << 6, 481 << 6
+
+    def cuadro(orden: int, luz: int, x: int, y: int, w: int, h: int, pagina: int, paleta: int, lado: int = 64) -> list[int]:
+        return [orden << 24 | luz, xy(x, y), paleta << 16, xy(x + w, y), pagina << 16 | lado, xy(x, y + h), lado << 8, xy(x + w, y + h), lado << 8 | lado]
+    zona = [0xE3000000, 0xE4000000 | 319 | 239 << 10, 0xE5000000]
+    escena = [
+        0xE1000400, 0xE2000000, 0xE6000000, *zona,
+        0x02602010, 0, xy(320, 240),
+        # A su tamaño, ampliada al doble y con luz
+        *cuadro(0x2D, 0x808080, 16, 16, 64, 64, p1, cl1),
+        *cuadro(0x2D, 0x808080, 96, 16, 128, 128, p1, cl1),
+        *cuadro(0x2C, 0x4080FF, 16, 96, 64, 64, p2, cl2),
+        # Girada: aquí se nota la resolución
+        0x2D808080, xy(270, 20), cl1 << 16, xy(310, 60), p1 << 16 | 64, xy(230, 60), 64 << 8, xy(270, 100), 64 << 8 | 64,
+        # Semitransparentes: a medias, sumando y restando
+        0xE1000400, 0x22FF8040, xy(100, 120), xy(200, 100), xy(150, 200),
+        0xE1000420, 0x62404040, xy(20, 170), xy(60, 40),
+        0xE1000440, 0x62604020, xy(60, 180), xy(60, 40),
+        *cuadro(0x2E, 0x808080, 236, 110, 64, 64, p2 | 1 << 5, cl2),
+        # Con un color por vértice, y líneas
+        0x300000FF, xy(140, 230), 0x0000FF00, xy(180, 170), 0x00FF0000, xy(220, 230),
+        0x40FFFFFF, xy(10, 235), xy(130, 220), 0x5000FFFF, xy(230, 235), 0x00FF00FF, xy(310, 180),
+        # Dibujado fuera de la pantalla y usado como textura
+        0xE3000000 | 512, 0xE4000000 | 575 | 63 << 10, 0xE5000000 | 512,
+        0x02004000, xy(512, 0), xy(64, 64), 0x2000FFFF, xy(4, 4), xy(60, 8), xy(20, 60),
+        *zona, *cuadro(0x2D, 0x808080, 246, 184, 48, 48, p3, 0),
+    ]
+    return b''.join(n.to_bytes(4, 'little') for lista in (una_vez, escena) for n in [len(lista), *lista])
+
+
+def psx_exe(segundo: bool = False, dibujo: bool = False) -> bytes:
     """Ejecutable de PlayStation: cabecera de 2 KB y el código, en bloques de 2 KB."""
-    codigo = PSX_CODIGO
+    codigo = PSX_DIBUJO.ljust(0x400, b'\0') + psx_escena() if dibujo else PSX_CODIGO
     if segundo:
         assert codigo.count(PSX_AZUL) == 1
         codigo = codigo.replace(PSX_AZUL, PSX_AMARILLO)
@@ -549,9 +614,9 @@ def _registro(nombre: bytes, sector: int, tam: int, carpeta: bool) -> bytes:
     return bytes(r)
 
 
-def psx_iso(segundo: bool = False) -> bytes:
+def psx_iso(segundo: bool = False, dibujo: bool = False) -> bytes:
     """CD de datos en ISO 9660 (sectores de 2 KB) con SYSTEM.CNF y PSX.EXE en la raíz."""
-    exe = psx_exe(segundo)
+    exe = psx_exe(segundo, dibujo)
     cnf = b'BOOT = cdrom:\\PSX.EXE;1\r\nTCB = 4\r\nEVENT = 10\r\nSTACK = 801FFFF0\r\n'
     RAIZ, CNF, EXE = 20, 21, 22
     total = EXE + len(exe) // 2048 + 8
@@ -591,10 +656,10 @@ def _bcd(n: int) -> int:
     return (n // 10) << 4 | n % 10
 
 
-def psx_bin(segundo: bool = False) -> bytes:
+def psx_bin(segundo: bool = False, dibujo: bool = False) -> bytes:
     """El CD como imagen de 2352 bytes por sector (modo 2, forma 1), como las copias en BIN y CUE.
     Sin códigos de corrección, que el emulador no comprueba."""
-    iso = psx_iso(segundo)
+    iso = psx_iso(segundo, dibujo)
     salida = bytearray()
     for lba in range(len(iso) // 2048):
         m, resto = divmod(lba + 150, 75 * 60)
@@ -1705,6 +1770,7 @@ def main() -> None:
     (SALIDA / 'prueba-psx.bin').write_bytes(psx_bin())
     (SALIDA / 'prueba-psx.cue').write_text(PSX_CUE, newline='')
     (SALIDA / 'prueba-psx-2.bin').write_bytes(psx_bin(segundo=True))
+    (SALIDA / 'prueba-psx-dibujo.bin').write_bytes(psx_bin(dibujo=True))
     # El mismo CD en CHD (comprimido), con chdman (de MAME), si está instalado
     if shutil.which('chdman'):
         chd = SALIDA / 'prueba-psx.chd'

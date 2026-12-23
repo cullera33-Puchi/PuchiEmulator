@@ -42,10 +42,37 @@ export function factorPsx(v: ResolucionPsx | string | undefined): ResolucionPsx 
   return (FACTORES_PSX as readonly string[]).includes(v ?? '') ? (v as ResolucionPsx) : '1'
 }
 
-/** Opción del núcleo de PlayStation para la resolución: de x1,25 en adelante dibuja al doble */
-export function opcionesPsx(v: ResolucionPsx | string | undefined): Record<string, string> {
-  return { pcsx_rearmed_neon_enhancement_enable: factorPsx(v) === '1' ? 'disabled' : 'enabled' }
+/**
+ * Dibujo de PlayStation (v0.103.0): «procesador», el de siempre, o «grafica», repetido con WebGL 2 a más resolución
+ * (`dibujoPsx.ts`). El juego sigue viendo el de siempre, a x1
+ */
+export type DibujoDePsx = 'procesador' | 'grafica'
+export const ESCALAS_PSX = ['1', '2', '3', '4'] as const
+export type EscalaPsx = (typeof ESCALAS_PSX)[number]
+
+/** La escala del dibujo con la tarjeta gráfica (lo que no se reconoce, x2) */
+export function escalaPsx(v: EscalaPsx | string | undefined): EscalaPsx {
+  return (ESCALAS_PSX as readonly string[]).includes(v ?? '') ? (v as EscalaPsx) : '2'
 }
+
+/** No es una opción de PCSX: la lee `Nucleo.cargar` para crear el dibujo */
+export const OPCION_ESCALA_PSX = 'psx-escala'
+
+interface AjustesPsx {
+  dibujoPsx?: DibujoDePsx | string
+  escalaPsx?: EscalaPsx | string
+  resolucionPsx?: ResolucionPsx | string
+}
+const conGrafica = (c: AjustesPsx) => c.dibujoPsx === 'grafica'
+
+/** Opciones del núcleo para la resolución. Por software, de x1,25 en adelante dibuja al doble; con la tarjeta gráfica, a x1 */
+export function opcionesPsx(c: AjustesPsx): Record<string, string> {
+  if (conGrafica(c)) return { pcsx_rearmed_neon_enhancement_enable: 'disabled', [OPCION_ESCALA_PSX]: escalaPsx(c.escalaPsx) }
+  return { pcsx_rearmed_neon_enhancement_enable: factorPsx(c.resolucionPsx) === '1' ? 'disabled' : 'enabled' }
+}
+
+/** Para saber si hay que reabrir el juego y para el registro: «grafica-x3» o «x1,5» */
+export const clavePsx = (c: AjustesPsx): string => (conGrafica(c) ? `grafica-${etiquetaFactor(escalaPsx(c.escalaPsx))}` : etiquetaFactor(factorPsx(c.resolucionPsx)))
 
 /**
  * Cuánto reduce el hilo la imagen doble de PlayStation antes de mandarla a la pantalla (v0.51.8): 1 con
@@ -56,6 +83,12 @@ export function opcionesPsx(v: ResolucionPsx | string | undefined): Record<strin
 export function reduccionPsx(v: ResolucionPsx | string | undefined): number {
   const f = Number(factorPsx(v))
   return f > 1 && f < 2 ? f / 2 : 1
+}
+
+/** La medida con la tarjeta gráfica, para Ajustes */
+export function medidaEscalaPsx(v: EscalaPsx | string | undefined): string {
+  const f = Number(escalaPsx(v))
+  return f === 1 ? '320 x 240, la de la consola' : `${320 * f} x ${240 * f}, también en los juegos en 2D`
 }
 
 /** La medida de la imagen de PlayStation, para Ajustes */

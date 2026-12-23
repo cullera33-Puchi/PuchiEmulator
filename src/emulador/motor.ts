@@ -412,6 +412,7 @@ export class Motor {
     if (gl) {
       if (!this.glNuevo || !this.nucleo.imagenGL) return null
       this.glNuevo = false
+      this.nucleo.imagenVista?.()
       return { imagen: gl.transferToImageBitmap(), ancho: gl.width, alto: gl.height }
     }
     const v = this.video()
@@ -478,7 +479,7 @@ export class Motor {
           unico = null
           if (lento) adelantoLento = this.adelantoNoLlega = true
         }
-        if (hay) hayImagen = true
+        if (hay) hayImagen = this.glNuevo = true
         if (!p.sinSonido) muestras = this.juntarSonido(sonido, muestras)
         continue
       }

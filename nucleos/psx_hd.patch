@@ -1,0 +1,89 @@
+--- a/plugins/gpulib/gpu.c
++++ b/plugins/gpulib/gpu.c
+@@ -14,6 +14,7 @@
+ 
+ #include "gpu.h"
+ #include "gpu_timing.h"
++#include "Hd.h" /* PuchiEmulator (nucleos/psx): apuntes para dibujar con WebGL */
+ #include "gpu_async.h"
+ #include "../../libpcsxcore/gpu.h" // meh
+ #include "../../frontend/plugin_lib.h"
+@@ -92,6 +93,7 @@
+   renderer_sync_ecmds(gpu->ex_regs);
+   renderer_notify_screen_change(&gpu->screen);
+   gpu_async_sync_ecmds(gpu);
++  puchi_hd_lista(gpu->ex_regs + 1, 6);
+ }
+ 
+ static noinline void update_width(struct psx_gpu *gpu)
+@@ -619,6 +621,7 @@
+     if (!is_async)
+       renderer_update_caches(gpu->dma_start.x, gpu->dma_start.y,
+                              gpu->dma_start.w, gpu->dma_start.h, 0);
++    puchi_hd_envio(gpu->vram, gpu->dma_start.x, gpu->dma_start.y, gpu->dma_start.w, gpu->dma_start.h);
+   }
+   if (gpu->gpu_state_change)
+     gpu->gpu_state_change(PGS_VRAM_TRANSFER_END, 0);
+@@ -686,6 +689,7 @@
+   }
+ 
+   renderer_update_caches(dx, dy, w, h, 0);
++  puchi_hd_copia(params[1], params[2], params[3]);
+   return 4;
+ }
+ 
+@@ -894,9 +898,11 @@
+                cycles_sum, cycles_last, &cmd, &vram_dirty);
+     }
+     else {
++      const int desde = pos;
+       pos += renderer_do_cmd_list(data + pos, count - pos, gpu->ex_regs,
+                cycles_sum, cycles_last, &cmd);
+       vram_dirty = 1;
++      puchi_hd_lista(data + desde, pos - desde);
+     }
+ 
+     if (cmd == -1)
+@@ -1114,6 +1120,15 @@
+   return 1;
+ }
+ 
++/* PuchiEmulator (nucleos/psx): empezar a apuntar, o hacerlo de nuevo tras cambiar la memoria de vídeo de golpe */
++void puchi_hd_activar(int si)
++{
++  puchi_hd = si;
++  if (si)
++    renderer_flush_queues();
++  puchi_hd_todo(gpu.vram, gpu.ex_regs);
++}
++
+ /* PuchiEmulator (nucleos/psx_tele.patch): los fotogramas que se rehacen y no se ven no preparan la imagen */
+ int puchi_sin_imagen;
+ 
+--- a/plugins/gpulib/vout_pl.c
++++ b/plugins/gpulib/vout_pl.c
+@@ -12,6 +12,7 @@
+ #include <string.h>
+ #include "gpu.h"
+ #include "../../frontend/plugin_lib.h"
++#include "Hd.h" /* PuchiEmulator (nucleos/psx) */
+ 
+ static const struct rearmed_cbs *cbs;
+ 
+@@ -90,6 +91,8 @@
+     return 0;
+ 
+   check_mode_change(gpu, 0);
++  puchi_hd_pantalla(0, x, y, w, h, gpu->screen.hres, gpu->state.screen_centering_type == C_BORDERLESS ? gpu->screen.h : gpu->screen.vres,
++      src_x + src_x2, src_y, bpp == 24);
+   if (gpu->state.enhancement_active) {
+     if (!gpu->state.enhancement_was_active)
+       return 0; // buffer not ready yet
+@@ -124,6 +127,7 @@
+     h *= 2;
+   }
+   cbs->pl_vout_flip(NULL, 0, !!(gpu->status & PSX_GPU_STATUS_RGB24), 0, 0, w, h, 0);
++  puchi_hd_pantalla(1, 0, 0, gpu->screen.hres, gpu->screen.vres, gpu->screen.hres, gpu->screen.vres, 0, 0, 0);
+ }
+ 
+ long GPUopen(unsigned long *disp, char *cap, char *cfg)

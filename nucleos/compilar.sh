@@ -259,6 +259,8 @@ compilar_psx() {
 	# Traductor propio del procesador a WebAssembly (v0.99.0, nucleos/psx): los enganches en PCSX van en el
 	# parche, junto con las sumas del GTE sin comprobar lo que no puede desbordarse
 	git -C "$TRABAJO/psx" apply "$RAIZ/nucleos/psx_traductor.patch"
+	# Dibujo con WebGL (v0.103.0, nucleos/psx/Hd.*): PCSX apunta lo que recibe su tarjeta gráfica y la app lo repite
+	git -C "$TRABAJO/psx" apply "$RAIZ/nucleos/psx_hd.patch"
 	sed -i "s|^\(\s*\)CFLAGS += -sUSE_ZLIB=1|\1CFLAGS += -I$TRABAJO/zlib|; s|^\(\s*\)EXTRA_LDFLAGS += -sUSE_ZLIB=1||" "$TRABAJO/psx/Makefile.libretro"
 	(cd "$TRABAJO/psx" && emmake make -f Makefile.libretro platform=emscripten clean >/dev/null &&
 		emmake make -f Makefile.libretro platform=emscripten CFLAGS_OPT="-O3 $OPTIMIZACION -I$RAIZ/nucleos/psx" -j"$(nproc)" >/dev/null)
@@ -269,8 +271,9 @@ compilar_psx() {
 	em++ -O3 -fno-exceptions -fno-rtti ${PUCHI_PSX_DIAG:+-DPUCHI_PSX_DIAG} $incluir -c "$RAIZ/nucleos/psx/Traductor.cpp" -o "$TRABAJO/psx_traductor.o"
 	emcc -O3 $incluir -c "$RAIZ/nucleos/psx/gte_nf.c" -o "$TRABAJO/psx_gte_nf.o"
 	emcc -O3 $incluir -c "$RAIZ/nucleos/psx/Foto.c" -o "$TRABAJO/psx_foto.o"
+	emcc -O3 $incluir -c "$RAIZ/nucleos/psx/Hd.c" -o "$TRABAJO/psx_hd.o"
 	ENLACE_EXTRA="-lworkerfs.js -sALLOW_TABLE_GROWTH=1" \
-		enlazar psx em++ "$TRABAJO/psx_traductor.o" "$TRABAJO/psx_gte_nf.o" "$TRABAJO/psx_foto.o" "$TRABAJO/psx_libretro.a" "$TRABAJO/zlib.a"
+		enlazar psx em++ "$TRABAJO/psx_traductor.o" "$TRABAJO/psx_gte_nf.o" "$TRABAJO/psx_foto.o" "$TRABAJO/psx_hd.o" "$TRABAJO/psx_libretro.a" "$TRABAJO/zlib.a"
 }
 
 compilar_fbneo() {

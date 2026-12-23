@@ -3,7 +3,7 @@
  * los cambios son solo para ese juego y solo salen las opciones de su consola; en Ajustes, son los
  * de por defecto para los juegos que no tienen los suyos.
  */
-import { etiquetaFactor, factor3ds, FACTORES_3DS, FACTORES_DC, FACTORES_GC, FACTORES_N64, FACTORES_PSP, FACTORES_PSX, factorDc, factorGc, factorN64, factorPsp, factorPsx, medida3ds, medidaDc, medidaGc, medidaN64, medidaPsp, medidaPsx, type FactorN64, type Resolucion3ds, type ResolucionDc, type ResolucionGc, type ResolucionPsp, type ResolucionPsx } from '../lib/resolucion'
+import { ESCALAS_PSX, escalaPsx, etiquetaFactor, factor3ds, FACTORES_3DS, FACTORES_DC, FACTORES_GC, FACTORES_N64, FACTORES_PSP, FACTORES_PSX, factorDc, factorGc, factorN64, factorPsp, factorPsx, medida3ds, medidaDc, medidaGc, medidaN64, medidaEscalaPsx, medidaPsp, medidaPsx, type EscalaPsx, type FactorN64, type Resolucion3ds, type ResolucionDc, type ResolucionGc, type ResolucionPsp, type ResolucionPsx } from '../lib/resolucion'
 import { cambiarAjustes, useAjustes } from '../lib/ajustes'
 import { CLAVES_PANTALLA, cambiarMandoJuego, controlesDe, tieneControlesPropios, usarControlesGenerales, type ControlesMando } from '../lib/mandoJuego'
 import type { PackGuardado } from '../lib/almacen'
@@ -121,14 +121,39 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
           <>
             <div className="separador" />
             <div className="fila flex-col items-stretch gap-2 py-3">
-              <span>Resolución de PlayStation</span>
+              <span>Dibujo de PlayStation</span>
               <Segmentado
-                etiqueta="Resolución de PlayStation"
-                valor={factorPsx(a.resolucionPsx)}
-                opciones={FACTORES_PSX.map((f) => [f, etiquetaFactor(f)] as [ResolucionPsx, string])}
-                alCambiar={(v) => cambiar({ resolucionPsx: v })}
+                etiqueta="Dibujo de PlayStation"
+                valor={a.dibujoPsx === 'grafica' ? 'grafica' : 'procesador'}
+                opciones={[
+                  ['procesador', 'El de siempre'],
+                  ['grafica', 'En alta resolución'],
+                ]}
+                alCambiar={(v) => cambiar({ dibujoPsx: v })}
               />
-              <span className="texto-13 text-zinc-500">{medidaPsx(a.resolucionPsx)}</span>
+              {a.dibujoPsx === 'grafica' && (
+                <span className="texto-13 text-zinc-500">En pruebas: la tarjeta gráfica del iPhone repite el dibujo con más detalle. Si algo se ve mal en un juego, vuelve al de siempre</span>
+              )}
+            </div>
+            <div className="separador" />
+            <div className="fila flex-col items-stretch gap-2 py-3">
+              <span>Resolución de PlayStation</span>
+              {a.dibujoPsx === 'grafica' ? (
+                <Segmentado
+                  etiqueta="Resolución de PlayStation"
+                  valor={escalaPsx(a.escalaPsx)}
+                  opciones={ESCALAS_PSX.map((f) => [f, etiquetaFactor(f)] as [EscalaPsx, string])}
+                  alCambiar={(v) => cambiar({ escalaPsx: v })}
+                />
+              ) : (
+                <Segmentado
+                  etiqueta="Resolución de PlayStation"
+                  valor={factorPsx(a.resolucionPsx)}
+                  opciones={FACTORES_PSX.map((f) => [f, etiquetaFactor(f)] as [ResolucionPsx, string])}
+                  alCambiar={(v) => cambiar({ resolucionPsx: v })}
+                />
+              )}
+              <span className="texto-13 text-zinc-500">{a.dibujoPsx === 'grafica' ? medidaEscalaPsx(a.escalaPsx) : medidaPsx(a.resolucionPsx)}</span>
             </div>
             <div className="separador" />
             <div className="fila justify-between">

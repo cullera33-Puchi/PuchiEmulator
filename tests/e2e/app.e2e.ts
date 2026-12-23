@@ -3595,6 +3595,61 @@ test('PlayStation de x1,25 a x1,75: dibuja al doble y el hilo reduce la imagen (
   expect(await abierto()).toContain('"reabierto":true')
 })
 
+test('PlayStation en alta resolución: el dibujo con la tarjeta gráfica sale como el de siempre, a x1 y a x3, y tras cargar un estado (v0.103.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_OPFS)
+  test.setTimeout(120_000)
+  await page.goto('/')
+  await selector(page).setInputFiles(rom('prueba-psx-dibujo.bin'))
+  await expect(page.getByText(/añadido|ya estaba/i)).toBeVisible({ timeout: 15_000 })
+  await entrar(page, 'PlayStation')
+  await page.getByRole('button', { name: /prueba-psx-dibujo, PlayStation/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
+  // Puntos de la escena (scripts/roms_prueba.py, psx_escena), en la medida de la consola y lejos de los bordes: fondo,
+  // textura de 16 colores (marco, aspa, cuadro y hueco), la misma ampliada, la de 256, mezclas a medias, sumando y
+  // restando, color por vértice y una figura dibujada fuera de la pantalla y usada como textura
+  const PUNTOS = [[5, 5], [18, 40], [30, 30], [50, 24], [48, 48], [100, 80], [130, 50], [160, 40], [60, 24], [40, 110], [40, 150], [150, 125], [150, 160], [30, 180], [70, 190], [100, 215], [250, 120], [250, 165], [160, 222], [180, 180], [260, 195], [286, 224], [270, 60]]
+  const colores = () =>
+    page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement, puntos) => {
+      const g = c.getContext('2d')!
+      return puntos.map(([x, y]) => [...g.getImageData(Math.floor(((x + 0.5) * c.width) / 320), Math.floor(((y + 0.5) * c.height) / 240), 1, 1).data.slice(0, 3)])
+    }, PUNTOS)
+  const medida = () => page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => `${c.width}x${c.height}`)
+  const blanco = async () => (await colores())[1].every((v) => v > 240)
+  await expect.poll(blanco, { timeout: 15_000 }).toBe(true)
+  const deSiempre = await colores()
+  // Que los puntos digan algo: muchos colores distintos
+  expect(new Set(deSiempre.map(String)).size).toBeGreaterThan(14)
+  const distintos = async () => {
+    const ahora = await colores()
+    return PUNTOS.filter((_, i) => ahora[i].some((v, j) => Math.abs(v - deSiempre[i][j]) > 12)).map((p, k) => `${p} (${k})`)
+  }
+  const elegir = async (escala: string) => {
+    await page.getByRole('button', { name: 'Menú' }).click()
+    await page.getByRole('button', { name: /^Pantalla/ }).click()
+    await page.getByRole('radiogroup', { name: 'Dibujo de PlayStation' }).getByRole('radio', { name: 'En alta resolución' }).click()
+    await page.getByRole('radiogroup', { name: 'Resolución de PlayStation' }).getByRole('radio', { name: escala, exact: true }).click()
+    await page.getByRole('button', { name: 'Volver al menú' }).click()
+    await page.getByRole('button', { name: 'Seguir jugando' }).click()
+  }
+  await elegir('x3')
+  await expect.poll(medida, { timeout: 30_000 }).toBe('960x720')
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
+  await expect.poll(distintos, { timeout: 15_000 }).toEqual([])
+  const de = (m: string) => page.evaluate((m) => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === m).pop()?.x ?? '{}', m)
+  expect(JSON.parse(await de('Juego abierto'))).toMatchObject({ resolucion: 'grafica-x3', reabierto: true })
+  await expect.poll(() => de('Rendimiento'), { timeout: 25_000 }).toContain('"glEscala":3')
+  // Un estado guardado vuelve con la imagen entera
+  await page.getByRole('button', { name: 'Guardar rápido' }).click()
+  await expect(page.getByText('Guardado rápido', { exact: true })).toBeVisible({ timeout: 15_000 })
+  await page.getByRole('button', { name: 'Cargar rápido' }).click()
+  await expect(page.getByText('Guardado rápido cargado')).toBeVisible({ timeout: 15_000 })
+  await expect.poll(distintos, { timeout: 15_000 }).toEqual([])
+  await elegir('x1')
+  await expect.poll(medida, { timeout: 30_000 }).toBe('320x240')
+  await expect.poll(distintos, { timeout: 15_000 }).toEqual([])
+  expect(await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')).not.toContain('El emulador ha fallado')
+})
+
 test('PlayStation: el .sbi de LibCrypt va con su disco, también añadido después (v0.51.5)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_OPFS)
   await page.goto('/')
@@ -4824,7 +4879,7 @@ async function medidasDeLaPartida(page: Page) {
   return medida()
 }
 
-test('jugar en la tele: PlayStation con la imagen adelantada por una sola consola, a x1,5, con palancas, dos discos y la tarjeta de memoria (v0.92.0 y v0.99.1)', async ({ page, browserName }) => {
+for (const grafica of [false, true]) test(`jugar en la tele: PlayStation con la imagen adelantada por una sola consola, ${grafica ? 'en alta resolución a x2 (v0.103.0)' : 'a x1,5'}, con palancas, dos discos y la tarjeta de memoria (v0.92.0 y v0.99.1)`, async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_OPFS)
   test.setTimeout(120_000)
   const { poner, pulsar, atajo, ejes } = await mandoSimulado(page)
@@ -4832,8 +4887,8 @@ test('jugar en la tele: PlayStation con la imagen adelantada por una sola consol
   // Un ordenador de pruebas cargado puede no llegar a la velocidad del juego: aquí se adelanta igual
   await page.addInitScript(() => localStorage.setItem('puchiemulator-tele-sin-limite', '1'))
   await page.addInitScript(
-    (id) => localStorage.setItem('puchiemulator-ajustes', JSON.stringify({ bienvenidaVista: true, coloresConsola: false, ultimaCopia: Date.now(), resolucionPsx: '1.5', mandos: { [id]: { palancas: true } }, tele: { activo: true, imagenMs: 100, sonidoMs: 0 } })),
-    id,
+    ({ id, grafica }) => localStorage.setItem('puchiemulator-ajustes', JSON.stringify({ bienvenidaVista: true, coloresConsola: false, ultimaCopia: Date.now(), resolucionPsx: '1.5', dibujoPsx: grafica ? 'grafica' : 'procesador', escalaPsx: '2', mandos: { [id]: { palancas: true } }, tele: { activo: true, imagenMs: 100, sonidoMs: 0 } })),
+    { id, grafica },
   )
   await page.setViewportSize({ width: 874, height: 402 })
   await page.goto('/')
@@ -4852,7 +4907,7 @@ test('jugar en la tele: PlayStation con la imagen adelantada por una sola consol
   expect(await registro()).toContain('\\"unaConsola\\":true')
   // Dibujada al doble y reducida, también la imagen adelantada
   const medida = () => page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => `${c.width}x${c.height}`)
-  await expect.poll(medida).toBe('480x360')
+  await expect.poll(medida).toBe(grafica ? '640x480' : '480x360')
 
   // El botón de arriba (triángulo) y las palancas: cada cosa se ve, y al soltar vuelve el azul
   await page.waitForTimeout(1500)

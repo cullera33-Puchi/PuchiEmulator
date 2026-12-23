@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.103.0",
+    "fecha": "23/12/2026",
+    "cambios": [
+      "PlayStation en alta resolución, en pruebas: en Menú, Pantalla, «Dibujo de PlayStation», elige «En alta resolución», de x1 a x4. Cada juego lo guarda por separado.",
+      "Lo dibuja la tarjeta gráfica del iPhone: los bordes de las figuras en 3D quedan lisos. Las texturas siguen siendo las del juego.",
+      "Es el paso previo a los packs de texturas en HD, como el de Xenogears, que aún no se pueden poner.",
+      "Si un juego se ve mal o va peor, vuelve a «El de siempre». Tus partidas y estados valen con los dos."
+    ]
+  },
+  {
     "version": "0.102.0",
     "fecha": "23/12/2026",
     "cambios": [
