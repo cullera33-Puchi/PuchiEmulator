@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.106.0",
+    "fecha": "23/12/2026",
+    "cambios": [
+      "PlayStation 2: Kingdom Hearts II (versión americana y japonesa) ya no se para en el jefe del nivel de Tron.",
+      "PlayStation 2: menos trabajo y menos calor en los juegos que esperan a la pantalla, y arreglado un posible cuelgue.",
+      "GameCube: menos trabajo para el procesador y menos memoria al cambiar de circuito o de zona.",
+      "GameCube: corregidos fallos poco frecuentes en el tiempo de la consola y en algunos datos del juego."
+    ]
+  },
+  {
     "version": "0.105.0",
     "fecha": "23/12/2026",
     "cambios": [

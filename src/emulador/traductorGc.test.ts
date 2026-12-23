@@ -545,6 +545,71 @@ describe('reanudación por función (GameCube, v0.81.13)', () => {
   })
 })
 
+describe('la parte lenta de un tramo (GameCube, v0.106.0)', () => {
+  it('una variable que se copia conserva su valor aunque un puntero de antes sea nulo o del hardware', async () => {
+    for (const puntero of [0, 0xcc002000, 0x80005020]) {
+      const { GC, memoria, dv, env } = await entornoDePrueba()
+      const dol = dolCon([
+        0x3ca08000, // lis r5,0x8000
+        0x80655000, // lwz r3,0x5000(r5): el puntero
+        0x80830000, // lwz r4,0(r3)
+        0x80c55010, // lwz r6,0x5010(r5): la variable
+        0x80e40004, // lwz r7,4(r4)
+        0x90c55014, // stw r6,0x5014(r5): su copia
+        0x48000000, // b .
+      ])
+      const u8 = new Uint8Array(memoria.buffer)
+      GC.entorno.cargarDol(dol, u8.subarray(0x100000, 0x100000 + 0x2000000))
+      dv.setUint32(0x105000, puntero)
+      dv.setUint32(0x105010, 0x12345678)
+      const tr = GC.traductor.traducir(GC.entorno.imagen(dol), { dolphin: true })
+      const x = new WebAssembly.Instance(new WebAssembly.Module(tr.bytes), { env } as WebAssembly.Imports).exports as Record<string, any>
+      GC.traductor.ponerEnMapa(memoria, tr.mapa)
+      dv.setInt32(0x80000 + GC.gen.M.DC, 20000, true)
+      x.correr(0x80003100)
+      expect(dv.getUint32(0x105014).toString(16)).toBe('12345678')
+    }
+  })
+
+  it('un evento programado al escribir en el hardware acorta la cuenta sin que se pierda tiempo de la consola', async () => {
+    const { GC, memoria, dv, env, r } = await entornoDePrueba()
+    dv.setBigInt64(0x40000, 1_000_000n, true)
+    dv.setInt32(0x40008, 20000, true)
+    dv.setBigUint64(0x40010, 0n, true)
+    dv.setBigUint64(0x40018, 0n, true)
+    GC.gen.ponerBases({ reloj: 0x40000 })
+    try {
+      const DC = 0x80000 + GC.gen.M.DC
+      // Como Dolphin con un evento a 1.000 ciclos (CoreTiming::ForceExceptionCheck): lo que quita de la cuenta, lo
+      // quita también de la rebanada
+      const mmioE = () => {
+        const quedan = dv.getInt32(DC, true)
+        dv.setInt32(0x40008, dv.getInt32(0x40008, true) - (quedan - 1000), true)
+        dv.setInt32(DC, 1000, true)
+      }
+      const dol = dolCon([
+        0x3ca0cc00, // lis r5,0xcc00
+        0x7c6c42e6, // mftb r3
+        0x90056800, // stw r0,0x6800(r5)
+        0x7c8c42e6, // mftb r4
+        0x48000000, // b .
+      ])
+      const u8 = new Uint8Array(memoria.buffer)
+      GC.entorno.cargarDol(dol, u8.subarray(0x100000, 0x100000 + 0x2000000))
+      const tr = GC.traductor.traducir(GC.entorno.imagen(dol), { dolphin: true })
+      const x = new WebAssembly.Instance(new WebAssembly.Module(tr.bytes), { env: { ...env, mmioE } } as WebAssembly.Imports).exports as Record<string, any>
+      GC.traductor.ponerEnMapa(memoria, tr.mapa)
+      dv.setInt32(DC, 20000, true)
+      x.correr(0x80003100)
+      // La hora no salta (antes, 1.583 ticks: los 19.000 ciclos que se perdían entre 12) y la cuenta es la del evento
+      expect(Math.abs((r(4) >>> 0) - (r(3) >>> 0))).toBeLessThanOrEqual(1)
+      expect(dv.getInt32(DC, true)).toBeLessThanOrEqual(1000)
+    } finally {
+      GC.gen.ponerBases({ reloj: 0 })
+    }
+  })
+})
+
 describe('caché bloqueada y tubería de órdenes en el código traducido (GameCube, v0.81.13)', () => {
   it('lee y escribe la caché en 0xE0000000 y llena la tubería en 0xCC008000 sin pasar por Dolphin', async () => {
     const { GC, memoria, dv, env, lecturasHw, r } = await entornoDePrueba()

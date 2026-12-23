@@ -23,6 +23,7 @@ namespace PuchiEe
 		T_NORMAL,
 		T_PLAY,		//lo hace Play! con su traducción
 		T_ESPERA,	//bucle de espera: el procesador queda inactivo al acabarlo
+		T_EXACTO,	//con ADD.S y SUB.S exactas (GameConfig.xml): uno normal con otras instrucciones (PreparaBloque)
 	};
 
 	struct Region;
@@ -33,6 +34,7 @@ namespace PuchiEe
 		u32 ini = 0;		//dirección física
 		u32 virt = 0;		//la del programa
 		u32 n = 0;		//instrucciones
+		u32 finEspera = 0;	//una espera de dos bloques: hasta dónde llega el segundo
 		Tipo tipo = T_NORMAL;
 		bool enCola = false;
 		s16 salto = -1;		//posición del salto, si acaba en uno con hueco
@@ -45,6 +47,8 @@ namespace PuchiEe
 		u8 cuantosDestinos = 0;
 
 		u32 Fin() const { return ini + n * 4; }
+		//Hasta dónde depende de lo que hay en la memoria
+		u32 Alcance() const { return finEspera ? finEspera : Fin(); }
 	};
 
 	struct Region

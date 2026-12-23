@@ -6927,7 +6927,12 @@ test.describe('GameCube con la tarjeta gráfica lenta', () => {
     await expect.poll(async () => (await rastro()).some((r) => r.paso === 'campo'), { timeout: 30_000 }).toBe(true)
     const pasos = await rastro()
     // El arranque, paso a paso, y antes del primer campo
-    expect(pasos.map((r) => r.paso).slice(0, 3)).toEqual(['consola', 'dibujo', 'lista'])
+    expect(pasos.map((r) => r.paso).slice(0, 4)).toEqual(['consola', 'consola preparada', 'dibujo', 'lista'])
+    // Lo que tarda cada parte, y cada paso con su hora: van hacia delante (v0.106.0)
+    const antesDelCampo = pasos.slice(0, pasos.findIndex((r) => r.paso === 'campo')).map((r) => r.paso)
+    expect(antesDelCampo).toEqual(expect.arrayContaining(['dibujo preparado', 'juego cargado']))
+    const horas = pasos.filter((r) => ['consola preparada', 'dibujo', 'dibujo preparado', 'juego cargado'].includes(r.paso)).map((r) => r.ms)
+    expect(horas).toEqual([...horas].sort((a, b) => a - b))
     const campo = pasos.find((r) => r.paso === 'campo')
     expect(campo.listaSombreadores).toBeGreaterThanOrEqual(3)
     expect(campo.msListaSombreadores).toBeLessThan(4000)

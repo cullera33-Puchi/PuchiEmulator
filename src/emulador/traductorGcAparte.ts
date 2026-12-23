@@ -14,10 +14,13 @@
  */
 import type { MensajeAlTraductor, MensajeDelTraductor, PeticionModulo, TrozoRam } from './traductorGc.worker'
 import {
+  Casillas,
+  casillaDe,
   claveModulo,
   entornoDolphin,
   modulosEnRam,
   ponerEnMapa,
+  porCasilla,
   prepararTraductor,
   sumaTexto,
   textoCambiado,
@@ -92,17 +95,6 @@ export interface OpcionesAparte {
   alAviso?: (paso: string, datos: Record<string, number | string>) => void
 }
 
-const leer32 = (h: Uint32Array, i: number) => h[i]
-
-/** La casilla del mapa de Dolphin para una dirección (0, ninguna) */
-function casillaDe(m: ModuloAparte, pc: number): number {
-  const off = ((pc >>> 0) - 0x80000000) >>> 0
-  if (off >= 0x01800000) return 0
-  const h = m.HEAPU32
-  const p = leer32(h, ((m._gc_tr_mapa() >>> 0) >>> 2) + (off >>> 12))
-  return p ? leer32(h, (p + (off & 0xffc)) >>> 2) : 0
-}
-
 /** Copia un trozo de la RAM de la consola */
 function copiarRam(m: ModuloAparte, dir: number, tam: number): Uint8Array {
   const p = (m._gc_tr_ram() >>> 0) + ((dir >>> 0) & 0x01ffffff)
@@ -130,6 +122,7 @@ export class TraductorAparte {
   private readonly version: string
   private readonly descripcion: string
   private tabla: WebAssembly.Table | null = null
+  private casillas: Casillas | null = null
   private envModulo: Record<string, WebAssembly.ExportValue> | null = null
   /** Pedidas al hilo: cuándo y con qué módulos puestos (`generacion`) */
   private readonly pedidas = new Map<number, { t: number; gen: number }>()
@@ -214,6 +207,7 @@ export class TraductorAparte {
     const inst = new WebAssembly.Instance(modulo, { env })
     const x = inst.exports as Record<string, WebAssembly.ExportValue>
     this.tabla = x.tabla as WebAssembly.Table
+    this.casillas = new Casillas(this.tabla)
     this.envModulo = { ...env, tabla: this.tabla, cvt: x.cvt, psqL: x.psqL, psqSt: x.psqSt, recip: x.recip, rsqrte: x.rsqrte, arregla: x.arregla, vacia: x.vacia, mmioL: x.hwL ?? env.mmioL, mmioE: x.hwE ?? env.mmioE }
     ponerEnMapa(m, mapa)
     m.puchiTraductor = { continuacion: (pc: number) => this.continuacion(pc) }
@@ -309,6 +303,7 @@ export class TraductorAparte {
         if (i >= 0) {
           const x = this.modulos[i]
           for (const t of x.textos) this.m._gc_tr_region(t.dir, t.tam, 0)
+          this.casillas?.soltar(this.m, x.clave)
           this.modulos.splice(i, 1)
           this.cambiaronModulos()
           this.enviar({ tipo: 'quitar', claves: [x.clave] })
@@ -378,22 +373,23 @@ export class TraductorAparte {
           }
           // Compilada en el otro hilo (o aquí, sin parar el juego); la petición sigue abierta hasta ponerla
           const modulo = await compilado(msg as { compilado?: WebAssembly.Module; bytes?: Uint8Array })
-          const tabla = this.tabla
-          const env = this.envModulo
-          if (this.cerrado || !tabla || !env) return
+          const { tabla, casillas, envModulo: env } = this
+          if (this.cerrado || !tabla || !casillas || !env) return
           if (msg.de !== 'dol' && !this.vigentes().some((x) => x.clave === msg.de)) return
           // Ya puesta por otra petición (una reanudación que la cubre)
           if (!msg.entradas && casillaDe(this.m, msg.pc)) return
           const t0 = performance.now()
           const inst = new WebAssembly.Instance(modulo, { env })
           if (msg.entradas) {
-            const base = tabla.grow(msg.entradas.length)
+            const base = casillas.pedir(msg.entradas.length)
+            if (msg.de !== 'dol') casillas.apuntar(msg.de, base, msg.entradas)
             msg.entradas.forEach((_, i) => tabla.set(base + i, inst.exports['e' + i] as unknown as (...a: unknown[]) => unknown))
             ponerEnMapa(this.m, msg.entradas.map((dir, i) => [dir, base + i] as [number, number]), true)
             this.medidas.reanudaciones++
             this.medidas.entradasReanudacion += msg.entradas.length
           } else {
-            const slot = tabla.grow(1)
+            const slot = casillas.pedir(1)
+            if (msg.de !== 'dol') casillas.apuntar(msg.de, slot, [msg.pc])
             tabla.set(slot, inst.exports.f as unknown as (...a: unknown[]) => unknown)
             ponerEnMapa(this.m, [[msg.pc, slot]])
           }
@@ -414,12 +410,12 @@ export class TraductorAparte {
         const t0 = performance.now()
         try {
           const modulo = await compilado(msg)
-          const tabla = this.tabla
-          const env = this.envModulo
-          if (this.cerrado || !tabla || !env) return
+          const { tabla, casillas, envModulo: env } = this
+          if (this.cerrado || !tabla || !casillas || !env) return
           if (msg.de !== 'dol' && !this.vigentes().some((x) => x.clave === msg.de)) return
           const inst = new WebAssembly.Instance(modulo, { env })
-          const base = tabla.grow(msg.entradas.length)
+          const base = casillas.pedir(msg.entradas.length)
+          if (msg.de !== 'dol') casillas.apuntar(msg.de, base, msg.entradas)
           msg.entradas.forEach((_, i) => tabla.set(base + i, inst.exports['e' + i] as unknown as (...a: unknown[]) => unknown))
           ponerEnMapa(this.m, msg.entradas.map((dir, i) => [dir, base + i] as [number, number]), true)
           const ms = msg.ms + performance.now() - t0
@@ -458,12 +454,17 @@ export class TraductorAparte {
    */
   private async ponerModulo(c: { clave: string; mod: ModuloRel; copias: Uint32Array[]; externas: string[] }, codigo: { compilado?: WebAssembly.Module; bytes?: Uint8Array }, mapa: [number, number][], fuera: { dir: number; tam: number }[]): Promise<number> {
     const modulo = await compilado(codigo)
-    const tabla = this.tabla
-    const env = this.envModulo
-    if (this.cerrado || !tabla || !env) return -1
+    const { casillas, envModulo: env } = this
+    if (this.cerrado || !casillas || !env) return -1
     // Después de compilar (mientras tanto la tabla ha podido crecer con continuaciones)
-    const base = tabla.grow(mapa.length)
-    new WebAssembly.Instance(modulo, { env: { ...env, base } })
+    const base = casillas.pedir(mapa.length)
+    casillas.apuntar(c.clave, base, porCasilla(mapa, 0, mapa.length))
+    try {
+      new WebAssembly.Instance(modulo, { env: { ...env, base } })
+    } catch (e) {
+      casillas.soltar(this.m, c.clave)
+      throw e
+    }
     const m = this.m
     // Primero la región (limpia lo que hubiera en esas direcciones), después las casillas
     for (const x of c.mod.textos) m._gc_tr_region(x.dir, x.tam, 1)
@@ -498,6 +499,7 @@ export class TraductorAparte {
       for (const t of this.modulos) {
         if (!quitar.has(t.clave)) continue
         for (const x of t.textos) m._gc_tr_region(x.dir, x.tam, 0)
+        this.casillas?.soltar(m, t.clave)
         r.quitados.push(t.id)
         this.medidas.quitados++
       }

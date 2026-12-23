@@ -128,7 +128,7 @@ namespace PuchiEe
 		if(pagina)
 			if(Bloque** p = g_paginas[(pagina >> 12) - 1])
 				for(u32 i = 0; i < 1024; i++)
-					if(p[i] && p[i]->Fin() > pagina) return false;
+					if(p[i] && p[i]->Alcance() > pagina) return false;
 		for(u32 a = pagina; a < pagina + 0x1000; a += 4)
 			if(g_ejecutor->PuchiHayBloque(a)) return false;
 		for(u32 a = pagina; a < pagina + 0x1000; a += 128) g_codigo[a >> 7] = 0;
@@ -175,7 +175,7 @@ namespace PuchiEe
 			Bloque** p = g_paginas[pag];
 			if(!p) continue;
 			for(u32 i = 0; i < 1024; i++)
-				if(p[i] && p[i]->ini < fin && p[i]->Fin() > ini) QuitaBloque(p[i]);
+				if(p[i] && p[i]->ini < fin && p[i]->Alcance() > ini) QuitaBloque(p[i]);
 		}
 		for(u32 a = ini & ~3u; a < fin; a += 4) g_codigo[a >> 7] &= ~(1u << ((a >> 2) & 31));
 	}
@@ -243,10 +243,13 @@ namespace PuchiEe
 		b->salto = salto;
 		b->ins = std::make_unique<Ins[]>(v.size());
 		std::copy(v.begin(), v.end(), b->ins.get());
-		b->tipo = static_cast<Tipo>(g_ejecutor->PuchiTipoBloque(f, f + (b->n - 1) * 4));
-		//Lo que el intérprete no hace
-		for(auto& i : v)
-			if(i.id == I_TLBR || i.id == I_TLBWI || i.id == I_TLBWR) b->tipo = T_PLAY;
+		b->tipo = static_cast<Tipo>(g_ejecutor->PuchiTipoBloque(f, f + (b->n - 1) * 4, b->finEspera));
+		if(b->tipo == T_EXACTO)
+		{
+			for(u32 i = 0; i < b->n; i++)
+				if(b->ins[i].id == I_ADDS) b->ins[i].id = I_ADDSX; else if(b->ins[i].id == I_SUBS) b->ins[i].id = I_SUBSX;
+			b->tipo = T_NORMAL;
+		}
 		if(b->tipo == T_PLAY) g_medidas.bloquesPlay++;
 		Bloque**& p = g_paginas[f >> 12];
 		if(!p)

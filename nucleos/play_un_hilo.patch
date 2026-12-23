@@ -298,10 +298,18 @@ index 56ef0ad..cf1a264 100644
  private:
  	void HandleExternalFunctionReference(uintptr_t, uint32, Jitter::CCodeGen::SYMBOL_REF_TYPE);
 diff --git a/Source/COP_FPU.cpp b/Source/COP_FPU.cpp
-index 438943a..91b89ea 100644
+index 438943a..4b0c6b8 100644
 --- a/Source/COP_FPU.cpp
 +++ b/Source/COP_FPU.cpp
-@@ -620,12 +620,12 @@ void CCOP_FPU::SWC1()
+@@ -381,6 +381,7 @@ void CCOP_FPU::RSQRT_S()
+ 		m_codeGen->FP_ClampS();
+ 		m_codeGen->FP_PushRel32(offsetof(CMIPS, m_State.nCOP1[m_ft]));
+ 		m_codeGen->FP_ClampS();
++		m_codeGen->FP_AbsS(); //PuchiEmulator (v0.106.0): the console uses the absolute value
+ 		m_codeGen->FP_RsqrtS();
+ 		m_codeGen->FP_MulS();
+ 		m_codeGen->FP_PullRel32(offsetof(CMIPS, m_State.nCOP1[m_fd]));
+@@ -620,12 +621,12 @@ void CCOP_FPU::SWC1()
  
  	if(usePageLookup)
  	{
@@ -316,6 +324,24 @@ index 438943a..91b89ea 100644
  
  			m_codeGen->PushRel(offsetof(CMIPS, m_State.nCOP1[m_ft]));
  			m_codeGen->StoreAtRefIdx(1);
+diff --git a/Source/COP_SCU.h b/Source/COP_SCU.h
+index 96b588b..4f2d7d4 100644
+--- a/Source/COP_SCU.h
++++ b/Source/COP_SCU.h
+@@ -98,10 +98,12 @@ protected:
+ 	MIPSReflection::SUBTABLE m_ReflMfPerfTable;
+ 	MIPSReflection::SUBTABLE m_ReflMtPerfTable;
+ 
+-private:
++public: //PuchiEmulator (v0.106.0): also called by our own interpreter (nucleos/ps2/ee)
+ 	static void HandleTLBRead(CMIPS*);
+ 	static void HandleTLBWrite(CMIPS*);
+ 
++private:
++
+ 	typedef void (CCOP_SCU::*InstructionFuncConstant)();
+ 
+ 	static InstructionFuncConstant m_pOpGeneral[0x20];
 diff --git a/Source/DiskUtils.cpp b/Source/DiskUtils.cpp
 index 6d91e5f..c6be4cd 100644
 --- a/Source/DiskUtils.cpp
@@ -1068,7 +1094,7 @@ index 7c2057f..e06adcc 100644
 +	std::condition_variable m_waitCondition;
 +};
 diff --git a/Source/MemoryUtils.cpp b/Source/MemoryUtils.cpp
-index a152ce2..331dda4 100644
+index a152ce2..18ec744 100644
 --- a/Source/MemoryUtils.cpp
 +++ b/Source/MemoryUtils.cpp
 @@ -5,6 +5,22 @@
@@ -1078,16 +1104,16 @@ index a152ce2..331dda4 100644
 +//PuchiEmulator: a store took the slow path. If its page holds compiled EE code (removed from the store page
 +//table by CEeExecutor::SetMemoryProtected, since there is no memory protection on WebAssembly), the code
 +//in that page is invalidated
-+void (*g_puchiCodeWriteHandler)(CMIPS*, uint32) = nullptr;
++void (*g_puchiCodeWriteHandler)(CMIPS*, uint32, uint32) = nullptr;
 +
-+static inline void PuchiCheckCodeWrite(CMIPS* context, uint32 vAddress)
++static inline void PuchiCheckCodeWrite(CMIPS* context, uint32 vAddress, uint32 size)
 +{
 +	auto pageLookupWrite = context->m_pageLookupWrite;
 +	if(!pageLookupWrite || !g_puchiCodeWriteHandler) return;
 +	uint32 page = vAddress / MIPS_PAGE_SIZE;
 +	if(pageLookupWrite[page] == nullptr && context->m_pageLookup[page] != nullptr)
 +	{
-+		g_puchiCodeWriteHandler(context, vAddress);
++		g_puchiCodeWriteHandler(context, vAddress, size);
 +	}
 +}
 +
@@ -1098,21 +1124,21 @@ index a152ce2..331dda4 100644
  {
  	uint32 address = context->m_pAddrTranslator(context, vAddress);
  	context->m_pMemoryMap->SetByte(address, static_cast<uint8>(value));
-+	PuchiCheckCodeWrite(context, vAddress);
++	PuchiCheckCodeWrite(context, vAddress, 1);
  }
  
  void MemoryUtils_SetHalfProxy(CMIPS* context, uint32 value, uint32 vAddress)
  {
  	uint32 address = context->m_pAddrTranslator(context, vAddress);
  	context->m_pMemoryMap->SetHalf(address, static_cast<uint16>(value));
-+	PuchiCheckCodeWrite(context, vAddress);
++	PuchiCheckCodeWrite(context, vAddress, 2);
  }
  
  void MemoryUtils_SetWordProxy(CMIPS* context, uint32 value, uint32 vAddress)
  {
  	uint32 address = context->m_pAddrTranslator(context, vAddress);
  	context->m_pMemoryMap->SetWord(address, value);
-+	PuchiCheckCodeWrite(context, vAddress);
++	PuchiCheckCodeWrite(context, vAddress, 4);
  }
  
  void MemoryUtils_SetDoubleProxy(CMIPS* context, uint64 value64, uint32 vAddress)
@@ -1120,7 +1146,7 @@ index a152ce2..331dda4 100644
  	{
  	case CMemoryMap::MEMORYMAP_TYPE_MEMORY:
  		*reinterpret_cast<uint64*>(reinterpret_cast<uint8*>(e->pPointer) + (address - e->nStart)) = value.q;
-+		PuchiCheckCodeWrite(context, vAddress);
++		PuchiCheckCodeWrite(context, vAddress, 8);
  		break;
  	case CMemoryMap::MEMORYMAP_TYPE_FUNCTION:
  		for(unsigned int i = 0; i < 2; i++)
@@ -1128,7 +1154,7 @@ index a152ce2..331dda4 100644
  	{
  	case CMemoryMap::MEMORYMAP_TYPE_MEMORY:
  		*reinterpret_cast<uint128*>(reinterpret_cast<uint8*>(e->pPointer) + (address - e->nStart)) = value;
-+		PuchiCheckCodeWrite(context, vAddress);
++		PuchiCheckCodeWrite(context, vAddress, 16);
  		break;
  	case CMemoryMap::MEMORYMAP_TYPE_FUNCTION:
  		for(unsigned int i = 0; i < 4; i++)
@@ -2015,7 +2041,7 @@ index a2900e9..1c6f379 100644
  private:
  	bool IsCodeIdleLoopBlock() const;
 diff --git a/Source/ee/EeExecutor.cpp b/Source/ee/EeExecutor.cpp
-index c8c72f9..45c501d 100644
+index c8c72f9..45d23ab 100644
 --- a/Source/ee/EeExecutor.cpp
 +++ b/Source/ee/EeExecutor.cpp
 @@ -4,6 +4,9 @@
@@ -2035,12 +2061,12 @@ index c8c72f9..45c501d 100644
 +#if defined(__EMSCRIPTEN__)
 +//PuchiEmulator: pages of compiled code invalidated because something wrote over them (read by the frontend)
 +uint32 g_puchiCodePagesCleared = 0;
-+extern void (*g_puchiCodeWriteHandler)(CMIPS*, uint32);
++extern void (*g_puchiCodeWriteHandler)(CMIPS*, uint32, uint32);
 +
-+static void PuchiCodeWriteHandler(CMIPS*, uint32 vAddress)
++static void PuchiCodeWriteHandler(CMIPS*, uint32 vAddress, uint32 size)
 +{
-+	//Las 16 del acceso más grande (v0.96.0)
-+	if(g_eeExecutor) g_eeExecutor->PuchiRamWritten(vAddress & (PS2::EE_RAM_SIZE - 16), 16);
++	//Solo lo que se escribe (v0.106.0): con 16 siempre, una variable pegada a una función tiraba su código cada vez
++	if(g_eeExecutor) g_eeExecutor->PuchiRamWritten(vAddress & (PS2::EE_RAM_SIZE - 1) & ~(size - 1), size);
 +}
 +
 +//Called by the code that writes EE RAM without going through the EE (DMA, SIF, IOP modules, GS readback)
@@ -2182,7 +2208,7 @@ index c8c72f9..45c501d 100644
  #elif defined(__unix__) || defined(__ANDROID__) || defined(__APPLE__)
  	uintptr_t addrValue = reinterpret_cast<uintptr_t>(addr) & ~(m_pageSize - 1);
  	addr = reinterpret_cast<void*>(addrValue);
-@@ -378,3 +458,679 @@ void CEeExecutor::HandlerThreadProc()
+@@ -378,3 +458,681 @@ void CEeExecutor::HandlerThreadProc()
  }
  
  #endif
@@ -2198,10 +2224,11 @@ index c8c72f9..45c501d 100644
 +
 +//Los bloques que Play! traduce con algo especial (GameConfig.xml) los hace siempre Play!; los de espera los hace el
 +//intérprete, que deja el procesador inactivo al acabarlos
-+CEeExecutor::PUCHI_TIPO_BLOQUE CEeExecutor::PuchiTipoBloque(uint32 start, uint32 end)
++CEeExecutor::PUCHI_TIPO_BLOQUE CEeExecutor::PuchiTipoBloque(uint32 start, uint32 end, uint32& finEspera)
 +{
 +	if(m_context.HasBreakpointInRange(start, end)) return PUCHI_BLOQUE_PLAY;
-+	if(m_blockFpRoundingModes.count(start) || m_blockFpUseAccurateAddSub.count(start)) return PUCHI_BLOQUE_PLAY;
++	if(m_blockFpRoundingModes.count(start)) return PUCHI_BLOQUE_PLAY;
++	if(m_blockFpUseAccurateAddSub.count(start)) return PUCHI_BLOQUE_EXACTO;
 +	if(auto espera = m_idleLoopBlocks.find(start); espera != std::end(m_idleLoopBlocks))
 +	{
 +		if(!espera->second.has_value()) return PUCHI_BLOQUE_ESPERA;
@@ -2222,6 +2249,7 @@ index c8c72f9..45c501d 100644
 +			g_puchiEsperasDosBloques++;
 +			SetMemoryProtected(m_ram + end + 4, finSegundo - end, true);
 +			PuchiEe::Marca(end + 4, finSegundo + 4);
++			finEspera = finSegundo + 4;
 +			return PUCHI_BLOQUE_ESPERA;
 +		}
 +	}
@@ -2863,10 +2891,10 @@ index c8c72f9..45c501d 100644
 +}
 +#endif
 diff --git a/Source/ee/EeExecutor.h b/Source/ee/EeExecutor.h
-index 0e8ab92..58e284c 100644
+index 0e8ab92..4fbc1ad 100644
 --- a/Source/ee/EeExecutor.h
 +++ b/Source/ee/EeExecutor.h
-@@ -37,6 +37,31 @@ public:
+@@ -37,6 +37,33 @@ public:
  
  	void Reset() override;
  	void ClearActiveBlocksInRange(uint32, uint32, bool) override;
@@ -2880,8 +2908,10 @@ index 0e8ab92..58e284c 100644
 +		PUCHI_BLOQUE_NORMAL,
 +		PUCHI_BLOQUE_PLAY,
 +		PUCHI_BLOQUE_ESPERA,
++		PUCHI_BLOQUE_EXACTO,
 +	};
-+	PUCHI_TIPO_BLOQUE PuchiTipoBloque(uint32, uint32);
++	//El tercero, hasta dónde llega un bucle de espera que sigue en el bloque siguiente
++	PUCHI_TIPO_BLOQUE PuchiTipoBloque(uint32, uint32, uint32&);
 +	void PuchiProteger(uint32 start, uint32 size, bool protect)
 +	{
 +		SetMemoryProtected(m_ram + start, size, protect);
@@ -3091,7 +3121,7 @@ index 0a65c8a..55b72d3 100644
  	SendPacket(&requestInfo.reply, sizeof(SIFRPCREQUESTEND));
  	m_callReplies.erase(replyIterator);
 diff --git a/Source/ee/VUShared.cpp b/Source/ee/VUShared.cpp
-index 52360eb..f2f3352 100644
+index 52360eb..c96731d 100644
 --- a/Source/ee/VUShared.cpp
 +++ b/Source/ee/VUShared.cpp
 @@ -254,6 +254,9 @@ void VUShared::MakeComparableFromFloat(CMipsJitter* codeGen)
@@ -3113,7 +3143,15 @@ index 52360eb..f2f3352 100644
  	//Update sticky flags
  	{
  		codeGen->PushTop();
-@@ -1852,8 +1857,56 @@ void VUShared::QueueInPipeline(const REGISTER_PIPEINFO& pipeInfo, CMipsJitter* c
+@@ -1605,6 +1610,7 @@ void VUShared::RSQRT(CMipsJitter* codeGen, uint8 nFs, uint8 nFsf, uint8 nFt, uin
+ 	{
+ 		codeGen->FP_PushRel32(GetVectorElement(nFs, nFsf));
+ 		codeGen->FP_PushRel32(GetVectorElement(nFt, nFtf));
++		codeGen->FP_AbsS(); //PuchiEmulator (v0.106.0): the console uses the absolute value
+ 		codeGen->FP_RsqrtS();
+ 		codeGen->FP_MulS();
+ 		codeGen->FP_PullRel32(destination);
+@@ -1852,8 +1858,56 @@ void VUShared::QueueInPipeline(const REGISTER_PIPEINFO& pipeInfo, CMipsJitter* c
  	codeGen->PullRel(pipeInfo.counter);
  }
  

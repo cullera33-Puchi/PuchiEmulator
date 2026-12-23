@@ -16,6 +16,8 @@
 #include "Jitter_CodeGen_Wasm.h"
 #include "MemoryUtils.h"
 #include "BasicBlock.h"
+#include "COP_SCU.h"
+#include "ee/FpAddTruncate.h"
 #include "DefaultAppConfig.h"
 #include "StdStreamUtils.h"
 #include "registro.inc"
@@ -114,7 +116,7 @@ EMSCRIPTEN_KEEPALIVE void b_ajuste(int k, int v)
 	if(k == 13) g_puchiEsperasDos = v != 0;
 	if(k >= 20 && k < 28) PuchiEe::Ajusta(k, v);
 	if(k == 28) PuchiVu::g_activo = v != 0;
-	if(k == 30) PuchiIop::g_umbral = static_cast<uint32>(v);
+	if(k == 31) PuchiIop::g_umbral = static_cast<uint32>(v);
 }
 EMSCRIPTEN_KEEPALIVE uint32 b_medida(int k)
 {

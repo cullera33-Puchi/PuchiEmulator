@@ -511,7 +511,7 @@
     const cerrar = () => { c.fin(); etiquetas.pop(); };
 
     // Guarda en la memoria las ranuras escritas que hacen falta al salir (v: las vivas allí; sin v, todas) y el contador
-    const guardarPropios = (v) => { const q = em.aplaza; if (q && q.hecha && (!v || v.has(q.s))) em.materializarCr(); for (const s of wPropio) if (!v || v.has(s)) em.guardarRanura(s); c.i32(M.ESTADO | 0); c.get(dc); c.mem(O.i32_store, 2, M.DC); };
+    const guardarPropios = (v) => { em.dcAlDia(); const q = em.aplaza; if (q && q.hecha && (!v || v.has(q.s))) em.materializarCr(); for (const s of wPropio) if (!v || v.has(s)) em.guardarRanura(s); c.i32(M.ESTADO | 0); c.get(dc); c.mem(O.i32_store, 2, M.DC); };
     const salir = (empujaPc, v) => { guardarPropios(v); empujaPc(); c.op(O.return); };
     const salirError = (pc, codigo) => {
       guardarPropios();
@@ -591,7 +591,7 @@
     // caché bloqueada, sigue por una copia lenta de lo que queda, que mira cada dirección (v0.95.3)
     const pieza = (x, plan) => {
       em.liberarTemporales();
-      if (x.d === undefined) { em.W(S.LR, () => c.i32(x.lr)); descontar(x.cuenta); return; }
+      if (x.d === undefined) { em.W(S.LR, () => c.i32(x.lr)); if (x.cuenta) { em.dcAlDia(); descontar(x.cuenta); if (em.dcFuera) em.ponDc(); } return; }
       em.plan = plan; instruccion(x.d); em.plan = null;
     };
     const foto = () => ({ l: new Set(em.limpio), p: new Set(em.pendiente), s: em.simples ? em.simples.copia() : null });
@@ -640,6 +640,8 @@
       for (let k = 0; k < puntos.length; k++) {
         cerrar();
         volverA(fotos[k]);
+        em.sinCrudos();   // aquí se puede llegar sin pasar por la parte lenta anterior: sus palabras sin girar no valen (v0.106.0)
+        em.ponDc(); em.dcFuera = true;
         const hasta = k + 1 < puntos.length ? puntos[k + 1].i : n;
         for (let i = puntos[k].i; i < hasta; i++) {
           const p = planes[i];
@@ -647,6 +649,7 @@
           pieza(xs[i], !p ? null : p.modo === CONSTANTE && !p.psq ? p : PLAN_LENTO);
         }
         em.cerrarTubo();
+        em.dcFuera = false; em.sacaDc();
         if (k + 1 < puntos.length) em.cargarPendientesDe(puntos[k + 1].bases);
       }
       cerrar();
@@ -663,7 +666,8 @@
         g.local = em.tp('i32');
         const dif = g.lo - g.off;
         if (g.sinMirar) { base(g); if (dif) { c.i32(dif); c.op(O.i32_add); } c.i32(M.RAM_MASK); c.op(O.i32_and); c.set(g.local); continue; }
-        base(g); c.i32((dif + 0x80000000) | 0); c.op(O.i32_add); c.tee(g.local); c.i32(LIMITE_RAM - (g.hi - g.lo)); c.op(O.i32_gt_u); o();
+        base(g); if (dif) { c.i32(dif); c.op(O.i32_add); }
+        c.i32(0x80000000 | 0); c.op(O.i32_xor); c.tee(g.local); c.i32(g.hi - g.lo <= 0x10000 ? LIMITE_CORTO : LIMITE_LARGO); c.op(O.i32_gt_u); o();
       }
       // Con dos accesos o más, la RAM de la consola se suma una vez a la base y no en cada uno (v0.100.0)
       const conRam = () => { for (const g of p.grupos) if (g.conRam) { c.get(g.local); c.i32(M.RAM | 0); c.op(O.i32_add); c.set(g.local); } };
@@ -914,6 +918,9 @@
   // caché bloqueada, donde el juego hace sus cuentas, con una llamada. Ahora, por tramos sin saltos: los accesos con
   // la misma base (también tras addi, mr y las formas con actualización) son un grupo, y se mira una vez.
   const LIMITE_RAM = 0x01800000, SALTO_MAXIMO = 0x20000;
+  // Los de la comprobación rápida (v0.106.0): dos fijos, que el procesador del iPhone pone con una instrucción y Safari
+  // deja en un registro para todas. Lo que cae al final de la memoria lo mira `arregla`, que es exacta
+  const LIMITE_CORTO = LIMITE_RAM - 0x10000, LIMITE_LARGO = LIMITE_RAM - 0x40000;
   const PLAN_LENTO = { modo: LENTO };
   // forma: d (base y desplazamiento) o x (base e índice); tam en bytes; g: guarda; p: psq
   const ACCESOS = {};
@@ -1560,7 +1567,7 @@
       normal(); c.fin();
       mod.definir(ayu.cvt, [[4, 'i32']], c);
     }
-    const bs32 = (c, t) => { c.tee(t); c.i32(8); c.op(O.i32_rotl); c.i32(0x00FF00FF); c.op(O.i32_and); c.get(t); c.i32(8); c.op(O.i32_rotr); c.i32(0xFF00FF00 | 0); c.op(O.i32_and); c.op(O.i32_or); };
+    const bs32 = (c, t) => { c.tee(t); c.i32(24); c.op(O.i32_rotr); c.i32(0x00FF00FF); c.op(O.i32_and); c.get(t); c.i32(8); c.op(O.i32_rotr); c.i32(0xFF00FF00 | 0); c.op(O.i32_and); c.op(O.i32_or); };
     const bs16 = (c, t) => { c.tee(t); c.i32(0xFF); c.op(O.i32_and); c.i32(8); c.op(O.i32_shl); c.get(t); c.i32(8); c.op(O.i32_shr_u); c.op(O.i32_or); };
     // hwL(ea, bytes) -> valor y hwE(ea, valor, bytes) (v0.81.13): la caché bloqueada y la tubería de órdenes como
     // las hace Dolphin (MMU::ReadFromHardware y WriteToHardware, GPFifoManager::Write); lo demás, a Dolphin

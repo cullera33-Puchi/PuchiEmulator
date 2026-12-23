@@ -48,8 +48,10 @@ interface ModuloDolphin extends ModuloConTraductor {
   _gc_presentadas(): number
   /** Con dos hilos (v0.81.14): lo llama el hilo de dibujo con cada imagen */
   puchiImagen?: (imagen: ImageBitmap, ancho: number, alto: number) => void
+  /** El hilo de dibujo se ha quedado sin tarjeta gráfica (v0.106.0) */
+  puchiContextoPerdido?: () => void
   /** Un paso del arranque, con lo hecho y el total (v0.98.1) */
-  puchiPaso?: (que: string, hechas: number, total: number) => void
+  puchiPaso?: (que: string, hechas: number, total: number, hora: number) => void
   _gc_mando(botones: number, sx: number, sy: number, cx: number, cy: number, l: number, r: number): void
   _gc_audio_copiar(destino: number, max: number): number
   _gc_frecuencia(): number
@@ -276,7 +278,7 @@ export class NucleoDolphin implements NucleoMotor {
   /** La lista de sombreadores ya ha ido a «Rendimiento» (v0.81.15) */
   private listaInformada = false
   /** Cuándo empezó el primer campo (v0.98.1) */
-  private inicioArranque = 0
+  private horaArranque = 0
   /** KB subidos a la tarjeta gráfica y llamadas saltadas, en la medida anterior (v0.81.15) */
   private kbAntes = [0, 0, 0]
   private glAntes: number[] = []
@@ -337,6 +339,7 @@ export class NucleoDolphin implements NucleoMotor {
       if (this.alImagenAparte) this.alImagenAparte(imagen, ancho, alto)
       else imagen.close()
     }
+    m.puchiContextoPerdido = this.alPerderContexto
     this.lienzoGL = lienzo
     this.traductor = traductor
     this.errorTr = errorTr
@@ -417,7 +420,7 @@ export class NucleoDolphin implements NucleoMotor {
     }
     const n = new NucleoDolphin(m, lienzo, traductor, errorTr, hilos)
     // Pasos del arranque dentro del primer campo (v0.98.1): el motor de dibujo y cómo va la lista de gráficos
-    m.puchiPaso = (que, a, b) => n.pasoArranque(que, a, b)
+    m.puchiPaso = (que, a, b, hora) => n.pasoArranque(que, a, b, hora)
     if (opciones['gc-palanca'] === 'fzero') n.calibrado = 'fzero'
     n.libre = libre
     n.sinModulos = opciones['gc-modulos'] === 'no'
@@ -475,7 +478,7 @@ export class NucleoDolphin implements NucleoMotor {
     // El primer campo arranca la consola
     const primero = this.camposTotales === 0
     if (primero) {
-      this.inicioArranque = performance.now()
+      this.horaArranque = Date.now()
       this.rastro('consola')
     }
     const t = performance.now()
@@ -658,8 +661,8 @@ export class NucleoDolphin implements NucleoMotor {
    * Un paso dentro del primer campo, que dura lo que tarda en arrancar la consola (v0.98.1). El hilo está ocupado y el
    * núcleo, a medias: la línea sale al momento y sin preguntarle nada
    */
-  private pasoArranque(que: string, hechas: number, total: number): void {
-    enviarRegistro('Arranque de GameCube', { paso: que, ...(total ? { listaListas: hechas, listaSombreadores: total } : {}), ms: Math.round(performance.now() - this.inicioArranque) })
+  private pasoArranque(que: string, hechas: number, total: number, hora: number): void {
+    enviarRegistro('Arranque de GameCube', { paso: que, ...(total ? { listaListas: hechas, listaSombreadores: total } : {}), ms: Math.round(hora - this.horaArranque) })
   }
 
   /**

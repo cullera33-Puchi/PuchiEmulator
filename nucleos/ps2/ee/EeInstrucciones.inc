@@ -4,7 +4,7 @@
 	{
 		A_LEE8, A_LEE16, A_LEE32, A_LEE64, A_LEE128, A_LEE32U, A_LEE64U,
 		A_G8, A_G16, A_G32, A_G64, A_G128, A_G32U, A_G64U,
-		A_INTERPRETA, A_CORTA, A_BANDERAS, AYUDAS
+		A_INTERPRETA, A_CORTA, A_BANDERAS, A_MIRA, AYUDAS
 	};
 
 	struct Instrucciones : Registros
@@ -89,6 +89,10 @@
 			auto llama = [&]() {
 				c->I(iniBloque);
 				Llama(lenta);
+				//Una espera a un registro del hardware (Play! la reconoce al leerlo): la región sale (v0.106.0)
+				c->Lee(vCiclos);
+				Llama(A_MIRA);
+				c->Pon(vCiclos);
 				//La ayuda da el valor sin signo: se extiende como la instrucción
 				switch(op)
 				{
@@ -265,6 +269,30 @@
 		//a / b con los dos en variables (doble precisión). Con b a cero (o casi), el mayor valor con el signo de los dos
 		void Cociente(u32 a, u32 b)
 		{
+			SinCero(a, b, [&]() {
+				c->Lee(a);
+				c->Lee(b);
+				c->V(V_f64x2_div);
+			});
+		}
+		//a / raíz de b, con b sin su signo, como la consola (v0.106.0)
+		void RaizInversa(u32 a, u32 b)
+		{
+			SinCero(a, b, [&]() {
+				c->Lee(a);
+				c->Vector(0x3F8000003F800000ULL, 0x3F8000003F800000ULL);
+				c->Lee(b);
+				c->V(V_demote_zero);
+				c->V(V_f32x4_abs);
+				c->V(V_f32x4_sqrt);
+				c->V(V_f32x4_div);
+				c->V(V_promote_low);
+				c->V(V_f64x2_mul);
+			});
+		}
+		template <typename Fn>
+		void SinCero(u32 a, u32 b, Fn&& cuenta)
+		{
 			c->Lee(b);
 			c->V(V_f64x2_abs);
 			c->VCarril(V_f64x2_extract, 0);
@@ -279,9 +307,7 @@
 			c->Vector(0x47EFFFFFE0000000ULL, 0x47EFFFFFE0000000ULL);
 			c->V(V_or);
 			c->O(W_SINO);
-			c->Lee(a);
-			c->Lee(b);
-			c->V(V_f64x2_div);
+			cuenta();
 			Recorta();
 			c->O(W_FIN);
 		}
@@ -779,14 +805,10 @@
 			case I_SQRTS: LeeD(rt); c->V(V_f64x2_abs); c->V(V_f64x2_sqrt); Recorta(); EscD(sa); break;
 			case I_RSQRTS:
 				LeeD(rd);
-				c->Vector(0x3F8000003F800000ULL, 0x3F8000003F800000ULL);
-				LeeR(rt);
-				Acota();
-				c->V(V_f32x4_sqrt);
-				c->V(V_f32x4_div);
-				c->V(V_promote_low);
-				c->V(V_f64x2_mul);
-				Recorta();
+				Descarta();
+				LeeD(rt);
+				Descarta();
+				RaizInversa(Var(C_D, rd), Var(C_D, rt));
 				EscD(sa);
 				break;
 			case I_ABSS:
@@ -1145,29 +1167,7 @@
 				c->O(W_DLT);
 				c->Pon(z);
 				if(id == I_VDIV) Cociente(a, b);
-				else
-				{
-					c->Lee(z);
-					c->O(W_SI, V128);
-					c->Lee(a);
-					c->Lee(b);
-					c->V(V_xor);
-					c->Vector(0x8000000000000000ULL, 0x8000000000000000ULL);
-					c->V(V_and);
-					c->Vector(0x47EFFFFFE0000000ULL, 0x47EFFFFFE0000000ULL);
-					c->V(V_or);
-					c->O(W_SINO);
-					c->Lee(a);
-					c->Vector(0x3F8000003F800000ULL, 0x3F8000003F800000ULL);
-					c->Lee(b);
-					c->V(V_demote_zero);
-					c->V(V_f32x4_sqrt);
-					c->V(V_f32x4_div);
-					c->V(V_promote_low);
-					c->V(V_f64x2_mul);
-					Recorta();
-					c->O(W_FIN);
-				}
+				else RaizInversa(a, b);
 				EscD(F_Q);
 				c->I(Codigo::Alta(Ctx(offsetof(MIPSSTATE, nCOP2DF))));
 				c->Lee(z);

@@ -15,7 +15,7 @@
 import type { NombreNucleo } from '../lib/sistemas'
 import type { FicheroSombreadores, NucleoMotor } from './nucleo'
 import { prepararNucleo } from './nucleo'
-import { desempaquetarTarjeta, empaquetarTarjeta, entradasDeCarpeta, type EntradaTarjeta } from './tarjetaCarpeta'
+import { desempaquetarTarjeta, empaquetarTarjeta, entradasDeCarpeta, TarjetaVacia, type EntradaTarjeta } from './tarjetaCarpeta'
 
 export { desempaquetarTarjeta, empaquetarTarjeta }
 
@@ -228,6 +228,7 @@ export class NucleoPlay implements NucleoMotor {
   private carpeta = ''
   /** Si el juego tenía partida al abrirlo: entonces una tarjeta sin datos también se guarda */
   private conPartida = false
+  private readonly vacia = new TarjetaVacia()
   /** Medidas para el registro (v0.59.3) */
   private cuentas = cuentasVacias()
   private vu1Antes = 0
@@ -842,6 +843,8 @@ export class NucleoPlay implements NucleoMotor {
     } catch {
       return null
     }
+    // El juego puede borrar su partida un momento para escribir la nueva: eso no es la partida (v0.106.0)
+    if (this.vacia.reciente(entradas, this.conPartida)) return null
     // Sin las carpetas de las tarjetas (Play! las crea al arrancar) no hay nada que leer: no es una tarjeta borrada
     const datos = empaquetarTarjeta(entradas, this.conPartida && entradas.length > 0)
     return datos ? { datos } : null

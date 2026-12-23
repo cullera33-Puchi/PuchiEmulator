@@ -1097,10 +1097,10 @@ index 0000000..b1e7036
 +}  // namespace PuchiGL
 diff --git a/Source/Core/Common/GL/GLInterface/WebGL.cpp b/Source/Core/Common/GL/GLInterface/WebGL.cpp
 new file mode 100644
-index 0000000..aa7b946
+index 0000000..c6058e6
 --- /dev/null
 +++ b/Source/Core/Common/GL/GLInterface/WebGL.cpp
-@@ -0,0 +1,91 @@
+@@ -0,0 +1,96 @@
 +// PuchiEmulator: contexto de OpenGL ES 3.0 sobre WebGL 2 (Emscripten).
 +#include "Common/GL/GLInterface/WebGL.h"
 +
@@ -1114,13 +1114,18 @@ index 0000000..aa7b946
 +
 +// Dos hilos (dolphin2h, v0.81.14): el lienzo de la app está en el hilo del motor y un contexto de WebGL solo
 +// se usa en el hilo de su lienzo. El hilo de dibujo de Dolphin crea el suyo, de la misma medida, y en cada
-+// imagen se la manda al motor (Module.puchiImagen, en el hilo del motor), sin copiarla.
++// imagen se la manda al motor (Module.puchiImagen, en el hilo del motor), sin copiarla. Si iOS retira la tarjeta gráfica,
++// el aviso del navegador llega a este lienzo y no al de la app: se mira aquí y se le dice al motor (v0.106.0).
 +EM_JS(void, puchi_lienzo_propio, (int ancho, int alto), {
 +  specialHTMLTargets['!lienzo'] = new OffscreenCanvas(ancho, alto);
 +});
 +EM_JS(void, puchi_entregar_imagen, (), {
 +  var c = specialHTMLTargets['!lienzo'];
 +  if (!c) return;
++  if (GLctx && GLctx.isContextLost()) {
++    postMessage({ cmd: 'callHandler', handler: 'puchiContextoPerdido', args: [] });
++    return;
++  }
 +  var imagen = c.transferToImageBitmap();
 +  postMessage({ cmd: 'callHandler', handler: 'puchiImagen', args: [imagen, c.width, c.height] }, [imagen]);
 +});
@@ -1589,7 +1594,7 @@ index 93102fa..af8c69f 100644
    CoreTiming.h
    CPUThreadConfigCallback.cpp
 diff --git a/Source/Core/Core/Core.cpp b/Source/Core/Core/Core.cpp
-index fc614fd..0c47b04 100644
+index fc614fd..a9d1d0f 100644
 --- a/Source/Core/Core/Core.cpp
 +++ b/Source/Core/Core/Core.cpp
 @@ -13,6 +13,10 @@
@@ -1603,7 +1608,15 @@ index fc614fd..0c47b04 100644
  #include <fmt/chrono.h>
  #include <fmt/format.h>
  
-@@ -246,7 +250,13 @@ bool Init(Core::System& system, std::unique_ptr<BootParameters> boot, const Wind
+@@ -85,6 +89,7 @@
+ 
+ #include "VideoCommon/AsyncRequests.h"
+ #include "VideoCommon/Fifo.h"
++#include "Core/Puchi.h"
+ #include "VideoCommon/FrameDumper.h"
+ #include "VideoCommon/OnScreenDisplay.h"
+ #include "VideoCommon/PerformanceMetrics.h"
+@@ -246,7 +251,13 @@ bool Init(Core::System& system, std::unique_ptr<BootParameters> boot, const Wind
  
    // Start the emu thread
    s_state.store(State::Starting);
@@ -1617,7 +1630,7 @@ index fc614fd..0c47b04 100644
    return true;
  }
  
-@@ -481,7 +491,17 @@ static void FifoPlayerThread(Core::System& system, const std::optional<std::stri
+@@ -481,7 +492,17 @@ static void FifoPlayerThread(Core::System& system, const std::optional<std::stri
        deinit_video();
      }};
  
@@ -1635,6 +1648,31 @@ index fc614fd..0c47b04 100644
      {
        // Return a scope guard that signals the GPU thread to stop then joins it.
        return std::make_unique<GuardType>([&, gpu_thread = std::move(gpu_thread)]() mutable {
+@@ -596,6 +617,8 @@ static void EmuThread(Core::System& system, std::unique_ptr<BootParameters> boot
+     system.GetPowerPC().GetDebugInterface().Clear(guard);
+   }};
+ 
++  // Los pasos del arranque, para el registro de la app (v0.105.0)
++  Puchi::Paso("consola preparada", 0, 0);
+   // In single-core mode: This holds a video backend shutdown function.
+   // In dual-core mode: This holds a GPU thread stopping function (which does the backend shutdown).
+   const auto video_guard = GetInitializedVideoGuard(system, wsi);
+@@ -604,6 +627,7 @@ static void EmuThread(Core::System& system, std::unique_ptr<BootParameters> boot
+     PanicAlertFmt("Failed to initialize video backend!");
+     return;
+   }
++  Puchi::Paso("dibujo preparado", 0, 0);
+ 
+   if (cpu_info.HTT)
+     Config::SetBaseOrCurrent(Config::MAIN_DSP_THREAD, cpu_info.num_cores > 4);
+@@ -639,6 +663,7 @@ static void EmuThread(Core::System& system, std::unique_ptr<BootParameters> boot
+     if (!CBoot::BootUp(system, guard, std::move(boot)))
+       return;
+   }
++  Puchi::Paso("juego cargado", 0, 0);
+ 
+   // Initialise Wii filesystem contents.
+   // This is done here after Boot and not in BootManager to ensure that we operate
 diff --git a/Source/Core/Core/FifoPlayer/FifoPlayer.cpp b/Source/Core/Core/FifoPlayer/FifoPlayer.cpp
 index 2eb320e..bfc67c7 100644
 --- a/Source/Core/Core/FifoPlayer/FifoPlayer.cpp
@@ -2393,16 +2431,17 @@ index f6d0935..07edca0 100644
    p.DoArray(m_ppc_state.gpr);
 diff --git a/Source/Core/Core/Puchi.cpp b/Source/Core/Core/Puchi.cpp
 new file mode 100644
-index 0000000..4f10e69
+index 0000000..a577b56
 --- /dev/null
 +++ b/Source/Core/Core/Puchi.cpp
-@@ -0,0 +1,571 @@
+@@ -0,0 +1,588 @@
 +// PuchiEmulator: enganches entre Dolphin y la envoltura de la app (ver Puchi.h).
 +#include "Core/Puchi.h"
 +
 +#include <chrono>
 +#ifdef __EMSCRIPTEN__
 +#include <emscripten.h>
++#include <emscripten/html5.h>
 +#endif
 +
 +namespace Puchi
@@ -2427,7 +2466,8 @@ index 0000000..4f10e69
 +void Paso(const char* que, int a, int b)
 +{
 +#ifdef __EMSCRIPTEN__
-+  MAIN_THREAD_ASYNC_EM_ASM({ if (Module['puchiPaso']) Module['puchiPaso'](UTF8ToString($0), $1, $2); }, que, a, b);
++  // Con la hora de cuando pasa (v0.106.0): el hilo de la app puede estar ocupado y leerlo más tarde
++  MAIN_THREAD_ASYNC_EM_ASM({ if (Module['puchiPaso']) Module['puchiPaso'](UTF8ToString($0), $1, $2, $3); }, que, a, b, emscripten_date_now());
 +#endif
 +}
 +bool g_somb_sin_esperar = false;
@@ -2814,6 +2854,20 @@ index 0000000..4f10e69
 +  return static_cast<int>(k);
 +}
 +
++// Lo que Dolphin ha acortado la rebanada durante el código traducido
++static s64 g_tr_recorte = 0;
++
++EnDolphin::EnDolphin() : m_p(Core::System::GetInstance().GetPPCState()), m_antes(static_cast<s32>(L32(E_DC)))
++{
++  m_p.downcount = m_antes;
++}
++
++EnDolphin::~EnDolphin()
++{
++  g_tr_recorte += static_cast<s64>(m_antes) - m_p.downcount;
++  P32(E_DC, static_cast<u32>(m_p.downcount));
++}
++
 +bool Traducido(Core::System& system, PowerPC::PowerPCState& p)
 +{
 +  const u32 pc = p.pc;
@@ -2850,11 +2904,12 @@ index 0000000..4f10e69
 +    g_tr_est.continuaciones++;
 +  }
 +  const s32 antes = p.downcount;
++  g_tr_recorte = 0;
 +  AEstado(p);
 +  const u32 r = g_tr_correr(pc);
 +  DeEstado(system, p);
 +  g_tr_est.entradas++;
-+  g_tr_est.ciclosTr += static_cast<u64>(static_cast<s64>(antes) - p.downcount);
++  g_tr_est.ciclosTr += static_cast<u64>(static_cast<s64>(antes) - g_tr_recorte - p.downcount);
 +  if (g_tr_traza && (g_tr_est.entradas & (g_tr_traza - 1)) == 0)
 +    std::fprintf(stderr, "[tr] entrada %llu pc %08x -> %08x err %d dc %d->%d int %llu\n",
 +                 static_cast<unsigned long long>(g_tr_est.entradas), pc, r, static_cast<s32>(L32(E_ERR)), antes,
@@ -2970,10 +3025,10 @@ index 0000000..4f10e69
 +}  // namespace Puchi
 diff --git a/Source/Core/Core/Puchi.h b/Source/Core/Core/Puchi.h
 new file mode 100644
-index 0000000..201beee
+index 0000000..082b49d
 --- /dev/null
 +++ b/Source/Core/Core/Puchi.h
-@@ -0,0 +1,169 @@
+@@ -0,0 +1,185 @@
 +// PuchiEmulator: enganches entre Dolphin y la envoltura de la app (nucleos/gc/main.cpp).
 +// Sin hilos de Emscripten, la consola corre en una fibra: al acabar cada campo de vídeo, la CPU
 +// vuelve al bucle de CPUManager::Run y desde allí cede el control a la app hasta el siguiente.
@@ -3101,6 +3156,22 @@ index 0000000..201beee
 +void LimpiarNo(u32 lo, u32 len);
 +bool RegionActiva(u32 lo);
 +extern u8* g_tr_estado;           // bloque de estado del traductor
++// Una llamada del código traducido a Dolphin (v0.106.0). Los ciclos que quedan van en una variable local del código
++// traducido: los deja en su bloque de estado antes de llamar, aquí pasan a Dolphin y, al acabar, vuelven. Si dentro se programa un
++// evento cercano, Dolphin acorta la rebanada; antes ese ajuste se perdía y la consola contaba menos tiempo del que había
++// ejecutado
++class EnDolphin
++{
++public:
++  EnDolphin();
++  ~EnDolphin();
++  EnDolphin(const EnDolphin&) = delete;
++  EnDolphin& operator=(const EnDolphin&) = delete;
++
++private:
++  PowerPC::PowerPCState& m_p;
++  s32 m_antes;
++};
 +extern u32 (*g_tr_correr)(u32);   // despachador del módulo traducido (en la tabla de Dolphin)
 +struct EstadisticasTr
 +{

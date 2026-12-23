@@ -1015,6 +1015,7 @@ EMSCRIPTEN_KEEPALIVE int gc_tr_activo()
 // Accesos del código traducido fuera de la RAM (registros del hardware, caché bloqueada...)
 EMSCRIPTEN_KEEPALIVE u32 gc_mmio_leer(u32 ea, u32 bytes)
 {
+  const Puchi::EnDolphin en_dolphin;
   auto& mmu = Core::System::GetInstance().GetMMU();
   // Una de cada 16 en la tabla de las más repetidas (v0.81.13), con el tamaño en la columna de los ciclos
   if ((++Puchi::g_tr_est.mmioL & 15) == 0)
@@ -1031,6 +1032,7 @@ EMSCRIPTEN_KEEPALIVE u32 gc_mmio_leer(u32 ea, u32 bytes)
 }
 EMSCRIPTEN_KEEPALIVE void gc_mmio_escribir(u32 ea, u32 valor, u32 bytes)
 {
+  const Puchi::EnDolphin en_dolphin;
   auto& mmu = Core::System::GetInstance().GetMMU();
   if ((++Puchi::g_tr_est.mmioE & 15) == 0)
     Puchi::ContarCaliente(4, ea, static_cast<s32>(bytes));
@@ -1057,6 +1059,7 @@ EMSCRIPTEN_KEEPALIVE void gc_mmio_escribir(u32 ea, u32 valor, u32 bytes)
 // la caché bloqueada y su tamaño (0 si no hay)
 EMSCRIPTEN_KEEPALIVE void gc_tr_fifo()
 {
+  const Puchi::EnDolphin en_dolphin;
   Core::System::GetInstance().GetGPFifo().FastCheckGatherPipe();
 }
 EMSCRIPTEN_KEEPALIVE void gc_tr_hardware(u32* salida)

@@ -433,7 +433,7 @@ namespace PuchiEe
 		}
 		else
 		{
-			e.pipeQ.heldValue = id == I_VDIV ? Div(Acota(fs), Acota(ft)) : Mul(Acota(fs), B(1.f / std::sqrt(F(Acota(ft)))));
+			e.pipeQ.heldValue = id == I_VDIV ? Div(Acota(fs), Acota(ft)) : Mul(Acota(fs), B(1.f / std::sqrt(F(Acota(ft) & 0x7FFFFFFF))));
 			e.nCOP2DF = 0;
 		}
 		e.pipeQ.counter = 0;
@@ -700,6 +700,8 @@ namespace PuchiEe
 			e.nCOP0[CCOP_SCU::STATUS] |= CMIPS::STATUS_EIE;
 			e.nHasException = MIPS_EXCEPTION_CHECKPENDINGINT;
 			break;
+		case I_TLBR: CCOP_SCU::HandleTLBRead(&c); break;
+		case I_TLBWI: CCOP_SCU::HandleTLBWrite(&c); break;
 		case I_DI: e.nCOP0[CCOP_SCU::STATUS] &= ~CMIPS::STATUS_EIE; break;
 
 		case I_MFC1: ponS(rt, e.nCOP1[rd]); break;
@@ -707,6 +709,9 @@ namespace PuchiEe
 		case I_CFC1: ponS(rt, rd < 16 ? 0x2E30 : e.nFCSR); break;
 		case I_CTC1: if(rd == 31) e.nFCSR = (g32(rt) & 0x0083C078) | (e.nFCSR & ~0x0083C078); break;
 		case I_ADDS: e.nCOP1[sa] = Suma(fpu(rd), fpu(rt)); break;
+		//Las exactas de GameConfig.xml (Kingdom Hearts II), sin acotar, como en Play!
+		case I_ADDSX: e.nCOP1[sa] = FpAddTruncate(e.nCOP1[rd], e.nCOP1[rt]); break;
+		case I_SUBSX: e.nCOP1[sa] = FpAddTruncate(e.nCOP1[rd], e.nCOP1[rt] ^ 0x80000000); break;
 		case I_SUBS: e.nCOP1[sa] = Resta(fpu(rd), fpu(rt)); break;
 		case I_MULS: e.nCOP1[sa] = Mul(fpu(rd), fpu(rt)); break;
 		case I_DIVS:
@@ -717,7 +722,11 @@ namespace PuchiEe
 		case I_ABSS: e.nCOP1[sa] = e.nCOP1[rd] & 0x7FFFFFFF; break;
 		case I_MOVS: e.nCOP1[sa] = e.nCOP1[rd]; break;
 		case I_NEGS: e.nCOP1[sa] = e.nCOP1[rd] ^ 0x80000000; break;
-		case I_RSQRTS: e.nCOP1[sa] = Mul(fpu(rd), B(1.f / std::sqrt(F(fpu(rt))))); break;
+		case I_RSQRTS:
+			//Con un número negativo, la consola usa su valor sin signo; con cero, el mayor número (v0.106.0)
+			if((e.nCOP1[rt] & 0x7F800000) == 0) e.nCOP1[sa] = 0x7F7FFFFF | ((e.nCOP1[rd] ^ e.nCOP1[rt]) & 0x80000000);
+			else e.nCOP1[sa] = Mul(fpu(rd), B(1.f / std::sqrt(F(fpu(rt) & 0x7FFFFFFF))));
+			break;
 		case I_ADDAS: e.nCOP1A = Suma(fpu(rd), fpu(rt)); break;
 		case I_SUBAS: e.nCOP1A = Resta(fpu(rd), fpu(rt)); break;
 		case I_MULAS: e.nCOP1A = Mul(fpu(rd), fpu(rt)); break;

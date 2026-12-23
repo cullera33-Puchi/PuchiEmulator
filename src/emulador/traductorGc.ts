@@ -332,6 +332,7 @@ export function activarTraductor(m: ModuloConTraductor, GC: Traductor, opciones:
     // Los módulos y las continuaciones llaman al hardware por las ayudas del principal, si las tiene (v0.81.13)
     envModulo: { ...env, tabla, cvt: x.cvt, psqL: x.psqL, psqSt: x.psqSt, recip: x.recip, rsqrte: x.rsqrte, arregla: x.arregla, vacia: x.vacia, mmioL: x.hwL ?? mmioL, mmioE: x.hwE ?? mmioE },
     tabla,
+    casillas: new Casillas(tabla),
     dol: { tr, textos: img.textos },
     modulos: [],
     pendientes: new Map(),
@@ -356,7 +357,7 @@ export function activarTraductor(m: ModuloConTraductor, GC: Traductor, opciones:
     // La traducción que tiene esa dirección: la del DOL o la de un módulo que sigue puesto (Dolphin quita
     // la región de un módulo en cuanto el juego invalida su código, antes de que lo vea la revisión)
     const vigentes = estado.modulos.filter((x) => x.textos.every((t) => m._gc_tr_region(t.dir, t.tam, 2) === 1))
-    for (const t of [estado.dol.tr, ...vigentes.map((x) => x.tr)]) {
+    for (const { tr: t, clave } of [{ tr: estado.dol.tr, clave: '' }, ...vigentes]) {
       const ta = performance.now()
       if (!t.base.an.funcionDe(pc)) {
         estado.medidas.msContBuscar += performance.now() - ta
@@ -372,7 +373,8 @@ export function activarTraductor(m: ModuloConTraductor, GC: Traductor, opciones:
         estado.medidas.msContGenerar += tr2 - tb
         const ir = new WebAssembly.Instance(new WebAssembly.Module(r.bytes as BufferSource), { env: estado.envModulo })
         estado.medidas.msContCompilar += performance.now() - tr2
-        const base = tabla.grow(r.entradas.length)
+        const base = estado.casillas.pedir(r.entradas.length)
+        if (clave) estado.casillas.apuntar(clave, base, r.entradas)
         r.entradas.forEach((_, i) => tabla.set(base + i, ir.exports['e' + i] as unknown as (...a: unknown[]) => unknown))
         // sin pisar lo que ya está en el mapa (la entrada de otra función que empieza ahí)
         ponerEnMapa(m, r.entradas.map((dir, i) => [dir, base + i] as [number, number]), true)
@@ -386,7 +388,8 @@ export function activarTraductor(m: ModuloConTraductor, GC: Traductor, opciones:
       if (!k) return 0
       const i2 = new WebAssembly.Instance(new WebAssembly.Module(k.bytes as BufferSource), { env: estado.envModulo })
       estado.medidas.msContCompilar += performance.now() - tc
-      const slot = tabla.grow(1)
+      const slot = estado.casillas.pedir(1)
+      if (clave) estado.casillas.apuntar(clave, slot, [pc])
       tabla.set(slot, i2.exports.f as unknown as (...a: unknown[]) => unknown)
       ponerEnMapa(m, [[pc, slot]])
       return 1
@@ -413,6 +416,7 @@ export interface EstadoTr {
   GC: Traductor
   envModulo: Record<string, WebAssembly.ExportValue>
   tabla: WebAssembly.Table
+  casillas: Casillas
   dol: { tr: Traduccion; textos: { dir: number; tam: number }[] }
   modulos: ModuloTraducido[]
   /** Módulos vistos sin traducir todavía: su firma la vez anterior (se traducen si no ha cambiado) */
@@ -536,6 +540,73 @@ export function ponerEnMapa(m: Pick<ModuloConTraductor, 'HEAPU32' | '_gc_tr_pagi
   }
 }
 
+/** La casilla del mapa de Dolphin para una dirección (0, ninguna) */
+export function casillaDe(m: Pick<ModuloConTraductor, 'HEAPU32' | '_gc_tr_mapa'>, pc: number): number {
+  const i = sitioEnMapa(m, pc)
+  return i ? m.HEAPU32[i] : 0
+}
+
+/** Dónde está la casilla de una dirección en `HEAPU32` (0 si su página no se ha usado) */
+function sitioEnMapa(m: Pick<ModuloConTraductor, 'HEAPU32' | '_gc_tr_mapa'>, pc: number): number {
+  const off = ((pc >>> 0) - 0x80000000) >>> 0
+  if (off >= 0x01800000) return 0
+  const p = m.HEAPU32[((m._gc_tr_mapa() >>> 0) >>> 2) + (off >>> 12)]
+  return p ? (p + (off & 0xffc)) >>> 2 : 0
+}
+
+/**
+ * Las casillas de la tabla que ocupa cada módulo del juego, con las de sus continuaciones (v0.106.0): al quitarlo se
+ * vacían y sirven para lo siguiente. Antes se quedaban, y la tabla mantenía viva la instancia con todo su código compilado
+ * (unos 30 MB el de la carrera de F-Zero GX) cada vez que el juego lo quitaba y lo volvía a cargar
+ */
+export class Casillas {
+  private readonly bloques = new Map<string, { base: number; dirs: number[] }[]>()
+  private libres: { base: number; n: number }[] = []
+  private readonly tabla: WebAssembly.Table
+
+  constructor(tabla: WebAssembly.Table) {
+    this.tabla = tabla
+  }
+
+  /** `n` casillas seguidas: las que ha dejado otro módulo o, si no hay, nuevas */
+  pedir(n: number): number {
+    const x = this.libres.find((l) => l.n >= n)
+    if (!x) return this.tabla.grow(n)
+    const base = x.base
+    x.base += n
+    x.n -= n
+    if (!x.n) this.libres = this.libres.filter((l) => l !== x)
+    return base
+  }
+
+  /** Apunta de qué módulo son unas casillas y la dirección de la consola de cada una */
+  apuntar(clave: string, base: number, dirs: number[]): void {
+    const b = this.bloques.get(clave)
+    if (b) b.push({ base, dirs })
+    else this.bloques.set(clave, [{ base, dirs }])
+  }
+
+  /** El módulo ya no está: fuera del mapa lo que siga en él (las funciones de fuera de su código) y las casillas, libres */
+  soltar(m: Pick<ModuloConTraductor, 'HEAPU32' | '_gc_tr_mapa'>, clave: string): void {
+    for (const { base, dirs } of this.bloques.get(clave) ?? []) {
+      dirs.forEach((dir, i) => {
+        const k = sitioEnMapa(m, dir)
+        if (k && m.HEAPU32[k] === base + i) m.HEAPU32[k] = 0
+        this.tabla.set(base + i, null)
+      })
+      if (dirs.length) this.libres.push({ base, n: dirs.length })
+    }
+    this.bloques.delete(clave)
+  }
+}
+
+/** Las direcciones de un mapa, por el orden de sus casillas desde `base` */
+export function porCasilla(mapa: [number, number][], base: number, n: number): number[] {
+  const dirs = new Array<number>(n).fill(0)
+  for (const [dir, k] of mapa) dirs[k - base] = dir
+  return dirs
+}
+
 /** Lo que ha pasado en una revisión de los módulos, para el registro */
 export interface CambioModulos {
   traducido?: { id: number; kbTexto: number; funciones: number; kbModulo: number; msTraducir: number; msCompilar: number }
@@ -569,6 +640,7 @@ export function revisarModulos(m: ModuloConTraductor, antesDeTraducir?: (mod: Mo
     for (const t of e.modulos) {
       if (!quitar.has(t.clave)) continue
       for (const x of t.textos) m._gc_tr_region(x.dir, x.tam, 0)
+      e.casillas.soltar(m, t.clave)
       r.quitados.push(t.id)
       e.medidas.quitados++
     }
@@ -643,6 +715,7 @@ function traducirModulo(m: ModuloConTraductor, e: EstadoTr, mod: ModuloRel, clav
   const t2 = performance.now()
   e.tabla.grow(tr.nTabla - slotBase)
   new WebAssembly.Instance(modulo, { env: e.envModulo })
+  e.casillas.apuntar(clave, slotBase, porCasilla(tr.mapa, slotBase, tr.nTabla - slotBase))
   // Primero la región (limpia lo que hubiera en esas direcciones), después las casillas
   for (const x of mod.textos) m._gc_tr_region(x.dir, x.tam, 1)
   ponerEnMapa(m, tr.mapa)

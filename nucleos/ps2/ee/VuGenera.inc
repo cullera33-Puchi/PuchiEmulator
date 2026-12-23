@@ -1769,6 +1769,7 @@
 					carrilF(o.a, o.n);
 					c.F(0x3F800000);
 					carrilF(o.bb, o.b);
+					c.O(W_FABS);
 					c.O(W_FRAIZ);
 					c.O(W_FDIV);
 					c.O(W_FMUL);

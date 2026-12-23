@@ -110,6 +110,7 @@ namespace PuchiEe
 		return Mira(c);
 	}
 	static s32 Ay_Corta(s32 c) { return Corta(c); }
+	static s32 Ay_Mira(s32 c) { return Mira(c); }
 	static void Ay_Banderas(u32 dest, u32 r) { PonBanderas(dest, r); }
 
 	//Lo que hay en la casilla de una función que aún no está traducida: devuelve 1, que no es una dirección
@@ -252,6 +253,9 @@ namespace PuchiEe
 			switch(b.ins[i].id)
 			{
 			case I_TLBR: case I_TLBWI: case I_TLBWR: case I_ERET:
+			//Una interrupción pendiente se atiende al acabar el bloque del `ei`, como en Play!: en una región, el juego
+			//podía cerrarlas otra vez antes de salir y no se atendían nunca (v0.106.0)
+			case I_EI:
 			case I_BLTZAL: case I_BGEZAL: case I_BLTZALL: case I_BGEZALL: return false;
 			case I_BC1F: case I_BC1T: case I_BC1FL: case I_BC1TL:
 				if((b.ins[i].op >> 18) & 7) return false;
@@ -1217,7 +1221,7 @@ namespace PuchiEe
 	static const void* const g_ayudas[AYUDAS] = {
 	    (const void*)&Ay_Lee8, (const void*)&Ay_Lee16, (const void*)&Ay_Lee32, (const void*)&Ay_Lee64, (const void*)&Ay_Lee128, (const void*)&Ay_Lee32U, (const void*)&Ay_Lee64U,
 	    (const void*)&Ay_G8, (const void*)&Ay_G16, (const void*)&Ay_G32, (const void*)&Ay_G64, (const void*)&Ay_G128, (const void*)&Ay_G32U, (const void*)&Ay_G64U,
-	    (const void*)&Ay_Interpreta, (const void*)&Ay_Corta, (const void*)&Ay_Banderas};
+	    (const void*)&Ay_Interpreta, (const void*)&Ay_Corta, (const void*)&Ay_Banderas, (const void*)&Ay_Mira};
 
 	//Un módulo con una función por región
 	static void Modulo(Codigo& m, const std::vector<Traduccion*>& f)
@@ -1245,7 +1249,7 @@ namespace PuchiEe
 		tipo({I32}, {I32});
 		tipo({I32, I32}, {});
 		m.Seccion(1, s);
-		static const u8 deAyuda[AYUDAS] = {1, 1, 1, 2, 3, 1, 2, 4, 4, 4, 5, 6, 4, 5, 7, 8, 9};
+		static const u8 deAyuda[AYUDAS] = {1, 1, 1, 2, 3, 1, 2, 4, 4, 4, 5, 6, 4, 5, 7, 8, 9, 8};
 		s.b.clear();
 		s.U(AYUDAS + 2);
 		s.Nombre("e");

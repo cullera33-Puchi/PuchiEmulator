@@ -3,6 +3,7 @@ import { BOTON } from './botones'
 
 const b = (...nombres: (keyof typeof BOTON)[]) => nombres.reduce((m, n) => m | (1 << BOTON[n]), 0)
 import { aPs2, desempaquetarTarjeta, ejePs2, empaquetarTarjeta, NucleoPlay } from './nucleoPlay'
+import { MS_TARJETA_VACIA } from './tarjetaCarpeta'
 
 describe('PlayStation 2 con Play! (v0.59.0)', () => {
   it('los botones de la app van a los de Play!: X triángulo, A círculo, B equis e Y cuadrado', () => {
@@ -189,9 +190,21 @@ describe('PlayStation 2: tarjetas de memoria (v0.59.5)', () => {
     fs.mkdirTree('/home/web_user/vfs/mc0/BESLES-2')
     fs.writeFile('/home/web_user/vfs/mc0/BESLES-2/partida', new Uint8Array([3]))
     expect(desempaquetarTarjeta(n.leerPartida()!.datos).filter((e) => e.datos).map((e) => e.ruta)).toEqual(['mc0/BESLES-1/partida', 'mc0/BESLES-2/partida'])
+    // Vacía un momento, mientras el juego borra su partida para escribir la nueva: aún no es la partida (v0.106.0)
+    vi.useFakeTimers()
+    const antes = new Map(ficheros)
+    ficheros.clear()
+    expect(n.leerPartida()).toBeNull()
+    vi.advanceTimersByTime(1000)
+    expect(n.leerPartida()).toBeNull()
+    for (const [ruta, datos] of antes) ficheros.set(ruta, datos)
+    expect(desempaquetarTarjeta(n.leerPartida()!.datos).filter((e) => e.datos)).toHaveLength(2)
     // Y si borra todas desde el juego, la tarjeta vacía también se guarda (no vuelven al abrirlo)
     ficheros.clear()
+    expect(n.leerPartida()).toBeNull()
+    vi.advanceTimersByTime(MS_TARJETA_VACIA)
     expect(desempaquetarTarjeta(n.leerPartida()!.datos).some((e) => e.datos)).toBe(false)
+    vi.useRealTimers()
     vi.unstubAllGlobals()
   })
 

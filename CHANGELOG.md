@@ -1,5 +1,28 @@
 # Cambios
 
+## 0.106.0 (23/12/2026)
+
+Revisión de las versiones v0.95.0 a v0.104.0, segunda parte: PlayStation 2 y GameCube. Dos revisiones independientes, con cada fallo comprobado con un programa propio antes de arreglarlo.
+
+PlayStation 2:
+
+- Kingdom Hearts II, en sus versiones americana y japonesa Final Mix, se paraba con un error en el jefe del nivel de Tron: faltaba una función que ese juego necesita. Lo mismo les pasaba a los juegos que leen o escriben la tabla de memoria virtual de la consola.
+- Un juego que espera a la pantalla mirando un registro gastaba en ello todo el tiempo de procesador: hasta 19 ms por fotograma, y ahora 0,15. Menos calor y más margen. Venía de la v0.96.0.
+- Un juego que abre las interrupciones solo un momento podía quedarse colgado.
+- Una variable pegada al código de una función hacía que esa función se volviera a preparar en cada escritura, y fuera siempre por el camino lento.
+- La raíz inversa de un número negativo o de cero daba un valor equivocado (objetos o luces mal un momento).
+- Tarjeta de memoria: si el juego borra su partida para escribir la nueva, ese instante ya no se guarda como partida vacía.
+- Banco nuevo con un programa por fallo (`nucleos/ps2/banco/casos.cjs`).
+
+GameCube:
+
+- La consola perdía algo de tiempo cada vez que el código traducido tocaba el hardware con un evento cerca: los relojes del juego y el sonido podían desajustarse un poco.
+- Una variable copiada justo después de leer un puntero nulo se guardaba a cero.
+- El código de los módulos que el juego quita (al salir de una carrera, por ejemplo) se quedaba en la memoria del iPhone, unos 30 MB cada vez.
+- Si iOS retira la tarjeta gráfica con el dibujo en otro hilo, la app lo detecta y lo dice.
+- Código traducido con menos instrucciones: dar la vuelta a los bytes cuesta 5 en lugar de 7, y comprobar una dirección también cuesta menos. En una carrera de F-Zero GX grabada, de 58,6 a 50,4 millones de instrucciones de ARM por campo (un 14 % menos), con el mismo resultado.
+- El registro dice en qué se va el tiempo al abrir un juego: consola preparada, dibujo preparado y juego cargado.
+
 ## 0.105.0 (23/12/2026)
 
 Revisión de las versiones v0.95.0 a v0.104.0, primera parte: la app y la PlayStation. Dos revisiones independientes, con cada fallo comprobado antes de arreglarlo.

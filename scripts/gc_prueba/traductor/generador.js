@@ -117,7 +117,7 @@
       // Accesos por grupos (v0.95.3): el plan de la instrucción (lo pone el traductor, planTramo), los locales que duran
       // todo el bloque y la tubería de órdenes abierta (bytes ya escritos, -1 cerrada)
       this.plan = null; this.poolP = { i32: [], f64: [], v128: [] }; this.usoP = { i32: 0, f64: 0, v128: 0 };
-      this.crudos = new Int32Array(32).fill(-1); this.juntos = null;   // GPR con su palabra sin girar en un local (de un tramo) y los de la última carga junta
+      this.dcFuera = false; this.crudos = new Int32Array(32).fill(-1); this.juntos = null;   // GPR con su palabra sin girar en un local (de un tramo) y los de la última carga junta
       this.aplaza = null; this.dAct = null;   // la comparación que espera a su salto (v0.95.3) y la instrucción en curso
       this.tuboP = -1; this.tuboN = -1;
       this.simples = null;             // ranuras FPR que se sabe que tienen un valor de precisión simple (Bits), o null
@@ -160,8 +160,16 @@
       this.tuboN = -1;
       if (n <= 0) return;
       c.i32(M.FIFO_PTR | 0); c.get(this.tuboP); c.i32(n); c.op(O.i32_add); c.tee(this.tuboP); c.mem(O.i32_store, 2, 0);
-      c.get(this.tuboP); c.i32((M.FIFO_BASE + 32) | 0); c.op(O.i32_ge_u); c.si(); c.llamar(this.ctx.ayu.vacia); c.fin();
+      c.get(this.tuboP); c.i32((M.FIFO_BASE + 32) | 0); c.op(O.i32_ge_u); c.si(); this.hw(this.ctx.ayu.vacia); c.fin();
     }
+    // Una llamada que puede llegar a Dolphin (v0.106.0): los ciclos que quedan pasan por el bloque de estado, porque un
+    // evento programado dentro los cambia (`Puchi::EnDolphin`)
+    hw(f) { const suelta = !this.dcFuera; if (suelta) this.ponDc(); this.c.llamar(f); if (suelta) this.sacaDc(); }
+    ponDc() { const c = this.c; c.i32(M.ESTADO | 0); c.get(this.dc !== undefined ? this.dc : 0); c.mem(O.i32_store, 2, M.DC); }
+    sacaDc() { const c = this.c; c.i32(M.ESTADO | 0); c.mem(O.i32_load, 2, M.DC); c.set(this.dc !== undefined ? this.dc : 0); }
+    // En la parte lenta de un tramo (`dcFuera`), los ciclos están en el bloque de estado de principio a fin: quien vaya
+    // a leer su local lo pone antes al día
+    dcAlDia() { if (this.dcFuera) this.sacaDc(); }
     fL() { return this.ctx.imp.mmioL; }   // también hace la RAM y la caché bloqueada (ayudas, hwL y hwE)
     fE() { return this.ctx.imp.mmioE; }
     girar(orden) { const v = this.t('v128'); this.c.tee(v); this.c.get(v); this.c.barajar(orden); }   // baraja los bytes del v128 de la cima
@@ -230,9 +238,11 @@
     ponMemI32(off, f) { this.c.i32(M.ESTADO | 0); f(); this.c.mem(O.i32_store, 2, off); }
 
     // --- utilidades de pila
+    // Siempre girando a la derecha (v0.106.0): el motor de Safari hace un giro a la izquierda con tres instrucciones
+    giroIzq(n) { this.c.i32(32 - n); this.c.op(O.i32_rotr); }
     bs32() { // intercambia los bytes de la i32 de la cima
       const c = this.c, t = this.t('i32');
-      c.tee(t); c.i32(8); c.op(O.i32_rotl); c.i32(0x00FF00FF); c.op(O.i32_and);
+      c.tee(t); this.giroIzq(8); c.i32(0x00FF00FF); c.op(O.i32_and);
       c.get(t); c.i32(8); c.op(O.i32_rotr); c.i32(0xFF00FF00 | 0); c.op(O.i32_and); c.op(O.i32_or);
     }
     bs16() { // 16 bits sin signo en la cima
@@ -245,7 +255,7 @@
       c.get(t); c.i64(0x00FF00FF00FF00FFn); c.op(O.i64_and); c.i64(8); c.op(O.i64_shl); c.op(O.i64_or);
       c.tee(t); c.i64(16); c.op(O.i64_shr_u); c.i64(0x0000FFFF0000FFFFn); c.op(O.i64_and);
       c.get(t); c.i64(0x0000FFFF0000FFFFn); c.op(O.i64_and); c.i64(16); c.op(O.i64_shl); c.op(O.i64_or);
-      c.i64(32); c.op(O.i64_rotl);
+      c.i64(32); c.op(O.i64_rotr);
     }
     fround() { this.c.op(O.f32_demote_f64); this.c.op(O.f64_promote_f32); }
     force25() { // doble en la cima -> doble con la mantisa redondeada a 25 bits (Force25Bit)
@@ -351,7 +361,7 @@
           case 'hbr': c.mem(O.i32_load16_u, 1, o); break;
         }
       }, () => {
-        c.i32(BYTES[tam]); c.llamar(this.fL());
+        c.i32(BYTES[tam]); this.hw(this.fL());
         if (tam === 'ha') c.op(O.i32_extend16_s); else if (tam === 'wbr') this.bs32(); else if (tam === 'hbr') this.bs16();
       });
     }
@@ -359,7 +369,9 @@
     guardarEn(tam, base, off, valor) {
       const c = this.c;
       if (this.enTubo() && BYTES[tam] <= 4) {
-        const o = this.tubo(BYTES[tam]); valor();
+        const o = this.tubo(BYTES[tam]);
+        if (tam === 'w' && this.crudos[this.dAct.rd] >= 0) { c.get(this.crudos[this.dAct.rd]); c.mem(O.i32_store, 0, o); return; }   // leída en el tramo: tal cual
+        valor();
         if (tam === 'w') { this.bs32(); c.mem(O.i32_store, 0, o); } else if (tam === 'h') { this.bs16pre(); c.mem(O.i32_store16, 0, o); } else if (tam === 'b') c.mem(O.i32_store8, 0, o);
         else c.mem(tam === 'wbr' ? O.i32_store : O.i32_store16, 0, o);
         return;
@@ -380,7 +392,7 @@
       }, () => {
         valor();
         if (tam === 'wbr') this.bs32(); else if (tam === 'hbr') this.bs16pre();
-        c.i32(BYTES[tam]); c.llamar(this.fE());
+        c.i32(BYTES[tam]); this.hw(this.fE());
       });
     }
     // Cuatro o dos GPR seguidos en la memoria (con la base del plan) de una vez
@@ -597,6 +609,7 @@
     tiempoBase(rd, n) {
       if (n !== 268 && n !== 269) return false;
       const c = this.c, tb = this.t('i64'), dc = this.dc !== undefined ? this.dc : 0;
+      this.dcAlDia();
       c.i32(M.RELOJ | 0); c.mem(O.i64_load, 3, 0);
       c.i32(M.RELOJ | 0); c.mem(O.i32_load, 2, 8); c.op(O.i64_extend_i32_s); c.op(O.i64_add);
       c.get(dc); c.op(O.i64_extend_i32_s); c.op(O.i64_sub);
@@ -679,7 +692,7 @@
         case 'andi.': this.gprRc(ra, 1, () => { this.R(rd); c.i32(uimm); c.op(O.i32_and); }); return true;
         case 'andis.': this.gprRc(ra, 1, () => { this.R(rd); c.i32(uimm << 16); c.op(O.i32_and); }); return true;
         case 'rlwinm': this.gprRc(ra, d.Rc, () => {
-          this.R(rd); if (d.sh) { c.i32(d.sh); c.op(O.i32_rotl); }
+          this.R(rd); if (d.sh) this.giroIzq(d.sh);
           const m = MASCARAS[d.mb * 32 + d.me]; if (m !== -1) { c.i32(m); c.op(O.i32_and); }
         }); return true;
         case 'rlwnm': this.gprRc(ra, d.Rc, () => {
@@ -688,7 +701,7 @@
         }); return true;
         case 'rlwimi': this.gprRc(ra, d.Rc, () => {
           const m = MASCARAS[d.mb * 32 + d.me];
-          this.R(rd); if (d.sh) { c.i32(d.sh); c.op(O.i32_rotl); } c.i32(m); c.op(O.i32_and);
+          this.R(rd); if (d.sh) this.giroIzq(d.sh); c.i32(m); c.op(O.i32_and);
           this.R(ra); c.i32(~m); c.op(O.i32_and); c.op(O.i32_or);
         }); return true;
 
@@ -869,8 +882,8 @@
           if (conM) {   // fuera de la RAM: palabra a palabra por las importaciones
             this.noRam(te); c.si();
             for (let r = rd, o = 0; r < 32; r++, o += 4) {
-              if (d.n === 'lmw') this.W(r, () => { c.get(te); c.i32(o); c.op(O.i32_add); c.i32(4); c.llamar(this.fL()); });
-              else { c.get(te); c.i32(o); c.op(O.i32_add); this.R(r); c.i32(4); c.llamar(this.fE()); }
+              if (d.n === 'lmw') this.W(r, () => { c.get(te); c.i32(o); c.op(O.i32_add); c.i32(4); this.hw(this.fL()); });
+              else { c.get(te); c.i32(o); c.op(O.i32_add); this.R(r); c.i32(4); this.hw(this.fE()); }
             }
             c.sino();
           }
@@ -911,7 +924,7 @@
         case 'dcbz': {
           const te = this.eaX(ra, rb);
           const tm = this.t('i32');
-          if (this.ctx.mmio) { this.noRam(te); c.si(); c.get(te); c.i32(~31); c.op(O.i32_and); c.i32(0); c.i32(32); c.llamar(this.ctx.imp.mmioE); c.sino(); }
+          if (this.ctx.mmio) { this.noRam(te); c.si(); c.get(te); c.i32(~31); c.op(O.i32_and); c.i32(0); c.i32(32); this.hw(this.ctx.imp.mmioE); c.sino(); }
           c.get(te); c.i32(~31 & M.RAM_MASK); c.op(O.i32_and); c.set(tm);
           for (let o = 0; o < 32; o += 8) { c.get(tm); c.i64(0); c.mem(O.i64_store, 3, o + M.RAM); }
           if (this.ctx.mmio) c.fin();
@@ -928,7 +941,7 @@
           const h = this.directo();
           if (h >= 0) this.cargaSimple(h);
           else {
-            this.acc(te, 0, I32, (o) => { c.mem(O.i32_load, 2, o); this.bs32(); }, () => { c.i32(4); c.llamar(this.fL()); });
+            this.acc(te, 0, I32, (o) => { c.mem(O.i32_load, 2, o); this.bs32(); }, () => { c.i32(4); this.hw(this.fL()); });
             c.op(O.f32_reinterpret_i32); c.op(O.f64_promote_f32);
           }
           c.set(tv);
@@ -944,8 +957,8 @@
             if (h >= 0) { c.simdMem(V.load64_zero, 3, h); this.girar(GIRA64); c.simdCarril(V.f64x2_extract, 0); return; }
             this.acc(te, 0, I64, (o) => { c.mem(O.i64_load, 3, o); this.bs64(); }, () => {
               const tq = this.t('i32');
-              c.tee(tq); c.i32(4); c.llamar(this.fL()); c.op(O.i64_extend_i32_u); c.i64(32); c.op(O.i64_shl);
-              c.get(tq); c.i32(4); c.op(O.i32_add); c.i32(4); c.llamar(this.fL()); c.op(O.i64_extend_i32_u); c.op(O.i64_or);
+              c.tee(tq); c.i32(4); this.hw(this.fL()); c.op(O.i64_extend_i32_u); c.i64(32); c.op(O.i64_shl);
+              c.get(tq); c.i32(4); c.op(O.i32_add); c.i32(4); this.hw(this.fL()); c.op(O.i64_extend_i32_u); c.op(O.i64_or);
             });
             c.op(O.f64_reinterpret_i64);
           });
@@ -958,7 +971,7 @@
           const simple = () => this.bitsSimple(S.F0 + rd, false);
           const h = this.enTubo() ? this.tubo(4) : this.directo();
           if (h >= 0) { this.valorF32(S.F0 + rd, false); this.guardaF32(h); }
-          else this.acc(te, 0, VACIO, (o) => { simple(); this.bs32(); c.mem(O.i32_store, 2, o); }, () => { simple(); c.i32(4); c.llamar(this.fE()); });
+          else this.acc(te, 0, VACIO, (o) => { simple(); this.bs32(); c.mem(O.i32_store, 2, o); }, () => { simple(); c.i32(4); this.hw(this.fE()); });
           if (upd) this.W(ra, () => c.get(te));
           return true;
         }
@@ -969,8 +982,8 @@
           if (h >= 0) { this.R(S.F0 + rd); c.simd(V.f64x2_splat); this.girar(GIRA64); c.simdMemCarril(V.store64_lane, 3, h, 0); }
           else this.acc(te, 0, VACIO, (o) => { this.R(S.F0 + rd); c.op(O.i64_reinterpret_f64); this.bs64(); c.mem(O.i64_store, 3, o); }, () => {
             const tq = this.t('i32');
-            c.tee(tq); this.R(S.F0 + rd); c.op(O.i64_reinterpret_f64); c.i64(32); c.op(O.i64_shr_u); c.op(O.i32_wrap_i64); c.i32(4); c.llamar(this.fE());
-            c.get(tq); c.i32(4); c.op(O.i32_add); this.R(S.F0 + rd); c.op(O.i64_reinterpret_f64); c.op(O.i32_wrap_i64); c.i32(4); c.llamar(this.fE());
+            c.tee(tq); this.R(S.F0 + rd); c.op(O.i64_reinterpret_f64); c.i64(32); c.op(O.i64_shr_u); c.op(O.i32_wrap_i64); c.i32(4); this.hw(this.fE());
+            c.get(tq); c.i32(4); c.op(O.i32_add); this.R(S.F0 + rd); c.op(O.i64_reinterpret_f64); c.op(O.i32_wrap_i64); c.i32(4); this.hw(this.fE());
           });
           if (upd) this.W(ra, () => c.get(te));
           return true;
@@ -978,7 +991,7 @@
         case 'stfiwx': {
           const te = this.sinBase() ? -1 : this.eaX(ra, rb);
           const bajo = () => { this.R(S.F0 + rd); c.op(O.i64_reinterpret_f64); c.op(O.i32_wrap_i64); };
-          this.acc(te, 0, VACIO, (o) => { bajo(); this.bs32(); c.mem(O.i32_store, 2, o); }, () => { bajo(); c.i32(4); c.llamar(this.fE()); });
+          this.acc(te, 0, VACIO, (o) => { bajo(); this.bs32(); c.mem(O.i32_store, 2, o); }, () => { bajo(); c.i32(4); this.hw(this.fE()); });
           return true;
         }
         case 'psq_l': case 'psq_lu': case 'psq_lx': case 'psq_lux': case 'psq_st': case 'psq_stu': case 'psq_stx': case 'psq_stux': {
@@ -1017,7 +1030,7 @@
               void tt;
               c.sino();
             }
-            c.get(te); c.get(tg); c.i32(d.w); c.llamar(ctx.ayu.psqL);
+            c.get(te); c.get(tg); c.i32(d.w); this.hw(ctx.ayu.psqL);
             c.set(t1); c.set(t0);
             if (rapido) c.fin();
             this.W(S.F0 + rd, () => c.get(t0)); this.W(S.F1 + rd, () => c.get(t1));
@@ -1033,7 +1046,7 @@
               if (!d.w) { c.get(ta); this.bitsSimple(S.F1 + rd, true); this.bs32(); c.mem(O.i32_store, 2, M.RAM + 4); }
               c.sino();
             }
-            c.get(te); c.get(tg); c.i32(d.w); this.R(S.F0 + rd); this.R(S.F1 + rd); c.llamar(ctx.ayu.psqSt);
+            c.get(te); c.get(tg); c.i32(d.w); this.R(S.F0 + rd); this.R(S.F1 + rd); this.hw(ctx.ayu.psqSt);
             if (rapido) c.fin();
           }
           if (upd) this.W(ra, () => c.get(te));
