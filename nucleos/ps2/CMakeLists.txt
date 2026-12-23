@@ -20,9 +20,11 @@ if(PUCHI_HILOS)
 endif()
 # El traductor propio del procesador principal (v0.96.0): Play! lo llama desde EeExecutor.cpp
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/ee)
+# El dibujo de la GS en lotes (v0.98.0): GSH_OpenGL.h cambia las funciones de OpenGL por las suyas
+include_directories(${CMAKE_CURRENT_SOURCE_DIR}/gs)
 add_subdirectory(${PLAY_ROOT}/Source ${CMAKE_CURRENT_BINARY_DIR}/Source)
 add_subdirectory(${PLAY_ROOT}/Source/gs/GSH_OpenGL ${CMAKE_CURRENT_BINARY_DIR}/gs/GSH_OpenGL)
-add_executable(play2 main.cpp ee/EeDespacho.cpp ee/EeInterprete.cpp ee/EeTraductor.cpp ee/VuTraductor.cpp ${PLAY_ROOT}/Source/ui_js/GSH_OpenGLJs.cpp)
+add_executable(play2 main.cpp ee/EeDespacho.cpp ee/EeInterprete.cpp ee/EeTraductor.cpp ee/VuTraductor.cpp gs/PuchiGl.cpp ${PLAY_ROOT}/Source/ui_js/GSH_OpenGLJs.cpp)
 if(PUCHI_HILOS)
 	set_target_properties(play2 PROPERTIES OUTPUT_NAME play2h)
 endif()

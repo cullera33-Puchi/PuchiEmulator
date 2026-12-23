@@ -94,9 +94,9 @@ describe('PlayStation 2: medidas para el registro (v0.59.3)', () => {
       _ps2_ms_procesador: () => 60,
     }
     const lienzo = { addEventListener: () => undefined, removeEventListener: () => undefined, getContext: () => null }
-    const Clase = NucleoPlay as unknown as new (m: unknown, lienzo: unknown, filtroGl: boolean, hilos: 1 | 2) => NucleoPlay
+    const Clase = NucleoPlay as unknown as new (m: unknown, lienzo: unknown, hilos: 1 | 2) => NucleoPlay
     const original = WebAssembly.Module
-    const n = new Clase(m, lienzo, true, 1)
+    const n = new Clase(m, lienzo, 1)
     // Ya no se toca WebAssembly.Module del hilo (v0.60.0): los bloques los cuenta el núcleo
     expect(WebAssembly.Module).toBe(original)
     expect(n.nombre).toBe('play')
@@ -115,7 +115,7 @@ describe('PlayStation 2: medidas para el registro (v0.59.3)', () => {
     // Con dos hilos: espera como mucho dos fotogramas de la consola y mide lo que tarda el procesador
     i = 0
     pedidos.length = 0
-    const n2 = new Clase(m, lienzo, true, 2)
+    const n2 = new Clase(m, lienzo, 2)
     expect(n2.nombre).toBe('play2h')
     n2.fotograma()
     expect(pedidos[0]).toBeCloseTo(2000 / 60)
@@ -174,9 +174,9 @@ describe('PlayStation 2: tarjetas de memoria (v0.59.5)', () => {
       _ps2_descargar: () => undefined,
     }
     const lienzo = { addEventListener: () => undefined, removeEventListener: () => undefined, getContext: () => null }
-    const Clase = NucleoPlay as unknown as new (m: unknown, lienzo: unknown, filtroGl: boolean, hilos: 1 | 2) => NucleoPlay
+    const Clase = NucleoPlay as unknown as new (m: unknown, lienzo: unknown, hilos: 1 | 2) => NucleoPlay
     vi.stubGlobal('FileReaderSync', class {})
-    const n = new Clase(m, lienzo, false, 1)
+    const n = new Clase(m, lienzo, 1)
     // Antes de arrancar no hay carpeta: ni se lee ni se escribe en otro sitio
     expect(n.leerPartida()).toBeNull()
     const guardada = empaquetarTarjeta([{ ruta: 'mc0' }, { ruta: 'mc0/BESLES-1' }, { ruta: 'mc0/BESLES-1/partida', datos: new Uint8Array([1, 2]) }, { ruta: 'mc1' }])!
@@ -205,9 +205,9 @@ describe('PlayStation 2: tarjetas de memoria (v0.59.5)', () => {
       ccall: () => 0,
     }
     const lienzo = { addEventListener: () => undefined, getContext: () => null }
-    const Clase = NucleoPlay as unknown as new (m: unknown, lienzo: unknown, filtroGl: boolean, hilos: 1 | 2) => NucleoPlay
+    const Clase = NucleoPlay as unknown as new (m: unknown, lienzo: unknown, hilos: 1 | 2) => NucleoPlay
     vi.stubGlobal('FileReaderSync', class {})
-    expect(() => new Clase(m, lienzo, false, 1).cargarDisco([], 'juego.iso')).toThrow(/tarjetas de memoria/)
+    expect(() => new Clase(m, lienzo, 1).cargarDisco([], 'juego.iso')).toThrow(/tarjetas de memoria/)
     vi.unstubAllGlobals()
   })
 })
@@ -235,8 +235,8 @@ describe('PlayStation 2: copiar lo dibujado (v0.60.0, freno de la v0.60.1)', () 
       _ps2_dibujos: () => 0,
     }
     const lienzo = { addEventListener: () => undefined, getContext: () => null }
-    const Clase = NucleoPlay as unknown as new (m: unknown, lienzo: unknown, filtroGl: boolean, hilos: 1 | 2) => NucleoPlay
-    const n = new Clase(m, lienzo, false, 1)
+    const Clase = NucleoPlay as unknown as new (m: unknown, lienzo: unknown, hilos: 1 | 2) => NucleoPlay
+    const n = new Clase(m, lienzo, 1)
     ;(n as unknown as { dibujadoActivo: boolean; hz: number }).dibujadoActivo = true
     ;(n as unknown as { hz: number }).hz = 50
     // Cada fotograma: lo que tarda en total y lo que se va en la copia (a 50 Hz da 20 ms; el 95 %, 19)
@@ -290,9 +290,9 @@ describe('PlayStation 2 con dos hilos: tarjetas y estados (v0.60.0)', () => {
       _ps2_error: () => 0,
     }
     const lienzo = { addEventListener: () => undefined, getContext: () => null }
-    const Clase = NucleoPlay as unknown as new (m: unknown, lienzo: unknown, filtroGl: boolean, hilos: 1 | 2) => NucleoPlay
+    const Clase = NucleoPlay as unknown as new (m: unknown, lienzo: unknown, hilos: 1 | 2) => NucleoPlay
     vi.stubGlobal('FileReaderSync', class {})
-    const n = new Clase(m, lienzo, false, 2)
+    const n = new Clase(m, lienzo, 2)
     n.cargarDisco([], 'juego.iso')
     expect(n.leerPartida()).toBeNull()
     expect(llamadas).toEqual(['quieto 500'])

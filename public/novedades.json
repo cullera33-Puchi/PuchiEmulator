@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.98.0",
+    "fecha": "23/12/2026",
+    "cambios": [
+      "PlayStation 2: los dibujos de cada imagen se mandan juntos a la tarjeta gráfica. Los juegos con mucho en pantalla, como Viewtiful Joe, deberían ir más fluidos y calentar menos.",
+      "Arreglado un fallo en sombras y brillos de algunos juegos de PS2.",
+      "Si algún juego de PS2 se ve mal, quita «Saltar dibujos repetidos» en Menú, Pantalla, y dime cuál es."
+    ]
+  },
+  {
     "version": "0.97.0",
     "fecha": "23/12/2026",
     "cambios": [

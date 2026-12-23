@@ -5919,6 +5919,8 @@ for (const caso of [
   // Tales of the Abyss lee la profundidad dibujada como textura para su profundidad de campo; Play! no la pasaba a la
   // memoria de la GS y todo salía desenfocado por igual
   { disco: 'prueba-ps2-profundidad-leida', medida: 'profundidadLeida', que: 'la profundidad dibujada pasa a la memoria cuando el juego la lee como textura', version: 'v0.78.0' },
+  // El alfa de la imagen como índice de una paleta (Yakuza): WebGL no tiene TEXTURE_SWIZZLE y se leía el rojo
+  { disco: 'prueba-ps2-alfa-indice', medida: 'glLotes', que: 'el alfa de lo dibujado vale como índice de una paleta', version: 'v0.98.0' },
 ]) {
   test(`PlayStation 2: ${caso.que}; sin ello, el cuadrado sale rojo (${caso.version})`, async ({ page, browserName }) => {
     test.skip(browserName === 'webkit', SIN_WEBGL_HILO)

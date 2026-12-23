@@ -185,6 +185,9 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 	// Copiar a la memoria de la GS lo dibujado que se usa como textura (v0.60.0); se puede cambiar en marcha
 	if(clave == 4) g_puchiLeerDibujado = valor != 0;
 	if(clave == 1) g_puchiStreamVertices = valor != 0;
+	// El dibujo en lotes (v0.98.0): antes de la primera imagen
+	if(clave == 29) PuchiGl::g_activo = valor != 0;
+	if(clave == 30) PuchiGl::g_dibujosPorLote = valor;
 	// Antes de arrancar: lo ya traducido no cambia
 	if(clave == 2) g_puchiRedondeoCero = valor != 0;
 	// También en los microprogramas de la VU0 y la VU1 (v0.59.4, prueba)
@@ -1360,6 +1363,40 @@ extern "C" EMSCRIPTEN_KEEPALIVE int ps2_reproducir(const char* ruta, int hasta, 
 	}
 }
 
+// Repite un volcado «veces» veces sin rastro y da los ms de cada vez que le cuesta al procesador (scripts y banco)
+extern "C" EMSCRIPTEN_KEEPALIVE double ps2_medir_volcado(const char* ruta, int veces)
+{
+	auto* g = gsReproductor;
+	if(!g) return -1;
+	CFrameDump volcado;
+	{
+		auto entrada = Framework::CreateInputStdStream(fs::path(ruta).native());
+		volcado.Read(entrada);
+	}
+	auto vaciar = [g]() {
+		g->ProcessWriteBuffer(nullptr);
+		g->SubmitWriteBuffer();
+		g->FlushWriteBuffer();
+	};
+	double inicio = emscripten_get_now();
+	for(int i = 0; i < veces; i++)
+	{
+		for(const auto& paquete : volcado.GetPackets())
+		{
+			if(paquete.registerWrites.empty())
+			{
+				vaciar();
+				g->FeedImageData(paquete.imageData.data(), paquete.imageData.size());
+				continue;
+			}
+			for(const auto& escritura : paquete.registerWrites) g->WriteRegister(escritura);
+			vaciar();
+		}
+		g->Finish(true);
+	}
+	return (emscripten_get_now() - inicio) / veces;
+}
+
 // Una zona de la memoria de la GS del reproductor como imagen de 32 bits por punto (RGBA), en orden: base
 // en bytes, ancho del búfer en bloques de 64 y formato (32 o 24 bits, o 16)
 extern "C" EMSCRIPTEN_KEEPALIVE int ps2_leer_zona(uint32 base, uint32 fbw, uint32 psm, uint32 ancho, uint32 alto, uint32* destino)
@@ -1444,6 +1481,12 @@ extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_dibujado(int cual)
 	case 11: case 12: case 13: case 14: case 15: return g_puchiPantalla[cual - 11].load();
 	case 17: return g_puchiPantalla[5].load();
 	case 18: return g_puchiProfundidadesLeidas.load();
+	// Dibujo en lotes (v0.98.0): vaciados, dibujos pedidos, los unidos al anterior, subidas y órdenes a WebGL
+	case 19: return PuchiGl::g_cuenta.lotes;
+	case 20: return PuchiGl::g_cuenta.dibujos;
+	case 21: return PuchiGl::g_cuenta.fundidos;
+	case 22: return PuchiGl::g_cuenta.subidas;
+	case 23: return PuchiGl::g_cuenta.ordenes;
 	case 8: return g_puchiAlfaDestinoCopias.load();
 	case 7: return g_puchiProfundidadesCargadas.load();
 	case 6: return g_puchiDescargas.load();

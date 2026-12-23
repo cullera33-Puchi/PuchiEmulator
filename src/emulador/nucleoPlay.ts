@@ -15,7 +15,6 @@
 import type { NombreNucleo } from '../lib/sistemas'
 import type { FicheroSombreadores, NucleoMotor } from './nucleo'
 import { prepararNucleo } from './nucleo'
-import { filtrarWebGl } from './filtroWebgl'
 import { desempaquetarTarjeta, empaquetarTarjeta, entradasDeCarpeta, type EntradaTarjeta } from './tarjetaCarpeta'
 
 export { desempaquetarTarjeta, empaquetarTarjeta }
@@ -273,7 +272,7 @@ export class NucleoPlay implements NucleoMotor {
   private dibMismoAntes = 0
   private dibOtroAntes = 0
 
-  private constructor(m: ModuloPlay, lienzo: OffscreenCanvas, filtroGl: boolean, hilos: 1 | 2) {
+  private constructor(m: ModuloPlay, lienzo: OffscreenCanvas, hilos: 1 | 2) {
     this.m = m
     this.hilos = hilos
     this.nombre = hilos === 2 ? 'play2h' : 'play'
@@ -282,14 +281,10 @@ export class NucleoPlay implements NucleoMotor {
     if (!this.sonidoPtr) throw new Error('No hay memoria para abrir el juego.')
     lienzo.addEventListener('webglcontextlost', this.alPerderContexto)
     this.contarCodigoYGraficos()
-    // Llamadas a WebGL repetidas (v0.59.4, de la página de prueba): solo en el contexto de la GS
-    const gl = lienzo.getContext('webgl2') as WebGL2RenderingContext | null
-    if (filtroGl && gl) this.saltadas = filtrarWebGl(gl)
   }
 
-  /** Llamadas a WebGL que se ha saltado el filtro, desde el principio y en la última medida */
-  private saltadas: () => number = () => 0
-  private saltadasAntes = 0
+  /** Cuentas del dibujo en lotes en la última medida (v0.98.0) */
+  private lotesGlAntes = [0, 0, 0, 0, 0]
 
   /**
    * Cuenta los programas de WebGL que prepara Play!, con lo que tardan (en el propio contexto de la GS). Los
@@ -428,8 +423,9 @@ export class NucleoPlay implements NucleoMotor {
     this.m._ps2_ciclos(2)
     this.m._ps2_ciclos(3)
     const vu1 = this.m._ps2_ms_vu1()
-    const saltadasAntes = this.saltadasAntes
-    this.saltadasAntes = this.saltadas()
+    const lotesGl = [19, 20, 21, 22, 23].map((i) => (this.m._ps2_dibujado?.(i) ?? 0) >>> 0)
+    const porFotogramaGl = lotesGl.map((v, i) => redondeo(((v - this.lotesGlAntes[i]) >>> 0) / f))
+    this.lotesGlAntes = lotesGl
     const msVu1 = vu1 - this.vu1Antes
     this.vu1Antes = vu1
     const bloques = this.m._ps2_bloques() >>> 0
@@ -516,8 +512,9 @@ export class NucleoPlay implements NucleoMotor {
       construidosLotes: this.m._ps2_lotes?.(10) ?? 0,
       esperasDos: this.m._ps2_lotes?.(9) ?? 0,
       discoKb: c.discoKb,
-      // Llamadas a WebGL que se ha ahorrado el filtro, por fotograma
-      glEvitadas: Math.round((this.saltadas() - saltadasAntes) / f),
+      // El dibujo en lotes (v0.98.0), por fotograma: vaciados de la cola, dibujos que pide el juego, los unidos al
+      // anterior, búferes y texturas que se suben y órdenes que llegan a WebGL
+      ...(lotesGl[1] ? { glLotes: porFotogramaGl[0], glDibujos: porFotogramaGl[1], glFundidos: porFotogramaGl[2], glSubidas: porFotogramaGl[3], glOrdenes: porFotogramaGl[4] } : {}),
       // Fotogramas de más de 33 ms y qué ha pasado en ellos: código nuevo, gráficos nuevos, lectura del
       // disco u otra cosa (un fotograma con mucho que dibujar)
       paronCodigo: c.paronCodigo,
@@ -539,7 +536,7 @@ export class NucleoPlay implements NucleoMotor {
   /**
    * Carga Play!. Las opciones (v0.59.4) son los ajustes de emulación del juego: `play-redondeo` y
    * `play-redondeo-vu` («si» o «no», el redondeo hacia cero en el código del procesador y en el de las
-   * unidades vectoriales) y `play-filtro-gl` (saltarse las llamadas a WebGL repetidas). Play! los lee al
+   * unidades vectoriales) y `play-filtro-gl` (el dibujo en lotes, sin las llamadas a WebGL repetidas). Play! los lee al
    * arrancar el disco. Con `play-hilos` (v0.60.0) y la app aislada (SharedArrayBuffer), el núcleo de dos
    * hilos; si no, el de uno.
    */
@@ -571,6 +568,8 @@ export class NucleoPlay implements NucleoMotor {
     const lienzo = new OffscreenCanvas(ANCHO, ALTO)
     m.specialHTMLTargets['!lienzo'] = lienzo
     if (m._ps2_iniciar(ANCHO, ALTO) !== 0) throw new Error(`Play! no puede dibujar: ${m.UTF8ToString(m._ps2_error())}`)
+    // El dibujo en lotes (v0.98.0), antes de la primera llamada a WebGL de Play!
+    m._ps2_ajuste(29, opciones['play-filtro-gl'] === 'no' ? 0 : 1)
     m._ps2_ajuste(2, opciones['play-redondeo'] === 'no' ? 0 : 1)
     m._ps2_ajuste(3, opciones['play-redondeo-vu'] === 'si' ? 1 : 0)
     const dibujado = opciones['play-dibujado'] !== 'no'
@@ -591,7 +590,7 @@ export class NucleoPlay implements NucleoMotor {
     m._ps2_ajuste(12, opciones['play-en-linea'] === 'no' ? 0 : 1)
     // Esperas del EE repartidas en dos bloques (v0.73.0)
     m._ps2_ajuste(13, opciones['play-esperas-ee'] === 'no' ? 0 : 1)
-    const n = new NucleoPlay(m, lienzo, opciones['play-filtro-gl'] !== 'no', hilos)
+    const n = new NucleoPlay(m, lienzo, hilos)
     n.dibujadoActivo = dibujado
     n.traductor = traductor
     n.traductorVu = traductorVu

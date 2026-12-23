@@ -1,5 +1,16 @@
 # Cambios
 
+## 0.98.0 (23/12/2026)
+
+PlayStation 2 con el dibujo en lotes, como el de la GameCube de la v0.95.3. Es la tercera parte del trabajo de PS2, después de los dos traductores: ayuda a los juegos con miles de dibujos por imagen, como Viewtiful Joe.
+
+- El emulador mandaba cada dibujo a la tarjeta gráfica por separado, con sus vértices, sus parámetros y unas veinte órdenes de estado casi siempre repetidas. Ahora los apunta y los manda de 256 en 256, con los datos subidos de una vez y solo lo que cambia. Detalle en `nucleos/README.md`.
+- Con una captura de Viewtiful Joe, de 46.100 llamadas por imagen a 11.200 y de 2.800 subidas a la tarjeta gráfica a 36. El procesador tarda 7,2 ms en mandar la imagen en lugar de 16,7 en el navegador de pruebas.
+- Comprobado con cinco capturas de juegos: la imagen queda igual punto por punto con y sin los lotes.
+- Arreglado un fallo de dibujo: cuando un juego usa la transparencia de lo ya dibujado como índice de una paleta (sombras y brillos), se leía el rojo en su lugar. Disco de prueba nuevo, `prueba-ps2-alfa-indice.iso`, que sale rojo con el núcleo anterior.
+- El interruptor es el de siempre, «Saltar dibujos repetidos», por juego y activado. El filtro en JavaScript que había detrás se quita.
+- Registro: `glLotes`, `glDibujos`, `glFundidos`, `glSubidas` y `glOrdenes`, por fotograma, en lugar de `glEvitadas`.
+
 ## 0.97.0 (23/12/2026)
 
 PlayStation 2 con un traductor propio de la VU1, la unidad que calcula las figuras en 3D. Es la segunda parte de lo que pidió el usuario con el traductor de la v0.96.0: en los juegos cargados, la VU1 era ya lo que más pesaba del procesador.

@@ -1,0 +1,138 @@
+//PuchiEmulator (v0.98.0): el dibujo de la GS de Play! en lotes, para WebGL en Safari.
+//
+//Play! manda cada dibujo por separado: sus vértices en un búfer nuevo, sus parámetros en otro y unas veinte
+//llamadas de estado, casi todas repetidas. En Safari cada una viaja al proceso de la tarjeta gráfica, y antes
+//pasa del núcleo a JavaScript. Viewtiful Joe hace miles de dibujos por imagen, de unos siete vértices.
+//
+//Aquí las funciones de OpenGL que usa GSH_OpenGL se cambian por las de abajo (con macros). Las de estado solo
+//apuntan lo que se quiere; al dibujar se compara con lo que ya tiene el contexto y va a la cola lo que cambia.
+//Los vértices, los parámetros y las texturas se copian a zonas de memoria. Al vaciar la cola, una sola llamada
+//a JavaScript sube cada zona de una vez y da las órdenes en su orden. Una función que no está en la lista
+//pone antes al día el contexto y vacía la cola, así que para Play! todo sigue igual.
+#pragma once
+
+#ifdef __EMSCRIPTEN__
+
+#include <cstdint>
+#include <GLES3/gl3.h>
+
+namespace PuchiGl
+{
+	//Sin los lotes, cada función llama a la suya de OpenGL. Se elige antes de la primera
+	extern bool g_activo;
+	extern uint32_t g_dibujosPorLote;
+
+	struct Cuenta
+	{
+		uint32_t dibujos = 0;	//los que pide Play!
+		uint32_t fundidos = 0;	//unidos al anterior
+		uint32_t lotes = 0;
+		uint32_t ordenes = 0;	//las que llegan a WebGL
+		uint32_t subidas = 0;	//búferes y texturas
+	};
+	extern Cuenta g_cuenta;
+
+	//Pone el contexto como lo quiere Play! y da todas las órdenes apuntadas
+	void Vaciar();
+	//Un bloque de parámetros de los sombreadores (0, vértices; 1, puntos)
+	void Parametros(uint32_t bloque, const void* datos, uint32_t tam);
+	//Un dibujo con los vértices en «bufer», que es el del VAO enlazado
+	void Dibujar(GLenum modo, GLuint bufer, const void* vertices, uint32_t cuantos, uint32_t paso);
+
+	void Enable(GLenum);
+	void Disable(GLenum);
+	void UseProgram(GLuint);
+	void BindVertexArray(GLuint);
+	void BindFramebuffer(GLenum, GLuint);
+	void BindBuffer(GLenum, GLuint);
+	void Viewport(GLint, GLint, GLsizei, GLsizei);
+	void Scissor(GLint, GLint, GLsizei, GLsizei);
+	void ColorMask(GLboolean, GLboolean, GLboolean, GLboolean);
+	void DepthMask(GLboolean);
+	void DepthFunc(GLenum);
+	void BlendFuncSeparate(GLenum, GLenum, GLenum, GLenum);
+	void BlendEquationSeparate(GLenum, GLenum);
+	void BlendColor(GLfloat, GLfloat, GLfloat, GLfloat);
+	void ActiveTexture(GLenum);
+	void BindTexture(GLenum, GLuint);
+	void TexParameteri(GLenum, GLenum, GLint);
+	void TexStorage2D(GLenum, GLsizei, GLenum, GLsizei, GLsizei);
+	void TexImage2D(GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, const void*);
+	void TexSubImage2D(GLenum, GLint, GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, const void*);
+	void DeleteTextures(GLsizei, const GLuint*);
+	void DeleteFramebuffers(GLsizei, const GLuint*);
+	void DeleteBuffers(GLsizei, const GLuint*);
+	void DeleteVertexArrays(GLsizei, const GLuint*);
+	void DeleteRenderbuffers(GLsizei, const GLuint*);
+	void DrawBuffers(GLsizei, const GLenum*);
+	void FramebufferRenderbuffer(GLenum, GLenum, GLenum, GLuint);
+	void DrawArrays(GLenum, GLint, GLsizei);
+
+	//Las demás: al momento, con todo al día
+	template <typename R, typename... P, typename... A>
+	inline R Directa(R (*f)(P...), const A&... a)
+	{
+		if(g_activo) Vaciar();
+		return f(a...);
+	}
+}
+
+#ifndef PUCHI_GL_ORIGINAL
+//clang-format off
+#define glEnable PuchiGl::Enable
+#define glDisable PuchiGl::Disable
+#define glUseProgram PuchiGl::UseProgram
+#define glBindVertexArray PuchiGl::BindVertexArray
+#define glBindFramebuffer PuchiGl::BindFramebuffer
+#define glBindBuffer PuchiGl::BindBuffer
+#define glViewport PuchiGl::Viewport
+#define glScissor PuchiGl::Scissor
+#define glColorMask PuchiGl::ColorMask
+#define glDepthMask PuchiGl::DepthMask
+#define glDepthFunc PuchiGl::DepthFunc
+#define glBlendFuncSeparate PuchiGl::BlendFuncSeparate
+#define glBlendEquationSeparate PuchiGl::BlendEquationSeparate
+#define glBlendColor PuchiGl::BlendColor
+#define glActiveTexture PuchiGl::ActiveTexture
+#define glBindTexture PuchiGl::BindTexture
+#define glTexParameteri PuchiGl::TexParameteri
+#define glTexStorage2D PuchiGl::TexStorage2D
+#define glTexImage2D PuchiGl::TexImage2D
+#define glTexSubImage2D PuchiGl::TexSubImage2D
+#define glDeleteTextures PuchiGl::DeleteTextures
+#define glDeleteFramebuffers PuchiGl::DeleteFramebuffers
+#define glDeleteBuffers PuchiGl::DeleteBuffers
+#define glDeleteVertexArrays PuchiGl::DeleteVertexArrays
+#define glDeleteRenderbuffers PuchiGl::DeleteRenderbuffers
+#define glDrawBuffers PuchiGl::DrawBuffers
+#define glFramebufferRenderbuffer PuchiGl::FramebufferRenderbuffer
+#define glDrawArrays PuchiGl::DrawArrays
+
+//Las que leen o cambian algo que depende de lo apuntado. No están las que solo crean objetos o preguntan por un
+//programa (glGen*, glGetUniformLocation, glBindAttribLocation, glUniformBlockBinding...): se llaman sin vaciar
+#define glUniform1i(...) PuchiGl::Directa(::glUniform1i, __VA_ARGS__)
+#define glUniform1f(...) PuchiGl::Directa(::glUniform1f, __VA_ARGS__)
+#define glUniform2f(...) PuchiGl::Directa(::glUniform2f, __VA_ARGS__)
+#define glClear(...) PuchiGl::Directa(::glClear, __VA_ARGS__)
+#define glClearColor(...) PuchiGl::Directa(::glClearColor, __VA_ARGS__)
+#define glClearDepthf(...) PuchiGl::Directa(::glClearDepthf, __VA_ARGS__)
+#define glReadBuffer(...) PuchiGl::Directa(::glReadBuffer, __VA_ARGS__)
+#define glReadPixels(...) PuchiGl::Directa(::glReadPixels, __VA_ARGS__)
+#define glGetError(...) PuchiGl::Directa(::glGetError)
+#define glBlitFramebuffer(...) PuchiGl::Directa(::glBlitFramebuffer, __VA_ARGS__)
+#define glCopyTexSubImage2D(...) PuchiGl::Directa(::glCopyTexSubImage2D, __VA_ARGS__)
+#define glFramebufferTexture2D(...) PuchiGl::Directa(::glFramebufferTexture2D, __VA_ARGS__)
+#define glCheckFramebufferStatus(...) PuchiGl::Directa(::glCheckFramebufferStatus, __VA_ARGS__)
+#define glBindRenderbuffer(...) PuchiGl::Directa(::glBindRenderbuffer, __VA_ARGS__)
+#define glRenderbufferStorage(...) PuchiGl::Directa(::glRenderbufferStorage, __VA_ARGS__)
+#define glRenderbufferStorageMultisample(...) PuchiGl::Directa(::glRenderbufferStorageMultisample, __VA_ARGS__)
+#define glBufferData(...) PuchiGl::Directa(::glBufferData, __VA_ARGS__)
+#define glBufferSubData(...) PuchiGl::Directa(::glBufferSubData, __VA_ARGS__)
+#define glBindBufferBase(...) PuchiGl::Directa(::glBindBufferBase, __VA_ARGS__)
+#define glEnableVertexAttribArray(...) PuchiGl::Directa(::glEnableVertexAttribArray, __VA_ARGS__)
+#define glVertexAttribPointer(...) PuchiGl::Directa(::glVertexAttribPointer, __VA_ARGS__)
+#define glVertexAttribIPointer(...) PuchiGl::Directa(::glVertexAttribIPointer, __VA_ARGS__)
+//clang-format on
+#endif
+
+#endif

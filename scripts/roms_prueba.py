@@ -1511,6 +1511,28 @@ def _ps2_profundidad_leida() -> bytes:
     return _ps2_ad(PS2_GIF[:10]) + imagen + _ps2_ad(despues, eop=True)
 
 
+# El alfa de lo dibujado como índice de una paleta (v0.98.0, PSMT8H), como las sombras y los brillos de muchos juegos
+# (Yakuza): pinta una zona aparte con el rojo a 0x10, media con el alfa 0x40 y media con 0x80, y la usa como textura
+# para el cuadrado del centro. La paleta es verde en esos dos índices y roja en los demás. Play! pide leer el alfa
+# con TEXTURE_SWIZZLE, que WebGL no tiene: leía el rojo (índice 0x10) y el cuadrado salía rojo
+def _ps2_alfa_indice() -> bytes:
+    paleta = b''.join(struct.pack('<I', 0x8000FF00 if i in (0x40, 0x80) else 0x800000FF) for i in range(256))
+    p = PS2_PAGINA_DIBUJADO
+    zona = [
+        (0x4C, p | 2 << 16), (0x40, 127 << 16 | (63 << 16) << 32),      # FRAME_1 (128 de ancho, 32 bits) y SCISSOR_1
+        (0x01, 0x40000010 | 0x3F800000 << 32), (0x05, 0), (0x05, (64 << 4) << 16 | 64 << 4),
+        (0x01, 0x80000010 | 0x3F800000 << 32), (0x05, 64 << 4), (0x05, (64 << 4) << 16 | 128 << 4),
+        PS2_GIF[0], PS2_GIF[3],                                          # vuelta a la imagen
+    ]
+    tex0 = p * 32 | 2 << 14 | 0x1B << 20 | 7 << 26 | 6 << 30 | 1 << 34 | 1 << 35 | PS2_BLOQUE_TEXTURAS << 37 | 1 << 61
+    cuadrado = [
+        (0x06, tex0), (0x00, 6 | 1 << 4 | 1 << 8), (0x01, 0x80808080 | 0x3F800000 << 32),
+        (0x03, 0), (0x05, (144 << 4) << 16 | 240 << 4),
+        (0x03, (128 << 4) | (64 << 4) << 16), (0x05, (304 << 4) << 16 | 400 << 4),
+    ]
+    return _ps2_ad(PS2_GIF[:10]) + _ps2_imagen(paleta, PS2_BLOQUE_TEXTURAS, 16, 16, 0x00, False) + _ps2_ad(zona + cuadrado, eop=True)
+
+
 # Prueba de alfa de destino (v0.68.0), como la sombra de Shin Megami Tensei: Nocturne: el fondo con alfa 0 y el
 # cuadrado verde con alfa 0x80; después, un cuadrado rojo más grande que solo se dibuja donde el alfa del destino
 # es 0 (DATE, DATM 0). Con la prueba, el centro sigue verde; si se ignora (WebGL no tiene la extensión), sale rojo.
@@ -1528,7 +1550,7 @@ def _ps2_alfa_destino() -> list:
 def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo: bool | str = False, dibujado: bool = False,
             lote: bool = False, recorte: bool = False, llamadas: bool = False, banderas: bool = False,
             cuelgue: bool = False, profundidad: bool | str = False, alfa_destino: bool = False, en_linea: int = 0,
-            espera_dos: bool = False, pantalla: bool | str = False) -> bytes:
+            espera_dos: bool = False, pantalla: bool | str = False, alfa_indice: bool = False) -> bytes:
     # Con carga, el TEST_1 vuelve a su valor antes del cuadrado verde (el último sprite deja la prueba de alfa)
     if pantalla:
         gif = _ps2_pantalla()
@@ -1546,6 +1568,8 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
     if alfa_destino:
         gif = gif + _ps2_alfa_destino()
     paquete = (_ps2_profundidad_leida() if profundidad == 'leida' else _ps2_profundidad()) if profundidad else _ps2_ad(gif, eop=True)
+    if alfa_indice:
+        paquete = _ps2_alfa_indice()
     cuadruples = len(paquete) // 16
     subida = _ps2_subida() if texturas else b''
     dir_subida = PS2_PAQUETE + len(paquete)
@@ -1626,12 +1650,12 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
 def ps2_iso(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo: bool | str = False, dibujado: bool = False,
             lote: bool = False, recorte: bool = False, llamadas: bool = False, banderas: bool = False,
             cuelgue: bool = False, profundidad: bool | str = False, alfa_destino: bool = False, en_linea: int = 0,
-            espera_dos: bool = False, pantalla: bool | str = False) -> bytes:
+            espera_dos: bool = False, pantalla: bool | str = False, alfa_indice: bool = False) -> bytes:
     """DVD en ISO 9660 (sectores de 2 KB) con SYSTEM.CNF y el programa en la raíz. Con dibujos, el de la
     prueba de carga (v0.58.0); con texturas, el de los lotes con textura (v0.58.2); con código, el que se
     reescribe a sí mismo (v0.58.3)."""
     elf = ps2_elf(dibujos, texturas, codigo, redondeo, dibujado, lote, recorte, llamadas, banderas, cuelgue,
-                  profundidad, alfa_destino, en_linea, espera_dos, pantalla)
+                  profundidad, alfa_destino, en_linea, espera_dos, pantalla, alfa_indice)
     cnf = b'BOOT2 = cdrom0:\\SLUS_000.01;1\r\nVER = 1.00\r\nVMODE = NTSC\r\n'
     RAIZ, CNF, ELF = 20, 21, 22
     total = ELF + (len(elf) + 2047) // 2048 + 8
@@ -1747,6 +1771,8 @@ def main() -> None:
     (SALIDA / 'prueba-ps2-cuelgue.iso').write_bytes(ps2_iso(cuelgue=True))
     (SALIDA / 'prueba-ps2-profundidad.iso').write_bytes(ps2_iso(profundidad=True))
     (SALIDA / 'prueba-ps2-alfa-destino.iso').write_bytes(ps2_iso(alfa_destino=True))
+    # El alfa de lo dibujado como índice de una paleta (v0.98.0)
+    (SALIDA / 'prueba-ps2-alfa-indice.iso').write_bytes(ps2_iso(alfa_indice=True))
     # Profundidad dibujada leída como textura (v0.78.0, Tales of the Abyss)
     (SALIDA / 'prueba-ps2-profundidad-leida.iso').write_bytes(ps2_iso(profundidad='leida'))
     (SALIDA / 'prueba-ps2-pantalla.iso').write_bytes(ps2_iso(pantalla=True))

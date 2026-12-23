@@ -304,6 +304,21 @@ En `nucleos/ps2/ee`, `VuTraductor.cpp` y `VuGenera.inc`, con el emisor del EE. L
 - Banco: `nucleos/ps2/banco/vu.cjs`. `azar` genera microprogramas, los ejecuta con Play! y con el traductor y compara registros, memoria, tuberías y envíos a la GS; el que no coincide se reduce al mínimo. Unos 35.000 programas: quedan 1 o 2 distintos por cada 1.000, los revisados por lo que Play! no hace (banderas MAC tras una espera entre bloques, `OPMULA` sin banderas y la dirección de `JALR` sin recortar) o por el contenido de un NaN; en un 1 %, el módulo de Play! no es válido y no se compara. Con `puchi_vu1` de una captura, repite los microprogramas del juego.
 - Medido con las cinco capturas y el motor de Safari en Linux, sin contar los números desnormalizados, que en este ordenador van mucho más lentos que en el iPhone: de 2,9 a 4,7 veces más rápido que Play!. Los 6.469 programas comparados dan lo mismo. Traducir todos los de una captura cuesta de 18 a 39 ms.
 
+### Dibujo de la GS en lotes (v0.98.0)
+
+En `nucleos/ps2/gs`, `PuchiGl.h` y `PuchiGl.cpp`. Play! manda cada dibujo por separado: vértices en un búfer nuevo, parámetros en otro y unas veinte llamadas de estado, casi todas repetidas. `GSH_OpenGL.h` incluye `PuchiGl.h`, que cambia con macros las funciones de OpenGL que usa la GS:
+
+- Las de estado solo apuntan lo que quiere Play!. Al dibujar se compara con lo que ya tiene el contexto y va a la cola lo que cambia, también los parámetros de cada textura y la profundidad de cada framebuffer. La mezcla solo se mira con la mezcla activada, y las texturas, si el sombreador las lee.
+- Los vértices, los parámetros de los sombreadores y las texturas se copian a tres zonas de memoria. Un dibujo sin cambios se une al anterior.
+- Al vaciar la cola, una sola llamada a JavaScript (`puchi_gs_lote`) sube las zonas de vértices y de parámetros, con un `bufferData` cada una de tamaño potencia de dos, y da las órdenes en su orden.
+- Se vacía cada 256 dibujos, al enseñar la imagen y antes de cualquier función que no está en la cola (`Directa`), que encuentra el contexto como lo dejó Play!. Una función nueva de OpenGL en `GSH_OpenGL` que lea o cambie el estado tiene que pasar por `PuchiGl.h`.
+
+`ps2_ajuste` 29 lo activa, antes de la primera imagen; 30, los dibujos por lote. `ps2_dibujado` 19 a 23: vaciados, dibujos, unidos, subidas y órdenes. Sustituye al filtro en JavaScript de la v0.59.4 (`filtroWebgl.ts`), con el mismo interruptor.
+
+Con una captura de Viewtiful Joe (1.643 dibujos), de 46.100 llamadas por imagen (23.600 se quedaban en el filtro) a 11.200, y de 2.800 subidas de búferes a 36. El procesador tarda 7,2 ms en mandar la imagen en lugar de 16,7, en Chromium. Todo cambio se comprueba con capturas reproducidas con y sin lotes (`scripts/reproducir_fotograma.mjs`, `--sin-lotes`): la memoria de la GS tiene que quedar igual.
+
+El alfa de lo dibujado como índice de una paleta (PSMT8H sobre un framebuffer de 32 bits): Play! lo pide con `TEXTURE_SWIZZLE`, que WebGL no tiene, y se leía el rojo. Lo hace el sombreador (`puchiAlfaIndice`). Lo comprueba `prueba-ps2-alfa-indice.iso`.
+
 ## GameCube (v0.81.0)
 
 Dolphin (https://github.com/dolphin-emu/dolphin, commit `2a1bcd932f370a4f315ea4599426a4bc6c4a5661`, GPLv2+), compilado con `nucleos/compilar_gc.sh` (Emscripten 4.0.10, CMake y Ninja) en `public/nucleos/dolphin.js` y `dolphin.wasm` (unos 8,5 MB). No es un núcleo de libretro: su envoltura es `nucleos/gc/main.cpp` (funciones `gc_*`, enlazada como arnés con `PUCHI_ARNES_DIR`) y el adaptador de la app, `src/emulador/nucleoDolphin.ts`.

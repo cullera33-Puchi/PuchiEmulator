@@ -1,0 +1,610 @@
+//PuchiEmulator (v0.98.0): el dibujo de la GS en lotes. Ver PuchiGl.h
+#ifdef __EMSCRIPTEN__
+
+#define PUCHI_GL_ORIGINAL
+#include "PuchiGl.h"
+#include <algorithm>
+#include <cstring>
+#include <emscripten.h>
+#include <type_traits>
+#include <unordered_map>
+
+namespace PuchiGl
+{
+	bool g_activo = false;
+	uint32_t g_dibujosPorLote = 256;
+	Cuenta g_cuenta;
+
+	typedef uint32_t u32;
+	typedef uint8_t u8;
+
+	//Los números son los de la función de JavaScript de abajo
+	enum Orden : u32
+	{
+		O_ENABLE = 1, O_DISABLE, O_PROGRAMA, O_VAO, O_FB, O_BUFER, O_VIEWPORT, O_SCISSOR, O_COLOR, O_Z, O_Z_FUNC,
+		O_MEZCLA, O_MEZCLA_EQ, O_MEZCLA_COLOR, O_UNIDAD, O_TEXTURA, O_TEX_PARAM, O_TEX_CREAR, O_TEX_IMAGEN,
+		O_TEX_TROZO, O_TEX_BORRAR, O_PARAMETROS, O_DIBUJO, O_FB_PROFUNDIDAD
+	};
+
+	//Los nombres de los objetos son los de las tablas de Emscripten
+	EM_JS(void, puchi_gs_lote, (const u32* subidas, int nsubidas, const u32* cola, int n), {
+		var gl = GLctx, u = HEAPU32, p = subidas >>> 2, i, prog;
+		for (i = 0; i < nsubidas; i++, p += 3) {
+			gl.bindBuffer(0x8F37, GL.buffers[u[p]]);
+			gl.bufferData(0x8F37, HEAPU8, 0x88E0, u[p + 1], u[p + 2]);
+		}
+		p = cola >>> 2;
+		var fin = p + n;
+		while (p < fin) {
+			switch (u[p]) {
+				case 1: gl.enable(u[p + 1]); p += 2; break;
+				case 2: gl.disable(u[p + 1]); p += 2; break;
+				case 3: prog = GL.programs[u[p + 1]]; gl.useProgram(prog); gl.currentProgram = prog; p += 2; break;
+				case 4: gl.bindVertexArray(GL.vaos[u[p + 1]]); p += 2; break;
+				case 5: gl.bindFramebuffer(u[p + 1], GL.framebuffers[u[p + 2]]); p += 3; break;
+				case 6: gl.bindBuffer(u[p + 1], GL.buffers[u[p + 2]]); p += 3; break;
+				case 7: gl.viewport(u[p + 1] | 0, u[p + 2] | 0, u[p + 3] | 0, u[p + 4] | 0); p += 5; break;
+				case 8: gl.scissor(u[p + 1] | 0, u[p + 2] | 0, u[p + 3] | 0, u[p + 4] | 0); p += 5; break;
+				case 9: i = u[p + 1]; gl.colorMask(!!(i & 1), !!(i & 2), !!(i & 4), !!(i & 8)); p += 2; break;
+				case 10: gl.depthMask(!!u[p + 1]); p += 2; break;
+				case 11: gl.depthFunc(u[p + 1]); p += 2; break;
+				case 12: gl.blendFuncSeparate(u[p + 1], u[p + 2], u[p + 3], u[p + 4]); p += 5; break;
+				case 13: gl.blendEquationSeparate(u[p + 1], u[p + 2]); p += 3; break;
+				case 14: gl.blendColor(HEAPF32[p + 1], HEAPF32[p + 2], HEAPF32[p + 3], HEAPF32[p + 4]); p += 5; break;
+				case 15: gl.activeTexture(0x84C0 + u[p + 1]); p += 2; break;
+				case 16: gl.bindTexture(0x0DE1, GL.textures[u[p + 1]]); p += 2; break;
+				case 17: gl.texParameteri(0x0DE1, u[p + 1], u[p + 2] | 0); p += 3; break;
+				case 18: gl.texStorage2D(0x0DE1, u[p + 1], u[p + 2], u[p + 3], u[p + 4]); p += 5; break;
+				case 19:
+					if (u[p + 7]) gl.texImage2D(0x0DE1, u[p + 1], u[p + 2], u[p + 3], u[p + 4], 0, u[p + 5], u[p + 6], u[p + 6] == 0x1401 ? HEAPU8 : HEAPU16, u[p + 6] == 0x1401 ? u[p + 7] : u[p + 7] >>> 1);
+					else gl.texImage2D(0x0DE1, u[p + 1], u[p + 2], u[p + 3], u[p + 4], 0, u[p + 5], u[p + 6], null);
+					p += 8; break;
+				case 20: gl.texSubImage2D(0x0DE1, u[p + 1], u[p + 2], u[p + 3], u[p + 4], u[p + 5], u[p + 6], u[p + 7], u[p + 7] == 0x1401 ? HEAPU8 : HEAPU16, u[p + 7] == 0x1401 ? u[p + 8] : u[p + 8] >>> 1); p += 9; break;
+				case 21: i = u[p + 1]; if (GL.textures[i]) { gl.deleteTexture(GL.textures[i]); GL.textures[i].name = 0; GL.textures[i] = null; } p += 2; break;
+				case 22: gl.bindBufferRange(0x8A11, u[p + 1], GL.buffers[u[p + 2]], u[p + 3], u[p + 4]); p += 5; break;
+				case 23: gl.drawArrays(u[p + 1], u[p + 2], u[p + 3]); p += 4; break;
+				case 24: gl.framebufferRenderbuffer(0x8CA9, u[p + 1], 0x8D41, GL.renderbuffers[u[p + 2]]); p += 3; break;
+				default: err('puchi_gs_lote: orden ' + u[p]); return;
+			}
+		}
+	});
+
+	//---- La cola y las zonas de datos ----
+
+	static constexpr u32 PALABRAS = 1 << 16;
+	static constexpr u32 SITIO_DIBUJO = 512;	//lo más que ocupa un dibujo con todo su estado
+	static constexpr u32 CAPACIDAD_VERTICES = 4 << 20;
+	static constexpr u32 CAPACIDAD_PARAMETROS = 256 << 10;
+	static constexpr u32 CAPACIDAD_TEXTURAS = 4 << 20;
+	static constexpr u32 MINIMO_SUBIDA = 4 << 10;
+	static constexpr u32 NADA = ~0u;
+
+	static u32 s_cola[PALABRAS];
+	static u32 s_n = 0;
+	static u32 s_dibujos = 0;
+	static u32 s_ultimoDibujo = NADA;
+	static u8* s_vertices = nullptr;
+	static u8* s_parametros = nullptr;
+	static u8* s_texturas = nullptr;
+	static u32 s_finVertices = 0;
+	static u32 s_finParametros = 0;
+	static u32 s_finTexturas = 0;
+	static u32 s_pasoVertice = 0;
+	static GLuint s_buferVertices = 0;
+	static GLuint s_buferParametros = 0;
+	static u32 s_alinear = 256;
+
+	template <typename T>
+	static u32 Palabra(T v)
+	{
+		static_assert(sizeof(T) <= 4);
+		if constexpr(std::is_floating_point_v<T>)
+		{
+			u32 r;
+			memcpy(&r, &v, 4);
+			return r;
+		}
+		else return static_cast<u32>(v);
+	}
+	static void VaciarCola();
+	template <typename... A>
+	static void Apuntar(Orden orden, A... a)
+	{
+		constexpr u32 n = 1 + sizeof...(A);
+		if(s_n + n > PALABRAS) VaciarCola();
+		u32* p = s_cola + s_n;
+		*p++ = orden;
+		((*p++ = Palabra(a)), ...);
+		s_n += n;
+		g_cuenta.ordenes++;
+	}
+
+	//---- El estado: lo que quiere Play! y lo que tiene el contexto contando lo apuntado ----
+
+	enum { UNIDADES = 8, UNIDAD_SUBIDAS = 7 };
+	static constexpr GLenum CAPS[4] = {GL_BLEND, GL_DEPTH_TEST, GL_SCISSOR_TEST, GL_CULL_FACE};
+	struct Estado
+	{
+		bool caps[4] = {};
+		GLuint programa = 0, vao = 0, fbDibujo = 0, fbLectura = 0, buferVertices = 0, buferParametros = 0;
+		//Al empezar miden lo que el lienzo, que aquí no se sabe
+		GLint viewport[4] = {-1, -1, -1, -1}, scissor[4] = {-1, -1, -1, -1};
+		u32 color = 15, z = 1;
+		GLenum zFunc = GL_LESS;
+		GLenum mezcla[4] = {GL_ONE, GL_ZERO, GL_ONE, GL_ZERO}, mezclaEq[2] = {GL_FUNC_ADD, GL_FUNC_ADD};
+		float mezclaColor[4] = {};
+		u32 unidad = 0;
+		GLuint texturas[UNIDADES] = {};
+	};
+	static Estado s_quiere, s_tiene;
+
+	//Los parámetros de cada textura
+	enum { T_MIN, T_MAG, T_S, T_T, T_CUANTOS };
+	static constexpr GLenum T_NOMBRES[T_CUANTOS] = {GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER, GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T};
+	struct Textura
+	{
+		GLint quiere[T_CUANTOS] = {GL_NEAREST_MIPMAP_LINEAR, GL_LINEAR, GL_REPEAT, GL_REPEAT};
+		GLint tiene[T_CUANTOS] = {GL_NEAREST_MIPMAP_LINEAR, GL_LINEAR, GL_REPEAT, GL_REPEAT};
+	};
+	static std::unordered_map<GLuint, Textura> s_datosTexturas;
+	static Textura* s_deUnidad[UNIDADES] = {};	//la que quiere cada unidad
+
+	//Los parámetros de los sombreadores: los últimos de cada bloque y los que ya están en la zona
+	struct Bloque
+	{
+		u8 datos[256];
+		u32 tam = 0;
+		bool nuevo = false;
+		u32 desde = NADA;		//donde está enlazado
+		struct { u32 desde = NADA; } antes[8];
+		u32 turno = 0;
+	};
+	static Bloque s_bloques[2];
+
+	static void VaciarCola()
+	{
+		u32 subidas[6];
+		int n = 0;
+		auto sube = [&](GLuint bufer, const u8* datos, u32 fin) {
+			//Potencias de dos: Safari aprovecha los búferes libres si miden justo lo mismo. Las zonas también lo son
+			u32 tam = MINIMO_SUBIDA;
+			while(tam < fin) tam *= 2;
+			subidas[n * 3] = bufer;
+			subidas[n * 3 + 1] = static_cast<u32>(reinterpret_cast<uintptr_t>(datos));
+			subidas[n * 3 + 2] = tam;
+			n++;
+		};
+		if(s_finVertices) sube(s_buferVertices, s_vertices, s_finVertices);
+		if(s_finParametros) sube(s_buferParametros, s_parametros, s_finParametros);
+		if(!n && !s_n) return;
+		const u32 palabras = s_n;
+		if(s_finParametros)
+		{
+			//Lo siguiente estrena el búfer: lo enlazado hay que volver a ponerlo
+			for(auto& b : s_bloques)
+			{
+				b.desde = NADA;
+				for(auto& a : b.antes) a.desde = NADA;
+			}
+		}
+		s_n = 0;
+		s_dibujos = 0;
+		s_ultimoDibujo = NADA;
+		s_finVertices = s_finParametros = s_finTexturas = 0;
+		g_cuenta.lotes++;
+		g_cuenta.subidas += n;
+		puchi_gs_lote(subidas, n, s_cola, static_cast<int>(palabras));
+	}
+
+	//---- Poner al día el contexto ----
+
+	template <typename T, size_t N>
+	static bool Cambia(T (&tiene)[N], const T (&quiere)[N])
+	{
+		if(!memcmp(tiene, quiere, sizeof(tiene))) return false;
+		memcpy(tiene, quiere, sizeof(tiene));
+		return true;
+	}
+	template <typename T>
+	static bool Cambia(T& tiene, const T& quiere)
+	{
+		if(tiene == quiere) return false;
+		tiene = quiere;
+		return true;
+	}
+	static void EnUnidad(u32 unidad)
+	{
+		if(Cambia(s_tiene.unidad, unidad)) Apuntar(O_UNIDAD, unidad);
+	}
+	static void PonerTextura(u32 unidad, GLuint textura)
+	{
+		if(s_tiene.texturas[unidad] == textura) return;
+		EnUnidad(unidad);
+		s_tiene.texturas[unidad] = textura;
+		Apuntar(O_TEXTURA, textura);
+	}
+	static void SincronizarTexturas()
+	{
+		//Empieza por la unidad en la que está: con dos texturas por dibujo, un cambio de unidad y no dos
+		const u32 primera = s_tiene.unidad;
+		for(u32 k = 0; k < UNIDADES; k++)
+		{
+			const u32 i = (primera + k) % UNIDADES;
+			if(i == UNIDAD_SUBIDAS) continue;
+			PonerTextura(i, s_quiere.texturas[i]);
+			auto* t = s_deUnidad[i];
+			if(!t || !memcmp(t->tiene, t->quiere, sizeof(t->tiene))) continue;
+			EnUnidad(i);
+			for(int j = 0; j < T_CUANTOS; j++)
+				if(Cambia(t->tiene[j], t->quiere[j])) Apuntar(O_TEX_PARAM, T_NOMBRES[j], t->quiere[j]);
+		}
+	}
+	static void SincronizarDibujo()
+	{
+		auto& q = s_quiere;
+		auto& t = s_tiene;
+		if(Cambia(t.programa, q.programa)) Apuntar(O_PROGRAMA, q.programa);
+		if(Cambia(t.vao, q.vao)) Apuntar(O_VAO, q.vao);
+		if(Cambia(t.fbDibujo, q.fbDibujo)) Apuntar(O_FB, GL_DRAW_FRAMEBUFFER, q.fbDibujo);
+		if(Cambia(t.viewport, q.viewport)) Apuntar(O_VIEWPORT, q.viewport[0], q.viewport[1], q.viewport[2], q.viewport[3]);
+		if(Cambia(t.scissor, q.scissor)) Apuntar(O_SCISSOR, q.scissor[0], q.scissor[1], q.scissor[2], q.scissor[3]);
+		for(int i = 0; i < 4; i++)
+			if(Cambia(t.caps[i], q.caps[i])) Apuntar(q.caps[i] ? O_ENABLE : O_DISABLE, CAPS[i]);
+		if(Cambia(t.color, q.color)) Apuntar(O_COLOR, q.color);
+		if(Cambia(t.z, q.z)) Apuntar(O_Z, q.z);
+		if(Cambia(t.zFunc, q.zFunc)) Apuntar(O_Z_FUNC, q.zFunc);
+		if(q.caps[0])	//sin mezcla, cómo se mezcla da igual
+		{
+			if(Cambia(t.mezcla, q.mezcla)) Apuntar(O_MEZCLA, q.mezcla[0], q.mezcla[1], q.mezcla[2], q.mezcla[3]);
+			if(Cambia(t.mezclaEq, q.mezclaEq)) Apuntar(O_MEZCLA_EQ, q.mezclaEq[0], q.mezclaEq[1]);
+			if(Cambia(t.mezclaColor, q.mezclaColor)) Apuntar(O_MEZCLA_COLOR, q.mezclaColor[0], q.mezclaColor[1], q.mezclaColor[2], q.mezclaColor[3]);
+		}
+		SincronizarTexturas();
+	}
+	void Vaciar()
+	{
+		SincronizarDibujo();
+		auto& q = s_quiere;
+		auto& t = s_tiene;
+		if(Cambia(t.fbLectura, q.fbLectura)) Apuntar(O_FB, GL_READ_FRAMEBUFFER, q.fbLectura);
+		if(Cambia(t.buferVertices, q.buferVertices)) Apuntar(O_BUFER, GL_ARRAY_BUFFER, q.buferVertices);
+		if(Cambia(t.buferParametros, q.buferParametros)) Apuntar(O_BUFER, GL_UNIFORM_BUFFER, q.buferParametros);
+		EnUnidad(q.unidad);
+		VaciarCola();
+	}
+
+	//---- Los dibujos ----
+
+	static void Preparar()
+	{
+		if(s_vertices) return;
+		s_vertices = static_cast<u8*>(aligned_alloc(16, CAPACIDAD_VERTICES));
+		s_parametros = static_cast<u8*>(aligned_alloc(16, CAPACIDAD_PARAMETROS));
+		s_texturas = static_cast<u8*>(aligned_alloc(16, CAPACIDAD_TEXTURAS));
+		memset(s_parametros, 0, CAPACIDAD_PARAMETROS);
+		memset(s_vertices, 0, CAPACIDAD_VERTICES);
+		::glGenBuffers(1, &s_buferParametros);
+		GLint alinear = 0;
+		::glGetIntegerv(GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT, &alinear);
+		s_alinear = std::clamp<u32>(alinear, 16, 1024);
+	}
+	void Parametros(u32 bloque, const void* datos, u32 tam)
+	{
+		auto& b = s_bloques[bloque];
+		if(b.tam == tam && !memcmp(b.datos, datos, tam)) return;
+		b.tam = tam;
+		memcpy(b.datos, datos, tam);
+		b.nuevo = true;
+	}
+	static void SincronizarParametros()
+	{
+		for(u32 i = 0; i < 2; i++)
+		{
+			auto& b = s_bloques[i];
+			if(!b.tam || (!b.nuevo && b.desde != NADA)) continue;
+			b.nuevo = false;
+			u32 desde = NADA;
+			for(auto& a : b.antes)
+				if(a.desde != NADA && !memcmp(s_parametros + a.desde, b.datos, b.tam)) desde = a.desde;
+			if(desde == NADA)
+			{
+				desde = (s_finParametros + s_alinear - 1) / s_alinear * s_alinear;
+				memcpy(s_parametros + desde, b.datos, b.tam);
+				s_finParametros = desde + b.tam;
+				b.antes[b.turno++ & 7].desde = desde;
+			}
+			if(Cambia(b.desde, desde)) Apuntar(O_PARAMETROS, i, s_buferParametros, desde, b.tam);
+		}
+	}
+	void Dibujar(GLenum modo, GLuint bufer, const void* vertices, u32 cuantos, u32 paso)
+	{
+		Preparar();
+		const u32 maximo = CAPACIDAD_VERTICES / paso / 6 * 6;
+		if(cuantos > maximo)
+		{
+			//Entero no cabe: por trozos de triángulos y líneas enteros
+			for(u32 i = 0; i < cuantos; i += maximo)
+				Dibujar(modo, bufer, static_cast<const u8*>(vertices) + i * paso, std::min(maximo, cuantos - i), paso);
+			return;
+		}
+		g_cuenta.dibujos++;
+		const u32 bytes = cuantos * paso;
+		//Todo lo del dibujo va en el mismo lote
+		if(s_n + SITIO_DIBUJO > PALABRAS || s_finVertices + bytes > CAPACIDAD_VERTICES || paso != s_pasoVertice || bufer != s_buferVertices ||
+		   s_finParametros + 4 * std::max<u32>(s_alinear, 256) > CAPACIDAD_PARAMETROS)
+		{
+			VaciarCola();
+			s_pasoVertice = paso;
+			s_buferVertices = bufer;
+		}
+		SincronizarDibujo();
+		SincronizarParametros();
+		const u32 primero = s_finVertices / paso;
+		memcpy(s_vertices + s_finVertices, vertices, bytes);
+		s_finVertices += bytes;
+		if(s_ultimoDibujo != NADA && s_ultimoDibujo + 4 == s_n)
+		{
+			//Nada ha cambiado desde el anterior y sus vértices siguen a los suyos: es el mismo dibujo
+			u32* p = s_cola + s_ultimoDibujo;
+			if(p[1] == modo && p[2] + p[3] == primero)
+			{
+				p[3] += cuantos;
+				g_cuenta.fundidos++;
+				return;
+			}
+		}
+		Apuntar(O_DIBUJO, modo, primero, cuantos);
+		s_ultimoDibujo = s_n - 4;
+		if(++s_dibujos >= g_dibujosPorLote) VaciarCola();
+	}
+	void DrawArrays(GLenum modo, GLint primero, GLsizei cuantos)
+	{
+		if(!g_activo) return ::glDrawArrays(modo, primero, cuantos);
+		SincronizarDibujo();
+		Apuntar(O_DIBUJO, modo, primero, cuantos);
+		s_ultimoDibujo = NADA;	//sus vértices no son los de la zona
+		s_dibujos++;
+	}
+
+	//---- Las funciones de estado ----
+
+	static bool* Cap(GLenum cap)
+	{
+		for(int i = 0; i < 4; i++) if(CAPS[i] == cap) return &s_quiere.caps[i];
+		return nullptr;
+	}
+	void Enable(GLenum cap)
+	{
+		bool* c = g_activo ? Cap(cap) : nullptr;
+		if(c) *c = true;
+		else Directa(::glEnable, cap);
+	}
+	void Disable(GLenum cap)
+	{
+		bool* c = g_activo ? Cap(cap) : nullptr;
+		if(c) *c = false;
+		else Directa(::glDisable, cap);
+	}
+	void UseProgram(GLuint p)
+	{
+		if(!g_activo) return ::glUseProgram(p);
+		s_quiere.programa = p;
+	}
+	void BindVertexArray(GLuint v)
+	{
+		if(!g_activo) return ::glBindVertexArray(v);
+		s_quiere.vao = v;
+	}
+	void BindFramebuffer(GLenum destino, GLuint fb)
+	{
+		if(!g_activo) return ::glBindFramebuffer(destino, fb);
+		if(destino != GL_READ_FRAMEBUFFER) s_quiere.fbDibujo = fb;
+		if(destino != GL_DRAW_FRAMEBUFFER) s_quiere.fbLectura = fb;
+	}
+	void BindBuffer(GLenum destino, GLuint bufer)
+	{
+		if(g_activo && destino == GL_ARRAY_BUFFER) s_quiere.buferVertices = bufer;
+		else if(g_activo && destino == GL_UNIFORM_BUFFER) s_quiere.buferParametros = bufer;
+		else Directa(::glBindBuffer, destino, bufer);
+	}
+	static void Cuatro(GLint (&a)[4], GLint x, GLint y, GLint w, GLint h)
+	{
+		a[0] = x, a[1] = y, a[2] = w, a[3] = h;
+	}
+	void Viewport(GLint x, GLint y, GLsizei w, GLsizei h)
+	{
+		if(!g_activo) return ::glViewport(x, y, w, h);
+		Cuatro(s_quiere.viewport, x, y, w, h);
+	}
+	void Scissor(GLint x, GLint y, GLsizei w, GLsizei h)
+	{
+		if(!g_activo) return ::glScissor(x, y, w, h);
+		Cuatro(s_quiere.scissor, x, y, w, h);
+	}
+	void ColorMask(GLboolean r, GLboolean g, GLboolean b, GLboolean a)
+	{
+		if(!g_activo) return ::glColorMask(r, g, b, a);
+		s_quiere.color = (r ? 1 : 0) | (g ? 2 : 0) | (b ? 4 : 0) | (a ? 8 : 0);
+	}
+	void DepthMask(GLboolean z)
+	{
+		if(!g_activo) return ::glDepthMask(z);
+		s_quiere.z = z ? 1 : 0;
+	}
+	void DepthFunc(GLenum f)
+	{
+		if(!g_activo) return ::glDepthFunc(f);
+		s_quiere.zFunc = f;
+	}
+	void BlendFuncSeparate(GLenum sr, GLenum dr, GLenum sa, GLenum da)
+	{
+		if(!g_activo) return ::glBlendFuncSeparate(sr, dr, sa, da);
+		GLenum* m = s_quiere.mezcla;
+		m[0] = sr, m[1] = dr, m[2] = sa, m[3] = da;
+	}
+	void BlendEquationSeparate(GLenum rgb, GLenum alfa)
+	{
+		if(!g_activo) return ::glBlendEquationSeparate(rgb, alfa);
+		s_quiere.mezclaEq[0] = rgb;
+		s_quiere.mezclaEq[1] = alfa;
+	}
+	void BlendColor(GLfloat r, GLfloat g, GLfloat b, GLfloat a)
+	{
+		if(!g_activo) return ::glBlendColor(r, g, b, a);
+		float* c = s_quiere.mezclaColor;
+		c[0] = r, c[1] = g, c[2] = b, c[3] = a;
+	}
+
+	//---- Texturas ----
+
+	void ActiveTexture(GLenum unidad)
+	{
+		if(!g_activo) return ::glActiveTexture(unidad);
+		s_quiere.unidad = unidad - GL_TEXTURE0;
+	}
+	void BindTexture(GLenum destino, GLuint textura)
+	{
+		if(!g_activo || destino != GL_TEXTURE_2D || s_quiere.unidad >= UNIDAD_SUBIDAS) return Directa(::glBindTexture, destino, textura);
+		s_quiere.texturas[s_quiere.unidad] = textura;
+		s_deUnidad[s_quiere.unidad] = textura ? &s_datosTexturas[textura] : nullptr;
+	}
+	void TexParameteri(GLenum destino, GLenum que, GLint valor)
+	{
+		//WebGL no tiene TEXTURE_SWIZZLE, y sin textura no hay a quién ponérselo: los dos eran un error en cada dibujo
+		if(que == GL_TEXTURE_SWIZZLE_R) return;
+		if(!g_activo) return ::glTexParameteri(destino, que, valor);
+		auto* t = s_deUnidad[s_quiere.unidad];
+		if(!t) return;
+		for(int k = 0; k < T_CUANTOS; k++)
+			if(T_NOMBRES[k] == que) t->quiere[k] = valor;
+	}
+	static GLuint TexturaActual()
+	{
+		return s_quiere.texturas[s_quiere.unidad];
+	}
+	void TexStorage2D(GLenum destino, GLsizei niveles, GLenum formato, GLsizei w, GLsizei h)
+	{
+		if(!g_activo) return ::glTexStorage2D(destino, niveles, formato, w, h);
+		PonerTextura(UNIDAD_SUBIDAS, TexturaActual());
+		EnUnidad(UNIDAD_SUBIDAS);
+		Apuntar(O_TEX_CREAR, niveles, formato, w, h);
+	}
+	//Copia los puntos de una textura a su zona. 0 si no es un formato de los de Play! o no cabe
+	static u32 CopiarPuntos(GLsizei w, GLsizei h, GLenum formato, GLenum tipo, const void* datos)
+	{
+		u32 punto = 0;
+		if(tipo == GL_UNSIGNED_BYTE && formato == GL_RGBA) punto = 4;
+		else if(tipo == GL_UNSIGNED_BYTE && formato == GL_RED) punto = 1;
+		else if(tipo == GL_UNSIGNED_SHORT_5_5_5_1 && formato == GL_RGBA) punto = 2;
+		if(!punto || w <= 0 || h <= 0) return 0;
+		//Las filas van alineadas a 4 bytes (UNPACK_ALIGNMENT), menos la última
+		const u32 fila = (w * punto + 3) & ~3u;
+		const uint64_t tam = static_cast<uint64_t>(fila) * (h - 1) + w * punto;
+		if(tam > CAPACIDAD_TEXTURAS) return 0;
+		Preparar();
+		if(s_finTexturas + tam > CAPACIDAD_TEXTURAS) VaciarCola();
+		u8* p = s_texturas + s_finTexturas;
+		memcpy(p, datos, tam);
+		s_finTexturas = (s_finTexturas + static_cast<u32>(tam) + 15) & ~15u;
+		return static_cast<u32>(reinterpret_cast<uintptr_t>(p));
+	}
+	void TexImage2D(GLenum destino, GLint nivel, GLint interno, GLsizei w, GLsizei h, GLint borde, GLenum formato, GLenum tipo, const void* datos)
+	{
+		if(!g_activo) return ::glTexImage2D(destino, nivel, interno, w, h, borde, formato, tipo, datos);
+		//Sitio antes de copiar: vaciar la cola entre los datos y su orden los perdería
+		if(s_n + SITIO_DIBUJO > PALABRAS) VaciarCola();
+		const u32 p = datos ? CopiarPuntos(w, h, formato, tipo, datos) : 0;
+		if(datos && !p) return Directa(::glTexImage2D, destino, nivel, interno, w, h, borde, formato, tipo, datos);
+		PonerTextura(UNIDAD_SUBIDAS, TexturaActual());
+		EnUnidad(UNIDAD_SUBIDAS);
+		Apuntar(O_TEX_IMAGEN, nivel, interno, w, h, formato, tipo, p);
+		if(p) g_cuenta.subidas++;
+	}
+	void TexSubImage2D(GLenum destino, GLint nivel, GLint x, GLint y, GLsizei w, GLsizei h, GLenum formato, GLenum tipo, const void* datos)
+	{
+		if(!g_activo) return ::glTexSubImage2D(destino, nivel, x, y, w, h, formato, tipo, datos);
+		if(s_n + SITIO_DIBUJO > PALABRAS) VaciarCola();
+		const u32 p = CopiarPuntos(w, h, formato, tipo, datos);
+		if(!p) return Directa(::glTexSubImage2D, destino, nivel, x, y, w, h, formato, tipo, datos);
+		PonerTextura(UNIDAD_SUBIDAS, TexturaActual());
+		EnUnidad(UNIDAD_SUBIDAS);
+		Apuntar(O_TEX_TROZO, nivel, x, y, w, h, formato, tipo, p);
+		g_cuenta.subidas++;
+	}
+	void DeleteTextures(GLsizei n, const GLuint* texturas)
+	{
+		if(!g_activo) return ::glDeleteTextures(n, texturas);
+		for(GLsizei i = 0; i < n; i++)
+		{
+			const GLuint t = texturas[i];
+			if(!t) continue;
+			//Borrarla la suelta de las unidades
+			for(u32 k = 0; k < UNIDADES; k++)
+			{
+				if(s_quiere.texturas[k] == t) s_quiere.texturas[k] = 0, s_deUnidad[k] = nullptr;
+				if(s_tiene.texturas[k] == t) s_tiene.texturas[k] = 0;
+			}
+			s_datosTexturas.erase(t);
+			Apuntar(O_TEX_BORRAR, t);
+		}
+	}
+
+	//---- Borrar los demás objetos los suelta del contexto si estaban puestos ----
+
+	template <typename F>
+	static void Borrar(F f, GLsizei n, const GLuint* nombres, std::initializer_list<GLuint*> puestos)
+	{
+		if(!g_activo) return f(n, nombres);
+		Vaciar();
+		for(GLsizei i = 0; i < n; i++)
+			for(GLuint* p : puestos)
+				if(*p == nombres[i]) *p = 0;
+		f(n, nombres);
+	}
+	//Qué se dibuja en cada framebuffer y con qué profundidad: Play! lo repite en cada cambio de recorte
+	struct Marco
+	{
+		GLenum dibuja = GL_COLOR_ATTACHMENT0;
+		GLuint profundidad = 0;
+	};
+	static std::unordered_map<GLuint, Marco> s_marcos;
+	void DrawBuffers(GLsizei n, const GLenum* cuales)
+	{
+		if(!g_activo) return ::glDrawBuffers(n, cuales);
+		if(n == 1 && s_quiere.fbDibujo && !Cambia(s_marcos[s_quiere.fbDibujo].dibuja, cuales[0])) return;
+		Directa(::glDrawBuffers, n, cuales);
+	}
+	void FramebufferRenderbuffer(GLenum destino, GLenum sitio, GLenum tipo, GLuint bufer)
+	{
+		if(!g_activo || destino == GL_READ_FRAMEBUFFER || sitio != GL_DEPTH_ATTACHMENT || !s_quiere.fbDibujo)
+			return Directa(::glFramebufferRenderbuffer, destino, sitio, tipo, bufer);
+		if(!Cambia(s_marcos[s_quiere.fbDibujo].profundidad, bufer)) return;
+		if(s_n + SITIO_DIBUJO > PALABRAS) VaciarCola();
+		if(Cambia(s_tiene.fbDibujo, s_quiere.fbDibujo)) Apuntar(O_FB, GL_DRAW_FRAMEBUFFER, s_quiere.fbDibujo);
+		Apuntar(O_FB_PROFUNDIDAD, sitio, bufer);
+	}
+	void DeleteRenderbuffers(GLsizei n, const GLuint* buferes)
+	{
+		if(!g_activo) return ::glDeleteRenderbuffers(n, buferes);
+		Vaciar();
+		for(GLsizei i = 0; i < n; i++)
+			for(auto& m : s_marcos)
+				if(m.second.profundidad == buferes[i]) m.second.profundidad = NADA;
+		::glDeleteRenderbuffers(n, buferes);
+	}
+	void DeleteFramebuffers(GLsizei n, const GLuint* fbs)
+	{
+		for(GLsizei i = 0; i < n; i++) s_marcos.erase(fbs[i]);
+		Borrar(::glDeleteFramebuffers, n, fbs, {&s_quiere.fbDibujo, &s_quiere.fbLectura, &s_tiene.fbDibujo, &s_tiene.fbLectura});
+	}
+	void DeleteBuffers(GLsizei n, const GLuint* buferes)
+	{
+		Borrar(::glDeleteBuffers, n, buferes, {&s_quiere.buferVertices, &s_quiere.buferParametros, &s_tiene.buferVertices, &s_tiene.buferParametros, &s_buferVertices});
+	}
+	void DeleteVertexArrays(GLsizei n, const GLuint* vaos)
+	{
+		Borrar(::glDeleteVertexArrays, n, vaos, {&s_quiere.vao, &s_tiene.vao});
+	}
+}
+
+#endif
