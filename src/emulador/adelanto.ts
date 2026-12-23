@@ -8,15 +8,18 @@
  * cambia un botón, lo adelantado no vale: el espejo copia el estado del núcleo de verdad y vuelve a hacer esos
  * fotogramas con los botones nuevos. El núcleo de verdad no carga nunca un estado por esto, así que la
  * partida, los estados y la partida guardada son los de siempre; del espejo solo salen la imagen y el sonido.
+ *
+ * La PlayStation va con una sola consola (v0.99.1, `AdelantoUnico`): mover dos calentaba el iPhone. Es la misma
+ * consola la que va por delante, con fotos para volver al momento de verdad.
  */
 import type { Nucleo, NucleoMotor } from './nucleo'
 
 /** Lo que usa el adelanto de un núcleo */
 export type NucleoEspejo = Pick<
   NucleoMotor,
-  'botones' | 'palanca' | 'palancaDerecha' | 'fotograma' | 'video' | 'audio' | 'guardarEstado' | 'cargarEstado' | 'opcion' | 'ponerMando' | 'ponerTrucos' | 'cambiarDisco' | 'descargar'
+  'botones' | 'palanca' | 'palancaDerecha' | 'fotograma' | 'video' | 'audio' | 'guardarEstado' | 'cargarEstado' | 'opcion' | 'ponerMando' | 'ponerTrucos' | 'descargar'
 > &
-  // Neo Geo y PlayStation (v0.92.0)
+  // Neo Geo (v0.92.0)
   Partial<Pick<Nucleo, 'saltarImagen' | 'completarCopia'>>
 
 /** Las dos palancas (PlayStation con DualShock, v0.92.0): x e y de la izquierda y de la derecha, de -1 a 1 */
@@ -81,34 +84,34 @@ function firmaDe(n: Pick<NucleoMotor, 'video'>): number {
   return firma
 }
 
-export class Adelanto {
-  readonly espejo: NucleoEspejo
-  private n: number
+/**
+ * Lo común a adelantar con dos núcleos o con uno (v0.99.1): cuántos fotogramas caben, cuándo toca corregir por las
+ * palancas, si el juego llega a su velocidad y el empalme del sonido
+ */
+abstract class Base {
+  private readonly mando: Pick<NucleoMotor, 'palanca' | 'palancaDerecha' | 'audio'>
+  private readonly deMas: number
+  protected n: number
   /** Los que se han pedido: `n` puede ser menor si corregir tarda demasiado (v0.92.0) */
   private pedidos: number
-  /** Con qué hizo el espejo los fotogramas que el juego aún no ha hecho, por orden: botones y palancas */
-  private supuestos: { botones: number; palancas: number }[] = []
-  private valido = false
-  private cuenta = 0
-  /** Comprobación en curso: la firma de la imagen del espejo y los fotogramas que faltan para verla en el juego */
-  private espera: { firma: number; faltan: number } | null = null
+  protected valido = false
   /** Última muestra que sonó, para empalmar al corregir */
   private ultimaI = 0
   private ultimaD = 0
   /** Las palancas de ahora, cuántas veces han cambiado y los pasos que llevan quietas (v0.92.0) */
-  private palancas: Palancas = [0, 0, 0, 0]
-  private versionPalancas = 0
+  protected palancas: Palancas = [0, 0, 0, 0]
+  protected versionPalancas = 0
   private quietas = PASOS_QUIETA
-  /** Lo que enseña el espejo se hizo con una palanca de antes: falta corregirlo */
-  private sucio = false
-  private pasosDesdeCorregir = PASOS_ENTRE_PALANCAS
-  /** Lo que tarda de media un fotograma del espejo y copiar el estado, en ms, y los pasos hasta el próximo ajuste */
+  /** Lo que se enseña se hizo con una palanca de antes: falta corregirlo */
+  protected sucio = false
+  protected pasosDesdeCorregir = PASOS_ENTRE_PALANCAS
+  /** Lo que tarda de media un fotograma repetido y copiar o recuperar el estado, en ms, y los pasos hasta el próximo ajuste */
   private msFotograma = 0
   private msEstado = 0
   private hastaAjuste = PASOS_AJUSTE
   private readonly tope: number
   private readonly duracion: number
-  /** Lo que tarda de media un fotograma con los dos núcleos, sin correcciones, y los seguidos que no caben */
+  /** Lo que tarda de media un fotograma con lo adelantado, sin correcciones, y los seguidos que no caben */
   private msPar = 0
   private lentos = 0
   // Medidas para el registro
@@ -116,17 +119,18 @@ export class Adelanto {
   desajustes = 0
   msCorrecciones = 0
 
-  /** `paso`: lo que dura un fotograma de la consola, en ms */
-  constructor(espejo: NucleoEspejo, fotogramas: number, paso = 1000 / 60) {
-    this.espejo = espejo
+  /** `mando`: el núcleo que va por delante. `paso`: lo que dura un fotograma de la consola, en ms. `deMas`: los fotogramas que rehace una corrección además de los adelantados */
+  constructor(mando: Pick<NucleoMotor, 'palanca' | 'palancaDerecha' | 'audio'>, fotogramas: number, paso: number, deMas: number) {
+    this.mando = mando
+    this.deMas = deMas
     this.n = this.pedidos = Math.max(1, Math.min(MAX_ADELANTO, fotogramas))
     this.duracion = paso
     this.tope = paso * TOPE_CORRECCION
   }
 
   /**
-   * Lo que ha tardado un fotograma entero, con el del juego y el adelantado (v0.92.0). True si la consola no
-   * llega a su velocidad con los dos: hay que dejar de adelantar. Los que corrigen no cuentan: van aparte
+   * Lo que ha tardado un fotograma entero, con lo adelantado (v0.92.0). True si la consola no llega a su velocidad:
+   * hay que dejar de adelantar. Los que corrigen no cuentan: van aparte
    */
   noLlega(ms: number): boolean {
     if (this.pasosDesdeCorregir === 0) return false
@@ -149,7 +153,7 @@ export class Adelanto {
     this.pedidos = nuevo
     // Con lo que se sabe que tarda, directamente lo que cabe
     this.n = this.cuestan(nuevo) > this.tope ? this.losQueCaben() : nuevo
-    this.olvidar()
+    this.valido = false
   }
 
   /** Lo que tarda una corrección, de media, en ms */
@@ -158,18 +162,18 @@ export class Adelanto {
   }
 
   private cuestan(n: number): number {
-    return this.msEstado + n * this.msFotograma
+    return this.msEstado + (n + this.deMas) * this.msFotograma
   }
 
   private losQueCaben(): number {
-    return Math.max(1, Math.min(this.pedidos, Math.floor((this.tope - this.msEstado) / this.msFotograma)))
+    return Math.max(1, Math.min(this.pedidos, Math.floor((this.tope - this.msEstado) / this.msFotograma) - this.deMas))
   }
 
   /**
    * Adelanta menos si corregir pasa del tope y, si después sobra, vuelve a subir de uno en uno (v0.92.0). Con
-   * margen entre bajar y subir, para que no ande cambiando; cada cambio obliga a copiar otra vez
+   * margen entre bajar y subir, para que no ande cambiando; cada cambio obliga a corregir otra vez
    */
-  private ajustar(): void {
+  protected ajustar(): void {
     if (--this.hastaAjuste > 0 || !this.msFotograma) return
     if (this.cuestan(this.n) > this.tope * 1.15 && this.n > 1) this.n = Math.min(this.n - 1, this.losQueCaben())
     else if (this.n < this.pedidos && this.cuestan(this.n + 1) < this.tope * 0.85) this.n++
@@ -178,20 +182,68 @@ export class Adelanto {
     this.valido = false
   }
 
-  /** Las palancas de este fotograma: si han cambiado, van al espejo */
-  private ponerPalancas(p: Palancas | null): void {
+  /** Las palancas de este fotograma: si han cambiado, van al núcleo que se adelanta */
+  protected ponerPalancas(p: Palancas | null): void {
     if (this.quietas < PASOS_QUIETA) this.quietas++
     if (!p || p.every((v, i) => v === this.palancas[i])) return
     this.palancas = p
     this.versionPalancas++
     this.quietas = 0
-    this.espejo.palanca(p[0], p[1])
-    this.espejo.palancaDerecha(p[2], p[3])
+    this.mando.palanca(p[0], p[1])
+    this.mando.palancaDerecha(p[2], p[3])
   }
 
   /** Si toca corregir por una palanca que se ha movido */
-  private tocaPalanca(): boolean {
+  protected tocaPalanca(): boolean {
     return this.pasosDesdeCorregir >= PASOS_ENTRE_PALANCAS || (this.quietas >= PASOS_QUIETA && this.pasosDesdeCorregir >= 3)
+  }
+
+  /** Lo que ha tardado una corrección: las medias se mueven despacio, para que una suelta no cuente mucho */
+  protected medir(msEstado: number, msFotogramas: number): void {
+    this.msCorrecciones += msEstado + msFotogramas
+    // Las primeras salen lentas: el navegador aún no ha terminado de compilar el núcleo nuevo
+    if (this.correcciones < 4) return
+    const media = (antes: number, v: number) => (antes ? antes * 0.8 + v * 0.2 : v)
+    this.msFotograma = media(this.msFotograma, msFotogramas / (this.n + this.deMas))
+    this.msEstado = media(this.msEstado, msEstado)
+  }
+
+  /**
+   * El sonido del último fotograma adelantado. Al corregir, la onda no sigue justo donde iba: el salto se
+   * reparte en unos 2 ms, que no se oye (sin ello, un chasquido con cada botón).
+   */
+  protected sonido(corregido: boolean, dado?: Int16Array): Int16Array {
+    let a = dado ?? this.mando.audio()
+    if (!a.length) return a
+    if (corregido) {
+      a = a.slice()
+      const saltoI = this.ultimaI - a[0]
+      const saltoD = this.ultimaD - a[1]
+      const pares = Math.min(PARES_EMPALME, a.length >> 1)
+      for (let i = 0; i < pares; i++) {
+        const w = 1 - i / pares
+        a[i * 2] = Math.max(-32768, Math.min(32767, a[i * 2] + saltoI * w))
+        a[i * 2 + 1] = Math.max(-32768, Math.min(32767, a[i * 2 + 1] + saltoD * w))
+      }
+    }
+    this.ultimaI = a[a.length - 2]
+    this.ultimaD = a[a.length - 1]
+    return a
+  }
+}
+
+export class Adelanto extends Base {
+  readonly espejo: NucleoEspejo
+  /** Con qué hizo el espejo los fotogramas que el juego aún no ha hecho, por orden: botones y palancas */
+  private supuestos: { botones: number; palancas: number }[] = []
+  private cuenta = 0
+  /** Comprobación en curso: la firma de la imagen del espejo y los fotogramas que faltan para verla en el juego */
+  private espera: { firma: number; faltan: number } | null = null
+
+  /** `paso`: lo que dura un fotograma de la consola, en ms */
+  constructor(espejo: NucleoEspejo, fotogramas: number, paso = 1000 / 60) {
+    super(espejo, fotogramas, paso, 0)
+    this.espejo = espejo
   }
 
   /** Lo adelantado ya no vale (estado cargado, reinicio, trucos, avance rápido): se copia en el siguiente */
@@ -238,7 +290,7 @@ export class Adelanto {
       this.valido = false
       return null
     }
-    // Lo que no va en el estado (la tarjeta de memoria y la imagen doble de PlayStation, v0.92.0)
+    // Lo que no va en el estado: la partida de Neo Geo (v0.92.0)
     this.espejo.completarCopia?.(real as unknown as Nucleo)
     const t1 = performance.now()
     this.correcciones++
@@ -260,16 +312,6 @@ export class Adelanto {
     return { hayImagen, audio: this.sonido(true, audio) }
   }
 
-  /** Lo que ha tardado una corrección: las medias se mueven despacio, para que una suelta no cuente mucho */
-  private medir(msEstado: number, msFotogramas: number): void {
-    this.msCorrecciones += msEstado + msFotogramas
-    // Las primeras salen lentas: el navegador aún no ha terminado de compilar el núcleo nuevo
-    if (this.correcciones < 4) return
-    const media = (antes: number, v: number) => (antes ? antes * 0.8 + v * 0.2 : v)
-    this.msFotograma = media(this.msFotograma, msFotogramas / this.n)
-    this.msEstado = media(this.msEstado, msEstado)
-  }
-
   private hacer(botones: number): boolean {
     this.supuestos.push({ botones, palancas: this.versionPalancas })
     this.espejo.botones(botones)
@@ -281,30 +323,136 @@ export class Adelanto {
     return hay
   }
 
-  /**
-   * El sonido del último fotograma del espejo. Al corregir, la onda no sigue justo donde iba: el salto se
-   * reparte en unos 2 ms, que no se oye (sin ello, un chasquido con cada botón).
-   */
-  private sonido(corregido: boolean, dado?: Int16Array): Int16Array {
-    let a = dado ?? this.espejo.audio()
-    if (!a.length) return a
-    if (corregido) {
-      a = a.slice()
-      const saltoI = this.ultimaI - a[0]
-      const saltoD = this.ultimaD - a[1]
-      const pares = Math.min(PARES_EMPALME, a.length >> 1)
-      for (let i = 0; i < pares; i++) {
-        const w = 1 - i / pares
-        a[i * 2] = Math.max(-32768, Math.min(32767, a[i * 2] + saltoI * w))
-        a[i * 2 + 1] = Math.max(-32768, Math.min(32767, a[i * 2 + 1] + saltoD * w))
-      }
-    }
-    this.ultimaI = a[a.length - 2]
-    this.ultimaD = a[a.length - 1]
-    return a
-  }
-
   descargar(): void {
     this.espejo.descargar()
+  }
+}
+
+/** Un núcleo que sabe volver a un momento de antes (v0.99.1, PlayStation) */
+export type NucleoConFotos = Pick<NucleoMotor, 'botones' | 'palanca' | 'palancaDerecha' | 'fotograma' | 'audio'> & Pick<Nucleo, 'sacarFoto' | 'volverAFoto' | 'soltarFotos' | 'sinVer'>
+
+/**
+ * Cada cuántos fotogramas se saca una foto. Son unos 4 MB, más la imagen doble: en todos, una cuarta parte del
+ * trabajo. Al corregir hay que rehacer además los que hayan pasado desde la última, dos como mucho
+ */
+const FOTO_CADA = 3
+
+/**
+ * Adelantar la imagen con una sola consola (v0.99.1). La consola va `fotogramas` por delante de lo que ha pasado de
+ * verdad. `cola` lleva los fotogramas hechos desde la última foto: los primeros (`pasados`) ya han pasado de verdad y
+ * el resto se han supuesto. Si los botones son los que se supusieron, ese fotograma ya está hecho y solo se añade otro
+ * al final. Si no, se vuelve a la foto, se repiten los que pasaron y se rehacen los adelantados.
+ *
+ * Mientras se adelanta, el núcleo no está en el momento de verdad: antes de guardar (la partida, un estado) o de tocar
+ * el juego (cargar un estado, trucos, otro disco…) hay que `asentar()`.
+ */
+export class AdelantoUnico extends Base {
+  private readonly nucleo: NucleoConFotos
+  /** `foto`: la de justo antes de ese fotograma, o -1. El primero siempre la tiene */
+  private cola: { botones: number; version: number; palancas: Palancas; foto: number }[] = []
+  private pasados = 0
+  private desdeFoto = 0
+  private readonly libres = Array.from({ length: Math.ceil(MAX_ADELANTO / FOTO_CADA) + 2 }, (_, i) => i)
+  /** No ha habido memoria para una foto: la consola está en el momento de verdad y hay que dejar de adelantar */
+  sinMemoria = false
+
+  constructor(nucleo: NucleoConFotos, fotogramas: number, paso = 1000 / 60) {
+    super(nucleo, fotogramas, paso, 1)
+    this.nucleo = nucleo
+  }
+
+  /** Un fotograma del juego con los botones `enviada`; lo demás, como en `Adelanto` */
+  paso(enviada: number, previstos: (k: number) => number, palancas: Palancas | null = null): { hayImagen: boolean; audio: Int16Array } {
+    this.ponerPalancas(palancas)
+    this.pasosDesdeCorregir++
+    this.ajustar()
+    const siguiente = this.cola[this.pasados]
+    if (this.valido && siguiente && siguiente.version !== this.versionPalancas) this.sucio = true
+    if (this.valido && this.cola.length - this.pasados === this.n && siguiente.botones === enviada && (!this.sucio || !this.tocaPalanca())) {
+      this.pasados++
+      const hayImagen = this.adelantar(previstos(this.n))
+      this.recortar()
+      return { hayImagen, audio: this.sonido(false) }
+    }
+    const t0 = performance.now()
+    this.asentar()
+    const t1 = performance.now()
+    this.correcciones++
+    this.pasosDesdeCorregir = 0
+    // Solo se ve el último: los demás, sin preparar la imagen
+    this.nucleo.sinVer(true)
+    this.nucleo.botones(enviada)
+    this.nucleo.fotograma()
+    let hayImagen = false
+    for (let k = 1; k <= this.n && !this.sinMemoria; k++) {
+      // El sonido se lee siempre (si no, se amontona); solo suena el del último fotograma
+      this.nucleo.audio()
+      if (k === this.n) this.nucleo.sinVer(false)
+      hayImagen = this.adelantar(previstos(k))
+    }
+    this.nucleo.sinVer(false)
+    this.valido = !this.sinMemoria
+    this.medir(t1 - t0, performance.now() - t1)
+    return { hayImagen, audio: this.sonido(true) }
+  }
+
+  /** Un fotograma más por delante. Si no cabe su foto, la consola vuelve al momento de verdad */
+  private adelantar(botones: number): boolean {
+    let foto = -1
+    if (!this.cola.length || ++this.desdeFoto >= FOTO_CADA) {
+      foto = this.libres[this.libres.length - 1]
+      if (!this.nucleo.sacarFoto(foto)) {
+        this.asentar()
+        this.sinMemoria = true
+        return false
+      }
+      this.libres.pop()
+      this.desdeFoto = 0
+    }
+    this.cola.push({ botones, version: this.versionPalancas, palancas: this.palancas, foto })
+    this.nucleo.botones(botones)
+    return this.nucleo.fotograma()
+  }
+
+  /** Lo que ha pasado antes de una foto que ya es de verdad no hace falta */
+  private recortar(): void {
+    const primero = this.cola[this.pasados]
+    if (!this.pasados || !primero || primero.foto < 0) return
+    this.libres.push(this.cola[0].foto)
+    this.cola.splice(0, this.pasados)
+    this.pasados = 0
+  }
+
+  /** Vuelve al momento de verdad: antes de guardar, de cualquier cosa que toque el juego y al dejar de adelantar */
+  asentar(): void {
+    this.valido = false
+    this.sucio = false
+    if (!this.cola.length) return
+    this.nucleo.volverAFoto(this.cola[0].foto)
+    this.nucleo.sinVer(true)
+    // Los que pasaron desde la foto, con los botones y las palancas de cada uno
+    let puestas = this.palancas
+    const poner = (p: Palancas) => {
+      if (p === puestas) return
+      puestas = p
+      this.nucleo.palanca(p[0], p[1])
+      this.nucleo.palancaDerecha(p[2], p[3])
+    }
+    for (const f of this.cola.slice(0, this.pasados)) {
+      poner(f.palancas)
+      this.nucleo.botones(f.botones)
+      this.nucleo.fotograma()
+      this.nucleo.audio()
+    }
+    this.nucleo.sinVer(false)
+    poner(this.palancas)
+    for (const f of this.cola) if (f.foto >= 0) this.libres.push(f.foto)
+    this.cola = []
+    this.pasados = 0
+  }
+
+  quitar(): void {
+    this.asentar()
+    this.nucleo.soltarFotos()
   }
 }

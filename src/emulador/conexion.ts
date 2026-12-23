@@ -45,7 +45,7 @@ export interface ConexionMotor {
   ponerTrucos(codigos: string[]): Promise<number>
   ponerMando(tipo: number): Promise<void>
   /** Adelantar la imagen para jugar en la tele (v0.83.0); la ROM, solo si la pide */
-  ponerAdelanto(n: number, material?: MaterialAdelanto): Promise<ResultadoAdelanto>
+  ponerAdelanto(n: number, material?: MaterialAdelanto, sinLimite?: boolean): Promise<ResultadoAdelanto>
   /** Capturar fotograma (v0.61.0, PlayStation 2) */
   capturarFotograma(): Promise<boolean>
   recogerCaptura(): Promise<Uint8Array | null>
@@ -106,7 +106,7 @@ class ConexionLocal implements ConexionMotor {
   cambiarDisco = async (indice: number) => this.usar().cambiarDisco(indice)
   ponerTrucos = async (codigos: string[]) => this.usar().ponerTrucos(codigos)
   ponerMando = async (tipo: number) => this.usar().ponerMando(tipo)
-  ponerAdelanto = async (n: number, material?: MaterialAdelanto) => this.usar().ponerAdelanto(n, material)
+  ponerAdelanto = async (n: number, material?: MaterialAdelanto, sinLimite?: boolean) => this.usar().ponerAdelanto(n, material, sinLimite)
   capturarFotograma = async () => this.usar().capturarFotograma()
   recogerCaptura = async () => this.usar().recogerCaptura()
   descargar = async () => {
@@ -280,8 +280,8 @@ class ConexionHilo implements ConexionMotor {
   ponerTrucos = (codigos: string[]) => this.h.llamar<number>('ponerTrucos', [codigos])
   ponerMando = (tipo: number) => this.h.llamar<void>('ponerMando', [tipo])
   // Todo viaja sin copiarse. En las pruebas de Neo Geo, la misma BIOS va dos veces: se transfiere una
-  ponerAdelanto = (n: number, material?: MaterialAdelanto) =>
-    this.h.llamar<ResultadoAdelanto>('ponerAdelanto', [n, material], [...new Set([...(material?.rom ? [material.rom] : []), ...(material?.sistema ?? []).map((f) => f.datos)])])
+  ponerAdelanto = (n: number, material?: MaterialAdelanto, sinLimite?: boolean) =>
+    this.h.llamar<ResultadoAdelanto>('ponerAdelanto', [n, material, sinLimite], [...new Set([...(material?.rom ? [material.rom] : []), ...(material?.sistema ?? []).map((f) => f.datos)])])
   capturarFotograma = () => this.h.llamar<boolean>('capturarFotograma')
   recogerCaptura = () => this.h.llamar<Uint8Array | null>('recogerCaptura')
   /** El manejador de eventos de esta partida: al descargar se quita solo si sigue siendo el suyo */

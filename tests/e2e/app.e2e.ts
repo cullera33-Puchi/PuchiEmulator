@@ -4781,12 +4781,12 @@ async function medidasDeLaPartida(page: Page) {
   return medida()
 }
 
-test('jugar en la tele: PlayStation con la imagen adelantada, a x1,5, con palancas, dos discos y la tarjeta de memoria (v0.92.0)', async ({ page, browserName }) => {
+test('jugar en la tele: PlayStation con la imagen adelantada por una sola consola, a x1,5, con palancas, dos discos y la tarjeta de memoria (v0.92.0 y v0.99.1)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_OPFS)
   test.setTimeout(120_000)
   const { poner, pulsar, atajo, ejes } = await mandoSimulado(page)
   const id = createHash('sha1').update(readFileSync(rom('prueba-psx.bin'))).update(readFileSync(rom('prueba-psx-2.bin'))).digest('hex')
-  // Un ordenador de pruebas puede no llegar a mover dos PlayStation a la vez: aquí se adelanta igual
+  // Un ordenador de pruebas cargado puede no llegar a la velocidad del juego: aquí se adelanta igual
   await page.addInitScript(() => localStorage.setItem('puchiemulator-tele-sin-limite', '1'))
   await page.addInitScript(
     (id) => localStorage.setItem('puchiemulator-ajustes', JSON.stringify({ bienvenidaVista: true, coloresConsola: false, ultimaCopia: Date.now(), resolucionPsx: '1.5', mandos: { [id]: { palancas: true } }, tele: { activo: true, imagenMs: 100, sonidoMs: 0 } })),
@@ -4805,7 +4805,9 @@ test('jugar en la tele: PlayStation con la imagen adelantada, a x1,5, con palanc
   await expect.poll(() => tono(page), { timeout: 15_000 }).toBe('azul')
   const registro = () => page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
   await expect.poll(registro, { timeout: 15_000 }).toContain('Imagen adelantada para la tele')
-  // Dibujada al doble y reducida, también la imagen que sale del segundo núcleo
+  // Con una sola consola (v0.99.1): no se abre otra
+  expect(await registro()).toContain('\\"unaConsola\\":true')
+  // Dibujada al doble y reducida, también la imagen adelantada
   const medida = () => page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => `${c.width}x${c.height}`)
   await expect.poll(medida).toBe('480x360')
 
@@ -4846,12 +4848,13 @@ test('jugar en la tele: PlayStation con la imagen adelantada, a x1,5, con palanc
   await atajo(9)
   await expect(page.getByRole('button', { name: 'Salir' })).toBeVisible()
   const medidas = await medidasDeLaPartida(page)
-  // Los fotogramas pedidos o los que caben en esta máquina, y nunca un fallo del segundo núcleo
+  // Los fotogramas pedidos o los que caben en esta máquina
+  expect(medidas.at(-1).unaConsola).toBe(true)
   expect(medidas.at(-1).adelantoPedido ?? medidas.at(-1).adelanto).toBe(6)
   expect(medidas.at(-1).adelanto).toBeGreaterThanOrEqual(1)
   expect(medidas.reduce((n, m) => n + m.correcciones, 0)).toBeGreaterThan(8)
   expect(medidas.reduce((n, m) => n + m.desajustes, 0)).toBe(0)
-  // Cambiar de disco vale también para el segundo núcleo, y al seguir el juego continúa
+  // Cambiar de disco con la consola por delante, y al seguir el juego continúa
   await page.getByRole('button', { name: /^Disco 1 de 2/ }).click()
   await page.getByRole('radio', { name: 'Disco 2' }).click()
   await expect(page.getByText('Disco 2 puesto')).toBeVisible()

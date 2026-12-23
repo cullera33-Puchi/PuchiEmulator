@@ -1,5 +1,18 @@
 # Cambios
 
+## 0.99.1 (23/12/2026)
+
+Modo tele de la PlayStation con una sola consola, pedido por el usuario para que el iPhone se caliente menos.
+
+- Hasta ahora, «Adelantar la imagen» movía dos PlayStation a la vez: la del juego y otra unos fotogramas por delante. Ahora hay una sola, que va por delante y sabe volver atrás: cuando se toca un botón, vuelve al momento de verdad y rehace los fotogramas adelantados.
+- Medido con diez partidas de Xenogears y seis fotogramas de adelanto, junto con el traductor de la v0.99.0: de unos 12 ms de trabajo por imagen a entre 0,7 y 2,2, según la escena. Al pulsar un botón, de unos 40 ms a entre 6 y 17.
+- Volver atrás no carga un estado, que le diría al juego que la tarjeta de memoria es nueva y cortaría la voz del disco: es una copia exacta de la consola (`nucleos/psx/Foto.*`). Hacer unos fotogramas, volver y repetirlos da la misma memoria, imagen y sonido, byte a byte.
+- La imagen adelantada es punto por punto la que sale después, también al doble de resolución y con adelantos de 1 a 15 fotogramas.
+- Lo que se guarda es siempre lo que ha pasado de verdad: antes de guardar la partida o un estado, de cargar otro, de cambiar de disco o de tocar los trucos, la consola vuelve a su sitio. La tarjeta de memoria y los trucos vuelven atrás con ella.
+- Ya no se abre una segunda consola: activar el modo en mitad de un juego es inmediato y ocupa menos memoria.
+- Neo Geo y las consolas de cartucho siguen con dos: mover la segunda les cuesta muy poco.
+- Registro: «Imagen adelantada para la tele» y «Rendimiento» llevan `unaConsola`.
+
 ## 0.99.0 (23/12/2026)
 
 Traductor propio del procesador de la PlayStation, pedido por el usuario para que el iPhone se caliente menos, sobre todo en el modo tele.

@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.99.1",
+    "fecha": "23/12/2026",
+    "cambios": [
+      "PlayStation en la tele: la app mueve ahora una sola consola en lugar de dos. Con el traductor de la versión anterior, en este modo el procesador trabaja entre 5 y 15 veces menos que ayer, según la escena.",
+      "El iPhone tendría que calentarse bastante menos, y al pulsar un botón los fotogramas adelantados se rehacen mucho antes.",
+      "Puedes subir algo más «Adelantar la imagen» si tu tele tarda mucho: ahora hay margen.",
+      "Tus partidas, tus estados y la tarjeta de memoria se guardan como siempre."
+    ]
+  },
+  {
     "version": "0.99.0",
     "fecha": "23/12/2026",
     "cambios": [

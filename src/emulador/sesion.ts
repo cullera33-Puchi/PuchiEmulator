@@ -13,8 +13,7 @@
  * - Al salir o al pasar la app a segundo plano se guarda un estado «auto» para seguir donde se dejó.
  */
 import { sinSonidoA, vecesDe } from './velocidad'
-import { actualizarJuego, guardarEstado, guardarPartida, guardarSesionJuego, guardarSombreadores, leerBiosPsx, leerEstado, leerJuego, leerPartida, leerRomGuardada, leerSombreadores, type Juego, type Ranura, type Truco } from '../lib/almacen'
-import { nombreBiosPsx } from '../lib/bios'
+import { actualizarJuego, guardarEstado, guardarPartida, guardarSesionJuego, guardarSombreadores, leerEstado, leerJuego, leerPartida, leerRomGuardada, leerSombreadores, type Juego, type Ranura, type Truco } from '../lib/almacen'
 import { discoDelEstado, listaDeDiscos } from '../lib/discos'
 import { ficherosNeoGeo } from '../lib/neogeo'
 import type { PackTexturas } from '../lib/texturasPsp'
@@ -1629,16 +1628,12 @@ export class Sesion {
 
   /**
    * Lo que hace falta para abrir el segundo núcleo (v0.92.0): la ROM y la BIOS, leídas otra vez (las del juego
-   * se fueron con el hilo). El disco de PlayStation lo abre el motor desde los ficheros de la app
+   * se fueron con el hilo). La PlayStation no lo necesita: adelanta con una sola consola (v0.99.1)
    */
   private async materialAdelanto(): Promise<MaterialAdelanto | null> {
     const { juego } = this.o
-    if (juego.sistema === 'psx') {
-      const bios = await leerBiosPsx()
-      return { sistema: bios ? [{ nombre: nombreBiosPsx(leerAjustes().biosPsx?.nombre), datos: bios }] : [], sinLimite: adelantoSinLimite() }
-    }
     const [rom, sistema] = await Promise.all([leerRomGuardada(juego.id), juego.sistema === 'neogeo' ? ficherosNeoGeo(juego) : undefined])
-    return rom ? { rom, sistema, sinLimite: adelantoSinLimite() } : null
+    return rom ? { rom, sistema } : null
   }
 
   private async aplicarAdelanto(): Promise<number> {
@@ -1647,12 +1642,14 @@ export class Sesion {
       const ms = this.msAdelanto
       const n = fotogramasDeAdelanto(ms, this.paso)
       try {
-        let r = await this.motor.ponerAdelanto(n)
+        const sinLimite = adelantoSinLimite()
+        let r = await this.motor.ponerAdelanto(n, undefined, sinLimite)
+        if (r.unaConsola) registrar('info', 'Imagen adelantada para la tele', { sistema: this.o.juego.sistema, ms, fotogramas: r.fotogramas, unaConsola: true, memMb: r.memMb })
         if (r.necesitaRom) {
           const material = await this.materialAdelanto()
           if (!material || this.cerrada || this.cierre) return 0
           const t0 = performance.now()
-          r = await this.motor.ponerAdelanto(n, material)
+          r = await this.motor.ponerAdelanto(n, material, sinLimite)
           registrar('info', 'Imagen adelantada para la tele', { sistema: this.o.juego.sistema, ms, fotogramas: r.fotogramas, memMb: r.memMb, msAbrir: Math.round(performance.now() - t0) })
         }
         if (ms === this.msAdelanto) return r.fotogramas

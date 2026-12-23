@@ -253,8 +253,8 @@ compilar_psx() {
 	# Parche de los trucos (v0.52.1, nucleos/psx_trucos.patch): al vaciar la lista, PCSX borraba los
 	# trucos sin devolver los valores que habían escrito, y el truco seguía haciendo efecto
 	git -C "$TRABAJO/psx" apply "$RAIZ/nucleos/psx_trucos.patch"
-	# Parche de la tele (v0.92.0, nucleos/psx_tele.patch): la imagen doble, al alcance de la app para copiarla
-	# al segundo núcleo que adelanta la imagen
+	# Parche de la tele (v0.99.1, nucleos/psx_tele.patch): lo que cada parte de PCSX pone en las fotos con las que
+	# la consola vuelve atrás al adelantar la imagen (nucleos/psx/Foto.*), y fotogramas sin preparar la imagen
 	git -C "$TRABAJO/psx" apply "$RAIZ/nucleos/psx_tele.patch"
 	# Traductor propio del procesador a WebAssembly (v0.99.0, nucleos/psx): los enganches en PCSX van en el
 	# parche, junto con las sumas del GTE sin comprobar lo que no puede desbordarse
@@ -268,8 +268,9 @@ compilar_psx() {
 	# PUCHI_PSX_DIAG=1: con el banco de pruebas del traductor (nucleos/psx/banco)
 	em++ -O3 -fno-exceptions -fno-rtti ${PUCHI_PSX_DIAG:+-DPUCHI_PSX_DIAG} $incluir -c "$RAIZ/nucleos/psx/Traductor.cpp" -o "$TRABAJO/psx_traductor.o"
 	emcc -O3 $incluir -c "$RAIZ/nucleos/psx/gte_nf.c" -o "$TRABAJO/psx_gte_nf.o"
+	emcc -O3 $incluir -c "$RAIZ/nucleos/psx/Foto.c" -o "$TRABAJO/psx_foto.o"
 	ENLACE_EXTRA="-lworkerfs.js -sALLOW_TABLE_GROWTH=1" \
-		enlazar psx em++ "$TRABAJO/psx_traductor.o" "$TRABAJO/psx_gte_nf.o" "$TRABAJO/psx_libretro.a" "$TRABAJO/zlib.a"
+		enlazar psx em++ "$TRABAJO/psx_traductor.o" "$TRABAJO/psx_gte_nf.o" "$TRABAJO/psx_foto.o" "$TRABAJO/psx_libretro.a" "$TRABAJO/zlib.a"
 }
 
 compilar_fbneo() {

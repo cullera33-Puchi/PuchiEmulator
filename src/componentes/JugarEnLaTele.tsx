@@ -94,7 +94,7 @@ export function JugarEnLaTele({ sistema }: { sistema?: Sistema }) {
       )}
       {tele.activo && !sinAdelanto && (sistema === undefined || sistema === 'psx') && (
         <p className="pie-grupo">
-          En PlayStation cuesta más: si el iPhone va justo, la app adelanta algo menos de lo que pides, y si un juego no llega a su velocidad deja de adelantar y te avisa. Si notas parones al pulsar, baja el adelanto.
+          En PlayStation, cada vez que pulsas un botón se rehacen los fotogramas adelantados. Si el iPhone va justo, la app adelanta algo menos de lo que pides, y si un juego no llega a su velocidad deja de adelantar y te avisa. Si notas parones al pulsar, baja el adelanto.
         </p>
       )}
       {midiendo && (
