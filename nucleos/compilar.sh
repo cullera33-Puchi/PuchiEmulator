@@ -11,7 +11,7 @@ set -euo pipefail
 
 RAIZ="$(cd "$(dirname "$0")/.." && pwd)"
 TRABAJO="${TRABAJO:-$RAIZ/.nucleos}"
-SALIDA="$RAIZ/public/nucleos"
+SALIDA="${SALIDA:-$RAIZ/public/nucleos}"
 mkdir -p "$TRABAJO" "$SALIDA"
 
 # Versiones fijadas. Al subir una, anotarlo en nucleos/README.md y en CHANGELOG.md.
@@ -256,13 +256,20 @@ compilar_psx() {
 	# Parche de la tele (v0.92.0, nucleos/psx_tele.patch): la imagen doble, al alcance de la app para copiarla
 	# al segundo núcleo que adelanta la imagen
 	git -C "$TRABAJO/psx" apply "$RAIZ/nucleos/psx_tele.patch"
+	# Traductor propio del procesador a WebAssembly (v0.99.0, nucleos/psx): los enganches en PCSX van en el
+	# parche, junto con las sumas del GTE sin comprobar lo que no puede desbordarse
+	git -C "$TRABAJO/psx" apply "$RAIZ/nucleos/psx_traductor.patch"
 	sed -i "s|^\(\s*\)CFLAGS += -sUSE_ZLIB=1|\1CFLAGS += -I$TRABAJO/zlib|; s|^\(\s*\)EXTRA_LDFLAGS += -sUSE_ZLIB=1||" "$TRABAJO/psx/Makefile.libretro"
 	(cd "$TRABAJO/psx" && emmake make -f Makefile.libretro platform=emscripten clean >/dev/null &&
-		emmake make -f Makefile.libretro platform=emscripten CFLAGS_OPT="-O3 $OPTIMIZACION" -j"$(nproc)" >/dev/null)
+		emmake make -f Makefile.libretro platform=emscripten CFLAGS_OPT="-O3 $OPTIMIZACION -I$RAIZ/nucleos/psx" -j"$(nproc)" >/dev/null)
 	cp "$TRABAJO/psx/pcsx_rearmed_libretro_emscripten.bc" "$TRABAJO/psx_libretro.a"
 	compilar_zlib
-	ENLACE_EXTRA="-lworkerfs.js" \
-		enlazar psx emcc "$TRABAJO/psx_libretro.a" "$TRABAJO/zlib.a"
+	local incluir="-DDRC_DISABLE -I$TRABAJO/psx/libpcsxcore -I$TRABAJO/psx/include -I$RAIZ/nucleos/psx"
+	# PUCHI_PSX_DIAG=1: con el banco de pruebas del traductor (nucleos/psx/banco)
+	em++ -O3 -fno-exceptions -fno-rtti ${PUCHI_PSX_DIAG:+-DPUCHI_PSX_DIAG} $incluir -c "$RAIZ/nucleos/psx/Traductor.cpp" -o "$TRABAJO/psx_traductor.o"
+	emcc -O3 $incluir -c "$RAIZ/nucleos/psx/gte_nf.c" -o "$TRABAJO/psx_gte_nf.o"
+	ENLACE_EXTRA="-lworkerfs.js -sALLOW_TABLE_GROWTH=1" \
+		enlazar psx em++ "$TRABAJO/psx_traductor.o" "$TRABAJO/psx_gte_nf.o" "$TRABAJO/psx_libretro.a" "$TRABAJO/zlib.a"
 }
 
 compilar_fbneo() {

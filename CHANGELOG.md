@@ -1,5 +1,17 @@
 # Cambios
 
+## 0.99.0 (23/12/2026)
+
+Traductor propio del procesador de la PlayStation, pedido por el usuario para que el iPhone se caliente menos, sobre todo en el modo tele.
+
+- El código del juego se traduce a WebAssembly por trozos, según se repite, en lugar de leerse instrucción a instrucción (`nucleos/psx`). Es el mismo camino que ya siguen GameCube, Dreamcast, PSP, 3DS y PlayStation 2.
+- Medido con 12 estados reales de Xenogears: la consola pasa de unos 9 ms de trabajo por imagen a unos 3, y en las escenas tranquilas a menos de 0,5. En el modo tele, que mueve dos consolas, el ahorro se nota dos veces.
+- El resultado es idéntico al del intérprete: la misma memoria, la misma imagen y los mismos ciclos en esos 12 estados y en más de 25.000 programas al azar (`nucleos/psx/banco/azar.mjs`). No cambia lo que ya funcionaba.
+- Las cuentas de la geometría en 3D (GTE) van más rápido cuando el juego no mira sus avisos de error.
+- Arreglo de un detalle de PCSX: al esperar a la imagen siguiente, a veces se saltaba cerca de una imagen y media de más.
+- Los Formula One de la lista de PCSX necesitan la caché de instrucciones de la consola y siguen con el intérprete.
+- En Ajustes, Pantalla, «Traducir el código del juego», por juego y activado sin tocar nada. Registro: «Juego abierto» lleva `traductor`, y «Rendimiento», las cuentas del traductor en `detalle` (`trRegiones`, `trEntradas`, `trInterpretados`, `trMs`, `trKb`).
+
 ## 0.98.1 (23/12/2026)
 
 Los juegos de GameCube se quedaban en «Cargando…» (registro del usuario con la v0.98.0: el arranque no pasaba de la primera imagen).

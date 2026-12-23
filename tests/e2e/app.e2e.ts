@@ -3482,6 +3482,43 @@ test('PlayStation: la resolución se aplica al cerrar el menú (v0.51.2)', async
   expect(ultimo).toContain('"resolucion":"x2"')
 })
 
+test('PlayStation: el código del juego va traducido, se puede quitar por juego y el registro lo mide (v0.99.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_OPFS)
+  test.setTimeout(90_000)
+  await page.goto('/')
+  await selector(page).setInputFiles(rom('prueba-psx.chd'))
+  await expect(page.getByText(/añadido|ya estaba/i)).toBeVisible({ timeout: 15_000 })
+  await entrar(page, 'PlayStation')
+  await page.getByRole('button', { name: /prueba-psx, PlayStation/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
+  const de = (m: string) =>
+    page.evaluate((m) => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === m).pop()?.x ?? '{}', m)
+  await expect.poll(() => tono(page), { timeout: 15_000 }).toBe('azul')
+  expect(JSON.parse(await de('Juego abierto')).traductor).toBe(true)
+  // A los 10 s, la primera medida: hay código traducido y el juego va por él
+  await expect.poll(() => de('Rendimiento'), { timeout: 25_000 }).toContain('"trRegiones":')
+  const con = JSON.parse(await de('Rendimiento'))
+  expect(con.detalle.trRegiones).toBeGreaterThan(0)
+  expect(con.detalle.trEntradas).toBeGreaterThan(0)
+  // Los botones se notan igual (la X escribe en la tarjeta de memoria y lo pone verde)
+  await pulsar(page, 'Equis')
+  await expect.poll(() => tono(page), { timeout: 10_000 }).toBe('verde')
+  await page.mouse.up()
+  // Sin el traductor, el mismo juego sigue en el mismo punto con el intérprete
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: /^Pantalla/ }).click()
+  await page.getByRole('switch', { name: 'Traducir el código del juego' }).click()
+  await page.getByRole('button', { name: 'Volver al menú' }).click()
+  await page.getByRole('button', { name: 'Seguir jugando' }).click()
+  await expect.poll(async () => JSON.parse(await de('Juego abierto')).traductor, { timeout: 30_000 }).toBe(false)
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
+  await expect.poll(() => tono(page), { timeout: 15_000 }).toBe('verde')
+  await pulsar(page, 'Triángulo')
+  await expect.poll(() => tono(page), { timeout: 10_000 }).toBe('magenta')
+  await page.mouse.up()
+  expect(await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')).not.toContain('El emulador ha fallado')
+})
+
 test('PlayStation de x1,25 a x1,75: dibuja al doble y el hilo reduce la imagen (v0.51.8)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_OPFS)
   test.setTimeout(90_000)

@@ -130,6 +130,11 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
               />
               <span className="texto-13 text-zinc-500">{medidaPsx(a.resolucionPsx)}</span>
             </div>
+            <div className="separador" />
+            <div className="fila justify-between">
+              <span>{juego ? 'Traducir el código del juego' : 'PlayStation: traducir el código'}</span>
+              <Interruptor etiqueta={juego ? 'Traducir el código del juego' : 'PlayStation: traducir el código'} activo={a.traductorPsx !== false} alCambiar={(v) => cambiar({ traductorPsx: v })} />
+            </div>
           </>
         )}
         {verPsp && (

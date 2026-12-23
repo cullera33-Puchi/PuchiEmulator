@@ -456,6 +456,8 @@ const iguales = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.eve
 /** Lo que dan `puchi_medida` de Flycast (nucleos/flycast.patch, puchi_base.cpp) y la de PPSSPP (nucleos/psp/IRWasm.cpp), en orden */
 const MEDIDAS_DC = ['regiones', 'vivas', 'bloques', 'instrucciones', 'invalidadas', 'modulos', 'kb', 'msTraducir', 'entradas', 'interpretados', 'tramos', 'vaciados', 'escenas', 'msDibujo', 'msSonido', 'msCpu'] as const
 const MEDIDAS_PSP = ['regiones', 'vivas', 'bloques', 'instrucciones', 'invalidadas', 'modulos', 'kb', 'msTraducir', 'entradas', 'interpretados', 'vaciados', 'msListas', 'msWebgl', 'msSombreadores', 'sombreadores'] as const
+/** PlayStation (v0.99.0): las del traductor propio (nucleos/psx/Traductor.cpp) */
+const MEDIDAS_PSX = ['regiones', 'vivas', 'invalidadas', 'fallidas', 'instrucciones', 'kb', 'msTraducir', 'msModulos', 'entradas', 'interpretados'] as const
 /** Nintendo 3DS (v0.89.0): las del traductor (nucleos/n3ds/puchi_wasm.cpp) y las del dibujo (`puchi_gl`, puchi_webgl.inc) */
 const MEDIDAS_3DS = ['regiones', 'vivas', 'bloques', 'instrucciones', 'invalidadas', 'modulos', 'kb', 'msTraducir', 'entradas', 'interpretados', 'vaciados'] as const
 const MEDIDAS_GL_3DS = ['dibujos', 'triangulos', 'kbVertices', 'programas', 'lecturas', 'tablas', 'copias', 'sinAcelerar', 'mallas', 'repetidas', 'msDibujo', 'msSombreadores', 'msLecturas', 'saltados', 'fallidos', 'sinEsperar', 'lista', 'msLista', 'pendientes'] as const
@@ -885,12 +887,12 @@ export class Nucleo {
     this.m._pf_gatillos?.(Math.round(l * 0x7fff), Math.round(r * 0x7fff))
   }
 
-  /** Medidas del núcleo para el registro (Dreamcast, v0.87.0, y PSP, v0.88.0): por fotograma, desde la última vez */
+  /** Medidas del núcleo para el registro (Dreamcast, v0.87.0, PSP, v0.88.0, y PlayStation, v0.99.0): por fotograma, desde la última vez */
   medida(): Record<string, number | string> {
     const f = this.m._puchi_medida
     if (!f) return {}
     if (this.nombre === 'azahar') return this.medida3ds(f)
-    const nombres: readonly string[] = this.nombre === 'ppsspp' ? MEDIDAS_PSP : MEDIDAS_DC
+    const nombres: readonly string[] = this.nombre === 'psx' ? MEDIDAS_PSX : this.nombre === 'ppsspp' ? MEDIDAS_PSP : MEDIDAS_DC
     const v = nombres.map((_, i) => f(i))
     const antes = this.medidaAntes
     this.medidaAntes = { v, n: this.hechos }
@@ -898,6 +900,19 @@ export class Nucleo {
     const total = (k: string) => v[nombres.indexOf(k)]
     const d = (k: string) => total(k) - (antes?.v[nombres.indexOf(k)] ?? 0)
     const r = (x: number) => Math.round(x * 100) / 100
+    // PlayStation (v0.99.0): por fotograma, las entradas en lo traducido y los bloques que hace el intérprete
+    if (this.nombre === 'psx') {
+      return {
+        trEntradas: Math.round(d('entradas') / n),
+        trInterpretados: Math.round(d('interpretados') / n),
+        trNuevas: d('regiones'),
+        trInvalidadas: d('invalidadas'),
+        trMs: Math.round(d('msTraducir')),
+        trRegiones: total('vivas'),
+        trKb: Math.round(total('kb')),
+        memMb: Math.round(this.m.HEAPU8.length / 1048576),
+      }
+    }
     return {
       ...(this.nombre === 'ppsspp'
         ? // PSP: las órdenes de dibujo del juego, lo que va a WebGL y, de ello, los sombreadores nuevos. El resto del

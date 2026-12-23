@@ -407,8 +407,9 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
                 ? { 'mupen64plus-43screensize': medidaN64(c.resolucionN64), ...opcionesDibujoN64(c.dibujoN64) }
                 : {}),
               // PlayStation (v0.38.0): L1, R1 y Select a la vez hacen de botón ANALOG del DualShock; y la
-              // resolución, la de la consola o el doble en 3D (v0.50.0)
-              ...(juego.sistema === 'psx' ? { pcsx_rearmed_analog_combo: 'l1+r1+select', ...opcionesPsx(c.resolucionPsx) } : {}),
+              // resolución, la de la consola o el doble en 3D (v0.50.0); y el código del juego, traducido o en el
+              // intérprete (v0.99.0)
+              ...(juego.sistema === 'psx' ? { pcsx_rearmed_analog_combo: 'l1+r1+select', ...opcionesPsx(c.resolucionPsx), puchi_traductor: c.traductorPsx === false ? 'disabled' : 'enabled' } : {}),
               // PlayStation 2 (v0.59.4): redondeo como la consola, también en la geometría, y filtro de WebGL
               ...(juego.sistema === 'ps2' ? opcionesPs2(c) : {}),
               // PS Vita (v0.94.0): el código del juego, traducido o en el intérprete
@@ -504,7 +505,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
         // preparado), cargar el juego y su partida, y el estado donde se dejó
         // «Menos retraso» del sonido (v0.50.2), antes de que se cree el canal del sonido del hilo
         altavoz.ponerMenosRetraso(ajustesRef.current.sonidoRapido !== false)
-        juegoAbierto({ sistema: juego.sistema, hilos: creada.hilosNucleo, ...(juego.sistema === 'ps2' ? { traductor: c.traductorPs2 !== false, traductorVu: c.traductorVuPs2 !== false } : {}) })
+        juegoAbierto({ sistema: juego.sistema, hilos: creada.hilosNucleo, ...(juego.sistema === 'ps2' ? { traductor: c.traductorPs2 !== false, traductorVu: c.traductorVuPs2 !== false } : {}), ...(juego.sistema === 'psx' ? { traductor: c.traductorPsx !== false } : {}) })
         registrar('info', 'Juego abierto', {
           sistema: juego.sistema,
           reanudar,
@@ -521,7 +522,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
           ...(creada.juego.sistema === 'n64' || creada.juego.sistema === 'gc' || creada.juego.sistema === 'n3ds' ? { sombreadores: creada.sombreadoresAlAbrir > 0 } : {}),
           // Resolución de N64 y PlayStation (v0.50.0)
           ...(juego.sistema === 'n64' ? { resolucion: medidaN64(c.resolucionN64), dibujo: c.dibujoN64 === 'rapido' ? 'rapido' : 'completo' } : {}),
-          ...(juego.sistema === 'psx' ? { resolucion: etiquetaFactor(factorPsx(c.resolucionPsx)) } : {}),
+          ...(juego.sistema === 'psx' ? { resolucion: etiquetaFactor(factorPsx(c.resolucionPsx)), traductor: c.traductorPsx !== false } : {}),
           // GameCube: la resolución interna y el código del juego de la cabecera del disco
           ...(juego.sistema === 'gc' ? { resolucion: etiquetaFactor(factorGc(c.resolucionGc)), id: juego.serie ?? 'ninguno', hilos: creada.hilosNucleo, aislada: globalThis.crossOriginIsolated === true } : {}),
           // Dreamcast (v0.87.0): la resolución y si va con la BIOS del usuario

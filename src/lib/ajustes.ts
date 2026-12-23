@@ -135,6 +135,11 @@ export interface Ajustes {
    */
   traductorPs2: boolean
   /**
+   * PlayStation (v0.99.0): traducir el código del juego a WebAssembly con el traductor propio (nucleos/psx). Sin él,
+   * lo hace el intérprete de PCSX, instrucción a instrucción. Al volver a abrir el juego
+   */
+  traductorPsx: boolean
+  /**
    * PlayStation 2 (v0.97.0): traducir los microprogramas de la geometría (la VU1) con el traductor propio
    * (nucleos/ps2/ee/VuTraductor.cpp). Sin él, los traduce Play!. Al volver a abrir el juego
    */
@@ -308,6 +313,7 @@ export const POR_DEFECTO: Ajustes = {
   dibujadoPs2: true,
   lotesPs2: true,
   traductorPs2: true,
+  traductorPsx: true,
   traductorVuPs2: true,
   esperasIopPs2: true,
   enLineaPs2: true,

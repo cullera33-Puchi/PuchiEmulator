@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.99.0",
+    "fecha": "23/12/2026",
+    "cambios": [
+      "PlayStation: la app traduce ahora el código del juego por su cuenta. El procesador trabaja cerca de un tercio de lo que trabajaba y el iPhone debería calentarse menos, sobre todo en el modo tele.",
+      "El juego va exactamente igual que antes: tus partidas y tus estados siguen valiendo.",
+      "Si notas algo raro en algún juego, quítalo en el menú del juego, Pantalla, «Traducir el código del juego», y dime cuál es."
+    ]
+  },
+  {
     "version": "0.98.1",
     "fecha": "23/12/2026",
     "cambios": [

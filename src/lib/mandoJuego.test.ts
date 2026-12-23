@@ -186,6 +186,9 @@ describe('claveImagen (v0.51.2)', () => {
     expect(claveImagen({ ...a, mandos: { j: { resolucionN64: '3' } } }, 'j', 'n64')).toBe('3|completo')
     expect(claveImagen({ ...a, mandos: { j: { dibujoN64: 'rapido' } } }, 'j', 'n64')).toBe('1.5|rapido')
     expect(claveImagen(a, 'j', 'psx')).not.toBe(claveImagen({ ...a, mandos: { j: { resolucionPsx: '2' } } }, 'j', 'psx'))
+    // El traductor de PlayStation (v0.99.0): activado sin elegir nada; quitarlo reabre el juego
+    expect(claveImagen(a, 'j', 'psx')).toBe('1|traductor')
+    expect(claveImagen({ ...a, mandos: { j: { traductorPsx: false } } }, 'j', 'psx')).toBe('1|interprete')
     expect(claveImagen({ ...a, mandos: { j: { resolucionN64: '3' } } }, 'j', 'snes')).toBe('')
     // Dreamcast (v0.87.0): la resolución reabre el juego
     expect(claveImagen(a, 'j', 'dc')).toBe('1')

@@ -1,0 +1,223 @@
+--- a/frontend/libretro.c
++++ b/frontend/libretro.c
+@@ -2684,6 +2684,15 @@
+          Config.PreciseExceptions = 0;
+    }
+ 
++   // PuchiEmulator: traductor propio (nucleos/psx). Con las excepciones exactas, el intérprete
++   {
++      extern int puchi_traductor;
++      var.value = NULL;
++      var.key = "puchi_traductor";
++      if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
++         puchi_traductor = strcmp(var.value, "disabled") != 0 && !Config.PreciseExceptions;
++   }
++
+    psxCpu->ApplyConfig();
+ 
+    // end of CPU emu config
+--- a/libpcsxcore/gte.c
++++ b/libpcsxcore/gte.c
+@@ -234,7 +234,11 @@
+ }
+ 
+ static inline s64 mac123add4(u32 id, u32 *flags, s32 a1, s32 a2, s32 a3, s32 a4, int shift) {
+-	s64 a = (s64)a1 << (12 + MAC123_SHIFT);
++	s64 a;
++	// PuchiEmulator: con la suma lejos del límite no hay desbordamiento que mirar
++	if (likely((u32)a1 + 0x7ff00000u < 0xffe00000u))
++		return (((s64)a1 << 12) + a2 + a3 + a4) >> shift;
++	a = (s64)a1 << (12 + MAC123_SHIFT);
+ 	a = mac123add(id, flags, a, a2);
+ 	a = mac123add(id, flags, a, a3);
+ 	a = mac123add(id, flags, a, a4);
+@@ -242,11 +246,15 @@
+ }
+ 
+ static inline s32 mac123add_s12(u32 id, u32 *flags, s32 in12, s32 addend, int shift) {
++	if (likely((u32)in12 + 0x7ff00000u < 0xffe00000u))
++		return (((s64)in12 << 12) + addend) >> shift;
+ 	return mac123add(id, flags, (s64)in12 << (12+MAC123_SHIFT), addend) >> (shift+MAC123_SHIFT);
+ }
+ 
+ static inline s64 mac123sub_s12(u32 id, u32 *flags, s32 in12, s32 subtrahend, int shift) {
+ 	s64 a;
++	if (likely((u32)in12 + 0x7ff00000u < 0xffe00000u))
++		return (((s64)in12 << 12) - subtrahend) >> shift;
+ #if defined(__arm__)
+ 	u32 flag = 1u << (31 - id);
+ 	s64 in = (s64)in12 << (12+MAC123_SHIFT);
+--- a/libpcsxcore/psxbios.c
++++ b/libpcsxcore/psxbios.c
+@@ -4815,6 +4815,9 @@
+ 	if (cycles_passed < 10 || cycles_passed > 50 || v0 != v0_expect)
+ 		return;
+ 
++	// PuchiEmulator: si ya toca el contador de la imagen, schedule_timeslice() se lo salta y la espera se pasaba de largo
++	if ((s32)(psxRegs.psxNextsCounter + psxRegs.psxNextCounter - psxRegs.cycle) <= 0)
++		return;
+ 	waste_cycles = schedule_timeslice(&psxRegs) - psxRegs.cycle;
+ 	loops = waste_cycles / cycles_passed;
+ 	if (loops > v0)
+--- a/libpcsxcore/psxinterpreter.c
++++ b/libpcsxcore/psxinterpreter.c
+@@ -30,6 +30,7 @@
+ #include <stddef.h>
+ #include <assert.h>
+ #include "../include/compiler_features.h"
++#include "Traductor.h" /* PuchiEmulator: nucleos/psx */
+ 
+ // these may cause issues: because of poor timing we may step
+ // on instructions that real hardware would never reach
+@@ -704,6 +705,8 @@
+ * Format:  OP rs, rd                                     *
+ *********************************************************/
+ OP(psxJR) {
++	if (puchi_traductor && _Rs_ != 31)
++		puchi_salto(regs_->pc - 4, _rRs_);
+ 	doBranchReg(regs_, _rRs_);
+ 	if (unlikely(regs_->biosFuncsHooked && (regs_->pc & 0x1fffff) <= 0xc0))
+ 		psxBiosJumpTest(regs_);
+@@ -1158,6 +1161,7 @@
+ }
+ 
+ static void intReset() {
++	puchi_olvida();
+ 	dloadClear(&psxRegs);
+ 	psxRegs.subCycle = 0;
+ }
+@@ -1193,7 +1197,23 @@
+ 	psxBSC[regs->code >> 26](regs, regs->code);
+ }
+ 
++// PuchiEmulator: lo que el traductor propio (nucleos/psx) le pide al intérprete, un bloque hasta su salto y una
++// instrucción suelta
++void puchi_interpreta(psxRegisters *regs) {
++	regs->branchSeen = 0;
++	while (!regs->branchSeen)
++		execI_(fetchNoCache, regs->ptrs.memRLUT, regs);
++}
++void puchi_rara(psxRegisters *regs, u32 op) {
++	regs->code = op;
++	psxBSC[op >> 26](regs, op);
++}
++
+ static void intExecute(psxRegisters *regs) {
++	if (puchi_traductor) {
++		puchi_ejecuta(regs);
++		return;
++	}
+ 	u32 (INT_ATTR *fetch)(struct psxRegisters *r, const uintptr_t *luts, u32 pc) =
+ 		regs->ptrs.intFetch;
+ 	const uintptr_t *memRLUT = regs->ptrs.memRLUT;
+@@ -1212,6 +1232,10 @@
+ }
+ 
+ static void intExecuteBlock(psxRegisters *regs, enum blockExecCaller caller) {
++	if (puchi_traductor) {
++		puchi_bloque(regs);
++		return;
++	}
+ 	u32 (INT_ATTR *fetch)(struct psxRegisters *r, const uintptr_t *luts, u32 pc) =
+ 		regs->ptrs.intFetch;
+ 	const uintptr_t *memRLUT = regs->ptrs.memRLUT;
+@@ -1232,6 +1256,7 @@
+ }
+ 
+ static void intClear(u32 Addr, u32 Size) {
++	puchi_limpia(Addr, Size);
+ }
+ 
+ static void intNotify(enum R3000Anote note, void *data) {
+@@ -1255,6 +1280,8 @@
+ 		break;
+ 	case R3000ACPU_NOTIFY_AFTER_LOAD:
+ 	case R3000ACPU_NOTIFY_AFTER_LOAD_STATE:
++		if (!data) // con data, solo los registros (la BIOS imitada)
++			puchi_limpia(0, 0x200000 / 4);
+ 		dloadClear(&psxRegs);
+ 		psxRegs.subCycle = 0;
+ 		setupCop(psxRegs.CP0.n.SR);
+@@ -1287,6 +1314,10 @@
+ void intApplyConfig() {
+ 	int cycle_mult;
+ 
++	// los Formula One de la lista de PCSX necesitan la caché de instrucciones, que solo imita el intérprete
++	if (Config.hacks.f1)
++		puchi_traductor = 0;
++
+ 	assert(psxSPC[16] == psxMFHI  || psxSPC[16] == psxMFHI_stall);
+ 	assert(psxSPC[18] == psxMFLO  || psxSPC[18] == psxMFLO_stall);
+ 	assert(psxSPC[24] == psxMULT  || psxSPC[24] == psxMULT_stall);
+@@ -1358,7 +1389,7 @@
+ 
+ 	// the dynarec may occasionally call the interpreter, in such a case the
+ 	// cache won't work (cache only works right if all fetches go through it)
+-	if (!Config.icache_emulation || psxCpu != &psxInt) {
++	if (!Config.icache_emulation || psxCpu != &psxInt || puchi_traductor) {
+ 		psxRegs.ptrs.intFetch = fetchNoCache;
+ 		memset(&ICache, 0xff, sizeof(ICache));
+ 	}
+@@ -1368,6 +1399,16 @@
+ 	cycle_mult = Config.cycle_multiplier_override && Config.cycle_multiplier == CYCLE_MULT_DEFAULT
+ 		? Config.cycle_multiplier_override : Config.cycle_multiplier;
+ 	psxRegs.subCycleStep = 0x10000 * cycle_mult / 100;
++
++	// lo traducido lleva dentro el paso de los ciclos y las esperas
++	{
++		static u32 paso, esperas, activo;
++		if (paso != psxRegs.subCycleStep || esperas != Config.DisableStalls || activo != puchi_traductor)
++			puchi_olvida();
++		paso = psxRegs.subCycleStep;
++		esperas = Config.DisableStalls;
++		activo = puchi_traductor;
++	}
+ }
+ 
+ static void intShutdown() {
+--- a/libpcsxcore/psxmem.c
++++ b/libpcsxcore/psxmem.c
+@@ -25,6 +25,7 @@
+ 
+ #include <stdio.h>
+ #include <assert.h>
++#include "Traductor.h" /* PuchiEmulator: nucleos/psx */
+ #include "psxmem.h"
+ #include "psxmem_map.h"
+ #include "r3000a.h"
+@@ -410,9 +411,8 @@
+ 
+ 	if (likely(psxm_(&p, regs, mem, 1))) {
+ 		*p = value;
+-#ifndef DRC_DISABLE
+-		psxCpu->Clear(mem & ~3, 1);
+-#endif
++		if (unlikely(puchi_marcas[(mem & 0x1fffff) >> 6]))
++			puchi_limpia(mem & ~3, 1);
+ 		return;
+ 	}
+ 
+@@ -433,9 +433,8 @@
+ 
+ 	if (likely(psxm_(&p, regs, mem, 1))) {
+ 		*(u16 *)p = SWAPu16(value);
+-#ifndef DRC_DISABLE
+-		psxCpu->Clear(mem & ~3, 1);
+-#endif
++		if (unlikely(puchi_marcas[(mem & 0x1fffff) >> 6]))
++			puchi_limpia(mem & ~3, 1);
+ 		return;
+ 	}
+ 
+@@ -456,9 +455,8 @@
+ 
+ 	if (likely(psxm_(&p, regs, mem, 1))) {
+ 		*(u32 *)p = SWAPu32(value);
+-#ifndef DRC_DISABLE
+-		psxCpu->Clear(mem & ~3, 1);
+-#endif
++		if (unlikely(puchi_marcas[(mem & 0x1fffff) >> 6]))
++			puchi_limpia(mem & ~3, 1);
+ 		return;
+ 	}
+ 
