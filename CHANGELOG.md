@@ -1,5 +1,21 @@
 # Cambios
 
+## 0.114.0 (24/12/2026)
+
+Menos trabajo para la tarjeta gráfica en PlayStation 2 y GameCube, dentro de lo prioritario para el usuario (bajar el consumo). Medido con sus estados y capturas en el banco de pruebas, con la imagen idéntica; en el iPhone, sin medir.
+
+PlayStation 2:
+
+- La tarjeta gráfica del iPhone dibuja por pasadas: cada vez que se corta una, guarda en la memoria la imagen y la profundidad enteras y las vuelve a leer, unos 10 MB. En Los Simpson: Hit & Run había de 104 a 153 pasadas por imagen, casi todas porque el juego vuelve a subir sus texturas al mismo sitio justo antes de cada dibujo y Play! escribía encima de la que se acababa de usar. Ahora cada textura se busca por su contenido (`PuchiTexturas.h`): si ya se ha visto, se usa la que hay, y si es nueva va a una textura libre. Quedan de 9 a 19 pasadas por imagen, y las texturas que se suben pasan de más de cien por imagen a casi ninguna. En Viewtiful Joe, de 47 a 17.
+- La copia de lo dibujado para la prueba de alfa de destino (los reflejos de los coches de Los Simpson, 16 por imagen) lleva solo el trozo que toca cada dibujo, y va en la cola de órdenes con las demás.
+- Se guardan como mucho 64 MB de texturas. El interruptor «Saltar dibujos repetidos» apaga también esto.
+- «Rendimiento» lleva `texIguales`, `texVistas`, `texSubidas`, `texGuardadas` y `texKb`. Disco de prueba propio, `prueba-ps2-mismo-sitio.iso`.
+
+GameCube:
+
+- De los parámetros de los sombreadores se manda solo lo que lee cada dibujo. Dolphin declara unos bloques comunes de 4 y 1 KB con las matrices, las luces y los registros de la consola, y se mandaban enteros en cuanto cambiaba algo, aunque el sombreador no lo leyera. En una carrera de F-Zero GX, de 1.736 a 495 KB por campo; en Twilight Princess, de 1.802 a 666.
+- «Rendimiento» lleva `kbSubidos`, `msLotes` (lo que se tarda en pasar las órdenes a WebGL) y `msEntrega` (en entregar la imagen).
+
 ## 0.113.0 (23/12/2026)
 
 GameCube: Mario Power Tennis y Mario Golf iban muy lentos porque casi todo su código lo hacía el intérprete de Dolphin (estados y ejecutables del usuario, medidos en el banco de pruebas).

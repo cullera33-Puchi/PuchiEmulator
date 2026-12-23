@@ -418,10 +418,10 @@ index f03812c..1837b01 100644
  }  // namespace GLExtensions
 diff --git a/Source/Core/Common/GL/GLExtensions/PuchiCola.cpp b/Source/Core/Common/GL/GLExtensions/PuchiCola.cpp
 new file mode 100644
-index 0000000..b019bed
+index 0000000..ac70780
 --- /dev/null
 +++ b/Source/Core/Common/GL/GLExtensions/PuchiCola.cpp
-@@ -0,0 +1,613 @@
+@@ -0,0 +1,616 @@
 +// PuchiEmulator (v0.95.3): órdenes de OpenGL en lotes (ver PuchiCola.h).
 +#include "Common/GL/GLExtensions/PuchiCola.h"
 +
@@ -894,6 +894,7 @@ index 0000000..b019bed
 +    subidas[n * 3] = z->bufer;
 +    subidas[n * 3 + 1] = static_cast<u32>(reinterpret_cast<uintptr_t>(z->datos));
 +    subidas[n * 3 + 2] = std::min((z->fin + z->paso - 1) / z->paso * z->paso, z->capacidad);
++    g_cuenta.bytes += subidas[n * 3 + 2];
 +    n++;
 +    z->sucio = false;
 +    z->subido = true;
@@ -907,7 +908,9 @@ index 0000000..b019bed
 +  s_pedido = false;
 +  g_cuenta.lotes++;
 +  g_cuenta.subidas += n;
++  const double antes = emscripten_get_now();
 +  puchi_gl_lote(subidas, n, s_cola, static_cast<int>(ordenes));
++  g_cuenta.ms += emscripten_get_now() - antes;
 +}
 +
 +void Olvidar()
@@ -1037,10 +1040,10 @@ index 0000000..b019bed
 +}  // namespace PuchiGL
 diff --git a/Source/Core/Common/GL/GLExtensions/PuchiCola.h b/Source/Core/Common/GL/GLExtensions/PuchiCola.h
 new file mode 100644
-index 0000000..b1e7036
+index 0000000..d16c9d7
 --- /dev/null
 +++ b/Source/Core/Common/GL/GLExtensions/PuchiCola.h
-@@ -0,0 +1,54 @@
+@@ -0,0 +1,56 @@
 +// PuchiEmulator (v0.95.3): órdenes de OpenGL en lotes, para WebGL en Safari.
 +//
 +// Dolphin sube los vértices, los índices y los parámetros de cada dibujo por separado: en la carrera de
@@ -1092,15 +1095,17 @@ index 0000000..b1e7036
 +  u64 dibujos = 0;
 +  u64 fundidos = 0;   // dibujos unidos al anterior
 +  u64 subidas = 0;
++  u64 bytes = 0;      // lo que se sube de verdad, con las medidas redondas (v0.114.0)
++  double ms = 0;      // en dar las órdenes de los lotes
 +};
 +extern Cuenta g_cuenta;
 +}  // namespace PuchiGL
 diff --git a/Source/Core/Common/GL/GLInterface/WebGL.cpp b/Source/Core/Common/GL/GLInterface/WebGL.cpp
 new file mode 100644
-index 0000000..c6058e6
+index 0000000..cc97f2b
 --- /dev/null
 +++ b/Source/Core/Common/GL/GLInterface/WebGL.cpp
-@@ -0,0 +1,96 @@
+@@ -0,0 +1,104 @@
 +// PuchiEmulator: contexto de OpenGL ES 3.0 sobre WebGL 2 (Emscripten).
 +#include "Common/GL/GLInterface/WebGL.h"
 +
@@ -1184,13 +1189,21 @@ index 0000000..c6058e6
 +// La imagen se entrega a la app con transferToImageBitmap del lienzo: en un hilo, el motor se la lleva
 +// después del campo y aquí solo se cuenta; con dos hilos, se manda desde aquí
 +extern "C" void PuchiImagenPresentada();
++namespace Puchi
++{
++extern double g_ms_entrega;  // Core/Puchi.cpp
++}
 +
 +void GLContextWebGL::Swap()
 +{
 +  PuchiGL::Vaciar();
 +  PuchiImagenPresentada();
 +  if (!emscripten_is_main_runtime_thread())
++  {
++    const double antes = emscripten_get_now();
 +    puchi_entregar_imagen();
++    Puchi::g_ms_entrega += emscripten_get_now() - antes;
++  }
 +}
 +
 +void* GLContextWebGL::GetFuncAddress(const std::string& name)
@@ -2509,10 +2522,10 @@ index f6d0935..07edca0 100644
    p.DoArray(m_ppc_state.gpr);
 diff --git a/Source/Core/Core/Puchi.cpp b/Source/Core/Core/Puchi.cpp
 new file mode 100644
-index 0000000..7246887
+index 0000000..9a2418f
 --- /dev/null
 +++ b/Source/Core/Core/Puchi.cpp
-@@ -0,0 +1,623 @@
+@@ -0,0 +1,625 @@
 +// PuchiEmulator: enganches entre Dolphin y la envoltura de la app (ver Puchi.h).
 +#include "Core/Puchi.h"
 +
@@ -2561,6 +2574,8 @@ index 0000000..7246887
 +u32 g_somb_pendientes = 0;
 +double g_somb_us_compilar = 0, g_somb_us_consulta = 0, g_somb_us_terminar = 0, g_somb_us_max = 0;
 +u64 g_bytes_parametros = 0;
++bool g_parametros_enteros = false;
++double g_ms_entrega = 0;
 +u64 g_bytes_vertices = 0;
 +u64 g_bytes_disco = 0;
 +u32 g_dsp_crc = 0;
@@ -3138,10 +3153,10 @@ index 0000000..7246887
 +}  // namespace Puchi
 diff --git a/Source/Core/Core/Puchi.h b/Source/Core/Core/Puchi.h
 new file mode 100644
-index 0000000..869dab8
+index 0000000..bcc5aa9
 --- /dev/null
 +++ b/Source/Core/Core/Puchi.h
-@@ -0,0 +1,192 @@
+@@ -0,0 +1,196 @@
 +// PuchiEmulator: enganches entre Dolphin y la envoltura de la app (nucleos/gc/main.cpp).
 +// Sin hilos de Emscripten, la consola corre en una fibra: al acabar cada campo de vídeo, la CPU
 +// vuelve al bucle de CPUManager::Run y desde allí cede el control a la app hasta el siguiente.
@@ -3235,6 +3250,10 @@ index 0000000..869dab8
 +extern double g_somb_us_compilar, g_somb_us_consulta, g_somb_us_terminar, g_somb_us_max;
 +// Bytes subidos a la tarjeta gráfica: parámetros de los sombreadores y vértices con índices (v0.81.15)
 +extern u64 g_bytes_parametros;
++// Los bloques de parámetros enteros, como antes de la v0.114.0 (gc_ajuste 15), y lo que se tarda en entregar cada
++// imagen a la app con el dibujo en su hilo
++extern bool g_parametros_enteros;
++extern double g_ms_entrega;
 +extern u64 g_bytes_vertices;
 +extern u64 g_bytes_disco;
 +// Sonido (v0.81.8): microcódigo del DSP elegido (su CRC), listas de órdenes de AX atendidas,
@@ -3637,13 +3656,15 @@ index 0f061d7..328ee21 100644
                                               const void* cache_data, size_t cache_data_size);
  
 diff --git a/Source/Core/VideoBackends/OGL/OGLStreamBuffer.cpp b/Source/Core/VideoBackends/OGL/OGLStreamBuffer.cpp
-index 2eec584..8fdb878 100644
+index 2eec584..cd84685 100644
 --- a/Source/Core/VideoBackends/OGL/OGLStreamBuffer.cpp
 +++ b/Source/Core/VideoBackends/OGL/OGLStreamBuffer.cpp
-@@ -3,6 +3,10 @@
+@@ -3,6 +3,12 @@
  
  #include "VideoBackends/OGL/OGLStreamBuffer.h"
  
++#include <algorithm>
++#include <bit>
 +#include <cstring>
 +
 +#include "Core/Puchi.h"
@@ -3651,7 +3672,7 @@ index 2eec584..8fdb878 100644
  #include "Common/Align.h"
  #include "Common/MathUtil.h"
  #include "Common/MemoryUtil.h"
-@@ -343,9 +347,106 @@ public:
+@@ -343,9 +349,159 @@ public:
    u8* m_pointer;
  };
  
@@ -3664,7 +3685,7 @@ index 2eec584..8fdb878 100644
 +{
 +  u32 paso, limite;
 +};
-+constexpr Medidas MEDIDAS[3] = {{64 * 1024, 256 * 1024}, {16 * 1024, 64 * 1024}, {64 * 1024, 384 * 1024}};
++constexpr Medidas MEDIDAS[3] = {{32 * 1024, 256 * 1024}, {8 * 1024, 64 * 1024}, {32 * 1024, 384 * 1024}};
 +}  // namespace
 +
 +BufferPorLotes::BufferPorLotes(u32 type, u32 size)
@@ -3678,6 +3699,8 @@ index 2eec584..8fdb878 100644
 +  // Lo de un envío cabe siempre detrás de lo que haya, que no pasa del tope por más de lo del último
 +  m_zona.capacidad = m_size + m_limite + m_zona.paso;
 +  m_zona.datos = new u8[m_zona.capacidad];
++  if (m_cual == 2)
++    m_celdas.assign(m_zona.capacidad / CELDA / 32 + 3, 0);
 +  PuchiGL::Poner(m_cual, &m_zona);
 +}
 +
@@ -3700,6 +3723,55 @@ index 2eec584..8fdb878 100644
 +  m_iterator = 0;
 +  m_mapa = 0;
 +  m_numero++;
++  std::fill(m_celdas.begin(), m_celdas.end(), 0);
++  m_busca.clear();
++}
++
++void BufferPorLotes::Ocupar(u32 celda, u32 cuantas)
++{
++  for (u32 c = celda; c < celda + cuantas && c / 32 < m_celdas.size(); c++)
++    m_celdas[c / 32] |= 1u << (c % 32);
++}
++
++u32 BufferPorLotes::Colocar(const u8* datos, u32 tam, u32 mascara)
++{
++  Renovar();
++  const u32 rango = Common::AlignUp(tam, CELDA);
++  // Lo ocupado solo crece hasta que se renueva: un sitio que no valió para esta máscara ya no valdrá
++  auto busca = std::ranges::find(m_busca, mascara, &std::pair<u32, u32>::first);
++  u32 c = busca == m_busca.end() ? 0 : busca->second;
++  const auto ocupadas = [this](u32 desde) {
++    const u32 k = desde / 32, b = desde % 32;
++    return b ? m_celdas[k] >> b | m_celdas[k + 1] << (32 - b) : m_celdas[k];
++  };
++  while (c * CELDA + rango <= m_zona.capacidad && (ocupadas(c) & mascara) != 0)
++    c++;
++  if (c * CELDA + rango > m_zona.capacidad)
++  {
++    // No pasa: la cola se vacía mucho antes de llenar la zona
++    PuchiGL::Vaciar();
++    Renovar();
++    c = 0;
++    busca = m_busca.end();
++  }
++  if (busca == m_busca.end())
++    m_busca.emplace_back(mascara, c + 1);
++  else
++    busca->second = c + 1;
++  u8* const destino = m_zona.datos + c * CELDA;
++  for (u32 m = mascara; m != 0; m &= m - 1)
++  {
++    const u32 k = static_cast<u32>(std::countr_zero(m));
++    std::memcpy(destino + k * CELDA, datos + k * CELDA, std::min(CELDA, tam - k * CELDA));
++    Ocupar(c + k, 1);
++    Puchi::g_bytes_parametros += CELDA;
++  }
++  m_zona.fin = std::max(m_zona.fin, c * CELDA + rango);
++  m_zona.sucio = true;
++  m_iterator = m_zona.fin;
++  if (m_zona.fin >= m_limite)
++    PuchiGL::PedirVaciar();
++  return c * CELDA;
 +}
 +
 +std::pair<u8*, u32> BufferPorLotes::Map(u32 size)
@@ -3732,6 +3804,8 @@ index 2eec584..8fdb878 100644
 +    return;
 +  m_iterator = m_mapa + used_size;
 +  m_zona.fin = m_iterator;
++  if (m_cual == 2)
++    Ocupar(m_mapa / CELDA, (m_iterator + CELDA - 1) / CELDA - m_mapa / CELDA);
 +  m_zona.sucio = true;
 +  if (m_zona.fin >= m_limite)
 +    PuchiGL::PedirVaciar();
@@ -3759,10 +3833,14 @@ index 2eec584..8fdb878 100644
    if (!g_ogl_config.bSupportsGLBaseVertex)
    {
 diff --git a/Source/Core/VideoBackends/OGL/OGLStreamBuffer.h b/Source/Core/VideoBackends/OGL/OGLStreamBuffer.h
-index efbb826..128c07d 100644
+index efbb826..3b3a36d 100644
 --- a/Source/Core/VideoBackends/OGL/OGLStreamBuffer.h
 +++ b/Source/Core/VideoBackends/OGL/OGLStreamBuffer.h
-@@ -9,6 +9,9 @@
+@@ -6,9 +6,13 @@
+ #include <array>
+ #include <memory>
+ #include <utility>
++#include <vector>
  
  #include "Common/CommonTypes.h"
  #include "Common/GL/GLExtensions/GLExtensions.h"
@@ -3772,7 +3850,7 @@ index efbb826..128c07d 100644
  
  namespace OGL
  {
-@@ -65,4 +68,34 @@ private:
+@@ -65,4 +69,43 @@ private:
  
    std::array<GLsync, SYNC_POINTS> m_fences{};
  };
@@ -3794,6 +3872,11 @@ index efbb826..128c07d 100644
 +  u32 Preparar(u32 used_size);
 +  // Si lo de la zona ya se ha subido, lo siguiente empieza desde el principio
 +  void Renovar();
++  // Parámetros (v0.114.0): copia de un bloque de `tam` bytes solo las celdas de CELDA bytes de la máscara y
++  // devuelve dónde empieza. El resto de su hueco es para otros bloques: el sombreador lo tiene declarado,
++  // pero no lo lee
++  static constexpr u32 CELDA = 256;
++  u32 Colocar(const u8* datos, u32 tam, u32 mascara);
 +  u8* Datos() const { return m_zona.datos; }
 +  // Cambia cada vez que se empieza desde el principio: lo escrito con otro número ya no está
 +  u32 Numero() const { return m_numero; }
@@ -3804,6 +3887,10 @@ index efbb826..128c07d 100644
 +  u32 m_limite;
 +  u32 m_mapa = 0;
 +  u32 m_numero = 0;
++  // Celdas ocupadas, una por bit, y desde dónde busca sitio cada máscara
++  std::vector<u32> m_celdas;
++  std::vector<std::pair<u32, u32>> m_busca;
++  void Ocupar(u32 celda, u32 cuantas);
 +};
 +#endif
  }  // namespace OGL
@@ -3982,20 +4069,22 @@ index 1411169..389ea30 100644
  };
  }  // namespace OGL
 diff --git a/Source/Core/VideoBackends/OGL/ProgramShaderCache.cpp b/Source/Core/VideoBackends/OGL/ProgramShaderCache.cpp
-index 1dfd026..5c33c09 100644
+index 1dfd026..c59db78 100644
 --- a/Source/Core/VideoBackends/OGL/ProgramShaderCache.cpp
 +++ b/Source/Core/VideoBackends/OGL/ProgramShaderCache.cpp
-@@ -4,6 +4,9 @@
+@@ -4,6 +4,11 @@
  #include "VideoBackends/OGL/ProgramShaderCache.h"
  
  #include <array>
++#include <bit>
 +#include <chrono>
++#include <cstddef>
 +#include <cstring>
 +#include <vector>
  #include <atomic>
  #include <fstream>
  #include <memory>
-@@ -22,6 +25,11 @@
+@@ -22,6 +27,11 @@
  #include "Common/Version.h"
  
  #include "Core/ConfigManager.h"
@@ -4007,7 +4096,22 @@ index 1dfd026..5c33c09 100644
  #include "Core/System.h"
  
  #include "VideoBackends/OGL/OGLConfig.h"
-@@ -221,12 +229,99 @@ u32 ProgramShaderCache::GetUniformBufferAlignment()
+@@ -31,11 +41,14 @@
+ #include "VideoBackends/OGL/OGLVertexManager.h"
+ 
+ #include "VideoCommon/GeometryShaderManager.h"
++#include "VideoCommon/NativeVertexFormat.h"
+ #include "VideoCommon/PixelShaderManager.h"
+ #include "VideoCommon/Statistics.h"
++#include "VideoCommon/VertexLoaderManager.h"
+ #include "VideoCommon/VertexShaderManager.h"
+ #include "VideoCommon/VideoBackendBase.h"
+ #include "VideoCommon/VideoConfig.h"
++#include "VideoCommon/XFMemory.h"
+ 
+ namespace OGL
+ {
+@@ -221,12 +234,241 @@ u32 ProgramShaderCache::GetUniformBufferAlignment()
    return s_ubo_align;
  }
  
@@ -4019,13 +4123,11 @@ index 1dfd026..5c33c09 100644
 +// vez con las demás (PuchiCola.h) y cada dibujo lleva enlazado su trozo.
 +namespace
 +{
-+struct BloqueParametros
-+{
-+  u32 desde = 0;
-+  u32 numero = ~0u;       // de la zona cuando se escribió
-+  bool enlazado = false;  // su punto apunta a su trozo
-+};
-+BloqueParametros s_bloques[3];  // píxeles (punto 1), vértices (2) y geometría (4)
++// Desde la v0.114.0, de cada bloque solo se escribe lo que lee el sombreador de ese dibujo. Dolphin declara
++// bloques comunes a todos: en el de vértices (4 KB), 2,5 KB son matrices que solo usan los dibujos con una
++// matriz por vértice o con las coordenadas transformadas dos veces, y en el de píxeles, un tercio es para sus
++// sombreadores universales, que aquí no se usan. WebGL pide enlazar el bloque entero, pero no mira qué hay en
++// lo que no se lee: ese hueco lo ocupan otros bloques (BufferPorLotes::Colocar).
 +constexpr GLuint PUNTO_BLOQUE[3] = {1, 2, 4};
 +
 +// Los bloques miden múltiplos de 16 bytes (memcmp de Emscripten va byte a byte)
@@ -4048,25 +4150,164 @@ index 1dfd026..5c33c09 100644
 +  return i == tam || std::memcmp(a + i, b + i, tam - i) == 0;
 +}
 +
++constexpr u32 CELDA = BufferPorLotes::CELDA;
++
++// Lo que lee de un bloque el sombreador de un dibujo: trozos de bytes y las celdas donde caen
++struct Uso
++{
++  struct Trozo
++  {
++    u16 desde, hasta;
++  };
++  u32 celdas = 0;
++  u32 n = 0;
++  Trozo trozos[40];
++
++  void Anadir(size_t desde, size_t hasta)
++  {
++    for (size_t c = desde / CELDA; c * CELDA < hasta; c++)
++      celdas |= 1u << c;
++    // Los que siguen al anterior, juntos
++    if (n && trozos[n - 1].hasta == desde)
++      trozos[n - 1].hasta = static_cast<u16>(hasta);
++    else
++      trozos[n++] = {static_cast<u16>(desde), static_cast<u16>(hasta)};
++  }
++  bool operator==(const Uso& o) const
++  {
++    return celdas == o.celdas && n == o.n && std::memcmp(trozos, o.trozos, n * sizeof(Trozo)) == 0;
++  }
++};
++
++struct BloqueParametros
++{
++  u32 desde = 0;
++  u32 celdas = 0;         // las que están escritas
++  Uso uso;                // con el que se escribió o se comprobó por última vez
++  u32 numero = ~0u;       // de la zona cuando se escribió
++  bool enlazado = false;  // su punto apunta a su trozo
++};
++BloqueParametros s_bloques[3];  // píxeles (punto 1), vértices (2) y geometría (4)
++
 +void SoltarBloques()
 +{
 +  for (auto& b : s_bloques)
 +    b.enlazado = false;
 +}
 +
-+void SubirBloque(BufferPorLotes& zona, u32 alineado, int i, const void* datos, u32 tam, bool cambiado)
++template <typename T>
++Uso UsoEntero()
++{
++  Uso u;
++  u.Anadir(0, sizeof(T));
++  return u;
++}
++
++// Píxeles: desde genmode son los registros de la consola para los sombreadores universales. Los demás solo leen de
++// ahí la mitad de bpmem_pack2 (los muestreadores)
++Uso UsoPixeles()
++{
++  Uso u;
++  u.Anadir(0, offsetof(PixelShaderConstants, genmode));
++  for (size_t i = 0; i < 8; i++)
++  {
++    const size_t desde = offsetof(PixelShaderConstants, pack2) + i * sizeof(uint4);
++    u.Anadir(desde + 8, desde + 16);
++  }
++  return u;
++}
++
++// Vértices: lo mismo que escriben VertexShaderGen y LightingShaderGen con este estado (xfmem y los componentes del
++// vértice son los que se han usado para elegir el sombreador)
++Uso UsoVertices()
++{
++  using V = VertexShaderConstants;
++  constexpr size_t FILA = sizeof(float4);
++  const u32 componentes = VertexLoaderManager::g_current_components;
++  const bool matriz_por_vertice = (componentes & VB_HAS_POSMTXIDX) != 0;
++  Uso u;
++  u.Anadir(offsetof(V, missing_color_value), offsetof(V, posnormalmatrix));
++  if (!matriz_por_vertice)
++    u.Anadir(offsetof(V, posnormalmatrix), offsetof(V, projection));
++  u.Anadir(offsetof(V, projection), offsetof(V, lights));
++
++  const u32 coordenadas = std::min<u32>(xfmem.numTexGen.numTexGens, 8);
++  u32 luces = 0;
++  for (u32 i = 0; i < NUM_XF_COLOR_CHANNELS; i++)
++  {
++    if (xfmem.color[i].enablelighting)
++      luces |= xfmem.color[i].GetFullLightMask();
++    if (xfmem.alpha[i].enablelighting)
++      luces |= xfmem.alpha[i].GetFullLightMask();
++  }
++  for (u32 i = 0; i < coordenadas; i++)
++  {
++    if (xfmem.texMtxInfo[i].texgentype == TexGenType::EmbossMap)
++      luces |= 1u << (xfmem.texMtxInfo[i].embosslightshift & 7);
++  }
++  for (u32 i = 0; i < 8; i++)
++  {
++    if (luces & (1u << i))
++      u.Anadir(offsetof(V, lights) + i * sizeof(V::Light), offsetof(V, lights) + (i + 1) * sizeof(V::Light));
++  }
++  for (u32 i = 0; i < coordenadas; i++)
++    u.Anadir(offsetof(V, texmatrices) + i * 3 * FILA, offsetof(V, texmatrices) + (i + 1) * 3 * FILA);
++  if (matriz_por_vertice || (componentes & VB_HAS_TEXMTXIDXALL) != 0)
++    u.Anadir(offsetof(V, transformmatrices), offsetof(V, normalmatrices));
++  if (matriz_por_vertice)
++    u.Anadir(offsetof(V, normalmatrices), offsetof(V, posttransformmatrices));
++  if (xfmem.dualTexTrans.enabled)
++  {
++    // Las matrices de la segunda vuelta de las coordenadas: las que dice cada una (casi siempre, la identidad)
++    u64 filas = 0;
++    for (u32 i = 0; i < coordenadas; i++)
++      for (u32 k = 0; k < 3; k++)
++        filas |= 1ull << ((xfmem.postMtxInfo[i].index + k) & 0x3f);
++    while (filas != 0)
++    {
++      const u32 a = static_cast<u32>(std::countr_zero(filas));
++      const u32 cuantas = static_cast<u32>(std::countr_one(filas >> a));
++      u.Anadir(offsetof(V, posttransformmatrices) + a * FILA,
++               offsetof(V, posttransformmatrices) + (a + cuantas) * FILA);
++      filas &= cuantas + a >= 64 ? 0 : ~0ull << (a + cuantas);
++    }
++  }
++  u.Anadir(offsetof(V, pixelcentercorrection), offsetof(V, pad2));
++  // Lo que falta en el vértice se toma del último que lo traía
++  if (!(componentes & VB_HAS_NORMAL))
++    u.Anadir(offsetof(V, cached_normal), offsetof(V, cached_tangent));
++  if (!(componentes & VB_HAS_TANGENT))
++    u.Anadir(offsetof(V, cached_tangent), offsetof(V, cached_binormal));
++  if (!(componentes & VB_HAS_BINORMAL))
++    u.Anadir(offsetof(V, cached_binormal), offsetof(V, vertex_stride));
++  return u;
++}
++
++void SubirBloque(BufferPorLotes& zona, int i, const void* datos, u32 tam, const Uso& uso, bool cambiado)
 +{
 +  BloqueParametros& b = s_bloques[i];
-+  if (b.numero != zona.Numero() ||
-+      (cambiado && !Iguales(zona.Datos() + b.desde, static_cast<const u8*>(datos), tam)))
++  const u8* const d = static_cast<const u8*>(datos);
++  bool subir = b.numero != zona.Numero() || (uso.celdas & ~b.celdas) != 0;
++  // Lo escrito vale mientras no cambie nada de lo que lee este dibujo. Lo que no leía el anterior puede haber
++  // cambiado sin que se haya mirado
++  if (!subir && (cambiado || !(b.uso == uso)))
 +  {
-+    const auto sitio = zona.Map(Common::AlignUp(tam, alineado), alineado);
-+    std::memcpy(sitio.first, datos, tam);
-+    zona.Unmap(Common::AlignUp(tam, alineado));
-+    b.desde = sitio.second;
++    const u8* const escrito = zona.Datos() + b.desde;
++    for (u32 k = 0; k < uso.n && !subir; k++)
++    {
++      const auto& t = uso.trozos[k];
++      subir = !Iguales(escrito + t.desde, d + t.desde, t.hasta - t.desde);
++    }
++  }
++  if (subir)
++  {
++    b.desde = zona.Colocar(d, tam, uso.celdas);
++    b.celdas = uso.celdas;
 +    b.numero = zona.Numero();
 +    b.enlazado = false;
 +  }
++  if (cambiado || subir)
++    b.uso = uso;
 +  if (!b.enlazado)
 +  {
 +    glBindBufferRange(GL_UNIFORM_BUFFER, PUNTO_BLOQUE[i], zona.m_buffer, b.desde, tam);
@@ -4091,12 +4332,17 @@ index 1dfd026..5c33c09 100644
 +    // Los tres en la misma tanda: si la zona se empezara de nuevo entre uno y otro, el primero se perdería
 +    PuchiGL::Sitio();
 +    zona.Renovar();
-+    SubirBloque(zona, s_ubo_align, 0, &pixel_shader_manager.constants, sizeof(PixelShaderConstants),
-+                pixel_shader_manager.dirty);
-+    SubirBloque(zona, s_ubo_align, 1, &vertex_shader_manager.constants,
-+                sizeof(VertexShaderConstants), vertex_shader_manager.dirty);
-+    SubirBloque(zona, s_ubo_align, 2, &geometry_shader_manager.constants,
-+                sizeof(GeometryShaderConstants), geometry_shader_manager.dirty);
++    const bool enteros = Puchi::g_parametros_enteros || g_ActiveConfig.UsingUberShaders() ||
++                         g_ActiveConfig.bEnablePixelLighting;
++    static const Uso todo_pixeles = UsoEntero<PixelShaderConstants>(), pixeles = UsoPixeles();
++    static const Uso todo_vertices = UsoEntero<VertexShaderConstants>();
++    static const Uso geometria = UsoEntero<GeometryShaderConstants>();
++    SubirBloque(zona, 0, &pixel_shader_manager.constants, sizeof(PixelShaderConstants),
++                enteros ? todo_pixeles : pixeles, pixel_shader_manager.dirty);
++    SubirBloque(zona, 1, &vertex_shader_manager.constants, sizeof(VertexShaderConstants),
++                enteros ? todo_vertices : UsoVertices(), vertex_shader_manager.dirty);
++    SubirBloque(zona, 2, &geometry_shader_manager.constants, sizeof(GeometryShaderConstants), geometria,
++                geometry_shader_manager.dirty);
 +    pixel_shader_manager.dirty = false;
 +    vertex_shader_manager.dirty = false;
 +    geometry_shader_manager.dirty = false;
@@ -4107,7 +4353,7 @@ index 1dfd026..5c33c09 100644
    if (pixel_shader_manager.dirty || vertex_shader_manager.dirty || geometry_shader_manager.dirty ||
        pixel_shader_manager.custom_constants_dirty)
    {
-@@ -280,6 +375,9 @@ void ProgramShaderCache::UploadConstants()
+@@ -280,6 +522,9 @@ void ProgramShaderCache::UploadConstants()
  
  void ProgramShaderCache::UploadConstants(const void* data, u32 data_size)
  {
@@ -4117,7 +4363,7 @@ index 1dfd026..5c33c09 100644
    // allocate and copy
    const u32 alloc_size = Common::AlignUp(data_size, s_ubo_align);
    auto buffer = s_buffer->Map(alloc_size, s_ubo_align);
-@@ -343,7 +441,8 @@ GLuint ProgramShaderCache::CompileSingleShader(GLenum type, std::string_view cod
+@@ -343,7 +588,8 @@ GLuint ProgramShaderCache::CompileSingleShader(GLenum type, std::string_view cod
    glShaderSource(result, num_strings, src.data(), src_sizes.data());
    glCompileShader(result);
  
@@ -4127,7 +4373,7 @@ index 1dfd026..5c33c09 100644
    {
      // Don't try to use this shader
      glDeleteShader(result);
-@@ -480,6 +579,10 @@ void ProgramShaderCache::Init()
+@@ -480,6 +726,10 @@ void ProgramShaderCache::Init()
  void ProgramShaderCache::Shutdown()
  {
    s_buffer.reset();
@@ -4138,7 +4384,7 @@ index 1dfd026..5c33c09 100644
  
    glBindVertexArray(0);
    glDeleteBuffers(1, &s_attributeless_VBO);
-@@ -626,7 +729,13 @@ PipelineProgram* ProgramShaderCache::GetPipelineProgram(const GLVertexFormat* ve
+@@ -626,7 +876,13 @@ PipelineProgram* ProgramShaderCache::GetPipelineProgram(const GLVertexFormat* ve
      if (!s_is_shared_context && vao != s_last_VAO)
        glBindVertexArray(s_last_VAO);
  
@@ -4153,7 +4399,7 @@ index 1dfd026..5c33c09 100644
                                  vertex_shader ? vertex_shader->GetSource() : std::string_view{},
                                  geometry_shader ? geometry_shader->GetSource() : std::string_view{},
                                  pixel_shader ? pixel_shader->GetSource() : std::string_view{}))
-@@ -649,7 +758,8 @@ PipelineProgram* ProgramShaderCache::GetPipelineProgram(const GLVertexFormat* ve
+@@ -649,7 +905,8 @@ PipelineProgram* ProgramShaderCache::GetPipelineProgram(const GLVertexFormat* ve
  
    // Set program variables on the shader which will be returned.
    // This is only needed for drivers which don't support binding layout.
@@ -4163,7 +4409,7 @@ index 1dfd026..5c33c09 100644
  
    // If this is a shared context, ensure we sync before we return the program to
    // the main thread. If we don't do this, some driver can lock up (e.g. AMD).
-@@ -660,6 +770,38 @@ PipelineProgram* ProgramShaderCache::GetPipelineProgram(const GLVertexFormat* ve
+@@ -660,6 +917,38 @@ PipelineProgram* ProgramShaderCache::GetPipelineProgram(const GLVertexFormat* ve
    return ip.first->second.get();
  }
  
@@ -4202,7 +4448,7 @@ index 1dfd026..5c33c09 100644
  void ProgramShaderCache::ReleasePipelineProgram(PipelineProgram* prog)
  {
    if (--prog->reference_count > 0)
-@@ -897,8 +1039,9 @@ void ProgramShaderCache::CreateHeader()
+@@ -897,8 +1186,9 @@ void ProgramShaderCache::CreateHeader()
            "",
        is_glsles ? "precision highp float;" : "", is_glsles ? "precision highp int;" : "",
        is_glsles ? "precision highp sampler2DArray;" : "",

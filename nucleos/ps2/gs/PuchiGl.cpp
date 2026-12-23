@@ -23,7 +23,7 @@ namespace PuchiGl
 	{
 		O_ENABLE = 1, O_DISABLE, O_PROGRAMA, O_VAO, O_FB, O_BUFER, O_VIEWPORT, O_SCISSOR, O_COLOR, O_Z, O_Z_FUNC,
 		O_MEZCLA, O_MEZCLA_EQ, O_MEZCLA_COLOR, O_UNIDAD, O_TEXTURA, O_TEX_PARAM, O_TEX_CREAR, O_TEX_IMAGEN,
-		O_TEX_TROZO, O_TEX_BORRAR, O_PARAMETROS, O_DIBUJO, O_FB_PROFUNDIDAD
+		O_TEX_TROZO, O_TEX_BORRAR, O_PARAMETROS, O_DIBUJO, O_FB_PROFUNDIDAD, O_TEX_COPIAR
 	};
 
 	//Los nombres de los objetos son los de las tablas de Emscripten
@@ -64,6 +64,7 @@ namespace PuchiGl
 				case 22: gl.bindBufferRange(0x8A11, u[p + 1], GL.buffers[u[p + 2]], u[p + 3], u[p + 4]); p += 5; break;
 				case 23: gl.drawArrays(u[p + 1], u[p + 2], u[p + 3]); p += 4; break;
 				case 24: gl.framebufferRenderbuffer(0x8CA9, u[p + 1], 0x8D41, GL.renderbuffers[u[p + 2]]); p += 3; break;
+				case 25: gl.copyTexSubImage2D(0x0DE1, u[p + 1], u[p + 2], u[p + 3], u[p + 4], u[p + 5], u[p + 6], u[p + 7]); p += 8; break;
 				default: err('puchi_gs_lote: orden ' + u[p]); return;
 			}
 		}
@@ -530,6 +531,19 @@ namespace PuchiGl
 		EnUnidad(UNIDAD_SUBIDAS);
 		Apuntar(O_TEX_TROZO, nivel, x, y, w, h, formato, tipo, p);
 		g_cuenta.subidas++;
+	}
+	//De lo dibujado a una textura (v0.114.0): una orden más de la cola. Los Simpson lo hace 16 veces por imagen, y cada
+	//una vaciaba la cola, con sus tres subidas
+	void CopyTexSubImage2D(GLenum destino, GLint nivel, GLint aX, GLint aY, GLint x, GLint y, GLsizei w, GLsizei h)
+	{
+		if(!g_activo || destino != GL_TEXTURE_2D || s_quiere.unidad >= UNIDAD_SUBIDAS)
+			return Directa(::glCopyTexSubImage2D, destino, nivel, aX, aY, x, y, w, h);
+		Preparar();
+		if(s_n + SITIO_DIBUJO > PALABRAS) VaciarCola();
+		if(Cambia(s_tiene.fbLectura, s_quiere.fbLectura)) Apuntar(O_FB, GL_READ_FRAMEBUFFER, s_quiere.fbLectura);
+		PonerTextura(UNIDAD_SUBIDAS, TexturaActual());
+		EnUnidad(UNIDAD_SUBIDAS);
+		Apuntar(O_TEX_COPIAR, nivel, aX, aY, x, y, w, h);
 	}
 	void DeleteTextures(GLsizei n, const GLuint* texturas)
 	{

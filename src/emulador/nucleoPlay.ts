@@ -288,6 +288,8 @@ export class NucleoPlay implements NucleoMotor {
 
   /** Cuentas del dibujo en lotes en la última medida (v0.98.0) */
   private lotesGlAntes = [0, 0, 0, 0, 0]
+  /** Texturas que el juego ha vuelto a subir en la última medida (v0.114.0): iguales, vistas y nuevas */
+  private texturasAntes = [0, 0, 0]
 
   /**
    * Cuenta los programas de WebGL que prepara Play!, con lo que tardan (en el propio contexto de la GS). Los
@@ -432,6 +434,10 @@ export class NucleoPlay implements NucleoMotor {
     const lotesGl = [19, 20, 21, 22, 23].map((i) => (this.m._ps2_dibujado?.(i) ?? 0) >>> 0)
     const porFotogramaGl = lotesGl.map((v, i) => redondeo(((v - this.lotesGlAntes[i]) >>> 0) / f))
     this.lotesGlAntes = lotesGl
+    // Texturas por su contenido (v0.114.0): vueltas a subir iguales, ya vistas y nuevas
+    const texturas = [24, 25, 26].map((i) => (this.m._ps2_dibujado?.(i) ?? 0) >>> 0)
+    const texNuevas = texturas.map((v, i) => (v - this.texturasAntes[i]) >>> 0)
+    this.texturasAntes = texturas
     const msVu1 = vu1 - this.vu1Antes
     this.vu1Antes = vu1
     const bloques = this.m._ps2_bloques() >>> 0
@@ -521,6 +527,9 @@ export class NucleoPlay implements NucleoMotor {
       // El dibujo en lotes (v0.98.0), por fotograma: vaciados de la cola, dibujos que pide el juego, los unidos al
       // anterior, búferes y texturas que se suben y órdenes que llegan a WebGL
       ...(lotesGl[1] ? { glLotes: porFotogramaGl[0], glDibujos: porFotogramaGl[1], glFundidos: porFotogramaGl[2], glSubidas: porFotogramaGl[3], glOrdenes: porFotogramaGl[4] } : {}),
+      // Texturas que el juego ha vuelto a subir (v0.114.0): iguales a la que había en ese sitio, ya vistas en otro
+      // momento y nuevas, que son las únicas que llegan a la tarjeta gráfica; cuántas hay guardadas y lo que ocupan
+      ...(texNuevas.some((v) => v > 0) ? { texIguales: texNuevas[0], texVistas: texNuevas[1], texSubidas: texNuevas[2], texGuardadas: this.m._ps2_dibujado?.(27) ?? 0, texKb: this.m._ps2_dibujado?.(28) ?? 0 } : {}),
       // Fotogramas de más de 33 ms y qué ha pasado en ellos: código nuevo, gráficos nuevos, lectura del
       // disco u otra cosa (un fotograma con mucho que dibujar)
       paronCodigo: c.paronCodigo,
@@ -577,6 +586,8 @@ export class NucleoPlay implements NucleoMotor {
     if (m._ps2_iniciar(ANCHO, ALTO) !== 0) throw new Error(`Play! no puede dibujar: ${m.UTF8ToString(m._ps2_error())}`)
     // El dibujo en lotes (v0.98.0), antes de la primera llamada a WebGL de Play!
     m._ps2_ajuste(29, opciones['play-filtro-gl'] === 'no' ? 0 : 1)
+    // Y las texturas por su contenido (v0.114.0): la que el juego vuelve a subir y ya se ha visto no se sube otra vez
+    m._ps2_ajuste(38, opciones['play-filtro-gl'] === 'no' ? 0 : 1)
     m._ps2_ajuste(2, opciones['play-redondeo'] === 'no' ? 0 : 1)
     m._ps2_ajuste(3, opciones['play-redondeo-vu'] === 'si' ? 1 : 0)
     const dibujado = opciones['play-dibujado'] !== 'no'

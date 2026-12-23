@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.114.0",
+    "fecha": "24/12/2026",
+    "cambios": [
+      "PlayStation 2: Los Simpson: Hit & Run da mucho menos trabajo a la tarjeta gráfica del iPhone. Debería calentarse menos e ir más suelto.",
+      "La mejora vale para todos los juegos de PlayStation 2 que cambian mucho de textura, como Viewtiful Joe.",
+      "GameCube: menos datos para la tarjeta gráfica en cada imagen, en F-Zero GX y en el resto."
+    ]
+  },
+  {
     "version": "0.113.0",
     "fecha": "23/12/2026",
     "cambios": [

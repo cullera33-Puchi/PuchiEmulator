@@ -1598,6 +1598,32 @@ def _ps2_alfa_indice() -> bytes:
     return _ps2_ad(PS2_GIF[:10]) + _ps2_imagen(paleta, PS2_BLOQUE_TEXTURAS, 16, 16, 0x00, False) + _ps2_ad(zona + cuadrado, eop=True)
 
 
+# Texturas distintas en el mismo sitio de la memoria de la GS (v0.114.0), como Los Simpson: Hit & Run: el juego sube cada
+# una encima de la anterior justo antes de dibujar con ella, y en cada imagen otra vez las mismas. El cuadrado del centro
+# son 16 franjas de 10 filas. Arriba, ocho con cuatro texturas verdes que se repiten y, entre una y otra, una roja que se
+# dibuja fuera del centro. Abajo, una textura de 64 x 256 que empieza roja y se rellena de verde a trozos de una página
+# (64 x 32), dibujando con cada uno. Si la app usara la textura de antes, la franja saldría roja
+def _ps2_mismo_sitio() -> bytes:
+    liso = lambda color, filas: struct.pack('<I', color) * (64 * filas)
+    tex0 = lambda alto: PS2_BLOQUE_TEXTURAS | 1 << 14 | 6 << 26 | alto << 30 | 1 << 34 | 1 << 35   # 64 de ancho, 32 bits, calco
+    def dibuja(alto: int, x0: int, y0: int, x1: int, y1: int, v0: int, v1: int) -> bytes:
+        return _ps2_ad([(0x3F, 0), (0x06, tex0(alto)), (0x00, 6 | 1 << 4 | 1 << 8), (0x01, 0x80808080 | 0x3F800000 << 32),
+                        (0x03, 8 | v0 << 4 << 16), (0x05, (y0 << 4) << 16 | x0 << 4),
+                        (0x03, 56 << 4 | v1 << 4 << 16), (0x05, (y1 << 4) << 16 | x1 << 4)])
+    sube = lambda datos, filas, y=0: _ps2_ad([(0x50, (PS2_BLOQUE_TEXTURAS << 32) | (1 << 48)), (0x51, y << 48),
+                                              (0x52, 64 | filas << 32), (0x53, 0)]) + struct.pack('<QQ', len(datos) // 16 | 2 << 58, 0) + datos
+    rojo = 0x800000FF
+    paquete = _ps2_ad(PS2_GIF[:10])
+    for i in range(8):
+        paquete += sube(liso(rojo, 32), 32) + dibuja(5, 40, 40, 100, 100, 2, 30)
+        paquete += sube(liso(0x8000F800 + (i % 4), 32), 32) + dibuja(5, 240, 144 + i * 10, 400, 154 + i * 10, 2, 30)
+    paquete += sube(liso(rojo, 256), 256) + dibuja(8, 40, 340, 100, 400, 2, 250)
+    for i in range(8):
+        paquete += sube(liso(0x8000F810 + i, 32), 32, i * 32)
+        paquete += dibuja(8, 240, 224 + i * 10, 400, 234 + i * 10, i * 32 + 2, i * 32 + 30)
+    return paquete + _ps2_ad([(0x47, 0x30000)], eop=True)
+
+
 # Prueba de alfa de destino (v0.68.0), como la sombra de Shin Megami Tensei: Nocturne: el fondo con alfa 0 y el
 # cuadrado verde con alfa 0x80; después, un cuadrado rojo más grande que solo se dibuja donde el alfa del destino
 # es 0 (DATE, DATM 0). Con la prueba, el centro sigue verde; si se ignora (WebGL no tiene la extensión), sale rojo.
@@ -1615,7 +1641,8 @@ def _ps2_alfa_destino() -> list:
 def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo: bool | str = False, dibujado: bool = False,
             lote: bool = False, recorte: bool = False, llamadas: bool = False, banderas: bool = False,
             cuelgue: bool = False, profundidad: bool | str = False, alfa_destino: bool = False, en_linea: int = 0,
-            espera_dos: bool = False, pantalla: bool | str = False, alfa_indice: bool = False, sin_esperar: bool = False) -> bytes:
+            espera_dos: bool = False, pantalla: bool | str = False, alfa_indice: bool = False, sin_esperar: bool = False,
+            mismo_sitio: bool = False) -> bytes:
     # Con carga, el TEST_1 vuelve a su valor antes del cuadrado verde (el último sprite deja la prueba de alfa)
     if pantalla:
         gif = _ps2_pantalla()
@@ -1635,6 +1662,8 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
     paquete = (_ps2_profundidad_leida() if profundidad == 'leida' else _ps2_profundidad()) if profundidad else _ps2_ad(gif, eop=True)
     if alfa_indice:
         paquete = _ps2_alfa_indice()
+    if mismo_sitio:
+        paquete = _ps2_mismo_sitio()
     cuadruples = len(paquete) // 16
     subida = _ps2_subida() if texturas else b''
     dir_subida = PS2_PAQUETE + len(paquete)
@@ -1723,12 +1752,13 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
 def ps2_iso(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo: bool | str = False, dibujado: bool = False,
             lote: bool = False, recorte: bool = False, llamadas: bool = False, banderas: bool = False,
             cuelgue: bool = False, profundidad: bool | str = False, alfa_destino: bool = False, en_linea: int = 0,
-            espera_dos: bool = False, pantalla: bool | str = False, alfa_indice: bool = False, sin_esperar: bool = False) -> bytes:
+            espera_dos: bool = False, pantalla: bool | str = False, alfa_indice: bool = False, sin_esperar: bool = False,
+            mismo_sitio: bool = False) -> bytes:
     """DVD en ISO 9660 (sectores de 2 KB) con SYSTEM.CNF y el programa en la raíz. Con dibujos, el de la
     prueba de carga (v0.58.0); con texturas, el de los lotes con textura (v0.58.2); con código, el que se
     reescribe a sí mismo (v0.58.3)."""
     elf = ps2_elf(dibujos, texturas, codigo, redondeo, dibujado, lote, recorte, llamadas, banderas, cuelgue,
-                  profundidad, alfa_destino, en_linea, espera_dos, pantalla, alfa_indice, sin_esperar)
+                  profundidad, alfa_destino, en_linea, espera_dos, pantalla, alfa_indice, sin_esperar, mismo_sitio)
     cnf = b'BOOT2 = cdrom0:\\SLUS_000.01;1\r\nVER = 1.00\r\nVMODE = NTSC\r\n'
     RAIZ, CNF, ELF = 20, 21, 22
     total = ELF + (len(elf) + 2047) // 2048 + 8
@@ -1847,6 +1877,8 @@ def main() -> None:
     (SALIDA / 'prueba-ps2-alfa-destino.iso').write_bytes(ps2_iso(alfa_destino=True))
     # El alfa de lo dibujado como índice de una paleta (v0.98.0)
     (SALIDA / 'prueba-ps2-alfa-indice.iso').write_bytes(ps2_iso(alfa_indice=True))
+    # Texturas distintas subidas al mismo sitio, una por dibujo (v0.114.0)
+    (SALIDA / 'prueba-ps2-mismo-sitio.iso').write_bytes(ps2_iso(mismo_sitio=True))
     # Profundidad dibujada leída como textura (v0.78.0, Tales of the Abyss)
     (SALIDA / 'prueba-ps2-profundidad-leida.iso').write_bytes(ps2_iso(profundidad='leida'))
     (SALIDA / 'prueba-ps2-pantalla.iso').write_bytes(ps2_iso(pantalla=True))

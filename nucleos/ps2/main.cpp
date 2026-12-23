@@ -236,6 +236,8 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 	// Campos que dura cada imagen, por lo menos (v0.110.0): 0, sin tocar; con 256 más, también las de los juegos que
 	// esperan a la pantalla. En marcha
 	if(clave == 33) g_puchiPaso = static_cast<uint32>(valor);
+	// Las texturas por su contenido (v0.114.0, PuchiTexturas.h): antes de la primera imagen
+	if(clave == 38) PuchiTexturas::g_activo = valor != 0;
 	// Los atajos de la v0.111.0, para comparar: 1, desempaquetado del VIF; 2, paquetes del GIF; 4, vértices de la GS
 	if(clave == 34)
 	{
@@ -1539,6 +1541,12 @@ extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_dibujado(int cual)
 	case 21: return PuchiGl::g_cuenta.fundidos;
 	case 22: return PuchiGl::g_cuenta.subidas;
 	case 23: return PuchiGl::g_cuenta.ordenes;
+	// Texturas por su contenido (v0.114.0): las que seguían igual, las ya vistas, las subidas, cuántas hay y sus KB
+	case 24: return PuchiTexturas::g_cuenta.iguales;
+	case 25: return PuchiTexturas::g_cuenta.vistas;
+	case 26: return PuchiTexturas::g_cuenta.subidas;
+	case 27: return PuchiTexturas::g_cuenta.cuantas;
+	case 28: return PuchiTexturas::g_cuenta.bytes / 1024;
 	case 8: return g_puchiAlfaDestinoCopias.load();
 	case 7: return g_puchiProfundidadesCargadas.load();
 	case 6: return g_puchiDescargas.load();

@@ -405,6 +405,29 @@ Con una captura de Viewtiful Joe (1.643 dibujos), de 46.100 llamadas por imagen 
 
 El alfa de lo dibujado como índice de una paleta (PSMT8H sobre un framebuffer de 32 bits): Play! lo pide con `TEXTURE_SWIZZLE`, que WebGL no tiene, y se leía el rojo. Lo hace el sombreador (`puchiAlfaIndice`). Lo comprueba `prueba-ps2-alfa-indice.iso`.
 
+### Texturas por su contenido (v0.114.0)
+
+La memoria de vídeo de la PS2 (4 MB) no da para las texturas de una escena: muchos juegos suben cada una justo antes de
+dibujar con ella, siempre en el mismo sitio. Play! las guarda por su dirección, así que las volvía a convertir y a subir
+encima de la que el dibujo anterior acababa de usar. En el iPhone, escribir en una textura con dibujos pendientes corta la
+pasada de dibujo: la imagen y la profundidad enteras (de 1.024 filas) van a la memoria y vuelven.
+
+`nucleos/ps2/gs/PuchiTexturas.h` guarda las texturas por una suma de 128 bits de los bloques de la memoria de la GS que
+ocupan. Si las páginas de una textura han cambiado, se vuelve a sumar: si es la misma, nada; si ya se ha visto, se usa
+aquella; si es nueva, va a una textura que nadie haya usado en las tres últimas imágenes. Si un juego rellena una textura
+grande a trozos y dibuja con cada uno, a partir del quinto de la misma imagen se escribe solo el trozo. Como mucho,
+64 MB. `ps2_ajuste(38, 0)` vuelve a lo de Play!, y `ps2_dibujado` 24 a 28 lleva las cuentas.
+
+Pasadas por imagen, con los estados y las capturas del usuario:
+
+| | v0.113.0 | v0.114.0 |
+| --- | --- | --- |
+| Los Simpson: Hit & Run, en la calle | 153 | 9 |
+| Los Simpson: Hit & Run, con coches | 104 | 19 |
+| Viewtiful Joe | 47 | 17 |
+
+La copia de lo dibujado para la prueba de alfa de destino lleva solo el rectángulo del dibujo y va en la cola de órdenes.
+
 ## GameCube (v0.81.0)
 
 Dolphin (https://github.com/dolphin-emu/dolphin, commit `2a1bcd932f370a4f315ea4599426a4bc6c4a5661`, GPLv2+), compilado con `nucleos/compilar_gc.sh` (Emscripten 4.0.10, CMake y Ninja) en `public/nucleos/dolphin.js` y `dolphin.wasm` (unos 8,5 MB). No es un núcleo de libretro: su envoltura es `nucleos/gc/main.cpp` (funciones `gc_*`, enlazada como arnés con `PUCHI_ARNES_DIR`) y el adaptador de la app, `src/emulador/nucleoDolphin.ts`.
@@ -461,6 +484,14 @@ Código traducido. El traductor propio de PowerPC a WebAssembly (`scripts/gc_pru
 - Sombreadores por juego (v0.81.15): `GFX_SHADER_CACHE` activado, sin cachés binarias (WebGL no las tiene: `bSupportsShaderBinaries` y `bSupportsPipelineCacheData` siguen apagados). Dolphin escribe cada combinación nueva en `/usuario/Cache/<código del juego>.uidcache` y el parche vacía el fichero al momento (`Flush` en `AppendGXPipelineUID`) para que la app lo lea sin cerrarlo. Al arrancar, `InitializeShaderCache` compila la lista entera aunque no haya hilos de compilación (dos recogidas seguidas: las etapas al encolarlas y la combinación en la segunda) y lo mide (`gc_medida` 14 y 15).
 - La lista de la vez anterior, con tope de tiempo (v0.98.1): `PuchiPrepararLista` la prepara al arrancar durante 3 s como mucho, hasta 24 combinaciones a la vez con `KHR_parallel_shader_compile` (de una en una sin ella), y `PuchiSeguirLista` sigue de fondo en cada imagen, con 6 pedidas como mucho y solo si no falta nada de lo que el juego pide. Las que el juego necesita antes pasan delante (`m_puchi_sin_pedir`) y no se repiten en el fichero. Lo de fondo va en su propia cola (`PUCHI_PRIORIDAD_FONDO`). `gc_medida` 44: las que faltan. Los pasos del arranque llegan a la app con `Module.puchiPaso` (`Puchi::Paso`), también desde el hilo de dibujo. Antes se preparaba entera: tras cambiar el texto de los sombreadores en la v0.95.3, el iPhone las compilaba todas otra vez antes de la primera imagen.
 - Parámetros de los sombreadores (v0.81.15, `ProgramShaderCache::UploadConstants`): cada bloque (píxeles, vértices y geometría) en su propio búfer, enlazado a su punto una vez, y subido con `bufferData` solo si sus bytes han cambiado; para no volver a enlazar al alternar, el de píxeles se queda en `GL_COPY_READ_BUFFER` y el de vértices en `GL_COPY_WRITE_BUFFER` (Dolphin no los usa). Antes, Dolphin subía los tres juntos (unos 6 KB) en cuanto uno cambiaba. Tras un dibujo con parámetros propios de Dolphin (`UploadConstants` con datos, que enlaza los cuatro puntos a `s_buffer`), los bloques se vuelven a enlazar. `gc_medida` 16 y 17: KB de parámetros y de vértices.
+- Solo lo que se lee de los parámetros (v0.114.0, `Uso` en `ProgramShaderCache.cpp` y `BufferPorLotes::Colocar`): Dolphin
+  declara bloques comunes a todos los sombreadores (4 KB el de vértices, 1 KB el de píxeles), pero cada uno lee unos
+  pocos trozos. La app sigue las mismas condiciones con las que Dolphin genera el sombreador (coordenadas, luces y
+  matrices de cada dibujo), compara solo esos trozos con lo último escrito y copia solo las celdas de 256 bytes donde
+  caen; el resto del hueco lo ocupan otros bloques, porque WebGL pide enlazar el bloque entero pero no mira lo que no se
+  lee. En una carrera de F-Zero GX, de 1.736 a 495 KB por campo. Si una versión de Dolphin cambia lo que leen sus
+  sombreadores, hay que rehacer `UsoPixeles` y `UsoVertices`: `gc_ajuste(15, 1)` manda los bloques enteros, para comparar
+  las capturas
 - Estado de WebGL repetido (v0.81.15, `GLExtensions.cpp`): tras cargar los punteros de OpenGL, `glEnable` y `glDisable` (cara oculta, profundidad, mezcla y recorte), `glFrontFace`, `glActiveTexture`, `glBindSampler`, `glColorMask`, `glDepthMask`, `glDepthFunc`, `glBlendFuncSeparate` y `glBlendEquationSeparate` pasan por envoltorios que saben el estado del contexto y no llaman si no cambia; `glDeleteSamplers` lo actualiza. Todas las llamadas de Dolphin pasan por esos punteros. `gc_medida` 18: las saltadas.
 - Sombreadores sin parar el juego (v0.81.17, `gc_ajuste(8, …)`, que pone `AsynchronousSkipRendering`): sin hilos de compilación (`GFX_SHADER_COMPILER_THREADS` y `GFX_SHADER_PRECOMPILER_THREADS` a 0), `AsyncShaderCompiler::QueueWorkItem` compila al momento con `Puchi::g_somb_en_cola`: `CompileSingleShader` no mira `COMPILE_STATUS` y `GetPipelineProgram` enlaza sin mirar `LINK_STATUS` ni preparar las variables (`puchi_por_verificar` en `PipelineProgram`). Las etapas se recogen al momento (`PuchiAlMomento`) y `SetStagesReady` las vuelve a buscar tras pedirlas, así que el programa se enlaza en el mismo dibujo. `RetrieveWorkItems` (al acabar cada imagen) guarda lo pendiente en `m_puchi_esperando` y, en orden, pregunta `GL_COMPLETION_STATUS_KHR` (0x91B1) hasta el primero que no está o unos 4 ms; los que están se comprueban, se preparan (`ProgramShaderCache::PuchiTerminar`) y se recogen; uno que no enlaza queda sin pipeline (no se dibuja). Sin la extensión, `PuchiTerminar` espera. `SetPipeline` termina, esperando, un programa aún pendiente que llegue por otro camino. Se activa al acabar de preparar la lista de la vez anterior (`g_somb_diferir` en `InitializeShaderCache`) y la extensión se mira en `PopulateConfig` (`g_somb_kpsc`). `gc_medida` 23 a 32: modo, pedidos, preparados, dibujos saltados (`VertexManagerBase::Flush`), pendientes, ms en pedir, preguntar y preparar, lo más en una imagen y fallidos.
 - Sonido directo (v0.81.16, `Mixer.cpp` y `SacarSonido` en `main.cpp`): con `PuchiDirecto`, `PushSamples` (el DMA de sonido) y `PushStreamingSamples` (el disco, DTK) guardan las muestras en vez de meterlas en la cola de granos de `MixerFifo`, y `PuchiSacar` las pasa a la frecuencia de salida con el mismo Hermite de 6 puntos (posición fraccionaria continua entre llamadas, dos muestras de historia) y las suma con su volumen. El DMA marca cuántas salen (manda ceros cuando el juego no lo usa); lo que sobre del disco espera a la siguiente vez, como mucho 0,1 s. Sin sonido en tres campos seguidos, silencio por el tiempo. Cargar un estado vacía lo pendiente (`DoState`). La cola de granos guardaba unos 12,5 granos (unos 50 ms) con la carrera de F-Zero GX. `gc_ajuste(7, 0)` vuelve al mezclador; `gc_medida` 19 a 22 cuentan sus repeticiones, saltos y nivel de cola.

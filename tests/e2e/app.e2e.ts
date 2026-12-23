@@ -6462,6 +6462,42 @@ for (const caso of [
   })
 }
 
+test('PlayStation 2: texturas distintas subidas al mismo sitio, una por dibujo, se ven bien y no se vuelven a subir (v0.114.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(120_000)
+  await page.goto('/')
+  const rendimiento = () =>
+    page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Rendimiento').pop()?.x ?? '')
+  // Como Los Simpson: Hit & Run. El cuadrado del centro son 16 franjas verdes, cada una con la textura que el juego
+  // acaba de subir encima de una roja; con la textura de antes, la franja saldría roja
+  await selector(page).setInputFiles(rom('prueba-ps2-mismo-sitio.iso'))
+  await entrar(page, 'PlayStation 2')
+  await page.getByRole('button', { name: /^prueba-ps2-mismo-sitio, PlayStation 2/ }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
+  await expect.poll(rendimiento, { timeout: 25_000 }).toContain('"texVistas":')
+  const columna = await page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => {
+    const t = document.createElement('canvas')
+    t.width = c.width
+    t.height = c.height
+    const g = t.getContext('2d')!
+    g.drawImage(c, 0, 0)
+    // Del 36 al 64 % del alto: dentro del cuadrado, con más de un punto por franja
+    return Array.from({ length: 48 }, (_, i) => [...g.getImageData(c.width >> 1, Math.round(c.height * (0.36 + (0.28 * i) / 47)), 1, 1).data.subarray(0, 3)])
+  })
+  for (const [r, g, b] of columna) {
+    expect(r).toBeLessThan(70)
+    expect(g).toBeGreaterThan(180)
+    expect(b).toBeLessThan(70)
+  }
+  const detalle = JSON.parse(await rendimiento()).detalle
+  // Las que se repiten en cada imagen ya no llegan a la tarjeta gráfica
+  expect(detalle.texVistas).toBeGreaterThan(100)
+  expect(detalle.texVistas).toBeGreaterThan(detalle.texSubidas * 1.5)
+  const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
+  expect(registro).not.toContain('El emulador ha fallado')
+})
+
 test('PlayStation 2: la imagen que da la vuelta al final de la memoria se ve, la profundidad borrada pintando un color vale y un dibujo puede leer su propia imagen (v0.76.0)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
   test.setTimeout(120_000)

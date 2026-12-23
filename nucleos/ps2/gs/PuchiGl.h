@@ -59,6 +59,7 @@ namespace PuchiGl
 	void TexStorage2D(GLenum, GLsizei, GLenum, GLsizei, GLsizei);
 	void TexImage2D(GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, const void*);
 	void TexSubImage2D(GLenum, GLint, GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, const void*);
+	void CopyTexSubImage2D(GLenum, GLint, GLint, GLint, GLint, GLint, GLsizei, GLsizei);
 	void DeleteTextures(GLsizei, const GLuint*);
 	void DeleteFramebuffers(GLsizei, const GLuint*);
 	void DeleteBuffers(GLsizei, const GLuint*);
@@ -120,7 +121,7 @@ namespace PuchiGl
 #define glReadPixels(...) PuchiGl::Directa(::glReadPixels, __VA_ARGS__)
 #define glGetError(...) PuchiGl::Directa(::glGetError)
 #define glBlitFramebuffer(...) PuchiGl::Directa(::glBlitFramebuffer, __VA_ARGS__)
-#define glCopyTexSubImage2D(...) PuchiGl::Directa(::glCopyTexSubImage2D, __VA_ARGS__)
+#define glCopyTexSubImage2D PuchiGl::CopyTexSubImage2D
 #define glFramebufferTexture2D(...) PuchiGl::Directa(::glFramebufferTexture2D, __VA_ARGS__)
 #define glCheckFramebufferStatus(...) PuchiGl::Directa(::glCheckFramebufferStatus, __VA_ARGS__)
 #define glBindRenderbuffer(...) PuchiGl::Directa(::glBindRenderbuffer, __VA_ARGS__)

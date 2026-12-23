@@ -440,6 +440,9 @@ EMSCRIPTEN_KEEPALIVE void gc_ajuste(int clave, int valor)
   case 14:  // dibujos por lote como mucho (v0.95.3; 128 por defecto, 0: cada uno por su cuenta)
     PuchiGL::g_dibujos_por_lote = valor < 0 ? 0 : valor;
     break;
+  case 15:  // los bloques de parámetros enteros, para comparar (v0.114.0)
+    Puchi::g_parametros_enteros = valor != 0;
+    break;
   default:
     break;
   }
@@ -884,6 +887,12 @@ EMSCRIPTEN_KEEPALIVE double gc_medida(int cual)
     return Puchi::g_lista_pendientes;
   case 45:  // cambios de mezcla con un alfa de destino constante que WebGL no puede escribir (v0.113.0)
     return static_cast<double>(Puchi::g_alfa_sin_poner);
+  case 46:  // KB subidos de verdad a la tarjeta gráfica, con las medidas redondas (v0.114.0)
+    return static_cast<double>(PuchiGL::g_cuenta.bytes) / 1024.0;
+  case 47:  // ms en dar a WebGL las órdenes de los lotes
+    return PuchiGL::g_cuenta.ms;
+  case 48:  // ms en entregar las imágenes a la app, con el dibujo en su hilo
+    return Puchi::g_ms_entrega;
   default:
     return 0;
   }
