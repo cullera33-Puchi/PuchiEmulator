@@ -27,8 +27,25 @@ describe('PlayStation 2: imágenes que no se ven (v0.110.0)', () => {
     const p = new PasoImagenes()
     tandas(p, 4, suelto(1.5))
     expect(p.paso).toBe(2)
-    // Con una imagen por pantalla ocuparía 0,9: se queda
-    expect(tandas(p, 6, suelto(0.45))).toEqual(Array(6).fill(2))
-    expect(tandas(p, 4, suelto(0.3))).toEqual([2, 2, 2, 1])
+    // Con una imagen por pantalla ocuparía 0,88: se queda
+    expect(tandas(p, 6, suelto(0.55))).toEqual(Array(6).fill(2))
+    // Los Simpson en el iPhone (v0.113.0): al 41 % haciendo la mitad, hay sitio para todas
+    expect(tandas(p, 4, suelto(0.41))).toEqual([2, 2, 2, 1])
+  })
+
+  it('un parón suelto no le quita imágenes, y si al volver a hacerlas no llega, tarda más en probar otra vez (v0.113.0)', () => {
+    const p = new PasoImagenes()
+    tandas(p, 3, suelto(0.6))
+    expect(tandas(p, 4, suelto(0.6)).concat(p.tanda(suelto(0.95)), tandas(p, 2, suelto(0.6)))).toEqual(Array(7).fill(1))
+    // Dos seguidas sí
+    expect(tandas(p, 2, suelto(0.95))).toEqual([1, 2])
+    expect(tandas(p, 4, suelto(0.41))).toEqual([2, 2, 2, 1])
+    // No llega: vuelve a la mitad y ahora espera ocho tandas
+    expect(tandas(p, 2, suelto(0.95))).toEqual([1, 2])
+    expect(tandas(p, 8, suelto(0.41))).toEqual([2, 2, 2, 2, 2, 2, 2, 1])
+    // Llega un buen rato: la siguiente, como al principio
+    tandas(p, 40, suelto(0.6))
+    tandas(p, 2, suelto(0.95))
+    expect(tandas(p, 4, suelto(0.41))).toEqual([2, 2, 2, 1])
   })
 })

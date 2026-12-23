@@ -18,7 +18,7 @@ function dolCon(palabras: number[]): Uint8Array {
 async function conHiloDeMentira() {
   const GC = (await import('../../public/nucleos/traductor-gc.js' as string)).default
   const memoria = new WebAssembly.Memory({ initial: 8 })
-  const dol = dolCon([0x4e800020])
+  const dol = dolCon([0x4e800020, 0x4e800020])
   const HEAPU8 = new Uint8Array(memoria.buffer)
   HEAPU8.set(dol, 0x1000)
   const regiones: [number, number, number][] = []
@@ -50,7 +50,7 @@ async function conHiloDeMentira() {
 }
 
 describe('continuaciones pedidas mientras se traduce su módulo (GameCube, v0.95.3)', () => {
-  const PC = 0x80010000
+  const PC = 0x80003104
   it('si entretanto se pone el módulo, Dolphin puede volver a pedirla', async () => {
     const { interno, mandados, regiones, llega } = await conHiloDeMentira()
     expect(interno.continuacion(PC)).toBe(2)

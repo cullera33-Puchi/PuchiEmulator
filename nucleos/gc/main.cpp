@@ -735,6 +735,8 @@ EMSCRIPTEN_KEEPALIVE int gc_estado_cargar(const char* ruta)
     s_error = "El estado no es de esta versión o de este juego.";
     return 3;
   }
+  // El código del estado puede no ser el traducido (v0.113.0)
+  Puchi::TraducidoComprobar(Core::System::GetInstance());
   s_muestras_pendientes = 0;
   s_ticks_antes = Core::System::GetInstance().GetCoreTiming().GetTicks();
   s_sonido.clear();
@@ -880,6 +882,8 @@ EMSCRIPTEN_KEEPALIVE double gc_medida(int cual)
     return static_cast<double>(PuchiGL::g_cuenta.subidas);
   case 44:  // de la lista de combinaciones de la vez anterior, las que aún no están (v0.98.1)
     return Puchi::g_lista_pendientes;
+  case 45:  // cambios de mezcla con un alfa de destino constante que WebGL no puede escribir (v0.113.0)
+    return static_cast<double>(Puchi::g_alfa_sin_poner);
   default:
     return 0;
   }
@@ -1007,6 +1011,11 @@ EMSCRIPTEN_KEEPALIVE void gc_tr_activar(int funcion)
 {
   Puchi::g_tr_correr = reinterpret_cast<u32 (*)(u32)>(static_cast<uintptr_t>(funcion));
   Puchi::g_tr_activo = funcion != 0 && Puchi::g_tr_estado && Puchi::g_tr_mapa;
+}
+// Los tramos del ejecutable que se han traducido (dirección y bytes, v0.113.0): los que hay que vigilar por si cambian
+EMSCRIPTEN_KEEPALIVE void gc_tr_codigo(const u32* tramos, int n)
+{
+  Puchi::CodigoTraducido(tramos, n);
 }
 EMSCRIPTEN_KEEPALIVE int gc_tr_activo()
 {

@@ -49,6 +49,12 @@ const MS_POR_ESTADO_ATRAS = 50
 /** El juego parece parado con la imagen sin cambiar este tiempo y estos botones pulsados (v0.43.3) */
 export const MS_PARADO = 15_000
 export const TOQUES_PARADO = 10
+/**
+ * Al seguir donde se dejó (v0.113.0): si en 8 s de juego la imagen no cambia, con 3 botones pulsados, ese punto ya estaba
+ * parado. Burnout se quedó así guardado con una versión que lo colgaba, y la app volvía a él cada vez
+ */
+export const MS_PUNTO_PARADO = 8000
+export const TOQUES_PUNTO_PARADO = 3
 /** Sin tocar ningún botón durante este tiempo, el reloj de tiempo jugado se para */
 export const INACTIVIDAD_MS = 10 * 60_000
 /** Cada cuánto se guarda el tiempo jugado mientras se juega */
@@ -91,6 +97,8 @@ export interface OpcionesSesion {
   alInactividad?: () => void
   /** El núcleo ha fallado: la sesión se para y ya no guarda nada (para no estropear la partida) */
   alFallar?: (mensaje: string) => void
+  /** El punto donde se dejó no avanza (v0.113.0): es mejor empezar desde el principio */
+  alPuntoParado?: () => void
   /** Se ha dejado de adelantar la imagen para la tele: el juego no llegaba a su velocidad (v0.92.0) */
   alDejarDeAdelantar?: () => void
   /** La imagen en alta resolución de PlayStation salía negra y la del juego no (v0.107.0): sin las texturas del pack ya se ve, o no se ve */
@@ -299,6 +307,8 @@ export class Sesion {
   // El núcleo ha fallado (memoria corrupta): desde ese momento no se guarda nada suyo
   private roto = false
   private cargaAutoPendiente = false
+  /** Se sigue donde se dejó y la imagen aún no ha cambiado (v0.113.0) */
+  private puntoSinAvanzar = false
   // Punto de control: el estado «auto» se guarda también cada 5 minutos de juego (v0.14.0)
   private msDesdeControl = 0
   private fotogramasJugados = 0
@@ -435,6 +445,7 @@ export class Sesion {
     this.motivoLocal = motivoLocal
     this.tiempos = m.tiempos
     this.cargaAutoPendiente = m.autoCargado
+    this.puntoSinAvanzar = m.autoCargado
     this.ponerTiempos(m.fps, m.frecuencia)
     this.mostrar(m.imagenes)
     // Ritmo propio (v0.33.0 en N64; v0.37.0, PlayStation; v0.41.0, todas): el hilo lleva el ritmo. Rebobinar
@@ -664,6 +675,15 @@ export class Sesion {
     if (this.cargaAutoPendiente && this.msJugados >= 3000) {
       this.cargaAutoPendiente = false
       marcarCargaAuto(null)
+    }
+    if (this.puntoSinAvanzar) {
+      // Las primeras imágenes son las del propio estado; pasados 2 s, el juego ya se mueve solo
+      if (this.msUltimoCambio > 2000) this.puntoSinAvanzar = false
+      else if (this.msJugados - this.msUltimoCambio > MS_PUNTO_PARADO && this.toquesSinCambio >= TOQUES_PUNTO_PARADO) {
+        this.puntoSinAvanzar = false
+        registrar('aviso', 'El punto donde se dejó no avanza', { sistema: this.o.juego.sistema, toques: this.toquesSinCambio })
+        this.o.alPuntoParado?.()
+      }
     }
     if (ahora - this.ultimoGuardadoTiempo > GUARDAR_TIEMPO_MS) void this.guardarTiempo()
     // Te has dormido con el juego en marcha: se pausa y se guarda (v0.19.0)
@@ -1549,10 +1569,13 @@ export class Sesion {
 
   private imagenCambiada(): void {
     this.ultimoCambioImagen = Date.now()
+    this.msUltimoCambio = this.msJugados
     this.toquesSinCambio = 0
   }
 
   private ultimoCambioImagen = Date.now()
+  /** Lo mismo, en tiempo de juego */
+  private msUltimoCambio = 0
   private toquesSinCambio = 0
 
   async guardarEstado(ranura: Ranura): Promise<boolean> {

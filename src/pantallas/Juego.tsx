@@ -121,6 +121,8 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
   }, true)
   /** Mientras se reabre (v0.51.8): un segundo «Seguir» reanudaba la sesión vieja bajo «Cargando…» */
   const reabriendo = useRef(false)
+  /** La próxima apertura, sin el punto donde se dejó (v0.113.0) */
+  const sinPunto = useRef(false)
   const [nombre, setNombre] = useState('')
   const [hombros, setHombros] = useState(false)
   const [cuatro, setCuatro] = useState(false)
@@ -274,10 +276,14 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
     cambiarMandoJuego(id, { dibujoN64: 'completo' })
   }
 
-  /** Cierra el juego, con su partida guardada, y lo vuelve a abrir desde el principio (PS Vita, v0.94.0) */
+  /**
+   * Cierra el juego, con su partida guardada, y lo vuelve a abrir desde el principio (PS Vita, v0.94.0; en las demás, si el
+   * punto donde se dejó no avanza, v0.113.0)
+   */
   function reabrirDesdeElPrincipio() {
     if (reabriendo.current) return
     reabriendo.current = true
+    sinPunto.current = true
     abiertoCon.current = null
     sesion.current?.pausar()
     setMenu(false)
@@ -352,7 +358,8 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
     const reabrir = estadoReabrir.current
     estadoReabrir.current = null
     const inicial = reabrir?.datos
-    const desdeAutoAlAbrir = reanudar
+    const desdeAutoAlAbrir = reanudar && !sinPunto.current
+    sinPunto.current = false
     // Mega CD (v0.75.0): para explicar un disco que no carga (casi siempre, por la BIOS de su región)
     let esMcd = false
     ;(async () => {
@@ -465,6 +472,9 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
               setMotivoPausa('inactividad')
               setPausaFondo(true)
             },
+            alPuntoParado: () => {
+              if (!cancelado) avisar('El juego no avanza desde donde lo dejaste', { texto: 'Empezar desde el principio', fn: reabrirDesdeElPrincipio })
+            },
             alFallarPartida: () => avisar('No se ha podido guardar la partida del juego en el iPhone. Mira si te queda espacio; se sigue intentando mientras el juego esté abierto'),
             alDejarDeAdelantar: () => avisar('Este juego no llega a su velocidad con la imagen adelantada: sigue sin adelantarla'),
             // La imagen en alta resolución se queda en negro (v0.107.0): el juego sigue por debajo, así que se reabre en el
@@ -534,7 +544,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
         juegoAbierto({ sistema: juego.sistema, hilos: creada.hilosNucleo, ...(juego.sistema === 'ps2' ? { traductor: c.traductorPs2 !== false, traductorVu: c.traductorVuPs2 !== false } : {}), ...(juego.sistema === 'psx' ? { traductor: c.traductorPsx !== false } : {}) })
         registrar('info', 'Juego abierto', {
           sistema: juego.sistema,
-          reanudar,
+          reanudar: desdeAutoAlAbrir,
           ...(reabrir ? { reabierto: true } : {}),
           nucleoPreparado: preparado,
           // Dónde va la emulación y con qué se pinta (v0.31.0)

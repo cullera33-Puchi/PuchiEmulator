@@ -21,7 +21,7 @@ import { prepararNucleo } from './nucleo'
 import { puedeDosHilos } from './nucleoPlay'
 import { palancaGc, RECORRIDO_C_GC, type CalibradoGc } from '../lib/palancaGc'
 import type { InfoTraductor, ModuloConTraductor, Traductor } from './traductorGc'
-import { activarTraductor, adoptarTextoDeRam, cargarTraductor, compararDol, dolEnRam, leerCalientes, leerInvalidos, leerMedidasTr, medidaTraductor, revisarModulos, MEDIDA_TR, MUESTREO_HW, TABLA_CALIENTE, textoCalientes } from './traductorGc'
+import { activarTraductor, adoptarTextoDeRam, cargarTraductor, compararDol, dolEnRam, dolReconocible, leerCalientes, leerInvalidos, leerMedidasTr, medidaTraductor, revisarModulos, MEDIDA_TR, MUESTREO_HW, TABLA_CALIENTE, textoCalientes, tramosDistintos, type Tramo } from './traductorGc'
 import { TraductorAparte } from './traductorGcAparte'
 import { enviarRegistro } from './registroHilo'
 
@@ -100,11 +100,12 @@ const CAMPOS_ENTRE_INTENTOS_TR = 30
 const CAMPOS_ENTRE_MODULOS = 30
 const MAX_INTENTOS_TR = 120
 /**
- * Lo más del código del ejecutable que puede haber cambiado el juego para traducir lo que hay en la memoria
- * (v0.81.16), y a qué intento se anota en el registro que no aparece (unos 4 s)
+ * A qué intento se anota en el registro que el ejecutable no aparece en la memoria (v0.81.16, unos 4 s), y las veces que se
+ * vuelve a buscar en una partida si el juego cambia el código ya traducido (v0.113.0)
  */
-const MAX_TEXTO_CAMBIADO = 0.1
 const INTENTO_AVISO_DOL = 8
+const MAX_CAMBIOS_DOL = 12
+const AVISOS_CAMBIO_DOL = 4
 /**
  * Si el hilo del traductor no entrega el ejecutable en este tiempo (v0.81.14), se traduce aquí, como antes: que
  * un hilo que no arranca en el iPhone no deje el juego sin traducir
@@ -158,7 +159,7 @@ const CARPETA_CACHE = '/usuario/Cache'
 const ES_LISTA_SOMBREADORES = /^[\w-]+\.uidcache$/
 
 /** Medida acumulada del núcleo (`gc_medida`) */
-const MEDIDA = { msConsola: 0, msGpu: 1, dibujos: 2, sombreadores: 3, discoKb: 4, presentadas: 5, campos: 6, dspCrc: 7, axListas: 8, aiBloques: 9, aiMax: 10, msGpuHilo: 11, msEsperaGpu: 12, dosHilos: 13, listaSombreadores: 14, msListaSombreadores: 15, kbParametros: 16, kbVertices: 17, glSaltadas: 18, sombModo: 23, sombDiferidos: 24, sombListos: 25, sombSaltados: 26, sombPendientes: 27, msSombPedir: 28, msSombConsulta: 29, msSombTerminar: 30, msSombMax: 31, sombFallidos: 32, paletas: 33, texNuevas: 34, copiasReusadas: 35, orden: 36, avisosDibujo: 37, avisosEsperados: 38, lecturasDibujo: 39, glLotes: 40, glDibujos: 41, glFundidos: 42, glSubidas: 43, listaPendientes: 44 } as const
+const MEDIDA = { msConsola: 0, msGpu: 1, dibujos: 2, sombreadores: 3, discoKb: 4, presentadas: 5, campos: 6, dspCrc: 7, axListas: 8, aiBloques: 9, aiMax: 10, msGpuHilo: 11, msEsperaGpu: 12, dosHilos: 13, listaSombreadores: 14, msListaSombreadores: 15, kbParametros: 16, kbVertices: 17, glSaltadas: 18, sombModo: 23, sombDiferidos: 24, sombListos: 25, sombSaltados: 26, sombPendientes: 27, msSombPedir: 28, msSombConsulta: 29, msSombTerminar: 30, msSombMax: 31, sombFallidos: 32, paletas: 33, texNuevas: 34, copiasReusadas: 35, orden: 36, avisosDibujo: 37, avisosEsperados: 38, lecturasDibujo: 39, glLotes: 40, glDibujos: 41, glFundidos: 42, glSubidas: 43, listaPendientes: 44, alfaSinPoner: 45 } as const
 /**
  * Dos hilos con las órdenes en orden (v0.95.1): lo que tarda la consola en cada orden de dibujo, en dieciseisavos de
  * lo que dice Dolphin (16: lo de siempre). Decide cuándo sabe el juego que el dibujo ha acabado
@@ -266,6 +267,7 @@ export class NucleoDolphin implements NucleoMotor {
   private partidaAlAbrir: Uint8Array | null = null
   /** La lista de sombreadores ya ha ido a «Rendimiento» (v0.81.15) */
   private listaInformada = false
+  private alfaAntes = 0
   /** Cuándo empezó el primer campo (v0.98.1) */
   private horaArranque = 0
   /** KB subidos a la tarjeta gráfica y llamadas saltadas, en la medida anterior (v0.81.15) */
@@ -295,6 +297,13 @@ export class NucleoDolphin implements NucleoMotor {
   private intentosTr = 0
   /** El ejecutable en la memoria, distinto del del disco (v0.81.16): huella del último intento y si se ha anotado */
   private firmaDol = -1
+  /** Para volver a traducir si el juego cambia el código ya traducido (v0.113.0), y cuántas veces ha pasado */
+  private traductorGuardado: Traductor | null = null
+  private cambiosDol = 0
+  /** Las funciones que han cambiado, y las que se dejan fuera por cambiar más de una vez */
+  private readonly cambiosEn = new Map<number, number>()
+  private readonly tapadosDol: Tramo[] = []
+  private dolDelDisco: Uint8Array | null = null
   private avisoDol = false
   private textoDiferencia = ''
   private infoTr: InfoTraductor | null = null
@@ -331,6 +340,7 @@ export class NucleoDolphin implements NucleoMotor {
     m.puchiContextoPerdido = this.alPerderContexto
     this.lienzoGL = lienzo
     this.traductor = traductor
+    this.traductorGuardado = traductor
     this.errorTr = errorTr
     this.sonidoPtr = m._malloc(MAX_SONIDO * 2)
     if (!this.sonidoPtr) throw new Error('No hay memoria para abrir el juego.')
@@ -512,7 +522,9 @@ export class NucleoDolphin implements NucleoMotor {
     if (!traductor) return
     // Comparar el ejecutable (más de 1 MB) en cada campo sería trabajo de más
     if (this.intentosTr++ % CAMPOS_ENTRE_INTENTOS_TR !== 0) return
-    if (!dolEnRam(this.m) && !this.dolCambiadoPorElJuego()) {
+    const talCual = dolEnRam(this.m)
+    if (talCual && this.tapadosDol.length) this.adoptar()
+    if (!talCual && !this.dolCambiadoPorElJuego()) {
       if (this.intentosTr > CAMPOS_ENTRE_INTENTOS_TR * MAX_INTENTOS_TR) {
         this.traductor = null
         this.errorTr = this.m._gc_dol_tam() < 0x100 ? 'el disco no tiene ejecutable que traducir' : `el ejecutable no aparece en la memoria${this.textoDiferencia}`
@@ -553,10 +565,10 @@ export class NucleoDolphin implements NucleoMotor {
    */
   private dolCambiadoPorElJuego(): boolean {
     const c = compararDol(this.m)
-    if (!c || !c.distintas) return false
-    const datos = { trPalabras: c.distintas, trPalabrasTexto: c.bytes >> 2, trCeros: c.ceros, trSecciones: c.secciones, trPrimera: c.primera.toString(16) }
+    if (!c || !c.codigo) return false
+    const datos = { trPalabras: c.distintas, trPalabrasTexto: c.bytes >> 2, trCeros: c.ceros, trSecciones: c.secciones, trPrimera: c.primera.toString(16), trCodigoKb: c.codigo >> 10, trIgualKb: c.iguales >> 10, trTapadas: c.tapadas }
     this.textoDiferencia = ` (${c.distintas} de ${c.bytes >> 2} palabras distintas, la primera en ${datos.trPrimera})`
-    if (c.distintas * 4 > c.bytes * MAX_TEXTO_CAMBIADO) {
+    if (!dolReconocible(c)) {
       // Muy distinto: aún no está cargado u otro ejecutable. Se anota una vez, a los pocos segundos
       if (!this.avisoDol && this.intentosTr > CAMPOS_ENTRE_INTENTOS_TR * INTENTO_AVISO_DOL) {
         this.avisoDol = true
@@ -569,9 +581,16 @@ export class NucleoDolphin implements NucleoMotor {
       this.firmaDol = c.firma
       return false
     }
-    adoptarTextoDeRam(this.m)
-    this.rastro('ejecutable cambiado por el juego', datos)
+    this.adoptar()
+    if (this.cambiosDol <= AVISOS_CAMBIO_DOL) this.rastro('ejecutable cambiado por el juego', datos)
     return true
+  }
+
+  /** Pone en la copia del ejecutable lo que hay en la memoria. La del disco se guarda: si el juego cambia algo, se parte de ella */
+  private adoptar(): void {
+    const p = this.m._gc_dol() >>> 0
+    this.dolDelDisco ??= this.m.HEAPU8.slice(p, p + this.m._gc_dol_tam())
+    adoptarTextoDeRam(this.m, this.tapadosDol)
   }
 
   /** Traduce el ejecutable en este hilo, con el juego parado mientras dura (como hasta la v0.81.13) */
@@ -591,6 +610,10 @@ export class NucleoDolphin implements NucleoMotor {
   private seguirAparte(): void {
     const a = this.aparte
     if (!a) return
+    if (a.distintas.length || (this.infoTr && !this.m._gc_tr_activo())) {
+      this.codigoCambiado(a)
+      return
+    }
     if (!this.infoTr) {
       if (a.info) {
         this.traductorAparte = null
@@ -623,6 +646,43 @@ export class NucleoDolphin implements NucleoMotor {
       this.sinModulos = true
       this.rastro('módulo sin traducir', { trError: e instanceof Error ? e.message : String(e) })
     }
+  }
+
+  /**
+   * El juego ha cambiado código que ya estaba traducido y Dolphin lo ha apagado (TraducidoComprobar), o algo de lo traducido
+   * no está así en la memoria (`distintas`). Se vuelve a traducir el ejecutable como está ahora (v0.113.0); antes, el resto de
+   * la partida iba con el intérprete. Lo que cambia por segunda vez no es código que se pueda traducir: sin ello
+   */
+  private codigoCambiado(a: TraductorAparte): void {
+    const distintas = a.distintas
+    const dir = this.m._gc_tr_medida(MEDIDA_TR.cambioDir) >>> 0
+    a.cerrar()
+    this.aparte = null
+    this.traductorAparte = null
+    this.cambiosDol++
+    // Lo que ni cogiéndolo de la memoria queda igual está en una página de datos: fuera a la primera
+    if (distintas.length) this.adoptar()
+    const datos = new Set(tramosDistintos(this.m, distintas))
+    for (const t of distintas.length ? distintas : a.funcionesEn(dir)) {
+      const veces = (this.cambiosEn.get(t.dir) ?? 0) + 1
+      this.cambiosEn.set(t.dir, veces)
+      if (veces > 1 || datos.has(t)) this.tapadosDol.push(t)
+    }
+    // Se vuelve a buscar el ejecutable desde la copia del disco: el juego puede haberse reiniciado o venir de un estado
+    if (this.dolDelDisco) this.m.HEAPU8.set(this.dolDelDisco, this.m._gc_dol() >>> 0)
+    const sigue = this.cambiosDol <= MAX_CAMBIOS_DOL && !!this.traductorGuardado
+    if (this.cambiosDol <= AVISOS_CAMBIO_DOL || !sigue)
+      this.rastro('el juego ha cambiado su código', { trCambio: hex8(distintas[0]?.dir ?? dir), trDistintas: distintas.length, trVeces: this.cambiosDol, trTapadas: this.tapadosDol.length })
+    this.infoTr = null
+    if (!sigue) {
+      this.errorTr = 'el juego no deja de cambiar su código'
+      return
+    }
+    this.traductor = this.traductorGuardado
+    // Unos campos después, por si aún lo está cambiando
+    this.intentosTr = 1
+    this.firmaDol = -1
+    this.avisoDol = false
   }
 
   /** Traduce los módulos nuevos del juego y quita los que ya no están (v0.81.11) */
@@ -824,7 +884,10 @@ export class NucleoDolphin implements NucleoMotor {
     if (!entero) return false
     this.m.FS.writeFile(RUTA_ESTADO, entero)
     try {
-      return this.m.ccall('gc_estado_cargar', 'number', ['string'], [RUTA_ESTADO]) === 0
+      if (this.m.ccall('gc_estado_cargar', 'number', ['string'], [RUTA_ESTADO]) !== 0) return false
+      // El código que había cargado el juego puede ser otro (v0.113.0): fuera antes de seguir, sin esperar a la revisión
+      if (this.infoTr && !this.sinModulos) this.aparte?.revisar()
+      return true
     } finally {
       this.borrar(RUTA_ESTADO)
     }
@@ -911,6 +974,10 @@ export class NucleoDolphin implements NucleoMotor {
     this.glAntes = gl
     Object.assign(r, { glLotes, glDibujos, glFundidos, glSubidas })
     // Copias del EFB leídas como texturas con paleta, por campo (v0.81.19; el mapa de Twilight Princess)
+    // Cambios de mezcla con un alfa constante que WebGL no puede escribir (v0.113.0): si un juego los usa y se ve mal
+    const alfa = this.m._gc_medida(MEDIDA.alfaSinPoner)
+    if (alfa > this.alfaAntes) r.alfaSinPoner = alfa - this.alfaAntes
+    this.alfaAntes = alfa
     const paletas = this.m._gc_medida(MEDIDA.paletas)
     if (paletas > this.paletasAntes) r.paletas = redondeo((paletas - this.paletasAntes) / f, 1)
     this.paletasAntes = paletas
@@ -945,6 +1012,11 @@ export class NucleoDolphin implements NucleoMotor {
     if (!this.listaInformada && d[MEDIDA.campos] > 0) {
       // Una vez: la lista de sombreadores de la vez anterior y lo que tardó en prepararla al arrancar
       this.listaInformada = true
+      // Lo que ofrece la tarjeta gráfica y aún no se usa (v0.113.0): mezcla de dos fuentes, profundidad de 0 a 1 y EFB por bloques
+      if (!this.imagenAparte) {
+        const hay = (this.lienzoGL.getContext('webgl2') as WebGL2RenderingContext | null)?.getSupportedExtensions() ?? []
+        r.extGl = ['WEBGL_blend_func_extended', 'EXT_clip_control', 'EXT_depth_clamp', 'KHR_parallel_shader_compile'].filter((x) => hay.includes(x)).join(' ') || 'ninguna'
+      }
       const lista = this.m._gc_medida(MEDIDA.listaSombreadores)
       if (lista > 0) {
         r.listaSombreadores = lista

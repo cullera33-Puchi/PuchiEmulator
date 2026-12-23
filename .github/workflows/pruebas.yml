@@ -20,5 +20,8 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
-      - run: npx playwright install --with-deps chromium
+      # Como en publicar.yml: solo el navegador, y las bibliotecas si no arranca
+      - run: |
+          npx playwright install chromium
+          node -e "require('playwright').chromium.launch().then((n) => n.close())" || npx playwright install --with-deps chromium
       - run: npm run e2e -- --trace off

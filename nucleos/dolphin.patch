@@ -2509,10 +2509,10 @@ index f6d0935..07edca0 100644
    p.DoArray(m_ppc_state.gpr);
 diff --git a/Source/Core/Core/Puchi.cpp b/Source/Core/Core/Puchi.cpp
 new file mode 100644
-index 0000000..b0b0be3
+index 0000000..7246887
 --- /dev/null
 +++ b/Source/Core/Core/Puchi.cpp
-@@ -0,0 +1,589 @@
+@@ -0,0 +1,623 @@
 +// PuchiEmulator: enganches entre Dolphin y la envoltura de la app (ver Puchi.h).
 +#include "Core/Puchi.h"
 +
@@ -2572,6 +2572,7 @@ index 0000000..b0b0be3
 +u64 g_mez_nivel_suma = 0;
 +u64 g_mez_nivel_n = 0;
 +int g_alfa_destino = 1;
++u64 g_alfa_sin_poner = 0;
 +
 +double Ahora()
 +{
@@ -2737,6 +2738,12 @@ index 0000000..b0b0be3
 +  u32 lo, len;
 +};
 +std::vector<Region> s_regiones;
++// Lo traducido del ejecutable, para ver si el juego lo cambia (v0.113.0; vacío: todas sus secciones de texto)
++std::vector<Region> s_codigo;
++// Código fuera del ejecutable y de los módulos (v0.113.0): bloques que ha hecho el intérprete en cada página de 4 KB que
++// no está en el mapa. A los BLOQUES_SUELTOS se le pone página y sus direcciones se piden como las demás
++constexpr u16 BLOQUES_SUELTOS = 1024;
++u16 s_sueltos[MAPA_TAM >> 12];
 +
 +// Para cada instrucción de [lo, lo + len) con página del mapa: f(casillas de la página, índice)
 +template <typename F>
@@ -2777,6 +2784,8 @@ index 0000000..b0b0be3
 +    std::free(p);
 +  s_paginas.clear();
 +  s_regiones.clear();
++  s_codigo.clear();
++  std::memset(s_sueltos, 0, sizeof(s_sueltos));
 +  // El primer nivel es fijo desde la v0.81.14 (gc_tr_preparar): no se libera
 +  g_tr_mapa = nullptr;
 +}
@@ -2953,10 +2962,17 @@ index 0000000..b0b0be3
 +  const u32 off = pc - MAPA_BASE;
 +  if (off >= MAPA_TAM)
 +    return false;
-+  const u32 e = g_tr_mapa[off >> 12];
-+  if (!e)
-+    return false;
-+  u32* pg = reinterpret_cast<u32*>(static_cast<uintptr_t>(e));
++  u32* pg = reinterpret_cast<u32*>(static_cast<uintptr_t>(g_tr_mapa[off >> 12]));
++  if (!pg)
++  {
++    u16& n = s_sueltos[off >> 12];
++    if (++n < BLOQUES_SUELTOS)
++      return false;
++    n = 0;
++    pg = PaginaMapa(pc, true);
++    if (!pg)
++      return false;
++  }
 +  const u32 i = (off & 0xFFF) >> 2;
 +  if (!pg[i])
 +  {
@@ -3045,6 +3061,12 @@ index 0000000..b0b0be3
 +    g_tr_est.invalidadaDir = direccion;
 +}
 +
++void CodigoTraducido(const u32* tramos, int n)
++{
++  for (int i = 0; i < n; i++)
++    s_codigo.push_back({tramos[2 * i], tramos[2 * i + 1]});
++}
++
 +void TraducidoComprobar(Core::System& system)
 +{
 +  if (!g_tr_activo || g_dol.size() < 0x100)
@@ -3052,23 +3074,35 @@ index 0000000..b0b0be3
 +  const u8* ram = system.GetMemory().GetRAM();
 +  const u8* d = g_dol.data();
 +  auto b32 = [d](u32 o) { return (u32(d[o]) << 24) | (u32(d[o + 1]) << 16) | (u32(d[o + 2]) << 8) | d[o + 3]; };
-+  for (int s = 0; s < 7; s++)
-+  {
-+    const u32 off = b32(s * 4), dir = b32(0x48 + s * 4), tam = b32(0x90 + s * 4);
-+    if (!tam || off + tam > g_dol.size())
-+      continue;
++  // ¿Sigue igual [dir, dir + tam)? `off`, su sitio en el ejecutable
++  auto igual = [&](u32 dir, u32 off, u32 tam) {
 +    const u32 f = dir & 0x01FFFFFF;
 +    if (std::memcmp(ram + f, d + off, tam) == 0)
-+      continue;
++      return true;
 +    u32 k = 0;
 +    while (k < tam && ram[f + k] == d[off + k])
 +      k++;
 +    g_tr_est.cambios++;
 +    g_tr_est.cambioDir = dir + k;
-+    // El juego ha cambiado su propio código: lo traducido ya no vale. Todo a Dolphin.
++    // El juego ha cambiado su propio código: lo traducido ya no vale. Todo a Dolphin (la app lo vuelve a mirar).
 +    g_tr_activo = false;
 +    WARN_LOG_FMT(CORE, "PuchiEmulator: el código del juego ha cambiado en {:08x}; sin traducción", dir + k);
-+    return;
++    return false;
++  };
++  for (int s = 0; s < 7; s++)
++  {
++    const u32 off = b32(s * 4), dir = b32(0x48 + s * 4), tam = b32(0x90 + s * 4);
++    if (!tam || off + tam > g_dol.size())
++      continue;
++    if (s_codigo.empty())
++    {
++      if (!igual(dir, off, tam))
++        return;
++      continue;
++    }
++    for (const Region& r : s_codigo)
++      if (r.lo >= dir && r.lo + r.len <= dir + tam && !igual(r.lo, off + (r.lo - dir), r.len))
++        return;
 +  }
 +}
 +
@@ -3104,10 +3138,10 @@ index 0000000..b0b0be3
 +}  // namespace Puchi
 diff --git a/Source/Core/Core/Puchi.h b/Source/Core/Core/Puchi.h
 new file mode 100644
-index 0000000..6101e93
+index 0000000..869dab8
 --- /dev/null
 +++ b/Source/Core/Core/Puchi.h
-@@ -0,0 +1,187 @@
+@@ -0,0 +1,192 @@
 +// PuchiEmulator: enganches entre Dolphin y la envoltura de la app (nucleos/gc/main.cpp).
 +// Sin hilos de Emscripten, la consola corre en una fibra: al acabar cada campo de vídeo, la CPU
 +// vuelve al bucle de CPUManager::Run y desde allí cede el control a la app hasta el siguiente.
@@ -3138,6 +3172,8 @@ index 0000000..6101e93
 +// Alfa de destino sin mezcla de dos fuentes (WebGL): 0, como Dolphin (la mezcla usa el alfa constante);
 +// 1 (por defecto), la mezcla usa el alfa del dibujo y se escribe ese en lugar del constante
 +extern int g_alfa_destino;
++// Cambios de mezcla con un alfa de destino constante que no es 0 y no se puede escribir (v0.113.0)
++extern u64 g_alfa_sin_poner;
 +// Contadores para el registro
 +extern u32 g_presentadas;
 +extern double g_us_gpu;
@@ -3286,6 +3322,9 @@ index 0000000..6101e93
 +void TraducidoInvalidar(u32 direccion, u32 tam);
 +// Una vez por segundo: comprueba que el texto traducido sigue como en el DOL.
 +void TraducidoComprobar(Core::System& system);
++// El código que se ha traducido del ejecutable, en tramos (dirección y bytes), detrás de los que ya hubiera (v0.113.0):
++// TraducidoComprobar mira solo esos. Un ejecutable puede llevar variables dentro de sus secciones de texto
++void CodigoTraducido(const u32* tramos, int n);
 +// El DOL del disco (para la traducción y la comprobación)
 +extern std::vector<u8> g_dol;
 +// Parches del juego (Data/Sys/GameSettings, [OnFrame]) aplicados también a g_dol (v0.81.5)
@@ -4530,6 +4569,23 @@ index ffcca0c..37ac69e 100644
  };
  
  }  // namespace VideoCommon
+diff --git a/Source/Core/VideoCommon/BPStructs.cpp b/Source/Core/VideoCommon/BPStructs.cpp
+index 1bcfb84..92fd39a 100644
+--- a/Source/Core/VideoCommon/BPStructs.cpp
++++ b/Source/Core/VideoCommon/BPStructs.cpp
+@@ -169,7 +169,12 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, XFStateManager&
+       pixel_shader_manager.SetAlpha();
+       pixel_shader_manager.SetDestAlphaChanged();
+     }
++#ifdef __EMSCRIPTEN__
++    // La mezcla depende de si el alfa constante es 0 (v0.113.0, BlendingState::Generate)
++    if (bp.changes & 0x1FC)
++#else
+     if (bp.changes & 0x100)
++#endif
+       SetBlendMode();
+     return;
+ 
 diff --git a/Source/Core/VideoCommon/CMakeLists.txt b/Source/Core/VideoCommon/CMakeLists.txt
 index 659dcf6..62a9f97 100644
 --- a/Source/Core/VideoCommon/CMakeLists.txt
@@ -5477,6 +5533,45 @@ index 41d05f3..f0c109c 100644
  
    // Determine amount of pixels to crop from the source rect.
    const int source_crop_left =
+diff --git a/Source/Core/VideoCommon/RenderState.cpp b/Source/Core/VideoCommon/RenderState.cpp
+index 47fb5d7..cc622bc 100644
+--- a/Source/Core/VideoCommon/RenderState.cpp
++++ b/Source/Core/VideoCommon/RenderState.cpp
+@@ -1,6 +1,9 @@
+ // Copyright 2016 Dolphin Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
++#ifdef __EMSCRIPTEN__
++#include "Core/Puchi.h"
++#endif
+ #include "VideoCommon/RenderState.h"
+ 
+ #include <algorithm>
+@@ -179,6 +182,24 @@ void BlendingState::Generate(const BPMemory& bp)
+     }
+   }
+ 
++#ifdef __EMSCRIPTEN__
++  // Alfa de destino constante a 0 (v0.113.0): con los factores a cero sale 0 sea cual sea el alfa del dibujo, que sigue
++  // sirviendo para mezclar el color. WebGL no tiene mezcla de dos fuentes, y ese alfa era el que se escribía: en Mario
++  // Golf, el personaje salía negro (el juego lo marca con 0 para que la sombra que pinta después no lo oscurezca)
++  if (blend_enable && dst_alpha)
++  {
++    if (bp.dstalpha.alpha < 4)
++    {
++      src_factor_alpha = SrcBlendFactor::Zero;
++      dst_factor_alpha = DstBlendFactor::Zero;
++    }
++    else if (RequiresDualSrc())
++    {
++      Puchi::g_alfa_sin_poner++;
++    }
++  }
++#endif
++
+   // If we aren't writing color or alpha, don't blend it.
+   // Intel GPUs on D3D12 seem to have issues with dual-source blend if the second source is used in
+   // the blend state but not actually written (i.e. the alpha src or dst factor is src alpha, but
 diff --git a/Source/Core/VideoCommon/Resources/MaterialResource.cpp b/Source/Core/VideoCommon/Resources/MaterialResource.cpp
 index 87ce88e..b9b21eb 100644
 --- a/Source/Core/VideoCommon/Resources/MaterialResource.cpp

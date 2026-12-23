@@ -24,7 +24,9 @@
 
   // Para el análisis: lee del propio DOL (antes, una copia de 32 MB de la RAM que se quedaba
   // viva mientras hubiera continuaciones posibles). Fuera de las secciones, 0, como la RAM.
-  function imagen(dol) {
+  // esCodigo(leer, dir, fin, enTexto): si una página de una sección de texto es código (v0.113.0). Las que no, se miran
+  // también como datos: ahí van las tablas de los switch y los punteros a funciones de los ejecutables que lo juntan todo
+  function imagen(dol, esCodigo) {
     const dv = new DataView(dol.buffer, dol.byteOffset, dol.byteLength);
     const textos = [], datos = [], trozos = [];   // trozos: [física, tam, desplazamiento en el DOL]
     for (let i = 0; i < 18; i++) {
@@ -54,6 +56,19 @@
       for (const [f, t, o] of trozos) if (p >= f && p + 4 <= f + t) return o < 0 ? 0 : dv.getUint32(o + p - f);
       return leer32(a);
     };
+    if (esCodigo) {
+      const PAG = 4096, enTexto = (a) => { for (const t of textos) if (a >= t.dir && a < t.dir + t.tam) return true; return false; };
+      for (const t of textos) {
+        if (t.tam < PAG) continue;
+        let ini = -1;
+        for (let a = t.dir; a < t.dir + t.tam;) {
+          const fin = Math.min(a - (a % PAG) + PAG, t.dir + t.tam);
+          if (esCodigo((x) => leer(x) || 0, a, fin, enTexto)) { if (ini >= 0) { datos.push({ dir: ini, tam: a - ini }); ini = -1; } } else if (ini < 0) ini = a;
+          a = fin;
+        }
+        if (ini >= 0) datos.push({ dir: ini, tam: t.dir + t.tam - ini });
+      }
+    }
     return { entrada: dv.getUint32(0xE0), textos, datos, leer32: leer };
   }
 

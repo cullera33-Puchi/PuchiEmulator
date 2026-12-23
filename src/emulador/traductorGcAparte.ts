@@ -19,17 +19,21 @@ import {
   claveModulo,
   entornoDolphin,
   modulosEnRam,
+  pareceCodigo,
   ponerEnMapa,
   porCasilla,
   prepararTraductor,
   sumaTexto,
   textoCambiado,
+  tramosDistintos,
+  vigilarCodigo,
   type CambioModulos,
   type InfoTraductor,
   type ModuloConTraductor,
   type ModuloRel,
   type PreparacionTr,
   type Traductor,
+  type Tramo,
 } from './traductorGc'
 
 declare const __VERSION_TRADUCCION_GC__: string
@@ -66,6 +70,10 @@ export interface MedidasAparte {
   cacheDol: boolean
   cacheModulos: number
   cacheMal: number
+  /** Funciones que nadie conocido llama, traducidas al ejecutarlas (v0.113.0), y en cuántos lotes; y los trozos de código suelto */
+  nuevas: number
+  lotesNuevas: number
+  sueltos: number
 }
 
 interface ModuloPuesto {
@@ -75,6 +83,11 @@ interface ModuloPuesto {
   textos: { dir: number; tam: number }[]
   copias: Uint32Array[]
   depende: string[]
+  /**
+   * Código que ha cargado el propio juego, sin ejecutable ni módulo que lo diga (v0.113.0): lo traducido de él hasta ahora, en
+   * tramos. Solo esos se comparan: alrededor puede haber datos que cambian
+   */
+  tramos?: Tramo[]
 }
 
 /** Lo que el hilo del motor necesita del módulo de Dolphin para este modo */
@@ -95,6 +108,16 @@ export interface OpcionesAparte {
   alAviso?: (paso: string, datos: Record<string, number | string>) => void
 }
 
+/** Dónde puede haber código suelto: detrás de lo que usa el sistema de la consola y dentro de la RAM */
+const SUELTO_LO = 0x80003000
+const SUELTO_HI = 0x81800000
+/** Lo más que se busca a cada lado de donde se ejecuta, y lo que se mira alrededor como datos */
+const MAX_SUELTO = 0x200000
+const DATOS_SUELTO = 0x10000
+const MAX_SUELTO_MAL = 8
+/** Líneas en el registro por las funciones nuevas y los trozos sueltos (después, solo las cuentas de «Rendimiento») */
+const MAX_AVISOS_NUEVAS = 8
+
 /** Copia un trozo de la RAM de la consola */
 function copiarRam(m: ModuloAparte, dir: number, tam: number): Uint8Array {
   const p = (m._gc_tr_ram() >>> 0) + ((dir >>> 0) & 0x01ffffff)
@@ -111,7 +134,7 @@ async function compilado(c: { compilado?: WebAssembly.Module; bytes?: Uint8Array
 export class TraductorAparte {
   readonly medidas: MedidasAparte = {
     traducidos: 0, quitados: 0, msTraducir: 0, kbModulo: 0, funciones: 0, fallidos: 0, msContinuaciones: 0, maxContinuacion: 0,
-    reanudaciones: 0, entradasReanudacion: 0, lotes: 0, loteFunciones: 0, loteEntradas: 0, msLotes: 0, pedidas: 0, puestas: 0, sinContinuacion: 0, maxEsperaCont: 0, cubiertas: 0, msPonerCont: 0, maxPonerCont: 0, cacheDol: false, cacheModulos: 0, cacheMal: 0,
+    reanudaciones: 0, entradasReanudacion: 0, lotes: 0, loteFunciones: 0, loteEntradas: 0, msLotes: 0, pedidas: 0, puestas: 0, sinContinuacion: 0, maxEsperaCont: 0, cubiertas: 0, msPonerCont: 0, maxPonerCont: 0, cacheDol: false, cacheModulos: 0, cacheMal: 0, nuevas: 0, lotesNuevas: 0, sueltos: 0,
   }
   /** Lo del ejecutable, en cuanto está puesto (para «Rendimiento») */
   info: InfoTraductor | null = null
@@ -142,6 +165,14 @@ export class TraductorAparte {
   /** Módulos (con la suma de su código) ya buscados en la caché al verlos por primera vez */
   private readonly probadosCache = new Set<string>()
   private cerrado = false
+  /** Trozos sueltos que han cambiado sin avisar, por su dirección */
+  private readonly sueltosMal = new Map<number, number>()
+  /** Y lo que ha cambiado de ellos, por el trozo: eran datos, y no se traducen */
+  private readonly tapadosSueltos = new Map<number, Tramo[]>()
+  /** El código de cada función traducida del ejecutable */
+  private readonly tramosDol: Tramo[] = []
+  /** Funciones del ejecutable que en la memoria no están como en su copia: sin poner, hay que volver a empezar sin ellas (v0.113.0) */
+  distintas: Tramo[] = []
   private dolDesdeCache = false
 
   private readonly m: ModuloAparte
@@ -199,10 +230,14 @@ export class TraductorAparte {
     estad: { funciones: number; instrucciones: number; noSoportadas: number; esperas?: number },
     ms: { analisis: number; generar: number; total: number },
     t0: number,
+    tramos: Tramo[],
   ): Promise<void> {
     const m = this.m
     const modulo = await compilado(codigo)
     if (this.cerrado) return
+    // El juego ha podido cambiar algo mientras se traducía, y una página con código y datos se traduce entera
+    this.distintas = tramosDistintos(m, tramos)
+    if (this.distintas.length) return
     const t1 = performance.now()
     const env = entornoDolphin(m, this.GC, this.prep)
     const inst = new WebAssembly.Instance(modulo, { env })
@@ -210,7 +245,10 @@ export class TraductorAparte {
     this.tabla = x.tabla as WebAssembly.Table
     this.casillas = new Casillas(this.tabla)
     this.envModulo = { ...env, tabla: this.tabla, cvt: x.cvt, psqL: x.psqL, psqSt: x.psqSt, recip: x.recip, rsqrte: x.rsqrte, arregla: x.arregla, vacia: x.vacia, mmioL: x.hwL ?? env.mmioL, mmioE: x.hwE ?? env.mmioE }
+    // Páginas del mapa para todo el código del ejecutable (v0.113.0): sin ellas, lo que no está traducido no se llega a pedir
+    for (const t of this.prep.img.textos) for (let a = t.dir & ~0xfff; a < t.dir + t.tam; a += 4096) m._gc_tr_pagina(a >>> 0)
     ponerEnMapa(m, mapa)
+    this.vigilar(tramos)
     m.puchiTraductor = { continuacion: (pc: number) => this.continuacion(pc) }
     m._gc_tr_activar(m.addFunction(x.correr as unknown as (...args: number[]) => number, 'ii'))
     this.info = {
@@ -227,6 +265,71 @@ export class TraductorAparte {
     }
   }
 
+  /** El código del ejecutable que hay que vigilar por si el juego lo cambia (v0.113.0) */
+  private vigilar(tramos: Tramo[]): void {
+    for (const t of tramos) this.tramosDol.push(t)
+    vigilarCodigo(this.m, tramos)
+  }
+
+  /** Las funciones del ejecutable ya traducidas que llevan esa dirección */
+  funcionesEn(dir: number): Tramo[] {
+    return this.tramosDol.filter((t) => dir >= t.dir && dir < t.dir + t.tam)
+  }
+
+  /**
+   * Código que no es del ejecutable ni de un módulo del sistema (v0.113.0): el juego lo ha cargado a su manera. Lo que hay
+   * seguido alrededor de `pc` pasa a ser un trozo suelto, y sus funciones se traducen según aparecen. Falso si no lo parece
+   */
+  private nuevoSuelto(pc: number): boolean {
+    const m = this.m
+    if (this.opciones.sinModulos || pc < SUELTO_LO || pc >= SUELTO_HI) return false
+    // Lo que tiene dueño: el ejecutable, los módulos de la consola (también los que aún no están traducidos) y otros sueltos
+    const ocupado = [...this.prep.img.textos, ...modulosEnRam(m).flatMap((x) => x.textos), ...this.modulos.flatMap((x) => x.textos)]
+    const libre = (a: number) => a >= SUELTO_LO && a < SUELTO_HI && !ocupado.some((t) => a + 4096 > t.dir && a < t.dir + t.tam)
+    const ram = m._gc_tr_ram() >>> 0
+    const h = m.HEAPU8
+    const leer = (a: number) => {
+      const p = ram + (a & 0x01ffffff)
+      return (h[p] << 24) | (h[p + 1] << 16) | (h[p + 2] << 8) | h[p + 3]
+    }
+    const pagina = (pc & ~0xfff) >>> 0
+    if (!libre(pagina)) return false
+    const enTexto = (a: number) => (a >= pagina - MAX_SUELTO && a < pagina + MAX_SUELTO) || this.prep.img.textos.some((t) => a >= t.dir && a < t.dir + t.tam)
+    const esCodigo = (a: number) => libre(a) && pareceCodigo(leer, a, a + 4096, enTexto)
+    let lo = pagina
+    let hi = pagina + 4096
+    while (pagina - lo < MAX_SUELTO && esCodigo(lo - 4096)) lo -= 4096
+    while (hi - pagina < MAX_SUELTO && esCodigo(hi)) hi += 4096
+    // Una página más por cada lado: la función del borde puede empezar o acabar ahí
+    if (libre(lo - 4096)) lo -= 4096
+    if (libre(hi)) hi += 4096
+    const clave = `suelto ${lo.toString(16)}+${(hi - lo).toString(16)}`
+    if ((this.sueltosMal.get(lo) ?? 0) >= MAX_SUELTO_MAL) return false
+    const textos = [{ dir: lo, tam: hi - lo }]
+    const bytes = copiarRam(m, lo, hi - lo)
+    for (const t of [...this.tapadosSueltos.values()].flat()) {
+      const a = Math.max(lo, t.dir)
+      const b = Math.min(hi, t.dir + t.tam)
+      if (b > a) bytes.fill(0, a - lo, b - lo)
+    }
+    // Alrededor, por las tablas de los switch y los punteros a funciones
+    const datos: { dir: number; tam: number }[] = []
+    for (const [a, b] of [[Math.max(SUELTO_LO, lo - DATOS_SUELTO), lo], [hi, Math.min(SUELTO_HI, hi + DATOS_SUELTO)]]) if (b > a) datos.push({ dir: a, tam: b - a })
+    const trozos: TrozoRam[] = [{ dir: lo, bytes }, ...datos.map((d) => ({ dir: d.dir, bytes: copiarRam(m, d.dir, d.tam) }))]
+    this.enviar({ tipo: 'zona', clave, textos, datos, trozos })
+    m._gc_tr_region(lo, hi - lo, 1)
+    this.modulos.push({ clave, id: lo, base: 0, textos, copias: [new Uint32Array(bytes.slice().buffer)], depende: [], tramos: [] })
+    this.medidas.sueltos++
+    this.generacion++
+    if (this.medidas.sueltos <= MAX_AVISOS_NUEVAS) this.opciones.alAviso?.('código suelto', { trSuelto: lo.toString(16), trSueltoKb: (hi - lo) >> 10 })
+    return true
+  }
+
+  /** Quita del registro de pedidas las direcciones de unos textos: lo que haya después ahí se pide otra vez */
+  private olvidarPedidas(textos: { dir: number; tam: number }[]): void {
+    for (const pc of [...this.pedidas.keys()]) if (textos.some((t) => pc >= t.dir && pc < t.dir + t.tam)) this.pedidas.delete(pc)
+  }
+
   private cambiaronModulos(): void {
     this.generacion++
     this.imposibles.clear()
@@ -238,6 +341,11 @@ export class TraductorAparte {
     if (this.imposibles.has(pc)) return 0
     if (this.cerrado) return 0
     if (!this.pedidas.has(pc)) {
+      const dentro = (t: { dir: number; tam: number }) => pc >= t.dir && pc < t.dir + t.tam
+      if (!this.prep.img.textos.some(dentro) && !this.modulos.some((x) => x.textos.some(dentro)) && !modulosEnRam(this.m).some((x) => x.textos.some(dentro)) && !this.nuevoSuelto(pc)) {
+        this.imposibles.add(pc)
+        return 0
+      }
       this.pedidas.set(pc, { t: performance.now(), gen: this.generacion })
       this.medidas.pedidas++
       this.enviar({ tipo: 'continuacion', pc, vigentes: this.vigentes().map((x) => x.clave) })
@@ -269,6 +377,7 @@ export class TraductorAparte {
           this.opciones.alAviso?.('módulo sin traducir', { trError: msg.mensaje })
           return
         }
+        if (msg.donde === 'nuevas') this.opciones.alAviso?.('funciones nuevas sin traducir', { trError: msg.mensaje })
         if (msg.donde === 'dol' || msg.donde === 'iniciar') {
           this.error = msg.mensaje
           this.opciones.alAviso?.('sin traducir', { trError: msg.mensaje })
@@ -277,7 +386,7 @@ export class TraductorAparte {
       case 'dol': {
         const t0 = performance.now()
         try {
-          await this.ponerDol(msg, msg.mapa, msg.estad, msg.ms, t0)
+          await this.ponerDol(msg, msg.mapa, msg.estad, msg.ms, t0, msg.tramos)
           if (msg.desdeCache) {
             this.dolDesdeCache = true
             this.medidas.cacheDol = true
@@ -430,6 +539,59 @@ export class TraductorAparte {
         }
         return
       }
+      case 'nuevas': {
+        // Funciones a las que no llamaba nada conocido (v0.113.0). Las pedidas dejan de estarlo y pierden su marca: si caen a
+        // mitad de una función, se piden otra vez y llega su reanudación
+        const soltar = () => {
+          for (const pc of msg.pcs) if (this.pedidas.delete(pc)) this.m._gc_tr_region(pc, 4, 3)
+        }
+        const zona = msg.zona === 'dol' ? null : this.vigentes().find((x) => x.clave === msg.zona)
+        if (!msg.mapa.length || zona === undefined) {
+          soltar()
+          if (msg.clave) this.enviar({ tipo: 'quitar', claves: [msg.clave] })
+          return
+        }
+        let base = -1
+        try {
+          const t0 = performance.now()
+          const modulo = await compilado(msg)
+          const { casillas, envModulo: env, m } = this
+          if (this.cerrado || !casillas || !env) return
+          const { tramos } = msg
+          // Mientras tanto, el juego ha podido poner otra cosa ahí
+          if (zona && (m._gc_tr_region(zona.textos[0].dir, zona.textos[0].tam, 2) !== 1 || !this.modulos.includes(zona) || (zona.tramos && this.sueltoCambiado(zona, tramos).length))) {
+            soltar()
+            this.enviar({ tipo: 'quitar', claves: [msg.clave] })
+            return
+          }
+          const distintas = zona ? [] : tramosDistintos(m, tramos)
+          if (distintas.length) {
+            // Del ejecutable, pero en la memoria no está así: sin esas funciones, y lo demás del lote se pedirá otra vez
+            soltar()
+            this.enviar({ tipo: 'quitar', claves: [msg.clave] })
+            this.enviar({ tipo: 'tapar', tramos: distintas })
+            return
+          }
+          base = casillas.pedir(msg.mapa.length)
+          if (zona) casillas.apuntar(zona.clave, base, porCasilla(msg.mapa, 0, msg.mapa.length))
+          new WebAssembly.Instance(modulo, { env: { ...env, base } })
+          ponerEnMapa(m, msg.mapa.map(([a, k]) => [a, base + k] as [number, number]))
+          for (const t of tramos) m._gc_tr_region(t.dir, t.tam, 3)
+          soltar()
+          if (zona?.tramos) zona.tramos.push(...tramos)
+          else if (!zona) this.vigilar(tramos)
+          this.enviar({ tipo: 'instalado', clave: msg.clave, base })
+          this.medidas.nuevas += msg.funciones
+          this.medidas.lotesNuevas++
+          if (this.medidas.lotesNuevas <= MAX_AVISOS_NUEVAS || msg.desdeCache)
+            this.opciones.alAviso?.('funciones nuevas', { trZona: msg.zona, trNuevas: msg.funciones, trNuevasKb: msg.kb, trNuevasMs: msg.ms, trNuevasMsPoner: Math.round(performance.now() - t0), ...(msg.desdeCache ? { trCache: 1 } : {}) })
+        } catch (e) {
+          for (const pc of msg.pcs) if (this.pedidas.delete(pc)) this.imposibles.add(pc)
+          this.enviar({ tipo: 'quitar', claves: [msg.clave] })
+          this.opciones.alAviso?.('funciones nuevas sin poner', { trError: e instanceof Error ? e.message : String(e) })
+        }
+        return
+      }
       case 'noEnCache':
         // Visto por primera vez y sin traducir antes: se pedirá en la revisión siguiente si no cambia
         if (this.enCurso?.clave === msg.clave) this.enCurso = null
@@ -489,7 +651,19 @@ export class TraductorAparte {
     const claves = new Map(lista.map((x) => [claveModulo(x), x]))
     const quitar = new Set<string>()
     for (const t of this.modulos) {
-      const sigue = claves.has(t.clave) && t.textos.every((x) => m._gc_tr_region(x.dir, x.tam, 2) === 1) && !textoCambiado(m, t)
+      const puesto = t.textos.every((x) => m._gc_tr_region(x.dir, x.tam, 2) === 1)
+      const malas = puesto && t.tramos ? this.sueltoCambiado(t, t.tramos) : []
+      const cambiado = puesto && (t.tramos ? malas.length > 0 : claves.has(t.clave) && textoCambiado(m, t))
+      // Lo que cambia de un trozo suelto sin que el juego vacíe la caché de instrucciones no era código: la próxima vez, sin
+      // eso. Si la vacía, hay código nuevo y se vuelve a mirar todo
+      // (o si cambia casi todo: se ha cargado un estado). Y si no para de cambiar, se deja
+      if (malas.length && t.tramos) {
+        const pocas = malas.length <= 3 || malas.length * 4 < t.tramos.length
+        this.sueltosMal.set(t.id, (this.sueltosMal.get(t.id) ?? 0) + (pocas ? 1 : 0.2))
+        if (pocas) this.tapadosSueltos.set(t.id, [...(this.tapadosSueltos.get(t.id) ?? []), ...malas])
+        else this.tapadosSueltos.delete(t.id)
+      } else if (t.tramos && !puesto) this.tapadosSueltos.delete(t.id)
+      const sigue = puesto && !cambiado && (!!t.tramos || claves.has(t.clave))
       if (!sigue) quitar.add(t.clave)
     }
     for (let cambio = true; cambio; ) {
@@ -501,6 +675,7 @@ export class TraductorAparte {
         if (!quitar.has(t.clave)) continue
         for (const x of t.textos) m._gc_tr_region(x.dir, x.tam, 0)
         this.casillas?.soltar(m, t.clave)
+        this.olvidarPedidas(t.textos)
         r.quitados.push(t.id)
         this.medidas.quitados++
       }
@@ -533,6 +708,24 @@ export class TraductorAparte {
     }
     for (const k of [...this.pendientes.keys()]) if (!claves.has(k)) this.pendientes.delete(k)
     return r
+  }
+
+  /** Los tramos del trozo suelto que han cambiado desde que se copió */
+  private sueltoCambiado(t: ModuloPuesto, tramos: Tramo[]): Tramo[] {
+    const malas: Tramo[] = []
+    const copia = t.copias[0]
+    const lo = t.textos[0].dir
+    const v = new Uint32Array(this.m.HEAPU8.buffer, this.m.HEAPU8.byteOffset + (this.m._gc_tr_ram() >>> 0) + (lo & 0x01ffffff), copia.length)
+    for (const x of tramos) {
+      // Las funciones de fuera del trozo (del ejecutable, que solo llama él) no son suyas
+      if (x.dir < lo || x.dir + x.tam > lo + t.textos[0].tam) continue
+      for (let i = (x.dir - lo) >>> 2, fin = (x.dir + x.tam - lo) >>> 2; i < fin; i++)
+        if (v[i] !== copia[i]) {
+          malas.push(x)
+          break
+        }
+    }
+    return malas
   }
 
   /** Pide un módulo al hilo: de la caché o, si no está (y no es `soloCache`), traducido */
@@ -595,6 +788,11 @@ export class TraductorAparte {
       e.loteEntradas = 0
       e.msLotes = 0
     }
+    if (e.nuevas) {
+      r.trNuevas = e.nuevas
+      r.trLotesNuevas = e.lotesNuevas
+    }
+    if (e.sueltos) r.trSueltos = `${this.modulos.filter((x) => x.tramos).length} de ${e.sueltos}`
     if (e.reanudaciones) {
       r.trReanudaciones = e.reanudaciones
       r.trEntradasReanudacion = e.entradasReanudacion

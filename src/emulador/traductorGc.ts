@@ -39,6 +39,10 @@ export interface ModuloConTraductor {
   _gc_tr_mapa(): number
   _gc_tr_pagina(direccion: number): number
   _gc_tr_region(lo: number, len: number, que: number): number
+  /** Si el código traducido está en uso: Dolphin lo apaga si el juego lo cambia */
+  _gc_tr_activo(): number
+  /** El código traducido del ejecutable, en tramos: lo que se vigila por si el juego lo cambia (v0.113.0) */
+  _gc_tr_codigo?(tramos: number, n: number): void
   _gc_tr_spr(): number
   _gc_tr_excepciones(): number
   _gc_tr_funciones(salida: number): void
@@ -63,6 +67,8 @@ interface Traduccion {
   /** [dirección, casilla de la tabla] de cada función */
   mapa: [number, number][]
   nTabla: number
+  /** Sus funciones (las de `base.an` llevan también las de fuera) */
+  analisis: { funciones: Map<number, { min: number; max: number }> }
   base: { an: { funcionDe(a: number): unknown; funciones: { get(a: number): { min: number; max: number } | undefined } } }
 }
 /** Lo que lee el analizador: el código y los datos de un programa */
@@ -84,7 +90,8 @@ interface ReanudacionTr {
 }
 export interface Traductor {
   gen: { M: Record<string, number>; ponerBases(b: { ram: number; estado: number; mapa: number; spr: number; exc: number; l1?: number; l1tam?: number; fifoPtr?: number; fifoBase?: number; reloj?: number; compartida?: boolean }): void }
-  entorno: { imagen(dol: Uint8Array): ImagenPpc }
+  /** `esCodigo` separa las páginas de datos que haya dentro de las secciones de texto (v0.113.0) */
+  entorno: { imagen(dol: Uint8Array, esCodigo?: typeof pareceCodigo): ImagenPpc }
   traductor: {
     traducir(img: ImagenPpc, opciones: Record<string, unknown>): Traduccion
     continuacion(tr: Traduccion, pc: number): ContinuacionTr | null
@@ -145,10 +152,60 @@ export function dolEnRam(m: ModuloDol): boolean {
   return hay && igual && alguna
 }
 
+/** Páginas de 4 KB: el tamaño con el que se separan el código y los datos (v0.113.0) */
+const PAGINA = 4096
+
+/**
+ * ¿Esa página es código? (v0.113.0). Un ejecutable puede llevar datos dentro de sus secciones de texto (Mario Power
+ * Tennis), y el código que carga el propio juego no dice dónde acaba. Se cuentan las vueltas (blr) y los saltos que caen
+ * en código: en los datos casi no hay palabras así. `leer`, la palabra de una dirección; `enTexto`, dónde puede caer un salto
+ */
+export function pareceCodigo(leer: (a: number) => number, dir: number, fin: number, enTexto: (a: number) => boolean): boolean {
+  let saltos = 0
+  let raras = 0
+  let palabras = 0
+  for (let a = dir; a + 4 <= fin; a += 4) {
+    const w = leer(a) >>> 0
+    if (w === 0) continue
+    palabras++
+    const op = w >>> 26
+    if (w === 0x4e800020) saltos++
+    else if (op === 18) {
+      const d = ((w & 0x03fffffc) << 6) >> 6
+      if (enTexto((w & 2 ? d : a + d) >>> 0)) saltos++
+      else raras++
+    } else if (op === 0 || op === 1 || op === 2 || op === 5 || op === 6 || op === 9 || op === 22 || op === 30 || op === 58 || op === 62) raras++
+  }
+  // Un salto cada 256 instrucciones como poco (una función larga y seguida) y casi ninguna palabra que no sea del procesador
+  return palabras >= 16 && saltos * 256 >= palabras && saltos >= Math.min(2, palabras >> 6) && raras * 25 <= palabras
+}
+
+/** ¿Acaba ahí una función? (la palabra de antes de un principio): blr, bctr, rfi, un salto sin vuelta o un hueco */
+const acaba = (w: number) => w === 0 || w === 0x4e800020 || w === 0x4e800420 || w === 0x4c000064 || (w >>> 26 === 18 && !(w & 1))
+
+/** El principio de la función donde está `pc`: hacia atrás, el primer prólogo detrás de un final; si no, `pc` */
+export function inicioDeFuncion(leer: (a: number) => number | null, textos: { dir: number; tam: number }[], pc: number): number {
+  const enAlguno = (a: number) => textos.some((t) => a >= t.dir && a - t.dir < t.tam)
+  for (let k = 0, a = pc; k < 4096; k++, a -= 4) {
+    const w = leer(a)
+    if (w === null || !enAlguno(a)) break
+    // stwu r1 o mflr r0; la propia dirección, si va detrás de un final, también puede ser una función sin prólogo
+    const prologo = w >>> 16 === 0x9421 || w === 0x7c0802a6
+    if (!prologo && k > 0) continue
+    if (!enAlguno(a - 4) || acaba((leer(a - 4) ?? 0) >>> 0)) return a >>> 0
+  }
+  return pc >>> 0
+}
+
 /** Cómo se parece el código de la memoria al del ejecutable del disco (v0.81.16) */
 export interface ComparacionDol {
-  /** Bytes de texto del ejecutable */
+  /** Bytes de código del ejecutable que están en la memoria, iguales o cambiados (desde la v0.113.0, sin los datos) */
   bytes: number
+  /** De esos, los de las páginas que están tal cual, y todo el código que lleva el ejecutable (v0.113.0) */
+  iguales: number
+  codigo: number
+  /** Páginas de código del ejecutable que en la memoria ya son datos: el juego las ha usado para otra cosa (v0.113.0) */
+  tapadas: number
   /** Palabras de 4 bytes distintas en la memoria */
   distintas: number
   /** Primera dirección distinta (0 si no hay ninguna) */
@@ -188,32 +245,171 @@ function seccionesTexto(m: ModuloDol, alHacer: (f: number, o: number, tam: numbe
  */
 export function compararDol(m: ModuloDol): ComparacionDol | null {
   const h = m.HEAPU8
-  const c: ComparacionDol = { bytes: 0, distintas: 0, primera: 0, secciones: 0, ceros: 0, firma: 0x811c9dc5 }
-  const hay = seccionesTexto(m, (f, o, tam, dir) => {
-    let distintas = 0
-    for (let i = 0; i + 3 < tam; i += 4) {
-      const a = h[f + i] | (h[f + i + 1] << 8) | (h[f + i + 2] << 16) | (h[f + i + 3] << 24)
-      c.firma = Math.imul(c.firma ^ a, 0x01000193) >>> 0
-      if (a !== (h[o + i] | (h[o + i + 1] << 8) | (h[o + i + 2] << 16) | (h[o + i + 3] << 24))) {
-        if (!c.distintas && !distintas) c.primera = (dir + i) >>> 0
-        if (!a) c.ceros++
-        distintas++
-      }
+  const c: ComparacionDol = { bytes: 0, iguales: 0, codigo: 0, tapadas: 0, distintas: 0, primera: 0, secciones: 0, ceros: 0, firma: 0x811c9dc5 }
+  let ultima = -1
+  const hay = paginasTexto(m, (p) => {
+    if (p.enDisco) c.codigo += p.tam
+    if (!p.enRam) {
+      if (p.enDisco) c.tapadas++
+      return
     }
-    c.bytes += tam
-    c.distintas += distintas
-    if (distintas) c.secciones++
+    // Donde el disco tiene datos y la memoria código, lo ha puesto el juego: se traduce, pero no dice si el ejecutable está
+    if (!p.enDisco) return
+    c.bytes += p.tam
+    if (p.igual) c.iguales += p.tam
+    for (let i = 0; i + 3 < p.tam; i += 4) {
+      const a = h[p.f + i] | (h[p.f + i + 1] << 8) | (h[p.f + i + 2] << 16) | (h[p.f + i + 3] << 24)
+      c.firma = Math.imul(c.firma ^ a, 0x01000193) >>> 0
+      if (p.igual || a === (h[p.o + i] | (h[p.o + i + 1] << 8) | (h[p.o + i + 2] << 16) | (h[p.o + i + 3] << 24))) continue
+      if (!c.distintas) c.primera = (p.dir + i) >>> 0
+      if (!a) c.ceros++
+      if (ultima !== p.seccion) {
+        ultima = p.seccion
+        c.secciones++
+      }
+      c.distintas++
+    }
   })
   return hay ? c : null
 }
 
-/**
- * Pone en el ejecutable del disco (la copia que se traduce y con la que Dolphin compara cada 60 campos) el
- * texto que el juego tiene en la memoria (v0.81.16)
- */
-export function adoptarTextoDeRam(m: ModuloDol): void {
+/** Lo más que puede cambiar un juego de su propio código para seguir siendo el del disco (de cada 100 palabras) */
+const MAX_CAMBIADO = 10
+/** Lo menos que tiene que estar tal cual del código del ejecutable (de cada 100 bytes): el resto puede haberlo movido o tapado */
+const MIN_IGUAL = 25
+
+/** ¿Está el ejecutable del disco en la memoria, aunque el juego haya cambiado, movido o tapado parte? (v0.113.0) */
+export function dolReconocible(c: ComparacionDol): boolean {
+  return c.iguales > 0 && c.distintas * 4 * 100 <= c.bytes * MAX_CAMBIADO && c.iguales * 100 >= c.codigo * MIN_IGUAL
+}
+
+interface PaginaTexto {
+  /** Dónde está en la memoria y en el ejecutable (`HEAPU8`) */
+  f: number
+  o: number
+  tam: number
+  dir: number
+  seccion: number
+  igual: boolean
+  /** Si es código en el disco y en la memoria */
+  enDisco: boolean
+  enRam: boolean
+}
+
+/** Las secciones de texto del DOL, página a página, y si cada una es código en el disco y en la memoria (v0.113.0) */
+function paginasTexto(m: ModuloDol, alHacer: (p: PaginaTexto) => void): boolean {
   const h = m.HEAPU8
-  seccionesTexto(m, (f, o, tam) => h.copyWithin(o, f, f + tam))
+  const textos: { dir: number; tam: number }[] = []
+  seccionesTexto(m, (_f, _o, tam, dir) => textos.push({ dir: dir >>> 0, tam }))
+  const enTexto = (a: number) => textos.some((t) => a >= t.dir && a < t.dir + t.tam)
+  let seccion = -1
+  return seccionesTexto(m, (f, o, tam, dir) => {
+    dir >>>= 0
+    seccion++
+    for (let i = 0; i < tam; ) {
+      const n = Math.min(PAGINA - ((dir + i) & (PAGINA - 1)), tam - i)
+      const esCodigo = (base: number) =>
+        pareceCodigo(
+          (a) => {
+            const p = base + (a - dir)
+            return (h[p] << 24) | (h[p + 1] << 16) | (h[p + 2] << 8) | h[p + 3]
+          },
+          dir + i,
+          dir + i + n,
+          enTexto,
+        )
+      let igual = true
+      for (let k = 0; k < n && igual; k++) igual = h[f + i + k] === h[o + i + k]
+      // Una sección de menos de una página no da para saberlo: código
+      const enDisco = tam < PAGINA || esCodigo(o)
+      alHacer({ f: f + i, o: o + i, tam: n, dir: dir + i, seccion, igual, enDisco, enRam: tam < PAGINA || (igual ? enDisco : esCodigo(f)) })
+      i += n
+    }
+  })
+}
+
+/** Lo que tiene que cambiar una página que no es código en la memoria para darla por perdida (de cada 100 palabras) */
+const MIN_TAPADA = 25
+/** De una página así se conservan los trozos que siguen en la memoria: su principio puede ser el final del código */
+const LINEA_TAPADA = 64
+
+/** Un trozo de la memoria de la consola: dirección y bytes */
+export interface Tramo {
+  dir: number
+  tam: number
+}
+
+/**
+ * Pone en el ejecutable del disco (la copia que se traduce y con la que Dolphin compara cada 60 campos) el código que el
+ * juego tiene en la memoria (v0.81.16). Los datos de sus secciones de texto se quedan como en el disco (v0.113.0): cambian
+ * en cada partida, y con ellos la clave de la traducción guardada. Y lo que el juego ha tapado con otra cosa, a cero, que no
+ * es una instrucción: si algo llega a llamarlo, lo hace Dolphin. `tapados`, lo que hay que quitar aunque parezca código
+ */
+export function adoptarTextoDeRam(m: ModuloDol, tapados: Tramo[] = []): void {
+  const h = m.HEAPU8
+  // Primero se mira todo y después se cambia: decidir si una página es código no debe depender de lo ya copiado
+  const paginas: PaginaTexto[] = []
+  paginasTexto(m, (p) => {
+    if (!p.igual) paginas.push(p)
+  })
+  for (const p of paginas) {
+    if (p.enRam) {
+      h.copyWithin(p.o, p.f, p.f + p.tam)
+      continue
+    }
+    const igualDe = (i: number, n: number) => {
+      for (let k = i; k < i + n; k++) if (h[p.f + k] !== h[p.o + k]) return false
+      return true
+    }
+    let distintas = 0
+    for (let i = 0; i + 3 < p.tam; i += 4) if (!igualDe(i, 4)) distintas++
+    if (!p.enDisco && distintas * 4 * 100 < p.tam * MIN_TAPADA) continue
+    for (let i = 0; i < p.tam; i += LINEA_TAPADA) {
+      const n = Math.min(LINEA_TAPADA, p.tam - i)
+      if (!igualDe(i, n)) h.fill(0, p.o + i, p.o + i + n)
+    }
+  }
+  porTramos(m, tapados, (_f, o, tam) => h.fill(0, o, o + tam))
+}
+
+/** Cada tramo que cae en una sección de texto del ejecutable, con su sitio en la memoria y en el ejecutable */
+function porTramos(m: ModuloDol, tramos: Tramo[], alHacer: (f: number, o: number, tam: number, t: Tramo) => void): void {
+  if (!tramos.length) return
+  seccionesTexto(m, (f, o, tam, dir) => {
+    dir >>>= 0
+    for (const t of tramos) if (t.dir >= dir && t.dir + t.tam <= dir + tam) alHacer(f + (t.dir - dir), o + (t.dir - dir), t.tam, t)
+  })
+}
+
+/** Los tramos del ejecutable que no están en la memoria como en su copia (v0.113.0) */
+export function tramosDistintos(m: ModuloDol, tramos: Tramo[]): Tramo[] {
+  const h = m.HEAPU8
+  const r: Tramo[] = []
+  porTramos(m, tramos, (f, o, tam, t) => {
+    for (let i = 0; i < tam; i++)
+      if (h[f + i] !== h[o + i]) {
+        r.push(t)
+        return
+      }
+  })
+  return r
+}
+
+/** El código de cada función traducida (v0.113.0): lo que hay que vigilar por si el juego lo cambia */
+export function tramosDe(tr: Pick<Traduccion, 'analisis'>): Tramo[] {
+  const r: Tramo[] = []
+  for (const f of tr.analisis.funciones.values()) if (f.max > f.min) r.push({ dir: f.min >>> 0, tam: f.max - f.min })
+  return r.sort((a, b) => a.dir - b.dir)
+}
+
+/** Dice a Dolphin qué código del ejecutable está traducido: solo eso se compara con la memoria (v0.113.0) */
+export function vigilarCodigo(m: ModuloConTraductor, tramos: Tramo[]): void {
+  if (!m._gc_tr_codigo || !tramos.length) return
+  const p = m._malloc(tramos.length * 8)
+  if (!p) return
+  m.HEAPU32.set(tramos.flatMap((t) => [t.dir, t.tam]), p >>> 2)
+  m._gc_tr_codigo(p, tramos.length)
+  m._free(p)
 }
 
 /**
@@ -239,7 +435,7 @@ export function prepararTraductor(m: ModuloConTraductor, GC: Traductor, opciones
   if (n < 0x100) throw new Error('el disco no tiene ejecutable que traducir')
   const p = m._gc_dol() >>> 0
   const dol = m.HEAPU8.slice(p, p + n)
-  const img = GC.entorno.imagen(dol)
+  const img = GC.entorno.imagen(dol, pareceCodigo)
   let lo = 0xffffffff
   let hi = 0
   for (const s of img.textos) {
@@ -327,6 +523,7 @@ export function activarTraductor(m: ModuloConTraductor, GC: Traductor, opciones:
   const tabla = x.tabla as WebAssembly.Table
   ponerEnMapa(m, tr.mapa)
   tr.mapa = []
+  vigilarCodigo(m, tramosDe(tr))
   const estado: EstadoTr = {
     GC,
     // Los módulos y las continuaciones llaman al hardware por las ayudas del principal, si las tiene (v0.81.13)

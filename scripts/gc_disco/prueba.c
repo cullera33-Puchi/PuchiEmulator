@@ -477,6 +477,27 @@ static void copia_con_paleta(int x, int y, int an, int al)
     tev_color();
 }
 
+/* Alfa de destino constante a 0 (v0.113.0). Mario Golf borra así el alfa de donde luego pone a Mario, y lo dibuja
+ * contando con ese alfa. Aquí: un cuadrado rojo con alfa 1, encima uno verde mezclado por su alfa que deja 0 en el de
+ * la imagen, y encima uno rojo que solo se ve donde el alfa de la imagen no es 0. Bien hecho, verde; si el alfa
+ * constante se pierde y queda el del dibujo, rojo. */
+#define BP_ALFA_DESTINO 0x42
+static void alfa_de_destino(int x, int y, int an, int al)
+{
+    const uint32_t escribe = (1u << 3) | (1u << 4);
+    tev_color();
+    bp(BP_CONTROL_PE, 1); /* RGBA6 y Z24: la imagen tiene alfa */
+    cuadro(x, y, an, al, RGB(255, 0, 0));
+    bp(BP_ALFA_DESTINO, 1u << 8);
+    bp(BP_MEZCLA, 1u | escribe | (5u << 5) | (4u << 8)); /* alfa del dibujo y su contrario */
+    cuadro(x, y, an, al, RGB(0, 255, 0));
+    bp(BP_ALFA_DESTINO, 0);
+    bp(BP_MEZCLA, 1u | escribe | (7u << 5) | (6u << 8)); /* alfa de la imagen y su contrario */
+    cuadro(x, y, an, al, RGB(255, 0, 0));
+    bp(BP_MEZCLA, escribe);
+    bp(BP_CONTROL_PE, 0);
+}
+
 /* Cuadrado con un color a la izquierda y otro a la derecha */
 static void degradado(int x, int y, int an, int al, uint32_t izq, uint32_t der)
 {
@@ -1244,6 +1265,8 @@ void principal(void)
         profundidad(608, 40, 24, 80, C_VERDE, C_ROJO);
         /* Copia del EFB con paleta: verde si va bien */
         copia_con_paleta(608, 140, 24, 60);
+        /* Alfa de destino constante a 0: verde si va bien */
+        alfa_de_destino(612, 210, 24, 60);
 
         /* Copia al XFB, borrado y testigo */
         xfb = (xfb == XFB0_FIS) ? XFB1_FIS : XFB0_FIS;

@@ -814,6 +814,37 @@ test('juego que parece parado: no se guarda el punto donde se dejó; registro de
   expect(registro).toContain('Punto donde se dejó sin guardar: el juego parecía parado')
 })
 
+test('el punto donde se dejó no avanza: ofrece empezar desde el principio (v0.113.0)', async ({ page }) => {
+  test.setTimeout(60_000)
+  await page.goto('/')
+  await anadir(page, 'prueba.gba')
+  await page.getByRole('button', { name: /prueba.*Game Boy Advance/i }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden()
+  await expect.poll(() => colorCentral(page)).toEqual([0, 0, 255])
+  await page.waitForTimeout(1500)
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: 'Salir a la biblioteca' }).click()
+  await page.getByRole('button', { name: /Opciones de/ }).click()
+  await page.getByRole('button', { name: 'Seguir donde lo dejé' }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden()
+  // B no cambia nada en la ROM de prueba: como un juego que se guardó ya parado
+  const aviso = page.getByText('El juego no avanza desde donde lo dejaste')
+  for (let i = 0; i < 4; i++) {
+    await page.keyboard.down('KeyZ')
+    await page.waitForTimeout(150)
+    await page.keyboard.up('KeyZ')
+    await page.waitForTimeout(150)
+  }
+  await expect(aviso).toBeVisible({ timeout: 20_000 })
+  await page.getByRole('button', { name: 'Empezar desde el principio' }).click()
+  await expect(aviso).toBeHidden()
+  await expect(page.getByText('Cargando…')).toBeHidden()
+  await expect.poll(() => colorCentral(page)).toEqual([0, 0, 255])
+  const abiertos = await page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Juego abierto').map((e) => e.x ?? ''))
+  expect(abiertos.at(-2)).toContain('"reanudar":true')
+  expect(abiertos.at(-1)).toContain('"reanudar":false')
+})
+
 test('buscar actualización en Ajustes, Acerca de (v0.45.0)', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('button', { name: 'Ajustes', exact: true }).click()
@@ -7127,9 +7158,10 @@ test('GameCube con Dolphin: abre el disco de prueba, mando de GameCube, estados 
   // Profundidad (v0.81.10, el de la derecha): verde cercano y rojo lejano encima; con la profundidad al revés salía
   // rojo. Con los sombreadores sin parar el juego (v0.81.17), cada parte sale en la imagen en que su combinación
   // está lista: se espera a todas. Copia con paleta (v0.81.19, debajo): una copia del EFB leída como C8 con su
-  // paleta, verde; sin la paleta en una textura 2D (WebGL 2 no tiene búferes de texturas) salía rojo
-  const imagen = async () => [cerca(await punto(80, 80), [220, 41, 40]), cerca(await punto(180, 80), [40, 200, 41]), cerca(await punto(480, 80), [0, 254, 255]), cerca(await punto(620, 80), [40, 200, 40]), cerca(await punto(620, 170), [0, 255, 0])]
-  await expect.poll(imagen, { timeout: 60_000 }).toEqual([true, true, true, true, true])
+  // paleta, verde; sin la paleta en una textura 2D (WebGL 2 no tiene búferes de texturas) salía rojo. Alfa de destino
+  // constante a 0 (v0.113.0, debajo): verde; se perdía y salía rojo, y en Mario Golf, Mario en negro
+  const imagen = async () => [cerca(await punto(80, 80), [220, 41, 40]), cerca(await punto(180, 80), [40, 200, 41]), cerca(await punto(480, 80), [0, 254, 255]), cerca(await punto(620, 80), [40, 200, 40]), cerca(await punto(620, 170), [0, 255, 0]), cerca(await punto(624, 240), [0, 255, 0])]
+  await expect.poll(imagen, { timeout: 60_000 }).toEqual([true, true, true, true, true, true])
   // A pulsada: su indicador se enciende
   expect(cerca(await punto(60, 240), [64, 64, 64])).toBe(true)
   await pulsar(page, 'A', 100)

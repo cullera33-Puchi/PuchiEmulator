@@ -18,9 +18,19 @@ export interface TandaImagenes {
 
 /** Con más, no llega: hay que contar con los ratos cargados */
 const LLENO = 0.88
+/** Con esto no hay duda; por debajo, dos tandas seguidas: un parón suelto (al girar el iPhone) no cuenta (v0.113.0) */
+const DESBORDADO = 1.25
 /** Lo que se calcula que ocuparía con una imagen más a menudo, para volver a hacerlas */
-const HOLGADO = 0.7
+const HOLGADO = 0.8
 const TANDAS_HOLGADAS = 4
+const MAX_HOLGADAS = 32
+/**
+ * Parte del trabajo que no depende de las imágenes: el juego, el sonido. En Los Simpson, en el iPhone, hacer una por pantalla
+ * ocupaba el 56 % y una cada dos el 41 %; contando con que costaba el doble, se quedaba a la mitad con tiempo de sobra (v0.113.0)
+ */
+const FIJO = 0.4
+/** Si al volver a hacerlas no se llega en este tiempo, la próxima vez se espera el doble */
+const TANDAS_PRUEBA = 6
 /** Imágenes de más, por imagen, con las que se sabe que no espera a la pantalla. Una suelta puede ser de un cambio de escena */
 const REPETIDAS = 0.2
 const TANDAS_REPETIDAS = 3
@@ -31,6 +41,9 @@ export class PasoImagenes {
   suelto = false
   private repetidas = 0
   private holgadas = 0
+  private llenas = 0
+  private esperar = TANDAS_HOLGADAS
+  private desdeSubir = Infinity
   private maximo: number
 
   /** Con un máximo de 1 se hacen todas las que se ven */
@@ -46,15 +59,31 @@ export class PasoImagenes {
       if (!this.suelto) return this.paso
       return (this.paso = 1)
     }
+    this.desdeSubir++
     if (t.carga > LLENO) {
       this.holgadas = 0
-      if (this.paso < this.maximo) this.paso++
-    } else if (this.paso > 1 && (t.carga * this.paso) / (this.paso - 1) < HOLGADO) {
-      if (++this.holgadas >= TANDAS_HOLGADAS) {
+      if (++this.llenas < 2 && t.carga < DESBORDADO) return this.paso
+      this.llenas = 0
+      if (this.paso < this.maximo) {
+        this.paso++
+        if (this.desdeSubir <= TANDAS_PRUEBA) this.esperar = Math.min(MAX_HOLGADAS, this.esperar * 2)
+        this.desdeSubir = Infinity
+      }
+      return this.paso
+    }
+    this.llenas = 0
+    if (this.paso > 1 && t.carga * (FIJO + ((1 - FIJO) * this.paso) / (this.paso - 1)) < HOLGADO) {
+      if (++this.holgadas >= this.esperar) {
         this.holgadas = 0
         this.paso--
+        this.desdeSubir = 0
       }
     } else this.holgadas = 0
+    // Un buen rato sin problemas: se vuelve a probar pronto
+    if (this.desdeSubir > MAX_HOLGADAS && this.desdeSubir !== Infinity) {
+      this.esperar = TANDAS_HOLGADAS
+      this.desdeSubir = Infinity
+    }
     return this.paso
   }
 }

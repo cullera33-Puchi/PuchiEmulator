@@ -43,6 +43,7 @@
     pasar(o, r) { this.w0 = (this.w0 & o.w0) | r.w0 | FIJAS; this.w1 = (this.w1 & o.w1) | r.w1; this.w2 = (this.w2 & o.w2) | r.w2; this.w3 = (this.w3 & o.w3) | r.w3; return this; }
     // this = (this sin e) o r
     antes(r, e) { this.w0 = (this.w0 & ~e.w0) | r.w0 | FIJAS; this.w1 = (this.w1 & ~e.w1) | r.w1; this.w2 = (this.w2 & ~e.w2) | r.w2; this.w3 = (this.w3 & ~e.w3) | r.w3; return this; }
+    alguno(o) { return ((this.w0 & o.w0) | (this.w1 & o.w1) | (this.w2 & o.w2) | (this.w3 & o.w3)) !== 0; }
     igual(o) { return this.w0 === o.w0 && this.w1 === o.w1 && this.w2 === o.w2 && this.w3 === o.w3; }
     poner(o) { this.w0 = o.w0; this.w1 = o.w1; this.w2 = o.w2; this.w3 = o.w3; return this; }
     todas() { this.w0 = this.w1 = this.w2 = this.w3 = -1; return this; }
@@ -61,6 +62,8 @@
     const todosTextos = img.otrosTextos ? [...img.textos, ...img.otrosTextos] : img.textos;
     const enTexto = (a) => { a >>>= 0; for (const s of todosTextos) if (a >= s.dir && a < s.dir + s.tam) return true; return false; };
     const ext = opciones.externas || null;
+    // Funciones nuevas del mismo código que ya se tradujo (v0.113.0): las conocidas también son frontera dentro de sus textos
+    const dentroExt = !!(opciones.modulo && opciones.modulo.mismoCodigo);
     // Sin caché: guardar cada instrucción decodificada costaba más de 100 MB con programas grandes.
     const dec = (a) => { const w = img.leer32(a); return decodificar(w === null ? 0 : w, a); };
 
@@ -110,7 +113,7 @@
         for (;;) {
           const o = off(a);
           if (visit.has(o)) break;
-          if (a !== inicio && (E.has(a) || (ext && (a < tLo || a >= tHi) && ext(a))) && !cadena(a)) { lideres.add(o); break; }   // otra función: llamada de cola
+          if (a !== inicio && (E.has(a) || (ext && (dentroExt || a < tLo || a >= tHi) && ext(a))) && !cadena(a)) { lideres.add(o); break; }   // otra función: llamada de cola
           if (!enTexto(a)) break;                                    // fuera del código
           const d = dec(a); visit.set(o, d);
           const cl = claseFlujo(d);
@@ -335,9 +338,13 @@
       // ¿Lee el FPSCR (mcrfs o mffs)? Entonces sus instrucciones de coma flotante ponen FPRF (generador)
       // Un mffs que solo guarda el FPSCR para devolverlo después con mtfsf (floor de F-Zero GX) no lee FPRF.
       let fprf = false, conMffs = false, conMtfsf = false;
+      // Si ni la primera palabra es una instrucción, no hay función: su tramo, vacío (v0.113.0)
+      if (fn.bloques[0].instrs[0].n === '?') max = e;
       for (const b of fn.bloques) {
         if (b.inicio < min) min = b.inicio;
-        if (b.fin > max) max = b.fin;
+        // Una palabra que no es del procesador no es suya (v0.113.0: lo que se vigila por si el juego lo cambia)
+        const fin = b.term.tipo === 'error' && b.term.d.n === '?' ? b.fin - 4 : b.fin;
+        if (fin > max) max = fin;
         for (const d of b.instrs) {
           const cl = claseFlujo(d);
           if (cl === 'llamada' || cl === 'condll') { escribe.add(S.LR); if (cl === 'llamada' || d.destino !== d.pc + 4) callees.add(d.destino); continue; }
@@ -421,7 +428,7 @@
 
     // El cuerpo de la función que empieza en a (para ponerlo en línea), o null
     const cuerpo = (a) => { const f = funciones.get(a >>> 0); return f ? materializar(f) : null; };
-    return { funciones, rondas, materializar, cuerpo, funcionDe, enTexto, usos, fugas: entre.fugas };
+    return { funciones, rondas, materializar, cuerpo, funcionDe, enTexto, usos, fugas: entre.fugas, aMano: entre.cuantasAMano };
   }
 
   // Lo que lee un salto condicional
@@ -450,11 +457,25 @@
   // Una función, apuntada por bloques: [marcas (1 vuelve, 2 sale a no se sabe dónde), n.º de siguientes, siguientes..., n.º de
   // saltos a otra función, funciones..., n.º de tramos, y del último tramo al primero: lo que lee (4), lo que deja
   // pasar (4) y la llamada que lo precede]
+  // Las rutinas escritas a mano no siguen la norma (v0.113.0): la que transforma los vértices en Mario Golf deja la matriz en
+  // f0 a f7 y su dirección en r17, y a la siguiente llamada con la misma no la vuelve a leer. Si quien la llama se tradujo en
+  // otra tanda, a su vuelta se daban por muertos y salían vértices perdidos. Se reconocen porque, sin marco en la pila,
+  // cambian registros que se conservan o usan las instrucciones emparejadas, o porque leen registros que nadie les
+  // puede pasar: dejan en la memoria todo lo que cambian
+  let SE_CONSERVAN = null, NADIE_PASA = null;
+  const apano = () => {
+    const S = G.gen.S; SE_CONSERVAN = new Bits(); NADIE_PASA = new Bits();
+    for (let r = 14; r < 32; r++) SE_CONSERVAN.add(r).add(S.F0 + r).add(S.F1 + r);
+    for (const r of [0, 9, 10, 11, 12, 13]) NADIE_PASA.add(S.F0 + r).add(S.F1 + r);
+    NADIE_PASA.add(S.CTR);
+  };
+  const EMPAREJADA = /^psq?_/;
   class Entre {
-    constructor(ext) { this.ext = ext; this.num = new Map(); this.fns = []; this.dir = []; this.fugas = 0; }
+    constructor(ext) { this.ext = ext; this.num = new Map(); this.fns = []; this.dir = []; this.fugas = 0; this.aMano = new Set(); this.cuantasAMano = 0; if (!SE_CONSERVAN) apano(); }
     numero(a) { let k = this.num.get(a); if (k === undefined) { k = this.dir.length; this.num.set(a, k); this.dir.push(a); } return k; }
     apuntar(fn, usosDe, esFuncion) {
       const S = G.gen.S, s = [], conocida = (a) => esFuncion(a) || !!(this.ext && this.ext(a));
+      let marco = false, rara = false;
       for (const b of fn.bloques) {
         const t = b.term;
         let marcas = t.tipo === 'ret' || t.tipo === 'retcond' ? 1 : 0;
@@ -478,11 +499,16 @@
           if (cl === 'llamada' || (cl === 'condll' && d.destino !== d.pc + 4)) cierra(conocida(d.destino) ? this.numero(d.destino >>> 0) : DESCONOCIDA);
           else if (cl === 'condll') { l.quitar(S.LR); p.quitar(S.LR); }
           else if (cl === 'ctrll' || cl === 'retll') { cierra(DESCONOCIDA); l.add(cl === 'ctrll' ? S.CTR : S.LR); }
-          else if (!cl) { const u = usosDe(d); l.antes(u.l, u.e); p.w0 &= ~u.e.w0; p.w1 &= ~u.e.w1; p.w2 &= ~u.e.w2; p.w3 &= ~u.e.w3; }
+          else if (!cl) {
+            const u = usosDe(d); l.antes(u.l, u.e);
+            if (u.e.w0 & 2) marco = true;
+            if (!rara && (EMPAREJADA.test(d.n) || u.e.alguno(SE_CONSERVAN))) rara = true;
+            p.w0 &= ~u.e.w0; p.w1 &= ~u.e.w1; p.w2 &= ~u.e.w2; p.w3 &= ~u.e.w3; }
         }
         cierra(NINGUNA);
         s[iseg] = n;
       }
+      if (rara && !marco) this.aMano.add(this.numero(fn.inicio >>> 0));
       this.fns.push([this.numero(fn.inicio >>> 0), fn.bloques.length, Int32Array.from(s)]);
     }
     resolver(funciones, exacta) {
@@ -568,6 +594,13 @@
         evaluar(k, LE, entrada, -1, -1, -1, -1, null); c = guarda(T, k) || c;
         if (c) for (const g of llamadores[k]) otra(g);
       });
+      // Las escritas a mano: a su vuelta, todo. Lo que leen ellas, sin contar lo que leen las que llaman (las que
+      // guardan el contexto leen todos los registros)
+      const NP = NADIE_PASA, CERO = new Int32Array(4 * N), NADA = new Bits();
+      for (const [k] of this.fns) {
+        if (!this.aMano.has(k)) { evaluar(k, CERO, NADA, 0, 0, 0, 0, null); if (!((ent[0] & NP.w0) | (ent[1] & NP.w1) | (ent[2] & NP.w2) | (ent[3] & NP.w3))) continue; }
+        VV.fill(-1, 4 * k, 4 * k + 4); this.cuantasAMano++;
+      }
       // VV, de arriba abajo: lo vivo tras cada llamada es lo que necesita la función llamada a su vuelta. A las llamadas a sitios
       // desconocidos les vale la norma: lo que leen de más después es basura que guardan en la pila las funciones con un
       // número variable de argumentos (OSReport). Con `exacta` (pruebas), también eso, en todas

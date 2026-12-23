@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { adoptarTextoDeRam, compararDol, dolEnRam, funcionesDeFuera, leerCalientes, leerInvalidos, MEDIDA_TR, medidaTraductor, modulosEnRam, ponerEnMapa, textoCalientes } from './traductorGc'
+import { adoptarTextoDeRam, compararDol, dolEnRam, funcionesDeFuera, dolReconocible, inicioDeFuncion, leerCalientes, leerInvalidos, MEDIDA_TR, medidaTraductor, modulosEnRam, pareceCodigo, ponerEnMapa, textoCalientes, tramosDistintos } from './traductorGc'
 
 /** Un DOL mínimo con una sección de texto de 16 bytes en 0x80003100 */
 function dolDePrueba(): Uint8Array {
@@ -74,6 +74,90 @@ describe('compararDol y adoptarTextoDeRam (GameCube, v0.81.16)', () => {
     const m = moduloCon(dolDePrueba(), true)
     expect(compararDol({ ...m, _gc_dol_tam: () => 0 })).toBeNull()
     expect(compararDol({ ...m, _gc_tr_ram: () => 0 })).toBeNull()
+  })
+})
+
+/** Un ejecutable con todo en una sección de texto en 0x80004000, una letra por página: código (c), datos (d) o basura (b) */
+function dolMezclado(paginas: string, semilla = 1): Uint8Array {
+  const dol = new Uint8Array(0x100 + paginas.length * 4096)
+  const v = new DataView(dol.buffer)
+  v.setUint32(0x00, 0x100)
+  v.setUint32(0x48, 0x80004000)
+  v.setUint32(0x90, paginas.length * 4096)
+  let s = semilla
+  const azar = () => (s = (Math.imul(s, 1103515245) + 12345) >>> 0) ^ (s >>> 13)
+  for (let p = 0; p < paginas.length; p++)
+    for (let i = 0; i < 1024; i++) {
+      const o = 0x100 + p * 4096 + i * 4
+      // Funciones de 8 instrucciones: stwu, mflr, stw, li, bl a la siguiente, lwz, addi y blr
+      const codigo = [0x9421fff0, 0x7c0802a6, 0x90010014, 0x38600000 | (p & 0xff), 0x48000011, 0x80010014, 0x38210010, 0x4e800020]
+      v.setUint32(o, paginas[p] === 'c' ? codigo[i % 8] : paginas[p] === 'd' ? 0x3f800000 + (i << 8) : azar() >>> 0)
+    }
+  return dol
+}
+
+/** El ejecutable en el disco y lo que hay en la memoria de la consola */
+function consolaCon(dol: Uint8Array, memoria: Uint8Array) {
+  const DOL = 0x1000
+  const RAM = 0x20000
+  const HEAPU8 = new Uint8Array(RAM + 0x4000 + dol.length)
+  HEAPU8.set(dol, DOL)
+  HEAPU8.set(memoria.subarray(0x100), RAM + 0x4000)
+  const enDol = (dir: number) => DOL + 0x100 + dir - 0x80004000
+  const enRam = (dir: number) => RAM + dir - 0x80000000
+  return { HEAPU8, _gc_dol_tam: () => dol.length, _gc_dol: () => DOL, _gc_tr_ram: () => RAM, enDol, enRam }
+}
+
+describe('un ejecutable con datos en sus secciones de texto (Mario Power Tennis y Mario Golf, v0.113.0)', () => {
+  it('distingue una página de código de una de datos', () => {
+    const dol = dolMezclado('cdb')
+    const v = new DataView(dol.buffer)
+    const leer = (a: number) => v.getUint32(0x100 + a - 0x80004000)
+    const enTexto = (a: number) => a >= 0x80004000 && a < 0x80007000
+    expect([0, 1, 2].map((p) => pareceCodigo(leer, 0x80004000 + p * 4096, 0x80005000 + p * 4096, enTexto))).toEqual([true, false, false])
+    // El principio de la función que lleva esa instrucción
+    expect(inicioDeFuncion(leer, [{ dir: 0x80004000, tam: 0x3000 }], 0x8000410c).toString(16)).toBe('80004100')
+  })
+
+  it('las variables que cambian no cuentan como código cambiado ni pasan a la copia', () => {
+    const dol = dolMezclado('ccdc')
+    const m = consolaCon(dol, dol)
+    m.HEAPU8[m.enRam(0x80006010)] ^= 0xff
+    const c = compararDol(m)!
+    expect(c).toMatchObject({ distintas: 0, codigo: 3 * 4096, bytes: 3 * 4096, tapadas: 0 })
+    expect(dolReconocible(c)).toBe(true)
+    adoptarTextoDeRam(m)
+    expect(m.HEAPU8.slice(0x1000, 0x1000 + dol.length)).toEqual(dol)
+  })
+
+  it('lo que el juego ha movido o tapado al arrancar queda fuera, y el resto se reconoce', () => {
+    // Las tres últimas páginas llevan código en el disco, y en la memoria hay otra cosa
+    const dol = dolMezclado('ccccdccc')
+    const m = consolaCon(dol, dolMezclado('ccccddbb', 7))
+    const c = compararDol(m)!
+    expect(c).toMatchObject({ distintas: 0, tapadas: 3, codigo: 7 * 4096, iguales: 4 * 4096 })
+    expect(dolReconocible(c)).toBe(true)
+    adoptarTextoDeRam(m)
+    // Ninguna queda como código
+    expect(compararDol(m)).toMatchObject({ codigo: 4 * 4096, tapadas: 0 })
+    expect(m.HEAPU8.slice(m.enDol(0x80009000), m.enDol(0x8000c000)).every((x) => !x)).toBe(true)
+  })
+
+  it('sin apenas nada igual, no es ese ejecutable (o aún no está cargado)', () => {
+    const dol = dolMezclado('cccccccc')
+    expect(dolReconocible(compararDol(consolaCon(dol, dolMezclado('cbbbbbbb')))!)).toBe(false)
+    expect(dolReconocible(compararDol(consolaCon(dol, new Uint8Array(dol.length)))!)).toBe(false)
+  })
+
+  it('una función que no está en la memoria como en la copia se encuentra y se puede dejar fuera', () => {
+    const dol = dolMezclado('cc')
+    const m = consolaCon(dol, dol)
+    m.HEAPU8[m.enRam(0x80004105)] ^= 1
+    const f = [{ dir: 0x800040e0, tam: 32 }, { dir: 0x80004100, tam: 32 }, { dir: 0x80004120, tam: 32 }]
+    expect(tramosDistintos(m, f)).toEqual([f[1]])
+    adoptarTextoDeRam(m, [f[1]])
+    expect(m.HEAPU8.slice(m.enDol(0x80004100), m.enDol(0x80004120)).every((x) => !x)).toBe(true)
+    expect(tramosDistintos(m, [f[0], f[2]])).toEqual([])
   })
 })
 
@@ -409,6 +493,38 @@ describe('accesos a direcciones que no existen (GameCube, v0.81.22)', () => {
   it('sin ninguno, o con un núcleo de antes, no añade nada al registro', () => {
     expect(leerInvalidos(nucleo(0, []), 60)).toEqual({})
     expect(leerInvalidos({ wasmMemory: new WebAssembly.Memory({ initial: 1 }), _malloc: () => 64, _free: () => {} } as never, 60)).toEqual({})
+  })
+})
+
+describe('rutinas escritas a mano (GameCube, v0.113.0)', () => {
+  it('la que guarda valores en registros de una llamada a la siguiente los encuentra, aunque nadie más los lea', async () => {
+    const { GC, M, memoria, dv, env } = await entornoDePrueba()
+    // Como la de los vértices de Mario Golf: si la dirección es la de la última vez (r17), no vuelve a leer f0
+    const dol = dolCon([
+      0x7c038800, 0x41820008, // cmpw r3,r17 ; beq +8
+      0xc0030000, // lfs f0,0(r3)
+      0x7c711b78, 0xd0040000, 0x4e800020, // mr r17,r3 ; stfs f0,0(r4) ; blr
+      0x3860002a, 0x4e800020, // una normal: li r3,42 ; blr
+    ])
+    GC.entorno.cargarDol(dol, new Uint8Array(memoria.buffer).subarray(0x100000, 0x100000 + 0x2000000))
+    const img = GC.entorno.imagen(dol)
+    const tr = GC.traductor.traducir({ ...img, entradas: [0x80003118] }, { dolphin: true })
+    const x = new WebAssembly.Instance(new WebAssembly.Module(tr.bytes), { env } as WebAssembly.Imports).exports as Record<string, any>
+    GC.traductor.ponerEnMapa(memoria, tr.mapa)
+    const E = 0x80000
+    dv.setFloat32(0x104000, 1.5)
+    const llamar = (a: number) => {
+      dv.setInt32(E + M.GPR + 12, 0x80004000 | 0, true)
+      dv.setInt32(E + M.GPR + 16, a | 0, true)
+      dv.setInt32(E + M.LR, 0x80000100 | 0, true)
+      dv.setInt32(E + M.DC, 20000, true)
+      x.correr(0x80003100)
+    }
+    llamar(0x80005000)
+    llamar(0x80005004)
+    expect([dv.getFloat32(0x105000), dv.getFloat32(0x105004)]).toEqual([1.5, 1.5])
+    // Solo ella: a las demás no les cuesta nada
+    expect(tr.base.an.aMano).toBe(1)
   })
 })
 

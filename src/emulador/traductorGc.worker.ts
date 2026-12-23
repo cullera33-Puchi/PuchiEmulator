@@ -7,7 +7,7 @@
  * falta para las continuaciones. Lo traducido se guarda también en el iPhone (OPFS, `cacheGc.ts`): la vez
  * siguiente el motor lo pone sin traducir y este hilo solo vuelve a analizar, sin prisa.
  */
-import type { ImagenPpc, Traductor } from './traductorGc'
+import { inicioDeFuncion, pareceCodigo, tramosDe, type ImagenPpc, type Traductor, type Tramo } from './traductorGc'
 import { borrarCacheGc, claveCacheGc, guardarCacheGc, guardarPuntosGc, leerCacheGc, leerPuntosGc, limpiarCacheGc, resumenCacheGc, type CabeceraCacheGc } from './cacheGc'
 
 /** Un trozo de la memoria de la consola copiado: su dirección y sus bytes */
@@ -34,8 +34,12 @@ export type MensajeAlTraductor =
   | { tipo: 'dol'; dol: Uint8Array }
   /** Con `soloCache`, si no está en la caché no se traduce (contesta `noEnCache`) */
   | ({ tipo: 'modulo'; soloCache: boolean } & PeticionModulo)
+  /** Código que ha cargado el propio juego, sin ejecutable ni módulo que lo diga (v0.113.0): `trozos`, su código y lo de alrededor */
+  | { tipo: 'zona'; clave: string; textos: { dir: number; tam: number }[]; datos: { dir: number; tam: number }[]; trozos: TrozoRam[] }
   | { tipo: 'instalado'; clave: string; base: number }
   | { tipo: 'quitar'; claves: string[] }
+  /** Funciones del ejecutable que en la memoria no están así (v0.113.0): fuera, y las direcciones pedidas se vuelven a mirar */
+  | { tipo: 'tapar'; tramos: Tramo[] }
   | { tipo: 'continuacion'; pc: number; vigentes: string[] }
 
 /**
@@ -61,6 +65,8 @@ export type MensajeDelTraductor =
       estad: { funciones: number; instrucciones: number; noSoportadas: number; esperas?: number }
       ms: { analisis: number; generar: number; total: number }
       desdeCache: boolean
+      /** El código de cada una de sus funciones: lo que hay que vigilar (v0.113.0) */
+      tramos: Tramo[]
       /** Las 8 primeras cifras de la clave de la caché (v0.81.15, para el registro) */
       huella?: string
     } & Codigo)
@@ -88,6 +94,11 @@ export type MensajeDelTraductor =
    */
   | ({ tipo: 'lote'; de: string; entradas: number[]; funciones: number; puntos: number; ms: number } & Codigo)
   | { tipo: 'sinContinuacion'; pc: number; ms: number }
+  /**
+   * Funciones que el juego ha ejecutado sin que las llame nada conocido (v0.113.0), traducidas juntas. `zona`: 'dol', la clave
+   * del módulo o la del código suelto; `pcs`, las direcciones pedidas que quedan resueltas (se piden otra vez si caen a mitad)
+   */
+  | ({ tipo: 'nuevas'; zona: string; clave: string; mapa: [number, number][]; tramos: Tramo[]; funciones: number; pcs: number[]; ms: number; desdeCache: boolean } & Codigo)
 
 interface Traduccion {
   bytes: Uint8Array | null
@@ -95,6 +106,8 @@ interface Traduccion {
   ms: { analisis: number; generar: number; total: number }
   mapa: [number, number][]
   nTabla: number
+  /** Sus funciones (las de `base.an` llevan también las de fuera) */
+  analisis: { funciones: Map<number, { min: number; max: number }> }
   base: { an: { funcionDe(a: number): unknown; funciones: { get(a: number): { min: number; max: number } | undefined } } }
   reubicable?: boolean
   reubicado?: number
@@ -127,6 +140,11 @@ const baseDe = new Map<string, number>()
 /** Falso si el navegador no deja mandar un WebAssembly.Module: desde entonces, bytes */
 let mandarCompilado = true
 let dol: Traduccion | null = null
+/** Lo que lee el traductor de cada zona ('dol', un módulo o código suelto), para lo que aparezca después (v0.113.0) */
+const imagenDe = new Map<string, ImagenPpc>()
+let imagenDol: ImagenPpc | null = null
+/** El ejecutable, del que lee su imagen */
+let bytesDol: Uint8Array | null = null
 /** Los módulos traducidos, por su clave, en el orden en que se pusieron */
 const modulos = new Map<string, Traduccion>()
 /** Las entradas de las funciones traducidas enteras (reanudaciones), por traducción: no se repiten */
@@ -211,13 +229,14 @@ async function prepararLote(de: string): Promise<void> {
   let c = cubiertas.get(de)
   if (!c) cubiertas.set(de, (c = new Set()))
   for (const e of r.entradas) c.add(e >>> 0)
-  await enviarCodigo({ tipo: 'lote', de, entradas: r.entradas, funciones: r.funciones, puntos: guardados.length, ms: Math.round(performance.now() - t0) }, r.bytes)
+  await enviarCodigo({ tipo: 'lote', de: zonaDe(de), entradas: r.entradas, funciones: r.funciones, puntos: guardados.length, ms: Math.round(performance.now() - t0) }, r.bytes)
 }
 
 /** Acabado el análisis de una traducción: su lote y, después, las continuaciones que esperaban */
 async function analizada(de: string): Promise<void> {
   analizando.delete(de)
   await prepararLote(de)
+  await nuevasDeAntes(de)
   const lista = esperando.get(de) ?? []
   esperando.delete(de)
   for (const m of lista) await atender(m)
@@ -277,6 +296,17 @@ function fueraDe(tr: Traduccion, textos: { dir: number; tam: number }[]): { dir:
   return r
 }
 
+/** Pone a cero unos tramos de las secciones de texto del ejecutable: ahí no hay función que traducir */
+function taparEnDol(d: Uint8Array, tramos: Tramo[]): void {
+  const b32 = (o: number) => ((d[o] << 24) | (d[o + 1] << 16) | (d[o + 2] << 8) | d[o + 3]) >>> 0
+  for (let s = 0; s < 7; s++) {
+    const off = b32(s * 4)
+    const dir = b32(0x48 + s * 4)
+    const tam = b32(0x90 + s * 4)
+    for (const t of tramos) if (t.dir >= dir && t.dir + t.tam <= dir + tam) d.fill(0, off + t.dir - dir, off + t.dir - dir + t.tam)
+  }
+}
+
 const mismoOrden = (a: number[], b: [number, number][]) => a.length === b.length && a.every((x, i) => x === b[i][0])
 
 async function atender(msg: MensajeAlTraductor): Promise<void> {
@@ -286,6 +316,9 @@ async function atender(msg: MensajeAlTraductor): Promise<void> {
     case 'dol': {
       const t0 = performance.now()
       textosDe.set('dol', textosDelDol(msg.dol))
+      imagenDe.set('dol', G.entorno.imagen(msg.dol, pareceCodigo))
+      imagenDol = imagenDe.get('dol') ?? null
+      bytesDol = msg.dol
       try {
         llevarPuntos('dol', await claveCacheGc([msg.dol], 'puntos dol'))
       } catch {
@@ -298,7 +331,7 @@ async function atender(msg: MensajeAlTraductor): Promise<void> {
           if (e && e.cab.nTabla === e.cab.inicios.length + 1) {
             // De la caché: al motor al momento, y aquí se vuelve a analizar para las continuaciones
             await enviarCodigo(
-              { tipo: 'dol', mapa: e.cab.inicios.map((a, k) => [a, 1 + k]), estad: { funciones: e.cab.funciones, instrucciones: 0, noSoportadas: 0 }, ms: { analisis: 0, generar: 0, total: performance.now() - t0 }, desdeCache: true, huella: claveDol.slice(0, 8) },
+              { tipo: 'dol', mapa: e.cab.inicios.map((a, k) => [a, 1 + k]), estad: { funciones: e.cab.funciones, instrucciones: 0, noSoportadas: 0 }, ms: { analisis: 0, generar: 0, total: performance.now() - t0 }, desdeCache: true, tramos: e.cab.fuera, huella: claveDol.slice(0, 8) },
               e.bytes,
             )
             // El análisis (solo el análisis, sin generar el código, v0.81.17), al final de la cola: antes, lo que el
@@ -308,7 +341,7 @@ async function atender(msg: MensajeAlTraductor): Promise<void> {
             despues(async () => {
               const t1 = performance.now()
               try {
-                const tr = G.traductor.traducir(G.entorno.imagen(msg.dol), { dolphin: true, soloAnalisis: true })
+                const tr = G.traductor.traducir(imagenDe.get('dol')!, { dolphin: true, soloAnalisis: true })
                 const igual = mismoOrden(e.cab.inicios, tr.mapa)
                 tr.mapa = []
                 // Si no sale igual, sus casillas no serían las puestas: sin análisis, sin continuaciones (y fuera de la caché)
@@ -326,18 +359,20 @@ async function atender(msg: MensajeAlTraductor): Promise<void> {
           /* sin caché: se traduce */
         }
       }
-      const tr = G.traductor.traducir(G.entorno.imagen(msg.dol), { dolphin: true })
+      const tr = G.traductor.traducir(imagenDe.get('dol')!, { dolphin: true })
       dol = tr
       const bytes = tr.bytes
       tr.bytes = null
       if (!bytes) throw new Error('el traductor no ha dado nada')
       const mapa = tr.mapa
       tr.mapa = []
-      await enviarCodigo({ tipo: 'dol', mapa, estad: tr.estad, ms: tr.ms, desdeCache: false, huella: claveDol ? claveDol.slice(0, 8) : '' }, bytes)
+      const tramos = tramosDe(tr)
+      await enviarCodigo({ tipo: 'dol', mapa, estad: tr.estad, ms: tr.ms, desdeCache: false, tramos, huella: claveDol ? claveDol.slice(0, 8) : '' }, bytes)
       // Con el análisis ya hecho: las reanudaciones de la vez anterior (también tras actualizar la app)
       await prepararLote('dol')
+      await nuevasDeAntes('dol')
       if (!sinCache && claveDol) {
-        const cab: CabeceraCacheGc = { version, nTabla: tr.nTabla, inicios: mapa.map((x) => x[0]), fuera: [], funciones: tr.estad.funciones, datos: [] }
+        const cab: CabeceraCacheGc = { version, nTabla: tr.nTabla, inicios: mapa.map((x) => x[0]), fuera: tramos, funciones: tr.estad.funciones, datos: [] }
         const t1 = performance.now()
         const g = await guardarCacheGc(claveDol, cab, bytes, [])
         enviar({ tipo: 'guardado', que: 'ejecutable', ...g, ms: Math.round(performance.now() - t1) })
@@ -356,6 +391,7 @@ async function atender(msg: MensajeAlTraductor): Promise<void> {
       const textos = msg.trozos.filter((t) => esTexto.has(t.dir))
       const otros = msg.trozos.filter((t) => !esTexto.has(t.dir) && !esDato.has(t.dir))
       textosDe.set(msg.clave, msg.textos)
+      imagenDe.set(msg.clave, imagenModulo(msg))
       try {
         llevarPuntos(msg.clave, await claveCacheGc(textos.map((t) => t.bytes), `puntos mod ${msg.clave}`))
       } catch {
@@ -425,6 +461,7 @@ async function atender(msg: MensajeAlTraductor): Promise<void> {
       await enviarCodigo({ tipo: 'modulo', clave: msg.clave, mapa, nTabla: tr.nTabla, fuera, funciones: tr.estad.funciones, msTraducir, msTotal: Math.round(performance.now() - t0), desdeCache: false }, bytes)
       // Su lote, cuando el motor lo haya puesto y se sepa su casilla («instalado»)
       await prepararLote(msg.clave)
+      await nuevasDeAntes(msg.clave)
       if (cache) {
         // Con los datos del módulo: para volver a analizarlo igual la vez siguiente
         const datos = msg.trozos.filter((t) => esDato.has(t.dir))
@@ -440,11 +477,43 @@ async function atender(msg: MensajeAlTraductor): Promise<void> {
       if (tr) G.traductor.reubicar?.(tr, msg.base)
       baseDe.set(msg.clave, msg.base)
       // Si ya estaba analizado, su lote (si se está analizando, al acabar)
-      if (!analizando.has(msg.clave)) await prepararLote(msg.clave)
+      if (!analizando.has(msg.clave)) {
+        await prepararLote(msg.clave)
+        await nuevasDeAntes(msg.clave)
+      }
+      return
+    }
+    case 'zona': {
+      // El código suelto lee también el del ejecutable, al que llama
+      const suya = imagenModulo({ clave: msg.clave, id: 0, textos: msg.textos, datos: msg.datos, entradas: [], trozos: msg.trozos, externas: [] })
+      const delDol = imagenDol
+      textosDe.set(msg.clave, msg.textos)
+      imagenDe.set(msg.clave, { ...suya, otrosTextos: delDol?.textos ?? [], leer32: (a) => suya.leer32(a) ?? delDol?.leer32(a) ?? null })
+      try {
+        const h = await claveCacheGc(msg.trozos.filter((t) => msg.textos.some((x) => x.dir === t.dir)).map((t) => t.bytes), `zona ${msg.clave}`)
+        cacheDe.set(msg.clave, h)
+        await nuevasDeAntes(msg.clave)
+      } catch {
+        /* sin lo de la vez anterior */
+      }
+      return
+    }
+    case 'tapar': {
+      if (bytesDol) taparEnDol(bytesDol, msg.tramos)
+      // Lo ya intentado con ellas puede salir ahora bien
+      nuevasPedidas.delete('dol')
       return
     }
     case 'quitar':
-      for (const c of msg.claves) {
+      for (const c of [...msg.claves, ...msg.claves.flatMap((x) => nuevas.get(x) ?? [])]) {
+        nuevas.delete(c)
+        porDescubrir.delete(c)
+        nuevasPedidas.delete(c)
+        imagenDe.delete(c)
+        textosDe.delete(c)
+        puntosDe.delete(`nuevas ${c}`)
+        puntosDe.delete(`reanudar ${c}`)
+        deAntesHechas.delete(c)
         modulos.delete(c)
         cubiertas.delete(c)
         cacheDe.delete(c)
@@ -461,7 +530,7 @@ async function atender(msg: MensajeAlTraductor): Promise<void> {
       const t0 = performance.now()
       // De algo que aún se está analizando: espera al análisis
       for (const de of analizando) {
-        if ((de === 'dol' || msg.vigentes.includes(de)) && dentro(msg.pc >>> 0, textosDe.get(de))) {
+        if ((zonaDe(de) === 'dol' || msg.vigentes.includes(zonaDe(de))) && dentro(msg.pc >>> 0, textosDe.get(de))) {
           const lista = esperando.get(de)
           if (lista) lista.push(msg)
           else esperando.set(de, [msg])
@@ -470,15 +539,16 @@ async function atender(msg: MensajeAlTraductor): Promise<void> {
       }
       const candidatas: [string, Traduccion][] = []
       if (dol) candidatas.push(['dol', dol])
-      for (const c of msg.vigentes) {
-        const t = modulos.get(c)
-        if (t) candidatas.push([c, t])
-      }
+      for (const z of ['dol', ...msg.vigentes])
+        for (const c of [z, ...(nuevas.get(z) ?? [])]) {
+          const t = modulos.get(c)
+          if (t && t.reubicado !== undefined) candidatas.push([c, t])
+        }
       for (const [de, t] of candidatas) {
         if (!t.base.an.funcionDe(msg.pc)) continue
         // Pedida otra vez mientras se ponía la función entera que ya la tiene: nada que hacer
         if (cubiertas.get(de)?.has(msg.pc)) {
-          enviar({ tipo: 'continuacion', pc: msg.pc, de, entradas: null, ms: performance.now() - t0 })
+          enviar({ tipo: 'continuacion', pc: msg.pc, de: zonaDe(de), entradas: null, ms: performance.now() - t0 })
           return
         }
         // La función entera con todas sus entradas; si ya la tiene, la continuación de siempre
@@ -488,20 +558,176 @@ async function atender(msg: MensajeAlTraductor): Promise<void> {
           if (!c) cubiertas.set(de, (c = new Set()))
           for (const e of r.entradas) c.add(e >>> 0)
           apuntar(de, msg.pc)
-          await enviarCodigo({ tipo: 'continuacion', pc: msg.pc, de, entradas: r.entradas, ms: performance.now() - t0 }, r.bytes)
+          await enviarCodigo({ tipo: 'continuacion', pc: msg.pc, de: zonaDe(de), entradas: r.entradas, ms: performance.now() - t0 }, r.bytes)
           return
         }
         const k = G.traductor.continuacion(t, msg.pc)
         if (k) {
           apuntar(de, msg.pc)
-          await enviarCodigo({ tipo: 'continuacion', pc: msg.pc, de, entradas: null, ms: performance.now() - t0 }, k.bytes)
+          await enviarCodigo({ tipo: 'continuacion', pc: msg.pc, de: zonaDe(de), entradas: null, ms: performance.now() - t0 }, k.bytes)
           return
         }
-        break
+        enviar({ tipo: 'sinContinuacion', pc: msg.pc, ms: performance.now() - t0 })
+        return
       }
+      // De una función que no conoce nadie (v0.113.0): se traduce con las demás que aparezcan
+      if (apuntarNueva(msg.pc >>> 0, msg.vigentes)) return
       enviar({ tipo: 'sinContinuacion', pc: msg.pc, ms: performance.now() - t0 })
       return
     }
+  }
+}
+
+/**
+ * Lo que el juego ejecuta sin que lo llame nada de lo traducido (v0.113.0): funciones a las que solo llama código que carga él
+ * mismo, o por un puntero que no está en los datos. Hasta ahora las hacía siempre el intérprete (en Mario Power Tennis, un
+ * cuarto del procesador). Se juntan durante MS_NUEVAS y se traducen en un módulo, con todo lo que llaman. Las de la vez
+ * anterior se traducen al empezar.
+ */
+const MS_NUEVAS = 300
+/** Las direcciones pedidas de cada zona, a la espera del siguiente lote */
+const porDescubrir = new Map<string, Set<number>>()
+/** Las que ya se han intentado: la segunda vez, la propia dirección es el principio; la tercera, nada */
+const nuevasPedidas = new Map<string, Map<number, number>>()
+/** Los lotes de cada zona, por su clave (`zona#n`); sus traducciones, en `modulos` */
+const nuevas = new Map<string, string[]>()
+let numeroNuevas = 0
+let relojNuevas: ReturnType<typeof setTimeout> | null = null
+const deAntesHechas = new Set<string>()
+
+const zonaDe = (clave: string) => clave.split('#')[0]
+
+function apuntarNueva(pc: number, vigentes: string[]): boolean {
+  if (!dol) return false
+  const zona = ['dol', ...vigentes].find((z) => dentro(pc, textosDe.get(z)) && imagenDe.has(z))
+  if (!zona) return false
+  let intentos = nuevasPedidas.get(zona)
+  if (!intentos) nuevasPedidas.set(zona, (intentos = new Map()))
+  if ((intentos.get(pc) ?? 0) >= 2) return false
+  let s = porDescubrir.get(zona)
+  if (!s) porDescubrir.set(zona, (s = new Set()))
+  s.add(pc)
+  if (!relojNuevas)
+    relojNuevas = setTimeout(() => {
+      relojNuevas = null
+      const lista = [...porDescubrir]
+      porDescubrir.clear()
+      for (const [z, pcs] of lista) {
+        enCurso = enCurso.then(() =>
+          descubrir(z, [...pcs]).catch((e: unknown) => {
+            for (const pc of pcs) enviar({ tipo: 'sinContinuacion', pc, ms: 0 })
+            enviar({ tipo: 'error', donde: 'nuevas', mensaje: e instanceof Error ? e.message : String(e) })
+          }),
+        )
+      }
+    }, MS_NUEVAS)
+  return true
+}
+
+/** Traduce las funciones nuevas de una zona. `deAntes`: los principios guardados de la vez anterior */
+async function descubrir(zona: string, pcs: number[], deAntes = false): Promise<void> {
+  const G = GC
+  const img = imagenDe.get(zona)
+  if (!G || !dol || !img) {
+    for (const pc of pcs) enviar({ tipo: 'sinContinuacion', pc, ms: 0 })
+    return
+  }
+  const t0 = performance.now()
+  const lotesZona = nuevas.get(zona) ?? []
+  // Lo conocido de esta zona, ya puesto: se llama por su casilla y no se repite
+  const conocidas = [dol, modulos.get(zona), ...lotesZona.map((c) => modulos.get(c))].filter((t): t is Traduccion => !!t && (t === dol || t.reubicado !== undefined))
+  const conoce = (a: number) => conocidas.some((t) => !!t.base.an.funciones.get(a))
+  const resueltas: number[] = []
+  const inicios = new Set<number>()
+  let intentos = nuevasPedidas.get(zona)
+  if (!intentos) nuevasPedidas.set(zona, (intentos = new Map()))
+  for (const pc of pcs) {
+    if (!deAntes && conocidas.some((t) => t.base.an.funcionDe(pc))) {
+      // Ha llegado con otro lote mientras esperaba: se vuelve a pedir
+      resueltas.push(pc)
+      continue
+    }
+    const n = intentos.get(pc) ?? 0
+    intentos.set(pc, n + 1)
+    const ini = deAntes || n ? pc : inicioDeFuncion(img.leer32, img.textos, pc)
+    if (!conoce(ini)) inicios.add(ini)
+    else if (!deAntes) inicios.add(pc)
+    if (!deAntes) resueltas.push(pc)
+  }
+  const lista = [...inicios].sort((a, b) => a - b)
+  if (!lista.length) {
+    if (resueltas.length) enviar({ tipo: 'nuevas', zona, clave: '', mapa: [], tramos: [], funciones: 0, pcs: resueltas, ms: 0, desdeCache: false, kb: 0 })
+    return
+  }
+  const clave = `${zona}#${++numeroNuevas}`
+  const opciones = { dolphin: true, modulo: { reubicable: true, externas: conocidas, mismoCodigo: true } }
+  const imagen: ImagenPpc = { ...img, entrada: lista[0], entradas: lista }
+  const registrar = (tr: Traduccion) => {
+    modulos.set(clave, tr)
+    const base = baseDe.get(clave)
+    if (base !== undefined) G.traductor.reubicar?.(tr, base)
+  }
+  nuevas.set(zona, [...lotesZona, clave])
+  // Los puntos de reanudar de sus funciones, juntos para toda la zona (el primer lote, el de la vez anterior, los usa)
+  if (puntosDe.has(`reanudar ${zona}`)) puntosDe.set(clave, puntosDe.get(`reanudar ${zona}`)!)
+  if (!deAntes) lotes.add(clave)
+  for (const a of lista) apuntar(`nuevas ${zona}`, a)
+  // Con las de la vez anterior y solo el ejecutable (y su módulo) puestos, el resultado es siempre el mismo: a la caché
+  let cache = ''
+  if (deAntes && !sinCache && !lotesZona.length) {
+    try {
+      cache = await claveCacheGc([new Uint8Array(Uint32Array.from(lista).buffer)], `nuevas ${zona} ${claveDol} ${cacheDe.get(zona) ?? ''}@${baseDe.get(zona) ?? ''} ${descripcion}`)
+      const e = await leerCacheGc(version, cache)
+      if (e && e.cab.inicios.length === e.cab.nTabla) {
+        textosDe.set(clave, e.cab.fuera)
+        analizando.add(clave)
+        await enviarCodigo({ tipo: 'nuevas', zona, clave, mapa: e.cab.inicios.map((a, k) => [a, k]), tramos: e.cab.fuera, funciones: e.cab.funciones, pcs: resueltas, ms: Math.round(performance.now() - t0), desdeCache: true }, e.bytes)
+        despues(async () => {
+          if (nuevas.get(zona)?.includes(clave)) {
+            const tr = G.traductor.traducir(imagen, { ...opciones, soloAnalisis: true })
+            const igual = mismoOrden(e.cab.inicios, tr.mapa)
+            tr.mapa = []
+            // Si no sale igual, sin análisis: sus continuaciones las hace el intérprete (y fuera de la caché)
+            if (igual) registrar(tr)
+            else void borrarCacheGc(version, cache)
+          }
+          await analizada(clave)
+        }, clave)
+        return
+      }
+    } catch {
+      cache = ''
+    }
+  }
+  const tr = G.traductor.traducir(imagen, opciones)
+  const bytes = tr.bytes
+  tr.bytes = null
+  if (!bytes) throw new Error('el traductor no ha dado nada')
+  const mapa = tr.mapa
+  tr.mapa = []
+  registrar(tr)
+  const tramos = tramosDe(tr)
+  await enviarCodigo({ tipo: 'nuevas', zona, clave, mapa, tramos, funciones: tr.estad.funciones, pcs: resueltas, ms: Math.round(performance.now() - t0), desdeCache: false }, bytes)
+  if (cache) await guardarCacheGc(cache, { version, nTabla: tr.nTabla, inicios: mapa.map((x) => x[0]), fuera: tramos, funciones: tr.estad.funciones, datos: [] }, bytes, [])
+}
+
+/** Las funciones nuevas que esta zona tuvo la vez anterior, en cuanto se conoce su código (una vez) */
+async function nuevasDeAntes(zona: string): Promise<void> {
+  if (zona.includes('#') || deAntesHechas.has(zona) || !dol || (zona !== 'dol' && modulos.has(zona) && modulos.get(zona)!.reubicado === undefined)) return
+  deAntesHechas.add(zona)
+  try {
+    const id = zona === 'dol' ? puntosDe.get('dol')?.clave : (puntosDe.get(zona)?.clave ?? cacheDe.get(zona))
+    if (!id) return
+    llevarPuntos(`nuevas ${zona}`, `${id}n`)
+    llevarPuntos(`reanudar ${zona}`, `${id}r`)
+    const p = puntosDe.get(`nuevas ${zona}`)!
+    const antes = await leerPuntosGc(p.clave)
+    if (!antes.length) return
+    for (const a of antes) p.puntos.add(a)
+    p.guardados = p.puntos.size
+    await descubrir(zona, antes, true)
+  } catch (e) {
+    enviar({ tipo: 'error', donde: 'nuevas', mensaje: e instanceof Error ? e.message : String(e) })
   }
 }
 

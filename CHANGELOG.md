@@ -1,5 +1,22 @@
 # Cambios
 
+## 0.113.0 (23/12/2026)
+
+GameCube: Mario Power Tennis y Mario Golf iban muy lentos porque casi todo su código lo hacía el intérprete de Dolphin (estados y ejecutables del usuario, medidos en el banco de pruebas).
+
+- Los dos llevan el programa entero en una sola sección que también tiene datos, y al arrancar mueven o tapan una parte. La app comparaba esa sección con la memoria, veía que no era igual y no traducía nada. Ahora distingue las páginas de código de las de datos, reconoce el ejecutable aunque falte una parte y traduce el código que el juego carga por su cuenta, también cuando salta a una función que la app no conocía.
+- Solo se vigila por si cambia el código que está traducido. Si el juego lo cambia, o se carga un guardado con otro código en ese sitio, se vuelve a traducir desde la memoria en lugar de dejarlo todo en el intérprete para el resto de la partida.
+- En el banco de pruebas, con sus ejecutables, más del 95 % del procesador de Mario Golf va ya en código traducido. Al abrir tarda unos segundos en llegar ahí, porque parte de las funciones se descubren jugando.
+- Mario en negro en Mario Golf: el juego pone a 0 el alfa de donde lo va a dibujar, y en WebGL quedaba el del dibujo anterior. Con la captura del usuario, sale como en el dibujo de referencia de Dolphin. El disco de prueba lo comprueba.
+- Triángulo negro de Mario Golf: su rutina de vértices, escrita a mano, deja la matriz en registros de una llamada a la siguiente, y el código traducido los daba por perdidos. Esas rutinas se reconocen y lo dejan todo en la memoria. La prueba nueva falla con el traductor anterior.
+- «Rendimiento» lleva `trNuevas`, `trLotesNuevas`, `trSueltos` y `alfaSinPoner`, y la primera medida, `extGl`: las extensiones de WebGL que tiene el iPhone.
+
+Seguir donde se dejó: si la imagen no se mueve en 8 segundos de juego y se han pulsado tres botones, la app avisa y ofrece empezar desde el principio. Burnout tenía guardado un punto ya parado y volvía a él cada vez que se abría.
+
+PlayStation 2: un juego que no espera a la pantalla, como Los Simpson: Hit & Run, se quedaba en una imagen de cada dos con más de medio procesador libre (registro del usuario). La app calculaba que hacerlas todas costaría el doble, y en ese juego cuesta un 37 % más. Además, un parón suelto, como el de girar el iPhone, ya no quita imágenes; y si al volver a hacerlas todas no se llega, tarda más en probar otra vez.
+
+«Juego abierto» dice en `reanudar` si de verdad se ha abierto en el punto donde se dejó.
+
 ## 0.112.0 (23/12/2026)
 
 PlayStation 2: menos trabajo del procesador al jugar y al entrar en una zona nueva, dentro de lo que el usuario ha puesto como prioritario (bajar el consumo). Medido con el guardado de Los Simpson: Hit & Run, en 500 pantallas de juego y con el motor de Safari en el banco de pruebas:

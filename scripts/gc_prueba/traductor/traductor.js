@@ -134,7 +134,8 @@
       // Módulo (v0.81.19): las llamadas a funciones que no son suyas ni del DOL (las de otros módulos) buscan su
       // casilla en el mapa al llamar, como una llamada por puntero: su código no depende de qué otros módulos
       // estén puestos ni de en qué casilla (la caché de un módulo vale en cualquier orden de carga)
-      dinamicas: !!enModulo,
+      // Con Dolphin, también desde el ejecutable (v0.113.0): lo que llama fuera de sus textos es código que carga el juego
+      dinamicas: !!enModulo || !!opciones.dolphin,
       slot,
       estad: { funciones: unidades.length, estructuradas: 0, bucle: 0, bloques: 0, instrucciones: 0, noSoportadas: 0, piezas: nPiezas, sinTraducir: lista.length - unidades.length + nPiezas } };
     // Lo que devuelve la traducción además del código: las casillas de cada función en el mapa (las pone el

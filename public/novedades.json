@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.113.0",
+    "fecha": "23/12/2026",
+    "cambios": [
+      "GameCube: Mario Golf y Mario Power Tennis, mucho más ligeros para el iPhone. Los primeros segundos aún van lentos, mientras se prepara su código.",
+      "Mario Golf: arreglados Mario en negro y el triángulo negro que tapaba parte de la pantalla.",
+      "Si un juego no avanza desde donde lo dejaste, como Burnout, la app te ofrece empezar desde el principio.",
+      "PlayStation 2: Los Simpson ya no se queda con la mitad de imágenes cuando al iPhone le sobra tiempo."
+    ]
+  },
+  {
     "version": "0.112.0",
     "fecha": "23/12/2026",
     "cambios": [
