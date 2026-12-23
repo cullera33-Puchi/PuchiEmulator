@@ -8,7 +8,7 @@ import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Footprints } from 'l
 import { useEffect, useRef, type PointerEvent as EventoPuntero, type ReactNode, type RefObject } from 'react'
 import { bit, direccionCruceta, vectorPalanca, type NombreBoton } from '../emulador/botones'
 import { vibracionActiva } from '../lib/ajustes'
-import { NOMBRE_BOTON, type BotonMenu } from '../lib/mandoJuego'
+import { ETIQUETAS_SATURN, NOMBRE_BOTON, type BotonAceptar, type BotonCorrer, type BotonMenu } from '../lib/mandoJuego'
 import { estiloPieza, type DisposicionPiezas, type Orientacion, type Pieza } from '../lib/disposicionMando'
 import { fraccionEn, giroDe, vectorJuego } from '../lib/giro'
 import { vibrar } from '../lib/vibracion'
@@ -26,7 +26,7 @@ interface Props {
    * PlayStation con ✕ para aceptar (`grande` B, v0.74.0), ✕ grande abajo, ○ a la derecha, □ a la
    * izquierda y △ arriba, como en el mando de la consola
    */
-  jrpg?: { menu: BotonMenu; extras: ('X' | 'Y')[]; grande?: 'A' | 'B' }
+  jrpg?: { menu: BotonMenu; extras: ('X' | 'Y' | 'L' | 'B' | 'R')[]; grande?: BotonAceptar }
   /** Cruceta sin diagonales */
   cuatroDirecciones?: boolean
   /** Mega Drive: A, B y C en diagonal (son la Y, la B y la A de libretro) */
@@ -55,7 +55,7 @@ interface Props {
   /** Máscara de los botones con turbo: se marcan con una «T» */
   turbo?: number
   /** Correr fijo (modo JRPG): botón debajo de la A que se activa y se desactiva con un toque */
-  correr?: { activo: boolean; boton: 'A' | 'B' | 'Y'; alCambiar: () => void }
+  correr?: { activo: boolean; boton: BotonCorrer; alCambiar: () => void }
   /**
    * Nintendo 64 (v0.32.0): palanca analógica en el sitio de la cruceta, A, B y los cuatro botones C,
    * Z en el hombro izquierdo, R en el derecho y L pequeño donde va Select. La palanca da de -1 a 1.
@@ -205,7 +205,7 @@ const BOTONES_C: [NombreBoton, string, string, typeof ChevronUp][] = [
 
 export function Mando({ hombros, cuatro, alCambiar, alToque, tactil, jrpg, cuatroDirecciones, correr, turbo = 0, colocaciones, orientacion = 'vertical', editando, tres, seis, neogeo, arcade, saturn, etiquetas, sinSelect, n64, psx, palancasPsx, ps2, gc, dc, psp, n3ds, vita }: Props) {
   // Lo que pone en cada botón: el nombre de la consola o, si no, el de libretro
-  const nombre = (b: 'A' | 'B' | 'X' | 'Y' | 'START') => etiquetas?.[b] ?? (b === 'START' ? 'Start' : b)
+  const nombre = (b: NombreBoton) => (saturn ? ETIQUETAS_SATURN[b] : etiquetas?.[b as 'A']) ?? (b === 'START' ? 'Start' : b)
   // Atributos de cada pieza: su nombre (para el editor) y, si se ha movido, su sitio y su tamaño
   const pieza = (p: Pieza) => ({ 'data-pieza': p, style: colocaciones?.[p] ? (estiloPieza(colocaciones[p]!, orientacion) as React.CSSProperties) : undefined })
   const raiz = useRef<HTMLDivElement>(null)
@@ -459,6 +459,26 @@ export function Mando({ hombros, cuatro, alCambiar, alToque, tactil, jrpg, cuatr
     }
   }, [])
 
+  // Del mando para juegos de rol: el botón de menú del juego y «Correr»
+  const botonMenu = (b: BotonMenu) => (
+    <span data-boton={b} className="control menu" role="button" aria-label={`Menú del juego (${b === 'SELECT' ? NOMBRE_BOTON.SELECT : nombre(b)})`}>
+      <span className="leyenda">Menú</span>
+      <span className="letra">{b === 'SELECT' ? NOMBRE_BOTON.SELECT : nombre(b)}</span>
+    </span>
+  )
+  const botonCorrer = correr && (
+    <span
+      data-accion="correr"
+      className={`control correr ${correr.activo ? 'activo' : ''}`}
+      role="button"
+      aria-label={`Correr con ${nombre(correr.boton)} fijo`}
+      aria-pressed={correr.activo}
+    >
+      <Footprints size={15} strokeWidth={2.2} />
+      <span>{correr.activo ? `${nombre(correr.boton)} fijo` : 'Correr'}</span>
+    </span>
+  )
+
   return (
     <div
       ref={raiz}
@@ -518,6 +538,23 @@ export function Mando({ hombros, cuatro, alCambiar, alToque, tactil, jrpg, cuatr
             </span>
           ))}
         </div>
+      ) : saturn && jrpg ? (
+        // Saturn para juegos de rol (v0.111.0): A o C grande para aceptar, B para cancelar y el resto, pequeños
+        <div className={`botones-accion jrpg saturn-rol ${jrpg.extras.length > 3 ? 'con-cuatro' : ''}`} {...pieza('botones')}>
+          {jrpg.extras.map((b, i) => (
+            <span key={b} data-boton={b} className={`control extra e${i}`} role="button" aria-label={nombre(b)}>
+              {nombre(b)}
+            </span>
+          ))}
+          {botonMenu(jrpg.menu)}
+          <span data-boton="A" className="control b" role="button" aria-label={nombre('A')}>
+            {nombre('A')}
+          </span>
+          <span data-boton={jrpg.grande} className="control a" role="button" aria-label={nombre(jrpg.grande ?? 'B')}>
+            {nombre(jrpg.grande ?? 'B')}
+          </span>
+          {botonCorrer}
+        </div>
       ) : saturn ? (
         // Saturn (v0.54.0): los sitios del mando de seis botones de la Mega Drive
         <div className="botones-accion tres seis saturn" {...pieza('botones')}>
@@ -534,28 +571,14 @@ export function Mando({ hombros, cuatro, alCambiar, alToque, tactil, jrpg, cuatr
               {nombre(b)}
             </span>
           ))}
-          <span data-boton={jrpg.menu} className="control menu" role="button" aria-label={`Menú del juego (${jrpg.menu === 'SELECT' ? 'Select' : nombre(jrpg.menu)})`}>
-            <span className="leyenda">Menú</span>
-            <span className="letra">{jrpg.menu === 'SELECT' ? NOMBRE_BOTON.SELECT : nombre(jrpg.menu)}</span>
-          </span>
+          {botonMenu(jrpg.menu)}
           <span data-boton="B" className="control b" role="button" aria-label={nombre('B')}>
             {nombre('B')}
           </span>
           <span data-boton="A" className="control a" role="button" aria-label={nombre('A')}>
             {nombre('A')}
           </span>
-          {correr && (
-            <span
-              data-accion="correr"
-              className={`control correr ${correr.activo ? 'activo' : ''}`}
-              role="button"
-              aria-label={`Correr con ${nombre(correr.boton)} fijo`}
-              aria-pressed={correr.activo}
-            >
-              <Footprints size={15} strokeWidth={2.2} />
-              <span>{correr.activo ? `${nombre(correr.boton)} fijo` : 'Correr'}</span>
-            </span>
-          )}
+          {botonCorrer}
         </div>
       ) : (
       <div className={`botones-accion ${cuatro ? 'cuatro' : ''} ${tres ? 'tres' : ''} ${tres && seis ? 'seis' : ''}`} {...pieza('botones')}>

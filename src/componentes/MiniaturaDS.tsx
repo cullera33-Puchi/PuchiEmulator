@@ -3,7 +3,7 @@
  * arrastra para moverla y un toque intercambia las pantallas. Su sitio se guarda por juego como
  * fracción de la pantalla, así que sirve en vertical y en horizontal (el CSS la mantiene dentro).
  */
-import { useRef, useState, type PointerEvent as EventoPuntero, type Ref } from 'react'
+import { useRef, useState, type PointerEvent as EventoPuntero, type ReactNode, type Ref } from 'react'
 import { registrar } from '../lib/registro'
 import { giroDe, vectorJuego } from '../lib/giro'
 
@@ -13,6 +13,8 @@ interface Props {
   alMover: (posicion: { x: number; y: number }) => void
   alTocar: () => void
   tamano?: 'pequena' | 'mediana' | 'grande'
+  /** Encima de la pantalla: el cursor del lápiz del mando (v0.111.0) */
+  children?: ReactNode
 }
 
 const ESCALA_MINI = { pequena: 0.7, mediana: 1, grande: 1.35 }
@@ -20,7 +22,7 @@ const ESCALA_MINI = { pequena: 0.7, mediana: 1, grande: 1.35 }
 /** Se considera arrastre a partir de 8 puntos; menos es un toque. */
 const UMBRAL = 8
 
-export function MiniaturaDS({ ref, posicion, alMover, alTocar, tamano = 'mediana' }: Props) {
+export function MiniaturaDS({ ref, posicion, alMover, alTocar, tamano = 'mediana', children }: Props) {
   const caja = useRef<HTMLDivElement>(null)
   const inicio = useRef<{ x: number; y: number; izquierda: number; arriba: number; moviendo: boolean } | null>(null)
   const [arrastre, setArrastre] = useState<{ izquierda: number; arriba: number } | null>(null)
@@ -95,6 +97,7 @@ export function MiniaturaDS({ ref, posicion, alMover, alTocar, tamano = 'mediana
       data-testid="miniatura-ds"
     >
       <canvas ref={ref} width={256} height={192} />
+      {children}
     </div>
   )
 }

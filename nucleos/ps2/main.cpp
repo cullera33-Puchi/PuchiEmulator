@@ -188,6 +188,7 @@ extern std::atomic<uint32> g_puchiPaso;
 extern std::atomic<uint32> g_puchiImagenes;
 extern std::atomic<uint32> g_puchiRepetidas;
 
+extern bool g_puchiVif, g_puchiGif, g_puchiVertices;
 extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 {
 	// Copiar a la memoria de la GS lo dibujado que se usa como textura (v0.60.0); se puede cambiar en marcha
@@ -235,6 +236,13 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 	// Campos que dura cada imagen, por lo menos (v0.110.0): 0, sin tocar; con 256 más, también las de los juegos que
 	// esperan a la pantalla. En marcha
 	if(clave == 33) g_puchiPaso = static_cast<uint32>(valor);
+	// Los atajos de la v0.111.0, para comparar: 1, desempaquetado del VIF; 2, paquetes del GIF; 4, vértices de la GS
+	if(clave == 34)
+	{
+		g_puchiVif = (valor & 1) != 0;
+		g_puchiGif = (valor & 2) != 0;
+		g_puchiVertices = (valor & 4) != 0;
+	}
 }
 
 // Traductor propio del EE, desde el arranque (v0.96.0): 0, regiones traducidas; 1, las que valen ahora; 2, las

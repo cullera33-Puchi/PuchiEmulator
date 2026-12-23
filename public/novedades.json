@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.111.0",
+    "fecha": "23/12/2026",
+    "cambios": [
+      "Saturn y Dreamcast: mando para juegos de rol, con el botón de aceptar grande, el de menú y «Correr». Se activa en Menú, Mando.",
+      "DS y 3DS con mando: la palanca derecha es ahora el lápiz. Muévela y sale un cursor en la pantalla táctil; toca con el gatillo derecho o pulsando la palanca.",
+      "En la 3DS, si un juego usa la palanca C, quita «Palanca derecha como lápiz» en Menú, Mando.",
+      "PlayStation 2: menos trabajo para el iPhone en los juegos con muchos objetos en pantalla."
+    ]
+  },
+  {
     "version": "0.110.0",
     "fecha": "23/12/2026",
     "cambios": [

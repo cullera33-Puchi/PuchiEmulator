@@ -3,7 +3,8 @@
  * JRPG, no para todos los juegos»). A grande donde descansa el pulgar, B y el botón de menú del
  * juego a su alrededor, y «correr fijo»: un toque deja pulsado B o Y (configurable) y otro lo suelta.
  * En PlayStation (v0.74.0, petición del usuario), los cuatro botones en su sitio del mando de la consola,
- * con el de aceptar más grande (✕ por defecto, u ○) y «correr» con ○, ✕ o □.
+ * con el de aceptar más grande (✕ por defecto, u ○) y «correr» con ○, ✕ o □. La Dreamcast (v0.111.0), igual,
+ * con sus letras; en la Saturn, que tiene seis botones, A o C grande y el resto alrededor.
  */
 import { cambiarAjustes, leerAjustes, type Ajustes } from './ajustes'
 import { admiteSeis, SISTEMAS, type Sistema } from './sistemas'
@@ -13,10 +14,14 @@ import type { PrincipalDS } from '../emulador/pantallasDS'
 import type { DisposicionPiezas, Orientacion } from './disposicionMando'
 import type { Reparto } from './mandoFisico'
 
-export type BotonMenu = 'X' | 'Y' | 'START' | 'SELECT'
-export type BotonCorrer = 'A' | 'B' | 'Y'
-/** El botón grande, el de aceptar: A en todas las consolas; en PlayStation, ✕ (B) u ○ (A) */
-export type BotonAceptar = 'A' | 'B'
+/** L, en la Saturn: su Z */
+export type BotonMenu = 'X' | 'Y' | 'L' | 'START' | 'SELECT'
+export type BotonCorrer = 'A' | 'B' | 'X' | 'Y' | 'L'
+/**
+ * El botón grande, el de aceptar: A en todas las consolas; en PlayStation, ✕ (B) u ○ (A); en Dreamcast, su A (B) o su
+ * B (A); en Saturn, su A (B) o su C (R)
+ */
+export type BotonAceptar = 'A' | 'B' | 'R'
 
 export interface MandoJuego {
   jrpg: boolean
@@ -26,7 +31,8 @@ export interface MandoJuego {
   correr: BotonCorrer
   /**
    * PlayStation (v0.74.0): el botón de aceptar, el grande. ✕ en la mayoría de los juegos europeos y
-   * americanos; ○ en los japoneses y en algunos otros. En las demás consolas, siempre A.
+   * americanos; ○ en los japoneses y en algunos otros. También en PSP, Dreamcast y Saturn. En las demás
+   * consolas, siempre A.
    */
   aceptar: BotonAceptar
   /** Cruceta con diagonales (8) o sin ellas (4), para los juegos que se mueven por casillas */
@@ -37,6 +43,8 @@ export interface MandoJuego {
   seis: boolean
   /** Neo Geo (v0.82.1): palanca de recreativa en lugar de la cruceta */
   arcade: boolean
+  /** DS y 3DS (v0.111.0): la palanca derecha de un mando mueve el lápiz por la pantalla táctil */
+  lapiz: boolean
 }
 
 /**
@@ -144,16 +152,19 @@ export function usarControlesGenerales(juegoId: string, claves: readonly ClaveCo
   cambiarAjustes({ mandos: { ...mandos, [juegoId]: propio } })
 }
 
-export const NOMBRE_BOTON: Record<BotonMenu | BotonCorrer, string> = { X: 'X', Y: 'Y', START: 'Start', SELECT: 'Select', A: 'A', B: 'B' }
+export const NOMBRE_BOTON: Record<BotonMenu | BotonCorrer | BotonAceptar, string> = { X: 'X', Y: 'Y', L: 'L', R: 'R', START: 'Start', SELECT: 'Select', A: 'A', B: 'B' }
 
 /** Lo que pone en un botón de esa consola: su símbolo o letra (○, ✕, △ y □ en PlayStation) o el de libretro. */
-export function nombreBoton(sistema: Sistema, b: BotonMenu | BotonCorrer): string {
-  return b === 'SELECT' || b === 'START' ? NOMBRE_BOTON[b] : (SISTEMAS[sistema].etiquetas?.[b] ?? NOMBRE_BOTON[b])
+export function nombreBoton(sistema: Sistema, b: BotonMenu | BotonCorrer | BotonAceptar): string {
+  if (b === 'SELECT' || b === 'START') return NOMBRE_BOTON[b]
+  return (SISTEMAS[sistema].saturn ? ETIQUETAS_SATURN[b] : SISTEMAS[sistema].etiquetas?.[b as 'A']) ?? NOMBRE_BOTON[b]
 }
 
 /** Botones que pueden hacer de menú en cada consola. */
 export function menusDe(sistema: Sistema): BotonMenu[] {
   const info = SISTEMAS[sistema]
+  // X, Y y Z de la Saturn, en su orden
+  if (info.saturn) return ['Y', 'X', 'L', 'START']
   const todos: BotonMenu[] = info.cuatroBotones ? ['X', 'Y', 'START', 'SELECT'] : info.tresBotones ? ['Y', 'START'] : ['START', 'SELECT']
   return info.sinSelect ? todos.filter((b) => b !== 'SELECT') : todos
 }
@@ -161,24 +172,39 @@ export function menusDe(sistema: Sistema): BotonMenu[] {
 /** Consolas con los cuatro botones de la PlayStation y mando para juegos de rol: PlayStation y PSP (v0.88.0) */
 export const conSimbolos = (sistema: Sistema) => !!SISTEMAS[sistema].psx || !!SISTEMAS[sistema].psp
 
+/** Consolas donde se acepta con el botón de abajo (✕ en PlayStation, A en Dreamcast) y se cancela con el de la derecha */
+const aceptaAbajo = (sistema: Sistema) => conSimbolos(sistema) || !!SISTEMAS[sistema].dc
+
+/** Consolas con pantalla táctil donde la palanca derecha de un mando puede hacer de lápiz (v0.111.0) */
+export const conLapiz = (sistema: Sistema): sistema is 'nds' | 'n3ds' => sistema === 'nds' || sistema === 'n3ds'
+
+/** Consolas con mando para juegos de rol; en las demás, la disposición es fija */
+export function admiteJrpg(sistema: Sistema): boolean {
+  const s = SISTEMAS[sistema]
+  return !(s.n64 || s.neogeo || s.ps2 || s.gc || s.vita)
+}
+
 /** Botones con los que se puede correr: Y solo si la consola lo tiene; en PlayStation y PSP, ○, ✕ o □. */
 export function correrDe(sistema: Sistema): BotonCorrer[] {
-  if (conSimbolos(sistema)) return ['A', 'B', 'Y']
+  if (aceptaAbajo(sistema)) return ['A', 'B', 'Y']
+  // Saturn: B, el de cancelar, o X, Y y Z
+  if (SISTEMAS[sistema].saturn) return ['A', 'Y', 'X', 'L']
   return SISTEMAS[sistema].cuatroBotones ? ['B', 'Y'] : ['B']
 }
 
-/** Botones que pueden ir grandes, como el de aceptar: solo PlayStation y PSP eligen entre ✕ y ○. */
+/** Botones que pueden ir grandes, como el de aceptar: PlayStation y PSP eligen entre ✕ y ○, Dreamcast entre A y B, y Saturn entre A y C. */
 export function aceptarDe(sistema: Sistema): BotonAceptar[] {
-  return conSimbolos(sistema) ? ['B', 'A'] : ['A']
+  if (SISTEMAS[sistema].saturn) return ['B', 'R']
+  return aceptaAbajo(sistema) ? ['B', 'A'] : ['A']
 }
 
-/** El otro de ✕ y ○: con ✕ para aceptar, se corre con ○ (el de cancelar), y al revés. */
-export const otroAceptar = (b: BotonAceptar): BotonAceptar => (b === 'A' ? 'B' : 'A')
+/** El otro de ✕ y ○: con ✕ para aceptar, se corre con ○ (el de cancelar), y al revés. En la Saturn, siempre su B. */
+export const otroAceptar = (b: BotonAceptar): 'A' | 'B' => (b === 'A' ? 'B' : 'A')
 
 export function mandoPorDefecto(sistema: Sistema): MandoJuego {
   // PlayStation (v0.74.0): ✕ para aceptar y ○ para correr, como en la mayoría de los juegos europeos
-  const aceptar: BotonAceptar = conSimbolos(sistema) ? 'B' : 'A'
-  return { jrpg: false, menu: SISTEMAS[sistema].cuatroBotones ? 'X' : 'START', correr: otroAceptar(aceptar), aceptar, direcciones: 8, palancas: false, seis: false, arcade: false }
+  const aceptar = aceptarDe(sistema)[0]
+  return { jrpg: false, menu: SISTEMAS[sistema].cuatroBotones || SISTEMAS[sistema].saturn ? 'X' : 'START', correr: otroAceptar(aceptar), aceptar, direcciones: 8, palancas: false, seis: false, arcade: false, lapiz: conLapiz(sistema) }
 }
 
 /** El mando de un juego, con lo que no valga para su consola cambiado por lo de por defecto. */
@@ -186,9 +212,7 @@ export function mandoDe(mandos: Ajustes['mandos'], juegoId: string, sistema: Sis
   const base = mandoPorDefecto(sistema)
   const guardado = mandos[juegoId] ?? {}
   return {
-    // Nintendo 64 no tiene mando para juegos de rol: su disposición es fija (tampoco Neo Geo ni, por
-    // ahora, Saturn, PlayStation 2, GameCube, Dreamcast y PS Vita)
-    jrpg: SISTEMAS[sistema].n64 || SISTEMAS[sistema].neogeo || SISTEMAS[sistema].saturn || SISTEMAS[sistema].ps2 || SISTEMAS[sistema].gc || SISTEMAS[sistema].dc || SISTEMAS[sistema].vita ? false : (guardado.jrpg ?? base.jrpg),
+    jrpg: admiteJrpg(sistema) && (guardado.jrpg ?? base.jrpg),
     menu: guardado.menu && menusDe(sistema).includes(guardado.menu) ? guardado.menu : base.menu,
     correr: correrGuardado(guardado, sistema) ?? base.correr,
     aceptar: guardado.aceptar && aceptarDe(sistema).includes(guardado.aceptar) ? guardado.aceptar : base.aceptar,
@@ -196,6 +220,7 @@ export function mandoDe(mandos: Ajustes['mandos'], juegoId: string, sistema: Sis
     palancas: (!!SISTEMAS[sistema].psx && !!guardado.palancas) || !!SISTEMAS[sistema].ps2 || !!SISTEMAS[sistema].gc || !!SISTEMAS[sistema].dc || !!SISTEMAS[sistema].psp || !!SISTEMAS[sistema].n3ds || !!SISTEMAS[sistema].vita,
     seis: admiteSeis(sistema) && !!guardado.seis,
     arcade: !!SISTEMAS[sistema].neogeo && !!guardado.arcade,
+    lapiz: conLapiz(sistema) && guardado.lapiz !== false,
   }
 }
 
@@ -211,8 +236,12 @@ function correrGuardado(guardado: Partial<MandoJuego>, sistema: Sistema): BotonC
   return c
 }
 
-/** X e Y que siguen a la vista en el modo JRPG (los que no hacen de menú), más pequeños. */
-export function extrasJrpg(sistema: Sistema, menu: BotonMenu): ('X' | 'Y')[] {
+/**
+ * X e Y que siguen a la vista en el modo JRPG (los que no hacen de menú), más pequeños. En la Saturn, también Z (L) y
+ * el que no se usa para aceptar de A y C (B y R).
+ */
+export function extrasJrpg(sistema: Sistema, menu: BotonMenu, aceptar: BotonAceptar = 'A'): ('X' | 'Y' | 'L' | 'B' | 'R')[] {
+  if (SISTEMAS[sistema].saturn) return [aceptar === 'R' ? 'B' : 'R', ...(['Y', 'X', 'L'] as const).filter((b) => b !== menu)]
   // Mega Drive: su A (la Y de libretro) se queda a la vista si no hace de menú
   if (SISTEMAS[sistema].tresBotones) return menu === 'Y' ? [] : ['Y']
   if (!SISTEMAS[sistema].cuatroBotones) return []

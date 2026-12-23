@@ -70,6 +70,40 @@ export function aNucleo(d: PantallasDS, principal: PrincipalDS, x: number, y: nu
   return [py / ANCHO, (ALTO + (ALTO - px)) / (ALTO * 2)]
 }
 
+/** Dónde está la pantalla táctil en la imagen que se ve (de 0 a 1) y su medida, para llevar la proporción */
+export interface ZonaTactil {
+  x: number
+  y: number
+  w: number
+  h: number
+  ancho: number
+  alto: number
+  /** DS en «grande» con la de arriba grande: la táctil es la miniatura */
+  mini?: boolean
+}
+
+/**
+ * La pantalla táctil en cada disposición (v0.111.0), para el lápiz del mando. Null si no se ve. Las de la 3DS, como las
+ * coloca Azahar: la pequeña de «grande», arriba a la derecha y 2,25 veces menor.
+ */
+export function zonaTactil(sistema: 'nds' | 'n3ds', d: PantallasDS, principal: PrincipalDS): ZonaTactil | null {
+  const tactil3ds = { ancho: 320, alto: 240 }
+  if (sistema === 'n3ds') {
+    if (d === 'lado') return { x: 400 / 720, y: 0, w: 320 / 720, h: 1, ...tactil3ds }
+    if (d === 'grande' && principal === 'arriba') return { x: 400 / 542, y: 0, w: 142 / 542, h: 106 / 240, ...tactil3ds }
+    if (d === 'grande') return { x: 0, y: 0, w: 320 / 497, h: 1, ...tactil3ds }
+    if (d === 'una') return principal === 'abajo' ? { x: 0, y: 0, w: 1, h: 1, ...tactil3ds } : null
+    return { x: 0.1, y: 0.5, w: 0.8, h: 0.5, ...tactil3ds }
+  }
+  const normal = { ancho: ANCHO, alto: ALTO }
+  const girada = { ancho: ALTO, alto: ANCHO }
+  if (d === 'lado') return { x: 0.5, y: 0, w: 0.5, h: 1, ...normal }
+  if (d === 'libro-derecha') return { x: 0.5, y: 0, w: 0.5, h: 1, ...girada }
+  if (d === 'libro-izquierda') return { x: 0, y: 0, w: 0.5, h: 1, ...girada }
+  if (soloUna(d)) return principal === 'abajo' ? { x: 0, y: 0, w: 1, h: 1, ...normal } : d === 'grande' ? { x: 0, y: 0, w: 1, h: 1, ...normal, mini: true } : null
+  return { x: 0, y: 0.5, w: 1, h: 0.5, ...normal }
+}
+
 /**
  * Pinta las pantallas del núcleo (en `fuente`, 256 x 384) en el lienzo con la disposición elegida.
  * En «grande», la otra pantalla va a `mini` si lo hay.

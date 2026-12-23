@@ -3160,10 +3160,150 @@ index 8628a45..fecd008 100644
  		CMA_VU m_MAVU1;
  		CMA_EE m_EEArch;
 diff --git a/Source/ee/GIF.cpp b/Source/ee/GIF.cpp
-index f6e90ac..e855f48 100644
+index f6e90ac..0a9f937 100644
 --- a/Source/ee/GIF.cpp
 +++ b/Source/ee/GIF.cpp
-@@ -407,6 +407,7 @@ uint32 CGIF::ProcessSinglePacket(const uint8* memory, uint32 memorySize, uint32
+@@ -102,10 +102,139 @@ void CGIF::SaveState(Framework::CZipArchiveWriter& archive)
+ 	archive.InsertFile(std::make_unique<CMemoryStateFile>(STATE_FIFO_BUFFER, m_fifoBuffer, FIFO_SIZE));
+ }
+ 
++bool g_puchiGif = true;
++
++//PuchiEmulator: las vueltas enteras de un paquete PACKED, directas al búfer de la GS. Deja lo mismo que el bucle de
++//ProcessPacked, que sigue con lo que quede (un SIGNAL, media vuelta o el búfer lleno)
++uint32 CGIF::PuchiPacked(const uint8* memory, uint32 address, uint32 end)
++{
++	uint32 vueltas = std::min<uint32>(m_loops, (end - address) / (m_regs * 0x10));
++	if(vueltas == 0) return address;
++	auto escribe = m_gs->PuchiHueco(vueltas * m_regs);
++	if(escribe == nullptr) return address;
++
++	auto p = memory + address;
++	auto pon = [&](uint32 reg, uint64 dato) {
++		//El par de Play! es el número del registro en 8 bytes y el dato en otros 8
++		auto d = reinterpret_cast<uint64*>(escribe++);
++		d[0] = reg;
++		d[1] = dato;
++	};
++	static_assert(sizeof(CGSHandler::RegisterWrite) == 0x10);
++	uint32 q = m_qtemp;
++	auto color = [&](const uint8* o) {
++		pon(GS_REG_RGBAQ, static_cast<uint64>(o[0] | (o[4] << 8) | (o[8] << 16) | (static_cast<uint32>(o[12]) << 24)) | (static_cast<uint64>(q) << 32));
++	};
++	auto st = [&](const uint8* o) {
++		q = reinterpret_cast<const uint32*>(o)[2];
++		pon(GS_REG_ST, *reinterpret_cast<const uint64*>(o));
++	};
++	auto xyzf = [&](const uint8* o) {
++		auto w = reinterpret_cast<const uint32*>(o);
++		uint32 alto = ((w[2] & 0x0FFFFFF0) >> 4) | ((w[3] & 0x00000FF0) << 20);
++		pon((w[3] & 0x8000) ? GS_REG_XYZF3 : GS_REG_XYZF2, static_cast<uint64>((w[0] & 0xFFFF) | (w[1] << 16)) | (static_cast<uint64>(alto) << 32));
++	};
++	auto xyz = [&](const uint8* o) {
++		auto w = reinterpret_cast<const uint32*>(o);
++		pon((w[3] & 0x8000) ? GS_REG_XYZ3 : GS_REG_XYZ2, static_cast<uint64>((w[0] & 0xFFFF) | (w[1] << 16)) | (static_cast<uint64>(w[2]) << 32));
++	};
++
++	uint32 lista = static_cast<uint32>(m_regList) & 0xFFF;
++	if((m_regs == 3) && (lista == 0x412))
++	{
++		for(uint32 i = 0; i < vueltas; i++, p += 0x30)
++		{
++			st(p);
++			color(p + 0x10);
++			xyzf(p + 0x20);
++		}
++		m_loops -= vueltas;
++	}
++	else if((m_regs == 3) && (lista == 0x512))
++	{
++		for(uint32 i = 0; i < vueltas; i++, p += 0x30)
++		{
++			st(p);
++			color(p + 0x10);
++			xyz(p + 0x20);
++		}
++		m_loops -= vueltas;
++	}
++	else
++	{
++		for(uint32 i = 0; i < vueltas; i++)
++		{
++			uint64 quedan = m_regList;
++			for(uint32 r = 0; r < m_regs; r++, p += 0x10, quedan >>= 4)
++			{
++				auto w = reinterpret_cast<const uint32*>(p);
++				auto d = reinterpret_cast<const uint64*>(p);
++				switch(static_cast<uint32>(quedan) & 0x0F)
++				{
++				case 0x00:
++					pon(GS_REG_PRIM, w[0]);
++					break;
++				case 0x01:
++					color(p);
++					break;
++				case 0x02:
++					st(p);
++					break;
++				case 0x03:
++					pon(GS_REG_UV, (w[0] & 0x7FFF) | ((w[1] & 0x7FFF) << 16));
++					break;
++				case 0x04:
++					xyzf(p);
++					break;
++				case 0x05:
++					xyz(p);
++					break;
++				case 0x06:
++					pon(GS_REG_TEX0_1, d[0]);
++					break;
++				case 0x07:
++					pon(GS_REG_TEX0_2, d[0]);
++					break;
++				case 0x08:
++					pon(GS_REG_CLAMP_1, d[0]);
++					break;
++				case 0x09:
++					pon(GS_REG_CLAMP_2, d[0]);
++					break;
++				case 0x0A:
++					pon(GS_REG_FOG, (d[1] >> 36) << 56);
++					break;
++				case 0x0D:
++					pon(GS_REG_XYZ3, d[0]);
++					break;
++				case 0x0E:
++					if(p[8] >= GS_REG_SIGNAL)
++					{
++						m_gs->PuchiEscritos(escribe);
++						m_qtemp = q;
++						m_regsTemp = m_regs - r;
++						return static_cast<uint32>(p - memory);
++					}
++					pon(p[8], d[0]);
++					break;
++				default:
++					break;
++				}
++			}
++			m_loops--;
++		}
++	}
++	m_gs->PuchiEscritos(escribe);
++	m_qtemp = q;
++	return static_cast<uint32>(p - memory);
++}
++
+ uint32 CGIF::ProcessPacked(const uint8* memory, uint32 address, uint32 end)
+ {
+ 	uint32 start = address;
+ 
++	if(g_puchiGif && (m_regsTemp == m_regs)) address = PuchiPacked(memory, address, end);
++
+ 	while((m_loops != 0) && (address < end))
+ 	{
+ 		while((m_regsTemp != 0) && (address < end))
+@@ -407,6 +536,7 @@ uint32 CGIF::ProcessSinglePacket(const uint8* memory, uint32 memorySize, uint32
  	CLog::GetInstance().Print(LOG_NAME, "Processed 0x%08X bytes.\r\n", address - start);
  #endif
  
@@ -3172,7 +3312,7 @@ index f6e90ac..e855f48 100644
  }
  
 diff --git a/Source/ee/GIF.h b/Source/ee/GIF.h
-index 2713062..66f8a67 100644
+index 2713062..3a79c52 100644
 --- a/Source/ee/GIF.h
 +++ b/Source/ee/GIF.h
 @@ -69,6 +69,8 @@ public:
@@ -3184,6 +3324,14 @@ index 2713062..66f8a67 100644
  private:
  	enum
  	{
+@@ -91,6 +93,7 @@ private:
+ 	};
+ 
+ 	uint32 ProcessPacked(const uint8*, uint32, uint32);
++	uint32 PuchiPacked(const uint8*, uint32, uint32); //PuchiEmulator
+ 	uint32 ProcessRegList(const uint8*, uint32, uint32);
+ 	uint32 ProcessImage(const uint8*, uint32, uint32, uint32);
+ 
 diff --git a/Source/ee/INTC.cpp b/Source/ee/INTC.cpp
 index c19c77c..9440f82 100644
 --- a/Source/ee/INTC.cpp
@@ -3491,6 +3639,215 @@ index a2991f1..02a1379 100644
  	};
  
  	static bool UseClamping(uint32 compileHints)
+diff --git a/Source/ee/Vif.cpp b/Source/ee/Vif.cpp
+index 5010401..3c089a1 100644
+--- a/Source/ee/Vif.cpp
++++ b/Source/ee/Vif.cpp
+@@ -43,6 +43,8 @@
+ #define STATE_REGS_STREAM_BUFFER ("streamBuffer")
+ #define STATE_REGS_STREAM_BUFFERPOSITION ("streamBufferPosition")
+ 
++bool g_puchiVif = true;
++
+ CVif::CVif(unsigned int number, CVpu& vpu, CINTC& intc, uint8* ram, uint8* spr)
+     : m_number(number)
+     , m_vpu(vpu)
+diff --git a/Source/ee/Vif.h b/Source/ee/Vif.h
+index bc53d80..d8d77a6 100644
+--- a/Source/ee/Vif.h
++++ b/Source/ee/Vif.h
+@@ -14,6 +14,9 @@
+ #ifdef FRAMEWORK_SIMD_USE_SSE
+ #include <emmintrin.h>
+ #endif
++#ifdef __wasm_simd128__
++#include <wasm_simd128.h>
++#endif
+ 
+ #ifdef _MSC_VER
+ #define FRAMEWORK_SAFE_BUFFERS __declspec(safebuffers)
+@@ -21,6 +24,9 @@
+ #define FRAMEWORK_SAFE_BUFFERS
+ #endif
+ 
++//PuchiEmulator: UNPACK de una vez (PuchiUnpack); a false, para comparar en el banco
++extern bool g_puchiVif;
++
+ class CINTC;
+ 
+ class CVif
+@@ -203,6 +209,31 @@ protected:
+ 			}
+ 		}
+ 
++		//PuchiEmulator: lo que queda por leer, si está seguido en la memoria (0 si no se sabe)
++		inline uint32 PuchiSeguido(const uint8*& p) const
++		{
++			if(m_tagIncluded) return 0;
++			uint32 resto = BUFFERSIZE - m_bufferPosition;
++			//Con algo en el búfer, tiene que venir de esta misma transferencia
++			if((resto != 0) && ((m_nextAddress - m_startAddress) < BUFFERSIZE)) return 0;
++			p = m_source + m_nextAddress - resto;
++			return (m_endAddress - m_nextAddress) + resto;
++		}
++
++		inline void PuchiAvanza(uint32 bytes)
++		{
++			uint32 resto = BUFFERSIZE - m_bufferPosition;
++			if(bytes <= resto)
++			{
++				m_bufferPosition += bytes;
++				return;
++			}
++			uint32 sigue = m_nextAddress + (bytes - resto);
++			m_nextAddress = (sigue + (BUFFERSIZE - 1)) & ~(BUFFERSIZE - 1);
++			m_bufferPosition = BUFFERSIZE - (m_nextAddress - sigue);
++			m_buffer = *reinterpret_cast<uint128*>(&m_source[m_nextAddress - BUFFERSIZE]);
++		}
++
+ 		void Flush();
+ 		inline void Align32();
+ 		void SetDmaParams(uint32, uint32, bool);
+@@ -521,6 +552,122 @@ protected:
+ 		return success;
+ 	}
+ 
++#ifdef __wasm_simd128__
++	template <uint8 dataType, bool usn>
++	static constexpr uint32 PuchiBytes()
++	{
++		return (dataType == 0x0F) ? 2 : (((dataType >> 2) + 1) * (4 >> (dataType & 3)));
++	}
++
++	//PuchiEmulator: un vector de UNPACK, como Unpack_ReadValue
++	template <uint8 dataType, bool usn>
++	static inline v128_t PuchiVector(const uint8* p)
++	{
++		constexpr uint32 campos = (dataType >> 2) + 1;
++		v128_t v;
++		if constexpr(dataType == 0x0F)
++		{
++			uint32 d = *reinterpret_cast<const uint16*>(p);
++			return wasm_i32x4_make((d & 0x1F) << 3, ((d >> 5) & 0x1F) << 3, ((d >> 10) & 0x1F) << 3, (d >> 15) << 7);
++		}
++		else if constexpr(campos == 1)
++		{
++			if constexpr((dataType & 3) == 0) return wasm_v128_load32_splat(p);
++			else if constexpr((dataType & 3) == 1) return wasm_i32x4_splat(usn ? static_cast<int32>(*reinterpret_cast<const uint16*>(p)) : static_cast<int32>(*reinterpret_cast<const int16*>(p)));
++			else return wasm_i32x4_splat(usn ? static_cast<int32>(*p) : static_cast<int32>(*reinterpret_cast<const int8*>(p)));
++		}
++		else if constexpr((dataType & 3) == 0)
++		{
++			v = (campos == 2) ? wasm_v128_load64_zero(p) : wasm_v128_load(p);
++		}
++		else if constexpr((dataType & 3) == 1)
++		{
++			v = (campos == 2) ? wasm_v128_load32_zero(p) : wasm_v128_load64_zero(p);
++			v = usn ? wasm_u32x4_extend_low_u16x8(v) : wasm_i32x4_extend_low_i16x8(v);
++		}
++		else
++		{
++			v = (campos == 2) ? wasm_i32x4_make(*reinterpret_cast<const uint16*>(p), 0, 0, 0) : wasm_v128_load32_zero(p);
++			v = usn ? wasm_u32x4_extend_low_u16x8(wasm_u16x8_extend_low_u8x16(v)) : wasm_i32x4_extend_low_i16x8(wasm_i16x8_extend_low_i8x16(v));
++		}
++		if constexpr(campos == 3) v = wasm_i32x4_replace_lane(v, 3, 0);
++		return v;
++	}
++
++	//PuchiEmulator: UNPACK con todo lo que llega seguido en la memoria, de una vez. Deja lo mismo que el bucle de abajo,
++	//que sigue con lo que falte
++	template <uint8 dataType, bool useMask, uint8 mode, bool usn>
++	void PuchiUnpack(StreamType& stream, uint8* vuMem, uint32 mascara, uint32 cl, uint32 wl, uint32& dstAddr, uint32& num)
++	{
++		constexpr uint32 bytes = PuchiBytes<dataType, usn>();
++		const uint8* p = nullptr;
++		uint32 n = std::min<uint32>(num, stream.PuchiSeguido(p) / bytes);
++		//El bucle deja a medias un vector que no cabe; aquí se lee entero, y los de 3 campos leen 16 u 8 bytes
++		if(n == 0) return;
++		v128_t deDato[4], deFila[4], fijo[4];
++		v128_t R = wasm_v128_load(&m_R);
++		if(useMask)
++		{
++			for(uint32 col = 0; col < 4; col++)
++			{
++				uint32 op = GetColMaskOp(col);
++				uint32 d[4], f[4], x[4];
++				for(uint32 i = 0; i < 4; i++)
++				{
++					uint32 o = (op >> (i * 2)) & 3;
++					d[i] = (o == MASK_DATA) ? ~0U : 0;
++					f[i] = (o == MASK_ROW) ? ~0U : 0;
++					x[i] = (o == MASK_COL) ? ~0U : 0;
++				}
++				deDato[col] = wasm_v128_load(d);
++				deFila[col] = wasm_v128_load(f);
++				fijo[col] = wasm_v128_load(x);
++			}
++		}
++		uint32 r = m_readTick, dst = dstAddr, quedan = n;
++		while(quedan != 0)
++		{
++			if(r < wl)
++			{
++				v128_t v = PuchiVector<dataType, usn>(p);
++				p += bytes;
++				quedan--;
++				auto d = vuMem + dst;
++				if constexpr(useMask)
++				{
++					uint32 col = std::min<uint32>(r, 3);
++					if constexpr(mode == MODE_OFFSET) v = wasm_i32x4_add(v, R);
++					if constexpr(mode == MODE_DIFFERENCE)
++					{
++						R = wasm_i32x4_add(R, wasm_v128_and(v, deDato[col]));
++						v = R;
++					}
++					v = wasm_v128_or(wasm_v128_and(v, deDato[col]), wasm_v128_and(R, deFila[col]));
++					v128_t c = wasm_v128_load32_splat(reinterpret_cast<uint32*>(&m_C) + col);
++					v = wasm_v128_or(v, wasm_v128_and(c, fijo[col]));
++					v128_t pone = wasm_v128_or(wasm_v128_or(deDato[col], deFila[col]), fijo[col]);
++					v = wasm_v128_or(v, wasm_v128_andnot(wasm_v128_load(d), pone));
++				}
++				else
++				{
++					if constexpr(mode == MODE_OFFSET) v = wasm_i32x4_add(v, R);
++					if constexpr(mode == MODE_DIFFERENCE) v = R = wasm_i32x4_add(R, v);
++				}
++				wasm_v128_store(d, v);
++			}
++			r++;
++			if(r == cl) r = 0;
++			dst = (dst + 0x10) & mascara;
++		}
++		if constexpr(mode == MODE_DIFFERENCE) wasm_v128_store(&m_R, R);
++		m_readTick = r;
++		m_writeTick = std::min<uint32>(r, wl);
++		stream.PuchiAvanza(n * bytes);
++		dstAddr = dst;
++		num -= n;
++	}
++#endif
++
+ 	template <uint8 dataType, bool clGreaterEqualWl, bool useMask, uint8 mode, bool usn>
+ 	void Unpack(StreamType& stream, CODE nCommand, uint32 nDstAddr)
+ 	{
+@@ -559,6 +706,16 @@ protected:
+ 		assert(nDstAddr < vuMemSize);
+ 		nDstAddr &= (vuMemSize - 1);
+ 
++#ifdef __wasm_simd128__
++		if constexpr(clGreaterEqualWl && (((dataType & 3) != 3) || (dataType == 0x0F)))
++		{
++			if(g_puchiVif && (wl != 0) && (m_readTick < cl) && (m_writeTick == std::min<uint32>(m_readTick, wl)))
++			{
++				PuchiUnpack<dataType, useMask, mode, usn>(stream, vuMem, vuMemSize - 1, cl, wl, nDstAddr, currentNum);
++			}
++		}
++#endif
++
+ 		while(currentNum != 0)
+ 		{
+ 			bool mustWrite = false;
 diff --git a/Source/ee/Vif1.cpp b/Source/ee/Vif1.cpp
 index 6ad8461..2b073ea 100644
 --- a/Source/ee/Vif1.cpp
@@ -3946,7 +4303,7 @@ index e2b43c9..612cfc3 100644
  	void Reset() override;
  
 diff --git a/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp b/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp
-index 7eb9460..6b663c8 100644
+index 7eb9460..fcab239 100644
 --- a/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp
 +++ b/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp
 @@ -21,6 +21,47 @@
@@ -4729,7 +5086,188 @@ index 7eb9460..6b663c8 100644
  void CGSH_OpenGL::CopyToFb(
      int32 srcX0, int32 srcY0, int32 srcX1, int32 srcY1,
      int32 srcWidth, int32 srcHeight,
-@@ -2105,6 +2654,61 @@ void CGSH_OpenGL::VertexKick(uint8 nRegister, uint64 nValue)
+@@ -1930,6 +2479,180 @@ void CGSH_OpenGL::CopyToFb(
+ // Other Functions
+ /////////////////////////////////////////////////////////////
+ 
++bool g_puchiVertices = true;
++
++//PuchiEmulator: los registros de los vértices, que son casi todos, sin pasar por WriteRegisterImpl
++void CGSH_OpenGL::SubmitWriteBufferImpl(const RegisterWrite* escrito, const RegisterWrite* fin)
++{
++	if(!g_puchiVertices)
++	{
++		CGSHandler::SubmitWriteBufferImpl(escrito, fin);
++		return;
++	}
++	//Entre dos tandas puede haber cambiado cualquier cosa (un estado, una transferencia, la pantalla)
++	m_puchiTocado = true;
++	m_regsDirty |= (escrito != fin);
++	for(; escrito != fin; escrito++)
++	{
++		uint32 reg = escrito->first;
++		uint64 dato = escrito->second;
++		switch(reg)
++		{
++		case GS_REG_RGBAQ:
++		case GS_REG_ST:
++		case GS_REG_UV:
++		case GS_REG_FOG:
++			m_nReg[reg] = dato;
++			break;
++		case GS_REG_XYZF2:
++		case GS_REG_XYZ2:
++		case GS_REG_XYZF3:
++		case GS_REG_XYZ3:
++			m_nReg[reg] = dato;
++			if(!PuchiVertice(reg, dato)) VertexKick(static_cast<uint8>(reg), dato);
++			break;
++		default:
++			m_puchiTocado = true;
++			WriteRegisterImpl(static_cast<uint8>(reg), dato);
++			break;
++		}
++	}
++}
++
++//PuchiEmulator: lo que mira VertexKick antes de cada dibujo
++bool CGSH_OpenGL::PuchiCambiaEstado() const
++{
++	if(!m_renderState.isValid || !m_renderState.isTextureStateValid || !m_renderState.isFramebufferStateValid) return true;
++	unsigned int ctx = m_PrimitiveMode.nContext;
++	return (m_renderState.primReg != static_cast<uint64>(m_PrimitiveMode)) ||
++	       (m_renderState.testReg != m_nReg[GS_REG_TEST_1 + ctx]) ||
++	       (m_renderState.frameReg != m_nReg[GS_REG_FRAME_1 + ctx]) ||
++	       (m_renderState.alphaReg != m_nReg[GS_REG_ALPHA_1 + ctx]) ||
++	       (m_renderState.zbufReg != m_nReg[GS_REG_ZBUF_1 + ctx]) ||
++	       (m_renderState.tex0Reg != m_nReg[GS_REG_TEX0_1 + ctx]) ||
++	       (m_renderState.tex1Reg != m_nReg[GS_REG_TEX1_1 + ctx]) ||
++	       (m_renderState.texAReg != m_nReg[GS_REG_TEXA]) ||
++	       (m_renderState.clampReg != m_nReg[GS_REG_CLAMP_1 + ctx]) ||
++	       (m_renderState.fogColReg != m_nReg[GS_REG_FOGCOL]) ||
++	       (m_renderState.scissorReg != m_nReg[GS_REG_SCISSOR_1 + ctx]);
++}
++
++//PuchiEmulator: un vértice como lo dejan Prim_Triangle y sus uniones, con el estado de ahora
++void CGSH_OpenGL::PuchiConvierte(const VERTEX& v, PRIM_VERTEX& d) const
++{
++	uint32 xy = static_cast<uint32>(v.position);
++	d.x = static_cast<float>(xy & 0xFFFF) / 16.0f - m_nPrimOfsX;
++	d.y = static_cast<float>(xy >> 16) / 16.0f - m_nPrimOfsY;
++	d.z = static_cast<uint32>(v.position >> 32);
++	d.color = static_cast<uint32>(v.rgbaq);
++	d.s = 0;
++	d.t = 0;
++	d.q = 1;
++	d.f = m_PrimitiveMode.nFog ? static_cast<float>(0xFF - v.fog) / 255.0f : 0.0f;
++	if(m_PrimitiveMode.nTexture)
++	{
++		if(m_PrimitiveMode.nUseUV)
++		{
++			auto uv = make_convertible<UV>(v.uv);
++			d.s = uv.GetU() / static_cast<float>(m_nTexWidth);
++			d.t = uv.GetV() / static_cast<float>(m_nTexHeight);
++		}
++		else
++		{
++			//Tal cual, sin pasar por un float: hay juegos que dejan ahí lo que no es un número
++			memcpy(&d.s, &v.st, 8);
++			memcpy(&d.q, reinterpret_cast<const uint8*>(&v.rgbaq) + 4, 4);
++		}
++	}
++}
++
++//PuchiEmulator: VertexKick para los triángulos. En una tira, los dos vértices del triángulo anterior ya están convertidos,
++//y el estado solo se vuelve a mirar si se ha escrito otro registro
++bool CGSH_OpenGL::PuchiVertice(uint32 reg, uint64 dato)
++{
++	if(m_pendingPrim)
++	{
++		m_pendingPrim = false;
++		ProcessPrim(m_pendingPrimValue);
++		m_puchiVale = 0;
++	}
++	if(m_nVtxCount == 0) return true;
++	if((m_primitiveType != PRIM_TRIANGLE) && (m_primitiveType != PRIM_TRIANGLESTRIP) && (m_primitiveType != PRIM_TRIANGLEFAN)) return false;
++
++	bool conNiebla = (reg == GS_REG_XYZF2) || (reg == GS_REG_XYZF3);
++	uint32 n = --m_nVtxCount;
++	auto& v = m_VtxBuffer[n];
++	v.position = conNiebla ? (dato & 0x00FFFFFFFFFFFFFFULL) : dato;
++	v.rgbaq = m_nReg[GS_REG_RGBAQ];
++	v.uv = m_nReg[GS_REG_UV];
++	v.st = m_nReg[GS_REG_ST];
++	v.fog = static_cast<uint8>((conNiebla ? dato : m_nReg[GS_REG_FOG]) >> 56);
++	m_puchiVale &= ~(1U << n);
++	if(n != 0) return true;
++
++	if(m_puchiTocado)
++	{
++		m_PrimitiveMode <<= m_nReg[(m_nReg[GS_REG_PRMODECONT] & 1) ? GS_REG_PRIM : GS_REG_PRMODE];
++	}
++
++	if(m_drawEnabled && ((reg == GS_REG_XYZ2) || (reg == GS_REG_XYZF2)))
++	{
++		if(m_puchiTocado || !m_renderState.isTextureStateValid || !m_renderState.isFramebufferStateValid || !m_renderState.isValid)
++		{
++			if(PuchiCambiaEstado())
++			{
++				SetRenderingContext(m_PrimitiveMode);
++			}
++			else
++			{
++				//Play! se saltaba el cambio si solo se movía el origen
++				auto origen = make_convertible<XYOFFSET>(m_nReg[GS_REG_XYOFFSET_1 + m_PrimitiveMode.nContext]);
++				m_nPrimOfsX = origen.GetX();
++				m_nPrimOfsY = origen.GetY();
++			}
++			m_puchiTocado = false;
++			m_puchiVale = 0;
++		}
++		for(uint32 i = 0; i < 3; i++)
++		{
++			if((m_puchiVale & (1U << i)) == 0) PuchiConvierte(m_VtxBuffer[i], m_puchiVertices[i]);
++		}
++		m_puchiVale = 7;
++		size_t antes = m_vertexBuffer.size();
++		m_vertexBuffer.resize(antes + 3);
++		auto d = m_vertexBuffer.data() + antes;
++		d[0] = m_puchiVertices[2];
++		d[1] = m_puchiVertices[1];
++		d[2] = m_puchiVertices[0];
++		//Sin sombreado, el triángulo entero lleva el color del último
++		if(m_PrimitiveMode.nShading == 0) d[0].color = d[1].color = d[2].color;
++	}
++
++	if(m_primitiveType == PRIM_TRIANGLE)
++	{
++		m_nVtxCount = 3;
++	}
++	else
++	{
++		if(m_primitiveType == PRIM_TRIANGLESTRIP)
++		{
++			m_VtxBuffer[2] = m_VtxBuffer[1];
++			m_puchiVertices[2] = m_puchiVertices[1];
++			m_puchiVale = (m_puchiVale & ~4U) | ((m_puchiVale & 2U) << 1);
++		}
++		m_VtxBuffer[1] = m_VtxBuffer[0];
++		m_puchiVertices[1] = m_puchiVertices[0];
++		m_puchiVale = (m_puchiVale & ~2U) | ((m_puchiVale & 1U) << 1);
++		m_nVtxCount = 1;
++	}
++
++	if(m_drawingToDepth && m_drawEnabled && ((reg == GS_REG_XYZ2) || (reg == GS_REG_XYZF2)))
++	{
++		DrawToDepth(m_primitiveType, m_PrimitiveMode);
++	}
++	return true;
++}
++
+ void CGSH_OpenGL::WriteRegisterImpl(uint8 nRegister, uint64 nData)
+ {
+ 	CGSHandler::WriteRegisterImpl(nRegister, nData);
+@@ -2105,6 +2828,61 @@ void CGSH_OpenGL::VertexKick(uint8 nRegister, uint64 nValue)
  
  void CGSH_OpenGL::ProcessHostToLocalTransfer()
  {
@@ -4791,7 +5329,7 @@ index 7eb9460..6b663c8 100644
  	if(m_trxCtx.nDirty)
  	{
  		FlushVertexBuffer();
-@@ -2128,8 +2732,546 @@ void CGSH_OpenGL::ProcessHostToLocalTransfer()
+@@ -2128,8 +2906,546 @@ void CGSH_OpenGL::ProcessHostToLocalTransfer()
  	}
  }
  
@@ -5338,7 +5876,7 @@ index 7eb9460..6b663c8 100644
  	//This is constrained to work only with ps2autotest, will be unconstrained later
  
  	auto bltBuf = make_convertible<BITBLTBUF>(m_nReg[GS_REG_BITBLTBUF]);
-@@ -2240,7 +3382,12 @@ void CGSH_OpenGL::ProcessLocalToLocalTransfer()
+@@ -2240,7 +3556,12 @@ void CGSH_OpenGL::ProcessLocalToLocalTransfer()
  				for(uint32 x = 0; x < trxReg.nRRW; x++)
  				{
  					auto pixel = imgbuffer.GetPixel(x, y);
@@ -5351,7 +5889,7 @@ index 7eb9460..6b663c8 100644
  				}
  			}
  		}
-@@ -2449,6 +3596,7 @@ CGSH_OpenGL::CFramebuffer::CFramebuffer(uint32 basePtr, uint32 width, uint32 hei
+@@ -2449,6 +3770,7 @@ CGSH_OpenGL::CFramebuffer::CFramebuffer(uint32 basePtr, uint32 width, uint32 hei
      , m_psm(psm)
  {
  	m_cachedArea.SetArea(psm, basePtr, width, height);
@@ -5360,7 +5898,7 @@ index 7eb9460..6b663c8 100644
  	//Build color attachment
  	m_texture = Framework::OpenGl::CTexture::Create();
 diff --git a/Source/gs/GSH_OpenGL/GSH_OpenGL.h b/Source/gs/GSH_OpenGL/GSH_OpenGL.h
-index 290deb7..176ac05 100644
+index 290deb7..dc57f0e 100644
 --- a/Source/gs/GSH_OpenGL/GSH_OpenGL.h
 +++ b/Source/gs/GSH_OpenGL/GSH_OpenGL.h
 @@ -9,6 +9,10 @@
@@ -5420,7 +5958,25 @@ index 290deb7..176ac05 100644
  	};
  	typedef std::shared_ptr<CDepthbuffer> DepthbufferPtr;
  	typedef std::vector<DepthbufferPtr> DepthbufferList;
-@@ -413,6 +435,15 @@ private:
+@@ -308,6 +330,7 @@ private:
+ 	typedef std::vector<PRIM_VERTEX> VertexBuffer;
+ 
+ 	void WriteRegisterImpl(uint8, uint64) override;
++	void SubmitWriteBufferImpl(const RegisterWrite*, const RegisterWrite*) override; //PuchiEmulator
+ 
+ 	void InitializeRC();
+ 	void CheckExtensions();
+@@ -320,6 +343,9 @@ private:
+ 
+ 	void ProcessPrim(uint64);
+ 	void VertexKick(uint8, uint64);
++	bool PuchiVertice(uint32, uint64);
++	void PuchiConvierte(const VERTEX&, PRIM_VERTEX&) const;
++	bool PuchiCambiaEstado() const;
+ 
+ 	Framework::OpenGl::ProgramPtr GetShaderFromCaps(const SHADERCAPS&);
+ 	Framework::OpenGl::ProgramPtr GenerateShader(const SHADERCAPS&);
+@@ -413,6 +439,15 @@ private:
  
  	void PopulateFramebuffer(const FramebufferPtr&);
  	void CommitFramebufferDirtyPages(const FramebufferPtr&, unsigned int, unsigned int);
@@ -5436,7 +5992,7 @@ index 290deb7..176ac05 100644
  	void ResolveFramebufferMultisample(const FramebufferPtr&, uint32);
  
  	Framework::OpenGl::ProgramPtr m_presentProgram;
-@@ -420,6 +451,18 @@ private:
+@@ -420,6 +455,18 @@ private:
  	Framework::OpenGl::CVertexArray m_presentVertexArray;
  	GLint m_presentTextureUniform = -1;
  	GLint m_presentTexCoordScaleUniform = -1;
@@ -5455,7 +6011,7 @@ index 290deb7..176ac05 100644
  
  	Framework::OpenGl::ProgramPtr m_copyToFbProgram;
  	Framework::OpenGl::CTexture m_copyToFbTexture;
-@@ -431,9 +474,51 @@ private:
+@@ -431,13 +478,60 @@ private:
  	TextureCache m_textureCache;
  	PaletteList m_paletteCache;
  	FramebufferList m_framebuffers;
@@ -5507,6 +6063,15 @@ index 290deb7..176ac05 100644
  	Framework::OpenGl::CVertexArray m_primVertexArray;
  
  	VERTEX m_VtxBuffer[3];
+ 	int m_nVtxCount;
++	//PuchiEmulator: los vértices de m_VtxBuffer ya convertidos (un bit de m_puchiVale por cada uno) y si se ha escrito
++	//algún registro que no sea de vértices desde el último triángulo
++	PRIM_VERTEX m_puchiVertices[3];
++	uint32 m_puchiVale = 0;
++	bool m_puchiTocado = true;
+ 
+ 	bool m_pendingPrim = false;
+ 	uint64 m_pendingPrimValue = 0;
 diff --git a/Source/gs/GSH_OpenGL/GSH_OpenGL_Shader.cpp b/Source/gs/GSH_OpenGL/GSH_OpenGL_Shader.cpp
 index 3f37572..4da237a 100644
 --- a/Source/gs/GSH_OpenGL/GSH_OpenGL_Shader.cpp
@@ -5645,7 +6210,7 @@ index 01a1217..ed96b9b 100644
  	if(!texture)
  	{
 diff --git a/Source/gs/GSHandler.cpp b/Source/gs/GSHandler.cpp
-index 57e58ba..240bbb4 100644
+index 57e58ba..6fbbc39 100644
 --- a/Source/gs/GSHandler.cpp
 +++ b/Source/gs/GSHandler.cpp
 @@ -9,6 +9,7 @@
@@ -5796,7 +6361,24 @@ index 57e58ba..240bbb4 100644
  	{
  		SendGSCall(
  		    [this,
-@@ -954,6 +989,7 @@ void CGSHandler::BeginTransfer()
+@@ -672,7 +707,7 @@ void CGSHandler::ProcessWriteBuffer(const CGsPacketMetadata* metadata)
+ 		    });
+ 	}
+ #endif
+-	for(uint32 writeIndex = m_writeBufferProcessIndex; writeIndex < m_writeBufferSize; writeIndex++)
++	for(uint32 writeIndex = m_puchiAvisos ? m_writeBufferProcessIndex : m_writeBufferSize; writeIndex < m_writeBufferSize; writeIndex++)
+ 	{
+ 		const auto& write = m_currentWriteBuffer[writeIndex];
+ 		switch(write.first)
+@@ -704,6 +739,7 @@ void CGSHandler::ProcessWriteBuffer(const CGsPacketMetadata* metadata)
+ 		break;
+ 		}
+ 	}
++	m_puchiAvisos = false;
+ 	m_writeBufferProcessIndex = m_writeBufferSize;
+ 	uint32 submitPending = m_writeBufferProcessIndex - m_writeBufferSubmitIndex;
+ 	if(submitPending >= REGISTERWRITEBUFFER_SUBMIT_THRESHOLD)
+@@ -954,6 +990,7 @@ void CGSHandler::BeginTransfer()
  void CGSHandler::BeginTransferWrite()
  {
  	m_trxCtx.nDirty = false;
@@ -5804,7 +6386,7 @@ index 57e58ba..240bbb4 100644
  }
  
  void CGSHandler::TransferWrite(const uint8* imageData, uint32 length)
-@@ -968,6 +1004,65 @@ bool CGSHandler::TransferWriteHandlerInvalid(const void* pData, uint32 nLength)
+@@ -968,6 +1005,65 @@ bool CGSHandler::TransferWriteHandlerInvalid(const void* pData, uint32 nLength)
  	return false;
  }
  
@@ -5870,7 +6452,7 @@ index 57e58ba..240bbb4 100644
  template <typename Storage>
  bool CGSHandler::TransferWriteHandlerGeneric(const void* pData, uint32 nLength)
  {
-@@ -1006,6 +1101,16 @@ bool CGSHandler::TransferWriteHandlerGeneric(const void* pData, uint32 nLength)
+@@ -1006,6 +1102,16 @@ bool CGSHandler::TransferWriteHandlerGeneric(const void* pData, uint32 nLength)
  	return nDirty;
  }
  
@@ -5887,7 +6469,7 @@ index 57e58ba..240bbb4 100644
  bool CGSHandler::TransferWriteHandlerPSMCT24(const void* pData, uint32 nLength)
  {
  	auto trxPos = make_convertible<TRXPOS>(m_nReg[GS_REG_TRXPOS]);
-@@ -1037,6 +1142,38 @@ bool CGSHandler::TransferWriteHandlerPSMCT24(const void* pData, uint32 nLength)
+@@ -1037,6 +1143,38 @@ bool CGSHandler::TransferWriteHandlerPSMCT24(const void* pData, uint32 nLength)
  	return true;
  }
  
@@ -5926,7 +6508,7 @@ index 57e58ba..240bbb4 100644
  bool CGSHandler::TransferWriteHandlerPSMT4(const void* pData, uint32 nLength)
  {
  	bool dirty = false;
-@@ -1162,6 +1299,11 @@ bool CGSHandler::TransferWriteHandlerPSMT8H(const void* pData, uint32 nLength)
+@@ -1162,6 +1300,11 @@ bool CGSHandler::TransferWriteHandlerPSMT8H(const void* pData, uint32 nLength)
  	return true;
  }
  
@@ -5938,7 +6520,7 @@ index 57e58ba..240bbb4 100644
  void CGSHandler::TransferReadHandlerInvalid(void*, uint32)
  {
  	assert(0);
-@@ -1389,6 +1531,8 @@ CGSHandler::DISPLAY_INFO CGSHandler::GetCurrentDisplayInfo()
+@@ -1389,6 +1532,8 @@ CGSHandler::DISPLAY_INFO CGSHandler::GetCurrentDisplayInfo()
  			layer.bufPtr = dispFb.GetBufPtr();
  			layer.bufWidth = dispFb.GetBufWidth();
  			layer.psm = dispFb.nPSM;
@@ -5947,7 +6529,7 @@ index 57e58ba..240bbb4 100644
  		}
  
  		return info;
-@@ -1458,6 +1602,8 @@ CGSHandler::DISPLAY_INFO CGSHandler::GetCurrentDisplayInfo()
+@@ -1458,6 +1603,8 @@ CGSHandler::DISPLAY_INFO CGSHandler::GetCurrentDisplayInfo()
  			layer.bufPtr = dispFb2.GetBufPtr();
  			layer.bufWidth = dispFb2.GetBufWidth();
  			layer.psm = dispFb2.nPSM;
@@ -5956,7 +6538,7 @@ index 57e58ba..240bbb4 100644
  		}
  
  		{
-@@ -1470,6 +1616,8 @@ CGSHandler::DISPLAY_INFO CGSHandler::GetCurrentDisplayInfo()
+@@ -1470,6 +1617,8 @@ CGSHandler::DISPLAY_INFO CGSHandler::GetCurrentDisplayInfo()
  			layer.bufPtr = dispFb1.GetBufPtr();
  			layer.bufWidth = dispFb1.GetBufWidth();
  			layer.psm = dispFb1.nPSM;
@@ -5965,7 +6547,7 @@ index 57e58ba..240bbb4 100644
  			layer.useConstantAlpha = (pmode.mmod != 0);
  			layer.constantAlpha = pmode.alp;
  		}
-@@ -2171,6 +2319,29 @@ void CGSHandler::WriteToDelayedRegister(uint32 address, uint32 value, DELAYED_RE
+@@ -2171,6 +2320,29 @@ void CGSHandler::WriteToDelayedRegister(uint32 address, uint32 value, DELAYED_RE
  	}
  }
  
@@ -5995,7 +6577,7 @@ index 57e58ba..240bbb4 100644
  void CGSHandler::ThreadProc()
  {
  	while(!m_threadDone)
-@@ -2183,6 +2354,12 @@ void CGSHandler::ThreadProc()
+@@ -2183,6 +2355,12 @@ void CGSHandler::ThreadProc()
  	}
  }
  
@@ -6008,7 +6590,7 @@ index 57e58ba..240bbb4 100644
  void CGSHandler::SendGSCall(const CMailBox::FunctionType& function, bool waitForCompletion, bool forceWaitForCompletion)
  {
  	if(!m_gsThreaded)
-@@ -2190,12 +2367,41 @@ void CGSHandler::SendGSCall(const CMailBox::FunctionType& function, bool waitFor
+@@ -2190,12 +2368,41 @@ void CGSHandler::SendGSCall(const CMailBox::FunctionType& function, bool waitFor
  		waitForCompletion = false;
  	}
  	waitForCompletion |= forceWaitForCompletion;
@@ -6051,7 +6633,7 @@ index 57e58ba..240bbb4 100644
  
  void CGSHandler::ProcessSingleFrame()
 diff --git a/Source/gs/GSHandler.h b/Source/gs/GSHandler.h
-index 66bfe59..d4ea0ca 100644
+index 66bfe59..4b5054d 100644
 --- a/Source/gs/GSHandler.h
 +++ b/Source/gs/GSHandler.h
 @@ -1,5 +1,8 @@
@@ -6101,7 +6683,35 @@ index 66bfe59..d4ea0ca 100644
  
  	void InitFromFrameDump(CFrameDump*);
  
-@@ -1060,9 +1080,16 @@ protected:
+@@ -858,6 +878,18 @@ public:
+ 		assert(m_writeBufferSize < REGISTERWRITEBUFFER_SIZE);
+ 		if(m_writeBufferSize == REGISTERWRITEBUFFER_SIZE) return;
+ 		m_currentWriteBuffer[m_writeBufferSize++] = write;
++		m_puchiAvisos |= (write.first >= GS_REG_SIGNAL);
++	}
++
++	//PuchiEmulator: sitio para escribir varios registros seguidos (nullptr si no caben) y cuántos se han escrito. Los que
++	//avisan al procesador (SIGNAL, FINISH y LABEL) van siempre por WriteRegister
++	inline RegisterWrite* PuchiHueco(uint32 cuantos)
++	{
++		return ((REGISTERWRITEBUFFER_SIZE - m_writeBufferSize) >= cuantos) ? (m_currentWriteBuffer + m_writeBufferSize) : nullptr;
++	}
++	inline void PuchiEscritos(const RegisterWrite* hasta)
++	{
++		m_writeBufferSize = static_cast<uint32>(hasta - m_currentWriteBuffer);
+ 	}
+ 
+ 	void ProcessWriteBuffer(const CGsPacketMetadata*);
+@@ -1043,7 +1075,7 @@ protected:
+ 	virtual void WriteRegisterImpl(uint8, uint64);
+ 	void FeedImageDataImpl(const uint8*, uint32);
+ 	void ReadImageDataImpl(void*, uint32);
+-	void SubmitWriteBufferImpl(const RegisterWrite*, const RegisterWrite*);
++	virtual void SubmitWriteBufferImpl(const RegisterWrite*, const RegisterWrite*);
+ 
+ 	void UpdateFrameDumpState();
+ 
+@@ -1060,9 +1092,16 @@ protected:
  
  	bool TransferWriteHandlerInvalid(const void*, uint32);
  	template <typename Storage>
@@ -6118,6 +6728,14 @@ index 66bfe59..d4ea0ca 100644
  	bool TransferWriteHandlerPSMT8H(const void*, uint32);
  	template <uint32, uint32>
  	bool TransferWriteHandlerPSMT4H(const void*, uint32);
+@@ -1116,6 +1155,7 @@ protected:
+ 	RegisterWrite* m_writeBuffers[MAX_INFLIGHT_FRAMES] = {};
+ 
+ 	RegisterWrite* m_currentWriteBuffer = nullptr;
++	bool m_puchiAvisos = true; //hay registros de los que avisan sin mirar
+ 	uint32 m_writeBufferIndex = 0;
+ 	uint32 m_writeBufferSize = 0;
+ 	uint32 m_writeBufferProcessIndex = 0;
 diff --git a/Source/iop/IopBios.cpp b/Source/iop/IopBios.cpp
 index e6b722a..9e70c64 100644
 --- a/Source/iop/IopBios.cpp

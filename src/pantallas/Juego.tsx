@@ -49,8 +49,9 @@ import { JugarEnLaTele } from '../componentes/JugarEnLaTele'
 import { EditorMando } from '../componentes/EditorMando'
 import { estiloPieza, type DisposicionPiezas, type Orientacion, type Pieza } from '../lib/disposicionMando'
 import { anotarModelo, mandoConectado, modeloDe, repartoDe, soloImagenCon } from '../lib/mandoFisico'
-import { bitCorrer, cambiarMandoJuego, claveImagen, controlesDe, extrasJrpg, mandoDe, mascaraTurbo, opcionesPs2 } from '../lib/mandoJuego'
-import { esLibro, opcionesPantallas3ds, type Pantallas3ds, type PrincipalDS } from '../emulador/pantallasDS'
+import { bitCorrer, cambiarMandoJuego, claveImagen, conLapiz, controlesDe, extrasJrpg, mandoDe, mascaraTurbo, opcionesPs2 } from '../lib/mandoJuego'
+import { esLibro, opcionesPantallas3ds, zonaTactil, type Pantallas3ds, type PrincipalDS } from '../emulador/pantallasDS'
+import type { PuntoLapiz } from '../emulador/lapizMando'
 import { siguienteVelocidad, textoVelocidad, VELOCIDADES, type Velocidad } from '../emulador/velocidad'
 import { MiniaturaDS } from '../componentes/MiniaturaDS'
 import { useTexturasHd } from '../componentes/TexturasHd'
@@ -458,6 +459,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
             alCambiarTamano: (ancho, alto) => setNativo({ ancho, alto }),
             // Mando Bluetooth (v0.50.0): atajos, L3 y R3, y ocultar los botones de la pantalla al usarlo
             alMando: (e) => alMandoRef.current(e),
+            alLapiz: moverCursor,
             alInactividad: () => {
               if (cancelado) return
               setMotivoPausa('inactividad')
@@ -960,6 +962,22 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
     if (sistema === 'n3ds') sesion.current?.ponerPantallas3ds(pantallas as Pantallas3ds, principal)
     else sesion.current?.ponerPantallas(pantallas, principal, pantallas === 'grande' ? mini.current : null)
   }, [pantallas, principal, cargando, sistema])
+  // El lápiz del mando (v0.111.0): la palanca derecha, en la pantalla táctil
+  const cursor = useRef<HTMLSpanElement>(null)
+  const cursorMini = useRef<HTMLSpanElement>(null)
+  useEffect(() => {
+    if (!cargando && conLapiz(sistema)) sesion.current?.ponerLapiz(mando.lapiz, zonaTactil(sistema, pantallas, principal))
+  }, [pantallas, principal, cargando, sistema, mando.lapiz])
+  const moverCursor = (p: PuntoLapiz | null) => {
+    for (const [el, suyo] of [[cursor.current, !!p && !p.mini], [cursorMini.current, !!p?.mini]] as const) {
+      if (!el) continue
+      el.hidden = !suyo
+      if (!p || !suyo) continue
+      el.style.left = `${p.x * 100}%`
+      el.style.top = `${p.y * 100}%`
+      el.classList.toggle('tocando', p.tocando)
+    }
+  }
   // La resolución de la 3DS (v0.89.0), también con el juego en marcha
   useEffect(() => {
     if (!cargando && sistema === 'n3ds') for (const [k, v] of Object.entries(opciones3ds({ resolucion3ds: controles.resolucion3ds }))) sesion.current?.opcion(k, v)
@@ -1305,6 +1323,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
               <Menu size={18} />
             </button>
           )}
+          {conLapiz(sistema) && <span ref={cursor} className="cursor-lapiz" data-testid="cursor-lapiz" hidden aria-hidden />}
           {velocidad !== 1 && (
             <span className="marca-avance" data-testid="marca-avance" aria-hidden>
               {velocidad > 1 ? <FastForward size={13} fill="currentColor" /> : <Turtle size={14} />}
@@ -1323,13 +1342,15 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
           alMover={(miniDS) => cambiarMandoJuego(id, { miniDS })}
           alTocar={cambiarPrincipal}
           tamano={controles.tamanoMiniDS}
-        />
+        >
+          <span ref={cursorMini} className="cursor-lapiz" data-testid="cursor-lapiz-mini" hidden aria-hidden />
+        </MiniaturaDS>
       )}
 
       <Mando
         hombros={hombros}
         cuatro={cuatro}
-        jrpg={mando.jrpg ? { menu: mando.menu, extras: extrasJrpg(sistema, mando.menu), grande: mando.aceptar } : undefined}
+        jrpg={mando.jrpg ? { menu: mando.menu, extras: extrasJrpg(sistema, mando.menu, mando.aceptar), grande: mando.aceptar } : undefined}
         cuatroDirecciones={mando.jrpg && mando.direcciones === 4}
         turbo={turbo}
         tres={SISTEMAS[sistema].tresBotones}

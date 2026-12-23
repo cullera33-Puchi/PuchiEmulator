@@ -90,6 +90,7 @@ EMSCRIPTEN_KEEPALIVE void b_vaciar() { maquina->m_ee->m_EE.m_executor->Reset(); 
 extern std::atomic<uint32> g_puchiUsPartes[7];
 extern std::atomic<uint32> g_puchiEeRitmo;
 extern std::atomic<uint32> g_puchiPaso, g_puchiImagenes, g_puchiRepetidas;
+extern bool g_puchiVif, g_puchiGif;
 extern bool g_puchiRedondeoCero;
 extern bool g_puchiEnLinea;
 extern bool g_puchiEsperasDos;
@@ -120,6 +121,7 @@ EMSCRIPTEN_KEEPALIVE void b_ajuste(int k, int v)
 	if(k == 28) PuchiVu::g_activo = v != 0;
 	if(k == 32) g_puchiEeRitmo = static_cast<uint32>(v);
 	if(k == 33) g_puchiPaso = static_cast<uint32>(v);
+	if(k == 34) { g_puchiVif = (static_cast<int>(v) & 1) != 0; g_puchiGif = (static_cast<int>(v) & 2) != 0; }
 	if(k == 31) PuchiIop::g_umbral = static_cast<uint32>(v);
 }
 EMSCRIPTEN_KEEPALIVE uint32 b_medida(int k)
@@ -174,3 +176,5 @@ EMSCRIPTEN_KEEPALIVE void b_muestras(int n)
 #include "vu.inc"
 #include "iop.inc"
 #include "texeles.inc"
+#include "FrameDump.h"
+#include "paquetes.inc"

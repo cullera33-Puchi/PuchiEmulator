@@ -25,7 +25,7 @@ import {
 
 describe('mando para JRPG', () => {
   it('menú por defecto: X en Super Nintendo y DS, Start en GBA y Game Boy', () => {
-    expect(mandoDe({}, 'j', 'snes')).toEqual({ jrpg: false, menu: 'X', correr: 'B', aceptar: 'A', direcciones: 8, palancas: false, seis: false, arcade: false })
+    expect(mandoDe({}, 'j', 'snes')).toEqual({ jrpg: false, menu: 'X', correr: 'B', aceptar: 'A', direcciones: 8, palancas: false, seis: false, arcade: false, lapiz: false })
     expect(mandoDe({}, 'j', 'nds').menu).toBe('X')
     expect(mandoDe({}, 'j', 'gba').menu).toBe('START')
     expect(mandoDe({}, 'j', 'gb').menu).toBe('START')
@@ -39,8 +39,8 @@ describe('mando para JRPG', () => {
   })
 
   it('lo guardado manda, salvo lo que no existe en esa consola', () => {
-    expect(mandoDe({ j: { jrpg: true, menu: 'Y', correr: 'Y' } }, 'j', 'snes')).toEqual({ jrpg: true, menu: 'Y', correr: 'Y', aceptar: 'A', direcciones: 8, palancas: false, seis: false, arcade: false })
-    expect(mandoDe({ j: { jrpg: true, menu: 'X', correr: 'Y', direcciones: 4 } }, 'j', 'gba')).toEqual({ jrpg: true, menu: 'START', correr: 'B', aceptar: 'A', direcciones: 4, palancas: false, seis: false, arcade: false })
+    expect(mandoDe({ j: { jrpg: true, menu: 'Y', correr: 'Y' } }, 'j', 'snes')).toEqual({ jrpg: true, menu: 'Y', correr: 'Y', aceptar: 'A', direcciones: 8, palancas: false, seis: false, arcade: false, lapiz: false })
+    expect(mandoDe({ j: { jrpg: true, menu: 'X', correr: 'Y', direcciones: 4 } }, 'j', 'gba')).toEqual({ jrpg: true, menu: 'START', correr: 'B', aceptar: 'A', direcciones: 4, palancas: false, seis: false, arcade: false, lapiz: false })
     // Aceptar con ○ y correr con ○ solo en PlayStation (v0.74.0)
     expect(mandoDe({ j: { jrpg: true, aceptar: 'B', correr: 'A' } }, 'j', 'snes')).toMatchObject({ aceptar: 'A', correr: 'B' })
     // Palancas analógicas solo en PlayStation (v0.38.0)
@@ -50,9 +50,9 @@ describe('mando para JRPG', () => {
     expect(mandoDe({}, 'j', 'gc').palancas).toBe(true)
     expect(mandoDe({ j: { jrpg: true } }, 'j', 'gc').jrpg).toBe(false)
     expect(botonesTurbo('gc')).toEqual(['A', 'B', 'X', 'Y', 'Z', 'L', 'R'])
-    // Dreamcast (v0.87.0): una palanca, siempre, y sin mando para juegos de rol
+    // Dreamcast (v0.87.0): una palanca, siempre; sin mando para juegos de rol, la PlayStation 2
     expect(mandoDe({}, 'j', 'dc').palancas).toBe(true)
-    expect(mandoDe({ j: { jrpg: true } }, 'j', 'dc').jrpg).toBe(false)
+    expect(mandoDe({ j: { jrpg: true } }, 'j', 'ps2').jrpg).toBe(false)
     expect(botonesTurbo('dc')).toEqual(['A', 'B', 'X', 'Y', 'L', 'R'])
     // PSP (v0.88.0): su palanca, siempre, y el mando para juegos de rol como el de PlayStation (✕ acepta, ○ corre)
     expect(mandoDe({}, 'j', 'psp').palancas).toBe(true)
@@ -66,7 +66,7 @@ describe('mando para JRPG', () => {
   })
 
   it('PlayStation (v0.74.0): ✕ para aceptar y ○ para correr por defecto, con ○ o □ a elegir', () => {
-    expect(mandoDe({}, 'j', 'psx')).toEqual({ jrpg: false, menu: 'X', correr: 'A', aceptar: 'B', direcciones: 8, palancas: false, seis: false, arcade: false })
+    expect(mandoDe({}, 'j', 'psx')).toEqual({ jrpg: false, menu: 'X', correr: 'A', aceptar: 'B', direcciones: 8, palancas: false, seis: false, arcade: false, lapiz: false })
     expect(aceptarDe('psx')).toEqual(['B', 'A'])
     expect(aceptarDe('snes')).toEqual(['A'])
     expect(correrDe('psx')).toEqual(['A', 'B', 'Y'])
@@ -88,6 +88,37 @@ describe('mando para JRPG', () => {
     expect(mandoDe({ j: { ...antes, correr: 'Y' } }, 'j', 'psx')).toMatchObject({ aceptar: 'B', correr: 'Y' })
     // Y en Super Nintendo nada cambia
     expect(mandoDe({ j: antes }, 'j', 'snes')).toMatchObject({ aceptar: 'A', correr: 'B' })
+  })
+
+  it('Saturn (v0.111.0): A o C para aceptar, correr con la que se elija y los que sobran a la vista', () => {
+    // A, B y C de la consola son la B, la A y la R de libretro, y X, Y y Z, la Y, la X y la L
+    expect(mandoDe({ j: { jrpg: true } }, 'j', 'saturn')).toMatchObject({ jrpg: true, aceptar: 'B' })
+    expect(aceptarDe('saturn').map((b) => nombreBoton('saturn', b))).toEqual(['A', 'C'])
+    expect(menusDe('saturn').map((b) => nombreBoton('saturn', b))).toEqual(['X', 'Y', 'Z', 'Start'])
+    for (const aceptar of aceptarDe('saturn')) {
+      expect(correrDe('saturn')).not.toContain(aceptar)
+      for (const menu of menusDe('saturn')) {
+        const m = mandoDe({ j: { jrpg: true, aceptar, menu } }, 'j', 'saturn')
+        expect(new Set([m.aceptar, m.correr, m.menu]).size).toBe(3)
+        expect(extrasJrpg('saturn', menu, aceptar)).not.toContain(menu)
+        expect(extrasJrpg('saturn', menu, aceptar)).not.toContain(aceptar)
+      }
+    }
+  })
+
+  it('Dreamcast (v0.111.0): con las letras de la consola, A para aceptar o B', () => {
+    expect(aceptarDe('dc').map((b) => nombreBoton('dc', b))).toEqual(['A', 'B'])
+    expect(mandoDe({ j: { jrpg: true } }, 'j', 'dc')).toMatchObject({ jrpg: true, aceptar: 'B' })
+    // Por defecto se corre con la B de la consola, el de cancelar
+    expect(nombreBoton('dc', mandoDe({ j: { jrpg: true } }, 'j', 'dc').correr)).toBe('B')
+    expect(correrDe('dc').map((b) => nombreBoton('dc', b))).toEqual(['B', 'A', 'X'])
+  })
+
+  it('el lápiz con la palanca derecha, solo en las consolas con táctil y activado (v0.111.0)', () => {
+    expect(mandoDe({}, 'j', 'nds').lapiz).toBe(true)
+    expect(mandoDe({}, 'j', 'n3ds').lapiz).toBe(true)
+    expect(mandoDe({ j: { lapiz: false } }, 'j', 'n3ds').lapiz).toBe(false)
+    expect(mandoDe({ j: { lapiz: true } }, 'j', 'psp').lapiz).toBe(false)
   })
 
   it('X e Y que no hacen de menú siguen a la vista', () => {

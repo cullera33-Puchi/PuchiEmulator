@@ -225,13 +225,13 @@ export function ajustePalancas(fisico: Pick<Ajustes['mandoFisico'], 'zonaMuerta'
 }
 
 /** Lo que no se cambia, para el esquema del mando (v0.95.0): la cruceta y las palancas en cada consola */
-export function loFijo(sistema: Sistema, c: Pick<Contexto, 'palancas'>): { cruceta: string; izquierda: string; derecha: string } {
+export function loFijo(sistema: Sistema, c: Pick<Contexto, 'palancas'> & { lapiz?: boolean }): { cruceta: string; izquierda: string; derecha: string } {
   const info = SISTEMAS[sistema]
   const cruceta = 'Cruceta'
   if (info.n64) return { cruceta, izquierda: 'Palanca', derecha: 'Botones C' }
   if (info.gc) return { cruceta, izquierda: 'Palanca', derecha: 'Palanca C' }
-  if (info.n3ds) return { cruceta, izquierda: 'Palanca', derecha: 'Palanca C' }
+  if (info.n3ds) return { cruceta, izquierda: 'Palanca', derecha: c.lapiz ? 'Lápiz' : 'Palanca C' }
   if (info.dc || info.psp) return { cruceta, izquierda: 'Palanca', derecha: 'Nada' }
   if (usaL3(sistema, c.palancas) || info.vita) return { cruceta, izquierda: 'Palanca izquierda', derecha: 'Palanca derecha' }
-  return { cruceta, izquierda: 'Como la cruceta', derecha: 'Nada' }
+  return { cruceta, izquierda: 'Como la cruceta', derecha: c.lapiz ? 'Lápiz' : 'Nada' }
 }

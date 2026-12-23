@@ -9,7 +9,10 @@ import {
   correrDe,
   ETIQUETAS_SATURN,
   ETIQUETAS_SEIS,
-  aceptarDe, conSimbolos,
+  aceptarDe,
+  admiteJrpg,
+  conLapiz,
+  conSimbolos,
   mandoDe,
   menusDe,
   nombreBoton,
@@ -33,6 +36,13 @@ export const ESCALAS: [number, string][] = [
   [1.3, 'Enormes'],
 ]
 
+const AYUDA_PSX =
+  'Solo para este juego. Los cuatro botones en su sitio del mando de la consola, con el de aceptar más grande: ✕ en la mayoría de los juegos europeos y americanos, ○ en los japoneses y en algunos otros. «Correr» deja pulsado el botón elegido (en casi todos, el de cancelar); tócalo otra vez para soltarlo.'
+const AYUDA_DC =
+  'Solo para este juego. Los cuatro botones en su sitio del mando de la consola, con el de aceptar más grande: A en casi todos los juegos. «Correr» deja pulsado el botón elegido (en muchos se corre con la palanca y no hace falta); tócalo otra vez para soltarlo.'
+const AYUDA_SATURN =
+  'Solo para este juego. El botón de aceptar, A o C, más grande donde descansa el pulgar, con B para cancelar debajo, el de menú arriba y los demás, pequeños. «Correr» deja pulsado el botón elegido; tócalo otra vez para soltarlo.'
+
 /** Modo JRPG del juego abierto: se guarda por juego. */
 function MandoDelJuego({ id, sistema }: { id: string; sistema: Sistema }) {
   const a = useAjustes()
@@ -40,7 +50,7 @@ function MandoDelJuego({ id, sistema }: { id: string; sistema: Sistema }) {
   const cambiar = (cambio: Partial<MandoJuego>) => cambiarMandoJuego(id, { ...m, ...cambio })
   const correr = correrDe(sistema)
   const aceptar = aceptarDe(sistema)
-  const psx = conSimbolos(sistema)
+  const ayuda = SISTEMAS[sistema].saturn ? AYUDA_SATURN : SISTEMAS[sistema].dc ? AYUDA_DC : conSimbolos(sistema) ? AYUDA_PSX : undefined
   return (
     <>
       <p className="cabecera-grupo">Este juego</p>
@@ -115,9 +125,8 @@ function MandoDelJuego({ id, sistema }: { id: string; sistema: Sistema }) {
         </>
       )}
       <p className="pie-grupo mb-4">
-        {psx
-          ? 'Solo para este juego. Los cuatro botones en su sitio del mando de la consola, con el de aceptar más grande: ✕ en la mayoría de los juegos europeos y americanos, ○ en los japoneses y en algunos otros. «Correr» deja pulsado el botón elegido (en casi todos, el de cancelar); tócalo otra vez para soltarlo.'
-          : `Solo para este juego. A más grande donde descansa el pulgar, y B y el botón de menú a su alrededor. «Correr», debajo de la A, deja ${correr.length > 1 ? 'el botón elegido' : 'B'} pulsado; tócalo otra vez para soltarlo.`}{' '}
+        {ayuda ??
+          `Solo para este juego. A más grande donde descansa el pulgar, y B y el botón de menú a su alrededor. «Correr», debajo de la A, deja ${correr.length > 1 ? 'el botón elegido' : 'B'} pulsado; tócalo otra vez para soltarlo.`}{' '}
         Sin diagonales, la cruceta solo da arriba, abajo, izquierda y derecha: va mejor en los juegos que se mueven por casillas.
       </p>
       {admiteSeis(sistema) && (
@@ -152,13 +161,28 @@ export function AjustesMando({ juego, alEditar }: { juego?: { id: string; sistem
       <p className={`cabecera-grupo ${mandoPrimero ? '' : 'mt-5'}`}>Mando Bluetooth o USB</p>
       <div className={`lista ${mandoPrimero ? 'mb-5' : 'mb-3'}`}>
         <BotonesMando id={juego.id} sistema={juego.sistema} />
+        {conLapiz(juego.sistema) && (
+          <>
+            <div className="separador" />
+            <div className="fila justify-between">
+              <span>Palanca derecha como lápiz</span>
+              <Interruptor etiqueta="Palanca derecha como lápiz" activo={mandoDe(ajustes.mandos, juego.id, juego.sistema).lapiz} alCambiar={(v) => cambiarMandoJuego(juego.id, { lapiz: v })} />
+            </div>
+          </>
+        )}
       </div>
+      {conLapiz(juego.sistema) && (
+        <p className="pie-grupo mb-4">
+          Mueve la palanca derecha y sale un cursor en la pantalla táctil; toca con el gatillo derecho o pulsando la palanca, y mantén para arrastrar. A los pocos segundos de no usarlo se va, y esos botones vuelven a hacer lo de siempre.
+          {juego.sistema === 'n3ds' && ' Quítalo en los juegos que usan la palanca C.'}
+        </p>
+      )}
     </>
   )
   return (
     <>
       {mandoPrimero && delMando}
-      {juego && !SISTEMAS[juego.sistema].n64 && !SISTEMAS[juego.sistema].neogeo && !SISTEMAS[juego.sistema].saturn && !SISTEMAS[juego.sistema].ps2 && !SISTEMAS[juego.sistema].vita && !SISTEMAS[juego.sistema].gc && !SISTEMAS[juego.sistema].dc && <MandoDelJuego id={juego.id} sistema={juego.sistema} />}
+      {juego && admiteJrpg(juego.sistema) && <MandoDelJuego id={juego.id} sistema={juego.sistema} />}
       {juego && SISTEMAS[juego.sistema].neogeo && <PalancaArcade id={juego.id} sistema={juego.sistema} />}
       {juego && <p className="cabecera-grupo">Botones de este juego</p>}
       {juego && alEditar && (

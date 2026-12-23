@@ -1,5 +1,27 @@
 # Cambios
 
+## 0.111.0 (23/12/2026)
+
+Los tres puntos pedidos por el usuario: el mando para juegos de rol en Saturn y Dreamcast, la palanca derecha del mando como lápiz en la DS y la 3DS, y seguir bajando el trabajo de la PlayStation 2.
+
+Mando para juegos de rol en Saturn y Dreamcast (Menú, Mando, por juego):
+
+- Dreamcast, como la PlayStation: los cuatro botones en su sitio, el de aceptar grande (A por defecto, o B), «Correr» con B, A o X y el menú con Y, X o Start.
+- Saturn, con sus seis botones: A o C grande para aceptar, B debajo, el de menú arriba (X, Y, Z o Start) y los demás alrededor. «Correr» con B, X, Y o Z.
+- Con una o dos manos y en las dos orientaciones, sin que nada se pise ni tape la imagen.
+
+La palanca derecha como lápiz (DS y 3DS, con un mando Bluetooth o enganchado al iPhone):
+
+- Al moverla sale un cursor en la pantalla táctil. Se toca con el gatillo derecho o pulsando la palanca, y manteniendo se arrastra. A los 4 segundos sin usarlo se va, y esos dos botones vuelven a hacer lo de siempre.
+- Vale en todas las disposiciones de las dos consolas, también en la miniatura de la DS.
+- «Palanca derecha como lápiz» en Menú, Mando, por juego, activado. En la 3DS sustituye a la palanca C: se quita en los juegos que la usan.
+
+PlayStation 2:
+
+- Lo que un juego manda a dibujar iba dato a dato en tres sitios: al desempaquetarlo (VIF), al repartirlo (GIF) y al convertir los vértices (GS). Lo habitual va ahora por bloques. Con el guardado de Los Simpson: Hit & Run, el procesador de la consola pasa de 50 a 45 ms por pantalla en el banco de pruebas, y mandar los dibujos a la tarjeta gráfica cuesta entre un 3 y un 10 % menos. Mismo resultado con 80.000 paquetes al azar por cada camino y con las capturas de siete escenas.
+
+Publicación: las pruebas de navegador en GitHub instalan solo el navegador, sin los tipos de letra de Ubuntu. La v0.110.0 no llegó a publicarse porque esa descarga tardó 16 minutos: lo suyo llega con esta versión.
+
 ## 0.110.0 (23/12/2026)
 
 PlayStation 2 con menos trabajo, a partir de los guardados del usuario de Los Simpson: Hit & Run (SLES-51897), que tardaba unas cuatro veces lo que dura cada pantalla. En el ordenador de pruebas, con su guardado rápido, de unos 150 a unos 80 ms por pantalla, y a unos 45 con una imagen cada dos pantallas. Aún le falta: el objetivo son 20.

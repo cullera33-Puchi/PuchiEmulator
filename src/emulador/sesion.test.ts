@@ -13,6 +13,8 @@ vi.mock('../lib/ajustes', async (original) => ({ ...((await original()) as objec
 
 import { AtajosMando } from './botones'
 import { Motor } from './motor'
+import { LapizMando } from './lapizMando'
+import { zonaTactil } from './pantallasDS'
 import { Sesion } from './sesion'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -109,6 +111,7 @@ describe('gatillos analógicos y atajos del mando (v0.94.1)', () => {
         [0, 0],
         [0, 0],
       ],
+      lapiz: new LapizMando(),
       o: { juego: { sistema: 'gc' }, alMando: (e: { atajo?: string }) => e.atajo && atajos.push(e.atajo) },
     })
     Object.defineProperty(s, 'gc', { value: true })
@@ -128,5 +131,69 @@ describe('gatillos analógicos y atajos del mando (v0.94.1)', () => {
     s.entrada()
     botones[indice] = { pressed: true, value: 1 }
     expect(s.entrada().gatillos).toEqual(indice === 6 ? [1, 0] : [0, 1])
+  })
+})
+
+describe('la palanca derecha como lápiz en la partida (v0.111.0)', () => {
+  it('con el cursor a la vista, el gatillo toca la pantalla y no llega al juego; al irse, vuelve a ser suyo', () => {
+    let ahora = 1000
+    vi.spyOn(performance, 'now').mockImplementation(() => ahora)
+    const botones = Array.from({ length: 17 }, () => ({ pressed: false, value: 0 }))
+    const axes = [0, 0, 0, 0]
+    vi.stubGlobal('navigator', { getGamepads: () => [{ id: 'x', mapping: 'standard', buttons: botones, axes }] })
+    const toques: unknown[][] = []
+    const puntos: unknown[] = []
+    const s = Object.create(Sesion.prototype)
+    Object.assign(s, {
+      atajos: new AtajosMando(),
+      lapiz: new LapizMando(),
+      zonaLapiz: null,
+      corriendo: true,
+      pantallas: 'apiladas',
+      principal: 'abajo',
+      motor: { puntero: async (...a: unknown[]) => void toques.push(a) },
+      bloqueados: 0,
+      repartidos: 0,
+      reteniendo: false,
+      botonesReparto: [],
+      funciones: [],
+      mandoAntes: 0,
+      palancaTactil: [
+        [0, 0],
+        [0, 0],
+      ],
+      o: { juego: { sistema: 'n3ds' }, alLapiz: (p: unknown) => puntos.push(p) },
+    })
+    s.ponerLapiz(true, zonaTactil('n3ds', 'apiladas', 'arriba'))
+    const leer = () => {
+      ahora += 16
+      return s.botonesMandos() as number
+    }
+    const gatillo = (si: boolean) => (botones[7] = { pressed: si, value: si ? 1 : 0 })
+    // Sin cursor, el gatillo es del juego
+    gatillo(true)
+    const suyo = leer()
+    expect(suyo).not.toBe(0)
+    gatillo(false)
+    expect(leer()).toBe(0)
+    axes[2] = 1
+    leer()
+    leer()
+    axes[2] = 0
+    gatillo(true)
+    expect(leer()).toBe(0)
+    expect(toques).toHaveLength(1)
+    expect(toques[0].slice(2)).toEqual(['apiladas', 'abajo'])
+    expect(puntos.at(-1)).toMatchObject({ tocando: true })
+    gatillo(false)
+    expect(leer()).toBe(0)
+    expect(toques[1][0]).toBeNull()
+    ahora += 5000
+    leer()
+    expect(puntos.at(-1)).toBeNull()
+    gatillo(true)
+    expect(leer()).toBe(suyo)
+    expect(toques).toHaveLength(2)
+    vi.restoreAllMocks()
   })
 })

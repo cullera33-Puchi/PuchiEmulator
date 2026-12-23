@@ -41,8 +41,12 @@ jobs:
       - run: npm ci
       - name: Build para las pruebas de navegador
         run: npm run build
+      # Solo el navegador: la máquina ya trae las bibliotecas que necesita. Con --with-deps, además bajaba tipos de letra
+      # de los servidores de Ubuntu, que a veces van muy lentos (23/12/2026: 16 minutos, y la publicación se canceló)
       - name: Navegador para las pruebas
-        run: npx playwright install --with-deps chromium
+        run: |
+          npx playwright install chromium
+          node -e "require('playwright').chromium.launch().then((n) => n.close())" || npx playwright install --with-deps chromium
       - name: Pruebas de navegador
         run: npm run e2e -- --trace off --shard=${{ matrix.parte }}/4
 

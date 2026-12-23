@@ -31,7 +31,8 @@ import { contarRefrescos, limitarRecuperacion, planRitmo, Refresco } from './rit
 import { medidaEstirado, sumarEstirado } from './remuestreo'
 import { tocaPausar } from '../lib/sueno'
 import { leerAjustes } from '../lib/ajustes'
-import { opcionesPantallas3ds, type Pantallas3ds, type PantallasDS, type PrincipalDS } from './pantallasDS'
+import { opcionesPantallas3ds, type Pantallas3ds, type PantallasDS, type PrincipalDS, type ZonaTactil } from './pantallasDS'
+import { LapizMando, type PuntoLapiz } from './lapizMando'
 import { abrirMotor, type ConexionMotor } from './conexion'
 import type { MaterialAdelanto } from './motor'
 import type { Imagenes, PreferenciaPintor, TipoPintor } from './pintor'
@@ -96,6 +97,8 @@ export interface OpcionesSesion {
   alAvisarDibujo?: (que: 'sinPack' | 'fallido') => void
   /** Mando físico (v0.50.0): atajos, palancas pulsadas (L3 y R3, donde el juego no las usa) y uso */
   alMando?: (e: EventoMando) => void
+  /** El cursor del lápiz del mando (v0.111.0): dónde está y si toca, o null si no se ve */
+  alLapiz?: (p: PuntoLapiz | null) => void
 }
 
 /** La partida de las estadísticas en curso: su registro, cuándo empezó y lo jugado (v0.51.8) */
@@ -560,7 +563,7 @@ export class Sesion {
       correr: this.correr,
       extra: this.extra,
       palanca: this.n64 || this.palancasPsx ? this.palanca(0) : undefined,
-      palancaDer: this.palancasPsx ? this.palanca(1) : undefined,
+      palancaDer: this.palancaDer(),
       gatillos: this.gc || this.dc ? this.gatillos() : undefined,
     }
   }
@@ -619,6 +622,9 @@ export class Sesion {
     cancelAnimationFrame(this.peticion)
     if (this.propio) this.motor.ritmo?.parar()
     this.altavoz.pausar()
+    // El lápiz del mando se levanta y su cursor se quita (v0.111.0)
+    const lapiz = this.lapiz.punto
+    if (this.lapiz.quitar()) this.moverLapiz(lapiz)
     // Soplar de la DS con L3: al parar se suelta (v0.51.8). Si se soltaba con el menú abierto, la suelta
     // se perdía y el juego seguía oyendo soplar
     // Desde la v0.91.0, con cualquier botón que haga algo de la app (también el avance rápido al mantener)
@@ -906,7 +912,7 @@ export class Sesion {
   /** Pide `n` fotogramas al motor y, al volver, enseña la imagen, suena y guarda lo de rebobinar. */
   private enviar(n: number, mascara: number, frecuenciaSonido: number): void {
     this.enVuelo = true
-    this.motor.fotogramas({ n, mascara, turbo: this.turbo | this.turboMando, correr: this.correr, extra: this.extra, sinSonido: sinSonidoA(this.velocidad), sinAdelanto: this.velocidad !== 1, palanca: this.n64 || this.palancasPsx ? this.palanca(0) : undefined, palancaDer: this.palancasPsx ? this.palanca(1) : undefined, gatillos: this.gc || this.dc ? this.gatillos() : undefined }).then(
+    this.motor.fotogramas({ n, mascara, turbo: this.turbo | this.turboMando, correr: this.correr, extra: this.extra, sinSonido: sinSonidoA(this.velocidad), sinAdelanto: this.velocidad !== 1, palanca: this.n64 || this.palancasPsx ? this.palanca(0) : undefined, palancaDer: this.palancaDer(), gatillos: this.gc || this.dc ? this.gatillos() : undefined }).then(
       (r) => {
         this.enVuelo = false
         if (this.cerrada || this.roto) {
@@ -1260,9 +1266,10 @@ export class Sesion {
       this.bloqueados = pulsados
     }
     this.bloqueados &= pulsados
-    const libres = pulsados & ~this.bloqueados
+    // El lápiz de la DS y la 3DS (v0.111.0) se queda con el gatillo derecho y la palanca pulsada mientras se ve
+    const libres = pulsados & ~this.bloqueados & ~this.leerLapiz(pulsados & ~this.bloqueados)
     // Lo que el usuario ha cambiado (v0.91.0) no se lee como siempre
-    lectura.ignorar = this.bloqueados | this.repartidos
+    lectura.ignorar = this.bloqueados | this.repartidos | this.lapiz.tomados
     let m = this.leerReparto(libres)
     const cuatro = cuatroHombros(this.o.juego.sistema)
     for (const mando of mandos)
@@ -1296,6 +1303,42 @@ export class Sesion {
     if (a.retenerSelect) m &= ~bit('SELECT')
     if (a.toqueSelect) m |= bit('SELECT')
     return m
+  }
+
+  /** La palanca derecha como lápiz de la DS y la 3DS (v0.111.0) */
+  private readonly lapiz = new LapizMando()
+  private zonaLapiz: ZonaTactil | null = null
+  private lapizActivo = false
+
+  /** Dónde está la pantalla táctil, para el lápiz del mando; null si no se ve o si está desactivado */
+  ponerLapiz(activo: boolean, zona: ZonaTactil | null): void {
+    this.lapizActivo = activo
+    this.zonaLapiz = activo ? zona : null
+  }
+
+  /** La palanca derecha para el juego: en la 3DS, la palanca C, si no hace de lápiz */
+  private palancaDer(): [number, number] | undefined {
+    if (!this.palancasPsx) return undefined
+    return this.lapizActivo ? [0, 0] : this.palanca(1)
+  }
+
+  /** Mueve el cursor y toca con él; devuelve los botones que se queda */
+  private leerLapiz(libres: number): number {
+    if (!this.zonaLapiz && !this.lapiz.punto) return 0
+    const antes = this.lapiz.punto
+    if (this.lapiz.leer(this.zonaLapiz, this.palanca(1), this.corriendo ? libres : 0, performance.now())) this.moverLapiz(antes)
+    return this.lapiz.tomados
+  }
+
+  private moverLapiz(antes: PuntoLapiz | null): void {
+    const p = this.lapiz.punto
+    if (p) {
+      this.ultimaActividad = Date.now()
+      if (!antes) this.avisarMando({ tipo: 'uso' })
+    }
+    if (p?.tocando) void this.motor?.puntero(p.x, p.y, p.mini ? 'una' : this.pantallas, p.mini ? 'abajo' : this.principal).catch(() => undefined)
+    else if (antes?.tocando) void this.motor?.puntero(null, 0, this.pantallas, this.principal).catch(() => undefined)
+    this.o.alLapiz?.(p)
   }
 
   /** Qué hace cada botón cambiado (v0.91.0): los de la consola, con turbo o sin él, y los de la app */

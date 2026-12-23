@@ -350,6 +350,16 @@ Con guardados de Los Simpson: Hit & Run (SLES-51897), que hacía dos imágenes p
 - **Subidas a la memoria de la GS por filas** (`gs/PuchiTexeles.h`): en 32, 8 y 4 bits, entre 2 y 8 veces más rápidas; en el resto, igual. Banco: `nucleos/ps2/banco/texeles.cjs`, que tiene que dar «BIEN».
 - Disco de prueba: `prueba-ps2-sin-esperar.iso`.
 
+### Paquetes de dibujo más ligeros (v0.111.0)
+
+Lo que un juego manda a dibujar pasa por tres sitios, y Play! lo hacía dato a dato en todos. Los tres tienen ahora un camino para lo habitual, y lo demás sigue como estaba:
+
+- `CVif::PuchiUnpack` (`ee/Vif.h`): los UNPACK sin máscara partida ni datos a medias se escriben seguidos en la memoria de la VU, con SIMD.
+- `CGIF::PuchiPacked` (`ee/GIF.cpp`): los paquetes PACKED van por vueltas enteras al búfer de escrituras de la GS, con bucles propios para las listas de registros más usadas (textura, color y posición). `m_puchiAvisos` evita repasar el búfer en busca de SIGNAL, FINISH y LABEL cuando no hay ninguno.
+- `CGSH_OpenGL::SubmitWriteBufferImpl`: los vértices se convierten una sola vez (en una tira, cada uno sale en tres triángulos) y los registros que no cambian no vuelven a calcular nada.
+
+`ps2_ajuste` 34 apaga cada uno (1, 2 y 4) para comparar. Los dos primeros se comprueban con `node nucleos/ps2/banco/paquetes.cjs <build> [semilla] [vueltas]`, con paquetes al azar por los dos caminos, que tiene que dar «BIEN»; el tercero, con capturas: `scripts/reproducir_fotograma.mjs` con y sin `--sin-atajos` tiene que dar lo mismo.
+
 ### Revisión de la v0.106.0
 
 Nueve fallos encontrados por una revisión independiente, cada uno con un programa propio que lo enseña en el banco (`node nucleos/ps2/banco/casos.cjs .nucleos/banco_ee`; con el núcleo de la v0.105.0 salen 10 mal):

@@ -364,6 +364,117 @@ test.describe('en horizontal, nada encima de la imagen (v0.91.0; todas las conso
     })
 })
 
+// Con el mando para juegos de rol, en las dos orientaciones y con una o dos manos (v0.111.0)
+test.describe('mando para juegos de rol en Saturn y Dreamcast (v0.111.0)', () => {
+  test.use({ viewport: { width: 402, height: 874 } })
+  const casos = [
+    {
+      ficheros: ['prueba-saturn.cue', 'prueba-saturn.bin'],
+      consola: 'Saturn',
+      sin: SIN_OPFS,
+      aceptar: ['A', 'C'],
+      menu: ['X', 'Y', 'Z', 'Start'],
+      correr: ['B', 'X', 'Y', 'Z'],
+      // El disco de prueba: azul en reposo y verde con A
+      responde: async (page: Page) => {
+        await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('azul')
+        await pulsar(page, 'A')
+        await expect.poll(() => tono(page), { timeout: 15_000 }).toBe('verde')
+        await page.mouse.up()
+      },
+    },
+    {
+      ficheros: ['prueba-dc.gdi', 'prueba-dc-01.bin', 'prueba-dc-02.raw', 'prueba-dc-03.bin'],
+      consola: 'Dreamcast',
+      sin: SIN_WEBGL_HILO,
+      aceptar: ['A', 'B'],
+      // El de arriba, el primero, como △ en la PlayStation
+      menu: ['Y', 'X', 'Start'],
+      correr: ['B', 'A', 'X'],
+      // Cada botón enciende su cuadro
+      responde: async (page: Page) => {
+        await expect.poll(async () => parecido(await puntoDc(page, 65, 65), [64, 64, 64]), { timeout: 60_000 }).toBe(true)
+        await pulsar(page, 'A')
+        await expect.poll(async () => parecido(await puntoDc(page, 65, 65), [255, 255, 255]), { timeout: 15_000 }).toBe(true)
+        await page.mouse.up()
+      },
+    },
+  ]
+  for (const { ficheros, consola, sin, aceptar, menu, correr, responde } of casos)
+    test(`${consola}: el de aceptar grande, menú y correr a elegir, y nada se pisa ni tapa la imagen`, async ({ page, browserName }, info) => {
+      test.skip(browserName === 'webkit', sin)
+      test.setTimeout(150_000)
+      await page.addInitScript(() => {
+        localStorage.setItem('puchiemulator-zona-segura', JSON.stringify({ vertical: { arriba: 62, abajo: 34, izquierda: 0, derecha: 0 }, horizontal: { arriba: 0, abajo: 20, izquierda: 62, derecha: 62 } }))
+        const w = window as Window & { __grados?: number }
+        w.__grados = 0
+        Object.defineProperty(window, 'orientation', { configurable: true, get: () => w.__grados })
+      })
+      await page.goto('/')
+      await selector(page).setInputFiles(ficheros.map(rom))
+      await expect(page.getByText(`Juego añadido a ${consola}`)).toBeVisible({ timeout: 30_000 })
+      await entrar(page, consola)
+      await page.getByRole('button', { name: new RegExp(`^prueba.*, ${consola}`) }).first().click()
+      await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+      const mando = page.getByTestId('mando')
+      const enMando = async (hacer: () => Promise<void>) => {
+        await page.getByRole('button', { name: 'Menú', exact: true }).click()
+        await page.getByRole('button', { name: /^Mando/ }).click()
+        await hacer()
+        await page.getByRole('button', { name: 'Volver al menú' }).click()
+        await page.getByRole('button', { name: 'Seguir jugando' }).click()
+      }
+      const opciones = (grupo: string) => page.getByRole('radiogroup', { name: grupo }).getByRole('radio').allTextContents()
+      await enMando(async () => {
+        await page.getByRole('switch', { name: 'Mando para juegos de rol' }).click()
+        expect(await opciones('Aceptar con')).toEqual(aceptar)
+        expect(await opciones('Botón de menú')).toEqual(menu)
+        expect(await opciones('Correr con')).toEqual(correr)
+      })
+      const girar = async (grados: number, ancho: number, alto: number) => {
+        await page.setViewportSize({ width: ancho, height: alto })
+        await page.evaluate((g) => {
+          ;(window as Window & { __grados?: number }).__grados = g
+          window.dispatchEvent(new Event('orientationchange'))
+          window.dispatchEvent(new Event('resize'))
+        }, grados)
+        await page.waitForTimeout(700)
+      }
+      /** Los botones están todos, nada se sale, se pisa ni tapa la imagen, y el de aceptar es el grande */
+      const mirar = async (como: string, grande: string, isla: 'izquierda' | 'derecha' | null, tapa: number) => {
+        await page.screenshot({ path: info.outputPath(`${como.replaceAll(' ', '-')}.png`) })
+        const { fuera, encima, pisadas } = await page.evaluate(piezasDelMando, isla ?? 'izquierda')
+        expect(fuera, `fuera de la pantalla, ${como}`).toEqual([])
+        expect(pisadas.filter((x) => isla || !x.includes('isla')), `se pisan, ${como}`).toEqual([])
+        if (isla) for (const [n, puntos] of Object.entries(encima)) expect(puntos, `${n} encima de la imagen, ${como}`).toBeLessThanOrEqual(['cruceta', 'botones', 'palancaIzq'].includes(n) ? tapa : 1)
+        const anchos = await mando.locator('.botones-accion [data-boton]').evaluateAll((l) => l.map((e) => [e.getAttribute('aria-label') ?? '', e.getBoundingClientRect().width] as const))
+        const elGrande = anchos.reduce((a, b) => (b[1] > a[1] ? b : a))
+        expect(elGrande[0], como).toBe(grande)
+        for (const [n, w] of anchos) expect(w, `${n}, ${como}`).toBeGreaterThanOrEqual(30)
+      }
+      await mirar('vertical', 'A', null, 0)
+      await responde(page)
+      await girar(90, 874, 402)
+      await mirar('horizontal', 'A', 'izquierda', 14)
+      await girar(-90, 874, 402)
+      await mirar('horizontal con la isla a la derecha', 'A', 'derecha', 14)
+      await girar(0, 402, 874)
+      // Con una mano y con el otro para aceptar: correr pasa al que toca
+      await enMando(async () => {
+        await page.getByRole('radiogroup', { name: 'Aceptar con' }).getByRole('radio', { name: aceptar[1] }).click()
+        await page.getByRole('radio', { name: 'Una mano' }).click()
+      })
+      await mirar('una mano en vertical', aceptar[1], null, 0)
+      const corre = mando.getByRole('button', { name: /^Correr con .* fijo$/ })
+      await corre.click()
+      await expect(corre).toHaveAttribute('aria-pressed', 'true')
+      await corre.click()
+      await expect(corre).toHaveAttribute('aria-pressed', 'false')
+      await girar(90, 874, 402)
+      await mirar('una mano en horizontal', aceptar[1], null, 0)
+    })
+})
+
 test.describe('mando enganchado al iPhone: Razer Kishi V3 (v0.91.0)', () => {
   test.use({ viewport: { width: 874, height: 402 } })
   const KISHI = 'Razer Kishi V3 Extended Gamepad'
@@ -1585,6 +1696,55 @@ test('mando para juegos de rol: por juego, A grande, botón de menú elegido y c
   await expect(page.getByText('Cargando…')).toBeHidden()
   await expect(page.getByRole('button', { name: /^Correr/ })).toHaveCount(0)
   await expect(mando.getByRole('button', { name: /^Menú del juego/ })).toHaveCount(0)
+})
+
+test('la palanca derecha del mando es el lápiz de la DS: cursor, tocar con el gatillo, y se va solo (v0.111.0)', async ({ page }) => {
+  const { poner, ejes } = await mandoSimulado(page)
+  // Lo que la página manda al hilo del motor: los toques de la pantalla táctil
+  await page.addInitScript(() => {
+    const w = window as unknown as { __toques: unknown[] }
+    w.__toques = []
+    const enviar = Worker.prototype.postMessage
+    Worker.prototype.postMessage = function (this: Worker, m: { metodo?: string }, ...r: unknown[]) {
+      if (m?.metodo === 'puntero') w.__toques.push(m)
+      return enviar.call(this, m, ...(r as [Transferable[]]))
+    } as typeof enviar
+  })
+  await page.goto('/')
+  await anadir(page, 'prueba.nds')
+  await page.getByRole('button', { name: /prueba, Nintendo DS/ }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden()
+  const cursor = page.getByTestId('cursor-lapiz')
+  await expect(cursor).toBeHidden()
+  await ejes(0, 0, 0.6, 0.6)
+  await expect(cursor).toBeVisible()
+  await page.waitForTimeout(300)
+  await ejes(0, 0, 0, 0)
+  await page.waitForTimeout(100)
+  const imagen = (await page.getByTestId('pantalla').boundingBox())!
+  const c = (await cursor.boundingBox())!
+  // En la pantalla de abajo, más abajo y a la derecha del centro
+  expect(c.y + c.height / 2).toBeGreaterThan(imagen.y + imagen.height * 0.75)
+  expect(c.x + c.width / 2).toBeGreaterThan(imagen.x + imagen.width / 2)
+  const toques = () => page.evaluate(() => (window as unknown as { __toques: unknown[] }).__toques.length)
+  expect(await toques()).toBe(0)
+  await poner(7)
+  await expect(cursor).toHaveClass(/tocando/)
+  await expect.poll(toques).toBe(1)
+  await poner()
+  await expect(cursor).not.toHaveClass(/tocando/)
+  await expect.poll(toques).toBe(2)
+  await expect(cursor).toBeHidden({ timeout: 8_000 })
+
+  // Se quita en este juego, desde el menú
+  await page.getByRole('button', { name: 'Menú', exact: true }).click()
+  await page.getByRole('button', { name: /^Mando/ }).click()
+  await page.getByRole('switch', { name: 'Palanca derecha como lápiz' }).click()
+  await page.getByRole('button', { name: 'Volver al menú' }).click()
+  await page.getByRole('button', { name: 'Seguir jugando' }).click()
+  await ejes(0, 0, 0.6, 0.6)
+  await page.waitForTimeout(300)
+  await expect(cursor).toBeHidden()
 })
 
 test('Nintendo DS: reiniciar varias veces no rompe el juego y se vuelve a abrir', async ({ page }) => {
@@ -7852,6 +8012,47 @@ test('Nintendo 3DS: paquete .cia, las disposiciones y la resolución sin reabrir
   await expect.poll(() => medida3ds(page), { timeout: 15_000 }).toBe('1200x1440')
   await expect.poll(() => comprobado3ds(page), { timeout: 15_000 }).toEqual([true, true, true])
   expect(await deRegistro(page, 'Juego abierto')).toHaveLength(1)
+})
+
+test('Nintendo 3DS: la palanca derecha del mando es el lápiz, en cada disposición, o la palanca C si se quita (v0.111.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(120_000)
+  const { poner, ejes } = await mandoSimulado(page)
+  await page.goto('/')
+  await selector(page).setInputFiles(rom('prueba-3ds.3ds'))
+  await expect(page.getByText('Juego añadido a Nintendo 3DS')).toBeVisible({ timeout: 20_000 })
+  await entrar(page, 'Nintendo 3DS')
+  await page.getByRole('button', { name: /^prueba-3ds, Nintendo 3DS/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  await expect.poll(() => comprobado3ds(page), { timeout: 60_000 }).toEqual([true, true, true])
+  const cursor = page.getByTestId('cursor-lapiz')
+  /** El programa pinta un cuadro magenta debajo del lápiz: con el cursor en ese sitio de la imagen */
+  const tocaDondeEsta = async () => {
+    await ejes(0, 0, 0.3, -0.3)
+    await expect(cursor).toBeVisible()
+    await ejes(0, 0, 0, 0)
+    await page.waitForTimeout(150)
+    const [x, y] = await cursor.evaluate((e: HTMLElement) => [parseFloat(e.style.left) / 100, parseFloat(e.style.top) / 100])
+    // El gatillo, no más de los 4 segundos que dura el cursor desde la última vez
+    await poner(7)
+    await expect.poll(async () => parecido(await punto3ds(page, x, y), [224, 32, 192]), { timeout: 15_000 }).toBe(true)
+    await poner()
+    await expect.poll(async () => parecido(await punto3ds(page, x, y), [224, 32, 192]), { timeout: 15_000 }).toBe(false)
+    return [x, y]
+  }
+  const [x, y] = await tocaDondeEsta()
+  expect(x).toBeGreaterThan(0.4)
+  expect(y).toBeGreaterThan(0.5)
+  for (const [opcion, medida] of [['Lado a lado', '1440x480'], ['Grande y pequeña', '1084x480']] as const) {
+    await page.getByRole('button', { name: 'Menú', exact: true }).click()
+    await page.getByRole('button', { name: /^Pantalla/ }).click()
+    await page.getByRole('radiogroup', { name: 'Pantallas de Nintendo 3DS' }).getByRole('radio', { name: opcion }).click()
+    await page.getByRole('button', { name: 'Volver al menú' }).click()
+    await page.getByRole('button', { name: 'Seguir jugando' }).click()
+    await expect.poll(() => medida3ds(page), { timeout: 15_000 }).toBe(medida)
+    const [px] = await tocaDondeEsta()
+    expect(px, opcion).toBeGreaterThan(0.55)
+  }
 })
 
 /** El color de un punto de la pantalla de la Vita (960 x 544) */

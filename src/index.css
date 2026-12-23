@@ -301,6 +301,23 @@
   height: 100%;
   image-rendering: pixelated;
 }
+/* El lápiz del mando (v0.111.0): un aro donde va a tocar, que se cierra al tocar. Con borde claro y oscuro para que se
+   vea sobre cualquier fondo */
+.cursor-lapiz {
+  position: absolute;
+  z-index: 3;
+  width: 22px;
+  height: 22px;
+  margin: -11px 0 0 -11px;
+  border-radius: 50%;
+  border: 2.5px solid #fff;
+  box-shadow: 0 0 0 1.5px rgb(0 0 0 / 0.75), inset 0 0 0 1.5px rgb(0 0 0 / 0.75);
+  pointer-events: none;
+}
+.cursor-lapiz.tocando {
+  background: rgb(255 255 255 / 0.55);
+  transform: scale(0.7);
+}
 /* Libro: solo cruceta, A, B y Start en la columna del lado libre (el juego va casi todo con el lápiz) */
 .juego[data-disposicion^='libro'] .hombro,
 .juego[data-disposicion^='libro'] .botones-accion .x,
@@ -708,6 +725,36 @@
 }
 .botones-accion.jrpg.grande-b .correr svg {
   display: none;
+}
+
+/* Saturn (v0.111.0): los seis botones, con el de aceptar grande, B debajo, el menú arriba y el resto alrededor: el otro
+   de A y C arriba a la derecha y los de la fila de arriba que no hacen de menú, a la izquierda */
+.botones-accion.jrpg.saturn-rol .extra {
+  width: 26%;
+  height: 26%;
+  font-size: calc(15px * var(--escala));
+}
+.botones-accion.jrpg.saturn-rol .e0 {
+  right: 0;
+  top: 0;
+}
+.botones-accion.jrpg.saturn-rol .e1 {
+  left: 8%;
+  top: 3%;
+}
+.botones-accion.jrpg.saturn-rol .e2 {
+  left: 0;
+  top: 36%;
+}
+.botones-accion.jrpg.saturn-rol .e3 {
+  left: -3%;
+  bottom: 9%;
+}
+.botones-accion.jrpg.saturn-rol.con-cuatro .b {
+  left: 24%;
+}
+.botones-accion.jrpg.saturn-rol.con-cuatro .correr {
+  width: 43%;
 }
 
 /* Mega Drive (v0.24.0): A, B y C en diagonal, subiendo hacia la derecha */
@@ -1206,6 +1253,12 @@
     right: var(--alto-der);
     top: calc(var(--bajo-herramientas) + 4px);
     bottom: auto;
+  }
+  /* Con el mando para juegos de rol (v0.111.0), los botones más abajo: por debajo de la isla caben enteros sin meterse
+     en la imagen, y junto a ella no */
+  .juego[data-sistema='dc']:not(.una-mano):not(.tapado) .botones-accion.jrpg {
+    right: 22px;
+    bottom: calc(var(--seguro-abajo) + 4px);
   }
 }
 
