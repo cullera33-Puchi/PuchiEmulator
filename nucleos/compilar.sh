@@ -267,13 +267,18 @@ compilar_psx() {
 	cp "$TRABAJO/psx/pcsx_rearmed_libretro_emscripten.bc" "$TRABAJO/psx_libretro.a"
 	compilar_zlib
 	local incluir="-DDRC_DISABLE -I$TRABAJO/psx/libpcsxcore -I$TRABAJO/psx/include -I$RAIZ/nucleos/psx"
-	# PUCHI_PSX_DIAG=1: con el banco de pruebas del traductor (nucleos/psx/banco)
+	# PUCHI_PSX_DIAG=1: con los bancos de pruebas del traductor y del dibujo (nucleos/psx/banco)
 	em++ -O3 -fno-exceptions -fno-rtti ${PUCHI_PSX_DIAG:+-DPUCHI_PSX_DIAG} $incluir -c "$RAIZ/nucleos/psx/Traductor.cpp" -o "$TRABAJO/psx_traductor.o"
 	emcc -O3 $incluir -c "$RAIZ/nucleos/psx/gte_nf.c" -o "$TRABAJO/psx_gte_nf.o"
 	emcc -O3 $incluir -c "$RAIZ/nucleos/psx/Foto.c" -o "$TRABAJO/psx_foto.o"
 	emcc -O3 $incluir -c "$RAIZ/nucleos/psx/Hd.c" -o "$TRABAJO/psx_hd.o"
+	local banco=()
+	if [ -n "${PUCHI_PSX_DIAG:-}" ]; then
+		emcc -O3 $incluir -I"$TRABAJO/psx" -c "$RAIZ/nucleos/psx/banco/gp0.c" -o "$TRABAJO/psx_gp0.o"
+		banco=("$TRABAJO/psx_gp0.o")
+	fi
 	ENLACE_EXTRA="-lworkerfs.js -sALLOW_TABLE_GROWTH=1" \
-		enlazar psx em++ "$TRABAJO/psx_traductor.o" "$TRABAJO/psx_gte_nf.o" "$TRABAJO/psx_foto.o" "$TRABAJO/psx_hd.o" "$TRABAJO/psx_libretro.a" "$TRABAJO/zlib.a"
+		enlazar psx em++ "${banco[@]}" "$TRABAJO/psx_traductor.o" "$TRABAJO/psx_gte_nf.o" "$TRABAJO/psx_foto.o" "$TRABAJO/psx_hd.o" "$TRABAJO/psx_libretro.a" "$TRABAJO/zlib.a"
 }
 
 compilar_fbneo() {

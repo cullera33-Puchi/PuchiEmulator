@@ -12,7 +12,8 @@ import {
   borrarEstado,
   borrarProgreso,
   borrarSoloPartida,
-  estadosDe,
+  contarEstados,
+  hayPartida,
   guardarPartida,
   importarProgreso,
   leerCaratula,
@@ -200,18 +201,28 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
   }
 
   const borrarPartida = async (j: Juego) => {
-    const [partida, estados] = await Promise.all([leerPartida(j.id), estadosDe(j.id)])
+    // Con confirmación (v0.105.0): bastaba un toque, con un aviso de 4 segundos para deshacerlo, que además leía todos los estados
+    const [conPartida, estados] = await Promise.all([hayPartida(j.id), contarEstados(j.id)])
+    const que = [conPartida ? 'la partida' : '', estados ? (estados === 1 ? 'un estado guardado' : `${estados} estados guardados`) : ''].filter(Boolean).join(' y ')
+    const ok = await confirmar({
+      titulo: '¿Borrar la partida y los estados?',
+      mensaje: `Se borra lo guardado de «${j.nombre}»: ${que}.${estados ? ' Los estados no se pueden recuperar.' : ''}${conPartida ? ' De la partida se guarda antes una copia, en Ajustes, Copias de seguridad.' : ''}`,
+      aceptar: 'Borrar',
+      destructivo: true,
+    })
+    if (!ok) return
+    try {
+      if (conPartida) await crearCopia('previa')
+    } catch (e) {
+      registrar('error', 'Partida sin borrar: no se pudo guardar la copia', (e as Error)?.message)
+      avisar('No se ha podido guardar la copia: no se ha borrado nada')
+      return
+    }
     await borrarProgreso(j.id)
     setDetalle(null)
-    registrar('info', 'Partida borrada', { estados: estados.length })
+    registrar('info', 'Partida borrada', { estados })
     await alCambiar()
-    avisar('Partida y estados borrados', {
-      fn: async () => {
-        await importarProgreso(partida ? [partida] : [], estados)
-        registrar('info', 'Borrar partida deshecho')
-        await alCambiar()
-      },
-    })
+    avisar('Partida y estados borrados')
   }
 
   /* ---- Texturas en HD de PSP (v0.90.0) y de PlayStation (v0.104.0) ---- */
@@ -393,7 +404,7 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
                 </>
               )}
             </div>
-            <p className="pie-grupo">Al quitar un juego, su partida se conserva: si lo vuelves a añadir, la encuentra. Las dos acciones se pueden deshacer durante unos segundos.</p>
+            <p className="pie-grupo">Al quitar un juego, su partida se conserva: si lo vuelves a añadir, la encuentra.</p>
           </>
         )}
       </Hoja>

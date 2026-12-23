@@ -190,6 +190,8 @@ EMSCRIPTEN_KEEPALIVE uint32_t *puchi_hd_hueco(void) { return s_hueco; }
 static uint64_t zona(int x, int y, int w, int h)
 {
 	static uint16_t d[1024 * 512];
+	if (w <= 0 || h <= 0 || x < 0 || y < 0 || x + w > 1024 || y + h > 512)
+		return 0;
 	for (int i = 0; i < h; i++)
 		memcpy(d + i * w, s_espejo + (y + i) * 1024 + x, (size_t)w * 2);
 	return puchi_xxh3((const uint8_t *)d, (size_t)w * h * 2);
@@ -215,7 +217,7 @@ EMSCRIPTEN_KEEPALIVE int puchi_hd_paleta(const uint32_t *t, int n, int x, int y)
 	for (int i = 0; i < n;) {
 		const int desde = t[i] & 0xFFFF, hasta = t[i] >> 16, cuantas = (int)t[i + 1];
 		i += 2;
-		if (x + hasta < 1024) {
+		if (desde <= hasta && x + hasta < 1024) {
 			const uint64_t a = puchi_xxh3(p + desde * 2, (size_t)(hasta - desde + 1) * 2);
 			const uint64_t b = desde ? puchi_xxh3(p, (size_t)(hasta - desde + 1) * 2) : a;
 			for (int k = 0; k < cuantas; k++) {

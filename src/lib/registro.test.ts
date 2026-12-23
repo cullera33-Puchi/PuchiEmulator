@@ -45,5 +45,8 @@ describe('última partida (v0.43.3)', () => {
     const lista = [e('Inicio'), e('Juego abierto'), e('Rendimiento'), e('Juego cerrado'), e('Juego abierto'), e('Estado cargado'), e('Inicio')]
     expect(entradasUltimaPartida(lista).map((x) => x.m)).toEqual(['Juego abierto', 'Estado cargado', 'Inicio'])
     expect(entradasUltimaPartida([e('Inicio'), e('Copia')]).length).toBe(2)
+    // Con los pasos del arranque, que se anotan antes (v0.105.0)
+    const gc = [e('Inicio'), e('Arranque de GameCube'), e('Arranque de GameCube'), e('Juego abierto'), e('Rendimiento')]
+    expect(entradasUltimaPartida(gc).map((x) => x.m)).toEqual(['Arranque de GameCube', 'Arranque de GameCube', 'Juego abierto', 'Rendimiento'])
   })
 })

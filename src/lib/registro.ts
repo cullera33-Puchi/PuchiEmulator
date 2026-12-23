@@ -97,7 +97,12 @@ export function modoApp(): 'instalada' | 'navegador' {
  * con lo que pasara después (también si la app volvió a arrancar). Sin ningún juego abierto, todas.
  */
 export function entradasUltimaPartida(lista: Entrada[] = entradas): Entrada[] {
-  for (let i = lista.length - 1; i >= 0; i--) if (lista[i].m === 'Juego abierto') return lista.slice(i)
+  for (let i = lista.length - 1; i >= 0; i--) {
+    if (lista[i].m !== 'Juego abierto') continue
+    // Los pasos del arranque se anotan antes que «Juego abierto» (v0.105.0)
+    while (i > 0 && lista[i - 1].m.startsWith('Arranque de ')) i--
+    return lista.slice(i)
+  }
   return lista
 }
 

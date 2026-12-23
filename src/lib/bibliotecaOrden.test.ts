@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Juego } from './almacen'
-import { alAbrir, buscarDiscosSueltos, conEstado, estadoDe, ordenarConsolas, prepararBiblioteca, resumenEstados, seguirJugando, terminados } from './biblioteca'
+import { alAbrir, buscarDiscosSueltos, conEstado, estadoDe, juegosJugados, ordenarConsolas, prepararBiblioteca, resumenEstados, seguirJugando, terminados } from './biblioteca'
 
 const juego = (id: string, nombre: string, extra: Partial<Juego> = {}): Juego => ({ id, nombre, sistema: 'gba', titulo: '', nombreFichero: '', tam: 0, anadido: 0, ...extra })
 
@@ -115,6 +115,13 @@ describe('discos sueltos de PlayStation (v0.50.0)', () => {
       // El jugado se queda como destino y el otro se le junta
       ['PARASITE EVE', 'p2', ['p1'], []],
     ])
+  })
+
+  it('un disco con texturas en HD cuenta como jugado: no se junta con otro, que borraría su pack (v0.105.0)', async () => {
+    const pack = { ...disco('p2', 'PARASITE EVE CD2.chd'), texturas: { fichero: 'texturas-1.zip', nombre: 'pack.rar', tam: 1, imagenes: 1, codigos: [] } } as unknown as Juego
+    const aparte = await juegosJugados([pack])
+    expect([...aparte]).toEqual(['p2'])
+    expect(buscarDiscosSueltos([disco('p1', 'PARASITE EVE CD1.chd'), pack], aparte).map((g) => [g.destino.id, g.sueltos.map((j) => j.id)])).toEqual([['p2', ['p1']]])
   })
 
   it('sin discos sueltos, nada', () => {

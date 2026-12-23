@@ -340,10 +340,14 @@ export class TexturasPsx {
         if (e === NADA) continue
         if (e === PUESTO && this.turnos[p.sitio[k]] !== p.turno[k]) e = POR_MIRAR
         if (e !== PUESTO) {
-          // Con sus imágenes en camino, una vez por fotograma
-          if (p.probado[k] === this.fotograma) continue
+          // Con sus imágenes en camino, una vez por fotograma. Mientras, la textura del juego (v0.105.0): la fila seguía
+          // llevando a lo de antes si otro bloque de la misma pieza sí estaba
+          const listo = p.probado[k] !== this.fotograma && this.componer(p, k)
           p.probado[k] = this.fotograma
-          if (!this.componer(p, k)) continue
+          if (!listo) {
+            this.apuntar(p, k, 0)
+            continue
+          }
         }
         this.usado[p.sitio[k]] = this.fotograma
         alguno = true
@@ -642,6 +646,11 @@ export class TexturasPsx {
     return mejor
   }
 
+  /** Pedida a un hilo que ha fallado: se vuelve a pedir */
+  devolver(e: number): void {
+    if (this.enCamino.delete(e)) this.pedidas.set(e, this.fotograma)
+  }
+
   /** Una imagen preparada, de `DETALLE` veces el trozo que sustituye, en RGBA; null si no se ha podido leer */
   llega(e: number, datos: Uint8Array | null): void {
     this.enCamino.delete(e)
@@ -671,12 +680,13 @@ export class TexturasPsx {
   // ---- Fotos del modo tele y estados ----
 
   sacarFoto(): FotoTexturas {
-    return { envios: this.envios, columnas: this.columnas.slice(), filas: this.filas.slice(), dibujados: this.dibujados.slice() }
+    // Copia de la lista (v0.105.0): `envio` añade a la misma, y la foto se quedaba con lo que el juego mandaba después
+    return { envios: this.envios.slice(), columnas: this.columnas.slice(), filas: this.filas.slice(), dibujados: this.dibujados.slice() }
   }
 
   /** Las marcas no se repiten nunca: con las de antes, las páginas que no han cambiado siguen valiendo */
   volverAFoto(f: FotoTexturas): void {
-    this.envios = f.envios
+    this.envios = f.envios.slice()
     this.columnas.set(f.columnas)
     this.filas.set(f.filas)
     this.dibujados.set(f.dibujados)

@@ -225,7 +225,7 @@ function TraserosKishi() {
         </ol>
       </div>
       <p className="pie-grupo">
-        Con eso, el izquierdo hace avance rápido mientras lo mantienes y el derecho abre el menú. En PlayStation 2 y en los juegos de PlayStation con palancas hacen de L3 y R3; en la DS, soplar y cambiar de pantalla, y en la 3DS, avance rápido y cambiar de pantalla. Todo se cambia en «Qué hace cada botón». Compruébalo arriba: al pulsarlos se iluminan las palancas del dibujo.
+        Con eso, el izquierdo hace avance rápido mientras lo mantienes y el derecho abre el menú (con el mando para juegos de rol, corre). En PlayStation 2 y en los juegos de PlayStation con palancas hacen de L3 y R3; en la DS, soplar y cambiar de pantalla, y en la 3DS, avance rápido y cambiar de pantalla. Todo se cambia en «Qué hace cada botón». Compruébalo arriba: al pulsarlos se iluminan las palancas del dibujo.
       </p>
     </div>
   )
@@ -339,7 +339,7 @@ export function MandoBluetooth() {
         </div>
       </div>
       <p className="pie-grupo">
-        «Vista de consola»: con un mando de los que se enganchan al iPhone, el inicio y las bibliotecas van en filas, todo a la vista. «Solo la imagen» quita los botones, el menú y el fondo de color mientras juegas; en automático, con esos mismos mandos. Al tocar la pantalla vuelven. «Por su sitio»: en los juegos de Nintendo, A es el botón de la derecha, como en sus mandos. «Por su nombre»: A es el que lleva la A. En el resto de consolas van siempre por su sitio, y en los menús de la app elige siempre el que {modelo.letras === 'playstation' ? 'lleva la ✕' : 'lleva la A'}.
+        «Vista de consola»: con un mando de los que se enganchan al iPhone, el inicio y las bibliotecas van en filas, todo a la vista. «Solo la imagen» quita los botones, el menú y el fondo de color mientras juegas; en automático, con esos mismos mandos. Al tocar la pantalla vuelven. «Por su sitio»: en los juegos de Nintendo, A es el botón de la derecha, como en sus mandos. «Por su nombre»: A es el que lleva la A. En el resto de consolas van siempre por su sitio, y en los menús de la app elige siempre el {aceptaAbajo(a.mandoFisico) ? 'de abajo' : 'de la derecha'}{modelo.conocido ? (modelo.letras === 'playstation' ? ', la ✕' : modelo.letras === 'xbox' || !a.mandoFisico?.porEtiqueta ? ', la A' : '') : ''}.
       </p>
 
       <Atajos />

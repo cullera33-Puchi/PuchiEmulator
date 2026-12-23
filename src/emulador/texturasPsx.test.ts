@@ -117,6 +117,45 @@ describe('texturas en HD de PlayStation (v0.104.0)', () => {
     expect([...c.t.tabla.subarray(1, 16)].every((v) => !v)).toBe(true)
   })
 
+  it('mientras llega la imagen nueva de un bloque se ve la textura del juego, no la de antes, aunque el de al lado esté (v0.105.0)', () => {
+    const c = conUna()
+    c.escribir(656, 0, 16, 64, 0x2222)
+    c.nombres.push(c.nombres[0].replace(/P4-\w{16}/, `P4-${enTexto(c.de(656, 0, 16, 64))}`))
+    c.escribir(640, 0, 16, 64, 0x3333)
+    c.nombres.push(c.nombres[0].replace(/P4-\w{16}/, `P4-${enTexto(c.de(640, 0, 16, 64))}`))
+    c.abrir()
+    const [una, otra, nueva] = c.nombres.map((n) => c.numero.get(n)! + 1)
+    c.mandar(640, 0, 16, 64, 0x1234)
+    c.mandar(656, 0, 16, 64)
+    usar(c, 0, 0, 127, 63)
+    c.servir()
+    expect(usar(c, 0, 0, 127, 63)).toBe(1)
+    expect([c.punto(1, 0, 5, 5), c.punto(1, 1, 5, 5)]).toEqual([una, otra])
+    // El fotograma siguiente del personaje: su imagen aún no ha llegado
+    c.mandar(640, 0, 16, 64, 0x3333)
+    for (let i = 0; i < 2; i++) expect([usar(c, 0, 0, 127, 63), c.punto(1, 0, 5, 5), c.punto(1, 1, 5, 5)]).toEqual([1, null, otra])
+    c.servir()
+    expect(usar(c, 0, 0, 127, 63)).toBe(1)
+    expect([c.punto(1, 0, 5, 5), c.punto(1, 1, 5, 5)]).toEqual([nueva, otra])
+  })
+
+  it('volver a una foto quita lo que el juego mandó después, también dos veces a la misma (v0.105.0)', () => {
+    const c = conUna()
+    c.escribir(640, 0, 16, 64, 0)
+    c.abrir()
+    usar(c)
+    const foto = c.t.sacarFoto()
+    for (let i = 0; i < 2; i++) {
+      c.mandar(640, 0, 16, 64, 0x1234)
+      usar(c)
+      c.servir()
+      expect(usar(c)).toBe(1)
+      c.escribir(640, 0, 16, 64, 0)
+      c.t.volverAFoto(foto)
+      expect(usar(c)).toBe(0)
+    }
+  })
+
   it('otra paleta u otro modo no la usan; la de siempre la vuelve a encontrar', () => {
     const c = conUna()
     c.abrir()

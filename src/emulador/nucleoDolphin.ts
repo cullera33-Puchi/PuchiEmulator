@@ -21,7 +21,7 @@ import { prepararNucleo } from './nucleo'
 import { puedeDosHilos } from './nucleoPlay'
 import { palancaGc, RECORRIDO_C_GC, type CalibradoGc } from '../lib/palancaGc'
 import type { InfoTraductor, ModuloConTraductor, Traductor } from './traductorGc'
-import { activarTraductor, adoptarTextoDeRam, cargarTraductor, compararDol, dolEnRam, leerCalientes, leerInvalidos, leerMedidasTr, medidaTraductor, revisarModulos, MUESTREO_HW, TABLA_CALIENTE, textoCalientes } from './traductorGc'
+import { activarTraductor, adoptarTextoDeRam, cargarTraductor, compararDol, dolEnRam, leerCalientes, leerInvalidos, leerMedidasTr, medidaTraductor, revisarModulos, MEDIDA_TR, MUESTREO_HW, TABLA_CALIENTE, textoCalientes } from './traductorGc'
 import { TraductorAparte } from './traductorGcAparte'
 import type { MensajeRegistro } from './ritmoPropio'
 
@@ -288,7 +288,7 @@ export class NucleoDolphin implements NucleoMotor {
   /** Medidas para el registro: lecturas anteriores de `gc_medida` y parones */
   private antes: number[] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
   private ordenAntes: number[] = [0, 0, 0]
-  private parones = { sombreadores: 0, disco: 0, otros: 0, msMax: 0 }
+  private parones = { sombreadores: 0, disco: 0, otros: 0, msMax: 0, mayor: '' }
   private msCampos = 0
   private camposMedidos = 0
   /** Campos desde que se abrió el juego, para el rastro del arranque */
@@ -471,8 +471,10 @@ export class NucleoDolphin implements NucleoMotor {
     this.m._gc_mando(this.mascara, ...this.palancas, this.gatilloL, this.gatilloR)
     const sombreadores = this.m._gc_medida(MEDIDA.sombreadores)
     const disco = this.m._gc_medida(MEDIDA.discoKb)
+    const antes = this.paraElParon()
     // El primer campo arranca la consola
-    if (this.camposTotales === 0) {
+    const primero = this.camposTotales === 0
+    if (primero) {
       this.inicioArranque = performance.now()
       this.rastro('consola')
     }
@@ -486,18 +488,30 @@ export class NucleoDolphin implements NucleoMotor {
     if (this.infoTr && this.campoCarga === 0 && this.m._gc_medida(MEDIDA.discoKb) > 0) this.campoCarga = this.camposTotales
     const enCarga = this.campoCarga > 0 && this.camposTotales - this.campoCarga <= CAMPOS_RASTRO_CARGA && (this.camposTotales - this.campoCarga) % CADA_RASTRO_CARGA === 0
     if (CAMPOS_RASTRO.has(this.camposTotales) || enCarga) this.rastro(CAMPOS_RASTRO.has(this.camposTotales) ? 'campo' : 'carga', { msCampo: Math.round(ms) })
-    if (ms > MS_PARON) {
+    // El primero no es un parón: lo que tarda va en «Juego abierto»
+    if (ms > MS_PARON && !primero) {
       // Por qué ha tardado: un efecto gráfico nuevo (su programa de WebGL), el disco u otra cosa
       if (this.m._gc_medida(MEDIDA.sombreadores) !== sombreadores) this.parones.sombreadores++
       else if (this.m._gc_medida(MEDIDA.discoKb) !== disco) this.parones.disco++
       else this.parones.otros++
-      if (ms > this.parones.msMax) this.parones.msMax = ms
+      if (ms > this.parones.msMax) {
+        this.parones.msMax = ms
+        // De dónde sale el más largo (v0.105.0): espera al hilo de dibujo, bloques que ha hecho Dolphin sin traducir, disco y
+        // dónde ha acabado el procesador de la consola
+        const [espera, gpu, bloques] = this.paraElParon().map((v, i) => Math.round(v - antes[i]))
+        const kb = Math.round(this.m._gc_medida(MEDIDA.discoKb) - disco)
+        this.parones.mayor = `campo ${this.camposTotales}, espera ${espera}, dibujo ${gpu}, bloques ${bloques}, disco ${kb}${this.m._gc_cpu ? `, pc ${hex8(this.m._gc_cpu(CPU.pc))}` : ''}`
+      }
     }
     if (this.traductor) this.probarTraductor()
     else if (this.aparte) this.seguirAparte()
     else if (this.infoTr && this.camposTotales % CAMPOS_ENTRE_MODULOS === 0) this.revisarModulos()
     // Con dos hilos, la imagen no está en este lienzo: llega aparte (alImagenAparte)
     return this.m._gc_presentadas() > 0 && !this.imagenAparte
+  }
+
+  private paraElParon(): number[] {
+    return [this.m._gc_medida(MEDIDA.msEsperaGpu), this.m._gc_medida(MEDIDA.msGpu), this.infoTr ? this.m._gc_tr_medida(MEDIDA_TR.bloquesInt) : 0]
   }
 
   /** Activa el código traducido cuando el ejecutable del disco ya está en la memoria de la consola */
@@ -881,6 +895,7 @@ export class NucleoDolphin implements NucleoMotor {
       paronDisco: this.parones.disco,
       paronOtros: this.parones.otros,
       msParonMax: Math.round(this.parones.msMax),
+      ...(this.parones.mayor ? { paronMax: this.parones.mayor } : {}),
       // Memoria de Dolphin (v0.81.2): iOS cierra la app si la página pide demasiada
       memMb: Math.round(this.m.wasmMemory.buffer.byteLength / 1048576),
       // Sonido (v0.81.8): el microcódigo del DSP (CRC), las listas de AX por campo, los bloques del DMA de
@@ -1007,7 +1022,7 @@ export class NucleoDolphin implements NucleoMotor {
       const hwE = leerCalientes(this.m, TABLA_CALIENTE.hwEscrituras, 4).map((x) => ({ ...x, n: x.n * MUESTREO_HW }))
       if (hwE.length) r.trHwEscrituraCaliente = textoCalientes(hwE, false, d[MEDIDA.campos])
     }
-    this.parones = { sombreadores: 0, disco: 0, otros: 0, msMax: 0 }
+    this.parones = { sombreadores: 0, disco: 0, otros: 0, msMax: 0, mayor: '' }
     this.msCampos = 0
     this.camposMedidos = 0
     return r

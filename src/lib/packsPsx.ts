@@ -65,8 +65,11 @@ export function texturaPsx(ruta: string): TexturaPsx | null {
 /** Lo que hace falta de un pack de PlayStation al pasarlo de .rar o .7z a .zip */
 export const deTexturasPsx = (ruta: string): boolean => !DE_MAC.test(ruta) && (texturaPsx(ruta) !== null || /(^|\/)config\.ya?ml$/i.test(ruta))
 
+/** Los colores de la paleta, dentro de ella y en orden (v0.105.0): un nombre con el rango al revés cerraba el juego */
+const paletaBuena = (t: TexturaPsx): boolean => t.desde === undefined || (t.desde <= t.hasta! && t.desde <= (t.modo.endsWith('P4') ? 15 : 255))
+
 /** Las que la app sabe poner: las de envío y las de página, en PNG, JPEG o WebP */
-const seUsa = (ruta: string, t: TexturaPsx | null): t is TexturaPsx => !!t && t.de !== 'imagen' && t.w > 0 && t.h > 0 && t.x + t.w <= 4096 && t.y + t.h <= 512 && !/\.dds$/i.test(ruta) && !DE_MAC.test(ruta)
+const seUsa = (ruta: string, t: TexturaPsx | null): t is TexturaPsx => !!t && t.de !== 'imagen' && t.w > 0 && t.h > 0 && paletaBuena(t) && t.x + t.w <= 4096 && t.y + t.h <= 512 && !/\.dds$/i.test(ruta) && !DE_MAC.test(ruta)
 
 /** Qué pack de PlayStation lleva un .zip, por sus nombres; null si no lleva ninguna textura que se pueda poner */
 export function packPsx(entradas: Pick<EntradaZip, 'nombre'>[]): { carpeta: string; imagenes: number; codigos: string[] } | null {

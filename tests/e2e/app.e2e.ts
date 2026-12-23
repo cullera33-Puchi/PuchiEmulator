@@ -2244,6 +2244,20 @@ test('borrar estados: uno a uno con Deshacer o todos, en el juego y en las opcio
   await expect(page.getByText('3 estados borrados')).toBeVisible()
   await expect(hoja.getByText('Seguir donde lo dejé')).toBeVisible()
   await expect(hoja.getByRole('button', { name: /^Estados guardados/ })).toHaveCount(0)
+
+  // La partida, con confirmación (v0.105.0): cancelar no borra nada
+  const borrar = hoja.getByRole('button', { name: 'Borrar la partida y los estados' })
+  await borrar.click()
+  await page.waitForTimeout(500)
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Cancelar' }).click()
+  await expect(hoja.getByText('Seguir donde lo dejé')).toBeVisible()
+  await borrar.click()
+  await page.waitForTimeout(500)
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Borrar', exact: true }).click()
+  await expect(page.getByText('Partida y estados borrados')).toBeVisible()
+  await page.getByRole('button', { name: /^Opciones de prueba/ }).click()
+  await expect(hoja.getByRole('button', { name: 'Jugar', exact: true })).toBeVisible()
+  await expect(borrar).toHaveCount(0)
 })
 
 test('turbo: por juego, con su marca, y el botón se pulsa y se suelta solo', async ({ page }) => {
@@ -7442,14 +7456,16 @@ test('PlayStation: pack de texturas en HD de DuckStation, por envío y por pági
   await expect.poll(async () => (await deRegistro(page, 'Imagen adelantada para la tele')).length, { timeout: 30_000 }).toBeGreaterThan(0)
   await expect.poll(() => colores(PUNTOS), { timeout: 30_000 }).toEqual(con)
 
-  // Quitar el pack no toca el juego ni su partida
+  // Quitar el pack no toca la partida, y el dibujo que cambió la app al ponerlo vuelve al de siempre (v0.105.0)
   await page.getByRole('button', { name: 'Menú' }).click()
   await page.getByRole('button', { name: 'Salir a la biblioteca' }).click()
   await page.getByRole('button', { name: /^Opciones de prueba-psx-dibujo/ }).first().click()
   await page.getByRole('button', { name: 'Quitar el pack' }).click()
   await page.waitForTimeout(600)
+  await expect(page.getByText(/y el juego vuelve al dibujo de siempre/)).toBeVisible()
   await page.getByRole('button', { name: 'Quitar', exact: true }).click()
   await expect(page.getByText('Pack quitado')).toBeVisible()
+  expect(await page.evaluate(() => Object.values((JSON.parse(localStorage.getItem('puchiemulator-ajustes') ?? '{}') as { mandos: Record<string, { dibujoPsx?: string }> }).mandos).map((m) => m.dibujoPsx))).toEqual(['procesador'])
   await expect(page.getByRole('button', { name: 'Añadir un pack (.zip, .rar o .7z)' })).toBeVisible()
   expect(await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')).not.toContain('El emulador ha fallado')
 })

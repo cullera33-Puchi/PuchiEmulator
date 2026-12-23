@@ -132,7 +132,7 @@ export function Biblioteca({ consola, alJugar, alVolver, alCambiarConsola }: Pro
     const jugados = sueltos.flatMap((g) => g.jugados)
     const ok = await confirmar({
       titulo: '¿Juntar los discos?',
-      mensaje: `${resumen}. Cada juego queda con todos sus discos y se cambian desde el menú del juego. Se copian dentro del iPhone: puede tardar unos minutos.${jugados.length ? ` ${jugados.length === 1 ? 'Un disco que ya has jugado se queda aparte' : `${jugados.length} discos que ya has jugado se quedan aparte`}, para no perder su partida.` : ''}`,
+      mensaje: `${resumen}. Cada juego queda con todos sus discos y se cambian desde el menú del juego. Se copian dentro del iPhone: puede tardar unos minutos.${jugados.length ? ` ${jugados.length === 1 ? 'Un disco que ya has jugado, o que tiene texturas en HD, se queda aparte' : `${jugados.length} discos que ya has jugado, o que tienen texturas en HD, se quedan aparte`}, para no perder nada.` : ''}`,
       aceptar: 'Juntar',
     })
     if (!ok) return
@@ -218,8 +218,8 @@ export function Biblioteca({ consola, alJugar, alVolver, alCambiarConsola }: Pro
         )}
         <div className="flex items-center justify-self-end">
           {vistaMando && !!juegos?.length && (
-            <button className="boton-icono" aria-label={conBuscador ? 'Quitar el buscador' : 'Buscar'} onClick={() => (setConBuscador(!conBuscador), setBusqueda(''))}>
-              {conBuscador ? <X size={22} /> : <Search size={22} />}
+            <button className="boton-icono" aria-label={conBuscador || busqueda ? 'Quitar el buscador' : 'Buscar'} onClick={() => (setConBuscador(!conBuscador && !busqueda), setBusqueda(''))}>
+              {conBuscador || busqueda ? <X size={22} /> : <Search size={22} />}
             </button>
           )}
           {vistaMando && conPack.length > 0 && (
@@ -269,7 +269,7 @@ export function Biblioteca({ consola, alJugar, alVolver, alCambiarConsola }: Pro
       {juegos && juegos.length > 0 && vista && (
         <>
           <div className={vistaMando ? 'barra-biblioteca' : 'mb-4 space-y-2'}>
-            {(!vistaMando || conBuscador) && (
+            {(!vistaMando || conBuscador || busqueda) && (
             <label className="flex min-h-9 items-center gap-1.5 rounded-[10px] bg-zinc-200/80 px-2 text-zinc-500 dark:bg-zinc-800">
               <Search size={17} className="shrink-0" />
               <input

@@ -66,7 +66,7 @@ async function copiarPack(j: Juego, p: PackElegido, alProgreso?: (fraccion: numb
   }
   if (!pack) throw new ErrorComprimido(NO_ES_PACK[consola])
   const texturas: PackGuardado = { ...pack, fichero, nombre: p.nombre, tam: (await ficheroDelDisco(disco, fichero)).size }
-  await modificarJuego(j.id, (x) => ({ ...x, texturas }))
+  await modificarJuego(j.id, (x) => ({ ...x, texturas: { ...texturas, ...(x.texturas?.cambioDibujo ? { cambioDibujo: true } : {}) } }))
   if (j.texturas) await borrarFicherosDelDisco(disco.carpeta, [j.texturas.fichero])
   return { ...j, texturas }
 }

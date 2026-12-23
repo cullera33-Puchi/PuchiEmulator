@@ -976,7 +976,13 @@ export class Nucleo {
   /** False si no hay memoria */
   sacarFoto(i: number): boolean {
     if (this.llamar(() => this.m._puchi_foto_sacar!(i)) !== 1) return false
-    this.dibujo?.sacarFoto(i)
+    try {
+      this.dibujo?.sacarFoto(i)
+    } catch {
+      // Sin sitio en la tarjeta gráfica (v0.105.0): se deja de adelantar, como sin memoria; antes se paraba el juego
+      this.dibujo?.soltarFotos()
+      return false
+    }
     return true
   }
 

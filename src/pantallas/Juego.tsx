@@ -116,7 +116,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
     setPackNuevo(j)
     if (abiertoCon.current) abiertoCon.current = { ...abiertoCon.current, clave: 'otro pack' }
     if (controlesDe(ajustesRef.current, id).texturasPsp === 'no') cambiarMandoJuego(id, { texturasPsp: 'ajustadas' })
-  })
+  }, true)
   /** Mientras se reabre (v0.51.8): un segundo «Seguir» reanudaba la sesión vieja bajo «Cargando…» */
   const reabriendo = useRef(false)
   const [nombre, setNombre] = useState('')
@@ -1417,7 +1417,8 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
             <div>
               <p className="texto-17 font-semibold">{cargando ? 'No se ha podido abrir el juego' : 'El juego se ha parado'}</p>
               <p className="mt-2 texto-15 text-zinc-400">{error}</p>
-              <button className="boton-lleno mt-6" onClick={alSalir}>
+              {/* Quita también la marca de «juego abierto» (v0.105.0): el registro decía después que la app se había cerrado sola */}
+              <button className="boton-lleno mt-6" onClick={() => (olvidarRastroGc(), juegoCerrado(), alSalir())}>
                 Volver a la biblioteca
               </button>
             </div>

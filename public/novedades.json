@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.105.0",
+    "fecha": "23/12/2026",
+    "cambios": [
+      "PlayStation con texturas en HD: mientras llega una textura nueva ya no se ven trozos de otra.",
+      "PlayStation en alta resolución: corregidos algunos efectos en los que el juego vuelve a usar su propia imagen.",
+      "«Borrar partida y estados» pide confirmación y guarda antes una copia de la partida.",
+      "Al quitar un pack de texturas, el juego vuelve al dibujo que tenía antes."
+    ]
+  },
+  {
     "version": "0.104.0",
     "fecha": "23/12/2026",
     "cambios": [

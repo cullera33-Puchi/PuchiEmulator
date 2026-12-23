@@ -53,6 +53,8 @@ export interface PackGuardado extends PackTexturas {
   /** Cómo se llamaba el .zip */
   nombre: string
   tam: number
+  /** La app cambió el dibujo del juego a «En alta resolución» al ponerlo (PlayStation, v0.105.0): al quitarlo, vuelve */
+  cambioDibujo?: boolean
 }
 
 export type EstadoJuego = 'pendiente' | 'jugando' | 'terminado' | 'abandonado'
@@ -805,10 +807,7 @@ export async function importarNotas(notas: Nota[]): Promise<void> {
 export async function aplicarFichas(fichas: FichaJuego[]): Promise<number> {
   let n = 0
   for (const f of fichas) {
-    const j = await leerJuego(f.id)
-    if (!j) continue
-    await actualizarJuego({ ...j, favorito: f.favorito, estado: f.estado, terminado: f.terminado })
-    n++
+    if (await modificarJuego(f.id, (j) => ({ ...j, favorito: f.favorito, estado: f.estado, terminado: f.terminado }))) n++
   }
   return n
 }

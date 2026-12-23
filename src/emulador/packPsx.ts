@@ -13,7 +13,8 @@ const POR_HILO = 2
 const MS_INDICE = 20_000
 
 export class PackPsx {
-  private readonly hilos: { w: Worker; dentro: number }[]
+  /** `ids`, lo que está preparando; `caido`, ya no contesta o no sabe leer imágenes */
+  private readonly hilos: { w: Worker; ids: Set<number>; caido: boolean }[]
   private texturas: TexturasPsx | null = null
   private ind: IndicePsx | null = null
   private ms = 0
@@ -21,7 +22,7 @@ export class PackPsx {
   private fallo = ''
 
   private constructor(hilos: Worker[]) {
-    this.hilos = hilos.map((w) => ({ w, dentro: 0 }))
+    this.hilos = hilos.map((w) => ({ w, ids: new Set<number>(), caido: false }))
   }
 
   /** El índice tarda más cuantas más imágenes lleva: con 88.000, menos de un segundo */
@@ -42,13 +43,13 @@ export class PackPsx {
               resolver(e.data.indice)
             } else if ('id' in e.data) pack.recibir(h, e.data)
             else {
-              pack.fallo ||= e.data.error
+              pack.caer(h, e.data.error)
               rechazar(new Error(e.data.error))
             }
           }
           h.w.onerror = (e) => {
             e.preventDefault()
-            pack.fallo ||= e.message || 'el hilo no ha arrancado'
+            pack.caer(h, e.message || 'el hilo no ha arrancado')
             rechazar(new Error(pack.fallo))
           }
           h.w.postMessage({ abrir: fichero, raiz, indice: i === 0 } satisfies OrdenTexturasPsx)
@@ -66,8 +67,17 @@ export class PackPsx {
     this.texturas = t
   }
 
-  private recibir(h: { dentro: number }, r: { id: number; datos: ArrayBuffer | null; ms: number; error?: string }): void {
-    h.dentro--
+  /** Un hilo que falla con el pack ya abierto (v0.105.0): lo suyo, al otro. Antes seguía recibiendo la mitad, que no salía nunca */
+  private caer(h: { ids: Set<number>; caido: boolean }, error: string): void {
+    this.fallo ||= error
+    h.caido = true
+    for (const id of h.ids) this.texturas?.devolver(id)
+    h.ids.clear()
+    this.pedir()
+  }
+
+  private recibir(h: { ids: Set<number>; caido: boolean }, r: { id: number; datos: ArrayBuffer | null; ms: number; error?: string }): void {
+    if (h.caido || !h.ids.delete(r.id)) return
     this.ms += r.ms
     this.preparadas++
     if (r.error) this.fallo ||= r.error
@@ -81,11 +91,11 @@ export class PackPsx {
     const ind = this.ind
     if (!t || !ind) return
     while (t.pedidas.size) {
-      const h = this.hilos[0].dentro <= this.hilos[1].dentro ? this.hilos[0] : this.hilos[1]
-      if (h.dentro >= POR_HILO) return
+      const h = this.hilos.filter((x) => !x.caido).sort((a, b) => a.ids.size - b.ids.size)[0]
+      if (!h || h.ids.size >= POR_HILO) return
       const id = t.siguiente()
       if (id === null) return
-      h.dentro++
+      h.ids.add(id)
       h.w.postMessage({ id, donde: ind.donde[id], ocupa: ind.ocupa[id], metodo: ind.metodo[id], marcada: (ind.modo[id] & 4) !== 0, ancho: ind.caja[id * 4 + 2], alto: ind.caja[id * 4 + 3] } satisfies OrdenTexturasPsx)
     }
   }

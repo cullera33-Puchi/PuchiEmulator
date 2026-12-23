@@ -292,6 +292,8 @@ static std::vector<Region*> g_paginas[512];
 /// Una palabra por instrucción de cada página: las veces que se ha ejecutado, o la casilla de su región
 struct Pagina { u32 v[1024]; };
 constexpr u32 REGION = 0x80000000, NUNCA = 0x40000000;
+//Una dirección que no se pudo traducir se vuelve a probar tras estas veces
+constexpr u32 REINTENTO = 100000;
 static Pagina* g_usos[3 * (512 + 128)];
 static std::unordered_map<u32, std::vector<u32>> g_saltos;
 
@@ -1394,7 +1396,7 @@ static inline void Paso_() {
             const double antes = g_m.ms;
             if (!Traduce(pc)) { *uso = NUNCA; g_m.fallidas++; }
             g_credito -= g_m.ms - antes;
-        }
+        } else if (*uso >= NUNCA && *uso < REGION && ++*uso > NUNCA + REINTENTO) *uso = 0; //v0.105.0: ahí puede haber ya otro código
         if ((*uso & REGION) && d < 0) {
             typedef s64 (*Fn)(s64, u32);
             g_m.entradas++;

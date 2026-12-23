@@ -21,6 +21,16 @@ describe('nombres de las texturas de DuckStation (v0.101.0)', () => {
   })
 })
 
+describe('nombres con la paleta al revés o fuera de sitio (v0.105.0)', () => {
+  it('no entran: el núcleo se salía de la memoria al sumarla', () => {
+    const f = (nombre: string) => ({ nombre, metodo: 0, comprimido: 1, tam: 1, desde: 0 })
+    const malos = ['P0-15', 'P20-5', 'P9-3', 'P16-20'].map((r) => f(P4.replace('P0-15', r)))
+    expect(indicePsx(malos).n).toBe(1)
+    expect(packPsx(malos.slice(1))).toBeNull()
+    expect(indicePsx([f(P4.replace('-P4-', '-P8-').replace('P0-15', 'P200-255')), f(P4.replace('-P4-', '-P8-').replace('P0-15', 'P300-310'))]).n).toBe(1)
+  })
+})
+
 describe('un pack de PlayStation (v0.104.0)', () => {
   const zip = new Uint8Array(readFileSync(resolve(__dirname, '../../tests/fixtures/prueba-psx-texturas.zip')))
   const entradas = () => indiceZip(async (a, b) => zip.slice(a, b), zip.length)

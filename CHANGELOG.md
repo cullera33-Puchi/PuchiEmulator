@@ -1,5 +1,30 @@
 # Cambios
 
+## 0.105.0 (23/12/2026)
+
+Revisión de las versiones v0.95.0 a v0.104.0, primera parte: la app y la PlayStation. Dos revisiones independientes, con cada fallo comprobado antes de arreglarlo.
+
+PlayStation:
+
+- Texturas en HD: mientras se preparaba una imagen nueva se veía en su sitio un trozo de otra. Ahora se ve la textura del juego hasta que está lista.
+- Texturas en HD: tras corregir la imagen en el modo tele, algunas dejaban de reconocerse; si uno de los dos hilos que las preparan se caía, las que tenía pedidas no llegaban nunca; y un nombre del pack con el tramo de la paleta al revés hacía leer fuera de sitio.
+- En alta resolución: una pieza que lee como textura la misma zona en la que dibuja salía mal, y las copias y rellenos que dan la vuelta por el borde de la memoria de vídeo se cortaban. Lo que un juego protege contra escritura se guarda y se recupera en el modo tele y al cargar un estado.
+- Si la tarjeta gráfica falla al sacar una foto del modo tele, el juego sigue sin adelantar la imagen en lugar de pararse.
+- Traductor: una dirección que no se ha podido traducir se vuelve a intentar más adelante, por si el juego ha cargado ahí otro código.
+- Banco de pruebas nuevo del dibujo (`nucleos/psx/banco/dibujo.mjs`): órdenes al azar a la tarjeta gráfica, comparadas con el dibujo por software.
+
+La app:
+
+- «Borrar partida y estados» pide confirmación y guarda antes una copia de la partida. Bastaba un toque, con unos segundos para deshacerlo.
+- «Juntar los discos» deja aparte los que tienen un pack de texturas, que se perdía al juntarlos.
+- Al quitar un pack de PlayStation, el juego vuelve al dibujo de antes si lo cambió la app al ponerlo. Sustituir un pack, o poner uno de otra versión, se pregunta también al elegir el juego de la lista.
+- «Volver a la biblioteca» tras un fallo del emulador limpia lo que la app usa para saber si se cerró sola.
+- Textos corregidos en el mando Bluetooth, la resolución de PlayStation, la búsqueda en la vista de consola y los avisos de los packs.
+
+Registro:
+
+- GameCube: «Rendimiento» lleva `paronMax`, con el campo y la causa del parón más largo, y «Enviar registro de esta partida» incluye los pasos del arranque con su tiempo.
+
 ## 0.104.0 (23/12/2026)
 
 Packs de texturas en HD en PlayStation, los de DuckStation, pedidos por el usuario para Xenogears.

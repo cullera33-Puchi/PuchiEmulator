@@ -209,6 +209,8 @@ interface Foto {
   fino: Uint8Array
   registros: number[]
   hd?: FotoTexturas
+  /** Los puntos protegidos (E6), solo en los juegos que los usan */
+  plantilla?: WebGLRenderbuffer
 }
 
 const s11 = (v: number) => (v << 21) >> 21
@@ -412,6 +414,8 @@ export class DibujoPsx {
     this.subir(0, 0, ANCHO, ALTO, this.espejo)
     this.estado.fill(EN_VRAM)
     this.fino.fill(0)
+    // Lo protegido de antes no vale (v0.105.0); lo de ahora sale de `vram` al subirlo
+    this.desproteger(0, 0, ANCHO, ALTO)
     if (this.hd) {
       this.hd.todo()
       this.hd.recuperar(q.subarray(8 + (ANCHO * ALTO) / 2))
@@ -561,7 +565,19 @@ export class DibujoPsx {
     return false
   }
 
-  /** Se va a dibujar en esa zona (dentro de la de dibujo): lo último queda en `fb` */
+  /** Se va a dibujar en esa zona (dentro de la de dibujo): lo que haya que subir a `fb` va debajo de la pieza */
+  private debajo(x0: number, y0: number, x1: number, y1: number): void {
+    x0 = Math.max(x0, this.x0)
+    y0 = Math.max(y0, this.y0)
+    x1 = Math.min(x1, this.x1)
+    y1 = Math.min(y1, this.y1)
+    if (x1 >= x0 && y1 >= y0) this.alzar(x0, y0, x1 - x0 + 1, y1 - y0 + 1)
+  }
+
+  /**
+   * La pieza, ya en el lote: lo último de esa zona queda en `fb`. Después de `preparar` (v0.105.0), que baja su textura: si
+   * la pieza lee la misma zona en la que dibuja, la bajada la daba por igual en los dos sitios
+   */
   private ensuciar(x0: number, y0: number, x1: number, y1: number): void {
     x0 = Math.max(x0, this.x0)
     y0 = Math.max(y0, this.y0)
@@ -569,7 +585,6 @@ export class DibujoPsx {
     y1 = Math.min(y1, this.y1)
     if (x1 < x0 || y1 < y0) return
     this.hd?.dibujado(x0, y0, x1 - x0 + 1, y1 - y0 + 1)
-    this.alzar(x0, y0, x1 - x0 + 1, y1 - y0 + 1)
     for (let cy = y0 >> 4; cy <= y1 >> 4; cy++) {
       const [a, b] = [cy * CX + (x0 >> 4), cy * CX + (x1 >> 4) + 1]
       this.estado.fill(EN_FB, a, b)
@@ -623,8 +638,21 @@ export class DibujoPsx {
     const sy = (q[0] >>> 16) & 511
     const dx = q[1] & 1023
     const dy = (q[1] >>> 16) & 511
-    const w = Math.min((((q[2] & 0xffff) - 1) & 1023) + 1, ANCHO - sx, ANCHO - dx)
-    const h = Math.min((((q[2] >>> 16) - 1) & 511) + 1, ALTO - sy, ALTO - dy)
+    const ancho = (((q[2] & 0xffff) - 1) & 1023) + 1
+    const alto = (((q[2] >>> 16) - 1) & 511) + 1
+    // Puede dar la vuelta por la derecha y por abajo, en el origen y en el destino (v0.105.0): por trozos
+    for (let y = 0, h = 0; y < alto; y += h) {
+      const [ay, by] = [(sy + y) & 511, (dy + y) & 511]
+      h = Math.min(alto - y, ALTO - ay, ALTO - by)
+      for (let x = 0, w = 0; x < ancho; x += w) {
+        const [ax, bx] = [(sx + x) & 1023, (dx + x) & 1023]
+        w = Math.min(ancho - x, ANCHO - ax, ANCHO - bx)
+        this.copiaTrozo(ax, ay, bx, by, w, h)
+      }
+    }
+  }
+
+  private copiaTrozo(sx: number, sy: number, dx: number, dy: number, w: number, h: number): void {
     // Si lo que se copia tiene más detalle en `fb`, también allí
     let fina = false
     for (let cy = sy >> 4; cy <= (sy + h - 1) >> 4; cy++) for (let cx = sx >> 4; cx <= (sx + w - 1) >> 4; cx++) fina ||= this.fino[cy * CX + cx] === 1
@@ -710,16 +738,20 @@ export class DibujoPsx {
 
   private relleno(d: Uint32Array, i: number): void {
     this.vaciar()
-    const gl = this.gl
-    const s = this.escala
     const x = d[i + 1] & 0x3f0
     const y = (d[i + 1] >>> 16) & 511
-    const w = Math.min(((d[i + 2] & 1023) + 15) & ~15, ANCHO - x)
-    const h = Math.min((d[i + 2] >>> 16) & 511, ALTO - y)
-    if (!w || !h) return
-    const r = (d[i] >> 3) & 31
-    const g = (d[i] >> 11) & 31
-    const b = (d[i] >> 19) & 31
+    const w = ((d[i + 2] & 1023) + 15) & ~15
+    const h = (d[i + 2] >>> 16) & 511
+    // Puede dar la vuelta por la derecha y por abajo (v0.105.0)
+    for (const [yy, hh] of [[y, Math.min(h, ALTO - y)], [0, y + h - ALTO]]) for (const [xx, ww] of [[x, Math.min(w, ANCHO - x)], [0, x + w - ANCHO]]) if (ww > 0 && hh > 0) this.rellenar(xx, yy, ww, hh, d[i])
+  }
+
+  private rellenar(x: number, y: number, w: number, h: number, color24: number): void {
+    const gl = this.gl
+    const s = this.escala
+    const r = (color24 >> 3) & 31
+    const g = (color24 >> 11) & 31
+    const b = (color24 >> 19) & 31
     // Solo en `fb`: si algo de ahí se usa como textura, bajará
     this.alzar(x, y, w, h, true)
     for (let cy = y >> 4; cy <= (y + h - 1) >> 4; cy++) this.estado.fill(EN_FB, cy * CX + (x >> 4), cy * CX + ((x + w - 1) >> 4) + 1)
@@ -750,14 +782,17 @@ export class DibujoPsx {
         u0 = v0 = 0
         u1 = v1 = 255
       }
-      const x = px + (u0 >> s)
+      const x = (px + (u0 >> s)) & 1023
       const w = (u1 >> s) - (u0 >> s) + 1
-      this.bajar(x & 1023, py + v0, w, v1 - v0 + 1)
+      this.bajar(x, py + v0, w, v1 - v0 + 1)
+      // Las últimas páginas y paletas siguen por la izquierda (v0.105.0)
+      if (x + w > ANCHO) this.bajar(0, py + v0, x + w - ANCHO, v1 - v0 + 1)
       if (modo < 2) {
         const cx = (clut & 63) * 16
         const cy = (clut >> 6) & 511
         const cw = modo ? 256 : 16
         this.bajar(cx, cy, cw, 1)
+        if (cx + cw > ANCHO) this.bajar(0, cy, cx + cw - ANCHO, 1)
       }
       if (this.hd) hd = this.hd.fila(textura, clut, u0, v0, u1, v1)
     }
@@ -823,8 +858,7 @@ export class DibujoPsx {
     const ya = Math.min(vy[0], vy[1], vy[2], n > 3 ? vy[3] : vy[0])
     const yb = Math.max(vy[0], vy[1], vy[2], n > 3 ? vy[3] : vy[0])
     if (xb < this.x0 || xa > this.x1 || yb < this.y0 || ya > this.y1) return k - i
-    // Antes que nada: lo que haya que subir a `fb` va debajo de esta pieza
-    this.ensuciar(xa, ya, xb, yb)
+    this.debajo(xa, ya, xb, yb)
     let lim = 0
     let hd = 0
     if (tex) {
@@ -862,6 +896,7 @@ export class DibujoPsx {
       if (anchoT >= 1024 || altoT >= 512) continue
       for (const j of [a, b, e]) this.vertice(vx[j], vy[j], vc[j], vu[j], vv[j], lim, pag, clut, hd)
     }
+    this.ensuciar(xa, ya, xb, yb)
     return k - i
   }
 
@@ -880,7 +915,7 @@ export class DibujoPsx {
       h = (d[k++] >>> 16) & 511
     }
     if (!w || !h || x > this.x1 || y > this.y1 || x + w <= this.x0 || y + h <= this.y0) return k - i
-    this.ensuciar(x, y, x + w - 1, y + h - 1)
+    this.debajo(x, y, x + w - 1, y + h - 1)
     const clut = (t >>> 16) & 0x7fff
     const pag = this.pagina(c, tex)
     const semi = (c & 2) !== 0
@@ -906,6 +941,7 @@ export class DibujoPsx {
       }
       yy += hh
     }
+    this.ensuciar(x, y, x + w - 1, y + h - 1)
     return k - i
   }
 
@@ -928,7 +964,7 @@ export class DibujoPsx {
       const ax = Math.abs(x2 - x)
       const ay = Math.abs(y2 - y)
       if (ax < 1024 && ay < 512) {
-        this.ensuciar(Math.min(x, x2), Math.min(y, y2), Math.max(x, x2), Math.max(y, y2))
+        this.debajo(Math.min(x, x2), Math.min(y, y2), Math.max(x, x2), Math.max(y, y2))
         this.preparar(Math.min(x, x2), Math.min(y, y2), Math.max(x, x2), Math.max(y, y2), 6, (this.e1 >> 5) & 3, (c & 2) !== 0, -1, 0, 0, 0, 0, 0)
         // Un punto de la consola de grueso, con los dos extremos incluidos
         const ancha = ax >= ay
@@ -941,6 +977,7 @@ export class DibujoPsx {
         this.vertice(xb + fx, yb + fy, cb, 0, 0, 0, pag, 0)
         this.vertice(xa + gx, ya + gy, ca, 0, 0, 0, pag, 0)
         this.vertice(xb + fx + gx, yb + fy + gy, cb, 0, 0, 0, pag, 0)
+        this.ensuciar(Math.min(x, x2), Math.min(y, y2), Math.max(x, x2), Math.max(y, y2))
       }
       x = x2
       y = y2
@@ -1064,8 +1101,16 @@ export class DibujoPsx {
   // ---- Fotos, para volver atrás al adelantar la imagen en la tele ----
 
   sacarFoto(i: number): void {
-    const f = (this.fotos[i] ??= { fb: this.textura(this.gl.RGBA8, ANCHO * this.escala, ALTO * this.escala), vram: this.textura(this.gl.R16UI, ANCHO, ALTO), espejo: new Uint16Array(ANCHO * ALTO), estado: new Uint8Array(CX * CY), fino: new Uint8Array(CX * CY), registros: [] })
-    this.copiarEntera(this.fboFb, f.fb[1], this.escala)
+    const gl = this.gl
+    const f = (this.fotos[i] ??= { fb: this.textura(gl.RGBA8, ANCHO * this.escala, ALTO * this.escala), vram: this.textura(gl.R16UI, ANCHO, ALTO), espejo: new Uint16Array(ANCHO * ALTO), estado: new Uint8Array(CX * CY), fino: new Uint8Array(CX * CY), registros: [] })
+    if (this.plantilla && !f.plantilla) {
+      f.plantilla = gl.createRenderbuffer()!
+      gl.bindRenderbuffer(gl.RENDERBUFFER, f.plantilla)
+      gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH24_STENCIL8, ANCHO * this.escala, ALTO * this.escala)
+      gl.bindFramebuffer(gl.FRAMEBUFFER, f.fb[1])
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_STENCIL_ATTACHMENT, gl.RENDERBUFFER, f.plantilla)
+    }
+    this.copiarEntera(this.fboFb, f.fb[1], this.escala, !!f.plantilla)
     this.copiarEntera(this.fboVram, f.vram[1], 1)
     f.espejo.set(this.espejo)
     f.estado.set(this.estado)
@@ -1078,7 +1123,9 @@ export class DibujoPsx {
     const f = this.fotos[i]
     if (!f) return
     this.n = 0
-    this.copiarEntera(f.fb[1], this.fboFb, this.escala)
+    this.copiarEntera(f.fb[1], this.fboFb, this.escala, !!f.plantilla)
+    // Los protegidos que se han empezado a usar después de la foto
+    if (!f.plantilla) this.desproteger(0, 0, ANCHO, ALTO)
     this.copiarEntera(f.vram[1], this.fboVram, 1)
     this.espejo.set(f.espejo)
     if (f.hd) this.hd?.volverAFoto(f.hd)
@@ -1088,21 +1135,23 @@ export class DibujoPsx {
   }
 
   soltarFotos(): void {
-    for (const f of this.fotos)
+    for (const f of this.fotos) {
       for (const [t, b] of f ? [f.fb, f.vram] : []) {
         this.gl.deleteFramebuffer(b)
         this.gl.deleteTexture(t)
       }
+      if (f?.plantilla) this.gl.deleteRenderbuffer(f.plantilla)
+    }
     this.fotos = []
   }
 
-  private copiarEntera(de: WebGLFramebuffer, a: WebGLFramebuffer, s: number): void {
+  private copiarEntera(de: WebGLFramebuffer, a: WebGLFramebuffer, s: number, plantilla = false): void {
     const gl = this.gl
     gl.disable(gl.SCISSOR_TEST)
     this.texturas(false, false)
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, de)
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, a)
-    gl.blitFramebuffer(0, 0, ANCHO * s, ALTO * s, 0, 0, ANCHO * s, ALTO * s, gl.COLOR_BUFFER_BIT, gl.NEAREST)
+    gl.blitFramebuffer(0, 0, ANCHO * s, ALTO * s, 0, 0, ANCHO * s, ALTO * s, gl.COLOR_BUFFER_BIT | (plantilla ? gl.STENCIL_BUFFER_BIT : 0), gl.NEAREST)
   }
 
   cerrar(): void {

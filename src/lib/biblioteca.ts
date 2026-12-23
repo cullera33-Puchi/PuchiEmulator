@@ -3,7 +3,7 @@
  * La ROM se copia en el iPhone (IndexedDB) para no tener que elegirla cada vez; el fichero original
  * se queda donde estaba.
  */
-import { borrarCaratula, contarEstados, guardarBiosNeoGeo, guardarCaratula, guardarJuego, hayPartida, leerCaratula, leerJuego, leerRomGuardada, limpiarRomsHuerfanas, listarJuegos, moverRomsAFicheros, quitarJuego, type EstadoJuego, type Juego } from './almacen'
+import { borrarCaratula, contarEstados, guardarBiosNeoGeo, guardarCaratula, guardarJuego, hayPartida, leerCaratula, leerJuego, leerRomGuardada, limpiarRomsHuerfanas, listarJuegos, modificarJuego, moverRomsAFicheros, quitarJuego, type EstadoJuego, type Juego } from './almacen'
 import { agruparDiscos, borrarCarpetaDisco, copiarDisco, copiarJuegoVita, copiarPlanJuntar, discosQueFaltan, ficherosDelDisco, limpiarDiscosHuerfanos, limpiarSobrasDeDiscos, listaDeDiscos, numeroDeDisco, numerosDeDisco, planJuntar, type GrupoDisco } from './discos'
 import { abrirJuegoVita, motivoNoListo } from './juegoVita'
 import { idDeVita } from './paqueteVita'
@@ -201,11 +201,13 @@ async function juntarDiscos(j: Juego, g: GrupoDisco, alProgreso?: (fraccion: num
   const plan = planJuntar(j.disco!, j.nombreFichero, g)
   if (!plan) return { tipo: 'repetido', juego: j }
   const { tam } = await copiarPlanJuntar(plan, alProgreso)
-  // La ficha de ahora, por si ha cambiado mientras se copiaba
-  const ficha = (await leerJuego(j.id)) ?? j
-  const nombre = ficha.nombre === nombreDesdeFichero(ficha.nombreFichero) ? g.nombre : ficha.nombre
-  const juego: Juego = { ...ficha, nombre, tam: ficha.tam + tam, disco: plan.disco }
-  await guardarJuego(juego)
+  // Sobre la ficha de ahora, por si ha cambiado mientras se copiaba, y en una sola operación (v0.105.0)
+  const conDiscos = (ficha: Juego): Juego => ({ ...ficha, nombre: ficha.nombre === nombreDesdeFichero(ficha.nombreFichero) ? g.nombre : ficha.nombre, tam: ficha.tam + tam, disco: plan.disco })
+  let juego = await modificarJuego(j.id, conDiscos)
+  if (!juego) {
+    juego = conDiscos(j)
+    await guardarJuego(juego)
+  }
   registrar('info', 'Discos juntados con su juego', { anadidos: plan.anadidos.length, discos: plan.disco.discos })
   return { tipo: 'juntado', juego, anadidos: plan.anadidos, faltan: discosQueFaltan(plan.disco.numeros!, Math.max(g.total ?? 0, numeroDeDisco(j.nombreFichero).de ?? 0) || null) }
 }
@@ -214,7 +216,7 @@ async function juntarDiscos(j: Juego, g: GrupoDisco, alProgreso?: (fraccion: num
  * Discos de un mismo juego de PlayStation que están en la biblioteca como juegos aparte (v0.50.0):
  * añadidos antes de que la app reconociera su número («Juego CD2», «Juego CD2 2»). `destino` es el que
  * se queda (el jugado o, si no hay, el de número más bajo); `sueltos`, los que se le juntan; `jugados`,
- * los que ya tienen partida o estados y se dejan aparte para no perder nada.
+ * los que ya tienen partida, estados o texturas en HD y se dejan aparte para no perder nada.
  */
 export interface DiscosSueltos {
   nombre: string
@@ -267,12 +269,13 @@ export function buscarDiscosSueltos(juegos: Juego[], jugados: ReadonlySet<string
 }
 
 /**
- * Los juegos de PlayStation con partida o con estados guardados, sin leerlos (v0.51.8: cada estado de
- * PlayStation ocupa unos 4 MB, y se leían todos en cada recarga de la biblioteca)
+ * Los juegos de PlayStation que se dejan aparte al juntar discos: con partida o con estados guardados, sin leerlos
+ * (v0.51.8: cada estado de PlayStation ocupa unos 4 MB, y se leían todos en cada recarga de la biblioteca), o con un pack
+ * de texturas en HD (v0.105.0: va en la carpeta del disco, que se borra al juntarlo)
  */
 export async function juegosJugados(juegos: Juego[]): Promise<Set<string>> {
   const psx = juegos.filter((j) => j.sistema === 'psx' && j.disco)
-  const marcas = await Promise.all(psx.map(async (j) => (await hayPartida(j.id)) || (await contarEstados(j.id)) > 0))
+  const marcas = await Promise.all(psx.map(async (j) => !!j.texturas || (await hayPartida(j.id)) || (await contarEstados(j.id)) > 0))
   return new Set(psx.filter((_, i) => marcas[i]).map((j) => j.id))
 }
 
@@ -286,7 +289,7 @@ export async function juntarDiscosSueltos(grupo: DiscosSueltos, alProgreso?: (fr
   for (const [i, s] of grupo.sueltos.entries()) {
     const destino = await leerJuego(grupo.destino.id)
     const suelto = await leerJuego(s.id)
-    if (!destino?.disco || !suelto?.disco) continue
+    if (!destino?.disco || !suelto?.disco || suelto.texturas) continue
     const { base, numero } = numeroDeDisco(suelto.nombreFichero)
     if (numero === null) continue
     // Los ficheros del disco suelto, con el número en el nombre del principal para que se reconozca, y

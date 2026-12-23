@@ -1,10 +1,11 @@
 /** Texturas en HD de un juego de PSP (v0.90.0) o de PlayStation (v0.104.0): elegir el pack en Archivos (.zip y, desde la v0.100.0, .rar o .7z), copiarlo con su avance y quitarlo. */
 import { useRef, useState, type ReactElement } from 'react'
 import { createPortal } from 'react-dom'
-import type { Juego } from '../lib/almacen'
+import { leerAjustes } from '../lib/ajustes'
+import { leerJuego, modificarJuego, type Juego } from '../lib/almacen'
 import { tamano } from '../lib/formato'
 import { ErrorComprimido } from '../lib/comprimidos'
-import { cambiarMandoJuego } from '../lib/mandoJuego'
+import { cambiarMandoJuego, controlesDe } from '../lib/mandoJuego'
 import { packsElegidos, ponerPack, quitarPack, type PackElegido } from '../lib/packsTexturas'
 import { registrar } from '../lib/registro'
 import { deOtraVersion } from '../lib/texturasPsp'
@@ -25,12 +26,22 @@ export function motivoDelFallo(e: unknown): string {
   return /no cabe/i.test(motivo) ? 'No queda espacio en el iPhone para el pack' : 'No se ha podido añadir el pack'
 }
 
-/** Los packs de PlayStation se ven con el dibujo en alta resolución (v0.104.0): se pone solo, en ese juego */
-export function prepararParaElPack(j: Juego): void {
-  if (j.sistema === 'psx') cambiarMandoJuego(j.id, { dibujoPsx: 'grafica', texturasPsx: true })
+const enAltaResolucion = (id: string) => controlesDe(leerAjustes(), id).dibujoPsx === 'grafica'
+
+/**
+ * Los packs de PlayStation se ven con el dibujo en alta resolución (v0.104.0): se pone solo, en ese juego, y se apunta para
+ * dejarlo como estaba al quitar el pack (v0.105.0). True si ha cambiado el dibujo
+ */
+export async function prepararParaElPack(j: Juego): Promise<boolean> {
+  if (j.sistema !== 'psx') return false
+  const cambia = !enAltaResolucion(j.id)
+  cambiarMandoJuego(j.id, { dibujoPsx: 'grafica', texturasPsx: true })
+  if (cambia) await modificarJuego(j.id, (x) => (x.texturas ? { ...x, texturas: { ...x.texturas, cambioDibujo: true } } : x))
+  return cambia
 }
 
-export function useTexturasHd(alCambiar: (j: Juego) => void | Promise<void>): { elegir: (j: Juego) => void; quitar: (j: Juego) => Promise<void>; elementos: ReactElement } {
+/** `dentro`: con el juego abierto, que se reabre al cerrar el menú */
+export function useTexturasHd(alCambiar: (j: Juego) => void | Promise<void>, dentro = false): { elegir: (j: Juego) => void; quitar: (j: Juego) => Promise<void>; elementos: ReactElement } {
   const { avisar, confirmar } = useInterfaz()
   const selector = useRef<HTMLInputElement>(null)
   const para = useRef<Juego | null>(null)
@@ -54,9 +65,9 @@ export function useTexturasHd(alCambiar: (j: Juego) => void | Promise<void>): { 
       const pack = nuevo.texturas!
       const otra = deOtraVersion(pack, j.serie)
       registrar('info', 'Pack de texturas añadido', datosDelPack(nuevo, p))
-      prepararParaElPack(nuevo)
+      const altaResolucion = await prepararParaElPack(nuevo)
       await alCambiar(nuevo)
-      avisar(otra ? `Pack añadido. Es de otra versión del juego (${pack.codigos[0]}): puede que algunas texturas no cambien` : 'Pack añadido: se verá al abrir el juego')
+      avisar(otra ? `Pack añadido. Es de otra versión del juego (${pack.codigos[0]}): puede que algunas texturas no cambien` : `Pack añadido: se verá al ${dentro ? 'cerrar el menú' : 'abrir el juego'}${altaResolucion ? ', que pasa a dibujarse en alta resolución' : ''}`)
     } catch (e) {
       setOcupado(null)
       const motivo = (e as Error)?.message ?? String(e)
@@ -67,9 +78,12 @@ export function useTexturasHd(alCambiar: (j: Juego) => void | Promise<void>): { 
 
   const quitar = async (j: Juego) => {
     if (!j.texturas) return
-    const ok = await confirmar({ titulo: '¿Quitar el pack de texturas?', mensaje: `Se borra del iPhone (${tamano(j.texturas.tam)}). El juego y su partida no cambian.`, aceptar: 'Quitar', destructivo: true })
+    // El dibujo que cambió la app al ponerlo vuelve a ser el de siempre
+    const vuelve = !!(await leerJuego(j.id))?.texturas?.cambioDibujo && enAltaResolucion(j.id)
+    const ok = await confirmar({ titulo: '¿Quitar el pack de texturas?', mensaje: `Se borra del iPhone (${tamano(j.texturas.tam)}). La partida y los estados no cambian${vuelve ? ', y el juego vuelve al dibujo de siempre' : ''}.`, aceptar: 'Quitar', destructivo: true })
     if (!ok) return
     const nuevo = await quitarPack(j)
+    if (vuelve) cambiarMandoJuego(j.id, { dibujoPsx: 'procesador' })
     registrar('info', 'Pack de texturas quitado')
     await alCambiar(nuevo)
     avisar('Pack quitado')

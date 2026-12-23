@@ -116,14 +116,15 @@ export function useAnadirJuegos(alTerminar: () => void | Promise<void>, desde?: 
         if (cual === null || cual === undefined) continue
         j = posibles[cual]
       }
+      // Elegido en la lista, solo se pregunta si hay algo que avisar (v0.105.0): antes, el pack que tenía se borraba sin decirlo
       const ok =
         j &&
-        (posibles.length > 1 ||
+        ((posibles.length > 1 && !j.texturas && !deOtraVersion(pack, j.serie)) ||
           (await confirmar({
-          titulo: `¿Poner estas texturas en «${j.nombre}»?`,
-          mensaje: `«${p.nombre}» es un pack de texturas en HD de ${de}.${deOtraVersion(pack, j.serie) ? ` Es de otra versión del juego (${pack.codigos[0]}): puede que algunas no cambien.` : ''}${j.texturas ? ' Sustituye al pack que tiene.' : ''}`,
-          aceptar: 'Poner las texturas',
-        })))
+            titulo: `¿Poner estas texturas en «${j.nombre}»?`,
+            mensaje: `«${p.nombre}» es un pack de texturas en HD de ${de}.${deOtraVersion(pack, j.serie) ? ` Es de otra versión del juego (${pack.codigos[0]}): puede que algunas no cambien.` : ''}${j.texturas ? ' Sustituye al pack que tiene.' : ''}`,
+            aceptar: 'Poner las texturas',
+          })))
       setAnadiendo('Añadiendo…')
       if (!j) deTexturas.push(`«${p.nombre}» es un pack de texturas de ${de}: añade antes su juego`)
       if (!ok || !j) continue
@@ -131,8 +132,8 @@ export function useAnadirJuegos(alTerminar: () => void | Promise<void>, desde?: 
       try {
         const nuevo = await ponerPack(j, p, (x) => setAnadiendo(`${haciendo}, ${Math.floor(x * 100)} %`))
         registrar('info', 'Pack de texturas añadido', { ...datosDelPack(nuevo, p), desde: 'biblioteca' })
-        prepararParaElPack(nuevo)
-        deTexturas.push(`texturas puestas en «${j.nombre}»`)
+        const altaResolucion = await prepararParaElPack(nuevo)
+        deTexturas.push(`texturas puestas en «${j.nombre}»${altaResolucion ? ', que pasa a dibujarse en alta resolución' : ''}`)
       } catch (e) {
         registrar('error', 'No se pudo añadir el pack de texturas', (e as Error)?.message ?? String(e))
         const motivo = motivoDelFallo(e)
