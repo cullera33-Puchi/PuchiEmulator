@@ -40,6 +40,7 @@
 #include "FrameDump.h"
 #include "gs/GsPixelFormats.h"
 #include "StdStreamUtils.h"
+#include "EePuente.h"
 #ifdef PUCHI_GS_EXTERNAL
 #include <pthread.h>
 #include <unistd.h>
@@ -211,6 +212,34 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 	if(clave == 15) g_puchiCopiaPropia = valor != 0;
 	// Borrar la profundidad cuando el juego dibuja un color en ella con mezcla o sombreado (v0.76.0), activado
 	if(clave == 16) g_puchiBorrarProfundidad = valor != 0;
+	// Traductor propio del EE (v0.96.0, nucleos/ps2/ee): 20, activado; del 21 al 27, sus ajustes (EePuente.h).
+	// Antes de arrancar
+	if(clave >= 20 && clave < 30) PuchiEe::Ajusta(clave, valor);
+}
+
+// Traductor propio del EE, desde el arranque (v0.96.0): 0, regiones traducidas; 1, las que valen ahora; 2, las
+// quitadas porque el juego cambió su código; 3, instrucciones traducidas; 4, KB de los módulos; 5, ms en traducir;
+// 6, de esos, los de crear los módulos; 7, instrucciones hechas en el intérprete; 8, las hechas en regiones (ciclos);
+// 9, entradas a regiones desde el bucle; 10, bloques hechos por Play!; 11, bloques vistos
+extern "C" EMSCRIPTEN_KEEPALIVE double ps2_traductor(int cual)
+{
+	const auto& m = PuchiEe::g_medidas;
+	switch(cual)
+	{
+	case 0: return m.regiones;
+	case 1: return m.regionesVivas;
+	case 2: return m.invalidadas;
+	case 3: return m.instrTraducidas;
+	case 4: return m.kbCodigo;
+	case 5: return m.msTraducir;
+	case 6: return m.msModulos;
+	case 7: return static_cast<double>(m.interpretadas);
+	case 8: return static_cast<double>(m.enRegiones);
+	case 9: return static_cast<double>(m.deRegiones);
+	case 10: return static_cast<double>(m.dePlay);
+	case 11: return m.bloques;
+	default: return 0;
+	}
 }
 
 // Lotes de código del EE (v0.62.0, los hace el parche en EeExecutor.cpp): 0, lotes hechos desde el arranque;

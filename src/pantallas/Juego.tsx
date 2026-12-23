@@ -31,6 +31,7 @@ import { ficherosDelDisco, listaDeDiscos, nombreSbiPbp, tieneSbi } from '../lib/
 import { ErrorDiscoGc, extraerCodigo, soloUnHiloGc } from '../lib/discoGc'
 import { duracion } from '../lib/estadisticas'
 import { enviarTexto, registrar, textoRegistro } from '../lib/registro'
+import { cambioDePlano, juegoAbierto, juegoCerrado } from '../lib/cierreApp'
 import { olvidarRastroGc, sinModulosGc } from '../lib/cierreGc'
 import { admiteSeis, serieN64, SISTEMAS, type Sistema } from '../lib/sistemas'
 import { NO_ABRE, nucleoPreparado } from '../emulador/nucleo'
@@ -503,6 +504,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
         // preparado), cargar el juego y su partida, y el estado donde se dejó
         // «Menos retraso» del sonido (v0.50.2), antes de que se cree el canal del sonido del hilo
         altavoz.ponerMenosRetraso(ajustesRef.current.sonidoRapido !== false)
+        juegoAbierto({ sistema: juego.sistema, hilos: creada.hilosNucleo, ...(juego.sistema === 'ps2' ? { traductor: c.traductorPs2 !== false } : {}) })
         registrar('info', 'Juego abierto', {
           sistema: juego.sistema,
           reanudar,
@@ -668,6 +670,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
   // Segundo plano: pausa y guardado
   useEffect(() => {
     const alOcultar = () => {
+      cambioDePlano(document.visibilityState !== 'hidden')
       const s = sesion.current
       if (!s) return
       if (document.visibilityState === 'hidden') {
@@ -1193,6 +1196,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
     // Con el tiempo de avance rápido de la partida (v0.42.0)
     registrar('info', 'Juego cerrado', { avanceSeg: sesion.current?.segundosAvance ?? 0 })
     olvidarRastroGc()
+    juegoCerrado()
     setMenu(false)
     // Mientras guarda y cierra, la pantalla no se puede tocar (v0.43.2); y como mucho 8 segundos: si el
     // hilo no contesta, se sale igual (la partida ya se guardó al abrir el menú)

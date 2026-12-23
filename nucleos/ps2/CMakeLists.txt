@@ -1,5 +1,5 @@
 # PlayStation 2 (en pruebas): Play! con el dibujo de la GS en WebGL 2 sobre un
-# OffscreenCanvas, para un Worker del navegador. Lo construye nucleos/compilar_ps2_prueba.sh.
+# OffscreenCanvas, para un Worker del navegador. Lo construye nucleos/compilar_ps2.sh.
 #   PLAY_ROOT: el código de Play! con nucleos/play_un_hilo.patch aplicado
 cmake_minimum_required(VERSION 3.18)
 set(CMAKE_MODULE_PATH ${PLAY_ROOT}/deps/Dependencies/cmake-modules ${CMAKE_MODULE_PATH})
@@ -18,23 +18,25 @@ if(PUCHI_HILOS)
 	add_compile_options(-pthread)
 	add_compile_definitions(PUCHI_GS_EXTERNAL)
 endif()
+# El traductor propio del procesador principal (v0.96.0): Play! lo llama desde EeExecutor.cpp
+include_directories(${CMAKE_CURRENT_SOURCE_DIR}/ee)
 add_subdirectory(${PLAY_ROOT}/Source ${CMAKE_CURRENT_BINARY_DIR}/Source)
 add_subdirectory(${PLAY_ROOT}/Source/gs/GSH_OpenGL ${CMAKE_CURRENT_BINARY_DIR}/gs/GSH_OpenGL)
-add_executable(play2 main.cpp ${PLAY_ROOT}/Source/ui_js/GSH_OpenGLJs.cpp)
+add_executable(play2 main.cpp ee/EeDespacho.cpp ee/EeInterprete.cpp ee/EeTraductor.cpp ${PLAY_ROOT}/Source/ui_js/GSH_OpenGLJs.cpp)
 if(PUCHI_HILOS)
 	set_target_properties(play2 PROPERTIES OUTPUT_NAME play2h)
 endif()
-target_include_directories(play2 PRIVATE ${PLAY_ROOT}/Source/app_shared ${PLAY_ROOT}/Source/ui_js)
+target_include_directories(play2 PRIVATE ${PLAY_ROOT}/Source ${PLAY_ROOT}/Source/app_shared ${PLAY_ROOT}/Source/ui_js)
 target_link_libraries(play2 PUBLIC PlayCore gsh_opengl)
 target_link_options(play2 PRIVATE "--bind")
 if(PUCHI_HILOS)
-	target_link_options(play2 PRIVATE "-sEXPORTED_FUNCTIONS=['_main', '_ps2_iniciar', '_ps2_arrancar', '_ps2_mando', '_ps2_audio_copiar', '_ps2_frecuencia', '_ps2_hz', '_ps2_imagenes', '_ps2_dibujos', '_ps2_tamano', '_ps2_error', '_ps2_ms_gs', '_ps2_ajuste', '_ps2_codigo', '_ps2_ciclos', '_ps2_pc', '_ps2_ms_espera', '_ps2_ms_vu1', '_ps2_estado_pedir', '_ps2_estado_resultado', '_ps2_contadores', '_ps2_presentadas', '_ps2_disco_kb', '_ps2_bloques', '_ps2_ejecutados', '_ps2_lotes', '_ps2_partes', '_ps2_caliente', '_ps2_caliente_iop', '_ps2_vu1_iop', '_ps2_llamadas', '_ps2_us_bloques', '_ps2_dibujado', '_ps2_capturar', '_ps2_captura_lista', '_ps2_fotograma', '_ps2_reiniciar', '_malloc', '_free', '_EmptyBlockHandler', '_MemoryUtils_GetByteProxy', '_MemoryUtils_GetHalfProxy', '_MemoryUtils_GetWordProxy', '_MemoryUtils_GetDoubleProxy', '_MemoryUtils_SetByteProxy', '_MemoryUtils_SetHalfProxy', '_MemoryUtils_SetWordProxy', '_MemoryUtils_SetDoubleProxy', '_LWL_Proxy', '_LWR_Proxy', '_LDL_Proxy', '_LDR_Proxy', '_SWL_Proxy', '_SWR_Proxy', '_SDL_Proxy', '_SDR_Proxy', '_ps2_bombear', '_ps2_estado', '_ps2_esperar_arranque', '_ps2_esperar_estado', '_ps2_fotogramas', '_ps2_ms_procesador', '_ps2_peor_procesador', '_ps2_esperar_quieto', '_ps2_carpeta_tarjetas']")
+	target_link_options(play2 PRIVATE "-sEXPORTED_FUNCTIONS=['_main', '_ps2_iniciar', '_ps2_arrancar', '_ps2_mando', '_ps2_audio_copiar', '_ps2_frecuencia', '_ps2_hz', '_ps2_imagenes', '_ps2_dibujos', '_ps2_tamano', '_ps2_error', '_ps2_ms_gs', '_ps2_ajuste', '_ps2_codigo', '_ps2_ciclos', '_ps2_pc', '_ps2_ms_espera', '_ps2_ms_vu1', '_ps2_estado_pedir', '_ps2_estado_resultado', '_ps2_contadores', '_ps2_presentadas', '_ps2_disco_kb', '_ps2_bloques', '_ps2_ejecutados', '_ps2_lotes', '_ps2_traductor', '_ps2_partes', '_ps2_caliente', '_ps2_caliente_iop', '_ps2_vu1_iop', '_ps2_llamadas', '_ps2_us_bloques', '_ps2_dibujado', '_ps2_capturar', '_ps2_captura_lista', '_ps2_fotograma', '_ps2_reiniciar', '_malloc', '_free', '_EmptyBlockHandler', '_MemoryUtils_GetByteProxy', '_MemoryUtils_GetHalfProxy', '_MemoryUtils_GetWordProxy', '_MemoryUtils_GetDoubleProxy', '_MemoryUtils_SetByteProxy', '_MemoryUtils_SetHalfProxy', '_MemoryUtils_SetWordProxy', '_MemoryUtils_SetDoubleProxy', '_LWL_Proxy', '_LWR_Proxy', '_LDL_Proxy', '_LDR_Proxy', '_SWL_Proxy', '_SWR_Proxy', '_SDL_Proxy', '_SDR_Proxy', '_ps2_bombear', '_ps2_estado', '_ps2_esperar_arranque', '_ps2_esperar_estado', '_ps2_fotogramas', '_ps2_ms_procesador', '_ps2_peor_procesador', '_ps2_esperar_quieto', '_ps2_carpeta_tarjetas']")
 	target_link_options(play2 PRIVATE "-pthread")
 	# Dos hilos ya creados al cargar: el del procesador no espera a que el navegador cree uno
 	target_link_options(play2 PRIVATE "-sPTHREAD_POOL_SIZE=2")
 	target_link_options(play2 PRIVATE "-sMAXIMUM_MEMORY=1073741824")
 else()
-	target_link_options(play2 PRIVATE "-sEXPORTED_FUNCTIONS=['_main', '_ps2_iniciar', '_ps2_arrancar', '_ps2_mando', '_ps2_audio_copiar', '_ps2_frecuencia', '_ps2_hz', '_ps2_imagenes', '_ps2_dibujos', '_ps2_tamano', '_ps2_error', '_ps2_ms_gs', '_ps2_ajuste', '_ps2_codigo', '_ps2_ciclos', '_ps2_pc', '_ps2_ms_espera', '_ps2_ms_vu1', '_ps2_estado_pedir', '_ps2_estado_resultado', '_ps2_contadores', '_ps2_presentadas', '_ps2_disco_kb', '_ps2_bloques', '_ps2_ejecutados', '_ps2_lotes', '_ps2_partes', '_ps2_caliente', '_ps2_caliente_iop', '_ps2_vu1_iop', '_ps2_llamadas', '_ps2_us_bloques', '_ps2_dibujado', '_ps2_capturar', '_ps2_captura_lista', '_ps2_fotograma', '_ps2_reiniciar', '_malloc', '_free', '_EmptyBlockHandler', '_MemoryUtils_GetByteProxy', '_MemoryUtils_GetHalfProxy', '_MemoryUtils_GetWordProxy', '_MemoryUtils_GetDoubleProxy', '_MemoryUtils_SetByteProxy', '_MemoryUtils_SetHalfProxy', '_MemoryUtils_SetWordProxy', '_MemoryUtils_SetDoubleProxy', '_LWL_Proxy', '_LWR_Proxy', '_LDL_Proxy', '_LDR_Proxy', '_SWL_Proxy', '_SWR_Proxy', '_SDL_Proxy', '_SDR_Proxy', '_ps2_carpeta_tarjetas', '_ps2_reproducir', '_ps2_leer_zona', '_ps2_leer_textura8']")
+	target_link_options(play2 PRIVATE "-sEXPORTED_FUNCTIONS=['_main', '_ps2_iniciar', '_ps2_arrancar', '_ps2_mando', '_ps2_audio_copiar', '_ps2_frecuencia', '_ps2_hz', '_ps2_imagenes', '_ps2_dibujos', '_ps2_tamano', '_ps2_error', '_ps2_ms_gs', '_ps2_ajuste', '_ps2_codigo', '_ps2_ciclos', '_ps2_pc', '_ps2_ms_espera', '_ps2_ms_vu1', '_ps2_estado_pedir', '_ps2_estado_resultado', '_ps2_contadores', '_ps2_presentadas', '_ps2_disco_kb', '_ps2_bloques', '_ps2_ejecutados', '_ps2_lotes', '_ps2_traductor', '_ps2_partes', '_ps2_caliente', '_ps2_caliente_iop', '_ps2_vu1_iop', '_ps2_llamadas', '_ps2_us_bloques', '_ps2_dibujado', '_ps2_capturar', '_ps2_captura_lista', '_ps2_fotograma', '_ps2_reiniciar', '_malloc', '_free', '_EmptyBlockHandler', '_MemoryUtils_GetByteProxy', '_MemoryUtils_GetHalfProxy', '_MemoryUtils_GetWordProxy', '_MemoryUtils_GetDoubleProxy', '_MemoryUtils_SetByteProxy', '_MemoryUtils_SetHalfProxy', '_MemoryUtils_SetWordProxy', '_MemoryUtils_SetDoubleProxy', '_LWL_Proxy', '_LWR_Proxy', '_LDL_Proxy', '_LDR_Proxy', '_SWL_Proxy', '_SWR_Proxy', '_SDL_Proxy', '_SDR_Proxy', '_ps2_carpeta_tarjetas', '_ps2_reproducir', '_ps2_leer_zona', '_ps2_leer_textura8']")
 endif()
 target_link_options(play2 PRIVATE "-sEXPORTED_RUNTIME_METHODS=['ccall','FS','HEAP8','HEAP16','HEAPU8','UTF8ToString','specialHTMLTargets']")
 target_link_options(play2 PRIVATE "-sMODULARIZE=1")

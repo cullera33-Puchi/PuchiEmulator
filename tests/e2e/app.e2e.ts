@@ -5655,7 +5655,7 @@ test('PlayStation 2 en la app: código reescrito, redondeo como la consola, dibu
   // Código que el juego reescribe (v0.58.3): se vuelve a traducir y el centro sale verde
   await abrir('prueba-ps2-codigo')
   await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
-  expect(await abierto()).toContain('"play-redondeo":"si","play-redondeo-vu":"no","play-filtro-gl":"si","play-dibujado":"si","play-lotes":"si","play-esperas-iop":"si","play-en-linea":"si","play-esperas-ee":"si"}')
+  expect(await abierto()).toContain('"play-redondeo":"si","play-redondeo-vu":"no","play-filtro-gl":"si","play-dibujado":"si","play-lotes":"si","play-traductor":"si","play-esperas-iop":"si","play-en-linea":"si","play-esperas-ee":"si"}')
   // Las esperas del IOP y del EE, activadas; los dos ajustes en pruebas que cerraban la app, quitados (v0.73.0)
   await page.getByRole('button', { name: 'Menú' }).click()
   await page.getByRole('button', { name: /^Pantalla/ }).click()
@@ -5720,9 +5720,14 @@ test('PlayStation 2 en la app: código reescrito, redondeo como la consola, dibu
   expect(registro).not.toContain('El emulador ha fallado')
 })
 
-test('PlayStation 2: el código más usado se junta en lotes, y si el juego lo reescribe se usa el nuevo (v0.62.0)', async ({ page, browserName }) => {
+for (const propio of [true, false]) test(`PlayStation 2: ${propio ? 'el código traducido por la app (v0.96.0)' : 'el código más usado se junta en lotes (v0.62.0)'}, y si el juego lo reescribe se usa el nuevo`, async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
   test.setTimeout(150_000)
+  // Con el traductor de Play!: el propio (v0.96.0) no usa los lotes ni las funciones en línea
+  if (!propio) await page.addInitScript(() => {
+    const a = JSON.parse(localStorage.getItem('puchiemulator-ajustes') ?? '{}')
+    localStorage.setItem('puchiemulator-ajustes', JSON.stringify({ ...a, traductorPs2: false }))
+  })
   await page.goto('/')
   const rendimiento = () =>
     page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Rendimiento').pop()?.x ?? '')
@@ -5734,8 +5739,20 @@ test('PlayStation 2: el código más usado se junta en lotes, y si el juego lo r
   // A los 10 s: la función que se llama 100 veces por imagen ya está en un lote, y aún no se ha reescrito
   await expect.poll(rendimiento, { timeout: 25_000 }).toContain('"bloquesLotes":')
   const r = JSON.parse(await rendimiento())
-  expect(r.detalle.bloquesLotes).toBeGreaterThan(0)
-  expect(r.detalle.lotes).toBeGreaterThan(0)
+  if (propio) {
+    expect(r.detalle.trRegiones).toBeGreaterThan(0)
+    expect(r.detalle.trPct).toBeGreaterThan(50)
+    expect(r.detalle.bloquesLotes).toBe(0)
+  } else {
+    expect(r.detalle.bloquesLotes).toBeGreaterThan(0)
+    expect(r.detalle.lotes).toBeGreaterThan(0)
+    expect(r.detalle.trPct).toBeUndefined()
+    // El bloque que más se repite, con su código (v0.63.0). Con el traductor propio sale de las porciones que se
+    // acaban con el juego trabajando, y este disco casi siempre espera
+    expect(r.detalle.calienteDir).toMatch(/^[0-9a-f]{8}$/)
+    expect(r.detalle.calientePct).toBeGreaterThan(0)
+    expect(r.detalle.calienteCodigo).toMatch(/^([0-9a-f]{8} ){7}[0-9a-f]{8}$/)
+  }
   expect(await tono(page)).toBe('verde')
   // El disco la reescribe a las 900 imágenes con el procesador y a las 960 por DMA: se espera a que pasen
   const segundos = Math.max(0, (1060 - r.juegoSeg * r.segundos) / Math.max(r.juegoSeg, 1)) + 2
@@ -5746,6 +5763,7 @@ test('PlayStation 2: el código más usado se junta en lotes, y si el juego lo r
   // Desde la v0.67.0, el IOP también junta su código en lotes (aquí, el poco que ejecuta el disco de prueba)
   const final = JSON.parse(await rendimiento())
   expect(typeof final.detalle.bloquesLotesIop).toBe('number')
+  if (propio) expect(final.detalle.trPct).toBeGreaterThan(50)
 })
 
 test('PlayStation 2: lo dibujado que se usa como textura con otro ancho se copia a la memoria; sin copiarlo, sale negro (v0.60.0)', async ({ page, browserName }) => {
@@ -5776,19 +5794,15 @@ test('PlayStation 2: lo dibujado que se usa como textura con otro ancho se copia
   // (cortes y sonido metálico en Half-Life)
   expect(r.detalle.msSonido).toBeGreaterThan(10)
   expect(r.detalle.msSonido).toBeLessThan(45)
-  // Bloques de código que ejecuta el procesador por fotograma y ciclos por bloque (v0.61.0)
-  expect(r.detalle.bloquesFotograma).toBeGreaterThan(0)
-  expect(r.detalle.ciclosBloque).toBeGreaterThan(0)
-  // El código más usado, junto en lotes (v0.62.0)
-  expect(r.detalle.bloquesLotes).toBeGreaterThan(0)
+  // El código va traducido por la app (v0.96.0): los bloques y los lotes de Play! no se usan
+  expect(r.detalle.trRegiones).toBeGreaterThan(0)
+  expect(r.detalle.bloquesFotograma).toBeUndefined()
+  expect(r.detalle.bloquesLotes).toBe(0)
   // Dónde se va el tiempo del procesador (v0.62.1)
   for (const k of ['msEe', 'msEeResto', 'msIop', 'msSpu']) expect(typeof r.detalle[k]).toBe('number')
   expect(r.detalle.msEe).toBeGreaterThan(0)
-  // Dentro del resto (v0.63.0): VU0, VU1 y transferencias; y el bloque que más se repite, con su código
+  // Dentro del resto (v0.63.0): VU0, VU1 y transferencias
   for (const k of ['msVu0', 'msVu1Ee', 'msDma']) expect(typeof r.detalle[k]).toBe('number')
-  expect(r.detalle.calienteDir).toMatch(/^[0-9a-f]{8}$/)
-  expect(r.detalle.calientePct).toBeGreaterThan(0)
-  expect(r.detalle.calienteCodigo).toMatch(/^([0-9a-f]{8} ){7}[0-9a-f]{8}$/)
   // Capturar fotograma (v0.61.0): el volcado de la GS, para reproducirlo fuera; se guarda con un toque
   await page.getByRole('button', { name: 'Menú' }).click()
   const descarga = page.waitForEvent('download', { timeout: 30_000 })
@@ -6019,9 +6033,14 @@ test('PlayStation 2: tras una llamada al sistema el procesador sigue sin volver 
   expect(registro).not.toContain('El emulador ha fallado')
 })
 
-test('PlayStation 2: las funciones minúsculas se traducen en línea, y si el juego reescribe una se usa la nueva (v0.72.0)', async ({ page, browserName }) => {
+for (const propio of [true, false]) test(`PlayStation 2: las funciones minúsculas ${propio ? 'traducidas por la app (v0.96.0)' : 'se traducen en línea (v0.72.0)'}, y si el juego reescribe una se usa la nueva`, async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
   test.setTimeout(120_000)
+  // Con el traductor de Play!: el propio (v0.96.0) no usa los lotes ni las funciones en línea
+  if (!propio) await page.addInitScript(() => {
+    const a = JSON.parse(localStorage.getItem('puchiemulator-ajustes') ?? '{}')
+    localStorage.setItem('puchiemulator-ajustes', JSON.stringify({ ...a, traductorPs2: false }))
+  })
   const rendimiento = () =>
     page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Rendimiento').pop()?.x ?? '')
   await page.goto('/')
@@ -6033,7 +6052,8 @@ test('PlayStation 2: las funciones minúsculas se traducen en línea, y si el ju
   await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
   await expect.poll(rendimiento, { timeout: 25_000 }).toContain('"enLinea":')
   const r = JSON.parse(await rendimiento())
-  expect(r.detalle.enLinea).toBeGreaterThan(0)
+  if (propio) expect(r.detalle.trPct).toBeGreaterThan(50)
+  else expect(r.detalle.enLinea).toBeGreaterThan(0)
   // A las 300 imágenes, el disco reescribe la de copiar: se espera a que pase y el cuadrado sigue verde
   const segundos = Math.max(0, (360 - r.juegoSeg * r.segundos) / Math.max(r.juegoSeg, 1)) + 2
   await page.waitForTimeout(Math.min(segundos, 40) * 1000)

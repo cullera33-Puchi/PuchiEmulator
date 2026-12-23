@@ -323,10 +323,19 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
             </div>
             <div className="separador" />
             <div className="fila justify-between">
-              <span>{juego ? 'Juntar el código más usado' : 'PS2: juntar el código más usado'}</span>
-              <Interruptor etiqueta="Juntar el código más usado" activo={a.lotesPs2 !== false} alCambiar={(v) => cambiar({ lotesPs2: v })} />
+              <span>{juego ? 'Traducir el código del juego' : 'PS2: traducir el código del juego'}</span>
+              <Interruptor etiqueta={juego ? 'Traducir el código del juego' : 'PS2: traducir el código del juego'} activo={a.traductorPs2 !== false} alCambiar={(v) => cambiar({ traductorPs2: v })} />
             </div>
             <div className="separador" />
+            {a.traductorPs2 === false && (
+              <>
+                <div className="fila justify-between">
+                  <span>{juego ? 'Juntar el código más usado' : 'PS2: juntar el código más usado'}</span>
+                  <Interruptor etiqueta="Juntar el código más usado" activo={a.lotesPs2 !== false} alCambiar={(v) => cambiar({ lotesPs2: v })} />
+                </div>
+                <div className="separador" />
+              </>
+            )}
             <div className="fila justify-between">
               <span>{juego ? 'Saltar dibujos repetidos' : 'PS2: saltar dibujos repetidos'}</span>
               <Interruptor etiqueta="Saltar dibujos repetidos" activo={a.filtroGlPs2 !== false} alCambiar={(v) => cambiar({ filtroGlPs2: v })} />
@@ -342,11 +351,15 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
               <Interruptor etiqueta="Saltar las esperas del IOP" activo={a.esperasIopPs2 !== false} alCambiar={(v) => cambiar({ esperasIopPs2: v })} />
             </div>
             <div className="separador" />
-            <div className="fila justify-between">
-              <span>{juego ? 'Funciones pequeñas en línea' : 'PS2: funciones pequeñas en línea'}</span>
-              <Interruptor etiqueta="Funciones pequeñas en línea" activo={a.enLineaPs2 !== false} alCambiar={(v) => cambiar({ enLineaPs2: v })} />
-            </div>
-            <div className="separador" />
+            {a.traductorPs2 === false && (
+              <>
+                <div className="fila justify-between">
+                  <span>{juego ? 'Funciones pequeñas en línea' : 'PS2: funciones pequeñas en línea'}</span>
+                  <Interruptor etiqueta="Funciones pequeñas en línea" activo={a.enLineaPs2 !== false} alCambiar={(v) => cambiar({ enLineaPs2: v })} />
+                </div>
+                <div className="separador" />
+              </>
+            )}
             <div className="fila justify-between">
               <span>{juego ? 'Saltar las esperas del EE' : 'PS2: saltar las esperas del EE'}</span>
               <Interruptor etiqueta="Saltar las esperas del EE" activo={a.esperasEePs2 !== false} alCambiar={(v) => cambiar({ esperasEePs2: v })} />

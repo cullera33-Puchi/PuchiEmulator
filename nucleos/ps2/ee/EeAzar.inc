@@ -1,0 +1,337 @@
+	/* Programas al azar: se hacen en el intérprete y con las regiones y se compara todo (solo en el banco) */
+	bool AzarCorre(u32 fin, bool regiones, u32 semilla, s64& ciclos);	//EeDespacho.cpp
+
+	struct Azar
+	{
+		u32 x;
+		u32 R() { x ^= x << 13; x ^= x >> 17; x ^= x << 5; return x; }
+		u32 N(u32 n) { return (R() >> 3) % n; }
+		std::vector<u32> cod;
+		u32 base = 0;
+		bool banderas = false, suave = false;	//suave: sin números fuera de rango, para el modo rápido
+		static constexpr u32 PROHIBIDOS = 0xFC000001u;	//r0 y de r26 a r31
+
+		u32 Una()
+		{
+			for(;;)
+			{
+				static const u8 ops[] = {0, 0, 0, 0, 1, 9, 9, 10, 11, 12, 13, 14, 15, 25, 26, 27, 28, 28, 28, 28, 30, 31, 32, 33, 34, 35, 35, 36, 37, 38, 39, 40, 41, 42, 43, 43, 44, 45, 46, 49, 49, 54, 55, 57, 57, 62, 63, 17, 17, 17, 17, 18, 18, 18, 18, 18, 18};
+				const u32 p = ops[N(sizeof(ops))];
+				u32 op = (p << 26) | (R() & 0x03FFFFFF);
+				if(p == 17) { static const u8 f[] = {0, 2, 4, 6, 16, 16, 16, 16, 16, 16, 20}; op = (op & ~(31u << 21)) | (f[N(sizeof(f))] << 21); }
+				if(p == 18 && !(op & (1u << 25))) { static const u8 f[] = {1, 2, 5, 6}; op = (op & ~(31u << 21)) | (f[N(4)] << 21); op &= ~0x7FFu; }
+				//Pocos registros, para que dependan unos de otros
+				if(p != 18 && N(3)) op = (op & ~((31u << 21) | (31u << 16) | (31u << 11))) | (((p == 17) ? RS(op) : N(8)) << 21) | (N(8) << 16) | (N(8) << 11);
+				if(p == 18 && (op & (1u << 25)) && N(3)) op = (op & ~((31u << 16) | (31u << 11) | (31u << 6))) | (N(6) << 16) | (N(6) << 11) | (((op & 0x3C) == 0x3C) ? (op & (31u << 6)) : (N(6) << 6));
+				const Id id = Decodifica(op);
+				if(id == I_NADA && N(8)) continue;
+				const u32 f = g_usos[id];
+				if(f & (SALTO | CORTA)) continue;
+				switch(id)
+				{
+				case I_MFC0: case I_MTC0: case I_MFBPC: case I_MFPERF: case I_MTPERF: case I_TLBR: case I_TLBWI: case I_TLBWR: case I_EI: case I_DI: continue;
+				case I_CFC2: case I_CTC2:
+				{
+					const u32 r = RD(op);
+					if(r >= 23 || r == 19) continue;
+					if(!banderas && r >= 16 && r <= 18) continue;
+				}
+				break;
+				default: break;
+				}
+				if(suave && (id == I_QMTC2 || id == I_MTC1 || id == I_CTC2 || id == I_VRNEXT || id == I_VRGET || id == I_RSQRTS || id == I_VRSQRT || id == I_DIVS || id == I_VDIV)) continue;
+				if(suave && (id == I_SB || id == I_SH || id == I_SWL || id == I_SWR || id == I_SDL || id == I_SDR || id == I_SD || id == I_SW || id == I_SQ)) continue;
+				if(f & MEM)
+				{
+					u32 al = 1;
+					switch(id)
+					{
+					case I_LH: case I_LHU: case I_SH: al = 2; break;
+					case I_LW: case I_LWU: case I_SW: case I_LWC1: case I_SWC1: al = 4; break;
+					case I_LD: case I_SD: al = 8; break;
+					case I_LQ: case I_SQ: case I_LQC2: case I_SQC2: al = 16; break;
+					default: break;
+					}
+					op = (op & 0xFC1F0000) | ((N(5) ? 28 : 29) << 21) | (N(0x200) & ~(al - 1));
+				}
+				Usos u;
+				UsosDe(id, op, u);
+				if(u.toca.g & (PROHIBIDOS & ~1u)) continue;
+				return op;
+			}
+		}
+		void Trozo(u32 n)
+		{
+			while(n--)
+			{
+				if(N(14) == 0)
+				{
+					//Pareja sin alinear
+					static const u8 par[4][3] = {{26, 27, 7}, {34, 38, 3}, {44, 45, 7}, {42, 46, 3}};
+					const u8* q = par[N(4)];
+					const u32 rt = 1 + N(8), imm = N(0x1F0), rs = N(6) ? 28 : 29;
+					const u32 a = (u32(q[0]) << 26) | (rs << 21) | (rt << 16) | (imm + q[2]), b = (u32(q[1]) << 26) | (rs << 21) | (rt << 16) | imm;
+					const bool v = N(2);
+					cod.push_back(v ? a : b);
+					if(N(2)) cod.push_back(Una());
+					cod.push_back(v ? b : a);
+				}
+				else cod.push_back(Una());
+			}
+		}
+		static u32 Lui(u32 r, u32 v) { return (15u << 26) | (r << 16) | (v >> 16); }
+		static u32 Ori(u32 r, u32 v) { return (13u << 26) | (r << 21) | (r << 16) | (v & 0xFFFF); }
+		struct Arreglo { u32 donde, bloque; u8 clase; };	//0 salto relativo, 1 J, 2 LUI y ORI
+		std::vector<Arreglo> arreglos;
+		std::vector<u32> inicio;
+		u32 Cond(u32 fijo = 0)
+		{
+			const u32 rs = fijo ? fijo : N(9), rt = N(9);
+			switch(fijo ? 3 : N(9))
+			{
+			case 0: return ((N(2) ? 4u : 20u) << 26) | (rs << 21) | (N(3) ? rt << 16 : 0);
+			case 1: return ((N(2) ? 5u : 21u) << 26) | (rs << 21) | (N(3) ? rt << 16 : 0);
+			case 2: return ((N(2) ? 6u : 22u) << 26) | (rs << 21);
+			case 3: return ((N(2) ? 7u : 23u) << 26) | (rs << 21);
+			case 4: return (1u << 26) | (rs << 21) | (N(4) << 16);
+			case 5: case 6: case 7: return (17u << 26) | (8u << 21) | (N(4) << 16);
+			default: return (4u << 26) | (rs << 21) | (rs << 16);
+			}
+		}
+		void Programa(u32 dir, u32 funciones)
+		{
+			base = dir;
+			cod.clear();
+			arreglos.clear();
+			inicio.clear();
+			const u32 k = 2 + N(9);
+			auto llama = [&]() {
+				const u32 f = funciones + N(4) * 0x1000;
+				if(N(2)) cod.push_back((3u << 26) | (f >> 2));
+				else { cod.push_back(Lui(26, f)); cod.push_back(Ori(26, f)); cod.push_back((26u << 21) | ((N(3) ? 31u : 5u) << 11) | 9); if(RD(cod.back()) == 5) cod.back() |= 31u << 11; }
+				cod.push_back(Una());
+			};
+			for(u32 i = 0; i < k; i++)
+			{
+				inicio.push_back(static_cast<u32>(cod.size()));
+				Trozo(N(N(3) ? 7 : 20));
+				const u32 d = i + 1 + N(std::min(4u, k - i));
+				switch(N(11))
+				{
+				case 0: break;
+				case 1: case 2: case 3: case 4: arreglos.push_back({static_cast<u32>(cod.size()), d, 0}); cod.push_back(Cond()); cod.push_back(Una()); break;
+				case 5: case 6: case 7:
+					cod.push_back((9u << 26) | (27u << 21) | (27u << 16) | 0xFFFF);
+					arreglos.push_back({static_cast<u32>(cod.size()), N(i + 1), 0});
+					cod.push_back(Cond(27));
+					cod.push_back(Una());
+					break;
+				case 8: arreglos.push_back({static_cast<u32>(cod.size()), d, 1}); cod.push_back(2u << 26); cod.push_back(Una()); break;
+				case 9: llama(); break;
+				default:
+					arreglos.push_back({static_cast<u32>(cod.size()), d, 2});
+					cod.push_back(0); cod.push_back(0);
+					Trozo(N(3));
+					cod.push_back((26u << 21) | 8);
+					cod.push_back(Una());
+				}
+			}
+			inicio.push_back(static_cast<u32>(cod.size()));
+			cod.push_back((2u << 26) | (0x0A000000 >> 2));
+			cod.push_back(Una());
+			Arregla();
+		}
+		void Arregla()
+		{
+			for(auto& a : arreglos)
+			{
+				const u32 d = inicio[std::min<size_t>(a.bloque, inicio.size() - 1)];
+				if(a.clase == 0) cod[a.donde] |= (d - a.donde - 1) & 0xFFFF;
+				else if(a.clase == 1) cod[a.donde] |= (base + d * 4) >> 2;
+				else { cod[a.donde] = Lui(26, base + d * 4); cod[a.donde + 1] = Ori(26, base + d * 4); }
+			}
+		}
+		void Funcion(u32 dir, u32 otra)
+		{
+			base = dir;
+			cod.clear();
+			arreglos.clear();
+			inicio.clear();
+			if(otra) cod.push_back((63u << 26) | (30u << 21) | (31u << 16) | (dir >> 8 & 0xF0));
+			const u32 k = 1 + N(4);
+			for(u32 i = 0; i < k; i++)
+			{
+				inicio.push_back(static_cast<u32>(cod.size()));
+				Trozo(N(8));
+				if(N(3)) { arreglos.push_back({static_cast<u32>(cod.size()), i + 1 + N(2), 0}); cod.push_back(Cond()); cod.push_back(Una()); }
+				if(otra && N(2)) { cod.push_back((3u << 26) | (otra >> 2)); cod.push_back(Una()); }
+			}
+			inicio.push_back(static_cast<u32>(cod.size()));
+			if(otra) cod.push_back((55u << 26) | (30u << 21) | (31u << 16) | (dir >> 8 & 0xF0));
+			Trozo(N(3));
+			cod.push_back((31u << 21) | 8);
+			cod.push_back(Una());
+			Arregla();
+		}
+		void Pon() const { memcpy(g_ram + base, cod.data(), cod.size() * 4); }
+		u32 Decimal()
+		{
+			switch(suave ? 11 : N(12))
+			{
+			case 0: return R();
+			case 1: return N(2) << 31;
+			case 2: return 0x7F800000 | (R() & 0x807FFFFF);
+			case 3: return R() & 0x807FFFFF;
+			case 4: return 0x7F7FFFFF | (R() & 0x80000000);
+			default: { const float f = (static_cast<s32>(R()) >> N(28)) / (suave ? 1048576.0f : 256.0f); u32 v; memcpy(&v, &f, 4); return v; }
+			}
+		}
+		void Estado(MIPSSTATE& e)
+		{
+			e.nGPR[0] = {};
+			e.nCOP2[0] = {};
+			e.nCOP2[0].nV3 = 0x3F800000;
+			for(u32 r = 1; r < 32; r++)
+			{
+				u32* p = e.nGPR[r].nV;
+				for(u32 i = 0; i < 4; i++) p[i] = N(3) ? R() : R() >> N(32);
+				if(N(3)) p[1] = static_cast<u32>(static_cast<s32>(p[0]) >> 31);
+				if(N(6) == 0) p[0] = p[1] = 0;
+			}
+			for(u32 r = 0; r < 32; r++) e.nCOP1[r] = Decimal();
+			e.nCOP1A = Decimal();
+			for(u32 r = 1; r < 32; r++) for(u32 i = 0; i < 4; i++) e.nCOP2[r].nV[i] = Decimal();
+			for(u32 i = 0; i < 4; i++) { e.nCOP2A.nV[i] = Decimal(); e.nLO[i & 1] = R(); e.nHI[i & 1] = R(); e.nLO1[i & 1] = R(); e.nHI1[i & 1] = R(); }
+			for(u32 i = 1; i < 16; i++) e.nCOP2VI[i] = R() & 0xFFFF;
+			e.nCOP2Q = e.pipeQ.heldValue = Decimal();
+			e.pipeQ.counter = 0;
+			e.nCOP2I = Decimal();
+			e.nSA = N(16) * 8;
+			e.nGPR[27] = {};
+			e.nGPR[27].nV0 = N(40);
+			e.nGPR[28] = {};
+			e.nGPR[28].nV0 = 0x300000 + (N(3) ? N(0x100) * 16 : 0xE00 + N(32) * 16);
+			e.nGPR[29] = {};
+			e.nGPR[29].nV0 = 0x70000000 + N(0x100) * 16;
+			e.nGPR[30] = {};
+			e.nGPR[30].nV0 = 0x303000;
+		}
+	};
+	static void Lista(const std::vector<u32>& c, u32 base)
+	{
+		for(size_t i = 0; i < c.size(); i++)
+		{
+			const u32 op = c[i];
+			if(!op) continue;
+			const Id id = Decodifica(op);
+			printf("   %08x %08x %-8s rs%u rt%u rd%u sa%u dest%x", static_cast<unsigned>(base + i * 4), op, g_nombres[id], RS(op), RT(op), RD(op), SA(op), (op >> 21) & 15);
+			if(EsSalto(id) && id != I_JR && id != I_JALR) printf(" -> %08x", Destino(id, op, static_cast<u32>(base + i * 4)));
+			printf("\n");
+		}
+	}
+	u32 PruebaAzar(u32 semilla, u32 cuantas, u32 enseña)
+	{
+		auto& e = g_ctx->m_State;
+		static MIPSSTATE antes, uno, dos;
+		static u8 mem[3][0x8000];
+		auto saca = [&](u8* d) { memcpy(d, g_ram + 0x300000, 0x4000); for(u32 i = 0; i < 0x4000; i++) d[0x4000 + i] = static_cast<u8*>(g_ctx->m_pageLookup[(0x70000000 + i) >> 12])[i & 0xFFF]; };
+		auto mete = [&](const u8* d) { memcpy(g_ram + 0x300000, d, 0x4000); for(u32 i = 0; i < 0x4000; i++) static_cast<u8*>(g_ctx->m_pageLookupWrite[(0x70000000 + i) >> 12])[i & 0xFFF] = d[0x4000 + i]; };
+		u32 mal = 0, sinFin = 0;
+		const Opciones op = g_opciones;
+		for(u32 s = semilla; s < semilla + cuantas; s++)
+		{
+			Azar a;
+			a.x = s * 2654435761u + 12345;
+			for(u32 i = 0; i < 8; i++) a.R();
+			a.banderas = g_banderasVu = s & 1;
+			a.suave = !(op.exacto & 1);
+			std::vector<std::pair<std::vector<u32>, u32>> lista;
+			Limpia(0x200000, 0x210000);
+			for(u32 f = 0; f < 4; f++) { a.Funcion(0x208000 + f * 0x1000, f < 2 ? 0x20A000 + f * 0x1000 : 0); a.Pon(); lista.push_back({a.cod, a.base}); }
+			a.Programa(0x200000, 0x208000);
+			a.Pon();
+			lista.push_back({a.cod, a.base});
+			antes = e;
+			antes.nHasException = 0;
+			antes.nDelayedJumpAddr = MIPS_INVALID_PC;
+			a.Estado(antes);
+			antes.nPC = 0x200000;
+			for(u32 i = 0; i < sizeof(mem[0]); i += 4) { const u32 v = a.suave ? a.Decimal() : a.R(); memcpy(mem[0] + i, &v, 4); }
+			s64 c1, c2;
+			bool fin = false, cero = false;
+			const u32 umbral = 1 + a.N(3);
+			//Un número fuera de rango que se ha acotado antes de tiempo (EstadoDeEntrada)
+			auto Tolera = [&]() {
+				const bool exacto = g_opciones.exacto & 1;
+				auto par = [&](u32& x, u32 y) { if(((x ^ y) & 0xFF800000) == 0 && (x & 0x7F800000) == 0 && (x - y + 64) < 129) x = y; if((!exacto || (x & 0x7FFFFFFF) == 0x7F800000 || (x & 0x7FFFFFFF) == 0x7FC00000) && (x & 0x7F800000) == 0x7F800000 && y == (0x7F7FFFFF | (x & 0x80000000))) x = y; };
+				u32* x = reinterpret_cast<u32*>(&uno); const u32* y = reinterpret_cast<const u32*>(&dos);
+				for(u32 i = offsetof(MIPSSTATE, nCOP1) / 4; i < offsetof(MIPSSTATE, nCOP2R) / 4; i++) par(x[i], y[i]);
+				for(u32 i = 0; i < sizeof(mem[1]); i += 4) par(*reinterpret_cast<u32*>(mem[1] + i), *reinterpret_cast<const u32*>(mem[2] + i));
+			};
+			//Devuelve si sale distinto
+			auto prueba = [&]() {
+				Limpia(0x200000, 0x210000);
+				for(auto& l : lista) memcpy(g_ram + l.second, l.first.data(), l.first.size() * 4);
+				mete(mem[0]);
+				e = antes;
+				g_opciones.umbral = 0x7FFFFFFF;
+				if(!AzarCorre(0x0A000000, false, s, c1)) { sinFin++; return false; }
+				uno = e;
+				saca(mem[1]);
+				if(e.nGPR[0].nV0 | e.nGPR[0].nV1 | e.nGPR[0].nV2 | e.nGPR[0].nV3 | e.nCOP2[0].nV0 | e.nCOP2[0].nV1 | e.nCOP2[0].nV2 | (e.nCOP2[0].nV3 ^ 0x3F800000)) { cero = true; return true; }
+				mete(mem[0]);
+				e = antes;
+				g_opciones.umbral = umbral;
+				fin = AzarCorre(0x0A000000, true, s + 77, c2);
+				dos = e;
+				saca(mem[2]);
+				uno.nDelayedJumpAddr = dos.nDelayedJumpAddr = 0;
+				uno.cycleQuota = dos.cycleQuota = 0;
+				uno.nCOP2T = dos.nCOP2T;
+				uno.nCOP2[32] = dos.nCOP2[32];	//donde el intérprete escribe lo que iba a VF0
+				Tolera();
+				return !(fin && c1 == c2 && !memcmp(&uno, &dos, sizeof(uno)) && !memcmp(mem[1], mem[2], sizeof(mem[1])));
+			};
+			if(!prueba()) continue;
+			if(mal++ >= enseña) continue;
+			//Se quita lo que sobra
+			const u32 sinFinAntes = sinFin;
+			for(int vuelta = 0; vuelta < 2 && sinFin < sinFinAntes + 40; vuelta++)
+			{
+				bool quita = false;
+				for(auto& l : lista)
+					for(auto& w : l.first)
+						if(w && w != 0x277BFFFF && w != 0x03E00008)
+						{
+							const u32 antes1 = w;
+							w = 0;
+							if(prueba()) quita = true; else w = antes1;
+						}
+				if(!quita) break;
+			}
+			g_vuelca = true;
+			if(!prueba()) printf("(ya no sale distinto)\n");
+			g_vuelca = false;
+			printf("--- semilla %u: %s ciclos %lld y %lld\n", s, cero ? "cambia r0 o vf0" : fin ? "" : "no acaba", c1, c2);
+			const u32* x = reinterpret_cast<const u32*>(&uno); const u32* y = reinterpret_cast<const u32*>(&dos); const u32* z = reinterpret_cast<const u32*>(&antes);
+			for(u32 i = 0; i < sizeof(uno) / 4; i++)
+				if(x[i] != y[i])
+				{
+					const u32 o = i * 4;
+					char n[40];
+					if(o >= offsetof(MIPSSTATE, nGPR) && o < offsetof(MIPSSTATE, nHI)) sprintf(n, "r%u.%u", (o - (u32)offsetof(MIPSSTATE, nGPR)) / 16, (o / 4) & 3);
+					else if(o >= offsetof(MIPSSTATE, nCOP1) && o < offsetof(MIPSSTATE, nCOP1A)) sprintf(n, "f%u", (o - (u32)offsetof(MIPSSTATE, nCOP1)) / 4);
+					else if(o >= offsetof(MIPSSTATE, nCOP2) && o < offsetof(MIPSSTATE, nCOP2A)) sprintf(n, "vf%u.%u", (o - (u32)offsetof(MIPSSTATE, nCOP2)) / 16, (o / 4) & 3);
+					else if(o >= offsetof(MIPSSTATE, nCOP2VI) && o < offsetof(MIPSSTATE, nCOP2VI) + 64) sprintf(n, "vi%u", (o - (u32)offsetof(MIPSSTATE, nCOP2VI)) / 4);
+					else sprintf(n, "+%x%s", o, o == offsetof(MIPSSTATE, nCOP1A) ? " ACC" : o == offsetof(MIPSSTATE, nFCSR) ? " FCSR" : o == offsetof(MIPSSTATE, nCOP2Q) ? " Q" : o == offsetof(MIPSSTATE, nCOP2I) ? " I" : o >= offsetof(MIPSSTATE, nCOP2A) && o < offsetof(MIPSSTATE, nCOP2A) + 16 ? " VACC" : o == offsetof(MIPSSTATE, nCOP2SF) ? " SF" : o == offsetof(MIPSSTATE, nCOP2MF) ? " MF" : o == offsetof(MIPSSTATE, nCOP2CF) ? " CF" : o == offsetof(MIPSSTATE, nCOP2R) ? " R" : "");
+					printf("     %s: antes %08x, intérprete %08x, región %08x\n", n, z[i], x[i], y[i]);
+				}
+			u32 cu = 0;
+			for(u32 i = 0; i < sizeof(mem[1]) && cu < 8; i++) if(mem[1][i] != mem[2][i]) { cu++; printf("     memoria %x (%x): %02x y %02x\n", i, i < 0x4000 ? 0x300000 + i : 0x70000000 + i - 0x4000, mem[1][i], mem[2][i]); }
+			for(auto& l : lista) Lista(l.first, l.second);
+		}
+		g_opciones = op;
+		g_banderasVu = op.banderas;
+		printf("azar: %u programas, %u mal, %u sin acabar\n", cuantas, mal, sinFin);
+		return mal;
+	}

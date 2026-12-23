@@ -59,6 +59,8 @@ interface ModuloPlay {
    * VU1; 3, microprogramas; 4, microsegundos en XGKICK; 5, bloques de la VU1 traducidos; 6, 1 si va sin banderas
    */
   _ps2_vu1_iop?(cual: number): number
+  /** Traductor propio del procesador principal (v0.96.0), desde el arranque: ver nucleos/ps2/main.cpp */
+  _ps2_traductor?(cual: number): number
   _ps2_llamadas?(cual: number): number
   _ps2_frecuencia(): number
   _ps2_hz(): number
@@ -247,6 +249,9 @@ export class NucleoPlay implements NucleoMotor {
   private usLotesAntes = 0
   private lotesIopAntes = 0
   private usLotesIopAntes = 0
+  /** El traductor propio (v0.96.0) y sus cuentas en la última medida */
+  private traductor = false
+  private traductorAntes: number[] = []
   /**
    * Copiar lo dibujado a la memoria (v0.60.0): lo que cuesta y lo que tarda cada fotograma, para apagarlo
    * si por su culpa el juego no llega a su velocidad (ver VENTANA_DIBUJADO)
@@ -305,6 +310,33 @@ export class NucleoPlay implements NucleoMotor {
       const t = performance.now()
       compilar.call(gl, sombreador)
       this.cuentas.msProgramas += performance.now() - t
+    }
+  }
+
+  /**
+   * El traductor propio (v0.96.0): qué parte del código va traducida, lo que se traduce de nuevo (y lo que
+   * cuesta) y lo que queda en el intérprete.
+   */
+  private medidaTraductor(f: number): Record<string, number> {
+    const l = this.m._ps2_traductor
+    if (!this.traductor || !l) return {}
+    const ahora = Array.from({ length: 12 }, (_, i) => l(i))
+    // Al reiniciar la consola, las cuentas empiezan de cero
+    const antes = ahora[8] >= (this.traductorAntes[8] ?? 0) ? this.traductorAntes : []
+    const d = (i: number) => ahora[i] - (antes[i] ?? 0)
+    this.traductorAntes = ahora
+    const total = d(7) + d(8)
+    return {
+      trPct: total ? redondeo((100 * d(8)) / total) : 0,
+      trNuevas: d(0),
+      trMs: Math.round(d(5)),
+      trMsModulos: Math.round(d(6)),
+      trRegiones: ahora[1],
+      trQuitadas: d(2),
+      trKb: Math.round(ahora[4]),
+      trInterpretadas: Math.round(d(7) / f),
+      trEntradas: Math.round(d(9) / f),
+      trDePlay: Math.round(d(10) / f),
     }
   }
 
@@ -416,9 +448,10 @@ export class NucleoPlay implements NucleoMotor {
       dibujos: Math.round(this.m._ps2_dibujos() / f),
       eeOcupado: ee ? Math.round((100 * Math.max(ee - eeLibre, 0)) / ee) : 0,
       // Bloques de código que ejecuta el procesador por fotograma y ciclos de la consola por bloque (v0.61.0):
-      // con bloques cortos, el salto de uno a otro pesa más que el propio código
-      bloquesFotograma: Math.round(nEjecutados / f),
-      ciclosBloque: nEjecutados ? Math.round(Math.max(ee - eeLibre, 0) / nEjecutados) : 0,
+      // con bloques cortos, el salto de uno a otro pesa más que el propio código. Solo con el traductor de Play!
+      ...(this.traductor
+        ? {}
+        : { bloquesFotograma: Math.round(nEjecutados / f), ciclosBloque: nEjecutados ? Math.round(Math.max(ee - eeLibre, 0) / nEjecutados) : 0 }),
       // Dónde se va el tiempo del procesador (v0.62.1), en ms por fotograma: el código del EE, el resto del EE
       // (unidades vectoriales, DMA, temporizadores), el IOP y el sonido
       msEe: redondeo(dPartes[0]),
@@ -438,6 +471,9 @@ export class NucleoPlay implements NucleoMotor {
       // Llamadas al sistema por fotograma (v0.64.0): todas, la más usada (número) y sus veces, y las que se han
       // seguido sin volver al bucle de Play!
       ...this.llamadasSistema(f),
+      ...this.medidaTraductor(f),
+      // Memoria del núcleo (v0.96.0): sin contar el código traducido, que es del navegador
+      memMb: Math.round(this.m.HEAPU8.length / 1048576),
       // Lotes (v0.62.0): los hechos en esta medida, los bloques que hay en lotes y lo que han costado
       lotes: nuevosLotes,
       bloquesLotes: this.m._ps2_lotes?.(1) ?? 0,
@@ -516,6 +552,9 @@ export class NucleoPlay implements NucleoMotor {
     m._ps2_ajuste(4, dibujado ? 1 : 0)
     // Juntar el código más usado (v0.62.0), antes de arrancar: lo traducido antes no se junta
     m._ps2_ajuste(5, opciones['play-lotes'] === 'no' ? 0 : 1)
+    // Traductor propio del procesador principal (v0.96.0): con él, los lotes y las funciones en línea de Play! no se usan
+    const traductor = opciones['play-traductor'] !== 'no' && typeof m._ps2_traductor === 'function'
+    m._ps2_ajuste(20, traductor ? 1 : 0)
     // Lotes del IOP y tabla común de los lotes, siempre apagados: los dos cerraban la app en el iPhone (v0.67.0,
     // y en pruebas de la v0.69.0 a la v0.72.0). Saltar las esperas del IOP que preguntan la hora (Manhunt 2)
     m._ps2_ajuste(7, 0)
@@ -526,6 +565,7 @@ export class NucleoPlay implements NucleoMotor {
     m._ps2_ajuste(13, opciones['play-esperas-ee'] === 'no' ? 0 : 1)
     const n = new NucleoPlay(m, lienzo, opciones['play-filtro-gl'] !== 'no', hilos)
     n.dibujadoActivo = dibujado
+    n.traductor = traductor
     return n
   }
 

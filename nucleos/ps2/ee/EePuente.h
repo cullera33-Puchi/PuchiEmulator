@@ -1,0 +1,37 @@
+/* PuchiEmulator: lo que Play! llama del traductor propio del EE (EeDespacho.cpp y EeTraductor.cpp). */
+#pragma once
+
+#include <cstdint>
+
+class CEeExecutor;
+class CMIPS;
+
+namespace PuchiEe
+{
+	//Se lee al arrancar el juego y no se cambia con él en marcha
+	extern bool g_activo;
+
+	void Inicia(CEeExecutor&, CMIPS&, uint8_t* ram);
+	int Ejecuta(int ciclos);
+	void Reinicia();
+	//Código de Play! (bloques que no hace el traductor), para saber qué palabras de la memoria son código
+	void Marca(uint32_t ini, uint32_t fin);
+	//Si en [ini, fin) hay código traducido o preparado
+	bool HayCodigo(uint32_t ini, uint32_t fin);
+	//Quita lo traducido que toca [ini, fin)
+	void Limpia(uint32_t ini, uint32_t fin);
+	//Una página protegida en la que se escribe mucho sin tocar código: si ya no tiene código vivo
+	bool PaginaSuelta(uint32_t pagina);
+
+	//Ajustes, antes de arrancar el juego: 20, activado; el resto, en EeTraductor.h (Opciones)
+	void Ajusta(int cual, int valor);
+	struct Medidas
+	{
+		uint32_t bloques = 0, bloquesPlay = 0, regiones = 0, regionesVivas = 0, instrTraducidas = 0;
+		double kbCodigo = 0;
+		uint32_t invalidadas = 0, reactivadas = 0, fallidas = 0;
+		uint64_t entradas = 0, interpretadas = 0, deRegiones = 0, dePlay = 0, enRegiones = 0;
+		double msTraducir = 0, msModulos = 0;	//los de crear los módulos, incluidos en los primeros
+	};
+	extern Medidas g_medidas;
+}

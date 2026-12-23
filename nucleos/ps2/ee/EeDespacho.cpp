@@ -1,0 +1,471 @@
+/* PuchiEmulator: bucle del procesador principal de la PlayStation 2 con el traductor propio. Busca lo que toca
+ * ejecutar en la dirección actual: una región traducida, un bloque en el intérprete o un bloque de los que hace Play!. */
+#include "EeTraductor.h"
+#include <algorithm>
+#include <cstring>
+#include <emscripten.h>
+#include <unordered_map>
+#include "MIPSArchitecture.h"
+#include "ee/EeExecutor.h"
+#include "Ps2Const.h"
+
+namespace PuchiEe
+{
+	bool g_activo = false;
+	Opciones g_opciones;
+	Medidas g_medidas;
+	CMIPS* g_ctx = nullptr;
+	u8* g_ram = nullptr;
+	static CEeExecutor* g_ejecutor = nullptr;
+
+	static constexpr u32 PAGINAS = TAM_RAM >> 12;
+	static Bloque** g_paginas[PAGINAS];
+	static u32 g_codigo[TAM_RAM / 4 / 32];	//un bit por palabra que es código
+	static u32 g_escriturasSueltas[PAGINAS];
+	static std::vector<std::unique_ptr<Region>> g_regiones;
+	static std::vector<Bloque*> g_basura;	//quitados con el procesador en marcha
+
+	void Ajusta(int cual, int valor)
+	{
+		switch(cual)
+		{
+		case 20: g_activo = valor != 0; break;
+		case 21: g_opciones.exacto = static_cast<u32>(valor); break;
+		case 22: g_opciones.umbral = static_cast<u32>(valor); break;
+		case 23: g_opciones.regiones = valor != 0; break;
+		case 24: g_opciones.maxInstrucciones = static_cast<u32>(valor); break;
+		case 25: g_opciones.banderas = g_banderasVu = valor != 0; break;
+		case 26: g_opciones.comparar = valor != 0; break;
+		case 27: g_opciones.presupuesto = valor != 0; break;
+		}
+	}
+
+	void Inicia(CEeExecutor& ejecutor, CMIPS& ctx, u8* ram)
+	{
+		g_ejecutor = &ejecutor;
+		g_ctx = &ctx;
+		g_ram = ram;
+	}
+
+	Bloque* BuscaBloque(u32 f)
+	{
+		Bloque** p = g_paginas[f >> 12];
+		return p ? p[(f & 0xFFF) >> 2] : nullptr;
+	}
+
+	void Marca(u32 ini, u32 fin)
+	{
+		for(u32 a = ini; a < fin && a < TAM_RAM; a += 4) g_codigo[a >> 7] |= 1u << ((a >> 2) & 31);
+	}
+
+	bool HayCodigo(u32 ini, u32 fin)
+	{
+		for(u32 a = ini & ~3u; a < fin && a < TAM_RAM; a += 4)
+		{
+			if((a & 127) == 0 && a + 128 <= fin && g_codigo[a >> 7] == 0)
+			{
+				a += 124;
+				continue;
+			}
+			if(g_codigo[a >> 7] & (1u << ((a >> 2) & 31))) return true;
+		}
+		return false;
+	}
+
+	static void QuitaRegion(Region& r)
+	{
+		if(Bloque* b = BuscaBloque(r.entrada); b && b->region == &r)
+		{
+			b->region = nullptr;
+			b->casilla = 0;
+			b->usos = 0;
+			b->enCola = false;
+		}
+		r.viva = false;
+		g_medidas.invalidadas++;
+		g_medidas.regionesVivas--;
+		SueltaRegion(r);
+	}
+	//Las que ya no valen, fuera de la lista
+	static void OrdenaRegiones()
+	{
+		if(g_regiones.size() < 128 || g_medidas.regionesVivas * 2 > g_regiones.size()) return;
+		g_regiones.erase(std::remove_if(g_regiones.begin(), g_regiones.end(), [](auto& r) { return !r->viva; }), g_regiones.end());
+	}
+
+	//El juego lee las banderas de la unidad vectorial (CFC2 de STATUS o MAC): desde ahora se calculan, y lo que se
+	//había traducido sin ellas no vale. Pocos juegos lo hacen, y calcularlas cuesta más que la propia operación
+	static void ConBanderas()
+	{
+		if(g_banderasVu) return;
+		g_banderasVu = true;
+		for(auto& r : g_regiones) if(r->viva) QuitaRegion(*r);
+	}
+
+	//Traducir para el juego: como mucho, una parte del tiempo. Lo que no cabe espera en el intérprete
+	static double g_credito = 200, g_ultimoReloj = 0;
+	static u32 g_saltar = 0;
+	static bool HayTiempo()
+	{
+		if(!g_opciones.presupuesto) return true;
+		if(g_saltar) { g_saltar--; return false; }
+		const double t = emscripten_get_now();
+		g_credito = std::min(g_credito + (t - g_ultimoReloj) * 0.4, 12.0 + (g_medidas.regiones < 200 ? 60 : 0));
+		g_ultimoReloj = t;
+		if(g_credito > 0) return true;
+		g_saltar = 200;
+		return false;
+	}
+
+	bool PaginaSuelta(u32 pagina)
+	{
+		const u32 n = ++g_escriturasSueltas[pagina >> 12];
+		if(n < 256 || (n & (n - 1))) return false;
+		if(Bloque** p = g_paginas[pagina >> 12])
+			for(u32 i = 0; i < 1024; i++)
+				if(p[i]) return false;
+		//Un bloque puede empezar en la página anterior
+		if(pagina)
+			if(Bloque** p = g_paginas[(pagina >> 12) - 1])
+				for(u32 i = 0; i < 1024; i++)
+					if(p[i] && p[i]->Fin() > pagina) return false;
+		for(u32 a = pagina; a < pagina + 0x1000; a += 4)
+			if(g_ejecutor->PuchiHayBloque(a)) return false;
+		for(u32 a = pagina; a < pagina + 0x1000; a += 128) g_codigo[a >> 7] = 0;
+		g_escriturasSueltas[pagina >> 12] = 0;
+		return true;
+	}
+
+	static void QuitaBloque(Bloque* b)
+	{
+		g_paginas[b->ini >> 12][(b->ini & 0xFFF) >> 2] = nullptr;
+		if(b->region)
+		{
+			b->region->viva = false;
+			g_medidas.invalidadas++;
+			g_medidas.regionesVivas--;
+			SueltaRegion(*b->region);
+			b->region = nullptr;
+			b->casilla = 0;
+		}
+		g_basura.push_back(b);
+	}
+
+	void Limpia(u32 ini, u32 fin)
+	{
+		if(!g_activo) return;
+		fin = std::min(fin, TAM_RAM);
+		if(ini >= fin) return;
+		//Las regiones cubren también bloques que no empiezan en ellas
+		if(HayCodigo(ini, fin))
+			for(auto& r : g_regiones)
+			{
+				if(!r || !r->viva) continue;
+				for(auto& t : r->tramos)
+					if(t.first < fin && t.second > ini)
+					{
+						QuitaRegion(*r);
+						break;
+					}
+			}
+		OrdenaRegiones();
+		const u32 desde = ini > 0x1000 ? ini - 0x1000 : 0;
+		for(u32 pag = desde >> 12; pag <= (fin - 1) >> 12; pag++)
+		{
+			Bloque** p = g_paginas[pag];
+			if(!p) continue;
+			for(u32 i = 0; i < 1024; i++)
+				if(p[i] && p[i]->ini < fin && p[i]->Fin() > ini) QuitaBloque(p[i]);
+		}
+		for(u32 a = ini & ~3u; a < fin; a += 4) g_codigo[a >> 7] &= ~(1u << ((a >> 2) & 31));
+	}
+
+	void Reinicia()
+	{
+		for(auto& p : g_paginas)
+		{
+			if(!p) continue;
+			for(u32 i = 0; i < 1024; i++)
+				if(p[i])
+				{
+					if(p[i]->region) SueltaRegion(*p[i]->region);
+					delete p[i];
+				}
+			delete[] p;
+			p = nullptr;
+		}
+		for(auto* b : g_basura) delete b;
+		g_basura.clear();
+		g_regiones.clear();
+		memset(g_codigo, 0, sizeof(g_codigo));
+		memset(g_escriturasSueltas, 0, sizeof(g_escriturasSueltas));
+		g_medidas = Medidas();
+		g_banderasVu = g_opciones.banderas;
+		g_credito = 200;
+		g_ultimoReloj = emscripten_get_now();
+		g_saltar = 0;
+		ReiniciaTraductor();
+	}
+
+	Bloque* PreparaBloque(u32 virt)
+	{
+		const u32 f = virt & 0x1FFFFFFF;
+		if(f >= TAM_RAM) return nullptr;
+		if(Bloque* b = BuscaBloque(f)) return b;
+		std::vector<Ins> v;
+		s16 salto = -1;
+		for(u32 a = f; a < TAM_RAM && a - f < 0x1000; a += 4)
+		{
+			u32 op;
+			memcpy(&op, g_ram + a, 4);
+			const Id id = Decodifica(op);
+			v.push_back({static_cast<u16>(id), 0, 0, op});
+			if(id == I_CFC2 && (RD(op) == 16 || RD(op) == 17)) ConBanderas();
+			if(EsSalto(id))
+			{
+				salto = static_cast<s16>(v.size() - 1);
+				if(a + 4 < TAM_RAM)
+				{
+					memcpy(&op, g_ram + a + 4, 4);
+					const Id h = Decodifica(op);
+					//Un salto en el hueco no se hace, como en Play!
+					if(!EsSalto(h)) v.push_back({static_cast<u16>(h), 1, 0, op});
+					if(h == I_CFC2 && (RD(op) == 16 || RD(op) == 17)) ConBanderas();
+				}
+				break;
+			}
+			if(g_usos[id] & CORTA) break;
+		}
+		auto* b = new Bloque;
+		b->ini = f;
+		b->virt = virt;
+		b->n = static_cast<u32>(v.size());
+		b->salto = salto;
+		b->ins = std::make_unique<Ins[]>(v.size());
+		std::copy(v.begin(), v.end(), b->ins.get());
+		b->tipo = static_cast<Tipo>(g_ejecutor->PuchiTipoBloque(f, f + (b->n - 1) * 4));
+		//Lo que el intérprete no hace
+		for(auto& i : v)
+			if(i.id == I_TLBR || i.id == I_TLBWI || i.id == I_TLBWR) b->tipo = T_PLAY;
+		if(b->tipo == T_PLAY) g_medidas.bloquesPlay++;
+		Bloque**& p = g_paginas[f >> 12];
+		if(!p)
+		{
+			p = new Bloque*[1024];
+			memset(p, 0, 1024 * sizeof(Bloque*));
+		}
+		p[(f & 0xFFF) >> 2] = b;
+		Marca(f, b->Fin());
+		if(f >= 0x100000) g_ejecutor->PuchiProteger(f, b->n * 4, true);
+		g_medidas.bloques++;
+		return b;
+	}
+
+	static void Interpreta(Bloque& b)
+	{
+		CMIPS& c = *g_ctx;
+		auto& e = c.m_State;
+		const u32 pc = e.nPC;
+		Ins* ins = b.ins.get();
+		auto mira = [&](Ins& i) {
+			if(!(g_usos[i.id] & MEM)) return;
+			const u32 dir = e.nGPR[RS(i.op)].nV0 + IMM(i.op);
+			i.visto |= dir < TAM_RAM - 64 ? VISTO_RAM : dir - 0x70000000 < 0x4000 - 64 ? VISTO_SPR : VISTO_OTRA;
+		};
+		u32 destino = MIPS_INVALID_PC;
+		const u32 hasta = b.salto >= 0 ? static_cast<u32>(b.salto) : b.n;
+		for(u32 i = 0; i < hasta; i++)
+		{
+			mira(ins[i]);
+			Interpreta(c, static_cast<Id>(ins[i].id), ins[i].op, pc + i * 4);
+		}
+		if(b.salto >= 0)
+		{
+			const u32 i = static_cast<u32>(b.salto), op = ins[i].op, dir = pc + i * 4;
+			const Id id = static_cast<Id>(ins[i].id);
+			const bool salta = Salta(c, id, op);
+			if(salta) destino = (id == I_JR || id == I_JALR) ? e.nGPR[RS(op)].nV0 : Destino(id, op, dir);
+			if(id == I_JR && b.cuantosDestinos < 6 && RS(op) != 31)
+			{
+				bool nuevo = true;
+				for(u32 k = 0; k < b.cuantosDestinos; k++) nuevo &= b.destinos[k] != destino;
+				if(nuevo) b.destinos[b.cuantosDestinos++] = destino;
+			}
+			//Play! solo escribe los 32 bits bajos; la consola, los 64
+			if(g_usos[id] & ERA) { e.nGPR[31].nV0 = dir + 8; e.nGPR[31].nV1 = 0; }
+			if(id == I_JALR && RD(op)) { e.nGPR[RD(op)].nV0 = dir + 8; e.nGPR[RD(op)].nV1 = 0; }
+			if(i + 1 < b.n) mira(ins[i + 1]);
+			if(i + 1 < b.n && (salta || !(g_usos[id] & PROBABLE))) Interpreta(c, static_cast<Id>(ins[i + 1].id), ins[i + 1].op, dir + 4);
+		}
+		else if(e.nDelayedJumpAddr != MIPS_INVALID_PC) //ERET
+		{
+			destino = e.nDelayedJumpAddr;
+			e.nDelayedJumpAddr = MIPS_INVALID_PC;
+		}
+		if(b.tipo == T_ESPERA) e.nHasException = MIPS_EXCEPTION_IDLE;
+		e.cycleQuota -= static_cast<s32>(b.n);
+		if(e.cycleQuota <= 0) e.nHasException |= MIPS_EXCEPTION_STATUS_QUOTADONE;
+		e.nPC = destino != MIPS_INVALID_PC ? destino : pc + b.n * 4;
+		//Las esperas no cuentan: la consola parada no es código sin traducir
+		if(b.tipo != T_ESPERA) g_medidas.interpretadas += b.n;
+	}
+
+#ifdef PUCHI_EE_COMPARA
+	//Hace el bloque en el intérprete y otra vez con la traducción de Play!, desde el mismo sitio, y compara
+	u32 g_comparar = 0;
+	static void Compara(Bloque& b)
+	{
+		auto& e = g_ctx->m_State;
+		static MIPSSTATE antes, mio;
+		bool raro = false;
+		for(u32 i = 0; i < b.n; i++)
+		{
+			const u32 id = b.ins[i].id;
+			raro |= id == I_VLQI || id == I_VSQI || id == I_VLQD || id == I_VSQD || id == I_VISWR || id == I_SWL || id == I_SWR || id == I_SDL || id == I_SDR || id == I_MFC0;
+		}
+		if(raro || b.tipo != T_NORMAL) { Interpreta(b); return; }
+		//Una sola vuelta: Play! repite los bloques que saltan a sí mismos sin salir
+		const s32 ciclos = e.cycleQuota;
+		struct Fin { MIPSSTATE& e; s32 q; ~Fin() { e.cycleQuota += q - 1; if(e.cycleQuota > 0) e.nHasException &= ~MIPS_EXCEPTION_STATUS_QUOTADONE; } } fin{e, ciclos};
+		e.cycleQuota = 1;
+		antes = e;
+		g_diario.clear();
+		g_diarioActivo = true;
+		g_diarioLento = false;
+		Interpreta(b);
+		g_diarioActivo = false;
+		if(g_diarioLento) return;
+		mio = e;
+		std::vector<Diario> nuevo = g_diario;
+		for(auto& d : nuevo) memcpy(d.b, d.p, 16);
+		for(size_t i = g_diario.size(); i-- > 0;) memcpy(g_diario[i].p, g_diario[i].b, 16);
+		e = antes;
+		g_ejecutor->PuchiEjecutarBloque(b.ini);
+		mio.nCOP2T = e.nCOP2T; //variable auxiliar de Play!
+		bool mal = memcmp(&mio, &e, sizeof(e)) != 0;
+		for(auto& d : nuevo) if(memcmp(d.b, d.p, 16)) { mal = true; if(g_comparar < 4) printf("memoria distinta en %x\n", unsigned(d.p - g_ram)); }
+		if(!mal) return;
+		if(++g_comparar > 4) return;
+		printf("--- distinto en %08x\n", b.virt);
+		for(u32 i = 0; i < b.n; i++) printf("   %08x %-8s rs%u rt%u rd%u sa%u dest%x\n", b.ins[i].op, g_nombres[b.ins[i].id], RS(b.ins[i].op), RT(b.ins[i].op), RD(b.ins[i].op), SA(b.ins[i].op), (b.ins[i].op >> 21) & 15);
+		const u32* x = reinterpret_cast<const u32*>(&mio); const u32* y = reinterpret_cast<const u32*>(&e); const u32* z = reinterpret_cast<const u32*>(&antes);
+		for(u32 i = 0; i < sizeof(e) / 4; i++)
+			if(x[i] != y[i])
+			{
+				const u32 o = i * 4;
+				char n[40];
+				if(o >= offsetof(MIPSSTATE, nGPR) && o < offsetof(MIPSSTATE, nHI)) sprintf(n, "r%u.%u", (o - (u32)offsetof(MIPSSTATE, nGPR)) / 16, (o / 4) & 3);
+				else if(o >= offsetof(MIPSSTATE, nCOP1) && o < offsetof(MIPSSTATE, nCOP1A)) sprintf(n, "f%u", (o - (u32)offsetof(MIPSSTATE, nCOP1)) / 4);
+				else if(o >= offsetof(MIPSSTATE, nCOP2) && o < offsetof(MIPSSTATE, nCOP2A)) sprintf(n, "vf%u.%u", (o - (u32)offsetof(MIPSSTATE, nCOP2)) / 16, (o / 4) & 3);
+				else sprintf(n, "+%x (pipeMac %x sticky %x clip %x q %x)", o, (u32)offsetof(MIPSSTATE, pipeMac), (u32)offsetof(MIPSSTATE, pipeSticky), (u32)offsetof(MIPSSTATE, pipeClip), (u32)offsetof(MIPSSTATE, nCOP2Q));
+				printf("     %s: antes %08x, yo %08x, Play! %08x\n", n, z[i], x[i], y[i]);
+			}
+	}
+#endif
+
+#ifdef PUCHI_EE_COMPARA
+	std::unordered_map<u32, u32> g_quien[4];	//para el banco: 0 interpretados, 1 regiones, 2 Play!, 3 vuelta que sigue en
+	u32 g_parar = 0;
+#define QUIEN(k, a, n) g_quien[k][a] += n
+#else
+#define QUIEN(k, a, n)
+#endif
+
+	int Ejecuta(int ciclos)
+	{
+		auto& e = g_ctx->m_State;
+		e.cycleQuota = ciclos;
+		while(e.nHasException == 0)
+		{
+			g_medidas.entradas++;
+			const u32 pc = e.nPC, f = pc & 0x1FFFFFFF;
+#ifdef PUCHI_EE_COMPARA
+			if(g_parar && pc == g_parar) break;
+#endif
+			Bloque* b = f < TAM_RAM ? BuscaBloque(f) : nullptr;
+			if(!b && f < TAM_RAM) b = PreparaBloque(pc);
+			if(!b || b->tipo == T_PLAY)
+			{
+				g_medidas.dePlay++;
+				QUIEN(2, pc, 1);
+				g_ejecutor->PuchiEjecutarBloque(f);
+				continue;
+			}
+			if(b->casilla && b->virt == pc)
+			{
+				typedef u64 (*Fn)(s32, u32);
+				const s32 antes = e.cycleQuota;
+				const u64 r = reinterpret_cast<Fn>(b->casilla)(antes, 0);
+				s32 quedan = static_cast<s32>(r >> 32);
+				e.nPC = static_cast<u32>(r);
+				//Una excepción o un cambio en el código: la región sale con los ciclos en negativo (EeTraductor.cpp)
+				if(quedan < -0x20000000) quedan += CORTE;
+				e.cycleQuota = quedan;
+				SinCambios();
+				g_medidas.enRegiones += static_cast<u32>(antes - quedan);
+				g_medidas.deRegiones++;
+				QUIEN(1, pc, 1);
+				if(quedan > 0) QUIEN(3, e.nPC, 1);
+				if(quedan <= 0) e.nHasException |= MIPS_EXCEPTION_STATUS_QUOTADONE;
+				continue;
+			}
+			b->usos++;
+			QUIEN(0, pc, b->n);
+			if(b->usos >= g_opciones.umbral && g_opciones.regiones && b->tipo == T_NORMAL && b->virt == pc && !b->enCola && HayTiempo())
+			{
+				b->enCola = true;
+				const double antes = g_medidas.msTraducir;
+				if(Region* r = TraduceRegion(*b))
+				{
+					g_regiones.emplace_back(r);
+					b->region = r;
+					b->casilla = r->casilla;
+					g_medidas.regiones++;
+					g_medidas.regionesVivas++;
+					g_credito -= g_medidas.msTraducir - antes;
+					continue;
+				}
+				g_medidas.fallidas++;
+			}
+#ifdef PUCHI_EE_COMPARA
+			if(g_opciones.comparar)
+			{
+				Compara(*b);
+				continue;
+			}
+#endif
+			Interpreta(*b);
+		}
+		//Dónde está el juego al acabarse cada porción: es una muestra por tiempo, la de «Rendimiento» (calienteDir)
+		if(e.nHasException == MIPS_EXCEPTION_STATUS_QUOTADONE) PuchiMuestrearBloque(e.nPC & 0x1FFFFFFF);
+		e.nHasException &= ~MIPS_EXCEPTION_STATUS_QUOTADONE;
+		if(!g_basura.empty())
+		{
+			for(auto* b : g_basura) delete b;
+			g_basura.clear();
+		}
+		return e.cycleQuota;
+	}
+
+#ifdef PUCHI_EE_COMPARA
+	bool AzarCorre(u32 fin, bool regiones, u32 semilla, s64& ciclos)
+	{
+		auto& e = g_ctx->m_State;
+		ciclos = 0;
+		g_opciones.regiones = regiones;
+		u32 x = semilla * 747796405u + 1;
+		for(u32 v = 0; v < 20000; v++)
+		{
+			x = x * 1103515245u + 12345;
+			const s32 q = 1 + static_cast<s32>((x >> 16) % ((x >> 8) & 1 ? 40 : 3000));
+			e.nHasException = 0;
+			g_parar = fin;
+			const s32 r = Ejecuta(q);
+			g_parar = 0;
+			ciclos += q - r;
+			if(e.nPC == fin) { e.nHasException = 0; return true; }
+		}
+		return false;
+	}
+#endif
+}

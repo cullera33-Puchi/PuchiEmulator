@@ -6,6 +6,7 @@ import { aplicarTema, leerAjustes } from './lib/ajustes'
 import { listarJuegos, pedirPersistencia } from './lib/almacen'
 import { capturarErrores, modoApp, registrar } from './lib/registro'
 import { aplicarLetra, letraPuesta } from './lib/letra'
+import { revisarCierreApp } from './lib/cierreApp'
 import { revisarCierreGc } from './lib/cierreGc'
 import { limpiarRestosPruebaPs2 } from './lib/restosPrueba'
 import { copiaDiaria } from './lib/seguridad'
@@ -36,6 +37,8 @@ document.addEventListener(
 void pedirPersistencia()
 // Si la app se cerró sola con un juego de GameCube abierto, el registro dice dónde estaba (v0.81.6)
 revisarCierreGc()
+// Y con cualquier otro, que estaba abierto (v0.96.0)
+revisarCierreApp()
 void listarJuegos()
   // Aislada (v0.60.0): con las cabeceras del service worker, que permiten los dos hilos de la PS2
   .then((j) => registrar('info', `Inicio v${APP_VERSION} (${modoApp()})`, { juegos: j.length, aislada: globalThis.crossOriginIsolated === true, letra: letraPuesta }))

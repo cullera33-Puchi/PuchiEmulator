@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.96.0",
+    "fecha": "23/12/2026",
+    "cambios": [
+      "PlayStation 2: traductor propio para el procesador de la consola. Los juegos que iban justos deberían ir bastante más rápido.",
+      "Si algún juego de PS2 falla, quita «Traducir el código del juego» en Menú, Pantalla, y dímelo.",
+      "Prueba Los Simpson, Manhunt 2 y Half-Life, y mándame el registro de cada uno."
+    ]
+  },
+  {
     "version": "0.95.3",
     "fecha": "23/12/2026",
     "cambios": [

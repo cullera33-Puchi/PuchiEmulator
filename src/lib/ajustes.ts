@@ -130,6 +130,11 @@ export interface Ajustes {
    */
   lotesPs2: boolean
   /**
+   * PlayStation 2 (v0.96.0): traducir el código del juego a WebAssembly con el traductor propio
+   * (nucleos/ps2/ee). Sin él, lo traduce Play!, bloque a bloque. Al volver a abrir el juego
+   */
+  traductorPs2: boolean
+  /**
    * PlayStation 2 (v0.69.0): dar por pasado el resto de la porción del IOP cuando un hilo pregunta la hora sin
    * parar (Manhunt 2). Al volver a abrir el juego
    */
@@ -297,6 +302,7 @@ export const POR_DEFECTO: Ajustes = {
   dosHilosPs2: true,
   dibujadoPs2: true,
   lotesPs2: true,
+  traductorPs2: true,
   esperasIopPs2: true,
   enLineaPs2: true,
   esperasEePs2: true,

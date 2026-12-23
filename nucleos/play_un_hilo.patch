@@ -1959,15 +1959,20 @@ index cb057bc..6bdcf3a 100644
  			newDef = (1 << rt);
  			break;
 diff --git a/Source/ee/EeBasicBlock.h b/Source/ee/EeBasicBlock.h
-index a2900e9..81d07f0 100644
+index a2900e9..1c6f379 100644
 --- a/Source/ee/EeBasicBlock.h
 +++ b/Source/ee/EeBasicBlock.h
-@@ -9,10 +9,17 @@ public:
+@@ -9,10 +9,22 @@ public:
  
  	void SetFpRoundingMode(Jitter::CJitter::ROUNDINGMODE);
  	void SetIsIdleLoopBlock();
 +	//PuchiEmulator (v0.73.0): espera repartida en dos bloques. Si es una, dice dónde acaba el segundo
 +	static bool PuchiEsEsperaDosBloques(CMIPS&, uint32 start, uint32 end, uint32& finSegundo);
++	//PuchiEmulator (v0.96.0): para el traductor propio del EE
++	bool PuchiEsEspera() const
++	{
++		return IsCodeIdleLoopBlock();
++	}
 +	bool UsesFpTruncate() const override
 +	{
 +		return true;
@@ -1981,10 +1986,20 @@ index a2900e9..81d07f0 100644
  private:
  	bool IsCodeIdleLoopBlock() const;
 diff --git a/Source/ee/EeExecutor.cpp b/Source/ee/EeExecutor.cpp
-index c8c72f9..6fe6446 100644
+index c8c72f9..45c501d 100644
 --- a/Source/ee/EeExecutor.cpp
 +++ b/Source/ee/EeExecutor.cpp
-@@ -38,11 +38,33 @@
+@@ -4,6 +4,9 @@
+ #include "EeBasicBlock.h"
+ #include "MA_EE.h"
+ #include "xxhash.h"
++#if defined(__EMSCRIPTEN__)
++#include "EePuente.h"
++#endif
+ 
+ #if defined(__unix__) || defined(__ANDROID__) || defined(__APPLE__)
+ #include <sys/mman.h>
+@@ -38,11 +41,35 @@
  
  static CEeExecutor* g_eeExecutor = nullptr;
  
@@ -1995,7 +2010,8 @@ index c8c72f9..6fe6446 100644
 +
 +static void PuchiCodeWriteHandler(CMIPS*, uint32 vAddress)
 +{
-+	if(g_eeExecutor) g_eeExecutor->PuchiRamWritten(vAddress & (PS2::EE_RAM_SIZE - 1), 1);
++	//Las 16 del acceso más grande (v0.96.0)
++	if(g_eeExecutor) g_eeExecutor->PuchiRamWritten(vAddress & (PS2::EE_RAM_SIZE - 16), 16);
 +}
 +
 +//Called by the code that writes EE RAM without going through the EE (DMA, SIF, IOP modules, GS readback)
@@ -2014,11 +2030,12 @@ index c8c72f9..6fe6446 100644
 +	//Lotes (v0.62.0); desde la v0.67.0 su estado va en PuchiLotesEstado, también para el IOP
 +	m_puchiLotes = &g_puchiLotesEe;
 +	g_puchiLotesEe.esEe = true;
++	PuchiEe::Inicia(*this, context, ram);
 +#endif
  }
  
  void CEeExecutor::SetBlockFpRoundingModes(BlockFpRoundingModeMap blockFpRoundingModes)
-@@ -64,6 +86,9 @@ void CEeExecutor::AddExceptionHandler()
+@@ -64,6 +91,9 @@ void CEeExecutor::AddExceptionHandler()
  {
  	assert(g_eeExecutor == nullptr);
  	g_eeExecutor = this;
@@ -2028,7 +2045,7 @@ index c8c72f9..6fe6446 100644
  
  #ifdef DISABLE_PROTECTION
  	return;
-@@ -107,6 +132,9 @@ void CEeExecutor::RemoveExceptionHandler()
+@@ -107,6 +137,9 @@ void CEeExecutor::RemoveExceptionHandler()
  
  #endif //!DISABLE_PROTECTION
  
@@ -2038,18 +2055,39 @@ index c8c72f9..6fe6446 100644
  	g_eeExecutor = nullptr;
  }
  
-@@ -129,6 +157,10 @@ void CEeExecutor::AttachExceptionHandlerToThread()
+@@ -129,6 +162,11 @@ void CEeExecutor::AttachExceptionHandlerToThread()
  
  void CEeExecutor::Reset()
  {
 +#if defined(__EMSCRIPTEN__)
 +	extern uint32 g_puchiBloquesEnLotes;
 +	g_puchiBloquesEnLotes = 0;
++	PuchiEe::Reinicia();
 +#endif
  	SetMemoryProtected(m_ram, PS2::EE_RAM_SIZE, false);
  	m_cachedBlocks.clear();
  	m_blockFpRoundingModes.clear();
-@@ -189,6 +221,23 @@ BasicBlockPtr CEeExecutor::BlockFactory(CMIPS& context, uint32 start, uint32 end
+@@ -139,6 +177,9 @@ void CEeExecutor::Reset()
+ void CEeExecutor::ClearActiveBlocksInRange(uint32 start, uint32 end, bool executing)
+ {
+ 	uint32 rangeSize = end - start;
++#if defined(__EMSCRIPTEN__)
++	if(PuchiEe::g_activo) PuchiEe::Limpia(start, end);
++#endif
+ 	SetMemoryProtected(m_ram + start, rangeSize, false);
+ 	CGenericMipsExecutor::ClearActiveBlocksInRange(start, end, executing);
+ }
+@@ -146,6 +187,9 @@ void CEeExecutor::ClearActiveBlocksInRange(uint32 start, uint32 end, bool execut
+ BasicBlockPtr CEeExecutor::BlockFactory(CMIPS& context, uint32 start, uint32 end)
+ {
+ 	uint32 blockSize = (end - start) + 4;
++#if defined(__EMSCRIPTEN__)
++	if(PuchiEe::g_activo) PuchiEe::Marca(start, end + 4);
++#endif
+ 
+ 	//Kernel area is below 0x100000 and isn't protected. Some games will write code in there
+ 	//but it is safe to assume that it won't change (code writes some data just besides itself
+@@ -189,6 +233,23 @@ BasicBlockPtr CEeExecutor::BlockFactory(CMIPS& context, uint32 start, uint32 end
  		}
  	}
  
@@ -2073,7 +2111,7 @@ index c8c72f9..6fe6446 100644
  	bool fpUseAccurateAddSub = (m_blockFpUseAccurateAddSub.count(start) != 0);
  
  	bool isCacheableBlock = !hasBreakpoint && !blockFpRoundingModeOverride.has_value() && !isIdleLoopBlockOverride && !fpUseAccurateAddSub;
-@@ -204,12 +253,18 @@ BasicBlockPtr CEeExecutor::BlockFactory(CMIPS& context, uint32 start, uint32 end
+@@ -204,12 +265,18 @@ BasicBlockPtr CEeExecutor::BlockFactory(CMIPS& context, uint32 start, uint32 end
  				basicBlock->SetRecycleCount(std::min<uint32>(RECYCLE_NOLINK_THRESHOLD, recycleCount + 1));
  				return basicBlock;
  			}
@@ -2093,7 +2131,7 @@ index c8c72f9..6fe6446 100644
  		}
  	}
  
-@@ -258,7 +313,20 @@ void CEeExecutor::SetMemoryProtected(void* addr, size_t size, bool protect)
+@@ -258,7 +325,20 @@ void CEeExecutor::SetMemoryProtected(void* addr, size_t size, bool protect)
  	BOOL result = VirtualProtect(addr, size, protect ? PAGE_READONLY : PAGE_READWRITE, &oldProtect);
  	assert(result == TRUE);
  #elif defined(__EMSCRIPTEN__)
@@ -2115,7 +2153,7 @@ index c8c72f9..6fe6446 100644
  #elif defined(__unix__) || defined(__ANDROID__) || defined(__APPLE__)
  	uintptr_t addrValue = reinterpret_cast<uintptr_t>(addr) & ~(m_pageSize - 1);
  	addr = reinterpret_cast<void*>(addrValue);
-@@ -378,3 +446,623 @@ void CEeExecutor::HandlerThreadProc()
+@@ -378,3 +458,679 @@ void CEeExecutor::HandlerThreadProc()
  }
  
  #endif
@@ -2123,6 +2161,45 @@ index c8c72f9..6fe6446 100644
 +#if defined(__EMSCRIPTEN__)
 +//PuchiEmulator: something wrote [start, start + size) of EE RAM. Invalidates the compiled code of the protected
 +//pages it touched, as the access fault handler does on other platforms
++int CEeExecutor::Execute(int cycles)
++{
++	if(PuchiEe::g_activo) return PuchiEe::Ejecuta(cycles);
++	return CGenericMipsExecutor::Execute(cycles);
++}
++
++//Los bloques que Play! traduce con algo especial (GameConfig.xml) los hace siempre Play!; los de espera los hace el
++//intérprete, que deja el procesador inactivo al acabarlos
++CEeExecutor::PUCHI_TIPO_BLOQUE CEeExecutor::PuchiTipoBloque(uint32 start, uint32 end)
++{
++	if(m_context.HasBreakpointInRange(start, end)) return PUCHI_BLOQUE_PLAY;
++	if(m_blockFpRoundingModes.count(start) || m_blockFpUseAccurateAddSub.count(start)) return PUCHI_BLOQUE_PLAY;
++	if(auto espera = m_idleLoopBlocks.find(start); espera != std::end(m_idleLoopBlocks))
++	{
++		if(!espera->second.has_value()) return PUCHI_BLOQUE_ESPERA;
++		std::vector<uint32> palabras;
++		for(uint32 address = start; address <= end; address += 4) palabras.push_back(m_context.m_pMemoryMap->GetInstruction(address));
++		auto xxHash = XXH3_128bits(palabras.data(), palabras.size() * 4);
++		uint128 hash;
++		memcpy(&hash, &xxHash, sizeof(xxHash));
++		if(espera->second.value() == std::make_pair(hash, static_cast<uint32>(palabras.size() * 4))) return PUCHI_BLOQUE_ESPERA;
++	}
++	{
++		extern bool g_puchiEsperasDos;
++		extern uint32 g_puchiEsperasDosBloques;
++		uint32 finSegundo = 0;
++		if(g_puchiEsperasDos && start >= 0x100000 && start < PS2::EE_RAM_SIZE &&
++		   CEeBasicBlock::PuchiEsEsperaDosBloques(m_context, start, end, finSegundo))
++		{
++			g_puchiEsperasDosBloques++;
++			SetMemoryProtected(m_ram + end + 4, finSegundo - end, true);
++			PuchiEe::Marca(end + 4, finSegundo + 4);
++			return PUCHI_BLOQUE_ESPERA;
++		}
++	}
++	if(CEeBasicBlock(m_context, start, end, m_blockCategory).PuchiEsEspera()) return PUCHI_BLOQUE_ESPERA;
++	return PUCHI_BLOQUE_NORMAL;
++}
++
 +void CEeExecutor::PuchiRamWritten(uint32 start, uint32 size)
 +{
 +	auto pageLookupWrite = m_context.m_pageLookupWrite;
@@ -2131,6 +2208,23 @@ index c8c72f9..6fe6446 100644
 +	for(uint32 page = start & ~(MIPS_PAGE_SIZE - 1); page < end; page += MIPS_PAGE_SIZE)
 +	{
 +		if(pageLookupWrite[page / MIPS_PAGE_SIZE] != nullptr) continue;
++		if(PuchiEe::g_activo)
++		{
++			//Con el traductor propio (v0.96.0), solo se quita el código que se pisa: la página sigue protegida para el
++			//resto. Si en ella ya no queda código vivo, deja de estarlo
++			uint32 desde = std::max<uint32>(start, page);
++			uint32 hasta = static_cast<uint32>(std::min<uint64>(end, page + MIPS_PAGE_SIZE));
++			if(!PuchiEe::HayCodigo(desde, hasta))
++			{
++				if(PuchiEe::PaginaSuelta(page)) SetMemoryProtected(m_ram + page, MIPS_PAGE_SIZE, false);
++				continue;
++			}
++			g_puchiCodePagesCleared++;
++			bool enMarcha = !FindBlockStartingAt(m_context.m_State.nPC & 0x1FFFFFFF)->IsEmpty();
++			PuchiEe::Limpia(desde, hasta);
++			CGenericMipsExecutor::ClearActiveBlocksInRange(desde & ~3U, (hasta + 3) & ~3U, enMarcha);
++			continue;
++		}
 +		g_puchiCodePagesCleared++;
 +		//The block being executed (if any) is kept, like in the access fault handler
 +		bool executing = !FindBlockStartingAt(m_context.m_State.nPC)->IsEmpty();
@@ -2740,15 +2834,37 @@ index c8c72f9..6fe6446 100644
 +}
 +#endif
 diff --git a/Source/ee/EeExecutor.h b/Source/ee/EeExecutor.h
-index 0e8ab92..e0a8cf0 100644
+index 0e8ab92..58e284c 100644
 --- a/Source/ee/EeExecutor.h
 +++ b/Source/ee/EeExecutor.h
-@@ -37,6 +37,9 @@ public:
+@@ -37,6 +37,31 @@ public:
  
  	void Reset() override;
  	void ClearActiveBlocksInRange(uint32, uint32, bool) override;
 +#if defined(__EMSCRIPTEN__)
 +	void PuchiRamWritten(uint32, uint32);
++	//PuchiEmulator (v0.96.0): traductor propio del EE (nucleos/ps2/ee), que sustituye a este ejecutor salvo en los
++	//bloques que Play! trata aparte
++	int Execute(int) override;
++	enum PUCHI_TIPO_BLOQUE
++	{
++		PUCHI_BLOQUE_NORMAL,
++		PUCHI_BLOQUE_PLAY,
++		PUCHI_BLOQUE_ESPERA,
++	};
++	PUCHI_TIPO_BLOQUE PuchiTipoBloque(uint32, uint32);
++	void PuchiProteger(uint32 start, uint32 size, bool protect)
++	{
++		SetMemoryProtected(m_ram + start, size, protect);
++	}
++	void PuchiEjecutarBloque(uint32 address)
++	{
++		m_blockLookup.FindBlockAt(address)->Execute();
++	}
++	bool PuchiHayBloque(uint32 address) const
++	{
++		return HasBlockAt(address);
++	}
 +#endif
  
  	BasicBlockPtr BlockFactory(CMIPS&, uint32, uint32) override;
@@ -5432,6 +5548,26 @@ index e1b065c..cbf84a2 100644
  		}
  	}
  }
+diff --git a/Source/iop/Iop_Sio2.cpp b/Source/iop/Iop_Sio2.cpp
+index 2d0d891..23a21f4 100644
+--- a/Source/iop/Iop_Sio2.cpp
++++ b/Source/iop/Iop_Sio2.cpp
+@@ -255,6 +255,15 @@ void CSio2::ProcessCommand()
+ 	uint32 currentReg = m_regs[m_currentRegIndex];
+ 	uint32 srcSize = (currentReg >> 8) & 0x1FF;
+ 	uint32 dstSize = (currentReg >> 18) & 0x1FF;
++#ifdef PUCHI_EE_COMPARA
++	//Banco de pruebas: la captura no lleva el estado del SIO2 y una orden puede llegar a medias
++	if((srcSize < 5) || (dstSize < 5) || (m_currentRegIndex >= 15))
++	{
++		m_currentRegIndex = 0;
++		m_inputBuffer.clear();
++		return;
++	}
++#endif
+ 	if(m_inputBuffer.size() >= srcSize)
+ 	{
+ 		unsigned int portId = currentReg & 0x03;
 diff --git a/Source/iop/Iop_Spu2_Core.cpp b/Source/iop/Iop_Spu2_Core.cpp
 index 617a4b5..77ddf1c 100644
 --- a/Source/iop/Iop_Spu2_Core.cpp

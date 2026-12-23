@@ -1,5 +1,18 @@
 # Cambios
 
+## 0.96.0 (23/12/2026)
+
+PlayStation 2 con un traductor propio del procesador principal, pedido por el usuario («aquí sí que nos tenemos que lucir»). Hasta ahora, el código de los juegos lo traducía Play!, bloque a bloque; ahora lo traduce la app, por funciones y bucles enteros.
+
+- El código del juego se traduce por regiones: cada una es un módulo de WebAssembly con sus bucles y sus saltos dentro, los registros de la consola en variables locales y las llamadas de una región a otra sin volver al bucle principal. Detalle en `nucleos/README.md`.
+- Con capturas de cuatro juegos y el motor de Safari en Linux, el procesador principal va entre 1,8 y 5 veces más rápido que con Play! y sus lotes (por fotograma, de 9,1 a 1,8 ms en el caso que más mejora y de 2,7 a 1,5 en el que menos).
+- Los resultados son los mismos: en las cinco capturas, la memoria de la consola queda igual bit a bit que con Play!, y unos 40.000 programas al azar dan lo mismo traducidos que en el intérprete, salvo casos límite de decimales que no se ven en un juego.
+- Lo que aún no se ha traducido va en un intérprete nuevo. Se traduce poco a poco, para no parar el juego.
+- Interruptor por juego en Pantalla, «Traducir el código del juego», activado. Sin él, todo va como hasta ahora, y vuelven a salir «Juntar el código más usado» y «Funciones pequeñas en línea», que son de Play!.
+- Registro: `trPct`, la parte del código que va traducida; `trNuevas`, `trMs` y `trMsModulos`, lo que se traduce en cada medida y lo que cuesta; `trRegiones`, `trQuitadas`, `trKb`, `trInterpretadas`, `trEntradas` y `trDePlay`; y `memMb`, la memoria del núcleo.
+- Si la app se cierra sola con un juego abierto y a la vista, el registro lo dice al volver a abrirla, con cualquier consola («La app se cerró sola con un juego abierto»). Hasta ahora, solo la GameCube.
+- Banco de pruebas del traductor en `nucleos/ps2/banco`, sin datos de ningún juego.
+
 ## 0.95.3 (23/12/2026)
 
 F-Zero GX y GameCube con mucho menos trabajo para el iPhone, la palanca más fina y borrar los estados guardados: lo que pidió el usuario tras probar la v0.95.2 («mucho más estable, pero se puede mejorar», «el móvil se calienta un poquito», «me falta un pelín de sensibilidad en el joystick»).

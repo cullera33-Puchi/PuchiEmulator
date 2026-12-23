@@ -1,0 +1,156 @@
+// Banco del EE: Play! en un hilo, sin GS (GSH_Null), para medir y comprobar el traductor propio
+#include <cstdio>
+#include <cstring>
+#include <exception>
+#include <stdexcept>
+#include <string>
+#include <vector>
+#include <atomic>
+#include <emscripten.h>
+#include "PS2VM.h"
+#include "PS2VM_Preferences.h"
+#include "AppConfig.h"
+#include "gs/GSH_Null.h"
+#include "ee/PS2OS.h"
+#include "sound/SoundHandler.h"
+#include "Jitter_CodeGen_Wasm.h"
+#include "MemoryUtils.h"
+#include "BasicBlock.h"
+#include "DefaultAppConfig.h"
+#include "StdStreamUtils.h"
+#include "registro.inc"
+
+std::atomic<uint32> g_puchiEjecutados;
+#include <map>
+static std::map<uint32,uint32> muestras;
+void PuchiMuestrearBloque(uint32 d){ muestras[d]++; }
+void PuchiMuestrearBloqueIop(uint32){}
+static CPs2VmPuchi* maquina = nullptr;
+int main() { return 0; }
+namespace PuchiEe { uint32_t PruebaAzar(uint32_t, uint32_t, uint32_t); extern std::unordered_map<uint32_t, uint32_t> g_quien[4]; }
+extern "C" {
+EMSCRIPTEN_KEEPALIVE int b_crear()
+{
+	try
+	{
+		maquina = new CPs2VmPuchi();
+		maquina->Initialize();
+		maquina->CreateGSHandler(CGSH_Null::GetFactoryFunction());
+		maquina->Reset();
+		return 0;
+	}
+	catch(const std::exception& ex) { printf("b_crear: %s\n", ex.what()); return 1; }
+}
+EMSCRIPTEN_KEEPALIVE int b_elf(const char* ruta)
+{
+	try { maquina->m_ee->m_os->BootFromFile(ruta); maquina->Resume(); return 0; }
+	catch(const std::exception& ex) { printf("b_elf: %s\n", ex.what()); return 1; }
+}
+EMSCRIPTEN_KEEPALIVE int b_disco(const char* ruta)
+{
+	try
+	{
+		CAppConfig::GetInstance().SetPreferencePath(PREF_PS2_CDROM0_PATH, ruta);
+		maquina->Reset();
+		maquina->m_ee->m_os->BootFromCDROM(); maquina->Resume(); return 0;
+	}
+	catch(const std::exception& ex) { printf("b_disco: %s\n", ex.what()); return 1; }
+}
+EMSCRIPTEN_KEEPALIVE int b_estado(const char* ruta)
+{
+	try { bool b = maquina->LoadState(ruta).get(); maquina->Resume(); return b ? 0 : 1; }
+	catch(const std::exception& ex) { printf("b_estado: %s\n", ex.what()); return 1; }
+}
+EMSCRIPTEN_KEEPALIVE int b_guardar(const char* ruta)
+{
+	try { return maquina->SaveState(ruta).get() ? 0 : 1; }
+	catch(const std::exception& ex) { printf("b_guardar: %s\n", ex.what()); return 1; }
+}
+EMSCRIPTEN_KEEPALIVE int b_fotograma()
+{
+	try { maquina->RunFrame(); return 0; }
+	catch(const std::exception& ex) { printf("b_fotograma: %s\n", ex.what()); return 1; }
+}
+EMSCRIPTEN_KEEPALIVE double b_ciclos();
+EMSCRIPTEN_KEEPALIVE uint8* b_ram() { return maquina->m_ee->m_ram; }
+EMSCRIPTEN_KEEPALIVE uint32 b_ram_tam() { return PS2::EE_RAM_SIZE; }
+EMSCRIPTEN_KEEPALIVE uint8* b_spr() { return maquina->m_ee->m_spr; }
+EMSCRIPTEN_KEEPALIVE uint8* b_iop_ram() { return maquina->m_iop->m_ram; }
+EMSCRIPTEN_KEEPALIVE MIPSSTATE* b_ee() { return &maquina->m_ee->m_EE.m_State; }
+EMSCRIPTEN_KEEPALIVE MIPSSTATE* b_iop() { return &maquina->m_iop->m_cpu.m_State; }
+EMSCRIPTEN_KEEPALIVE uint32 b_iop_ram_tam() { return PS2::IOP_RAM_SIZE; }
+EMSCRIPTEN_KEEPALIVE uint32 b_estado_tam() { return sizeof(MIPSSTATE); }
+EMSCRIPTEN_KEEPALIVE void b_registro_hw(uint32 dir, uint32 valor) { maquina->m_ee->m_EE.m_pMemoryMap->SetWord(dir, valor); }
+EMSCRIPTEN_KEEPALIVE uint32 b_leer_hw(uint32 dir) { return maquina->m_ee->m_EE.m_pMemoryMap->GetWord(dir); }
+EMSCRIPTEN_KEEPALIVE int b_ejecutar(int ciclos) { return ciclos - maquina->m_ee->m_EE.m_executor->Execute(ciclos); }
+EMSCRIPTEN_KEEPALIVE int b_cpu(int ciclos) { return maquina->m_ee->ExecuteCpu(ciclos); }
+EMSCRIPTEN_KEEPALIVE void b_vaciar() { maquina->m_ee->m_EE.m_executor->Reset(); }
+extern std::atomic<uint32> g_puchiUsPartes[7];
+extern bool g_puchiRedondeoCero;
+extern bool g_puchiEnLinea;
+extern bool g_puchiEsperasDos;
+}
+extern std::atomic<uint32> g_puchiUsPartes[7];
+extern bool g_puchiRedondeoCero;
+extern bool g_puchiEnLinea;
+extern bool g_puchiEsperasDos;
+#include "EeTraductor.h"
+extern std::atomic<uint32> g_puchiEntradasLote;
+extern double g_puchiMsVu1; extern double g_puchiMsXgKick; extern std::atomic<uint32> g_puchiCiclosVu1;
+extern "C" EMSCRIPTEN_KEEPALIVE double b_vu1(int k) { return k == 0 ? g_puchiMsVu1 : k == 1 ? g_puchiMsXgKick : double(g_puchiCiclosVu1.load()); }
+extern std::atomic<uint32> g_puchiEeTicks, g_puchiEeIdleTicks;
+extern "C" EMSCRIPTEN_KEEPALIVE double b_ciclos() { return double(g_puchiEeTicks.load() - g_puchiEeIdleTicks.load()); }
+extern uint32 g_puchiKbLotes;
+uint32 PuchiLotesVivosEe();
+extern "C" {
+EMSCRIPTEN_KEEPALIVE uint32 b_partes(int k) { return g_puchiUsPartes[k].load(); }
+EMSCRIPTEN_KEEPALIVE void b_ajuste(int k, int v)
+{
+	if(k == 2) g_puchiRedondeoCero = v != 0;
+	if(k == 5) g_puchiLotes = v != 0;
+	if(k == 12) g_puchiEnLinea = v != 0;
+	if(k == 13) g_puchiEsperasDos = v != 0;
+	if(k >= 20 && k < 30) PuchiEe::Ajusta(k, v);
+}
+EMSCRIPTEN_KEEPALIVE uint32 b_medida(int k)
+{
+	switch(k)
+	{
+	case 0: return g_puchiEjecutados.load();
+	case 1: return g_puchiEntradasLote.load();
+	case 2: return PuchiLotesVivosEe();
+	case 3: return g_puchiKbLotes;
+	}
+	return 0;
+}
+EMSCRIPTEN_KEEPALIVE void b_traductor()
+{
+	auto& m = PuchiEe::g_medidas;
+	printf("  traductor: %u bloques (%u de Play!), %u regiones (%u vivas, %u invalidadas, %u fallidas), %u instrucciones, %.0f KB, %.0f ms (%.0f de crear módulos)\n", m.bloques, m.bloquesPlay, m.regiones, m.regionesVivas, m.invalidadas, m.fallidas, m.instrTraducidas, m.kbCodigo, m.msTraducir, m.msModulos);
+	printf("  entradas %.0f (regiones %.0f, Play! %.0f), instrucciones: %.0f interpretadas, %.0f en regiones\n", (double)m.entradas, (double)m.deRegiones, (double)m.dePlay, (double)m.interpretadas, (double)m.enRegiones);
+	m.entradas = m.deRegiones = m.dePlay = m.interpretadas = m.enRegiones = 0;
+}
+EMSCRIPTEN_KEEPALIVE int b_azar(int s, int n, int v) { return PuchiEe::PruebaAzar(s, n, v); }
+EMSCRIPTEN_KEEPALIVE void b_quien(int n, int reps)
+{
+	static const char* q[4] = {"interpretadas", "entradas a regiones", "de Play!", "sigue en"};
+	for(int k = 0; k < 4; k++)
+	{
+		std::vector<std::pair<uint32,uint32>> v; uint64_t t = 0;
+		for(auto& m : PuchiEe::g_quien[k]) { v.push_back({m.second, m.first}); t += m.second; }
+		std::sort(v.rbegin(), v.rend());
+		if(n) printf("  %s: %.0f por vuelta en %u sitios:", q[k], (double)t / reps, (unsigned)v.size());
+		for(int i = 0; i < n && i < (int)v.size(); i++) printf(" %08x %.0f", v[i].second, (double)v[i].first / reps);
+		if(n) printf("\n");
+		PuchiEe::g_quien[k].clear();
+	}
+}
+EMSCRIPTEN_KEEPALIVE void b_muestras(int n)
+{
+	std::vector<std::pair<uint32,uint32>> v; uint32 t = 0;
+	for(auto& m : muestras) { v.push_back({m.second, m.first}); t += m.second; }
+	std::sort(v.rbegin(), v.rend());
+	for(int i = 0; i < n && i < (int)v.size(); i++) printf("  %08x %5.1f%%\n", v[i].second, 100.0 * v[i].first / t);
+	muestras.clear();
+}
+}
