@@ -354,6 +354,8 @@ export class NucleoPlay implements NucleoMotor {
       vuPropios: Math.round(d(1) / f),
       vuDePlay: Math.round(d(2) / f),
       vuSaltos: Math.round(d(6) / f),
+      // Del IOP (v0.102.0): bloques compilados desde que se abrió el juego; el resto se interpreta
+      iopCompilados: l(20),
     }
     this.traductorVuAntes = ahora
     return medida

@@ -332,6 +332,15 @@ En `nucleos/ps2/ee`, `VuTraductor.cpp` y `VuGenera.inc`, con el emisor del EE. L
 - Banco: `nucleos/ps2/banco/vu.cjs`. `azar` genera microprogramas, los ejecuta con Play! y con el traductor y compara registros, memoria, tuberías y envíos a la GS; el que no coincide se reduce al mínimo. Unos 35.000 programas: quedan 1 o 2 distintos por cada 1.000, los revisados por lo que Play! no hace (banderas MAC tras una espera entre bloques, `OPMULA` sin banderas y la dirección de `JALR` sin recortar) o por el contenido de un NaN; en un 1 %, el módulo de Play! no es válido y no se compara. Con `puchi_vu1` de una captura, repite los microprogramas del juego.
 - Medido con las cinco capturas y el motor de Safari en Linux, sin contar los números desnormalizados, que en este ordenador van mucho más lentos que en el iPhone: de 2,9 a 4,7 veces más rápido que Play!. Los 6.469 programas comparados dan lo mismo. Traducir todos los de una captura cuesta de 18 a 39 ms.
 
+### Intérprete del IOP (v0.102.0)
+
+En `nucleos/ps2/ee/IopInterprete.cpp`. Crear un módulo de WebAssembly con el juego en marcha cuesta de 0,5 a 1,6 ms en el motor de Safari, unas siete veces más que en reposo, porque espera turno detrás de lo que el navegador está optimizando. Play! compilaba cada bloque del IOP en su propio módulo la primera vez que se ejecutaba, y la mayoría se usa muy poco.
+
+- El parche (`BlockFactory` en `GenericMipsExecutor.h` y `CBasicBlock::Execute`) deja sin compilar los bloques que el intérprete sabe hacer (`PuchiIop::Vale`) y los ejecuta con `PuchiIop::Ejecuta` hasta pasar de `g_umbral` usos (100; `ps2_ajuste` 30, con 0 compila a la primera, como antes).
+- El intérprete hace lo mismo que el código de Play!, también en lo que no es de la consola: `ADDIU r0, r0` es la llamada de los módulos, y los ciclos se descuentan al final del bloque.
+- Banco: `nucleos/ps2/banco/iop.cjs <banco> [semilla] [bloques] [instrucciones]` compara bloques al azar en los dos. Play! genera un módulo no válido con un `LWL` o `LWR` cuyo resultado se pisa sin usarse; ningún compilador lo escribe y el generador lo evita.
+- `ps2_traductor`: 19, bloques interpretados; 20, los compilados.
+
 ### Dibujo de la GS en lotes (v0.98.0)
 
 En `nucleos/ps2/gs`, `PuchiGl.h` y `PuchiGl.cpp`. Play! manda cada dibujo por separado: vértices en un búfer nuevo, parámetros en otro y unas veinte llamadas de estado, casi todas repetidas. `GSH_OpenGL.h` incluye `PuchiGl.h`, que cambia con macros las funciones de OpenGL que usa la GS:

@@ -96,6 +96,7 @@ extern bool g_puchiEnLinea;
 extern bool g_puchiEsperasDos;
 #include "EeTraductor.h"
 #include "VuTraductor.h"
+#include "IopInterprete.h"
 extern std::atomic<uint32> g_puchiEntradasLote;
 extern double g_puchiMsVu1; extern double g_puchiMsXgKick; extern std::atomic<uint32> g_puchiCiclosVu1;
 extern "C" EMSCRIPTEN_KEEPALIVE double b_vu1(int k) { return k == 0 ? g_puchiMsVu1 : k == 1 ? g_puchiMsXgKick : double(g_puchiCiclosVu1.load()); }
@@ -113,6 +114,7 @@ EMSCRIPTEN_KEEPALIVE void b_ajuste(int k, int v)
 	if(k == 13) g_puchiEsperasDos = v != 0;
 	if(k >= 20 && k < 28) PuchiEe::Ajusta(k, v);
 	if(k == 28) PuchiVu::g_activo = v != 0;
+	if(k == 30) PuchiIop::g_umbral = static_cast<uint32>(v);
 }
 EMSCRIPTEN_KEEPALIVE uint32 b_medida(int k)
 {
@@ -130,6 +132,7 @@ EMSCRIPTEN_KEEPALIVE void b_traductor()
 	auto& m = PuchiEe::g_medidas;
 	printf("  traductor: %u bloques (%u de Play!), %u regiones (%u vivas, %u invalidadas, %u fallidas), %u instrucciones, %.0f KB, %.0f ms (%.0f de crear módulos)\n", m.bloques, m.bloquesPlay, m.regiones, m.regionesVivas, m.invalidadas, m.fallidas, m.instrTraducidas, m.kbCodigo, m.msTraducir, m.msModulos);
 	printf("  entradas %.0f (regiones %.0f, Play! %.0f), instrucciones: %.0f interpretadas, %.0f en regiones\n", (double)m.entradas, (double)m.deRegiones, (double)m.dePlay, (double)m.interpretadas, (double)m.enRegiones);
+	printf("  IOP: %u interpretados, %u compilados\n", PuchiIop::g_interpretados, PuchiIop::g_compilados);
 	m.entradas = m.deRegiones = m.dePlay = m.interpretadas = m.enRegiones = 0;
 }
 EMSCRIPTEN_KEEPALIVE int b_azar(int s, int n, int v) { return PuchiEe::PruebaAzar(s, n, v); }
@@ -157,3 +160,4 @@ EMSCRIPTEN_KEEPALIVE void b_muestras(int n)
 }
 }
 #include "vu.inc"
+#include "iop.inc"

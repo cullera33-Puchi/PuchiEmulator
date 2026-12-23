@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.102.0",
+    "fecha": "23/12/2026",
+    "cambios": [
+      "PlayStation 2: los tirones al entrar en una zona nueva o al empezar algo por primera vez duran bastante menos.",
+      "La causa era el segundo procesador de la consola (sonido, disco y mandos): su código se preparaba entero antes de usarlo, aunque se usara una sola vez.",
+      "En las pruebas con capturas de tus juegos, el primer instante de cada escena tarda entre un 35 y un 50 % menos en cuatro de cinco. Falta comprobarlo en el iPhone."
+    ]
+  },
+  {
     "version": "0.101.0",
     "fecha": "23/12/2026",
     "cambios": [

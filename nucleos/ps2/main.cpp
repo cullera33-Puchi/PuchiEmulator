@@ -42,6 +42,7 @@
 #include "StdStreamUtils.h"
 #include "EePuente.h"
 #include "VuTraductor.h"
+#include "IopInterprete.h"
 #ifdef PUCHI_GS_EXTERNAL
 #include <pthread.h>
 #include <unistd.h>
@@ -222,6 +223,8 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 	// Traductor propio de la VU1 (v0.97.0, VuTraductor.h): los microprogramas de la geometría. Antes de arrancar.
 	// Con el redondeo también en la VU (3), los hace Play!
 	if(clave == 28) PuchiVu::g_activo = valor != 0;
+	// Veces que se interpreta un bloque del IOP antes de compilarlo (v0.102.0); 0, a la primera
+	if(clave == 30) PuchiIop::g_umbral = static_cast<uint32>(valor);
 }
 
 // Traductor propio del EE, desde el arranque (v0.96.0): 0, regiones traducidas; 1, las que valen ahora; 2, las
@@ -255,6 +258,9 @@ extern "C" EMSCRIPTEN_KEEPALIVE double ps2_traductor(int cual)
 	case 16: return v.ms;
 	case 17: return v.msModulos;
 	case 18: return v.saltos;
+	// El IOP (v0.102.0): bloques hechos en el intérprete y los compilados por usarse bastante
+	case 19: return PuchiIop::g_interpretados;
+	case 20: return PuchiIop::g_compilados;
 	default: return 0;
 	}
 }

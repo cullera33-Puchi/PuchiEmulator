@@ -1,5 +1,16 @@
 # Cambios
 
+## 0.102.0 (23/12/2026)
+
+PlayStation 2: tirones más cortos la primera vez que se entra en una zona o empieza algo nuevo.
+
+- Al medir esos tirones con capturas de juegos, la mayor parte no estaba en traducir el procesador principal, sino en crear módulos de WebAssembly: cada uno espera su turno mientras Safari optimiza el resto, y Play! creaba uno por cada trozo de código del segundo procesador (el IOP: sonido, disco y mandos) la primera vez que se ejecutaba. De 455 a 565 módulos por escena, 290 a 383 eran suyos, y casi todos de código que se usa unas pocas veces.
+- Ahora ese código se interpreta y solo se compila lo que se repite más de 100 veces. En las capturas, de 251 módulos a 39 y de 455 a 74.
+- El primer fotograma de una escena, con el motor de Safari en Linux: de 477 a 227 ms, de 701 a 465, de 551 a 291 y de 339 a 163. En la quinta captura, donde lo que pesa es la geometría, casi igual: de 582 a 546.
+- Mismo resultado: unos 25.000 bloques al azar comparados con Play!, sin ninguno distinto, y las cinco capturas con la memoria idéntica.
+- Descartado, tras medirlo: guardar el código traducido entre sesiones y juntar varias regiones del procesador principal en un módulo. Lo que cuesta es crear los módulos, y eso habría que repetirlo igual.
+- «Rendimiento» lleva `iopCompilados`.
+
 ## 0.101.0 (23/12/2026)
 
 Disposición en horizontal aprovechando los bordes en todas las consolas (petición del usuario, a partir de una captura de la PSP), menos trabajo del procesador en cuatro consolas y primer paso para los packs de texturas de PlayStation.
