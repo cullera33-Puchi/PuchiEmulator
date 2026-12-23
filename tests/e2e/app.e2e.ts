@@ -5655,7 +5655,7 @@ test('PlayStation 2 en la app: código reescrito, redondeo como la consola, dibu
   // Código que el juego reescribe (v0.58.3): se vuelve a traducir y el centro sale verde
   await abrir('prueba-ps2-codigo')
   await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
-  expect(await abierto()).toContain('"play-redondeo":"si","play-redondeo-vu":"no","play-filtro-gl":"si","play-dibujado":"si","play-lotes":"si","play-traductor":"si","play-esperas-iop":"si","play-en-linea":"si","play-esperas-ee":"si"}')
+  expect(await abierto()).toContain('"play-redondeo":"si","play-redondeo-vu":"no","play-filtro-gl":"si","play-dibujado":"si","play-lotes":"si","play-traductor":"si","play-traductor-vu":"si","play-esperas-iop":"si","play-en-linea":"si","play-esperas-ee":"si"}')
   // Las esperas del IOP y del EE, activadas; los dos ajustes en pruebas que cerraban la app, quitados (v0.73.0)
   await page.getByRole('button', { name: 'Menú' }).click()
   await page.getByRole('button', { name: /^Pantalla/ }).click()
@@ -5863,9 +5863,13 @@ test('PlayStation 2: una textura que es lo dibujado se recorta en su última fil
   expect(registro).not.toContain('El emulador ha fallado')
 })
 
-test('PlayStation 2: la VU1 sin banderas vuelve a traducir con ellas cuando llega un microprograma que las lee, también el estado, y el registro mide la VU1 y el IOP (v0.65.0 y v0.66.0)', async ({ page, browserName }) => {
+for (const propio of [true, false]) test(`PlayStation 2: ${propio ? 'los microprogramas de la VU1 traducidos por la app (v0.97.0) dejan bien las banderas MAC, y el que lee el estado lo sigue haciendo Play!' : 'la VU1 sin banderas vuelve a traducir con ellas cuando llega un microprograma que las lee, también el estado (v0.65.0 y v0.66.0)'}, y el registro mide la VU1 y el IOP`, async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
   test.setTimeout(120_000)
+  if (!propio) await page.addInitScript(() => {
+    const a = JSON.parse(localStorage.getItem('puchiemulator-ajustes') ?? '{}')
+    localStorage.setItem('puchiemulator-ajustes', JSON.stringify({ ...a, traductorVuPs2: false }))
+  })
   const rendimiento = () =>
     page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Rendimiento').pop()?.x ?? '')
   await page.goto('/')
@@ -5880,6 +5884,10 @@ test('PlayStation 2: la VU1 sin banderas vuelve a traducir con ellas cuando lleg
   await expect.poll(rendimiento, { timeout: 25_000 }).toContain('"vu1Bloques":')
   const r = JSON.parse(await rendimiento())
   expect(r.detalle.vu1SinBanderas).toBe(0)
+  if (propio) {
+    expect(r.detalle.vuNuevos).toBeGreaterThan(0)
+    expect(r.detalle.vuPropios).toBeGreaterThanOrEqual(1)
+  } else expect(r.detalle.vuPropios).toBeUndefined()
   expect(r.detalle.iopBloques).toBeGreaterThan(0)
   // El microprograma A va en cada imagen
   expect(r.detalle.vu1Programas).toBeGreaterThanOrEqual(1)

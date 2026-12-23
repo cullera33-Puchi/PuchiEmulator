@@ -44,7 +44,7 @@ export interface MandoJuego {
  * Ajustes son los de por defecto para los juegos que no tienen los suyos.
  */
 /** Apartado «Pantalla» (v0.18.0): imagen, por juego. */
-export const CLAVES_PANTALLA = ['pantallaGrande', 'nitido', 'coloresConsola', 'snesAspecto', 'resolucionN64', 'resolucionPsx', 'resolucionGc', 'resolucionDc', 'resolucionPsp', 'texturasPsp', 'resolucion3ds', 'pantallas3ds', 'traductorGc', 'traductorVita', 'dosHilosGc', 'dibujoAparteGc', 'sombreadoresGc', 'dibujoN64', 'redondeoPs2', 'redondeoVuPs2', 'filtroGlPs2', 'dosHilosPs2', 'dibujadoPs2', 'lotesPs2', 'traductorPs2', 'esperasIopPs2', 'enLineaPs2', 'esperasEePs2', 'pantallasDS', 'tamanoMiniDS', 'filtro', 'intensidadFiltro', 'limite30'] as const
+export const CLAVES_PANTALLA = ['pantallaGrande', 'nitido', 'coloresConsola', 'snesAspecto', 'resolucionN64', 'resolucionPsx', 'resolucionGc', 'resolucionDc', 'resolucionPsp', 'texturasPsp', 'resolucion3ds', 'pantallas3ds', 'traductorGc', 'traductorVita', 'dosHilosGc', 'dibujoAparteGc', 'sombreadoresGc', 'dibujoN64', 'redondeoPs2', 'redondeoVuPs2', 'filtroGlPs2', 'dosHilosPs2', 'dibujadoPs2', 'lotesPs2', 'traductorPs2', 'traductorVuPs2', 'esperasIopPs2', 'enLineaPs2', 'esperasEePs2', 'pantallasDS', 'tamanoMiniDS', 'filtro', 'intensidadFiltro', 'limite30'] as const
 /** Apartado «Mando»: botones, por juego. */
 export const CLAVES_MANDO = ['escalaMando', 'modoMando', 'mano', 'opacidadMando'] as const
 export const CLAVES_CONTROL = [...CLAVES_PANTALLA, ...CLAVES_MANDO] as const
@@ -97,7 +97,7 @@ export function claveImagen(a: Ajustes, juegoId: string, sistema: Sistema, serie
  * Ajustes de emulación de PlayStation 2 (v0.59.4) para el núcleo. La geometría solo se redondea si también
  * se redondea el código del procesador.
  */
-export function opcionesPs2(c: Pick<ControlesMando, 'redondeoPs2' | 'redondeoVuPs2' | 'filtroGlPs2' | 'dosHilosPs2' | 'dibujadoPs2' | 'lotesPs2' | 'traductorPs2' | 'esperasIopPs2' | 'enLineaPs2' | 'esperasEePs2'>): Record<string, string> {
+export function opcionesPs2(c: Pick<ControlesMando, 'redondeoPs2' | 'redondeoVuPs2' | 'filtroGlPs2' | 'dosHilosPs2' | 'dibujadoPs2' | 'lotesPs2' | 'traductorPs2' | 'traductorVuPs2' | 'esperasIopPs2' | 'enLineaPs2' | 'esperasEePs2'>): Record<string, string> {
   return {
     // Dos hilos (v0.60.0): si la app no está aislada, el núcleo abre con uno
     'play-hilos': c.dosHilosPs2 === false ? 'no' : 'si',
@@ -110,6 +110,8 @@ export function opcionesPs2(c: Pick<ControlesMando, 'redondeoPs2' | 'redondeoVuP
     'play-lotes': c.lotesPs2 === false ? 'no' : 'si',
     // El código del procesador, traducido por la app y no por Play! (v0.96.0)
     'play-traductor': c.traductorPs2 === false ? 'no' : 'si',
+    // Los microprogramas de la geometría (la VU1), también traducidos por la app (v0.97.0)
+    'play-traductor-vu': c.traductorVuPs2 === false ? 'no' : 'si',
     // Saltar las esperas del IOP que preguntan la hora sin parar (v0.69.0)
     'play-esperas-iop': c.esperasIopPs2 === false ? 'no' : 'si',
     // Funciones minúsculas del EE en línea (v0.72.0)

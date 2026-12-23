@@ -2977,6 +2977,21 @@ index 9c60d5d..10756e1 100644
  
  		m_codeGen->MD_PushRel(offsetof(CMIPS, m_State.nGPR[m_nRT]));
  		m_codeGen->MD_StoreAtRefIdx(1);
+diff --git a/Source/ee/MA_VU_LowerReflection.cpp b/Source/ee/MA_VU_LowerReflection.cpp
+index 09e3ccc..5950db8 100644
+--- a/Source/ee/MA_VU_LowerReflection.cpp
++++ b/Source/ee/MA_VU_LowerReflection.cpp
+@@ -359,7 +359,9 @@ void CMA_VU::CLower::ReflOpAffWrPRdFsf(VUINSTRUCTION*, CMIPS*, uint32, uint32 op
+ 	auto fsf = static_cast<uint8>((opcode >> 21) & 0x0003);
+ 	auto fs = static_cast<uint8>((opcode >> 11) & 0x001F);
+ 
+-	//TODO: Write P
++	//PuchiEmulator (v0.97.0): como las demás de la EFU, espera a la anterior; sin esto, el resultado que
++	//estaba en camino se perdía
++	operandSet.syncP = true;
+ 	operandSet.readF0 = fs;
+ 	operandSet.readElemF0 = VUShared::MakeDestFromComponent(fsf);
+ }
 diff --git a/Source/ee/PS2OS.cpp b/Source/ee/PS2OS.cpp
 index b6a0efe..124aad3 100644
 --- a/Source/ee/PS2OS.cpp
@@ -3168,19 +3183,43 @@ index 6ad8461..2b073ea 100644
  	}
  	else
 diff --git a/Source/ee/Vpu.cpp b/Source/ee/Vpu.cpp
-index e21dc8b..8562d22 100644
+index e21dc8b..e9dd890 100644
 --- a/Source/ee/Vpu.cpp
 +++ b/Source/ee/Vpu.cpp
-@@ -124,6 +124,8 @@ uint32 CVpu::GetVuItopMiniState() const
+@@ -11,6 +11,14 @@
+ 
+ #define LOG_NAME ("ee_vpu")
+ 
++//PuchiEmulator: traductor propio de la VU1 (v0.97.0, nucleos/ps2/ee/VuTraductor.h)
++namespace PuchiVu
++{
++	extern bool g_activo;
++	void Cambia();
++	bool Ejecuta(CMIPS&, const uint8*, uint32, uint32, uint32, uint32, bool*, uint32&);
++}
++
+ #define STATE_PATH_REGS_FORMAT ("vpu/vpu_%d.xml")
+ 
+ #define STATE_REGS_VUSTATE ("vuState")
+@@ -124,6 +132,9 @@ uint32 CVpu::GetVuItopMiniState() const
  void CVpu::Reset()
  {
  	m_vuState = VU_STATE_READY;
 +	m_puchiRevisarBanderas = true;
 +	m_puchiMicroGrabada = false;
++	if(m_number == 1) PuchiVu::Cambia();
  	m_ctx->m_executor->Reset();
  	m_vif->Reset();
  }
-@@ -189,10 +191,68 @@ void CVpu::SetFbrst(uint32 fbrst)
+@@ -151,6 +162,7 @@ void CVpu::LoadState(Framework::CZipArchiveReader& archive)
+ 	}
+ 
+ 	m_vif->LoadState(archive);
++	if(m_number == 1) PuchiVu::Cambia();
+ }
+ 
+ CMIPS& CVpu::GetContext() const
+@@ -189,10 +201,68 @@ void CVpu::SetFbrst(uint32 fbrst)
  	m_fbrst = (fbrst & (FBRST_DE | FBRST_TE));
  }
  
@@ -3249,21 +3288,43 @@ index e21dc8b..8562d22 100644
  	m_ctx->m_State.nPC = nAddress;
  	m_ctx->m_State.pipeTime = 0;
  	m_ctx->m_State.pipeFmacWrite[0] = {};
-@@ -208,25 +268,105 @@ void CVpu::ExecuteMicroProgram(uint32 nAddress)
+@@ -208,25 +278,140 @@ void CVpu::ExecuteMicroProgram(uint32 nAddress)
  	assert(m_vuState != VU_STATE_RUNNING);
  	m_vuState = VU_STATE_RUNNING;
  	VuStateChanged(m_vuState);
+-	for(unsigned int i = 0; i < 100; i++)
 +#ifdef PLAY_SINGLE_THREAD
 +	uint32 puchiCiclos = 0;
 +#endif
- 	for(unsigned int i = 0; i < 100; i++)
++	unsigned int puchiTrozo = 0;
++	if((m_number == 1) && PuchiVu::g_activo)
++	{
++		//Entero con el traductor propio. Si no puede con él, o sale a medias, sigue Play! desde nPC
++		bool terminado = false;
++		uint32 ciclos = 0;
++		if(PuchiVu::Ejecuta(*m_ctx, m_microMem, m_microMemSize, nAddress, m_vif->GetTOP(), m_vif->GetITOP(), &terminado, ciclos) && terminado)
++		{
++			m_vuState = VU_STATE_READY;
++			VuStateChanged(m_vuState);
++		}
++		puchiTrozo = ciclos / 5000;
++#ifdef PLAY_SINGLE_THREAD
++		puchiCiclos += ciclos;
++#endif
++	}
++#ifdef PUCHI_EE_COMPARA
++	extern unsigned int g_puchiTrozosVu;
++	for(unsigned int i = puchiTrozo; (i < g_puchiTrozosVu) && (m_vuState == VU_STATE_RUNNING); i++)
++#else
++	for(unsigned int i = puchiTrozo; (i < 100) && (m_vuState == VU_STATE_RUNNING); i++)
++#endif
  	{
  		Execute(5000);
+-		if(m_vuState != VU_STATE_RUNNING) break;
 +#ifdef PLAY_SINGLE_THREAD
 +		puchiCiclos += 5000 - std::min<int>(m_ctx->m_State.cycleQuota, 5000);
 +#endif
- 		if(m_vuState != VU_STATE_RUNNING) break;
- 	}
++	}
 +#ifdef PLAY_SINGLE_THREAD
 +	if(puchiMedir) g_puchiMsVu1 += (emscripten_get_now() - puchiStart) * 16.0;
 +	if(m_number == 1)
@@ -3318,13 +3379,14 @@ index e21dc8b..8562d22 100644
 +		m_ctx->m_puchiSinBanderas = sinBanderas;
 +		m_ctx->m_puchiSinEstado = sinEstado;
 +		m_ctx->m_executor->ClearActiveBlocksInRange(0, m_microMemSize, false);
-+	}
+ 	}
  }
  
  void CVpu::InvalidateMicroProgram()
  {
 +	m_puchiRevisarBanderas = true;
 +	m_puchiMicroGrabada = false;
++	if(m_number == 1) PuchiVu::Cambia();
  	m_ctx->m_executor->ClearActiveBlocksInRange(0, (m_number == 0) ? PS2::MICROMEM0SIZE : PS2::MICROMEM1SIZE, false);
  }
  
@@ -3332,11 +3394,25 @@ index e21dc8b..8562d22 100644
  {
 +	m_puchiRevisarBanderas = true;
 +	m_puchiMicroGrabada = false;
++	if(m_number == 1) PuchiVu::Cambia();
  	m_ctx->m_executor->ClearActiveBlocksInRange(start, end, false);
  }
  
++#ifdef PUCHI_EE_COMPARA
++//Solo en el banco: las patadas se apuntan y no llegan a la GS
++void (*g_puchiPatada)(uint32, const uint8*) = nullptr;
++unsigned int g_puchiTrozosVu = 100;
++#endif
++
  void CVpu::ProcessXgKick(uint32 address)
  {
++#ifdef PUCHI_EE_COMPARA
++	if(g_puchiPatada)
++	{
++		g_puchiPatada(address, m_vuMem);
++		return;
++	}
++#endif
 +#ifdef PLAY_SINGLE_THREAD
 +	//Una vez de cada 16, por 16 (v0.65.0)
 +	static uint32 puchiVez = 0;
@@ -3446,7 +3522,7 @@ index 052b681..ad4a95f 100644
  protected:
  	void CompileRange(CMipsJitter*) override;
 diff --git a/Source/ee/VuExecutor.cpp b/Source/ee/VuExecutor.cpp
-index 72e80fc..c99b783 100644
+index 72e80fc..629837f 100644
 --- a/Source/ee/VuExecutor.cpp
 +++ b/Source/ee/VuExecutor.cpp
 @@ -3,6 +3,9 @@
@@ -3459,7 +3535,23 @@ index 72e80fc..c99b783 100644
  // clang-format off
  const CVuExecutor::BLOCK_COMPILE_HINTS CVuExecutor::g_blockCompileHints[] =
  {
-@@ -43,13 +46,15 @@ BasicBlockPtr CVuExecutor::BlockFactory(CMIPS& context, uint32 begin, uint32 end
+@@ -21,6 +24,15 @@ void CVuExecutor::SetBlockNoClamping(BlockNoClampingSet blockNoClamping)
+ 	m_blockNoClamping = std::move(blockNoClamping);
+ }
+ 
++bool CVuExecutor::PuchiSinRecortar(const void* codigo, uint32 tamano) const
++{
++	if(m_blockNoClamping.empty()) return false;
++	auto xxHash = XXH3_128bits(codigo, tamano);
++	uint128 hash;
++	memcpy(&hash, &xxHash, sizeof(xxHash));
++	return m_blockNoClamping.count(std::make_pair(hash, tamano)) != 0;
++}
++
+ void CVuExecutor::Reset()
+ {
+ 	m_cachedBlocks.clear();
+@@ -43,13 +55,15 @@ BasicBlockPtr CVuExecutor::BlockFactory(CMIPS& context, uint32 begin, uint32 end
  	memcpy(&hash, &xxHash, sizeof(xxHash));
  	static_assert(sizeof(hash) == sizeof(xxHash));
  	auto blockKey = std::make_pair(hash, blockSizeByte);
@@ -3477,7 +3569,7 @@ index 72e80fc..c99b783 100644
  		//Check if we have a block that has the same contents and the same range.
  		for(auto blockIterator = beginBlockIterator; blockIterator != endBlockIterator; blockIterator++)
  		{
-@@ -64,12 +69,17 @@ BasicBlockPtr CVuExecutor::BlockFactory(CMIPS& context, uint32 begin, uint32 end
+@@ -64,12 +78,17 @@ BasicBlockPtr CVuExecutor::BlockFactory(CMIPS& context, uint32 begin, uint32 end
  		{
  			auto result = std::make_shared<CVuBasicBlock>(context, begin, end, m_blockCategory);
  			result->CopyFunctionFrom(beginBlockIterator->second);
@@ -3496,7 +3588,7 @@ index 72e80fc..c99b783 100644
  	auto result = std::make_shared<CVuBasicBlock>(context, begin, end, m_blockCategory);
  
  	auto blockCompileHintsIterator = std::find_if(std::begin(g_blockCompileHints), std::end(g_blockCompileHints),
-@@ -87,7 +97,7 @@ BasicBlockPtr CVuExecutor::BlockFactory(CMIPS& context, uint32 begin, uint32 end
+@@ -87,7 +106,7 @@ BasicBlockPtr CVuExecutor::BlockFactory(CMIPS& context, uint32 begin, uint32 end
  	result->Compile();
  	if(!hasBreakpoint)
  	{
@@ -3505,6 +3597,19 @@ index 72e80fc..c99b783 100644
  	}
  	return result;
  }
+diff --git a/Source/ee/VuExecutor.h b/Source/ee/VuExecutor.h
+index e2b43c9..612cfc3 100644
+--- a/Source/ee/VuExecutor.h
++++ b/Source/ee/VuExecutor.h
+@@ -13,6 +13,8 @@ public:
+ 	virtual ~CVuExecutor() = default;
+ 
+ 	void SetBlockNoClamping(BlockNoClampingSet);
++	//PuchiEmulator (v0.97.0): para el traductor propio, si este bloque va sin recortar infinitos (GameConfig.xml)
++	bool PuchiSinRecortar(const void* codigo, uint32 tamano) const;
+ 
+ 	void Reset() override;
+ 
 diff --git a/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp b/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp
 index 7eb9460..0dbbdda 100644
 --- a/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp

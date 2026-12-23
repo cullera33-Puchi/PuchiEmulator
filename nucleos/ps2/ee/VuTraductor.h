@@ -1,0 +1,30 @@
+//PuchiEmulator: traductor propio de la VU1 (v0.97.0). Play! traduce los microprogramas bloque a bloque, con los
+//registros en memoria y las tuberías (Q, P y banderas) resueltas mientras se ejecuta. Aquí cada microprograma es un
+//módulo de WebAssembly entero, con los registros en variables locales y los tiempos resueltos al traducir
+#pragma once
+#include <cstdint>
+
+class CMIPS;
+
+namespace PuchiVu
+{
+	struct Medidas
+	{
+		uint32_t unidades = 0;		//microprogramas traducidos
+		uint32_t programas = 0;		//ejecutados aquí
+		uint32_t dePlay = 0;		//los que hace Play!
+		uint32_t saltos = 0;		//salidas a destinos sin traducir de saltos por registro
+		uint32_t pares = 0;			//parejas de instrucciones traducidas
+		double kb = 0, ms = 0, msModulos = 0;
+	};
+	extern Medidas g_medidas;
+	extern bool g_activo;
+	extern bool g_exacto;	//para comparar con Play!: máximos y mínimos con su orden de los ceros
+	extern uint32_t g_tope;
+	//ha cambiado la memoria de microprogramas
+	void Cambia();
+	void Reinicia();
+	//Ejecuta el microprograma. Devuelve si lo ha hecho; si no, que lo haga Play! desde el principio
+	bool Ejecuta(CMIPS& ctx, const uint8_t* micro, uint32_t tamMicro, uint32_t pc, uint32_t top, uint32_t itop, bool* terminado, uint32_t& ciclos);
+	const char* PorQueNo(uint32_t pc);
+}

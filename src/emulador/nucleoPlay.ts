@@ -252,6 +252,9 @@ export class NucleoPlay implements NucleoMotor {
   /** El traductor propio (v0.96.0) y sus cuentas en la última medida */
   private traductor = false
   private traductorAntes: number[] = []
+  /** El traductor propio de la VU1 (v0.97.0) y sus cuentas en la última medida */
+  private traductorVu = false
+  private traductorVuAntes: number[] = []
   /**
    * Copiar lo dibujado a la memoria (v0.60.0): lo que cuesta y lo que tarda cada fotograma, para apagarlo
    * si por su culpa el juego no llega a su velocidad (ver VENTANA_DIBUJADO)
@@ -338,6 +341,27 @@ export class NucleoPlay implements NucleoMotor {
       trEntradas: Math.round(d(9) / f),
       trDePlay: Math.round(d(10) / f),
     }
+  }
+
+  /**
+   * El traductor propio de la VU1 (v0.97.0): microprogramas traducidos y lo que cuesta, los que hace por fotograma
+   * y los que se quedan en Play!, y las salidas a destinos de saltos por registro que aún no conocía.
+   */
+  private medidaTraductorVu(f: number): Record<string, number> {
+    const l = this.m._ps2_traductor
+    if (!this.traductorVu || !l) return {}
+    const ahora = Array.from({ length: 7 }, (_, i) => l(12 + i))
+    const d = (i: number) => ahora[i] - (this.traductorVuAntes[i] ?? 0)
+    const medida = {
+      vuNuevos: d(0),
+      vuMs: Math.round(d(4)),
+      vuKb: Math.round(ahora[3]),
+      vuPropios: Math.round(d(1) / f),
+      vuDePlay: Math.round(d(2) / f),
+      vuSaltos: Math.round(d(6) / f),
+    }
+    this.traductorVuAntes = ahora
+    return medida
   }
 
   /** Llamadas al sistema de la consola desde la última medida, por fotograma (v0.64.0). */
@@ -472,6 +496,7 @@ export class NucleoPlay implements NucleoMotor {
       // seguido sin volver al bucle de Play!
       ...this.llamadasSistema(f),
       ...this.medidaTraductor(f),
+      ...this.medidaTraductorVu(f),
       // Memoria del núcleo (v0.96.0): sin contar el código traducido, que es del navegador
       memMb: Math.round(this.m.HEAPU8.length / 1048576),
       // Lotes (v0.62.0): los hechos en esta medida, los bloques que hay en lotes y lo que han costado
@@ -555,6 +580,9 @@ export class NucleoPlay implements NucleoMotor {
     // Traductor propio del procesador principal (v0.96.0): con él, los lotes y las funciones en línea de Play! no se usan
     const traductor = opciones['play-traductor'] !== 'no' && typeof m._ps2_traductor === 'function'
     m._ps2_ajuste(20, traductor ? 1 : 0)
+    // Y el de los microprogramas de la geometría, la VU1 (v0.97.0)
+    const traductorVu = opciones['play-traductor-vu'] !== 'no' && typeof m._ps2_traductor === 'function'
+    m._ps2_ajuste(28, traductorVu ? 1 : 0)
     // Lotes del IOP y tabla común de los lotes, siempre apagados: los dos cerraban la app en el iPhone (v0.67.0,
     // y en pruebas de la v0.69.0 a la v0.72.0). Saltar las esperas del IOP que preguntan la hora (Manhunt 2)
     m._ps2_ajuste(7, 0)
@@ -566,6 +594,7 @@ export class NucleoPlay implements NucleoMotor {
     const n = new NucleoPlay(m, lienzo, opciones['play-filtro-gl'] !== 'no', hilos)
     n.dibujadoActivo = dibujado
     n.traductor = traductor
+    n.traductorVu = traductorVu
     return n
   }
 

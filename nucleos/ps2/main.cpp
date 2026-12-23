@@ -41,6 +41,7 @@
 #include "gs/GsPixelFormats.h"
 #include "StdStreamUtils.h"
 #include "EePuente.h"
+#include "VuTraductor.h"
 #ifdef PUCHI_GS_EXTERNAL
 #include <pthread.h>
 #include <unistd.h>
@@ -214,7 +215,10 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 	if(clave == 16) g_puchiBorrarProfundidad = valor != 0;
 	// Traductor propio del EE (v0.96.0, nucleos/ps2/ee): 20, activado; del 21 al 27, sus ajustes (EePuente.h).
 	// Antes de arrancar
-	if(clave >= 20 && clave < 30) PuchiEe::Ajusta(clave, valor);
+	if(clave >= 20 && clave < 28) PuchiEe::Ajusta(clave, valor);
+	// Traductor propio de la VU1 (v0.97.0, VuTraductor.h): los microprogramas de la geometría. Antes de arrancar.
+	// Con el redondeo también en la VU (3), los hace Play!
+	if(clave == 28) PuchiVu::g_activo = valor != 0;
 }
 
 // Traductor propio del EE, desde el arranque (v0.96.0): 0, regiones traducidas; 1, las que valen ahora; 2, las
@@ -224,6 +228,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 extern "C" EMSCRIPTEN_KEEPALIVE double ps2_traductor(int cual)
 {
 	const auto& m = PuchiEe::g_medidas;
+	const auto& v = PuchiVu::g_medidas;
 	switch(cual)
 	{
 	case 0: return m.regiones;
@@ -238,6 +243,15 @@ extern "C" EMSCRIPTEN_KEEPALIVE double ps2_traductor(int cual)
 	case 9: return static_cast<double>(m.deRegiones);
 	case 10: return static_cast<double>(m.dePlay);
 	case 11: return m.bloques;
+	// La VU1 (v0.97.0): microprogramas traducidos, ejecutados y los que ha hecho Play!, KB, ms de traducir (y, de
+	// ellos, de crear los módulos) y salidas a destinos que no conocía
+	case 12: return v.unidades;
+	case 13: return v.programas;
+	case 14: return v.dePlay;
+	case 15: return v.kb;
+	case 16: return v.ms;
+	case 17: return v.msModulos;
+	case 18: return v.saltos;
 	default: return 0;
 	}
 }

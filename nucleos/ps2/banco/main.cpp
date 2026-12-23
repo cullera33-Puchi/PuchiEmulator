@@ -95,6 +95,7 @@ extern bool g_puchiRedondeoCero;
 extern bool g_puchiEnLinea;
 extern bool g_puchiEsperasDos;
 #include "EeTraductor.h"
+#include "VuTraductor.h"
 extern std::atomic<uint32> g_puchiEntradasLote;
 extern double g_puchiMsVu1; extern double g_puchiMsXgKick; extern std::atomic<uint32> g_puchiCiclosVu1;
 extern "C" EMSCRIPTEN_KEEPALIVE double b_vu1(int k) { return k == 0 ? g_puchiMsVu1 : k == 1 ? g_puchiMsXgKick : double(g_puchiCiclosVu1.load()); }
@@ -110,7 +111,8 @@ EMSCRIPTEN_KEEPALIVE void b_ajuste(int k, int v)
 	if(k == 5) g_puchiLotes = v != 0;
 	if(k == 12) g_puchiEnLinea = v != 0;
 	if(k == 13) g_puchiEsperasDos = v != 0;
-	if(k >= 20 && k < 30) PuchiEe::Ajusta(k, v);
+	if(k >= 20 && k < 28) PuchiEe::Ajusta(k, v);
+	if(k == 28) PuchiVu::g_activo = v != 0;
 }
 EMSCRIPTEN_KEEPALIVE uint32 b_medida(int k)
 {
@@ -154,3 +156,4 @@ EMSCRIPTEN_KEEPALIVE void b_muestras(int n)
 	muestras.clear();
 }
 }
+#include "vu.inc"

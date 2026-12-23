@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.97.0",
+    "fecha": "23/12/2026",
+    "cambios": [
+      "PlayStation 2: la app traduce también la geometría de los juegos. En los más cargados de figuras debería notarse.",
+      "Si algún juego de PS2 falla o se ve mal, quita «Traducir la geometría» en Menú, Pantalla. Si sigue igual, quita también «Traducir el código del juego».",
+      "Prueba Los Simpson, Manhunt 2 y Half-Life, y mándame el registro de cada uno."
+    ]
+  },
+  {
     "version": "0.96.0",
     "fecha": "23/12/2026",
     "cambios": [

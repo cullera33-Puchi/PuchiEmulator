@@ -289,6 +289,21 @@ En `nucleos/ps2/ee`. El parche de Play! solo lo llama: `CEeExecutor::Execute` pa
 - Medido con el motor de Safari en Linux, en ms por cada tres fotogramas, con Play! y sus lotes y con el traductor: 15,3 y 3,8; 27,2 y 5,3; 14,1 y 5,4; 8,0 y 4,5. Crear una región cuesta de 0,4 a 1,3 ms, casi todo en compilar el módulo.
 - El guarda de `CSio2::ProcessCommand` con `PUCHI_EE_COMPARA` es solo del banco: las capturas no llevan el estado del SIO2.
 
+### Traductor propio de la VU1 (v0.97.0)
+
+En `nucleos/ps2/ee`, `VuTraductor.cpp` y `VuGenera.inc`, con el emisor del EE. La VU1 es la que calcula las figuras en 3D: el juego le manda microprogramas de hasta 2.048 parejas de instrucciones. El parche de Play! le pasa cada uno entero en `CVpu::ExecuteMicroProgram`; si no puede con él, o sale a medias, sigue Play!.
+
+- Cada microprograma es un módulo de WebAssembly con una función `(TOP, ITOP) -> estado`: todos los bloques que se alcanzan desde su principio, con sus bucles y condiciones dentro. Los registros que usa se leen al entrar, viven en variables locales y se guardan al salir.
+- Los tiempos se resuelven al traducir. En la consola, el resultado de una suma tarda cuatro ciclos, el de una división siete y las banderas otros cuatro, y los programas cuentan con ello. Play! lo lleva mientras se ejecuta; aquí, el estado de las tuberías a la entrada de cada bloque es parte de su nombre (un bloque al que se llega con dos estados distintos sale dos veces), y cada lectura va directa al valor que toca.
+- Las banderas solo se calculan en las parejas cuyo resultado va a leer alguien. Los recortes de infinitos se quitan donde se sabe que el valor es finito, y siguen los bloques sin recortar de `GameConfig.xml` (`CVuExecutor::PuchiSinRecortar`).
+- Saltos por registro (`JR` y `JALR`): las vueltas de `BAL` se siguen al traducir. Un destino que no se conoce sale del módulo y se apunta; a las 48 salidas (`g_tope`), el microprograma se traduce otra vez con esos destinos dentro.
+- La memoria de microprogramas se compara con la de cada traducción guardada, así que un juego que carga los mismos una y otra vez no los vuelve a traducir. Tope de 12 MB de módulos; al pasarlo se vacía todo. Un microprograma que cambia en cada uso (64 traducciones con menos de 8 usos cada una) se queda en Play!.
+- Con «Redondear también la geometría» no se usa: ese redondeo solo lo hace Play!. La VU0 en modo micro, tampoco.
+- Fallo de Play! encontrado al compararlos: las operaciones de la EFU con un solo operando (`ESQRT`, `ESIN`, `ERSQRT`, `ERCPR` y `EEXP`) no esperaban a la anterior y perdían su resultado (`ReflOpAffWrPRdFsf`).
+- `ps2_ajuste(28, …)` lo activa, antes de arrancar. `ps2_traductor`: 12, microprogramas traducidos; 13, ejecutados aquí; 14, los que hace Play!; 15, KB; 16 y 17, ms de traducir y, de ellos, los de crear el módulo; 18, saltos a destinos sin traducir.
+- Banco: `nucleos/ps2/banco/vu.cjs`. `azar` genera microprogramas, los ejecuta con Play! y con el traductor y compara registros, memoria, tuberías y envíos a la GS; el que no coincide se reduce al mínimo. Unos 35.000 programas: quedan 1 o 2 distintos por cada 1.000, los revisados por lo que Play! no hace (banderas MAC tras una espera entre bloques, `OPMULA` sin banderas y la dirección de `JALR` sin recortar) o por el contenido de un NaN; en un 1 %, el módulo de Play! no es válido y no se compara. Con `puchi_vu1` de una captura, repite los microprogramas del juego.
+- Medido con las cinco capturas y el motor de Safari en Linux, sin contar los números desnormalizados, que en este ordenador van mucho más lentos que en el iPhone: de 2,9 a 4,7 veces más rápido que Play!. Los 6.469 programas comparados dan lo mismo. Traducir todos los de una captura cuesta de 18 a 39 ms.
+
 ## GameCube (v0.81.0)
 
 Dolphin (https://github.com/dolphin-emu/dolphin, commit `2a1bcd932f370a4f315ea4599426a4bc6c4a5661`, GPLv2+), compilado con `nucleos/compilar_gc.sh` (Emscripten 4.0.10, CMake y Ninja) en `public/nucleos/dolphin.js` y `dolphin.wasm` (unos 8,5 MB). No es un núcleo de libretro: su envoltura es `nucleos/gc/main.cpp` (funciones `gc_*`, enlazada como arnés con `PUCHI_ARNES_DIR`) y el adaptador de la app, `src/emulador/nucleoDolphin.ts`.

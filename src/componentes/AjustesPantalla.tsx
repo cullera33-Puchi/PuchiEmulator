@@ -327,6 +327,15 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
               <Interruptor etiqueta={juego ? 'Traducir el código del juego' : 'PS2: traducir el código del juego'} activo={a.traductorPs2 !== false} alCambiar={(v) => cambiar({ traductorPs2: v })} />
             </div>
             <div className="separador" />
+            {!(a.redondeoPs2 !== false && a.redondeoVuPs2 === true) && (
+              <>
+                <div className="fila justify-between">
+                  <span>{juego ? 'Traducir la geometría' : 'PS2: traducir la geometría'}</span>
+                  <Interruptor etiqueta={juego ? 'Traducir la geometría' : 'PS2: traducir la geometría'} activo={a.traductorVuPs2 !== false} alCambiar={(v) => cambiar({ traductorVuPs2: v })} />
+                </div>
+                <div className="separador" />
+              </>
+            )}
             {a.traductorPs2 === false && (
               <>
                 <div className="fila justify-between">
@@ -492,7 +501,7 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
         {verPsx && ' Resolución de PlayStation: la consola solo sabe dibujar al doble las escenas en 3D (el 2D, los menús y los vídeos no cambian). x2 se ve más fina, pero en el iPhone pierde imágenes: llevar a la pantalla una imagen tan grande cuesta. De x1,25 a x1,75, la consola dibuja a x2 y la imagen se reduce antes, más ligera que x2 y más fina que x1. Si el juego da tirones, baja un escalón. Dentro de un juego, se aplica al cerrar el menú: el juego se vuelve a abrir solo y sigue en el mismo punto.'}
         {verGc && ' Resolución de GameCube: x1 es la de la consola (640 x 480). x2 y x3 se ven más finas, pero la tarjeta gráfica trabaja de cuatro a nueve veces más; si el juego da tirones, vuelve a x1. Dentro de un juego, se aplica al cerrar el menú: el juego se vuelve a abrir solo y sigue en el mismo punto.'}
         {verPs2 &&
-          ' PlayStation 2 (en pruebas): «Redondear como la consola» hace las cuentas con decimales como la PS2; sin él, algunos juegos atraviesan paredes o suelos. «Redondear también la geometría» lo aplica a las figuras en 3D: prueba para sombras y polígonos que salen estirados, y puede frenar algo. «Dos hilos» hace el dibujo a la vez que el resto de la consola, en otro hilo del iPhone: los juegos más cargados van más fluidos; quítalo si un juego va peor o falla. «Saltar dibujos repetidos» no manda a la tarjeta gráfica lo que ya tiene puesto: va más fluido; quítalo si algo se ve mal. «Copiar lo dibujado» pasa a la memoria de la consola lo que el juego dibuja para usarlo después como imagen (sombras, reflejos, efectos): sin él, salen negros o con rayas; si un juego va lento con él, se apaga solo. Dentro de un juego, se aplica al cerrar el menú: el juego se vuelve a abrir solo y sigue en el mismo punto.'}
+          ' PlayStation 2 (en pruebas): «Redondear como la consola» hace las cuentas con decimales como la PS2; sin él, algunos juegos atraviesan paredes o suelos. «Redondear también la geometría» lo aplica a las figuras en 3D: prueba para sombras y polígonos que salen estirados, y puede frenar algo. «Dos hilos» hace el dibujo a la vez que el resto de la consola, en otro hilo del iPhone: los juegos más cargados van más fluidos; quítalo si un juego va peor o falla. «Traducir el código del juego» y «Traducir la geometría»: los dos programas de cada juego, el general y el de las figuras en 3D, los traduce la app en lugar del emulador, y van varias veces más rápido; si un juego falla o se ve mal, quita primero uno y después el otro. «Saltar dibujos repetidos» no manda a la tarjeta gráfica lo que ya tiene puesto: va más fluido; quítalo si algo se ve mal. «Copiar lo dibujado» pasa a la memoria de la consola lo que el juego dibuja para usarlo después como imagen (sombras, reflejos, efectos): sin él, salen negros o con rayas; si un juego va lento con él, se apaga solo. Dentro de un juego, se aplica al cerrar el menú: el juego se vuelve a abrir solo y sigue en el mismo punto.'}
         {verDS && ' Pantallas de DS: «Libro» es para los juegos que se juegan con la consola de lado (Hotel Dusk, Last Window, Brain Training): gira el iPhone y elige el lado de la táctil como en el juego. En «Grande y pequeña», arrastra la miniatura para moverla y tócala para cambiar cuál va grande. «Lado a lado» se ve mejor con el iPhone en horizontal.'}
         {' Filtro «Consola»: la rejilla de la pantalla LCD en las portátiles y las líneas de la tele en las de sobremesa.'}
         {' Ahorrar batería: el juego va a su velocidad, pero la imagen se actualiza 30 veces por segundo en lugar de 60. Se ve algo menos fluido y el iPhone dibuja la mitad de veces; la emulación cuesta lo mismo.'}

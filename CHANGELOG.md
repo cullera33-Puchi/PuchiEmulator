@@ -1,5 +1,17 @@
 # Cambios
 
+## 0.97.0 (23/12/2026)
+
+PlayStation 2 con un traductor propio de la VU1, la unidad que calcula las figuras en 3D. Es la segunda parte de lo que pidió el usuario con el traductor de la v0.96.0: en los juegos cargados, la VU1 era ya lo que más pesaba del procesador.
+
+- Cada programa de geometría del juego se traduce entero a un módulo de WebAssembly, con los registros en variables locales y los tiempos de la consola resueltos al traducir. Play! lo hacía bloque a bloque y llevaba los tiempos mientras jugabas. Detalle en `nucleos/README.md`.
+- Con capturas de cuatro juegos y el motor de Safari en Linux, la geometría va entre 2,9 y 4,7 veces más rápido que con Play!. Traducir toda la de una escena cuesta menos de 40 ms, una sola vez.
+- Los resultados son los mismos: 6.469 programas grabados de juegos dan igual los registros, la memoria y lo que se envía a la parte gráfica. Con unos 35.000 programas al azar, las diferencias que quedan y se han revisado son cosas que Play! no hace o el contenido de números no válidos.
+- Interruptor por juego en Pantalla, «Traducir la geometría», activado. Con «Redondear también la geometría» no se usa, porque ese redondeo solo lo hace Play!.
+- Arreglado un fallo de Play!: cinco operaciones de la VU1 (raíz, seno, exponencial e inversos) no esperaban a la anterior y perdían su resultado.
+- Registro: `vuNuevos`, `vuMs` y `vuKb`, lo que se traduce en cada medida y lo que cuesta; `vuPropios` y `vuDePlay`, los programas que hace cada uno; `vuSaltos`.
+- Banco de pruebas de la VU1 en `nucleos/ps2/banco/vu.cjs`, sin datos de ningún juego.
+
 ## 0.96.0 (23/12/2026)
 
 PlayStation 2 con un traductor propio del procesador principal, pedido por el usuario («aquí sí que nos tenemos que lucir»). Hasta ahora, el código de los juegos lo traducía Play!, bloque a bloque; ahora lo traduce la app, por funciones y bucles enteros.

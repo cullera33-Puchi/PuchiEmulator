@@ -504,7 +504,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
         // preparado), cargar el juego y su partida, y el estado donde se dejó
         // «Menos retraso» del sonido (v0.50.2), antes de que se cree el canal del sonido del hilo
         altavoz.ponerMenosRetraso(ajustesRef.current.sonidoRapido !== false)
-        juegoAbierto({ sistema: juego.sistema, hilos: creada.hilosNucleo, ...(juego.sistema === 'ps2' ? { traductor: c.traductorPs2 !== false } : {}) })
+        juegoAbierto({ sistema: juego.sistema, hilos: creada.hilosNucleo, ...(juego.sistema === 'ps2' ? { traductor: c.traductorPs2 !== false, traductorVu: c.traductorVuPs2 !== false } : {}) })
         registrar('info', 'Juego abierto', {
           sistema: juego.sistema,
           reanudar,

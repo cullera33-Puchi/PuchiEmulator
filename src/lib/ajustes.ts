@@ -135,6 +135,11 @@ export interface Ajustes {
    */
   traductorPs2: boolean
   /**
+   * PlayStation 2 (v0.97.0): traducir los microprogramas de la geometría (la VU1) con el traductor propio
+   * (nucleos/ps2/ee/VuTraductor.cpp). Sin él, los traduce Play!. Al volver a abrir el juego
+   */
+  traductorVuPs2: boolean
+  /**
    * PlayStation 2 (v0.69.0): dar por pasado el resto de la porción del IOP cuando un hilo pregunta la hora sin
    * parar (Manhunt 2). Al volver a abrir el juego
    */
@@ -303,6 +308,7 @@ export const POR_DEFECTO: Ajustes = {
   dibujadoPs2: true,
   lotesPs2: true,
   traductorPs2: true,
+  traductorVuPs2: true,
   esperasIopPs2: true,
   enLineaPs2: true,
   esperasEePs2: true,
