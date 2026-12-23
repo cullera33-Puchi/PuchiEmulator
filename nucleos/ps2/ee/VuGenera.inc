@@ -1462,6 +1462,8 @@
 			c.O(W_SHL);
 			c.I(PS2::VUMEM1SIZE - 16);
 			c.O(W_Y);
+			c.I(Mem());
+			c.O(W_SUMA);
 		}
 		static u32 Mem() { return static_cast<u32>(reinterpret_cast<uintptr_t>(g_ctx->m_vuMem)); }
 
@@ -1660,7 +1662,7 @@
 			}
 			case O_LQ:
 				Dir(o.sa, o.imm);
-				c.MV(V_load, Mem());
+				c.MV(V_load, 0);
 				PonV(o.d, o.dest, vivos);
 				break;
 			case O_SQ:
@@ -1669,7 +1671,7 @@
 				if(o.dest == 0xF)
 				{
 					LeeV(o.a);
-					c.MV(V_store, Mem());
+					c.MV(V_store, 0);
 					break;
 				}
 				const u32 x = LocalS(static_cast<s16>(S_LIBRE + extraS));
@@ -1677,7 +1679,7 @@
 				auto carril = [&](u32 op, u8 k, u32 desp) {
 					c.Lee(x);
 					LeeV(o.a);
-					c.MV(op, Mem() + desp);
+					c.MV(op, desp);
 					c.O(k);
 				};
 				u8 falta = o.dest;
@@ -1689,7 +1691,7 @@
 			}
 			case O_ILW:
 				Dir(o.sa, o.imm);
-				c.M(W_L32, Mem() + o.n);
+				c.M(W_L32, o.n);
 				c.Pon(LocalS(o.sd));
 				break;
 			case O_ISW:
@@ -1704,7 +1706,7 @@
 					LeeS(o.sb);
 					c.I(0xFFFF);
 					c.O(W_Y);
-					c.M(W_E32, Mem() + k * 4);
+					c.M(W_E32, k * 4);
 				}
 				break;
 			}
@@ -2135,12 +2137,13 @@
 			c.O(W_FIN);
 			const Vivo sale = AlSalir();
 			for(s16 v = 1; v < V_REC; v++)
-				if((escritosV >> v) & 1) { c.I(0); c.Lee(LocalV(v)); c.MV(V_store, DirV(v)); }
+				if((escritosV >> v) & 1) { c.I(Codigo::Alta(DirV(v))); c.Lee(LocalV(v)); c.MV(V_store, Codigo::Baja(DirV(v))); }
 			for(s16 s = 1; s < S_LIBRE; s++)
-				if((escritosS >> s) & 1 && (sale.s >> s) & 1 && DirS(s)) { c.I(0); c.Lee(LocalS(s)); c.M(EsF32(s) ? W_EF32 : W_E32, DirS(s)); }
-			c.I(0);
+				if((escritosS >> s) & 1 && (sale.s >> s) & 1 && DirS(s)) { c.I(Codigo::Alta(DirS(s))); c.Lee(LocalS(s)); c.M(EsF32(s) ? W_EF32 : W_E32, Codigo::Baja(DirS(s))); }
+			const u32 queda = static_cast<u32>(reinterpret_cast<uintptr_t>(&g_queda));
+			c.I(Codigo::Alta(queda));
 			c.Lee(L_CUENTA);
-			c.M(W_E32, static_cast<u32>(reinterpret_cast<uintptr_t>(&g_queda)));
+			c.M(W_E32, Codigo::Baja(queda));
 			c.Lee(L_SIG);
 			c.O(W_FIN);
 

@@ -1,5 +1,24 @@
 # Cambios
 
+## 0.101.0 (23/12/2026)
+
+Disposición en horizontal aprovechando los bordes en todas las consolas (petición del usuario, a partir de una captura de la PSP), menos trabajo del procesador en cuatro consolas y primer paso para los packs de texturas de PlayStation.
+
+En horizontal, sin mando
+- La app sabe a qué lado queda la isla del iPhone. En el otro lado, los controles llegan casi al borde de la pantalla; en el suyo, la cruceta y los botones la rodean por debajo.
+- Con eso, L, R, las herramientas, el menú, Select y Start quedan fuera de la imagen en todas las consolas, y la cruceta y los botones también en casi todas. En Game Boy Advance, la cruceta tapaba 57 puntos de la imagen y ahora 11 como mucho. En PSP, la mitad que antes.
+- Select y Start, rectos, debajo de la cruceta y de los botones.
+- Nintendo 3DS con «Grande y pequeña»: L, R, el menú y las herramientas van en la franja libre de arriba; antes tapaban la imagen. Con «Solo una», a los lados.
+- Comprobado con las tres medidas de botones, los mandos para juegos de rol, de seis botones y de recreativa, las disposiciones de DS y 3DS, y «Girar la pantalla»: nada se pisa y nada queda debajo de la isla. En vertical no cambia nada. Los botones que hayas movido a mano se quedan donde los dejaste.
+
+Menos trabajo del procesador
+- El ahorro de la v0.100.0 en GameCube (direcciones cortas en el código traducido) llega a PlayStation, PlayStation 2, PSP y Dreamcast. En GameCube se probó a llevarlo a todos los accesos a la memoria y no ahorra nada (58,6 millones de instrucciones por campo de carrera frente a 58,7, contadas sin las comprobaciones de límites), así que se queda como estaba.
+- El resultado es el mismo: programas al azar comparados con el intérprete de cada consola, y capturas y estados de juegos con la misma memoria.
+- Contado con el motor de Safari para ARM y una captura de Tales of the Abyss, el procesador de PlayStation 2 ejecuta un 6 % menos de instrucciones. En las demás consolas no está medido: en un ordenador no se nota, porque el coste es propio del procesador del iPhone.
+
+PlayStation, texturas en HD
+- La app aún no dibuja los packs de DuckStation. En la biblioteca de PlayStation, «Texturas en HD» mira un pack (.rar, .7z o .zip) sin copiarlo y dice qué lleva, para copiarlo en el chat y ajustar la app a él. No toca el juego ni su partida.
+
 ## 0.100.0 (23/12/2026)
 
 Packs de texturas de PSP en .rar y .7z, y el botón a la vista (petición del usuario). Menos trabajo del procesador en GameCube, en el juego y en el dibujo.

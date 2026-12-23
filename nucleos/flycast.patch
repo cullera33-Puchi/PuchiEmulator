@@ -1082,10 +1082,10 @@ index 0000000..f3da7dc
 +}
 diff --git a/core/rec-wasm/rec_wasm.cpp b/core/rec-wasm/rec_wasm.cpp
 new file mode 100644
-index 0000000..52ae7ae
+index 0000000..99bee19
 --- /dev/null
 +++ b/core/rec-wasm/rec_wasm.cpp
-@@ -0,0 +1,1552 @@
+@@ -0,0 +1,1558 @@
 +// PuchiEmulator: traductor del SH-4 a WebAssembly (GPLv2, como Flycast)
 +//
 +// - Lo frío lo hace el intérprete de Flycast. Cuando un bloque se repite, se traduce una región: ese
@@ -1504,7 +1504,13 @@ index 0000000..52ae7ae
 +	void i32(u32 v) { op(0x41); s((s32)v); }
 +	void i64(s64 v) { op(0x42); s(v); }
 +	void f32(u32 bits) { op(0x43); for (int i = 0; i < 4; i++) b.push_back(bits >> (8 * i)); }
-+	void mem(u8 o, u32 alin, u32 off) { op(o); u(alin); u(off); }
++	// El motor de Safari paga aparte, en cada acceso, un desplazamiento que no cabe en la instrucción de ARM: en las
++	// lecturas, lo alto se suma a la dirección (una constante que comparten todos los accesos de la función); en las
++	// escrituras, lo hacen `alta` y `baja` antes del valor
++	void mem(u8 o, u32 alin, u32 off) { if (o < 0x36) off = cerca(off); op(o); u(alin); u(off); }
++	static u32 alta(u32 dir) { return dir & ~0xFFFu; }
++	static u32 baja(u32 dir) { return dir & 0xFFF; }
++	u32 cerca(u32 dir) { if (dir < 0x1000) return dir; i32(alta(dir)); op(0x6A); return baja(dir); }
 +	void simd(u32 o) { op(0xFD); u(o); }
 +	void bloque(const Codigo& c) { u(c.b.size()); b.insert(b.end(), c.b.begin(), c.b.end()); }
 +};
@@ -1683,7 +1689,7 @@ index 0000000..52ae7ae
 +	}
 +
 +	void cargarReg(Codigo& d, u32 r) { d.i32(0); d.mem(esF(r) ? LF32 : L32, 2, dirReg(r)); d.op(LSET, loc[r]); }
-+	void guardarReg(Codigo& d, u32 r) { d.i32(0); d.op(LGET, loc[r]); d.mem(esF(r) ? EF32 : E32, 2, dirReg(r)); }
++	void guardarReg(Codigo& d, u32 r) { d.i32(Codigo::alta(dirReg(r))); d.op(LGET, loc[r]); d.mem(esF(r) ? EF32 : E32, 2, Codigo::baja(dirReg(r))); }
 +	void guardar(Codigo& d, u32 desde = 0, u32 hasta = sh4_reg_count - 1)
 +	{
 +		for (u32 r = desde; r <= hasta; r++)
@@ -1694,7 +1700,7 @@ index 0000000..52ae7ae
 +		for (u32 r = desde; r <= hasta; r++)
 +			if (usados[r] && !soloLocal(r)) cargarReg(d, r);
 +	}
-+	void guardarCiclos() { c.i32(0); c.op(LGET, lCiclos); c.mem(E32, 2, dirCtx(offsetof(Sh4Context, cycle_counter))); }
++	void guardarCiclos() { c.i32(Codigo::alta(dirCtx(offsetof(Sh4Context, cycle_counter)))); c.op(LGET, lCiclos); c.mem(E32, 2, Codigo::baja(dirCtx(offsetof(Sh4Context, cycle_counter)))); }
 +
 +	// Valor de un registro o constante, como entero o como coma flotante
 +	void gi(const shil_param& p, int i = 0)
@@ -1713,18 +1719,18 @@ index 0000000..52ae7ae
 +	}
 +	void gd(const shil_param& p, int i = 0) { gf(p, i); c.op(0xBB); }
 +	// Antes y después de calcular el valor que se guarda
-+	void ini(const shil_param& p, int i = 0) { if (!enLocal(p._reg + i)) c.i32(0); }
++	void ini(const shil_param& p, int i = 0) { if (!enLocal(p._reg + i)) c.i32(Codigo::alta(dirReg(p._reg + i))); }
 +	void si(const shil_param& p, int i = 0)
 +	{
 +		const u32 r = p._reg + i;
 +		if (enLocal(r)) { if (esF(r)) c.op(0xBE); c.op(LSET, loc[r]); }
-+		else c.mem(E32, 2, dirReg(r));
++		else c.mem(E32, 2, Codigo::baja(dirReg(r)));
 +	}
 +	void sf(const shil_param& p, int i = 0)
 +	{
 +		const u32 r = p._reg + i;
 +		if (enLocal(r)) { if (!esF(r)) c.op(0xBC); c.op(LSET, loc[r]); }
-+		else c.mem(EF32, 2, dirReg(r));
++		else c.mem(EF32, 2, Codigo::baja(dirReg(r)));
 +	}
 +
 +	// ---- Memoria ----
@@ -1737,7 +1743,7 @@ index 0000000..52ae7ae
 +		if (!o.rs3.is_null()) { gi(o.rs3); c.op(ADD); }
 +	}
 +	void enRam() { c.op(LGET, lA); c.i32(0x1C000000); c.op(AND); c.i32(0x0C000000); }
-+	void posRam() { c.op(LGET, lA); c.i32(RAM_MASK); c.op(AND); }
++	void posRam() { c.op(LGET, lA); c.i32(RAM_MASK); c.op(AND); c.i32(baseRam()); c.op(ADD); }
 +	static bool dirDirecta(const shil_opcode& o, u32& a)	// dirección conocida
 +	{
 +		if (!o.rs1.is_imm() || o.rs3.is_reg()) return false;
@@ -1764,7 +1770,7 @@ index 0000000..52ae7ae
 +			{
 +				ini(o.rd, i);
 +				if (ram) { c.i32(0); c.mem(LF32, 2, baseRam() + (fija & RAM_MASK) + 4 * i); }
-+				else { posRam(); c.mem(LF32, 2, baseRam() + 4 * i); }
++				else { posRam(); c.mem(LF32, 2, 4 * i); }
 +				sf(o.rd, i);
 +			}
 +			if (!ram)
@@ -1796,7 +1802,7 @@ index 0000000..52ae7ae
 +			direccion(o); c.op(LSET, lA);
 +			enRam(); c.op(EQ);
 +			c.op(SI, f ? F32 : I32);
-+			posRam(); c.mem(f ? LF32 : cargas[o.size], 0, baseRam());
++			posRam(); c.mem(f ? LF32 : cargas[o.size], 0, 0);
 +			c.op(SINO);
 +			// Leer un registro del hardware o la memoria de vídeo es lento también en la consola: sin
 +			// contarlo, un bucle que espera a un registro da miles de vueltas de más
@@ -1809,17 +1815,17 @@ index 0000000..52ae7ae
 +		if (f) sf(o.rd); else si(o.rd);
 +	}
 +
-+	void valorA(const shil_opcode& o, u32 base)	// en la pila: la posición. Guarda el valor
++	void valorA(const shil_opcode& o)	// en la pila: la posición en la memoria del núcleo. Guarda el valor
 +	{
 +		if (o.size == 8)
 +		{
 +			c.op(LTEE, lI);
-+			gf(o.rs2, 0); c.mem(EF32, 2, base);
++			gf(o.rs2, 0); c.mem(EF32, 2, 0);
 +			c.op(LGET, lI);
-+			gf(o.rs2, 1); c.mem(EF32, 2, base + 4);
++			gf(o.rs2, 1); c.mem(EF32, 2, 4);
 +		}
-+		else if (o.size == 4 && o.rs2.is_reg() && enLocal(o.rs2._reg) && esF(o.rs2._reg)) { gf(o.rs2); c.mem(EF32, 2, base); }
-+		else { gi(o.rs2); c.mem(o.size == 4 ? E32 : o.size == 2 ? E16 : E8, 0, base); }
++		else if (o.size == 4 && o.rs2.is_reg() && enLocal(o.rs2._reg) && esF(o.rs2._reg)) { gf(o.rs2); c.mem(EF32, 2, 0); }
++		else { gi(o.rs2); c.mem(o.size == 4 ? E32 : o.size == 2 ? E16 : E8, 0, 0); }
 +	}
 +
 +	void escribirLento(const shil_opcode& o)
@@ -1846,15 +1852,15 @@ index 0000000..52ae7ae
 +		c.op(OR); c.op(EQZ);
 +		c.op(SI, VACIO);
 +		posRam();
-+		valorA(o, baseRam());
++		valorA(o);
 +		c.op(SINO);
 +		if (o.size >= 4)
 +		{
 +			// Colas de escritura: por ellas van los vértices
 +			c.op(LGET, lA); c.i32(26); c.op(SHR_U); c.i32(0x38); c.op(EQ);
 +			c.op(SI, VACIO);
-+			c.op(LGET, lA); c.i32(0x3F); c.op(AND);
-+			valorA(o, dirCtx(offsetof(Sh4Context, sq_buffer)));
++			c.op(LGET, lA); c.i32(0x3F); c.op(AND); c.i32(dirCtx(offsetof(Sh4Context, sq_buffer))); c.op(ADD);
++			valorA(o);
 +			c.op(SINO);
 +			escribirLento(o);
 +			c.op(FIN);
@@ -1893,7 +1899,7 @@ index 0000000..52ae7ae
 +			for (int i = 0; i < 4; i++)
 +			{
 +				gd(o.rs1, i); c.simd(0x14);			// f64x2.splat
-+				c.i32(0); c.simd(0x5D); c.u(3); c.u(xf + i * 16 + mitad * 8);	// v128.load64_zero
++				c.i32(Codigo::alta(xf + i * 16 + mitad * 8)); c.simd(0x5D); c.u(3); c.u(Codigo::baja(xf + i * 16 + mitad * 8));	// v128.load64_zero
 +				c.simd(0x5F);						// f64x2.promote_low_f32x4
 +				c.simd(0xF2);						// f64x2.mul
 +				if (i > 0) c.simd(0xF0);			// f64x2.add
@@ -1916,7 +1922,7 @@ index 0000000..52ae7ae
 +	void abrir(u8 o, u8 t = VACIO) { c.op(o, t); hondo++; }
 +	void cerrar() { c.op(FIN); hondo--; }
 +
-+	void fijarPc(u32 pc) { c.i32(0); c.i32(pc); c.mem(E32, 2, dirCtx(offsetof(Sh4Context, pc))); }
++	void fijarPc(u32 pc) { c.i32(Codigo::alta(dirCtx(offsetof(Sh4Context, pc)))); c.i32(pc); c.mem(E32, 2, Codigo::baja(dirCtx(offsetof(Sh4Context, pc)))); }
 +
 +	int destino(u32 pc) const
 +	{
@@ -2039,7 +2045,7 @@ index 0000000..52ae7ae
 +		for (int i = 0; i < 16; i++)
 +		{
 +			c.i32(0); c.mem(LF32, 2, dirReg(reg_xf_0 + i)); c.op(LSET, lF);
-+			c.i32(0); c.op(LGET, loc[reg_fr_0 + i]); c.mem(EF32, 2, dirReg(reg_xf_0 + i));
++			c.i32(Codigo::alta(dirReg(reg_xf_0 + i))); c.op(LGET, loc[reg_fr_0 + i]); c.mem(EF32, 2, Codigo::baja(dirReg(reg_xf_0 + i)));
 +			c.op(LGET, lF); c.op(LSET, loc[reg_fr_0 + i]);
 +		}
 +		break;
@@ -2258,7 +2264,7 @@ index 0000000..52ae7ae
 +		c.i32(1); c.op(LSET, lSalida);
 +		[[fallthrough]];
 +	default:
-+		c.i32(0); c.op(LGET, loc[reg_pc_dyn]); c.mem(E32, 2, dirCtx(offsetof(Sh4Context, pc)));
++		c.i32(Codigo::alta(dirCtx(offsetof(Sh4Context, pc)))); c.op(LGET, loc[reg_pc_dyn]); c.mem(E32, 2, Codigo::baja(dirCtx(offsetof(Sh4Context, pc))));
 +		br(BR, 0);
 +		break;
 +	}
@@ -2292,12 +2298,12 @@ index 0000000..52ae7ae
 +	c.i32(0); c.mem(L32, 2, dirCtx(offsetof(Sh4Context, interrupt_pend))); c.op(OR);
 +	c.i32(0); c.mem(L32, 2, (u32)(uintptr_t)&forzado); c.op(OR);
 +	abrir(SI);
-+	c.i32(0);
++	c.i32(Codigo::alta(dirCtx(offsetof(Sh4Context, pc))));
 +	c.op(LGET, 0); c.i32(2); c.op(SHL); c.mem(L32, 2, (u32)(uintptr_t)r->pcs.data());
-+	c.mem(E32, 2, dirCtx(offsetof(Sh4Context, pc)));
++	c.mem(E32, 2, Codigo::baja(dirCtx(offsetof(Sh4Context, pc))));
 +	br(BR, 0);
 +	cerrar();
-+	c.i32(0); c.op(LGET, lI); c.mem(E32, 2, dirCtx(offsetof(Sh4Context, sh4_sched_next)));
++	c.i32(Codigo::alta(dirCtx(offsetof(Sh4Context, sh4_sched_next)))); c.op(LGET, lI); c.mem(E32, 2, Codigo::baja(dirCtx(offsetof(Sh4Context, sh4_sched_next))));
 +	c.op(LGET, lCiclos); c.i32(SH4_TIMESLICE); c.op(ADD); c.op(LSET, lCiclos);
 +	cerrar();
 +	c.op(LGET, 0); c.op(BRTABLE); c.u(n - 1);
@@ -2319,7 +2325,7 @@ index 0000000..52ae7ae
 +	f.i32(0); f.mem(L32, 2, dirCtx(offsetof(Sh4Context, cycle_counter))); f.op(LSET, lCiclos);
 +	f.b.insert(f.b.end(), c.b.begin(), c.b.end());
 +	guardar(f);
-+	f.i32(0); f.op(LGET, lCiclos); f.mem(E32, 2, dirCtx(offsetof(Sh4Context, cycle_counter)));
++	f.i32(Codigo::alta(dirCtx(offsetof(Sh4Context, cycle_counter)))); f.op(LGET, lCiclos); f.mem(E32, 2, Codigo::baja(dirCtx(offsetof(Sh4Context, cycle_counter))));
 +	f.op(LGET, lSalida);
 +	f.op(FIN);
 +	return f;

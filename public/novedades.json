@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.101.0",
+    "fecha": "23/12/2026",
+    "cambios": [
+      "En horizontal, los controles aprovechan los bordes en todas las consolas: llegan casi al borde en el lado sin isla y la rodean en el otro. La imagen queda libre en casi todas.",
+      "Nintendo 3DS: con «Grande y pequeña» y «Solo una», L, R, el menú y las herramientas ya no tapan el juego.",
+      "PlayStation, PlayStation 2, PSP y Dreamcast: el iPhone trabaja algo menos para mover lo mismo.",
+      "Texturas en HD de PlayStation, en preparación: en su biblioteca, «Texturas en HD» mira tu pack y dice qué lleva. Copia el resultado en el chat para ajustar la app a él."
+    ]
+  },
+  {
     "version": "0.100.0",
     "fecha": "23/12/2026",
     "cambios": [

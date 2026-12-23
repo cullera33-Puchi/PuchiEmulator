@@ -157,10 +157,16 @@ struct Codigo
 	void i32(u32 v) { op(0x41); s((s32)v); }
 	void i64(s64 v) { op(0x42); s(v); }
 	void f32(u32 bits) { op(0x43); for (int i = 0; i < 4; i++) b.push_back(bits >> (8 * i)); }
-	void mem(u8 o, u32 alin, u32 dir) { op(o); u(alin); u(dir); }
+	// El motor de Safari paga aparte, en cada acceso, un desplazamiento que no cabe en la instrucción de ARM: en las
+	// lecturas, lo alto se suma a la dirección (una constante que comparten todos los accesos de la función); en las
+	// escrituras, lo hacen `alta` y `baja` antes del valor
+	void mem(u8 o, u32 alin, u32 dir) { if (o < 0x36) dir = cerca(dir); op(o); u(alin); u(dir); }
+	static u32 alta(u32 dir) { return dir & ~0xFFFu; }
+	static u32 baja(u32 dir) { return dir & 0xFFF; }
+	u32 cerca(u32 dir) { if (dir < 0x1000) return dir; i32(alta(dir)); op(0x6A); return baja(dir); }
 	void simd(u32 o) { op(0xFD); u(o); }
 	void simd(u32 o, u8 carril) { simd(o); op(carril); }
-	void vmem(u32 o, u32 alin, u32 dir) { simd(o); u(alin); u(dir); }
+	void vmem(u32 o, u32 alin, u32 dir) { if (o == 0) dir = cerca(dir); simd(o); u(alin); u(dir); }
 	void vconst(u32 a, u32 b_, u32 c, u32 d) { simd(12); for (u32 v : { a, b_, c, d }) for (int i = 0; i < 4; i++) b.push_back(v >> (8 * i)); }
 	void vconst(u32 a) { vconst(a, a, a, a); }
 	void bloque(const Codigo& c) { u(c.b.size()); b.insert(b.end(), c.b.begin(), c.b.end()); }
@@ -332,15 +338,15 @@ struct Traductor
 			{
 				bool w = false;
 				for (int i = r; i <= (r | 3); i++) w = w || escrito[i];
-				if (w) { k.i32(0); k.op(LGET, cuad[r >> 2]); k.vmem(VSTORE, 4, dir(r & ~3)); }
+				if (w) { k.i32(Codigo::alta(dir(r & ~3))); k.op(LGET, cuad[r >> 2]); k.vmem(VSTORE, 4, Codigo::baja(dir(r & ~3))); }
 				r |= 3;
 			}
 			else if (escrito[r])
 			{
-				k.i32(0); k.op(LGET, loc[r]); k.mem(r >= 32 && r < 192 ? EF32 : E32, 2, dir(r));
+				k.i32(Codigo::alta(dir(r))); k.op(LGET, loc[r]); k.mem(r >= 32 && r < 192 ? EF32 : E32, 2, Codigo::baja(dir(r)));
 			}
 		}
-		k.i32(0); k.op(LGET, lCiclos); k.mem(E32, 2, (u32)(uintptr_t)&mips->downcount);
+		k.i32(Codigo::alta((u32)(uintptr_t)&mips->downcount)); k.op(LGET, lCiclos); k.mem(E32, 2, Codigo::baja((u32)(uintptr_t)&mips->downcount));
 	}
 
 	// Enteros
@@ -350,12 +356,12 @@ struct Traductor
 		else if (loc[r] >= 0) c.op(LGET, loc[r]);
 		else { c.i32(0); c.mem(L32, 2, dir(r)); }
 	}
-	void ini(int r) { if (r != 0 && loc[r] < 0) c.i32(0); }
+	void ini(int r) { if (r != 0 && loc[r] < 0) c.i32(Codigo::alta(dir(r))); }
 	void fin(int r)
 	{
 		if (r == 0) c.op(DROP);
 		else if (loc[r] >= 0) c.op(LSET, loc[r]);
-		else c.mem(E32, 2, dir(r));
+		else c.mem(E32, 2, Codigo::baja(dir(r)));
 	}
 	// Decimales: n es el índice en mips->f
 	void gf(int n) { const int r = 32 + n; if (esCuad[r >> 2]) { c.op(LGET, cuad[r >> 2]); c.simd(FEXTRAE, r & 3); } else c.op(LGET, loc[r]); }
@@ -371,13 +377,13 @@ struct Traductor
 	void br(int etiqueta) { c.op(BR, hondo - 1 - etiqueta); }
 	void abrir(u8 o, u8 t = VACIO) { c.op(o, t); hondo++; }
 	void cerrar() { c.op(FIN); hondo--; }
-	void fijarPc(u32 pc) { c.i32(0); c.i32(pc); c.mem(E32, 2, (u32)(uintptr_t)&mips->pc); }
+	void fijarPc(u32 pc) { c.i32(Codigo::alta((u32)(uintptr_t)&mips->pc)); c.i32(pc); c.mem(E32, 2, Codigo::baja((u32)(uintptr_t)&mips->pc)); }
 	void mirarForzar(bool fija, u32 pc)
 	{
 		if (!barrera) return;
 		c.i32(0); c.mem(L32, 2, (u32)(uintptr_t)&forzar);
 		abrir(SI);
-		if (fija) fijarPc(pc); else { c.i32(0); c.op(LGET, lPc); c.mem(E32, 2, (u32)(uintptr_t)&mips->pc); }
+		if (fija) fijarPc(pc); else { c.i32(Codigo::alta((u32)(uintptr_t)&mips->pc)); c.op(LGET, lPc); c.mem(E32, 2, Codigo::baja((u32)(uintptr_t)&mips->pc)); }
 		br(0);
 		cerrar();
 	}
@@ -411,7 +417,7 @@ struct Traductor
 			cerrar();
 			cerrar();
 		}
-		c.i32(0); c.op(LGET, lPc); c.mem(E32, 2, (u32)(uintptr_t)&mips->pc);
+		c.i32(Codigo::alta((u32)(uintptr_t)&mips->pc)); c.op(LGET, lPc); c.mem(E32, 2, Codigo::baja((u32)(uintptr_t)&mips->pc));
 		br(0);
 	}
 	void condicional(u32 pc) { abrir(SI); irA(pc); cerrar(); }
@@ -423,15 +429,23 @@ struct Traductor
 
 	// ---- Instrucciones ----
 
-	// La dirección de la consola, sin salirse de sus 256 MB. La base va en cada acceso
-	void dirMem(const IRInst& o)
+	// La dirección de la consola, sin salirse de sus 256 MB, en la memoria del núcleo. Con una fija, su página: el resto
+	// (`fijo`) va en el acceso
+	void dirMem(const IRInst& o, bool entera = false)
 	{
-		if (o.src1 == 0) { c.i32(o.constant & Memory::MEMVIEW32_MASK); return; }
+		if (o.src1 == 0)
+		{
+			const u32 d = base() + (o.constant & Memory::MEMVIEW32_MASK);
+			c.i32(entera ? d : Codigo::alta(d));
+			return;
+		}
 		gi(o.src1);
 		if (o.constant) { c.i32(o.constant); c.op(ADD); }
 		c.i32(Memory::MEMVIEW32_MASK); c.op(AND);
+		c.i32(base()); c.op(ADD);
 	}
-	u32 base() const { return (u32)(uintptr_t)Memory::base; }
+	static u32 fijo(const IRInst& o) { return o.src1 == 0 ? Codigo::baja(base() + (o.constant & Memory::MEMVIEW32_MASK)) : 0; }
+	static u32 base() { return (u32)(uintptr_t)Memory::base; }
 	void bin(const IRInst& o, u8 op) { ini(o.dest); gi(o.src1); gi(o.src2); c.op(op); fin(o.dest); }
 	void binC(const IRInst& o, int a, u8 op, u32 k) { ini(o.dest); gi(a); c.i32(k); c.op(op); fin(o.dest); }
 	void fbin(const IRInst& o, u8 op) { iniF(o.dest); gf(o.src1); gf(o.src2); c.op(op); finF(o.dest); }
@@ -602,25 +616,25 @@ bool Traductor::op(const Bloque& b, int i)
 	case IROp::DivU: division(o, false); break;
 
 	// Memoria
-	case IROp::Load8: ini(o.dest); dirMem(o); c.mem(L8U, 0, base()); fin(o.dest); break;
-	case IROp::Load8Ext: ini(o.dest); dirMem(o); c.mem(L8S, 0, base()); fin(o.dest); break;
-	case IROp::Load16: ini(o.dest); dirMem(o); c.mem(L16U, 1, base()); fin(o.dest); break;
-	case IROp::Load16Ext: ini(o.dest); dirMem(o); c.mem(L16S, 1, base()); fin(o.dest); break;
-	case IROp::Load32: ini(o.dest); dirMem(o); c.mem(L32, 2, base()); fin(o.dest); break;
-	case IROp::LoadFloat: iniF(o.dest); dirMem(o); c.mem(LF32, 2, base()); finF(o.dest); break;
-	case IROp::LoadVec4: dirMem(o); c.vmem(VLOAD, 2, base()); sv(o.dest); break;
-	case IROp::Store8: dirMem(o); gi(o.src3); c.mem(E8, 0, base()); break;
-	case IROp::Store16: dirMem(o); gi(o.src3); c.mem(E16, 1, base()); break;
-	case IROp::Store32: dirMem(o); gi(o.src3); c.mem(E32, 2, base()); break;
-	case IROp::StoreFloat: dirMem(o); gf(o.src3); c.mem(EF32, 2, base()); break;
-	case IROp::StoreVec4: dirMem(o); gv(o.dest); c.vmem(VSTORE, 2, base()); break;
+	case IROp::Load8: ini(o.dest); dirMem(o); c.mem(L8U, 0, fijo(o)); fin(o.dest); break;
+	case IROp::Load8Ext: ini(o.dest); dirMem(o); c.mem(L8S, 0, fijo(o)); fin(o.dest); break;
+	case IROp::Load16: ini(o.dest); dirMem(o); c.mem(L16U, 1, fijo(o)); fin(o.dest); break;
+	case IROp::Load16Ext: ini(o.dest); dirMem(o); c.mem(L16S, 1, fijo(o)); fin(o.dest); break;
+	case IROp::Load32: ini(o.dest); dirMem(o); c.mem(L32, 2, fijo(o)); fin(o.dest); break;
+	case IROp::LoadFloat: iniF(o.dest); dirMem(o); c.mem(LF32, 2, fijo(o)); finF(o.dest); break;
+	case IROp::LoadVec4: dirMem(o); c.vmem(VLOAD, 2, fijo(o)); sv(o.dest); break;
+	case IROp::Store8: dirMem(o); gi(o.src3); c.mem(E8, 0, fijo(o)); break;
+	case IROp::Store16: dirMem(o); gi(o.src3); c.mem(E16, 1, fijo(o)); break;
+	case IROp::Store32: dirMem(o); gi(o.src3); c.mem(E32, 2, fijo(o)); break;
+	case IROp::StoreFloat: dirMem(o); gf(o.src3); c.mem(EF32, 2, fijo(o)); break;
+	case IROp::StoreVec4: dirMem(o); gv(o.dest); c.vmem(VSTORE, 2, fijo(o)); break;
 	case IROp::Load32Left: case IROp::Load32Right: case IROp::Store32Left: case IROp::Store32Right:
 	{
-		dirMem(o); c.op(LTEE, lA); c.i32(3); c.op(AND); c.i32(3); c.op(SHL); c.op(LSET, lB);	// lB: desplazamiento
+		dirMem(o, true); c.op(LTEE, lA); c.i32(3); c.op(AND); c.i32(3); c.op(SHL); c.op(LSET, lB);	// lB: desplazamiento
 		c.op(LGET, lA); c.i32(~3); c.op(AND); c.op(LSET, lA);
 		const bool carga = o.op == IROp::Load32Left || o.op == IROp::Load32Right, izq = o.op == IROp::Load32Left || o.op == IROp::Store32Left;
 		if (carga) ini(o.dest); else c.op(LGET, lA);
-		auto mem = [&] { c.op(LGET, lA); c.mem(L32, 2, base()); };
+		auto mem = [&] { c.op(LGET, lA); c.mem(L32, 2, 0); };
 		auto inverso = [&] { c.i32(24); c.op(LGET, lB); c.op(SUB); };
 		if (o.op == IROp::Load32Left)
 		{
@@ -642,16 +656,16 @@ bool Traductor::op(const Bloque& b, int i)
 			gi(o.src3); c.op(LGET, lB); c.op(SHL);
 			mem(); c.i32(0x00FFFFFF); inverso(); c.op(SHR_U); c.op(AND); c.op(OR);
 		}
-		if (carga) fin(o.dest); else c.mem(E32, 2, base());
+		if (carga) fin(o.dest); else c.mem(E32, 2, 0);
 		break;
 	}
 	case IROp::Load32Linked:
-		if (o.dest) { ini(o.dest); dirMem(o); c.mem(L32, 2, base()); fin(o.dest); }
-		c.i32(0); c.i32(1); c.mem(E32, 2, dir(R_LL));
+		if (o.dest) { ini(o.dest); dirMem(o); c.mem(L32, 2, fijo(o)); fin(o.dest); }
+		c.i32(Codigo::alta(dir(R_LL))); c.i32(1); c.mem(E32, 2, Codigo::baja(dir(R_LL)));
 		break;
 	case IROp::Store32Conditional:
 		c.i32(0); c.mem(L32, 2, dir(R_LL)); c.op(LTEE, lC);
-		abrir(SI); dirMem(o); gi(o.src3); c.mem(E32, 2, base()); cerrar();
+		abrir(SI); dirMem(o); gi(o.src3); c.mem(E32, 2, fijo(o)); cerrar();
 		if (o.dest) { ini(o.dest); c.op(LGET, lC); c.i32(0); c.op(NE); fin(o.dest); }
 		break;
 
@@ -752,12 +766,12 @@ bool Traductor::op(const Bloque& b, int i)
 	case IROp::FpCondFromReg: gi(o.src1); c.op(LSET, loc[R_FPCOND]); break;
 	case IROp::FpCondToReg: ini(o.dest); c.op(LGET, loc[R_FPCOND]); fin(o.dest); break;
 	case IROp::FpCtrlFromReg:
-		c.i32(0); gi(o.src1); c.i32(0x0181FFFF); c.op(AND); c.op(LTEE, lA); c.mem(E32, 2, dir(R_FCR31));
+		c.i32(Codigo::alta(dir(R_FCR31))); gi(o.src1); c.i32(0x0181FFFF); c.op(AND); c.op(LTEE, lA); c.mem(E32, 2, Codigo::baja(dir(R_FCR31)));
 		c.op(LGET, lA); c.i32(23); c.op(SHR_U); c.i32(1); c.op(AND); c.op(LSET, loc[R_FPCOND]);
 		break;
 	case IROp::FpCtrlToReg:
 		c.i32(0); c.mem(L32, 2, dir(R_FCR31)); c.i32(~(1 << 23)); c.op(AND); c.op(LGET, loc[R_FPCOND]); c.i32(1); c.op(AND); c.i32(23); c.op(SHL); c.op(OR); c.op(LSET, lA);
-		c.i32(0); c.op(LGET, lA); c.mem(E32, 2, dir(R_FCR31));
+		c.i32(Codigo::alta(dir(R_FCR31))); c.op(LGET, lA); c.mem(E32, 2, Codigo::baja(dir(R_FCR31)));
 		ini(o.dest); c.op(LGET, lA); fin(o.dest);
 		break;
 	case IROp::VfpuCtrlToReg: ini(o.dest); gi(R_CTRL + o.src1); fin(o.dest); break;
@@ -883,17 +897,17 @@ bool Traductor::op(const Bloque& b, int i)
 		finFi(o.dest);
 		break;
 	case IROp::Vec4VfpuDot:
-		c.i32(0); gv(o.src1); c.vmem(VSTORE, 4, (u32)(uintptr_t)tmp); c.i32(0); gv(o.src2); c.vmem(VSTORE, 4, (u32)(uintptr_t)tmp + 16);
+		c.i32(Codigo::alta((u32)(uintptr_t)tmp)); gv(o.src1); c.vmem(VSTORE, 4, Codigo::baja((u32)(uintptr_t)tmp)); c.i32(Codigo::alta((u32)(uintptr_t)tmp + 16)); gv(o.src2); c.vmem(VSTORE, 4, Codigo::baja((u32)(uintptr_t)tmp + 16));
 		iniF(o.dest); c.i32(0); c.op(CALL, H_PUNTO); finF(o.dest);
 		break;
 	case IROp::Vec4VfpuMultiDot:
-		for (int k = 0; k < 4; k++) { c.i32(0); gv(o.src1 + 4 * k); c.vmem(VSTORE, 4, (u32)(uintptr_t)tmp + 16 * k); }
-		c.i32(0); gv(o.src2); c.vmem(VSTORE, 4, (u32)(uintptr_t)tmp + 64);
+		for (int k = 0; k < 4; k++) { c.i32(Codigo::alta((u32)(uintptr_t)tmp + 16 * k)); gv(o.src1 + 4 * k); c.vmem(VSTORE, 4, Codigo::baja((u32)(uintptr_t)tmp + 16 * k)); }
+		c.i32(Codigo::alta((u32)(uintptr_t)tmp + 64)); gv(o.src2); c.vmem(VSTORE, 4, Codigo::baja((u32)(uintptr_t)tmp + 64));
 		c.i32(o.constant); c.op(CALL, H_MULTIPUNTO);
 		c.i32(0); c.vmem(VLOAD, 4, (u32)(uintptr_t)tmp + 80); sv(o.dest);
 		break;
 	case IROp::Vec4VfpuCross:
-		c.i32(0); gv(o.src1); c.vmem(VSTORE, 4, (u32)(uintptr_t)tmp); c.i32(0); gv(o.src2); c.vmem(VSTORE, 4, (u32)(uintptr_t)tmp + 16);
+		c.i32(Codigo::alta((u32)(uintptr_t)tmp)); gv(o.src1); c.vmem(VSTORE, 4, Codigo::baja((u32)(uintptr_t)tmp)); c.i32(Codigo::alta((u32)(uintptr_t)tmp + 16)); gv(o.src2); c.vmem(VSTORE, 4, Codigo::baja((u32)(uintptr_t)tmp + 16));
 		c.i32(0); c.op(CALL, H_CRUZ);
 		c.i32(0); c.vmem(VLOAD, 4, (u32)(uintptr_t)tmp + 32); sv(o.dest);
 		break;
@@ -916,7 +930,7 @@ bool Traductor::op(const Bloque& b, int i)
 
 	// Sistema
 	case IROp::Downcount: c.op(LGET, lCiclos); c.i32(o.constant); c.op(SUB); c.op(LSET, lCiclos); break;
-	case IROp::SetPC: c.i32(0); gi(o.src1); c.mem(E32, 2, (u32)(uintptr_t)&mips->pc); pcPuesto = true; break;
+	case IROp::SetPC: c.i32(Codigo::alta((u32)(uintptr_t)&mips->pc)); gi(o.src1); c.mem(E32, 2, Codigo::baja((u32)(uintptr_t)&mips->pc)); pcPuesto = true; break;
 	case IROp::SetPCConst: fijarPc(o.constant); pcPuesto = true; break;
 	case IROp::Syscall:
 	{
@@ -932,7 +946,7 @@ bool Traductor::op(const Bloque& b, int i)
 			{
 				if (ciclos)
 				{
-					c.i32(0); c.i32(0); c.mem(L32, 2, (u32)(uintptr_t)&mips->downcount); c.i32(ciclos); c.op(SUB); c.mem(E32, 2, (u32)(uintptr_t)&mips->downcount);
+					c.i32(Codigo::alta((u32)(uintptr_t)&mips->downcount)); c.i32(0); c.mem(L32, 2, (u32)(uintptr_t)&mips->downcount); c.i32(ciclos); c.op(SUB); c.mem(E32, 2, Codigo::baja((u32)(uintptr_t)&mips->downcount));
 				}
 				c.op(VUELVE);
 				return false;

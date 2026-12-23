@@ -13,6 +13,7 @@ import { useFavoritoConMando } from '../componentes/favoritoMando'
 import { usePulsacionLarga, useVolverDeslizando } from '../componentes/gestos'
 import { Hoja, Segmentado, useInterfaz } from '../componentes/Interfaz'
 import { useOpcionesJuego } from '../componentes/OpcionesJuego'
+import { PacksPsx } from '../componentes/PacksPsx'
 import { useTexturasHd } from '../componentes/TexturasHd'
 import { altavoz } from '../emulador/audio'
 import { cambiarAjustes, leerAjustes, useAjustes } from '../lib/ajustes'
@@ -174,6 +175,9 @@ export function Biblioteca({ consola, alJugar, alVolver, alCambiarConsola }: Pro
   // Packs de texturas en HD de PSP, a la vista (v0.100.0): el usuario no encontraba desde dónde se añaden
   const texturasHd = useTexturasHd(recargar)
   const [verTexturas, setVerTexturas] = useState(false)
+  // Los de PlayStation, de momento solo se miran (v0.101.0)
+  const [verPacksPsx, setVerPacksPsx] = useState(false)
+  const hayPsx = !!juegos?.some((j) => j.sistema === 'psx')
   const conPack = juegos?.filter((j) => j.sistema === 'psp' && j.disco) ?? []
 
   const recuento = juegos ? resumenEstados(juegos) : null
@@ -329,6 +333,17 @@ export function Biblioteca({ consola, alJugar, alVolver, alCambiarConsola }: Pro
             </div>
           )}
 
+          {!vistaMando && !busqueda && hayPsx && (
+            <div className="lista mb-4">
+              <button className="fila" onClick={() => setVerPacksPsx(true)}>
+                <Images size={20} className="text-acento dark:text-acento-oscuro" />
+                <span className="flex-1">Texturas en HD</span>
+                <span className="texto-15 text-zinc-500">En preparación</span>
+                <ChevronRight size={18} className="text-zinc-400" />
+              </button>
+            </div>
+          )}
+
           <div data-testid="biblioteca" data-foco-inicial>
             {vista.favoritos.length > 0 && (
               <>
@@ -370,6 +385,7 @@ export function Biblioteca({ consola, alJugar, alVolver, alCambiarConsola }: Pro
           Un .zip, un .rar o un .7z, tal como lo descargaste. Si viene en varias partes, elígelas todas a la vez. Para quitar un pack, mantén pulsada la carátula del juego.
         </p>
       </Hoja>
+      <PacksPsx abierta={verPacksPsx} alCerrar={() => setVerPacksPsx(false)} />
       {texturasHd.elementos}
       {opciones.elementos}
     </div>

@@ -1288,11 +1288,13 @@
      estrechos, las herramientas en columna debajo de ellos y Start y Select, uno encima de otro, bajo los botones */
   .juego[data-sistema='psp']:not(.una-mano):not(.tapado) .hombro {
     width: 52px;
+    height: 40px;
   }
   .juego[data-sistema='psp']:not(.una-mano):not(.tapado) .herramientas {
     flex-direction: column;
     gap: 4px;
-    top: calc(20px + 40px * min(var(--escala), 1.15));
+    /* Las dos, por encima de la isla, sea cual sea el tamaño de los botones (v0.101.0) */
+    top: 59px;
   }
   .juego[data-sistema='psp']:not(.una-mano):not(.tapado) .herramientas.derecha {
     right: calc(var(--alto-der) + 6px);
@@ -1303,7 +1305,7 @@
   }
   .juego[data-sistema='psp']:not(.una-mano):not(.tapado) .boton-menu {
     right: calc(var(--alto-der) + 6px);
-    top: calc(60px + 40px * min(var(--escala), 1.15));
+    top: 99px;
   }
   .juego[data-sistema='psp']:not(.una-mano):not(.tapado) .pequeno {
     --ancho-pequeno: 54px;
@@ -1846,11 +1848,22 @@ body.en-juego .aviso {
     --tam-mando: max(calc(var(--tam-pleno) * 0.78), min(var(--tam-pleno), calc(var(--margen-imagen) - var(--lado-izq))));
     --tam-der: max(calc(var(--tam-pleno) * 0.78), min(var(--tam-pleno), calc(var(--margen-imagen) - var(--lado-der))));
   }
-  :root[data-isla='izquierda'] .giro:not(.girada) .juego:not(.una-mano):not([data-disposicion='lado']) {
-    --lado-der: min(calc(var(--seguro-der) + 6px), 28px);
+  /* Sabiendo dónde está la isla (v0.101.0, petición del usuario: aprovechar los bordes en todas las consolas): en su
+     lado, lo que queda a su altura empieza a 56 puntos (la isla acaba a 51), y en el otro, a 22 */
+  :is(:root[data-isla='izquierda'] .giro:not(.girada), .giro.girada.derecha) .juego:not(.una-mano):not([data-disposicion='lado']) {
+    --lado-izq: min(calc(var(--seguro-izq) + 6px), 56px);
+    --lado-der: min(calc(var(--seguro-der) + 6px), 22px);
   }
-  :root[data-isla='derecha'] .giro:not(.girada) .juego:not(.una-mano):not([data-disposicion='lado']) {
-    --lado-izq: min(calc(var(--seguro-izq) + 6px), 28px);
+  :is(:root[data-isla='derecha'] .giro:not(.girada), .giro.girada.izquierda) .juego:not(.una-mano):not([data-disposicion='lado']) {
+    --lado-izq: min(calc(var(--seguro-izq) + 6px), 22px);
+    --lado-der: min(calc(var(--seguro-der) + 6px), 56px);
+  }
+  /* Con «Girar la pantalla», en el otro lado está la barra de inicio del iPhone */
+  .giro.girada.derecha .juego:not(.una-mano):not([data-disposicion='lado']) {
+    --lado-der: min(calc(var(--seguro-der) + 6px), 40px);
+  }
+  .giro.girada.izquierda .juego:not(.una-mano):not([data-disposicion='lado']) {
+    --lado-izq: min(calc(var(--seguro-izq) + 6px), 40px);
   }
   .juego:not(.una-mano):not([data-disposicion='lado']):not(:is([data-sistema='ps2'], [data-sistema='gc'], [data-sistema='dc'], [data-sistema='psp'], [data-sistema='n3ds'], [data-sistema='vita'])) :is(.botones-accion, .pequeno.start, .palanca-derecha) {
     --tam-mando: var(--tam-der);
@@ -1915,6 +1928,101 @@ body.en-juego .aviso {
   .herramientas.derecha {
     left: auto;
     right: calc(var(--alto-der) + 46px);
+  }
+  /* La cruceta y los botones rodean la isla por debajo (v0.101.0): los brazos de los lados pasan por debajo de ella
+     (acaba 63 puntos bajo el centro) y el de arriba, junto a ella. Así llegan casi al borde y no tapan la imagen, y
+     son más grandes. `--piso`: lo que ocupa Select o Start debajo */
+  .juego:not(.una-mano):not([data-disposicion='lado']):not(:is([data-sistema='ps2'], [data-sistema='gc'], [data-sistema='dc'], [data-sistema='psp'], [data-sistema='n3ds'], [data-sistema='vita'])) {
+    --alto-pequeno: calc(30px * min(var(--escala), 1));
+    --bajo-pequeno: max(8px, calc(var(--seguro-abajo) - 6px));
+    --base-mando: calc(var(--bajo-pequeno) + var(--alto-pequeno) + 8px);
+    --piso: 14px;
+  }
+  .juego:not(.una-mano):not([data-disposicion='lado']):not(:is([data-sistema='ps2'], [data-sistema='gc'], [data-sistema='dc'], [data-sistema='psp'], [data-sistema='n3ds'], [data-sistema='vita'])):has(.pequeno.select) {
+    --piso: calc(var(--bajo-pequeno) + var(--alto-pequeno) + 5px);
+  }
+  .juego:not(.una-mano):not([data-disposicion='lado']):not(:is([data-sistema='ps2'], [data-sistema='gc'], [data-sistema='dc'], [data-sistema='psp'], [data-sistema='n3ds'], [data-sistema='vita'])) .pequeno {
+    bottom: var(--bajo-pequeno);
+    height: var(--alto-pequeno);
+    /* Inclinados, como en la Game Boy, tocarían la cruceta */
+    rotate: 0deg;
+  }
+  .juego:not(.una-mano):not([data-disposicion='lado']):not([data-sistema='n3ds']) .hombro {
+    width: clamp(52px, calc(var(--margen-imagen) - var(--alto-izq) - 10px), calc(128px * min(var(--escala), 1.15)));
+  }
+  :is(:root[data-isla='izquierda'] .giro:not(.girada), .giro.girada.derecha) .juego:not(.una-mano):not([data-disposicion='lado']):not(:is([data-sistema='ps2'], [data-sistema='gc'], [data-sistema='dc'], [data-sistema='psp'], [data-sistema='n3ds'], [data-sistema='vita'])) :is(.cruceta, .pequeno.select) {
+    --tam-cruz: min(max(calc(var(--tam-pleno) * 0.78), min(var(--tam-pleno), calc(var(--margen-imagen) - 24px))), calc((50cqh - 65px - var(--piso)) / 0.67));
+  }
+  :is(:root[data-isla='izquierda'] .giro:not(.girada), .giro.girada.derecha) .juego:not(.una-mano):not([data-disposicion='lado']):not(:is([data-sistema='ps2'], [data-sistema='gc'], [data-sistema='dc'], [data-sistema='psp'], [data-sistema='n3ds'], [data-sistema='vita'])) .cruceta {
+    width: var(--tam-cruz);
+    height: var(--tam-cruz);
+    left: 20px;
+    bottom: calc(50cqh - 65px - var(--tam-cruz) * 0.67);
+  }
+  :is(:root[data-isla='izquierda'] .giro:not(.girada), .giro.girada.derecha) .juego:not(.una-mano):not([data-disposicion='lado']):not(:is([data-sistema='ps2'], [data-sistema='gc'], [data-sistema='dc'], [data-sistema='psp'], [data-sistema='n3ds'], [data-sistema='vita'])) .pequeno.select {
+    left: calc(20px + var(--tam-cruz) / 2 - var(--ancho-pequeno) / 2);
+  }
+  /* La palanca, redonda: un poco más adentro y más abajo */
+  :is(:root[data-isla='izquierda'] .giro:not(.girada), .giro.girada.derecha) .juego:not(.una-mano):not([data-disposicion='lado']):not(:is([data-sistema='ps2'], [data-sistema='gc'], [data-sistema='dc'], [data-sistema='psp'], [data-sistema='n3ds'], [data-sistema='vita'])) .cruceta.palanca {
+    --tam-cruz: min(max(calc(var(--tam-pleno) * 0.78), min(var(--tam-pleno), calc(var(--margen-imagen) - 40px))), calc((50cqh - 74.5px - var(--piso)) / 0.665));
+    left: 36px;
+    bottom: calc(50cqh - 74.5px - var(--tam-cruz) * 0.665);
+  }
+  /* Con la isla a la derecha, los botones en rombo la rodean igual; los que van en diagonal quedan casi en línea */
+  :is(:root[data-isla='derecha'] .giro:not(.girada), .giro.girada.izquierda) .juego:not(.una-mano):not([data-disposicion='lado']):not(:is([data-sistema='ps2'], [data-sistema='gc'], [data-sistema='dc'], [data-sistema='psp'], [data-sistema='n3ds'], [data-sistema='vita'])) .botones-accion:not(.jrpg, .seis, .n64, .neogeo) {
+    /* `--cae`: de lo alto del botón que roza la isla a lo bajo del grupo; `--libre`: lo que el grupo deja vacío abajo */
+    --cae: 0.74;
+    --libre: 0.22;
+    --tam-mando: min(max(calc(var(--tam-pleno) * 0.78), min(var(--tam-pleno), calc(var(--margen-imagen) - 24px))), calc((50cqh - 65px - var(--base-mando) + 3px) / (var(--cae) - var(--libre))));
+    right: 20px;
+    bottom: calc(50cqh - 65px - var(--tam-mando) * var(--cae));
+  }
+  :is(:root[data-isla='derecha'] .giro:not(.girada), .giro.girada.izquierda) .juego:not(.una-mano):not([data-disposicion='lado']):not(:is([data-sistema='ps2'], [data-sistema='gc'], [data-sistema='dc'], [data-sistema='psp'], [data-sistema='n3ds'], [data-sistema='vita'])) .botones-accion.cuatro:not(.jrpg) {
+    --cae: 0.68;
+    --libre: 0;
+  }
+  :is(:root[data-isla='derecha'] .giro:not(.girada), .giro.girada.izquierda) .juego:not(.una-mano):not([data-disposicion='lado']):not(:is([data-sistema='ps2'], [data-sistema='gc'], [data-sistema='dc'], [data-sistema='psp'], [data-sistema='n3ds'], [data-sistema='vita'])) .botones-accion:not(.cuatro, .tres, .jrpg, .n64, .neogeo) .a {
+    top: 26%;
+  }
+  :is(:root[data-isla='derecha'] .giro:not(.girada), .giro.girada.izquierda) .juego:not(.una-mano):not([data-disposicion='lado']):not(:is([data-sistema='ps2'], [data-sistema='gc'], [data-sistema='dc'], [data-sistema='psp'], [data-sistema='n3ds'], [data-sistema='vita'])) .botones-accion:not(.cuatro, .tres, .jrpg, .n64, .neogeo) .b {
+    bottom: 22%;
+  }
+  :is(:root[data-isla='derecha'] .giro:not(.girada), .giro.girada.izquierda) .juego:not(.una-mano):not([data-disposicion='lado']):not(:is([data-sistema='ps2'], [data-sistema='gc'], [data-sistema='dc'], [data-sistema='psp'], [data-sistema='n3ds'], [data-sistema='vita'])) .botones-accion.tres:not(.seis) {
+    --cae: 0.66;
+    --libre: 0.12;
+  }
+  :is(:root[data-isla='derecha'] .giro:not(.girada), .giro.girada.izquierda) .juego:not(.una-mano):not([data-disposicion='lado']):not(:is([data-sistema='ps2'], [data-sistema='gc'], [data-sistema='dc'], [data-sistema='psp'], [data-sistema='n3ds'], [data-sistema='vita'])) .botones-accion.tres:not(.seis) .b {
+    top: 44%;
+  }
+  :is(:root[data-isla='derecha'] .giro:not(.girada), .giro.girada.izquierda) .juego:not(.una-mano):not([data-disposicion='lado']):not(:is([data-sistema='ps2'], [data-sistema='gc'], [data-sistema='dc'], [data-sistema='psp'], [data-sistema='n3ds'], [data-sistema='vita'])) .botones-accion.tres:not(.seis) .a {
+    top: 34%;
+  }
+  :is(:root[data-isla='derecha'] .giro:not(.girada), .giro.girada.izquierda) .juego:not(.una-mano):not([data-disposicion='lado']):not(:is([data-sistema='ps2'], [data-sistema='gc'], [data-sistema='dc'], [data-sistema='psp'], [data-sistema='n3ds'], [data-sistema='vita'])) .palanca-derecha {
+    right: calc(88px - var(--tam-palanca) / 2);
+    bottom: calc(50cqh - 18px);
+  }
+  :is(:root[data-isla='derecha'] .giro:not(.girada), .giro.girada.izquierda) .juego:not(.una-mano):not([data-disposicion='lado']):not(:is([data-sistema='ps2'], [data-sistema='gc'], [data-sistema='dc'], [data-sistema='psp'], [data-sistema='n3ds'], [data-sistema='vita'])) .pequeno.start {
+    right: calc(88px - var(--ancho-pequeno) / 2);
+  }
+  /* Las consolas con palanca y cruceta: la palanca de abajo, que queda entera por debajo de la isla, más al borde */
+  :is(:root[data-isla='izquierda'] .giro:not(.girada), .giro.girada.derecha) .juego[data-sistema='ps2']:not(.una-mano):not([data-disposicion='lado']):not(.tapado) .palanca-izquierda {
+    left: 30px;
+  }
+  :is(:root[data-isla='derecha'] .giro:not(.girada), .giro.girada.izquierda) .juego[data-sistema='ps2']:not(.una-mano):not([data-disposicion='lado']):not(.tapado) .palanca-derecha {
+    right: 30px;
+  }
+  :is(:root[data-isla], .giro.girada) .juego:is([data-sistema='psp'], [data-sistema='vita']):not(.una-mano):not([data-disposicion='lado']):not(.tapado) .palanca-izquierda {
+    left: min(var(--lado-izq), 24px);
+  }
+  /* Start y Select, también por debajo de la isla */
+  :is(:root[data-isla], .giro.girada) .juego[data-sistema='psp']:not(.una-mano):not([data-disposicion='lado']):not(.tapado) .pequeno {
+    right: min(var(--lado-der), 22px);
+  }
+  :is(:root[data-isla], .giro.girada) .juego[data-sistema='vita']:not(.una-mano):not([data-disposicion='lado']):not(.tapado) .palanca-derecha {
+    right: min(var(--lado-der), 24px);
+  }
+  .juego[data-sistema='gc']:not(.una-mano):not([data-disposicion='lado']):not(.tapado) .palanca-izquierda {
+    --tam-palanca: max(calc(var(--tam-mando) * 0.8), min(var(--tam-mando), calc(var(--margen-imagen) - var(--lado-izq) - 2px)));
   }
   /* DS lado a lado (v0.20.0): las dos pantallas arriba a todo lo ancho y, debajo, una franja con
      la cruceta a la izquierda, los botones a la derecha, L y R junto a ellos y en el centro las
@@ -1981,19 +2089,56 @@ body.en-juego .aviso {
   .juego[data-sistema='n3ds']:not(.una-mano):not(.tapado) .cruceta {
     left: calc(var(--lado-izq) + var(--tam-mando) * 0.46 - var(--tam-cruceta-3ds) / 2);
   }
-  /* «Grande y pequeña»: la pequeña va arriba a la derecha y es la táctil; sin nada encima */
-  .juego[data-sistema='n3ds'][data-disposicion='grande']:not(.una-mano):not(.tapado) .hombro.r {
-    top: auto;
-    bottom: calc(var(--seguro-abajo) + 10px);
-    right: calc(var(--seguro-der) + 14px + 2 * var(--ancho-pequeno) + 22px);
+  /* «Grande y pequeña»: la pequeña va arriba a la derecha y es la táctil, sin nada encima. L, R, el menú y las
+     herramientas, en la franja que deja libre la imagen por arriba (v0.101.0) */
+  .juego[data-sistema='n3ds'][data-disposicion='grande']:not(.una-mano):not(.tapado) {
+    --alto-izq: 36px;
+    --alto-der: 36px;
+  }
+  .juego[data-sistema='n3ds'][data-disposicion='grande']:not(.una-mano):not(.tapado) .hombro {
+    top: 2px;
+    width: 92px;
+    height: 31px;
+  }
+  .juego[data-sistema='n3ds'][data-disposicion='grande']:not(.una-mano):not(.tapado) :is(.herramientas, .boton-menu) {
+    top: 2px;
+  }
+  .juego[data-sistema='n3ds'][data-disposicion='grande']:not(.una-mano):not(.tapado) .herramienta {
+    width: 31px;
+    height: 31px;
+  }
+  .juego[data-sistema='n3ds'][data-disposicion='grande']:not(.una-mano):not(.tapado) .herramientas.izquierda {
+    left: calc(var(--alto-izq) + 104px);
   }
   .juego[data-sistema='n3ds'][data-disposicion='grande']:not(.una-mano):not(.tapado) .boton-menu {
-    right: auto;
-    left: calc(var(--alto-izq) + 92px);
+    right: calc(var(--alto-der) + 104px);
   }
   .juego[data-sistema='n3ds'][data-disposicion='grande']:not(.una-mano):not(.tapado) .herramientas.derecha {
-    right: auto;
-    left: calc(var(--alto-izq) + 138px);
+    right: calc(var(--alto-der) + 143px);
+  }
+  /* «Solo una»: L, R, el menú y las herramientas caben a los lados de la imagen (v0.101.0) */
+  .juego[data-sistema='n3ds'][data-disposicion='una']:not(.una-mano):not(.tapado) .hombro {
+    width: clamp(52px, calc(var(--margen-imagen) - var(--alto-izq) - 8px), calc(100px * min(var(--escala), 1.15)));
+  }
+  .juego[data-sistema='n3ds'][data-disposicion='una']:not(.una-mano):not(.tapado) .herramienta {
+    width: 34px;
+    height: 34px;
+  }
+  .juego[data-sistema='n3ds'][data-disposicion='una']:not(.una-mano):not(.tapado) .herramientas {
+    gap: 4px;
+  }
+  .juego[data-sistema='n3ds'][data-disposicion='una']:not(.una-mano):not(.tapado) .herramientas.derecha {
+    flex-direction: column;
+    right: calc(var(--alto-der) + 38px);
+  }
+  .juego[data-sistema='n3ds'][data-disposicion='una']:not(.una-mano):not(.tapado) .pequeno {
+    left: auto;
+    right: 26px;
+    bottom: 10px;
+    height: 28px;
+  }
+  .juego[data-sistema='n3ds'][data-disposicion='una']:not(.una-mano):not(.tapado) .pequeno.start {
+    bottom: 44px;
   }
   /* «Lado a lado»: en la franja de abajo, la palanca y la cruceta una junto a otra */
   .juego[data-sistema='n3ds'][data-disposicion='lado']:not(.una-mano):not(.tapado) {

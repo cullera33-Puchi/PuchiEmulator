@@ -296,17 +296,35 @@ struct Codigo {
             b.push_back(static_cast<u8>(f(i)));
     }
 
-    /// Acceso a memoria. Sin prometer alineación.
+    /// Acceso a memoria. Sin prometer alineación. El motor de Safari paga aparte, en cada acceso, un desplazamiento
+    /// que no cabe en la instrucción de ARM: en las lecturas, lo alto se suma a la dirección (una constante que
+    /// comparten todos los accesos de la función); en lo demás, lo hacen `Alta` y `Baja` antes del valor.
     void M(u8 o, u32 desp) {
+        if (o < W_E32)
+            desp = Cerca(desp);
         O(o);
         O(0);
         U(desp);
     }
 
+    /// Las lecturas de un carril llevan el vector encima de la dirección: como las escrituras.
     void MV(u32 o, u32 desp) {
+        if (o < V_store || o == V_load32_zero || o == V_load64_zero)
+            desp = Cerca(desp);
         V(o);
         O(0);
         U(desp);
+    }
+
+    static constexpr u32 PAGINA = 0x1000;
+    static u32 Alta(u32 dir) { return dir & ~(PAGINA - 1); }
+    static u32 Baja(u32 dir) { return dir & (PAGINA - 1); }
+    u32 Cerca(u32 desp) {
+        if (desp < PAGINA)
+            return desp;
+        I(Alta(desp));
+        O(W_SUMA);
+        return Baja(desp);
     }
 
     void Lee(u32 local) { O(W_LEE, local); }

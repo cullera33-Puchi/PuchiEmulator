@@ -4,6 +4,7 @@
  */
 import type { OrdenComprimidos, RespuestaComprimidos } from './comprimidos'
 import { CARPETA_DISCOS } from './discos'
+import { medidaImagen, ResumenPack } from './packsPsx'
 import { deTexturas, esIniDeTexturas, nombraTexturas, codigosDe } from './texturasPsp'
 import { EscritorZip } from './zipFichero'
 
@@ -112,6 +113,34 @@ function mirar(): void {
   mandar({ vista: { esPack, codigos: [...codigos] } })
 }
 
+/** El primer trozo del fichero: basta para las medidas de una imagen */
+function principio(): Uint8Array {
+  const n = m._pc_trozo()
+  const p = m._pc_datos() >>> 0
+  return n > 0 ? m.HEAPU8.slice(p, p + Math.min(n, 1 << 16)) : new Uint8Array()
+}
+
+function resumir(ms: number, total: number): void {
+  const r = new ResumenPack()
+  const fin = performance.now() + ms
+  let dicho = 0
+  for (let n = siguiente(); n !== null; n = siguiente()) {
+    const que = r.anadir(n, m._pc_tam())
+    if (que === 'texto') r.texto(n, new TextDecoder().decode(contenido()))
+    else if (que) {
+      const medida = medidaImagen(principio())
+      if (medida) r.medidas(n, medida)
+    }
+    const f = Math.min(0.99, leidos / total)
+    if (f >= dicho + 0.01) mandar({ progreso: (dicho = f) })
+    if (performance.now() > fin) {
+      r.cortado = true
+      break
+    }
+  }
+  mandar({ resumen: { texturas: r.texturas, texto: r.toString() } })
+}
+
 async function convertir(carpeta: string, nombre: string, total: number): Promise<void> {
   const raiz = await (await navigator.storage.getDirectory()).getDirectoryHandle(CARPETA_DISCOS, { create: true })
   const fichero = await (await raiz.getDirectoryHandle(carpeta)).getFileHandle(nombre, { create: true })
@@ -145,8 +174,10 @@ self.onmessage = async (e: MessageEvent<OrdenComprimidos>) => {
   const o = e.data
   try {
     await abrir(o)
+    const total = o.partes.reduce((s, f) => s + f.size, 0)
     if (o.orden === 'mirar') mirar()
-    else await convertir(o.carpeta, o.fichero, o.partes.reduce((s, f) => s + f.size, 0))
+    else if (o.orden === 'resumen') resumir(o.ms, total)
+    else await convertir(o.carpeta, o.fichero, total)
   } catch (err) {
     const x = err as DOMException
     mandar({ error: x?.name === 'QuotaExceededError' ? 'No cabe en el iPhone: libera espacio y vuelve a intentarlo.' : (x?.message ?? String(err)) })

@@ -21,8 +21,14 @@ export interface VistaComprimido {
   codigos: string[]
 }
 
-export type OrdenComprimidos = { raiz: string; partes: File[] } & ({ orden: 'mirar' } | { orden: 'convertir'; carpeta: string; fichero: string })
-export type RespuestaComprimidos = { progreso: number } | { vista: VistaComprimido } | { hecho: { ficheros: number; tam: number } } | { error: string }
+/** Lo que lleva un pack de PlayStation, en un texto para el chat (`packsPsx.ts`) */
+export interface ResumenDePack {
+  texturas: number
+  texto: string
+}
+
+export type OrdenComprimidos = { raiz: string; partes: File[] } & ({ orden: 'mirar' } | { orden: 'convertir'; carpeta: string; fichero: string } | { orden: 'resumen'; ms: number })
+export type RespuestaComprimidos = { progreso: number } | { vista: VistaComprimido } | { hecho: { ficheros: number; tam: number } } | { resumen: ResumenDePack } | { error: string }
 
 /** El nombre sin la parte y el número de parte (desde 1); null si no es un .rar ni un .7z */
 export function parteDe(nombre: string): { base: string; parte: number } | null {
@@ -85,6 +91,12 @@ const conTodasSusPartes = (c: Comprimido) => {
 export async function mirarComprimido(c: Comprimido): Promise<VistaComprimido> {
   conTodasSusPartes(c)
   return enHilo({ orden: 'mirar', raiz: raiz(), partes: c.partes }, (r) => ('vista' in r ? r.vista : undefined))
+}
+
+/** Qué lleva un pack de PlayStation (v0.101.0), mirando sus nombres durante `ms` como mucho */
+export async function resumirComprimido(c: Comprimido, ms: number, alProgreso?: (fraccion: number) => void): Promise<ResumenDePack> {
+  conTodasSusPartes(c)
+  return enHilo({ orden: 'resumen', raiz: raiz(), partes: c.partes, ms }, (r) => ('resumen' in r ? r.resumen : undefined), alProgreso)
 }
 
 /** Deja sus imágenes y sus .ini en un .zip de la carpeta de un disco. Si falla a medias, no lo deja */

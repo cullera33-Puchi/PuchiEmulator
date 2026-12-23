@@ -651,14 +651,14 @@
 			{
 				const u32 m = id == I_MTSAH ? 7 : 15, x = id == I_MTSA ? 0 : op & m, d = id == I_MTSAH ? 4 : 3;
 				saK = EsK(rs) ? static_cast<s32>(((static_cast<u32>(K(rs)) & m) ^ x) << d) : -1;
-				c->I(0);
+				c->I(Codigo::Alta(Ctx(offsetof(MIPSSTATE, nSA))));
 				LeeW(rs);
 				c->I(m);
 				c->O(W_Y);
 				if(x) { c->I(x); c->O(W_OX); }
 				c->I(d);
 				c->O(W_SHL);
-				c->M(W_E32, Ctx(offsetof(MIPSSTATE, nSA)));
+				c->M(W_E32, Codigo::Baja(Ctx(offsetof(MIPSSTATE, nSA))));
 			}
 			break;
 			case I_SLT: case I_SLTU:
@@ -747,7 +747,7 @@
 				break;
 			case I_CTC1:
 				if(rd != 31) break;
-				c->I(0);
+				c->I(Codigo::Alta(Ctx(offsetof(MIPSSTATE, nFCSR))));
 				LeeW(rt);
 				c->I(0x0083C078);
 				c->O(W_Y);
@@ -755,7 +755,7 @@
 				c->I(~0x0083C078u);
 				c->O(W_Y);
 				c->O(W_O);
-				c->M(W_E32, Ctx(offsetof(MIPSSTATE, nFCSR)));
+				c->M(W_E32, Codigo::Baja(Ctx(offsetof(MIPSSTATE, nFCSR))));
 				s.g[G_CC] = gM | gH;
 				break;
 			case I_ADDS: OpF(rd, rt, V_f64x2_add, sa); break;
@@ -1024,11 +1024,11 @@
 				if(rd == 0) break;
 				if(rd < 16)
 				{
-					c->I(0);
+					c->I(Codigo::Alta(Ctx(offsetof(MIPSSTATE, nCOP2VI)) + rd * 4));
 					LeeW(rt);
 					c->I(0xFFFF);
 					c->O(W_Y);
-					c->M(W_E32, Ctx(offsetof(MIPSSTATE, nCOP2VI)) + rd * 4);
+					c->M(W_E32, Codigo::Baja(Ctx(offsetof(MIPSSTATE, nCOP2VI)) + rd * 4));
 				}
 				else PorInterprete(id, op, pc);
 				break;
@@ -1133,9 +1133,9 @@
 					c->V(V_f64x2_sqrt);
 					Recorta();
 					EscD(F_Q);
+					c->I(Codigo::Alta(Ctx(offsetof(MIPSSTATE, nCOP2DF))));
 					c->I(0);
-					c->I(0);
-					c->M(W_E32, Ctx(offsetof(MIPSSTATE, nCOP2DF)));
+					c->M(W_E32, Codigo::Baja(Ctx(offsetof(MIPSSTATE, nCOP2DF))));
 					break;
 				}
 				c->PonYLee(b);
@@ -1169,9 +1169,9 @@
 					c->O(W_FIN);
 				}
 				EscD(F_Q);
-				c->I(0);
+				c->I(Codigo::Alta(Ctx(offsetof(MIPSSTATE, nCOP2DF))));
 				c->Lee(z);
-				c->M(W_E32, Ctx(offsetof(MIPSSTATE, nCOP2DF)));
+				c->M(W_E32, Codigo::Baja(Ctx(offsetof(MIPSSTATE, nCOP2DF))));
 			}
 			break;
 			case I_VWAITQ:

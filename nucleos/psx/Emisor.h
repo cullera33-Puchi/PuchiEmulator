@@ -67,12 +67,22 @@ struct Codigo {
         O(W_I64);
         S(v);
     }
-    /// Acceso a memoria. Sin prometer alineación
+    /// Acceso a memoria. Sin prometer alineación. El motor de Safari paga aparte, en cada acceso, un desplazamiento
+    /// que no cabe en la instrucción de ARM: en las lecturas, lo alto se suma a la dirección (una constante que
+    /// comparten todos los accesos de la función); en las escrituras, lo hacen `Alta` y `Baja` antes del valor
     void M(u8 o, u32 desp) {
+        if (o < W_E32 && desp >= PAGINA) {
+            I(Alta(desp));
+            O(W_SUMA);
+            desp = Baja(desp);
+        }
         O(o);
         O(0);
         U(desp);
     }
+    static constexpr u32 PAGINA = 0x1000;
+    static u32 Alta(u32 dir) { return dir & ~(PAGINA - 1); }
+    static u32 Baja(u32 dir) { return dir & (PAGINA - 1); }
     void Lee(u32 local) { O(W_LEE, local); }
     void Pon(u32 local) { O(W_PON, local); }
     void PonYLee(u32 local) { O(W_PON_Y_LEE, local); }

@@ -271,54 +271,97 @@ test.describe('en horizontal', () => {
 })
 
 // El iPhone 17 en horizontal: 62 puntos de zona segura a los lados y la isla en uno de ellos (v0.91.0)
-test.describe('en horizontal, nada encima de la imagen (v0.91.0)', () => {
+/**
+ * Cada pieza del mando con su forma de verdad (los brazos de la cruceta, círculos y la isla), pintada en una rejilla
+ * de un punto: lo que se pisa, lo que se sale de la pantalla y cuánto tapa cada una de la imagen (v0.101.0)
+ */
+function piezasDelMando(isla: 'izquierda' | 'derecha') {
+  const [ancho, alto] = [innerWidth, innerHeight]
+  const caja = (e: Element, redonda: boolean) => {
+    const r = e.getBoundingClientRect()
+    return { x: r.left, y: r.top, w: r.width, h: r.height, r: redonda ? Math.min(r.width, r.height) / 2 : 8 }
+  }
+  const formas = [{ n: 'isla', partes: [{ x: isla === 'izquierda' ? 14 : ancho - 51, y: alto / 2 - 63, w: 37, h: 126, r: 18.5 }] }]
+  for (const e of document.querySelectorAll<HTMLElement>('.juego [data-pieza]')) {
+    if (!e.offsetWidth) continue
+    const n = e.dataset.pieza!
+    const redonda = e.classList.contains('palanca')
+    if (n === 'botones') formas.push({ n, partes: [...e.querySelectorAll('.control')].map((c) => caja(c, true)) })
+    else if (n === 'cruceta' && !redonda) formas.push({ n, partes: [...e.querySelectorAll('.brazo')].map((c) => caja(c, false)) })
+    else formas.push({ n, partes: [caja(e, redonda)] })
+  }
+  const imagen = document.querySelector('[data-testid="pantalla"]')!.getBoundingClientRect()
+  const rejilla = new Int16Array(ancho * alto)
+  const pisadas: Record<string, number> = {}
+  const encima: Record<string, number> = {}
+  const fuera: string[] = []
+  formas.forEach(({ n, partes }, i) => {
+    for (const f of partes) {
+      if (n !== 'isla') {
+        if (f.x < 0 || f.y < 0 || f.x + f.w > ancho + 0.5 || f.y + f.h > alto + 0.5) fuera.push(n)
+        encima[n] = Math.max(encima[n] ?? 0, Math.min(f.x + f.w, imagen.right) - Math.max(f.x, imagen.left))
+      }
+      for (let y = Math.max(0, Math.ceil(f.y)); y < Math.min(alto, f.y + f.h); y++)
+        for (let x = Math.max(0, Math.ceil(f.x)); x < Math.min(ancho, f.x + f.w); x++) {
+          const dx = Math.max(f.x + f.r - x, x - (f.x + f.w - f.r), 0)
+          const dy = Math.max(f.y + f.r - y, y - (f.y + f.h - f.r), 0)
+          if (dx * dx + dy * dy > f.r * f.r) continue
+          const otra = rejilla[y * ancho + x]
+          if (otra && otra !== i + 1) pisadas[`${formas[otra - 1].n} y ${n}`] = (pisadas[`${formas[otra - 1].n} y ${n}`] ?? 0) + 1
+          rejilla[y * ancho + x] = i + 1
+        }
+    }
+  })
+  return { nombres: formas.slice(1).map((f) => f.n), fuera, encima, pisadas: Object.keys(pisadas).filter((k) => pisadas[k] > 3) }
+}
+
+test.describe('en horizontal, nada encima de la imagen (v0.91.0; todas las consolas, hasta el borde, v0.101.0)', () => {
   test.use({ viewport: { width: 874, height: 402 } })
 
-  const consolas: { ficheros: string[]; consola: string; sin?: string }[] = [
-    { ficheros: ['prueba.sfc'], consola: 'Super Nintendo' },
-    { ficheros: ['prueba-psx.cue', 'prueba-psx.bin'], consola: 'PlayStation', sin: SIN_WEBGL_HILO },
-    { ficheros: ['prueba-gc.iso'], consola: 'GameCube', sin: SIN_WEBGL_HILO },
-    { ficheros: ['prueba-vita.zip'], consola: 'PS Vita', sin: SIN_WEBGL_HILO },
+  // `tapa`: cuánto pueden meterse en la imagen la cruceta, los botones y las palancas
+  const consolas: { ficheros: string[]; consola: string; tapa: number; sin?: string }[] = [
+    { ficheros: ['prueba.gb'], consola: 'Game Boy y Game Boy Color', tapa: 1 },
+    { ficheros: ['prueba.gba'], consola: 'Game Boy Advance', tapa: 14 },
+    { ficheros: ['prueba.sfc'], consola: 'Super Nintendo', tapa: 1 },
+    { ficheros: ['prueba.md'], consola: 'Mega Drive', tapa: 1 },
+    { ficheros: ['prueba-psx.cue', 'prueba-psx.bin'], consola: 'PlayStation', tapa: 1, sin: SIN_WEBGL_HILO },
+    { ficheros: ['prueba-ps2.iso'], consola: 'PlayStation 2', tapa: 14, sin: SIN_WEBGL_HILO },
+    { ficheros: ['prueba-gc.iso'], consola: 'GameCube', tapa: 14, sin: SIN_WEBGL_HILO },
+    // La imagen de la PSP y la PS Vita, casi tan ancha como la pantalla, solo deja sitio a lo pequeño
+    { ficheros: ['prueba-psp.iso'], consola: 'PSP', tapa: 50, sin: SIN_WEBGL_HILO },
+    { ficheros: ['prueba-vita.zip'], consola: 'PS Vita', tapa: 50, sin: SIN_WEBGL_HILO },
   ]
-  for (const { ficheros, consola, sin } of consolas)
-    for (const isla of ['izquierda', 'derecha'] as const)
-      test(`${consola} con la isla a la ${isla}: el menú, las herramientas, L y R, Select y Start fuera de la imagen, y nada debajo de la isla`, async ({ page, browserName }) => {
-        test.skip(!!sin && browserName === 'webkit', sin)
-        test.setTimeout(90_000)
-        await page.addInitScript((isla) => {
-          localStorage.setItem('puchiemulator-zona-segura', JSON.stringify({ vertical: { arriba: 62, abajo: 34, izquierda: 0, derecha: 0 }, horizontal: { arriba: 0, abajo: 20, izquierda: 62, derecha: 62 } }))
-          Object.defineProperty(window, 'orientation', { configurable: true, value: isla === 'izquierda' ? 90 : -90 })
-        }, isla)
-        await page.goto('/')
-        await selector(page).setInputFiles(ficheros.map(rom))
-        await expect(page.getByText(/añadido/i)).toBeVisible({ timeout: 30_000 })
-        await entrar(page, consola)
-        await page.locator('.capa:not(.fondo)').getByRole('button', { name: /^prueba/i }).first().click()
-        await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  for (const { ficheros, consola, tapa, sin } of consolas)
+    test(`${consola}: el menú, las herramientas, L y R, Select y Start fuera de la imagen, nada se pisa y nada debajo de la isla`, async ({ page, browserName }) => {
+      test.skip(!!sin && browserName === 'webkit', sin)
+      test.setTimeout(90_000)
+      await page.addInitScript(() => {
+        localStorage.setItem('puchiemulator-zona-segura', JSON.stringify({ vertical: { arriba: 62, abajo: 34, izquierda: 0, derecha: 0 }, horizontal: { arriba: 0, abajo: 20, izquierda: 62, derecha: 62 } }))
+        const w = window as Window & { __grados?: number }
+        w.__grados = 90
+        Object.defineProperty(window, 'orientation', { configurable: true, get: () => w.__grados })
+      })
+      await page.goto('/')
+      await selector(page).setInputFiles(ficheros.map(rom))
+      await expect(page.getByText(/añadido/i)).toBeVisible({ timeout: 30_000 })
+      await entrar(page, consola)
+      await page.locator('.capa:not(.fondo)').getByRole('button', { name: /^prueba/i }).first().click()
+      await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+      for (const isla of ['izquierda', 'derecha'] as const) {
+        await page.evaluate((g) => {
+          ;(window as Window & { __grados?: number }).__grados = g
+          window.dispatchEvent(new Event('orientationchange'))
+          window.dispatchEvent(new Event('resize'))
+        }, isla === 'izquierda' ? 90 : -90)
         await expect(page.locator('html')).toHaveAttribute('data-isla', isla)
         await page.waitForTimeout(600)
-        const piezas = await page.evaluate(() => {
-          const img = document.querySelector('[data-testid="pantalla"]')!.getBoundingClientRect()
-          const zonas = [...document.querySelectorAll<HTMLElement>('.juego [data-pieza]')].filter((e) => e.offsetWidth).map((e) => [e.dataset.pieza!, e.getBoundingClientRect()] as const)
-          return zonas.map(([n, r]) => ({ n, encima: Math.max(0, Math.min(r.right, img.right) - Math.max(r.left, img.left)), x: r.left, y: r.top, ancho: r.width, alto: r.height }))
-        })
-        expect(piezas.map((p) => p.n)).toEqual(expect.arrayContaining(['cruceta', 'botones', 'menu', ...(consola === 'PS Vita' ? [] : ['guardar']), 'herramientas', 'l', 'r', 'start']))
-        for (const p of piezas) {
-          // La cruceta y los botones pueden pisar un poco el borde: son más cómodos grandes que del todo fuera. La
-          // imagen de la PS Vita, casi tan ancha como la pantalla, solo deja sitio a lo pequeño
-          expect(p.encima, p.n).toBeLessThanOrEqual(['cruceta', 'botones', 'palanca', 'palancaIzq'].includes(p.n) ? (consola === 'PS Vita' ? 110 : 32) : 1)
-          expect(p.x >= 0 && p.x + p.ancho <= 874 && p.y >= 0 && p.y + p.alto <= 402, p.n).toBe(true)
-          // La isla: de 14 a 51 puntos del borde y de 138 a 264 de alto
-          const [i0, i1] = isla === 'izquierda' ? [14, 51] : [823, 860]
-          expect(p.x + p.ancho <= i0 || p.x >= i1 || p.y + p.alto <= 138 || p.y >= 264, `${p.n} y la isla`).toBe(true)
-        }
-        // Las piezas pequeñas no se pisan entre ellas ni con la cruceta y los botones
-        for (let i = 0; i < piezas.length; i++)
-          for (let j = i + 1; j < piezas.length; j++) {
-            const [a, b] = [piezas[i], piezas[j]]
-            expect(a.x < b.x + b.ancho - 1 && b.x < a.x + a.ancho - 1 && a.y < b.y + b.alto - 1 && b.y < a.y + a.alto - 1, `${a.n} y ${b.n}`).toBe(false)
-          }
-      })
+        const { nombres, fuera, encima, pisadas } = await page.evaluate(piezasDelMando, isla)
+        expect(nombres).toEqual(expect.arrayContaining(['cruceta', 'botones', 'menu', ...(consola === 'PS Vita' ? [] : ['guardar']), 'herramientas', 'start']))
+        expect(fuera, `fuera de la pantalla, isla a la ${isla}`).toEqual([])
+        expect(pisadas, `piezas que se pisan, isla a la ${isla}`).toEqual([])
+        for (const n of nombres) expect(encima[n], `${n} encima de la imagen, isla a la ${isla}`).toBeLessThanOrEqual(['cruceta', 'botones', 'palanca', 'palancaIzq'].includes(n) ? tapa : 1)
+      }
+    })
 })
 
 test.describe('mando enganchado al iPhone: Razer Kishi V3 (v0.91.0)', () => {
@@ -7262,6 +7305,29 @@ test('PSP: packs de texturas en .rar y .7z, desde la biblioteca, con «+» y den
   expect((await enDisco()).length).toBe(1)
 })
 
+test('PlayStation: mirar un pack de texturas en HD y copiar lo que lleva, sin tocar el juego (v0.101.0)', async ({ page }) => {
+  await page.goto('/')
+  await selector(page).setInputFiles(['prueba-psx.cue', 'prueba-psx.bin'].map(rom))
+  await expect(page.getByText('Juego añadido a PlayStation')).toBeVisible({ timeout: 20_000 })
+  await entrar(page, 'PlayStation')
+  await page.getByRole('button', { name: /^Texturas en HD/ }).click()
+  const mirar = async (nombre: string) => {
+    const [c] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: /^Mirar un pack/ }).click()])
+    await c.setFiles(rom(nombre))
+  }
+  await mirar('prueba.gba')
+  await expect(page.getByText('Elige un solo pack: un .zip, un .rar o un .7z, con todas sus partes.')).toBeVisible()
+  // Uno de PSP no lleva texturas de DuckStation
+  await mirar('prueba-psp-texturas.zip')
+  await expect(page.getByText('No lleva texturas de DuckStation')).toBeVisible({ timeout: 20_000 })
+  await mirar('prueba-psx-texturas.rar')
+  await expect(page.getByText('3 texturas de DuckStation')).toBeVisible({ timeout: 20_000 })
+  const resumen = page.getByTestId('resumen-pack')
+  for (const x of ['envio P4: 1, envio STP8: 1, imagen C16: 1', 'Aumento: x4: 2, 64 x 32: 1', 'config.yaml', 'ReducePaletteRange: true']) await expect(resumen).toContainText(x)
+  await expect(page.getByRole('button', { name: 'Copiar el resultado' })).toBeVisible()
+  expect((await deRegistro(page, 'Pack de PlayStation mirado')).pop()).toMatchObject({ texturas: 3 })
+})
+
 test('PSP: un disco que no arranca dice por qué y deja abrir otro juego (v0.88.1)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
   test.setTimeout(90_000)
@@ -7334,6 +7400,25 @@ const abajo3ds = (page: Page, x: number, y: number) => punto3ds(page, (40 + x) /
 /** Las comprobaciones del programa: la profundidad, las cuentas y el sonido (scripts/n3ds_disco) */
 const VERDE_3DS = [32, 192, 64]
 const comprobado3ds = async (page: Page) => [parecido(await arriba3ds(page, 16, 16), VERDE_3DS), parecido(await arriba3ds(page, 38, 16), VERDE_3DS), parecido(await arriba3ds(page, 82, 16), VERDE_3DS)]
+/**
+ * Dónde queda la imagen después de cambiar de medida, con esa proporción. La página la coloca en dos pasos y Chromium
+ * no da el alto nuevo de la zona hasta el fotograma siguiente: entre los dos ya tiene la proporción buena, en un sitio
+ * que nadie llega a ver. Se espera a que siga igual dos fotogramas después
+ */
+const imagenColocada = async (page: Page, proporcion: number) => {
+  let caja = { x: 0, y: 0, width: 0, height: 0 }
+  await expect.poll(async () => {
+    const [a, b] = await page.getByTestId('pantalla').evaluate(async (c) => {
+      const medir = () => { const r = c.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height } }
+      const antes = medir()
+      for (let i = 0; i < 2; i++) await new Promise((r) => requestAnimationFrame(r))
+      return [antes, medir()]
+    })
+    caja = b
+    return JSON.stringify(a) === JSON.stringify(b) && Math.abs(b.width / b.height - proporcion) < 0.02
+  }, { timeout: 15_000 }).toBe(true)
+  return caja
+}
 const medida3ds = (page: Page) => page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => `${c.width}x${c.height}`)
 
 test('Nintendo 3DS (en pruebas): cartucho, dos pantallas, mando, táctil, partida y estados (v0.89.0)', async ({ page, browserName }) => {
@@ -7433,10 +7518,7 @@ test('Nintendo 3DS: paquete .cia, las disposiciones y la resolución sin reabrir
   }
   /** Toca la táctil, que está en ese recuadro de la imagen (en puntos de la consola), y mira el cuadro magenta */
   const tocar = async (ancho: number, alto: number, x: number, y: number, escala: number) => {
-    // La página coloca la imagen un momento después de que cambie de medida
-    const proporcion = () => page.getByTestId('pantalla').evaluate((c) => c.getBoundingClientRect().width / c.getBoundingClientRect().height)
-    await expect.poll(async () => Math.abs((await proporcion()) - ancho / alto), { timeout: 15_000 }).toBeLessThan(0.02)
-    const c = (await page.getByTestId('pantalla').boundingBox())!
+    const c = await imagenColocada(page, ancho / alto)
     const [px, py] = [(x + 160 * escala) / ancho, (y + 170 * escala) / alto]
     await page.mouse.move(c.x + c.width * px, c.y + c.height * py)
     await page.mouse.down()

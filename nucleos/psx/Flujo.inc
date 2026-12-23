@@ -336,9 +336,9 @@
     void Sale(Fn&& dir, bool corta = false) {
         VuelcaTodo();
         SumaCiclos();
-        c->I(0);
+        c->I(Codigo::Alta(Puntero(&R.pc)));
         dir();
-        c->M(W_E32, Puntero(&R.pc));
+        c->M(W_E32, Codigo::Baja(Puntero(&R.pc)));
         Devuelve(corta);
     }
     void SaleA(u32 dir) { Sale([&]() { c->I(dir); }); }
@@ -492,9 +492,9 @@
         MiraCiclos(destino);
         VuelcaTodo();
         OlvidaTodo();
-        c->I(0);
+        c->I(Codigo::Alta(Puntero(&R.pc)));
         destino();
-        c->M(W_E32, Puntero(&R.pc));
+        c->M(W_E32, Codigo::Baja(Puntero(&R.pc)));
         //Muchas llamadas una dentro de otra: se sale, y el bucle de fuera sigue por la función
         c->Lee(V_HONDO);
         c->I(48);
@@ -631,9 +631,9 @@
             //Otro sitio de una tabla de saltos: se sigue por él y se devuelve lo que devuelva
             if (!dentro) MiraCiclos([&]() { c->Lee(t); });
             VuelcaTodo();
-            c->I(0);
+            c->I(Codigo::Alta(Puntero(&R.pc)));
             c->Lee(t);
-            c->M(W_E32, Puntero(&R.pc));
+            c->M(W_E32, Codigo::Baja(Puntero(&R.pc)));
             c->Lee(V_HONDO);
             c->I(48);
             c->O(W_GE_U);

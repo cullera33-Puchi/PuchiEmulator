@@ -142,10 +142,10 @@
 			if(m & gM) CargaV(V_load, DirG(r));
 			else
 			{
-				c->I(0);
+				c->I(Codigo::Alta(DirG(r) + 8));
 				LeeL(r);
 				c->V(V_i64x2_splat);
-				c->MV(V_load64_lane, DirG(r) + 8);
+				c->MV(V_load64_lane, Codigo::Baja(DirG(r) + 8));
 				c->O(1);
 			}
 			c->PonYLee(Var(C_V, r));
@@ -157,9 +157,9 @@
 			u8& m = s.g[r];
 			if((m & gV) && !(m & gH))
 			{
-				c->I(0);
+				c->I(Codigo::Alta(DirG(r) + 8));
 				c->Lee(Var(C_V, r));
-				c->MV(V_store64_lane, DirG(r) + 8);
+				c->MV(V_store64_lane, Codigo::Baja(DirG(r) + 8));
 				c->O(1);
 				m |= gH;
 			}
@@ -206,7 +206,7 @@
 			if(r == G_CC)
 			{
 				if(m & gM) return;
-				c->I(0);
+				c->I(Codigo::Alta(Ctx(offsetof(MIPSSTATE, nFCSR))));
 				CargaI(W_L32, Ctx(offsetof(MIPSSTATE, nFCSR)));
 				c->I(~0x00800000u);
 				c->O(W_Y);
@@ -214,26 +214,26 @@
 				c->I(23);
 				c->O(W_SHL);
 				c->O(W_O);
-				c->M(W_E32, Ctx(offsetof(MIPSSTATE, nFCSR)));
+				c->M(W_E32, Codigo::Baja(Ctx(offsetof(MIPSSTATE, nFCSR))));
 				m |= gM;
 				return;
 			}
 			if((m & gV) && !(m & (gM | gH)))
 			{
-				c->I(0);
+				c->I(Codigo::Alta(DirG(r)));
 				c->Lee(Var(C_V, r));
-				c->MV(V_store, DirG(r));
+				c->MV(V_store, Codigo::Baja(DirG(r)));
 				m |= gM | gH;
 				return;
 			}
 			if(!(m & gM))
 			{
-				c->I(0);
+				c->I(Codigo::Alta(DirG(r)));
 				if(m & gK) c->L(s.k[r]);
 				else if(m & gL) c->Lee(Var(C_L, r));
 				else if(m & gW) { c->Lee(Var(C_W, r)); c->O(W_EXT_S); }
 				else { c->Lee(Var(C_V, r)); c->VCarril(V_i64x2_extract, 0); }
-				c->M(W_E64, DirG(r));
+				c->M(W_E64, Codigo::Baja(DirG(r)));
 				m |= gM;
 			}
 			GuardaAltos(r);
@@ -312,19 +312,19 @@
 		{
 			u8& m = s.f[r];
 			if(m & fM) return;
-			c->I(0);
+			c->I(Codigo::Alta(DirF(r)));
 			LeeR(r);
-			c->MV(V_store32_lane, DirF(r));
+			c->MV(V_store32_lane, Codigo::Baja(DirF(r)));
 			c->O(0);
 			if(r == F_Q)
 			{
-				c->I(0);
+				c->I(Codigo::Alta(Ctx(offsetof(MIPSSTATE, pipeQ.heldValue))));
 				LeeR(r);
-				c->MV(V_store32_lane, Ctx(offsetof(MIPSSTATE, pipeQ.heldValue)));
+				c->MV(V_store32_lane, Codigo::Baja(Ctx(offsetof(MIPSSTATE, pipeQ.heldValue))));
 				c->O(0);
+				c->I(Codigo::Alta(Ctx(offsetof(MIPSSTATE, pipeQ.counter))));
 				c->I(0);
-				c->I(0);
-				c->M(W_E32, Ctx(offsetof(MIPSSTATE, pipeQ.counter)));
+				c->M(W_E32, Codigo::Baja(Ctx(offsetof(MIPSSTATE, pipeQ.counter))));
 			}
 			m |= fM;
 		}
@@ -459,11 +459,11 @@
 		{
 			const u32 falta = cuales & ~s.vm[r];
 			if(!falta || r == 0) return;
-			c->I(0);
+			c->I(Codigo::Alta(DirV(r)));
 			if(falta == 15 || (s.vv[r] == 15))
 			{
 				LeeVf(r, 15);
-				c->MV(V_store, DirV(r));
+				c->MV(V_store, Codigo::Baja(DirV(r)));
 				s.vm[r] = 15;
 				return;
 			}
@@ -471,9 +471,9 @@
 			const u32 var = Var(C_VV, r);
 			bool primero = true;
 			auto guarda = [&](u32 op, u32 carril, u32 desp) {
-				if(!primero) { c->I(0); c->Lee(var); }
+				if(!primero) { c->I(Codigo::Alta(DirV(r))); c->Lee(var); }
 				primero = false;
-				c->MV(op, DirV(r) + desp);
+				c->MV(op, Codigo::Baja(DirV(r)) + desp);
 				c->O(static_cast<u8>(carril));
 			};
 			for(u32 h = 0; h < 2; h++)

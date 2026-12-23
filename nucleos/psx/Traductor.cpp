@@ -465,18 +465,18 @@ struct Traduccion {
     }
     void Vuelca(u32 r) {
         if (!r || (s.g[r] & gM)) return;
-        c->I(0);
+        c->I(Codigo::Alta(Dir(r)));
         if (s.g[r] & gK) c->I(s.k[r]);
         else c->Lee(Var(r));
-        c->M(W_E32, Dir(r));
+        c->M(W_E32, Codigo::Baja(Dir(r)));
         s.g[r] |= gM;
     }
     void VuelcaTodo() { for (u32 r = 1; r < NR; r++) Vuelca(r); }
     void OlvidaTodo() { for (u32 r = 1; r < NR; r++) s.g[r] = gM; }
     void PonMem(const volatile void* p, u32 v) {
-        c->I(0);
+        c->I(Codigo::Alta(Puntero(p)));
         c->I(v);
-        c->M(W_E32, Puntero(p));
+        c->M(W_E32, Codigo::Baja(Puntero(p)));
     }
 
     //---- Ciclos ----
@@ -600,8 +600,8 @@ struct Traduccion {
             PonD();
         };
         if (conocida) {
-            if (EsRam(k)) { c->I(0); valor(); c->M(op, ram + (k & 0x1FFFFF)); MiraCodigo(true, k); }
-            else if (EsScratch(k)) { c->I(0); valor(); c->M(op, scratch + (k & ms)); }
+            if (EsRam(k)) { c->I(Codigo::Alta(ram + (k & 0x1FFFFF))); valor(); c->M(op, Codigo::Baja(ram + (k & 0x1FFFFF))); MiraCodigo(true, k); }
+            else if (EsScratch(k)) { c->I(Codigo::Alta(scratch + (k & ms))); valor(); c->M(op, Codigo::Baja(scratch + (k & ms))); }
             else lento();
             return;
         }
@@ -610,8 +610,10 @@ struct Traduccion {
         c->Lee(Tmp(T_DIR));
         c->I(0x1FFFFF);
         c->O(W_Y);
+        c->I(ram);
+        c->O(W_SUMA);
         valor();
-        c->M(op, ram);
+        c->M(op, 0);
         MiraCodigo(false, 0);
         c->O(W_SINO);
         PideScratch();
@@ -619,8 +621,10 @@ struct Traduccion {
         c->Lee(Tmp(T_DIR));
         c->I(ms);
         c->O(W_Y);
+        c->I(scratch);
+        c->O(W_SUMA);
         valor();
-        c->M(op, scratch);
+        c->M(op, 0);
         c->O(W_SINO);
         lento();
         c->O(W_FIN);
@@ -648,15 +652,15 @@ struct Traduccion {
     }
     /// La carga pendiente, como la deja el intérprete: antes de la instrucción siguiente (1) o ya dentro de ella (0)
     void CargaAlInterprete(u32 sitio) {
-        c->I(0);
+        c->I(Codigo::Alta(Puntero(&R.dloadReg[0])));
         c->I(pr << (8 * sitio));
-        c->M(W_E16, Puntero(&R.dloadReg[0]));
-        c->I(0);
+        c->M(W_E16, Codigo::Baja(Puntero(&R.dloadReg[0])));
+        c->I(Codigo::Alta(Puntero(&R.dloadVal[sitio])));
         c->Lee(pl);
-        c->M(W_E32, Puntero(&R.dloadVal[sitio]));
+        c->M(W_E32, Codigo::Baja(Puntero(&R.dloadVal[sitio])));
+        c->I(Codigo::Alta(Puntero(&R.dloadSel)));
         c->I(0);
-        c->I(0);
-        c->M(W_E8, Puntero(&R.dloadSel));
+        c->M(W_E8, Codigo::Baja(Puntero(&R.dloadSel)));
     }
 
     //---- Esperas de la multiplicación ----
@@ -692,11 +696,11 @@ struct Traduccion {
     /// El ciclo en el que acaba: el de ahora más lo que haya en la pila
     void Ocupada() {
         c->Pon(Tmp(T_AUX));
-        c->I(0);
+        c->I(Codigo::Alta(Puntero(&R.muldivBusyCycle)));
         LeeCiclo();
         c->Lee(Tmp(T_AUX));
         c->O(W_SUMA);
-        c->M(W_E32, Puntero(&R.muldivBusyCycle));
+        c->M(W_E32, Codigo::Baja(Puntero(&R.muldivBusyCycle)));
     }
 
     //---- Una instrucción ----
@@ -1020,10 +1024,10 @@ struct Traduccion {
         c->O(W_FIN);
         }
         sinEspera = !ciclos;
-        c->I(0);
+        c->I(Codigo::Alta(Puntero(&R.gteBusyCycle)));
         LeeCiclo();
         if (ciclos) { c->I(ciclos); c->O(W_SUMA); }
-        c->M(W_E32, Puntero(&R.gteBusyCycle));
+        c->M(W_E32, Codigo::Baja(Puntero(&R.gteBusyCycle)));
     }
     void DelGte(u32 r) {
         const u32 p = Puntero(&R.CP2D.r[r]);
@@ -1048,9 +1052,9 @@ struct Traduccion {
             c->Pon(V_D);
             return;
         }
-        c->I(0);
+        c->I(Codigo::Alta(Puntero(&R.CP2D.r[r])));
         valor();
-        c->M(W_E32, Puntero(&R.CP2D.r[r]));
+        c->M(W_E32, Codigo::Baja(Puntero(&R.CP2D.r[r])));
     }
     void Gte(u32 i, bool retrasa) {
         const u32 rt = RT(i), rd = RD(i);
@@ -1081,9 +1085,9 @@ struct Traduccion {
                 Llama(A_CTC2);
                 c->Pon(V_D);
             } else {
-                c->I(0);
+                c->I(Codigo::Alta(Puntero(&R.CP2C.r[rd])));
                 Lee(rt);
-                c->M(W_E32, Puntero(&R.CP2C.r[rd]));
+                c->M(W_E32, Codigo::Baja(Puntero(&R.CP2C.r[rd])));
             }
             break;
         }
