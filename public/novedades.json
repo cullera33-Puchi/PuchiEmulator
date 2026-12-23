@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.100.0",
+    "fecha": "23/12/2026",
+    "cambios": [
+      "Texturas en HD de PSP: ya puedes elegir el pack en .rar o .7z, tal como lo descargaste, sin descomprimirlo. Si viene en varias partes, elígelas todas a la vez.",
+      "El botón está ahora a la vista: en la biblioteca de PSP, arriba, «Texturas en HD». Dentro del juego, en Menú, Pantalla.",
+      "GameCube: menos trabajo para el iPhone con la misma imagen. En la carrera de F-Zero GX, un 13 % menos de instrucciones en el juego y alrededor de una cuarta parte menos al preparar el dibujo.",
+      "F-Zero GX ya iba a 60 imágenes por segundo: lo que buscamos ahora es que el iPhone se caliente menos."
+    ]
+  },
+  {
     "version": "0.99.1",
     "fecha": "23/12/2026",
     "cambios": [

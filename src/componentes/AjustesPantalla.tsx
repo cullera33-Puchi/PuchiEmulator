@@ -30,7 +30,7 @@ const OPCIONES_3DS: [Pantallas3ds, string, string][] = [
   ['una', 'Solo una', 'Lo más grande posible, y un botón con flechas para pasar a la otra'],
 ]
 
-export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sistema; serie?: string; texturas?: PackGuardado; pantallas?: string } } = {}) {
+export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sistema; serie?: string; texturas?: PackGuardado; alElegirTexturas?: () => void; pantallas?: string } } = {}) {
   const ajustes = useAjustes()
   const a = juego ? controlesDe(ajustes, juego.id) : ajustes
   const cambiar = (cambio: Partial<ControlesMando>) => (juego ? cambiarMandoJuego(juego.id, cambio) : cambiarAjustes(cambio))
@@ -176,10 +176,16 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
                 </div>
               </>
             )}
-            {juego && !juego.texturas && (
+            {/* Desde aquí mismo (v0.100.0); antes había que salir del juego */}
+            {juego?.alElegirTexturas && (
               <>
                 <div className="separador" />
-                <p className="px-4 py-3 texto-13 text-zinc-500">Para ponerle un pack de texturas en HD, sal del juego, mantén pulsada su carátula y elige «Añadir un pack».</p>
+                <button className="fila" onClick={juego.alElegirTexturas}>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-acento dark:text-acento-oscuro">{juego.texturas ? 'Cambiar el pack de texturas en HD' : 'Añadir un pack de texturas en HD'}</span>
+                    <span className="block truncate texto-13 text-zinc-500">{juego.texturas ? juego.texturas.nombre : 'Un .zip, un .rar o un .7z de Archivos'}</span>
+                  </span>
+                </button>
               </>
             )}
           </>

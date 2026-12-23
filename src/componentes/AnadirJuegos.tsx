@@ -11,12 +11,14 @@ import { agruparDiscos, anadirSbi, destinoSbi, discoEnZip, seLeeEntero, type Gru
 import { ErrorJuegoVita, esJuegoVita } from '../lib/juegoVita'
 import { buscarCaratulasPendientes } from '../lib/caratulasAuto'
 import { plural } from '../lib/formato'
-import { mirarPack, ponerPack } from '../lib/packsTexturas'
+import { ErrorComprimido } from '../lib/comprimidos'
+import { mirarPack, packsElegidos, ponerPack } from '../lib/packsTexturas'
 import { registrar } from '../lib/registro'
 import { CONSOLAS_APP, consolaDe, type Consola } from '../lib/sistemas'
 import { deOtraVersion, juegosParaElPack } from '../lib/texturasPsp'
 import { leerBlob } from '../lib/zipFichero'
 import { useInterfaz } from './Interfaz'
+import { datosDelPack, motivoDelFallo } from './TexturasHd'
 
 /** «2», «2 y 3», «2, 3 y 4» */
 function enumerar(n: number[]): string {
@@ -83,34 +85,56 @@ export function useAnadirJuegos(alTerminar: () => void | Promise<void>, desde?: 
       return si
     }
     setAnadiendo('Añadiendo…')
-    // Packs de texturas en HD de PSP (v0.90.0): no son juegos, van con el suyo. Se miran solo los .zip
+    // Packs de texturas en HD de PSP (v0.90.0): no son juegos, van con el suyo. Se miran los .zip y, desde la
+    // v0.100.0, los .rar y .7z, que solo pueden ser eso
     let elegidos = Array.from(ficheros)
     const deTexturas: string[] = []
-    for (const f of elegidos.filter((x) => /\.zip$/i.test(x.name))) {
-      const pack = await mirarPack(f).catch(() => null)
+    for (const p of packsElegidos(elegidos).packs) {
+      const suyos = 'zip' in p ? [p.zip] : p.comprimido.partes
+      let pack: Awaited<ReturnType<typeof mirarPack>> = null
+      if ('comprimido' in p) {
+        elegidos = elegidos.filter((x) => !suyos.includes(x))
+        setAnadiendo('Mirando el fichero…')
+        try {
+          pack = await mirarPack(p)
+          if (!pack) motivos.push(`«${p.nombre}» no lleva texturas de PSP: si es un juego, descomprímelo antes de añadirlo`)
+        } catch (e) {
+          registrar('aviso', 'Comprimido que no se ha podido abrir', (e as Error)?.message)
+          const motivo = e instanceof ErrorComprimido ? e.message : 'No se ha podido abrir'
+          motivos.push(`«${p.nombre}» no se ha añadido: ${motivo.charAt(0).toLowerCase()}${motivo.slice(1)}`)
+        }
+      } else pack = await mirarPack(p).catch(() => null)
       if (!pack) continue
-      elegidos = elegidos.filter((x) => x !== f)
+      elegidos = elegidos.filter((x) => !suyos.includes(x))
       const posibles = juegosParaElPack(await listarJuegos(), pack)
-      const j = posibles.length === 1 ? posibles[0] : undefined
+      let j = posibles.length === 1 ? posibles[0] : undefined
       setAnadiendo(null)
+      if (posibles.length > 1) {
+        // Con varios juegos posibles se pregunta (v0.100.0); antes había que ir al juego
+        const cual = await elegir({ titulo: `¿En qué juego pongo «${p.nombre}»?`, mensaje: 'Es un pack de texturas en HD de PSP.', opciones: posibles.map((x) => x.nombre) })
+        if (cual === null || cual === undefined) continue
+        j = posibles[cual]
+      }
       const ok =
         j &&
-        (await confirmar({
+        (posibles.length > 1 ||
+          (await confirmar({
           titulo: `¿Poner estas texturas en «${j.nombre}»?`,
-          mensaje: `«${f.name}» es un pack de texturas en HD de PSP, con ${plural(pack.imagenes, 'imagen', 'imágenes')}.${deOtraVersion(pack, j.serie) ? ` Es de otra versión del juego (${pack.codigos[0]}): puede que algunas no cambien.` : ''}${j.texturas ? ' Sustituye al pack que tiene.' : ''}`,
+          mensaje: `«${p.nombre}» es un pack de texturas en HD de PSP.${deOtraVersion(pack, j.serie) ? ` Es de otra versión del juego (${pack.codigos[0]}): puede que algunas no cambien.` : ''}${j.texturas ? ' Sustituye al pack que tiene.' : ''}`,
           aceptar: 'Poner las texturas',
-        }))
+        })))
       setAnadiendo('Añadiendo…')
-      if (!j) deTexturas.push(`«${f.name}» es un pack de texturas de PSP: ${posibles.length ? 'mantén pulsada la carátula de su juego y elige «Añadir un pack»' : 'añade antes su juego'}`)
-      if (!ok) continue
+      if (!j) deTexturas.push(`«${p.nombre}» es un pack de texturas de PSP: añade antes su juego`)
+      if (!ok || !j) continue
+      const haciendo = 'zip' in p ? 'Copiando el pack' : 'Descomprimiendo el pack'
       try {
-        await ponerPack(j, f, pack, (x) => setAnadiendo(`Copiando el pack, ${Math.floor(x * 100)} %`))
-        registrar('info', 'Pack de texturas añadido', { serie: j.serie ?? 'ninguna', imagenes: pack.imagenes, mb: Math.round(f.size / 1048576), codigos: pack.codigos.slice(0, 4).join(' ') || 'ninguno', otra: deOtraVersion(pack, j.serie), desde: 'biblioteca' })
+        const nuevo = await ponerPack(j, p, (x) => setAnadiendo(`${haciendo}, ${Math.floor(x * 100)} %`))
+        registrar('info', 'Pack de texturas añadido', { ...datosDelPack(nuevo, p), desde: 'biblioteca' })
         deTexturas.push(`texturas puestas en «${j.nombre}»`)
       } catch (e) {
-        const mensaje = (e as Error)?.message ?? String(e)
-        registrar('error', 'No se pudo añadir el pack de texturas', mensaje)
-        deTexturas.push(/no cabe/i.test(mensaje) ? 'no queda espacio en el iPhone para el pack de texturas' : 'no se ha podido añadir el pack de texturas')
+        registrar('error', 'No se pudo añadir el pack de texturas', (e as Error)?.message ?? String(e))
+        const motivo = motivoDelFallo(e)
+        deTexturas.push(`${motivo.charAt(0).toLowerCase()}${motivo.slice(1)}`)
       }
     }
     // Juegos de PS Vita (v0.94.0): el .zip o .vpk con el programa y los datos del juego, que se copia sin comprimir

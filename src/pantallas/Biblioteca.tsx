@@ -5,20 +5,21 @@
  * Tocar un juego lo abre donde se dejó (si hay estado «auto»); mantenerlo pulsado o tocar «…» abre
  * sus opciones (`useOpcionesJuego`, las mismas que en el inicio desde la v0.86.0).
  */
-import { Check, ChevronLeft, ChevronRight, Ellipsis, Gamepad2, Plus, Search, Star, X } from 'lucide-react'
+import { Check, ChevronLeft, ChevronRight, Ellipsis, Gamepad2, Images, Plus, Search, Star, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useAnadirJuegos } from '../componentes/AnadirJuegos'
 import { useFavoritoConMando } from '../componentes/favoritoMando'
 import { usePulsacionLarga, useVolverDeslizando } from '../componentes/gestos'
-import { Segmentado, useInterfaz } from '../componentes/Interfaz'
+import { Hoja, Segmentado, useInterfaz } from '../componentes/Interfaz'
 import { useOpcionesJuego } from '../componentes/OpcionesJuego'
+import { useTexturasHd } from '../componentes/TexturasHd'
 import { altavoz } from '../emulador/audio'
 import { cambiarAjustes, leerAjustes, useAjustes } from '../lib/ajustes'
 import { hayEstado, listarCaratulas, listarJuegos, listarSesiones, type EstadoJuego, type Juego, type Ranura } from '../lib/almacen'
 import { buscarDiscosSueltos, ESTADOS, estadoDe, juegosJugados, juntarDiscosSueltos, NOMBRE_ESTADO, ordenarConsolas, prepararBiblioteca, resumenEstados, type DiscosSueltos, type OrdenBiblioteca } from '../lib/biblioteca'
 import { duracion, porJuego } from '../lib/estadisticas'
-import { cuandoCorto } from '../lib/formato'
+import { cuandoCorto, plural, tamano } from '../lib/formato'
 import { registrar } from '../lib/registro'
 import { CONSOLAS_APP, SISTEMAS, type Consola } from '../lib/sistemas'
 import { useVistaMando } from '../lib/vistaMando'
@@ -170,6 +171,11 @@ export function Biblioteca({ consola, alJugar, alVolver, alCambiarConsola }: Pro
   // Las opciones de un juego, las mismas que en el inicio (v0.86.0)
   const opciones = useOpcionesJuego({ alJugar, alCambiar: recargar })
 
+  // Packs de texturas en HD de PSP, a la vista (v0.100.0): el usuario no encontraba desde dónde se añaden
+  const texturasHd = useTexturasHd(recargar)
+  const [verTexturas, setVerTexturas] = useState(false)
+  const conPack = juegos?.filter((j) => j.sistema === 'psp' && j.disco) ?? []
+
   const recuento = juegos ? resumenEstados(juegos) : null
   const preparada = juegos ? prepararBiblioteca(juegos, { texto: busqueda, orden, estado: filtro, tiempos: new Map([...tiempos].map(([id, t]) => [id, t.ms])) }) : null
   // En la vista de consola, los favoritos van los primeros sin apartado propio: en horizontal ocupaba media pantalla (v0.95.0)
@@ -213,6 +219,11 @@ export function Biblioteca({ consola, alJugar, alVolver, alCambiarConsola }: Pro
           {vistaMando && !!juegos?.length && (
             <button className="boton-icono" aria-label={conBuscador ? 'Quitar el buscador' : 'Buscar'} onClick={() => (setConBuscador(!conBuscador), setBusqueda(''))}>
               {conBuscador ? <X size={22} /> : <Search size={22} />}
+            </button>
+          )}
+          {vistaMando && conPack.length > 0 && (
+            <button className="boton-icono" aria-label="Texturas en HD" onClick={() => setVerTexturas(true)}>
+              <Images size={22} />
             </button>
           )}
           <button className="boton-icono" aria-label="Añadir juegos" onClick={anadir.abrir}>
@@ -307,6 +318,17 @@ export function Biblioteca({ consola, alJugar, alVolver, alCambiarConsola }: Pro
             )}
           </div>
 
+          {!vistaMando && !busqueda && conPack.length > 0 && (
+            <div className="lista mb-4">
+              <button className="fila" onClick={() => setVerTexturas(true)}>
+                <Images size={20} className="text-acento dark:text-acento-oscuro" />
+                <span className="flex-1">Texturas en HD</span>
+                <span className="texto-15 text-zinc-500">{conPack.some((j) => j.texturas) ? plural(conPack.filter((j) => j.texturas).length, 'juego', 'juegos') : 'Añadir'}</span>
+                <ChevronRight size={18} className="text-zinc-400" />
+              </button>
+            </div>
+          )}
+
           <div data-testid="biblioteca" data-foco-inicial>
             {vista.favoritos.length > 0 && (
               <>
@@ -326,6 +348,29 @@ export function Biblioteca({ consola, alJugar, alVolver, alCambiarConsola }: Pro
         </>
       )}
 
+      <Hoja abierta={verTexturas} alCerrar={() => setVerTexturas(false)} titulo="Texturas en HD">
+        <p className="cabecera-grupo">Elige el juego y después su pack</p>
+        <div className="lista" data-testid="packs-psp">
+          {conPack.map((j, i) => (
+            <div key={j.id}>
+              {i > 0 && <div className="separador" />}
+              <button className="fila" onClick={() => texturasHd.elegir(j)}>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate">{j.nombre}</span>
+                  <span className="block truncate texto-13 text-zinc-500">
+                    {j.texturas ? `${j.texturas.nombre}, ${plural(j.texturas.imagenes, 'imagen', 'imágenes')}, ${tamano(j.texturas.tam)}` : 'Sin pack'}
+                  </span>
+                </span>
+                <span className="text-acento dark:text-acento-oscuro">{j.texturas ? 'Cambiar' : 'Añadir'}</span>
+              </button>
+            </div>
+          ))}
+        </div>
+        <p className="pie-grupo">
+          Un .zip, un .rar o un .7z, tal como lo descargaste. Si viene en varias partes, elígelas todas a la vez. Para quitar un pack, mantén pulsada la carátula del juego.
+        </p>
+      </Hoja>
+      {texturasHd.elementos}
       {opciones.elementos}
     </div>
     </div>

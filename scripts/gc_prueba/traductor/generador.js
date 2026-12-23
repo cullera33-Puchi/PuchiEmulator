@@ -40,6 +40,11 @@
   // IABR) y se escriben solo las que no tienen efectos: DSISR, DAR, SRR0 y 1, SPRG0 a 3 y GQR0 a 7.
   const SPR_LEER_NO = new Set([22, 268, 269, 921, 937, 938, 941, 942, 1010]);
   const SPR_ESCRIBIR = new Set([18, 19, 26, 27, 272, 273, 274, 275, 912, 913, 914, 915, 916, 917, 918, 919]);
+  // El acceso a una ranura: con la dirección de su bloque en la pila (M.ESTADO) y un desplazamiento pequeño (v0.100.0). En
+  // ARM, un desplazamiento enorme son dos o tres instrucciones más en cada acceso; la base aparte se calcula una vez
+  function desRanura(s) { return dirRanura(s) - M.ESTADO; }
+  // Una SPR: deja la base en la pila y devuelve el desplazamiento
+  function baseSpr(c, n) { if (M.SPRD) { c.i32(M.SPRD | 0); return 4 * n; } c.i32(M.ESTADO | 0); return M.SPR + 4 * n; }
   function sprDir(n) { return M.SPRD ? M.SPRD + 4 * n : M.ESTADO + M.SPR + 4 * n; }
   const BYTES = { w: 4, h: 2, ha: 2, b: 1, wbr: 4, hbr: 2 };
   const VACIO = 0x40, I32 = 0x7F, I64 = 0x7E;
@@ -137,8 +142,8 @@
     directo() {
       const p = this.plan;
       if (!p) return -1;
-      if (p.modo === GRUPO) { this.c.get(p.g.local); return p.disp - p.g.lo + M.RAM; }
-      if (p.modo === CONSTANTE) { const h = anfitrion(p.ea, p.tam); if (h >= 0) this.c.i32(0); return h; }
+      if (p.modo === GRUPO) { this.c.get(p.g.local); return p.disp - p.g.lo + (p.g.conRam ? 0 : M.RAM); }
+      if (p.modo === CONSTANTE) { const h = anfitrion(p.ea, p.tam); if (h < 0) return -1; this.c.i32((h & ~0xFFF) | 0); return h & 0xFFF; }
       return -1;
     }
     sinBase() { return this.plan !== null && this.plan.modo !== LENTO; }   // la dirección no hace falta
@@ -147,14 +152,14 @@
     // comprobación de los 32 bytes al cerrar. Deja el puntero en la pila y devuelve el desplazamiento
     tubo(bytes) {
       const c = this.c;
-      if (this.tuboN < 0) { if (this.tuboP < 0) this.tuboP = this.nuevoLocal('i32'); this.tuboN = 0; c.i32(0); c.mem(O.i32_load, 2, M.FIFO_PTR); c.set(this.tuboP); }
+      if (this.tuboN < 0) { if (this.tuboP < 0) this.tuboP = this.nuevoLocal('i32'); this.tuboN = 0; c.i32(M.FIFO_PTR | 0); c.mem(O.i32_load, 2, 0); c.set(this.tuboP); }
       c.get(this.tuboP); const o = this.tuboN; this.tuboN += bytes; return o;
     }
     cerrarTubo() {
       const c = this.c, n = this.tuboN;
       this.tuboN = -1;
       if (n <= 0) return;
-      c.i32(0); c.get(this.tuboP); c.i32(n); c.op(O.i32_add); c.tee(this.tuboP); c.mem(O.i32_store, 2, M.FIFO_PTR);
+      c.i32(M.FIFO_PTR | 0); c.get(this.tuboP); c.i32(n); c.op(O.i32_add); c.tee(this.tuboP); c.mem(O.i32_store, 2, 0);
       c.get(this.tuboP); c.i32((M.FIFO_BASE + 32) | 0); c.op(O.i32_ge_u); c.si(); c.llamar(this.ctx.ayu.vacia); c.fin();
     }
     fL() { return this.ctx.imp.mmioL; }   // también hace la RAM y la caché bloqueada (ayudas, hwL y hwE)
@@ -196,7 +201,7 @@
       if (this.lee) this.lee.add(s);
       const c = this.c;
       if (this.loc[s] >= 0) { c.get(this.loc[s]); return; }
-      c.i32(0); c.mem(tipoRanura(s) === 'f64' ? O.f64_load : O.i32_load, tipoRanura(s) === 'f64' ? 3 : 2, dirRanura(s));
+      c.i32(M.ESTADO | 0); c.mem(tipoRanura(s) === 'f64' ? O.f64_load : O.i32_load, tipoRanura(s) === 'f64' ? 3 : 2, desRanura(s));
     }
     W(s, f) {
       if (this.escribe) this.escribe.add(s);
@@ -204,25 +209,25 @@
       if (s < 32) { this.crudos[s] = -1; if (this.juntos !== null && this.juntos.regs.includes(s)) this.juntos = null; }
       const c = this.c;
       if (this.loc[s] >= 0) { f(); c.set(this.loc[s]); return; }
-      c.i32(0); f(); c.mem(tipoRanura(s) === 'f64' ? O.f64_store : O.i32_store, tipoRanura(s) === 'f64' ? 3 : 2, dirRanura(s));
+      c.i32(M.ESTADO | 0); f(); c.mem(tipoRanura(s) === 'f64' ? O.f64_store : O.i32_store, tipoRanura(s) === 'f64' ? 3 : 2, desRanura(s));
     }
     // Copia entre local y memoria (prólogo, llamadas, salidas).
     // marcar: el guardado está en el tramo recto (no dentro de una rama que sale)
     guardarRanura(s, marcar) {
       if (this.loc[s] < 0 || this.limpio.has(s) || this.pendiente.has(s)) return;
-      const c = this.c; c.i32(0); c.get(this.loc[s]);
-      c.mem(tipoRanura(s) === 'f64' ? O.f64_store : O.i32_store, tipoRanura(s) === 'f64' ? 3 : 2, dirRanura(s));
+      const c = this.c; c.i32(M.ESTADO | 0); c.get(this.loc[s]);
+      c.mem(tipoRanura(s) === 'f64' ? O.f64_store : O.i32_store, tipoRanura(s) === 'f64' ? 3 : 2, desRanura(s));
       if (marcar) this.limpio.add(s);
     }
     cargarRanura(s) {
       if (this.loc[s] < 0) return;
       this.limpio.add(s);
-      const c = this.c; c.i32(0);
-      c.mem(tipoRanura(s) === 'f64' ? O.f64_load : O.i32_load, tipoRanura(s) === 'f64' ? 3 : 2, dirRanura(s));
+      const c = this.c; c.i32(M.ESTADO | 0);
+      c.mem(tipoRanura(s) === 'f64' ? O.f64_load : O.i32_load, tipoRanura(s) === 'f64' ? 3 : 2, desRanura(s));
       c.set(this.loc[s]);
     }
-    memI32(off) { this.c.i32(0); this.c.mem(O.i32_load, 2, M.ESTADO + off); }
-    ponMemI32(off, f) { this.c.i32(0); f(); this.c.mem(O.i32_store, 2, M.ESTADO + off); }
+    memI32(off) { this.c.i32(M.ESTADO | 0); this.c.mem(O.i32_load, 2, off); }
+    ponMemI32(off, f) { this.c.i32(M.ESTADO | 0); f(); this.c.mem(O.i32_store, 2, off); }
 
     // --- utilidades de pila
     bs32() { // intercambia los bytes de la i32 de la cima
@@ -592,14 +597,14 @@
     tiempoBase(rd, n) {
       if (n !== 268 && n !== 269) return false;
       const c = this.c, tb = this.t('i64'), dc = this.dc !== undefined ? this.dc : 0;
-      c.i32(0); c.mem(O.i64_load, 3, M.RELOJ);
-      c.i32(0); c.mem(O.i32_load, 2, M.RELOJ + 8); c.op(O.i64_extend_i32_s); c.op(O.i64_add);
+      c.i32(M.RELOJ | 0); c.mem(O.i64_load, 3, 0);
+      c.i32(M.RELOJ | 0); c.mem(O.i32_load, 2, 8); c.op(O.i64_extend_i32_s); c.op(O.i64_add);
       c.get(dc); c.op(O.i64_extend_i32_s); c.op(O.i64_sub);
-      c.i32(0); c.mem(O.i64_load, 3, M.RELOJ + 24); c.op(O.i64_sub);
+      c.i32(M.RELOJ | 0); c.mem(O.i64_load, 3, 24); c.op(O.i64_sub);
       c.i64(12); c.op(O.i64_div_u);
-      c.i32(0); c.mem(O.i64_load, 3, M.RELOJ + 16); c.op(O.i64_add);
+      c.i32(M.RELOJ | 0); c.mem(O.i64_load, 3, 16); c.op(O.i64_add);
       c.set(tb);
-      c.i32(0); c.get(tb); c.mem(O.i64_store, 2, sprDir(268));
+      const o = baseSpr(c, 268); c.get(tb); c.mem(O.i64_store, 2, o);
       this.W(rd, () => { c.get(tb); if (n === 269) { c.i64(32); c.op(O.i64_shr_u); } c.op(O.i32_wrap_i64); });
       return true;
     }
@@ -804,7 +809,7 @@
           else if (n === 9) this.W(rd, () => this.R(S.CTR));
           else if ((n === 268 || n === 269) && ctx.dolphin && M.RELOJ) return this.tiempoBase(rd, n);
           else if (ctx.dolphin && SPR_LEER_NO.has(n)) return false;   // lo calcula Dolphin al leerla
-          else this.W(rd, () => { c.i32(0); c.mem(O.i32_load, 2, sprDir(n)); });
+          else this.W(rd, () => { const o = baseSpr(c, n); c.mem(O.i32_load, 2, o); });
           return true;
         }
         case 'mtspr': {
@@ -818,7 +823,7 @@
           } else if (n === 8) this.W(S.LR, () => this.R(rd));
           else if (n === 9) this.W(S.CTR, () => this.R(rd));
           else if (ctx.dolphin && !SPR_ESCRIBIR.has(n)) return false;   // con efectos: Dolphin (HID, BAT, DMA, DEC...)
-          else { c.i32(0); this.R(rd); c.mem(O.i32_store, 2, sprDir(n)); }
+          else { const o = baseSpr(c, n); this.R(rd); c.mem(O.i32_store, 2, o); }
           return true;
         }
         // ---- cargas y guardados de enteros
@@ -996,7 +1001,7 @@
           }
           const lento = this.plan !== null;   // sin plan, como siempre; con él (LENTO), la ayuda
           const tg = this.t('i32');
-          c.i32(0); c.mem(O.i32_load, 2, sprDir(912 + d.i)); c.set(tg);
+          { const o = baseSpr(c, 912 + d.i); c.mem(O.i32_load, 2, o); } c.set(tg);
           if (d.n.startsWith('psq_l')) {
             const t1 = this.t('f64'), t0 = this.t('f64');
             const rapido = ctx.gqrRapido && !lento;
@@ -1209,5 +1214,5 @@
     }
   }
 
-  G.gen = { GRUPO, CONSTANTE, LENTO, BASE_RAM, anfitrion, esTubo, M, S, NS, Emisor, tipoRanura, dirRanura, nombreRanura, MASCARAS, ponerBases, sprDir };
+  G.gen = { GRUPO, CONSTANTE, LENTO, BASE_RAM, anfitrion, esTubo, M, S, NS, Emisor, tipoRanura, dirRanura, nombreRanura, MASCARAS, ponerBases, sprDir, baseSpr };
 })(globalThis.GC || (globalThis.GC = {}));

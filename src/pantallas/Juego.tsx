@@ -52,6 +52,7 @@ import { bitCorrer, cambiarMandoJuego, claveImagen, controlesDe, extrasJrpg, man
 import { esLibro, opcionesPantallas3ds, type Pantallas3ds, type PrincipalDS } from '../emulador/pantallasDS'
 import { siguienteVelocidad, textoVelocidad, VELOCIDADES, type Velocidad } from '../emulador/velocidad'
 import { MiniaturaDS } from '../componentes/MiniaturaDS'
+import { useTexturasHd } from '../componentes/TexturasHd'
 import { alAbrir } from '../lib/biblioteca'
 import { ficherosNeoGeo, pruebasNeoGeo } from '../lib/neogeo'
 import { estadoSueno, MINUTOS_SUENO, textoRestante } from '../lib/sueno'
@@ -108,6 +109,13 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
   const estadoReabrir = useRef<{ datos: ArrayBuffer; sesion?: TiempoSesion } | null>(null)
   /** Con qué se abrió el juego: la clave de la imagen y si va con el dibujo rápido de N64 */
   const abiertoCon = useRef<{ sistema: Sistema; serie?: string; clave: string; rapido: boolean } | null>(null)
+  // Pack de texturas en HD puesto con el juego abierto (PSP, v0.100.0): al cerrar el menú se reabre en el mismo punto
+  const [packNuevo, setPackNuevo] = useState<Awaited<ReturnType<typeof leerJuego>>>()
+  const texturasHd = useTexturasHd((j) => {
+    setPackNuevo(j)
+    if (abiertoCon.current) abiertoCon.current = { ...abiertoCon.current, clave: 'otro pack' }
+    if (controlesDe(ajustesRef.current, id).texturasPsp === 'no') cambiarMandoJuego(id, { texturasPsp: 'ajustadas' })
+  })
   /** Mientras se reabre (v0.51.8): un segundo «Seguir» reanudaba la sesión vieja bajo «Cargando…» */
   const reabriendo = useRef(false)
   const [nombre, setNombre] = useState('')
@@ -1528,8 +1536,9 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
         </button>
       </Hoja>
 
+      {texturasHd.elementos}
       <Hoja oscura abierta={menu && verPantalla} alCerrar={() => setVerPantalla(false)} titulo="Pantalla">
-        <AjustesPantalla juego={{ id, sistema, serie: serie ?? sesion.current?.juego.serie, texturas: sesion.current?.juego.texturas, pantallas }} />
+        <AjustesPantalla juego={{ id, sistema, serie: serie ?? sesion.current?.juego.serie, texturas: (packNuevo ?? sesion.current?.juego)?.texturas, alElegirTexturas: sistema === 'psp' ? () => sesion.current && texturasHd.elegir(packNuevo ?? sesion.current.juego) : undefined, pantallas }} />
         <button className="boton-texto mt-4 w-full py-2" onClick={() => setVerPantalla(false)}>
           Volver al menú
         </button>

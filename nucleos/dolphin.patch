@@ -1225,6 +1225,143 @@ index 0000000..ee6a319
 +private:
 +  EMSCRIPTEN_WEBGL_CONTEXT_HANDLE m_contexto = 0;
 +};
+diff --git a/Source/Core/Common/Hash.cpp b/Source/Core/Common/Hash.cpp
+index 6e2ee8f..17237ff 100644
+--- a/Source/Core/Common/Hash.cpp
++++ b/Source/Core/Common/Hash.cpp
+@@ -22,6 +22,10 @@
+ #endif
+ #endif
+ 
++#ifdef __wasm_simd128__
++#include <wasm_simd128.h>
++#endif
++
+ namespace Common
+ {
+ u32 HashAdler32(const u8* data, size_t len)
+@@ -414,6 +418,98 @@ static u64 GetHash64_ARMv8_CRC32(const u8* src, u32 len, u32 samples)
+ 
+ #endif
+ 
++#ifdef __wasm_simd128__
++// Cuatro acumuladores de 16 bytes con SIMD (v0.100.0): cada vuelta es una biyección del dato y del acumulador, así
++// que cambiar un dato cambia siempre el resultado de su carril. Con muestras mira los mismos sitios que MurmurHash3
++// de 32 bits (un bloque de 8 bytes de cada Step), y en cada uno 16 bytes en lugar de 8.
++static inline __attribute__((always_inline)) v128_t PuchiVuelta(v128_t acc, v128_t dato)
++{
++  acc = wasm_i32x4_add(acc, wasm_i32x4_mul(dato, wasm_u32x4_const_splat(0x85EBCA77u)));
++  acc = wasm_v128_or(wasm_i32x4_shl(acc, 13), wasm_u32x4_shr(acc, 19));
++  return wasm_i32x4_mul(acc, wasm_u32x4_const_splat(0x9E3779B1u));
++}
++
++static u64 PuchiHashSimd(const u8* src, u32 len, u32 samples)
++{
++  const u32 bloques = len / 8;
++  u32 Step = len / 4;
++  if (samples == 0)
++    samples = std::max(Step, 1u);
++  Step = std::max(Step / samples, 1u);
++
++  v128_t a = wasm_u32x4_const(0x24234428u, 0x85EBCA77u, 0x00000000u, 0x61C8864Fu);
++  v128_t b = wasm_u32x4_const(0x368e53c2u, 0x2f6af274u, 0x586dcd20u, 0x8f7cd3fdu);
++  v128_t c = wasm_u32x4_const(0x8de1c3acu, 0xbab98226u, 0x95543787u, 0x2ad7eb25u);
++  v128_t d = wasm_u32x4_const(0x52dce729u, 0x38495ab5u, 0x7b7d159cu, 0x6bce6396u);
++  if (Step <= 2)
++  {
++    u32 i = 0;
++    for (; i + 64 <= len; i += 64)
++    {
++      a = PuchiVuelta(a, wasm_v128_load(src + i));
++      b = PuchiVuelta(b, wasm_v128_load(src + i + 16));
++      c = PuchiVuelta(c, wasm_v128_load(src + i + 32));
++      d = PuchiVuelta(d, wasm_v128_load(src + i + 48));
++    }
++    if (i < len)
++    {
++      alignas(16) u8 resto[64] = {};
++      std::memcpy(resto, src + i, len - i);
++      a = PuchiVuelta(a, wasm_v128_load(resto));
++      b = PuchiVuelta(b, wasm_v128_load(resto + 16));
++      c = PuchiVuelta(c, wasm_v128_load(resto + 32));
++      d = PuchiVuelta(d, wasm_v128_load(resto + 48));
++    }
++  }
++  else
++  {
++    // Aquí hay al menos tres bloques de 8 bytes; el último se lee desde 16 bytes antes del final
++    const u32 ultimo = len - 16;
++    const u32 paso = Step * 8, fin = bloques * 8;
++    u32 i = 0;
++    for (; i + 3 * paso < fin; i += 4 * paso)
++    {
++      a = PuchiVuelta(a, wasm_v128_load(src + i));
++      b = PuchiVuelta(b, wasm_v128_load(src + i + paso));
++      c = PuchiVuelta(c, wasm_v128_load(src + i + 2 * paso));
++      d = PuchiVuelta(d, wasm_v128_load(src + std::min(i + 3 * paso, ultimo)));
++    }
++    if (i < fin)
++      a = PuchiVuelta(a, wasm_v128_load(src + std::min(i, ultimo)));
++    if (i + paso < fin)
++      b = PuchiVuelta(b, wasm_v128_load(src + std::min(i + paso, ultimo)));
++    if (i + 2 * paso < fin)
++      c = PuchiVuelta(c, wasm_v128_load(src + std::min(i + 2 * paso, ultimo)));
++    if (len & 7)
++      d = PuchiVuelta(d, wasm_v128_load(src + ultimo));
++  }
++
++  u64 h = 0x9368e53c2f6af274ull ^ len;
++  const auto une = [&h](u64 x) {
++    h = std::rotl((h ^ x) * 0x9FB21C651E98DF25ull, 29) + 0x52dce72938495ab5ull;
++  };
++  une(wasm_u64x2_extract_lane(a, 0));
++  une(wasm_u64x2_extract_lane(a, 1));
++  une(wasm_u64x2_extract_lane(b, 0));
++  une(wasm_u64x2_extract_lane(b, 1));
++  une(wasm_u64x2_extract_lane(c, 0));
++  une(wasm_u64x2_extract_lane(c, 1));
++  une(wasm_u64x2_extract_lane(d, 0));
++  une(wasm_u64x2_extract_lane(d, 1));
++  h ^= h >> 33;
++  h *= 0xff51afd7ed558ccdull;
++  h ^= h >> 33;
++  h *= 0xc4ceb9fe1a85ec53ull;
++  h ^= h >> 33;
++  return h;
++}
++#endif
++
++u64 PuchiHash64Viejo(const u8* src, u32 len, u32 samples)
++{
++  return GetMurmurHash3(src, len, samples);
++}
++
+ using TextureHashFunction = u64 (*)(const u8* src, u32 len, u32 samples);
+ static u64 SetHash64Function(const u8* src, u32 len, u32 samples);
+ static TextureHashFunction s_texture_hash_func = SetHash64Function;
+@@ -437,6 +533,9 @@ static u64 SetHash64Function(const u8* src, u32 len, u32 samples)
+ 
+ u64 GetHash64(const u8* src, u32 len, u32 samples)
+ {
++#ifdef __wasm_simd128__
++  return PuchiHashSimd(src, len, samples);
++#endif
+   return s_texture_hash_func(src, len, samples);
+ }
+ 
+diff --git a/Source/Core/Common/Hash.h b/Source/Core/Common/Hash.h
+index 531dcd9..2d05005 100644
+--- a/Source/Core/Common/Hash.h
++++ b/Source/Core/Common/Hash.h
+@@ -18,6 +18,8 @@ u32 HashEctor(const u8* data, size_t len);
+ 
+ // Specialized hash function used for the texture cache
+ u64 GetHash64(const u8* src, u32 len, u32 samples);
++// El de antes de la v0.100.0 en WebAssembly (MurmurHash3): lo llevan las texturas de los estados de entonces
++u64 PuchiHash64Viejo(const u8* src, u32 len, u32 samples);
+ 
+ u32 StartCRC32();
+ u32 UpdateCRC32(u32 crc, const u8* data, size_t len);
 diff --git a/Source/Core/Common/MemArenaWasm.cpp b/Source/Core/Common/MemArenaWasm.cpp
 new file mode 100644
 index 0000000..52822c6
@@ -3007,10 +3144,29 @@ index 0000000..201beee
 +// Tarjeta de memoria de la ranura A: la escribe ya en su fichero (/tarjeta/A.raw). Devuelve el tamaño.
 +int PuchiTarjetaVolcar();
 diff --git a/Source/Core/Core/State.cpp b/Source/Core/Core/State.cpp
-index 303edf2..3b28bcb 100644
+index 303edf2..0155dc1 100644
 --- a/Source/Core/Core/State.cpp
 +++ b/Source/Core/Core/State.cpp
-@@ -260,6 +260,24 @@ static std::size_t SaveToBuffer(Core::System& system, Common::UniqueBuffer<u8>&
+@@ -52,6 +52,7 @@
+ 
+ #include "VideoCommon/FrameDumpFFMpeg.h"
+ #include "VideoCommon/OnScreenDisplay.h"
++#include "VideoCommon/TextureCacheBase.h"
+ #include "VideoCommon/VideoBackendBase.h"
+ 
+ namespace State
+@@ -188,6 +189,10 @@ static void DoState(Core::System& system, PointerWrap& p)
+   // HW needs to be restored before PowerPC because the data cache might need to be flushed.
+   HW::DoState(system, p);
+   p.DoMarker("HW");
++#ifdef __EMSCRIPTEN__
++  if (p.IsReadMode() && g_texture_cache)
++    g_texture_cache->PuchiEstadoCargado();
++#endif
+ 
+   system.GetPowerPC().DoState(p);
+   p.DoMarker("PowerPC");
+@@ -260,6 +265,24 @@ static std::size_t SaveToBuffer(Core::System& system, Common::UniqueBuffer<u8>&
    return 0;
  }
  
@@ -4221,6 +4377,19 @@ index ffcca0c..37ac69e 100644
  };
  
  }  // namespace VideoCommon
+diff --git a/Source/Core/VideoCommon/CMakeLists.txt b/Source/Core/VideoCommon/CMakeLists.txt
+index 659dcf6..62a9f97 100644
+--- a/Source/Core/VideoCommon/CMakeLists.txt
++++ b/Source/Core/VideoCommon/CMakeLists.txt
+@@ -201,6 +201,8 @@ add_library(videocommon
+   VertexLoaderBase.h
+   VertexLoaderManager.cpp
+   VertexLoaderManager.h
++  VertexLoaderSimd.cpp
++  VertexLoaderSimd.h
+   VertexLoaderUtils.h
+   VertexLoader_Color.cpp
+   VertexLoader_Color.h
 diff --git a/Source/Core/VideoCommon/CommandProcessor.cpp b/Source/Core/VideoCommon/CommandProcessor.cpp
 index 1dbf466..5ae13af 100644
 --- a/Source/Core/VideoCommon/CommandProcessor.cpp
@@ -4871,6 +5040,25 @@ index 9f10918..3a4fd35 100644
  
    // Use this to upscale native EFB coordinates to IDEAL internal resolution
    int EFBToScaledX(int x) const;
+diff --git a/Source/Core/VideoCommon/HiresTextures.cpp b/Source/Core/VideoCommon/HiresTextures.cpp
+index 13a6256..fa67bb8 100644
+--- a/Source/Core/VideoCommon/HiresTextures.cpp
++++ b/Source/Core/VideoCommon/HiresTextures.cpp
+@@ -9,7 +9,14 @@
+ #include <string_view>
+ #include <unordered_map>
+ #include <utility>
++#ifdef __EMSCRIPTEN__  // xxHash con SIMD de WebAssembly pide arm_neon.h, que no compila aquí
++#pragma push_macro("__wasm_simd128__")
++#undef __wasm_simd128__
++#endif
+ #include <xxhash.h>
++#ifdef __EMSCRIPTEN__
++#pragma pop_macro("__wasm_simd128__")
++#endif
+ 
+ #include "Common/CommonPaths.h"
+ #include "Common/FileSearch.h"
 diff --git a/Source/Core/VideoCommon/OpcodeDecoding.cpp b/Source/Core/VideoCommon/OpcodeDecoding.cpp
 index fc6f896..349f7ea 100644
 --- a/Source/Core/VideoCommon/OpcodeDecoding.cpp
@@ -4930,6 +5118,25 @@ index 7562c99..a3b8cbe 100644
      ps->no_dual_src = true;
      blend.use_dual_src = false;
    }
+diff --git a/Source/Core/VideoCommon/PipelineUtils.h b/Source/Core/VideoCommon/PipelineUtils.h
+index 4a9b7b1..e68970f 100644
+--- a/Source/Core/VideoCommon/PipelineUtils.h
++++ b/Source/Core/VideoCommon/PipelineUtils.h
+@@ -3,7 +3,14 @@
+ 
+ #pragma once
+ 
++#ifdef __EMSCRIPTEN__  // xxHash con SIMD de WebAssembly pide arm_neon.h, que no compila aquí
++#pragma push_macro("__wasm_simd128__")
++#undef __wasm_simd128__
++#endif
+ #include <xxh3.h>
++#ifdef __EMSCRIPTEN__
++#pragma pop_macro("__wasm_simd128__")
++#endif
+ 
+ #include "VideoCommon/GXPipelineTypes.h"
+ 
 diff --git a/Source/Core/VideoCommon/PixelEngine.cpp b/Source/Core/VideoCommon/PixelEngine.cpp
 index 63642d0..0f8200a 100644
 --- a/Source/Core/VideoCommon/PixelEngine.cpp
@@ -5117,6 +5324,25 @@ index 41d05f3..f0c109c 100644
  
    // Determine amount of pixels to crop from the source rect.
    const int source_crop_left =
+diff --git a/Source/Core/VideoCommon/Resources/MaterialResource.cpp b/Source/Core/VideoCommon/Resources/MaterialResource.cpp
+index 87ce88e..b9b21eb 100644
+--- a/Source/Core/VideoCommon/Resources/MaterialResource.cpp
++++ b/Source/Core/VideoCommon/Resources/MaterialResource.cpp
+@@ -5,7 +5,14 @@
+ 
+ #include <utility>
+ 
++#ifdef __EMSCRIPTEN__  // xxHash con SIMD de WebAssembly pide arm_neon.h, que no compila aquí
++#pragma push_macro("__wasm_simd128__")
++#undef __wasm_simd128__
++#endif
+ #include <xxh3.h>
++#ifdef __EMSCRIPTEN__
++#pragma pop_macro("__wasm_simd128__")
++#endif
+ 
+ #include "Common/VariantUtil.h"
+ 
 diff --git a/Source/Core/VideoCommon/ShaderCache.cpp b/Source/Core/VideoCommon/ShaderCache.cpp
 index 2627656..d4d8a80 100644
 --- a/Source/Core/VideoCommon/ShaderCache.cpp
@@ -5466,7 +5692,7 @@ index c76f7da..e7eea36 100644
    Common::LinearDiskCache<SerializedGXUberPipelineUid, u8> m_gx_uber_pipeline_disk_cache;
  
 diff --git a/Source/Core/VideoCommon/TextureCacheBase.cpp b/Source/Core/VideoCommon/TextureCacheBase.cpp
-index b84fceb..6f43c13 100644
+index b84fceb..dfe824f 100644
 --- a/Source/Core/VideoCommon/TextureCacheBase.cpp
 +++ b/Source/Core/VideoCommon/TextureCacheBase.cpp
 @@ -30,6 +30,7 @@
@@ -5477,15 +5703,35 @@ index b84fceb..6f43c13 100644
  #include "Core/System.h"
  
  #include "VideoCommon/AbstractFramebuffer.h"
-@@ -174,6 +175,7 @@ void TextureCacheBase::OnConfigChanged(const VideoConfig& config)
+@@ -172,8 +173,27 @@ void TextureCacheBase::OnConfigChanged(const VideoConfig& config)
+   SetBackupConfig(config);
+ }
  
++void TextureCacheBase::PuchiRevisarHashes()
++{
++  m_puchi_revisar = false;
++  for (auto& it : m_textures_by_address)
++  {
++    TCacheEntry& e = *it.second;
++    if (e.invalidated || e.hash == e.CalculateHash() ||
++        e.hash != e.CalculateHashCon(Common::PuchiHash64Viejo))
++    {
++      continue;
++    }
++    const u64 hash = e.CalculateHash();
++    e.SetHashes(hash, hash);
++  }
++}
++
  void TextureCacheBase::Cleanup(int _frameCount)
  {
++  if (m_puchi_revisar) [[unlikely]]
++    PuchiRevisarHashes();
 +  m_puchi_campo = _frameCount;
    TexAddrCache::iterator iter = m_textures_by_address.begin();
    TexAddrCache::iterator tcend = m_textures_by_address.end();
    while (iter != tcend)
-@@ -333,11 +335,49 @@ void TextureCacheBase::RenderPaletteEntry(u32 texel_buffer_offset, const RcTcach
+@@ -333,11 +353,49 @@ void TextureCacheBase::RenderPaletteEntry(u32 texel_buffer_offset, const RcTcach
    g_gfx->SetPipeline(pipeline);
    g_gfx->SetTexture(1, texture);
    g_gfx->SetSamplerState(1, RenderState::GetPointSamplerState());
@@ -5535,7 +5781,16 @@ index b84fceb..6f43c13 100644
  RcTcacheEntry TextureCacheBase::CreateReinterpretEntry(const RcTcacheEntry& existing_entry,
                                                         TextureFormat new_format)
  {
-@@ -1616,23 +1656,55 @@ RcTcacheEntry TextureCacheBase::GetTexture(const int textureCacheSafetyColorSamp
+@@ -1371,6 +1429,8 @@ RcTcacheEntry TextureCacheBase::Load(u32 stage)
+ 
+ RcTcacheEntry TextureCacheBase::LoadImpl(u32 stage, bool force_reload)
+ {
++  if (m_puchi_revisar) [[unlikely]]
++    PuchiRevisarHashes();
+   // if this stage was not invalidated by changes to texture registers, keep the current texture
+   if (!force_reload && TMEM::IsValid(stage) && m_bound_textures[stage])
+   {
+@@ -1616,23 +1676,55 @@ RcTcacheEntry TextureCacheBase::GetTexture(const int textureCacheSafetyColorSamp
      ++iter;
    }
  
@@ -5601,7 +5856,7 @@ index b84fceb..6f43c13 100644
      }
  
      if (decoded_entry)
-@@ -1641,13 +1713,21 @@ RcTcacheEntry TextureCacheBase::GetTexture(const int textureCacheSafetyColorSamp
+@@ -1641,13 +1733,21 @@ RcTcacheEntry TextureCacheBase::GetTexture(const int textureCacheSafetyColorSamp
  
    if (unconverted_copy != m_textures_by_address.end())
    {
@@ -5627,7 +5882,26 @@ index b84fceb..6f43c13 100644
        return decoded_entry;
      }
    }
-@@ -2593,6 +2673,7 @@ TextureCacheBase::AllocateTexture(const TextureConfig& config)
+@@ -1952,6 +2052,9 @@ static void GetDisplayRectForXFBEntry(TCacheEntry* entry, u32 width, u32 height,
+ RcTcacheEntry TextureCacheBase::GetXFBTexture(u32 address, u32 width, u32 height, u32 stride,
+                                               MathUtil::Rectangle<int>* display_rect)
+ {
++  if (m_puchi_revisar) [[unlikely]]
++    PuchiRevisarHashes();
++
+   // Compute total texture size. XFB textures aren't tiled, so this is simple.
+   const u32 total_size = height * stride;
+ 
+@@ -2261,6 +2364,8 @@ bool TextureCacheBase::CopyFilterCanOverflow(const std::array<u32, 3>& coefficie
+ 
+ void TextureCacheBase::CopyRenderTargetToTexture(FramebufferCopyResolvedData& resolved_data)
+ {
++  if (m_puchi_revisar) [[unlikely]]
++    PuchiRevisarHashes();
+   // Emulation methods:
+   //
+   // - EFB to RAM:
+@@ -2593,6 +2698,7 @@ TextureCacheBase::AllocateTexture(const TextureConfig& config)
      return std::move(entry);
    }
  
@@ -5635,7 +5909,7 @@ index b84fceb..6f43c13 100644
    std::unique_ptr<AbstractTexture> texture = g_gfx->CreateTexture(config);
    if (!texture)
    {
-@@ -3031,7 +3112,7 @@ void TextureCacheBase::ApplyMaterialToCacheEntry(const VideoCommon::MaterialReso
+@@ -3031,7 +3137,7 @@ void TextureCacheBase::ApplyMaterialToCacheEntry(const VideoCommon::MaterialReso
    uniforms.source_layer = 0;
    uniforms.time = 0;
    uniforms.graphics_api = static_cast<s32>(g_backend_info.api_type);
@@ -5644,11 +5918,46 @@ index b84fceb..6f43c13 100644
  
    Common::UniqueBuffer<u8> uniform_buffer(custom_uniforms.size() + sizeof(uniforms));
    std::memcpy(uniform_buffer.data(), &uniforms, sizeof(uniforms));
+@@ -3142,7 +3248,7 @@ int TCacheEntry::HashSampleSize() const
+   return g_ActiveConfig.iSafeTextureCache_ColorSamples;
+ }
+ 
+-u64 TCacheEntry::CalculateHash() const
++u64 TCacheEntry::CalculateHashCon(u64 (*funcion)(const u8*, u32, u32)) const
+ {
+   const u32 bytes_per_row = BytesPerRow();
+   const u32 hash_sample_size = HashSampleSize();
+@@ -3153,7 +3259,7 @@ u64 TCacheEntry::CalculateHash() const
+   u8* ptr = memory.GetPointerForRange(addr, size_in_bytes);
+   if (memory_stride == bytes_per_row)
+   {
+-    return Common::GetHash64(ptr, size_in_bytes, hash_sample_size);
++    return funcion(ptr, size_in_bytes, hash_sample_size);
+   }
+   else
+   {
+@@ -3172,7 +3278,7 @@ u64 TCacheEntry::CalculateHash() const
+     {
+       // Multiply by a prime number to mix the hash up a bit. This prevents identical blocks from
+       // canceling each other out
+-      temp_hash = (temp_hash * 397) ^ Common::GetHash64(ptr, bytes_per_row, samples_per_row);
++      temp_hash = (temp_hash * 397) ^ funcion(ptr, bytes_per_row, samples_per_row);
+       ptr += memory_stride;
+     }
+     return temp_hash;
 diff --git a/Source/Core/VideoCommon/TextureCacheBase.h b/Source/Core/VideoCommon/TextureCacheBase.h
-index 529ede1..445e36c 100644
+index 529ede1..b1aaa65 100644
 --- a/Source/Core/VideoCommon/TextureCacheBase.h
 +++ b/Source/Core/VideoCommon/TextureCacheBase.h
-@@ -184,6 +184,12 @@ struct TCacheEntry
+@@ -19,6 +19,7 @@
+ #include "Common/BitSet.h"
+ #include "Common/CommonTypes.h"
+ #include "Common/Flag.h"
++#include "Common/Hash.h"
+ #include "Common/MathUtil.h"
+ 
+ #include "VideoCommon/AbstractTexture.h"
+@@ -184,6 +185,12 @@ struct TCacheEntry
    u64 id = 0;
    u32 content_semaphore = 0;  // Counts up
  
@@ -5661,13 +5970,38 @@ index 529ede1..445e36c 100644
    // Indicates that this TCacheEntry has been invalided from m_textures_by_address
    bool invalidated = false;
  
-@@ -520,6 +526,10 @@ private:
+@@ -273,7 +280,9 @@ struct TCacheEntry
+   u32 NumBlocksY() const;
+   u32 BytesPerRow() const;
+ 
+-  u64 CalculateHash() const;
++  u64 CalculateHash() const { return CalculateHashCon(Common::GetHash64); }
++  // Puchi: con otra función (la de los estados de antes de la v0.100.0)
++  u64 CalculateHashCon(u64 (*funcion)(const u8*, u32, u32)) const;
+ 
+   int HashSampleSize() const;
+   u32 GetWidth() const { return texture->GetConfig().width; }
+@@ -314,6 +323,10 @@ struct PartialTextureUpdateContext
+ class TextureCacheBase
+ {
+ public:
++  // Puchi: un estado recién cargado, con la memoria de la consola ya puesta. Las copias que llevan la suma de
++  // comprobación de antes de la v0.100.0 y siguen bien pasan a la de ahora en el siguiente uso.
++  void PuchiEstadoCargado() { m_puchi_revisar = true; }
++
+   // Minimal version of TCacheEntry just for TexPool
+   struct TexPoolEntry
+   {
+@@ -520,6 +533,13 @@ private:
    TexPool m_texture_pool;
    u64 m_last_entry_id = 0;
  
 +  // Puchi: reutilizar las entradas sacadas de copias del EFB (ver TCacheEntry::puchi_fuente).
 +  RcTcacheEntry PuchiDerivada(u32 addr, u64 fuente, u64 clave);
 +  int m_puchi_campo = 0;
++  // Puchi: ver PuchiEstadoCargado
++  void PuchiRevisarHashes();
++  bool m_puchi_revisar = false;
 +
    // Backup configuration values
    struct BackupConfig
@@ -5705,6 +6039,598 @@ index f18f63e..1e8c9b4 100644
    else
      ss << "  src = int(texelFetch(samp0, src + texel_buffer_offset).r);\n";
  
+diff --git a/Source/Core/VideoCommon/TextureInfo.cpp b/Source/Core/VideoCommon/TextureInfo.cpp
+index 17e5107..6414cc0 100644
+--- a/Source/Core/VideoCommon/TextureInfo.cpp
++++ b/Source/Core/VideoCommon/TextureInfo.cpp
+@@ -6,7 +6,14 @@
+ #include <span>
+ 
+ #include <fmt/format.h>
++#ifdef __EMSCRIPTEN__  // xxHash con SIMD de WebAssembly pide arm_neon.h, que no compila aquí
++#pragma push_macro("__wasm_simd128__")
++#undef __wasm_simd128__
++#endif
+ #include <xxhash.h>
++#ifdef __EMSCRIPTEN__
++#pragma pop_macro("__wasm_simd128__")
++#endif
+ 
+ #include "Common/Align.h"
+ #include "Common/Assert.h"
+diff --git a/Source/Core/VideoCommon/VertexLoaderBase.cpp b/Source/Core/VideoCommon/VertexLoaderBase.cpp
+index 98eb651..fa1ff1b 100644
+--- a/Source/Core/VideoCommon/VertexLoaderBase.cpp
++++ b/Source/Core/VideoCommon/VertexLoaderBase.cpp
+@@ -16,6 +16,7 @@
+ #include "Common/MsgHandler.h"
+ 
+ #include "VideoCommon/VertexLoader.h"
++#include "VideoCommon/VertexLoaderSimd.h"
+ #include "VideoCommon/VertexLoaderManager.h"
+ #include "VideoCommon/VertexLoader_Color.h"
+ #include "VideoCommon/VertexLoader_Normal.h"
+@@ -248,6 +249,12 @@ std::unique_ptr<VertexLoaderBase> VertexLoaderBase::CreateVertexLoader(const TVt
+   native_loader = std::make_unique<VertexLoaderX64>(vtx_desc, vtx_attr);
+ #elif defined(_M_ARM_64)
+   native_loader = std::make_unique<VertexLoaderARM64>(vtx_desc, vtx_attr);
++#elif defined(__wasm_simd128__)
++  {
++    auto simd = std::make_unique<VertexLoaderSimd>(vtx_desc, vtx_attr);
++    if (simd->Vale())
++      native_loader = std::move(simd);
++  }
+ #endif
+ 
+   // Use the software loader as a fallback
+diff --git a/Source/Core/VideoCommon/VertexLoaderSimd.cpp b/Source/Core/VideoCommon/VertexLoaderSimd.cpp
+new file mode 100644
+index 0000000..0a3166d
+--- /dev/null
++++ b/Source/Core/VideoCommon/VertexLoaderSimd.cpp
+@@ -0,0 +1,454 @@
++// Copyright 2026 PuchiEmulator
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++#ifdef __wasm_simd128__
++
++#include "VideoCommon/VertexLoaderSimd.h"
++
++#include <algorithm>
++#include <cstring>
++
++#include "VideoCommon/CPMemory.h"
++#include "VideoCommon/VertexLoaderManager.h"
++#include "VideoCommon/VertexLoader_Color.h"
++#include "VideoCommon/VertexLoader_Normal.h"
++#include "VideoCommon/VertexLoader_Position.h"
++#include "VideoCommon/VertexLoader_TextCoord.h"
++
++#define EN_LINEA __attribute__((always_inline))
++
++namespace
++{
++u32 TamIndice(VertexComponentFormat f)
++{
++  return f == VertexComponentFormat::Index8 ? 1 : f == VertexComponentFormat::Index16 ? 2 : 0;
++}
++
++// Los mismos cálculos que VertexLoader_Color.cpp
++u32 De565(const u8* p)
++{
++  const u32 val = u32(p[0]) << 8 | p[1];
++  u32 col = (val >> 8) & 0x0000F8;
++  col |= (val << 5) & 0x00FC00;
++  col |= (val << 19) & 0xF80000;
++  col |= (col >> 5) & 0x070007;
++  col |= (col >> 6) & 0x000300;
++  return col | 0xFF000000;
++}
++u32 De4444(const u8* p)
++{
++  const u32 val = u32(p[1]) << 8 | p[0];
++  u32 col = val & 0x00F0;
++  col |= (val & 0x000F) << 12;
++  col |= (val & 0xF000) << 8;
++  col |= (val & 0x0F00) << 20;
++  col |= col >> 4;
++  return col;
++}
++u32 De6666(const u8* p)
++{
++  const u32 val = u32(p[0]) << 16 | u32(p[1]) << 8 | p[2];
++  u32 col = (val >> 16) & 0x000000FC;
++  col |= (val >> 2) & 0x0000FC00;
++  col |= (val << 12) & 0x00FC0000;
++  col |= (val << 26) & 0xFC000000;
++  col |= (col >> 6) & 0x03030303;
++  return col;
++}
++}  // namespace
++
++VertexLoaderSimd::VertexLoaderSimd(const TVtxDesc& vtx_desc, const VAT& vtx_attr)
++    : VertexLoader(vtx_desc, vtx_attr)
++{
++  m_vale = Preparar();
++}
++
++bool VertexLoaderSimd::Preparar()
++{
++  std::vector<Componente> comp;
++  u32 pos = 0;  // lectura del vértice
++
++  // Un número de un atributo: formato y escala, en el byte `o` de su origen
++  const auto numero = [](ComponentFormat f, u32 o, float escala) {
++    Componente c;
++    c.origen = o;
++    switch (f)
++    {
++    case ComponentFormat::UByte:
++      c.clase = Clase::Entero;
++      c.bytes[0] = 0, c.bytes[1] = c.bytes[2] = c.bytes[3] = 0xFF;
++      c.escala = escala;
++      break;
++    case ComponentFormat::Byte:
++      c.clase = Clase::Entero;
++      c.bytes[3] = 0, c.bytes[0] = c.bytes[1] = c.bytes[2] = 0xFF;
++      c.desplazar = 24;
++      c.escala = escala;
++      break;
++    case ComponentFormat::UShort:
++      c.clase = Clase::Entero;
++      c.bytes[0] = 1, c.bytes[1] = 0, c.bytes[2] = c.bytes[3] = 0xFF;
++      c.escala = escala;
++      break;
++    case ComponentFormat::Short:
++      c.clase = Clase::Entero;
++      c.bytes[2] = 1, c.bytes[3] = 0, c.bytes[0] = c.bytes[1] = 0xFF;
++      c.desplazar = 16;
++      c.escala = escala;
++      break;
++    default:
++      c.bytes[0] = 3, c.bytes[1] = 2, c.bytes[2] = 1, c.bytes[3] = 0;
++      break;
++    }
++    return c;
++  };
++  const auto tam = [](ComponentFormat f) { return GetElementSize(f); };
++  // Un atributo de n números. primero: el primero que se lee del elemento (normales con tres índices)
++  const auto atributo = [&](VertexComponentFormat tipo, int array, ComponentFormat f, u32 n,
++                            float escala, u32 primero = 0) {
++    const u32 ti = TamIndice(tipo);
++    for (u32 i = 0; i < n; i++)
++    {
++      Componente c = numero(f, (primero + i) * tam(f) + (ti ? 0 : pos), escala);
++      if (ti)
++      {
++        c.array = s8(array);
++        c.tam_indice = u8(ti);
++        c.indice = pos;
++      }
++      comp.push_back(c);
++    }
++    pos += ti ? ti : n * tam(f);
++  };
++
++  if (m_VtxDesc.low.PosMatIdx)
++  {
++    Componente c;
++    c.origen = pos++;
++    c.bytes[0] = 0, c.bytes[1] = c.bytes[2] = c.bytes[3] = 0xFF;
++    c.quitar = 0x3F;
++    c.clase = Clase::Mascara;
++    comp.push_back(c);
++  }
++  u32 texmtx[8] = {};
++  for (u32 i = 0; i < 8; i++)
++    if (m_VtxDesc.low.TexMatIdx[i])
++      texmtx[i] = pos++;
++
++  // Posición
++  const VertexComponentFormat tipo_pos = m_VtxDesc.low.Position;
++  if (tipo_pos == VertexComponentFormat::NotPresent)
++    return false;
++  m_pos_tam_indice = u8(TamIndice(tipo_pos));
++  m_pos_indice = pos;
++  atributo(tipo_pos, int(CPArray::Position), m_VtxAttr.g0.PosFormat,
++           m_VtxAttr.g0.PosElements == CoordComponentCount::XY ? 2 : 3, m_posScale);
++
++  // Normales
++  const VertexComponentFormat tipo_nor = m_VtxDesc.low.Normal;
++  if (tipo_nor != VertexComponentFormat::NotPresent)
++  {
++    const ComponentFormat f = m_VtxAttr.g0.NormalFormat;
++    float escala = 1.0f;
++    if (f == ComponentFormat::UByte)
++      escala = 1.0f / (1 << 7);
++    else if (f == ComponentFormat::Byte)
++      escala = 1.0f / (1 << 6);
++    else if (f == ComponentFormat::UShort)
++      escala = 1.0f / (1 << 15);
++    else if (f == ComponentFormat::Short)
++      escala = 1.0f / (1 << 14);
++    const bool ntb = m_VtxAttr.g0.NormalElements == NormalComponentCount::NTB;
++    if (ntb && m_VtxAttr.g0.NormalIndex3 && TamIndice(tipo_nor))
++    {
++      for (u32 k = 0; k < 3; k++)
++        atributo(tipo_nor, int(CPArray::Normal), f, 3, escala, 3 * k);
++    }
++    else
++    {
++      atributo(tipo_nor, int(CPArray::Normal), f, ntb ? 9 : 3, escala);
++    }
++  }
++
++  // Colores
++  for (u32 i = 0; i < 2; i++)
++  {
++    const VertexComponentFormat tipo = m_VtxDesc.low.Color[i];
++    if (tipo == VertexComponentFormat::NotPresent)
++      continue;
++    const ColorFormat f = m_VtxAttr.GetColorFormat(i);
++    if (f > ColorFormat::RGBA8888)
++      return false;
++    const u32 ti = TamIndice(tipo);
++    Componente c;
++    c.origen = ti ? 0 : pos;
++    c.bytes[0] = 0, c.bytes[1] = 1, c.bytes[2] = 2, c.bytes[3] = 3;
++    if (ti)
++    {
++      c.array = s8(int(CPArray::Color0) + int(i));
++      c.tam_indice = u8(ti);
++      c.indice = pos;
++    }
++    if (f == ColorFormat::RGB888 || f == ColorFormat::RGB888x)
++    {
++      c.clase = Clase::Mascara;
++      c.bytes[3] = 0xFF;
++      c.poner = 0xFF000000;
++    }
++    else if (f == ColorFormat::RGB565)
++      c.clase = Clase::Color565;
++    else if (f == ColorFormat::RGBA4444)
++      c.clase = Clase::Color4444;
++    else if (f == ColorFormat::RGBA6666)
++      c.clase = Clase::Color6666;
++    comp.push_back(c);
++    pos += VertexLoader_Color::GetSize(tipo, f);
++  }
++
++  // Coordenadas de textura, con el índice de su matriz como tercera
++  for (u32 i = 0; i < 8; i++)
++  {
++    const VertexComponentFormat tipo = m_VtxDesc.high.TexCoord[i];
++    u32 n = 0;
++    if (tipo != VertexComponentFormat::NotPresent)
++    {
++      n = m_VtxAttr.GetTexElements(i) == TexComponentCount::ST ? 2 : 1;
++      atributo(tipo, int(CPArray::TexCoord0) + int(i), m_VtxAttr.GetTexFormat(i), n, m_tcScale[i]);
++    }
++    if (m_VtxDesc.low.TexMatIdx[i])
++    {
++      for (; n < 2; n++)
++      {
++        Componente c;
++        c.origen = texmtx[i];
++        c.bytes[0] = c.bytes[1] = c.bytes[2] = c.bytes[3] = 0xFF;
++        comp.push_back(c);
++      }
++      Componente c;
++      c.origen = texmtx[i];
++      c.bytes[0] = 0, c.bytes[1] = c.bytes[2] = c.bytes[3] = 0xFF;
++      c.quitar = 0x3F;
++      c.clase = Clase::Entero;
++      comp.push_back(c);
++    }
++  }
++
++  // Lo que se ha entendido tiene que medir lo mismo que lo que dice Dolphin
++  if (pos != m_vertex_size || comp.size() * 4 != u32(m_native_vtx_decl.stride))
++    return false;
++  Agrupar(comp);
++  return true;
++}
++
++void VertexLoaderSimd::Agrupar(const std::vector<Componente>& comp)
++{
++  const u32 stride = u32(comp.size()) * 4;
++  for (size_t i = 0; i < comp.size();)
++  {
++    const Componente& a = comp[i];
++    u32 lo = a.origen, hi = a.origen + 4;
++    Clase clase = a.clase;
++    size_t n = 1;
++    if (clase <= Clase::Entero)
++    {
++      for (; n < 4 && i + n < comp.size(); n++)
++      {
++        const Componente& b = comp[i + n];
++        if (b.clase > Clase::Entero || b.array != a.array ||
++            (a.array >= 0 && (b.indice != a.indice || b.tam_indice != a.tam_indice)))
++        {
++          break;
++        }
++        // Copia y Mascara van juntas (la máscara de una copia lo deja todo); los enteros, con su mismo desplazamiento
++        if ((b.clase == Clase::Entero) != (clase == Clase::Entero) || b.desplazar != a.desplazar)
++          break;
++        const u32 l = std::min(lo, b.origen), h = std::max(hi, b.origen + 4);
++        if (h - l > 16)
++          break;
++        lo = l;
++        hi = h;
++        clase = std::max(clase, b.clase);
++      }
++    }
++    Paso p{};
++    alignas(16) u8 barajar[16];
++    alignas(16) u32 quitar[4], poner[4];
++    alignas(16) float escala[4];
++    std::fill(std::begin(barajar), std::end(barajar), 0xFF);
++    std::fill(std::begin(quitar), std::end(quitar), 0xFFFFFFFF);
++    std::fill(std::begin(poner), std::end(poner), 0);
++    std::fill(std::begin(escala), std::end(escala), 1.0f);
++    for (size_t k = 0; k < n; k++)
++    {
++      const Componente& b = comp[i + k];
++      for (u32 j = 0; j < 4; j++)
++        barajar[4 * k + j] = b.bytes[j] == 0xFF ? 0xFF : u8(b.origen - lo + b.bytes[j]);
++      quitar[k] = b.quitar;
++      poner[k] = b.poner;
++      escala[k] = b.escala;
++    }
++    p.barajar = wasm_v128_load(barajar);
++    p.quitar = wasm_v128_load(quitar);
++    p.poner = wasm_v128_load(poner);
++    p.escala = wasm_v128_load(escala);
++    p.origen = lo;
++    p.destino = u32(i) * 4;
++    // Se escriben 16 bytes si caben en el vértice: lo que sobra lo escribe después un paso de detrás
++    p.ancho = p.destino + 16 <= stride && clase <= Clase::Entero ? 16 : u32(n) * 4;
++    p.indice = a.indice;
++    p.array = a.array;
++    p.tam_indice = a.tam_indice;
++    p.desplazar = a.desplazar;
++    p.clase = clase;
++    m_pasos.push_back(p);
++    i += n;
++  }
++}
++
++template <typename F>
++DOLPHIN_FORCE_INLINE void VertexLoaderSimd::Recorrer(const Paso& p, const u8* src, u8* dst, int n,
++                                                     u32 paso_src, u32 paso_dst, const F& f)
++{
++  const auto con = [&](const auto& escribir) EN_LINEA {
++    u8* d = dst + p.destino;
++    if (p.array < 0)
++    {
++      const u8* s = src + p.origen;
++      for (int i = 0; i < n; i++, s += paso_src, d += paso_dst)
++        escribir(d, f(s));
++      return;
++    }
++    const u8* const base = VertexLoaderManager::cached_arraybases[CPArray(p.array)] + p.origen;
++    const u32 paso = g_main_cp_state.array_strides[CPArray(p.array)];
++    const u8* s = src + p.indice;
++    if (p.tam_indice == 1)
++    {
++      for (int i = 0; i < n; i++, s += paso_src, d += paso_dst)
++        escribir(d, f(base + u32(s[0]) * paso));
++    }
++    else
++    {
++      for (int i = 0; i < n; i++, s += paso_src, d += paso_dst)
++        escribir(d, f(base + (u32(s[0]) << 8 | s[1]) * paso));
++    }
++  };
++  switch (p.ancho)
++  {
++  case 16:
++    con([](u8* d, v128_t v) EN_LINEA { wasm_v128_store(d, v); });
++    break;
++  case 12:
++    con([](u8* d, v128_t v) EN_LINEA {
++      wasm_v128_store64_lane(d, v, 0);
++      wasm_v128_store32_lane(d + 8, v, 2);
++    });
++    break;
++  case 8:
++    con([](u8* d, v128_t v) EN_LINEA { wasm_v128_store64_lane(d, v, 0); });
++    break;
++  default:
++    con([](u8* d, v128_t v) EN_LINEA { wasm_v128_store32_lane(d, v, 0); });
++    break;
++  }
++}
++
++int VertexLoaderSimd::RunVertices(const u8* src, u8* dst, int count)
++{
++  // Un índice de posición a 0xFF o 0xFFFF salta su vértice: esa tanda, entera, con el lector de Dolphin
++  if (m_pos_tam_indice)
++  {
++    const u8* s = src + m_pos_indice;
++    bool salta = false;
++    if (m_pos_tam_indice == 1)
++    {
++      for (int i = 0; i < count; i++, s += m_vertex_size)
++        salta |= s[0] == 0xFF;
++    }
++    else
++    {
++      for (int i = 0; i < count; i++, s += m_vertex_size)
++        salta |= (s[0] & s[1]) == 0xFF;
++    }
++    if (salta)
++      return VertexLoader::RunVertices(src, dst, count);
++  }
++
++  m_numLoadedVertices += count;
++  m_skippedVertices = 0;
++  const u32 paso_src = m_vertex_size, paso_dst = u32(m_native_vtx_decl.stride);
++  constexpr int TANDA = 128;
++  const u8* s = src;
++  u8* d = dst;
++  for (int quedan = count; quedan > 0; quedan -= TANDA)
++  {
++    const int n = std::min(quedan, TANDA);
++    for (const Paso& p : m_pasos)
++    {
++      const v128_t barajar = p.barajar, quitar = p.quitar, poner = p.poner, escala = p.escala;
++      switch (p.clase)
++      {
++      case Clase::Copia:
++        Recorrer(p, s, d, n, paso_src, paso_dst, [=](const u8* q) EN_LINEA {
++          return wasm_i8x16_swizzle(wasm_v128_load(q), barajar);
++        });
++        break;
++      case Clase::Mascara:
++        Recorrer(p, s, d, n, paso_src, paso_dst, [=](const u8* q) EN_LINEA {
++          return wasm_v128_or(
++              wasm_v128_and(wasm_i8x16_swizzle(wasm_v128_load(q), barajar), quitar), poner);
++        });
++        break;
++      case Clase::Entero:
++      {
++        const u32 bits = p.desplazar;
++        Recorrer(p, s, d, n, paso_src, paso_dst, [=](const u8* q) EN_LINEA {
++          const v128_t v = wasm_v128_and(wasm_i8x16_swizzle(wasm_v128_load(q), barajar), quitar);
++          return wasm_f32x4_mul(wasm_f32x4_convert_i32x4(wasm_i32x4_shr(v, bits)), escala);
++        });
++        break;
++      }
++      case Clase::Color565:
++        Recorrer(p, s, d, n, paso_src, paso_dst,
++                 [](const u8* q) { return wasm_u32x4_splat(De565(q)); });
++        break;
++      case Clase::Color4444:
++        Recorrer(p, s, d, n, paso_src, paso_dst,
++                 [](const u8* q) { return wasm_u32x4_splat(De4444(q)); });
++        break;
++      case Clase::Color6666:
++        Recorrer(p, s, d, n, paso_src, paso_dst,
++                 [](const u8* q) { return wasm_u32x4_splat(De6666(q)); });
++        break;
++      }
++    }
++    s += n * paso_src;
++    d += n * paso_dst;
++  }
++
++  // Lo que se guarda de los tres últimos vértices (zfreeze y normales que faltan)
++  const PortableVertexDeclaration& decl = m_native_vtx_decl;
++  const u8* ultimo = dst + u32(count - 1) * paso_dst;
++  if (decl.normals[0].enable)
++  {
++    std::memcpy(VertexLoaderManager::normal_cache.data(), ultimo + decl.normals[0].offset, 12);
++    if (decl.normals[1].enable)
++    {
++      std::memcpy(VertexLoaderManager::tangent_cache.data(), ultimo + decl.normals[1].offset, 12);
++      std::memcpy(VertexLoaderManager::binormal_cache.data(), ultimo + decl.normals[2].offset, 12);
++    }
++  }
++  const u32 bytes_pos = u32(decl.position.components) * 4;
++  for (int r = 0; r < std::min(count, 3); r++, ultimo -= paso_dst)
++  {
++    std::memcpy(VertexLoaderManager::position_cache[r].data(), ultimo + decl.position.offset,
++                bytes_pos);
++    if (decl.posmtx.enable)
++    {
++      std::memcpy(&VertexLoaderManager::position_matrix_index_cache[r],
++                  ultimo + decl.posmtx.offset, 4);
++    }
++  }
++  return count;
++}
++
++#endif
+diff --git a/Source/Core/VideoCommon/VertexLoaderSimd.h b/Source/Core/VideoCommon/VertexLoaderSimd.h
+new file mode 100644
+index 0000000..1468065
+--- /dev/null
++++ b/Source/Core/VideoCommon/VertexLoaderSimd.h
+@@ -0,0 +1,82 @@
++// Copyright 2026 PuchiEmulator
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++#pragma once
++
++// Lector de vértices con SIMD de WebAssembly (v0.100.0). El de Dolphin en C++ llama a una función por
++// atributo y vértice; este prepara al crearse una lista de pasos, cada uno un grupo de hasta cuatro
++// componentes seguidas del vértice de salida (16 bytes), y recorre todos los vértices paso a paso: leer,
++// barajar los bytes y, si hace falta, pasar a coma flotante y escalar. Da lo mismo, bit a bit, que el de
++// Dolphin, que sigue haciendo lo que este no sabe.
++
++#ifdef __wasm_simd128__
++
++#include <vector>
++
++#include <wasm_simd128.h>
++
++#include "Common/CommonTypes.h"
++#include "VideoCommon/VertexLoader.h"
++
++class VertexLoaderSimd final : public VertexLoader
++{
++public:
++  VertexLoaderSimd(const TVtxDesc& vtx_desc, const VAT& vtx_attr);
++
++  int RunVertices(const u8* src, u8* dst, int count) override;
++  bool Vale() const { return m_vale; }
++
++private:
++  enum class Clase : u8
++  {
++    Copia,        // solo barajar (coma flotante y colores de 32 bits)
++    Mascara,      // barajar, quitar bits y poner otros (índices de matriz, colores sin alfa)
++    Entero,       // barajar, quitar bits, pasar de entero a coma flotante y escalar
++    Color565,     // de uno en uno
++    Color4444,
++    Color6666,
++  };
++  struct Paso
++  {
++    v128_t barajar;
++    v128_t quitar;
++    v128_t poner;
++    v128_t escala;
++    const void* nada;
++    u32 origen;     // en el vértice (directo) o en el elemento (con índice)
++    u32 destino;    // en el vértice de salida
++    u32 ancho;      // bytes que se escriben
++    u32 indice;     // dónde está el índice en el vértice
++    s8 array;       // -1: directo; si no, CPArray
++    u8 tam_indice;  // 1 o 2
++    u8 desplazar;   // bits a la derecha con signo tras barajar
++    Clase clase;
++  };
++  // Una componente de salida (4 bytes) antes de agruparlas
++  struct Componente
++  {
++    u32 origen;
++    u8 bytes[4];  // desplazamiento en el origen de cada byte de salida; 0xFF: cero
++    u32 quitar = 0xFFFFFFFF;
++    u32 poner = 0;
++    float escala = 1.0f;
++    u8 desplazar = 0;
++    Clase clase = Clase::Copia;
++    s8 array = -1;
++    u8 tam_indice = 0;
++    u32 indice = 0;
++  };
++
++  bool Preparar();
++  void Agrupar(const std::vector<Componente>& comp);
++  template <typename F>
++  static void Recorrer(const Paso& p, const u8* src, u8* dst, int n, u32 paso_src, u32 paso_dst,
++                       const F& f);
++
++  std::vector<Paso> m_pasos;
++  bool m_vale = false;
++  u8 m_pos_tam_indice = 0;  // posición con índice: 0xFF o 0xFFFF salta el vértice
++  u32 m_pos_indice = 0;
++};
++
++#endif
 diff --git a/Source/Core/VideoCommon/VertexManagerBase.cpp b/Source/Core/VideoCommon/VertexManagerBase.cpp
 index 7c1f916..929634f 100644
 --- a/Source/Core/VideoCommon/VertexManagerBase.cpp

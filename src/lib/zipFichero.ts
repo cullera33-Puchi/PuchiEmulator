@@ -91,3 +91,96 @@ export const leerBlob =
   (b: Blob): LeerTrozo =>
   async (desde, hasta) =>
     new Uint8Array(await b.slice(desde, hasta).arrayBuffer())
+
+/**
+ * Escribe un .zip sin comprimir fichero a fichero (v0.100.0), en un destino en el que se escribe por posición. Las
+ * imágenes de un pack ya van comprimidas; con ZIP64 si pasa de 4 GB o de 65.535 ficheros.
+ */
+export class EscritorZip {
+  private readonly escribir: (datos: Uint8Array, en: number) => void
+  private readonly indice: Uint8Array[] = []
+  private cuantos = 0
+  /** Lo que ocupa hasta ahora */
+  tam = 0
+
+  constructor(escribir: (datos: Uint8Array, en: number) => void) {
+    this.escribir = escribir
+  }
+
+  private anotar(...trozos: Uint8Array[]): void {
+    for (const t of trozos) {
+      this.escribir(t, this.tam)
+      this.tam += t.length
+    }
+  }
+
+  /** `crc`: el CRC-32 de los datos */
+  anadir(nombre: string, datos: Uint8Array, crc: number): void {
+    const n = new TextEncoder().encode(nombre)
+    const comun = (v: DataView, i: number) => {
+      // Versión 4.5 (ZIP64) y nombres en UTF-8
+      v.setUint16(i, 45, true)
+      v.setUint16(i + 2, 0x800, true)
+      v.setUint16(i + 8, 0x21, true)
+      v.setUint32(i + 10, crc, true)
+      v.setUint32(i + 14, datos.length, true)
+      v.setUint32(i + 18, datos.length, true)
+      v.setUint16(i + 22, n.length, true)
+    }
+    const lejos = this.tam >= 0xffffffff
+    const c = new Uint8Array(46 + n.length + (lejos ? 12 : 0))
+    const v = vista(c)
+    v.setUint32(0, 0x02014b50, true)
+    v.setUint16(4, 45, true)
+    comun(v, 6)
+    v.setUint16(30, lejos ? 12 : 0, true)
+    v.setUint32(42, lejos ? 0xffffffff : this.tam, true)
+    c.set(n, 46)
+    if (lejos) {
+      v.setUint16(46 + n.length, 1, true)
+      v.setUint16(48 + n.length, 8, true)
+      v.setBigUint64(50 + n.length, BigInt(this.tam), true)
+    }
+    this.indice.push(c)
+    this.cuantos++
+    const l = new Uint8Array(30 + n.length)
+    vista(l).setUint32(0, 0x04034b50, true)
+    comun(vista(l), 4)
+    l.set(n, 30)
+    this.anotar(l, datos)
+  }
+
+  /** El índice y el final */
+  acabar(): void {
+    const desde = this.tam
+    const todo = new Uint8Array(this.indice.reduce((s, c) => s + c.length, 0))
+    let i = 0
+    for (const c of this.indice) {
+      todo.set(c, i)
+      i += c.length
+    }
+    const gigante = desde >= 0xffffffff || this.cuantos >= 0xffff
+    const fin = new Uint8Array((gigante ? 76 : 0) + 22)
+    const v = vista(fin)
+    if (gigante) {
+      v.setUint32(0, 0x06064b50, true)
+      v.setBigUint64(4, 44n, true)
+      v.setUint16(12, 45, true)
+      v.setUint16(14, 45, true)
+      v.setBigUint64(24, BigInt(this.cuantos), true)
+      v.setBigUint64(32, BigInt(this.cuantos), true)
+      v.setBigUint64(40, BigInt(todo.length), true)
+      v.setBigUint64(48, BigInt(desde), true)
+      v.setUint32(56, 0x07064b50, true)
+      v.setBigUint64(64, BigInt(desde + todo.length), true)
+      v.setUint32(72, 1, true)
+    }
+    const f = gigante ? 76 : 0
+    v.setUint32(f, 0x06054b50, true)
+    v.setUint16(f + 8, gigante ? 0xffff : this.cuantos, true)
+    v.setUint16(f + 10, gigante ? 0xffff : this.cuantos, true)
+    v.setUint32(f + 12, gigante ? 0xffffffff : todo.length, true)
+    v.setUint32(f + 16, gigante ? 0xffffffff : desde, true)
+    this.anotar(todo, fin)
+  }
+}

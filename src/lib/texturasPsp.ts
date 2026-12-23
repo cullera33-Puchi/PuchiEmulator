@@ -23,16 +23,26 @@ const CODIGO = /\b([UN][A-Z]{3}\d{5})\b/g
 /** Nombre de una textura suelta: 24 cifras (dirección, colores y contenido), con su nivel o sin él */
 const CON_HASH = /^[0-9a-f]{24}(_\d+)?\.(png|dds|ktx2|zim)$/i
 
+/** Los Mac añaden una copia con datos suyos de cada fichero, y hay carpetas ocultas */
+const DE_MAC = /(^|\/)(__MACOSX|\.[^/]*)(\/|$)/
+const sinCarpeta = (n: string) => n.slice(n.lastIndexOf('/') + 1)
+
+/** Lo que hace falta de un pack: las imágenes y sus .ini */
+export const deTexturas = (nombre: string): boolean => (IMAGEN.test(nombre) || /\.ini$/i.test(nombre)) && !DE_MAC.test(nombre)
+export const esIniDeTexturas = (nombre: string): boolean => sinCarpeta(nombre).toLowerCase() === INI
+/** Un fichero que solo llevan los packs: su textures.ini o una imagen con el código de la textura en el nombre */
+export const nombraTexturas = (nombre: string): boolean => esIniDeTexturas(nombre) || CON_HASH.test(sinCarpeta(nombre))
+export const codigosDe = (texto: string): string[] => [...new Set([...texto.toUpperCase().matchAll(CODIGO)].map((m) => m[1]))]
+
 /** Mira un .zip y dice qué pack de texturas lleva; null si no lleva ninguno */
 export async function reconocerTexturas(leer: LeerTrozo, tam: number, serie?: string): Promise<PackTexturas | null> {
   const todas = await indiceZip(leer, tam)
   if (!todas) return null
-  // Los Mac añaden una copia con datos suyos de cada fichero
-  const entradas = todas.filter((e) => !/(^|\/)(__MACOSX|\.[^/]*)(\/|$)/.test(e.nombre))
+  const entradas = todas.filter((e) => !DE_MAC.test(e.nombre))
   const imagenes = entradas.filter((e) => IMAGEN.test(e.nombre))
   if (!imagenes.length) return null
   const carpetaDe = (n: string) => n.slice(0, n.lastIndexOf('/') + 1)
-  const inis = entradas.filter((e) => e.nombre.slice(carpetaDe(e.nombre).length).toLowerCase() === INI)
+  const inis = entradas.filter((e) => esIniDeTexturas(e.nombre))
   // La carpeta con el código del juego y, si no, la de menos profundidad
   const orden = (c: string) => (serie && c.toUpperCase().includes(serie) ? 0 : 1000) + c.split('/').length
   let carpeta: string | undefined
@@ -43,14 +53,13 @@ export async function reconocerTexturas(leer: LeerTrozo, tam: number, serie?: st
     texto = new TextDecoder().decode(await leerDeZip(leer, ini))
   } else {
     // Sin el fichero de ajustes, valen las que llevan el código de la textura en el nombre, todas en una carpeta
-    const carpetas = [...new Set(imagenes.filter((e) => CON_HASH.test(e.nombre.slice(carpetaDe(e.nombre).length))).map((e) => carpetaDe(e.nombre)))]
+    const carpetas = [...new Set(imagenes.filter((e) => CON_HASH.test(sinCarpeta(e.nombre))).map((e) => carpetaDe(e.nombre)))]
     carpeta = carpetas.sort((a, b) => orden(a) - orden(b))[0]
   }
   if (carpeta === undefined) return null
   const dentro = imagenes.filter((e) => e.nombre.startsWith(carpeta))
   if (!dentro.length) return null
-  const codigos = [...new Set([...`${carpeta} ${texto}`.toUpperCase().matchAll(CODIGO)].map((m) => m[1]))]
-  return { carpeta, imagenes: dentro.length, codigos }
+  return { carpeta, imagenes: dentro.length, codigos: codigosDe(`${carpeta} ${texto}`) }
 }
 
 /** El pack nombra juegos y ninguno es este: las direcciones de memoria no coincidirán (otra región) */
@@ -63,7 +72,7 @@ export const deOtraVersion = (pack: Pick<PackTexturas, 'codigos'>, serie?: strin
 export const escalaMaxima = (modo: TexturasPsp, factor: number): number => (modo === 'completas' ? 0 : Math.max(2, factor + 1))
 
 /** Los juegos de PSP a los que puede ir un pack: el que nombra o, si no nombra ninguno, todos */
-export function juegosParaElPack<J extends { sistema: string; serie?: string; disco?: unknown }>(juegos: J[], pack: PackTexturas): J[] {
+export function juegosParaElPack<J extends { sistema: string; serie?: string; disco?: unknown }>(juegos: J[], pack: Pick<PackTexturas, 'codigos'>): J[] {
   const psp = juegos.filter((j) => j.sistema === 'psp' && j.disco)
   const suyos = psp.filter((j) => !deOtraVersion(pack, j.serie) && pack.codigos.length > 0)
   return suyos.length ? suyos : psp

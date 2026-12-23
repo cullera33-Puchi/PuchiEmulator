@@ -7132,7 +7132,7 @@ test('PSP: pack de texturas en HD, ajustado, completo o quitado, también de otr
   const opciones = async () => page.getByRole('button', { name: /Opciones de/ }).first().click()
   await opciones()
   const elegir = async (fichero: string) => {
-    const [c] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Añadir un pack (.zip)' }).click()])
+    const [c] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Añadir un pack (.zip, .rar o .7z)' }).click()])
     await c.setFiles(rom(fichero))
   }
   // Un .zip con otra cosa no vale
@@ -7200,6 +7200,66 @@ test('PSP: pack de texturas en HD, ajustado, completo o quitado, también de otr
   await page.getByRole('button', { name: 'Poner las texturas' }).click()
   await expect(page.getByText('Texturas puestas en «prueba-psp»')).toBeVisible({ timeout: 20_000 })
   expect((await packs()).length).toBe(1)
+})
+
+test('PSP: packs de texturas en .rar y .7z, desde la biblioteca, con «+» y dentro del juego (v0.100.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(150_000)
+  await page.goto('/')
+  // Con «+» y sin su juego, se dice; un comprimido con otra cosa no es un juego
+  await selector(page).setInputFiles(rom('prueba-psp-texturas.rar'))
+  await expect(page.getByText(/es un pack de texturas de PSP: añade antes su juego/)).toBeVisible({ timeout: 20_000 })
+  await page.getByRole('button', { name: 'Vale' }).click()
+  await selector(page).setInputFiles(rom('prueba-psp.iso'))
+  await expect(page.getByText('Juego añadido a PSP')).toBeVisible({ timeout: 20_000 })
+  await entrar(page, 'PSP')
+
+  // El botón está en la biblioteca: el juego y después su pack
+  await page.getByRole('button', { name: /^Texturas en HD/ }).click()
+  const packs = page.getByTestId('packs-psp')
+  const poner = async (ficheros: string[]) => {
+    const [c] = await Promise.all([page.waitForEvent('filechooser'), packs.getByRole('button', { name: /prueba-psp/ }).click()])
+    await c.setFiles(ficheros.map(rom))
+  }
+  await poner(['prueba-psp-texturas-clave.7z'])
+  await expect(page.getByText(/El fichero lleva contraseña/)).toBeVisible({ timeout: 20_000 })
+  await poner(['prueba-psp-texturas.part1.rar'])
+  await expect(page.getByText(/Falta una parte del fichero/)).toBeVisible({ timeout: 20_000 })
+  await poner(['prueba-psp-texturas.part2.rar'])
+  await expect(page.getByText(/Falta la parte 1 de/)).toBeVisible({ timeout: 20_000 })
+  await poner(['prueba-psp-texturas.part2.rar', 'prueba-psp-texturas.part1.rar'])
+  await expect(page.getByText(/^Pack añadido\. Es de otra versión del juego \(ULUS00000\)/)).toBeVisible({ timeout: 20_000 })
+  await expect(packs.getByText(/^prueba-psp-texturas\.part1\.rar, 2 imágenes, /)).toBeVisible()
+  await poner(['prueba-psp-texturas.rar'])
+  await expect(packs.getByText(/^prueba-psp-texturas\.rar, 2 imágenes, /)).toBeVisible({ timeout: 20_000 })
+  // De los intentos no queda nada, y del pack de antes, tampoco
+  const enDisco = () =>
+    page.evaluate(async () => {
+      const discos = await (await navigator.storage.getDirectory()).getDirectoryHandle('discos')
+      const n: string[] = []
+      for await (const [, d] of (discos as unknown as { entries(): AsyncIterable<[string, FileSystemDirectoryHandle]> }).entries()) for await (const [f] of (d as unknown as { entries(): AsyncIterable<[string, unknown]> }).entries()) n.push(f)
+      return n.filter((f) => f.startsWith('texturas'))
+    })
+  expect((await enDisco()).length).toBe(1)
+  expect((await deRegistro(page, 'Pack de texturas añadido')).pop()).toMatchObject({ imagenes: 2, tipo: 'rar', partes: 1, otra: true })
+
+  // En el juego se ven, y el .7z se pone desde el menú, sin salir
+  await page.reload()
+  await entrar(page, 'PSP')
+  await page.getByTestId('biblioteca').getByRole('button', { name: /^prueba-psp/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  const cuadrantes = async () => Promise.all(([[205, 85, [255, 128, 0]], [255, 85, [0, 128, 255]], [205, 135, [128, 0, 255]], [255, 135, [128, 255, 0]]] as const).map(async ([x, y, c]) => parecido(await puntoPsp(page, x, y), [...c])))
+  await expect.poll(cuadrantes, { timeout: 60_000 }).toEqual([true, true, true, true])
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: /^Pantalla/ }).click()
+  const [c] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: /^Cambiar el pack de texturas en HD/ }).click()])
+  await c.setFiles(rom('prueba-psp-texturas.7z'))
+  await expect(page.getByRole('button', { name: /^Cambiar el pack de texturas en HD.*\.7z$/ })).toBeVisible({ timeout: 20_000 })
+  await page.getByRole('button', { name: 'Volver al menú' }).click()
+  await page.getByRole('button', { name: 'Seguir jugando' }).click()
+  await expect.poll(async () => (await deRegistro(page, 'Juego abierto')).length, { timeout: 60_000 }).toBe(2)
+  await expect.poll(cuadrantes, { timeout: 60_000 }).toEqual([true, true, true, true])
+  expect((await enDisco()).length).toBe(1)
 })
 
 test('PSP: un disco que no arranca dice por qué y deja abrir otro juego (v0.88.1)', async ({ page, browserName }) => {

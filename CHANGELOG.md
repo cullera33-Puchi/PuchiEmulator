@@ -1,5 +1,22 @@
 # Cambios
 
+## 0.100.0 (23/12/2026)
+
+Packs de texturas de PSP en .rar y .7z, y el botón a la vista (petición del usuario). Menos trabajo del procesador en GameCube, en el juego y en el dibujo.
+
+PSP, texturas en HD
+- El pack se añade tal como se descarga: .zip, .rar o .7z. Los .rar y .7z se descomprimen una vez al añadirlos, por trozos, y sus imágenes se guardan junto al juego. Aquí, un .7z de 360 MB tarda 13 segundos.
+- En varias partes («.part1.rar», «.r00», «.7z.001»), eligiéndolas todas a la vez. Si falta una, lo dice.
+- «Texturas en HD» en la biblioteca de PSP: se elige el juego y después su pack. También dentro del juego, en Menú, Pantalla, sin salir: al cerrar el menú, el juego sigue en el mismo punto con las texturas puestas. Sigue en las opciones de cada juego y con «+».
+- Con «+» y varios juegos de PSP, la app pregunta a cuál va el pack; antes mandaba a buscarlo.
+- Un fichero con contraseña, dañado o que no lleva texturas de PSP se rechaza con su motivo.
+- Los abre libarchive (licencia BSD), con un parche propio para los .rar de antes en modo sólido. Todo se comprueba con la suma de cada fichero.
+
+GameCube
+- El código traducido del juego usa direcciones cortas para los registros y la memoria de la consola. En un campo de la carrera de F-Zero GX, el iPhone ejecuta unos 74 millones de instrucciones en lugar de 85 (un 13 % menos), contadas aquí con el motor de Safari para ARM. El resultado es el mismo, byte a byte, en dos campos grabados.
+- El procesador prepara los vértices y reconoce las texturas con instrucciones de 128 bits. En la carrera de F-Zero GX, el hilo que dibuja pasa de unos 6,1 a 4,5 ms por fotograma en el navegador de pruebas, sin contar lo que tarda la tarjeta gráfica.
+- La imagen es idéntica, punto por punto, en cinco carreras de 90 fotogramas y en siete grabaciones, también al cargar estados guardados con versiones anteriores.
+
 ## 0.99.1 (23/12/2026)
 
 Modo tele de la PlayStation con una sola consola, pedido por el usuario para que el iPhone se caliente menos.

@@ -334,14 +334,14 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
                     </>
                   ) : (
                     <button className="fila text-acento dark:text-acento-oscuro" onClick={() => texturas.elegir(detalle.juego)}>
-                      Añadir un pack (.zip)
+                      Añadir un pack (.zip, .rar o .7z)
                     </button>
                   )}
                 </div>
                 <p className="pie-grupo">
                   {detalle.juego.texturas
                     ? 'Dentro del juego, en Menú, Pantalla, se quitan y se ponen. Mientras se prepara cada imagen, ves la original.'
-                    : 'Un .zip con las imágenes y su textures.ini, como los de PPSSPP. Si lo tienes en una carpeta, en Archivos mantenla pulsada y toca «Comprimir».'}
+                    : 'Los de PPSSPP, tal como los descargas. Si el .rar o el .7z viene en varias partes, elígelas todas a la vez. Si lo tienes en una carpeta, en Archivos mantenla pulsada y toca «Comprimir».'}
                 </p>
               </>
             )}

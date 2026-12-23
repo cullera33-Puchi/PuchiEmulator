@@ -92,9 +92,9 @@ compilar() {
 }
 DESTINO="${DESTINO:-$RAIZ/public/nucleos}"
 if [ "${SOLO:-}" != 2 ]; then
-	compilar "$CONSTRUCCION" dolphin ""
+	compilar "$CONSTRUCCION" dolphin "-msimd128"
 fi
 # Con dos hilos: solo el de dibujo, creado al arrancar (un hilo de reserva, ya cargado)
 if [ "${SOLO:-}" != 1 ]; then
-	compilar "${CONSTRUCCION_2H:-$TRABAJO/wasm-build-2h}" dolphin2h "-pthread" -pthread -sPTHREAD_POOL_SIZE=1
+	compilar "${CONSTRUCCION_2H:-$TRABAJO/wasm-build-2h}" dolphin2h "-pthread -msimd128" -pthread -sPTHREAD_POOL_SIZE=1
 fi

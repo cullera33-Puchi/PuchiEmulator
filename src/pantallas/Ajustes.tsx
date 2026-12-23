@@ -59,6 +59,7 @@ const NUCLEOS: [string, string, string, string][] = [
   ['Saturn', 'Yabause', 'GPLv2', 'https://github.com/libretro/yabause'],
   ['Dreamcast', 'Flycast', 'GPLv2', 'https://github.com/flyinghead/flycast'],
   ['Neo Geo', 'FinalBurn Neo', 'No comercial', 'https://github.com/libretro/FBNeo'],
+  ['Packs de texturas en .rar y .7z', 'libarchive', 'BSD', 'https://github.com/libarchive/libarchive'],
 ]
 
 /**
