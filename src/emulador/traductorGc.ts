@@ -91,7 +91,7 @@ interface ReanudacionTr {
   entradas: number[]
 }
 export interface Traductor {
-  gen: { M: Record<string, number>; ponerBases(b: { ram: number; estado: number; mapa: number; spr: number; exc: number; l1?: number; l1tam?: number; fifoPtr?: number; fifoBase?: number; reloj?: number; compartida?: boolean }): void }
+  gen: { M: Record<string, number>; ponerBases(b: { ram: number; estado: number; mapa: number; spr: number; exc: number; l1?: number; l1tam?: number; fifoPtr?: number; fifoBase?: number; reloj?: number; compartida?: boolean; porcion?: boolean }): void }
   /** `esCodigo` separa las páginas de datos que haya dentro de las secciones de texto (v0.113.0) */
   entorno: { imagen(dol: Uint8Array, esCodigo?: typeof pareceCodigo): ImagenPpc }
   traductor: {
@@ -131,8 +131,10 @@ export const MEDIDA_TR = {
   cambios: 14, cambioDir: 15, activo: 16, esperas: 17, modulosQuitados: 18, moduloQuitadoDir: 19,
   /** v0.81.14: vueltas a Dolphin mientras el hilo del traductor hace la continuación */
   pedidas: 20,
+  /** v0.130.0: finales de porción atendidos sin salir del código traducido */
+  porciones: 21,
 } as const
-const N_MEDIDAS = 21
+const N_MEDIDAS = 22
 
 /**
  * Si el código del ejecutable del disco ya está en la memoria de la consola, tal cual (las 7 secciones de
@@ -424,7 +426,9 @@ export interface PreparacionTr {
   img: ImagenPpc
   len: number
   bloque: number
-  bases: { ram: number; estado: number; mapa: number; spr: number; exc: number; l1: number; l1tam: number; fifoPtr: number; fifoBase: number; reloj: number; compartida: boolean }
+  bases: { ram: number; estado: number; mapa: number; spr: number; exc: number; l1: number; l1tam: number; fifoPtr: number; fifoBase: number; reloj: number; compartida: boolean; porcion: boolean }
+  /** Funciones de Dolphin en su tabla: los accesos fuera de la RAM y el fin de la porción de tiempo (0, un núcleo de antes) */
+  fn: { mmioL: number; mmioE: number; porcion: number }
   hw: { l1: number; l1tam: number; fifoPtr: number; fifoBase: number; fifoFn: number }
 }
 
@@ -468,9 +472,15 @@ export function prepararTraductor(m: ModuloConTraductor, GC: Traductor, opciones
   const reloj = m._gc_tr_reloj && opciones.reloj !== false ? m._gc_tr_reloj() >>> 0 : 0
   // Con el núcleo de dos hilos (v0.81.14), la memoria es compartida y los módulos traducidos la importan así
   const compartida = typeof SharedArrayBuffer !== 'undefined' && m.wasmMemory.buffer instanceof SharedArrayBuffer
-  const bases = { ram, estado: bloque, mapa, spr: m._gc_tr_spr() >>> 0, exc: m._gc_tr_excepciones() >>> 0, l1: hw.l1, l1tam: hw.l1tam, fifoPtr: hw.fifoPtr, fifoBase: hw.fifoBase, reloj, compartida }
+  const pf = m._malloc(12)
+  if (!pf) throw new Error('no hay memoria para el código traducido')
+  m.HEAPU32.fill(0, pf >>> 2, (pf >>> 2) + 3)
+  m._gc_tr_funciones(pf)
+  const fn = { mmioL: m.HEAPU32[pf >>> 2], mmioE: m.HEAPU32[(pf >>> 2) + 1], porcion: m.HEAPU32[(pf >>> 2) + 2] }
+  m._free(pf)
+  const bases = { ram, estado: bloque, mapa, spr: m._gc_tr_spr() >>> 0, exc: m._gc_tr_excepciones() >>> 0, l1: hw.l1, l1tam: hw.l1tam, fifoPtr: hw.fifoPtr, fifoBase: hw.fifoBase, reloj, compartida, porcion: fn.porcion !== 0 }
   GC.gen.ponerBases(bases)
-  return { dol, img, len, bloque, bases, hw }
+  return { dol, img, len, bloque, bases, fn, hw }
 }
 
 /** Las tablas de la cuantización en el bloque de estado y las funciones de Dolphin que importa el código */
@@ -488,17 +498,15 @@ export function entornoDolphin(m: ModuloConTraductor, GC: Traductor, prep: Prepa
     }
   }
   // Los accesos fuera de la RAM, directamente desde la tabla de funciones de Dolphin
-  const fp = m._malloc(8)
-  m._gc_tr_funciones(fp)
-  const mmioL = m.wasmTable.get(m.HEAPU32[fp >>> 2])
-  const mmioE = m.wasmTable.get(m.HEAPU32[(fp >>> 2) + 1])
-  m._free(fp)
+  const mmioL = m.wasmTable.get(prep.fn.mmioL)
+  const mmioE = m.wasmTable.get(prep.fn.mmioE)
   const ayudas = new WebAssembly.Instance(new WebAssembly.Module(GC.ayudasWasm as BufferSource), {}).exports
   const env: Record<string, WebAssembly.ExportValue> = {
     mem: m.wasmMemory,
     fmaD: ayudas.fma_d,
     fmaS: ayudas.fma_s,
-    tiempo: (() => 1) as unknown as WebAssembly.ExportValue,
+    // Fin de la porción de tiempo sin salir (v0.130.0)
+    tiempo: (prep.fn.porcion ? m.wasmTable.get(prep.fn.porcion) : () => 1) as WebAssembly.ExportValue,
     mmioL,
     mmioE,
   }
@@ -668,6 +676,9 @@ const enRam = (a: number) => a >>> 0 >= RAM_LO && a >>> 0 < RAM_HI
 /** Lista de módulos del sistema: primero (__OSModuleInfoList.head) */
 const LISTA_MODULOS = 0x800030c8
 
+/** Los que se miran como mucho: Twilight Princess tiene cientos y carga decenas a la vez (hasta la v0.129.0, 64) */
+const MAX_MODULOS = 512
+
 /**
  * Los módulos (.rel) que el juego tiene enlazados, leídos de la lista del sistema de la consola en la RAM
  * (v0.81.11). Ya enlazados, las secciones y las entradas llevan su dirección en la RAM. Lo que no encaja
@@ -684,7 +695,7 @@ export function modulosEnRam(m: Pick<ModuloConTraductor, 'HEAPU8' | '_gc_tr_ram'
   const lista: ModuloRel[] = []
   const vistos = new Set<number>()
   let mod = r32(LISTA_MODULOS)
-  while (enRam(mod) && !vistos.has(mod) && lista.length < 64) {
+  while (enRam(mod) && !vistos.has(mod) && vistos.size < MAX_MODULOS) {
     vistos.add(mod)
     const nsec = r32(mod + 0x0c)
     const info = r32(mod + 0x10)
@@ -1034,6 +1045,7 @@ export function medidaTraductor(ahora: number[], antes: number[], campos: number
     trNoSoportadas: Math.round(d[MEDIDA_TR.noSoportadas] / f),
     trSinTraducir: Math.round(d[MEDIDA_TR.sinTraducir] / f),
     trPausas: Math.round(d[MEDIDA_TR.pausas] / f),
+    trPorciones: Math.round(d[MEDIDA_TR.porciones] / f),
     trContinuaciones: d[MEDIDA_TR.continuaciones],
     trBloquesDolphin: Math.round(d[MEDIDA_TR.bloquesInt] / f),
     trLecturasHw: Math.round(d[MEDIDA_TR.mmioL] / f),

@@ -1576,6 +1576,45 @@ def _ps2_profundidad_leida() -> bytes:
     return _ps2_ad(PS2_GIF[:10]) + imagen + _ps2_ad(despues, eop=True)
 
 
+# Una imagen dibujada en 32 bits y leída como textura de 24 (v0.130.0), como Burnout 3: Takedown, que pasa así cada imagen a
+# la pantalla. Una textura de 24 bits no tiene alfa: vale siempre TA0 (aquí 0x80, opaca). Si la app mezcla el de la imagen
+# con TA1 (aquí 0), el verde sale transparente y se ve el rojo de debajo
+def _ps2_alfa_24() -> bytes:
+    p = PS2_PAGINA_DIBUJADO
+    verde, rojo = 0x8000FF00 | 0x3F800000 << 32, 0x800000FF | 0x3F800000 << 32
+    tex0 = p * 32 | 2 << 14 | 1 << 20 | 7 << 26 | 6 << 30 | 1 << 34 | 1 << 35   # 128 x 64, 24 bits, con alfa, calco
+    return _ps2_ad(PS2_GIF[:10] + [
+        (0x4C, p | 2 << 16), (0x40, 127 << 16 | (63 << 16) << 32), (0x47, 0x30000), (0x00, 6),   # FRAME_1, SCISSOR_1, TEST_1 y PRIM
+        (0x01, verde), (0x05, 0), (0x05, (64 << 4) << 16 | 128 << 4),
+        PS2_GIF[0], PS2_GIF[3],                                                                   # vuelta a la imagen
+        (0x01, rojo), (0x05, (144 << 4) << 16 | 240 << 4), (0x05, (304 << 4) << 16 | 400 << 4),
+        (0x3B, 0x80), (0x42, 0x44), (0x06, tex0), (0x00, 6 | 1 << 4 | 1 << 6 | 1 << 8), (0x01, 0x80808080 | 0x3F800000 << 32),
+        (0x03, 0), (0x05, (144 << 4) << 16 | 240 << 4), (0x03, 128 << 4 | 64 << 4 << 16), (0x05, (304 << 4) << 16 | 400 << 4),
+        (0x00, 6)], eop=True)
+
+
+# La misma zona de profundidad con dos formatos (v0.130.0), como Need for Speed: Most Wanted: 24 bits en las carreras y 16 en
+# los menús, que ocupan la mitad, con texturas en la otra mitad. En cada imagen, una esquina en 24 bits, y después cuatro
+# veces toda la pantalla en 16 (z = 0xFF) y una franja del cuadrado del centro con una textura verde que está detrás de la
+# zona de 16 bits, pero dentro de la que tendría en 24. Si la app se queda con el primer formato, cada textura pide de vuelta
+# la profundidad y la escribe encima: 0x0000FF, rojo
+def _ps2_formatos_z() -> bytes:
+    bloque = (140 + 90) * 32
+    verde = struct.pack('<I', 0x8000FF00) * (64 * 64)
+    sube = _ps2_ad([(0x50, (bloque << 32) | (1 << 48)), (0x51, 0), (0x52, 64 | 64 << 32), (0x53, 0)]) + struct.pack('<QQ', len(verde) // 16 | 2 << 58, 0) + verde
+    tex0 = bloque | 1 << 14 | 6 << 26 | 6 << 30 | 1 << 34 | 1 << 35   # 64 x 64, 32 bits, calco
+    sin_imagen, con_imagen = (0x4C, 10 << 16 | 0xFFFFFFFF << 32), (0x4C, 10 << 16)
+    pinta = lambda formato, x, y: [sin_imagen, (0x4E, 140 | formato << 24), (0x47, 0x30000), (0x00, 6),
+                                   (0x05, 0 | 0xFF << 32), (0x05, (y << 4) << 16 | x << 4 | 0xFF << 32)]
+    lista = pinta(1, 16, 16)
+    for i in range(4):
+        lista += pinta(2, 640, 448) + [
+            con_imagen, (0x4E, 140 | 2 << 24 | 1 << 32), (0x06, tex0), (0x00, 6 | 1 << 4 | 1 << 8), (0x01, 0x80808080 | 0x3F800000 << 32),
+            (0x03, 8 | 8 << 16), (0x05, ((144 + i * 40) << 4) << 16 | 240 << 4),
+            (0x03, 56 << 4 | 56 << 4 << 16), (0x05, ((184 + i * 40) << 4) << 16 | 400 << 4)]
+    return _ps2_ad(PS2_GIF[:10]) + sube + _ps2_ad(lista + [(0x4E, 140 | 1 << 32), (0x00, 6)], eop=True)
+
+
 # El alfa de lo dibujado como índice de una paleta (v0.98.0, PSMT8H), como las sombras y los brillos de muchos juegos
 # (Yakuza): pinta una zona aparte con el rojo a 0x10, media con el alfa 0x40 y media con 0x80, y la usa como textura
 # para el cuadrado del centro. La paleta es verde en esos dos índices y roja en los demás. Play! pide leer el alfa
@@ -1769,7 +1808,7 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
             cuelgue: bool = False, profundidad: bool | str = False, alfa_destino: bool = False, en_linea: int = 0,
             espera_dos: bool = False, pantalla: bool | str = False, alfa_indice: bool = False, sin_esperar: bool = False,
             mismo_sitio: bool = False, ventana: bool = False, repaso: bool = False, filas: bool = False,
-            borrado: bool = False, paletas: bool = False, alfa_fallo: bool = False) -> bytes:
+            borrado: bool = False, paletas: bool = False, alfa_fallo: bool = False, alfa_24: bool = False) -> bytes:
     # Con carga, el TEST_1 vuelve a su valor antes del cuadrado verde (el último sprite deja la prueba de alfa)
     if pantalla:
         gif = _ps2_pantalla()
@@ -1796,13 +1835,15 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
         gif = gif + _ps2_alfa_destino()
     if alfa_fallo:
         gif = gif + _ps2_alfa_fallo()
-    paquete = (_ps2_profundidad_leida() if profundidad == 'leida' else _ps2_profundidad()) if profundidad else _ps2_ad(gif, eop=True)
+    paquete = (_ps2_profundidad_leida() if profundidad == 'leida' else _ps2_formatos_z() if profundidad == 'formatos' else _ps2_profundidad()) if profundidad else _ps2_ad(gif, eop=True)
     if alfa_indice:
         paquete = _ps2_alfa_indice()
     if mismo_sitio:
         paquete = _ps2_mismo_sitio()
     if paletas:
         paquete = _ps2_paletas()
+    if alfa_24:
+        paquete = _ps2_alfa_24()
     cuadruples = len(paquete) // 16
     subida = _ps2_subida() if texturas else _ps2_filas_subida() if filas else b''
     dir_subida = PS2_PAQUETE + len(paquete)
@@ -1893,13 +1934,13 @@ def ps2_iso(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
             cuelgue: bool = False, profundidad: bool | str = False, alfa_destino: bool = False, en_linea: int = 0,
             espera_dos: bool = False, pantalla: bool | str = False, alfa_indice: bool = False, sin_esperar: bool = False,
             mismo_sitio: bool = False, ventana: bool = False, repaso: bool = False, filas: bool = False,
-            borrado: bool = False, paletas: bool = False, alfa_fallo: bool = False) -> bytes:
+            borrado: bool = False, paletas: bool = False, alfa_fallo: bool = False, alfa_24: bool = False) -> bytes:
     """DVD en ISO 9660 (sectores de 2 KB) con SYSTEM.CNF y el programa en la raíz. Con dibujos, el de la
     prueba de carga (v0.58.0); con texturas, el de los lotes con textura (v0.58.2); con código, el que se
     reescribe a sí mismo (v0.58.3)."""
     elf = ps2_elf(dibujos, texturas, codigo, redondeo, dibujado, lote, recorte, llamadas, banderas, cuelgue,
                   profundidad, alfa_destino, en_linea, espera_dos, pantalla, alfa_indice, sin_esperar, mismo_sitio, ventana, repaso, filas, borrado,
-                  paletas, alfa_fallo)
+                  paletas, alfa_fallo, alfa_24)
     cnf = b'BOOT2 = cdrom0:\\SLUS_000.01;1\r\nVER = 1.00\r\nVMODE = NTSC\r\n'
     RAIZ, CNF, ELF = 20, 21, 22
     total = ELF + (len(elf) + 2047) // 2048 + 8
@@ -2030,6 +2071,10 @@ def main() -> None:
     (SALIDA / 'prueba-ps2-paletas.iso').write_bytes(ps2_iso(paletas=True))
     # Profundidad dibujada leída como textura (v0.78.0, Tales of the Abyss)
     (SALIDA / 'prueba-ps2-profundidad-leida.iso').write_bytes(ps2_iso(profundidad='leida'))
+    # Una imagen de 32 bits leída como textura de 24 (v0.130.0, Burnout 3: Takedown)
+    (SALIDA / 'prueba-ps2-alfa-24.iso').write_bytes(ps2_iso(alfa_24=True))
+    # Dos formatos en la misma zona de profundidad (v0.130.0, Need for Speed: Most Wanted)
+    (SALIDA / 'prueba-ps2-formatos-z.iso').write_bytes(ps2_iso(profundidad='formatos'))
     (SALIDA / 'prueba-ps2-pantalla.iso').write_bytes(ps2_iso(pantalla=True))
     # La misma imagen enseñada con DBY = 32 (v0.77.0)
     (SALIDA / 'prueba-ps2-pantalla-dby.iso').write_bytes(ps2_iso(pantalla='dby'))

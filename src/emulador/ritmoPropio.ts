@@ -47,6 +47,8 @@ export type EventoRitmo =
 export interface MensajeRegistro {
   registro: string
   datos?: Record<string, number | string>
+  /** Solo por si la app se cierra sola (`cierreGc.ts`), sin ocupar una línea del registro (v0.130.0) */
+  soloRastro?: boolean
 }
 
 /** La captura de un dibujo de PlayStation que no cuadra (v0.109.0) */

@@ -6676,6 +6676,12 @@ for (const caso of [
   { disco: 'prueba-ps2-alfa-indice', medida: 'glLotes', que: 'el alfa de lo dibujado vale como índice de una paleta', version: 'v0.98.0' },
   // Dos dibujos que solo cambian en qué hacer si falla la prueba de alfa: Play! usaba con el segundo lo del primero
   { disco: 'prueba-ps2-alfa-fallo', medida: 'glLotes', que: 'qué hacer si falla la prueba de alfa cambia de un dibujo al siguiente', version: 'v0.129.0' },
+  // Burnout 3: Takedown lee la imagen dibujada en 32 bits como una textura de 24 para llevarla a la pantalla: se mezclaba su
+  // alfa y salía transparente, con la pantalla en negro
+  { disco: 'prueba-ps2-alfa-24', medida: 'glLotes', que: 'una imagen leída como textura de 24 bits no lleva su alfa', version: 'v0.130.0' },
+  // Need for Speed: Most Wanted usa la misma profundidad en 24 bits y en 16, con texturas en la mitad que sobra: cada
+  // textura la pedía de vuelta y se quedaba en una imagen por segundo
+  { disco: 'prueba-ps2-formatos-z', medida: 'glLotes', sin: 'profundidadLeida', que: 'la profundidad cambia de formato y no pisa las texturas que tiene detrás', version: 'v0.130.0' },
 ]) {
   test(`PlayStation 2: ${caso.que}; sin ello, el cuadrado sale rojo (${caso.version})`, async ({ page, browserName }) => {
     test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
@@ -6690,7 +6696,9 @@ for (const caso of [
     await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
     // El registro lo cuenta: una carga o una copia por imagen
     await expect.poll(rendimiento, { timeout: 25_000 }).toContain(`"${caso.medida}":`)
-    expect(JSON.parse(await rendimiento()).detalle[caso.medida]).toBeGreaterThan(0)
+    const detalle = JSON.parse(await rendimiento()).detalle
+    expect(detalle[caso.medida]).toBeGreaterThan(0)
+    if ('sin' in caso) expect(detalle[caso.sin!] ?? 0).toBe(0)
     expect(await tono(page)).toBe('verde')
     const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
     expect(registro).not.toContain('El emulador ha fallado')
@@ -7016,6 +7024,41 @@ test('PlayStation 2: un juego que no espera a la pantalla no hace imágenes de m
   expect((await ultimo()).imagenesJuego).toBeGreaterThan(26)
   const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
   expect(registro).not.toContain('El emulador ha fallado')
+})
+
+// Safari dejaba al segundo hilo sin service worker y no cargaba lo que importaba: ningún juego de PlayStation 2 se abría (v0.129.0).
+// En Chromium no pasaba, así que esta prueba también va en WebKit, sin abrir el juego (allí no hay WebGL 2 en el hilo)
+test('los hilos de los núcleos con dos cargan con la app aislada, también en Safari (v0.129.1)', async ({ page }) => {
+  await page.goto('/')
+  await page.evaluate(() => navigator.serviceWorker.ready)
+  await page.reload()
+  await expect.poll(() => page.evaluate(() => crossOriginIsolated), { timeout: 15_000 }).toBe(true)
+  for (const [nucleo, hilos] of [['play2h', 2], ['dolphin2h', 1]] as const) {
+    const r = await page.evaluate(
+      async ([n]) => {
+        const permiso = `prueba-${n}`
+        const programa = `
+          const raiz = ${JSON.stringify(location.origin)} + '/nucleos/'
+          Promise.all([import(raiz + '${n}.js'), fetch(raiz + '${n}.wasm').then(async (r) => WebAssembly.compile(await r.arrayBuffer()))])
+            .then(([{ default: crear }, modulo]) => crear({ locateFile: (x) => raiz + x, print: () => 0, printErr: () => 0, puchiHilo: 'em-pthread-${permiso}',
+              instantiateWasm: (i, bien) => { WebAssembly.instantiate(modulo, i).then((x) => bien(x, modulo)); return {} } }))
+            .then(() => postMessage('abierto'), (e) => postMessage('fallo: ' + e))`
+        const w = new Worker(URL.createObjectURL(new Blob([programa], { type: 'text/javascript' })), { type: 'module' })
+        const dicho = await new Promise<string>((bien) => {
+          w.onmessage = (e) => bien(String(e.data))
+          w.onerror = (e) => bien(`error: ${e.message}`)
+          // Donde no se puede pasar la memoria compartida a los hilos (WebKit en Linux), basta con que no fallen al cargar
+          setTimeout(() => bien('sin fallo'), 6000)
+        })
+        const { held } = await navigator.locks.query()
+        w.terminate()
+        return { dicho, permisos: held!.filter((l) => l.name === permiso).length }
+      },
+      [nucleo] as const,
+    )
+    expect(['abierto', 'sin fallo']).toContain(r.dicho)
+    expect(r.permisos).toBe(hilos)
+  }
 })
 
 test('la app se aísla con su service worker sin perder nada, y la PS2 va con dos hilos; con «Dos hilos» quitado, con uno (v0.60.0)', async ({ page, browserName }) => {

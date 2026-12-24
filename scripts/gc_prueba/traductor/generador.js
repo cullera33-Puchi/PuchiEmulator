@@ -31,15 +31,24 @@
     SPRD: 0,   // con Dolphin: su vector de SPR (ppc_state.spr)
     EXC: 0,    // con Dolphin: sus excepciones pendientes (ppc_state.Exceptions)
     RELOJ: 0,  // con Dolphin: CoreTiming::Globals (el reloj para mftb, v0.81.14); 0, mftb lo hace Dolphin
+    PORCION: 0,     // 1 (con Dolphin, v0.130.0): los finales de porción, las llamadas del sistema y las SPR con efectos, sin salir
     COMPARTIDA: 0,  // 1: la memoria del núcleo es compartida (dolphin2h, v0.81.14): los módulos la importan así
   };
   // Bases para Dolphin: la RAM, el bloque de estado y el mapa viven en la memoria de Dolphin.
-  function ponerBases(b) { if (b.ram !== undefined) M.RAM = b.ram >>> 0; if (b.estado !== undefined) M.ESTADO = b.estado >>> 0; if (b.mapa !== undefined) M.MAPA = b.mapa >>> 0; if (b.spr !== undefined) M.SPRD = b.spr >>> 0; if (b.exc !== undefined) M.EXC = b.exc >>> 0; if (b.l1 !== undefined) M.L1 = b.l1 >>> 0; if (b.l1tam !== undefined) M.L1TAM = b.l1tam >>> 0; if (b.fifoPtr !== undefined) M.FIFO_PTR = b.fifoPtr >>> 0; if (b.fifoBase !== undefined) M.FIFO_BASE = b.fifoBase >>> 0; if (b.reloj !== undefined) M.RELOJ = b.reloj >>> 0; if (b.compartida !== undefined) M.COMPARTIDA = b.compartida ? 1 : 0; }
+  function ponerBases(b) { if (b.ram !== undefined) M.RAM = b.ram >>> 0; if (b.estado !== undefined) M.ESTADO = b.estado >>> 0; if (b.mapa !== undefined) M.MAPA = b.mapa >>> 0; if (b.spr !== undefined) M.SPRD = b.spr >>> 0; if (b.exc !== undefined) M.EXC = b.exc >>> 0; if (b.l1 !== undefined) M.L1 = b.l1 >>> 0; if (b.l1tam !== undefined) M.L1TAM = b.l1tam >>> 0; if (b.fifoPtr !== undefined) M.FIFO_PTR = b.fifoPtr >>> 0; if (b.fifoBase !== undefined) M.FIFO_BASE = b.fifoBase >>> 0; if (b.reloj !== undefined) M.RELOJ = b.reloj >>> 0; if (b.compartida !== undefined) M.COMPARTIDA = b.compartida ? 1 : 0; if (b.porcion !== undefined) M.PORCION = b.porcion ? 1 : 0; }
   // Con Dolphin, las SPR se leen y escriben en su propio vector (M.SPRD, sin copiarlas en cada
   // entrada). Se leen todas menos las que Dolphin calcula al leerlas (DEC, tiempo, WPAR, UPMC e
   // IABR) y se escriben solo las que no tienen efectos: DSISR, DAR, SRR0 y 1, SPRG0 a 3 y GQR0 a 7.
   const SPR_LEER_NO = new Set([22, 268, 269, 921, 937, 938, 941, 942, 1010]);
   const SPR_ESCRIBIR = new Set([18, 19, 26, 27, 272, 273, 274, 275, 912, 913, 914, 915, 916, 917, 918, 919]);
+  // Con efectos que Dolphin hace en el sitio, sin salir (v0.130.0; F-Zero GX, unas 50 vueltas a Dolphin por campo): el
+  // decrementador, HID2 y la DMA de la caché bloqueada. Van por la función del hardware, con una dirección que no existe
+  // (SPR_HW más el número) y BYTES_SPR. DMAU no tiene efectos
+  const SPR_EFECTOS = new Set([22, 920, 923]), SPR_HW = 0xCC00F000, BYTES_SPR = 0x100;
+  // La llamada del sistema (sc) salta a 0xC00. El sistema de la consola pone allí siempre lo mismo: HID0 con y sin el bit
+  // que espera a la memoria, y vuelve. Los parches de Dolphin para F-Zero GX dejan solo la vuelta
+  const VECTOR_SC = [0x7D30FAA6, 0x612A0008, 0x7D50FBA6, 0x4C00012C, 0x7C0004AC, 0x7D30FBA6, 0x4C000064], RFI = 0x4C000064;
+  const alReves = (x) => (((x & 0xFF) << 24) | ((x & 0xFF00) << 8) | ((x >>> 8) & 0xFF00) | (x >>> 24)) | 0;
   // El acceso a una ranura: con la dirección de su bloque en la pila (M.ESTADO) y un desplazamiento pequeño (v0.100.0). En
   // ARM, un desplazamiento enorme son dos o tres instrucciones más en cada acceso; la base aparte se calcula una vez
   function desRanura(s) { return dirRanura(s) - M.ESTADO; }
@@ -161,6 +170,14 @@
       if (n <= 0) return;
       c.i32(M.FIFO_PTR | 0); c.get(this.tuboP); c.i32(n); c.op(O.i32_add); c.tee(this.tuboP); c.mem(O.i32_store, 2, 0);
       c.get(this.tuboP); c.i32((M.FIFO_BASE + 32) | 0); c.op(O.i32_ge_u); c.si(); this.hw(this.ctx.ayu.vacia); c.fin();
+    }
+    // ¿Hay en 0xC00 un vector conocido? (sc; deja 1 o 0)
+    vectorSc() {
+      const c = this.c;
+      const par = (k) => { c.i32(M.RAM | 0); c.mem(O.i64_load, 2, 0xC00 + 8 * k); c.i64((BigInt(alReves(VECTOR_SC[2 * k + 1]) >>> 0) << 32n) | BigInt(alReves(VECTOR_SC[2 * k]) >>> 0)); c.op(O.i64_eq); };
+      par(0); par(1); c.op(O.i32_and); par(2); c.op(O.i32_and);
+      c.i32(M.RAM | 0); c.mem(O.i32_load, 2, 0xC18); c.i32(alReves(RFI)); c.op(O.i32_eq); c.op(O.i32_and);
+      c.i32(M.RAM | 0); c.mem(O.i32_load, 2, 0xC00); c.i32(alReves(RFI)); c.op(O.i32_eq); c.op(O.i32_or);
     }
     // Una llamada que puede llegar a Dolphin (v0.106.0): los ciclos que quedan pasan por el bloque de estado, porque un
     // evento programado dentro los cambia (`Puchi::EnDolphin`)
@@ -821,6 +838,18 @@
           return true;
         case 'mfmsr': this.W(rd, () => this.memI32(M.MSR)); return true;
         case 'mtmsr': this.ponMemI32(M.MSR, () => this.R(rd)); return true;
+        case 'sc': {
+          // El vector ya está comprobado (cuerpoBloque): SRR0 y SRR1 como los deja y, si es el del sistema, r9 y r10
+          if (!ctx.dolphin || !M.PORCION) return false;
+          const t = this.t('i32');
+          c.i32(M.RAM | 0); c.mem(O.i32_load, 2, 0xC00); c.i32(alReves(RFI)); c.op(O.i32_ne); c.set(t);
+          let o = baseSpr(c, 26); c.i32((d.pc + 4) | 0); c.mem(O.i32_store, 2, o);
+          o = baseSpr(c, 27); this.memI32(M.MSR); c.i32(0x87C0FFFF | 0); c.op(O.i32_and); c.mem(O.i32_store, 2, o);
+          const hid0 = () => { const p = baseSpr(c, 1008); c.mem(O.i32_load, 2, p); };
+          this.W(9, () => { hid0(); this.R(9); c.get(t); c.op(O.select); });
+          this.W(10, () => { hid0(); c.i32(8); c.op(O.i32_or); this.R(10); c.get(t); c.op(O.select); });
+          return true;
+        }
         case 'mftb': return ctx.dolphin && M.RELOJ ? this.tiempoBase(rd, d.spr) : false;
         case 'mfspr': {
           const n = d.spr;
@@ -845,7 +874,8 @@
             this.ponMemI32(M.XERB, () => { c.get(tv); c.i32(0xFF7F); c.op(O.i32_and); });
           } else if (n === 8) this.W(S.LR, () => this.R(rd));
           else if (n === 9) this.W(S.CTR, () => this.R(rd));
-          else if (ctx.dolphin && !SPR_ESCRIBIR.has(n)) return false;   // con efectos: Dolphin (HID, BAT, DMA, DEC...)
+          else if (ctx.dolphin && M.PORCION && ctx.mmio && SPR_EFECTOS.has(n)) { c.i32((SPR_HW | n) | 0); this.R(rd); c.i32(BYTES_SPR); this.hw(this.fE()); }
+          else if (ctx.dolphin && !SPR_ESCRIBIR.has(n) && !(M.PORCION && n === 922)) return false;   // con efectos: Dolphin (HID, BAT, DMA, DEC...)
           else { const o = baseSpr(c, n); this.R(rd); c.mem(O.i32_store, 2, o); }
           return true;
         }
@@ -902,6 +932,49 @@
             if (d.n === 'lmw') this.W(r, () => { c.get(tm); c.mem(O.i32_load, 2, o + M.RAM); this.bs32(); });
             else { c.get(tm); this.R(r); this.bs32(); c.mem(O.i32_store, 2, o + M.RAM); }
           }
+          if (conM) c.fin();
+          return true;
+        }
+        // Tantos bytes seguidos, de cuatro en cuatro por registro (v0.130.0): el compilador de Mario Golf y Mario Power
+        // Tennis copia así los vectores, unas 1.700 veces por campo
+        case 'lswi': case 'stswi': {
+          const guarda = d.n === 'stswi', palabras = d.nb >>> 2, resto = d.nb & 3;
+          // base: pone la dirección en la pila y devuelve el desplazamiento
+          const todo = (base) => {
+            for (let k = 0; k < palabras; k++) {
+              const r = (rd + k) & 31, h = base();
+              if (guarda) { this.R(r); this.bs32(); c.mem(O.i32_store, 2, h + 4 * k); }
+              else { const v = this.t('i32'); c.mem(O.i32_load, 2, h + 4 * k); this.bs32(); c.set(v); this.W(r, () => c.get(v)); }
+            }
+            if (!resto) return;
+            const r = (rd + palabras) & 31, v = guarda ? 0 : this.t('i32');
+            for (let j = 0; j < resto; j++) {
+              const h = base();
+              if (guarda) { this.R(r); c.i32(24 - 8 * j); c.op(O.i32_shr_u); c.mem(O.i32_store8, 0, h + 4 * palabras + j); continue; }
+              c.mem(O.i32_load8_u, 0, h + 4 * palabras + j); c.i32(24 - 8 * j); c.op(O.i32_shl); if (j) { c.get(v); c.op(O.i32_or); } c.set(v);
+            }
+            if (!guarda) this.W(r, () => c.get(v));
+          };
+          if (this.sinBase()) { todo(() => this.directo()); return true; }
+          const te = this.eaD(ra, simm), tm = this.t('i32');
+          const conM = this.ctx.mmio && !BASE_RAM.has(ra);
+          if (conM) {   // fuera de la RAM: por las importaciones
+            const en = (o) => { c.get(te); c.i32(o); c.op(O.i32_add); };
+            this.noRam(te); c.si();
+            for (let k = 0; k < palabras; k++) {
+              const r = (rd + k) & 31;
+              if (guarda) { en(4 * k); this.R(r); c.i32(4); this.hw(this.fE()); } else this.W(r, () => { en(4 * k); c.i32(4); this.hw(this.fL()); });
+            }
+            const r = (rd + palabras) & 31, v = this.t('i32');
+            for (let j = 0; j < resto; j++) {
+              if (guarda) { en(4 * palabras + j); this.R(r); c.i32(24 - 8 * j); c.op(O.i32_shr_u); c.i32(255); c.op(O.i32_and); c.i32(1); this.hw(this.fE()); continue; }
+              en(4 * palabras + j); c.i32(1); this.hw(this.fL()); c.i32(255); c.op(O.i32_and); c.i32(24 - 8 * j); c.op(O.i32_shl); if (j) { c.get(v); c.op(O.i32_or); } c.set(v);
+            }
+            if (resto && !guarda) this.W(r, () => c.get(v));
+            c.sino();
+          }
+          this.enmascarar(te); c.set(tm);
+          todo(() => { c.get(tm); return M.RAM; });
           if (conM) c.fin();
           return true;
         }

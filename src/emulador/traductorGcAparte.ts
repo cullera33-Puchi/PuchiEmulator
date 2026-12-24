@@ -162,6 +162,13 @@ export class TraductorAparte {
   private readonly pendientes = new Map<string, number>()
   /** El módulo que se está traduciendo (uno a la vez) con sus copias del código, para ver si sigue igual */
   private enCurso: { clave: string; mod: ModuloRel; copias: Uint32Array[]; externas: string[]; t0: number } | null = null
+  /**
+   * Los siguientes (v0.130.0): los vistos por primera vez, para buscarlos en la caché, y los que no han cambiado entre dos
+   * revisiones, para traducirlos. En cuanto acaba uno va otro. Hasta la v0.129.0 iba uno por revisión, y Twilight Princess, que
+   * carga decenas, tardaba casi un minuto en cada zona
+   */
+  private cola: { clave: string; soloCache: boolean; probado: string }[] = []
+  private antesDeTraducir?: (mod: ModuloRel) => void
   private readonly fallidos = new Set<string>()
   private colaRecibir: Promise<void> = Promise.resolve()
   /** Módulos (con la suma de su código) ya buscados en la caché al verlos por primera vez */
@@ -391,7 +398,7 @@ export class TraductorAparte {
         if (msg.donde === 'modulo' && msg.clave) {
           this.fallidos.add(msg.clave)
           this.medidas.fallidos++
-          if (this.enCurso?.clave === msg.clave) this.enCurso = null
+          this.acabar(msg.clave)
           this.opciones.alAviso?.('módulo sin traducir', { trError: msg.mensaje })
           return
         }
@@ -445,7 +452,8 @@ export class TraductorAparte {
           this.enviar({ tipo: 'quitar', claves: [msg.clave] })
           return
         }
-        this.enCurso = null
+        // El hilo empieza con el siguiente mientras este se pone
+        this.acabar(msg.clave)
         // ¿Sigue el módulo en su sitio y con el mismo código?
         const sigue = modulosEnRam(this.m).some((x) => claveModulo(x) === c.clave) && !textoCambiado(this.m, { textos: c.mod.textos, copias: c.copias })
         if (!sigue) {
@@ -620,7 +628,7 @@ export class TraductorAparte {
       }
       case 'noEnCache':
         // Visto por primera vez y sin traducir antes: se pedirá en la revisión siguiente si no cambia
-        if (this.enCurso?.clave === msg.clave) this.enCurso = null
+        this.acabar(msg.clave)
         return
       case 'sinContinuacion': {
         // Si entretanto han cambiado los módulos, se volverá a pedir con los de ahora
@@ -696,29 +704,45 @@ export class TraductorAparte {
       for (const t of this.modulos) if (!quitar.has(t.clave) && t.depende.some((d) => quitar.has(d))) quitar.add(t.clave), (cambio = true)
     }
     if (quitar.size) r.quitados.push(...this.quitarModulos(quitar))
-    if (this.enCurso) return r
+    if (antesDeTraducir) this.antesDeTraducir = antesDeTraducir
+    this.cola = []
+    const puestos = new Set(this.modulos.map((t) => t.clave))
     for (const [clave, mod] of claves) {
-      if (this.modulos.some((t) => t.clave === clave) || this.fallidos.has(clave)) continue
+      if (puestos.has(clave) || this.fallidos.has(clave) || this.enCurso?.clave === clave) continue
       const suma = sumaTexto(m, mod.textos)
-      const antes = this.pendientes.get(clave)
+      const probado = `${clave}:${suma}`
+      const nuevo = this.pendientes.get(clave) !== suma
       this.pendientes.set(clave, suma)
-      if (antes !== suma) {
-        // Nuevo (o cambiado): si ya está traducido tal cual en la caché, se pone sin esperar a la revisión siguiente
-        const probado = `${clave}:${suma}`
-        if (!this.opciones.sinCache && !this.probadosCache.has(probado)) {
-          this.probadosCache.add(probado)
-          void this.pedirModulo(clave, mod, true)
-          break
-        }
-        continue
-      }
-      this.pendientes.delete(clave)
-      antesDeTraducir?.(mod)
-      void this.pedirModulo(clave, mod)
-      break
+      // Nuevo (o cambiado): si ya está traducido tal cual en la caché, se pone sin esperar a la revisión siguiente
+      if (!nuevo || (!this.opciones.sinCache && !this.probadosCache.has(probado))) this.cola.push({ clave, soloCache: nuevo, probado })
     }
     for (const k of [...this.pendientes.keys()]) if (!claves.has(k)) this.pendientes.delete(k)
+    this.siguiente(claves)
     return r
+  }
+
+  /** El hilo ha terminado con ese módulo: va el siguiente */
+  private acabar(clave: string): void {
+    if (this.enCurso?.clave !== clave) return
+    this.enCurso = null
+    this.siguiente()
+  }
+
+  private siguiente(claves?: Map<string, ModuloRel>): void {
+    if (this.enCurso || this.cerrado || !this.cola.length) return
+    // Lo que el juego haya quitado desde la revisión no se pide
+    const enRam = claves ?? new Map(modulosEnRam(this.m).map((x) => [claveModulo(x), x]))
+    for (let x = this.cola.shift(); x; x = this.cola.shift()) {
+      const mod = enRam.get(x.clave)
+      if (!mod) continue
+      if (x.soloCache) this.probadosCache.add(x.probado)
+      else {
+        this.pendientes.delete(x.clave)
+        this.antesDeTraducir?.(mod)
+      }
+      this.pedirModulo(x.clave, mod, x.soloCache)
+      return
+    }
   }
 
   /** Lo que cambia de un trozo suelto: si es poco, eran datos y la próxima vez va sin ello; si no para de cambiar, se deja */

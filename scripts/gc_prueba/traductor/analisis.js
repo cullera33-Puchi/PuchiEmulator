@@ -323,7 +323,7 @@
       em.lee = l; em.escribe = x; em.c.n = 0; em.liberarTemporales();
       const bien = em.instr(d);
       if (!bien) l.add(d.rd).add(d.ra).add(d.rb);   // la hace Dolphin: sus registros, en la memoria
-      u = { l, e: x, bien, sale: !bien || (!!opciones.dolphin && d.n === 'mtmsr') };
+      u = { l, e: x, bien, sale: !bien || (!!opciones.dolphin && (d.n === 'mtmsr' || d.n === 'sc')) };
       usos.set(d.ins, u);
       return u;
     };
@@ -355,7 +355,7 @@
           if (d.n === 'mffs') conMffs = true;
           if (d.n === 'mtfsf') conMtfsf = true;
           if (d.n === '?' ) continue;
-          if (opciones.dolphin && d.n === 'mtmsr') saleDolphin = true;
+          if (opciones.dolphin && (d.n === 'mtmsr' || d.n === 'sc')) saleDolphin = true;
           const u = usosDe(d);
           lee.unir(u.l); escribe.unir(u.e);
           if (!u.bien) noSoportadas++;

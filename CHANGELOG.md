@@ -1,5 +1,17 @@
 # Cambios
 
+## 0.130.0 (24/12/2026)
+
+Dos juegos de PlayStation 2 que no iban (estados del usuario) y menos trabajo para el procesador en GameCube.
+
+- Need for Speed: Most Wanted (PlayStation 2): el menú iba a una imagen por segundo porque leía la profundidad de la tarjeta gráfica unas 800 veces por imagen. El juego usa la misma memoria de profundidad con dos formatos y Play! se quedaba con el primero, que ocupa el doble y tapaba las texturas de al lado. Disco de prueba propio, `prueba-ps2-formatos-z.iso`.
+- Burnout 3: Takedown (PlayStation 2): la pantalla en negro era la de elegir idioma. El juego pasa cada imagen a la pantalla con una textura de 24 bits, sin alfa, y Play! usaba el alfa de la imagen en lugar del que dice la consola: salía transparente. Disco de prueba propio, `prueba-ps2-alfa-24.iso`.
+- PlayStation 2: lo que se pinta en una memoria que fue de profundidad y ya no lo es se apunta como dibujado.
+- GameCube: el código traducido atiende el final de cada porción de tiempo, las esperas y las llamadas del sistema sin salir a Dolphin (`Puchi::Porcion`). Las vueltas a Dolphin por imagen bajan de unas 1.200 a 60 en F-Zero GX y de unas 2.250 a 57 en Mario Golf. Con el motor de Safari en Linux, el procesador tarda entre un 10 y un 20 % menos por imagen en F-Zero GX, Mario Golf y Mario Power Tennis, con la imagen idéntica.
+- GameCube: las copias de varios registros a la vez (`lswi` y `stswi`), que usan los dos juegos de Mario, van en el código traducido.
+- GameCube: los módulos que carga un juego se traducen seguidos y no uno por revisión, y se miran hasta 512 (antes, 64). Twilight Princess carga decenas en cada zona y tardaba casi un minuto en tenerlos todos.
+- Prueba de navegador nueva, también con WebKit: los hilos de los núcleos cargan con la app aislada (el fallo de la v0.129.0).
+
 ## 0.129.1 (24/12/2026)
 
 Los juegos de PlayStation 2 no se abrían (captura del usuario: «No se ha podido abrir el juego», «[object Event]»). Fallo de la v0.129.0, reproducido con el motor de Safari.

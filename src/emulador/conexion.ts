@@ -164,7 +164,7 @@ class Hilo {
         return
       }
       if ('registro' in e.data) {
-        registrar('info', e.data.registro, e.data.datos)
+        if (!e.data.soloRastro) registrar('info', e.data.registro, e.data.datos)
         // Por si la app se cierra sola con el juego abierto (v0.81.6)
         if (e.data.registro === 'Arranque de GameCube') anotarRastroGc(e.data.datos)
         return

@@ -15,19 +15,22 @@ function dolCon(palabras: number[]): Uint8Array {
 }
 
 /** El traductor en su hilo, con un hilo de mentira que apunta lo que se le manda */
-async function conHiloDeMentira() {
+async function conHiloDeMentira(otro: Record<string, unknown> = {}) {
   const GC = (await import('../../public/nucleos/traductor-gc.js' as string)).default
   const memoria = new WebAssembly.Memory({ initial: 8 })
   const dol = dolCon([0x4e800020, 0x4e800020])
-  const HEAPU8 = new Uint8Array(memoria.buffer)
-  HEAPU8.set(dol, 0x1000)
+  const HEAPU8 = (otro.HEAPU8 as Uint8Array | undefined) ?? new Uint8Array(memoria.buffer)
+  HEAPU8.set(dol, 0x100)
   const regiones: [number, number, number][] = []
   const m = {
     HEAPU8,
     HEAPU32: new Uint32Array(memoria.buffer),
     wasmMemory: memoria,
+    _malloc: () => 0xf00,
+    _free: () => undefined,
+    _gc_tr_funciones: () => undefined,
     _gc_dol_tam: () => dol.length,
-    _gc_dol: () => 0x1000,
+    _gc_dol: () => 0x100,
     _gc_tr_ram: () => 0x10000,
     _gc_tr_preparar: () => 0x8000,
     _gc_tr_mapa: () => 0x9000,
@@ -37,6 +40,7 @@ async function conHiloDeMentira() {
       regiones.push([dir >>> 0, tam, que])
       return 0
     },
+    ...otro,
   }
   const mandados: { tipo: string; pc?: number }[] = []
   const hilo = { postMessage: (x: { tipo: string }) => mandados.push(x), terminate: () => {}, onmessage: null as null | ((e: { data: unknown }) => void), onerror: null }
@@ -115,5 +119,66 @@ describe('las casillas de un módulo que el juego quita (GameCube, v0.106.0)', (
     expect(c.pedir(1)).toBe(antes)
     // Quitarlo otra vez no hace nada
     c.soltar(m, 'a')
+  })
+})
+
+describe('los módulos que carga el juego, uno detrás de otro (GameCube, v0.130.0)', () => {
+  // Twilight Princess carga decenas a la vez. Hasta la v0.129.0, uno por revisión: con 40, casi un minuto
+  const preparar = async (cuantos: number) => {
+    const RAM = 0x1000
+    const HEAPU8 = new Uint8Array(RAM + 0x1800000)
+    const v = new DataView(HEAPU8.buffer)
+    const p = (a: number, x: number) => v.setUint32(RAM + (a & 0x1ffffff), x >>> 0)
+    const cab = (i: number) => 0x80400000 + i * 0x1000
+    p(0x800030c8, cab(0))
+    for (let i = 0; i < cuantos; i++) {
+      p(cab(i), i + 1)
+      p(cab(i) + 4, i + 1 < cuantos ? cab(i + 1) : 0)
+      p(cab(i) + 0x0c, 1)
+      p(cab(i) + 0x10, cab(i) + 0x100)
+      p(cab(i) + 0x100, (cab(i) + 0x200) | 1)
+      p(cab(i) + 0x104, 0x40)
+      p(cab(i) + 0x200, 0x4e800020)
+    }
+    const { mandados, llega, interno } = await conHiloDeMentira({ HEAPU8, HEAPU32: new Uint32Array(HEAPU8.buffer), _gc_tr_ram: () => RAM })
+    const t = interno as unknown as { revisar(f?: (m: { id: number }) => void): unknown }
+    const pedidos = () => (mandados as unknown as { tipo: string; id: number; clave: string; soloCache: boolean }[]).filter((x) => x.tipo === 'modulo')
+    return { t, pedidos, llega, p, cab }
+  }
+
+  it('en cuanto se sabe que uno no está en la caché, se busca el siguiente; en la otra revisión, se traducen todos seguidos', async () => {
+    const { t, pedidos, llega } = await preparar(40)
+    t.revisar()
+    for (let i = 0; i < 40; i++) {
+      expect(pedidos()).toHaveLength(i + 1)
+      expect(pedidos()[i]).toMatchObject({ id: i + 1, soloCache: true })
+      await llega({ tipo: 'noEnCache', clave: pedidos()[i].clave })
+    }
+    // Vistos una sola vez: hasta la revisión siguiente no se sabe si el juego aún los está cambiando
+    expect(pedidos()).toHaveLength(40)
+    const avisados: number[] = []
+    t.revisar((m) => avisados.push(m.id))
+    for (let i = 0; i < 40; i++) {
+      expect(pedidos()).toHaveLength(41 + i)
+      expect(pedidos()[40 + i]).toMatchObject({ id: i + 1, soloCache: false })
+      await llega({ tipo: 'error', donde: 'modulo', mensaje: 'prueba', clave: pedidos()[40 + i].clave })
+    }
+    expect(avisados).toEqual(Array.from({ length: 40 }, (_, i) => i + 1))
+    // Los que han fallado no se vuelven a pedir
+    t.revisar()
+    expect(pedidos()).toHaveLength(80)
+  })
+
+  it('uno que el juego quita antes de su turno no se pide, y uno que cambia vuelve a esperar', async () => {
+    const { t, pedidos, llega, p, cab } = await preparar(3)
+    t.revisar()
+    for (let i = 0; i < 3; i++) await llega({ tipo: 'noEnCache', clave: pedidos()[i].clave })
+    p(cab(2) + 0x200, 0x60000000) // el tercero cambia
+    t.revisar()
+    expect(pedidos()[3]).toMatchObject({ id: 1, soloCache: false })
+    p(cab(0) + 4, cab(2)) // el segundo desaparece de la lista
+    await llega({ tipo: 'error', donde: 'modulo', mensaje: 'prueba', clave: pedidos()[3].clave })
+    expect(pedidos()).toHaveLength(5)
+    expect(pedidos()[4]).toMatchObject({ id: 3, soloCache: true })
   })
 })

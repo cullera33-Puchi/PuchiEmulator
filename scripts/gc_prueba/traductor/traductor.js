@@ -63,7 +63,7 @@
     const imp = {
       fmaD: mod.importarFunc('env', 'fmaD', ['f64', 'f64', 'f64'], ['f64']),
       fmaS: mod.importarFunc('env', 'fmaS', ['f64', 'f64', 'f64'], ['f64']),
-      tiempo: mod.importarFunc('env', 'tiempo', [], ['i32']),   // 1: parar aquí (pausa)
+      tiempo: mod.importarFunc('env', 'tiempo', ['i32'], ['i32']),   // 1: parar aquí (pausa)
       mmioL: mod.importarFunc('env', 'mmioL', ['i32', 'i32'], ['i32']),          // (ea, bytes) -> valor
       mmioE: mod.importarFunc('env', 'mmioE', ['i32', 'i32', 'i32'], []),        // (ea, valor, bytes)
     };
@@ -128,7 +128,7 @@
     // tramos: false para mirar la dirección en cada acceso a memoria, como antes de la v0.95.3 (pruebas)
     // entre: false para guardar y dar por leídas todas las ranuras en cada llamada y vuelta, como antes de la v0.95.3 (pruebas)
     const extra = { entre: opciones.entre !== false, enLinea: opciones.enLinea !== false, simplesNo: opciones.simples === false, tramos: opciones.tramos !== false && opciones.mmio !== false && opciones.hw !== false };
-    const ctx = { ...extra, maxBytes: opciones.maxBytes || MAX_BYTES, usos: new Map(), cuerpos: new Map(), dolphin: !!opciones.dolphin, mmio: opciones.mmio !== false, modo, pausa: opciones.pausa || 'bucles', fmaRapida: opciones.fmaRapida !== false, gqrRapido: opciones.gqrRapido !== false, nanPpc: opciones.nanPpc !== false, imp: impCodigo, ayu, tipoFunc, colas, flujo, textoLo, textoLen, an: anVista, indice,
+    const ctx = { ...extra, maxBytes: opciones.maxBytes || MAX_BYTES, usos: new Map(), cuerpos: new Map(), dolphin: !!opciones.dolphin, porcion: !!opciones.dolphin && M.PORCION === 1, mmio: opciones.mmio !== false, modo, pausa: opciones.pausa || 'bucles', fmaRapida: opciones.fmaRapida !== false, gqrRapido: opciones.gqrRapido !== false, nanPpc: opciones.nanPpc !== false, imp: impCodigo, ayu, tipoFunc, colas, flujo, textoLo, textoLen, an: anVista, indice,
       // Llamadas de cola por la tabla: solo dentro de la misma instancia (a otra, cierran Safari, v0.81.7)
       colasTabla: colas && !enModulo,
       // Módulo (v0.81.19): las llamadas a funciones que no son suyas ni del DOL (las de otros módulos) buscan su
@@ -141,7 +141,7 @@
     // Lo que devuelve la traducción además del código: las casillas de cada función en el mapa (las pone el
     // anfitrión, ponerEnMapa: [dirección, casilla]) y lo que usan las continuaciones y las reanudaciones
     const resultado = (bytes, t2) => ({ bytes, analisis: an, estad: ctx.estad, ms: { analisis: t1 - t0, generar: t2 - t1, total: t2 - t0 }, textoLo, textoLen, paginas,
-      base: { ...extra, usos: new Map(), cuerpos: new Map(), dolphin: ctx.dolphin, mmio: ctx.mmio, nanPpc: ctx.nanPpc, modo, pausa: ctx.pausa, fmaRapida: ctx.fmaRapida, gqrRapido: ctx.gqrRapido, colas, flujo, textoLo, textoLen, an: anVista, slot, dinamicas: ctx.dinamicas },
+      base: { ...extra, usos: new Map(), cuerpos: new Map(), dolphin: ctx.dolphin, porcion: ctx.porcion, mmio: ctx.mmio, nanPpc: ctx.nanPpc, modo, pausa: ctx.pausa, fmaRapida: ctx.fmaRapida, gqrRapido: ctx.gqrRapido, colas, flujo, textoLo, textoLen, an: anVista, slot, dinamicas: ctx.dinamicas },
       mapa: unidades.map((u) => [u.inicio, slotBase + u.k]), nTabla: slotBase + unidades.length, propias, reubicable });
     // Solo el análisis (v0.81.17): lo que sale de la caché ya tiene su código, y para sus continuaciones basta
     // con esto (generar el código no cambia el análisis: lo único que lo toca, partir, va antes). La mitad de tiempo
@@ -517,7 +517,7 @@
     const imp = {
       fmaD: mod.importarFunc('env', 'fmaD', ['f64', 'f64', 'f64'], ['f64']),
       fmaS: mod.importarFunc('env', 'fmaS', ['f64', 'f64', 'f64'], ['f64']),
-      tiempo: mod.importarFunc('env', 'tiempo', [], ['i32']),
+      tiempo: mod.importarFunc('env', 'tiempo', ['i32'], ['i32']),
       mmioL: mod.importarFunc('env', 'mmioL', ['i32', 'i32'], ['i32']),
       mmioE: mod.importarFunc('env', 'mmioE', ['i32', 'i32', 'i32'], []),
     };
@@ -568,9 +568,13 @@
     if (ctx.modo === 'locales') for (const s of usados) em.loc[s] = em.nuevoLocal(tipoRanura(s));
     const L = em.nuevoLocal('i32'), dc = em.nuevoLocal('i32'), tr = em.nuevoLocal('i32');
     em.dc = dc;   // mftb (generador, tiempoBase)
+    // Fin de la porción de tiempo en la entrada (ver más abajo), antes de cargar los registros: así ninguno está vivo
+    // mientras Dolphin atiende lo suyo y Safari no los saca de los registros del procesador (v0.130.0)
+    const miraEntrada = parte !== null && parte.n > 0 ? parte.vuelta : !(ctx.pausa === 'bucles' && fn.hojaCorta);
+    c.i32(M.ESTADO | 0); c.mem(O.i32_load, 2, M.DC); c.set(dc);
+    if (ctx.porcion && ctx.pausa !== 'no' && miraEntrada) porcion(c, ctx, dc, 0, null, pcEntrada, null);
     // prólogo
     for (const s of usados) if (vivasEntrada.has(s)) em.cargarRanura(s);
-    c.i32(M.ESTADO | 0); c.mem(O.i32_load, 2, M.DC); c.set(dc);
     if (fn.entradas) { c.get(0); c.set(L); }
     // Con Dolphin, una función con coma flotante y MSR[FP] a 0 la empieza Dolphin, que lanza la
     // excepción de FPU no disponible (el sistema guarda y cambia la FPU de cada hilo así). Se mira en la entrada si su
@@ -597,8 +601,14 @@
     // bucle y sale allí mismo. Guardar todas (una salida común) alargaba la vida de las ranuras que
     // el bucle no usa: más registros ocupados en el bucle y, en JSC, un 35 % más lento.
     const pausaBucles = ctx.pausa === 'bucles';
+    // Las ranuras vivas a la entrada de un bloque, otra vez de la memoria
+    const recargarVivas = (pc) => { const l = new Set(em.limpio), v = flujo.vivas[fn.porDir.get(pc >>> 0)]; for (const s of usados) if (v.has(s)) em.cargarRanura(s); em.limpio = l; };
     const comprobar = (pc) => {
       em.limpio.clear(); em.pendiente.clear();
+      if (ctx.porcion) {
+        if (pausaBucles) porcion(c, ctx, dc, 0, () => { const v = flujo.vivas[fn.porDir.get(pc >>> 0)]; for (const s of wPropio) if (v.has(s)) em.guardarRanura(s); }, () => c.i32(pc | 0), () => recargarVivas(pc));
+        return;
+      }
       comprobarTiempo(c, ctx, dc, pausaBucles && (() => {
         const v = flujo.vivas[fn.porDir.get(pc >>> 0)];
         for (const s of wPropio) if (v.has(s)) em.guardarRanura(s);
@@ -611,7 +621,7 @@
     // Con 'bucles', una hoja corta (sin bucles ni llamadas) no comprueba nada: termina en pocas
     // instrucciones y la pausa o el tiempo los atiende la siguiente comprobación de quien la llamó
     // (su cabecera de bucle, la entrada de otra función o la vuelta al despachador).
-    if (sigue ? parte.vuelta : !(pausaBucles && fn.hojaCorta)) comprobarTiempo(c, ctx, dc, pausa && (() => {
+    if (miraEntrada && !ctx.porcion) comprobarTiempo(c, ctx, dc, pausa && (() => {
       c.i32(M.ESTADO | 0); c.i32(4); c.mem(O.i32_store, 2, M.ERR); c.i32(M.ESTADO | 0); pcEntrada(); c.mem(O.i32_store, 2, M.PC);
       pcEntrada(); c.op(O.return); }));
 
@@ -928,6 +938,13 @@
             devolver(b.cuenta - i); salirError(d.pc, 2);
             c.fin(); c.fin();
           }
+          // La llamada del sistema (v0.130.0): si su vector no es el de siempre, la hace Dolphin
+          if (ctx.dolphin && M.PORCION && d.n === 'sc') {
+            em.cargarPendientesDe(usosDe(ctx, d).l);
+            em.vectorSc(); c.op(O.i32_eqz); c.si();
+            devolver(b.cuenta - i); salirError(d.pc, 2);
+            c.fin();
+          }
           if (!instruccion(d)) {
             ctx.estad.noSoportadas++;
             devolver(b.cuenta - i);
@@ -966,7 +983,18 @@
       // la rebanada pasa sin trabajo y sale a Dolphin con ERR 5 (CoreTiming::Idle).
       const espera = ctx.dolphin && (t.tipo === 'salto' || t.tipo === 'cond') && t.destino === b.inicio && esEspera(b);
       if (espera) ctx.estad.esperas = (ctx.estad.esperas || 0) + 1;
-      const volver = (dest, final) => { if (espera && dest === b.inicio) salirError(b.inicio, 5); else irA(dest, final); };
+      const volver = (dest, final) => {
+        if (!espera || dest !== b.inicio) { irA(dest, final); return; }
+        if (!ctx.porcion) { salirError(b.inicio, 5); return; }
+        // Sin salir (v0.130.0): Dolphin salta hasta lo siguiente que tenga que pasar y el bucle vuelve a mirar
+        const l = em.limpio, p = em.pendiente, s = em.simples;
+        em.limpio = new Set(l); em.pendiente = new Set(p);
+        const v = flujo.vivas[fn.porDir.get(b.inicio)];
+        guardarPropios(v);
+        porcion(c, ctx, dc, 1, null, () => c.i32(b.inicio | 0), () => recargarVivas(b.inicio));
+        irA(dest, final);
+        em.limpio = l; em.pendiente = p; em.simples = s;
+      };
       switch (t.tipo) {
         case 'salto': volver(t.destino, true); return;
         case 'cond':
@@ -1057,6 +1085,7 @@
   for (const [n, tam] of [['stw', 4], ['stb', 1], ['sth', 2], ['stfs', 4], ['stfd', 8]]) { const m = { guarda: true }; acc(n, 'd', tam, m); acc(n + 'u', 'd', tam, m); acc(n + 'x', 'x', tam, m); acc(n + 'ux', 'x', tam, m); }
   acc('lwbrx', 'x', 4); acc('lhbrx', 'x', 2); acc('stwbrx', 'x', 4, { guarda: true }); acc('sthbrx', 'x', 2, { guarda: true }); acc('stfiwx', 'x', 4, { guarda: true });
   acc('lmw', 'd', 4, { varios: true }); acc('stmw', 'd', 4, { varios: true, guarda: true });
+  acc('lswi', 'd', 4, { varios: true }); acc('stswi', 'd', 4, { varios: true, guarda: true });
   for (const [n, guarda] of [['psq_l', false], ['psq_st', true]]) { const m = { guarda, psq: true }; acc(n, 'd', 8, m); acc(n + 'u', 'd', 8, m); acc(n + 'x', 'x', 8, m); acc(n + 'ux', 'x', 8, m); }
 
   // Los GPR con un valor que se sabe al traducir (lis, addi, ori, mr)
@@ -1114,7 +1143,7 @@
       const a = ACCESOS[d.n];
       if (a) {
         const { ra, rb } = d;
-        let tam = a.varios ? 4 * (32 - d.rd) : a.psq && d.w ? 4 : a.tam;
+        let tam = a.varios ? d.nb || 4 * (32 - d.rd) : a.psq && d.w ? 4 : a.tam;
         let r0 = -1, r1 = -1, des = 0;   // base: r0 (+ r1) + des; r0 < 0, constante
         if (a.forma === 'd') { des = a.psq ? d.d12 : d.simm; if (ra) { if (K.sabe(ra)) des = (des + K.v[ra]) | 0; else r0 = ra; } }
         else {
@@ -1256,7 +1285,7 @@
     em.lee = l; em.escribe = e; em.c.n = 0; em.liberarTemporales();
     const bien = em.instr(d);
     if (!bien) l.add(d.rd).add(d.ra).add(d.rb);
-    u = { l, e, bien, sale: !bien || (ctx.dolphin && d.n === 'mtmsr') };
+    u = { l, e, bien, sale: !bien || (ctx.dolphin && (d.n === 'mtmsr' || d.n === 'sc')) };
     ctx.usos.set(d.ins, u);
     return u;
   }
@@ -1579,6 +1608,24 @@
     return true;
   }
 
+  // Fin de la porción de tiempo sin salir (v0.130.0, como en PlayStation 2 desde la v0.116.0): Dolphin hace en el sitio lo que
+  // toque (`Puchi::Porcion`) y, si no hay una interrupción que atender ni ha acabado el campo, se sigue en la misma
+  // instrucción. Hasta entonces, cada porción (unas 500 por campo) deshacía todas las llamadas en marcha y cada función
+  // volvía a empezar a medias. `antes` guarda los registros y `despues` los vuelve a cargar; `espera`, 1 en un bucle de espera
+  function porcion(c, ctx, dc, espera, antes, pc, despues) {
+    if (!espera) { c.get(dc); c.i32(0); c.op(O.i32_le_s); c.si(); }
+    c.i32(M.ESTADO | 0); c.get(dc); c.mem(O.i32_store, 2, M.DC);
+    if (antes) antes();
+    c.i32(espera); c.llamar(ctx.imp.tiempo); c.si();
+    c.i32(M.ESTADO | 0); c.i32(4); c.mem(O.i32_store, 2, M.ERR);
+    c.i32(M.ESTADO | 0); pc(); c.mem(O.i32_store, 2, M.PC);
+    pc(); c.op(O.return);
+    c.fin();
+    c.i32(M.ESTADO | 0); c.mem(O.i32_load, 2, M.DC); c.set(dc);
+    if (despues) despues();
+    if (!espera) c.fin();
+  }
+
   function comprobarTiempo(c, ctx, dc, salirPausa) {
     if (ctx.dolphin) {   // con Dolphin: se acabó la rebanada, a Dolphin (eventos e interrupciones)
       if (!salirPausa) return;
@@ -1589,7 +1636,7 @@
     }
     c.get(dc); c.i32(0); c.op(O.i32_le_s); c.si();
     c.i32(M.ESTADO | 0); c.get(dc); c.mem(O.i32_store, 2, M.DC);
-    c.llamar(ctx.imp.tiempo);
+    c.i32(0); c.llamar(ctx.imp.tiempo);
     c.i32(M.ESTADO | 0); c.mem(O.i32_load, 2, M.DC); c.set(dc);
     if (salirPausa) { c.si(); salirPausa(); c.fin(); } else c.op(O.drop);
     c.fin();

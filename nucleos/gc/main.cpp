@@ -61,6 +61,7 @@
 #include "Core/FifoPlayer/FifoRecorder.h"
 #include "Core/System.h"
 #include "Core/HW/Memmap.h"
+#include "Core/PowerPC/Interpreter/Interpreter.h"
 #include "Core/PowerPC/MMU.h"
 #include "DiscIO/DiscUtils.h"
 #include "DiscIO/Enums.h"
@@ -471,6 +472,9 @@ EMSCRIPTEN_KEEPALIVE void gc_ajuste(int clave, int valor)
     break;
   case 22:  // la nitidez, en porcentaje
     PuchiGL::g_mejora_fuerza.store(valor, std::memory_order_relaxed);
+    break;
+  case 23:  // finales de porción sin salir del código traducido (v0.130.0); 0, saliendo siempre, como antes
+    Puchi::g_tr_porciones = valor != 0;
     break;
   default:
     break;
@@ -1110,6 +1114,16 @@ EMSCRIPTEN_KEEPALIVE void gc_mmio_escribir(u32 ea, u32 valor, u32 bytes)
     for (u32 k = 0; k < 32; k += 4)
       mmu.Write<u32>(0, ea + k);
     break;
+  case 0x100:  // una SPR con efectos (v0.130.0; generador.js, SPR_EFECTOS): su número, en `ea`
+  {
+    auto& system = Core::System::GetInstance();
+    auto& p = system.GetPPCState();
+    const u32 n = ea & 0x3FF, r0 = p.gpr[0];
+    p.gpr[0] = valor;
+    Interpreter::mtspr(system.GetInterpreter(), UGeckoInstruction{0x7C0003A6 | ((n & 31) << 16) | ((n >> 5) << 11)});
+    p.gpr[0] = r0;
+    break;
+  }
   default:
     mmu.Write<u32>(valor, ea);
     break;
@@ -1153,19 +1167,20 @@ EMSCRIPTEN_KEEPALIVE void gc_tr_funciones(int* salida)
 {
   salida[0] = static_cast<int>(reinterpret_cast<uintptr_t>(&gc_mmio_leer));
   salida[1] = static_cast<int>(reinterpret_cast<uintptr_t>(&gc_mmio_escribir));
+  salida[2] = static_cast<int>(reinterpret_cast<uintptr_t>(&Puchi::Porcion));
 }
 // Contadores del código traducido: 0 entradas, 1 no soportadas, 2 sin traducir, 3 pausas,
 // 4 paradas, 5 continuaciones, 6 sin continuación, 7 ciclos traducidos, 8 ciclos de Dolphin,
 // 9 bloques de Dolphin, 10 lecturas fuera de la RAM, 11 escrituras, 12 invalidaciones en el texto,
 // 13 su primera dirección, 14 cambios del texto, 15 su dirección, 16 activo, 17 esperas, 18 módulos
-// quitados por una invalidación, 19 la dirección de la última
+// quitados por una invalidación, 19 la dirección de la última, 20 pedidas, 21 porciones sin salir
 EMSCRIPTEN_KEEPALIVE double gc_tr_medida(int cual)
 {
   const auto& e = Puchi::g_tr_est;
   const u64 v[] = {e.entradas, e.noSoportadas, e.sinTraducir, e.pausas, e.paradas, e.continuaciones,
                    e.sinContinuacion, e.ciclosTr, e.ciclosInt, e.bloquesInt, e.mmioL, e.mmioE,
                    e.invalidadas, e.invalidadaDir, e.cambios, e.cambioDir, Puchi::g_tr_activo ? 1u : 0u,
-                   e.esperas, e.modulosQuitados, e.moduloQuitadoDir, e.pedidas};
+                   e.esperas, e.modulosQuitados, e.moduloQuitadoDir, e.pedidas, e.porciones};
   return cual >= 0 && cual < static_cast<int>(std::size(v)) ? static_cast<double>(v[cual]) : 0;
 }
 

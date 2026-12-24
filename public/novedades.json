@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.130.0",
+    "fecha": "24/12/2026",
+    "cambios": [
+      "Need for Speed: Most Wanted (PlayStation 2): el menú deja de ir a una imagen por segundo.",
+      "Burnout 3: Takedown (PlayStation 2): ya se ve la pantalla de elegir idioma, que salía en negro.",
+      "GameCube: menos trabajo para el procesador del iPhone en F-Zero GX, Mario Golf y Mario Power Tennis.",
+      "Zelda: Twilight Princess (GameCube): el código de cada zona nueva se prepara mucho antes."
+    ]
+  },
+  {
     "version": "0.129.1",
     "fecha": "24/12/2026",
     "cambios": [

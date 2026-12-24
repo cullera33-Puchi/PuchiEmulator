@@ -104,6 +104,9 @@ const CAMPOS_ENTRE_INTENTOS_TR = 30
  * se traducen en cuanto su código lleva una revisión sin cambiar (en F-Zero GX, la carrera)
  */
 const CAMPOS_ENTRE_MODULOS = 30
+/** Los pasos de cada módulo que se apuntan en el registro; después, solo las cuentas de «Rendimiento» */
+const PASOS_DE_MODULO = new Set(['traduciendo módulo', 'módulo traducido', 'módulo de la caché', 'reanudaciones de la vez anterior', 'caché guardada'])
+const MAX_PASOS_DE_MODULO = 24
 const MAX_INTENTOS_TR = 120
 /**
  * A qué intento se anota en el registro que el ejecutable no aparece en la memoria (v0.81.16, unos 4 s), y las veces que se
@@ -733,6 +736,7 @@ export class NucleoDolphin implements NucleoMotor {
    * Una línea del rastro del arranque (v0.81.4): lo acumulado desde que se abrió el juego, sin tocar las
    * medidas de «Rendimiento», y los últimos avisos de Dolphin
    */
+  private pasosDeModulo = 0
   private rastro(paso: string, extra: Record<string, number | string> = {}): void {
     try {
       const m = this.m
@@ -770,7 +774,9 @@ export class NucleoDolphin implements NucleoMotor {
       }
       const avisos = m._gc_registro ? avisosDolphin(m.UTF8ToString(m._gc_registro())) : []
       avisos.forEach((a, i) => (datos[`dolphin${i + 1}`] = a))
-      enviarRegistro('Arranque de GameCube', datos)
+      // Con decenas de módulos (Twilight Princess), sus pasos llenaban el registro (v0.130.0)
+      const deModulo = PASOS_DE_MODULO.has(paso) && ++this.pasosDeModulo > MAX_PASOS_DE_MODULO
+      enviarRegistro('Arranque de GameCube', datos, deModulo)
     } catch {
       // El rastro no puede parar el juego
     }

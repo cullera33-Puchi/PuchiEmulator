@@ -17,7 +17,7 @@
     534: 'lwbrx', 790: 'lhbrx', 662: 'stwbrx', 918: 'sthbrx',
     535: 'lfsx', 567: 'lfsux', 599: 'lfdx', 631: 'lfdux', 663: 'stfsx', 695: 'stfsux', 727: 'stfdx', 759: 'stfdux',
     983: 'stfiwx', 1014: 'dcbz',
-    54: 'nop', 86: 'nop', 278: 'nop', 246: 'nop', 470: 'nop', 982: 'nop', 598: 'nop', 854: 'nop',
+    54: 'nop', 86: 'nop', 278: 'nop', 246: 'nop', 470: 'nop', 982: 'nop', 598: 'nop', 854: 'nop', 597: 'lswi', 725: 'stswi',
   };
   const OPD = {
     7: 'mulli', 8: 'subfic', 10: 'cmpli', 11: 'cmpi', 12: 'addic', 13: 'addic.', 14: 'addi', 15: 'addis',
@@ -50,6 +50,7 @@
       d.destino = (d.aa ? d.li : (pc + d.li)) >>> 0; return d; }
     if (op === 16) { d.n = 'bc'; d.bo = d.rd; d.bi = d.ra; d.aa = (ins >>> 1) & 1; d.lk = ins & 1;
       const bd = ((ins & 0xFFFC) << 16) >> 16; d.destino = (d.aa ? bd : (pc + bd)) >>> 0; return d; }
+    if (op === 17 && ins === 0x44000002) { d.n = 'sc'; return d; }
     if (op === 19) {
       const xo = (ins >>> 1) & 0x3FF; d.n = OP19[xo] || '?'; d.bo = d.rd; d.bi = d.ra; d.lk = ins & 1; d.xo = xo;
       return d;
@@ -60,6 +61,7 @@
       d.xo = xo; d.oe = XO_OE.has(xo) ? (ins >>> 10) & 1 : 0;
       d.n = OP31[xo] || '?';
       if (d.n === 'mfspr' || d.n === 'mtspr' || d.n === 'mftb') d.spr = ((ins >>> 16) & 31) | (((ins >>> 11) & 31) << 5);
+      if (d.n === 'lswi' || d.n === 'stswi') { d.nb = d.rb || 32; d.simm = 0; }   // bytes
       if (d.n === 'mtcrf') d.crm = (ins >>> 12) & 0xFF;
       if (d.n === 'cmp' || d.n === 'cmpl' || d.n === 'mcrxr') d.crf = (ins >>> 23) & 7;
       return d;

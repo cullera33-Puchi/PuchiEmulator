@@ -2106,6 +2106,29 @@ index fc614fd..3e33673 100644
  
    // Initialise Wii filesystem contents.
    // This is done here after Boot and not in BootManager to ensure that we operate
+diff --git a/Source/Core/Core/CoreTiming.cpp b/Source/Core/Core/CoreTiming.cpp
+index 1fa39d7..42da7dc 100644
+--- a/Source/Core/Core/CoreTiming.cpp
++++ b/Source/Core/Core/CoreTiming.cpp
+@@ -23,6 +23,7 @@
+ #include "Core/Core.h"
+ #include "Core/HW/SystemTimers.h"
+ #include "Core/PowerPC/PowerPC.h"
++#include "Core/Puchi.h"
+ #include "Core/System.h"
+ 
+ #include "VideoCommon/Fifo.h"
+@@ -384,7 +385,9 @@ void CoreTimingManager::Advance()
+   // It's important to do this after processing events otherwise any exceptions will be delayed
+   // until the next slice:
+   //        Pokemon Box refuses to boot if the first exception from the audio DMA is received late
+-  power_pc.CheckExternalExceptions();
++  // PuchiEmulator (v0.130.0): dentro del código traducido, las mira Puchi::Porcion, que tiene que salir de él
++  if (!Puchi::g_en_porcion)
++    power_pc.CheckExternalExceptions();
+ }
+ 
+ TimePoint CoreTimingManager::CalculateTargetHostTimeInternal(s64 target_cycle)
 diff --git a/Source/Core/Core/FifoPlayer/FifoPlayer.cpp b/Source/Core/Core/FifoPlayer/FifoPlayer.cpp
 index 2eb320e..bfc67c7 100644
 --- a/Source/Core/Core/FifoPlayer/FifoPlayer.cpp
@@ -2592,7 +2615,7 @@ index e162b6e..f7721ae 100644
  
    DEBUG_ASSERT(ppc_state.msr.DR && ppc_state.msr.IR);
 diff --git a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
-index 5717ba1..62360f0 100644
+index 5717ba1..10b716d 100644
 --- a/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
 +++ b/Source/Core/Core/PowerPC/CachedInterpreter/CachedInterpreter.cpp
 @@ -2,6 +2,7 @@
@@ -2625,7 +2648,7 @@ index 5717ba1..62360f0 100644
    const u8* normal_entry = m_block_cache.Dispatch();
    if (!normal_entry)
    {
-@@ -103,9 +111,29 @@ void CachedInterpreter::Run()
+@@ -103,9 +111,34 @@ void CachedInterpreter::Run()
      // Start new timing slice
      // NOTE: Exceptions may change PC
      core_timing.Advance();
@@ -2642,7 +2665,12 @@ index 5717ba1..62360f0 100644
 +      if (Puchi::g_tr_activo)
 +      {
 +        if (Puchi::Traducido(m_system, m_ppc_state))
++        {
++          // El campo ha acabado dentro del código traducido (Puchi::Porcion)
++          if (Puchi::g_fin_campo)
++            return;
 +          continue;
++        }
 +        const s32 antes = m_ppc_state.downcount;
 +        const u32 pcBloque = m_ppc_state.pc;
 +        ExecuteOneBlock();
@@ -2910,10 +2938,10 @@ index f6d0935..07edca0 100644
    p.DoArray(m_ppc_state.gpr);
 diff --git a/Source/Core/Core/Puchi.cpp b/Source/Core/Core/Puchi.cpp
 new file mode 100644
-index 0000000..ba96145
+index 0000000..b5e103b
 --- /dev/null
 +++ b/Source/Core/Core/Puchi.cpp
-@@ -0,0 +1,628 @@
+@@ -0,0 +1,675 @@
 +// PuchiEmulator: enganches entre Dolphin y la envoltura de la app (ver Puchi.h).
 +#include "Core/Puchi.h"
 +
@@ -3014,6 +3042,7 @@ index 0000000..ba96145
 +
 +#include "Common/Logging/Log.h"
 +#include "Core/CoreTiming.h"
++#include "Core/HW/CPU.h"
 +#include "Core/HW/Memmap.h"
 +#include "Core/PowerPC/PowerPC.h"
 +#include "Core/System.h"
@@ -3362,6 +3391,47 @@ index 0000000..ba96145
 +  P32(E_DC, static_cast<u32>(m_p.downcount));
 +}
 +
++bool g_en_porcion = false;
++bool g_tr_porciones = true;
++// Se ha salido con la porción siguiente ya empezada: falta mirar las interrupciones, que cambian el PC
++static bool s_porcion_hecha = false;
++
++u32 Porcion(u32 espera)
++{
++  auto& system = Core::System::GetInstance();
++  auto& p = system.GetPPCState();
++  const s32 antes = static_cast<s32>(L32(E_DC));
++  p.downcount = antes;
++  if (espera)
++  {
++    g_tr_est.esperas++;
++    system.GetCoreTiming().Idle();
++  }
++  if (g_tr_porciones)
++  {
++    // Lo único de los registros que mira lo que pasa en una porción
++    const u32 msr = L32(E_MSR);
++    if (msr != p.msr.Hex)
++    {
++      p.msr.Hex = msr;
++      system.GetPowerPC().MSRUpdated();
++    }
++    const u64 cambios = g_tr_est.invalidadas + g_tr_est.modulosQuitados;
++    g_en_porcion = true;
++    system.GetCoreTiming().Advance();
++    g_en_porcion = false;
++    s_porcion_hecha = g_fin_campo || !g_tr_activo || p.downcount <= 0 ||
++                      (p.Exceptions && p.msr.EE) ||
++                      cambios != g_tr_est.invalidadas + g_tr_est.modulosQuitados ||
++                      *system.GetCPU().GetStatePtr() != CPU::State::Running;
++    if (!s_porcion_hecha)
++      g_tr_est.porciones++;
++  }
++  g_tr_recorte += static_cast<s64>(antes) - p.downcount;
++  P32(E_DC, static_cast<u32>(p.downcount));
++  return !g_tr_porciones || s_porcion_hecha ? 1 : 0;
++}
++
 +bool Traducido(Core::System& system, PowerPC::PowerPCState& p)
 +{
 +  const u32 pc = p.pc;
@@ -3431,6 +3501,11 @@ index 0000000..ba96145
 +    return r != pc;
 +  case 4:
 +    g_tr_est.pausas++;
++    if (s_porcion_hecha)
++    {
++      s_porcion_hecha = false;
++      system.GetPowerPC().CheckExternalExceptions();
++    }
 +    return true;
 +  case 5:  // bucle de espera: el resto de la rebanada pasa sin trabajo, como el «idle skip» de Dolphin
 +    g_tr_est.esperas++;
@@ -3544,10 +3619,10 @@ index 0000000..ba96145
 +}  // namespace Puchi
 diff --git a/Source/Core/Core/Puchi.h b/Source/Core/Core/Puchi.h
 new file mode 100644
-index 0000000..4372a25
+index 0000000..9357a31
 --- /dev/null
 +++ b/Source/Core/Core/Puchi.h
-@@ -0,0 +1,225 @@
+@@ -0,0 +1,233 @@
 +// PuchiEmulator: enganches entre Dolphin y la envoltura de la app (nucleos/gc/main.cpp).
 +// Sin hilos de Emscripten, la consola corre en una fibra: al acabar cada campo de vídeo, la CPU
 +// vuelve al bucle de CPUManager::Run y desde allí cede el control a la app hasta el siguiente.
@@ -3733,6 +3808,7 @@ index 0000000..4372a25
 +{
 +  u64 entradas, noSoportadas, sinTraducir, pausas, paradas, continuaciones, sinContinuacion;
 +  u64 ciclosTr, ciclosInt, bloquesInt, mmioL, mmioE, invalidadas, cambios, esperas, modulosQuitados;
++  u64 porciones;  // v0.130.0: finales de porción hechos sin salir
 +  u64 pedidas;  // v0.81.14: vueltas a Dolphin mientras se traduce su continuación en el otro hilo
 +  u32 invalidadaDir, cambioDir, moduloQuitadoDir;
 +};
@@ -3757,6 +3833,13 @@ index 0000000..4372a25
 +void Soltar(PowerPC::PowerPCState& ppc);
 +// Ejecuta código traducido si lo hay en el PC; false si le toca a Dolphin.
 +bool Traducido(Core::System& system, PowerPC::PowerPCState& ppc);
++// Fin de la porción de tiempo sin salir del código traducido (v0.130.0, como en PlayStation 2): lo que hace Run entre dos
++// porciones, en el mismo orden. Los registros están en el código traducido; lo que pasa en una porción no los
++// toca. Con `espera`, además salta el tiempo libre (CoreTiming::Idle). Devuelve 1 si hay que salir: una interrupción, el fin
++// del campo o código que ha cambiado
++u32 Porcion(u32 espera);
++extern bool g_en_porcion;
++extern bool g_tr_porciones;   // false: se sale siempre, como hasta la v0.129.0 (gc_ajuste 23)
 +// Invalidaciones de la caché de instrucciones (icbi y compañía): si tocan el texto traducido.
 +void TraducidoInvalidar(u32 direccion, u32 tam);
 +// Una vez por segundo: comprueba que el texto traducido sigue como en el DOL.
