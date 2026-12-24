@@ -45,6 +45,7 @@
 #include "EePuente.h"
 #include "VuTraductor.h"
 #include "IopInterprete.h"
+#include "PuchiHd.h"
 #ifdef PUCHI_GS_EXTERNAL
 #include <pthread.h>
 #include <unistd.h>
@@ -53,7 +54,8 @@
 
 // Disco (v0.58.1): Play! lo abre por la ruta /puchi/<nombre> y lo lee este lector, que pide los trozos al
 // fichero del usuario (un File de JavaScript, en self.puchiDiscos del hilo que lee) con FileReaderSync,
-// de 1 MB en 1 MB. Con dos hilos, el del procesador lee él mismo, sin pasar por el del Worker
+// de 1 MB en 1 MB. Con dos hilos, el del procesador lee él mismo, sin pasar por el del Worker. Desde la v0.133.0,
+// otro hilo los trae antes de que hagan falta (pre.js): en el iPhone, una lectura tarda a veces un segundo justo
 EM_JS(double, puchi_disco_tam, (const char* nombre), {
 	const f = self.puchiDiscos && self.puchiDiscos[UTF8ToString(nombre)];
 	return f ? f.size : -1;
@@ -67,6 +69,14 @@ EM_JS(int, puchi_disco_leer, (const char* nombre, double pos, uint8_t* destino, 
 	let hecho = 0;
 	while (hecho < n) {
 		const p = pos + hecho;
+		// Del hilo que lee por adelantado (v0.133.0); si no puede, como siempre
+		if (self.puchiLector) {
+			const k = self.puchiLeerTrozo(self.puchiLector, nom, p, HEAPU8.subarray(destino + hecho, destino + n));
+			if (k > 0) {
+				hecho += k;
+				continue;
+			}
+		}
 		if (!c || c.nombre !== nom || p < c.desde || p >= c.desde + c.datos.length) {
 			const desde = Math.floor(p / BLOQUE) * BLOQUE;
 			const datos = new Uint8Array(new FileReaderSync().readAsArrayBuffer(f.slice(desde, desde + BLOQUE)));
@@ -205,6 +215,8 @@ extern std::atomic<uint32> g_puchiImagenes;
 extern std::atomic<uint32> g_puchiRepetidas;
 
 extern bool g_puchiVif, g_puchiGif, g_puchiVertices;
+// Packs de texturas en HD (v0.133.0, nucleos/hd y gs/PuchiHdPs2.inc)
+PUCHI_HD_FUNCIONES
 static CGSHandler* gsAbierta();
 extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 {
@@ -339,6 +351,9 @@ extern "C" EMSCRIPTEN_KEEPALIVE double ps2_traductor(int cual)
 	// Sin salir de lo traducido (v0.116.0): porciones, y funciones que no volvían a la primera
 	case 24: return m.porciones;
 	case 25: return m.dentro;
+	// Regiones quitadas que han vuelto tal cual y veces que a Safari no le quedaba sitio para más código (v0.133.0)
+	case 26: return m.reactivadas;
+	case 27: return m.sinSitio;
 	default: return 0;
 	}
 }

@@ -13,6 +13,7 @@ import { Check } from 'lucide-react'
 import { Interruptor, Segmentado } from './Interfaz'
 import { conDibujoAparteGc, dibujoAparteGc } from '../lib/discoGc'
 import { conMejora, siempreSuave } from '../lib/mejora'
+import { admiteParches } from '../lib/packsTexturas'
 
 /** Disposiciones de DS, con una línea que explica cada una. */
 const OPCIONES_DS: ['apiladas' | 'lado' | 'libro' | 'grande' | 'una', string, string][] = [
@@ -61,12 +62,39 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
       <div className="separador" />
       <button className="fila" onClick={juego.alElegirTexturas}>
         <span className="min-w-0 flex-1">
-          <span className="block text-acento dark:text-acento-oscuro">{juego.texturas ? 'Cambiar el pack de texturas en HD' : 'Añadir un pack de texturas en HD'}</span>
+          <span className="block text-acento dark:text-acento-oscuro">{juego.texturas ? (admiteParches(s!) ? 'Cambiar o actualizar el pack de texturas' : 'Cambiar el pack de texturas en HD') : 'Añadir un pack de texturas en HD'}</span>
           <span className="block truncate texto-13 text-zinc-500">{juego.texturas ? juego.texturas.nombre : 'Un .zip, un .rar o un .7z de Archivos'}</span>
         </span>
       </button>
     </>
   )
+  /** Dentro de un juego, solo si tiene su pack; en Ajustes, cómo se usan los que se añadan */
+  const texturasEnHd = (titulo: string, clave: 'texturasPsp' | 'texturasHd') =>
+    (!juego || juego.texturas) && (
+      <>
+        <div className="separador" />
+        <div className="fila flex-col items-stretch gap-2 py-3">
+          <span>{juego ? 'Texturas en HD' : titulo}</span>
+          <Segmentado
+            etiqueta={juego ? 'Texturas en HD' : titulo}
+            valor={a[clave]}
+            opciones={[
+              ['no', 'Sin ellas'],
+              ['ajustadas', 'Ajustadas'],
+              ['completas', 'Completas'],
+            ]}
+            alCambiar={(v) => cambiar({ [clave]: v })}
+          />
+          <span className="texto-13 text-zinc-500">
+            {a[clave] === 'no'
+              ? 'Las del juego, sin el pack'
+              : a[clave] === 'completas'
+                ? 'Como vienen en el pack: ocupan más memoria, y en juegos grandes la app podría cerrarse'
+                : 'Con el detalle que se llega a ver con la resolución elegida'}
+          </span>
+        </div>
+      </>
+    )
   return (
     <>
       {juego && <p className="cabecera-grupo mt-5">Pantalla de este juego</p>}
@@ -239,32 +267,7 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
               />
               <span className="texto-13 text-zinc-500">{`${medidaPsp(a.resolucionPsp).replace('x', ' x ')}${factorPsp(a.resolucionPsp) === '1' ? ', la de la consola' : ''}`}</span>
             </div>
-            {/* Dentro de un juego, solo si tiene su pack; en Ajustes, cómo se usan los que se añadan */}
-            {(!juego || juego.texturas) && (
-              <>
-                <div className="separador" />
-                <div className="fila flex-col items-stretch gap-2 py-3">
-                  <span>{juego ? 'Texturas en HD' : 'Texturas en HD de PSP'}</span>
-                  <Segmentado
-                    etiqueta="Texturas en HD"
-                    valor={a.texturasPsp}
-                    opciones={[
-                      ['no', 'Sin ellas'],
-                      ['ajustadas', 'Ajustadas'],
-                      ['completas', 'Completas'],
-                    ]}
-                    alCambiar={(v) => cambiar({ texturasPsp: v })}
-                  />
-                  <span className="texto-13 text-zinc-500">
-                    {a.texturasPsp === 'no'
-                      ? 'Las del juego, sin el pack'
-                      : a.texturasPsp === 'completas'
-                        ? 'Como vienen en el pack: ocupan más memoria, y en juegos grandes la app podría cerrarse'
-                        : 'Con el detalle que se llega a ver con la resolución elegida'}
-                  </span>
-                </div>
-              </>
-            )}
+            {texturasEnHd('Texturas en HD de PSP', 'texturasPsp')}
             {elegirPack}
           </>
         )}
@@ -333,6 +336,8 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
               />
               <span className="texto-13 text-zinc-500">{medidaGc(a.resolucionGc)}</span>
             </div>
+            {juego && texturasEnHd('', 'texturasHd')}
+            {elegirPack}
             <div className="separador" />
             <div className="fila flex-col items-stretch gap-1 py-3">
               <div className="flex items-center justify-between">
@@ -412,6 +417,8 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
               />
               <span className="texto-13 text-zinc-500">{medidaPs2(a.resolucionPs2)}</span>
             </div>
+            {texturasEnHd('Texturas en HD de PlayStation 2', 'texturasHd')}
+            {elegirPack}
             <div className="separador" />
             <div className="fila flex-col items-stretch gap-2 py-3">
               <span>{juego ? 'Imágenes por segundo' : 'PS2: imágenes por segundo'}</span>

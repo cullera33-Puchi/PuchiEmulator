@@ -3,7 +3,7 @@
  * La ROM se copia en el iPhone (IndexedDB) para no tener que elegirla cada vez; el fichero original
  * se queda donde estaba.
  */
-import { borrarCaratula, borrarRom, contarEstados, guardarBiosNeoGeo, guardarCaratula, guardarJuego, hayPartida, leerCaratula, leerJuego, leerRomGuardada, limpiarRomsHuerfanas, listarJuegos, modificarJuego, moverRomsAFicheros, quitarJuego, type EstadoJuego, type Juego } from './almacen'
+import { borrarCaratula, borrarRom, contarEstados, ficherosDelPack, guardarBiosNeoGeo, guardarCaratula, guardarJuego, hayPartida, leerCaratula, leerJuego, leerRomGuardada, limpiarRomsHuerfanas, listarJuegos, modificarJuego, moverRomsAFicheros, quitarJuego, type EstadoJuego, type Juego } from './almacen'
 import { agruparDiscos, borrarCarpetaDisco, copiarDisco, copiarJuegoVita, copiarPlanJuntar, discoEnZip, discosQueFaltan, ficherosDelDisco, limpiarDiscosHuerfanos, limpiarSobrasDeDiscos, listaDeDiscos, numeroDeDisco, numerosDeDisco, planJuntar, seLeeEntero, sumaDeDisco, type GrupoDisco } from './discos'
 import { abrirJuegoVita, motivoNoListo } from './juegoVita'
 import { idDeVita } from './paqueteVita'
@@ -524,7 +524,7 @@ export async function limpiarDiscosQuitados(): Promise<void> {
   const enUso = new Set(juegos.flatMap((j) => (j.disco ? [j.disco.carpeta] : [])))
   const borrados = await limpiarDiscosHuerfanos(enUso)
   if (borrados) registrar('info', 'Discos de juegos quitados borrados', { borrados })
-  const sobras = await limpiarSobrasDeDiscos(juegos.flatMap((j) => (j.disco ? [{ carpeta: j.disco.carpeta, ficheros: [...j.disco.ficheros, ...(j.texturas ? [j.texturas.fichero] : [])] }] : [])))
+  const sobras = await limpiarSobrasDeDiscos(juegos.flatMap((j) => (j.disco ? [{ carpeta: j.disco.carpeta, ficheros: [...j.disco.ficheros, ...ficherosDelPack(j.texturas)] }] : [])))
   if (sobras) registrar('info', 'Copias a medias borradas', { ficheros: sobras })
 }
 

@@ -523,6 +523,15 @@ describe('ritmo propio del hilo', () => {
     coste = 12
     avanzar(3000)
     expect(peticiones.slice(-20).some((p) => p.adelantar)).toBe(false)
+    // Si recae al poco, se queda más tiempo así: salir y volver a entrar cuesta fotogramas cada vez (v0.133.0)
+    coste = 21
+    avanzar(8000)
+    expect(peticiones.slice(-20).every((p) => p.adelantar)).toBe(true)
+    coste = 12
+    avanzar(2500)
+    expect(peticiones.slice(-5).every((p) => p.adelantar)).toBe(true)
+    avanzar(3000)
+    expect(peticiones.slice(-20).some((p) => p.adelantar)).toBe(false)
     // Con avance rápido nunca se adelanta
     coste = 23
     r.ponerVelocidad(2)

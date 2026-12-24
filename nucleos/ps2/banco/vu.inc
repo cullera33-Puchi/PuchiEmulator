@@ -183,6 +183,25 @@ EMSCRIPTEN_KEEPALIVE double vu_mide(int modo, int veces)
 	return v[v.size() / 10];	//el décimo más rápido: aquí hay ruido
 }
 EMSCRIPTEN_KEEPALIVE void vu_prueba(int v) { PuchiVu::g_prueba = v; }
+// Un programa grabado, y lo que manda a la GS: cada envío, la dirección y la memoria entera de ese momento (v0.133.0)
+static std::vector<uint8> enviado;
+EMSCRIPTEN_KEEPALIVE int vu_envia(int i, int propio)
+{
+	enviado.clear();
+	const bool antes = PuchiVu::g_activo;
+	PuchiVu::g_activo = propio != 0;
+	g_puchiPatada = [](uint32 a, const uint8* m) {
+		const uint32 q = a & 0x3FF;
+		enviado.insert(enviado.end(), reinterpret_cast<const uint8*>(&q), reinterpret_cast<const uint8*>(&q) + 4);
+		enviado.insert(enviado.end(), m, m + 16384);
+	};
+	Pon(progs[i]);
+	Corre(progs[i]);
+	g_puchiPatada = &Patada;
+	PuchiVu::g_activo = antes;
+	return enviado.size() / 16388;
+}
+EMSCRIPTEN_KEEPALIVE const uint8* vu_enviado() { return enviado.data(); }
 EMSCRIPTEN_KEEPALIVE void vu_perfil(int n) { PuchiVu::MuestraPerfil(n); }
 EMSCRIPTEN_KEEPALIVE double vu_cuenta(int k) { double t = 0; for(auto& p : progs) t += k ? p.ciclos : p.us; return t; }
 }

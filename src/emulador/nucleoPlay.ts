@@ -12,6 +12,7 @@
  *   guardarlas como la partida del juego.
  * - Los estados los escribe y lee Play! en su sistema de ficheros.
  */
+import { type LectorDisco } from './lectorDisco'
 import { PasoImagenes } from './pasoImagenes'
 import type { NombreNucleo } from '../lib/sistemas'
 import { leerMejora, OPCION_MEJORA } from '../lib/mejora'
@@ -19,6 +20,7 @@ import { cuartosPs2, OPCION_RESOLUCION_PS2 } from '../lib/resolucion'
 import type { FicheroSombreadores, ImagenReal, NucleoMotor } from './nucleo'
 import { prepararNucleo } from './nucleo'
 import { nombreDeHilo } from './candado'
+import { formatosQueLee, TexturasBuzon, type ModuloConBuzon, type PackPorNombre } from './texturasBuzon'
 import { desempaquetarTarjeta, empaquetarTarjeta, entradasDeCarpeta, TarjetaVacia, type EntradaTarjeta } from './tarjetaCarpeta'
 
 export { desempaquetarTarjeta, empaquetarTarjeta }
@@ -42,7 +44,8 @@ interface ModuloPlay {
   UTF8ToString(p: number): string
   specialHTMLTargets: Record<string, unknown>
   FS: SistemaFicheros
-  puchiDiscos(discos: Record<string, File>): void
+  /** `lector` (v0.133.0): la memoria del hilo que lee por adelantado y dónde empieza cada fichero */
+  puchiDiscos(discos: Record<string, File>, lector?: { memoria: SharedArrayBuffer; bases: Record<string, number> }): void
   _ps2_iniciar(ancho: number, alto: number): number
   /** Con dos hilos, maxMs es lo que espera como mucho a que el procesador termine el fotograma */
   _ps2_fotograma(maxMs: number, adelantar: number): number
@@ -238,10 +241,31 @@ const MARGEN_GATILLO = 0.06
  * La presión con la que un juego ya va a fondo, si no es 255. Gran Turismo 4 (medido con su indicador del acelerador): 4 es
  * un 15 %, 16 un 43 %, 32 un 75 % y 48 el tope. Con toda la escala, el gatillo iría a fondo en la quinta parte del recorrido
  */
-const TOPES: [RegExp, number][] = [[/^(SCES51719|SCUS(97328|97436|97563|90682)|SCPS(17001|19252)|SCAJ(30006|30007|30008)|SCKA(30001|30004))$/, 48]]
+const GT4 = /^(SCES51719|SCUS(97328|97436|97563|90682)|SCPS(17001|19252)|SCAJ(30006|30007|30008)|SCKA(30001|30004))$/
+const TOPES: [RegExp, number][] = [[GT4, 48]]
+const codigoDe = (ejecutable: string) => ejecutable.toUpperCase().replace(/;.*$/, '').replace(/[^A-Z0-9]/g, '')
 export function topePresion(ejecutable: string): number {
-  const codigo = ejecutable.toUpperCase().replace(/;.*$/, '').replace(/[^A-Z0-9]/g, '')
-  return TOPES.find(([r]) => r.test(codigo))?.[1] ?? 255
+  return TOPES.find(([r]) => r.test(codigoDe(ejecutable)))?.[1] ?? 255
+}
+
+/**
+ * El volante de los juegos que no hacen nada en la primera parte de la palanca (v0.133.0), con cuánto (de 0 a 127).
+ * Gran Turismo 4, medido con el ángulo que guarda: nada entre 90 y 165, y desde ahí, en línea recta hasta el final; de la
+ * palanca del mando se perdía casi un tercio. Con esto gira desde el principio, con el mismo giro máximo; la curva deja
+ * los giros fuertes casi como estaban y más recorrido para los finos.
+ */
+const VOLANTES: [RegExp, number][] = [[GT4, 37.5]]
+export function volantePs2(ejecutable: string): number {
+  return VOLANTES.find(([r]) => r.test(codigoDe(ejecutable)))?.[1] ?? 0
+}
+/** El código del disco sin adornos, como «SLUS00001» por «SLUS_000.01;1»; vacío si el programa se llama de otra forma */
+export const seriePs2 = (ejecutable: string): string => /^[A-Z]{4}\d{5}$/.exec(codigoDe(ejecutable))?.[0] ?? ''
+
+const CURVA_VOLANTE = 1.3
+export function ejeVolante(v: number, muerta: number): number {
+  if (!muerta || !v) return ejePs2(v)
+  const f = Math.pow(Math.min(1, Math.abs(v)), CURVA_VOLANTE)
+  return Math.max(0, Math.min(255, Math.round(127.5 + Math.sign(v) * (muerta + f * (127.5 - muerta)))))
 }
 
 export class NucleoPlay implements NucleoMotor {
@@ -370,7 +394,7 @@ export class NucleoPlay implements NucleoMotor {
   private medidaTraductor(f: number): Record<string, number> {
     const l = this.m._ps2_traductor
     if (!this.traductor || !l) return {}
-    const ahora = Array.from({ length: 17 }, (_, i) => l(i < 12 ? i : 9 + i))
+    const ahora = Array.from({ length: 19 }, (_, i) => l(i < 12 ? i : 9 + i))
     // Al reiniciar la consola, las cuentas empiezan de cero
     const antes = ahora[8] >= (this.traductorAntes[8] ?? 0) ? this.traductorAntes : []
     const d = (i: number) => ahora[i] - (antes[i] ?? 0)
@@ -387,6 +411,9 @@ export class NucleoPlay implements NucleoMotor {
       trMsModulos: Math.round(d(6)),
       trRegiones: ahora[1],
       trQuitadas: d(2),
+      // De las quitadas, las que han vuelto tal cual (v0.133.0), y las veces que a Safari no le quedaba sitio para más código
+      trVueltas: d(17),
+      ...(ahora[18] ? { trSinSitio: ahora[18] } : {}),
       trKb: Math.round(ahora[4]),
       trInterpretadas: Math.round(d(7) / f),
       trEntradas: Math.round(d(9) / f),
@@ -521,6 +548,7 @@ export class NucleoPlay implements NucleoMotor {
     this.entradasLoteAntes = entradasLote
     return {
       hilos: this.hilos,
+      ...this.buzon?.medida(),
       // Código del juego traducido por Play! y efectos gráficos preparados, con lo que han tardado
       bloques: nuevos,
       msBloques: Math.round(usNuevos / 1000),
@@ -689,12 +717,18 @@ export class NucleoPlay implements NucleoMotor {
     throw new Error('La PlayStation 2 solo abre discos.')
   }
 
-  /** Arranca el disco. Play! lo lee por trozos con FileReaderSync: solo en el hilo del motor. */
+  private lector: LectorDisco | null = null
+  ponerLector(l: LectorDisco): void {
+    this.lector = l
+  }
+
+  /** Arranca el disco. Play! lo lee por trozos, del hilo que lee por adelantado o con FileReaderSync: solo en el hilo del motor. */
   cargarDisco(ficheros: File[], principal: string): boolean {
     if (!('FileReaderSync' in globalThis)) throw new Error('La PlayStation 2 solo funciona con la emulación en un hilo aparte (Ajustes, Acerca de).')
     const discos: Record<string, File> = {}
     for (const f of ficheros) discos[f.name] = f
-    this.m.puchiDiscos(discos)
+    const l = this.lector
+    this.m.puchiDiscos(discos, l ? { memoria: l.memoria, bases: Object.fromEntries(l.sitios.map((s) => [s.fichero.name, s.base])) } : undefined)
     if (this.m.ccall('ps2_arrancar', 'number', ['string'], [`/puchi/${principal}`]) !== 0) throw new Error(`Play! no ha podido arrancar el disco: ${this.error()}`)
     // Con dos hilos (v0.60.0), el procesador crea la máquina en su hilo: se espera atendiendo la GS
     if (this.hilos === 2) {
@@ -703,7 +737,12 @@ export class NucleoPlay implements NucleoMotor {
       if (e !== 1) throw new Error(e === 0 ? 'Play! no ha arrancado a tiempo.' : `Play! no ha podido arrancar el disco: ${this.error()}`)
     }
     const programa = this.m._ps2_ejecutable?.()
-    this.topePresion = topePresion(programa ? this.m.UTF8ToString(programa) : '')
+    const ejecutable = programa ? this.m.UTF8ToString(programa) : ''
+    this.topePresion = topePresion(ejecutable)
+    this.volante = volantePs2(ejecutable)
+    this.serie = seriePs2(ejecutable)
+    // El pack de texturas, cuando ya se sabe qué versión del juego es: puede traer una carpeta para cada una
+    if (this.pack) this.buzon = new TexturasBuzon(this.m as unknown as ModuloConBuzon, { ...this.pack, serie: this.serie || this.pack.serie }, formatosQueLee(this.lienzoGL.getContext('webgl2') as WebGL2RenderingContext | null), new URL(`${import.meta.env.BASE_URL}nucleos/`, self.location.href).href)
     this.carpeta = this.m.UTF8ToString(this.m._ps2_carpeta_tarjetas())
     // Sin ella, las partidas del juego se perderían al cerrarlo: mejor no abrirlo
     if (!this.carpeta) throw new Error('Play! no dice dónde guarda las tarjetas de memoria.')
@@ -729,6 +768,7 @@ export class NucleoPlay implements NucleoMotor {
     const c = this.cuentas
     const bloques = this.m._ps2_bloques()
     const programas = c.programas
+    this.buzon?.poner()
     const t = performance.now()
     // Con dos hilos, espera como mucho dos fotogramas de la consola a que el procesador acabe uno
     if (this.m._ps2_fotograma(this.hilos === 2 ? 2000 / this.hz : 0, this.adelantar ? 1 : 0) !== 0) throw new Error(this.error() || 'Play! se ha parado')
@@ -924,12 +964,14 @@ export class NucleoPlay implements NucleoMotor {
   /** Los gatillos como acelerador (el derecho, ✕) y freno (el izquierdo, □), si el juego los lleva así (v0.131.0) */
   private presion: [equis: number, cuadrado: number] = [0, 0]
   private topePresion = 255
+  /** Lo que no hace nada en la palanca izquierda, a los lados (`volantePs2`) */
+  private volante = 0
   gatillos(l: number, r: number): void {
     this.presion = [presionPs2(r, this.topePresion), presionPs2(l, this.topePresion)]
   }
 
   palanca(x: number, y: number): void {
-    this.ejes[0] = ejePs2(x)
+    this.ejes[0] = ejeVolante(x, this.volante)
     this.ejes[1] = ejePs2(y)
   }
 
@@ -972,11 +1014,13 @@ export class NucleoPlay implements NucleoMotor {
   }
 
   /** Las tarjetas de memoria en un bloque, o null si el juego aún no ha guardado nada. */
-  leerPartida(): { datos: Uint8Array } | null {
+  leerPartida(depaso = false): { datos: Uint8Array } | null {
     if (!this.carpeta) return null
     // Con dos hilos, el procesador puede ir a mitad de un fotograma escribiendo en la tarjeta (sus llamadas
     // al sistema de ficheros pasan por este hilo de una en una): primero se deja que acabe (v0.60.0)
-    if (this.hilos === 2) this.m._ps2_esperar_quieto?.(500)
+    // En la comprobación de cada segundo (v0.133.0), si va para largo se mira en la siguiente: la espera paraba el dibujo
+    // hasta medio segundo
+    if (this.hilos === 2 && this.m._ps2_esperar_quieto?.(depaso ? 60 : 500) === 0 && depaso) return null
     const fs = this.m.FS
     const entradas: EntradaTarjeta[] = []
     try {
@@ -1078,7 +1122,21 @@ export class NucleoPlay implements NucleoMotor {
     if (this.m._ps2_reiniciar() !== 0) throw new Error(this.error() || 'Play! no ha podido reiniciar')
   }
 
+  /** El pack de texturas en HD (v0.133.0), antes de arrancar el disco */
+  ponerTexturas(p: PackPorNombre): void {
+    if (!(this.m as unknown as ModuloConBuzon)._puchi_texturas_activa) return
+    // Las texturas se reconocen por su contenido (PuchiTexturas), también sin el dibujo en lotes
+    this.m._ps2_ajuste(38, 1)
+    this.pack = p
+  }
+  private pack?: PackPorNombre
+  private buzon?: TexturasBuzon
+  /** El código del disco, como «SLUS00001» */
+  private serie = ''
+
   descargar(): void {
+    this.buzon?.cerrar()
+    this.buzon = undefined
     this.lienzoGL.removeEventListener('webglcontextlost', this.alPerderContexto)
     // Play! no se puede cerrar por dentro: se suelta su tarjeta gráfica y el disco, y el módulo entero
     // se va con la memoria del hilo cuando no queda nada que lo use
@@ -1127,7 +1185,7 @@ export class NucleoPlay implements NucleoMotor {
     return 0
   }
   idDisco(): string {
-    return ''
+    return this.serie
   }
   discos(): { total: number; actual: number } {
     return { total: 0, actual: 0 }

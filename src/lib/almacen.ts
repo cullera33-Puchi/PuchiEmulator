@@ -66,9 +66,14 @@ export interface PackGuardado extends PackTexturas {
   /** Cómo se llamaba el .zip */
   nombre: string
   tam: number
+  /** Los que van encima, en orden (v0.133.0): las actualizaciones de un pack. `tam` e `imagenes` cuentan con ellos */
+  parches?: { fichero: string; nombre: string }[]
   /** La app cambió el dibujo del juego a «En alta resolución» al ponerlo (PlayStation, v0.105.0): al quitarlo, vuelve */
   cambioDibujo?: boolean
 }
+
+/** Los ficheros de un pack en la carpeta del juego: el principal y los que van encima */
+export const ficherosDelPack = (t?: Pick<PackGuardado, 'fichero' | 'parches'>): string[] => (t ? [t.fichero, ...(t.parches ?? []).map((p) => p.fichero)] : [])
 
 export type EstadoJuego = 'pendiente' | 'jugando' | 'terminado' | 'abandonado'
 

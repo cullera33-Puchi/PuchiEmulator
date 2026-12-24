@@ -6781,6 +6781,139 @@ for (const caso of [
   }
 }
 
+// La geometría de la VU1 lee una raíz justo en el ciclo en que cambia (v0.133.0), como el reflejo de los coches de Burnout 3
+for (const propio of [true, false])
+  test(`PlayStation 2: ${propio ? 'el traductor de la app' : 'Play!'} da el resultado de las raíces de la VU1 en su ciclo, y el disco llega leído por adelantado (v0.133.0)`, async ({ page, browserName }) => {
+    test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+    test.setTimeout(120_000)
+    if (!propio) await page.addInitScript(() => {
+      const a = JSON.parse(localStorage.getItem('puchiemulator-ajustes') ?? '{}')
+      localStorage.setItem('puchiemulator-ajustes', JSON.stringify({ ...a, traductorVuPs2: false }))
+    })
+    await page.goto('/')
+    // El lector del disco comparte memoria con la consola: con la app aislada, como desde la segunda vez que se abre
+    await page.evaluate(() => navigator.serviceWorker.ready)
+    await page.reload()
+    await expect.poll(() => page.evaluate(() => crossOriginIsolated), { timeout: 15_000 }).toBe(true)
+    await selector(page).setInputFiles(rom('prueba-ps2-efu.iso'))
+    await entrar(page, 'PlayStation 2')
+    await page.getByRole('button', { name: /^prueba-ps2-efu, PlayStation 2/ }).click()
+    await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+    await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
+    await expect.poll(async () => (await deRegistro(page, 'Rendimiento')).length, { timeout: 25_000 }).toBeGreaterThan(0)
+    const { detalle } = (await deRegistro(page, 'Rendimiento')).pop()!
+    expect(detalle.discoVia).toBe('acceso')
+    expect(detalle.discoTrozos).toBeGreaterThan(0)
+    // Nunca ha tenido que leer la consola
+    expect(detalle.discoPropias).toBeUndefined()
+  })
+
+test('PlayStation 2: pack de texturas en HD de PCSX2, con una actualización encima, apagado y quitado (v0.133.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(180_000)
+  await page.goto('/')
+  await selector(page).setInputFiles(rom('prueba-ps2-hd.zip'))
+  await expect(page.getByText(/es un pack de texturas de PlayStation 2: añade antes su juego/)).toBeVisible({ timeout: 20_000 })
+  await selector(page).setInputFiles(rom('prueba-ps2-hd.iso'))
+  await expect(page.getByText('Juego añadido a PlayStation 2')).toBeVisible({ timeout: 20_000 })
+  await entrar(page, 'PlayStation 2')
+  const opciones = async () => page.getByRole('button', { name: /Opciones de/ }).first().click()
+  await opciones()
+  const elegir = async (fichero: string, boton: string | RegExp = 'Añadir un pack (.zip, .rar o .7z)') => {
+    const [c] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: boton }).click()])
+    await c.setFiles(rom(fichero))
+  }
+  // Un .zip con otra cosa no vale
+  await elegir('prueba.zip')
+  await expect(page.getByText(/no es un pack de texturas de PlayStation 2/)).toBeVisible({ timeout: 20_000 })
+  await elegir('prueba-ps2-hd.zip')
+  await expect(page.getByText('Pack añadido: se verá al abrir el juego')).toBeVisible({ timeout: 20_000 })
+  await expect(page.getByTestId('texturas-hd').getByText(/^11 imágenes, /)).toBeVisible()
+  await page.getByRole('button', { name: /^(Jugar|Seguir donde lo dejé)$/ }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  expect((await deRegistro(page, 'Juego abierto')).pop()).toMatchObject({ sistema: 'ps2', texturas: 'ajustadas', imagenesHd: 11 })
+
+  // Los doce cuadros del disco (scripts/ps2_texturas.py), por la mitad izquierda y la derecha
+  const cuadros = () =>
+    page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => {
+      const t = document.createElement('canvas')
+      t.width = c.width
+      t.height = c.height
+      const g = t.getContext('2d')!
+      g.drawImage(c, 0, 0)
+      const nombre = (r: number, v: number, a: number) => (Math.max(r, v, a) - Math.min(r, v, a) < 40 && r < 150 ? 'gris' : [r, v, a].map((x) => (x > 130 ? '1' : '0')).join(''))
+      return Array.from({ length: 12 }, (_, n) =>
+        [0.25, 0.75].map((f) => {
+          const [r, v, a] = g.getImageData(Math.floor(((40 + (n % 4) * 150 + 110 * f) / 640) * c.width), Math.floor(((40 + Math.floor(n / 4) * 135 + 55) / 448) * c.height), 1, 1).data
+          return nombre(r, v, a)
+        }).join(' '),
+      )
+    })
+  const HD = ['100 010', '001 110', '111 101', '011 100', '010 001', '110 011', '101 111', '100 001', '010 101', '011 110']
+  // El penúltimo es transparente por la derecha: se ve el fondo. El último no está en el pack
+  const conPack = async (primero = HD[0]) => {
+    const c = await cuadros()
+    return [c.slice(0, 10), c[10].split(' ')[0], c[11]].flat().join('|') === [primero, ...HD.slice(1), '100', 'gris gris'].join('|')
+  }
+  await expect.poll(() => conPack(), { timeout: 60_000 }).toBe(true)
+  await expect.poll(async () => (await deRegistro(page, 'Rendimiento')).pop()?.detalle, { timeout: 40_000 }).toMatchObject({ hdPuestas: 11, hdPendientes: 0, hdNoLleva: 1 })
+  const { detalle } = (await deRegistro(page, 'Rendimiento')).pop()!
+  expect(detalle.hdFallo).toBeUndefined()
+  expect(detalle.hdDibujos).toBeGreaterThan(0)
+
+  // Más resolución, también con ellas, y sin ellas
+  const pantalla = async (grupo: string, cual: string) => {
+    await page.getByRole('button', { name: 'Menú' }).click()
+    await page.getByRole('button', { name: /^Pantalla/ }).click()
+    await page.getByRole('radiogroup', { name: grupo }).getByRole('radio', { name: cual, exact: true }).click()
+    await page.getByRole('button', { name: 'Volver al menú' }).click()
+    await page.getByRole('button', { name: 'Seguir jugando' }).click()
+  }
+  await pantalla('Resolución de PlayStation 2', 'x1,75')
+  await page.waitForTimeout(1500)
+  await expect.poll(() => conPack(), { timeout: 20_000 }).toBe(true)
+  await pantalla('Texturas en HD', 'Sin ellas')
+  await expect.poll(async () => (await cuadros()).every((c, i) => i === 10 || c === 'gris gris'), { timeout: 60_000 }).toBe(true)
+  await pantalla('Texturas en HD', 'Completas')
+  await expect.poll(() => conPack(), { timeout: 60_000 }).toBe(true)
+  await page.waitForTimeout(1200)
+
+  // Una actualización del pack, encima: solo cambia la que lleva
+  await page.reload()
+  await entrar(page, 'PlayStation 2')
+  await opciones()
+  await elegir('prueba-ps2-hd-2.zip', /^(Cambiar|Añadir otro|Añadir).*pack/)
+  await page.waitForTimeout(500)
+  await page.getByRole('button', { name: 'Añadir encima' }).click()
+  await expect(page.getByText('Pack añadido: se verá al abrir el juego')).toBeVisible({ timeout: 20_000 })
+  await expect(page.getByTestId('texturas-hd').getByText(/^11 imágenes, /)).toBeVisible()
+  await page.getByRole('button', { name: /^(Jugar|Seguir donde lo dejé)$/ }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  await expect.poll(() => conPack('001 111'), { timeout: 60_000 }).toBe(true)
+  await page.waitForTimeout(1200)
+
+  // Al quitarlo se borran los dos ficheros y el juego sigue con sus texturas
+  await page.reload()
+  await entrar(page, 'PlayStation 2')
+  await opciones()
+  await page.getByRole('button', { name: 'Quitar el pack' }).click()
+  await page.waitForTimeout(600)
+  await page.getByRole('button', { name: 'Quitar', exact: true }).click()
+  await expect(page.getByText('Pack quitado')).toBeVisible()
+  const packs = await page.evaluate(async () => {
+    type Carpeta = { entries(): AsyncIterable<[string, FileSystemDirectoryHandle]> }
+    const discos = await (await navigator.storage.getDirectory()).getDirectoryHandle('discos')
+    const n: string[] = []
+    for await (const [, d] of (discos as unknown as Carpeta).entries()) for await (const [x] of (d as unknown as Carpeta).entries()) n.push(x)
+    return n.filter((x) => x.startsWith('texturas'))
+  })
+  expect(packs).toEqual([])
+  await page.getByRole('button', { name: /^(Jugar|Seguir donde lo dejé)$/ }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  await expect.poll(async () => (await cuadros()).every((c, i) => i === 10 || c === 'gris gris'), { timeout: 60_000 }).toBe(true)
+  expect(await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')).not.toContain('El emulador ha fallado')
+})
+
 test('PlayStation 2: las mezclas de la GS dan lo que dice la cuenta, también al multiplicar por más de 1 (v0.131.0)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
   test.setTimeout(120_000)

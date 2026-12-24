@@ -16,7 +16,7 @@ import { useJuegosCambiados } from '../componentes/JuegosEnNube'
 import { LeyendaNube, NubeJuego } from '../componentes/NubeJuego'
 import { useOpcionesJuego } from '../componentes/OpcionesJuego'
 import { useTexturasHd } from '../componentes/TexturasHd'
-import { consolaDePack } from '../lib/packsTexturas'
+import { admiteParches, consolaDePack } from '../lib/packsTexturas'
 import { altavoz } from '../emulador/audio'
 import { cambiarAjustes, leerAjustes, useAjustes } from '../lib/ajustes'
 import { hayEstado, listarCaratulas, listarJuegos, listarSesiones, type EstadoJuego, type Juego, type Ranura } from '../lib/almacen'
@@ -378,6 +378,9 @@ export function Biblioteca({ consola, alJugar, alVolver, alCambiarConsola }: Pro
         </div>
         <p className="pie-grupo">
           Un .zip, un .rar o un .7z, tal como lo descargaste. Si viene en varias partes, elígelas todas a la vez. Para quitar un pack, mantén pulsada la carátula del juego.
+          {conPack.some((j) => j.sistema === 'ps2') && ' En PlayStation 2 valen los de PCSX2.'}
+          {conPack.some((j) => j.sistema === 'gc') && ' En GameCube valen los de Dolphin.'}
+          {conPack.some((j) => admiteParches(j.sistema)) && ' Si el pack tiene actualizaciones, elígelas con él o añádelas después.'}
           {conPack.some((j) => j.sistema === 'psx') && ' En PlayStation valen los de DuckStation y se ven con el dibujo en alta resolución, que se pone solo. Uno grande tarda unos minutos en copiarse: deja la app abierta mientras.'}
         </p>
       </Hoja>

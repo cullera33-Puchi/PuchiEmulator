@@ -13,6 +13,7 @@
  * - Los estados los hace Dolphin en memoria entre campos y los deja en un fichero; la app los guarda sin
  *   las páginas vacías (`comprimirEstado`).
  */
+import { leerConLector, type LectorDisco } from './lectorDisco'
 import { comprimirEstado, descomprimirEstado } from './estadoComprimido'
 import { zipSync } from 'fflate'
 import type { NombreNucleo } from '../lib/sistemas'
@@ -21,6 +22,7 @@ import { factorGc, OPCION_RESOLUCION_GC } from '../lib/resolucion'
 import type { FicheroSombreadores, ImagenReal, NucleoMotor } from './nucleo'
 import { prepararNucleo } from './nucleo'
 import { nombreDeHilo } from './candado'
+import { formatosQueLee, TexturasBuzon, type ModuloConBuzon, type PackPorNombre } from './texturasBuzon'
 import { puedeDosHilos } from './nucleoPlay'
 import { SaltarSiNoLlega } from './saltarSiNoLlega'
 import { palancaGc, RECORRIDO_C_GC, type CalibradoGc } from '../lib/palancaGc'
@@ -467,6 +469,11 @@ export class NucleoDolphin implements NucleoMotor {
     throw new Error('La GameCube solo abre discos.')
   }
 
+  ponerLector(l: LectorDisco): void {
+    const w = this.m.FS?.filesystems.WORKERFS
+    if (w) leerConLector(w, l)
+  }
+
   /** Monta el disco y Dolphin lo comprueba (sin arrancarlo: eso lo hace el primer fotograma). */
   cargarDisco(ficheros: File[], principal: string): boolean {
     const fs = this.m.FS
@@ -497,6 +504,7 @@ export class NucleoDolphin implements NucleoMotor {
       this.horaArranque = Date.now()
       this.rastro('consola')
     }
+    this.buzon?.poner()
     const t = performance.now()
     if (this.m._gc_fotograma() !== 0) throw new Error(this.error() || 'Dolphin se ha parado')
     const ms = performance.now() - t
@@ -999,6 +1007,7 @@ export class NucleoDolphin implements NucleoMotor {
     const msGpu = dos ? d[MEDIDA.msGpuHilo] : d[MEDIDA.msGpu]
     const msNoCpu = dos ? d[MEDIDA.msEsperaGpu] + d[MEDIDA.msGpu] : d[MEDIDA.msGpu]
     const r: Record<string, number | string> = {
+      ...this.buzon?.medida(),
       campos: d[MEDIDA.campos],
       msConsola: redondeo(d[MEDIDA.msConsola] / f),
       msCpu: redondeo(Math.max(0, d[MEDIDA.msConsola] - msNoCpu) / f),
@@ -1172,7 +1181,22 @@ export class NucleoDolphin implements NucleoMotor {
     return r
   }
 
+  /** El pack de texturas en HD (v0.133.0), antes de arrancar el disco */
+  ponerTexturas(p: PackPorNombre): void {
+    const m = this.m as unknown as ModuloConBuzon
+    if (!m._puchi_texturas_activa) return
+    // Con el dibujo en otro hilo, su contexto no se ve desde aquí: lo que lee la tarjeta gráfica lo dice otro
+    const suyo = this.imagenAparte ? null : (this.lienzoGL.getContext('webgl2') as WebGL2RenderingContext | null)
+    const gl = suyo ?? new OffscreenCanvas(1, 1).getContext('webgl2')
+    const lee = formatosQueLee(gl)
+    if (!suyo) gl?.getExtension('WEBGL_lose_context')?.loseContext()
+    this.buzon = new TexturasBuzon(m, p, lee, new URL(`${import.meta.env.BASE_URL}nucleos/`, self.location.href).href)
+  }
+  private buzon?: TexturasBuzon
+
   descargar(): void {
+    this.buzon?.cerrar()
+    this.buzon = undefined
     this.lienzoGL.removeEventListener('webglcontextlost', this.alPerderContexto)
     this.aparte?.cerrar()
     this.aparte = null

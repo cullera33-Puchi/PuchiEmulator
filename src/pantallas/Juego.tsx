@@ -56,7 +56,7 @@ import type { PuntoLapiz } from '../emulador/lapizMando'
 import { siguienteVelocidad, textoVelocidad, VELOCIDADES, type Velocidad } from '../emulador/velocidad'
 import { MiniaturaDS } from '../componentes/MiniaturaDS'
 import { useTexturasHd } from '../componentes/TexturasHd'
-import { consolaDePack } from '../lib/packsTexturas'
+import { admiteParches, consolaDePack } from '../lib/packsTexturas'
 import { alAbrir } from '../lib/biblioteca'
 import { ficherosNeoGeo, pruebasNeoGeo } from '../lib/neogeo'
 import { estadoSueno, MINUTOS_SUENO, textoRestante } from '../lib/sueno'
@@ -458,7 +458,16 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
                 ? { fichero: juego.texturas.fichero, pack: juego.texturas, escala: escalaMaxima(c.texturasPsp, Number(factorPsp(c.resolucionPsp))) }
                 : juego.sistema === 'psx' && juego.texturas && c.dibujoPsx === 'grafica' && c.texturasPsx
                   ? { fichero: juego.texturas.fichero, pack: juego.texturas, escala: 0 }
-                  : undefined,
+                  : // PlayStation 2 y GameCube (v0.133.0), con los que van encima
+                    admiteParches(juego.sistema) && juego.texturas && c.texturasHd !== 'no'
+                    ? {
+                        fichero: juego.texturas.fichero,
+                        parches: juego.texturas.parches?.map((p) => p.fichero),
+                        pack: juego.texturas,
+                        escala: escalaMaxima(c.texturasHd, Number(juego.sistema === 'ps2' ? factorPs2(c.resolucionPs2) : factorGc(c.resolucionGc))),
+                        serie: juego.serie,
+                      }
+                    : undefined,
             // PlayStation de x1,25 a x1,75 (v0.51.8): dibuja al doble y el hilo reduce la imagen
             reduccion: juego.sistema === 'psx' && c.dibujoPsx !== 'grafica' ? reduccionPsx(c.resolucionPsx) : undefined,
             // Palancas analógicas de PlayStation, si el juego las tiene activadas (v0.38.0): mando DualShock
@@ -575,6 +584,8 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
           // Ajustes de emulación de PlayStation 2 (v0.59.4)
           // y los hilos con que ha abierto de verdad (v0.60.0): uno si la app no está aislada
           ...(juego.sistema === 'ps2' ? { resolucion: etiquetaFactor(factorPs2(c.resolucionPs2)), ps2: opcionesPs2(c), hilos: creada.hilosNucleo, aislada: globalThis.crossOriginIsolated === true } : {}),
+          // Texturas en HD de PlayStation 2 y GameCube (v0.133.0)
+          ...(admiteParches(juego.sistema) && juego.texturas ? { texturas: c.texturasHd, imagenesHd: juego.texturas.imagenes, ...(juego.texturas.parches ? { parches: juego.texturas.parches.length } : {}) } : {}),
           // PlayStation 2 y GameCube (v0.126.0)
           ...(conMejora(juego.sistema) ? { mejora: c.mejoraImagen } : {}),
           // Filtro de imagen elegido (v0.54.2): las líneas y la rejilla cambian cómo se ve la imagen
@@ -624,8 +635,8 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
             // Leída y escrita de una vez (v0.51.9): con la ficha del arranque se podían pisar cambios de en medio
             await modificarJuego(juego.id, (j) => ({ ...alAbrir(j), ...(serie ? { serie } : {}) }))
           })
-        else if (juego.sistema === 'saturn' || juego.sistema === 'dc' || juego.sistema === 'psp')
-          // Saturn (v0.84.0): el código del disco y su región, también para sus trucos; Dreamcast (v0.87.0) y PSP (v0.88.0), para el registro
+        else if (juego.sistema === 'saturn' || juego.sistema === 'dc' || juego.sistema === 'psp' || juego.sistema === 'ps2')
+          // Saturn (v0.84.0): el código del disco y su región, también para sus trucos; Dreamcast (v0.87.0), PSP (v0.88.0) y PlayStation 2 (v0.133.0), para el registro
           void creada.idDisco().then(async (serie) => {
             if (cancelado) return
             if (serie) setSerie(serie)

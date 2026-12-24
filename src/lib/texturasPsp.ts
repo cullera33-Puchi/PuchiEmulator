@@ -3,6 +3,7 @@
  * con las imágenes y un «textures.ini» que dice a qué textura del juego sustituye cada una. Va con el juego, en su
  * carpeta de OPFS, y el núcleo lo lee de ahí sin descomprimirlo.
  */
+import type { ConsolaPorNombre } from './packsNombre'
 import { indiceZip, leerDeZip, type LeerTrozo } from './zipFichero'
 
 /** Cómo se cargan: `ajustadas` reduce las que tienen más detalle del que se ve con la resolución elegida */
@@ -34,7 +35,7 @@ export const esIniDeTexturas = (nombre: string): boolean => sinCarpeta(nombre).t
 export const nombraTexturas = (nombre: string): boolean => esIniDeTexturas(nombre) || CON_HASH.test(sinCarpeta(nombre))
 export const codigosDe = (texto: string): string[] => [...new Set([...texto.toUpperCase().matchAll(CODIGO)].map((m) => m[1]))]
 
-export type ConsolaDePack = 'psp' | 'psx'
+export type ConsolaDePack = 'psp' | 'psx' | ConsolaPorNombre
 
 /** Lo que se sabe de un pack antes de ponerlo */
 export interface PackVisto {
@@ -85,6 +86,11 @@ export const escalaMaxima = (modo: TexturasPsp, factor: number): number => (modo
 /** Los juegos de su consola a los que puede ir un pack: el que nombra o, si no nombra ninguno, todos */
 export function juegosParaElPack<J extends { sistema: string; serie?: string; disco?: unknown }>(juegos: J[], pack: PackVisto): J[] {
   const suyos = juegos.filter((j) => j.sistema === pack.consola && j.disco)
+  // En GameCube el pack puede decir solo las tres primeras letras, iguales en todas las regiones (v0.133.0)
+  if (pack.consola === 'gc') {
+    const deEste = suyos.filter((j) => j.serie && pack.codigos.some((c) => c.slice(0, 3) === j.serie!.slice(0, 3)))
+    return deEste.length ? deEste : suyos
+  }
   // Uno de PlayStation que no se ha abierto aún no dice su código: no se descarta, pero tampoco se da por el suyo
   const nombrados = suyos.filter((j) => j.serie && pack.codigos.some((c) => mismoJuego(c, j.serie!)))
   return nombrados.length ? nombrados : suyos

@@ -12,6 +12,9 @@ export function tomarCandado(n: string): void {
   void navigator.locks?.request(n, { mode: 'shared' }, () => new Promise(() => {})).catch(() => {})
 }
 
+/** El del juego abierto, para los hilos que crea el motor; '' si no hay */
+export const candadoPuesto = (): string => nombre
+
 /**
  * El nombre de los hilos de un núcleo, con el permiso que toman al arrancar (`nucleos/hilos.py`). El programa del hilo es el
  * fichero del núcleo, sin importar ningún otro: con dos hilos creados a la vez, Safari deja al segundo fuera del service

@@ -75,7 +75,7 @@ export interface OpcionesSesion {
   /** PlayStation de x1,25 a x1,75 (v0.51.8): la imagen doble se reduce en el hilo a esta fracción */
   reduccion?: number
   /** PSP (v0.90.0): el pack de texturas en HD del juego y cuánto se agrandan como mucho */
-  texturas?: { fichero: string; pack: PackTexturas; escala: number }
+  texturas?: { fichero: string; parches?: string[]; pack: PackTexturas; escala: number; serie?: string }
   /** Al reabrir con otra imagen (v0.51.8): el tiempo sigue en la misma partida de las estadísticas */
   continuar?: TiempoSesion
   lienzo: HTMLCanvasElement
@@ -479,7 +479,7 @@ export class Sesion {
     conexion.ritmo?.alEvento(this.propio ? (e) => this.alEventoRitmo(e) : null)
     let segundos = 0
     this.temporizadorGuardado = window.setInterval(() => {
-      void this.guardarPartidaSiCambia()
+      void this.guardarPartidaSiCambia(true)
       if ((this.n64 || this.gc || this.n3ds) && ++segundos % 10 === 0) void this.guardarSombreadoresSiCambian()
     }, 1000)
   }
@@ -1546,14 +1546,14 @@ export class Sesion {
   private fallosPartida = 0
 
   /** Guarda la partida del juego si ha cambiado desde la última vez, o si la última no se pudo escribir. */
-  guardarPartidaSiCambia(): Promise<void> {
+  guardarPartidaSiCambia(depaso = false): Promise<void> {
     // Con el núcleo caído ya no se le pide nada, pero lo que quedara de antes sin escribir se sigue intentando
     if (this.cerrada || !this.motor || (this.roto && !this.sinEscribir)) return this.guardando
     const id = this.o.juego.id
     this.guardando = this.guardando
       .then(async () => {
         if (this.cerrada) return
-        const nueva = this.roto ? null : await this.motor.partidaSiCambia()
+        const nueva = this.roto ? null : await this.motor.partidaSiCambia(depaso)
         // Si el núcleo ha fallado mientras tanto, lo que traiga no se guarda
         if (nueva && !this.roto) this.sinEscribir = nueva
         const actual = this.sinEscribir

@@ -37,6 +37,7 @@ namespace PuchiEe
 		u32 finEspera = 0;	//una espera de dos bloques: hasta dónde llega el segundo
 		Tipo tipo = T_NORMAL;
 		bool enCola = false;
+		bool guardada = false;	//en la reserva puede haber una región que empieza aquí
 		bool sabido = false;	//ya se conocía de otra vez (Aprendido)
 		s16 salto = -1;		//posición del salto, si acaba en uno con hueco
 		u32 usos = 0;
@@ -59,12 +60,17 @@ namespace PuchiEe
 		u32 entrada = 0;	//dirección física
 		u32 virt = 0;
 		u32 casilla = 0;
-		u32 modulo = 0;
 		bool viva = true;
 		u32 instrucciones = 0;
 		std::vector<std::pair<u32, u32>> tramos;	//código que cubre, [ini, fin) físicas
 		std::vector<u32> propios;	//bloques suyos: los de tramos, sin los de las funciones en línea
-		u64 suma = 0;		//de sus instrucciones, para volver a darla por buena
+		std::vector<u32> bloques;	//todos, por la dirección del programa
+		u64 suma = 0;		//de lo que hay en la memoria en sus tramos, para volver a darla por buena (v0.133.0)
+		u32 id = 0;		//dónde guarda JavaScript su función mientras exista, esté puesta o no
+		u32 bytes = 0;		//lo que ocupa su código, más o menos
+		u32 sitio = 0;		//en la lista de las vivas
+		u32 cuando = 0;		//al quitarla
+		bool banderas = false;	//calcula las banderas de la unidad vectorial
 	};
 
 	//Ajustes, para medir y comprobar
@@ -144,8 +150,14 @@ namespace PuchiEe
 	inline s32 Corta(s32 ciclos) { return ciclos > -0x20000000 ? ciclos - CORTE : ciclos; }
 	//La función de una dirección en la tabla de WebAssembly (se crea si no la tenía)
 	u32 CasillaDe(u32 virt);
-	//Quita de la tabla de funciones lo que ya no se usa
+	//Quita su función de la tabla, la vuelve a poner o la suelta del todo
 	void SueltaRegion(Region&);
+	void PonRegion(Region&);
+	void OlvidaRegion(Region&);
+	u64 SumaRegion(const Region&);
+	//Safari no ha querido el último módulo: no le queda sitio para más código
+	extern bool g_sinSitio;
+	void PideMemoria();
 	void ReiniciaTraductor();
 	void SinCambios();
 }

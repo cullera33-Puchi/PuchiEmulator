@@ -49,7 +49,7 @@ namespace PuchiEe
 	{
 		uint32_t bloques = 0, bloquesPlay = 0, regiones = 0, regionesVivas = 0, instrTraducidas = 0;
 		double kbCodigo = 0;
-		uint32_t invalidadas = 0, reactivadas = 0, fallidas = 0, modulos = 0, sabidos = 0, adelantadas = 0;
+		uint32_t invalidadas = 0, reactivadas = 0, fallidas = 0, modulos = 0, sabidos = 0, adelantadas = 0, sinSitio = 0;
 		uint64_t entradas = 0, interpretadas = 0, deRegiones = 0, dePlay = 0, enRegiones = 0, porciones = 0, dentro = 0;
 		double msTraducir = 0, msModulos = 0;	//los de crear los módulos, incluidos en los primeros
 	};

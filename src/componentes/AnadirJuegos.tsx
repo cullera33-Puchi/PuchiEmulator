@@ -12,7 +12,7 @@ import { ErrorJuegoVita, esJuegoVita } from '../lib/juegoVita'
 import { buscarCaratulasPendientes } from '../lib/caratulasAuto'
 import { plural } from '../lib/formato'
 import { ErrorComprimido } from '../lib/comprimidos'
-import { mirarPack, packsElegidos, ponerPack } from '../lib/packsTexturas'
+import { admiteParches, mirarPack, PACKS_DE, packsElegidos, ponerPack } from '../lib/packsTexturas'
 import { registrar } from '../lib/registro'
 import { CONSOLAS_APP, consolaDe, type Consola } from '../lib/sistemas'
 import { deOtraVersion, juegosParaElPack } from '../lib/texturasPsp'
@@ -97,7 +97,8 @@ export function useAnadirJuegos(alTerminar: () => void | Promise<void>, desde?: 
     // v0.100.0, los .rar y .7z, que solo pueden ser eso
     let elegidos = Array.from(ficheros)
     const deTexturas: string[] = []
-    for (const p of packsElegidos(elegidos).packs) {
+    // El más grande primero: si con él vienen sus actualizaciones, van encima (v0.133.0)
+    for (const p of packsElegidos(elegidos).packs.sort((a, b) => b.tam - a.tam)) {
       const suyos = 'zip' in p ? [p.zip] : p.comprimido.partes
       let pack: Awaited<ReturnType<typeof mirarPack>> = null
       if ('comprimido' in p) {
@@ -105,7 +106,7 @@ export function useAnadirJuegos(alTerminar: () => void | Promise<void>, desde?: 
         setAnadiendo('Mirando el fichero…')
         try {
           pack = await mirarPack(p)
-          if (!pack) motivos.push(`«${p.nombre}» no lleva texturas de PSP ni de PlayStation: si es un juego, descomprímelo antes de añadirlo`)
+          if (!pack) motivos.push(`«${p.nombre}» no lleva un pack de texturas que la app conozca: si es un juego, descomprímelo antes de añadirlo`)
         } catch (e) {
           registrar('aviso', 'Comprimido que no se ha podido abrir', (e as Error)?.message)
           const motivo = e instanceof ErrorComprimido ? e.message : 'No se ha podido abrir'
@@ -114,7 +115,9 @@ export function useAnadirJuegos(alTerminar: () => void | Promise<void>, desde?: 
       } else pack = await mirarPack(p).catch(() => null)
       if (!pack) continue
       elegidos = elegidos.filter((x) => !suyos.includes(x))
-      const de = pack.consola === 'psx' ? 'PlayStation' : 'PSP'
+      const de = PACKS_DE[pack.consola].consola
+      // Los de PlayStation 2 y GameCube sirven para todas las versiones del juego
+      const conParches = admiteParches(pack.consola)
       const posibles = juegosParaElPack(await listarJuegos(), pack)
       let j = posibles.length === 1 ? posibles[0] : undefined
       setAnadiendo(null)
@@ -125,20 +128,31 @@ export function useAnadirJuegos(alTerminar: () => void | Promise<void>, desde?: 
         j = posibles[cual]
       }
       // Elegido en la lista, solo se pregunta si hay algo que avisar (v0.105.0): antes, el pack que tenía se borraba sin decirlo
+      let encima = false
+      if (j?.texturas && conParches) {
+        const cual = await elegir({
+          titulo: `«${j.nombre}» ya tiene un pack`,
+          mensaje: `«${p.nombre}» lleva texturas en HD de ${de}. Si es una actualización, añádela encima: cambia solo las que lleva.`,
+          opciones: ['Añadir encima', 'Sustituir el que tiene'],
+        })
+        if (cual === null) continue
+        encima = cual === 0
+      }
       const ok =
-        j &&
-        ((posibles.length > 1 && !j.texturas && !deOtraVersion(pack, j.serie)) ||
+        (j?.texturas && conParches) ||
+        (j &&
+        ((posibles.length > 1 && !j.texturas && (conParches || !deOtraVersion(pack, j.serie))) ||
           (await confirmar({
             titulo: `¿Poner estas texturas en «${j.nombre}»?`,
-            mensaje: `«${p.nombre}» es un pack de texturas en HD de ${de}.${deOtraVersion(pack, j.serie) ? ` Es de otra versión del juego (${pack.codigos[0]}): puede que algunas no cambien.` : ''}${j.texturas ? ' Sustituye al pack que tiene.' : ''}`,
+            mensaje: `«${p.nombre}» es un pack de texturas en HD de ${de}.${!conParches && deOtraVersion(pack, j.serie) ? ` Es de otra versión del juego (${pack.codigos[0]}): puede que algunas no cambien.` : ''}${j.texturas ? ' Sustituye al pack que tiene.' : ''}`,
             aceptar: 'Poner las texturas',
-          })))
+          }))))
       setAnadiendo('Añadiendo…')
       if (!j) deTexturas.push(`«${p.nombre}» es un pack de texturas de ${de}: añade antes su juego`)
       if (!ok || !j) continue
       const haciendo = 'zip' in p ? 'Copiando el pack' : 'Descomprimiendo el pack'
       try {
-        const nuevo = await ponerPack(j, p, (x) => setAnadiendo(`${haciendo}, ${Math.floor(x * 100)} %`))
+        const nuevo = await ponerPack(j, p, (x) => setAnadiendo(`${haciendo}, ${Math.floor(x * 100)} %`), encima)
         registrar('info', 'Pack de texturas añadido', { ...datosDelPack(nuevo, p), desde: 'biblioteca' })
         const altaResolucion = await prepararParaElPack(nuevo)
         deTexturas.push(`texturas puestas en «${j.nombre}»${altaResolucion ? ', que pasa a dibujarse en alta resolución' : ''}`)

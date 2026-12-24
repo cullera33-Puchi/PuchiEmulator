@@ -229,6 +229,9 @@ describe('claveImagen (v0.51.2)', () => {
     // PSP: la resolución y, desde la v0.90.0, el pack de texturas en HD
     expect(claveImagen(a, 'j', 'psp')).toBe('2|ajustadas')
     expect(claveImagen({ ...a, mandos: { j: { resolucionPsp: '3', texturasPsp: 'no' } } }, 'j', 'psp')).toBe('3|no')
+    // PlayStation 2 (v0.133.0): lo mismo con los de PCSX2; la resolución se cambia en marcha
+    expect(claveImagen({ ...a, mandos: { j: { texturasHd: 'no' } } }, 'j', 'ps2')).not.toBe(claveImagen(a, 'j', 'ps2'))
+    expect(claveImagen({ ...a, mandos: { j: { resolucionPs2: '1.5' } } }, 'j', 'ps2')).toBe(claveImagen(a, 'j', 'ps2'))
     // La 3DS cambia la resolución y las pantallas con el juego en marcha: no se reabre
     expect(claveImagen({ ...a, mandos: { j: { resolucion3ds: '3', pantallas3ds: 'una' } } }, 'j', 'n3ds')).toBe('')
     // GameCube: la resolución se cambia en marcha (v0.129.0) y no cuenta

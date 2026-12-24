@@ -91,6 +91,8 @@ export interface Ajustes {
   resolucionPsp: ResolucionPsp
   /** PSP (v0.90.0): el pack de texturas en HD de los juegos que lo tienen */
   texturasPsp: TexturasPsp
+  /** Las de PlayStation 2 y GameCube (v0.133.0), con el pack de cada juego */
+  texturasHd: TexturasPsp
   /** Nintendo 3DS (v0.89.0): resolución con la que dibuja, x1, x2 o x3 */
   resolucion3ds: Resolucion3ds
   /** Nintendo 3DS (v0.89.0): cómo se colocan sus dos pantallas; en cada consola, lo suyo */
@@ -326,6 +328,7 @@ export const POR_DEFECTO: Ajustes = {
   resolucionDc: '1',
   resolucionPsp: '2',
   texturasPsp: 'ajustadas',
+  texturasHd: 'ajustadas',
   resolucion3ds: '2',
   pantallas3ds: 'apiladas',
   traductorGc: true,

@@ -314,7 +314,8 @@
 				if(p.oLo.syncQ) sueltaQ();
 				if(p.oLo.syncP)
 				{
-					t = std::max(t, pp);
+					//La espera acaba un ciclo antes de que se vea el resultado (v0.133.0)
+					if(pp) t = std::max(t, pp - 1);
 					sueltaP();
 				}
 				t += paradas[i];
@@ -882,17 +883,17 @@
 			}
 			case A_WAITQ: sueltaQ(); break;
 			case A_WAITP: sueltaP(); break;
-			case A_ESADD: efu(10); break;
-			case A_ERSADD: efu(17); break;
-			case A_ELENG: efu(17); break;
-			case A_ERLENG: efu(23); break;
-			case A_EATANXY: case A_EATANXZ: efu(53); break;
-			case A_ESQRT: efu(11); break;
-			case A_ERSQRT: efu(17); break;
-			case A_ESIN: efu(28); break;
-			case A_ESUM: efu(11); break;
-			case A_ERCPR: efu(11); break;
-			case A_EEXP: efu(43); break;
+			case A_ESADD: efu(11); break;
+			case A_ERSADD: efu(18); break;
+			case A_ELENG: efu(18); break;
+			case A_ERLENG: efu(24); break;
+			case A_EATANXY: case A_EATANXZ: efu(54); break;
+			case A_ESQRT: efu(12); break;
+			case A_ERSQRT: efu(18); break;
+			case A_ESIN: efu(29); break;
+			case A_ESUM: efu(12); break;
+			case A_ERCPR: efu(12); break;
+			case A_EEXP: efu(44); break;
 			case A_XTOP: case A_XITOP:
 			{
 				if(!vit) break;

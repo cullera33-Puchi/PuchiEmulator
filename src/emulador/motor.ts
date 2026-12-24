@@ -7,7 +7,9 @@
  */
 import { Adelanto, AdelantoUnico, palancaEstable, type NucleoConFotos, type Palancas } from './adelanto'
 import type { Disco } from '../lib/discos'
-import { ficheroDelDisco, ficherosDelDisco, listaDeDiscos } from '../lib/discos'
+import { CARPETA_DISCOS, ficheroDelDisco, ficherosDelDisco, listaDeDiscos } from '../lib/discos'
+import { candadoPuesto } from './candado'
+import { abrirLector, type LectorDisco } from './lectorDisco'
 import { guardarAprendido, leerAprendido } from '../lib/aprendido'
 import type { PackTexturas } from '../lib/texturasPsp'
 import type { NombreNucleo } from '../lib/sistemas'
@@ -40,8 +42,11 @@ export interface ConfigMotor {
   rom?: ArrayBuffer
   /** El disco en los ficheros de la app, para la PlayStation (v0.37.0): el motor lo abre él mismo */
   disco?: Disco
-  /** Texturas en HD de PSP (v0.90.0): el .zip del pack, en la carpeta del disco, y hasta cuánto se agrandan */
-  texturas?: { fichero: string; pack: PackTexturas; escala: number }
+  /**
+   * Texturas en HD (v0.90.0): el .zip del pack, en la carpeta del disco, y hasta cuánto se agrandan. En PlayStation 2 y
+   * GameCube (v0.133.0), también los que van encima y el código del juego
+   */
+  texturas?: { fichero: string; parches?: string[]; pack: PackTexturas; escala: number; serie?: string }
   /** Tipo de mando del puerto 1, si no es el normal (PlayStation con palancas: DualShock, v0.38.0) */
   mando?: number
   /** Ficheros para /sistema antes de cargar (la BIOS de PlayStation del usuario, v0.37.0) */
@@ -274,10 +279,12 @@ export class Motor {
     paso('nucleo')
     // Si algo falla a partir de aquí, el núcleo no se queda en memoria (v0.43.0): la página vuelve a
     // intentarlo enseguida con otro y se juntaban dos
+    const abierto: { lector: LectorDisco | null } = { lector: null }
     try {
-      return await Motor.abrirEn(nucleo, c, tiempos, paso)
+      return await Motor.abrirEn(nucleo, c, tiempos, paso, abierto)
     } catch (e) {
       nucleo.descargar()
+      abierto.lector?.cerrar()
       throw e
     }
   }
@@ -287,6 +294,7 @@ export class Motor {
     c: ConfigMotor,
     tiempos: { nucleo: number; juego: number; estado: number },
     paso: (k: 'nucleo' | 'juego' | 'estado') => void,
+    abierto: { lector: LectorDisco | null },
   ): Promise<{ motor: Motor; info: InfoMotor }> {
     const partida = c.partida ? { datos: new Uint8Array(c.partida.datos), rtc: c.partida.rtc ? new Uint8Array(c.partida.rtc) : undefined } : undefined
     for (const f of c.sistema ?? []) nucleo.escribirSistema(f.nombre, new Uint8Array(f.datos))
@@ -302,7 +310,17 @@ export class Motor {
       const fichero = await ficheroDelDisco(c.disco, c.texturas.fichero).catch(() => null)
       if (fichero) await nucleo.ponerTexturas({ ...c.texturas, fichero })
     }
-    const cargado = c.disco ? await nucleo.cargarDisco(await ficherosDelDisco(c.disco), c.disco.principal, inicial, partida) : !!c.rom && nucleo.cargarJuego(new Uint8Array(c.rom), c.extension, partida, c.fichero)
+    if (c.texturas && c.disco && (nucleo instanceof NucleoPlay || nucleo instanceof NucleoDolphin)) {
+      const { fichero, parches = [], escala, serie } = c.texturas
+      const ficheros = await Promise.all([fichero, ...parches].map((n) => ficheroDelDisco(c.disco!, n).catch(() => null)))
+      const hay = ficheros.filter((f) => f !== null)
+      if (hay.length) nucleo.ponerTexturas({ ficheros: hay, consola: nucleo instanceof NucleoPlay ? 'ps2' : 'gc', serie, escala })
+    }
+    const ficheros = c.disco ? await ficherosDelDisco(c.disco) : []
+    // El disco, leído por adelantado en su propio hilo (v0.133.0). La PS Vita lee el suyo a su manera
+    abierto.lector = c.disco && nucleo.ponerLector ? await abrirLector(ficheros, [CARPETA_DISCOS, c.disco.carpeta], candadoPuesto()) : null
+    if (abierto.lector) nucleo.ponerLector!(abierto.lector)
+    const cargado = c.disco ? await nucleo.cargarDisco(ficheros, c.disco.principal, inicial, partida) : !!c.rom && nucleo.cargarJuego(new Uint8Array(c.rom), c.extension, partida, c.fichero)
     if (!cargado) {
       const porQue = nucleo.errorArranque?.()
       throw new Error(porQue ? `El juego no ha arrancado: ${porQue}` : NO_ABRE)
@@ -321,6 +339,7 @@ export class Motor {
     const { pintor, ms: pintorMs } = nucleo.lienzoGL ? { pintor: new Pintor2D(), ms: undefined } : elegirPintor(c.pintor, nucleo.video(), c.reduccion)
     const motor = new Motor(nucleo, pintor, c)
     motor.disco = c.disco
+    motor.lector = abierto.lector
     motor.glNuevo = true
     paso('juego')
     let autoCargado = false
@@ -452,7 +471,8 @@ export class Motor {
   /** Ejecuta `n` fotogramas con los botones de ahora y pinta el último. */
   /** Medidas propias del núcleo para el registro (v0.59.3, PlayStation 2) */
   medidaNucleo(): Record<string, number | string> | undefined {
-    return this.nucleo.medida?.()
+    const m = this.nucleo.medida?.()
+    return this.lector ? { ...m, ...this.lector.medida() } : m
   }
 
   fotogramas(p: PeticionFotogramas): ResultadoFotogramas {
@@ -622,9 +642,12 @@ export class Motor {
     return lista
   }
 
-  /** La partida del juego, si ha cambiado desde la última vez que se pidió. */
-  partidaSiCambia(): { datos: Uint8Array; rtc?: Uint8Array } | null {
-    let actual = this.nucleo.leerPartida()
+  /**
+   * La partida del juego, si ha cambiado desde la última vez que se pidió. `depaso` (v0.133.0): la comprobación de cada
+   * segundo, que si el procesador de la consola está ocupado se deja para la siguiente en lugar de esperarlo
+   */
+  partidaSiCambia(depaso = false): { datos: Uint8Array; rtc?: Uint8Array } | null {
+    let actual = this.nucleo.leerPartida(depaso)
     // Con una sola consola por delante (v0.99.1), un cambio puede ser de algo que aún no ha pasado: se mira en el
     // momento de verdad
     if (this.unico && actual && !this.igualQueAntes(actual.datos)) {
@@ -668,6 +691,8 @@ export class Motor {
   }
   private ultimoAprendido = -Infinity
   private disco: Disco | undefined
+  /** El hilo que lee el disco (v0.133.0) */
+  private lector: LectorDisco | null = null
 
   cargarEstado(datos: Uint8Array): { ok: boolean; imagenes: Imagenes | null } {
     this.olvidarAdelanto()
@@ -885,5 +910,7 @@ export class Motor {
     this.aparte = null
     this.pintor.soltar()
     this.nucleo.descargar()
+    this.lector?.cerrar()
+    this.lector = null
   }
 }

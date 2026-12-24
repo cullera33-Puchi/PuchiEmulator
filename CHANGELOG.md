@@ -1,5 +1,19 @@
 # Cambios
 
+## 0.133.0 (24/12/2026)
+
+Packs de texturas en HD en PlayStation 2, pedidos por el usuario para Gran Turismo 4, y lo que enseñaron sus registros y capturas del 24 de diciembre: las paradas de un segundo de Gran Turismo 4, los reflejos de Burnout 3 y las caídas de Los Simpson: Hit & Run tras cargar varios guardados rápidos. Sin medir en el iPhone.
+
+- PlayStation 2: packs de texturas en HD, los de PCSX2, en .zip, .rar o .7z, también en partes. Se añaden desde la biblioteca, en las opciones del juego o en Menú, Pantalla. Un pack puede ir con sus actualizaciones: elegidas a la vez, la más grande va primero y las demás encima por su número; o se añaden después con «Añadir encima». El fichero descargado se puede borrar al acabar, y quitar el pack no toca la partida.
+- Las imágenes del pack se preparan en otros dos hilos, con el detalle que se llega a ver a la resolución elegida, y se guardan comprimidas en la tarjeta gráfica (ETC2, o como vengan si el iPhone las lee). Mientras llegan, el juego usa las suyas. Una textura se reconoce por su contenido, así que el pack vale para todas las versiones del juego.
+- PlayStation 2 y GameCube: el disco se lee por adelantado en su propio hilo. En el iPhone, algunas lecturas tardaban un segundo justo y paraban la consola (Gran Turismo 4, cada 20 o 30 segundos).
+- Gran Turismo 4: la palanca gira desde el principio. El juego no hace nada en casi el primer tercio de su recorrido; la app se lo salta, con una curva para los giros finos y el mismo giro máximo.
+- Burnout 3: los reflejos de los coches salían rotos. Play! daba un ciclo antes de tiempo el resultado de las cuentas de la VU1 que usa el juego para calcularlos. Disco de prueba propio, que sale en rojo con el núcleo anterior.
+- PlayStation 2: el código ya traducido se conserva al cargar un guardado y vuelve al momento, en lugar de traducirse otra vez (unos 5.000 trozos en Los Simpson: Hit & Run). Antes, además, a la cuarta o quinta carga seguida Safari se quedaba sin sitio para más y el juego seguía sin traducir hasta cerrarlo.
+- PlayStation 2 con dos hilos: mirar si hay partida nueva, cada segundo, podía parar el dibujo hasta medio segundo; ahora, 60 ms como mucho. Y un juego que va justo ya no entra y sale sin parar del modo en que hace una imagen por tanda, que le costaba fotogramas cada vez.
+- «Rendimiento» lleva `disco…` (el lector), `hd…` (las texturas), `trVueltas` y `trSinSitio`, y el código del disco se guarda también en los juegos de PlayStation 2.
+- La imagen es idéntica a la de la v0.132.0 en seis capturas y cinco guardados de los juegos del usuario, y la memoria de la consola, la misma con el código que vuelve que con el recién traducido.
+
 ## 0.132.0 (24/12/2026)
 
 Menos trabajo para el procesador en PlayStation 2 y GameCube, para que Gran Turismo 4 y Burnout 3 se acerquen a su velocidad en carrera y Los Simpson: Hit & Run y F-Zero GX calienten menos. Las medidas son con el motor de Safari en Linux; en el iPhone, sin medir.

@@ -137,6 +137,12 @@ const MAX_RECUPERAR = 10
  */
 const MS_ATRASO = 2000
 const ATRASO_VECES = 3
+/**
+ * Cada vez que deja de estarlo pierde unos fotogramas en volver a darse cuenta (v0.133.0): si recae antes de MS_RECAE, la
+ * calma que se le pide se dobla, hasta MS_CALMA_MAXIMA. Un juego que va justo se queda en el modo que no pierde ninguno
+ */
+const MS_RECAE = 15_000
+const MS_CALMA_MAXIMA = 32_000
 
 /**
  * Retraso que se guarda para recuperarlo, en fotogramas, con un núcleo de tandas de uno con deuda (v0.81.12,
@@ -277,6 +283,10 @@ export class RitmoPropio {
   private coste = 0
   /** Cuándo se han perdido fotogramas con el reloj, en los últimos MS_ATRASO, y si el juego va atrasado (v0.70.0) */
   private perdidasRecientes: number[] = []
+  private ultimaPerdida = 0
+  /** Cuánto tiene que ir sin perder ninguno para dejar de estar atrasado, y cuándo dejó de estarlo la última vez (v0.133.0) */
+  private calma = MS_ATRASO
+  private finAtraso = -Infinity
   private atrasado = false
   /**
    * Siguiente tanda sin esperar (v0.70.0; sin pasar por la página desde la v0.81.22, `seguir.ts`): con tandas de
@@ -611,9 +621,15 @@ export class RitmoPropio {
   private unoPorTanda(ahora: number): boolean {
     if (this.velocidad !== 1 || !(this.motor.puedeAdelantar || this.motor.unoSiAtrasado)) return false
     const p = this.perdidasRecientes
+    if (p.length) this.ultimaPerdida = p[p.length - 1]
     while (p.length && ahora - p[0] > MS_ATRASO) p.shift()
-    if (!this.atrasado && p.length >= ATRASO_VECES) this.atrasado = true
-    else if (this.atrasado && p.length === 0) this.atrasado = false
+    if (!this.atrasado && p.length >= ATRASO_VECES) {
+      this.atrasado = true
+      this.calma = ahora - this.finAtraso < MS_RECAE ? Math.min(this.calma * 2, MS_CALMA_MAXIMA) : MS_ATRASO
+    } else if (this.atrasado && ahora - this.ultimaPerdida > this.calma) {
+      this.atrasado = false
+      this.finAtraso = ahora
+    }
     return this.atrasado
   }
 

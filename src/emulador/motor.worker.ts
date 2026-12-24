@@ -85,7 +85,7 @@ const metodos: Record<string, (...args: never[]) => unknown> = {
     return info
   },
   fotogramas: (p: PeticionFotogramas) => usar().fotogramas(p),
-  partidaSiCambia: () => usar().partidaSiCambia(),
+  partidaSiCambia: (depaso?: boolean) => usar().partidaSiCambia(depaso),
   sombreadoresSiCambian: () => usar().sombreadoresSiCambian(),
   guardarEstado: () => usar().guardarEstado(),
   cargarEstado: (datos: Uint8Array) => {

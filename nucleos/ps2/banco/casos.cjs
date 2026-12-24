@@ -210,6 +210,28 @@ const CASOS = {
     c.cpu(3000)
     return c.g(17) || c.g(16) < 1000 ? `${c.g(16)} vueltas, aviso ${c.g(17)}: ${c.lee(D).toString(16)} y ${c.lee(N).toString(16)}` : ''
   },
+  // El juego cambia una función por otra y la vuelve a poner, como al cargar otra parte: lo traducido de cada una vuelve, y
+  // con una sola instrucción distinta, no (v0.133.0)
+  async 'código que vuelve'(a) {
+    const c = await consola(a)
+    const FN = 0x202000
+    const cuerpo = (n) => [addiu(8, 8, n), addiu(9, 9, 1), addiu(10, 9, 2), addiu(11, 9, 3), addiu(12, 9, 4), addiu(13, 9, 5), addiu(14, 9, 6), addiu(15, 9, 7), addiu(24, 9, 8), addiu(25, 9, 9), jr(31), NOP]
+    c.pon(B, monta([addiu(8, 0, 0), addiu(9, 0, 0), 'otra:', jal(FN), NOP, beq(0, 0, 'otra'), NOP]))
+    c.pon(FN, cuerpo(1))
+    c.M._b_vaciar()
+    c.salta(B)
+    c.cpu(2000)
+    const antes = c.M._b_tr(19)
+    for (const n of [2, 1, 3, 2, 1, 3, 1]) {
+      c.pon(FN, cuerpo(n))
+      c.M._b_limpia(FN, FN + 0x100)
+      c.salta(B)
+      c.cpu(2000)
+      if (!c.g(9) || c.g(8) !== c.g(9) * n) return `con ${n}: ${c.g(8)} en ${c.g(9)} vueltas`
+    }
+    const vueltas = c.M._b_tr(19) - antes
+    return a.some(([k, v]) => k === 20 && v) && vueltas < 4 ? `solo ${vueltas} han vuelto` : ''
+  },
   // Llamadas al sistema que siguen en el mismo hilo y otras que cambian a otro: cada señal despierta al de más prioridad
   async 'dos hilos'(a) {
     const c = await consola(a), D = 0x210000, H = 0x201000, SEM = D + 0x40, HILO = D + 0x60, PILA = 0x220000

@@ -4,6 +4,7 @@
  */
 import type { OrdenComprimidos, RespuestaComprimidos } from './comprimidos'
 import { CARPETA_DISCOS } from './discos'
+import { codigosDeRuta, deTexturasPorNombre } from './packsNombre'
 import { deTexturasPsx, packPsx } from './packsPsx'
 import { codigosDe, deTexturas, esIniDeTexturas, nombraTexturas, type ConsolaDePack } from './texturasPsp'
 import { EscritorZip } from './zipFichero'
@@ -104,6 +105,8 @@ function mirar(): void {
     // Los de PlayStation dicen el código en la carpeta de cada imagen (v0.104.0)
     const psx = packPsx([{ nombre: n }])
     if (psx) return mandar({ vista: { consola: 'psx', codigos: psx.codigos } })
+    // PlayStation 2 y GameCube (v0.133.0): por el nombre de cada imagen, con el código en su carpeta
+    for (const consola of ['ps2', 'gc'] as const) if (deTexturasPorNombre(consola, n)) return mandar({ vista: { consola, codigos: codigosDeRuta(consola, n) } })
     if (!deTexturas(n)) continue
     const ini = esIniDeTexturas(n)
     for (const c of codigosDe(`${n} ${ini && m._pc_tam() < 1 << 24 ? new TextDecoder().decode(contenido()) : ''}`)) codigos.add(c)
@@ -117,6 +120,7 @@ function mirar(): void {
 }
 
 async function convertir(consola: ConsolaDePack, carpeta: string, nombre: string, total: number): Promise<void> {
+  const deEstaConsola = (n: string) => (consola === 'psx' ? deTexturasPsx(n) : consola === 'psp' ? deTexturas(n) : deTexturasPorNombre(consola, n))
   const raiz = await (await navigator.storage.getDirectory()).getDirectoryHandle(CARPETA_DISCOS, { create: true })
   const fichero = await (await raiz.getDirectoryHandle(carpeta)).getFileHandle(nombre, { create: true })
   const acceso = await (fichero as unknown as { createSyncAccessHandle(): Promise<AccesoSincrono> }).createSyncAccessHandle()
@@ -129,7 +133,7 @@ async function convertir(consola: ConsolaDePack, carpeta: string, nombre: string
     })
     let dicho = 0
     for (let n = siguiente(); n !== null; n = siguiente()) {
-      if ((consola === 'psx' ? deTexturasPsx(n) : deTexturas(n)) && m._pc_tam() <= MAXIMO) {
+      if (deEstaConsola(n) && m._pc_tam() <= MAXIMO) {
         const datos = contenido()
         zip.anadir(n, datos, m._pc_crc() >>> 0)
         ficheros++

@@ -2,6 +2,7 @@
  * Envoltorio de un núcleo compilado a WebAssembly (public/nucleos/<nombre>.js y .wasm), con las
  * funciones del puente de nucleos/puente.c.
  */
+import { leerConLector, type LectorDisco } from './lectorDisco'
 import { comprimirEstado, descomprimirEstado } from './estadoComprimido'
 import { desempaquetarTarjeta, empaquetarTarjeta, entradasDeCarpeta, firmaDeCarpeta, TarjetaVacia } from './tarjetaCarpeta'
 import { DibujoPsx, MUESTRA } from './dibujoPsx'
@@ -224,6 +225,8 @@ export type NucleoMotor = Pick<
   Partial<Pick<Nucleo, 'avisoDibujo' | 'imagenDebajo' | 'videoDebajo' | 'imagenVista' | 'memoriaMb' | 'conFotos' | 'sacarFoto' | 'volverAFoto' | 'soltarFotos' | 'sinVer'>> & {
   /** Una promesa en la PS Vita (v0.94.0) */
   cargarDisco(...datos: Parameters<Nucleo['cargarDisco']>): boolean | Promise<boolean>
+  /** El disco, leído por adelantado en su propio hilo (v0.133.0). Antes de cargarlo */
+  ponerLector?(l: LectorDisco): void
   /** Medidas propias del núcleo para el registro, desde la última vez (v0.59.3, PlayStation 2) */
   medida?(): Record<string, number | string>
   /** Por qué no ha arrancado el juego, tras el primer fotograma (PSP, v0.88.1), o '' */
@@ -770,6 +773,11 @@ export class Nucleo {
     const ok = this.llamar(() => this.resultado(this.m._pf_cargar(p, rom.byteLength, ext))) === 1
     this.m._free(ext)
     return ok
+  }
+
+  ponerLector(l: LectorDisco): void {
+    const w = this.m.FS?.filesystems.WORKERFS
+    if (w) leerConLector(w, l)
   }
 
   /**
@@ -1536,7 +1544,8 @@ export class Nucleo {
   }
 
   /** Copia de la partida guardada (y del reloj del cartucho, si lo tiene). */
-  leerPartida(): { datos: Uint8Array; rtc?: Uint8Array } | null {
+  /** `depaso` (v0.133.0) solo lo mira la PlayStation 2: aquí leer la partida no hace esperar a nadie */
+  leerPartida(_depaso?: boolean): { datos: Uint8Array; rtc?: Uint8Array } | null {
     const carpeta = PARTIDA_EN_CARPETA[this.nombre]
     if (carpeta) {
       try {

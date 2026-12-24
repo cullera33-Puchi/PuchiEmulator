@@ -152,25 +152,53 @@ namespace PuchiEe
 		return base;
 	});
 	EM_JS(void, puchi_ee_suelta, (int casilla, int falta), { wasmTable.set(casilla, wasmTable.get(falta)); });
+	//Las funciones de las regiones, también las que no están puestas (v0.133.0)
+	EM_JS(void, puchi_ee_pon, (int casilla, int id), { wasmTable.set(casilla, Module['puchiEe'].f.get(id)); });
+	EM_JS(void, puchi_ee_olvida, (int id), { Module['puchiEe'].f.delete(id); });
+	EM_JS(void, puchi_ee_nada, (), { if(Module['puchiEe']) Module['puchiEe'].f.clear(); });
+	//Safari solo suelta el código que ya no se usa cuando recoge la basura, y en un hilo que nunca descansa eso solo pasa si
+	//se reserva mucha memoria: aquí se reserva y se suelta sin tocarla. La que se guarda durante la primera recogida hace que
+	//la siguiente sea de todo. Los objetos pequeños, porque la recogida va en otro hilo y espera a que este reserve algo
+	EM_JS(void, puchi_ee_recoge, (int ms), {
+		try
+		{
+			const t0 = performance.now();
+			let guardada = new ArrayBuffer(96 << 20), x;
+			for(let i = 0; performance.now() - t0 < ms; i++)
+			{
+				if(i % 4 == 0) x = new ArrayBuffer(40 << 20);
+				if(performance.now() - t0 > ms / 2) guardada = null;
+				for(let k = 0; k < 5000; k++) x = [k];
+			}
+			return x || guardada;
+		}
+		catch(e) {}
+	});
 	EM_JS(int, puchi_ee_compartida, (void), { return typeof SharedArrayBuffer !== 'undefined' && wasmMemory.buffer instanceof SharedArrayBuffer ? 1 : 0; });
-	EM_JS(int, puchi_ee_modulo, (const void* p, int n, const void* ayudas, int cuantas, const void* casillas, int funciones), {
+	EM_JS(int, puchi_ee_modulo, (const void* p, int n, const void* ayudas, int cuantas, const void* casillas, int funciones, int id), {
 		try
 		{
 			let e = Module['puchiEe'];
 			if(!e)
 			{
-				e = Module['puchiEe'] = { e: { m: wasmMemory, t: wasmTable } };
+				e = Module['puchiEe'] = { e: { m: wasmMemory, t: wasmTable }, f: new Map(), avisos: 0 };
 				for(let i = 0; i < cuantas; i++) e.e['a' + i] = wasmTable.get(HEAPU32[(ayudas >> 2) + i]);
 			}
 			const m = new WebAssembly.Module(HEAPU8.slice(p, p + n));
 			const x = new WebAssembly.Instance(m, e).exports;
-			for(let i = 0; i < funciones; i++) wasmTable.set(HEAPU32[(casillas >> 2) + i], x['f' + i]);
+			for(let i = 0; i < funciones; i++)
+			{
+				const f = x['f' + i];
+				e.f.set(id + i, f);
+				wasmTable.set(HEAPU32[(casillas >> 2) + i], f);
+			}
 			return 1;
 		}
 		catch(err)
 		{
-			console.error('traductor del EE: ' + err);
-			return 0;
+			const sinSitio = /memory/i.test(String(err));
+			if(Module['puchiEe'] && Module['puchiEe'].avisos++ < 3) console.error('traductor del EE: ' + err);
+			return sinSitio ? -1 : 0;
 		}
 	});
 
@@ -221,6 +249,8 @@ namespace PuchiEe
 		return n;
 	}
 
+	bool g_sinSitio = false;
+	static u32 g_ultimaRegion = 0;
 	void SueltaRegion(Region& r)
 	{
 		if(!r.casilla) return;
@@ -228,7 +258,26 @@ namespace PuchiEe
 		g_cambio = true;
 		g_cambios++;
 	}
-	void ReiniciaTraductor() { g_cambio = true; g_cambios++; }
+	void PonRegion(Region& r) { puchi_ee_pon(static_cast<int>(r.casilla), static_cast<int>(r.id)); }
+	void OlvidaRegion(Region& r) { puchi_ee_olvida(static_cast<int>(r.id)); }
+	void PideMemoria() { puchi_ee_recoge(150); }
+	void ReiniciaTraductor()
+	{
+		puchi_ee_nada();
+		g_cambio = true;
+		g_cambios++;
+	}
+	u64 SumaRegion(const Region& r)
+	{
+		u64 h = 0xCBF29CE484222325ULL;
+		for(const auto& [ini, fin] : r.tramos)
+			for(u32 a = ini; a < fin; a += 4)
+			{
+				h = (h ^ Palabra(a)) * 0x9E3779B97F4A7C15ULL;
+				h ^= h >> 29;
+			}
+		return h;
+	}
 	void SinCambios() { g_cambio = false; }
 
 	//---- La región ----
@@ -1654,7 +1703,9 @@ namespace PuchiEe
 			if(g_vuelca == 1 || (g_vuelca && g_vuelca == entradas[i]->virt)) puchi_ee_vuelca(m.b.data(), static_cast<int>(m.b.size()), static_cast<int>(entradas[i]->virt));
 #endif
 		const double t1 = emscripten_get_now();
-		if(!puchi_ee_modulo(m.b.data(), static_cast<int>(m.b.size()), g_ayudas, AYUDAS, casillas.data(), static_cast<int>(casillas.size()))) return hechas;
+		const int bien = puchi_ee_modulo(m.b.data(), static_cast<int>(m.b.size()), g_ayudas, AYUDAS, casillas.data(), static_cast<int>(casillas.size()), static_cast<int>(g_ultimaRegion + 1));
+		g_sinSitio = bien < 0;
+		if(bien <= 0) return hechas;
 		for(size_t i = 0; i < ts.size(); i++)
 		{
 			auto& t = *ts[i];
@@ -1662,13 +1713,20 @@ namespace PuchiEe
 			r->entrada = entradas[cual[i]]->ini;
 			r->virt = entradas[cual[i]]->virt;
 			r->casilla = casillas[i];
+			r->id = ++g_ultimaRegion;
+			r->bytes = static_cast<u32>(t.cuerpo.b.size());
+			r->banderas = t.banderas;
 			for(s32 k : t.rpo)
 			{
 				r->tramos.push_back({t.n[k].b->ini, t.n[k].b->Fin()});
+				r->bloques.push_back(t.n[k].b->virt);
 				if(!t.n[k].marco) r->propios.push_back(t.n[k].b->ini);
 			}
+			std::sort(r->bloques.begin(), r->bloques.end());
+			r->bloques.erase(std::unique(r->bloques.begin(), r->bloques.end()), r->bloques.end());
 			std::sort(r->tramos.begin(), r->tramos.end());
 			r->tramos.erase(std::unique(r->tramos.begin(), r->tramos.end()), r->tramos.end());
+			r->suma = SumaRegion(*r);
 			r->instrucciones = t.total;
 			g_medidas.instrTraducidas += t.total;
 			hechas[cual[i]] = r;

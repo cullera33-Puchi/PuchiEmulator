@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { BOTON } from './botones'
 
 const b = (...nombres: (keyof typeof BOTON)[]) => nombres.reduce((m, n) => m | (1 << BOTON[n]), 0)
-import { aPs2, desempaquetarTarjeta, ejePs2, empaquetarTarjeta, NucleoPlay, presionPs2, topePresion } from './nucleoPlay'
+import { aPs2, desempaquetarTarjeta, ejePs2, ejeVolante, empaquetarTarjeta, NucleoPlay, presionPs2, seriePs2, topePresion, volantePs2 } from './nucleoPlay'
 import { MS_TARJETA_VACIA } from './tarjetaCarpeta'
 
 describe('PlayStation 2 con Play! (v0.59.0)', () => {
@@ -39,6 +39,7 @@ describe('PlayStation 2 con Play! (v0.59.0)', () => {
       ejes: [128, 128, 128, 128],
       presion: [0, 0],
       topePresion: 255,
+      volante: 0,
       m: { _ps2_presion: (e: number, c: number) => mandado.push([e, c]), _ps2_mando: (m: number) => mandado.push([m]) },
     }) as NucleoPlay
     // Medio gatillo derecho: ✕ con la mitad de la presión
@@ -58,6 +59,26 @@ describe('PlayStation 2 con Play! (v0.59.0)', () => {
     expect(topePresion('SLES_532.82;1')).toBe(255)
     expect(topePresion('')).toBe(255)
     expect([0.07, 0.505, 0.95].map((v) => presionPs2(v, 48))).toEqual([1, 24, 48])
+  })
+
+  it('el volante de Gran Turismo 4 gira desde el principio de la palanca (v0.133.0)', () => {
+    const m = volantePs2('SCES_517.19;1')
+    expect(m).toBeGreaterThan(0)
+    expect(volantePs2('SLES_532.82;1')).toBe(0)
+    // La carpeta del pack de texturas (v0.133.0)
+    expect(seriePs2('SCES_517.19;1')).toBe('SCES51719')
+    expect(seriePs2('MAIN.ELF;1')).toBe('')
+    expect(ejeVolante(0, m)).toBe(128)
+    // El juego no hace nada entre 90 y 165: lo más pequeño ya sale de ahí, y a fondo llega al final
+    expect(ejeVolante(0.02, m)).toBeGreaterThanOrEqual(165)
+    expect(ejeVolante(0.02, m)).toBeLessThan(168)
+    expect(ejeVolante(-0.02, m)).toBeLessThanOrEqual(90)
+    expect(ejeVolante(-0.02, m)).toBeGreaterThan(87)
+    expect([ejeVolante(1, m), ejeVolante(-1, m)]).toEqual([255, 0])
+    const n = Array.from({ length: 101 }, (_, i) => ejeVolante(i / 100, m))
+    expect(n.slice(1).every((v, i) => v >= n[i])).toBe(true)
+    // En los demás juegos, lo de siempre
+    expect(ejeVolante(0.5, 0)).toBe(ejePs2(0.5))
   })
 
   it('las tarjetas de memoria se empaquetan y vuelven igual; sin ficheros, no hay partida', () => {

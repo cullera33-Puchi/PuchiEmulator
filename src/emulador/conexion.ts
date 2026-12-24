@@ -39,7 +39,7 @@ export interface ConexionMotor {
   readonly enHilo: boolean
   crear(c: ConfigMotor): Promise<InfoMotor>
   fotogramas(p: PeticionFotogramas): Promise<ResultadoFotogramas>
-  partidaSiCambia(): Promise<{ datos: Uint8Array; rtc?: Uint8Array } | null>
+  partidaSiCambia(depaso?: boolean): Promise<{ datos: Uint8Array; rtc?: Uint8Array } | null>
   sombreadoresSiCambian(): Promise<FicheroSombreadores[] | null>
   guardarEstado(): Promise<{ datos: Uint8Array; captura?: ArrayBuffer } | null>
   cargarEstado(datos: Uint8Array): Promise<{ ok: boolean; imagenes: Imagenes | null }>
@@ -104,7 +104,7 @@ class ConexionLocal implements ConexionMotor {
   }
 
   fotogramas = async (p: PeticionFotogramas) => this.usar().fotogramas(p)
-  partidaSiCambia = async () => this.usar().partidaSiCambia()
+  partidaSiCambia = async (depaso?: boolean) => this.usar().partidaSiCambia(depaso)
   sombreadoresSiCambian = async () => this.usar().sombreadoresSiCambian()
   guardarEstado = async () => this.usar().guardarEstado()
   cargarEstado = async (datos: Uint8Array) => this.usar().cargarEstado(datos)
@@ -320,7 +320,7 @@ class ConexionHilo implements ConexionMotor {
   }
 
   fotogramas = (p: PeticionFotogramas) => this.h.llamar<ResultadoFotogramas>('fotogramas', [p])
-  partidaSiCambia = () => this.h.llamar<{ datos: Uint8Array; rtc?: Uint8Array } | null>('partidaSiCambia')
+  partidaSiCambia = (depaso?: boolean) => this.h.llamar<{ datos: Uint8Array; rtc?: Uint8Array } | null>('partidaSiCambia', [depaso])
   sombreadoresSiCambian = () => this.h.llamar<FicheroSombreadores[] | null>('sombreadoresSiCambian')
   guardarEstado = () => this.h.llamar<{ datos: Uint8Array; captura?: ArrayBuffer } | null>('guardarEstado')
   cargarEstado = (datos: Uint8Array) => this.h.llamar<{ ok: boolean; imagenes: Imagenes | null }>('cargarEstado', [datos])

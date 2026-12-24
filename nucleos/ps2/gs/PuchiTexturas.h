@@ -17,7 +17,9 @@
 #include <list>
 #include <memory>
 #include <unordered_map>
+#include <vector>
 #include <wasm_simd128.h>
+#include "PuchiHd.h"
 
 namespace PuchiTexturas
 {
@@ -108,6 +110,17 @@ namespace PuchiTexturas
 		}
 	}
 
+	//Lo que hay en el pack de texturas en HD para una textura, según cómo la use el dibujo (v0.133.0, PuchiHdPs2.inc)
+	struct Hd
+	{
+		uint64 paleta = 0, texA = 0;
+		uint64 zona = 0;		//el registro CLAMP, si usa solo una zona
+		uint64 niveles = 0;		//cuántos y dónde están
+		uint32 imagen0 = 0;		//en la que se calcularon sus nombres
+		uint32 veces = 0;
+		PuchiHd::ImagenPtr imagen;
+	};
+
 	struct Textura
 	{
 		GLuint nombre = 0;
@@ -116,6 +129,7 @@ namespace PuchiTexturas
 		uint32 bytes = 0;
 		uint32 usada = 0;	//última imagen en la que se ha dibujado con ella
 		Clave clave;
+		std::vector<Hd> hd;
 	};
 	typedef std::shared_ptr<Textura> TexturaPtr;
 
@@ -178,6 +192,7 @@ namespace PuchiTexturas
 				m_bytes += bytes;
 			}
 			t->clave = clave;
+			t->hd.clear();
 			t->usada = g_imagen;
 			m_lista.push_front(t);
 			m_porClave[clave] = m_lista.begin();
@@ -194,6 +209,7 @@ namespace PuchiTexturas
 			auto sitio = i->second;
 			m_porClave.erase(i);
 			t->clave = clave;
+			t->hd.clear();
 			m_porClave[clave] = sitio;
 			m_lista.splice(m_lista.begin(), m_lista, sitio);
 		}

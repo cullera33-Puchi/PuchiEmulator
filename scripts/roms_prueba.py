@@ -1532,6 +1532,38 @@ def _ps2_banderas() -> list:
     return programa
 
 
+# Las raíces de la VU1 (v0.133.0), como el reflejo de los coches de Burnout 3: su bucle pide una (ESQRT, 12 ciclos) y lee
+# el resultado de la anterior 11 ciclos después, y el suyo en el siguiente. Play! lo daba por hecho un ciclo antes y uno de
+# cada cuatro vértices llevaba el de otra cuenta. También, que pedir otra un ciclo antes de que acabe la primera no la pierde
+def _ps2_efu() -> list:
+    nop = PS2_VU_NOP
+    abajo = lambda n: (n, nop[1])
+    raiz = lambda campo: abajo(0x80000000 | campo << 21 | 1 << 11 | 0x1E << 6 | 0x3C)        # ESQRT P, vf1.campo
+    inversa = lambda campo: abajo(0x80000000 | campo << 21 | 1 << 11 | 0x1E << 6 | 0x3D)     # ERSQRT P, vf1.campo
+    mfp = lambda dest: abajo(0x80000000 | dest << 21 | 4 << 16 | 0x19 << 6 | 0x3C)           # MFP.dest vf4, P
+    micro = [
+        abajo(0xF << 21 | 1 << 16), nop, nop, nop,                              # LQ vf1, 0(vi0) = (4, 9, 16, 1)
+        inversa(0), *[nop] * 16, raiz(1), *[nop] * 10, mfp(8), mfp(4),          # x = 1/2, la de antes; y = 3
+        *[nop] * 12, inversa(2), *[nop] * 16, inversa(3), mfp(2),               # z = 1/4, con la otra ya pedida
+        *[nop] * 4, abajo(0x02000000 | 0xF << 21 | 4 << 11 | 2),                # SQ vf4, 2(vi0)
+        (nop[0], nop[1] | 1 << 30), nop,
+    ]
+    programa = [*_li('t2', PS2_VU1_DATOS)]
+    for i, valor in enumerate((0x40800000, 0x41100000, 0x41800000, 0x3F800000)):
+        programa += [*_li('t1', valor), ('sw', 't1', i * 4, 't2')]
+    programa += [*_li('t0', PS2_VU1_MICRO)]
+    for i, (a, b) in enumerate(micro):
+        programa += [*_li('t1', a), ('sw', 't1', i * 8, 't0'), *_li('t1', b), ('sw', 't1', i * 8 + 4, 't0')]
+    programa += [('.word', 0x48C0F800)]                                         # CTC2 zero, vi31: la VU1 empieza en 0
+    for i, valor in enumerate((0x3F000000, 0x40400000, 0x3E800000)):
+        programa += [('lw', 't1', 0x20 + i * 4, 't2'), *_li('t0', valor), ('bne', 't1', 't0', 'efu_mal'), ('nop',)]
+    return [
+        *programa, ('j', 'efu_bien'), ('nop',),
+        'efu_mal:', *_li('t0', PS2_PAQUETE + 16 * (1 + PS2_VERDE)), *_li('t1', 0x800000FF), ('sw', 't1', 0, 't0'),
+        'efu_bien:',
+    ]
+
+
 # Profundidad subida por el procesador (v0.68.0), como Shin Megami Tensei: Nocturne: tras el fondo y un cuadrado
 # rojo (sin prueba de profundidad), sube a la profundidad (página 140, PSMZ32) un cuadro de 160 x 160 con 0x4000
 # encima del cuadrado y dibuja, con la prueba «mayor o igual» y sin escribir profundidad, un cuadrado verde con
@@ -1951,8 +1983,12 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
         paquete = _ps2_paletas()
     if alfa_24:
         paquete = _ps2_alfa_24()
-    if truco:
+    if truco in ('bytes', 'memoria', 'mezclas'):
         paquete = _ps2_bytes() if truco == 'bytes' else _ps2_memoria() if truco == 'memoria' else _ps2_ad(_ps2_mezclas(), eop=True)
+    if truco == 'texturas':
+        # Las texturas en HD (v0.133.0): el disco y sus packs los hace scripts/ps2_texturas.py
+        from ps2_texturas import paquete as con_texturas
+        paquete = con_texturas(_ps2_ad, _ps2_imagen, PS2_GIF)
     cuadruples = len(paquete) // 16
     subida = _ps2_subida() if texturas else _ps2_filas_subida() if filas else b''
     dir_subida = PS2_PAQUETE + len(paquete)
@@ -1981,6 +2017,7 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
         *(_ps2_redondeo(redondeo == 'vu') if redondeo else []),
         *(_ps2_lote_preparar() if lote else []),
         *(_ps2_banderas() if banderas else []),
+        *(_ps2_efu() if truco == 'efu' else []),
         *(_ps2_en_linea_preparar() if en_linea else []),
         # SetupThread, como el arranque de cualquier juego: sin hilo principal, la app no puede pararlo
         *([('addiu', 'v1', 'zero', 0x3C), ('addu', 'a0', 'zero', 'zero'), *_li('a1', 0x00700000), *_li('a2', 0x10000),
@@ -2165,6 +2202,8 @@ def main() -> None:
     (SALIDA / 'prueba-ps2-llamadas.iso').write_bytes(ps2_iso(llamadas=True))
     # Banderas de la VU1: un microprograma que no las lee y después otro que sí (v0.65.0)
     (SALIDA / 'prueba-ps2-banderas.iso').write_bytes(ps2_iso(banderas=True))
+    # Las raíces de la VU1, leídas justo en el ciclo en que cambian (v0.133.0)
+    (SALIDA / 'prueba-ps2-efu.iso').write_bytes(ps2_iso(truco='efu'))
     (SALIDA / 'prueba-ps2-cuelgue.iso').write_bytes(ps2_iso(cuelgue=True))
     (SALIDA / 'prueba-ps2-profundidad.iso').write_bytes(ps2_iso(profundidad=True))
     (SALIDA / 'prueba-ps2-alfa-destino.iso').write_bytes(ps2_iso(alfa_destino=True))

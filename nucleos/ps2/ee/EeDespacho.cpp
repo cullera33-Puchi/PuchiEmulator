@@ -184,7 +184,22 @@ namespace PuchiEe
 		return false;
 	}
 
-	static void QuitaRegion(Region& r)
+	//---- La reserva (v0.133.0) ----
+	//
+	//Una región que se quita, porque se ha escrito en su código o se ha cargado un estado, no se tira: se guarda, con la suma
+	//de sus instrucciones. Si más tarde vuelve a haber lo mismo en esas direcciones, se pone otra vez y ya está. Cargar el
+	//guardado rápido rehacía unas cinco mil, y lo peor no era el tiempo: Safari no suelta el código viejo hasta que recoge la
+	//basura, en este hilo casi nunca lo hace, y tras unas cuantas cargas contesta que no le queda sitio («Out of executable
+	//memory»). Desde ahí, nada nuevo se traducía y el juego iba a la tercera parte (Los Simpson, registro del 24/12)
+
+	static std::unordered_multimap<u32, std::unique_ptr<Region>> g_reserva;	//por la dirección del programa
+	static constexpr u64 RESERVA_NORMAL = 20 << 20, RESERVA_JUSTA = 6 << 20;	//en bytes de WebAssembly
+	static u64 g_enReserva = 0, g_maxReserva = RESERVA_NORMAL;
+	static u32 g_quitadas = 0;	//para saber cuál lleva más tiempo
+	static double g_esperaSitio = 0;	//hasta cuándo no se traduce, si a Safari no le queda sitio
+
+	//Solo la quita de la lista de las vivas: quien recorre la lista por su posición tiene otra en el mismo sitio
+	static void QuitaRegion(Region& r, bool guarda = true)
 	{
 		if(Bloque* b = BuscaBloque(r.entrada); b && b->region == &r)
 		{
@@ -193,6 +208,7 @@ namespace PuchiEe
 			b->casilla = 0;
 			b->usos = 0;
 			b->enCola = false;
+			b->guardada = guarda;
 		}
 		for(u32 ini : r.propios)
 			if(Bloque* x = ini == r.entrada ? nullptr : BuscaBloque(ini); x && x->dentro) x->dentro--;
@@ -200,12 +216,74 @@ namespace PuchiEe
 		g_medidas.invalidadas++;
 		g_medidas.regionesVivas--;
 		SueltaRegion(r);
+		const u32 sitio = r.sitio;
+		auto suya = std::move(g_regiones[sitio]);
+		if(sitio + 1 != g_regiones.size())
+		{
+			g_regiones[sitio] = std::move(g_regiones.back());
+			g_regiones[sitio]->sitio = sitio;
+		}
+		g_regiones.pop_back();
+		if(!guarda)
+		{
+			OlvidaRegion(*suya);
+			return;
+		}
+		suya->cuando = ++g_quitadas;
+		g_enReserva += suya->bytes;
+		g_reserva.emplace(suya->virt, std::move(suya));
 	}
-	//Las que ya no valen, fuera de la lista
-	static void OrdenaRegiones()
+	//Las que llevan más tiempo sin volver, hasta que la reserva quepa en `maximo`
+	static void PodaReserva(u64 maximo)
 	{
-		if(g_regiones.size() < 128 || g_medidas.regionesVivas * 2 > g_regiones.size()) return;
-		g_regiones.erase(std::remove_if(g_regiones.begin(), g_regiones.end(), [](auto& r) { return !r->viva; }), g_regiones.end());
+		if(g_enReserva <= maximo) return;
+		std::vector<std::pair<u32, u32>> v;	//cuándo y lo que ocupa
+		for(auto& [d, r] : g_reserva) v.push_back({r->cuando, r->bytes});
+		std::sort(v.begin(), v.end());
+		u32 hasta = 0;
+		for(auto& [cuando, bytes] : v)
+		{
+			if(g_enReserva <= maximo / 4 * 3) break;
+			g_enReserva -= bytes;
+			hasta = cuando;
+		}
+		for(auto it = g_reserva.begin(); it != g_reserva.end();)
+			if(it->second->cuando <= hasta)
+			{
+				OlvidaRegion(*it->second);
+				it = g_reserva.erase(it);
+			}
+			else ++it;
+	}
+	//Si en la reserva hay una región para este bloque y su código es el que hay ahora en la memoria, la pone
+	static bool Recupera(Bloque& b)
+	{
+		b.guardada = false;
+		if(b.casilla || b.tipo != T_NORMAL) return false;
+		auto [a, z] = g_reserva.equal_range(b.virt);
+		for(; a != z; ++a)
+		{
+			Region& r = *a->second;
+			if(r.entrada != b.ini || (g_banderasVu && !r.banderas) || SumaRegion(r) != r.suma) continue;
+			//Sus bloques, preparados: así se sabe qué páginas tienen código
+			for(u32 d : r.bloques) PreparaBloque(d);
+			for(u32 ini : r.propios)
+				if(Bloque* x = ini == r.entrada ? nullptr : BuscaBloque(ini)) x->dentro++;
+			auto suya = std::move(a->second);
+			g_reserva.erase(a);
+			g_enReserva -= suya->bytes;
+			suya->viva = true;
+			suya->sitio = static_cast<u32>(g_regiones.size());
+			b.region = suya.get();
+			b.casilla = suya->casilla;
+			b.enCola = false;
+			PonRegion(*suya);
+			g_regiones.push_back(std::move(suya));
+			g_medidas.regionesVivas++;
+			g_medidas.reactivadas++;
+			return true;
+		}
+		return false;
 	}
 
 	//El juego lee las banderas de la unidad vectorial (CFC2 de STATUS o MAC): desde ahora se calculan, y lo que se
@@ -215,7 +293,7 @@ namespace PuchiEe
 		g_sabeBanderas = true;
 		if(g_banderasVu) return;
 		g_banderasVu = true;
-		for(auto& r : g_regiones) if(r->viva) QuitaRegion(*r);
+		while(!g_regiones.empty()) QuitaRegion(*g_regiones.back(), false);
 	}
 
 	//Traducir para el juego: como mucho, una parte del tiempo. Lo que no cabe espera en el intérprete
@@ -255,16 +333,8 @@ namespace PuchiEe
 	static void QuitaBloque(Bloque* b)
 	{
 		Aprende(*b);
+		if(b->region) QuitaRegion(*b->region);
 		g_paginas[b->ini >> 12][(b->ini & 0xFFF) >> 2] = nullptr;
-		if(b->region)
-		{
-			b->region->viva = false;
-			g_medidas.invalidadas++;
-			g_medidas.regionesVivas--;
-			SueltaRegion(*b->region);
-			b->region = nullptr;
-			b->casilla = 0;
-		}
 		g_basura.push_back(b);
 	}
 
@@ -275,17 +345,13 @@ namespace PuchiEe
 		if(ini >= fin) return;
 		//Las regiones cubren también bloques que no empiezan en ellas
 		if(HayCodigo(ini, fin))
-			for(auto& r : g_regiones)
+			for(size_t i = 0; i < g_regiones.size();)
 			{
-				if(!r || !r->viva) continue;
-				for(auto& t : r->tramos)
-					if(t.first < fin && t.second > ini)
-					{
-						QuitaRegion(*r);
-						break;
-					}
+				Region& r = *g_regiones[i];
+				const bool toca = std::any_of(r.tramos.begin(), r.tramos.end(), [&](auto& t) { return t.first < fin && t.second > ini; });
+				//Al quitarla, en su sitio queda otra sin mirar
+				if(toca) QuitaRegion(r); else i++;
 			}
-		OrdenaRegiones();
 		const u32 desde = ini > 0x1000 ? ini - 0x1000 : 0;
 		for(u32 pag = desde >> 12; pag <= (fin - 1) >> 12; pag++)
 		{
@@ -315,6 +381,10 @@ namespace PuchiEe
 		for(auto* b : g_basura) delete b;
 		g_basura.clear();
 		g_regiones.clear();
+		g_reserva.clear();
+		g_enReserva = 0;
+		g_maxReserva = RESERVA_NORMAL;
+		g_esperaSitio = 0;
 		memset(g_codigo, 0, sizeof(g_codigo));
 		memset(g_escriturasSueltas, 0, sizeof(g_escriturasSueltas));
 		g_medidas = Medidas();
@@ -383,6 +453,7 @@ namespace PuchiEe
 		}
 		p[(f & 0xFFF) >> 2] = b;
 		Recuerda(*b);
+		b->guardada = !g_reserva.empty() && g_reserva.count(virt);
 		Marca(f, b->Fin());
 		if(f >= 0x100000 && f < TAM_RAM) g_ejecutor->PuchiProteger(f, b->n * 4, true);
 		g_medidas.bloques++;
@@ -516,7 +587,30 @@ namespace PuchiEe
 	static bool TraduceTanda(const std::vector<Bloque*>& bloques, u32 largo = 4000)
 	{
 		const double antes = g_medidas.msTraducir;
-		const auto regiones = TraduceRegiones(bloques, largo);
+		if(g_esperaSitio && emscripten_get_now() < g_esperaSitio)
+		{
+			//Vuelven a empezar a contar: al acabar la espera se pedirán otra vez las que sigan haciendo falta
+			for(Bloque* b : bloques) { b->enCola = false; b->usos = 0; }
+			return false;
+		}
+		g_esperaSitio = 0;
+		auto regiones = TraduceRegiones(bloques, largo);
+		if(g_sinSitio)
+		{
+			//A Safari no le queda sitio para más código: fuera todo lo que se guarda por si acaso, y otra vez. Desde ahora la
+			//reserva es más pequeña
+			g_maxReserva = RESERVA_JUSTA;
+			PodaReserva(0);
+			PideMemoria();
+			g_medidas.sinSitio++;
+			regiones = TraduceRegiones(bloques, largo);
+			if(g_sinSitio)
+			{
+				g_esperaSitio = emscripten_get_now() + 1000;
+				for(Bloque* b : bloques) { b->enCola = false; b->usos = 0; }
+				return false;
+			}
+		}
 		bool alguna = false;
 		for(size_t i = 0; i < bloques.size(); i++)
 		{
@@ -528,6 +622,7 @@ namespace PuchiEe
 				continue;
 			}
 			alguna = true;
+			r->sitio = static_cast<u32>(g_regiones.size());
 			g_regiones.emplace_back(r);
 			b.region = r;
 			b.casilla = r->casilla;
@@ -718,6 +813,8 @@ namespace PuchiEe
 			if(f >= TAM_RAM || f + s->n * 4 > TAM_RAM || SumaCodigo(f, s->n) != s->suma) continue;
 			Bloque* b = PreparaBloque(virt);
 			if(!b || b->virt != virt || b->tipo != T_NORMAL || b->casilla || b->enCola || !b->sabido) continue;
+			//Con el mismo código que había, la misma región: solo se traduce lo que falte
+			if(b->guardada && Recupera(*b)) continue;
 			b->enCola = true;
 			tanda.push_back(b);
 			if(tanda.size() >= 64)
@@ -727,6 +824,7 @@ namespace PuchiEe
 			}
 		}
 		traduce();
+		PodaReserva(g_maxReserva);
 		g_credito = credito;
 		g_ultimoReloj = emscripten_get_now();
 	}
@@ -744,6 +842,7 @@ namespace PuchiEe
 			//Puede que el juego haya cambiado ese código mientras esperaba
 			Bloque* b = BuscaBloque(DirCodigo(g_cola[i]));
 			if(!b || !b->enCola || b->virt != g_cola[i] || b->casilla || b->tipo != T_NORMAL) continue;
+			if(b->guardada && Recupera(*b)) continue;
 			if(b->dentro && b->usos < g_opciones.umbral * g_opciones.dentro) b->enCola = false;
 			else if(std::find(bloques.begin(), bloques.end(), b) == bloques.end()) bloques.push_back(b);
 		}
@@ -769,6 +868,7 @@ namespace PuchiEe
 #endif
 			Bloque* b = f < TAM_CODIGO ? BuscaBloque(f) : nullptr;
 			if(!b && f < TAM_CODIGO) b = PreparaBloque(pc);
+			if(b && b->guardada && b->virt == pc) Recupera(*b);
 			if(!b || b->tipo == T_PLAY)
 			{
 				g_medidas.dePlay++;
@@ -891,10 +991,14 @@ namespace PuchiEe
 		if(e.nHasException) QUIEN(2, (e.nHasException << 24) | (e.nHasException == MIPS_EXCEPTION_SYSCALL ? e.nGPR[3].nV0 & 0xFFFFFF : 0), 1);
 		//Traducir gasta mucha pila: nunca dentro de una región
 		if(g_dentro == 1 && !g_cola.empty()) TraduceCola();
-		if(--g_dentro == 0 && !g_basura.empty())
+		if(--g_dentro == 0)
 		{
-			for(auto* b : g_basura) delete b;
-			g_basura.clear();
+			if(!g_basura.empty())
+			{
+				for(auto* b : g_basura) delete b;
+				g_basura.clear();
+			}
+			if(g_enReserva > g_maxReserva) PodaReserva(g_maxReserva);
 		}
 		return e.cycleQuota;
 	}

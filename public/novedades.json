@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.133.0",
+    "fecha": "24/12/2026",
+    "cambios": [
+      "PlayStation 2: ya puedes añadir packs de texturas en HD, como el de Gran Turismo 4, en .zip, .rar o .7z y con sus actualizaciones.",
+      "Gran Turismo 4: sin las paradas de un segundo y con la palanca girando desde el principio.",
+      "Burnout 3: los reflejos de los coches se ven bien.",
+      "PlayStation 2: cargar guardados rápidos seguidos ya no deja el juego lento."
+    ]
+  },
+  {
     "version": "0.132.0",
     "fecha": "24/12/2026",
     "cambios": [

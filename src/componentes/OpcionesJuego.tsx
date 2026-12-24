@@ -42,7 +42,7 @@ import { useQuitarDescarga } from './JuegosEnNube'
 import { Hoja, useInterfaz } from './Interfaz'
 import { EditorNotas } from './Notas'
 import { useTexturasHd } from './TexturasHd'
-import { consolaDePack } from '../lib/packsTexturas'
+import { admiteParches, consolaDePack, PACKS_DE } from '../lib/packsTexturas'
 
 interface Detalle {
   juego: Juego
@@ -338,6 +338,11 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
                       <div className="fila">
                         <span className="min-w-0 flex-1">
                           <span className="block truncate">{detalle.juego.texturas.nombre}</span>
+                          {detalle.juego.texturas.parches?.map((x) => (
+                            <span key={x.fichero} className="block truncate texto-15">
+                              y encima, {x.nombre}
+                            </span>
+                          ))}
                           <span className="block truncate texto-13 text-zinc-500">
                             {plural(detalle.juego.texturas.imagenes, 'imagen', 'imágenes')}, {tamano(detalle.juego.texturas.tam)}
                           </span>
@@ -345,7 +350,7 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
                       </div>
                       <div className="separador" />
                       <button className="fila text-acento dark:text-acento-oscuro" onClick={() => texturas.elegir(detalle.juego)}>
-                        Cambiar el pack
+                        {admiteParches(detalle.juego.sistema) ? 'Cambiar o actualizar el pack' : 'Cambiar el pack'}
                       </button>
                       <div className="separador" />
                       <button className="fila text-red-600 dark:text-red-500" onClick={() => void texturas.quitar(detalle.juego)}>
@@ -361,7 +366,7 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
                 <p className="pie-grupo">
                   {detalle.juego.texturas
                     ? 'Dentro del juego, en Menú, Pantalla, se quitan y se ponen. Mientras se prepara cada imagen, ves la original.'
-                    : `Los de ${detalle.juego.sistema === 'psx' ? 'DuckStation' : 'PPSSPP'}, tal como los descargas. Si el .rar o el .7z viene en varias partes, elígelas todas a la vez. Si lo tienes en una carpeta, en Archivos mantenla pulsada y toca «Comprimir».`}
+                    : `Los de ${PACKS_DE[consolaDePack(detalle.juego.sistema)!].emulador}, tal como los descargas. Si el .rar o el .7z viene en varias partes${admiteParches(detalle.juego.sistema) ? ' o el pack tiene actualizaciones' : ''}, elígelas todas a la vez. Si lo tienes en una carpeta, en Archivos mantenla pulsada y toca «Comprimir».`}
                 </p>
               </>
             )}

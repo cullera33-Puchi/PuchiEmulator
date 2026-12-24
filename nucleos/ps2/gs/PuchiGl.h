@@ -126,6 +126,7 @@ namespace PuchiGl
 #define glGetError(...) PuchiGl::Directa(::glGetError)
 #define glBlitFramebuffer(...) PuchiGl::Directa(::glBlitFramebuffer, __VA_ARGS__)
 #define glCopyTexSubImage2D PuchiGl::CopyTexSubImage2D
+#define glCompressedTexSubImage2D(...) PuchiGl::Directa(::glCompressedTexSubImage2D, __VA_ARGS__)
 #define glFramebufferTexture2D(...) PuchiGl::Directa(::glFramebufferTexture2D, __VA_ARGS__)
 #define glCheckFramebufferStatus(...) PuchiGl::Directa(::glCheckFramebufferStatus, __VA_ARGS__)
 #define glBindRenderbuffer(...) PuchiGl::Directa(::glBindRenderbuffer, __VA_ARGS__)

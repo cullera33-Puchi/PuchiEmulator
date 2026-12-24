@@ -1,8 +1,11 @@
 /**
- * Hilo de las texturas en HD de PSP (v0.90.0): las lee del .zip del pack, las descomprime con el módulo
- * `public/nucleos/texturas.wasm` (nucleos/psp/texturas.cpp) y las manda en RGBA. Así el juego no se para mientras.
+ * Hilo de las texturas en HD (v0.90.0): las lee del .zip del pack y las prepara con el módulo
+ * `public/nucleos/texturas.wasm` (nucleos/hd/texturas.cpp). Así el juego no se para mientras. Las de PSP salen en RGBA; las
+ * de PlayStation 2 y GameCube (v0.133.0), con todos sus niveles y comprimidas como las lee la tarjeta gráfica.
  */
+import { indicePorNombre } from '../lib/packsNombre'
 import { indiceZip, leerBlob, leerDeZip, type EntradaZip, type LeerTrozo } from '../lib/zipFichero'
+import type { OrdenBuzon, RespuestaBuzon } from './texturasBuzon'
 import type { MensajeATexturas, MensajeDeTexturas } from './texturasHd'
 
 interface ModuloTexturas {
@@ -10,13 +13,17 @@ interface ModuloTexturas {
   _tx_sitio(n: number): number
   _tx_soltar(p: number): void
   _tx_decodificar(p: number, n: number, ancho: number, escala: number): number
+  /** `lleno`: el alfa entero de la consola. `lee`: lo que lee la tarjeta gráfica (formatosQueLee) */
+  _tx_preparar(p: number, n: number, ancho: number, escala: number, lleno: number, lee: number): number
+  _tx_formato(): number
+  _tx_bytes(i: number): number
   _tx_ancho(i: number): number
   _tx_alto(i: number): number
   _tx_datos(i: number): number
   _tx_motivo(): number
 }
 
-const mandar = (m: MensajeDeTexturas, t: Transferable[] = []) => (self as unknown as { postMessage(m: unknown, t: Transferable[]): void }).postMessage(m, t)
+const mandar = (m: MensajeDeTexturas | RespuestaBuzon, t: Transferable[] = []) => (self as unknown as { postMessage(m: unknown, t: Transferable[]): void }).postMessage(m, t)
 
 let modulo: ModuloTexturas
 let leer: LeerTrozo
@@ -33,21 +40,30 @@ function buscar(nombre: string): EntradaZip {
   return e
 }
 
+/** Los packs de PlayStation 2 y GameCube, por el nombre de cada textura */
+let porClave: Map<string, { pack: number; entrada: EntradaZip }> | null = null
+let lectores: LeerTrozo[] = []
+let lleno = 255
+let lee = 0
+/** El de la última preparada (PuchiHd::Formato) */
+let formato = 0
+
 function decodificar(datos: Uint8Array, ancho: number): { w: number; h: number; datos: ArrayBuffer }[] {
   const m = modulo
   const p = m._tx_sitio(datos.length)
   if (!p) throw new Error('sin memoria')
   m.HEAPU8.set(datos, p)
   try {
-    const n = m._tx_decodificar(p, datos.length, ancho, escala)
+    const n = porClave ? m._tx_preparar(p, datos.length, ancho, escala, lleno, lee) : m._tx_decodificar(p, datos.length, ancho, escala)
     if (!n) {
       let t = ''
       for (let i = m._tx_motivo(); m.HEAPU8[i]; i++) t += String.fromCharCode(m.HEAPU8[i])
       throw new Error(t || 'no se entiende')
     }
+    formato = porClave ? m._tx_formato() : 0
     return Array.from({ length: n }, (_, i) => {
       const [w, h, d] = [m._tx_ancho(i), m._tx_alto(i), m._tx_datos(i)]
-      return { w, h, datos: m.HEAPU8.slice(d, d + w * h * 4).buffer }
+      return { w, h, datos: m.HEAPU8.slice(d, d + m._tx_bytes(i)).buffer }
     })
   } finally {
     m._tx_soltar(p)
@@ -71,10 +87,43 @@ async function preparar(id: number, nombres: string[], ancho: number): Promise<v
   }
 }
 
+async function prepararPorNombre(id: number, clave: string, ancho: number): Promise<void> {
+  const t0 = performance.now()
+  try {
+    const { pack, entrada } = porClave!.get(clave)!
+    const niveles = decodificar(await leerDeZip(lectores[pack], entrada), ancho)
+    mandar({ id, formato, niveles, ms: performance.now() - t0 }, niveles.map((n) => n.datos))
+  } catch (e) {
+    mandar({ id, formato: 0, niveles: [], ms: performance.now() - t0, error: `${porClave?.get(clave)?.entrada.nombre.split('.').pop()}: ${(e as Error)?.message ?? e}` })
+  }
+}
+
+async function cargarModulo(raiz: string): Promise<void> {
+  const { default: crear } = (await import(/* @vite-ignore */ `${raiz}texturas.js`)) as { default: (o: object) => Promise<ModuloTexturas> }
+  modulo = await crear({ locateFile: (f: string) => `${raiz}${f}` })
+}
+
 let cola: Promise<unknown> = Promise.resolve()
 
-self.onmessage = (e: MessageEvent<MensajeATexturas>) => {
+self.onmessage = (e: MessageEvent<MensajeATexturas | OrdenBuzon>) => {
   const d = e.data
+  if ('packs' in d) {
+    cola = (async () => {
+      ;({ escala, lee } = d)
+      lleno = d.consola === 'ps2' ? 128 : 255
+      lectores = d.packs.map(leerBlob)
+      const indices = await Promise.all(d.packs.map((f, i) => indiceZip(lectores[i], f.size)))
+      if (indices.some((x) => !x)) throw new Error('el .zip no se puede leer')
+      porClave = indicePorNombre(d.consola, indices as EntradaZip[][], d.serie)
+      await cargarModulo(d.raiz)
+      mandar({ listo: true, ...(d.claves ? { claves: [...porClave.keys()] } : {}) })
+    })().catch((err) => mandar({ listo: false, error: (err as Error)?.message ?? String(err) }))
+    return
+  }
+  if ('clave' in d) {
+    cola = cola.then(() => prepararPorNombre(d.id, d.clave, d.ancho))
+    return
+  }
   if ('abrir' in d) {
     cola = (async () => {
       ;({ carpeta, escala } = d)
@@ -85,8 +134,7 @@ self.onmessage = (e: MessageEvent<MensajeATexturas>) => {
         porNombre.set(x.nombre, x)
         sinMayusculas.set(x.nombre.toLowerCase(), x)
       }
-      const { default: crear } = (await import(/* @vite-ignore */ `${d.raiz}texturas.js`)) as { default: (o: object) => Promise<ModuloTexturas> }
-      modulo = await crear({ locateFile: (f: string) => `${d.raiz}${f}` })
+      await cargarModulo(d.raiz)
       mandar({ listo: true })
     })().catch((err) => mandar({ listo: false, error: (err as Error)?.message ?? String(err) }))
     return

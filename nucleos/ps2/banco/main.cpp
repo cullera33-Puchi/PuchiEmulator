@@ -13,6 +13,7 @@
 #include "gs/GSH_Null.h"
 #include "ee/PS2OS.h"
 #include "sound/SoundHandler.h"
+#include "PadHandler.h"
 #include "Jitter_CodeGen_Wasm.h"
 #include "MemoryUtils.h"
 #include "BasicBlock.h"
@@ -30,6 +31,25 @@ void PuchiMuestrearBloqueIop(uint32){}
 static CPs2VmPuchi* maquina = nullptr;
 int main() { return 0; }
 namespace PuchiEe { extern uint32_t g_espia[8], g_espiadas[8]; void Veces(); void Vuelca(uint32_t); void Llamadas(uint32_t); uint32_t PruebaAzar(uint32_t, uint32_t, uint32_t); extern std::unordered_map<uint32_t, uint32_t> g_quien[4]; extern bool g_cuentaQuien; extern uint32_t g_vigila; }
+//El mando: los botones en el orden de Play!, los ejes (lx, ly, rx, ry, de 0 a 255) y la presión de equis y cuadrado
+extern uint8 g_puchiPresionEquis, g_puchiPresionCuadrado;
+static uint32 s_botones = 0;
+static uint8 s_ejes[4] = {128, 128, 128, 128};
+class CPH_Banco : public CPadHandler
+{
+	void Update(uint8* ram) override
+	{
+		for(auto* interfaz : m_interfaces)
+		{
+			for(unsigned int i = 0; i < PS2::CControllerInfo::MAX_BUTTONS; i++)
+			{
+				auto boton = static_cast<PS2::CControllerInfo::BUTTON>(i);
+				if(PS2::CControllerInfo::IsAxis(boton)) interfaz->SetAxisState(0, boton, s_ejes[i & 3], ram);
+				else interfaz->SetButtonState(0, boton, (s_botones >> i) & 1, ram);
+			}
+		}
+	}
+};
 extern "C" {
 EMSCRIPTEN_KEEPALIVE int b_crear()
 {
@@ -38,6 +58,7 @@ EMSCRIPTEN_KEEPALIVE int b_crear()
 		maquina = new CPs2VmPuchi();
 		maquina->Initialize();
 		maquina->CreateGSHandler(CGSH_Null::GetFactoryFunction());
+		maquina->CreatePadHandler([]() -> CPadHandler* { return new CPH_Banco(); });
 		maquina->Reset();
 		return 0;
 	}
@@ -74,6 +95,14 @@ EMSCRIPTEN_KEEPALIVE int b_fotograma()
 	catch(const std::exception& ex) { printf("b_fotograma: %s\n", ex.what()); return 1; }
 }
 EMSCRIPTEN_KEEPALIVE double b_ciclos();
+EMSCRIPTEN_KEEPALIVE void b_mando(uint32 botones, int lx, int ly, int equis, int cuadrado)
+{
+	s_botones = botones;
+	s_ejes[0] = static_cast<uint8>(lx);
+	s_ejes[1] = static_cast<uint8>(ly);
+	g_puchiPresionEquis = static_cast<uint8>(equis);
+	g_puchiPresionCuadrado = static_cast<uint8>(cuadrado);
+}
 EMSCRIPTEN_KEEPALIVE uint8* b_ram() { return maquina->m_ee->m_ram; }
 EMSCRIPTEN_KEEPALIVE uint32 b_ram_tam() { return PS2::EE_RAM_SIZE; }
 EMSCRIPTEN_KEEPALIVE uint8* b_spr() { return maquina->m_ee->m_spr; }
@@ -87,6 +116,8 @@ EMSCRIPTEN_KEEPALIVE uint32 b_leer_hw(uint32 dir) { return maquina->m_ee->m_EE.m
 EMSCRIPTEN_KEEPALIVE int b_ejecutar(int ciclos) { return ciclos - maquina->m_ee->m_EE.m_executor->Execute(ciclos); }
 EMSCRIPTEN_KEEPALIVE int b_cpu(int ciclos) { return maquina->m_ee->ExecuteCpu(ciclos); }
 EMSCRIPTEN_KEEPALIVE void b_vaciar() { maquina->m_ee->m_EE.m_executor->Reset(); }
+//Como cuando el juego escribe en su código
+EMSCRIPTEN_KEEPALIVE void b_limpia(uint32 ini, uint32 fin) { maquina->m_ee->m_EE.m_executor->ClearActiveBlocksInRange(ini, fin, false); }
 extern std::atomic<uint32> g_puchiUsPartes[7];
 extern std::atomic<uint32> g_puchiEeRitmo;
 extern std::atomic<uint32> g_puchiPaso, g_puchiImagenes, g_puchiRepetidas;
@@ -156,6 +187,12 @@ EMSCRIPTEN_KEEPALIVE double b_tr(int k)
 	case 0: return m.regiones;
 	case 5: return m.msTraducir;
 	case 7: return static_cast<double>(m.interpretadas);
+	case 4: return m.kbCodigo;
+	case 6: return m.regionesVivas;
+	case 8: return static_cast<double>(m.entradas);
+	case 19: return m.reactivadas;
+	case 18: return m.sinSitio;
+	case 20: return m.fallidas;
 	case 21: return m.modulos;
 	case 22: return m.sabidos;
 	case 23: return m.adelantadas;
