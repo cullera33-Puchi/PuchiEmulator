@@ -697,8 +697,9 @@ static void Parametro(GLenum que, float valor)
 	{
 		if (T_NOMBRES[k] != que || t->quiere[k] == valor) continue;
 		t->quiere[k] = valor;
-		// Puede estar en más de una unidad: basta con ponerlo en una
-		s_unidadesCambiadas |= 1u << s_quiere.unidad;
+		// Puede estar en más de una unidad, y la actual puede pasar a otra textura antes de dibujar
+		for (GLuint u = 0; u < UNIDADES; u++)
+			if (s_deUnidad[u] == t) s_unidadesCambiadas |= 1u << u;
 	}
 }
 void puchi_glTexParameteri(GLenum destino, GLenum que, GLint valor)

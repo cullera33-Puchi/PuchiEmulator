@@ -3311,6 +3311,52 @@ test('Nintendo 64: una escena en 3D con el dibujo en lotes: texturas, mezclas, r
   expect(m.subidas).toBeLessThan(m.dibujos * 0.2)
 })
 
+test.describe('Nintendo 64 en una partida larga', () => {
+  // Sin service worker, para poder cambiar el núcleo que se carga
+  test.use({ serviceWorkers: 'block' })
+
+  // Cada textura, sombreador o búfer que crea el juego lleva un número nuevo. A partir del 1.024, el núcleo escribía fuera de
+  // una tabla, encima de otros datos suyos, y fallaba de formas distintas. Aquí se empieza cerca, como tras un rato de juego
+  for (const numero of [980, 1150]) {
+    test(`sigue dibujando con más de 1.024 objetos creados, empezando en el ${numero} (v0.119.0)`, async ({ page, browserName }) => {
+      test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+      const nucleo = readFileSync(fileURLToPath(new URL('../../public/nucleos/n64.js', import.meta.url)), 'utf8')
+      const cambiado = nucleo.replace(/counter:1,/, `counter:${numero},`)
+      expect(cambiado).not.toBe(nucleo)
+      let servido = 0
+      await page.route('**/nucleos/n64.js', (r) => {
+        servido++
+        return r.fulfill({ contentType: 'text/javascript', body: cambiado })
+      })
+      await page.goto('/')
+      await anadir(page, 'prueba-escena.z64')
+      await page.getByRole('button', { name: /prueba-escena, Nintendo 64/ }).first().click()
+      await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
+      expect(servido).toBeGreaterThan(0)
+      const cerca = async (x: number, y: number, color: number[]) => {
+        const v = await page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement, [x, y]) => {
+          const t = document.createElement('canvas')
+          t.width = c.width
+          t.height = c.height
+          const g = t.getContext('2d')!
+          g.drawImage(c, 0, 0)
+          return [...g.getImageData(Math.floor((c.width * x) / 640), Math.floor((c.height * y) / 480), 1, 1).data.slice(0, 3)]
+        }, [x, y])
+        return v.every((n, i) => Math.abs(n - color[i]) <= 30)
+      }
+      const imagen = async () => [await cerca(500, 380, [251, 251, 242]), await cerca(550, 420, [102, 122, 205]), await cerca(320, 20, [84, 99, 151]), await cerca(360, 453, [213, 160, 155]), await cerca(60, 403, [111, 198, 187])]
+      await expect.poll(imagen, { timeout: 30_000 }).toEqual([true, true, true, true, true])
+      // Cargar un estado crea las texturas otra vez: más números
+      await page.getByRole('button', { name: 'Guardar rápido' }).click()
+      await expect(page.getByText('Guardado rápido', { exact: true })).toBeVisible({ timeout: 15_000 })
+      await page.getByRole('button', { name: 'Cargar rápido' }).click()
+      await expect(page.getByText('Guardado rápido cargado')).toBeVisible({ timeout: 15_000 })
+      await expect.poll(imagen, { timeout: 30_000 }).toEqual([true, true, true, true, true])
+      expect(await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')).not.toContain('El emulador ha fallado')
+    })
+  }
+})
+
 test('Nintendo 64: dibujo rápido, sin lo que pinta el procesador, y con todos los efectos en el menú (v0.51.1)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
   await n64Rapido(page)
@@ -6573,6 +6619,43 @@ test('PlayStation 2: texturas distintas subidas al mismo sitio, una por dibujo, 
   // Las que se repiten en cada imagen ya no llegan a la tarjeta gráfica
   expect(detalle.texVistas).toBeGreaterThan(100)
   expect(detalle.texVistas).toBeGreaterThan(detalle.texSubidas * 1.5)
+  const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
+  expect(registro).not.toContain('El emulador ha fallado')
+})
+
+test('PlayStation 2: un trozo de lo dibujado usado como textura se copia dentro de la tarjeta gráfica, con su alfa y otra vez si cambia (v0.119.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(120_000)
+  await page.goto('/')
+  const rendimiento = () =>
+    page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Rendimiento').pop()?.x ?? '')
+  // Como Beyond Good & Evil. El cuadrado del centro son cuatro cuartos verdes: dos con la textura encima de un fondo rojo y
+  // dos en los que la textura, roja y con poco alfa, no pasa la prueba
+  await selector(page).setInputFiles(rom('prueba-ps2-ventana.iso'))
+  await entrar(page, 'PlayStation 2')
+  await page.getByRole('button', { name: /^prueba-ps2-ventana, PlayStation 2/ }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  const cuartos = () =>
+    page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => {
+      const t = document.createElement('canvas')
+      t.width = c.width
+      t.height = c.height
+      const g = t.getContext('2d')!
+      g.drawImage(c, 0, 0)
+      return [0.42, 0.58].flatMap((y) =>
+        [0.42, 0.58].map((x) => {
+          const [r, v, a] = g.getImageData(Math.round(c.width * x), Math.round(c.height * y), 1, 1).data
+          return r < 70 && v > 180 && a < 70 ? 'verde' : `${r},${v},${a}`
+        }),
+      )
+    })
+  await expect.poll(cuartos, { timeout: 20_000 }).toEqual(['verde', 'verde', 'verde', 'verde'])
+  await expect.poll(rendimiento, { timeout: 25_000 }).toContain('"ventanas":')
+  const detalle = JSON.parse(await rendimiento()).detalle
+  // Dos copias por imagen, y nada de vuelta al procesador
+  expect(detalle.ventanas).toBeGreaterThan(100)
+  expect(detalle.ventanasUsadas).toBe(detalle.ventanas)
+  expect(detalle.lecturas).toBe(0)
   const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
   expect(registro).not.toContain('El emulador ha fallado')
 })

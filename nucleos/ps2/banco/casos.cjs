@@ -191,6 +191,25 @@ const CASOS = {
     const n = c.lee(0x210100)
     return n === 300 && !c.lee(0x210104) ? '' : `${n} veces, aviso ${c.lee(0x210104)}`
   },
+  // Dos bucles, uno dentro de otro, con un puntero copiado con addu y cero que vuelve al de fuera con 64 bits: lo que
+  // el de dentro da por sabido de sus bases tiene que valer en la última pasada (v0.119.0)
+  async 'puntero copiado'(a) {
+    const c = await consola(a), D = 0x400000, N = D + 0x100
+    const F = 0x200100
+    c.pon(D, [0, 0, N, 0, D, 0, D, 0])
+    c.pon(N, [0, 7, 0, 0])
+    const addu = (d, s, t) => R(0, s, t, d, 0, 0x21), ld = (t, i, s) => I(55, s, t, i)
+    c.pon(F, monta([lw(4, 24, 20), beq(0, 0, 'fuera'), addiu(13, 0, 4),
+      'fuera:', sw(9, 0, 4), addu(5, 4, 0), sw(9, 12, 4), lw(4, 8, 4), sw(10, 0, 4), sw(10, 12, 4), addiu(12, 0, 3),
+      'dentro:', sw(11, 0, 5), lw(6, 4, 4), addiu(12, 12, -1), bne(12, 0, 'dentro'), NOP,
+      addiu(7, 0, 7), bne(6, 7, 'mal'), lw(8, 0, 4), bne(8, 10, 'mal'), lw(8, 0, 5), bne(8, 11, 'mal'), addiu(16, 16, 1), addiu(13, 13, -1), ld(4, 16, 20), bne(13, 0, 'fuera'), NOP, jr(31), NOP,
+      'mal:', addiu(17, 0, 1), beq(0, 0, 'mal'), NOP]))
+    c.pon(B, monta([li(20, D), addiu(16, 0, 0), addiu(17, 0, 0), addiu(9, 0, 0x111), addiu(10, 0, 0x222), addiu(11, 0, 0x333), 'otra:', jal(F), NOP, beq(0, 0, 'otra'), NOP]))
+    c.M._b_vaciar()
+    c.salta(B)
+    c.cpu(3000)
+    return c.g(17) || c.g(16) < 1000 ? `${c.g(16)} vueltas, aviso ${c.g(17)}: ${c.lee(D).toString(16)} y ${c.lee(N).toString(16)}` : ''
+  },
   // Llamadas al sistema que siguen en el mismo hilo y otras que cambian a otro: cada señal despierta al de más prioridad
   async 'dos hilos'(a) {
     const c = await consola(a), D = 0x210000, H = 0x201000, SEM = D + 0x40, HILO = D + 0x60, PILA = 0x220000

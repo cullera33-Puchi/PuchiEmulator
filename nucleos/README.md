@@ -53,6 +53,7 @@ Mupen64Plus-Next (v0.32.0, Nintendo 64) dibuja con la tarjeta gráfica: GLideN64
 - Se compila con `--profiling-funcs` (nombres de las funciones, unos 250 KB) y el script marca el error original de un fallo (`Module.errorOriginal`), para que el registro diga en qué funciones del núcleo ha fallado.
 - El puente crea un contexto WebGL 2 en un `OffscreenCanvas` que la app deja en `specialHTMLTargets['!lienzo']` (`PF_GL` en `puente.c`): la imagen se queda en ese lienzo y la app la recoge con `transferToImageBitmap`. Los botones C son la palanca derecha (`pf_analogico`).
 - Dibujo en lotes (v0.118.0, `nucleos/n64/PuchiGlN64.h` y `.cpp`, y sus enganches en el parche): GLideN64 llama a OpenGL a través de `glsm.c` de libretro-common y, unas pocas funciones, por su nombre (`GLFunctions.cpp`). Con `PUCHI_GL_CAMBIAR`, esas llamadas van a las nuestras: las de estado apuntan lo que se quiere (`s_quiere`) y antes de cada dibujo se manda a la cola lo que cambia frente a lo que tiene el contexto (`s_tiene`); los vértices, los índices y los puntos de las texturas se copian a cuatro zonas de memoria; y `puchi_n64_lote`, en JavaScript, sube cada zona de una vez y da las órdenes seguidas. `UnbufferedDrawer` entrega sus dibujos con `puchi_gl_dibujar` (un VAO por forma de vértice; los rectángulos en tira pasan a dos triángulos para poder unirlos, y los dibujos seguidos sin cambios se unen). Las funciones que no se apuntan van con `PUCHI_DIRECTA`: ponen al día el contexto, vacían la cola y llaman a la de siempre. Las texturas se suben en la unidad 15, que GLideN64 no usa, para no mover las demás. `puchi_gl_poner(0)` antes de cargar el juego lo quita todo, para comparar, y `puchi_medida` da las cuentas.
+- Uniformes sin tabla (v0.119.0, en el parche): `glsm.c` recuerda el valor de cada uniforme en una tabla de 1.024 programas por 1.024 sitios para no repetir llamadas. La indexa con el número del programa, y Emscripten da a programas, texturas, sombreadores y búferes números de una sola cuenta que nunca se reutilizan: pasado el 1.024, escribía encima de otros datos del núcleo. Con Emscripten, cada `glUniform*` va directo (unas 5 llamadas más por campo en la escena de prueba) y se ahorran 84 MB. Se prueba cambiando `counter:1,` por un número alto en `n64.js`. De paso, `glClearBufferfv` y `glClearBufferfi`, que con OpenGL ES 3 no hacían nada, llaman a la función de verdad.
 - La escena de prueba (`scripts/n64_escena.py` y `n64_escena.s`, `tests/fixtures/prueba-escena.z64`) es propia y no lleva el programa del procesador gráfico de Nintendo: el RSP de alto nivel lo imita y solo mira su nombre.
 - Cada estado ocupa 16 MB y la memoria de partida (EEPROM, Controller Pak, SRAM y Flash), 290 KB.
 
@@ -480,6 +481,21 @@ por campo):
   porque los sitios a los que se volvía ya no lo son. `ps2_ajuste(43, 0)` las quita y 44 es el tope de llamadas, unas
   dentro de otras (40, y 24 más para lo de dentro de una interrupción). Dentro no se traduce código del EE: es lo que más
   pila gasta, y un hilo de Safari tiene 512 KB (`JSC_maxPerThreadStackUsage` en `jsc` lo imita; funciona con 320).
+
+Trozos de lo dibujado usados como textura (v0.119.0): si la textura no empieza donde un framebuffer, Play! no la reconoce y va
+por la memoria de la GS, con la lectura de la v0.60.0 (`glReadPixels`). En Safari esa lectura espera a que la tarjeta gráfica
+acabe todo lo pedido. Cuando es un rectángulo de páginas enteras de un framebuffer con el mismo ancho y formato (32 bits, o 24
+si la textura es de 24) y todas están dibujadas en él, `PuchiVentana` lo copia a una textura propia con un sombreador que deja
+los mismos valores que daba la memoria (el alfa, a la mitad). Hasta ocho por framebuffer (`m_puchiVentanas`); la copia vale
+hasta que se dibuja en alguna de sus páginas. Cuenta con la vuelta al final de la memoria: Beyond Good & Evil usa la dirección
+0x1C0 de un framebuffer que empieza en 0x3EC0. `ps2_ajuste(45, 0)` la quita y `reproducir_fotograma.mjs --sin-ventanas` compara.
+En las lecturas que quedan: sin `glGetError` (cuatro marcas en los datos dicen si se ha leído), sin el margen de una fila al
+apuntar lo que cubre un triángulo, con el final exacto de las texturas que caben en una página (`PuchiTamTextura`) y, en las
+descargas de la profundidad, solo las filas pedidas.
+
+Bases de los punteros en los bucles (v0.119.0): `EeTraductor.cpp` fija en la cabecera de cada bucle qué comprobación vale para
+cada registro. Si un camino que vuelve al bucle trae otra, `Corrige` la quita y se traduce otra vez. El caso «puntero copiado»
+de `casos.cjs` lo prueba.
 
 ## GameCube (v0.81.0)
 

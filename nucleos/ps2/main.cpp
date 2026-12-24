@@ -183,6 +183,7 @@ extern bool g_puchiEsperasDos;
 extern bool g_puchiPantallaDesplazada;
 extern bool g_puchiCopiaPropia;
 extern bool g_puchiBorrarProfundidad;
+extern bool g_puchiVentanas;
 // Imágenes que no se ven (v0.110.0, parche en Ee_SubSystem.cpp)
 extern std::atomic<uint32> g_puchiPaso;
 extern std::atomic<uint32> g_puchiImagenes;
@@ -238,6 +239,9 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 	if(clave == 33) g_puchiPaso = static_cast<uint32>(valor);
 	// Las texturas por su contenido (v0.114.0, PuchiTexturas.h): antes de la primera imagen
 	if(clave == 38) PuchiTexturas::g_activo = valor != 0;
+	// Trozos de lo dibujado usados como textura, copiados en la tarjeta gráfica (v0.119.0, parche en GSH_OpenGL), activado; en
+	// marcha
+	if(clave == 45) g_puchiVentanas = valor != 0;
 	// Los atajos de la v0.111.0, para comparar: 1, desempaquetado del VIF; 2, paquetes del GIF; 4, vértices de la GS
 	if(clave == 34)
 	{
@@ -1549,6 +1553,8 @@ extern std::atomic<uint32> g_puchiCopiasPropias;
 extern std::atomic<uint32> g_puchiPantalla[6];
 // v0.76.0: 16, borrados de la profundidad dibujando un color en ella que Play! no hacía. v0.77.0: 17, DBY de la pantalla. v0.78.0: 18, profundidad dibujada copiada a la memoria
 extern std::atomic<uint32> g_puchiProfundidadBorrada;
+extern std::atomic<uint32> g_puchiVentanasCopiadas;
+extern std::atomic<uint32> g_puchiVentanasUsadas;
 extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_dibujado(int cual)
 {
 	switch(cual)
@@ -1571,6 +1577,9 @@ extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_dibujado(int cual)
 	case 26: return PuchiTexturas::g_cuenta.subidas;
 	case 27: return PuchiTexturas::g_cuenta.cuantas;
 	case 28: return PuchiTexturas::g_cuenta.bytes / 1024;
+	// Trozos de lo dibujado usados como textura (v0.119.0): copias hechas y veces usados
+	case 29: return g_puchiVentanasCopiadas.load();
+	case 30: return g_puchiVentanasUsadas.load();
 	case 8: return g_puchiAlfaDestinoCopias.load();
 	case 7: return g_puchiProfundidadesCargadas.load();
 	case 6: return g_puchiDescargas.load();

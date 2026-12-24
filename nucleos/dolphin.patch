@@ -390,10 +390,10 @@ index f1453bc..a3d5491 100644
  // Private initialization functions
 diff --git a/Source/Core/Common/GL/GLExtensions/PuchiCola.cpp b/Source/Core/Common/GL/GLExtensions/PuchiCola.cpp
 new file mode 100644
-index 0000000..fff50f7
+index 0000000..c5b0337
 --- /dev/null
 +++ b/Source/Core/Common/GL/GLExtensions/PuchiCola.cpp
-@@ -0,0 +1,911 @@
+@@ -0,0 +1,914 @@
 +// PuchiEmulator (v0.95.3): órdenes de OpenGL en lotes (ver PuchiCola.h).
 +//
 +// Desde la v0.117.0, las funciones de estado solo apuntan lo que quiere Dolphin, y antes de cada dibujo va a la
@@ -1143,9 +1143,12 @@ index 0000000..fff50f7
 +  s_pedido = true;
 +}
 +
++// Antes de poner los parámetros de un dibujo: con margen para los enlaces de sus bloques, que también miran si hay
++// sitio. Si la cola se vaciara entre un bloque y otro, los primeros quedarían pisados (v0.119.0)
 +void Sitio()
 +{
-+  HacerSitio();
++  if (s_n + SITIO + 64 > CAPACIDAD)
++    VaciarCola();
 +}
 +
 +void Vaciar()

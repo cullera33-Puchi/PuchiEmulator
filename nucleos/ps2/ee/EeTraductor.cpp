@@ -1381,6 +1381,15 @@ namespace PuchiEe
 					if((d.g[r] & gK) && !igual) { d.g[r] = static_cast<u8>((d.g[r] & ~gK) | gL); cambia = true; }
 					if((d.g[r] & gW) && !w) { d.g[r] = static_cast<u8>((d.g[r] & ~(gW | gP)) | gL); cambia = true; }
 				}
+				//Y las bases de los punteros (v0.119.0): una que no traigan todos los caminos no vale
+				for(u32 r = 1; r < 32; r++)
+				{
+					if(!d.q[r]) continue;
+					bool igual = true;
+					for(auto& p : x.llegan) igual &= p->q[r] == d.q[r] && p->qd[r] == d.qd[r];
+					for(auto& p : x.vuelven) igual &= p->q[r] == d.q[r] && p->qd[r] == d.qd[r];
+					if(!igual) { d.q[r] = 0; cambia = true; }
+				}
 				if(!exacto) continue;
 				for(auto& p : x.llegan)
 				{

@@ -1,5 +1,29 @@
 # Cambios
 
+## 0.119.0 (24/12/2026)
+
+Revisión de las versiones v0.114.0 a v0.118.0 (dos revisiones independientes) y menos esperas a la tarjeta gráfica en PlayStation 2, séptima versión del plan de la noche del usuario.
+
+Nintendo 64:
+
+- Fallos en partidas largas, desde la v0.32.0. Cada textura, sombreador o búfer que crea el juego lleva un número nuevo, y a partir del 1.024 el núcleo escribía fuera de una tabla, encima de otros datos suyos: errores distintos cada vez o la app cerrada. Reproducido empezando la cuenta más arriba (fallaban 5 de 7 arranques) y corregido: ya no usa la tabla, que además ocupaba 84 MB. Prueba de navegador nueva.
+- Un borrado de color o de profundidad que GLideN64 pide de otra forma (`glClearBufferfv`) no hacía nada.
+- Los filtros de una textura puesta en dos unidades a la vez se apuntan en las dos.
+
+PlayStation 2:
+
+- Trozos de lo dibujado usados como textura, sin pasar por el procesador. Beyond Good & Evil y Prince of Persia dibujan una imagen pequeña dentro de otra más grande y la usan como textura. No empieza donde la grande, así que Play! no la reconocía y la app la traía de vuelta de la tarjeta gráfica y la volvía a subir en cada imagen: en Safari, esperar a que acabe todo lo pedido (9,9 ms por campo en el registro del usuario de Beyond Good & Evil, contando otra lectura que sigue). Ahora se copia dentro de la tarjeta gráfica (`PuchiVentana` en `GSH_OpenGL`), con el mismo resultado.
+- Lecturas que no hacían falta. Tales of the Abyss leía ocho trozos por imagen porque el dibujo se apuntaba una fila de más, justo donde empieza la memoria de la profundidad; además se escribían encima de ella y el desenfoque de las 32 primeras filas de la pantalla salía mal. Prince of Persia leía otro por el final de una textura pequeña. Y cada lectura esperaba tres veces a la tarjeta gráfica en lugar de una.
+- La profundidad que el juego descarga (Beyond Good & Evil, un cuarto de pantalla por imagen) se lee solo en esas filas.
+- Traductor del procesador principal (desde la v0.116.0): con dos bucles, uno dentro de otro, que se intercambian dos punteros, podía dar por buena la comprobación hecha para el otro puntero y escribir en otra parte. Con un programa propio que falla con la versión anterior; en Los Simpson: Hit & Run no llega a pasar.
+- Porciones sin salir (v0.116.0): si al avanzar la consola entraba otro hilo del juego parado en la misma instrucción, se podía seguir con los registros del primero. Ahora se compara también el hilo.
+- Comprobado con cinco capturas de tres juegos, con la copia nueva y sin ella (idénticas), y con un disco propio nuevo (`prueba-ps2-ventana.iso`). La memoria de los dos procesadores queda como con la v0.116.0 en los tres guardados de Los Simpson y es la misma que con Play! en las seis capturas de otros juegos.
+- «Rendimiento» lleva `ventanas` y `ventanasUsadas`, y `ps2_ajuste(45, 0)` quita la copia nueva para comparar.
+
+GameCube:
+
+- La cola de órdenes de dibujo deja un margen antes de llenarse: con ciertas combinaciones, la última orden podía pasarse del final.
+
 ## 0.118.0 (24/12/2026)
 
 Nintendo 64 con el dibujo en lotes, sexta versión del plan de la noche del usuario («nintendo 64 antes q psp»). Con una escena propia en 3D, de 1.117 llamadas a WebGL por campo a 218 y de 88 subidas a la tarjeta gráfica a 3, con la imagen idéntica punto por punto. En los registros del usuario, lo que frena a la Nintendo 64 en el iPhone es la tarjeta gráfica y no el núcleo: en Safari cada llamada cruza a otro proceso.

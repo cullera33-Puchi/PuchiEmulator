@@ -1598,6 +1598,34 @@ def _ps2_alfa_indice() -> bytes:
     return _ps2_ad(PS2_GIF[:10]) + _ps2_imagen(paleta, PS2_BLOQUE_TEXTURAS, 16, 16, 0x00, False) + _ps2_ad(zona + cuadrado, eop=True)
 
 
+# Un trozo de lo dibujado usado como textura (v0.119.0), como Beyond Good & Evil: pinta una zona aparte de 256 de ancho y usa
+# como textura de 128 x 64 lo que empieza en su sexta página (columna 64, fila 32). El cuadrado del centro son cuatro cuartos
+# verdes: en cada mitad, uno que solo sale verde si la textura es la de lo dibujado (debajo es rojo) y otro que solo lo es si
+# su alfa, 0x40, no pasa de 0x60 (la app guarda el alfa al doble). Entre la mitad de arriba y la de abajo, la zona se pinta al
+# revés: con la copia de antes, la de abajo saldría roja
+def _ps2_ventana() -> list:
+    verde, rojo = 0x8000FF00 | 0x3F800000 << 32, 0x800000FF | 0x3F800000 << 32
+    rojo_transparente = 0x400000FF | 0x3F800000 << 32
+    p = PS2_PAGINA_DIBUJADO
+    caja = lambda color, x0, y0, x1, y1: [(0x01, color), (0x05, y0 << 4 << 16 | x0 << 4), (0x05, y1 << 4 << 16 | x1 << 4)]
+    tex0 = (p + 5) * 32 | 4 << 14 | 7 << 26 | 6 << 30 | 1 << 34 | 1 << 35   # 256 de ancho, 32 bits, 128 x 64, calco
+    def zona(izquierda: int, derecha: int) -> list:
+        return [
+            (0x4C, p | 4 << 16), (0x40, 255 << 16 | (95 << 16) << 32), (0x47, 0x30000), (0x00, 6),   # FRAME_1, SCISSOR_1, TEST_1 y PRIM
+            *caja(0x80FF0000 | 0x3F800000 << 32, 0, 0, 256, 96), *caja(izquierda, 64, 32, 128, 96), *caja(derecha, 128, 32, 192, 96),
+            PS2_GIF[0], PS2_GIF[3],
+        ]
+    def mitad(y: int, izquierda: int, derecha: int) -> list:
+        return [
+            *caja(izquierda, 240, y, 320, y + 80), *caja(derecha, 320, y, 400, y + 80),
+            (0x47, 0x30000 | 1 | 5 << 1 | 0x60 << 4),      # TEST_1: solo con el alfa de 0x60 o más
+            (0x06, tex0), (0x00, 6 | 1 << 4 | 1 << 8), (0x01, 0x80808080 | 0x3F800000 << 32),
+            (0x03, 0), (0x05, y << 4 << 16 | 240 << 4), (0x03, 128 << 4 | 64 << 4 << 16), (0x05, (y + 80) << 4 << 16 | 400 << 4),
+        ]
+    return PS2_GIF[:10] + zona(verde, rojo_transparente) + mitad(144, rojo, verde) + zona(rojo_transparente, verde) + \
+        mitad(224, verde, rojo) + [(0x47, 0x30000)]
+
+
 # Texturas distintas en el mismo sitio de la memoria de la GS (v0.114.0), como Los Simpson: Hit & Run: el juego sube cada
 # una encima de la anterior justo antes de dibujar con ella, y en cada imagen otra vez las mismas. El cuadrado del centro
 # son 16 franjas de 10 filas. Arriba, ocho con cuatro texturas verdes que se repiten y, entre una y otra, una roja que se
@@ -1642,7 +1670,7 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
             lote: bool = False, recorte: bool = False, llamadas: bool = False, banderas: bool = False,
             cuelgue: bool = False, profundidad: bool | str = False, alfa_destino: bool = False, en_linea: int = 0,
             espera_dos: bool = False, pantalla: bool | str = False, alfa_indice: bool = False, sin_esperar: bool = False,
-            mismo_sitio: bool = False) -> bytes:
+            mismo_sitio: bool = False, ventana: bool = False) -> bytes:
     # Con carga, el TEST_1 vuelve a su valor antes del cuadrado verde (el último sprite deja la prueba de alfa)
     if pantalla:
         gif = _ps2_pantalla()
@@ -1650,6 +1678,8 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
         gif = _ps2_recorte()
     elif dibujado:
         gif = _ps2_dibujado()
+    elif ventana:
+        gif = _ps2_ventana()
     elif texturas:
         # El cuadrado verde vuelve a ser un sprite sin textura
         gif = PS2_GIF[:10] + _ps2_texturizados(texturas) + [(0x00, 6)] + PS2_GIF[10:]
@@ -1753,12 +1783,12 @@ def ps2_iso(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
             lote: bool = False, recorte: bool = False, llamadas: bool = False, banderas: bool = False,
             cuelgue: bool = False, profundidad: bool | str = False, alfa_destino: bool = False, en_linea: int = 0,
             espera_dos: bool = False, pantalla: bool | str = False, alfa_indice: bool = False, sin_esperar: bool = False,
-            mismo_sitio: bool = False) -> bytes:
+            mismo_sitio: bool = False, ventana: bool = False) -> bytes:
     """DVD en ISO 9660 (sectores de 2 KB) con SYSTEM.CNF y el programa en la raíz. Con dibujos, el de la
     prueba de carga (v0.58.0); con texturas, el de los lotes con textura (v0.58.2); con código, el que se
     reescribe a sí mismo (v0.58.3)."""
     elf = ps2_elf(dibujos, texturas, codigo, redondeo, dibujado, lote, recorte, llamadas, banderas, cuelgue,
-                  profundidad, alfa_destino, en_linea, espera_dos, pantalla, alfa_indice, sin_esperar, mismo_sitio)
+                  profundidad, alfa_destino, en_linea, espera_dos, pantalla, alfa_indice, sin_esperar, mismo_sitio, ventana)
     cnf = b'BOOT2 = cdrom0:\\SLUS_000.01;1\r\nVER = 1.00\r\nVMODE = NTSC\r\n'
     RAIZ, CNF, ELF = 20, 21, 22
     total = ELF + (len(elf) + 2047) // 2048 + 8
@@ -1866,6 +1896,8 @@ def main() -> None:
     (SALIDA / 'prueba-ps2-redondeo-vu.iso').write_bytes(ps2_iso(redondeo='vu'))
     # Lo dibujado usado como textura con otro ancho, como las sombras y los efectos de muchos juegos (v0.60.0)
     (SALIDA / 'prueba-ps2-dibujado.iso').write_bytes(ps2_iso(dibujado=True))
+    # Un trozo de lo dibujado usado como textura, copiado dentro de la tarjeta gráfica (v0.119.0)
+    (SALIDA / 'prueba-ps2-ventana.iso').write_bytes(ps2_iso(ventana=True))
     # Recorte de una textura que es lo dibujado, sin truncar el límite (v0.63.0)
     (SALIDA / 'prueba-ps2-recorte.iso').write_bytes(ps2_iso(recorte=True))
     # Llamadas al sistema seguidas, sin volver al bucle de Play! (v0.64.0)

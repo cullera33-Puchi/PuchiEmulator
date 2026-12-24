@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.119.0",
+    "fecha": "24/12/2026",
+    "cambios": [
+      "Nintendo 64: corregido un fallo que podía cerrar el juego o la app en partidas largas.",
+      "PlayStation 2: Beyond Good & Evil, Prince of Persia y Tales of the Abyss esperan menos a la tarjeta gráfica en cada imagen y deberían ir más fluidos.",
+      "PlayStation 2: el desenfoque de lejos de Tales of the Abyss ya sale bien también en la parte de arriba de la pantalla.",
+      "Revisadas las cinco últimas versiones, con otros fallos corregidos en PlayStation 2 y GameCube."
+    ]
+  },
+  {
     "version": "0.118.0",
     "fecha": "24/12/2026",
     "cambios": [

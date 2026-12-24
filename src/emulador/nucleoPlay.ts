@@ -250,6 +250,8 @@ export class NucleoPlay implements NucleoMotor {
   private alfaDestinoAntes = 0
   private desplazadasAntes = 0
   private copiasPropiasAntes = 0
+  private ventanasAntes = 0
+  private ventanasUsadasAntes = 0
   private borradasAntes = 0
   private usLotesAntes = 0
   private lotesIopAntes = 0
@@ -719,6 +721,9 @@ export class NucleoPlay implements NucleoMotor {
     // propia imagen, con una copia (v0.76.0, Beyond Good & Evil). La pantalla: FBP, ancho, formato, alto, filas desplazadas y DBY (v0.77.0)
     const desplazadas = (this.m._ps2_dibujado?.(9) ?? 0) >>> 0
     const copiasPropias = (this.m._ps2_dibujado?.(10) ?? 0) >>> 0
+    // Trozos de lo dibujado usados como textura, sin pasar por el procesador: copias y veces (v0.119.0)
+    const ventanas = (this.m._ps2_dibujado?.(29) ?? 0) >>> 0
+    const ventanasUsadas = (this.m._ps2_dibujado?.(30) ?? 0) >>> 0
     const pantalla = [11, 12, 13, 14, 15, 17].map((i) => (this.m._ps2_dibujado?.(i) ?? 0) >>> 0)
     // Borrados de la profundidad pintando un color en ella con mezcla o sombreado (v0.76.0, Beyond Good & Evil)
     const borradas = (this.m._ps2_dibujado?.(16) ?? 0) >>> 0
@@ -742,6 +747,9 @@ export class NucleoPlay implements NucleoMotor {
       ...(alfaDestino !== this.alfaDestinoAntes ? { alfaDestino: (alfaDestino - this.alfaDestinoAntes) >>> 0 } : {}),
       ...(desplazadas !== this.desplazadasAntes ? { pantallaDesplazada: (desplazadas - this.desplazadasAntes) >>> 0 } : {}),
       ...(copiasPropias !== this.copiasPropiasAntes ? { copiasPropias: (copiasPropias - this.copiasPropiasAntes) >>> 0 } : {}),
+      ...(ventanasUsadas !== this.ventanasUsadasAntes
+        ? { ventanas: (ventanas - this.ventanasAntes) >>> 0, ventanasUsadas: (ventanasUsadas - this.ventanasUsadasAntes) >>> 0 }
+        : {}),
       ...(borradas !== this.borradasAntes ? { profundidadBorrada: (borradas - this.borradasAntes) >>> 0 } : {}),
       ...(leidas !== this.profundidadesLeidasAntes ? { profundidadLeida: (leidas - this.profundidadesLeidasAntes) >>> 0 } : {}),
       ...(this.m._ps2_dibujado ? { pantalla: pantalla.join(',') } : {}),
@@ -750,6 +758,8 @@ export class NucleoPlay implements NucleoMotor {
     this.profundidadesLeidasAntes = leidas
     this.desplazadasAntes = desplazadas
     this.copiasPropiasAntes = copiasPropias
+    this.ventanasAntes = ventanas
+    this.ventanasUsadasAntes = ventanasUsadas
     this.alfaDestinoAntes = alfaDestino
     this.descargasAntes = descargas
     this.profundidadesAntes = profundidades

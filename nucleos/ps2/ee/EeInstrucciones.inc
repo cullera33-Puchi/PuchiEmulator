@@ -760,7 +760,16 @@
 				{
 					const u32 r = rt ? rt : rs;
 					if(EsW(r)) Mueve(rd, r);
-					else { LeeW(r); EscW(rd); }
+					else
+					{
+						//La base de su puntero también pasa: si solo pasara con el registro de 32 bits, lo que un bucle da por
+						//sabido en la primera pasada no valdría en la última (v0.119.0)
+						const u32 q = r < 32 ? s.q[r] : 0;
+						const s32 d = r < 32 ? s.qd[r] : 0;
+						LeeW(r);
+						EscW(rd);
+						PasaQ(rd, q, d);
+					}
 					break;
 				}
 				PorW(rd, rs, rt, W_SUMA);
