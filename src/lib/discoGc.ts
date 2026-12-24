@@ -352,11 +352,24 @@ export function soloUnHiloGc(serie?: string | null): boolean {
  * De esos, los que se han comprobado con el dibujo en otro hilo y en orden: lo llevan activado (v0.95.1) y, desde
  * la v0.95.2, sin esperar al dibujo: se ha visto que no tocan lo que el dibujo lee hasta la imagen siguiente
  */
-const EN_ORDEN_PROBADOS_GC = new Set(['GFZ'])
+const LIBRES_PROBADOS_GC = new Set(['GFZ'])
+/**
+ * Lo mismo, pero esperando al dibujo (v0.123.0): los comprobados que Dolphin sí juega con dos hilos y que van mejor así que
+ * con los suyos, porque la imagen sale igual que con uno. Mario Golf y Mario Power Tennis. Sin esperar no valen: cambian
+ * sus texturas mientras se dibuja
+ */
+const EN_ORDEN_PROBADOS_GC = new Set(['GFT', 'GOM'])
+
+const juegoDe = (serie?: string | null) => (serie ?? '').slice(0, 3).toUpperCase()
+
+/** Si el juego tiene el ajuste «Dibujar en otro hilo» y no el de los dos hilos de Dolphin */
+export function conDibujoAparteGc(serie?: string | null): boolean {
+  return soloUnHiloGc(serie) || EN_ORDEN_PROBADOS_GC.has(juegoDe(serie))
+}
 
 /** Si el juego dibuja en otro hilo con las órdenes en orden: lo elegido o, sin elegir, solo en los probados */
 export function dibujoAparteGc(serie: string | null | undefined, elegido: boolean | undefined): boolean {
-  return soloUnHiloGc(serie) && (elegido ?? EN_ORDEN_PROBADOS_GC.has((serie ?? '').slice(0, 3).toUpperCase()))
+  return conDibujoAparteGc(serie) && (elegido ?? (LIBRES_PROBADOS_GC.has(juegoDe(serie)) || EN_ORDEN_PROBADOS_GC.has(juegoDe(serie))))
 }
 
 /**
@@ -366,6 +379,6 @@ export function dibujoAparteGc(serie: string | null | undefined, elegido: boolea
  * con el dibujo como mucho una imagen por detrás (solo los comprobados); y «no», todo en uno
  */
 export function hilosGc(serie: string | null | undefined, c: { dosHilosGc?: boolean; dibujoAparteGc?: boolean }): 'no' | 'si' | 'orden' | 'libre' {
-  if (soloUnHiloGc(serie)) return !dibujoAparteGc(serie, c.dibujoAparteGc) ? 'no' : dibujoAparteGc(serie, undefined) ? 'libre' : 'orden'
+  if (conDibujoAparteGc(serie)) return !dibujoAparteGc(serie, c.dibujoAparteGc) ? 'no' : LIBRES_PROBADOS_GC.has(juegoDe(serie)) ? 'libre' : 'orden'
   return c.dosHilosGc === true ? 'si' : 'no'
 }

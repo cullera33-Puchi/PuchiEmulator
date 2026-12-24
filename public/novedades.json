@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.123.0",
+    "fecha": "24/12/2026",
+    "cambios": [
+      "GameCube: Mario Golf y Mario Power Tennis dibujan a la vez que trabaja el procesador, como F-Zero GX. Deberían ir más sueltos.",
+      "GameCube: si un juego a 60 imágenes por segundo no llega a su velocidad, la app dibuja 30 y el juego sigue a su ritmo, con el sonido normal. Antes iba a cámara lenta.",
+      "Los juegos que ya van a su velocidad, como F-Zero GX, siguen a 60.",
+      "Las dos cosas se pueden quitar en cada juego: Menú, Pantalla, «Dibujar en otro hilo» y «Menos imágenes si no llega»."
+    ]
+  },
+  {
     "version": "0.122.0",
     "fecha": "24/12/2026",
     "cambios": [

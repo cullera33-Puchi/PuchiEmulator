@@ -29,7 +29,7 @@ import { conLibCrypt } from '../lib/libcrypt'
 import { limiteTapaPx } from '../lib/tapa'
 import { mantenerEncendida, teleDe } from '../lib/tele'
 import { ficherosDelDisco, listaDeDiscos, nombreSbiPbp, tieneSbi } from '../lib/discos'
-import { ErrorDiscoGc, extraerCodigo, soloUnHiloGc } from '../lib/discoGc'
+import { conDibujoAparteGc, ErrorDiscoGc, extraerCodigo } from '../lib/discoGc'
 import { duracion } from '../lib/estadisticas'
 import { enviarTexto, registrar, textoRegistro } from '../lib/registro'
 import { cambioDePlano, juegoAbierto, juegoCerrado } from '../lib/cierreApp'
@@ -927,7 +927,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
     // GameCube con dos hilos (v0.81.15): Dolphin graba lo que lee el hilo de dibujo mientras el procesador
     // sigue, y la grabación puede salir mal aunque el juego se vea bien (la de Eternal Darkness salía con basura).
     // Con el dibujo aparte y en orden (F-Zero GX, v0.95.1), lo que se lee no cambia: sale bien
-    const dosHilos = sistema === 'gc' && s.hilosNucleo > 1 && !soloUnHiloGc(abiertoCon.current?.serie) ? '; con dos hilos puede salir mal, mejor sin ellos' : ''
+    const dosHilos = sistema === 'gc' && s.hilosNucleo > 1 && !conDibujoAparteGc(abiertoCon.current?.serie) ? '; con dos hilos puede salir mal, mejor sin ellos' : ''
     // Con un toque: la hoja de compartir del iPhone lo pide
     const ofrecer = () =>
       avisar(`Fotograma capturado (${tamano(tam)}${partes}${dosHilos})`, {

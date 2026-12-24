@@ -1,6 +1,6 @@
 import { unzipSync, zlibSync } from 'fflate'
 import { describe, expect, it } from 'vitest'
-import { abrirLectorGc, dibujoAparteGc, ErrorDiscoGc, extraerCodigo, hilosGc, listaDeFicheros, MAGIA_GC, MAGIA_WII, nombreDeCabecera, reconocerDiscoGc, tamDol } from './discoGc'
+import { abrirLectorGc, conDibujoAparteGc, dibujoAparteGc, ErrorDiscoGc, extraerCodigo, hilosGc, listaDeFicheros, MAGIA_GC, MAGIA_WII, nombreDeCabecera, reconocerDiscoGc, tamDol } from './discoGc'
 import { agruparDiscos, nombreDeDiscoGc, seLeeEntero } from './discos'
 
 const fichero = (nombre: string, datos: Uint8Array) => new File([datos as BlobPart], nombre)
@@ -286,6 +286,11 @@ describe('los hilos de Dolphin en cada juego (v0.95.1)', () => {
   })
   it('el resto, con «Dos hilos» o con uno', () => {
     expect(hilosGc('GZ2E01', {})).toBe('no')
+    // Los de dos hilos comprobados (v0.123.0): en orden, esperando al dibujo; su ajuste es el otro
+    expect(hilosGc('GFTP01', {})).toBe('orden')
+    expect(hilosGc('GOME01', { dosHilosGc: true })).toBe('orden')
+    expect(hilosGc('GOME01', { dibujoAparteGc: false, dosHilosGc: true })).toBe('no')
+    expect([conDibujoAparteGc('GFTP01'), conDibujoAparteGc('GZ2E01'), conDibujoAparteGc(undefined)]).toEqual([true, false, false])
     expect(hilosGc('GZ2E01', { dosHilosGc: true })).toBe('si')
     expect(hilosGc('GZ2E01', { dibujoAparteGc: true })).toBe('no')
     expect(hilosGc(undefined, {})).toBe('no')

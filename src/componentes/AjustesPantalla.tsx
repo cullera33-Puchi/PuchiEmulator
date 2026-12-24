@@ -11,7 +11,7 @@ import type { Sistema } from '../lib/sistemas'
 import { esLibro, type Pantallas3ds, type PantallasDS } from '../emulador/pantallasDS'
 import { Check } from 'lucide-react'
 import { Interruptor, Segmentado } from './Interfaz'
-import { dibujoAparteGc, soloUnHiloGc } from '../lib/discoGc'
+import { conDibujoAparteGc, dibujoAparteGc } from '../lib/discoGc'
 
 /** Disposiciones de DS, con una línea que explica cada una. */
 const OPCIONES_DS: ['apiladas' | 'lado' | 'libro' | 'grande' | 'una', string, string][] = [
@@ -311,7 +311,17 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
               </span>
             </div>
             <div className="separador" />
-            {soloUnHiloGc(juego?.serie) ? (
+            <div className="fila flex-col items-stretch gap-1 py-3">
+              <div className="flex items-center justify-between">
+                <span>{juego ? 'Menos imágenes si no llega' : 'GameCube: menos imágenes si no llega'}</span>
+                <Interruptor etiqueta="Menos imágenes si no llega" activo={a.imagenesGc !== false} alCambiar={(v) => cambiar({ imagenesGc: v })} />
+              </div>
+              <span className="texto-13 text-zinc-500">
+                Si el iPhone no puede con un juego a 60 imágenes por segundo, dibuja 30 y el juego sigue a su velocidad. Sin esto, va a cámara lenta.
+              </span>
+            </div>
+            <div className="separador" />
+            {conDibujoAparteGc(juego?.serie) ? (
               <div className="fila flex-col items-stretch gap-1 py-3">
                 <div className="flex items-center justify-between">
                   <span>Dibujar en otro hilo</span>

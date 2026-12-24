@@ -112,6 +112,11 @@ export interface Ajustes {
    * se dibuja (unas imágenes). Sin ello, el juego espera a la tarjeta gráfica. Al volver a abrir el juego
    */
   sombreadoresGc: boolean
+  /**
+   * GameCube (v0.123.0): si un juego a 60 imágenes por segundo no llega a su velocidad, la app dibuja una de cada dos
+   * (src/emulador/saltarSiNoLlega.ts). Sin ello, va a cámara lenta. Al volver a abrir el juego
+   */
+  imagenesGc: boolean
   /** Dibujo de Nintendo 64 (v0.51.1): rápido (sin la emulación del framebuffer) o completo. Al volver a abrir el juego */
   dibujoN64: DibujoN64
   /**
@@ -320,6 +325,7 @@ export const POR_DEFECTO: Ajustes = {
   traductorVita: true,
   dosHilosGc: false,
   sombreadoresGc: true,
+  imagenesGc: true,
   dibujoN64: 'completo',
   migradoDibujo: true,
   redondeoPs2: true,

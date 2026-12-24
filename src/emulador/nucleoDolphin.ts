@@ -19,6 +19,7 @@ import type { NombreNucleo } from '../lib/sistemas'
 import type { FicheroSombreadores, NucleoMotor } from './nucleo'
 import { prepararNucleo } from './nucleo'
 import { puedeDosHilos } from './nucleoPlay'
+import { SaltarSiNoLlega } from './saltarSiNoLlega'
 import { palancaGc, RECORRIDO_C_GC, type CalibradoGc } from '../lib/palancaGc'
 import type { InfoTraductor, ModuloConTraductor, Traductor } from './traductorGc'
 import { activarTraductor, adoptarTextoDeRam, cargarTraductor, compararDol, dolEnRam, dolReconocible, leerCalientes, leerInvalidos, leerMedidasTr, medidaTraductor, revisarModulos, MEDIDA_TR, MUESTREO_HW, TABLA_CALIENTE, textoCalientes, tramosDistintos, type Tramo } from './traductorGc'
@@ -91,6 +92,8 @@ const CARPETA_TARJETA = '/tarjeta'
 const RUTA_TARJETA = '/tarjeta/A.raw'
 /** Un campo que tarda más que esto se cuenta como parón (dos fotogramas de 60 Hz) */
 const MS_PARON = 33
+/** Más tiempo entre dos campos es una pausa y no cuenta para la velocidad */
+const MS_PAUSA = 100
 /** El código traducido: se mira si el ejecutable ya está en la memoria cada tantos campos, y hasta cuándo */
 const CAMPOS_ENTRE_INTENTOS_TR = 30
 /**
@@ -425,6 +428,7 @@ export class NucleoDolphin implements NucleoMotor {
     m.puchiPaso = (que, a, b, hora) => n.pasoArranque(que, a, b, hora)
     if (opciones['gc-palanca'] === 'fzero') n.calibrado = 'fzero'
     n.libre = libre
+    n.saltarSolo = opciones['gc-imagenes'] === 'todas' ? null : new SaltarSiNoLlega()
     n.sinModulos = opciones['gc-modulos'] === 'no'
     n.modulosPorCierre = n.sinModulos
     n.trAparte = opciones['gc-tr-aparte'] !== 'no' && typeof Worker !== 'undefined'
@@ -489,6 +493,7 @@ export class NucleoDolphin implements NucleoMotor {
     this.msCampos += ms
     this.camposMedidos++
     ++this.camposTotales
+    if (this.saltarSolo) this.vigilarVelocidad(ms)
     if (this.hilos === 2 && this.dosActivo === null) this.dosActivo = this.m._gc_medida(MEDIDA.dosHilos) === 1
     if (this.infoTr && this.campoCarga === 0 && this.m._gc_medida(MEDIDA.discoKb) > 0) this.campoCarga = this.camposTotales
     const enCarga = this.campoCarga > 0 && this.camposTotales - this.campoCarga <= CAMPOS_RASTRO_CARGA && (this.camposTotales - this.campoCarga) % CADA_RASTRO_CARGA === 0
@@ -800,7 +805,43 @@ export class NucleoDolphin implements NucleoMotor {
 
   /** Ahorrar batería (v0.122.0): en un juego a 60 imágenes por segundo, Dolphin dibuja una de cada dos */
   ponerAhorro(activo: boolean): void {
-    this.m._gc_ajuste(18, activo ? 1 : 0)
+    this.ahorroPedido = activo
+    this.aplicarAhorro()
+  }
+
+  private ahorroPedido = false
+  /** Lo mismo, si el juego no llega a su velocidad (v0.123.0) */
+  private saltarSolo: SaltarSiNoLlega | null = null
+  private tandaCampos = { campos: 0, ms: 0, reloj: 0, antes: [0, 0, 0, 0] }
+  private finCampo = 0
+
+  private aplicarAhorro(): void {
+    this.m._gc_ajuste(18, this.ahorroPedido || this.saltarSolo?.activo ? 1 : 0)
+  }
+
+  private vigilarVelocidad(ms: number): void {
+    const t = this.tandaCampos
+    t.ms += ms
+    // El tiempo de verdad, sin las pausas
+    const fin = performance.now()
+    t.reloj += Math.min(fin - this.finCampo, ms + MS_PAUSA)
+    this.finCampo = fin
+    if (++t.campos < 2 * this.hz) return
+    const ahora = [MEDIDA.msEsperaGpu, MEDIDA.msGpu, MEDIDA.msGpuHilo, MEDIDA.saltadas].map((i) => this.m._gc_medida(i) || 0)
+    const [espera, gpu, gpuHilo, saltadas] = ahora.map((v, k) => (v - t.antes[k]) / t.campos)
+    const campo = 1000 / this.hz
+    const tardado = t.ms / t.campos
+    // Dibujándolas todas, tantas veces más dibujo como imágenes dibujadas faltan: 2 si se salta la mitad. Con dos hilos va a la
+    // vez que el procesador, que lo espera; con uno, detrás
+    const mas = 1 / (1 - Math.min(saltadas, 0.6))
+    const entero = this.imagenAparte ? Math.max(tardado + espera * (mas - 1), gpuHilo * mas) : tardado + gpu * (mas - 1)
+    const velocidad = (t.campos * campo) / t.reloj
+    const primera = !t.antes[1]
+    this.tandaCampos = { campos: 0, ms: 0, reloj: 0, antes: ahora }
+    // La primera lleva el arranque
+    if (primera || this.ahorroPedido) return
+    const antes = this.saltarSolo!.activo
+    if (this.saltarSolo!.tanda({ carga: tardado / campo, cargaEntera: entero / campo, saltadas, velocidad }) !== antes) this.aplicarAhorro()
   }
 
   /** Gatillos analógicos de un mando físico, de 0 a 1 */
@@ -988,6 +1029,7 @@ export class NucleoDolphin implements NucleoMotor {
     const [saltadas, sueltas, rematadas] = ahorro.map((v, i) => v - (this.ahorroAntes[i] ?? 0))
     this.ahorroAntes = ahorro
     if (saltadas) Object.assign(r, { imagenesSinDibujar: redondeo(saltadas / f, 2), ...(sueltas ? { copiasSueltas: sueltas } : {}), ...(rematadas ? { rematadas } : {}) })
+    if (this.saltarSolo?.activo) r.menosImagenes = 1
     // Por qué se han dibujado las demás: copias nuevas, no va a 60, una consulta del juego u otra cosa
     const motivos = [0, 1, 2, 3].map((k) => this.m._gc_medida(MEDIDA.sinAhorro + k) || 0)
     if (motivos.some((v, i) => v !== (this.motivosAntes[i] ?? 0))) r.ahorroNo = motivos.map((v, i) => v - (this.motivosAntes[i] ?? 0)).join('/')

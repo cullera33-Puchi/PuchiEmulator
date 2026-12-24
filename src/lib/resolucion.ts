@@ -132,15 +132,16 @@ export function factorGc(v: ResolucionGc | string | undefined): ResolucionGc {
 
 /**
  * Opciones del adaptador de Dolphin (`NucleoDolphin.cargar`): la resolución, el código traducido, los dos hilos,
- * los sombreadores sin parar el juego (v0.81.17) y cómo lee el juego la palanca (`calibradoGc`, v0.95.3). Los hilos
+ * los sombreadores sin parar el juego (v0.81.17), menos imágenes si el juego no llega (v0.123.0) y cómo lee el juego la palanca (`calibradoGc`, v0.95.3). Los hilos
  * y la palanca dependen del juego, por su código (`hilosGc`)
  */
-export function opcionesGc(c: { resolucionGc?: ResolucionGc | string; traductorGc?: boolean; dosHilosGc?: boolean; dibujoAparteGc?: boolean; sombreadoresGc?: boolean }, serie?: string | null): Record<string, string> {
+export function opcionesGc(c: { resolucionGc?: ResolucionGc | string; traductorGc?: boolean; dosHilosGc?: boolean; dibujoAparteGc?: boolean; sombreadoresGc?: boolean; imagenesGc?: boolean }, serie?: string | null): Record<string, string> {
   return {
     'gc-resolucion': factorGc(c.resolucionGc),
     'gc-traductor': c.traductorGc === false ? 'no' : 'si',
     'gc-hilos': hilosGc(serie, c),
     'gc-sombreadores': c.sombreadoresGc === false ? 'no' : 'si',
+    'gc-imagenes': c.imagenesGc === false ? 'todas' : 'auto',
     'gc-palanca': calibradoGc(serie),
   }
 }

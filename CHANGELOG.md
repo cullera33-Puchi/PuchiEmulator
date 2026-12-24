@@ -1,5 +1,34 @@
 # Cambios
 
+## 0.123.0 (24/12/2026)
+
+GameCube: Mario Golf y Mario Power Tennis dibujan en otro hilo y, si un juego no llega a su velocidad, la mitad de imágenes en lugar de cámara lenta. Undécima versión del plan de la noche del usuario.
+
+Dibujo en otro hilo, como F-Zero GX, en Mario Golf y Mario Power Tennis:
+
+- El procesador de la consola sigue mientras se dibuja, y los dos trabajos dejan de sumarse. Interruptor por juego en Pantalla, «Dibujar en otro hilo», activado.
+- Mario Golf se quedaba parado en ese modo, en la segunda imagen. El juego pone un punto de parada en la tubería de órdenes y espera el aviso de que se ha llegado; Dolphin deja ese aviso al hilo de dibujo, que en su modo determinista no lo manda, y desde el primero ya no salía ninguno. Ahora lo manda el procesador, que es quien repasa las órdenes en este modo. También vale para el aviso de tubería llena, que F-Zero GX tampoco recibía.
+- La imagen es idéntica a la de siempre en 130 imágenes de cada uno, con los guardados del usuario, y también en los de Burnout y Eternal Darkness, que siguen en un hilo.
+
+Menos imágenes si no llega. Un juego a 60 imágenes por segundo que pide más de lo que da el iPhone iba a cámara lenta y con el sonido estirado. Ahora, si pasan unos cuatro segundos sin llegar, Dolphin deja de dibujar una de cada dos, como con «Ahorrar batería» (v0.122.0): el juego sigue a su velocidad, con 30 imágenes. Cuando vuelve a sobrar tiempo, otra vez todas.
+
+- Un parón suelto, una carga del disco o el arranque no lo activan. Para volver a dibujarlas todas tiene que sobrar tiempo contando el dibujo de las que faltan y lo que el procesador lo espera; si aun así no llega, la siguiente vez espera el doble, para no ir cambiando.
+- También cuenta un juego que va justo y pierde campos por lo que se hace fuera de la consola, como sacar la imagen o el sonido.
+- Una pantalla de carga o un menú quieto no lo quitan. A un juego que ya va a su velocidad (F-Zero GX) no le cambia nada, y en los de 30 imágenes no hay ninguna que saltar.
+- Interruptor por juego en Pantalla, «Menos imágenes si no llega», activado. «Rendimiento» lleva `menosImagenes` cuando está actuando.
+
+Revisión independiente antes de publicar, con diez hallazgos en lo de estas dos versiones (el salto de imágenes y el dibujo en orden), nueve corregidos. Además de cuándo se activa y se quita:
+
+- Al rehacer una imagen saltada, los registros y las paletas vuelven a ser los del momento: antes se quedaban con lo que hubiera en la memoria al releerla.
+- Una imagen con más órdenes de las que se guardan (8 MB) se dibuja, en lugar de seguir a medias sobre la anterior.
+- Un estado guardado en mitad de una imagen saltada la lleva entera.
+- Los estados guardados desde la v0.95.1 podían llevar puesto un aviso pendiente de la tubería que ya no se atendía nunca. Al cargarlos, se quita.
+- Con el dibujo en otro hilo, el aviso del punto de parada espera a que esté dibujado lo anterior, porque el juego puede volver a usar esa memoria.
+
+El código traducido de GameCube se ha comparado con el intérprete de Dolphin en 300 campos de Mario Golf, Mario Power Tennis, Burnout y Eternal Darkness: las mismas imágenes.
+
+Pruebas unitarias y de navegador. Sin probar en el iPhone.
+
 ## 0.122.0 (24/12/2026)
 
 «Ahorrar batería» de verdad en GameCube y PlayStation 2, y dos fallos de PSP corregidos, décima versión del plan de la noche del usuario.

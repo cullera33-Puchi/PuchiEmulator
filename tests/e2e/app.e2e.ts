@@ -3974,8 +3974,9 @@ test('PlayStation en alta resolución: si la imagen se queda en negro, se rehace
   // Y si no vuelve, el juego se reabre donde estaba con el dibujo de siempre
   await enElMotor('WebGL2RenderingContext.prototype.drawArrays = function () {}')
   await expect(page.getByText(/el juego sigue con el dibujo de siempre/)).toBeVisible({ timeout: 30_000 })
-  // El hilo es el mismo y el dibujo de siempre también puede usar WebGL para llevar la imagen a la pantalla
-  await enElMotor('WebGL2RenderingContext.prototype.drawArrays = self.dibujar')
+  // El dibujo de siempre también puede usar WebGL para llevar la imagen a la pantalla. El hilo se termina al reabrir el juego
+  // (v0.108.0): puede hacerlo justo mientras se le pide esto, y el nuevo ya viene bien
+  await enElMotor('WebGL2RenderingContext.prototype.drawArrays = self.dibujar').catch(() => {})
   await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
   await expect.poll(claros, { timeout: 15_000 }).toBeGreaterThan(50)
   const abierto = await page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Juego abierto').pop()?.x ?? '')
@@ -7239,6 +7240,20 @@ test('GameCube: con «Ahorrar batería» se dibuja una de cada dos imágenes, si
   await expect.poll(verdes, { timeout: 60_000 }).toEqual(Array(8).fill('verde'))
   const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
   expect(registro).not.toContain('El emulador ha fallado')
+})
+
+test('GameCube: un juego a 60 que no llega a su velocidad dibuja la mitad de imágenes (v0.123.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(150_000)
+  await page.goto('/')
+  // El de las copias: 60 imágenes por segundo y, sin tarjeta gráfica, este navegador no llega
+  await selector(page).setInputFiles(rom('prueba-gc-carga.iso'))
+  await expect(page.getByText('Juego añadido a GameCube')).toBeVisible({ timeout: 20_000 })
+  await entrar(page, 'GameCube')
+  await page.getByRole('button', { name: /^prueba-gc-carga, GameCube/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 90_000 })
+  const detalle = async () => (await deRegistro(page, 'Rendimiento')).map((r) => r.detalle ?? {}).filter((d) => d.menosImagenes === 1 && d.imagenesSinDibujar > 0.2).length
+  await expect.poll(detalle, { timeout: 100_000 }).toBeGreaterThan(0)
 })
 
 test('GameCube: un juego que cambia su propio código al arrancar también se traduce, con el código de la memoria (v0.81.16)', async ({ page, browserName }) => {
