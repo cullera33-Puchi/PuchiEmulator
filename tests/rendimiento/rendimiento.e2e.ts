@@ -17,7 +17,7 @@ const CASOS: { nucleo: NombreNucleo; consola: string; rom: string; extension: st
   { nucleo: 'snes9x', consola: 'Super Nintendo', rom: 'prueba.sfc', extension: 'sfc' },
   { nucleo: 'melonds', consola: 'Nintendo DS', rom: 'prueba.nds', extension: 'nds' },
   { nucleo: 'genesis', consola: 'Mega Drive', rom: 'prueba.md', extension: 'md' },
-  { nucleo: 'n64', consola: 'Nintendo 64', rom: 'prueba.z64', extension: 'z64' },
+  { nucleo: 'n64', consola: 'Nintendo 64', rom: 'prueba-escena.z64', extension: 'z64' },
   // PlayStation (v0.37.0): el CD de prueba en BIN con su CUE, que el núcleo lee por la ruta
   { nucleo: 'psx', consola: 'PlayStation', rom: 'prueba-psx.bin', extension: 'cue', disco: 'prueba-psx.cue' },
   // Neo Geo (v0.53.0): el juego y la BIOS de prueba propios, desde la carpeta de romsets modificados del

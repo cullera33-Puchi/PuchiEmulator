@@ -1,5 +1,16 @@
 # Cambios
 
+## 0.118.0 (24/12/2026)
+
+Nintendo 64 con el dibujo en lotes, sexta versión del plan de la noche del usuario («nintendo 64 antes q psp»). Con una escena propia en 3D, de 1.117 llamadas a WebGL por campo a 218 y de 88 subidas a la tarjeta gráfica a 3, con la imagen idéntica punto por punto. En los registros del usuario, lo que frena a la Nintendo 64 en el iPhone es la tarjeta gráfica y no el núcleo: en Safari cada llamada cruza a otro proceso.
+
+- `nucleos/n64/PuchiGlN64` (nuevo): las funciones de OpenGL que usa GLideN64 se cambian con macros en la capa de libretro por la que pasa. Las de estado solo apuntan lo que se quiere, y antes de cada dibujo va a la cola lo que cambia. Los vértices, los índices y las texturas se copian a memoria propia y una sola llamada a JavaScript lo manda todo cada 256 dibujos o al enseñar la imagen.
+- Los dibujos seguidos sin ningún cambio de por medio se unen en uno: algo más de la mitad en la escena.
+- Un conjunto de atributos por cada forma de vértice, preparado una vez. Antes, cada dibujo decía de nuevo dónde estaba cada dato de sus vértices.
+- Comprobado con la escena y con la ROM de prueba, con y sin lotes: resolución x1, x1,5, x2 y x3, dibujo rápido, estados y reinicio. Diferencia 0 en todas las imágenes.
+- ROM nueva `prueba-escena.z64` (`scripts/n64_escena.py` y `.s`), propia: cubos con texturas de varios formatos, niebla, luces, mezclas, recortes por alfa, dos texturas a la vez, rectángulos y un dibujo usado como textura. Es también la de la medida de los núcleos en GitHub.
+- «Rendimiento» lleva en Nintendo 64 `glDibujos`, `glFundidos`, `glLotes`, `glOrdenes`, `glSubidas`, `glKb`, `msLotes` y `memMb`, por fotograma.
+
 ## 0.117.0 (24/12/2026)
 
 Menos trabajo para la tarjeta gráfica en GameCube, quinta versión del plan de la noche del usuario. En dos carreras de F-Zero GX, entre un 23 y un 24 % menos de dibujos y entre un 22 y un 26 % menos de órdenes a WebGL por imagen (de 1.724 a 1.340 y de 1.607 a 1.192). En Safari cada orden cruza a otro proceso, así que ahí se va buena parte del tiempo de dibujo y del calor. La imagen es la misma que con la v0.116.0 en nueve estados y ocho capturas de seis juegos (F-Zero GX, Eternal Darkness, Mario Golf, Mario Power Tennis, Burnout y Twilight Princess); en F-Zero GX, algún punto cambia como mucho 12 niveles de 255, por el redondeo al dar la vuelta a los triángulos.

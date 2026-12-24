@@ -29,7 +29,7 @@ async function colorCentral(page: Page): Promise<[number, number, number]> {
   })
 }
 
-const CONSOLA: Record<string, string> = { 'prueba.gba': 'Game Boy Advance', 'prueba.gb': 'Game Boy y Game Boy Color', 'prueba.sfc': 'Super Nintendo', 'prueba.nds': 'Nintendo DS', 'prueba.nes': 'NES', 'prueba.md': 'Mega Drive', 'prueba.sms': 'Master System y Game Gear', 'prueba.gg': 'Master System y Game Gear', 'prueba.z64': 'Nintendo 64' }
+const CONSOLA: Record<string, string> = { 'prueba.gba': 'Game Boy Advance', 'prueba.gb': 'Game Boy y Game Boy Color', 'prueba.sfc': 'Super Nintendo', 'prueba.nds': 'Nintendo DS', 'prueba.nes': 'NES', 'prueba.md': 'Mega Drive', 'prueba.sms': 'Master System y Game Gear', 'prueba.gg': 'Master System y Game Gear', 'prueba.z64': 'Nintendo 64', 'prueba-escena.z64': 'Nintendo 64' }
 
 /**
  * Lo que el WebKit de Linux de las pruebas no tiene y el Safari del iPhone sí (v0.41.0; lo comprueba la
@@ -3269,6 +3269,46 @@ test('Nintendo 64: resolución normal (320 x 240) por juego, y el RDP dibuja igu
   await pulsar(page, 'B')
   await expect.poll(() => tono(page), { timeout: 15_000 }).toBe('cian')
   await page.mouse.up()
+})
+
+test('Nintendo 64: una escena en 3D con el dibujo en lotes: texturas, mezclas, rectángulos y un dibujo usado como textura (v0.118.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  await page.goto('/')
+  await anadir(page, 'prueba-escena.z64')
+  await page.getByRole('button', { name: /prueba-escena, Nintendo 64/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
+  // Colores de lo que no se mueve, en una imagen de 640 x 480
+  const cerca = async (x: number, y: number, color: number[], margen = 30) => {
+    const v = await page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement, [x, y]) => {
+      const t = document.createElement('canvas')
+      t.width = c.width
+      t.height = c.height
+      const g = t.getContext('2d')!
+      g.drawImage(c, 0, 0)
+      return [...g.getImageData(Math.floor((c.width * x) / 640), Math.floor((c.height * y) / 480), 1, 1).data.slice(0, 3)]
+    }, [x, y])
+    return v.every((n, i) => Math.abs(n - color[i]) <= margen)
+  }
+  // El tablero en modo copia (blanco y azul), el fondo y las barras translúcidas de abajo a la izquierda
+  const imagen = async () => [await cerca(500, 380, [251, 251, 242]), await cerca(550, 420, [102, 122, 205]), await cerca(320, 20, [84, 99, 151]), await cerca(360, 453, [213, 160, 155]), await cerca(60, 403, [111, 198, 187])]
+  await expect.poll(imagen, { timeout: 30_000 }).toEqual([true, true, true, true, true])
+  // Después de cargar un estado también: las texturas se vuelven a crear
+  await page.getByRole('button', { name: 'Guardar rápido' }).click()
+  await expect(page.getByText('Guardado rápido', { exact: true })).toBeVisible({ timeout: 15_000 })
+  await page.getByRole('button', { name: 'Cargar rápido' }).click()
+  await expect(page.getByText('Guardado rápido cargado')).toBeVisible({ timeout: 15_000 })
+  await expect.poll(imagen, { timeout: 30_000 }).toEqual([true, true, true, true, true])
+  // Unos 90 dibujos por imagen, en pocas órdenes y subidas: antes, más de 1.000 llamadas y 88 subidas
+  const medida = async () => {
+    const x = await page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Rendimiento').map((e) => e.x ?? '').pop() ?? '')
+    const de = (k: string) => Number(new RegExp(`"${k}":([\\d.]+)`).exec(x)?.[1] ?? NaN)
+    return { dibujos: de('glDibujos'), fundidos: de('glFundidos'), ordenes: de('glOrdenes'), subidas: de('glSubidas') }
+  }
+  await expect.poll(async () => (await medida()).dibujos, { timeout: 60_000 }).toBeGreaterThan(20)
+  const m = await medida()
+  expect(m.fundidos).toBeGreaterThan(m.dibujos * 0.3)
+  expect(m.ordenes).toBeLessThan(m.dibujos * 4)
+  expect(m.subidas).toBeLessThan(m.dibujos * 0.2)
 })
 
 test('Nintendo 64: dibujo rápido, sin lo que pinta el procesador, y con todos los efectos en el menú (v0.51.1)', async ({ page, browserName }) => {

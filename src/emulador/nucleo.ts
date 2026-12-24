@@ -475,6 +475,8 @@ const iguales = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.eve
 /** Lo que dan `puchi_medida` de Flycast (nucleos/flycast.patch, puchi_base.cpp) y la de PPSSPP (nucleos/psp/IRWasm.cpp), en orden */
 const MEDIDAS_DC = ['regiones', 'vivas', 'bloques', 'instrucciones', 'invalidadas', 'modulos', 'kb', 'msTraducir', 'entradas', 'interpretados', 'tramos', 'vaciados', 'escenas', 'msDibujo', 'msSonido', 'msCpu'] as const
 const MEDIDAS_PSP = ['regiones', 'vivas', 'bloques', 'instrucciones', 'invalidadas', 'modulos', 'kb', 'msTraducir', 'entradas', 'interpretados', 'vaciados', 'msListas', 'msWebgl', 'msSombreadores', 'sombreadores'] as const
+/** Nintendo 64 (v0.118.0): el dibujo en lotes (nucleos/n64/PuchiGlN64.cpp) */
+const MEDIDAS_N64 = ['glDibujos', 'glFundidos', 'glLotes', 'glOrdenes', 'glSubidas', 'glKb', 'msLotes'] as const
 /** PlayStation (v0.99.0): las del traductor propio (nucleos/psx/Traductor.cpp) */
 const MEDIDAS_PSX = ['regiones', 'vivas', 'invalidadas', 'fallidas', 'instrucciones', 'kb', 'msTraducir', 'msModulos', 'entradas', 'interpretados'] as const
 /** Nintendo 3DS (v0.89.0): las del traductor (nucleos/n3ds/puchi_wasm.cpp) y las del dibujo (`puchi_gl`, puchi_webgl.inc) */
@@ -1049,7 +1051,7 @@ export class Nucleo {
     const f = this.m._puchi_medida
     if (!f) return {}
     if (this.nombre === 'azahar') return this.medida3ds(f)
-    const nombres: readonly string[] = this.nombre === 'psx' ? MEDIDAS_PSX : this.nombre === 'ppsspp' ? MEDIDAS_PSP : MEDIDAS_DC
+    const nombres: readonly string[] = this.nombre === 'psx' ? MEDIDAS_PSX : this.nombre === 'ppsspp' ? MEDIDAS_PSP : this.nombre === 'n64' ? MEDIDAS_N64 : MEDIDAS_DC
     const v = nombres.map((_, i) => f(i))
     const antes = this.medidaAntes
     this.medidaAntes = { v, n: this.hechos }
@@ -1068,6 +1070,14 @@ export class Nucleo {
         trRegiones: total('vivas'),
         trKb: Math.round(total('kb')),
         ...this.medidaDibujo(n),
+        memMb: Math.round(this.m.HEAPU8.length / 1048576),
+      }
+    }
+    // Nintendo 64 (v0.118.0): por fotograma, el dibujo de GLideN64 en lotes (nucleos/n64/PuchiGlN64.h)
+    if (this.nombre === 'n64') {
+      return {
+        ...Object.fromEntries((['glDibujos', 'glFundidos', 'glLotes', 'glOrdenes', 'glSubidas', 'glKb'] as const).map((k) => [k, Math.round((d(k) / n) * 10) / 10])),
+        msLotes: r(d('msLotes') / n),
         memMb: Math.round(this.m.HEAPU8.length / 1048576),
       }
     }

@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.118.0",
+    "fecha": "24/12/2026",
+    "cambios": [
+      "Nintendo 64: mucho menos trabajo para la tarjeta gráfica del iPhone, con la misma imagen. Los juegos que iban justos deberían ir más fluidos.",
+      "Con menos trabajo, el iPhone debería calentarse menos y se puede probar a subir la resolución en Menú, Pantalla.",
+      "El registro de rendimiento lleva las medidas del dibujo de Nintendo 64."
+    ]
+  },
+  {
     "version": "0.117.0",
     "fecha": "24/12/2026",
     "cambios": [

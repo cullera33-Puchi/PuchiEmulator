@@ -202,12 +202,14 @@ compilar_n64() {
 	# Su Makefile pide el zlib de los «ports» de Emscripten, que se descarga aparte: se usa el nuestro.
 	# xxHash, con SIMD de WebAssembly, carga una capa de NEON que no compila en C++: va sin ella
 	(cd "$TRABAJO/n64" && emmake make platform=emscripten GLES3=1 clean >/dev/null &&
-		emmake make platform=emscripten GLES3=1 CPUFLAGS="-DEMSCRIPTEN -DNO_ASM -D\"XXH_HAS_INCLUDE(x)=0\" -I$TRABAJO/zlib" -j"$(nproc)" >/dev/null)
+		emmake make platform=emscripten GLES3=1 CPUFLAGS="-DEMSCRIPTEN -DNO_ASM -D\"XXH_HAS_INCLUDE(x)=0\" -I$TRABAJO/zlib -I$RAIZ/nucleos/n64" -j"$(nproc)" >/dev/null)
 	# Todas las piezas menos su libco (para WebAssembly no tiene; va la nuestra, con fibras de Emscripten).
 	# Sueltas y no en una biblioteca: compila con -fcommon y el enlazador no saca de una biblioteca las
 	# variables globales sin valor inicial (g_dev, las funciones de GL de glsym)
 	(cd "$TRABAJO/n64" && find "$TRABAJO/n64" -name '*.o' ! -path '*/libretro-common/libco/*' | sort > "$TRABAJO/n64.piezas")
 	emcc -O3 -c "$RAIZ/nucleos/libco_emscripten.c" -I"$TRABAJO/n64/libretro-common/include" -o "$TRABAJO/libco_emscripten.o"
+	# El dibujo en lotes (nucleos/n64/PuchiGlN64.h)
+	em++ -O3 -std=c++20 -c "$RAIZ/nucleos/n64/PuchiGlN64.cpp" -o "$TRABAJO/n64_gl.o"
 	# Asyncify solo en las funciones que pueden estar en la pila al cambiar de corrutina (v0.32.1): el
 	# camino de la consola hasta la interrupción de vídeo (new_vi), donde cede el control una vez por
 	# fotograma, y las funciones del puente que la reanudan. Con todo instrumentado (por defecto, por las
@@ -222,7 +224,7 @@ compilar_n64() {
 	set -f
 	PUENTE_EXTRA="-DPF_GL -DPF_TRUCOS" \
 		ENLACE_EXTRA="-sINITIAL_MEMORY=134217728 -sASYNCIFY -sASYNCIFY_ONLY=$solo --profiling-funcs -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sFULL_ES3 -sGL_ENABLE_GET_PROC_ADDRESS" \
-		enlazar n64 em++ "@$TRABAJO/n64.piezas" "$TRABAJO/libco_emscripten.o"
+		enlazar n64 em++ "@$TRABAJO/n64.piezas" "$TRABAJO/libco_emscripten.o" "$TRABAJO/n64_gl.o"
 	set +f
 	# El error original de un fallo dentro del núcleo (con las funciones donde ocurre) se pierde al
 	# convertirlo en «Aborted(...)»: se guarda en el módulo para que la app lo anote en el registro

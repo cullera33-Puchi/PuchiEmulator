@@ -14,6 +14,72 @@ index 7cadc5e..1185a55 100644
  	}
  	m_bChanged = true;
  }
+diff --git a/GLideN64/src/Graphics/OpenGLContext/GLFunctions.cpp b/GLideN64/src/Graphics/OpenGLContext/GLFunctions.cpp
+index 7102eea..16305c7 100644
+--- a/GLideN64/src/Graphics/OpenGLContext/GLFunctions.cpp
++++ b/GLideN64/src/Graphics/OpenGLContext/GLFunctions.cpp
+@@ -220,6 +220,53 @@ PFNGLCOPYTEXIMAGE2DPROC ptrCopyTexImage2D;
+ PFNGLEGLIMAGETARGETTEXTURE2DOESPROC ptrEGLImageTargetTexture2DOES;
+ PFNGLEGLIMAGETARGETRENDERBUFFERSTORAGEOESPROC ptrEGLImageTargetRenderbufferStorageOES;
+ 
++#ifdef __EMSCRIPTEN__
++// PuchiEmulator: the functions GLideN64 gets by name (the rest go through glsm.c) also go through the
++// batches (nucleos/n64/PuchiGlN64.h)
++#include "PuchiGlN64.h"
++
++namespace {
++template <typename F, F* P>
++struct PuchiDirecta;
++template <typename R, typename... A, R (**P)(A...)>
++struct PuchiDirecta<R (*)(A...), P>
++{
++	static inline R (*original)(A...) = nullptr;
++	static R llamar(A... a)
++	{
++		puchi_gl_vaciar();
++		return original(a...);
++	}
++	static void envolver()
++	{
++		if (*P == nullptr || *P == &llamar)
++			return;
++		original = *P;
++		*P = &llamar;
++	}
++};
++
++void puchiCambiar()
++{
++#define PUCHI_DIRECTA_PTR(nombre) PuchiDirecta<decltype(ptr##nombre), &ptr##nombre>::envolver();
++	PUCHI_DIRECTA_PTR(GetIntegerv)
++	PUCHI_DIRECTA_PTR(GetFloatv)
++	PUCHI_DIRECTA_PTR(Finish)
++	PUCHI_DIRECTA_PTR(Flush)
++	PUCHI_DIRECTA_PTR(DepthRangef)
++	PUCHI_DIRECTA_PTR(ClearDepthf)
++	PUCHI_DIRECTA_PTR(DeleteRenderbuffers)
++	PUCHI_DIRECTA_PTR(InvalidateFramebuffer)
++	PUCHI_DIRECTA_PTR(CopyTexImage2D)
++#undef PUCHI_DIRECTA_PTR
++	ptrTexImage2D = puchi_glTexImage2D;
++	ptrTexParameteri = puchi_glTexParameteri;
++	ptrTexParameterf = puchi_glTexParameterf;
++	ptrVertexAttrib1f = puchi_glVertexAttrib1f;
++}
++}
++#endif
++
+ extern "C" void initGLFunctions()
+ {
+ #if 0
+@@ -410,4 +457,7 @@ extern "C" void initGLFunctions()
+ 	GL_GET_PROC_ADR(PFNGLEGLIMAGETARGETRENDERBUFFERSTORAGEOESPROC, EGLImageTargetRenderbufferStorageOES);
+ 
+ 	ASSIGN_PROC_ADR(PFNGLBLENDFUNCSEPARATEPROC, BlendFuncSeparate);
++#ifdef __EMSCRIPTEN__
++	puchiCambiar();
++#endif
+ }
 diff --git a/GLideN64/src/Graphics/OpenGLContext/opengl_BufferManipulationObjectFactory.cpp b/GLideN64/src/Graphics/OpenGLContext/opengl_BufferManipulationObjectFactory.cpp
 index ffbcde6..59a5e01 100644
 --- a/GLideN64/src/Graphics/OpenGLContext/opengl_BufferManipulationObjectFactory.cpp
@@ -79,10 +145,23 @@ index 0d80351..9ce22ed 100644
  		return new ColorBufferReaderWithBufferStorage(_pTexture, m_cachedFunctions->getCachedBindBuffer());
  
 diff --git a/GLideN64/src/Graphics/OpenGLContext/opengl_UnbufferedDrawer.cpp b/GLideN64/src/Graphics/OpenGLContext/opengl_UnbufferedDrawer.cpp
-index 0737b9e..94a64b7 100644
+index 0737b9e..e77af63 100644
 --- a/GLideN64/src/Graphics/OpenGLContext/opengl_UnbufferedDrawer.cpp
 +++ b/GLideN64/src/Graphics/OpenGLContext/opengl_UnbufferedDrawer.cpp
-@@ -31,10 +31,70 @@ UnbufferedDrawer::UnbufferedDrawer(const GLInfo & _glinfo, CachedVertexAttribArr
+@@ -3,6 +3,12 @@
+ #include "opengl_Attributes.h"
+ #include "opengl_CachedFunctions.h"
+ #include "opengl_UnbufferedDrawer.h"
++#ifdef __EMSCRIPTEN__
++#include <cstddef>
++#include "PuchiGlN64.h"
++
++extern "C" void bindFBO(GLenum target);
++#endif
+ 
+ using namespace opengl;
+ 
+@@ -31,10 +37,70 @@ UnbufferedDrawer::UnbufferedDrawer(const GLInfo & _glinfo, CachedVertexAttribArr
  
  UnbufferedDrawer::~UnbufferedDrawer()
  {
@@ -153,10 +232,67 @@ index 0737b9e..94a64b7 100644
  	if (m_attribsData[_index] == _ptr)
  		return false;
  
-@@ -44,18 +104,19 @@ bool UnbufferedDrawer::_updateAttribPointer(u32 _index, const void * _ptr)
+@@ -42,20 +108,76 @@ bool UnbufferedDrawer::_updateAttribPointer(u32 _index, const void * _ptr)
+ 	return true;
+ }
  
++#ifdef __EMSCRIPTEN__
++// PuchiEmulator: a draw goes into the batch with its vertices and indices (nucleos/n64/PuchiGlN64.h). Every
++// combination of attributes has its own vertex array, with the same ones enabled as below
++static bool _batchTriangles(int _shape, u32 _mode, const SPVertex * _vertices, u32 _count, const u16 * _elements, u32 _elementsCount)
++{
++	if (!puchi_gl_activo)
++		return false;
++	PuchiAtributo attribs[5];
++	int n = 0;
++	auto add = [&](u32 _index, u8 _size, u32 _type, size_t _offset) {
++		attribs[n++] = { s8(_index), _size, u16(_type), u16(_offset) };
++	};
++	add(triangleAttrib::position, 4, GL_FLOAT, offsetof(SPVertex, x));
++	if (_shape & PL_COLOR)
++		add(triangleAttrib::color, 4, GL_FLOAT, offsetof(SPVertex, r));
++	else if (_shape & PL_COLOR_LISO)
++		add(triangleAttrib::color, 4, GL_FLOAT, offsetof(SPVertex, flat_r));
++	if (_shape & PL_TEXTURA)
++		add(triangleAttrib::texcoord, 2, GL_FLOAT, offsetof(SPVertex, s));
++	if (_shape & PL_CAMBIOS)
++		add(triangleAttrib::modify, 4, GL_BYTE, offsetof(SPVertex, modify));
++	if (_shape & PL_COBERTURA)
++		add(triangleAttrib::barycoords, 2, GL_FLOAT, offsetof(SPVertex, bc0));
++	bindFBO(GL_FRAMEBUFFER);
++	puchi_gl_dibujar(_shape, _mode, _vertices, _count, sizeof(SPVertex), _elements, _elementsCount, attribs, n);
++	return true;
++}
++
++static bool _batchRects(int _shape, u32 _mode, const RectVertex * _vertices, u32 _count)
++{
++	if (!puchi_gl_activo)
++		return false;
++	PuchiAtributo attribs[4];
++	int n = 0;
++	attribs[n++] = { s8(rectAttrib::position), 4, GL_FLOAT, offsetof(RectVertex, x) };
++	if (_shape & PL_TEX0)
++		attribs[n++] = { s8(rectAttrib::texcoord0), 2, GL_FLOAT, offsetof(RectVertex, s0) };
++	if (_shape & PL_TEX1)
++		attribs[n++] = { s8(rectAttrib::texcoord1), 2, GL_FLOAT, offsetof(RectVertex, s1) };
++	if (_shape & PL_COBERTURA)
++		attribs[n++] = { s8(rectAttrib::barycoords), 2, GL_FLOAT, offsetof(RectVertex, bc0) };
++	bindFBO(GL_FRAMEBUFFER);
++	puchi_gl_dibujar(PL_RECTANGULO | _shape, _mode, _vertices, _count, sizeof(RectVertex), nullptr, 0, attribs, n);
++	return true;
++}
++#endif
++
  void UnbufferedDrawer::drawTriangles(const graphics::Context::DrawTriangleParameters & _params)
  {
++#ifdef __EMSCRIPTEN__
++	if (isHWLightingAllowed())
++		glVertexAttrib1f(triangleAttrib::numlights, GLfloat(_params.vertices[0].HWLight));
++	if (_batchTriangles((_params.combiner->usesShade() ? (_params.flatColors ? PL_COLOR_LISO : PL_COLOR) : 0) |
++			(_params.combiner->usesTexture() ? PL_TEXTURA : 0) | (m_useCoverage ? PL_COBERTURA : 0) | PL_CAMBIOS,
++			GLenum(_params.mode), _params.vertices, _params.verticesCount, static_cast<const u16*>(_params.elements), _params.elementsCount))
++		return;
++#endif
 +	_uploadVertices(_params.vertices, _params.verticesCount * sizeof(SPVertex));
  	{
  		m_cachedAttribArray->enableVertexAttribArray(triangleAttrib::position, true);
@@ -175,7 +311,7 @@ index 0737b9e..94a64b7 100644
  	}
  	else
  		m_cachedAttribArray->enableVertexAttribArray(triangleAttrib::color, false);
-@@ -64,7 +125,7 @@ void UnbufferedDrawer::drawTriangles(const graphics::Context::DrawTriangleParame
+@@ -64,7 +186,7 @@ void UnbufferedDrawer::drawTriangles(const graphics::Context::DrawTriangleParame
  		m_cachedAttribArray->enableVertexAttribArray(triangleAttrib::texcoord, true);
  		const void * ptr = &_params.vertices->s;
  		if (_updateAttribPointer(triangleAttrib::texcoord, ptr))
@@ -184,7 +320,7 @@ index 0737b9e..94a64b7 100644
  	} else
  		m_cachedAttribArray->enableVertexAttribArray(triangleAttrib::texcoord, false);
  
-@@ -72,14 +133,14 @@ void UnbufferedDrawer::drawTriangles(const graphics::Context::DrawTriangleParame
+@@ -72,14 +194,14 @@ void UnbufferedDrawer::drawTriangles(const graphics::Context::DrawTriangleParame
  		m_cachedAttribArray->enableVertexAttribArray(triangleAttrib::modify, true);
  		const void * ptr = &_params.vertices->modify;
  		if (_updateAttribPointer(triangleAttrib::modify, ptr))
@@ -201,7 +337,7 @@ index 0737b9e..94a64b7 100644
  	}
  
  	if (isHWLightingAllowed())
-@@ -94,10 +155,12 @@ void UnbufferedDrawer::drawTriangles(const graphics::Context::DrawTriangleParame
+@@ -94,10 +216,12 @@ void UnbufferedDrawer::drawTriangles(const graphics::Context::DrawTriangleParame
  	if (config.frameBufferEmulation.N64DepthCompare != Config::dcCompatible) {
  		if (_params.elements == nullptr) {
  			glDrawArrays(GLenum(_params.mode), 0, _params.verticesCount);
@@ -215,7 +351,7 @@ index 0737b9e..94a64b7 100644
  		return;
  	}
  
-@@ -107,6 +170,7 @@ void UnbufferedDrawer::drawTriangles(const graphics::Context::DrawTriangleParame
+@@ -107,6 +231,7 @@ void UnbufferedDrawer::drawTriangles(const graphics::Context::DrawTriangleParame
  		if (_params.mode != graphics::drawmode::TRIANGLES) {
  			glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
  			glDrawArrays(GLenum(_params.mode), 0, _params.verticesCount);
@@ -223,7 +359,7 @@ index 0737b9e..94a64b7 100644
  			return;
  		}
  
-@@ -114,29 +178,32 @@ void UnbufferedDrawer::drawTriangles(const graphics::Context::DrawTriangleParame
+@@ -114,29 +239,38 @@ void UnbufferedDrawer::drawTriangles(const graphics::Context::DrawTriangleParame
  			glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
  			glDrawArrays(GLenum(_params.mode), i, 3);
  		}
@@ -241,6 +377,12 @@ index 0737b9e..94a64b7 100644
  
  void UnbufferedDrawer::drawRects(const graphics::Context::DrawRectParameters & _params)
  {
++#ifdef __EMSCRIPTEN__
++	if (_batchRects((_params.texrect && _params.combiner->usesTile(0) ? PL_TEX0 : 0) |
++			(_params.texrect && _params.combiner->usesTile(1) ? PL_TEX1 : 0) | (m_useCoverage ? PL_COBERTURA : 0),
++			GLenum(_params.mode), _params.vertices, _params.verticesCount))
++		return;
++#endif
 +	_uploadVertices(_params.vertices, _params.verticesCount * sizeof(RectVertex));
  	{
  		m_cachedAttribArray->enableVertexAttribArray(rectAttrib::position, true);
@@ -259,7 +401,7 @@ index 0737b9e..94a64b7 100644
  	} else
  		m_cachedAttribArray->enableVertexAttribArray(rectAttrib::texcoord0, false);
  
-@@ -144,7 +211,7 @@ void UnbufferedDrawer::drawRects(const graphics::Context::DrawRectParameters & _
+@@ -144,7 +278,7 @@ void UnbufferedDrawer::drawRects(const graphics::Context::DrawRectParameters & _
  		m_cachedAttribArray->enableVertexAttribArray(rectAttrib::texcoord1, true);
  		const void * ptr = &_params.vertices->s1;
  		if (_updateAttribPointer(rectAttrib::texcoord1, ptr))
@@ -268,7 +410,7 @@ index 0737b9e..94a64b7 100644
  	} else
  		m_cachedAttribArray->enableVertexAttribArray(rectAttrib::texcoord1, false);
  
-@@ -152,7 +219,7 @@ void UnbufferedDrawer::drawRects(const graphics::Context::DrawRectParameters & _
+@@ -152,7 +286,7 @@ void UnbufferedDrawer::drawRects(const graphics::Context::DrawRectParameters & _
  		m_cachedAttribArray->enableVertexAttribArray(rectAttrib::barycoords, true);
  		const void * ptr = &_params.vertices->bc0;
  		if (_updateAttribPointer(rectAttrib::barycoords, ptr))
@@ -277,7 +419,7 @@ index 0737b9e..94a64b7 100644
  	}
  
  	m_cachedAttribArray->enableVertexAttribArray(triangleAttrib::position, false);
-@@ -163,22 +230,24 @@ void UnbufferedDrawer::drawRects(const graphics::Context::DrawRectParameters & _
+@@ -163,22 +297,31 @@ void UnbufferedDrawer::drawRects(const graphics::Context::DrawRectParameters & _
  		m_cachedAttribArray->enableVertexAttribArray(triangleAttrib::barycoords, false);
  
  	glDrawArrays(GLenum(_params.mode), 0, _params.verticesCount);
@@ -286,6 +428,13 @@ index 0737b9e..94a64b7 100644
  
  void UnbufferedDrawer::drawLine(f32 _width, SPVertex * _vertices)
  {
++#ifdef __EMSCRIPTEN__
++	if (puchi_gl_activo) {
++		glLineWidth(_width);
++		_batchTriangles(PL_COLOR, GL_LINES, _vertices, 2, nullptr, 0);
++		return;
++	}
++#endif
 +	_uploadVertices(_vertices, 2 * sizeof(SPVertex));
  	{
  		m_cachedAttribArray->enableVertexAttribArray(triangleAttrib::position, true);
@@ -304,7 +453,7 @@ index 0737b9e..94a64b7 100644
  	}
  
  	m_cachedAttribArray->enableVertexAttribArray(triangleAttrib::texcoord, false);
-@@ -195,4 +264,5 @@ void UnbufferedDrawer::drawLine(f32 _width, SPVertex * _vertices)
+@@ -195,4 +338,5 @@ void UnbufferedDrawer::drawLine(f32 _width, SPVertex * _vertices)
  
  	glLineWidth(_width);
  	glDrawArrays(GL_LINES, 0, 2);
@@ -336,6 +485,49 @@ index 547cb83..6da3198 100644
  
  		const GLInfo & m_glInfo;
  		CachedVertexAttribArray * m_cachedAttribArray;
+diff --git a/libretro-common/glsm/glsm.c b/libretro-common/glsm/glsm.c
+index b3e8c60..e95319c 100644
+--- a/libretro-common/glsm/glsm.c
++++ b/libretro-common/glsm/glsm.c
+@@ -26,6 +26,11 @@
+ #include <glsym/glsym.h>
+ #include <glsm/glsm.h>
+ #include <mupen64plus-next_common.h>
++#ifdef __EMSCRIPTEN__
++/* PuchiEmulator: OpenGL calls go through the batches (nucleos/n64/PuchiGlN64.h) */
++#define PUCHI_GL_CAMBIAR
++#include "PuchiGlN64.h"
++#endif
+ 
+ #if defined(HAVE_OPENGLES)
+ #if !defined(IOS)
+@@ -3276,10 +3281,16 @@ static void glsm_state_unbind(void)
+     }
+ 
+    glBindFramebuffer(RARCH_GL_FRAMEBUFFER, 0);
++#ifdef __EMSCRIPTEN__
++   puchi_gl_vaciar();
++#endif
+ }
+ 
+ static bool glsm_state_ctx_destroy(void *data)
+ {
++#ifdef __EMSCRIPTEN__
++   puchi_gl_vaciar();
++#endif
+    window_first = 0;
+    return true;
+ }
+@@ -3364,6 +3375,9 @@ bool glsm_ctl(enum glsm_state_ctl state, void *data)
+          break;
+       case GLSM_CTL_STATE_CONTEXT_RESET:
+          rglgen_resolve_symbols(hw_render.get_proc_address);
++#ifdef __EMSCRIPTEN__
++         puchi_gl_empezar();
++#endif
+          initGLFunctions();
+          
+          if (window_first > 0) {
 diff --git a/libretro/libretro.c b/libretro/libretro.c
 index 4a9f129..6376dc3 100644
 --- a/libretro/libretro.c
