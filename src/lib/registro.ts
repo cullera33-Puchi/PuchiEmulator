@@ -94,11 +94,13 @@ export function modoApp(): 'instalada' | 'navegador' {
 
 /**
  * Las entradas de la última partida (v0.43.3): desde la última vez que se abrió un juego hasta ahora,
- * con lo que pasara después (también si la app volvió a arrancar). Sin ningún juego abierto, todas.
+ * con lo que pasara después (también si la app volvió a arrancar). Sin ningún juego abierto, todas. Un juego que se vuelve
+ * a abrir solo por cambiar un ajuste es la misma partida (v0.129.0): se quedaba fuera todo lo de antes del cambio.
  */
 export function entradasUltimaPartida(lista: Entrada[] = entradas): Entrada[] {
   for (let i = lista.length - 1; i >= 0; i--) {
     if (lista[i].m !== 'Juego abierto') continue
+    if (/"reabierto":true/.test(lista[i].x ?? '') && lista.slice(0, i).some((e) => e.m === 'Juego abierto')) continue
     // Los pasos del arranque se anotan antes que «Juego abierto» (v0.105.0)
     while (i > 0 && lista[i - 1].m.startsWith('Arranque de ')) i--
     return lista.slice(i)

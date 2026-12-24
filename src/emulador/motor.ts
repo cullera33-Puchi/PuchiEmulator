@@ -12,7 +12,7 @@ import { guardarAprendido, leerAprendido } from '../lib/aprendido'
 import type { PackTexturas } from '../lib/texturasPsp'
 import type { NombreNucleo } from '../lib/sistemas'
 import { mascaraConCorrer, mascaraConTurbo } from './mascaras'
-import { NO_ABRE, Nucleo, type FicheroSombreadores, type NucleoMotor } from './nucleo'
+import { NO_ABRE, Nucleo, type FicheroSombreadores, type ImagenReal, type NucleoMotor } from './nucleo'
 import { NucleoPlay } from './nucleoPlay'
 import { NucleoVita } from './nucleoVita'
 import { NucleoDolphin } from './nucleoDolphin'
@@ -768,6 +768,10 @@ export class Motor {
     this.adelanto?.espejo.opcion(clave, valor)
     this.unico?.asentar()
     this.nucleo.opcion(clave, valor)
+  }
+
+  imagenReal(): ImagenReal | null {
+    return this.nucleo.imagenReal?.() ?? null
   }
 
   reiniciar(): void {

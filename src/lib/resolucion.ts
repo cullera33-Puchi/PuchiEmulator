@@ -136,9 +136,14 @@ export function factorGc(v: ResolucionGc | string | undefined): ResolucionGc {
  * Por defecto x1: a x2, la tarjeta gráfica pinta cuatro veces más puntos
  */
 export const FACTORES_PS2 = ['1', '1.25', '1.5', '1.75', '2'] as const
+/** La opción del núcleo, que se puede cambiar con el juego en marcha (v0.129.0) */
+export const OPCION_RESOLUCION_PS2 = 'play-resolucion'
 export type ResolucionPs2 = (typeof FACTORES_PS2)[number]
 
 /** El factor de PlayStation 2 de lo guardado (lo que no se reconoce, x1, el de por defecto) */
+/** En cuartos de la resolución de la consola, como lo quiere el núcleo: 4 es x1 y 8, x2 */
+export const cuartosPs2 = (v: string | undefined): number => Math.round(Number(factorPs2(v)) * 4)
+
 export function factorPs2(v: ResolucionPs2 | string | undefined): ResolucionPs2 {
   return (FACTORES_PS2 as readonly string[]).includes(v ?? '') ? (v as ResolucionPs2) : '1'
 }
@@ -154,9 +159,11 @@ export function medidaPs2(v: ResolucionPs2 | string | undefined): string {
  * los sombreadores sin parar el juego (v0.81.17), menos imágenes si el juego no llega (v0.123.0) y cómo lee el juego la palanca (`calibradoGc`, v0.95.3). Los hilos
  * y la palanca dependen del juego, por su código (`hilosGc`)
  */
+/** La opción del núcleo de GameCube, que también se cambia en marcha (v0.129.0) */
+export const OPCION_RESOLUCION_GC = 'gc-resolucion'
 export function opcionesGc(c: { resolucionGc?: ResolucionGc | string; traductorGc?: boolean; dosHilosGc?: boolean; dibujoAparteGc?: boolean; sombreadoresGc?: boolean; imagenesGc?: boolean }, serie?: string | null): Record<string, string> {
   return {
-    'gc-resolucion': factorGc(c.resolucionGc),
+    [OPCION_RESOLUCION_GC]: factorGc(c.resolucionGc),
     'gc-traductor': c.traductorGc === false ? 'no' : 'si',
     'gc-hilos': hilosGc(serie, c),
     'gc-sombreadores': c.sombreadoresGc === false ? 'no' : 'si',

@@ -17,8 +17,10 @@ import { comprimirEstado, descomprimirEstado } from './estadoComprimido'
 import { zipSync } from 'fflate'
 import type { NombreNucleo } from '../lib/sistemas'
 import { leerMejora, OPCION_MEJORA } from '../lib/mejora'
-import type { FicheroSombreadores, NucleoMotor } from './nucleo'
+import { factorGc, OPCION_RESOLUCION_GC } from '../lib/resolucion'
+import type { FicheroSombreadores, ImagenReal, NucleoMotor } from './nucleo'
 import { prepararNucleo } from './nucleo'
+import { programaDeHilo } from './candado'
 import { puedeDosHilos } from './nucleoPlay'
 import { SaltarSiNoLlega } from './saltarSiNoLlega'
 import { palancaGc, RECORRIDO_C_GC, type CalibradoGc } from '../lib/palancaGc'
@@ -163,7 +165,7 @@ const CARPETA_CACHE = '/usuario/Cache'
 const ES_LISTA_SOMBREADORES = /^[\w-]+\.uidcache$/
 
 /** Medida acumulada del núcleo (`gc_medida`) */
-const MEDIDA = { msConsola: 0, msGpu: 1, dibujos: 2, sombreadores: 3, discoKb: 4, presentadas: 5, campos: 6, dspCrc: 7, axListas: 8, aiBloques: 9, aiMax: 10, msGpuHilo: 11, msEsperaGpu: 12, dosHilos: 13, listaSombreadores: 14, msListaSombreadores: 15, kbParametros: 16, kbVertices: 17, glOrdenes: 18, sombModo: 23, sombDiferidos: 24, sombListos: 25, sombSaltados: 26, sombPendientes: 27, msSombPedir: 28, msSombConsulta: 29, msSombTerminar: 30, msSombMax: 31, sombFallidos: 32, paletas: 33, texNuevas: 34, copiasReusadas: 35, orden: 36, avisosDibujo: 37, avisosEsperados: 38, lecturasDibujo: 39, glLotes: 40, glDibujos: 41, glFundidos: 42, glSubidas: 43, listaPendientes: 44, alfaSinPoner: 45, kbSubidos: 46, msLotes: 47, msEntrega: 48, carasUnidas: 49, saltadas: 50, copiasSueltas: 51, rematadas: 52, sinAhorro: 53 } as const
+const MEDIDA = { msConsola: 0, msGpu: 1, dibujos: 2, sombreadores: 3, discoKb: 4, presentadas: 5, campos: 6, dspCrc: 7, axListas: 8, aiBloques: 9, aiMax: 10, msGpuHilo: 11, msEsperaGpu: 12, dosHilos: 13, listaSombreadores: 14, msListaSombreadores: 15, kbParametros: 16, kbVertices: 17, glOrdenes: 18, sombModo: 23, sombDiferidos: 24, sombListos: 25, sombSaltados: 26, sombPendientes: 27, msSombPedir: 28, msSombConsulta: 29, msSombTerminar: 30, msSombMax: 31, sombFallidos: 32, paletas: 33, texNuevas: 34, copiasReusadas: 35, orden: 36, avisosDibujo: 37, avisosEsperados: 38, lecturasDibujo: 39, glLotes: 40, glDibujos: 41, glFundidos: 42, glSubidas: 43, listaPendientes: 44, alfaSinPoner: 45, kbSubidos: 46, msLotes: 47, msEntrega: 48, carasUnidas: 49, saltadas: 50, copiasSueltas: 51, rematadas: 52, sinAhorro: 53, escala: 57 } as const
 /**
  * Dos hilos con las órdenes en orden (v0.95.1): lo que tarda la consola en cada orden de dibujo, en dieciseisavos de
  * lo que dice Dolphin (16: lo de siempre). Decide cuándo sabe el juego que el dibujo ha acabado
@@ -380,6 +382,7 @@ export class NucleoDolphin implements NucleoMotor {
     const fallado = new Promise<never>((_, rechazar) => (fallo = rechazar))
     const creado = crear({
       locateFile: (ruta) => `${raiz}${ruta}`,
+      ...(hilos === 2 ? programaDeHilo(raiz, 'dolphin2h') : {}),
       print: () => undefined,
       printErr: () => undefined,
       instantiateWasm: (imports, exito) => {
@@ -398,7 +401,7 @@ export class NucleoDolphin implements NucleoMotor {
       trozos.push(p)
     }
     for (const p of trozos) m._free(p)
-    const factor = Number(opciones['gc-resolucion']) || 1
+    const factor = Number(factorGc(opciones[OPCION_RESOLUCION_GC]))
     const { ancho, alto } = medidaLienzoGc(factor)
     const lienzo = new OffscreenCanvas(ancho, alto)
     m.specialHTMLTargets['!lienzo'] = lienzo
@@ -1222,13 +1225,25 @@ export class NucleoDolphin implements NucleoMotor {
     fs.mkdirTree(CARPETA_CACHE)
     for (const f of lista) if (ES_LISTA_SOMBREADORES.test(f.nombre)) fs.writeFile(`${CARPETA_CACHE}/${f.nombre}`, f.datos)
   }
-  /** Solo «Mejorar imagen» (v0.126.0) se cambia con el juego en marcha */
+  /** «Mejorar imagen» (v0.126.0) y la resolución (v0.129.0) se cambian con el juego en marcha */
   opcion(clave: string, valor: string): void {
+    if (clave === OPCION_RESOLUCION_GC) {
+      const factor = Number(factorGc(valor))
+      this.base = medidaLienzoGc(factor)
+      return this.m._gc_ajuste(9, Math.round(factor * 10))
+    }
     if (clave !== OPCION_MEJORA) return
     const { modo, ancho, alto } = leerMejora(valor)
     this.m._gc_ajuste(20, ancho)
     this.m._gc_ajuste(21, alto)
     this.m._gc_ajuste(19, modo)
+    this.mejora = modo
+  }
+  private mejora = 0
+
+  /** Cómo se está dibujando (v0.129.0) */
+  imagenReal(): ImagenReal {
+    return { escala: this.m._gc_medida(MEDIDA.escala) || this.base.ancho / ANCHO, mejora: this.mejora }
   }
 
   medidaBase(): { ancho: number; alto: number } {

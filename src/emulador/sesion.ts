@@ -23,6 +23,7 @@ import { registrar } from '../lib/registro'
 import { admiteAdelanto, admiteSeis, SISTEMAS } from '../lib/sistemas'
 import { conMejora } from '../lib/mejora'
 import { fotogramasDeAdelanto } from './adelanto'
+import type { ImagenReal } from './nucleo'
 import { altavoz } from './audio'
 import { AtajosMando, bit, botonesDeMando, botonesDeMandoGc, gatillosDeMando, MANDO, palancaDeMando, pulsadosMando, type AtajoMando, type LecturaMando, type NombreBoton } from './botones'
 import { ajustePalancas, cuatroHombros, DE_NINTENDO, type FuncionMando, type Reparto } from '../lib/mandoFisico'
@@ -1783,6 +1784,11 @@ export class Sesion {
   /** Cambia una opción del núcleo con el juego en marcha. */
   opcion(clave: string, valor: string): void {
     void this.motor?.opcion(clave, valor).catch((e) => registrar('aviso', 'No se pudo cambiar una opción del núcleo', (e as Error)?.message))
+  }
+
+  /** Cómo se está dibujando la imagen de verdad (v0.129.0), según el núcleo; null si no lo dice */
+  async imagenReal(): Promise<ImagenReal | null> {
+    return (await this.motor?.imagenReal().catch(() => null)) ?? null
   }
 
   reiniciar(): void {

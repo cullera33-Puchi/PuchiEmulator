@@ -9,7 +9,7 @@ import { BorrarEstados, elegibles } from '../componentes/BorrarEstados'
 import { CapturaEstado } from '../componentes/CapturaEstado'
 import { Mando } from '../componentes/Mando'
 import { Hoja, Interruptor, Segmentado, useInterfaz } from '../componentes/Interfaz'
-import { clavePsx, etiquetaFactor, factor3ds, factorDc, factorGc, factorPs2, factorPsp, medidaN64, opciones3ds, opcionesDibujoN64, opcionesDc, opcionesGc, opcionesPsp, opcionesPsx, reduccionPsx } from '../lib/resolucion'
+import { clavePsx, etiquetaFactor, factor3ds, factorDc, factorGc, factorPs2, OPCION_RESOLUCION_GC, OPCION_RESOLUCION_PS2, factorPsp, medidaN64, opciones3ds, opcionesDibujoN64, opcionesDc, opcionesGc, opcionesPsp, opcionesPsx, reduccionPsx } from '../lib/resolucion'
 import { escalaMaxima } from '../lib/texturasPsp'
 import { bit, TECLAS } from '../emulador/botones'
 import { cargaAutoFallida, MANDO_DUALSHOCK, MANDO_SEIS, olvidarCargaAuto, Sesion, type EventoMando, type TiempoSesion } from '../emulador/sesion'
@@ -20,7 +20,7 @@ import { aplicarTema, cambiarAjustes, COLOR_NOCHE, leerAjustes, useAjustes } fro
 import { NOMBRE_BIOS_DC, NOMBRE_BIOS_SATURN, nombreBiosPsx } from '../lib/bios'
 import { ficherosMcd, MCD_NO_CARGA } from '../lib/megacd'
 import { filtroPintado } from '../lib/filtro'
-import { conMejora, OPCION_MEJORA, siempreSuave, valorMejora } from '../lib/mejora'
+import { conMejora, OPCION_MEJORA, siempreSuave, textoImagenReal, valorMejora } from '../lib/mejora'
 import { hayEstado, modificarJuego, leerBiosDc, leerBiosPsx, leerBiosSaturn, leerJuego, leerRomGuardada, leerTrucos, RANURAS_USUARIO, renombrarEstado, resumenEstados, type Ranura, type ResumenEstado } from '../lib/almacen'
 import { cuando, plural, tamano } from '../lib/formato'
 import { capturaDibujo } from '../lib/capturaPsx'
@@ -1011,6 +1011,39 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
     // Sin mejora, la medida da igual: que girar el iPhone no mande nada
     sesion.current?.opcion(OPCION_MEJORA, mejora === 'no' ? valorMejora('no', 0, 0) : valorMejora(mejora, enPantalla.ancho, enPantalla.alto))
   }, [mejora, enPantalla, cargando, sistema])
+  // La resolución de PlayStation 2 y de GameCube, también en marcha (v0.129.0): volver a abrir el juego ponía dos consolas a la vez en
+  // la memoria del iPhone, que llegó a cerrar la app
+  const enMarcha = sistema === 'ps2' ? factorPs2(controles.resolucionPs2) : sistema === 'gc' ? factorGc(controles.resolucionGc) : ''
+  useEffect(() => {
+    if (!cargando && enMarcha) sesion.current?.opcion(sistema === 'gc' ? OPCION_RESOLUCION_GC : OPCION_RESOLUCION_PS2, enMarcha)
+  }, [enMarcha, cargando, sistema])
+  // Y al seguir jugando, cómo se está dibujando de verdad: lo que dice el núcleo, no lo que se ha elegido
+  const imagenElegida = conMejora(sistema) ? `${enMarcha}|${mejora}` : ''
+  const imagenDicha = useRef<string | null>(null)
+  useEffect(() => {
+    if (cargando || !imagenElegida) return
+    if (imagenDicha.current === null) imagenDicha.current = imagenElegida
+    if (menu || imagenDicha.current === imagenElegida) return
+    let t = 0
+    let vale = true
+    // El cambio llega con la siguiente imagen del juego: si va lento, se le da tiempo antes de decir lo que hay
+    const mirar = async (veces: number) => {
+      const r = await sesion.current?.imagenReal()
+      if (!vale || !r?.escala) return
+      if (r.escala !== Number(enMarcha) && veces > 0) {
+        t = window.setTimeout(() => void mirar(veces - 1), 300)
+        return
+      }
+      registrar('info', 'Imagen cambiada en marcha', { sistema, antes: imagenDicha.current, ahora: imagenElegida, escala: r.escala, mejora: r.mejora, lienzo: `${lienzo.current?.width}x${lienzo.current?.height}` })
+      imagenDicha.current = imagenElegida
+      avisar(textoImagenReal(r))
+    }
+    t = window.setTimeout(() => void mirar(10), 700)
+    return () => {
+      vale = false
+      clearTimeout(t)
+    }
+  }, [imagenElegida, enMarcha, cargando, menu, sistema, avisar])
   const mejoraAnotada = useRef('')
   useEffect(() => {
     if (mejoraAnotada.current && mejoraAnotada.current !== mejora) registrar('info', 'Mejorar imagen cambiado', { mejora, medida: `${enPantalla.ancho}x${enPantalla.alto}` })

@@ -6674,6 +6674,8 @@ for (const caso of [
   { disco: 'prueba-ps2-profundidad-leida', medida: 'profundidadLeida', que: 'la profundidad dibujada pasa a la memoria cuando el juego la lee como textura', version: 'v0.78.0' },
   // El alfa de la imagen como índice de una paleta (Yakuza): WebGL no tiene TEXTURE_SWIZZLE y se leía el rojo
   { disco: 'prueba-ps2-alfa-indice', medida: 'glLotes', que: 'el alfa de lo dibujado vale como índice de una paleta', version: 'v0.98.0' },
+  // Dos dibujos que solo cambian en qué hacer si falla la prueba de alfa: Play! usaba con el segundo lo del primero
+  { disco: 'prueba-ps2-alfa-fallo', medida: 'glLotes', que: 'qué hacer si falla la prueba de alfa cambia de un dibujo al siguiente', version: 'v0.129.0' },
 ]) {
   test(`PlayStation 2: ${caso.que}; sin ello, el cuadrado sale rojo (${caso.version})`, async ({ page, browserName }) => {
     test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
@@ -7092,6 +7094,11 @@ test('la app se aísla con su service worker sin perder nada, y la PS2 va con do
   // en el hilo del motor), también con dos hilos
   for (const n of ['prueba-ps2-codigo', 'prueba-ps2-redondeo', 'prueba-ps2-carga', 'prueba-ps2-dibujado']) {
     await abrir(n)
+    // No se abre con el hilo del anterior aún vivo (v0.129.0): dos consolas a la vez en la memoria
+    const pasos = await page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Juego abierto' || e.m.startsWith('Hilo del motor cerrado')))
+    expect(pasos.at(-1)?.m).toBe('Juego abierto')
+    expect(pasos.at(-2)?.m).toContain('Hilo del motor cerrado')
+    expect(pasos.at(-2)?.x).toMatch(/"ms":\d+/)
     expect(await abierto()).toContain('"hilos":2')
     await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
     if (n === 'prueba-ps2-carga') {
@@ -7322,7 +7329,7 @@ test('GameCube y PlayStation 2: contador de FPS con su interruptor en Pantalla; 
   await expect(page.getByRole('switch', { name: 'Contador de FPS' })).toHaveCount(0)
 })
 
-test('PlayStation 2: a más resolución, la imagen es la misma con más puntos, y se cambia sin perder el punto del juego (v0.127.0)', async ({ page, browserName }) => {
+test('PlayStation 2: a más resolución, la imagen es la misma con más puntos, y se cambia con el juego en marcha (v0.129.0)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
   test.setTimeout(150_000)
   await page.goto('/')
@@ -7351,10 +7358,12 @@ test('PlayStation 2: a más resolución, la imagen es la misma con más puntos, 
   await expect(page.locator('.juego')).toHaveClass(/suave/)
   await page.waitForTimeout(1000)
   const antes = await muestra()
-  // Se elige en el menú del juego y se aplica al cerrarlo: el juego se vuelve a abrir en el mismo punto
+  // Se elige en el menú del juego y se aplica al seguir, sin volver a abrirlo: lo dice el núcleo, no lo elegido
   for (const [factor, puntos] of [
     ['x1,5', '960x672'],
     ['x2', '1280x896'],
+    ['x1', '640x448'],
+    ['x1,75', '1120x784'],
   ]) {
     await page.getByRole('button', { name: 'Menú' }).click()
     await page.getByRole('button', { name: /^Pantalla/ }).click()
@@ -7362,11 +7371,42 @@ test('PlayStation 2: a más resolución, la imagen es la misma con más puntos, 
     await page.getByRole('button', { name: 'Volver al menú' }).click()
     await page.getByRole('button', { name: 'Seguir jugando' }).click()
     await expect.poll(medida, { timeout: 60_000 }).toBe(puntos)
-    await expect.poll(abierto, { timeout: 20_000 }).toContain(`"resolucion":"${factor}"`)
+    await expect(page.getByText(`Imagen a ${factor}`, { exact: true })).toBeVisible({ timeout: 20_000 })
     await expect.poll(async () => diferencia(await muestra(), antes), { timeout: 20_000 }).toBeLessThan(3)
   }
   const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
   expect(registro).not.toContain('El emulador ha fallado')
+  expect(registro).not.toContain('Juego reabierto')
+  expect(registro.match(/"m":"Juego abierto"/g)).toHaveLength(1)
+})
+
+test('PlayStation 2: al cambiar la resolución en marcha, lo que el juego dibujó antes sigue en su sitio (v0.129.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(180_000)
+  await page.goto('/')
+  const discos = ['dibujado', 'recorte', 'mismo-sitio', 'ventana', 'profundidad-leida', 'alfa-destino', 'repaso', 'filas'].map((d) => `prueba-ps2-${d}`)
+  await selector(page).setInputFiles(discos.map((d) => rom(`${d}.iso`)))
+  await entrar(page, 'PlayStation 2')
+  const elegir = async (factor: string) => {
+    await page.getByRole('button', { name: 'Menú' }).click()
+    await page.getByRole('button', { name: /^Pantalla/ }).click()
+    await page.getByRole('radiogroup', { name: 'Resolución de PlayStation 2' }).getByRole('radio', { name: factor, exact: true }).click()
+    await page.getByRole('button', { name: 'Volver al menú' }).click()
+    await page.getByRole('button', { name: 'Seguir jugando' }).click()
+  }
+  for (const d of discos) {
+    await page.getByRole('button', { name: new RegExp(`^${d}, PlayStation 2`) }).click()
+    await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+    await expect.poll(() => tono(page), { timeout: 20_000, message: d }).toBe('verde')
+    for (const [factor, ancho] of [['x1,25', 800], ['x2', 1280], ['x1', 640]] as const) {
+      await elegir(factor)
+      await expect.poll(() => page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => c.width), { timeout: 20_000, message: `${d} ${factor}` }).toBe(ancho)
+      await page.waitForTimeout(300)
+      expect(await tono(page), `${d} ${factor}`).toBe('verde')
+    }
+    await page.getByRole('button', { name: 'Menú' }).click()
+    await page.getByRole('button', { name: 'Salir a la biblioteca' }).click()
+  }
 })
 
 // Lo que la app lleva de la tarjeta gráfica a la memoria de la consola y al revés, con puntos que no caen justos
@@ -7431,9 +7471,20 @@ for (const [consola, disco, base, exacta] of [
     }
     // Sin mejora, la imagen de la consola, sin franjas negras
     await expect.poll(medida, { timeout: 20_000 }).toBe(base)
-    await page.waitForTimeout(1500)
-    const antes = await muestra()
-    expect(new Set(antes).size).toBeGreaterThan(4)
+    // La imagen entera: en una máquina lenta, lo que espera a sus sombreadores no sale en los primeros fotogramas
+    let antes: number[] = []
+    let iguales = 0
+    await expect
+      .poll(
+        async () => {
+          const a = await muestra()
+          iguales = antes.length && diferencia(a, antes) < 1 && new Set(a).size > 4 ? iguales + 1 : 0
+          antes = a
+          return iguales
+        },
+        { timeout: 60_000, intervals: [1000] },
+      )
+      .toBeGreaterThanOrEqual(3)
     // Con FSR, los puntos que ocupa en la pantalla
     await elegir('Con FSR')
     const enPantalla = await pantalla.evaluate((c: HTMLCanvasElement) => `${Math.round(parseFloat(c.style.width) * devicePixelRatio)}x${Math.round(parseFloat(c.style.height) * devicePixelRatio)}`)
@@ -7566,7 +7617,7 @@ test('GameCube: un juego que cambia su propio código al arrancar también se tr
   expect(registro).not.toContain('"trCambio":')
 })
 
-test('GameCube a x1,5: el núcleo dibuja a 960 x 720 con la misma imagen (v0.81.19)', async ({ page, browserName }) => {
+test('GameCube a x1,5: el núcleo dibuja a 960 x 720 con la misma imagen (v0.81.19), y se cambia con el juego en marcha (v0.129.0)', async ({ page, browserName }) => {
   const nucleo = fileURLToPath(new URL('../../public/nucleos/dolphin.wasm', import.meta.url))
   const disco = rom('prueba-gc.iso')
   test.skip(!existsSync(nucleo) || !existsSync(disco), 'Sin el núcleo de Dolphin o el disco de prueba de GameCube')
@@ -7596,6 +7647,22 @@ test('GameCube a x1,5: el núcleo dibuja a 960 x 720 con la misma imagen (v0.81.
   for (const f of ['x1', 'x1,5', 'x2', 'x3']) await expect(grupo.getByRole('radio', { name: f, exact: true })).toBeVisible()
   await expect(grupo.getByRole('radio', { name: 'x1,5', exact: true })).toHaveAttribute('aria-checked', 'true')
   await expect(page.getByText('960 x 720')).toBeVisible()
+  // En marcha, sin volver a abrir el juego (v0.129.0): la imagen, en su sitio, y lo que dice el núcleo
+  for (const [f, ancho] of [['x2', 1280], ['x1', 640], ['x3', 1920], ['x1,5', 960]] as const) {
+    if (!(await grupo.count())) {
+      await page.getByRole('button', { name: 'Menú' }).click()
+      await page.getByRole('button', { name: /^Pantalla/ }).click()
+    }
+    await grupo.getByRole('radio', { name: f, exact: true }).click()
+    await page.getByRole('button', { name: 'Volver al menú' }).click()
+    await page.getByRole('button', { name: 'Seguir jugando' }).click()
+    await expect.poll(medida, { timeout: 30_000 }).toBe(`${ancho}x${(ancho * 3) / 4}`)
+    await expect(page.getByText(`Imagen a ${f}`, { exact: true })).toBeVisible({ timeout: 20_000 })
+    await expect.poll(imagen, { timeout: 30_000, message: f }).toEqual([true, true, true, true, true])
+  }
+  const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
+  expect(registro.match(/"m":"Juego abierto"/g)).toHaveLength(1)
+  expect(registro).not.toContain('El emulador ha fallado')
 })
 
 test('GameCube con el dibujo en otro hilo (F-Zero GX, v0.95.1): activado solo, la misma imagen, mando, avance rápido, captura y estados, que valen también con un hilo', async ({ page, browserName }, info) => {
@@ -7648,6 +7715,18 @@ test('GameCube con el dibujo en otro hilo (F-Zero GX, v0.95.1): activado solo, l
     await page.getByRole('button', { name: /^Avance rápido/ }).click()
     if (v !== 'x1') await expect(page.getByTestId('marca-avance')).toHaveText(v)
     else await expect(page.getByTestId('marca-avance')).toHaveCount(0)
+  }
+  await boton()
+  // Otra resolución en marcha (v0.129.0): la cambia el hilo de dibujo, en su lienzo
+  for (const [f, ancho] of [['x2', 1280], ['x1', 640]] as const) {
+    await page.getByRole('button', { name: 'Menú' }).click()
+    await page.getByRole('button', { name: /^Pantalla/ }).click()
+    await page.getByRole('radiogroup', { name: 'Resolución de GameCube' }).getByRole('radio', { name: f, exact: true }).click()
+    await page.getByRole('button', { name: 'Volver al menú' }).click()
+    await page.getByRole('button', { name: 'Seguir jugando' }).click()
+    await expect.poll(() => page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => c.width), { timeout: 30_000 }).toBe(ancho)
+    await expect(page.getByText(`Imagen a ${f}`, { exact: true })).toBeVisible({ timeout: 20_000 })
+    await expect.poll(imagen, { timeout: 30_000, message: f }).toEqual(bien)
   }
   await boton()
   // La captura de un fotograma, que graba el hilo de dibujo

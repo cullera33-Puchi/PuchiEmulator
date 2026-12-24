@@ -376,6 +376,14 @@ EMSCRIPTEN_KEEPALIVE void gc_ajuste(int clave, int valor)
     s_resolucion = (d + 9) / 10;
     Config::SetCurrent(Config::GFX_EFB_SCALE, s_resolucion);
     Puchi::g_escala_efb = d % 10 ? d / 10.0f : 0.0f;
+    // Con el juego en marcha (v0.129.0): Dolphin rehace su framebuffer al acabar la imagen, y el lienzo toma la medida nueva
+    // antes de la siguiente
+    if (Puchi::g_lienzo_ancho != 640 * d / 10)
+    {
+      Puchi::g_lienzo_ancho = 640 * d / 10;
+      Puchi::g_lienzo_alto = 480 * d / 10;
+      PuchiGL::g_lienzo_nuevo = true;
+    }
     break;
   }
   case 3:
@@ -927,6 +935,8 @@ EMSCRIPTEN_KEEPALIVE double gc_medida(int cual)
   case 55:
   case 56:
     return static_cast<double>(Puchi::g_sin_ahorro[cual - 53]);
+  case 57:  // la resolución con la que se dibuja de verdad (v0.129.0)
+    return Puchi::g_escala_real;
   default:
     return 0;
   }

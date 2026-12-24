@@ -390,10 +390,10 @@ index f1453bc..a3d5491 100644
  // Private initialization functions
 diff --git a/Source/Core/Common/GL/GLExtensions/PuchiCola.cpp b/Source/Core/Common/GL/GLExtensions/PuchiCola.cpp
 new file mode 100644
-index 0000000..8f767d8
+index 0000000..8c250c3
 --- /dev/null
 +++ b/Source/Core/Common/GL/GLExtensions/PuchiCola.cpp
-@@ -0,0 +1,997 @@
+@@ -0,0 +1,1007 @@
 +// PuchiEmulator (v0.95.3): órdenes de OpenGL en lotes (ver PuchiCola.h).
 +//
 +// Desde la v0.117.0, las funciones de estado solo apuntan lo que quiere Dolphin, y antes de cada dibujo va a la
@@ -425,6 +425,7 @@ index 0000000..8f767d8
 +bool g_vestir = true;
 +Cuenta g_cuenta;
 +std::atomic<int> g_mejora{0};
++std::atomic<bool> g_lienzo_nuevo{false};
 +std::atomic<int> g_mejora_salida[2] = {0, 0};
 +std::atomic<int> g_mejora_fuerza{70};
 +
@@ -1200,6 +1201,15 @@ index 0000000..8f767d8
 +  return true;
 +}
 +
++bool LienzoCambiado()
++{
++  if (!g_lienzo_nuevo.exchange(false))
++    return false;
++  // Aunque no haya mejora, MejoraAntes deja el lienzo con su medida
++  s_con_mejora = true;
++  return true;
++}
++
 +void MedidaLienzo(int* w, int* h)
 +{
 +  *w = s_medida[0] ? s_medida[0] : PuchiLienzoAncho();
@@ -1393,10 +1403,10 @@ index 0000000..8f767d8
 +}  // namespace PuchiGL
 diff --git a/Source/Core/Common/GL/GLExtensions/PuchiCola.h b/Source/Core/Common/GL/GLExtensions/PuchiCola.h
 new file mode 100644
-index 0000000..55224c9
+index 0000000..6c012fb
 --- /dev/null
 +++ b/Source/Core/Common/GL/GLExtensions/PuchiCola.h
-@@ -0,0 +1,76 @@
+@@ -0,0 +1,79 @@
 +// PuchiEmulator (v0.95.3): órdenes de OpenGL en lotes, para WebGL en Safari.
 +//
 +// Dolphin sube los vértices, los índices y los parámetros de cada dibujo por separado: en la carrera de
@@ -1455,6 +1465,9 @@ index 0000000..55224c9
 +// Lo que tiene que medir la imagen terminada: la del juego (w x h) o, sin mejora, lo de siempre. True si cambia
 +bool MejoraMedida(int w, int h);
 +void MedidaLienzo(int* w, int* h);
++// La medida de siempre del lienzo ha cambiado con el juego en marcha (v0.129.0, otra resolución)
++extern std::atomic<bool> g_lienzo_nuevo;
++bool LienzoCambiado();
 +// Antes de dibujar la imagen terminada: el framebuffer 0 pasa a ser el de la mejora. True si lo es
 +bool MejoraAntes();
 +// Y después, los filtros hasta el lienzo
@@ -2897,10 +2910,10 @@ index f6d0935..07edca0 100644
    p.DoArray(m_ppc_state.gpr);
 diff --git a/Source/Core/Core/Puchi.cpp b/Source/Core/Core/Puchi.cpp
 new file mode 100644
-index 0000000..cbb70b3
+index 0000000..ba96145
 --- /dev/null
 +++ b/Source/Core/Core/Puchi.cpp
-@@ -0,0 +1,627 @@
+@@ -0,0 +1,628 @@
 +// PuchiEmulator: enganches entre Dolphin y la envoltura de la app (ver Puchi.h).
 +#include "Core/Puchi.h"
 +
@@ -2943,6 +2956,7 @@ index 0000000..cbb70b3
 +bool g_somb_kpsc = false;
 +bool g_paleta_2d = false;
 +float g_escala_efb = 0;
++float g_escala_real = 0;
 +u64 g_paletas = 0;
 +u64 g_texturas_nuevas = 0, g_derivadas_reusadas = 0;
 +u64 g_somb_diferidos = 0, g_somb_listos = 0, g_somb_saltados = 0, g_somb_fallidos = 0;
@@ -3530,10 +3544,10 @@ index 0000000..cbb70b3
 +}  // namespace Puchi
 diff --git a/Source/Core/Core/Puchi.h b/Source/Core/Core/Puchi.h
 new file mode 100644
-index 0000000..777445c
+index 0000000..4372a25
 --- /dev/null
 +++ b/Source/Core/Core/Puchi.h
-@@ -0,0 +1,223 @@
+@@ -0,0 +1,225 @@
 +// PuchiEmulator: enganches entre Dolphin y la envoltura de la app (nucleos/gc/main.cpp).
 +// Sin hilos de Emscripten, la consola corre en una fibra: al acabar cada campo de vídeo, la CPU
 +// vuelve al bucle de CPUManager::Run y desde allí cede el control a la app hasta el siguiente.
@@ -3640,6 +3654,8 @@ index 0000000..777445c
 +// Resolución interna con decimales (v0.81.19, x1,5): Dolphin solo admite escalas enteras en sus ajustes;
 +// con esto, el EFB mide 640 x 528 por la escala y las coordenadas se multiplican con decimales (0: la entera)
 +extern float g_escala_efb;
++// La que tiene de verdad el framebuffer (v0.129.0): se cambia con el juego en marcha
++extern float g_escala_real;
 +extern u64 g_paletas;
 +// Texturas que Dolphin ha tenido que crear (no había una igual libre en su grupo) y entradas sacadas de una
 +// copia del EFB (con paleta o reinterpretadas) que se han reutilizado en lugar de rehacerlas (v0.81.20)
@@ -6475,7 +6491,7 @@ index 2afa110..9ed29c7 100644
  
  bool AtBreakpoint(Core::System& system);
 diff --git a/Source/Core/VideoCommon/FramebufferManager.cpp b/Source/Core/VideoCommon/FramebufferManager.cpp
-index 6277598..77b31a9 100644
+index 6277598..04240f2 100644
 --- a/Source/Core/VideoCommon/FramebufferManager.cpp
 +++ b/Source/Core/VideoCommon/FramebufferManager.cpp
 @@ -3,6 +3,7 @@
@@ -6530,9 +6546,11 @@ index 6277598..77b31a9 100644
      m_efb_scale = g_presenter->AutoIntegralScale();
    else
      m_efb_scale = efb_scale;
-@@ -221,8 +227,8 @@ std::tuple<u32, u32> FramebufferManager::CalculateTargetSize(int efb_scale)
+@@ -220,9 +226,10 @@ std::tuple<u32, u32> FramebufferManager::CalculateTargetSize(int efb_scale)
+   const u32 max_size = g_backend_info.MaxTextureSize;
    if (max_size < EFB_WIDTH * m_efb_scale)
      m_efb_scale = max_size / EFB_WIDTH;
++  Puchi::g_escala_real = m_efb_scale;
  
 -  u32 new_efb_width = std::max(EFB_WIDTH * static_cast<int>(m_efb_scale), 1u);
 -  u32 new_efb_height = std::max(EFB_HEIGHT * static_cast<int>(m_efb_scale), 1u);
@@ -7043,7 +7061,7 @@ index 669d80e..a33cd05 100644
              "#define bpmem_tevind(i) (bpmem_pack1[(i)].z)\n"
              "#define bpmem_iref(i) (bpmem_pack1[(i)].w)\n"
 diff --git a/Source/Core/VideoCommon/Present.cpp b/Source/Core/VideoCommon/Present.cpp
-index 41d05f3..e928d82 100644
+index 41d05f3..1219b18 100644
 --- a/Source/Core/VideoCommon/Present.cpp
 +++ b/Source/Core/VideoCommon/Present.cpp
 @@ -4,11 +4,15 @@
@@ -7091,7 +7109,7 @@ index 41d05f3..e928d82 100644
  
    // Determine amount of pixels to crop from the source rect.
    const int source_crop_left =
-@@ -931,6 +939,16 @@ void Presenter::Present(PresentInfo* present_info)
+@@ -931,6 +939,17 @@ void Presenter::Present(PresentInfo* present_info)
    // with the loader, and it has not been unmapped yet. Force a pipeline flush to avoid this.
    g_vertex_manager->Flush();
  
@@ -7101,7 +7119,8 @@ index 41d05f3..e928d82 100644
 +  if (m_xfb_entry)
 +  {
 +    const MathUtil::Rectangle<int> xfb = AdjustForCustomCrop(m_xfb_rect);
-+    if (PuchiGL::MejoraMedida(xfb.GetWidth(), xfb.GetHeight()))
++    const bool lienzo = PuchiGL::LienzoCambiado();
++    if (PuchiGL::MejoraMedida(xfb.GetWidth(), xfb.GetHeight()) || lienzo)
 +      ResizeSurface();
 +  }
 +#endif
@@ -8611,6 +8630,29 @@ index 4f6eec1..00f52b8 100644
    if (!g_vertex_manager->Initialize() || !g_shader_cache->Initialize() ||
        !g_perf_query->Initialize() || !g_presenter->Initialize() ||
        !g_framebuffer_manager->Initialize(g_ActiveConfig.iEFBScale) ||
+diff --git a/Source/Core/VideoCommon/VideoConfig.cpp b/Source/Core/VideoCommon/VideoConfig.cpp
+index 60d95d0..0fc8c85 100644
+--- a/Source/Core/VideoCommon/VideoConfig.cpp
++++ b/Source/Core/VideoCommon/VideoConfig.cpp
+@@ -17,6 +17,7 @@
+ #include "Core/ConfigManager.h"
+ #include "Core/Core.h"
+ #include "Core/Movie.h"
++#include "Core/Puchi.h"
+ #include "Core/System.h"
+ 
+ #include "VideoCommon/AbstractGfx.h"
+@@ -361,6 +362,10 @@ void CheckForConfigChanges()
+     changed_bits |= CONFIG_CHANGE_BIT_BBOX;
+   if (old_efb_scale != g_ActiveConfig.iEFBScale)
+     changed_bits |= CONFIG_CHANGE_BIT_TARGET_SIZE;
++  // PuchiEmulator (v0.129.0): con decimales (x1,5), la entera de Dolphin puede ser la misma
++  const float escala = Puchi::g_escala_efb > 0 ? Puchi::g_escala_efb : g_ActiveConfig.iEFBScale;
++  if (g_framebuffer_manager && escala > 0 && g_framebuffer_manager->GetEFBScale() != escala)
++    changed_bits |= CONFIG_CHANGE_BIT_TARGET_SIZE;
+   if (old_aspect_mode != g_ActiveConfig.aspect_mode)
+     changed_bits |= CONFIG_CHANGE_BIT_ASPECT_RATIO;
+   if (old_suggested_aspect_mode != g_ActiveConfig.suggested_aspect_mode)
 diff --git a/Source/Core/VideoCommon/VideoState.cpp b/Source/Core/VideoCommon/VideoState.cpp
 index 4b1892a..38ef4ee 100644
 --- a/Source/Core/VideoCommon/VideoState.cpp

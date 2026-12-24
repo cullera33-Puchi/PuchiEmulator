@@ -5,6 +5,7 @@
 import { Motor, type ConfigMotor, type MaterialAdelanto, type PeticionFotogramas } from './motor'
 import type { Imagenes } from './pintor'
 import { prepararNucleo } from './nucleo'
+import { tomarCandado } from './candado'
 import { RitmoPropio, SonidoHilo, type EntradaRitmo, type EventoRitmo } from './ritmoPropio'
 import type { Disposicion } from './pintor'
 import type { NombreNucleo } from '../lib/sistemas'
@@ -63,6 +64,8 @@ const usar = (): Motor => {
 }
 
 const metodos: Record<string, (...args: never[]) => unknown> = {
+  /** El permiso que tiene el hilo mientras vive (v0.129.0) */
+  candado: (nombre: string) => tomarCandado(nombre),
   preparar: async (nombre: NombreNucleo) => {
     await prepararNucleo(nombre)
     return true
@@ -97,6 +100,7 @@ const metodos: Record<string, (...args: never[]) => unknown> = {
   ponerDisposicion: (d: Disposicion) => usar().ponerDisposicion(d),
   puntero: (x: number | null, y: number, pantallas: PantallasDS, principal: PrincipalDS) => usar().puntero(x, y, pantallas, principal),
   opcion: (clave: string, valor: string) => usar().opcion(clave, valor),
+  imagenReal: () => usar().imagenReal(),
   reiniciar: () => usar().reiniciar(),
   discos: () => usar().discos(),
   idDisco: () => usar().idDisco(),

@@ -275,6 +275,14 @@ export type NucleoMotor = Pick<
   ponerAhorro?(activo: boolean): void
   /** Lo que mide la imagen del juego (v0.126.0): con «Mejorar imagen», el lienzo mide lo que la pantalla */
   medidaBase?(): { ancho: number; alto: number }
+  /** Cómo se está dibujando de verdad (v0.129.0), para decírselo a quien cambia la resolución o la mejora */
+  imagenReal?(): ImagenReal
+}
+
+/** La última imagen enseñada: a cuántas veces la resolución de la consola, el modo de «Mejorar imagen» y lo que mide */
+export interface ImagenReal {
+  escala: number
+  mejora: number
 }
 
 export interface FicheroSombreadores {

@@ -1,5 +1,15 @@
 # Cambios
 
+## 0.129.0 (24/12/2026)
+
+La app se cerraba al cambiar de resolución dentro del juego en Los Simpson: Hit & Run y en Twilight Princess (registros del usuario), y no quedaba claro si el cambio se aplicaba.
+
+- Resolución de PlayStation 2 y de GameCube con el juego en marcha: antes se cerraba el juego y se volvía a abrir, con dos consolas a la vez en la memoria del iPhone. Ahora la cambia el propio núcleo, también con el dibujo en otro hilo.
+- Al seguir jugando después de cambiar la resolución o «Mejorar imagen», un aviso con lo que dibuja el núcleo de verdad («Imagen a x1,5, con FSR»), no con lo elegido, y lo mismo en el registro («Imagen cambiada en marcha»).
+- En los ajustes que aún reabren el juego, y al pasar de un juego a otro, la app espera a que el anterior haya soltado la memoria (`candado.ts`). En las pruebas, el hilo de PlayStation 2 seguía vivo 2 segundos y el máximo de memoria al reabrir baja de 583 a 408 MB. El registro dice cuánto ha tardado en cerrarse.
+- PlayStation 2: un dibujo que solo cambiaba qué hacer cuando falla la prueba de transparencia salía con lo del anterior (fallo de Play!). Disco de prueba propio, `prueba-ps2-alfa-fallo.iso`.
+- «Enviar registro de esta partida» empieza en la primera apertura y no en la última vez que el juego se reabrió por un ajuste.
+
 ## 0.128.0 (24/12/2026)
 
 La nube de iCloud, a la vista en cada carátula, a petición del usuario.

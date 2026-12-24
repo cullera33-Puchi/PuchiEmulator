@@ -231,19 +231,19 @@ describe('claveImagen (v0.51.2)', () => {
     expect(claveImagen({ ...a, mandos: { j: { resolucionPsp: '3', texturasPsp: 'no' } } }, 'j', 'psp')).toBe('3|no')
     // La 3DS cambia la resolución y las pantallas con el juego en marcha: no se reabre
     expect(claveImagen({ ...a, mandos: { j: { resolucion3ds: '3', pantallas3ds: 'una' } } }, 'j', 'n3ds')).toBe('')
-    // GameCube: la resolución interna
-    expect(claveImagen(a, 'j', 'gc')).toBe('1|si|no|si|auto|normal')
-    expect(claveImagen({ ...a, mandos: { j: { resolucionGc: '2' } } }, 'j', 'gc')).toBe('2|si|no|si|auto|normal')
-    expect(claveImagen({ ...a, mandos: { j: { traductorGc: false } } }, 'j', 'gc')).toBe('1|no|no|si|auto|normal')
+    // GameCube: la resolución se cambia en marcha (v0.129.0) y no cuenta
+    expect(claveImagen(a, 'j', 'gc')).toBe('si|no|si|auto|normal')
+    expect(claveImagen({ ...a, mandos: { j: { resolucionGc: '2' } } }, 'j', 'gc')).toBe('si|no|si|auto|normal')
+    expect(claveImagen({ ...a, mandos: { j: { traductorGc: false } } }, 'j', 'gc')).toBe('no|no|si|auto|normal')
     // Dos hilos (v0.81.14, en pruebas): apagado por defecto; cambiarlo reabre el juego
-    expect(claveImagen({ ...a, mandos: { j: { dosHilosGc: true } } }, 'j', 'gc')).toBe('1|si|si|si|auto|normal')
+    expect(claveImagen({ ...a, mandos: { j: { dosHilosGc: true } } }, 'j', 'gc')).toBe('si|si|si|auto|normal')
     // F-Zero GX (v0.95.1): el dibujo en otro hilo, activado; quitarlo reabre el juego
-    expect(claveImagen(a, 'j', 'gc', 'GFZE01')).toBe('1|si|libre|si|auto|fzero')
-    expect(claveImagen({ ...a, mandos: { j: { dibujoAparteGc: false } } }, 'j', 'gc', 'GFZE01')).toBe('1|si|no|si|auto|fzero')
+    expect(claveImagen(a, 'j', 'gc', 'GFZE01')).toBe('si|libre|si|auto|fzero')
+    expect(claveImagen({ ...a, mandos: { j: { dibujoAparteGc: false } } }, 'j', 'gc', 'GFZE01')).toBe('si|no|si|auto|fzero')
     // Sombreadores sin parar el juego (v0.81.17): activado por defecto; quitarlo reabre el juego
-    expect(claveImagen({ ...a, mandos: { j: { sombreadoresGc: false } } }, 'j', 'gc')).toBe('1|si|no|no|auto|normal')
+    expect(claveImagen({ ...a, mandos: { j: { sombreadoresGc: false } } }, 'j', 'gc')).toBe('si|no|no|auto|normal')
     // Menos imágenes si el juego no llega (v0.123.0)
-    expect(claveImagen({ ...a, mandos: { j: { imagenesGc: false } } }, 'j', 'gc')).toBe('1|si|no|si|todas|normal')
+    expect(claveImagen({ ...a, mandos: { j: { imagenesGc: false } } }, 'j', 'gc')).toBe('si|no|si|todas|normal')
   })
 })
 
@@ -271,6 +271,8 @@ describe('ajustes de emulación de PlayStation 2 (v0.59.4)', () => {
     const despues = claveImagen({ ...a, mandos: { j: { redondeoVuPs2: true } } }, 'j', 'ps2')
     expect(antes).not.toBe(despues)
     expect(claveImagen({ ...a, mandos: { j: { filtroGlPs2: false } } }, 'j', 'ps2')).not.toBe(antes)
+    // La resolución se cambia en marcha (v0.129.0): no vuelve a abrir el juego
+    expect(claveImagen({ ...a, mandos: { j: { resolucionPs2: '2' } } }, 'j', 'ps2')).toBe(antes)
     expect(claveImagen({ ...a, mandos: { j: { dosHilosPs2: false } } }, 'j', 'ps2')).not.toBe(antes)
     expect(claveImagen({ ...a, mandos: { j: { dibujadoPs2: false } } }, 'j', 'ps2')).not.toBe(antes)
     expect(CLAVES_PANTALLA).toContain('redondeoPs2')

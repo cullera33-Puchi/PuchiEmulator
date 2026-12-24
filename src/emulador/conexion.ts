@@ -8,7 +8,7 @@ import { anotarRastroGc } from '../lib/cierreGc'
 import type { NombreNucleo } from '../lib/sistemas'
 import { Motor, type ConfigMotor, type InfoMotor, type MaterialAdelanto, type PeticionFotogramas, type ResultadoAdelanto, type ResultadoFotogramas } from './motor'
 import { OPCION_ESCALA_PSX } from '../lib/resolucion'
-import { prepararNucleo, type FicheroSombreadores } from './nucleo'
+import { prepararNucleo, type FicheroSombreadores, type ImagenReal } from './nucleo'
 import type { PantallasDS, PrincipalDS } from './pantallasDS'
 import type { Disposicion, Imagenes } from './pintor'
 import { guardarCapturaDibujo } from '../lib/capturaPsx'
@@ -39,6 +39,8 @@ export interface ConexionMotor {
   ponerDisposicion(d: Disposicion): Promise<Imagenes | null>
   puntero(x: number | null, y: number, pantallas: PantallasDS, principal: PrincipalDS): Promise<void>
   opcion(clave: string, valor: string): Promise<void>
+  /** Cómo se está dibujando la imagen de verdad (v0.129.0); null si el núcleo no lo dice */
+  imagenReal(): Promise<ImagenReal | null>
   reiniciar(): Promise<void>
   /** Discos del juego y cambiar de disco (PlayStation, v0.38.0) */
   discos(): Promise<{ total: number; actual: number }>
@@ -102,6 +104,7 @@ class ConexionLocal implements ConexionMotor {
   ponerDisposicion = async (d: Disposicion) => this.usar().ponerDisposicion(d)
   puntero = async (x: number | null, y: number, pantallas: PantallasDS, principal: PrincipalDS) => this.usar().puntero(x, y, pantallas, principal)
   opcion = async (clave: string, valor: string) => this.usar().opcion(clave, valor)
+  imagenReal = async () => this.usar().imagenReal()
   reiniciar = async () => this.usar().reiniciar()
   discos = async () => this.usar().discos()
   idDisco = async () => this.usar().idDisco()
@@ -117,8 +120,21 @@ class ConexionLocal implements ConexionMotor {
   }
 }
 
+/**
+ * Lo que se espera como mucho a que muera un hilo terminado antes de abrir otro juego (v0.129.0). `terminate()` no es
+ * inmediato: con los hilos de un núcleo grande dentro, Chromium tarda unos 2 s, y mientras hay dos consolas en la memoria
+ */
+const MS_HILO_MUERTO = 3000
+/** Y lo que se le deja después para soltar la memoria: en WebKitGTK, de 200 a 400 ms tras soltar su permiso */
+const MS_SOLTAR_MEMORIA = 400
+/** Hilos terminados que aún no han muerto */
+const muriendo = new Set<Promise<void>>()
+let hilosCreados = 0
+
 /** El hilo, compartido por todas las partidas; se vuelve a crear si se cae. */
 class Hilo {
+  /** Lo tienen el hilo y los de su núcleo mientras viven (`candado.ts`) */
+  private readonly candado = `puchi-motor-${Date.now()}-${++hilosCreados}`
   private readonly hilo: Worker
   private siguiente = 1
   private readonly pendientes = new Map<number, { resolver: (r: unknown) => void; rechazar: (e: unknown) => void }>()
@@ -166,11 +182,13 @@ class Hilo {
       // Un hilo caído no se deja vivo (v0.43.0): seguía haciendo fotogramas sin recibir los botones, y el
       // siguiente juego abría otro hilo con otro núcleo en memoria. La partida se entera como de un fallo
       this.hilo.terminate()
+      void this.alMorir()
       registrar('error', 'El hilo del motor se ha caído', { motivo })
       for (const p of this.pendientes.values()) p.rechazar(new ErrorHilo(motivo))
       this.pendientes.clear()
       this.alEvento?.({ evento: 'fallo', mensaje: `El hilo del motor se ha caído: ${motivo}` })
     }
+    this.avisar('candado', [this.candado])
     this.hilo.onerror = (e) => caer(e.message || 'El hilo del motor no ha arrancado')
     this.hilo.onmessageerror = () => caer('Mensaje del hilo ilegible')
   }
@@ -199,12 +217,33 @@ class Hilo {
     }
   }
 
-  terminar(): void {
+  /** Devuelve cuándo ha muerto de verdad: los ms que ha tardado, o null si no se sabe */
+  terminar(): Promise<number | null> {
     this.caido = true
     this.hilo.terminate()
     // Lo que estuviera esperando respuesta no la va a tener (v0.60.0: antes se quedaba esperando siempre)
     for (const p of this.pendientes.values()) p.rechazar(new ErrorHilo('El hilo del motor se ha cerrado'))
     this.pendientes.clear()
+    return this.alMorir()
+  }
+
+  /** El siguiente juego espera a esto antes de reservar su memoria (`abrirMotor`) */
+  private alMorir(): Promise<number | null> {
+    if (typeof navigator === 'undefined' || !navigator.locks) return Promise.resolve(null)
+    const t0 = performance.now()
+    const corte = new AbortController()
+    const limite = setTimeout(() => corte.abort(), MS_HILO_MUERTO)
+    const ms = navigator.locks
+      .request(this.candado, { signal: corte.signal }, () => Math.round(performance.now() - t0))
+      .catch(() => null)
+      .finally(() => clearTimeout(limite))
+    const fin: Promise<void> = ms
+      .then(() => new Promise((r) => setTimeout(r, MS_SOLTAR_MEMORIA)))
+      .then(() => {
+        muriendo.delete(fin)
+      })
+    muriendo.add(fin)
+    return ms
   }
 }
 
@@ -262,7 +301,7 @@ class ConexionHilo implements ConexionMotor {
       // Play! puede haber arrancado ya su hilo con toda su memoria, y reabrir el juego cargaría otro (v0.60.0)
       if (e instanceof ErrorHilo || soloEnHilo(c.nucleo) || NUCLEOS_GRANDES[c.nucleo]) {
         this.h.desechable = true
-        this.h.terminar()
+        void this.h.terminar()
       }
       throw e
     } finally {
@@ -280,6 +319,7 @@ class ConexionHilo implements ConexionMotor {
   ponerDisposicion = (d: Disposicion) => this.h.llamar<Imagenes | null>('ponerDisposicion', [d])
   puntero = (x: number | null, y: number, pantallas: PantallasDS, principal: PrincipalDS) => this.h.llamar<void>('puntero', [x, y, pantallas, principal])
   opcion = (clave: string, valor: string) => this.h.llamar<void>('opcion', [clave, valor])
+  imagenReal = () => this.h.llamar<ImagenReal | null>('imagenReal')
   reiniciar = () => this.h.llamar<void>('reiniciar')
   discos = () => this.h.llamar<{ total: number; actual: number }>('discos')
   idDisco = () => this.h.llamar<string>('idDisco')
@@ -304,8 +344,8 @@ class ConexionHilo implements ConexionMotor {
       // no se puede parar por dentro: se termina el hilo del motor. Nadie más lo usa (desechable): la
       // siguiente partida, aunque se abra antes de acabar este cierre, ya va en otro
       if (this.seTermina && !this.h.caido) {
-        this.h.terminar()
-        registrar('info', `Hilo del motor cerrado tras ${(this.nucleo && NUCLEOS_GRANDES[this.nucleo]) ?? (this.nucleo === 'psx' ? 'PlayStation en alta resolución' : 'PlayStation 2 con dos hilos')}`)
+        const que = (this.nucleo && NUCLEOS_GRANDES[this.nucleo]) ?? (this.nucleo === 'psx' ? 'PlayStation en alta resolución' : 'PlayStation 2 con dos hilos')
+        void this.h.terminar().then((ms) => registrar('info', `Hilo del motor cerrado tras ${que}`, ms === null ? { sinSoltar: true } : { ms }))
       }
     }
   }
@@ -338,6 +378,8 @@ export async function abrirMotor(
 ): Promise<{ conexion: ConexionMotor; info: InfoMotor; motivoLocal?: string }> {
   if (enHilo && typeof Worker !== 'undefined' && typeof OffscreenCanvas !== 'undefined') {
     try {
+      // Con el hilo del juego anterior aún vivo, dos consolas en la memoria (v0.129.0): se espera a que muera
+      while (muriendo.size) await Promise.all(muriendo)
       const conexion = new ConexionHilo()
       return { conexion, info: await conexion.crear(c) }
     } catch (e) {

@@ -30,6 +30,12 @@ export function siempreSuave(s: Sistema | undefined, c: { dibujoPsx?: string; es
 
 export const OPCION_MEJORA = 'mejora-imagen'
 
+/** Lo que se dice al cambiar la resolución o la mejora (v0.129.0), con lo que dibuja el núcleo de verdad */
+export function textoImagenReal(r: { escala: number; mejora: number }): string {
+  const como = r.mejora === 2 ? ', con FSR' : r.mejora === 1 ? ', con los bordes suaves' : ''
+  return `Imagen a x${String(r.escala).replace('.', ',')}${como}`
+}
+
 /** La imagen más grande que se pide: por encima no se ve y cuesta igual que se vea */
 const TOPE = 2560
 

@@ -15,8 +15,10 @@
 import { PasoImagenes } from './pasoImagenes'
 import type { NombreNucleo } from '../lib/sistemas'
 import { leerMejora, OPCION_MEJORA } from '../lib/mejora'
-import type { FicheroSombreadores, NucleoMotor } from './nucleo'
+import { cuartosPs2, OPCION_RESOLUCION_PS2 } from '../lib/resolucion'
+import type { FicheroSombreadores, ImagenReal, NucleoMotor } from './nucleo'
 import { prepararNucleo } from './nucleo'
+import { programaDeHilo } from './candado'
 import { desempaquetarTarjeta, empaquetarTarjeta, entradasDeCarpeta, TarjetaVacia, type EntradaTarjeta } from './tarjetaCarpeta'
 
 export { desempaquetarTarjeta, empaquetarTarjeta }
@@ -585,6 +587,7 @@ export class NucleoPlay implements NucleoMotor {
     const fallado = new Promise<never>((_, rechazar) => (fallo = rechazar))
     const creado = crear({
       locateFile: (ruta) => `${raiz}${ruta}`,
+      ...(hilos === 2 ? programaDeHilo(raiz, 'play2h') : {}),
       // Play! escribe mucho: nada a la consola
       print: () => undefined,
       printErr: () => undefined,
@@ -605,8 +608,7 @@ export class NucleoPlay implements NucleoMotor {
     m._ps2_ajuste(46, opciones['play-filtro-gl'] === 'no' ? 0 : 1)
     m._ps2_ajuste(47, opciones['play-filtro-gl'] === 'no' ? 0 : 1)
     // La resolución con la que dibuja la GS, en cuartos (v0.127.0)
-    const escala = Math.min(2, Math.max(1, Number(opciones['play-resolucion'] ?? 1) || 1))
-    m._ps2_ajuste(52, Math.round(escala * 4))
+    m._ps2_ajuste(52, cuartosPs2(opciones[OPCION_RESOLUCION_PS2]))
     m._ps2_ajuste(2, opciones['play-redondeo'] === 'no' ? 0 : 1)
     m._ps2_ajuste(3, opciones['play-redondeo-vu'] === 'si' ? 1 : 0)
     const dibujado = opciones['play-dibujado'] !== 'no'
@@ -1046,14 +1048,22 @@ export class NucleoPlay implements NucleoMotor {
   leerSombreadores(): FicheroSombreadores[] {
     return []
   }
-  /** Solo «Mejorar imagen» (v0.126.0) se cambia con el juego en marcha */
+  /** «Mejorar imagen» (v0.126.0) y la resolución (v0.129.0) se cambian con el juego en marcha */
   opcion(clave: string, valor: string): void {
+    if (clave === OPCION_RESOLUCION_PS2) return this.m._ps2_ajuste(52, cuartosPs2(valor))
     if (clave !== OPCION_MEJORA) return
     const { modo, ancho, alto } = leerMejora(valor)
+    this.mejora = modo
     this.m._ps2_ajuste(49, ancho)
     this.m._ps2_ajuste(50, alto)
     this.m._ps2_ajuste(48, modo)
   }
+
+  /** Cómo se está dibujando la última imagen enseñada: lo que dice el núcleo, no lo que se le ha pedido (v0.129.0) */
+  imagenReal(): ImagenReal {
+    return { escala: (this.m._ps2_dibujado?.(35) ?? 0) / 4, mejora: this.mejora }
+  }
+  private mejora = 0
 
   medidaBase(): { ancho: number; alto: number } {
     return { ancho: this.m._ps2_dibujado?.(33) || this.lienzoGL.width, alto: this.m._ps2_dibujado?.(34) || this.lienzoGL.height }

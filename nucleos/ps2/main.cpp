@@ -190,12 +190,14 @@ extern bool g_puchiRepaso;
 extern int g_puchiMejora, g_puchiSalida[2], g_puchiNitidez;
 extern uint32 g_puchiEscala;
 extern uint32 g_puchiMedidaImagen[2];
+extern uint32 g_puchiEscalaImagen;
 // Imágenes que no se ven (v0.110.0, parche en Ee_SubSystem.cpp)
 extern std::atomic<uint32> g_puchiPaso;
 extern std::atomic<uint32> g_puchiImagenes;
 extern std::atomic<uint32> g_puchiRepetidas;
 
 extern bool g_puchiVif, g_puchiGif, g_puchiVertices;
+static CGSHandler* gsAbierta();
 extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 {
 	// Copiar a la memoria de la GS lo dibujado que se usa como textura (v0.60.0); se puede cambiar en marcha
@@ -254,7 +256,12 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 	if(clave == 47) g_puchiRepaso = valor != 0;
 	// «Mejorar imagen» (v0.126.0): 0 nada, 1 bordes suaves, 2 además escalada a la medida que tiene en la pantalla
 	// (49 y 50, en puntos), y la nitidez en porcentaje. Se cambian en marcha
-	if(clave == 52) g_puchiEscala = (valor < 4) || (valor > 12) ? 4 : static_cast<uint32>(valor); //v0.127.0: en cuartos (4 a 8), antes de abrir el juego
+	if(clave == 52) g_puchiEscala = (valor < 4) || (valor > 12) ? 4 : static_cast<uint32>(valor); //v0.127.0: en cuartos (4 a 8)
+	// Con el juego abierto, en el dibujo siguiente (v0.129.0)
+	if(clave == 52)
+	{
+		if(CGSHandler* g = gsAbierta()) g->PuchiCambiarEscala();
+	}
 	if(clave == 48) g_puchiMejora = (valor < 0) || (valor > 2) ? 0 : valor;
 	if(clave == 49) g_puchiSalida[0] = valor;
 	if(clave == 50) g_puchiSalida[1] = valor;
@@ -469,6 +476,7 @@ static constexpr int BLOQUES_SONIDO = 20;
 static EMSCRIPTEN_WEBGL_CONTEXT_HANDLE contexto = 0;
 static CGSHandler::NewFrameEvent::Connection conexionImagen;
 static std::atomic<CGSHandler*> gs{nullptr};
+static CGSHandler* gsAbierta() { return gs; }
 static int anchoLienzo = 640;
 static int altoLienzo = 480;
 static uint32 imagenes = 0;
@@ -1605,8 +1613,9 @@ extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_dibujado(int cual)
 	case 32: return g_puchiRepasos.load();
 	// Lo que mide la imagen terminada, antes de los filtros (v0.126.0)
 	//En puntos de la consola, aunque se dibuje a más resolución
-	case 33: return (g_puchiMedidaImagen[0] * 4 + (g_puchiEscala / 2)) / g_puchiEscala;
-	case 34: return (g_puchiMedidaImagen[1] * 4 + (g_puchiEscala / 2)) / g_puchiEscala;
+	case 33: return (g_puchiMedidaImagen[0] * 4 + (g_puchiEscalaImagen / 2)) / std::max(g_puchiEscalaImagen, 1u);
+	case 34: return (g_puchiMedidaImagen[1] * 4 + (g_puchiEscalaImagen / 2)) / std::max(g_puchiEscalaImagen, 1u);
+	case 35: return g_puchiEscalaImagen;
 	case 8: return g_puchiAlfaDestinoCopias.load();
 	case 7: return g_puchiProfundidadesCargadas.load();
 	case 6: return g_puchiDescargas.load();

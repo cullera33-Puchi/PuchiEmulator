@@ -8,7 +8,7 @@
  */
 import { cambiarAjustes, leerAjustes, type Ajustes } from './ajustes'
 import { admiteSeis, SISTEMAS, type Sistema } from './sistemas'
-import { clavePsx, factorDc, factorN64, factorPs2, factorPsp, opcionesGc } from './resolucion'
+import { clavePsx, factorDc, factorN64, factorPs2, factorPsp, OPCION_RESOLUCION_GC, OPCION_RESOLUCION_PS2, opcionesGc } from './resolucion'
 import { bit, type NombreBoton } from '../emulador/botones'
 import type { PrincipalDS } from '../emulador/pantallasDS'
 import type { DisposicionPiezas, Orientacion } from './disposicionMando'
@@ -93,11 +93,18 @@ export function claveImagen(a: Ajustes, juegoId: string, sistema: Sistema, serie
   // reabría el juego a la misma resolución
   if (sistema === 'n64') return `${factorN64(c.resolucionN64)}|${c.dibujoN64 === 'rapido' ? 'rapido' : 'completo'}`
   if (sistema === 'psx') return `${clavePsx(c)}|${c.traductorPsx === false ? 'interprete' : 'traductor'}${c.dibujoPsx === 'grafica' && c.texturasPsx === false ? '|sin-hd' : ''}`
-  if (sistema === 'gc') return Object.values(opcionesGc(c, serie)).join('|')
+  // La resolución de GameCube y la de PlayStation 2 se cambian en marcha (v0.129.0)
+  if (sistema === 'gc') {
+    const { [OPCION_RESOLUCION_GC]: _r, ...resto } = opcionesGc(c, serie)
+    return Object.values(resto).join('|')
+  }
   if (sistema === 'dc') return factorDc(c.resolucionDc)
   if (sistema === 'psp') return `${factorPsp(c.resolucionPsp)}|${c.texturasPsp}`
   // PlayStation 2 (v0.59.4): Play! solo los lee al arrancar el disco
-  if (sistema === 'ps2') return Object.values(opcionesPs2(c)).join('|')
+  if (sistema === 'ps2') {
+    const { [OPCION_RESOLUCION_PS2]: _r, ...resto } = opcionesPs2(c)
+    return Object.values(resto).join('|')
+  }
   return ''
 }
 
@@ -121,7 +128,7 @@ export function opcionesPs2(c: Partial<Pick<ControlesMando, 'resolucionPs2'>> & 
     // Los microprogramas de la geometría (la VU1), también traducidos por la app (v0.97.0)
     'play-traductor-vu': c.traductorVuPs2 === false ? 'no' : 'si',
     // La resolución con la que dibuja (v0.127.0)
-    'play-resolucion': factorPs2(c.resolucionPs2),
+    [OPCION_RESOLUCION_PS2]: factorPs2(c.resolucionPs2),
     // Imágenes que hace el juego (v0.110.0)
     'play-imagenes': c.imagenesPs2 ?? 'auto',
     // Saltar las esperas del IOP que preguntan la hora sin parar (v0.69.0)

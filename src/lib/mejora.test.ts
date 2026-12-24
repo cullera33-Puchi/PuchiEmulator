@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { conMejora, leerMejora, siempreSuave, valorMejora } from './mejora'
+import { conMejora, leerMejora, siempreSuave, textoImagenReal, valorMejora } from './mejora'
 
 describe('mejorar imagen', () => {
   it('las consolas de 3D, siempre suavizadas; las de 2D, como se elija (v0.127.0)', () => {
@@ -13,6 +13,11 @@ describe('mejorar imagen', () => {
     expect(siempreSuave('psx', { dibujoPsx: 'procesador', resolucionPsx: '1.5' })).toBe(true)
     expect(siempreSuave('psx', { dibujoPsx: 'grafica', escalaPsx: '1' })).toBe(false)
     expect(siempreSuave('psx', { dibujoPsx: 'grafica', escalaPsx: '3' })).toBe(true)
+  })
+  it('dice cómo se está dibujando (v0.129.0)', () => {
+    expect(textoImagenReal({ escala: 1.25, mejora: 2 })).toBe('Imagen a x1,25, con FSR')
+    expect(textoImagenReal({ escala: 2, mejora: 1 })).toBe('Imagen a x2, con los bordes suaves')
+    expect(textoImagenReal({ escala: 1, mejora: 0 })).toBe('Imagen a x1')
   })
   it('solo en las consolas cuyo núcleo lleva los filtros', () => {
     expect(conMejora('ps2')).toBe(true)

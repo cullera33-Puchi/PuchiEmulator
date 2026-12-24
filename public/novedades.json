@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.129.0",
+    "fecha": "24/12/2026",
+    "cambios": [
+      "PlayStation 2 y GameCube: la resolución se cambia sin volver a abrir el juego. Era lo que pasaba justo antes de que se cerrara la app en Los Simpson y en el Zelda.",
+      "Al seguir jugando, un aviso dice cómo se está dibujando de verdad: «Imagen a x1,5, con FSR».",
+      "Al cambiar otros ajustes o pasar de un juego a otro, la app espera a que el anterior suelte la memoria antes de abrir el siguiente.",
+      "PlayStation 2: arreglado un fallo de transparencias que podía dejar algún dibujo sin salir."
+    ]
+  },
+  {
     "version": "0.128.0",
     "fecha": "24/12/2026",
     "cambios": [
