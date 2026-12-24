@@ -7071,6 +7071,47 @@ test('PlayStation 2: las mezclas de la GS dan lo que dice la cuenta, también al
   expect(mal).toEqual([])
 })
 
+test('PlayStation 2: juntar las capas de muchos objetos deja la misma imagen que hacerlas de una en una (v0.135.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(120_000)
+  await page.goto('/')
+  await selector(page).setInputFiles(rom('prueba-ps2-capas.iso'))
+  await entrar(page, 'PlayStation 2')
+  await page.getByRole('button', { name: /^prueba-ps2-capas, PlayStation 2/ }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
+  const cuadros = await page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => {
+    const t = document.createElement('canvas')
+    t.width = c.width
+    t.height = c.height
+    const g = t.getContext('2d')!
+    g.drawImage(c, 0, 0)
+    return Array.from({ length: 280 }, (_, n) => [...g.getImageData(Math.floor((((n % 40) * 16 + 8) / 640) * c.width), Math.floor(((Math.floor(n / 40) * 16 + 24) / 448) * c.height), 1, 1).data.subarray(0, 3)])
+  })
+  // Los dibujos de cada fila, de uno en uno (PS2_CAPAS en scripts/roms_prueba.py)
+  const CAPAS = ['b1 s1 z1 b2 s2 z2', 'b2 s2 z2 b1 s1 z1', 'b1 s1 s1 b1 s1 s1', 'b1 s1 h3 s3 b2 s2', 'b1 s1 s1 m2 s2 s2', 'b1 s1 s1 t2 s2 s2', 'b1 s1 s1 s1 s1 s1 b2 s2']
+  const mal: string[] = []
+  cuadros.forEach((sale, n) => {
+    let color = [0, 0, 0]
+    let z = 0
+    CAPAS[Math.floor(n / 40)].split(' ').forEach((dibujo, k) => {
+      const c = [(n * 5 + k * 37) & 127, (n * 11 + k * 53) & 127, (n * 3 + k * 71) & 127]
+      const que = dibujo[0]
+      const lejos = Number(dibujo[1])
+      if (que === 'h' || lejos < z) return
+      if (que === 'b') color = c
+      else if (que === 'm') color = [c[0], color[1], color[2]]
+      else color = c.map((v, i) => Math.min(255, (((que === 't' ? v - color[i] : v) * 0x40) >> 7) + color[i]))
+      if (que !== 's') z = Math.max(z, lejos)
+    })
+    if (sale.some((v, i) => Math.abs(v - color[i]) > 3)) mal.push(`fila ${Math.floor(n / 40)}, columna ${n % 40}: ${sale}, y toca ${color}`)
+  })
+  expect(mal).toEqual([])
+  const rendimiento = () =>
+    page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Rendimiento').pop()?.x ?? '')
+  await expect.poll(rendimiento, { timeout: 25_000 }).toMatch(/"glCapas":[1-9]/)
+})
+
 for (const caso of [
   // Shin Megami Tensei: Nocturne sube la profundidad del escenario a mitad de imagen; Play! no la escribía
   { disco: 'prueba-ps2-profundidad', medida: 'profundidades', que: 'la profundidad que sube el procesador se usa al dibujar', version: 'v0.68.0' },

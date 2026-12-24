@@ -168,6 +168,8 @@ export class TexturasBuzon {
       hdNoLleva: v(8),
       ...(v(1) ? { hdFallidas: v(1) } : {}),
       ...(v(4) ? { hdSoltadas: v(4) } : {}),
+      // Preparadas cuando el juego ya no las usaba: se tienen un rato por si vuelven
+      ...(v(9) ? { hdGuardadas: v(9) } : {}),
       hdDibujos: v(5),
       hdLee: this.lee,
       hdMs: this.preparadas ? Math.round(this.ms / this.preparadas) : 0,

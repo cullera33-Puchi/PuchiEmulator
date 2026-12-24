@@ -11,6 +11,9 @@
 //      [--sin-ventanas]: los trozos de lo dibujado usados como textura, por la memoria, como antes de la v0.119.0 (tiene que salir igual)
 //      [--alto-entero]: las imágenes, siempre de 1024 filas, como antes de la v0.121.0 (tiene que salir igual)
 //      [--sin-repaso]: los reflejos con prueba de alfa de destino, con una copia de la imagen, como antes de la v0.121.0 (tiene que salir igual)
+//      [--sin-pintar]: las texturas con paleta, siempre con la paleta en el sombreador, como antes de la v0.135.0 (tiene que salir
+//      casi igual, con --vueltas 6: se pintan a la tercera imagen)
+//      [--sin-capas]: las capas de cada trozo, justo detrás de él, como antes de la v0.135.0 (tiene que salir igual)
 //      [--baraja N]: lo de la v0.131.0 por separado (ajuste 53 de main.cpp): 1, bytes entre imágenes; 2 y 4, el alfa entero; 8,
 //      los rectángulos con los puntos de la consola; 16, las paletas dibujadas; 32, las imágenes entrelazadas; 64, la curva de color; 128, la profundidad de un sitio a otro. Por defecto, todo
 //      [--vueltas N]: repite la captura N veces seguidas y saca la última: lo que el juego arrastra de una imagen a la siguiente
@@ -43,6 +46,8 @@ const porContenido = !resto.includes('--sin-texturas')
 const ventanas = !resto.includes('--sin-ventanas')
 const filasJustas = !resto.includes('--alto-entero')
 const repaso = !resto.includes('--sin-repaso')
+const pintar = !resto.includes('--sin-pintar')
+const capas = !resto.includes('--sin-capas')
 const baraja = resto.includes('--baraja') ? Number(resto[resto.indexOf('--baraja') + 1]) : 255
 const vueltas = resto.includes('--vueltas') ? Number(resto[resto.indexOf('--vueltas') + 1]) : 1
 const escala = resto.includes('--escala') ? Number(resto[resto.indexOf('--escala') + 1]) : 4
@@ -80,7 +85,7 @@ pagina.on('console', (m) => console.log('[página]', m.text()))
 await pagina.goto(`http://localhost:${puerto}/`)
 const volcado = readFileSync(ruta).toString('base64')
 const r = await pagina.evaluate(
-  async ({ volcado, hasta, copiar, recorteExacto, lotes, atajos, porContenido, ventanas, filasJustas, repaso, baraja, vueltas, escala, texturas, zonasDeMas }) => {
+  async ({ volcado, hasta, copiar, recorteExacto, lotes, atajos, porContenido, ventanas, filasJustas, repaso, pintar, capas, baraja, vueltas, escala, texturas, zonasDeMas }) => {
     const { default: crear } = await import('/nucleos/play.js')
     const m = await crear({ locateFile: (f) => `/nucleos/${f.replace('play2.wasm', 'play.wasm')}`, print: () => {}, printErr: () => {} })
     m.specialHTMLTargets['!lienzo'] = new OffscreenCanvas(640, 480)
@@ -93,6 +98,9 @@ const r = await pagina.evaluate(
     m._ps2_ajuste(45, ventanas ? 1 : 0)
     m._ps2_ajuste(46, filasJustas ? 1 : 0)
     m._ps2_ajuste(47, repaso ? 1 : 0)
+    m._ps2_ajuste(56, pintar ? 1 : 0)
+    m._ps2_ajuste(57, pintar ? 1 : 0)
+    m._ps2_ajuste(58, capas ? 1 : 0)
     m._ps2_ajuste(53, baraja)
     m._ps2_ajuste(52, escala)
     m._ps2_reproducir_vueltas?.(vueltas)
@@ -171,13 +179,13 @@ const r = await pagina.evaluate(
         imagenes[`tex-${tbp.toString(16)}-${cbp.toString(16)}${gris ? '-indice' : ''}`] = btoa(s)
       }
     }
-    return { ordenes, traza, imagenes, ms, dibujos: ordenes.split('\n').filter((l) => l.startsWith('K')).length }
+    return { ordenes, traza, imagenes, ms, ordenesGl: m._ps2_dibujado(23) / vueltas, dibujos: ordenes.split('\n').filter((l) => l.startsWith('K')).length }
   },
-  { volcado, hasta, copiar, recorteExacto, lotes, atajos, porContenido, ventanas, filasJustas, repaso, baraja, vueltas, escala, texturas, zonasDeMas },
+  { volcado, hasta, copiar, recorteExacto, lotes, atajos, porContenido, ventanas, filasJustas, repaso, pintar, capas, baraja, vueltas, escala, texturas, zonasDeMas },
 )
 writeFileSync(join(salida, 'ordenes.txt'), r.ordenes)
 writeFileSync(join(salida, 'traza.txt'), r.traza)
 for (const [clave, png] of Object.entries(r.imagenes)) writeFileSync(join(salida, `fb-${clave}.png`), Buffer.from(png, 'base64'))
-console.log(`Reproducido en ${Math.round(r.ms)} ms: ${r.dibujos} dibujos, ${Object.keys(r.imagenes).length} zonas (${Object.keys(r.imagenes).join(', ')})`)
+console.log(`Reproducido en ${Math.round(r.ms)} ms: ${r.dibujos} dibujos, ${Math.round(r.ordenesGl)} órdenes a WebGL por vuelta, ${Object.keys(r.imagenes).length} zonas (${Object.keys(r.imagenes).join(', ')})`)
 await navegador.close()
 servidor.close()

@@ -247,7 +247,10 @@ class Hilo {
     const limite = setTimeout(() => corte.abort(), MS_HILO_MUERTO)
     const ms = navigator.locks
       .request(this.candado, { signal: corte.signal }, () => Math.round(performance.now() - t0))
-      .catch(() => null)
+      .catch(() => {
+        void this.anotarTarde(t0)
+        return null
+      })
       .finally(() => clearTimeout(limite))
     const fin: Promise<void> = ms
       .then(() => new Promise((r) => setTimeout(r, MS_SOLTAR_MEMORIA)))
@@ -256,6 +259,16 @@ class Hilo {
       })
     muriendo.add(fin)
     return ms
+  }
+
+  /** No ha muerto a tiempo (en el iPhone, tras Gran Turismo 4): cuántos hilos quedaban y cuándo mueren (v0.135.0) */
+  private async anotarTarde(t0: number): Promise<void> {
+    const quedan = await navigator.locks.query().then((q) => (q.held ?? []).filter((l) => l.name === this.candado).length).catch(() => -1)
+    const corte = new AbortController()
+    const limite = setTimeout(() => corte.abort(), 60_000)
+    const ms = await navigator.locks.request(this.candado, { signal: corte.signal }, () => Math.round(performance.now() - t0)).catch(() => null)
+    clearTimeout(limite)
+    registrar('info', 'Hilo del motor cerrado tarde', { quedan, ...(ms === null ? { sinSoltar: true } : { ms }) })
   }
 }
 

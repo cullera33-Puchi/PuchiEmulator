@@ -196,6 +196,8 @@ extern bool g_puchiBorrarProfundidad;
 extern bool g_puchiVentanas;
 extern bool g_puchiFilasJustas;
 extern bool g_puchiRepaso;
+extern bool g_puchiPintar;
+extern bool g_puchiSoloLeidos;
 extern bool g_puchiBarajar;
 extern bool g_puchiAlfaEntera;
 extern bool g_puchiAlfaSiempre;
@@ -223,6 +225,10 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 	// Copiar a la memoria de la GS lo dibujado que se usa como textura (v0.60.0); se puede cambiar en marcha
 	if(clave == 4) g_puchiLeerDibujado = valor != 0;
 	if(clave == 1) g_puchiStreamVertices = valor != 0;
+	// Texturas ya con sus colores y, de los parámetros, solo los que lee el sombreador (v0.135.0)
+	if(clave == 56) g_puchiPintar = valor != 0;
+	if(clave == 57) g_puchiSoloLeidos = valor != 0;
+	if(clave == 58) PuchiGl::g_capas = valor != 0;
 	// El dibujo en lotes (v0.98.0): antes de la primera imagen
 	if(clave == 29) PuchiGl::g_activo = valor != 0;
 	if(clave == 30) PuchiGl::g_dibujosPorLote = valor;
@@ -256,7 +262,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 	if(clave == 16) g_puchiBorrarProfundidad = valor != 0;
 	// Traductor propio del EE (v0.96.0, nucleos/ps2/ee): 20, activado; del 21 al 27, sus ajustes (EePuente.h).
 	// Antes de arrancar
-	if((clave >= 20 && clave < 28) || (clave >= 35 && clave <= 37) || (clave >= 39 && clave <= 44) || clave == 54) PuchiEe::Ajusta(clave, valor);
+	if((clave >= 20 && clave < 28) || (clave >= 35 && clave <= 37) || (clave >= 39 && clave <= 44) || clave == 54 || clave == 55) PuchiEe::Ajusta(clave, valor);
 	// Traductor propio de la VU1 (v0.97.0, VuTraductor.h): los microprogramas de la geometría. Antes de arrancar.
 	// Con el redondeo también en la VU (3), los hace Play!
 	if(clave == 28) PuchiVu::g_activo = valor != 0;
@@ -354,6 +360,9 @@ extern "C" EMSCRIPTEN_KEEPALIVE double ps2_traductor(int cual)
 	// Regiones quitadas que han vuelto tal cual y veces que a Safari no le quedaba sitio para más código (v0.133.0)
 	case 26: return m.reactivadas;
 	case 27: return m.sinSitio;
+	// Accesos a memoria que no iban a donde siempre y regiones traducidas otra vez por eso (v0.135.0)
+	case 28: return m.fallos;
+	case 29: return m.rehechas;
 	default: return 0;
 	}
 }
@@ -1493,6 +1502,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE int ps2_reproducir(const char* ruta, int hasta, 
 				for(const auto& escritura : paquete.registerWrites) g->WriteRegister(escritura);
 				vaciar();
 			}
+			PuchiTexturas::g_imagen++; //como si se hubiera enseñado: lo que se repite se pinta (v0.135.0)
 			g->Finish(true);
 			fprintf(g_puchiTraza, "vuelta %d\n", vuelta + 1);
 		}
@@ -1669,6 +1679,8 @@ extern std::atomic<uint32> g_puchiEntrelazados;
 extern std::atomic<uint32> g_puchiRellenados;
 extern std::atomic<uint32> g_puchiCurvasHechas;
 extern std::atomic<uint32> g_puchiPasosHechos;
+extern std::atomic<uint32> g_puchiPintadas;
+extern std::atomic<uint32> g_puchiPintadasPuestas;
 extern std::atomic<uint32> g_puchiCrecidas;
 extern std::atomic<uint32> g_puchiRepasos;
 extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_dibujado(int cual)
@@ -1714,6 +1726,10 @@ extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_dibujado(int cual)
 	case 41: return g_puchiRellenados.load();
 	case 42: return g_puchiCurvasHechas.load();
 	case 43: return g_puchiPasosHechos.load();
+	// Texturas pintadas con su paleta, y las veces que se ha puesto una (v0.135.0)
+	case 44: return g_puchiPintadas.load();
+	case 45: return g_puchiPintadasPuestas.load();
+	case 46: return PuchiGl::g_cuenta.capas;
 	case 8: return g_puchiAlfaDestinoCopias.load();
 	case 7: return g_puchiProfundidadesCargadas.load();
 	case 6: return g_puchiDescargas.load();

@@ -1680,8 +1680,7 @@
 				auto carril = [&](u32 op, u8 k, u32 desp) {
 					c.Lee(x);
 					LeeV(o.a);
-					c.MV(op, desp);
-					c.O(k);
+					c.MVCarril(op, desp, k);
 				};
 				u8 falta = o.dest;
 				if((falta & 0xC) == 0xC) { carril(V_store64_lane, 0, 0); falta &= 3; }

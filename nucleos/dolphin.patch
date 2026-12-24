@@ -2938,10 +2938,10 @@ index f6d0935..07edca0 100644
    p.DoArray(m_ppc_state.gpr);
 diff --git a/Source/Core/Core/Puchi.cpp b/Source/Core/Core/Puchi.cpp
 new file mode 100644
-index 0000000..b5e103b
+index 0000000..5b3b5d7
 --- /dev/null
 +++ b/Source/Core/Core/Puchi.cpp
-@@ -0,0 +1,675 @@
+@@ -0,0 +1,677 @@
 +// PuchiEmulator: enganches entre Dolphin y la envoltura de la app (ver Puchi.h).
 +#include "Core/Puchi.h"
 +
@@ -2990,6 +2990,8 @@ index 0000000..b5e103b
 +u64 g_somb_diferidos = 0, g_somb_listos = 0, g_somb_saltados = 0, g_somb_fallidos = 0;
 +u32 g_somb_pendientes = 0;
 +double g_somb_us_compilar = 0, g_somb_us_consulta = 0, g_somb_us_terminar = 0, g_somb_us_max = 0;
++u64 g_estrenos = 0, g_estrenos_saltados = 0;
++double g_estreno_us = 0, g_estreno_us_imagen = 0, g_estreno_us_max = 0;
 +u64 g_bytes_parametros = 0;
 +bool g_parametros_enteros = false;
 +bool g_unir_caras = true;
@@ -3619,10 +3621,10 @@ index 0000000..b5e103b
 +}  // namespace Puchi
 diff --git a/Source/Core/Core/Puchi.h b/Source/Core/Core/Puchi.h
 new file mode 100644
-index 0000000..9357a31
+index 0000000..1afec29
 --- /dev/null
 +++ b/Source/Core/Core/Puchi.h
-@@ -0,0 +1,233 @@
+@@ -0,0 +1,239 @@
 +// PuchiEmulator: enganches entre Dolphin y la envoltura de la app (nucleos/gc/main.cpp).
 +// Sin hilos de Emscripten, la consola corre en una fibra: al acabar cada campo de vídeo, la CPU
 +// vuelve al bucle de CPUManager::Run y desde allí cede el control a la app hasta el siguiente.
@@ -3740,6 +3742,12 @@ index 0000000..9357a31
 +extern u64 g_somb_diferidos, g_somb_listos, g_somb_saltados, g_somb_fallidos;
 +extern u32 g_somb_pendientes;
 +extern double g_somb_us_compilar, g_somb_us_consulta, g_somb_us_terminar, g_somb_us_max;
++// El primer dibujo con unos sombreadores recién compilados es lo caro: ahí los prepara de verdad la tarjeta gráfica (en el
++// iPhone, unos 40 ms cada uno; al entrar en un circuito llegaban casi 40 a la misma imagen y el juego se paraba 1,5 s). Se
++// mide cada uno y, pasado un tope por imagen, los demás esperan a la siguiente (v0.135.0): cuántos, dibujos saltados por
++// eso, us en total, los de esta imagen y lo más que se ha tardado en una (se pone a 0 al leerlo)
++extern u64 g_estrenos, g_estrenos_saltados;
++extern double g_estreno_us, g_estreno_us_imagen, g_estreno_us_max;
 +// Bytes subidos a la tarjeta gráfica: parámetros de los sombreadores y vértices con índices (v0.81.15)
 +extern u64 g_bytes_parametros;
 +// Los bloques de parámetros enteros, como antes de la v0.114.0 (gc_ajuste 15), y lo que se tarda en entregar cada
@@ -4051,7 +4059,7 @@ index 4e466ec..e6c041b 100644
    // Program binaries are supported on GL4.1+, ARB_get_program_binary, or ES3.
    if (supports_glsl_cache)
 diff --git a/Source/Core/VideoBackends/OGL/OGLGfx.cpp b/Source/Core/VideoBackends/OGL/OGLGfx.cpp
-index ff5402b..513bc70 100644
+index ff5402b..eb11cee 100644
 --- a/Source/Core/VideoBackends/OGL/OGLGfx.cpp
 +++ b/Source/Core/VideoBackends/OGL/OGLGfx.cpp
 @@ -1,10 +1,14 @@
@@ -4133,7 +4141,20 @@ index ff5402b..513bc70 100644
    SetAndClearFramebuffer(m_system_framebuffer.get(), clear_color);
    return true;
  }
-@@ -536,7 +574,14 @@ void OGLGfx::ApplyDepthState(const DepthState state)
+@@ -457,6 +495,12 @@ void OGLGfx::WaitForGPUIdle()
+   glFinish();
+ }
+ 
++void OGLGfx::PuchiRecogido()
++{
++  PuchiGL::Vaciar();
++  glGetError();
++}
++
+ void OGLGfx::CheckForSurfaceChange()
+ {
+   if (!g_presenter->SurfaceChangedTestAndClear())
+@@ -536,7 +580,14 @@ void OGLGfx::ApplyDepthState(const DepthState state)
    {
      glEnable(GL_DEPTH_TEST);
      glDepthMask(state.update_enable ? GL_TRUE : GL_FALSE);
@@ -4149,7 +4170,7 @@ index ff5402b..513bc70 100644
    }
    else
    {
-@@ -628,6 +673,9 @@ void OGLGfx::SetPipeline(const AbstractPipeline* pipeline)
+@@ -628,6 +679,9 @@ void OGLGfx::SetPipeline(const AbstractPipeline* pipeline)
      ApplyBlendingState(static_cast<const OGLPipeline*>(pipeline)->GetBlendingState());
      ProgramShaderCache::BindVertexFormat(
          static_cast<const OGLPipeline*>(pipeline)->GetVertexFormat());
@@ -4159,6 +4180,18 @@ index ff5402b..513bc70 100644
      static_cast<const OGLPipeline*>(pipeline)->GetProgram()->shader.Bind();
    }
    else
+diff --git a/Source/Core/VideoBackends/OGL/OGLGfx.h b/Source/Core/VideoBackends/OGL/OGLGfx.h
+index a76008f..a2cd674 100644
+--- a/Source/Core/VideoBackends/OGL/OGLGfx.h
++++ b/Source/Core/VideoBackends/OGL/OGLGfx.h
+@@ -67,6 +67,7 @@ public:
+ 
+   void Flush() override;
+   void WaitForGPUIdle() override;
++  void PuchiRecogido() override;
+   void OnConfigChanged(u32 bits) override;
+ 
+   void SelectLeftBuffer() override;
 diff --git a/Source/Core/VideoBackends/OGL/OGLPipeline.h b/Source/Core/VideoBackends/OGL/OGLPipeline.h
 index 0f061d7..328ee21 100644
 --- a/Source/Core/VideoBackends/OGL/OGLPipeline.h
@@ -5042,11 +5075,24 @@ index a002e3e..6e1a9f8 100644
    {
      ERROR_LOG_FMT(VIDEO, "OpenGL Version {} detected, but at least 3.1 is required.",
                    GLExtensions::Version());
+diff --git a/Source/Core/VideoCommon/AbstractGfx.h b/Source/Core/VideoCommon/AbstractGfx.h
+index 3a3c72c..006bb8a 100644
+--- a/Source/Core/VideoCommon/AbstractGfx.h
++++ b/Source/Core/VideoCommon/AbstractGfx.h
+@@ -161,6 +161,8 @@ public:
+ 
+   virtual void Flush() {}
+   virtual void WaitForGPUIdle() {}
++  // PuchiEmulator (v0.135.0): espera a que la tarjeta gráfica haya recogido todo lo pedido, no a que lo termine
++  virtual void PuchiRecogido() {}
+ 
+   // For opengl's glDrawBuffer
+   virtual void SelectLeftBuffer() {}
 diff --git a/Source/Core/VideoCommon/AbstractPipeline.h b/Source/Core/VideoCommon/AbstractPipeline.h
-index 55a3b9f..cf7207f 100644
+index 55a3b9f..58a5f6c 100644
 --- a/Source/Core/VideoCommon/AbstractPipeline.h
 +++ b/Source/Core/VideoCommon/AbstractPipeline.h
-@@ -85,4 +85,11 @@ public:
+@@ -85,4 +85,13 @@ public:
    // pipeline objects, the cache is optionally used by the driver to speed up compilation.
    using CacheData = std::vector<u8>;
    virtual CacheData GetCacheData() const { return {}; }
@@ -5057,6 +5103,8 @@ index 55a3b9f..cf7207f 100644
 +  virtual bool PuchiPendiente() const { return false; }
 +  virtual bool PuchiTerminar(bool esperar) const { return true; }
 +  virtual bool PuchiFallido() const { return false; }
++  // Ya comprobado, pero sin haber dibujado nunca con él: el primer dibujo es el caro (v0.135.0, VertexManagerBase.cpp)
++  mutable bool puchi_por_estrenar = false;
  };
 diff --git a/Source/Core/VideoCommon/AbstractTexture.cpp b/Source/Core/VideoCommon/AbstractTexture.cpp
 index a557f46..9c47581 100644
@@ -7341,7 +7389,7 @@ index 87ce88e..b9b21eb 100644
  #include "Common/VariantUtil.h"
  
 diff --git a/Source/Core/VideoCommon/ShaderCache.cpp b/Source/Core/VideoCommon/ShaderCache.cpp
-index 2627656..d4d8a80 100644
+index 2627656..be80cc4 100644
 --- a/Source/Core/VideoCommon/ShaderCache.cpp
 +++ b/Source/Core/VideoCommon/ShaderCache.cpp
 @@ -3,6 +3,8 @@
@@ -7379,7 +7427,7 @@ index 2627656..d4d8a80 100644
    if (g_ActiveConfig.bWaitForShadersBeforeStarting)
      WaitForAsyncCompiler();
  
-@@ -102,13 +116,105 @@ void ShaderCache::Reload()
+@@ -102,13 +116,107 @@ void ShaderCache::Reload()
    m_async_shader_compiler->ResizeWorkerThreads(g_ActiveConfig.GetShaderCompilerThreads());
  }
  
@@ -7477,6 +7525,8 @@ index 2627656..d4d8a80 100644
 -  m_async_shader_compiler->RetrieveWorkItems();
 +  // Lo de fondo, una imagen sí y otra no: cada consulta espera a la tarjeta gráfica
 +  m_async_shader_compiler->RetrieveWorkItems((m_puchi_imagenes++ & 1) == 0);
++  Puchi::g_estreno_us_max = std::max(Puchi::g_estreno_us_max, Puchi::g_estreno_us_imagen);
++  Puchi::g_estreno_us_imagen = 0;
 +  PuchiSeguirLista();
  }
  
@@ -7486,7 +7536,7 @@ index 2627656..d4d8a80 100644
    // This may leave shaders uncommitted to the cache, but it's better than blocking shutdown
    // until everything has finished compiling.
    if (m_async_shader_compiler)
-@@ -126,7 +232,9 @@ const AbstractPipeline* ShaderCache::GetPipelineForUid(const GXPipelineUid& uid)
+@@ -126,7 +234,9 @@ const AbstractPipeline* ShaderCache::GetPipelineForUid(const GXPipelineUid& uid)
    if (it != m_gx_pipeline_cache.end() && !it->second.second)
      return it->second.first.get();
  
@@ -7497,7 +7547,7 @@ index 2627656..d4d8a80 100644
    std::unique_ptr<AbstractPipeline> pipeline;
    std::optional<AbstractPipelineConfig> pipeline_config = GetGXPipelineConfig(uid);
    if (pipeline_config)
-@@ -148,7 +256,9 @@ std::optional<const AbstractPipeline*> ShaderCache::GetPipelineForUidAsync(const
+@@ -148,7 +258,9 @@ std::optional<const AbstractPipeline*> ShaderCache::GetPipelineForUidAsync(const
        return {};
    }
  
@@ -7508,7 +7558,7 @@ index 2627656..d4d8a80 100644
    QueuePipelineCompile(uid, COMPILE_PRIORITY_ONDEMAND_PIPELINE);
    return {};
  }
-@@ -853,21 +963,26 @@ void ShaderCache::LoadPipelineUIDCache()
+@@ -853,21 +965,26 @@ void ShaderCache::LoadPipelineUIDCache()
        m_gx_pipeline_uid_cache_file.WriteBytes(&CACHE_FILE_MAGIC, sizeof(GX_PIPELINE_UID_VERSION));
        m_gx_pipeline_uid_cache_file.WriteBytes(&GX_PIPELINE_UID_VERSION,
                                                sizeof(GX_PIPELINE_UID_VERSION));
@@ -7536,7 +7586,7 @@ index 2627656..d4d8a80 100644
    m_gx_pipeline_uid_cache_file.Close();
  }
  
-@@ -880,9 +995,10 @@ void ShaderCache::AddSerializedGXPipelineUID(const SerializedGXPipelineUid& uid)
+@@ -880,9 +997,10 @@ void ShaderCache::AddSerializedGXPipelineUID(const SerializedGXPipelineUid& uid)
    if (iter != m_gx_pipeline_cache.end())
      return;
  
@@ -7550,7 +7600,7 @@ index 2627656..d4d8a80 100644
  }
  
  void ShaderCache::AppendGXPipelineUID(const GXPipelineUid& config)
-@@ -892,11 +1008,28 @@ void ShaderCache::AppendGXPipelineUID(const GXPipelineUid& config)
+@@ -892,11 +1010,28 @@ void ShaderCache::AppendGXPipelineUID(const GXPipelineUid& config)
  
    SerializedGXPipelineUid disk_uid;
    SerializePipelineUid(config, disk_uid);
@@ -7580,7 +7630,7 @@ index 2627656..d4d8a80 100644
  }
  
  void ShaderCache::QueueVertexShaderCompile(const VertexShaderUid& uid, u32 priority)
-@@ -916,6 +1049,7 @@ void ShaderCache::QueueVertexShaderCompile(const VertexShaderUid& uid, u32 prior
+@@ -916,6 +1051,7 @@ void ShaderCache::QueueVertexShaderCompile(const VertexShaderUid& uid, u32 prior
      }
  
      void Retrieve() override { shader_cache->InsertVertexShader(uid, std::move(shader)); }
@@ -7588,7 +7638,7 @@ index 2627656..d4d8a80 100644
  
    private:
      ShaderCache* shader_cache;
-@@ -974,6 +1108,7 @@ void ShaderCache::QueuePixelShaderCompile(const PixelShaderUid& uid, u32 priorit
+@@ -974,6 +1110,7 @@ void ShaderCache::QueuePixelShaderCompile(const PixelShaderUid& uid, u32 priorit
      }
  
      void Retrieve() override { shader_cache->InsertPixelShader(uid, std::move(shader)); }
@@ -7596,7 +7646,7 @@ index 2627656..d4d8a80 100644
  
    private:
      ShaderCache* shader_cache;
-@@ -1035,18 +1170,25 @@ void ShaderCache::QueuePipelineCompile(const GXPipelineUid& uid, u32 priority)
+@@ -1035,18 +1172,25 @@ void ShaderCache::QueuePipelineCompile(const GXPipelineUid& uid, u32 priority)
  
        GXPipelineUid actual_uid = ApplyDriverBugs(uid);
  
@@ -7624,15 +7674,20 @@ index 2627656..d4d8a80 100644
  
        return stages_ready;
      }
-@@ -1058,6 +1200,16 @@ void ShaderCache::QueuePipelineCompile(const GXPipelineUid& uid, u32 priority)
+@@ -1058,6 +1202,21 @@ void ShaderCache::QueuePipelineCompile(const GXPipelineUid& uid, u32 priority)
        return true;
      }
  
 +    // PuchiEmulator (v0.81.17): lo enlazado sin esperar se recoge cuando la tarjeta gráfica ha acabado
 +    bool PuchiListo(bool consultar) override
 +    {
-+      if (pipeline && pipeline->PuchiPendiente() && (!consultar || !pipeline->PuchiTerminar(false)))
-+        return false;
++      if (pipeline && pipeline->PuchiPendiente())
++      {
++        if (!consultar || !pipeline->PuchiTerminar(false))
++          return false;
++        // Los de fondo no: el juego aún no los ha pedido y, si los pide, se dibuja con ellos al momento
++        pipeline->puchi_por_estrenar = priority < AsyncShaderCompiler::PUCHI_PRIORIDAD_FONDO;
++      }
 +      if (pipeline && pipeline->PuchiFallido())
 +        pipeline.reset();
 +      return true;
@@ -8830,10 +8885,10 @@ index 0000000..1468065
 +
 +#endif
 diff --git a/Source/Core/VideoCommon/VertexManagerBase.cpp b/Source/Core/VideoCommon/VertexManagerBase.cpp
-index 7c1f916..329bb01 100644
+index 7c1f916..a768c5e 100644
 --- a/Source/Core/VideoCommon/VertexManagerBase.cpp
 +++ b/Source/Core/VideoCommon/VertexManagerBase.cpp
-@@ -1,6 +1,7 @@
+@@ -1,9 +1,11 @@
  // Copyright 2010 Dolphin Emulator Project
  // SPDX-License-Identifier: GPL-2.0-or-later
  
@@ -8841,7 +8896,21 @@ index 7c1f916..329bb01 100644
  #include "VideoCommon/VertexManagerBase.h"
  
  #include <array>
-@@ -441,6 +442,9 @@ void VertexManagerBase::Flush()
++#include <chrono>
+ #include <cmath>
+ #include <memory>
+ 
+@@ -48,6 +50,9 @@ std::unique_ptr<VertexManagerBase> g_vertex_manager;
+ using OpcodeDecoder::Primitive;
+ 
+ // GX primitive -> RenderState primitive, no primitive restart
++// Lo que se dedica en cada imagen a estrenar sombreadores (v0.135.0)
++constexpr double PUCHI_US_ESTRENO = 12000.0;
++
+ constexpr Common::EnumMap<PrimitiveType, Primitive::GX_DRAW_POINTS> primitive_from_gx{
+     PrimitiveType::Triangles,  // GX_DRAW_QUADS
+     PrimitiveType::Triangles,  // GX_DRAW_QUADS_2
+@@ -441,6 +446,9 @@ void VertexManagerBase::Flush()
      return;
  
    m_is_flushed = true;
@@ -8851,7 +8920,7 @@ index 7c1f916..329bb01 100644
  
    if (m_draw_counter == 0)
    {
-@@ -578,6 +582,19 @@ void VertexManagerBase::Flush()
+@@ -578,6 +586,19 @@ void VertexManagerBase::Flush()
          const float custom_tex_scale = cache_entry->GetWidth() / float(cache_entry->native_width);
          samplers[i] = TextureCacheBase::GetSamplerState(
              i, custom_tex_scale, cache_entry->is_custom_tex, cache_entry->has_arbitrary_mips);
@@ -8871,7 +8940,38 @@ index 7c1f916..329bb01 100644
  
          sampled_textures.push_back(
              SubmittedSampledTexture{.entry = cache_entry, .sampler = samplers[i], .index = i});
-@@ -648,6 +665,13 @@ void VertexManagerBase::Flush()
+@@ -643,11 +664,44 @@ void VertexManagerBase::Flush()
+     {
+       UpdatePipelineConfig();
+       UpdatePipelineObject();
++#ifdef __EMSCRIPTEN__
++      // Un estreno (Core/Puchi.h). Solo los que ya se habían saltado mientras se compilaban: nada que antes saliera a la
++      // primera deja de salir
++      if (m_current_pipeline_object && m_current_pipeline_object->puchi_por_estrenar)
++      {
++        if (Puchi::g_estreno_us_imagen > PUCHI_US_ESTRENO)
++        {
++          Puchi::g_estrenos_saltados++;
++        }
++        else
++        {
++          g_gfx->PuchiRecogido();
++          const auto t0 = std::chrono::steady_clock::now();
++          ProcessEmulatedMesh(pixel_shader_manager, geometry_shader_manager,
++                              m_current_pipeline_object, sampled_textures);
++          g_gfx->PuchiRecogido();
++          const double us =
++              std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count();
++          m_current_pipeline_object->puchi_por_estrenar = false;
++          Puchi::g_estrenos++;
++          Puchi::g_estreno_us += us;
++          Puchi::g_estreno_us_imagen += us;
++        }
++      }
++      else
++#endif
+       if (m_current_pipeline_object)
+       {
          ProcessEmulatedMesh(pixel_shader_manager, geometry_shader_manager,
                              m_current_pipeline_object, sampled_textures);
        }
@@ -8885,7 +8985,7 @@ index 7c1f916..329bb01 100644
      }
  
      // Even if we skip the draw, emulated state should still be impacted
-@@ -1075,7 +1099,7 @@ void VertexManagerBase::DrawSubmittedDrawData(FramebufferManager* /*framebuffer_
+@@ -1075,7 +1129,7 @@ void VertexManagerBase::DrawSubmittedDrawData(FramebufferManager* /*framebuffer_
  
    for (const SubmittedSampledTexture& texture : draw_call_data.textures)
    {

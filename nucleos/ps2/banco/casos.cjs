@@ -253,6 +253,39 @@ const CASOS = {
     const [otro, este, mal] = [c.lee(D + 4), c.lee(D + 8), c.lee(D + 12)]
     return este > 1000 && Math.abs(otro - este) < 2 && !mal ? '' : `${este} señales, ${otro} despertares, aviso ${mal}`
   },
+  // Un acceso que siempre ha ido a la RAM y, con la región ya traducida, va a la memoria rápida, a una página con código o
+  // al hardware: la región sale y el intérprete lo hace (v0.135.0). En la primera instrucción de una función, en el hueco
+  // de un salto, en el de un bucle y sin alinear, cruzando de una página a otra
+  async 'accesos que cambian de sitio'(a) {
+    const c = await consola([...a, [36, 1]]), D = 0x210000, U = 0x212ff0, FN = 0x202000
+    const sitios = [D + 0x100, 0x70000100, B + 0x800, 0x10008010]
+    const srl = (d, t, n) => R(0, 0, t, d, n, 2), sll = (d, t, n) => R(0, 0, t, d, n, 0), addu = (d, s, t) => R(0, s, t, d, 0, 33), or = (d, s, t) => R(0, s, t, d, 0, 37)
+    const lbu = (t, i, s) => I(36, s, t, i), lwl = (t, i, s) => I(34, s, t, i), lwr = (t, i, s) => I(38, s, t, i)
+    c.pon(D, sitios)
+    c.pon(D + 0x100, [0])
+    c.pon(B + 0x800, [0])
+    for (let i = 0; i < 32; i++) c.pon(U - 16 + i * 4, [Math.imul(i + 1, 0x9e3779b1) >>> 0])
+    c.pon(FN, [lw(2, 0, 4), addiu(2, 2, 16), sw(2, 0, 4), addiu(9, 0, 0), addiu(18, 18, 1), jr(31), lw(3, 0, 4)])
+    c.pon(B, monta([li(20, D), li(21, U), addiu(16, 0, 0), addiu(17, 0, 0), addiu(18, 0, 0), li(9, 0x70000000), sw(0, 0x100, 9), li(9, 0x10008000), sw(0, 0x10, 9),
+      'otra:', srl(8, 16, 10), andi(8, 8, 3), sll(8, 8, 2), addu(8, 8, 20), lw(4, 0, 8), jal(FN), addiu(16, 16, 1), bne(2, 3, 'mal'), NOP,
+      // dos veces más, con la escritura en el hueco del bucle
+      addiu(7, 0, 2), 'vez:', lw(5, 0, 4), addiu(5, 5, 16), addiu(7, 7, -1), bne(7, 0, 'vez'), sw(5, 0, 4),
+      // y una palabra sin alinear, de dos formas
+      andi(8, 16, 31), addu(8, 8, 21), lwr(10, 0, 8), lwl(10, 3, 8), lbu(11, 0, 8), lbu(12, 1, 8), lbu(13, 2, 8), lbu(14, 3, 8), sll(12, 12, 8), sll(13, 13, 16), sll(14, 14, 24), or(11, 11, 12), or(11, 11, 13), or(11, 11, 14), beq(10, 11, 'otra'), NOP,
+      'mal:', addiu(17, 0, 1), beq(0, 0, 'mal'), NOP]))
+    c.M._b_vaciar()
+    c.salta(B)
+    c.cpu(1500)
+    const vueltas = c.g(16)
+    // Lo que ha sumado cada sitio de la RAM: tres veces 16 por vuelta, por turnos de 1.024
+    const veces = [0, 0, 0, 0]
+    for (let i = 0; i < vueltas; i++) veces[(i >> 10) & 3]++
+    const casi = (x, k) => Math.abs(x - veces[k] * 48) <= 48
+    const fallos = c.M._b_tr(24), rehechas = c.M._b_tr(25)
+    if (c.g(17) || vueltas < 9000 || !casi(c.lee(sitios[0]), 0) || !casi(c.lee(sitios[2]), 2) || Math.abs(c.g(18) - vueltas) > 1) return `${vueltas} vueltas, aviso ${c.g(17)}, ${c.g(18)} llamadas, ${c.lee(sitios[0])} y ${c.lee(sitios[2])} con ${veces}; ${fallos} salidas, ${rehechas} rehechas`
+    if (process.env.VER) console.log(`  ${vueltas} vueltas, ${fallos} salidas, ${rehechas} rehechas`)
+    return a.some(([k, v]) => k === 20 && v) && (!fallos || !rehechas || fallos > 2000) ? `${fallos} salidas y ${rehechas} rehechas en ${vueltas} vueltas` : ''
+  },
 }
 
 ;(async () => {

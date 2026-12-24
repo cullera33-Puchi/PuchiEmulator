@@ -67,6 +67,7 @@ namespace PuchiEe
 		case 23: g_opciones.regiones = valor != 0; break;
 		case 24: g_opciones.maxInstrucciones = static_cast<u32>(valor); break;
 		case 42: g_opciones.bases = valor != 0; break;
+		case 55: g_opciones.salidas = valor != 0; break;
 		case 54: g_pistas = valor != 0; break;
 		case 43: g_opciones.porciones = valor != 0; break;
 		case 44: g_opciones.hondo = static_cast<u32>(valor); break;
@@ -829,6 +830,52 @@ namespace PuchiEe
 		g_ultimoReloj = emscripten_get_now();
 	}
 
+	//Una región ha salido en mitad de un bloque: un acceso a memoria no ha ido a donde siempre. Si se repite, se apunta a
+	//dónde va y la región se traduce otra vez
+	u32 g_fallo = 0;
+	static std::unordered_map<u32, u32> g_fallos;	//cuántas veces, por la dirección del acceso
+	static void Fallo(u32 pc)
+	{
+		const u32 region = g_fallo;
+		g_fallo = 0;
+		g_medidas.fallos++;
+		const u32 f = DirCodigo(pc), fr = DirCodigo(region);
+		if(f >= TAM_CODIGO || fr >= TAM_CODIGO) return;
+		//El acceso, o el salto que lo lleva en su hueco
+		u32 op = Palabra(f);
+		Id id = Decodifica(op);
+		if(!(g_usos[id] & MEM))
+		{
+			pc += 4;
+			op = Palabra(f + 4);
+			id = Decodifica(op);
+			if(!(g_usos[id] & MEM)) return;
+		}
+		const u32 dir = g_ctx->m_State.nGPR[RS(op)].nV0 + IMM(op);
+		//Uno sin alinear que cruza de una página a otra: es normal, no va a ningún sitio raro
+		if((id == I_LDL || id == I_LDR || id == I_SDL || id == I_SDR || id == I_LWL || id == I_LWR || id == I_SWL || id == I_SWR) && dir < TAM_RAM - 64 && ((dir + 8) & 0xFFF) < 16) return;
+		if(++g_fallos[pc] < 8) return;
+		g_fallos.erase(pc);
+		Bloque* e = BuscaBloque(fr);
+		if(!e || !e->region || e->virt != region) return;
+		const u8 va = dir < TAM_RAM - 64 ? (g_ramLibre[dir >> 16] ? VISTO_RAM : VISTO_RAM | VISTO_PEGADA) : dir - 0x70000000 < 0x4000 - 64 ? VISTO_SPR : VISTO_OTRA;
+		for(u32 d : e->region->bloques)
+		{
+			const u32 fd = DirCodigo(d);
+			Bloque* b = fd < TAM_CODIGO ? BuscaBloque(fd) : nullptr;
+			if(!b || pc - d >= b->n * 4) continue;
+			u8& v = b->ins[(pc - d) / 4].visto;
+			//Lo que ya se sabía no ha bastado: primero sin la comprobación de la base, y después, con la llamada
+			if((v | va) != v) v |= va;
+			else v |= (va & VISTO_RAM) && !(v & VISTO_PEGADA) ? VISTO_PEGADA : VISTO_OTRA;
+		}
+		if(!e->rehacer)
+		{
+			e->rehacer = true;
+			g_cola.push_back(e->virt);
+		}
+	}
+
 	//Entre porciones del procesador: una tanda, si ya hay bastantes o llevan un campo esperando
 	static void TraduceCola()
 	{
@@ -841,6 +888,17 @@ namespace PuchiEe
 		{
 			//Puede que el juego haya cambiado ese código mientras esperaba
 			Bloque* b = BuscaBloque(DirCodigo(g_cola[i]));
+			if(b && b->rehacer && b->virt == g_cola[i])
+			{
+				b->rehacer = false;
+				if(b->region)
+				{
+					QuitaRegion(*b->region, false);
+					b->enCola = true;
+					b->usos = g_opciones.umbral * std::max(g_opciones.dentro, 1u);
+					g_medidas.rehechas++;
+				}
+			}
 			if(!b || !b->enCola || b->virt != g_cola[i] || b->casilla || b->tipo != T_NORMAL) continue;
 			if(b->guardada && Recupera(*b)) continue;
 			if(b->dentro && b->usos < g_opciones.umbral * g_opciones.dentro) b->enCola = false;
@@ -859,6 +917,9 @@ namespace PuchiEe
 		while(e.nHasException == 0)
 		{
 			const u32 pc = e.nPC, f = DirCodigo(pc);
+			//Lo que ha hecho salir a la región lo hace el intérprete, aunque empiece ahí otra (o la misma)
+			const bool fallo = g_fallo != 0;
+			if(fallo) Fallo(pc);
 			if(pc == hasta && e.nGPR[29].nV0 >= sp) return;
 			g_medidas.entradas++;
 #ifdef PUCHI_EE_COMPARA
@@ -876,7 +937,7 @@ namespace PuchiEe
 				g_ejecutor->PuchiEjecutarBloque(pc & 0x1FFFFFFF);
 				continue;
 			}
-			if(b->casilla && b->virt == pc)
+			if(b->casilla && !fallo && b->virt == pc)
 			{
 				typedef u64 (*Fn)(s32, u32);
 				g_desde = e.cycleQuota;
@@ -896,13 +957,14 @@ namespace PuchiEe
 				if(generacion == g_generacion) b->usos++;
 				QUIEN(1, pc, 1);
 				if(quedan > 0) QUIEN(3, e.nPC, 1);
-				if(quedan <= 0) e.nHasException |= MIPS_EXCEPTION_STATUS_QUOTADONE;
+				//Si ha salido en mitad de un bloque, lo acaba antes de dejarlo
+				if(quedan <= 0 && !g_fallo) e.nHasException |= MIPS_EXCEPTION_STATUS_QUOTADONE;
 				if(g_sale) return;
 				continue;
 			}
 			b->usos++;
 			QUIEN(0, pc, b->n);
-			if(b->usos >= (b->dentro ? g_opciones.umbral * g_opciones.dentro : g_opciones.umbral) && g_opciones.regiones && b->tipo == T_NORMAL && b->virt == pc && !b->enCola && (g_opciones.lote > 1 || HayTiempo()))
+			if(b->usos >= (b->dentro ? g_opciones.umbral * g_opciones.dentro : g_opciones.umbral) && g_opciones.regiones && b->tipo == T_NORMAL && b->virt == pc && !b->enCola && !b->casilla && (g_opciones.lote > 1 || HayTiempo()))
 			{
 				b->enCola = true;
 				if(g_opciones.lote > 1) g_cola.push_back(pc);
@@ -947,7 +1009,7 @@ namespace PuchiEe
 			g_medidas.dentro++;
 			g_dentro++;
 			e.cycleQuota = ciclos;
-			if(ciclos <= 0) e.nHasException |= MIPS_EXCEPTION_STATUS_QUOTADONE;
+			if(ciclos <= 0 && !g_fallo) e.nHasException |= MIPS_EXCEPTION_STATUS_QUOTADONE;
 			while(true)
 			{
 				Bucle(vuelta, sp, hondo + 1);

@@ -38,6 +38,7 @@ namespace PuchiEe
 		Tipo tipo = T_NORMAL;
 		bool enCola = false;
 		bool guardada = false;	//en la reserva puede haber una región que empieza aquí
+		bool rehacer = false;	//su región sale mucho en un acceso: se traduce otra vez, sabiéndolo
 		bool sabido = false;	//ya se conocía de otra vez (Aprendido)
 		s16 salto = -1;		//posición del salto, si acaba en uno con hueco
 		u32 usos = 0;
@@ -88,6 +89,7 @@ namespace PuchiEe
 		u32 enLineaTotal = 1000;	//como mucho, en cada región
 		u32 enLineaHondo = 3;	//unas dentro de otras
 		bool bases = true;	//una comprobación para todos los accesos con la misma base
+		bool salidas = true;	//un acceso a memoria fuera de lo normal sale de la región, en lugar de llamar desde ella
 		bool porciones = true;	//al acabarse los ciclos, la consola avanza sin salir de la región
 		u32 hondo = 40;	//llamadas una dentro de otra, como mucho
 		bool redondeo = true;
@@ -111,6 +113,7 @@ namespace PuchiEe
 	extern u8 g_pisado[0x10000];
 	inline u32 SitioPisado(u32 ini) { return (ini >> 2 ^ ini >> 18) & 0xFFFF; }
 	inline bool Pisado(const Bloque& b) { return b.usos || b.calor || g_pisado[SitioPisado(b.ini)]; }
+	extern u32 g_fallo;	//la región que ha salido en mitad de un bloque por un acceso (v0.135.0), o 0
 	extern s8 g_ramLibre[0x10000];	//por trozos de 64 KB: -1, RAM sin código, tampoco en los de los lados
 	extern const u8* g_bios;
 	constexpr u32 TAM_RAM = 32 << 20;

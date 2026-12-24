@@ -1732,6 +1732,31 @@ def _ps2_mezclas() -> list:
     return lista + [(0x42, 0x44), (0x00, 6), PS2_GIF[10], PS2_GIF[11], PS2_GIF[12]]
 
 
+# Objetos pintados en capas (v0.135.0), como Need for Speed: Most Wanted y Viewtiful Joe: cada uno manda sus triángulos con su
+# color y otra vez, los mismos, con la luz y el brillo sumando. La app junta las capas de muchos objetos. Una fila de cuadros
+# de 16 x 16 por caso, con objetos delante y detrás, que la prueba de navegador compara con hacer los dibujos de uno en uno.
+# Cada dibujo es (qué, distancia): b, tapa; s, suma; z, suma y escribe la profundidad; h, la prueba de alfa lo quita entero;
+# m, tapa solo el rojo; t, transparente
+PS2_CAPAS = ('b1 s1 z1 b2 s2 z2', 'b2 s2 z2 b1 s1 z1', 'b1 s1 s1 b1 s1 s1', 'b1 s1 h3 s3 b2 s2', 'b1 s1 s1 m2 s2 s2', 'b1 s1 s1 t2 s2 s2',
+             'b1 s1 s1 s1 s1 s1 b2 s2')
+
+
+def _ps2_capas() -> list:
+    con_z, sin_z = (0x4E, 140), (0x4E, 140 | 1 << 32)
+    lista = PS2_GIF[:10] + [con_z, (0x01, 0x80000000 | 0x3F800000 << 32), (0x05, 16 << 4 << 16), (0x05, (16 + 112) << 4 << 16 | 640 << 4)]
+    for n in range(280):
+        x, y = n % 40 * 16, 16 + n // 40 * 16
+        for k, (que, lejos) in enumerate(PS2_CAPAS[n // 40].split()):
+            r, g, b = (n * 5 + k * 37) & 0x7F, (n * 11 + k * 53) & 0x7F, (n * 3 + k * 71) & 0x7F
+            z = int(lejos) * 0x1000
+            lista += [(0x4C, 10 << 16 | (0xFFFFFF00 << 32 if que == 'm' else 0)), sin_z if que in 'st' else con_z,
+                      (0x47, 0x50000 | (1 | 5 << 1 | 0x80 << 4 if que == 'h' else 0)), (0x42, 0x44 if que == 't' else 0x48),
+                      (0x00, 3 | (1 << 6 if que in 'szt' else 0)), (0x01, r | g << 8 | b << 16 | (0x80 if que in 'bm' else 0x40) << 24 | 0x3F800000 << 32)]
+            esquina = lambda i, j: (0x05, (y + 16 * j) << 4 << 16 | (x + 16 * i) << 4 | (z + 8 * i + 4 * j) << 32)
+            lista += [esquina(0, 0), esquina(1, 0), esquina(0, 1), esquina(1, 0), esquina(0, 1), esquina(1, 1)]
+    return lista + [PS2_GIF[0], sin_z, PS2_GIF[4], (0x42, 0x44), (0x00, 6), PS2_GIF[10], PS2_GIF[11], PS2_GIF[12]]
+
+
 # La misma zona de profundidad con dos formatos (v0.130.0), como Need for Speed: Most Wanted: 24 bits en las carreras y 16 en
 # los menús, que ocupan la mitad, con texturas en la otra mitad. En cada imagen, una esquina en 24 bits, y después cuatro
 # veces toda la pantalla en 16 (z = 0xFF) y una franja del cuadrado del centro con una textura verde que está detrás de la
@@ -1983,6 +2008,8 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
         paquete = _ps2_paletas()
     if alfa_24:
         paquete = _ps2_alfa_24()
+    if truco == 'capas':
+        paquete = _ps2_ad(_ps2_capas(), eop=True)
     if truco in ('bytes', 'memoria', 'mezclas'):
         paquete = _ps2_bytes() if truco == 'bytes' else _ps2_memoria() if truco == 'memoria' else _ps2_ad(_ps2_mezclas(), eop=True)
     if truco == 'texturas':
@@ -2222,7 +2249,8 @@ def main() -> None:
     # Una imagen de 32 bits leída como textura de 24 (v0.130.0, Burnout 3: Takedown)
     (SALIDA / 'prueba-ps2-alfa-24.iso').write_bytes(ps2_iso(alfa_24=True))
     # Los trucos de memoria y las mezclas de Need for Speed: Most Wanted, Burnout 3 y Gran Turismo 4 (v0.131.0)
-    for truco in ('bytes', 'memoria', 'mezclas'):
+    # y los objetos pintados en capas (v0.135.0)
+    for truco in ('bytes', 'memoria', 'mezclas', 'capas'):
         (SALIDA / f'prueba-ps2-{truco}.iso').write_bytes(ps2_iso(truco=truco))
     # Dos formatos en la misma zona de profundidad (v0.130.0, Need for Speed: Most Wanted)
     (SALIDA / 'prueba-ps2-formatos-z.iso').write_bytes(ps2_iso(profundidad='formatos'))

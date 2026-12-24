@@ -315,11 +315,29 @@ struct Codigo {
 
     /// Las lecturas de un carril llevan el vector encima de la dirección: como las escrituras.
     void MV(u32 o, u32 desp) {
-        if (o < V_store || o == V_load32_zero || o == V_load64_zero)
+        if (o == V_load32_zero) {
+            // Un número suelto: el motor de Safari lo lee y lo repite en dos instrucciones; poner los demás a cero le
+            // cuesta cuatro (v0.135.0). Los otros tres nunca se miran.
+            M(W_LF32, desp);
+            V(V_f32x4_splat);
+            return;
+        }
+        if (o < V_store || o == V_load64_zero)
             desp = Cerca(desp);
         V(o);
         O(0);
         U(desp);
+    }
+
+    /// Escribe un carril de un vector. El primero, como un número suelto: una instrucción de ARM en lugar de dos.
+    void MVCarril(u32 o, u32 desp, u8 carril) {
+        if (carril == 0 && (o == V_store32_lane || o == V_store64_lane)) {
+            VCarril(o == V_store32_lane ? V_f32x4_extract : V_f64x2_extract, 0);
+            M(o == V_store32_lane ? W_EF32 : W_EF64, desp);
+            return;
+        }
+        MV(o, desp);
+        O(carril);
     }
 
     static constexpr u32 PAGINA = 0x1000;

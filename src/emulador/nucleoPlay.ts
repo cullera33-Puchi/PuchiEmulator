@@ -358,7 +358,7 @@ export class NucleoPlay implements NucleoMotor {
   }
 
   /** Cuentas del dibujo en lotes en la última medida (v0.98.0) */
-  private lotesGlAntes = [0, 0, 0, 0, 0]
+  private lotesGlAntes = [0, 0, 0, 0, 0, 0]
   /** Texturas que el juego ha vuelto a subir en la última medida (v0.114.0): iguales, vistas y nuevas */
   private texturasAntes = [0, 0, 0]
 
@@ -394,7 +394,7 @@ export class NucleoPlay implements NucleoMotor {
   private medidaTraductor(f: number): Record<string, number> {
     const l = this.m._ps2_traductor
     if (!this.traductor || !l) return {}
-    const ahora = Array.from({ length: 19 }, (_, i) => l(i < 12 ? i : 9 + i))
+    const ahora = Array.from({ length: 21 }, (_, i) => l(i < 12 ? i : 9 + i))
     // Al reiniciar la consola, las cuentas empiezan de cero
     const antes = ahora[8] >= (this.traductorAntes[8] ?? 0) ? this.traductorAntes : []
     const d = (i: number) => ahora[i] - (antes[i] ?? 0)
@@ -414,6 +414,9 @@ export class NucleoPlay implements NucleoMotor {
       // De las quitadas, las que han vuelto tal cual (v0.133.0), y las veces que a Safari no le quedaba sitio para más código
       trVueltas: d(17),
       ...(ahora[18] ? { trSinSitio: ahora[18] } : {}),
+      // Veces que ha salido del código traducido por un acceso a memoria fuera de lo normal, y regiones rehechas (v0.135.0)
+      trSalidas: d(19),
+      trRehechas: d(20),
       trKb: Math.round(ahora[4]),
       trInterpretadas: Math.round(d(7) / f),
       trEntradas: Math.round(d(9) / f),
@@ -510,7 +513,7 @@ export class NucleoPlay implements NucleoMotor {
     this.m._ps2_ciclos(2)
     this.m._ps2_ciclos(3)
     const vu1 = this.m._ps2_ms_vu1()
-    const lotesGl = [19, 20, 21, 22, 23].map((i) => (this.m._ps2_dibujado?.(i) ?? 0) >>> 0)
+    const lotesGl = [19, 20, 21, 22, 23, 46].map((i) => (this.m._ps2_dibujado?.(i) ?? 0) >>> 0)
     const porFotogramaGl = lotesGl.map((v, i) => redondeo(((v - this.lotesGlAntes[i]) >>> 0) / f))
     this.lotesGlAntes = lotesGl
     // Texturas por su contenido (v0.114.0): vueltas a subir iguales, ya vistas y nuevas
@@ -606,10 +609,10 @@ export class NucleoPlay implements NucleoMotor {
       discoKb: c.discoKb,
       // El dibujo en lotes (v0.98.0), por fotograma: vaciados de la cola, dibujos que pide el juego, los unidos al
       // anterior, búferes y texturas que se suben y órdenes que llegan a WebGL
-      ...(lotesGl[1] ? { glLotes: porFotogramaGl[0], glDibujos: porFotogramaGl[1], glFundidos: porFotogramaGl[2], glSubidas: porFotogramaGl[3], glOrdenes: porFotogramaGl[4] } : {}),
+      ...(lotesGl[1] ? { glLotes: porFotogramaGl[0], glDibujos: porFotogramaGl[1], glFundidos: porFotogramaGl[2], glSubidas: porFotogramaGl[3], glOrdenes: porFotogramaGl[4], glCapas: porFotogramaGl[5] } : {}),
       // Texturas que el juego ha vuelto a subir (v0.114.0): iguales a la que había en ese sitio, ya vistas en otro
       // momento y nuevas, que son las únicas que llegan a la tarjeta gráfica; cuántas hay guardadas y lo que ocupan
-      ...(texNuevas.some((v) => v > 0) ? { texIguales: texNuevas[0], texVistas: texNuevas[1], texSubidas: texNuevas[2], texGuardadas: this.m._ps2_dibujado?.(27) ?? 0, texKb: this.m._ps2_dibujado?.(28) ?? 0 } : {}),
+      ...(texNuevas.some((v) => v > 0) ? { texIguales: texNuevas[0], texVistas: texNuevas[1], texSubidas: texNuevas[2], texGuardadas: this.m._ps2_dibujado?.(27) ?? 0, texKb: this.m._ps2_dibujado?.(28) ?? 0, texPintadas: this.m._ps2_dibujado?.(44) ?? 0 } : {}),
       // Fotogramas de más de 33 ms y qué ha pasado en ellos: código nuevo, gráficos nuevos, lectura del
       // disco u otra cosa (un fotograma con mucho que dibujar)
       paronCodigo: c.paronCodigo,

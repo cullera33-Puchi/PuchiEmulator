@@ -10,6 +10,8 @@
 #include <cstring>
 #include <emscripten.h>
 #include <functional>
+#include <map>
+#include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include <wasm_simd128.h>
@@ -359,6 +361,91 @@ namespace PuchiEe
 		u32 pend = 0;		//ciclos sin restar todavía
 		struct Marca { u8 tipo; s32 nodo; };	//0 if, 1 bloque, 2 bucle
 		std::vector<Marca> pila;
+		bool hayFallos = false;	//alguna salida por un acceso a memoria
+		//Lo que guardan esas salidas (v0.135.0). Casi todas guardan casi lo mismo, así que comparten el código: cada
+		//registro es un eslabón que lleva al siguiente, los que más se repiten van los últimos y cada salida entra por el
+		//suyo. En la primera pasada se apunta qué guarda cada una; en la segunda, los eslabones ya están puestos
+		//Cada registro, con el código que lo guarda como clave (con las variables numeradas siempre igual: el número de
+		//verdad cambia de una pasada a otra) y dónde está su valor, para generarlo
+		struct Suelto
+		{
+			std::string clave;
+			u8 tipo = 0, r = 0, m = 0, vv = 0, vd = 0;
+			u64 k = 0;
+		};
+		typedef std::vector<Suelto> Guardado;
+		struct Eslabon { Suelto x; s32 sigue = -1; std::map<std::string, s32> antes; };
+		std::vector<Guardado> guardados;
+		std::unordered_map<std::string, u32> veces;
+		std::vector<Eslabon> eslabones;		//cada uno, detrás del que le sigue
+
+		//De más a menos repetido
+		void Ordena(Guardado& g) const
+		{
+			auto v = [&](const std::string& x) { const auto i = veces.find(x); return i == veces.end() ? 0u : i->second; };
+			std::sort(g.begin(), g.end(), [&](const Suelto& a, const Suelto& b) {
+				const u32 x = v(a.clave), y = v(b.clave);
+				return x != y ? x > y : a.clave < b.clave;
+			});
+		}
+		void PreparaEslabones()
+		{
+			veces.clear();
+			eslabones.clear();
+			for(auto& g : guardados)
+				for(auto& x : g) veces[x.clave]++;
+			eslabones.emplace_back();	//la raíz: ya está todo guardado
+			for(auto& g : guardados)
+			{
+				Ordena(g);
+				s32 k = 0;
+				for(auto& x : g)
+				{
+					const auto [i, nuevo] = eslabones[k].antes.emplace(x.clave, static_cast<s32>(eslabones.size()));
+					const s32 sig = i->second;
+					if(nuevo) { eslabones.emplace_back(); eslabones.back().x = x; eslabones.back().sigue = k; }
+					k = sig;
+				}
+			}
+			guardados.clear();
+		}
+		//Los registros que faltan por guardar
+		Guardado Sueltos()
+		{
+			Guardado g;
+			Codigo suelto;
+			Codigo* const antes = c;
+			c = &suelto;
+			fijas = true;
+			const Estado e = s;
+			auto apunta = [&](u8 tipo, u32 r) {
+				if(suelto.b.empty()) return;
+				Suelto x;
+				x.clave.assign(suelto.b.begin(), suelto.b.end());
+				x.tipo = tipo;
+				x.r = static_cast<u8>(r);
+				x.m = tipo == 0 ? e.g[r] : tipo == 1 ? e.f[r] : e.vm[r];
+				if(tipo == 0) x.k = e.k[r];
+				if(tipo == 2) { x.vv = e.vv[r]; x.vd = e.vd[r]; }
+				g.push_back(std::move(x));
+				suelto.b.clear();
+			};
+			for(u32 r = 1; r < NG; r++) { VuelcaG(r); apunta(0, r); }
+			for(u32 r = 0; r < NF; r++) { VuelcaF(r); apunta(1, r); }
+			for(u32 r = 1; r < NV; r++) { VuelcaV(r); apunta(2, r); }
+			fijas = false;
+			c = antes;
+			return g;
+		}
+		void Guarda(const Suelto& x)
+		{
+			switch(x.tipo)
+			{
+			case 0: s.g[x.r] = x.m; s.k[x.r] = x.k; VuelcaG(x.r); break;
+			case 1: s.f[x.r] = x.m; VuelcaF(x.r); break;
+			case 2: s.vm[x.r] = x.m; s.vv[x.r] = x.vv; s.vd[x.r] = x.vd; VuelcaV(x.r); break;
+			}
+		}
 
 		//---- Funciones en línea (v0.116.0) ----
 		//
@@ -1121,6 +1208,9 @@ namespace PuchiEe
 		void Hueco(const Bloque& b, u32 dir)
 		{
 			const u32 h = static_cast<u32>(b.salto) + 1;
+			//La cuenta lleva ya el bloque entero, y el salto se vuelve a hacer
+			pcFallo = dir + h * 4 - 4;
+			cuentaFallo = static_cast<u32>(b.salto) - b.n;
 			Instruccion(b.ins[h], dir + h * 4);
 		}
 		//Llama a la función de la casilla que está en la pila y sigue en `vuelta`, si vuelve ahí
@@ -1270,6 +1360,8 @@ namespace PuchiEe
 				if(hecha[i]) continue;
 				bAct = &b;
 				iAct = i;
+				pcFallo = x.dir + i * 4;
+				cuentaFallo = i;
 				if(const u32 j = Pareja(b, i, hasta))
 				{
 					const u16 id = b.ins[i].id;
@@ -1512,6 +1604,16 @@ namespace PuchiEe
 			saK = -1;
 			pila.clear();
 			s.EnMemoria();
+			hayFallos = false;
+			c->O(W_BLOQUE, 0x40);
+			pila.push_back({3, -1});
+			if(p == 2) PreparaEslabones();
+			else { guardados.clear(); eslabones.clear(); }
+			for(size_t i = 1; i < eslabones.size(); i++)
+			{
+				c->O(W_BLOQUE, 0x40);
+				pila.push_back({4, static_cast<s32>(i)});
+			}
 			if(n[0].cabecera)
 			{
 				//El bucle empieza en la entrada
@@ -1529,12 +1631,65 @@ namespace PuchiEe
 			}
 			Arbol(0);
 			c->O(W_INALCANZABLE);
+			for(size_t i = eslabones.size(); i-- > 1;)
+			{
+				Fin();
+				Guarda(eslabones[i].x);
+				if(eslabones[i].sigue != static_cast<s32>(i) - 1) c->O(W_BR, eslabones[i].sigue ? Prof(4, eslabones[i].sigue) : Prof(3, -1));
+			}
+			Fin();
+			//Aquí se sale por un acceso a memoria que no va a donde siempre (SaleSiNo)
+			if(hayFallos)
+			{
+				const u32 dir = static_cast<u32>(reinterpret_cast<uintptr_t>(&g_fallo));
+				c->I(Codigo::Alta(dir));
+				c->I(n[0].dir);
+				c->M(W_E32, Codigo::Baja(dir));
+				s.EnMemoria();
+				pend = 0;
+				SaleVar(Var(C_PC, 0));
+			}
+			c->O(W_INALCANZABLE);
 			c->O(W_FIN);
 		}
 	};
 
+	void Instrucciones::SaleSiNo()
+	{
+		auto& t = *static_cast<Traduccion*>(this);
+		c->O(W_EQZ);
+		c->CasiNunca();
+		t.Si();
+		Traduccion::Copia copia(t);
+		t.pend += cuentaFallo;
+		t.RestaCiclos();
+		c->I(pcFallo);
+		c->Pon(Var(C_PC, 0));
+		auto g = t.Sueltos();
+		//Entra por su eslabón. Lo que no esté en la cadena (no debería pasar) se guarda aquí
+		s32 k = 0;
+		if(t.pasada == 2)
+		{
+			t.Ordena(g);
+			size_t i = 0;
+			for(; i < g.size(); i++)
+			{
+				const auto f = t.eslabones[k].antes.find(g[i].clave);
+				if(f == t.eslabones[k].antes.end()) break;
+				k = f->second;
+			}
+			for(; i < g.size(); i++) t.Guarda(g[i]);
+		}
+		else t.guardados.push_back(std::move(g));
+		c->O(W_BR, k ? t.Prof(4, k) : t.Prof(3, -1));
+		copia.Vuelve();
+		t.Fin();
+		t.hayFallos = true;
+	}
+
 	u32 Registros::Var(Clase cl, u32 r)
 	{
+		if(fijas) return 0x2000 + cl * 64 + r;
 		if(!usada[cl][r])
 		{
 			auto* t = static_cast<Traduccion*>(this);

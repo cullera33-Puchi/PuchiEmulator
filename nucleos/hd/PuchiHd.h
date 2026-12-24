@@ -87,6 +87,8 @@ namespace PuchiHd
 
 	//Lo que pide el dibujo y no sigue haciendo falta tras estas imágenes se deja de pedir
 	constexpr uint32_t IMAGENES_SIN_USAR = 180;
+	//Y lo que se guarda, preparado, lo que llegó cuando ya no hacía falta: unos 30 segundos
+	constexpr uint32_t IMAGENES_GUARDADA = 1800;
 
 	class Buzon
 	{
@@ -121,6 +123,14 @@ namespace PuchiHd
 				{
 					if((i->second->estado == NO_HAY) && (m_imagen - i->second->usada > 600))
 					{
+						i->second->estado = SOLTADA;
+						m_porId.erase(i->second->id);
+						i = m_porNombre.erase(i);
+					}
+					//Llegó cuando el juego ya no la usaba (las de un menú o una carga): no ocupa memoria para siempre
+					else if((i->second->estado == LLEGADA) && (m_imagen - i->second->usada > IMAGENES_GUARDADA))
+					{
+						i->second->Libera();
 						i->second->estado = SOLTADA;
 						m_porId.erase(i->second->id);
 						i = m_porNombre.erase(i);
@@ -249,11 +259,13 @@ namespace PuchiHd
 			{
 			case 0: return m_puestas;
 			case 1: return m_fallidas;
-			case 2: return std::count_if(m_porId.begin(), m_porId.end(), [](const auto& x) { return (x.second->estado == EN_CAMINO) || (x.second->estado == LLEGADA); });
+			case 2: return std::count_if(m_porId.begin(), m_porId.end(), [](const auto& x) { return x.second->estado == EN_CAMINO; });
 			case 3: return m_bytes / 1048576.0;
 			case 4: return m_soltadas;
 			case 5: return m_dibujos;
 			case 6: return 0;
+			//Las que están preparadas y el juego no ha vuelto a usar
+			case 9: return std::count_if(m_porId.begin(), m_porId.end(), [](const auto& x) { return x.second->estado == LLEGADA; });
 			//Las que el juego ha usado y el pack no lleva
 			case 8: return std::count_if(m_porId.begin(), m_porId.end(), [](const auto& x) { return x.second->estado == NO_HAY; });
 			}

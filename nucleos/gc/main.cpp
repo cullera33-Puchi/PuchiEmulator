@@ -948,6 +948,18 @@ EMSCRIPTEN_KEEPALIVE double gc_medida(int cual)
     return static_cast<double>(Puchi::g_sin_ahorro[cual - 53]);
   case 57:  // la resolución con la que se dibuja de verdad (v0.129.0)
     return Puchi::g_escala_real;
+  case 58:  // primeros dibujos con unos sombreadores recién compilados (v0.135.0)
+    return static_cast<double>(Puchi::g_estrenos);
+  case 59:  // dibujos que han esperado a la imagen siguiente porque en esta ya había bastantes
+    return static_cast<double>(Puchi::g_estrenos_saltados);
+  case 60:
+    return Puchi::g_estreno_us / 1000.0;
+  case 61:  // y lo más que han ocupado en una imagen, desde la última lectura
+  {
+    const double m = Puchi::g_estreno_us_max;
+    Puchi::g_estreno_us_max = 0;
+    return m / 1000.0;
+  }
   default:
     return 0;
   }

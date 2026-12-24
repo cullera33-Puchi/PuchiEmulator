@@ -128,6 +128,7 @@ namespace PuchiTexturas
 		uint32 ancho = 0, alto = 0;
 		uint32 bytes = 0;
 		uint32 usada = 0;	//última imagen en la que se ha dibujado con ella
+		uint32 alfaMinima = 0;	//la menor de sus puntos, si se sabe (PuchiPintadas.inc)
 		Clave clave;
 		std::vector<Hd> hd;
 	};

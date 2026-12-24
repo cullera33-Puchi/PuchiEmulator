@@ -61,6 +61,7 @@
 		Estado s;
 		bool exacto = false;
 		bool redondeo = true;
+		bool fijas = false;	//con las variables numeradas siempre igual, solo para comparar (v0.135.0)
 
 		//Variables: cada una se crea la primera vez que se usa
 		enum Clase { C_L, C_W, C_V, C_R, C_D, C_VV, C_D0, C_D1, C_T32, C_T64, C_TV, C_COND, C_JR, C_VUELTA, C_PC, C_Q, CLASES };
@@ -336,14 +337,12 @@
 			if(m & fM) return;
 			c->I(Codigo::Alta(DirF(r)));
 			LeeR(r);
-			c->MV(V_store32_lane, Codigo::Baja(DirF(r)));
-			c->O(0);
+			c->MVCarril(V_store32_lane, Codigo::Baja(DirF(r)), 0);
 			if(r == F_Q)
 			{
 				c->I(Codigo::Alta(Ctx(offsetof(MIPSSTATE, pipeQ.heldValue))));
 				LeeR(r);
-				c->MV(V_store32_lane, Codigo::Baja(Ctx(offsetof(MIPSSTATE, pipeQ.heldValue))));
-				c->O(0);
+				c->MVCarril(V_store32_lane, Codigo::Baja(Ctx(offsetof(MIPSSTATE, pipeQ.heldValue))), 0);
 				c->I(Codigo::Alta(Ctx(offsetof(MIPSSTATE, pipeQ.counter))));
 				c->I(0);
 				c->M(W_E32, Codigo::Baja(Ctx(offsetof(MIPSSTATE, pipeQ.counter))));
@@ -495,8 +494,7 @@
 			auto guarda = [&](u32 op, u32 carril, u32 desp) {
 				if(!primero) { c->I(Codigo::Alta(DirV(r))); c->Lee(var); }
 				primero = false;
-				c->MV(op, Codigo::Baja(DirV(r)) + desp);
-				c->O(static_cast<u8>(carril));
+				c->MVCarril(op, Codigo::Baja(DirV(r)) + desp, static_cast<u8>(carril));
 			};
 			for(u32 h = 0; h < 2; h++)
 			{

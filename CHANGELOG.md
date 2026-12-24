@@ -1,5 +1,21 @@
 # Cambios
 
+## 0.135.0 (24/12/2026)
+
+Menos trabajo para el procesador y para la tarjeta gráfica en PlayStation 2, que es lo que calienta el iPhone, y sin el parón de los gráficos nuevos en GameCube. Son los puntos 4 y 5 del plan de consumo. Sin medir en el iPhone.
+
+- PlayStation 2: el dibujo manda muchas menos órdenes a la tarjeta gráfica, con la misma imagen. Medido con los guardados y capturas del usuario, por imagen: Los Simpson: Hit & Run, de 1.111 a 609; Gran Turismo 4, de unas 2.900 a 1.700; Need for Speed: Most Wanted, de unas 18.000 a 9.900; Burnout 3 en carrera, de 7.100 a 2.900 y de 5.300 a 1.800; Viewtiful Joe, de 9.900 a 3.100. Sale de cuatro cosas:
+  - las texturas que se repiten se guardan ya con sus colores, y cada dibujo pone una en lugar de dos;
+  - los juegos que pintan cada objeto en varias capas (el color, la luz y el brillo) cambian de sombreador, mezcla y textura en cada una: ahora van juntas las de muchos objetos;
+  - un fallo de la v0.131.0: el paso final de los colores de Gran Turismo 4, el de la profundidad y el de Need for Speed se hacían en trozos sueltos (80, 20 y 96 por imagen) en lugar de uno o dos;
+  - los datos que el sombreador no lee ya no se mandan.
+- PlayStation 2: el código traducido del procesador lee y escribe la memoria sin llamadas en medio, que obligaban a Safari a guardar y volver a leer los registros en cada vuelta. En las partes que más se usan de Los Simpson y Gran Turismo 4, entre un 30 y un 75 % menos de instrucciones.
+- GameCube: al entrar en una carrera o en una zona nueva, los sombreadores recién preparados se estrenan repartidos entre varias imágenes. En el registro de F-Zero GX, estrenarlos todos a la vez paraba el juego un segundo y medio.
+- Texturas en HD: la app suelta las imágenes preparadas que el juego deja de pedir, que se quedaban esperando sin usarse (unas 180 en F-Zero GX).
+- Si el hilo del juego anterior tarda en cerrarse, el registro dice cuánto y qué quedaba («Hilo del motor cerrado tarde»), para encontrar por qué Gran Turismo 4 tardó 5 segundos en reabrirse.
+- «Rendimiento» lleva `glCapas`, `texPintadas`, `trSalidas` y `trRehechas` en PlayStation 2 y `sombEstrenos`, `sombAplazados`, `msSombEstreno` y `hdGuardadas` en GameCube.
+- Disco de prueba propio con 280 casos de objetos en capas. La imagen es la de la v0.134.0 en nueve capturas y siete guardados de PlayStation 2 (como mucho, dos niveles de 255 de diferencia, salvo unos pocos puntos sueltos) y en seis juegos de GameCube.
+
 ## 0.134.0 (24/12/2026)
 
 Packs de texturas en HD en GameCube, pedidos por el usuario para F-Zero GX, y las tres primeras piezas del plan para que el iPhone se caliente menos con PlayStation 2 y GameCube: el ahorro automático por calor, una cifra de trabajo para comparar versiones y una prueba de dibujo con WebGPU. Sin medir en el iPhone.

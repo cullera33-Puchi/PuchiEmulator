@@ -20,6 +20,7 @@ namespace PuchiGl
 {
 	//Sin los lotes, cada función llama a la suya de OpenGL. Se elige antes de la primera
 	extern bool g_activo;
+	inline bool g_sinSubir = false;	//las texturas que manda Play! se quedan en su búfer (v0.135.0, PuchiPintadas.inc)
 	extern uint32_t g_dibujosPorLote;
 
 	struct Cuenta
@@ -29,6 +30,7 @@ namespace PuchiGl
 		uint32_t lotes = 0;
 		uint32_t ordenes = 0;	//las que llegan a WebGL
 		uint32_t subidas = 0;	//búferes y texturas
+		uint32_t capas = 0;		//dibujos que han esperado a los de su capa (v0.135.0)
 	};
 	extern Cuenta g_cuenta;
 
@@ -36,8 +38,19 @@ namespace PuchiGl
 	void Vaciar();
 	//Un bloque de parámetros de los sombreadores (0, vértices; 1, puntos)
 	void Parametros(uint32_t bloque, const void* datos, uint32_t tam);
+	//Qué se sabe de un dibujo para juntar los de cada capa (v0.135.0, en PuchiGl.cpp)
+	enum Tipo : uint32_t
+	{
+		T_SUELTO = 0,	//nada: se hace en su sitio
+		T_BASE = 1,		//tapa lo que hay debajo, color y profundidad, donde pasa la prueba de profundidad
+		T_LLENO = 2,	//y además no deja ningún punto sin pintar por su textura: puede llevar capas
+		T_CAPA = 4,		//mira la profundidad (mayor o igual): si repite los vértices del anterior, es una capa suya
+	};
+	extern bool g_capas;
+	//Si la mezcla puesta usa lo que hay debajo
+	bool Mezcla();
 	//Un dibujo con los vértices en «bufer», que es el del VAO enlazado
-	void Dibujar(GLenum modo, GLuint bufer, const void* vertices, uint32_t cuantos, uint32_t paso);
+	void Dibujar(GLenum modo, GLuint bufer, const void* vertices, uint32_t cuantos, uint32_t paso, uint32_t tipo = T_SUELTO);
 
 	void Enable(GLenum);
 	void Disable(GLenum);

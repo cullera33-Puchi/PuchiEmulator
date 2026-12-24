@@ -196,6 +196,8 @@ EMSCRIPTEN_KEEPALIVE double b_tr(int k)
 	case 21: return m.modulos;
 	case 22: return m.sabidos;
 	case 23: return m.adelantadas;
+	case 24: return m.fallos;
+	case 25: return m.rehechas;
 	}
 	return 0;
 }

@@ -192,7 +192,31 @@ namespace
 	}
 }
 
-//La suma de la paleta puesta, con los colores como los lee la consola
+//Los colores de la paleta puesta, como los lee la consola
+static void PuchiColores(const uint32* contenido, uint32 cuantos, bool de16, const CGSHandler::TEXA& texA, uint32* colores)
+{
+	for(uint32 i = 0; i < cuantos; i++)
+	{
+		const uint32 c = contenido[i];
+		if(!de16)
+		{
+			colores[i] = c;
+			continue;
+		}
+		const uint32 rgb = c & 0xFFFFFF;
+		colores[i] = rgb | (((c >> 24) ? texA.nTA1 : ((texA.nAEM && !rgb) ? 0 : texA.nTA0)) << 24);
+	}
+}
+bool CGSH_OpenGL::PuchiColoresClut(const TEX0& tex0, const TEXA& texA, uint32* colores) const
+{
+	const bool de4 = CGsPixelFormats::IsPsmIDTEX4(tex0.nPsm);
+	const auto& viva = m_puchiPaletasVivas[de4 ? 1 : 0][tex0.nCSA];
+	if((viva.epoca != m_puchiEpocaPaletas) || (viva.cpsm != tex0.nCPSM)) return false;
+	PuchiColores((*viva.paleta)->m_contents, de4 ? 16 : 256, (tex0.nCPSM == PSMCT16) || (tex0.nCPSM == PSMCT16S), texA, colores);
+	return true;
+}
+
+//Su suma
 uint64 CGSH_OpenGL::PuchiSumaClut(const TEX0& tex0, const TEXA& texA)
 {
 	const bool de4 = CGsPixelFormats::IsPsmIDTEX4(tex0.nPsm);
@@ -204,17 +228,7 @@ uint64 CGSH_OpenGL::PuchiSumaClut(const TEX0& tex0, const TEXA& texA)
 	if(paleta.m_puchiClaseHd == clase) return paleta.m_puchiSumaHd;
 	const uint32 cuantos = de4 ? 16 : 256;
 	uint32 colores[256];
-	for(uint32 i = 0; i < cuantos; i++)
-	{
-		const uint32 c = paleta.m_contents[i];
-		if(!de16)
-		{
-			colores[i] = c;
-			continue;
-		}
-		const uint32 rgb = c & 0xFFFFFF;
-		colores[i] = rgb | (((c >> 24) ? texA.nTA1 : ((texA.nAEM && !rgb) ? 0 : texA.nTA0)) << 24);
-	}
+	PuchiColores(paleta.m_contents, cuantos, de16, texA, colores);
 	paleta.m_puchiSumaHd = XXH3_64bits(colores, cuantos * 4);
 	paleta.m_puchiClaseHd = clase;
 	return paleta.m_puchiSumaHd;

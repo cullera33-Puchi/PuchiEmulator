@@ -104,7 +104,8 @@
 			c->I(DirRam());
 			c->O(W_SUMA);
 			c->O(W_Y);
-			c->Pon(Var(C_Q, k));
+			if(Directo(ins)) { c->PonYLee(Var(C_Q, k)); SaleSiNo(); }
+			else c->Pon(Var(C_Q, k));
 			s.q[rs] = static_cast<u8>(k);
 			s.qd[rs] = 0;
 			return k;
@@ -139,6 +140,20 @@
 			return false;
 		}
 
+		//---- Salir en lugar de llamar (v0.135.0) ----
+		//
+		//Una llamada, aunque no se haga nunca, estropea lo que la rodea: el motor de Safari solo puede dejar en registros,
+		//al pasar por ella, unos pocos valores, y ninguno de los de 128 bits; los demás van a la pila y vuelven en cada
+		//acceso. Con lo que se ha visto en el intérprete se sabe qué accesos van siempre a la RAM o a la memoria rápida: en
+		//esos, el camino raro guarda los registros y sale de la región. El intérprete hace la instrucción y, si pasa a
+		//menudo, la región se traduce otra vez con la llamada (Fallo, en EeDespacho.cpp)
+
+		u32 pcFallo = 0;	//por dónde sigue el intérprete: la instrucción, o el salto si va en su hueco
+		u32 cuentaFallo = 0;	//las instrucciones del bloque que ya se han hecho, o las que sobran en la cuenta
+		static bool Directo(const Ins& ins) { return g_opciones.salidas && !(ins.visto & VISTO_OTRA); }
+		//Con la condición de que todo va bien en la pila
+		void SaleSiNo();
+
 		//Lee de la memoria y deja el valor en la pila. `op` es la instrucción de WebAssembly (o la vectorial)
 		void Lectura(const Ins& ins, u32 rs, s32 imm, u32 op, bool vec, TipoW tipo, Ayuda lenta, bool de16 = false, u32 cruza = 0)
 		{
@@ -159,8 +174,10 @@
 				case V_load32_zero: if(vec) { c->V(V_i32x4_splat); } break;
 				}
 			};
+			const bool sale = Directo(ins);
 			if(const u32 q = BaseQ(ins, rs, ins.visto && Compensa(rs)))
 			{
+				if(sale) { lee(DirQ(q, s.qd[rs] + imm, de16)); return; }
 				ListoW(rs);
 				c->Lee(Var(C_Q, q));
 				c->CasiSiempre();
@@ -190,6 +207,13 @@
 				c->PonYLee(b);
 				c->I(0x4000 - 64);
 				c->O(W_LT_U);
+				if(sale)
+				{
+					SaleSiNo();
+					c->Lee(b);
+					lee(DirSpr());
+					return;
+				}
 				c->CasiSiempre();
 				c->O(W_SI, tipo);
 				c->Lee(b);
@@ -216,6 +240,17 @@
 					c->O(W_LE_U);
 					c->O(W_Y);
 				}
+				if(sale)
+				{
+					SaleSiNo();
+					c->Lee(p);
+					c->Lee(a);
+					c->I(0xFFF);
+					c->O(W_Y);
+					c->O(W_SUMA);
+					lee(0);
+					return;
+				}
 				c->O(W_SI, tipo);
 				c->Lee(p);
 				c->Lee(a);
@@ -229,6 +264,13 @@
 				c->Lee(a);
 				c->I(TAM_RAM - 64);
 				c->O(W_LT_U);
+				if(sale)
+				{
+					SaleSiNo();
+					c->Lee(a);
+					lee(DirRam());
+					return;
+				}
 				c->CasiSiempre();
 				c->O(W_SI, tipo);
 				c->Lee(a);
@@ -239,6 +281,13 @@
 			llama();
 			c->O(W_FIN);
 		}
+		//La escritura en sí, con la dirección y el valor en la pila
+		void GuardaM(u32 op, bool vec, u32 desp)
+		{
+			if(!vec) c->M(static_cast<u8>(op), desp);
+			else if(op == V_store) c->MV(op, desp);
+			else c->MVCarril(op, desp, 0);
+		}
 		//Escribe. `valor` deja en la pila lo que se escribe, sin cambiar dónde está cada registro
 		template <typename Fn>
 		void Escritura(const Ins& ins, u32 rs, s32 imm, u32 op, bool vec, Fn&& valor, Ayuda lenta, bool de16 = false, u32 cruza = 0)
@@ -246,14 +295,20 @@
 			u32 a = 0, k = 0;
 			if(const u32 q = BaseQ(ins, rs, true))
 			{
+				if(Directo(ins))
+				{
+					const u32 desp = DirQ(q, s.qd[rs] + imm, de16);
+					valor();
+					GuardaM(op, vec, desp);
+					return;
+				}
 				ListoW(rs);
 				c->Lee(Var(C_Q, q));
 				c->CasiSiempre();
 				c->O(W_SI, 0x40);
 				const u32 desp = DirQ(q, s.qd[rs] + imm, de16);
 				valor();
-				if(vec) c->MV(op, desp); else c->M(static_cast<u8>(op), desp);
-				if(vec && op != V_store) c->O(0);
+				GuardaM(op, vec, desp);
 				c->O(W_SINO);
 				LeeW(rs);
 				if(imm) { c->I(imm); c->O(W_SUMA); }
@@ -269,6 +324,7 @@
 			}
 			const bool fija = Direccion(rs, imm, de16, a, k);
 			auto dir = [&]() { if(fija) c->I(k); else c->Lee(a); };
+			const bool sale = Directo(ins) && (!fija || k < TAM_RAM - 64);
 			if(!fija && ins.visto == VISTO_SPR)
 			{
 				//La memoria rápida (v0.132.0): ahí no hay código, no hace falta mirar la tabla de páginas
@@ -279,14 +335,23 @@
 				c->PonYLee(b);
 				c->I(0x4000 - 64);
 				c->O(W_LT_U);
+				if(sale)
+				{
+					SaleSiNo();
+					c->I(Codigo::Alta(DirSpr()));
+					c->Lee(b);
+					c->O(W_SUMA);
+					valor();
+					GuardaM(op, vec, Codigo::Baja(DirSpr()));
+					return;
+				}
 				c->CasiSiempre();
 				c->O(W_SI, 0x40);
 				c->I(Codigo::Alta(DirSpr()));
 				c->Lee(b);
 				c->O(W_SUMA);
 				valor();
-				if(vec) c->MV(op, Codigo::Baja(DirSpr())); else c->M(static_cast<u8>(op), Codigo::Baja(DirSpr()));
-				if(vec && op != V_store) c->O(0);
+				GuardaM(op, vec, Codigo::Baja(DirSpr()));
 				c->O(W_SINO);
 				dir();
 				valor();
@@ -322,6 +387,18 @@
 				c->O(W_LE_U);
 				c->O(W_Y);
 			}
+			if(sale)
+			{
+				SaleSiNo();
+				c->Lee(p);
+				dir();
+				c->I(0xFFF);
+				c->O(W_Y);
+				c->O(W_SUMA);
+				valor();
+				GuardaM(op, vec, 0);
+				return;
+			}
 			if(!(ins.visto & VISTO_OTRA)) c->CasiSiempre();
 			c->O(W_SI, 0x40);
 			c->Lee(p);
@@ -330,8 +407,7 @@
 			c->O(W_Y);
 			c->O(W_SUMA);
 			valor();
-			if(vec) c->MV(op, 0); else c->M(static_cast<u8>(op), 0);
-			if(vec && op != V_store) c->O(0);
+			GuardaM(op, vec, 0);
 			c->O(W_SINO);
 			dir();
 			valor();
