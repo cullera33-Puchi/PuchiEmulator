@@ -502,7 +502,7 @@
       bloques.forEach((b, k) => {
         if (b.inicio === F.inicio) return;
         const w = mod.reservar([], ['i32']);
-        cw.n = 0; cw.i32(k); cw.i32(b.inicio | 0); cw.llamar(idx); cw.fin();
+        cw.empezar(); cw.i32(k); cw.i32(b.inicio | 0); cw.llamar(idx); cw.fin();
         mod.definir(w, [], trozo(cw.b.slice(0, cw.n)));
         mod.exportar('e' + entradas.length, 0, w);
         entradas.push(b.inicio);
@@ -533,7 +533,7 @@
     return { imp, ayu };
   }
 
-  function trozo(b) { return { n: b.length, vista: () => b }; }
+  function trozo(b, pistas) { return { n: b.length, vista: () => b, pistas }; }
 
   function ahora() { return (typeof performance !== 'undefined') ? performance.now() : Date.now(); }
 
@@ -546,7 +546,7 @@
   // ------------------------------------------------------------------ una función
   function emitirFuncion(ctx, fn) {
     // un búfer de trabajo para todas las funciones; cada una se queda con una copia justa
-    const c = ctx.buf || (ctx.buf = new Codigo(1 << 16)); c.n = 0;
+    const c = (ctx.buf || (ctx.buf = new Codigo(1 << 16))).empezar();
     const em = new Emisor(ctx, c);
     em.fprf = !!fn.fprf;
     let nInstr = 0; for (const b of fn.bloques) nInstr += b.instrs.length;
@@ -586,7 +586,7 @@
     let fpu = -1;   // en una reanudación, que entra por cualquier bloque, MSR[FP] se lee una vez
     if (miraFP && fn.entradas) { fpu = em.nuevoLocal('i32'); c.i32(M.ESTADO | 0); c.mem(O.i32_load, 2, M.MSR); c.i32(0x2000); c.op(O.i32_and); c.set(fpu); }
     if (ctx.dolphin && conFP && !sigue && !miraFP) {
-      c.i32(M.ESTADO | 0); c.mem(O.i32_load, 2, M.MSR); c.i32(0x2000); c.op(O.i32_and); c.op(O.i32_eqz); c.si();
+      c.i32(M.ESTADO | 0); c.mem(O.i32_load, 2, M.MSR); c.i32(0x2000); c.op(O.i32_and); c.op(O.i32_eqz); c.raro().si();
       c.i32(M.ESTADO | 0); c.i32(2); c.mem(O.i32_store, 2, M.ERR); c.i32(M.ESTADO | 0); pcEntrada(); c.mem(O.i32_store, 2, M.PC);
       pcEntrada(); c.op(O.return);
       c.fin();
@@ -662,7 +662,7 @@
     const devolver = (k) => { if (k > 0) { c.get(dc); c.i32(k); c.op(O.i32_add); c.set(dc); } };
     // desp: las ranuras vivas después de la llamada
     const comprobarVuelta = (ret, resto, desp) => {
-      c.tee(tr); c.i32(ret | 0); c.op(O.i32_ne); c.si(); devolver(resto); guardarPropios(desp); c.get(tr); c.op(O.return); c.fin();
+      c.tee(tr); c.i32(ret | 0); c.op(O.i32_ne); c.raro().si(); devolver(resto); guardarPropios(desp); c.get(tr); c.op(O.return); c.fin();
     };
     const llamadaDirecta = (dest, ret, resto, desp) => {
       const idx = ctx.indice.get(dest >>> 0);
@@ -690,7 +690,7 @@
       c.i32(M.ESTADO | 0); c.get(dc); c.mem(O.i32_store, 2, M.DC);
       const tidx = em.t('i32'), tpag = em.t('i32');
       buscarMapa(c, ponerDest, tidx, tpag);
-      c.tee(tidx); c.op(O.i32_eqz); c.si(); devolver(resto); guardarPropios(antes); ponerDest(); c.op(O.return); c.fin();   // destino sin traducir
+      c.tee(tidx); c.op(O.i32_eqz); c.raro().si(); devolver(resto); guardarPropios(antes); ponerDest(); c.op(O.return); c.fin();   // destino sin traducir
       c.get(tidx); c.llamarInd(ctx.tipoFunc);
       recargar(null);
       comprobarVuelta(ret, resto, desp);
@@ -749,7 +749,7 @@
           em.cargarPendientesDe(puntos[k].bases);
           fotos.push(foto());
           const et = Le[k];
-          comprobarBases(puntos[k], () => c.brIf(prof(et)));
+          comprobarBases(puntos[k], () => c.raro().brIf(prof(et)));
           k++;
         }
         prepararLibres(i);
@@ -797,7 +797,7 @@
       if (!n) { conRam(); return; }
       const mirar = p.grupos.filter((g) => !g.sinMirar);
       if (!mirar.length) { aLento(); conRam(); return; }
-      c.si();
+      c.raro().si();
       n = 0;
       for (const g of mirar) { c.get(g.local); c.i32(g.hi - g.lo); c.llamar(ctx.ayu.arregla); c.tee(g.local); c.i32(-1); c.op(O.i32_eq); o(); }
       if (p.gqr) { gqr(); o(); }
@@ -866,7 +866,7 @@
       em.limpio.clear(); em.pendiente.clear(); em.empezarBloque();
       if (miraFP && miraFP[fn.porDir.get(b.inicio)]) {   // la FPU apagada: este bloque lo empieza Dolphin
         if (fpu >= 0) c.get(fpu); else { c.i32(M.ESTADO | 0); c.mem(O.i32_load, 2, M.MSR); c.i32(0x2000); c.op(O.i32_and); }
-        c.op(O.i32_eqz); c.si();
+        c.op(O.i32_eqz); c.raro().si();
         const v = flujo.vivas[fn.porDir.get(b.inicio)];
         for (const s of wPropio) if (v.has(s)) em.guardarRanura(s);
         c.i32(M.ESTADO | 0); c.get(dc); c.mem(O.i32_store, 2, M.DC);
@@ -934,14 +934,14 @@
           if (ctx.dolphin && M.EXC && d.n === 'mtmsr') {
             em.cargarPendientesDe(usosDe(ctx, d).l);
             em.R(d.rd); c.i32(0x8000); c.op(O.i32_and); c.si();
-            c.i32(M.EXC | 0); c.mem(O.i32_load, 2, 0); c.i32(0x105); c.op(O.i32_and); c.si();
+            c.i32(M.EXC | 0); c.mem(O.i32_load, 2, 0); c.i32(0x105); c.op(O.i32_and); c.raro().si();
             devolver(b.cuenta - i); salirError(d.pc, 2);
             c.fin(); c.fin();
           }
           // La llamada del sistema (v0.130.0): si su vector no es el de siempre, la hace Dolphin
           if (ctx.dolphin && M.PORCION && d.n === 'sc') {
             em.cargarPendientesDe(usosDe(ctx, d).l);
-            em.vectorSc(); c.op(O.i32_eqz); c.si();
+            em.vectorSc(); c.op(O.i32_eqz); c.raro().si();
             devolver(b.cuenta - i); salirError(d.pc, 2);
             c.fin();
           }
@@ -1048,7 +1048,7 @@
     if (c.fijas !== null) c.ponerFijas();
     // (sin cierres sobre este ámbito: retendrían la función materializada y el emisor)
     // El código es una vista del búfer de trabajo: definir() lo copia antes de la siguiente función.
-    return { locales: em.locales.slice(), codigo: trozo(c.b.subarray(0, c.n)) };
+    return { locales: em.locales.slice(), codigo: trozo(c.b.subarray(0, c.n), c.pistas) };
   }
 
   // Las ranuras que alguien puede leer a partir de la dirección pc, en la función que la contiene, o null (pruebas:
@@ -1613,10 +1613,10 @@
   // instrucción. Hasta entonces, cada porción (unas 500 por campo) deshacía todas las llamadas en marcha y cada función
   // volvía a empezar a medias. `antes` guarda los registros y `despues` los vuelve a cargar; `espera`, 1 en un bucle de espera
   function porcion(c, ctx, dc, espera, antes, pc, despues) {
-    if (!espera) { c.get(dc); c.i32(0); c.op(O.i32_le_s); c.si(); }
+    if (!espera) { c.get(dc); c.i32(0); c.op(O.i32_le_s); c.raro().si(); }
     c.i32(M.ESTADO | 0); c.get(dc); c.mem(O.i32_store, 2, M.DC);
     if (antes) antes();
-    c.i32(espera); c.llamar(ctx.imp.tiempo); c.si();
+    c.i32(espera); c.llamar(ctx.imp.tiempo); c.raro().si();
     c.i32(M.ESTADO | 0); c.i32(4); c.mem(O.i32_store, 2, M.ERR);
     c.i32(M.ESTADO | 0); pc(); c.mem(O.i32_store, 2, M.PC);
     pc(); c.op(O.return);
@@ -1629,12 +1629,12 @@
   function comprobarTiempo(c, ctx, dc, salirPausa) {
     if (ctx.dolphin) {   // con Dolphin: se acabó la rebanada, a Dolphin (eventos e interrupciones)
       if (!salirPausa) return;
-      c.get(dc); c.i32(0); c.op(O.i32_le_s); c.si();
+      c.get(dc); c.i32(0); c.op(O.i32_le_s); c.raro().si();
       c.i32(M.ESTADO | 0); c.get(dc); c.mem(O.i32_store, 2, M.DC);
       salirPausa(); c.fin();
       return;
     }
-    c.get(dc); c.i32(0); c.op(O.i32_le_s); c.si();
+    c.get(dc); c.i32(0); c.op(O.i32_le_s); c.raro().si();
     c.i32(M.ESTADO | 0); c.get(dc); c.mem(O.i32_store, 2, M.DC);
     c.i32(0); c.llamar(ctx.imp.tiempo);
     c.i32(M.ESTADO | 0); c.mem(O.i32_load, 2, M.DC); c.set(dc);

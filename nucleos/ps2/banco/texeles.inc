@@ -55,6 +55,29 @@ extern "C" EMSCRIPTEN_KEEPALIVE uint32 b_texeles(uint32 semilla, uint32 veces)
 			if(mal++ < 5) printf("distinta: psm %x, %ux%u en %u,%u, puntero %x, ancho %u, cambia %d y %d\n", f.psm, w, h, x, y, uint32(b.nDstPtr), uint32(b.nDstWidth), c1, c2);
 		}
 	}
+	//Las paletas de 32 bits (CSM1), de 16 y de 256 colores, comparadas con la cuenta de Play! color a color
+	std::vector<uint16> clut(0x200);
+	for(uint32 v = 0; v < veces; v++)
+	{
+		const bool ocho = azar(2);
+		G::TEX0 t; t <<= uint64(0); t.nCBP = azar(4) ? azar(16384) : 16384 - 1 - azar(3); t.nCSA = ocho ? 0 : azar(16); t.nCPSM = azar(2) ? G::PSMCT32 : G::PSMCT24;
+		for(uint32 i = 0; i < 0x200; i++) gs->m_pCLUT[i] = azar(3) ? azar(0) >> 9 : gs->m_pCLUT[i];
+		for(int otra = 0; otra < 2; otra++)
+		{
+			memcpy(clut.data(), gs->m_pCLUT, 0x400);
+			F::CPixelIndexorPSMCT32 mira(gs->m_pRAM, t.GetCLUTPtr(), 1);
+			for(uint32 j = 0; j < (ocho ? 16 : 2); j++)
+				for(uint32 i = 0; i < (ocho ? 16 : 8); i++)
+				{
+					const uint32 color = mira.GetPixel(i, j), n = i + j * (ocho ? 16 : 8);
+					const uint32 k = ocho ? (n & ~0x18) | ((n & 8) << 1) | ((n & 0x10) >> 1) : t.nCSA * 16 + n;
+					clut[k] = color & 0xFFFF;
+					clut[k + 0x100] = color >> 16;
+				}
+			ocho ? gs->ReadCLUT8(t) : gs->ReadCLUT4(t);
+			if(memcmp(clut.data(), gs->m_pCLUT, 0x400) && mal++ < 5) printf("paleta distinta: %u colores, puntero %x, CSA %u\n", ocho ? 256 : 16, uint32(t.nCBP), uint32(t.nCSA));
+		}
+	}
 	//Lo que tarda cada una, en ms por MB
 	for(auto& f : formatos)
 	{

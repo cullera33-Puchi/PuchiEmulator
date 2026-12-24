@@ -163,6 +163,7 @@
 			{
 				ListoW(rs);
 				c->Lee(Var(C_Q, q));
+				c->CasiSiempre();
 				c->O(W_SI, tipo);
 				lee(DirQ(q, s.qd[rs] + imm, de16));
 				c->O(W_SINO);
@@ -189,6 +190,7 @@
 				c->PonYLee(b);
 				c->I(0x4000 - 64);
 				c->O(W_LT_U);
+				c->CasiSiempre();
 				c->O(W_SI, tipo);
 				c->Lee(b);
 				lee(DirSpr());
@@ -227,6 +229,7 @@
 				c->Lee(a);
 				c->I(TAM_RAM - 64);
 				c->O(W_LT_U);
+				c->CasiSiempre();
 				c->O(W_SI, tipo);
 				c->Lee(a);
 				lee(DirRam());
@@ -245,6 +248,7 @@
 			{
 				ListoW(rs);
 				c->Lee(Var(C_Q, q));
+				c->CasiSiempre();
 				c->O(W_SI, 0x40);
 				const u32 desp = DirQ(q, s.qd[rs] + imm, de16);
 				valor();
@@ -264,8 +268,37 @@
 				return;
 			}
 			const bool fija = Direccion(rs, imm, de16, a, k);
-			const u32 p = T32();
 			auto dir = [&]() { if(fija) c->I(k); else c->Lee(a); };
+			if(!fija && ins.visto == VISTO_SPR)
+			{
+				//La memoria rápida (v0.132.0): ahí no hay código, no hace falta mirar la tabla de páginas
+				const u32 b = T32();
+				c->Lee(a);
+				c->I(0x90000000u);
+				c->O(W_SUMA);
+				c->PonYLee(b);
+				c->I(0x4000 - 64);
+				c->O(W_LT_U);
+				c->CasiSiempre();
+				c->O(W_SI, 0x40);
+				c->I(Codigo::Alta(DirSpr()));
+				c->Lee(b);
+				c->O(W_SUMA);
+				valor();
+				if(vec) c->MV(op, Codigo::Baja(DirSpr())); else c->M(static_cast<u8>(op), Codigo::Baja(DirSpr()));
+				if(vec && op != V_store) c->O(0);
+				c->O(W_SINO);
+				dir();
+				valor();
+				if(vec && op == V_store32_lane) c->VCarril(V_i32x4_extract, 0);
+				c->Lee(vCiclos);
+				c->I(iniBloque);
+				Llama(lenta);
+				c->Pon(vCiclos);
+				c->O(W_FIN);
+				return;
+			}
+			const u32 p = T32();
 			if(fija) c->I((k >> 12) << 2);
 			else
 			{
@@ -289,6 +322,7 @@
 				c->O(W_LE_U);
 				c->O(W_Y);
 			}
+			if(!(ins.visto & VISTO_OTRA)) c->CasiSiempre();
 			c->O(W_SI, 0x40);
 			c->Lee(p);
 			dir();
@@ -392,6 +426,7 @@
 			c->VCarril(V_f64x2_extract, 0);
 			c->D(0x3810000000000000ULL); //2^-126
 			c->O(W_DLT);
+			c->CasiNunca();
 			c->O(W_SI, V128);
 			c->Lee(a);
 			c->Lee(b);
@@ -631,6 +666,7 @@
 			c->Pon(a);
 			LeeW(RT(op));
 			c->PonYLee(b);
+			c->CasiSiempre();
 			c->O(W_SI, 0x40);
 			for(u32 i = 0; i < 2; i++)
 			{

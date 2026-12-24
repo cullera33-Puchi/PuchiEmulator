@@ -79,7 +79,12 @@
 
   // Cuerpo de función: emisión de instrucciones.
   class Codigo extends Bytes {
-    constructor(cap) { super(cap); this.fijas = null; }
+    constructor(cap) { super(cap); this.fijas = null; this.pistas = []; }
+    empezar() { this.n = 0; this.pistas.length = 0; return this; }
+    // Pistas para el motor (v0.132.0): el `if` o el `br_if` que viene ahora no se toma casi nunca, o casi siempre. Safari
+    // pone aparte el código de lo que casi nunca pasa y deja los registros para lo demás
+    raro() { this.pistas.push(this.n, 0); return this; }
+    normal() { this.pistas.push(this.n, 1); return this; }
     op(o) { return this.u8(o); }
     i32(v) { if (this.fijas !== null && this.fijas.i32.has(v | 0)) return this.get(this.fija('i32', v | 0)); this.u8(O.i32_const); return this.s32(v); }
     i64(v) { if (this.fijas !== null && this.fijas.i64.has(BigInt.asIntN(64, BigInt(v)))) return this.get(this.fija('i64', BigInt.asIntN(64, BigInt(v)))); this.u8(O.i64_const); return this.s64(v); }
@@ -114,6 +119,7 @@
       }
       const z = this.b.slice(fin, this.n);
       this.b.copyWithin(z.length, 0, fin); this.b.set(z, 0);
+      for (let i = 0; i < this.pistas.length; i += 2) this.pistas[i] += z.length;
     }
     // Baraja los bytes del v128 de la cima
     gira(orden) { this.get(this.fija('v128', orden.join(','))); return this.simd(V.swizzle); }
@@ -179,6 +185,8 @@
       const cuerpo = new Uint8Array(cab.n + codigo.n);
       cuerpo.set(cab.vista()); cuerpo.set(codigo.vista(), cab.n);
       f.cuerpo = cuerpo;
+      const p = codigo.pistas;
+      if (p && p.length) { f.pistas = new Uint32Array(p); for (let i = 0; i < p.length; i += 2) f.pistas[i] += cab.n; }
     }
     exportar(nombre, clase, indice) { this.exports.push({ nombre, clase, indice }); }
 
@@ -215,6 +223,20 @@
           s.u32(e.funcs.length); for (const f of e.funcs) s.u32(f);
         }
       });
+      // Las pistas de cada función, que van antes que el código. Safari las busca por el número de la función sin contar las
+      // importadas, y la norma lo hace contándolas: si caben los dos números sin mezclarse, van con los dos
+      if (!G.sinPistas) {
+        const con = []; this.funciones.forEach((f, i) => { if (f.pistas) con.push([i, f.pistas]); });
+        if (con.length) seccion(0, (s) => {
+          s.nombre('metadata.code.branch_hint');
+          const dos = this.funciones.length <= this.nImportFunc;
+          s.u32(con.length * (dos ? 2 : 1));
+          for (let v = 0; v < (dos ? 2 : 1); v++) for (const [i, p] of con) {
+            s.u32(v * this.nImportFunc + i); s.u32(p.length / 2);
+            for (let k = 0; k < p.length; k += 2) { s.u32(p[k]); s.u8(1); s.u8(p[k + 1]); }
+          }
+        });
+      }
       const nDatos = this.datos.length + this.palabras.length / 2;
       if (nDatos) seccion(12, (s) => s.u32(nDatos));   // DataCount
       const datos = new Bytes();

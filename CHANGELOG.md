@@ -1,5 +1,15 @@
 # Cambios
 
+## 0.132.0 (24/12/2026)
+
+Menos trabajo para el procesador en PlayStation 2 y GameCube, para que Gran Turismo 4 y Burnout 3 se acerquen a su velocidad en carrera y Los Simpson: Hit & Run y F-Zero GX calienten menos. Las medidas son con el motor de Safari en Linux; en el iPhone, sin medir.
+
+- PlayStation 2 y GameCube: el código traducido lleva pistas de lo que casi nunca pasa (`metadata.code.branch_hint`), que el compilador de Safari usa para apartar ese código y repartir mejor los registros. En el procesador principal de la PlayStation 2, alrededor de un 22 % menos de tiempo en Los Simpson y de un 10 % en Gran Turismo 4; en F-Zero GX, entre un 5 y un 10 %. También en la VU1.
+- PlayStation 2: las escrituras en los últimos 64 KB de la memoria, donde Los Simpson: Hit & Run tiene la pila, ya no dan un rodeo, y las que van a la memoria rápida de la consola son directas.
+- PlayStation 2: la mezcla de las 48 voces del sonido cuesta la tercera parte, y las subidas de texturas y paletas van por bloques.
+- Con el código traducido de estas mejoras, la memoria de la consola queda igual, byte a byte, que con el procesador de Play! en los guardados de Gran Turismo 4 y de Los Simpson. En el de Need for Speed: Most Wanted difieren 14 palabras que salen del contador de ciclos, como en las versiones anteriores.
+- Prueba nueva: cada pista del código traducido de la GameCube tiene que caer en un salto.
+
 ## 0.131.0 (24/12/2026)
 
 Los tres juegos de coches de PlayStation 2 del usuario (Need for Speed: Most Wanted, Burnout 3 y Gran Turismo 4, con sus capturas y estados) y los gatillos como acelerador y freno.

@@ -169,7 +169,7 @@
       this.tuboN = -1;
       if (n <= 0) return;
       c.i32(M.FIFO_PTR | 0); c.get(this.tuboP); c.i32(n); c.op(O.i32_add); c.tee(this.tuboP); c.mem(O.i32_store, 2, 0);
-      c.get(this.tuboP); c.i32((M.FIFO_BASE + 32) | 0); c.op(O.i32_ge_u); c.si(); this.hw(this.ctx.ayu.vacia); c.fin();
+      c.get(this.tuboP); c.i32((M.FIFO_BASE + 32) | 0); c.op(O.i32_ge_u); c.raro().si(); this.hw(this.ctx.ayu.vacia); c.fin();
     }
     // ¿Hay en 0xC00 un vector conocido? (sc; deja 1 o 0)
     vectorSc() {
@@ -206,7 +206,7 @@
       if (this.simple(s)) { this.R(s); c.op(O.f32_demote_f64); return; }
       const tf = this.t('f32');
       this.R(s); c.op(O.f32_demote_f64); c.tee(tf); c.op(O.f64_promote_f32); this.R(s); c.op(O.f64_ne);
-      c.si(); this.R(s); c.op(O.i64_reinterpret_f64); c.i32(0); c.llamar(this.ctx.ayu.cvt); c.op(O.f32_reinterpret_i32); c.set(tf); c.fin();
+      c.raro().si(); this.R(s); c.op(O.i64_reinterpret_f64); c.i32(0); c.llamar(this.ctx.ayu.cvt); c.op(O.f32_reinterpret_i32); c.set(tf); c.fin();
       c.get(tf);
     }
     // Los dos valores de un FPR como dos simples con los bytes de la consola (psq_st en float): un v128 en la pila
@@ -216,7 +216,7 @@
       this.R(a); c.simd(V.f64x2_splat); this.R(b); c.simdCarril(V.f64x2_replace, 1); c.tee(vd); c.simd(V.f32x4_demote); c.set(vf);
       if (!(this.simple(a) && this.simple(b))) {
         c.get(vf); c.simd(V.f64x2_promote); c.get(vd); c.simd(V.f64x2_ne); c.simd(V.any_true);
-        c.si();
+        c.raro().si();
         this.R(a); c.op(O.i64_reinterpret_f64); c.i32(1); c.llamar(this.ctx.ayu.cvt); c.simd(V.i32x4_splat);
         this.R(b); c.op(O.i64_reinterpret_f64); c.i32(1); c.llamar(this.ctx.ayu.cvt); c.simdCarril(V.i32x4_replace, 1); c.set(vf);
         c.fin();
@@ -359,7 +359,7 @@
         return;
       }
       if (!this.ctx.mmio || base === this.segura) { this.enmascarar(base); rapido(off + M.RAM); return; }
-      this.noRam(base); c.si(tipo);
+      this.noRam(base); c.raro().si(tipo);
       c.get(base); if (off) { c.i32(off); c.op(O.i32_add); } lento();
       c.sino();
       this.enmascarar(base); rapido(off + M.RAM);
@@ -501,7 +501,7 @@
       if (this.ctx.nanPpc === false) return;   // opción: el NaN que dé el motor (más rápido)
       const c = this.c, t = this.t('f64');
       c.tee(t); c.get(t); c.op(O.f64_ne);
-      c.si(0x7C);
+      c.raro().si(0x7C);
       // x + x: un NaN silenciado, con su signo y sus bits, en los dos procesadores (ARM y x86)
       const sigue = (i) => {
         if (i === ops.length) { if (c.fijas !== null) c.get(c.fija('nan', 0)); else { c.i64(0x7FF8000000000000n); c.op(O.f64_reinterpret_i64); } return; }
@@ -530,7 +530,7 @@
         if (simple) {   // en un empate (los 29 bits de abajo, justo a la mitad), la ayuda: el primer redondeo pudo crearlo
           const trr = this.t('f64');
           c.tee(trr); c.op(O.i64_reinterpret_f64); c.i64(0x1FFFFFFFn); c.op(O.i64_and); c.i64(0x10000000n); c.op(O.i64_ne);
-          c.si(0x7C); c.get(trr); c.op(O.f32_demote_f64); c.op(O.f64_promote_f32);
+          c.normal().si(0x7C); c.get(trr); c.op(O.f32_demote_f64); c.op(O.f64_promote_f32);
           c.sino(); c.get(ta); c.get(tc); c.get(tb); c.llamar(this.ctx.imp.fmaS);
           c.fin();
         }
@@ -548,13 +548,13 @@
         const tk = this.t('i32');
         c.set(tk);
         if (simple) {   // empate en simple: a la ayuda
-          c.get(tk); c.si();
+          c.get(tk); c.normal().si();
           c.get(tp); c.get(tb); c.op(O.f64_add); c.tee(trr);
           c.op(O.i64_reinterpret_f64); c.i64(0x1FFFFFFFn); c.op(O.i64_and); c.i64(0x10000000n); c.op(O.i64_ne); c.set(tk);
           c.fin();
         }
         c.get(tk);
-        c.si(0x7C);
+        c.normal().si(0x7C);
         if (simple) { c.get(trr); c.op(O.f32_demote_f64); c.op(O.f64_promote_f32); }
         else { c.get(tp); c.get(tb); c.op(O.f64_add); }
         c.sino();
@@ -583,7 +583,7 @@
       // sin saberlo: si pasarlo a simple no lo cambia, es lo mismo; si no (o NaN), la ayuda
       const tf = this.t('f32');
       this.R(s); c.op(O.f32_demote_f64); c.tee(tf); c.op(O.f64_promote_f32); this.R(s); c.op(O.f64_eq);
-      c.si(I32); c.get(tf); c.op(O.i32_reinterpret_f32); ultimo();
+      c.normal().si(I32); c.get(tf); c.op(O.i32_reinterpret_f32); ultimo();
       c.sino(); this.R(s); c.op(O.i64_reinterpret_f64); c.i32(ftz ? 1 : 0); c.llamar(this.ctx.ayu.cvt); c.fin();
     }
     F(s) { const f = () => this.R(s); f.s = s; return f; }
@@ -773,7 +773,7 @@
             c.op(O.i32_and); c.op(O.i32_or); c.set(tdes);
           } else { c.get(tb); c.op(O.i32_eqz); c.set(tdes); }
           this.gprRc(rd, d.Rc && !d.oe, () => {
-            c.get(tdes); c.si(0x7F);
+            c.get(tdes); c.raro().si(0x7F);
             if (d.n === 'divw') { c.get(ta); c.i32(31); c.op(O.i32_shr_s); } else c.i32(0);
             c.sino(); c.get(ta); c.get(tb); c.op(d.n === 'divw' ? O.i32_div_s : O.i32_div_u); c.fin();
           });
@@ -920,7 +920,7 @@
           const tm = this.t('i32');
           const conM = this.ctx.mmio && !BASE_RAM.has(ra);
           if (conM) {   // fuera de la RAM: palabra a palabra por las importaciones
-            this.noRam(te); c.si();
+            this.noRam(te); c.raro().si();
             for (let r = rd, o = 0; r < 32; r++, o += 4) {
               if (d.n === 'lmw') this.W(r, () => { c.get(te); c.i32(o); c.op(O.i32_add); c.i32(4); this.hw(this.fL()); });
               else { c.get(te); c.i32(o); c.op(O.i32_add); this.R(r); c.i32(4); this.hw(this.fE()); }
@@ -960,7 +960,7 @@
           const conM = this.ctx.mmio && !BASE_RAM.has(ra);
           if (conM) {   // fuera de la RAM: por las importaciones
             const en = (o) => { c.get(te); c.i32(o); c.op(O.i32_add); };
-            this.noRam(te); c.si();
+            this.noRam(te); c.raro().si();
             for (let k = 0; k < palabras; k++) {
               const r = (rd + k) & 31;
               if (guarda) { en(4 * k); this.R(r); c.i32(4); this.hw(this.fE()); } else this.W(r, () => { en(4 * k); c.i32(4); this.hw(this.fL()); });
@@ -1007,7 +1007,7 @@
         case 'dcbz': {
           const te = this.eaX(ra, rb);
           const tm = this.t('i32');
-          if (this.ctx.mmio) { this.noRam(te); c.si(); c.get(te); c.i32(~31); c.op(O.i32_and); c.i32(0); c.i32(32); this.hw(this.ctx.imp.mmioE); c.sino(); }
+          if (this.ctx.mmio) { this.noRam(te); c.raro().si(); c.get(te); c.i32(~31); c.op(O.i32_and); c.i32(0); c.i32(32); this.hw(this.ctx.imp.mmioE); c.sino(); }
           c.get(te); c.i32(~31 & M.RAM_MASK); c.op(O.i32_and); c.set(tm);
           for (let o = 0; o < 32; o += 8) { c.get(tm); c.i64(0); c.mem(O.i64_store, 3, o + M.RAM); }
           if (this.ctx.mmio) c.fin();

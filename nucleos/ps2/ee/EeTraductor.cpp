@@ -914,6 +914,7 @@ namespace PuchiEe
 			c->PonYLee(vCiclos);
 			c->I(0);
 			c->O(W_GT_S);
+			c->CasiSiempre();
 			Si();
 			{
 				Copia copia(*this);
@@ -934,6 +935,7 @@ namespace PuchiEe
 			c->Lee(vCiclos);
 			c->I(0);
 			c->O(W_LE_S);
+			c->CasiNunca();
 			Si();
 			Copia copia(*this);
 			OtraPorcion(0, *copia.s, todos, dir);
@@ -970,6 +972,7 @@ namespace PuchiEe
 				c->Lee(vCiclos);
 				c->I(0);
 				c->O(W_GT_S);
+				c->CasiSiempre();
 				c->O(W_BR_SI, Prof(2, a));
 				s = *x.entrada;
 				OtraPorcion(Prof(2, a), *x.entrada, x.vivos, [&]() { c->I(x.dir); });
@@ -1047,6 +1050,25 @@ namespace PuchiEe
 			if(EsW(rs)) { LeeW(rs); c->I(0); c->O(op32); }
 			else { LeeL(rs); c->L(0); c->O(op64); }
 		}
+		const Bloque* BloqueDe(s32 k) const
+		{
+			const u32 f = DirCodigo(n[k].dir);
+			return n[k].b ? n[k].b : f < TAM_CODIGO && !(f & 3) ? BuscaBloque(f) : nullptr;
+		}
+		bool SeHaPisado(s32 k) const
+		{
+			const Bloque* b = BloqueDe(k);
+			return b && Pisado(*b);
+		}
+		void MarcaPisado(s32 k)
+		{
+			const Bloque* b = BloqueDe(k);
+			if(!b || !g_pistas) return;
+			const u32 dir = static_cast<u32>(reinterpret_cast<uintptr_t>(g_pisado + SitioPisado(b->ini)));
+			c->I(Codigo::Alta(dir));
+			c->I(1);
+			c->M(W_E8, Codigo::Baja(dir));
+		}
 		void Hueco(const Bloque& b, u32 dir)
 		{
 			const u32 h = static_cast<u32>(b.salto) + 1;
@@ -1065,6 +1087,7 @@ namespace PuchiEe
 			c->Lee(vHondo);
 			c->I(g_opciones.hondo);
 			c->O(W_GE_U);
+			c->CasiNunca();
 			Si();
 			{
 				Copia copia(*this);
@@ -1094,6 +1117,7 @@ namespace PuchiEe
 			c->I(0);
 			c->O(W_LE_S);
 			c->O(W_O);
+			c->CasiNunca();
 			Si();
 			if(g_opciones.porciones)
 			{
@@ -1232,6 +1256,7 @@ namespace PuchiEe
 					saK = -1;
 					c->I(0);
 					c->O(W_LE_S);
+					c->CasiNunca();
 					Si();
 					Copia copia(*this);
 					Sale([&]() { CargaI(W_L32, Ctx(offsetof(MIPSSTATE, nPC))); c->O(W_EXT_U); });
@@ -1249,6 +1274,7 @@ namespace PuchiEe
 					c->PonYLee(vCiclos);
 					c->I(static_cast<u32>(-0x20000000));
 					c->O(W_LT_S);
+					c->CasiNunca();
 					Si();
 					Copia copia(*this);
 					pend += i + 1;
@@ -1286,12 +1312,17 @@ namespace PuchiEe
 					Hueco(b, x.dir);
 					c->Lee(q);
 				}
+				//Un camino que nadie ha pisado, cuando el otro sí: el motor lo pone aparte (v0.132.0)
+				const bool vaS = SeHaPisado(x.salta), vaC = SeHaPisado(x.cae);
+				if(vaS != vaC) { if(vaS) c->CasiSiempre(); else c->CasiNunca(); }
 				Si();
 				Copia copia(*this);
+				if(!vaS && vaC) MarcaPisado(x.salta);
 				if(probable) Hueco(b, x.dir);
 				Arista(k, x.salta);
 				copia.Vuelve();
 				Fin();
+				if(vaS && !vaC) MarcaPisado(x.cae);
 				Arista(k, x.cae);
 			}
 			break;
@@ -1316,6 +1347,7 @@ namespace PuchiEe
 					c->Lee(t);
 					c->I(TAM_RAM);
 					c->O(W_LT_U);
+					c->CasiSiempre();
 					c->O(W_SI, I32);
 					c->Lee(t);
 					c->I(10);
@@ -1423,6 +1455,7 @@ namespace PuchiEe
 		{
 			pasada = p;
 			cuerpo.b.clear();
+			cuerpo.pistas.clear();
 			tipos.clear();
 			memset(usada, 0, sizeof(usada));
 			c = &cuerpo;
@@ -1535,6 +1568,15 @@ namespace PuchiEe
 			s.U(static_cast<u32>(AYUDAS + i));
 		}
 		m.Seccion(7, s);
+		//Cada variable va con dos bytes (cuántas y de qué tipo), detrás del número de variables
+		std::vector<std::pair<const Codigo*, u32>> pistas;
+		for(auto* t : f)
+		{
+			Codigo cuantas;
+			cuantas.U(static_cast<u32>(t->tipos.size()));
+			pistas.emplace_back(&t->cuerpo, static_cast<u32>(cuantas.b.size() + t->tipos.size() * 2));
+		}
+		Pistas(m, pistas, AYUDAS);
 		s.b.clear();
 		s.U(static_cast<u32>(f.size()));
 		for(auto* t : f)

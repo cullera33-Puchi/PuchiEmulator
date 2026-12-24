@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.132.0",
+    "fecha": "24/12/2026",
+    "cambios": [
+      "PlayStation 2: el procesador trabaja menos, sobre todo en Los Simpson: Hit & Run y Gran Turismo 4.",
+      "PlayStation 2: el sonido y las texturas también cuestan menos.",
+      "GameCube: el código del juego va algo más rápido. En F-Zero GX, para que el iPhone se caliente menos."
+    ]
+  },
+  {
     "version": "0.131.0",
     "fecha": "24/12/2026",
     "cambios": [

@@ -2086,6 +2086,7 @@
 				c.Lee(L_CUENTA);
 				c.I(0);
 				c.O(W_LT_S);
+				c.CasiNunca();
 				c.O(W_SI, 0x40);
 				etiquetas.push_back({'I', k});
 				c.I(x.k.pc | 3);
@@ -2180,6 +2181,7 @@
 				ctes.Pon(L_CTES + static_cast<u32>(i));
 			}
 			f.Mete(ctes);
+			Pistas(m, {{&c, static_cast<u32>(f.b.size())}}, 1);
 			f.Mete(c);
 			s.b.clear();
 			s.U(1);

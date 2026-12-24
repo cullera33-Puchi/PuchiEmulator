@@ -100,9 +100,15 @@ namespace PuchiEe
 
 	extern CMIPS* g_ctx;
 	extern u8* g_ram;
+	//Los caminos que nadie había pisado al traducir y luego sí (v0.132.0): una marca por bloque, por su dirección. Si dos
+	//comparten sitio no pasa nada, solo sirve para colocar el código
+	extern u8 g_pisado[0x10000];
+	inline u32 SitioPisado(u32 ini) { return (ini >> 2 ^ ini >> 18) & 0xFFFF; }
+	inline bool Pisado(const Bloque& b) { return b.usos || b.calor || g_pisado[SitioPisado(b.ini)]; }
 	extern s8 g_ramLibre[0x10000];	//por trozos de 64 KB: -1, RAM sin código, tampoco en los de los lados
 	extern const u8* g_bios;
 	constexpr u32 TAM_RAM = 32 << 20;
+	constexpr u32 TAM_MEMORIA = 64 << 20;	//lo que reserva Play! y tiene en sus tablas: los últimos 64 KB de la consola también tienen algo detrás (v0.132.0)
 	//La BIOS imitada de Play! (0x1FC00000): atiende las interrupciones. Aquí va detrás de la RAM (v0.110.0)
 	constexpr u32 DIR_BIOS = 0x1FC00000, TAM_BIOS = 0x4000, TAM_CODIGO = TAM_RAM + TAM_BIOS;
 	//Dónde está el código de una dirección del programa, contando la BIOS; TAM_CODIGO si no es de ninguna de las dos

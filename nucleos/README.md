@@ -550,6 +550,15 @@ El medio punto (v0.131.0). La GS mira cada punto en su esquina y WebGL en su cen
 
 Presión de los botones (v0.131.0, `ps2_presion`): Play! mandaba 0xFF en cualquier botón pulsado. ✕ y □ pueden llevar otra, que sale en la respuesta de 21 bytes del mando (`Iop_Sio2.cpp`).
 
+### Pistas para el motor de Safari, memoria, sonido y subidas (v0.132.0)
+
+- Pistas de los saltos. El compilador final de Safari lee la sección `metadata.code.branch_hint` de cada módulo: lo que cuelga de un `if` o un `br_if` marcado como raro va aparte, y los registros se reparten pensando en lo demás. El código traducido está lleno de caminos que casi nunca se toman (la memoria que no es RAM, el final de una porción, una dirección de vuelta que no es la esperada), y sin las pistas el motor los trataba como los otros. Las ponen los traductores del EE (`Codigo::CasiNunca`, `CasiSiempre` y `Pistas` en `EeEmisor.h`), de la VU1 (`VuGenera.inc`) y de la GameCube (`raro()` y `normal()` en `wasm.js`). La norma numera las funciones contando las importadas; Safari, sin contarlas: si hay menos funciones que importadas van con los dos números y, si no, con el de Safari. La posición de cada pista es desde el principio del cuerpo, con las variables locales delante. `ps2_ajuste(54, 0)` las quita. En los núcleos compilados con Emscripten no ganan nada (medido con pistas sacadas de un perfil).
+- Bloques que nadie ha pisado: el destino de un salto que no se ha ejecutado nunca también lleva pista. Si se llega a él, deja una marca (`g_pisado`) y en la siguiente traducción ya no la lleva.
+- Los últimos 64 KB de la RAM contaban como memoria con código, porque Play! reserva 64 MB y la cuenta se hacía con 32. Es donde Los Simpson: Hit & Run tiene la pila: cada escritura daba un rodeo.
+- Una escritura que solo ha tocado la memoria rápida de la consola (scratchpad) va directa, sin preguntar antes por la RAM.
+- Sonido: las 48 voces del chip se mezclan con SIMD (`Iop_SpuBase.cpp`). Sin reverberación, lo que sale es idéntico; con ella, como mucho 2 niveles de 65.536.
+- Subidas a la memoria de la GS por columnas de 64 bytes y paletas de 32 bits de una vez (`PuchiTexeles.h`). Los comprueba `texeles.cjs`.
+
 Filas de las imágenes (v0.121.0): Play! crea cada framebuffer y cada búfer de profundidad con 1.024 filas. La tarjeta gráfica
 del iPhone los guarda y los vuelve a leer enteros en cada pasada de dibujo, así que ahora tienen 128, 256, 512 o 1.024
 (`PuchiFilas`), según el recorte del juego, lo que enseña y lo que lee, la imagen y su profundidad las mismas. `m_height`

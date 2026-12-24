@@ -1,5 +1,6 @@
 /* PuchiEmulator: bucle del procesador principal de la PlayStation 2 con el traductor propio. Busca lo que toca
  * ejecutar en la dirección actual: una región traducida, un bloque en el intérprete o un bloque de los que hace Play!. */
+#include "EeEmisor.h"
 #include "EeTraductor.h"
 #include "COP_SCU.h"
 #include <algorithm>
@@ -36,12 +37,13 @@ namespace PuchiEe
 	//---- RAM sin código, en trozos de 64 KB: -1 si ni ese ni los de los lados tienen páginas protegidas (v0.116.0) ----
 
 	s8 g_ramLibre[0x10000];
+	u8 g_pisado[0x10000];
 	static u32 g_protegidas = 0;	//veces que un trozo ha dejado de estar libre
 	static bool g_libreLista = false;
 
 	static void MiraLibre(u32 b)
 	{
-		if(b == 0 || b >= TAM_RAM / 0x10000 - 1) return;
+		if(b == 0 || b >= TAM_MEMORIA / 0x10000 - 1) return;
 		s8 libre = -1;
 		for(u32 p = (b - 1) * 16; p < (b + 2) * 16; p++)
 			if(!g_ctx->m_pageLookupWrite[p]) { libre = 0; break; }
@@ -65,6 +67,7 @@ namespace PuchiEe
 		case 23: g_opciones.regiones = valor != 0; break;
 		case 24: g_opciones.maxInstrucciones = static_cast<u32>(valor); break;
 		case 42: g_opciones.bases = valor != 0; break;
+		case 54: g_pistas = valor != 0; break;
 		case 43: g_opciones.porciones = valor != 0; break;
 		case 44: g_opciones.hondo = static_cast<u32>(valor); break;
 		case 39: g_opciones.enLinea = static_cast<u32>(valor); break;
@@ -331,7 +334,7 @@ namespace PuchiEe
 		if(!g_libreLista)
 		{
 			g_libreLista = true;
-			PaginasCambian(0, TAM_RAM);
+			PaginasCambian(0, TAM_MEMORIA);
 		}
 		std::vector<Ins> v;
 		s16 salto = -1;
@@ -614,6 +617,7 @@ namespace PuchiEe
 			if(std::find(s->destinos.begin(), s->destinos.end(), b.destinos[k]) == s->destinos.end()) s->destinos.push_back(b.destinos[k]);
 		u8 calor = 0;
 		for(u32 u = b.usos; u; u >>= 1) calor++;
+		if(g_pisado[SitioPisado(b.ini)]) calor = std::max<u8>(calor, 1);
 		s->calor = std::max(s->calor, calor);
 	}
 	static void Recuerda(Bloque& b)

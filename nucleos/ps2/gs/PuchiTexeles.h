@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <type_traits>
 #ifdef __wasm_simd128__
 #include <wasm_simd128.h>
 #endif
@@ -100,6 +101,118 @@ namespace PuchiTexeles
 	}
 
 #ifdef __wasm_simd128__
+	//De columna en columna (v0.132.0). La memoria va en columnas de 64 bytes: dos filas de 8 píxeles de 32 bits o de 16
+	//de 16, o cuatro filas de 16 de 8 bits o de 32 de 4. Con las filas enteras y en su sitio, cada columna se hace de una
+	//vez, sin leerla antes para cambiarle solo unos bits. Lo que no encaja (bordes, filas partidas entre dos paquetes) va
+	//por `suelta`, de fila en fila. `banda` hace FILAS filas de toda la anchura
+	template <typename Storage, uint32 ANCHO, uint32 FILAS, typename Columna, typename Suelta>
+	uint64 PorColumnas(Subida& s, const uint8*& src, uint32 pixeles, uint32 bits, Columna&& columna, Suelta&& suelta)
+	{
+		const Pagina<Storage> pagina;
+		const uint32 hechos = s.ry * s.anchoZona + s.rx, todos = s.altoZona * s.anchoZona;
+		pixeles = std::min(pixeles, todos > hechos ? todos - hechos : 0);
+		const uint32 w = s.anchoZona, bytes = w * bits / 8;
+		const bool encaja = !(s.x0 % ANCHO) && w && !(w % ANCHO) && (s.x0 + w <= 2048);
+		constexpr uint32 medios = std::is_same_v<Storage, CGsPixelFormats::STORAGEPSMT4> ? 1 : 0;
+		v128_t cambio = wasm_i32x4_const_splat(0);
+		while(pixeles)
+		{
+			const uint32 y = (s.ry + s.y0) % 2048;
+			if(!encaja || s.rx || (y % FILAS) || (pixeles < w * FILAS))
+			{
+				const uint32 n = encaja ? std::min(pixeles, w - s.rx) : pixeles;
+				suelta(n);
+				pixeles -= n;
+				continue;
+			}
+			const uint32* fila = pagina.Fila(y);
+			const bool impar = (y / FILAS) & 1;
+			for(uint32 k = 0; k < w;)
+			{
+				const uint32 x = s.x0 + k, px = x % Storage::PAGEWIDTH, n = std::min(Storage::PAGEWIDTH - px, w - k);
+				const uint32 base = DirPagina<Storage>(s.puntero, s.ancho, x, y);
+				for(uint32 i = 0; i < n; i += ANCHO)
+				{
+					uint8* d = s.ram + ((base + ((fila[px + i] >> medios) & ~63u)) & MASCARA_RAM);
+					v128_t v[4];
+					columna(src + (k + i) * bits / 8, bytes, impar, v);
+					for(uint32 q = 0; q < 4; q++)
+					{
+						cambio = wasm_v128_or(cambio, wasm_v128_xor(wasm_v128_load(d + q * 16), v[q]));
+						wasm_v128_store(d + q * 16, v[q]);
+					}
+				}
+				k += n;
+			}
+			src += bytes * FILAS;
+			s.ry += FILAS;
+			pixeles -= w * FILAS;
+		}
+		return wasm_v128_any_true(cambio);
+	}
+
+	inline v128_t Bajos(v128_t a, v128_t b) { return wasm_i64x2_shuffle(a, b, 0, 2); }
+	inline v128_t Altos(v128_t a, v128_t b) { return wasm_i64x2_shuffle(a, b, 1, 3); }
+
+	inline void Columna32(const uint8* f, uint32 paso, bool, v128_t* v)
+	{
+		const v128_t a0 = wasm_v128_load(f), a1 = wasm_v128_load(f + 16), b0 = wasm_v128_load(f + paso), b1 = wasm_v128_load(f + paso + 16);
+		v[0] = Bajos(a0, b0);
+		v[1] = Altos(a0, b0);
+		v[2] = Bajos(a1, b1);
+		v[3] = Altos(a1, b1);
+	}
+
+	inline void Columna16(const uint8* f, uint32 paso, bool, v128_t* v)
+	{
+		const v128_t a0 = wasm_v128_load(f), a1 = wasm_v128_load(f + 16), b0 = wasm_v128_load(f + paso), b1 = wasm_v128_load(f + paso + 16);
+		const v128_t t0 = wasm_i16x8_shuffle(a0, a1, 0, 8, 1, 9, 2, 10, 3, 11), t1 = wasm_i16x8_shuffle(a0, a1, 4, 12, 5, 13, 6, 14, 7, 15);
+		const v128_t u0 = wasm_i16x8_shuffle(b0, b1, 0, 8, 1, 9, 2, 10, 3, 11), u1 = wasm_i16x8_shuffle(b0, b1, 4, 12, 5, 13, 6, 14, 7, 15);
+		v[0] = Bajos(t0, u0);
+		v[1] = Altos(t0, u0);
+		v[2] = Bajos(t1, u1);
+		v[3] = Altos(t1, u1);
+	}
+
+	//En 8 y 4 bits, las filas 0 y 2 comparten palabras, y la 1 y la 3 también; en las columnas impares, las dos mitades
+	//van cambiadas
+	inline void Columna8(const uint8* f, uint32 paso, bool impar, v128_t* v)
+	{
+		const v128_t r0 = wasm_v128_load(f), r1 = wasm_v128_load(f + paso), r2 = wasm_v128_load(f + paso * 2), r3 = wasm_v128_load(f + paso * 3);
+		auto uno = [](v128_t a, v128_t c) { return wasm_i8x16_shuffle(a, c, 0, 20, 8, 28, 1, 21, 9, 29, 2, 22, 10, 30, 3, 23, 11, 31); };
+		auto otro = [](v128_t a, v128_t c) { return wasm_i8x16_shuffle(a, c, 4, 16, 12, 24, 5, 17, 13, 25, 6, 18, 14, 26, 7, 19, 15, 27); };
+		const v128_t p = uno(r0, r2), q = uno(r1, r3), t = otro(r0, r2), u = otro(r1, r3);
+		const uint32 m = impar ? 2 : 0;
+		v[m] = Bajos(p, q);
+		v[m + 1] = Altos(p, q);
+		v[m ^ 2] = Bajos(t, u);
+		v[(m ^ 2) + 1] = Altos(t, u);
+	}
+
+	inline void Columna4(const uint8* f, uint32 paso, bool impar, v128_t* v)
+	{
+		//Los píxeles 0, 8, 16 y 24 juntos en una palabra, y con ellos los 1, 9, 17 y 25
+		auto lee = [&](uint32 y) {
+			const v128_t r = wasm_v128_load(f + paso * y);
+			return wasm_i8x16_shuffle(r, r, 0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15);
+		};
+		const v128_t m = wasm_i8x16_const_splat(0x0F);
+		v128_t r[4];
+		auto junta = [&](v128_t a, v128_t c, uint32 k) {
+			if(impar) a = wasm_i64x2_shuffle(a, a, 1, 0);
+			else c = wasm_i64x2_shuffle(c, c, 1, 0);
+			const v128_t pares = wasm_v128_bitselect(a, wasm_i16x8_shl(c, 4), m), impares = wasm_v128_bitselect(wasm_u16x8_shr(a, 4), c, m);
+			r[k] = wasm_i32x4_shuffle(pares, impares, 0, 4, 1, 5);
+			r[k + 2] = wasm_i32x4_shuffle(pares, impares, 2, 6, 3, 7);
+		};
+		junta(lee(0), lee(2), 0);
+		junta(lee(1), lee(3), 1);
+		v[0] = Bajos(r[0], r[1]);
+		v[1] = Altos(r[0], r[1]);
+		v[2] = Bajos(r[2], r[3]);
+		v[3] = Altos(r[2], r[3]);
+	}
+
 	//Ocho bytes que van cada uno a su sitio de una columna: solo los bits de la máscara
 	inline uint64 Mezcla(uint8* d, uint64 v, uint64 mascara)
 	{
@@ -112,12 +225,12 @@ namespace PuchiTexeles
 	}
 #endif
 
-	inline bool Sube4(Subida& s, const uint8* src, uint32 bytes)
+	inline bool Sube4Filas(Subida& s, const uint8* src, uint32 pixeles)
 	{
 		typedef CGsPixelFormats::STORAGEPSMT4 T4;
 		uint64 cambio = 0;
 		uint32 i = 0; //en píxeles
-		PorFilas<T4>(s, bytes * 2, [&](uint32 base, const uint32* fila, uint32 px, uint32, uint32 n) {
+		PorFilas<T4>(s, pixeles, [&](uint32 base, const uint32* fila, uint32 px, uint32, uint32 n) {
 			uint32 k = 0;
 			auto uno = [&]() {
 				const uint8 v = (src[i >> 1] >> ((i & 1) * 4)) & 0x0F;
@@ -154,7 +267,22 @@ namespace PuchiTexeles
 		return cambio != 0;
 	}
 
-	inline bool Sube8(Subida& s, const uint8* src, uint32 bytes)
+	inline bool Sube4(Subida& s, const uint8* src, uint32 bytes)
+	{
+#ifdef __wasm_simd128__
+		uint64 cambio = 0;
+		//Una fila puede acabar en medio byte, pero solo si mide un número impar de píxeles, y esas no van por columnas
+		const uint64 columnas = PorColumnas<CGsPixelFormats::STORAGEPSMT4, 32, 4>(s, src, bytes * 2, 4, Columna4, [&](uint32 n) {
+			cambio |= Sube4Filas(s, src, n);
+			src += n / 2;
+		});
+		return (cambio | columnas) != 0;
+#else
+		return Sube4Filas(s, src, bytes * 2);
+#endif
+	}
+
+	inline bool Sube8Filas(Subida& s, const uint8* src, uint32 bytes)
 	{
 		typedef CGsPixelFormats::STORAGEPSMT8 T8;
 		uint64 cambio = 0;
@@ -189,9 +317,23 @@ namespace PuchiTexeles
 		return cambio != 0;
 	}
 
+	inline bool Sube8(Subida& s, const uint8* src, uint32 bytes)
+	{
+#ifdef __wasm_simd128__
+		uint64 cambio = 0;
+		const uint64 columnas = PorColumnas<CGsPixelFormats::STORAGEPSMT8, 16, 4>(s, src, bytes, 8, Columna8, [&](uint32 n) {
+			cambio |= Sube8Filas(s, src, n);
+			src += n;
+		});
+		return (cambio | columnas) != 0;
+#else
+		return Sube8Filas(s, src, bytes);
+#endif
+	}
+
 	//16 y 32 bits
 	template <typename Storage>
-	bool SubeEnteros(Subida& s, const void* datos, uint32 bytes)
+	bool SubeEnterosFilas(Subida& s, const void* datos, uint32 bytes)
 	{
 		typedef typename Storage::Unit Unidad;
 		auto src = static_cast<const uint8*>(datos);
@@ -228,6 +370,23 @@ namespace PuchiTexeles
 		return cambio != 0;
 	}
 
+	template <typename Storage>
+	bool SubeEnteros(Subida& s, const void* datos, uint32 bytes)
+	{
+#ifdef __wasm_simd128__
+		constexpr uint32 POR = sizeof(typename Storage::Unit);
+		auto src = static_cast<const uint8*>(datos);
+		uint64 cambio = 0;
+		const uint64 columnas = PorColumnas<Storage, 32 / POR, 2>(s, src, bytes / POR, POR * 8, POR == 4 ? Columna32 : Columna16, [&](uint32 n) {
+			cambio |= SubeEnterosFilas<Storage>(s, src, n * POR);
+			src += n * POR;
+		});
+		return (cambio | columnas) != 0;
+#else
+		return SubeEnterosFilas<Storage>(s, datos, bytes);
+#endif
+	}
+
 	//24 bits, y los formatos que ocupan el byte de arriba de cada píxel de 32: solo cambian sus bits
 	template <typename Storage, uint32 MASCARA, typename Lee>
 	void SubeParte(Subida& s, uint32 pixeles, Lee&& lee)
@@ -243,6 +402,27 @@ namespace PuchiTexeles
 			}
 		});
 	}
+
+#ifdef __wasm_simd128__
+	//Una columna de una paleta de 32 bits (CSM1): 16 colores seguidos, con su mitad de abajo en `clut` y la de arriba 256
+	//más allá. Dice si cambia algo (v0.132.0)
+	inline v128_t Paleta32(const uint8* d, uint16* clut)
+	{
+		const v128_t v0 = wasm_v128_load(d), v1 = wasm_v128_load(d + 16), v2 = wasm_v128_load(d + 32), v3 = wasm_v128_load(d + 48);
+		const v128_t a0 = Bajos(v0, v1), a1 = Bajos(v2, v3), b0 = Altos(v0, v1), b1 = Altos(v2, v3);
+		const v128_t nuevos[4] = {
+		    wasm_i16x8_shuffle(a0, a1, 0, 2, 4, 6, 8, 10, 12, 14), wasm_i16x8_shuffle(b0, b1, 0, 2, 4, 6, 8, 10, 12, 14),
+		    wasm_i16x8_shuffle(a0, a1, 1, 3, 5, 7, 9, 11, 13, 15), wasm_i16x8_shuffle(b0, b1, 1, 3, 5, 7, 9, 11, 13, 15)};
+		v128_t cambio = wasm_i32x4_const_splat(0);
+		for(uint32 k = 0; k < 4; k++)
+		{
+			uint16* c = clut + (k & 1) * 8 + (k >> 1) * 0x100;
+			cambio = wasm_v128_or(cambio, wasm_v128_xor(wasm_v128_load(c), nuevos[k]));
+			wasm_v128_store(c, nuevos[k]);
+		}
+		return cambio;
+	}
+#endif
 
 	//Una zona de 16 o 32 bits de la memoria de la GS, a un búfer (para las texturas)
 	template <typename Storage>

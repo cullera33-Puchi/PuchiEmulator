@@ -221,6 +221,12 @@ enum OpV : u32 {
 struct Codigo {
     std::vector<u8> b;
 
+    /// Los saltos que casi nunca se toman (o casi siempre), para el motor (v0.132.0): dónde está cada `if` o `br_if` y
+    /// hacia dónde va. Safari pone aparte el código de lo que casi nunca pasa y deja los registros para lo demás.
+    std::vector<std::pair<u32, u8>> pistas;
+    void CasiNunca() { pistas.emplace_back(static_cast<u32>(b.size()), u8(0)); }
+    void CasiSiempre() { pistas.emplace_back(static_cast<u32>(b.size()), u8(1)); }
+
     void O(u8 o) { b.push_back(o); }
 
     void U(u32 v) {
@@ -352,5 +358,31 @@ struct Codigo {
             b.push_back(static_cast<u8>(s[i]));
     }
 };
+
+/// Con o sin pistas para el motor (v0.132.0, `ps2_ajuste` 54)
+inline bool g_pistas = true;
+
+/// La sección con las pistas de cada función, que va antes que el código. `f`: sus pistas y lo que va delante de su cuerpo
+/// (las variables). Safari las busca por el número de la función sin contar las importadas, y la norma lo hace contándolas:
+/// van con los dos números, que no coinciden mientras haya menos funciones que importadas.
+inline void Pistas(Codigo& m, const std::vector<std::pair<const Codigo*, u32>>& f, u32 importadas) {
+    if (!g_pistas)
+        return;
+    Codigo s;
+    s.Nombre("metadata.code.branch_hint");
+    const u32 n = static_cast<u32>(f.size()), veces = n <= importadas ? 2 : 1;
+    s.U(n * veces);
+    for (u32 v = 0; v < veces; v++)
+        for (u32 i = 0; i < n; i++) {
+            s.U(v * importadas + i);
+            s.U(static_cast<u32>(f[i].first->pistas.size()));
+            for (auto& [donde, valor] : f[i].first->pistas) {
+                s.U(f[i].second + donde);
+                s.U(1);
+                s.O(valor);
+            }
+        }
+    m.Seccion(0, s);
+}
 
 }

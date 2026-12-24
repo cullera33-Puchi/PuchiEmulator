@@ -10190,7 +10190,7 @@ index 01a1217..47361a7 100644
  	              [](PalettePtr& palette) { palette->Free(); });
  }
 diff --git a/Source/gs/GSHandler.cpp b/Source/gs/GSHandler.cpp
-index 57e58ba..850c265 100644
+index 57e58ba..6a63a58 100644
 --- a/Source/gs/GSHandler.cpp
 +++ b/Source/gs/GSHandler.cpp
 @@ -9,6 +9,7 @@
@@ -10543,7 +10543,51 @@ index 57e58ba..850c265 100644
  			layer.useConstantAlpha = (pmode.mmod != 0);
  			layer.constantAlpha = pmode.alp;
  		}
-@@ -2171,6 +2322,29 @@ void CGSHandler::WriteToDelayedRegister(uint32 address, uint32 value, DELAYED_RE
+@@ -1595,6 +1746,10 @@ void CGSHandler::ReadCLUT4(const TEX0& tex0)
+ 		{
+ 			assert(tex0.nCSA < 16);
+ 
++#ifdef __wasm_simd128__
++			//PuchiEmulator (v0.132.0): los 16 colores son una columna entera (PuchiTexeles.h)
++			changed = wasm_v128_any_true(PuchiTexeles::Paleta32(m_pRAM + (tex0.GetCLUTPtr() & (RAMSIZE - 1)), m_pCLUT + (tex0.nCSA & 0x0F) * 16));
++#else
+ 			CGsPixelFormats::CPixelIndexorPSMCT32 Indexor(m_pRAM, tex0.GetCLUTPtr(), 1);
+ 			uint32 clutOffset = (tex0.nCSA & 0x0F) * 16;
+ 			uint16* pDst = m_pCLUT + clutOffset;
+@@ -1619,6 +1774,7 @@ void CGSHandler::ReadCLUT4(const TEX0& tex0)
+ 					pDst++;
+ 				}
+ 			}
++#endif
+ 		}
+ 		else if(tex0.nCPSM == PSMCT16)
+ 		{
+@@ -1675,6 +1831,16 @@ void CGSHandler::ReadCLUT8(const TEX0& tex0)
+ 	{
+ 		if(tex0.nCPSM == PSMCT32 || tex0.nCPSM == PSMCT24)
+ 		{
++#ifdef __wasm_simd128__
++			//Los 256 son cuatro bloques seguidos: cada columna, 16 colores seguidos de la paleta (CSM1)
++			v128_t cambio = wasm_i32x4_const_splat(0);
++			for(uint32 k = 0; k < 16; k++)
++			{
++				const uint8* d = m_pRAM + ((tex0.GetCLUTPtr() + k * 64) & (RAMSIZE - 1));
++				cambio = wasm_v128_or(cambio, PuchiTexeles::Paleta32(d, m_pCLUT + (((k >> 2) & 1) << 4) + ((k & 3) << 5) + ((k >> 3) << 7)));
++			}
++			changed = wasm_v128_any_true(cambio);
++#else
+ 			CGsPixelFormats::CPixelIndexorPSMCT32 Indexor(m_pRAM, tex0.GetCLUTPtr(), 1);
+ 
+ 			for(unsigned int j = 0; j < 16; j++)
+@@ -1699,6 +1865,7 @@ void CGSHandler::ReadCLUT8(const TEX0& tex0)
+ 					m_pCLUT[index + 0x100] = colorHi;
+ 				}
+ 			}
++#endif
+ 		}
+ 		else if(tex0.nCPSM == PSMCT16)
+ 		{
+@@ -2171,6 +2338,29 @@ void CGSHandler::WriteToDelayedRegister(uint32 address, uint32 value, DELAYED_RE
  	}
  }
  
@@ -10573,7 +10617,7 @@ index 57e58ba..850c265 100644
  void CGSHandler::ThreadProc()
  {
  	while(!m_threadDone)
-@@ -2183,6 +2357,12 @@ void CGSHandler::ThreadProc()
+@@ -2183,6 +2373,12 @@ void CGSHandler::ThreadProc()
  	}
  }
  
@@ -10586,7 +10630,7 @@ index 57e58ba..850c265 100644
  void CGSHandler::SendGSCall(const CMailBox::FunctionType& function, bool waitForCompletion, bool forceWaitForCompletion)
  {
  	if(!m_gsThreaded)
-@@ -2190,12 +2370,41 @@ void CGSHandler::SendGSCall(const CMailBox::FunctionType& function, bool waitFor
+@@ -2190,12 +2386,41 @@ void CGSHandler::SendGSCall(const CMailBox::FunctionType& function, bool waitFor
  		waitForCompletion = false;
  	}
  	waitForCompletion |= forceWaitForCompletion;
@@ -11012,39 +11056,356 @@ index 617a4b5..77ddf1c 100644
  			m_spuBase.m_extInputVolL = value;
  			break;
 diff --git a/Source/iop/Iop_SpuBase.cpp b/Source/iop/Iop_SpuBase.cpp
-index 231400b..31ce6b1 100644
+index 231400b..9a69c1d 100644
 --- a/Source/iop/Iop_SpuBase.cpp
 +++ b/Source/iop/Iop_SpuBase.cpp
-@@ -9,6 +9,7 @@
+@@ -9,6 +9,10 @@
  #include "../states/RegisterStateUtils.h"
  #include "../states/RegisterStateFile.h"
  #include "Iop_SpuBase.h"
 +#include "Iop_SpuGauss.h"
++#ifdef __EMSCRIPTEN__
++#include <wasm_simd128.h>
++#endif
  
  using namespace Iop;
  
-@@ -1007,7 +1008,115 @@ void CSpuBase::UpdateAdsr(CHANNEL& channel)
+@@ -714,6 +718,297 @@ void CSpuBase::MixSamples(int32 inputSample, int32 volumeLevel, int16* output)
+ 	*output = static_cast<int16>(resultSample);
+ }
+ 
++#ifdef __EMSCRIPTEN__
++//PuchiEmulator (v0.132.0): Play! hacía, en cada muestra, las 24 voces una detrás de otra, con sus comprobaciones y sus
++//divisiones, y se le iba casi una décima parte del procesador en Gran Turismo 4. Aquí cada voz hace todas las muestras
++//de la entrega de una vez (45), con SIMD: la suma, que se recorta en cada voz, va en el mismo orden y da lo mismo
++static constexpr unsigned int PUCHI_MUESTRAS = 64;
++
++struct CSpuBase::PUCHI_MEZCLA
++{
++	//Izquierda, derecha y lo que va a la reverberación
++	alignas(16) int32 suma[4][PUCHI_MUESTRAS + 4];
++};
++
++//Los cuatro pesos de cada posición entre dos muestras, juntos
++struct PUCHI_PESOS
++{
++	alignas(8) int16 p[256][4];
++	PUCHI_PESOS()
++	{
++		for(int i = 0; i < 256; i++)
++		{
++			p[i][0] = g_puchiGauss[0x0FF - i];
++			p[i][1] = g_puchiGauss[0x1FF - i];
++			p[i][2] = g_puchiGauss[0x100 + i];
++			p[i][3] = g_puchiGauss[i];
++		}
++	}
++};
++
++//x / 0x7FFF, hacia cero
++static inline v128_t PuchiEntre7FFF(v128_t x)
++{
++	const v128_t signo = wasm_i32x4_shr(x, 31);
++	const v128_t a = wasm_i32x4_abs(x);
++	const v128_t q = wasm_u32x4_shr(wasm_i32x4_add(wasm_i32x4_add(a, wasm_u32x4_shr(a, 15)), wasm_i32x4_add(wasm_u32x4_shr(a, 30), wasm_i32x4_const_splat(1))), 15);
++	return wasm_i32x4_sub(wasm_v128_xor(q, signo), signo);
++}
++
++//La envolvente de `n` muestras: lo mismo que UpdateAdsr en cada una
++void CSpuBase::PuchiEnvolvente(CHANNEL& channel, int32* nivel, unsigned int n)
++{
++	int32 l = channel.adsrVolume;
++	unsigned int k = 0;
++	auto pon = [&]() { nivel[k++] = static_cast<int32>(static_cast<uint32>(l) >> 16); };
++	while(k < n)
++	{
++		if(channel.status == SUSTAIN)
++		{
++			//Lo que cambia según por dónde va: en lineal, siempre lo mismo
++			const uint32 ritmo = channel.adsrRate.sustainRate ^ 0x7F;
++			const bool baja = channel.adsrRate.sustainDirection != 0;
++			int32 d[8];
++			for(uint32 i = 0; i < 8; i++)
++			{
++				static const uint32 logaritmo[8] = {0, 4, 6, 8, 9, 10, 11, 12};
++				if(channel.adsrRate.sustainMode == 0) d[i] = baja ? 0 - GetAdsrDelta(ritmo - 0x0F) : GetAdsrDelta(ritmo - 0x10);
++				else d[i] = baja ? 0 - GetAdsrDelta(ritmo - 0x1B + logaritmo[i]) : GetAdsrDelta(ritmo - (i < 6 ? 0x10 : 0x18));
++			}
++			const int32 tope = baja ? 0 : static_cast<int32>(MAX_ADSR_VOLUME);
++			while(k < n)
++			{
++				l = static_cast<int32>(static_cast<uint32>(l) + static_cast<uint32>(d[(static_cast<uint32>(l) >> 28) & 7]));
++				if(l < 0) l = tope;
++				pon();
++			}
++		}
++		else if(channel.status == STOPPED)
++		{
++			while(k < n) pon();
++		}
++		else
++		{
++			channel.adsrVolume = static_cast<uint32>(l);
++			UpdateAdsr(channel);
++			l = channel.adsrVolume;
++			pon();
++		}
++	}
++	channel.adsrVolume = static_cast<uint32>(l);
++}
++
++void CSpuBase::PuchiVoz(unsigned int numero, unsigned int n, PUCHI_MEZCLA& mezcla, bool eco)
++{
++	static const PUCHI_PESOS pesos;
++	auto& channel(m_channel[numero]);
++	auto& reader(m_reader[numero]);
++	bool mira = true;
++	if(channel.status == KEY_ON)
++	{
++		reader.SetParamsRead(channel.address, channel.repeat);
++		reader.ClearEndFlag();
++		channel.status = ATTACK;
++		channel.adsrVolume = 0;
++		mira = false;
++	}
++	//Una voz parada sigue avanzando por la memoria, como en la consola, pero no se oye hasta que el juego la vuelve a
++	//empezar, y entonces lo descomprimido ya no vale: solo hace falta mirar por dónde va
++	const bool callada = (channel.status == STOPPED) && (channel.adsrVolume < 0x10000);
++
++	alignas(16) int32 volumen[2][PUCHI_MUESTRAS + 4];
++	const bool cambian = channel.volumeLeft.mode.mode || channel.volumeRight.mode.mode;
++	if(cambian)
++	{
++		for(unsigned int k = 0; k < n; k++)
++		{
++			channel.volumeLeftAbs = ComputeChannelVolume(channel.volumeLeft, channel.volumeLeftAbs);
++			channel.volumeRightAbs = ComputeChannelVolume(channel.volumeRight, channel.volumeRightAbs);
++			volumen[0][k] = channel.volumeLeftAbs >> 16;
++			volumen[1][k] = channel.volumeRightAbs >> 16;
++		}
++	}
++	else
++	{
++		channel.volumeLeftAbs = ComputeChannelVolume(channel.volumeLeft, channel.volumeLeftAbs);
++		channel.volumeRightAbs = ComputeChannelVolume(channel.volumeRight, channel.volumeRightAbs);
++	}
++	const int32 fijo[2] = {channel.volumeLeftAbs >> 16, channel.volumeRightAbs >> 16};
++	const bool suena = !callada && (cambian || fijo[0] || fijo[1]);
++
++	alignas(16) int32 muestras[PUCHI_MUESTRAS + 4], nivel[PUCHI_MUESTRAS + 4];
++	constexpr uint32 fin = CSampleReader::BUFFER_SAMPLES * PITCH_BASE;
++	for(unsigned int t = 0; t < n;)
++	{
++		if(mira)
++		{
++			if(reader.IsDone())
++			{
++				channel.status = STOPPED;
++				channel.adsrVolume = 0;
++				reader.ClearIsDone();
++			}
++			if(reader.DidChangeRepeat() && !channel.repeatSet)
++			{
++				channel.repeat = reader.GetRepeat();
++				reader.ClearDidChangeRepeat();
++			}
++			//Update repeat in case it has been changed externally (needed for FFX)
++			reader.SetRepeat(channel.repeat);
++		}
++		//Hasta la muestra tras la que hay que leer otro trozo de la memoria, contándola
++		const uint32 pos = reader.m_srcSampleIdx, paso = reader.m_sampleStep;
++		uint32 m = mira ? n - t : 1; //la primera de una voz nueva va sola: en la siguiente ya se mira si se ha acabado
++		bool avanza = pos >= fin;
++		if(avanza) m = 1;
++		else if(static_cast<uint64>(paso) * (m - 1) >= fin - pos)
++		{
++			avanza = true;
++			m = (fin - pos + paso - 1) / paso + 1;
++		}
++		if(!callada) PuchiEnvolvente(channel, nivel + t, m);
++		if(suena)
++		{
++			//La interpolación de 4 muestras de la consola (v0.62.1), con la anterior al principio del búfer delante
++			alignas(16) int16 b[CSampleReader::BUFFER_SAMPLES * 2 + 8];
++			b[0] = reader.m_puchiAnterior;
++			memcpy(b + 1, reader.m_buffer, sizeof(reader.m_buffer));
++			uint32 p = pos;
++			auto una = [&]() {
++				const uint32 i = std::min<uint32>(p / PITCH_BASE, CSampleReader::BUFFER_SAMPLES * 2 - 3);
++				const v128_t r = wasm_i32x4_shr(wasm_i32x4_extmul_low_i16x8(wasm_v128_load64_zero(pesos.p[(p >> 4) & 0xFF]), wasm_v128_load64_zero(b + i)), 15);
++				p += paso;
++				return r;
++			};
++			for(uint32 k = 0; k < m; k += 4)
++			{
++				const v128_t m0 = una(), m1 = una(), m2 = una(), m3 = una();
++				const v128_t s01 = wasm_i32x4_add(wasm_i32x4_shuffle(m0, m1, 0, 2, 4, 6), wasm_i32x4_shuffle(m0, m1, 1, 3, 5, 7));
++				const v128_t s23 = wasm_i32x4_add(wasm_i32x4_shuffle(m2, m3, 0, 2, 4, 6), wasm_i32x4_shuffle(m2, m3, 1, 3, 5, 7));
++				wasm_v128_store(muestras + t + k, wasm_i32x4_add(wasm_i32x4_shuffle(s01, s23, 0, 2, 4, 6), wasm_i32x4_shuffle(s01, s23, 1, 3, 5, 7)));
++			}
++		}
++		reader.m_srcSampleIdx = pos + paso * m;
++		if(avanza)
++		{
++			reader.m_srcSampleIdx -= fin;
++			reader.AdvanceBuffer(!callada);
++		}
++		mira = true;
++		t += m;
++	}
++	channel.current = reader.GetCurrent();
++	if(!suena) return;
++
++	const v128_t menor = wasm_i32x4_const_splat(SHRT_MIN), mayor = wasm_i32x4_const_splat(SHRT_MAX);
++	auto suma = [&](int32* d, v128_t v) {
++		wasm_v128_store(d, wasm_i32x4_min(wasm_i32x4_max(wasm_i32x4_add(wasm_v128_load(d), v), menor), mayor));
++	};
++	for(unsigned int k = 0; k < n; k += 4)
++	{
++		const v128_t entrada = PuchiEntre7FFF(wasm_i32x4_mul(wasm_v128_load(muestras + k), wasm_v128_load(nivel + k)));
++		for(unsigned int lado = 0; lado < 2; lado++)
++		{
++			const v128_t v = PuchiEntre7FFF(wasm_i32x4_mul(entrada, cambian ? wasm_v128_load(volumen[lado] + k) : wasm_i32x4_splat(fijo[lado])));
++			suma(mezcla.suma[lado] + k, v);
++			if(eco) suma(mezcla.suma[2 + lado] + k, v);
++		}
++	}
++}
++
++void CSpuBase::Render(int16* samples, unsigned int sampleCount)
++{
++	assert((sampleCount & 0x01) == 0);
++	for(; sampleCount > PUCHI_MUESTRAS * 2; samples += PUCHI_MUESTRAS * 2, sampleCount -= PUCHI_MUESTRAS * 2) Render(samples, PUCHI_MUESTRAS * 2);
++
++	const bool updateReverb = m_reverbEnabled && (m_ctrl & CONTROL_REVERB) && (m_reverbWorkAddrStart < m_reverbWorkAddrEnd);
++	const bool irqEnabled = (m_ctrl & CONTROL_IRQ);
++	int16* samplesBase = samples;
++	const unsigned int ticks = sampleCount / 2;
++
++	PUCHI_MEZCLA mezcla;
++	memset(&mezcla, 0, sizeof(mezcla));
++	for(unsigned int i = 0; i < MAX_CHANNEL; i++) PuchiVoz(i, ticks, mezcla, updateReverb && (m_channelReverb.f & (1 << i)));
++
++	for(unsigned int j = 0; j < ticks; j++, samples += 2)
++	{
++		samples[0] = static_cast<int16>(mezcla.suma[0][j]);
++		samples[1] = static_cast<int16>(mezcla.suma[1][j]);
++
++		if(!m_blockReader.CanReadSamples() && (m_blockWritePtr == SOUND_INPUT_DATA_SIZE))
++		{
++			//We're ready to consume some data
++			m_blockReader.FillBlock(m_ram + m_soundInputDataAddr);
++			m_blockWritePtr = 0;
++		}
++
++		if(m_blockReader.CanReadSamples())
++		{
++			int32 blockSamples[2] = {};
++			m_blockReader.GetSamples(blockSamples);
++
++			// Audio input data should have volume adjusted to BVOL register values . . .
++			if(m_spuNumber == 0 && m_blockReader.GetSpdifBypass())
++			{
++				//  . . . unless in bypass mode
++				MixSamples(blockSamples[0], 0x7FFF, samples + 0);
++				MixSamples(blockSamples[1], 0x7FFF, samples + 1);
++			}
++			else
++			{
++				MixSamples(blockSamples[0], m_inputVolL, samples + 0);
++				MixSamples(blockSamples[1], m_inputVolR, samples + 1);
++			}
++		}
++
++		//Simulate SPU CORE0 writing its output in RAM and check for potential interrupts
++		if(m_spuNumber == 0)
++		{
++			if(irqEnabled)
++			{
++				//TODO: Check which core is responsible for which area
++				if(m_irqAddr == (CORE0_SIN_LEFT + m_core0OutputOffset))
++				{
++					m_irqPending = true;
++				}
++				else if(m_irqAddr == (CORE1_SIN_LEFT + m_core0OutputOffset))
++				{
++					m_irqPending = true;
++				}
++				else if(m_irqAddr == (CORE1_SIN_RIGHT + m_core0OutputOffset))
++				{
++					m_irqPending = true;
++				}
++			}
++			m_core0OutputOffset += 2;
++			m_core0OutputOffset &= (CORE0_OUTPUT_SIZE - 1);
++		}
++
++		//Update reverb
++		if(updateReverb)
++		{
++			int16 reverbSample[2] = {static_cast<int16>(mezcla.suma[2][j]), static_cast<int16>(mezcla.suma[3][j])};
++			UpdateReverb(reverbSample, samples);
++		}
++	}
++
++	if(irqEnabled && m_irqWatcher->HasPendingIrq(m_spuNumber))
++	{
++		m_irqPending = true;
++	}
++	m_irqWatcher->ClearIrqPending(m_spuNumber);
++
++	if(m_volumeAdjust != 1.0f)
++	{
++		for(int i = 0; i < sampleCount; i++)
++		{
++			float adjustedSample = static_cast<float>(samplesBase[i]) * m_volumeAdjust;
++			adjustedSample = std::clamp<float>(adjustedSample, SHRT_MIN, SHRT_MAX);
++			samplesBase[i] = static_cast<int16>(adjustedSample);
++		}
++	}
++}
++#else
+ void CSpuBase::Render(int16* samples, unsigned int sampleCount)
+ {
+ 	bool updateReverb = m_reverbEnabled && (m_ctrl & CONTROL_REVERB) && (m_reverbWorkAddrStart < m_reverbWorkAddrEnd);
+@@ -858,6 +1153,7 @@ void CSpuBase::Render(int16* samples, unsigned int sampleCount)
+ 		}
+ 	}
+ }
++#endif
+ 
+ uint32 CSpuBase::GetAdsrDelta(unsigned int index) const
+ {
+@@ -1007,7 +1303,131 @@ void CSpuBase::UpdateAdsr(CHANNEL& channel)
  	channel.adsrVolume = static_cast<uint32>(currentAdsrLevel);
  }
  
 +#ifdef __EMSCRIPTEN__
 +//Filtro de media banda de la reverberación del chip (39 coeficientes, en 1.15; los pares respecto al centro son 0)
-+static const int16 g_puchiMediaBanda[39] =
++alignas(16) static const int16 g_puchiMediaBanda[40] =
 +    {
 +        -0x0001, 0x0000, 0x0002, 0x0000, -0x000A, 0x0000, 0x0023, 0x0000, -0x0067, 0x0000,
 +        0x010A, 0x0000, -0x0268, 0x0000, 0x0534, 0x0000, -0x0B90, 0x0000, 0x2806, 0x4000,
 +        0x2806, 0x0000, -0x0B90, 0x0000, 0x0534, 0x0000, -0x0268, 0x0000, 0x010A, 0x0000,
-+        -0x0067, 0x0000, 0x0023, 0x0000, -0x000A, 0x0000, 0x0002, 0x0000, -0x0001};
++        -0x0067, 0x0000, 0x0023, 0x0000, -0x000A, 0x0000, 0x0002, 0x0000, -0x0001, 0x0000};
 +
-+static float PuchiFiltrar(const float* historia, unsigned int pos)
++//Las últimas 39 muestras por sus coeficientes, que son iguales del derecho y del revés (v0.132.0: con SIMD y en enteros,
++//como la consola)
++static float PuchiFiltrar(const int16* historia, unsigned int pos)
 +{
-+	float suma = 0;
-+	for(unsigned int k = 0; k < 39; k++)
++	const int16* h = historia + pos + 64 - 38;
++	v128_t suma = wasm_i32x4_const_splat(0);
++	for(unsigned int k = 0; k < 40; k += 8)
 +	{
-+		if(g_puchiMediaBanda[k] == 0) continue;
-+		suma += historia[(pos - k) & 63] * static_cast<float>(g_puchiMediaBanda[k]);
++		suma = wasm_i32x4_add(suma, wasm_i32x4_dot_i16x8(wasm_v128_load(h + k), wasm_v128_load(g_puchiMediaBanda + k)));
 +	}
-+	return suma / 32768.0f;
++	suma = wasm_i32x4_add(suma, wasm_i32x4_shuffle(suma, suma, 2, 3, 0, 1));
++	return static_cast<float>(wasm_i32x4_extract_lane(suma, 0) + wasm_i32x4_extract_lane(suma, 1)) / 32768.0f;
++}
++
++static void PuchiApunta(int16* historia, unsigned int pos, float valor)
++{
++	historia[pos] = historia[pos + 64] = static_cast<int16>(std::clamp<float>(valor, SHRT_MIN, SHRT_MAX));
 +}
 +
 +uint32 CSpuBase::PuchiDireccionReverb(int32 desplazamiento) const
@@ -11053,8 +11414,16 @@ index 231400b..31ce6b1 100644
 +	int64 tam = static_cast<int64>(fin) - static_cast<int64>(m_reverbWorkAddrStart);
 +	if(tam <= 0) return m_reverbWorkAddrStart & (m_ramSize - 2);
 +	int64 rel = static_cast<int64>(m_reverbCurrAddr) - static_cast<int64>(m_reverbWorkAddrStart) + desplazamiento;
-+	rel %= tam;
-+	if(rel < 0) rel += tam;
++	if(rel >= tam)
++	{
++		rel -= tam;
++		if(rel >= tam) rel %= tam;
++	}
++	else if(rel < 0)
++	{
++		rel %= tam;
++		if(rel < 0) rel += tam;
++	}
 +	return static_cast<uint32>(m_reverbWorkAddrStart + rel) & (m_ramSize - 2);
 +}
 +
@@ -11069,13 +11438,13 @@ index 231400b..31ce6b1 100644
 +	*reinterpret_cast<int16*>(m_ram + PuchiDireccionReverb(desplazamiento)) = static_cast<int16>(valor);
 +}
 +
- void CSpuBase::UpdateReverb(int16 reverbSample[2], int16* samples)
++void CSpuBase::UpdateReverb(int16 reverbSample[2], int16* samples)
 +{
 +	//Las direcciones y distancias de los registros están en bytes; una muestra son 2
 +	auto d = [this](unsigned int registro) { return static_cast<int32>(GetReverbOffset(registro)); };
 +	unsigned int pos = (++m_puchiPosReverb) & 63;
-+	m_puchiEntradaReverb[0][pos] = reverbSample[0];
-+	m_puchiEntradaReverb[1][pos] = reverbSample[1];
++	PuchiApunta(m_puchiEntradaReverb[0], pos, reverbSample[0]);
++	PuchiApunta(m_puchiEntradaReverb[1], pos, reverbSample[1]);
 +	float salida[2] = {0, 0};
 +	if(m_reverbTicks & 1)
 +	{
@@ -11122,8 +11491,8 @@ index 231400b..31ce6b1 100644
 +		}
 +	}
 +	//A la frecuencia de salida: una muestra de cada dos es la de la reverberación y la otra 0, filtradas
-+	m_puchiSalidaReverb[0][pos] = salida[0];
-+	m_puchiSalidaReverb[1][pos] = salida[1];
++	PuchiApunta(m_puchiSalidaReverb[0], pos, salida[0]);
++	PuchiApunta(m_puchiSalidaReverb[1], pos, salida[1]);
 +	for(unsigned int lado = 0; lado < 2; lado++)
 +	{
 +		int32 resultado = static_cast<int32>(2.0f * PuchiFiltrar(m_puchiSalidaReverb[lado], pos)) + static_cast<int32>(samples[lado]);
@@ -11134,12 +11503,20 @@ index 231400b..31ce6b1 100644
 +
 +void CSpuBase::PuchiReverbAntigua(int16 reverbSample[2], int16* samples)
 +#else
-+void CSpuBase::UpdateReverb(int16 reverbSample[2], int16* samples)
+ void CSpuBase::UpdateReverb(int16 reverbSample[2], int16* samples)
 +#endif
  {
  	//Feed samples to FIR filter
  	if(m_reverbTicks & 1)
-@@ -1347,10 +1456,25 @@ int32 CSpuBase::CSampleReader::GetSample()
+@@ -1335,6 +1755,7 @@ void CSpuBase::CSampleReader::SetParamsNoRead(uint32 address, uint32 repeat)
+ {
+ 	SetParams(address, repeat);
+ 	memset(m_buffer, 0, sizeof(m_buffer));
++	m_puchiAnterior = 0;
+ }
+ 
+ void CSpuBase::CSampleReader::SetPitch(uint32 baseSamplingRate, uint16 pitch)
+@@ -1347,10 +1768,25 @@ int32 CSpuBase::CSampleReader::GetSample()
  {
  	uint32 srcSampleIdx = m_srcSampleIdx / PITCH_BASE;
  	int32 srcSampleAlpha = m_srcSampleIdx % PITCH_BASE;
@@ -11165,22 +11542,84 @@ index 231400b..31ce6b1 100644
  	m_srcSampleIdx += m_sampleStep;
  	if(srcSampleIdx >= BUFFER_SAMPLES)
  	{
-@@ -1364,11 +1488,13 @@ void CSpuBase::CSampleReader::AdvanceBuffer()
+@@ -1360,17 +1796,19 @@ int32 CSpuBase::CSampleReader::GetSample()
+ 	return resultSample;
+ }
+ 
+-void CSpuBase::CSampleReader::AdvanceBuffer()
++void CSpuBase::CSampleReader::AdvanceBuffer(bool decodifica)
  {
  	if(m_nextValid)
  	{
 +		m_puchiAnterior = m_buffer[BUFFER_SAMPLES - 1];
  		memmove(m_buffer, m_buffer + BUFFER_SAMPLES, sizeof(int16) * BUFFER_SAMPLES);
- 		UnpackSamples(m_buffer + BUFFER_SAMPLES);
+-		UnpackSamples(m_buffer + BUFFER_SAMPLES);
++		UnpackSamples(m_buffer + BUFFER_SAMPLES, decodifica);
  	}
  	else
  	{
+-		UnpackSamples(m_buffer);
+-		UnpackSamples(m_buffer + BUFFER_SAMPLES);
 +		m_puchiAnterior = 0;
- 		UnpackSamples(m_buffer);
- 		UnpackSamples(m_buffer + BUFFER_SAMPLES);
++		UnpackSamples(m_buffer, decodifica);
++		UnpackSamples(m_buffer + BUFFER_SAMPLES, decodifica);
  		m_nextValid = true;
+ 	}
+ }
+@@ -1380,9 +1818,11 @@ void CSpuBase::CSampleReader::UpdateSampleStep()
+ 	m_sampleStep = m_srcSamplingRate / m_dstSamplingRate;
+ }
+ 
+-void CSpuBase::CSampleReader::UnpackSamples(int16* dst)
++void CSpuBase::CSampleReader::UnpackSamples(int16* dst, bool decodifica)
+ {
++#ifndef __EMSCRIPTEN__
+ 	int32 workBuffer[BUFFER_SAMPLES];
++#endif
+ 
+ 	const uint8* nextSample = m_ram + m_nextSampleAddr;
+ 
+@@ -1394,6 +1834,30 @@ void CSpuBase::CSampleReader::UnpackSamples(int16* dst)
+ 	uint8 flags = nextSample[1];
+ 	assert(predictNumber < 5);
+ 
++#ifdef __EMSCRIPTEN__
++	//PuchiEmulator (v0.132.0): descomprimir 28 muestras cuesta menos que buscarlas en la lista de las ya hechas, que
++	//además no se vaciaba nunca
++	if(decodifica)
++	{
++		//According to some sources, entries at 5 and beyond contain 0 on real hardware
++		static const int32 predictor[16][2] = {{0, 0}, {60, 0}, {115, -52}, {98, -55}, {122, -60}};
++		const int32 p1 = predictor[predictNumber][0], p2 = predictor[predictNumber][1];
++		//Entre 64, hacia cero
++		auto entre64 = [](int32 v) { return (v + ((v >> 31) & 63)) >> 6; };
++		int32 s1 = m_s1, s2 = m_s2;
++		for(unsigned int i = 0; i < BUFFER_SAMPLES; i++)
++		{
++			const uint32 par = nextSample[2 + (i >> 1)];
++			const int32 v = static_cast<int16>((i & 1) ? ((par & 0xF0) << 8) : ((par & 0x0F) << 12)) >> shiftFactor;
++			const int32 actual = v * 64 + entre64(s1 * p1) + entre64(s2 * p2);
++			s2 = s1;
++			s1 = actual;
++			dst[i] = static_cast<int16>(std::clamp<int32>(entre64(actual + 32), SHRT_MIN, SHRT_MAX));
++		}
++		m_s1 = s1;
++		m_s2 = s2;
++	}
++#else
+ 	auto cacheKey = CSpuSampleCache::KEY{m_nextSampleAddr, m_s1, m_s2};
+ 	if(predictNumber == 0)
+ 	{
+@@ -1459,6 +1923,7 @@ void CSpuBase::CSampleReader::UnpackSamples(int16* dst)
+ 			cacheItem.outS2 = m_s2;
+ 		}
+ 	}
++#endif
+ 
+ 	if(flags & 0x04)
+ 	{
 diff --git a/Source/iop/Iop_SpuBase.h b/Source/iop/Iop_SpuBase.h
-index 1fab09e..a3b7317 100644
+index 1fab09e..1a909b3 100644
 --- a/Source/iop/Iop_SpuBase.h
 +++ b/Source/iop/Iop_SpuBase.h
 @@ -281,6 +281,9 @@ namespace Iop
@@ -11193,7 +11632,20 @@ index 1fab09e..a3b7317 100644
  		static void MixSamples(int32, int32, int16*);
  
  	private:
-@@ -341,6 +344,8 @@ namespace Iop
+@@ -331,8 +334,10 @@ namespace Iop
+ 			static constexpr int BUFFER_SAMPLES = 28;
+ 
+ 			void SetParams(uint32, uint32);
+-			void UnpackSamples(int16*);
+-			void AdvanceBuffer();
++			//PuchiEmulator (v0.132.0): sin descomprimir las voces calladas; quien mezcla es CSpuBase
++			friend class CSpuBase;
++			void UnpackSamples(int16*, bool = true);
++			void AdvanceBuffer(bool = true);
+ 			void UpdateSampleStep();
+ 
+ 			uint8* m_ram = nullptr;
+@@ -341,6 +346,8 @@ namespace Iop
  			CSpuIrqWatcher* m_irqWatcher = nullptr;
  
  			uint32 m_srcSampleIdx = 0;
@@ -11202,9 +11654,16 @@ index 1fab09e..a3b7317 100644
  			uint32 m_sampleStep = 0;
  			uint32 m_srcSamplingRate = 0;
  			uint32 m_dstSamplingRate = 0;
-@@ -391,6 +396,17 @@ namespace Iop
+@@ -390,7 +397,25 @@ namespace Iop
+ 		};
  
  		void UpdateAdsr(CHANNEL&);
++#ifdef __EMSCRIPTEN__
++		//PuchiEmulator (v0.132.0): una voz entera cada vez, con SIMD
++		struct PUCHI_MEZCLA;
++		void PuchiVoz(unsigned int, unsigned int, PUCHI_MEZCLA&, bool);
++		void PuchiEnvolvente(CHANNEL&, int32*, unsigned int);
++#endif
  		void UpdateReverb(int16[2], int16*);
 +#ifdef __EMSCRIPTEN__
 +		//PuchiEmulator: reverberación como la del chip (algoritmo documentado en psx-spx), a media frecuencia
@@ -11212,8 +11671,9 @@ index 1fab09e..a3b7317 100644
 +		uint32 PuchiDireccionReverb(int32) const;
 +		float PuchiLeerReverb(int32) const;
 +		void PuchiEscribirReverb(int32, float);
-+		float m_puchiEntradaReverb[2][64] = {};
-+		float m_puchiSalidaReverb[2][64] = {};
++		//Cada muestra, dos veces: así las últimas 39 van siempre seguidas
++		int16 m_puchiEntradaReverb[2][136] = {};
++		int16 m_puchiSalidaReverb[2][136] = {};
 +		unsigned int m_puchiPosReverb = 0;
 +		void PuchiReverbAntigua(int16[2], int16*);
 +#endif

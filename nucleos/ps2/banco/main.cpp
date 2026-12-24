@@ -117,7 +117,7 @@ EMSCRIPTEN_KEEPALIVE void b_ajuste(int k, int v)
 	if(k == 5) g_puchiLotes = v != 0;
 	if(k == 12) g_puchiEnLinea = v != 0;
 	if(k == 13) g_puchiEsperasDos = v != 0;
-	if((k >= 20 && k < 28) || (k >= 35 && k <= 37) || (k >= 39 && k <= 44)) PuchiEe::Ajusta(k, v);
+	if((k >= 20 && k < 28) || (k >= 35 && k <= 37) || (k >= 39 && k <= 44) || k == 54) PuchiEe::Ajusta(k, v);
 	if(k == 28) PuchiVu::g_activo = v != 0;
 	if(k == 32) g_puchiEeRitmo = static_cast<uint32>(v);
 	if(k == 33) g_puchiPaso = static_cast<uint32>(v);
