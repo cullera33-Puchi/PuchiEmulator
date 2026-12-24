@@ -1,5 +1,13 @@
 # Cambios
 
+## 0.124.1 (24/12/2026)
+
+Menú del juego, a petición del usuario: lo que más usa, arriba, y lo que casi no usa, abajo.
+
+- «Mando» y «Jugar en la tele» suben, detrás de «Pantalla». El orden queda así: Seguir jugando, Ahorrar batería, Pantalla, Mando, Jugar en la tele, Estados guardados, Notas, Trucos, Tema, Reiniciar y los envíos.
+- «Sonido», el volumen y «Temporizador de sueño» pasan al final.
+- «Modo noche» pasa dentro de «Pantalla».
+
 ## 0.124.0 (24/12/2026)
 
 Burnout (GameCube) ya no tarda minutos en cargar, y el menú del juego se reordena. Las dos cosas, a petición del usuario.

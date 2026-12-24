@@ -719,7 +719,7 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
               </div>
             </div>
             <p className="pie-grupo">
-              El modo noche y el temporizador de sueño se encienden en el menú de cada partida. El modo noche oscurece la pantalla más que el brillo mínimo del iPhone, la vuelve más cálida y quita la vibración. Si te duermes jugando, el juego se pausa y se guarda tras los minutos elegidos sin tocar nada (el lápiz de DS también cuenta).
+              El temporizador de sueño se enciende en el menú de cada partida, y el modo noche, ahí mismo, en Pantalla. El modo noche oscurece la pantalla más que el brillo mínimo del iPhone, la vuelve más cálida y quita la vibración. Si te duermes jugando, el juego se pausa y se guarda tras los minutos elegidos sin tocar nada (el lápiz de DS también cuenta).
             </p>
           </>
         )

@@ -1591,7 +1591,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
 
       {texturasHd.elementos}
       <Hoja oscura abierta={menu && verPantalla} alCerrar={() => setVerPantalla(false)} titulo="Pantalla">
-        {/* Lo que estaba suelto en el menú (v0.124.0) */}
+        {/* Lo que estaba suelto en el menú (v0.124.0; el modo noche, v0.124.1) */}
         <div className="lista">
           {conContadorFps && (
             <>
@@ -1616,6 +1616,13 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
               <FastForward size={20} className="text-acento dark:text-acento-oscuro" /> Velocidad
             </span>
             <Segmentado etiqueta="Velocidad" valor={velocidad} opciones={VELOCIDADES} alCambiar={ponerVelocidad} />
+          </div>
+          <div className="separador" />
+          <div className="fila justify-between">
+            <span className="flex flex-1 items-center gap-3">
+              <Moon size={20} className="text-acento dark:text-acento-oscuro" /> Modo noche
+            </span>
+            <Interruptor etiqueta="Modo noche" activo={ajustes.modoNoche} alCambiar={(v) => cambiarAjustes({ modoNoche: v })} />
           </div>
           {/* Solo sirve con el iPhone en vertical (v0.95.0: en horizontal no sale) */}
           {orientacionIPhone === 'vertical' && (
@@ -1686,7 +1693,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
             <Play size={20} /> Seguir jugando
           </button>
           <div className="separador" />
-          {/* Arriba del todo, por petición del usuario (v0.124.0): el ahorro de batería y Pantalla */}
+          {/* Arriba del todo, por petición del usuario (v0.124.0 y v0.124.1): el ahorro de batería, Pantalla, Mando y la tele */}
           <div className="fila justify-between">
             <span className="flex min-w-0 flex-1 items-center gap-3">
               <BatteryMedium size={20} className="shrink-0 text-acento dark:text-acento-oscuro" />
@@ -1707,6 +1714,21 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
             <Monitor size={20} className="text-acento dark:text-acento-oscuro" />
             <span className="flex-1">Pantalla</span>
             {velocidad !== 1 && <span className="text-zinc-500">{textoVelocidad(velocidad)}</span>}
+            <ChevronRight size={18} className="text-zinc-400" />
+          </button>
+          <div className="separador" />
+          <button className="fila" onClick={() => setVerMando(true)}>
+            <Gamepad2 size={20} className="text-acento dark:text-acento-oscuro" />
+            <span className="flex-1">Mando</span>
+            <span className="text-zinc-500">
+              {hayMando && modelo.nombre ? modelo.nombre : `${controles.modoMando === 'una-mano' ? 'Una mano' : 'Dos manos'}, ${ESCALAS.find(([v]) => v === controles.escalaMando)?.[1].toLowerCase() ?? 'normales'}`}
+            </span>
+          </button>
+          <div className="separador" />
+          <button className="fila" onClick={() => setVerTele(true)}>
+            <Tv size={20} className="text-acento dark:text-acento-oscuro" />
+            <span className="flex-1">Jugar en la tele</span>
+            {tele.activo && <span className="text-zinc-500">Activado</span>}
             <ChevronRight size={18} className="text-zinc-400" />
           </button>
           <div className="separador" />
@@ -1757,55 +1779,6 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
               <div className="separador" />
             </>
           )}
-          <button className="fila" onClick={() => setVerSueno(true)}>
-            <BedDouble size={20} className="text-acento dark:text-acento-oscuro" />
-            <span className="flex-1">Temporizador de sueño</span>
-            <span className="text-zinc-500">{finSueno ? textoRestante(finSueno - hora) : 'Apagado'}</span>
-          </button>
-          <div className="separador" />
-          <div className="fila justify-between">
-            <span className="flex flex-1 items-center gap-3">
-              <Moon size={20} className="text-acento dark:text-acento-oscuro" /> Modo noche
-            </span>
-            <Interruptor etiqueta="Modo noche" activo={ajustes.modoNoche} alCambiar={(v) => cambiarAjustes({ modoNoche: v })} />
-          </div>
-          <div className="separador" />
-          <button className="fila" onClick={() => cambiarAjustes({ sonido: !ajustes.sonido })}>
-            {ajustes.sonido ? <Volume2 size={20} className="text-acento dark:text-acento-oscuro" /> : <VolumeX size={20} className="text-zinc-400" />}
-            <span className="flex-1">Sonido</span>
-            <span className="text-zinc-500">{ajustes.sonido ? 'Activado' : 'Desactivado'}</span>
-          </button>
-          <div className="separador" />
-          <div className="fila gap-3">
-            <Volume1 size={20} className="shrink-0 text-acento dark:text-acento-oscuro" />
-            <input
-              type="range"
-              min={0}
-              max={100}
-              step={5}
-              value={Math.round(ajustes.volumen * 100)}
-              onChange={(e) => cambiarAjustes({ volumen: Number(e.target.value) / 100 })}
-              aria-label="Volumen del juego"
-              className="deslizador flex-1"
-            />
-            <span className="min-w-14 shrink-0 whitespace-nowrap text-right text-zinc-500 tabular-nums">{Math.round(ajustes.volumen * 100)} %</span>
-          </div>
-          <div className="separador" />
-          <button className="fila" onClick={() => setVerTele(true)}>
-            <Tv size={20} className="text-acento dark:text-acento-oscuro" />
-            <span className="flex-1">Jugar en la tele</span>
-            {tele.activo && <span className="text-zinc-500">Activado</span>}
-            <ChevronRight size={18} className="text-zinc-400" />
-          </button>
-          <div className="separador" />
-          <button className="fila" onClick={() => setVerMando(true)}>
-            <Gamepad2 size={20} className="text-acento dark:text-acento-oscuro" />
-            <span className="flex-1">Mando</span>
-            <span className="text-zinc-500">
-              {hayMando && modelo.nombre ? modelo.nombre : `${controles.modoMando === 'una-mano' ? 'Una mano' : 'Dos manos'}, ${ESCALAS.find(([v]) => v === controles.escalaMando)?.[1].toLowerCase() ?? 'normales'}`}
-            </span>
-          </button>
-          <div className="separador" />
           <button className="fila" onClick={() => setVerTemas(true)}>
             <Palette size={20} className="text-acento dark:text-acento-oscuro" />
             <span className="flex-1">Tema</span>
@@ -1839,6 +1812,34 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
               </button>
             </>
           )}
+          <div className="separador" />
+          {/* Lo que menos se usa, al final (v0.124.1) */}
+          <button className="fila" onClick={() => cambiarAjustes({ sonido: !ajustes.sonido })}>
+            {ajustes.sonido ? <Volume2 size={20} className="text-acento dark:text-acento-oscuro" /> : <VolumeX size={20} className="text-zinc-400" />}
+            <span className="flex-1">Sonido</span>
+            <span className="text-zinc-500">{ajustes.sonido ? 'Activado' : 'Desactivado'}</span>
+          </button>
+          <div className="separador" />
+          <div className="fila gap-3">
+            <Volume1 size={20} className="shrink-0 text-acento dark:text-acento-oscuro" />
+            <input
+              type="range"
+              min={0}
+              max={100}
+              step={5}
+              value={Math.round(ajustes.volumen * 100)}
+              onChange={(e) => cambiarAjustes({ volumen: Number(e.target.value) / 100 })}
+              aria-label="Volumen del juego"
+              className="deslizador flex-1"
+            />
+            <span className="min-w-14 shrink-0 whitespace-nowrap text-right text-zinc-500 tabular-nums">{Math.round(ajustes.volumen * 100)} %</span>
+          </div>
+          <div className="separador" />
+          <button className="fila" onClick={() => setVerSueno(true)}>
+            <BedDouble size={20} className="text-acento dark:text-acento-oscuro" />
+            <span className="flex-1">Temporizador de sueño</span>
+            <span className="text-zinc-500">{finSueno ? textoRestante(finSueno - hora) : 'Apagado'}</span>
+          </button>
         </div>
         <p className="pie-grupo">
           {menu && (sesion.current?.tiempoJugado ?? 0) >= 1000 ? `Llevas ${duracion(sesion.current?.tiempoJugado ?? 0)} en esta partida. ` : ''}

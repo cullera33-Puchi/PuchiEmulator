@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.124.1",
+    "fecha": "24/12/2026",
+    "cambios": [
+      "Menú del juego: «Mando» y «Jugar en la tele» suben, justo detrás de «Pantalla».",
+      "El sonido, el volumen y el temporizador de sueño quedan al final del menú.",
+      "El modo noche está ahora dentro de «Pantalla»."
+    ]
+  },
+  {
     "version": "0.124.0",
     "fecha": "24/12/2026",
     "cambios": [
