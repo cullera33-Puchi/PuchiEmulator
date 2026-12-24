@@ -1019,7 +1019,7 @@ test('copia de partidas con muchos megas de estados: se guarda, se recupera y el
   await expect(page.getByTestId('progreso-copia')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Recuperar partidas desde Archivos' })).toBeDisabled()
   const d = await descarga
-  expect(d.suggestedFilename()).toMatch(/^PuchiEmulator-partidas-\d{4}-\d\d-\d\d\.puchicopia$/)
+  expect(d.suggestedFilename()).toMatch(/^PuchiEmulator-partidas-\d{4}-\d\d-\d\d-\d\d\.\d\d\.\d\d\.puchicopia$/)
   const ruta = info.outputPath('copia.puchicopia')
   await d.saveAs(ruta)
   await expect(page.getByText('Copia lista: 1 partida y 32 estados')).toBeVisible({ timeout: 30_000 })
@@ -1306,9 +1306,7 @@ test('un juego se pasa a iCloud con su copia comprobada y se juega sin copiarlo 
   await expect.poll(() => colorCentral(page)).toEqual([0, 0, 255])
   await page.getByRole('button', { name: 'Menú' }).click()
   await page.getByRole('button', { name: 'Salir a la biblioteca' }).click()
-  // Al cerrarlo, se ofrece guardar su partida en iCloud; y sigue sin estar en la app
-  const [partida] = await Promise.all([page.waitForEvent('download'), page.getByRole('status').getByRole('button', { name: 'Guardar' }).click()])
-  expect(partida.suggestedFilename()).toBe('prueba.puchicopia')
+  // Al cerrarlo, sigue sin estar en la app
   await expect(page.getByTestId('en-nube').first()).toBeVisible()
   // Sin cerrar la app no hay que volver a elegirlo
   await page.getByRole('button', { name: 'prueba, Game Boy Advance, en iCloud', exact: true }).click()
@@ -1394,35 +1392,213 @@ test('PlayStation 2 y GameCube se juegan desde un fichero de Archivos, sin copia
   }
 })
 
-test('Almacenamiento: los cartuchos en un .zip por consolas, comprobados y quitados de una vez, y traídos para un viaje (v0.136.0)', async ({ page, browserName }, info) => {
-  test.skip(browserName === 'webkit', 'El WebKit de Linux no tiene OPFS')
+/** Abre «Juegos en iCloud» desde la biblioteca o el inicio */
+async function abrirNube(page: Page) {
   await page.goto('/')
-  await anadir(page, 'prueba.gba')
-  await page.goto('/')
-  await anadir(page, 'prueba.nes')
-  await page.getByRole('button', { name: 'Consolas' }).click()
   await page.getByRole('button', { name: 'Ajustes' }).click()
   await page.getByRole('button', { name: /^Almacenamiento/ }).click()
   await page.getByRole('button', { name: /^Juegos en iCloud/ }).click()
-  const hoja = page.getByRole('dialog', { name: 'Juegos en iCloud' })
-  await expect(hoja.getByRole('button', { name: /comprobados?/ })).toHaveCount(0)
-  const [descarga] = await Promise.all([page.waitForEvent('download'), hoja.getByRole('button', { name: 'Guardar los 2 cartuchos en un .zip' }).click()])
-  const zip = info.outputPath(descarga.suggestedFilename())
-  await descarga.saveAs(zip)
-  await expect(hoja.getByRole('button', { name: /prueba, .*Guardado, falta comprobar/ })).toHaveCount(2)
-  const [elegir] = await Promise.all([page.waitForEvent('filechooser'), hoja.getByRole('button', { name: 'Comprobar copias guardadas' }).click()])
-  await elegir.setFiles(zip)
-  await expect(page.getByText('2 copias comprobadas')).toBeVisible({ timeout: 15_000 })
-  await hoja.getByRole('button', { name: /Quitar de la app los 2 comprobados/ }).click()
+  return page.getByRole('dialog', { name: 'Juegos en iCloud' })
+}
+
+test('iCloud: se guarda una consola entera menos un juego, se comprueba y se elige lo que se queda en el iPhone (v0.137.0)', async ({ page, browserName }, info) => {
+  test.skip(browserName === 'webkit', 'El WebKit de Linux no tiene OPFS')
+  test.setTimeout(90_000)
+  await page.goto('/')
+  const otra = Buffer.from(readFileSync(rom('prueba.gba')))
+  otra[otra.length - 1] ^= 0xff
+  const tercera = Buffer.from(otra)
+  tercera[tercera.length - 2] ^= 0xff
+  await selector(page).setInputFiles([
+    { name: 'prueba.gba', mimeType: 'application/octet-stream', buffer: readFileSync(rom('prueba.gba')) },
+    { name: 'Segunda.gba', mimeType: 'application/octet-stream', buffer: otra },
+    { name: 'Tercera.gba', mimeType: 'application/octet-stream', buffer: tercera },
+  ])
+  await expect(page.getByText(/3 juegos añadidos/)).toBeVisible({ timeout: 15_000 })
+  await selector(page).setInputFiles([rom('prueba.nes'), rom('prueba-ps2.iso')])
+  await expect(page.getByText(/2 juegos añadidos/)).toBeVisible({ timeout: 15_000 })
+  const hoja = await abrirNube(page)
+  await expect(hoja.getByTestId('resumen-nube')).toContainText('0 de 5 juegos en iCloud')
+
+  // La consola entera menos uno, y otro de disco
+  await hoja.getByRole('button', { name: /^Guardar juegos/ }).click()
+  const guardar = page.getByRole('dialog', { name: 'Guardar en iCloud' })
+  await expect(guardar.getByRole('button', { name: 'Continuar' })).toBeDisabled()
+  await guardar.getByRole('checkbox', { name: 'Game Boy Advance', exact: true }).click()
+  await guardar.getByRole('button', { name: 'Juegos de Game Boy Advance' }).click()
+  await guardar.getByRole('checkbox', { name: 'Tercera' }).click()
+  await expect(guardar.getByRole('checkbox', { name: 'Game Boy Advance', exact: true })).toHaveAttribute('aria-checked', 'mixed')
+  await guardar.getByRole('checkbox', { name: 'PlayStation 2', exact: true }).click()
+  await expect(guardar.getByRole('status')).toContainText('3 juegos')
+  await guardar.getByRole('button', { name: 'Continuar' }).click()
+  const copias: string[] = []
+  for (const cual of ['1 de 2', '2 de 2']) {
+    await expect(guardar.getByText(cual)).toBeVisible()
+    const [descarga] = await Promise.all([page.waitForEvent('download'), guardar.getByRole('button', { name: 'Guardar en Archivos' }).click()])
+    const copia = info.outputPath(descarga.suggestedFilename())
+    await descarga.saveAs(copia)
+    copias.push(copia)
+  }
+  expect(copias[0]).toMatch(/Game Boy Advance, 2 juegos, [\d-]+ [\d.]+\.zip$/)
+  expect(copias[1]).toMatch(/prueba-ps2\.iso$/)
+
+  // Comprobadas las dos a la vez, se hace sitio
+  const [elegir] = await Promise.all([page.waitForEvent('filechooser'), guardar.getByRole('button', { name: 'Comprobar las copias' }).click()])
+  await elegir.setFiles(copias)
+  await expect(guardar.getByText('3 juegos guardados y comprobados')).toBeVisible({ timeout: 15_000 })
+  await guardar.getByRole('button', { name: /Dejar solo en iCloud 3 juegos/ }).click()
   await page.waitForTimeout(500)
   await page.getByRole('alertdialog').getByRole('button', { name: 'Quitar de la app', exact: true }).click()
-  await expect(page.getByText(/2 juegos en iCloud: .* libres/)).toBeVisible()
-  await expect(hoja.getByText('Ahora hay 2 juegos en iCloud.')).toBeVisible()
-  // Para un viaje: los dos otra vez en la app, con el mismo .zip
-  const [traer] = await Promise.all([page.waitForEvent('filechooser'), hoja.getByRole('button', { name: 'Tener juegos de iCloud en la app' }).click()])
-  await traer.setFiles(zip)
-  await expect(page.getByText(/vuelve a estar en el iPhone.*vuelve a estar en el iPhone/)).toBeVisible({ timeout: 15_000 })
-  await expect(hoja.getByTestId('juegos-descargados').getByRole('button')).toHaveCount(2)
+  await expect(page.getByText(/3 juegos en iCloud: .* libres/)).toBeVisible()
+  await guardar.getByRole('button', { name: 'Guardar más juegos' }).click()
+  await expect(guardar.getByRole('checkbox', { name: 'PlayStation 2', exact: true })).toHaveCount(0)
+  await page.mouse.click(180, 20)
+  await expect(guardar).toHaveCount(0)
+  await expect(hoja.getByTestId('resumen-nube')).toContainText('3 de 5 juegos en iCloud')
+
+  // Para un viaje: se marca uno de iCloud y se trae con el .zip de su consola. Lo que no tiene copia no se puede quitar
+  await hoja.getByRole('button', { name: /^Elegir los que se quedan/ }).click()
+  const quedan = page.getByRole('dialog', { name: 'Juegos en el iPhone' })
+  await expect(quedan.getByRole('checkbox', { name: 'NES', exact: true })).toBeDisabled()
+  await expect(quedan.getByText(/2 juegos no se pueden quitar/)).toBeVisible()
+  await quedan.getByRole('checkbox', { name: 'PlayStation 2', exact: true }).click()
+  await expect(quedan.getByRole('status')).toContainText('En el iPhone, 3 juegos')
+  const [traer] = await Promise.all([page.waitForEvent('filechooser'), quedan.getByRole('button', { name: 'Elegir su fichero en Archivos' }).click()])
+  await traer.setFiles(copias[1])
+  await expect(page.getByText(/«prueba-ps2» vuelve a estar en el iPhone/)).toBeVisible({ timeout: 15_000 })
+  // Y de vuelta: sin marca, otra vez solo en iCloud, sin guardarlo de nuevo
+  await quedan.getByRole('checkbox', { name: 'PlayStation 2', exact: true }).click()
+  await quedan.getByRole('button', { name: 'Dejar solo en iCloud 1 juego' }).click()
+  await page.waitForTimeout(500)
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Quitar de la app', exact: true }).click()
+  await expect(page.getByText(/Juego en iCloud: .* libres/)).toBeVisible()
+  await expect(quedan.getByRole('status')).toContainText('En el iPhone, 2 juegos')
+  // En el .zip de la consola van dos juegos, pero vuelve solo el que se marca
+  await quedan.getByRole('button', { name: 'Juegos de Game Boy Advance' }).click()
+  await quedan.getByRole('checkbox', { name: 'Segunda' }).click()
+  await expect(quedan.getByText(/Está en «Game Boy Advance, 2 juegos, /)).toBeVisible()
+  const [uno] = await Promise.all([page.waitForEvent('filechooser'), quedan.getByRole('button', { name: 'Elegir su fichero en Archivos' }).click()])
+  await uno.setFiles(copias[0])
+  await expect(page.getByText(/«Segunda» vuelve a estar en el iPhone/)).toBeVisible({ timeout: 15_000 })
+  await expect(quedan.getByRole('checkbox', { name: 'prueba', exact: true })).toHaveAttribute('aria-checked', 'false')
+  await expect(quedan.getByRole('status')).toContainText('En el iPhone, 3 juegos')
+})
+
+test('iCloud con el mando: elegir juego a juego, llegar al botón de abajo y volver a la lista (v0.137.0)', async ({ page }) => {
+  test.setTimeout(90_000)
+  const { pulsar } = await mandoSimulado(page, 'Razer Kishi V3 Extended Gamepad')
+  await page.setViewportSize({ width: 874, height: 402 })
+  await page.goto('/')
+  await page.evaluate(() => void window.dispatchEvent(Object.assign(new Event('gamepadconnected'), { gamepad: navigator.getGamepads()[0] })))
+  const base = readFileSync(rom('prueba.gba'))
+  await selector(page).setInputFiles(
+    Array.from({ length: 12 }, (_, i) => {
+      const buffer = Buffer.from(base)
+      buffer[buffer.length - 1] ^= i + 1
+      return { name: `Juego ${String(i + 1).padStart(2, '0')}.gba`, mimeType: 'application/octet-stream', buffer }
+    }),
+  )
+  await expect(page.getByText(/12 juegos añadidos/)).toBeVisible({ timeout: 30_000 })
+  const hoja = await abrirNube(page)
+  await hoja.getByRole('button', { name: /^Guardar juegos/ }).click()
+  const guardar = page.getByRole('dialog', { name: 'Guardar en iCloud' })
+  await guardar.getByRole('button', { name: 'Juegos de Game Boy Advance' }).click()
+  await guardar.getByRole('checkbox', { name: 'Game Boy Advance', exact: true }).click()
+  const marcado = () => page.evaluate(() => (document.querySelector('.foco-mando')?.getAttribute('aria-label') ?? document.querySelector('.foco-mando')?.textContent ?? '').trim())
+  /** Cuánto de lo marcado tapa el pie de la hoja, de 0 a 1 */
+  const tapado = () =>
+    page.evaluate(() => {
+      const f = document.querySelector('.foco-mando')
+      const pie = document.querySelector('[data-pie]')
+      if (!f || !pie || pie.contains(f)) return 0
+      const [a, b] = [f.getBoundingClientRect(), pie.getBoundingClientRect()]
+      return Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top)) / a.height
+    })
+  // Bajando no se queda ninguno detrás del botón, y al final se llega a él
+  for (let i = 0; i < 20 && !/^Continuar/.test(await marcado()); i++) {
+    await pulsar(13)
+    expect(await tapado(), await marcado()).toBeLessThan(0.05)
+  }
+  expect(await marcado()).toMatch(/^Continuar/)
+  // Subiendo se vuelve por donde se iba, y desde cualquier juego, a la derecha, está el botón
+  await pulsar(12)
+  expect(await marcado()).toBe('Juego 12')
+  for (let i = 0; i < 4; i++) await pulsar(12)
+  expect(await marcado()).toBe('Juego 08')
+  await pulsar(15)
+  expect(await marcado()).toMatch(/^Continuar/)
+  await pulsar(12)
+  expect(await marcado()).toBe('Juego 08')
+  await pulsar(15)
+  // En el envío, lo marcado es guardar, también mientras se prepara
+  await pulsar(0)
+  await expect(guardar.getByText('Un .zip con 12 juegos')).toBeVisible()
+  await expect.poll(marcado).toMatch(/^(Preparando|Guardar en Archivos)/)
+})
+
+test('el aviso de la copia del día espera a que se vaya el «Deshacer» de otro (v0.137.0)', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('puchiemulator-ajustes', JSON.stringify({ bienvenidaVista: true, coloresConsola: false, ultimaCopia: Date.now() - 86_400_000 })))
+  await page.goto('/')
+  await anadir(page, 'prueba.gba')
+  await page.getByRole('button', { name: /prueba, Game Boy Advance/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden()
+  await expect.poll(() => colorCentral(page)).toEqual([0, 0, 255])
+  // La copia tarda en prepararse, como con muchos estados
+  await page.evaluate(() => {
+    const de = window.CompressionStream
+    window.CompressionStream = class extends de {
+      constructor(f: CompressionFormat) {
+        super(f)
+        ;(window as unknown as { comprimiendo?: boolean }).comprimiendo = true
+      }
+      get readable() {
+        return super.readable.pipeThrough(new TransformStream({ transform: (x, c) => new Promise((r) => setTimeout(() => r(c.enqueue(x)), 1500)) }))
+      }
+    }
+  })
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: 'Salir a la biblioteca' }).click()
+  await page.getByRole('button', { name: /Opciones de/ }).first().click()
+  await page.waitForFunction(() => (window as unknown as { comprimiendo?: boolean }).comprimiendo)
+  await page.getByRole('dialog').getByRole('button', { name: /Quitar de la biblioteca/ }).click()
+  const deshacer = page.getByRole('button', { name: 'Deshacer' })
+  await expect(deshacer).toBeVisible()
+  // Sale después, cuando el otro ya se ha ido
+  const oferta = page.getByText('¿Guardar la copia de hoy en iCloud?')
+  await page.waitForTimeout(2500)
+  await expect(deshacer).toBeVisible()
+  await expect(oferta).toHaveCount(0)
+  await expect(oferta).toBeVisible({ timeout: 10_000 })
+})
+
+test('una vez al día, al salir de un juego, se ofrece la copia de todas las partidas para iCloud (v0.137.0)', async ({ page }, info) => {
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem('ajustes-puestos')) return
+    sessionStorage.setItem('ajustes-puestos', '1')
+    localStorage.setItem('puchiemulator-ajustes', JSON.stringify({ bienvenidaVista: true, coloresConsola: false, ultimaCopia: Date.now() - 86_400_000 }))
+  })
+  await page.goto('/')
+  await anadir(page, 'prueba.gba')
+  const jugar = async () => {
+    await page.getByRole('button', { name: /prueba, Game Boy Advance/ }).first().click()
+    await expect(page.getByText('Cargando…')).toBeHidden()
+    await expect.poll(() => colorCentral(page)).toEqual([0, 0, 255])
+    await page.getByRole('button', { name: 'Menú' }).click()
+    await page.getByRole('button', { name: 'Salir a la biblioteca' }).click()
+  }
+  await jugar()
+  const aviso = page.getByText('¿Guardar la copia de hoy en iCloud?')
+  await expect(aviso).toBeVisible({ timeout: 10_000 })
+  const [descarga] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Guardar', exact: true }).click()])
+  expect(descarga.suggestedFilename()).toMatch(/^PuchiEmulator-partidas-\d{4}-\d\d-\d\d-\d\d\.\d\d\.\d\d\.puchicopia$/)
+  await descarga.saveAs(info.outputPath('copia.puchicopia'))
+  await expect(page.getByText(/Copia guardada: .*1 estado/)).toBeVisible()
+  // Hoy ya no se vuelve a ofrecer
+  await jugar()
+  await page.waitForTimeout(2500)
+  await expect(aviso).toHaveCount(0)
+  const hoja = await abrirNube(page)
+  await expect(hoja.getByText(/La última copia es de hoy a las/)).toBeVisible()
 })
 
 test('la hoja de bienvenida sale la primera vez y no vuelve', async ({ page }) => {

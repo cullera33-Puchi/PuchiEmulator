@@ -51,11 +51,9 @@ export interface Juego {
    */
   enNube?: EnNube
   /** Hay una copia del juego en Archivos, comprobada entera por la app (v0.136.0). Sin ella no se quita su descarga */
-  copiaNube?: { fecha: number }
+  copiaNube?: { fecha: number; /** El fichero que se comprobó, para pedirlo por su nombre (v0.137.0) */ fichero?: string }
   /** Guardado en Archivos desde la app, sin comprobar todavía (v0.136.0) */
   guardadoNube?: number
-  /** La última vez que se guardó en Archivos la partida de este juego, por separado (v0.136.0) */
-  copiaPartida?: number
 }
 
 export interface EnNube {
@@ -646,6 +644,7 @@ export function leerEstado(id: string, ranura: Ranura): Promise<Estado | undefin
 export async function guardarEstado(estado: Omit<Estado, 'clave'>): Promise<void> {
   const clave = claveEstado(estado.id, estado.ranura)
   const nombre = estado.nombre ?? (await leer<Estado>('estados', clave))?.nombre
+  olvidarCopiado(clave)
   return poner('estados', { ...estado, nombre, clave })
 }
 
@@ -721,8 +720,42 @@ export async function listarClavesEstados(): Promise<{ id: string; ranura: Ranur
   return lista
 }
 
+const COPIADOS = 'puchiemulator-estados-copiados'
+
+/**
+ * Los estados que ya van en alguna copia de partidas guardada en Archivos y no han cambiado desde entonces (v0.137.0): con
+ * muchos no caben todos en un fichero, y los que faltan van primero en el siguiente
+ */
+export function estadosCopiados(): Set<string> {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(COPIADOS) ?? '[]') as string[])
+  } catch {
+    return new Set()
+  }
+}
+
+export function anotarCopiados(claves: string[]): void {
+  try {
+    localStorage.setItem(COPIADOS, JSON.stringify([...new Set([...estadosCopiados(), ...claves])]))
+  } catch {
+    // Sin apuntarlos, irán otra vez en la copia siguiente
+  }
+}
+
+function olvidarCopiado(clave: string): void {
+  const s = estadosCopiados()
+  if (!s.delete(clave)) return
+  try {
+    localStorage.setItem(COPIADOS, JSON.stringify([...s]))
+  } catch {
+    // Con el almacenamiento lleno: mejor ninguno que uno de más
+    localStorage.removeItem(COPIADOS)
+  }
+}
+
 /** Pone un estado tal cual, con su clave (v0.60.0, recuperar una copia estado a estado). */
 export function ponerEstado(estado: Estado): Promise<void> {
+  olvidarCopiado(estado.clave)
   return poner('estados', estado)
 }
 

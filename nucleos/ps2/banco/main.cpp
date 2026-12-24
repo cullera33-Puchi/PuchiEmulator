@@ -140,7 +140,9 @@ extern std::atomic<uint32> g_puchiEeTicks, g_puchiEeIdleTicks;
 extern "C" EMSCRIPTEN_KEEPALIVE double b_ciclos() { return double(g_puchiEeTicks.load() - g_puchiEeIdleTicks.load()); }
 extern uint32 g_puchiKbLotes;
 uint32 PuchiLotesVivosEe();
+extern uint32 g_puchiAvisosGs[2];
 extern "C" {
+EMSCRIPTEN_KEEPALIVE uint32 b_avisos(int k) { return g_puchiAvisosGs[k]; }
 EMSCRIPTEN_KEEPALIVE uint32 b_partes(int k) { return g_puchiUsPartes[k].load(); }
 EMSCRIPTEN_KEEPALIVE void b_ajuste(int k, int v)
 {

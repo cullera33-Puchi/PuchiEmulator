@@ -106,6 +106,7 @@ interface ModuloPlay {
    * dibujado y las de otro; 5, la última vista (formatos y anchos de la textura y del framebuffer)
    */
   _ps2_dibujado?(cual: number): number
+  _ps2_avisos?(cual: number): number
 }
 
 /** Un fotograma que tarda más que esto se cuenta como parón (dos fotogramas de 60 Hz) */
@@ -359,6 +360,7 @@ export class NucleoPlay implements NucleoMotor {
 
   /** Cuentas del dibujo en lotes en la última medida (v0.98.0) */
   private lotesGlAntes = [0, 0, 0, 0, 0, 0]
+  private avisosAntes = [0, 0]
   /** Texturas que el juego ha vuelto a subir en la última medida (v0.114.0): iguales, vistas y nuevas */
   private texturasAntes = [0, 0, 0]
 
@@ -518,6 +520,10 @@ export class NucleoPlay implements NucleoMotor {
     const lotesGl = [19, 20, 21, 22, 23, 46].map((i) => (this.m._ps2_dibujado?.(i) ?? 0) >>> 0)
     const porFotogramaGl = lotesGl.map((v, i) => redondeo(((v - this.lotesGlAntes[i]) >>> 0) / f))
     this.lotesGlAntes = lotesGl
+    // Envíos del procesador al hilo del dibujo y veces que ese hilo se ha dormido, por fotograma (v0.137.0)
+    const avisos = [0, 2].map((i) => (this.m._ps2_avisos?.(i) ?? 0) >>> 0)
+    const porFotogramaAvisos = avisos.map((v, i) => redondeo(((v - this.avisosAntes[i]) >>> 0) / f))
+    this.avisosAntes = avisos
     // Texturas por su contenido (v0.114.0): vueltas a subir iguales, ya vistas y nuevas
     const texturas = [24, 25, 26].map((i) => (this.m._ps2_dibujado?.(i) ?? 0) >>> 0)
     const texNuevas = texturas.map((v, i) => (v - this.texturasAntes[i]) >>> 0)
@@ -580,6 +586,7 @@ export class NucleoPlay implements NucleoMotor {
       msVu0: redondeo(dPartes[4]),
       msVu1Ee: redondeo(dPartes[5]),
       msDma: redondeo(dPartes[6]),
+      ...(porFotogramaAvisos[0] ? { gsEnvios: porFotogramaAvisos[0], gsDormidas: porFotogramaAvisos[1] } : {}),
       // El bloque de código que más se repite (v0.63.0): dirección, su parte en % y sus primeras instrucciones,
       // para ver si es un bucle de espera que Play! no reconoce
       ...this.bloqueCaliente(),

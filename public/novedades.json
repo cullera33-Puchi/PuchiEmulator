@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.137.0",
+    "fecha": "24/12/2026",
+    "cambios": [
+      "iCloud: en Ajustes, Almacenamiento, «Juegos en iCloud», puedes guardar una consola entera o los juegos que marques, por partes. Al acabar, compruebas las copias de una vez y dejas solo en iCloud lo que quieras, para hacer sitio.",
+      "iCloud: «Elegir los que se quedan» te enseña todos los juegos con una marca. Los marcados están en el iPhone, sin conexión; el resto, solo en iCloud. Nunca se quita uno sin su copia comprobada.",
+      "Partidas: una vez al día, al salir de un juego, la app te ofrece guardar en iCloud una copia de todas tus partidas y de los estados nuevos.",
+      "La nube de la carátula con una marca quiere decir que el juego está en los dos sitios.",
+      "PlayStation 2: menos trabajo entre los dos hilos del emulador. Donde más debería notarse es en Los Simpson: Hit & Run."
+    ]
+  },
+  {
     "version": "0.136.0",
     "fecha": "24/12/2026",
     "cambios": [

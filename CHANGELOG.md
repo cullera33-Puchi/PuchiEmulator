@@ -1,5 +1,20 @@
 # Cambios
 
+## 0.137.0 (24/12/2026)
+
+La biblioteca entera en iCloud, por partes y eligiendo, una copia al día de todas las partidas y menos trabajo entre los dos hilos de la PlayStation 2. Sin probar en el iPhone.
+
+- iCloud: «Guardar juegos», en Ajustes, Almacenamiento, «Juegos en iCloud». Se elige por consolas enteras o juego a juego (todos los de una consola menos uno, por ejemplo), con lo que pesa lo marcado a la vista. Los cartuchos de cada consola van en un .zip (en varios si pasan de 190 MB, para que quepan en la hoja de compartir y no haya que bajar gigas por un juego), con la fecha y la hora en el nombre para que uno nunca se guarde encima de otro, y los juegos de disco, de uno en uno: un toque por cada fichero. Se puede saltar uno o parar, y seguir otro día.
+- iCloud: al acabar, se comprueban todas las copias a la vez, eligiendo sus ficheros, y la app ofrece dejar esos juegos solo en iCloud para hacer sitio y seguir con los demás. Así se puede pasar una biblioteca que no cabe dos veces en el iPhone.
+- iCloud: «Elegir los que se quedan», con todos los juegos por consolas y una marca en cada uno: los marcados están en el iPhone, para jugar sin conexión, y el resto, solo en iCloud. Lo que aún no tiene una copia comprobada no se puede quitar. Al marcar uno que solo está en iCloud, la app dice en qué fichero está y lo trae; del .zip de una consola vuelven solo los marcados.
+- iCloud: arriba, cuántos juegos hay ya en iCloud y lo que ocupan los del iPhone. En la carátula, la nube con una marca es que el juego está en los dos sitios.
+- Copia de partidas: una vez al día, al salir de un juego, la app ofrece guardar en iCloud un fichero con todas las partidas y los estados. Sustituye al aviso de cada juego al cerrarlo de la v0.136.0. Si los estados pasan de 180 MB, van primero los que no están en ninguna copia, y la app dice cuántos faltan: van en la del día siguiente o, guardándola a mano, en otro fichero al momento. El nombre lleva la hora, para que una copia no se guarde encima de otra que lleva más. El aviso se puede quitar, y espera si hay un «Deshacer» en la pantalla.
+- Un juego de cartucho que está en iCloud se abre eligiendo el .zip de su consola: la app encuentra el suyo dentro. Dos juegos con el mismo nombre se guardan con nombres distintos, también si son de consolas distintas.
+- iCloud, tras una revisión independiente que encontró 19 fallos antes de publicar: un fichero que iCloud no ha bajado ya no para la comprobación de los demás, y la app dice cuál es; quitar varios juegos sigue aunque uno falle; al traer muchos, el aviso los cuenta en lugar de tapar la pantalla; y el pack de texturas, que no va en la copia, se dice y no cuenta en su peso.
+- Mando, en las hojas de iCloud: lo marcado nunca queda detrás del botón de abajo, a él se llega bajando o desde cualquier juego hacia la derecha, y al subir se vuelve donde se estaba.
+- PlayStation 2, con los dos hilos: el procesador despierta al hilo del dibujo por grupos de paquetes y no con cada uno. En el banco de pruebas, el trabajo total de los dos hilos baja un 21 % en Los Simpson: Hit & Run y un 9 % en Gran Turismo 4, y nada en Need for Speed. En el iPhone puede ser menos: depende de cuánto espere el dibujo.
+- «Rendimiento» lleva `gsEnvios` y `gsDormidas`, los paquetes que manda el procesador de la PlayStation 2 y las veces que se duerme el dibujo, por campo.
+
 ## 0.136.0 (24/12/2026)
 
 Los juegos en iCloud, a fondo, y dos ahorros pequeños para el procesador en PlayStation 2. Sin probar en el iPhone ni con iCloud de verdad.

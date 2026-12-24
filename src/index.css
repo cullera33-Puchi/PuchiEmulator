@@ -2536,7 +2536,21 @@ body.en-juego .aviso {
   }
 }
 .hoja {
+  --relleno: 0px;
+  padding-bottom: var(--relleno);
   animation: subir 500ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+.hoja[role='dialog'] {
+  --relleno: calc(env(safe-area-inset-bottom) + 16px);
+}
+/* El resumen y el botón de una hoja larga, fijos abajo hasta el borde (v0.137.0): lo pegado se queda por encima del relleno
+   de la hoja, y por debajo asomaba la lista */
+.pie-hoja {
+  position: sticky;
+  z-index: 2;
+  bottom: calc(-1 * var(--relleno));
+  margin-bottom: calc(-1 * var(--relleno));
+  padding-bottom: var(--relleno);
 }
 .velo {
   animation: aparecer 450ms cubic-bezier(0.32, 0.72, 0, 1);
@@ -3089,7 +3103,7 @@ body.en-juego:has(.hoja) .ayuda-mando .tira {
 }
 /* Las hojas dejan ver su final por encima de la barra */
 body:has(.ayuda-mando) .hoja {
-  padding-bottom: calc(max(env(safe-area-inset-bottom), 8px) + 40px) !important;
+  --relleno: calc(max(env(safe-area-inset-bottom), 8px) + 40px);
 }
 
 /* El menú del juego en horizontal (v0.95.0): hoja ancha y dos columnas, casi todo a la vista. Con el mando se pasa de

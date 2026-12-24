@@ -1,7 +1,8 @@
 import 'fake-indexeddb/auto'
 import { readFileSync } from 'node:fs'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  anotarCopiados,
   _reiniciarConexion,
   actualizarJuego,
   leerJuego,
@@ -20,7 +21,7 @@ import {
 } from './almacen'
 import { anadirFichero, descargarJuego, ficheroParaArchivos, quitarDeLaBiblioteca, quitarDescarga, sha1 } from './biblioteca'
 import { unzipSync } from 'fflate'
-import { crearArchivo, ErrorArchivo, importarArchivo, importarCopia, leerArchivo, partirZip, prepararCopia, prepararEstadosPorPartes, repartirEnPartes } from './copias'
+import { copiaDeTodas, crearArchivo, ErrorArchivo, importarArchivo, importarCopia, leerArchivo, partirZip, prepararCopia, prepararEstadosPorPartes, repartirEnPartes, tocaCopiaDiaria } from './copias'
 
 const fichero = (n: string) => {
   const b = readFileSync(new URL(`../../tests/fixtures/${n}`, import.meta.url))
@@ -225,6 +226,73 @@ describe('copia de partidas binaria (formato 5, v0.60.0)', () => {
     }
     return b.buffer
   }
+
+  it('la copia de cada día lleva todas las partidas y los estados que quepan, y solo si hay algo nuevo (v0.137.0)', async () => {
+    expect(await copiaDeTodas('0.137.0')).toBeNull()
+    const [a, b] = ['a'.repeat(40), 'b'.repeat(40)]
+    await guardarPartida({ id: a, datos: new Uint8Array([1]).buffer, fecha: 50 })
+    await guardarPartida({ id: b, datos: new Uint8Array([2]).buffer, fecha: 50 })
+    for (const [id, ranura] of [[a, '1'], [a, 'auto'], [b, 'rapida']] as const) await guardarEstado({ id, ranura, datos: ruido(100_000, 5), fecha: 60 })
+    // Sin sitio para todos, primero el punto donde se dejó y después el guardado rápido
+    const entera = (await prepararCopia(true, '0.137.0'))!.fichero.size
+    const c = (await prepararCopia(true, '0.137.0', undefined, undefined, { bytes: Math.round(entera * 0.8) }))!
+    expect(c).toMatchObject({ partidas: 2, estados: 2, fuera: 1 })
+    expect(await copiaDeTodas('0.137.0')).toMatchObject({ partidas: 2, estados: 3, fuera: 0 })
+    // Con un juego abierto se deja
+    expect(await copiaDeTodas('0.137.0', { sigue: () => false })).toBeNull()
+    await borrarTodo()
+    expect(await importarCopia(c.fichero)).toMatchObject({ partidas: 2, estados: 2 })
+    expect(await leerEstado(a, 'auto')).toBeTruthy()
+    expect(await leerEstado(b, 'rapida')).toBeTruthy()
+    expect(await leerEstado(a, '1')).toBeUndefined()
+  })
+
+  it('los estados que no caben van en otro fichero, y entre todos los llevan todos (v0.137.0)', async () => {
+    const guardado = new Map<string, string>()
+    vi.stubGlobal('localStorage', { getItem: (k: string) => guardado.get(k) ?? null, setItem: (k: string, v: string) => guardado.set(k, v), removeItem: (k: string) => guardado.delete(k) })
+    const ids = ['a', 'b', 'c'].map((x) => x.repeat(40))
+    for (const [i, id] of ids.entries()) {
+      await guardarPartida({ id, datos: new Uint8Array([i]).buffer, fecha: 50 })
+      for (const ranura of ['auto', '1', '2', '3'] as const) await guardarEstado({ id, ranura, datos: ruido(100_000, i + 5), fecha: 60 })
+    }
+    const entera = (await prepararCopia(true, 'x'))!.fichero.size
+    const bytes = Math.round(entera * 0.4)
+    const copias = []
+    for (let parte = 1; parte < 9; parte++) {
+      const c = await prepararCopia(true, 'x', undefined, undefined, { bytes, parte })
+      if (!c) break
+      expect(c.partidas).toBe(parte === 1 ? 3 : 0)
+      expect(c.estados + c.fuera!).toBe(12 - copias.reduce((n, x) => n + x.estados, 0))
+      expect(c.fichero.name).toMatch(parte === 1 ? /\d\.puchicopia$/ : new RegExp(`, parte ${parte}\\.puchicopia$`))
+      copias.push(c)
+      anotarCopiados(c.claves!)
+      if (!c.sinCopiar) break
+    }
+    expect(copias.length).toBeGreaterThan(2)
+    expect(copias.at(-1)!.sinCopiar).toBe(0)
+    // El que cambia va el primero en la copia siguiente, aunque sea el de la ranura del final
+    await guardarEstado({ id: ids[1], ranura: '3', datos: ruido(100_000, 77), fecha: 90 })
+    const otra = (await prepararCopia(true, 'x', undefined, undefined, { bytes }))!
+    expect(otra.claves![0]).toBe(`${ids[1]}:3`)
+    expect(otra).toMatchObject({ partidas: 3, sinCopiar: 0 })
+    expect(otra.fuera).toBeGreaterThan(0)
+    // Recuperadas todas, está todo
+    await borrarTodo()
+    for (const c of copias) await importarCopia(c.fichero)
+    for (const id of ids) for (const r of ['auto', '1', '2', '3'] as const) expect(await leerEstado(id, r)).toBeTruthy()
+    vi.unstubAllGlobals()
+  })
+
+  it('se ofrece una vez al día', () => {
+    const hoy = new Date(2026, 11, 24, 20).getTime()
+    const ayer = hoy - 86_400_000
+    expect(tocaCopiaDiaria({}, hoy)).toBe(true)
+    expect(tocaCopiaDiaria({ copiaDiaria: false }, hoy)).toBe(false)
+    expect(tocaCopiaDiaria({ ultimaCopia: hoy - 3_600_000 }, hoy)).toBe(false)
+    expect(tocaCopiaDiaria({ ultimaCopia: hoy - 3_600_000, copiaSinEstados: true }, hoy)).toBe(true)
+    expect(tocaCopiaDiaria({ ultimaCopia: ayer, copiaOfrecida: hoy - 3_600_000 }, hoy)).toBe(false)
+    expect(tocaCopiaDiaria({ ultimaCopia: ayer, copiaOfrecida: ayer }, hoy)).toBe(true)
+  })
 
   it('ida y vuelta: partidas, estados con captura, nombre y disco, notas, fichas y tiempo jugado', async () => {
     const r = await anadirFichero('prueba.gba', fichero('prueba.gba'))

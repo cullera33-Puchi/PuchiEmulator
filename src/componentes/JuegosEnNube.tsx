@@ -5,21 +5,20 @@
  * su copia, comprobarla y quitarlo de la app. Para jugar se elige el fichero, que se lee de donde está o, si se pide, se
  * copia a la app para jugar sin conexión.
  */
-import { Check, ChevronRight, CloudDownload, Play } from 'lucide-react'
+import { Check, CloudDownload, Play } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { altavoz } from '../emulador/audio'
 import { cierreDelJuego } from '../emulador/sesion'
 import { cambiarAjustes, leerAjustes, useAjustes } from '../lib/ajustes'
-import { esSinEspacio, leerJuego, listarJuegos, modificarJuego, pedirPersistencia, type Juego, type Ranura } from '../lib/almacen'
+import { esSinEspacio, leerJuego, pedirPersistencia, type Juego, type Ranura } from '../lib/almacen'
 import { descargarJuego, originalesNeoGeo, pesoDescarga, quitarDescarga } from '../lib/biblioteca'
+import { copiaDeTodas, guardarCopia, tocaCopiaDiaria } from '../lib/copias'
 import { cuando, plural, tamano } from '../lib/formato'
-import { anotarGuardado, cartuchosEnLaApp, comprobarCopias, ficheroParaNube, guardarEnArchivos, jugarSinCopiar, MAXIMO_HOJA, partidaParaArchivos, partidaSinCopiar, zipDeCartuchos, type Comprobacion } from '../lib/nube'
+import { anotarGuardado, comprobarCopias, ficheroParaNube, guardarEnArchivos, jugarSinCopiar, MAXIMO_HOJA, sitioDe, type Comprobacion } from '../lib/nube'
 import { registrar } from '../lib/registro'
-import { CONSOLAS_APP, consolaDe, SISTEMAS } from '../lib/sistemas'
+import { CONSOLAS_APP, consolaDe } from '../lib/sistemas'
 import { APP_VERSION } from '../lib/version'
-import { useAnadirJuegos } from './AnadirJuegos'
 import { Hoja, Interruptor, useInterfaz } from './Interfaz'
-import { LeyendaNube } from './NubeJuego'
 
 /** La biblioteca ha cambiado fuera de la pantalla que la enseña: que la vuelva a leer */
 export const JUEGOS_CAMBIADOS = 'juegos-cambiados'
@@ -39,13 +38,18 @@ export interface PedidoDescarga {
   cargar?: Ranura
 }
 
+/** El fichero de un juego en Archivos: el que se comprobó (puede ser el .zip de su consola) o, sin saberlo, el de la app */
+export const ficheroEnArchivos = (j: Juego): string => j.copiaNube?.fichero ?? j.nombreFichero
+
 /** Qué hay que elegir en Archivos para volver a tener el juego */
 function queElegir(j: Juego): string {
   const n = j.enNube?.discos ?? 1
-  const hoja = /\.(cue|gdi)$/i.test(j.nombreFichero)
-  if (n > 1) return `«${j.nombreFichero}» y el resto de sus ${n} discos, todos a la vez`
-  if (/\.gdi$/i.test(j.nombreFichero)) return `«${j.nombreFichero}» y todas sus pistas, a la vez`
-  return hoja ? `«${j.nombreFichero}» y sus .bin, a la vez` : `«${j.nombreFichero}»`
+  const f = ficheroEnArchivos(j)
+  // El .zip que guarda la app lleva dentro todos los ficheros del disco
+  if (/\.zip$/i.test(f)) return `«${f}»`
+  if (n > 1) return `«${f}» y el resto de sus ${n} discos, todos a la vez`
+  if (/\.gdi$/i.test(f)) return `«${f}» y todas sus pistas, a la vez`
+  return /\.cue$/i.test(f) ? `«${f}» y sus .bin, a la vez` : `«${f}»`
 }
 
 /** Al tocar un juego que está en iCloud: elegir su fichero y jugar, sin copiarlo o dejándolo en la app (v0.136.0) */
@@ -126,7 +130,7 @@ export function HojaDescargar({ pedido, alCerrar, alJugar }: { pedido: PedidoDes
                   <div className="min-w-0">
                     <p className="font-semibold">Este juego está en iCloud</p>
                     <p className="texto-15 break-words text-zinc-500">
-                      Elige en Archivos {queElegir(juego)} ({tamano(juego.tam)}). Tu partida y tus estados siguen aquí.
+                      Elige en Archivos {queElegir(juego)}{juego.copiaNube?.fichero && /\.zip$/i.test(juego.copiaNube.fichero) ? '' : ` (${tamano(juego.tam)})`}. Tu partida y tus estados siguen aquí.
                     </p>
                   </div>
                 </div>
@@ -162,24 +166,25 @@ export function HojaDescargar({ pedido, alCerrar, alJugar }: { pedido: PedidoDes
   )
 }
 
-/** En qué punto está un juego que se va a pasar a iCloud */
-function estadoCopia(j: Juego): string {
-  if (j.copiaNube) return `Copia comprobada ${cuando(j.copiaNube.fecha).toLowerCase()}`
-  return j.guardadoNube ? 'Guardado, falta comprobar la copia' : 'Solo en el iPhone'
-}
+/** Dónde está un juego, para las listas */
+export const nombreDeSitio = (j: Juego): string => ({ nube: 'Solo en iCloud', 'los-dos': 'En el iPhone y en iCloud', 'sin-comprobar': 'En el iPhone, falta comprobar su copia', iphone: 'Solo en el iPhone' })[sitioDe(j)]
 
 /** Lo que ha salido de comprobar unas copias, en una frase */
 function resumenComprobacion({ bien, mal }: Comprobacion): string {
   const partes: string[] = []
   if (bien.length) partes.push(bien.length === 1 ? `la copia de «${bien[0].nombre}» es igual` : `${bien.length} copias comprobadas`)
   if (mal.length === 1) partes.push(`«${mal[0].nombre}»: ${mal[0].motivo}`)
-  else if (mal.length) partes.push(`${mal.length} ficheros no valen: ${[...new Set(mal.map((x) => x.motivo))].join('; ')}`)
+  else if (mal.length) {
+    // Cuáles son, si caben: con cien ficheros, los tres primeros
+    const nombres = mal.slice(0, 3).map((x) => `«${x.nombre}»`)
+    partes.push(`${mal.length} ficheros no valen (${nombres.join(', ')}${mal.length > 3 ? ` y ${mal.length - 3} más` : ''}): ${[...new Set(mal.map((x) => x.motivo))].slice(0, 2).join('; ')}`)
+  }
   const texto = partes.join('. ')
   return texto ? texto.charAt(0).toUpperCase() + texto.slice(1) : 'No había nada que comprobar'
 }
 
 /** Elegir copias en Archivos y comprobarlas, para uno o para muchos */
-function useComprobar(alAcabar: (r: Comprobacion) => Promise<void> | void) {
+export function useComprobar(alAcabar: (r: Comprobacion) => Promise<void> | void) {
   const { avisar } = useInterfaz()
   const selector = useRef<HTMLInputElement>(null)
   const [comprobando, setComprobando] = useState<number | null>(null)
@@ -187,15 +192,17 @@ function useComprobar(alAcabar: (r: Comprobacion) => Promise<void> | void) {
     if (selector.current) selector.current.value = ''
     if (!ficheros.length) return
     setComprobando(0)
+    let r: Comprobacion = { bien: [], mal: [] }
     try {
-      const r = await comprobarCopias(ficheros, setComprobando)
+      r = await comprobarCopias(ficheros, setComprobando)
       avisar(resumenComprobacion(r), r.mal.length ? { texto: 'Vale', fn: () => undefined } : undefined)
-      if (r.bien.length) avisarJuegosCambiados()
-      await alAcabar(r)
     } catch (e) {
       registrar('error', 'No se pudieron comprobar las copias', (e as Error)?.message ?? String(e))
       avisar('No se ha podido leer el fichero. Mira que se haya bajado entero de iCloud y vuelve a intentarlo')
     } finally {
+      // También si ha fallado: lo comprobado hasta ahí vale
+      avisarJuegosCambiados()
+      await Promise.resolve(alAcabar(r)).catch(() => undefined)
       setComprobando(null)
     }
   }
@@ -206,10 +213,10 @@ function useComprobar(alAcabar: (r: Comprobacion) => Promise<void> | void) {
   }
 }
 
-const porciento = (f: number) => `${Math.floor(f * 100)} %`
+export const porciento = (f: number) => `${Math.floor(f * 100)} %`
 
 /** Quitar de la app juegos con su copia comprobada, con la pregunta */
-function useQuitarComprobados() {
+export function useQuitarComprobados() {
   const { avisar, confirmar } = useInterfaz()
   return async (juegos: Juego[]): Promise<Juego[]> => {
     const peso = juegos.reduce((s, j) => s + pesoDescarga(j), 0)
@@ -219,24 +226,27 @@ function useQuitarComprobados() {
     const hacenFalta = await originalesNeoGeo(juegos)
     const ok = await confirmar({
       titulo: uno ? `¿Quitar «${juegos[0].nombre}» de la app?` : `¿Quitar ${juegos.length} juegos de la app?`,
-      mensaje: `Se liberan ${tamano(peso)}. ${uno ? 'Su copia está comprobada' : 'Sus copias están comprobadas'}: no ${uno ? 'la' : 'las'} borres de Archivos. ${uno ? 'Sigue en la biblioteca, con su partida, sus estados y su carátula' : 'Siguen en la biblioteca, con sus partidas, estados y carátulas'}.${packs ? ` ${uno ? 'Su pack de texturas se quita también' : `También se ${packs === 1 ? 'quita un pack' : `quitan ${packs} packs`} de texturas`}.` : ''}${hacenFalta.length ? ` Otros juegos de Neo Geo necesitan ${hacenFalta.map((j) => `«${j.nombre}»`).join(' y ')} en la app para abrirse.` : ''}`,
+      mensaje: `Se liberan ${tamano(peso)}. ${uno ? 'Su copia está comprobada' : 'Sus copias están comprobadas'}: no ${uno ? 'la' : 'las'} borres de Archivos. ${uno ? 'Sigue en la biblioteca, con su partida, sus estados y su carátula' : 'Siguen en la biblioteca, con sus partidas, estados y carátulas'}.${packs ? ` ${uno ? 'Su pack de texturas se quita también' : `También se ${packs === 1 ? 'quita un pack' : `quitan ${packs} packs`} de texturas`}, que no ${packs === 1 ? 'va' : 'van'} en la copia.` : ''}${hacenFalta.length ? ` Otros juegos de Neo Geo necesitan ${hacenFalta.map((j) => `«${j.nombre}»`).join(' y ')} en la app para abrirse.` : ''}`,
       aceptar: 'Quitar de la app',
     })
     if (!ok) return []
     const quitados: Juego[] = []
+    const noQuitados: Juego[] = []
     let bytes = 0
-    try {
-      for (const j of juegos) {
+    for (const j of juegos) {
+      try {
         const r = await quitarDescarga(j.id)
         if (!r) continue
         quitados.push(r.juego)
         bytes += r.bytes
+      } catch (e) {
+        // Los demás siguen (v0.137.0): uno que falla los dejaba a todos en la app
+        registrar('error', 'No se pudo quitar un juego de la app', (e as Error)?.message ?? String(e))
+        noQuitados.push(j)
       }
-      avisar(`${quitados.length === 1 ? 'Juego en iCloud' : `${quitados.length} juegos en iCloud`}: ${tamano(bytes)} libres`)
-    } catch (e) {
-      registrar('error', 'No se pudo quitar un juego de la app', (e as Error)?.message ?? String(e))
-      avisar('No se ha podido quitar el juego de la app')
     }
+    const no = noQuitados.length ? `No se ${noQuitados.length === 1 ? `ha podido quitar «${noQuitados[0].nombre}»` : `han podido quitar ${noQuitados.length} juegos`}` : ''
+    avisar([quitados.length || !no ? `${quitados.length === 1 ? 'Juego en iCloud' : `${quitados.length} juegos en iCloud`}: ${tamano(bytes)} libres` : '', no].filter(Boolean).join('. '), no ? { texto: 'Vale', fn: () => undefined } : undefined)
     // El inicio, montado debajo, también enseña la nube (v0.128.0)
     avisarJuegosCambiados()
     return quitados
@@ -316,7 +326,7 @@ export function HojaPasar({ juego: pedido, alCerrar, alCambiar }: { juego: Juego
               {paso(2, !!juego.copiaNube)}
               <span className="min-w-0 flex-1">
                 <span className="block text-acento dark:text-acento-oscuro">{comprobar.comprobando !== null ? `Leyendo la copia, ${porciento(comprobar.comprobando)}` : 'Comprobar la copia'}</span>
-                <span className="block texto-13 text-zinc-500">{juego.copiaNube ? estadoCopia(juego) : 'Elígela en Archivos: la app la lee entera y mira que sea igual que el juego.'}</span>
+                <span className="block texto-13 text-zinc-500">{juego.copiaNube ? `Copia comprobada ${cuando(juego.copiaNube.fecha).toLowerCase()}` : 'Elígela en Archivos: la app la lee entera y mira que sea igual que el juego.'}</span>
               </span>
             </button>
             <div className="separador" />
@@ -351,163 +361,41 @@ export function HojaPasar({ juego: pedido, alCerrar, alCambiar }: { juego: Juego
   )
 }
 
+export const copiaGuardada = (c: { partidas: number; estados: number }): string =>
+  `Copia guardada: ${[c.partidas ? plural(c.partidas, 'partida', 'partidas') : '', plural(c.estados, 'estado', 'estados')].filter(Boolean).join(' y ')}`
+
 /**
- * Al cerrar un juego de iCloud, el aviso para guardar también allí su partida, si hay algo nuevo (v0.136.0). Se puede
- * dejar pasar: la partida está siempre en el iPhone. Nunca encima de otro juego que se haya abierto mientras (`sinJuego`)
+ * Una vez al día, al cerrar un juego y si hay algo nuevo, el aviso para guardar en iCloud una copia de todas las partidas
+ * (v0.137.0, petición del usuario; en la v0.136.0, la de cada juego al cerrarlo). Se puede dejar pasar: las partidas están
+ * siempre en el iPhone. Se prepara antes de ofrecerla, para que baste un toque, y nunca con otro juego abierto (`sinJuego`)
  */
-export function useAvisoPartida(sinJuego: () => boolean): (id: string) => Promise<void> {
-  const { avisar } = useInterfaz()
-  return useCallback(
-    async (id) => {
-      const j = await leerJuego(id)
-      if (!j?.enNube) return
-      // El cierre guarda la partida y el punto donde se dejó
-      await cierreDelJuego()
-      if (!(await partidaSinCopiar(id))) return
-      const p = await partidaParaArchivos(j, APP_VERSION).catch(() => null)
-      if (!p) return
-      const hecha = Date.now()
-      const ofrecer = () =>
-        sinJuego() &&
-        avisar(`Partida de «${j.nombre}» guardada en el iPhone. ¿Una copia en iCloud?${p.sinRanuras ? ' Va sin los estados de las ranuras, que ocupan demasiado.' : ''}`, {
-          texto: 'Guardar',
-          fn: () =>
-            void guardarEnArchivos(p.fichero).then(async (r) => {
-              if (r === 'sin-permiso') return void ofrecer()
-              if (r !== 'cancelado') await modificarJuego(id, (x) => ({ ...x, copiaPartida: hecha }))
-            }),
-        })
-      ofrecer()
-    },
-    [avisar, sinJuego],
-  )
-}
-
-/** Ajustes, Almacenamiento: pasar juegos a iCloud, comprobar sus copias, traerlos y añadir otros sin descargarlos */
-export function HojaNube({ abierta, alCerrar, alCambiar }: { abierta: boolean; alCerrar: () => void; alCambiar: () => Promise<void> }) {
-  const { avisar } = useInterfaz()
-  const [juegos, setJuegos] = useState<Juego[]>([])
-  const [pasar, setPasar] = useState<Juego | null>(null)
-  const [zip, setZip] = useState<number | File | null>(null)
-  const quitarComprobados = useQuitarComprobados()
-  const leer = async () => setJuegos((await listarJuegos()).sort((a, b) => pesoDescarga(b) - pesoDescarga(a) || a.nombre.localeCompare(b.nombre, 'es')))
-  const releer = async () => {
-    await leer()
-    await alCambiar()
-  }
-  const anadir = useAnadirJuegos(releer)
-  const comprobar = useComprobar(releer)
-
-  useEffect(() => {
-    if (!abierta) return
-    setZip(null)
-    void leer()
-  }, [abierta])
-
-  const enElIphone = juegos.filter((j) => !j.enNube)
-  const fuera = juegos.length - enElIphone.length
-  const comprobados = enElIphone.filter((j) => j.copiaNube)
-  const cartuchos = cartuchosEnLaApp(juegos)
-
-  const mandarZip = async (f: File) => {
-    const r = await guardarEnArchivos(f)
-    if (r === 'sin-permiso') return setZip(f)
-    setZip(null)
-    if (r === 'cancelado') return
-    for (const j of cartuchos) if (!j.copiaNube) await anotarGuardado(j.id)
-    await releer()
-    avisar('Cuando esté en Archivos, vuelve y toca «Comprobar copias guardadas» con ese mismo .zip')
-  }
-  const guardarCartuchos = async () => {
-    if (zip instanceof File) return void mandarZip(zip)
-    const inicio = Date.now()
-    setZip(0)
-    try {
-      const f = await zipDeCartuchos(juegos, setZip)
-      if (!f) return setZip(null)
-      if (Date.now() - inicio > 1500) setZip(f)
-      else await mandarZip(f)
-    } catch (e) {
-      setZip(null)
-      registrar('error', 'No se pudo preparar el .zip de los cartuchos', (e as Error)?.message ?? String(e))
-      avisar('No se ha podido preparar el .zip')
-    }
-  }
-  const ocupado = comprobar.comprobando !== null || typeof zip === 'number'
-
-  return (
-    <>
-      <Hoja abierta={abierta} alCerrar={() => !ocupado && alCerrar()} titulo="Juegos en iCloud">
-        <p className="pie-grupo mb-2">
-          <LeyendaNube /> La partida, los estados y la carátula se quedan siempre en el iPhone.
-          {fuera ? ` Ahora hay ${plural(fuera, 'juego', 'juegos')} en iCloud.` : ''}
-        </p>
-
-        <p className="cabecera-grupo">Pasar juegos a iCloud</p>
-        <div className="lista">
-          {cartuchos.length > 1 && (
-            <>
-              <button className="fila text-acento dark:text-acento-oscuro" disabled={ocupado} onClick={() => void guardarCartuchos()}>
-                {typeof zip === 'number' ? `Preparando los cartuchos, ${porciento(zip)}` : zip ? 'Ya está listo: toca para guardarlo' : `Guardar los ${cartuchos.length} cartuchos en un .zip`}
-              </button>
-              <div className="separador" />
-            </>
-          )}
-          <button className="fila text-acento dark:text-acento-oscuro" disabled={ocupado} onClick={comprobar.elegir}>
-            {comprobar.comprobando !== null ? `Leyendo las copias, ${porciento(comprobar.comprobando)}` : 'Comprobar copias guardadas'}
-          </button>
-          {comprobados.length > 0 && (
-            <>
-              <div className="separador" />
-              <button className="fila justify-between gap-3" disabled={ocupado} onClick={() => void quitarComprobados(comprobados).then(releer)}>
-                <span className="text-acento dark:text-acento-oscuro">{comprobados.length === 1 ? 'Quitar de la app el comprobado' : `Quitar de la app los ${comprobados.length} comprobados`}</span>
-                <span className="shrink-0 text-zinc-500">{tamano(comprobados.reduce((s, j) => s + pesoDescarga(j), 0))}</span>
-              </button>
-            </>
-          )}
-        </div>
-        <p className="pie-grupo">
-          Toca un juego de la lista de abajo para guardarlo en Archivos. Después, comprueba las copias: puedes elegir varias a la vez. Solo se quita de la app lo que está comprobado.
-          {cartuchos.length > 1 ? ' El .zip de los cartuchos lleva una carpeta por consola: tócalo en Archivos y queda la biblioteca ordenada.' : ''}
-        </p>
-
-        <p className="cabecera-grupo mt-5">Traer juegos</p>
-        <div className="lista">
-          <button className="fila text-acento dark:text-acento-oscuro" disabled={ocupado} onClick={anadir.abrir}>
-            Tener juegos de iCloud en la app
-          </button>
-          <div className="separador" />
-          <button className="fila text-acento dark:text-acento-oscuro" disabled={ocupado} onClick={anadir.abrirSinDescargar}>
-            Añadir juegos sin descargarlos
-          </button>
-        </div>
-        <p className="pie-grupo">Para un viaje, elige en Archivos los ficheros de los juegos que te llevas, todos a la vez: se copian a la app y se juegan sin conexión. Los que añadas sin descargar se leen una vez para reconocerlos y no se guardan.</p>
-
-        <p className="cabecera-grupo mt-5">En el iPhone</p>
-        <div className="lista" data-testid="juegos-descargados">
-          {!enElIphone.length && <p className="fila text-zinc-500">Ningún juego</p>}
-          {enElIphone.map((j, i) => (
-            <div key={j.id}>
-              {i > 0 && <div className="separador" />}
-              <button className="fila gap-3" aria-label={`${j.nombre}, ${tamano(pesoDescarga(j))}, ${estadoCopia(j)}`} disabled={ocupado} onClick={() => setPasar(j)}>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate">{j.nombre}</span>
-                  <span className={`block texto-13 ${j.copiaNube ? 'text-green-700 dark:text-green-500' : 'text-zinc-500'}`}>
-                    {SISTEMAS[j.sistema].nombre}, {estadoCopia(j).charAt(0).toLowerCase() + estadoCopia(j).slice(1)}
-                  </span>
-                </span>
-                <span className="flex items-center gap-1 text-zinc-500">
-                  {tamano(pesoDescarga(j))}
-                  <ChevronRight size={18} className="text-zinc-400" />
-                </span>
-              </button>
-            </div>
-          ))}
-        </div>
-        {anadir.elementos}
-        {comprobar.elemento}
-      </Hoja>
-      <HojaPasar juego={pasar} alCerrar={() => setPasar(null)} alCambiar={releer} />
-    </>
-  )
+export function useCopiaDiaria(sinJuego: () => boolean): () => Promise<void> {
+  const { avisar, hayAvisoConBoton } = useInterfaz()
+  return useCallback(async () => {
+    if (!tocaCopiaDiaria(leerAjustes())) return
+    // El cierre guarda la partida y el punto donde se dejó
+    await cierreDelJuego()
+    await new Promise((r) => setTimeout(r, 1000))
+    if (!sinJuego()) return
+    const c = await copiaDeTodas(APP_VERSION, { sigue: sinJuego }).catch((e: Error) => {
+      registrar('error', 'No se pudo preparar la copia del día', e?.message ?? String(e))
+      return null
+    })
+    if (!c) return
+    // El «Deshacer» de otro aviso no se quita de en medio: se espera a que se vaya
+    while (sinJuego() && hayAvisoConBoton()) await new Promise((r) => setTimeout(r, 300))
+    if (!sinJuego()) return
+    cambiarAjustes({ copiaOfrecida: Date.now() })
+    const ofrecer = () =>
+      sinJuego() &&
+      avisar('Tus partidas están en el iPhone. ¿Guardar la copia de hoy en iCloud?', {
+        texto: 'Guardar',
+        fn: () =>
+          void guardarCopia(c).then((r) => {
+            if (r === 'sin-permiso') ofrecer()
+            else if (r !== 'cancelado') avisar(copiaGuardada(c) + (c.sinCopiar ? `. ${plural(c.sinCopiar, 'estado no cabía y va', 'estados no cabían y van')} en la próxima; para guardarlo todo ya, Ajustes, Juegos en iCloud` : ''))
+          }),
+      })
+    ofrecer()
+  }, [avisar, sinJuego, hayAvisoConBoton])
 }

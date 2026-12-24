@@ -3,16 +3,16 @@ import { crc32 as crcDeNode } from 'node:zlib'
 import { readFileSync } from 'node:fs'
 import { unzipSync, zipSync } from 'fflate'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { _reiniciarConexion, guardarEstado, guardarPartida, leerJuego, leerRomGuardada, listarJuegos } from './almacen'
-import { abrirZips, anadirFichero, huellaDe, quitarDescarga } from './biblioteca'
-import { importarCopia } from './copias'
+import { _reiniciarConexion, leerJuego, leerRomGuardada, listarJuegos, type Juego } from './almacen'
+import { abrirZips, anadirFichero, descargarJuego, huellaDe, quitarDescarga, type ComoAnadir } from './biblioteca'
 import { Crc32 } from './crc32'
-import { anotarGuardado, comprobarCopias, ficheroParaNube, jugarSinCopiar, partidaParaArchivos, partidaSinCopiar, zipDeCartuchos } from './nube'
+import { anotarGuardado, comprobarCopias, enviosDe, ficheroDeEnvio, ficheroParaNube, jugarSinCopiar } from './nube'
 import { esPaqueteVita, finalDePaquete, indiceDePaquete } from './paqueteVita'
 import { conPrestado, devolver, ficherosPrestados, prestar, romDeJuego, siguePrestado } from './prestados'
 import { NOTA_ZIP, trozosDeZip, zipDePiezas } from './zipFichero'
 
 const fichero = (nombre: string) => new Uint8Array(readFileSync(`tests/fixtures/${nombre}`)).buffer as ArrayBuffer
+const bytesDe = (nombre: string) => new Uint8Array(fichero(nombre))
 const elegido = (nombre: string, como = nombre) => new File([fichero(nombre)], como)
 const bytes = (n: number, k = 7) => Uint8Array.from({ length: n }, (_, i) => (i * k + (i >> 8)) & 255)
 const crc = (b: Uint8Array) => new Crc32().actualizar(b).resumen()
@@ -81,15 +81,102 @@ describe('la biblioteca en iCloud (v0.136.0)', () => {
     expect(await leerRomGuardada(j.id)).toBeUndefined()
   })
 
-  it('los cartuchos van en un .zip con una carpeta por consola, y con ese mismo .zip se comprueban todos', async () => {
-    const nombres = ['prueba.gba', 'prueba.gb', 'prueba.nes']
-    for (const n of nombres) await nuevo(n)
-    const z = (await zipDeCartuchos(await listarJuegos()))!
-    expect(Object.keys(unzipSync(new Uint8Array(await z.arrayBuffer()))).sort()).toEqual(['PuchiEmulator/Game Boy Advance/prueba.gba', 'PuchiEmulator/Game Boy y Game Boy Color/prueba.gb', 'PuchiEmulator/NES/prueba.nes'])
-    expect((await comprobarCopias([z])).bien).toHaveLength(3)
+  it('los cartuchos van en un .zip por consola, y con esos .zip se comprueban todos a la vez (v0.137.0)', async () => {
+    for (const n of ['prueba.gba', 'prueba.gb', 'prueba.nes']) await nuevo(n)
+    const otra = bytesDe('prueba.gba')
+    otra[otra.length - 1] ^= 1
+    await anadirFichero('Otra versión.gba', otra.buffer as ArrayBuffer)
+    const envios = enviosDe(await listarJuegos())
+    // Uno solo de una consola va suelto
+    expect(envios.map((e) => [e.zip, e.juegos.length])).toEqual([[undefined, 1], ['gba', 2], [undefined, 1]])
+    const ficheros = (await Promise.all(envios.map((e) => ficheroDeEnvio(e)))) as File[]
+    const zip = ficheros.find((f) => f.name.endsWith('.zip'))!
+    // Con la fecha y la hora: el de otro día no se guarda encima
+    expect(zip.name).toMatch(/^Game Boy Advance, 2 juegos, \d{4}-\d\d-\d\d \d\d\.\d\d\.\d\d\.zip$/)
+    expect(Object.keys(unzipSync(new Uint8Array(await zip.arrayBuffer()))).sort()).toEqual(['Game Boy Advance/Otra versión.gba', 'Game Boy Advance/prueba.gba'])
+    expect((await comprobarCopias(ficheros)).bien).toHaveLength(4)
     for (const j of await listarJuegos()) expect(await quitarDescarga(j.id)).toBeTruthy()
     // Ya no queda ninguno que guardar
-    expect(await zipDeCartuchos(await listarJuegos())).toBeNull()
+    expect(enviosDe(await listarJuegos())).toEqual([])
+    // Con el .zip de la consola entera se juega a cualquiera de los suyos, y se vuelve a tener en la app
+    for (const j of (await listarJuegos()).filter((x) => x.sistema === 'gba')) {
+      expect(await jugarSinCopiar(j, [zip])).toEqual({ tipo: 'bien' })
+      expect((await romDeJuego(j.id))?.byteLength).toBe(j.tam)
+      devolver(j.id)
+      expect(await descargarJuego(j, [zip])).toMatchObject({ tipo: 'bien', juego: { id: j.id } })
+    }
+    const nes = (await listarJuegos()).find((x) => x.sistema === 'nes')!
+    expect(await jugarSinCopiar(nes, [zip])).toMatchObject({ tipo: 'mal' })
+  })
+
+  it('los de disco y los cartuchos grandes van sueltos, primero los pequeños, y un .zip cabe en la hoja de compartir', () => {
+    const j = (id: string, sistema: string, mb: number, mas: object = {}) => ({ id, nombre: id, sistema, tam: mb * 1048576, nombreFichero: `${id}.x`, ...mas }) as unknown as Juego
+    const disco = { disco: { carpeta: 'c', principal: 'p', ficheros: ['p'] } }
+    const ds = Array.from({ length: 12 }, (_, i) => j(`ds${i}`, 'nds', 60))
+    const envios = enviosDe([j('gt', 'ps2', 3000, disco), j('grande', 'nds', 256), j('xeno', 'psx', 700, disco), ...ds, j('nube', 'gba', 8, { enNube: {} })])
+    expect(envios.map((e) => [e.zip, e.juegos.length, e.juegos[0].id, e.parte])).toEqual([
+      ['nds', 3, 'ds0', [1, 4]],
+      ['nds', 3, 'ds3', [2, 4]],
+      ['nds', 3, 'ds6', [3, 4]],
+      ['nds', 3, 'ds9', [4, 4]],
+      [undefined, 1, 'grande', undefined],
+      [undefined, 1, 'xeno', undefined],
+      [undefined, 1, 'gt', undefined],
+    ])
+  })
+
+  it('dos juegos con el mismo nombre no se guardan uno encima del otro', async () => {
+    const a = await nuevo('prueba.gba')
+    const otra = bytesDe('prueba.gba')
+    otra[otra.length - 1] ^= 1
+    const r = await anadirFichero('prueba.gba', otra.buffer as ArrayBuffer)
+    const nombres = await Promise.all((await listarJuegos()).map(async (j) => (await ficheroParaNube(j))!.name))
+    expect(r.tipo).toBe('nuevo')
+    expect(new Set(nombres).size).toBe(2)
+    expect(nombres).toContain(`prueba [${a.id.slice(0, 4)}].gba`)
+  })
+
+  /** Variantes del mismo cartucho: otros juegos para la app */
+  const variante = async (nombre: string, n: number, como?: ComoAnadir) => {
+    const b = bytesDe('prueba.gba')
+    b[b.length - 1] ^= n
+    return anadirFichero(nombre, b.buffer as ArrayBuffer, como)
+  }
+
+  it('con el .zip de una consola vuelven solo los juegos pedidos, y se sabe en qué fichero está cada uno (v0.137.0)', async () => {
+    for (let i = 1; i <= 4; i++) await variante(`J${i}.gba`, i)
+    const juegos = await listarJuegos()
+    const zip = (await ficheroDeEnvio(enviosDe(juegos)[0]))!
+    await comprobarCopias([zip])
+    for (const j of juegos) expect((await quitarDescarga(j.id))!.juego.copiaNube?.fichero).toBe(zip.name)
+    const estos = new Set([juegos[2].id])
+    const tipos: string[] = []
+    for (const f of (await abrirZips([zip]))[0]) tipos.push((await anadirFichero(f.name, await f.arrayBuffer(), { estos })).tipo)
+    expect(tipos.sort()).toEqual(['descargado', 'otro', 'otro', 'otro'])
+    expect((await listarJuegos()).filter((j) => !j.enNube).map((j) => j.id)).toEqual([juegos[2].id])
+  })
+
+  it('un fichero que no se deja leer no para la comprobación de los demás (v0.137.0)', async () => {
+    for (let i = 1; i <= 3; i++) await variante(`J${i}.gba`, i)
+    const copias = (await Promise.all((await listarJuegos()).map((j) => ficheroParaNube(j)))) as File[]
+    const falla = () => Promise.reject(new DOMException('no', 'NotReadableError'))
+    // Uno falla desde el principio, y otro a mitad
+    const mala = new File([new Uint8Array(100)], 'sin bajar.gba')
+    mala.slice = () => Object.assign(new Blob(), { arrayBuffer: falla })
+    const mala2 = new File([new Uint8Array(100)], 'a medias.gba')
+    mala2.arrayBuffer = falla
+    const r = await comprobarCopias([copias[0], mala, copias[1], mala2, copias[2]])
+    expect(r.bien).toHaveLength(3)
+    expect(r.mal.map((x) => x.nombre).sort()).toEqual(['a medias.gba', 'sin bajar.gba'])
+    expect(r.mal[0].motivo).toContain('no se ha podido leer')
+  })
+
+  it('el mismo nombre en dos consolas tampoco se guarda encima (v0.137.0)', async () => {
+    await nuevo('prueba.gba')
+    const gb = await nuevo('prueba.gb')
+    const nombres = await Promise.all((await listarJuegos()).map(async (j) => (await ficheroParaNube(j))!.name))
+    expect(nombres.every((n) => /^prueba \[[0-9a-f]{4}\]\.gba?$/.test(n))).toBe(true)
+    expect(gb.sistema).not.toBe('gba')
   })
 
   it('se juega con el fichero elegido, sin guardar nada en la app', async () => {
@@ -129,19 +216,6 @@ describe('la biblioteca en iCloud (v0.136.0)', () => {
     expect(await huellaDe([new Blob([b])])).not.toBe(h)
     const [x, y] = [new Blob([bytes(10)]), new Blob([bytes(10, 3)])]
     expect(await huellaDe([x, y])).not.toBe(await huellaDe([y, x]))
-  })
-
-  it('la partida de un juego va en su propio fichero, y solo se ofrece si hay algo nuevo', async () => {
-    const j = await nuevo()
-    expect(await partidaSinCopiar(j.id)).toBe(false)
-    expect(await partidaParaArchivos(j, '0.0.0')).toBeNull()
-    await guardarPartida({ id: j.id, datos: new Uint8Array([1, 2, 3]).buffer, fecha: 50 })
-    await guardarEstado({ id: j.id, ranura: 'auto', datos: new Uint8Array([4]).buffer, fecha: 60 })
-    expect(await partidaSinCopiar(j.id)).toBe(true)
-    const { fichero: f, sinRanuras } = (await partidaParaArchivos({ ...j, nombre: 'Uno: dos/tres' }, '0.0.0'))!
-    expect(sinRanuras).toBe(false)
-    expect(f.name).toBe('Uno- dos-tres.puchicopia')
-    expect(await importarCopia(f)).toMatchObject({ partidas: 1, estados: 1 })
   })
 })
 

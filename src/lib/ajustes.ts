@@ -271,6 +271,12 @@ export interface Ajustes {
   biosMcd?: Partial<Record<'U' | 'E' | 'J', { nombre: string; tam: number }>>
   /** Última copia de partidas guardada fuera del iPhone (compartida o descargada) */
   ultimaCopia?: number
+  /** La última iba sin los estados (v0.137.0): ese día todavía se ofrece la de todo */
+  copiaSinEstados?: boolean
+  /** Ofrecer una vez al día la copia de todas las partidas (v0.137.0); sin ponerlo, sí */
+  copiaDiaria?: boolean
+  /** La última vez que se ofreció */
+  copiaOfrecida?: number
   /** Al jugar a un juego de iCloud, copiarlo a la app (v0.136.0); si no, se lee de su fichero */
   copiarDeNube?: boolean
   /** «Más tarde» en el aviso de la copia: no se vuelve a avisar hasta esta fecha */

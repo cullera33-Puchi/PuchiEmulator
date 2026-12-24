@@ -9,9 +9,12 @@
  * cerraba. Las copias de antes se siguen recuperando.
  */
 import {
+  anotarCopiados,
   aplicarFichas,
   borrarEstado,
   borrarSoloPartida,
+  claveEstado,
+  estadosCopiados,
   guardarPartida,
   guardarNota,
   importarNotas,
@@ -37,7 +40,7 @@ import {
 } from './almacen'
 import { zipSync, type Zippable } from 'fflate'
 import type { SesionJuego } from './estadisticas'
-import { cambiarAjustes } from './ajustes'
+import { cambiarAjustes, leerAjustes } from './ajustes'
 import { registrar } from './registro'
 import { SISTEMAS, type Sistema } from './sistemas'
 
@@ -200,6 +203,22 @@ export interface CopiaPreparada {
   estados: number
   /** Lo que ha tardado en prepararse */
   ms: number
+  /** Estados que no han cabido (v0.137.0): solo con un tope */
+  fuera?: number
+  /** Y de esos, los que no están en ninguna otra copia */
+  sinCopiar?: number
+  /** Los estados que lleva, para saber cuáles faltan por guardar */
+  claves?: string[]
+  /** Solo los estados que no cabían en la primera parte */
+  siguiente?: boolean
+}
+
+/** La copia de todas las partidas para cada día (v0.137.0): con los estados que quepan, y se deja si `sigue` dice que no */
+export interface TopeCopia {
+  bytes: number
+  sigue?: () => boolean
+  /** Desde la 2, solo los estados que no están en ninguna copia: con todos, un fichero grande puede cerrar la app */
+  parte?: number
 }
 
 /**
@@ -218,7 +237,7 @@ export interface SoloJuego {
  * Prepara la copia (formato 5) leyendo los estados de uno en uno. Devuelve null si no hay nada que
  * copiar.
  */
-export async function prepararCopia(conEstados: boolean, version: string, alAvanzar?: Avance, solo?: string | SoloJuego): Promise<CopiaPreparada | null> {
+export async function prepararCopia(conEstados: boolean, version: string, alAvanzar?: Avance, solo?: string | SoloJuego, tope?: TopeCopia): Promise<CopiaPreparada | null> {
   const soloJuego = typeof solo === 'string' ? { id: solo } : solo
   const t0 = performance.now()
   let [juegos, partidas, claves, sesiones, notas] = await Promise.all([
@@ -237,8 +256,24 @@ export async function prepararCopia(conEstados: boolean, version: string, alAvan
     sesiones = sesiones.filter((x) => x.juegoId === id)
     notas = notas.filter((n) => n.id === id)
   }
+  const copiados = tope ? estadosCopiados() : new Set<string>()
+  const yaCopiado = (c: { id: string; ranura: Ranura }) => copiados.has(claveEstado(c.id, c.ranura))
+  if (tope?.parte && tope.parte > 1) {
+    partidas = []
+    claves = claves.filter((c) => !yaCopiado(c))
+  }
   if (!partidas.length && !claves.length && !soloJuego?.suelto) return null
   const porId = new Map(juegos.map((j) => [j.id, j]))
+  // Si no caben todos, primero los que no están en ninguna copia: el punto donde se dejó cada juego, después el guardado
+  // rápido, y antes los jugados hace menos. Los que se queden fuera van en la siguiente
+  if (tope) {
+    const turno = (r: Ranura) => (r === 'auto' ? 0 : r === 'rapida' ? 1 : 2)
+    claves = [...claves].sort((a, b) => Number(yaCopiado(a)) - Number(yaCopiado(b)) || turno(a.ranura) - turno(b.ranura) || (porId.get(b.id)?.ultimaVez ?? 0) - (porId.get(a.id)?.ultimaVez ?? 0))
+  }
+  let fuera = 0
+  let sinCopiar = 0
+  let fallidos = 0
+  const puestas: string[] = []
   const partes: BlobPart[] = [MAGIA]
   let pos = MAGIA.length
   const anadir = async (datos: ArrayBuffer, comprimir = true): Promise<Trozo> => {
@@ -284,8 +319,27 @@ export async function prepararCopia(conEstados: boolean, version: string, alAvan
   alAvanzar?.(0, claves.length)
   for (const [i, c] of claves.entries()) {
     // De uno en uno: el estado se suelta en cuanto pasa al Blob
-    const e = await leerEstado(c.id, c.ranura)
-    if (e) await anadirEstado(e)
+    if (tope?.sigue && !tope.sigue()) return null
+    // Lleno: comprimir los demás para dejarlos fuera es calor para nada
+    const lleno = !!tope && fallidos > 0 && (fallidos >= 3 || tope.bytes - pos < tope.bytes / 10)
+    const e = lleno ? undefined : await leerEstado(c.id, c.ranura)
+    let cabe = !lleno
+    if (e) {
+      const [cuantas, donde] = [partes.length, pos]
+      await anadirEstado(e)
+      // Uno que no cabe ni solo va igualmente: si no, no iría nunca
+      if (tope && pos > tope.bytes && (indice.estados.length > 1 || partidas.length)) {
+        partes.length = cuantas
+        pos = donde
+        indice.estados.pop()
+        fallidos++
+        cabe = false
+      } else puestas.push(claveEstado(c.id, c.ranura))
+    }
+    if (!cabe) {
+      fuera++
+      if (!yaCopiado(c)) sinCopiar++
+    }
     alAvanzar?.(i + 1, claves.length)
   }
   if (soloJuego?.suelto) await anadirEstado(soloJuego.suelto)
@@ -294,8 +348,8 @@ export async function prepararCopia(conEstados: boolean, version: string, alAvan
   new DataView(cola.buffer).setUint32(0, json.length, true)
   cola.set(new TextEncoder().encode(MAGIA_FIN), 8)
   partes.push(json, cola)
-  const fichero = new File(partes, nombreArchivo(), { type: 'application/octet-stream' })
-  return { fichero, partidas: indice.partidas.length, estados: indice.estados.length, ms: Math.round(performance.now() - t0) }
+  const fichero = new File(partes, nombreArchivo(new Date(), !conEstados ? ', sin estados' : tope?.parte && tope.parte > 1 ? `, parte ${tope.parte}` : ''), { type: 'application/octet-stream' })
+  return { fichero, partidas: indice.partidas.length, estados: indice.estados.length, ms: Math.round(performance.now() - t0), ...(tope ? { fuera, sinCopiar, siguiente: (tope.parte ?? 1) > 1 } : {}), ...(soloJuego || !conEstados ? {} : { claves: puestas }) }
 }
 
 export class ErrorArchivo extends Error {}
@@ -535,9 +589,10 @@ export async function importarCopia(f: Blob, alAvanzar?: Avance): Promise<Recupe
   return aplicar(partidas, estados, resto, alAvanzar)
 }
 
-export function nombreArchivo(fecha = new Date()): string {
+/** Con la hora (v0.137.0): dos copias del mismo día no llevan lo mismo, y con el mismo nombre una se guardaría encima de la otra */
+export function nombreArchivo(fecha = new Date(), que = ''): string {
   const d = (n: number) => String(n).padStart(2, '0')
-  return `PuchiEmulator-partidas-${fecha.getFullYear()}-${d(fecha.getMonth() + 1)}-${d(fecha.getDate())}.puchicopia`
+  return `PuchiEmulator-partidas-${fecha.getFullYear()}-${d(fecha.getMonth() + 1)}-${d(fecha.getDate())}-${d(fecha.getHours())}.${d(fecha.getMinutes())}.${d(fecha.getSeconds())}${que}.puchicopia`
 }
 
 /**
@@ -591,6 +646,32 @@ export function diasSinCopia(ultima: number | undefined, ahora = Date.now()): nu
   return ultima ? Math.floor((ahora - ultima) / DIA) : null
 }
 
+const mismoDia = (a: number | undefined, b: number) => !!a && new Date(a).toDateString() === new Date(b).toDateString()
+
+/** Hasta aquí llega la copia de cada día: con más, la hoja de compartir puede cerrar la app */
+export const BYTES_COPIA_DIARIA = 180_000_000
+
+/** Si toca ofrecer hoy la copia de todas las partidas (v0.137.0, petición del usuario): una vez al día */
+export const tocaCopiaDiaria = (a: { copiaDiaria?: boolean; ultimaCopia?: number; copiaSinEstados?: boolean; copiaOfrecida?: number }, ahora = Date.now()): boolean =>
+  a.copiaDiaria !== false && (!!a.copiaSinEstados || !mismoDia(a.ultimaCopia, ahora)) && !mismoDia(a.copiaOfrecida, ahora)
+
+/**
+ * La copia de todas las partidas para Archivos, con los estados que quepan: los demás, en las partes siguientes
+ * (`parte`) o en la copia de otro día. null si no hay nada nuevo desde la última o si `sigue` dice que se deje (se ha
+ * abierto un juego, o se ha cerrado la hoja)
+ */
+export async function copiaDeTodas(version: string, { sigue, siempre, parte = 1, alAvanzar }: { sigue?: () => boolean; siempre?: boolean; parte?: number; alAvanzar?: Avance } = {}): Promise<CopiaPreparada | null> {
+  const { ultimaCopia, copiaSinEstados } = leerAjustes()
+  const desde = copiaSinEstados ? 0 : (ultimaCopia ?? 0)
+  if (!siempre && parte === 1) {
+    const [partidas, juegos] = await Promise.all([listarPartidas(), listarJuegos()])
+    // Cada vez que se juega se guarda el punto donde se dejó
+    if (!partidas.some((p) => p.fecha > desde) && !juegos.some((j) => (j.ultimaVez ?? 0) > desde)) return null
+  }
+  const c = await prepararCopia(true, version, alAvanzar, undefined, { bytes: BYTES_COPIA_DIARIA, sigue, parte })
+  return !c || (sigue && !sigue()) ? null : c
+}
+
 /** Deja el aviso para dentro de tres días. */
 export function aplazarCopia(ahora = Date.now()): void {
   cambiarAjustes({ copiaAplazada: ahora + 3 * DIA })
@@ -603,7 +684,11 @@ export function aplazarCopia(ahora = Date.now()): void {
 export async function guardarCopia(c: CopiaPreparada): Promise<'compartido' | 'descargado' | 'cancelado' | 'sin-permiso'> {
   const resultado = await compartirFichero(c.fichero, c.fichero.name, c.fichero.type, { sinPermiso: true })
   registrar('info', 'Copia de partidas exportada', { partidas: c.partidas, estados: c.estados, mb: Math.round(c.fichero.size / 1e5) / 10, ms: c.ms, resultado })
-  if (resultado === 'compartido' || resultado === 'descargado') cambiarAjustes({ ultimaCopia: Date.now(), copiaAplazada: undefined })
+  if (resultado === 'compartido' || resultado === 'descargado') {
+    if (c.claves) anotarCopiados(c.claves)
+    // Las partes siguientes llevan solo estados: la fecha es la de las partidas
+    if (!c.siguiente) cambiarAjustes({ ultimaCopia: Date.now(), copiaSinEstados: !c.claves, copiaAplazada: undefined })
+  }
   return resultado
 }
 

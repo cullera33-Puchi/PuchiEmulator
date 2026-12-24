@@ -220,6 +220,8 @@ extern bool g_puchiVif, g_puchiGif, g_puchiVertices;
 // Packs de texturas en HD (v0.133.0, nucleos/hd y gs/PuchiHdPs2.inc)
 PUCHI_HD_FUNCIONES
 static CGSHandler* gsAbierta();
+extern uint32 g_puchiLoteGs;
+extern uint32 g_puchiAvisosGs[2];
 extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 {
 	// Copiar a la memoria de la GS lo dibujado que se usa como textura (v0.60.0); se puede cambiar en marcha
@@ -229,6 +231,8 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 	if(clave == 56) g_puchiPintar = valor != 0;
 	if(clave == 57) g_puchiSoloLeidos = valor != 0;
 	if(clave == 58) PuchiGl::g_capas = valor != 0;
+	// Envíos a la GS que se juntan antes de despertar al hilo del dibujo (v0.137.0); antes de arrancar
+	if(clave == 62) g_puchiLoteGs = static_cast<uint32>(valor);
 	// El dibujo en lotes (v0.98.0): antes de la primera imagen
 	if(clave == 29) PuchiGl::g_activo = valor != 0;
 	if(clave == 30) PuchiGl::g_dibujosPorLote = valor;
@@ -801,7 +805,7 @@ static void* hiloProcesador(void*)
 			if(us > usPeor) usPeor = us;
 			hechos++;
 			// Despierta al hilo del motor si espera a la GS: así ve en seguida que el fotograma está hecho
-			if(CGSHandler* g = gs) g->SendGSCall([]() {});
+			if(CGSHandler* g = gs) g->PuchiAvisa();
 		}
 	}
 	catch(const std::exception& ex)
@@ -1685,6 +1689,15 @@ extern std::atomic<uint32> g_puchiPintadas;
 extern std::atomic<uint32> g_puchiPintadasPuestas;
 extern std::atomic<uint32> g_puchiCrecidas;
 extern std::atomic<uint32> g_puchiRepasos;
+// Envíos del procesador a la GS (0), los que esperan respuesta (1) y veces que se ha dormido el hilo del dibujo (2; v0.137.0)
+extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_avisos(int cual)
+{
+#ifdef PUCHI_GS_EXTERNAL
+	if(cual == 2) return gs ? static_cast<CGSHandler*>(gs)->PuchiDormidas() : 0;
+#endif
+	return cual < 2 ? g_puchiAvisosGs[cual] : 0;
+}
+
 extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_dibujado(int cual)
 {
 	switch(cual)

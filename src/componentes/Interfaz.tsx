@@ -37,6 +37,8 @@ interface ValorInterfaz {
   elegir: (o: Pregunta & { opciones: string[] }) => Promise<number | null>
   /** Quita el aviso que haya en pantalla (v0.46.0) */
   quitarAviso: () => void
+  /** Si hay un aviso con un botón a la vista (v0.137.0): uno que sale solo no puede quitar el «Deshacer» de otro */
+  hayAvisoConBoton: () => boolean
 }
 
 const Contexto = createContext<ValorInterfaz | null>(null)
@@ -54,19 +56,26 @@ export function ProveedorInterfaz({ children }: { children: ReactNode }) {
   const [aviso, setAviso] = useState<Aviso | null>(null)
   const [confirmacion, setConfirmacion] = useState<Confirmacion | null>(null)
   const temporizador = useRef(0)
+  const conBoton = useRef(false)
   const abiertaDesde = useRef(0)
 
   const avisar = useCallback((texto: string, accion?: Accion) => {
     clearTimeout(temporizador.current)
     setAviso({ id: Date.now(), texto, accion })
+    conBoton.current = !!accion
     const ms = accion && accion.texto && accion.texto !== 'Deshacer' ? 12000 : 4000
-    temporizador.current = window.setTimeout(() => setAviso(null), ms)
+    temporizador.current = window.setTimeout(() => {
+      conBoton.current = false
+      setAviso(null)
+    }, ms)
   }, [])
 
   const quitarAviso = useCallback(() => {
     clearTimeout(temporizador.current)
+    conBoton.current = false
     setAviso(null)
   }, [])
+  const hayAvisoConBoton = useCallback(() => conBoton.current, [])
 
   const elegir = useCallback(
     (o: Pregunta & { opciones: string[] }) =>
@@ -79,7 +88,7 @@ export function ProveedorInterfaz({ children }: { children: ReactNode }) {
   const confirmar = useCallback(async ({ aceptar, ...o }: Pregunta & { aceptar: string }) => (await elegir({ ...o, opciones: [aceptar] })) === 0, [elegir])
 
   // El mismo objeto siempre (v0.43.2): si no, cada aviso que salía o se iba redibujaba todo el juego
-  const valor = useMemo(() => ({ avisar, confirmar, elegir, quitarAviso }), [avisar, confirmar, elegir, quitarAviso])
+  const valor = useMemo(() => ({ avisar, confirmar, elegir, quitarAviso, hayAvisoConBoton }), [avisar, confirmar, elegir, quitarAviso, hayAvisoConBoton])
 
   const responder = (cual: number | null) => {
     if (Date.now() - abiertaDesde.current < GUARDIA_MS) return
@@ -103,8 +112,9 @@ export function ProveedorInterfaz({ children }: { children: ReactNode }) {
               <button
                 className="shrink-0 font-semibold text-[#0a84ff]"
                 onClick={() => {
+                  // Antes que su función, que puede poner otro
+                  quitarAviso()
                   aviso.accion?.fn()
-                  setAviso(null)
                 }}
               >
                 {aviso.accion.texto ?? 'Deshacer'}
@@ -252,7 +262,7 @@ export function Hoja({ abierta, alCerrar, titulo, oscura, ancha, children }: { a
         role="dialog"
         aria-label={titulo}
         className={`hoja ${ancha ? 'ancha' : ''} relative mx-auto max-h-[85dvh] w-full max-w-lg overflow-y-auto overscroll-contain rounded-t-2xl bg-[#F2F2F7] px-4 pt-2 text-zinc-900 transition-transform duration-500 dark:bg-zinc-950 dark:text-zinc-100`}
-        style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 16px)', transitionTimingFunction: 'cubic-bezier(.32,.72,0,1)' }}
+        style={{ transitionTimingFunction: 'cubic-bezier(.32,.72,0,1)' }}
       >
         <div className="mx-auto mb-2 h-[5px] w-9 rounded-full bg-zinc-300 dark:bg-zinc-700" />
         {titulo && <p className="mb-3 truncate px-2 text-center texto-17 font-semibold">{titulo}</p>}

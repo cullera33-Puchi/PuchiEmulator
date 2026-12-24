@@ -27,6 +27,9 @@ const ABAJO = 1 << 13
 const IZQUIERDA = 1 << 14
 const DERECHA = 1 << 15
 
+/** Por debajo de cualquier lista: el sitio del pie de una hoja para el mando */
+const LEJOS = 1e6
+
 /** Al mantener una dirección, empieza a repetirse a los 400 ms y sigue cada 120 */
 const MS_REPETIR = 400
 const MS_CADA = 120
@@ -103,7 +106,15 @@ function marcar(el: HTMLElement | null): void {
   el.focus({ preventScroll: true })
   // En una fila que se desliza (la vista de consola, v0.95.0), lo marcado va hacia el centro: se ve lo de los lados
   el.scrollIntoView({ block: 'nearest', inline: el.closest('[data-fila]') ? 'center' : 'nearest' })
+  // El pie fijo de una hoja (v0.137.0) taparía lo marcado
+  const pie = pieDe(el.closest('[role="dialog"]'))
+  if (!pie || pie.contains(el)) return
+  const tapado = el.getBoundingClientRect().bottom - pie.getBoundingClientRect().top
+  if (tapado > 0) desplazable(el).scrollTop += tapado + 8
 }
+
+/** El pie de una hoja (`data-pie`, v0.137.0): su resumen y su botón, siempre a la vista. Para el mando, va detrás de todo lo demás */
+const pieDe = (hoja: Element | null): HTMLElement | null => hoja?.querySelector<HTMLElement>('[data-pie]') ?? null
 
 /** Mueve un deslizador como si se arrastrara (React escucha el evento «input») */
 function moverDeslizador(el: HTMLInputElement, sentido: number): void {
@@ -454,6 +465,8 @@ export function useMandoEnLaApp(activo: boolean, avisar: (texto: string) => void
     let clicDelMando = false
     let dormir = 0
     let sinContenido = 0
+    /** Por dónde se iba al pasar al pie de una hoja, para volver ahí al subir (v0.137.0) */
+    let antesDelPie: HTMLElement | null = null
 
     const capaActual = (): HTMLElement | null => {
       const hoja = capaDeArriba()
@@ -513,7 +526,8 @@ export function useMandoEnLaApp(activo: boolean, avisar: (texto: string) => void
       const lista = listaDe(capa)
       if (capa.matches('[role="alertdialog"]')) return lista.at(-1) ?? null
       const antes = esHoja(capa) ? enHojas.get(capa) : recordados.get(claveDe(capa))
-      if (esHoja(capa)) return (antes && (lista.find((e) => nombreDe(e) === antes.nombre) ?? lista[antes.sitio])) ?? lista[0] ?? null
+      // En una hoja que cambia de contenido, su botón principal (v0.137.0)
+      if (esHoja(capa)) return lista.find((e) => e.matches('[data-foco-inicial]')) ?? (antes && (lista.find((e) => nombreDe(e) === antes.nombre) ?? lista[antes.sitio])) ?? lista[0] ?? null
       return (
         (antes ? (lista.find((e) => nombreDe(e) === antes.nombre) ?? lista[antes.sitio]) : undefined) ??
         lista.find((e) => e.closest('[data-foco-inicial]')) ??
@@ -527,13 +541,23 @@ export function useMandoEnLaApp(activo: boolean, avisar: (texto: string) => void
       const actual = foco ? lista.indexOf(foco) : -1
       if (actual < 0) return false
       const alto = desplazable(foco!).scrollTop
+      const pie = esHoja(capa) ? pieDe(capa) : null
+      const enPie = !!pie?.contains(foco)
+      if (enPie && dir === 'arriba' && antesDelPie && lista.includes(antesDelPie)) {
+        columna = undefined
+        poner(antesDelPie, capa)
+        return true
+      }
       const cajas = lista.map((e) => {
         const r = e.getBoundingClientRect()
         // La cabecera está fija: cuenta como lo primero de la página, no donde se ve al bajar
-        return { x: r.x, y: e.closest('.cabecera-fija') ? r.y - alto : r.y, ancho: r.width, alto: r.height }
+        return { x: r.x, y: e.closest('.cabecera-fija') ? r.y - alto : pie?.contains(e) ? r.y + LEJOS : r.y, ancho: r.width, alto: r.height }
       })
-      const i = masCercano(cajas, actual, dir, columna)
+      let i = masCercano(cajas, actual, dir, columna)
+      // A la derecha del todo, el botón del pie: con cientos de juegos, bajar hasta él sería eterno
+      if (i < 0 && dir === 'derecha' && pie && !enPie) i = lista.findIndex((e) => pie.contains(e))
       if (i < 0) return false
+      if (!enPie && pie?.contains(lista[i])) antesDelPie = foco
       const vertical = dir === 'arriba' || dir === 'abajo'
       // Al bajar por una fila ancha se conserva la columna por la que se iba
       columna = vertical ? columnaTras(cajas[actual], cajas[i], columna) : undefined

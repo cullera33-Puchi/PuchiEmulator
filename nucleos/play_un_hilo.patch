@@ -807,10 +807,10 @@ index 4a12b34..fb48ac2 100644
  	void CheckTLBExceptions(bool);
  	void CheckTrap();
 diff --git a/Source/MailBox.cpp b/Source/MailBox.cpp
-index b9c9498..c3e9a37 100644
+index b9c9498..f3f9dab 100644
 --- a/Source/MailBox.cpp
 +++ b/Source/MailBox.cpp
-@@ -1,82 +1,93 @@
+@@ -1,82 +1,146 @@
 -#include "MailBox.h"
 -
 -bool CMailBox::IsPending() const
@@ -897,23 +897,33 @@ index b9c9498..c3e9a37 100644
 +
 +bool CMailBox::IsPending() const
 +{
-+	return m_calls.size() != 0;
++	return !m_puchiMias.empty() || (m_calls.size() != 0);
 +}
 +
 +void CMailBox::WaitForCall()
 +{
 +	std::unique_lock callLock(m_callMutex);
-+	while(!IsPending())
++	while(!PuchiDespierto())
 +	{
++		m_puchiDuerme = true;
++		m_puchiDormidas.fetch_add(1, std::memory_order_relaxed);
 +		m_waitCondition.wait(callLock);
 +	}
++	m_puchiDuerme = false;
 +}
 +
 +void CMailBox::WaitForCall(unsigned int timeOut)
 +{
 +	std::unique_lock callLock(m_callMutex);
-+	if(IsPending()) return;
-+	m_waitCondition.wait_for(callLock, std::chrono::milliseconds(timeOut));
++	if(!PuchiDespierto())
++	{
++		m_puchiDuerme = true;
++		m_puchiDormidas.fetch_add(1, std::memory_order_relaxed);
++		m_waitCondition.wait_for(callLock, std::chrono::milliseconds(timeOut));
++		m_puchiDuerme = false;
++	}
++	//Avisado sin nada que hacer: la próxima vez, a dormir
++	if(m_calls.empty()) m_puchiUrge = false;
 +}
 +
 +void CMailBox::FlushCalls()
@@ -941,11 +951,8 @@ index b9c9498..c3e9a37 100644
 +			future = message.promise->get_future();
 +		}
 +
-+		std::lock_guard callLock(m_callMutex);
-+		m_calls.push_back(std::move(message));
++		PuchiPon(std::move(message), waitForCompletion);
 +	}
-+
-+	m_waitCondition.notify_all();
 +
 +	if(waitForCompletion)
 +	{
@@ -963,22 +970,68 @@ index b9c9498..c3e9a37 100644
 +	{
 +		MESSAGE message;
 +		message.function = std::move(function);
++		PuchiPon(std::move(message), false);
++	}
++}
 +
++void CMailBox::PuchiPon(MESSAGE&& message, bool yaMismo)
++{
++	bool avisa = false;
++	{
 +		std::lock_guard callLock(m_callMutex);
 +		m_calls.push_back(std::move(message));
++		m_puchiUrge |= yaMismo;
++		if(m_puchiDuerme && PuchiDespierto())
++		{
++			//Un aviso por cada vez que se duerme
++			m_puchiDuerme = false;
++			avisa = true;
++		}
 +	}
++	if(avisa) m_waitCondition.notify_all();
++}
 +
-+	m_waitCondition.notify_all();
++void CMailBox::PuchiAvisa()
++{
++	bool avisa = false;
++	{
++		std::lock_guard callLock(m_callMutex);
++		m_puchiUrge = true;
++		std::swap(avisa, m_puchiDuerme);
++	}
++	if(avisa) m_waitCondition.notify_all();
++}
++
++void CMailBox::PuchiManda(PuchiRapida rapida, void* a, void* b, void* c)
++{
++	if(m_immediate)
++	{
++		rapida(a, b, c);
++		return;
++	}
++	MESSAGE message;
++	message.rapida = rapida;
++	message.datos[0] = a;
++	message.datos[1] = b;
++	message.datos[2] = c;
++	PuchiPon(std::move(message), false);
 +}
 +
 +void CMailBox::ReceiveCall()
 +{
-+	MESSAGE message;
++	if(m_puchiMias.empty())
 +	{
 +		std::lock_guard callLock(m_callMutex);
-+		if(!IsPending()) return;
-+		message = std::move(m_calls.front());
-+		m_calls.pop_front();
++		m_puchiUrge = false;
++		if(m_calls.empty()) return;
++		m_puchiMias.swap(m_calls);
++	}
++	MESSAGE message = std::move(m_puchiMias.front());
++	m_puchiMias.pop_front();
++	if(message.rapida)
++	{
++		message.rapida(message.datos[0], message.datos[1], message.datos[2]);
++		return;
 +	}
 +	message.function();
 +	if(message.promise)
@@ -987,10 +1040,10 @@ index b9c9498..c3e9a37 100644
 +	}
 +}
 diff --git a/Source/MailBox.h b/Source/MailBox.h
-index 7c2057f..e06adcc 100644
+index 7c2057f..80d7d08 100644
 --- a/Source/MailBox.h
 +++ b/Source/MailBox.h
-@@ -1,45 +1,57 @@
+@@ -1,45 +1,85 @@
 -#pragma once
 -
 -#include <functional>
@@ -1038,6 +1091,8 @@ index 7c2057f..e06adcc 100644
 -};
 +#pragma once
 +
++#include <atomic>
++#include <cstdint>
 +#include <functional>
 +#include <deque>
 +#include <mutex>
@@ -1066,6 +1121,19 @@ index 7c2057f..e06adcc 100644
 +		m_immediate = immediate;
 +	}
 +
++	//PuchiEmulator (v0.137.0): cada aviso puede dormir y despertar a un hilo, y la GS recibe de 1.000 a 2.200 envíos por
++	//campo. Quien recibe se despierta cuando hay `lote` esperando, cuando alguien espera la respuesta o con PuchiAvisa
++	void PuchiLote(uint32_t lote)
++	{
++		m_puchiLote = lote;
++	}
++	void PuchiAvisa();
++	//Un envío sin memoria nueva: una función y tres punteros
++	typedef void (*PuchiRapida)(void*, void*, void*);
++	void PuchiManda(PuchiRapida, void*, void*, void*);
++	//Veces que se ha dormido quien recibe
++	std::atomic<uint32_t> m_puchiDormidas = 0;
++
 +private:
 +#ifdef PLAY_SINGLE_THREAD
 +	bool m_immediate = true;
@@ -1085,11 +1153,24 @@ index 7c2057f..e06adcc 100644
 +
 +		FunctionType function;
 +		std::unique_ptr<std::promise<void>> promise;
++		PuchiRapida rapida = nullptr;
++		void* datos[3] = {};
 +	};
 +
 +	typedef std::deque<MESSAGE> FunctionCallQueue;
 +
++	void PuchiPon(MESSAGE&&, bool);
++
 +	FunctionCallQueue m_calls;
++	//Lo que ya ha cogido quien recibe: coge todo lo que hay de una vez, y el cerrojo no se toca en cada envío
++	FunctionCallQueue m_puchiMias;
++	uint32_t m_puchiLote = 1;
++	bool m_puchiDuerme = false;
++	bool m_puchiUrge = false;
++	bool PuchiDespierto() const
++	{
++		return !m_puchiMias.empty() || m_puchiUrge || (m_calls.size() >= m_puchiLote);
++	}
 +	std::mutex m_callMutex;
 +	std::condition_variable m_waitCondition;
 +};
@@ -10477,7 +10558,7 @@ index 01a1217..2dcc0b1 100644
  	              [](PalettePtr& palette) { palette->Free(); });
  }
 diff --git a/Source/gs/GSHandler.cpp b/Source/gs/GSHandler.cpp
-index 57e58ba..6a63a58 100644
+index 57e58ba..dc6f8ad 100644
 --- a/Source/gs/GSHandler.cpp
 +++ b/Source/gs/GSHandler.cpp
 @@ -9,6 +9,7 @@
@@ -10488,9 +10569,13 @@ index 57e58ba..6a63a58 100644
  #include "string_format.h"
  #include "ThreadUtils.h"
  
-@@ -60,7 +61,13 @@
+@@ -59,8 +60,17 @@
+ 
  #define LOG_NAME ("gs")
  
++//Envíos que se juntan antes de despertar a quien atiende la GS (v0.137.0); 1, cada uno como antes
++uint32 g_puchiLoteGs = 64;
++
  CGSHandler::CGSHandler(bool gsThreaded)
 +#if defined(PLAY_SINGLE_THREAD) && defined(PUCHI_GS_EXTERNAL)
 +    : m_gsThreaded(true) //PuchiEmulator: GS calls are queued and run by the thread that owns WebGL (PumpCalls)
@@ -10502,7 +10587,7 @@ index 57e58ba..6a63a58 100644
  {
  	RegisterPreferences();
  
-@@ -81,15 +88,21 @@ CGSHandler::CGSHandler(bool gsThreaded)
+@@ -81,15 +91,21 @@ CGSHandler::CGSHandler(bool gsThreaded)
  		m_transferReadHandlers[i] = &CGSHandler::TransferReadHandlerInvalid;
  	}
  
@@ -10533,12 +10618,13 @@ index 57e58ba..6a63a58 100644
  
  	m_transferReadHandlers[PSMCT32] = &CGSHandler::TransferReadHandlerGeneric<CGsPixelFormats::STORAGEPSMCT32>;
  	m_transferReadHandlers[PSMCT24] = &CGSHandler::TransferReadHandler24<CGsPixelFormats::STORAGEPSMCT32>;
-@@ -100,18 +113,28 @@ CGSHandler::CGSHandler(bool gsThreaded)
+@@ -100,18 +116,29 @@ CGSHandler::CGSHandler(bool gsThreaded)
  	m_transferReadHandlers[PSMZ24] = &CGSHandler::TransferReadHandler24<CGsPixelFormats::STORAGEPSMZ32>;
  	m_transferReadHandlers[PSMZ16S] = &CGSHandler::TransferReadHandlerGeneric<CGsPixelFormats::STORAGEPSMZ16S>;
  
 +#ifdef PUCHI_GS_EXTERNAL
 +	m_mailBox.SetImmediate(false);
++	m_mailBox.PuchiLote(g_puchiLoteGs);
 +#endif
 +
  	ResetBase();
@@ -10562,7 +10648,7 @@ index 57e58ba..6a63a58 100644
  	{
  		SendGSCall([this]() { m_threadDone = true; });
  		m_thread.join();
-@@ -153,6 +176,7 @@ void CGSHandler::ResetBase()
+@@ -153,6 +180,7 @@ void CGSHandler::ResetBase()
  	memset(m_pRAM, 0, RAMSIZE);
  	memset(m_pCLUT, 0, CLUTSIZE);
  	memset(&m_trxCtx, 0, sizeof(m_trxCtx));
@@ -10570,7 +10656,7 @@ index 57e58ba..6a63a58 100644
  	m_nPMODE = 0;
  	m_nSMODE2 = 0x3; // Interlacing with fullframe
  	m_nDISPFB1.heldValue = 0;
-@@ -288,6 +312,7 @@ void CGSHandler::LoadState(Framework::CZipArchiveReader& archive)
+@@ -288,6 +316,7 @@ void CGSHandler::LoadState(Framework::CZipArchiveReader& archive)
  	archive.BeginReadFile(STATE_RAM)->Read(GetRam(), RAMSIZE);
  	archive.BeginReadFile(STATE_REGS)->Read(m_nReg, sizeof(uint64) * CGSHandler::REGISTER_MAX);
  	archive.BeginReadFile(STATE_TRXCTX)->Read(&m_trxCtx, sizeof(TRXCONTEXT));
@@ -10578,7 +10664,7 @@ index 57e58ba..6a63a58 100644
  
  	{
  		CRegisterStateFile registerFile(*archive.BeginReadFile(STATE_PRIVREGS));
-@@ -338,23 +363,28 @@ void CGSHandler::Copy(CGSHandler* source)
+@@ -338,23 +367,28 @@ void CGSHandler::Copy(CGSHandler* source)
  
  void CGSHandler::TriggerFrameDump(const FrameDumpCallback& frameDumpCallback)
  {
@@ -10610,7 +10696,7 @@ index 57e58ba..6a63a58 100644
  	}
  	else if(m_frameDumpCallback)
  	{
-@@ -366,6 +396,12 @@ void CGSHandler::UpdateFrameDumpState()
+@@ -366,6 +400,12 @@ void CGSHandler::UpdateFrameDumpState()
  		memcpy(m_frameDump->GetInitialGsRam(), GetRam(), RAMSIZE);
  		memcpy(m_frameDump->GetInitialGsRegisters(), GetRegisters(), CGSHandler::REGISTER_MAX * sizeof(uint64));
  		m_frameDump->SetInitialSMODE2(GetSMODE2());
@@ -10623,7 +10709,7 @@ index 57e58ba..6a63a58 100644
  	}
  #endif
  }
-@@ -635,7 +671,7 @@ void CGSHandler::FeedImageData(const void* data, uint32 length)
+@@ -635,7 +675,7 @@ void CGSHandler::FeedImageData(const void* data, uint32 length)
  
  	SendGSCall(
  	    [this, imageData, length]() {
@@ -10632,7 +10718,7 @@ index 57e58ba..6a63a58 100644
  		    if(m_frameDump)
  		    {
  			    m_frameDump->AddImagePacket(imageData, length);
-@@ -657,8 +693,9 @@ void CGSHandler::ProcessWriteBuffer(const CGsPacketMetadata* metadata)
+@@ -657,8 +697,9 @@ void CGSHandler::ProcessWriteBuffer(const CGsPacketMetadata* metadata)
  {
  	assert(m_writeBufferProcessIndex <= m_writeBufferSize);
  	assert(m_writeBufferSubmitIndex <= m_writeBufferProcessIndex);
@@ -10644,7 +10730,7 @@ index 57e58ba..6a63a58 100644
  	{
  		SendGSCall(
  		    [this,
-@@ -672,7 +709,7 @@ void CGSHandler::ProcessWriteBuffer(const CGsPacketMetadata* metadata)
+@@ -672,7 +713,7 @@ void CGSHandler::ProcessWriteBuffer(const CGsPacketMetadata* metadata)
  		    });
  	}
  #endif
@@ -10653,7 +10739,7 @@ index 57e58ba..6a63a58 100644
  	{
  		const auto& write = m_currentWriteBuffer[writeIndex];
  		switch(write.first)
-@@ -704,6 +741,7 @@ void CGSHandler::ProcessWriteBuffer(const CGsPacketMetadata* metadata)
+@@ -704,6 +745,7 @@ void CGSHandler::ProcessWriteBuffer(const CGsPacketMetadata* metadata)
  		break;
  		}
  	}
@@ -10661,7 +10747,22 @@ index 57e58ba..6a63a58 100644
  	m_writeBufferProcessIndex = m_writeBufferSize;
  	uint32 submitPending = m_writeBufferProcessIndex - m_writeBufferSubmitIndex;
  	if(submitPending >= REGISTERWRITEBUFFER_SUBMIT_THRESHOLD)
-@@ -954,6 +992,7 @@ void CGSHandler::BeginTransfer()
+@@ -724,10 +766,10 @@ void CGSHandler::SubmitWriteBuffer()
+ 	auto bufferStart = m_currentWriteBuffer + m_writeBufferSubmitIndex;
+ 	auto bufferEnd = m_currentWriteBuffer + m_writeBufferSize;
+ 
+-	SendGSCall(
+-	    [this, bufferStart, bufferEnd]() {
+-		    SubmitWriteBufferImpl(bufferStart, bufferEnd);
+-	    });
++	PuchiMandaGs([](void* gs, void* ini, void* fin) {
++		static_cast<CGSHandler*>(gs)->SubmitWriteBufferImpl(static_cast<RegisterWrite*>(ini), static_cast<RegisterWrite*>(fin));
++	},
++	             bufferStart, bufferEnd);
+ 
+ 	m_writeBufferSubmitIndex = m_writeBufferSize;
+ }
+@@ -954,6 +996,7 @@ void CGSHandler::BeginTransfer()
  void CGSHandler::BeginTransferWrite()
  {
  	m_trxCtx.nDirty = false;
@@ -10669,7 +10770,7 @@ index 57e58ba..6a63a58 100644
  }
  
  void CGSHandler::TransferWrite(const uint8* imageData, uint32 length)
-@@ -968,6 +1007,65 @@ bool CGSHandler::TransferWriteHandlerInvalid(const void* pData, uint32 nLength)
+@@ -968,6 +1011,65 @@ bool CGSHandler::TransferWriteHandlerInvalid(const void* pData, uint32 nLength)
  	return false;
  }
  
@@ -10735,7 +10836,7 @@ index 57e58ba..6a63a58 100644
  template <typename Storage>
  bool CGSHandler::TransferWriteHandlerGeneric(const void* pData, uint32 nLength)
  {
-@@ -1006,6 +1104,16 @@ bool CGSHandler::TransferWriteHandlerGeneric(const void* pData, uint32 nLength)
+@@ -1006,6 +1108,16 @@ bool CGSHandler::TransferWriteHandlerGeneric(const void* pData, uint32 nLength)
  	return nDirty;
  }
  
@@ -10752,7 +10853,7 @@ index 57e58ba..6a63a58 100644
  bool CGSHandler::TransferWriteHandlerPSMCT24(const void* pData, uint32 nLength)
  {
  	auto trxPos = make_convertible<TRXPOS>(m_nReg[GS_REG_TRXPOS]);
-@@ -1037,6 +1145,38 @@ bool CGSHandler::TransferWriteHandlerPSMCT24(const void* pData, uint32 nLength)
+@@ -1037,6 +1149,38 @@ bool CGSHandler::TransferWriteHandlerPSMCT24(const void* pData, uint32 nLength)
  	return true;
  }
  
@@ -10791,7 +10892,7 @@ index 57e58ba..6a63a58 100644
  bool CGSHandler::TransferWriteHandlerPSMT4(const void* pData, uint32 nLength)
  {
  	bool dirty = false;
-@@ -1162,6 +1302,11 @@ bool CGSHandler::TransferWriteHandlerPSMT8H(const void* pData, uint32 nLength)
+@@ -1162,6 +1306,11 @@ bool CGSHandler::TransferWriteHandlerPSMT8H(const void* pData, uint32 nLength)
  	return true;
  }
  
@@ -10803,7 +10904,7 @@ index 57e58ba..6a63a58 100644
  void CGSHandler::TransferReadHandlerInvalid(void*, uint32)
  {
  	assert(0);
-@@ -1389,6 +1534,8 @@ CGSHandler::DISPLAY_INFO CGSHandler::GetCurrentDisplayInfo()
+@@ -1389,6 +1538,8 @@ CGSHandler::DISPLAY_INFO CGSHandler::GetCurrentDisplayInfo()
  			layer.bufPtr = dispFb.GetBufPtr();
  			layer.bufWidth = dispFb.GetBufWidth();
  			layer.psm = dispFb.nPSM;
@@ -10812,7 +10913,7 @@ index 57e58ba..6a63a58 100644
  		}
  
  		return info;
-@@ -1458,6 +1605,8 @@ CGSHandler::DISPLAY_INFO CGSHandler::GetCurrentDisplayInfo()
+@@ -1458,6 +1609,8 @@ CGSHandler::DISPLAY_INFO CGSHandler::GetCurrentDisplayInfo()
  			layer.bufPtr = dispFb2.GetBufPtr();
  			layer.bufWidth = dispFb2.GetBufWidth();
  			layer.psm = dispFb2.nPSM;
@@ -10821,7 +10922,7 @@ index 57e58ba..6a63a58 100644
  		}
  
  		{
-@@ -1470,6 +1619,8 @@ CGSHandler::DISPLAY_INFO CGSHandler::GetCurrentDisplayInfo()
+@@ -1470,6 +1623,8 @@ CGSHandler::DISPLAY_INFO CGSHandler::GetCurrentDisplayInfo()
  			layer.bufPtr = dispFb1.GetBufPtr();
  			layer.bufWidth = dispFb1.GetBufWidth();
  			layer.psm = dispFb1.nPSM;
@@ -10830,7 +10931,7 @@ index 57e58ba..6a63a58 100644
  			layer.useConstantAlpha = (pmode.mmod != 0);
  			layer.constantAlpha = pmode.alp;
  		}
-@@ -1595,6 +1746,10 @@ void CGSHandler::ReadCLUT4(const TEX0& tex0)
+@@ -1595,6 +1750,10 @@ void CGSHandler::ReadCLUT4(const TEX0& tex0)
  		{
  			assert(tex0.nCSA < 16);
  
@@ -10841,7 +10942,7 @@ index 57e58ba..6a63a58 100644
  			CGsPixelFormats::CPixelIndexorPSMCT32 Indexor(m_pRAM, tex0.GetCLUTPtr(), 1);
  			uint32 clutOffset = (tex0.nCSA & 0x0F) * 16;
  			uint16* pDst = m_pCLUT + clutOffset;
-@@ -1619,6 +1774,7 @@ void CGSHandler::ReadCLUT4(const TEX0& tex0)
+@@ -1619,6 +1778,7 @@ void CGSHandler::ReadCLUT4(const TEX0& tex0)
  					pDst++;
  				}
  			}
@@ -10849,7 +10950,7 @@ index 57e58ba..6a63a58 100644
  		}
  		else if(tex0.nCPSM == PSMCT16)
  		{
-@@ -1675,6 +1831,16 @@ void CGSHandler::ReadCLUT8(const TEX0& tex0)
+@@ -1675,6 +1835,16 @@ void CGSHandler::ReadCLUT8(const TEX0& tex0)
  	{
  		if(tex0.nCPSM == PSMCT32 || tex0.nCPSM == PSMCT24)
  		{
@@ -10866,7 +10967,7 @@ index 57e58ba..6a63a58 100644
  			CGsPixelFormats::CPixelIndexorPSMCT32 Indexor(m_pRAM, tex0.GetCLUTPtr(), 1);
  
  			for(unsigned int j = 0; j < 16; j++)
-@@ -1699,6 +1865,7 @@ void CGSHandler::ReadCLUT8(const TEX0& tex0)
+@@ -1699,6 +1869,7 @@ void CGSHandler::ReadCLUT8(const TEX0& tex0)
  					m_pCLUT[index + 0x100] = colorHi;
  				}
  			}
@@ -10874,7 +10975,7 @@ index 57e58ba..6a63a58 100644
  		}
  		else if(tex0.nCPSM == PSMCT16)
  		{
-@@ -2171,6 +2338,29 @@ void CGSHandler::WriteToDelayedRegister(uint32 address, uint32 value, DELAYED_RE
+@@ -2171,6 +2342,29 @@ void CGSHandler::WriteToDelayedRegister(uint32 address, uint32 value, DELAYED_RE
  	}
  }
  
@@ -10904,7 +11005,7 @@ index 57e58ba..6a63a58 100644
  void CGSHandler::ThreadProc()
  {
  	while(!m_threadDone)
-@@ -2183,6 +2373,12 @@ void CGSHandler::ThreadProc()
+@@ -2183,19 +2377,74 @@ void CGSHandler::ThreadProc()
  	}
  }
  
@@ -10914,10 +11015,12 @@ index 57e58ba..6a63a58 100644
 +double g_puchiMsGs = 0;
 +#endif
 +
++uint32 g_puchiAvisosGs[2] = {};
  void CGSHandler::SendGSCall(const CMailBox::FunctionType& function, bool waitForCompletion, bool forceWaitForCompletion)
  {
++	g_puchiAvisosGs[waitForCompletion || forceWaitForCompletion]++;
  	if(!m_gsThreaded)
-@@ -2190,12 +2386,41 @@ void CGSHandler::SendGSCall(const CMailBox::FunctionType& function, bool waitFor
+ 	{
  		waitForCompletion = false;
  	}
  	waitForCompletion |= forceWaitForCompletion;
@@ -10941,6 +11044,7 @@ index 57e58ba..6a63a58 100644
  
  void CGSHandler::SendGSCall(CMailBox::FunctionType&& function)
  {
++	g_puchiAvisosGs[0]++;
 +#ifdef PLAY_SINGLE_THREAD
 +	static uint32 puchiVez = 0;
 +	if(((++puchiVez) & 15) == 0)
@@ -10956,11 +11060,28 @@ index 57e58ba..6a63a58 100644
 +#else
  	m_mailBox.SendCall(std::move(function));
 +#endif
++}
++
++//Un envío de los de siempre, sin reservar memoria para la función (v0.137.0)
++void CGSHandler::PuchiMandaGs(CMailBox::PuchiRapida rapida, void* a, void* b)
++{
++	g_puchiAvisosGs[0]++;
++#ifdef PLAY_SINGLE_THREAD
++	static uint32 puchiVez = 0;
++	if(((++puchiVez) & 15) == 0)
++	{
++		double start = emscripten_get_now();
++		m_mailBox.PuchiManda(rapida, this, a, b);
++		g_puchiMsGs += (emscripten_get_now() - start) * 16.0;
++		return;
++	}
++#endif
++	m_mailBox.PuchiManda(rapida, this, a, b);
  }
  
  void CGSHandler::ProcessSingleFrame()
 diff --git a/Source/gs/GSHandler.h b/Source/gs/GSHandler.h
-index 66bfe59..2798312 100644
+index 66bfe59..c4d497d 100644
 --- a/Source/gs/GSHandler.h
 +++ b/Source/gs/GSHandler.h
 @@ -1,5 +1,8 @@
@@ -10982,7 +11103,7 @@ index 66bfe59..2798312 100644
  		} layers[MAX_LAYERS];
  
  		uint32 width = 0;
-@@ -823,10 +829,16 @@ public:
+@@ -823,10 +829,29 @@ public:
  
  	static void RegisterPreferences();
  	void NotifyPreferencesChanged();
@@ -10995,11 +11116,24 @@ index 66bfe59..2798312 100644
 +#ifdef PUCHI_GS_EXTERNAL
 +	bool PumpCalls();
 +	void WaitForCalls(unsigned int);
++	//Despierta ya a quien atiende la GS, con lo que haya (v0.137.0)
++	void PuchiAvisa()
++	{
++		m_mailBox.PuchiAvisa();
++	}
++	void PuchiLote(uint32 lote)
++	{
++		m_mailBox.PuchiLote(lote);
++	}
++	uint32 PuchiDormidas() const
++	{
++		return m_mailBox.m_puchiDormidas.load();
++	}
 +#endif
  	PRESENTATION_VIEWPORT GetPresentationViewport() const;
  
  	virtual void SaveState(Framework::CZipArchiveWriter&);
-@@ -834,6 +846,16 @@ public:
+@@ -834,6 +859,16 @@ public:
  	void Copy(CGSHandler*);
  
  	void TriggerFrameDump(const FrameDumpCallback&);
@@ -11016,7 +11150,7 @@ index 66bfe59..2798312 100644
  
  	void InitFromFrameDump(CFrameDump*);
  
-@@ -858,6 +880,18 @@ public:
+@@ -858,6 +893,18 @@ public:
  		assert(m_writeBufferSize < REGISTERWRITEBUFFER_SIZE);
  		if(m_writeBufferSize == REGISTERWRITEBUFFER_SIZE) return;
  		m_currentWriteBuffer[m_writeBufferSize++] = write;
@@ -11035,7 +11169,15 @@ index 66bfe59..2798312 100644
  	}
  
  	void ProcessWriteBuffer(const CGsPacketMetadata*);
-@@ -1043,7 +1077,7 @@ protected:
+@@ -898,6 +945,7 @@ public:
+ 	virtual Framework::CBitmap GetScreenshot();
+ 
+ 	void SendGSCall(CMailBox::FunctionType&&);
++	void PuchiMandaGs(CMailBox::PuchiRapida, void*, void*);
+ 	void SendGSCall(const CMailBox::FunctionType&, bool = false, bool = false);
+ 
+ 	void ProcessSingleFrame();
+@@ -1043,7 +1091,7 @@ protected:
  	virtual void WriteRegisterImpl(uint8, uint64);
  	void FeedImageDataImpl(const uint8*, uint32);
  	void ReadImageDataImpl(void*, uint32);
@@ -11044,7 +11186,7 @@ index 66bfe59..2798312 100644
  
  	void UpdateFrameDumpState();
  
-@@ -1060,9 +1094,16 @@ protected:
+@@ -1060,9 +1108,16 @@ protected:
  
  	bool TransferWriteHandlerInvalid(const void*, uint32);
  	template <typename Storage>
@@ -11061,7 +11203,7 @@ index 66bfe59..2798312 100644
  	bool TransferWriteHandlerPSMT8H(const void*, uint32);
  	template <uint32, uint32>
  	bool TransferWriteHandlerPSMT4H(const void*, uint32);
-@@ -1116,6 +1157,7 @@ protected:
+@@ -1116,6 +1171,7 @@ protected:
  	RegisterWrite* m_writeBuffers[MAX_INFLIGHT_FRAMES] = {};
  
  	RegisterWrite* m_currentWriteBuffer = nullptr;

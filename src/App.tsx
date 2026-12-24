@@ -8,7 +8,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useRegisterSW } from 'virtual:pwa-register/react'
 import { seVolvioDeslizando } from './componentes/gestos'
 import { AyudaMando } from './componentes/AyudaMando'
-import { HojaDescargar, useAvisoPartida, type PedidoDescarga } from './componentes/JuegosEnNube'
+import { HojaDescargar, useCopiaDiaria, type PedidoDescarga } from './componentes/JuegosEnNube'
 import { siguePrestado } from './lib/prestados'
 import { Hoja, ProveedorInterfaz, useInterfaz } from './componentes/Interfaz'
 import { cambiarAjustes, useAjustes } from './lib/ajustes'
@@ -218,7 +218,7 @@ function Pantallas() {
   const [descargar, setDescargar] = useState<PedidoDescarga | null>(null)
   const enJuego = useRef(false)
   enJuego.current = vista.actual.tipo === 'juego'
-  const avisoPartida = useAvisoPartida(useCallback(() => !enJuego.current, []))
+  const copiaDiaria = useCopiaDiaria(useCallback(() => !enJuego.current, []))
   const jugar = (j: TipoJuego, reanudar: boolean, cargar?: Ranura) => {
     if (!j.enNube) return abrirJuego(j, reanudar, cargar)
     void siguePrestado(j.id).then((si) => (si ? abrirJuego(j, reanudar, cargar) : setDescargar({ juego: j, reanudar, cargar })))
@@ -246,7 +246,7 @@ function Pantallas() {
       case 'juego':
         return <Juego id={p.id} reanudar={p.reanudar} cargar={p.cargar} alSalir={() => {
               ir({ tipo: 'biblioteca', consola: p.consola }, 'cerrar-juego')
-              void avisoPartida(p.id)
+              void copiaDiaria()
             }}
           />
     }
