@@ -6,7 +6,9 @@
  *
  * Con 0 no se toca al juego, y así empiezan todos. Si durante unos segundos hace muchas imágenes de más en la misma
  * pantalla, no la espera: con 1 deja de hacerlas y, si aun así el iPhone no llega, 2 (25 o 30 imágenes por segundo) y,
- * como mucho, 3. A los que sí la esperan no se les toca nunca, aunque no lleguen
+ * como mucho, 3. A los que sí la esperan no se les toca nunca, aunque no lleguen.
+ *
+ * Con «Ahorrar batería» (v0.122.0) solo se enseñan 25 o 30 por segundo: las demás tampoco se hacen, 2 como poco
  */
 export interface TandaImagenes {
   /** Imágenes que ha enseñado el juego, y las que ha hecho de más en la misma pantalla */
@@ -45,10 +47,19 @@ export class PasoImagenes {
   private esperar = TANDAS_HOLGADAS
   private desdeSubir = Infinity
   private maximo: number
+  private minimo = 1
 
   /** Con un máximo de 1 se hacen todas las que se ven */
   constructor(maximo = 3) {
     this.maximo = maximo
+  }
+
+  /** «Ahorrar batería»: una imagen cada dos pantallas como mucho. Devuelve el paso que toca */
+  ahorrar(activo: boolean): number {
+    this.minimo = activo ? 2 : 1
+    // Al quitarlo, las tandas siguientes vuelven a la de antes si el iPhone llega; con «Todas», ya
+    if (this.suelto) this.paso = Math.max(this.minimo, activo ? this.paso : Math.min(this.paso, this.maximo))
+    return this.paso
   }
 
   /** Tras cada tanda de unos dos segundos; devuelve el paso que toca */
@@ -57,7 +68,7 @@ export class PasoImagenes {
       this.repetidas = t.imagenes >= 10 && t.repetidas / t.imagenes > REPETIDAS ? this.repetidas + 1 : 0
       this.suelto = this.repetidas >= TANDAS_REPETIDAS
       if (!this.suelto) return this.paso
-      return (this.paso = 1)
+      return (this.paso = this.minimo)
     }
     this.desdeSubir++
     if (t.carga > LLENO) {
@@ -72,7 +83,7 @@ export class PasoImagenes {
       return this.paso
     }
     this.llenas = 0
-    if (this.paso > 1 && t.carga * (FIJO + ((1 - FIJO) * this.paso) / (this.paso - 1)) < HOLGADO) {
+    if (this.paso > this.minimo && t.carga * (FIJO + ((1 - FIJO) * this.paso) / (this.paso - 1)) < HOLGADO) {
       if (++this.holgadas >= this.esperar) {
         this.holgadas = 0
         this.paso--

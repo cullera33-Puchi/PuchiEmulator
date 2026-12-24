@@ -369,6 +369,11 @@ export class Motor {
     return this.nucleo.puedeAdelantar === true || this.nucleo.unoSiAtrasado === true
   }
 
+  /** Ahorrar batería en los núcleos que saben no dibujar lo que no se enseña (v0.122.0) */
+  ponerAhorro(activo: boolean): void {
+    this.nucleo.ponerAhorro?.(activo)
+  }
+
   /** Siempre un fotograma por tanda, recuperando el retraso sin esperar (v0.81.12, GameCube) */
   get unoConDeuda(): boolean {
     return this.nucleo.unoConDeuda === true

@@ -1,5 +1,31 @@
 # Cambios
 
+## 0.122.0 (24/12/2026)
+
+«Ahorrar batería» de verdad en GameCube y PlayStation 2, y dos fallos de PSP corregidos, décima versión del plan de la noche del usuario.
+
+GameCube. Con «Ahorrar batería» la app enseñaba la mitad de las imágenes, pero Dolphin las seguía dibujando todas. Ahora, en los juegos que van a 60 imágenes por segundo, una de cada dos no se dibuja: ni sus vértices, ni sus texturas, ni su copia a la pantalla. El juego va a su velocidad y con su sonido; el movimiento es menos suave.
+
+- Las imágenes que se enseñan son las mismas que sin el ahorro, comprobado imagen a imagen con guardados del usuario de F-Zero GX, Mario Golf, Burnout y Mario Power Tennis. En este último, la única diferencia es la pantalla gigante del estadio, que repite lo que se ve con una imagen más de retraso.
+- Lo que un juego pinta una sola vez en una textura no se pierde (el marcador de Mario Power Tennis, el fondo de un menú de pausa): si aparece en una imagen que no se iba a dibujar, la imagen se rehace desde el principio con sus órdenes apuntadas (`RehacerAhorro`). Después se deja de saltar unas imágenes.
+- No se salta en los juegos que se turnan dos texturas, que hacen la imagen en dos mitades o que le preguntan a la tarjeta gráfica qué se ve.
+- Si el juego se para en una imagen que no se ha dibujado (un «Cargando…», el final de un fundido), se dibuja a los tres campos.
+- También con el avance rápido y con el modo de bajo consumo del iPhone, donde ya se enseñaban 30.
+- «Rendimiento» lleva `imagenesSinDibujar` por campo (0,5 en un juego a 60), `copiasSueltas`, `rematadas` y `ahorroNo`, por qué se han dibujado las demás.
+- Al ahorrar batería, una imagen que llega unos milisegundos antes de tiempo ya no se pierde, la última antes de una pantalla quieta sale siempre y una vieja no puede salir detrás de otra más nueva (con dos hilos).
+
+PlayStation 2. Los juegos que dibujan tan rápido como pueden (Los Simpson: Hit & Run) hacen con «Ahorrar batería» una imagen cada dos pantallas como mucho: 25 o 30 por segundo, sin ir más lentos. En el iPhone, según el registro del usuario de la v0.112.0, el hilo que más trabaja pasa así del 56 al 41 % de su tiempo. A los que esperan a la pantalla no se les toca.
+
+Al cargar un estado en GameCube, la imagen anterior se queda hasta que se acaba la segunda: en algunos juegos salía una con basura.
+
+PSP, de una revisión independiente de la v0.120.0:
+
+- Una textura que el juego dibuja una sola vez con la pantalla quieta se perdía, y salía en negro (textos y fondos de menús de algunos juegos). Al no repintar la pantalla se dejaba de guardar en la memoria de la consola.
+- Dos dibujos seguidos se unían aunque el primero no acabase en un triángulo entero, y las figuras del segundo salían rotas.
+- La pantalla que se apaga y se vuelve a encender con la misma imagen ya no tarda unos refrescos de más.
+
+Tres discos de prueba propios (`prueba-gc-ahorro.iso`, `prueba-psp-una-vez.iso` y la escena de PSP ampliada), que fallan con los núcleos anteriores, y prueba de navegador. Sin probar en el iPhone.
+
 ## 0.121.0 (24/12/2026)
 
 Muchos menos datos para la tarjeta gráfica en PlayStation 2, novena versión del plan de la noche del usuario.

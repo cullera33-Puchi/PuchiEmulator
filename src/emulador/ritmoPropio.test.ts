@@ -10,6 +10,7 @@ vi.mock('./seguir', () => ({ crearSeguir: (alSeguir: () => void) => seguirDePrue
 function motorDePrueba() {
   const peticiones: PeticionFotogramas[] = []
   const motor = {
+    ponerAhorro() {},
     fotogramas(p: PeticionFotogramas): ResultadoFotogramas {
       peticiones.push(p)
       return { hechos: p.n, audio: new Int16Array(0), imagenes: null, rebobinado: [], msTrabajo: 1, msPintar: 0 }
@@ -220,6 +221,7 @@ describe('ritmo propio del hilo', () => {
   it('sin confirmar las imágenes, deja de pintar y sigue el juego; al confirmar, vuelve a pintar (v0.43.0)', () => {
     const pedidas: boolean[] = []
     const motor = {
+      ponerAhorro() {},
       fotogramas(p: PeticionFotogramas): ResultadoFotogramas {
         pedidas.push(!p.sinImagen)
         const imagenes = p.sinImagen ? null : { imagen: { close() {} } as unknown as ImageBitmap, ancho: 1, alto: 1 }
@@ -322,6 +324,7 @@ describe('ritmo propio del hilo', () => {
     })
     const peticiones: PeticionFotogramas[] = []
     const motor = {
+      ponerAhorro() {},
       puedeAdelantar,
       unoSiAtrasado,
       unoConDeuda,
@@ -534,6 +537,7 @@ describe('ritmo propio del hilo', () => {
     let total = 0
     let tarda = 5
     const motor = {
+      ponerAhorro() {},
       asincrono: true,
       fotogramas: () => {
         throw new Error('no se usa')
@@ -576,7 +580,7 @@ describe('ritmo propio del hilo', () => {
   })
 
   it('un fallo de un núcleo asíncrono para el ritmo y se dice (v0.94.0)', async () => {
-    const motor = { asincrono: true, fotogramasAsync: () => Promise.reject(new Error('se ha roto')) } as unknown as Motor
+    const motor = { ponerAhorro() {}, asincrono: true, fotogramasAsync: () => Promise.reject(new Error('se ha roto')) } as unknown as Motor
     const eventos: unknown[] = []
     const r = new RitmoPropio(motor, 60, 48000, (e) => eventos.push(e))
     r.arrancar(entrada, 1, false)
@@ -633,9 +637,54 @@ describe('ritmo propio del hilo', () => {
     r.cerrar()
   })
 
+  it('ahorrar batería llega al núcleo, y a 30 imágenes por segundo no se pierde ninguna por llegar algo antes (v0.122.0)', () => {
+    let reloj = 1000
+    vi.spyOn(performance, 'now').mockImplementation(() => reloj)
+    const { motor } = motorDePrueba()
+    const ahorros: boolean[] = []
+    motor.ponerAhorro = (a: boolean) => void ahorros.push(a)
+    const eventos: EventoRitmo[] = []
+    const r = new RitmoPropio(motor, 60, 48000, (e) => eventos.push(e))
+    r.arrancar(entrada, 1, true)
+    r.ponerLimite30(false)
+    r.ponerLimite30(true)
+    expect(ahorros).toEqual([true, false, true])
+    const mandadas = () => eventos.filter((e) => e.evento === 'imagen').length
+    const llegan = (esperas: number[]) => {
+      const antes = mandadas()
+      for (const ms of esperas) {
+        reloj += ms
+        r.imagenAparte(imagenDePrueba().imagenes)
+        r.imagenVista()
+      }
+      return mandadas() - antes
+    }
+    // Un juego que ya va a 30, con el ritmo algo irregular
+    expect(llegan([33, 29, 38, 28, 39, 33])).toBe(6)
+    // Y uno que da las 60: la mitad
+    expect(llegan(Array.from({ length: 20 }, () => 16.7))).toBe(10)
+    // La última se queda pendiente si llega antes de tiempo, y sale en cuanto toca aunque el juego no dibuje más
+    expect(llegan([33.4, 16.7])).toBe(1)
+    reloj += 16.7
+    r.pulso(1, 1)
+    expect(mandadas()).toBe(6 + 10 + 2)
+    // Una imagen que sale al momento quita la pendiente, que es más vieja
+    const vieja = imagenDePrueba()
+    reloj += 10
+    r.imagenAparte(vieja.imagenes)
+    reloj += 20
+    r.imagenAparte(imagenDePrueba().imagenes)
+    reloj += 40
+    r.imagenVista()
+    expect(mandadas()).toBe(6 + 10 + 3)
+    r.cerrar()
+    vi.restoreAllMocks()
+  })
+
   it('la primera imagen hecha con un cambio de botones lleva la hora del cambio, una sola vez (v0.81.14)', () => {
     const imagenes = imagenDePrueba().imagenes
     const motor = {
+      ponerAhorro() {},
       fotogramas(p: PeticionFotogramas): ResultadoFotogramas {
         return { hechos: p.n, audio: new Int16Array(0), imagenes: p.sinImagen ? null : imagenes, rebobinado: [], msTrabajo: 1, msPintar: 0 }
       },

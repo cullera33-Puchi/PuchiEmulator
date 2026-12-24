@@ -477,6 +477,64 @@ static void copia_con_paleta(int x, int y, int an, int al)
     tev_color();
 }
 
+#ifdef COPIAS_SUELTAS
+/* Copias de la imagen que no se hacen siempre (v0.122.0). Con «Ahorrar batería» la app no dibuja una de cada dos imágenes, y
+ * estas copias no se pueden perder. Las seis primeras, una sola vez cada una, de la imagen 60 en adelante cada once (así
+ * unas caen en las que no se dibujan y otras no): un cuadrado verde que solo está en esa imagen, copiado y tapado en rojo,
+ * como el marcador de Mario Power Tennis. Desde entonces se pinta lo copiado. Y desde la 130, dos texturas que se turnan:
+ * cada imagen pinta un cuadrado verde, lo copia a una, lo tapa y enseña la otra, la de la imagen anterior. Se turnan hasta la
+ * 149. El octavo cuadro solo es verde en cuatro imágenes, y en cada una el programa se para, como un juego en un «Cargando…»:
+ * seis campos y, en la última, para siempre. Están a 18 y 19 imágenes, que es lo que tarda Dolphin en volver a saltar: así
+ * unas caen en las que no se dibujan y otras no. Bien hecho, los ocho cuadros verdes; antes de sus imágenes, grises. */
+#define TURNOS_DESDE 130
+#define TURNOS_HASTA 149
+#define PARADA_ULTIMA 215
+#define ES_PARADA(f) ((f) == 160 || (f) == 178 || (f) == 197 || (f) == PARADA_ULTIMA)
+#define SUELTAS 6
+static uint8_t copia_suelta[SUELTAS + 2][16 * 16 * 2] __attribute__((aligned(32)));
+
+static void copiar_verde(int y, void *destino)
+{
+    cuadro(0, y, 16, 16, RGB(0, 255, 0));
+    bp(BP_COPIA_ORIGEN, (uint32_t)y << 10);
+    bp(BP_COPIA_TAMANO, 15u | (15u << 10));
+    bp(BP_COPIA_DESTINO, FISICA(destino) >> 5);
+    bp(BP_COPIA_PASO, 4); /* cuatro bloques de 4 x 4 por fila */
+    bp(BP_COPIA, 3u | (4u << 4)); /* recorta, RGB565 (el 4), a una textura, sin borrar */
+    bp(BP_COPIA_ORIGEN, 0);
+    bp(BP_COPIA_TAMANO, (ANCHO - 1) | ((ALTO - 1) << 10));
+    bp(BP_COPIA_PASO, ANCHO * 2 / 32);
+    cuadro(0, y, 16, 16, RGB(255, 0, 0));
+}
+
+static void pintar_copia(int x, int hay, const void *origen)
+{
+    if (!hay) {
+        cuadro(x, 450, 14, 24, RGB(128, 128, 128));
+        return;
+    }
+    bp(BP_TEX_IMAGEN0, 15u | (15u << 10) | (4u << 20));
+    tev_textura(FISICA(origen));
+    cuadro(x, 450, 14, 24, RGB(255, 255, 255));
+    tev_color();
+}
+
+static void copias_sueltas(uint32_t fotograma)
+{
+    tev_color();
+    for (uint32_t i = 0; i < SUELTAS; i++) {
+        if (fotograma == 60 + 11 * i)
+            copiar_verde(16, copia_suelta[i]);
+        pintar_copia(500 + 17 * (int)i, fotograma > 60 + 11 * i, copia_suelta[i]);
+    }
+    if (fotograma >= TURNOS_DESDE && fotograma <= TURNOS_HASTA)
+        copiar_verde(0, copia_suelta[SUELTAS + (fotograma & 1)]);
+    const uint32_t otra = fotograma <= TURNOS_HASTA ? fotograma + 1 : TURNOS_HASTA;
+    pintar_copia(500 + 17 * SUELTAS, fotograma > TURNOS_DESDE, copia_suelta[SUELTAS + (otra & 1)]);
+    cuadro(500 + 17 * (SUELTAS + 1), 450, 14, 24, ES_PARADA(fotograma) ? RGB(0, 255, 0) : RGB(128, 128, 128));
+}
+#endif
+
 /* Alfa de destino constante a 0 (v0.113.0). Mario Golf borra así el alfa de donde luego pone a Mario, y lo dibuja
  * contando con ese alfa. Aquí: un cuadrado rojo con alfa 1, encima uno verde mezclado por su alfa que deja 0 en el de
  * la imagen, y encima uno rojo que solo se ve donde el alfa de la imagen no es 0. Bien hecho, verde; si el alfa
@@ -1284,6 +1342,9 @@ void principal(void)
         e[E_CAMBIO] = valor_cambiable();
         cuadro(500, 450, 100, 24, e[E_CAMBIO] == 0x2222 ? C_VERDE : C_ROJO);
 #endif
+#ifdef COPIAS_SUELTAS
+        copias_sueltas(fotograma);
+#endif
         if (guardado_visto)
             guardado_visto--;
         /* Contadores en bits: fotograma y tarjeta */
@@ -1322,6 +1383,12 @@ void principal(void)
         }
         e[E_TB_GPU] = base_tiempo() - t0;
         vi_poner_xfb(xfb);
+#ifdef COPIAS_SUELTAS
+        for (int i = 0; i < 6 && ES_PARADA(fotograma); i++)
+            vi_esperar_campo();
+        while (fotograma == PARADA_ULTIMA)
+            vi_esperar_campo();
+#endif
 
         e[E_FOTOGRAMAS] = fotograma;
         e[E_FIRMA] = firma();

@@ -830,6 +830,14 @@ export class NucleoPlay implements NucleoMotor {
     if (paso !== antes) this.m._ps2_ajuste(33, paso)
   }
 
+  /** «Ahorrar batería» (v0.122.0): los juegos que no esperan a la pantalla dejan de hacer las imágenes que no se enseñan */
+  ponerAhorro(activo: boolean): void {
+    const p = this.pasoAuto
+    if (!p) return
+    const antes = p.paso
+    if (p.ahorrar(activo) !== antes) this.m._ps2_ajuste(33, p.paso)
+  }
+
   /** Para el registro: imágenes por segundo que hace el juego (las de la consola), las de más y lo que dura cada una */
   private medidaImagenes(f: number): Record<string, number> {
     if (!this.m._ps2_pasos) return {}

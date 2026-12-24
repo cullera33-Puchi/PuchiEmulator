@@ -79,7 +79,7 @@ index 74ab0bf..756600f 100644
  	// do so. Savings from avoiding memcpy can be significant.
  	uint32_t Push(const void *data, uint32_t numBytes, int alignment, GLRBuffer **buf) {
 diff --git a/Common/GPU/OpenGL/GLQueueRunner.cpp b/Common/GPU/OpenGL/GLQueueRunner.cpp
-index 7273678..2dcabde 100644
+index 7273678..045f92d 100644
 --- a/Common/GPU/OpenGL/GLQueueRunner.cpp
 +++ b/Common/GPU/OpenGL/GLQueueRunner.cpp
 @@ -15,6 +15,9 @@
@@ -408,7 +408,7 @@ index 7273678..2dcabde 100644
  			}
  			if (loc >= 0) {
  				_dbg_assert_(c.uniform4.count >=1 && c.uniform4.count <=4);
-+				if (g_puchiDibujo && !curProgram->PuchiCambia(loc, c.uniform4.count, c.uniform4.v)) break;
++				if (!curProgram->PuchiCambia(loc, c.uniform4.count, c.uniform4.v) && g_puchiDibujo) break;
  				switch (c.uniform4.count) {
 -				case 1: glUniform1f(loc, c.uniform4.v[0]); break;
 -				case 2: glUniform2fv(loc, 1, c.uniform4.v); break;
@@ -425,7 +425,7 @@ index 7273678..2dcabde 100644
  			}
  			if (loc >= 0) {
  				_dbg_assert_(c.uniform4.count >=1 && c.uniform4.count <=4);
-+				if (g_puchiDibujo && !curProgram->PuchiCambia(loc, c.uniform4.count, c.uniform4.v)) break;
++				if (!curProgram->PuchiCambia(loc, c.uniform4.count, c.uniform4.v) && g_puchiDibujo) break;
  				switch (c.uniform4.count) {
 -				case 1: glUniform1uiv(loc, 1, (GLuint *)c.uniform4.v); break;
 -				case 2: glUniform2uiv(loc, 1, (GLuint *)c.uniform4.v); break;
@@ -442,7 +442,7 @@ index 7273678..2dcabde 100644
  			}
  			if (loc >= 0) {
  				_dbg_assert_(c.uniform4.count >=1 && c.uniform4.count <=4);
-+				if (g_puchiDibujo && !curProgram->PuchiCambia(loc, c.uniform4.count, c.uniform4.v)) break;
++				if (!curProgram->PuchiCambia(loc, c.uniform4.count, c.uniform4.v) && g_puchiDibujo) break;
  				switch (c.uniform4.count) {
 -				case 1: glUniform1iv(loc, 1, (GLint *)c.uniform4.v); break;
 -				case 2: glUniform2iv(loc, 1, (GLint *)c.uniform4.v); break;
@@ -460,7 +460,7 @@ index 7273678..2dcabde 100644
  			}
  			if (loc >= 0) {
 -				glUniformMatrix4fv(loc, 1, false, c.uniformMatrix4.m);
-+				if (g_puchiDibujo && !curProgram->PuchiCambia(loc, 16, c.uniformMatrix4.m)) break;
++				if (!curProgram->PuchiCambia(loc, 16, c.uniformMatrix4.m) && g_puchiDibujo) break;
 +				vacia(), glUniformMatrix4fv(loc, 1, false, c.uniformMatrix4.m);
  			}
  			CHECK_GL_ERROR_IF_DEBUG();
@@ -544,7 +544,7 @@ index 7273678..2dcabde 100644
  					clipDistanceEnabled[i] = c.program.program->use_clip_distance[i];
  				}
  			}
-@@ -1245,6 +1331,32 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -1245,6 +1331,34 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  		case GLRRenderCommand::DRAW:
  		{
  			GLRInputLayout *layout = c.draw.inputLayout;
@@ -561,8 +561,10 @@ index 7273678..2dcabde 100644
 +				p.modo = c.draw.mode;
 +				p.primero = p.indices ? (size_t)c.draw.indexOffset / 2 : (size_t)c.draw.first;
 +				p.cuantos = c.draw.count;
-+				const bool lista = p.modo == GL_TRIANGLES || p.modo == GL_LINES || p.modo == GL_POINTS;
-+				if (pendiente.cuantos && lista && pendiente.layout == p.layout && pendiente.vertices == p.vertices && pendiente.indices == p.indices &&
++				// Con triángulos (o líneas) enteros: los vértices que sobran al final de un dibujo no se pintan, y unido al
++				// siguiente correrían los suyos (v0.122.0)
++				const int figura = p.modo == GL_TRIANGLES ? 3 : p.modo == GL_LINES ? 2 : p.modo == GL_POINTS ? 1 : 0;
++				if (pendiente.cuantos && figura && pendiente.cuantos % figura == 0 && pendiente.layout == p.layout && pendiente.vertices == p.vertices && pendiente.indices == p.indices &&
 +					pendiente.base == p.base && pendiente.modo == p.modo && pendiente.primero + pendiente.cuantos == p.primero) {
 +					pendiente.cuantos += p.cuantos;
 +					g_puchiGlFundidos++;
@@ -577,7 +579,7 @@ index 7273678..2dcabde 100644
  			if (attrMask != layout->semanticsMask_) {
  				EnableDisableVertexArrays(attrMask, layout->semanticsMask_);
  				attrMask = layout->semanticsMask_;
-@@ -1298,7 +1410,7 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -1298,7 +1412,7 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  		case GLRRenderCommand::GENMIPS:
  			// TODO: Should we include the texture handle in the command?
  			// Also, should this not be an init command?
@@ -586,7 +588,7 @@ index 7273678..2dcabde 100644
  			CHECK_GL_ERROR_IF_DEBUG();
  			break;
  		case GLRRenderCommand::TEXTURESAMPLER:
-@@ -1306,7 +1418,7 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -1306,7 +1420,7 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  			CHECK_GL_ERROR_IF_DEBUG();
  			GLint slot = c.textureSampler.slot;
  			if (slot != activeSlot) {
@@ -595,7 +597,7 @@ index 7273678..2dcabde 100644
  				activeSlot = slot;
  			}
  			GLRTexture *tex = curTex[slot];
-@@ -1315,21 +1427,21 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -1315,21 +1429,21 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  			}
  			CHECK_GL_ERROR_IF_DEBUG();
  			if (tex->wrapS != c.textureSampler.wrapS) {
@@ -621,7 +623,7 @@ index 7273678..2dcabde 100644
  				tex->minFilter = c.textureSampler.minFilter;
  			}
  			CHECK_GL_ERROR_IF_DEBUG();
-@@ -1338,7 +1450,7 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -1338,7 +1452,7 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  			// to something we never applied.
  			if (tex->anisotropy != c.textureSampler.anisotropy && c.textureSampler.anisotropy != 0.0f && caps_.anisoSupported) {
  				// Values above the device maximum are not allowed, and the minimum is 1.0.
@@ -630,7 +632,7 @@ index 7273678..2dcabde 100644
  				tex->anisotropy = c.textureSampler.anisotropy;
  			}
  			CHECK_GL_ERROR_IF_DEBUG();
-@@ -1348,7 +1460,7 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -1348,7 +1462,7 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  		{
  			GLint slot = c.textureLod.slot;
  			if (slot != activeSlot) {
@@ -639,7 +641,7 @@ index 7273678..2dcabde 100644
  				activeSlot = slot;
  			}
  			GLRTexture *tex = curTex[slot];
-@@ -1357,16 +1469,16 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -1357,16 +1471,16 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  			}
  #ifndef USING_GLES2
  			if (tex->lodBias != c.textureLod.lodBias && !gl_extensions.IsGLES) {
@@ -659,7 +661,7 @@ index 7273678..2dcabde 100644
  				tex->maxLod = c.textureLod.maxLod;
  			}
  			break;
-@@ -1375,7 +1487,7 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -1375,7 +1489,7 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  		{
  			GLint slot = c.texture_subimage.slot;
  			if (slot != activeSlot) {
@@ -668,7 +670,7 @@ index 7273678..2dcabde 100644
  				activeSlot = slot;
  			}
  			// TODO: Need bind?
-@@ -1383,11 +1495,11 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -1383,11 +1497,11 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  			if (!c.texture_subimage.data)
  				Crash();
  			_assert_(tex->target == GL_TEXTURE_2D);
@@ -682,7 +684,7 @@ index 7273678..2dcabde 100644
  			if (c.texture_subimage.allocType == GLRAllocType::ALIGNED) {
  				FreeAlignedMemory(c.texture_subimage.data);
  			} else if (c.texture_subimage.allocType == GLRAllocType::NEW) {
-@@ -1399,38 +1511,38 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -1399,38 +1513,38 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  		case GLRRenderCommand::RASTER:
  			if (c.raster.cullEnable) {
  				if (!cullEnabled) {
@@ -729,7 +731,7 @@ index 7273678..2dcabde 100644
  				depthClampEnabled = false;
  			}
  			CHECK_GL_ERROR_IF_DEBUG();
-@@ -1441,6 +1553,9 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -1441,6 +1555,9 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  		}
  	}
  
@@ -1573,6 +1575,50 @@ index 1298d5b..0504531 100644
  		decJitCache_ = new VertexDecoderJitCache();
  	}
  	transformed_ = (TransformedVertex *)AllocateMemoryPages(TRANSFORMED_VERTEX_BUFFER_SIZE, MEM_PROT_READ | MEM_PROT_WRITE);
+diff --git a/GPU/Common/FramebufferManagerCommon.cpp b/GPU/Common/FramebufferManagerCommon.cpp
+index 155e8de..34c330c 100644
+--- a/GPU/Common/FramebufferManagerCommon.cpp
++++ b/GPU/Common/FramebufferManagerCommon.cpp
+@@ -41,6 +41,8 @@
+ #include "GPU/GPUCommon.h"
+ #include "GPU/GPUState.h"
+ 
++extern bool g_puchiNueva;  // sceDisplay.cpp (PuchiEmulator)
++
+ static size_t FormatFramebufferName(const VirtualFramebuffer *vfb, char *tag, size_t len) {
+ 	return snprintf(tag, len, "FB_%08x_%08x_%dx%d_%s", vfb->fb_address, vfb->z_address, vfb->bufferWidth, vfb->bufferHeight, GeBufferFormatToString(vfb->fb_format));
+ }
+@@ -265,6 +267,8 @@ bool FramebufferManagerCommon::ConsumeDisplayDirty(bool really) {
+ 	if (displayChecksSinceSwitch_ <= SWITCHING_CHECKS && displaySwitchedFromPtr_ != 0) {
+ 		VirtualFramebuffer *containing = FindDisplayContainingVFB(displayFramebufPtr_);
+ 		if (containing && FindDisplayContainingVFB(displaySwitchedFromPtr_) == containing) {
++			// PuchiEmulator (v0.122.0): si el juego deja de turnarlas, lo último que dibujó aún no se ha enseñado
++			if (really && vfb && dirty && !switched) vfb->reallyDirtyAfterDisplay = true;
+ 			return switched;
+ 		}
+ 	}
+@@ -1994,6 +1998,7 @@ void FramebufferManagerCommon::PrepareCopyDisplayToOutput(const DisplayLayoutCon
+ 	DownloadFramebufferOnSwitch(currentRenderVfb_);
+ 
+ 	if (displayFramebufPtr_ == 0) {
++		g_puchiNueva = true;  // PuchiEmulator (v0.122.0): al encenderla se pinta, aunque sea la imagen de antes
+ 		if (GetUIState() != UISTATE_PAUSEMENU) {
+ 			if (Core_IsStepping())
+ 				VERBOSE_LOG(Log::FrameBuf, "Display disabled, displaying only black");
+diff --git a/GPU/Common/FramebufferManagerCommon.h b/GPU/Common/FramebufferManagerCommon.h
+index 821759a..99d3053 100644
+--- a/GPU/Common/FramebufferManagerCommon.h
++++ b/GPU/Common/FramebufferManagerCommon.h
+@@ -376,6 +376,9 @@ class FramebufferManagerCommon {
+ 	std::vector<const VirtualFramebuffer *> GetFramebufferList() const;
+ 
+ 	void PrepareCopyDisplayToOutput(const DisplayLayoutConfig &config, bool reallyDirty);
++	// PuchiEmulator (v0.122.0): la primera imagen de una textura que dibuja el juego se guarda en la memoria de la consola,
++	// también si la pantalla no se vuelve a pintar (los textos de los menús de algunos juegos)
++	void PuchiSinPintar() { DownloadFramebufferOnSwitch(currentRenderVfb_); }
+ 	void CopyDisplayToOutput(const DisplayLayoutConfig &config);
+ 
+ 	bool NotifyFramebufferCopy(u32 src, u32 dest, int size, GPUCopyFlag flags, u32 skipDrawReason);
 diff --git a/GPU/Common/ReplacedTexture.cpp b/GPU/Common/ReplacedTexture.cpp
 index 4974c22..da1b917 100644
 --- a/GPU/Common/ReplacedTexture.cpp
@@ -1876,6 +1922,49 @@ index 2411de9..800265d 100644
  	if (!resumingFromDebugBreak_) {
  		startingTicks = CoreTiming::GetTicks(currentMIPS);
  		cyclesExecuted = 0;
+diff --git a/GPU/GPUCommon.h b/GPU/GPUCommon.h
+index 5ea9d76..bc16f62 100644
+--- a/GPU/GPUCommon.h
++++ b/GPU/GPUCommon.h
+@@ -158,6 +158,9 @@ class GPUCommon {
+ 	virtual void SetDisplayFramebuffer(u32 framebuf, u32 stride, GEBufferFormat format) = 0;
+ 	virtual void SetCurFramebufferDirty(bool dirty) = 0;
+ 	virtual void PrepareCopyDisplayToOutput(const DisplayLayoutConfig &config) = 0;
++	// PuchiEmulator (v0.122.0): fin de una imagen que no se vuelve a pintar. Lo que PrepareCopyDisplayToOutput hace antes de
++	// preparar la salida
++	virtual void PuchiSinPintar() {}
+ 	virtual void CopyDisplayToOutput(const DisplayLayoutConfig &config) = 0;
+ 	virtual bool PresentedThisFrame() const = 0;
+ 	// Presents the display to another output than the primary one, until called with nullptr. Set it
+diff --git a/GPU/GPUCommonHW.cpp b/GPU/GPUCommonHW.cpp
+index e8483de..b4d5e8c 100644
+--- a/GPU/GPUCommonHW.cpp
++++ b/GPU/GPUCommonHW.cpp
+@@ -512,6 +512,12 @@ void GPUCommonHW::PrepareCopyDisplayToOutput(const DisplayLayoutConfig &config)
+ 	framebufferManager_->PrepareCopyDisplayToOutput(config, curFramebufferDirty_);
+ }
+ 
++void GPUCommonHW::PuchiSinPintar() {
++	drawEngineCommon_->FlushQueuedDepth();
++	drawEngineCommon_->Flush();
++	framebufferManager_->PuchiSinPintar();
++}
++
+ void GPUCommonHW::CopyDisplayToOutput(const DisplayLayoutConfig &config) {
+ 	framebufferManager_->CopyDisplayToOutput(config);
+ 	curFramebufferDirty_ = false;
+diff --git a/GPU/GPUCommonHW.h b/GPU/GPUCommonHW.h
+index 54a4bca..a8f3027 100644
+--- a/GPU/GPUCommonHW.h
++++ b/GPU/GPUCommonHW.h
+@@ -14,6 +14,7 @@ class GPUCommonHW : public GPUCommon {
+ 	// This can fail, and if so no render pass is active.
+ 	void SetCurFramebufferDirty(bool dirty) override { curFramebufferDirty_ = dirty; }
+ 	void PrepareCopyDisplayToOutput(const DisplayLayoutConfig &config) override;
++	void PuchiSinPintar() override;
+ 	void CopyDisplayToOutput(const DisplayLayoutConfig &config) override;
+ 	void DoState(PointerWrap &p) override;
+ 	void DeviceLost() override;
 diff --git a/ext/SPIRV-Cross-build/CMakeLists.txt b/ext/SPIRV-Cross-build/CMakeLists.txt
 index 0ac2934..b3edcc0 100644
 --- a/ext/SPIRV-Cross-build/CMakeLists.txt
@@ -1927,7 +2016,7 @@ index 79ead5f..0b946c8 100644
  #    include <arm_neon.h>
  #    undef inline
 diff --git a/libretro/libretro.cpp b/libretro/libretro.cpp
-index 2bc9921..d7a639f 100644
+index 2bc9921..a81e790 100644
 --- a/libretro/libretro.cpp
 +++ b/libretro/libretro.cpp
 @@ -132,6 +132,10 @@ namespace Libretro
@@ -1975,7 +2064,7 @@ index 2bc9921..d7a639f 100644
     static void EmuFrame() {
        ctx->SetRenderTarget();
        Draw::DrawContext *draw = ctx->GetDrawContext();
-@@ -1482,20 +1499,24 @@ namespace Libretro {
+@@ -1482,20 +1499,26 @@ namespace Libretro {
           break;
        }
  
@@ -1988,6 +2077,8 @@ index 2bc9921..d7a639f 100644
 -         if (draw) {
 +         if (draw && puchiPintada) {
              gpu->PrepareCopyDisplayToOutput(displayLayoutConfig);
++         } else if (draw) {
++            gpu->PuchiSinPintar();
           }
        }
  
@@ -2003,7 +2094,7 @@ index 2bc9921..d7a639f 100644
           gpu->CopyDisplayToOutput(displayLayoutConfig);
        }
  
-@@ -1636,7 +1657,11 @@ bool retro_load_game(const struct retro_game_info *game) {
+@@ -1636,7 +1659,11 @@ bool retro_load_game(const struct retro_game_info *game) {
     Core_SetGraphicsContext(ctx);
     SetGPUBackend((GPUBackend)g_Config.iGPUBackend);
  
@@ -2015,7 +2106,7 @@ index 2bc9921..d7a639f 100644
  
     // default to interpreter to allow startup in platforms w/o JIT capability
     // TODO: I guess we should auto detect? And also, default to IR Interpreter...
-@@ -1650,6 +1675,10 @@ bool retro_load_game(const struct retro_game_info *game) {
+@@ -1650,6 +1677,10 @@ bool retro_load_game(const struct retro_game_info *game) {
     coreParam.graphicsContext = ctx;
     coreParam.gpuCore         = ctx->GetGPUCore();
     check_variables(coreParam);
@@ -2026,7 +2117,7 @@ index 2bc9921..d7a639f 100644
  
     // TODO: OpenGL goes black when inited with software rendering,
     // therefore start without, set back after init, and reset.
-@@ -1722,6 +1751,7 @@ void retro_unload_game(void) {
+@@ -1722,6 +1753,7 @@ void retro_unload_game(void) {
  }
  
  void retro_reset(void) {
@@ -2034,7 +2125,7 @@ index 2bc9921..d7a639f 100644
     // EmuFrame() must not run while the core is torn down; retro_run()
     // restarts the thread.
     if (Libretro::useEmuThread)
-@@ -1920,10 +1950,23 @@ void retro_run(void) {
+@@ -1920,10 +1952,23 @@ void retro_run(void) {
        }
     }
     else
@@ -2059,7 +2150,7 @@ index 2bc9921..d7a639f 100644
     upload_output_audio_buffer();
  }
  
-@@ -1973,6 +2016,7 @@ bool retro_serialize(void *data, size_t size) {
+@@ -1973,6 +2018,7 @@ bool retro_serialize(void *data, size_t size) {
  }
  
  bool retro_unserialize(const void *data, size_t size) {

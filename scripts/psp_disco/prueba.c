@@ -367,6 +367,17 @@ static void escena(u32 n) {
 			dibujar(7 << 2 | 3 << 7, cuboB, 0, 3, 36);
 		}
 	}
+	/* Triángulos con vértices de más (v0.122.0): los dos últimos no forman ninguno, y el dibujo siguiente, igual en todo lo
+	   demás, no puede empezar por ellos */
+	for (int i = 0; i < 6; i++) {
+		float mundo[12] = {1.5f, 0, 0, 0, 1.5f, 0, 0, 0, 1.5f, (i - 2.5f) * 2, 0, 1};
+		orden(0x1F, 0); orden(0x17, 0);
+		matriz(0x3A, 0x3B, mundo, 12);
+		dibujar(7 << 2 | 3 << 7, cuboB, 0, 3, 12);
+		orden(0x04, 3 << 16 | 8);
+		orden(0x1F, 1); orden(0x1F, 0);	/* nada cambia, pero el emulador cierra el dibujo */
+		dibujar(7 << 2 | 3 << 7, cuboB, 0, 3, 36);
+	}
 	/* El marcador: letras sueltas con dos texturas que se alternan y una barra */
 	orden(0x1F, 0); orden(0x17, 0); orden(0x1E, 1); orden(0xC9, 0x100); orden(0x22, 1);
 	for (int i = 0; i < 90; i++) {
@@ -384,6 +395,59 @@ static void escena(u32 n) {
 }
 #endif
 
+#ifdef UNA_VEZ
+/* ---- Una textura que el juego dibuja una sola vez (v0.122.0), como los textos de algunos menús: con la pantalla quieta, pinta
+   un cuadro verde de 64 por 64 en la memoria de vídeo, y algo más de un segundo después lo usa. La mitad derecha de la
+   pantalla, verde si se guardó y negra si se perdió; la izquierda, siempre verde ---- */
+#define UNA_FB 0x04154000
+static void una_vez(void) {
+	for (int i = 0; i < 64 * 64; i++) textura[i] = 0xFF00FF00;
+	sceKernelDcacheWritebackInvalidateAll();
+	u32 *p = SIN_CACHE(UNA_FB);
+	for (int i = 0; i < 64 * 64; i++) p[i] = 0xFF000000;
+	for (int paso = 0; paso < 3; paso++) {
+		l = SIN_CACHE(listas[paso & 1]);
+		if (paso == 1) {
+			empezar(FB1, 0xFF404040);
+			orden(0x9C, UNA_FB); orden(0x9D, 64 | (UNA_FB >> 8 & 0xFF0000));
+			orden(0x15, 0); orden(0x16, 63 << 10 | 63); orden(0xD4, 0); orden(0xD5, 63 << 10 | 63);
+			orden(0x23, 0);
+		} else {
+			empezar(paso ? FB1 : FB0, paso ? 0xFF00FF00 : 0xFF404040);
+		}
+		if (paso) {
+			u32 t = paso == 1 ? (u32) textura : UNA_FB;
+			orden(0x1E, 1);
+			orden(0xC2, 0); orden(0xC3, 3); orden(0xC6, 0); orden(0xC7, 0x101); orden(0xC9, 3); orden(0xB8, 6 << 8 | 6);
+			orden(0xA0, t); orden(0xA8, 64 | (t >> 8 & 0xF0000));
+			orden(0xCB, 0); orden(0xCC, 0);
+			if (paso == 1) cuadro_t(0, 0, 64, 64, 1500, 0xFFFFFFFF, 64, 64);
+			else cuadro_t(240, 0, 240, 272, 1500, 0xFFFFFFFF, 64, 64);
+			orden(0x1E, 0);
+		}
+		orden(0x0F, 0); orden(0x0C, 0);
+		sceGeListEnQueue(listas[paso & 1], 0, -1, 0);
+		sceGeDrawSync(0);
+		sceDisplayWaitVblankStart();
+		if (paso != 1) sceDisplaySetFrameBuf((void *) (paso ? FB1 : FB0), 512, 3, 0);
+		for (int i = 0; i < 46; i++) sceDisplayWaitVblankStart();
+		/* Unas cuantas imágenes en movimiento: el emulador se deshace de lo que lleva tiempo sin usarse */
+		for (int i = 0; paso == 1 && i < 30; i++) {
+			u32 fb = i & 1 ? FB1 : FB0;
+			l = SIN_CACHE(listas[i & 1]);
+			empezar(fb, 0xFF404040 + i);
+			orden(0x0F, 0); orden(0x0C, 0);
+			sceGeListEnQueue(listas[i & 1], 0, -1, 0);
+			sceGeDrawSync(0);
+			sceDisplayWaitVblankStart();
+			sceDisplaySetFrameBuf((void *) fb, 512, 3, 0);
+		}
+	}
+	estado.imagenes = 1;
+	for (;;) sceDisplayWaitVblankStart();
+}
+#endif
+
 static u32 ruido = 7;
 static u32 azar(void) { ruido = ruido * 1103515245 + 12345; return ruido >> 16 & 0x7FFF; }
 
@@ -393,6 +457,9 @@ int inicio(void) {
 	sceCtrlSetSamplingCycle(0);
 	sceCtrlSetSamplingMode(1);
 	hacer_textura(0);
+#ifdef UNA_VEZ
+	una_vez();
+#endif
 #ifdef ESCENA
 	preparar_escena();
 	sceKernelDcacheWritebackInvalidateAll();

@@ -159,7 +159,7 @@ const CARPETA_CACHE = '/usuario/Cache'
 const ES_LISTA_SOMBREADORES = /^[\w-]+\.uidcache$/
 
 /** Medida acumulada del núcleo (`gc_medida`) */
-const MEDIDA = { msConsola: 0, msGpu: 1, dibujos: 2, sombreadores: 3, discoKb: 4, presentadas: 5, campos: 6, dspCrc: 7, axListas: 8, aiBloques: 9, aiMax: 10, msGpuHilo: 11, msEsperaGpu: 12, dosHilos: 13, listaSombreadores: 14, msListaSombreadores: 15, kbParametros: 16, kbVertices: 17, glOrdenes: 18, sombModo: 23, sombDiferidos: 24, sombListos: 25, sombSaltados: 26, sombPendientes: 27, msSombPedir: 28, msSombConsulta: 29, msSombTerminar: 30, msSombMax: 31, sombFallidos: 32, paletas: 33, texNuevas: 34, copiasReusadas: 35, orden: 36, avisosDibujo: 37, avisosEsperados: 38, lecturasDibujo: 39, glLotes: 40, glDibujos: 41, glFundidos: 42, glSubidas: 43, listaPendientes: 44, alfaSinPoner: 45, kbSubidos: 46, msLotes: 47, msEntrega: 48, carasUnidas: 49 } as const
+const MEDIDA = { msConsola: 0, msGpu: 1, dibujos: 2, sombreadores: 3, discoKb: 4, presentadas: 5, campos: 6, dspCrc: 7, axListas: 8, aiBloques: 9, aiMax: 10, msGpuHilo: 11, msEsperaGpu: 12, dosHilos: 13, listaSombreadores: 14, msListaSombreadores: 15, kbParametros: 16, kbVertices: 17, glOrdenes: 18, sombModo: 23, sombDiferidos: 24, sombListos: 25, sombSaltados: 26, sombPendientes: 27, msSombPedir: 28, msSombConsulta: 29, msSombTerminar: 30, msSombMax: 31, sombFallidos: 32, paletas: 33, texNuevas: 34, copiasReusadas: 35, orden: 36, avisosDibujo: 37, avisosEsperados: 38, lecturasDibujo: 39, glLotes: 40, glDibujos: 41, glFundidos: 42, glSubidas: 43, listaPendientes: 44, alfaSinPoner: 45, kbSubidos: 46, msLotes: 47, msEntrega: 48, carasUnidas: 49, saltadas: 50, copiasSueltas: 51, rematadas: 52, sinAhorro: 53 } as const
 /**
  * Dos hilos con las órdenes en orden (v0.95.1): lo que tarda la consola en cada orden de dibujo, en dieciseisavos de
  * lo que dice Dolphin (16: lo de siempre). Decide cuándo sabe el juego que el dibujo ha acabado
@@ -273,6 +273,8 @@ export class NucleoDolphin implements NucleoMotor {
   /** KB subidos a la tarjeta gráfica y órdenes que van a WebGL, en la medida anterior (v0.81.15 y v0.117.0) */
   private kbAntes = [0, 0, 0]
   private glAntes: number[] = []
+  private ahorroAntes: number[] = []
+  private motivosAntes: number[] = []
   private repartoAntes: number[] = []
   private paletasAntes = 0
   /** Texturas creadas por Dolphin y copias del EFB reinterpretadas o con paleta reutilizadas, en la medida anterior (v0.81.20) */
@@ -796,6 +798,11 @@ export class NucleoDolphin implements NucleoMotor {
     this.gatilloR = gatilloGc(this.analogicoR, !!(this.ultimaMascara & BIT_R))
   }
 
+  /** Ahorrar batería (v0.122.0): en un juego a 60 imágenes por segundo, Dolphin dibuja una de cada dos */
+  ponerAhorro(activo: boolean): void {
+    this.m._gc_ajuste(18, activo ? 1 : 0)
+  }
+
   /** Gatillos analógicos de un mando físico, de 0 a 1 */
   gatillos(l: number, r: number): void {
     this.analogicoL = l
@@ -975,6 +982,16 @@ export class NucleoDolphin implements NucleoMotor {
     const [glLotes, glDibujos, glFundidos, glSubidas, glCaras] = gl.map((v, i) => redondeo((v - (this.glAntes[i] ?? 0)) / f, 1))
     this.glAntes = gl
     Object.assign(r, { glLotes, glDibujos, glFundidos, glSubidas, glCaras })
+    // Ahorrando batería (v0.122.0): imágenes sin dibujar por campo (0,5 en un juego a 60) copias sueltas de esas imágenes y las dibujadas después,
+    // porque el juego se ha parado en ellas
+    const ahorro = [MEDIDA.saltadas, MEDIDA.copiasSueltas, MEDIDA.rematadas].map((i) => this.m._gc_medida(i))
+    const [saltadas, sueltas, rematadas] = ahorro.map((v, i) => v - (this.ahorroAntes[i] ?? 0))
+    this.ahorroAntes = ahorro
+    if (saltadas) Object.assign(r, { imagenesSinDibujar: redondeo(saltadas / f, 2), ...(sueltas ? { copiasSueltas: sueltas } : {}), ...(rematadas ? { rematadas } : {}) })
+    // Por qué se han dibujado las demás: copias nuevas, no va a 60, una consulta del juego u otra cosa
+    const motivos = [0, 1, 2, 3].map((k) => this.m._gc_medida(MEDIDA.sinAhorro + k) || 0)
+    if (motivos.some((v, i) => v !== (this.motivosAntes[i] ?? 0))) r.ahorroNo = motivos.map((v, i) => v - (this.motivosAntes[i] ?? 0)).join('/')
+    this.motivosAntes = motivos
     // En qué se va el hilo de dibujo (v0.114.0): los KB que suben de verdad, en medidas redondas, y los ms de dar las
     // órdenes a WebGL y de entregar la imagen; el resto es de Dolphin
     const reparto = [MEDIDA.kbSubidos, MEDIDA.msLotes, MEDIDA.msEntrega].map((i) => this.m._gc_medida(i))

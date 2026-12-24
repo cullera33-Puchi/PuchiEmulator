@@ -3430,15 +3430,16 @@ index 0000000..cbb70b3
 +}  // namespace Puchi
 diff --git a/Source/Core/Core/Puchi.h b/Source/Core/Core/Puchi.h
 new file mode 100644
-index 0000000..8e784e4
+index 0000000..a7f11f4
 --- /dev/null
 +++ b/Source/Core/Core/Puchi.h
-@@ -0,0 +1,199 @@
+@@ -0,0 +1,221 @@
 +// PuchiEmulator: enganches entre Dolphin y la envoltura de la app (nucleos/gc/main.cpp).
 +// Sin hilos de Emscripten, la consola corre en una fibra: al acabar cada campo de vídeo, la CPU
 +// vuelve al bucle de CPUManager::Run y desde allí cede el control a la app hasta el siguiente.
 +#pragma once
 +
++#include <atomic>
 +#include <vector>
 +
 +#include "Common/CommonTypes.h"
@@ -3488,6 +3489,27 @@ index 0000000..8e784e4
 +// Con las órdenes en su sitio, cada cuántos ciclos de la consola se repasa lo que el juego ha escrito en la tubería
 +// (v0.95.3, gc_ajuste 13; Dolphin, cada 1.000: unas 500 paradas del procesador y del hilo de dibujo por campo)
 +extern int g_orden_ciclos;
++// Ahorrar batería (v0.122.0, gc_ajuste 18): en un juego que hace unas 60 imágenes por segundo, una de cada dos no se dibuja
++// ni se enseña. g_saltando es del hilo que dibuja: la imagen en marcha es de las que no (ver BPStructs.cpp)
++extern std::atomic<bool> g_ahorro;
++extern bool g_saltando;
++// Se ha dibujado algo de la imagen en marcha
++extern bool g_dibujado;
++extern u64 g_saltadas, g_copias_sueltas, g_rematadas;
++// Imágenes que se podían haber saltado y no, por qué: copias nuevas hace poco, el juego no va a 60, una consulta, otra cosa
++extern u64 g_sin_ahorro[4];
++// Órdenes de la imagen que no se dibuja, por si hay que rehacerla (con las listas de dibujo por dentro). Al rehacerla no se
++// repiten los avisos a la consola
++void GuardarOrden(const u8* datos, u32 bytes);
++void GuardarXF(u16 direccion, u32 n, const u32* datos);
++extern bool g_rehaciendo;
++// La consola enseña la imagen de esta dirección (un campo más); true si es de las que no se han dibujado
++bool CampoSaltado(u32 direccion, u32 bytes);
++// El juego le pregunta algo a la tarjeta gráfica (píxeles que se ven, lo que ocupa un dibujo, la imagen): en una imagen que no
++// se dibuja, se rehace. `registro`, el de la orden en marcha
++void AhorroConsulta(int registro = -1);
++// Al cargar un estado
++void EmpezarAhorro();
 +// Avisos de token o finish, los que han tenido que esperar al dibujo y las lecturas de la imagen (peeks)
 +extern u64 g_orden_avisos, g_orden_esperas, g_orden_lecturas;
 +extern u64 g_dibujos;
@@ -5098,20 +5120,400 @@ index ffcca0c..37ac69e 100644
  
  }  // namespace VideoCommon
 diff --git a/Source/Core/VideoCommon/BPStructs.cpp b/Source/Core/VideoCommon/BPStructs.cpp
-index 1bcfb84..ccef46e 100644
+index 1bcfb84..2b858b0 100644
 --- a/Source/Core/VideoCommon/BPStructs.cpp
 +++ b/Source/Core/VideoCommon/BPStructs.cpp
-@@ -37,6 +37,9 @@
+@@ -4,13 +4,24 @@
+ #include "VideoCommon/BPStructs.h"
+ 
+ #include <algorithm>
++#include <utility>
++#include <array>
+ #include <cstring>
+ #include <string>
++#include <vector>
+ 
+ #include <fmt/format.h>
+ 
+ #include "Common/CommonTypes.h"
+ #include "Common/EnumMap.h"
++#include "Common/Swap.h"
++#include "VideoCommon/XFMemory.h"
++#include "VideoCommon/VertexShaderManager.h"
++#include "VideoCommon/VertexManagerBase.h"
++#include "VideoCommon/VertexLoaderManager.h"
++#include "VideoCommon/CPMemory.h"
++#include "VideoCommon/DataReader.h"
++#include "Common/ChunkFile.h"
+ #include "Common/Logging/Log.h"
+ 
+ #include "Core/DolphinAnalytics.h"
+@@ -37,6 +48,15 @@
  #include "VideoCommon/TextureDecoder.h"
  #include "VideoCommon/VideoBackendBase.h"
  #include "VideoCommon/VideoCommon.h"
 +#ifdef __EMSCRIPTEN__
 +#include "Core/Puchi.h"
 +#endif
++#include "VideoCommon/DataReader.h"
++#include "VideoCommon/CPMemory.h"
++#include "VideoCommon/VertexLoaderManager.h"
++#include "VideoCommon/VertexManagerBase.h"
++#include "VideoCommon/VertexShaderManager.h"
++#include "VideoCommon/XFMemory.h"
  #include "VideoCommon/VideoConfig.h"
  #include "VideoCommon/VideoEvents.h"
  #include "VideoCommon/XFStateManager.h"
-@@ -90,6 +93,25 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, XFStateManager&
+@@ -52,6 +72,348 @@ void BPInit()
+   bpmem.bpMask = 0xFFFFFF;
+ }
+ 
++// PuchiEmulator (v0.122.0): «Ahorrar batería». Un juego a 60 imágenes por segundo, a 30: una de cada dos no se dibuja (ni sus
++// vértices, ni sus texturas, ni su copia a la pantalla) y en la pantalla se queda la anterior. La consola no lo nota: solo
++// falta lo que haría la tarjeta gráfica. Lo delicado son las copias de la imagen a una textura:
++// - las que también hizo la última imagen dibujada (reflejos, sombras, el brillo) se dejan como están
++// - una que no se había visto (el fondo de un menú de pausa, un marcador que se pinta una vez) no se puede perder: la imagen se
++//   rehace desde el principio, con sus órdenes apuntadas y una foto de los registros, y se sigue dibujando. Y se deja de
++//   saltar hasta que las copias vuelven a ser las mismas unas cuantas imágenes seguidas: así tampoco se salta en los juegos
++//   que se turnan dos texturas
++namespace
++{
++struct Ahorro
++{
++  struct Copia
++  {
++    // Sin el origen: la pantalla gigante de Mario Power Tennis sale de un trozo que se mueve con la cámara
++    u32 direccion, medidas, formato;
++    bool operator==(const Copia&) const = default;
++  };
++  // Imágenes sin dibujar que la consola aún puede enseñar, con una muestra de su memoria: si el juego pinta en ella con el
++  // procesador (un vídeo), se enseña
++  struct Xfb
++  {
++    u32 direccion = 0, fin = 0, firma = 0;
++    u32 imagen = 0, veces = 0;  // cuál es, y campos que lleva la consola enseñándola
++  };
++  std::vector<Copia> antes, ahora;  // copias de la última imagen dibujada y de la que está en marcha
++  std::array<u32, 12> campos{};     // en qué campo acabó cada una de las últimas imágenes
++  std::array<Xfb, 4> xfb{};
++  u32 imagenes = 0;
++  u32 campo = 0;
++  u32 iguales = 0;                  // imágenes seguidas sin copias nuevas
++  bool borrar = false;              // hay un borrado de la imagen sin hacer
++  bool formato = false;             // y un cambio de su formato
++  u32 orden_final = 0;              // la copia a la pantalla de la última que no se ha dibujado
++  std::vector<u8> ordenes;          // de la imagen que no se dibuja
++  bool primera = false;             // la orden en marcha es la que acabó la imagen anterior
++  bool sin_ordenes = false;         // han pasado de MAX_ORDENES: no se puede rehacer
++  u32 consulta = ~0u - 200;                 // última imagen en la que el juego ha contado píxeles o ha pedido lo que ocupa un dibujo
++  // Al cargar un estado: campos e imágenes en los que se deja la que ya se ha enseñado. La que tocaba puede ser de las que
++  // no se dibujaron, y la que estaba a medias al guardarlo, también
++  u32 espera_campos = 0, espera_imagenes = 0;
++};
++Ahorro s_ahorro;
++constexpr u32 IGUALES_AHORRO = 4;
++constexpr size_t MAX_ORDENES = 8 << 20;
++std::vector<u8> s_foto;
++
++// Lo mismo que guarda un estado de Dolphin de los registros de dibujo
++void FotoAhorro(PointerWrap& p)
++{
++  auto& system = Core::System::GetInstance();
++  p.Do(bpmem);
++  p.Do(g_main_cp_state);
++  p.Do(xfmem);
++  p.DoArray(s_tex_mem);
++  TMEM::DoState(p);
++  system.GetPixelShaderManager().DoState(p);
++  system.GetVertexShaderManager().DoState(p);
++  system.GetGeometryShaderManager().DoState(p);
++  system.GetXFStateManager().DoState(p);
++}
++
++void SacarFotoAhorro()
++{
++  u8* p = nullptr;
++  if (s_foto.empty())
++  {
++    PointerWrap mide(&p, 0, PointerWrap::Mode::Measure);
++    FotoAhorro(mide);
++    s_foto.resize(reinterpret_cast<size_t>(p));
++  }
++  p = s_foto.data();
++  PointerWrap escribe(&p, s_foto.size(), PointerWrap::Mode::Write);
++  FotoAhorro(escribe);
++  s_ahorro.ordenes.clear();
++  s_ahorro.primera = true;
++  s_ahorro.sin_ordenes = false;
++}
++
++void BorrarComoDiga(const MathUtil::Rectangle<s32>& rect);
++
++void PonerFotoAhorro(std::vector<u8>& foto)
++{
++  u8* p = foto.data();
++  PointerWrap lee(&p, foto.size(), PointerWrap::Mode::Read);
++  FotoAhorro(lee);
++  TMEM::InvalidateAll();
++  VertexLoaderManager::g_bases_dirty = true;
++  VertexLoaderManager::g_main_vat_dirty = BitSet8::AllTrue();
++  VertexLoaderManager::g_needs_cp_xf_consistency_check = true;
++  g_vertex_manager->InvalidatePipelineObject();
++  BPReload();
++}
++
++// Dibuja lo que se había saltado de la imagen en marcha. Al acabar, los registros están como antes de llamarla. `registro`, el
++// de la orden en marcha, que ya está escrito y no está entre las apuntadas
++void RehacerAhorro(int registro)
++{
++  auto& a = s_ahorro;
++  Puchi::g_saltando = false;
++  a.ahora.clear();
++  a.iguales = 0;
++  if (a.sin_ordenes || s_foto.empty())
++    return;
++  u32* const r = registro < 0 ? nullptr : reinterpret_cast<u32*>(&bpmem) + registro;
++  const u32 valor = r ? *r : 0;
++  PonerFotoAhorro(s_foto);
++  a.formato = false;
++  if (a.borrar)
++  {
++    a.borrar = false;
++    MathUtil::Rectangle<s32> trozo;
++    trozo.left = bpmem.copyTexSrcXY.x;
++    trozo.top = bpmem.copyTexSrcXY.y;
++    trozo.right = std::min<s32>(trozo.left + bpmem.copyTexSrcWH.x + 1, EFB_WIDTH);
++    trozo.bottom = std::min<s32>(trozo.top + bpmem.copyTexSrcWH.y + 1, EFB_HEIGHT);
++    BorrarComoDiga(trozo);
++  }
++  Puchi::g_rehaciendo = true;
++  OpcodeDecoder::RunFifo<false>(DataReader(a.ordenes.data(), a.ordenes.data() + a.ordenes.size()), nullptr);
++  Puchi::g_rehaciendo = false;
++  FlushPipeline();
++  if (r)
++    *r = valor;
++  bpmem.bpMask = 0xFFFFFF;
++}
++
++// La última imagen era de las que no se dibujan y el juego se ha parado en ella (un «Cargando…», el final de un fundido): se
++// dibuja ahora. false si ya ha empezado la siguiente
++bool RematarAhorro()
++{
++  auto& a = s_ahorro;
++  if (Puchi::g_saltando || Puchi::g_dibujado || !a.ahora.empty() || a.sin_ordenes || s_foto.empty())
++    return false;
++  FlushPipeline();
++  static std::vector<u8> s_registros;
++  s_registros.resize(s_foto.size());
++  u8* p = s_registros.data();
++  PointerWrap escribe(&p, s_registros.size(), PointerWrap::Mode::Write);
++  FotoAhorro(escribe);
++  // La imagen está borrada como manda la copia que no se hizo, no como la de antes
++  a.borrar = true;
++  RehacerAhorro(-1);
++  Puchi::g_rehaciendo = true;
++  LoadBPReg(BPMEM_TRIGGER_EFB_COPY, a.orden_final, 0);
++  Puchi::g_rehaciendo = false;
++  PonerFotoAhorro(s_registros);
++  a.ahora.clear();
++  Puchi::g_dibujado = false;
++  Puchi::g_rematadas++;
++  return true;
++}
++
++u32 FirmaAhorro(u32 direccion, u32 fin)
++{
++  auto& memoria = Core::System::GetInstance().GetMemory();
++  const u8* p = memoria.GetPointerForRange(direccion, fin - direccion);
++  if (!p)
++    return 0;
++  u32 suma = 0;
++  const u32 paso = ((fin - direccion) / 61) & ~3u;
++  for (u32 i = 0; i + 4 <= fin - direccion; i += std::max(paso, 4u))
++  {
++    u32 v;
++    std::memcpy(&v, p + i, 4);
++    suma = suma * 31 + v;
++  }
++  return suma;
++}
++
++// Una copia a una textura: true si hay que hacerla
++bool AhorroCopia(const FramebufferCopyRawData& d, u32 alto)
++{
++  if (!Puchi::g_saltando && !Puchi::g_ahorro.load(std::memory_order_relaxed))
++    return true;
++  const Ahorro::Copia copia{d.dest_address, d.copy_width << 16 | alto,
++                            static_cast<u32>(d.efbcopy_format) << 8 | u32(d.is_depth_format) << 2 |
++                                u32(d.is_intensity_format) << 1 | u32(d.half_scale)};
++  if (!Puchi::g_saltando)
++  {
++    if (s_ahorro.ahora.size() < 512)
++      s_ahorro.ahora.push_back(copia);
++    return true;
++  }
++  if (std::find(s_ahorro.antes.begin(), s_ahorro.antes.end(), copia) != s_ahorro.antes.end())
++    return false;
++  Puchi::g_copias_sueltas++;
++  RehacerAhorro(BPMEM_TRIGGER_EFB_COPY);
++  s_ahorro.ahora.push_back(copia);
++  return true;
++}
++
++// Fin de una imagen: true si hay que copiarla para enseñarla. Decide si la que empieza se dibuja. `borra`, si la copia borra la
++// imagen: la de un juego que no lo hace lleva lo dibujado en las de antes, y no se puede saltar ninguna
++bool AhorroFin(u32 direccion, u32 paso, u32 alto, bool borra)
++{
++  auto& a = s_ahorro;
++  if (Puchi::g_rehaciendo)
++    return true;
++  if (Puchi::g_saltando && !borra)
++    RehacerAhorro(BPMEM_TRIGGER_EFB_COPY);
++  if (a.espera_imagenes && --a.espera_imagenes == 0)
++    a.espera_campos = 0;
++  const u32 fin = direccion + paso * alto;
++  const bool saltada = Puchi::g_saltando;
++  for (auto& x : a.xfb)
++  {
++    if (x.direccion < fin && direccion < x.fin)
++      x = {};
++  }
++  if (saltada)
++  {
++    Puchi::g_saltadas++;
++    std::rotate(a.xfb.begin(), a.xfb.end() - 1, a.xfb.end());
++    a.xfb[0] = {direccion, fin, FirmaAhorro(direccion, fin), a.imagenes, 0};
++    a.orden_final = bpmem.triggerEFBCopy.Hex;
++  }
++  else
++  {
++    const bool nuevas = std::any_of(a.ahora.begin(), a.ahora.end(), [&](const Ahorro::Copia& c) {
++      return std::find(a.antes.begin(), a.antes.end(), c) == a.antes.end();
++    });
++    a.iguales = nuevas || !Puchi::g_ahorro.load(std::memory_order_relaxed) ? 0 : a.iguales + 1;
++    std::swap(a.antes, a.ahora);
++  }
++  a.ahora.clear();
++  Puchi::g_dibujado = false;
++  const u32 n = static_cast<u32>(a.campos.size());
++  const u32 hace = a.campo - a.campos[a.imagenes % n];
++  a.campos[a.imagenes++ % n] = a.campo;
++  // A más de 45 imágenes por segundo y con la imagen entera: algunos juegos la hacen en dos mitades, y otros una línea sí
++  // y otra no. Con más imágenes que campos, son trozos o copias de más. Y si el juego no le pregunta nada a la tarjeta gráfica: sin dibujar, contestaría que no se ve nada
++  int motivo = -1;
++  if (alto < 400 || !borra || g_ActiveConfig.bImmediateXFB || Core::System::GetInstance().GetFifoRecorder().IsRecording())
++    motivo = 3;
++  else if (a.imagenes <= n || hace > n * 4 / 3 || hace < n * 2 / 3)
++    motivo = 1;
++  else if (a.imagenes - a.consulta <= 120)
++    motivo = 2;
++  else if (a.iguales < IGUALES_AHORRO)
++    motivo = 0;
++  Puchi::g_saltando = !saltada && Puchi::g_ahorro.load(std::memory_order_relaxed) && motivo < 0;
++  if (!saltada && motivo >= 0 && Puchi::g_ahorro.load(std::memory_order_relaxed))
++    Puchi::g_sin_ahorro[motivo]++;
++  if (Puchi::g_saltando)
++    SacarFotoAhorro();
++  return !saltada;
++}
++}  // namespace
++
++namespace Puchi
++{
++std::atomic<bool> g_ahorro{false};
++bool g_saltando = false;
++bool g_dibujado = false;
++u64 g_saltadas = 0, g_copias_sueltas = 0, g_rematadas = 0;
++u64 g_sin_ahorro[4] = {};
++bool g_rehaciendo = false;
++
++void GuardarOrden(const u8* datos, u32 bytes)
++{
++  auto& a = s_ahorro;
++  if (a.primera)
++  {
++    a.primera = false;
++    return;
++  }
++  if (a.ordenes.size() + bytes > MAX_ORDENES)
++    a.sin_ordenes = true;
++  else
++    a.ordenes.insert(a.ordenes.end(), datos, datos + bytes);
++}
++
++// Una carga indexada (en la memoria de la consola, ya leída) como carga directa
++void GuardarXF(u16 direccion, u32 n, const u32* datos)
++{
++  if (!n)
++    return;
++  u8 orden[5 + 16 * 4];
++  const u32 cabecera = Common::swap32((n - 1) << 16 | direccion);
++  orden[0] = 0x10;
++  std::memcpy(orden + 1, &cabecera, 4);
++  std::memcpy(orden + 5, datos, n * 4);
++  GuardarOrden(orden, 5 + n * 4);
++}
++
++void AhorroConsulta(int registro)
++{
++  s_ahorro.consulta = s_ahorro.imagenes;
++  if (g_saltando)
++    RehacerAhorro(registro);
++}
++
++bool CampoSaltado(u32 direccion, u32 bytes)
++{
++  s_ahorro.campo++;
++  if (s_ahorro.espera_campos)
++  {
++    s_ahorro.espera_campos--;
++    return true;
++  }
++  for (auto& x : s_ahorro.xfb)
++  {
++    if (!x.fin || direccion >= x.fin || direccion + bytes <= x.direccion)
++      continue;
++    // El juego se ha parado en ella: con uno que va a 60, tres campos no son un campo tarde
++    const bool parado = ++x.veces >= 3 && x.imagen + 1 == s_ahorro.imagenes && RematarAhorro();
++    if (!parado && FirmaAhorro(x.direccion, x.fin) == x.firma)
++      return true;
++    x = {};
++  }
++  return false;
++}
++
++void EmpezarAhorro()
++{
++  g_saltando = false;
++  s_ahorro = {};
++  s_foto.clear();
++  // También sin el ahorro: puede que lo tuviera cuando se guardó, y al abrir un juego se activa después
++  s_ahorro.espera_campos = 6;
++  s_ahorro.espera_imagenes = 2;
++}
++}  // namespace Puchi
++
++namespace
++{
++// Borra ese trozo de la imagen con lo que digan los registros
++void BorrarComoDiga(const MathUtil::Rectangle<s32>& rect)
++{
++  const bool color_enable = bpmem.blendmode.color_update != 0;
++  const bool alpha_enable = bpmem.blendmode.alpha_update != 0;
++  const bool z_enable = bpmem.zmode.update_enable != 0;
++  ClearScreen(g_framebuffer_manager.get(), rect, color_enable, alpha_enable, z_enable, bpmem.zcontrol.pixel_format,
++              bpmem.clearcolorAR, bpmem.clearcolorGB, bpmem.clearZValue);
++
++  // Scissor rect must be restored.
++  BPFunctions::SetScissorAndViewport(g_framebuffer_manager.get(), bpmem.scissorTL, bpmem.scissorBR, bpmem.scissorOffset,
++                                     xfmem.viewport);
++}
++}  // namespace
++
+ static void BPWritten(PixelShaderManager& pixel_shader_manager, XFStateManager& xf_state_manager,
+                       GeometryShaderManager& geometry_shader_manager, const BPCmd& bp,
+                       int cycles_into_future)
+@@ -90,6 +452,25 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, XFStateManager&
      }
    }
  
@@ -5137,7 +5539,7 @@ index 1bcfb84..ccef46e 100644
    FlushPipeline();
  
    ((u32*)&bpmem)[bp.address] = bp.newvalue;
-@@ -169,7 +191,12 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, XFStateManager&
+@@ -169,7 +550,12 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, XFStateManager&
        pixel_shader_manager.SetAlpha();
        pixel_shader_manager.SetDestAlphaChanged();
      }
@@ -5150,6 +5552,142 @@ index 1bcfb84..ccef46e 100644
        SetBlendMode();
      return;
  
+@@ -178,6 +564,8 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, XFStateManager&
+   // Triggers an interrupt on the PPC side so that the game knows when the GPU has finished drawing.
+   // Tokens are similar.
+   case BPMEM_SETDRAWDONE:
++    if (Puchi::g_rehaciendo)
++      return;
+     switch (bp.newvalue & 0xFF)
+     {
+     case 0x02:
+@@ -201,6 +589,8 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, XFStateManager&
+     return;
+   case BPMEM_PE_TOKEN_ID:  // Pixel Engine Token ID
+   {
++    if (Puchi::g_rehaciendo)
++      return;
+     INCSTAT(g_stats.this_frame.num_token);
+     g_texture_cache->FlushEFBCopies();
+     g_texture_cache->FlushStaleBinds();
+@@ -217,6 +607,8 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, XFStateManager&
+   }
+   case BPMEM_PE_TOKEN_INT_ID:  // Pixel Engine Interrupt Token ID
+   {
++    if (Puchi::g_rehaciendo)
++      return;
+     INCSTAT(g_stats.this_frame.num_token_int);
+     g_texture_cache->FlushEFBCopies();
+     g_texture_cache->FlushStaleBinds();
+@@ -323,8 +715,11 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, XFStateManager&
+         framebuffer_copy_data.half_scale = PE_copy.half_scale;
+         framebuffer_copy_data.y_scale = 1.0;
+         framebuffer_copy_data.copy_height = copy_height;
+-        auto resolved_data = g_texture_cache->ResolveFramebufferCopyData(framebuffer_copy_data);
+-        g_texture_cache->CopyRenderTargetToTexture(std::ref(resolved_data));
++        if (AhorroCopia(framebuffer_copy_data, copy_height))
++        {
++          auto resolved_data = g_texture_cache->ResolveFramebufferCopyData(framebuffer_copy_data);
++          g_texture_cache->CopyRenderTargetToTexture(std::ref(resolved_data));
++        }
+       }
+       else
+       {
+@@ -354,9 +749,12 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, XFStateManager&
+         framebuffer_copy_data.half_scale = false;
+         framebuffer_copy_data.y_scale = yScale;
+         framebuffer_copy_data.copy_height = height;
+-        auto resolved_data = g_texture_cache->ResolveFramebufferCopyData(framebuffer_copy_data);
++        if (AhorroFin(destAddr, destStride, height, PE_copy.clear))
++        {
++          auto resolved_data = g_texture_cache->ResolveFramebufferCopyData(framebuffer_copy_data);
+ 
+-        g_texture_cache->CopyRenderTargetToTexture(std::ref(resolved_data));
++          g_texture_cache->CopyRenderTargetToTexture(std::ref(resolved_data));
++        }
+ 
+         auto& system = Core::System::GetInstance();
+ 
+@@ -367,7 +765,8 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, XFStateManager&
+         // render multiple sub-frames and arrange the XFB copies in next to each-other in main
+         // memory so they form a single completed XFB. See
+         // https://dolphin-emu.org/blog/2017/11/19/hybridxfb/ for examples and more detail.
+-        system.GetVideoEvents().after_frame_event.Trigger(system);
++        if (!Puchi::g_rehaciendo)
++          system.GetVideoEvents().after_frame_event.Trigger(system);
+ 
+         // Note: Theoretically, in the future we could track the VI configuration and try to detect
+         //       when an XFB is the last XFB copy of a frame. Not only would we get a clean "end of
+@@ -391,23 +790,22 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, XFStateManager&
+       }
+     }
+ 
+-    // Clear the rectangular region after copying it.
+-    if (PE_copy.clear)
++    // PuchiEmulator (v0.122.0): sin borrar si la imagen que sigue no se dibuja (ver s_ahorro)
++    if (Puchi::g_saltando)
+     {
+-      const bool color_enable = bpmem.blendmode.color_update != 0;
+-      const bool alpha_enable = bpmem.blendmode.alpha_update != 0;
+-      const bool z_enable = bpmem.zmode.update_enable != 0;
+-      const auto pixel_format = bpmem.zcontrol.pixel_format;
+-      const auto color_ar = bpmem.clearcolorAR;
+-      const auto color_gb = bpmem.clearcolorGB;
+-      const auto z_value = bpmem.clearZValue;
+-      ClearScreen(g_framebuffer_manager.get(), srcRect, color_enable, alpha_enable, z_enable,
+-                  pixel_format, color_ar, color_gb, z_value);
+-
+-      // Scissor rect must be restored.
+-      BPFunctions::SetScissorAndViewport(g_framebuffer_manager.get(), bpmem.scissorTL,
+-                                         bpmem.scissorBR, bpmem.scissorOffset, xfmem.viewport);
++      s_ahorro.borrar = s_ahorro.borrar || (PE_copy.copy_to_xfb && PE_copy.clear);
++      return;
+     }
++    // Lo que se ha dejado de hacer con el formato de la imagen en una que no se ha dibujado
++    if (PE_copy.copy_to_xfb && std::exchange(s_ahorro.formato, false))
++      OnPixelFormatChange(g_framebuffer_manager.get(), bpmem.zcontrol.pixel_format, bpmem.zcontrol.zformat);
++    const bool borrar = PE_copy.clear || (PE_copy.copy_to_xfb && s_ahorro.borrar);
++    if (PE_copy.copy_to_xfb)
++      s_ahorro.borrar = false;
++
++    // Clear the rectangular region after copying it.
++    if (borrar)
++      BorrarComoDiga(srcRect);
+ 
+     return;
+   }
+@@ -536,6 +934,8 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, XFStateManager&
+   case BPMEM_CLEARBBOX1:
+   case BPMEM_CLEARBBOX2:
+   {
++    if (g_ActiveConfig.bBBoxEnable)
++      Puchi::AhorroConsulta(bp.address);
+     const u8 offset = bp.address & 2;
+     g_bounding_box->Enable(pixel_shader_manager);
+ 
+@@ -548,7 +948,10 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, XFStateManager&
+     return;
+ 
+   case BPMEM_ZCOMPARE:  // Set the Z-Compare and EFB pixel format
+-    OnPixelFormatChange(g_framebuffer_manager.get(), bpmem.zcontrol.pixel_format,
++    if (Puchi::g_saltando)  // PuchiEmulator (v0.122.0): en una imagen que no se dibuja, al acabarla
++      s_ahorro.formato = true;
++    else
++      OnPixelFormatChange(g_framebuffer_manager.get(), bpmem.zcontrol.pixel_format,
+                         bpmem.zcontrol.zformat);
+     if (bp.changes & 7)
+       SetBlendMode();  // dual source could be activated by changing to PIXELFMT_RGBA6_Z24
+@@ -600,7 +1003,10 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, XFStateManager&
+     // GXClearPixMetric writes 0xAAA here, Sunshine alternates this register between values 0x000
+     // and 0xAAA
+     if (PerfQueryBase::ShouldEmulate())
++    {
++      Puchi::AhorroConsulta(bp.address);
+       g_perf_query->ResetQuery();
++    }
+     return;
+ 
+   case BPMEM_PRELOAD_ADDR:
 diff --git a/Source/Core/VideoCommon/CMakeLists.txt b/Source/Core/VideoCommon/CMakeLists.txt
 index 659dcf6..62a9f97 100644
 --- a/Source/Core/VideoCommon/CMakeLists.txt
@@ -5210,7 +5748,7 @@ index 3027aab..6fe54ed 100644
  
  static API m_api = API_OPENGL;
 diff --git a/Source/Core/VideoCommon/EFBInterface.cpp b/Source/Core/VideoCommon/EFBInterface.cpp
-index 2c02d2f..71bf194 100644
+index 2c02d2f..7d41379 100644
 --- a/Source/Core/VideoCommon/EFBInterface.cpp
 +++ b/Source/Core/VideoCommon/EFBInterface.cpp
 @@ -9,9 +9,11 @@
@@ -5225,7 +5763,7 @@ index 2c02d2f..71bf194 100644
  #include "VideoCommon/FramebufferManager.h"
  #include "VideoCommon/PixelEngine.h"
  #include "VideoCommon/Statistics.h"
-@@ -34,8 +36,18 @@ void HardwareEFBInterface::ReinterpretPixelData(FramebufferManager* framebuffer_
+@@ -34,10 +36,21 @@ void HardwareEFBInterface::ReinterpretPixelData(FramebufferManager* framebuffer_
    framebuffer_manager->ReinterpretPixelData(convtype);
  }
  
@@ -5243,15 +5781,39 @@ index 2c02d2f..71bf194 100644
 +  PuchiAntesDeLeer();
    u32 color = AsyncRequests::GetInstance()->PushBlockingEvent(
        [&, framebuffer_manager = framebuffer_manager] {
++        Puchi::AhorroConsulta();
          INCSTAT(g_stats.this_frame.num_efb_peeks);
-@@ -92,6 +104,7 @@ u32 EFBInterfaceBase::PeekColor(FramebufferManager* framebuffer_manager, u16 x,
+         return framebuffer_manager->PeekEFBColor(x, y);
+       });
+@@ -92,8 +105,10 @@ u32 EFBInterfaceBase::PeekColor(FramebufferManager* framebuffer_manager, u16 x,
  
  u32 HardwareEFBInterface::PeekDepthInternal(FramebufferManager* framebuffer_manager, u16 x, u16 y)
  {
 +  PuchiAntesDeLeer();
    float depth = AsyncRequests::GetInstance()->PushBlockingEvent(
        [&, framebuffer_manager = framebuffer_manager] {
++        Puchi::AhorroConsulta();
          INCSTAT(g_stats.this_frame.num_efb_peeks);
+         return framebuffer_manager->PeekEFBDepth(x, y);
+       });
+@@ -142,6 +157,8 @@ void HardwareEFBInterface::PokeColor(FramebufferManager* framebuffer_manager, u1
+       ((poke_data & 0xFF00FF00) | ((poke_data >> 16) & 0xFF) | ((poke_data << 16) & 0xFF0000));
+ 
+   AsyncRequests::GetInstance()->PushEvent([x, y, color, framebuffer_manager = framebuffer_manager] {
++    Puchi::AhorroConsulta();
++    Puchi::g_dibujado = true;
+     INCSTAT(g_stats.this_frame.num_efb_pokes);
+     framebuffer_manager->PokeEFBColor(x, y, color);
+   });
+@@ -159,6 +176,8 @@ void HardwareEFBInterface::PokeDepth(FramebufferManager* framebuffer_manager, u1
+     depth = 1.0f - depth;
+ 
+   AsyncRequests::GetInstance()->PushEvent([x, y, depth, framebuffer_manager = framebuffer_manager] {
++    Puchi::AhorroConsulta();
++    Puchi::g_dibujado = true;
+     INCSTAT(g_stats.this_frame.num_efb_pokes);
+     framebuffer_manager->PokeEFBDepth(x, y, depth);
+   });
 diff --git a/Source/Core/VideoCommon/Fifo.cpp b/Source/Core/VideoCommon/Fifo.cpp
 index d396d31..4095708 100644
 --- a/Source/Core/VideoCommon/Fifo.cpp
@@ -6042,7 +6604,7 @@ index 3c57ea7..96ff302 100644
 +  Common::EnumMap<PrimitiveFunction, OpcodeDecoder::Primitive::GX_DRAW_POINTS> m_primitive_table_reves{};
  };
 diff --git a/Source/Core/VideoCommon/OpcodeDecoding.cpp b/Source/Core/VideoCommon/OpcodeDecoding.cpp
-index fc6f896..349f7ea 100644
+index fc6f896..207e66b 100644
 --- a/Source/Core/VideoCommon/OpcodeDecoding.cpp
 +++ b/Source/Core/VideoCommon/OpcodeDecoding.cpp
 @@ -18,6 +18,7 @@
@@ -6074,6 +6636,23 @@ index fc6f896..349f7ea 100644
          {
            start_address = static_cast<u8*>(fifo.PopFifoAuxBuffer(size));
          }
+@@ -229,9 +233,15 @@ public:
+     ASSERT(size >= 1);
+     if constexpr (!is_preprocess)
+     {
++      // PuchiEmulator (v0.122.0): las cargas indexadas las guarda LoadIndexedXF, con sus datos
++      if (Puchi::g_saltando && static_cast<Opcode>(data[0]) != Opcode::GX_CMD_CALL_DL &&
++          (data[0] & 0xE7) != 0x20)
++      {
++        Puchi::GuardarOrden(data, size);
++      }
+       // Display lists get added directly into the FIFO stream since this same callback is used to
+       // process them.
+-      if (g_record_fifo_data && static_cast<Opcode>(data[0]) != Opcode::GX_CMD_CALL_DL)
++      if (g_record_fifo_data && !Puchi::g_rehaciendo && static_cast<Opcode>(data[0]) != Opcode::GX_CMD_CALL_DL)
+       {
+         Core::System::GetInstance().GetFifoRecorder().WriteGPCommand(data, size);
+       }
 diff --git a/Source/Core/VideoCommon/PipelineUtils.cpp b/Source/Core/VideoCommon/PipelineUtils.cpp
 index 7562c99..a3b8cbe 100644
 --- a/Source/Core/VideoCommon/PipelineUtils.cpp
@@ -6285,10 +6864,18 @@ index 669d80e..a33cd05 100644
              "#define bpmem_tevind(i) (bpmem_pack1[(i)].z)\n"
              "#define bpmem_iref(i) (bpmem_pack1[(i)].w)\n"
 diff --git a/Source/Core/VideoCommon/Present.cpp b/Source/Core/VideoCommon/Present.cpp
-index 41d05f3..f0c109c 100644
+index 41d05f3..53b16f5 100644
 --- a/Source/Core/VideoCommon/Present.cpp
 +++ b/Source/Core/VideoCommon/Present.cpp
-@@ -79,7 +79,7 @@ static void TryToSnapToXFBSize(int& width, int& height, int xfb_width, int xfb_h
+@@ -9,6 +9,7 @@
+ #include "Core/CoreTiming.h"
+ #include "Core/HW/VideoInterface.h"
+ #include "Core/Host.h"
++#include "Core/Puchi.h"
+ #include "Core/System.h"
+ 
+ #include "InputCommon/ControllerInterface/ControllerInterface.h"
+@@ -79,7 +80,7 @@ static void TryToSnapToXFBSize(int& width, int& height, int xfb_width, int xfb_h
    // The reason why the threshold is 1 pixel (per internal resolution multiplier) is because of
    // minor inaccuracies of the VI aspect ratio (and because some resolutions are rounded
    // while other are floored).
@@ -6297,7 +6884,18 @@ index 41d05f3..f0c109c 100644
    const unsigned int pixel_difference_width = std::abs(width - xfb_width);
    const unsigned int pixel_difference_height = std::abs(height - xfb_height);
    // We ignore this if there's an offset on both hor and ver size,
-@@ -438,7 +438,7 @@ MathUtil::Rectangle<int> Presenter::GetCustomCrop(const MathUtil::Rectangle<int>
+@@ -168,6 +169,10 @@ bool Presenter::FetchXFB(u32 xfb_addr, u32 fb_width, u32 fb_stride, u32 fb_heigh
+ void Presenter::ViSwap(u32 xfb_addr, u32 fb_width, u32 fb_stride, u32 fb_height, u64 ticks,
+                        TimePoint presentation_time)
+ {
++  // PuchiEmulator (v0.122.0): la que no se ha dibujado; se queda en pantalla la anterior
++  if (Puchi::CampoSaltado(xfb_addr, fb_stride * fb_height))
++    return;
++
+   bool is_duplicate = FetchXFB(xfb_addr, fb_width, fb_stride, fb_height, ticks);
+ 
+   PresentInfo present_info{
+@@ -438,7 +443,7 @@ MathUtil::Rectangle<int> Presenter::GetCustomCrop(const MathUtil::Rectangle<int>
  
    const int uncropped_source_width = rect.GetWidth();
    const int uncropped_source_height = rect.GetHeight();
@@ -7118,6 +7716,33 @@ index 98eb651..fa1ff1b 100644
  #endif
  
    // Use the software loader as a fallback
+diff --git a/Source/Core/VideoCommon/VertexLoaderManager.cpp b/Source/Core/VideoCommon/VertexLoaderManager.cpp
+index 809b69a..98c6f00 100644
+--- a/Source/Core/VideoCommon/VertexLoaderManager.cpp
++++ b/Source/Core/VideoCommon/VertexLoaderManager.cpp
+@@ -19,6 +19,7 @@
+ 
+ #include "Core/DolphinAnalytics.h"
+ #include "Core/HW/Memmap.h"
++#include "Core/Puchi.h"
+ #include "Core/System.h"
+ 
+ #include "VideoCommon/AbstractGfx.h"
+@@ -406,6 +407,14 @@ int RunVertices(int vtx_attr_group, OpcodeDecoder::Primitive primitive, int coun
+ 
+   int size = count * loader->m_vertex_size;
+ 
++  // PuchiEmulator (v0.122.0): una imagen que no se va a enseñar
++  if constexpr (!IsPreprocess)
++  {
++    if (Puchi::g_saltando)
++      return size;
++    Puchi::g_dibujado = true;
++  }
++
+   if constexpr (!IsPreprocess)
+   {
+     // Doing early return for the opposite case would be cleaner
 diff --git a/Source/Core/VideoCommon/VertexLoaderSimd.cpp b/Source/Core/VideoCommon/VertexLoaderSimd.cpp
 new file mode 100644
 index 0000000..0a3166d
@@ -7782,6 +8407,51 @@ index 4f6eec1..00f52b8 100644
    if (!g_vertex_manager->Initialize() || !g_shader_cache->Initialize() ||
        !g_perf_query->Initialize() || !g_presenter->Initialize() ||
        !g_framebuffer_manager->Initialize(g_ActiveConfig.iEFBScale) ||
+diff --git a/Source/Core/VideoCommon/VideoState.cpp b/Source/Core/VideoCommon/VideoState.cpp
+index 4b1892a..7dbe520 100644
+--- a/Source/Core/VideoCommon/VideoState.cpp
++++ b/Source/Core/VideoCommon/VideoState.cpp
+@@ -4,6 +4,7 @@
+ #include "VideoCommon/VideoState.h"
+ 
+ #include "Common/ChunkFile.h"
++#include "Core/Puchi.h"
+ #include "Core/System.h"
+ #include "VideoCommon/BPMemory.h"
+ #include "VideoCommon/BPStructs.h"
+@@ -107,6 +108,10 @@ void VideoCommon_DoState(PointerWrap& p)
+   system.GetXFStateManager().DoState(p);
+   p.DoMarker("XFStateManager");
+ 
++  // PuchiEmulator (v0.122.0): la imagen en marcha se dibuja
++  if (p.IsReadMode())
++    Puchi::EmpezarAhorro();
++
+   // Refresh state.
+   if (p.IsReadMode())
+   {
+diff --git a/Source/Core/VideoCommon/XFStructs.cpp b/Source/Core/VideoCommon/XFStructs.cpp
+index 4ac11c8..2df7481 100644
+--- a/Source/Core/VideoCommon/XFStructs.cpp
++++ b/Source/Core/VideoCommon/XFStructs.cpp
+@@ -11,6 +11,7 @@
+ 
+ #include "Core/DolphinAnalytics.h"
+ #include "Core/HW/Memmap.h"
++#include "Core/Puchi.h"
+ #include "Core/System.h"
+ 
+ #include "VideoCommon/CPMemory.h"
+@@ -277,6 +278,9 @@ void LoadIndexedXF(CPArray array, u32 index, u16 address, u8 size)
+         buf_size));
+   }
+ 
++  if (Puchi::g_saltando)
++    Puchi::GuardarXF(address, size, newData);
++
+   auto& xf_state_manager = system.GetXFStateManager();
+   bool changed = false;
+   for (u32 i = 0; i < size; ++i)
 diff --git a/Externals/SFML/SFML/include/SFML/Config.hpp b/Externals/SFML/SFML/include/SFML/Config.hpp
 index 36a8b1a..e717122 100644
 --- a/Externals/SFML/SFML/include/SFML/Config.hpp

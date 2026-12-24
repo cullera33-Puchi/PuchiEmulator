@@ -28,6 +28,7 @@ El resultado es reproducible: con el mismo compilador sale byte a byte igual.
 | `prueba-gc-carga.iso` | 32 KB | El mismo, con `config.bin` en el modo de carga |
 | `prueba-gc.ciso` | 64 KB | `prueba-gc.iso` en CISO, con bloques de 32 KB |
 | `prueba-gc-cambia.iso` | 32 KB | El programa compilado con `CAMBIA_CODIGO`: cambia su propio código al arrancar (v0.81.16) |
+| `prueba-gc-ahorro.iso` | 32 KB | El programa compilado con `COPIAS_SUELTAS`: copias de la imagen que no se hacen siempre (v0.122.0) |
 
 ## El disco
 
@@ -219,3 +220,7 @@ No se ha probado en una consola real.
 ## El disco que cambia su código (v0.81.16)
 
 Algunos juegos retocan su propio código al arrancar, y el ejecutable que queda en la memoria ya no es el del disco. `prueba-gc-cambia.iso` lleva el programa compilado con `CAMBIA_CODIGO`: antes de nada cambia la instrucción `li r3,0x1111` de `valor_cambiable()` por `li r3,0x2222` (con `dcbst`, `sync`, `icbi` e `isync`), y en cada fotograma guarda lo que devuelve la función en 0x80002058 y pinta un cuadro en (500, 450) de 100 por 24: verde si devuelve 0x2222 y rojo si no. La app tiene que traducir el código tal como queda en la memoria; con el del disco, el cuadro se volvería rojo. Los otros discos no llevan nada de esto y salen byte a byte igual que antes.
+
+## El disco con copias sueltas (v0.122.0)
+
+Con «Ahorrar batería», la app no dibuja una de cada dos imágenes en los juegos a 60 por segundo. `prueba-gc-ahorro.iso` comprueba que no se pierda lo que un juego copia de la imagen a una textura (el fondo de un menú de pausa, una transición). Lleva ocho cuadros de 14 por 24 en y = 450, desde x = 500 y cada 17. Los seis primeros pintan un cuadrado verde que solo se dibuja y se copia una vez, de la imagen 60 en adelante cada once: unas caen en las imágenes que no se dibujan y otras no. El séptimo, de la imagen 130 a la 149, enseña dos texturas que se turnan, cada una con lo copiado en la imagen anterior. El octavo solo es verde en cuatro imágenes (160, 178, 197 y 215), y en cada una el programa se para: seis campos y, en la última, para siempre. Bien hecho, todos verdes; antes de sus imágenes, grises.

@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.122.0",
+    "fecha": "24/12/2026",
+    "cambios": [
+      "GameCube: con «Ahorrar batería», en los juegos a 60 imágenes por segundo (F-Zero GX) la app deja de dibujar la mitad. El juego va a su velocidad y el iPhone se calienta menos; el movimiento es menos suave.",
+      "PlayStation 2: con «Ahorrar batería», los juegos que dibujan tan rápido como pueden (Los Simpson: Hit & Run) hacen la mitad de imágenes, sin ir más lentos.",
+      "«Ahorrar batería» está en Menú, Pantalla, para cada juego, y también actúa con el avance rápido y con el modo de bajo consumo.",
+      "PSP: corregidos textos y fondos de menú que podían salir en negro, y figuras con los triángulos descolocados, desde la v0.120.0."
+    ]
+  },
+  {
     "version": "0.121.0",
     "fecha": "24/12/2026",
     "cambios": [

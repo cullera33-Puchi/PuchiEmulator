@@ -7205,6 +7205,42 @@ test('GameCube y PlayStation 2: contador de FPS con su interruptor arriba del me
   await expect(page.getByRole('switch', { name: 'Contador de FPS' })).toHaveCount(0)
 })
 
+test('GameCube: con «Ahorrar batería» se dibuja una de cada dos imágenes, sin perder las que el juego guarda una sola vez (v0.122.0)', async ({ page, browserName }) => {
+  const disco = rom('prueba-gc-ahorro.iso')
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(210_000)
+  await page.addInitScript(() => {
+    const a = JSON.parse(localStorage.getItem('puchiemulator-ajustes') ?? '{}')
+    localStorage.setItem('puchiemulator-ajustes', JSON.stringify({ ...a, limite30: true }))
+  })
+  await page.goto('/')
+  await selector(page).setInputFiles(disco)
+  await expect(page.getByText('Juego añadido a GameCube')).toBeVisible({ timeout: 20_000 })
+  await entrar(page, 'GameCube')
+  await page.getByRole('button', { name: /^prueba-gc-ahorro, GameCube/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 90_000 })
+  // Dolphin deja sin dibujar cerca de la mitad de las imágenes del juego
+  const sinDibujar = async () => Math.max(0, ...(await deRegistro(page, 'Rendimiento')).map((r) => Number(r.detalle?.imagenesSinDibujar ?? 0)))
+  await expect.poll(sinDibujar, { timeout: 90_000 }).toBeGreaterThan(0.2)
+  // Los ocho cuadros de abajo, en verde: seis texturas que se pintan una sola vez, dos que se turnan y, el último, la imagen en la
+  // que el juego se para, que es de las que no se dibujan
+  const verdes = () =>
+    page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => {
+      const t = document.createElement('canvas')
+      t.width = c.width
+      t.height = c.height
+      const g = t.getContext('2d')!
+      g.drawImage(c, 0, 0)
+      return Array.from({ length: 8 }, (_, i) => {
+        const [r, v, a] = g.getImageData(Math.round(((507 + 17 * i) * c.width) / 640), Math.round((462 * c.height) / 480), 1, 1).data
+        return v > 150 && r < 100 && a < 100 ? 'verde' : `${r},${v},${a}`
+      })
+    })
+  await expect.poll(verdes, { timeout: 60_000 }).toEqual(Array(8).fill('verde'))
+  const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
+  expect(registro).not.toContain('El emulador ha fallado')
+})
+
 test('GameCube: un juego que cambia su propio código al arrancar también se traduce, con el código de la memoria (v0.81.16)', async ({ page, browserName }) => {
   const nucleo = fileURLToPath(new URL('../../public/nucleos/dolphin.wasm', import.meta.url))
   const disco = rom('prueba-gc-cambia.iso')
@@ -8018,6 +8054,10 @@ test('PSP: el dibujo con los atributos guardados da la misma imagen con menos ó
   // Con la cruceta arriba, el juego hace una imagen cada dos refrescos: se pintan la mitad y se ve lo mismo
   const lenta = await comparar('prueba-psp.iso', 1 << 4, 40, 40, 5)
   expect(lenta).toMatchObject({ imagenes: 8, distintos: 0, nuevas: [40, 20] })
+  // Una textura que el juego dibuja una sola vez con la pantalla quieta se guarda aunque esa imagen no se repinte (v0.122.0):
+  // sin eso, la mitad de la pantalla se queda en negro
+  const unaVez = await comparar('prueba-psp-una-vez.iso', 0, 200, 4, 2)
+  expect(unaVez).toMatchObject({ imagenes: 2, distintos: 0 })
 })
 
 test('PSP: pack de texturas en HD, ajustado, completo o quitado, también de otra versión del juego (v0.90.0)', async ({ page, browserName }) => {

@@ -321,7 +321,7 @@ export class RitmoPropio {
   arrancar(entrada: EntradaRitmo, velocidad: number, limite30: boolean): void {
     this.entrada = entrada
     this.velocidad = velocidad
-    this.limite30 = limite30
+    this.ponerLimite30(limite30)
     this.reiniciarReloj()
     this.sonido?.vaciar()
     if (this.activo) return
@@ -364,6 +364,15 @@ export class RitmoPropio {
 
   ponerLimite30(activo: boolean): void {
     this.limite30 = activo
+    this.motor.ponerAhorro(activo)
+  }
+
+  /**
+   * Lo que tiene que pasar entre dos imágenes ahorrando batería. A velocidad normal, bastante menos de 33 ms (v0.122.0): el
+   * juego ya puede ir a 30, y con unos milisegundos de adelanto se perdía una imagen entera
+   */
+  private get msEntreImagenes(): number {
+    return this.velocidad > 1 ? 1000 / 30 - 3 : 25
   }
 
   ponerSonido(sonido: SonidoHilo): void {
@@ -374,11 +383,19 @@ export class RitmoPropio {
   /** La página ha recibido una imagen (v0.43.0) */
   imagenVista(): void {
     if (this.enVuelo > 0) this.enVuelo--
+    this.soltarPendiente()
+  }
+
+  /**
+   * La imagen que se quedó pendiente, si ya se puede mandar. Se mira también en cada fotograma (v0.122.0): ahorrando batería, la
+   * última antes de una pantalla quieta no salía nunca, porque nada más la pedía
+   */
+  private soltarPendiente(): void {
     const p = this.pendienteAparte
-    if (p && this.activo && this.enVuelo < MAX_IMAGENES_EN_VUELO) {
-      this.pendienteAparte = null
-      this.mandar(p)
-    }
+    if (!p || !this.activo || this.enVuelo >= MAX_IMAGENES_EN_VUELO) return
+    if (this.limite30 && performance.now() - this.ultimaImagen < this.msEntreImagenes) return
+    this.pendienteAparte = null
+    this.mandar(p)
   }
 
   /**
@@ -390,12 +407,15 @@ export class RitmoPropio {
     if (!this.activo) return false
     const ahora = performance.now()
     if (this.enVuelo >= MAX_IMAGENES_EN_VUELO && ahora - this.ultimaEnviada > MS_SIN_CONFIRMAR) this.enVuelo = MAX_IMAGENES_EN_VUELO - 1
-    if (this.enVuelo >= MAX_IMAGENES_EN_VUELO || (this.limite30 && ahora - this.ultimaImagen < 1000 / 30 - 3)) {
+    if (this.enVuelo >= MAX_IMAGENES_EN_VUELO || (this.limite30 && ahora - this.ultimaImagen < this.msEntreImagenes)) {
       this.pendienteAparte?.imagen.close()
       this.pendienteAparte = imagenes
       this.cambioPendiente = true
       return true
     }
+    // La que estuviera pendiente es más vieja que esta (v0.122.0): salía después, y la imagen iba hacia atrás
+    this.pendienteAparte?.imagen.close()
+    this.pendienteAparte = null
     // Como en la N64: una imagen de WebGL se da por cambiada (no se lee para compararla)
     this.cambioPendiente = true
     this.mandar(imagenes)
@@ -664,7 +684,7 @@ export class RitmoPropio {
     // Con tandas de uno seguidas (GameCube con avance rápido, v0.81.15) se cuenta desde el principio de la
     // tanda de la imagen anterior: desde su final, la tanda siguiente siempre salía sin imagen
     const desde = this.motor.unoConDeuda === true ? this.inicioTandaImagen : this.ultimaImagen
-    const quiereImagen = this.enVuelo < MAX_IMAGENES_EN_VUELO && (!this.limite30 || porPulso || ahora - desde >= 1000 / 30 - 3)
+    const quiereImagen = this.enVuelo < MAX_IMAGENES_EN_VUELO && (!this.limite30 || porPulso || ahora - desde >= this.msEntreImagenes)
     // Con avance rápido, sin sonido (v0.46.0): acelerado no ayuda y procesarlo calienta el iPhone
     const sinSonido = sinSonidoA(this.velocidad)
     if (this.horaEntrada && this.horaEntrada !== this.horaUsada) {
@@ -723,6 +743,7 @@ export class RitmoPropio {
       this.inicioTandaImagen = this.inicioTanda
       this.mandar(r.imagenes)
     }
+    this.soltarPendiente()
     m.fuera += performance.now() - this.inicioTanda
   }
 

@@ -449,6 +449,9 @@ EMSCRIPTEN_KEEPALIVE void gc_ajuste(int clave, int valor)
   case 17:  // un muestreador en cada dibujo, como Dolphin (0; antes de arrancar)
     PuchiGL::g_vestir = valor != 0;
     break;
+  case 18:  // ahorrar batería (v0.122.0): en los juegos a 60 imágenes por segundo, dibujar una de cada dos
+    Puchi::g_ahorro.store(valor != 0, std::memory_order_relaxed);
+    break;
   default:
     break;
   }
@@ -901,6 +904,17 @@ EMSCRIPTEN_KEEPALIVE double gc_medida(int cual)
     return Puchi::g_ms_entrega;
   case 49:  // cambios de la cara que se descarta sin dibujo nuevo (v0.117.0)
     return static_cast<double>(Puchi::g_caras_unidas);
+  case 50:  // imágenes que no se han dibujado, ahorrando batería (v0.122.0)
+    return static_cast<double>(Puchi::g_saltadas);
+  case 51:  // copias de esas imágenes que no se conocían: la imagen se ha rehecho
+    return static_cast<double>(Puchi::g_copias_sueltas);
+  case 52:  // y las que se han dibujado después, porque el juego se ha parado en ellas
+    return static_cast<double>(Puchi::g_rematadas);
+  case 53:  // y las que se han dibujado pudiendo no hacerlo, por qué (Puchi.h)
+  case 54:
+  case 55:
+  case 56:
+    return static_cast<double>(Puchi::g_sin_ahorro[cual - 53]);
   default:
     return 0;
   }

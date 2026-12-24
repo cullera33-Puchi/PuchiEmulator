@@ -268,6 +268,11 @@ export type NucleoMotor = Pick<
    * tiempo que los rápidos podían devolver (el juego a 53 campos por segundo y el sonido estirado)
    */
   readonly unoConDeuda?: boolean
+  /**
+   * Ahorrar batería (v0.122.0, GameCube): el núcleo deja de dibujar las imágenes que no se van a enseñar. Sin esto, el
+   * ahorro solo evita llevarlas a la pantalla
+   */
+  ponerAhorro?(activo: boolean): void
 }
 
 export interface FicheroSombreadores {

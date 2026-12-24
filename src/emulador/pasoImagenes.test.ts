@@ -33,6 +33,24 @@ describe('PlayStation 2: imágenes que no se ven (v0.110.0)', () => {
     expect(tandas(p, 4, suelto(0.41))).toEqual([2, 2, 2, 1])
   })
 
+  it('con «Ahorrar batería», una cada dos pantallas como mucho, y solo en los que no la esperan (v0.122.0)', () => {
+    const p = new PasoImagenes()
+    expect(p.ahorrar(true)).toBe(0)
+    expect(tandas(p, 6, { imagenes: 100, repetidas: 3, carga: 0.5 })).toEqual(Array(6).fill(0))
+    // Aunque sobre tiempo, no hace más; si no llega ni así, menos
+    expect(tandas(p, 12, suelto(0.3))).toEqual([0, 0, ...Array(10).fill(2)])
+    expect(tandas(p, 1, suelto(1.5))).toEqual([3])
+    expect(tandas(p, 4, suelto(0.4))).toEqual([3, 3, 3, 2])
+    // Al quitarlo, vuelve a todas si sobra tiempo. Al ponerlo en marcha, en el momento
+    expect(p.ahorrar(false)).toBe(2)
+    expect(tandas(p, 4, suelto(0.4))).toEqual([2, 2, 2, 1])
+    expect(p.ahorrar(true)).toBe(2)
+    // Con «Todas», también; y al quitarlo, todas ya
+    const t = new PasoImagenes(1)
+    tandas(t, 3, suelto(0.6))
+    expect([t.ahorrar(true), ...tandas(t, 2, suelto(0.3)), t.ahorrar(false)]).toEqual([2, 2, 2, 1])
+  })
+
   it('un parón suelto no le quita imágenes, y si al volver a hacerlas no llega, tarda más en probar otra vez (v0.113.0)', () => {
     const p = new PasoImagenes()
     tandas(p, 3, suelto(0.6))

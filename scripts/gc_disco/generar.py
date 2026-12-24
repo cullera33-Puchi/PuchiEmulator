@@ -17,6 +17,7 @@ Salida (en tests/fixtures):
     prueba-gc-carga.iso  el mismo con config.bin en modo de carga
     prueba-gc.ciso       el disco normal en formato CISO (bloques de 32 KB)
     prueba-gc-cambia.iso el programa que cambia su propio código al arrancar (v0.81.16)
+    prueba-gc-ahorro.iso el programa que copia la imagen a una textura una sola vez (v0.122.0)
 """
 import argparse
 import math
@@ -180,14 +181,14 @@ def elf_a_dol(elf):
 
 # ---- Compilación ---------------------------------------------------------------------------
 
-def compilar(obj, suma_textura, cambia=False):
+def compilar(obj, suma_textura, variante=None):
     (obj / 'tono.h').write_text(cabecera_tono())
     (obj / 'programa.ld').write_text(ENLACE_PROGRAMA)
     (obj / 'cargador.ld').write_text(ENLACE_CARGADOR)
     cc = PREFIJO + 'gcc'
     comunes = OPCIONES_CC + [f'-I{AQUI}', f'-I{obj}']
     ejecutar([cc, *comunes, f'-DSUMA_TEXTURA=0x{suma_textura:08X}u',
-              *(['-DCAMBIA_CODIGO=1'] if cambia else []), '-c', AQUI / 'prueba.c',
+              *([f'-D{variante}=1'] if variante else []), '-c', AQUI / 'prueba.c',
               '-o', obj / 'prueba.o'])
     ejecutar([cc, *comunes, '-c', AQUI / 'crt0.S', '-o', obj / 'crt0.o'])
     ejecutar([cc, *comunes, '-static', '-Wl,--build-id=none', '-Wl,-T', obj / 'programa.ld',
@@ -200,7 +201,7 @@ def compilar(obj, suma_textura, cambia=False):
     if len(texto) + len(datos) != 1 or entrada != DIR_CARGADOR:
         raise SystemExit('el cargador tiene que ser una sola sección que empiece por entrada()')
     cargador = (texto + datos)[0][1]
-    (obj / ('prueba-cambia.dol' if cambia else 'prueba.dol')).write_bytes(dol)
+    (obj / (f'prueba-{variante.lower()}.dol' if variante else 'prueba.dol')).write_bytes(dol)
     return dol, cargador
 
 
@@ -285,10 +286,12 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         obj = pathlib.Path(a.obj) if a.obj else pathlib.Path(tmp)
         obj.mkdir(parents=True, exist_ok=True)
-        dol_cambia, _ = compilar(obj, suma, cambia=True)
+        dol_cambia, _ = compilar(obj, suma, 'CAMBIA_CODIGO')
+        dol_ahorro, _ = compilar(obj, suma, 'COPIAS_SUELTAS')
         dol, cargador = compilar(obj, suma)
     for nombre, modo, ejecutable in (('prueba-gc.iso', 0, dol), ('prueba-gc-carga.iso', 1, dol),
-                                     ('prueba-gc-cambia.iso', 0, dol_cambia)):
+                                     ('prueba-gc-cambia.iso', 0, dol_cambia),
+                                     ('prueba-gc-ahorro.iso', 0, dol_ahorro)):
         imagen, colocados = disco(ejecutable, cargador, [('config.bin', configuracion(modo)),
                                                          ('textura.bin', tex)])
         (salida / nombre).write_bytes(imagen)

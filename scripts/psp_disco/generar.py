@@ -185,6 +185,9 @@ def main() -> None:
     # Una escena en 3D como las de los juegos, para el dibujo (v0.120.0)
     escena = compilar(obj, '-DESCENA', '-Wno-unused-function', '-Wno-unused-variable', '-Wno-unreachable-code')
     (o.salida / 'prueba-psp-escena.iso').write_bytes(disco(configurar(escena, 0), 'Escena de prueba de PSP', 'PUCH00003'))
+    # Una textura que el juego dibuja una sola vez, con la pantalla quieta (v0.122.0)
+    una = compilar(obj, '-DUNA_VEZ', '-Wno-unused-function', '-Wno-unused-variable', '-Wno-unreachable-code')
+    (o.salida / 'prueba-psp-una-vez.iso').write_bytes(disco(configurar(una, 0), 'Textura de una vez de PSP', 'PUCH00004'))
     subprocess.run(['chdman', 'createdvd', '-f', '-i', o.salida / 'prueba-psp.iso', '-o', o.salida / 'prueba-psp.chd'],
                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     for f in sorted(o.salida.glob('prueba-psp*')):
