@@ -1,5 +1,15 @@
 # Cambios
 
+## 0.123.1 (24/12/2026)
+
+«Comprobación en el iPhone» al día (Ajustes). La lista era de la v0.95.0 y no incluía nada de lo publicado después.
+
+- Primero, lo que más interesa saber de las últimas versiones: Mario Golf, Mario Power Tennis, F-Zero GX y Burnout en GameCube, Los Simpson: Hit & Run y otros cuatro juegos en PlayStation 2, y después Nintendo 64, PSP y Xenogears con las texturas en HD.
+- Siguen los puntos de antes sin respuesta (PS Vita, Nintendo 3DS, Saturn, Mega CD, Dreamcast, Neo Geo, trucos, partidas y almacenamiento) y se quitan los que ya no hacen falta.
+- 28 puntos, unos 15 minutos. Como la lista es otra, lo marcado antes se empieza de nuevo; las notas se conservan.
+
+Sin cambios en los núcleos ni en los juegos.
+
 ## 0.123.0 (24/12/2026)
 
 GameCube: Mario Golf y Mario Power Tennis dibujan en otro hilo y, si un juego no llega a su velocidad, la mitad de imágenes en lugar de cámara lenta. Undécima versión del plan de la noche del usuario.

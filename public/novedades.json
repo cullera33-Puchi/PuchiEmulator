@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.123.1",
+    "fecha": "24/12/2026",
+    "cambios": [
+      "Ajustes, «Comprobación en el iPhone»: la lista está al día con lo último de GameCube, PlayStation 2, Nintendo 64, PSP y PlayStation.",
+      "Marca cada punto como «Bien» o «Falla» mientras juegas y envía los resultados: van con el registro de ese rato.",
+      "Al cambiar la lista, lo marcado antes empieza de cero. Las notas se conservan."
+    ]
+  },
+  {
     "version": "0.123.0",
     "fecha": "24/12/2026",
     "cambios": [

@@ -1,7 +1,8 @@
 /**
- * Comprobación en el iPhone (v0.44.0, mejora 20; la DS en vertical, revisada en la v0.45.0, el avance rápido, en la v0.46.0, los discos de PlayStation, en la v0.47.0, los trucos, en la v0.48.0, la resolución y el mando Bluetooth, en la v0.50.0, renovada en la v0.88.0, sin lo ya confirmado, y con la 3DS desde la v0.89.0): una lista de unos 15 minutos con lo que queda por
- * confirmar de las últimas versiones. El usuario marca cada punto como «Bien» o «Falla» mientras juega
- * y manda los resultados con el registro de ese rato. Se guarda en localStorage (no son datos de juego).
+ * Comprobación en el iPhone (v0.44.0, mejora 20): una lista de unos 15 minutos con lo que queda por confirmar de las
+ * últimas versiones, renovada en la v0.123.1 con lo publicado de la v0.103.0 a la v0.123.0. El usuario marca cada punto
+ * como «Bien» o «Falla» mientras juega y manda los resultados con el registro de ese rato. Se guarda en localStorage (no
+ * son datos de juego).
  */
 import { APP_VERSION } from './version'
 
@@ -21,57 +22,55 @@ export interface GrupoComprobacion {
 /** Lo que queda por confirmar en el iPhone, en el orden en que se hace */
 export const COMPROBACION: GrupoComprobacion[] = [
   {
-    titulo: 'PS Vita, Nintendo 3DS, PSP y Dreamcast',
-    minutos: 5,
+    titulo: 'GameCube y PlayStation 2',
+    minutos: 7,
     puntos: [
-      { id: 'vita', texto: 'PS Vita: en Ajustes, «Juego de PS Vita», toca «Añadir el programa de prueba» y ábrelo desde su biblioteca, con el contador de FPS puesto. ¿Se ven los tres cuadros de colores, suena un tono y se enciende un cuadro con cada botón? Déjalo un minuto y manda el registro.' },
-      { id: 'n3ds', texto: 'Nintendo 3DS: añade un juego ya descifrado (.3ds, .cci, .cxi o .cia) desde el inicio, con el contador de FPS puesto. ¿Arranca, se ven las dos pantallas y suena? ¿Responden la palanca, los botones y la pantalla táctil? Los primeros minutos puede dar tirones. Manda el registro.' },
-      { id: 'n3ds-partida', texto: 'Nintendo 3DS: guarda dentro del juego, sal y vuelve a entrar: ¿sigue la partida? Guarda rápido y carga: ¿sigue donde estaba? En Menú, Pantalla, prueba las otras disposiciones en horizontal.' },
-      { id: 'psp', texto: 'PSP: añade un juego (ISO, CSO, CHD o PBP) desde el inicio. ¿Arranca, se ve y suena bien? ¿Responden la cruceta, la palanca y los botones? Si va lento, prueba x1 en Menú, Pantalla. Manda el registro.' },
-      { id: 'psp-partida', texto: 'PSP: guarda dentro del juego, sal y vuelve a entrar: ¿sigue la partida? Guarda rápido y carga: ¿sigue donde estaba? Si el juego tiene vídeos, ¿se ven y se oyen?' },
-      { id: 'dc-ecco', texto: 'Dreamcast, Ecco the Dolphin: juega un par de minutos. ¿Ha dejado de parpadear? Si no, apunta en las notas qué parpadea: toda la pantalla o solo una parte.' },
-      { id: 'dc-otros', texto: 'Dreamcast: prueba otros dos o tres juegos con el contador de FPS puesto y apunta en las notas cuáles no llegan al 100 %. Manda el registro.' },
+      { id: 'gc-golf', texto: 'GameCube, Mario Golf y Mario Power Tennis, con el contador de FPS puesto: juega un par de minutos en cada uno. ¿Van al 100 % y suenan limpios? En Mario Golf, ¿ha desaparecido el triángulo negro? Manda el registro.' },
+      { id: 'gc-fzero', texto: 'GameCube, F-Zero GX: una carrera con rivales. ¿Se mantiene en 60 y el iPhone se calienta menos que antes?' },
+      { id: 'gc-ahorro', texto: 'F-Zero GX con «Ahorrar batería» (Menú, Pantalla): otra carrera. Apunta en las notas si se calienta menos y si te vale el movimiento a 30 imágenes por segundo.' },
+      { id: 'gc-burnout', texto: 'GameCube, Burnout: mantén pulsada su carátula y elige «Arrancar el juego desde el principio». ¿Pasa de la primera pantalla y llegas a una carrera? Haz un guardado rápido en mitad de la carrera, para mandármelo.' },
+      { id: 'ps2-simpsons', texto: 'PlayStation 2, Los Simpson: Hit & Run: juega unos minutos con el contador de FPS. ¿Va más suelto y se calienta menos? Sal, vuelve a abrirlo y mira si arranca con menos tirones. Manda el registro.' },
+      { id: 'ps2-mitad', texto: 'Los Simpson con «Imágenes por segundo» en «La mitad» (Menú, Pantalla): ¿va a su velocidad y se calienta menos?' },
+      { id: 'ps2-otros', texto: 'PlayStation 2: abre los que tengas de Beyond Good & Evil, Prince of Persia, Viewtiful Joe y Tales of the Abyss. ¿Se ven igual que antes, sin nada en negro ni con otros colores?' },
     ],
   },
   {
-    titulo: 'Lo nuevo de la app',
-    minutos: 5,
-    puntos: [
-      { id: 'liberar', texto: 'Ajustes, Almacenamiento: apunta lo que dice «Espacio usado», pulsa «Liberar espacio» y mira cuánto baja. Tus juegos y partidas siguen ahí.' },
-      { id: 'kishi', texto: 'Con el Razer Kishi puesto y sin tocar la pantalla: muévete por el inicio, pasa de una consola a otra con L1 y R1, abre un juego y juega un rato. ¿Se ve todo sin bajar, la ayuda de abajo dice lo que hace cada botón y el juego se ve solo, sin botones ni menú, y suena? Manda el registro.' },
-      { id: 'caratula', texto: 'Mantén pulsada una carátula en el inicio: sale el menú con los estados guardados, y al tocar uno el juego se abre en ese momento.' },
-      { id: 'letra', texto: 'En los Ajustes del iPhone, Pantalla y brillo, Tamaño del texto, súbelo: los textos de la app crecen y nada se corta.' },
-      { id: 'tele', texto: 'Jugar en la tele, si tienes AirPlay a mano: mide el retraso con la prueba y apunta en las notas con cuántos milisegundos juegas a gusto.' },
-      { id: 'trucos-nuevos', texto: 'Trucos en Nintendo 64, Saturn, Mega CD o Neo Geo: pon uno en un juego tuyo, comprueba que hace efecto, quítalo y comprueba que se deshace.' },
-      { id: 'camara-lenta', texto: 'Menú, Velocidad, x0,5: el juego y el sonido van más lentos y todo sigue fluido.' },
-      { id: 'ds-una', texto: 'Nintendo DS con «Solo una» en Menú, Pantalla: una pantalla en grande y el botón de las flechas pasa a la otra.' },
-      { id: 'neogeo-palanca', texto: 'Neo Geo con la palanca de recreativa (Menú, Mando): ¿te resulta más cómoda que la cruceta?' },
-    ],
-  },
-  {
-    titulo: 'Otras consolas',
+    titulo: 'Nintendo 64, PSP y PlayStation',
     minutos: 3,
     puntos: [
-      { id: 'gc-fzero', texto: 'GameCube, F-Zero GX: una carrera con rivales, con el contador de FPS. ¿Se mantiene en 60 y el sonido va limpio? Haz un guardado rápido en mitad de la carrera, para mandármelo si baja.' },
-      { id: 'n64-efectos', texto: 'Nintendo 64: tus juegos vuelven a abrir con «Con todos los efectos». ¿Arrancan todos? Si alguno va lento, prueba x1 en Menú, Pantalla.' },
-      { id: 'saturn', texto: 'Saturn: añade tu BIOS en Ajustes, BIOS, y un juego (CHD, o CUE con sus BIN) desde la biblioteca de Saturn. ¿Arranca, suena bien y va a su velocidad? Guarda en el juego, sal y vuelve a entrar: ¿sigue la partida? Manda el registro.' },
-      { id: 'mcd', texto: 'Mega CD: añade la BIOS de Estados Unidos en Ajustes, BIOS, y Flashback (CHD, o CUE con todos sus BIN) desde la biblioteca de Mega CD. ¿Arranca, suena la música y responden A, B y C? Guarda en el juego, sal y vuelve a entrar: ¿sigue la partida? Manda el registro.' },
-      { id: 'psx-intermedia', texto: 'PlayStation: en Menú, Pantalla, pon x1,5 y juega un rato en 3D. ¿Va más fluida que con x2 y se ve más fina que con x1? Si va bien, prueba x1,75.' },
-      { id: 'psx-libcrypt', texto: 'PlayStation, Final Fantasy IX: añade con «+» los ficheros .sbi de sus discos, con el mismo nombre que cada disco. ¿Arranca y pasa de la primera pantalla?' },
-      { id: 'trucos-psx', texto: 'Trucos de PlayStation: en Final Fantasy VII (o Koudelka), Menú, Trucos. Sale el de tu versión, con los de juegos de rol arriba; pon uno (por ejemplo, dinero) y comprueba que hace efecto.' },
+      { id: 'n64-lotes', texto: 'Nintendo 64: juega unos minutos y después pon x2 en Menú, Pantalla. ¿Se ve todo bien y va fluido también con x2? Manda el registro.' },
+      { id: 'psp-lotes', texto: 'PSP, Persona 3 Portable u otro juego: ¿va fluido, se ve todo bien y se calienta menos? Si tienes el pack de texturas, ¿se notan? Manda el registro.' },
+      { id: 'psp-partida', texto: 'PSP: guarda dentro del juego, sal y vuelve a entrar: ¿sigue la partida? Guarda rápido y carga: ¿sigue donde estaba?' },
+      { id: 'psx-hd', texto: 'PlayStation, Xenogears con las texturas en HD: abre y cierra el menú del juego, y entra y sal de un combate. ¿Se ve bien todo el rato, con los colores de siempre?' },
     ],
   },
   {
-    titulo: 'Partidas y mando',
+    titulo: 'Mando y resto de consolas',
+    minutos: 3,
+    puntos: [
+      { id: 'lapiz', texto: 'Nintendo DS o 3DS con el Kishi: activa «Palanca derecha como lápiz» en Menú, Mando. ¿Llegas bien a todo con el cursor y te resulta cómodo tocar con R2?' },
+      { id: 'rol', texto: 'Saturn o Dreamcast: activa «Mando para juegos de rol» en Menú, Mando. ¿El botón grande acepta y «Correr» hace lo que esperas?' },
+      { id: 'kishi-traseros', texto: 'Botones traseros del Kishi: asígnalos a L3 y R3 con los pasos de Ajustes, Mando. ¿El izquierdo acelera mientras lo mantienes y el derecho abre el menú?' },
+      { id: 'dc-ecco', texto: 'Dreamcast, Ecco the Dolphin: juega un par de minutos. ¿Ha dejado de parpadear? Si no, apunta en las notas qué parpadea: toda la pantalla o solo una parte.' },
+      { id: 'vita', texto: 'PS Vita: en Ajustes, «Juego de PS Vita», toca «Añadir el programa de prueba» y ábrelo desde su biblioteca. ¿Se ven los tres cuadros de colores, suena un tono y se enciende un cuadro con cada botón? Manda el registro.' },
+      { id: 'n3ds', texto: 'Nintendo 3DS: añade un juego ya descifrado (.3ds, .cci, .cxi o .cia). ¿Arranca, se ven las dos pantallas, suena y responden los botones y la táctil? Los primeros minutos puede dar tirones. Manda el registro.' },
+      { id: 'saturn', texto: 'Saturn: añade tu BIOS en Ajustes, BIOS, y un juego desde la biblioteca de Saturn. ¿Arranca, suena bien y va a su velocidad? Guarda en el juego, sal y vuelve a entrar: ¿sigue la partida?' },
+      { id: 'mcd', texto: 'Mega CD: añade la BIOS de Estados Unidos en Ajustes, BIOS, y Flashback desde la biblioteca de Mega CD. ¿Arranca, suena la música y responden A, B y C?' },
+      { id: 'neogeo-palanca', texto: 'Neo Geo con la palanca de recreativa (Menú, Mando): ¿te resulta más cómoda que la cruceta?' },
+      { id: 'trucos-nuevos', texto: 'Trucos en Nintendo 64, Saturn, Mega CD o Neo Geo: pon uno en un juego tuyo, comprueba que hace efecto, quítalo y comprueba que se deshace.' },
+    ],
+  },
+  {
+    titulo: 'La app y las partidas',
     minutos: 2,
     puntos: [
-      { id: 'horizontal', texto: 'Sin mando y con el iPhone en horizontal, PlayStation y GameCube: el menú, las herramientas y L y R ya no pisan la imagen. ¿Llegas bien a todos los botones?' },
+      { id: 'horizontal', texto: 'Sin mando y con el iPhone en horizontal, en las consolas que uses: el menú, las herramientas y L y R no pisan la imagen. ¿Llegas bien a todos los botones?' },
       { id: 'salir', texto: 'Sal de un juego desde el menú: sale «Guardando…» y vuelves a la biblioteca.' },
       { id: 'volver-abrir', texto: 'Vuelve a abrir ese juego: sigue donde lo dejaste.' },
       { id: 'copia-partidas', texto: 'Ajustes, Guardar y recuperar partidas, con «Incluir los estados guardados»: guarda la copia en Archivos y después recupérala. ¿Termina sin cerrarse la app y dice cuántas partidas y estados?' },
-      { id: 'ds-vertical-3', texto: 'Nintendo DS en vertical: la fila de guardar, Select, Start y menú se ve entera y responde (si iOS deja un hueco abajo, es suyo).' },
-      { id: 'kishi-traseros', texto: 'Botones traseros del Kishi: asígnalos a L3 y R3 con los pasos de Ajustes, Mando. En un juego de Super Nintendo o GBA, ¿el izquierdo acelera mientras lo mantienes y el derecho abre el menú? En Menú, Mando, «Qué hace cada botón», pulsa uno en el mando y cámbialo.' },
-      { id: 'mando-tapa', texto: 'Mando que tapa la pantalla (GameSir Pocket Taco), cuando lo tengas: en Ajustes, Mando, actívalo y ajusta la zona tapada con el mando puesto. En vertical, la imagen ocupa a todo lo ancho lo que deja libre el mando, sin tapar la isla, y el botón de la esquina abre el menú.' },
+      { id: 'liberar', texto: 'Ajustes, Almacenamiento: apunta lo que dice «Espacio usado», pulsa «Liberar espacio» y mira cuánto baja. Tus juegos y partidas siguen ahí.' },
+      { id: 'letra', texto: 'En los Ajustes del iPhone, Pantalla y brillo, Tamaño del texto, súbelo: los textos de la app crecen y nada se corta.' },
+      { id: 'tele', texto: 'Jugar en la tele, si tienes AirPlay a mano: mide el retraso con la prueba y apunta en las notas con cuántos milisegundos juegas a gusto.' },
     ],
   },
 ]
