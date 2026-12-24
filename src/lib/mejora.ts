@@ -3,6 +3,7 @@
  * en PlayStation 2 y GameCube. Los filtros van dentro del núcleo, en su tarjeta gráfica (`nucleos/mejora/mejora.js`);
  * aquí, lo que se elige y cómo se le dice al núcleo, que lo cambia con el juego en marcha.
  */
+import { clavePsx } from './resolucion'
 import type { Sistema } from './sistemas'
 
 /** «no», la imagen tal cual; «bordes», suavizada; «nitida», además escalada a la pantalla y afilada */
@@ -11,6 +12,21 @@ export type MejoraImagen = 'no' | 'bordes' | 'nitida'
 /** Consolas cuyo núcleo lleva los filtros */
 const CON_MEJORA: readonly Sistema[] = ['ps2', 'gc']
 export const conMejora = (s: Sistema | undefined): boolean => s !== undefined && CON_MEJORA.includes(s)
+
+/**
+ * Cómo se amplía la imagen a la pantalla (v0.127.0, decisión del usuario: que no haya que pensar en ello). «Píxeles
+ * nítidos» repite cada punto del juego: va bien con lo dibujado punto a punto y en 3D marca los dientes de sierra.
+ * - Consolas de 3D: siempre suavizada, sin la opción.
+ * - Nintendo DS, PlayStation y Saturn, que tienen de todo: la opción, mientras sus puntos sean los de la consola.
+ * - Las demás, de 2D: la opción, como siempre.
+ */
+const EN_3D: readonly Sistema[] = ['n64', 'gc', 'ps2', 'psp', 'dc', 'n3ds', 'vita']
+export function siempreSuave(s: Sistema | undefined, c: { dibujoPsx?: string; escalaPsx?: string; resolucionPsx?: string }): boolean {
+  if (s === undefined) return false
+  // PlayStation a más resolución: sus puntos ya no son los de la consola
+  if (s === 'psx') return !['x1', 'grafica-x1'].includes(clavePsx(c))
+  return EN_3D.includes(s)
+}
 
 export const OPCION_MEJORA = 'mejora-imagen'
 

@@ -3,7 +3,7 @@
  * los cambios son solo para ese juego y solo salen las opciones de su consola; en Ajustes, son los
  * de por defecto para los juegos que no tienen los suyos.
  */
-import { ESCALAS_PSX, escalaPsx, etiquetaFactor, factor3ds, FACTORES_3DS, FACTORES_DC, FACTORES_GC, FACTORES_N64, FACTORES_PSP, FACTORES_PSX, factorDc, factorGc, factorN64, factorPsp, factorPsx, medida3ds, medidaDc, medidaGc, medidaN64, medidaEscalaPsx, medidaPsp, medidaPsx, type EscalaPsx, type FactorN64, type Resolucion3ds, type ResolucionDc, type ResolucionGc, type ResolucionPsp, type ResolucionPsx } from '../lib/resolucion'
+import { ESCALAS_PSX, escalaPsx, etiquetaFactor, factor3ds, FACTORES_3DS, FACTORES_DC, FACTORES_GC, FACTORES_N64, FACTORES_PS2, FACTORES_PSP, FACTORES_PSX, factorDc, factorGc, factorN64, factorPs2, factorPsp, factorPsx, medida3ds, medidaDc, medidaGc, medidaN64, medidaEscalaPsx, medidaPs2, medidaPsp, medidaPsx, type EscalaPsx, type FactorN64, type Resolucion3ds, type ResolucionDc, type ResolucionGc, type ResolucionPs2, type ResolucionPsp, type ResolucionPsx } from '../lib/resolucion'
 import { cambiarAjustes, useAjustes } from '../lib/ajustes'
 import { CLAVES_PANTALLA, cambiarMandoJuego, controlesDe, tieneControlesPropios, usarControlesGenerales, type ControlesMando } from '../lib/mandoJuego'
 import type { PackGuardado } from '../lib/almacen'
@@ -12,7 +12,7 @@ import { esLibro, type Pantallas3ds, type PantallasDS } from '../emulador/pantal
 import { Check } from 'lucide-react'
 import { Interruptor, Segmentado } from './Interfaz'
 import { conDibujoAparteGc, dibujoAparteGc } from '../lib/discoGc'
-import { conMejora } from '../lib/mejora'
+import { conMejora, siempreSuave } from '../lib/mejora'
 
 /** Disposiciones de DS, con una línea que explica cada una. */
 const OPCIONES_DS: ['apiladas' | 'lado' | 'libro' | 'grande' | 'una', string, string][] = [
@@ -100,13 +100,19 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
             </div>
           </>
         )}
-        {/* Con la imagen mejorada no pinta nada: son dos formas de ampliarla (v0.126.0) */}
-        {!(conMejora(s) && a.mejoraImagen !== 'no') && (
+        {/* Solo donde sirve de algo: las consolas de 2D (v0.127.0) */}
+        {!siempreSuave(s, a) && (
           <>
             <div className="separador" />
-            <div className="fila justify-between">
-              <span>Píxeles nítidos</span>
-              <Interruptor etiqueta="Píxeles nítidos" activo={a.nitido} alCambiar={(v) => cambiar({ nitido: v })} />
+            <div className="fila flex-col items-stretch gap-1 py-3">
+              <div className="flex items-center justify-between">
+                <span>Píxeles nítidos</span>
+                <Interruptor etiqueta="Píxeles nítidos" activo={a.nitido} alCambiar={(v) => cambiar({ nitido: v })} />
+              </div>
+              <span className="texto-13 text-zinc-500">
+                {a.nitido ? 'Los puntos del juego, uno a uno y con los bordes duros.' : 'Los puntos se mezclan: más suave y algo borroso.'}
+                {!s && ' Solo en las consolas de 2D; en las de 3D la imagen va siempre suavizada.'}
+              </span>
             </div>
           </>
         )}
@@ -397,6 +403,17 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
           <>
             <div className="separador" />
             <div className="fila flex-col items-stretch gap-2 py-3">
+              <span>Resolución de PlayStation 2</span>
+              <Segmentado
+                etiqueta="Resolución de PlayStation 2"
+                valor={factorPs2(a.resolucionPs2)}
+                opciones={FACTORES_PS2.map((f) => [f, etiquetaFactor(f)] as [ResolucionPs2, string])}
+                alCambiar={(v) => cambiar({ resolucionPs2: v })}
+              />
+              <span className="texto-13 text-zinc-500">{medidaPs2(a.resolucionPs2)}</span>
+            </div>
+            <div className="separador" />
+            <div className="fila flex-col items-stretch gap-2 py-3">
               <span>{juego ? 'Imágenes por segundo' : 'PS2: imágenes por segundo'}</span>
               <Segmentado
                 etiqueta="Imágenes por segundo de PlayStation 2"
@@ -609,6 +626,7 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
         {verPsx && a.dibujoPsx !== 'grafica' && ' Resolución de PlayStation: la consola solo sabe dibujar al doble las escenas en 3D (el 2D, los menús y los vídeos no cambian). x2 se ve más fina, pero en el iPhone pierde imágenes: llevar a la pantalla una imagen tan grande cuesta. De x1,25 a x1,75, la consola dibuja a x2 y la imagen se reduce antes, más ligera que x2 y más fina que x1. Si el juego da tirones, baja un escalón. Dentro de un juego, se aplica al cerrar el menú: el juego se vuelve a abrir solo y sigue en el mismo punto.'}
         {verGc && ' Resolución de GameCube: x1 es la de la consola (640 x 480). x2 y x3 se ven más finas, pero la tarjeta gráfica trabaja de cuatro a nueve veces más; si el juego da tirones, vuelve a x1. Dentro de un juego, se aplica al cerrar el menú: el juego se vuelve a abrir solo y sigue en el mismo punto. Con «Ahorrar batería», en los juegos que van a 60 imágenes por segundo (F-Zero GX) la app no dibuja una de cada dos: el juego va a su velocidad y el iPhone se calienta menos, con un movimiento menos suave.'}
         {verPs2 &&
+          ' Resolución de PlayStation 2: x1 es la de la consola. Más alta, los bordes y las figuras en 3D se ven más finos, pero la tarjeta gráfica trabaja más: a x2 pinta cuatro veces más puntos. Si un juego va lento, calienta o le salen rayas finas, bájala; con «Mejorar imagen» en «Con FSR», x1 o x1,25 ya se ven bien.' +
           ' PlayStation 2 (en pruebas): «Redondear como la consola» hace las cuentas con decimales como la PS2; sin él, algunos juegos atraviesan paredes o suelos. «Redondear también la geometría» lo aplica a las figuras en 3D: prueba para sombras y polígonos que salen estirados, y puede frenar algo. «Dos hilos» hace el dibujo a la vez que el resto de la consola, en otro hilo del iPhone: los juegos más cargados van más fluidos; quítalo si un juego va peor o falla. «Traducir el código del juego» y «Traducir la geometría»: los dos programas de cada juego, el general y el de las figuras en 3D, los traduce la app en lugar del emulador, y van varias veces más rápido; si un juego falla o se ve mal, quita primero uno y después el otro. «Saltar dibujos repetidos» junta muchos dibujos en cada envío a la tarjeta gráfica y no repite lo que ya tiene puesto: va más fluido y calienta menos; quítalo si algo se ve mal. «Copiar lo dibujado» pasa a la memoria de la consola lo que el juego dibuja para usarlo después como imagen (sombras, reflejos, efectos): sin él, salen negros o con rayas; si un juego va lento con él, se apaga solo. Con «Ahorrar batería», los juegos que dibujan tan rápido como pueden (Los Simpson: Hit & Run) hacen la mitad de imágenes, a su velocidad y con menos calor. Dentro de un juego, se aplica al cerrar el menú: el juego se vuelve a abrir solo y sigue en el mismo punto.'}
         {verDS && ' Pantallas de DS: «Libro» es para los juegos que se juegan con la consola de lado (Hotel Dusk, Last Window, Brain Training): gira el iPhone y elige el lado de la táctil como en el juego. En «Grande y pequeña», arrastra la miniatura para moverla y tócala para cambiar cuál va grande. «Lado a lado» se ve mejor con el iPhone en horizontal.'}
         {' Filtro «Consola»: la rejilla de la pantalla LCD en las portátiles y las líneas de la tele en las de sobremesa.'}

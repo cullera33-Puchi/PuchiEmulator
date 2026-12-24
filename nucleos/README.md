@@ -515,6 +515,14 @@ En las lecturas que quedan: sin `glGetError` (cuatro marcas en los datos dicen s
 apuntar lo que cubre un triángulo, con el final exacto de las texturas que caben en una página (`PuchiTamTextura`) y, en las
 descargas de la profundidad, solo las filas pedidas.
 
+Resolución (v0.127.0, `ps2_ajuste(52, cuartos)`, de 4 a 8, antes de abrir el juego): Play! multiplicaba todo por un entero (`m_fbScale`). Ahora es `PuchiEscala`, en cuartos:
+
+- `x * escala` da el borde de esa posición: el primer punto cuyo centro queda en ella o después (`ceil(x * s - 0.5)`), que es lo que pinta la tarjeta gráfica con un dibujo que empieza ahí. El tamaño de una zona es la diferencia de sus bordes (`PuchiRecortar`), nunca `ancho * escala`.
+- `Centro(x)` es el punto que cae en el centro del de la consola: el que vuelve a la memoria al leer lo dibujado y la profundidad. Lo que sube la consola y vuelve sin dibujar encima sale igual.
+- Las páginas de la GS (64 x 32, 64 x 64) y las medidas de las imágenes salen exactas a cualquier escala. Los trozos de lo dibujado como textura (`PuchiVentana`), también si miden 4 puntos o más; los demás van por la memoria.
+- Los puntos (`Prim_Point`) miden lo que un punto de la consola con `gl_PointSize`. Las líneas siguen siendo de un punto de la pantalla: WebGL no las hace más gruesas.
+- A x1, el resultado es idéntico al de antes. A más, se compara con `scripts/reproducir_fotograma.mjs --escala N`: la memoria de la consola tiene que salir casi igual.
+
 Filas de las imágenes (v0.121.0): Play! crea cada framebuffer y cada búfer de profundidad con 1.024 filas. La tarjeta gráfica
 del iPhone los guarda y los vuelve a leer enteros en cada pasada de dibujo, así que ahora tienen 128, 256, 512 o 1.024
 (`PuchiFilas`), según el recorte del juego, lo que enseña y lo que lee, la imagen y su profundidad las mismas. `m_height`

@@ -1,7 +1,19 @@
 import { describe, expect, it } from 'vitest'
-import { conMejora, leerMejora, valorMejora } from './mejora'
+import { conMejora, leerMejora, siempreSuave, valorMejora } from './mejora'
 
 describe('mejorar imagen', () => {
+  it('las consolas de 3D, siempre suavizadas; las de 2D, como se elija (v0.127.0)', () => {
+    for (const c of ['n64', 'gc', 'ps2', 'psp', 'dc', 'n3ds', 'vita'] as const) expect(siempreSuave(c, {})).toBe(true)
+    for (const c of ['gb', 'gbc', 'gba', 'nes', 'snes', 'md', 'mcd', 'sms', 'gg', 'neogeo', 'nds', 'saturn'] as const) expect(siempreSuave(c, {})).toBe(false)
+    expect(siempreSuave(undefined, {})).toBe(false)
+  })
+  it('PlayStation, suavizada solo a más resolución que la consola', () => {
+    expect(siempreSuave('psx', {})).toBe(false)
+    expect(siempreSuave('psx', { dibujoPsx: 'procesador', resolucionPsx: '1', escalaPsx: '3' })).toBe(false)
+    expect(siempreSuave('psx', { dibujoPsx: 'procesador', resolucionPsx: '1.5' })).toBe(true)
+    expect(siempreSuave('psx', { dibujoPsx: 'grafica', escalaPsx: '1' })).toBe(false)
+    expect(siempreSuave('psx', { dibujoPsx: 'grafica', escalaPsx: '3' })).toBe(true)
+  })
   it('solo en las consolas cuyo núcleo lleva los filtros', () => {
     expect(conMejora('ps2')).toBe(true)
     expect(conMejora('gc')).toBe(true)

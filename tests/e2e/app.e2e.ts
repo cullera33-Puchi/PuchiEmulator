@@ -6385,7 +6385,7 @@ test('PlayStation 2 en la app: código reescrito, redondeo como la consola, dibu
   // Código que el juego reescribe (v0.58.3): se vuelve a traducir y el centro sale verde
   await abrir('prueba-ps2-codigo')
   await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
-  expect(await abierto()).toContain('"play-redondeo":"si","play-redondeo-vu":"no","play-filtro-gl":"si","play-dibujado":"si","play-lotes":"si","play-traductor":"si","play-traductor-vu":"si","play-imagenes":"auto","play-esperas-iop":"si","play-en-linea":"si","play-esperas-ee":"si"}')
+  expect(await abierto()).toContain('"play-redondeo":"si","play-redondeo-vu":"no","play-filtro-gl":"si","play-dibujado":"si","play-lotes":"si","play-traductor":"si","play-traductor-vu":"si","play-resolucion":"1","play-imagenes":"auto","play-esperas-iop":"si","play-en-linea":"si","play-esperas-ee":"si"}')
   // Las esperas del IOP y del EE, activadas; los dos ajustes en pruebas que cerraban la app, quitados (v0.73.0)
   await page.getByRole('button', { name: 'Menú' }).click()
   await page.getByRole('button', { name: /^Pantalla/ }).click()
@@ -7315,6 +7315,78 @@ test('GameCube y PlayStation 2: contador de FPS con su interruptor en Pantalla; 
   await expect(page.getByRole('switch', { name: 'Contador de FPS' })).toHaveCount(0)
 })
 
+test('PlayStation 2: a más resolución, la imagen es la misma con más puntos, y se cambia sin perder el punto del juego (v0.127.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(150_000)
+  await page.goto('/')
+  await selector(page).setInputFiles(rom('prueba-ps2-pantalla.iso'))
+  await entrar(page, 'PlayStation 2')
+  await page.getByRole('button', { name: /^prueba-ps2-pantalla, PlayStation 2/ }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  const pantalla = page.getByTestId('pantalla')
+  const medida = () => pantalla.evaluate((c: HTMLCanvasElement) => `${c.width}x${c.height}`)
+  const abierto = () => page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Juego abierto').pop()?.x ?? '')
+  const muestra = () =>
+    pantalla.evaluate((c: HTMLCanvasElement) => {
+      const t = document.createElement('canvas')
+      t.width = 32
+      t.height = 24
+      const g = t.getContext('2d')!
+      g.imageSmoothingQuality = 'high'
+      g.drawImage(c, 0, 0, 32, 24)
+      return [...g.getImageData(0, 0, 32, 24).data]
+    })
+  const diferencia = (a: number[], b: number[]) => a.reduce((n, v, i) => n + Math.abs(v - b[i]), 0) / a.length
+  await expect.poll(medida, { timeout: 20_000 }).toBe('640x448')
+  await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
+  expect(await abierto()).toContain('"resolucion":"x1"')
+  // En las consolas de 3D, la imagen va siempre suavizada
+  await expect(page.locator('.juego')).toHaveClass(/suave/)
+  await page.waitForTimeout(1000)
+  const antes = await muestra()
+  // Se elige en el menú del juego y se aplica al cerrarlo: el juego se vuelve a abrir en el mismo punto
+  for (const [factor, puntos] of [
+    ['x1,5', '960x672'],
+    ['x2', '1280x896'],
+  ]) {
+    await page.getByRole('button', { name: 'Menú' }).click()
+    await page.getByRole('button', { name: /^Pantalla/ }).click()
+    await page.getByRole('radiogroup', { name: 'Resolución de PlayStation 2' }).getByRole('radio', { name: factor, exact: true }).click()
+    await page.getByRole('button', { name: 'Volver al menú' }).click()
+    await page.getByRole('button', { name: 'Seguir jugando' }).click()
+    await expect.poll(medida, { timeout: 60_000 }).toBe(puntos)
+    await expect.poll(abierto, { timeout: 20_000 }).toContain(`"resolucion":"${factor}"`)
+    await expect.poll(async () => diferencia(await muestra(), antes), { timeout: 20_000 }).toBeLessThan(3)
+  }
+  const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
+  expect(registro).not.toContain('El emulador ha fallado')
+})
+
+// Lo que la app lleva de la tarjeta gráfica a la memoria de la consola y al revés, con puntos que no caen justos
+for (const factor of ['1.25', '1.75'])
+  test(`PlayStation 2 a x${factor.replace('.', ',')}: lo dibujado que se lee como textura, la profundidad y los recortes salen en su sitio (v0.127.0)`, async ({ page, browserName }) => {
+    test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+    test.setTimeout(180_000)
+    await page.addInitScript((f) => localStorage.setItem('puchiemulator-ajustes', JSON.stringify({ bienvenidaVista: true, ultimaCopia: Date.now(), resolucionPs2: f })), factor)
+    await page.goto('/')
+    const discos = ['dibujado', 'recorte', 'mismo-sitio', 'ventana', 'profundidad-leida', 'alfa-destino', 'alfa-indice', 'repaso', 'filas'].map((d) => `prueba-ps2-${d}`)
+    await selector(page).setInputFiles(discos.map((d) => rom(`${d}.iso`)))
+    await entrar(page, 'PlayStation 2')
+    for (const d of discos) {
+      await expect(page.getByRole('heading', { name: 'PlayStation 2' })).toBeVisible()
+      await page.getByRole('button', { name: new RegExp(`^${d}, PlayStation 2`) }).click()
+      await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+      await expect.poll(() => page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => `${c.width}x${c.height}`), { timeout: 20_000 }).toBe(`${640 * Number(factor)}x${448 * Number(factor)}`)
+      await expect.poll(() => tono(page), { timeout: 20_000, message: d }).toBe('verde')
+      await page.waitForTimeout(400)
+      expect(await tono(page), d).toBe('verde')
+      await page.getByRole('button', { name: 'Menú' }).click()
+      await page.getByRole('button', { name: 'Salir a la biblioteca' }).click()
+    }
+    const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
+    expect(registro).not.toContain('El emulador ha fallado')
+  })
+
 for (const [consola, disco, base, exacta] of [
   ['PlayStation 2', 'prueba-ps2-pantalla.iso', '640x448', '640x448'],
   ['GameCube', 'prueba-gc.iso', '640x480', '640x4'],
@@ -7345,8 +7417,8 @@ for (const [consola, disco, base, exacta] of [
       await page.getByRole('button', { name: 'Menú' }).click()
       await page.getByRole('button', { name: /^Pantalla/ }).click()
       await page.getByRole('radiogroup', { name: 'Mejorar imagen' }).getByRole('radio', { name: opcion }).click()
-      // «Píxeles nítidos» es otra forma de ampliar la imagen: con la mejora no sale
-      await expect(page.getByRole('switch', { name: 'Píxeles nítidos' })).toHaveCount(opcion === 'No' ? 1 : 0)
+      // «Píxeles nítidos», solo en las consolas de 2D (v0.127.0)
+      await expect(page.getByRole('switch', { name: 'Píxeles nítidos' })).toHaveCount(0)
       await page.getByRole('button', { name: 'Volver al menú' }).click()
       await page.getByRole('button', { name: 'Seguir jugando' }).click()
     }

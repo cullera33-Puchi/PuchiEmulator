@@ -11,6 +11,7 @@
 //      [--sin-ventanas]: los trozos de lo dibujado usados como textura, por la memoria, como antes de la v0.119.0 (tiene que salir igual)
 //      [--alto-entero]: las imágenes, siempre de 1024 filas, como antes de la v0.121.0 (tiene que salir igual)
 //      [--sin-repaso]: los reflejos con prueba de alfa de destino, con una copia de la imagen, como antes de la v0.121.0 (tiene que salir igual)
+//      [--escala N]: a más resolución, en cuartos (5, x1,25; 8, x2; v0.127.0). La memoria de la consola tiene que salir casi igual
 //      [--sin-recorte]: con los límites de recorte de textura truncados, como Play! antes de la v0.63.0
 //      [--textura tbp,tbw,cbp,ancho,alto]: además, una textura de 8 bits con su paleta (tbp y cbp en bloques de
 //      256 bytes, como en TEX0; en hexadecimal con 0x), con la paleta y en gris (el índice)
@@ -36,6 +37,7 @@ const porContenido = !resto.includes('--sin-texturas')
 const ventanas = !resto.includes('--sin-ventanas')
 const filasJustas = !resto.includes('--alto-entero')
 const repaso = !resto.includes('--sin-repaso')
+const escala = resto.includes('--escala') ? Number(resto[resto.indexOf('--escala') + 1]) : 4
 const texturas = resto.flatMap((a, i) => (a === '--textura' ? [resto[i + 1].split(',').map(Number)] : []))
 mkdirSync(salida, { recursive: true })
 
@@ -69,7 +71,7 @@ pagina.on('console', (m) => console.log('[página]', m.text()))
 await pagina.goto(`http://localhost:${puerto}/`)
 const volcado = readFileSync(ruta).toString('base64')
 const r = await pagina.evaluate(
-  async ({ volcado, hasta, copiar, recorteExacto, lotes, atajos, porContenido, ventanas, filasJustas, repaso, texturas }) => {
+  async ({ volcado, hasta, copiar, recorteExacto, lotes, atajos, porContenido, ventanas, filasJustas, repaso, escala, texturas }) => {
     const { default: crear } = await import('/nucleos/play.js')
     const m = await crear({ locateFile: (f) => `/nucleos/${f.replace('play2.wasm', 'play.wasm')}`, print: () => {}, printErr: () => {} })
     m.specialHTMLTargets['!lienzo'] = new OffscreenCanvas(640, 480)
@@ -82,6 +84,7 @@ const r = await pagina.evaluate(
     m._ps2_ajuste(45, ventanas ? 1 : 0)
     m._ps2_ajuste(46, filasJustas ? 1 : 0)
     m._ps2_ajuste(47, repaso ? 1 : 0)
+    m._ps2_ajuste(52, escala)
     m.FS.writeFile('/volcado.zip', Uint8Array.from(atob(volcado), (c) => c.charCodeAt(0)))
     const t0 = performance.now()
     const e = m.ccall('ps2_reproducir', 'number', ['string', 'number', 'string'], ['/volcado.zip', hasta, '/ordenes.txt'])
@@ -139,7 +142,7 @@ const r = await pagina.evaluate(
     }
     return { ordenes, traza, imagenes, ms, dibujos: ordenes.split('\n').filter((l) => l.startsWith('K')).length }
   },
-  { volcado, hasta, copiar, recorteExacto, lotes, atajos, porContenido, ventanas, filasJustas, repaso, texturas },
+  { volcado, hasta, copiar, recorteExacto, lotes, atajos, porContenido, ventanas, filasJustas, repaso, escala, texturas },
 )
 writeFileSync(join(salida, 'ordenes.txt'), r.ordenes)
 writeFileSync(join(salida, 'traza.txt'), r.traza)

@@ -604,6 +604,9 @@ export class NucleoPlay implements NucleoMotor {
     // Las imágenes, con las filas que usa el juego, y los reflejos con prueba de alfa de destino, sin copiar la imagen (v0.121.0)
     m._ps2_ajuste(46, opciones['play-filtro-gl'] === 'no' ? 0 : 1)
     m._ps2_ajuste(47, opciones['play-filtro-gl'] === 'no' ? 0 : 1)
+    // La resolución con la que dibuja la GS, en cuartos (v0.127.0)
+    const escala = Math.min(2, Math.max(1, Number(opciones['play-resolucion'] ?? 1) || 1))
+    m._ps2_ajuste(52, Math.round(escala * 4))
     m._ps2_ajuste(2, opciones['play-redondeo'] === 'no' ? 0 : 1)
     m._ps2_ajuste(3, opciones['play-redondeo-vu'] === 'si' ? 1 : 0)
     const dibujado = opciones['play-dibujado'] !== 'no'

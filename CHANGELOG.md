@@ -1,5 +1,17 @@
 # Cambios
 
+## 0.127.0 (24/12/2026)
+
+Resolución de PlayStation 2, a petición del usuario: x1, x1,25, x1,5, x1,75 y x2, por juego.
+
+- En Pantalla, «Resolución de PlayStation 2». Dentro de un juego se aplica al cerrar el menú: se vuelve a abrir en el mismo punto. Por defecto, x1, que sale igual que antes.
+- «Píxeles nítidos», a petición del usuario, solo donde sirve: las consolas de 2D, activada como siempre y con su explicación debajo. En Nintendo 64, GameCube, PlayStation 2, PSP, Dreamcast, 3DS y PS Vita se quita y la imagen va siempre suavizada: repetir los puntos marcaba los dientes de sierra. Nintendo DS, PlayStation y Saturn, que tienen juegos de los dos tipos, la conservan; PlayStation, solo a la resolución de la consola.
+- Play! solo sabía multiplicar por un número entero. La escala va ahora en cuartos y todo lo que pasa entre la tarjeta gráfica y la memoria de la consola la tiene en cuenta: recortes, profundidad, lo dibujado que se lee como textura y las descargas. Dos zonas seguidas de la consola siguen seguidas a cualquier escala, y al volver a la memoria vale el punto del centro.
+- Los trozos de lo dibujado que se usan como textura (Beyond Good & Evil, Prince of Persia) se copian dentro de la tarjeta gráfica también a más resolución.
+- Los puntos sueltos ocupan su cuadrado de la consola.
+- «Juego abierto» lleva `resolucion`.
+- Publicación: las pruebas de navegador, en ocho máquinas en lugar de cuatro.
+
 ## 0.126.0 (24/12/2026)
 
 «Mejorar imagen» en PlayStation 2 y GameCube, a petición del usuario: suavizado de bordes y escalado FSR 1 de AMD, por juego.

@@ -131,6 +131,25 @@ export function factorGc(v: ResolucionGc | string | undefined): ResolucionGc {
 }
 
 /**
+ * PlayStation 2 (v0.127.0, petición del usuario): la GS de Play! dibuja a la resolución elegida, de x1 (la de la
+ * consola, unos 640 x 448) a x2. Mejoran los bordes y las figuras en 3D; las texturas y los vídeos son los mismos.
+ * Por defecto x1: a x2, la tarjeta gráfica pinta cuatro veces más puntos
+ */
+export const FACTORES_PS2 = ['1', '1.25', '1.5', '1.75', '2'] as const
+export type ResolucionPs2 = (typeof FACTORES_PS2)[number]
+
+/** El factor de PlayStation 2 de lo guardado (lo que no se reconoce, x1, el de por defecto) */
+export function factorPs2(v: ResolucionPs2 | string | undefined): ResolucionPs2 {
+  return (FACTORES_PS2 as readonly string[]).includes(v ?? '') ? (v as ResolucionPs2) : '1'
+}
+
+/** La medida de la imagen de PlayStation 2, para Ajustes (los juegos europeos, 512 líneas) */
+export function medidaPs2(v: ResolucionPs2 | string | undefined): string {
+  const f = Number(factorPs2(v))
+  return f === 1 ? '640 x 448, la de la consola' : `${640 * f} x ${448 * f}`
+}
+
+/**
  * Opciones del adaptador de Dolphin (`NucleoDolphin.cargar`): la resolución, el código traducido, los dos hilos,
  * los sombreadores sin parar el juego (v0.81.17), menos imágenes si el juego no llega (v0.123.0) y cómo lee el juego la palanca (`calibradoGc`, v0.95.3). Los hilos
  * y la palanca dependen del juego, por su código (`hilosGc`)

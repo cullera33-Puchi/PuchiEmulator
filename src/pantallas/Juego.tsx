@@ -9,7 +9,7 @@ import { BorrarEstados, elegibles } from '../componentes/BorrarEstados'
 import { CapturaEstado } from '../componentes/CapturaEstado'
 import { Mando } from '../componentes/Mando'
 import { Hoja, Interruptor, Segmentado, useInterfaz } from '../componentes/Interfaz'
-import { clavePsx, etiquetaFactor, factor3ds, factorDc, factorGc, factorPsp, medidaN64, opciones3ds, opcionesDibujoN64, opcionesDc, opcionesGc, opcionesPsp, opcionesPsx, reduccionPsx } from '../lib/resolucion'
+import { clavePsx, etiquetaFactor, factor3ds, factorDc, factorGc, factorPs2, factorPsp, medidaN64, opciones3ds, opcionesDibujoN64, opcionesDc, opcionesGc, opcionesPsp, opcionesPsx, reduccionPsx } from '../lib/resolucion'
 import { escalaMaxima } from '../lib/texturasPsp'
 import { bit, TECLAS } from '../emulador/botones'
 import { cargaAutoFallida, MANDO_DUALSHOCK, MANDO_SEIS, olvidarCargaAuto, Sesion, type EventoMando, type TiempoSesion } from '../emulador/sesion'
@@ -20,7 +20,7 @@ import { aplicarTema, cambiarAjustes, COLOR_NOCHE, leerAjustes, useAjustes } fro
 import { NOMBRE_BIOS_DC, NOMBRE_BIOS_SATURN, nombreBiosPsx } from '../lib/bios'
 import { ficherosMcd, MCD_NO_CARGA } from '../lib/megacd'
 import { filtroPintado } from '../lib/filtro'
-import { conMejora, OPCION_MEJORA, valorMejora } from '../lib/mejora'
+import { conMejora, OPCION_MEJORA, siempreSuave, valorMejora } from '../lib/mejora'
 import { hayEstado, modificarJuego, leerBiosDc, leerBiosPsx, leerBiosSaturn, leerJuego, leerRomGuardada, leerTrucos, RANURAS_USUARIO, renombrarEstado, resumenEstados, type Ranura, type ResumenEstado } from '../lib/almacen'
 import { cuando, plural, tamano } from '../lib/formato'
 import { capturaDibujo } from '../lib/capturaPsx'
@@ -574,7 +574,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
           ...(juego.sistema === 'n3ds' ? { resolucion: etiquetaFactor(factor3ds(c.resolucion3ds)), pantallas: c.pantallas3ds, id: juego.serie ?? 'ninguno', formato: juego.disco?.principal.split('.').pop(), ...(juego.new3ds ? { new3ds: true } : {}) } : {}),
           // Ajustes de emulación de PlayStation 2 (v0.59.4)
           // y los hilos con que ha abierto de verdad (v0.60.0): uno si la app no está aislada
-          ...(juego.sistema === 'ps2' ? { ps2: opcionesPs2(c), hilos: creada.hilosNucleo, aislada: globalThis.crossOriginIsolated === true } : {}),
+          ...(juego.sistema === 'ps2' ? { resolucion: etiquetaFactor(factorPs2(c.resolucionPs2)), ps2: opcionesPs2(c), hilos: creada.hilosNucleo, aislada: globalThis.crossOriginIsolated === true } : {}),
           // PlayStation 2 y GameCube (v0.126.0)
           ...(conMejora(juego.sistema) ? { mejora: c.mejoraImagen } : {}),
           // Filtro de imagen elegido (v0.54.2): las líneas y la rejilla cambian cómo se ve la imagen
@@ -1331,7 +1331,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
   return (
     <div className={`giro ${girada ? `girada ${ajustes.girarPantalla}` : ''}`} data-giro={girada ? (ajustes.girarPantalla === 'derecha' ? 90 : -90) : 0}>
     <div
-      className={`juego ${controles.nitido && mejora === 'no' ? '' : 'suave'} ${unaMano ? 'una-mano' : ''} ${controles.pantallaGrande ? 'grande' : ''} ${mando.jrpg ? 'jrpg' : ''} ${conMando ? 'con-mando' : ''} ${tapado ? 'tapado' : ''} ${soloImagen ? 'solo-imagen' : ''}`}
+      className={`juego ${controles.nitido && !siempreSuave(sistema, controles) ? '' : 'suave'} ${unaMano ? 'una-mano' : ''} ${controles.pantallaGrande ? 'grande' : ''} ${mando.jrpg ? 'jrpg' : ''} ${conMando ? 'con-mando' : ''} ${tapado ? 'tapado' : ''} ${soloImagen ? 'solo-imagen' : ''}`}
       onPointerDownCapture={(e) => {
         // En la DS y la 3DS, la imagen es la pantalla táctil y se toca para jugar (v0.51.8): solo fuera de ella. Se
         // mira el sitio y no lo tocado (v0.91.0), porque la capa de los botones está encima de la imagen

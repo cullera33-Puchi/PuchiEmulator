@@ -188,6 +188,7 @@ extern bool g_puchiFilasJustas;
 extern bool g_puchiRepaso;
 // «Mejorar imagen» (v0.126.0, GSH_OpenGL::FlipImpl)
 extern int g_puchiMejora, g_puchiSalida[2], g_puchiNitidez;
+extern uint32 g_puchiEscala;
 extern uint32 g_puchiMedidaImagen[2];
 // Imágenes que no se ven (v0.110.0, parche en Ee_SubSystem.cpp)
 extern std::atomic<uint32> g_puchiPaso;
@@ -253,6 +254,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 	if(clave == 47) g_puchiRepaso = valor != 0;
 	// «Mejorar imagen» (v0.126.0): 0 nada, 1 bordes suaves, 2 además escalada a la medida que tiene en la pantalla
 	// (49 y 50, en puntos), y la nitidez en porcentaje. Se cambian en marcha
+	if(clave == 52) g_puchiEscala = (valor < 4) || (valor > 12) ? 4 : static_cast<uint32>(valor); //v0.127.0: en cuartos (4 a 8), antes de abrir el juego
 	if(clave == 48) g_puchiMejora = (valor < 0) || (valor > 2) ? 0 : valor;
 	if(clave == 49) g_puchiSalida[0] = valor;
 	if(clave == 50) g_puchiSalida[1] = valor;
@@ -1602,8 +1604,9 @@ extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_dibujado(int cual)
 	// Dibujos con prueba de alfa de destino hechos sin copiar la imagen (v0.121.0)
 	case 32: return g_puchiRepasos.load();
 	// Lo que mide la imagen terminada, antes de los filtros (v0.126.0)
-	case 33: return g_puchiMedidaImagen[0];
-	case 34: return g_puchiMedidaImagen[1];
+	//En puntos de la consola, aunque se dibuje a más resolución
+	case 33: return (g_puchiMedidaImagen[0] * 4 + (g_puchiEscala / 2)) / g_puchiEscala;
+	case 34: return (g_puchiMedidaImagen[1] * 4 + (g_puchiEscala / 2)) / g_puchiEscala;
 	case 8: return g_puchiAlfaDestinoCopias.load();
 	case 7: return g_puchiProfundidadesCargadas.load();
 	case 6: return g_puchiDescargas.load();

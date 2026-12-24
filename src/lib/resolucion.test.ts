@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { clavePsx, medidaEscalaPsx, factor3ds, medida3ds, opciones3ds, factorPsp, medidaPsp, opcionesPsp, etiquetaFactor, FACTORES_GC, FACTORES_N64, FACTORES_PSX, factorDc, factorGc, factorN64, factorPsx, medidaDc, medidaGc, medidaN64, medidaPsx, opcionesDibujoN64, opcionesDc, opcionesGc, opcionesPsx, reduccionPsx } from './resolucion'
+import { factorPs2, medidaPs2, FACTORES_PS2, clavePsx, medidaEscalaPsx, factor3ds, medida3ds, opciones3ds, factorPsp, medidaPsp, opcionesPsp, etiquetaFactor, FACTORES_GC, FACTORES_N64, FACTORES_PSX, factorDc, factorGc, factorN64, factorPsx, medidaDc, medidaGc, medidaN64, medidaPsx, opcionesDibujoN64, opcionesDc, opcionesGc, opcionesPsx, reduccionPsx } from './resolucion'
 
 describe('resolución de Nintendo 64', () => {
   it('lee lo guardado de antes y lo que no se reconoce', () => {
@@ -21,6 +21,20 @@ describe('resolución de Nintendo 64', () => {
     expect(opcionesDibujoN64('completo')).toEqual({})
     expect(opcionesDibujoN64(undefined)).toEqual({})
     expect(opcionesDibujoN64('rapido')).toEqual({ 'mupen64plus-EnableFBEmulation': 'False' })
+  })
+})
+
+describe('resolución de PlayStation 2 (v0.127.0)', () => {
+  it('de x1 a x2, y lo que no se reconoce, x1', () => {
+    expect(FACTORES_PS2).toEqual(['1', '1.25', '1.5', '1.75', '2'])
+    expect(factorPs2(undefined)).toBe('1')
+    expect(factorPs2('3')).toBe('1')
+    expect(factorPs2('1.25')).toBe('1.25')
+    expect(medidaPs2('1')).toBe('640 x 448, la de la consola')
+    expect(medidaPs2('1.25')).toBe('800 x 560')
+    expect(medidaPs2('2')).toBe('1280 x 896')
+    // Play! la quiere en cuartos: todas son exactas
+    for (const f of FACTORES_PS2) expect(Number.isInteger(Number(f) * 4)).toBe(true)
   })
 })
 

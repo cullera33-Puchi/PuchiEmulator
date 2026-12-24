@@ -3,7 +3,7 @@
  * está disponible, la app funciona con los valores por defecto.
  */
 import type { RepartosConsola, RespuestaPalanca, SoloImagen, ZonaMuerta } from './mandoFisico'
-import type { DibujoDePsx, DibujoN64, EscalaPsx, Resolucion3ds, ResolucionDc, ResolucionGc, ResolucionN64, ResolucionPsp, ResolucionPsx } from './resolucion'
+import type { DibujoDePsx, DibujoN64, EscalaPsx, Resolucion3ds, ResolucionDc, ResolucionGc, ResolucionPs2, ResolucionN64, ResolucionPsp, ResolucionPsx } from './resolucion'
 import type { TexturasPsp } from './texturasPsp'
 import type { MejoraImagen } from './mejora'
 import { useSyncExternalStore } from 'react'
@@ -81,6 +81,8 @@ export interface Ajustes {
   texturasPsx: boolean
   /** Resolución interna de GameCube: x1 (640 x 480, la de la consola), x2 o x3. Al volver a abrir el juego */
   resolucionGc: ResolucionGc
+  /** PlayStation 2 (v0.127.0): resolución con la que dibuja, de x1 a x2 */
+  resolucionPs2: ResolucionPs2
   /** PlayStation 2 y GameCube (v0.126.0): bordes suaves y escalado con FSR (src/lib/mejora.ts) */
   mejoraImagen: MejoraImagen
   /** Dreamcast (v0.87.0): resolución con la que dibuja, x1, x1,5 o x2 */
@@ -319,6 +321,7 @@ export const POR_DEFECTO: Ajustes = {
   escalaPsx: '2',
   texturasPsx: true,
   resolucionGc: '1',
+  resolucionPs2: '1',
   mejoraImagen: 'no',
   resolucionDc: '1',
   resolucionPsp: '2',

@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.127.0",
+    "fecha": "24/12/2026",
+    "cambios": [
+      "PlayStation 2, «Resolución» en Menú, Pantalla: de x1 a x2, por juego. Los bordes y las figuras en 3D se ven más finos.",
+      "Al cerrar el menú, el juego se vuelve a abrir solo en el mismo punto con la resolución nueva.",
+      "Se puede juntar con «Mejorar imagen»: x1,25 o x1,5 con FSR es un buen punto de partida. Si va lento o calienta, baja un escalón.",
+      "«Píxeles nítidos» sale solo en las consolas de 2D. En las de 3D la imagen va siempre suavizada, con menos dientes de sierra."
+    ]
+  },
+  {
     "version": "0.126.0",
     "fecha": "24/12/2026",
     "cambios": [
