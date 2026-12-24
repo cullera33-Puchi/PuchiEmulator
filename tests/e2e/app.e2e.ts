@@ -7880,6 +7880,85 @@ test('PSP (en pruebas): ISO, imagen, mando con cruceta y palanca, datos guardado
   await expect.poll(async () => parecido(await puntoPsp(page, 5, 100), [0, 0, 192]), { timeout: 30_000 }).toBe(true)
 })
 
+/**
+ * Hace fotogramas del núcleo de PSP publicado, en un hilo aparte y sin la app (v0.120.0). `dibujo`: bit 0, el dibujo de la app
+ * (atributos guardados y dibujos unidos); bit 1, sin pintar las imágenes repetidas. Con 0, todo como lo hace PPSSPP
+ */
+const HILO_PSP = `
+onmessage = async ({ data: { origen, iso, dibujo, botones, desde, n, cada } }) => {
+  try {
+    const ordenes = {}
+    for (const k of Object.getOwnPropertyNames(WebGL2RenderingContext.prototype)) {
+      const { value: o } = Object.getOwnPropertyDescriptor(WebGL2RenderingContext.prototype, k)
+      if (typeof o === 'function') WebGL2RenderingContext.prototype[k] = function (...a) { ordenes.n = (ordenes.n || 0) + 1; return o.apply(this, a) }
+    }
+    const m = await (await import(origen + '/nucleos/ppsspp.js')).default({ print() {}, printErr() {} })
+    const lienzo = new OffscreenCanvas(960, 544)
+    m.specialHTMLTargets['!lienzo'] = lienzo
+    m.FS.mkdirTree('/disco')
+    m.FS.mkdirTree('/sistema/PSP/SYSTEM')
+    m.FS.mount(m.FS.filesystems.WORKERFS, { files: [new File([Uint8Array.from(atob(iso), (c) => c.charCodeAt(0))], 'j.iso')] }, '/disco')
+    const texto = (s, f) => { const p = m.stringToNewUTF8(s), r = f(p); m._free(p); return r }
+    for (const [k, v] of [['ppsspp_internal_resolution', '960x544'], ['ppsspp_cpu_core', 'IR JIT'], ['ppsspp_cropto16x9', 'disabled']]) texto(k, (a) => texto(v, (b) => m._pf_opcion(a, b)))
+    ;(m._puchi_dibujo || m.puchi_dibujo)(dibujo)
+    m._pf_iniciar()
+    if (!texto('/disco/j.iso', (p) => m._pf_cargar_ruta(p))) throw new Error('no carga')
+    m._pf_botones(botones)
+    const g = new OffscreenCanvas(960, 544).getContext('2d', { willReadFrequently: true }), imagenes = []
+    let nuevas = 0, antes = 0
+    for (let i = 0; i < desde + n; i++) {
+      if (i === desde) antes = ordenes.n
+      if (m._pf_fotograma() && m._pf_imagen_gl() === 1) {
+        const b = lienzo.transferToImageBitmap()
+        g.drawImage(b, 0, 0)
+        b.close()
+        if (i >= desde) nuevas++
+      }
+      if (i >= desde && (i - desde) % cada === 0) imagenes.push(g.getImageData(0, 0, 960, 544).data)
+    }
+    postMessage({ imagenes, nuevas, ordenes: (ordenes.n - antes) / n })
+  } catch (e) { postMessage({ error: String(e.stack || e) }) }
+}`
+
+test('PSP: el dibujo con los atributos guardados da la misma imagen con menos órdenes, y las repetidas no se pintan (v0.120.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(120_000)
+  await page.goto('/')
+  const comparar = (disco: string, botones: number, desde: number, n: number, cada: number) =>
+    page.evaluate(
+      async ({ hilo, iso, botones, desde, n, cada }) => {
+        type Vuelta = { imagenes: Uint8ClampedArray[]; nuevas: number; ordenes: number; error?: string }
+        const vuelta = (dibujo: number) =>
+          new Promise<Vuelta>((bien, mal) => {
+            const w = new Worker(URL.createObjectURL(new Blob([hilo], { type: 'text/javascript' })), { type: 'module' })
+            w.onerror = (e) => mal(new Error(e.message))
+            w.onmessage = ({ data }) => { w.terminate(); if (data.error) mal(new Error(data.error)); else bien(data) }
+            w.postMessage({ origen: location.origin, iso, dibujo, botones, desde, n, cada })
+          })
+        const a = await vuelta(0)
+        const b = await vuelta(3)
+        let distintos = 0
+        let colores = new Set<number>()
+        a.imagenes.forEach((x, k) => {
+          const y = b.imagenes[k]
+          for (let i = 0; i < x.length; i += 4) if (x[i] !== y[i] || x[i + 1] !== y[i + 1] || x[i + 2] !== y[i + 2]) distintos++
+          if (k === 0) colores = new Set(Array.from({ length: x.length / 4 }, (_, i) => (x[i * 4] << 16) | (x[i * 4 + 1] << 8) | x[i * 4 + 2]))
+        })
+        return { imagenes: a.imagenes.length, distintos, colores: colores.size, nuevas: [a.nuevas, b.nuevas], ordenes: [a.ordenes, b.ordenes] }
+      },
+      { hilo: HILO_PSP, iso: readFileSync(rom(disco)).toString('base64'), botones, desde, n, cada },
+    )
+  // Una escena como las de los juegos: 160 objetos con cuatro formas de vértice, tres texturas, luces, niebla y mezclas
+  const escena = await comparar('prueba-psp-escena.iso', 0, 20, 24, 6)
+  expect(escena.colores).toBeGreaterThan(1000)
+  expect(escena).toMatchObject({ imagenes: 4, distintos: 0, nuevas: [24, 24] })
+  expect(escena.ordenes[0]).toBeGreaterThan(1500)
+  expect(escena.ordenes[1]).toBeLessThan(escena.ordenes[0] * 0.65)
+  // Con la cruceta arriba, el juego hace una imagen cada dos refrescos: se pintan la mitad y se ve lo mismo
+  const lenta = await comparar('prueba-psp.iso', 1 << 4, 40, 40, 5)
+  expect(lenta).toMatchObject({ imagenes: 8, distintos: 0, nuevas: [40, 20] })
+})
+
 test('PSP: pack de texturas en HD, ajustado, completo o quitado, también de otra versión del juego (v0.90.0)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
   test.setTimeout(150_000)

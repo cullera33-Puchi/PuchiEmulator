@@ -1,5 +1,16 @@
 # Cambios
 
+## 0.120.0 (24/12/2026)
+
+Menos trabajo para la tarjeta gráfica en PSP, octava versión del plan de la noche del usuario.
+
+- Los atributos de los vértices van guardados. PPSSPP decía en cada dibujo dónde empieza cada dato de sus vértices (hasta cinco órdenes) y activaba y desactivaba los que cambian. Ahora los vértices se cuentan desde el principio del búfer (la suma va en los índices, al copiarlos) y la app guarda un conjunto por cada forma de vértice (`PuchiVao` en `GLQueueRunner.cpp`). Los objetos con luz calculada por el procesador, que usan dos búferes, siguen como antes.
+- Los parámetros de los sombreadores que no cambian no se mandan otra vez, y los dibujos seguidos con todo igual se unen en uno.
+- Las imágenes repetidas no se vuelven a pintar. PPSSPP pintaba la pantalla en cada refresco, también en los juegos que hacen 30 imágenes por segundo: la mitad del trabajo de llevar la imagen a la pantalla, para enseñar lo mismo. Ahora solo cuando el juego enseña algo nuevo y, por si acaso, una de cada diez.
+- Con una escena propia en 3D de 160 objetos (`prueba-psp-escena.iso`: cuatro formas de vértice, tres texturas, luces, niebla, mezclas y un marcador), de 1.862 órdenes a WebGL por imagen a 1.024, con la imagen idéntica punto por punto a la de antes. Prueba de navegador nueva que lo compara con el núcleo publicado.
+- «Rendimiento» lleva `glDibujos`, `glFundidos` y `sinPintar`. `puchi_dibujo` quita las dos cosas, para comparar.
+- Sin probar en el iPhone ni con juegos reales.
+
 ## 0.119.0 (24/12/2026)
 
 Revisión de las versiones v0.114.0 a v0.118.0 (dos revisiones independientes) y menos esperas a la tarjeta gráfica en PlayStation 2, séptima versión del plan de la noche del usuario.

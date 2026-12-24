@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.120.0",
+    "fecha": "24/12/2026",
+    "cambios": [
+      "PSP: casi la mitad de órdenes a la tarjeta gráfica en cada imagen, para que el iPhone se caliente menos.",
+      "PSP: en los juegos que van a 30 imágenes por segundo, ya no se vuelven a pintar las repetidas.",
+      "La imagen es exactamente la misma que antes, comprobado con una escena de prueba en 3D."
+    ]
+  },
+  {
     "version": "0.119.0",
     "fecha": "24/12/2026",
     "cambios": [

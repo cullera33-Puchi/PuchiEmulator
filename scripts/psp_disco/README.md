@@ -21,6 +21,7 @@ python3 scripts/psp_disco/generar.py --obj DIR  # deja los intermedios en DIR
 | --- | --- |
 | `prueba-psp.iso`, `.cso` y `.chd` | El mismo disco en los tres formatos |
 | `prueba-psp-carga.iso` | El mismo programa con muchos triángulos y cuentas, para medir |
+| `prueba-psp-escena.iso` | Una escena en 3D como las de los juegos (v0.120.0, `ESCENA` en `prueba.c`): 160 objetos con cuatro formas de vértice, tres texturas, luces, niebla, mezclas, recorte por alfa, índices y tiras, y un marcador con letras. Cada imagen depende solo de su número, para comparar dos versiones del dibujo |
 
 ## La pantalla (480 x 272)
 

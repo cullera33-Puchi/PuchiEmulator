@@ -1461,13 +1461,24 @@ extern "C" __attribute__((used, export_name("puchi_id"))) const char* puchi_id()
 	return id.c_str();
 }
 
+// El dibujo (v0.120.0, parche en GLQueueRunner.cpp y libretro.cpp): dibujos del juego, los unidos al anterior y las imágenes
+// repetidas que no se han vuelto a pintar
+extern int g_puchiDibujo, g_puchiRepetidas;
+extern uint32_t g_puchiGlDibujos, g_puchiGlFundidos, g_puchiSinPintar;
+
 extern "C" __attribute__((used, export_name("puchi_medida"))) double puchi_medida(int i)
 {
 	const PuchiMedidas& m = puchiMedidas;
 	const double v[] = { (double)m.regiones, (double)m.vivas, (double)m.bloques, (double)m.instrucciones, (double)m.invalidadas, (double)m.modulos,
 		(double)m.kb, m.ms, (double)m.entradas, (double)m.interpretados, (double)m.vaciados,
-		puchiMsListas, puchiMsWebgl, puchiMsSombreadores, (double)puchiSombreadores };
+		puchiMsListas, puchiMsWebgl, puchiMsSombreadores, (double)puchiSombreadores, (double)g_puchiGlDibujos, (double)g_puchiGlFundidos, (double)g_puchiSinPintar };
 	return i >= 0 && i < (int)std::size(v) ? v[i] : 0;
+}
+// Para comparar (v0.120.0): bit 0, los dibujos con sus atributos guardados y unidos; bit 1, sin pintar las imágenes repetidas
+extern "C" __attribute__((used, export_name("puchi_dibujo"))) void puchi_dibujo(int v)
+{
+	g_puchiDibujo = v & 1;
+	g_puchiRepetidas = v >> 1 & 1;
 }
 extern "C" __attribute__((used, export_name("puchi_ajuste"))) void puchi_ajuste(int i, int v)
 {

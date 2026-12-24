@@ -48,10 +48,10 @@ def enlaces() -> str:
     return '\n'.join(s)
 
 
-def compilar(obj: pathlib.Path) -> bytes:
+def compilar(obj: pathlib.Path, *extra: str) -> bytes:
     (obj / 'enlaces.S').write_text(enlaces())
     for f in (AQUI / 'prueba.c', obj / 'enlaces.S'):
-        subprocess.run(['clang', *OPCIONES, '-c', f, '-o', obj / (f.stem + '.o')], check=True)
+        subprocess.run(['clang', *OPCIONES, *extra, '-c', f, '-o', obj / (f.stem + '.o')], check=True)
     subprocess.run([enlazador(), '-T', AQUI / 'enlazar.ld', '-o', obj / 'EBOOT.BIN', obj / 'prueba.o', obj / 'enlaces.o'], check=True)
     return (obj / 'EBOOT.BIN').read_bytes()
 
@@ -182,6 +182,9 @@ def main() -> None:
     (o.salida / 'prueba-psp.iso').write_bytes(normal)
     (o.salida / 'prueba-psp.cso').write_bytes(cso(normal))
     (o.salida / 'prueba-psp-carga.iso').write_bytes(disco(configurar(programa, 1, 1500, 6), 'Prueba de carga de PSP', 'PUCH00002'))
+    # Una escena en 3D como las de los juegos, para el dibujo (v0.120.0)
+    escena = compilar(obj, '-DESCENA', '-Wno-unused-function', '-Wno-unused-variable', '-Wno-unreachable-code')
+    (o.salida / 'prueba-psp-escena.iso').write_bytes(disco(configurar(escena, 0), 'Escena de prueba de PSP', 'PUCH00003'))
     subprocess.run(['chdman', 'createdvd', '-f', '-i', o.salida / 'prueba-psp.iso', '-o', o.salida / 'prueba-psp.chd'],
                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     for f in sorted(o.salida.glob('prueba-psp*')):

@@ -163,6 +163,13 @@ El parche (`nucleos/ppsspp.patch`, con `patch -p1`, porque una parte es de un su
   - La función devuelve el control con la siguiente dirección y nunca llama a otra región, como en el de Dreamcast: nada de llamadas de cola entre módulos, que cierran Safari en el iPhone.
   - Las cuentas con vectores (VFPU), con SIMD donde se puede; lo que el traductor no sabe hacer va a la función del intérprete, instrucción a instrucción.
 - Medidas para el registro (`puchi_medida`, `nucleos/psp/PuchiMedida.h`) y el código del juego (`puchi_id`).
+- Menos órdenes a WebGL (v0.120.0, `Common/GPU/OpenGL` y `DrawEngineGLES.cpp`). PPSSPP decía en cada dibujo dónde empieza cada atributo de sus vértices:
+  - Los vértices se dejan en una posición múltiplo de lo que ocupa cada uno (`PuchiAllocateVerts`) y se cuentan desde el principio del búfer, de 32.768 en 32.768: la suma va en los índices, al copiarlos, o en el primero de `glDrawArrays`. Así los atributos van en un conjunto guardado (VAO) por forma de vértice, búfer y principio. Los dibujos con la luz calculada por el procesador (dos búferes) y los que pasarían del índice 65.534 siguen como antes.
+  - Cada dibujo espera a que cambie algo (`vacia()`): si el siguiente es una lista con todo igual y sus índices van detrás, se une.
+  - Un parámetro de un sombreador con el mismo valor no se manda (`PuchiCambia`).
+  - Al poner un conjunto se dice qué índices tiene, sin preguntárselo a WebGL como hace Emscripten en cada `glBindVertexArray`.
+- Sin pintar las imágenes repetidas (v0.120.0): PPSSPP sabe si el juego enseña algo nuevo (`FramebufferReallyDirty`); si no, no se copia a la pantalla ni se entrega (una de cada diez, siempre). El dibujo del juego se hace igual.
+- `puchi_dibujo(0)` quita las dos cosas, para comparar. Con `prueba-psp-escena.iso`, 1.862 órdenes por imagen sin ellas y 1.024 con ellas, y la imagen idéntica.
 - Texturas en HD (v0.90.0, `nucleos/psp/PuchiTexturas.inc`): el pack se lee de `/texturas/textures.zip`, con su carpeta y los códigos de juego que nombra en `/texturas/pack.txt`. El núcleo pide cada imagen a la app (`puchi_pedir_textura`), que la prepara en otro hilo, y la recoge entre dos fotogramas (`puchi_textura_sitio`, `puchi_textura_lista`); mientras, el juego usa la suya. Si el pack es de otra versión del juego, las texturas se buscan también sin su dirección de memoria. Como mucho, 128 MB en la memoria del núcleo: pasado el tope, fuera las que llevan más tiempo sin usarse.
 
 El descodificador va en su propio módulo, `texturas.js` y `texturas.wasm` (`nucleos/psp/texturas.cpp`, 0,8 MB, lo compila también `compilar_psp.sh`): PNG, DDS (BC1, BC2, BC3 y BC7, con `bcdec.h`), KTX2 de Basis Universal y ZIM, siempre a RGBA de 8 bits, porque Safari no admite todos los formatos comprimidos, y reducidos a la mitad las veces que haga falta. Las texturas con paleta de PPSSPP (`[indexed]`) las prepara el núcleo, en el hilo del juego.
@@ -179,7 +186,7 @@ Prueba del traductor (`PRUEBAS=1 nucleos/compilar_psp.sh`, `nucleos/psp/prueba_i
 
 Velocidad en el navegador de pruebas (Chromium, dibujo por software), con un programa propio que carga el procesador: 3,8 ms por fotograma con el traductor y 8,8 con el intérprete de PPSSPP.
 
-La partida es la carpeta de datos guardados (`/sistema/PSP/SAVEDATA`), que la app empaqueta entera (`src/emulador/tarjetaCarpeta.ts`, como las tarjetas de PS2). Los estados ocupan 40 MB, casi todo ceros: la app los guarda sin las páginas vacías (`src/emulador/estadoComprimido.ts`). PPSSPP entrega una imagen en cada refresco y siempre la vuelve a pintar, también si el juego va a 30: ninguna llega vacía (comprobado con su disco de prueba, `scripts/psp_disco`).
+La partida es la carpeta de datos guardados (`/sistema/PSP/SAVEDATA`), que la app empaqueta entera (`src/emulador/tarjetaCarpeta.ts`, como las tarjetas de PS2). Los estados ocupan 40 MB, casi todo ceros: la app los guarda sin las páginas vacías (`src/emulador/estadoComprimido.ts`). Hasta la v0.119.0, PPSSPP entregaba una imagen en cada refresco y siempre la volvía a pintar, también si el juego iba a 30; desde la v0.120.0, solo las nuevas. Ninguna llega vacía (comprobado con su disco de prueba, `scripts/psp_disco`).
 
 ## Nintendo 3DS (v0.89.0, en pruebas)
 

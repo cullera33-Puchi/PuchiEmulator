@@ -262,6 +262,128 @@ static void directa(u32 fb) {
 		for (int x = 0; x < 480; x++) p[y * 512 + x] = color[(y >= 136) * 2 + (x >= 240)];
 }
 
+#ifdef ESCENA
+/* ---- Una escena como las de los juegos (v0.120.0): unos 250 dibujos por imagen, con cuatro formas de vértice, tres texturas,
+   luces, niebla, mezclas, recorte por alfa, índices, tiras y un marcador con letras. Solo depende del número de imagen ---- */
+
+typedef struct { float u, v; u32 c; float x, y, z; } VerticeA;	/* textura, color y posición */
+typedef struct { u32 c; float x, y, z; } VerticeB;	/* color y posición */
+typedef struct { u16 u, v; s16 x, y, z; } VerticeC;	/* textura y posición en enteros */
+typedef struct { float nx, ny, nz, x, y, z; } VerticeD;	/* normal y posición */
+static VerticeA cuboA[24] __attribute__((aligned(16)));
+static VerticeB cuboB[36] __attribute__((aligned(16)));
+static VerticeC tiraC[16] __attribute__((aligned(16)));
+static VerticeD cuboD[36] __attribute__((aligned(16)));
+static u16 indices[36] __attribute__((aligned(16)));
+static u16 textura2[64 * 64] __attribute__((aligned(16)));
+static u32 textura3[64 * 64] __attribute__((aligned(16)));
+
+static float seno(int g) { /* de 0 a 255, una vuelta */
+	g &= 255;
+	float s = 1;
+	if (g >= 128) { g -= 128; s = -1; }
+	float x = g / 128.0f;
+	return s * 4 * x * (1 - x) * (0.775f + 0.225f * 4 * x * (1 - x));
+}
+
+static void preparar_escena(void) {
+	static const s16 cara[6][3] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+	static const u32 color[6] = {0xFF4040FF, 0xFF40FF40, 0xFFFF4040, 0xFF40FFFF, 0xFFFF40FF, 0xFFFFFF40};
+	static const u8 orden_v[6] = {0, 1, 2, 2, 1, 3};
+	for (int f = 0; f < 6; f++) {
+		float n[3] = {cara[f][0], cara[f][1], cara[f][2]}, a[3] = {n[1], n[2], n[0]}, b[3] = {n[2], n[0], n[1]};
+		for (int i = 0; i < 4; i++) {
+			float s = i & 1 ? 0.5f : -0.5f, t = i & 2 ? 0.5f : -0.5f;
+			VerticeA *v = &cuboA[f * 4 + i];
+			v->u = s + 0.5f; v->v = t + 0.5f; v->c = 0xFFFFFFFF - (f * 0x101010);
+			v->x = n[0] * 0.5f + a[0] * s + b[0] * t; v->y = n[1] * 0.5f + a[1] * s + b[1] * t; v->z = n[2] * 0.5f + a[2] * s + b[2] * t;
+		}
+		for (int i = 0; i < 6; i++) {
+			VerticeA *v = &cuboA[f * 4 + orden_v[i]];
+			indices[f * 6 + i] = f * 4 + orden_v[i];
+			cuboB[f * 6 + i] = (VerticeB) {color[(f + i / 5) % 6], v->x, v->y, v->z};
+			cuboD[f * 6 + i] = (VerticeD) {n[0], n[1], n[2], v->x, v->y, v->z};
+		}
+	}
+	for (int i = 0; i < 16; i++) /* una cinta ondulada */
+		tiraC[i] = (VerticeC) {i / 2 * 32767 / 7, i & 1 ? 32767 : 0, (i / 2 - 3) * 6000, i & 1 ? 9000 : -9000, (i / 2 & 1) * 6000};
+	for (int y = 0; y < 64; y++)
+		for (int x = 0; x < 64; x++) {
+			int d = (x - 32) * (x - 32) + (y - 32) * (y - 32);
+			textura2[y * 64 + x] = (d < 700 && d > 200 ? 0x8000 : 0) | (x / 2) | (31 - y / 2) << 5 | 12 << 10; /* 5551: un aro */
+			textura3[y * 64 + x] = 0xFF000000 | ((x ^ y) * 4) << 16 | ((x >> 3 ^ y >> 3) & 1 ? 0x80FF : 0x2040);
+		}
+}
+
+static void poner_textura(int cual) {
+	const void *t = cual == 0 ? (void *) textura : cual == 1 ? (void *) textura2 : (void *) textura3;
+	orden(0xC2, 0); orden(0xC3, cual == 1 ? 1 : 3); orden(0xC6, cual == 2 ? 0x101 : 0); orden(0xC7, cual == 2 ? 0 : 0x101); orden(0xB8, 6 << 8 | 6);
+	orden(0xA0, (u32) t); orden(0xA8, 64 | ((u32) t >> 8 & 0xF0000));
+	orden(0xCB, 0); orden(0xCC, 0);
+}
+
+static void dibujar(u32 tipo, const void *v, const u16 *i, u32 prim, u32 n) {
+	orden(0x12, tipo);
+	direccion(0x01, v);
+	if (i) direccion(0x02, i);
+	orden(0x04, prim << 16 | n);
+}
+
+static void escena(u32 n) {
+	static const float vista[12] = {1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -11};
+	static const float perspectiva[16] = {0.99f, 0, 0, 0, 0, 1.75f, 0, 0, 0, 0, -1.0202f, -1, 0, 0, -2.0202f, 0};
+	matriz(0x3C, 0x3D, vista, 12); matriz(0x3E, 0x3F, perspectiva, 16);
+	orden_f(0x48, 1); orden_f(0x49, 1); orden_f(0x4A, 0); orden_f(0x4B, 0);
+	/* Niebla, luz y material */
+	orden_f(0xCD, 22); orden_f(0xCE, 0.08f); orden(0xCF, 0x806040);
+	orden(0x5C, 0x404040); orden(0x5D, 0xFF); orden(0x55, 0xC0C0C0); orden(0x56, 0xFFFFFF); orden(0x57, 0); orden(0x58, 0xFF); orden(0x53, 0);
+	orden(0x5F, 0); orden_f(0x63, 0.4f); orden_f(0x64, 0.8f); orden_f(0x65, 0.6f); orden(0x8F, 0x202020); orden(0x90, 0xFFFFFF); orden(0x91, 0);
+	orden(0x18, 1);
+	orden(0xE0, 0x808080); orden(0xE1, 0xFFFFFF);
+	orden(0xDB, 6 | 0x80 << 8 | 0xFF << 16);
+	for (int i = 0; i < 160; i++) {
+		int fila = i / 16, col = i % 16, forma = i % 7;
+		float s = seno(n * 2 + i * 23), c = seno(n * 2 + i * 23 + 64), s2 = seno(n + i * 11), c2 = seno(n + i * 11 + 64);
+		float mundo[12] = {c, 0, -s, s * s2, c2, c * s2, s * c2, -s2, c * c2, (col - 7.5f) * 1.3f, (fila - 4.5f) * 1.2f, (i * 5 % 9) * -0.7f};
+		matriz(0x3A, 0x3B, mundo, 12);
+		orden(0x1F, i % 3 == 0);
+		orden(0x17, forma == 3);
+		if (forma == 0 || forma == 4) { /* con índices y textura; uno de cada dos, translúcido */
+			orden(0x1E, 1); orden(0xC9, 0x100); poner_textura(i % 2 * 2);
+			orden(0x21, forma == 4); orden(0xDF, 3 << 4 | 2);
+			dibujar(3 | 7 << 2 | 3 << 7 | 2 << 11, cuboA, indices, 3, 36);
+			orden(0x21, 0); orden(0x1E, 0);
+		} else if (forma == 5) { /* cinta con textura recortada por alfa, en tira y con enteros */
+			orden(0x1E, 1); orden(0xC9, 0x100); poner_textura(1); orden(0x22, 1);
+			dibujar(2 | 2 << 7, tiraC, 0, 4, 16);
+			orden(0x22, 0); orden(0x1E, 0);
+		} else if (forma == 3) {
+			dibujar(3 << 5 | 3 << 7, cuboD, 0, 3, 36);
+		} else if (forma == 6) { /* suma de luz */
+			orden(0x21, 1); orden(0xDF, 10 << 4 | 10);
+			dibujar(7 << 2 | 3 << 7, cuboB, 0, 3, 36);
+			orden(0x21, 0);
+		} else {
+			dibujar(7 << 2 | 3 << 7, cuboB, 0, 3, 36);
+		}
+	}
+	/* El marcador: letras sueltas con dos texturas que se alternan y una barra */
+	orden(0x1F, 0); orden(0x17, 0); orden(0x1E, 1); orden(0xC9, 0x100); orden(0x22, 1);
+	for (int i = 0; i < 90; i++) {
+		if (i % 15 == 0) poner_textura(i / 15 % 2 + 1);
+		Vertice *v = dentro(2 * sizeof(Vertice));
+		int x = 8 + i % 45 * 10, y = 8 + i / 45 * 12, t = (i + n / 8) % 8 * 8;
+		v[0] = (Vertice) {t, 0, 0xFFFFFFFF, x, y, 60000, 0};
+		v[1] = (Vertice) {t + 8, 16, 0xFFFFFFFF, x + 9, y + 11, 60000, 0};
+		orden(0x12, TIPO_DIRECTO);
+		direccion(0x01, v);
+		orden(0x04, 6 << 16 | 2);
+	}
+	orden(0x22, 0); orden(0x1E, 0);
+	cuadro(8, 250, 40 + n % 400, 12, 60000, 0xFF20C0FF);
+}
+#endif
+
 static u32 ruido = 7;
 static u32 azar(void) { ruido = ruido * 1103515245 + 12345; return ruido >> 16 & 0x7FFF; }
 
@@ -271,6 +393,22 @@ int inicio(void) {
 	sceCtrlSetSamplingCycle(0);
 	sceCtrlSetSamplingMode(1);
 	hacer_textura(0);
+#ifdef ESCENA
+	preparar_escena();
+	sceKernelDcacheWritebackInvalidateAll();
+	for (u32 imagen = 0;; imagen++) {
+		u32 fb = imagen & 1 ? FB1 : FB0;
+		l = SIN_CACHE(listas[imagen & 1]);
+		empezar(fb, 0xFF806040);
+		escena(imagen);
+		orden(0x0F, 0); orden(0x0C, 0);
+		sceGeListEnQueue(listas[imagen & 1], 0, -1, 0);
+		sceGeDrawSync(0);
+		sceDisplayWaitVblankStart();
+		sceDisplaySetFrameBuf((void *) fb, 512, 3, 0);
+		estado.imagenes = imagen + 1;
+	}
+#endif
 	int h = crear_hilo("sonido", hilo_sonido, 0x12, 0x4000);
 	sceKernelStartThread(h, 0, 0);
 
