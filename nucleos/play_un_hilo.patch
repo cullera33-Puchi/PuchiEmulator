@@ -1159,7 +1159,7 @@ index a152ce2..18ec744 100644
  	case CMemoryMap::MEMORYMAP_TYPE_FUNCTION:
  		for(unsigned int i = 0; i < 4; i++)
 diff --git a/Source/PS2VM.cpp b/Source/PS2VM.cpp
-index 5c8ded9..1156989 100644
+index 5c8ded9..36d2391 100644
 --- a/Source/PS2VM.cpp
 +++ b/Source/PS2VM.cpp
 @@ -2,6 +2,7 @@
@@ -1170,7 +1170,17 @@ index 5c8ded9..1156989 100644
  #include <fenv.h>
  #include "FpUtils.h"
  #include "make_unique.h"
-@@ -324,10 +325,74 @@ void CPS2VM::Reset(uint32 eeRamSize, uint32 iopRamSize)
+@@ -10,6 +11,9 @@
+ #include "PS2VM_Preferences.h"
+ #include "ee/PS2OS.h"
+ #include "ee/EeExecutor.h"
++#ifdef __EMSCRIPTEN__
++#include "EePuente.h"
++#endif
+ #include "Ps2Const.h"
+ #include "iop/Iop_SifManPs2.h"
+ #include "iop/UsbBuzzerDevice.h"
+@@ -324,10 +328,86 @@ void CPS2VM::Reset(uint32 eeRamSize, uint32 iopRamSize)
  void CPS2VM::Initialize()
  {
  	m_nEnd = false;
@@ -1184,68 +1194,80 @@ index 5c8ded9..1156989 100644
  	m_thread = std::thread([&]() { EmuThread(); });
  	Framework::ThreadUtils::SetThreadName(m_thread, THREAD_NAME);
 +#endif
- }
- 
++}
++
 +#ifdef PLAY_SINGLE_THREAD
 +//PuchiEmulator: EE and IOP ticks (total and idle), added up for the frontend
 +std::atomic<uint32> g_puchiEeTicks{0}, g_puchiEeIdleTicks{0}, g_puchiIopTicks{0}, g_puchiIopIdleTicks{0};
 +
++//PuchiEmulator (v0.116.0): lo que hace cada vuelta antes del procesador
++void CPS2VM::PuchiEmpiezaVuelta()
++{
++	if(m_spuUpdateTicks <= 0)
++	{
++		UpdateSpu();
++		m_spuUpdateTicks += m_spuUpdateTicksTotal;
++	}
++	if(m_hblankTicks <= 0)
++	{
++		m_hblankTicks += m_hblankTicksTotal;
++		if(m_ee->m_gs) m_ee->m_gs->SetHBlank();
++	}
++	if(m_vblankTicks <= 0)
++	{
++		m_inVblank = !m_inVblank;
++		if(m_inVblank)
++		{
++			m_vblankTicks += m_vblankTicksTotal;
++			m_ee->NotifyVBlankStart();
++			m_iop->NotifyVBlankStart();
++			if(m_ee->m_gs) m_ee->m_gs->SetVBlank();
++			if(m_pad) m_pad->Update(m_ee->m_ram);
++			OnNewFrame();
++			g_puchiEeTicks += m_cpuUtilisation.eeTotalTicks;
++			g_puchiEeIdleTicks += m_cpuUtilisation.eeIdleTicks;
++			g_puchiIopTicks += m_cpuUtilisation.iopTotalTicks;
++			g_puchiIopIdleTicks += m_cpuUtilisation.iopIdleTicks;
++			m_cpuUtilisation = CPU_UTILISATION_INFO();
++			m_puchiNuevo = true;
++		}
++		else
++		{
++			m_vblankTicks += m_onScreenTicksTotal;
++			m_ee->NotifyVBlankEnd();
++			m_iop->NotifyVBlankEnd();
++			if(m_ee->m_gs) m_ee->m_gs->ResetVBlank();
++		}
++	}
++	m_eeExecutionTicks += m_eeTickStep;
++	m_iopExecutionTicks += m_iopTickStep;
+ }
+ 
 +//Same body as the EmuThread loop, returns after the next vblank start (one frame).
 +void CPS2VM::RunFrame()
 +{
 +	if(m_nStatus != RUNNING) return;
++	PuchiEe::PonPorcion([](void* p, int32_t quedan) -> int32_t { return static_cast<CPS2VM*>(p)->PuchiPorcion(quedan); }, this);
++	PuchiEe::Empieza();
++	m_puchiCampo = true;
++	m_puchiNuevo = false;
++	m_puchiDentro = false;
++	m_ee->m_puchiSalta = false;
 +	while(true)
 +	{
-+		bool newFrame = false;
-+		if(m_spuUpdateTicks <= 0)
-+		{
-+			UpdateSpu();
-+			m_spuUpdateTicks += m_spuUpdateTicksTotal;
-+		}
-+		if(m_hblankTicks <= 0)
-+		{
-+			m_hblankTicks += m_hblankTicksTotal;
-+			if(m_ee->m_gs) m_ee->m_gs->SetHBlank();
-+		}
-+		if(m_vblankTicks <= 0)
-+		{
-+			m_inVblank = !m_inVblank;
-+			if(m_inVblank)
-+			{
-+				m_vblankTicks += m_vblankTicksTotal;
-+				m_ee->NotifyVBlankStart();
-+				m_iop->NotifyVBlankStart();
-+				if(m_ee->m_gs) m_ee->m_gs->SetVBlank();
-+				if(m_pad) m_pad->Update(m_ee->m_ram);
-+				OnNewFrame();
-+				g_puchiEeTicks += m_cpuUtilisation.eeTotalTicks;
-+				g_puchiEeIdleTicks += m_cpuUtilisation.eeIdleTicks;
-+				g_puchiIopTicks += m_cpuUtilisation.iopTotalTicks;
-+				g_puchiIopIdleTicks += m_cpuUtilisation.iopIdleTicks;
-+				m_cpuUtilisation = CPU_UTILISATION_INFO();
-+				newFrame = true;
-+			}
-+			else
-+			{
-+				m_vblankTicks += m_onScreenTicksTotal;
-+				m_ee->NotifyVBlankEnd();
-+				m_iop->NotifyVBlankEnd();
-+				if(m_ee->m_gs) m_ee->m_gs->ResetVBlank();
-+			}
-+		}
-+		m_eeExecutionTicks += m_eeTickStep;
-+		m_iopExecutionTicks += m_iopTickStep;
++		PuchiEmpiezaVuelta();
 +		UpdateEe();
 +		UpdateIop();
-+		if(newFrame || m_nStatus != RUNNING) return;
++		if(m_puchiNuevo || m_nStatus != RUNNING) break;
 +	}
++	m_puchiCampo = false;
 +}
 +#endif
 +
  void CPS2VM::Destroy()
  {
  	m_mailBox.SendCall(std::bind(&CPS2VM::DestroyImpl, this));
-@@ -713,6 +778,44 @@ void CPS2VM::DestroySoundHandlerImpl()
+@@ -713,15 +793,108 @@ void CPS2VM::DestroySoundHandlerImpl()
  	m_soundHandler = nullptr;
  }
  
@@ -1275,6 +1297,19 @@ index 5c8ded9..1156989 100644
 +	double m_inicio;
 +};
 +#define PUCHI_CRONO(parte) PuchiCronometro puchiCrono##parte(parte)
++//El código del EE, porción a porción: una puede acabar dentro de PuchiPorcion (v0.116.0)
++static bool g_puchiMideEe = false;
++static double g_puchiInicioEe = 0;
++static void PuchiEmpiezaEe()
++{
++	g_puchiMideEe = ((++g_puchiVueltaCrono) & 15) == 0;
++	if(g_puchiMideEe) g_puchiInicioEe = emscripten_get_now();
++}
++static void PuchiAcabaEe()
++{
++	if(g_puchiMideEe) g_puchiUsPartes[0] += static_cast<uint32>((emscripten_get_now() - g_puchiInicioEe) * 16000.0);
++	g_puchiMideEe = false;
++}
 +#else
 +#define PUCHI_CRONO(parte)
 +#endif
@@ -1290,15 +1325,25 @@ index 5c8ded9..1156989 100644
  void CPS2VM::UpdateEe()
  {
  #ifdef PROFILE
-@@ -721,7 +824,21 @@ void CPS2VM::UpdateEe()
+ 	CProfilerZone profilerZone(m_eeProfilerZone);
+ #endif
  
++#ifdef PLAY_SINGLE_THREAD
++	while(m_eeExecutionTicks > 0) PuchiVueltaEe();
++}
++
++void CPS2VM::PuchiVueltaEe()
++{
++	{
++#else
  	while(m_eeExecutionTicks > 0)
  	{
 -		int executed = m_ee->ExecuteCpu(m_singleStepEe ? 1 : m_eeExecutionTicks);
++#endif
 +		int executed;
 +		{
-+			PUCHI_CRONO(0);
 +#ifdef __EMSCRIPTEN__
++			PuchiEmpiezaEe();
 +			const uint32 ritmo = g_puchiEeRitmo;
 +			if(ritmo != 100)
 +			{
@@ -1308,12 +1353,31 @@ index 5c8ded9..1156989 100644
 +			else
 +#endif
 +				executed = m_ee->ExecuteCpu(m_singleStepEe ? 1 : m_eeExecutionTicks);
++#ifdef __EMSCRIPTEN__
++			PuchiAcabaEe();
++#endif
 +		}
++#ifdef PLAY_SINGLE_THREAD
++		//Las porciones de dentro del código traducido ya están contadas (v0.116.0)
++		if(m_ee->m_puchiSalta)
++		{
++			m_ee->m_puchiSalta = false;
++			return;
++		}
++		PuchiPasoEe(executed);
++	}
++}
++
++//Lo que hace el resto de la consola tras `executed` ciclos del procesador
++void CPS2VM::PuchiPasoEe(int executed)
++{
++	{
++#endif
 +		PUCHI_CRONO(1);
  		if(m_ee->IsCpuIdle())
  		{
  			m_cpuUtilisation.eeIdleTicks += (m_eeExecutionTicks - executed);
-@@ -729,12 +846,21 @@ void CPS2VM::UpdateEe()
+@@ -729,22 +902,127 @@ void CPS2VM::UpdateEe()
  		}
  		m_cpuUtilisation.eeTotalTicks += executed;
  
@@ -1338,10 +1402,64 @@ index 5c8ded9..1156989 100644
  		m_hblankTicks -= executed;
  		m_vblankTicks -= executed;
  
-@@ -745,6 +871,52 @@ void CPS2VM::UpdateEe()
+-#ifdef DEBUGGER_INCLUDED
++#if defined(DEBUGGER_INCLUDED) && !defined(PLAY_SINGLE_THREAD)
+ 		if(m_singleStepEe || m_singleStepVu0 || m_singleStepVu1) break;
+ 		if(m_ee->m_EE.m_executor->MustBreak()) break;
+ #endif
  	}
  }
  
++#ifdef PLAY_SINGLE_THREAD
++//PuchiEmulator (v0.116.0): al código traducido del EE se le han acabado los ciclos en medio de una función. Hace lo mismo
++//y en el mismo orden que RunFrame, UpdateEe y UpdateIop hasta que el procesador pueda seguir en la misma instrucción con
++//los mismos registros, que están en su sitio, y devuelve los ciclos de su porción. Si entre medias hay una interrupción u
++//otro hilo, los ejecuta aquí dentro, y el código que llama se queda como está. Con 0, el código sale y UpdateEe sigue
++//desde ahí: al acabar cada campo, o si el juego ya no va a volver a ese punto. INT_MIN, si no ha hecho nada
++int CPS2VM::PuchiPorcion(int quedan)
++{
++	if(!m_puchiCampo || (g_puchiEeRitmo != 100)) return INT_MIN;
++	auto& ee = *m_ee;
++	auto& estado = ee.m_EE.m_State;
++	PuchiAcabaEe();
++	auto sale = [&ee]() {
++		ee.m_puchiSalta = true;
++		ee.m_puchiHecho = 0;
++		ee.m_puchiPedido = 0;
++		return 0;
++	};
++	const uint32 pc = estado.nPC;
++	const uint32 hilo = ee.m_os->PuchiHiloActual();
++	bool movido = false;
++	uint128 registros[32];
++	PuchiPasoEe(ee.m_puchiHecho + ee.m_puchiPedido - quedan);
++	while(true)
++	{
++		while(m_eeExecutionTicks <= 0)
++		{
++			UpdateIop();
++			if(m_puchiNuevo || (m_nStatus != RUNNING)) return sale();
++			PuchiEmpiezaVuelta();
++		}
++		if((estado.nPC == pc) && !estado.nHasException && !estado.callMsEnabled && !ee.PuchiPide() &&
++		   (!movido || !memcmp(registros, estado.nGPR, sizeof(registros)))) break;
++		if(m_puchiDentro) return sale();
++		if(!movido) memcpy(registros, estado.nGPR, sizeof(registros));
++		//El hilo ha seguido por su cuenta: lo que le quedaba de la llamada ya no vale
++		else if((ee.m_os->PuchiHiloActual() == hilo) && !(estado.nCOP0[CCOP_SCU::STATUS] & CMIPS::STATUS_EXL)) return sale();
++		movido = true;
++		m_puchiDentro = true;
++		PuchiVueltaEe();
++		m_puchiDentro = false;
++	}
++	ee.m_puchiPorcion = m_eeExecutionTicks;
++	ee.m_puchiPedido = m_eeExecutionTicks;
++	ee.m_puchiHecho = 0;
++	PuchiEmpiezaEe();
++	return m_eeExecutionTicks;
++}
++#endif
++
 +#ifdef __EMSCRIPTEN__
 +//PuchiEmulator (v0.69.0): esperas del IOP que preguntan la hora sin parar. Manhunt 2 tiene un hilo que, hasta que
 +//cambia un aviso en la memoria, llama a GetSystemTime y SysClock2USec en un bucle de unos 50 ciclos: se le iban de
@@ -1391,7 +1509,7 @@ index 5c8ded9..1156989 100644
  void CPS2VM::UpdateIop()
  {
  #ifdef PROFILE
-@@ -753,7 +925,19 @@ void CPS2VM::UpdateIop()
+@@ -753,7 +1031,19 @@ void CPS2VM::UpdateIop()
  
  	while(m_iopExecutionTicks > 0)
  	{
@@ -1411,7 +1529,7 @@ index 5c8ded9..1156989 100644
  		if(m_iop->IsCpuIdle())
  		{
  			m_cpuUtilisation.iopIdleTicks += (m_iopExecutionTicks - executed);
-@@ -773,6 +957,7 @@ void CPS2VM::UpdateIop()
+@@ -773,6 +1063,7 @@ void CPS2VM::UpdateIop()
  
  void CPS2VM::UpdateSpu()
  {
@@ -1420,7 +1538,7 @@ index 5c8ded9..1156989 100644
  	CProfilerZone profilerZone(m_spuProfilerZone);
  #endif
 diff --git a/Source/PS2VM.h b/Source/PS2VM.h
-index c4f8be0..fca9078 100644
+index c4f8be0..8b7cfe6 100644
 --- a/Source/PS2VM.h
 +++ b/Source/PS2VM.h
 @@ -39,6 +39,9 @@ public:
@@ -1433,6 +1551,23 @@ index c4f8be0..fca9078 100644
  
  	void StepEe();
  	void StepIop();
+@@ -141,6 +144,16 @@ private:
+ 	void ReloadSpuBlockCountImpl();
+ 
+ 	void UpdateEe();
++#ifdef PLAY_SINGLE_THREAD
++	//PuchiEmulator (v0.116.0): la consola avanza sin salir del código traducido del EE
++	void PuchiEmpiezaVuelta();
++	void PuchiVueltaEe();
++	void PuchiPasoEe(int);
++	int PuchiPorcion(int);
++	bool m_puchiCampo = false;  //se está en RunFrame
++	bool m_puchiNuevo = false;  //y ya ha empezado la imagen siguiente: al acabar esta vuelta, vuelve
++	bool m_puchiDentro = false; //se está ejecutando otra cosa (una interrupción) dentro del código traducido
++#endif
+ 	void UpdateIop();
+ 	void UpdateSpu();
+ 
 diff --git a/Source/app_shared/Log.cpp b/Source/app_shared/Log.cpp
 index c6b75c5..8dc540d 100644
 --- a/Source/app_shared/Log.cpp
@@ -1619,6 +1754,18 @@ index 1ad667f..fcb0bd2 100644
  
  		remainTransfer -= copySize;
  		nDstAddress += (copySize * 0x10);
+diff --git a/Source/ee/DMAC.h b/Source/ee/DMAC.h
+index 2aff654..c44c09a 100644
+--- a/Source/ee/DMAC.h
++++ b/Source/ee/DMAC.h
+@@ -124,6 +124,7 @@ public:
+ 	void DisassembleSet(uint32, uint32);
+ 
+ 	bool IsInterruptPending() const;
++
+ 	void ResumeDMA0();
+ 	void ResumeDMA1();
+ 	void ResumeDMA2();
 diff --git a/Source/ee/EeBasicBlock.cpp b/Source/ee/EeBasicBlock.cpp
 index cb057bc..6bdcf3a 100644
 --- a/Source/ee/EeBasicBlock.cpp
@@ -2058,7 +2205,7 @@ index a2900e9..1c6f379 100644
  private:
  	bool IsCodeIdleLoopBlock() const;
 diff --git a/Source/ee/EeExecutor.cpp b/Source/ee/EeExecutor.cpp
-index c8c72f9..45d23ab 100644
+index c8c72f9..1030a96 100644
 --- a/Source/ee/EeExecutor.cpp
 +++ b/Source/ee/EeExecutor.cpp
 @@ -4,6 +4,9 @@
@@ -2203,7 +2350,7 @@ index c8c72f9..45d23ab 100644
  		}
  	}
  
-@@ -258,7 +325,20 @@ void CEeExecutor::SetMemoryProtected(void* addr, size_t size, bool protect)
+@@ -258,7 +325,23 @@ void CEeExecutor::SetMemoryProtected(void* addr, size_t size, bool protect)
  	BOOL result = VirtualProtect(addr, size, protect ? PAGE_READONLY : PAGE_READWRITE, &oldProtect);
  	assert(result == TRUE);
  #elif defined(__EMSCRIPTEN__)
@@ -2215,17 +2362,20 @@ index c8c72f9..45d23ab 100644
 +	uint32 start = static_cast<uint32>(reinterpret_cast<uint8*>(addr) - m_ram);
 +	uint64 end = std::min<uint64>(static_cast<uint64>(start) + size, PS2::EE_RAM_SIZE);
 +	static const uint32 aliases[] = {0x00000000, 0x20000000, 0x30000000, 0x80000000};
++	bool cambian = false;
 +	for(uint32 page = start & ~(MIPS_PAGE_SIZE - 1); page < end; page += MIPS_PAGE_SIZE)
 +	{
++		if((pageLookupWrite[page / MIPS_PAGE_SIZE] == nullptr) != protect) cambian = true;
 +		for(uint32 alias : aliases)
 +		{
 +			pageLookupWrite[(alias + page) / MIPS_PAGE_SIZE] = protect ? nullptr : (m_ram + page);
 +		}
 +	}
++	if(cambian) PuchiEe::PaginasCambian(start & ~(MIPS_PAGE_SIZE - 1), static_cast<uint32>(end));
  #elif defined(__unix__) || defined(__ANDROID__) || defined(__APPLE__)
  	uintptr_t addrValue = reinterpret_cast<uintptr_t>(addr) & ~(m_pageSize - 1);
  	addr = reinterpret_cast<void*>(addrValue);
-@@ -378,3 +458,681 @@ void CEeExecutor::HandlerThreadProc()
+@@ -378,3 +461,681 @@ void CEeExecutor::HandlerThreadProc()
  }
  
  #endif
@@ -2946,7 +3096,7 @@ index 0e8ab92..4fbc1ad 100644
  	BasicBlockPtr BlockFactory(CMIPS&, uint32, uint32) override;
  
 diff --git a/Source/ee/Ee_SubSystem.cpp b/Source/ee/Ee_SubSystem.cpp
-index ba72195..233b802 100644
+index ba72195..3aed878 100644
 --- a/Source/ee/Ee_SubSystem.cpp
 +++ b/Source/ee/Ee_SubSystem.cpp
 @@ -1,4 +1,5 @@
@@ -2991,7 +3141,7 @@ index ba72195..233b802 100644
  	m_OnRequestInstructionCacheFlushConnection = m_os->OnRequestInstructionCacheFlush.Connect(std::bind(&CSubSystem::FlushInstructionCache, this));
  
  	SetupEePageTable();
-@@ -235,10 +251,58 @@ void CSubSystem::Reset(uint32 ramSize)
+@@ -235,10 +251,65 @@ void CSubSystem::Reset(uint32 ramSize)
  	m_isIdle = false;
  }
  
@@ -3041,7 +3191,15 @@ index ba72195..233b802 100644
  int CSubSystem::ExecuteCpu(int quota)
  {
  	m_isIdle = false;
- 	int executed = 0;
+-	int executed = 0;
++	m_puchiPorcion = quota;
++	m_puchiHecho = 0;
++	//Al volver, la porción puede ser otra (v0.116.0)
++	auto ejecuta = [this]() {
++		m_puchiPedido = m_puchiPorcion - m_puchiHecho;
++		const int quedan = m_EE.m_executor->Execute(m_puchiPedido);
++		m_puchiHecho += m_puchiPedido - quedan;
++	};
 +	if(m_puchiPide && !m_EE.m_State.nHasException && !m_EE.m_State.callMsEnabled && m_os->PuchiAparcar(m_puchiHilo))
 +	{
 +		m_puchiPide = false;
@@ -3050,30 +3208,44 @@ index ba72195..233b802 100644
  	if(m_EE.m_State.callMsEnabled)
  	{
  		if(m_vpu0->IsVuReady())
-@@ -252,6 +316,22 @@ int CSubSystem::ExecuteCpu(int quota)
- 	{
- 		executed = (quota - m_EE.m_executor->Execute(quota));
+@@ -250,8 +321,26 @@ int CSubSystem::ExecuteCpu(int quota)
  	}
+ 	else if(!m_EE.m_State.nHasException)
+ 	{
+-		executed = (quota - m_EE.m_executor->Execute(quota));
++		ejecuta();
++		if(m_puchiSalta) return 0;
++	}
 +#ifdef __EMSCRIPTEN__
 +	//PuchiEmulator (v0.64.0): tras una llamada al sistema normal, sigue con lo que queda de la porción (4.800 ciclos
 +	//como mucho) sin volver al bucle de UpdateEe, que en cada vuelta pasa por las unidades vectoriales, las DMA y
 +	//los temporizadores. Los Simpson llama al sistema decenas de miles de veces por fotograma. Las interrupciones
 +	//se miran al acabar la porción, como con cualquier otro código. No sigue con las llamadas propias de Play!
 +	//(vuelta de una interrupción y cambio de hilo), si el procesador queda inactivo o con la VU0 en marcha
-+	while((m_EE.m_State.nHasException == MIPS_EXCEPTION_SYSCALL) && (executed < quota) && !m_EE.m_State.callMsEnabled)
++	while((m_EE.m_State.nHasException == MIPS_EXCEPTION_SYSCALL) && (m_puchiHecho < m_puchiPorcion) && !m_EE.m_State.callMsEnabled)
 +	{
 +		uint32 func = m_EE.m_State.nGPR[CMIPS::V1].nV[0];
 +		if((func == 0x666) || (func == 0x667)) break;
 +		m_os->HandleSyscall();
 +		g_puchiSyscallsSeguidas++;
-+		if(m_EE.m_State.nHasException || m_os->IsIdle() || m_EE.m_State.callMsEnabled) return executed;
-+		executed += (quota - executed) - m_EE.m_executor->Execute(quota - executed);
-+	}
++		if(m_EE.m_State.nHasException || m_os->IsIdle() || m_EE.m_State.callMsEnabled) return m_puchiHecho;
++		ejecuta();
++		if(m_puchiSalta) return 0;
+ 	}
 +#endif
  	if(m_EE.m_State.nHasException)
  	{
  		switch(m_EE.m_State.nHasException)
-@@ -348,8 +428,66 @@ void CSubSystem::CountTicks(int ticks)
+@@ -296,7 +385,7 @@ int CSubSystem::ExecuteCpu(int quota)
+ 		}
+ 		assert(!m_EE.m_State.nHasException);
+ 	}
+-	return executed;
++	return m_puchiHecho;
+ }
+ 
+ bool CSubSystem::IsCpuIdle() const
+@@ -348,8 +437,66 @@ void CSubSystem::CountTicks(int ticks)
  	CheckPendingInterrupts();
  }
  
@@ -3140,7 +3312,7 @@ index ba72195..233b802 100644
  	m_timer.NotifyVBlankStart();
  	m_intc.AssertLine(CINTC::INTC_LINE_VBLANK_START);
  	m_os->GetLibMc2().NotifyVBlankStart();
-@@ -395,6 +533,7 @@ void CSubSystem::LoadState(Framework::CZipArchiveReader& archive)
+@@ -395,6 +542,7 @@ void CSubSystem::LoadState(Framework::CZipArchiveReader& archive)
  	m_EE.m_executor->ClearActiveBlocksInRange(0, PS2::EE_RAM_SIZE, false);
  	m_vpu0->GetContext().m_executor->ClearActiveBlocksInRange(0, PS2::MICROMEM0SIZE, false);
  	m_vpu1->GetContext().m_executor->ClearActiveBlocksInRange(0, PS2::MICROMEM1SIZE, false);
@@ -3148,7 +3320,7 @@ index ba72195..233b802 100644
  
  	archive.BeginReadFile(STATE_EE)->Read(&m_EE.m_State, sizeof(MIPSSTATE));
  	archive.BeginReadFile(STATE_VU0)->Read(&m_VU0.m_State, sizeof(MIPSSTATE));
-@@ -415,6 +554,12 @@ void CSubSystem::LoadState(Framework::CZipArchiveReader& archive)
+@@ -415,6 +563,12 @@ void CSubSystem::LoadState(Framework::CZipArchiveReader& archive)
  	m_gif.LoadState(archive);
  	m_ipu.LoadState(archive);
  	m_os->GetLibMc2().LoadState(archive);
@@ -3161,7 +3333,7 @@ index ba72195..233b802 100644
  }
  
  void CSubSystem::SetupEePageTable()
-@@ -587,6 +732,8 @@ uint32 CSubSystem::IOPortWriteHandler(uint32 nAddress, uint32 nData)
+@@ -587,6 +741,8 @@ uint32 CSubSystem::IOPortWriteHandler(uint32 nAddress, uint32 nData)
  		if(m_gs != NULL)
  		{
  			m_gs->WritePrivRegister(nAddress, nData);
@@ -3171,10 +3343,25 @@ index ba72195..233b802 100644
  	}
  	else
 diff --git a/Source/ee/Ee_SubSystem.h b/Source/ee/Ee_SubSystem.h
-index 8628a45..4be8345 100644
+index 8628a45..04a4320 100644
 --- a/Source/ee/Ee_SubSystem.h
 +++ b/Source/ee/Ee_SubSystem.h
-@@ -104,6 +104,8 @@ namespace Ee
+@@ -66,6 +66,14 @@ namespace Ee
+ 		CIPU m_ipu;
+ 		CTimer m_timer;
+ 		CPS2OS* m_os = nullptr;
++
++		//PuchiEmulator (v0.116.0): la porción en marcha. El código traducido puede acabar una y seguir con la siguiente
++		//sin volver a ExecuteCpu (CPS2VM::PuchiPorcion)
++		int m_puchiPorcion = 0;		//sus ciclos
++		int m_puchiHecho = 0;		//los hechos antes de lo que se está ejecutando
++		int m_puchiPedido = 0;		//los que se han dado a lo que se está ejecutando
++		bool m_puchiSalta = false;	//lo hecho ya está contado
++		bool PuchiPide() const { return m_puchiPide; }
+ 		CIopBios& m_iopBios;
+ 
+ 		void* operator new(size_t allocSize)
+@@ -104,6 +112,8 @@ namespace Ee
  		void ExecuteIpu();
  
  		void CheckPendingInterrupts();
@@ -3183,7 +3370,7 @@ index 8628a45..4be8345 100644
  
  		void FlushInstructionCache();
  
-@@ -113,6 +115,18 @@ namespace Ee
+@@ -113,6 +123,18 @@ namespace Ee
  		StatusRegisterCheckerMap m_statusRegisterCheckers;
  		bool m_isIdle = false;
  

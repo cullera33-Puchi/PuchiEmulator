@@ -23,6 +23,7 @@ extern bool g_puchiRedondeoCero;
 namespace PuchiEe
 {
 	void PonBanderas(u32 dest, u32 r);
+	u32 g_cambios = 0;
 	static bool g_cambio = false;	//se ha quitado una región mientras el código traducido estaba en marcha
 
 	//---- Funciones que llama el código traducido ----
@@ -121,6 +122,7 @@ namespace PuchiEe
 		return e.nPC == pc + 4 ? Mira(c) : Corta(c);
 	}
 	static s32 Ay_Corta(s32 c) { return Corta(c); }
+	static s32 Ay_Porcion(s32 c, u32 pc) { return Porcion(c, pc); }
 	static s32 Ay_Mira(s32 c) { return Mira(c); }
 	//`ei`: abre las interrupciones. Si hay una esperando, la región tiene que salir
 	static s32 Ay_Abre(s32 c)
@@ -224,8 +226,9 @@ namespace PuchiEe
 		if(!r.casilla) return;
 		puchi_ee_suelta(static_cast<int>(r.casilla), DirFalta());
 		g_cambio = true;
+		g_cambios++;
 	}
-	void ReiniciaTraductor() { g_cambio = true; }
+	void ReiniciaTraductor() { g_cambio = true; g_cambios++; }
 	void SinCambios() { g_cambio = false; }
 
 	//---- La región ----
@@ -237,6 +240,7 @@ namespace PuchiEe
 		F_COND,
 		F_LLAMA,	//JAL
 		F_LLAMA_R,	//JALR
+		F_DENTRO,	//JAL a una función en línea: sigue por ella
 		F_REGISTRO,	//JR
 		F_CORTA,	//SYSCALL, VCALLMS
 		F_SISTEMA,	//los mismos, siguiendo detrás
@@ -247,6 +251,7 @@ namespace PuchiEe
 		u32 dir = 0;
 		Bloque* b = nullptr;
 		bool fuera = false;		//no se traduce: la región sale a su dirección
+		s32 marco = 0;			//en qué función en línea está; 0, en ninguna
 		Final fin = F_CAE;
 		s32 cae = -1, salta = -1;
 		std::vector<s32> casos;		//destinos conocidos de un JR
@@ -306,29 +311,107 @@ namespace PuchiEe
 		struct Marca { u8 tipo; s32 nodo; };	//0 if, 1 bloque, 2 bucle
 		std::vector<Marca> pila;
 
+		//---- Funciones en línea (v0.116.0) ----
+		//
+		//Llamar a una función cuesta dejar todos los registros en la memoria, pasar por la tabla y volver a leerlos: en
+		//Los Simpson, más de cien mil veces por campo, la mitad a funciones de menos de 32 instrucciones. Las pequeñas se
+		//traducen dentro de quien las llama, una copia por llamada, y la vuelta es un camino más de la región. Si se sale
+		//a mitad, todo está como si se hubiera llamado: r31 lleva su dirección de vuelta
+
+		struct Marco
+		{
+			s32 padre = -1;
+			u32 funcion = 0, vuelta = 0, hondo = 0;
+			bool cambiaRa = false;	//la vuelta se compara: la función guarda r31 y lo recupera
+		};
+		std::vector<Marco> marcos{Marco()};
+		struct Funcion { bool sirve = false, cambiaRa = false; u32 n = 0; };
+		std::unordered_map<u32, Funcion> funciones;
+		u32 enLinea = 0;	//instrucciones de más, por las copias
+
+		const Funcion& Mira(u32 dir)
+		{
+			auto [it, nueva] = funciones.try_emplace(dir);
+			Funcion& f = it->second;
+			if(!nueva) return f;
+			std::vector<u32> cola{dir};
+			for(size_t q = 0; q < cola.size(); q++)
+			{
+				const u32 d = cola[q];
+				Bloque* b = (d & 3) || q >= 16 ? nullptr : PreparaBloque(d);
+				if(!b || b->virt != d || !Sirve(*b) || (f.n += b->n) > g_opciones.enLinea) return f;
+				for(u32 i = 0; i < b->n; i++)
+				{
+					Usos u;
+					if(!EsSalto(static_cast<Id>(b->ins[i].id))) UsosDe(static_cast<Id>(b->ins[i].id), b->ins[i].op, u);
+					if((u.toca.g >> 31) & 1) f.cambiaRa = true;
+				}
+				auto va = [&](u32 x) { if(std::find(cola.begin(), cola.end(), x) == cola.end()) cola.push_back(x); };
+				const u32 sigue = d + b->n * 4;
+				if(b->salto < 0)
+				{
+					if(g_usos[b->ins[b->n - 1].id] & CORTA) return f;
+					va(sigue);
+					continue;
+				}
+				const Ins& i = b->ins[b->salto];
+				switch(i.id)
+				{
+				case I_J: va(Destino(I_J, i.op, d + b->salto * 4)); break;
+				case I_JAL: case I_JALR: f.cambiaRa = true; va(sigue); break;
+				case I_JR: if(RS(i.op) != 31) return f; break;
+				default: va(Destino(static_cast<Id>(i.id), i.op, d + b->salto * 4)); va(sigue);
+				}
+			}
+			f.sirve = true;
+			return f;
+		}
+		//El marco de una llamada que va en línea, o 0
+		s32 EnLinea(const Nodo& x, u32 destino, u32 vuelta)
+		{
+			if(!g_opciones.enLinea || !(x.b->usos || x.b->calor || x.b->region)) return 0;
+			if(marcos[x.marco].hondo >= g_opciones.enLineaHondo || destino == n[0].dir) return 0;
+			for(s32 m = x.marco; m > 0; m = marcos[m].padre) if(marcos[m].funcion == destino) return 0;
+			const Funcion& f = Mira(destino);
+			if(!f.sirve || enLinea + f.n > g_opciones.enLineaTotal) return 0;
+			enLinea += f.n;
+			Marco m;
+			m.padre = x.marco;
+			m.funcion = destino;
+			m.vuelta = vuelta;
+			m.hondo = marcos[x.marco].hondo + 1;
+			m.cambiaRa = f.cambiaRa;
+			marcos.push_back(m);
+			return static_cast<s32>(marcos.size() - 1);
+		}
+
 		//---- Descubrir el código ----
 
 		bool Descubre(Bloque& e)
 		{
-			std::unordered_map<u32, s32> num;
+			std::unordered_map<u64, s32> num;
 			std::vector<s32> cola;
-			auto nodo = [&](u32 dir) {
-				auto it = num.find(dir);
+			auto nodoEn = [&](u32 dir, s32 marco) {
+				const u64 clave = (static_cast<u64>(marco) << 32) | dir;
+				auto it = num.find(clave);
 				if(it != num.end()) return it->second;
 				const s32 k = static_cast<s32>(n.size());
-				num.emplace(dir, k);
+				num.emplace(clave, k);
 				n.emplace_back();
 				n[k].dir = dir;
+				n[k].marco = marco;
 				cola.push_back(k);
 				return k;
 			};
-			nodo(e.virt);
+			nodoEn(e.virt, 0);
 			for(size_t q = 0; q < cola.size(); q++)
 			{
 				const s32 k = cola[q];
 				const u32 dir = n[k].dir;
+				const s32 marco = n[k].marco;
+				auto nodo = [&](u32 d) { return nodoEn(d, marco); };
 				Bloque* b = (dir & 3) ? nullptr : PreparaBloque(dir);
-				if(!b || b->virt != dir || !Sirve(*b) || (q && total + b->n > g_opciones.maxInstrucciones))
+				if(!b || b->virt != dir || !Sirve(*b) || (q && total + b->n > g_opciones.maxInstrucciones + enLinea))
 				{
 					n[k].fuera = true;
 					continue;
@@ -350,9 +433,22 @@ namespace PuchiEe
 				switch(i.id)
 				{
 				case I_J: { n[k].fin = F_SALTA; const s32 x = nodo(Destino(I_J, i.op, pc)); n[k].salta = x; } break;
-				case I_JAL: { n[k].fin = F_LLAMA; const s32 x = nodo(sigue); n[k].cae = x; } break;
+				case I_JAL:
+				{
+					const u32 destino = Destino(I_JAL, i.op, pc);
+					if(const s32 m = EnLinea(n[k], destino, sigue)) { n[k].fin = F_DENTRO; const s32 x = nodoEn(destino, m); n[k].salta = x; }
+					else { n[k].fin = F_LLAMA; const s32 x = nodo(sigue); n[k].cae = x; }
+				}
+				break;
 				case I_JALR: { n[k].fin = F_LLAMA_R; const s32 x = nodo(sigue); n[k].cae = x; } break;
 				case I_JR:
+					if(marco && RS(i.op) == 31)
+					{
+						const s32 x = nodoEn(marcos[marco].vuelta, marcos[marco].padre);
+						if(!marcos[marco].cambiaRa) { n[k].fin = F_SALTA; n[k].salta = x; }
+						else { n[k].fin = F_REGISTRO; n[k].casos.push_back(x); }
+						break;
+					}
 					n[k].fin = F_REGISTRO;
 					for(u32 d = 0; d < b->cuantosDestinos; d++)
 						if(((b->destinos[d] ^ dir) & 0xE0000000) == 0) { const s32 x = nodo(b->destinos[d]); n[k].casos.push_back(x); }
@@ -626,6 +722,12 @@ namespace PuchiEe
 				d.g[r] = a;
 				if(a & gK) d.k[r] = e[0]->k[r];
 			}
+			for(u32 r = 1; r < 32; r++)
+			{
+				bool igual = e[0]->q[r] != 0;
+				for(auto* x : e) igual &= x->q[r] == e[0]->q[r] && x->qd[r] == e[0]->qd[r];
+				if(igual) { d.q[r] = e[0]->q[r]; d.qd[r] = e[0]->qd[r]; }
+			}
 			for(u32 r = 0; r < NF; r++)
 			{
 				if(!((vivos.f >> r) & 1)) continue;
@@ -674,6 +776,7 @@ namespace PuchiEe
 				Conjunto usa = x.usados;
 				usa.Une(x.bUsa);
 				Fusiona(e, x.vivos, usa, *d);
+				for(u32 r = 1; r < 32; r++) if((x.bToca.g >> r) & 1) d->q[r] = 0;
 				for(u32 r = 1; r < NG; r++)
 				{
 					u8& m = d->g[r];
@@ -797,16 +900,43 @@ namespace PuchiEe
 			void Vuelve() { t.s = *s; t.pend = pend; t.saK = saK; }
 		};
 
-		//Sale si se han acabado los ciclos, como Play! al acabar cada bloque (solo para comparar con Play!)
+		//Con los ciclos acabados y los registros en su sitio: la consola avanza y, si se puede seguir en la misma instrucción,
+		//los vuelve a leer como los tiene `d` y salta a `etiqueta` (v0.116.0)
 		template <typename Fn>
-		void MiraCiclos(Fn&& sale)
+		void OtraPorcion(u32 etiqueta, const Estado& d, const Conjunto& vivos, Fn&& dir)
 		{
+			if(!g_opciones.porciones) return;
+			VuelcaTodo();
+			RestaCiclos();
+			c->Lee(vCiclos);
+			dir();
+			Llama(A_PORCION);
+			c->PonYLee(vCiclos);
+			c->I(0);
+			c->O(W_GT_S);
+			Si();
+			{
+				Copia copia(*this);
+				OlvidaTodo();
+				Convierte(d, vivos);
+				c->O(W_BR, etiqueta + 1);
+				copia.Vuelve();
+			}
+			Fin();
+		}
+		//Sale si se han acabado los ciclos, como Play! al acabar cada bloque (solo para comparar con Play!)
+		template <typename Fn, typename Dir>
+		void MiraCiclos(Fn&& sale, Dir&& dir)
+		{
+			Conjunto todos;
+			todos.Todo();
 			RestaCiclos();
 			c->Lee(vCiclos);
 			c->I(0);
 			c->O(W_LE_S);
 			Si();
 			Copia copia(*this);
+			OtraPorcion(0, *copia.s, todos, dir);
 			sale();
 			copia.Vuelve();
 			Fin();
@@ -817,7 +947,7 @@ namespace PuchiEe
 			Nodo& x = n[a];
 			if(x.fuera) { SaleA(x.dir); return; }
 			const bool atras = x.orden <= n[de].orden;
-			if(porBloques) MiraCiclos([&]() { SaleA(x.dir); });
+			if(porBloques) MiraCiclos([&]() { SaleA(x.dir); }, [&]() { c->I(x.dir); });
 			if(!atras && !x.encuentro && !x.cabecera) { Arbol(a); return; }
 			RestaCiclos();
 			if(pasada == 1)
@@ -842,6 +972,7 @@ namespace PuchiEe
 				c->O(W_GT_S);
 				c->O(W_BR_SI, Prof(2, a));
 				s = *x.entrada;
+				OtraPorcion(Prof(2, a), *x.entrada, x.vivos, [&]() { c->I(x.dir); });
 				SaleA(x.dir);
 			}
 			else if(x.encuentro) c->O(W_BR, Prof(1, a));
@@ -929,10 +1060,10 @@ namespace PuchiEe
 			OlvidaTodo();
 			RestaCiclos();
 			saK = -1;
-			if(porBloques) MiraCiclos([&]() { Sale([&]() { destino(); c->O(W_EXT_U); }); });
+			if(porBloques) MiraCiclos([&]() { Sale([&]() { destino(); c->O(W_EXT_U); }); }, destino);
 			//Muchas llamadas una dentro de otra: se sale, y el bucle de fuera sigue por la función
 			c->Lee(vHondo);
-			c->I(48);
+			c->I(g_opciones.hondo);
 			c->O(W_GE_U);
 			Si();
 			{
@@ -964,6 +1095,42 @@ namespace PuchiEe
 			c->O(W_LE_S);
 			c->O(W_O);
 			Si();
+			if(g_opciones.porciones)
+			{
+				c->O(W_BLOQUE, 0x40);
+				c->Lee(pc);
+				c->I(vuelta);
+				c->O(W_EQ);
+				c->O(W_BR_SI, 0);
+				//No ha vuelto: la función no está traducida, o ha seguido por código de fuera de su región. Se sigue desde aquí
+				//dentro hasta que vuelva, en lugar de deshacer todas las llamadas
+				c->Lee(vCiclos);
+				destino();
+				c->Lee(pc);
+				c->Lee(pc);
+				c->I(1);
+				c->O(W_EQ);
+				c->O(W_ELIGE);
+				c->I(vuelta);
+				c->Lee(vHondo);
+				Llama(A_LLAMA);
+				c->PonYLee(vCiclos);
+				c->I(0);
+				c->O(W_GT_S);
+				c->O(W_BR_SI, 1);
+				c->O(W_FIN);
+				static const std::unique_ptr<Estado> enMemoria = []() { auto e = std::make_unique<Estado>(); e->EnMemoria(); return e; }();
+				OtraPorcion(0, *enMemoria, Conjunto(), [&]() { c->I(vuelta); });
+				c->Lee(vCiclos);
+				c->O(W_EXT_U);
+				c->L(32);
+				c->O(W_SHL64);
+				c->L(vuelta);
+				c->O(W_O64);
+				c->O(W_VUELVE);
+			}
+			else
+			{
 			//Una función que no está traducida devuelve 1: se sigue por ella en el bucle de fuera
 			c->Lee(pc);
 			c->I(1);
@@ -979,6 +1146,7 @@ namespace PuchiEe
 			c->Lee(r);
 			c->O(W_FIN);
 			c->O(W_VUELVE);
+			}
 			Fin();
 			Arista(k, n[k].cae);
 		}
@@ -1027,6 +1195,8 @@ namespace PuchiEe
 			for(u32 i = 0; i < hasta; i++)
 			{
 				if(hecha[i]) continue;
+				bAct = &b;
+				iAct = i;
 				if(const u32 j = Pareja(b, i, hasta))
 				{
 					const u16 id = b.ins[i].id;
@@ -1089,6 +1259,7 @@ namespace PuchiEe
 				}
 				Instruccion(b.ins[i], x.dir + i * 4);
 			}
+			bAct = nullptr;
 			pend += b.n;
 			if(b.salto < 0) { Arista(k, x.cae); return; }
 			const Ins& salto = b.ins[b.salto];
@@ -1096,6 +1267,11 @@ namespace PuchiEe
 			switch(x.fin)
 			{
 			case F_SALTA:
+				Hueco(b, x.dir);
+				Arista(k, x.salta);
+				break;
+			case F_DENTRO:
+				EscK(31, pcSalto + 8);
 				Hueco(b, x.dir);
 				Arista(k, x.salta);
 				break;
@@ -1272,7 +1448,7 @@ namespace PuchiEe
 		{
 			auto* t = static_cast<Traduccion*>(this);
 			usada[cl][r] = true;
-			static const u8 tipo[CLASES] = {I64, I32, V128, V128, V128, V128, V128, V128, I32, I64, V128, I32, I32, I64, I32};
+			static const u8 tipo[CLASES] = {I64, I32, V128, V128, V128, V128, V128, V128, I32, I64, V128, I32, I32, I64, I32, I32};
 			numero[cl][r] = static_cast<u16>(2 + t->tipos.size());
 			t->tipos.push_back(tipo[cl]);
 		}
@@ -1282,7 +1458,7 @@ namespace PuchiEe
 	static const void* const g_ayudas[AYUDAS] = {
 	    (const void*)&Ay_Lee8, (const void*)&Ay_Lee16, (const void*)&Ay_Lee32, (const void*)&Ay_Lee64, (const void*)&Ay_Lee128, (const void*)&Ay_Lee32U, (const void*)&Ay_Lee64U,
 	    (const void*)&Ay_G8, (const void*)&Ay_G16, (const void*)&Ay_G32, (const void*)&Ay_G64, (const void*)&Ay_G128, (const void*)&Ay_G32U, (const void*)&Ay_G64U,
-	    (const void*)&Ay_Interpreta, (const void*)&Ay_Corta, (const void*)&Ay_Banderas, (const void*)&Ay_Mira, (const void*)&Ay_Abre, (const void*)&Ay_Sistema};
+	    (const void*)&Ay_Interpreta, (const void*)&Ay_Corta, (const void*)&Ay_Banderas, (const void*)&Ay_Mira, (const void*)&Ay_Abre, (const void*)&Ay_Sistema, (const void*)&Ay_Porcion, (const void*)&LlamaDentro};
 
 	//Un módulo con una función por región
 	static void Modulo(Codigo& m, const std::vector<Traduccion*>& f)
@@ -1310,7 +1486,7 @@ namespace PuchiEe
 		tipo({I32}, {I32});
 		tipo({I32, I32}, {});
 		m.Seccion(1, s);
-		static const u8 deAyuda[AYUDAS] = {1, 1, 1, 2, 3, 1, 2, 4, 4, 4, 5, 6, 4, 5, 7, 8, 9, 8, 8, 7};
+		static const u8 deAyuda[AYUDAS] = {1, 1, 1, 2, 3, 1, 2, 4, 4, 4, 5, 6, 4, 5, 7, 8, 9, 8, 8, 7, 1, 7};
 		s.b.clear();
 		s.U(AYUDAS + 2);
 		s.Nombre("e");
@@ -1403,7 +1579,7 @@ namespace PuchiEe
 			t->porBloques = g_opciones.exacto & 2;
 			t->redondeo = g_puchiRedondeoCero;
 			if(!t->Descubre(e)) continue;
-			for(auto& x : t->n) if(x.b) cubiertos.insert(x.b->ini);
+			for(auto& x : t->n) if(x.b && !x.marco) cubiertos.insert(x.b->ini);
 			largo += t->total;
 			ts.push_back(std::move(t));
 			cual.push_back(i);
@@ -1435,8 +1611,13 @@ namespace PuchiEe
 			r->entrada = entradas[cual[i]]->ini;
 			r->virt = entradas[cual[i]]->virt;
 			r->casilla = casillas[i];
-			for(s32 k : t.rpo) r->tramos.push_back({t.n[k].b->ini, t.n[k].b->Fin()});
+			for(s32 k : t.rpo)
+			{
+				r->tramos.push_back({t.n[k].b->ini, t.n[k].b->Fin()});
+				if(!t.n[k].marco) r->propios.push_back(t.n[k].b->ini);
+			}
 			std::sort(r->tramos.begin(), r->tramos.end());
+			r->tramos.erase(std::unique(r->tramos.begin(), r->tramos.end()), r->tramos.end());
 			r->instrucciones = t.total;
 			g_medidas.instrTraducidas += t.total;
 			hechas[cual[i]] = r;

@@ -29,7 +29,7 @@ void PuchiMuestrearBloque(uint32 d){ muestras[d]++; }
 void PuchiMuestrearBloqueIop(uint32){}
 static CPs2VmPuchi* maquina = nullptr;
 int main() { return 0; }
-namespace PuchiEe { extern uint32_t g_espia[8], g_espiadas[8]; void Veces(); void Vuelca(uint32_t); void Llamadas(uint32_t); uint32_t PruebaAzar(uint32_t, uint32_t, uint32_t); extern std::unordered_map<uint32_t, uint32_t> g_quien[4]; extern bool g_cuentaQuien; }
+namespace PuchiEe { extern uint32_t g_espia[8], g_espiadas[8]; void Veces(); void Vuelca(uint32_t); void Llamadas(uint32_t); uint32_t PruebaAzar(uint32_t, uint32_t, uint32_t); extern std::unordered_map<uint32_t, uint32_t> g_quien[4]; extern bool g_cuentaQuien; extern uint32_t g_vigila; }
 extern "C" {
 EMSCRIPTEN_KEEPALIVE int b_crear()
 {
@@ -117,7 +117,7 @@ EMSCRIPTEN_KEEPALIVE void b_ajuste(int k, int v)
 	if(k == 5) g_puchiLotes = v != 0;
 	if(k == 12) g_puchiEnLinea = v != 0;
 	if(k == 13) g_puchiEsperasDos = v != 0;
-	if((k >= 20 && k < 28) || k == 35 || k == 36 || k == 37) PuchiEe::Ajusta(k, v);
+	if((k >= 20 && k < 28) || (k >= 35 && k <= 37) || (k >= 39 && k <= 44)) PuchiEe::Ajusta(k, v);
 	if(k == 28) PuchiVu::g_activo = v != 0;
 	if(k == 32) g_puchiEeRitmo = static_cast<uint32>(v);
 	if(k == 33) g_puchiPaso = static_cast<uint32>(v);
@@ -139,9 +139,9 @@ EMSCRIPTEN_KEEPALIVE void b_traductor()
 {
 	auto& m = PuchiEe::g_medidas;
 	printf("  traductor: %u bloques (%u de Play!), %u regiones en %u módulos (%u vivas, %u invalidadas, %u fallidas), %u instrucciones, %.0f KB, %.0f ms (%.0f de crear módulos)\n", m.bloques, m.bloquesPlay, m.regiones, m.modulos, m.regionesVivas, m.invalidadas, m.fallidas, m.instrTraducidas, m.kbCodigo, m.msTraducir, m.msModulos);
-	printf("  entradas %.0f (regiones %.0f, Play! %.0f), instrucciones: %.0f interpretadas, %.0f en regiones\n", (double)m.entradas, (double)m.deRegiones, (double)m.dePlay, (double)m.interpretadas, (double)m.enRegiones);
+	printf("  entradas %.0f (regiones %.0f, Play! %.0f), instrucciones: %.0f interpretadas, %.0f en regiones; porciones sin salir %.0f, llamadas dentro %.0f\n", (double)m.entradas, (double)m.deRegiones, (double)m.dePlay, (double)m.interpretadas, (double)m.enRegiones, (double)m.porciones, (double)m.dentro);
 	printf("  IOP: %u interpretados, %u compilados\n", PuchiIop::g_interpretados, PuchiIop::g_compilados);
-	m.entradas = m.deRegiones = m.dePlay = m.interpretadas = m.enRegiones = 0;
+	m.entradas = m.deRegiones = m.dePlay = m.interpretadas = m.enRegiones = m.porciones = m.dentro = 0;
 }
 //Lo aprendido del código de una vez para otra (v0.115.0): ponerlo, adelantar las regiones tras un estado y sacarlo
 EMSCRIPTEN_KEEPALIVE void b_aprende(const uint8_t* datos, int bytes) { PuchiEe::PonAprendido(datos, static_cast<uint32_t>(bytes)); }
@@ -165,6 +165,7 @@ EMSCRIPTEN_KEEPALIVE double b_tr(int k)
 //Imágenes que ha enseñado el juego (0) y las que hacía de más en el mismo campo (1)
 EMSCRIPTEN_KEEPALIVE uint32 b_imagenes(int k) { return k ? g_puchiRepetidas : g_puchiImagenes; }
 EMSCRIPTEN_KEEPALIVE uint32 b_pantalla(int k) { return k ? maquina->m_ee->m_gs->m_nDISPFB2.value.d0 : maquina->m_ee->m_gs->m_nDISPFB1.value.d0; }
+EMSCRIPTEN_KEEPALIVE void b_vigila(uint32 dir) { PuchiEe::g_vigila = dir; }
 EMSCRIPTEN_KEEPALIVE uint32 b_espia(int k, uint32 dir) { if(dir) { PuchiEe::g_espia[k] = dir; PuchiEe::g_espiadas[k] = 0; } return PuchiEe::g_espiadas[k]; }
 EMSCRIPTEN_KEEPALIVE void b_veces() { PuchiEe::Veces(); }
 EMSCRIPTEN_KEEPALIVE void b_llamadas(int campos) { PuchiEe::Llamadas(campos); }

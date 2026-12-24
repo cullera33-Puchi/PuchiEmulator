@@ -168,6 +168,8 @@
 			}
 			inicio.push_back(static_cast<u32>(cod.size()));
 			if(otra) cod.push_back((55u << 26) | (30u << 21) | (31u << 16) | (dir >> 8 & 0xF0));
+			//Vuelve una instrucción más allá: la vuelta de una función en línea no siempre es la suya (v0.116.0)
+			if(N(20) == 0) cod.push_back((9u << 26) | (31u << 21) | (31u << 16) | 4);
 			Trozo(N(3));
 			cod.push_back((31u << 21) | 8);
 			cod.push_back(Una());
@@ -230,6 +232,7 @@
 		}
 	}
 	extern std::unordered_map<u32, u32> g_quien[4];
+	extern std::vector<std::unique_ptr<Region>> g_regiones;
 	//Cuántas veces se ha hecho cada bloque en el intérprete, agrupado: el número que más se repite dice cuántas
 	//imágenes ha preparado el juego en ese tiempo
 	void Veces()
@@ -248,6 +251,28 @@
 	//Con todo en el intérprete: a qué funciones se llama y cómo son (v0.115.0)
 	void Llamadas(u32 campos)
 	{
+		//De dónde salen las entradas de las regiones: funciones, vueltas de una llamada (al salir a mitad) u otras
+		{
+			std::unordered_set<u32> destinos;
+			for(auto& q : g_quien[0])
+				if(Bloque* b = BuscaBloque(DirCodigo(q.first)); b && b->salto >= 0 && b->ins[b->salto].id == I_JAL)
+					destinos.insert(Destino(I_JAL, b->ins[b->salto].op, q.first + b->salto * 4));
+			u32 cuantas[3] = {}, instr[3] = {};
+			double veces[3] = {};
+			std::unordered_map<u32, u32> copias;
+			for(auto& r : g_regiones)
+			{
+				if(!r->viva) continue;
+				const u32 antes = r->entrada >= 8 && r->entrada < TAM_RAM ? *reinterpret_cast<const u32*>(g_ram + r->entrada - 8) : 0;
+				const int c = destinos.count(r->virt) ? 0 : (antes >> 26) == 3 || ((antes >> 26) == 0 && (antes & 0x3F) == 9) ? 1 : 2;
+				cuantas[c]++;
+				instr[c] += r->instrucciones;
+				if(auto it = g_quien[1].find(r->virt); it != g_quien[1].end()) veces[c] += it->second;
+				for(auto& [ini, fin] : r->tramos) for(u32 d = ini; d < fin; d += 4) copias[d]++;
+			}
+			printf("  regiones: de funciones %u (%u mil instr, %.0f entradas), de vueltas %u (%u mil, %.0f), otras %u (%u mil, %.0f); instrucciones distintas %zu mil\n",
+			    cuantas[0], instr[0] / 1000, veces[0] / campos, cuantas[1], instr[1] / 1000, veces[1] / campos, cuantas[2], instr[2] / 1000, veces[2] / campos, copias.size() / 1000);
+		}
 		std::unordered_map<u32, double> veces;	//de cada bloque
 		double instr = 0;
 		for(auto& q : g_quien[0])
@@ -290,7 +315,46 @@
 			double v = 0, d = 0; u32 cuantas = 0;
 			for(auto& [dir, x] : f) if(x.hoja && x.n <= tope) { v += x.llamadas; d += x.dentro; cuantas++; }
 			printf("  hojas de hasta %u: %u, %.0f llamadas (%.0f %%), %.0f mil instrucciones\n", tope, cuantas, v / campos, 100 * v / jal, d / campos / 1000);
+			v = d = 0; cuantas = 0;
+			for(auto& [dir, x] : f) if(x.n <= tope) { v += x.llamadas; d += x.dentro; cuantas++; }
+			printf("  todas las de hasta %u: %u, %.0f llamadas (%.0f %%), %.0f mil instrucciones\n", tope, cuantas, v / campos, 100 * v / jal, d / campos / 1000);
 		}
+		//Qué instrucciones se hacen más
+		std::unordered_map<std::string, double> clase;
+		double escrituras = 0, segundas = 0, enPila = 0;
+		double accesos[16] = {};	//por lo que ha visto el intérprete: 1, RAM; 2, la memoria rápida; 4, otra; 8, junto a código
+		for(auto& [pc, v] : veces)
+		{
+			Bloque* b = BuscaBloque(DirCodigo(pc));
+			u32 bases = 0;	//registros con los que ya se ha escrito en este bloque, sin cambiar desde entonces
+			for(u32 i = 0; i < b->n; i++)
+			{
+				const Id id = static_cast<Id>(b->ins[i].id);
+				clase[g_nombres[id]] += v;
+				if(g_usos[id] & MEM) accesos[b->ins[i].visto & 15] += v;
+				const u32 op = b->ins[i].op;
+				const bool esc = id == I_SB || id == I_SH || id == I_SW || id == I_SD || id == I_SQ || id == I_SWC1 || id == I_SQC2;
+				if(esc)
+				{
+					escrituras += v;
+					if(bases & (1u << RS(op))) segundas += v;
+					if(RS(op) == 29) enPila += v;
+					bases |= 1u << RS(op);
+				}
+				Usos u;
+				if(!EsSalto(id)) UsosDe(id, op, u);
+				bases &= ~static_cast<u32>(u.toca.g);
+			}
+		}
+		std::vector<std::pair<double, std::string>> lc;
+		for(auto& [c, v] : clase) lc.push_back({v, c});
+		std::sort(lc.rbegin(), lc.rend());
+		printf("  mezcla:");
+		for(size_t i = 0; i < lc.size() && i < 44; i++) printf(" %s %.1f%%", lc[i].second.c_str(), 100 * lc[i].first / instr);
+		printf("\n  escrituras %.0f mil por campo; con la base de otra del mismo bloque %.0f %%, en la pila %.0f %%\n", escrituras / campos / 1000, 100 * segundas / escrituras, 100 * enPila / escrituras);
+		printf("  accesos, en miles por campo:");
+		for(u32 i = 0; i < 16; i++) if(accesos[i] > 0) printf(" %u: %.0f", i, accesos[i] / campos / 1000);
+		printf("\n");
 		std::vector<std::pair<double, u32>> l;
 		for(auto& [dir, x] : f) l.push_back({x.llamadas, dir});
 		std::sort(l.rbegin(), l.rend());

@@ -447,6 +447,38 @@ la imagen (`PuchiAparcar`), las texturas en formatos de profundidad van por el c
 cuenta de páginas de una textura que no empieza en una página (`GsCachedArea`) y el resto de una subida de 24 bits a
 medias al cargar un estado.
 
+### Funciones en línea, una comprobación por base y porciones sin salir (v0.116.0)
+
+Tres cosas que hacía de más el código traducido del EE, medidas con Los Simpson: Hit & Run (5,9 millones de instrucciones
+por campo):
+
+- **Llamadas.** 113.000 `jal` por campo, el 68 % a funciones de 32 instrucciones o menos. Cada una dejaba todos los
+  registros en la memoria, pasaba por la tabla de funciones y los volvía a leer. Las pequeñas se traducen dentro de quien
+  las llama (`EnLinea` y `Marco` en `EeTraductor.cpp`): una copia por llamada, y la vuelta es un camino más de la región.
+  r31 lleva siempre su dirección de vuelta, así que salir a mitad deja todo como si se hubiera llamado. Si la función
+  guarda r31 y lo recupera, la vuelta se compara. Hasta tres, unas dentro de otras, y 1.000 instrucciones de más por
+  región (`ps2_ajuste` 39 a 41). Solo en llamadas que se han hecho alguna vez.
+- **Memoria.** Cada escritura miraba en la tabla de páginas si la suya tenía código, y cada lectura, si estaba en la RAM.
+  Ahora se mira la base una vez (`BaseQ` en `EeInstrucciones.inc`): `g_ramLibre` dice, por trozos de 64 KB, si ni ese ni
+  los de los lados tienen páginas protegidas, y entonces cualquier acceso con esa base (16 bits de desplazamiento) vale
+  sin mirar más. Lo comprobado sigue a los registros copiados y a los que se les suma una constante, pasa por los
+  encuentros de caminos si todos traen lo mismo, y se olvida en las llamadas. Solo con accesos que el intérprete ha visto
+  siempre en la RAM y lejos del código (`VISTO_PEGADA`). `ps2_ajuste(42, 0)` lo quita.
+- **Porciones e interrupciones sin salir.** El EE trabaja a porciones de 4.800 ciclos (unas 1.200 por campo) y entre medias
+  avanzan las demás partes de la consola; además, Los Simpson tiene unas 550 interrupciones por campo. En los dos casos
+  salía la región y, con ella, todas las que la habían llamado, unas 25: después se entraba en cada una por la dirección
+  de vuelta, que acababa siendo otra región con una copia del código. Ahora la región deja sus registros en su sitio y
+  llama a la consola (`A_PORCION`, `Porcion` en `EeDespacho.cpp`, `CPS2VM::PuchiPorcion`), que hace lo mismo y en el mismo
+  orden que `RunFrame`, `UpdateEe` y `UpdateIop`. Si salta una interrupción, la ejecuta ahí mismo con otro `Ejecuta`, y se
+  sigue si el procesador vuelve a la misma instrucción con los mismos registros. Sale al acabar el campo (los estados se
+  guardan siempre fuera) o si el hilo ha seguido por otro sitio (`m_puchiSalta`, `g_sale` y `g_saleA`).
+- **Funciones que no vuelven a la primera.** Si la función llamada no está traducida o sigue por código de fuera de su
+  región, `LlamaDentro` la sigue desde ahí hasta que vuelva, en lugar de deshacer todas las llamadas.
+- Con las dos, en Los Simpson las entradas a regiones pasan de unas 16.000 a unas 4.200 por campo y hay menos regiones,
+  porque los sitios a los que se volvía ya no lo son. `ps2_ajuste(43, 0)` las quita y 44 es el tope de llamadas, unas
+  dentro de otras (40, y 24 más para lo de dentro de una interrupción). Dentro no se traduce código del EE: es lo que más
+  pila gasta, y un hilo de Safari tiene 512 KB (`JSC_maxPerThreadStackUsage` en `jsc` lo imita; funciona con 320).
+
 ## GameCube (v0.81.0)
 
 Dolphin (https://github.com/dolphin-emu/dolphin, commit `2a1bcd932f370a4f315ea4599426a4bc6c4a5661`, GPLv2+), compilado con `nucleos/compilar_gc.sh` (Emscripten 4.0.10, CMake y Ninja) en `public/nucleos/dolphin.js` y `dolphin.wasm` (unos 8,5 MB). No es un núcleo de libretro: su envoltura es `nucleos/gc/main.cpp` (funciones `gc_*`, enlazada como arnés con `PUCHI_ARNES_DIR`) y el adaptador de la app, `src/emulador/nucleoDolphin.ts`.

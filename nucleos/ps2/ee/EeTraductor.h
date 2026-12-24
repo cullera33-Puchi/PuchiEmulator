@@ -16,7 +16,7 @@ namespace PuchiEe
 		u32 op;
 	};
 
-	enum : u8 { VISTO_RAM = 1, VISTO_SPR = 2, VISTO_OTRA = 4 };
+	enum : u8 { VISTO_RAM = 1, VISTO_SPR = 2, VISTO_OTRA = 4, VISTO_PEGADA = 8 };	//la última, RAM con código a menos de 64 KB
 
 	enum Tipo : u8
 	{
@@ -40,6 +40,7 @@ namespace PuchiEe
 		bool sabido = false;	//ya se conocía de otra vez (Aprendido)
 		s16 salto = -1;		//posición del salto, si acaba en uno con hueco
 		u32 usos = 0;
+		u8 calor = 0;		//lo que se usó otras veces, en potencias de dos
 		u32 casilla = 0;	//función de su región en la tabla de funciones, si es entrada de una
 		Region* region = nullptr;
 		u32 dentro = 0;		//en cuántas regiones vivas está, sin ser la entrada
@@ -62,6 +63,7 @@ namespace PuchiEe
 		bool viva = true;
 		u32 instrucciones = 0;
 		std::vector<std::pair<u32, u32>> tramos;	//código que cubre, [ini, fin) físicas
+		std::vector<u32> propios;	//bloques suyos: los de tramos, sin los de las funciones en línea
 		u64 suma = 0;		//de sus instrucciones, para volver a darla por buena
 	};
 
@@ -76,6 +78,12 @@ namespace PuchiEe
 		u32 enSitio = 3;	//sin salir de la región: 1, los microprogramas de la VU0; 2, las llamadas al sistema
 		u32 esperaLote = 1000;	//porciones del procesador que espera una tanda sin llenar (1.200 son un campo)
 		u32 maxInstrucciones = 2000;
+		u32 enLinea = 32;	//funciones de hasta tantas instrucciones, traducidas dentro de quien las llama
+		u32 enLineaTotal = 1000;	//como mucho, en cada región
+		u32 enLineaHondo = 3;	//unas dentro de otras
+		bool bases = true;	//una comprobación para todos los accesos con la misma base
+		bool porciones = true;	//al acabarse los ciclos, la consola avanza sin salir de la región
+		u32 hondo = 40;	//llamadas una dentro de otra, como mucho
 		bool redondeo = true;
 		bool comparar = false;	//banco de pruebas
 		bool banderas = false;	//calcular las banderas de la unidad vectorial desde el principio, las lea el juego o no
@@ -92,6 +100,7 @@ namespace PuchiEe
 
 	extern CMIPS* g_ctx;
 	extern u8* g_ram;
+	extern s8 g_ramLibre[0x10000];	//por trozos de 64 KB: -1, RAM sin código, tampoco en los de los lados
 	extern const u8* g_bios;
 	constexpr u32 TAM_RAM = 32 << 20;
 	//La BIOS imitada de Play! (0x1FC00000): atiende las interrupciones. Aquí va detrás de la RAM (v0.110.0)
@@ -121,6 +130,9 @@ namespace PuchiEe
 	std::vector<Region*> TraduceRegiones(const std::vector<Bloque*>&, u32 largo = 4000);
 	//Pide a la consola que haga ahora la llamada al sistema o el microprograma que se acaba de poner (EePuente.h)
 	bool EnSuSitio(bool sistema);
+	s32 Porcion(s32 ciclos, u32 pc);
+	s32 LlamaDentro(s32 ciclos, u32 destino, u32 vuelta, u32 hondo);
+	extern u32 g_cambios;	//veces que se ha quitado una región
 	//Los ciclos con los que sale una región que no puede seguir: una excepción o un cambio en el código
 	constexpr s32 CORTE = 0x40000000;
 	inline s32 Corta(s32 ciclos) { return ciclos > -0x20000000 ? ciclos - CORTE : ciclos; }

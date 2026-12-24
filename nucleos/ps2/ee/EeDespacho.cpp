@@ -19,6 +19,7 @@ namespace PuchiEe
 	u8* g_ram = nullptr;
 	const u8* g_bios = nullptr;
 	static bool (*g_pendiente)(void*) = nullptr;
+	static u32 g_generacion = 0;	//veces que se ha empezado de cero
 	static void* g_consola = nullptr;
 	static CEeExecutor* g_ejecutor = nullptr;
 
@@ -26,11 +27,33 @@ namespace PuchiEe
 	static Bloque** g_paginas[PAGINAS];
 	static u32 g_codigo[TAM_CODIGO / 4 / 32];	//un bit por palabra que es código
 	static u32 g_escriturasSueltas[PAGINAS];
-	static std::vector<std::unique_ptr<Region>> g_regiones;
+	std::vector<std::unique_ptr<Region>> g_regiones;
 	static std::vector<Bloque*> g_basura;	//quitados con el procesador en marcha
 	static void Aprende(const Bloque& b);
 	static void Recuerda(Bloque& b);
 	static bool g_sabeBanderas = false;	//el juego lee las banderas de la unidad vectorial: calcularlas desde el principio
+
+	//---- RAM sin código, en trozos de 64 KB: -1 si ni ese ni los de los lados tienen páginas protegidas (v0.116.0) ----
+
+	s8 g_ramLibre[0x10000];
+	static u32 g_protegidas = 0;	//veces que un trozo ha dejado de estar libre
+	static bool g_libreLista = false;
+
+	static void MiraLibre(u32 b)
+	{
+		if(b == 0 || b >= TAM_RAM / 0x10000 - 1) return;
+		s8 libre = -1;
+		for(u32 p = (b - 1) * 16; p < (b + 2) * 16; p++)
+			if(!g_ctx->m_pageLookupWrite[p]) { libre = 0; break; }
+		//Las regiones a medias que lo hayan mirado antes tienen que volver a empezar
+		if(g_ramLibre[b] && !libre) g_protegidas++;
+		g_ramLibre[b] = libre;
+	}
+	void PaginasCambian(u32 desde, u32 hasta)
+	{
+		if(!g_ctx || !g_libreLista || desde >= hasta) return;
+		for(u32 b = desde < 0x10000 ? 0 : (desde >> 16) - 1; b <= ((hasta - 1) >> 16) + 1; b++) MiraLibre(b);
+	}
 
 	void Ajusta(int cual, int valor)
 	{
@@ -41,6 +64,12 @@ namespace PuchiEe
 		case 22: g_opciones.umbral = static_cast<u32>(valor); break;
 		case 23: g_opciones.regiones = valor != 0; break;
 		case 24: g_opciones.maxInstrucciones = static_cast<u32>(valor); break;
+		case 42: g_opciones.bases = valor != 0; break;
+		case 43: g_opciones.porciones = valor != 0; break;
+		case 44: g_opciones.hondo = static_cast<u32>(valor); break;
+		case 39: g_opciones.enLinea = static_cast<u32>(valor); break;
+		case 40: g_opciones.enLineaTotal = static_cast<u32>(valor); break;
+		case 41: g_opciones.enLineaHondo = static_cast<u32>(valor); break;
 		case 35: g_opciones.dentro = static_cast<u32>(valor); break;
 		case 36: g_opciones.lote = static_cast<u32>(valor) & 0xFF; if(valor >> 8) g_opciones.esperaLote = static_cast<u32>(valor) >> 8; break;
 		case 37: g_opciones.enSitio = static_cast<u32>(valor); break;
@@ -55,6 +84,7 @@ namespace PuchiEe
 		g_ejecutor = &ejecutor;
 		g_ctx = &ctx;
 		g_ram = ram;
+		g_libreLista = false;
 	}
 
 	void PonConsola(const u8* bios, bool (*pendiente)(void*), void* consola)
@@ -66,6 +96,57 @@ namespace PuchiEe
 	static bool (*g_enSuSitio)(void*, bool) = nullptr;
 	void PonEnSuSitio(bool (*hace)(void*, bool)) { g_enSuSitio = hace; }
 	bool EnSuSitio(bool sistema) { return g_enSuSitio && g_enSuSitio(g_consola, sistema); }
+
+	//---- Porciones sin salir (v0.116.0) ----
+	//
+	//El procesador trabaja a porciones de 4.800 ciclos y, entre una y otra, avanzan las demás partes de la consola. Al
+	//acabarse los ciclos, la región salía al bucle de fuera, y con ella todas las que la habían llamado: después se volvía
+	//a la de dentro y, según iban acabando, a cada una de las otras, por la dirección de vuelta. Lo mismo con cada
+	//interrupción. En Los Simpson, 13.000 entradas por campo, y cada sitio al que se volvía acababa siendo una región más,
+	//con su copia del código. Ahora la región deja sus registros en su sitio, llama a la consola (CPS2VM::PuchiPorcion),
+	//que ejecuta ahí mismo la interrupción si la hay, y sigue donde estaba
+
+	static s32 (*g_porcion)(void*, s32) = nullptr;
+	static void* g_porcionDe = nullptr;
+	static u32 g_colaEspera = 0;	//porciones que lleva esperando la tanda
+	static s32 g_desde = 0;	//ciclos al entrar en la región o al empezar esta porción, para la medida
+	static u32 g_dentro = 0;	//veces que está Ejecuta, una dentro de otra
+	static bool g_sale = false;	//las regiones salen, y se sigue en g_saleA
+	static u32 g_saleA = 0;
+	static constexpr u32 HONDO_DENTRO = 24;	//llamadas que caben en lo que se ejecuta dentro de una porción
+	void PonPorcion(int32_t (*hace)(void*, int32_t), void* de)
+	{
+		g_porcion = hace;
+		g_porcionDe = de;
+	}
+	s32 Porcion(s32 ciclos, u32 pc)
+	{
+		//En negativo: tiene que salir (Corta)
+		if(ciclos <= -0x20000000 || !g_porcion || g_ctx->m_State.nHasException) return ciclos;
+		auto& e = g_ctx->m_State;
+		e.nPC = pc;
+		const s32 desde = g_desde;
+		const u32 cambios = g_cambios + g_protegidas;
+		g_medidas.enRegiones += static_cast<u32>(desde - ciclos);
+		PuchiMuestrearBloque(pc & 0x1FFFFFFF);
+		g_colaEspera++;
+		const s32 r = g_porcion(g_porcionDe, ciclos);
+		if(r == INT32_MIN)
+		{
+			g_medidas.enRegiones -= static_cast<u32>(desde - ciclos);
+			g_desde = desde;
+			return ciclos;	//no ha hecho nada
+		}
+		g_desde = r;
+		if(r <= 0)
+		{
+			g_sale = true;
+			g_saleA = e.nPC;
+			return Corta(0);
+		}
+		g_medidas.porciones++;
+		return g_cambios + g_protegidas != cambios ? Corta(r) : r;
+	}
 
 	bool HayInterrupcion()
 	{
@@ -110,7 +191,7 @@ namespace PuchiEe
 			b->usos = 0;
 			b->enCola = false;
 		}
-		for(auto& [ini, fin] : r.tramos)
+		for(u32 ini : r.propios)
 			if(Bloque* x = ini == r.entrada ? nullptr : BuscaBloque(ini); x && x->dentro) x->dentro--;
 		r.viva = false;
 		g_medidas.invalidadas++;
@@ -239,6 +320,7 @@ namespace PuchiEe
 		g_ultimoReloj = emscripten_get_now();
 		g_saltar = 0;
 		ReiniciaTraductor();
+		g_generacion++;
 	}
 
 	Bloque* PreparaBloque(u32 virt)
@@ -246,6 +328,11 @@ namespace PuchiEe
 		const u32 f = DirCodigo(virt);
 		if(f >= TAM_CODIGO) return nullptr;
 		if(Bloque* b = BuscaBloque(f)) return b;
+		if(!g_libreLista)
+		{
+			g_libreLista = true;
+			PaginasCambian(0, TAM_RAM);
+		}
 		std::vector<Ins> v;
 		s16 salto = -1;
 		const u32 tope = f < TAM_RAM ? TAM_RAM : TAM_CODIGO;
@@ -308,7 +395,7 @@ namespace PuchiEe
 		auto mira = [&](Ins& i) {
 			if(!(g_usos[i.id] & MEM)) return;
 			const u32 dir = e.nGPR[RS(i.op)].nV0 + IMM(i.op);
-			i.visto |= dir < TAM_RAM - 64 ? VISTO_RAM : dir - 0x70000000 < 0x4000 - 64 ? VISTO_SPR : VISTO_OTRA;
+			i.visto |= dir < TAM_RAM - 64 ? (g_ramLibre[dir >> 16] ? VISTO_RAM : VISTO_RAM | VISTO_PEGADA) : dir - 0x70000000 < 0x4000 - 64 ? VISTO_SPR : VISTO_OTRA;
 		};
 		u32 destino = MIPS_INVALID_PC;
 		const u32 hasta = b.salto >= 0 ? static_cast<u32>(b.salto) : b.n;
@@ -405,6 +492,15 @@ namespace PuchiEe
 	std::unordered_map<u32, u32> g_quien[4];	//para el banco: 0 interpretados, 1 regiones, 2 Play!, 3 vuelta que sigue en
 	u32 g_parar = 0;
 	u32 g_espia[8] = {}, g_espiadas[8] = {};	//direcciones que se quieren ver pasar (en el intérprete), y cuántas veces
+	u32 g_vigila = 0;	//palabra de la RAM: se dice quién la cambia (b_vigila)
+	static void Vigila(u32 pc, const char* quien)
+	{
+		static u32 antes = 0;
+		if(!g_vigila) return;
+		const u32 ahora = *reinterpret_cast<u32*>(g_ram + g_vigila);
+		if(ahora != antes) printf("%08x: %08x -> %08x en %08x (%s)\n", g_vigila, antes, ahora, pc, quien);
+		antes = ahora;
+	}
 	bool g_cuentaQuien = false;	//solo cuando se pide (b_quien): cuesta como el despacho
 #define QUIEN(k, a, n) do { if(g_cuentaQuien) g_quien[k][a] += n; } while(0)
 #else
@@ -413,7 +509,6 @@ namespace PuchiEe
 
 	//Las entradas que esperan a traducirse juntas (v0.112.0)
 	static std::vector<u32> g_cola;
-	static u32 g_colaEspera = 0;
 
 	static bool TraduceTanda(const std::vector<Bloque*>& bloques, u32 largo = 4000)
 	{
@@ -433,7 +528,7 @@ namespace PuchiEe
 			g_regiones.emplace_back(r);
 			b.region = r;
 			b.casilla = r->casilla;
-			for(auto& [ini, fin] : r->tramos)
+			for(u32 ini : r->propios)
 				if(Bloque* x = ini == r->entrada ? nullptr : BuscaBloque(ini)) x->dentro++;
 			g_medidas.regiones++;
 			g_medidas.regionesVivas++;
@@ -530,6 +625,7 @@ namespace PuchiEe
 		if(!s) return;
 		s->edad = 0;
 		b.sabido = true;
+		b.calor = s->calor;
 		g_medidas.sabidos++;
 		for(u32 i = 0; i < b.n; i++) b.ins[i].visto = s->visto[i];
 		//Un destino, solo si allí está ahora el código que había: puede ser de otra parte del juego, sin cargar
@@ -568,7 +664,7 @@ namespace PuchiEe
 			if(!s.n || s.n > 0x401 || destinos > 6 || p + destinos * 4 + vistos > bytes) break;
 			for(u32 k = 0; k < destinos; k++, p += 4) s.destinos.push_back(u32de(p));
 			s.visto.resize(s.n);
-			for(u32 k = 0; k < s.n; k++) s.visto[k] = (d[p + k / 2] >> ((k & 1) * 4)) & 7;
+			for(u32 k = 0; k < s.n; k++) s.visto[k] = (d[p + k / 2] >> ((k & 1) * 4)) & 15;
 			p += vistos;
 			//Lo que lleva muchas sesiones sin salir, fuera
 			if(s.edad < 20) g_sabido.emplace(virt, std::move(s));
@@ -651,14 +747,17 @@ namespace PuchiEe
 		if(!bloques.empty()) TraduceTanda(bloques);
 	}
 
-	int Ejecuta(int ciclos)
+	//Ejecuta desde nPC hasta que se acaban los ciclos, hay una excepción o llega a `hasta`. Las regiones que llama empiezan
+	//con `hondo` llamadas. `sp` es la pila en medio de la función que tiene que volver ahí: al volver ha soltado la suya, y
+	//otra llamada desde el mismo sitio, si es recursiva, vuelve más abajo
+	static void Bucle(u32 hasta, u32 sp, u32 hondo)
 	{
 		auto& e = g_ctx->m_State;
-		e.cycleQuota = ciclos;
 		while(e.nHasException == 0)
 		{
-			g_medidas.entradas++;
 			const u32 pc = e.nPC, f = DirCodigo(pc);
+			if(pc == hasta && e.nGPR[29].nV0 >= sp) return;
+			g_medidas.entradas++;
 #ifdef PUCHI_EE_COMPARA
 			if(g_parar && pc == g_parar) break;
 			for(u32 k = 0; k < 8; k++)
@@ -676,20 +775,25 @@ namespace PuchiEe
 			if(b->casilla && b->virt == pc)
 			{
 				typedef u64 (*Fn)(s32, u32);
-				const s32 antes = e.cycleQuota;
-				const u64 r = reinterpret_cast<Fn>(b->casilla)(antes, 0);
+				g_desde = e.cycleQuota;
+				const u32 generacion = g_generacion;
+				const u64 r = reinterpret_cast<Fn>(b->casilla)(e.cycleQuota, hondo);
 				s32 quedan = static_cast<s32>(r >> 32);
-				e.nPC = static_cast<u32>(r);
+				e.nPC = g_sale ? g_saleA : static_cast<u32>(r);
 				//Una excepción o un cambio en el código: la región sale con los ciclos en negativo (EeTraductor.cpp)
 				if(quedan < -0x20000000) quedan += CORTE;
 				e.cycleQuota = quedan;
 				SinCambios();
-				g_medidas.enRegiones += static_cast<u32>(antes - quedan);
+				g_medidas.enRegiones += static_cast<u32>(g_desde - quedan);
 				g_medidas.deRegiones++;
-				b->usos++;
+#ifdef PUCHI_EE_COMPARA
+				Vigila(pc, "región");
+#endif
+				if(generacion == g_generacion) b->usos++;
 				QUIEN(1, pc, 1);
 				if(quedan > 0) QUIEN(3, e.nPC, 1);
 				if(quedan <= 0) e.nHasException |= MIPS_EXCEPTION_STATUS_QUOTADONE;
+				if(g_sale) return;
 				continue;
 			}
 			b->usos++;
@@ -708,18 +812,92 @@ namespace PuchiEe
 			}
 #endif
 			Interpreta(*b);
+#ifdef PUCHI_EE_COMPARA
+			Vigila(pc, "bloque");
+#endif
+		}
+	}
+
+	//Una región ha llamado a una función y no ha vuelto a `vuelta`: no está traducida, o ha saltado a código de fuera de su
+	//región. Sigue por ella aquí dentro hasta que vuelva y devuelve los ciclos que quedan. Si no puede, las regiones salen
+	//(v0.116.0). Antes salían siempre, y después se volvía a cada una por el bucle de fuera
+	s32 LlamaDentro(s32 ciclos, u32 destino, u32 vuelta, u32 hondo)
+	{
+		//En negativo: ya están saliendo
+		auto& e = g_ctx->m_State;
+		if(ciclos <= -0x20000000)
+		{
+			if(!g_sale)
+			{
+				g_sale = true;
+				g_saleA = destino;
+			}
+			return ciclos;
+		}
+		e.nPC = destino;
+		s32 quedan = ciclos;
+		if(hondo + 1 < g_opciones.hondo && !e.nHasException)
+		{
+			const u32 sp = e.nGPR[29].nV0, cambios = g_cambios;
+			g_medidas.enRegiones += static_cast<u32>(g_desde - ciclos);
+			g_medidas.dentro++;
+			g_dentro++;
+			e.cycleQuota = ciclos;
+			if(ciclos <= 0) e.nHasException |= MIPS_EXCEPTION_STATUS_QUOTADONE;
+			while(true)
+			{
+				Bucle(vuelta, sp, hondo + 1);
+				if(g_sale || e.nHasException != MIPS_EXCEPTION_STATUS_QUOTADONE) break;
+				e.nHasException = 0;
+				g_desde = e.cycleQuota;
+				const s32 r = Porcion(e.cycleQuota, e.nPC);
+				e.cycleQuota = r < -0x20000000 ? r + CORTE : r;
+				if(r <= 0) break;
+			}
+			g_dentro--;
+			quedan = e.cycleQuota;
+			g_desde = quedan;
+			if(!g_sale && !e.nHasException && e.nPC == vuelta && cambios == g_cambios) return quedan;
+			e.nHasException &= ~MIPS_EXCEPTION_STATUS_QUOTADONE;
+		}
+		if(!g_sale)
+		{
+			g_sale = true;
+			g_saleA = e.nPC;
+		}
+		return Corta(quedan);
+	}
+
+	int Ejecuta(int ciclos)
+	{
+		auto& e = g_ctx->m_State;
+		e.cycleQuota = ciclos;
+		g_dentro++;
+		while(e.nHasException == 0)
+		{
+			Bucle(~0u, 0, g_dentro > 1 ? g_opciones.hondo - HONDO_DENTRO : 0);
+			g_sale = false;
+#ifdef PUCHI_EE_COMPARA
+			if(g_parar && e.nPC == g_parar) break;
+#endif
 		}
 		//Dónde está el juego al acabarse cada porción: es una muestra por tiempo, la de «Rendimiento» (calienteDir)
 		if(e.nHasException == MIPS_EXCEPTION_STATUS_QUOTADONE) PuchiMuestrearBloque(e.nPC & 0x1FFFFFFF);
 		e.nHasException &= ~MIPS_EXCEPTION_STATUS_QUOTADONE;
 		if(e.nHasException) QUIEN(2, (e.nHasException << 24) | (e.nHasException == MIPS_EXCEPTION_SYSCALL ? e.nGPR[3].nV0 & 0xFFFFFF : 0), 1);
-		if(!g_cola.empty()) TraduceCola();
-		if(!g_basura.empty())
+		//Traducir gasta mucha pila: nunca dentro de una región
+		if(g_dentro == 1 && !g_cola.empty()) TraduceCola();
+		if(--g_dentro == 0 && !g_basura.empty())
 		{
 			for(auto* b : g_basura) delete b;
 			g_basura.clear();
 		}
 		return e.cycleQuota;
+	}
+	void Empieza()
+	{
+		g_dentro = 0;
+		g_sale = false;
 	}
 
 #ifdef PUCHI_EE_COMPARA

@@ -1,5 +1,15 @@
 # Cambios
 
+## 0.116.0 (24/12/2026)
+
+Menos trabajo para el procesador en PlayStation 2, cuarta versión del plan de la noche del usuario. Medido con el guardado de Los Simpson: Hit & Run y el motor de Safari en Linux, el código del procesador principal tarda alrededor de un 13 % menos (dos rondas). La memoria de los dos procesadores queda igual que la de Play! tras 40 campos en los tres guardados del juego (salvo un decimal por debajo de lo que representa la consola, que ya se redondeaba distinto) y en las seis capturas de otros juegos.
+
+- Porciones e interrupciones sin salir del código traducido. El procesador trabaja a trozos de 4.800 ciclos (unas 1.200 veces por campo) y entre medias avanza el resto de la consola; además, Los Simpson tiene unas 550 interrupciones por campo. En los dos casos se deshacían todas las llamadas en marcha, unas 25, y se volvía a entrar en cada función por su dirección de vuelta, que acababa siendo otra copia del código. Ahora el resto de la consola y la interrupción se ejecutan ahí mismo y se sigue (`CPS2VM::PuchiPorcion`, `PuchiEe::Porcion`). También se sigue por las funciones que no vuelven a la primera (`LlamaDentro`). Las entradas al código traducido bajan de unas 16.000 a unas 4.200 por campo, las instrucciones que quedan en el intérprete, a menos de la mitad, y se traduce un 18 % menos de funciones.
+- Funciones pequeñas en línea. De las 113.000 llamadas por campo, el 68 % son a funciones de 32 instrucciones o menos: se traducen dentro de quien las llama, sin dejar los registros en la memoria.
+- Una sola comprobación para todos los accesos a la memoria con la misma base, en lugar de una por acceso.
+- Pila: dentro de una región no se traduce código, que es lo que más gasta. Con el motor de Safari, el juego funciona con 320 KB de pila; un hilo del iPhone tiene 512.
+- «Rendimiento» lleva `trPorciones`, las porciones por campo hechas sin salir.
+
 ## 0.115.0 (24/12/2026)
 
 Arranque de PlayStation 2 más rápido y revisión de lo publicado de la v0.104.0 a la v0.114.0, dentro del plan de la noche del usuario. Tres revisiones independientes, una por zona, con 16 fallos encontrados y corregidos, los graves con una prueba que falla con el código anterior.

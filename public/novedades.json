@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.116.0",
+    "fecha": "24/12/2026",
+    "cambios": [
+      "PlayStation 2: menos trabajo para el procesador, sobre todo en juegos con muchas funciones pequeñas como Los Simpson: Hit & Run.",
+      "PlayStation 2: menos código preparado sobre la marcha y menos memoria ocupada en las partidas largas.",
+      "El registro de rendimiento lleva una medida nueva para comprobar la mejora en el iPhone."
+    ]
+  },
+  {
     "version": "0.115.0",
     "fecha": "24/12/2026",
     "cambios": [

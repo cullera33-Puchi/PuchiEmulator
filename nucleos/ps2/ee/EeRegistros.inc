@@ -22,9 +22,15 @@
 		u8 f[NF];
 		u8 vm[NV], vv[NV], vd[NV];
 		u64 k[NG];
+		//Bases ya comprobadas (v0.116.0): la variable con su sitio en la memoria de la app, o 0 si no está en la RAM sin
+		//código, y cuánto ha cambiado el registro desde entonces
+		u8 q[32];
+		s32 qd[32];
 
 		void EnMemoria()
 		{
+			memset(q, 0, sizeof(q));
+			memset(qd, 0, sizeof(qd));
 			memset(g, gM | gH, sizeof(g));
 			memset(f, fM, sizeof(f));
 			memset(vm, 15, sizeof(vm));
@@ -57,7 +63,7 @@
 		bool redondeo = true;
 
 		//Variables: cada una se crea la primera vez que se usa
-		enum Clase { C_L, C_W, C_V, C_R, C_D, C_VV, C_D0, C_D1, C_T32, C_T64, C_TV, C_COND, C_JR, C_VUELTA, C_PC, CLASES };
+		enum Clase { C_L, C_W, C_V, C_R, C_D, C_VV, C_D0, C_D1, C_T32, C_T64, C_TV, C_COND, C_JR, C_VUELTA, C_PC, C_Q, CLASES };
 		bool usada[CLASES][64] = {};
 		u16 numero[CLASES][64] = {};
 		u32 t32 = 0, t64 = 0, tv = 0;
@@ -95,6 +101,17 @@
 		void CargaV(u32 op, u32 dir) { c->I(0); c->MV(op, dir); }
 
 		//---- Enteros ----
+
+		static constexpr s32 QMAX = 30000;	//con los 16 bits de un acceso, no llega a 64 KB
+		void SinQ(u32 r) { if(r < 32) s.q[r] = 0; }
+		void PasaQ(u32 r, u32 q, s32 d) { if(r && r < 32 && q && d > -QMAX && d < QMAX) { s.q[r] = static_cast<u8>(q); s.qd[r] = d; } }
+		//Una variable que no use ningún registro
+		u32 RanuraQ() const
+		{
+			u64 u = 1;
+			for(u32 r = 0; r < 32; r++) u |= 1ULL << s.q[r];
+			return static_cast<u32>(__builtin_ctzll(~u));
+		}
 
 		bool EsW(u32 r) const { return r == 0 || (s.g[r] & gW) || ((s.g[r] & gK) && EsExt(s.k[r])); }
 		bool EsK(u32 r) const { return r == 0 || (s.g[r] & gK); }
@@ -168,6 +185,7 @@
 		{
 			if(r == 0) { c->O(W_TIRA); return; }
 			GuardaAltos(r);
+			SinQ(r);
 			c->Pon(Var(C_W, r));
 			s.g[r] = (s.g[r] & gH) | gW | gP;
 		}
@@ -175,12 +193,14 @@
 		{
 			if(r == 0) { c->O(W_TIRA); return; }
 			GuardaAltos(r);
+			SinQ(r);
 			c->Pon(Var(C_L, r));
 			s.g[r] = (s.g[r] & gH) | gL;
 		}
 		void EscV(u32 r)
 		{
 			if(r == 0) { c->O(W_TIRA); return; }
+			SinQ(r);
 			c->Pon(Var(C_V, r));
 			s.g[r] = gV;
 		}
@@ -188,6 +208,7 @@
 		{
 			if(r == 0) return;
 			GuardaAltos(r);
+			SinQ(r);
 			s.g[r] = (s.g[r] & gH) | gK;
 			s.k[r] = k;
 		}
@@ -198,6 +219,7 @@
 			if(EsK(rs)) EscK(rd, K(rs));
 			else if(s.g[rs] & gW) { LeeW(rs); EscW(rd); }
 			else { LeeL(rs); EscL(rd); }
+			if(rs < 32) PasaQ(rd, s.q[rs], s.qd[rs]);
 		}
 		void VuelcaG(u32 r)
 		{

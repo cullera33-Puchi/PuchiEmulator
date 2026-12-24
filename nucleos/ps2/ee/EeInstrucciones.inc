@@ -4,7 +4,7 @@
 	{
 		A_LEE8, A_LEE16, A_LEE32, A_LEE64, A_LEE128, A_LEE32U, A_LEE64U,
 		A_G8, A_G16, A_G32, A_G64, A_G128, A_G32U, A_G64U,
-		A_INTERPRETA, A_CORTA, A_BANDERAS, A_MIRA, A_ABRE, A_SISTEMA, AYUDAS
+		A_INTERPRETA, A_CORTA, A_BANDERAS, A_MIRA, A_ABRE, A_SISTEMA, A_PORCION, A_LLAMA, AYUDAS
 	};
 
 	struct Instrucciones : Registros
@@ -81,6 +81,64 @@
 			c->Pon(var);
 			return false;
 		}
+		//---- Una comprobación para varios accesos (v0.116.0) ----
+		//
+		//Cada escritura mira en la tabla de páginas si su página tiene código, y cada lectura, si está en la RAM. Casi todas
+		//van con la misma base que otra de al lado (la pila, un objeto): se mira una vez, para la base, y vale para todo lo
+		//que haya a menos de 64 KB, porque g_ramLibre dice que ni ese trozo ni los de los lados tienen código
+
+		static u32 TablaLibre() { return static_cast<u32>(reinterpret_cast<uintptr_t>(g_ramLibre)); }
+		static bool SoloRam(const Ins& ins) { return (ins.visto & ~VISTO_RAM) == 0; }
+		//La variable de la base de `rs`, o 0
+		u32 BaseQ(const Ins& ins, u32 rs, bool calcula)
+		{
+			if(rs == 0 || EsK(rs) || !g_opciones.bases || !SoloRam(ins) || (DirRam() & 15)) return 0;
+			if(s.q[rs]) return s.q[rs];
+			if(!calcula || !ins.visto) return 0;
+			const u32 k = RanuraQ();
+			LeeW(rs);
+			c->I(16);
+			c->O(W_SHR_U);
+			c->M(W_L8S, TablaLibre());
+			LeeW(rs);
+			c->I(DirRam());
+			c->O(W_SUMA);
+			c->O(W_Y);
+			c->Pon(Var(C_Q, k));
+			s.q[rs] = static_cast<u8>(k);
+			s.qd[rs] = 0;
+			return k;
+		}
+		//Deja la dirección en la pila y devuelve lo que falta por sumar en la propia instrucción
+		u32 DirQ(u32 k, s32 d, bool de16)
+		{
+			c->Lee(Var(C_Q, k));
+			if(!de16 && d >= 0) return static_cast<u32>(d);
+			if(d) { c->I(d); c->O(W_SUMA); }
+			if(de16) { c->I(~15u); c->O(W_Y); }
+			return 0;
+		}
+		static bool EsEscritura(u32 id) { return id == I_SB || id == I_SH || id == I_SW || id == I_SD || id == I_SQ || id == I_SQC2 || id == I_SWC1; }
+		//Si detrás hay bastantes accesos con la misma base como para mirarla ya en una lectura
+		const Bloque* bAct = nullptr;
+		u32 iAct = 0;
+		bool Compensa(u32 rs) const
+		{
+			if(!bAct) return false;
+			u32 puntos = 0;
+			for(u32 j = iAct + 1; j < bAct->n; j++)
+			{
+				const Ins& y = bAct->ins[j];
+				if(EsSalto(static_cast<Id>(y.id))) continue;
+				if((g_usos[y.id] & MEM) && RS(y.op) == rs && y.visto && SoloRam(y)) puntos += EsEscritura(y.id) ? 2 : 1;
+				if(puntos >= 2) return true;
+				Usos u;
+				UsosDe(static_cast<Id>(y.id), y.op, u);
+				if((u.toca.g >> rs) & 1) break;
+			}
+			return false;
+		}
+
 		//Lee de la memoria y deja el valor en la pila. `op` es la instrucción de WebAssembly (o la vectorial)
 		void Lectura(const Ins& ins, u32 rs, s32 imm, u32 op, bool vec, TipoW tipo, Ayuda lenta, bool de16 = false, u32 cruza = 0)
 		{
@@ -101,6 +159,20 @@
 				case V_load32_zero: if(vec) { c->V(V_i32x4_splat); } break;
 				}
 			};
+			if(const u32 q = BaseQ(ins, rs, ins.visto && Compensa(rs)))
+			{
+				ListoW(rs);
+				c->Lee(Var(C_Q, q));
+				c->O(W_SI, tipo);
+				lee(DirQ(q, s.qd[rs] + imm, de16));
+				c->O(W_SINO);
+				LeeW(rs);
+				if(imm) { c->I(imm); c->O(W_SUMA); }
+				if(de16) { c->I(~15u); c->O(W_Y); }
+				llama();
+				c->O(W_FIN);
+				return;
+			}
 			if(Direccion(rs, imm, de16, a, k))
 			{
 				if(k < TAM_RAM - 64) { c->I(k); lee(DirRam()); }
@@ -121,7 +193,7 @@
 				c->Lee(b);
 				lee(DirSpr());
 			}
-			else if(ins.visto & ~VISTO_RAM)
+			else if(ins.visto & ~(VISTO_RAM | VISTO_PEGADA))
 			{
 				const u32 p = T32();
 				c->Lee(a);
@@ -166,9 +238,31 @@
 		}
 		//Escribe. `valor` deja en la pila lo que se escribe, sin cambiar dónde está cada registro
 		template <typename Fn>
-		void Escritura(u32 rs, s32 imm, u32 op, bool vec, Fn&& valor, Ayuda lenta, bool de16 = false, u32 cruza = 0)
+		void Escritura(const Ins& ins, u32 rs, s32 imm, u32 op, bool vec, Fn&& valor, Ayuda lenta, bool de16 = false, u32 cruza = 0)
 		{
 			u32 a = 0, k = 0;
+			if(const u32 q = BaseQ(ins, rs, true))
+			{
+				ListoW(rs);
+				c->Lee(Var(C_Q, q));
+				c->O(W_SI, 0x40);
+				const u32 desp = DirQ(q, s.qd[rs] + imm, de16);
+				valor();
+				if(vec) c->MV(op, desp); else c->M(static_cast<u8>(op), desp);
+				if(vec && op != V_store) c->O(0);
+				c->O(W_SINO);
+				LeeW(rs);
+				if(imm) { c->I(imm); c->O(W_SUMA); }
+				if(de16) { c->I(~15u); c->O(W_Y); }
+				valor();
+				if(vec && op == V_store32_lane) c->VCarril(V_i32x4_extract, 0);
+				c->Lee(vCiclos);
+				c->I(iniBloque);
+				Llama(lenta);
+				c->Pon(vCiclos);
+				c->O(W_FIN);
+				return;
+			}
 			const bool fija = Direccion(rs, imm, de16, a, k);
 			const u32 p = T32();
 			auto dir = [&]() { if(fija) c->I(k); else c->Lee(a); };
@@ -238,7 +332,7 @@
 			Llama(A_INTERPRETA);
 			c->Pon(vCiclos);
 			for(u32 r = 1; r < NG; r++)
-				if((u.toca.g >> r) & 1) s.g[r] = gM | gH;
+				if((u.toca.g >> r) & 1) { s.g[r] = gM | gH; SinQ(r); }
 			for(u32 r = 0; r < NF; r++)
 				if((u.toca.f >> r) & 1) s.f[r] = fM;
 			for(u32 r = 1; r < NV; r++)
@@ -585,8 +679,8 @@
 		{
 			t32 = t64 = tv = 0;
 			const u32 rt = RT(ins.op);
-			if(doble) { ListoL(rt); Escritura(RS(ins.op), IMM(ins.op), W_E64, false, [&]() { LeeL(rt); }, A_G64U, false, 8); }
-			else { ListoW(rt); Escritura(RS(ins.op), IMM(ins.op), W_E32, false, [&]() { LeeW(rt); }, A_G32U, false, 4); }
+			if(doble) { ListoL(rt); Escritura(ins, RS(ins.op), IMM(ins.op), W_E64, false, [&]() { LeeL(rt); }, A_G64U, false, 8); }
+			else { ListoW(rt); Escritura(ins, RS(ins.op), IMM(ins.op), W_E32, false, [&]() { LeeW(rt); }, A_G32U, false, 4); }
 		}
 
 		void Instruccion(const Ins& ins, u32 pc)
@@ -734,9 +828,14 @@
 			case I_ADDIU:
 				if(EsK(rs)) { EscK(rt, static_cast<u64>(static_cast<s64>(static_cast<s32>(static_cast<u32>(K(rs)) + imm)))); break; }
 				if(imm == 0 && EsW(rs)) { Mueve(rt, rs); break; }
+			{
+				const u32 q = s.q[rs];
+				const s32 d = s.qd[rs] + imm;
 				LeeW(rs);
 				if(imm) { c->I(imm); c->O(W_SUMA); }
 				EscW(rt);
+				PasaQ(rt, q, d);
+			}
 				break;
 			case I_SLTI: case I_SLTIU:
 			{
@@ -775,13 +874,13 @@
 			case I_LQ: Lectura(ins, rs, imm, V_load, true, V128, A_LEE128, true); EscV(rt); break;
 			case I_LQC2: Lectura(ins, rs, imm, V_load, true, V128, A_LEE128, true); if(rt) EscVf(rt, 15); else Descarta(); break;
 			case I_LWC1: Lectura(ins, rs, imm, V_load32_zero, true, V128, A_LEE32); EscR(rt); break;
-			case I_SB: ListoW(rt); Escritura(rs, imm, W_E8, false, [&]() { LeeW(rt); }, A_G8); break;
-			case I_SH: ListoW(rt); Escritura(rs, imm, W_E16, false, [&]() { LeeW(rt); }, A_G16); break;
-			case I_SW: ListoW(rt); Escritura(rs, imm, W_E32, false, [&]() { LeeW(rt); }, A_G32); break;
-			case I_SD: ListoL(rt); Escritura(rs, imm, W_E64, false, [&]() { LeeL(rt); }, A_G64); break;
-			case I_SQ: ListoV(rt); Escritura(rs, imm, V_store, true, [&]() { LeeV(rt); }, A_G128, true); break;
-			case I_SQC2: LeeVf(rt, 15); Descarta(); Escritura(rs, imm, V_store, true, [&]() { LeeVf(rt, 15); }, A_G128, true); break;
-			case I_SWC1: LeeR(rt); Descarta(); Escritura(rs, imm, V_store32_lane, true, [&]() { LeeR(rt); }, A_G32); break;
+			case I_SB: ListoW(rt); Escritura(ins, rs, imm, W_E8, false, [&]() { LeeW(rt); }, A_G8); break;
+			case I_SH: ListoW(rt); Escritura(ins, rs, imm, W_E16, false, [&]() { LeeW(rt); }, A_G16); break;
+			case I_SW: ListoW(rt); Escritura(ins, rs, imm, W_E32, false, [&]() { LeeW(rt); }, A_G32); break;
+			case I_SD: ListoL(rt); Escritura(ins, rs, imm, W_E64, false, [&]() { LeeL(rt); }, A_G64); break;
+			case I_SQ: ListoV(rt); Escritura(ins, rs, imm, V_store, true, [&]() { LeeV(rt); }, A_G128, true); break;
+			case I_SQC2: LeeVf(rt, 15); Descarta(); Escritura(ins, rs, imm, V_store, true, [&]() { LeeVf(rt, 15); }, A_G128, true); break;
+			case I_SWC1: LeeR(rt); Descarta(); Escritura(ins, rs, imm, V_store32_lane, true, [&]() { LeeR(rt); }, A_G32); break;
 			case I_LWL: case I_LWR: case I_LDL: case I_LDR: case I_SWL: case I_SWR: case I_SDL: case I_SDR: PorInterprete(id, op, pc); break;
 
 			case I_MFC1: LeeR(rd); c->VCarril(V_i32x4_extract, 0); EscW(rt); break;

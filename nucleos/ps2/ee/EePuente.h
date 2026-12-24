@@ -18,7 +18,11 @@ namespace PuchiEe
 	//Un microprograma de la VU0 (VCALLMS) o una llamada al sistema en su sitio, sin salir de lo traducido (v0.112.0).
 	//Devuelve falso si no la hace, y entonces la región sale con la excepción puesta
 	void PonEnSuSitio(bool (*hace)(void*, bool sistema));
+	//Se han acabado los ciclos de la porción en medio de una región (v0.116.0): `hace` recibe los que quedan (0 o menos),
+	//avanza la consola y devuelve los de la siguiente, o 0 si hay que salir (INT32_MIN, si no ha hecho nada)
+	void PonPorcion(int32_t (*hace)(void*, int32_t), void* de);
 	int Ejecuta(int ciclos);
+	void Empieza();	//al empezar cada campo
 	void Reinicia();
 	//Código de Play! (bloques que no hace el traductor), para saber qué palabras de la memoria son código
 	void Marca(uint32_t ini, uint32_t fin);
@@ -27,6 +31,7 @@ namespace PuchiEe
 	//Quita lo traducido que toca [ini, fin)
 	void Limpia(uint32_t ini, uint32_t fin);
 	//Una página protegida en la que se escribe mucho sin tocar código: si ya no tiene código vivo
+	void PaginasCambian(uint32_t desde, uint32_t hasta);	//se protegen o se sueltan páginas de la RAM
 	bool PaginaSuelta(uint32_t pagina);
 
 	//Lo que se ha aprendido del código del juego (v0.115.0): qué bloques son entrada de una región, a qué memoria acceden y
@@ -45,7 +50,7 @@ namespace PuchiEe
 		uint32_t bloques = 0, bloquesPlay = 0, regiones = 0, regionesVivas = 0, instrTraducidas = 0;
 		double kbCodigo = 0;
 		uint32_t invalidadas = 0, reactivadas = 0, fallidas = 0, modulos = 0, sabidos = 0, adelantadas = 0;
-		uint64_t entradas = 0, interpretadas = 0, deRegiones = 0, dePlay = 0, enRegiones = 0;
+		uint64_t entradas = 0, interpretadas = 0, deRegiones = 0, dePlay = 0, enRegiones = 0, porciones = 0, dentro = 0;
 		double msTraducir = 0, msModulos = 0;	//los de crear los módulos, incluidos en los primeros
 	};
 	extern Medidas g_medidas;
