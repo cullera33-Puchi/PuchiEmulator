@@ -269,6 +269,9 @@ export class Sesion {
   private readonly gc: boolean
   /** Dreamcast (v0.87.0): una palanca y gatillos analógicos con un mando físico */
   private readonly dc: boolean
+  /** PlayStation 2 (v0.131.0): los gatillos como acelerador y freno, si se elige en el juego */
+  private readonly ps2: boolean
+  private gatillosPs2 = false
   private readonly n3ds: boolean
   /**
    * Ritmo propio (v0.33.0 en Nintendo 64; desde la v0.41.0, todas las consolas con el motor en el hilo
@@ -375,6 +378,7 @@ export class Sesion {
     this.n64 = !!SISTEMAS[o.juego.sistema].n64
     this.gc = !!SISTEMAS[o.juego.sistema].gc
     this.dc = !!SISTEMAS[o.juego.sistema].dc
+    this.ps2 = !!SISTEMAS[o.juego.sistema].ps2
     this.n3ds = !!SISTEMAS[o.juego.sistema].n3ds
     if (this.gc) this.msMedidaCorta = 3000
     // PlayStation 2 (v0.59.0): DualShock 2, con las dos palancas siempre. GameCube, también las dos: la
@@ -599,7 +603,7 @@ export class Sesion {
       extra: this.extra,
       palanca: this.n64 || this.palancasPsx ? this.palanca(0) : undefined,
       palancaDer: this.palancaDer(),
-      gatillos: this.gc || this.dc ? this.gatillos() : undefined,
+      gatillos: this.gc || this.dc || this.ps2 ? this.gatillos() : undefined,
     }
   }
 
@@ -956,7 +960,7 @@ export class Sesion {
   /** Pide `n` fotogramas al motor y, al volver, enseña la imagen, suena y guarda lo de rebobinar. */
   private enviar(n: number, mascara: number, frecuenciaSonido: number): void {
     this.enVuelo = true
-    this.motor.fotogramas({ n, mascara, turbo: this.turbo | this.turboMando, correr: this.correr, extra: this.extra, sinSonido: sinSonidoA(this.velocidad), sinAdelanto: this.velocidad !== 1, palanca: this.n64 || this.palancasPsx ? this.palanca(0) : undefined, palancaDer: this.palancaDer(), gatillos: this.gc || this.dc ? this.gatillos() : undefined }).then(
+    this.motor.fotogramas({ n, mascara, turbo: this.turbo | this.turboMando, correr: this.correr, extra: this.extra, sinSonido: sinSonidoA(this.velocidad), sinAdelanto: this.velocidad !== 1, palanca: this.n64 || this.palancasPsx ? this.palanca(0) : undefined, palancaDer: this.palancaDer(), gatillos: this.gc || this.dc || this.ps2 ? this.gatillos() : undefined }).then(
       (r) => {
         this.enVuelo = false
         if (this.cerrada || this.roto) {
@@ -1219,8 +1223,13 @@ export class Sesion {
   /**
    * GameCube: lo apretados que están los gatillos de los mandos físicos (de 0 a 1, el que más), en pasos de
    * 1/32 para no mandar al hilo cada temblor del gatillo. Los de la pantalla son botones (L y R enteros).
+   * En PlayStation 2 (v0.131.0), el acelerador y el freno, en pasos de 1/64; sin elegirlo, a cero.
    */
   private gatillos(): [number, number] {
+    if (this.ps2 && !this.gatillosPs2) return [0, 0]
+    // Los gatillos de acelerar y frenar van como «Nada» en el reparto, y aquí sí cuentan
+    const repartidos = this.ps2 ? 0 : this.repartidos
+    const pasos = this.ps2 ? 64 : 32
     let l = 0
     let r = 0
     try {
@@ -1228,14 +1237,14 @@ export class Sesion {
       for (const mando of navigator.getGamepads?.() ?? []) {
         if (!mando) continue
         // Mientras se mantiene un atajo (Select con un gatillo), el gatillo tampoco llega apretado (v0.94.1)
-        const [a, b] = gatillosDeMando(mando, { tabla, ignorar: this.bloqueados | this.repartidos | (this.reteniendo ? MANDO.L2 | MANDO.R2 : 0) })
+        const [a, b] = gatillosDeMando(mando, { tabla, ignorar: this.bloqueados | repartidos | (this.reteniendo ? MANDO.L2 | MANDO.R2 : 0) })
         l = Math.max(l, a)
         r = Math.max(r, b)
       }
     } catch {
       // sin mandos
     }
-    return [Math.round(l * 32) / 32, Math.round(r * 32) / 32]
+    return [Math.round(l * pasos) / pasos, Math.round(r * pasos) / pasos]
   }
 
   /** Palanca de la pantalla, de -1 a 1 en cada eje (la derecha, solo PlayStation con palancas). */
@@ -1402,6 +1411,11 @@ export class Sesion {
       else if (d.startsWith('turbo:')) this.botonesReparto.push([i, bit(d.slice(6) as NombreBoton), true])
       else if (d !== 'nada') this.botonesReparto.push([i, bit(d as NombreBoton), false])
     }
+  }
+
+  /** PlayStation 2: los gatillos como acelerador y freno (v0.131.0) */
+  ponerGatillosPs2(activo: boolean): void {
+    this.gatillosPs2 = activo
   }
 
   private leerReparto(libres: number): number {

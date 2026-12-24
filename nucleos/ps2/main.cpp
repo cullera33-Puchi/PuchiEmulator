@@ -186,6 +186,14 @@ extern bool g_puchiBorrarProfundidad;
 extern bool g_puchiVentanas;
 extern bool g_puchiFilasJustas;
 extern bool g_puchiRepaso;
+extern bool g_puchiBarajar;
+extern bool g_puchiAlfaEntera;
+extern bool g_puchiAlfaSiempre;
+extern bool g_puchiRectangulos;
+extern bool g_puchiPuntos;
+extern bool g_puchiEntrelazar;
+extern bool g_puchiCurvas;
+extern bool g_puchiPasos;
 // «Mejorar imagen» (v0.126.0, GSH_OpenGL::FlipImpl)
 extern int g_puchiMejora, g_puchiSalida[2], g_puchiNitidez;
 extern uint32 g_puchiEscala;
@@ -254,6 +262,20 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 	if(clave == 46) g_puchiFilasJustas = valor != 0;
 	//La prueba de alfa de destino de un dibujo que repite el anterior, sin copiar la imagen (v0.121.0)
 	if(clave == 47) g_puchiRepaso = valor != 0;
+	// Para comparar (v0.131.0): 1, los bytes que un juego pasa de una imagen a otra dibujando con otro formato, en la tarjeta
+	// gráfica; 2, el alfa de más de 0x80 en las imágenes que lee el juego; 4, en todas, sin esperar a que lo lea;
+	// 8, los rectángulos con los puntos de la consola
+	if(clave == 53)
+	{
+		g_puchiBarajar = (valor & 1) != 0;
+		g_puchiAlfaEntera = (valor & 2) != 0;
+		g_puchiAlfaSiempre = (valor & 4) != 0;
+		g_puchiRectangulos = (valor & 8) != 0;
+		g_puchiPuntos = (valor & 16) != 0;
+		g_puchiEntrelazar = (valor & 32) != 0;
+		g_puchiCurvas = (valor & 64) != 0;
+		g_puchiPasos = (valor & 128) != 0;
+	}
 	// «Mejorar imagen» (v0.126.0): 0 nada, 1 bordes suaves, 2 además escalada a la medida que tiene en la pantalla
 	// (49 y 50, en puntos), y la nitidez en porcentaje. Se cambian en marcha
 	if(clave == 52) g_puchiEscala = (valor < 4) || (valor > 12) ? 4 : static_cast<uint32>(valor); //v0.127.0: en cuartos (4 a 8)
@@ -418,6 +440,10 @@ protected:
 // de 0 a 255 (128 en el centro). Se pasa a la consola en cada vblank
 static std::atomic<uint32> botones{0};
 static std::atomic<uint32> ejes{0x80808080};
+// Lo apretados que van equis y cuadrado con los gatillos del mando (v0.131.0), de 1 a 255; 0, el botón del todo
+static std::atomic<uint32> presion{0};
+extern uint8 g_puchiPresionEquis;
+extern uint8 g_puchiPresionCuadrado;
 
 class CPH_Puchi : public CPadHandler
 {
@@ -426,6 +452,9 @@ public:
 	{
 		uint32 mascara = botones.load();
 		uint32 e = ejes.load();
+		const uint32 p = presion.load();
+		g_puchiPresionEquis = static_cast<uint8>(p);
+		g_puchiPresionCuadrado = static_cast<uint8>(p >> 8);
 		for(auto* interfaz : m_interfaces)
 		{
 			for(unsigned int i = 0; i < PS2::CControllerInfo::MAX_BUTTONS; i++)
@@ -995,6 +1024,11 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ps2_mando(uint32 mascara, int lx, int ly, i
 	ejes = (static_cast<uint32>(ry & 0xFF) << 24) | (static_cast<uint32>(rx & 0xFF) << 16) | (static_cast<uint32>(ly & 0xFF) << 8) | static_cast<uint32>(lx & 0xFF);
 }
 
+extern "C" EMSCRIPTEN_KEEPALIVE void ps2_presion(int equis, int cuadrado)
+{
+	presion = static_cast<uint32>(equis & 0xFF) | (static_cast<uint32>(cuadrado & 0xFF) << 8);
+}
+
 // Copia el sonido pendiente (como mucho max valores de 16 bits) y lo quita; devuelve cuántos
 extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_audio_copiar(int16* destino, uint32 max)
 {
@@ -1396,6 +1430,12 @@ static CGSHandler* gsReproductor = nullptr;
 // Traza de lo que decide la GS al reproducir (v0.62.1, parche en GSH_OpenGL): en /traza.txt
 extern FILE* g_puchiTraza;
 
+static int gsVueltas = 1;
+extern "C" EMSCRIPTEN_KEEPALIVE void ps2_reproducir_vueltas(int vueltas)
+{
+	gsVueltas = vueltas;
+}
+
 extern "C" EMSCRIPTEN_KEEPALIVE int ps2_reproducir(const char* ruta, int hasta, const char* salida)
 {
 	try
@@ -1424,6 +1464,23 @@ extern "C" EMSCRIPTEN_KEEPALIVE int ps2_reproducir(const char* ruta, int hasta, 
 			g->SubmitWriteBuffer();
 			g->FlushWriteBuffer();
 		};
+		// Las primeras vueltas, sin apuntar nada: lo que el juego arrastra de una imagen a otra se asienta (v0.131.0)
+		for(int vuelta = 1; vuelta < gsVueltas; vuelta++)
+		{
+			for(const auto& paquete : volcado.GetPackets())
+			{
+				if(paquete.registerWrites.empty())
+				{
+					vaciar();
+					g->FeedImageData(paquete.imageData.data(), paquete.imageData.size());
+					continue;
+				}
+				for(const auto& escritura : paquete.registerWrites) g->WriteRegister(escritura);
+				vaciar();
+			}
+			g->Finish(true);
+			fprintf(g_puchiTraza, "vuelta %d\n", vuelta + 1);
+		}
 		for(const auto& paquete : volcado.GetPackets())
 		{
 			if(parar) break;
@@ -1505,27 +1562,36 @@ extern "C" EMSCRIPTEN_KEEPALIVE double ps2_medir_volcado(const char* ruta, int v
 }
 
 // Una zona de la memoria de la GS del reproductor como imagen de 32 bits por punto (RGBA), en orden: base
-// en bytes, ancho del búfer en bloques de 64 y formato (32 o 24 bits, o 16)
+// en bytes, ancho del búfer en bloques de 64 y formato (32 o 24 bits, 16 o profundidad de 24 o 32); con 0x100 más, con su
+// alfa y no opaca
 extern "C" EMSCRIPTEN_KEEPALIVE int ps2_leer_zona(uint32 base, uint32 fbw, uint32 psm, uint32 ancho, uint32 alto, uint32* destino)
 {
 	if(!gsReproductor) return 1;
 	auto* ram = gsReproductor->GetRam();
-	if(psm == CGSHandler::PSMCT16 || psm == CGSHandler::PSMCT16S)
-	{
-		CGsPixelFormats::CPixelIndexorPSMCT16 idx(ram, base, fbw);
+	const bool conAlfa = (psm & 0x100) != 0;
+	psm &= 0xFF;
+	auto leer = [&](auto idx, bool en16) {
 		for(uint32 y = 0; y < alto; y++)
 			for(uint32 x = 0; x < ancho; x++)
 			{
-				uint16 p = idx.GetPixel(x, y);
-				destino[x + y * ancho] = ((p & 0x1F) << 3) | (((p >> 5) & 0x1F) << 11) | (((p >> 10) & 0x1F) << 19) | 0xFF000000;
+				uint32 p = idx.GetPixel(x, y);
+				if(en16) p = ((p & 0x1F) << 3) | (((p >> 5) & 0x1F) << 11) | (((p >> 10) & 0x1F) << 19) | ((p & 0x8000) ? 0x80000000 : 0);
+				destino[x + y * ancho] = conAlfa ? p : (p | 0xFF000000);
 			}
 		return 0;
+	};
+	switch(psm)
+	{
+	case CGSHandler::PSMCT16:
+		return leer(CGsPixelFormats::CPixelIndexorPSMCT16(ram, base, fbw), true);
+	case CGSHandler::PSMCT16S:
+		return leer(CGsPixelFormats::CPixelIndexorPSMCT16S(ram, base, fbw), true);
+	case CGSHandler::PSMZ32:
+	case CGSHandler::PSMZ24:
+		return leer(CGsPixelFormats::CPixelIndexorPSMZ32(ram, base, fbw), false);
+	default:
+		return leer(CGsPixelFormats::CPixelIndexorPSMCT32(ram, base, fbw), false);
 	}
-	CGsPixelFormats::CPixelIndexorPSMCT32 idx(ram, base, fbw);
-	for(uint32 y = 0; y < alto; y++)
-		for(uint32 x = 0; x < ancho; x++)
-			destino[x + y * ancho] = idx.GetPixel(x, y) | 0xFF000000;
-	return 0;
 }
 
 // Una textura de 8 bits por punto (PSMT8) con su paleta de 32 bits (CSM1), como la lee la consola: base y cbp
@@ -1580,6 +1646,14 @@ extern std::atomic<uint32> g_puchiPantalla[6];
 extern std::atomic<uint32> g_puchiProfundidadBorrada;
 extern std::atomic<uint32> g_puchiVentanasCopiadas;
 extern std::atomic<uint32> g_puchiVentanasUsadas;
+extern std::atomic<uint32> g_puchiBarajas;
+extern std::atomic<uint32> g_puchiAlfaCambios;
+extern std::atomic<uint32> g_puchiPuntosEscritos;
+extern std::atomic<uint32> g_puchiPaletasLeidas;
+extern std::atomic<uint32> g_puchiEntrelazados;
+extern std::atomic<uint32> g_puchiRellenados;
+extern std::atomic<uint32> g_puchiCurvasHechas;
+extern std::atomic<uint32> g_puchiPasosHechos;
 extern std::atomic<uint32> g_puchiCrecidas;
 extern std::atomic<uint32> g_puchiRepasos;
 extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_dibujado(int cual)
@@ -1616,6 +1690,15 @@ extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_dibujado(int cual)
 	case 33: return (g_puchiMedidaImagen[0] * 4 + (g_puchiEscalaImagen / 2)) / std::max(g_puchiEscalaImagen, 1u);
 	case 34: return (g_puchiMedidaImagen[1] * 4 + (g_puchiEscalaImagen / 2)) / std::max(g_puchiEscalaImagen, 1u);
 	case 35: return g_puchiEscalaImagen;
+	// Bytes pasados de una imagen a otra, y cambios en cómo guardan el alfa (v0.131.0)
+	case 36: return g_puchiBarajas.load();
+	case 37: return g_puchiAlfaCambios.load();
+	case 38: return g_puchiPuntosEscritos.load();
+	case 39: return g_puchiPaletasLeidas.load();
+	case 40: return g_puchiEntrelazados.load();
+	case 41: return g_puchiRellenados.load();
+	case 42: return g_puchiCurvasHechas.load();
+	case 43: return g_puchiPasosHechos.load();
 	case 8: return g_puchiAlfaDestinoCopias.load();
 	case 7: return g_puchiProfundidadesCargadas.load();
 	case 6: return g_puchiDescargas.load();
@@ -1633,6 +1716,12 @@ extern double g_puchiMsVu1;
 extern "C" EMSCRIPTEN_KEEPALIVE double ps2_ms_vu1()
 {
 	return g_puchiMsVu1;
+}
+
+// El programa del disco, como «SCES_517.19;1» (v0.131.0)
+extern "C" EMSCRIPTEN_KEEPALIVE const char* ps2_ejecutable()
+{
+	return maquina ? maquina->m_ee->m_os->GetExecutableName() : "";
 }
 
 extern "C" EMSCRIPTEN_KEEPALIVE const char* ps2_error()

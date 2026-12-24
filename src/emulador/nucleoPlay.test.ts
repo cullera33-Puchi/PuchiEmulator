@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { BOTON } from './botones'
 
 const b = (...nombres: (keyof typeof BOTON)[]) => nombres.reduce((m, n) => m | (1 << BOTON[n]), 0)
-import { aPs2, desempaquetarTarjeta, ejePs2, empaquetarTarjeta, NucleoPlay } from './nucleoPlay'
+import { aPs2, desempaquetarTarjeta, ejePs2, empaquetarTarjeta, NucleoPlay, presionPs2, topePresion } from './nucleoPlay'
 import { MS_TARJETA_VACIA } from './tarjetaCarpeta'
 
 describe('PlayStation 2 con Play! (v0.59.0)', () => {
@@ -26,6 +26,38 @@ describe('PlayStation 2 con Play! (v0.59.0)', () => {
     expect(ejePs2(-1)).toBe(1)
     expect(ejePs2(1)).toBe(255)
     expect(ejePs2(5)).toBe(255)
+  })
+
+  it('los gatillos, como la presión de ✕ y □ del mando de la consola (v0.131.0)', () => {
+    // El dedo apoyado no acelera; a medias, a medias; y al tope un poco antes del final
+    expect([0, 0.05, 0.06].map((v) => presionPs2(v))).toEqual([0, 0, 0])
+    expect(presionPs2(0.07)).toBeGreaterThan(0)
+    expect(presionPs2(0.505)).toBe(128)
+    expect([0.95, 1].map((v) => presionPs2(v))).toEqual([255, 255])
+    const mandado: number[][] = []
+    const nucleo = Object.assign(Object.create(NucleoPlay.prototype), {
+      ejes: [128, 128, 128, 128],
+      presion: [0, 0],
+      topePresion: 255,
+      m: { _ps2_presion: (e: number, c: number) => mandado.push([e, c]), _ps2_mando: (m: number) => mandado.push([m]) },
+    }) as NucleoPlay
+    // Medio gatillo derecho: ✕ con la mitad de la presión
+    nucleo.gatillos(0, 0.505)
+    nucleo.botones(0)
+    expect(mandado.splice(0)).toEqual([[128, 0], [1 << 13]])
+    // Con el botón ✕ pulsado, del todo, aunque el gatillo vaya a medias; y □ con el izquierdo
+    nucleo.gatillos(1, 0.505)
+    nucleo.botones(b('B'))
+    expect(mandado.splice(0)).toEqual([[0, 255], [(1 << 13) | (1 << 10)]])
+    nucleo.gatillos(0, 0)
+    nucleo.botones(0)
+    expect(mandado).toEqual([[0, 0], [0]])
+    // Gran Turismo 4 va a fondo con 48 de 255: todo el recorrido del gatillo se reparte hasta ahí
+    expect(topePresion('SCES_517.19;1')).toBe(48)
+    expect(topePresion('SCUS_973.28')).toBe(48)
+    expect(topePresion('SLES_532.82;1')).toBe(255)
+    expect(topePresion('')).toBe(255)
+    expect([0.07, 0.505, 0.95].map((v) => presionPs2(v, 48))).toEqual([1, 24, 48])
   })
 
   it('las tarjetas de memoria se empaquetan y vuelven igual; sin ficheros, no hay partida', () => {

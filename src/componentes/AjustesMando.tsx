@@ -1,6 +1,7 @@
 /** Botones: tamaño, distribución (dos manos o una), mano y opacidad en horizontal, y el modo JRPG del juego. La imagen va aparte, en AjustesPantalla. */
 import { useState } from 'react'
 import { cambiarAjustes, useAjustes } from '../lib/ajustes'
+import { registrar } from '../lib/registro'
 import { usandoMando } from '../lib/usoMando'
 import {
   botonesTurbo,
@@ -170,7 +171,28 @@ export function AjustesMando({ juego, alEditar }: { juego?: { id: string; sistem
             </div>
           </>
         )}
+        {SISTEMAS[juego.sistema].ps2 && (
+          <>
+            <div className="separador" />
+            <div className="fila justify-between">
+              <span>Gatillos como acelerador y freno</span>
+              <Interruptor
+                etiqueta="Gatillos como acelerador y freno"
+                activo={mandoDe(ajustes.mandos, juego.id, juego.sistema).gatillos}
+                alCambiar={(v) => {
+                  cambiarMandoJuego(juego.id, { gatillos: v })
+                  registrar('info', 'Gatillos como acelerador y freno', { activo: v })
+                }}
+              />
+            </div>
+          </>
+        )}
       </div>
+      {SISTEMAS[juego.sistema].ps2 && (
+        <p className="pie-grupo mb-4">
+          Para los juegos de coches, solo en este juego. El gatillo derecho acelera (✕) y el izquierdo frena (□) según lo que los aprietes, como los botones del mando de la consola. ✕ y □ siguen yendo del todo. L2 y R2 del juego pasan a pulsar las palancas (L3 y R3), y puedes ponerlos en otro botón en «Qué hace cada botón».
+        </p>
+      )}
       {conLapiz(juego.sistema) && (
         <p className="pie-grupo mb-4">
           Mueve la palanca derecha y sale un cursor en la pantalla táctil; toca con el gatillo derecho o pulsando la palanca, y mantén para arrastrar. A los pocos segundos de no usarlo se va, y esos botones vuelven a hacer lo de siempre.

@@ -8,7 +8,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ChevronRight } from 'lucide-react'
 import { cambiarAjustes, leerAjustes, useAjustes } from '../lib/ajustes'
-import { CAMBIABLES, DE_NINTENDO, destinosDe, deSiempre, loFijo, modeloDe, nombreFisico, repartoBase, repartoDe, textoDestino, type Destino, type Reparto } from '../lib/mandoFisico'
+import { CAMBIABLES, DE_CONDUCIR, DE_NINTENDO, destinosDe, deSiempre, loFijo, modeloDe, nombreFisico, repartoBase, repartoDe, textoDestino, type Destino, type Reparto } from '../lib/mandoFisico'
 import { cambiarMandoJuego, mandoDe } from '../lib/mandoJuego'
 import { registrar } from '../lib/registro'
 import { CONSOLAS, CONSOLAS_APP, consolaDe, SISTEMAS, type Consola, type Sistema } from '../lib/sistemas'
@@ -43,6 +43,8 @@ function Esquema({ id, sistema }: { id?: string; sistema: Sistema }) {
   const base = repartoBase(sistema, m, modelo)
   const porEtiqueta = !!a.mandoFisico?.porEtiqueta && DE_NINTENDO.has(sistema)
   const normal = (i: number) => (base[i] ? textoDestino(sistema, base[i], m) : deSiempre(sistema, i, m, porEtiqueta))
+  // Los gatillos de acelerador y freno (v0.131.0) no se cambian aquí: se quitan con su interruptor
+  const conducir = (i: number) => (m.gatillos ? DE_CONDUCIR[i] : undefined)
   const hace = (i: number) => (vale[i] ? textoDestino(sistema, vale[i], m) : normal(i))
   const fijo = loFijo(sistema, m)
 
@@ -52,11 +54,11 @@ function Esquema({ id, sistema }: { id?: string; sistema: Sistema }) {
     if (!e) return
     const elegir = (ev: Event) => {
       const i = (ev as CustomEvent<number>).detail
-      if ((CAMBIABLES as readonly number[]).includes(i)) setElegido(i)
+      if ((CAMBIABLES as readonly number[]).includes(i) && !(m.gatillos && DE_CONDUCIR[i])) setElegido(i)
     }
     e.addEventListener('boton-mando', elegir)
     return () => e.removeEventListener('boton-mando', elegir)
-  }, [])
+  }, [m.gatillos])
 
   const guardar = (r: Reparto) => {
     if (ambito === 'juego' && id) cambiarMandoJuego(id, { reparto: r })
@@ -80,6 +82,14 @@ function Esquema({ id, sistema }: { id?: string; sistema: Sistema }) {
         <div key={b} className="fila-esquema text-zinc-500" aria-label={`${NOMBRE_FIJO[b]}: ${fijo[b]}`}>
           <span className="glifo-mando fijo">{SIGNO_FIJO[b]}</span>
           <span className="truncate">{fijo[b]}</span>
+        </div>
+      )
+    const fijado = conducir(b)
+    if (fijado)
+      return (
+        <div key={b} className={`fila-esquema text-zinc-500 ${estado.pulsados & (1 << b) ? 'pulsada' : ''}`} aria-label={`${nombreFisico(b, modelo)}: ${fijado}`}>
+          <Glifo boton={b} letras={modelo.letras} />
+          <span className="truncate">{fijado}</span>
         </div>
       )
     return (

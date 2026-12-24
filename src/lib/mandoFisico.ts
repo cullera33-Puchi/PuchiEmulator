@@ -104,6 +104,8 @@ interface Contexto {
   jrpg: boolean
   palancas: boolean
   seis: boolean
+  /** PlayStation 2: los gatillos, de acelerador y freno (v0.131.0) */
+  gatillos?: boolean
 }
 
 /**
@@ -111,7 +113,8 @@ interface Contexto {
  * para juegos de rol, correr; y con el Kishi, avance rápido al mantener y el menú, para sus botones traseros
  */
 export function repartoBase(sistema: Sistema, c: Contexto, modelo: ModeloMando): Reparto {
-  if (usaL3(sistema, c.palancas)) return {}
+  // Con los gatillos de acelerador y freno, L2 y R2 de la consola van en las palancas pulsadas (los traseros del Kishi)
+  if (usaL3(sistema, c.palancas)) return c.gatillos ? { 10: 'L2', 11: 'R2' } : {}
   const r: Reparto = modelo.kishi ? { 10: 'app:avance-mantener', 11: 'app:menu' } : {}
   if (sistema === 'nds') r[10] = 'app:soplar'
   if (SISTEMAS[sistema].tactil && !SISTEMAS[sistema].vita) r[11] = 'app:pantalla'
@@ -129,8 +132,14 @@ export function repartoDe(a: Ajustes, juegoId: string | undefined, sistema: Sist
       const n = Number(i)
       if (d && validos.has(d) && (CAMBIABLES as readonly number[]).includes(n)) r[n] = d
     }
+  // De acelerador y freno (v0.131.0) no se leen como botones: van aparte, por lo apretados que están
+  if (m.gatillos) for (const i of GATILLOS) r[i] = 'nada'
   return r
 }
+
+/** Los dos gatillos en la distribución estándar, y lo que hacen de acelerador y freno en PlayStation 2 */
+export const GATILLOS = [6, 7] as const
+export const DE_CONDUCIR: Partial<Record<number, string>> = { 6: '□, frenar', 7: '✕, acelerar' }
 
 /** Nombre de un botón de la consola */
 export function nombreEnConsola(sistema: Sistema, b: NombreBoton, seis = false): string {

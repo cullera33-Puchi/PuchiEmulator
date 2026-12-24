@@ -1593,6 +1593,113 @@ def _ps2_alfa_24() -> bytes:
         (0x00, 6)], eop=True)
 
 
+# Piezas de los discos de la v0.131.0: el cuadrado del centro en franjas, cada una verde solo si su truco sale bien
+def _ps2_marco(pagina: int, ancho: int, psm: int = 0, mascara: int = 0, filas: int = 64) -> list:
+    """FRAME_1 (el ancho, en páginas de 64 puntos) y un SCISSOR_1 con esas filas"""
+    return [(0x4C, pagina | ancho << 16 | psm << 24 | mascara << 32), (0x40, (ancho * 64 - 1) << 16 | ((filas - 1) << 16) << 32)]
+
+
+def _ps2_caja(color: int, x0: int, y0: int, x1: int, y1: int, z: int = 0) -> list:
+    return [(0x00, 6), (0x01, color | 0x3F800000 << 32), (0x05, y0 << 4 << 16 | x0 << 4 | z << 32), (0x05, y1 << 4 << 16 | x1 << 4 | z << 32)]
+
+
+def _ps2_con_textura(tex0: int, uv: tuple, xy: tuple, prim: int = 0, color: int = 0x80808080) -> list:
+    """Un sprite con textura y coordenadas en puntos: (u0, v0, u1, v1) a (x0, y0, x1, y1)"""
+    u0, v0, u1, v1 = uv
+    x0, y0, x1, y1 = xy
+    return [(0x06, tex0), (0x00, 6 | 1 << 4 | 1 << 8 | prim), (0x01, color | 0x3F800000 << 32),
+            (0x03, v0 << 4 << 16 | u0 << 4), (0x05, y0 << 4 << 16 | x0 << 4), (0x03, v1 << 4 << 16 | u1 << 4), (0x05, y1 << 4 << 16 | x1 << 4)]
+
+
+def _ps2_franjas(trucos: list) -> list:
+    """Cada truco es (lo que dibuja en su memoria, TEX0, (u0, v0, u1, v1)); después, su textura en su franja del centro, sin
+    los dos puntos del borde (a más resolución, el último punto puede coger lo que hay al lado)"""
+    lista = []
+    for i, (dibujos, tex0, uv) in enumerate(trucos):
+        lista += dibujos + [PS2_GIF[0], PS2_GIF[1], PS2_GIF[3], (0x47, 0x30000), (0x3B, 0x80 | 0x80 << 32), (0x08, 0), (0x42, 0x44)]
+        lista += _ps2_con_textura(tex0, (uv[0] + 2, uv[1] + 2, uv[2] - 2, uv[3] - 2), (240, 144 + 160 * i // len(trucos), 400, 144 + 160 * (i + 1) // len(trucos)))
+    return lista + [(0x00, 6)]
+
+
+PS2_TEX = 1 << 34 | 1 << 35   # TEX0: con alfa y calco
+
+
+# Los bytes de un punto cambiados de sitio con dibujos de 16 bits (v0.131.0), como Need for Speed: Most Wanted y Burnout 3:
+# un punto de 32 bits son dos de 16, así que en tiras de 8 puntos se puede llevar un byte del color, o de la profundidad, al
+# alfa y usarlo de índice de una paleta (la distancia, para el desenfoque y la niebla). Tres franjas: el verde del punto al
+# alfa, un byte de la profundidad al alfa y un alfa de más de 0x80 (la app lo guardaba al doble y no cabía)
+def _ps2_bytes() -> bytes:
+    p = PS2_PAGINA_DIBUJADO
+    paleta = b''.join(struct.pack('<I', 0x8000FF00 if i in (0x5A, 0xC0) else 0x800000FF) for i in range(256))
+    indice = lambda pagina: pagina * 32 | 1 << 14 | 0x1B << 20 | 6 << 26 | 5 << 30 | PS2_TEX | PS2_BLOQUE_TEXTURAS << 37 | 1 << 61
+    al_alfa = lambda pagina, psm, prim: [(0x3B, 0x80 << 32), (0x42, 0)] + sum(
+        [_ps2_con_textura(pagina * 32 | 1 << 14 | psm << 20 | 6 << 26 | 6 << 30 | PS2_TEX, (x - 8, 0, x, 64), (x, 0, x + 8, 64), prim) for x in (8, 24, 40, 56)], [])
+    solo_z = [(0x4C, (p + 2) | 1 << 16 | 0xFFFFFFFF << 32), (0x4E, (p + 1) | 1 << 24)]
+    sin_z = (0x4E, 140 | 1 << 32)
+    return _ps2_ad(PS2_GIF[:10]) + _ps2_imagen(paleta, PS2_BLOQUE_TEXTURAS, 16, 16, 0x00, False) + _ps2_ad(_ps2_franjas([
+        (_ps2_marco(p, 1) + _ps2_caja(0x80005A10, 0, 0, 64, 32) + _ps2_marco(p, 1, 2, 0x3FFF) + al_alfa(p, 2, 0), indice(p), (0, 0, 64, 32)),
+        (_ps2_marco(p + 2, 1) + _ps2_caja(0x80103020, 0, 0, 64, 32) + solo_z + _ps2_caja(0, 0, 0, 64, 32, 0x225A10) +
+         [sin_z] + _ps2_marco(p + 2, 1, 2, 0x3FFF) + al_alfa(p + 1, 0x32, 1 << 6), indice(p + 2), (0, 0, 64, 32)),
+        (_ps2_marco(p + 4, 1, 0, 0, 128) + _ps2_caja(0xC0000010, 0, 0, 64, 128), indice(p + 4), (0, 0, 64, 32)),
+    ]), eop=True)
+
+
+# La memoria de la GS usada de dos formas a la vez (v0.131.0). Cinco franjas: una paleta dibujada (la mitad, punto a punto, como
+# la niebla de Burnout 3); una imagen que es la segunda columna de páginas de otra, leída desde la otra, y una imagen borrada
+# escribiendo profundidad en su memoria (los brillos de Burnout 3); una profundidad copiada a otra con un dibujo, y los colores
+# pasados por una tabla página a página (Gran Turismo 4)
+def _ps2_memoria() -> bytes:
+    p, t = PS2_PAGINA_DIBUJADO, PS2_BLOQUE_TEXTURAS
+    verde, rojo = 0x8000FF00, 0x800000FF
+    puntos = [(0x00, 0), (0x01, verde | 0x3F800000 << 32)] + [(0x05, y << 4 << 16 | x << 4) for y in range(8) for x in range(16)]
+    en_paleta = t | 2 << 14 | 0x13 << 20 | 7 << 26 | 6 << 30 | PS2_TEX | (p * 32) << 37 | 1 << 61
+    imagen = lambda pagina, ancho, psm=0: pagina * 32 | ancho << 14 | psm << 20 | (6 if ancho == 1 else 7) << 26 | 5 << 30 | PS2_TEX
+    solo_z = lambda pagina: [(0x4C, (p + 6) | 1 << 16 | 0xFFFFFFFF << 32), (0x4E, pagina | 1 << 24)]
+    sin_z = (0x4E, 140 | 1 << 32)
+    # La tabla: 0x20 pasa a 0xFF y 0x60 a 0. La imagen es (0x60, 0x20, 0x60): verde solo si los tres canales la han pasado
+    tabla = b''.join(struct.pack('<I', 0x80000000 | {0x20: 0xFF, 0x60: 0}.get(i, 0x80) * 0x10101) for i in range(256))
+    foto, trabajo, indices = p + 12, p + 14, t + 40
+    por_tabla = foto * 32 | 2 << 14 | 0x13 << 20 | 7 << 26 | 6 << 30 | 1 << 34 | (t + 36) << 37 | 1 << 61   # 128 x 64, 8 bits, modulada
+    curva = _ps2_marco(foto, 1) + _ps2_caja(0x80602060, 0, 0, 64, 32) + _ps2_marco(trabajo, 1, 0, 0xFF000000) + [(0x14, 1), (0x42, 0x68 | 0x80 << 32)]
+    for color, prim, du, dv, clamp in ((0x80, 0, 0, 0, 0), (0x800000, 1 << 6, 8, 0, 0), (0x8000, 1 << 6, 4, 2, 0x3F73)):
+        curva += [(0x08, clamp)]
+        for i in range(16):
+            u, v, x, y = (i >> 1) * 16 + du, (i & 1) + dv, (i & 7) * 8, (i >> 3) * 16
+            curva += _ps2_con_textura(por_tabla, (u, v, u + 8, v + 64), (x, y, x + 8, y + 16), prim, color)
+    curva += [(0x08, 0)] + _ps2_marco(foto, 1, 1, 0xFF000000)
+    for i, de in enumerate((0, 4, 0x10, 0x14, 8, 0xC, 0x18, 0x1C)):
+        curva += _ps2_con_textura(indices | 1 << 14 | 0x13 << 20 | 3 << 26 | 5 << 30 | PS2_TEX | (trabajo * 32 + de) << 37 | 1 << 61, (0, 0, 8, 32), (i * 8, 0, i * 8 + 8, 32))
+    subidas = _ps2_imagen(bytes((x + y * 5) & 0xFF for y in range(64) for x in range(128)), t, 128, 64, 0x13, False) + \
+        _ps2_imagen(tabla, t + 36, 16, 16, 0x00, False) + _ps2_imagen(bytes(range(256)), indices, 8, 32, 0x13, False)
+    return _ps2_ad(PS2_GIF[:10]) + subidas + _ps2_ad(_ps2_franjas([
+        (_ps2_marco(p, 1) + _ps2_caja(rojo, 0, 0, 64, 32) + puntos + _ps2_caja(verde, 0, 8, 16, 16), en_paleta, (0, 0, 128, 64)),
+        (_ps2_marco(p + 2, 2) + _ps2_caja(rojo, 0, 0, 128, 32) + _ps2_marco(p + 3, 2) + _ps2_caja(verde, 0, 0, 64, 32), imagen(p + 2, 2), (64, 0, 128, 32)),
+        (_ps2_marco(p + 7, 1) + _ps2_caja(rojo, 0, 0, 64, 32) + solo_z(p + 7) + _ps2_caja(0, 0, 0, 64, 32, 0x00FF00) + [sin_z] +
+         _ps2_marco(p + 7, 1) + _ps2_caja(verde, 0, 0, 8, 8), imagen(p + 7, 1, 1), (0, 0, 64, 32)),
+        (solo_z(p + 9) + _ps2_caja(0, 0, 0, 64, 32, 0) + solo_z(p + 8) + _ps2_caja(0, 0, 0, 64, 32, 0xF000) + [sin_z] + _ps2_marco(p + 9, 1, 0x31) +
+         _ps2_con_textura(imagen(p + 8, 1, 0x31), (0, 0, 64, 32), (0, 0, 64, 32)) + _ps2_marco(p + 10, 1) + _ps2_caja(verde, 0, 0, 64, 32) +
+         [(0x4E, (p + 9) | 1 << 24 | 1 << 32), (0x47, 0x50000)] + _ps2_caja(rojo, 0, 0, 64, 32, 0x8000), imagen(p + 10, 1), (0, 0, 64, 32)),
+        (curva, imagen(foto, 1, 1), (0, 0, 64, 32)),
+    ]), eop=True)
+
+
+# Las 81 mezclas de la GS, ((A - B) * C >> 7) + D, con FIX a 0x40, 0x80 y 0xFF (v0.131.0): a Play! le faltaban varias, como
+# (Cs - Cd) * FIX, la de los brillos de Burnout 3, y WebGL no multiplica por más de 1. Un cuadro de 16 x 16 puntos por mezcla
+# y valor, en filas de 40, que la prueba de navegador compara con la cuenta
+PS2_MEZCLA = ((0x60, 0x90, 0x20, 0x60), (0x30, 0x50, 0xA0, 0x40))   # lo que se dibuja y lo que hay: rojo, verde, azul y alfa
+
+
+def _ps2_mezclas() -> list:
+    encima, debajo = (r | g << 8 | b << 16 | a << 24 | 0x3F800000 << 32 for r, g, b, a in PS2_MEZCLA)
+    lista = PS2_GIF[:10] + [(0x46, 1), (0x01, debajo), (0x05, 16 << 4 << 16), (0x05, (16 + 112) << 4 << 16 | 640 << 4),
+                            (0x00, 6 | 1 << 6), (0x01, encima)]
+    for n in range(243):
+        x, y, fix = n % 40 * 16, 16 + n // 40 * 16, (0x40, 0x80, 0xFF)[n // 81]
+        a, b, c, d = n % 81 // 27, n % 27 // 9, n % 9 // 3, n % 3
+        lista += [(0x42, a | b << 2 | c << 4 | d << 6 | fix << 32), (0x05, y << 4 << 16 | x << 4), (0x05, (y + 16) << 4 << 16 | (x + 16) << 4)]
+    return lista + [(0x42, 0x44), (0x00, 6), PS2_GIF[10], PS2_GIF[11], PS2_GIF[12]]
+
+
 # La misma zona de profundidad con dos formatos (v0.130.0), como Need for Speed: Most Wanted: 24 bits en las carreras y 16 en
 # los menús, que ocupan la mitad, con texturas en la otra mitad. En cada imagen, una esquina en 24 bits, y después cuatro
 # veces toda la pantalla en 16 (z = 0xFF) y una franja del cuadrado del centro con una textura verde que está detrás de la
@@ -1808,7 +1915,7 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
             cuelgue: bool = False, profundidad: bool | str = False, alfa_destino: bool = False, en_linea: int = 0,
             espera_dos: bool = False, pantalla: bool | str = False, alfa_indice: bool = False, sin_esperar: bool = False,
             mismo_sitio: bool = False, ventana: bool = False, repaso: bool = False, filas: bool = False,
-            borrado: bool = False, paletas: bool = False, alfa_fallo: bool = False, alfa_24: bool = False) -> bytes:
+            borrado: bool = False, paletas: bool = False, alfa_fallo: bool = False, alfa_24: bool = False, truco: str = '') -> bytes:
     # Con carga, el TEST_1 vuelve a su valor antes del cuadrado verde (el último sprite deja la prueba de alfa)
     if pantalla:
         gif = _ps2_pantalla()
@@ -1844,6 +1951,8 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
         paquete = _ps2_paletas()
     if alfa_24:
         paquete = _ps2_alfa_24()
+    if truco:
+        paquete = _ps2_bytes() if truco == 'bytes' else _ps2_memoria() if truco == 'memoria' else _ps2_ad(_ps2_mezclas(), eop=True)
     cuadruples = len(paquete) // 16
     subida = _ps2_subida() if texturas else _ps2_filas_subida() if filas else b''
     dir_subida = PS2_PAQUETE + len(paquete)
@@ -1934,13 +2043,13 @@ def ps2_iso(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
             cuelgue: bool = False, profundidad: bool | str = False, alfa_destino: bool = False, en_linea: int = 0,
             espera_dos: bool = False, pantalla: bool | str = False, alfa_indice: bool = False, sin_esperar: bool = False,
             mismo_sitio: bool = False, ventana: bool = False, repaso: bool = False, filas: bool = False,
-            borrado: bool = False, paletas: bool = False, alfa_fallo: bool = False, alfa_24: bool = False) -> bytes:
+            borrado: bool = False, paletas: bool = False, alfa_fallo: bool = False, alfa_24: bool = False, truco: str = '') -> bytes:
     """DVD en ISO 9660 (sectores de 2 KB) con SYSTEM.CNF y el programa en la raíz. Con dibujos, el de la
     prueba de carga (v0.58.0); con texturas, el de los lotes con textura (v0.58.2); con código, el que se
     reescribe a sí mismo (v0.58.3)."""
     elf = ps2_elf(dibujos, texturas, codigo, redondeo, dibujado, lote, recorte, llamadas, banderas, cuelgue,
                   profundidad, alfa_destino, en_linea, espera_dos, pantalla, alfa_indice, sin_esperar, mismo_sitio, ventana, repaso, filas, borrado,
-                  paletas, alfa_fallo, alfa_24)
+                  paletas, alfa_fallo, alfa_24, truco)
     cnf = b'BOOT2 = cdrom0:\\SLUS_000.01;1\r\nVER = 1.00\r\nVMODE = NTSC\r\n'
     RAIZ, CNF, ELF = 20, 21, 22
     total = ELF + (len(elf) + 2047) // 2048 + 8
@@ -2073,6 +2182,9 @@ def main() -> None:
     (SALIDA / 'prueba-ps2-profundidad-leida.iso').write_bytes(ps2_iso(profundidad='leida'))
     # Una imagen de 32 bits leída como textura de 24 (v0.130.0, Burnout 3: Takedown)
     (SALIDA / 'prueba-ps2-alfa-24.iso').write_bytes(ps2_iso(alfa_24=True))
+    # Los trucos de memoria y las mezclas de Need for Speed: Most Wanted, Burnout 3 y Gran Turismo 4 (v0.131.0)
+    for truco in ('bytes', 'memoria', 'mezclas'):
+        (SALIDA / f'prueba-ps2-{truco}.iso').write_bytes(ps2_iso(truco=truco))
     # Dos formatos en la misma zona de profundidad (v0.130.0, Need for Speed: Most Wanted)
     (SALIDA / 'prueba-ps2-formatos-z.iso').write_bytes(ps2_iso(profundidad='formatos'))
     (SALIDA / 'prueba-ps2-pantalla.iso').write_bytes(ps2_iso(pantalla=True))

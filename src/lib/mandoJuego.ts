@@ -45,6 +45,11 @@ export interface MandoJuego {
   arcade: boolean
   /** DS y 3DS (v0.111.0): la palanca derecha de un mando mueve el lápiz por la pantalla táctil */
   lapiz: boolean
+  /**
+   * PlayStation 2 (v0.131.0): los gatillos de un mando hacen de acelerador (✕, el derecho) y freno (□, el izquierdo) por
+   * lo apretados que van, como los botones con presión del DualShock 2. L2 y R2 pasan a L3 y R3
+   */
+  gatillos: boolean
 }
 
 /**
@@ -213,7 +218,7 @@ export const otroAceptar = (b: BotonAceptar): 'A' | 'B' => (b === 'A' ? 'B' : 'A
 export function mandoPorDefecto(sistema: Sistema): MandoJuego {
   // PlayStation (v0.74.0): ✕ para aceptar y ○ para correr, como en la mayoría de los juegos europeos
   const aceptar = aceptarDe(sistema)[0]
-  return { jrpg: false, menu: SISTEMAS[sistema].cuatroBotones || SISTEMAS[sistema].saturn ? 'X' : 'START', correr: otroAceptar(aceptar), aceptar, direcciones: 8, palancas: false, seis: false, arcade: false, lapiz: conLapiz(sistema) }
+  return { jrpg: false, menu: SISTEMAS[sistema].cuatroBotones || SISTEMAS[sistema].saturn ? 'X' : 'START', correr: otroAceptar(aceptar), aceptar, direcciones: 8, palancas: false, seis: false, arcade: false, lapiz: conLapiz(sistema), gatillos: false }
 }
 
 /** El mando de un juego, con lo que no valga para su consola cambiado por lo de por defecto. */
@@ -230,6 +235,7 @@ export function mandoDe(mandos: Ajustes['mandos'], juegoId: string, sistema: Sis
     seis: admiteSeis(sistema) && !!guardado.seis,
     arcade: !!SISTEMAS[sistema].neogeo && !!guardado.arcade,
     lapiz: conLapiz(sistema) && guardado.lapiz !== false,
+    gatillos: !!SISTEMAS[sistema].ps2 && !!guardado.gatillos,
   }
 }
 

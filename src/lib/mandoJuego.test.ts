@@ -25,7 +25,7 @@ import {
 
 describe('mando para JRPG', () => {
   it('menú por defecto: X en Super Nintendo y DS, Start en GBA y Game Boy', () => {
-    expect(mandoDe({}, 'j', 'snes')).toEqual({ jrpg: false, menu: 'X', correr: 'B', aceptar: 'A', direcciones: 8, palancas: false, seis: false, arcade: false, lapiz: false })
+    expect(mandoDe({}, 'j', 'snes')).toEqual({ jrpg: false, menu: 'X', correr: 'B', aceptar: 'A', direcciones: 8, palancas: false, seis: false, arcade: false, lapiz: false, gatillos: false })
     expect(mandoDe({}, 'j', 'nds').menu).toBe('X')
     expect(mandoDe({}, 'j', 'gba').menu).toBe('START')
     expect(mandoDe({}, 'j', 'gb').menu).toBe('START')
@@ -39,8 +39,8 @@ describe('mando para JRPG', () => {
   })
 
   it('lo guardado manda, salvo lo que no existe en esa consola', () => {
-    expect(mandoDe({ j: { jrpg: true, menu: 'Y', correr: 'Y' } }, 'j', 'snes')).toEqual({ jrpg: true, menu: 'Y', correr: 'Y', aceptar: 'A', direcciones: 8, palancas: false, seis: false, arcade: false, lapiz: false })
-    expect(mandoDe({ j: { jrpg: true, menu: 'X', correr: 'Y', direcciones: 4 } }, 'j', 'gba')).toEqual({ jrpg: true, menu: 'START', correr: 'B', aceptar: 'A', direcciones: 4, palancas: false, seis: false, arcade: false, lapiz: false })
+    expect(mandoDe({ j: { jrpg: true, menu: 'Y', correr: 'Y' } }, 'j', 'snes')).toEqual({ jrpg: true, menu: 'Y', correr: 'Y', aceptar: 'A', direcciones: 8, palancas: false, seis: false, arcade: false, lapiz: false, gatillos: false })
+    expect(mandoDe({ j: { jrpg: true, menu: 'X', correr: 'Y', direcciones: 4 } }, 'j', 'gba')).toEqual({ jrpg: true, menu: 'START', correr: 'B', aceptar: 'A', direcciones: 4, palancas: false, seis: false, arcade: false, lapiz: false, gatillos: false })
     // Aceptar con ○ y correr con ○ solo en PlayStation (v0.74.0)
     expect(mandoDe({ j: { jrpg: true, aceptar: 'B', correr: 'A' } }, 'j', 'snes')).toMatchObject({ aceptar: 'A', correr: 'B' })
     // Palancas analógicas solo en PlayStation (v0.38.0)
@@ -66,7 +66,7 @@ describe('mando para JRPG', () => {
   })
 
   it('PlayStation (v0.74.0): ✕ para aceptar y ○ para correr por defecto, con ○ o □ a elegir', () => {
-    expect(mandoDe({}, 'j', 'psx')).toEqual({ jrpg: false, menu: 'X', correr: 'A', aceptar: 'B', direcciones: 8, palancas: false, seis: false, arcade: false, lapiz: false })
+    expect(mandoDe({}, 'j', 'psx')).toEqual({ jrpg: false, menu: 'X', correr: 'A', aceptar: 'B', direcciones: 8, palancas: false, seis: false, arcade: false, lapiz: false, gatillos: false })
     expect(aceptarDe('psx')).toEqual(['B', 'A'])
     expect(aceptarDe('snes')).toEqual(['A'])
     expect(correrDe('psx')).toEqual(['A', 'B', 'Y'])

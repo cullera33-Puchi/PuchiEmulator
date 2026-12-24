@@ -116,6 +116,7 @@ namespace PuchiGl
 //programa (glGen*, glGetUniformLocation, glBindAttribLocation, glUniformBlockBinding...): se llaman sin vaciar
 #define glUniform1i(...) PuchiGl::Directa(::glUniform1i, __VA_ARGS__)
 #define glUniform1f(...) PuchiGl::Directa(::glUniform1f, __VA_ARGS__)
+#define glUniform4f(...) PuchiGl::Directa(::glUniform4f, __VA_ARGS__)
 #define glUniform2f(...) PuchiGl::Directa(::glUniform2f, __VA_ARGS__)
 #define glClear(...) PuchiGl::Directa(::glClear, __VA_ARGS__)
 #define glClearColor(...) PuchiGl::Directa(::glClearColor, __VA_ARGS__)

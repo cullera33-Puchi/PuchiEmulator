@@ -80,6 +80,12 @@ describe('qué hace cada botón (v0.91.0)', () => {
     expect(repartoBase('psx', normal, KISHI)).toEqual({ 10: 'app:avance-mantener', 11: 'app:menu' })
     expect(repartoBase('psx', { ...normal, palancas: true }, KISHI)).toEqual({})
     expect(repartoBase('ps2', { ...normal, palancas: true }, KISHI)).toEqual({})
+    // Con los gatillos de acelerador y freno (v0.131.0), L2 y R2 van en L3 y R3, y los gatillos no son botones aunque se
+    // hubieran cambiado antes
+    const coches = ajustes({ mandos: { j: { gatillos: true, reparto: { 7: 'L', 10: 'R' } } } })
+    expect(repartoDe(coches, 'j', 'ps2', KISHI)).toEqual({ 6: 'nada', 7: 'nada', 10: 'R', 11: 'R2' })
+    expect(repartoDe(ajustes(), 'j', 'ps2', KISHI)).toEqual({})
+    expect(mandoDe({ j: { gatillos: true } }, 'j', 'psx').gatillos).toBe(false)
     expect(repartoBase('gba', normal, XBOX)).toEqual({})
   })
 

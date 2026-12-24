@@ -51,6 +51,10 @@ interface ModuloPlay {
   _ps2_aprende?(datos: number, bytes: number): void
   _ps2_aprendido?(cual: number): number
   _ps2_mando(mascara: number, lx: number, ly: number, rx: number, ry: number): void
+  /** Lo apretados que van ✕ y □ (v0.131.0), de 1 a 255; 0, el botón normal, del todo */
+  _ps2_presion?(equis: number, cuadrado: number): void
+  /** El programa del disco, como «SCES_517.19;1» */
+  _ps2_ejecutable?(): number
   _ps2_audio_copiar(destino: number, max: number): number
   _ps2_ejecutados(): number
   /** Lotes de código (v0.62.0): 0, lotes hechos; 1, bloques en lotes; 2, microsegundos que han costado */
@@ -213,6 +217,33 @@ export function ejePs2(v: number): number {
   return Math.max(0, Math.min(255, Math.round(128 + v * 127)))
 }
 
+/** Lo que cuentan `ps2_dibujado` 36 a 43, en ese orden */
+const TRUCOS_GS = ['barajas', 'alfaCambios', 'puntosMemoria', 'paletasDibujadas', 'columnas', 'rellenos', 'curvas', 'pasosZ'] as const
+
+const EQUIS = 1 << 13
+const CUADRADO = 1 << 10
+
+/**
+ * Gatillos como acelerador y freno (v0.131.0): lo apretado que va un gatillo (de 0 a 1), como la presión de un botón del
+ * DualShock 2 (de 1 a 255; 0, suelto). Con un poco de margen al principio, para que tener el dedo apoyado no acelere, y
+ * al final, para llegar siempre al tope
+ */
+export function presionPs2(v: number, tope = 255): number {
+  const k = (v - MARGEN_GATILLO) / (0.95 - MARGEN_GATILLO)
+  return k <= 0 ? 0 : Math.max(1, Math.round(Math.min(1, k) * tope))
+}
+const MARGEN_GATILLO = 0.06
+
+/**
+ * La presión con la que un juego ya va a fondo, si no es 255. Gran Turismo 4 (medido con su indicador del acelerador): 4 es
+ * un 15 %, 16 un 43 %, 32 un 75 % y 48 el tope. Con toda la escala, el gatillo iría a fondo en la quinta parte del recorrido
+ */
+const TOPES: [RegExp, number][] = [[/^(SCES51719|SCUS(97328|97436|97563|90682)|SCPS(17001|19252)|SCAJ(30006|30007|30008)|SCKA(30001|30004))$/, 48]]
+export function topePresion(ejecutable: string): number {
+  const codigo = ejecutable.toUpperCase().replace(/;.*$/, '').replace(/[^A-Z0-9]/g, '')
+  return TOPES.find(([r]) => r.test(codigo))?.[1] ?? 255
+}
+
 export class NucleoPlay implements NucleoMotor {
   readonly nombre: NombreNucleo
   /**
@@ -257,6 +288,12 @@ export class NucleoPlay implements NucleoMotor {
   private ventanasUsadasAntes = 0
   private repasosAntes = 0
   private crecidasAntes = 0
+  /**
+   * Trucos de memoria de los juegos hechos en la tarjeta gráfica (v0.131.0): bytes cambiados de sitio, cambios del alfa a tal
+   * cual, puntos escritos en la memoria, paletas dibujadas, columnas de otra imagen, imágenes borradas con la profundidad,
+   * curvas de color y profundidades copiadas
+   */
+  private trucosAntes = TRUCOS_GS.map(() => 0)
   private borradasAntes = 0
   private usLotesAntes = 0
   private lotesIopAntes = 0
@@ -665,6 +702,8 @@ export class NucleoPlay implements NucleoMotor {
       const e = this.m._ps2_esperar_arranque?.(50_000) ?? 2
       if (e !== 1) throw new Error(e === 0 ? 'Play! no ha arrancado a tiempo.' : `Play! no ha podido arrancar el disco: ${this.error()}`)
     }
+    const programa = this.m._ps2_ejecutable?.()
+    this.topePresion = topePresion(programa ? this.m.UTF8ToString(programa) : '')
     this.carpeta = this.m.UTF8ToString(this.m._ps2_carpeta_tarjetas())
     // Sin ella, las partidas del juego se perderían al cerrarlo: mejor no abrirlo
     if (!this.carpeta) throw new Error('Play! no dice dónde guarda las tarjetas de memoria.')
@@ -737,6 +776,7 @@ export class NucleoPlay implements NucleoMotor {
     const ventanasUsadas = (this.m._ps2_dibujado?.(30) ?? 0) >>> 0
     // Dibujos con prueba de alfa de destino hechos sin copiar la imagen, e imágenes que han tenido que crecer (v0.121.0)
     const crecidas = (this.m._ps2_dibujado?.(31) ?? 0) >>> 0
+    const trucos = TRUCOS_GS.map((_, i) => (this.m._ps2_dibujado?.(36 + i) ?? 0) >>> 0)
     const repasos = (this.m._ps2_dibujado?.(32) ?? 0) >>> 0
     const pantalla = [11, 12, 13, 14, 15, 17].map((i) => (this.m._ps2_dibujado?.(i) ?? 0) >>> 0)
     // Borrados de la profundidad pintando un color en ella con mezcla o sombreado (v0.76.0, Beyond Good & Evil)
@@ -761,6 +801,7 @@ export class NucleoPlay implements NucleoMotor {
       ...(alfaDestino !== this.alfaDestinoAntes ? { alfaDestino: (alfaDestino - this.alfaDestinoAntes) >>> 0 } : {}),
       ...(repasos !== this.repasosAntes ? { repasos: (repasos - this.repasosAntes) >>> 0 } : {}),
       ...(crecidas !== this.crecidasAntes ? { crecidas: (crecidas - this.crecidasAntes) >>> 0 } : {}),
+      ...Object.fromEntries(TRUCOS_GS.map((nombre, i) => [nombre, (trucos[i] - this.trucosAntes[i]) >>> 0] as const).filter(([, n]) => n > 0)),
       ...(desplazadas !== this.desplazadasAntes ? { pantallaDesplazada: (desplazadas - this.desplazadasAntes) >>> 0 } : {}),
       ...(copiasPropias !== this.copiasPropiasAntes ? { copiasPropias: (copiasPropias - this.copiasPropiasAntes) >>> 0 } : {}),
       ...(ventanasUsadas !== this.ventanasUsadasAntes
@@ -779,6 +820,7 @@ export class NucleoPlay implements NucleoMotor {
     this.alfaDestinoAntes = alfaDestino
     this.repasosAntes = repasos
     this.crecidasAntes = crecidas
+    this.trucosAntes = trucos
     this.descargasAntes = descargas
     this.profundidadesAntes = profundidades
     this.dibMismoAntes = mismo
@@ -871,8 +913,19 @@ export class NucleoPlay implements NucleoMotor {
   }
 
   botones(mascara: number): void {
-    this.mascara = aPs2(mascara)
+    const botones = aPs2(mascara)
+    const [equis, cuadrado] = this.presion
+    this.mascara = botones | (equis ? EQUIS : 0) | (cuadrado ? CUADRADO : 0)
+    // Con el botón pulsado, del todo, aunque el gatillo vaya a medias
+    this.m._ps2_presion?.(botones & EQUIS ? 0 : equis, botones & CUADRADO ? 0 : cuadrado)
     this.m._ps2_mando(this.mascara, ...this.ejes)
+  }
+
+  /** Los gatillos como acelerador (el derecho, ✕) y freno (el izquierdo, □), si el juego los lleva así (v0.131.0) */
+  private presion: [equis: number, cuadrado: number] = [0, 0]
+  private topePresion = 255
+  gatillos(l: number, r: number): void {
+    this.presion = [presionPs2(r, this.topePresion), presionPs2(l, this.topePresion)]
   }
 
   palanca(x: number, y: number): void {

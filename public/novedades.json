@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.131.0",
+    "fecha": "24/12/2026",
+    "cambios": [
+      "Gran Turismo 4 (PlayStation 2): la carrera ya se ve entera.",
+      "Need for Speed: Most Wanted (PlayStation 2): la imagen es nítida en las carreras.",
+      "Burnout 3: Takedown (PlayStation 2): sin franjas ni exceso de brillo, y con menos parones en carrera.",
+      "PlayStation 2: «Gatillos como acelerador y freno», por juego, en Menú, Mando. Aceleran y frenan según lo que los aprietes en los juegos que lo admiten, como Gran Turismo 4."
+    ]
+  },
+  {
     "version": "0.130.0",
     "fecha": "24/12/2026",
     "cambios": [

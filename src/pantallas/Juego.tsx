@@ -1185,6 +1185,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
   // Qué hace cada botón del mando en este juego (v0.91.0)
   const reparto = useMemo(() => repartoDe(ajustes, id, sistema, modelo), [ajustes, id, sistema, modelo])
   useEffect(() => sesion.current?.ponerReparto(reparto), [reparto, cargando])
+  useEffect(() => sesion.current?.ponerGatillosPs2(mando.gatillos), [mando.gatillos, cargando])
   // Código del disco de PlayStation (v0.51.0), para sus trucos
   const [serie, setSerie] = useState<string | undefined>(undefined)
   const avisoMando = useRef(false)

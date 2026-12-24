@@ -99,9 +99,10 @@ async function entrar(page: Page, consola: string) {
 /** Un mando Bluetooth simulado: lo pulsado está en window.__pulsados (botones estándar). Antes de abrir la app */
 async function mandoSimulado(page: Page, id = 'Mando de prueba') {
   await page.addInitScript((id) => {
-    const w = window as unknown as { __pulsados: number[]; __ejes: number[] }
+    const w = window as unknown as { __pulsados: number[]; __ejes: number[]; __apretado: Record<number, number> }
     w.__pulsados = []
     w.__ejes = [0, 0, 0, 0]
+    w.__apretado = {}
     Object.defineProperty(navigator, 'getGamepads', {
       configurable: true,
       value: () => [
@@ -112,7 +113,7 @@ async function mandoSimulado(page: Page, id = 'Mando de prueba') {
           mapping: 'standard',
           timestamp: performance.now(),
           axes: [...w.__ejes],
-          buttons: Array.from({ length: 17 }, (_, i) => ({ pressed: w.__pulsados.includes(i), touched: false, value: w.__pulsados.includes(i) ? 1 : 0 })),
+          buttons: Array.from({ length: 17 }, (_, i) => ({ pressed: w.__pulsados.includes(i) || (w.__apretado[i] ?? 0) > 0, touched: false, value: w.__pulsados.includes(i) ? 1 : (w.__apretado[i] ?? 0) })),
         },
       ],
     })
@@ -132,7 +133,9 @@ async function mandoSimulado(page: Page, id = 'Mando de prueba') {
   }
   /** Las palancas: x e y de la izquierda y de la derecha */
   const ejes = (...e: number[]) => page.evaluate((x) => void ((window as unknown as { __ejes: number[] }).__ejes = x), e)
-  return { poner, pulsar, atajo, ejes }
+  /** Un gatillo a medias: lo apretado que va, de 0 a 1 (v0.131.0) */
+  const apretar = (b: number, v: number) => page.evaluate(([b, v]) => void ((window as unknown as { __apretado: Record<number, number> }).__apretado = { [b]: v }), [b, v])
+  return { poner, pulsar, atajo, ejes, apretar }
 }
 
 /** Añade una ROM desde el inicio y entra en la biblioteca de su consola. */
@@ -2446,7 +2449,9 @@ test.describe('pantallas de Nintendo DS', () => {
     await page.mouse.move(antes.x - 200, antes.y + 120, { steps: 6 })
     await page.mouse.up()
     await expect.poll(async () => (await mini.boundingBox())!.x).toBeLessThan(antes.x - 150)
-    const despues = (await mini.boundingBox())!
+    // Ya quieta: con la máquina cargada, aún le quedaba camino
+    let despues = (await mini.boundingBox())!
+    await expect.poll(async () => { const x = despues.x; await page.waitForTimeout(150); despues = (await mini.boundingBox())!; return despues.x - x }).toBe(0)
     expect(await punto(page, 0.5, 0.5)).toEqual([0, 0, 251])
     // Se recuerda al volver a abrir
     await page.getByRole('button', { name: 'Menú', exact: true }).click()
@@ -3869,6 +3874,71 @@ test('PlayStation 2: palancas grandes abajo, con la cruceta y los botones encima
       for (let j = i + 1; j < piezas.length; j++) expect(pisan(c, piezas[j][1]), `${n} y ${piezas[j][0]}`).toBe(false)
     }
   }
+})
+
+test('PlayStation 2: los gatillos del mando como acelerador y freno, según lo que se aprietan, solo en ese juego (v0.131.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(90_000)
+  const mando = await mandoSimulado(page, 'Razer Kishi V3 Extended Gamepad')
+  // Lo último que se manda al hilo del juego: los botones y los gatillos
+  await page.addInitScript(() => {
+    const enviar = Worker.prototype.postMessage as (this: Worker, ...a: unknown[]) => void
+    Worker.prototype.postMessage = function (this: Worker, ...a: unknown[]) {
+      const buscar = (x: unknown, n = 0): void => {
+        if (!x || typeof x !== 'object' || n > 4 || ArrayBuffer.isView(x)) return
+        if (Array.isArray((x as { gatillos?: unknown }).gatillos)) {
+          const { gatillos, mascara } = x as { gatillos: number[]; mascara: number }
+          ;(window as unknown as { __mandado: unknown }).__mandado = { gatillos, mascara }
+        } else for (const v of Object.values(x)) buscar(v, n + 1)
+      }
+      buscar(a[0])
+      return enviar.apply(this, a)
+    } as typeof Worker.prototype.postMessage
+  })
+  const mandado = () => page.evaluate(() => (window as unknown as { __mandado?: { gatillos: number[]; mascara: number } }).__mandado)
+  const R2 = 1 << 13
+  await page.goto('/')
+  await selector(page).setInputFiles(rom('prueba-ps2.iso'))
+  await entrar(page, 'PlayStation 2')
+  await page.getByRole('button', { name: /^prueba-ps2, PlayStation 2/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  // Sin elegirlo, el gatillo es R2 y nada más
+  await mando.apretar(7, 0.5)
+  await expect.poll(mandado).toEqual({ gatillos: [0, 0], mascara: R2 })
+  await mando.apretar(7, 0)
+  await expect.poll(mandado).toEqual({ gatillos: [0, 0], mascara: 0 })
+  // Se activa en Menú, Mando
+  await expect(async () => {
+    await mando.atajo(9)
+    await expect(page.getByRole('button', { name: 'Seguir jugando' })).toBeVisible({ timeout: 1000 })
+  }).toPass({ timeout: 10_000 })
+  await page.getByRole('button', { name: /^Mando/ }).click()
+  await page.getByRole('switch', { name: 'Gatillos como acelerador y freno' }).click()
+  await page.screenshot({ path: test.info().outputPath('gatillos.png') })
+  // «Qué hace cada botón» lo dice: los gatillos no se cambian ahí, y L2 y R2 van en las palancas pulsadas
+  await page.getByRole('button', { name: /Qué hace cada botón/ }).click()
+  const esquema = page.getByTestId('reparto-mando')
+  await expect(esquema.getByLabel('R2, el gatillo: ✕, acelerar')).toBeVisible()
+  await expect(esquema.getByLabel('L2, el gatillo: □, frenar')).toBeVisible()
+  await expect(esquema.getByRole('button', { name: 'R3, pulsar la palanca derecha: R2' })).toBeVisible()
+  await page.screenshot({ path: test.info().outputPath('gatillos-botones.png') })
+  const guardado = await page.evaluate(() => JSON.parse(localStorage.getItem('puchiemulator-ajustes') ?? '{}').mandos as Record<string, { gatillos?: boolean }>)
+  expect(Object.values(guardado).map((m) => m.gatillos)).toEqual([true])
+  // Al volver a abrir el juego sigue puesto
+  await page.reload()
+  await entrar(page, 'PlayStation 2')
+  await page.getByRole('button', { name: /^prueba-ps2, PlayStation 2/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  await mando.apretar(7, 0.5)
+  await expect.poll(mandado).toEqual({ gatillos: [0, 0.5], mascara: 0 })
+  await mando.apretar(6, 0.25)
+  await expect.poll(mandado).toEqual({ gatillos: [0.25, 0], mascara: 0 })
+  // Pulsar la palanca derecha es R2
+  await mando.apretar(6, 0)
+  await mando.poner(11)
+  await expect.poll(mandado).toEqual({ gatillos: [0, 0], mascara: R2 })
+  await mando.poner()
+  expect(await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')).not.toContain('El emulador ha fallado')
 })
 
 test('PlayStation 2 en la app (en pruebas): ISO desde el inicio, CHD desde su biblioteca, cruceta y dos palancas, estados (v0.59.0)', async ({ page, browserName }) => {
@@ -6661,6 +6731,92 @@ for (const propio of [true, false]) test(`PlayStation 2: ${propio ? 'los micropr
   await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
   const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
   expect(registro).not.toContain('El emulador ha fallado')
+})
+
+// Los trucos de memoria de Need for Speed: Most Wanted, Burnout 3 y Gran Turismo 4 (v0.131.0). El cuadrado del centro va en
+// franjas, cada una verde solo si su truco sale bien: con la v0.130.0, casi todas rojas o negras
+for (const caso of [
+  { disco: 'prueba-ps2-bytes', que: 'los bytes que un juego cambia de sitio (el verde o la profundidad, al alfa) y un alfa de más de 0x80', medidas: ['barajas', 'alfaCambios'] },
+  { disco: 'prueba-ps2-memoria', que: 'una paleta dibujada, una imagen dentro de otra, un borrado con la profundidad, una profundidad copiada y la curva de color', medidas: ['puntosMemoria', 'paletasDibujadas', 'columnas', 'rellenos', 'curvas', 'pasosZ'] },
+]) {
+  for (const escala of ['1', '1.25', '1.75']) {
+    test(`PlayStation 2: ${caso.que}, a x${escala.replace('.', ',')} (v0.131.0)`, async ({ page, browserName }) => {
+      test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+      test.setTimeout(120_000)
+      await page.addInitScript((escala) => {
+        const a = JSON.parse(localStorage.getItem('puchiemulator-ajustes') ?? '{}')
+        localStorage.setItem('puchiemulator-ajustes', JSON.stringify({ ...a, resolucionPs2: escala }))
+      }, escala)
+      await page.goto('/')
+      const rendimiento = () =>
+        page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Rendimiento').pop()?.x ?? '')
+      await selector(page).setInputFiles(rom(`${caso.disco}.iso`))
+      await entrar(page, 'PlayStation 2')
+      await page.getByRole('button', { name: new RegExp(`^${caso.disco}, PlayStation 2`) }).click()
+      await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+      // Los puntos del cuadrado que no son verdes, de una rejilla de 20 x 40
+      const malos = () =>
+        page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => {
+          const t = document.createElement('canvas')
+          t.width = c.width
+          t.height = c.height
+          const g = t.getContext('2d')!
+          g.drawImage(c, 0, 0)
+          let n = 0
+          for (let i = 0; i < 800; i++) {
+            const x = (242 + ((i % 20) * 156) / 19) / 640
+            const y = (146 + (Math.floor(i / 20) * 156) / 39) / 448
+            const [r, v, a] = g.getImageData(Math.floor(c.width * x), Math.floor(c.height * y), 1, 1).data
+            if (r > 70 || v < 180 || a > 70) n++
+          }
+          return n
+        })
+      await expect.poll(malos, { timeout: 20_000 }).toBe(0)
+      await expect.poll(rendimiento, { timeout: 25_000 }).toContain('"glLotes":')
+      const detalle = JSON.parse(await rendimiento()).detalle
+      for (const m of caso.medidas) expect(detalle[m], m).toBeGreaterThan(0)
+      expect(await malos()).toBe(0)
+      expect(await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')).not.toContain('El emulador ha fallado')
+    })
+  }
+}
+
+test('PlayStation 2: las mezclas de la GS dan lo que dice la cuenta, también al multiplicar por más de 1 (v0.131.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(120_000)
+  await page.goto('/')
+  await selector(page).setInputFiles(rom('prueba-ps2-mezclas.iso'))
+  await entrar(page, 'PlayStation 2')
+  await page.getByRole('button', { name: /^prueba-ps2-mezclas, PlayStation 2/ }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
+  // Un cuadro de 16 x 16 por mezcla, ((A - B) * C >> 7) + D, y valor de FIX (los de _ps2_mezclas en scripts/roms_prueba.py)
+  const cuadros = await page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => {
+    const t = document.createElement('canvas')
+    t.width = c.width
+    t.height = c.height
+    const g = t.getContext('2d')!
+    g.drawImage(c, 0, 0)
+    return Array.from({ length: 243 }, (_, n) => [...g.getImageData(Math.floor((((n % 40) * 16 + 8) / 640) * c.width), Math.floor(((Math.floor(n / 40) * 16 + 24) / 448) * c.height), 1, 1).data.subarray(0, 3)])
+  })
+  const [encima, debajo] = [[0x60, 0x90, 0x20, 0x60], [0x30, 0x50, 0xa0, 0x40]]
+  const NOMBRES = ['Cs', 'Cd', '0']
+  const mal: string[] = []
+  cuadros.forEach((q, n) => {
+    const [a, b, c, d] = [Math.floor((n % 81) / 27), Math.floor((n % 27) / 9), Math.floor((n % 9) / 3), n % 3]
+    const fix = [0x40, 0x80, 0xff][Math.floor(n / 81)]
+    const por = [encima[3], debajo[3], fix][c]
+    // Las que en WebGL harían falta dos dibujos: el color del dibujo o el de debajo, por más de 1. Ningún juego visto las usa
+    const porDos = (a === 0 && d === 0 && b !== 0) || (a === 1 && b === 0 && d === 1)
+    const masDeUno = c === 2 && fix > 0x80 && ((a === 0 && b === 1 && d === 1) || (a === 1 && b === 0) || (a === 1 && b === 2 && d !== 2) || (a === 2 && b === 1 && d === 0))
+    if (porDos || masDeUno) return
+    const bien = q.every((v, i) => {
+      const color = [encima[i], debajo[i], 0]
+      return Math.abs(Math.max(0, Math.min(255, (((color[a] - color[b]) * por) >> 7) + color[d])) - v) <= 2
+    })
+    if (!bien) mal.push(`(${NOMBRES[a]} - ${NOMBRES[b]}) * ${['As', 'Ad', `0x${fix.toString(16)}`][c]} + ${NOMBRES[d]}: ${q}`)
+  })
+  expect(mal).toEqual([])
 })
 
 for (const caso of [

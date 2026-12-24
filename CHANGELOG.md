@@ -1,5 +1,18 @@
 # Cambios
 
+## 0.131.0 (24/12/2026)
+
+Los tres juegos de coches de PlayStation 2 del usuario (Need for Speed: Most Wanted, Burnout 3 y Gran Turismo 4, con sus capturas y estados) y los gatillos como acelerador y freno.
+
+- Need for Speed: Most Wanted: la carrera se ve nítida y ya no hay que leer la profundidad de la tarjeta gráfica. El juego lleva la distancia de cada punto al alfa de la imagen cambiando bytes de sitio con dibujos de 16 bits en tiras de 8 puntos, y con ese alfa decide qué desenfoca. Play! dibujaba esas tiras en una imagen aparte y todo salía desenfocado por igual. Ahora se hace de una vez en la tarjeta gráfica (`PuchiBarajar`), y el alfa de una imagen puede ir tal cual, sin guardarse al doble, cuando un juego lo lee (`m_puchiAlfaCruda`).
+- Burnout 3: Takedown: fuera las franjas verticales y el exceso de brillo de la carrera, y sin las tres lecturas de la tarjeta gráfica por imagen que la frenaban. La paleta de la niebla, que el juego dibuja punto a punto, se escribe también en la memoria (`PuchiPunto`); una imagen que es una columna de otra va dentro de ella (`m_puchiDentroDe`); un borrado hecho escribiendo profundidad se ve en la imagen de esa memoria (`PuchiRellenar`), y las mezclas de color que le faltaban a Play!, como (Cs - Cd) * FIX, están todas, también al multiplicar por más de 1.
+- Gran Turismo 4: la carrera se ve entera (antes, basura o en negro). El juego pasa los colores por una curva página a página, con lecturas de la tarjeta gráfica en cada una: ahora es un solo dibujo (`PuchiCurva`). La profundidad que copia de una memoria a otra va también en la tarjeta gráfica (`PuchiPasarZ`). En un punto de la carrera guardado por el usuario, de 5.650 a 2.840 órdenes a WebGL por campo, de 1.230 dibujos a 350 y de 160 lecturas por imagen a ninguna. Durante la cuenta atrás de la salida quedan dos.
+- Todos los juegos: las texturas con paleta y filtro salían corridas medio punto, y las copias de la imagen con un rectángulo, también, mezcladas con el punto de al lado o sin su última fila. Play! contaba desde la esquina de cada punto y no desde su centro (`PuchiEje` y el filtro de `GSH_OpenGL_Shader.cpp`). La imagen de cualquier juego cambia un poco en los bordes de las texturas; con esto quitado, la de Los Simpson: Hit & Run es la de la v0.130.0, salvo unos 80 puntos sueltos.
+- Beyond Good & Evil: la copia reducida de la escena que se lleva el juego ya no es la profundidad.
+- «Gatillos como acelerador y freno», por juego, en Menú, Mando, en todos los de PlayStation 2 (`gatillos` en el mando del juego): el derecho es ✕ y el izquierdo □, según lo que se aprietan, como los botones con presión del DualShock 2 (`ps2_presion`). L2 y R2 pasan a pulsar las palancas, que con el Kishi pueden ser los botones traseros. Gran Turismo 4 ya va a fondo con 48 de 255, así que todo el recorrido se reparte hasta ahí (`topePresion`). Need for Speed: Most Wanted no mira la presión: acelera del todo o nada.
+- Discos de prueba propios, `prueba-ps2-bytes.iso`, `prueba-ps2-memoria.iso` y `prueba-ps2-mezclas.iso` (las 81 mezclas de la consola), con sus pruebas de navegador a x1, x1,25 y x1,75. Con la v0.130.0, casi todas sus franjas salen mal y fallan 90 de las 243 mezclas medidas; ahora quedan 33, que en WebGL pedirían dos dibujos y que ningún juego visto usa.
+- «Rendimiento» lleva `barajas`, `alfaCambios`, `puntosMemoria`, `paletasDibujadas`, `columnas`, `rellenos`, `curvas` y `pasosZ`.
+
 ## 0.130.0 (24/12/2026)
 
 Dos juegos de PlayStation 2 que no iban (estados del usuario) y menos trabajo para el procesador en GameCube.
