@@ -10,6 +10,7 @@
  */
 import { leerBiosNeoGeo, leerRomGuardada, type Juego } from './almacen'
 import { juegoNeoGeo, listaNeoGeo } from './biblioteca'
+import { romDeJuego } from './prestados'
 import { romsetNeoGeo } from './sistemas'
 
 export const CLAVE_PRUEBAS_NEOGEO = 'puchiemulator-neogeo-pruebas'
@@ -38,7 +39,7 @@ export async function ficherosNeoGeo(juego: Juego): Promise<{ nombre: string; da
     ficheros.push({ nombre: `${padre}.zip`, datos })
   }
   if (pruebasNeoGeo()) {
-    const datos = await leerRomGuardada(juego.id)
+    const datos = await romDeJuego(juego.id)
     ficheros.push({ nombre: 'fbneo/patched/neogeo.zip', datos: bios })
     if (datos) ficheros.push({ nombre: `fbneo/patched/${romset}.zip`, datos })
   }

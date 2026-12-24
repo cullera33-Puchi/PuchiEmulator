@@ -38,7 +38,7 @@ import { SISTEMAS } from '../lib/sistemas'
 import { BorrarEstados, elegibles, nombreDeRanura } from './BorrarEstados'
 import { CapturaEstado } from './CapturaEstado'
 import { HojaCaratula } from './HojaCaratula'
-import { useQuitarDescarga } from './JuegosEnNube'
+import { HojaPasar } from './JuegosEnNube'
 import { Hoja, useInterfaz } from './Interfaz'
 import { EditorNotas } from './Notas'
 import { useTexturasHd } from './TexturasHd'
@@ -132,11 +132,8 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
     })
   }
 
-  // Dejar el juego en iCloud (v0.125.0)
-  const quitarDescarga = useQuitarDescarga(async (j) => {
-    setDetalle((d) => (d?.juego.id === j.id ? { ...d, juego: j } : d))
-    await alCambiar()
-  })
+  // Pasar el juego a iCloud (v0.136.0; antes, «Quitar la descarga»)
+  const [pasar, setPasar] = useState<Juego | null>(null)
 
   /* ---- La partida como fichero (v0.38.0) ---- */
 
@@ -407,12 +404,12 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
             {!detalle.juego.enNube && (
               <>
                 <div className="lista mt-5">
-                  <button className="fila justify-between" onClick={() => void quitarDescarga(detalle.juego)}>
-                    <span className="text-acento dark:text-acento-oscuro">Quitar la descarga</span>
+                  <button className="fila justify-between" onClick={() => setPasar(detalle.juego)}>
+                    <span className="text-acento dark:text-acento-oscuro">Pasar a iCloud</span>
                     <span className="text-zinc-500">{tamano(detalle.juego.tam + (detalle.juego.texturas?.tam ?? 0))}</span>
                   </button>
                 </div>
-                <p className="pie-grupo">Libera su sitio en el iPhone. El juego sigue en la biblioteca, con la nube llena, su partida y sus estados. La app no lo sube a iCloud: su fichero tiene que estar ya allí. Para volver a jugar, tócalo y elige ese fichero.</p>
+                <p className="pie-grupo">Libera su sitio en el iPhone. El juego sigue en la biblioteca, con la nube llena, su partida y sus estados. Son tres pasos: guardar una copia en iCloud Drive, comprobarla y quitarlo de la app. Para jugar, tócalo y elige esa copia.</p>
               </>
             )}
 
@@ -490,6 +487,14 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
       {detalle && <input ref={selectorPartida} type="file" className="hidden" data-testid="selector-partida" onChange={(e) => void importarPartida(e.target.files?.[0])} />}
 
       {detalle && texturas.elementos}
+      <HojaPasar
+        juego={pasar}
+        alCerrar={() => setPasar(null)}
+        alCambiar={async (j) => {
+          setDetalle((d) => (d?.juego.id === j.id ? { ...d, juego: j } : d))
+          await alCambiar()
+        }}
+      />
 
       <HojaCaratula juego={eligiendoCaratula} alCerrar={() => setEligiendoCaratula(null)} alCambiar={() => void alCambiar()} />
     </>

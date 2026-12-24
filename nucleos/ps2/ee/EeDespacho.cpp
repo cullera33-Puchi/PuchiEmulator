@@ -68,6 +68,9 @@ namespace PuchiEe
 		case 24: g_opciones.maxInstrucciones = static_cast<u32>(valor); break;
 		case 42: g_opciones.bases = valor != 0; break;
 		case 55: g_opciones.salidas = valor != 0; break;
+		case 59: g_opciones.copias = valor != 0; break;
+		case 60: g_opciones.directas = valor != 0; break;
+		case 61: g_opciones.tanda = std::max(valor, 1); break;
 		case 54: g_pistas = valor != 0; break;
 		case 43: g_opciones.porciones = valor != 0; break;
 		case 44: g_opciones.hondo = static_cast<u32>(valor); break;
@@ -485,7 +488,7 @@ namespace PuchiEe
 			const Id id = static_cast<Id>(ins[i].id);
 			const bool salta = Salta(c, id, op);
 			if(salta) destino = (id == I_JR || id == I_JALR) ? e.nGPR[RS(op)].nV0 : Destino(id, op, dir);
-			if(id == I_JR && b.cuantosDestinos < 6 && RS(op) != 31)
+			if((id == I_JALR || (id == I_JR && RS(op) != 31)) && b.cuantosDestinos < 6)
 			{
 				bool nuevo = true;
 				for(u32 k = 0; k < b.cuantosDestinos; k++) nuevo &= b.destinos[k] != destino;
@@ -693,7 +696,8 @@ namespace PuchiEe
 	{
 		if(b.tipo != T_NORMAL || b.ini >= TAM_RAM) return;
 		const bool entrada = b.region != nullptr || b.enCola;
-		bool visto = b.cuantosDestinos != 0;
+		//Y las funciones cortas que solo van en línea, para saber otra vez que son el destino de un JALR
+		bool visto = b.cuantosDestinos != 0 || (b.salto >= 0 && b.ins[b.salto].id == I_JR);
 		for(u32 i = 0; i < b.n && !visto; i++) visto = b.ins[i].visto != 0;
 		if(!entrada && !b.dentro && !(b.usos >= 16 && visto)) return;
 		const u32 suma = SumaBloque(b);
@@ -792,6 +796,31 @@ namespace PuchiEe
 		}
 	}
 
+	//A qué funciones se llama desde la que empieza en `f`, leyendo su código seguido hasta que acaba (v0.136.0)
+	static void DestinosDe(u32 f, const std::unordered_map<u32, u32>& previstos, std::vector<u32>& destinos)
+	{
+		destinos.clear();
+		u32 lejos = f;	//hasta dónde llega el salto hacia delante más largo
+		for(u32 a = f; a < f + 4000 && a < TAM_RAM; a += 4)
+		{
+			const u32 op = Palabra(a);
+			const Id id = Decodifica(op);
+			if(!EsSalto(id)) continue;
+			if(id == I_JAL || id == I_JALR)
+			{
+				u32 d = 0;
+				if(id == I_JAL) d = Destino(id, op, a);
+				else if(auto it = previstos.find(a); it != previstos.end()) d = it->second;
+				if(d && std::find(destinos.begin(), destinos.end(), d) == destinos.end()) destinos.push_back(d);
+			}
+			else if(id == I_JR || id == I_J)
+			{
+				if(a >= lejos) return;
+			}
+			else lejos = std::max(lejos, DirCodigo(Destino(id, op, a)));
+		}
+	}
+
 	void Adelanta(double ms)
 	{
 		if(!g_activo || !g_opciones.regiones || g_opciones.lote <= 1 || g_sabido.empty()) return;
@@ -804,10 +833,43 @@ namespace PuchiEe
 		auto traduce = [&]() {
 			if(tanda.empty()) return;
 			const u32 antes = g_medidas.regiones;
-			TraduceTanda(tanda, 30000);
+			TraduceTanda(tanda, g_opciones.tanda * 470);
 			g_medidas.adelantadas += g_medidas.regiones - antes;
 			tanda.clear();
 		};
+		//Cada función, seguida de las que llama: así van en el mismo módulo, y las llamadas son directas (v0.136.0)
+		if(g_opciones.directas)
+		{
+			std::unordered_map<u32, u32> previstos;	//a dónde ha ido siempre cada JALR, que es la penúltima de su bloque
+			for(auto& [virt, s] : g_sabido)
+				if(s.destinos.size() == 1 && s.n >= 2) previstos.emplace(DirCodigo(virt) + (s.n - 2) * 4, s.destinos[0]);
+			std::unordered_multimap<u32, size_t> donde;
+			for(size_t i = 0; i < lista.size(); i++) donde.emplace(lista[i].first, i);
+			std::vector<std::pair<u32, const Sabido*>> orden;
+			std::vector<bool> puesta(lista.size());
+			std::vector<size_t> pila;
+			std::vector<u32> destinos;
+			for(size_t i = 0; i < lista.size(); i++)
+			{
+				pila.push_back(i);
+				while(!pila.empty())
+				{
+					const size_t k = pila.back();
+					pila.pop_back();
+					if(puesta[k]) continue;
+					puesta[k] = true;
+					orden.push_back(lista[k]);
+					const u32 f = DirCodigo(lista[k].first);
+					if(f >= TAM_RAM) continue;
+					DestinosDe(f, previstos, destinos);
+					//La primera que llama, la primera que sale de la pila
+					for(size_t d = destinos.size(); d-- > 0;)
+						for(auto [a, z] = donde.equal_range(destinos[d]); a != z; ++a)
+							if(!puesta[a->second]) pila.push_back(a->second);
+				}
+			}
+			lista.swap(orden);
+		}
 		for(auto& [virt, s] : lista)
 		{
 			const u32 f = DirCodigo(virt);
@@ -818,7 +880,7 @@ namespace PuchiEe
 			if(b->guardada && Recupera(*b)) continue;
 			b->enCola = true;
 			tanda.push_back(b);
-			if(tanda.size() >= 64)
+			if(tanda.size() >= g_opciones.tanda)
 			{
 				traduce();
 				if(emscripten_get_now() - t0 > ms) break;

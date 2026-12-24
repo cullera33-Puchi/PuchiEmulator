@@ -79,6 +79,54 @@
 				else cod.push_back(Una());
 			}
 		}
+		//Un bucle que copia o rellena, de los que se hacen 16 bytes de golpe (v0.136.0): con lo que se lee y lo que se escribe
+		//cerca o lejos, hacia delante o hacia atrás, y las sumas en cualquier orden
+		void Bucle()
+		{
+			static const u8 ops[7][2] = {{32, 40}, {36, 40}, {33, 41}, {37, 41}, {35, 43}, {55, 63}, {30, 31}};
+			static const u8 tams[7] = {1, 1, 2, 2, 4, 8, 16};
+			auto I = [](u32 op, u32 rs, u32 rt, s32 i) { return (op << 26) | (rs << 21) | (rt << 16) | (static_cast<u32>(i) & 0xFFFF); };
+			const u32 t = N(7), primero = 1 + N(8);
+			auto reg = [&](u32 i) { return 1 + (primero + i * 3) % 8; };
+			const u32 valor = N(9) ? reg(0) : 0, lee = reg(1), esc = reg(2), cuenta = reg(3), otro = reg(4);
+			const bool copia = valor && N(3), lwu = t == 4 && N(3) == 0;
+			const s32 tam = tams[t], paso = N(3) ? tam : -tam;
+			const u32 vueltas = 1 + N(N(2) ? 40 : 1200 / tam);
+			const s32 largo = static_cast<s32>(vueltas) * tam;
+			const u32 rapida = N(5) ? 28 : 29;
+			//El principio de cada trozo, dentro de lo que se compara
+			const s32 a = N(0x20) * 16 + (N(4) ? 0 : N(16 / tam) * tam) + (tam == 16 && N(4) == 0 ? N(16) : 0);
+			const s32 b = N(3) ? a + (static_cast<s32>(N(12)) - 4) * tam : N(0x20) * 16;
+			const s32 da = paso < 0 ? largo - tam : 0;
+			const s32 dl = static_cast<s32>(N(5) - 2) * tam, de = static_cast<s32>(N(5) - 2) * tam;
+			cod.push_back(I(9, 28, lee, a + da + 0x40 - dl));
+			cod.push_back(I(9, N(3) ? 28 : rapida, esc, b + da + 0x40 - de));
+			//Con qué acaba: 0, la cuenta hasta un registro (r0 o -1); 1, positiva; 2, positiva o cero; 3, la dirección hasta su final
+			const u32 clase = N(4);
+			const s32 dc = clase == 0 && N(3) == 0 ? 1 : N(3) ? -1 : -tam;
+			const u32 fin = clase == 0 && N(2) ? 0 : otro;
+			if(clase != 3) cod.push_back(I(9, 0, cuenta, dc > 0 ? -static_cast<s32>(vueltas) : clase == 0 && fin ? static_cast<s32>(vueltas) * -dc - 1 : static_cast<s32>(vueltas) * -dc));
+			if(clase == 0 && fin) cod.push_back(I(9, 0, fin, dc > 0 ? 0 : -1));
+			if(clase == 3) cod.push_back(I(9, esc, fin, static_cast<s32>(vueltas) * paso));
+			//Las piezas, con la lectura antes de la escritura
+			std::vector<u32> cuerpo;
+			cuerpo.push_back(I(9, esc, esc, paso));
+			if(copia) cuerpo.push_back(I(9, lee, lee, paso));
+			if(clase != 3) cuerpo.push_back(I(9, cuenta, cuenta, dc));
+			if(N(2)) cuerpo.push_back(0);
+			for(size_t i = cuerpo.size(); i > 1; i--) std::swap(cuerpo[i - 1], cuerpo[N(static_cast<u32>(i))]);
+			const u32 sitio = N(static_cast<u32>(cuerpo.size()) + 1);
+			cuerpo.insert(cuerpo.begin() + sitio, I(ops[t][1], esc, valor, de));
+			if(copia) cuerpo.insert(cuerpo.begin() + N(sitio + 1), I(lwu ? 39 : ops[t][0], lee, valor, dl));
+			const u32 inicioBucle = static_cast<u32>(cod.size());
+			const u32 hueco = cuerpo.back();
+			cuerpo.pop_back();
+			for(u32 w : cuerpo) cod.push_back(w);
+			const s32 atras = static_cast<s32>(inicioBucle) - static_cast<s32>(cod.size()) - 1;
+			const u32 mira = clase == 3 ? esc : cuenta;
+			cod.push_back(clase == 0 || clase == 3 ? (N(2) ? I(5, mira, fin, atras) : I(5, fin, mira, atras)) : clase == 1 ? I(7, mira, 0, atras) : I(1, mira, 1, atras));
+			cod.push_back(hueco);
+		}
 		static u32 Lui(u32 r, u32 v) { return (15u << 26) | (r << 16) | (v >> 16); }
 		static u32 Ori(u32 r, u32 v) { return (13u << 26) | (r << 21) | (r << 16) | (v & 0xFFFF); }
 		struct Arreglo { u32 donde, bloque; u8 clase; };	//0 salto relativo, 1 J, 2 LUI y ORI
@@ -108,6 +156,16 @@
 			auto llama = [&]() {
 				const u32 f = funciones + N(4) * 0x1000;
 				if(N(2)) cod.push_back((3u << 26) | (f >> 2));
+				else if(N(3) == 0)
+				{
+					//Por registro, a una función hasta cierta vuelta y a otra después (v0.136.0)
+					cod.push_back((10u << 26) | (27u << 21) | (26u << 16) | N(40));	//SLTI
+					cod.push_back((26u << 16) | (26u << 11) | (12u << 6));	//SLL
+					cod.push_back(Ori(26, 0x8000 | (N(2) << 13)));
+					cod.push_back(Lui(5, funciones));
+					cod.push_back((26u << 21) | (5u << 16) | (26u << 11) | 0x21);	//ADDU
+					cod.push_back((26u << 21) | (31u << 11) | 9);
+				}
 				else { cod.push_back(Lui(26, f)); cod.push_back(Ori(26, f)); cod.push_back((26u << 21) | ((N(3) ? 31u : 5u) << 11) | 9); if(RD(cod.back()) == 5) cod.back() |= 31u << 11; }
 				cod.push_back(Una());
 			};
@@ -115,6 +173,7 @@
 			{
 				inicio.push_back(static_cast<u32>(cod.size()));
 				Trozo(N(N(3) ? 7 : 20));
+				if(N(5) == 0) Bucle();
 				const u32 d = i + 1 + N(std::min(4u, k - i));
 				switch(N(11))
 				{
@@ -279,14 +338,20 @@
 			if(Bloque* b = BuscaBloque(DirCodigo(q.first))) if(b->n) { veces[q.first] = static_cast<double>(q.second) / b->n; instr += q.second; }
 		struct F { double llamadas = 0; u32 n = 0, bloques = 0; bool hoja = true; double dentro = 0; };
 		std::unordered_map<u32, F> f;
-		double jal = 0, jalr = 0, jr = 0;
+		double jal = 0, jalr = 0, jr = 0, sola = 0, deCuantos[8] = {};
+		std::unordered_map<u32, double> aUna;	//funciones a las que se llama por registro desde un sitio que siempre llama a la misma
 		for(auto& [pc, v] : veces)
 		{
 			Bloque* b = BuscaBloque(DirCodigo(pc));
 			if(b->salto < 0) continue;
 			const Ins& i = b->ins[b->salto];
 			if(i.id == I_JAL) { jal += v; f[Destino(I_JAL, i.op, pc + b->salto * 4)].llamadas += v; }
-			else if(i.id == I_JALR) jalr += v;
+			else if(i.id == I_JALR)
+			{
+				jalr += v;
+				deCuantos[b->cuantosDestinos] += v;
+				if(b->cuantosDestinos == 1) { sola += v; aUna[b->destinos[0]] += v; }
+			}
 			else if(i.id == I_JR && RS(i.op) != 31) jr += v;
 		}
 		for(auto& [dir, x] : f)
@@ -308,6 +373,25 @@
 				else if(i.id == I_JR) { if(RS(i.op) != 31) x.hoja = false; }
 				else { va(Destino(static_cast<Id>(i.id), i.op, cola[q] + b->salto * 4)); if(i.id != I_J) va(sigue); }
 			}
+		}
+		printf("  jalr con 1 a 6 destinos: %.0f %.0f %.0f %.0f %.0f %.0f\n", deCuantos[1] / campos, deCuantos[2] / campos, deCuantos[3] / campos, deCuantos[4] / campos, deCuantos[5] / campos, deCuantos[6] / campos);
+		{
+			double corta[4] = {};
+			for(auto& [dir, v] : aUna)
+			{
+				u32 n = 0;
+				bool hoja = true;
+				for(u32 a = DirCodigo(dir); n < 200 && a < TAM_RAM; a += 4)
+				{
+					n++;
+					const Id id = Decodifica(Palabra(a));
+					if(id == I_JAL || id == I_JALR) hoja = false;
+					if(id == I_JR) { n++; break; }
+				}
+				corta[n <= 8 ? 0 : n <= 32 ? 1 : 2] += v;
+				if(hoja && n <= 32) corta[3] += v;
+			}
+			printf("  jalr siempre a la misma: hasta 8 instrucciones %.0f, hasta 32 %.0f, más largas %.0f; hojas cortas %.0f\n", corta[0] / campos, corta[1] / campos, corta[2] / campos, corta[3] / campos);
 		}
 		printf("  por campo: %.0f mil instrucciones, %.0f jal, %.0f jalr, %.0f saltos por registro; funciones %zu\n", instr / campos / 1000, jal / campos, jalr / campos, jr / campos, f.size());
 		for(u32 tope : {8u, 16u, 32u, 64u, 128u, 400u})

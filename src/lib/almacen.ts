@@ -9,9 +9,9 @@
  * El identificador de un juego es el SHA-1 de su ROM: si se quita de la biblioteca y se vuelve a
  * añadir, encuentra su partida.
  */
-import type { Disco } from './discos'
+import type { Disco, FormaDisco } from './discos'
 import type { SesionJuego } from './estadisticas'
-import { borrarRomFichero, guardarRomFichero, leerRomFichero, listarRomsFichero } from './romsFichero'
+import { borrarRomFichero, ficheroDeRom, guardarRomFichero, leerRomFichero, listarRomsFichero } from './romsFichero'
 import type { Sistema } from './sistemas'
 import type { PackTexturas } from './texturasPsp'
 
@@ -50,6 +50,12 @@ export interface Juego {
    * queda su ficha, sin `disco` ni ROM. Para jugar se vuelve a elegir el fichero, que se reconoce por su SHA-1
    */
   enNube?: EnNube
+  /** Hay una copia del juego en Archivos, comprobada entera por la app (v0.136.0). Sin ella no se quita su descarga */
+  copiaNube?: { fecha: number }
+  /** Guardado en Archivos desde la app, sin comprobar todavía (v0.136.0) */
+  guardadoNube?: number
+  /** La última vez que se guardó en Archivos la partida de este juego, por separado (v0.136.0) */
+  copiaPartida?: number
 }
 
 export interface EnNube {
@@ -58,6 +64,10 @@ export interface EnNube {
   discos?: number
   /** El pack de texturas que se quitó con la descarga */
   pack?: string
+  /** Para reconocer el fichero al momento, sin leerlo entero (v0.136.0, `huellaDe`) */
+  huella?: string
+  /** Cómo estaba su disco en la app, con sus hojas y sus .sbi, para dejarlo igual al volver (v0.136.0) */
+  forma?: FormaDisco
 }
 
 /** Un pack de texturas en HD guardado con su juego */
@@ -470,6 +480,12 @@ export async function guardarSombreadores(id: string, lista: Sombreadores[]): Pr
 /** Primero IndexedDB: mientras una ROM se pasa a su fichero, la buena es esa (v0.82.0) */
 export async function leerRomGuardada(id: string): Promise<ArrayBuffer | undefined> {
   return (await leer<ArrayBuffer>('roms', id)) ?? (await leerRomFichero(id))
+}
+
+/** La ROM de un cartucho sin leerla (v0.136.0), para guardar muchas de una vez sin tenerlas todas en la memoria */
+export async function blobDeRom(id: string): Promise<Blob | undefined> {
+  const enBd = await leer<ArrayBuffer>('roms', id)
+  return enBd ? new Blob([enBd]) : ficheroDeRom(id)
 }
 
 const ES_ROM = /^[0-9a-f]{40}$/

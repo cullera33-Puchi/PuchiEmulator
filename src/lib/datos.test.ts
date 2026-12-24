@@ -12,7 +12,7 @@ import {
   leerEstado,
   leerNota,
   leerPartida,
-  leerRomGuardada,
+  leerRomGuardada, modificarJuego,
   listarJuegos,
   listarSesiones,
   quitarJuego,
@@ -489,6 +489,11 @@ describe('juegos en iCloud (v0.125.0)', () => {
     return r.juego
   }
   const elegido = (nombre: string, como = nombre) => new File([fichero(nombre)], como)
+  /** Con su copia comprobada: sin ella no se quita (v0.136.0) */
+  const quitar = async (id: string) => {
+    await modificarJuego(id, (j) => ({ ...j, copiaNube: { fecha: 1 } }))
+    return quitarDescarga(id)
+  }
 
   it('quitar la descarga borra el juego del iPhone y deja su ficha, su partida, sus estados y sus notas', async () => {
     const j = await nuevo()
@@ -496,7 +501,10 @@ describe('juegos en iCloud (v0.125.0)', () => {
     await guardarPartida({ id: j.id, datos: new Uint8Array([1, 2, 3]).buffer, fecha: 1 })
     await guardarEstado({ id: j.id, ranura: '1', datos: new Uint8Array([4]).buffer, fecha: 2 })
     await guardarNota(j.id, 'Segunda isla')
-    expect(await quitarDescarga(j.id)).toMatchObject({ bytes: j.tam })
+    // Sin haber comprobado que hay una copia, no se quita (v0.136.0)
+    expect(await quitarDescarga(j.id)).toBeNull()
+    expect(await leerRomGuardada(j.id)).toBeTruthy()
+    expect(await quitar(j.id)).toMatchObject({ bytes: j.tam })
     expect(await leerRomGuardada(j.id)).toBeUndefined()
     expect(await leerJuego(j.id)).toMatchObject({ nombre: 'prueba', favorito: true, estado: 'jugando', tam: j.tam, enNube: { fecha: expect.any(Number) } })
     expect((await leerPartida(j.id))?.datos.byteLength).toBe(3)
@@ -509,7 +517,7 @@ describe('juegos en iCloud (v0.125.0)', () => {
   it('volver a descargarlo exige su mismo fichero, aunque se llame de otra forma o venga en un .zip', async () => {
     const j = await nuevo()
     await actualizarJuego({ ...j, favorito: true })
-    await quitarDescarga(j.id)
+    await quitar(j.id)
     const enNube = (await leerJuego(j.id))!
     const mal = await descargarJuego(enNube, [elegido('prueba.gb')])
     expect(mal).toMatchObject({ tipo: 'mal', motivo: expect.stringContaining('no es el de «prueba»') })
@@ -525,7 +533,7 @@ describe('juegos en iCloud (v0.125.0)', () => {
 
   it('con «+» también vuelve, sin quedar repetido', async () => {
     const j = await nuevo()
-    await quitarDescarga(j.id)
+    await quitar(j.id)
     expect((await anadirFichero('prueba.gba', fichero('prueba.gba'))).tipo).toBe('descargado')
     expect(await leerRomGuardada(j.id)).toBeTruthy()
     expect((await anadirFichero('prueba.gba', fichero('prueba.gba'))).tipo).toBe('repetido')
@@ -543,7 +551,7 @@ describe('juegos en iCloud (v0.125.0)', () => {
 
   it('quitarlo de la biblioteca se deshace también con el juego en iCloud', async () => {
     const j = await nuevo()
-    await quitarDescarga(j.id)
+    await quitar(j.id)
     const deshacer = await quitarDeLaBiblioteca((await leerJuego(j.id))!)
     expect(await listarJuegos()).toHaveLength(0)
     await deshacer()
@@ -555,7 +563,7 @@ describe('juegos en iCloud (v0.125.0)', () => {
     if (r.tipo !== 'nuevo') throw new Error('no se añadió')
     const f = (await ficheroParaArchivos(r.juego))!
     expect(f.name).toBe('Mi juego.gba')
-    await quitarDescarga(r.juego.id)
+    await quitar(r.juego.id)
     expect((await descargarJuego((await leerJuego(r.juego.id))!, [f])).tipo).toBe('bien')
   })
 })

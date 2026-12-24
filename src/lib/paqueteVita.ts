@@ -39,6 +39,11 @@ export function finalDePaquete(entradas: readonly EntradaPaquete[]): Uint8Array 
   return salida
 }
 
+/** Si es un juego de PS Vita como lo guarda la app (v0.136.0) */
+export async function esPaqueteVita(f: Blob): Promise<boolean> {
+  return f.size > TAM_FINAL && (await f.slice(f.size - MAGIA.length).text()) === MAGIA
+}
+
 /** El índice de un paquete; error si está cortado o no lo es */
 export async function indiceDePaquete(f: Blob): Promise<EntradaPaquete[]> {
   const final = new Uint8Array(await f.slice(Math.max(0, f.size - TAM_FINAL)).arrayBuffer())

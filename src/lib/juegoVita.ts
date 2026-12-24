@@ -6,6 +6,7 @@
  */
 import { Zip, ZipDeflate, ZipPassThrough } from 'fflate'
 import { leerSfo } from './discoPsp'
+import { esPaqueteVita, indiceDePaquete } from './paqueteVita'
 import { indiceZip, leerBlob, type EntradaZip } from './zipFichero'
 
 /** Un trozo de un fichero, en bytes */
@@ -137,6 +138,9 @@ export async function abrirJuegoVita(elegidos: readonly File[], rutas?: readonly
       const indice = await indiceZip(leerBlob(f), f.size)
       if (!indice) throw new ErrorJuegoVita(`«${f.name}» está dañado o incompleto.`)
       todos.push(...indice.map((e) => deZip(f, e)))
+    } else if (await esPaqueteVita(f)) {
+      // El fichero que guarda la app (v0.136.0): los del juego, uno detrás de otro
+      for (const e of await indiceDePaquete(f)) todos.push(deBlob(e.ruta, f.slice(e.desde, e.desde + e.tam)))
     } else todos.push(deBlob(rutas?.[k] ?? rutaDe(f), f))
   }
   todos = todos.filter((f) => !/(^|\/)(__MACOSX\/|\.DS_Store$|\._)/.test(f.ruta))
@@ -192,6 +196,7 @@ export async function abrirJuegoVita(elegidos: readonly File[], rutas?: readonly
  * `sce_sys/param.sfo` en la misma carpeta), sin descomprimir nada
  */
 export async function esJuegoVita(f: File): Promise<boolean> {
+  if (/\.vita$/i.test(f.name)) return esPaqueteVita(f)
   if (!/\.(zip|vpk)$/i.test(f.name) || texto(new Uint8Array(await f.slice(0, 2).arrayBuffer()), 0, 2) !== 'PK') return false
   const indice = await indiceZip(leerBlob(f), f.size)
   const raices = new Set((indice ?? []).map((e) => e.nombre.toLowerCase()).filter((n) => /(^|\/)eboot\.bin$/.test(n)).map((n) => n.slice(0, -'eboot.bin'.length)))

@@ -73,11 +73,16 @@ export async function indiceZip(leer: LeerTrozo, tam: number): Promise<EntradaZi
   return entradas
 }
 
+/** Dónde empieza el contenido de un fichero del .zip */
+export async function inicioEnZip(leer: LeerTrozo, e: EntradaZip): Promise<number> {
+  const cabecera = vista(await leer(e.desde, e.desde + 30))
+  if (cabecera.byteLength < 30 || cabecera.getUint32(0, true) !== 0x04034b50) throw new Error('El .zip está dañado')
+  return e.desde + 30 + cabecera.getUint16(26, true) + cabecera.getUint16(28, true)
+}
+
 /** El contenido de un fichero del .zip */
 export async function leerDeZip(leer: LeerTrozo, e: EntradaZip): Promise<Uint8Array> {
-  const cabecera = vista(await leer(e.desde, e.desde + 30))
-  if (cabecera.getUint32(0, true) !== 0x04034b50) throw new Error('El .zip está dañado')
-  const inicio = e.desde + 30 + cabecera.getUint16(26, true) + cabecera.getUint16(28, true)
+  const inicio = await inicioEnZip(leer, e)
   const datos = await leer(inicio, inicio + e.comprimido)
   if (datos.length !== e.comprimido) throw new Error('El .zip está cortado')
   if (e.metodo === 0) return datos
@@ -116,6 +121,18 @@ export class EscritorZip {
 
   /** `crc`: el CRC-32 de los datos */
   anadir(nombre: string, datos: Uint8Array, crc: number): void {
+    this.cabecera(nombre, datos.length, crc)
+    this.anotar(datos)
+  }
+
+  /** Solo la cabecera de un fichero de `largo` bytes: sus datos los pone detrás quien llama (v0.136.0) */
+  anadirAparte(nombre: string, largo: number, crc: number): void {
+    if (largo >= 0xffffffff) throw new Error('Un fichero de más de 4 GB no va en el .zip')
+    this.cabecera(nombre, largo, crc)
+    this.tam += largo
+  }
+
+  private cabecera(nombre: string, largo: number, crc: number): void {
     const n = new TextEncoder().encode(nombre)
     const comun = (v: DataView, i: number) => {
       // Versión 4.5 (ZIP64) y nombres en UTF-8
@@ -123,8 +140,8 @@ export class EscritorZip {
       v.setUint16(i + 2, 0x800, true)
       v.setUint16(i + 8, 0x21, true)
       v.setUint32(i + 10, crc, true)
-      v.setUint32(i + 14, datos.length, true)
-      v.setUint32(i + 18, datos.length, true)
+      v.setUint32(i + 14, largo, true)
+      v.setUint32(i + 18, largo, true)
       v.setUint16(i + 22, n.length, true)
     }
     const lejos = this.tam >= 0xffffffff
@@ -147,11 +164,11 @@ export class EscritorZip {
     vista(l).setUint32(0, 0x04034b50, true)
     comun(vista(l), 4)
     l.set(n, 30)
-    this.anotar(l, datos)
+    this.anotar(l)
   }
 
-  /** El índice y el final */
-  acabar(): void {
+  /** El índice y el final, con una nota detrás si se pide */
+  acabar(nota = ''): void {
     const desde = this.tam
     const todo = new Uint8Array(this.indice.reduce((s, c) => s + c.length, 0))
     let i = 0
@@ -181,6 +198,50 @@ export class EscritorZip {
     v.setUint16(f + 10, gigante ? 0xffff : this.cuantos, true)
     v.setUint32(f + 12, gigante ? 0xffffffff : todo.length, true)
     v.setUint32(f + 16, gigante ? 0xffffffff : desde, true)
-    this.anotar(todo, fin)
+    const detras = new TextEncoder().encode(nota)
+    v.setUint16(f + 20, detras.length, true)
+    this.anotar(todo, fin, detras)
   }
+}
+
+/**
+ * Un .zip sin comprimir hecho de piezas (v0.136.0): las cabeceras, y entre ellas los ficheros tal como están. No copia
+ * nada a la memoria ni ocupa sitio, aunque el juego pese gigas. `crc`: el CRC-32 de cada uno
+ */
+export function zipDePiezas(ficheros: { nombre: string; datos: Blob; crc: number }[], nota = ''): Blob {
+  const piezas: BlobPart[] = []
+  const z = new EscritorZip((t) => piezas.push(t as Uint8Array<ArrayBuffer>))
+  for (const f of ficheros) {
+    z.anadirAparte(f.nombre, f.datos.size, f.crc)
+    piezas.push(f.datos)
+  }
+  z.acabar(nota)
+  return new Blob(piezas, { type: 'application/zip' })
+}
+
+/** La nota que deja la app al final de sus .zip, para reconocerlos */
+export const NOTA_ZIP = 'PuchiEmulator'
+
+export async function esZipDeLaApp(f: Blob): Promise<boolean> {
+  return f.size > 22 + NOTA_ZIP.length && (await f.slice(f.size - NOTA_ZIP.length).text()) === NOTA_ZIP
+}
+
+/**
+ * Los ficheros de un .zip sin comprimir, como trozos suyos (v0.136.0): no se copian ni se leen. null si alguno va
+ * comprimido o el .zip no se entiende
+ */
+export async function trozosDeZip(f: Blob): Promise<File[] | null> {
+  const leer = leerBlob(f)
+  const entradas = await indiceZip(leer, f.size).catch(() => null)
+  if (!entradas?.length || entradas.some((e) => e.metodo !== 0 || e.comprimido !== e.tam)) return null
+  const salida: File[] = []
+  for (const e of entradas) {
+    const nombre = e.nombre.split('/').pop()!
+    // Lo que añade el Mac al comprimir
+    if (nombre.startsWith('._') || nombre === '.DS_Store') continue
+    const desde = await inicioEnZip(leer, e)
+    if (desde + e.tam > f.size) return null
+    salida.push(new File([f.slice(desde, desde + e.tam)], nombre))
+  }
+  return salida.length ? salida : null
 }

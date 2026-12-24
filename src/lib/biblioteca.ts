@@ -3,16 +3,17 @@
  * La ROM se copia en el iPhone (IndexedDB) para no tener que elegirla cada vez; el fichero original
  * se queda donde estaba.
  */
-import { borrarCaratula, borrarRom, contarEstados, ficherosDelPack, guardarBiosNeoGeo, guardarCaratula, guardarJuego, hayPartida, leerCaratula, leerJuego, leerRomGuardada, limpiarRomsHuerfanas, listarJuegos, modificarJuego, moverRomsAFicheros, quitarJuego, type EstadoJuego, type Juego } from './almacen'
-import { agruparDiscos, borrarCarpetaDisco, copiarDisco, copiarJuegoVita, copiarPlanJuntar, discoEnZip, discosQueFaltan, ficherosDelDisco, limpiarDiscosHuerfanos, limpiarSobrasDeDiscos, listaDeDiscos, numeroDeDisco, numerosDeDisco, planJuntar, seLeeEntero, sumaDeDisco, type GrupoDisco } from './discos'
+import { blobDeRom, borrarCaratula, borrarRom, contarEstados, ficherosDelPack, guardarBiosNeoGeo, guardarCaratula, guardarJuego, hayPartida, leerCaratula, leerJuego, leerRomGuardada, limpiarRomsHuerfanas, listarJuegos, modificarJuego, moverRomsAFicheros, quitarJuego, type EnNube, type EstadoJuego, type Juego } from './almacen'
+import { agruparDiscos, borrarCarpetaDisco, conForma, copiarDisco, copiarJuegoVita, copiarPlanJuntar, discoEnZip, discosQueFaltan, ficherosDelDisco, formaDelDisco, formaDelGrupo, limpiarDiscosHuerfanos, limpiarSobrasDeDiscos, listaDeDiscos, numeroDeDisco, numerosDeDisco, planJuntar, seLeeEntero, sumaDeDisco, type Disco, type GrupoDisco } from './discos'
 import { abrirJuegoVita, motivoNoListo } from './juegoVita'
 import { idDeVita } from './paqueteVita'
+import { carpetaPrestada, devolver } from './prestados'
 import { registrar } from './registro'
 import { cambiarAjustes } from './ajustes'
 import { esBiosMcd } from './bios'
 import { CONSOLAS, CONSOLAS_APP, consolaDe, leerRom, nombreDesdeFichero, romsetNeoGeo, tituloInterno, type Consola, type RomLeida, type Sistema } from './sistemas'
 import { conPantallaEncendida } from './tele'
-import { leerBlob } from './zipFichero'
+import { esZipDeLaApp, leerBlob, trozosDeZip } from './zipFichero'
 
 export async function sha1(bytes: Uint8Array): Promise<string> {
   const resumen = await crypto.subtle.digest('SHA-1', bytes as Uint8Array<ArrayBuffer>)
@@ -45,7 +46,7 @@ export interface ComoAnadir {
 }
 
 /** La ficha de un juego que vuelve al iPhone: la suya, con su copia de ahora */
-const deVuelta = ({ enNube: _e, ...j }: Juego, copia: Partial<Juego>): Juego => ({ ...j, ...copia })
+const deVuelta = ({ enNube: _e, ...j }: Juego, copia: Partial<Juego>): Juego => ({ ...j, ...copia, copiaNube: { fecha: Date.now() } })
 
 export async function anadirFichero(nombre: string, contenido: ArrayBuffer, como: ComoAnadir = {}): Promise<ResultadoAnadir> {
   const rom = leerRom(new Uint8Array(contenido), nombre)
@@ -67,7 +68,7 @@ export async function anadirFichero(nombre: string, contenido: ArrayBuffer, como
     nombreFichero: nombre,
     tam: rom.bytes.byteLength,
     anadido: Date.now(),
-    ...(como.sinDescargar ? { enNube: { fecha: Date.now() } } : {}),
+    ...(como.sinDescargar ? { enNube: { fecha: Date.now() }, copiaNube: { fecha: Date.now() } } : {}),
   }
   await guardarJuego(juego, como.sinDescargar ? undefined : rom.bytes.slice().buffer)
   return { tipo: 'nuevo', juego }
@@ -80,6 +81,7 @@ async function siYaEsta(existente: Juego | undefined, id: string, fichero: strin
   if (!existente.enNube || como.sinDescargar) return { tipo: 'repetido', juego: existente }
   const juego = deVuelta(existente, { tam: rom.bytes.byteLength })
   await guardarJuego(juego, rom.bytes.slice().buffer)
+  devolver(juego.id)
   return { tipo: 'descargado', juego }
 }
 
@@ -113,7 +115,7 @@ async function anadirNeoGeo(nombre: string, rom: RomLeida, como: ComoAnadir): Pr
   const id = await sha1(rom.bytes)
   const yaEsta = await siYaEsta(await leerJuego(id), id, nombre, rom, como)
   if (yaEsta) return yaEsta
-  const juego: Juego = { id, nombre: info[0], sistema: 'neogeo', titulo: romset, nombreFichero: `${romset}.zip`, tam: rom.bytes.byteLength, anadido: Date.now(), ...(como.sinDescargar ? { enNube: { fecha: Date.now() } } : {}) }
+  const juego: Juego = { id, nombre: info[0], sistema: 'neogeo', titulo: romset, nombreFichero: `${romset}.zip`, tam: rom.bytes.byteLength, anadido: Date.now(), ...(como.sinDescargar ? { enNube: { fecha: Date.now() }, copiaNube: { fecha: Date.now() } } : {}) }
   await guardarJuego(juego, como.sinDescargar ? undefined : rom.bytes.slice().buffer)
   // Una versión de otro juego (un clon) necesita también el ZIP del original
   const padre = info[1]
@@ -124,6 +126,16 @@ async function anadirNeoGeo(nombre: string, rom: RomLeida, como: ComoAnadir): Pr
 /** El juego de Neo Geo de ese romset que hay en la biblioteca, si lo hay */
 export async function juegoNeoGeo(romset: string): Promise<Juego | undefined> {
   return (await listarJuegos()).find((j) => j.sistema === 'neogeo' && !j.enNube && romsetNeoGeo(j.nombreFichero) === romset)
+}
+
+/** De esos juegos, los originales de Neo Geo que necesita para abrirse otro juego de la biblioteca (v0.136.0) */
+export async function originalesNeoGeo(juegos: Juego[]): Promise<Juego[]> {
+  const suyos = juegos.filter((j) => j.sistema === 'neogeo')
+  if (!suyos.length) return []
+  const lista = await listaNeoGeo()
+  const quitados = new Set(juegos.map((j) => j.id))
+  const padres = new Set((await listarJuegos()).filter((j) => j.sistema === 'neogeo' && !quitados.has(j.id)).map((j) => lista[romsetNeoGeo(j.nombreFichero)]?.[1]))
+  return suyos.filter((j) => padres.has(romsetNeoGeo(j.nombreFichero)))
 }
 
 /**
@@ -138,12 +150,17 @@ export async function anadirDisco(g: GrupoDisco, alProgreso?: (fraccion: number)
   const mismoJuego = candidatos.sort((a, b) => listaDeDiscos(b.disco!).length - listaDeDiscos(a.disco!).length)[0]
   if (!como.solo && mismoJuego && !g.datos.some((f) => /\.pbp$/i.test(f.name))) return juntarDiscos(mismoJuego, g, alProgreso)
   if (como.sinDescargar) return anadirDiscoEnNube(g, alProgreso)
-  const { disco, sha1, tam, porDisco } = await conPantallaEncendida(() => copiarDisco(g, alProgreso))
+  // Un juego que vuelve de iCloud queda como estaba (v0.136.0): los nombres, las hojas y los .sbi de sus discos
+  const previsto = como.solo ? await leerJuego(como.solo) : await elDeEsaHuella(g)
+  const conSuForma = previsto?.enNube ? conForma(g, previsto.enNube.forma) : g
+  const { disco, sha1, tam, porDisco } = await conPantallaEncendida(() => copiarDisco(conSuForma, alProgreso))
   // Un juego que estaba en iCloud (v0.125.0): por el SHA-1 de todo o, si se juntó de varias veces, por el de uno de sus discos
   const deNube = await elDeLaNube([sha1, ...(porDisco ?? [])], como.solo)
   if (deNube) {
     const faltan = g.base ? discosQueFaltan(g.numeros, Math.max(g.total ?? 0, deNube.enNube?.discos ?? 0) || null) : []
-    return ponerCopia(deVuelta(deNube, { tam, disco }), disco.carpeta, faltan)
+    const { copiaNube, ...suyo } = deVuelta(deNube, { tam, disco })
+    // Con discos de menos, lo que hay en Archivos no es el juego entero
+    return ponerCopia(faltan.length ? suyo : { ...suyo, copiaNube }, disco.carpeta, faltan)
   }
   if (como.solo) {
     await borrarCarpetaDisco(disco.carpeta).catch(() => undefined)
@@ -190,7 +207,16 @@ async function ponerCopia(juego: Juego, carpeta: string, faltan: number[] = []):
     await borrarCarpetaDisco(carpeta).catch(() => undefined)
     throw e
   }
+  devolver(juego.id)
   return faltan.length ? { tipo: 'descargado', juego, faltan } : { tipo: 'descargado', juego }
+}
+
+/** El juego de iCloud con la huella de esos ficheros, antes de copiarlos (v0.136.0) */
+async function elDeEsaHuella(g: GrupoDisco): Promise<Juego | undefined> {
+  const posibles = (await listarJuegos()).filter((j) => j.enNube?.huella && j.enNube.forma)
+  if (!posibles.length) return undefined
+  const huella = await huellaDe(g.datos)
+  return posibles.find((j) => j.enNube!.huella === huella)
 }
 
 /** Un disco a la biblioteca sin copiarlo (v0.125.0): se lee entero para reconocerlo, y su fichero se queda donde está */
@@ -208,7 +234,8 @@ async function anadirDiscoEnNube(g: GrupoDisco, alProgreso?: (fraccion: number) 
     nombreFichero: g.nombreFichero,
     tam,
     anadido: Date.now(),
-    enNube: { fecha: Date.now(), ...(g.discos > 1 ? { discos: g.discos } : {}) },
+    enNube: { fecha: Date.now(), huella: await huellaDe(g.datos), forma: formaDelGrupo(g), ...(g.discos > 1 ? { discos: g.discos } : {}) },
+    copiaNube: { fecha: Date.now() },
     ...(g.region ? { region: g.region } : {}),
     ...(g.serie ? { serie: g.serie } : {}),
     ...(g.new3ds ? { new3ds: true } : {}),
@@ -218,7 +245,7 @@ async function anadirDiscoEnNube(g: GrupoDisco, alProgreso?: (fraccion: number) 
 }
 
 /** Deja la ficha con su copia nueva y borra la de antes; si la ficha no se puede guardar, todo queda como estaba */
-async function cambiarCopia(antes: Juego, juego: Juego): Promise<ResultadoAnadir> {
+async function cambiarCopia(antes: Juego, { copiaNube: _c, guardadoNube: _g, ...juego }: Juego): Promise<ResultadoAnadir> {
   try {
     await guardarJuego(juego)
   } catch (e) {
@@ -245,7 +272,7 @@ export async function anadirJuegoVita(ficheros: File[], nombre: string, alProgre
   if (como.sinDescargar) {
     if (yaEsta) return { tipo: 'repetido', juego: yaEsta }
     const tam = juego.ficheros.reduce((n, f) => n + f.tam, 0)
-    const suelto: Juego = { id: idDeVita(juego), nombre: juego.titulo || nombreDesdeFichero(nombre), sistema: 'vita', titulo: juego.titulo, nombreFichero: nombre, tam, anadido: Date.now(), enNube: { fecha: Date.now() }, ...(juego.serie ? { serie: juego.serie } : {}) }
+    const suelto: Juego = { id: idDeVita(juego), nombre: juego.titulo || nombreDesdeFichero(nombre), sistema: 'vita', titulo: juego.titulo, nombreFichero: nombre, tam, anadido: Date.now(), enNube: { fecha: Date.now() }, copiaNube: { fecha: Date.now() }, ...(juego.serie ? { serie: juego.serie } : {}) }
     await guardarJuego(suelto)
     return { tipo: 'nuevo', juego: suelto }
   }
@@ -294,7 +321,8 @@ async function juntarDiscos(j: Juego, g: GrupoDisco, alProgreso?: (fraccion: num
   if (!plan) return { tipo: 'repetido', juego: j }
   const { tam } = await copiarPlanJuntar(plan, alProgreso)
   // Sobre la ficha de ahora, por si ha cambiado mientras se copiaba, y en una sola operación (v0.105.0)
-  const conDiscos = (ficha: Juego): Juego => ({ ...ficha, nombre: ficha.nombre === nombreDesdeFichero(ficha.nombreFichero) ? g.nombre : ficha.nombre, tam: ficha.tam + tam, disco: plan.disco })
+  // La copia que hubiera en Archivos no lleva estos discos (v0.136.0)
+  const conDiscos = ({ copiaNube: _c, guardadoNube: _g, ...ficha }: Juego): Juego => ({ ...ficha, nombre: ficha.nombre === nombreDesdeFichero(ficha.nombreFichero) ? g.nombre : ficha.nombre, tam: ficha.tam + tam, disco: plan.disco })
   let juego = await modificarJuego(j.id, conDiscos)
   if (!juego) {
     juego = conDiscos(j)
@@ -406,20 +434,68 @@ export async function juntarDiscosSueltos(grupo: DiscosSueltos, alProgreso?: (fr
 
 /* ---- Juegos en iCloud (v0.125.0) ---- */
 
+/** Lo que se lee de cada fichero para la huella */
+const TROZO_HUELLA = 65_536
+const TROZOS_HUELLA = 64
+
+/**
+ * Una señal de los datos de un juego que se saca leyendo unos 4 MB repartidos, en lugar de los gigas que pesa (v0.136.0):
+ * el tamaño de cada fichero y trozos suyos de principio a fin. Sirve para saber que el fichero elegido es el que ya se
+ * comprobó entero, no para comprobar una copia
+ */
+export async function huellaDe(datos: Blob[]): Promise<string> {
+  const cada = Math.max(2, Math.floor(TROZOS_HUELLA / Math.max(1, datos.length)))
+  const partes: BlobPart[] = [datos.map((d) => d.size).join(',')]
+  for (const d of datos) {
+    if (d.size <= cada * TROZO_HUELLA) partes.push(d)
+    else
+      for (let i = 0; i < cada; i++) {
+        const en = Math.floor(((d.size - TROZO_HUELLA) * i) / (cada - 1))
+        partes.push(d.slice(en, en + TROZO_HUELLA))
+      }
+  }
+  return sha1(new Uint8Array(await new Blob(partes).arrayBuffer()))
+}
+
+/** El disco de un juego, sin su pack de texturas */
+export function discoSinPack(j: Juego): Disco {
+  const pack = new Set(ficherosDelPack(j.texturas))
+  return { ...j.disco!, ficheros: j.disco!.ficheros.filter((n) => !pack.has(n)) }
+}
+
+/**
+ * Lo que queda en la ficha de un juego de disco al quitar su descarga: la huella de sus datos y cómo estaba. Si no se
+ * puede leer, el juego no se quita: sus hojas y sus .sbi pueden no estar en la copia
+ */
+async function recuerdoDelDisco(j: Juego): Promise<Pick<EnNube, 'huella' | 'forma'>> {
+  if (!j.disco) return {}
+  const { forma, datos } = await formaDelDisco(discoSinPack(j))
+  return { huella: await huellaDe(datos), forma }
+}
+
 /** Lo que ocupa en el iPhone la copia de un juego: el juego y su pack de texturas */
 export const pesoDescarga = (j: Juego): number => (j.enNube ? 0 : j.tam + (j.texturas?.tam ?? 0))
 
 /**
  * Quita del iPhone la copia de un juego y lo deja en la biblioteca: la ficha, la carátula, la partida, los estados, las
  * notas y los trucos se quedan. Primero la ficha y después los ficheros: si la app se cierra en medio, lo que sobra se
- * borra al abrirla (`limpiarDiscosQuitados`, `limpiarRomsHuerfanas`)
+ * borra al abrirla (`limpiarDiscosQuitados`, `limpiarRomsHuerfanas`). Solo si la app ha comprobado que hay una copia
+ * igual en Archivos (v0.136.0, `copiaNube`)
  */
 export async function quitarDescarga(id: string): Promise<{ juego: Juego; bytes: number } | null> {
   const antes = await leerJuego(id)
-  if (!antes || antes.enNube) return null
+  if (!antes || antes.enNube || !antes.copiaNube) return null
   const discos = antes.disco?.discos ?? 1
-  const juego = await modificarJuego(id, ({ disco: _d, texturas, ...j }) => ({ ...j, enNube: { fecha: Date.now(), ...(discos > 1 ? { discos } : {}), ...(texturas ? { pack: texturas.nombre } : {}) } }))
-  if (!juego) return null
+  const recuerdo = await recuerdoDelDisco(antes)
+  let quitado = false
+  const juego = await modificarJuego(id, (ahora) => {
+    // Puede haber cambiado mientras se leía el disco
+    if (ahora.enNube || !ahora.copiaNube || ahora.disco?.carpeta !== antes.disco?.carpeta || ahora.disco?.ficheros.length !== antes.disco?.ficheros.length) return ahora
+    quitado = true
+    const { disco: _d, texturas, ...j } = ahora
+    return { ...j, enNube: { fecha: Date.now(), ...recuerdo, ...(discos > 1 ? { discos } : {}), ...(texturas ? { pack: texturas.nombre } : {}) } }
+  })
+  if (!juego || !quitado) return null
   if (antes.disco) await borrarCarpetaDisco(antes.disco.carpeta)
   else await borrarRom(id)
   const bytes = pesoDescarga(antes)
@@ -435,7 +511,7 @@ export async function ficheroParaArchivos(j: Juego): Promise<File | null> {
     const [f] = await ficherosDelDisco(j.disco)
     return new File([f], `${base}.${f.name.split('.').pop()}`, { type: 'application/octet-stream' })
   }
-  const rom = await leerRomGuardada(j.id)
+  const rom = await blobDeRom(j.id)
   if (!rom) return null
   // Lo guardado va sin comprimir: si venía en un .zip, con la extensión de su consola
   const ext = j.nombreFichero.split('.').pop()!.toLowerCase()
@@ -447,34 +523,75 @@ const EXTENSION_ROM: Partial<Record<Sistema, string>> = { gb: 'gb', gbc: 'gbc', 
 
 export type ResultadoDescarga = { tipo: 'bien'; juego: Juego; faltan?: number[] } | { tipo: 'mal'; motivo: string }
 
+/** Lo que el usuario ha elegido para un juego concreto (v0.136.0) */
+export type Elegido =
+  | { tipo: 'disco'; grupo: GrupoDisco }
+  | { tipo: 'cartucho'; fichero: File }
+  | { tipo: 'vita'; ficheros: File[] }
+  | { tipo: 'mal'; motivo: string }
+
+/**
+ * Cambia los .zip que guarda la app, y los que llevan un disco sin comprimir, por lo que llevan dentro (v0.136.0). Son
+ * trozos del mismo fichero: no se copia nada. Van por grupos sin nombres repetidos: el mismo juego en dos consolas lleva
+ * los mismos nombres dentro, y una hoja no puede coger los .bin de la otra
+ */
+export async function abrirZips(ficheros: File[]): Promise<File[][]> {
+  const grupos: { nombres: Set<string>; ficheros: File[] }[] = []
+  const poner = (nuevos: File[]) => {
+    const nombres = nuevos.map((f) => f.name.normalize('NFC').toLowerCase())
+    let g = grupos.find((x) => !nombres.some((n) => x.nombres.has(n)))
+    if (!g) grupos.push((g = { nombres: new Set(), ficheros: [] }))
+    for (const n of nombres) g.nombres.add(n)
+    g.ficheros.push(...nuevos)
+  }
+  const sueltos: File[] = []
+  for (const f of ficheros) {
+    const dentro = /\.zip$/i.test(f.name) && ((await esZipDeLaApp(f)) || (await discoEnZip(leerBlob(f), f.size))) ? await trozosDeZip(f) : null
+    if (dentro) poner(dentro)
+    else sueltos.push(f)
+  }
+  // Los demás, juntos: son como el usuario los ha elegido
+  if (sueltos.length) poner(sueltos)
+  return grupos.map((g) => g.ficheros)
+}
+
+/** Qué hay en los ficheros elegidos para volver a tener un juego, sin leerlos enteros */
+export async function mirarElegidos(j: Juego, elegidos: File[]): Promise<Elegido> {
+  if (j.sistema === 'vita') return { tipo: 'vita', ficheros: elegidos }
+  const lotes = await abrirZips(elegidos)
+  const grupos = await agruparDiscos(lotes[0] ?? [], consolaDe(j.sistema))
+  if (lotes.length > 1 || grupos.discos.length > 1) return { tipo: 'mal', motivo: 'Has elegido varios juegos a la vez: elige solo los ficheros de este.' }
+  let g = grupos.discos[0]
+  if (g?.ps2OPsp && j.sistema === 'psp') g = (await agruparDiscos(g.datos, 'psp')).discos[0]
+  if (g) return { tipo: 'disco', grupo: conForma(g, j.enNube?.forma) }
+  if (grupos.incompletos.length || grupos.sinHoja.length) return { tipo: 'mal', motivo: 'Faltan ficheros del disco: elige juntos el .cue y todos sus .bin (o el .gdi y sus pistas).' }
+  if (grupos.rechazados.length) return { tipo: 'mal', motivo: `No se puede abrir: ${grupos.rechazados[0].motivo}` }
+  const f = grupos.resto[0]
+  if (!f || !seLeeEntero(f.name, f.size)) return { tipo: 'mal', motivo: motivoOtro(j) }
+  if (/\.zip$/i.test(f.name) && (await discoEnZip(leerBlob(f), f.size))) return { tipo: 'mal', motivo: 'Es un .zip con un disco dentro: descomprímelo antes en Archivos (tócalo una vez) y elige lo que salga.' }
+  return { tipo: 'cartucho', fichero: f }
+}
+
+export const motivoOtro = (j: Juego): string => `Ese fichero no es el de «${j.nombre}»: puede ser otro juego u otra versión. No ha cambiado nada.`
+
 /**
  * Vuelve a poner en el iPhone un juego que está en iCloud, con los ficheros que ha elegido el usuario. Solo vale el suyo:
  * si el SHA-1 es otro, no se guarda nada
  */
 export async function descargarJuego(j: Juego, ficheros: File[], alProgreso?: (fraccion: number) => void): Promise<ResultadoDescarga> {
   const como: ComoAnadir = { solo: j.id }
-  const otro = { tipo: 'mal' as const, motivo: `Ese fichero no es el de «${j.nombre}»: puede ser otro juego u otra versión. No ha cambiado nada.` }
   const inicio = Date.now()
-  let r: ResultadoAnadir
-  if (j.sistema === 'vita') r = await anadirJuegoVita(ficheros, ficheros[0].name, alProgreso, undefined, como)
-  else {
-    const grupos = await agruparDiscos(ficheros, consolaDe(j.sistema))
-    if (grupos.discos.length > 1) return { tipo: 'mal', motivo: 'Has elegido varios juegos a la vez: elige solo los ficheros de este.' }
-    let g = grupos.discos[0]
-    if (g?.ps2OPsp && j.sistema === 'psp') g = (await agruparDiscos(g.datos, 'psp')).discos[0]
-    if (g) r = await anadirDisco(g, alProgreso, undefined, como)
-    else if (grupos.incompletos.length || grupos.sinHoja.length) return { tipo: 'mal', motivo: 'Faltan ficheros del disco: elige juntos el .cue y todos sus .bin (o el .gdi y sus pistas).' }
-    else if (grupos.rechazados.length) return { tipo: 'mal', motivo: `No se puede abrir: ${grupos.rechazados[0].motivo}` }
-    else {
-      const f = grupos.resto[0]
-      if (!f || !seLeeEntero(f.name, f.size)) return otro
-      if (/\.zip$/i.test(f.name) && (await discoEnZip(leerBlob(f), f.size))) return { tipo: 'mal', motivo: 'Es un .zip con un disco dentro: descomprímelo antes en Archivos (tócalo una vez) y elige lo que salga.' }
-      r = await anadirFichero(f.name, await f.arrayBuffer(), como)
-    }
-  }
+  const e = await mirarElegidos(j, ficheros)
+  if (e.tipo === 'mal') return e
+  const r =
+    e.tipo === 'vita'
+      ? await anadirJuegoVita(e.ficheros, ficheros[0].name, alProgreso, undefined, como)
+      : e.tipo === 'disco'
+        ? await anadirDisco(e.grupo, alProgreso, undefined, como)
+        : await anadirFichero(e.fichero.name, await e.fichero.arrayBuffer(), como)
   if (r.tipo === 'no-reconocido' && r.motivo) return { tipo: 'mal', motivo: `No se puede abrir: ${r.motivo}` }
   // «repetido»: ya se había descargado por otro lado
-  if (r.tipo !== 'descargado' && r.tipo !== 'repetido') return otro
+  if (r.tipo !== 'descargado' && r.tipo !== 'repetido') return { tipo: 'mal', motivo: motivoOtro(j) }
   registrar('info', 'Juego descargado otra vez', { sistema: j.sistema, mb: Math.round(r.juego.tam / 1048576), segundos: Math.round((Date.now() - inicio) / 1000) })
   return { tipo: 'bien', juego: r.juego, ...(r.tipo === 'descargado' && r.faltan?.length ? { faltan: r.faltan } : {}) }
 }
@@ -490,6 +607,7 @@ export async function quitarDeLaBiblioteca(j: Juego): Promise<() => Promise<void
   const [rom, caratula] = await Promise.all([leerRomGuardada(j.id), leerCaratula(j.id)])
   await quitarJuego(j.id)
   await borrarCaratula(j.id)
+  devolver(j.id)
   registrar('info', 'Juego quitado de la biblioteca')
   // El disco se borra cuando ya no se puede deshacer (v0.43.2): antes ocupaba sus cientos de megas
   // hasta volver a abrir la app, y quitar un juego para hacer sitio no hacía sitio
@@ -521,7 +639,8 @@ export async function limpiarDiscosQuitados(): Promise<void> {
   const juegos = await listarJuegos()
   // Sin ningún juego no se borra nada (v0.82.0): los discos no se pierden si la lista no se ha podido leer bien
   if (!juegos.length) return
-  const enUso = new Set(juegos.flatMap((j) => (j.disco ? [j.disco.carpeta] : [])))
+  // Los de iCloud tienen una carpeta con lo que aprende el traductor de su código (v0.136.0)
+  const enUso = new Set(juegos.flatMap((j) => (j.disco ? [j.disco.carpeta] : j.enNube ? [carpetaPrestada(j.id)] : [])))
   const borrados = await limpiarDiscosHuerfanos(enUso)
   if (borrados) registrar('info', 'Discos de juegos quitados borrados', { borrados })
   const sobras = await limpiarSobrasDeDiscos(juegos.flatMap((j) => (j.disco ? [{ carpeta: j.disco.carpeta, ficheros: [...j.disco.ficheros, ...ficherosDelPack(j.texturas)] }] : [])))

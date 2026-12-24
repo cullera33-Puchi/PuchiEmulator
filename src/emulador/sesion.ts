@@ -14,8 +14,9 @@
  */
 import { juegoDeCaptura } from '../lib/capturaPsx'
 import { sinSonidoA, vecesDe } from './velocidad'
-import { actualizarJuego, guardarEstado, guardarPartida, guardarSesionJuego, guardarSombreadores, leerEstado, leerJuego, leerPartida, leerRomGuardada, leerSombreadores, type Estado, type Juego, type Ranura, type Truco } from '../lib/almacen'
+import { actualizarJuego, guardarEstado, guardarPartida, guardarSesionJuego, guardarSombreadores, leerEstado, leerJuego, leerPartida, leerSombreadores, type Estado, type Juego, type Ranura, type Truco } from '../lib/almacen'
 import { discoDelEstado, listaDeDiscos } from '../lib/discos'
+import { anotarDiscoPrestado, ficherosPrestados, romDeJuego } from '../lib/prestados'
 import { ficherosNeoGeo } from '../lib/neogeo'
 import type { PackTexturas } from '../lib/texturasPsp'
 import { envios } from '../lib/trucos'
@@ -242,6 +243,8 @@ export const MS_PUNTO_CONTROL = 5 * 60_000
  * siguiente apertura espera a que termine.
  */
 let cierreEnCurso: Promise<void> = Promise.resolve()
+/** Cuando acabe de cerrarse el último juego (v0.136.0): su partida y su punto de control ya están guardados */
+export const cierreDelJuego = (): Promise<void> => cierreEnCurso
 
 export class Sesion {
   readonly altavoz = altavoz
@@ -422,7 +425,7 @@ export class Sesion {
     juegoDeCaptura(juego.id)
     // La ROM va al hilo sin copiarse (v0.43.0) y aquí se queda vacía: si se vuelve a abrir (por ejemplo,
     // sin el punto donde se dejó), se lee otra vez
-    const releerRom = () => leerRomGuardada(juego.id)
+    const releerRom = () => romDeJuego(juego.id)
     const rom = this.o.rom && this.o.rom.byteLength === 0 ? await releerRom() : this.o.rom
     this.o.rom = undefined
     const info = SISTEMAS[juego.sistema]
@@ -447,6 +450,7 @@ export class Sesion {
         opciones: this.o.opciones ?? {},
         rom,
         disco: juego.disco,
+        prestados: juego.disco && ficherosPrestados(juego.id),
         texturas: this.o.texturas,
         mando: this.o.mando,
         sistema: this.o.sistema,
@@ -1794,7 +1798,7 @@ export class Sesion {
    */
   private async materialAdelanto(): Promise<MaterialAdelanto | null> {
     const { juego } = this.o
-    const [rom, sistema] = await Promise.all([leerRomGuardada(juego.id), juego.sistema === 'neogeo' ? ficherosNeoGeo(juego) : undefined])
+    const [rom, sistema] = await Promise.all([romDeJuego(juego.id), juego.sistema === 'neogeo' ? ficherosNeoGeo(juego) : undefined])
     return rom ? { rom, sistema } : null
   }
 
@@ -1954,6 +1958,7 @@ export class Sesion {
       // guardarla tal cual deshacía la última vez jugado y el paso de «pendiente» a «jugando»
       const ficha = await leerJuego(this.o.juego.id)
       if (ficha?.disco) await actualizarJuego({ ...ficha, disco: { ...ficha.disco, actual: indice } })
+      else await anotarDiscoPrestado(this.o.juego.id, indice)
     }
     registrar(ok ? 'info' : 'aviso', ok ? 'Disco cambiado' : 'No se pudo cambiar de disco', { disco: indice + 1 })
     return ok

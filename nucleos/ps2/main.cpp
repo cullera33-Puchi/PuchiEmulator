@@ -262,7 +262,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 	if(clave == 16) g_puchiBorrarProfundidad = valor != 0;
 	// Traductor propio del EE (v0.96.0, nucleos/ps2/ee): 20, activado; del 21 al 27, sus ajustes (EePuente.h).
 	// Antes de arrancar
-	if((clave >= 20 && clave < 28) || (clave >= 35 && clave <= 37) || (clave >= 39 && clave <= 44) || clave == 54 || clave == 55) PuchiEe::Ajusta(clave, valor);
+	if((clave >= 20 && clave < 28) || (clave >= 35 && clave <= 37) || (clave >= 39 && clave <= 44) || clave == 54 || clave == 55 || (clave >= 59 && clave <= 61)) PuchiEe::Ajusta(clave, valor);
 	// Traductor propio de la VU1 (v0.97.0, VuTraductor.h): los microprogramas de la geometría. Antes de arrancar.
 	// Con el redondeo también en la VU (3), los hace Play!
 	if(clave == 28) PuchiVu::g_activo = valor != 0;
@@ -363,6 +363,8 @@ extern "C" EMSCRIPTEN_KEEPALIVE double ps2_traductor(int cual)
 	// Accesos a memoria que no iban a donde siempre y regiones traducidas otra vez por eso (v0.135.0)
 	case 28: return m.fallos;
 	case 29: return m.rehechas;
+	// Bucles que copian o rellenan memoria 16 bytes de golpe, traducidos (v0.136.0)
+	case 30: return m.copias;
 	default: return 0;
 	}
 }

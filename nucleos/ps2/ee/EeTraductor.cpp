@@ -253,14 +253,49 @@ namespace PuchiEe
 
 	bool g_sinSitio = false;
 	static u32 g_ultimaRegion = 0;
+
+	//---- Llamadas directas (v0.136.0) ----
+	//
+	//Una llamada por la tabla de funciones son unas 35 instrucciones de ARM solo para saber a dónde va: el tamaño de la tabla,
+	//la función, su tipo, de qué módulo es. Dentro de un módulo, Safari salta directamente. Los Simpson: Hit & Run hace unas
+	//90.000 por imagen. Cada región tiene una marca, que se quita a la vez que su función de la tabla: con ella a 0, la llamada
+	//va por la tabla, donde estará la nueva o la de «no está»
+
+#ifdef PUCHI_EE_COMPARA
+	bool g_cuentaLlamadas = false;	//banco: cuántas van por la tabla (0) y cuántas directas (1)
+	u32 g_llamadas[2] = {};
+#endif
+	struct Directa
+	{
+		u32 funcion;	//cuál es en el módulo
+		u32* puesta;
+	};
+	//Las marcas no se sueltan nunca: puede quedar código en marcha que las mire
+	static u32* MarcaNueva()
+	{
+		static std::vector<std::unique_ptr<u32[]>> trozos;
+		static u32 quedan = 0;
+		if(!quedan)
+		{
+			quedan = 4096;
+			trozos.push_back(std::make_unique<u32[]>(quedan));
+		}
+		return &trozos.back()[--quedan];
+	}
+
 	void SueltaRegion(Region& r)
 	{
 		if(!r.casilla) return;
+		*r.puesta = 0;
 		puchi_ee_suelta(static_cast<int>(r.casilla), DirFalta());
 		g_cambio = true;
 		g_cambios++;
 	}
-	void PonRegion(Region& r) { puchi_ee_pon(static_cast<int>(r.casilla), static_cast<int>(r.id)); }
+	void PonRegion(Region& r)
+	{
+		puchi_ee_pon(static_cast<int>(r.casilla), static_cast<int>(r.id));
+		*r.puesta = 1;
+	}
 	void OlvidaRegion(Region& r) { puchi_ee_olvida(static_cast<int>(r.id)); }
 	void PideMemoria() { puchi_ee_recoge(150); }
 	void ReiniciaTraductor()
@@ -292,6 +327,7 @@ namespace PuchiEe
 		F_LLAMA,	//JAL
 		F_LLAMA_R,	//JALR
 		F_DENTRO,	//JAL a una función en línea: sigue por ella
+		F_DENTRO_R,	//JALR que siempre ha ido a la misma función, corta: si va a esa, sigue por ella en línea
 		F_REGISTRO,	//JR
 		F_CORTA,	//SYSCALL, VCALLMS
 		F_SISTEMA,	//los mismos, siguiendo detrás
@@ -306,6 +342,7 @@ namespace PuchiEe
 		Final fin = F_CAE;
 		s32 cae = -1, salta = -1;
 		std::vector<s32> casos;		//destinos conocidos de un JR
+		u32 previsto = 0;		//a dónde ha ido siempre un JALR
 		std::vector<s32> sig;		//todos los siguientes que están en la región
 		std::vector<s32> ant;
 		s32 orden = -1;			//en postorden inverso
@@ -358,6 +395,7 @@ namespace PuchiEe
 		u32 total = 0;
 		int pasada = 1;
 		bool porBloques = false;	//mira los ciclos al acabar cada bloque, como Play!
+		const std::unordered_map<u32, Directa>* directas = nullptr;	//las funciones que van en el mismo módulo
 		u32 pend = 0;		//ciclos sin restar todavía
 		struct Marca { u8 tipo; s32 nodo; };	//0 if, 1 bloque, 2 bucle
 		std::vector<Marca> pila;
@@ -576,7 +614,19 @@ namespace PuchiEe
 					else { n[k].fin = F_LLAMA; const s32 x = nodo(sigue); n[k].cae = x; }
 				}
 				break;
-				case I_JALR: { n[k].fin = F_LLAMA_R; const s32 x = nodo(sigue); n[k].cae = x; } break;
+				case I_JALR:
+				{
+					//Los métodos de los juegos en C++: casi todos los sitios llaman siempre a la misma función (v0.136.0)
+					n[k].fin = F_LLAMA_R;
+					if(g_opciones.directas && b->cuantosDestinos == 1 && RD(i.op) == 31 && ((b->destinos[0] ^ dir) & 0xE0000003) == 0)
+					{
+						n[k].previsto = b->destinos[0];
+						if(const s32 m = EnLinea(n[k], n[k].previsto, sigue)) { n[k].fin = F_DENTRO_R; const s32 x = nodoEn(n[k].previsto, m); n[k].salta = x; }
+					}
+					const s32 x = nodo(sigue);
+					n[k].cae = x;
+				}
+				break;
 				case I_JR:
 					if(marco && RS(i.op) == 31)
 					{
@@ -739,7 +789,7 @@ namespace PuchiEe
 				Nodo& x = n[k];
 				Bloque& b = *x.b;
 				x.usos = Usos();
-				x.llama = x.fin == F_LLAMA || x.fin == F_LLAMA_R || x.fin == F_SISTEMA;
+				x.llama = x.fin == F_LLAMA || x.fin == F_LLAMA_R || x.fin == F_DENTRO_R || x.fin == F_SISTEMA;
 				for(s32 i = static_cast<s32>(b.n) - 1; i >= 0; i--)
 				{
 					Usos u;
@@ -1080,7 +1130,8 @@ namespace PuchiEe
 			Fin();
 		}
 
-		void Arista(s32 de, s32 a)
+		//Con `seguro`, vuelve a la cabecera sin mirar los ciclos: ya se sabe que quedan
+		void Arista(s32 de, s32 a, bool seguro = false)
 		{
 			Nodo& x = n[a];
 			if(x.fuera) { SaleA(x.dir); return; }
@@ -1104,7 +1155,7 @@ namespace PuchiEe
 			Convierte(*x.entrada, x.vivos);
 			if(atras)
 			{
-				if(porBloques) { c->O(W_BR, Prof(2, a)); return; }
+				if(porBloques || seguro) { c->O(W_BR, Prof(2, a)); return; }
 				c->Lee(vCiclos);
 				c->I(0);
 				c->O(W_GT_S);
@@ -1213,9 +1264,10 @@ namespace PuchiEe
 			cuentaFallo = static_cast<u32>(b.salto) - b.n;
 			Instruccion(b.ins[h], dir + h * 4);
 		}
-		//Llama a la función de la casilla que está en la pila y sigue en `vuelta`, si vuelve ahí
+		//Llama a la función de la casilla que está en la pila y sigue en `vuelta`, si vuelve ahí. Si va en este mismo módulo,
+		//la llamada es directa mientras valga
 		template <typename Fn>
-		void Llamada(s32 k, u32 vuelta, Fn&& destino, Fn&& casilla)
+		void Llamada(s32 k, u32 vuelta, Fn&& destino, Fn&& casilla, const Directa* directa = nullptr, u32 previsto = 0)
 		{
 			VuelcaTodo();
 			OlvidaTodo();
@@ -1235,13 +1287,42 @@ namespace PuchiEe
 			}
 			Fin();
 			const u32 r = Var(C_VUELTA, 0), pc = Var(C_PC, 0);
-			c->Lee(vCiclos);
-			c->Lee(vHondo);
-			c->I(1);
-			c->O(W_SUMA);
+#ifdef PUCHI_EE_COMPARA
+			if(g_cuentaLlamadas)
+			{
+				const u32 d = Puntero(&g_llamadas[directa ? 1 : 0]);
+				c->I(d); c->I(d); c->M(W_L32, 0); c->I(1); c->O(W_SUMA); c->M(W_E32, 0);
+			}
+#endif
+			auto parametros = [&]() {
+				c->Lee(vCiclos);
+				c->Lee(vHondo);
+				c->I(1);
+				c->O(W_SUMA);
+			};
+			if(directa)
+			{
+				c->I(Codigo::Alta(Puntero(directa->puesta)));
+				c->M(W_L32, Codigo::Baja(Puntero(directa->puesta)));
+				if(previsto)
+				{
+					destino();
+					c->I(previsto);
+					c->O(W_EQ);
+					c->O(W_Y);
+				}
+				c->CasiSiempre();
+				c->O(W_SI, I64);
+				parametros();
+				c->O(W_LLAMA);
+				c->U(AYUDAS + directa->funcion);
+				c->O(W_SINO);
+			}
+			parametros();
 			casilla();
 			c->O(W_LLAMA_IND, 0);
 			c->U(0);
+			if(directa) c->O(W_FIN);
 			c->PonYLee(r);
 			c->L(32);
 			c->O(W_SHR_U64);
@@ -1348,11 +1429,191 @@ namespace PuchiEe
 			}
 			return 0;
 		}
+		//---- Copias y rellenos, 16 bytes de golpe (v0.136.0) ----
+		//
+		//Los juegos copian y borran memoria con bucles de un solo bloque que van elemento a elemento. El memcpy de Los Simpson:
+		//Hit & Run copia byte a byte lo que lee del disco, y es hasta la cuarta parte de lo que hace el procesador. Si quedan
+		//bastantes vueltas y ciclos para ellas, y las dos direcciones son memoria normal, se hacen 16 bytes (o 64, si el bucle ya
+		//va de 16 en 16) y se vuelve a la cabecera con los registros, la memoria y los ciclos que dejarían esas vueltas. Lo que
+		//sobra al final, y lo raro, lo hace el bucle de siempre
+
+		struct EnBloque
+		{
+			bool copia = false, escribe = false;	//lee, escribe
+			u32 baseLee = 0, baseEsc = 0, valor = 0, tam = 0;
+			s32 dLee = 0, dEsc = 0;	//desde la base al empezar la vuelta
+			s32 paso = 0;
+			bool distinto = false;	//sigue mientras la cuenta sea distinta de `otro`; si no, mientras sea positiva
+			u32 cuenta = 0, otro = 0;
+			s32 suma[32] = {};	//lo que cambia cada registro en una vuelta
+		};
+		static u32 TamMemoria(u32 id)
+		{
+			switch(id)
+			{
+			case I_LB: case I_LBU: case I_SB: return 1;
+			case I_LH: case I_LHU: case I_SH: return 2;
+			case I_LW: case I_LWU: case I_SW: return 4;
+			case I_LD: case I_SD: return 8;
+			case I_LQ: case I_SQ: return 16;
+			}
+			return 0;
+		}
+		bool EsCopia(s32 k, EnBloque& o) const
+		{
+			const Nodo& x = n[k];
+			const Bloque& b = *x.b;
+			if(!g_opciones.copias || g_opciones.comparar || porBloques || !x.cabecera || x.fin != F_COND || x.salta != k || b.salto < 0 || b.n > 16) return false;
+			for(u32 i = 0; i < b.n; i++)
+			{
+				if(static_cast<s32>(i) == b.salto) continue;
+				const Ins& y = b.ins[i];
+				if(y.op == 0) continue;
+				const u32 rs = RS(y.op), rt = RT(y.op), tam = TamMemoria(y.id);
+				if(y.id == I_ADDIU)
+				{
+					if(rs != rt || rt == 0) return false;
+					o.suma[rt] += IMM(y.op);
+				}
+				else if(tam && EsEscritura(y.id))
+				{
+					if(o.tam && (!o.copia || o.escribe || o.tam != tam || o.valor != rt)) return false;
+					o.escribe = true;
+					o.tam = tam;
+					o.valor = rt;
+					o.baseEsc = rs;
+					o.dEsc = o.suma[rs] + IMM(y.op);
+				}
+				else if(tam)
+				{
+					if(o.tam || rt == 0 || rt == rs) return false;
+					o.copia = true;
+					o.tam = tam;
+					o.valor = rt;
+					o.baseLee = rs;
+					o.dLee = o.suma[rs] + IMM(y.op);
+				}
+				else return false;
+			}
+			if(!o.escribe || o.suma[o.valor] || o.baseEsc == 0 || (o.copia && (o.baseLee == 0 || o.baseEsc == o.valor))) return false;
+			o.paso = o.suma[o.baseEsc];
+			if((o.paso != static_cast<s32>(o.tam) && o.paso != -static_cast<s32>(o.tam)) || (o.copia && o.suma[o.baseLee] != o.paso)) return false;
+			const Ins& salto = b.ins[b.salto];
+			const u32 rs = RS(salto.op), rt = RT(salto.op);
+			switch(salto.id)
+			{
+			case I_BNE:
+				o.distinto = true;
+				o.cuenta = o.suma[rs] ? rs : rt;
+				o.otro = o.suma[rs] ? rt : rs;
+				if(o.suma[o.otro] || (o.copia && o.otro == o.valor)) return false;
+				break;
+			case I_BGTZ: case I_BGEZ:
+				o.cuenta = rs;
+				if(o.suma[rs] >= 0) return false;
+				break;
+			default: return false;
+			}
+			return o.suma[o.cuenta] != 0;
+		}
+		void CopiaEnBloque(s32 k)
+		{
+			EnBloque o;
+			if(pend || !EsCopia(k, o) || (!o.distinto && !EsW(o.cuenta))) return;
+			const u32 trozo = o.tam == 16 ? 64 : 16, vueltas = trozo / o.tam, ciclos = vueltas * n[k].b->n;
+			//Que ninguna de esas vueltas sea la última. Una de más, por si la cuenta cambia en el hueco del salto
+			const s32 da = o.suma[o.cuenta];
+			LeeW(o.distinto && da > 0 ? o.otro : o.cuenta);
+			if(o.distinto) { LeeW(da > 0 ? o.cuenta : o.otro); c->O(W_RESTA); }
+			c->I(vueltas * static_cast<u32>(da < 0 ? -da : da));
+			c->O(o.distinto ? W_GT_U : W_GT_S);
+			c->Lee(vCiclos);
+			c->I(ciclos);
+			c->O(W_GT_S);
+			c->O(W_Y);
+			Si();
+			Copia copia(*this);
+			const u32 pE = T32(), pL = T32();
+			//La dirección de verdad del trozo. En la pila, si está entero en una página de memoria normal (y sin código, para escribir)
+			auto mira = [&](u32 base, s32 desp, u32 tabla, u32 sitio) {
+				const u32 a = T32();
+				LeeW(base);
+				if(o.paso < 0) desp -= trozo - o.tam;
+				if(desp) { c->I(desp); c->O(W_SUMA); }
+				if(o.tam == 16) { c->I(~15u); c->O(W_Y); }
+				c->PonYLee(a);
+				c->I(12);
+				c->O(W_SHR_U);
+				c->I(2);
+				c->O(W_SHL);
+				c->M(W_L32, tabla);
+				c->PonYLee(sitio);
+				c->I(0);
+				c->O(W_NE);
+				c->Lee(a);
+				c->I(0xFFF);
+				c->O(W_Y);
+				c->PonYLee(a);
+				c->I(0x1000 - trozo);
+				c->O(W_LE_U);
+				c->O(W_Y);
+				c->Lee(sitio);
+				c->Lee(a);
+				c->O(W_SUMA);
+				c->Pon(sitio);
+			};
+			mira(o.baseEsc, o.dEsc, TablaEscribe(), pE);
+			if(o.copia)
+			{
+				mira(o.baseLee, o.dLee, TablaLee(), pL);
+				c->O(W_Y);
+				//Dos trozos que se pisan: vuelta a vuelta, cada una puede leer lo que ha escrito otra
+				c->Lee(pE);
+				c->Lee(pL);
+				c->O(W_RESTA);
+				c->I(trozo - 1);
+				c->O(W_SUMA);
+				c->I(2 * trozo - 2);
+				c->O(W_GT_U);
+				c->O(W_Y);
+			}
+			c->CasiSiempre();
+			Si();
+			const u32 v[4] = {TV(), TV(), TV(), TV()};
+			const u32 cuantos = trozo / 16;
+			if(o.copia)
+				for(u32 i = 0; i < cuantos; i++) { c->Lee(pL); c->MV(V_load, i * 16); c->Pon(v[i]); }
+			else
+			{
+				if(o.tam == 16) LeeV(o.valor);
+				else if(o.tam == 8) { LeeL(o.valor); c->V(V_i64x2_splat); }
+				else { LeeW(o.valor); c->V(o.tam == 1 ? V_i8x16_splat : o.tam == 2 ? V_i16x8_splat : V_i32x4_splat); }
+				c->Pon(v[0]);
+			}
+			for(u32 i = 0; i < cuantos; i++) { c->Lee(pE); c->Lee(v[o.copia ? i : 0]); c->MV(V_store, i * 16); }
+			//Lo último que se ha leído no hace falta en su registro: siempre queda otra vuelta, que empieza leyendo
+			for(u32 r = 1; r < 32; r++)
+			{
+				if(!o.suma[r]) continue;
+				LeeW(r);
+				c->I(static_cast<u32>(o.suma[r]) * vueltas);
+				c->O(W_SUMA);
+				EscW(r);
+			}
+			pend = ciclos;
+			Arista(k, k, true);
+			Fin();
+			copia.Vuelve();
+			Fin();
+			g_medidas.copias++;
+		}
+
 		void Cuerpo(s32 k)
 		{
 			Nodo& x = n[k];
 			const Bloque& b = *x.b;
 			iniBloque = x.dir;
+			CopiaEnBloque(k);
 			const u32 hasta = b.salto >= 0 ? static_cast<u32>(b.salto) : b.n;
 			std::vector<bool> hecha(b.n);
 			for(u32 i = 0; i < hasta; i++)
@@ -1473,16 +1734,35 @@ namespace PuchiEe
 				EscK(31, pcSalto + 8);
 				Hueco(b, x.dir);
 				const u32 cas = CasillaDe(destino);
-				Llamada<std::function<void()>>(k, pcSalto + 8, [&]() { c->I(destino); }, [&]() { c->I(cas); });
+				const Directa* directa = nullptr;
+				if(directas)
+					if(auto it = directas->find(destino); it != directas->end()) directa = &it->second;
+				Llamada<std::function<void()>>(k, pcSalto + 8, [&]() { c->I(destino); }, [&]() { c->I(cas); }, directa);
 			}
 			break;
 			case F_LLAMA_R:
+			case F_DENTRO_R:
 			{
 				const u32 t = Var(C_JR, 0);
 				LeeW(RS(salto.op));
 				c->Pon(t);
 				if(RD(salto.op)) EscK(RD(salto.op), pcSalto + 8);
 				Hueco(b, x.dir);
+				if(x.fin == F_DENTRO_R && !n[x.salta].fuera)
+				{
+					c->Lee(t);
+					c->I(x.previsto);
+					c->O(W_EQ);
+					c->CasiSiempre();
+					Si();
+					Copia copia(*this);
+					Arista(k, x.salta);
+					copia.Vuelve();
+					Fin();
+				}
+				const Directa* directa = nullptr;
+				if(directas && x.previsto && x.fin == F_LLAMA_R)
+					if(auto it = directas->find(x.previsto); it != directas->end()) directa = &it->second;
 				Llamada<std::function<void()>>(k, pcSalto + 8, [&]() { c->Lee(t); }, [&]() {
 					//mapa[(t >> 12) & 0x1FFF][(t & 0xFFC) >> 2]; con una dirección rara, la de «no está»
 					c->Lee(t);
@@ -1504,7 +1784,7 @@ namespace PuchiEe
 					c->O(W_SINO);
 					c->I(static_cast<u32>(DirFalta()));
 					c->O(W_FIN);
-				});
+				}, directa, x.previsto);
 			}
 			break;
 			case F_REGISTRO:
@@ -1842,9 +2122,17 @@ namespace PuchiEe
 		if(ts.empty()) return hechas;
 		std::vector<Traduccion*> f;
 		std::vector<u32> casillas;
+		std::unordered_map<u32, Directa> directas;
+		std::vector<u32*> marcas;
+		for(size_t i = 0; i < ts.size(); i++)
+		{
+			marcas.push_back(MarcaNueva());
+			directas.emplace(entradas[cual[i]]->virt, Directa{static_cast<u32>(i), marcas.back()});
+		}
 		for(size_t i = 0; i < ts.size(); i++)
 		{
 			ts[i]->banderas = g_banderasVu;	//después: al descubrir el código se puede ver que el juego las lee
+			ts[i]->directas = g_opciones.directas ? &directas : nullptr;
 			ts[i]->Ordena();
 			ts[i]->Resume();
 			ts[i]->Traduce();
@@ -1869,6 +2157,8 @@ namespace PuchiEe
 			r->virt = entradas[cual[i]]->virt;
 			r->casilla = casillas[i];
 			r->id = ++g_ultimaRegion;
+			r->puesta = marcas[i];
+			*r->puesta = 1;
 			r->bytes = static_cast<u32>(t.cuerpo.b.size());
 			r->banderas = t.banderas;
 			for(s32 k : t.rpo)

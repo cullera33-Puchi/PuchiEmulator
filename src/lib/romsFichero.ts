@@ -55,10 +55,15 @@ async function carpetaRoms(): Promise<FileSystemDirectoryHandle | null> {
 }
 
 export async function leerRomFichero(id: string): Promise<ArrayBuffer | undefined> {
+  return (await ficheroDeRom(id))?.arrayBuffer()
+}
+
+/** El fichero de una ROM, sin leerlo */
+export async function ficheroDeRom(id: string): Promise<File | undefined> {
   const c = await carpetaRoms()
   if (!c) return undefined
   try {
-    return await (await (await c.getFileHandle(id)).getFile()).arrayBuffer()
+    return await (await c.getFileHandle(id)).getFile()
   } catch (e) {
     if ((e as DOMException)?.name === 'NotFoundError') return undefined
     throw e

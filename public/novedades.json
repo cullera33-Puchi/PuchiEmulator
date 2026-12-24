@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.136.0",
+    "fecha": "24/12/2026",
+    "cambios": [
+      "iCloud: puedes jugar a un juego que tienes en iCloud eligiendo su fichero, sin que ocupe sitio en la app. También en PlayStation 2 y GameCube.",
+      "iCloud: «Pasar a iCloud» en las opciones de cada juego, en tres pasos: guardar una copia, comprobarla y quitarlo de la app. Hasta que la copia no está comprobada, no se puede quitar. Prueba primero con un solo juego.",
+      "iCloud: en Ajustes, Almacenamiento, «Juegos en iCloud», todos los cartuchos se guardan juntos en un .zip por consolas, y para un viaje puedes traer varios juegos a la vez.",
+      "iCloud: al cerrar un juego que está en iCloud, la app te ofrece guardar allí también su partida. Si no quieres, déjalo pasar: la partida está siempre en el iPhone.",
+      "PlayStation 2: dos ahorros pequeños en el procesador. Son menores de lo que esperaba y no creo que los notes; sigo con lo que más pesa."
+    ]
+  },
+  {
     "version": "0.135.0",
     "fecha": "24/12/2026",
     "cambios": [

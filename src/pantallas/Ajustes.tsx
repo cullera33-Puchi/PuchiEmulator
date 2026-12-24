@@ -11,7 +11,7 @@ import { SelectorTema } from '../componentes/SelectorTema'
 import { AjustesMando } from '../componentes/AjustesMando'
 import { MandoBluetooth } from '../componentes/MandoBluetooth'
 import { AjustesPantalla } from '../componentes/AjustesPantalla'
-import { HojaNube, useQuitarDescarga } from '../componentes/JuegosEnNube'
+import { HojaNube, HojaPasar } from '../componentes/JuegosEnNube'
 import { JugarEnLaTele } from '../componentes/JugarEnLaTele'
 import { SISTEMAS, type Sistema } from '../lib/sistemas'
 import { temaPara } from '../lib/temas'
@@ -21,7 +21,7 @@ import { NOMBRE_REGION_MCD, problemaBiosNeoGeo, problemaBiosPsx, validarBiosDc, 
 import { quitarDeLaBiblioteca } from '../lib/biblioteca'
 import { calcularSobrante, guardadoSinJuego, ocupacionPorJuego, type JuegoQuitado, type OcupacionJuego } from '../lib/ocupacion'
 import { aplicarLetra } from '../lib/letra'
-import { borrarEstadosDe, borrarProgreso, espacioUsado, liberarEspacio, listarSesiones, moverRomsAFicheros, OtraVentana, pesoDelResto, guardarBiosDc, guardarBiosMcd, guardarBiosNeoGeo, guardarBiosPsx, guardarBiosSaturn, listarJuegos, ocupacionGuardada, restaurarEstados, listarPartidas, pedirPersistencia, sustituirPartidas } from '../lib/almacen'
+import { type Juego, borrarEstadosDe, borrarProgreso, espacioUsado, liberarEspacio, listarSesiones, moverRomsAFicheros, OtraVentana, pesoDelResto, guardarBiosDc, guardarBiosMcd, guardarBiosNeoGeo, guardarBiosPsx, guardarBiosSaturn, listarJuegos, ocupacionGuardada, restaurarEstados, listarPartidas, pedirPersistencia, sustituirPartidas } from '../lib/almacen'
 import { ErrorArchivo, exportarCopia, guardarCopia, importarCopia, type CopiaPreparada } from '../lib/copias'
 import { cuando, plural, tamano } from '../lib/formato'
 import { borrarRegistro, copiarTexto, enviarTexto, leerRegistro, registrar, suscribirRegistro, textoRegistro } from '../lib/registro'
@@ -277,10 +277,8 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
     if (apartado === 'almacenamiento') void calcularOcupacion()
   }, [apartado, calcularOcupacion])
 
-  const quitarDescarga = useQuitarDescarga(async () => {
-    setOcupacionElegida(null)
-    await calcularOcupacion()
-  })
+  // Pasar un juego a iCloud (v0.136.0)
+  const [pasarNube, setPasarNube] = useState<Juego | null>(null)
 
   const borrarEstadosDeJuego = async (o: OcupacionJuego) => {
     const ok = await confirmar({
@@ -1271,11 +1269,11 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
             {!ocupacionElegida.juego.enNube && (
               <>
                 <div className="lista mt-6">
-                  <button className="fila text-acento dark:text-acento-oscuro" onClick={() => void quitarDescarga(ocupacionElegida.juego)}>
-                    Quitar la descarga
+                  <button className="fila text-acento dark:text-acento-oscuro" onClick={() => setPasarNube(ocupacionElegida.juego)}>
+                    Pasar a iCloud
                   </button>
                 </div>
-                <p className="pie-grupo">El juego sigue en la biblioteca y su fichero, en iCloud. La partida y los estados se quedan aquí.</p>
+                <p className="pie-grupo">El juego sigue en la biblioteca y su fichero se queda en Archivos. La partida y los estados se quedan aquí.</p>
               </>
             )}
             <div className="lista mt-6">
@@ -1297,6 +1295,14 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
       </Hoja>
 
       <HojaNube abierta={verNube} alCerrar={() => setVerNube(false)} alCambiar={calcularOcupacion} />
+      <HojaPasar
+        juego={pasarNube}
+        alCerrar={() => setPasarNube(null)}
+        alCambiar={async (j) => {
+          if (j.enNube) setOcupacionElegida(null)
+          await calcularOcupacion()
+        }}
+      />
 
       <Hoja abierta={verQuitados} alCerrar={() => setVerQuitados(false)} titulo="Juegos quitados">
         <div className="lista" data-testid="juegos-quitados">

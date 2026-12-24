@@ -72,6 +72,7 @@ namespace PuchiEe
 		u32 sitio = 0;		//en la lista de las vivas
 		u32 cuando = 0;		//al quitarla
 		bool banderas = false;	//calcula las banderas de la unidad vectorial
+		u32* puesta = nullptr;	//1 mientras su función valga: lo miran las que la llaman directamente (v0.136.0)
 	};
 
 	//Ajustes, para medir y comprobar
@@ -90,6 +91,9 @@ namespace PuchiEe
 		u32 enLineaHondo = 3;	//unas dentro de otras
 		bool bases = true;	//una comprobación para todos los accesos con la misma base
 		bool salidas = true;	//un acceso a memoria fuera de lo normal sale de la región, en lugar de llamar desde ella
+		bool directas = true;	//llamadas directas entre las funciones de un mismo módulo
+		u32 tanda = 128;	//regiones por módulo al adelantar las que ya se conocen
+		bool copias = true;	//los bucles que copian o rellenan memoria, 16 bytes de golpe
 		bool porciones = true;	//al acabarse los ciclos, la consola avanza sin salir de la región
 		u32 hondo = 40;	//llamadas una dentro de otra, como mucho
 		bool redondeo = true;

@@ -3,6 +3,7 @@
  * por trozos de 8 MB, sin tenerlo entero en memoria, y con el SHA-1 de los datos a la vez. Escribe
  * con el acceso síncrono de OPFS (createSyncAccessHandle), que solo existe en los hilos.
  */
+import { Crc32 } from './crc32'
 import { CARPETA_DISCOS, type FicheroEscrito } from './discos'
 import { CARPETA_ROMS } from './romsFichero'
 import { abrirJuegoVita } from './juegoVita'
@@ -32,6 +33,8 @@ interface Orden {
   sinSuma?: boolean
   /** Solo el SHA-1, sin escribir nada (v0.125.0): un juego que se queda en iCloud */
   soloSuma?: boolean
+  /** También el CRC-32 de cada fichero (v0.136.0): para hacer con ellos un .zip */
+  conCrc?: boolean
 }
 
 async function escribir(carpeta: FileSystemDirectoryHandle, nombre: string, trozos: AsyncIterable<Uint8Array>): Promise<void> {
@@ -156,13 +159,16 @@ self.onmessage = async (e: MessageEvent<Orden | { orden: 'vita'; carpeta: string
     const discoDe: number[] = []
     o.porDisco?.forEach((n, d) => discoDe.push(...Array<number>(n).fill(d)))
     let hecho = 0
+    const crcs: number[] = []
     for (const [k, { fichero, nombre }] of o.ficheros.entries()) {
       const propio = deDisco[discoDe[k]]
+      const crc = o.conCrc ? new Crc32() : null
       const trozos = (async function* () {
         for (let desde = 0; desde < fichero.size; desde += TROZO) {
           const t = new Uint8Array(await fichero.slice(desde, desde + TROZO).arrayBuffer())
           if (!o.sinSuma) resumen.actualizar(t)
           propio?.actualizar(t)
+          crc?.actualizar(t)
           hecho += t.length
           self.postMessage({ progreso: hecho })
           yield t
@@ -170,12 +176,13 @@ self.onmessage = async (e: MessageEvent<Orden | { orden: 'vita'; carpeta: string
       })()
       if (carpeta) await escribir(carpeta, nombre, trozos)
       else for await (const _ of trozos);
+      if (crc) crcs.push(crc.resumen())
     }
     if (carpeta) for (const t of o.textos) {
       const contenido = typeof t.contenido === 'string' ? new TextEncoder().encode(t.contenido) : t.contenido
       await escribir(carpeta, t.nombre, (async function* () { yield contenido })())
     }
-    self.postMessage({ hecho: { sha1: resumen.resumen(), tam: hecho, ...(deDisco.length ? { porDisco: deDisco.map((r) => r.resumen()) } : {}) } })
+    self.postMessage({ hecho: { sha1: resumen.resumen(), tam: hecho, ...(deDisco.length ? { porDisco: deDisco.map((r) => r.resumen()) } : {}), ...(o.conCrc ? { crcs } : {}) } })
   } catch (err) {
     const error = err as DOMException
     self.postMessage({ error: error?.name === 'QuotaExceededError' ? 'No cabe en el iPhone: libera espacio y vuelve a intentarlo.' : (error?.message ?? String(err)) })

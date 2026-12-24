@@ -2,7 +2,7 @@
  * Recorrido de la app en un iPhone simulado con las ROMs de prueba propias (tests/fixtures):
  * añadir juegos, jugar, botones, estados, salir y seguir, y la distribución en horizontal.
  */
-import { expect, test, type Locator, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -1239,7 +1239,46 @@ test('quitar un juego y borrar su partida se pueden deshacer', async ({ page }) 
   await expect.poll(() => colorCentral(page)).toEqual([0, 0, 255])
 })
 
-test('un juego se deja en iCloud y vuelve al elegir su fichero, con su partida (v0.125.0)', async ({ page }) => {
+/** Cuántas carpetas de juegos de disco hay en la app, sin contar las de lo aprendido de los de iCloud */
+const discosEnLaApp = (page: Page) =>
+  page.evaluate(async () => {
+    let n = 0
+    const c = await (await navigator.storage.getDirectory()).getDirectoryHandle('discos', { create: true })
+    for await (const [k] of (c as unknown as { entries(): AsyncIterable<[string, unknown]> }).entries()) if (!k.startsWith('nube-')) n++
+    return n
+  })
+
+/** Pasa a iCloud el juego que está abierto en «Pasar a iCloud», con sus tres pasos. Devuelve la copia guardada */
+async function pasarANube(page: Page, info: TestInfo): Promise<string> {
+  const hoja = page.getByTestId('pasar-nube')
+  await expect(hoja.getByRole('button', { name: /Quitar de la app/ })).toBeDisabled()
+  // Aquí no hay hoja de compartir: el fichero se descarga, como en el iPhone los juegos grandes
+  const [descarga] = await Promise.all([page.waitForEvent('download'), hoja.getByRole('button', { name: /Guardar una copia en Archivos/ }).click()])
+  const copia = info.outputPath(descarga.suggestedFilename())
+  await descarga.saveAs(copia)
+  // Lo de otro juego no vale
+  await page.getByTestId('selector-comprobar').last().setInputFiles(rom('prueba.gb'))
+  await expect(page.getByText(/no está en tu biblioteca/)).toBeVisible()
+  await expect(hoja.getByRole('button', { name: /Quitar de la app/ })).toBeDisabled()
+  await page.getByTestId('selector-comprobar').last().setInputFiles(copia)
+  await expect(page.getByText(/La copia de «.*» es igual/)).toBeVisible({ timeout: 15_000 })
+  await hoja.getByRole('button', { name: /Quitar de la app/ }).click()
+  // La confirmación no recoge toques nada más salir
+  await page.waitForTimeout(500)
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Quitar de la app', exact: true }).click()
+  await expect(page.getByText(/Juego en iCloud: .* libres/)).toBeVisible()
+  await expect(hoja).toBeHidden()
+  return copia
+}
+
+/** Cierra la hoja de arriba tocando fuera, como con el dedo */
+async function cerrarHoja(page: Page) {
+  await page.waitForTimeout(500)
+  await page.mouse.click(180, 20)
+  await expect(page.locator('.hoja-capa')).toHaveCount(0)
+}
+
+test('un juego se pasa a iCloud con su copia comprobada y se juega sin copiarlo o desde la app (v0.136.0)', async ({ page }, info) => {
   await page.goto('/')
   await anadir(page, 'prueba.gba')
   await page.getByRole('button', { name: /prueba, Game Boy Advance/ }).first().click()
@@ -1248,11 +1287,8 @@ test('un juego se deja en iCloud y vuelve al elegir su fichero, con su partida (
   await page.getByRole('button', { name: 'Menú' }).click()
   await page.getByRole('button', { name: 'Salir a la biblioteca' }).click()
   await page.getByRole('button', { name: /Opciones de/ }).click()
-  await page.getByRole('button', { name: /^Quitar la descarga/ }).click()
-  // La confirmación no recoge toques nada más salir
-  await page.waitForTimeout(500)
-  await page.getByRole('alertdialog').getByRole('button', { name: 'Quitar la descarga', exact: true }).click()
-  await expect(page.getByText(/Descarga quitada/)).toBeVisible()
+  await page.getByRole('button', { name: /^Pasar a iCloud/ }).click()
+  await pasarANube(page, info)
   // La nube de la carátula se llena (v0.128.0)
   await expect(page.getByTestId('en-iphone')).toHaveCount(0)
   // En la biblioteca y en el inicio, que está debajo
@@ -1260,10 +1296,28 @@ test('un juego se deja en iCloud y vuelve al elegir su fichero, con su partida (
   await page.getByRole('button', { name: 'Seguir donde lo dejé' }).click()
   // En lugar de abrirse, pide el fichero
   const hoja = page.getByTestId('descargar-juego')
-  await expect(hoja.getByText('Este juego no está en el iPhone')).toBeVisible()
+  await expect(hoja.getByText('Este juego está en iCloud')).toBeVisible()
   await expect(hoja.getByText(/«prueba\.gba»/)).toBeVisible()
   await page.getByTestId('selector-descarga').setInputFiles(rom('prueba.gb'))
   await expect(hoja.getByRole('alert')).toContainText('no es el de «prueba»')
+  await page.getByTestId('selector-descarga').setInputFiles(rom('prueba.gba'))
+  await expect(hoja.getByText('Es tu juego: se lee desde Archivos')).toBeVisible()
+  await hoja.getByRole('button', { name: 'Seguir donde lo dejé' }).click()
+  await expect.poll(() => colorCentral(page)).toEqual([0, 0, 255])
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: 'Salir a la biblioteca' }).click()
+  // Al cerrarlo, se ofrece guardar su partida en iCloud; y sigue sin estar en la app
+  const [partida] = await Promise.all([page.waitForEvent('download'), page.getByRole('status').getByRole('button', { name: 'Guardar' }).click()])
+  expect(partida.suggestedFilename()).toBe('prueba.puchicopia')
+  await expect(page.getByTestId('en-nube').first()).toBeVisible()
+  // Sin cerrar la app no hay que volver a elegirlo
+  await page.getByRole('button', { name: 'prueba, Game Boy Advance, en iCloud', exact: true }).click()
+  await expect.poll(() => colorCentral(page)).toEqual([0, 0, 255])
+  // Al volver a abrirla, sí; y esta vez se queda en la app
+  await page.goto('/')
+  await entrar(page, 'Game Boy Advance')
+  await page.getByRole('button', { name: 'prueba, Game Boy Advance, en iCloud', exact: true }).click()
+  await hoja.getByRole('switch', { name: 'Tenerlo en la app' }).click()
   await page.getByTestId('selector-descarga').setInputFiles(rom('prueba.gba'))
   await expect(hoja.getByText('Ya está en el iPhone')).toBeVisible()
   await hoja.getByRole('button', { name: 'Seguir donde lo dejé' }).click()
@@ -1280,49 +1334,95 @@ test('un juego se deja en iCloud y vuelve al elegir su fichero, con su partida (
   await expect(page.getByRole('button', { name: /^Game Boy y Game Boy Color, 1/ })).toHaveCount(0)
 })
 
-test('Almacenamiento: añadir un disco sin descargarlo, traerlo y quitar varias descargas a la vez (v0.125.0)', async ({ page, browserName }) => {
+test('un disco de varios ficheros se guarda en un .zip y se juega desde él, con sus estados (v0.136.0)', async ({ page, browserName }, info) => {
+  test.skip(browserName === 'webkit', 'El WebKit de Linux no tiene OPFS')
+  await page.goto('/')
+  await selector(page).setInputFiles([rom('prueba-psx.bin'), rom('prueba-psx.cue')])
+  await expect(page.getByText(/Juego añadido a PlayStation/)).toBeVisible({ timeout: 15_000 })
+  await entrar(page, 'PlayStation')
+  await page.getByRole('button', { name: /Opciones de/ }).click()
+  await page.getByRole('button', { name: /^Pasar a iCloud/ }).click()
+  const copia = await pasarANube(page, info)
+  expect(copia).toMatch(/prueba-psx\.zip$/)
+  expect(await discosEnLaApp(page)).toBe(0)
+  await cerrarHoja(page)
+  await page.getByRole('button', { name: 'prueba-psx, PlayStation, en iCloud' }).click()
+  await page.getByTestId('selector-descarga').setInputFiles(copia)
+  await page.getByTestId('descargar-juego').getByRole('button', { name: 'Jugar' }).click({ timeout: 15_000 })
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
+  await expect(page.getByTestId('pantalla')).toBeVisible()
+  await page.getByRole('button', { name: 'Guardar rápido' }).click()
+  await expect(page.getByText('Guardado rápido', { exact: true })).toBeVisible({ timeout: 10_000 })
+  await page.getByRole('button', { name: 'Cargar rápido' }).click()
+  await expect(page.getByText('Guardado rápido cargado')).toBeVisible({ timeout: 10_000 })
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: 'Salir a la biblioteca' }).click()
+  await expect(page.getByTestId('biblioteca')).toBeVisible()
+  expect(await discosEnLaApp(page)).toBe(0)
+  // Con el mismo .zip y «+», vuelve a la app
+  await selector(page).setInputFiles(copia)
+  await expect(page.getByText(/«prueba-psx» vuelve a estar en el iPhone/)).toBeVisible({ timeout: 15_000 })
+  expect(await discosEnLaApp(page)).toBe(1)
+})
+
+test('PlayStation 2 y GameCube se juegan desde un fichero de Archivos, sin copiarlo (v0.136.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', 'El WebKit de Linux no tiene OPFS')
+  test.setTimeout(150_000)
+  await page.goto('/')
+  for (const [fichero, consola] of [['prueba-ps2.iso', 'PlayStation 2'], ['prueba-gc.iso', 'GameCube']] as const) {
+    await page.getByRole('button', { name: 'Ajustes' }).click()
+    await page.getByRole('button', { name: /^Almacenamiento/ }).click()
+    await page.getByRole('button', { name: /^Juegos en iCloud/ }).click()
+    const nube = page.getByRole('dialog', { name: 'Juegos en iCloud' })
+    const [elegir] = await Promise.all([page.waitForEvent('filechooser'), nube.getByRole('button', { name: 'Añadir juegos sin descargarlos' }).click()])
+    await elegir.setFiles(rom(fichero))
+    await expect(page.getByText(new RegExp(`Juego añadido a ${consola}, sin descargar`))).toBeVisible({ timeout: 15_000 })
+    await page.goto('/')
+    await entrar(page, consola)
+    await page.getByRole('button', { name: new RegExp(`, ${consola}, en iCloud$`) }).click()
+    await page.getByTestId('selector-descarga').setInputFiles(rom(fichero))
+    await page.getByTestId('descargar-juego').getByRole('button', { name: 'Jugar' }).click({ timeout: 15_000 })
+    await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+    await expect(page.getByTestId('pantalla')).toBeVisible()
+    await page.getByRole('button', { name: 'Guardar rápido' }).click()
+    await expect(page.getByText('Guardado rápido', { exact: true })).toBeVisible({ timeout: 20_000 })
+    await page.getByRole('button', { name: 'Menú' }).click()
+    await page.getByRole('button', { name: 'Salir a la biblioteca' }).click()
+    await expect(page.getByTestId('biblioteca')).toBeVisible()
+    expect(await discosEnLaApp(page)).toBe(0)
+    await page.getByRole('button', { name: 'Consolas' }).click()
+  }
+})
+
+test('Almacenamiento: los cartuchos en un .zip por consolas, comprobados y quitados de una vez, y traídos para un viaje (v0.136.0)', async ({ page, browserName }, info) => {
   test.skip(browserName === 'webkit', 'El WebKit de Linux no tiene OPFS')
   await page.goto('/')
   await anadir(page, 'prueba.gba')
+  await page.goto('/')
+  await anadir(page, 'prueba.nes')
   await page.getByRole('button', { name: 'Consolas' }).click()
   await page.getByRole('button', { name: 'Ajustes' }).click()
   await page.getByRole('button', { name: /^Almacenamiento/ }).click()
   await page.getByRole('button', { name: /^Juegos en iCloud/ }).click()
   const hoja = page.getByRole('dialog', { name: 'Juegos en iCloud' })
-  // El botón abre el selector para añadir sin descargar
-  const [elegir] = await Promise.all([page.waitForEvent('filechooser'), hoja.getByRole('button', { name: 'Añadir juegos sin descargarlos' }).click()])
-  await elegir.setFiles([rom('prueba-psx.bin'), rom('prueba-psx.cue')])
-  await expect(page.getByText(/Juego añadido a PlayStation, sin descargar/)).toBeVisible({ timeout: 15_000 })
-  const discos = () => page.evaluate(async () => { const n: string[] = []; const c = await (await navigator.storage.getDirectory()).getDirectoryHandle('discos', { create: true }); for await (const [k] of (c as unknown as { entries(): AsyncIterable<[string, unknown]> }).entries()) n.push(k); return n.length })
-  expect(await discos()).toBe(0)
-  await expect(hoja.getByText('Ahora hay 1 juego en iCloud.')).toBeVisible()
-  await page.goto('/')
-  await entrar(page, 'PlayStation')
-  await expect(page.getByTestId('en-nube')).toHaveCount(1)
-  await page.getByRole('button', { name: 'prueba-psx, PlayStation, en iCloud' }).click()
-  // Sin su .bin no se puede, y lo dice
-  await page.getByTestId('selector-descarga').setInputFiles(rom('prueba-psx.cue'))
-  await expect(page.getByTestId('descargar-juego').getByRole('alert')).toContainText('Faltan ficheros del disco')
-  await page.getByTestId('selector-descarga').setInputFiles([rom('prueba-psx.bin'), rom('prueba-psx.cue')])
-  await page.getByTestId('descargar-juego').getByRole('button', { name: 'Jugar' }).click({ timeout: 15_000 })
-  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
-  await expect(page.getByTestId('pantalla')).toBeVisible()
-  await page.getByRole('button', { name: 'Menú' }).click()
-  await page.getByRole('button', { name: 'Salir a la biblioteca' }).click()
-  expect(await discos()).toBe(1)
-  await page.getByRole('button', { name: 'Consolas' }).click()
-  await page.getByRole('button', { name: 'Ajustes' }).click()
-  await page.getByRole('button', { name: /^Almacenamiento/ }).click()
-  await page.getByRole('button', { name: /^Juegos en iCloud/ }).click()
-  await hoja.getByRole('checkbox', { name: /^prueba-psx,/ }).click()
-  await hoja.getByRole('checkbox', { name: /^prueba,/ }).click()
-  await hoja.getByRole('button', { name: /^Quitar la descarga/ }).click()
-  // La confirmación no recoge toques nada más salir
+  await expect(hoja.getByRole('button', { name: /comprobados?/ })).toHaveCount(0)
+  const [descarga] = await Promise.all([page.waitForEvent('download'), hoja.getByRole('button', { name: 'Guardar los 2 cartuchos en un .zip' }).click()])
+  const zip = info.outputPath(descarga.suggestedFilename())
+  await descarga.saveAs(zip)
+  await expect(hoja.getByRole('button', { name: /prueba, .*Guardado, falta comprobar/ })).toHaveCount(2)
+  const [elegir] = await Promise.all([page.waitForEvent('filechooser'), hoja.getByRole('button', { name: 'Comprobar copias guardadas' }).click()])
+  await elegir.setFiles(zip)
+  await expect(page.getByText('2 copias comprobadas')).toBeVisible({ timeout: 15_000 })
+  await hoja.getByRole('button', { name: /Quitar de la app los 2 comprobados/ }).click()
   await page.waitForTimeout(500)
-  await page.getByRole('alertdialog').getByRole('button', { name: 'Quitar la descarga', exact: true }).click()
-  await expect(page.getByText(/2 descargas quitadas/)).toBeVisible()
-  expect(await discos()).toBe(0)
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Quitar de la app', exact: true }).click()
+  await expect(page.getByText(/2 juegos en iCloud: .* libres/)).toBeVisible()
   await expect(hoja.getByText('Ahora hay 2 juegos en iCloud.')).toBeVisible()
+  // Para un viaje: los dos otra vez en la app, con el mismo .zip
+  const [traer] = await Promise.all([page.waitForEvent('filechooser'), hoja.getByRole('button', { name: 'Tener juegos de iCloud en la app' }).click()])
+  await traer.setFiles(zip)
+  await expect(page.getByText(/vuelve a estar en el iPhone.*vuelve a estar en el iPhone/)).toBeVisible({ timeout: 15_000 })
+  await expect(hoja.getByTestId('juegos-descargados').getByRole('button')).toHaveCount(2)
 })
 
 test('la hoja de bienvenida sale la primera vez y no vuelve', async ({ page }) => {

@@ -42,6 +42,8 @@ export interface ConfigMotor {
   rom?: ArrayBuffer
   /** El disco en los ficheros de la app, para la PlayStation (v0.37.0): el motor lo abre él mismo */
   disco?: Disco
+  /** Los ficheros del disco cuando se juega desde Archivos, sin copiarlos a la app (v0.136.0) */
+  prestados?: File[]
   /**
    * Texturas en HD (v0.90.0): el .zip del pack, en la carpeta del disco, y hasta cuánto se agrandan. En PlayStation 2 y
    * GameCube (v0.133.0), también los que van encima y el código del juego
@@ -316,7 +318,7 @@ export class Motor {
       const hay = ficheros.filter((f) => f !== null)
       if (hay.length) nucleo.ponerTexturas({ ficheros: hay, consola: nucleo instanceof NucleoPlay ? 'ps2' : 'gc', serie, escala })
     }
-    const ficheros = c.disco ? await ficherosDelDisco(c.disco) : []
+    const ficheros = c.disco ? (c.prestados ?? (await ficherosDelDisco(c.disco))) : []
     // El disco, leído por adelantado en su propio hilo (v0.133.0). La PS Vita lee el suyo a su manera
     abierto.lector = c.disco && nucleo.ponerLector ? await abrirLector(ficheros, [CARPETA_DISCOS, c.disco.carpeta], candadoPuesto()) : null
     if (abierto.lector) nucleo.ponerLector!(abierto.lector)

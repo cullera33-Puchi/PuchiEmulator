@@ -6,7 +6,7 @@ import { useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { leerAjustes } from '../lib/ajustes'
 import { esSinEspacio, listarJuegos, modificarJuego, pedirPersistencia } from '../lib/almacen'
-import { anadirDisco, anadirFichero, anadirJuegoVita, type ComoAnadir, type ResultadoAnadir } from '../lib/biblioteca'
+import { abrirZips, anadirDisco, anadirFichero, anadirJuegoVita, type ComoAnadir, type ResultadoAnadir } from '../lib/biblioteca'
 import { agruparDiscos, anadirSbi, destinoSbi, discoEnZip, seLeeEntero, type GrupoDisco } from '../lib/discos'
 import { ErrorJuegoVita, esJuegoVita } from '../lib/juegoVita'
 import { buscarCaratulasPendientes } from '../lib/caratulasAuto'
@@ -162,8 +162,12 @@ export function useAnadirJuegos(alTerminar: () => void | Promise<void>, desde?: 
         deTexturas.push(`${motivo.charAt(0).toLowerCase()}${motivo.slice(1)}`)
       }
     }
-    // Juegos de PS Vita (v0.94.0): el .zip o .vpk con el programa y los datos del juego, que se copia sin comprimir
-    for (const f of elegidos.filter((x) => /\.(zip|vpk)$/i.test(x.name))) {
+    // Los .zip que guarda la app y los que llevan un disco sin comprimir (v0.136.0): por lo que llevan dentro
+    const lotes = await abrirZips(elegidos).catch(() => [elegidos])
+    elegidos = lotes.flat()
+    // Juegos de PS Vita (v0.94.0): el .zip o .vpk con el programa y los datos del juego, que se copia sin comprimir; o el
+    // .vita que guarda la app
+    for (const f of elegidos.filter((x) => /\.(zip|vpk|vita)$/i.test(x.name))) {
       if (!(await esJuegoVita(f).catch(() => false))) continue
       elegidos = elegidos.filter((x) => x !== f)
       await pedirPersistencia().catch(() => false)
@@ -187,21 +191,23 @@ export function useAnadirJuegos(alTerminar: () => void | Promise<void>, desde?: 
       }
     }
     let discos: GrupoDisco[] = []
-    let resto: File[] = []
-    let sbis: File[] = []
+    const resto: File[] = []
+    const sbis: File[] = []
     try {
       // Discos de PlayStation (v0.37.0), Saturn (v0.54.0) y Mega CD (v0.75.0): el CUE con sus BIN, el CHD o
       // un BIN suelto; y de GameCube, por su cabecera. Se copian al iPhone por trozos, sin leerlos enteros
       // a la memoria. Un CHD va a la consola desde la que se añade (Saturn o Mega CD) o a PlayStation:
       // comprimido, no se sabe de cuál es
-      const grupos = await agruparDiscos(elegidos, desde)
-      discos = grupos.discos
-      resto = grupos.resto
-      sbis = grupos.sbis
-      for (const n of grupos.incompletos) fallidos.push(/\.gdi$/i.test(n) ? `${n} (faltan pistas: elige el .gdi y todos sus ficheros juntos)` : `${n} (falta su .bin: elígelos juntos)`)
-      for (const n of grupos.sinHoja) fallidos.push(`${n} (falta su .cue: elígelos juntos)`)
-      // Discos que se reconocen pero no se abren (de Wii, con las extensiones de los de GameCube)
-      for (const r of grupos.rechazados) motivos.push(`«${r.nombre}» no se ha añadido: ${r.motivo}`)
+      for (const lote of lotes) {
+        const grupos = await agruparDiscos(lote.filter((f) => elegidos.includes(f)), desde)
+        discos.push(...grupos.discos)
+        resto.push(...grupos.resto)
+        sbis.push(...grupos.sbis)
+        for (const n of grupos.incompletos) fallidos.push(/\.gdi$/i.test(n) ? `${n} (faltan pistas: elige el .gdi y todos sus ficheros juntos)` : `${n} (falta su .bin: elígelos juntos)`)
+        for (const n of grupos.sinHoja) fallidos.push(`${n} (falta su .cue: elígelos juntos)`)
+        // Discos que se reconocen pero no se abren (de Wii, con las extensiones de los de GameCube)
+        for (const r of grupos.rechazados) motivos.push(`«${r.nombre}» no se ha añadido: ${r.motivo}`)
+      }
     } catch (e) {
       // Un fichero que no se deja leer (v0.43.2): antes el velo de «Añadiendo…» se quedaba para siempre
       registrar('error', 'No se pudieron leer los ficheros elegidos', (e as Error)?.message)
@@ -264,7 +270,7 @@ export function useAnadirJuegos(alTerminar: () => void | Promise<void>, desde?: 
     // también los que venían con un disco que ya estaba en la biblioteca (v0.51.8): esos se descartaban
     // sin avisar, y elegir los discos de un juego con sus .sbi es lo natural. Los de un disco recién
     // añadido ya van con él
-    const todosSbi = Array.from(ficheros).filter((f) => /\.sbi$/i.test(f.name))
+    const todosSbi = [...new Set([...Array.from(ficheros).filter((f) => /\.sbi$/i.test(f.name)), ...sbis])]
     if (todosSbi.length) {
       const juegos = (await listarJuegos()).filter((j) => j.sistema === 'psx')
       const porJuego = new Map<string, number>()

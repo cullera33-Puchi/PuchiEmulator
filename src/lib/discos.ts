@@ -32,6 +32,18 @@ export interface Disco {
   base?: string
 }
 
+/**
+ * Cómo estaba un disco en la app (v0.136.0): los nombres de sus ficheros, qué disco estaba puesto, sus hojas y sus .sbi.
+ * Con los mismos datos vuelve a quedar exactamente igual, aunque ahora se elija solo el .bin o los discos tuvieran otros
+ * nombres. Se guarda en la ficha mientras el juego está en iCloud
+ */
+export interface FormaDisco {
+  disco: Omit<Disco, 'carpeta'>
+  /** Los ficheros de datos, por discos y por pistas */
+  datos: { nombre: string; tam: number }[]
+  textos: { nombre: string; datos: ArrayBuffer }[]
+}
+
 /** Lo que el usuario ha elegido para un juego (uno o varios discos), listo para copiar */
 export interface GrupoDisco {
   /** Nombre para la biblioteca */
@@ -77,6 +89,8 @@ export interface GrupoDisco {
   new3ds?: boolean
   /** Un CHD de DVD añadido desde fuera de sus bibliotecas (v0.94.1): puede ser de PlayStation 2 o de PSP */
   ps2OPsp?: true
+  /** Un juego que vuelve de iCloud (v0.136.0, `conForma`): el disco como estaba */
+  disco?: Omit<Disco, 'carpeta'>
 }
 
 export const CARPETA_DISCOS = 'discos'
@@ -904,18 +918,19 @@ async function copiarEnCarpeta(
   porDisco?: number[],
   sinSuma?: boolean,
   soloSuma?: boolean,
-): Promise<{ sha1: string; tam: number; porDisco?: string[] }> {
+  conCrc?: boolean,
+): Promise<{ sha1: string; tam: number; porDisco?: string[]; crcs?: number[] }> {
   const total = datos.reduce((s, f) => s + f.size, 0)
   const hilo = new Worker(new URL('./discos.worker.ts', import.meta.url), { type: 'module' })
   try {
-    return await new Promise<{ sha1: string; tam: number; porDisco?: string[] }>((resolver, rechazar) => {
+    return await new Promise<{ sha1: string; tam: number; porDisco?: string[]; crcs?: number[] }>((resolver, rechazar) => {
       hilo.onmessage = (e: MessageEvent<Respuesta>) => {
         if ('progreso' in e.data) alProgreso?.(total ? e.data.progreso / total : 1)
         else if ('hecho' in e.data) resolver(e.data.hecho)
         else rechazar(new Error(e.data.error))
       }
       hilo.onerror = (e) => rechazar(new Error(e.message || 'El hilo de los discos no ha arrancado'))
-      hilo.postMessage({ orden: 'copiar', carpeta, ficheros: datos.map((f, i) => ({ fichero: f, nombre: nombres[i] })), textos, porDisco, sinSuma, soloSuma })
+      hilo.postMessage({ orden: 'copiar', carpeta, ficheros: datos.map((f, i) => ({ fichero: f, nombre: nombres[i] })), textos, porDisco, sinSuma, soloSuma, conCrc })
     })
   } finally {
     hilo.terminate()
@@ -954,13 +969,10 @@ export async function copiarJuegoVita(ficheros: File[], alProgreso?: (fraccion: 
  */
 export async function copiarDisco(g: GrupoDisco, alProgreso?: (fraccion: number) => void): Promise<{ disco: Disco; sha1: string; tam: number; porDisco?: string[] }> {
   const carpeta = carpetaNueva()
-  const { nombres, principal } = ficherosDeGrupo(g)
   try {
     // Con varios discos, también el SHA-1 de cada uno (v0.51.9): el de un juego juntado es el de su primer disco
     const r = await copiarEnCarpeta(carpeta, g.datos, g.nombres, g.textos, alProgreso, g.porDisco.length > 1 ? g.porDisco : undefined)
-    const disco: Disco = { carpeta, principal, ficheros: nombres, ...(g.discos > 1 ? { discos: g.discos, actual: 0, lista: g.lista } : {}) }
-    if (g.base) Object.assign(disco, { numeros: g.numeros, base: g.base })
-    return { disco, ...r }
+    return { disco: discoDelGrupo(g, carpeta), ...r }
   } catch (e) {
     await borrarCarpetaDisco(carpeta).catch(() => undefined)
     throw e
@@ -970,6 +982,106 @@ export async function copiarDisco(g: GrupoDisco, alProgreso?: (fraccion: number)
 /** El SHA-1 de un disco sin copiarlo (v0.125.0): para tener el juego en la biblioteca y su fichero en iCloud */
 export async function sumaDeDisco(g: GrupoDisco, alProgreso?: (fraccion: number) => void): Promise<{ sha1: string; tam: number; porDisco?: string[] }> {
   return copiarEnCarpeta('', g.datos, g.nombres, [], alProgreso, g.porDisco.length > 1 ? g.porDisco : undefined, false, true)
+}
+
+/** El SHA-1 de unos ficheros seguidos, sin copiarlos (v0.136.0) */
+export async function sumaDeFicheros(ficheros: File[], alProgreso?: (fraccion: number) => void): Promise<string> {
+  return (await copiarEnCarpeta('', ficheros, ficheros.map((f) => f.name), [], alProgreso, undefined, false, true)).sha1
+}
+
+/** El CRC-32 de unos ficheros, para ponerlos en un .zip sin copiarlos (v0.136.0) */
+export async function crcDeFicheros(ficheros: File[], alProgreso?: (fraccion: number) => void): Promise<number[]> {
+  return (await copiarEnCarpeta('', ficheros, ficheros.map((f) => f.name), [], alProgreso, undefined, true, true, true)).crcs!
+}
+
+/** El disco de un grupo, guardado en esa carpeta */
+function discoDelGrupo(g: GrupoDisco, carpeta: string): Disco {
+  if (g.disco) return { ...g.disco, carpeta }
+  const { nombres, principal } = ficherosDeGrupo(g)
+  const disco: Disco = { carpeta, principal, ficheros: nombres, ...(g.discos > 1 ? { discos: g.discos, actual: 0, lista: g.lista } : {}) }
+  if (g.base) Object.assign(disco, { numeros: g.numeros, base: g.base })
+  return disco
+}
+
+/** El disco de un grupo como lo dejaría `copiarDisco`, con sus ficheros, sin copiarlos (v0.136.0): para jugar desde iCloud */
+export function discoSinCopiar(g: GrupoDisco, carpeta: string): { disco: Disco; ficheros: File[] } {
+  const ficheros = [...g.datos.map((f, i) => new File([f], g.nombres[i])), ...g.textos.map((t) => new File([t.contenido as BlobPart], t.nombre))]
+  return { disco: discoDelGrupo(g, carpeta), ficheros }
+}
+
+/* ---- Cómo estaba un disco, para los juegos en iCloud (v0.136.0) ---- */
+
+const ES_TEXTO = /\.(cue|gdi|m3u|sbi)$/i
+const deTexto = (c: string | Uint8Array): string => (typeof c === 'string' ? c : new TextDecoder().decode(c))
+const sbiDe = (fichero: string) => fichero.replace(/\.[^.]+$/, '.sbi')
+
+/** Cuántas pistas dicen las hojas de un disco: un .bin suelto lleva una inventada, sin las de música */
+function pistasDe(textos: FicheroEscrito[]): number {
+  let n = 0
+  for (const t of textos) {
+    if (/\.cue$/i.test(t.nombre)) n += deTexto(t.contenido).match(/^\s*TRACK\s+\d+/gim)?.length ?? 0
+    else if (/\.gdi$/i.test(t.nombre)) n += ficherosDelGdi(deTexto(t.contenido)).length
+  }
+  return n
+}
+const textosDe = (f: FormaDisco): FicheroEscrito[] => f.textos.map((t) => ({ nombre: t.nombre, contenido: new Uint8Array(t.datos) }))
+export const pistasDeForma = (f: FormaDisco): number => pistasDe(textosDe(f))
+export const pistasDeGrupo = (g: GrupoDisco): number => pistasDe(g.textos)
+
+/** Cómo está un disco que está en la app, y sus ficheros de datos en el orden en que se eligen */
+export async function formaDelDisco(d: Disco): Promise<{ forma: FormaDisco; datos: File[] }> {
+  const { carpeta: _c, ...disco } = d
+  const todos = new Map((await ficherosDelDisco(d)).map((f, i) => [d.ficheros[i], f]))
+  const textos: FormaDisco['textos'] = []
+  for (const [nombre, f] of todos) if (ES_TEXTO.test(nombre)) textos.push({ nombre, datos: await f.arrayBuffer() })
+  const hoja = (n: string) => new TextDecoder().decode(textos.find((t) => t.nombre === n)?.datos)
+  const orden = new Set<string>()
+  for (const p of listaDeDiscos(d)) for (const n of /\.cue$/i.test(p) ? ficherosDelCue(hoja(p)) : /\.gdi$/i.test(p) ? ficherosDelGdi(hoja(p)) : [p]) orden.add(n)
+  for (const n of todos.keys()) if (!ES_TEXTO.test(n)) orden.add(n)
+  const datos = [...orden].map((n) => ({ nombre: n, f: todos.get(n) }))
+  if (datos.some((x) => !x.f)) throw new Error('Falta un fichero del disco en la app.')
+  return { forma: { disco, datos: datos.map((x) => ({ nombre: x.nombre, tam: x.f!.size })), textos }, datos: datos.map((x) => x.f!) }
+}
+
+/** Cómo quedaría en la app un disco elegido */
+export function formaDelGrupo(g: GrupoDisco): FormaDisco {
+  const { carpeta: _c, ...disco } = discoDelGrupo(g, '')
+  return {
+    disco,
+    datos: g.datos.map((f, i) => ({ nombre: g.nombres[i], tam: f.size })),
+    textos: g.textos.map((t) => ({ nombre: t.nombre, datos: (typeof t.contenido === 'string' ? new TextEncoder().encode(t.contenido) : t.contenido.slice()).buffer as ArrayBuffer })),
+  }
+}
+
+/**
+ * Un disco elegido, con la forma que tenía en la app. Si son los mismos ficheros (por su tamaño; que sean los suyos se
+ * mira aparte, por el SHA-1), queda exactamente igual. Si no (faltan discos o la hoja de ahora dice más pistas), se
+ * queda como viene, con los .sbi que tenía cada disco
+ */
+export function conForma(g: GrupoDisco, forma: FormaDisco | undefined): GrupoDisco {
+  if (!forma) return g
+  const suyos = textosDe(forma)
+  const lista = listaDeDiscos({ ...forma.disco, carpeta: '' })
+  const numeros = forma.disco.numeros
+  /** El disco de antes que es este de ahora: por su número o, si no lo llevan, por su sitio */
+  const deAntes = (i: number): string | undefined => (numeros && g.numeros.length ? lista[numeros.indexOf(g.numeros[i])] : lista.length === g.lista.length ? lista[i] : undefined)
+  const iguales = g.datos.length === forma.datos.length && g.datos.every((f, i) => f.size === forma.datos[i].tam)
+  if (iguales && lista.length === g.lista.length && pistasDe(g.textos) <= pistasDe(suyos)) {
+    // Los .sbi que vienen ahora y no tenía
+    const nuevos = g.lista.flatMap((p, i) => {
+      const sbi = g.textos.find((t) => t.nombre === sbiDe(p))
+      const nombre = sbiDe(lista[i])
+      return sbi && !suyos.some((t) => t.nombre === nombre) ? [{ nombre, contenido: sbi.contenido }] : []
+    })
+    const disco = { ...forma.disco, ficheros: [...forma.disco.ficheros, ...nuevos.map((n) => n.nombre)] }
+    return { ...g, nombres: forma.datos.map((d) => d.nombre), textos: [...suyos, ...nuevos], principal: disco.principal, lista, disco }
+  }
+  const sbis = g.lista.flatMap((p, i) => {
+    const antes = deAntes(i)
+    const sbi = antes && suyos.find((t) => t.nombre === sbiDe(antes))
+    return sbi && !g.textos.some((t) => t.nombre === sbiDe(p)) ? [{ nombre: sbiDe(p), contenido: sbi.contenido }] : []
+  })
+  return sbis.length ? { ...g, textos: [...g.textos, ...sbis] } : g
 }
 
 /**

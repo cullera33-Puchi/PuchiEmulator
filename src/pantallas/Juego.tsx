@@ -21,7 +21,7 @@ import { NOMBRE_BIOS_DC, NOMBRE_BIOS_SATURN, nombreBiosPsx } from '../lib/bios'
 import { ficherosMcd, MCD_NO_CARGA } from '../lib/megacd'
 import { filtroPintado } from '../lib/filtro'
 import { conMejora, OPCION_MEJORA, siempreSuave, textoImagenReal, valorMejora } from '../lib/mejora'
-import { hayEstado, modificarJuego, leerBiosDc, leerBiosPsx, leerBiosSaturn, leerJuego, leerRomGuardada, leerTrucos, RANURAS_USUARIO, renombrarEstado, resumenEstados, type Ranura, type ResumenEstado } from '../lib/almacen'
+import { hayEstado, modificarJuego, leerBiosDc, leerBiosPsx, leerBiosSaturn, leerJuego, leerTrucos, RANURAS_USUARIO, renombrarEstado, resumenEstados, type Ranura, type ResumenEstado } from '../lib/almacen'
 import { cuando, plural, tamano } from '../lib/formato'
 import { capturaDibujo } from '../lib/capturaPsx'
 import { compartirFichero, compartirFicheros, enZip, partirZip, prepararEstadosPorPartes, sellarFecha } from '../lib/copias'
@@ -29,7 +29,8 @@ import { APP_VERSION } from '../lib/version'
 import { conLibCrypt } from '../lib/libcrypt'
 import { limiteTapaPx } from '../lib/tapa'
 import { mantenerEncendida, teleDe } from '../lib/tele'
-import { ficherosDelDisco, listaDeDiscos, nombreSbiPbp, tieneSbi } from '../lib/discos'
+import { listaDeDiscos, nombreSbiPbp, tieneSbi } from '../lib/discos'
+import { conPrestado, ficheroDelJuego, romDeJuego, siguePrestado } from '../lib/prestados'
 import { conDibujoAparteGc, ErrorDiscoGc, extraerCodigo } from '../lib/discoGc'
 import { duracion } from '../lib/estadisticas'
 import { enviarTexto, registrar, textoRegistro } from '../lib/registro'
@@ -370,7 +371,9 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
     ;(async () => {
       try {
         const t0 = performance.now()
-        const [juego, rom, bios, biosSaturn] = await Promise.all([leerJuego(id), leerRomGuardada(id), leerBiosPsx(), leerBiosSaturn()])
+        const [ficha, rom, bios, biosSaturn] = await Promise.all([leerJuego(id), romDeJuego(id), leerBiosPsx(), leerBiosSaturn()])
+        // Desde iCloud (v0.136.0): el disco es el fichero elegido, sin copiarlo
+        const juego = ficha && conPrestado(ficha)
         // Neo Geo (v0.53.0): la BIOS (obligatoria) y, en las versiones de otro juego, el ZIP del original
         const neogeo = juego?.sistema === 'neogeo' ? await ficherosNeoGeo(juego) : undefined
         // Mega CD (v0.75.0): la BIOS del usuario de la región del disco, obligatoria
@@ -537,6 +540,12 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
         try {
           creada = await abrir(!inicial && desdeAutoAlAbrir && !saltarAuto, inicial)
         } catch (e) {
+          // El iPhone puede retirar el fichero de un juego que se lee desde Archivos (v0.136.0). El fallo no es del
+          // punto donde se dejó: la próxima vez se sigue desde él
+          if (juego.enNube && !(await siguePrestado(juego.id))) {
+            olvidarCargaAuto(juego.id)
+            throw new Error('El iPhone ha retirado el fichero de este juego. Vuelve a la biblioteca, tócalo y elígelo otra vez: tu partida y tus estados están a salvo.')
+          }
           if (inicial && !cancelado) {
             // Si no carga el estado del momento al reabrir (v0.51.2), se sigue desde el punto donde se
             // dejó, que guardó el cierre
@@ -898,12 +907,11 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
   // iPhone sin cargarlo entero; el disco no sale del iPhone. En RVZ y WIA no se puede (`abrirLectorGc`)
   const [enviandoCodigo, setEnviandoCodigo] = useState(false)
   const enviarCodigo = async () => {
-    const d = sesion.current?.juego.disco
-    if (enviandoCodigo || !d) return
+    const j = sesion.current?.juego
+    if (enviandoCodigo || !j?.disco) return
     setEnviandoCodigo(true)
     try {
-      const ficheros = await ficherosDelDisco({ ...d, ficheros: [d.principal] })
-      const c = await extraerCodigo(ficheros[0])
+      const c = await extraerCodigo(await ficheroDelJuego(j.id, j.disco, j.disco.principal))
       registrar('info', 'Código del juego preparado', { modulos: c.modulos, kb: Math.round(c.datos.length / 1024) })
       const ofrecer = () =>
         avisar(`Código del juego listo (${plural(c.modulos, 'módulo', 'módulos')}, ${tamano(c.datos.length)})`, {
@@ -1742,7 +1750,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
             </>
           )}
         </div>
-        <AjustesPantalla juego={{ id, sistema, serie: serie ?? sesion.current?.juego.serie, texturas: (packNuevo ?? sesion.current?.juego)?.texturas, alElegirTexturas: consolaDePack(sistema) && sesion.current?.juego.disco ? () => sesion.current && texturasHd.elegir(packNuevo ?? sesion.current.juego) : undefined, pantallas }} />
+        <AjustesPantalla juego={{ id, sistema, serie: serie ?? sesion.current?.juego.serie, texturas: (packNuevo ?? sesion.current?.juego)?.texturas, alElegirTexturas: consolaDePack(sistema) && sesion.current?.juego.disco && !sesion.current.juego.enNube ? () => sesion.current && texturasHd.elegir(packNuevo ?? sesion.current.juego) : undefined, pantallas }} />
         <button className="boton-texto mt-4 w-full py-2" onClick={() => setVerPantalla(false)}>
           Volver al menú
         </button>

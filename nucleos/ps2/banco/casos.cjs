@@ -286,6 +286,87 @@ const CASOS = {
     if (process.env.VER) console.log(`  ${vueltas} vueltas, ${fallos} salidas, ${rehechas} rehechas`)
     return a.some(([k, v]) => k === 20 && v) && (!fallos || !rehechas || fallos > 2000) ? `${fallos} salidas y ${rehechas} rehechas en ${vueltas} vueltas` : ''
   },
+  // Copias y rellenos elemento a elemento, que el traductor hace 16 bytes de golpe (v0.136.0): el memcpy byte a byte de Los
+  // Simpson: Hit & Run, el mismo pisándose a sí mismo, hacia atrás y dos rellenos, por varias páginas y una de ellas con código
+  async copias(a) {
+    const c = await consola(a)
+    const lbu = (t, i, s) => I(36, s, t, i), sb = (t, i, s) => I(40, s, t, i), sq = (t, i, s) => I(31, s, t, i)
+    const D = 0x400000, F = 0x502800, E = 0x500003, G = 0x520000, N = 9001
+    c.pon(F, [addiu(18, 18, 1), jr(31), NOP]) // la copia pasa por su página, sin tocarla
+    const bucle = (n, nombre) => [li(6, n), addiu(6, 6, -1), addiu(7, 0, -1), nombre + ':', lbu(2, 0, 5), addiu(6, 6, -1), addiu(5, 5, 1), sb(2, 0, 4), NOP, bne(6, 7, nombre), addiu(4, 4, 1)].flat()
+    c.pon(B, monta([addiu(16, 0, 0), addiu(18, 0, 0),
+      'otra:', li(4, E), li(5, D + 5), bucle(N, 'a'),
+      li(4, F + 0x40), li(5, D), bucle(N, 'b'),
+      // Pisándose: el primer byte se repite hasta el final
+      li(4, G + 1), li(5, G), bucle(500, 'c'),
+      // Hacia atrás
+      li(4, G + 0x1000 + 999), li(5, D + 999), addiu(6, 0, 1000), 'd:', addiu(6, 6, -1), lbu(2, 0, 5), sb(2, 0, 4), addiu(5, 5, -1), I(7, 6, 0, 0xfffb), addiu(4, 4, -1),
+      // Dos rellenos: de cuatro en cuatro y de 16 en 16
+      li(4, G + 0x2004), li(8, 0x01020304), addiu(6, 0, 700), 'e:', sw(8, 0, 4), addiu(6, 6, -1), bne(6, 0, 'e'), addiu(4, 4, 4),
+      li(4, G + 0x3000), li(9, G + 0x5000), 'f:', sq(8, 0, 4), addiu(4, 4, 16), bne(4, 9, 'f'), NOP,
+      jal(F), NOP, addiu(16, 16, 1), beq(0, 0, 'otra'), NOP]))
+    const M = c.M, ram = M._b_ram()
+    for (let i = 0; i < 0x4000; i++) M.HEAPU8[ram + D + i] = (i * 7 + (i >> 8)) & 255
+    M.HEAPU8[ram + G] = 0x5a
+    M._b_vaciar()
+    c.salta(B)
+    const antes = process.hrtime.bigint()
+    for (let k = 0; k < 40; k++) {
+      c.cpu(500)
+      // Se estropea algo de lo copiado: la vuelta siguiente lo vuelve a poner
+      M.HEAPU8[ram + E + 1000 + k * 100] ^= 255
+      if (k === 20) c.g(16)
+    }
+    c.cpu(1500)
+    const ms = Number(process.hrtime.bigint() - antes) / 1e6
+    if (process.env.VER) console.log(`  ${c.g(16)} vueltas en ${ms.toFixed(0)} ms`)
+    const m = M.HEAPU8, malos = []
+    const mira = (nombre, d, n, f) => { for (let i = 0; i < n; i++) if (m[ram + d + i] !== f(i)) { malos.push(`${nombre} en ${i}: ${m[ram + d + i]} y no ${f(i)}`); return } }
+    mira('copia', E, N, (i) => m[ram + D + 5 + i])
+    mira('copia junto a código', F + 0x40, N, (i) => m[ram + D + i])
+    mira('copia pisada', G, 501, () => 0x5a)
+    mira('hacia atrás', G + 0x1000, 1000, (i) => m[ram + D + i])
+    mira('relleno', G + 0x2004, 2800, (i) => 4 - (i & 3))
+    mira('fuera del relleno', G + 0x2004 + 2800, 16, () => 0)
+    mira('relleno de 16', G + 0x3000, 0x2000, (i) => (i & 15) < 4 ? 4 - (i & 3) : (i & 15) < 8 ? 0 : m[c.S * 4 + (4 + 8 * 4 + 2) * 4 + (i & 7)])
+    if (c.g(16) < 20 || Math.abs(c.g(18) - c.g(16)) > 1) malos.push(`${c.g(16)} vueltas y ${c.g(18)} llamadas`)
+    return malos.join('; ')
+  },
+  // Llamadas de una función a otra de su mismo módulo, sin pasar por la tabla, y por registro a la que ha ido siempre
+  // (v0.136.0): el juego reescribe una de las llamadas mientras quien la llama sigue igual, cambia el destino de la otra y
+  // hay una recursiva
+  async 'llamadas directas'(a) {
+    const c = await consola(a), F = 0x210000, G = 0x211000, H = 0x212000, K = 0x213000, R1 = 0x214000, T = 0x300000, N = 60000
+    const jalr = (s) => R(0, s, 0, 31, 0, 9), relleno = (r) => Array(60).fill(addiu(r, r, 1)), addu = (d, s, t) => R(0, s, t, d, 0, 0x21)
+    c.pon(F, [...relleno(9), addiu(18, 18, 1), jr(31), NOP])
+    c.pon(G, [...relleno(10), addiu(19, 19, 1), jr(31), NOP])
+    c.pon(H, [...relleno(11), addiu(19, 19, 7), jr(31), NOP])
+    c.pon(K, [addiu(19, 19, 100), jr(31), addiu(12, 12, 1)]) // corta: va en línea
+    // Recursiva: r4 vueltas
+    c.pon(R1, monta([addiu(29, 29, -16), sw(31, 0, 29), relleno(13), addiu(20, 20, 1), addiu(4, 4, -1), I(6, 4, 0, 3), NOP, jal(R1), NOP, lw(31, 0, 29), jr(31), addiu(29, 29, 16)]))
+    c.pon(T, [G, H, G, K, K, G, H, K])
+    c.pon(B, monta([li(29, 0x380000), li(17, N), li(23, T), addiu(16, 0, 0), addiu(18, 0, 0), addiu(19, 0, 0), addiu(20, 0, 0), addiu(21, 0, 0), addiu(22, 1, 0), li(22, G), addiu(24, 0, 1),
+      'otra:', jal(F), NOP, addu(21, 21, 24), jalr(22), NOP, addiu(4, 0, 3), jal(R1), NOP,
+      addiu(16, 16, 1), andi(2, 16, 4095), bne(2, 0, 'sigue'), NOP,
+      // Cada 4.096 vueltas: F suma otra cosa y la llamada por registro va a otra función
+      R(0, 0, 16, 2, 12, 2), andi(24, 2, 7), addiu(24, 24, 1), lui(3, 0x2652), addu(3, 3, 24), li(5, F + 240), sw(3, 0, 5),
+      andi(2, 2, 7), R(0, 0, 2, 2, 2, 0), addu(2, 2, 23), lw(22, 0, 2),
+      'sigue:', bne(16, 17, 'otra'), NOP, 'fin:', beq(0, 0, 'fin'), NOP]))
+    c.M._b_vaciar()
+    c.M._b_cuenta_llamadas?.(2)
+    c.salta(B)
+    for (let k = 0; k < 60 && c.g(16) !== N; k++) c.cpu(500)
+    let suma = 0, porRegistro = 0
+    const valor = [1, 7, 1, 100, 100, 1, 7, 100]
+    for (let i = 0; i < N; i++) {
+      suma += i < 4096 ? 1 : ((i >> 12) & 7) + 1
+      porRegistro += i < 4096 ? 1 : valor[(i >> 12) & 7]
+    }
+    const directas = c.M._b_cuenta_llamadas?.(1) ?? 0
+    if (process.env.VER) console.log(`  ${c.M._b_cuenta_llamadas?.(0)} por la tabla y ${directas} directas`)
+    if (c.g(16) !== N || c.g(18) !== suma || c.g(21) !== suma || c.g(19) !== porRegistro || c.g(20) !== N * 3) return `${c.g(16)} vueltas; ${c.g(18)} y ${c.g(21)}, no ${suma}; ${c.g(19)}, no ${porRegistro}; ${c.g(20)}, no ${N * 3}`
+    return a.some(([k, v]) => k === 20 && v) && directas < N ? `solo ${directas} llamadas directas` : ''
+  },
 }
 
 ;(async () => {

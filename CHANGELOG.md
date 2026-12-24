@@ -1,5 +1,23 @@
 # Cambios
 
+## 0.136.0 (24/12/2026)
+
+Los juegos en iCloud, a fondo, y dos ahorros pequeños para el procesador en PlayStation 2. Sin probar en el iPhone ni con iCloud de verdad.
+
+- iCloud: un juego que está en iCloud se juega eligiendo su fichero en Archivos, sin copiarlo a la app. Mientras no se cierre la app no hay que volver a elegirlo. Con «Tenerlo en la app» se copia, para jugar sin conexión. Vale en todas las consolas, también en PlayStation 2 y GameCube.
+- iCloud: «Pasar a iCloud» en las opciones de cada juego, en tres pasos: guardar una copia en Archivos, comprobarla y quitarlo de la app. El tercero no se puede tocar hasta que la app ha leído la copia entera y es igual que el juego. Un juego de varios ficheros se guarda en un solo .zip, que la app abre después tal cual.
+- iCloud: en Ajustes, Almacenamiento, «Juegos en iCloud» guarda todos los cartuchos de una vez en un .zip ordenado por consolas, comprueba varias copias a la vez, quita de la app todos los comprobados y trae varios juegos para un viaje.
+- iCloud: al cerrar un juego que está en iCloud, un aviso ofrece guardar también allí su partida y sus estados. Se puede dejar pasar: la partida está siempre en el iPhone.
+- iCloud: un juego de disco vuelve a la app exactamente como estaba: los nombres que llevan sus estados, el disco que estaba puesto, las pistas de música y los ficheros .sbi de los discos protegidos, aunque se elija solo el .bin. Antes de quitarlo, la app avisa si a la copia le faltan discos o la hoja .cue.
+- iCloud: si el iPhone retira el fichero con el que se está jugando, la app lo dice y la próxima vez se sigue desde donde se dejó.
+- PlayStation 2: los bucles con los que los juegos copian y rellenan memoria se hacen de 16 en 16 bytes, o de 64 en 64, y no elemento a elemento. El de Los Simpson: Hit & Run, que copia byte a byte, va seis veces más rápido. Es el punto 3 del plan de consumo.
+- PlayStation 2: menos llamadas entre funciones del juego por la tabla de la app. Al abrir un juego, las funciones van ahora en el mismo módulo que las que llaman, y se llaman directamente; y las funciones cortas de los juegos en C++, a las que se llega por un registro, van dentro de quien las llama. Con los guardados del usuario, de 77.000 llamadas por la tabla en cada pantalla a 36.000 en Los Simpson, y de 20.000 a 11.000 en Gran Turismo 4.
+- Lo que ahorran esas dos cosas, medido con un simulador del procesador del iPhone y con el motor de Safari en Linux: un 0,6 % de las instrucciones y un 8 % de los fallos de caché en Los Simpson. En el tiempo total no se nota.
+- PlayStation 2: menos trabajo al preparar la geometría (los paquetes del VIF y del GIF más usados, varios datos de golpe).
+- «Rendimiento» lleva `trCopias`, los bucles de copia que se hacen de una vez.
+- Casos de prueba propios del procesador: copias que se pisan, hacia atrás y junto a código, y llamadas a funciones que el juego cambia mientras se ejecuta. La memoria queda igual que con Play! en 3.600 programas al azar y en los guardados de Los Simpson y Gran Turismo 4, y la imagen es idéntica en cuatro guardados.
+- Probado y descartado en GameCube: poner los muestreadores de las texturas solo cuando hacen falta (ahorraba un 1 %) y guardar la geometría que se repite entre imágenes, el punto 2 del plan (es un 6 % del trabajo del hilo de dibujo, y reconocerla costaría casi lo mismo).
+
 ## 0.135.0 (24/12/2026)
 
 Menos trabajo para el procesador y para la tarjeta gráfica en PlayStation 2, que es lo que calienta el iPhone, y sin el parón de los gráficos nuevos en GameCube. Son los puntos 4 y 5 del plan de consumo. Sin medir en el iPhone.

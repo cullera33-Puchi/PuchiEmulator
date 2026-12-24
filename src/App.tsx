@@ -8,7 +8,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useRegisterSW } from 'virtual:pwa-register/react'
 import { seVolvioDeslizando } from './componentes/gestos'
 import { AyudaMando } from './componentes/AyudaMando'
-import { HojaDescargar, type PedidoDescarga } from './componentes/JuegosEnNube'
+import { HojaDescargar, useAvisoPartida, type PedidoDescarga } from './componentes/JuegosEnNube'
+import { siguePrestado } from './lib/prestados'
 import { Hoja, ProveedorInterfaz, useInterfaz } from './componentes/Interfaz'
 import { cambiarAjustes, useAjustes } from './lib/ajustes'
 import { anotarModelo } from './lib/mandoFisico'
@@ -213,9 +214,15 @@ function Pantallas() {
     return () => document.removeEventListener('visibilitychange', alCambiar)
   }, [])
 
-  // Un juego que está en iCloud (v0.125.0) se descarga antes de abrirlo
+  // Un juego que está en iCloud (v0.125.0): antes de abrirlo se elige su fichero, una vez por sesión (v0.136.0)
   const [descargar, setDescargar] = useState<PedidoDescarga | null>(null)
-  const jugar = (j: TipoJuego, reanudar: boolean, cargar?: Ranura) => (j.enNube ? setDescargar({ juego: j, reanudar, cargar }) : abrirJuego(j, reanudar, cargar))
+  const enJuego = useRef(false)
+  enJuego.current = vista.actual.tipo === 'juego'
+  const avisoPartida = useAvisoPartida(useCallback(() => !enJuego.current, []))
+  const jugar = (j: TipoJuego, reanudar: boolean, cargar?: Ranura) => {
+    if (!j.enNube) return abrirJuego(j, reanudar, cargar)
+    void siguePrestado(j.id).then((si) => (si ? abrirJuego(j, reanudar, cargar) : setDescargar({ juego: j, reanudar, cargar })))
+  }
   const abrirJuego = (j: TipoJuego, reanudar: boolean, cargar?: Ranura) => ir({ tipo: 'juego', id: j.id, reanudar, consola: consolaDe(j.sistema), cargar }, 'abrir-juego')
 
   const dibujar = (p: Pantalla, rol: Rol) => {
@@ -237,7 +244,11 @@ function Pantallas() {
       case 'ajustes':
         return <Ajustes alVolver={() => volver({ tipo: 'inicio' })} />
       case 'juego':
-        return <Juego id={p.id} reanudar={p.reanudar} cargar={p.cargar} alSalir={() => ir({ tipo: 'biblioteca', consola: p.consola }, 'cerrar-juego')} />
+        return <Juego id={p.id} reanudar={p.reanudar} cargar={p.cargar} alSalir={() => {
+              ir({ tipo: 'biblioteca', consola: p.consola }, 'cerrar-juego')
+              void avisoPartida(p.id)
+            }}
+          />
     }
   }
 
