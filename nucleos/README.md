@@ -257,6 +257,19 @@ Código del disco (v0.51.0): el registro del puente deja pasar los mensajes de i
 
 `libretro.h` es la cabecera pública de la API de libretro (licencia MIT).
 
+## Mejorar imagen (v0.126.0, PlayStation 2 y GameCube)
+
+`nucleos/mejora/mejora.js` es una biblioteca de JavaScript de Emscripten (`--js-library`) que llevan `play`, `play2h`, `dolphin` y `dolphin2h`. El núcleo llama a dos funciones en el hilo que dibuja:
+
+- `puchi_mejora_antes(modo, w, h, sw, sh)`, antes de dibujar la imagen terminada, que mide w x h. Pone la medida del lienzo (la de la imagen o, en el modo 2, sw x sh) y devuelve el framebuffer donde hay que dibujarla, o 0 si es el propio lienzo. Las texturas y los programas se crean la primera vez y al cambiar de medida.
+- `puchi_mejora_pasar(fuerza)`, después: bordes (modos 1 y 2), EASU y RCAS (modo 2). En el modo 2 con una imagen más grande que la pantalla no se escala: bordes y nitidez.
+
+Al volver, el contexto queda como dice la cabecera del fichero. Lo apuntan `PuchiGl::TrasMejora` en Play! y `PuchiGL::MejoraPasar` en Dolphin.
+
+- Play! (`FlipImpl`, `PuchiPrepararImagen`): con mejora, la imagen se dibuja con los puntos del juego (la medida de DISPLAY); sin ella, a la medida de la pantalla de la consola. Antes, siempre encajada en 640 x 480, con franjas negras. `ps2_ajuste` 48 (modo), 49 y 50 (medida en la pantalla) y 51 (nitidez, en porcentaje); `ps2_dibujado` 33 y 34 dan la medida de la imagen.
+- Dolphin (`Presenter::Present`, `OGLGfx::BindBackbuffer`, `GLContextWebGL::Swap`): el framebuffer 0 pasa a ser el de la mejora en `BindFramebuffer` de la cola, y el tamaño de la ventana, el de la imagen del juego (XFB). `gc_ajuste` 19 (modo), 20 y 21 (medida) y 22 (nitidez). Con dos hilos, los pone el hilo del motor y los lee el de dibujo.
+- Una medida nueva de la imagen solo vale cuando se repite en tres imágenes seguidas, para no estrenar texturas en cada una si un juego las alterna.
+
 ## PlayStation 2 (en la app desde la v0.59.0)
 
 `nucleos/compilar_ps2.sh` compila Play! (jpd002/Play-, BSD de 2 cláusulas, commit `c15873b5`) en un solo hilo, con el parche propio `nucleos/play_un_hilo.patch` (con `patch -p1` porque toca submódulos) y el envoltorio de `nucleos/ps2` (`main.cpp`, `pre.js` y su CMakeLists): la GS con `GSH_OpenGLJs` en WebGL 2 sobre el OffscreenCanvas que el adaptador deja en `specialHTMLTargets['!lienzo']`, el mando y el sonido con manejadores propios (`CPH_Puchi` y `CSH_Puchi`) y el disco leído como fichero por su ruta (el parche cambia `CreateImageStream` con `PLAY_SINGLE_THREAD`; la versión web de Play! lo leía desde JavaScript esperando en otro hilo). No usa `puente.c` ni libretro.

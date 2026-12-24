@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.126.0",
+    "fecha": "24/12/2026",
+    "cambios": [
+      "PlayStation 2 y GameCube, «Mejorar imagen» en Menú, Pantalla: «Bordes suaves» quita los dientes de sierra.",
+      "«Con FSR» además escala la imagen a los puntos de tu pantalla, con más nitidez. Se cambia sin salir del juego.",
+      "Los juegos de PlayStation 2 llenan su sitio: sin las franjas negras que dejaban la imagen algo aplastada.",
+      "Si el iPhone se calienta más con FSR, prueba «Bordes suaves»: cuesta muy poco."
+    ]
+  },
+  {
     "version": "0.125.0",
     "fecha": "24/12/2026",
     "cambios": [

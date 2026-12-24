@@ -452,6 +452,18 @@ EMSCRIPTEN_KEEPALIVE void gc_ajuste(int clave, int valor)
   case 18:  // ahorrar batería (v0.122.0): en los juegos a 60 imágenes por segundo, dibujar una de cada dos
     Puchi::g_ahorro.store(valor != 0, std::memory_order_relaxed);
     break;
+  case 19:  // «Mejorar imagen» (v0.126.0): 0 nada, 1 bordes suaves, 2 además escalada a la medida de la 20 y la 21
+    PuchiGL::g_mejora.store(valor < 0 || valor > 2 ? 0 : valor, std::memory_order_relaxed);
+    break;
+  case 20:  // la imagen en la pantalla, en puntos: ancho
+    PuchiGL::g_mejora_salida[0].store(valor, std::memory_order_relaxed);
+    break;
+  case 21:  // y alto
+    PuchiGL::g_mejora_salida[1].store(valor, std::memory_order_relaxed);
+    break;
+  case 22:  // la nitidez, en porcentaje
+    PuchiGL::g_mejora_fuerza.store(valor, std::memory_order_relaxed);
+    break;
   default:
     break;
   }

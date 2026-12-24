@@ -27,6 +27,8 @@ export interface Imagenes {
   mini?: ImageBitmap
   ancho: number
   alto: number
+  /** Lo que mide la imagen del juego, si la que llega está escalada (v0.126.0, «Mejorar imagen») */
+  base?: { ancho: number; alto: number }
 }
 
 /** Si el fotograma es de DS (dos pantallas apiladas) y hay que recolocarlo. */

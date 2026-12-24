@@ -69,6 +69,9 @@ namespace PuchiGl
 	void FramebufferRenderbuffer(GLenum, GLenum, GLenum, GLuint);
 	void DrawArrays(GLenum, GLint, GLsizei);
 
+	//Los filtros de «Mejorar imagen» (v0.126.0) cambian el contexto por su cuenta: como lo dejan (mejora.js)
+	void TrasMejora();
+
 	//Las demás: al momento, con todo al día
 	template <typename R, typename... P, typename... A>
 	inline R Directa(R (*f)(P...), const A&... a)

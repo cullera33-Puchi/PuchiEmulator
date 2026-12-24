@@ -390,10 +390,10 @@ index f1453bc..a3d5491 100644
  // Private initialization functions
 diff --git a/Source/Core/Common/GL/GLExtensions/PuchiCola.cpp b/Source/Core/Common/GL/GLExtensions/PuchiCola.cpp
 new file mode 100644
-index 0000000..c5b0337
+index 0000000..8f767d8
 --- /dev/null
 +++ b/Source/Core/Common/GL/GLExtensions/PuchiCola.cpp
-@@ -0,0 +1,914 @@
+@@ -0,0 +1,997 @@
 +// PuchiEmulator (v0.95.3): órdenes de OpenGL en lotes (ver PuchiCola.h).
 +//
 +// Desde la v0.117.0, las funciones de estado solo apuntan lo que quiere Dolphin, y antes de cada dibujo va a la
@@ -413,11 +413,20 @@ index 0000000..c5b0337
 +
 +#include "Common/GL/GLExtensions/GLExtensions.h"
 +
++// «Mejorar imagen» (nucleos/mejora/mejora.js) y la medida de siempre del lienzo (Core/Puchi.cpp)
++extern "C" int puchi_mejora_antes(int modo, int w, int h, int sw, int sh);
++extern "C" void puchi_mejora_pasar(float fuerza);
++extern "C" int PuchiLienzoAncho();
++extern "C" int PuchiLienzoAlto();
++
 +namespace PuchiGL
 +{
 +u32 g_dibujos_por_lote = 128;
 +bool g_vestir = true;
 +Cuenta g_cuenta;
++std::atomic<int> g_mejora{0};
++std::atomic<int> g_mejora_salida[2] = {0, 0};
++std::atomic<int> g_mejora_fuerza{70};
 +
 +namespace
 +{
@@ -554,6 +563,9 @@ index 0000000..c5b0337
 +  GLuint muestreadores[UNIDADES] = {};
 +};
 +Estado s_quiere, s_tiene;
++GLuint s_fb_mejora = 0;      // el que hace de lienzo con la mejora de la imagen; 0, el lienzo
++bool s_con_mejora = false;   // la mejora se ha usado: al quitarla hay que dejar el lienzo como estaba
++int s_medida[2] = {0, 0};    // la de la imagen terminada; 0, la de siempre
 +u32 s_unidades;          // las que hay que mirar antes de dibujar
 +
 +template <typename T, size_t N>
@@ -952,6 +964,8 @@ index 0000000..c5b0337
 +
 +void APIENTRY BindFramebuffer(GLenum destino, GLuint fb)
 +{
++  if (!fb)
++    fb = s_fb_mejora;  // la imagen terminada, si después se le pasan los filtros
 +  if (destino != GL_READ_FRAMEBUFFER)
 +    s_quiere.fb_dibujo = fb;
 +  if (destino != GL_DRAW_FRAMEBUFFER)
@@ -1159,6 +1173,75 @@ index 0000000..c5b0337
 +  VaciarCola();
 +}
 +
++bool MejoraMedida(int w, int h)
++{
++  static int candidata[2], veces = 0;
++  const bool con = g_mejora.load(std::memory_order_relaxed) != 0;
++  if (!con || w <= 0 || h <= 0)
++    w = h = 0;
++  if (w == s_medida[0] && h == s_medida[1])
++  {
++    veces = 0;
++    return false;
++  }
++  // Una medida nueva, solo cuando se repite: con un juego que las alternara, cada imagen estrenaría texturas
++  if (w && s_medida[0])
++  {
++    if (w != candidata[0] || h != candidata[1])
++      veces = 0;
++    candidata[0] = w;
++    candidata[1] = h;
++    if (++veces < 3)
++      return false;
++  }
++  veces = 0;
++  s_medida[0] = w;
++  s_medida[1] = h;
++  return true;
++}
++
++void MedidaLienzo(int* w, int* h)
++{
++  *w = s_medida[0] ? s_medida[0] : PuchiLienzoAncho();
++  *h = s_medida[1] ? s_medida[1] : PuchiLienzoAlto();
++}
++
++bool MejoraAntes()
++{
++  const int modo = s_activa && s_medida[0] ? g_mejora.load(std::memory_order_relaxed) : 0;
++  if (!modo && !s_con_mejora)
++    return false;
++  int w, h;
++  MedidaLienzo(&w, &h);
++  Vaciar();
++  s_fb_mejora = static_cast<GLuint>(puchi_mejora_antes(modo, w, h, g_mejora_salida[0].load(std::memory_order_relaxed),
++                                                       g_mejora_salida[1].load(std::memory_order_relaxed)));
++  s_con_mejora = modo != 0;
++  return true;
++}
++
++void MejoraPasar()
++{
++  if (!s_fb_mejora)
++    return;
++  puchi_mejora_pasar(g_mejora_fuerza.load(std::memory_order_relaxed) / 100.0f);
++  // Como deja el contexto
++  auto& t = s_tiene;
++  for (int& cap : t.caps)
++    cap = 0;
++  t.color = 15;
++  t.programa = t.vao = t.fb_dibujo = t.fb_lectura = 0;
++  for (int& v : t.viewport)
++    v = -1;
++  t.unidad = 0;
++  t.texturas[0][1] = 0;
++  t.muestreadores[0] = 0;
++  s_unidades |= 1;
++  // Lo siguiente se dibuja en otro sitio, y ese framebuffer puede no estar ya en la imagen que viene
++  s_quiere.fb_dibujo = s_quiere.fb_lectura = 0;
++  s_fb_mejora = 0;
++}
++
 +void VaciarCola()
 +{
 +  u32 subidas[9];
@@ -1310,10 +1393,10 @@ index 0000000..c5b0337
 +}  // namespace PuchiGL
 diff --git a/Source/Core/Common/GL/GLExtensions/PuchiCola.h b/Source/Core/Common/GL/GLExtensions/PuchiCola.h
 new file mode 100644
-index 0000000..8407891
+index 0000000..55224c9
 --- /dev/null
 +++ b/Source/Core/Common/GL/GLExtensions/PuchiCola.h
-@@ -0,0 +1,61 @@
+@@ -0,0 +1,76 @@
 +// PuchiEmulator (v0.95.3): órdenes de OpenGL en lotes, para WebGL en Safari.
 +//
 +// Dolphin sube los vértices, los índices y los parámetros de cada dibujo por separado: en la carrera de
@@ -1324,6 +1407,8 @@ index 0000000..8407891
 +//
 +// Es transparente para Dolphin: cualquier función de OpenGL que no se apunta vacía antes la cola.
 +#pragma once
++
++#include <atomic>
 +
 +#include "Common/CommonTypes.h"
 +
@@ -1362,6 +1447,19 @@ index 0000000..8407891
 +// Los parámetros de los muestreadores, en las propias texturas (PuchiCola.cpp)
 +extern bool g_vestir;
 +
++// «Mejorar imagen» (v0.126.0, gc_ajuste 19 a 21): 0 nada, 1 bordes suaves, 2 además escalada a la pantalla (los
++// puntos de `g_mejora_salida`). Los filtros están en nucleos/mejora/mejora.js; los pone la app desde otro hilo
++extern std::atomic<int> g_mejora;
++extern std::atomic<int> g_mejora_salida[2];
++extern std::atomic<int> g_mejora_fuerza;
++// Lo que tiene que medir la imagen terminada: la del juego (w x h) o, sin mejora, lo de siempre. True si cambia
++bool MejoraMedida(int w, int h);
++void MedidaLienzo(int* w, int* h);
++// Antes de dibujar la imagen terminada: el framebuffer 0 pasa a ser el de la mejora. True si lo es
++bool MejoraAntes();
++// Y después, los filtros hasta el lienzo
++void MejoraPasar();
++
 +struct Cuenta
 +{
 +  u64 vestidas = 0;   // veces que una textura ha tomado los parámetros de un muestreador
@@ -1377,10 +1475,10 @@ index 0000000..8407891
 +}  // namespace PuchiGL
 diff --git a/Source/Core/Common/GL/GLInterface/WebGL.cpp b/Source/Core/Common/GL/GLInterface/WebGL.cpp
 new file mode 100644
-index 0000000..cc97f2b
+index 0000000..bb81189
 --- /dev/null
 +++ b/Source/Core/Common/GL/GLInterface/WebGL.cpp
-@@ -0,0 +1,104 @@
+@@ -0,0 +1,106 @@
 +// PuchiEmulator: contexto de OpenGL ES 3.0 sobre WebGL 2 (Emscripten).
 +#include "Common/GL/GLInterface/WebGL.h"
 +
@@ -1455,8 +1553,9 @@ index 0000000..cc97f2b
 +
 +void GLContextWebGL::Update()
 +{
++  // Con la mejora de la imagen (v0.126.0), el lienzo mide otra cosa: lo que se dibuja antes de los filtros
 +  int ancho = 0, alto = 0;
-+  emscripten_webgl_get_drawing_buffer_size(m_contexto, &ancho, &alto);
++  PuchiGL::MedidaLienzo(&ancho, &alto);
 +  m_backbuffer_width = ancho > 0 ? ancho : 640;
 +  m_backbuffer_height = alto > 0 ? alto : 480;
 +}
@@ -1472,6 +1571,7 @@ index 0000000..cc97f2b
 +void GLContextWebGL::Swap()
 +{
 +  PuchiGL::Vaciar();
++  PuchiGL::MejoraPasar();
 +  PuchiImagenPresentada();
 +  if (!emscripten_is_main_runtime_thread())
 +  {
@@ -3852,10 +3952,10 @@ index 4e466ec..e6c041b 100644
    // Program binaries are supported on GL4.1+, ARB_get_program_binary, or ES3.
    if (supports_glsl_cache)
 diff --git a/Source/Core/VideoBackends/OGL/OGLGfx.cpp b/Source/Core/VideoBackends/OGL/OGLGfx.cpp
-index ff5402b..cd9c245 100644
+index ff5402b..513bc70 100644
 --- a/Source/Core/VideoBackends/OGL/OGLGfx.cpp
 +++ b/Source/Core/VideoBackends/OGL/OGLGfx.cpp
-@@ -1,6 +1,7 @@
+@@ -1,10 +1,14 @@
  // Copyright 2023 Dolphin Emulator Project
  // SPDX-License-Identifier: GPL-2.0-or-later
  
@@ -3863,7 +3963,14 @@ index ff5402b..cd9c245 100644
  #include "VideoBackends/OGL/OGLGfx.h"
  
  #include "Common/GL/GLContext.h"
-@@ -232,6 +233,9 @@ std::unique_ptr<AbstractShader>
+ #include "Common/GL/GLExtensions/GLExtensions.h"
++#ifdef __EMSCRIPTEN__
++#include "Common/GL/GLExtensions/PuchiCola.h"
++#endif
+ #include "Common/GL/GLUtil.h"
+ #include "Common/Logging/LogManager.h"
+ 
+@@ -232,6 +236,9 @@ std::unique_ptr<AbstractShader>
  OGLGfx::CreateShaderFromSource(ShaderStage stage, std::string_view source,
                                 VideoCommon::ShaderIncluder* shader_includer, std::string_view name)
  {
@@ -3873,7 +3980,7 @@ index ff5402b..cd9c245 100644
    return OGLShader::CreateFromSource(stage, source, shader_includer, name);
  }
  
-@@ -333,6 +337,27 @@ void OGLGfx::SetFramebuffer(AbstractFramebuffer* framebuffer)
+@@ -333,6 +340,27 @@ void OGLGfx::SetFramebuffer(AbstractFramebuffer* framebuffer)
  
    glBindFramebuffer(GL_FRAMEBUFFER, static_cast<OGLFramebuffer*>(framebuffer)->GetFBO());
    m_current_framebuffer = framebuffer;
@@ -3901,7 +4008,7 @@ index ff5402b..cd9c245 100644
  }
  
  void OGLGfx::SetAndDiscardFramebuffer(AbstractFramebuffer* framebuffer)
-@@ -387,7 +412,12 @@ void OGLGfx::ClearRegion(const MathUtil::Rectangle<int>& target_rc, bool colorEn
+@@ -387,7 +415,12 @@ void OGLGfx::ClearRegion(const MathUtil::Rectangle<int>& target_rc, bool colorEn
    if (zEnable)
    {
      glDepthMask(zEnable ? GL_TRUE : GL_FALSE);
@@ -3915,7 +4022,19 @@ index ff5402b..cd9c245 100644
      clear_mask |= GL_DEPTH_BUFFER_BIT;
    }
  
-@@ -536,7 +566,14 @@ void OGLGfx::ApplyDepthState(const DepthState state)
+@@ -411,6 +444,11 @@ bool OGLGfx::BindBackbuffer(const ClearColor& clear_color)
+ {
+   CheckForSurfaceChange();
+   CheckForSurfaceResize();
++#ifdef __EMSCRIPTEN__
++  // PuchiEmulator (v0.126.0): con «Mejorar imagen», el framebuffer 0 es otro, y puede cambiar en cada imagen
++  if (PuchiGL::MejoraAntes())
++    m_current_framebuffer = nullptr;
++#endif
+   SetAndClearFramebuffer(m_system_framebuffer.get(), clear_color);
+   return true;
+ }
+@@ -536,7 +574,14 @@ void OGLGfx::ApplyDepthState(const DepthState state)
    {
      glEnable(GL_DEPTH_TEST);
      glDepthMask(state.update_enable ? GL_TRUE : GL_FALSE);
@@ -3931,7 +4050,7 @@ index ff5402b..cd9c245 100644
    }
    else
    {
-@@ -628,6 +665,9 @@ void OGLGfx::SetPipeline(const AbstractPipeline* pipeline)
+@@ -628,6 +673,9 @@ void OGLGfx::SetPipeline(const AbstractPipeline* pipeline)
      ApplyBlendingState(static_cast<const OGLPipeline*>(pipeline)->GetBlendingState());
      ProgramShaderCache::BindVertexFormat(
          static_cast<const OGLPipeline*>(pipeline)->GetVertexFormat());
@@ -6924,10 +7043,18 @@ index 669d80e..a33cd05 100644
              "#define bpmem_tevind(i) (bpmem_pack1[(i)].z)\n"
              "#define bpmem_iref(i) (bpmem_pack1[(i)].w)\n"
 diff --git a/Source/Core/VideoCommon/Present.cpp b/Source/Core/VideoCommon/Present.cpp
-index 41d05f3..53b16f5 100644
+index 41d05f3..e928d82 100644
 --- a/Source/Core/VideoCommon/Present.cpp
 +++ b/Source/Core/VideoCommon/Present.cpp
-@@ -9,6 +9,7 @@
+@@ -4,11 +4,15 @@
+ #include "VideoCommon/Present.h"
+ 
+ #include "Common/ChunkFile.h"
++#ifdef __EMSCRIPTEN__
++#include "Common/GL/GLExtensions/PuchiCola.h"
++#endif
+ #include "Core/Config/GraphicsSettings.h"
+ #include "Core/Config/MainSettings.h"
  #include "Core/CoreTiming.h"
  #include "Core/HW/VideoInterface.h"
  #include "Core/Host.h"
@@ -6935,7 +7062,7 @@ index 41d05f3..53b16f5 100644
  #include "Core/System.h"
  
  #include "InputCommon/ControllerInterface/ControllerInterface.h"
-@@ -79,7 +80,7 @@ static void TryToSnapToXFBSize(int& width, int& height, int xfb_width, int xfb_h
+@@ -79,7 +83,7 @@ static void TryToSnapToXFBSize(int& width, int& height, int xfb_width, int xfb_h
    // The reason why the threshold is 1 pixel (per internal resolution multiplier) is because of
    // minor inaccuracies of the VI aspect ratio (and because some resolutions are rounded
    // while other are floored).
@@ -6944,7 +7071,7 @@ index 41d05f3..53b16f5 100644
    const unsigned int pixel_difference_width = std::abs(width - xfb_width);
    const unsigned int pixel_difference_height = std::abs(height - xfb_height);
    // We ignore this if there's an offset on both hor and ver size,
-@@ -168,6 +169,10 @@ bool Presenter::FetchXFB(u32 xfb_addr, u32 fb_width, u32 fb_stride, u32 fb_heigh
+@@ -168,6 +172,10 @@ bool Presenter::FetchXFB(u32 xfb_addr, u32 fb_width, u32 fb_stride, u32 fb_heigh
  void Presenter::ViSwap(u32 xfb_addr, u32 fb_width, u32 fb_stride, u32 fb_height, u64 ticks,
                         TimePoint presentation_time)
  {
@@ -6955,7 +7082,7 @@ index 41d05f3..53b16f5 100644
    bool is_duplicate = FetchXFB(xfb_addr, fb_width, fb_stride, fb_height, ticks);
  
    PresentInfo present_info{
-@@ -438,7 +443,7 @@ MathUtil::Rectangle<int> Presenter::GetCustomCrop(const MathUtil::Rectangle<int>
+@@ -438,7 +446,7 @@ MathUtil::Rectangle<int> Presenter::GetCustomCrop(const MathUtil::Rectangle<int>
  
    const int uncropped_source_width = rect.GetWidth();
    const int uncropped_source_height = rect.GetHeight();
@@ -6964,6 +7091,23 @@ index 41d05f3..53b16f5 100644
  
    // Determine amount of pixels to crop from the source rect.
    const int source_crop_left =
+@@ -931,6 +939,16 @@ void Presenter::Present(PresentInfo* present_info)
+   // with the loader, and it has not been unmapped yet. Force a pipeline flush to avoid this.
+   g_vertex_manager->Flush();
+ 
++#ifdef __EMSCRIPTEN__
++  // PuchiEmulator (v0.126.0): con «Mejorar imagen», la imagen terminada mide lo que la del juego y no se estira: los
++  // filtros van mejor con sus puntos
++  if (m_xfb_entry)
++  {
++    const MathUtil::Rectangle<int> xfb = AdjustForCustomCrop(m_xfb_rect);
++    if (PuchiGL::MejoraMedida(xfb.GetWidth(), xfb.GetHeight()))
++      ResizeSurface();
++  }
++#endif
+   UpdateDrawRectangle();
+ 
+   g_gfx->BeginUtilityDrawing();
 diff --git a/Source/Core/VideoCommon/RenderState.cpp b/Source/Core/VideoCommon/RenderState.cpp
 index 47fb5d7..caa36c8 100644
 --- a/Source/Core/VideoCommon/RenderState.cpp

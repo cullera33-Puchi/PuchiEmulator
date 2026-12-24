@@ -5,6 +5,7 @@
 import type { RepartosConsola, RespuestaPalanca, SoloImagen, ZonaMuerta } from './mandoFisico'
 import type { DibujoDePsx, DibujoN64, EscalaPsx, Resolucion3ds, ResolucionDc, ResolucionGc, ResolucionN64, ResolucionPsp, ResolucionPsx } from './resolucion'
 import type { TexturasPsp } from './texturasPsp'
+import type { MejoraImagen } from './mejora'
 import { useSyncExternalStore } from 'react'
 import type { Sistema } from './sistemas'
 import type { IdTema, PaletaGb } from './temas'
@@ -80,6 +81,8 @@ export interface Ajustes {
   texturasPsx: boolean
   /** Resolución interna de GameCube: x1 (640 x 480, la de la consola), x2 o x3. Al volver a abrir el juego */
   resolucionGc: ResolucionGc
+  /** PlayStation 2 y GameCube (v0.126.0): bordes suaves y escalado con FSR (src/lib/mejora.ts) */
+  mejoraImagen: MejoraImagen
   /** Dreamcast (v0.87.0): resolución con la que dibuja, x1, x1,5 o x2 */
   resolucionDc: ResolucionDc
   /** PSP (v0.88.0): resolución con la que dibuja, x1, x2 o x3 */
@@ -316,6 +319,7 @@ export const POR_DEFECTO: Ajustes = {
   escalaPsx: '2',
   texturasPsx: true,
   resolucionGc: '1',
+  mejoraImagen: 'no',
   resolucionDc: '1',
   resolucionPsp: '2',
   texturasPsp: 'ajustadas',

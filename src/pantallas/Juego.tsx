@@ -20,6 +20,7 @@ import { aplicarTema, cambiarAjustes, COLOR_NOCHE, leerAjustes, useAjustes } fro
 import { NOMBRE_BIOS_DC, NOMBRE_BIOS_SATURN, nombreBiosPsx } from '../lib/bios'
 import { ficherosMcd, MCD_NO_CARGA } from '../lib/megacd'
 import { filtroPintado } from '../lib/filtro'
+import { conMejora, OPCION_MEJORA, valorMejora } from '../lib/mejora'
 import { hayEstado, modificarJuego, leerBiosDc, leerBiosPsx, leerBiosSaturn, leerJuego, leerRomGuardada, leerTrucos, RANURAS_USUARIO, renombrarEstado, resumenEstados, type Ranura, type ResumenEstado } from '../lib/almacen'
 import { cuando, plural, tamano } from '../lib/formato'
 import { capturaDibujo } from '../lib/capturaPsx'
@@ -129,6 +130,8 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
   const [conRebobinado, setConRebobinado] = useState(false)
   const [esTactil, setEsTactil] = useState(false)
   const [nativo, setNativo] = useState({ ancho: 240, alto: 160 })
+  /** Lo que ocupa la imagen, en puntos de la pantalla (v0.126.0) */
+  const [enPantalla, setEnPantalla] = useState({ ancho: 0, alto: 0 })
   const [error, setError] = useState<string | null>(null)
   const errorRef = useRef(error)
   errorRef.current = error
@@ -572,6 +575,8 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
           // Ajustes de emulación de PlayStation 2 (v0.59.4)
           // y los hilos con que ha abierto de verdad (v0.60.0): uno si la app no está aislada
           ...(juego.sistema === 'ps2' ? { ps2: opcionesPs2(c), hilos: creada.hilosNucleo, aislada: globalThis.crossOriginIsolated === true } : {}),
+          // PlayStation 2 y GameCube (v0.126.0)
+          ...(conMejora(juego.sistema) ? { mejora: c.mejoraImagen } : {}),
           // Filtro de imagen elegido (v0.54.2): las líneas y la rejilla cambian cómo se ve la imagen
           filtro: c.filtro,
           intensidadFiltro: c.intensidadFiltro,
@@ -999,6 +1004,19 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
     if (!cargando && sistema === 'n3ds') for (const [k, v] of Object.entries(opciones3ds({ resolucion3ds: controles.resolucion3ds }))) sesion.current?.opcion(k, v)
   }, [controles.resolucion3ds, cargando, sistema])
 
+  // «Mejorar imagen» (v0.126.0), con el juego en marcha: el núcleo escala la imagen a los puntos que ocupa en la pantalla
+  const mejora = conMejora(sistema) ? controles.mejoraImagen : 'no'
+  useEffect(() => {
+    if (cargando || !conMejora(sistema)) return
+    // Sin mejora, la medida da igual: que girar el iPhone no mande nada
+    sesion.current?.opcion(OPCION_MEJORA, mejora === 'no' ? valorMejora('no', 0, 0) : valorMejora(mejora, enPantalla.ancho, enPantalla.alto))
+  }, [mejora, enPantalla, cargando, sistema])
+  const mejoraAnotada = useRef('')
+  useEffect(() => {
+    if (mejoraAnotada.current && mejoraAnotada.current !== mejora) registrar('info', 'Mejorar imagen cambiado', { mejora, medida: `${enPantalla.ancho}x${enPantalla.alto}` })
+    mejoraAnotada.current = mejora
+  }, [mejora, enPantalla])
+
   // Temporizador de sueño: aviso a 5 minutos y, al acabar, pausa con todo guardado
   useEffect(() => {
     if (finSueno === null) return
@@ -1300,6 +1318,8 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
       // Tamaño de un píxel del juego en pantalla, para los filtros de imagen
       imagen.current?.style.setProperty('--px', `${w / nativo.ancho}px`)
       imagen.current?.style.setProperty('--py', `${h / nativo.alto}px`)
+      const puntos = window.devicePixelRatio || 1
+      setEnPantalla((p) => (p.ancho === Math.round(w * puntos) && p.alto === Math.round(h * puntos) ? p : { ancho: Math.round(w * puntos), alto: Math.round(h * puntos) }))
       setPixel((p) => (p.px === w / nativo.ancho && p.py === h / nativo.alto ? p : { px: w / nativo.ancho, py: h / nativo.alto }))
     }
     ajustar()
@@ -1311,7 +1331,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
   return (
     <div className={`giro ${girada ? `girada ${ajustes.girarPantalla}` : ''}`} data-giro={girada ? (ajustes.girarPantalla === 'derecha' ? 90 : -90) : 0}>
     <div
-      className={`juego ${controles.nitido ? '' : 'suave'} ${unaMano ? 'una-mano' : ''} ${controles.pantallaGrande ? 'grande' : ''} ${mando.jrpg ? 'jrpg' : ''} ${conMando ? 'con-mando' : ''} ${tapado ? 'tapado' : ''} ${soloImagen ? 'solo-imagen' : ''}`}
+      className={`juego ${controles.nitido && mejora === 'no' ? '' : 'suave'} ${unaMano ? 'una-mano' : ''} ${controles.pantallaGrande ? 'grande' : ''} ${mando.jrpg ? 'jrpg' : ''} ${conMando ? 'con-mando' : ''} ${tapado ? 'tapado' : ''} ${soloImagen ? 'solo-imagen' : ''}`}
       onPointerDownCapture={(e) => {
         // En la DS y la 3DS, la imagen es la pantalla táctil y se toca para jugar (v0.51.8): solo fuera de ella. Se
         // mira el sitio y no lo tocado (v0.91.0), porque la capa de los botones está encima de la imagen

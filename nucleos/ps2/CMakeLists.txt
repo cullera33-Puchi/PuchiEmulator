@@ -48,6 +48,8 @@ target_link_options(play2 PRIVATE "-sINVOKE_RUN=0")
 target_link_options(play2 PRIVATE "-sFORCE_FILESYSTEM")
 # El lector de discos: los File del usuario llegan a cada hilo (pre.js) y se leen con FileReaderSync
 target_link_options(play2 PRIVATE "--pre-js=${CMAKE_CURRENT_SOURCE_DIR}/pre.js")
+# «Mejorar imagen» (v0.126.0): los filtros sobre la imagen terminada
+target_link_options(play2 PRIVATE "--js-library=${CMAKE_CURRENT_SOURCE_DIR}/../mejora/mejora.js")
 # Ajustes por juego de Play! (bucles de espera, parches), donde los busca (v0.58.1)
 target_link_options(play2 PRIVATE "--embed-file=${PLAY_ROOT}/GameConfig.xml@/usr/local/share/GameConfig.xml")
 target_link_options(play2 PRIVATE "-sALLOW_TABLE_GROWTH")

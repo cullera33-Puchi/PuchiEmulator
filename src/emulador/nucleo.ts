@@ -273,6 +273,8 @@ export type NucleoMotor = Pick<
    * ahorro solo evita llevarlas a la pantalla
    */
   ponerAhorro?(activo: boolean): void
+  /** Lo que mide la imagen del juego (v0.126.0): con «Mejorar imagen», el lienzo mide lo que la pantalla */
+  medidaBase?(): { ancho: number; alto: number }
 }
 
 export interface FicheroSombreadores {

@@ -51,6 +51,8 @@ ENLACE=(-O3 -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=268435456 -sMAXIMUM_MEMORY=
 	"-sEXPORTED_RUNTIME_METHODS=['ccall','FS','HEAPU8','HEAP16','HEAPU32','UTF8ToString','specialHTMLTargets','addFunction','wasmMemory','wasmTable']"
 	"-sEXPORTED_FUNCTIONS=['_main','_malloc','_free']"
 	-sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sFULL_ES3 -sGL_ENABLE_GET_PROC_ADDRESS
+	# «Mejorar imagen» (v0.126.0): los filtros sobre la imagen terminada
+	--js-library "$RAIZ/nucleos/mejora/mejora.js"
 	-sALLOW_TABLE_GROWTH=1 -sASYNCIFY "-sASYNCIFY_ONLY=@$RAIZ/nucleos/gc/gc_asyncify.txt" --profiling-funcs
 	# Lo que hace falta de la carpeta Sys de Dolphin, en /puchisys (una sola opción: CMake quita las
 	# repetidas); gc_iniciar lo pasa a donde Dolphin lo busca:

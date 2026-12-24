@@ -4,7 +4,8 @@ name: Publicar en GitHub Pages
 # Requisito, una sola vez: Settings, Pages, Source: GitHub Actions.
 # Los núcleos (public/nucleos) ya van compilados en el repositorio: ver nucleos/README.md.
 #
-# Desde el 20/12/2026, en paralelo: las pruebas de navegador repartidas en cuatro máquinas y, a la vez,
+# Desde el 20/12/2026, en paralelo: las pruebas de navegador repartidas en varias máquinas (ocho desde el
+# 24/12/2026: con cuatro, la que llevaba PlayStation 2 y GameCube tardaba 11 minutos y las demás 4) y, a la vez,
 # los tests y el build de la página. Se publica solo si pasa todo. La medida de los núcleos va en su
 # propio flujo (rendimiento.yml) y la publicación no la espera.
 
@@ -24,14 +25,14 @@ concurrency:
 
 jobs:
   navegador:
-    name: Pruebas de navegador (${{ matrix.parte }} de 4)
+    name: Pruebas de navegador (${{ matrix.parte }} de 8)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
       # Si una parte falla, las otras siguen: así se ve todo lo que falla de una vez
       fail-fast: false
       matrix:
-        parte: [1, 2, 3, 4]
+        parte: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -48,7 +49,7 @@ jobs:
           npx playwright install chromium
           node -e "require('playwright').chromium.launch().then((n) => n.close())" || npx playwright install --with-deps chromium
       - name: Pruebas de navegador
-        run: npm run e2e -- --trace off --shard=${{ matrix.parte }}/4
+        run: npm run e2e -- --trace off --shard=${{ matrix.parte }}/8
 
   pagina:
     name: Tests y build de la página

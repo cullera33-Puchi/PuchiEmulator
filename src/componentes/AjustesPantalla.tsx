@@ -12,6 +12,7 @@ import { esLibro, type Pantallas3ds, type PantallasDS } from '../emulador/pantal
 import { Check } from 'lucide-react'
 import { Interruptor, Segmentado } from './Interfaz'
 import { conDibujoAparteGc, dibujoAparteGc } from '../lib/discoGc'
+import { conMejora } from '../lib/mejora'
 
 /** Disposiciones de DS, con una línea que explica cada una. */
 const OPCIONES_DS: ['apiladas' | 'lado' | 'libro' | 'grande' | 'una', string, string][] = [
@@ -51,6 +52,7 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
   const verPsp = !s || s === 'psp'
   const ver3ds = !s || s === 'n3ds'
   const verVita = !s || s === 'vita'
+  const verMejora = !s || conMejora(s)
   // La corrección de color es de mGBA: Game Boy Color y GBA
   const verColores = !s || s === 'gb' || s === 'gbc' || s === 'gba'
   // Desde el mismo juego (v0.100.0); antes había que salir a la biblioteca
@@ -73,11 +75,41 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
           <span>Lo más grande posible</span>
           <Interruptor etiqueta="Pantalla lo más grande posible" activo={a.pantallaGrande} alCambiar={(v) => cambiar({ pantallaGrande: v })} />
         </div>
-        <div className="separador" />
-        <div className="fila justify-between">
-          <span>Píxeles nítidos</span>
-          <Interruptor etiqueta="Píxeles nítidos" activo={a.nitido} alCambiar={(v) => cambiar({ nitido: v })} />
-        </div>
+        {verMejora && (
+          <>
+            <div className="separador" />
+            <div className="fila flex-col items-stretch gap-2 py-3">
+              <span>{juego ? 'Mejorar imagen' : 'PS2 y GameCube: mejorar imagen'}</span>
+              <Segmentado
+                etiqueta="Mejorar imagen"
+                valor={a.mejoraImagen}
+                opciones={[
+                  ['no', 'No'],
+                  ['bordes', 'Bordes suaves'],
+                  ['nitida', 'Con FSR'],
+                ]}
+                alCambiar={(v) => cambiar({ mejoraImagen: v })}
+              />
+              <span className="texto-13 text-zinc-500">
+                {a.mejoraImagen === 'nitida'
+                  ? 'Sin dientes de sierra y escalada a los puntos de tu pantalla. Es la que mejor se ve y la que más trabajo da a la tarjeta gráfica.'
+                  : a.mejoraImagen === 'bordes'
+                    ? 'Sin dientes de sierra, a la resolución del juego. Cuesta muy poco.'
+                    : 'La imagen tal como la dibuja la consola.'}
+              </span>
+            </div>
+          </>
+        )}
+        {/* Con la imagen mejorada no pinta nada: son dos formas de ampliarla (v0.126.0) */}
+        {!(conMejora(s) && a.mejoraImagen !== 'no') && (
+          <>
+            <div className="separador" />
+            <div className="fila justify-between">
+              <span>Píxeles nítidos</span>
+              <Interruptor etiqueta="Píxeles nítidos" activo={a.nitido} alCambiar={(v) => cambiar({ nitido: v })} />
+            </div>
+          </>
+        )}
         {verColores && (
           <>
             <div className="separador" />

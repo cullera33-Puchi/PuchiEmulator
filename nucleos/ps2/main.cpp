@@ -186,6 +186,9 @@ extern bool g_puchiBorrarProfundidad;
 extern bool g_puchiVentanas;
 extern bool g_puchiFilasJustas;
 extern bool g_puchiRepaso;
+// «Mejorar imagen» (v0.126.0, GSH_OpenGL::FlipImpl)
+extern int g_puchiMejora, g_puchiSalida[2], g_puchiNitidez;
+extern uint32 g_puchiMedidaImagen[2];
 // Imágenes que no se ven (v0.110.0, parche en Ee_SubSystem.cpp)
 extern std::atomic<uint32> g_puchiPaso;
 extern std::atomic<uint32> g_puchiImagenes;
@@ -248,6 +251,12 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 	if(clave == 46) g_puchiFilasJustas = valor != 0;
 	//La prueba de alfa de destino de un dibujo que repite el anterior, sin copiar la imagen (v0.121.0)
 	if(clave == 47) g_puchiRepaso = valor != 0;
+	// «Mejorar imagen» (v0.126.0): 0 nada, 1 bordes suaves, 2 además escalada a la medida que tiene en la pantalla
+	// (49 y 50, en puntos), y la nitidez en porcentaje. Se cambian en marcha
+	if(clave == 48) g_puchiMejora = (valor < 0) || (valor > 2) ? 0 : valor;
+	if(clave == 49) g_puchiSalida[0] = valor;
+	if(clave == 50) g_puchiSalida[1] = valor;
+	if(clave == 51) g_puchiNitidez = valor;
 	// Los atajos de la v0.111.0, para comparar: 1, desempaquetado del VIF; 2, paquetes del GIF; 4, vértices de la GS
 	if(clave == 34)
 	{
@@ -486,7 +495,7 @@ static bool crearContexto()
 	a.minorVersion = 0;
 	a.alpha = false;
 	a.antialias = false;
-	a.depth = true;
+	a.depth = false; // la GS dibuja en sus propios framebuffers: al lienzo solo va la imagen terminada
 	a.stencil = false;
 	a.preserveDrawingBuffer = false;
 	contexto = emscripten_webgl_create_context("!lienzo", &a);
@@ -1592,6 +1601,9 @@ extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_dibujado(int cual)
 	case 31: return g_puchiCrecidas.load();
 	// Dibujos con prueba de alfa de destino hechos sin copiar la imagen (v0.121.0)
 	case 32: return g_puchiRepasos.load();
+	// Lo que mide la imagen terminada, antes de los filtros (v0.126.0)
+	case 33: return g_puchiMedidaImagen[0];
+	case 34: return g_puchiMedidaImagen[1];
 	case 8: return g_puchiAlfaDestinoCopias.load();
 	case 7: return g_puchiProfundidadesCargadas.load();
 	case 6: return g_puchiDescargas.load();

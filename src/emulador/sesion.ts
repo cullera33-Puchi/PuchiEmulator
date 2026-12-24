@@ -21,6 +21,7 @@ import type { PackTexturas } from '../lib/texturasPsp'
 import { envios } from '../lib/trucos'
 import { registrar } from '../lib/registro'
 import { admiteAdelanto, admiteSeis, SISTEMAS } from '../lib/sistemas'
+import { conMejora } from '../lib/mejora'
 import { fotogramasDeAdelanto } from './adelanto'
 import { altavoz } from './audio'
 import { AtajosMando, bit, botonesDeMando, botonesDeMandoGc, gatillosDeMando, MANDO, palancaDeMando, pulsadosMando, type AtajoMando, type LecturaMando, type NombreBoton } from './botones'
@@ -162,11 +163,25 @@ function marcarCargaAuto(juegoId: string | null): void {
 }
 
 /** Contexto para enseñar las imágenes del motor: sin copiarlas si se puede; si no, en 2D. */
-/** La imagen que se ve, en PNG, para la miniatura de un estado guardado. */
-function capturaDelLienzo(lienzo: HTMLCanvasElement): Promise<ArrayBuffer | undefined> {
+/**
+ * La imagen que se ve, en PNG, para la miniatura de un estado guardado. En PlayStation 2 y GameCube (`tele`), a 640 x 480:
+ * su lienzo no tiene la proporción con la que se ve y, con «Mejorar imagen», mide lo que la pantalla (v0.126.0)
+ */
+function capturaDelLienzo(lienzo: HTMLCanvasElement, tele: boolean): Promise<ArrayBuffer | undefined> {
   return new Promise((resolver) => {
     try {
-      lienzo.toBlob((b) => (b ? b.arrayBuffer().then(resolver, () => resolver(undefined)) : resolver(undefined)), 'image/png')
+      let de = lienzo
+      if (tele) {
+        de = document.createElement('canvas')
+        de.width = 640
+        de.height = 480
+        const c = de.getContext('2d', { alpha: false })
+        if (c) {
+          c.imageSmoothingQuality = 'high'
+          c.drawImage(lienzo, 0, 0, 640, 480)
+        } else de = lienzo
+      }
+      de.toBlob((b) => (b ? b.arrayBuffer().then(resolver, () => resolver(undefined)) : resolver(undefined)), 'image/png')
     } catch {
       resolver(undefined)
     }
@@ -304,6 +319,8 @@ export class Sesion {
   private principal: PrincipalDS = 'abajo'
   private mini: ImageBitmapRenderingContext | CanvasRenderingContext2D | null = null
   private tamano = { ancho: 0, alto: 0 }
+  /** Lo que mide la imagen del juego, que con «Mejorar imagen» no es la del lienzo (v0.126.0) */
+  private base = { ancho: 0, alto: 0 }
   // El núcleo ha fallado (memoria corrupta): desde ese momento no se guarda nada suyo
   private roto = false
   private cargaAutoPendiente = false
@@ -486,7 +503,11 @@ export class Sesion {
       lienzo.height = imagenes.alto
       // Cambiar el tamaño del lienzo deja el 2D como nuevo
       if ('imageSmoothingEnabled' in this.contexto) this.contexto.imageSmoothingEnabled = false
-      this.o.alCambiarTamano?.(imagenes.ancho, imagenes.alto)
+    }
+    const base = imagenes.base ?? imagenes
+    if (this.base.ancho !== base.ancho || this.base.alto !== base.alto) {
+      this.base = { ancho: base.ancho, alto: base.alto }
+      this.o.alCambiarTamano?.(base.ancho, base.alto)
     }
     ensenar(this.contexto, imagenes.imagen)
     if (imagenes.mini) {
@@ -1606,7 +1627,7 @@ export class Sesion {
     if (!r || this.roto) return false
     // Nintendo 64: el motor no tiene la imagen (la dibuja el núcleo), se toma la que se ve. No en el
     // estado «auto», que no se enseña: al pasar a segundo plano, iOS da poco tiempo (v0.36.0)
-    const captura = r.captura ?? (ranura === 'auto' ? undefined : await capturaDelLienzo(this.o.lienzo))
+    const captura = r.captura ?? (ranura === 'auto' ? undefined : await capturaDelLienzo(this.o.lienzo, conMejora(this.o.juego.sistema)))
     const datos = buferDe(r.datos)
     // PlayStation con varios discos (v0.47.0): el disco puesto va con el estado
     const disco = this.discoPuesto
@@ -1638,7 +1659,7 @@ export class Sesion {
     const r = await this.motor.guardarEstado().catch(() => null)
     if (!r || this.roto) return null
     const disco = this.discoPuesto
-    const captura = r.captura ?? (await capturaDelLienzo(this.o.lienzo))
+    const captura = r.captura ?? (await capturaDelLienzo(this.o.lienzo, conMejora(this.o.juego.sistema)))
     return { id: this.o.juego.id, ranura: 'auto', datos: buferDe(r.datos), fecha: Date.now(), captura, ...(disco ? { disco } : {}) }
   }
 

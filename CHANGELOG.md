@@ -1,5 +1,15 @@
 # Cambios
 
+## 0.126.0 (24/12/2026)
+
+«Mejorar imagen» en PlayStation 2 y GameCube, a petición del usuario: suavizado de bordes y escalado FSR 1 de AMD, por juego.
+
+- En Pantalla, tres opciones que se cambian con el juego en marcha: «No»; «Bordes suaves», que quita los dientes de sierra a la resolución del juego; y «Con FSR», que además escala la imagen a los puntos que ocupa en la pantalla y le devuelve la nitidez. Por defecto, «No».
+- Los filtros van dentro del núcleo, en la tarjeta gráfica que ha dibujado la imagen (`nucleos/mejora/mejora.js`, el mismo para las dos consolas): el suavizado es propio y el escalado (EASU) y la nitidez (RCAS) son los de FidelityFX Super Resolution 1.0, con licencia MIT, adaptados a WebGL 2.
+- PlayStation 2, siempre: la imagen llena su sitio. Los juegos americanos y japoneses tenían una franja negra arriba y otra abajo, y los europeos una a cada lado, y la imagen salía algo aplastada: el núcleo la encajaba en un lienzo de 640 x 480 en lugar de llenarlo, como hace la tele.
+- La miniatura de los estados guardados de estas dos consolas, siempre a 640 x 480.
+- «Juego abierto» lleva `mejora` y «Rendimiento», la medida de la imagen en `tamano`.
+
 ## 0.125.0 (24/12/2026)
 
 Juegos en iCloud, primera versión, a petición del usuario: la biblioteca enseña un juego sin tenerlo guardado en el iPhone.

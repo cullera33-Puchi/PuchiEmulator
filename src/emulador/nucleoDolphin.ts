@@ -16,6 +16,7 @@
 import { comprimirEstado, descomprimirEstado } from './estadoComprimido'
 import { zipSync } from 'fflate'
 import type { NombreNucleo } from '../lib/sistemas'
+import { leerMejora, OPCION_MEJORA } from '../lib/mejora'
 import type { FicheroSombreadores, NucleoMotor } from './nucleo'
 import { prepararNucleo } from './nucleo'
 import { puedeDosHilos } from './nucleoPlay'
@@ -254,6 +255,8 @@ export class NucleoDolphin implements NucleoMotor {
   /** Un campo por tanda, recuperando el retraso sin esperar (v0.81.12) */
   readonly unoConDeuda = true
   readonly lienzoGL: OffscreenCanvas
+  /** Lo que mide la imagen sin «Mejorar imagen» (v0.126.0) */
+  private base = { ancho: ANCHO, alto: ALTO }
   private readonly m: ModuloDolphin
   private readonly sonidoPtr: number
   private mascara = 0
@@ -424,6 +427,7 @@ export class NucleoDolphin implements NucleoMotor {
       }
     }
     const n = new NucleoDolphin(m, lienzo, traductor, errorTr, hilos)
+    n.base = { ancho, alto }
     // Pasos del arranque dentro del primer campo (v0.98.1): el motor de dibujo y cómo va la lista de gráficos
     m.puchiPaso = (que, a, b, hora) => n.pasoArranque(que, a, b, hora)
     if (opciones['gc-palanca'] === 'fzero') n.calibrado = 'fzero'
@@ -1218,7 +1222,18 @@ export class NucleoDolphin implements NucleoMotor {
     fs.mkdirTree(CARPETA_CACHE)
     for (const f of lista) if (ES_LISTA_SOMBREADORES.test(f.nombre)) fs.writeFile(`${CARPETA_CACHE}/${f.nombre}`, f.datos)
   }
-  opcion(): void {}
+  /** Solo «Mejorar imagen» (v0.126.0) se cambia con el juego en marcha */
+  opcion(clave: string, valor: string): void {
+    if (clave !== OPCION_MEJORA) return
+    const { modo, ancho, alto } = leerMejora(valor)
+    this.m._gc_ajuste(20, ancho)
+    this.m._gc_ajuste(21, alto)
+    this.m._gc_ajuste(19, modo)
+  }
+
+  medidaBase(): { ancho: number; alto: number } {
+    return this.base
+  }
   ponerMando(): void {}
   puntero(): void {}
   ponerTrucos(): number {

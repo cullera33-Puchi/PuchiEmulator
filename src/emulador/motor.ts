@@ -215,7 +215,7 @@ export class Motor {
     this.disposicion = c.disposicion
     this.reduccion = c.reduccion ?? 1
     this.conRebobinado = c.conRebobinado
-    if (nucleo.imagenAparte) nucleo.alImagenAparte = (imagen, ancho, alto) => this.llegaAparte({ imagen, ancho, alto })
+    if (nucleo.imagenAparte) nucleo.alImagenAparte = (imagen, ancho, alto) => this.llegaAparte({ imagen, ancho, alto, base: nucleo.medidaBase?.() })
   }
 
   private llegaAparte(i: Imagenes): void {
@@ -432,7 +432,7 @@ export class Motor {
       const debajo = this.nucleo.imagenDebajo?.()
       if (debajo) return { imagen: debajo, ancho: debajo.width, alto: debajo.height }
       try {
-        return { imagen: gl.transferToImageBitmap(), ancho: gl.width, alto: gl.height }
+        return { imagen: gl.transferToImageBitmap(), ancho: gl.width, alto: gl.height, base: this.nucleo.medidaBase?.() }
       } catch {
         // El iPhone se acaba de llevar la tarjeta gráfica (v0.108.0): el fotograma siguiente sigue con otra o lo dice
         return null

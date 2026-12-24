@@ -1167,6 +1167,14 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
                 <span className="shrink-0 text-zinc-500">Apache 2.0</span>
               </a>
               <div className="separador" />
+              <a className="fila justify-between gap-3" href="https://github.com/GPUOpen-Effects/FidelityFX-FSR" target="_blank" rel="noreferrer">
+                <span className="min-w-0">
+                  <span className="block">Escalado de la imagen</span>
+                  <span className="block texto-13 text-zinc-500">FidelityFX Super Resolution 1.0, de AMD</span>
+                </span>
+                <span className="shrink-0 text-zinc-500">MIT</span>
+              </a>
+              <div className="separador" />
               <a className="fila justify-between" href="https://github.com/libretro/libretro-database" target="_blank" rel="noreferrer">
                 <span>Trucos</span>
                 <span className="text-zinc-500">libretro-database, CC BY-SA 4.0</span>

@@ -6860,8 +6860,7 @@ test('PlayStation 2: la pantalla empieza en la fila que dice el juego (DBY), sin
   await page.getByRole('button', { name: /^prueba-ps2-pantalla-dby, PlayStation 2/ }).click()
   await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
   await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
-  // Arriba, el fondo (morado), no negro: la imagen de 448 filas va centrada en el lienzo de 480, desde la 16, y la
-  // fila 24 es la 8 de la imagen
+  // Arriba, el fondo (morado), no negro: la fila 22 de las 448 de la imagen
   const arriba = () => page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => { const t = document.createElement('canvas'); t.width = c.width; t.height = c.height; const g = t.getContext('2d')!; g.drawImage(c, 0, 0); return Array.from(g.getImageData(Math.round(c.width * 0.5), Math.round(c.height * 0.05), 1, 1).data.slice(0, 3)) })
   await expect.poll(async () => Math.max(...(await arriba())), { timeout: 10_000 }).toBeGreaterThan(60)
   await expect.poll(rendimiento, { timeout: 25_000 }).toContain('"pantalla":')
@@ -7315,6 +7314,90 @@ test('GameCube y PlayStation 2: contador de FPS con su interruptor en Pantalla; 
   await expect(page.getByRole('radiogroup', { name: 'Velocidad' })).toBeVisible()
   await expect(page.getByRole('switch', { name: 'Contador de FPS' })).toHaveCount(0)
 })
+
+for (const [consola, disco, base, exacta] of [
+  ['PlayStation 2', 'prueba-ps2-pantalla.iso', '640x448', '640x448'],
+  ['GameCube', 'prueba-gc.iso', '640x480', '640x4'],
+] as const)
+  test(`${consola}: «Mejorar imagen» suaviza los bordes o escala la imagen a la pantalla, con el juego en marcha (v0.126.0)`, async ({ page, browserName }) => {
+    test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+    test.setTimeout(150_000)
+    await page.goto('/')
+    await selector(page).setInputFiles(rom(disco))
+    await entrar(page, consola)
+    await page.getByRole('button', { name: new RegExp(`^${disco.replace('.iso', '')}, ${consola}`) }).first().click()
+    await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 90_000 })
+    const pantalla = page.getByTestId('pantalla')
+    const medida = () => pantalla.evaluate((c: HTMLCanvasElement) => `${c.width}x${c.height}`)
+    // Una muestra de la imagen a 32 x 24, para comparar lo mismo a distintas medidas; y cuántos colores hay, que no sea negra
+    const muestra = () =>
+      pantalla.evaluate((c: HTMLCanvasElement) => {
+        const t = document.createElement('canvas')
+        t.width = 32
+        t.height = 24
+        const g = t.getContext('2d')!
+        g.imageSmoothingQuality = 'high'
+        g.drawImage(c, 0, 0, 32, 24)
+        return [...g.getImageData(0, 0, 32, 24).data]
+      })
+    const diferencia = (a: number[], b: number[]) => a.reduce((n, v, i) => n + Math.abs(v - b[i]), 0) / a.length
+    const elegir = async (opcion: string) => {
+      await page.getByRole('button', { name: 'Menú' }).click()
+      await page.getByRole('button', { name: /^Pantalla/ }).click()
+      await page.getByRole('radiogroup', { name: 'Mejorar imagen' }).getByRole('radio', { name: opcion }).click()
+      // «Píxeles nítidos» es otra forma de ampliar la imagen: con la mejora no sale
+      await expect(page.getByRole('switch', { name: 'Píxeles nítidos' })).toHaveCount(opcion === 'No' ? 1 : 0)
+      await page.getByRole('button', { name: 'Volver al menú' }).click()
+      await page.getByRole('button', { name: 'Seguir jugando' }).click()
+    }
+    // Sin mejora, la imagen de la consola, sin franjas negras
+    await expect.poll(medida, { timeout: 20_000 }).toBe(base)
+    await page.waitForTimeout(1500)
+    const antes = await muestra()
+    expect(new Set(antes).size).toBeGreaterThan(4)
+    // Con FSR, los puntos que ocupa en la pantalla
+    await elegir('Con FSR')
+    const enPantalla = await pantalla.evaluate((c: HTMLCanvasElement) => `${Math.round(parseFloat(c.style.width) * devicePixelRatio)}x${Math.round(parseFloat(c.style.height) * devicePixelRatio)}`)
+    expect(Number(enPantalla.split('x')[0])).toBeGreaterThan(900)
+    await expect.poll(medida, { timeout: 20_000 }).toBe(enPantalla)
+    expect(diferencia(await muestra(), antes)).toBeLessThan(6)
+    // Y la del juego sigue siendo la suya para lo demás (los filtros de la pantalla van por sus puntos)
+    // La miniatura de un guardado, a 640 x 480 aunque la imagen sea más grande
+    await page.getByRole('button', { name: 'Guardar rápido' }).click()
+    await expect
+      .poll(
+        () =>
+          page.evaluate(async () => {
+            const bd = await new Promise<IDBDatabase>((si, no) => {
+              const p = indexedDB.open('puchiemulator')
+              p.onsuccess = () => si(p.result)
+              p.onerror = () => no(p.error)
+            })
+            const e = await new Promise<{ ranura: string; captura?: ArrayBuffer }[]>((si) => {
+              const p = bd.transaction('estados').objectStore('estados').getAll()
+              p.onsuccess = () => si(p.result)
+            })
+            bd.close()
+            const c = e.find((x) => x.ranura === 'rapida')?.captura
+            if (!c) return ''
+            const i = await createImageBitmap(new Blob([c]))
+            return `${i.width}x${i.height}`
+          }),
+        { timeout: 20_000 },
+      )
+      .toBe('640x480')
+    // Bordes suaves: a la medida de la imagen del juego
+    await elegir('Bordes suaves')
+    await expect.poll(medida, { timeout: 20_000 }).toContain(exacta)
+    expect(diferencia(await muestra(), antes)).toBeLessThan(6)
+    // Y quitarla deja la imagen de antes
+    await elegir('No')
+    await expect.poll(medida, { timeout: 20_000 }).toBe(base)
+    expect(diferencia(await muestra(), antes)).toBeLessThan(3)
+    const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
+    expect(registro).toContain('Mejorar imagen cambiado')
+    expect(registro).not.toContain('El emulador ha fallado')
+  })
 
 test('GameCube: con «Ahorrar batería» se dibuja una de cada dos imágenes, sin perder las que el juego guarda una sola vez (v0.122.0)', async ({ page, browserName }) => {
   const disco = rom('prueba-gc-ahorro.iso')

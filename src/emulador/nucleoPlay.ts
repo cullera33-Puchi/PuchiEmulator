@@ -14,6 +14,7 @@
  */
 import { PasoImagenes } from './pasoImagenes'
 import type { NombreNucleo } from '../lib/sistemas'
+import { leerMejora, OPCION_MEJORA } from '../lib/mejora'
 import type { FicheroSombreadores, NucleoMotor } from './nucleo'
 import { prepararNucleo } from './nucleo'
 import { desempaquetarTarjeta, empaquetarTarjeta, entradasDeCarpeta, TarjetaVacia, type EntradaTarjeta } from './tarjetaCarpeta'
@@ -1042,7 +1043,18 @@ export class NucleoPlay implements NucleoMotor {
   leerSombreadores(): FicheroSombreadores[] {
     return []
   }
-  opcion(): void {}
+  /** Solo «Mejorar imagen» (v0.126.0) se cambia con el juego en marcha */
+  opcion(clave: string, valor: string): void {
+    if (clave !== OPCION_MEJORA) return
+    const { modo, ancho, alto } = leerMejora(valor)
+    this.m._ps2_ajuste(49, ancho)
+    this.m._ps2_ajuste(50, alto)
+    this.m._ps2_ajuste(48, modo)
+  }
+
+  medidaBase(): { ancho: number; alto: number } {
+    return { ancho: this.m._ps2_dibujado?.(33) || this.lienzoGL.width, alto: this.m._ps2_dibujado?.(34) || this.lienzoGL.height }
+  }
   ponerMando(): void {}
   puntero(): void {}
   ponerTrucos(): number {
