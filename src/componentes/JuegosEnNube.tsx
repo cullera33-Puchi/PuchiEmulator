@@ -15,6 +15,7 @@ import { registrar } from '../lib/registro'
 import { SISTEMAS } from '../lib/sistemas'
 import { useAnadirJuegos } from './AnadirJuegos'
 import { Hoja, useInterfaz } from './Interfaz'
+import { LeyendaNube } from './NubeJuego'
 
 /** La biblioteca ha cambiado fuera de la pantalla que la enseña: que la vuelva a leer */
 export const JUEGOS_CAMBIADOS = 'juegos-cambiados'
@@ -161,6 +162,8 @@ export function useQuitarDescarga(alCambiar: (j: Juego) => Promise<void> | void)
     const hecho = await quitarDescarga(j.id)
     if (!hecho) return false
     avisar(`Descarga quitada: ${tamano(hecho.bytes)} libres`)
+    // El inicio, montado debajo, también enseña la nube (v0.128.0)
+    avisarJuegosCambiados()
     await alCambiar(hecho.juego)
     return true
   }
@@ -221,6 +224,7 @@ export function HojaNube({ abierta, alCerrar, alCambiar }: { abierta: boolean; a
     } finally {
       setHaciendo(false)
       setElegidos(new Set())
+      avisarJuegosCambiados()
       await leer()
       await alCambiar()
     }
@@ -229,8 +233,8 @@ export function HojaNube({ abierta, alCerrar, alCambiar }: { abierta: boolean; a
   return (
     <Hoja abierta={abierta} alCerrar={alCerrar} titulo="Juegos en iCloud">
       <p className="pie-grupo mb-2">
-        Un juego puede estar en la biblioteca sin ocupar sitio aquí: su fichero se queda en iCloud y lo eliges cuando quieras jugar. La partida, los estados y la carátula siempre se quedan en el iPhone.
-        {fuera ? ` Ahora hay ${plural(fuera, 'juego', 'juegos')} así.` : ''}
+        <LeyendaNube /> La partida, los estados y la carátula se quedan siempre en el iPhone. La app no sube los juegos a iCloud: sus ficheros tienen que estar ya allí.
+        {fuera ? ` Ahora hay ${plural(fuera, 'juego', 'juegos')} en iCloud.` : ''}
       </p>
       <div className="lista">
         <button className="fila text-acento dark:text-acento-oscuro" onClick={anadir.abrirSinDescargar}>

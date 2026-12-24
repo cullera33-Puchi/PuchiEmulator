@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.128.0",
+    "fecha": "24/12/2026",
+    "cambios": [
+      "Todas las carátulas llevan una nube. Llena y azul: el juego está en iCloud, no en el iPhone, y al tocarlo eliges su fichero.",
+      "Vacía: el juego está en el iPhone, listo para jugar. Se ve en la biblioteca y en «Seguir jugando».",
+      "Para mandar un juego a la nube llena: mantén pulsada su carátula, «Quitar la descarga». Antes, comprueba que tienes su fichero en iCloud: la app no lo sube."
+    ]
+  },
+  {
     "version": "0.127.0",
     "fecha": "24/12/2026",
     "cambios": [

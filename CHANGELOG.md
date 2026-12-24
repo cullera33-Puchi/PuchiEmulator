@@ -1,5 +1,14 @@
 # Cambios
 
+## 0.128.0 (24/12/2026)
+
+La nube de iCloud, a la vista en cada carátula, a petición del usuario.
+
+- La nube en la carátula de todos los juegos, para ver de un vistazo dónde está cada uno: llena y en azul, el juego está en iCloud y no en el iPhone; vacía, está en el iPhone, listo para jugar (`NubeJuego`). En la biblioteca, en «Seguir jugando» y en la vista de consola.
+- Al pie de la biblioteca, qué quiere decir cada nube. Los textos de «Quitar la descarga» y de «Juegos en iCloud» dicen también que la app no sube los juegos a iCloud: sus ficheros tienen que estar ya allí.
+- Al quitar una descarga, el inicio, montado debajo de la biblioteca, se pone al día al momento.
+- Con lector de pantalla y con el mando, «Seguir jugando» dice también si el juego está en iCloud, y la ayuda de la A pone «Descargar».
+
 ## 0.127.0 (24/12/2026)
 
 Resolución de PlayStation 2, a petición del usuario: x1, x1,25, x1,5, x1,75 y x2, por juego.

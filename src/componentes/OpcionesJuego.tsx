@@ -407,7 +407,7 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
                     <span className="text-zinc-500">{tamano(detalle.juego.tam + (detalle.juego.texturas?.tam ?? 0))}</span>
                   </button>
                 </div>
-                <p className="pie-grupo">Deja el juego en iCloud: sigue en la biblioteca, con su partida y sus estados, y no ocupa sitio en el iPhone hasta que vuelvas a jugar.</p>
+                <p className="pie-grupo">Libera su sitio en el iPhone. El juego sigue en la biblioteca, con la nube llena, su partida y sus estados. La app no lo sube a iCloud: su fichero tiene que estar ya allí. Para volver a jugar, tócalo y elige ese fichero.</p>
               </>
             )}
 

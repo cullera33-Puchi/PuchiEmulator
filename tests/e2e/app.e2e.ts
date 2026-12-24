@@ -1250,6 +1250,10 @@ test('un juego se deja en iCloud y vuelve al elegir su fichero, con su partida (
   await page.waitForTimeout(500)
   await page.getByRole('alertdialog').getByRole('button', { name: 'Quitar la descarga', exact: true }).click()
   await expect(page.getByText(/Descarga quitada/)).toBeVisible()
+  // La nube de la carátula se llena (v0.128.0)
+  await expect(page.getByTestId('en-iphone')).toHaveCount(0)
+  // En la biblioteca y en el inicio, que está debajo
+  await expect(page.getByTestId('en-nube')).toHaveCount(2)
   await page.getByRole('button', { name: 'Seguir donde lo dejé' }).click()
   // En lugar de abrirse, pide el fichero
   const hoja = page.getByTestId('descargar-juego')
@@ -1266,7 +1270,10 @@ test('un juego se deja en iCloud y vuelve al elegir su fichero, con su partida (
   // El de otro juego no se ha quedado en la biblioteca, y este ya no lleva la nube
   await expect(page.getByRole('button', { name: 'prueba, Game Boy Advance', exact: true })).toBeVisible()
   await expect(page.getByTestId('en-nube')).toHaveCount(0)
+  await expect(page.getByTestId('en-iphone').first()).toBeVisible()
   await page.getByRole('button', { name: 'Consolas' }).click()
+  // También en el inicio, vacía
+  await expect(page.getByTestId('seguir-jugando').getByTestId('en-iphone')).toHaveCount(1)
   await expect(page.getByRole('button', { name: /^Game Boy y Game Boy Color, 1/ })).toHaveCount(0)
 })
 
@@ -1285,7 +1292,7 @@ test('Almacenamiento: añadir un disco sin descargarlo, traerlo y quitar varias 
   await expect(page.getByText(/Juego añadido a PlayStation, sin descargar/)).toBeVisible({ timeout: 15_000 })
   const discos = () => page.evaluate(async () => { const n: string[] = []; const c = await (await navigator.storage.getDirectory()).getDirectoryHandle('discos', { create: true }); for await (const [k] of (c as unknown as { entries(): AsyncIterable<[string, unknown]> }).entries()) n.push(k); return n.length })
   expect(await discos()).toBe(0)
-  await expect(hoja.getByText('Ahora hay 1 juego así.')).toBeVisible()
+  await expect(hoja.getByText('Ahora hay 1 juego en iCloud.')).toBeVisible()
   await page.goto('/')
   await entrar(page, 'PlayStation')
   await expect(page.getByTestId('en-nube')).toHaveCount(1)
@@ -1312,7 +1319,7 @@ test('Almacenamiento: añadir un disco sin descargarlo, traerlo y quitar varias 
   await page.getByRole('alertdialog').getByRole('button', { name: 'Quitar la descarga', exact: true }).click()
   await expect(page.getByText(/2 descargas quitadas/)).toBeVisible()
   expect(await discos()).toBe(0)
-  await expect(hoja.getByText('Ahora hay 2 juegos así.')).toBeVisible()
+  await expect(hoja.getByText('Ahora hay 2 juegos en iCloud.')).toBeVisible()
 })
 
 test('la hoja de bienvenida sale la primera vez y no vuelve', async ({ page }) => {

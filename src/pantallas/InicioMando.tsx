@@ -7,6 +7,7 @@ import { useState } from 'react'
 import { Star } from 'lucide-react'
 import { BotonLargo } from '../componentes/BotonLargo'
 import { DibujoConsola } from '../componentes/Consolas'
+import { NubeJuego } from '../componentes/NubeJuego'
 import type { Juego } from '../lib/almacen'
 import { duracion } from '../lib/estadisticas'
 import { cuando, plural } from '../lib/formato'
@@ -45,8 +46,8 @@ export function InicioMando({ recientes, consolas, foto, cuantos, tiempoDe, alJu
                 alMantener={() => alOpciones(r.juego)}
                 className="caratula-mando"
                 data-juego={r.juego.id}
-                data-ayuda="Jugar"
-                aria-label={i ? `${r.juego.nombre}, ${SISTEMAS[r.juego.sistema].nombre}: seguir` : `Seguir jugando a ${r.juego.nombre}`}
+                data-ayuda={r.juego.enNube ? 'Descargar' : 'Jugar'}
+                aria-label={i ? `${r.juego.nombre}, ${SISTEMAS[r.juego.sistema].nombre}: seguir${r.juego.enNube ? ', en iCloud' : ''}` : `Seguir jugando a ${r.juego.nombre}${r.juego.enNube ? ', en iCloud' : ''}`}
                 onFocus={() => setMarcado(r.juego.id)}
                 onClick={() => alJugar(r)}
               >
@@ -57,6 +58,7 @@ export function InicioMando({ recientes, consolas, foto, cuantos, tiempoDe, alJu
                     <span className="line-clamp-4">{r.juego.nombre}</span>
                   </span>
                 )}
+                <NubeJuego juego={r.juego} />
                 {r.juego.favorito && (
                   <span className="absolute top-1.5 right-1.5 grid size-6 place-items-center rounded-full bg-black/55 text-amber-300">
                     <Star size={14} fill="currentColor" />

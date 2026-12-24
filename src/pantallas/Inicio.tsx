@@ -10,6 +10,7 @@ import { useAnadirJuegos } from '../componentes/AnadirJuegos'
 import { DibujoConsola } from '../componentes/Consolas'
 import { BotonLargo } from '../componentes/BotonLargo'
 import { useJuegosCambiados } from '../componentes/JuegosEnNube'
+import { NubeJuego } from '../componentes/NubeJuego'
 import { useFavoritoConMando } from '../componentes/favoritoMando'
 import { Hoja, useInterfaz } from '../componentes/Interfaz'
 import { useOpcionesJuego } from '../componentes/OpcionesJuego'
@@ -369,15 +370,16 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alJugar,
             <BotonLargo
               alMantener={() => void opcionesJuego.abrir(ultimo.juego)}
               data-juego={ultimo.juego.id}
-              data-ayuda="Jugar"
+              data-ayuda={ultimo.juego.enNube ? 'Descargar' : 'Jugar'}
               className="w-[150px] shrink-0 snap-start text-left active:opacity-70"
-              aria-label={`Seguir jugando a ${ultimo.juego.nombre}`}
+              aria-label={`Seguir jugando a ${ultimo.juego.nombre}${ultimo.juego.enNube ? ', en iCloud' : ''}`}
               onClick={() => {
                 void altavoz.activar(leerAjustes().sonarEnSilencio)
                 alJugar(ultimo.juego, ultimo.reanudar)
               }}
             >
               <span className="relative block size-[150px] overflow-hidden rounded-2xl shadow-sm" style={{ background: SISTEMAS[ultimo.juego.sistema].color }}>
+                <NubeJuego juego={ultimo.juego} />
                 {ultimo.caratula ? (
                   <img decoding="sync" src={ultimo.caratula} alt="" className="h-full w-full object-cover" />
                 ) : (
@@ -401,15 +403,16 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alJugar,
                     key={r.juego.id}
                     alMantener={() => void opcionesJuego.abrir(r.juego)}
                     data-juego={r.juego.id}
-                    data-ayuda="Jugar"
+                    data-ayuda={r.juego.enNube ? 'Descargar' : 'Jugar'}
                     className="w-24 shrink-0 snap-start text-left active:opacity-70"
-                    aria-label={`${r.juego.nombre}, ${SISTEMAS[r.juego.sistema].nombre}: seguir`}
+                    aria-label={`${r.juego.nombre}, ${SISTEMAS[r.juego.sistema].nombre}: seguir${r.juego.enNube ? ', en iCloud' : ''}`}
                     onClick={() => {
                       void altavoz.activar(leerAjustes().sonarEnSilencio)
                       alJugar(r.juego, r.reanudar)
                     }}
                   >
-                    <span className="block size-24 overflow-hidden rounded-xl shadow-sm" style={{ background: SISTEMAS[r.juego.sistema].color }}>
+                    <span className="relative block size-24 overflow-hidden rounded-xl shadow-sm" style={{ background: SISTEMAS[r.juego.sistema].color }}>
+                      <NubeJuego juego={r.juego} />
                       {r.caratula ? (
                         <img decoding="sync" src={r.caratula} alt="" className="h-full w-full object-cover" />
                       ) : (

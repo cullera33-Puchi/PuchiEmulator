@@ -5,7 +5,7 @@
  * Tocar un juego lo abre donde se dejó (si hay estado «auto»); mantenerlo pulsado o tocar «…» abre
  * sus opciones (`useOpcionesJuego`, las mismas que en el inicio desde la v0.86.0).
  */
-import { Check, ChevronLeft, ChevronRight, CloudDownload, Ellipsis, Gamepad2, Images, Plus, Search, Star, X } from 'lucide-react'
+import { Check, ChevronLeft, ChevronRight, Ellipsis, Gamepad2, Images, Plus, Search, Star, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useAnadirJuegos } from '../componentes/AnadirJuegos'
@@ -13,6 +13,7 @@ import { useFavoritoConMando } from '../componentes/favoritoMando'
 import { usePulsacionLarga, useVolverDeslizando } from '../componentes/gestos'
 import { Hoja, Segmentado, useInterfaz } from '../componentes/Interfaz'
 import { useJuegosCambiados } from '../componentes/JuegosEnNube'
+import { LeyendaNube, NubeJuego } from '../componentes/NubeJuego'
 import { useOpcionesJuego } from '../componentes/OpcionesJuego'
 import { useTexturasHd } from '../componentes/TexturasHd'
 import { consolaDePack } from '../lib/packsTexturas'
@@ -62,11 +63,7 @@ function Ficha({ juego, caratula, tiempo, alJugar, alOpciones, sinBoton }: { jue
               <Check size={12} strokeWidth={3} className="text-green-400" /> Terminado
             </span>
           )}
-          {juego.enNube && (
-            <span className="absolute top-1.5 left-1.5 z-[1] grid size-6 place-items-center rounded-full bg-black/55 text-white" aria-hidden data-testid="en-nube">
-              <CloudDownload size={14} />
-            </span>
-          )}
+          <NubeJuego juego={juego} />
           {juego.favorito && (
             <span className="absolute top-1.5 right-1.5 z-[1] grid size-6 place-items-center rounded-full bg-black/55 text-amber-300" aria-label="Favorito">
               <Star size={14} fill="currentColor" />
@@ -353,6 +350,11 @@ export function Biblioteca({ consola, alJugar, alVolver, alCambiarConsola }: Pro
             </p>
           )}
           {!busqueda && !vistaMando && <p className="pie-grupo mt-4 text-center">Toca un juego para seguir donde lo dejaste. Mantén pulsado para ver sus opciones.</p>}
+          {!busqueda && !vistaMando && (
+            <p className="pie-grupo mt-2 text-center">
+              <LeyendaNube />
+            </p>
+          )}
         </>
       )}
 
