@@ -642,7 +642,9 @@ test.describe('mando enganchado al iPhone: Razer Kishi V3 (v0.91.0)', () => {
     await expect(hoja).toHaveCount(0)
     await atajo(9)
     await expect.poll(() => marcado(page)).toBe('Seguir jugando')
-    await pulsar(13)
+    // La velocidad está dentro de Pantalla (v0.124.0)
+    for (let i = 0; i < 4 && !(await marcado(page)).startsWith('Pantalla'); i++) await pulsar(13)
+    await pulsar(0)
     for (let i = 0; i < 3 && (await page.locator('.foco-mando').getAttribute('role')) !== 'radio'; i++) await pulsar(13)
     for (let i = 0; i < 4 && (await marcado(page)) !== 'Normal'; i++) await pulsar(15)
     await pulsar(15)
@@ -650,6 +652,9 @@ test.describe('mando enganchado al iPhone: Razer Kishi V3 (v0.91.0)', () => {
     await expect(page.getByRole('radio', { name: 'x2' })).toHaveAttribute('aria-checked', 'true')
     await pulsar(14)
     await expect.poll(() => marcado(page)).toBe('Normal')
+    // B vuelve al menú, no al juego
+    await pulsar(1)
+    await expect(hoja).toHaveCount(1)
     await page.getByRole('button', { name: /^Salir/ }).click()
 
     // Al volver al inicio, el juego en la fila de arriba con sus datos, y todo cabe sin bajar
@@ -1115,7 +1120,11 @@ test('cámara lenta desde el menú: marca, la mitad de fotogramas, el juego resp
   await page.getByRole('button', { name: /prueba.*Game Boy Advance/i }).click()
   await expect(page.getByText('Cargando…')).toBeHidden()
   await page.getByRole('button', { name: 'Menú', exact: true }).click()
+  // Dentro de Pantalla desde la v0.124.0, y el menú dice la velocidad puesta
+  await page.getByRole('button', { name: /^Pantalla/ }).click()
   await page.getByRole('radiogroup', { name: 'Velocidad' }).getByRole('radio', { name: 'x0,5', exact: true }).click()
+  await page.getByRole('button', { name: 'Volver al menú' }).click()
+  await expect(page.getByRole('button', { name: /^Pantalla/ })).toContainText('x0,5')
   await page.getByRole('button', { name: 'Seguir jugando' }).click()
   await expect(page.getByTestId('marca-avance')).toHaveText('x0,5')
   await page.keyboard.down('KeyX')
@@ -2693,7 +2702,9 @@ test('girar la pantalla: con el iPhone en vertical, el juego se coloca en horizo
   await page.getByRole('button', { name: /prueba.*Game Boy Advance/i }).click()
   await expect(page.getByText('Cargando…')).toBeHidden()
   await page.getByRole('button', { name: 'Menú', exact: true }).click()
+  await page.getByRole('button', { name: /^Pantalla/ }).click()
   await page.getByRole('radiogroup', { name: 'Girar la pantalla' }).getByRole('radio', { name: 'A la derecha' }).click()
+  await page.getByRole('button', { name: 'Volver al menú' }).click()
   await page.getByRole('button', { name: 'Seguir jugando' }).click()
   const giro = page.locator('.giro')
   await expect(giro).toHaveClass(/girada/)
@@ -2708,7 +2719,9 @@ test('girar la pantalla: con el iPhone en vertical, el juego se coloca en horizo
   await page.mouse.up()
   // Volver a «No»
   await page.getByRole('button', { name: 'Menú', exact: true }).click()
+  await page.getByRole('button', { name: /^Pantalla/ }).click()
   await page.getByRole('radiogroup', { name: 'Girar la pantalla' }).getByRole('radio', { name: 'No' }).click()
+  await page.getByRole('button', { name: 'Volver al menú' }).click()
   await page.getByRole('button', { name: 'Seguir jugando' }).click()
   await expect(giro).not.toHaveClass(/girada/)
 })
@@ -2952,9 +2965,13 @@ test('ahorrar batería: 30 imágenes por segundo con el juego a su velocidad, po
   // Ritmo propio al pulso de la pantalla (v0.41.0): GBA, a 59,73, va casi al ritmo de una de 60 Hz
   expect((await registro()).filter((e) => e.m === 'Juego abierto').at(-1)?.x).toContain('"ritmo":"propio-pulso"')
   await page.getByRole('button', { name: 'Menú', exact: true }).click()
+  // En el menú, debajo de «Seguir jugando», y ya no dentro de Pantalla (v0.124.0)
+  await expect(page.locator('.lista').first().locator(':scope > .fila').nth(1)).toContainText('Ahorrar batería')
   await page.getByRole('button', { name: /^Pantalla/ }).click()
-  await page.getByRole('switch', { name: 'Ahorrar batería (30 imágenes por segundo)' }).click()
+  await expect(page.getByRole('radiogroup', { name: 'Velocidad' })).toBeVisible()
+  await expect(page.getByRole('switch', { name: 'Ahorrar batería (30 imágenes por segundo)' })).toHaveCount(0)
   await page.getByRole('button', { name: 'Volver al menú' }).click()
+  await page.getByRole('switch', { name: 'Ahorrar batería (30 imágenes por segundo)' }).click()
   await page.getByRole('button', { name: 'Seguir jugando' }).click()
   // El juego responde igual: con A cambia el color de la pantalla
   const antes = await colorCentral(page)
@@ -5001,12 +5018,10 @@ test('ahorrar batería en todos los juegos, y el avance rápido en el registro (
   await expect(page.getByText('Cargando…')).toBeHidden()
   // Dentro del juego se ve activado y no se puede quitar
   await page.getByRole('button', { name: 'Menú', exact: true }).click()
-  await page.getByRole('button', { name: /^Pantalla/ }).click()
   const propio = page.getByRole('switch', { name: 'Ahorrar batería (30 imágenes por segundo)' })
   await expect(propio).toHaveAttribute('aria-checked', 'true')
   await expect(propio).toBeDisabled()
-  await expect(page.getByText('Activado para todos los juegos en Ajustes, Pantalla.')).toBeVisible()
-  await page.getByRole('button', { name: 'Volver al menú' }).click()
+  await expect(page.getByText('Activado para todos los juegos en Ajustes, Pantalla')).toBeVisible()
   await page.getByRole('button', { name: 'Seguir jugando' }).click()
   // Unos segundos con avance rápido
   await page.getByRole('button', { name: /Avance rápido/ }).click()
@@ -7165,7 +7180,7 @@ test('GameCube: si el hilo del traductor no arranca, el código se traduce en el
     .toContain('"trActivo":1')
 })
 
-test('GameCube y PlayStation 2: contador de FPS con su interruptor arriba del menú; en el resto de consolas no sale (v0.81.18)', async ({ page, browserName }) => {
+test('GameCube y PlayStation 2: contador de FPS con su interruptor en Pantalla; en el resto de consolas no sale (v0.81.18)', async ({ page, browserName }) => {
   const nucleo = fileURLToPath(new URL('../../public/nucleos/dolphin.wasm', import.meta.url))
   const disco = rom('prueba-gc.iso')
   test.skip(!existsSync(nucleo) || !existsSync(disco), 'Sin el núcleo de Dolphin o el disco de prueba de GameCube')
@@ -7178,11 +7193,15 @@ test('GameCube y PlayStation 2: contador de FPS con su interruptor arriba del me
   await page.getByRole('button', { name: /^prueba-gc, GameCube/ }).first().click()
   await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 90_000 })
   await expect(page.getByTestId('contador-fps')).toHaveCount(0)
-  // El interruptor va justo debajo de «Seguir jugando»
+  // En el menú, «Ahorrar batería» y Pantalla debajo de «Seguir jugando»; el interruptor, dentro de Pantalla (v0.124.0)
   await page.getByRole('button', { name: 'Menú' }).click()
   const filas = page.locator('.lista').first().locator(':scope > .fila')
-  await expect(filas.nth(1)).toContainText('Contador de FPS')
+  await expect(filas.nth(1)).toContainText('Ahorrar batería')
+  await expect(filas.nth(2)).toContainText('Pantalla')
+  await expect(page.getByRole('switch', { name: 'Contador de FPS' })).toHaveCount(0)
+  await page.getByRole('button', { name: /^Pantalla/ }).click()
   await page.getByRole('switch', { name: 'Contador de FPS' }).click()
+  await page.getByRole('button', { name: 'Volver al menú' }).click()
   await page.getByRole('button', { name: 'Seguir jugando' }).click()
   const contador = page.getByTestId('contador-fps')
   await expect(contador).toBeVisible()
@@ -7203,6 +7222,8 @@ test('GameCube y PlayStation 2: contador de FPS con su interruptor arriba del me
   await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
   await expect(page.getByTestId('contador-fps')).toHaveCount(0)
   await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: /^Pantalla/ }).click()
+  await expect(page.getByRole('radiogroup', { name: 'Velocidad' })).toBeVisible()
   await expect(page.getByRole('switch', { name: 'Contador de FPS' })).toHaveCount(0)
 })
 

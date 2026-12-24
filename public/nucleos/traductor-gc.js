@@ -2812,9 +2812,15 @@
     c.i32(M.ESTADO | 0); c.mem(O.i32_load, 2, M.DC); c.set(dc);
     if (fn.entradas) { c.get(0); c.set(L); }
     // Con Dolphin, una función con coma flotante y MSR[FP] a 0 la empieza Dolphin, que lanza la
-    // excepción de FPU no disponible (el sistema guarda y cambia la FPU de cada hilo así).
+    // excepción de FPU no disponible (el sistema guarda y cambia la FPU de cada hilo así). Se mira en la entrada si su
+    // primer bloque ya la usa; si no, en cada bloque que la usa y al que se puede llegar sin haberla mirado (v0.124.0).
+    // Burnout espera al disco llamando a una función que solo la usa en otra rama: hasta entonces la hacía entera el
+    // intérprete, unas 40.000 veces por campo.
     const sigue = parte !== null && parte.n > 0;   // un trozo que no es el primero: lo de la entrada ya está mirado
-    if (ctx.dolphin && conFP && !sigue) {
+    const miraFP = ctx.dolphin && conFP && !parte ? bloquesQueMiranFP(ctx, fn, enLinea, flujo.sucs) : null;
+    let fpu = -1;   // en una reanudación, que entra por cualquier bloque, MSR[FP] se lee una vez
+    if (miraFP && fn.entradas) { fpu = em.nuevoLocal('i32'); c.i32(M.ESTADO | 0); c.mem(O.i32_load, 2, M.MSR); c.i32(0x2000); c.op(O.i32_and); c.set(fpu); }
+    if (ctx.dolphin && conFP && !sigue && !miraFP) {
       c.i32(M.ESTADO | 0); c.mem(O.i32_load, 2, M.MSR); c.i32(0x2000); c.op(O.i32_and); c.op(O.i32_eqz); c.si();
       c.i32(M.ESTADO | 0); c.i32(2); c.mem(O.i32_store, 2, M.ERR); c.i32(M.ESTADO | 0); pcEntrada(); c.mem(O.i32_store, 2, M.PC);
       pcEntrada(); c.op(O.return);
@@ -3087,6 +3093,17 @@
     const cuerpoBloque = (b) => {
       if (marcas) marcas.push(b.inicio, c.n);
       em.limpio.clear(); em.pendiente.clear(); em.empezarBloque();
+      if (miraFP && miraFP[fn.porDir.get(b.inicio)]) {   // la FPU apagada: este bloque lo empieza Dolphin
+        if (fpu >= 0) c.get(fpu); else { c.i32(M.ESTADO | 0); c.mem(O.i32_load, 2, M.MSR); c.i32(0x2000); c.op(O.i32_and); }
+        c.op(O.i32_eqz); c.si();
+        const v = flujo.vivas[fn.porDir.get(b.inicio)];
+        for (const s of wPropio) if (v.has(s)) em.guardarRanura(s);
+        c.i32(M.ESTADO | 0); c.get(dc); c.mem(O.i32_store, 2, M.DC);
+        c.i32(M.ESTADO | 0); c.i32(2); c.mem(O.i32_store, 2, M.ERR);
+        c.i32(M.ESTADO | 0); c.i32(b.inicio | 0); c.mem(O.i32_store, 2, M.PC);
+        c.i32(b.inicio | 0); c.op(O.return);
+        c.fin();
+      }
       em.simples = flujo.simples ? flujo.simples[fn.porDir.get(b.inicio)].copia() : null;
       descontar(b.cuenta);
       const n = b.instrs.length;
@@ -3584,9 +3601,34 @@
       if (claseFlujo(d) !== 'llamada' || (d.destino >>> 0) === (fn.inicio >>> 0)) continue;
       const q = cuerpoEnLinea(ctx, d.destino);
       if (!q || total + q.n > EN_LINEA_TOTAL || (q.bloques[0] && fn.fprf && q.fp)) continue;
+      // si solo usa la FPU en otra rama, se llama: ella mira MSR[FP] donde le hace falta (v0.124.0)
+      if (ctx.dolphin && q.fp && !q.bloques[0].instrs.some(esFP)) continue;
       total += q.n; r.set(d.pc, q);
     }
     return r;
+  }
+
+  // ¿Usa la FPU? Con MSR[FP] a 0, estas instrucciones lanzan la excepción de FPU no disponible
+  const FP_31 = new Set([535, 567, 599, 631, 663, 695, 727, 759, 983]);
+  function esFP(d) {
+    const op = d.ins >>> 26;
+    return (op >= 48 && op <= 57) || op >= 59 && op !== 62 || op === 4 || (op === 31 && FP_31.has((d.ins >>> 1) & 1023));
+  }
+  // Los bloques en los que hay que mirar MSR[FP] antes de empezarlos (v0.124.0): los que usan la FPU y a los que se
+  // puede llegar sin haber pasado por otro que ya la ha mirado. null si la usa el primero: se mira en la entrada
+  function bloquesQueMiranFP(ctx, fn, enLinea, sucs) {
+    const B = fn.bloques, n = B.length;
+    const usa = B.map((b) => b.instrs.some((d) => esFP(d) || (claseFlujo(d) === 'llamada' && enLinea.has(d.pc) && enLinea.get(d.pc).fp)));
+    if (fn.entradas) return usa;
+    if (usa[0]) return null;
+    // hacia delante: ¿se ha mirado en todos los caminos que llegan?
+    const mirado = new Array(n).fill(true); mirado[0] = false;
+    const pend = [0], visto = new Uint8Array(n); visto[0] = 1;
+    while (pend.length) {
+      const i = pend.pop(), sale = mirado[i] || usa[i];
+      for (const j of sucs[i]) if (!visto[j] || (mirado[j] && !sale)) { visto[j] = 1; if (!sale) mirado[j] = false; pend.push(j); }
+    }
+    return usa.map((u, i) => u && !mirado[i]);
   }
 
   // Flujo de datos de una función: las ranuras vivas a la entrada de cada bloque (las salidas de la función, las

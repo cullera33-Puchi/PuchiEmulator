@@ -1,5 +1,16 @@
 # Cambios
 
+## 0.124.0 (24/12/2026)
+
+Burnout (GameCube) ya no tarda minutos en cargar, y el menú del juego se reordena. Las dos cosas, a petición del usuario.
+
+- GameCube, coma flotante con la FPU apagada (`bloquesQueMiranFP` en `traductor.js`). Los juegos de GameCube apagan la FPU al cambiar de hilo y la encienden cuando el hilo la usa. Una función traducida que tuviera coma flotante, aunque fuera en una rama que no se iba a ejecutar, no se empezaba con la FPU apagada: la hacía Dolphin bloque a bloque. Burnout, mientras espera cada trozo de 2 KB del disco, llama sin parar a una función así, y eran 473.000 vueltas a Dolphin por campo. Ahora se mira la FPU solo en los bloques que la usan y a los que no se llega por otro que ya la ha mirado: unas 1.070 vueltas por campo, y los campos de carga pasan de entre 75 y 115 ms a unos 10 en el navegador de pruebas. Vale para todos los juegos.
+- Lo mismo al reanudar una función parada a mitad. Una hoja que solo usa la FPU en otra rama ya no se mete dentro de quien la llama. Las funciones enormes, que van en trozos, siguen mirándola al empezar.
+- Comprobado con unos 3.500 programas al azar que apagan la FPU a mitad de una función y cambian sus registros (sin el arreglo de los bloques, el mismo banco encuentra los fallos), una prueba unitaria que falla con el traductor anterior, y las imágenes de estados de F-Zero GX, Mario Golf, Mario Power Tennis, Eternal Darkness y Burnout, idénticas.
+- La primera vez que se abra cada juego de GameCube con esta versión, su código se traduce de nuevo.
+- Menú del juego: «Ahorrar batería» arriba, debajo de «Seguir jugando», en todas las consolas, y «Pantalla» justo después, con la velocidad puesta si no es la normal. «Contador de FPS», «Velocidad» y «Girar la pantalla» pasan dentro de «Pantalla».
+- «Usar los ajustes generales», en Pantalla, ya no cambia el ahorro de batería de ese juego, que está en otro sitio.
+
 ## 0.123.1 (24/12/2026)
 
 «Comprobación en el iPhone» al día (Ajustes). La lista era de la v0.95.0 y no incluía nada de lo publicado después.

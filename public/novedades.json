@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.124.0",
+    "fecha": "24/12/2026",
+    "cambios": [
+      "GameCube, Burnout: la carga del principio tardaba minutos y parecía colgado. Ahora carga mucho más rápido.",
+      "Menú del juego: «Ahorrar batería» está arriba, debajo de «Seguir jugando», y «Pantalla» justo después.",
+      "El contador de FPS, la velocidad y girar la pantalla están dentro de «Pantalla».",
+      "La primera vez que abras cada juego de GameCube tardará algo más: la app prepara su código de nuevo."
+    ]
+  },
+  {
     "version": "0.123.1",
     "fecha": "24/12/2026",
     "cambios": [

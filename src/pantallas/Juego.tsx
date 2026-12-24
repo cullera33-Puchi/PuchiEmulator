@@ -3,7 +3,7 @@
  * según la orientación). El menú pausa el juego; al pasar la app a segundo plano también se pausa y
  * se guarda todo.
  */
-import { BedDouble, BookOpen, Check, ChevronRight, Disc, RotateCw, Wind, FastForward, Pencil, FolderOpen, Gamepad2, Menu, Monitor, Moon, NotebookPen, Palette, Play, Rewind, RotateCcw, Save, Upload, Volume1, Volume2, VolumeX, X, ScrollText, Sparkles, Camera, Share, FileCode, Gauge, Turtle, ArrowUpDown, Trash2, Tv } from 'lucide-react'
+import { BatteryMedium, BedDouble, BookOpen, Check, ChevronRight, Disc, RotateCw, Wind, FastForward, Pencil, FolderOpen, Gamepad2, Menu, Monitor, Moon, NotebookPen, Palette, Play, Rewind, RotateCcw, Save, Upload, Volume1, Volume2, VolumeX, X, ScrollText, Sparkles, Camera, Share, FileCode, Gauge, Turtle, ArrowUpDown, Trash2, Tv } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BorrarEstados, elegibles } from '../componentes/BorrarEstados'
 import { CapturaEstado } from '../componentes/CapturaEstado'
@@ -1591,6 +1591,54 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
 
       {texturasHd.elementos}
       <Hoja oscura abierta={menu && verPantalla} alCerrar={() => setVerPantalla(false)} titulo="Pantalla">
+        {/* Lo que estaba suelto en el menú (v0.124.0) */}
+        <div className="lista">
+          {conContadorFps && (
+            <>
+              <div className="fila justify-between">
+                <span className="flex flex-1 items-center gap-3">
+                  <Gauge size={20} className="text-acento dark:text-acento-oscuro" /> Contador de FPS
+                </span>
+                <Interruptor
+                  etiqueta="Contador de FPS"
+                  activo={ajustes.contadorFps}
+                  alCambiar={(v) => {
+                    cambiarAjustes({ contadorFps: v })
+                    registrar('info', 'Contador de FPS', { sistema, activo: v ? 1 : 0 })
+                  }}
+                />
+              </div>
+              <div className="separador" />
+            </>
+          )}
+          <div className="fila flex-col items-stretch gap-2 py-3">
+            <span className="flex items-center gap-3">
+              <FastForward size={20} className="text-acento dark:text-acento-oscuro" /> Velocidad
+            </span>
+            <Segmentado etiqueta="Velocidad" valor={velocidad} opciones={VELOCIDADES} alCambiar={ponerVelocidad} />
+          </div>
+          {/* Solo sirve con el iPhone en vertical (v0.95.0: en horizontal no sale) */}
+          {orientacionIPhone === 'vertical' && (
+            <>
+              <div className="separador" />
+              <div className="fila flex-col items-stretch gap-2 py-3">
+                <span className="flex items-center gap-3">
+                  <RotateCw size={20} className="text-acento dark:text-acento-oscuro" /> Girar la pantalla
+                </span>
+                <Segmentado
+                  etiqueta="Girar la pantalla"
+                  valor={ajustes.girarPantalla}
+                  opciones={[
+                    ['no', 'No'],
+                    ['izquierda', 'A la izquierda'],
+                    ['derecha', 'A la derecha'],
+                  ]}
+                  alCambiar={(v) => cambiarAjustes({ girarPantalla: v })}
+                />
+              </div>
+            </>
+          )}
+        </div>
         <AjustesPantalla juego={{ id, sistema, serie: serie ?? sesion.current?.juego.serie, texturas: (packNuevo ?? sesion.current?.juego)?.texturas, alElegirTexturas: consolaDePack(sistema) && sesion.current?.juego.disco ? () => sesion.current && texturasHd.elegir(packNuevo ?? sesion.current.juego) : undefined, pantallas }} />
         <button className="boton-texto mt-4 w-full py-2" onClick={() => setVerPantalla(false)}>
           Volver al menú
@@ -1638,30 +1686,29 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
             <Play size={20} /> Seguir jugando
           </button>
           <div className="separador" />
-          {conContadorFps && (
-            <>
-              <div className="fila justify-between">
-                <span className="flex flex-1 items-center gap-3">
-                  <Gauge size={20} className="text-acento dark:text-acento-oscuro" /> Contador de FPS
-                </span>
-                <Interruptor
-                  etiqueta="Contador de FPS"
-                  activo={ajustes.contadorFps}
-                  alCambiar={(v) => {
-                    cambiarAjustes({ contadorFps: v })
-                    registrar('info', 'Contador de FPS', { sistema, activo: v ? 1 : 0 })
-                  }}
-                />
-              </div>
-              <div className="separador" />
-            </>
-          )}
-          <div className="fila flex-col items-stretch gap-2 py-3">
-            <span className="flex items-center gap-3">
-              <FastForward size={20} className="text-acento dark:text-acento-oscuro" /> Velocidad
+          {/* Arriba del todo, por petición del usuario (v0.124.0): el ahorro de batería y Pantalla */}
+          <div className="fila justify-between">
+            <span className="flex min-w-0 flex-1 items-center gap-3">
+              <BatteryMedium size={20} className="shrink-0 text-acento dark:text-acento-oscuro" />
+              <span className="min-w-0">
+                <span className="block">Ahorrar batería</span>
+                <span className="block texto-13 text-zinc-500">{ajustes.ahorroTodos ? 'Activado para todos los juegos en Ajustes, Pantalla' : '30 imágenes por segundo'}</span>
+              </span>
             </span>
-            <Segmentado etiqueta="Velocidad" valor={velocidad} opciones={VELOCIDADES} alCambiar={ponerVelocidad} />
+            <Interruptor
+              etiqueta="Ahorrar batería (30 imágenes por segundo)"
+              activo={controles.limite30 || ajustes.ahorroTodos}
+              desactivado={ajustes.ahorroTodos}
+              alCambiar={(v) => cambiarMandoJuego(id, { limite30: v })}
+            />
           </div>
+          <div className="separador" />
+          <button className="fila" onClick={() => setVerPantalla(true)}>
+            <Monitor size={20} className="text-acento dark:text-acento-oscuro" />
+            <span className="flex-1">Pantalla</span>
+            {velocidad !== 1 && <span className="text-zinc-500">{textoVelocidad(velocidad)}</span>}
+            <ChevronRight size={18} className="text-zinc-400" />
+          </button>
           <div className="separador" />
           {!sinEstados && (
             <>
@@ -1743,33 +1790,6 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
             />
             <span className="min-w-14 shrink-0 whitespace-nowrap text-right text-zinc-500 tabular-nums">{Math.round(ajustes.volumen * 100)} %</span>
           </div>
-          <div className="separador" />
-          {/* Solo sirve con el iPhone en vertical (v0.95.0: en horizontal no sale) */}
-          {orientacionIPhone === 'vertical' && (
-            <>
-              <div className="fila flex-col items-stretch gap-2 py-3">
-                <span className="flex items-center gap-3">
-                  <RotateCw size={20} className="text-acento dark:text-acento-oscuro" /> Girar la pantalla
-                </span>
-                <Segmentado
-                  etiqueta="Girar la pantalla"
-                  valor={ajustes.girarPantalla}
-                  opciones={[
-                    ['no', 'No'],
-                    ['izquierda', 'A la izquierda'],
-                    ['derecha', 'A la derecha'],
-                  ]}
-                  alCambiar={(v) => cambiarAjustes({ girarPantalla: v })}
-                />
-              </div>
-              <div className="separador" />
-            </>
-          )}
-          <button className="fila" onClick={() => setVerPantalla(true)}>
-            <Monitor size={20} className="text-acento dark:text-acento-oscuro" />
-            <span className="flex-1">Pantalla</span>
-            <ChevronRight size={18} className="text-zinc-400" />
-          </button>
           <div className="separador" />
           <button className="fila" onClick={() => setVerTele(true)}>
             <Tv size={20} className="text-acento dark:text-acento-oscuro" />

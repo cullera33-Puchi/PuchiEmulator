@@ -11,6 +11,8 @@ export type Resultado = 'pendiente' | 'bien' | 'falla'
 export interface PuntoComprobacion {
   id: string
   texto: string
+  /** El texto con que se publicó, si solo se ha corregido cómo se llega: lo ya marcado sigue valiendo (v0.124.0) */
+  antes?: string
 }
 
 export interface GrupoComprobacion {
@@ -27,7 +29,7 @@ export const COMPROBACION: GrupoComprobacion[] = [
     puntos: [
       { id: 'gc-golf', texto: 'GameCube, Mario Golf y Mario Power Tennis, con el contador de FPS puesto: juega un par de minutos en cada uno. ¿Van al 100 % y suenan limpios? En Mario Golf, ¿ha desaparecido el triángulo negro? Manda el registro.' },
       { id: 'gc-fzero', texto: 'GameCube, F-Zero GX: una carrera con rivales. ¿Se mantiene en 60 y el iPhone se calienta menos que antes?' },
-      { id: 'gc-ahorro', texto: 'F-Zero GX con «Ahorrar batería» (Menú, Pantalla): otra carrera. Apunta en las notas si se calienta menos y si te vale el movimiento a 30 imágenes por segundo.' },
+      { id: 'gc-ahorro', texto: 'F-Zero GX con «Ahorrar batería» (en el menú, debajo de «Seguir jugando»): otra carrera. Apunta en las notas si se calienta menos y si te vale el movimiento a 30 imágenes por segundo.', antes: 'F-Zero GX con «Ahorrar batería» (Menú, Pantalla): otra carrera. Apunta en las notas si se calienta menos y si te vale el movimiento a 30 imágenes por segundo.' },
       { id: 'gc-burnout', texto: 'GameCube, Burnout: mantén pulsada su carátula y elige «Arrancar el juego desde el principio». ¿Pasa de la primera pantalla y llegas a una carrera? Haz un guardado rápido en mitad de la carrera, para mandármelo.' },
       { id: 'ps2-simpsons', texto: 'PlayStation 2, Los Simpson: Hit & Run: juega unos minutos con el contador de FPS. ¿Va más suelto y se calienta menos? Sal, vuelve a abrirlo y mira si arranca con menos tirones. Manda el registro.' },
       { id: 'ps2-mitad', texto: 'Los Simpson con «Imágenes por segundo» en «La mitad» (Menú, Pantalla): ¿va a su velocidad y se calienta menos?' },
@@ -83,7 +85,7 @@ export const TOTAL_PUNTOS = COMPROBACION.reduce((n, g) => n + g.puntos.length, 0
  * Las notas se conservan.
  */
 export const FIRMA_LISTA = (() => {
-  const t = COMPROBACION.flatMap((g) => g.puntos.map((p) => `${p.id}:${p.texto}`)).join('\n')
+  const t = COMPROBACION.flatMap((g) => g.puntos.map((p) => `${p.id}:${p.antes ?? p.texto}`)).join('\n')
   let h = 2166136261
   for (let i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 16777619)
   return (h >>> 0).toString(36)

@@ -30,6 +30,9 @@ const OPCIONES_3DS: [Pantallas3ds, string, string][] = [
   ['una', 'Solo una', 'Lo más grande posible, y un botón con flechas para pasar a la otra'],
 ]
 
+/** Lo que se cambia aquí dentro de un juego: el ahorro de batería está en su menú (v0.124.0) */
+const CLAVES_AQUI = CLAVES_PANTALLA.filter((k) => k !== 'limite30')
+
 export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sistema; serie?: string; texturas?: PackGuardado; alElegirTexturas?: () => void; pantallas?: string } } = {}) {
   const ajustes = useAjustes()
   const a = juego ? controlesDe(ajustes, juego.id) : ajustes
@@ -64,7 +67,7 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
   )
   return (
     <>
-      {juego && <p className="cabecera-grupo">Pantalla de este juego</p>}
+      {juego && <p className="cabecera-grupo mt-5">Pantalla de este juego</p>}
       <div className="lista">
         <div className="fila justify-between">
           <span>Lo más grande posible</span>
@@ -535,19 +538,14 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
             />
           )}
         </div>
-        <div className="separador" />
-        <div className="fila justify-between">
-          <span>Ahorrar batería (30 imágenes por segundo)</span>
-          {/* Con el ahorro en todos los juegos (v0.42.0), dentro de un juego se ve activado y no se puede quitar */}
-          <Interruptor
-            etiqueta="Ahorrar batería (30 imágenes por segundo)"
-            activo={a.limite30 || (!!juego && ajustes.ahorroTodos)}
-            desactivado={!!juego && ajustes.ahorroTodos}
-            alCambiar={(v) => cambiar({ limite30: v })}
-          />
-        </div>
+        {/* Dentro de un juego está arriba, en su menú (v0.124.0) */}
         {!juego && (
           <>
+            <div className="separador" />
+            <div className="fila justify-between">
+              <span>Ahorrar batería (30 imágenes por segundo)</span>
+              <Interruptor etiqueta="Ahorrar batería (30 imágenes por segundo)" activo={a.limite30} alCambiar={(v) => cambiar({ limite30: v })} />
+            </div>
             <div className="separador" />
             <div className="fila justify-between">
               <span>Ahorrar batería en todos los juegos</span>
@@ -556,16 +554,14 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
           </>
         )}
       </div>
-      <p className="mt-2 px-4 texto-13 text-zinc-500">
-        {juego && ajustes.ahorroTodos
-          ? 'Activado para todos los juegos en Ajustes, Pantalla.'
-          : juego
-            ? 'El juego va a su velocidad y se dibuja la mitad de veces: menos trabajo y menos calor.'
-            : 'Arriba, lo que usan los juegos que no tienen su propio ajuste. «En todos los juegos» manda sobre el ajuste de cada uno. Si el iPhone limita la pantalla a 30 refrescos (modo de bajo consumo o calor), el ahorro se activa solo.'}
-      </p>
-      {juego && tieneControlesPropios(ajustes, juego.id, CLAVES_PANTALLA) && (
+      {!juego && (
+        <p className="mt-2 px-4 texto-13 text-zinc-500">
+          Arriba, lo que usan los juegos que no tienen su propio ajuste. «En todos los juegos» manda sobre el ajuste de cada uno. Si el iPhone limita la pantalla a 30 refrescos (modo de bajo consumo o calor), el ahorro se activa solo.
+        </p>
+      )}
+      {juego && tieneControlesPropios(ajustes, juego.id, CLAVES_AQUI) && (
         <div className="lista mt-3">
-          <button className="fila text-acento dark:text-acento-oscuro" onClick={() => usarControlesGenerales(juego.id, CLAVES_PANTALLA)}>
+          <button className="fila text-acento dark:text-acento-oscuro" onClick={() => usarControlesGenerales(juego.id, CLAVES_AQUI)}>
             Usar los ajustes generales
           </button>
         </div>

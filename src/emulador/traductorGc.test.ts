@@ -644,6 +644,69 @@ describe('funciones grandes en trozos (GameCube, v0.107.0)', () => {
   })
 })
 
+describe('coma flotante con la FPU apagada (GameCube, v0.124.0)', () => {
+  /** f solo usa la FPU si r3 no es 0; al final, r3 += 1. Con un bucle, para que no vaya dentro de quien la llama */
+  const PALABRAS = [
+    0x4800000d, 0x48000000, 0x60000000, // 80003100: bl f ; b . ; nop
+    0x38c00002, // 8000310c: f: li r6,2
+    0x34c6ffff, 0x4082fffc, // 80003110: addic. r6,r6,-1 ; bne -4
+    0x2c030000, 0x4182000c, // 80003118: cmpwi r3,0 ; beq 80003128
+    0xc0240000, 0xd0240004, // 80003120: lfs f1,0(r4) ; stfs f1,4(r4)
+    0x38630001, 0x4e800020, // 80003128: addi r3,r3,1 ; blr
+  ]
+
+  it('una función que solo la usa en otra rama no vuelve a Dolphin; en la que la usa, sí, y en ese punto', async () => {
+    const { GC, M, memoria, dv, env, r } = await entornoDePrueba()
+    const dol = dolCon(PALABRAS)
+    GC.entorno.cargarDol(dol, new Uint8Array(memoria.buffer).subarray(0x100000, 0x100000 + 0x2000000))
+    const tr = GC.traductor.traducir(GC.entorno.imagen(dol), { dolphin: true, pausa: 'bucles' })
+    const x = new WebAssembly.Instance(new WebAssembly.Module(tr.bytes), { env } as WebAssembly.Imports).exports as Record<string, any>
+    GC.traductor.ponerEnMapa(memoria, tr.mapa)
+    const E = 0x80000
+    const correr = (pc: number, r3: number, fpu: boolean) => {
+      dv.setInt32(E + M.GPR + 12, r3, true)
+      dv.setUint32(E + M.GPR + 16, 0x80020000, true)
+      dv.setUint32(E + M.LR, 0x80003104, true)
+      dv.setUint32(E + M.MSR, fpu ? 0x2032 : 0x0032, true)
+      dv.setInt32(E + M.ERR, 0, true)
+      dv.setInt32(E + M.DC, 20000, true)
+      dv.setFloat32(0x100000 + 0x20000, 1.5)
+      dv.setFloat32(0x100000 + 0x20004, 0)
+      return x.correr(pc) >>> 0
+    }
+    // Con la FPU apagada y por la rama que no la usa: entera, sin salir
+    expect(correr(0x8000310c, 0, false)).not.toBe(0x8000310c)
+    expect(r(3)).toBe(1)
+    expect(dv.getInt32(E + M.ERR, true)).not.toBe(2)
+    // Por la que la usa: la sigue Dolphin donde hace falta, sin haber tocado la memoria
+    expect(correr(0x8000310c, 5, false)).toBe(0x80003120)
+    expect(dv.getInt32(E + M.ERR, true)).toBe(2)
+    expect(r(3)).toBe(5)
+    expect(dv.getFloat32(0x100000 + 0x20004)).toBe(0)
+    // Y encendida, entera
+    correr(0x8000310c, 5, true)
+    expect(r(3)).toBe(6)
+    expect(dv.getFloat32(0x100000 + 0x20004)).toBe(1.5)
+    // Lo mismo en su reanudación, que entra por cualquier bloque
+    const k = GC.traductor.reanudacion(tr, 0x80003118)
+    const ins = new WebAssembly.Instance(new WebAssembly.Module(k.bytes), {
+      env: { ...env, tabla: x.tabla, cvt: x.cvt, psqL: x.psqL, psqSt: x.psqSt, recip: x.recip, rsqrte: x.rsqrte, arregla: x.arregla, vacia: x.vacia },
+    } as WebAssembly.Imports).exports as Record<string, any>
+    const seguir = (r3: number, fpu: boolean) => {
+      correr(0x80003104, r3, fpu)
+      dv.setInt32(E + M.ERR, 0, true)
+      dv.setInt32(E + M.DC, 20000, true)
+      return ins['e' + k.entradas.indexOf(0x80003118)]() >>> 0
+    }
+    expect(seguir(0, false)).toBe(0x80003104)
+    expect(r(3)).toBe(1)
+    expect(seguir(5, false)).toBe(0x80003120)
+    expect(r(3)).toBe(5)
+    expect(seguir(5, true)).toBe(0x80003104)
+    expect(r(3)).toBe(6)
+  })
+})
+
 describe('reanudación por función (GameCube, v0.81.13)', () => {
   /** E llama a f; f guarda LR, llama a g (r3 += 10), suma 1 y vuelve */
   const PALABRAS = [
