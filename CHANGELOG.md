@@ -1,5 +1,20 @@
 # Cambios
 
+## 0.121.0 (24/12/2026)
+
+Muchos menos datos para la tarjeta gráfica en PlayStation 2, novena versión del plan de la noche del usuario.
+
+La tarjeta gráfica del iPhone guarda y vuelve a leer la imagen y la profundidad enteras cada vez que se corta una pasada de dibujo. Se ha atacado por los dos lados: que ocupen menos y que se corten menos pasadas. En Los Simpson: Hit & Run, con los guardados del usuario, de 194 a 15 MB por pantalla y de 19 a 3 pasadas, con la imagen idéntica punto por punto.
+
+- Imágenes con las filas justas. Play! hacía todas las imágenes y las profundidades de 1.024 filas, aunque el juego use 448. Ahora tienen 128, 256, 512 o 1.024, según el recorte del juego, lo que enseña y lo que lee como textura, y crecen si hace falta más, con lo dibujado y lo que haya en la memoria de la consola (`PuchiFilas` y `PuchiCrecer`). Por imagen: Beyond Good & Evil, de 326 a 163 MB; Prince of Persia, de 100 a 50; Viewtiful Joe, de 88 a 39; Tales of the Abyss, de 65 a 27 y de 40 a 18. Un recorte de 0 a 2.047 (sin recorte, en la práctica) no la hace crecer: solo si algún dibujo llega más abajo de la fila 512 (`PuchiRevisarRecorte`).
+- Texturas de 1.024 filas sobre una imagen de 512, muy habituales: la imagen solo crece si un dibujo lee de verdad las filas que faltan (`PuchiRevisarLarga`).
+- Los reflejos de los coches de Los Simpson ya no copian la imagen. El juego dibuja cada pieza opaca, con su alfa como máscara, y la repite con el reflejo y la prueba de alfa de destino; para esa prueba se copiaba la imagen 16 veces por pantalla. Ahora el reflejo se dibuja entero y después se repasa la pieza solo donde la prueba falla (`PuchiRepasar`): el resultado es el mismo y no hay copias. Solo si las dos geometrías son idénticas y nada las separa; en otro caso, la copia de siempre.
+- Colores equivocados en juegos que usan varias paletas a la vez: Play! recordaba cada paleta con el sitio en que la vio primero y podía dar a una textura la de otra. Ahora hay una tabla con la de cada sitio, que además evita recorrer 256 paletas en cada cambio (era el 12 % del tiempo de dibujo en la captura de Viewtiful Joe).
+- Revisión independiente antes de publicar, con seis fallos corregidos. El más serio: el borrado de la profundidad pintando en su memoria se perdía si la imagen y la profundidad tenían distintas filas, porque WebGL no lo admite. También, el repaso con una textura que ya había cambiado o con triángulos repetidos, las copias entre imágenes con más filas que el origen y el borde de las texturas con recorte propio.
+- Comprobado con las cinco capturas del usuario y 24 imágenes de sus tres guardados de Los Simpson: ni un punto distinto. Discos de prueba propios (`prueba-ps2-repaso.iso`, `prueba-ps2-filas.iso`, `prueba-ps2-borrado.iso` y `prueba-ps2-paletas.iso`; los dos últimos salen mal sin sus arreglos) y prueba de navegador. `scripts/reproducir_fotograma.mjs` admite `--alto-entero` y `--sin-repaso`, para comparar.
+- Las dos cosas van con «Saltar dibujos repetidos», en Pantalla. «Rendimiento» lleva `repasos` y `crecidas`.
+- Sin probar en el iPhone.
+
 ## 0.120.0 (24/12/2026)
 
 Menos trabajo para la tarjeta gráfica en PSP, octava versión del plan de la noche del usuario.

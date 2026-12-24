@@ -6660,6 +6660,67 @@ test('PlayStation 2: un trozo de lo dibujado usado como textura se copia dentro 
   expect(registro).not.toContain('El emulador ha fallado')
 })
 
+test('PlayStation 2: un dibujo repetido con la prueba de alfa de destino no necesita copiar la imagen, las imágenes crecen sin perder lo dibujado y cada textura lleva su paleta (v0.121.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(180_000)
+  await page.goto('/')
+  const rendimiento = () =>
+    page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Rendimiento').pop()?.x ?? '')
+  const cuartos = () =>
+    page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => {
+      const t = document.createElement('canvas')
+      t.width = c.width
+      t.height = c.height
+      const g = t.getContext('2d')!
+      g.drawImage(c, 0, 0)
+      return [0.42, 0.58].flatMap((y) =>
+        [0.42, 0.58].map((x) => {
+          const [r, v, a] = g.getImageData(Math.round(c.width * x), Math.round(c.height * y), 1, 1).data
+          return r < 70 && v > 180 && a < 70 ? 'verde' : `${r},${v},${a}`
+        }),
+      )
+    })
+  // Como los reflejos de los coches de Los Simpson: Hit & Run: cuatro piezas con su alfa como máscara y su repetición, dos
+  // que se tienen que ver y dos que no, una de ellas tapada
+  await selector(page).setInputFiles([rom('prueba-ps2-repaso.iso'), rom('prueba-ps2-filas.iso'), rom('prueba-ps2-borrado.iso'), rom('prueba-ps2-paletas.iso')])
+  await entrar(page, 'PlayStation 2')
+  await page.getByRole('button', { name: /^prueba-ps2-repaso, PlayStation 2/ }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  await expect.poll(cuartos, { timeout: 20_000 }).toEqual(['verde', 'verde', 'verde', 'verde'])
+  await expect.poll(rendimiento, { timeout: 25_000 }).toContain('"repasos":')
+  const detalle = JSON.parse(await rendimiento()).detalle
+  expect(detalle.repasos).toBeGreaterThan(100)
+  expect(detalle.alfaDestino).toBeUndefined()
+  // Una zona dibujada solo al arrancar, con dos recortes, que después se lee como una textura de 1024 filas
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: 'Salir a la biblioteca' }).click()
+  await expect(page.getByRole('heading', { name: 'PlayStation 2' })).toBeVisible()
+  await page.getByRole('button', { name: /^prueba-ps2-filas, PlayStation 2/ }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  await expect.poll(cuartos, { timeout: 20_000 }).toEqual(['verde', 'verde', 'verde', 'verde'])
+  await expect.poll(rendimiento, { timeout: 25_000 }).toContain('"crecidas":')
+  expect(await cuartos()).toEqual(['verde', 'verde', 'verde', 'verde'])
+  // La profundidad, borrada pintando en su memoria con otro recorte y con menos filas que la imagen: si no se borra, el
+  // cuadrado (la mitad de arriba) no se ve
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: 'Salir a la biblioteca' }).click()
+  await expect(page.getByRole('heading', { name: 'PlayStation 2' })).toBeVisible()
+  await page.getByRole('button', { name: /^prueba-ps2-borrado, PlayStation 2/ }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  await expect.poll(async () => (await cuartos()).slice(0, 2), { timeout: 20_000 }).toEqual(['verde', 'verde'])
+  await page.waitForTimeout(1500)
+  expect((await cuartos()).slice(0, 2)).toEqual(['verde', 'verde'])
+  // Dos paletas que cambian de sitio: cada textura, con la suya
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: 'Salir a la biblioteca' }).click()
+  await expect(page.getByRole('heading', { name: 'PlayStation 2' })).toBeVisible()
+  await page.getByRole('button', { name: /^prueba-ps2-paletas, PlayStation 2/ }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  await expect.poll(cuartos, { timeout: 20_000 }).toEqual(['verde', 'verde', 'verde', 'verde'])
+  const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
+  expect(registro).not.toContain('El emulador ha fallado')
+})
+
 test('PlayStation 2: la imagen que da la vuelta al final de la memoria se ve, la profundidad borrada pintando un color vale y un dibujo puede leer su propia imagen (v0.76.0)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
   test.setTimeout(120_000)

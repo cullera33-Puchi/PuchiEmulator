@@ -1652,6 +1652,95 @@ def _ps2_mismo_sitio() -> bytes:
     return paquete + _ps2_ad([(0x47, 0x30000)], eop=True)
 
 
+# Un dibujo repetido con la prueba de alfa de destino (v0.121.0), como los reflejos de los coches de Los Simpson: Hit & Run:
+# cada pieza va opaca y con su alfa como máscara, y después otra vez entera, con otro color, solo donde el bit 7 del alfa está
+# puesto (arriba, DATM 1) o no (abajo, DATM 0). El cuadrado del centro son cuatro cuartos verdes: a la izquierda, la pieza es
+# roja y la repetición verde, y tiene que verse; a la derecha, al revés, y no. El de abajo a la derecha tiene delante otro
+# cuadrado verde: ni la pieza ni su repetición se tienen que ver. La app lo hace sin copiar la imagen
+def _ps2_repaso() -> list:
+    verde, rojo = 0x0000FF00, 0x000000FF
+    def pieza(y: int, izquierda: int, derecha: int, z: int = 5) -> list:
+        lista = []
+        for color, x0 in ((izquierda, 240), (derecha, 320)):
+            lista += [(0x01, color | 0x3F800000 << 32)]
+            for x, f in ((x0, y), (x0 + 80, y), (x0, y + 80), (x0 + 80, y), (x0, y + 80), (x0 + 80, y + 80)):
+                lista += [(0x05, (f << 4) << 16 | x << 4 | z << 32)]
+        return lista
+    con, sin = 0x80000000, 0x40000000
+    zbuf = lambda escribe: (0x4E, 140 | (0 if escribe else 1) << 32)
+    return PS2_GIF[:10] + [
+        # La profundidad, a cero en toda la imagen; TEST_1 siempre
+        zbuf(True), (0x01, 0x80800020 | 0x3F800000 << 32), (0x05, 0), (0x05, (448 << 4) << 16 | 640 << 4),
+        (0x01, con | verde | 0x3F800000 << 32), (0x05, (224 << 4) << 16 | 320 << 4 | 9 << 32), (0x05, (304 << 4) << 16 | 400 << 4 | 9 << 32),
+        (0x00, 3), (0x47, 0x50000), *pieza(144, con | rojo, sin | verde),       # PRIM: triángulos; TEST_1: GEQUAL
+        (0x47, 0x5C000), *pieza(144, con | verde, con | rojo),                  # y con DATE y DATM 1
+        (0x47, 0x50000), *pieza(224, sin | rojo, con | rojo),
+        (0x47, 0x54000), *pieza(224, con | verde, con | rojo),                  # DATM 0
+        zbuf(False), (0x47, 0x30000)]
+
+
+# Paletas que cambian de sitio (v0.121.0). La memoria de paletas de la GS tiene varios sitios (CSA): primero va la verde en
+# el 0 y la roja en el 1, y se dibuja con las dos; después, al revés, y se dibuja con la del 0 y, en el centro, con la del 1.
+# Play! guardaba la textura de cada paleta con el sitio en que la vio primero, y daba la roja. Sin textura que subir: la
+# memoria está a cero y todos los puntos son el color 0
+def _ps2_paletas() -> bytes:
+    verde, rojo = PS2_BLOQUE_TEXTURAS + 64, PS2_BLOQUE_TEXTURAS + 65
+    tex0 = lambda paleta, sitio, carga: (PS2_BLOQUE_TEXTURAS | 2 << 14 | 0x14 << 20 | 7 << 26 | 7 << 30 | 1 << 34 | 1 << 35
+                                         | paleta << 37 | sitio << 56 | carga << 61)
+    sube = lambda bloque, color: _ps2_ad([(0x50, bloque << 32 | 1 << 48), (0x51, 0), (0x52, 8 | 2 << 32), (0x53, 0)]) \
+        + struct.pack('<QQ', 4 | 2 << 58, 0) + struct.pack('<I', color) * 16
+    def dibuja(sitio: int, x0: int, y0: int, x1: int, y1: int) -> list:
+        return [(0x06, tex0(verde, sitio, 0)), (0x00, 6 | 1 << 4 | 1 << 8), (0x01, 0x80808080 | 0x3F800000 << 32),
+                (0x03, 2 << 4 | 2 << 20), (0x05, y0 << 20 | x0 << 4), (0x03, 60 << 4 | 60 << 20), (0x05, y1 << 20 | x1 << 4)]
+    return _ps2_ad(PS2_GIF[:10]) + sube(verde, 0x8000FF00) + sube(rojo, 0x800000FF) + _ps2_ad([
+        (0x3F, 0), (0x06, tex0(verde, 0, 1)), (0x06, tex0(rojo, 1, 1)), *dibuja(0, 40, 40, 100, 100), *dibuja(1, 540, 40, 600, 100),
+        (0x06, tex0(rojo, 0, 1)), (0x06, tex0(verde, 1, 1)), *dibuja(0, 40, 340, 100, 400), *dibuja(1, 240, 144, 400, 304)], eop=True)
+
+
+# Borrar la profundidad pintando en su memoria (v0.121.0), con la imagen y la profundidad de distintas filas: la imagen es de
+# 640 x 448 y el borrado va con otro recorte (256 filas) y con otra profundidad puesta. En cada imagen se borra la mitad
+# izquierda y después la derecha, se dibuja el cuadrado verde con GEQUAL y muy atrás, y encima, sin color, otro muy delante. Si
+# la profundidad no se borra, al siguiente el verde no se ve
+def _ps2_borrado() -> list:
+    verde, cero = 0x8000FF00, 0x3F800000 << 32
+    z = lambda pagina, escribe=True: (0x4E, pagina | (0 if escribe else 1) << 32)
+    def sprite(x0: int, y0: int, x1: int, y1: int, fondo: int = 0) -> list:
+        return [(0x05, y0 << 20 | x0 << 4 | fondo << 32), (0x05, y1 << 20 | x1 << 4 | fondo << 32)]
+    borra = []
+    for x0, x1 in ((0, 320), (320, 640)):
+        borra += [(0x40, x0 | (x1 - 1) << 16 | (255 << 16) << 32), (0x01, cero), *sprite(x0, 0, x1, 256)]
+    return PS2_GIF[:10] + [
+        (0x4C, 140 | 10 << 16), z(300, False), *borra,                                   # FRAME_1: la profundidad
+        (0x4C, 10 << 16), z(140), (0x40, 639 << 16 | (447 << 16) << 32), (0x47, 0x50000),   # GEQUAL
+        (0x01, verde | cero), *sprite(240, 144, 400, 250, 5),
+        (0x4C, 10 << 16 | 0xFFFFFFFF << 32), *sprite(240, 144, 400, 250, 1000),
+        (0x4C, 10 << 16), z(140, False), (0x47, 0x30000)]
+
+
+# Imágenes con las filas justas (v0.121.0): la app las hace del tamaño que usa el juego y crecen si hace falta. Al arrancar, y
+# una sola vez, se sube un trozo verde a las filas 600 a 631 de una zona aparte de 256 de ancho, se pintan de verde las 96
+# primeras con el recorte en ellas y después las 200 a 299 con uno más grande. En cada imagen, los cuatro cuartos del centro
+# leen la zona como una textura de 1024 filas: dos de las primeras filas, las de en medio y las subidas. Si al crecer se
+# perdiera lo dibujado, o no se leyera la memoria, saldrían negros
+def _ps2_filas_subida() -> bytes:
+    p = PS2_PAGINA_DIBUJADO
+    verde = 0x8000FF00
+    caja = lambda y0, y1: [(0x01, verde | 0x3F800000 << 32), (0x05, y0 << 4 << 16), (0x05, y1 << 4 << 16 | 256 << 4)]
+    sube = _ps2_ad([(0x50, (p * 32) << 32 | 4 << 48), (0x51, 600 << 48), (0x52, 256 | 32 << 32), (0x53, 0)])
+    datos = struct.pack('<I', verde) * (256 * 32)
+    return _ps2_ad(PS2_GIF[:7]) + sube + struct.pack('<QQ', len(datos) // 16 | 2 << 58, 0) + datos + _ps2_ad([
+        (0x4C, p | 4 << 16), (0x40, 255 << 16 | (95 << 16) << 32), *caja(0, 96),
+        (0x40, 255 << 16 | (299 << 16) << 32), *caja(200, 300)], eop=True)
+
+
+def _ps2_filas() -> list:
+    tex0 = PS2_PAGINA_DIBUJADO * 32 | 4 << 14 | 8 << 26 | 10 << 30 | 1 << 34 | 1 << 35   # 256 x 1024, 32 bits, calco
+    def cuarto(x: int, y: int, v0: int, v1: int) -> list:
+        return [(0x03, 8 | v0 << 4 << 16), (0x05, y << 4 << 16 | x << 4), (0x03, 200 << 4 | v1 << 4 << 16), (0x05, (y + 80) << 4 << 16 | (x + 80) << 4)]
+    return PS2_GIF[:10] + [(0x3F, 0), (0x06, tex0), (0x00, 6 | 1 << 4 | 1 << 8), (0x01, 0x80808080 | 0x3F800000 << 32),
+        *cuarto(240, 144, 4, 40), *cuarto(320, 144, 50, 90), *cuarto(240, 224, 204, 296), *cuarto(320, 224, 604, 628)]
+
+
 # Prueba de alfa de destino (v0.68.0), como la sombra de Shin Megami Tensei: Nocturne: el fondo con alfa 0 y el
 # cuadrado verde con alfa 0x80; después, un cuadrado rojo más grande que solo se dibuja donde el alfa del destino
 # es 0 (DATE, DATM 0). Con la prueba, el centro sigue verde; si se ignora (WebGL no tiene la extensión), sale rojo.
@@ -1670,7 +1759,8 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
             lote: bool = False, recorte: bool = False, llamadas: bool = False, banderas: bool = False,
             cuelgue: bool = False, profundidad: bool | str = False, alfa_destino: bool = False, en_linea: int = 0,
             espera_dos: bool = False, pantalla: bool | str = False, alfa_indice: bool = False, sin_esperar: bool = False,
-            mismo_sitio: bool = False, ventana: bool = False) -> bytes:
+            mismo_sitio: bool = False, ventana: bool = False, repaso: bool = False, filas: bool = False,
+            borrado: bool = False, paletas: bool = False) -> bytes:
     # Con carga, el TEST_1 vuelve a su valor antes del cuadrado verde (el último sprite deja la prueba de alfa)
     if pantalla:
         gif = _ps2_pantalla()
@@ -1680,6 +1770,12 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
         gif = _ps2_dibujado()
     elif ventana:
         gif = _ps2_ventana()
+    elif repaso:
+        gif = _ps2_repaso()
+    elif filas:
+        gif = _ps2_filas()
+    elif borrado:
+        gif = _ps2_borrado()
     elif texturas:
         # El cuadrado verde vuelve a ser un sprite sin textura
         gif = PS2_GIF[:10] + _ps2_texturizados(texturas) + [(0x00, 6)] + PS2_GIF[10:]
@@ -1694,8 +1790,10 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
         paquete = _ps2_alfa_indice()
     if mismo_sitio:
         paquete = _ps2_mismo_sitio()
+    if paletas:
+        paquete = _ps2_paletas()
     cuadruples = len(paquete) // 16
-    subida = _ps2_subida() if texturas else b''
+    subida = _ps2_subida() if texturas else _ps2_filas_subida() if filas else b''
     dir_subida = PS2_PAQUETE + len(paquete)
     color = PS2_PAQUETE + 16 * (1 + PS2_FONDO)
     programa = [
@@ -1783,12 +1881,14 @@ def ps2_iso(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
             lote: bool = False, recorte: bool = False, llamadas: bool = False, banderas: bool = False,
             cuelgue: bool = False, profundidad: bool | str = False, alfa_destino: bool = False, en_linea: int = 0,
             espera_dos: bool = False, pantalla: bool | str = False, alfa_indice: bool = False, sin_esperar: bool = False,
-            mismo_sitio: bool = False, ventana: bool = False) -> bytes:
+            mismo_sitio: bool = False, ventana: bool = False, repaso: bool = False, filas: bool = False,
+            borrado: bool = False, paletas: bool = False) -> bytes:
     """DVD en ISO 9660 (sectores de 2 KB) con SYSTEM.CNF y el programa en la raíz. Con dibujos, el de la
     prueba de carga (v0.58.0); con texturas, el de los lotes con textura (v0.58.2); con código, el que se
     reescribe a sí mismo (v0.58.3)."""
     elf = ps2_elf(dibujos, texturas, codigo, redondeo, dibujado, lote, recorte, llamadas, banderas, cuelgue,
-                  profundidad, alfa_destino, en_linea, espera_dos, pantalla, alfa_indice, sin_esperar, mismo_sitio, ventana)
+                  profundidad, alfa_destino, en_linea, espera_dos, pantalla, alfa_indice, sin_esperar, mismo_sitio, ventana, repaso, filas, borrado,
+                  paletas)
     cnf = b'BOOT2 = cdrom0:\\SLUS_000.01;1\r\nVER = 1.00\r\nVMODE = NTSC\r\n'
     RAIZ, CNF, ELF = 20, 21, 22
     total = ELF + (len(elf) + 2047) // 2048 + 8
@@ -1911,6 +2011,11 @@ def main() -> None:
     (SALIDA / 'prueba-ps2-alfa-indice.iso').write_bytes(ps2_iso(alfa_indice=True))
     # Texturas distintas subidas al mismo sitio, una por dibujo (v0.114.0)
     (SALIDA / 'prueba-ps2-mismo-sitio.iso').write_bytes(ps2_iso(mismo_sitio=True))
+    # Un dibujo repetido con la prueba de alfa de destino, y las imágenes con las filas justas (v0.121.0)
+    (SALIDA / 'prueba-ps2-repaso.iso').write_bytes(ps2_iso(repaso=True))
+    (SALIDA / 'prueba-ps2-filas.iso').write_bytes(ps2_iso(filas=True))
+    (SALIDA / 'prueba-ps2-borrado.iso').write_bytes(ps2_iso(borrado=True))
+    (SALIDA / 'prueba-ps2-paletas.iso').write_bytes(ps2_iso(paletas=True))
     # Profundidad dibujada leída como textura (v0.78.0, Tales of the Abyss)
     (SALIDA / 'prueba-ps2-profundidad-leida.iso').write_bytes(ps2_iso(profundidad='leida'))
     (SALIDA / 'prueba-ps2-pantalla.iso').write_bytes(ps2_iso(pantalla=True))

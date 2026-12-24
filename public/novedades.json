@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.121.0",
+    "fecha": "24/12/2026",
+    "cambios": [
+      "PlayStation 2: la tarjeta gráfica mueve entre la mitad y la doceava parte de datos en cada imagen, para que el iPhone se caliente menos.",
+      "Los Simpson: Hit & Run: los reflejos de los coches ya no copian la pantalla 16 veces por imagen.",
+      "Beyond Good & Evil, Prince of Persia, Viewtiful Joe y Tales of the Abyss: la mitad de datos por imagen, o menos.",
+      "Corregidos colores equivocados en juegos de PlayStation 2 que usan varias paletas a la vez.",
+      "En lo demás, la imagen es exactamente la misma que antes, comprobado con tus guardados y capturas."
+    ]
+  },
+  {
     "version": "0.120.0",
     "fecha": "24/12/2026",
     "cambios": [

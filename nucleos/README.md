@@ -500,6 +500,36 @@ En las lecturas que quedan: sin `glGetError` (cuatro marcas en los datos dicen s
 apuntar lo que cubre un triángulo, con el final exacto de las texturas que caben en una página (`PuchiTamTextura`) y, en las
 descargas de la profundidad, solo las filas pedidas.
 
+Filas de las imágenes (v0.121.0): Play! crea cada framebuffer y cada búfer de profundidad con 1.024 filas. La tarjeta gráfica
+del iPhone los guarda y los vuelve a leer enteros en cada pasada de dibujo, así que ahora tienen 128, 256, 512 o 1.024
+(`PuchiFilas`), según el recorte del juego, lo que enseña y lo que lee, la imagen y su profundidad las mismas. `m_height`
+sigue siendo 1.024, lo que ocupan en la memoria de la GS (las cuentas de páginas y de direcciones), y `m_puchiAlto`, las filas
+de la textura. Si hacen falta más, `PuchiCrecer` hace una textura nueva, copia lo dibujado y saca el resto de la memoria de la
+GS, como al crearla. Siempre potencias de dos: con 464 o 528, la posición de la textura se redondea y las copias punto a punto
+cogen filas de al lado (visto en Viewtiful Joe). La vista y la proyección siguen siendo las de 1.024 filas, para que cada
+vértice caiga en el mismo sitio. Una textura con más filas que la imagen (muchos juegos leen la suya de 448 o 512 como una de
+1.024) no la hace crecer: `PuchiRevisarLarga` mira, al ir a dibujar, qué filas leen los vértices, y solo crece si falta alguna;
+en el borde se repite la última. Un recorte de más de 512 filas suele querer decir «sin recorte» (Tales of the Abyss): se
+empieza con 512 y `PuchiRevisarRecorte` mira si algún dibujo llega más abajo. En WebGL la imagen y la profundidad de un
+framebuffer tienen que medir lo mismo o no se dibuja nada, así que `DrawToDepth` borra la profundidad en un framebuffer aparte
+(`m_puchiBorrador`) si no es la que ya tiene el de la imagen, y lo que un borrado abarca de filas que aún no existen se apunta
+(`m_puchiResto`) y se hace al crecer (`prueba-ps2-borrado.iso`). `ps2_ajuste(46, 0)` lo quita y `reproducir_fotograma.mjs --alto-entero` compara.
+
+Repaso (v0.121.0): Los Simpson: Hit & Run dibuja cada pieza de los coches opaca, con su alfa como máscara, y la repite con el
+reflejo y la prueba de alfa de destino. Esa prueba necesita una copia de la imagen, que corta la pasada: 16 por pantalla. Si el
+dibujo repite los vértices del anterior (iguales en x, y y z), el anterior es opaco, escribe todos los canales y la profundidad
+y no descarta puntos, los dos van con GEQUAL y la pieza no lleva dos veces el mismo triángulo (`PuchiRepetidos`), `PuchiRepasar` dibuja el reflejo sin la prueba y después otra vez la pieza,
+solo donde su alfa dice que la prueba falla (`puchiRepaso` en el sombreador, con los mismos límites). Los puntos del reflejo
+son los que se ven de la pieza, así que queda lo mismo. `m_puchiAnterior` guarda el último dibujo y deja de valer en cuanto algo
+toca la imagen, la profundidad o la textura de la pieza por otro camino. `ps2_ajuste(47, 0)` lo quita y
+`reproducir_fotograma.mjs --sin-repaso` compara.
+
+Paletas (v0.121.0): Play! guarda las texturas de las paletas con el sitio de la memoria de paletas (CSA) en que las vio y, al
+encontrar una por su contenido en otro sitio, no lo cambiaba: el que preguntaba después por el sitio de antes recibía una
+paleta que ya no era la suya, es decir, otros colores. Ahora hay una tabla con la de cada sitio (`m_puchiPaletasVivas`), que
+deja de valer entera al cargar otra, y las demás se buscan por la suma de su contenido, sin recorrer la lista en cada dibujo.
+Guarda 512 en lugar de 256. Lo comprueba `prueba-ps2-paletas.iso`.
+
 Bases de los punteros en los bucles (v0.119.0): `EeTraductor.cpp` fija en la cabecera de cada bucle qué comprobación vale para
 cada registro. Si un camino que vuelve al bucle trae otra, `Corrige` la quita y se traduce otra vez. El caso «puntero copiado»
 de `casos.cjs` lo prueba.

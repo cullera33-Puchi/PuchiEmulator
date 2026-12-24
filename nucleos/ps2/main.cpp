@@ -184,6 +184,8 @@ extern bool g_puchiPantallaDesplazada;
 extern bool g_puchiCopiaPropia;
 extern bool g_puchiBorrarProfundidad;
 extern bool g_puchiVentanas;
+extern bool g_puchiFilasJustas;
+extern bool g_puchiRepaso;
 // Imágenes que no se ven (v0.110.0, parche en Ee_SubSystem.cpp)
 extern std::atomic<uint32> g_puchiPaso;
 extern std::atomic<uint32> g_puchiImagenes;
@@ -242,6 +244,10 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 	// Trozos de lo dibujado usados como textura, copiados en la tarjeta gráfica (v0.119.0, parche en GSH_OpenGL), activado; en
 	// marcha
 	if(clave == 45) g_puchiVentanas = valor != 0;
+	//Las imágenes, con las filas que usa el juego y no siempre 1024 (v0.121.0; antes de arrancar)
+	if(clave == 46) g_puchiFilasJustas = valor != 0;
+	//La prueba de alfa de destino de un dibujo que repite el anterior, sin copiar la imagen (v0.121.0)
+	if(clave == 47) g_puchiRepaso = valor != 0;
 	// Los atajos de la v0.111.0, para comparar: 1, desempaquetado del VIF; 2, paquetes del GIF; 4, vértices de la GS
 	if(clave == 34)
 	{
@@ -1555,6 +1561,8 @@ extern std::atomic<uint32> g_puchiPantalla[6];
 extern std::atomic<uint32> g_puchiProfundidadBorrada;
 extern std::atomic<uint32> g_puchiVentanasCopiadas;
 extern std::atomic<uint32> g_puchiVentanasUsadas;
+extern std::atomic<uint32> g_puchiCrecidas;
+extern std::atomic<uint32> g_puchiRepasos;
 extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_dibujado(int cual)
 {
 	switch(cual)
@@ -1580,6 +1588,10 @@ extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_dibujado(int cual)
 	// Trozos de lo dibujado usados como textura (v0.119.0): copias hechas y veces usados
 	case 29: return g_puchiVentanasCopiadas.load();
 	case 30: return g_puchiVentanasUsadas.load();
+	// Imágenes y profundidades que han tenido que crecer (v0.121.0)
+	case 31: return g_puchiCrecidas.load();
+	// Dibujos con prueba de alfa de destino hechos sin copiar la imagen (v0.121.0)
+	case 32: return g_puchiRepasos.load();
 	case 8: return g_puchiAlfaDestinoCopias.load();
 	case 7: return g_puchiProfundidadesCargadas.load();
 	case 6: return g_puchiDescargas.load();

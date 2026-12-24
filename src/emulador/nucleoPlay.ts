@@ -252,6 +252,8 @@ export class NucleoPlay implements NucleoMotor {
   private copiasPropiasAntes = 0
   private ventanasAntes = 0
   private ventanasUsadasAntes = 0
+  private repasosAntes = 0
+  private crecidasAntes = 0
   private borradasAntes = 0
   private usLotesAntes = 0
   private lotesIopAntes = 0
@@ -598,6 +600,9 @@ export class NucleoPlay implements NucleoMotor {
     m._ps2_ajuste(29, opciones['play-filtro-gl'] === 'no' ? 0 : 1)
     // Y las texturas por su contenido (v0.114.0): la que el juego vuelve a subir y ya se ha visto no se sube otra vez
     m._ps2_ajuste(38, opciones['play-filtro-gl'] === 'no' ? 0 : 1)
+    // Las imágenes, con las filas que usa el juego, y los reflejos con prueba de alfa de destino, sin copiar la imagen (v0.121.0)
+    m._ps2_ajuste(46, opciones['play-filtro-gl'] === 'no' ? 0 : 1)
+    m._ps2_ajuste(47, opciones['play-filtro-gl'] === 'no' ? 0 : 1)
     m._ps2_ajuste(2, opciones['play-redondeo'] === 'no' ? 0 : 1)
     m._ps2_ajuste(3, opciones['play-redondeo-vu'] === 'si' ? 1 : 0)
     const dibujado = opciones['play-dibujado'] !== 'no'
@@ -724,6 +729,9 @@ export class NucleoPlay implements NucleoMotor {
     // Trozos de lo dibujado usados como textura, sin pasar por el procesador: copias y veces (v0.119.0)
     const ventanas = (this.m._ps2_dibujado?.(29) ?? 0) >>> 0
     const ventanasUsadas = (this.m._ps2_dibujado?.(30) ?? 0) >>> 0
+    // Dibujos con prueba de alfa de destino hechos sin copiar la imagen, e imágenes que han tenido que crecer (v0.121.0)
+    const crecidas = (this.m._ps2_dibujado?.(31) ?? 0) >>> 0
+    const repasos = (this.m._ps2_dibujado?.(32) ?? 0) >>> 0
     const pantalla = [11, 12, 13, 14, 15, 17].map((i) => (this.m._ps2_dibujado?.(i) ?? 0) >>> 0)
     // Borrados de la profundidad pintando un color en ella con mezcla o sombreado (v0.76.0, Beyond Good & Evil)
     const borradas = (this.m._ps2_dibujado?.(16) ?? 0) >>> 0
@@ -745,6 +753,8 @@ export class NucleoPlay implements NucleoMotor {
       ...(descargas !== this.descargasAntes ? { descargas: (descargas - this.descargasAntes) >>> 0 } : {}),
       ...(profundidades !== this.profundidadesAntes ? { profundidades: (profundidades - this.profundidadesAntes) >>> 0 } : {}),
       ...(alfaDestino !== this.alfaDestinoAntes ? { alfaDestino: (alfaDestino - this.alfaDestinoAntes) >>> 0 } : {}),
+      ...(repasos !== this.repasosAntes ? { repasos: (repasos - this.repasosAntes) >>> 0 } : {}),
+      ...(crecidas !== this.crecidasAntes ? { crecidas: (crecidas - this.crecidasAntes) >>> 0 } : {}),
       ...(desplazadas !== this.desplazadasAntes ? { pantallaDesplazada: (desplazadas - this.desplazadasAntes) >>> 0 } : {}),
       ...(copiasPropias !== this.copiasPropiasAntes ? { copiasPropias: (copiasPropias - this.copiasPropiasAntes) >>> 0 } : {}),
       ...(ventanasUsadas !== this.ventanasUsadasAntes
@@ -761,6 +771,8 @@ export class NucleoPlay implements NucleoMotor {
     this.ventanasAntes = ventanas
     this.ventanasUsadasAntes = ventanasUsadas
     this.alfaDestinoAntes = alfaDestino
+    this.repasosAntes = repasos
+    this.crecidasAntes = crecidas
     this.descargasAntes = descargas
     this.profundidadesAntes = profundidades
     this.dibMismoAntes = mismo
