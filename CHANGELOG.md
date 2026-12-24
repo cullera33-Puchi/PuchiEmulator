@@ -1,5 +1,13 @@
 # Cambios
 
+## 0.129.1 (24/12/2026)
+
+Los juegos de PlayStation 2 no se abrían (captura del usuario: «No se ha podido abrir el juego», «[object Event]»). Fallo de la v0.129.0, reproducido con el motor de Safari.
+
+- Los dos hilos de la consola los creaba un fichero nuevo que importaba el núcleo. Con los dos hilos creados a la vez, Safari deja al segundo fuera del service worker y ese fichero llegaba sin las cabeceras que aíslan la app: bloqueado. Los primeros diez minutos después de actualizar funcionaba, con lo que Safari tenía en memoria, y después ya no se abría ninguno. El permiso del juego abierto va ahora en el propio fichero del núcleo (`nucleos/hilos.py`), sin cargar nada más.
+- Si alguna vez los dos hilos del núcleo no cargan, el juego se abre con uno y queda anotado en el registro, en lugar de no abrirse.
+- El mensaje de ese fallo dice qué hacer y no «[object Event]».
+
 ## 0.129.0 (24/12/2026)
 
 La app se cerraba al cambiar de resolución dentro del juego en Los Simpson: Hit & Run y en Twilight Princess (registros del usuario), y no quedaba claro si el cambio se aplicaba.

@@ -53,4 +53,5 @@ emcmake cmake -G Ninja -DPLAY_SINGLE_THREAD=ON -DPUCHI_HILOS=ON -DCMAKE_BUILD_TY
 	-S "$RAIZ/nucleos/ps2" -B "$TRABAJO/ps2h" >/dev/null
 cmake --build "$TRABAJO/ps2h" >/dev/null
 cp "$TRABAJO/ps2h/play2h.js" "$TRABAJO/ps2h/play2h.wasm" "$RAIZ/public/nucleos/"
+python3 "$RAIZ/nucleos/hilos.py" "$RAIZ/public/nucleos/play2h.js"
 echo "Listo: public/nucleos/play2h.js y play2h.wasm ($(du -h "$RAIZ/public/nucleos/play2h.wasm" | cut -f1))"

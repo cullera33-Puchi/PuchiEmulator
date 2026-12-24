@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.129.1",
+    "fecha": "24/12/2026",
+    "cambios": [
+      "PlayStation 2: los juegos vuelven a abrirse. Era un fallo de la versión anterior, que empezaba unos diez minutos después de actualizar.",
+      "Si los dos hilos de la consola no pueden arrancar, el juego se abre con uno en lugar de dar un error.",
+      "Tus juegos y tus partidas no se han tocado."
+    ]
+  },
+  {
     "version": "0.129.0",
     "fecha": "24/12/2026",
     "cambios": [

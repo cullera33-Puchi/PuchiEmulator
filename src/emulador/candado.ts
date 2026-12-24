@@ -12,7 +12,11 @@ export function tomarCandado(n: string): void {
   void navigator.locks?.request(n, { mode: 'shared' }, () => new Promise(() => {})).catch(() => {})
 }
 
-/** El programa de los hilos de un núcleo (`public/nucleos/hilo-<núcleo>.js`), que toma el mismo permiso */
-export function programaDeHilo(raiz: string, nucleo: string): { mainScriptUrlOrBlob?: string } {
-  return nombre ? { mainScriptUrlOrBlob: `${raiz}hilo-${nucleo}.js#${encodeURIComponent(nombre)}` } : {}
+/**
+ * El nombre de los hilos de un núcleo, con el permiso que toman al arrancar (`nucleos/hilos.py`). El programa del hilo es el
+ * fichero del núcleo, sin importar ningún otro: con dos hilos creados a la vez, Safari deja al segundo fuera del service
+ * worker, y un fichero más que cargue desde ahí llega sin las cabeceras que aíslan la app y falla (v0.129.1)
+ */
+export function nombreDeHilo(): { puchiHilo?: string } {
+  return nombre ? { puchiHilo: `em-pthread-${nombre}` } : {}
 }

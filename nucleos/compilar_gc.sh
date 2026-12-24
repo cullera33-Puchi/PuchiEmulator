@@ -90,6 +90,7 @@ compilar() {
 	)
 	mkdir -p "$DESTINO"
 	cp "$carpeta/Binaries/$nombre.js" "$carpeta/Binaries/$nombre.wasm" "$DESTINO/"
+	if [ "$nombre" = dolphin2h ]; then python3 "$RAIZ/nucleos/hilos.py" "$DESTINO/$nombre.js"; fi
 	ls -la "$DESTINO/$nombre.js" "$DESTINO/$nombre.wasm"
 }
 DESTINO="${DESTINO:-$RAIZ/public/nucleos}"

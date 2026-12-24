@@ -18,7 +18,7 @@ import { leerMejora, OPCION_MEJORA } from '../lib/mejora'
 import { cuartosPs2, OPCION_RESOLUCION_PS2 } from '../lib/resolucion'
 import type { FicheroSombreadores, ImagenReal, NucleoMotor } from './nucleo'
 import { prepararNucleo } from './nucleo'
-import { programaDeHilo } from './candado'
+import { nombreDeHilo } from './candado'
 import { desempaquetarTarjeta, empaquetarTarjeta, entradasDeCarpeta, TarjetaVacia, type EntradaTarjeta } from './tarjetaCarpeta'
 
 export { desempaquetarTarjeta, empaquetarTarjeta }
@@ -587,7 +587,7 @@ export class NucleoPlay implements NucleoMotor {
     const fallado = new Promise<never>((_, rechazar) => (fallo = rechazar))
     const creado = crear({
       locateFile: (ruta) => `${raiz}${ruta}`,
-      ...(hilos === 2 ? programaDeHilo(raiz, 'play2h') : {}),
+      ...(hilos === 2 ? nombreDeHilo() : {}),
       // Play! escribe mucho: nada a la consola
       print: () => undefined,
       printErr: () => undefined,

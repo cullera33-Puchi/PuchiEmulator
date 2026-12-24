@@ -16,6 +16,15 @@ import { horaComun, type EntradaRitmo, type EventoRitmo, type MedidaRitmo, type 
 
 /** El hilo no ha arrancado o ha dejado de contestar (no es un fallo del juego) */
 export class ErrorHilo extends Error {}
+/** El hilo se ha caído: un error suyo o de uno de los hilos de su núcleo (v0.129.1) */
+export class HiloCaido extends ErrorHilo {}
+
+/** La misma apertura con el núcleo de un solo hilo, o null si ya lo era */
+export function conUnHilo(c: ConfigMotor): ConfigMotor | null {
+  const clave = c.nucleo === 'play' ? 'play-hilos' : c.nucleo === 'dolphin' ? 'gc-hilos' : ''
+  const valor = clave && c.opciones?.[clave]
+  return valor && valor !== 'no' ? { ...c, opciones: { ...c.opciones, [clave]: 'no' } } : null
+}
 
 /** Lo que tarda como mucho en abrir un juego el hilo antes de darlo por perdido */
 const ESPERA_CREAR_MS = 20_000
@@ -184,12 +193,13 @@ class Hilo {
       this.hilo.terminate()
       void this.alMorir()
       registrar('error', 'El hilo del motor se ha caído', { motivo })
-      for (const p of this.pendientes.values()) p.rechazar(new ErrorHilo(motivo))
+      for (const p of this.pendientes.values()) p.rechazar(new HiloCaido(motivo))
       this.pendientes.clear()
       this.alEvento?.({ evento: 'fallo', mensaje: `El hilo del motor se ha caído: ${motivo}` })
     }
     this.avisar('candado', [this.candado])
-    this.hilo.onerror = (e) => caer(e.message || 'El hilo del motor no ha arrancado')
+    // Un fichero que no se carga llega como un evento sin mensaje, y se leía «[object Event]» (v0.129.1)
+    this.hilo.onerror = (e) => caer(!e.message || e.message.includes('[object ') ? 'No se ha podido cargar una parte de la app. Ciérrala del todo y vuelve a abrirla.' : e.message)
     this.hilo.onmessageerror = () => caer('Mensaje del hilo ilegible')
   }
 
@@ -381,7 +391,17 @@ export async function abrirMotor(
       // Con el hilo del juego anterior aún vivo, dos consolas en la memoria (v0.129.0): se espera a que muera
       while (muriendo.size) await Promise.all(muriendo)
       const conexion = new ConexionHilo()
-      return { conexion, info: await conexion.crear(c) }
+      try {
+        return { conexion, info: await conexion.crear(c) }
+      } catch (e) {
+        // Si se cae al abrir con los dos hilos del núcleo, el juego se abre con uno: más despacio, pero se abre (v0.129.1)
+        const uno = e instanceof HiloCaido ? conUnHilo(c) : null
+        if (!uno) throw e
+        registrar('aviso', 'No se puede abrir con dos hilos: se abre con uno', { nucleo: c.nucleo })
+        while (muriendo.size) await Promise.all(muriendo)
+        const otra = new ConexionHilo()
+        return { conexion: otra, info: await otra.crear(uno) }
+      }
     } catch (e) {
       // Los juegos en disco solo funcionan en el hilo aparte (se leen con FileReaderSync): sin él, el error del
       // hilo, no otro del principal (v0.60.0, PlayStation 2; v0.94.1, todos)

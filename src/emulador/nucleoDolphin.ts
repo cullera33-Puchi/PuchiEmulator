@@ -20,7 +20,7 @@ import { leerMejora, OPCION_MEJORA } from '../lib/mejora'
 import { factorGc, OPCION_RESOLUCION_GC } from '../lib/resolucion'
 import type { FicheroSombreadores, ImagenReal, NucleoMotor } from './nucleo'
 import { prepararNucleo } from './nucleo'
-import { programaDeHilo } from './candado'
+import { nombreDeHilo } from './candado'
 import { puedeDosHilos } from './nucleoPlay'
 import { SaltarSiNoLlega } from './saltarSiNoLlega'
 import { palancaGc, RECORRIDO_C_GC, type CalibradoGc } from '../lib/palancaGc'
@@ -382,7 +382,7 @@ export class NucleoDolphin implements NucleoMotor {
     const fallado = new Promise<never>((_, rechazar) => (fallo = rechazar))
     const creado = crear({
       locateFile: (ruta) => `${raiz}${ruta}`,
-      ...(hilos === 2 ? programaDeHilo(raiz, 'dolphin2h') : {}),
+      ...(hilos === 2 ? nombreDeHilo() : {}),
       print: () => undefined,
       printErr: () => undefined,
       instantiateWasm: (imports, exito) => {
