@@ -80,6 +80,7 @@ Coordenadas en píxeles de 640 x 480, con x y y en la esquina de arriba a la izq
 | Profundidad (v0.81.10) | 608, 40, 24, 80 | verde (40, 200, 40): un cuadrado verde cercano y encima uno rojo lejano, con la prueba de Z «menor o igual»; rojo si la profundidad va al revés | |
 | Copia con paleta (v0.81.19) | 608, 140, 24, 60 | verde (0, 255, 0): un cuadrado de rojo 1 copiado del EFB a una textura de 8 bits y dibujado como C8 con una paleta RGB565 (índice 1 verde, el resto rojo); rojo si la paleta no se aplica a la copia | |
 | Alfa de destino a 0 (v0.113.0) | 612, 210, 24, 60 | verde (0, 255, 0): un cuadrado verde mezclado que deja 0 en el alfa de la imagen y encima uno rojo que solo se ve donde ese alfa no es 0; rojo si el alfa constante se pierde | |
+| Caras que se descartan (v0.117.0) | 612, 280, 24, 160 | todo verde (0, 255, 0): cuatro filas (cuadriláteros, triángulos, tira y abanico) en dos columnas, la izquierda sin la cara de detrás y la derecha sin la de delante; rojo donde se vea la cara que no toca | |
 | Triángulos del modo de carga | 320, 140, 100, 60 | morado (160, 60, 200) | en el modo de carga, un 38 % de los píxeles de la zona; en el normal, ninguno (es fondo) |
 | Botones (12) | x = 40 + 48·i, y = 220, 40 x 40 | encendido (240, 240, 240); apagado (64, 64, 64) | |
 | Caja de la palanca principal | 40, 280, 160, 160 | (48, 48, 48) | |

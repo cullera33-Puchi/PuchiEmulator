@@ -159,7 +159,7 @@ const CARPETA_CACHE = '/usuario/Cache'
 const ES_LISTA_SOMBREADORES = /^[\w-]+\.uidcache$/
 
 /** Medida acumulada del núcleo (`gc_medida`) */
-const MEDIDA = { msConsola: 0, msGpu: 1, dibujos: 2, sombreadores: 3, discoKb: 4, presentadas: 5, campos: 6, dspCrc: 7, axListas: 8, aiBloques: 9, aiMax: 10, msGpuHilo: 11, msEsperaGpu: 12, dosHilos: 13, listaSombreadores: 14, msListaSombreadores: 15, kbParametros: 16, kbVertices: 17, glSaltadas: 18, sombModo: 23, sombDiferidos: 24, sombListos: 25, sombSaltados: 26, sombPendientes: 27, msSombPedir: 28, msSombConsulta: 29, msSombTerminar: 30, msSombMax: 31, sombFallidos: 32, paletas: 33, texNuevas: 34, copiasReusadas: 35, orden: 36, avisosDibujo: 37, avisosEsperados: 38, lecturasDibujo: 39, glLotes: 40, glDibujos: 41, glFundidos: 42, glSubidas: 43, listaPendientes: 44, alfaSinPoner: 45, kbSubidos: 46, msLotes: 47, msEntrega: 48 } as const
+const MEDIDA = { msConsola: 0, msGpu: 1, dibujos: 2, sombreadores: 3, discoKb: 4, presentadas: 5, campos: 6, dspCrc: 7, axListas: 8, aiBloques: 9, aiMax: 10, msGpuHilo: 11, msEsperaGpu: 12, dosHilos: 13, listaSombreadores: 14, msListaSombreadores: 15, kbParametros: 16, kbVertices: 17, glOrdenes: 18, sombModo: 23, sombDiferidos: 24, sombListos: 25, sombSaltados: 26, sombPendientes: 27, msSombPedir: 28, msSombConsulta: 29, msSombTerminar: 30, msSombMax: 31, sombFallidos: 32, paletas: 33, texNuevas: 34, copiasReusadas: 35, orden: 36, avisosDibujo: 37, avisosEsperados: 38, lecturasDibujo: 39, glLotes: 40, glDibujos: 41, glFundidos: 42, glSubidas: 43, listaPendientes: 44, alfaSinPoner: 45, kbSubidos: 46, msLotes: 47, msEntrega: 48, carasUnidas: 49 } as const
 /**
  * Dos hilos con las órdenes en orden (v0.95.1): lo que tarda la consola en cada orden de dibujo, en dieciseisavos de
  * lo que dice Dolphin (16: lo de siempre). Decide cuándo sabe el juego que el dibujo ha acabado
@@ -270,7 +270,7 @@ export class NucleoDolphin implements NucleoMotor {
   private alfaAntes = 0
   /** Cuándo empezó el primer campo (v0.98.1) */
   private horaArranque = 0
-  /** KB subidos a la tarjeta gráfica y llamadas saltadas, en la medida anterior (v0.81.15) */
+  /** KB subidos a la tarjeta gráfica y órdenes que van a WebGL, en la medida anterior (v0.81.15 y v0.117.0) */
   private kbAntes = [0, 0, 0]
   private glAntes: number[] = []
   private repartoAntes: number[] = []
@@ -962,29 +962,30 @@ export class NucleoDolphin implements NucleoMotor {
       aiMax: this.m._gc_medida(MEDIDA.aiMax),
     }
     // Lo subido a la tarjeta gráfica por campo (v0.81.15): parámetros de los sombreadores y vértices
-    const kb = [this.m._gc_medida(MEDIDA.kbParametros), this.m._gc_medida(MEDIDA.kbVertices), this.m._gc_medida(MEDIDA.glSaltadas)]
+    const kb = [this.m._gc_medida(MEDIDA.kbParametros), this.m._gc_medida(MEDIDA.kbVertices), this.m._gc_medida(MEDIDA.glOrdenes)]
     r.kbParametros = Math.round((kb[0] - this.kbAntes[0]) / f)
     r.kbVertices = Math.round((kb[1] - this.kbAntes[1]) / f)
-    // Y las llamadas de estado repetidas que no han ido a WebGL
-    r.glSaltadas = Math.round((kb[2] - this.kbAntes[2]) / f)
+    // Y las órdenes que van a WebGL en total (v0.117.0): en Safari, cada una cuesta
+    r.glOrdenes = Math.round((kb[2] - this.kbAntes[2]) / f)
     this.kbAntes = kb
     // Órdenes de dibujo por lotes (v0.95.3): los lotes que se mandan a WebGL, los dibujos que llevan, los que se han juntado
-    // con el anterior y las subidas de vértices, índices y parámetros (antes, tres por dibujo), por campo
-    const gl = [MEDIDA.glLotes, MEDIDA.glDibujos, MEDIDA.glFundidos, MEDIDA.glSubidas].map((i) => this.m._gc_medida(i))
-    const [glLotes, glDibujos, glFundidos, glSubidas] = gl.map((v, i) => redondeo((v - (this.glAntes[i] ?? 0)) / f, 1))
+    // con el anterior y las subidas de vértices, índices y parámetros (antes, tres por dibujo), por campo. Y las veces
+    // que solo cambiaba la cara que se descarta, que ya no parten el dibujo (v0.117.0)
+    const gl = [MEDIDA.glLotes, MEDIDA.glDibujos, MEDIDA.glFundidos, MEDIDA.glSubidas, MEDIDA.carasUnidas].map((i) => this.m._gc_medida(i))
+    const [glLotes, glDibujos, glFundidos, glSubidas, glCaras] = gl.map((v, i) => redondeo((v - (this.glAntes[i] ?? 0)) / f, 1))
     this.glAntes = gl
-    Object.assign(r, { glLotes, glDibujos, glFundidos, glSubidas })
+    Object.assign(r, { glLotes, glDibujos, glFundidos, glSubidas, glCaras })
     // En qué se va el hilo de dibujo (v0.114.0): los KB que suben de verdad, en medidas redondas, y los ms de dar las
     // órdenes a WebGL y de entregar la imagen; el resto es de Dolphin
     const reparto = [MEDIDA.kbSubidos, MEDIDA.msLotes, MEDIDA.msEntrega].map((i) => this.m._gc_medida(i))
     const [kbSubidos, msLotes, msEntrega] = reparto.map((v, i) => redondeo((v - (this.repartoAntes[i] ?? 0)) / f, i ? 2 : 0))
     this.repartoAntes = reparto
     Object.assign(r, { kbSubidos, msLotes, ...(msEntrega ? { msEntrega } : {}) })
-    // Copias del EFB leídas como texturas con paleta, por campo (v0.81.19; el mapa de Twilight Princess)
     // Cambios de mezcla con un alfa constante que WebGL no puede escribir (v0.113.0): si un juego los usa y se ve mal
     const alfa = this.m._gc_medida(MEDIDA.alfaSinPoner)
     if (alfa > this.alfaAntes) r.alfaSinPoner = alfa - this.alfaAntes
     this.alfaAntes = alfa
+    // Copias del EFB leídas como texturas con paleta, por campo (v0.81.19; el mapa de Twilight Princess)
     const paletas = this.m._gc_medida(MEDIDA.paletas)
     if (paletas > this.paletasAntes) r.paletas = redondeo((paletas - this.paletasAntes) / f, 1)
     this.paletasAntes = paletas

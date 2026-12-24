@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.117.0",
+    "fecha": "24/12/2026",
+    "cambios": [
+      "GameCube: menos trabajo para la tarjeta gráfica del iPhone, con la misma imagen. En F-Zero GX, una cuarta parte menos de dibujos por imagen.",
+      "Con menos trabajo, el iPhone debería calentarse menos en los juegos de GameCube.",
+      "El registro de rendimiento lleva dos medidas nuevas para comprobar la mejora."
+    ]
+  },
+  {
     "version": "0.116.0",
     "fecha": "24/12/2026",
     "cambios": [

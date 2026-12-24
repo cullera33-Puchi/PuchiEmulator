@@ -7117,8 +7117,8 @@ test('GameCube con el dibujo en otro hilo (F-Zero GX, v0.95.1): activado solo, l
   const punto = (x: number, y: number) =>
     page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement, [x, y]) => [...((t) => { t.width = c.width; t.height = c.height; const g = t.getContext('2d')!; g.drawImage(c, 0, 0); return g })(document.createElement('canvas')).getImageData(Math.floor(c.width * x), Math.floor(c.height * y), 1, 1).data.slice(0, 3)], [x / 640, y / 480])
   const cerca = (a: number[], b: number[]) => a.every((v, i) => Math.abs(v - b[i]) <= 30)
-  const imagen = async () => [cerca(await punto(80, 80), [220, 41, 40]), cerca(await punto(480, 80), [0, 254, 255]), cerca(await punto(620, 80), [40, 200, 40]), cerca(await punto(620, 170), [0, 255, 0]), cerca(await punto(168, 170), [127, 127, 127])]
-  const bien = [true, true, true, true, true]
+  const imagen = async () => [cerca(await punto(80, 80), [220, 41, 40]), cerca(await punto(480, 80), [0, 254, 255]), cerca(await punto(620, 80), [40, 200, 40]), cerca(await punto(620, 170), [0, 255, 0]), cerca(await punto(168, 170), [127, 127, 127]), cerca(await punto(618, 420), [0, 255, 0]) && cerca(await punto(630, 340), [0, 255, 0])]
+  const bien = [true, true, true, true, true, true]
   const boton = async () => {
     await pulsar(page, 'A', 100)
     await expect.poll(async () => cerca(await punto(60, 240), [240, 240, 240]), { timeout: 30_000 }).toBe(true)
@@ -7234,9 +7234,15 @@ test('GameCube con Dolphin: abre el disco de prueba, mando de GameCube, estados 
   // rojo. Con los sombreadores sin parar el juego (v0.81.17), cada parte sale en la imagen en que su combinación
   // está lista: se espera a todas. Copia con paleta (v0.81.19, debajo): una copia del EFB leída como C8 con su
   // paleta, verde; sin la paleta en una textura 2D (WebGL 2 no tiene búferes de texturas) salía rojo. Alfa de destino
-  // constante a 0 (v0.113.0, debajo): verde; se perdía y salía rojo, y en Mario Golf, Mario en negro
-  const imagen = async () => [cerca(await punto(80, 80), [220, 41, 40]), cerca(await punto(180, 80), [40, 200, 41]), cerca(await punto(480, 80), [0, 254, 255]), cerca(await punto(620, 80), [40, 200, 40]), cerca(await punto(620, 170), [0, 255, 0]), cerca(await punto(624, 240), [0, 255, 0])]
-  await expect.poll(imagen, { timeout: 60_000 }).toEqual([true, true, true, true, true, true])
+  // constante a 0 (v0.113.0, debajo): verde; se perdía y salía rojo, y en Mario Golf, Mario en negro.
+  // Caras que se descartan (v0.117.0, debajo): cuatro tipos de triángulos en filas, la columna izquierda sin la cara
+  // de detrás y la derecha sin la de delante, que se unen en un dibujo dándoles la vuelta
+  const caras = async () => {
+    for (const y of [300, 340, 380, 420]) for (const x of [618, 630]) if (!cerca(await punto(x, y), [0, 255, 0])) return false
+    return true
+  }
+  const imagen = async () => [cerca(await punto(80, 80), [220, 41, 40]), cerca(await punto(180, 80), [40, 200, 41]), cerca(await punto(480, 80), [0, 254, 255]), cerca(await punto(620, 80), [40, 200, 40]), cerca(await punto(620, 170), [0, 255, 0]), cerca(await punto(624, 240), [0, 255, 0]), await caras()]
+  await expect.poll(imagen, { timeout: 60_000 }).toEqual([true, true, true, true, true, true, true])
   // A pulsada: su indicador se enciende
   expect(cerca(await punto(60, 240), [64, 64, 64])).toBe(true)
   await pulsar(page, 'A', 100)
@@ -7246,6 +7252,10 @@ test('GameCube con Dolphin: abre el disco de prueba, mando de GameCube, estados 
   await expect
     .poll(async () => page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Rendimiento').map((e) => e.x ?? '').join('\n')), { timeout: 60_000 })
     .toContain('"trActivo":1')
+  // Los cambios de la cara que se descarta del cuadro de abajo a la derecha no parten el dibujo (v0.117.0)
+  await expect
+    .poll(async () => page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Rendimiento').map((e) => e.x ?? '').join('\n')), { timeout: 60_000 })
+    .toMatch(/"glCaras":[1-9]/)
   // Sonido (v0.81.8): el tono del disco de prueba llega a la app. Con la salida «No Audio Output», el
   // mezclador de Dolphin tenía la frecuencia a 0 y tiraba todo: ningún juego sonaba
   await expect

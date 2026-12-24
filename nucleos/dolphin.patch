@@ -363,7 +363,7 @@ index eef6896..1f48d54 100644
      return nullptr;
  
 diff --git a/Source/Core/Common/GL/GLExtensions/GLExtensions.cpp b/Source/Core/Common/GL/GLExtensions/GLExtensions.cpp
-index f1453bc..e9fd2e5 100644
+index f1453bc..a3d5491 100644
 --- a/Source/Core/Common/GL/GLExtensions/GLExtensions.cpp
 +++ b/Source/Core/Common/GL/GLExtensions/GLExtensions.cpp
 @@ -2,6 +2,7 @@
@@ -374,22 +374,7 @@ index f1453bc..e9fd2e5 100644
  
  #include <sstream>
  #include <unordered_map>
-@@ -2438,6 +2439,14 @@ static void* GetFuncAddress(GLContext* context, const std::string& name, void**
-   return *func;
- }
- 
-+#ifdef __EMSCRIPTEN__
-+// Llamadas que no cambiaban el estado, para el registro (PuchiCola.cpp)
-+u64 PuchiSaltadas()
-+{
-+  return PuchiGL::g_cuenta.saltadas;
-+}
-+#endif
-+
- // Public members
- u32 Version()
- {
-@@ -2470,7 +2479,12 @@ bool Init(GLContext* context)
+@@ -2470,7 +2471,12 @@ bool Init(GLContext* context)
  
    InitExtensionList(context);
  
@@ -403,31 +388,26 @@ index f1453bc..e9fd2e5 100644
  }
  
  // Private initialization functions
-diff --git a/Source/Core/Common/GL/GLExtensions/GLExtensions.h b/Source/Core/Common/GL/GLExtensions/GLExtensions.h
-index f03812c..1837b01 100644
---- a/Source/Core/Common/GL/GLExtensions/GLExtensions.h
-+++ b/Source/Core/Common/GL/GLExtensions/GLExtensions.h
-@@ -69,4 +69,8 @@ bool Supports(const std::string& name);
- 
- // Returns OpenGL version in format 430
- u32 Version();
-+#ifdef __EMSCRIPTEN__
-+// PuchiEmulator (v0.81.15): llamadas de estado que no cambiaban nada y se han saltado
-+u64 PuchiSaltadas();
-+#endif
- }  // namespace GLExtensions
 diff --git a/Source/Core/Common/GL/GLExtensions/PuchiCola.cpp b/Source/Core/Common/GL/GLExtensions/PuchiCola.cpp
 new file mode 100644
-index 0000000..ac70780
+index 0000000..fff50f7
 --- /dev/null
 +++ b/Source/Core/Common/GL/GLExtensions/PuchiCola.cpp
-@@ -0,0 +1,616 @@
+@@ -0,0 +1,911 @@
 +// PuchiEmulator (v0.95.3): órdenes de OpenGL en lotes (ver PuchiCola.h).
++//
++// Desde la v0.117.0, las funciones de estado solo apuntan lo que quiere Dolphin, y antes de cada dibujo va a la
++// cola lo que de verdad cambia. Y los muestreadores: en Safari cada orden cuesta lo suyo, y casi todas las texturas
++// se usan siempre con el mismo. La primera vez que una textura se usa con uno, sus parámetros pasan a la propia
++// textura y ya no hace falta ponerlo en cada dibujo.
 +#include "Common/GL/GLExtensions/PuchiCola.h"
 +
 +#include <algorithm>
 +#include <bit>
++#include <cstring>
 +#include <type_traits>
++#include <unordered_map>
++#include <vector>
 +
 +#include <emscripten/emscripten.h>
 +
@@ -436,6 +416,7 @@ index 0000000..ac70780
 +namespace PuchiGL
 +{
 +u32 g_dibujos_por_lote = 128;
++bool g_vestir = true;
 +Cuenta g_cuenta;
 +
 +namespace
@@ -465,15 +446,19 @@ index 0000000..ac70780
 +  O_CLEAR_COLOR,
 +  O_CLEAR_DEPTH,
 +  O_CLEAR,
++  O_TEX_F,
++  O_TEX_BORRAR,
 +};
 +
 +constexpr u32 CAPACIDAD = 1 << 15;
++constexpr u32 SITIO = 1024;  // lo más que ocupa un dibujo con todo su estado
 +constexpr u32 SIN_DIBUJO = ~0u;
 +u32 s_cola[CAPACIDAD];
 +u32 s_n;
 +u32 s_dibujos;
 +u32 s_ultimo_dibujo = SIN_DIBUJO;
 +bool s_pedido;
++bool s_activa;
 +Zona* s_zonas[3];
 +
 +// Los números de las órdenes son los de Orden. Los nombres de los objetos, los de las tablas de Emscripten
@@ -513,6 +498,8 @@ index 0000000..ac70780
 +      case 21: gl.clearColor(f[p + 1], f[p + 2], f[p + 3], f[p + 4]); p += 5; break;
 +      case 22: gl.clearDepth(f[p + 1]); p += 2; break;
 +      case 23: gl.clear(u[p + 1]); p += 2; break;
++      case 24: if (u[p + 1] < 0x2900) gl.texParameteri(0x8C1A, u[p + 1], f[p + 2]); else gl.texParameterf(0x8C1A, u[p + 1], f[p + 2]); p += 3; break;
++      case 25: { var t = u[p + 1]; if (GL.textures[t]) { gl.deleteTexture(GL.textures[t]); GL.textures[t].name = 0; GL.textures[t] = null; } p += 2; break; }
 +      default: err('puchi_gl_lote: orden ' + u[p]); return;
 +    }
 +  }
@@ -532,143 +519,327 @@ index 0000000..ac70780
 +void Apuntar(Orden orden, A... a)
 +{
 +  constexpr u32 n = 1 + sizeof...(A);
-+  if (s_n + n > CAPACIDAD)
-+    Vaciar();
 +  u32* p = s_cola + s_n;
++  g_cuenta.ordenes++;
 +  *p++ = orden;
 +  ((*p++ = Palabra(a)), ...);
 +  s_n += n;
 +}
 +
-+// Estado que ya tiene el contexto, contando lo apuntado: lo que no lo cambia no se apunta
-+constexpr int SIN_SABER = -1;
-+// GL_CULL_FACE, GL_DEPTH_TEST, GL_BLEND y GL_SCISSOR_TEST: SIN_SABER, 0 o 1
-+int s_caps[4];
-+GLenum s_front;
-+GLenum s_unidad;
-+constexpr u32 UNIDADES = 32;
-+GLuint s_muestreadores[UNIDADES];
-+bool s_muestreador_sabido[UNIDADES];
-+int s_color_mask_actual;
-+int s_depth_mask_actual;
-+GLenum s_depth_func_actual;
-+GLenum s_blend_func_actual[4];
-+GLenum s_blend_eq_actual[2];
-+int s_scissor[4];
-+bool s_scissor_sabido;
-+int s_viewport[4];
-+bool s_viewport_sabido;
-+float s_depth_range[2];
-+bool s_depth_range_sabido;
-+bool s_programa_sabido;
-+GLuint s_programa;
-+bool s_vao_sabido;
-+GLuint s_vao;
-+
-+bool Igual(bool igual)
++void HacerSitio()
 +{
-+  if (igual)
-+    g_cuenta.saltadas++;
-+  return igual;
++  if (s_n + SITIO > CAPACIDAD)
++    VaciarCola();
 +}
 +
-+int* Cap(GLenum cap)
++// El estado que quiere Dolphin y el que tiene el contexto, contando lo apuntado
++constexpr u32 UNIDADES = 32;
++constexpr GLenum CAPS[] = {GL_CULL_FACE, GL_DEPTH_TEST, GL_BLEND, GL_SCISSOR_TEST};
++constexpr u32 NCAPS = sizeof(CAPS) / sizeof(CAPS[0]);
++constexpr GLenum DESTINOS[2] = {GL_TEXTURE_2D_ARRAY, GL_TEXTURE_2D};
++constexpr u32 C_MEZCLA = 2;
++struct Estado
 +{
-+  switch (cap)
++  int caps[NCAPS] = {};
++  GLenum frente = GL_CCW, z_func = GL_LESS;
++  int color = 15, z = 1;
++  GLenum mezcla[4] = {GL_ONE, GL_ZERO, GL_ONE, GL_ZERO};
++  GLenum mezcla_eq[2] = {GL_FUNC_ADD, GL_FUNC_ADD};
++  // Al empezar miden lo que el lienzo, que aquí no se sabe
++  int scissor[4] = {-1, -1, -1, -1}, viewport[4] = {-1, -1, -1, -1};
++  float rango_z[2] = {0, 1}, limpiar[4] = {}, limpiar_z = 1;
++  GLuint programa = 0, vao = 0, fb_dibujo = 0, fb_lectura = 0;
++  u32 unidad = 0;
++  GLuint texturas[UNIDADES][2] = {};
++  GLuint muestreadores[UNIDADES] = {};
++};
++Estado s_quiere, s_tiene;
++u32 s_unidades;          // las que hay que mirar antes de dibujar
++
++template <typename T, size_t N>
++bool Cambia(T (&tiene)[N], const T (&quiere)[N])
++{
++  if (!std::memcmp(tiene, quiere, sizeof(tiene)))
++    return false;
++  std::memcpy(tiene, quiere, sizeof(tiene));
++  return true;
++}
++template <typename T>
++bool Cambia(T& tiene, const T& quiere)
++{
++  if (tiene == quiere)
++    return false;
++  tiene = quiere;
++  return true;
++}
++
++void EnUnidad(u32 unidad)
++{
++  if (Cambia(s_tiene.unidad, unidad))
++    Apuntar(O_ACTIVE_TEXTURE, GL_TEXTURE0 + unidad);
++}
++
++// ---- Texturas y muestreadores ----
++
++struct Parametro
++{
++  GLenum que;
++  float valor;
++};
++// Lo que dice un muestreador y lo que vale si no lo dice (WebGL)
++constexpr Parametro POR_DEFECTO[] = {
++    {GL_TEXTURE_MIN_FILTER, GL_NEAREST_MIPMAP_LINEAR}, {GL_TEXTURE_MAG_FILTER, GL_LINEAR},
++    {GL_TEXTURE_WRAP_S, GL_REPEAT}, {GL_TEXTURE_WRAP_T, GL_REPEAT},
++    {GL_TEXTURE_MIN_LOD, -1000.0f}, {GL_TEXTURE_MAX_LOD, 1000.0f}, {0x84FE, 1.0f}};
++constexpr u32 NPARAMETROS = sizeof(POR_DEFECTO) / sizeof(POR_DEFECTO[0]);
++struct Muestreador
++{
++  float valores[NPARAMETROS];
++  bool conocido = true;
++};
++const Muestreador NINGUNO = [] {
++  Muestreador m;
++  for (u32 i = 0; i < NPARAMETROS; i++)
++    m.valores[i] = POR_DEFECTO[i].valor;
++  return m;
++}();
++std::unordered_map<GLuint, Muestreador> s_datos_muestreadores;
++
++struct DatosTextura
++{
++  float valores[NPARAMETROS];  // los suyos
++  GLuint dueno = 0;            // el muestreador cuyos parámetros tiene
++  // Las veces que se ha puesto con el suyo y con otros: si uno de ellos se usa bastante más, pasa a ser el suyo
++  u32 veces = 0;
++  std::pair<GLuint, u32> otros[4] = {};
++  bool suelta = false;  // se ha usado sin muestreador: siempre los parámetros de siempre
++};
++std::unordered_map<GLuint, DatosTextura> s_datos_texturas;
++constexpr u32 VECES_PARA_CAMBIAR = 16;
++
++void Vestir(u32 unidad, DatosTextura& t, GLuint muestreador, const Muestreador& m)
++{
++  EnUnidad(unidad);
++  for (u32 i = 0; i < NPARAMETROS; i++)
 +  {
-+  case GL_CULL_FACE:
-+    return &s_caps[0];
-+  case GL_DEPTH_TEST:
-+    return &s_caps[1];
-+  case GL_BLEND:
-+    return &s_caps[2];
-+  case GL_SCISSOR_TEST:
-+    return &s_caps[3];
-+  default:
-+    return nullptr;
++    if (t.valores[i] == m.valores[i])
++      continue;
++    t.valores[i] = m.valores[i];
++    Apuntar(O_TEX_F, POR_DEFECTO[i].que, m.valores[i]);
++  }
++  t.dueno = muestreador;
++  t.veces = 0;
++  std::fill(std::begin(t.otros), std::end(t.otros), std::pair<GLuint, u32>{});
++  g_cuenta.vestidas++;
++}
++
++// Las demás unidades que tengan la textura con los parámetros de antes
++void RevisarOtras(u32 unidad, GLuint textura)
++{
++  for (u32 u = 0; u < UNIDADES; u++)
++  {
++    if (u != unidad && s_quiere.texturas[u][0] == textura)
++      s_unidades |= 1u << u;
 +  }
 +}
 +
-+void APIENTRY Enable(GLenum cap)
++// El muestreador que hace falta poner en una unidad: 0 si la textura ya tiene sus parámetros
++GLuint MuestreadorDe(u32 unidad)
 +{
-+  int* c = Cap(cap);
-+  if (c && Igual(*c == 1))
-+    return;
-+  Apuntar(O_ENABLE, cap);
-+  if (c)
-+    *c = 1;
++  const GLuint quiere = s_quiere.muestreadores[unidad];
++  const GLuint textura = s_quiere.texturas[unidad][0];
++  if (!g_vestir || textura == 0 || s_quiere.texturas[unidad][1] != 0)
++    return quiere;
++  if (quiere == 0)
++  {
++    const auto suya = s_datos_texturas.find(textura);
++    if (suya != s_datos_texturas.end() && !suya->second.suelta)
++    {
++      Vestir(unidad, suya->second, 0, NINGUNO);
++      suya->second.suelta = true;
++      RevisarOtras(unidad, textura);
++    }
++    return 0;
++  }
++  const auto m = s_datos_muestreadores.find(quiere);
++  if (m == s_datos_muestreadores.end() || !m->second.conocido)
++    return quiere;
++  auto [it, nueva] = s_datos_texturas.try_emplace(textura);
++  DatosTextura& t = it->second;
++  if (nueva)
++  {
++    for (u32 i = 0; i < NPARAMETROS; i++)
++      t.valores[i] = POR_DEFECTO[i].valor;
++  }
++  if (t.suelta)
++    return quiere;
++  if (t.dueno == quiere)
++  {
++    t.veces++;
++    return 0;
++  }
++  if (t.dueno != 0)
++  {
++    auto* otro = std::ranges::find(t.otros, quiere, &std::pair<GLuint, u32>::first);
++    if (otro == std::end(t.otros))
++    {
++      otro = std::ranges::min_element(t.otros, {}, &std::pair<GLuint, u32>::second);
++      *otro = {quiere, 0};
++    }
++    if (++otro->second < t.veces + VECES_PARA_CAMBIAR)
++      return quiere;
++    RevisarOtras(unidad, textura);
++  }
++  Vestir(unidad, t, quiere, m->second);
++  return 0;
 +}
 +
-+void APIENTRY Disable(GLenum cap)
++void SincronizarTexturas()
 +{
-+  int* c = Cap(cap);
-+  if (c && Igual(*c == 0))
-+    return;
-+  Apuntar(O_DISABLE, cap);
-+  if (c)
-+    *c = 0;
++  // Empieza por la unidad en la que está: con dos texturas por dibujo, un cambio de unidad y no dos
++  while (s_unidades != 0)
++  {
++    const u32 giradas = std::rotr(s_unidades, static_cast<int>(s_tiene.unidad));
++    const u32 u = (static_cast<u32>(std::countr_zero(giradas)) + s_tiene.unidad) % UNIDADES;
++    s_unidades &= ~(1u << u);
++    for (int d = 0; d < 2; d++)
++    {
++      if (s_tiene.texturas[u][d] == s_quiere.texturas[u][d])
++        continue;
++      EnUnidad(u);
++      s_tiene.texturas[u][d] = s_quiere.texturas[u][d];
++      Apuntar(O_BIND_TEXTURE, DESTINOS[d], s_quiere.texturas[u][d]);
++    }
++    const GLuint m = MuestreadorDe(u);
++    if (Cambia(s_tiene.muestreadores[u], m))
++      Apuntar(O_BIND_SAMPLER, u, m);
++  }
++}
++
++void SincronizarFb(bool lectura)
++{
++  if (Cambia(s_tiene.fb_dibujo, s_quiere.fb_dibujo))
++    Apuntar(O_BIND_FRAMEBUFFER, GL_DRAW_FRAMEBUFFER, s_quiere.fb_dibujo);
++  if (lectura && Cambia(s_tiene.fb_lectura, s_quiere.fb_lectura))
++    Apuntar(O_BIND_FRAMEBUFFER, GL_READ_FRAMEBUFFER, s_quiere.fb_lectura);
++}
++
++// Lo que mira también una limpieza
++void SincronizarDestino()
++{
++  const Estado& q = s_quiere;
++  Estado& t = s_tiene;
++  SincronizarFb(false);
++  if (Cambia(t.scissor, q.scissor))
++    Apuntar(O_SCISSOR, q.scissor[0], q.scissor[1], q.scissor[2], q.scissor[3]);
++  if (Cambia(t.caps[3], q.caps[3]))
++    Apuntar(q.caps[3] ? O_ENABLE : O_DISABLE, CAPS[3]);
++  if (Cambia(t.color, q.color))
++    Apuntar(O_COLOR_MASK, q.color);
++  if (Cambia(t.z, q.z))
++    Apuntar(O_DEPTH_MASK, q.z);
++}
++
++void SincronizarDibujo()
++{
++  const Estado& q = s_quiere;
++  Estado& t = s_tiene;
++  SincronizarDestino();
++  if (Cambia(t.programa, q.programa))
++    Apuntar(O_USE_PROGRAM, q.programa);
++  if (Cambia(t.vao, q.vao))
++    Apuntar(O_BIND_VAO, q.vao);
++  if (Cambia(t.viewport, q.viewport))
++    Apuntar(O_VIEWPORT, q.viewport[0], q.viewport[1], q.viewport[2], q.viewport[3]);
++  if (Cambia(t.rango_z, q.rango_z))
++    Apuntar(O_DEPTH_RANGE, q.rango_z[0], q.rango_z[1]);
++  for (u32 i = 0; i < 3; i++)
++  {
++    if (Cambia(t.caps[i], q.caps[i]))
++      Apuntar(q.caps[i] ? O_ENABLE : O_DISABLE, CAPS[i]);
++  }
++  // Sin descartar caras da igual cuál es la de delante, y sin mezcla, cómo se mezcla
++  if (q.caps[0] && Cambia(t.frente, q.frente))
++    Apuntar(O_FRONT_FACE, q.frente);
++  if (q.caps[1] && Cambia(t.z_func, q.z_func))
++    Apuntar(O_DEPTH_FUNC, q.z_func);
++  if (q.caps[C_MEZCLA])
++  {
++    if (Cambia(t.mezcla, q.mezcla))
++      Apuntar(O_BLEND_FUNC, q.mezcla[0], q.mezcla[1], q.mezcla[2], q.mezcla[3]);
++    if (Cambia(t.mezcla_eq, q.mezcla_eq))
++      Apuntar(O_BLEND_EQ, q.mezcla_eq[0], q.mezcla_eq[1]);
++  }
++  SincronizarTexturas();
++}
++
++void SincronizarTodo()
++{
++  HacerSitio();
++  const Estado& q = s_quiere;
++  Estado& t = s_tiene;
++  SincronizarDibujo();
++  SincronizarFb(true);
++  if (Cambia(t.limpiar, q.limpiar))
++    Apuntar(O_CLEAR_COLOR, q.limpiar[0], q.limpiar[1], q.limpiar[2], q.limpiar[3]);
++  if (Cambia(t.limpiar_z, q.limpiar_z))
++    Apuntar(O_CLEAR_DEPTH, q.limpiar_z);
++  EnUnidad(q.unidad);
++}
++
++// ---- Las funciones que solo apuntan ----
++
++template <bool valor>
++void APIENTRY Cap(GLenum cap)
++{
++  for (u32 i = 0; i < NCAPS; i++)
++  {
++    if (CAPS[i] == cap)
++    {
++      s_quiere.caps[i] = valor;
++      return;
++    }
++  }
++  SincronizarTodo();
++  Apuntar(valor ? O_ENABLE : O_DISABLE, cap);
 +}
 +
 +void APIENTRY FrontFace(GLenum modo)
 +{
-+  if (Igual(s_front == modo))
-+    return;
-+  Apuntar(O_FRONT_FACE, modo);
-+  s_front = modo;
++  s_quiere.frente = modo;
 +}
 +
 +void APIENTRY ActiveTexture(GLenum unidad)
 +{
-+  if (Igual(s_unidad == unidad))
-+    return;
-+  Apuntar(O_ACTIVE_TEXTURE, unidad);
-+  s_unidad = unidad;
++  s_quiere.unidad = unidad - GL_TEXTURE0;
 +}
 +
 +void APIENTRY BindSampler(GLuint unidad, GLuint muestreador)
 +{
-+  if (unidad < UNIDADES)
-+  {
-+    if (Igual(s_muestreador_sabido[unidad] && s_muestreadores[unidad] == muestreador))
-+      return;
-+    s_muestreadores[unidad] = muestreador;
-+    s_muestreador_sabido[unidad] = true;
-+  }
-+  Apuntar(O_BIND_SAMPLER, unidad, muestreador);
++  if (s_quiere.muestreadores[unidad] == muestreador)
++    return;
++  s_quiere.muestreadores[unidad] = muestreador;
++  s_unidades |= 1u << unidad;
 +}
 +
 +void APIENTRY ColorMask(GLboolean r, GLboolean g, GLboolean b, GLboolean a)
 +{
-+  const int m = (r ? 1 : 0) | (g ? 2 : 0) | (b ? 4 : 0) | (a ? 8 : 0);
-+  if (Igual(s_color_mask_actual == m))
-+    return;
-+  Apuntar(O_COLOR_MASK, m);
-+  s_color_mask_actual = m;
++  s_quiere.color = (r ? 1 : 0) | (g ? 2 : 0) | (b ? 4 : 0) | (a ? 8 : 0);
 +}
 +
 +void APIENTRY DepthMask(GLboolean flag)
 +{
-+  const int m = flag ? 1 : 0;
-+  if (Igual(s_depth_mask_actual == m))
-+    return;
-+  Apuntar(O_DEPTH_MASK, m);
-+  s_depth_mask_actual = m;
++  s_quiere.z = flag ? 1 : 0;
 +}
 +
 +void APIENTRY DepthFunc(GLenum func)
 +{
-+  if (Igual(s_depth_func_actual == func))
-+    return;
-+  Apuntar(O_DEPTH_FUNC, func);
-+  s_depth_func_actual = func;
++  s_quiere.z_func = func;
 +}
 +
 +void APIENTRY BlendFuncSeparate(GLenum sr, GLenum dr, GLenum sa, GLenum da)
 +{
-+  GLenum* a = s_blend_func_actual;
-+  if (Igual(a[0] == sr && a[1] == dr && a[2] == sa && a[3] == da))
-+    return;
-+  Apuntar(O_BLEND_FUNC, sr, dr, sa, da);
++  GLenum* a = s_quiere.mezcla;
 +  a[0] = sr;
 +  a[1] = dr;
 +  a[2] = sa;
@@ -677,74 +848,64 @@ index 0000000..ac70780
 +
 +void APIENTRY BlendEquationSeparate(GLenum rgb, GLenum alfa)
 +{
-+  if (Igual(s_blend_eq_actual[0] == rgb && s_blend_eq_actual[1] == alfa))
-+    return;
-+  Apuntar(O_BLEND_EQ, rgb, alfa);
-+  s_blend_eq_actual[0] = rgb;
-+  s_blend_eq_actual[1] = alfa;
++  s_quiere.mezcla_eq[0] = rgb;
++  s_quiere.mezcla_eq[1] = alfa;
 +}
 +
 +void APIENTRY BindTexture(GLenum destino, GLuint textura)
 +{
++  const u32 u = s_quiere.unidad;
++  for (u32 d = 0; d < 2; d++)
++  {
++    if (DESTINOS[d] != destino)
++      continue;
++    if (s_quiere.texturas[u][d] == textura)
++      return;
++    s_quiere.texturas[u][d] = textura;
++    s_unidades |= 1u << u;
++    return;
++  }
++  SincronizarTodo();
 +  Apuntar(O_BIND_TEXTURE, destino, textura);
 +}
 +
 +void APIENTRY UseProgram(GLuint programa)
 +{
-+  if (Igual(s_programa_sabido && s_programa == programa))
-+    return;
-+  Apuntar(O_USE_PROGRAM, programa);
-+  s_programa = programa;
-+  s_programa_sabido = true;
++  s_quiere.programa = programa;
 +}
 +
 +void APIENTRY BindVertexArray(GLuint vao)
 +{
-+  if (Igual(s_vao_sabido && s_vao == vao))
-+    return;
-+  Apuntar(O_BIND_VAO, vao);
-+  s_vao = vao;
-+  s_vao_sabido = true;
++  s_quiere.vao = vao;
++}
++
++void Cuatro(int* a, GLint x, GLint y, GLsizei w, GLsizei h)
++{
++  a[0] = x;
++  a[1] = y;
++  a[2] = w;
++  a[3] = h;
 +}
 +
 +void APIENTRY Scissor(GLint x, GLint y, GLsizei w, GLsizei h)
 +{
-+  int* a = s_scissor;
-+  if (Igual(s_scissor_sabido && a[0] == x && a[1] == y && a[2] == w && a[3] == h))
-+    return;
-+  Apuntar(O_SCISSOR, x, y, w, h);
-+  a[0] = x;
-+  a[1] = y;
-+  a[2] = w;
-+  a[3] = h;
-+  s_scissor_sabido = true;
++  Cuatro(s_quiere.scissor, x, y, w, h);
 +}
 +
 +void APIENTRY Viewport(GLint x, GLint y, GLsizei w, GLsizei h)
 +{
-+  int* a = s_viewport;
-+  if (Igual(s_viewport_sabido && a[0] == x && a[1] == y && a[2] == w && a[3] == h))
-+    return;
-+  Apuntar(O_VIEWPORT, x, y, w, h);
-+  a[0] = x;
-+  a[1] = y;
-+  a[2] = w;
-+  a[3] = h;
-+  s_viewport_sabido = true;
++  Cuatro(s_quiere.viewport, x, y, w, h);
 +}
 +
 +void APIENTRY DepthRangef(GLfloat cerca, GLfloat lejos)
 +{
-+  if (Igual(s_depth_range_sabido && s_depth_range[0] == cerca && s_depth_range[1] == lejos))
-+    return;
-+  Apuntar(O_DEPTH_RANGE, cerca, lejos);
-+  s_depth_range[0] = cerca;
-+  s_depth_range[1] = lejos;
-+  s_depth_range_sabido = true;
++  s_quiere.rango_z[0] = cerca;
++  s_quiere.rango_z[1] = lejos;
 +}
 +
 +void APIENTRY BindBufferRange(GLenum destino, GLuint punto, GLuint bufer, GLintptr desde, GLsizeiptr tam)
 +{
++  HacerSitio();
 +  Apuntar(O_BIND_RANGE, destino, punto, bufer, desde, tam);
 +}
 +
@@ -752,12 +913,14 @@ index 0000000..ac70780
 +{
 +  g_cuenta.dibujos++;
 +  if (++s_dibujos >= g_dibujos_por_lote || s_pedido)
-+    Vaciar();
++    VaciarCola();
 +}
 +
 +void APIENTRY DrawElements(GLenum modo, GLsizei cuantos, GLenum tipo, const void* indices)
 +{
 +  const u32 desde = static_cast<u32>(reinterpret_cast<uintptr_t>(indices));
++  HacerSitio();
++  SincronizarDibujo();
 +  // Nada ha cambiado desde el dibujo anterior y sus índices siguen a los suyos: es el mismo dibujo. En una
 +  // tira, solo si la anterior acabó con el índice que la corta
 +  if (s_ultimo_dibujo != SIN_DIBUJO && s_ultimo_dibujo + 5 == s_n && tipo == GL_UNSIGNED_SHORT)
@@ -781,27 +944,43 @@ index 0000000..ac70780
 +
 +void APIENTRY DrawArrays(GLenum modo, GLint primero, GLsizei cuantos)
 +{
++  HacerSitio();
++  SincronizarDibujo();
 +  Apuntar(O_DRAW_ARRAYS, modo, primero, cuantos);
 +  Dibujo();
 +}
 +
 +void APIENTRY BindFramebuffer(GLenum destino, GLuint fb)
 +{
-+  Apuntar(O_BIND_FRAMEBUFFER, destino, fb);
++  if (destino != GL_READ_FRAMEBUFFER)
++    s_quiere.fb_dibujo = fb;
++  if (destino != GL_DRAW_FRAMEBUFFER)
++    s_quiere.fb_lectura = fb;
 +}
 +
 +void APIENTRY ClearColor(GLfloat r, GLfloat g, GLfloat b, GLfloat a)
 +{
-+  Apuntar(O_CLEAR_COLOR, r, g, b, a);
++  float* c = s_quiere.limpiar;
++  c[0] = r;
++  c[1] = g;
++  c[2] = b;
++  c[3] = a;
 +}
 +
 +void APIENTRY ClearDepthf(GLfloat z)
 +{
-+  Apuntar(O_CLEAR_DEPTH, z);
++  s_quiere.limpiar_z = z;
 +}
 +
 +void APIENTRY Clear(GLbitfield que)
 +{
++  HacerSitio();
++  const Estado& q = s_quiere;
++  SincronizarDestino();
++  if ((que & GL_COLOR_BUFFER_BIT) && Cambia(s_tiene.limpiar, q.limpiar))
++    Apuntar(O_CLEAR_COLOR, q.limpiar[0], q.limpiar[1], q.limpiar[2], q.limpiar[3]);
++  if ((que & GL_DEPTH_BUFFER_BIT) && Cambia(s_tiene.limpiar_z, q.limpiar_z))
++    Apuntar(O_CLEAR_DEPTH, q.limpiar_z);
 +  Apuntar(O_CLEAR, que);
 +}
 +
@@ -815,8 +994,7 @@ index 0000000..ac70780
 +  static inline R (*original)(A...) = nullptr;
 +  static R Llamar(A... a)
 +  {
-+    if (s_n)
-+      Vaciar();
++    Vaciar();
 +    return original(a...);
 +  }
 +  static void Envolver()
@@ -833,22 +1011,111 @@ index 0000000..ac70780
 +PFNDOLDELETESAMPLERSPROC s_delete_samplers;
 +PFNDOLDELETEPROGRAMPROC s_delete_program;
 +PFNDOLDELETEVERTEXARRAYSPROC s_delete_vertex_arrays;
++PFNDOLDELETEFRAMEBUFFERSPROC s_delete_framebuffers;
++PFNDOLSAMPLERPARAMETERFPROC s_sampler_parameterf;
++PFNDOLSAMPLERPARAMETERIPROC s_sampler_parameteri;
++
++void Soltar(GLuint& quiere, GLuint& tiene, GLuint nombre)
++{
++  if (quiere == nombre)
++    quiere = 0;
++  if (tiene == nombre)
++    tiene = 0;
++}
 +
 +void APIENTRY DeleteSamplers(GLsizei n, const GLuint* muestreadores)
 +{
 +  Vaciar();
 +  for (GLsizei i = 0; i < n; i++)
++  {
 +    for (u32 u = 0; u < UNIDADES; u++)
-+      if (s_muestreador_sabido[u] && s_muestreadores[u] == muestreadores[i])
-+        s_muestreadores[u] = 0;
++      Soltar(s_quiere.muestreadores[u], s_tiene.muestreadores[u], muestreadores[i]);
++    s_datos_muestreadores.erase(muestreadores[i]);
++    // Las texturas se quedan con sus parámetros, pero el nombre puede volver a salir con otros
++    for (auto& [nombre, t] : s_datos_texturas)
++    {
++      if (t.dueno == muestreadores[i])
++        t.dueno = ~0u;
++      for (auto& otro : t.otros)
++      {
++        if (otro.first == muestreadores[i])
++          otro = {};
++      }
++    }
++  }
++  s_unidades = ~0u;
 +  s_delete_samplers(n, muestreadores);
++}
++
++void ApuntarParametro(GLuint muestreador, GLenum que, float valor)
++{
++  auto [it, nuevo] = s_datos_muestreadores.try_emplace(muestreador);
++  Muestreador& m = it->second;
++  if (nuevo)
++    m = NINGUNO;
++  for (u32 i = 0; i < NPARAMETROS; i++)
++  {
++    if (POR_DEFECTO[i].que == que)
++    {
++      m.valores[i] = valor;
++      return;
++    }
++  }
++  m.conocido = false;  // con algo que no se pone en las texturas: siempre el muestreador
++}
++
++void APIENTRY SamplerParameterf(GLuint muestreador, GLenum que, GLfloat valor)
++{
++  Vaciar();
++  ApuntarParametro(muestreador, que, valor);
++  s_sampler_parameterf(muestreador, que, valor);
++}
++
++void APIENTRY SamplerParameteri(GLuint muestreador, GLenum que, GLint valor)
++{
++  Vaciar();
++  ApuntarParametro(muestreador, que, static_cast<float>(valor));
++  s_sampler_parameteri(muestreador, que, valor);
++}
++
++void APIENTRY DeleteTextures(GLsizei n, const GLuint* texturas)
++{
++  // También va en la cola: puede haber dibujos apuntados con ellas
++  for (GLsizei i = 0; i < n; i++)
++  {
++    if (texturas[i] == 0)
++      continue;
++    HacerSitio();
++    for (u32 u = 0; u < UNIDADES; u++)
++    {
++      for (int d = 0; d < 2; d++)
++        Soltar(s_quiere.texturas[u][d], s_tiene.texturas[u][d], texturas[i]);
++    }
++    s_datos_texturas.erase(texturas[i]);
++    Apuntar(O_TEX_BORRAR, texturas[i]);
++  }
++}
++
++void APIENTRY DeleteFramebuffers(GLsizei n, const GLuint* fbs)
++{
++  Vaciar();
++  for (GLsizei i = 0; i < n; i++)
++  {
++    Soltar(s_quiere.fb_dibujo, s_tiene.fb_dibujo, fbs[i]);
++    Soltar(s_quiere.fb_lectura, s_tiene.fb_lectura, fbs[i]);
++  }
++  s_delete_framebuffers(n, fbs);
 +}
 +
 +void APIENTRY DeleteProgram(GLuint programa)
 +{
 +  Vaciar();
-+  if (s_programa == programa)
-+    s_programa_sabido = false;
++  // Uno en uso no se borra hasta que se quita: se quita antes
++  if (s_quiere.programa == programa)
++  {
++    s_quiere.programa = 0;
++    Vaciar();
++  }
 +  s_delete_program(programa);
 +}
 +
@@ -856,8 +1123,7 @@ index 0000000..ac70780
 +{
 +  Vaciar();
 +  for (GLsizei i = 0; i < n; i++)
-+    if (s_vao == vaos[i])
-+      s_vao_sabido = false;
++    Soltar(s_quiere.vao, s_tiene.vao, vaos[i]);
 +  s_delete_vertex_arrays(n, vaos);
 +}
 +}  // namespace
@@ -879,11 +1145,18 @@ index 0000000..ac70780
 +
 +void Sitio()
 +{
-+  if (s_n + 256 > CAPACIDAD)
-+    Vaciar();
++  HacerSitio();
 +}
 +
 +void Vaciar()
++{
++  if (!s_activa)
++    return;
++  SincronizarTodo();
++  VaciarCola();
++}
++
++void VaciarCola()
 +{
 +  u32 subidas[9];
 +  int n = 0;
@@ -919,31 +1192,24 @@ index 0000000..ac70780
 +  s_dibujos = 0;
 +  s_ultimo_dibujo = SIN_DIBUJO;
 +  s_pedido = false;
++  s_activa = false;
 +}
 +
 +void Envolver()
 +{
 +  Olvidar();
-+  for (int& c : s_caps)
-+    c = SIN_SABER;
-+  s_front = 0;
-+  s_unidad = 0;
-+  for (bool& s : s_muestreador_sabido)
-+    s = false;
-+  s_color_mask_actual = SIN_SABER;
-+  s_depth_mask_actual = SIN_SABER;
-+  s_depth_func_actual = 0;
-+  for (GLenum& f : s_blend_func_actual)
-+    f = 0;
-+  s_blend_eq_actual[0] = s_blend_eq_actual[1] = 0;
-+  s_scissor_sabido = s_viewport_sabido = s_depth_range_sabido = false;
-+  s_programa_sabido = s_vao_sabido = false;
++  s_quiere = Estado();
++  s_tiene = Estado();
++  s_unidades = 0;
++  s_datos_texturas.clear();
++  s_datos_muestreadores.clear();
++  s_activa = true;
 +
 +#define APUNTADA(puntero, funcion)                                                                 \
 +  if (puntero)                                                                                     \
 +    puntero = funcion;
-+  APUNTADA(dolEnable, Enable)
-+  APUNTADA(dolDisable, Disable)
++  APUNTADA(dolEnable, Cap<true>)
++  APUNTADA(dolDisable, Cap<false>)
 +  APUNTADA(dolFrontFace, FrontFace)
 +  APUNTADA(dolActiveTexture, ActiveTexture)
 +  APUNTADA(dolBindSampler, BindSampler)
@@ -965,6 +1231,7 @@ index 0000000..ac70780
 +  APUNTADA(dolClearColor, ClearColor)
 +  APUNTADA(dolClearDepthf, ClearDepthf)
 +  APUNTADA(dolClear, Clear)
++  APUNTADA(dolDeleteTextures, DeleteTextures)
 +#undef APUNTADA
 +
 +#define SUELTA(puntero, original, funcion)                                                         \
@@ -976,6 +1243,9 @@ index 0000000..ac70780
 +  SUELTA(dolDeleteSamplers, s_delete_samplers, DeleteSamplers)
 +  SUELTA(dolDeleteProgram, s_delete_program, DeleteProgram)
 +  SUELTA(dolDeleteVertexArrays, s_delete_vertex_arrays, DeleteVertexArrays)
++  SUELTA(dolDeleteFramebuffers, s_delete_framebuffers, DeleteFramebuffers)
++  SUELTA(dolSamplerParameterf, s_sampler_parameterf, SamplerParameterf)
++  SUELTA(dolSamplerParameteri, s_sampler_parameteri, SamplerParameteri)
 +#undef SUELTA
 +
 +  // Todas las demás que usa Dolphin (la lista sale de los símbolos de sus bibliotecas: al cambiar de versión
@@ -992,6 +1262,7 @@ index 0000000..ac70780
 +  DIRECTA(dolBufferData)
 +  DIRECTA(dolBufferStorage)
 +  DIRECTA(dolBufferSubData)
++  DIRECTA(dolCheckFramebufferStatus)
 +  DIRECTA(dolClientWaitSync)
 +  DIRECTA(dolCompressedTexImage2D)
 +  DIRECTA(dolCompressedTexImage3D)
@@ -999,10 +1270,8 @@ index 0000000..ac70780
 +  DIRECTA(dolCompressedTexSubImage3D)
 +  DIRECTA(dolCopyImageSubData)
 +  DIRECTA(dolDeleteBuffers)
-+  DIRECTA(dolDeleteFramebuffers)
 +  DIRECTA(dolDeleteQueries)
 +  DIRECTA(dolDeleteSync)
-+  DIRECTA(dolDeleteTextures)
 +  DIRECTA(dolDispatchCompute)
 +  DIRECTA(dolDrawBuffers)
 +  DIRECTA(dolDrawElementsBaseVertex)
@@ -1022,8 +1291,6 @@ index 0000000..ac70780
 +  DIRECTA(dolMapBufferRange)
 +  DIRECTA(dolMemoryBarrier)
 +  DIRECTA(dolReadPixels)
-+  DIRECTA(dolSamplerParameterf)
-+  DIRECTA(dolSamplerParameteri)
 +  DIRECTA(dolTexImage2D)
 +  DIRECTA(dolTexImage3D)
 +  DIRECTA(dolTexParameteri)
@@ -1040,10 +1307,10 @@ index 0000000..ac70780
 +}  // namespace PuchiGL
 diff --git a/Source/Core/Common/GL/GLExtensions/PuchiCola.h b/Source/Core/Common/GL/GLExtensions/PuchiCola.h
 new file mode 100644
-index 0000000..d16c9d7
+index 0000000..8407891
 --- /dev/null
 +++ b/Source/Core/Common/GL/GLExtensions/PuchiCola.h
-@@ -0,0 +1,56 @@
+@@ -0,0 +1,61 @@
 +// PuchiEmulator (v0.95.3): órdenes de OpenGL en lotes, para WebGL en Safari.
 +//
 +// Dolphin sube los vértices, los índices y los parámetros de cada dibujo por separado: en la carrera de
@@ -1072,8 +1339,10 @@ index 0000000..d16c9d7
 +};
 +
 +void Poner(int cual, Zona* zona);
-+// Sube lo que falte y da las órdenes apuntadas
++// Pone el contexto como lo quiere Dolphin, sube lo que falte y da las órdenes apuntadas
 +void Vaciar();
++// Lo mismo, sin tocar el estado que aún no ha usado ningún dibujo: para seguir apuntando
++void VaciarCola();
 +// Con dibujos apuntados desde el último vaciado (usan lo que hay en las zonas)
 +bool HayDibujos();
 +// Vaciar en cuanto se apunte el siguiente dibujo
@@ -1087,10 +1356,13 @@ index 0000000..d16c9d7
 +
 +// Dibujos por lote como mucho (0: vaciar tras cada dibujo)
 +extern u32 g_dibujos_por_lote;
++// Los parámetros de los muestreadores, en las propias texturas (PuchiCola.cpp)
++extern bool g_vestir;
 +
 +struct Cuenta
 +{
-+  u64 saltadas = 0;   // órdenes que no cambiaban nada
++  u64 vestidas = 0;   // veces que una textura ha tomado los parámetros de un muestreador
++  u64 ordenes = 0;    // las que van a WebGL
 +  u64 lotes = 0;
 +  u64 dibujos = 0;
 +  u64 fundidos = 0;   // dibujos unidos al anterior
@@ -2522,10 +2794,10 @@ index f6d0935..07edca0 100644
    p.DoArray(m_ppc_state.gpr);
 diff --git a/Source/Core/Core/Puchi.cpp b/Source/Core/Core/Puchi.cpp
 new file mode 100644
-index 0000000..9a2418f
+index 0000000..cbb70b3
 --- /dev/null
 +++ b/Source/Core/Core/Puchi.cpp
-@@ -0,0 +1,625 @@
+@@ -0,0 +1,627 @@
 +// PuchiEmulator: enganches entre Dolphin y la envoltura de la app (ver Puchi.h).
 +#include "Core/Puchi.h"
 +
@@ -2575,6 +2847,8 @@ index 0000000..9a2418f
 +double g_somb_us_compilar = 0, g_somb_us_consulta = 0, g_somb_us_terminar = 0, g_somb_us_max = 0;
 +u64 g_bytes_parametros = 0;
 +bool g_parametros_enteros = false;
++bool g_unir_caras = true;
++u64 g_caras_unidas = 0;
 +double g_ms_entrega = 0;
 +u64 g_bytes_vertices = 0;
 +u64 g_bytes_disco = 0;
@@ -3153,10 +3427,10 @@ index 0000000..9a2418f
 +}  // namespace Puchi
 diff --git a/Source/Core/Core/Puchi.h b/Source/Core/Core/Puchi.h
 new file mode 100644
-index 0000000..bcc5aa9
+index 0000000..8e784e4
 --- /dev/null
 +++ b/Source/Core/Core/Puchi.h
-@@ -0,0 +1,196 @@
+@@ -0,0 +1,199 @@
 +// PuchiEmulator: enganches entre Dolphin y la envoltura de la app (nucleos/gc/main.cpp).
 +// Sin hilos de Emscripten, la consola corre en una fibra: al acabar cada campo de vídeo, la CPU
 +// vuelve al bucle de CPUManager::Run y desde allí cede el control a la app hasta el siguiente.
@@ -3253,6 +3527,9 @@ index 0000000..bcc5aa9
 +// Los bloques de parámetros enteros, como antes de la v0.114.0 (gc_ajuste 15), y lo que se tarda en entregar cada
 +// imagen a la app con el dibujo en su hilo
 +extern bool g_parametros_enteros;
++// Sin dibujo nuevo cuando el juego solo cambia qué cara de los triángulos se descarta (IndexGenerator::AddIndices)
++extern bool g_unir_caras;
++extern u64 g_caras_unidas;
 +extern double g_ms_entrega;
 +extern u64 g_bytes_vertices;
 +extern u64 g_bytes_disco;
@@ -3656,7 +3933,7 @@ index 0f061d7..328ee21 100644
                                               const void* cache_data, size_t cache_data_size);
  
 diff --git a/Source/Core/VideoBackends/OGL/OGLStreamBuffer.cpp b/Source/Core/VideoBackends/OGL/OGLStreamBuffer.cpp
-index 2eec584..cd84685 100644
+index 2eec584..584245f 100644
 --- a/Source/Core/VideoBackends/OGL/OGLStreamBuffer.cpp
 +++ b/Source/Core/VideoBackends/OGL/OGLStreamBuffer.cpp
 @@ -3,6 +3,12 @@
@@ -3717,7 +3994,7 @@ index 2eec584..cd84685 100644
 +    return;
 +  // Los dibujos apuntados usan lo que ya está subido: antes de cambiarlo
 +  if (PuchiGL::HayDibujos())
-+    PuchiGL::Vaciar();
++    PuchiGL::VaciarCola();
 +  m_zona.subido = false;
 +  m_zona.fin = 0;
 +  m_iterator = 0;
@@ -3749,7 +4026,7 @@ index 2eec584..cd84685 100644
 +  if (c * CELDA + rango > m_zona.capacidad)
 +  {
 +    // No pasa: la cola se vacía mucho antes de llenar la zona
-+    PuchiGL::Vaciar();
++    PuchiGL::VaciarCola();
 +    Renovar();
 +    c = 0;
 +    busca = m_busca.end();
@@ -3779,7 +4056,7 @@ index 2eec584..cd84685 100644
 +  Renovar();
 +  if (m_iterator + size > m_zona.capacidad)
 +  {
-+    PuchiGL::Vaciar();
++    PuchiGL::VaciarCola();
 +    Renovar();
 +  }
 +  m_mapa = m_iterator;
@@ -3895,7 +4172,7 @@ index efbb826..3b3a36d 100644
 +#endif
  }  // namespace OGL
 diff --git a/Source/Core/VideoBackends/OGL/OGLVertexManager.cpp b/Source/Core/VideoBackends/OGL/OGLVertexManager.cpp
-index 614d066..0228d03 100644
+index 614d066..8830a3d 100644
 --- a/Source/Core/VideoBackends/OGL/OGLVertexManager.cpp
 +++ b/Source/Core/VideoBackends/OGL/OGLVertexManager.cpp
 @@ -9,6 +9,12 @@
@@ -4027,7 +4304,7 @@ index 614d066..0228d03 100644
 +  if (desde != 0 && vertex_stride != 0 &&
 +      (desde % vertex_stride != 0 || desde / vertex_stride + num_vertices > 65535))
 +  {
-+    PuchiGL::Vaciar();
++    PuchiGL::VaciarCola();
 +    desde = vertices.Preparar(vertex_data_size);
 +  }
 +  const u32 base = vertex_stride != 0 ? desde / vertex_stride : 0;
@@ -4818,10 +5095,46 @@ index ffcca0c..37ac69e 100644
  
  }  // namespace VideoCommon
 diff --git a/Source/Core/VideoCommon/BPStructs.cpp b/Source/Core/VideoCommon/BPStructs.cpp
-index 1bcfb84..92fd39a 100644
+index 1bcfb84..ccef46e 100644
 --- a/Source/Core/VideoCommon/BPStructs.cpp
 +++ b/Source/Core/VideoCommon/BPStructs.cpp
-@@ -169,7 +169,12 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, XFStateManager&
+@@ -37,6 +37,9 @@
+ #include "VideoCommon/TextureDecoder.h"
+ #include "VideoCommon/VideoBackendBase.h"
+ #include "VideoCommon/VideoCommon.h"
++#ifdef __EMSCRIPTEN__
++#include "Core/Puchi.h"
++#endif
+ #include "VideoCommon/VideoConfig.h"
+ #include "VideoCommon/VideoEvents.h"
+ #include "VideoCommon/XFStateManager.h"
+@@ -90,6 +93,25 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, XFStateManager&
+     }
+   }
+ 
++#ifdef __EMSCRIPTEN__
++  // PuchiEmulator: si solo cambia la cara que se descarta (la de delante o la de detrás), lo que venga sigue en el
++  // mismo dibujo, con sus triángulos al revés (IndexGenerator::AddIndices). F-Zero GX lo hace en un dibujo de
++  // cada cuatro.
++  if (bp.address == BPMEM_GENMODE && Puchi::g_unir_caras && (bp.changes & ~0xC000) == 0)
++  {
++    const CullMode antes = bpmem.genMode.cull_mode;
++    const CullMode ahora = GenMode{.hex = static_cast<u32>(bp.newvalue)}.cull_mode;
++    if ((antes == CullMode::Front && ahora == CullMode::Back) ||
++        (antes == CullMode::Back && ahora == CullMode::Front))
++    {
++      bpmem.genMode.hex = bp.newvalue;
++      pixel_shader_manager.SetGenModeChanged();
++      Puchi::g_caras_unidas++;
++      return;
++    }
++  }
++#endif
++
+   FlushPipeline();
+ 
+   ((u32*)&bpmem)[bp.address] = bp.newvalue;
+@@ -169,7 +191,12 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, XFStateManager&
        pixel_shader_manager.SetAlpha();
        pixel_shader_manager.SetDestAlphaChanged();
      }
@@ -5516,6 +5829,215 @@ index 13a6256..fa67bb8 100644
  
  #include "Common/CommonPaths.h"
  #include "Common/FileSearch.h"
+diff --git a/Source/Core/VideoCommon/IndexGenerator.cpp b/Source/Core/VideoCommon/IndexGenerator.cpp
+index 4decd2b..9b9a5bc 100644
+--- a/Source/Core/VideoCommon/IndexGenerator.cpp
++++ b/Source/Core/VideoCommon/IndexGenerator.cpp
+@@ -7,6 +7,10 @@
+ 
+ #include "Common/CommonTypes.h"
+ #include "Common/Logging/Log.h"
++#ifdef __EMSCRIPTEN__
++#include "Core/Puchi.h"
++#endif
++#include "VideoCommon/BPMemory.h"
+ #include "VideoCommon/OpcodeDecoding.h"
+ #include "VideoCommon/VideoConfig.h"
+ 
+@@ -14,32 +18,36 @@ namespace
+ {
+ constexpr u16 s_primitive_restart = UINT16_MAX;
+ 
+-template <bool pr>
++// PuchiEmulator: «reves», con los vértices de cada triángulo en el otro sentido y los mismos triángulos
++template <bool pr, bool reves = false>
+ u16* WriteTriangle(u16* index_ptr, u32 index1, u32 index2, u32 index3)
+ {
+   *index_ptr++ = index1;
+-  *index_ptr++ = index2;
+-  *index_ptr++ = index3;
++  *index_ptr++ = reves ? index3 : index2;
++  *index_ptr++ = reves ? index2 : index3;
+   if constexpr (pr)
+     *index_ptr++ = s_primitive_restart;
+   return index_ptr;
+ }
+ 
+-template <bool pr>
++template <bool pr, bool reves = false>
+ u16* AddList(u16* index_ptr, u32 num_verts, u32 index)
+ {
+   for (u32 i = 2; i < num_verts; i += 3)
+   {
+-    index_ptr = WriteTriangle<pr>(index_ptr, index + i - 2, index + i - 1, index + i);
++    index_ptr = WriteTriangle<pr, reves>(index_ptr, index + i - 2, index + i - 1, index + i);
+   }
+   return index_ptr;
+ }
+ 
+-template <bool pr>
++template <bool pr, bool reves = false>
+ u16* AddStrip(u16* index_ptr, u32 num_verts, u32 index)
+ {
+   if constexpr (pr)
+   {
++    // Un vértice repetido al principio cambia el sentido de toda la tira
++    if constexpr (reves)
++      *index_ptr++ = index;
+     for (u32 i = 0; i < num_verts; ++i)
+     {
+       *index_ptr++ = index + i;
+@@ -51,7 +59,8 @@ u16* AddStrip(u16* index_ptr, u32 num_verts, u32 index)
+     bool wind = false;
+     for (u32 i = 2; i < num_verts; ++i)
+     {
+-      index_ptr = WriteTriangle<pr>(index_ptr, index + i - 2, index + i - !wind, index + i - wind);
++      index_ptr =
++          WriteTriangle<pr, reves>(index_ptr, index + i - 2, index + i - !wind, index + i - wind);
+ 
+       wind ^= true;
+     }
+@@ -78,7 +87,7 @@ u16* AddStrip(u16* index_ptr, u32 num_verts, u32 index)
+  * so we use 6 indices for 3 triangles
+  */
+ 
+-template <bool pr>
++template <bool pr, bool reves = false>
+ u16* AddFan(u16* index_ptr, u32 num_verts, u32 index)
+ {
+   u32 i = 2;
+@@ -87,6 +96,8 @@ u16* AddFan(u16* index_ptr, u32 num_verts, u32 index)
+   {
+     for (; i + 3 <= num_verts; i += 3)
+     {
++      if constexpr (reves)
++        *index_ptr++ = index + i - 1;
+       *index_ptr++ = index + i - 1;
+       *index_ptr++ = index + i + 0;
+       *index_ptr++ = index;
+@@ -97,6 +108,8 @@ u16* AddFan(u16* index_ptr, u32 num_verts, u32 index)
+ 
+     for (; i + 2 <= num_verts; i += 2)
+     {
++      if constexpr (reves)
++        *index_ptr++ = index + i - 1;
+       *index_ptr++ = index + i - 1;
+       *index_ptr++ = index + i + 0;
+       *index_ptr++ = index;
+@@ -107,7 +120,7 @@ u16* AddFan(u16* index_ptr, u32 num_verts, u32 index)
+ 
+   for (; i < num_verts; ++i)
+   {
+-    index_ptr = WriteTriangle<pr>(index_ptr, index, index + i - 1, index + i);
++    index_ptr = WriteTriangle<pr, reves>(index_ptr, index, index + i - 1, index + i);
+   }
+   return index_ptr;
+ }
+@@ -129,7 +142,7 @@ u16* AddFan(u16* index_ptr, u32 num_verts, u32 index)
+  * A simple triangle has to be rendered for three vertices.
+  * ZWW do this for sun rays
+  */
+-template <bool pr>
++template <bool pr, bool reves = false>
+ u16* AddQuads(u16* index_ptr, u32 num_verts, u32 index)
+ {
+   u32 i = 3;
+@@ -137,6 +150,8 @@ u16* AddQuads(u16* index_ptr, u32 num_verts, u32 index)
+   {
+     if constexpr (pr)
+     {
++      if constexpr (reves)
++        *index_ptr++ = index + i - 2;
+       *index_ptr++ = index + i - 2;
+       *index_ptr++ = index + i - 1;
+       *index_ptr++ = index + i - 3;
+@@ -145,25 +160,25 @@ u16* AddQuads(u16* index_ptr, u32 num_verts, u32 index)
+     }
+     else
+     {
+-      index_ptr = WriteTriangle<pr>(index_ptr, index + i - 3, index + i - 2, index + i - 1);
+-      index_ptr = WriteTriangle<pr>(index_ptr, index + i - 3, index + i - 1, index + i - 0);
++      index_ptr = WriteTriangle<pr, reves>(index_ptr, index + i - 3, index + i - 2, index + i - 1);
++      index_ptr = WriteTriangle<pr, reves>(index_ptr, index + i - 3, index + i - 1, index + i - 0);
+     }
+   }
+ 
+   // three vertices remaining, so render a triangle
+   if (i == num_verts)
+   {
+-    index_ptr = WriteTriangle<pr>(index_ptr, index + num_verts - 3, index + num_verts - 2,
+-                                  index + num_verts - 1);
++    index_ptr = WriteTriangle<pr, reves>(index_ptr, index + num_verts - 3, index + num_verts - 2,
++                                         index + num_verts - 1);
+   }
+   return index_ptr;
+ }
+ 
+-template <bool pr>
++template <bool pr, bool reves = false>
+ u16* AddQuads_nonstandard(u16* index_ptr, u32 num_verts, u32 index)
+ {
+   WARN_LOG_FMT(VIDEO, "Non-standard primitive drawing command GL_DRAW_QUADS_2");
+-  return AddQuads<pr>(index_ptr, num_verts, index);
++  return AddQuads<pr, reves>(index_ptr, num_verts, index);
+ }
+ 
+ u16* AddLineList(u16* index_ptr, u32 num_verts, u32 index)
+@@ -271,6 +286,11 @@ void IndexGenerator::Init()
+     m_primitive_table[Primitive::GX_DRAW_TRIANGLES] = AddList<true>;
+     m_primitive_table[Primitive::GX_DRAW_TRIANGLE_STRIP] = AddStrip<true>;
+     m_primitive_table[Primitive::GX_DRAW_TRIANGLE_FAN] = AddFan<true>;
++    m_primitive_table_reves[Primitive::GX_DRAW_QUADS] = AddQuads<true, true>;
++    m_primitive_table_reves[Primitive::GX_DRAW_QUADS_2] = AddQuads_nonstandard<true, true>;
++    m_primitive_table_reves[Primitive::GX_DRAW_TRIANGLES] = AddList<true, true>;
++    m_primitive_table_reves[Primitive::GX_DRAW_TRIANGLE_STRIP] = AddStrip<true, true>;
++    m_primitive_table_reves[Primitive::GX_DRAW_TRIANGLE_FAN] = AddFan<true, true>;
+   }
+   else
+   {
+@@ -279,6 +299,11 @@ void IndexGenerator::Init()
+     m_primitive_table[Primitive::GX_DRAW_TRIANGLES] = AddList<false>;
+     m_primitive_table[Primitive::GX_DRAW_TRIANGLE_STRIP] = AddStrip<false>;
+     m_primitive_table[Primitive::GX_DRAW_TRIANGLE_FAN] = AddFan<false>;
++    m_primitive_table_reves[Primitive::GX_DRAW_QUADS] = AddQuads<false, true>;
++    m_primitive_table_reves[Primitive::GX_DRAW_QUADS_2] = AddQuads_nonstandard<false, true>;
++    m_primitive_table_reves[Primitive::GX_DRAW_TRIANGLES] = AddList<false, true>;
++    m_primitive_table_reves[Primitive::GX_DRAW_TRIANGLE_STRIP] = AddStrip<false, true>;
++    m_primitive_table_reves[Primitive::GX_DRAW_TRIANGLE_FAN] = AddFan<false, true>;
+   }
+   if (g_Config.UseVSForLinePointExpand())
+   {
+@@ -312,6 +337,19 @@ void IndexGenerator::Start(u16* index_ptr)
+ 
+ void IndexGenerator::AddIndices(OpcodeDecoder::Primitive primitive, u32 num_vertices)
+ {
++#ifdef __EMSCRIPTEN__
++  // PuchiEmulator: todos los triángulos descartan la cara de detrás (RasterizationState::Generate); los que
++  // descartan la de delante, con sus vértices al revés. Siempre igual, también si no se unen con nada: lo que un
++  // juego dibuja dos veces en el mismo sitio sale con la misma profundidad.
++  if (Puchi::g_unir_caras && primitive < OpcodeDecoder::Primitive::GX_DRAW_LINES &&
++      bpmem.genMode.cull_mode == CullMode::Front)
++  {
++    m_index_buffer_current =
++        m_primitive_table_reves[primitive](m_index_buffer_current, num_vertices, m_base_index);
++    m_base_index += num_vertices;
++    return;
++  }
++#endif
+   m_index_buffer_current =
+       m_primitive_table[primitive](m_index_buffer_current, num_vertices, m_base_index);
+   m_base_index += num_vertices;
+diff --git a/Source/Core/VideoCommon/IndexGenerator.h b/Source/Core/VideoCommon/IndexGenerator.h
+index 3c57ea7..96ff302 100644
+--- a/Source/Core/VideoCommon/IndexGenerator.h
++++ b/Source/Core/VideoCommon/IndexGenerator.h
+@@ -32,4 +32,6 @@ private:
+ 
+   using PrimitiveFunction = u16* (*)(u16*, u32, u32);
+   Common::EnumMap<PrimitiveFunction, OpcodeDecoder::Primitive::GX_DRAW_POINTS> m_primitive_table{};
++  // PuchiEmulator: las mismas, con los vértices de cada triángulo al revés
++  Common::EnumMap<PrimitiveFunction, OpcodeDecoder::Primitive::GX_DRAW_POINTS> m_primitive_table_reves{};
+ };
 diff --git a/Source/Core/VideoCommon/OpcodeDecoding.cpp b/Source/Core/VideoCommon/OpcodeDecoding.cpp
 index fc6f896..349f7ea 100644
 --- a/Source/Core/VideoCommon/OpcodeDecoding.cpp
@@ -5782,7 +6304,7 @@ index 41d05f3..f0c109c 100644
    // Determine amount of pixels to crop from the source rect.
    const int source_crop_left =
 diff --git a/Source/Core/VideoCommon/RenderState.cpp b/Source/Core/VideoCommon/RenderState.cpp
-index 47fb5d7..cc622bc 100644
+index 47fb5d7..caa36c8 100644
 --- a/Source/Core/VideoCommon/RenderState.cpp
 +++ b/Source/Core/VideoCommon/RenderState.cpp
 @@ -1,6 +1,9 @@
@@ -5795,7 +6317,21 @@ index 47fb5d7..cc622bc 100644
  #include "VideoCommon/RenderState.h"
  
  #include <algorithm>
-@@ -179,6 +182,24 @@ void BlendingState::Generate(const BPMemory& bp)
+@@ -17,6 +20,13 @@ void RasterizationState::Generate(const BPMemory& bp, PrimitiveType primitive_ty
+   // Back-face culling should be disabled for points/lines.
+   if (primitive_type != PrimitiveType::Triangles && primitive_type != PrimitiveType::TriangleStrip)
+     cull_mode = CullMode::None;
++
++#ifdef __EMSCRIPTEN__
++  // PuchiEmulator: los triángulos que descartan la cara de delante van con sus vértices al revés, y así todos
++  // descartan la misma (IndexGenerator::AddIndices)
++  if (Puchi::g_unir_caras && cull_mode == CullMode::Front)
++    cull_mode = CullMode::Back;
++#endif
+ }
+ 
+ void DepthState::Generate(const BPMemory& bp)
+@@ -179,6 +189,24 @@ void BlendingState::Generate(const BPMemory& bp)
      }
    }
  

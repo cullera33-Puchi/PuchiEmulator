@@ -498,6 +498,42 @@ static void alfa_de_destino(int x, int y, int an, int al)
     bp(BP_CONTROL_PE, 0);
 }
 
+/* Caras que se descartan (v0.117.0). F-Zero GX cambia entre descartar la de delante y la de detrás en uno de cada cuatro
+ * dibujos, y el emulador los une dando la vuelta a los triángulos. Aquí: cuatro filas (cuadriláteros, triángulos, tira
+ * y abanico) en dos columnas, la izquierda descartando la cara de detrás y la derecha la de delante. En cada hueco, sobre
+ * rojo, uno verde por la cara que se ve y otro rojo por la que no. Bien hecho, todo verde. */
+#define DESCARTA(modo) ((1u << 4) | ((modo) << 14)) /* 1, la de detrás; 2, la de delante */
+static void pieza(int forma, int x, int y, int an, int al, int reves, uint32_t c)
+{
+    /* Las cuatro esquinas en el sentido de las agujas del reloj (la cara de delante) o al revés */
+    const int xs[4] = {x, x + an, x + an, x};
+    const int ys[4] = {y, y, y + al, y + al};
+    static const uint8_t orden[4][6] = {{0, 1, 2, 3}, {0, 1, 2, 0, 2, 3}, {0, 1, 3, 2}, {0, 1, 2, 3}};
+    static const uint8_t orden_reves[4][6] = {{3, 2, 1, 0}, {2, 1, 0, 3, 2, 0}, {1, 0, 2, 3}, {3, 2, 1, 0}};
+    static const uint8_t gx[4] = {0x80, 0x90, 0x98, 0xA0};
+    const uint8_t *o = reves ? orden_reves[forma] : orden[forma];
+    const int n = forma == 1 ? 6 : 4;
+    GX_U8(gx[forma]);
+    GX_U16(n);
+    for (int i = 0; i < n; i++)
+        vertice(xs[o[i]], ys[o[i]], c, 0, 0);
+}
+
+static void caras(int x, int y, int an, int al)
+{
+    tev_color();
+    cuadro(x, y, an, al, RGB(255, 0, 0));
+    for (int f = 0; f < 4; f++) {
+        for (int lado = 0; lado < 2; lado++) {
+            const int px = x + lado * an / 2, py = y + f * al / 4;
+            bp(BP_MODO_GEN, DESCARTA(lado ? 2u : 1u));
+            pieza(f, px, py, an / 2, al / 4, lado, RGB(0, 255, 0));
+            pieza(f, px, py, an / 2, al / 4, !lado, RGB(255, 0, 0));
+        }
+    }
+    bp(BP_MODO_GEN, 1u << 4);
+}
+
 /* Cuadrado con un color a la izquierda y otro a la derecha */
 static void degradado(int x, int y, int an, int al, uint32_t izq, uint32_t der)
 {
@@ -1267,6 +1303,8 @@ void principal(void)
         copia_con_paleta(608, 140, 24, 60);
         /* Alfa de destino constante a 0: verde si va bien */
         alfa_de_destino(612, 210, 24, 60);
+        /* Caras que se descartan: verde si va bien */
+        caras(612, 280, 24, 160);
 
         /* Copia al XFB, borrado y testigo */
         xfb = (xfb == XFB0_FIS) ? XFB1_FIS : XFB0_FIS;

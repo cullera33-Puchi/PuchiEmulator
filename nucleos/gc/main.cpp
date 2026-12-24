@@ -443,6 +443,12 @@ EMSCRIPTEN_KEEPALIVE void gc_ajuste(int clave, int valor)
   case 15:  // los bloques de parámetros enteros, para comparar (v0.114.0)
     Puchi::g_parametros_enteros = valor != 0;
     break;
+  case 16:  // un dibujo nuevo cada vez que cambia la cara que se descarta, como Dolphin (0; antes de arrancar)
+    Puchi::g_unir_caras = valor != 0;
+    break;
+  case 17:  // un muestreador en cada dibujo, como Dolphin (0; antes de arrancar)
+    PuchiGL::g_vestir = valor != 0;
+    break;
   default:
     break;
   }
@@ -822,8 +828,8 @@ EMSCRIPTEN_KEEPALIVE double gc_medida(int cual)
     return static_cast<double>(Puchi::g_bytes_parametros) / 1024.0;
   case 17:  // KB de vértices e índices
     return static_cast<double>(Puchi::g_bytes_vertices) / 1024.0;
-  case 18:  // llamadas de estado a WebGL que no cambiaban nada y no se han hecho
-    return static_cast<double>(GLExtensions::PuchiSaltadas());
+  case 18:  // órdenes que van a WebGL (v0.117.0; hasta entonces, las que no cambiaban nada)
+    return static_cast<double>(PuchiGL::g_cuenta.ordenes);
   case 19:  // veces que el mezclador de Dolphin se ha quedado sin sonido y ha repetido lo anterior
     return static_cast<double>(Puchi::g_mez_bucles);
   case 20:  // veces que el mezclador ha saltado sonido por tener de más
@@ -893,6 +899,8 @@ EMSCRIPTEN_KEEPALIVE double gc_medida(int cual)
     return PuchiGL::g_cuenta.ms;
   case 48:  // ms en entregar las imágenes a la app, con el dibujo en su hilo
     return Puchi::g_ms_entrega;
+  case 49:  // cambios de la cara que se descarta sin dibujo nuevo (v0.117.0)
+    return static_cast<double>(Puchi::g_caras_unidas);
   default:
     return 0;
   }

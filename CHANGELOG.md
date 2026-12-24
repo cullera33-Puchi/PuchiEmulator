@@ -1,5 +1,16 @@
 # Cambios
 
+## 0.117.0 (24/12/2026)
+
+Menos trabajo para la tarjeta gráfica en GameCube, quinta versión del plan de la noche del usuario. En dos carreras de F-Zero GX, entre un 23 y un 24 % menos de dibujos y entre un 22 y un 26 % menos de órdenes a WebGL por imagen (de 1.724 a 1.340 y de 1.607 a 1.192). En Safari cada orden cruza a otro proceso, así que ahí se va buena parte del tiempo de dibujo y del calor. La imagen es la misma que con la v0.116.0 en nueve estados y ocho capturas de seis juegos (F-Zero GX, Eternal Darkness, Mario Golf, Mario Power Tennis, Burnout y Twilight Princess); en F-Zero GX, algún punto cambia como mucho 12 niveles de 255, por el redondeo al dar la vuelta a los triángulos.
+
+- Los dibujos que solo cambian la cara que se descarta se unen al anterior. F-Zero GX alterna entre descartar la de delante y la de detrás en uno de cada cuatro dibujos, y cada cambio partía el dibujo. Ahora siempre se descarta la de detrás y, cuando el juego pide la otra, a sus triángulos se les da la vuelta al preparar los índices (`BPStructs.cpp`, `IndexGenerator.cpp` y `RenderState.cpp` del parche).
+- Las órdenes de estado se apuntan y solo van a WebGL las diferencias que ve cada dibujo (`PuchiCola.cpp`): los cambios que se deshacen antes de dibujar, la mezcla cuando no se mezcla o la cara cuando no se descarta ninguna ya no llegan. Antes solo se quitaban las repetidas.
+- Los filtros y la repetición de cada textura van en la propia textura y no en un objeto aparte que había que enlazar en cada dibujo: de 155 a 28 enlaces por imagen en una carrera y de 189 a 89 en la otra. Si una textura se usa con varios, se queda con el que más se usa.
+- Borrar una textura ya no obliga a mandar lo apuntado.
+- El disco de prueba lleva un cuadro nuevo, con los cuatro tipos de triángulos y las dos caras.
+- «Rendimiento» lleva `glOrdenes` (las órdenes por campo; sustituye a `glSaltadas`) y `glCaras` (los dibujos que ya no se parten por la cara). `gc_ajuste` 16 y 17 quitan las dos mejoras, para comparar.
+
 ## 0.116.0 (24/12/2026)
 
 Menos trabajo para el procesador en PlayStation 2, cuarta versión del plan de la noche del usuario. Medido con el guardado de Los Simpson: Hit & Run y el motor de Safari en Linux, el código del procesador principal tarda alrededor de un 13 % menos (dos rondas). La memoria de los dos procesadores queda igual que la de Play! tras 40 campos en los tres guardados del juego (salvo un decimal por debajo de lo que representa la consola, que ya se redondeaba distinto) y en las seis capturas de otros juegos.
