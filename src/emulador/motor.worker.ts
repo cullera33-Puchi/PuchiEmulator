@@ -124,6 +124,7 @@ const metodos: Record<string, (...args: never[]) => unknown> = {
   ritmoImagenVista: () => ritmo?.imagenVista(),
   ritmoVelocidad: (v: number) => conRitmo().ponerVelocidad(v),
   ritmoLimite30: (activo: boolean) => conRitmo().ponerLimite30(activo),
+  ritmoFresco: (auto: boolean, mejor: number) => conRitmo().ponerFresco(auto, mejor),
   ritmoSonido: (puerto: MessagePort, frecuenciaSalida: number, objetivo: number) => conRitmo().ponerSonido(new SonidoHilo(puerto, frecuenciaSalida, objetivo)),
   ritmoVaciarSonido: () => ritmo?.vaciarSonido(),
   ritmoMedida: () => conRitmo().tomarMedida(),

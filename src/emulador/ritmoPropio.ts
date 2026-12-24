@@ -20,6 +20,8 @@ import type { MedidaAdelanto, Motor, PeticionFotogramas, ResultadoFotogramas } f
 import type { Imagenes } from './pintor'
 import { ControlRitmo, leerAviso, Remuestreador } from './remuestreo'
 import { crearSeguir, type Seguir } from './seguir'
+import { ModoFresco, MS_TOMA } from './fresco'
+import { Termometro } from './termometro'
 
 /** Botones de ahora: lo que la página manda en cuanto cambia */
 export type EntradaRitmo = Omit<PeticionFotogramas, 'n'>
@@ -37,6 +39,8 @@ export type EventoRitmo =
   | { evento: 'tiempos'; fps: number; frecuencia: number }
   /** Se ha dejado de adelantar la imagen para la tele: los dos núcleos no caben (v0.92.0) */
   | { evento: 'adelantoLento' }
+  /** Modo fresco (v0.134.0): se ha puesto o quitado solo; `calor`, cuánto más tarda el procesador del iPhone que en su mejor momento */
+  | { evento: 'fresco'; activo: boolean; calor: number; mejor: number }
   /** PlayStation: la imagen en alta resolución salía negra (v0.107.0) */
   | { evento: 'avisoDibujo'; que: 'sinPack' | 'fallido' }
 
@@ -98,6 +102,10 @@ export interface MedidaRitmo {
   seguidas: number
   huecoSeguidas: number
   via?: string
+  /** Trabajo de todos los hilos por segundo de juego, el mismo con el iPhone frío y lo caliente que está (v0.134.0) */
+  trabajoSeg?: number
+  trabajoFrio?: number
+  calor?: number
   /**
    * Lo que tarda cada tanda fuera del trabajo del motor, en total (v0.95.1): preparar lo que se le pide y mandar la
    * imagen, el sonido y las medidas
@@ -256,6 +264,9 @@ export class SonidoHilo {
 
 const medidaVacia = (): MedidaRitmo => ({ ms: 0, tandas: 0, fotogramas: 0, imagenes: 0, trabajo: 0, pintar: 0, maximo: 0, largos: 0, parones: 0, perdidos: 0, pulsos: 0, distintas: 0, conSonido: 0, relevos: 0, viejos: 0, cortesSonido: 0, colaMs: 0, estiradoMs: 0, anadidoMs: 0, huecoMax: 0, seguidas: 0, huecoSeguidas: 0, fuera: 0, adelantados: 0, deUno: 0 })
 
+/** Cada cuánto se mide el procesador del iPhone para el modo fresco (v0.134.0): menos de un milisegundo */
+const MS_CUENTA = 2000
+
 export class RitmoPropio {
   private activo = false
   private temporizador: ReturnType<typeof setTimeout> | undefined
@@ -288,6 +299,15 @@ export class RitmoPropio {
   private calma = MS_ATRASO
   private finAtraso = -Infinity
   private atrasado = false
+  /** Modo fresco (v0.134.0): lo que mide y decide, cuándo toca la siguiente medida y lo de la toma en curso */
+  private termometro: Termometro | null = null
+  private readonly fresco = new ModoFresco()
+  private frescoAuto = false
+  private proximaMedida = 0
+  private toma = { desde: 0, reloj: Infinity, hechos: 0, hilos: [] as number[] }
+  /** Para el registro: trabajo de todos los hilos y la cuenta más corta desde la última medida */
+  private trabajos = { hilos: [] as number[], reloj: Infinity }
+  private trabajoTotal = 0
   /**
    * Siguiente tanda sin esperar (v0.70.0; sin pasar por la página desde la v0.81.22, `seguir.ts`): con tandas de
    * un fotograma, los 4 ms que espera al menos setTimeout se notaban en cada uno
@@ -375,8 +395,78 @@ export class RitmoPropio {
   }
 
   ponerLimite30(activo: boolean): void {
+    this.pedido30 = activo
+    this.aplicarLimite30()
+  }
+
+  /** «Ahorrar batería» pedido por la página; aparte, el que se pone solo por el calor */
+  private pedido30 = false
+
+  private aplicarLimite30(): void {
+    const activo = this.pedido30 || (this.frescoAuto && this.fresco.activo)
     this.limite30 = activo
     this.motor.ponerAhorro(activo)
+  }
+
+  /**
+   * Modo fresco (v0.134.0): `auto`, que la app baje sola a la mitad de imágenes con el iPhone caliente. `mejor`, lo menos que ha
+   * tardado la cuenta del termómetro en este iPhone, de otras partidas
+   */
+  ponerFresco(auto: boolean, mejor: number): void {
+    this.termometro ??= new Termometro()
+    if (mejor > 0 && (!this.fresco.mejor || mejor < this.fresco.mejor)) this.fresco.mejor = mejor
+    if (auto === this.frescoAuto) return
+    this.frescoAuto = auto
+    this.fresco.soltar()
+    this.aplicarLimite30()
+  }
+
+  /** Lo que ha trabajado cada hilo desde que se abrió el juego, en ms: el de aquí y los del núcleo que lo sepa */
+  private hilosAhora(): number[] {
+    return this.motor.trabajos?.() ?? [this.trabajoTotal]
+  }
+
+  /** Tras cada tanda: la cuenta del termómetro cada dos segundos y, cada cinco, si hay que bajar o subir */
+  private mirarFresco(ahora: number): void {
+    // Desde la primera tanda, para que la primera medida ya lleve la cifra
+    if (!this.trabajos.hilos.length) this.trabajos.hilos = this.hilosAhora()
+    if (!this.termometro || ahora < this.proximaMedida) return
+    this.proximaMedida = ahora + MS_CUENTA
+    const reloj = this.termometro.medir()
+    if (reloj > 0) {
+      this.toma.reloj = Math.min(this.toma.reloj, reloj)
+      this.trabajos.reloj = Math.min(this.trabajos.reloj, reloj)
+    }
+    const t = this.toma
+    const ms = ahora - t.desde
+    if (ms < MS_TOMA) return
+    const hilos = this.hilosAhora()
+    // La primera, o tras una pausa o un avance rápido, solo sirve de referencia
+    if (t.desde && ms < 2 * MS_TOMA && this.velocidad === 1 && t.hilos.length === hilos.length) {
+      const ocupacion = Math.max(...hilos.map((v, i) => (v - t.hilos[i]) / ms))
+      const antes = this.fresco.activo
+      const mejor = this.fresco.mejor
+      const activo = this.fresco.toma({ reloj: Number.isFinite(t.reloj) ? t.reloj : 0, ocupacion, velocidad: ((this.totalHechos - t.hechos) / this.fps) * (1000 / ms) })
+      if ((activo !== antes && this.frescoAuto) || this.fresco.mejor !== mejor) {
+        this.aplicarLimite30()
+        this.emitir({ evento: 'fresco', activo: activo && this.frescoAuto, calor: this.fresco.calor(t.reloj), mejor: this.fresco.mejor }, [])
+      }
+    }
+    this.toma = { desde: ahora, reloj: Infinity, hechos: this.totalHechos, hilos }
+  }
+
+  /**
+   * La cifra para comparar versiones (v0.134.0): ms de trabajo del iPhone por cada segundo de juego, sumando los hilos, y los
+   * mismos con el procesador del iPhone en su mejor momento (`trabajoFrio`), que no dependen de lo caliente que esté
+   */
+  private medidaTrabajo(ms: number): Pick<MedidaRitmo, 'trabajoSeg' | 'trabajoFrio' | 'calor'> {
+    const hilos = this.hilosAhora()
+    const antes = this.trabajos
+    this.trabajos = { hilos, reloj: Infinity }
+    if (antes.hilos.length !== hilos.length || ms < 1000) return {}
+    const seg = hilos.reduce((s, v, i) => s + Math.max(0, v - antes.hilos[i]), 0) / (ms / 1000)
+    const calor = this.fresco.calor(Number.isFinite(antes.reloj) ? antes.reloj : 0)
+    return { trabajoSeg: Math.round(seg), ...(Number.isFinite(antes.reloj) ? { trabajoFrio: Math.round(seg / calor), calor: Math.round(calor * 100) / 100 } : {}) }
   }
 
   /**
@@ -514,6 +604,7 @@ export class RitmoPropio {
       estiradoMs: sonido?.estiradoMs ?? 0,
       anadidoMs: sonido?.anadidoMs ?? 0,
       via: this.seguir?.via ?? 'temporizador',
+      ...this.medidaTrabajo(ms),
       tele: this.motor.medidaAdelanto?.(),
       nucleo: this.motor.medidaNucleo?.(),
     }
@@ -752,6 +843,7 @@ export class RitmoPropio {
     if (r.conSonido) m.conSonido++
     m.fotogramas += n
     m.trabajo += r.msTrabajo
+    this.trabajoTotal += r.msTrabajo
     m.pintar += r.msPintar
     m.fuera -= r.msTrabajo
     if (r.msTrabajo > m.maximo) m.maximo = r.msTrabajo
@@ -762,7 +854,9 @@ export class RitmoPropio {
       this.mandar(r.imagenes)
     }
     this.soltarPendiente()
-    m.fuera += performance.now() - this.inicioTanda
+    const fin = performance.now()
+    m.fuera += fin - this.inicioTanda
+    this.mirarFresco(fin)
   }
 
   private avisadoDibujo = ''

@@ -70,6 +70,7 @@
 #include "UICommon/UICommon.h"
 #include "VideoCommon/Fifo.h"
 #include "VideoCommon/OpcodeDecoding.h"
+#include "VideoCommon/PuchiHd.h"
 #include "VideoCommon/ShaderCache.h"
 #include "VideoCommon/VideoConfig.h"
 
@@ -97,6 +98,9 @@ bool Host_UpdateDiscordPresenceRaw(const std::string&, const std::string&, const
 {
   return false;
 }
+// Packs de texturas en HD (v0.134.0, nucleos/hd y VideoCommon/TextureCacheBase.cpp)
+PUCHI_HD_FUNCIONES
+
 std::unique_ptr<GBAHostInterface> Host_CreateGBAHost(std::weak_ptr<HW::GBA::Core>)
 {
   return nullptr;
@@ -392,6 +396,9 @@ EMSCRIPTEN_KEEPALIVE void gc_ajuste(int clave, int valor)
     break;
   case 4:  // solo para reproducir capturas aquí: el dibujo por software de Dolphin, su referencia de la GPU
     Config::SetCurrent(Config::MAIN_GFX_BACKEND, std::string(valor ? "Software Renderer" : "OGL"));
+    // Lo de las caras es para WebGL: con el dibujo por software descartaba las que no eran (v0.134.0)
+    if (valor)
+      Puchi::g_unir_caras = false;
     break;
   case 5:  // alfa de destino sin mezcla de dos fuentes (Puchi::g_alfa_destino)
     Puchi::g_alfa_destino = valor;

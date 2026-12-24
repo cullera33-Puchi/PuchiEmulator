@@ -824,6 +824,12 @@ export class NucleoDolphin implements NucleoMotor {
     this.gatilloR = gatilloGc(this.analogicoR, !!(this.ultimaMascara & BIT_R))
   }
 
+  /** La consola, sin lo que espera al dibujo, y con dos hilos el dibujo (v0.134.0) */
+  trabajos(): number[] {
+    const m = (i: number) => this.m._gc_medida(i) || 0
+    return this.imagenAparte ? [m(MEDIDA.msConsola) - m(MEDIDA.msEsperaGpu), m(MEDIDA.msGpuHilo)] : [m(MEDIDA.msConsola)]
+  }
+
   /** Ahorrar batería (v0.122.0): en un juego a 60 imágenes por segundo, Dolphin dibuja una de cada dos */
   ponerAhorro(activo: boolean): void {
     this.ahorroPedido = activo
@@ -1185,11 +1191,10 @@ export class NucleoDolphin implements NucleoMotor {
   ponerTexturas(p: PackPorNombre): void {
     const m = this.m as unknown as ModuloConBuzon
     if (!m._puchi_texturas_activa) return
-    // Con el dibujo en otro hilo, su contexto no se ve desde aquí: lo que lee la tarjeta gráfica lo dice otro
-    const suyo = this.imagenAparte ? null : (this.lienzoGL.getContext('webgl2') as WebGL2RenderingContext | null)
-    const gl = suyo ?? new OffscreenCanvas(1, 1).getContext('webgl2')
+    // En un lienzo aparte: Dolphin aún no ha pedido el suyo, y el primero que lo pide decide sus opciones
+    const gl = new OffscreenCanvas(1, 1).getContext('webgl2')
     const lee = formatosQueLee(gl)
-    if (!suyo) gl?.getExtension('WEBGL_lose_context')?.loseContext()
+    gl?.getExtension('WEBGL_lose_context')?.loseContext()
     this.buzon = new TexturasBuzon(m, p, lee, new URL(`${import.meta.env.BASE_URL}nucleos/`, self.location.href).href)
   }
   private buzon?: TexturasBuzon

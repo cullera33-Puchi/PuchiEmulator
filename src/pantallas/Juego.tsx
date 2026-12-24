@@ -50,7 +50,7 @@ import { JugarEnLaTele } from '../componentes/JugarEnLaTele'
 import { EditorMando } from '../componentes/EditorMando'
 import { estiloPieza, type DisposicionPiezas, type Orientacion, type Pieza } from '../lib/disposicionMando'
 import { anotarModelo, mandoConectado, modeloDe, repartoDe, soloImagenCon } from '../lib/mandoFisico'
-import { bitCorrer, cambiarMandoJuego, claveImagen, conLapiz, controlesDe, extrasJrpg, mandoDe, mascaraTurbo, opcionesPs2 } from '../lib/mandoJuego'
+import { ahorroCalorDe, bitCorrer, cambiarMandoJuego, claveImagen, conLapiz, controlesDe, extrasJrpg, mandoDe, mascaraTurbo, opcionesPs2 } from '../lib/mandoJuego'
 import { esLibro, opcionesPantallas3ds, zonaTactil, type Pantallas3ds, type PrincipalDS } from '../emulador/pantallasDS'
 import type { PuntoLapiz } from '../emulador/lapizMando'
 import { siguienteVelocidad, textoVelocidad, VELOCIDADES, type Velocidad } from '../emulador/velocidad'
@@ -490,6 +490,13 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
               if (!cancelado) avisar('El juego no avanza desde donde lo dejaste', { texto: 'Empezar desde el principio', fn: reabrirDesdeElPrincipio })
             },
             alFallarPartida: () => avisar('No se ha podido guardar la partida del juego en el iPhone. Mira si te queda espacio; se sigue intentando mientras el juego esté abierto'),
+            alCambiarFresco: (activo) => {
+              if (cancelado) return
+              setFresco(activo)
+              // Una vez por partida: después ya se sabe
+              if (activo && !avisadoFresco.current) avisar('El iPhone se está calentando: el juego sigue a su velocidad con la mitad de imágenes. Se cambia en Menú, Ahorrar batería')
+              if (activo) avisadoFresco.current = true
+            },
             alDejarDeAdelantar: () => avisar('Este juego no llega a su velocidad con la imagen adelantada: sigue sin adelantarla'),
             // La imagen en alta resolución se queda en negro (v0.107.0): el juego sigue por debajo, así que se reabre en el
             // mismo punto con el dibujo de siempre
@@ -1091,6 +1098,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
 
   // Al abrir el menú, el tiempo que queda, al día
   const menuRef = useRef(false)
+  const avisadoFresco = useRef(false)
   menuRef.current = menu
   useEffect(() => {
     if (menu) setHora(Date.now())
@@ -1166,6 +1174,25 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
   useEffect(() => {
     if (!cargando) sesion.current?.ponerLimite30(ajustes.ahorroTodos || controles.limite30, ajustes.ahorroTodos ? 'todos' : 'juego')
   }, [controles.limite30, ajustes.ahorroTodos, cargando])
+
+  // Ahorro automático por el calor del iPhone (v0.134.0), en las dos consolas que más lo calientan
+  const conAhorroCalor = sistema === 'ps2' || sistema === 'gc'
+  const ahorroCalor = conAhorroCalor && ahorroCalorDe(ajustes, { id, nombre })
+  const [fresco, setFresco] = useState(false)
+  const textoAhorro = ajustes.ahorroTodos
+    ? 'Activado para todos los juegos en Ajustes, Pantalla'
+    : !conAhorroCalor
+      ? '30 imágenes por segundo'
+      : controles.limite30
+        ? 'La mitad de imágenes, para que el iPhone se caliente menos'
+        : !ahorroCalor
+          ? 'Siempre todas las imágenes'
+          : fresco
+            ? 'Ahora, la mitad de imágenes: el iPhone está caliente'
+            : 'La mitad de imágenes solo si el iPhone se calienta'
+  useEffect(() => {
+    if (!cargando && conAhorroCalor) sesion.current?.ponerFresco(ahorroCalor)
+  }, [conAhorroCalor, ahorroCalor, cargando])
 
   // Turbo: al abrir el juego y al cambiarlo
   useEffect(() => {
@@ -1768,16 +1795,32 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
               <BatteryMedium size={20} className="shrink-0 text-acento dark:text-acento-oscuro" />
               <span className="min-w-0">
                 <span className="block">Ahorrar batería</span>
-                <span className="block texto-13 text-zinc-500">{ajustes.ahorroTodos ? 'Activado para todos los juegos en Ajustes, Pantalla' : '30 imágenes por segundo'}</span>
+                <span className="block texto-13 text-zinc-500">{textoAhorro}</span>
               </span>
             </span>
-            <Interruptor
-              etiqueta="Ahorrar batería (30 imágenes por segundo)"
-              activo={controles.limite30 || ajustes.ahorroTodos}
-              desactivado={ajustes.ahorroTodos}
-              alCambiar={(v) => cambiarMandoJuego(id, { limite30: v })}
-            />
+            {(!conAhorroCalor || ajustes.ahorroTodos) && (
+              <Interruptor
+                etiqueta="Ahorrar batería (30 imágenes por segundo)"
+                activo={controles.limite30 || ajustes.ahorroTodos}
+                desactivado={ajustes.ahorroTodos}
+                alCambiar={(v) => cambiarMandoJuego(id, { limite30: v })}
+              />
+            )}
           </div>
+          {conAhorroCalor && !ajustes.ahorroTodos && (
+            <div className="px-4 pb-3 [break-before:avoid]">
+              <Segmentado
+                etiqueta="Ahorrar batería"
+                valor={controles.limite30 ? 'siempre' : ahorroCalor ? 'auto' : 'nunca'}
+                opciones={[
+                  ['auto', 'Automático'],
+                  ['nunca', 'Nunca'],
+                  ['siempre', 'Siempre'],
+                ]}
+                alCambiar={(v) => cambiarMandoJuego(id, v === 'siempre' ? { limite30: true } : { limite30: false, ahorroCalor: v === 'auto' })}
+              />
+            </div>
+          )}
           <div className="separador" />
           <button className="fila" onClick={() => setVerPantalla(true)}>
             <Monitor size={20} className="text-acento dark:text-acento-oscuro" />

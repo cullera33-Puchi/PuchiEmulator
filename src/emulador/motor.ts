@@ -388,6 +388,11 @@ export class Motor {
     return this.nucleo.puedeAdelantar === true || this.nucleo.unoSiAtrasado === true
   }
 
+  /** Lo que ha trabajado cada hilo (v0.134.0) */
+  trabajos(): number[] | undefined {
+    return this.nucleo.trabajos?.()
+  }
+
   /** Ahorrar batería en los núcleos que saben no dibujar lo que no se enseña (v0.122.0) */
   ponerAhorro(activo: boolean): void {
     this.nucleo.ponerAhorro?.(activo)

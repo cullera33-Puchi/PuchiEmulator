@@ -71,6 +71,7 @@ namespace PuchiHd
 		uint32_t textura = 0;	//en la tarjeta gráfica
 		uint32_t bytes = 0;
 		uint32_t usada = 0;		//última imagen en la que ha hecho falta
+		bool propios = false;	//los niveles son dibujos distintos, no la misma cada vez más pequeña
 
 		Imagen() = default;
 		Imagen(const Imagen&) = delete;
@@ -224,8 +225,8 @@ namespace PuchiHd
 			m_porId.erase(i);
 			return false;
 		}
-		//Ya están todos sus niveles; 0, que no hay
-		void Lista(uint32_t id, uint32_t niveles, bool fallo)
+		//Ya están todos sus niveles; 0, que no hay. `como`: 1, no se ha podido leer; 2, con niveles propios
+		void Lista(uint32_t id, uint32_t niveles, int como)
 		{
 			std::lock_guard<std::mutex> cerrojo(m_mutex);
 			auto i = m_porId.find(id);
@@ -233,12 +234,13 @@ namespace PuchiHd
 			auto& v = *i->second;
 			if(niveles && (v.niveles.size() == niveles))
 			{
+				v.propios = como == 2;
 				v.estado = LLEGADA;
 				return;
 			}
 			v.Libera();
 			v.estado = NO_HAY;
-			if(fallo || niveles) m_fallidas++;
+			if((como == 1) || niveles) m_fallidas++;
 		}
 		double Medida(int cual)
 		{
@@ -284,7 +286,7 @@ namespace PuchiHd
 	PUCHI_HD_EXPORTA(puchi_textura_pide) const char* puchi_textura_pide() { return PuchiHd::g_buzon.Siguiente(); } \
 	PUCHI_HD_EXPORTA(puchi_textura_sitio) uint8_t* puchi_textura_sitio(int id, int nivel, int w, int h, int formato) { return PuchiHd::g_buzon.Sitio(id, nivel, w, h, formato); } \
 	PUCHI_HD_EXPORTA(puchi_textura_sigue) int puchi_textura_sigue(int id) { return PuchiHd::g_buzon.Sigue(id) ? 1 : 0; } \
-	PUCHI_HD_EXPORTA(puchi_textura_lista) void puchi_textura_lista(int id, int niveles, int fallo) { PuchiHd::g_buzon.Lista(id, niveles, fallo != 0); } \
+	PUCHI_HD_EXPORTA(puchi_textura_lista) void puchi_textura_lista(int id, int niveles, int como) { PuchiHd::g_buzon.Lista(id, niveles, como); } \
 	PUCHI_HD_EXPORTA(puchi_texturas) double puchi_texturas(int cual) { return PuchiHd::g_buzon.Medida(cual); } \
 	PUCHI_HD_EXPORTA(puchi_texturas_activa) void puchi_texturas_activa(int si, int maximoMb) \
 	{ \

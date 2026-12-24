@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.134.0",
+    "fecha": "24/12/2026",
+    "cambios": [
+      "GameCube: ya puedes añadir packs de texturas en HD, como el de F-Zero GX, en .zip, .rar o .7z.",
+      "PlayStation 2 y GameCube: «Ahorrar batería» puede activarse solo cuando el iPhone se calienta. En cada juego eliges «Automático», «Nunca» o «Siempre»; los de carreras vienen en «Nunca».",
+      "En Ajustes, Acerca de, hay una prueba de dibujo de menos de un minuto que me ayuda a decidir las siguientes mejoras: pulsa «Medir» y envíame el registro."
+    ]
+  },
+  {
     "version": "0.133.0",
     "fecha": "24/12/2026",
     "cambios": [

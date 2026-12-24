@@ -3,7 +3,7 @@
  * `public/nucleos/texturas.wasm` (nucleos/hd/texturas.cpp). Así el juego no se para mientras. Las de PSP salen en RGBA; las
  * de PlayStation 2 y GameCube (v0.133.0), con todos sus niveles y comprimidas como las lee la tarjeta gráfica.
  */
-import { indicePorNombre } from '../lib/packsNombre'
+import { indicePorNombre, type SitioTextura } from '../lib/packsNombre'
 import { indiceZip, leerBlob, leerDeZip, type EntradaZip, type LeerTrozo } from '../lib/zipFichero'
 import type { OrdenBuzon, RespuestaBuzon } from './texturasBuzon'
 import type { MensajeATexturas, MensajeDeTexturas } from './texturasHd'
@@ -41,20 +41,20 @@ function buscar(nombre: string): EntradaZip {
 }
 
 /** Los packs de PlayStation 2 y GameCube, por el nombre de cada textura */
-let porClave: Map<string, { pack: number; entrada: EntradaZip }> | null = null
+let porClave: Map<string, SitioTextura<EntradaZip>> | null = null
 let lectores: LeerTrozo[] = []
 let lleno = 255
 let lee = 0
 /** El de la última preparada (PuchiHd::Formato) */
 let formato = 0
 
-function decodificar(datos: Uint8Array, ancho: number): { w: number; h: number; datos: ArrayBuffer }[] {
+function decodificar(datos: Uint8Array, ancho: number, queLee = lee): { w: number; h: number; datos: ArrayBuffer }[] {
   const m = modulo
   const p = m._tx_sitio(datos.length)
   if (!p) throw new Error('sin memoria')
   m.HEAPU8.set(datos, p)
   try {
-    const n = porClave ? m._tx_preparar(p, datos.length, ancho, escala, lleno, lee) : m._tx_decodificar(p, datos.length, ancho, escala)
+    const n = porClave ? m._tx_preparar(p, datos.length, ancho, escala, lleno, queLee) : m._tx_decodificar(p, datos.length, ancho, escala)
     if (!n) {
       let t = ''
       for (let i = m._tx_motivo(); m.HEAPU8[i]; i++) t += String.fromCharCode(m.HEAPU8[i])
@@ -90,9 +90,17 @@ async function preparar(id: number, nombres: string[], ancho: number): Promise<v
 async function prepararPorNombre(id: number, clave: string, ancho: number): Promise<void> {
   const t0 = performance.now()
   try {
-    const { pack, entrada } = porClave!.get(clave)!
-    const niveles = decodificar(await leerDeZip(lectores[pack], entrada), ancho)
-    mandar({ id, formato, niveles, ms: performance.now() - t0 }, niveles.map((n) => n.datos))
+    const { pack, entrada, mips } = porClave!.get(clave)!
+    // Con niveles propios, sin comprimir: cada fichero podría pedir un formato distinto, y la textura solo tiene uno
+    let niveles = decodificar(await leerDeZip(lectores[pack], entrada), ancho, mips ? 0 : lee)
+    for (const [i, e] of (mips ?? []).entries()) {
+      const mitad = (n: number) => Math.max(1, n >> (i + 1))
+      const suyos = decodificar(await leerDeZip(lectores[pack], e), mitad(ancho), 0)
+      if (suyos[0].w !== mitad(niveles[0].w) || suyos[0].h !== mitad(niveles[0].h)) throw new Error('un nivel no mide lo que toca')
+      // Desde el suyo en adelante, por si no están todos
+      niveles = [...niveles.slice(0, i + 1), ...suyos]
+    }
+    mandar({ id, formato, niveles, ms: performance.now() - t0, ...(mips ? { propios: true } : {}) }, niveles.map((n) => n.datos))
   } catch (e) {
     mandar({ id, formato: 0, niveles: [], ms: performance.now() - t0, error: `${porClave?.get(clave)?.entrada.nombre.split('.').pop()}: ${(e as Error)?.message ?? e}` })
   }

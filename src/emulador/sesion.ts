@@ -36,6 +36,7 @@ import { leerAjustes } from '../lib/ajustes'
 import { opcionesPantallas3ds, type Pantallas3ds, type PantallasDS, type PrincipalDS, type ZonaTactil } from './pantallasDS'
 import { LapizMando, type PuntoLapiz } from './lapizMando'
 import { abrirMotor, type ConexionMotor } from './conexion'
+import { guardarMejorCuenta, mejorCuenta } from '../lib/cuentaIphone'
 import type { MaterialAdelanto } from './motor'
 import type { Imagenes, PreferenciaPintor, TipoPintor } from './pintor'
 
@@ -103,6 +104,8 @@ export interface OpcionesSesion {
   alPuntoParado?: () => void
   /** Se ha dejado de adelantar la imagen para la tele: el juego no llegaba a su velocidad (v0.92.0) */
   alDejarDeAdelantar?: () => void
+  /** El juego ha bajado solo a la mitad de imágenes por el calor, o ha vuelto a todas (v0.134.0) */
+  alCambiarFresco?: (activo: boolean) => void
   /** La imagen en alta resolución de PlayStation salía negra y la del juego no (v0.107.0): sin las texturas del pack ya se ve, o no se ve */
   alAvisarDibujo?: (que: 'sinPack' | 'fallido') => void
   /** Mando físico (v0.50.0): atajos, palancas pulsadas (L3 y R3, donde el juego no las usa) y uso */
@@ -568,6 +571,14 @@ export class Sesion {
     }
     if (e.evento === 'adelantoLento') {
       this.dejarDeAdelantar()
+      return
+    }
+    if (e.evento === 'fresco') {
+      guardarMejorCuenta(e.mejor)
+      if (e.activo === this.fresco) return
+      this.fresco = e.activo
+      registrar('info', 'Ahorro por el calor del iPhone', { activo: e.activo, calor: Math.round(e.calor * 100) / 100 })
+      this.o.alCambiarFresco?.(e.activo)
       return
     }
     if (e.evento === 'avisoDibujo') {
@@ -1144,6 +1155,10 @@ export class Sesion {
           // Fotogramas en tandas de uno con el siguiente adelantado, por ir atrasado (v0.70.0, PS2)
           ...(h.adelantados ? { adelantados: h.adelantados } : {}),
           ...(h.deUno && h.deUno !== h.adelantados ? { deUno: h.deUno } : {}),
+          // Para comparar versiones (v0.134.0): ms de trabajo por segundo entre todos los hilos, los mismos con el iPhone frío
+          // y cuánto más tarda ahora su procesador que en su mejor momento
+          ...(h.trabajoSeg !== undefined ? { trabajoSeg: h.trabajoSeg } : {}),
+          ...(h.calor !== undefined ? { trabajoFrio: h.trabajoFrio, calor: h.calor } : {}),
           cortesSonido: h.cortesSonido + this.tomarCortes(),
           colaMs: h.colaMs,
           ...medidaEstirado(sumarEstirado(h, this.altavoz.tomarEstirado()), seg),
@@ -1506,8 +1521,21 @@ export class Sesion {
   }
 
   /** Qué ahorro de batería hay para el registro (v0.42.0) */
-  private get ahorro(): 'juego' | 'todos' | 'auto' | 'no' {
-    return this.limiteUsuario ? this.origenLimite : this.pantallaLenta ? 'auto' : 'no'
+  private get ahorro(): 'juego' | 'todos' | 'auto' | 'calor' | 'no' {
+    return this.limiteUsuario ? this.origenLimite : this.pantallaLenta ? 'auto' : this.fresco ? 'calor' : 'no'
+  }
+
+  /** El hilo del motor ha bajado solo a la mitad de imágenes (v0.134.0) */
+  private fresco = false
+
+  /** Modo fresco (v0.134.0): solo con el motor en su hilo, que es quien mide lo que trabaja */
+  ponerFresco(auto: boolean): void {
+    if (!this.propio) return
+    if (!auto && this.fresco) {
+      this.fresco = false
+      this.o.alCambiarFresco?.(false)
+    }
+    this.motor.ritmo?.fresco(auto, mejorCuenta())
   }
 
   /** Segundos de juego con avance rápido en esta partida (v0.42.0) */

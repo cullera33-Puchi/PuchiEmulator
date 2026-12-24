@@ -69,6 +69,10 @@ for f in "$DOLPHIN"/Data/Sys/GameSettings/[GD]*.ini; do
 	if grep -qv '^\[' <<< "$contenido"; then printf '%s\n' "$contenido" > "$TRABAJO/puchisys/GameSettings/$(basename "$f")"; fi
 done
 # $1: carpeta de compilación; $2: nombre del núcleo; $3: opciones de compilación; $4...: opciones de enlace de más
+# El buzón de los packs de texturas en HD (v0.134.0), común con la PlayStation 2
+cmp -s "$RAIZ/nucleos/hd/PuchiHd.h" "$DOLPHIN/Source/Core/VideoCommon/PuchiHd.h" ||
+	cp "$RAIZ/nucleos/hd/PuchiHd.h" "$DOLPHIN/Source/Core/VideoCommon/PuchiHd.h"
+
 compilar() {
 	local carpeta="$1" nombre="$2" banderas="$3"
 	shift 3

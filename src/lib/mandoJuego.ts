@@ -57,7 +57,7 @@ export interface MandoJuego {
  * Ajustes son los de por defecto para los juegos que no tienen los suyos.
  */
 /** Apartado «Pantalla» (v0.18.0): imagen, por juego. */
-export const CLAVES_PANTALLA = ['pantallaGrande', 'nitido', 'coloresConsola', 'snesAspecto', 'resolucionN64', 'resolucionPsx', 'dibujoPsx', 'escalaPsx', 'texturasPsx', 'traductorPsx', 'resolucionGc', 'resolucionPs2', 'mejoraImagen', 'resolucionDc', 'resolucionPsp', 'texturasPsp', 'texturasHd', 'resolucion3ds', 'pantallas3ds', 'traductorGc', 'traductorVita', 'dosHilosGc', 'dibujoAparteGc', 'sombreadoresGc', 'imagenesGc', 'dibujoN64', 'redondeoPs2', 'redondeoVuPs2', 'filtroGlPs2', 'dosHilosPs2', 'dibujadoPs2', 'lotesPs2', 'traductorPs2', 'traductorVuPs2', 'imagenesPs2', 'esperasIopPs2', 'enLineaPs2', 'esperasEePs2', 'pantallasDS', 'tamanoMiniDS', 'filtro', 'intensidadFiltro', 'limite30'] as const
+export const CLAVES_PANTALLA = ['pantallaGrande', 'nitido', 'coloresConsola', 'snesAspecto', 'resolucionN64', 'resolucionPsx', 'dibujoPsx', 'escalaPsx', 'texturasPsx', 'traductorPsx', 'resolucionGc', 'resolucionPs2', 'mejoraImagen', 'resolucionDc', 'resolucionPsp', 'texturasPsp', 'texturasHd', 'resolucion3ds', 'pantallas3ds', 'traductorGc', 'traductorVita', 'dosHilosGc', 'dibujoAparteGc', 'sombreadoresGc', 'imagenesGc', 'dibujoN64', 'redondeoPs2', 'redondeoVuPs2', 'filtroGlPs2', 'dosHilosPs2', 'dibujadoPs2', 'lotesPs2', 'traductorPs2', 'traductorVuPs2', 'imagenesPs2', 'esperasIopPs2', 'enLineaPs2', 'esperasEePs2', 'pantallasDS', 'tamanoMiniDS', 'filtro', 'intensidadFiltro', 'limite30', 'ahorroCalor'] as const
 /** Apartado «Mando»: botones, por juego. */
 export const CLAVES_MANDO = ['escalaMando', 'modoMando', 'mano', 'opacidadMando'] as const
 export const CLAVES_CONTROL = [...CLAVES_PANTALLA, ...CLAVES_MANDO] as const
@@ -77,6 +77,14 @@ export type MandoGuardado = Partial<MandoJuego & ControlesMando> & {
   reparto?: Reparto
   /** Botones movidos por el usuario, por orientación (v0.20.0) */
   disposicion?: Partial<Record<Orientacion, DisposicionPiezas>>
+}
+
+/** Los de carreras: ahí cada imagen cuenta, así que el ahorro automático viene quitado (v0.134.0, petición del usuario) */
+const DE_CARRERAS = /f-?\s?zero|gran turismo|burnout|need for speed|ridge racer|wipeout|mario kart|midnight club|outrun|\brally\b|test drive|forza|formula (one|1)|\bf1\b|\bgrand prix\b|motogp|tourist trophy/i
+
+/** Si el juego baja solo a la mitad de imágenes cuando el iPhone se calienta (v0.134.0) */
+export function ahorroCalorDe(a: Ajustes, juego: { id: string; nombre: string }): boolean {
+  return a.mandos[juego.id]?.ahorroCalor ?? (a.ahorroCalor && !DE_CARRERAS.test(juego.nombre))
 }
 
 /** Pantalla y botones de un juego: los suyos o, si no tiene, los generales. */
@@ -101,7 +109,7 @@ export function claveImagen(a: Ajustes, juegoId: string, sistema: Sistema, serie
   // La resolución de GameCube y la de PlayStation 2 se cambian en marcha (v0.129.0)
   if (sistema === 'gc') {
     const { [OPCION_RESOLUCION_GC]: _r, ...resto } = opcionesGc(c, serie)
-    return Object.values(resto).join('|')
+    return `${Object.values(resto).join('|')}|${c.texturasHd}`
   }
   if (sistema === 'dc') return factorDc(c.resolucionDc)
   if (sistema === 'psp') return `${factorPsp(c.resolucionPsp)}|${c.texturasPsp}`

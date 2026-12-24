@@ -25,14 +25,13 @@ export function packsElegidos(ficheros: File[]): { packs: PackElegido[]; resto: 
   }
 }
 
-/** Las que ya ponen texturas. Falta la GameCube: sus packs se reconocen, pero su núcleo todavía no los usa */
-const CON_PACK: ConsolaDePack[] = ['psp', 'psx', 'ps2']
+const CON_PACK: ConsolaDePack[] = ['psp', 'psx', 'ps2', 'gc']
 
 /** De qué consola es el pack y qué juegos nombra; null si no lleva texturas. Un comprimido no se abre entero para saberlo */
 export async function mirarPack(p: PackElegido): Promise<PackVisto | null> {
   if ('comprimido' in p) {
     const { consola, codigos } = await mirarComprimido(p.comprimido)
-    return consola && CON_PACK.includes(consola) ? { consola, codigos } : null
+    return consola && { consola, codigos }
   }
   for (const consola of CON_PACK) {
     const pack = await reconocer(consola, p.zip)

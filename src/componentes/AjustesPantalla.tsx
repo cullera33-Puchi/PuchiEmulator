@@ -33,7 +33,7 @@ const OPCIONES_3DS: [Pantallas3ds, string, string][] = [
 ]
 
 /** Lo que se cambia aquí dentro de un juego: el ahorro de batería está en su menú (v0.124.0) */
-const CLAVES_AQUI = CLAVES_PANTALLA.filter((k) => k !== 'limite30')
+const CLAVES_AQUI = CLAVES_PANTALLA.filter((k) => k !== 'limite30' && k !== 'ahorroCalor')
 
 export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sistema; serie?: string; texturas?: PackGuardado; alElegirTexturas?: () => void; pantallas?: string } } = {}) {
   const ajustes = useAjustes()
@@ -417,7 +417,7 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
               />
               <span className="texto-13 text-zinc-500">{medidaPs2(a.resolucionPs2)}</span>
             </div>
-            {texturasEnHd('Texturas en HD de PlayStation 2', 'texturasHd')}
+            {texturasEnHd('Texturas en HD de PlayStation 2 y GameCube', 'texturasHd')}
             {elegirPack}
             <div className="separador" />
             <div className="fila flex-col items-stretch gap-2 py-3">
@@ -604,6 +604,11 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
             </div>
             <div className="separador" />
             <div className="fila justify-between">
+              <span>Ahorrar batería sola si el iPhone se calienta</span>
+              <Interruptor etiqueta="Ahorrar batería sola si el iPhone se calienta" activo={a.ahorroCalor} alCambiar={(v) => cambiar({ ahorroCalor: v })} />
+            </div>
+            <div className="separador" />
+            <div className="fila justify-between">
               <span>Ahorrar batería en todos los juegos</span>
               <Interruptor etiqueta="Ahorrar batería en todos los juegos" activo={ajustes.ahorroTodos} alCambiar={(v) => cambiarAjustes({ ahorroTodos: v })} />
             </div>
@@ -612,7 +617,7 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
       </div>
       {!juego && (
         <p className="mt-2 px-4 texto-13 text-zinc-500">
-          Arriba, lo que usan los juegos que no tienen su propio ajuste. «En todos los juegos» manda sobre el ajuste de cada uno. Si el iPhone limita la pantalla a 30 refrescos (modo de bajo consumo o calor), el ahorro se activa solo.
+          Arriba, lo que usan los juegos que no tienen su propio ajuste. «En todos los juegos» manda sobre el ajuste de cada uno. «Sola si el iPhone se calienta» vale para PlayStation 2 y GameCube, menos en los juegos de carreras; en cada juego se puede cambiar en su menú. Si el iPhone limita la pantalla a 30 refrescos (modo de bajo consumo o calor), el ahorro se activa solo.
         </p>
       )}
       {juego && tieneControlesPropios(ajustes, juego.id, CLAVES_AQUI) && (

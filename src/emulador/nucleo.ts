@@ -227,6 +227,8 @@ export type NucleoMotor = Pick<
   cargarDisco(...datos: Parameters<Nucleo['cargarDisco']>): boolean | Promise<boolean>
   /** El disco, leído por adelantado en su propio hilo (v0.133.0). Antes de cargarlo */
   ponerLector?(l: LectorDisco): void
+  /** Lo que ha trabajado cada hilo desde que se abrió el juego, en ms (v0.134.0); sin ello, lo que tarda cada tanda */
+  trabajos?(): number[] | undefined
   /** Medidas propias del núcleo para el registro, desde la última vez (v0.59.3, PlayStation 2) */
   medida?(): Record<string, number | string>
   /** Por qué no ha arrancado el juego, tras el primer fotograma (PSP, v0.88.1), o '' */

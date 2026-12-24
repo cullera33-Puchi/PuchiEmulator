@@ -54,6 +54,19 @@ describe('buzón de texturas en HD (v0.133.0)', () => {
     expect(listas).toEqual([[2, 0, 0], [1, 1, 0]])
   })
 
+  it('dice al núcleo si no se ha podido leer, y si los niveles son dibujos distintos (v0.134.0)', () => {
+    const { buzon, pedidos, listas, hilos } = montar()
+    hilos[0].di({ listo: true, claves: ['a'] })
+    hilos[1].di({ listo: true })
+    pedidos.push('1|64|a', '2|64|a')
+    buzon.poner()
+    hilos[0].di({ ...lista(1), propios: true } as RespuestaBuzon)
+    hilos[1].di({ id: 2, formato: 0, niveles: [], ms: 1, error: 'png: roto' })
+    buzon.poner()
+    expect(listas).toEqual([[1, 1, 2], [2, 0, 1]])
+    expect(buzon.medida().hdFallo).toBe('png: roto')
+  })
+
   it('no manda más de dos a la vez a cada hilo, y se olvida de las que ya no hacen falta', () => {
     const { buzon, pedidos, hilos, olvidadas, trabajos } = montar()
     hilos[0].di({ listo: true, claves: ['a'] })

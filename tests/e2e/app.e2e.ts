@@ -3092,6 +3092,54 @@ test('ahorrar batería: 30 imágenes por segundo con el juego a su velocidad, po
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('puchiemulator-ajustes') ?? '{}').limite30 ?? false)).toBe(false)
 })
 
+test('PlayStation 2: «Ahorrar batería» automático, nunca o siempre, y en los juegos de carreras, nunca (v0.134.0)', async ({ page, browserName }) => {
+  const nucleo = fileURLToPath(new URL('../../public/nucleos/play.wasm', import.meta.url))
+  test.skip(!existsSync(nucleo), 'Sin el núcleo de PlayStation 2')
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(150_000)
+  const registro = () => page.evaluate(() => JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[])
+  const opcion = (n: string) => page.getByRole('radiogroup', { name: 'Ahorrar batería' }).getByRole('radio', { name: n })
+  const abre = async (n: RegExp) => {
+    await entrar(page, 'PlayStation 2')
+    await page.getByRole('button', { name: n }).first().click()
+    await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  }
+  await page.goto('/')
+  // Un juego de carreras se reconoce por el nombre: en esos, siempre todas las imágenes si no se elige otra cosa
+  await selector(page).setInputFiles({ name: 'Gran Turismo 4 (prueba).iso', mimeType: 'application/octet-stream', buffer: readFileSync(rom('prueba-ps2.iso')) })
+  await expect(page.getByText('Juego añadido a PlayStation 2')).toBeVisible({ timeout: 20_000 })
+  await abre(/^Gran Turismo 4/)
+  await page.getByRole('button', { name: 'Menú', exact: true }).click()
+  await expect(opcion('Nunca')).toHaveAttribute('aria-checked', 'true')
+  await expect(page.getByText('Siempre todas las imágenes')).toBeVisible()
+  await expect(page.getByRole('switch', { name: 'Ahorrar batería (30 imágenes por segundo)' })).toHaveCount(0)
+  // Automático: a su velocidad y con todas las imágenes mientras el iPhone no se caliente
+  await opcion('Automático').click()
+  await expect(opcion('Automático')).toHaveAttribute('aria-checked', 'true')
+  await expect(page.getByText('La mitad de imágenes solo si el iPhone se calienta')).toBeVisible()
+  // Siempre: la mitad de imágenes, y se queda guardado en este juego
+  await opcion('Siempre').click()
+  await expect(page.getByText('La mitad de imágenes, para que el iPhone se caliente menos')).toBeVisible()
+  await page.getByRole('button', { name: 'Seguir jugando' }).click()
+  await page.waitForTimeout(6500)
+  await page.getByRole('button', { name: 'Menú', exact: true }).click()
+  await page.getByRole('button', { name: 'Salir a la biblioteca' }).click()
+  await expect.poll(async () => (await registro()).filter((e) => e.m === 'Rendimiento').at(-1)?.x ?? '').toMatch(/"limite30":true/)
+  const r = JSON.parse((await registro()).filter((e) => e.m === 'Rendimiento').at(-1)!.x!)
+  // Lo que trabajan los hilos en cada segundo, para comparar versiones
+  expect(r.trabajoSeg).toBeGreaterThan(0)
+  expect(r.trabajoFrio).toBeGreaterThan(0)
+  expect(r.trabajoFrio).toBeLessThanOrEqual(r.trabajoSeg)
+  expect(r.calor).toBeGreaterThanOrEqual(1)
+  const guardado = await page.evaluate(() => Object.values(JSON.parse(localStorage.getItem('puchiemulator-ajustes') ?? '{}').mandos ?? {}) as { limite30?: boolean }[])
+  expect(guardado.some((m) => m.limite30)).toBe(true)
+  // El de por defecto, en Ajustes, Pantalla
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Ajustes', exact: true }).click()
+  await page.getByRole('button', { name: /^Pantalla/ }).click()
+  await expect(page.getByRole('switch', { name: 'Ahorrar batería sola si el iPhone se calienta' })).toHaveAttribute('aria-checked', 'true')
+})
+
 test('buscador del inicio: juegos de todas las consolas y jugar desde el resultado (v0.29.0)', async ({ page }) => {
   await page.goto('/')
   await expect(page.getByRole('button', { name: 'Buscar juegos' })).toHaveCount(0)
@@ -6914,6 +6962,77 @@ test('PlayStation 2: pack de texturas en HD de PCSX2, con una actualización enc
   expect(await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')).not.toContain('El emulador ha fallado')
 })
 
+// Con el dibujo en el hilo del motor y en el suyo: el buzón de las texturas pasa de uno a otro
+for (const dosHilosGc of [false, true])
+  test(`GameCube: pack de texturas en HD de Dolphin, ${dosHilosGc ? 'con el dibujo en otro hilo' : 'con otra resolución, un estado guardado y quitado'} (v0.134.0)`, async ({ page, browserName }) => {
+    test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+    test.setTimeout(180_000)
+    await page.addInitScript((dosHilosGc) => localStorage.setItem('puchiemulator-ajustes', JSON.stringify({ bienvenidaVista: true, coloresConsola: false, ultimaCopia: Date.now(), dosHilosGc })), dosHilosGc)
+    await page.goto('/')
+    await page.evaluate(() => navigator.serviceWorker.ready.then(() => undefined))
+    await page.reload()
+    await expect.poll(() => page.evaluate(() => crossOriginIsolated), { timeout: 20_000 }).toBe(true)
+    await selector(page).setInputFiles(rom('prueba-gc.iso'))
+    await expect(page.getByText('Juego añadido a GameCube')).toBeVisible({ timeout: 20_000 })
+    // Con «+», la app lo reconoce y sabe a qué juego va
+    await selector(page).setInputFiles(rom('prueba-gc-hd.zip'))
+    await page.waitForTimeout(500)
+    await page.getByRole('button', { name: 'Poner las texturas', exact: true }).click()
+    await entrar(page, 'GameCube')
+    const opciones = () => page.getByRole('button', { name: /Opciones de/ }).first().click()
+    await opciones()
+    await expect(page.getByTestId('texturas-hd').getByText(/^1 imagen, /)).toBeVisible({ timeout: 20_000 })
+    await page.getByRole('button', { name: /^(Jugar|Arrancar el juego desde el principio)$/ }).click()
+    await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 90_000 })
+    expect((await deRegistro(page, 'Juego abierto')).pop()).toMatchObject({ sistema: 'gc', texturas: 'ajustadas', imagenesHd: 1 })
+
+    // El cuadro de la textura del disco, por la izquierda y la derecha, y uno de los que no la usan
+    const colores = () =>
+      page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => {
+        const t = document.createElement('canvas')
+        t.width = c.width
+        t.height = c.height
+        const g = t.getContext('2d')!
+        g.drawImage(c, 0, 0)
+        return [[480, 80], [480, 160], [560, 80], [80, 80]].map(([x, y]) => [...g.getImageData(Math.floor((c.width * x) / 640), Math.floor((c.height * y) / 480), 1, 1).data.slice(0, 3)].map((v) => (v > 130 ? '1' : '0')).join('')).join(' ')
+      })
+    const HD = '001 001 110 100'
+    await expect.poll(colores, { timeout: 60_000 }).toBe(HD)
+    await expect.poll(async () => (await deRegistro(page, 'Rendimiento')).pop()?.detalle, { timeout: 40_000 }).toMatchObject({ hdPuestas: 1, hdPendientes: 0 })
+    expect((await deRegistro(page, 'Rendimiento')).pop()!.detalle.hdFallo).toBeUndefined()
+    if (dosHilosGc) return
+
+    const pantalla = async (grupo: string, cual: string) => {
+      await page.getByRole('button', { name: 'Menú' }).click()
+      await page.getByRole('button', { name: /^Pantalla/ }).click()
+      await page.getByRole('radiogroup', { name: grupo }).getByRole('radio', { name: cual, exact: true }).click()
+      await page.getByRole('button', { name: 'Volver al menú' }).click()
+      await page.getByRole('button', { name: 'Seguir jugando' }).click()
+    }
+    await pantalla('Resolución de GameCube', 'x1,5')
+    await expect.poll(() => page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => c.width), { timeout: 30_000 }).toBe(960)
+    await expect.poll(colores, { timeout: 20_000 }).toBe(HD)
+    // El estado lleva las texturas del juego: al cargarlo vuelven las del pack
+    await page.getByRole('button', { name: 'Guardar rápido', exact: true }).click()
+    await page.waitForTimeout(3000)
+    await page.getByRole('button', { name: 'Cargar rápido', exact: true }).click()
+    await page.waitForTimeout(1500)
+    await expect.poll(colores, { timeout: 20_000 }).toBe(HD)
+    // Sin ellas, y al quitar el pack, las del juego
+    await pantalla('Texturas en HD', 'Sin ellas')
+    await expect.poll(colores, { timeout: 60_000 }).not.toBe(HD)
+    await expect.poll(colores, { timeout: 60_000 }).toMatch(/^011 .* 100$/)
+    await page.waitForTimeout(1200)
+    await page.reload()
+    await entrar(page, 'GameCube')
+    await opciones()
+    await page.getByRole('button', { name: 'Quitar el pack' }).click()
+    await page.waitForTimeout(600)
+    await page.getByRole('button', { name: 'Quitar', exact: true }).click()
+    await expect(page.getByText('Pack quitado')).toBeVisible()
+    expect(await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')).not.toContain('El emulador ha fallado')
+  })
+
 test('PlayStation 2: las mezclas de la GS dan lo que dice la cuenta, también al multiplicar por más de 1 (v0.131.0)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
   test.setTimeout(120_000)
@@ -7470,6 +7589,18 @@ test('la app se aísla con su service worker sin perder nada, y la PS2 va con do
   await expect(page.getByTestId('mando').getByRole('button', { name: 'L', exact: true })).toBeVisible()
   expect(await registro()).not.toContain('El emulador ha fallado')
   expect(await registro()).not.toContain('El hilo del motor se ha caído')
+})
+
+test('Ajustes, Acerca de: la prueba de dibujo mide y deja el resultado en el registro (v0.134.0)', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Ajustes', exact: true }).click()
+  await page.getByRole('button', { name: /^Acerca de/ }).click()
+  await page.getByRole('button', { name: 'Medir el dibujo (WebGL y WebGPU)' }).click()
+  await expect(page.getByRole('button', { name: 'Midiendo…' })).toBeVisible()
+  await expect(page.getByText('WebGPU con las órdenes grabadas')).toBeVisible({ timeout: 45_000 })
+  // Aquí puede no haber WebGPU, o ninguna de las dos: lo que hay que ver es que acaba y lo dice
+  const r = (await deRegistro(page, 'Prueba de dibujo')).pop()
+  expect(r.webgl ? r.webgl.imagenes : r.fallo).toBeTruthy()
 })
 
 test('prueba de GameCube: se abre desde Acerca de, traduce y ejecuta los programas de prueba propios con el resultado esperado y copia las medidas (v0.80.0)', async ({ page, browserName }) => {

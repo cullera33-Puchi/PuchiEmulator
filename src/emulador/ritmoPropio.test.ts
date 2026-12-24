@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Motor, PeticionFotogramas, ResultadoFotogramas } from './motor'
 import { horaComun, MAX_DEUDA, MAX_IMAGENES_EN_VUELO, MS_SIN_PULSO, RitmoPropio } from './ritmoPropio'
+import { Termometro } from './termometro'
 
 // La tanda siguiente va con setTimeout, que mueve el reloj de prueba, salvo donde se ponga otra cosa
 const seguirDePrueba = vi.hoisted(() => ({ crear: null as ((alSeguir: () => void) => unknown) | null }))
@@ -722,5 +723,77 @@ describe('ritmo propio del hilo', () => {
     vi.advanceTimersByTime(100)
     expect(horas.slice(otra).every((h) => h === undefined)).toBe(true)
     r.cerrar()
+  })
+})
+
+describe('ahorro automático por el calor (v0.134.0)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  // Un núcleo con dos hilos que trabaja el 80 % del tiempo, y un iPhone que tarda en la cuenta lo que se diga
+  function caliente() {
+    const cuenta = { ms: 0.5 }
+    vi.spyOn(Termometro.prototype, 'medir').mockImplementation(() => cuenta.ms)
+    const ahorros: boolean[] = []
+    let ms = 0
+    const motor = {
+      ponerAhorro: (a: boolean) => ahorros.push(a),
+      trabajos: () => [ms * 0.8, ms * 0.3],
+      fotogramas(p: PeticionFotogramas): ResultadoFotogramas {
+        ms += (p.n * 1000) / 60
+        return { hechos: p.n, audio: new Int16Array(0), imagenes: null, rebobinado: [], msTrabajo: 1, msPintar: 0 }
+      },
+    } as unknown as Motor
+    const eventos: { activo: boolean; calor: number }[] = []
+    const r = new RitmoPropio(motor, 60, 48000, (e) => e.evento === 'fresco' && eventos.push(e))
+    r.arrancar(entrada, 1, false)
+    return { r, cuenta, ahorros, eventos }
+  }
+
+  it('baja a la mitad de imágenes con el iPhone caliente y lo dice', () => {
+    const { r, cuenta, ahorros, eventos } = caliente()
+    r.ponerFresco(true, 0)
+    vi.advanceTimersByTime(60_000)
+    expect(ahorros.at(-1)).toBe(false)
+    cuenta.ms = 0.65
+    vi.advanceTimersByTime(40_000)
+    expect(ahorros.at(-1)).toBe(true)
+    expect(eventos.at(-1)).toMatchObject({ activo: true })
+    expect(eventos.at(-1)!.calor).toBeCloseTo(1.3)
+    // Si el usuario lo quita, fuera en el momento
+    r.ponerFresco(false, 0)
+    expect(ahorros.at(-1)).toBe(false)
+    r.parar()
+  })
+
+  it('en «Nunca», no baja aunque se caliente', () => {
+    const { r, cuenta, ahorros, eventos } = caliente()
+    r.ponerFresco(false, 0)
+    vi.advanceTimersByTime(30_000)
+    cuenta.ms = 1
+    vi.advanceTimersByTime(120_000)
+    expect(ahorros.some(Boolean)).toBe(false)
+    expect(eventos.some((e) => e.activo)).toBe(false)
+    r.parar()
+  })
+
+  it('el registro lleva el trabajo por segundo de todos los hilos, y el mismo con el iPhone frío', () => {
+    const { r, cuenta } = caliente()
+    r.ponerFresco(false, 0.5)
+    vi.advanceTimersByTime(10_000)
+    r.tomarMedida()
+    cuenta.ms = 0.75
+    vi.advanceTimersByTime(30_000)
+    const m = r.tomarMedida()
+    expect(m.trabajoSeg).toBeGreaterThan(1050)
+    expect(m.trabajoSeg).toBeLessThan(1150)
+    expect(m.calor).toBe(1.5)
+    expect(m.trabajoFrio).toBe(Math.round(m.trabajoSeg! / 1.5))
+    r.parar()
   })
 })

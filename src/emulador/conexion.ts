@@ -79,6 +79,8 @@ export interface RitmoConexion {
   pulso(n: number, ritmoReal: number): void
   velocidad(v: number): void
   limite30(activo: boolean): void
+  /** Modo fresco (v0.134.0) */
+  fresco(auto: boolean, mejor: number): void
   /** Canal directo al procesador de audio, con su frecuencia y la cola que se busca */
   sonido(puerto: MessagePort, frecuenciaSalida: number, objetivo: number): void
   vaciarSonido(): void
@@ -366,6 +368,7 @@ class ConexionHilo implements ConexionMotor {
     pulso: (n, ritmoReal) => this.h.avisar('ritmoPulso', [n, ritmoReal, horaComun()]),
     velocidad: (v) => this.h.avisar('ritmoVelocidad', [v]),
     limite30: (activo) => this.h.avisar('ritmoLimite30', [activo]),
+    fresco: (auto, mejor) => this.h.avisar('ritmoFresco', [auto, mejor]),
     sonido: (puerto, frecuenciaSalida, objetivo) => this.h.avisar('ritmoSonido', [puerto, frecuenciaSalida, objetivo], [puerto]),
     vaciarSonido: () => this.h.avisar('ritmoVaciarSonido'),
     medida: () => this.h.llamar<MedidaRitmo>('ritmoMedida'),

@@ -1,5 +1,16 @@
 # Cambios
 
+## 0.134.0 (24/12/2026)
+
+Packs de texturas en HD en GameCube, pedidos por el usuario para F-Zero GX, y las tres primeras piezas del plan para que el iPhone se caliente menos con PlayStation 2 y GameCube: el ahorro automático por calor, una cifra de trabajo para comparar versiones y una prueba de dibujo con WebGPU. Sin medir en el iPhone.
+
+- GameCube: packs de texturas en HD, los de Dolphin, en .zip, .rar o .7z, también en partes. Igual que en PlayStation 2: desde la biblioteca, en las opciones del juego o en Menú, Pantalla, con el detalle ajustado a la resolución o completo, y se pueden quitar sin tocar la partida. Valen los nombres con comodines y las texturas con niveles de detalle propios.
+- «Ahorrar batería» en PlayStation 2 y GameCube pasa a tener tres posiciones por juego: «Automático», «Nunca» y «Siempre». En «Automático», la app mide cada dos segundos cuánto tarda una cuenta fija; si el iPhone se ha frenado por el calor y el juego le da mucho trabajo durante 20 segundos, hace la mitad de imágenes, con el juego a su velocidad, y a los 3 minutos vuelve a probar con todas. Avisa una vez por partida.
+- Los juegos de carreras (F-Zero GX, Gran Turismo 4, Burnout, Need for Speed y otros, por el nombre) vienen en «Nunca». Lo que se elige en cada juego manda, y en Ajustes, Pantalla, se quita para todos.
+- «Rendimiento» lleva `trabajoSeg` (milisegundos de trabajo por segundo entre todos los hilos), `trabajoFrio` (los mismos con el procesador del iPhone en su mejor momento) y `calor` (cuánto más tarda ahora).
+- Ajustes, Acerca de: «Medir el dibujo (WebGL y WebGPU)». Dibuja la misma escena de las dos formas, enseña lo que tarda cada una y lo deja en el registro.
+- Sin pack, la imagen es idéntica a la de la v0.133.0 en los guardados de seis juegos de GameCube.
+
 ## 0.133.0 (24/12/2026)
 
 Packs de texturas en HD en PlayStation 2, pedidos por el usuario para Gran Turismo 4, y lo que enseñaron sus registros y capturas del 24 de diciembre: las paradas de un segundo de Gran Turismo 4, los reflejos de Burnout 3 y las caídas de Los Simpson: Hit & Run tras cargar varios guardados rápidos. Sin medir en el iPhone.

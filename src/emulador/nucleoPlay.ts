@@ -918,6 +918,11 @@ export class NucleoPlay implements NucleoMotor {
     if (paso !== antes) this.m._ps2_ajuste(33, paso)
   }
 
+  /** Con dos hilos, el procesador de la consola y la GS (v0.134.0) */
+  trabajos(): number[] | undefined {
+    return this.hilos === 2 && this.m._ps2_pasos ? [this.m._ps2_pasos(2), this.m._ps2_pasos(3)] : undefined
+  }
+
   /** «Ahorrar batería» (v0.122.0): los juegos que no esperan a la pantalla dejan de hacer las imágenes que no se enseñan */
   ponerAhorro(activo: boolean): void {
     const p = this.pasoAuto

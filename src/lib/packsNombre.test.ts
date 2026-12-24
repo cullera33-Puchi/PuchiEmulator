@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { claveDe, codigosDeRuta, indicePorNombre, packPorNombre } from './packsNombre'
+import { claveDe, codigosDeRuta, deTexturasPorNombre, indicePorNombre, packPorNombre } from './packsNombre'
 import { ordenarPacks } from './packsTexturas'
 
 describe('packs de texturas por nombre (v0.133.0)', () => {
@@ -26,6 +26,17 @@ describe('packs de texturas por nombre (v0.133.0)', () => {
     expect(claveDe('gc', 'tex1_64x64_0123456789abcdef_$_9.dds')).toBe('tex1_64x64_0123456789abcdef_$_9')
     expect(claveDe('gc', 'tex1_64x64_m_0123456789abcdef_14_arb.png')).toBe('tex1_64x64_m_0123456789abcdef_14')
     for (const n of ['tex1_64x64_m_0123456789abcdef_14_mip1.png', 'tex1_64x64_$_$_9.png', 'tex1_64x64_$_14.png']) expect(claveDe('gc', n)).toBeNull()
+  })
+
+  it('Dolphin: las de niveles propios llevan los suyos, y sin ellos se queda la del juego (v0.134.0)', () => {
+    const n = 'tex1_64x64_m_0123456789abcdef_14'
+    const otra = 'tex1_64x64_m_fedcba9876543210_14'
+    const pack = [`GFZ/${n}_arb.png`, `GFZ/${n}_arb_mip2.png`, `GFZ/${n}_arb_mip1.png`, `otra/${n}_arb_mip3.png`, `GFZ/${otra}_arb.png`, `GFZ/${otra}_mip1.png`].map((nombre) => ({ nombre }))
+    const i = indicePorNombre('gc', [pack], 'GFZE01')
+    expect(i.get(n)).toEqual({ pack: 0, entrada: pack[0], mips: [pack[2], pack[1]] })
+    expect(i.has(otra)).toBe(false)
+    // Al pasar un .rar a .zip también hacen falta
+    expect(pack.map((e) => deTexturasPorNombre('gc', e.nombre))).toEqual([true, true, true, true, true, false])
   })
 
   it('los códigos de las carpetas', () => {

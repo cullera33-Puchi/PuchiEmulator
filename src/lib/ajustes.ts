@@ -236,6 +236,8 @@ export interface Ajustes {
   emulacionEnHilo: boolean
   /** 30 imágenes por segundo (v0.28.0): el juego va a su velocidad, pero se dibuja la mitad de veces */
   limite30: boolean
+  /** «Ahorrar batería» en automático (v0.134.0, PlayStation 2 y GameCube): la mitad de imágenes solo si el iPhone se calienta */
+  ahorroCalor: boolean
   /** Ahorrar batería en todos los juegos (v0.42.0), aunque tengan su propio ajuste */
   ahorroTodos: boolean
   /** Pantallas de Nintendo DS (v0.17.0): apiladas, libro (táctil a la derecha o a la izquierda) o grande y pequeña */
@@ -355,6 +357,7 @@ export const POR_DEFECTO: Ajustes = {
   filtro: 'ninguno',
   intensidadFiltro: 'media',
   limite30: false,
+  ahorroCalor: true,
   ahorroTodos: false,
   emulacionEnHilo: true,
   pantallasDS: 'apiladas',

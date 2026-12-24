@@ -29,6 +29,7 @@ import { buscarCaratulasPendientes } from '../lib/caratulasAuto'
 import { borrarCopia, borrarTodasLasCopias, crearCopia, listarCopias, restaurarCopia, tamanoCopias, type MetaCopia } from '../lib/seguridad'
 import { APP_VERSION, cargarNovedades, type Novedad } from '../lib/version'
 import { Comprobacion, useResumenComprobacion } from '../componentes/Comprobacion'
+import { PruebaDibujo } from '../componentes/PruebaDibujo'
 import { DatosVita } from '../componentes/DatosVita'
 import { aplicarActualizacion, buscarActualizacion, useActualizacionPendiente } from '../lib/actualizacion'
 
@@ -1132,6 +1133,7 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
               </a>
             </div>
             <p className="pie-grupo">Mide si este iPhone podría con el procesador de la GameCube. Sin juegos; tarda un minuto.</p>
+            <PruebaDibujo />
             <p className="cabecera-grupo mt-6">Núcleos de emulación</p>
             <div className="lista">
               {NUCLEOS.map(([consolas, nombre, licencia, url], i) => (

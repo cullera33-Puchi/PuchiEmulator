@@ -20,6 +20,8 @@ export interface TexturaLista {
   id: number
   formato: number
   niveles: { w: number; h: number; datos: ArrayBuffer }[]
+  /** Con niveles propios (GameCube, v0.134.0): cada uno se ve a la distancia a la que se vería el del juego */
+  propios?: boolean
   ms: number
   error?: string
 }
@@ -132,7 +134,7 @@ export class TexturasBuzon {
   poner(): void {
     let bytes = 0
     while (this.llegadas.length && bytes < BYTES_POR_FOTOGRAMA) {
-      const { id, formato, niveles, error } = this.llegadas.shift()!
+      const { id, formato, niveles, error, propios } = this.llegadas.shift()!
       let n = 0
       for (const v of niveles) {
         const p = this.m._puchi_textura_sitio(id, n, v.w, v.h, formato)
@@ -142,7 +144,7 @@ export class TexturasBuzon {
         bytes += v.datos.byteLength
         n++
       }
-      this.m._puchi_textura_lista(id, n === niveles.length ? n : 0, error ? 1 : 0)
+      this.m._puchi_textura_lista(id, n === niveles.length ? n : 0, error ? 1 : propios ? 2 : 0)
     }
     this.recoger()
     if (this.roto) return

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { bit } from '../emulador/botones'
 import { cambiarAjustes, leerAjustes, POR_DEFECTO } from './ajustes'
 import {
+  ahorroCalorDe,
   botonesTurbo,
   mascaraConTurbo,
   mascaraTurbo,
@@ -235,18 +236,18 @@ describe('claveImagen (v0.51.2)', () => {
     // La 3DS cambia la resolución y las pantallas con el juego en marcha: no se reabre
     expect(claveImagen({ ...a, mandos: { j: { resolucion3ds: '3', pantallas3ds: 'una' } } }, 'j', 'n3ds')).toBe('')
     // GameCube: la resolución se cambia en marcha (v0.129.0) y no cuenta
-    expect(claveImagen(a, 'j', 'gc')).toBe('si|no|si|auto|normal')
-    expect(claveImagen({ ...a, mandos: { j: { resolucionGc: '2' } } }, 'j', 'gc')).toBe('si|no|si|auto|normal')
-    expect(claveImagen({ ...a, mandos: { j: { traductorGc: false } } }, 'j', 'gc')).toBe('no|no|si|auto|normal')
+    expect(claveImagen(a, 'j', 'gc')).toBe('si|no|si|auto|normal|ajustadas')
+    expect(claveImagen({ ...a, mandos: { j: { resolucionGc: '2' } } }, 'j', 'gc')).toBe('si|no|si|auto|normal|ajustadas')
+    expect(claveImagen({ ...a, mandos: { j: { traductorGc: false } } }, 'j', 'gc')).toBe('no|no|si|auto|normal|ajustadas')
     // Dos hilos (v0.81.14, en pruebas): apagado por defecto; cambiarlo reabre el juego
-    expect(claveImagen({ ...a, mandos: { j: { dosHilosGc: true } } }, 'j', 'gc')).toBe('si|si|si|auto|normal')
+    expect(claveImagen({ ...a, mandos: { j: { dosHilosGc: true } } }, 'j', 'gc')).toBe('si|si|si|auto|normal|ajustadas')
     // F-Zero GX (v0.95.1): el dibujo en otro hilo, activado; quitarlo reabre el juego
-    expect(claveImagen(a, 'j', 'gc', 'GFZE01')).toBe('si|libre|si|auto|fzero')
-    expect(claveImagen({ ...a, mandos: { j: { dibujoAparteGc: false } } }, 'j', 'gc', 'GFZE01')).toBe('si|no|si|auto|fzero')
+    expect(claveImagen(a, 'j', 'gc', 'GFZE01')).toBe('si|libre|si|auto|fzero|ajustadas')
+    expect(claveImagen({ ...a, mandos: { j: { dibujoAparteGc: false } } }, 'j', 'gc', 'GFZE01')).toBe('si|no|si|auto|fzero|ajustadas')
     // Sombreadores sin parar el juego (v0.81.17): activado por defecto; quitarlo reabre el juego
-    expect(claveImagen({ ...a, mandos: { j: { sombreadoresGc: false } } }, 'j', 'gc')).toBe('si|no|no|auto|normal')
+    expect(claveImagen({ ...a, mandos: { j: { sombreadoresGc: false } } }, 'j', 'gc')).toBe('si|no|no|auto|normal|ajustadas')
     // Menos imágenes si el juego no llega (v0.123.0)
-    expect(claveImagen({ ...a, mandos: { j: { imagenesGc: false } } }, 'j', 'gc')).toBe('si|no|si|todas|normal')
+    expect(claveImagen({ ...a, mandos: { j: { imagenesGc: false } } }, 'j', 'gc')).toBe('si|no|si|todas|normal|ajustadas')
   })
 })
 
@@ -285,5 +286,18 @@ describe('ajustes de emulación de PlayStation 2 (v0.59.4)', () => {
     expect(mandoDe({ j: { arcade: true } }, 'j', 'neogeo').arcade).toBe(true)
     expect(mandoDe({}, 'j', 'neogeo').arcade).toBe(false)
     expect(mandoDe({ j: { arcade: true } }, 'j', 'snes').arcade).toBe(false)
+  })
+})
+
+describe('ahorro automático por el calor (v0.134.0)', () => {
+  const juego = (nombre: string) => ({ id: 'a', nombre })
+  it('viene puesto, menos en los juegos de carreras', () => {
+    expect(ahorroCalorDe(POR_DEFECTO, juego('The Simpsons - Hit & Run (Europe)'))).toBe(true)
+    for (const n of ['F-Zero GX (USA)', 'FZero GX', 'Gran Turismo 4', 'Burnout 3 - Takedown', 'Need for Speed - Most Wanted', 'Mario Kart - Double Dash!!']) expect(ahorroCalorDe(POR_DEFECTO, juego(n)), n).toBe(false)
+  })
+  it('manda lo del juego, y sin él lo general', () => {
+    expect(ahorroCalorDe({ ...POR_DEFECTO, mandos: { a: { ahorroCalor: true } } }, juego('F-Zero GX'))).toBe(true)
+    expect(ahorroCalorDe({ ...POR_DEFECTO, mandos: { a: { ahorroCalor: false } } }, juego('Zelda'))).toBe(false)
+    expect(ahorroCalorDe({ ...POR_DEFECTO, ahorroCalor: false }, juego('Zelda'))).toBe(false)
   })
 })
