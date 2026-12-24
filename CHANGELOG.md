@@ -1,5 +1,18 @@
 # Cambios
 
+## 0.125.0 (24/12/2026)
+
+Juegos en iCloud, primera versión, a petición del usuario: la biblioteca enseña un juego sin tenerlo guardado en el iPhone.
+
+- «Quitar la descarga», en las opciones de un juego y en Ajustes, Almacenamiento: borra del iPhone la copia del juego y deja en la biblioteca su ficha, la carátula, la partida, los estados, las notas y los trucos. Antes dice cuánto se libera, el nombre del fichero que habrá que elegir y, si el juego es un solo fichero, ofrece guardarlo en Archivos. El pack de texturas se quita con el juego, y se avisa.
+- Un juego así lleva una nube en la carátula. Al tocarlo, la app dice qué fichero elegir en Archivos, lo copia, comprueba que es el mismo por su contenido (SHA-1) y deja seguir donde se dejó. Si el fichero es de otro juego o de otra versión, lo dice y no guarda nada. También vuelve al añadirlo con «+».
+- «Juegos en iCloud», en Ajustes, Almacenamiento: quitar la descarga de varios juegos de una vez, de más a menos tamaño, y «Añadir juegos sin descargarlos», que los lee una vez para reconocerlos y no los guarda.
+- Una app web no puede abrir por su cuenta un fichero de iCloud en el iPhone: por eso hay que elegirlo cada vez que se quiera volver a tener el juego.
+
+Burnout (GameCube), que se sigue parando en el iPhone del usuario. Con su guardado y los ficheros del disco que faltaban, rehechos, aquí carga y llega a «Pulsa START» y al menú, también en la app entera y con el motor de Safari para Linux. Falta saber en qué momento se para en su iPhone:
+
+- «Enviar los estados de este juego» lleva también el momento exacto en que está el juego al pulsarlo, aunque esté parado, y el registro. No se guarda nada en la app ni cambia el punto donde se dejó.
+
 ## 0.124.1 (24/12/2026)
 
 Menú del juego, a petición del usuario: lo que más usa, arriba, y lo que casi no usa, abajo.

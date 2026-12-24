@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.125.0",
+    "fecha": "24/12/2026",
+    "cambios": [
+      "Juegos en iCloud: con «Quitar la descarga», un juego sigue en la biblioteca, con su partida y sus estados, sin ocupar sitio en el iPhone.",
+      "Los que no están en el iPhone llevan una nube. Al tocarlos, eliges su fichero en Archivos y sigues donde lo dejaste.",
+      "En Ajustes, Almacenamiento, «Juegos en iCloud»: quitar varias descargas a la vez y añadir juegos sin descargarlos.",
+      "«Enviar los estados de este juego» lleva también el momento en que está el juego y el registro: úsalo cuando Burnout se pare."
+    ]
+  },
+  {
     "version": "0.124.1",
     "fecha": "24/12/2026",
     "cambios": [

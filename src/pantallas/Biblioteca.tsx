@@ -5,13 +5,14 @@
  * Tocar un juego lo abre donde se dejó (si hay estado «auto»); mantenerlo pulsado o tocar «…» abre
  * sus opciones (`useOpcionesJuego`, las mismas que en el inicio desde la v0.86.0).
  */
-import { Check, ChevronLeft, ChevronRight, Ellipsis, Gamepad2, Images, Plus, Search, Star, X } from 'lucide-react'
+import { Check, ChevronLeft, ChevronRight, CloudDownload, Ellipsis, Gamepad2, Images, Plus, Search, Star, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useAnadirJuegos } from '../componentes/AnadirJuegos'
 import { useFavoritoConMando } from '../componentes/favoritoMando'
 import { usePulsacionLarga, useVolverDeslizando } from '../componentes/gestos'
 import { Hoja, Segmentado, useInterfaz } from '../componentes/Interfaz'
+import { useJuegosCambiados } from '../componentes/JuegosEnNube'
 import { useOpcionesJuego } from '../componentes/OpcionesJuego'
 import { useTexturasHd } from '../componentes/TexturasHd'
 import { consolaDePack } from '../lib/packsTexturas'
@@ -48,9 +49,9 @@ function Ficha({ juego, caratula, tiempo, alJugar, alOpciones, sinBoton }: { jue
       <button
         {...gestos}
         className="block w-full touch-manipulation rounded-xl text-left transition-transform active:scale-[0.97]"
-        aria-label={`${juego.nombre}, ${s.nombre}`}
+        aria-label={`${juego.nombre}, ${s.nombre}${juego.enNube ? ', en iCloud' : ''}`}
         data-juego={juego.id}
-        data-ayuda="Jugar"
+        data-ayuda={juego.enNube ? 'Descargar' : 'Jugar'}
         onClick={() => {
           if (!fueLarga()) alJugar()
         }}
@@ -59,6 +60,11 @@ function Ficha({ juego, caratula, tiempo, alJugar, alOpciones, sinBoton }: { jue
           {estadoDe(juego) === 'terminado' && (
             <span className="absolute bottom-1.5 left-1.5 z-[1] flex h-5 items-center gap-0.5 rounded-full bg-black/60 pr-1.5 pl-1 texto-10 font-semibold text-white" aria-label="Terminado">
               <Check size={12} strokeWidth={3} className="text-green-400" /> Terminado
+            </span>
+          )}
+          {juego.enNube && (
+            <span className="absolute top-1.5 left-1.5 z-[1] grid size-6 place-items-center rounded-full bg-black/55 text-white" aria-hidden data-testid="en-nube">
+              <CloudDownload size={14} />
             </span>
           )}
           {juego.favorito && (
@@ -159,6 +165,7 @@ export function Biblioteca({ consola, alJugar, alVolver, alCambiarConsola }: Pro
   }, [recargar])
 
   const anadir = useAnadirJuegos(recargar, consola)
+  useJuegosCambiados(recargar)
   useFavoritoConMando(pantalla, recargar)
   const sitio = vecinas.indexOf(consola)
   const vecina = (lado: -1 | 1) => (sitio < 0 ? undefined : vecinas[sitio + lado])

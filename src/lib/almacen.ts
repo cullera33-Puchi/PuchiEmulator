@@ -45,6 +45,19 @@ export interface Juego {
   new3ds?: boolean
   /** PSP (v0.90.0): el pack de texturas en HD, en la carpeta del disco con el nombre `fichero` */
   texturas?: PackGuardado
+  /**
+   * El juego está en iCloud o donde el usuario tenga su fichero, y no en el iPhone (v0.125.0): aquí solo
+   * queda su ficha, sin `disco` ni ROM. Para jugar se vuelve a elegir el fichero, que se reconoce por su SHA-1
+   */
+  enNube?: EnNube
+}
+
+export interface EnNube {
+  fecha: number
+  /** Cuántos discos tenía, para pedirlos todos */
+  discos?: number
+  /** El pack de texturas que se quitó con la descarga */
+  pack?: string
 }
 
 /** Un pack de texturas en HD guardado con su juego */
@@ -483,8 +496,10 @@ export async function moverRomsAFicheros(seguir: () => boolean = () => true): Pr
 
 /** Ficheros de ROM sin juego (la app se cerró a medias): los de hace más de una hora. Sin juegos, no toca nada */
 export async function limpiarRomsHuerfanas(ahora = Date.now()): Promise<number> {
-  const juegos = new Set((await listarJuegos()).map((j) => j.id))
-  if (!juegos.size) return 0
+  const lista = await listarJuegos()
+  if (!lista.length) return 0
+  // La ROM de un juego que está en iCloud sobra aquí (v0.125.0): la app se cerró antes de borrarla
+  const juegos = new Set(lista.filter((j) => !j.enNube).map((j) => j.id))
   let borradas = 0
   for (const f of await listarRomsFichero()) {
     if (juegos.has(f.id) || ahora - f.fecha < 3_600_000) continue
@@ -492,6 +507,14 @@ export async function limpiarRomsHuerfanas(ahora = Date.now()): Promise<number> 
     borradas++
   }
   return borradas
+}
+
+/** Borra la copia de la ROM de un juego y deja su ficha (v0.125.0, «Quitar la descarga») */
+export async function borrarRom(id: string): Promise<void> {
+  const tx = (await abrir()).transaction('roms', 'readwrite')
+  tx.objectStore('roms').delete(id)
+  await terminar(tx)
+  await borrarRomFichero(id).catch(() => undefined)
 }
 
 /** Quita el juego y su ROM de la biblioteca. La partida y los estados se conservan. */

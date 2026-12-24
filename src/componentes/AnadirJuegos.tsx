@@ -6,7 +6,7 @@ import { useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { leerAjustes } from '../lib/ajustes'
 import { esSinEspacio, listarJuegos, modificarJuego, pedirPersistencia } from '../lib/almacen'
-import { anadirDisco, anadirFichero, anadirJuegoVita, type ResultadoAnadir } from '../lib/biblioteca'
+import { anadirDisco, anadirFichero, anadirJuegoVita, type ComoAnadir, type ResultadoAnadir } from '../lib/biblioteca'
 import { agruparDiscos, anadirSbi, destinoSbi, discoEnZip, seLeeEntero, type GrupoDisco } from '../lib/discos'
 import { ErrorJuegoVita, esJuegoVita } from '../lib/juegoVita'
 import { buscarCaratulasPendientes } from '../lib/caratulasAuto'
@@ -32,6 +32,8 @@ export function useAnadirJuegos(alTerminar: () => void | Promise<void>, desde?: 
   const { avisar, confirmar, elegir } = useInterfaz()
   const selector = useRef<HTMLInputElement>(null)
   const [anadiendo, setAnadiendo] = useState<string | null>(null)
+  /** A la biblioteca sin copiar los juegos, que se quedan en iCloud (v0.125.0) */
+  const como = useRef<ComoAnadir>({})
 
   const alElegir = async (ficheros: FileList | null) => {
     if (!ficheros?.length) return
@@ -49,6 +51,8 @@ export function useAnadirJuegos(alTerminar: () => void | Promise<void>, desde?: 
 
   const anadir = async (ficheros: FileList) => {
     const inicio = Date.now()
+    const { sinDescargar } = como.current
+    const copiando = sinDescargar ? 'Leyendo' : 'Copiando'
     let nuevos = 0
     let repetidos = 0
     const fallidos: string[] = []
@@ -75,6 +79,10 @@ export function useAnadirJuegos(alTerminar: () => void | Promise<void>, desde?: 
         if (r.faltan.length) faltan.push(`le ${r.faltan.length === 1 ? 'falta' : 'faltan'} ${discosTexto(r.faltan)}`)
       } else if (r.tipo === 'sustituido') juntados.push(`copia de «${r.juego.nombre}» cambiada`)
       else if (r.tipo === 'repetido') repetidos++
+      else if (r.tipo === 'descargado') {
+        juntados.push(`«${r.juego.nombre}» vuelve a estar en el iPhone`)
+        if (r.faltan?.length) faltan.push(`le ${r.faltan.length === 1 ? 'falta' : 'faltan'} ${discosTexto(r.faltan)}`)
+      }
       else fallidos.push(nombre)
     }
     /** Una pregunta en mitad de la copia, sin el velo encima */
@@ -145,13 +153,14 @@ export function useAnadirJuegos(alTerminar: () => void | Promise<void>, desde?: 
       if (!(await esJuegoVita(f).catch(() => false))) continue
       elegidos = elegidos.filter((x) => x !== f)
       await pedirPersistencia().catch(() => false)
-      setAnadiendo('Copiando el juego…')
+      setAnadiendo(`${copiando} el juego…`)
       try {
         const r = await anadirJuegoVita(
           [f],
           f.name,
-          (x) => setAnadiendo(`Copiando el juego, ${Math.floor(x * 100)} %`),
+          (x) => setAnadiendo(`${copiando} el juego, ${Math.floor(x * 100)} %`),
           (j) => preguntar({ titulo: `«${j.nombre}» ya está en la biblioteca`, mensaje: `¿Cambiar su copia por «${f.name}»? Tu partida se conserva.`, aceptar: 'Cambiar la copia' }),
+          { sinDescargar },
         )
         contar(r, f.name)
       } catch (e) {
@@ -215,11 +224,11 @@ export function useAnadirJuegos(alTerminar: () => void | Promise<void>, desde?: 
     const total = discos.length + resto.length
     for (const [i, g] of discos.entries()) {
       const cual = total > 1 ? `${i + 1} de ${total}: ` : ''
-      setAnadiendo(`${cual}copiando el disco…`)
+      setAnadiendo(`${cual}${copiando.toLowerCase()} el disco…`)
       try {
         const r = await anadirDisco(
           g,
-          (f) => setAnadiendo(`${cual}copiando el disco, ${Math.floor(f * 100)} %`),
+          (f) => setAnadiendo(`${cual}${copiando.toLowerCase()} el disco, ${Math.floor(f * 100)} %`),
           // Solo desde la biblioteca de su consola: desde otra parte no se sabe si la buena es la de antes
           async (j) =>
             desde === g.sistema &&
@@ -228,6 +237,7 @@ export function useAnadirJuegos(alTerminar: () => void | Promise<void>, desde?: 
               mensaje: `¿Pasarlo a ${CONSOLAS_APP[g.sistema].nombre}? Hazlo solo si el juego es de esta consola: allí no arrancaría.`,
               aceptar: `Pasar a ${CONSOLAS_APP[g.sistema].nombre}`,
             })),
+          { sinDescargar },
         )
         contar(r, g.nombreFichero)
       } catch (e) {
@@ -290,7 +300,7 @@ export function useAnadirJuegos(alTerminar: () => void | Promise<void>, desde?: 
           motivos.push(`«${f.name}» lleva un disco dentro: descomprímelo antes en Archivos (tócalo una vez) y añade lo que salga`)
           continue
         }
-        contar(await anadirFichero(f.name, await f.arrayBuffer()), f.name)
+        contar(await anadirFichero(f.name, await f.arrayBuffer(), { sinDescargar }), f.name)
       } catch (e) {
         registrar('error', 'No se pudo añadir un juego', (e as Error | null)?.message)
         if (esSinEspacio(e)) sinEspacio = true
@@ -299,14 +309,14 @@ export function useAnadirJuegos(alTerminar: () => void | Promise<void>, desde?: 
     }
     setAnadiendo(null)
     if (selector.current) selector.current.value = ''
-    registrar('info', 'Juegos añadidos', { nuevos, repetidos, fallidos: fallidos.length, discos: discos.length, juntados: juntados.length })
+    registrar('info', 'Juegos añadidos', { ...(sinDescargar ? { sinDescargar } : {}), nuevos, repetidos, fallidos: fallidos.length, discos: discos.length, juntados: juntados.length })
     await alTerminar()
     const partes: string[] = []
     if (nuevos) {
       // Se dice a qué consola han ido si no es la que se está viendo
       const otra = consolas.size === 1 ? [...consolas][0] : null
       const destino = otra && otra !== desde ? ` a ${CONSOLAS_APP[otra].nombre}` : consolas.size > 1 ? ' a sus consolas' : ''
-      partes.push((nuevos === 1 ? 'Juego añadido' : plural(nuevos, 'juego añadido', 'juegos añadidos')) + destino)
+      partes.push((nuevos === 1 ? 'Juego añadido' : plural(nuevos, 'juego añadido', 'juegos añadidos')) + destino + (sinDescargar ? ', sin descargar' : ''))
     }
     partes.push(...juntados, ...deTexturas)
     if (biosNeoGeo) partes.push('BIOS de Neo Geo guardada: ya puedes jugar a sus juegos')
@@ -347,5 +357,9 @@ export function useAnadirJuegos(alTerminar: () => void | Promise<void>, desde?: 
     </>
   )
 
-  return { abrir: () => selector.current?.click(), elementos }
+  const abrir = (c: ComoAnadir) => {
+    como.current = c
+    selector.current?.click()
+  }
+  return { abrir: () => abrir({}), abrirSinDescargar: () => abrir({ sinDescargar: true }), elementos }
 }

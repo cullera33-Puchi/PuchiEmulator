@@ -14,7 +14,7 @@
  */
 import { juegoDeCaptura } from '../lib/capturaPsx'
 import { sinSonidoA, vecesDe } from './velocidad'
-import { actualizarJuego, guardarEstado, guardarPartida, guardarSesionJuego, guardarSombreadores, leerEstado, leerJuego, leerPartida, leerRomGuardada, leerSombreadores, type Juego, type Ranura, type Truco } from '../lib/almacen'
+import { actualizarJuego, guardarEstado, guardarPartida, guardarSesionJuego, guardarSombreadores, leerEstado, leerJuego, leerPartida, leerRomGuardada, leerSombreadores, type Estado, type Juego, type Ranura, type Truco } from '../lib/almacen'
 import { discoDelEstado, listaDeDiscos } from '../lib/discos'
 import { ficherosNeoGeo } from '../lib/neogeo'
 import type { PackTexturas } from '../lib/texturasPsp'
@@ -1626,6 +1626,20 @@ export class Sesion {
     // veces 16 MB en N64, y así es exactamente el mismo punto con que se reabre)
     this.estadoTomado = buferDe(r.datos)
     return this.estadoTomado
+  }
+
+  /**
+   * El momento en que está el juego, sin guardarlo en la app (v0.125.0, «Enviar los estados de este juego»):
+   * vale también, y sobre todo, con un juego que se ha quedado parado, del que no se guarda el punto donde
+   * se dejó. Null si el núcleo ha fallado o la consola no guarda estados.
+   */
+  async momento(): Promise<Omit<Estado, 'clave'> | null> {
+    if (this.roto || this.cerrada || this.cierre || !this.motor || SISTEMAS[this.o.juego.sistema].sinEstados) return null
+    const r = await this.motor.guardarEstado().catch(() => null)
+    if (!r || this.roto) return null
+    const disco = this.discoPuesto
+    const captura = r.captura ?? (await capturaDelLienzo(this.o.lienzo))
+    return { id: this.o.juego.id, ranura: 'auto', datos: buferDe(r.datos), fecha: Date.now(), captura, ...(disco ? { disco } : {}) }
   }
 
   /** El estado tomado para reabrir con otra imagen, que guarda el cierre como «auto» (v0.51.9) */

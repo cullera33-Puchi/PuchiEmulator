@@ -903,6 +903,7 @@ async function copiarEnCarpeta(
   alProgreso?: (fraccion: number) => void,
   porDisco?: number[],
   sinSuma?: boolean,
+  soloSuma?: boolean,
 ): Promise<{ sha1: string; tam: number; porDisco?: string[] }> {
   const total = datos.reduce((s, f) => s + f.size, 0)
   const hilo = new Worker(new URL('./discos.worker.ts', import.meta.url), { type: 'module' })
@@ -914,7 +915,7 @@ async function copiarEnCarpeta(
         else rechazar(new Error(e.data.error))
       }
       hilo.onerror = (e) => rechazar(new Error(e.message || 'El hilo de los discos no ha arrancado'))
-      hilo.postMessage({ orden: 'copiar', carpeta, ficheros: datos.map((f, i) => ({ fichero: f, nombre: nombres[i] })), textos, porDisco, sinSuma })
+      hilo.postMessage({ orden: 'copiar', carpeta, ficheros: datos.map((f, i) => ({ fichero: f, nombre: nombres[i] })), textos, porDisco, sinSuma, soloSuma })
     })
   } finally {
     hilo.terminate()
@@ -964,6 +965,11 @@ export async function copiarDisco(g: GrupoDisco, alProgreso?: (fraccion: number)
     await borrarCarpetaDisco(carpeta).catch(() => undefined)
     throw e
   }
+}
+
+/** El SHA-1 de un disco sin copiarlo (v0.125.0): para tener el juego en la biblioteca y su fichero en iCloud */
+export async function sumaDeDisco(g: GrupoDisco, alProgreso?: (fraccion: number) => void): Promise<{ sha1: string; tam: number; porDisco?: string[] }> {
+  return copiarEnCarpeta('', g.datos, g.nombres, [], alProgreso, g.porDisco.length > 1 ? g.porDisco : undefined, false, true)
 }
 
 /**

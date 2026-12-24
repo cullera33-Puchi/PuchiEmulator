@@ -18,7 +18,7 @@ import {
   quitarJuego,
   renombrarEstado,
 } from './almacen'
-import { anadirFichero, sha1 } from './biblioteca'
+import { anadirFichero, descargarJuego, ficheroParaArchivos, quitarDeLaBiblioteca, quitarDescarga, sha1 } from './biblioteca'
 import { unzipSync } from 'fflate'
 import { crearArchivo, ErrorArchivo, importarArchivo, importarCopia, leerArchivo, partirZip, prepararCopia, prepararEstadosPorPartes, repartirEnPartes } from './copias'
 
@@ -454,6 +454,19 @@ describe('estados de un juego por partes para el chat (v0.81.9)', () => {
     expect(c!.ficheros.map((f) => f.name)).toEqual(['PuchiEmulator-estados-2026-12-20-090507.zip'])
   })
 
+  it('con el juego abierto, también el momento en que está y su registro, sin guardar nada en la app (v0.125.0)', async () => {
+    const momento = { id, ranura: 'auto' as const, datos: azar(20_000, 7), fecha: 8, captura: new Uint8Array([1, 2]).buffer }
+    const c = await prepararEstadosPorPartes(id, '0.125.0', new Date(2026, 11, 24, 8, 0, 0), undefined, null, { momento, registro: 'línea' })
+    expect(c).toMatchObject({ partidas: 0, estados: 1 })
+    const dentro = unzipSync(new Uint8Array(await c!.ficheros[0].arrayBuffer()))
+    expect(Object.keys(dentro).sort()).toEqual(['PuchiEmulator-momento-2026-12-24-080000.puchicopia', 'PuchiEmulator-registro-2026-12-24-080000.txt'])
+    expect(new TextDecoder().decode(dentro['PuchiEmulator-registro-2026-12-24-080000.txt'])).toBe('línea')
+    expect(await leerEstado(id, 'auto')).toBeUndefined()
+    // Al recuperarla queda como el punto donde se dejó
+    await importarCopia(new File([dentro['PuchiEmulator-momento-2026-12-24-080000.puchicopia'] as Uint8Array<ArrayBuffer>], 'x.puchicopia'))
+    expect(new Uint8Array((await leerEstado(id, 'auto'))!.datos)).toEqual(new Uint8Array(azar(20_000, 7)))
+  })
+
   it('un .zip grande va en trozos que se vuelven a juntar uno detrás de otro', async () => {
     const datos = new Uint8Array(azar(10_000, 6))
     expect(partirZip(datos, 'PuchiEmulator-fotograma-x').map((f) => f.name)).toEqual(['PuchiEmulator-fotograma-x.zip'])
@@ -466,5 +479,83 @@ describe('estados de un juego por partes para el chat (v0.81.9)', () => {
       juntos.push(...dentro[`PuchiEmulator-fotograma-x.zip.00${i + 1}`])
     }
     expect(new Uint8Array(juntos)).toEqual(datos)
+  })
+})
+
+describe('juegos en iCloud (v0.125.0)', () => {
+  const nuevo = async (nombre = 'prueba.gba', como = {}) => {
+    const r = await anadirFichero(nombre, fichero(nombre), como)
+    if (r.tipo !== 'nuevo') throw new Error('no se añadió')
+    return r.juego
+  }
+  const elegido = (nombre: string, como = nombre) => new File([fichero(nombre)], como)
+
+  it('quitar la descarga borra el juego del iPhone y deja su ficha, su partida, sus estados y sus notas', async () => {
+    const j = await nuevo()
+    await actualizarJuego({ ...j, favorito: true, estado: 'jugando' })
+    await guardarPartida({ id: j.id, datos: new Uint8Array([1, 2, 3]).buffer, fecha: 1 })
+    await guardarEstado({ id: j.id, ranura: '1', datos: new Uint8Array([4]).buffer, fecha: 2 })
+    await guardarNota(j.id, 'Segunda isla')
+    expect(await quitarDescarga(j.id)).toMatchObject({ bytes: j.tam })
+    expect(await leerRomGuardada(j.id)).toBeUndefined()
+    expect(await leerJuego(j.id)).toMatchObject({ nombre: 'prueba', favorito: true, estado: 'jugando', tam: j.tam, enNube: { fecha: expect.any(Number) } })
+    expect((await leerPartida(j.id))?.datos.byteLength).toBe(3)
+    expect(await leerEstado(j.id, '1')).toBeTruthy()
+    expect((await leerNota(j.id))?.texto).toBe('Segunda isla')
+    // Dos veces no hace nada
+    expect(await quitarDescarga(j.id)).toBeNull()
+  })
+
+  it('volver a descargarlo exige su mismo fichero, aunque se llame de otra forma o venga en un .zip', async () => {
+    const j = await nuevo()
+    await actualizarJuego({ ...j, favorito: true })
+    await quitarDescarga(j.id)
+    const enNube = (await leerJuego(j.id))!
+    const mal = await descargarJuego(enNube, [elegido('prueba.gb')])
+    expect(mal).toMatchObject({ tipo: 'mal', motivo: expect.stringContaining('no es el de «prueba»') })
+    // El de otro juego no se queda en la biblioteca
+    expect(await listarJuegos()).toHaveLength(1)
+    expect((await leerJuego(j.id))?.enNube).toBeTruthy()
+    expect((await descargarJuego(enNube, [elegido('prueba.zip', 'Otro nombre.zip')])).tipo).toBe('bien')
+    const vuelto = (await leerJuego(j.id))!
+    expect(vuelto.enNube).toBeUndefined()
+    expect(vuelto.favorito).toBe(true)
+    expect((await leerRomGuardada(j.id))?.byteLength).toBe(j.tam)
+  })
+
+  it('con «+» también vuelve, sin quedar repetido', async () => {
+    const j = await nuevo()
+    await quitarDescarga(j.id)
+    expect((await anadirFichero('prueba.gba', fichero('prueba.gba'))).tipo).toBe('descargado')
+    expect(await leerRomGuardada(j.id)).toBeTruthy()
+    expect((await anadirFichero('prueba.gba', fichero('prueba.gba'))).tipo).toBe('repetido')
+  })
+
+  it('se añade sin descargarlo, y añadirlo así no quita la copia de uno que ya está', async () => {
+    const j = await nuevo('prueba.gba', { sinDescargar: true })
+    expect(j).toMatchObject({ sistema: 'gba', nombre: 'prueba', enNube: { fecha: expect.any(Number) } })
+    expect(await leerRomGuardada(j.id)).toBeUndefined()
+    expect((await anadirFichero('prueba.gba', fichero('prueba.gba'), { sinDescargar: true })).tipo).toBe('repetido')
+    const otro = await nuevo('prueba.gb')
+    expect((await anadirFichero('prueba.gb', fichero('prueba.gb'), { sinDescargar: true })).tipo).toBe('repetido')
+    expect(await leerRomGuardada(otro.id)).toBeTruthy()
+  })
+
+  it('quitarlo de la biblioteca se deshace también con el juego en iCloud', async () => {
+    const j = await nuevo()
+    await quitarDescarga(j.id)
+    const deshacer = await quitarDeLaBiblioteca((await leerJuego(j.id))!)
+    expect(await listarJuegos()).toHaveLength(0)
+    await deshacer()
+    expect((await leerJuego(j.id))?.enNube).toBeTruthy()
+  })
+
+  it('el fichero para guardar en Archivos lleva su extensión aunque viniera en un .zip, y sirve para volver', async () => {
+    const r = await anadirFichero('Mi juego.zip', fichero('prueba.zip'))
+    if (r.tipo !== 'nuevo') throw new Error('no se añadió')
+    const f = (await ficheroParaArchivos(r.juego))!
+    expect(f.name).toBe('Mi juego.gba')
+    await quitarDescarga(r.juego.id)
+    expect((await descargarJuego((await leerJuego(r.juego.id))!, [f])).tipo).toBe('bien')
   })
 })

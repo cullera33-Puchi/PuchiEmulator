@@ -30,6 +30,8 @@ interface Orden {
   porDisco?: number[]
   /** Sin SHA-1 (v0.90.0): los packs de texturas no lo usan, y es casi todo lo que tarda la copia */
   sinSuma?: boolean
+  /** Solo el SHA-1, sin escribir nada (v0.125.0): un juego que se queda en iCloud */
+  soloSuma?: boolean
 }
 
 async function escribir(carpeta: FileSystemDirectoryHandle, nombre: string, trozos: AsyncIterable<Uint8Array>): Promise<void> {
@@ -146,8 +148,8 @@ self.onmessage = async (e: MessageEvent<Orden | { orden: 'vita'; carpeta: string
   if (e.data.orden === 'vita') return copiarVita(e.data)
   const o = e.data
   try {
-    const raiz = await (await navigator.storage.getDirectory()).getDirectoryHandle(CARPETA_DISCOS, { create: true })
-    const carpeta = await raiz.getDirectoryHandle(o.carpeta, { create: true })
+    const raiz = o.soloSuma ? null : await (await navigator.storage.getDirectory()).getDirectoryHandle(CARPETA_DISCOS, { create: true })
+    const carpeta = raiz && (await raiz.getDirectoryHandle(o.carpeta, { create: true }))
     const resumen = new Sha1()
     // El SHA-1 de cada disco, a la vez que el de todos (v0.51.9)
     const deDisco = o.porDisco?.map(() => new Sha1()) ?? []
@@ -156,22 +158,20 @@ self.onmessage = async (e: MessageEvent<Orden | { orden: 'vita'; carpeta: string
     let hecho = 0
     for (const [k, { fichero, nombre }] of o.ficheros.entries()) {
       const propio = deDisco[discoDe[k]]
-      await escribir(
-        carpeta,
-        nombre,
-        (async function* () {
-          for (let desde = 0; desde < fichero.size; desde += TROZO) {
-            const t = new Uint8Array(await fichero.slice(desde, desde + TROZO).arrayBuffer())
-            if (!o.sinSuma) resumen.actualizar(t)
-            propio?.actualizar(t)
-            hecho += t.length
-            self.postMessage({ progreso: hecho })
-            yield t
-          }
-        })(),
-      )
+      const trozos = (async function* () {
+        for (let desde = 0; desde < fichero.size; desde += TROZO) {
+          const t = new Uint8Array(await fichero.slice(desde, desde + TROZO).arrayBuffer())
+          if (!o.sinSuma) resumen.actualizar(t)
+          propio?.actualizar(t)
+          hecho += t.length
+          self.postMessage({ progreso: hecho })
+          yield t
+        }
+      })()
+      if (carpeta) await escribir(carpeta, nombre, trozos)
+      else for await (const _ of trozos);
     }
-    for (const t of o.textos) {
+    if (carpeta) for (const t of o.textos) {
       const contenido = typeof t.contenido === 'string' ? new TextEncoder().encode(t.contenido) : t.contenido
       await escribir(carpeta, t.nombre, (async function* () { yield contenido })())
     }

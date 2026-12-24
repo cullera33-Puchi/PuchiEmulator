@@ -841,12 +841,16 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
     setEnviandoEstados(true)
     try {
       const captura = capturaDibujo(id)
-      const c = await prepararEstadosPorPartes(id, APP_VERSION, undefined, undefined, captura)
+      // El momento en que está el juego y su registro (v0.125.0): si se ha quedado parado, es lo que hace falta
+      const s = sesion.current
+      await s?.medirAhora()
+      const momento = await s?.momento()
+      const c = await prepararEstadosPorPartes(id, APP_VERSION, undefined, undefined, captura, { momento, registro: textoRegistro('', true) })
       if (!c) {
         avisar('Este juego no tiene estados ni partida guardada')
         return
       }
-      registrar('info', 'Estados del juego preparados', { estados: c.estados, partidas: c.partidas, ficheros: c.ficheros.length, kb: Math.round(c.bytes / 1024), ...(captura ? { dibujo: Math.round(captura.length / 1024) } : {}) })
+      registrar('info', 'Estados del juego preparados', { estados: c.estados, partidas: c.partidas, ficheros: c.ficheros.length, momento: !!momento, kb: Math.round(c.bytes / 1024), ...(captura ? { dibujo: Math.round(captura.length / 1024) } : {}) })
       const partes = c.ficheros.length > 1 ? `, ${c.ficheros.length} ficheros` : ''
       const ofrecer = () =>
         avisar(`Estados listos (${plural(c.estados, 'estado', 'estados')}${partes}, ${tamano(c.bytes)})`, {

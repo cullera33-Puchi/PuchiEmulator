@@ -9,6 +9,7 @@ import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } f
 import { useAnadirJuegos } from '../componentes/AnadirJuegos'
 import { DibujoConsola } from '../componentes/Consolas'
 import { BotonLargo } from '../componentes/BotonLargo'
+import { useJuegosCambiados } from '../componentes/JuegosEnNube'
 import { useFavoritoConMando } from '../componentes/favoritoMando'
 import { Hoja, useInterfaz } from '../componentes/Interfaz'
 import { useOpcionesJuego } from '../componentes/OpcionesJuego'
@@ -163,6 +164,7 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alJugar,
   }
 
   const anadir = useAnadirJuegos(recargar)
+  useJuegosCambiados(recargar)
   useFavoritoConMando(pantalla, recargar)
   // Mantener pulsada una carátula (v0.86.0): las mismas opciones que en la biblioteca
   const opcionesJuego = useOpcionesJuego({ alJugar, alCambiar: recargar })

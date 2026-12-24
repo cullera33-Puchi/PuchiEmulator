@@ -22,14 +22,16 @@ export function ocupacionPorJuego(juegos: Juego[], guardado: Map<string, { estad
   return juegos
     .map((juego) => {
       const g = guardado.get(juego.id) ?? { estados: 0, bytesEstados: 0, partida: 0 }
+      // Un juego que está en iCloud (v0.125.0) no ocupa nada aquí, salvo lo suyo guardado
+      const bytesJuego = juego.enNube ? 0 : juego.tam
       return {
         juego,
-        bytesJuego: juego.tam,
+        bytesJuego,
         bytesTexturas: juego.texturas?.tam ?? 0,
         estados: g.estados,
         bytesEstados: g.bytesEstados,
         bytesPartida: g.partida,
-        total: juego.tam + (juego.texturas?.tam ?? 0) + g.bytesEstados + g.partida,
+        total: bytesJuego + (juego.texturas?.tam ?? 0) + g.bytesEstados + g.partida,
       }
     })
     .sort((a, b) => b.total - a.total || a.juego.nombre.localeCompare(b.juego.nombre, 'es'))

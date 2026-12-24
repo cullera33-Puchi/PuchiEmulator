@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useRegisterSW } from 'virtual:pwa-register/react'
 import { seVolvioDeslizando } from './componentes/gestos'
 import { AyudaMando } from './componentes/AyudaMando'
+import { HojaDescargar, type PedidoDescarga } from './componentes/JuegosEnNube'
 import { Hoja, ProveedorInterfaz, useInterfaz } from './componentes/Interfaz'
 import { cambiarAjustes, useAjustes } from './lib/ajustes'
 import { anotarModelo } from './lib/mandoFisico'
@@ -212,7 +213,10 @@ function Pantallas() {
     return () => document.removeEventListener('visibilitychange', alCambiar)
   }, [])
 
-  const jugar = (j: TipoJuego, reanudar: boolean, cargar?: Ranura) => ir({ tipo: 'juego', id: j.id, reanudar, consola: consolaDe(j.sistema), cargar }, 'abrir-juego')
+  // Un juego que está en iCloud (v0.125.0) se descarga antes de abrirlo
+  const [descargar, setDescargar] = useState<PedidoDescarga | null>(null)
+  const jugar = (j: TipoJuego, reanudar: boolean, cargar?: Ranura) => (j.enNube ? setDescargar({ juego: j, reanudar, cargar }) : abrirJuego(j, reanudar, cargar))
+  const abrirJuego = (j: TipoJuego, reanudar: boolean, cargar?: Ranura) => ir({ tipo: 'juego', id: j.id, reanudar, consola: consolaDe(j.sistema), cargar }, 'abrir-juego')
 
   const dibujar = (p: Pantalla, rol: Rol) => {
     switch (p.tipo) {
@@ -271,6 +275,14 @@ function Pantallas() {
           {dibujar(p, rol)}
         </div>
       ))}
+      <HojaDescargar
+        pedido={descargar}
+        alCerrar={() => setDescargar(null)}
+        alJugar={(j, reanudar, cargar) => {
+          setDescargar(null)
+          abrirJuego(j, reanudar, cargar)
+        }}
+      />
       <AyudaMando />
       <AvisoVersion visible={actual.tipo !== 'juego'} />
       {actual.tipo === 'inicio' && <Bienvenida />}

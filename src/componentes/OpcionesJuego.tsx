@@ -38,6 +38,7 @@ import { SISTEMAS } from '../lib/sistemas'
 import { BorrarEstados, elegibles, nombreDeRanura } from './BorrarEstados'
 import { CapturaEstado } from './CapturaEstado'
 import { HojaCaratula } from './HojaCaratula'
+import { useQuitarDescarga } from './JuegosEnNube'
 import { Hoja, useInterfaz } from './Interfaz'
 import { EditorNotas } from './Notas'
 import { useTexturasHd } from './TexturasHd'
@@ -130,6 +131,12 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
       },
     })
   }
+
+  // Dejar el juego en iCloud (v0.125.0)
+  const quitarDescarga = useQuitarDescarga(async (j) => {
+    setDetalle((d) => (d?.juego.id === j.id ? { ...d, juego: j } : d))
+    await alCambiar()
+  })
 
   /* ---- La partida como fichero (v0.38.0) ---- */
 
@@ -262,6 +269,7 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
               )}
             </div>
             <p className="pie-grupo">
+              {detalle.juego.enNube ? 'El juego no está en el iPhone: al abrirlo, la app te pide su fichero. ' : ''}
               {detalle.estado ? `Lo dejaste ${cuando(detalle.estado)}. ` : ''}
               Arrancar desde el principio carga la partida que guardaste dentro del juego.
             </p>
@@ -364,7 +372,7 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
               <div className="separador" />
               <Dato titulo="Fichero" valor={detalle.juego.nombreFichero} />
               <div className="separador" />
-              <Dato titulo="Tamaño" valor={tamano(detalle.juego.tam)} />
+              <Dato titulo="Tamaño" valor={`${tamano(detalle.juego.tam)}${detalle.juego.enNube ? ', en iCloud' : ''}`} />
               <div className="separador" />
               <Dato titulo="Partida guardada" valor={detalle.partida ? cuando(detalle.partida) : 'Ninguna'} />
               <div className="separador" />
@@ -390,6 +398,18 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
                 ? 'La partida que guardas dentro del juego, en un formato propio de esta app: para tener una copia o llevarla a otro iPhone. Los estados guardados no van en el fichero.'
                 : 'La partida que guardas dentro del juego, en el formato de la mayoría de emuladores: para llevarla a otro o traerla de otro. Los estados guardados no van en el fichero.'}
             </p>
+
+            {!detalle.juego.enNube && (
+              <>
+                <div className="lista mt-5">
+                  <button className="fila justify-between" onClick={() => void quitarDescarga(detalle.juego)}>
+                    <span className="text-acento dark:text-acento-oscuro">Quitar la descarga</span>
+                    <span className="text-zinc-500">{tamano(detalle.juego.tam + (detalle.juego.texturas?.tam ?? 0))}</span>
+                  </button>
+                </div>
+                <p className="pie-grupo">Deja el juego en iCloud: sigue en la biblioteca, con su partida y sus estados, y no ocupa sitio en el iPhone hasta que vuelvas a jugar.</p>
+              </>
+            )}
 
             <div className="lista mt-5">
               <button className="fila text-red-600 dark:text-red-500" onClick={() => void quitar(detalle.juego)}>

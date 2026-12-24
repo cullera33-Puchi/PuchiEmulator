@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { inflateRawSync, zstdDecompressSync } from 'node:zlib'
-import { unzipSync, zipSync } from 'fflate'
+import { strFromU8, unzipSync, zipSync } from 'fflate'
 
 const rom = (n: string) => fileURLToPath(new URL(`../fixtures/${n}`, import.meta.url))
 
@@ -1236,6 +1236,85 @@ test('quitar un juego y borrar su partida se pueden deshacer', async ({ page }) 
   await expect.poll(() => colorCentral(page)).toEqual([0, 0, 255])
 })
 
+test('un juego se deja en iCloud y vuelve al elegir su fichero, con su partida (v0.125.0)', async ({ page }) => {
+  await page.goto('/')
+  await anadir(page, 'prueba.gba')
+  await page.getByRole('button', { name: /prueba, Game Boy Advance/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden()
+  await expect.poll(() => colorCentral(page)).toEqual([0, 0, 255])
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: 'Salir a la biblioteca' }).click()
+  await page.getByRole('button', { name: /Opciones de/ }).click()
+  await page.getByRole('button', { name: /^Quitar la descarga/ }).click()
+  // La confirmación no recoge toques nada más salir
+  await page.waitForTimeout(500)
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Quitar la descarga', exact: true }).click()
+  await expect(page.getByText(/Descarga quitada/)).toBeVisible()
+  await page.getByRole('button', { name: 'Seguir donde lo dejé' }).click()
+  // En lugar de abrirse, pide el fichero
+  const hoja = page.getByTestId('descargar-juego')
+  await expect(hoja.getByText('Este juego no está en el iPhone')).toBeVisible()
+  await expect(hoja.getByText(/«prueba\.gba»/)).toBeVisible()
+  await page.getByTestId('selector-descarga').setInputFiles(rom('prueba.gb'))
+  await expect(hoja.getByRole('alert')).toContainText('no es el de «prueba»')
+  await page.getByTestId('selector-descarga').setInputFiles(rom('prueba.gba'))
+  await expect(hoja.getByText('Ya está en el iPhone')).toBeVisible()
+  await hoja.getByRole('button', { name: 'Seguir donde lo dejé' }).click()
+  await expect.poll(() => colorCentral(page)).toEqual([0, 0, 255])
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: 'Salir a la biblioteca' }).click()
+  // El de otro juego no se ha quedado en la biblioteca, y este ya no lleva la nube
+  await expect(page.getByRole('button', { name: 'prueba, Game Boy Advance', exact: true })).toBeVisible()
+  await expect(page.getByTestId('en-nube')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Consolas' }).click()
+  await expect(page.getByRole('button', { name: /^Game Boy y Game Boy Color, 1/ })).toHaveCount(0)
+})
+
+test('Almacenamiento: añadir un disco sin descargarlo, traerlo y quitar varias descargas a la vez (v0.125.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', 'El WebKit de Linux no tiene OPFS')
+  await page.goto('/')
+  await anadir(page, 'prueba.gba')
+  await page.getByRole('button', { name: 'Consolas' }).click()
+  await page.getByRole('button', { name: 'Ajustes' }).click()
+  await page.getByRole('button', { name: /^Almacenamiento/ }).click()
+  await page.getByRole('button', { name: /^Juegos en iCloud/ }).click()
+  const hoja = page.getByRole('dialog', { name: 'Juegos en iCloud' })
+  // El botón abre el selector para añadir sin descargar
+  const [elegir] = await Promise.all([page.waitForEvent('filechooser'), hoja.getByRole('button', { name: 'Añadir juegos sin descargarlos' }).click()])
+  await elegir.setFiles([rom('prueba-psx.bin'), rom('prueba-psx.cue')])
+  await expect(page.getByText(/Juego añadido a PlayStation, sin descargar/)).toBeVisible({ timeout: 15_000 })
+  const discos = () => page.evaluate(async () => { const n: string[] = []; const c = await (await navigator.storage.getDirectory()).getDirectoryHandle('discos', { create: true }); for await (const [k] of (c as unknown as { entries(): AsyncIterable<[string, unknown]> }).entries()) n.push(k); return n.length })
+  expect(await discos()).toBe(0)
+  await expect(hoja.getByText('Ahora hay 1 juego así.')).toBeVisible()
+  await page.goto('/')
+  await entrar(page, 'PlayStation')
+  await expect(page.getByTestId('en-nube')).toHaveCount(1)
+  await page.getByRole('button', { name: 'prueba-psx, PlayStation, en iCloud' }).click()
+  // Sin su .bin no se puede, y lo dice
+  await page.getByTestId('selector-descarga').setInputFiles(rom('prueba-psx.cue'))
+  await expect(page.getByTestId('descargar-juego').getByRole('alert')).toContainText('Faltan ficheros del disco')
+  await page.getByTestId('selector-descarga').setInputFiles([rom('prueba-psx.bin'), rom('prueba-psx.cue')])
+  await page.getByTestId('descargar-juego').getByRole('button', { name: 'Jugar' }).click({ timeout: 15_000 })
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
+  await expect(page.getByTestId('pantalla')).toBeVisible()
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: 'Salir a la biblioteca' }).click()
+  expect(await discos()).toBe(1)
+  await page.getByRole('button', { name: 'Consolas' }).click()
+  await page.getByRole('button', { name: 'Ajustes' }).click()
+  await page.getByRole('button', { name: /^Almacenamiento/ }).click()
+  await page.getByRole('button', { name: /^Juegos en iCloud/ }).click()
+  await hoja.getByRole('checkbox', { name: /^prueba-psx,/ }).click()
+  await hoja.getByRole('checkbox', { name: /^prueba,/ }).click()
+  await hoja.getByRole('button', { name: /^Quitar la descarga/ }).click()
+  // La confirmación no recoge toques nada más salir
+  await page.waitForTimeout(500)
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Quitar la descarga', exact: true }).click()
+  await expect(page.getByText(/2 descargas quitadas/)).toBeVisible()
+  expect(await discos()).toBe(0)
+  await expect(hoja.getByText('Ahora hay 2 juegos así.')).toBeVisible()
+})
+
 test('la hoja de bienvenida sale la primera vez y no vuelve', async ({ page }) => {
   await page.goto('/')
   await expect(page.getByRole('dialog', { name: 'Bienvenido' })).toBeVisible()
@@ -1941,7 +2020,10 @@ test('enviar los estados de este juego desde su menú: un .zip con la copia de e
   const dentro = unzipSync(new Uint8Array(readFileSync(ruta)))
   const nombres = Object.keys(dentro)
   // Desde la v0.81.9, una copia por estado (y otra con la partida del juego, si la hay)
-  for (const n of nombres) expect(n).toMatch(/^PuchiEmulator-(partida|estado-\w+)-[\d-]+\.puchicopia$/)
+  for (const n of nombres) expect(n).toMatch(/^PuchiEmulator-((partida|momento|estado-\w+)-[\d-]+\.puchicopia|registro-[\d-]+\.txt)$/)
+  // Y, desde la v0.125.0, el momento en que está el juego (sin guardarlo en la app) y su registro
+  expect(nombres.filter((n) => n.startsWith('PuchiEmulator-momento-'))).toHaveLength(1)
+  expect(strFromU8(dentro[nombres.find((n) => n.endsWith('.txt'))!])).toMatch(/Juego abierto.*"sistema":"gba"/)
   const delEstado = nombres.filter((n) => n.startsWith('PuchiEmulator-estado-'))
   expect(delEstado).toEqual([expect.stringMatching(/^PuchiEmulator-estado-rapida-/)])
   const copia = info.outputPath('estados.puchicopia')

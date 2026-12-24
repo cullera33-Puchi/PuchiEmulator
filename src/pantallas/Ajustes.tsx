@@ -11,6 +11,7 @@ import { SelectorTema } from '../componentes/SelectorTema'
 import { AjustesMando } from '../componentes/AjustesMando'
 import { MandoBluetooth } from '../componentes/MandoBluetooth'
 import { AjustesPantalla } from '../componentes/AjustesPantalla'
+import { HojaNube, useQuitarDescarga } from '../componentes/JuegosEnNube'
 import { JugarEnLaTele } from '../componentes/JugarEnLaTele'
 import { SISTEMAS, type Sistema } from '../lib/sistemas'
 import { temaPara } from '../lib/temas'
@@ -104,6 +105,8 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
   const [ocupacion, setOcupacion] = useState<{ juegos: OcupacionJuego[]; sinJuego: JuegoQuitado[] } | null>(null)
   // Lo de los juegos quitados y los huecos de lo ya borrado (v0.82.0)
   const [verQuitados, setVerQuitados] = useState(false)
+  // Juegos que se quedan en iCloud (v0.125.0)
+  const [verNube, setVerNube] = useState(false)
   const [sobrante, setSobrante] = useState<{ bytes: number; enBase: number } | null>(null)
   const [liberando, setLiberando] = useState<string | null>(null)
   const [ocupacionElegida, setOcupacionElegida] = useState<OcupacionJuego | null>(null)
@@ -271,6 +274,11 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
   useEffect(() => {
     if (apartado === 'almacenamiento') void calcularOcupacion()
   }, [apartado, calcularOcupacion])
+
+  const quitarDescarga = useQuitarDescarga(async () => {
+    setOcupacionElegida(null)
+    await calcularOcupacion()
+  })
 
   const borrarEstadosDeJuego = async (o: OcupacionJuego) => {
     const ok = await confirmar({
@@ -957,6 +965,14 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
                 <span className="text-acento dark:text-acento-oscuro">Liberar espacio</span>
                 <span className="text-zinc-500">{!sobrante ? 'Calculando…' : sobrante.bytes > 5e6 ? `Unos ${tamano(sobrante.bytes)}` : 'Poco o nada'}</span>
               </button>
+              <div className="separador" />
+              <button className="fila justify-between" onClick={() => setVerNube(true)}>
+                <span>Juegos en iCloud</span>
+                <span className="flex items-center gap-1 text-zinc-500">
+                  {ocupacion ? ocupacion.juegos.filter((o) => o.juego.enNube).length || 'Ninguno' : ''}
+                  <ChevronRight size={18} className="text-zinc-400" />
+                </span>
+              </button>
               {!!ocupacion?.sinJuego.length && (
                 <>
                   <div className="separador" />
@@ -996,6 +1012,7 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
                       <span className="block truncate">{o.juego.nombre}</span>
                       <span className="block texto-13 text-zinc-500">
                         {SISTEMAS[o.juego.sistema].nombre}
+                        {o.juego.enNube ? ', en iCloud' : ''}
                         {o.estados ? `, ${plural(o.estados, 'estado', 'estados')}` : ''}
                       </span>
                     </span>
@@ -1218,7 +1235,7 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
             <div className="lista" data-testid="ocupacion-juego">
               <div className="fila justify-between">
                 <span>{ocupacionElegida.juego.disco ? 'Disco' : 'Juego'}</span>
-                <span className="text-zinc-500">{tamano(ocupacionElegida.bytesJuego)}</span>
+                <span className="text-zinc-500">{ocupacionElegida.juego.enNube ? 'En iCloud' : tamano(ocupacionElegida.bytesJuego)}</span>
               </div>
               {ocupacionElegida.bytesTexturas > 0 && (
                 <>
@@ -1240,6 +1257,16 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
                 <span className="text-zinc-500">{ocupacionElegida.bytesPartida ? tamano(ocupacionElegida.bytesPartida) : 'Ninguna'}</span>
               </div>
             </div>
+            {!ocupacionElegida.juego.enNube && (
+              <>
+                <div className="lista mt-6">
+                  <button className="fila text-acento dark:text-acento-oscuro" onClick={() => void quitarDescarga(ocupacionElegida.juego)}>
+                    Quitar la descarga
+                  </button>
+                </div>
+                <p className="pie-grupo">El juego sigue en la biblioteca y su fichero, en iCloud. La partida y los estados se quedan aquí.</p>
+              </>
+            )}
             <div className="lista mt-6">
               {ocupacionElegida.estados > 0 && (
                 <>
@@ -1257,6 +1284,8 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
           </>
         )}
       </Hoja>
+
+      <HojaNube abierta={verNube} alCerrar={() => setVerNube(false)} alCambiar={calcularOcupacion} />
 
       <Hoja abierta={verQuitados} alCerrar={() => setVerQuitados(false)} titulo="Juegos quitados">
         <div className="lista" data-testid="juegos-quitados">

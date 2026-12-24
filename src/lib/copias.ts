@@ -210,6 +210,8 @@ export interface SoloJuego {
   id: string
   ranuras?: readonly Ranura[]
   sinPartida?: boolean
+  /** Un estado que no está guardado en la app (v0.125.0): el momento en que está el juego abierto */
+  suelto?: Omit<Estado, 'clave'>
 }
 
 /**
@@ -235,7 +237,7 @@ export async function prepararCopia(conEstados: boolean, version: string, alAvan
     sesiones = sesiones.filter((x) => x.juegoId === id)
     notas = notas.filter((n) => n.id === id)
   }
-  if (!partidas.length && !claves.length) return null
+  if (!partidas.length && !claves.length && !soloJuego?.suelto) return null
   const porId = new Map(juegos.map((j) => [j.id, j]))
   const partes: BlobPart[] = [MAGIA]
   let pos = MAGIA.length
@@ -267,24 +269,26 @@ export async function prepararCopia(conEstados: boolean, version: string, alAvan
       fecha: p.fecha,
     })
   }
+  const anadirEstado = async (e: Omit<Estado, 'clave'>) => {
+    indice.estados.push({
+      id: e.id,
+      ranura: e.ranura,
+      datos: await anadir(e.datos),
+      // La captura ya va comprimida (PNG o JPEG)
+      captura: e.captura ? await anadir(e.captura, false) : undefined,
+      fecha: e.fecha,
+      nombre: e.nombre,
+      disco: e.disco,
+    })
+  }
   alAvanzar?.(0, claves.length)
   for (const [i, c] of claves.entries()) {
     // De uno en uno: el estado se suelta en cuanto pasa al Blob
     const e = await leerEstado(c.id, c.ranura)
-    if (e) {
-      indice.estados.push({
-        id: e.id,
-        ranura: e.ranura,
-        datos: await anadir(e.datos),
-        // La captura ya va comprimida (PNG o JPEG)
-        captura: e.captura ? await anadir(e.captura, false) : undefined,
-        fecha: e.fecha,
-        nombre: e.nombre,
-        disco: e.disco,
-      })
-    }
+    if (e) await anadirEstado(e)
     alAvanzar?.(i + 1, claves.length)
   }
+  if (soloJuego?.suelto) await anadirEstado(soloJuego.suelto)
   const json = new TextEncoder().encode(JSON.stringify(indice))
   const cola = new Uint8Array(COLA)
   new DataView(cola.buffer).setUint32(0, json.length, true)
@@ -646,8 +650,19 @@ export interface EstadosPorPartes {
  * estado y otra con la partida del juego (cada una se recupera sola en Ajustes, Copia de partidas, y no
  * borra nada), repartidas en .zip sin comprimir de `limite` bytes como mucho. Con una sola parte, el
  * nombre de siempre; con varias, «parte N de M».
+ *
+ * Desde la v0.125.0, con el juego abierto van también el momento en que está (`momento`, una copia más, que
+ * al recuperarla queda como el punto donde se dejó) y su registro: con un juego que se queda parado, ni el
+ * punto donde se dejó ni las ranuras decían dónde.
  */
-export async function prepararEstadosPorPartes(id: string, version: string, fecha = new Date(), limite = BYTES_PARTE, captura: Uint8Array | null = null): Promise<EstadosPorPartes | null> {
+export async function prepararEstadosPorPartes(
+  id: string,
+  version: string,
+  fecha = new Date(),
+  limite = BYTES_PARTE,
+  captura: Uint8Array | null = null,
+  ahora: { momento?: Omit<Estado, 'clave'> | null; registro?: string } = {},
+): Promise<EstadosPorPartes | null> {
   const ranuras = (await listarClavesEstados()).filter((c) => c.id === id).map((c) => c.ranura)
   const sello = sellarFecha(fecha)
   const copias: { nombre: string; fichero: File }[] = []
@@ -665,9 +680,17 @@ export async function prepararEstadosPorPartes(id: string, version: string, fech
     copias.push({ nombre: `PuchiEmulator-estado-${r}-${sello}.puchicopia`, fichero: c.fichero })
     estados += c.estados
   }
+  if (ahora.momento) {
+    const c = await prepararCopia(true, version, undefined, { id, ranuras: [], sinPartida: true, suelto: ahora.momento })
+    if (c) {
+      copias.push({ nombre: `PuchiEmulator-momento-${sello}.puchicopia`, fichero: c.fichero })
+      estados += c.estados
+    }
+  }
   // El dibujo que no cuadraba, si la app lo ha guardado (PlayStation, v0.109.0)
   if (captura) copias.push({ nombre: `PuchiEmulator-dibujo-${sello}.gz`, fichero: new File([captura as Uint8Array<ArrayBuffer>], 'dibujo.gz') })
   if (!copias.length || (!partidas && !estados && !captura)) return null
+  if (ahora.registro) copias.push({ nombre: `PuchiEmulator-registro-${sello}.txt`, fichero: new File([ahora.registro], 'registro.txt') })
   const grupos = repartirEnPartes(
     copias.map((c) => c.fichero.size),
     limite,
