@@ -129,6 +129,72 @@ describe('texturas en HD de PlayStation (v0.104.0)', () => {
     expect([...c.t.tabla.subarray(1, 16)].every((v) => !v)).toBe(true)
   })
 
+  it('el mismo envío otra vez no cambia nada, salvo si algo ha tapado el anterior (v0.139.0)', () => {
+    const c = conUna()
+    c.abrir()
+    const [a, b] = c.de(640, 0, 16, 64)
+    const ya = (x = 640, y = 0, w = 16, h = 64) => c.t.yaEnviado(x, y, w, h, ...(x === 640 ? ([a, b] as const) : c.de(x, y, w, h)))
+    // La que está en el pack, pero de la que no se ha visto el envío
+    expect(ya()).toBe(false)
+    c.mandar(640, 0, 16, 64)
+    expect(ya()).toBe(true)
+    // Una que no está en el pack, donde no hay nada de él
+    expect(ya(700)).toBe(true)
+    expect(c.t.quedaEnvio(640, 40, 8, 8)).toBe(true)
+    // Tapada en parte: ni la de antes ni la otra
+    c.mandar(640, 0, 16, 16, 0x7777)
+    expect(ya()).toBe(false)
+    c.mandar(640, 0, 16, 64, 0x1234)
+    expect(ya()).toBe(true)
+    // Con un dibujo encima
+    c.t.dibujado(640, 0, 4, 4)
+    expect(ya()).toBe(false)
+  })
+
+  it('dibuja lo pendiente antes de poner una imagen donde mandaba la textura del juego, si ha llegado después (v0.139.0)', () => {
+    const c = conUna()
+    c.escribir(656, 0, 16, 16, 0x2222)
+    c.nombres.push(`texupload-P4-${enTexto(c.de(656, 0, 16, 16))}-${enTexto(c.de(0, 480, 16, 1))}-16x16-0-0-64x16-P0-15.png`)
+    c.abrir()
+    c.mandar(640, 0, 16, 64)
+    c.mandar(656, 0, 16, 16)
+    const dos = (u0: number, v0: number, v1: number) => c.t.fila(PAGINA, CLUT, u0, v0, 127, v1)
+    dos(0, 0, 63)
+    c.servir()
+    dos(0, 0, 63)
+    c.t.empezar()
+    // Una pieza con los dos bloques: el primero, del pack; en el segundo, otra cosa
+    c.mandar(656, 0, 16, 16, 0x3333)
+    const fila = dos(0, 0, 63)
+    expect([c.punto(fila, 0, 0, 0) !== null, c.punto(fila, 1, 0, 0)]).toEqual([true, null])
+    const antes = c.vaciados
+    // Llega la del pack con esa pieza por dibujar, y la siguiente lee otras filas del mismo bloque
+    c.mandar(656, 0, 16, 16, 0x2222)
+    expect(dos(64, 32, 47)).toBe(fila)
+    expect(c.punto(fila, 1, 0, 0)).not.toBeNull()
+    expect(c.vaciados).toBe(antes + 1)
+  })
+
+  it('dice si los bloques de una pieza llevan puntos opacos (v0.139.0)', () => {
+    const c = conUna()
+    c.abrir()
+    c.mandar(640, 0, 16, 64)
+    usar(c)
+    const e = c.t.siguiente()!
+    c.t.llega(e, new Uint8Array(64 * 64 * DETALLE * DETALLE * 4).fill(128))
+    c.t.empezar()
+    expect([usar(c), c.t.conOpacos]).toEqual([1, false])
+    const d = conUna()
+    d.abrir()
+    d.mandar(640, 0, 16, 64)
+    usar(d)
+    const imagen = new Uint8Array(64 * 64 * DETALLE * DETALLE * 4).fill(128)
+    imagen[imagen.length - 1] = 255
+    d.t.llega(d.t.siguiente()!, imagen)
+    d.t.empezar()
+    expect([usar(d), d.t.conOpacos]).toEqual([1, true])
+  })
+
   it('mientras llega la imagen nueva de un bloque se ve la textura del juego, no la de antes, aunque el de al lado esté (v0.105.0)', () => {
     const c = conUna()
     c.escribir(656, 0, 16, 64, 0x2222)

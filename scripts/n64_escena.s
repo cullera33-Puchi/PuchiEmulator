@@ -104,14 +104,31 @@ espera:
 	lui	$t2, 0x0012
 	ori	$t2, $t2, 0x8000
 1:	sw	$t2, 0x04($t0)
-2:	lw	$t1, 0x10($t0)
+	.ifdef CAMPOS                  # cada imagen, durante varias pantallas: un juego a 30 o a 20
+	li	$t5, CAMPOS
+	.endif
+2:
+	.ifdef APAGA                   # y la penúltima pantalla de cada imagen, apagada
+	li	$t6, 2
+	lui	$t7, 0x006C
+	bne	$t5, $t6, 4f
+	ori	$t7, $t7, 0x02EC
+	move	$t7, $zero
+4:	sw	$t7, 0x24($t0)
+	.endif
+5:	lw	$t1, 0x10($t0)
 	slti	$t1, $t1, 0x100
-	bne	$t1, $zero, 2b         # hasta la mitad de abajo
+	bne	$t1, $zero, 5b         # hasta la mitad de abajo
 	nop
 3:	lw	$t1, 0x10($t0)
 	slti	$t1, $t1, 0x100
 	beq	$t1, $zero, 3b         # y hasta la de arriba de la siguiente
 	nop
+	.ifdef CAMPOS
+	addiu	$t5, $t5, -1
+	bne	$t5, $zero, 2b
+	nop
+	.endif
 	b	bucle
 	addiu	$s0, $s0, 1
 

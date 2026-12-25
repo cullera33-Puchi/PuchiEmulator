@@ -1,5 +1,17 @@
 # Cambios
 
+## 0.139.0 (25/12/2026)
+
+PlayStation y Nintendo 64, menos trabajo para el iPhone, y siete combinaciones raras de dibujo de PlayStation 2 que la v0.138.0 había empeorado. Sin probar en el iPhone.
+
+- PlayStation 2: la v0.138.0 podía dejar trozos viejos cuando dos imágenes del juego se reparten la misma memoria (una es una columna de la otra) y una de las dos solo pinta una parte. No se veía en ninguna de las capturas ni de los guardados del usuario; lo encontró una segunda revisión con unos 1.800 dibujos al azar contra un dibujante exacto. Ahora, antes de pintar o de leer una parte de una página que ha dibujado otra imagen, se trae entera.
+- PlayStation 2, fallos de antes que salieron en la misma revisión: una subida con los mismos datos que la imagen anterior no tapaba lo dibujado encima, una subida estrecha borraba las columnas de al lado, y la memoria se quedaba con una profundidad vieja encima de la imagen (en Need for Speed: Most Wanted, media pantalla en un estado guardado).
+- PlayStation en alta resolución: las piezas que restan color, casi todo en los combates de Xenogears, van juntas y no de dos en dos. En el combate más cargado, de 1.531 a 98 órdenes a la tarjeta gráfica por imagen; en las demás escenas, entre tres y catorce veces menos, también con las texturas en HD. La imagen es idéntica en todo lo comparado: escenas de Xenogears y miles de fotogramas de órdenes al azar, de x1 a x4. Con el dibujo normal no cambia nada.
+- Nintendo 64: los juegos a 30 o a 20 imágenes por segundo ya no copian y mandan la misma imagen dos o tres veces. Los que van a 60 no cambian.
+- Nintendo 64, procesador de la consola: las instrucciones corrientes van seguidas en un bucle, sin una llamada por cada una y con la memoria leída directamente. Con programas propios, entre un 24 y un 55 % menos de instrucciones de ARM. El resultado es el mismo que con el intérprete de siempre en más de cien cartuchos al azar.
+- Nintendo 64: arreglado un cuelgue raro al cargar un estado guardado justo durante una excepción.
+- Pruebas propias nuevas: `prueba-ps2-columnas.iso` (con la v0.138.0, tres de sus cuatro franjas salían mal) y `prueba-escena-30.z64`.
+
 ## 0.138.0 (25/12/2026)
 
 La noche del 24 al 25: menos trabajo para el procesador y la tarjeta gráfica en PlayStation 2 y GameCube, los brillos de Burnout 3, Beyond Good & Evil con el dibujo en otro hilo, Mario Golf sin volver a traducir lo mismo en cada partida y un fallo antiguo de los estados de GameCube. Todo repasado por una segunda revisión independiente. Medido en el ordenador; sin probar en el iPhone.

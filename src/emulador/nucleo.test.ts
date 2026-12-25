@@ -43,12 +43,12 @@ describe('PlayStation en alta resolución (v0.115.0)', () => {
     const n = conModulo({})
     const vigia = { debajo: false, cada: 15, muestra: () => 'nada' }
     const interno = Object.assign(n as unknown as { vigilar(d: unknown, esta: boolean): void; apuntando: boolean; muestraPedida: unknown }, { vigia, hechos: 10, paletasMalas: 0, apuntando: true })
-    interno.muestraPedida = { software: pocos, hechos: 5, cuando: 0 }
+    interno.muestraPedida = { software: pocos, hechos: 4, cuando: 0 }
     interno.vigilar(d, true)
     expect(interno.apuntando).toBe(true)
     expect(soltarFotos).not.toHaveBeenCalled()
     d.paletaMala = { x: 1 }
-    interno.muestraPedida = { software: pocos, hechos: 5, cuando: 0 }
+    interno.muestraPedida = { software: pocos, hechos: 4, cuando: 0 }
     interno.vigilar(d, true)
     expect(interno.apuntando).toBe(false)
     expect(soltarFotos).toHaveBeenCalledOnce()

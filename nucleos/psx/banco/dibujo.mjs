@@ -7,6 +7,9 @@
  *
  *   PUCHI_PSX_DIAG=1 SALIDA=/tmp/psx-diag nucleos/compilar.sh psx
  *   node nucleos/psx/banco/dibujo.mjs /tmp/psx-diag [semilla] [piezas por caso]
+ *
+ * Con CONTRA=/tmp/antes/src/emulador/dibujoPsx.ts (y ESCALA, 2 si no se dice), además, los puntos de las dos memorias de
+ * vídeo que no son idénticos con esa otra versión: un cambio que solo ahorra trabajo tiene que dar 0 en todo (v0.139.0).
  */
 import { copyFileSync, mkdtempSync, readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -109,18 +112,27 @@ for (const [nombre, g] of Object.entries(casos)) {
   partes.push({ nombre, l: Buffer.from(l.buffer), vram: Buffer.from(new Uint16Array(m.HEAPU8.buffer, v * 2, 1024 * 512).slice().buffer) })
 }
 
+const { CONTRA, ESCALA = '2' } = process.env
 await (await rolldown({ input: join(raiz, 'src/emulador/dibujoPsx.ts') })).write({ file: join(tmp, 'dibujo.js'), format: 'esm' })
+if (CONTRA) await (await rolldown({ input: resolve(CONTRA) })).write({ file: join(tmp, 'contra.js'), format: 'esm' })
 const servidor = createServer((q, r) => {
   const [, que, i] = q.url.split('/')
-  r.setHeader('content-type', !que ? 'text/html' : que === 'dibujo.js' ? 'text/javascript' : 'application/octet-stream')
-  r.end(!que ? '<body>' : que === 'dibujo.js' ? readFileSync(join(tmp, 'dibujo.js')) : partes[i][que])
+  r.setHeader('content-type', !que ? 'text/html' : que.endsWith('.js') ? 'text/javascript' : 'application/octet-stream')
+  r.end(!que ? '<body>' : que.endsWith('.js') ? readFileSync(join(tmp, que)) : partes[i][que])
 }).listen(0)
 const navegador = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
 const hoja = await navegador.newPage()
 await hoja.goto(`http://localhost:${servidor.address().port}/`)
-const lineas = await hoja.evaluate(async (nombres) => {
+const lineas = await hoja.evaluate(async ([nombres, escala]) => {
   const { DibujoPsx } = await import('/dibujo.js')
   const d = new DibujoPsx(1)
+  const dos = escala ? [new DibujoPsx(escala), new (await import('/contra.js')).DibujoPsx(escala)] : []
+  // Lo de verdad de cada cuadro de 16 x 16: 1, lo de `fb`
+  const memoria = (d) => {
+    const { fb, vram, estado } = d.volcar().trozos
+    const [a, b] = [new Uint32Array(fb.buffer), new Uint16Array(vram.buffer)]
+    return Uint32Array.from(a, (v, k) => (estado[(k >> 14) * 64 + ((k & 1023) >> 4)] === 1 ? v : b[k]))
+  }
   const sale = []
   for (const [i, nombre] of nombres.entries()) {
     const [l, v] = await Promise.all(['l', 'vram'].map(async (q) => (await fetch(`/${q}/${i}`)).arrayBuffer()))
@@ -128,21 +140,26 @@ const lineas = await hoja.evaluate(async (nombres) => {
     const ref = new Uint16Array(v)
     d.alzar(0, 0, 320, 240)
     const { gl } = d
+    // Lo que se pone por fuera, `DibujoPsx` no lo sabe (v0.139.0)
+    d.olvidar()
     const b = new Uint8Array(320 * 240 * 4)
     gl.bindFramebuffer(gl.FRAMEBUFFER, d.fboFb)
     gl.readPixels(0, 0, 320, 240, gl.RGBA, gl.UNSIGNED_BYTE, b)
-    let [suma, dos, seis] = [0, 0, 0]
+    for (const o of dos) o.leer(new Uint32Array(l))
+    const [m, n] = dos.map(memoria)
+    const contra = m ? `  distintos de la otra versión: ${m.reduce((s, v, k) => s + +(v !== n[k]), 0)}` : ''
+    let [suma, mas2, seis] = [0, 0, 0]
     for (let k = 0; k < 320 * 240; k++) {
       const w = ref[Math.floor(k / 320) * 1024 + (k % 320)]
       const z = Math.max(...[w & 31, (w >> 5) & 31, (w >> 10) & 31].map((t, j) => Math.abs(t - Math.round((b[k * 4 + j] * 31) / 255))))
       suma += z
-      if (z > 2) dos++
+      if (z > 2) mas2++
       if (z > 6) seis++
     }
-    sale.push(`${nombre.padEnd(30)} media ${(suma / 76800).toFixed(3)}  más de 2: ${(dos / 768).toFixed(2)} %  más de 6: ${(seis / 768).toFixed(2)} %${gl.getError() ? '  ERROR DE WEBGL' : ''}`)
+    sale.push(`${nombre.padEnd(30)} media ${(suma / 76800).toFixed(3)}  más de 2: ${(mas2 / 768).toFixed(2)} %  más de 6: ${(seis / 768).toFixed(2)} %${gl.getError() ? '  ERROR DE WEBGL' : ''}${contra}`)
   }
   return sale
-}, partes.map((p) => p.nombre))
+}, [partes.map((p) => p.nombre), CONTRA ? +ESCALA : 0])
 console.log(lineas.join('\n'))
 await navegador.close()
 servidor.close()

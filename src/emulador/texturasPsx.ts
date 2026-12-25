@@ -158,6 +158,10 @@ export class TexturasPsx {
   private readonly usado: Uint32Array
   private readonly turnos: Uint32Array
   private readonly porFirma = new Map<string, number>()
+  /** Con algún punto opaco. Una pieza que resta y no los lleva se dibuja de una vez (v0.139.0) */
+  private readonly opacos: Uint8Array
+  /** Lo mismo de los bloques que usa la última pieza que ha pasado por `fila` */
+  conOpacos = false
   private aguja = 0
   private compuestos = 0
   /** null, la imagen no se ha podido leer */
@@ -180,6 +184,7 @@ export class TexturasPsx {
     this.firmaDe = Array.from({ length: sitios.maximo }, () => '')
     this.usado = new Uint32Array(sitios.maximo)
     this.turnos = new Uint32Array(sitios.maximo)
+    this.opacos = new Uint8Array(sitios.maximo)
     this.buscadores = [0, 1].map((modo) => {
       const g = grupos(ind, modo)
       return g.length ? sumas.buscador(g) : null
@@ -215,6 +220,19 @@ export class TexturasPsx {
     const n = { x, y, w, h, alto, bajo, a, b, trozos: [[x, y, x + w, y + h] as const] }
     this.envios.push(n)
     this.senalar(n)
+  }
+
+  /** El mismo envío otra vez, sin que nadie haya tocado el anterior: todo sigue igual (v0.139.0) */
+  yaEnviado(x: number, y: number, w: number, h: number, alto: number, bajo: number): boolean {
+    if (this.hay(this.dibujados, x, y, w, h)) return false
+    const [a, b] = this.buscar(alto, bajo)
+    if (!this.hay(this.conEnvio, x, y, w, h)) return a === b
+    return a !== b && this.envios.some((n) => n.x === x && n.y === y && n.w === w && n.h === h && n.alto === alto && n.bajo === bajo && n.trozos.length === 1 && n.trozos[0].every((v, i) => v === [x, y, x + w, y + h][i]))
+  }
+
+  /** Queda algo del pack en los cuadros de esa zona */
+  quedaEnvio(x: number, y: number, w: number, h: number): boolean {
+    return this.hay(this.conEnvio, x, y, w, h)
   }
 
   /** Esa zona tiene otra cosa: un envío, un relleno o una copia */
@@ -339,6 +357,7 @@ export class TexturasPsx {
     if (!p.puestas.length) return 0
     p.fotograma = this.fotograma
     let alguno = false
+    this.conOpacos = false
     for (let by = v0 >> 6; by <= v1 >> 6; by++)
       for (let bx = u0 >> 6; bx <= u1 >> 6; bx++) {
         const k = by * 4 + bx
@@ -356,6 +375,7 @@ export class TexturasPsx {
           }
         }
         this.usado[p.sitio[k]] = this.fotograma
+        if (this.opacos[p.sitio[k]]) this.conOpacos = true
         alguno = true
       }
     return alguno ? p.fila + 1 : 0
@@ -540,6 +560,7 @@ export class TexturasPsx {
       this.firmaDe[sitio] = firma
       this.porFirma.set(firma, sitio)
       this.turnos[sitio]++
+      this.opacos[sitio] = new Uint32Array(this.bloque.buffer, this.bloque.byteOffset, BYTES_BLOQUE / 4).some((v) => v >>> 24 > 190) ? 1 : 0
       this.sitios.poner(sitio, this.bloque)
       this.puestas++
     }
@@ -553,12 +574,18 @@ export class TexturasPsx {
     return true
   }
 
+  /** La marca que había la última vez que se dibujó lo pendiente por un cambio en la tabla (v0.139.0) */
+  private marcaDibujada = 0
+
   private apuntar(p: Pagina, k: number, valor: number): void {
     if (p.fila < 0) return
     const i = p.fila * 16 + k
     if (this.tabla[i] === valor) return
-    // Lo que está por dibujar puede usar lo de antes
-    if (this.tabla[i]) this.sitios.vaciar()
+    // Lo que está por dibujar puede usar lo de antes: la imagen que había o, si el juego ha mandado algo después, su textura
+    if (this.tabla[i] || this.marca !== this.marcaDibujada) {
+      this.sitios.vaciar()
+      this.marcaDibujada = this.marca
+    }
     this.tabla[i] = valor
     this.tablaCambiada = true
   }

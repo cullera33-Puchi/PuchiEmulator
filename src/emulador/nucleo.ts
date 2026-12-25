@@ -495,8 +495,8 @@ export const a3ds = (mascara: number): number => mascara & 0x3fff
 /** Lo que dan `puchi_medida` de Flycast (nucleos/flycast.patch, puchi_base.cpp) y la de PPSSPP (nucleos/psp/IRWasm.cpp), en orden */
 const MEDIDAS_DC = ['regiones', 'vivas', 'bloques', 'instrucciones', 'invalidadas', 'modulos', 'kb', 'msTraducir', 'entradas', 'interpretados', 'tramos', 'vaciados', 'escenas', 'msDibujo', 'msSonido', 'msCpu'] as const
 const MEDIDAS_PSP = ['regiones', 'vivas', 'bloques', 'instrucciones', 'invalidadas', 'modulos', 'kb', 'msTraducir', 'entradas', 'interpretados', 'vaciados', 'msListas', 'msWebgl', 'msSombreadores', 'sombreadores', 'glDibujos', 'glFundidos', 'sinPintar'] as const
-/** Nintendo 64 (v0.118.0): el dibujo en lotes (nucleos/n64/PuchiGlN64.cpp) */
-const MEDIDAS_N64 = ['glDibujos', 'glFundidos', 'glLotes', 'glOrdenes', 'glSubidas', 'glKb', 'msLotes'] as const
+/** Nintendo 64 (v0.118.0): el dibujo en lotes (nucleos/n64/PuchiGlN64.cpp) y las imágenes repetidas que no se vuelven a pintar (v0.139.0) */
+const MEDIDAS_N64 = ['glDibujos', 'glFundidos', 'glLotes', 'glOrdenes', 'glSubidas', 'glKb', 'msLotes', 'sinPintar'] as const
 /** PlayStation (v0.99.0): las del traductor propio (nucleos/psx/Traductor.cpp) */
 const MEDIDAS_PSX = ['regiones', 'vivas', 'invalidadas', 'fallidas', 'instrucciones', 'kb', 'msTraducir', 'msModulos', 'entradas', 'interpretados'] as const
 /** Nintendo 3DS (v0.89.0): las del traductor (nucleos/n3ds/puchi_wasm.cpp) y las del dibujo (`puchi_gl`, puchi_webgl.inc) */
@@ -1103,6 +1103,7 @@ export class Nucleo {
       return {
         ...Object.fromEntries((['glDibujos', 'glFundidos', 'glLotes', 'glOrdenes', 'glSubidas', 'glKb'] as const).map((k) => [k, Math.round((d(k) / n) * 10) / 10])),
         msLotes: r(d('msLotes') / n),
+        sinPintar: d('sinPintar'),
         memMb: Math.round(this.m.HEAPU8.length / 1048576),
       }
     }
@@ -1343,6 +1344,10 @@ export class Nucleo {
   private vigilar(d: DibujoPsx, esta: boolean): void {
     const p = this.muestraPedida
     const v = this.vigia
+    if (d.sustos !== this.sustos) {
+      this.sustos = d.sustos
+      v.atenta()
+    }
     if (!p) {
       if (this.oculto || !esta || this.avisoDibujo === 'fallido' || this.hechos - this.ultimaMuestra < v.cada) return
       // El juego alterna dos imágenes: cada vez, una distinta de la anterior
@@ -1355,6 +1360,8 @@ export class Nucleo {
       d.pedirMuestra()
       return
     }
+    // Preguntar hace esperar al hilo, y nunca está en el siguiente fotograma (v0.139.0)
+    if ((this.hechos - p.hechos) % 3) return
     const m = d.muestra()
     const muda = !m && this.hechos - p.hechos > 120 && performance.now() - p.cuando > 1500
     if (!m && !muda) return
@@ -1401,6 +1408,7 @@ export class Nucleo {
   /** La muestra que se ha pedido a la tarjeta gráfica y la del dibujo de siempre de ese mismo fotograma */
   private muestraPedida: { software: Uint8Array; hechos: number; cuando: number } | null = null
   private ultimaMuestra = 0
+  private sustos = 0
   /** Imágenes que ha enseñado el juego, y cuál fue la última que se miró */
   private presentadas = 0
   private presentadaMuestra = 0

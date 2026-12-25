@@ -1742,6 +1742,33 @@ def _ps2_mitades() -> bytes:
     ]), eop=True)
 
 
+# Imágenes que comparten columnas de páginas (v0.139.0): cada página es de la que la dibujó la última. Cuatro franjas: una suelta
+# que en la segunda columna de la grande solo cambia el alfa; otra que solo pinta dos trozos de esa página; una suelta de dos
+# columnas en la que la segunda no cabe en la grande, y una suelta que es columna de otra que es columna de la grande
+def _ps2_columnas() -> bytes:
+    p = PS2_PAGINA_DIBUJADO
+    verde, rojo = 0x8000FF00, 0x800000FF
+    imagen = lambda pagina, ancho=2: pagina * 32 | ancho << 14 | (7 if ancho == 2 else 8) << 26 | 6 << 30 | PS2_TEX
+    lee = lambda pagina, uv, ancho=2: _ps2_marco(p + 40, 1) + _ps2_con_textura(imagen(pagina, ancho), uv, (0, 0, 64, 32))
+    z = p + 44
+    # La prueba de profundidad saca la suelta de la grande en cada imagen: desde ahí, cada una tiene lo suyo
+    fondo = _ps2_marco(p + 48, 2) + [(0x4E, z)] + _ps2_caja(rojo, 0, 0, 128, 32) + [(0x4E, z | 1 << 32)]
+    saca = lambda pagina: _ps2_marco(pagina, 2) + [(0x47, 0x50000)] + _ps2_caja(rojo, 0, 0, 64, 32, 0xFFFFFF) + [(0x47, 0x30000)]
+    grande = lambda pagina: _ps2_marco(pagina, 2) + _ps2_caja(verde, 0, 0, 128, 32)
+    alfa = fondo + saca(p + 1) + grande(p) + _ps2_marco(p + 1, 2) + [(0x4C, (p + 1) | 2 << 16 | 0xFFFFFF << 32)] + _ps2_caja(rojo, 0, 0, 64, 32)
+    trozos = saca(p + 9) + grande(p + 8) + _ps2_marco(p + 9, 2) + _ps2_caja(verde, 0, 0, 32, 8) + _ps2_caja(verde, 32, 8, 64, 32)
+    ancha = (_ps2_marco(p + 17, 2) + _ps2_caja(verde, 0, 0, 128, 32) + _ps2_marco(p + 16, 2) + _ps2_caja(rojo, 0, 0, 64, 32) + _ps2_caja(verde, 64, 0, 128, 32) +
+             lee(p + 16, (64, 0, 128, 32)))
+    tercera = (_ps2_marco(p + 24, 4) + _ps2_caja(rojo, 0, 0, 256, 32) + _ps2_marco(p + 27, 4) + _ps2_caja(verde, 0, 0, 64, 32) +
+               lee(p + 25, (128, 0, 192, 32), 4))
+    return _ps2_ad(PS2_GIF[:10] + _ps2_franjas([
+        (alfa, imagen(p), (64, 0, 128, 32)),
+        (trozos, imagen(p + 8), (64, 0, 128, 32)),
+        (ancha, imagen(p + 17), (0, 0, 128, 32)),
+        (tercera, imagen(p + 24, 4), (192, 0, 256, 32)),
+    ]), eop=True)
+
+
 # Las 81 mezclas de la GS, ((A - B) * C >> 7) + D, con FIX a 0x40, 0x80 y 0xFF (v0.131.0): a Play! le faltaban varias, como
 # (Cs - Cd) * FIX, la de los brillos de Burnout 3, y WebGL no multiplica por más de 1. Un cuadro de 16 x 16 puntos por mezcla
 # y valor, en filas de 40, que la prueba de navegador compara con la cuenta
@@ -2097,6 +2124,8 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
         paquete = _ps2_alfa_24()
     if truco == 'mitades':
         paquete = _ps2_mitades()
+    if truco == 'columnas':
+        paquete = _ps2_columnas()
     if truco == 'capas':
         paquete = _ps2_ad(_ps2_capas(), eop=True)
     if truco in ('esperas', 'apartes'):
@@ -2342,7 +2371,7 @@ def main() -> None:
     # Los trucos de memoria y las mezclas de Need for Speed: Most Wanted, Burnout 3 y Gran Turismo 4 (v0.131.0)
     # y los objetos pintados en capas (v0.135.0), los que leen el alfa de la
     # imagen, las imágenes pequeñas dibujadas a la vez que la pantalla y las páginas borradas a medias (v0.138.0)
-    for truco in ('bytes', 'memoria', 'mezclas', 'capas', 'esperas', 'apartes', 'mitades'):
+    for truco in ('bytes', 'memoria', 'mezclas', 'capas', 'esperas', 'apartes', 'mitades', 'columnas'):
         (SALIDA / f'prueba-ps2-{truco}.iso').write_bytes(ps2_iso(truco=truco))
     # Dos formatos en la misma zona de profundidad (v0.130.0, Need for Speed: Most Wanted)
     (SALIDA / 'prueba-ps2-formatos-z.iso').write_bytes(ps2_iso(profundidad='formatos'))

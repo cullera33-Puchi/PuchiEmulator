@@ -7,7 +7,8 @@ va una línea con él. Cada imagen usa lo que usan los juegos: cubos con textura
 luces, mezclas, recortes por alfa, dos texturas a la vez, rectángulos, calcomanías y un dibujo hecho en otra imagen que
 después se usa como textura. Las matrices de 32 imágenes van calculadas en el cartucho.
 
-Uso: python3 scripts/n64_escena.py [salida]. Necesita llvm-mc.
+Uso: python3 scripts/n64_escena.py [salida [pantallas [apaga]]]. Con «pantallas», cada imagen se enseña esas veces, como en los
+juegos a 30 (2) o a 20 (3); con algo más detrás, la penúltima va apagada. Necesita llvm-mc.
 """
 import math
 import random
@@ -388,13 +389,13 @@ def lista(pantalla: int) -> int:
     return poner(b''.join(l.o))
 
 
-def rom() -> bytes:
+def rom(campos: int = 1, apaga: bool = False) -> bytes:
     codigo = poner(b'\0' * 4096)
     nombre = poner(b'RSP Gfx ucode F3DEX       fifo 2.08 PUCHI'.ljust(2048, b'\0'))
     listas = [lista(0), lista(1)]
     struct.pack_into('>4I', datos, 0, codigo, nombre, *listas)
     assert len(datos) <= 0x40000, len(datos)
-    s = subprocess.run(['llvm-mc', '-triple=mips', '-mcpu=mips3', '-filetype=obj', str(RAIZ / 'scripts/n64_escena.s')], capture_output=True, check=True).stdout
+    s = subprocess.run(['llvm-mc', '-triple=mips', '-mcpu=mips3', '-filetype=obj', *([f'--defsym=CAMPOS={campos}'] if campos > 1 else []), *(['--defsym=APAGA=1'] if apaga else []), str(RAIZ / 'scripts/n64_escena.s')], capture_output=True, check=True).stdout
     # La sección .text del objeto ELF de 32 bits
     sh, tam, n, nombres = struct.unpack_from('>I', s, 32)[0], *struct.unpack_from('>HHH', s, 46)
     secciones = [struct.unpack_from('>10I', s, sh + i * tam) for i in range(n)]
@@ -417,6 +418,6 @@ def rom() -> bytes:
 
 if __name__ == '__main__':
     salida = Path(sys.argv[1]) if len(sys.argv) > 1 else RAIZ / 'tests/fixtures/prueba-escena.z64'
-    b = rom()
+    b = rom(int(sys.argv[2]) if len(sys.argv) > 2 else 1, len(sys.argv) > 3)
     salida.write_bytes(b)
     print(salida, len(b), 'bytes; datos', len(datos))

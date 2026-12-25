@@ -63,6 +63,22 @@ describe('la imagen en alta resolución no cuadra con la de siempre (PlayStation
     expect([...cada, v.cada]).toEqual([15, 7, 45, 45, 7, 15])
   })
 
+  it('con diez segundos bien mira una vez por segundo, hasta que algo va mal o el juego copia en la memoria de vídeo', () => {
+    const v = new VigiaDibujo()
+    varias(v, 39, BIEN)
+    expect(v.cada).toBe(15)
+    v.muestra(BIEN, true)
+    expect(v.cada).toBe(60)
+    v.atenta()
+    expect(v.cada).toBe(15)
+    varias(v, 40, BIEN)
+    // Una distinta suelta: a mirar deprisa y, si no se repite, otra vez desde el principio
+    v.muestra(VIEJA, true)
+    expect(v.cada).toBe(7)
+    varias(v, 4, BIEN)
+    expect(v.cada).toBe(15)
+  })
+
   it('una imagen que se ha quedado vieja se rehace, más despacio y sin quitar el pack', () => {
     const v = new VigiaDibujo()
     v.muestra(BIEN, true)

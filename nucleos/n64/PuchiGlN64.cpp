@@ -11,6 +11,7 @@
 #include <emscripten.h>
 
 extern "C" int puchi_gl_activo = 1;
+extern "C" void puchi_n64_interprete(int si);  // PuchiInterprete.h
 
 namespace
 {
@@ -103,7 +104,7 @@ u32 s_dibujos = 0;
 u32 s_ultimo = NADA;
 bool s_empezado = false;
 double s_ms = 0;
-u32 s_cuenta[6];  // dibujos, unidos al anterior, lotes, órdenes, subidas, KB
+u32 s_cuenta[7];  // dibujos, unidos al anterior, lotes, órdenes, subidas, KB, imágenes repetidas
 
 struct Zona
 {
@@ -319,8 +320,44 @@ u32 CopiarPuntos(GLsizei w, GLsizei h, GLenum formato, GLenum tipo, const void* 
 	z.fin = (z.fin + static_cast<u32>(tam) + 15) & ~15u;
 	return static_cast<u32>(reinterpret_cast<uintptr_t>(p));
 }
+// ---- Lo que se ve en la pantalla (puchi_gl_repetida) ----
+
+// Qué textura de color lleva cada framebuffer
+struct Puesta
+{
+	GLuint fb;
+	GLenum sitio;
+	GLuint textura;
+};
+std::vector<Puesta> s_puestas;
+GLuint s_vistas[2] = {};      // las texturas de la última imagen enseñada
+u8 s_firma[256];
+u32 s_bytesFirma = 0;
+bool s_ensenada = false;      // lo último dibujado en la pantalla es la imagen de esa firma
+bool s_tocadas = true;        // se ha escrito en ellas desde entonces
+bool s_dibujaEnVista = false; // el framebuffer en el que se dibuja ahora lleva una de ellas
+bool s_repetidos = true;
+// Las que se dejan sin copiar seguidas, como mucho: si alguna se pierde por el camino (la página en pausa, un guardado),
+// con el juego quieto la pantalla se quedaría con la anterior. Un juego a 30 o a 20 no llega nunca
+constexpr int MAX_SEGUIDAS = 20;
+int s_seguidas = 0;
+
+bool EsVista(GLuint t) { return t && (t == s_vistas[0] || t == s_vistas[1]); }
+void MirarDestino()
+{
+	s_dibujaEnVista = false;
+	for (const Puesta& p : s_puestas)
+		if (p.fb == s_quiere.fbDibujo && EsVista(p.textura)) s_dibujaEnVista = true;
+}
+void EnDestino()
+{
+	s_tocadas |= s_dibujaEnVista;
+	if (!s_quiere.fbDibujo) s_ensenada = false;
+}
+
 void EnTexturaActual()
 {
+	if (EsVista(s_quiere.texturas[s_quiere.unidad])) s_tocadas = true;
 	PonerTextura(UNIDAD_SUBIDAS, s_quiere.texturas[s_quiere.unidad]);
 	EnUnidad(UNIDAD_SUBIDAS);
 	// GLideN64 usa siete unidades; si alguna vez usa también esta, se le devuelve antes de dibujar
@@ -354,6 +391,9 @@ void puchi_gl_empezar(void)
 	s_datosTexturas.clear();
 	s_unidadesCambiadas = 0;
 	s_pbo = 0;
+	s_puestas.clear();
+	s_ensenada = false;
+	s_dibujaEnVista = false;
 	for (auto& t : s_deUnidad) t = nullptr;
 	for (auto& a : s_atributoSabido) a = false;
 	for (auto& v : s_vaos) v = 0;
@@ -368,16 +408,54 @@ void puchi_gl_empezar(void)
 	s_empezado = true;
 }
 
+int puchi_gl_repetida(const void* firma, uint32_t bytes, const GLuint* texturas, int n)
+{
+	if (!puchi_gl_activo || !s_repetidos || bytes > sizeof(s_firma)) return 0;
+	if (s_ensenada && s_bytesFirma == bytes && !s_tocadas && s_seguidas < MAX_SEGUIDAS && !memcmp(s_firma, firma, bytes))
+	{
+		s_seguidas++;
+		s_cuenta[6]++;
+		return 1;
+	}
+	s_seguidas = 0;
+	memcpy(s_firma, firma, bytes);
+	s_bytesFirma = bytes;
+	for (int i = 0; i < 2; i++) s_vistas[i] = i < n ? texturas[i] : 0;
+	s_tocadas = false;
+	MirarDestino();
+	return 0;
+}
+void puchi_gl_ensenada(void)
+{
+	s_ensenada = true;
+}
+void puchi_gl_olvidar(void)
+{
+	s_ensenada = false;
+}
+void puchi_gl_toca(void)
+{
+	EnDestino();
+	if (EsVista(s_quiere.texturas[s_quiere.unidad])) s_tocadas = true;
+}
+
 // Con los lotes o sin ellos, para comparar. Antes de cargar el juego
 EMSCRIPTEN_KEEPALIVE void puchi_gl_poner(int si)
 {
 	puchi_gl_activo = si;
 }
 
+// Para comparar con lo de antes: 1, el intérprete seguido; 2, los campos repetidos sin copiar otra vez la imagen
+EMSCRIPTEN_KEEPALIVE void puchi_n64_ajuste(int que, int valor)
+{
+	if (que == 1) puchi_n64_interprete(valor);
+	if (que == 2) s_repetidos = valor != 0;
+}
+
 // Recuento desde que se abrió el juego (Nucleo.medida)
 EMSCRIPTEN_KEEPALIVE double puchi_medida(int que)
 {
-	return que == 6 ? s_ms : que >= 0 && que < 6 ? s_cuenta[que] : 0;
+	return que == 6 ? s_ms : que >= 0 && que < 6 ? s_cuenta[que] : que == 7 ? s_cuenta[6] : 0;
 }
 
 static void PrepararForma(int forma, uint32_t paso, const PuchiAtributo* atributos, int n)
@@ -402,6 +480,7 @@ void puchi_gl_dibujar(int forma, GLenum modo, const void* vertices, uint32_t cua
                       uint32_t nindices, const PuchiAtributo* atributos, int natributos)
 {
 	if (!cuantos) return;
+	EnDestino();
 	if (!s_vaos[forma]) PrepararForma(forma, paso, atributos, natributos);
 	// Un rectángulo en tira, con sus dos triángulos en el orden de la tira: así se puede unir con el siguiente
 	static const uint16_t TIRA[6] = {0, 1, 2, 2, 1, 3};
@@ -495,7 +574,11 @@ void puchi_glDeleteProgram(GLuint p)
 void puchi_glBindFramebuffer(GLenum destino, GLuint fb)
 {
 	DIRECTA(glBindFramebuffer(destino, fb));
-	if (destino != GL_READ_FRAMEBUFFER) s_quiere.fbDibujo = fb;
+	if (destino != GL_READ_FRAMEBUFFER && s_quiere.fbDibujo != fb)
+	{
+		s_quiere.fbDibujo = fb;
+		MirarDestino();
+	}
 	if (destino != GL_DRAW_FRAMEBUFFER) s_quiere.fbLectura = fb;
 }
 void puchi_glBindBuffer(GLenum destino, GLuint bufer)
@@ -584,6 +667,7 @@ void puchi_glClearColor(GLfloat r, GLfloat g, GLfloat b, GLfloat a)
 void puchi_glClear(GLbitfield que)
 {
 	DIRECTA(glClear(que));
+	EnDestino();
 	HacerSitio();
 	SincronizarDibujo();
 	const Estado& q = s_quiere;
@@ -593,6 +677,7 @@ void puchi_glClear(GLbitfield que)
 void puchi_glClearBufferfv(GLenum que, GLint cual, const GLfloat* v)
 {
 	DIRECTA(glClearBufferfv(que, cual, v));
+	EnDestino();
 	HacerSitio();
 	SincronizarDibujo();
 	const bool color = que == GL_COLOR;
@@ -720,6 +805,7 @@ void puchi_glTexImage2D(GLenum destino, GLint nivel, GLint interno, GLsizei w, G
 	const u32 p = datos ? CopiarPuntos(w, h, formato, tipo, datos) : 0;
 	if (destino != GL_TEXTURE_2D || (datos && !p) || s_pbo)
 	{
+		puchi_gl_toca();
 		puchi_gl_vaciar();
 		glTexImage2D(destino, nivel, interno, w, h, borde, formato, tipo, datos);
 		return;
@@ -735,6 +821,7 @@ void puchi_glTexSubImage2D(GLenum destino, GLint nivel, GLint x, GLint y, GLsize
 	const u32 p = destino == GL_TEXTURE_2D ? CopiarPuntos(w, h, formato, tipo, datos) : 0;
 	if (!p)
 	{
+		puchi_gl_toca();
 		puchi_gl_vaciar();
 		glTexSubImage2D(destino, nivel, x, y, w, h, formato, tipo, datos);
 		return;
@@ -750,6 +837,7 @@ void puchi_glDeleteTextures(GLsizei n, const GLuint* texturas)
 	{
 		const GLuint t = texturas[i];
 		if (!t) continue;
+		if (EsVista(t)) s_tocadas = true;
 		HacerSitio();
 		// Borrarla la suelta de las unidades
 		for (u32 k = 0; k < UNIDADES; k++)
@@ -781,11 +869,16 @@ void puchi_glDeleteFramebuffers(GLsizei n, const GLuint* fbs)
 	for (GLsizei i = 0; i < n; i++)
 		for (GLuint* p : {&s_quiere.fbDibujo, &s_quiere.fbLectura, &s_tiene.fbDibujo, &s_tiene.fbLectura})
 			if (*p == fbs[i]) *p = 0;
+	for (GLsizei i = 0; i < n; i++)
+		for (size_t k = s_puestas.size(); k-- > 0;)
+			if (s_puestas[k].fb == fbs[i]) s_puestas.erase(s_puestas.begin() + k);
+	MirarDestino();
 	glDeleteFramebuffers(n, fbs);
 }
 void puchi_glBlitFramebuffer(GLint x0, GLint y0, GLint x1, GLint y1, GLint a0, GLint b0, GLint a1, GLint b1, GLbitfield que, GLenum filtro)
 {
 	DIRECTA(glBlitFramebuffer(x0, y0, x1, y1, a0, b0, a1, b1, que, filtro));
+	EnDestino();
 	HacerSitio();
 	SincronizarDibujo();
 	SincronizarFb(true);
@@ -805,9 +898,18 @@ void puchi_glDrawBuffers(GLsizei n, const GLenum* cuales)
 	for (GLsizei i = 0; i < n; i++) c[i] = cuales[i];
 	Apuntar(O_DIBUJA_EN, n, c[0], c[1], c[2], c[3], c[4]);
 }
+static void Colocar(GLuint fb, GLenum sitio, GLuint textura)
+{
+	bool puesta = false;
+	for (Puesta& p : s_puestas)
+		if (p.fb == fb && p.sitio == sitio) p.textura = textura, puesta = true;
+	if (!puesta) s_puestas.push_back({fb, sitio, textura});
+	MirarDestino();
+}
 void puchi_glFramebufferTexture2D(GLenum destino, GLenum sitio, GLenum tipo, GLuint textura, GLint nivel)
 {
 	DIRECTA(glFramebufferTexture2D(destino, sitio, tipo, textura, nivel));
+	Colocar(destino == GL_READ_FRAMEBUFFER ? s_quiere.fbLectura : s_quiere.fbDibujo, sitio, textura);
 	HacerSitio();
 	SincronizarFb(true);
 	Apuntar(O_FB_TEXTURA, destino, sitio, tipo, textura, nivel);

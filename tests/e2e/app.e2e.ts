@@ -29,7 +29,7 @@ async function colorCentral(page: Page): Promise<[number, number, number]> {
   })
 }
 
-const CONSOLA: Record<string, string> = { 'prueba.gba': 'Game Boy Advance', 'prueba.gb': 'Game Boy y Game Boy Color', 'prueba.sfc': 'Super Nintendo', 'prueba.nds': 'Nintendo DS', 'prueba.nes': 'NES', 'prueba.md': 'Mega Drive', 'prueba.sms': 'Master System y Game Gear', 'prueba.gg': 'Master System y Game Gear', 'prueba.z64': 'Nintendo 64', 'prueba-escena.z64': 'Nintendo 64' }
+const CONSOLA: Record<string, string> = { 'prueba.gba': 'Game Boy Advance', 'prueba.gb': 'Game Boy y Game Boy Color', 'prueba.sfc': 'Super Nintendo', 'prueba.nds': 'Nintendo DS', 'prueba.nes': 'NES', 'prueba.md': 'Mega Drive', 'prueba.sms': 'Master System y Game Gear', 'prueba.gg': 'Master System y Game Gear', 'prueba.z64': 'Nintendo 64', 'prueba-escena.z64': 'Nintendo 64', 'prueba-escena-30.z64': 'Nintendo 64' }
 
 /**
  * Lo que el WebKit de Linux de las pruebas no tiene y el Safari del iPhone sí (v0.41.0; lo comprueba la
@@ -1530,6 +1530,7 @@ test('iCloud con el mando: elegir juego a juego, llegar al botón de abajo y vol
   await pulsar(12)
   expect(await marcado()).toBe('Juego 08')
   await pulsar(15)
+  expect(await marcado()).toMatch(/^Continuar/)
   // En el envío, lo marcado es guardar, también mientras se prepara
   await pulsar(0)
   await expect(guardar.getByText('Un .zip con 12 juegos')).toBeVisible()
@@ -3747,6 +3748,41 @@ test('Nintendo 64: una escena en 3D con el dibujo en lotes: texturas, mezclas, r
   expect(m.fundidos).toBeGreaterThan(m.dibujos * 0.3)
   expect(m.ordenes).toBeLessThan(m.dibujos * 4)
   expect(m.subidas).toBeLessThan(m.dibujos * 0.2)
+})
+
+test('Nintendo 64: un juego a 30 enseña cada imagen una vez, y siempre la que toca (v0.139.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  await page.goto('/')
+  await anadir(page, 'prueba-escena-30.z64')
+  await page.getByRole('button', { name: /prueba-escena-30, Nintendo 64/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
+  // El tablero (blanco) y el fondo: la escena entera, en una imagen de 480 x 360
+  const imagen = () =>
+    page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => {
+      const t = document.createElement('canvas')
+      t.width = c.width
+      t.height = c.height
+      const g = t.getContext('2d')!
+      g.drawImage(c, 0, 0)
+      const cerca = (x: number, y: number, color: number[]) => [...g.getImageData(Math.floor((c.width * x) / 640), Math.floor((c.height * y) / 480), 1, 1).data.slice(0, 3)].every((n, i) => Math.abs(n - color[i]) <= 30)
+      return cerca(500, 380, [251, 251, 242]) && cerca(320, 20, [84, 99, 151])
+    })
+  await expect.poll(imagen, { timeout: 30_000 }).toBe(true)
+  // La primera imagen tras cargar un estado sale siempre, aunque sea la misma que había
+  await page.getByRole('button', { name: 'Guardar rápido' }).click()
+  await expect(page.getByText('Guardado rápido', { exact: true })).toBeVisible({ timeout: 15_000 })
+  for (let i = 0; i < 2; i++) {
+    await page.getByRole('button', { name: 'Cargar rápido' }).click()
+    await expect(page.getByText('Guardado rápido cargado').first()).toBeVisible({ timeout: 15_000 })
+    await expect.poll(imagen, { timeout: 30_000 }).toBe(true)
+  }
+  const medida = async (k: string) => {
+    const x = await page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Rendimiento').map((e) => e.x ?? '').pop() ?? '')
+    return Number(new RegExp(`"${k}":([\\d.]+)`).exec(x)?.[1] ?? NaN)
+  }
+  // De cada dos pantallas, una no trae imagen nueva
+  await expect.poll(() => medida('sinPintar'), { timeout: 60_000 }).toBeGreaterThan(20)
+  expect(await medida('imagenesSeg')).toBeLessThan((await medida('juegoSeg')) * 0.65)
 })
 
 test.describe('Nintendo 64 en una partida larga', () => {
@@ -7066,6 +7102,8 @@ for (const caso of [
   { disco: 'prueba-ps2-memoria', que: 'una paleta dibujada, una imagen dentro de otra, un borrado con la profundidad, una profundidad copiada y la curva de color', medidas: ['puntosMemoria', 'paletasDibujadas', 'columnas', 'rellenos', 'curvas', 'pasosZ'] },
   // Los reflejos y los brillos de Burnout 3 (v0.138.0)
   { disco: 'prueba-ps2-mitades', que: 'una profundidad y una imagen borradas a medias, y la columna de otra', medidas: ['columnas', 'rellenos', 'mitades', 'columnasPasadas'] },
+  // Con la v0.138.0, tres de las cuatro franjas salían rojas o negras
+  { disco: 'prueba-ps2-columnas', que: 'imágenes que se reparten una columna de páginas, con cada página de la que la dibujó la última', medidas: ['columnasPasadas'] },
 ]) {
   for (const escala of ['1', '1.25', '1.75']) {
     test(`PlayStation 2: ${caso.que}, a x${escala.replace('.', ',')} (v0.131.0)`, async ({ page, browserName }) => {
@@ -9560,7 +9598,7 @@ test('PSP: packs de texturas en .rar y .7z, desde la biblioteca, con «+» y den
 
 test('PlayStation: pack de texturas en HD de DuckStation, por envío y por página, con estados, apagado y quitado (v0.104.0)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_OPFS)
-  test.setTimeout(150_000)
+  test.setTimeout(240_000)
   await page.goto('/')
   await selector(page).setInputFiles(rom('prueba-psx-dibujo.bin'))
   await expect(page.getByText('Juego añadido a PlayStation')).toBeVisible({ timeout: 20_000 })

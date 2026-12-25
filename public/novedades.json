@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.139.0",
+    "fecha": "25/12/2026",
+    "cambios": [
+      "PlayStation en alta resolución (Xenogears): muchas menos órdenes a la tarjeta gráfica, hasta 15 veces menos en los combates. La imagen es la misma.",
+      "Nintendo 64: el procesador trabaja menos y los juegos a 30 imágenes por segundo ya no pintan dos veces la misma. El iPhone debería calentarse menos.",
+      "PlayStation 2: corregidos casos raros en los que podían quedar trozos de una imagen anterior.",
+      "Nintendo 64: arreglado un cuelgue poco frecuente al cargar un estado."
+    ]
+  },
+  {
     "version": "0.138.0",
     "fecha": "25/12/2026",
     "cambios": [

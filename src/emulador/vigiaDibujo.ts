@@ -21,6 +21,8 @@ const MALAS_DE_CUATRO = 2
 const BUENAS = 6
 const MAX_BUENAS = 96
 const PRONTO = 60
+/** Muestras buenas seguidas (unos diez segundos) para mirar una vez por segundo y no cuatro (v0.139.0) */
+const TRANQUILA = 40
 const REHACER = 2
 const TARJETA = 3
 const SIN_PACK = 5
@@ -64,7 +66,14 @@ export class VigiaDibujo {
   /** Fotogramas, por lo menos, entre una muestra y otra. Después de cada intento, tiempo para que haga efecto */
   get cada(): number {
     if (this.recienPuesto) return 45
-    return this.debajo || this.ultimas & 15 ? 7 : 15
+    return this.debajo || this.ultimas & 15 ? 7 : this.calma >= TRANQUILA ? 60 : 15
+  }
+  /** Muestras buenas desde la última mala o desde que el juego hizo algo de lo que suele fallar */
+  private calma = 0
+
+  /** El juego copia dentro de la memoria de vídeo o se ha mandado entera: a mirar otra vez a menudo (v0.139.0) */
+  atenta(): void {
+    this.calma = 0
   }
 
   /** `m`, null si la tarjeta gráfica no contesta */
@@ -83,6 +92,7 @@ export class VigiaDibujo {
     } else if (!this.contesta) return 'nada'
     this.ultimas = ((this.ultimas << 1) | (mala ? 1 : 0)) & 255
     this.desdeQueVolvio++
+    this.calma = mala ? 0 : this.calma + 1
     if (!mala) {
       this.buenas++
       if (this.debajo ? this.buenas < this.hacenFalta : this.ultimas & 15) return 'nada'

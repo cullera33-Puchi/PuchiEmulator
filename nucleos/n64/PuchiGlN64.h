@@ -56,6 +56,17 @@ void puchi_gl_vaciar(void);
 /* Contexto nuevo: nada de lo apuntado vale */
 void puchi_gl_empezar(void);
 
+/* Los campos en los que el juego enseña lo mismo que en el anterior (los que van a 30 o a 20) no pasan otra vez la
+ * imagen a la pantalla (v0.139.0). «firma» lleva con qué la ha preparado GLideN64 y «texturas», las que ha leído.
+ * Nadie ha dibujado en ellas ni en la pantalla desde la última vez: 1, y no hay que hacer nada. Si no, 0, y se apuntan */
+int puchi_gl_repetida(const void* firma, uint32_t bytes, const GLuint* texturas, int n);
+/* La imagen de la última firma ya está dibujada en la pantalla. Lo que se dibuje después en ella la quita */
+void puchi_gl_ensenada(void);
+/* La próxima vez se enseña siempre (estado cargado, consola reiniciada) */
+void puchi_gl_olvidar(void);
+/* Una función de las que van al momento puede haber escrito en lo que se dibuja o en la textura elegida */
+void puchi_gl_toca(void);
+
 #define PL(r, n, p) r puchi_gl##n p;
 PL(void, Enable, (GLenum))
 PL(void, Disable, (GLenum))
@@ -151,17 +162,18 @@ PL(void, FramebufferTexture2D, (GLenum, GLenum, GLenum, GLuint, GLint))
 /* Las demás que dependen de lo apuntado o lo cambian: al momento, con todo al día. No están las que solo crean
  * objetos, compilan o preguntan por un sombreador (glGen*, glCreate*, glShaderSource, glGetUniformLocation...) */
 #define PUCHI_DIRECTA(llamada) (puchi_gl_vaciar(), llamada)
-#define glDrawArrays(...) PUCHI_DIRECTA(glDrawArrays(__VA_ARGS__))
-#define glDrawElements(...) PUCHI_DIRECTA(glDrawElements(__VA_ARGS__))
+#define PUCHI_ESCRIBE(llamada) (puchi_gl_toca(), puchi_gl_vaciar(), llamada)
+#define glDrawArrays(...) PUCHI_ESCRIBE(glDrawArrays(__VA_ARGS__))
+#define glDrawElements(...) PUCHI_ESCRIBE(glDrawElements(__VA_ARGS__))
 #define glReadPixels(...) PUCHI_DIRECTA(glReadPixels(__VA_ARGS__))
 #define glReadBuffer(...) PUCHI_DIRECTA(glReadBuffer(__VA_ARGS__))
 #define glGetError() PUCHI_DIRECTA(glGetError())
 #define glGetIntegerv(...) PUCHI_DIRECTA(glGetIntegerv(__VA_ARGS__))
 #define glGetInteger64v(...) PUCHI_DIRECTA(glGetInteger64v(__VA_ARGS__))
 #define glClearDepthf(...) PUCHI_DIRECTA(glClearDepthf(__VA_ARGS__))
-#define glClearBufferfi(...) PUCHI_DIRECTA(glClearBufferfi(__VA_ARGS__))
+#define glClearBufferfi(...) PUCHI_ESCRIBE(glClearBufferfi(__VA_ARGS__))
 #define glCheckFramebufferStatus(...) PUCHI_DIRECTA(glCheckFramebufferStatus(__VA_ARGS__))
-#define glFramebufferRenderbuffer(...) PUCHI_DIRECTA(glFramebufferRenderbuffer(__VA_ARGS__))
+#define glFramebufferRenderbuffer(...) PUCHI_ESCRIBE(glFramebufferRenderbuffer(__VA_ARGS__))
 #define glGetFramebufferAttachmentParameteriv(...) PUCHI_DIRECTA(glGetFramebufferAttachmentParameteriv(__VA_ARGS__))
 #define glBindRenderbuffer(...) PUCHI_DIRECTA(glBindRenderbuffer(__VA_ARGS__))
 #define glRenderbufferStorage(...) PUCHI_DIRECTA(glRenderbufferStorage(__VA_ARGS__))
@@ -199,10 +211,10 @@ PL(void, FramebufferTexture2D, (GLenum, GLenum, GLenum, GLuint, GLint))
 #define glBlendEquation(...) PUCHI_DIRECTA(glBlendEquation(__VA_ARGS__))
 #define glBlendEquationSeparate(...) PUCHI_DIRECTA(glBlendEquationSeparate(__VA_ARGS__))
 #define glBindSampler(...) PUCHI_DIRECTA(glBindSampler(__VA_ARGS__))
-#define glTexStorage2D(...) PUCHI_DIRECTA(glTexStorage2D(__VA_ARGS__))
-#define glTexImage3D(...) PUCHI_DIRECTA(glTexImage3D(__VA_ARGS__))
-#define glCompressedTexImage2D(...) PUCHI_DIRECTA(glCompressedTexImage2D(__VA_ARGS__))
-#define glGenerateMipmap(...) PUCHI_DIRECTA(glGenerateMipmap(__VA_ARGS__))
+#define glTexStorage2D(...) PUCHI_ESCRIBE(glTexStorage2D(__VA_ARGS__))
+#define glTexImage3D(...) PUCHI_ESCRIBE(glTexImage3D(__VA_ARGS__))
+#define glCompressedTexImage2D(...) PUCHI_ESCRIBE(glCompressedTexImage2D(__VA_ARGS__))
+#define glGenerateMipmap(...) PUCHI_ESCRIBE(glGenerateMipmap(__VA_ARGS__))
 #define glFenceSync(...) PUCHI_DIRECTA(glFenceSync(__VA_ARGS__))
 #define glClientWaitSync(...) PUCHI_DIRECTA(glClientWaitSync(__VA_ARGS__))
 #define glWaitSync(...) PUCHI_DIRECTA(glWaitSync(__VA_ARGS__))

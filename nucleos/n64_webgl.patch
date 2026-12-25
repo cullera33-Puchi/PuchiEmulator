@@ -14,11 +14,124 @@ index 7cadc5e..1185a55 100644
  	}
  	m_bChanged = true;
  }
+diff --git a/GLideN64/src/FrameBuffer.cpp b/GLideN64/src/FrameBuffer.cpp
+index 68cf2bf..5f95af7 100644
+--- a/GLideN64/src/FrameBuffer.cpp
++++ b/GLideN64/src/FrameBuffer.cpp
+@@ -1462,6 +1462,61 @@ void FrameBufferList::OverscanBuffer::draw(u32 _fullHeight, bool _PAL)
+ 	drawer.copyTexturedRect(blitParams);
+ }
+ 
++#ifdef __EMSCRIPTEN__
++// PuchiEmulator: does this field show the same as the last one? Games at 30 or 20 pictures per second show each
++// one for two or three fields, and each copy costs a full screen to the GPU and another picture to the page
++#include "PuchiGlN64.h"
++extern "C" bool libretro_swap_buffer;
++
++template <typename T, typename O>
++static bool puchiRepetida(const T & _vi, const FrameBuffer * _pBuffer, const FrameBuffer * _pNextBuffer,
++	const O & _overscan, u32 _fullHeight)
++{
++	struct {
++		T vi;
++		u32 xScale, hStart, status;
++		s32 hOffset, vOffset;
++		u32 drawingWidth, bufferWidth, bufferHeight;
++		f32 scaleY;
++		struct {
++			const FrameBuffer * pBuffer;
++			u32 fbo, texture, textureWidth, textureHeight, address, width, height, size;
++			f32 scale;
++		} fb[2];
++	} seen;
++	memset(&seen, 0, sizeof(seen));
++	memcpy(&seen.vi, &_vi, sizeof(T));
++	seen.xScale = *REG.VI_X_SCALE;
++	seen.hStart = *REG.VI_H_START;
++	seen.status = *REG.VI_STATUS;
++	seen.hOffset = _overscan.getHOffset();
++	seen.vOffset = _overscan.getVOffset();
++	seen.drawingWidth = _overscan.getDrawingWidth();
++	seen.bufferWidth = _overscan.getBufferWidth();
++	seen.bufferHeight = _overscan.getBufferHeight();
++	seen.scaleY = _overscan.getScaleY(_fullHeight);
++	GLuint textures[2] = {};
++	const FrameBuffer * buffers[2] = { _pBuffer, _pNextBuffer };
++	for (int i = 0; i < 2 && buffers[i] != nullptr; ++i) {
++		const FrameBuffer & b = *buffers[i];
++		if (b.m_pTexture->frameBufferTexture == CachedTexture::fbMultiSample)
++			return false;
++		auto & s = seen.fb[i];
++		s.pBuffer = &b;
++		s.fbo = u32(b.m_FBO);
++		s.texture = textures[i] = u32(b.m_pTexture->name);
++		s.textureWidth = b.m_pTexture->width;
++		s.textureHeight = b.m_pTexture->height;
++		s.address = b.m_startAddress;
++		s.width = b.m_width;
++		s.height = b.m_height;
++		s.size = b.m_size;
++		s.scale = b.m_scale;
++	}
++	return puchi_gl_repetida(&seen, sizeof(seen), textures, 2) != 0;
++}
++#endif
++
+ void FrameBufferList::renderBuffer()
+ {
+ 	if (g_debugger.isDebugMode()) {
+@@ -1547,6 +1602,26 @@ void FrameBufferList::renderBuffer()
+ 		dstY1 = dstY0 + static_cast<s32>(rdpRes.vi_vres);
+ 		srcY1 = srcY0 + srcHeight;
+ 	}
++#ifdef __EMSCRIPTEN__
++	if (config.frameBufferEmulation.copyDepthToMainDepthBuffer == 0 &&
++		config.frameBufferEmulation.forceDepthBufferClear == 0 &&
++		puchiRepetida(rdpRes, pBuffer, pNextBuffer, m_overscan, vFullHeight)) {
++		// PuchiEmulator: the picture on the screen already shows this. Everything but the copy
++		if (pNextBuffer != nullptr)
++			pNextBuffer->m_isMainBuffer = true;
++		drawer.puchiSinCopia();
++		gfxContext.bindFramebuffer(bufferTarget::READ_FRAMEBUFFER, ObjectHandle::defaultFramebuffer);
++		const bool ensenada = libretro_swap_buffer;
++		wnd.swapBuffers();
++		libretro_swap_buffer = ensenada;
++		if (m_pCurrent != nullptr)
++			gfxContext.bindFramebuffer(bufferTarget::DRAW_FRAMEBUFFER, m_pCurrent->m_FBO);
++		gfxContext.setScissor(m_overscan.getHOffset(), static_cast<s32>(wnd.getHeightOffset()),
++			static_cast<s32>(wnd.getWidth()), static_cast<s32>(wnd.getHeight()));
++		gDP.changed |= CHANGED_SCISSOR;
++		return;
++	}
++#endif
+ 	PostProcessor & postProcessor = PostProcessor::get();
+ 	FrameBuffer * pFilteredBuffer = pBuffer;
+ 	for (const auto & f : postProcessor.getPostprocessingList())
+@@ -1573,6 +1648,9 @@ void FrameBufferList::renderBuffer()
+ 						min(static_cast<s32>(srcY1*srcScaleY), static_cast<s32>(pBufferTexture->height)) };
+ 	if (srcCoord[2] > pBufferTexture->width || srcCoord[3] > pBufferTexture->height) {
+ 		removeBuffer(pBuffer->m_startAddress);
++#ifdef __EMSCRIPTEN__
++		puchi_gl_olvidar(); // PuchiEmulator: nothing shown
++#endif
+ 		return;
+ 	}
+ 
+@@ -1670,6 +1748,9 @@ void FrameBufferList::renderBuffer()
+ 	m_overscan.draw(vFullHeight, rdpRes.vi_ispal);
+ 
+ 	wnd.swapBuffers();
++#ifdef __EMSCRIPTEN__
++	puchi_gl_ensenada();
++#endif
+ 	if (m_pCurrent != nullptr) {
+ 		gfxContext.bindFramebuffer(bufferTarget::DRAW_FRAMEBUFFER, m_pCurrent->m_FBO);
+ 	}
 diff --git a/GLideN64/src/Graphics/OpenGLContext/GLFunctions.cpp b/GLideN64/src/Graphics/OpenGLContext/GLFunctions.cpp
-index 7102eea..16305c7 100644
+index 7102eea..00b73db 100644
 --- a/GLideN64/src/Graphics/OpenGLContext/GLFunctions.cpp
 +++ b/GLideN64/src/Graphics/OpenGLContext/GLFunctions.cpp
-@@ -220,6 +220,53 @@ PFNGLCOPYTEXIMAGE2DPROC ptrCopyTexImage2D;
+@@ -220,6 +220,54 @@ PFNGLCOPYTEXIMAGE2DPROC ptrCopyTexImage2D;
  PFNGLEGLIMAGETARGETTEXTURE2DOESPROC ptrEGLImageTargetTexture2DOES;
  PFNGLEGLIMAGETARGETRENDERBUFFERSTORAGEOESPROC ptrEGLImageTargetRenderbufferStorageOES;
  
@@ -36,6 +149,7 @@ index 7102eea..16305c7 100644
 +	static inline R (*original)(A...) = nullptr;
 +	static R llamar(A... a)
 +	{
++		puchi_gl_toca();
 +		puchi_gl_vaciar();
 +		return original(a...);
 +	}
@@ -72,7 +186,7 @@ index 7102eea..16305c7 100644
  extern "C" void initGLFunctions()
  {
  #if 0
-@@ -410,4 +457,7 @@ extern "C" void initGLFunctions()
+@@ -410,4 +458,7 @@ extern "C" void initGLFunctions()
  	GL_GET_PROC_ADR(PFNGLEGLIMAGETARGETRENDERBUFFERSTORAGEOESPROC, EGLImageTargetRenderbufferStorageOES);
  
  	ASSIGN_PROC_ADR(PFNGLBLENDFUNCSEPARATEPROC, BlendFuncSeparate);
@@ -485,6 +599,41 @@ index 547cb83..6da3198 100644
  
  		const GLInfo & m_glInfo;
  		CachedVertexAttribArray * m_cachedAttribArray;
+diff --git a/GLideN64/src/GraphicsDrawer.cpp b/GLideN64/src/GraphicsDrawer.cpp
+index a2fb0af..f552bd9 100644
+--- a/GLideN64/src/GraphicsDrawer.cpp
++++ b/GLideN64/src/GraphicsDrawer.cpp
+@@ -1768,6 +1768,15 @@ void GraphicsDrawer::copyTexturedRect(const CopyRectParams & _params)
+ 	gDP.changed |= CHANGED_RENDERMODE | CHANGED_TILE | CHANGED_COMBINE;
+ }
+ 
++#ifdef __EMSCRIPTEN__
++void GraphicsDrawer::puchiSinCopia()
++{
++	m_drawingState = DrawingState::Non;
++	gSP.changed |= CHANGED_GEOMETRYMODE | CHANGED_VIEWPORT;
++	gDP.changed |= CHANGED_RENDERMODE | CHANGED_TILE | CHANGED_COMBINE;
++}
++#endif
++
+ void GraphicsDrawer::blitOrCopyTexturedRect(const BlitOrCopyRectParams & _params)
+ {
+ 	Context::BlitFramebuffersParams blitParams;
+diff --git a/GLideN64/src/GraphicsDrawer.h b/GLideN64/src/GraphicsDrawer.h
+index 466620d..6e26561 100644
+--- a/GLideN64/src/GraphicsDrawer.h
++++ b/GLideN64/src/GraphicsDrawer.h
+@@ -110,6 +110,10 @@ public:
+ 	};
+ 
+ 	void copyTexturedRect(const CopyRectParams & _params);
++#ifdef __EMSCRIPTEN__
++	// PuchiEmulator: what copyTexturedRect leaves pending, without the copy (FrameBufferList::renderBuffer)
++	void puchiSinCopia();
++#endif
+ 
+ 	struct BlitOrCopyRectParams : public CopyRectParams
+ 	{
 diff --git a/libretro-common/glsm/glsm.c b/libretro-common/glsm/glsm.c
 index b3e8c60..86ce6a0 100644
 --- a/libretro-common/glsm/glsm.c
@@ -671,10 +820,50 @@ index b3e8c60..86ce6a0 100644
           
           if (window_first > 0) {
 diff --git a/libretro/libretro.c b/libretro/libretro.c
-index 4a9f129..6376dc3 100644
+index 4a9f129..9959159 100644
 --- a/libretro/libretro.c
 +++ b/libretro/libretro.c
-@@ -2231,6 +2231,34 @@ void retro_set_controller_port_device(unsigned in_port, unsigned device) {
+@@ -2100,8 +2100,15 @@ void retro_run (void)
+     }
+ }
+ 
++#ifdef __EMSCRIPTEN__
++void puchi_gl_olvidar(void); /* PuchiGlN64.cpp */
++#endif
++
+ void retro_reset (void)
+ {
++#ifdef __EMSCRIPTEN__
++    puchi_gl_olvidar(); /* PuchiEmulator: the next picture is always shown */
++#endif
+     CoreDoCommand(M64CMD_RESET, 0, (void*)0);
+ }
+ 
+@@ -2165,6 +2172,11 @@ bool retro_serialize(void *data, size_t size)
+       glsm_ctl(GLSM_CTL_STATE_UNBIND, NULL);
+    }
+ 
++#ifdef __EMSCRIPTEN__
++   /* PuchiEmulator: the core has run a field to get here, and nobody has seen its picture: the next one is shown */
++   puchi_gl_olvidar();
++#endif
++
+    return !!retro_savestate_result;
+ }
+ 
+@@ -2198,6 +2210,11 @@ bool retro_unserialize(const void *data, size_t size)
+       glsm_ctl(GLSM_CTL_STATE_UNBIND, NULL);
+    }
+ 
++#ifdef __EMSCRIPTEN__
++   /* PuchiEmulator: the core has run a field to get here, and nobody has seen its picture: the next one is shown */
++   puchi_gl_olvidar();
++#endif
++
+    return true;
+ }
+ 
+@@ -2231,6 +2248,34 @@ void retro_set_controller_port_device(unsigned in_port, unsigned device) {
  
  unsigned retro_api_version(void) { return RETRO_API_VERSION; }
  
@@ -709,3 +898,146 @@ index 4a9f129..6376dc3 100644
  void retro_cheat_reset(void)
  {
      cheat_delete_all(&g_cheat_ctx);
+diff --git a/mupen64plus-core/src/device/r4300/cached_interp.c b/mupen64plus-core/src/device/r4300/cached_interp.c
+index b46d99a..0bf593f 100644
+--- a/mupen64plus-core/src/device/r4300/cached_interp.c
++++ b/mupen64plus-core/src/device/r4300/cached_interp.c
+@@ -186,6 +186,11 @@ void cached_interp_##name##_IDLE(void) \
+ #define irt32 *((int32_t*) (*r4300_pc_struct(r4300))->f.i.rt + 1)
+ #endif
+ 
++#ifdef __EMSCRIPTEN__
++/* PuchiEmulator: en WebAssembly no se puede cambiar el redondeo y su fesetround no hace nada */
++#include <fenv.h>
++#define fesetround(x) ((void) 0)
++#endif
+ #include "mips_instructions.def"
+ 
+ // -----------------------------------------------------------
+@@ -340,6 +345,10 @@ static void (*const ci_table[R4300_OPCODES_COUNT])(void) =
+ };
+ #undef X
+ 
++#ifdef __EMSCRIPTEN__
++#include "PuchiInterprete.h"
++#endif
++
+ /* return 0:normal, 1:idle, 2:out */
+ static int infer_jump_sub_type(uint32_t target, uint32_t pc, uint32_t next_iw, const struct precomp_block* block)
+ {
+@@ -360,7 +369,12 @@ static int infer_jump_sub_type(uint32_t target, uint32_t pc, uint32_t next_iw, c
+     return 0;
+ }
+ 
+-enum r4300_opcode r4300_decode(struct precomp_instr* inst, struct r4300_core* r4300, const struct r4300_idec* idec, uint32_t iw, uint32_t next_iw, const struct precomp_block* block)
++#ifdef __EMSCRIPTEN__
++static enum r4300_opcode puchi_descifra(struct precomp_instr* inst,
++#else
++enum r4300_opcode r4300_decode(struct precomp_instr* inst,
++#endif
++    struct r4300_core* r4300, const struct r4300_idec* idec, uint32_t iw, uint32_t next_iw, const struct precomp_block* block)
+ {
+     /* assume instr->addr is already setup */
+     uint8_t dummy;
+@@ -695,6 +709,15 @@ enum r4300_opcode r4300_decode(struct precomp_instr* inst, struct r4300_core* r4
+     return opcode;
+ }
+ 
++#ifdef __EMSCRIPTEN__
++enum r4300_opcode r4300_decode(struct precomp_instr* inst, struct r4300_core* r4300, const struct r4300_idec* idec, uint32_t iw, uint32_t next_iw, const struct precomp_block* block)
++{
++    const enum r4300_opcode opcode = puchi_descifra(inst, r4300, idec, iw, next_iw, block);
++    inst->f.puchi.que = puchi_que(opcode, inst->ops);
++    return opcode;
++}
++#endif
++
+ 
+ static uint32_t update_invalid_addr(struct r4300_core* r4300, uint32_t addr)
+ {
+@@ -787,6 +810,9 @@ void cached_interp_init_block(struct r4300_core* r4300, uint32_t address)
+     {
+         b->block[i].addr = b->start + 4*i;
+         b->block[i].ops = cached_interp_NOTCOMPILED;
++#ifdef __EMSCRIPTEN__
++        b->block[i].f.puchi.que = PI_FUERA;
++#endif
+     }
+ 
+     /* here we're marking the block as a valid code even if it's not compiled
+@@ -881,12 +907,18 @@ void cached_interp_recompile_block(struct r4300_core* r4300, const uint32_t* iw,
+         inst = block->block + i;
+         inst->addr = block->start + i*4;
+         inst->ops = cached_interp_FIN_BLOCK;
++#ifdef __EMSCRIPTEN__
++        inst->f.puchi.que = PI_FUERA;
++#endif
+         ++i;
+         if (i <= length2) // useful when last opcode is a jump
+         {
+             inst = block->block + i;
+             inst->addr = block->start + i*4;
+             inst->ops = cached_interp_FIN_BLOCK;
++#ifdef __EMSCRIPTEN__
++            inst->f.puchi.que = PI_FUERA;
++#endif
+             i++;
+         }
+     }
+@@ -995,6 +1027,10 @@ void run_cached_interpreter(struct r4300_core* r4300)
+ #endif
+ #ifdef DBG
+         if (g_DebuggerActive) update_debugger((*r4300_pc_struct(r4300))->addr);
++#endif
++#ifdef __EMSCRIPTEN__
++        /* PuchiEmulator: las corrientes, seguidas; vuelve con una interrupcion pendiente o con una de las demas */
++        if (puchi_bucle != NULL && puchi_bucle(r4300)) { gen_interrupt(r4300); continue; }
+ #endif
+         (*r4300_pc_struct(r4300))->ops();
+     }
+diff --git a/mupen64plus-core/src/device/r4300/interrupt.c b/mupen64plus-core/src/device/r4300/interrupt.c
+index 9c81a18..b40c69c 100644
+--- a/mupen64plus-core/src/device/r4300/interrupt.c
++++ b/mupen64plus-core/src/device/r4300/interrupt.c
+@@ -552,7 +552,12 @@ void gen_interrupt(struct r4300_core* r4300)
+     {
+         if (savestates_get_job() == savestates_job_load)
+         {
+-            savestates_load();
++            /* PuchiEmulator: an exception raised in a delay slot may be waiting here. With its skip_jump left set,
++             * the core ignores every jump from then on and never reaches the end of the field: it hung the page */
++            const uint32_t waiting = r4300->skip_jump;
++            r4300->skip_jump = 0;
++            if (!savestates_load())
++                r4300->skip_jump = waiting;
+             return;
+         }
+ 
+diff --git a/mupen64plus-core/src/device/r4300/recomp_types.h b/mupen64plus-core/src/device/r4300/recomp_types.h
+index 3318782..8a0ebbc 100644
+--- a/mupen64plus-core/src/device/r4300/recomp_types.h
++++ b/mupen64plus-core/src/device/r4300/recomp_types.h
+@@ -66,12 +66,23 @@ struct precomp_instr
+             unsigned char fs;
+             unsigned char fd;
+         } cf;
++#ifdef __EMSCRIPTEN__
++        /* PuchiEmulator: que hace con ella el bucle de PuchiInterprete.h, detras de todo lo de los demas */
++        struct
++        {
++            int64_t *hueco[3];
++            unsigned char hueco2[2];
++            unsigned char que;
++        } puchi;
++#endif
+     } f;
+     uint32_t addr; /* word-aligned instruction address in r4300 address space */
+ 
++#ifndef __EMSCRIPTEN__ /* PuchiEmulator: sin recompilador, 24 bytes por instruccion en lugar de 132 */
+     /* these fields are recomp specific */
+     unsigned int local_addr; /* byte offset to start of corresponding x86_64 instructions, from start of code block */
+     struct reg_cache reg_cache_infos;
++#endif
+ };
+ 
+ struct precomp_block
