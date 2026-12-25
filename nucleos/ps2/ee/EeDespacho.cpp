@@ -2,6 +2,7 @@
  * ejecutar en la dirección actual: una región traducida, un bloque en el intérprete o un bloque de los que hace Play!. */
 #include "EeEmisor.h"
 #include "EeTraductor.h"
+#include "VuTraductor.h"
 #include "COP_SCU.h"
 #include <algorithm>
 #include <cstring>
@@ -297,8 +298,9 @@ namespace PuchiEe
 
 	//El juego lee las banderas de la unidad vectorial (CFC2 de STATUS o MAC): desde ahora se calculan, y lo que se
 	//había traducido sin ellas no vale. Pocos juegos lo hacen, y calcularlas cuesta más que la propia operación
-	static void ConBanderas()
+	static void ConBanderas(bool estado)
 	{
+		PuchiVu::LeenBanderas(estado);
 		g_sabeBanderas = true;
 		if(g_banderasVu) return;
 		g_banderasVu = true;
@@ -426,7 +428,7 @@ namespace PuchiEe
 			u32 op = Palabra(a);
 			const Id id = Decodifica(op);
 			v.push_back({static_cast<u16>(id), 0, 0, op});
-			if(id == I_CFC2 && (RD(op) == 16 || RD(op) == 17)) ConBanderas();
+			if(id == I_CFC2 && (RD(op) == 16 || RD(op) == 17)) ConBanderas(RD(op) == 16);
 			if(EsSalto(id))
 			{
 				salto = static_cast<s16>(v.size() - 1);
@@ -436,7 +438,7 @@ namespace PuchiEe
 					const Id h = Decodifica(op);
 					//Un salto en el hueco no se hace, como en Play!
 					if(!EsSalto(h)) v.push_back({static_cast<u16>(h), 1, 0, op});
-					if(h == I_CFC2 && (RD(op) == 16 || RD(op) == 17)) ConBanderas();
+					if(h == I_CFC2 && (RD(op) == 16 || RD(op) == 17)) ConBanderas(RD(op) == 16);
 				}
 				break;
 			}

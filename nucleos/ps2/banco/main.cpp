@@ -164,6 +164,7 @@ EMSCRIPTEN_KEEPALIVE void b_ajuste(int k, int v)
 	if(k == 13) g_puchiEsperasDos = v != 0;
 	if((k >= 20 && k < 28) || (k >= 35 && k <= 37) || (k >= 39 && k <= 44) || k == 54 || k == 55 || (k >= 59 && k <= 61) || (k >= 75 && k <= 79) || k == 99) PuchiEe::Ajusta(k, v);
 	if(k == 28) PuchiVu::g_activo = v != 0;
+	if(k == 103) PuchiVu::g_deVu0 = v != 0;
 	if(k >= 90 && k <= 95) PuchiVu::Ajusta(k, v);
 	if(k == 32) g_puchiEeRitmo = static_cast<uint32>(v);
 	if(k == 76) g_puchiReposo = v != 0;

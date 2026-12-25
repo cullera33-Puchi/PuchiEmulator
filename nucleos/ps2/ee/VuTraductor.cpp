@@ -18,6 +18,7 @@
 #include "ee/VuExecutor.h"
 #include "ee/Vpu.h"
 #include "EeEmisor.h"
+#include "EePuente.h"
 
 //Redondear hacia cero también en la VU: eso solo lo hace Play!
 extern bool g_puchiRedondeoVu;
@@ -140,7 +141,7 @@ namespace PuchiVu
 
 	enum Bajo : u8
 	{
-		A_NADA, A_LQ, A_SQ, A_ILW, A_ISW, A_IADDIU, A_ISUBIU, A_FCEQ, A_FCSET, A_FCAND, A_FCOR, A_FMEQ, A_FMAND, A_FMOR, A_FCGET,
+		A_NADA, A_LQ, A_SQ, A_ILW, A_ISW, A_IADDIU, A_ISUBIU, A_FCEQ, A_FCSET, A_FCAND, A_FCOR, A_FMEQ, A_FMAND, A_FMOR, A_FSAND, A_FCGET,
 		A_B, A_BAL, A_JR, A_JALR, A_IBEQ, A_IBNE, A_IBLTZ, A_IBGTZ, A_IBLEZ, A_IBGEZ,
 		A_IADD, A_ISUB, A_IADDI, A_IAND, A_IOR, A_MOVE, A_LQI, A_DIV, A_MTIR, A_RNEXT, A_MFP, A_XTOP, A_XGKICK, A_ESADD, A_EATANXY, A_ESQRT, A_ESIN,
 		A_MR32, A_SQI, A_SQRT, A_MFIR, A_RGET, A_XITOP, A_ERSADD, A_EATANXZ, A_ERSQRT, A_LQD, A_RSQRT, A_ILWR, A_RINIT, A_ELENG, A_ESUM, A_ERCPR, A_EEXP,
@@ -161,6 +162,9 @@ namespace PuchiVu
 		case 0x11: return A_FCSET;
 		case 0x12: return A_FCAND;
 		case 0x13: return A_FCOR;
+		//La bandera de estado (v0.148.0): el cero y el signo del último resultado salen de las MAC. Las acumuladas y las de
+		//la división, no: ese programa lo hace Play!. El desborde, que Play! no pone, tampoco sale aquí
+		case 0x16: return (op & 0x007FF) & ~0xFu || op & 0x00200000 ? A_MALA : A_FSAND;
 		case 0x18: return A_FMEQ;
 		case 0x1A: return A_FMAND;
 		case 0x1B: return A_FMOR;
@@ -202,6 +206,7 @@ namespace PuchiVu
 		}
 		return A_MALA;
 	}
+	static bool LeeMac(Bajo b) { return b == A_FMEQ || b == A_FMAND || b == A_FMOR || b == A_FSAND; }
 	static bool EsRama(Bajo b) { return b >= A_B && b <= A_IBGEZ; }
 	static bool EsCondicional(Bajo b) { return b >= A_IBEQ && b <= A_IBGEZ; }
 
@@ -341,20 +346,41 @@ namespace PuchiVu
 		u32 salidas = 0, tope = g_tope;	//saltos por registro a sitios que no conoce
 	};
 
-	static CMIPS* g_ctx = nullptr;
-	static const u8* g_micro = nullptr;
-	static u32 g_tam = 0;
-	static std::vector<std::unique_ptr<Unidad>> g_unidades;
-	static Unidad* g_porPc[PS2::MICROMEM1SIZE / 8];
-	static bool g_cambiada = true;
 	//Un juego que cambia algo de un microprograma cada vez que lo usa: traducirlo entero siempre sale caro, y se
 	//queda con Play!, que solo rehace los bloques que cambian
 	struct Cuenta { u32 traducciones = 0, usos = 0; };
-	static Cuenta g_cuentas[PS2::MICROMEM1SIZE / 8];
 
 	//Destinos vistos de cada salto por registro, con el código que había (la memoria de microprogramas cambia)
 	struct Visto { u32 sitio, destino; u64 codigoSitio, codigoDestino; };
-	static std::vector<Visto> g_vistos;
+
+	//Lo de cada una de las dos VU (v0.148.0). La VU0, la del procesador principal, tiene 4 KB de programas y 4 de datos
+	struct Una
+	{
+		CMIPS* ctx = nullptr;
+		const u8* micro = nullptr;
+		u32 tam = 0, tamMem = 0;
+		std::vector<std::unique_ptr<Unidad>> unidades;
+		Unidad* porPc[PS2::MICROMEM1SIZE / 8] = {};
+		bool cambiada = true;
+		Cuenta cuentas[PS2::MICROMEM1SIZE / 8];
+		std::vector<Visto> vistos;
+		u32 vaciados = 0;	//veces que se han quitado todas las unidades
+		size_t bytes = 0;	//de los módulos vivos
+		bool leeMacEntrada = false;	//algún microprograma lee las banderas MAC del anterior
+	};
+	static Una g_las[2];
+	static Una* g_una = &g_las[1];	//la que se está traduciendo o ejecutando
+#define g_ctx g_una->ctx
+#define g_micro g_una->micro
+#define g_tam g_una->tam
+#define g_unidades g_una->unidades
+#define g_porPc g_una->porPc
+#define g_cambiada g_una->cambiada
+#define g_cuentas g_una->cuentas
+#define g_vistos g_una->vistos
+#define g_vaciados g_una->vaciados
+#define g_bytes g_una->bytes
+#define g_leeMacEntrada g_una->leeMacEntrada
 	static u64 Pareja64(u32 a)
 	{
 		u64 x;
@@ -368,9 +394,6 @@ namespace PuchiVu
 			if(x.sitio == v.sitio && x.destino == v.destino && x.codigoSitio == v.codigoSitio && x.codigoDestino == v.codigoDestino) return;
 		if(g_vistos.size() < 2000) g_vistos.push_back(v);
 	}
-	static u32 g_vaciados = 0;	//veces que se han quitado todas las unidades
-	static size_t g_bytes = 0;	//de los módulos vivos
-	static bool g_leeMacEntrada = false;	//algún microprograma lee las banderas MAC del anterior
 
 	EM_JS(int, puchi_vu_compartida, (void), { return typeof SharedArrayBuffer !== 'undefined' && wasmMemory.buffer instanceof SharedArrayBuffer ? 1 : 0; });
 	static void Patea(u32 dir) { MemoryUtils_SetWordProxy(g_ctx, dir, CVpu::VU_ADDR_XGKICK); }
@@ -511,7 +534,7 @@ namespace PuchiVu
 		return vale;
 	}
 
-	void Cambia() { g_cambiada = true; }
+	void Cambia(int cual) { g_las[cual].cambiada = true; }
 	void Reinicia()
 	{
 		Vacia();
@@ -536,7 +559,11 @@ namespace PuchiVu
 		bool* const que[6] = {&g_banderas, &g_carriles, &g_direcciones, &g_limites, &g_entrada, &g_cortes};
 		if(clave < 90 || clave > 95 || *que[clave - 90] == (valor != 0)) return;
 		*que[clave - 90] = valor != 0;
-		if(g_ctx) Reinicia();
+		for(auto& una : g_las)
+		{
+			g_una = &una;
+			if(g_ctx) Reinicia();
+		}
 	}
 	const char* PorQueNo(uint32_t pc)
 	{
@@ -550,6 +577,11 @@ namespace PuchiVu
 		valor = cola.values[(cola.index - 1) & (FLAG_PIPELINE_SLOTS - 1)];
 	}
 	template <typename T>
+	static bool PorLlegar(const T& cola, u32 ahora)
+	{
+		return cola.pipeTimes[(cola.index - 1) & (FLAG_PIPELINE_SLOTS - 1)] > ahora;
+	}
+	template <typename T>
 	static void PonCola(T& cola, u32 valor)
 	{
 		for(u32 i = 0; i < FLAG_PIPELINE_SLOTS; i++)
@@ -559,8 +591,24 @@ namespace PuchiVu
 		}
 	}
 
-	bool Ejecuta(CMIPS& ctx, const uint8_t* micro, uint32_t tamMicro, uint32_t pc, uint32_t top, uint32_t itop, bool* terminado, uint32_t& ciclos)
+	bool g_deVu0 = true;
+	static bool g_leenEstado = false;
+	void LeenBanderas(bool estado)
 	{
+		g_leenEstado |= estado;
+		if(g_las[0].leeMacEntrada) return;
+		g_una = &g_las[0];
+		g_leeMacEntrada = true;
+		if(g_ctx) Reinicia();
+	}
+
+	bool Ejecuta(int cual, CMIPS& ctx, const uint8_t* micro, uint32_t tamMicro, uint32_t pc, uint32_t top, uint32_t itop, bool* terminado, uint32_t& ciclos, MIPSSTATE* en)
+	{
+		//Al acabar un programa de la VU0, el juego puede leer sus banderas (CFC2). Las del último resultado se llevan desde que
+		//aparece un código que las lee; las acumuladas, no: si las lee, los programas de la VU0 los hace Play!
+		if(!cual && (!g_deVu0 || g_leenEstado || !PuchiEe::g_activo)) return false;
+		if(en && !g_direcciones) return false;
+		g_una = &g_las[cual];
 		if(g_puchiRedondeoVu)
 		{
 			g_medidas.dePlay++;
@@ -571,6 +619,7 @@ namespace PuchiVu
 			g_ctx = &ctx;
 			g_micro = micro;
 			g_tam = tamMicro;
+			g_una->tamMem = cual ? PS2::VUMEM1SIZE : PS2::VUMEM0SIZE;
 			Reinicia();
 		}
 		if(g_cambiada)
@@ -581,7 +630,7 @@ namespace PuchiVu
 #ifdef PUCHI_EE_COMPARA
 		if(g_tops) g_tops->push_back((top & 0x3FF) | (itop & 0x3FF) << 10 | 1u << 20);
 #endif
-		auto& s = ctx.m_State;
+		auto& s = en ? *en : ctx.m_State;
 		pc &= tamMicro - 8;
 		Cuenta& cuenta = g_cuentas[pc >> 3];
 		if(cuenta.traducciones >= 64 && cuenta.usos < cuenta.traducciones * 8 && !g_exacto)
@@ -601,25 +650,28 @@ namespace PuchiVu
 		if(s.pipeP.counter) { s.nCOP2P = s.pipeP.heldValue; s.pipeP.counter = 0; }
 		AsientaCola(s.pipeClip, s.nCOP2CF);
 		AsientaCola(s.pipeMac, s.nCOP2MF);
-		g_medidas.programas++;
+		//Las del procesador que aún no tocaban, ya valen al acabar el programa
+		const bool colaClip = en && PorLlegar(s.pipeClip, s.pipeTime), colaMac = en && PorLlegar(s.pipeMac, s.pipeTime);
+		if(cual) g_medidas.programas++;
+		else g_medidas.deVu0++;
 		bool clip = false, mac = false;
 		Unidad* primera = u;
 		const u32 vaciados = g_vaciados;
 		for(;;)
 		{
-			const u32 r = u->fn(top, itop, static_cast<u32>(reinterpret_cast<uintptr_t>(g_ctx->m_vuMem)), static_cast<u32>(reinterpret_cast<uintptr_t>(&g_ctx->m_State)));
+			const u32 r = u->fn(top, itop, static_cast<u32>(reinterpret_cast<uintptr_t>(g_ctx->m_vuMem)), static_cast<u32>(reinterpret_cast<uintptr_t>(&s)));
 			ciclos += static_cast<u32>(CICLOS_MAXIMO - g_queda) * 2;
 			clip |= u->clip;
 			mac |= u->mac;
 			if(!(r & 1))
 			{
-				s.nPC = r;
+				ctx.m_State.nPC = r;
 				*terminado = true;
 				break;
 			}
 			//Sale a medias: un salto por registro o un bucle sin fin
 			pc = r & (tamMicro - 8);
-			s.nPC = pc;
+			ctx.m_State.nPC = pc;
 			if(const u32 sitio = (r >> 14) & (tamMicro - 8))
 			{
 				Apunta(sitio, pc);
@@ -633,8 +685,8 @@ namespace PuchiVu
 		}
 		s.pipeQ.heldValue = s.nCOP2Q;
 		s.pipeP.heldValue = s.nCOP2P;
-		if(clip) PonCola(s.pipeClip, s.nCOP2CF);
-		if(mac) PonCola(s.pipeMac, s.nCOP2MF);
+		if(clip || colaClip) PonCola(s.pipeClip, s.nCOP2CF);
+		if(mac || colaMac) PonCola(s.pipeMac, s.nCOP2MF);
 		if(primera && primera->salidas >= primera->tope) Rehaz(primera);
 		return true;
 	}

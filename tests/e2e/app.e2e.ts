@@ -7160,6 +7160,8 @@ for (const caso of [
   { disco: 'prueba-ps2-huecos', que: 'texturas y paletas en el hueco de una imagen, sin leer de la tarjeta gráfica lo que ya está en la memoria', medidas: ['lecturasDeMas'] },
   // Los niveles del mar de Jak and Daxter (v0.147.0): con la v0.146.0, cada uno se leía de la tarjeta gráfica
   { disco: 'prueba-ps2-trozos', que: 'texturas dibujadas que empiezan a mitad de una página, sin leerlas de la tarjeta gráfica', medidas: ['ventanas'], sinLecturas: true },
+  // Las letras de Jak and Daxter (v0.148.0): hasta la v0.147.0, sus menús salían vacíos
+  { disco: 'prueba-ps2-copia', que: 'copias dentro de la memoria de la GS entre dos formatos', medidas: [] },
 ]) {
   for (const escala of ['1', '1.25', '1.75']) {
     test(`PlayStation 2: ${caso.que}, a x${escala.replace('.', ',')} (v0.131.0)`, async ({ page, browserName }) => {

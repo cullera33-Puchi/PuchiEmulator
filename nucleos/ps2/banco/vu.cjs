@@ -2,6 +2,8 @@
 //   node nucleos/ps2/banco/vu.cjs <build> azar <semilla> <cuántos> [cuántos enseñar]
 //     Microprogramas al azar, con Play! y con el traductor propio: registros, memoria, tuberías y envíos a la GS. El
 //     que no coincide se reduce al mínimo y se escribe con sus palabras (dirección, instrucción de abajo y de arriba)
+//   node nucleos/ps2/banco/vu.cjs <build> azar0 <semilla> <cuántos> [cuántos enseñar]
+//     Lo mismo con la VU0, la del procesador principal (v0.148.0)
 //   node nucleos/ps2/banco/vu.cjs <build> cortes
 //     Las sumas que quitan los decimales, que la consola corta y Play! redondea (v0.138.0). Tiene que dar «BIEN»
 //   node nucleos/ps2/banco/vu.cjs <build> <captura> [compara|mide|todo] [vueltas]
@@ -24,16 +26,17 @@ const abre = async () => {
 ;(async () => {
   let M = await abre()
   if (que === 'cortes') { M._vu_cortes(); return }
-  if (que === 'azar') {
-    const malos = [], rotos = []
+  if (que === 'azar' || que === 'azar0') {
+    const malos = [], rotos = [], hechos = () => M._vu_hechos()
+    let propios = 0
     callado = true
     for (let s = +a; s < +a + +b; s++) {
       // Play! no sabe traducir algunas combinaciones (módulo que no valida): se empieza con otro
-      try { if (M._vu_azar(s, 1, 0)) malos.push(s) } catch { rotos.push(s); M = await abre() }
+      try { const antes = hechos(); if (M._vu_azar(s, 1, 0, que === 'azar' ? 1 : 0)) malos.push(s); if (hechos() > antes) propios++ } catch { rotos.push(s); M = await abre() }
     }
     callado = false
-    di(`${b} programas, ${malos.length} distintos, ${rotos.length} que Play! no traduce`, malos.slice(0, 20).join(' '))
-    for (const s of malos.slice(0, +c)) M._vu_azar(s, 1, 1)
+    di(`${b} programas, ${propios} hechos por el traductor propio, ${malos.length} distintos, ${rotos.length} que Play! no traduce`, malos.slice(0, 20).join(' '))
+    for (const s of malos.slice(0, +c)) M._vu_azar(s, 1, 1, que === 'azar' ? 1 : 0)
     return
   }
   const d = leer(que), p = M._malloc(d.length), fTop = que + '.top'

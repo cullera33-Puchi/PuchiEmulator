@@ -1,5 +1,17 @@
 # Cambios
 
+## 0.148.0 (25/12/2026)
+
+Jak and Daxter (PlayStation 2): las letras de los menús, que no se veían, y menos trabajo del procesador. Con la captura del menú que mandó el usuario. Sin probar en el iPhone.
+
+- Las opciones del menú no se veían, y no era por las transparencias. Al arrancar, el juego copia sus letras de un sitio a otro dentro de la memoria gráfica, cambiándolas de formato, y Play! no hacía esas copias. Ahora se hacen todas, para cualquier juego y cualquier formato. Un disco de prueba propio con seis copias distintas, que con la v0.147.0 falla en todas y ahora sale bien. Con unas letras de prueba puestas en la captura del usuario, aparecen las cuatro opciones.
+- Los guardados rápidos de antes llevan la memoria sin letras. Si el juego ha arrancado desde el principio en esa sesión, al cargar uno se reponen, y al volver a guardar ya quedan dentro.
+- Los programas cortos de la VU0, que hacía Play!, van en el traductor propio, sobre los registros del procesador principal y sin copiarlos. En un guardado de Jak and Daxter son 15.467 por campo, y el procesador tarda un 17 % menos (de 18,4 a 15,2 ms por campo en el ordenador de pruebas); en el otro, con mucha más geometría, casi igual. Los demás juegos medidos apenas los usan.
+- Todos los programas de la VU1 de Jak and Daxter van ya en el traductor propio (faltaba la instrucción FSAND; antes, 173 por campo los hacía Play!).
+- Buscar cada textura cuesta la mitad en Need for Speed: Most Wanted (de 1,3 a 0,6 ms por campo, medido en el ordenador de pruebas) y un 30 % menos en Gran Turismo 4.
+- Imagen idéntica a la de la v0.147.0 en las nueve capturas de juegos del usuario (72 zonas) y en los guardados de Jak and Daxter, Los Simpson, Gran Turismo 4, Need for Speed y Burnout 3. Los programas de la VU0, comparados con Play! con 6.600 al azar.
+- «Rendimiento» lleva `vu0Propios`.
+
 ## 0.147.0 (25/12/2026)
 
 Jak and Daxter (PlayStation 2), con los guardados y el registro del usuario: menos de la mitad de órdenes de dibujo, sin esperas a la tarjeta gráfica y con los sombreadores preparados al abrir. Lo que se ha hecho vale para todos los juegos. Sin probar en el iPhone.

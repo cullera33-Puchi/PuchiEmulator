@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.148.0",
+    "fecha": "25/12/2026",
+    "cambios": [
+      "Jak and Daxter (PlayStation 2): los menús ya enseñan sus opciones. Las letras no se copiaban al arrancar el juego.",
+      "Para recuperar un guardado rápido de antes: arranca Jak desde el principio, espera a la pantalla del título, carga el guardado y vuelve a guardar.",
+      "Jak and Daxter pide menos trabajo al procesador, y Need for Speed y Gran Turismo 4, algo menos al dibujar."
+    ]
+  },
+  {
     "version": "0.147.0",
     "fecha": "25/12/2026",
     "cambios": [

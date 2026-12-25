@@ -132,7 +132,7 @@
 					if(p.oLo.readP || p.oLo.syncP || p.bajo == A_WAITP) return true;
 					break;
 				case QUE_MAC:
-					if(p.bajo == A_FMEQ || p.bajo == A_FMAND || p.bajo == A_FMOR) return true;
+					if(LeeMac(p.bajo)) return true;
 					break;
 				case QUE_CLIP:
 					if(p.bajo == A_FCEQ || p.bajo == A_FCAND || p.bajo == A_FCOR || p.bajo == A_FCGET) return true;
@@ -149,7 +149,7 @@
 				if(que == QUE_Q && h.oHi.readQ) return true;
 				if(que == QUE_Q && (h.oLo.syncQ || h.bajo == A_WAITQ)) return false;
 				if(que == QUE_P && (h.oLo.readP || h.oLo.syncP || h.bajo == A_WAITP)) return true;
-				if(que == QUE_MAC && (h.bajo == A_FMEQ || h.bajo == A_FMAND || h.bajo == A_FMOR)) return true;
+				if(que == QUE_MAC && LeeMac(h.bajo)) return true;
 				if(que == QUE_CLIP && (h.bajo == A_FCEQ || h.bajo == A_FCAND || h.bajo == A_FCOR || h.bajo == A_FCGET)) return true;
 				if(que == QUE_CLIP && h.bajo == A_FCSET) return false;
 				if(acaba) return false;
@@ -699,7 +699,8 @@
 				Ir& o = Mete(O_FM);
 				o.n = n;
 				o.sa = macVe;
-				o.sb = vis;
+				if(n == 3) o.imm = op & 3;
+				else o.sb = vis;
 				o.sd = vit;
 				escribe(vit);
 			};
@@ -781,6 +782,7 @@
 			case A_FMEQ: banderaMac(0); break;
 			case A_FMAND: banderaMac(1); break;
 			case A_FMOR: banderaMac(2); break;
+			case A_FSAND: banderaMac(3); break;
 			case A_B:
 				b->salta = true;
 				b->saltaA = SaltaA(a, op);
@@ -1977,12 +1979,12 @@
 		//Deja la dirección en la pila y devuelve lo que falta por sumarle
 		u32 Dir(s16 base, u32 imm)
 		{
-			if(!base && g_direcciones) { c.Lee(L_MEM); return (imm << 4) & (PS2::VUMEM1SIZE - 16); }
+			if(!base && g_direcciones) { c.Lee(L_MEM); return (imm << 4) & (g_una->tamMem - 16); }
 			LeeS(base);
 			if(imm) { c.I(imm); c.O(W_SUMA); }
 			c.I(4);
 			c.O(W_SHL);
-			c.I(PS2::VUMEM1SIZE - 16);
+			c.I(g_una->tamMem - 16);
 			c.O(W_Y);
 			//Como parámetro ocupa un registro; como constante, el compilador la vuelve a hacer en cada bloque, con dos instrucciones
 			if(g_direcciones) c.Lee(L_MEM);
@@ -2544,6 +2546,20 @@
 				c.Pon(LocalS(o.sd));
 				break;
 			case O_FM:
+				if(o.n == 3)
+				{
+					//Cero (bit 0) y signo (bit 1), de cualquiera de los cuatro carriles
+					for(u32 k = 0; k < 2; k++)
+					{
+						if(!((o.imm >> k) & 1)) continue;
+						LeeS(o.sa); c.I(0xF << (k * 4)); c.O(W_Y); c.I(0); c.O(W_NE);
+						if(k) { c.I(1); c.O(W_SHL); }
+						if(o.imm == 3 && k) c.O(W_O);
+					}
+					if(!o.imm) c.I(0);
+					c.Pon(LocalS(o.sd));
+					break;
+				}
 				LeeS(o.sa);
 				LeeS(o.sb);
 				c.O(o.n == 0 ? W_EQ : o.n == 1 ? W_Y : W_O);

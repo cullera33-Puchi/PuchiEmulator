@@ -463,6 +463,7 @@ export class NucleoPlay implements NucleoMotor {
     const l = this.m._ps2_traductor
     if (!this.traductorVu || !l) return {}
     const ahora = Array.from({ length: 7 }, (_, i) => l(12 + i))
+    ahora.push(l(31))
     const d = (i: number) => ahora[i] - (this.traductorVuAntes[i] ?? 0)
     const medida = {
       vuNuevos: d(0),
@@ -470,6 +471,8 @@ export class NucleoPlay implements NucleoMotor {
       vuKb: Math.round(ahora[3]),
       vuPropios: Math.round(d(1) / f),
       vuDePlay: Math.round(d(2) / f),
+      // De la VU0, la del procesador principal (v0.148.0)
+      vu0Propios: Math.round(d(7) / f),
       vuSaltos: Math.round(d(6) / f),
       // Del IOP (v0.102.0): bloques compilados desde que se abrió el juego; el resto se interpreta
       iopCompilados: l(20),

@@ -314,6 +314,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 	// Traductor propio de la VU1 (v0.97.0, VuTraductor.h): los microprogramas de la geometría. Antes de arrancar.
 	// Con el redondeo también en la VU (3), los hace Play!
 	if(clave == 28) PuchiVu::g_activo = valor != 0;
+	if(clave == 103) PuchiVu::g_deVu0 = valor != 0;	//los de la VU0 (v0.148.0)
 	if(clave >= 90 && clave <= 95) PuchiVu::Ajusta(clave, valor);
 	// Veces que se interpreta un bloque del IOP antes de compilarlo (v0.102.0); 0, a la primera
 	if(clave == 31) PuchiIop::g_umbral = static_cast<uint32>(valor);
@@ -438,6 +439,8 @@ extern "C" EMSCRIPTEN_KEEPALIVE double ps2_traductor(int cual)
 	case 29: return m.rehechas;
 	// Bucles que copian o rellenan memoria 16 bytes de golpe, traducidos (v0.136.0)
 	case 30: return m.copias;
+	// Programas de la VU0, la del procesador principal, hechos con el traductor propio (v0.148.0)
+	case 31: return v.deVu0;
 	// El IOP por regiones (v0.138.0): módulos creados, regiones puestas, KB, ms de traducir y bloques interpretados
 	case 70: return PuchiIop::g_medidas.modulos;
 	case 71: return PuchiIop::g_medidas.vivas;

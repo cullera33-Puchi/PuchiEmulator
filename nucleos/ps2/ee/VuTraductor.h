@@ -5,6 +5,7 @@
 #include <cstdint>
 
 class CMIPS;
+struct MIPSSTATE;
 
 namespace PuchiVu
 {
@@ -12,6 +13,7 @@ namespace PuchiVu
 	{
 		uint32_t unidades = 0;		//microprogramas traducidos
 		uint32_t programas = 0;		//ejecutados aquí
+		uint32_t deVu0 = 0;			//de la VU0, ejecutados aquí (v0.148.0)
 		uint32_t dePlay = 0;		//los que hace Play!
 		uint32_t saltos = 0;		//salidas a destinos sin traducir de saltos por registro
 		uint32_t pares = 0;			//parejas de instrucciones traducidas
@@ -20,6 +22,7 @@ namespace PuchiVu
 	};
 	extern Medidas g_medidas;
 	extern bool g_activo;
+	extern bool g_deVu0;		//también los de la VU0
 	extern bool g_exacto;	//para comparar con Play!: máximos y mínimos con su orden de los ceros
 	extern uint32_t g_tope;
 	//Lo que quita trabajo a los microprogramas (v0.138.0), cada cosa con su interruptor, para comparar: 90, las banderas de
@@ -27,9 +30,11 @@ namespace PuchiVu
 	//infinitos que no pueden salir; 94, la entrada y la salida
 	void Ajusta(int clave, int valor);
 	//ha cambiado la memoria de microprogramas
-	void Cambia();
+	void Cambia(int cual);
+	//El juego tiene código que lee las banderas de la VU0 con el procesador principal: las MAC o, con `estado`, todas
+	void LeenBanderas(bool estado);
 	void Reinicia();
 	//Ejecuta el microprograma. Devuelve si lo ha hecho; si no, que lo haga Play! desde el principio
-	bool Ejecuta(CMIPS& ctx, const uint8_t* micro, uint32_t tamMicro, uint32_t pc, uint32_t top, uint32_t itop, bool* terminado, uint32_t& ciclos);
+	bool Ejecuta(int cual, CMIPS& ctx, const uint8_t* micro, uint32_t tamMicro, uint32_t pc, uint32_t top, uint32_t itop, bool* terminado, uint32_t& ciclos, MIPSSTATE* en = nullptr);
 	const char* PorQueNo(uint32_t pc);
 }

@@ -1092,6 +1092,12 @@ def _ps2_imagen(datos: bytes, bloque: int, ancho: int, alto: int, psm: int, eop:
     return cabecera + struct.pack('<QQ', cuadruples | (1 << 15 if eop else 0) | 2 << 58, 0) + datos
 
 
+def _ps2_imagen4(datos: bytes, bloque: int, ancho: int, alto: int) -> bytes:
+    """Lo mismo con índices de 4 bits (PSMT4), dos en cada byte"""
+    cabecera = _ps2_ad([(0x50, bloque << 32 | ancho // 64 << 48 | 0x14 << 56), (0x51, 0), (0x52, ancho | alto << 32), (0x53, 0)])
+    return cabecera + struct.pack('<QQ', len(datos) // 16 | 2 << 58, 0) + datos
+
+
 def _ps2_subida() -> bytes:
     paquete = b''
     for t in range(PS2_TEXTURAS):
@@ -1858,6 +1864,42 @@ def _ps2_huecos() -> bytes:
     return paquete
 
 
+# Copias dentro de la memoria de la GS entre dos formatos (v0.148.0), como las letras de Jak and Daxter: de 4 bits a los dos
+# lados del byte de arriba de una profundidad de 24 bits, que se escribe antes y después. Seis franjas: esos dos, de 8 bits al
+# byte de arriba, de 16 bits a los otros 16, un trozo de una imagen que solo tiene la tarjeta gráfica y otro dentro de la
+# misma textura. Las texturas son verdes solo en el rectángulo que se lee, para que un punto de otro sitio salga rojo
+def _ps2_copia() -> bytes:
+    p, t, verde, rojo = PS2_PAGINA_DIBUJADO, PS2_BLOQUE_TEXTURAS, 0x8000FF00, 0x800000FF
+    dentro = lambda x, y, si, no: si if 16 <= x < 112 and 8 <= y < 24 else no
+    de4 = lambda bloque, si: _ps2_imagen4(bytes(dentro(x, y, si, 5) | dentro(x + 1, y, si, 5) << 4 for y in range(32) for x in range(0, 128, 2)), bloque, 128, 32)
+    paleta = lambda bloque, si, lado, alto: _ps2_imagen(b''.join(struct.pack('<I', verde if i == si else rojo) for i in range(lado * alto)), bloque, lado, alto, 0, False)
+    copia = lambda de, psm, a, psm2, ancho, zona, xy=(0, 0): [(0x50, de | ancho << 16 | psm << 24 | a << 32 | ancho << 48 | psm2 << 56),
+                                                             (0x51, zona[0] | zona[1] << 16 | xy[0] << 32 | xy[1] << 48), (0x52, zona[2] | zona[3] << 32), (0x53, 2)]
+    tex = lambda bloque, psm, ancho=2, tw=7, cbp=0: bloque | ancho << 14 | psm << 20 | tw << 26 | 5 << 30 | PS2_TEX | (cbp << 37 | 1 << 61 if cbp else 0)
+    z = lambda lejos: [(0x4C, (p + 16) | 2 << 16 | 0xFFFFFFFF << 32), (0x40, 127 << 16 | (31 << 16) << 32), (0x4E, p | 1 << 24)] + _ps2_caja(0, 0, 0, 128, 32, lejos) + [(0x4E, 140 | 1 << 32)]
+    en8 = _ps2_imagen(bytes(dentro(x, y, 3, 5) for y in range(32) for x in range(128)), t + 64, 128, 32, 0x13, False)
+    en16 = _ps2_imagen(b''.join(struct.pack('<H', 0x83E0 if x < 56 and y < 28 else 0x801F) for y in range(32) for x in range(64)), t + 96, 64, 32, 2, False)
+    uv = (16, 8, 112, 24)
+    lista = PS2_GIF[:10] + _ps2_franjas([
+        ([de4(t, 1), de4(t + 32, 2), en8, en16, paleta(t + 128, 1, 8, 2), paleta(t + 129, 2, 8, 2), paleta(t + 132, 3, 16, 16)] + z(0x123456) +
+         copia(t, 0x14, p * 32, 0x24, 2, (0, 0, 128, 32)) + copia(t + 32, 0x14, p * 32, 0x2C, 2, (0, 0, 128, 32)) + z(0x654321), tex(p * 32, 0x24, cbp=t + 128), uv),
+        ([], tex(p * 32, 0x2C, cbp=t + 129), uv),
+        (copia(t + 64, 0x13, (p + 4) * 32, 0x1B, 2, (0, 0, 128, 32)), tex((p + 4) * 32, 0x1B, cbp=t + 132), uv),
+        (copia(t + 96, 2, (p + 6) * 32, 0xA, 1, (0, 0, 64, 32)), tex((p + 6) * 32, 0xA, 1, 6), (0, 0, 56, 28)),
+        (_ps2_marco(p + 8, 2, filas=32) + _ps2_caja(rojo, 0, 0, 64, 32) + _ps2_caja(verde, 64, 0, 128, 32) + copia((p + 9) * 32, 0, (p + 12) * 32, 0, 1, (0, 0, 64, 32)),
+         tex((p + 12) * 32, 0, 1, 6), (0, 0, 64, 32)),
+        (copia(t + 64, 0x13, t + 64, 0x13, 2, (16, 8, 48, 16), (72, 16)), tex(t + 64, 0x13, cbp=t + 132), (72, 16, 120, 32)),
+    ])
+    paquete, seguidos = b'', []
+    for cosa in lista + [None]:
+        if isinstance(cosa, tuple):
+            seguidos.append(cosa)
+            continue
+        paquete += _ps2_ad(seguidos, eop=cosa is None) + (cosa or b'')
+        seguidos = []
+    return paquete
+
+
 # Las 81 mezclas de la GS, ((A - B) * C >> 7) + D, con FIX a 0x40, 0x80 y 0xFF (v0.131.0): a Play! le faltaban varias, como
 # (Cs - Cd) * FIX, la de los brillos de Burnout 3, y WebGL no multiplica por más de 1. Un cuadro de 16 x 16 puntos por mezcla
 # y valor, en filas de 40, que la prueba de navegador compara con la cuenta
@@ -2258,6 +2300,8 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
         paquete = _ps2_huecos()
     if truco in ('trozos', 'montones'):
         paquete = _ps2_trozos() if truco == 'trozos' else _ps2_montones()
+    if truco == 'copia':
+        paquete = _ps2_copia()
     if truco == 'niveles':
         paquete = _ps2_niveles()
     if truco == 'campos':
@@ -2509,7 +2553,7 @@ def main() -> None:
     # Los trucos de memoria y las mezclas de Need for Speed: Most Wanted, Burnout 3 y Gran Turismo 4 (v0.131.0)
     # y los objetos pintados en capas (v0.135.0), los que leen el alfa de la
     # imagen, las imágenes pequeñas dibujadas a la vez que la pantalla y las páginas borradas a medias (v0.138.0)
-    for truco in ('bytes', 'memoria', 'mezclas', 'capas', 'vanas', 'esperas', 'apartes', 'mitades', 'columnas', 'huecos', 'trozos', 'montones', 'niveles', 'campos'):
+    for truco in ('bytes', 'memoria', 'mezclas', 'capas', 'vanas', 'esperas', 'apartes', 'mitades', 'columnas', 'huecos', 'trozos', 'montones', 'copia', 'niveles', 'campos'):
         (SALIDA / f'prueba-ps2-{truco}.iso').write_bytes(ps2_iso(truco=truco))
     # Dos formatos en la misma zona de profundidad (v0.130.0, Need for Speed: Most Wanted)
     (SALIDA / 'prueba-ps2-formatos-z.iso').write_bytes(ps2_iso(profundidad='formatos'))

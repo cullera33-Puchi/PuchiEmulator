@@ -38,20 +38,24 @@ static void Patada(uint32 a, const uint8* m)
 	hPatadas = hPatadas * 31 + (a & 0x3FF);
 	if(conHash) hPatadas = Mezcla(hPatadas, m, 16384);
 }
-static CVpu& V1() { return *maquina->m_ee->m_vpu1; }
+//La VU1 o, con «azar0», la VU0 (v0.148.0): 4 KB de programas y de datos, y sus registros van y vienen del procesador
+static int cualVu = 1;
+static uint32 Tam() { return cualVu ? 16384 : 4096; }
+static CVpu& V1() { return cualVu ? *maquina->m_ee->m_vpu1 : *maquina->m_ee->m_vpu0; }
 static uint32 g_malaTop;
 static void Pon(const Prog& p, bool todo = true)
 {
 	auto& v = V1();
 	if(p.micro != microAhora)
 	{
-		memcpy(v.m_microMem, p.micro, 16384);
+		memcpy(v.m_microMem, p.micro, Tam());
 		v.InvalidateMicroProgram();
 		microAhora = p.micro;
 	}
-	memcpy(v.m_vuMem, p.mem, 16384);
+	memcpy(v.m_vuMem, p.mem, Tam());
 	memcpy(&v.m_ctx->m_State, p.estado, sizeof(MIPSSTATE));
-	static_cast<CVif1&>(*v.m_vif).m_TOP = p.top;
+	if(cualVu) static_cast<CVif1&>(*v.m_vif).m_TOP = p.top;
+	else memcpy(&maquina->m_ee->m_EE.m_State, p.estado, sizeof(MIPSSTATE));
 	v.m_vif->m_ITOP = p.itop;
 }
 static uint32 Corre(const Prog& p)
@@ -279,15 +283,25 @@ static std::string Diferencia(const Prog& p, bool& propio, const char*& porque)
 	PuchiVu::g_activo = false; hPatadas = nPatadas = 0; Pon(p); const uint32 suyos = Corre(p); if(suyos > 400000 || v.m_vuState != CVpu::VU_STATE_READY) return d;
 	//Un salto por registro fuera de los 16 KB: Play! guarda la dirección entera en la vuelta de JALR
 	if(st.nPC > 0x3FFF) return d;
-	const MIPSSTATE a = st; static uint8 fin[16384]; memcpy(fin, v.m_vuMem, 16384); const uint64_t h = hPatadas; const uint32 np = nPatadas;
+	const MIPSSTATE a = st, ee = maquina->m_ee->m_EE.m_State; static uint8 fin[16384]; memcpy(fin, v.m_vuMem, Tam()); const uint64_t h = hPatadas; const uint32 np = nPatadas;
 	PuchiVu::g_activo = true;
-	//Dos veces: en la segunda, con los destinos de los saltos por registro ya dentro
-	for(int vez = 0; vez < 2 && d.empty(); vez++)
+	//Dos veces: en la segunda, con los destinos de los saltos por registro ya dentro. La VU0, otra más sobre los registros del
+	//procesador, como la llama el código traducido
+	for(int vez = 0; vez < (cualVu ? 2 : 3) && d.empty(); vez++)
 	{
-		const uint32 antes = PuchiVu::g_medidas.programas, saltos = PuchiVu::g_medidas.saltos;
-		hPatadas = nPatadas = 0; Pon(p); Corre(p);
+		const uint32 antes = PuchiVu::g_medidas.programas + PuchiVu::g_medidas.deVu0, saltos = PuchiVu::g_medidas.saltos;
+		hPatadas = nPatadas = 0; Pon(p);
+		if(vez < 2) Corre(p);
+		else
+		{
+			auto& ss = *maquina->m_ee; auto& ee = ss.m_EE.m_State;
+			memset(st.nCOP2, 0xA5, sizeof st.nCOP2);
+			ee.callMsAddr = p.dir; ee.callMsEnabled = 1;
+			ss.PuchiEnSuSitio(false);
+			ss.CopyVuState(ss.m_VU0, ss.m_EE);
+		}
 		if(PuchiVu::g_prueba & 512) printf("   vez %d: r %x (Play! %x, al entrar %x), saltos %u, unidades %u, npc %x/%x, ciclos %u\n", vez, st.nCOP2R, a.nCOP2R, reinterpret_cast<const MIPSSTATE*>(p.estado)->nCOP2R, PuchiVu::g_medidas.saltos - saltos, PuchiVu::g_medidas.unidades, st.nPC, a.nPC, suyos);
-		if(PuchiVu::g_medidas.programas == antes) { porque = PuchiVu::PorQueNo(0); propio = false; return d; }
+		if(PuchiVu::g_medidas.programas + PuchiVu::g_medidas.deVu0 == antes) { porque = PuchiVu::PorQueNo(0); propio = false; return d; }
 		//Un destino nuevo de un salto por registro: exacto a partir de la siguiente vez
 		if(PuchiVu::g_medidas.saltos != saltos && vez == 0) continue;
 		char b[100];
@@ -308,8 +322,12 @@ static std::string Diferencia(const Prog& p, bool& propio, const char*& porque)
 		U("p", a.pipeP.counter ? a.pipeP.heldValue : a.nCOP2P, st.pipeP.counter ? st.pipeP.heldValue : st.nCOP2P);
 		U("i", a.nCOP2I, st.nCOP2I); U("r", a.nCOP2R, st.nCOP2R);
 		U("clip", a.pipeClip.values[(a.pipeClip.index - 1) & 7] & 0xFFFFFF, st.pipeClip.values[(st.pipeClip.index - 1) & 7] & 0xFFFFFF);
-		U("npc", a.nPC & 0x3FFF, st.nPC & 0x3FFF); U("patadas", np, nPatadas);
-		int m = 0; for(int k = 0; k < 4096; k++) { uint32 x = ((uint32*)fin)[k], y = ((uint32*)v.m_vuMem)[k]; if(!igual(x, y) && m++ < 3) { snprintf(b, sizeof b, " [%x] %x/%x", k * 4, x, y); d += b; } }
+		//Play! no calcula las banderas de OPMULA, y la consola sí
+		bool opmula = false;
+		if(!cualVu) for(int i = 4; i < 4096; i += 8) opmula |= (*reinterpret_cast<const uint32*>(p.micro + i) & 0x7FF) == 0x2FE;
+		if(!cualVu) { const auto& e = maquina->m_ee->m_EE.m_State; if(!opmula) U("mac", ee.nCOP2MF, e.nCOP2MF); U("clipEe", ee.nCOP2CF & 0xFFFFFF, e.nCOP2CF & 0xFFFFFF); U("qEe", ee.nCOP2Q, e.nCOP2Q); }
+		U("npc", a.nPC & (Tam() - 1), st.nPC & (Tam() - 1)); U("patadas", np, nPatadas);
+		int m = 0; for(uint32 k = 0; k < Tam() / 4; k++) { uint32 x = ((uint32*)fin)[k], y = ((uint32*)v.m_vuMem)[k]; if(!igual(x, y) && m++ < 3) { snprintf(b, sizeof b, " [%x] %x/%x", k * 4, x, y); d += b; } }
 		if(!d.empty())
 		{
 			//Un NaN que sale de una cuenta: el signo depende del orden, y en ARM es otro
@@ -325,12 +343,15 @@ static std::string Diferencia(const Prog& p, bool& propio, const char*& porque)
 				if(x != y || (x & 0x7F800000) == 0x7F800000 && x & 0x7FFFFF) { snprintf(b, sizeof b, " {%d.%d %x %x}", r, k, x, y); d += b; }
 			}
 		if(!d.empty() && PuchiVu::g_prueba & 512) d += " ciclos " + std::to_string(suyos);
-		if(!d.empty()) d = (vez ? " [2.a vez]" : " [1.a vez]") + d;
+		if(!d.empty()) d = (vez > 1 ? " [en el procesador]" : vez ? " [2.a vez]" : " [1.a vez]") + d;
 	}
 	return d;
 }
-extern "C" EMSCRIPTEN_KEEPALIVE int vu_azar(int desde, int cuantos, int muestra)
+extern "C" EMSCRIPTEN_KEEPALIVE int vu_azar(int desde, int cuantos, int muestra, int cual)
 {
+	cualVu = cual;
+	//Como en un juego que lee las banderas de la VU0 con el procesador
+	if(!cual) { PuchiEe::g_activo = true; PuchiVu::LeenBanderas(false); }
 	static uint8 micro[16384], mem[16384];
 	static MIPSSTATE est;
 	g_puchiPatada = &Patada; conHash = true;
@@ -338,7 +359,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE int vu_azar(int desde, int cuantos, int muestra)
 	static const uint8 altas[] = {0x3C, 0x3D, 0x3E, 0x3F};
 	static const uint8 bajas2[] = {0x30, 0x31, 0x32, 0x34, 0x35};
 	static const uint16 bajas3[] = {0x0C0, 0x0D0, 0x0E0, 0x0F0, 0x100, 0x190, 0x1A0, 0x1B0, 0x1C0, 0x1D0, 0x1E0, 0x1F0, 0x0C1, 0x0D1, 0x0E1, 0x0F1, 0x101, 0x1A1, 0x1C1, 0x1D1, 0x1E1, 0x0D2, 0x0E2, 0x0F2, 0x102, 0x1C2, 0x1D2, 0x1E2, 0x1F2, 0x0D3, 0x0E3, 0x0F3, 0x103, 0x1C3, 0x1E3};
-	static const uint8 bajas1[] = {0, 0, 1, 1, 4, 5, 8, 9, 0x10, 0x11, 0x12, 0x13, 0x18, 0x1A, 0x1B, 0x1C};
+	static const uint8 bajas1[] = {0, 0, 1, 1, 4, 5, 8, 9, 0x10, 0x11, 0x12, 0x13, 0x16, 0x18, 0x1A, 0x1B, 0x1C};
 	int mal = 0, propios = 0; std::map<std::string, int> porque;
 	for(int s = desde; s < desde + cuantos; s++)
 	{
@@ -409,7 +430,10 @@ extern "C" EMSCRIPTEN_KEEPALIVE int vu_azar(int desde, int cuantos, int muestra)
 			if(!(hi & 0x80000000))
 			{
 				const uint32 o = lo >> 25, f = lo & 0x7FF;
-				if((s & 1) && (o == 0x18 || o == 0x1A || o == 0x1B)) lo = 0x8000033C;
+				//La VU0 no tiene la unidad de funciones ni manda nada a la GS
+				if(!cualVu && o == 0x40 && (f & 0x3C) == 0x3C && ((f >> 6) >= 0x1B || (f >> 6) == 0x19 || (f & 0x7C3) == 0x680)) lo = 0x8000033C;
+				if((s & 1) && (o == 0x16 || o == 0x18 || o == 0x1A || o == 0x1B)) lo = 0x8000033C;
+				else if(o == 0x16) lo &= 0xFFDFF80F;	//FSAND, solo con las banderas que no se acumulan
 				if(!(s & 1) && o == 0x40 && (f & 0x3C) == 0x3C && (f >> 6) >= 0x1C) lo = 0x8000033C;
 			}
 			if(!hueco && i + 3 < n && !Az(6))
@@ -480,6 +504,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE int vu_azar(int desde, int cuantos, int muestra)
 	printf("\n");
 	return mal;
 }
+extern "C" EMSCRIPTEN_KEEPALIVE uint32 vu_hechos() { return PuchiVu::g_medidas.programas + PuchiVu::g_medidas.deVu0; }
 extern "C" EMSCRIPTEN_KEEPALIVE uint8* vu_micro() { return V1().m_microMem; }
 // Los decimales que se quitan sumando un número enorme y volviéndolo a restar: la consola corta (v0.138.0). Cuatro maneras,
 // con el resultado de la consola, que Play! no da
