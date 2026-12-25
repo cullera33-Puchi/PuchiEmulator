@@ -116,12 +116,43 @@ namespace PuchiGl
 		}
 		else return static_cast<u32>(v);
 	}
+	//Qué se dibuja en cada framebuffer y con qué profundidad: Play! lo repite en cada cambio de recorte
+	struct Marco
+	{
+		GLenum dibuja = GL_COLOR_ATTACHMENT0;
+		GLuint profundidad = 0;	//la que quiere Play!
+		GLuint textura = 0;
+		GLuint puesta = 0;	//la que tiene de verdad (v0.141.0)
+		int sinUsarla = 0;	//cuántas pasadas seguidas
+	};
+	static std::unordered_map<GLuint, Marco> s_marcos;
 	//Si se ha dibujado algo en la imagen desde la última vez que se cortó la pasada
 	static bool s_dibujado = false;
+	//---- La profundidad, solo donde hace falta (v0.141.0) ----
+	//
+	//La tarjeta gráfica del iPhone lee la profundidad entera al empezar una pasada y la guarda al acabar, aunque ningún dibujo la
+	//mire: la mitad de lo que mueve. Y cambiar la de una imagen a media pasada la corta. Play! pone siempre la que dice el
+	//juego; aquí se pone con el primer dibujo que la usa, o al empezar la pasada si en las de antes ha hecho falta.
+	bool g_profundidadJusta = true;
+	static GLuint s_marcoPasada = 0;
+	static bool s_pasadaUsa = false, s_pasadaNueva = true;
+	enum { PASADAS_SIN_USARLA = 4 };
 	static void CortarPasada()
 	{
 		g_cuenta.pasadas += s_dibujado;
+		if(s_dibujado && s_marcoPasada)
+		{
+			if(const auto m = s_marcos.find(s_marcoPasada); m != s_marcos.end())
+			{
+				auto& n = m->second.sinUsarla;
+				//Se había quitado y ha hecho falta: que tarde en volver a quitarse
+				if(s_pasadaUsa) n = (n >= PASADAS_SIN_USARLA) ? -60 : std::min(n, 0);
+				else if(n < PASADAS_SIN_USARLA) n++;
+			}
+		}
 		s_dibujado = false;
+		s_pasadaUsa = false;
+		s_pasadaNueva = true;
 	}
 	static void VaciarCola();
 	template <typename... A>
@@ -259,7 +290,35 @@ namespace PuchiGl
 				if(Cambia(t->tiene[j], t->quiere[j])) Apuntar(O_TEX_PARAM, T_NOMBRES[j], t->quiere[j]);
 		}
 	}
-	static void SincronizarDibujo()
+	static void SoltarTodo();
+	//En el framebuffer en el que se dibuja
+	static void PonerProfundidad(Marco& marco, GLuint bufer)
+	{
+		if(Cambia(marco.puesta, bufer)) Apuntar(O_FB_PROFUNDIDAD, GL_DEPTH_ATTACHMENT, bufer);
+	}
+	static GLuint Quiere(const Marco& marco)
+	{
+		return marco.profundidad == NADA ? 0 : marco.profundidad;
+	}
+	//Lo que hacen glClear y glBlitFramebuffer puede ser con la profundidad de los dos
+	void ConProfundidad()
+	{
+		if(!g_activo || !g_profundidadJusta) return;
+		SoltarTodo();
+		for(GLuint fb : {s_quiere.fbLectura, s_quiere.fbDibujo})
+		{
+			if(!fb) continue;
+			auto& m = s_marcos[fb];
+			if(m.puesta == Quiere(m)) continue;
+			if(Cambia(s_tiene.fbDibujo, fb))
+			{
+				CortarPasada();
+				Apuntar(O_FB, GL_DRAW_FRAMEBUFFER, fb);
+			}
+			PonerProfundidad(m, Quiere(m));
+		}
+	}
+	static void SincronizarDibujo(bool dibuja)
 	{
 		auto& q = s_quiere;
 		auto& t = s_tiene;
@@ -269,6 +328,22 @@ namespace PuchiGl
 		{
 			CortarPasada();
 			Apuntar(O_FB, GL_DRAW_FRAMEBUFFER, q.fbDibujo);
+		}
+		if(dibuja && q.fbDibujo && g_profundidadJusta)
+		{
+			auto& m = s_marcos[q.fbDibujo];
+			const bool usa = q.caps[1] && (q.z || q.zFunc != GL_ALWAYS);	//GL_DEPTH_TEST
+			if(usa)
+			{
+				PonerProfundidad(m, Quiere(m));
+				s_pasadaUsa = true;
+			}
+			else if(s_pasadaNueva || m.puesta != Quiere(m))
+			{
+				PonerProfundidad(m, m.sinUsarla >= PASADAS_SIN_USARLA ? 0 : Quiere(m));
+			}
+			s_marcoPasada = q.fbDibujo;
+			s_pasadaNueva = false;
 		}
 		if(Cambia(t.viewport, q.viewport)) Apuntar(O_VIEWPORT, q.viewport[0], q.viewport[1], q.viewport[2], q.viewport[3]);
 		if(Cambia(t.scissor, q.scissor)) Apuntar(O_SCISSOR, q.scissor[0], q.scissor[1], q.scissor[2], q.scissor[3]);
@@ -287,12 +362,11 @@ namespace PuchiGl
 	}
 	static bool Poner(GLenum modo, const void* vertices, u32 cuantos, u32 paso, const u32* indices, u32 cuantosIndices);
 	static void SoltarCapas();
-	static void SoltarTodo();
 	static void SoltarSiUsa(GLuint textura);
 	void Vaciar()
 	{
 		SoltarTodo();
-		SincronizarDibujo();
+		SincronizarDibujo(false);
 		auto& q = s_quiere;
 		auto& t = s_tiene;
 		if(Cambia(t.fbLectura, q.fbLectura)) Apuntar(O_FB, GL_READ_FRAMEBUFFER, q.fbLectura);
@@ -604,10 +678,32 @@ namespace PuchiGl
 	//
 	//Dos dibujos que no se tocan dan lo mismo en cualquier orden, y los que se tocan conservan el suyo: sale la misma imagen.
 	bool g_esperas = true;
+	//Qué cuadros de 16 x 16 puntos toca cada dibujo (v0.141.0). Por el rectángulo que lo rodea, casi todas las piezas de un coche
+	//se tocan, y cada una esperaba a la anterior
+	bool g_porCuadros = true;
+	struct Cuadros
+	{
+		uint64_t filas[64];
+		void Vaciar() { memset(filas, 0, sizeof(filas)); }
+		void Poner(float x0, float y0, float x1, float y1)
+		{
+			const auto cuadro = [](float v) { return static_cast<int>(std::clamp(v, 0.0f, 1023.0f)) >> 4; };
+			const int a = cuadro(x0), b = cuadro(x1), desde = cuadro(y0), hasta = cuadro(y1);
+			const uint64_t fila = (~0ull << a) & (~0ull >> (63 - b));
+			for(int y = desde; y <= hasta; y++) filas[y] |= fila;
+		}
+		bool Toca(const Cuadros& otros) const
+		{
+			uint64_t t = 0;
+			for(int y = 0; y < 64; y++) t |= filas[y] & otros.filas[y];
+			return t != 0;
+		}
+	};
 	struct Espera
 	{
 		Tanda tanda;
 		float x0, y0, x1, y1;
+		Cuadros cuadros;
 		u32 nivel;
 		bool copia;
 		GLint copiaX, copiaY, copiaAncho, copiaAlto;
@@ -655,15 +751,6 @@ namespace PuchiGl
 		}
 		s_niveles = 0;
 	}
-	//Qué se dibuja en cada framebuffer y con qué profundidad: Play! lo repite en cada cambio de recorte
-	struct Marco
-	{
-		GLenum dibuja = GL_COLOR_ATTACHMENT0;
-		GLuint profundidad = 0;
-		GLuint textura = 0;
-	};
-	static std::unordered_map<GLuint, Marco> s_marcos;
-
 	//---- Los apartes (v0.138.0) ----
 	//
 	//Need for Speed: Most Wanted y Burnout 3 dibujan a la vez la carrera y lo que reflejan los coches, tres imágenes de 64 x 64:
@@ -822,12 +909,33 @@ namespace PuchiGl
 		//Un punto o una línea ocupan más que sus vértices
 		const float margen = (modo == GL_TRIANGLES) ? 1 : 3;
 		x0 -= margen, y0 -= margen, x1 += margen, y1 += margen;
+		static Cuadros cuadros;
+		cuadros.Vaciar();
+		const u32 puntos = n ? n : cuantos;
+		if(g_porCuadros && modo == GL_TRIANGLES)
+		{
+			for(u32 i = 0; i + 2 < puntos; i += 3)
+			{
+				float a0 = 1e30f, b0 = 1e30f, a1 = -1e30f, b1 = -1e30f;
+				for(u32 k = 0; k < 3; k++)
+				{
+					memcpy(p, v + (n ? indices[i + k] : i + k) * paso, 8);
+					a0 = std::min(a0, p[0]), a1 = std::max(a1, p[0]);
+					b0 = std::min(b0, p[1]), b1 = std::max(b1, p[1]);
+				}
+				cuadros.Poner(a0 - margen, b0 - margen, a1 + margen, b1 + margen);
+			}
+		}
+		else
+		{
+			cuadros.Poner(x0, y0, x1, y1);
+		}
 		u32 nivel = 0;
 		bool toca = false;
 		for(u32 i = 0; i < s_nEsperas; i++)
 		{
 			const auto& e = s_esperas[i];
-			if(x0 > e.x1 || x1 < e.x0 || y0 > e.y1 || y1 < e.y0) continue;
+			if(x0 > e.x1 || x1 < e.x0 || y0 > e.y1 || y1 < e.y0 || !cuadros.Toca(e.cuadros)) continue;
 			toca = true;
 			nivel = std::max(nivel, e.nivel);
 		}
@@ -835,6 +943,7 @@ namespace PuchiGl
 		if(s_nEsperas == s_esperas.size()) s_esperas.emplace_back();
 		auto& e = s_esperas[s_nEsperas++];
 		e.x0 = x0, e.y0 = y0, e.x1 = x1, e.y1 = y1;
+		e.cuadros = cuadros;
 		e.nivel = nivel + (copia && toca ? 1 : 0);
 		e.copia = copia;
 		if(copia)
@@ -911,12 +1020,12 @@ namespace PuchiGl
 			return false;
 		}
 		g_cuenta.dibujos++;
-		s_dibujado = true;
 		const u32 bytes = cuantos * paso;
 		//Todo lo del dibujo va en el mismo lote
 		if(s_n + SITIO_DIBUJO > PALABRAS || s_finVertices + bytes > CAPACIDAD_VERTICES || s_finParametros + 4 * std::max<u32>(s_alinear, 256) > CAPACIDAD_PARAMETROS ||
 		   (n && (s_finVertices / paso + cuantos > MAXIMO_INDICE || s_finIndices + n + 1 > CAPACIDAD_INDICES))) VaciarCola();
-		SincronizarDibujo();
+		SincronizarDibujo(true);
+		s_dibujado = true;
 		SincronizarParametros();
 		const u32 primero = s_finVertices / paso;
 		memcpy(s_vertices + s_finVertices, vertices, bytes);
@@ -966,7 +1075,8 @@ namespace PuchiGl
 	{
 		if(!g_activo) return ::glDrawArrays(modo, primero, cuantos);
 		SoltarTodo();
-		SincronizarDibujo();
+		SincronizarDibujo(true);
+		s_dibujado = true;
 		Apuntar(O_DIBUJO, modo, primero, cuantos);
 		s_ultimoDibujo = NADA;	//sus vértices no son los de la zona
 		s_dibujos++;
@@ -1129,8 +1239,10 @@ namespace PuchiGl
 		Apuntar(O_TEX_IMAGEN, nivel, interno, w, h, formato, tipo, p);
 		if(p) g_cuenta.subidas++;
 	}
+	bool g_subidaEntera = false;
 	void TexSubImage2D(GLenum destino, GLint nivel, GLint x, GLint y, GLsizei w, GLsizei h, GLenum formato, GLenum tipo, const void* datos)
 	{
+		if(g_subidaEntera) return TexImage2D(destino, nivel, formato, w, h, 0, formato, tipo, datos);
 		if(g_sinSubir) return;
 		if(!g_activo) return ::glTexSubImage2D(destino, nivel, x, y, w, h, formato, tipo, datos);
 		SoltarSiUsa(TexturaActual());
@@ -1199,8 +1311,12 @@ namespace PuchiGl
 	{
 		if(!g_activo || destino == GL_READ_FRAMEBUFFER || sitio != GL_DEPTH_ATTACHMENT || !s_quiere.fbDibujo)
 			return Directa(::glFramebufferRenderbuffer, destino, sitio, tipo, bufer);
-		if(!Cambia(s_marcos[s_quiere.fbDibujo].profundidad, bufer)) return;
+		auto& marco = s_marcos[s_quiere.fbDibujo];
+		if(marco.profundidad == bufer) return;
 		SoltarTodo();
+		marco.profundidad = bufer;
+		if(g_profundidadJusta) return;
+		marco.puesta = bufer;
 		if(s_n + SITIO_DIBUJO > PALABRAS) VaciarCola();
 		if(Cambia(s_tiene.fbDibujo, s_quiere.fbDibujo)) Apuntar(O_FB, GL_DRAW_FRAMEBUFFER, s_quiere.fbDibujo);
 		Apuntar(O_FB_PROFUNDIDAD, sitio, bufer);
@@ -1211,7 +1327,10 @@ namespace PuchiGl
 		Vaciar();
 		for(GLsizei i = 0; i < n; i++)
 			for(auto& m : s_marcos)
+			{
 				if(m.second.profundidad == buferes[i]) m.second.profundidad = NADA;
+				if(m.second.puesta == buferes[i]) m.second.puesta = NADA;
+			}
 		::glDeleteRenderbuffers(n, buferes);
 	}
 	void DeleteFramebuffers(GLsizei n, const GLuint* fbs)

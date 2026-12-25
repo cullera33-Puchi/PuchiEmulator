@@ -52,6 +52,10 @@ namespace PuchiGl
 	//Un dibujo que lee una copia de la imagen (la prueba de alfa de destino) espera a los siguientes, y las copias de varios se
 	//hacen de una vez (v0.138.0, en PuchiGl.cpp, las esperas). La copia, para el dibujo siguiente, a la textura enlazada
 	extern bool g_esperas;
+	extern bool g_porCuadros;	//(v0.141.0)
+	extern bool g_profundidadJusta;	//(v0.141.0)
+	void ConProfundidad();
+	extern bool g_subidaEntera;	//glTexSubImage2D da la textura entera, con su medida (v0.141.0)
 	extern bool g_apartes;	//lo que se dibuja en otras imágenes más pequeñas, junto (v0.138.0, los apartes)
 	void CopiaPrevia(GLint x, GLint y, GLsizei w, GLsizei h);
 	void FramebufferTexture2D(GLenum destino, GLenum sitio, GLenum tipo, GLuint textura, GLint nivel);
@@ -140,13 +144,13 @@ namespace PuchiGl
 #define glUniform1f(...) PuchiGl::Directa(::glUniform1f, __VA_ARGS__)
 #define glUniform4f(...) PuchiGl::Directa(::glUniform4f, __VA_ARGS__)
 #define glUniform2f(...) PuchiGl::Directa(::glUniform2f, __VA_ARGS__)
-#define glClear(...) PuchiGl::Directa(::glClear, __VA_ARGS__)
+#define glClear(...) (PuchiGl::ConProfundidad(), PuchiGl::Directa(::glClear, __VA_ARGS__))
 #define glClearColor(...) PuchiGl::Directa(::glClearColor, __VA_ARGS__)
 #define glClearDepthf(...) PuchiGl::Directa(::glClearDepthf, __VA_ARGS__)
 #define glReadBuffer(...) PuchiGl::Directa(::glReadBuffer, __VA_ARGS__)
 #define glReadPixels(...) PuchiGl::Directa(::glReadPixels, __VA_ARGS__)
 #define glGetError(...) PuchiGl::Directa(::glGetError)
-#define glBlitFramebuffer(...) PuchiGl::Directa(::glBlitFramebuffer, __VA_ARGS__)
+#define glBlitFramebuffer(...) (PuchiGl::ConProfundidad(), PuchiGl::Directa(::glBlitFramebuffer, __VA_ARGS__))
 #define glCopyTexSubImage2D PuchiGl::CopyTexSubImage2D
 #define glCompressedTexSubImage2D(...) PuchiGl::Directa(::glCompressedTexSubImage2D, __VA_ARGS__)
 #define glFramebufferTexture2D PuchiGl::FramebufferTexture2D

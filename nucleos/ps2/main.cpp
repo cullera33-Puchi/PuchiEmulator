@@ -188,6 +188,7 @@ extern bool g_puchiLotesIopActivos;
 extern bool g_puchiTablaComun;
 extern bool g_puchiCargarProfundidad;
 extern bool g_puchiAlfaDestino;
+extern bool g_puchiSubidasJuntas;
 extern bool g_puchiSaltarEsperasIop;
 extern bool g_puchiEnLinea;
 extern bool g_puchiEsperasDos;
@@ -261,6 +262,14 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 	{
 		PuchiGl::g_esperas = valor & 1;
 		PuchiGl::g_apartes = valor & 2;
+	}
+	// (v0.141.0) Más de lo mismo: los trozos que se suben a una imagen, juntos (1), y qué dibujos se tocan, por cuadros de
+	// 16 puntos y no por el rectángulo que los rodea (2); y la profundidad, solo en las imágenes que la usan (4)
+	if(clave == 97)
+	{
+		g_puchiSubidasJuntas = valor & 1;
+		PuchiGl::g_porCuadros = valor & 2;
+		PuchiGl::g_profundidadJusta = valor & 4;
 	}
 	// (v0.138.0) Los vértices que siguen al primer triángulo de una tanda, de una vez
 	if(clave == 89) g_puchiSeguidos = valor != 0;

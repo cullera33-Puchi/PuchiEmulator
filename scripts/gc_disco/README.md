@@ -30,6 +30,7 @@ El resultado es reproducible: con el mismo compilador sale byte a byte igual.
 | `prueba-gc-cambia.iso` | 32 KB | El programa compilado con `CAMBIA_CODIGO`: cambia su propio código al arrancar (v0.81.16) |
 | `prueba-gc-ahorro.iso` | 32 KB | El programa compilado con `COPIAS_SUELTAS`: copias de la imagen que no se hacen siempre (v0.122.0) |
 | `prueba-gc-borrados.iso` | 32 KB | El programa compilado con `BORRADOS`: trozos borrados y copiados, y parámetros que el sombreador no lee (v0.138.0) |
+| `prueba-gc-aparte.iso` | 64 KB | El programa compilado con `APARTE`: trozos que se dibujan solo para copiarlos (v0.141.0) |
 
 ## El disco
 
@@ -229,3 +230,7 @@ Con «Ahorrar batería», la app no dibuja una de cada dos imágenes en los jueg
 ## El disco con trozos borrados (v0.138.0)
 
 `prueba-gc-borrados.iso` lleva otros ocho cuadros en el mismo sitio que el anterior, para lo que el núcleo deja para después o no manda (v0.138.0). De izquierda a derecha: un trozo copiado y borrado a la vez, el mismo copiado otra vez sin dibujar nada, uno borrado y sin dibujar, uno borrado y dibujado, una copia con un trozo borrado y otro no, uno borrado en profundidad, una textura con las coordenadas a otra escala y una constante que cambia mientras dibuja un sombreador que no la lee. Bien hecho, todos verdes.
+
+## El disco con trozos aparte (v0.141.0)
+
+`prueba-gc-aparte.iso` lleva ocho cuadros en el mismo sitio, para lo que el núcleo dibuja en una imagen pequeña porque el juego solo lo quiere para copiarlo. De izquierda a derecha: un trozo que baja más que la pantalla, con la profundidad borrada en la imagen anterior (como en F-Zero GX); una copia a la mitad; un trozo a medio dibujar; tres que una vez de cada 80 hacen algo que no cabe en la imagen pequeña (dibujar fuera, dejar la profundidad y copiar un rectángulo más grande) y guardan lo que salió esa vez; dos copias del mismo trozo con un dibujo en medio; y uno que se queda borrado a la vista. Bien hecho, todos verdes.

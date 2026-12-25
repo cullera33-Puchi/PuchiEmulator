@@ -504,6 +504,12 @@ EMSCRIPTEN_KEEPALIVE void gc_ajuste(int clave, int valor)
   case 38:  // lo que hace cada interrupción, sin el intérprete (v0.138.0); 0, como antes. Antes de traducir
     Puchi::g_tr_interrup = valor != 0;
     break;
+  case 40:  // lo que el juego dibuja en un trozo para copiarlo, en una imagen pequeña (v0.141.0; 0, como antes)
+    PuchiGL::g_aparte = valor != 0;
+    break;
+  case 41:  // lo que la tarjeta gráfica no tiene que leer ni guardar (v0.141.0; 0, como antes)
+    PuchiGL::g_justo = valor != 0;
+    break;
   case 39:  // los registros del hardware, sin la MMU (v0.138.0); 0, como antes
     s_registros_directos = valor != 0;
     break;
@@ -993,6 +999,10 @@ EMSCRIPTEN_KEEPALIVE double gc_medida(int cual)
     return static_cast<double>(Puchi::g_despertares);
   case 71:  // y las que se ha dejado para cuando haya más
     return static_cast<double>(Puchi::g_avisos_guardados);
+  case 73:  // trozos dibujados aparte (v0.141.0)
+    return static_cast<double>(PuchiGL::g_cuenta.apartes);
+  case 74:  // y los que ha habido que llevar a la imagen
+    return static_cast<double>(PuchiGL::g_cuenta.pegados);
   case 72:  // copias de la pantalla rotas que se han quitado al cargar un estado antiguo (v0.140.0)
     return static_cast<double>(Puchi::g_copias_rotas);
   default:

@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.141.0",
+    "fecha": "25/12/2026",
+    "cambios": [
+      "F-Zero GX: los retratos de los pilotos se dibujan aparte y la tarjeta gráfica trabaja mucho menos en carrera.",
+      "Gran Turismo 4: la tarjeta gráfica mueve un 40 % menos de datos, con la misma imagen. Se tiene que notar más a x1,25 y x1,5.",
+      "También baja en Los Simpson: Hit & Run, Need for Speed: Most Wanted, Mario Golf, Mario Power Tennis y Beyond Good & Evil."
+    ]
+  },
+  {
     "version": "0.140.0",
     "fecha": "25/12/2026",
     "cambios": [

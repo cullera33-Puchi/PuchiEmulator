@@ -1,5 +1,18 @@
 # Cambios
 
+## 0.141.0 (25/12/2026)
+
+Menos trabajo para la tarjeta gráfica en GameCube y PlayStation 2. Sin probar en el iPhone.
+
+La del iPhone lee la imagen y la profundidad enteras cada vez que empieza a dibujar en una imagen, y las guarda al acabar. Eso crece con la resolución al cuadrado, y es de lo que más cuesta jugar a x1,5 o x2.
+
+- GameCube, F-Zero GX: los retratos de los seis primeros pilotos se dibujaban en una esquina de la imagen, uno a uno, y cada uno cortaba la imagen principal. Ahora van en una imagen pequeña aparte. Con los seis en pantalla, la tarjeta gráfica mueve 11 MB por imagen en lugar de 46; sin ellos, 7 en lugar de 13. Lo mismo con las sombras de Mario Golf.
+- GameCube, todos los juegos: las copias de la pantalla ya no leen antes lo que van a tapar, y la profundidad se quita en los tramos en los que ningún dibujo la usa. Mario Power Tennis y Beyond Good & Evil, un 17 % menos.
+- PlayStation 2: la profundidad solo se carga en las imágenes que la usan, y lo que el procesador escribe en una imagen se sube de una vez. En una carrera de Gran Turismo 4, de 92 a 55 MB por campo (un 40 % menos); en Los Simpson: Hit & Run, un 17 % menos, y en Need for Speed: Most Wanted, un 12 %.
+- La imagen es la misma en los guardados y capturas del usuario y en los discos de prueba, a x1 y, en parte de ellos, a x1,5. En F-Zero GX, algún punto de los retratos cambia en 1 de 255.
+- Disco de prueba propio (`prueba-gc-aparte.iso`) con lo que puede salir mal al dibujar aparte. «Rendimiento» lleva `glApartes` y `glPegados` en GameCube.
+- Descartado: dibujar antes las carrocerías que los reflejos en Gran Turismo 4. Quitaría como mucho una de las cinco copias de la pantalla que hacen falta.
+
 ## 0.140.0 (25/12/2026)
 
 FSR más ligero en PlayStation 2 y GameCube, dos resoluciones más en GameCube y las manchas de F-Zero GX. Sin probar en el iPhone.

@@ -8573,42 +8573,51 @@ test('GameCube: con «Ahorrar batería» se dibuja una de cada dos imágenes, si
   expect(registro).not.toContain('El emulador ha fallado')
 })
 
-test('GameCube: lo que se borra tarde, las copias de un trozo borrado y los parámetros que no se mandan dejan la misma imagen, de x1 a x1,75 (v0.138.0)', async ({ page, browserName }) => {
-  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
-  test.setTimeout(150_000)
-  await page.goto('/')
-  await selector(page).setInputFiles(rom('prueba-gc-borrados.iso'))
-  await expect(page.getByText('Juego añadido a GameCube')).toBeVisible({ timeout: 20_000 })
-  await entrar(page, 'GameCube')
-  await page.getByRole('button', { name: /^prueba-gc-borrados, GameCube/ }).first().click()
-  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 90_000 })
-  const medida = () => page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => `${c.width}x${c.height}`)
-  // Los ocho cuadros de abajo, en verde (`borrados` en scripts/gc_disco/prueba.c dice qué mira cada uno)
-  const verdes = () =>
-    page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => {
-      const t = document.createElement('canvas')
-      t.width = c.width
-      t.height = c.height
-      const g = t.getContext('2d')!
-      g.drawImage(c, 0, 0)
-      return Array.from({ length: 8 }, (_, i) => {
-        const [r, v, a] = g.getImageData(Math.round(((507 + 17 * i) * c.width) / 640), Math.round((462 * c.height) / 480), 1, 1).data
-        return v > 200 && r < 50 && a < 50 ? 'verde' : `${r},${v},${a}`
+for (const { disco, que } of [
+  { disco: 'prueba-gc-borrados', que: 'lo que se borra tarde, las copias de un trozo borrado y los parámetros que no se mandan dejan la misma imagen, de x1 a x1,75 (v0.138.0)' },
+  { disco: 'prueba-gc-aparte', que: 'lo que se dibuja en un trozo para copiarlo va a una imagen pequeña, y si algo no cabe vuelve a la grande, con la misma imagen, de x1 a x1,75 (v0.141.0)' },
+])
+  test(`GameCube: ${que}`, async ({ page, browserName }) => {
+    test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+    test.setTimeout(150_000)
+    await page.goto('/')
+    await selector(page).setInputFiles(rom(`${disco}.iso`))
+    await expect(page.getByText('Juego añadido a GameCube')).toBeVisible({ timeout: 20_000 })
+    await entrar(page, 'GameCube')
+    await page.getByRole('button', { name: new RegExp(`^${disco}, GameCube`) }).first().click()
+    await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 90_000 })
+    const medida = () => page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => `${c.width}x${c.height}`)
+    // Los ocho cuadros de abajo, en verde (`borrados` y `aparte` en scripts/gc_disco/prueba.c dicen qué mira cada uno)
+    const verdes = () =>
+      page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => {
+        const t = document.createElement('canvas')
+        t.width = c.width
+        t.height = c.height
+        const g = t.getContext('2d')!
+        g.drawImage(c, 0, 0)
+        return Array.from({ length: 8 }, (_, i) => {
+          const [r, v, a] = g.getImageData(Math.round(((507 + 17 * i) * c.width) / 640), Math.round((462 * c.height) / 480), 1, 1).data
+          return v > 200 && r < 50 && a < 50 ? 'verde' : `${r},${v},${a}`
+        })
       })
-    })
-  await expect.poll(verdes, { timeout: 60_000 }).toEqual(Array(8).fill('verde'))
-  // Con decimales, las zonas que se copian tienen que caer en su sitio (x1,25 y x1,75, v0.140.0)
-  for (const [f, lienzo] of [['x1,25', '800x600'], ['x1,5', '960x720'], ['x1,75', '1120x840']] as const) {
-    await page.getByRole('button', { name: 'Menú' }).click()
-    await page.getByRole('button', { name: /^Pantalla/ }).click()
-    await page.getByRole('radiogroup', { name: 'Resolución de GameCube' }).getByRole('radio', { name: f, exact: true }).click()
-    await page.getByRole('button', { name: 'Volver al menú' }).click()
-    await page.getByRole('button', { name: 'Seguir jugando' }).click()
-    await expect.poll(medida, { timeout: 30_000, message: f }).toBe(lienzo)
-    await expect.poll(verdes, { timeout: 60_000, message: f }).toEqual(Array(8).fill('verde'))
-  }
-  expect(await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')).not.toContain('El emulador ha fallado')
-})
+    await expect.poll(verdes, { timeout: 60_000 }).toEqual(Array(8).fill('verde'))
+    if (disco === 'prueba-gc-aparte') {
+      const medidas = async (cual: string) => Math.max(0, ...(await deRegistro(page, 'Rendimiento')).map((r) => Number(r.detalle?.[cual] ?? 0)))
+      await expect.poll(() => medidas('glApartes'), { timeout: 60_000 }).toBeGreaterThan(1)
+      await expect.poll(() => medidas('glPegados'), { timeout: 60_000 }).toBeGreaterThan(0)
+    }
+    // Con decimales, las zonas que se copian tienen que caer en su sitio (x1,25 y x1,75, v0.140.0)
+    for (const [f, lienzo] of [['x1,25', '800x600'], ['x1,5', '960x720'], ['x1,75', '1120x840']] as const) {
+      await page.getByRole('button', { name: 'Menú' }).click()
+      await page.getByRole('button', { name: /^Pantalla/ }).click()
+      await page.getByRole('radiogroup', { name: 'Resolución de GameCube' }).getByRole('radio', { name: f, exact: true }).click()
+      await page.getByRole('button', { name: 'Volver al menú' }).click()
+      await page.getByRole('button', { name: 'Seguir jugando' }).click()
+      await expect.poll(medida, { timeout: 30_000, message: f }).toBe(lienzo)
+      await expect.poll(verdes, { timeout: 60_000, message: f }).toEqual(Array(8).fill('verde'))
+    }
+    expect(await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')).not.toContain('El emulador ha fallado')
+  })
 
 test('GameCube: un juego a 60 que no llega a su velocidad dibuja la mitad de imágenes (v0.123.0)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_WEBGL_HILO)

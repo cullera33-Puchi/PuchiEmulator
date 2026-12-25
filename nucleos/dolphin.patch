@@ -404,10 +404,10 @@ index f1453bc..a3d5491 100644
  // Private initialization functions
 diff --git a/Source/Core/Common/GL/GLExtensions/PuchiCola.cpp b/Source/Core/Common/GL/GLExtensions/PuchiCola.cpp
 new file mode 100644
-index 0000000..d67cb2e
+index 0000000..7b29a6a
 --- /dev/null
 +++ b/Source/Core/Common/GL/GLExtensions/PuchiCola.cpp
-@@ -0,0 +1,1131 @@
+@@ -0,0 +1,1724 @@
 +// PuchiEmulator (v0.95.3): órdenes de OpenGL en lotes (ver PuchiCola.h).
 +//
 +// Desde la v0.117.0, las funciones de estado solo apuntan lo que quiere Dolphin, y antes de cada dibujo va a la
@@ -440,6 +440,8 @@ index 0000000..d67cb2e
 +u32 g_dibujos_por_lote = 128;
 +bool g_vestir = true;
 +bool g_borrar_tarde = true;
++bool g_aparte = true;
++bool g_justo = true;
 +Cuenta g_cuenta;
 +std::atomic<int> g_mejora{0};
 +std::atomic<bool> g_lienzo_nuevo{false};
@@ -475,6 +477,8 @@ index 0000000..d67cb2e
 +  O_CLEAR,
 +  O_TEX_F,
 +  O_TEX_BORRAR,
++  O_PEGAR,
++  O_PROFUNDIDAD,
 +};
 +
 +constexpr u32 CAPACIDAD = 1 << 15;
@@ -527,6 +531,8 @@ index 0000000..d67cb2e
 +      case 23: gl.clear(u[p + 1]); p += 2; break;
 +      case 24: if (u[p + 1] < 0x2900) gl.texParameteri(0x8C1A, u[p + 1], f[p + 2]); else gl.texParameterf(0x8C1A, u[p + 1], f[p + 2]); p += 3; break;
 +      case 25: { var t = u[p + 1]; if (GL.textures[t]) { gl.deleteTexture(GL.textures[t]); GL.textures[t].name = 0; GL.textures[t] = null; } p += 2; break; }
++      case 26: gl.puchiPegar(u[p + 1], u[p + 2], u[p + 3], u[p + 4], u[p + 5], u[p + 6], u[p + 7], u[p + 8], u[p + 9], u[p + 10]); p += 11; break;
++      case 27: if (u[p + 2]) gl.framebufferTextureLayer(0x8CA9, 0x8D00, u[p + 2] == 2 ? GL.textures[u[p + 1]] : null, 0, 0); p += 3; break;
 +      default: err('puchi_gl_lote: orden ' + u[p]); return;
 +    }
 +  }
@@ -746,10 +752,28 @@ index 0000000..d67cb2e
 +  }
 +}
 +
++// ---- Lo que la tarjeta gráfica no tiene que leer (v0.141.0, gc_ajuste 41) ----
++//
++// La del iPhone lee la imagen y la profundidad enteras al empezar a dibujar en una imagen y las guarda al acabar. Lo que se va
++// a dibujar entero (las copias de la imagen a una textura) se borra antes: así no lo lee. Y si en un tramo ningún dibujo usa
++// la profundidad (el marcador, los efectos de pantalla), se quita: al empezarlo se deja un hueco en la cola, y al acabarlo ya
++// se sabe
++GLuint s_descartar = 0;
++GLuint s_fb_imagen = 0, s_z_imagen = 0;  // la imagen de la consola y su profundidad
++u32 s_hueco_z = SIN_DIBUJO;  // dónde está ese hueco
++
 +void PonerDestino(GLuint fb)
 +{
-+  if (!Cambia(s_tiene.fb_dibujo, fb))
++  if (s_tiene.fb_dibujo == fb)
 +    return;
++  if (s_hueco_z != SIN_DIBUJO)
++  {
++    const u32* const p = s_cola + s_hueco_z;
++    const u32 textura = p[1];
++    s_cola[std::exchange(s_hueco_z, SIN_DIBUJO) + 2] = 1;
++    Apuntar(O_PROFUNDIDAD, textura, 2);
++  }
++  s_tiene.fb_dibujo = fb;
 +  Apuntar(O_BIND_FRAMEBUFFER, GL_DRAW_FRAMEBUFFER, fb);
 +  g_cuenta.destinos++;
 +}
@@ -781,7 +805,24 @@ index 0000000..d67cb2e
 +{
 +  const Estado& q = s_quiere;
 +  Estado& t = s_tiene;
++  const bool nuevo = t.fb_dibujo != q.fb_dibujo;
++  if (std::exchange(s_descartar, 0) == q.fb_dibujo && q.fb_dibujo && nuevo)
++  {
++    PonerDestino(q.fb_dibujo);
++    if (Cambia(t.caps[3], 0))
++      Apuntar(O_DISABLE, CAPS[3]);
++    if (Cambia(t.color, 15))
++      Apuntar(O_COLOR_MASK, 15);
++    Apuntar(O_CLEAR, GL_COLOR_BUFFER_BIT);
++  }
++  if (q.caps[1] && (q.z || q.z_func != GL_ALWAYS))
++    s_hueco_z = SIN_DIBUJO;
 +  SincronizarDestino();
++  if (nuevo && g_justo && q.fb_dibujo && q.fb_dibujo == s_fb_imagen && !(q.caps[1] && (q.z || q.z_func != GL_ALWAYS)))
++  {
++    s_hueco_z = s_n;
++    Apuntar(O_PROFUNDIDAD, s_z_imagen, 0);
++  }
 +  if (Cambia(t.programa, q.programa))
 +    Apuntar(O_USE_PROGRAM, q.programa);
 +  if (Cambia(t.vao, q.vao))
@@ -810,65 +851,554 @@ index 0000000..d67cb2e
 +  SincronizarTexturas();
 +}
 +
++void Soltar(GLuint& quiere, GLuint& tiene, GLuint nombre)
++{
++  if (quiere == nombre)
++    quiere = 0;
++  if (tiene == nombre)
++    tiene = 0;
++}
++
 +// ---- Borrar tarde (v0.138.0) ----
 +
 +struct Borrado
 +{
-+  bool vale = false;
-+  GLuint fb = 0, texturas[2] = {};  // la imagen: su color y su profundidad
 +  GLbitfield que = 0;
 +  int scissor[4] = {}, color = 15;
 +  float limpiar[4] = {}, limpiar_z = 1;
 +};
-+Borrado s_borrado;
++constexpr GLbitfield COLOR_Y_Z = GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT;
++constexpr int RGB = 7, RGBA = 15;  // de la máscara del color
++// Los que faltan por hacer, del más antiguo al último, todos de la misma imagen
++Borrado s_borrados[4];
++u32 s_nborrados = 0;
++// Los ya hechos en los que no se ha dibujado nada después (v0.141.0). F-Zero GX dibuja los retratos en un trozo que baja más que
++// la pantalla: al borrarla, lo de abajo sigue borrado de la imagen anterior
++Borrado s_hechos[8];
++u32 s_nhechos = 0;
++struct
++{
++  GLuint fb = 0, texturas[2] = {};  // su color y su profundidad
++  int ancho = 0, alto = 0;
++} s_imagen, s_imagen_nueva;
 +bool s_borrar_tarde;  // el siguiente glClear es el de la imagen
-+GLuint s_texturas_imagen[2];
++
++bool Dentro(const int* a, const int* de)
++{
++  return a[0] >= de[0] && a[1] >= de[1] && a[0] + a[2] <= de[0] + de[2] && a[1] + a[3] <= de[1] + de[3];
++}
++bool SeCortan(const int* a, const int* b)
++{
++  return a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3];
++}
++
++// ---- Dibujar aparte (v0.141.0) ----
++//
++// F-Zero GX dibuja los retratos de los seis primeros, de uno en uno, en una esquina de la imagen: borra el trozo, dibuja,
++// lo copia a una textura y lo vuelve a borrar. Mario Golf hace lo mismo con las sombras. Cada copia corta la pasada, y el iPhone
++// guarda y vuelve a cargar la imagen entera, con su profundidad. Como el trozo empieza y acaba borrado, da igual dónde se
++// dibuje: va a una imagen pequeña. Antes hay que haber visto al juego hacerlo dos veces con ese trozo. Si algo no cuadra (un
++// dibujo fuera del trozo, otra lectura), lo dibujado se pega en la imagen y sigue como siempre.
++
++struct
++{
++  GLuint fb = 0, color = 0, z = 0;
++  int ancho = 0, alto = 0;
++} s_pequena;
++struct Trozo
++{
++  int r[4] = {};
++  int bien = 0;  // las veces que ha empezado y acabado borrado; negativo, las que faltan para volver a mirarlo
++};
++Trozo s_trozos[16];
++u32 s_ntrozos = 0;
++int s_aparte = -1;      // el trozo que se está dibujando en la imagen pequeña
++bool s_trozo_z = false;  // ha empezado con la profundidad borrada: si no, solo vale para lo que no la mira
++bool s_con_z = false;    // y ha escrito en ella
++int s_trozo_color = 15;  // 7 si el alfa no se borra (Mario Golf): entonces no se puede escribir ni leer
++// Lo que ocupan los dibujos en la imagen desde el último borrado: desde y hasta
++int s_caja[4] = {};
++bool s_hay_caja = false;
++// La copia puede leer unas filas de más por abajo y por arriba, para su filtro (Mario Golf): también están en la imagen pequeña,
++// si en la grande son del mismo color y de la misma profundidad. MARGEN, par y lo que hace falta hasta a x3
++constexpr int MARGEN = 4;
++bool s_con_margen = false;
++int s_origen[2] = {};   // el sitio de la imagen que hace de (0, 0) en la pequeña
++int s_leer_aparte = 0;  // el dibujo siguiente es la copia: 1, del color; 2, de la profundidad
++constexpr int VECES_BIEN = 2;
++constexpr int CASTIGO = -60;
++
++EM_JS(int, puchi_gl_pequena, (int w, int h, u32* salida), {
++  var gl = GLctx;
++  var textura = gl.getParameter(0x8C1D), dibujo = gl.getParameter(0x8CA6), lectura = gl.getParameter(0x8CAA);
++  var hacer = function(formato) {
++    var t = gl.createTexture(), n = GL.getNewId(GL.textures);
++    gl.bindTexture(0x8C1A, t);
++    gl.texStorage3D(0x8C1A, 1, formato, w, h, 1);
++    t.name = n;
++    GL.textures[n] = t;
++    return n;
++  };
++  var c = hacer(0x8058), z = hacer(0x8CAC), f = gl.createFramebuffer(), n = GL.getNewId(GL.framebuffers);
++  f.name = n;
++  GL.framebuffers[n] = f;
++  gl.bindFramebuffer(0x8D40, f);
++  gl.framebufferTextureLayer(0x8D40, 0x8CE0, GL.textures[c], 0, 0);
++  gl.framebufferTextureLayer(0x8D40, 0x8D00, GL.textures[z], 0, 0);
++  var bien = gl.checkFramebufferStatus(0x8D40) == 0x8CD5;
++  gl.bindTexture(0x8C1A, textura);
++  gl.bindFramebuffer(0x8CA9, dibujo);
++  gl.bindFramebuffer(0x8CA8, lectura);
++  HEAPU32[salida >>> 2] = n;
++  HEAPU32[(salida >>> 2) + 1] = c;
++  HEAPU32[(salida >>> 2) + 2] = z;
++  // Pasa lo dibujado a su sitio de la imagen y deja el contexto como estaba. Casi nunca hace falta: no importa que pregunte
++  gl.puchiPegar = function(fb, color, prof, x, y, w, h, ox, oy, mascara) {
++    var m = gl.puchiPegado;
++    if (!m) {
++      var p = gl.createProgram();
++      [[0x8B31, 'void main(){vec2 p=vec2(gl_VertexID&1,gl_VertexID>>1)*4.0-1.0;gl_Position=vec4(p,0.0,1.0);}'],
++       [0x8B30, 'uniform highp sampler2DArray c;uniform highp sampler2DArray z;uniform highp ivec2 o;out highp vec4 s;void main(){highp ivec3 p=ivec3(ivec2(gl_FragCoord.xy)-o,0);s=texelFetch(c,p,0);gl_FragDepth=texelFetch(z,p,0).r;}']].forEach(function(par) {
++        var s = gl.createShader(par[0]);
++        gl.shaderSource(s, '#version 300 es\nprecision highp float;' + par[1]);
++        gl.compileShader(s);
++        gl.attachShader(p, s);
++      });
++      gl.linkProgram(p);
++      var cerca = gl.createSampler();
++      [0x2800, 0x2801].forEach(function(q) { gl.samplerParameteri(cerca, q, 0x2600); });
++      m = gl.puchiPegado = { p: p, vao: gl.createVertexArray(), cerca: cerca, c: gl.getUniformLocation(p, 'c'), z: gl.getUniformLocation(p, 'z'), o: gl.getUniformLocation(p, 'o') };
++    }
++    var caps = [0x0B44, 0x0B71, 0x0BE2, 0x0C11], estan = caps.map(function(q) { return gl.isEnabled(q); });
++    var programa = gl.getParameter(0x8B8D), vao = gl.getParameter(0x85B5), unidad = gl.getParameter(0x84E0), fbs = gl.getParameter(0x8CA6);
++    var recorte = gl.getParameter(0x0C10), vista = gl.getParameter(0x0BA2), rango = gl.getParameter(0x0B70);
++    var escribe = gl.getParameter(0x0B72), colores = gl.getParameter(0x0C23), prueba = gl.getParameter(0x0B74);
++    var puestas = [color, prof].map(function(n, u) {
++      gl.activeTexture(0x84C0 + u);
++      var r = [gl.getParameter(0x8C1D), gl.getParameter(0x8919)];
++      gl.bindTexture(0x8C1A, n ? GL.textures[n] : null);
++      gl.bindSampler(u, m.cerca);
++      return r;
++    });
++    gl.bindFramebuffer(0x8CA9, GL.framebuffers[fb]);
++    gl.disable(0x0B44);
++    gl.disable(0x0BE2);
++    gl.enable(0x0B71);
++    gl.enable(0x0C11);
++    gl.depthFunc(0x0207);
++    // Si no ha escrito en ella, la profundidad de la imagen se queda como está
++    gl.depthMask(prof != 0);
++    gl.colorMask(true, true, true, (mascara & 8) != 0);
++    gl.depthRange(0, 1);
++    gl.scissor(x, y, w, h);
++    gl.viewport(x, y, w, h);
++    gl.useProgram(m.p);
++    gl.bindVertexArray(m.vao);
++    gl.uniform1i(m.c, 0);
++    gl.uniform1i(m.z, 1);
++    gl.uniform2i(m.o, ox, oy);
++    gl.drawArrays(4, 0, 3);
++    puestas.forEach(function(r, u) {
++      gl.activeTexture(0x84C0 + u);
++      gl.bindTexture(0x8C1A, r[0]);
++      gl.bindSampler(u, r[1]);
++    });
++    gl.activeTexture(unidad);
++    gl.useProgram(programa);
++    gl.bindVertexArray(vao);
++    gl.bindFramebuffer(0x8CA9, fbs);
++    caps.forEach(function(q, i) { if (estan[i]) gl.enable(q); else gl.disable(q); });
++    gl.depthFunc(prueba);
++    gl.depthMask(escribe);
++    gl.colorMask(colores[0], colores[1], colores[2], colores[3]);
++    gl.depthRange(rango[0], rango[1]);
++    gl.scissor(recorte[0], recorte[1], recorte[2], recorte[3]);
++    gl.viewport(vista[0], vista[1], vista[2], vista[3]);
++  };
++  return bien ? 1 : 0;
++});
++
++// Lo que queda del rectángulo `a` al quitarle `b`: 1, un rectángulo (en `a`); 0, nada; -1, otra forma
++int Restar(int* a, const int* b)
++{
++  if (!SeCortan(a, b))
++    return 1;
++  const int fin[2] = {a[0] + a[2], a[1] + a[3]};
++  const int desde[2] = {std::max(a[0], b[0]), std::max(a[1], b[1])};
++  const int hasta[2] = {std::min(fin[0], b[0] + b[2]), std::min(fin[1], b[1] + b[3])};
++  const bool entero[2] = {desde[0] == a[0] && hasta[0] == fin[0], desde[1] == a[1] && hasta[1] == fin[1]};
++  if (entero[0] && entero[1])
++    return 0;
++  for (int k = 0; k < 2; k++)
++  {
++    if (!entero[1 - k])
++      continue;
++    if (desde[k] == a[k])
++    {
++      a[k] = hasta[k];
++      a[k + 2] = fin[k] - hasta[k];
++      return 1;
++    }
++    if (hasta[k] == fin[k])
++    {
++      a[k + 2] = desde[k] - a[k];
++      return 1;
++    }
++  }
++  return -1;
++}
++
++// Se dibuja en ese rectángulo de la imagen: ya no está borrado. Sin él, en cualquier sitio
++void Ensuciar(const int* r)
++{
++  u32 quedan = 0;
++  for (u32 i = 0; r && i < s_nhechos; i++)
++  {
++    Borrado b = s_hechos[i];
++    if (Restar(b.scissor, r) == 1)
++      s_hechos[quedan++] = b;
++  }
++  s_nhechos = quedan;
++}
++
++void EnCaja(const int* r)
++{
++  const int fin[2] = {r[0] + r[2], r[1] + r[3]};
++  for (int k = 0; k < 2; k++)
++  {
++    s_caja[k] = s_hay_caja ? std::min(s_caja[k], r[k]) : r[k];
++    s_caja[k + 2] = s_hay_caja ? std::max(s_caja[k + 2], fin[k]) : fin[k];
++  }
++  s_hay_caja = true;
++}
++
++void ApuntarHecho(const Borrado& b)
++{
++  if ((b.que & COLOR_Y_Z) != COLOR_Y_Z || (b.color & RGB) != RGB)
++  {
++    // Con solo una de las dos cosas: lo que se sabía de la otra se pierde, que casi nunca hace falta
++    Ensuciar(b.scissor);
++  }
++  u32 quedan = 0;
++  for (u32 i = 0; i < s_nhechos; i++)
++  {
++    if (!Dentro(s_hechos[i].scissor, b.scissor))
++      s_hechos[quedan++] = s_hechos[i];
++  }
++  s_nhechos = quedan;
++  if (s_nhechos == std::size(s_hechos))
++  {
++    std::copy(s_hechos + 1, s_hechos + s_nhechos, s_hechos);
++    s_nhechos--;
++  }
++  s_hechos[s_nhechos] = b;
++  if ((b.color & RGB) != RGB)
++    s_hechos[s_nhechos].que &= ~GL_COLOR_BUFFER_BIT;
++  s_nhechos++;
++}
++
++// Si todo ese trozo está borrado del mismo color o a la misma profundidad, con lo que falta por hacer y lo ya hecho: uno de esos
++// borrados. Se mira del último al primero, que el último es el que manda. Del color, solo lo que diga la máscara
++const Borrado* TodoBorrado(const int* r, GLbitfield que, int mascara = RGBA)
++{
++  if (s_nborrados == 0)
++    return nullptr;
++  int queda[4];
++  std::memcpy(queda, r, sizeof(queda));
++  const Borrado* manda = nullptr;
++  for (u32 i = s_nborrados + s_nhechos; i-- > 0;)
++  {
++    const Borrado& b = i >= s_nhechos ? s_borrados[i - s_nhechos] : s_hechos[i];
++    if (!(b.que & que) || !SeCortan(b.scissor, queda))
++      continue;
++    const bool color = que == GL_COLOR_BUFFER_BIT;
++    if ((color && (b.color & mascara) != mascara) ||
++        (manda && (color ? std::memcmp(b.limpiar, manda->limpiar, (mascara == RGBA ? 4 : 3) * sizeof(float)) != 0 :
++                           b.limpiar_z != manda->limpiar_z)))
++    {
++      return nullptr;
++    }
++    manda = &b;
++    // Si lo que queda no es un rectángulo, uno más antiguo tiene que taparlo todo
++    if (Restar(queda, b.scissor) == 0)
++      return manda;
++  }
++  return nullptr;
++}
 +
 +void HacerBorrado()
 +{
-+  if (!s_borrado.vale)
++  if (s_nborrados == 0 && s_aparte < 0)
 +    return;
-+  s_borrado.vale = false;
++  s_hueco_z = SIN_DIBUJO;  // lo que se borra o se pega puede ser con la profundidad
 +  HacerSitio();
-+  const Borrado& b = s_borrado;
 +  Estado& t = s_tiene;
-+  PonerDestino(b.fb);
-+  if (Cambia(t.scissor, b.scissor))
-+    Apuntar(O_SCISSOR, b.scissor[0], b.scissor[1], b.scissor[2], b.scissor[3]);
-+  if (Cambia(t.caps[3], 1))
-+    Apuntar(O_ENABLE, CAPS[3]);
-+  if (b.que & GL_COLOR_BUFFER_BIT)
++  for (u32 i = 0; i < s_nborrados; i++)
 +  {
-+    if (Cambia(t.color, b.color))
-+      Apuntar(O_COLOR_MASK, b.color);
-+    if (Cambia(t.limpiar, b.limpiar))
-+      Apuntar(O_CLEAR_COLOR, b.limpiar[0], b.limpiar[1], b.limpiar[2], b.limpiar[3]);
++    const Borrado& b = s_borrados[i];
++    PonerDestino(s_imagen.fb);
++    if (Cambia(t.scissor, b.scissor))
++      Apuntar(O_SCISSOR, b.scissor[0], b.scissor[1], b.scissor[2], b.scissor[3]);
++    if (Cambia(t.caps[3], 1))
++      Apuntar(O_ENABLE, CAPS[3]);
++    if (b.que & GL_COLOR_BUFFER_BIT)
++    {
++      if (Cambia(t.color, b.color))
++        Apuntar(O_COLOR_MASK, b.color);
++      if (Cambia(t.limpiar, b.limpiar))
++        Apuntar(O_CLEAR_COLOR, b.limpiar[0], b.limpiar[1], b.limpiar[2], b.limpiar[3]);
++    }
++    if (b.que & GL_DEPTH_BUFFER_BIT)
++    {
++      if (Cambia(t.z, 1))
++        Apuntar(O_DEPTH_MASK, 1);
++      if (Cambia(t.limpiar_z, b.limpiar_z))
++        Apuntar(O_CLEAR_DEPTH, b.limpiar_z);
++    }
++    Apuntar(O_CLEAR, b.que);
++    ApuntarHecho(b);
 +  }
-+  if (b.que & GL_DEPTH_BUFFER_BIT)
-+  {
-+    if (Cambia(t.z, 1))
-+      Apuntar(O_DEPTH_MASK, 1);
-+    if (Cambia(t.limpiar_z, b.limpiar_z))
-+      Apuntar(O_CLEAR_DEPTH, b.limpiar_z);
-+  }
-+  Apuntar(O_CLEAR, b.que);
++  s_nborrados = 0;
++  if (s_aparte < 0)
++    return;
++  // Lo que se había dibujado aparte, a su sitio, encima de lo borrado. Lo que se esperaba del trozo no se ha cumplido
++  Trozo& trozo = s_trozos[std::exchange(s_aparte, -1)];
++  trozo.bien = CASTIGO;
++  s_leer_aparte = 0;
++  const int* const r = trozo.r;
++  Apuntar(O_PEGAR, s_imagen.fb, s_pequena.color, s_con_z ? s_pequena.z : 0, r[0], r[1], r[2], r[3], s_origen[0], s_origen[1],
++          s_trozo_color);
++  g_cuenta.pegados++;
++  Ensuciar(r);
++  EnCaja(r);
 +}
 +
-+// Antes de un dibujo: si va a la imagen o la lee, lo pendiente de borrar va antes
-+void BorradoAntesDeDibujar()
++bool PrepararPequena(int ancho, int alto)
 +{
-+  if (!s_borrado.vale)
-+    return;
-+  bool hace_falta = s_quiere.fb_dibujo == s_borrado.fb;
-+  for (u32 u = 0; u < UNIDADES && !hace_falta; u++)
++  if (s_pequena.fb != 0 && s_pequena.ancho >= ancho && s_pequena.alto >= alto)
++    return true;
++  // De 64 en 64, para no hacer otra por unos puntos. La de antes se borra detrás de lo que ya está apuntado
++  ancho = std::max((ancho + 63) & ~63, s_pequena.ancho);
++  alto = std::max((alto + 63) & ~63, s_pequena.alto);
++  for (const GLuint t : {s_pequena.color, s_pequena.z})
++  {
++    if (t == 0)
++      continue;
++    for (u32 u = 0; u < UNIDADES; u++)
++      Soltar(s_quiere.texturas[u][0], s_tiene.texturas[u][0], t);
++    s_datos_texturas.erase(t);
++    Apuntar(O_TEX_BORRAR, t);
++  }
++  u32 nombres[3] = {};
++  if (!puchi_gl_pequena(ancho, alto, nombres))
++  {
++    s_pequena = {};
++    g_aparte = false;
++    return false;
++  }
++  s_pequena = {nombres[0], nombres[1], nombres[2], ancho, alto};
++  return true;
++}
++
++Trozo& TrozoDe(const int* r)
++{
++  for (u32 i = 0; i < s_ntrozos; i++)
++  {
++    if (!std::memcmp(s_trozos[i].r, r, sizeof(s_trozos[i].r)))
++      return s_trozos[i];
++  }
++  if (s_ntrozos == std::size(s_trozos))
++    s_ntrozos = 0;
++  Trozo& nuevo = s_trozos[s_ntrozos++];
++  nuevo = {};
++  std::memcpy(nuevo.r, r, sizeof(nuevo.r));
++  return nuevo;
++}
++
++// Se borra un trozo: si desde el borrado anterior solo se ha dibujado dentro de él, es de los que pueden ir aparte
++void Aprender(const Borrado& b)
++{
++  if (std::exchange(s_hay_caja, false) && (b.que & GL_COLOR_BUFFER_BIT) && (b.color & RGB) == RGB &&
++      b.scissor[2] * b.scissor[3] * 3 <= s_imagen.ancho * s_imagen.alto)
++  {
++    const int caja[4] = {s_caja[0], s_caja[1], s_caja[2] - s_caja[0], s_caja[3] - s_caja[1]};
++    if (!Dentro(caja, b.scissor))
++      return;
++    Trozo& trozo = TrozoDe(b.scissor);
++    trozo.bien = std::min(trozo.bien + 1, VECES_BIEN);
++  }
++}
++
++// Si el dibujo cabe en el trozo que va aparte
++bool Cabe(const Trozo& trozo)
++{
++  const Estado& q = s_quiere;
++  if (!q.caps[3] || !Dentro(q.scissor, trozo.r) || (q.caps[1] && !s_trozo_z) || (q.color & ~s_trozo_color))
++    return false;
++  const auto lee_alfa = [](GLenum f) { return f == GL_DST_ALPHA || f == GL_ONE_MINUS_DST_ALPHA || f == GL_SRC_ALPHA_SATURATE; };
++  return s_trozo_color == RGBA || !q.caps[0] || !(lee_alfa(q.mezcla[0]) || lee_alfa(q.mezcla[1]));
++}
++
++// Un dibujo en la imagen: si está en uno de los trozos aprendidos, el más pequeño, y sigue borrado entero, va aparte
++bool EmpezarTrozo()
++{
++  if (!g_aparte || s_nborrados == 0 || !s_quiere.caps[3])
++    return false;
++  int cual = -1, menor = 0;
++  for (u32 i = 0; i < s_ntrozos; i++)
++  {
++    const Trozo& t = s_trozos[i];
++    const int puntos = t.r[2] * t.r[3];
++    if (t.bien >= VECES_BIEN && Dentro(s_quiere.scissor, t.r) && (cual < 0 || puntos < menor))
++    {
++      cual = static_cast<int>(i);
++      menor = puntos;
++    }
++  }
++  if (cual < 0)
++    return false;
++  const Trozo& trozo = s_trozos[cual];
++  const int* const r = trozo.r;
++  const Borrado* b = TodoBorrado(r, GL_COLOR_BUFFER_BIT);
++  s_trozo_color = b ? RGBA : RGB;
++  if (!b && !(b = TodoBorrado(r, GL_COLOR_BUFFER_BIT, RGB)))
++    return false;
++  const Borrado* const z = TodoBorrado(r, GL_DEPTH_BUFFER_BIT);
++  s_trozo_z = z != nullptr;
++  const int desde = std::max(r[1] - MARGEN, 0), hasta = std::min(r[1] + r[3] + MARGEN, s_imagen.alto);
++  const int con[4] = {r[0], desde, r[2], hasta - desde};
++  const Borrado* const bm = TodoBorrado(con, GL_COLOR_BUFFER_BIT, s_trozo_color);
++  const Borrado* const zm = z ? TodoBorrado(con, GL_DEPTH_BUFFER_BIT) : nullptr;
++  s_con_margen = bm && !std::memcmp(bm->limpiar, b->limpiar, 3 * sizeof(float)) &&
++                 (s_trozo_color != RGBA || bm->limpiar[3] == b->limpiar[3]) &&
++                 (!z || (zm && zm->limpiar_z == z->limpiar_z));
++  // En un sitio par, que es donde mira la trama de Dolphin
++  s_origen[0] = r[0] & ~1;
++  s_origen[1] = (r[1] & ~1) - MARGEN;
++  if (!Cabe(trozo) || !PrepararPequena(r[2] + 1, r[3] + 1 + 2 * MARGEN))
++    return false;
++  s_aparte = cual;
++  s_con_z = false;
++  g_cuenta.apartes++;
++  Estado& t = s_tiene;
++  HacerSitio();
++  PonerDestino(s_pequena.fb);
++  if (Cambia(t.caps[3], 0))
++    Apuntar(O_DISABLE, CAPS[3]);
++  if (Cambia(t.color, 15))
++    Apuntar(O_COLOR_MASK, 15);
++  if (Cambia(t.limpiar, b->limpiar))
++    Apuntar(O_CLEAR_COLOR, b->limpiar[0], b->limpiar[1], b->limpiar[2], b->limpiar[3]);
++  if (Cambia(t.z, 1))
++    Apuntar(O_DEPTH_MASK, 1);
++  if (z && Cambia(t.limpiar_z, z->limpiar_z))
++    Apuntar(O_CLEAR_DEPTH, z->limpiar_z);
++  Apuntar(O_CLEAR, COLOR_Y_Z);
++  return true;
++}
++
++enum class Donde
++{
++  Siempre,
++  Aparte,  // en la imagen pequeña
++  Copia,   // la lee
++};
++
++// Antes de un dibujo: si va a la imagen o la lee, lo pendiente de borrar va antes
++Donde AntesDeDibujar()
++{
++  const bool va = s_quiere.fb_dibujo == s_imagen.fb;
++  const auto dibuja = [] {
++    static constexpr int TODA[4] = {0, 0, 1 << 20, 1 << 20};
++    const int* const donde = s_quiere.caps[3] ? s_quiere.scissor : TODA;
++    Ensuciar(donde);
++    EnCaja(donde);
++  };
++  if (s_nborrados == 0 && s_aparte < 0)
++  {
++    if (va)
++      dibuja();
++    return Donde::Siempre;
++  }
++  if (s_leer_aparte != 0)
++    return Donde::Copia;
++  bool lee = false;
++  for (u32 u = 0; u < UNIDADES && !lee; u++)
 +  {
 +    const GLuint a = s_quiere.texturas[u][0], b = s_quiere.texturas[u][1];
-+    hace_falta = (a && (a == s_borrado.texturas[0] || a == s_borrado.texturas[1])) ||
-+                 (b && (b == s_borrado.texturas[0] || b == s_borrado.texturas[1]));
++    lee = (a && (a == s_imagen.texturas[0] || a == s_imagen.texturas[1])) ||
++          (b && (b == s_imagen.texturas[0] || b == s_imagen.texturas[1]));
 +  }
-+  if (hace_falta)
-+    HacerBorrado();
++  if (!va && !lee)
++    return Donde::Siempre;
++  if (va && !lee && (s_aparte >= 0 ? Cabe(s_trozos[s_aparte]) : EmpezarTrozo()))
++  {
++    s_con_z |= s_quiere.caps[1] && s_quiere.z;
++    return Donde::Aparte;
++  }
++  HacerBorrado();
++  if (va)
++    dibuja();
++  return Donde::Siempre;
 +}
++
++// Mientras se apunta un dibujo de los que van aparte, el estado que quiere Dolphin se cambia por el de la imagen pequeña
++class Cambiado
++{
++public:
++  explicit Cambiado(Donde donde) : m_donde(donde)
++  {
++    Estado& q = s_quiere;
++    if (donde == Donde::Aparte)
++    {
++      q.fb_dibujo = s_pequena.fb;
++      Mover(-1);
++    }
++    else if (donde == Donde::Copia)
++    {
++      const int z = std::exchange(s_leer_aparte, 0) - 1;
++      m_era = s_imagen.texturas[z];
++      m_es = z ? s_pequena.z : s_pequena.color;
++      Cambiar(m_era, m_es);
++    }
++  }
++  ~Cambiado()
++  {
++    if (m_donde == Donde::Aparte)
++    {
++      s_quiere.fb_dibujo = s_imagen.fb;
++      Mover(1);
++    }
++    else if (m_donde == Donde::Copia)
++    {
++      Cambiar(m_es, m_era);
++    }
++  }
++  Cambiado(const Cambiado&) = delete;
++  Cambiado& operator=(const Cambiado&) = delete;
++
++private:
++  static void Mover(int signo)
++  {
++    for (int i = 0; i < 2; i++)
++    {
++      s_quiere.scissor[i] += signo * s_origen[i];
++      s_quiere.viewport[i] += signo * s_origen[i];
++    }
++  }
++  static void Cambiar(GLuint una, GLuint otra)
++  {
++    for (u32 u = 0; u < UNIDADES; u++)
++    {
++      if (s_quiere.texturas[u][0] != una)
++        continue;
++      s_quiere.texturas[u][0] = otra;
++      s_unidades |= 1u << u;
++    }
++  }
++  Donde m_donde;
++  GLuint m_era = 0, m_es = 0;
++};
 +
 +void SincronizarTodo()
 +{
@@ -1016,7 +1546,7 @@ index 0000000..d67cb2e
 +void APIENTRY DrawElements(GLenum modo, GLsizei cuantos, GLenum tipo, const void* indices)
 +{
 +  const u32 desde = static_cast<u32>(reinterpret_cast<uintptr_t>(indices));
-+  BorradoAntesDeDibujar();
++  const Cambiado cambiado(AntesDeDibujar());
 +  HacerSitio();
 +  SincronizarDibujo();
 +  // Nada ha cambiado desde el dibujo anterior y sus índices siguen a los suyos: es el mismo dibujo. En una
@@ -1042,7 +1572,7 @@ index 0000000..d67cb2e
 +
 +void APIENTRY DrawArrays(GLenum modo, GLint primero, GLsizei cuantos)
 +{
-+  BorradoAntesDeDibujar();
++  const Cambiado cambiado(AntesDeDibujar());
 +  HacerSitio();
 +  SincronizarDibujo();
 +  Apuntar(O_DRAW_ARRAYS, modo, primero, cuantos);
@@ -1078,30 +1608,59 @@ index 0000000..d67cb2e
 +  const Estado& q = s_quiere;
 +  if (std::exchange(s_borrar_tarde, false) && q.fb_dibujo != 0 && q.caps[3])
 +  {
-+    Borrado nuevo{true, q.fb_dibujo, {s_texturas_imagen[0], s_texturas_imagen[1]}, que};
++    if (q.fb_dibujo != s_imagen.fb || s_imagen_nueva.texturas[0] != s_imagen.texturas[0] ||
++        s_imagen_nueva.texturas[1] != s_imagen.texturas[1])
++    {
++      HacerBorrado();
++      s_nhechos = s_ntrozos = 0;
++      s_hay_caja = false;
++    }
++    s_imagen = s_imagen_nueva;
++    s_imagen.fb = q.fb_dibujo;
++    s_fb_imagen = s_imagen.fb;
++    s_z_imagen = s_imagen.texturas[1];
++    Borrado nuevo{que};
 +    std::memcpy(nuevo.scissor, q.scissor, sizeof(nuevo.scissor));
 +    std::memcpy(nuevo.limpiar, q.limpiar, sizeof(nuevo.limpiar));
 +    nuevo.color = que & GL_COLOR_BUFFER_BIT ? q.color : 0;
 +    nuevo.limpiar_z = q.limpiar_z;
-+    // Otro que ya estaba pendiente sobra si este lo borra todo otra vez; si no, va antes
-+    const Borrado& b = s_borrado;
-+    if (b.vale)
++    if (s_aparte >= 0)
 +    {
-+      const int* const n = nuevo.scissor;
-+      const int* const v = b.scissor;
-+      const bool lo_tapa = b.fb == nuevo.fb && (b.que & ~que) == 0 && (b.color & ~nuevo.color) == 0 &&
-+                           n[0] <= v[0] && n[1] <= v[1] && n[0] + n[2] >= v[0] + v[2] &&
-+                           n[1] + n[3] >= v[1] + v[3];
-+      if (!lo_tapa)
++      const Trozo& trozo = s_trozos[s_aparte];
++      if ((que & GL_COLOR_BUFFER_BIT) && (nuevo.color & s_trozo_color) == s_trozo_color &&
++          (!s_con_z || (que & GL_DEPTH_BUFFER_BIT)) && Dentro(trozo.r, nuevo.scissor))
++      {
++        // Acaba como empezó: lo dibujado aparte ya no hace falta
++        s_aparte = -1;
++      }
++      else if (SeCortan(trozo.r, nuevo.scissor))
++      {
 +        HacerBorrado();
++      }
 +    }
-+    s_borrado = nuevo;
++    Aprender(nuevo);
++    // Los que ya estaban pendientes sobran si este lo borra todo otra vez
++    u32 quedan = 0;
++    for (u32 i = 0; i < s_nborrados; i++)
++    {
++      const Borrado& b = s_borrados[i];
++      if ((b.que & ~que) != 0 || (b.color & ~nuevo.color) != 0 || !Dentro(b.scissor, nuevo.scissor))
++        s_borrados[quedan++] = b;
++    }
++    s_nborrados = quedan;
++    if (s_nborrados == std::size(s_borrados))
++      HacerBorrado();
++    s_borrados[s_nborrados++] = nuevo;
 +    return;
 +  }
-+  if (s_borrado.vale && q.fb_dibujo == s_borrado.fb)
++  if (q.fb_dibujo == s_imagen.fb)
++  {
 +    HacerBorrado();
++    Ensuciar(q.caps[3] ? q.scissor : nullptr);
++  }
 +  HacerSitio();
 +  SincronizarDestino();
++  s_hueco_z = SIN_DIBUJO;
 +  if ((que & GL_COLOR_BUFFER_BIT) && Cambia(s_tiene.limpiar, q.limpiar))
 +    Apuntar(O_CLEAR_COLOR, q.limpiar[0], q.limpiar[1], q.limpiar[2], q.limpiar[3]);
 +  if ((que & GL_DEPTH_BUFFER_BIT) && Cambia(s_tiene.limpiar_z, q.limpiar_z))
@@ -1139,14 +1698,6 @@ index 0000000..d67cb2e
 +PFNDOLDELETEFRAMEBUFFERSPROC s_delete_framebuffers;
 +PFNDOLSAMPLERPARAMETERFPROC s_sampler_parameterf;
 +PFNDOLSAMPLERPARAMETERIPROC s_sampler_parameteri;
-+
-+void Soltar(GLuint& quiere, GLuint& tiene, GLuint nombre)
-+{
-+  if (quiere == nombre)
-+    quiere = 0;
-+  if (tiene == nombre)
-+    tiene = 0;
-+}
 +
 +void APIENTRY DeleteSamplers(GLsizei n, const GLuint* muestreadores)
 +{
@@ -1210,8 +1761,14 @@ index 0000000..d67cb2e
 +  {
 +    if (texturas[i] == 0)
 +      continue;
-+    if (texturas[i] == s_borrado.texturas[0] || texturas[i] == s_borrado.texturas[1])
++    if (texturas[i] == s_imagen.texturas[0] || texturas[i] == s_imagen.texturas[1])
++    {
 +      HacerBorrado();
++      s_nhechos = s_ntrozos = 0;
++      s_hay_caja = false;
++      s_imagen = {};
++      s_fb_imagen = s_z_imagen = 0;
++    }
 +    HacerSitio();
 +    for (u32 u = 0; u < UNIDADES; u++)
 +    {
@@ -1274,28 +1831,52 @@ index 0000000..d67cb2e
 +// sitio. Si la cola se vaciara entre un bloque y otro, los primeros quedarían pisados (v0.119.0)
 +void Sitio()
 +{
-+  if (s_n + SITIO + 64 > CAPACIDAD)
++  if (s_n + SITIO + 256 > CAPACIDAD)
 +    VaciarCola();
 +}
 +
-+void BorrarTarde(u32 color, u32 profundidad)
++void Descartar()
 +{
-+  s_borrar_tarde = s_activa && g_borrar_tarde;
-+  s_texturas_imagen[0] = color;
-+  s_texturas_imagen[1] = profundidad;
++  if (g_justo && s_activa)
++    s_descartar = s_quiere.fb_dibujo;
 +}
 +
-+bool BorradoEn(int x, int y, int w, int h, u8* rgba)
++void BorrarTarde(u32 color, u32 profundidad, int ancho, int alto)
 +{
-+  const Borrado& b = s_borrado;
-+  if (!b.vale || !(b.que & GL_COLOR_BUFFER_BIT) || b.color != 15 || x < b.scissor[0] || y < b.scissor[1] ||
-+      x + w > b.scissor[0] + b.scissor[2] || y + h > b.scissor[1] + b.scissor[3])
-+  {
++  s_borrar_tarde = s_activa && g_borrar_tarde;
++  s_imagen_nueva = {0, {color, profundidad}, ancho, alto};
++}
++
++bool CopiaAparte(const int* con_margen, bool profundidad, bool con_alfa, int* origen, int* medida)
++{
++  if (s_aparte < 0 || (profundidad ? !s_trozo_z : con_alfa && s_trozo_color != RGBA))
 +    return false;
++  int r[4];
++  std::memcpy(r, s_trozos[s_aparte].r, sizeof(r));
++  if (s_con_margen)
++  {
++    r[1] -= MARGEN;
++    r[3] += 2 * MARGEN;
 +  }
-+  for (int i = 0; i < 4; i++)
-+    rgba[i] = static_cast<u8>(std::lround(b.limpiar[i] * 255.0f));
++  if (!Dentro(con_margen, r))
++    return false;
++  s_leer_aparte = profundidad ? 2 : 1;
++  origen[0] = s_origen[0];
++  origen[1] = s_origen[1];
++  medida[0] = s_pequena.ancho;
++  medida[1] = s_pequena.alto;
 +  return true;
++}
++
++bool BorradoEn(int x, int y, int w, int h, bool con_alfa, u8* rgba)
++{
++  const int rect[4] = {x, y, w, h};
++  if (s_aparte >= 0 && SeCortan(rect, s_trozos[s_aparte].r))
++    return false;
++  const Borrado* const b = TodoBorrado(rect, GL_COLOR_BUFFER_BIT, con_alfa ? RGBA : RGB);
++  for (int k = 0; b && k < 4; k++)
++    rgba[k] = static_cast<u8>(std::lround(b->limpiar[k] * 255.0f));
++  return b != nullptr;
 +}
 +
 +void Vaciar(bool guardando)
@@ -1303,7 +1884,10 @@ index 0000000..d67cb2e
 +  if (!s_activa)
 +    return;
 +  if (!guardando)
++  {
 +    HacerBorrado();
++    s_nhechos = 0;
++  }
 +  SincronizarTodo();
 +  VaciarCola();
 +}
@@ -1406,6 +1990,7 @@ index 0000000..d67cb2e
 +    return;
 +  const u32 ordenes = s_n;
 +  s_n = 0;
++  s_hueco_z = SIN_DIBUJO;
 +  s_dibujos = 0;
 +  s_ultimo_dibujo = SIN_DIBUJO;
 +  s_pedido = false;
@@ -1419,12 +2004,20 @@ index 0000000..d67cb2e
 +void Olvidar()
 +{
 +  s_n = 0;
++  s_hueco_z = SIN_DIBUJO;
++  s_descartar = s_fb_imagen = s_z_imagen = 0;
 +  s_dibujos = 0;
 +  s_ultimo_dibujo = SIN_DIBUJO;
 +  s_pedido = false;
 +  s_activa = false;
-+  s_borrado = {};
++  s_nborrados = s_nhechos = 0;
 +  s_borrar_tarde = false;
++  s_imagen = s_imagen_nueva = {};
++  s_pequena = {};
++  s_ntrozos = 0;
++  s_aparte = -1;
++  s_hay_caja = false;
++  s_leer_aparte = 0;
 +}
 +
 +void Envolver()
@@ -1541,10 +2134,10 @@ index 0000000..d67cb2e
 +}  // namespace PuchiGL
 diff --git a/Source/Core/Common/GL/GLExtensions/PuchiCola.h b/Source/Core/Common/GL/GLExtensions/PuchiCola.h
 new file mode 100644
-index 0000000..88a97cc
+index 0000000..98229ed
 --- /dev/null
 +++ b/Source/Core/Common/GL/GLExtensions/PuchiCola.h
-@@ -0,0 +1,89 @@
+@@ -0,0 +1,100 @@
 +// PuchiEmulator (v0.95.3): órdenes de OpenGL en lotes, para WebGL en Safari.
 +//
 +// Dolphin sube los vértices, los índices y los parámetros de cada dibujo por separado: en la carrera de
@@ -1601,8 +2194,17 @@ index 0000000..88a97cc
 +// borrados. BorrarTarde va antes del glClear de la imagen, con sus dos texturas; BorradoEn dice si ese trozo está
 +// pendiente de borrar entero y de qué color
 +extern bool g_borrar_tarde;
-+void BorrarTarde(u32 color, u32 profundidad);
-+bool BorradoEn(int x, int y, int w, int h, u8* rgba);
++void BorrarTarde(u32 color, u32 profundidad, int ancho, int alto);
++bool BorradoEn(int x, int y, int w, int h, bool con_alfa, u8* rgba);
++// Lo que el juego dibuja en un trozo de la imagen solo para copiarlo va a una imagen pequeña (v0.141.0, gc_ajuste 40).
++// CopiaAparte va antes de cada copia: el rectángulo que lee (x, y, ancho y alto) y si es de la profundidad. True si lo que
++// se copia está en la pequeña: el dibujo siguiente la lee, y dice dónde empieza en la imagen y lo que mide
++extern bool g_aparte;
++// Lo que no hace falta leer de una imagen al empezar a dibujar en ella (v0.141.0, gc_ajuste 41). Descartar: se va a dibujar
++// entera, y lo que tenía sobra
++extern bool g_justo;
++void Descartar();
++bool CopiaAparte(const int* con_margen, bool profundidad, bool con_alfa, int* origen, int* medida);
 +
 +// «Mejorar imagen» (v0.126.0, gc_ajuste 19 a 21): 0 nada, 1 bordes suaves, 2 además escalada a la pantalla (los
 +// puntos de `g_mejora_salida`). Los filtros están en nucleos/mejora/mejora.js; los pone la app desde otro hilo
@@ -1628,6 +2230,8 @@ index 0000000..88a97cc
 +  u64 dibujos = 0;
 +  u64 fundidos = 0;   // dibujos unidos al anterior
 +  u64 subidas = 0;
++  u64 apartes = 0;    // trozos dibujados aparte (v0.141.0)
++  u64 pegados = 0;    // y los que ha habido que llevar a la imagen
 +  u64 destinos = 0;   // cambios de destino del dibujo: pasadas (v0.138.0)
 +  u64 bytes = 0;      // lo que se sube de verdad, con las medidas redondas (v0.114.0)
 +  double ms = 0;      // en dar las órdenes de los lotes
@@ -4327,7 +4931,7 @@ index 4e466ec..e6c041b 100644
    // Program binaries are supported on GL4.1+, ARB_get_program_binary, or ES3.
    if (supports_glsl_cache)
 diff --git a/Source/Core/VideoBackends/OGL/OGLGfx.cpp b/Source/Core/VideoBackends/OGL/OGLGfx.cpp
-index ff5402b..c6298d0 100644
+index ff5402b..1752915 100644
 --- a/Source/Core/VideoBackends/OGL/OGLGfx.cpp
 +++ b/Source/Core/VideoBackends/OGL/OGLGfx.cpp
 @@ -1,10 +1,14 @@
@@ -4363,7 +4967,7 @@ index ff5402b..c6298d0 100644
    return OGLShader::CreateFromSource(stage, source, shader_includer, name);
  }
  
-@@ -328,11 +336,35 @@ void OGLGfx::SelectMainBuffer()
+@@ -328,17 +336,43 @@ void OGLGfx::SelectMainBuffer()
  
  void OGLGfx::SetFramebuffer(AbstractFramebuffer* framebuffer)
  {
@@ -4399,7 +5003,15 @@ index ff5402b..c6298d0 100644
  }
  
  void OGLGfx::SetAndDiscardFramebuffer(AbstractFramebuffer* framebuffer)
-@@ -387,7 +419,12 @@ void OGLGfx::ClearRegion(const MathUtil::Rectangle<int>& target_rc, bool colorEn
+ {
+   // EXT_discard_framebuffer could be used here to save bandwidth on tilers.
+   SetFramebuffer(framebuffer);
++  if (!framebuffer->HasDepthBuffer())
++    PuchiGL::Descartar();
+ }
+ 
+ void OGLGfx::SetAndClearFramebuffer(AbstractFramebuffer* framebuffer, const ClearColor& color_value,
+@@ -387,7 +421,12 @@ void OGLGfx::ClearRegion(const MathUtil::Rectangle<int>& target_rc, bool colorEn
    if (zEnable)
    {
      glDepthMask(zEnable ? GL_TRUE : GL_FALSE);
@@ -4413,7 +5025,7 @@ index ff5402b..c6298d0 100644
      clear_mask |= GL_DEPTH_BUFFER_BIT;
    }
  
-@@ -395,6 +432,16 @@ void OGLGfx::ClearRegion(const MathUtil::Rectangle<int>& target_rc, bool colorEn
+@@ -395,6 +434,18 @@ void OGLGfx::ClearRegion(const MathUtil::Rectangle<int>& target_rc, bool colorEn
    // glColorMask/glDepthMask/glScissor affect glClear (glViewport does not)
    g_gfx->SetScissorRect(target_rc);
  
@@ -4424,13 +5036,15 @@ index ff5402b..c6298d0 100644
 +      return t ? static_cast<const OGLTexture*>(t)->GetGLTextureId() : 0;
 +    };
 +    PuchiGL::BorrarTarde(nombre(m_current_framebuffer->GetColorAttachment()),
-+                         nombre(m_current_framebuffer->GetDepthAttachment()));
++                         nombre(m_current_framebuffer->GetDepthAttachment()),
++                         static_cast<int>(m_current_framebuffer->GetWidth()),
++                         static_cast<int>(m_current_framebuffer->GetHeight()));
 +  }
 +#endif
    glClear(clear_mask);
  
    // Restore color/depth mask.
-@@ -411,6 +458,11 @@ bool OGLGfx::BindBackbuffer(const ClearColor& clear_color)
+@@ -411,6 +462,11 @@ bool OGLGfx::BindBackbuffer(const ClearColor& clear_color)
  {
    CheckForSurfaceChange();
    CheckForSurfaceResize();
@@ -4442,7 +5056,7 @@ index ff5402b..c6298d0 100644
    SetAndClearFramebuffer(m_system_framebuffer.get(), clear_color);
    return true;
  }
-@@ -457,6 +509,12 @@ void OGLGfx::WaitForGPUIdle()
+@@ -457,6 +513,12 @@ void OGLGfx::WaitForGPUIdle()
    glFinish();
  }
  
@@ -4455,7 +5069,7 @@ index ff5402b..c6298d0 100644
  void OGLGfx::CheckForSurfaceChange()
  {
    if (!g_presenter->SurfaceChangedTestAndClear())
-@@ -536,7 +594,14 @@ void OGLGfx::ApplyDepthState(const DepthState state)
+@@ -536,7 +598,14 @@ void OGLGfx::ApplyDepthState(const DepthState state)
    {
      glEnable(GL_DEPTH_TEST);
      glDepthMask(state.update_enable ? GL_TRUE : GL_FALSE);
@@ -4471,7 +5085,7 @@ index ff5402b..c6298d0 100644
    }
    else
    {
-@@ -628,6 +693,9 @@ void OGLGfx::SetPipeline(const AbstractPipeline* pipeline)
+@@ -628,6 +697,9 @@ void OGLGfx::SetPipeline(const AbstractPipeline* pipeline)
      ApplyBlendingState(static_cast<const OGLPipeline*>(pipeline)->GetBlendingState());
      ProgramShaderCache::BindVertexFormat(
          static_cast<const OGLPipeline*>(pipeline)->GetVertexFormat());
@@ -8697,7 +9311,7 @@ index c76f7da..e7eea36 100644
    Common::LinearDiskCache<SerializedGXUberPipelineUid, u8> m_gx_uber_pipeline_disk_cache;
  
 diff --git a/Source/Core/VideoCommon/TextureCacheBase.cpp b/Source/Core/VideoCommon/TextureCacheBase.cpp
-index b84fceb..5178c3c 100644
+index b84fceb..d657d96 100644
 --- a/Source/Core/VideoCommon/TextureCacheBase.cpp
 +++ b/Source/Core/VideoCommon/TextureCacheBase.cpp
 @@ -4,6 +4,7 @@
@@ -9143,7 +9757,7 @@ index b84fceb..5178c3c 100644
    std::unique_ptr<AbstractTexture> texture = g_gfx->CreateTexture(config);
    if (!texture)
    {
-@@ -2747,6 +2984,36 @@ bool TextureCacheBase::CreateUtilityTextures()
+@@ -2747,6 +2984,38 @@ bool TextureCacheBase::CreateUtilityTextures()
    return true;
  }
  
@@ -9151,12 +9765,14 @@ index b84fceb..5178c3c 100644
 +// borre. Si el trozo que se copia está pendiente de borrar entero (PuchiGL::BorrarTarde), todos sus puntos son de ese color:
 +// se copia de una textura de un punto y la imagen no se toca. El trozo va con margen si la copia puede leer las filas de
 +// al lado
-+AbstractTexture* TextureCacheBase::PuchiTexturaBorrada(const MathUtil::Rectangle<int>& rect)
++AbstractTexture* TextureCacheBase::PuchiTexturaBorrada(const MathUtil::Rectangle<int>& rect, bool con_alfa)
 +{
 +#ifdef __EMSCRIPTEN__
 +  std::array<u8, 4> color;
-+  if (!PuchiGL::BorradoEn(rect.left, rect.top, rect.GetWidth(), rect.GetHeight(), color.data()))
++  if (!PuchiGL::BorradoEn(rect.left, rect.top, rect.GetWidth(), rect.GetHeight(), con_alfa, color.data()))
 +    return nullptr;
++  if (!con_alfa)
++    color[3] = 255;
 +  for (auto& t : m_puchi_borradas)
 +  {
 +    if (t.first == color)
@@ -9180,7 +9796,7 @@ index b84fceb..5178c3c 100644
  void TextureCacheBase::CopyEFBToCacheEntry(RcTcacheEntry& entry, bool is_depth_copy,
                                             const MathUtil::Rectangle<int>& src_rect,
                                             bool scale_by_half, bool linear_filter,
-@@ -2770,9 +3037,29 @@ void TextureCacheBase::CopyEFBToCacheEntry(RcTcacheEntry& entry, bool is_depth_c
+@@ -2770,13 +3039,52 @@ void TextureCacheBase::CopyEFBToCacheEntry(RcTcacheEntry& entry, bool is_depth_c
    const auto scaled_src_rect = g_framebuffer_manager->ConvertEFBRectangle(src_rect);
    const auto framebuffer_rect = g_gfx->ConvertFramebufferRectangle(
        scaled_src_rect, g_framebuffer_manager->GetEFBFramebuffer());
@@ -9191,7 +9807,15 @@ index b84fceb..5178c3c 100644
 +  const int margen = static_cast<int>(std::ceil(g_framebuffer_manager->GetEFBScale())) + 1;
 +  con_margen.top -= clamp_top ? 0 : margen;
 +  con_margen.bottom += clamp_bottom ? 0 : margen;
-+  AbstractTexture* src_texture = is_depth_copy ? nullptr : PuchiTexturaBorrada(con_margen);
++  // Fuera de la imagen no hay filas: se repite la del borde
++  con_margen.top = std::max(con_margen.top, 0);
++  con_margen.bottom = std::min(con_margen.bottom, static_cast<int>(g_framebuffer_manager->GetEFBHeight()));
++  // Si la copia lee el alfa de la imagen: Mario Golf no lo borra, y de las sombras solo copia el color
++  const bool con_alfa =
++      bpmem.zcontrol.pixel_format == PixelFormat::RGBA6_Z24 &&
++      (dst_format == EFBCopyFormat::RA4 || dst_format == EFBCopyFormat::RA8 || dst_format == EFBCopyFormat::A8 ||
++       dst_format == EFBCopyFormat::RGB5A3 || dst_format == EFBCopyFormat::RGBA8);
++  AbstractTexture* src_texture = is_depth_copy ? nullptr : PuchiTexturaBorrada(con_margen, con_alfa);
 +  // De un trozo recién borrado: no hace falta ir a la imagen (v0.138.0)
 +  const bool borrada = src_texture != nullptr;
 +  std::array<u32, 6> lleno{};
@@ -9213,7 +9837,57 @@ index b84fceb..5178c3c 100644
  
    g_gfx->BeginUtilityDrawing();
    src_texture->FinishedRendering();
-@@ -2816,11 +3103,12 @@ void TextureCacheBase::CopyEFBToCacheEntry(RcTcacheEntry& entry, bool is_depth_c
+ 
++  // PuchiEmulator (v0.141.0): lo que se copia puede estar en una imagen pequeña y no en su sitio
++  int puchi_origen[2] = {}, puchi_medida[2] = {};
++  bool aparte = false;
++#ifdef __EMSCRIPTEN__
++  if (!borrada && g_ActiveConfig.iMultisamples <= 1)
++  {
++    const int con[4] = {con_margen.left, con_margen.top, con_margen.GetWidth(), con_margen.GetHeight()};
++    aparte = PuchiGL::CopiaAparte(con, is_depth_copy, con_alfa, puchi_origen, puchi_medida);
++  }
++#endif
++
+   // Fill uniform buffer.
+   struct Uniforms
+   {
+@@ -2789,11 +3097,12 @@ void TextureCacheBase::CopyEFBToCacheEntry(RcTcacheEntry& entry, bool is_depth_c
+     u32 padding;
+   };
+   Uniforms uniforms;
+-  const float rcp_efb_width = 1.0f / static_cast<float>(g_framebuffer_manager->GetEFBWidth());
+-  const u32 efb_height = g_framebuffer_manager->GetEFBHeight();
++  const u32 efb_width = aparte ? puchi_medida[0] : g_framebuffer_manager->GetEFBWidth();
++  const float rcp_efb_width = 1.0f / static_cast<float>(efb_width);
++  const u32 efb_height = aparte ? puchi_medida[1] : g_framebuffer_manager->GetEFBHeight();
+   const float rcp_efb_height = 1.0f / static_cast<float>(efb_height);
+-  uniforms.src_left = framebuffer_rect.left * rcp_efb_width;
+-  uniforms.src_top = framebuffer_rect.top * rcp_efb_height;
++  uniforms.src_left = (framebuffer_rect.left - puchi_origen[0]) * rcp_efb_width;
++  uniforms.src_top = (framebuffer_rect.top - puchi_origen[1]) * rcp_efb_height;
+   uniforms.src_width = framebuffer_rect.GetWidth() * rcp_efb_width;
+   uniforms.src_height = framebuffer_rect.GetHeight() * rcp_efb_height;
+   uniforms.filter_coefficients = filter_coefficients;
+@@ -2803,11 +3112,14 @@ void TextureCacheBase::CopyEFBToCacheEntry(RcTcacheEntry& entry, bool is_depth_c
+   //
+   //         In our implementation, the garbage just so happens to be the top or bottom row.
+   //         Statistically, that could happen.
+-  const u32 top_coord = clamp_top ? framebuffer_rect.top : 0;
++  const int top_coord = clamp_top || aparte ? (clamp_top ? framebuffer_rect.top : 0) - puchi_origen[1] : 0;
+   uniforms.clamp_top = (static_cast<float>(top_coord) + .5f) * rcp_efb_height;
+-  const u32 bottom_coord = (clamp_bottom ? framebuffer_rect.bottom : efb_height) - 1;
++  const int bottom_coord =
++      (clamp_bottom ? framebuffer_rect.bottom : static_cast<int>(g_framebuffer_manager->GetEFBHeight())) - puchi_origen[1] - 1;
+   uniforms.clamp_bottom = (static_cast<float>(bottom_coord) + .5f) * rcp_efb_height;
+-  uniforms.pixel_height = g_ActiveConfig.bCopyEFBScaled ? rcp_efb_height : 1.0f / EFB_HEIGHT;
++  uniforms.pixel_height = g_ActiveConfig.bCopyEFBScaled ?
++                              rcp_efb_height :
++                              g_framebuffer_manager->GetEFBHeight() * rcp_efb_height / EFB_HEIGHT;
+   uniforms.padding = 0;
+   g_vertex_manager->UploadUtilityUniforms(&uniforms, sizeof(uniforms));
+ 
+@@ -2816,11 +3128,15 @@ void TextureCacheBase::CopyEFBToCacheEntry(RcTcacheEntry& entry, bool is_depth_c
    g_gfx->SetViewportAndScissor(entry->framebuffer->GetRect());
    g_gfx->SetPipeline(copy_pipeline);
    g_gfx->SetTexture(0, src_texture);
@@ -9222,13 +9896,16 @@ index b84fceb..5178c3c 100644
 +  g_gfx->SetSamplerState(0, linear_filter && !borrada ? RenderState::GetLinearSamplerState() :
 +                                                        RenderState::GetPointSamplerState());
    g_gfx->Draw(0, 3);
++  // Si se quedara puesta, parecería que el dibujo siguiente lee la imagen (v0.141.0)
++  if (!borrada)
++    g_gfx->UnbindTexture(src_texture);
    g_gfx->EndUtilityDrawing();
    entry->texture->FinishedRendering();
 +  entry->texture->puchi_lleno = lleno;
  }
  
  void TextureCacheBase::CopyEFB(AbstractStagingTexture* dst,
-@@ -3031,7 +3319,7 @@ void TextureCacheBase::ApplyMaterialToCacheEntry(const VideoCommon::MaterialReso
+@@ -3031,7 +3347,7 @@ void TextureCacheBase::ApplyMaterialToCacheEntry(const VideoCommon::MaterialReso
    uniforms.source_layer = 0;
    uniforms.time = 0;
    uniforms.graphics_api = static_cast<s32>(g_backend_info.api_type);
@@ -9237,7 +9914,7 @@ index b84fceb..5178c3c 100644
  
    Common::UniqueBuffer<u8> uniform_buffer(custom_uniforms.size() + sizeof(uniforms));
    std::memcpy(uniform_buffer.data(), &uniforms, sizeof(uniforms));
-@@ -3142,7 +3430,7 @@ int TCacheEntry::HashSampleSize() const
+@@ -3142,7 +3458,7 @@ int TCacheEntry::HashSampleSize() const
    return g_ActiveConfig.iSafeTextureCache_ColorSamples;
  }
  
@@ -9246,7 +9923,7 @@ index b84fceb..5178c3c 100644
  {
    const u32 bytes_per_row = BytesPerRow();
    const u32 hash_sample_size = HashSampleSize();
-@@ -3153,7 +3441,7 @@ u64 TCacheEntry::CalculateHash() const
+@@ -3153,7 +3469,7 @@ u64 TCacheEntry::CalculateHash() const
    u8* ptr = memory.GetPointerForRange(addr, size_in_bytes);
    if (memory_stride == bytes_per_row)
    {
@@ -9255,7 +9932,7 @@ index b84fceb..5178c3c 100644
    }
    else
    {
-@@ -3172,7 +3460,7 @@ u64 TCacheEntry::CalculateHash() const
+@@ -3172,7 +3488,7 @@ u64 TCacheEntry::CalculateHash() const
      {
        // Multiply by a prime number to mix the hash up a bit. This prevents identical blocks from
        // canceling each other out
@@ -9265,7 +9942,7 @@ index b84fceb..5178c3c 100644
      }
      return temp_hash;
 diff --git a/Source/Core/VideoCommon/TextureCacheBase.h b/Source/Core/VideoCommon/TextureCacheBase.h
-index 529ede1..fbaa359 100644
+index 529ede1..7437161 100644
 --- a/Source/Core/VideoCommon/TextureCacheBase.h
 +++ b/Source/Core/VideoCommon/TextureCacheBase.h
 @@ -19,6 +19,7 @@
@@ -9348,7 +10025,7 @@ index 529ede1..fbaa359 100644
                         const MathUtil::Rectangle<int>& src_rect, bool scale_by_half,
                         bool linear_filter, float y_scale, float gamma, bool clamp_top,
                         bool clamp_bottom, const std::array<u32, 3>& filter_coefficients);
-+  AbstractTexture* PuchiTexturaBorrada(const MathUtil::Rectangle<int>& rect);
++  AbstractTexture* PuchiTexturaBorrada(const MathUtil::Rectangle<int>& rect, bool con_alfa);
 +  std::vector<std::pair<std::array<u8, 4>, std::unique_ptr<AbstractTexture>>> m_puchi_borradas;
    virtual void CopyEFBToCacheEntry(RcTcacheEntry& entry, bool is_depth_copy,
                                     const MathUtil::Rectangle<int>& src_rect, bool scale_by_half,

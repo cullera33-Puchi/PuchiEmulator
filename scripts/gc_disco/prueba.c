@@ -535,7 +535,7 @@ static void copias_sueltas(uint32_t fotograma)
 }
 #endif
 
-#ifdef BORRADOS
+#if defined(BORRADOS) || defined(APARTE)
 /* Lo que la app deja para después o ya no manda a la tarjeta gráfica (v0.138.0). Ocho cuadros, todos verdes si va bien:
  * 0, un trozo copiado y borrado en la misma orden: lo copiado es lo de antes de borrar;
  * 1, el mismo trozo copiado otra vez sin dibujar nada (F-Zero GX, con cada coche pequeño): es del color de borrar, también
@@ -553,7 +553,12 @@ static void copias_sueltas(uint32_t fotograma)
 #define X_CUADRO(i) (500 + 17 * (i))
 #define VERDE RGB(0, 255, 0)
 #define ROJO RGB(255, 0, 0)
-static uint8_t copia_borrados[5][32 * 32 * 2] __attribute__((aligned(32)));
+#ifdef APARTE
+#define COPIAS_BORRADOS 8
+#else
+#define COPIAS_BORRADOS 5
+#endif
+static uint8_t copia_borrados[COPIAS_BORRADOS][32 * 32 * 2] __attribute__((aligned(32)));
 
 static void copiar_trozo(int x, int y, int an, int al, int n, uint32_t mas)
 {
@@ -582,6 +587,7 @@ static void pintar_trozo(int i, int n, int an, int al)
     tev_color();
 }
 
+#ifdef BORRADOS
 /* La constante 0 del combinador, y una etapa que solo la pinta a ella */
 static void constante(uint32_t c)
 {
@@ -595,7 +601,133 @@ static void tev_constante(void)
     bp(BP_TEV_COLOR0, TEV_COLOR(CC_CERO, CC_CERO, CC_CERO, 14));
     bp(BP_TEV_ALFA0, TEV_ALFA(CA_CERO, CA_CERO, CA_CERO, 6));
 }
+#endif
 
+#ifdef APARTE
+/* Lo que la app dibuja en una imagen pequeña porque el juego solo lo quiere para copiarlo (v0.141.0; en F-Zero GX, los retratos
+ * de los seis primeros). Cada trozo empieza borrado, se dibuja con la tijera puesta en él, se copia y se vuelve a borrar. Ocho
+ * cuadros, todos verdes si va bien:
+ * 0, con profundidad: lo de cerca, y detrás lo de lejos, que no se ve;
+ * 1, copiado a la mitad;
+ * 2, lo que no se dibuja es del color de borrar;
+ * 3 a 5, una vez de cada 80 el juego hace otra cosa y hay que llevar lo dibujado a la imagen: no lo copia y dibuja fuera; deja
+ *    también la profundidad; y copia un rectángulo más grande que el trozo. Lo de esa vez se guarda en una textura;
+ * 6, dos copias del mismo trozo, con otro dibujo en medio;
+ * 7, el trozo queda borrado a la vista, sin rastro de lo dibujado. */
+static void tijera(int x, int y, int an, int al)
+{
+    bp(BP_TIJERA_ARRIBA, (uint32_t)(y + 342) | (uint32_t)(x + 342) << 12);
+    bp(BP_TIJERA_ABAJO, (uint32_t)(y + al - 1 + 342) | (uint32_t)(x + an - 1 + 342) << 12);
+}
+
+static void aparte(uint32_t fotograma, uint32_t fondo)
+{
+    const uint32_t borra = 1u << 11, mitad = 1u << 9;
+    const int otra = fotograma % 80 == 79;
+    tev_color();
+    bp(BP_BORRADO_Z, 0xFFFFFF);
+    /* 0. Como en F-Zero GX: el trozo baja más que la pantalla (y que la vista, que corta lo de abajo), así que al empezar lo de abajo está borrado de la imagen
+     * anterior, y la profundidad (que solo se borra si se puede escribir en ella) no se borra aquí */
+    color_de_borrar(ROJO);
+    copiar_trozo(320, 456, 32, 32, 7, borra);
+    tijera(320, 456, 32, 32);
+    proyeccion(-1.0f / 1000.0f);
+    bp(BP_MODO_Z, 1u | (3u << 1) | (1u << 4));
+    cuadro_z(320, 456, 32, 32, 200, VERDE);
+    cuadro_z(300, 440, 64, 64, -200, ROJO);
+    bp(BP_MODO_Z, 0);
+    proyeccion(0.0f);
+    bp(BP_MODO_Z, 1u | (7u << 1) | (1u << 4));
+    color_de_borrar(fondo);
+    copiar_trozo(320, 456, 32, 32, 0, borra);
+    bp(BP_MODO_Z, 0);
+    color_de_borrar(ROJO);
+    copiar_trozo(0, 0, 32, 32, 7, borra);
+    tijera(0, 0, 32, 32);
+    /* 1 */
+    cuadro(0, 0, 32, 32, VERDE);
+    bp(BP_COPIA_DESTINO, FISICA(copia_borrados[1]) >> 5);
+    bp(BP_COPIA_PASO, 16 / 4);
+    bp(BP_COPIA, FORMATO_COPIA | borra | mitad); /* el origen y la medida, los de la copia anterior */
+    /* 2 */
+    color_de_borrar(VERDE);
+    copiar_trozo(0, 0, 32, 32, 7, borra);
+    cuadro(16, 0, 16, 32, ROJO);
+    copiar_trozo(0, 0, 32, 32, 2, borra);
+    /* 6 */
+    cuadro(0, 0, 32, 32, ROJO);
+    copiar_trozo(0, 0, 32, 32, 7, 0);
+    cuadro(0, 0, 32, 32, VERDE);
+    copiar_trozo(0, 0, 32, 32, 6, borra);
+    /* 3 */
+    color_de_borrar(ROJO);
+    tijera(64, 0, 16, 16);
+    copiar_trozo(64, 0, 16, 16, 7, borra);
+    cuadro(64, 0, 16, 16, VERDE);
+    if (otra) {
+        tijera(0, 0, ANCHO, ALTO);
+        cuadro(300, 0, 16, 16, ROJO);
+        copiar_trozo(64, 0, 16, 16, 3, 0);
+    } else {
+        copiar_trozo(64, 0, 16, 16, 7, borra);
+    }
+    /* 4 */
+    tijera(96, 0, 16, 16);
+    bp(BP_MODO_Z, 1u | (7u << 1) | (1u << 4));
+    copiar_trozo(96, 0, 16, 16, 7, borra);
+    proyeccion(-1.0f / 1000.0f);
+    bp(BP_MODO_Z, 1u | (3u << 1) | (1u << 4));
+    cuadro_z(96, 0, 16, 16, 200, VERDE);
+    if (otra) {
+        tijera(0, 0, ANCHO, ALTO);
+        cuadro_z(90, 0, 30, 16, -200, ROJO);
+        copiar_trozo(96, 0, 16, 16, 4, 0);
+    } else {
+        copiar_trozo(96, 0, 16, 16, 7, borra);
+    }
+    bp(BP_MODO_Z, 0);
+    proyeccion(0.0f);
+    /* 5 */
+    tijera(0, 0, ANCHO, ALTO);
+    cuadro(144, 0, 16, 16, VERDE);
+    tijera(128, 0, 16, 16);
+    copiar_trozo(128, 0, 16, 16, 7, borra);
+    cuadro(128, 0, 16, 16, VERDE);
+    if (otra)
+        copiar_trozo(128, 0, 32, 16, 5, 0);
+    copiar_trozo(128, 0, 16, 16, 7, borra);
+    /* 7 */
+    color_de_borrar(VERDE);
+    tijera(620, Y_CUADROS, 12, 24);
+    copiar_trozo(620, Y_CUADROS, 12, 24, 7, borra);
+    cuadro(620, Y_CUADROS, 12, 24, ROJO);
+    copiar_trozo(620, Y_CUADROS, 12, 24, 7, borra);
+    tijera(0, 0, ANCHO, ALTO);
+    /* Lo de siempre para la copia al XFB */
+    color_de_borrar(fondo);
+    bp(BP_COPIA_ORIGEN, 0);
+    bp(BP_COPIA_TAMANO, (ANCHO - 1) | ((ALTO - 1) << 10));
+    bp(BP_COPIA_PASO, ANCHO * 2 / 32);
+
+    pintar_trozo(0, 0, 32, 32);
+    pintar_trozo(1, 1, 16, 16);
+    pintar_trozo(3, 3, 16, 16);
+    pintar_trozo(4, 4, 16, 16);
+    pintar_trozo(5, 5, 32, 16);
+    pintar_trozo(6, 6, 32, 32);
+    /* Del 2, solo la mitad izquierda, donde no se dibuja */
+    bp(BP_TEX_IMAGEN0, 31u | (31u << 10) | (4u << 20));
+    bp(BP_ESCALA_S0, 15);
+    bp(BP_ESCALA_T0, 31);
+    tev_textura(FISICA(copia_borrados[2]));
+    cuadro(X_CUADRO(2), Y_CUADROS, 14, 24, RGB(255, 255, 255));
+    bp(BP_TEX_IMAGEN0, 15u | (15u << 10) | (4u << 20));
+    bp(BP_ESCALA_T0, 15);
+    tev_color();
+}
+#endif
+
+#ifdef BORRADOS
 static void borrados(uint32_t fondo)
 {
     const uint32_t borra = 1u << 11;
@@ -667,6 +799,7 @@ static void borrados(uint32_t fondo)
     bp(BP_KSEL0, 0 | (1u << 2));
     tev_color();
 }
+#endif
 #endif
 
 /* Alfa de destino constante a 0 (v0.113.0). Mario Golf borra así el alfa de donde luego pone a Mario, y lo dibuja
@@ -1481,6 +1614,9 @@ void principal(void)
 #endif
 #ifdef BORRADOS
         borrados(fondo);
+#endif
+#ifdef APARTE
+        aparte(fotograma, fondo);
 #endif
         if (guardado_visto)
             guardado_visto--;
