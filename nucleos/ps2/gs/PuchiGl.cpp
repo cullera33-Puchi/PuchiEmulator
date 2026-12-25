@@ -11,6 +11,10 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+#include <cstdio>
+
+//La traza del reproductor de capturas (GSH_OpenGL.cpp): con ella, por qué se corta cada pasada
+extern FILE* g_puchiTraza;
 
 namespace PuchiGl
 {
@@ -138,9 +142,11 @@ namespace PuchiGl
 	static GLuint s_marcoPasada = 0;
 	static bool s_pasadaUsa = false, s_pasadaNueva = true;
 	enum { PASADAS_SIN_USARLA = 4 };
-	static void CortarPasada()
+	static void TrazarPasada(const char* causa);
+	static void CortarPasada(const char* causa = "otra imagen")
 	{
 		g_cuenta.pasadas += s_dibujado;
+		if(s_dibujado && g_puchiTraza) TrazarPasada(causa);
 		if(s_dibujado && s_marcoPasada)
 		{
 			if(const auto m = s_marcos.find(s_marcoPasada); m != s_marcos.end())
@@ -191,6 +197,10 @@ namespace PuchiGl
 		GLuint texturas[UNIDADES] = {};
 	};
 	static Estado s_quiere, s_tiene;
+	static void TrazarPasada(const char* causa)
+	{
+		fprintf(g_puchiTraza, "pasada cortada: %s (se pasa al framebuffer %u)\n", causa, s_quiere.fbDibujo);
+	}
 
 	//Los parámetros de cada textura
 	enum { T_MIN, T_MAG, T_S, T_T, T_CUANTOS };
@@ -325,7 +335,7 @@ namespace PuchiGl
 			if(m.puesta == Quiere(m)) continue;
 			if(Cambia(s_tiene.fbDibujo, fb))
 			{
-				CortarPasada();
+				CortarPasada("profundidad para borrar o copiar");
 				Apuntar(O_FB, GL_DRAW_FRAMEBUFFER, fb);
 			}
 			PonerProfundidad(m, Quiere(m));
@@ -948,7 +958,7 @@ namespace PuchiGl
 				PonerTextura(UNIDAD_SUBIDAS, e.copiaTextura);
 				EnUnidad(UNIDAD_SUBIDAS);
 				Apuntar(O_TEX_COPIAR, 0, e.copiaX, e.copiaY, e.copiaX, e.copiaY, e.copiaAncho, e.copiaAlto);
-				CortarPasada();
+				CortarPasada("copia de la imagen para un dibujo");
 			}
 			for(u32 i = a; i < b; i++) Sacar(s_esperas[orden[i]].tanda);
 		}
@@ -987,11 +997,19 @@ namespace PuchiGl
 		for(u32 i = 0; i < n; i++)
 			for(u32 k = 0; k < s_apartes[i].n; k++) Sacar(s_apartes[i].tandas[k]);
 	}
-	static void SoltarTodo()
+	static void SoltarTiras();
+	static bool HayTiras();
+	static void SoltarOtros()
 	{
 		SoltarCapas();
 		SoltarEsperas();
 		SoltarApartes();
+	}
+	//Las tiras, antes: si salen como llegaron, pasan por lo demás
+	static void SoltarTodo()
+	{
+		SoltarTiras();
+		SoltarOtros();
 	}
 	//True si el dibujo espera aparte
 	static bool Apartar(GLenum modo, const u8* v, u32 cuantos, u32 paso, u32 tipo, const u32* indices, u32 n)
@@ -1074,6 +1092,7 @@ namespace PuchiGl
 	//Una textura que va a cambiar o a borrarse: lo que espera la usa como está
 	static void SoltarSiUsa(GLuint textura)
 	{
+		if(HayTiras()) return SoltarTodo();
 		if(!s_esperan && !s_nEsperas && !s_nApartes && !s_nMontones) return;
 		if(s_deImagen.count(textura)) return SoltarTodo();
 		const auto usa = [textura](const Tanda& t) {
@@ -1090,6 +1109,483 @@ namespace PuchiGl
 		for(u32 i = 0; i < s_nEsperas && !soltar; i++) soltar = usa(s_esperas[i].tanda);
 		if(const auto t = s_datosTexturas.find(textura); t != s_datosTexturas.end()) soltar |= t->second.leida == s_turnoAparte;
 		if(soltar) SoltarTodo();
+	}
+	//---- Las tiras (v0.150.0) ----
+	//
+	//Jak and Daxter suaviza la imagen entera en 16 tiras de 32 puntos: copia una tira a una imagen pequeña (la ida), la pinta
+	//mezclada sobre la principal (la vuelta), copia la siguiente... Son 32 cambios de imagen por pantalla, y en cada vuelta a
+	//la principal la tarjeta gráfica del iPhone la guarda entera y la vuelve a leer. Los apartes no valen: cada vuelta lee lo
+	//que se acaba de dibujar en la pequeña.
+	//
+	//Aquí las idas y las vueltas esperan, por pares. Cuando llega otra cosa, si hay tres pares o más, salen así:
+	//  1. todas las idas, cada una a su celda de una imagen ancha (el atlas), con el visor corrido un número entero de puntos;
+	//  2. de cada vuelta, solo los puntos que lee la ida siguiente (en Jak, la última columna de la tira);
+	//  3. de cada ida, otra vez, solo los puntos que leen de ahí (la primera columna);
+	//  4. la última celda, a la imagen pequeña de verdad, y el resto de cada vuelta.
+	//Cuatro pasadas y una copia en lugar de dos por tira, y cada punto lo pinta el mismo dibujo, con los mismos vértices y
+	//leyendo lo mismo que si hubieran ido una detrás de otra. GSH_OpenGL dice qué pinta y qué lee cada uno (PuchiPistaTira),
+	//y aquí se comprueba que el orden nuevo no cambia lo que lee ninguno; si no, salen como llegaron.
+	//
+	//Lo único que no es idéntico: una vuelta lee su celda del atlas con la coordenada corrida (texMatrix y el recorte del
+	//sombreador), y esa suma redondea distinto en el último bit. Con filtro puede salir un punto un nivel de 255 más claro o
+	//más oscuro de vez en cuando.
+	//
+	//Con menos de tres pares, cada dibujo sigue por donde habría ido, como si esto no existiera.
+	bool g_tiras = true;
+	static struct
+	{
+		bool vale = false;
+		PistaTira p;
+	} s_pista;
+	void Tira(const PistaTira& p)
+	{
+		if(!g_tiras || !g_activo) return;
+		s_pista.vale = true;
+		s_pista.p = p;
+	}
+	void SinTira()
+	{
+		s_pista.vale = false;
+	}
+	//Lo que lee de su textura un dibujo al pintar los puntos del a al b de un eje
+	static void LeeTira(const PistaTira& p, u32 eje, GLint a, GLint b, GLint& desde, GLint& hasta)
+	{
+		const float ca = p.c0[eje] + static_cast<float>(a - p.primero[eje]) * p.paso[eje];
+		const float cb = p.c0[eje] + static_cast<float>(b - p.primero[eje]) * p.paso[eje];
+		float menor = std::min(ca, cb), mayor = std::max(ca, cb);
+		if(p.recorta[eje])
+		{
+			menor = std::clamp(menor, p.menor[eje], p.mayor[eje]);
+			mayor = std::clamp(mayor, p.menor[eje], p.mayor[eje]);
+		}
+		//Con filtro, los dos puntos cuyos centros rodean al pedido, menos el que no pesa: estos dibujos piden justo el
+		//centro o el borde de cada punto, y el vecino de más entra con peso cero o con el error de la cuenta (menos de una
+		//diezmilésima). Sin filtro es al revés: pedido justo entre dos puntos, puede caer en cualquiera
+		const float margen = 1.0f / 2048.0f;
+		desde = static_cast<GLint>(floorf(p.lineal ? (menor - 0.5f + margen) : (menor - margen)));
+		hasta = static_cast<GLint>(floorf(p.lineal ? (mayor - 0.5f - margen) : (mayor + margen))) + (p.lineal ? 1 : 0);
+		if(hasta < desde) hasta = desde;
+		desde = std::clamp<GLint>(desde, 0, p.medidaLee[eje] - 1);
+		hasta = std::clamp<GLint>(hasta, 0, p.medidaLee[eje] - 1);
+	}
+	static void LeeCaja(const PistaTira& p, const GLint caja[4], GLint lee[4])
+	{
+		LeeTira(p, 0, caja[0], caja[2], lee[0], lee[2]);
+		LeeTira(p, 1, caja[1], caja[3], lee[1], lee[3]);
+	}
+	static bool Dentro(const GLint a[4], const GLint b[4])
+	{
+		return a[0] >= b[0] && a[1] >= b[1] && a[2] <= b[2] && a[3] <= b[3];
+	}
+	static bool SeTocan(const GLint a[4], const GLint b[4])
+	{
+		return a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3];
+	}
+	enum : u32 { CELDAS = 16, MINIMO_TIRAS = 3 };	//CELDAS, potencia de dos: dividir entre ella no redondea
+	//Si una ida lee algo que pinta la vuelta del par anterior:
+	struct Deuda
+	{
+		bool hay = false, hayResto = false;
+		GLint debe[4];		//qué, de la caja de esa vuelta
+		GLint resto[4];		//lo demás de esa caja (si queda)
+		GLint fija[4];		//los puntos de la ida que lo leen
+		GLint leeFija[4];	//y todo lo que leen esos puntos
+	};
+	struct Par
+	{
+		Tanda ida, vuelta;
+		u32 tipoIda = 0, tipoVuelta = 0;
+		PistaTira pIda, pVuelta;
+		bool conVuelta = false;
+		GLint cajaVuelta[4];	//lo que pinta la vuelta
+		Deuda deuda;
+	};
+	static std::vector<Par> s_pares;	//se reutilizan
+	static u32 s_nPares = 0;
+	static GLuint s_fbIda = 0, s_texIda = 0, s_texLee = 0, s_fbVuelta = 0, s_texVuelta = 0;
+	static GLint s_cajaIda[4];
+	static struct
+	{
+		GLuint textura = 0, fb = 0;
+		GLsizei ancho = 0, alto = 0;	//de cada celda
+	} s_atlas;
+	static GLint s_maximoTextura = 0;
+	//El borde. Una vuelta puede leer, con muy poco peso, puntos de la imagen pequeña que su ida no pinta (en Jak, la fila de
+	//debajo, con tres diezmilésimas): lo que hubiera en ella. Un dibujo propio la copia punto por punto a todas las celdas
+	//antes de las idas
+	static GLuint s_programaBorde = 0;
+	static int s_hayBorde = 0;	//1, se puede; -1, no ha compilado
+
+	static bool HayTiras()
+	{
+		return s_nPares != 0;
+	}
+	//Una textura con CELDAS imágenes pequeñas en fila, y su framebuffer, sin profundidad. Se hace una vez por medida
+	static bool PrepararAtlas(GLsizei ancho, GLsizei alto)
+	{
+		if(s_atlas.textura && s_atlas.ancho == ancho && s_atlas.alto == alto) return true;
+		VaciarCola();
+		if(!s_maximoTextura) ::glGetIntegerv(GL_MAX_TEXTURE_SIZE, &s_maximoTextura);
+		if(ancho <= 0 || alto <= 0 || ancho * static_cast<GLsizei>(CELDAS) > s_maximoTextura || alto > s_maximoTextura) return false;
+		CortarPasada("el atlas de las tiras");
+		if(s_atlas.textura)
+		{
+			s_deImagen.erase(s_atlas.textura);
+			s_datosTexturas.erase(s_atlas.textura);
+			::glDeleteTextures(1, &s_atlas.textura);
+		}
+		if(!s_atlas.fb) ::glGenFramebuffers(1, &s_atlas.fb);
+		::glGenTextures(1, &s_atlas.textura);
+		::glActiveTexture(GL_TEXTURE0 + UNIDAD_SUBIDAS);
+		::glBindTexture(GL_TEXTURE_2D, s_atlas.textura);
+		::glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, ancho * CELDAS, alto);
+		::glBindFramebuffer(GL_DRAW_FRAMEBUFFER, s_atlas.fb);
+		::glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, s_atlas.textura, 0);
+		s_tiene.unidad = UNIDAD_SUBIDAS;
+		s_tiene.texturas[UNIDAD_SUBIDAS] = s_atlas.textura;
+		s_tiene.fbDibujo = s_atlas.fb;
+		s_atlas.ancho = ancho;
+		s_atlas.alto = alto;
+		auto& marco = s_marcos[s_atlas.fb];
+		marco = Marco();
+		marco.textura = s_atlas.textura;
+		s_datosTexturas[s_atlas.textura] = Textura();
+		s_deImagen.insert(s_atlas.textura);
+		if(!s_hayBorde)
+		{
+			static const char* VERTICES = "#version 300 es\nvoid main() { gl_Position = vec4(float(gl_VertexID & 1) * 4.0 - 1.0, float(gl_VertexID >> 1) * 4.0 - 1.0, 0.0, 1.0); }\n";
+			static const char* PUNTOS = "#version 300 es\nprecision highp float;\nprecision highp int;\nuniform highp sampler2D imagen;\nuniform int ancho;\nout vec4 color;\n"
+			                            "void main() { ivec2 p = ivec2(gl_FragCoord.xy); color = texelFetch(imagen, ivec2(p.x % ancho, p.y), 0); }\n";
+			const auto compila = [](GLenum tipo, const char* texto) {
+				const GLuint sombreador = ::glCreateShader(tipo);
+				::glShaderSource(sombreador, 1, &texto, nullptr);
+				::glCompileShader(sombreador);
+				return sombreador;
+			};
+			const GLuint v = compila(GL_VERTEX_SHADER, VERTICES), p = compila(GL_FRAGMENT_SHADER, PUNTOS);
+			s_programaBorde = ::glCreateProgram();
+			::glAttachShader(s_programaBorde, v);
+			::glAttachShader(s_programaBorde, p);
+			::glLinkProgram(s_programaBorde);
+			::glDeleteShader(v);
+			::glDeleteShader(p);
+			GLint bien = 0;
+			::glGetProgramiv(s_programaBorde, GL_LINK_STATUS, &bien);
+			s_hayBorde = bien ? 1 : -1;
+		}
+		if(s_hayBorde > 0)
+		{
+			::glUseProgram(s_programaBorde);
+			s_tiene.programa = s_programaBorde;
+			::glUniform1i(::glGetUniformLocation(s_programaBorde, "imagen"), UNIDAD_SUBIDAS);
+			::glUniform1i(::glGetUniformLocation(s_programaBorde, "ancho"), ancho);
+		}
+		return true;
+	}
+	//La imagen pequeña, tal cual, a todas las celdas. Va por la cola, detrás de lo que haya
+	static void LlenarAtlas()
+	{
+		if(s_hayBorde <= 0) return;
+		HacerSitio();
+		auto& t = s_tiene;
+		if(Cambia(t.programa, s_programaBorde)) Apuntar(O_PROGRAMA, s_programaBorde);
+		if(Cambia(t.fbDibujo, s_atlas.fb))
+		{
+			CortarPasada("las tiras");
+			Apuntar(O_FB, GL_DRAW_FRAMEBUFFER, s_atlas.fb);
+		}
+		const GLint visor[4] = {0, 0, s_atlas.ancho * static_cast<GLsizei>(CELDAS), s_atlas.alto};
+		if(Cambia(t.viewport, visor)) Apuntar(O_VIEWPORT, visor[0], visor[1], visor[2], visor[3]);
+		for(int i = 0; i < 4; i++)
+			if(Cambia(t.caps[i], false)) Apuntar(O_DISABLE, CAPS[i]);
+		if(Cambia(t.color, 15u)) Apuntar(O_COLOR, 15);
+		PonerTextura(UNIDAD_SUBIDAS, s_texIda);
+		//Entera aunque nadie la haya leído todavía con su filtro (recién hecha pide niveles que no tiene)
+		auto& datos = s_datosTexturas[s_texIda];
+		if(datos.tiene[T_MIN] != GL_NEAREST && datos.tiene[T_MIN] != GL_LINEAR)
+		{
+			EnUnidad(UNIDAD_SUBIDAS);
+			datos.tiene[T_MIN] = GL_NEAREST;
+			Apuntar(O_TEX_PARAM, T_NOMBRES[T_MIN], GL_NEAREST);
+		}
+		Apuntar(O_DIBUJO, GL_TRIANGLES, 0, 3);
+		s_dibujado = true;
+		s_marcoPasada = s_atlas.fb;
+		s_pasadaNueva = false;
+	}
+	static void DibujarYa(GLenum modo, const u8* v, u32 cuantos, u32 paso, u32 tipo, const u32* indices, u32 n);
+	//Un dibujo que esperaba, por donde habría ido
+	static void Repetir(Tanda& t, u32 tipo)
+	{
+		s_quiere = t.estado;
+		memcpy(s_deUnidad, t.deUnidad, sizeof(s_deUnidad));
+		GLint antes[UNIDADES][T_CUANTOS];
+		for(u32 k = 0; k < UNIDADES; k++)
+		{
+			if(!t.deUnidad[k]) continue;
+			memcpy(antes[k], t.deUnidad[k]->quiere, sizeof(antes[k]));
+			memcpy(t.deUnidad[k]->quiere, t.parametros[k], sizeof(antes[k]));
+		}
+		for(u32 k = 0; k < 2; k++) Parametros(k, t.bloques[k], t.tam[k]);
+		DibujarYa(t.modo, t.datos.data(), t.vertices, static_cast<u32>(t.datos.size() / t.vertices), tipo, t.indices.data(), static_cast<u32>(t.indices.size()));
+		for(u32 k = UNIDADES; k-- > 0;)
+			if(t.deUnidad[k]) memcpy(t.deUnidad[k]->quiere, antes[k], sizeof(antes[k]));
+	}
+	static void Recortar(Tanda& t, const GLint caja[4], GLint corre)
+	{
+		t.estado.caps[2] = true;	//GL_SCISSOR_TEST
+		t.estado.scissor[0] = caja[0] + corre;
+		t.estado.scissor[1] = caja[1];
+		t.estado.scissor[2] = caja[2] - caja[0] + 1;
+		t.estado.scissor[3] = caja[3] - caja[1] + 1;
+	}
+	static void SoltarOtros();
+	static void SoltarTiras()
+	{
+		const u32 n = s_nPares;
+		if(!n) return;
+		s_nPares = 0;	//lo que pase aquí dentro ya no las ve
+		s_pista.vale = false;
+		const u32 enteros = s_pares[n - 1].conVuelta ? n : n - 1;
+		const Ahora ahora;
+		const GLsizei ancho = s_pares[0].pIda.medida[0], alto = s_pares[0].pIda.medida[1];
+		if(enteros < MINIMO_TIRAS || !PrepararAtlas(ancho, alto))
+		{
+			for(u32 i = 0; i < n; i++)
+			{
+				Repetir(s_pares[i].ida, s_pares[i].tipoIda);
+				if(s_pares[i].conVuelta) Repetir(s_pares[i].vuelta, s_pares[i].tipoVuelta);
+			}
+			return;
+		}
+		SoltarOtros();	//lo que esperaba de antes, antes
+		s_trozo.vale = false;
+		g_cuenta.tiras += enteros * 2;
+		LlenarAtlas();
+		//1. Las idas, cada una a su celda
+		for(u32 i = 0; i < enteros; i++)
+		{
+			auto& t = s_pares[i].ida;
+			t.estado.fbDibujo = s_atlas.fb;
+			t.estado.viewport[0] += static_cast<GLint>(i) * ancho;
+			Recortar(t, s_cajaIda, static_cast<GLint>(i) * ancho);
+			Sacar(t);
+		}
+		//Las vueltas leen su celda: la coordenada, entre CELDAS y corrida; el recorte del sombreador, corrido
+		struct Recorte { bool caps; GLint scissor[4]; };
+		static std::vector<Recorte> suyo;
+		suyo.resize(enteros);
+		for(u32 i = 0; i < enteros; i++)
+		{
+			auto& t = s_pares[i].vuelta;
+			suyo[i].caps = t.estado.caps[2];
+			memcpy(suyo[i].scissor, t.estado.scissor, sizeof(suyo[i].scissor));
+			t.estado.texturas[0] = s_atlas.textura;
+			t.deUnidad[0] = &s_datosTexturas[s_atlas.textura];
+			float m[16], f[8];
+			memcpy(m, t.bloques[0] + 64, sizeof(m));	//texMatrix
+			m[0] /= CELDAS;
+			m[4] /= CELDAS;
+			m[8] /= CELDAS;
+			m[12] = (m[12] + static_cast<float>(i)) / CELDAS;
+			memcpy(t.bloques[0] + 64, m, sizeof(m));
+			memcpy(f, t.bloques[1], sizeof(f));	//textureSize, texelSize, clampMin, clampMax
+			const float corre = f[0] * static_cast<float>(i);
+			f[0] *= CELDAS;
+			f[2] /= CELDAS;
+			f[4] += corre;
+			f[6] += corre;
+			memcpy(t.bloques[1], f, sizeof(f));
+		}
+		//2. De cada vuelta, lo que lee la ida siguiente
+		bool alguna = false;
+		for(u32 i = 1; i < enteros; i++)
+		{
+			if(!s_pares[i].deuda.hay) continue;
+			auto& t = s_pares[i - 1].vuelta;
+			Recortar(t, s_pares[i].deuda.debe, 0);
+			Sacar(t);
+			alguna = true;
+		}
+		//3. Y de esas idas, los puntos que lo leen
+		if(alguna)
+			for(u32 i = 1; i < enteros; i++)
+			{
+				if(!s_pares[i].deuda.hay) continue;
+				auto& t = s_pares[i].ida;
+				Recortar(t, s_pares[i].deuda.fija, static_cast<GLint>(i) * ancho);
+				Sacar(t);
+			}
+		//4. La imagen pequeña queda como la dejó la última ida
+		{
+			const GLint* c = s_cajaIda;
+			HacerSitio();
+			if(Cambia(s_tiene.fbLectura, s_atlas.fb)) Apuntar(O_FB, GL_READ_FRAMEBUFFER, s_atlas.fb);
+			PonerTextura(UNIDAD_SUBIDAS, s_texIda);
+			EnUnidad(UNIDAD_SUBIDAS);
+			Apuntar(O_TEX_COPIAR, 0, c[0], c[1], c[0] + static_cast<GLint>(enteros - 1) * ancho, c[1], c[2] - c[0] + 1, c[3] - c[1] + 1);
+			CortarPasada("la última tira, a su imagen");
+		}
+		//y el resto de cada vuelta
+		for(u32 i = 0; i < enteros; i++)
+		{
+			auto& t = s_pares[i].vuelta;
+			if(i + 1 < enteros && s_pares[i + 1].deuda.hay)
+			{
+				if(!s_pares[i + 1].deuda.hayResto) continue;
+				Recortar(t, s_pares[i + 1].deuda.resto, 0);
+			}
+			else
+			{
+				t.estado.caps[2] = suyo[i].caps;
+				memcpy(t.estado.scissor, suyo[i].scissor, sizeof(suyo[i].scissor));
+			}
+			Sacar(t);
+		}
+		//Una ida sin su vuelta: detrás de todo, a su imagen
+		if(enteros < n) Sacar(s_pares[n - 1].ida);
+		s_trozo.vale = false;
+	}
+	//True si el dibujo queda en espera
+	static bool Tirar(GLenum modo, const u8* v, u32 cuantos, u32 paso, u32 tipo, const u32* indices, u32 n)
+	{
+		const bool vale = s_pista.vale;
+		const PistaTira p = s_pista.p;
+		s_pista.vale = false;
+		const auto& q = s_quiere;
+		const GLuint fb = q.fbDibujo;
+		const auto guarda = [&](Tanda& t) {
+			Empezar(t, modo);
+			Unir(t, v, cuantos, paso, indices, n);
+		};
+		while(vale && modo == GL_TRIANGLES && !(tipo & T_DESTINO) && !s_copiaPrevia.vale && fb && q.texturas[0])
+		{
+			const auto marco = s_marcos.find(fb);
+			if(marco == s_marcos.end() || !marco->second.textura) break;
+			//Lo que pinta, con el recorte
+			GLint caja[4] = {std::max(p.primero[0], 0), std::max(p.primero[1], 0), std::min(p.ultimo[0], p.medida[0] - 1), std::min(p.ultimo[1], p.medida[1] - 1)};
+			if(q.caps[2])	//GL_SCISSOR_TEST
+			{
+				caja[0] = std::max(caja[0], q.scissor[0]);
+				caja[1] = std::max(caja[1], q.scissor[1]);
+				caja[2] = std::min(caja[2], q.scissor[0] + q.scissor[2] - 1);
+				caja[3] = std::min(caja[3], q.scissor[1] + q.scissor[3] - 1);
+			}
+			if(caja[0] > caja[2] || caja[1] > caja[3]) break;
+			GLint lee[4];
+			LeeCaja(p, caja, lee);
+			//Una vuelta: lee la imagen pequeña, dentro de lo que tapó la ida, y pinta en otra lo que no pinta ninguna más
+			if(s_nPares && !s_pares[s_nPares - 1].conVuelta)
+			{
+				auto& par = s_pares[s_nPares - 1];
+				//(a lo ancho recorta el sombreador: en el atlas, el borde de la textura no es el de la celda)
+				bool sirve = q.texturas[0] == s_texIda && fb != s_fbIda && marco->second.textura != s_texIda && p.recorta[0] &&
+				             Dentro(lee, s_cajaIda) && (s_nPares == 1 || fb == s_fbVuelta);
+				for(u32 j = 0; sirve && j + 1 < s_nPares; j++) sirve = !SeTocan(caja, s_pares[j].cajaVuelta);
+				if(!sirve) break;
+				if(s_nPares == 1)
+				{
+					s_fbVuelta = fb;
+					s_texVuelta = marco->second.textura;
+				}
+				par.pVuelta = p;
+				par.tipoVuelta = tipo;
+				memcpy(par.cajaVuelta, caja, sizeof(caja));
+				par.conVuelta = true;
+				guarda(par.vuelta);
+				return true;
+			}
+			//Una ida: a una imagen pequeña, de otra, y sin mezcla, profundidad ni máscaras
+			const uint64_t area = static_cast<uint64_t>(std::max(q.viewport[2], 0)) * std::max(q.viewport[3], 0);
+			if(!p.tapa || marco->second.textura == q.texturas[0] || fb == s_principal || area * 2 >= s_areaPrincipal || q.caps[0] || q.color != 15 ||
+			   (q.caps[1] && (q.z || q.zFunc != GL_ALWAYS))) break;
+			bool sigue = s_nPares && s_nPares < CELDAS && fb == s_fbIda && marco->second.textura == s_texIda && q.texturas[0] == s_texLee &&
+			             !memcmp(caja, s_cajaIda, sizeof(caja));
+			Deuda nuevo;
+			if(sigue && s_texLee == s_texVuelta)
+			{
+				//De la imagen que pintan las vueltas solo puede leer, de lo ya pintado, un trozo de la última, y de un lado
+				const u32 k = s_nPares;
+				for(u32 j = 0; sigue && j + 1 < k; j++) sigue = !SeTocan(lee, s_pares[j].cajaVuelta);
+				const auto& anterior = s_pares[k - 1];
+				const GLint* c = anterior.cajaVuelta;
+				if(sigue && SeTocan(lee, c))
+				{
+					GLint* r = nuevo.debe;
+					r[0] = std::max(lee[0], c[0]);
+					r[1] = std::max(lee[1], c[1]);
+					r[2] = std::min(lee[2], c[2]);
+					r[3] = std::min(lee[3], c[3]);
+					memcpy(nuevo.resto, c, sizeof(nuevo.resto));
+					nuevo.hayResto = true;
+					if(r[0] == c[0] && r[2] == c[2])
+					{
+						if(r[1] == c[1] && r[3] == c[3]) nuevo.hayResto = false;
+						else if(r[1] == c[1]) nuevo.resto[1] = r[3] + 1;
+						else if(r[3] == c[3]) nuevo.resto[3] = r[1] - 1;
+						else sigue = false;
+					}
+					else if(r[1] == c[1] && r[3] == c[3])
+					{
+						if(r[0] == c[0]) nuevo.resto[0] = r[2] + 1;
+						else if(r[2] == c[2]) nuevo.resto[2] = r[0] - 1;
+						else sigue = false;
+					}
+					else sigue = false;
+					//Los puntos de esta ida que leen de ahí
+					for(u32 eje = 0; sigue && eje < 2; eje++)
+					{
+						GLint primero = 1, ultimo = 0;
+						for(GLint a = caja[eje]; a <= caja[eje + 2]; a++)
+						{
+							GLint desde, hasta;
+							LeeTira(p, eje, a, a, desde, hasta);
+							if(desde > r[eje + 2] || hasta < r[eje]) continue;
+							if(primero > ultimo) primero = a;
+							ultimo = a;
+						}
+						if(primero > ultimo) sigue = false;
+						nuevo.fija[eje] = primero;
+						nuevo.fija[eje + 2] = ultimo;
+					}
+					if(sigue)
+					{
+						LeeCaja(p, nuevo.fija, nuevo.leeFija);
+						//La vuelta anterior, para pintar ese trozo, no lee lo que su ida tiene que rehacer
+						if(anterior.deuda.hay)
+						{
+							GLint suyo[4];
+							LeeCaja(anterior.pVuelta, r, suyo);
+							sigue = !SeTocan(suyo, anterior.deuda.fija);
+						}
+						//y nada de lo que rehacen las idas de antes lee de ese trozo
+						for(u32 j = 0; sigue && j < k; j++)
+							if(s_pares[j].deuda.hay) sigue = !SeTocan(s_pares[j].deuda.leeFija, r);
+					}
+					nuevo.hay = true;
+				}
+			}
+			if(!sigue)
+			{
+				SoltarTiras();	//las de antes, si había
+				nuevo.hay = false;
+				s_fbIda = fb;
+				s_texIda = marco->second.textura;
+				s_texLee = q.texturas[0];
+				s_fbVuelta = s_texVuelta = 0;
+				memcpy(s_cajaIda, caja, sizeof(caja));
+			}
+			if(s_nPares == s_pares.size()) s_pares.emplace_back();
+			auto& par = s_pares[s_nPares++];
+			par.pIda = p;
+			par.tipoIda = tipo;
+			par.conVuelta = false;
+			par.deuda = nuevo;
+			guarda(par.ida);
+			return true;
+		}
+		SoltarTiras();
+		return false;
 	}
 	//True si el dibujo espera
 	static bool EsperarCopia(GLenum modo, const u8* v, u32 cuantos, u32 paso, const u32* indices, u32 n)
@@ -1175,6 +1671,11 @@ namespace PuchiGl
 			s_buferVertices = bufer;
 		}
 		const auto v = static_cast<const u8*>(vertices);
+		if((s_pista.vale || s_nPares) && Tirar(modo, v, cuantos, paso, tipo, indices, n)) return;
+		DibujarYa(modo, v, cuantos, paso, tipo, indices, n);
+	}
+	static void DibujarYa(GLenum modo, const u8* v, u32 cuantos, u32 paso, u32 tipo, const u32* indices, u32 n)
+	{
 		if(g_apartes && Apartar(modo, v, cuantos, paso, tipo, indices, n)) return;
 		if(EsperarCopia(modo, v, cuantos, paso, indices, n)) return;
 		if(!g_capas || modo != GL_TRIANGLES) tipo = T_SUELTO;
@@ -1191,7 +1692,7 @@ namespace PuchiGl
 		else
 		{
 			SoltarMontones();
-			const bool entero = Poner(modo, vertices, cuantos, paso, indices, n);
+			const bool entero = Poner(modo, v, cuantos, paso, indices, n);
 			s_trozo.vale = entero && (tipo & T_BASE) && s_finVertices >= cuantos * paso;
 			s_trozo.desde = s_finVertices - cuantos * paso;
 			s_trozo.desdeIndices = s_finIndices - n;
@@ -1471,7 +1972,7 @@ namespace PuchiGl
 		if(!g_activo || destino != GL_TEXTURE_2D || s_quiere.unidad >= UNIDAD_SUBIDAS)
 			return Directa(::glCopyTexSubImage2D, destino, nivel, aX, aY, x, y, w, h);
 		SoltarTodo();
-		CortarPasada();
+		CortarPasada("copia a una textura");
 		Preparar();
 		HacerSitio();
 		if(Cambia(s_tiene.fbLectura, s_quiere.fbLectura)) Apuntar(O_FB, GL_READ_FRAMEBUFFER, s_quiere.fbLectura);
@@ -1545,6 +2046,7 @@ namespace PuchiGl
 	}
 	void DeleteFramebuffers(GLsizei n, const GLuint* fbs)
 	{
+		if(g_activo && HayTiras()) SoltarTodo();	//dibujan en ellos: antes de olvidar cómo son
 		for(GLsizei i = 0; i < n; i++) s_marcos.erase(fbs[i]);
 		Borrar(::glDeleteFramebuffers, n, fbs, {&s_quiere.fbDibujo, &s_quiere.fbLectura, &s_tiene.fbDibujo, &s_tiene.fbLectura});
 	}

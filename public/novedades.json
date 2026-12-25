@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.150.0",
+    "fecha": "26/12/2026",
+    "cambios": [
+      "Jak and Daxter: las sombras ya no dejan manchas oscuras con forma de cuña, como las del barco.",
+      "Jak and Daxter: la mitad de trabajo al preparar cada imagen, para que el iPhone se caliente menos.",
+      "Los demás juegos de PlayStation 2 van igual que en la versión anterior."
+    ]
+  },
+  {
     "version": "0.149.0",
     "fecha": "25/12/2026",
     "cambios": [

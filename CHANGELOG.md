@@ -1,5 +1,17 @@
 # Cambios
 
+## 0.150.0 (26/12/2026)
+
+Jak and Daxter en PlayStation 2: las sombras del barco y la mitad de cambios de imagen por pantalla. Con la captura y el registro del usuario del 25/12 («cuando sale Jak en el barco, se ven mal las sombras»; de 52 a 61 cambios de imagen por pantalla en toda la partida).
+
+- Sombras. El juego deja el alfa de la imagen a 0x60, dibuja el volumen de cada sombra solo en el alfa, con la propia imagen por textura (las caras de delante multiplican por 0x82, que suma uno; las de detrás por 0x7F, que lo resta), y al final oscurece lo que no ha quedado en 0x60. Todas las caras van en un solo dibujo, y la app leía una copia de la imagen hecha antes: las de detrás no veían lo sumado por las de delante y dejaban 0x5F, una cuña oscura donde no había sombra. Ahora ese dibujo se hace sumando y restando uno con la mezcla de la tarjeta gráfica, sin leer nada (`PuchiEsCuenta`, `PuchiHacerCuenta`, `ps2_ajuste` 104). Además, una copia de la imagen menos por pantalla.
+- Tiras. El juego suaviza la imagen entera en 16 tiras de 32 puntos: copia cada una con filtro a una imagen pequeña y la pinta mezclada encima de la principal. Eran 32 cambios de imagen por pantalla, y en cada vuelta a la principal la tarjeta gráfica del iPhone la guarda entera y la vuelve a leer. Ahora las copias y las vueltas esperan y salen en cuatro pasadas: todas las copias, cada una a su celda de una imagen ancha; de cada vuelta, la columna que lee la copia siguiente; de cada copia, la columna que la leía; y el resto de las vueltas (`PuchiGl::Tira`, `PuchiPistaTira`, `ps2_ajuste` 105). En la captura del barco, de 57,3 a 29,7 cambios por pantalla; en otra de la misma zona, de 48,2 a 20,5.
+- Cada punto lo pinta el mismo dibujo, con los mismos vértices y leyendo lo mismo que antes. Imagen idéntica con las tiras y sin ellas en los tres guardados de Jak and Daxter, en sus cuatro capturas y a x1, x1,5 y x2; a x1,25, un punto de 229.000 cambia un nivel de 255 (la vuelta lee su celda con la coordenada corrida, y esa suma redondea distinto en el último bit).
+- Con menos de tres tiras seguidas, cada dibujo va por donde iba. Las nueve capturas de los demás juegos (Need for Speed: Most Wanted, Burnout 3, Tales of the Abyss y otros) dan la misma imagen y las mismas órdenes.
+- Discos de prueba propios: `prueba-ps2-sombras.iso` (con el núcleo anterior, el centro sale rojo) y `prueba-ps2-tiras.iso` (una zona con las tiras seguidas y otra de una en una, que tienen que salir iguales).
+- En «Rendimiento», `cuentasAlfa` y `tiras`. En `scripts/reproducir_fotograma.mjs`, `--sin-cuenta` y `--sin-tiras`, y las pasadas, las copias, las cuentas y las tiras de cada vuelta.
+- Es cuenta de cambios de imagen hecha aquí, no tiempo ni consumo medidos en el iPhone.
+
 ## 0.149.0 (25/12/2026)
 
 «Medir el dibujo» dice qué parte de cada dibujo cuesta en el iPhone. Sin cambios en los núcleos ni en los juegos.

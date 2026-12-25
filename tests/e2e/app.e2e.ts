@@ -7706,6 +7706,9 @@ for (const caso of [
   // Need for Speed: Most Wanted usa la misma profundidad en 24 bits y en 16, con texturas en la mitad que sobra: cada
   // textura la pedía de vuelta y se quedaba en una imagen por segundo
   { disco: 'prueba-ps2-formatos-z', medida: 'glLotes', sin: 'profundidadLeida', que: 'la profundidad cambia de formato y no pisa las texturas que tiene detrás', version: 'v0.130.0' },
+  // Jak and Daxter cuenta las sombras en el alfa de la imagen, leyéndola como textura: las caras de delante suman uno y las
+  // de detrás lo restan, todas en un dibujo. Con una copia hecha antes, las de detrás no veían lo sumado: una cuña oscura
+  { disco: 'prueba-ps2-sombras', medida: 'cuentasAlfa', que: 'las caras de una sombra que suman y restan en el alfa de la imagen se anulan', version: 'v0.150.0' },
 ]) {
   test(`PlayStation 2: ${caso.que}; sin ello, el cuadrado sale rojo (${caso.version})`, async ({ page, browserName }) => {
     test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
@@ -7728,6 +7731,49 @@ for (const caso of [
     expect(registro).not.toContain('El emulador ha fallado')
   })
 }
+
+for (const dosHilos of [false, true])
+  test(`PlayStation 2: una imagen suavizada por tiras sale igual juntando las tiras que haciéndolas de una en una, con ${dosHilos ? 'dos hilos' : 'un hilo'} (v0.150.0)`, async ({ page, browserName }) => {
+    test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+    test.setTimeout(150_000)
+    await page.goto('/')
+    if (dosHilos) {
+      // La app aislada, como desde la segunda vez que se abre: el procesador de la consola en un hilo y el dibujo en otro
+      await page.evaluate(() => navigator.serviceWorker.ready)
+      await page.reload()
+      await expect.poll(() => page.evaluate(() => crossOriginIsolated), { timeout: 15_000 }).toBe(true)
+    }
+    const rendimiento = () =>
+      page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Rendimiento').pop()?.x ?? '')
+    // Como Jak and Daxter: cada tira de 32 puntos se copia con filtro a una imagen pequeña y se pinta mezclada encima, y la
+    // copia de cada una lee una columna de la anterior, ya mezclada. A la izquierda, las ocho seguidas, que la app junta; a
+    // la derecha, con otro dibujo detrás de cada una, que es hacerlas en su orden (PS2_TIRAS en scripts/roms_prueba.py)
+    await selector(page).setInputFiles(rom('prueba-ps2-tiras.iso'))
+    await entrar(page, 'PlayStation 2')
+    await page.getByRole('button', { name: /^prueba-ps2-tiras, PlayStation 2/ }).click()
+    await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+    await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
+    const zonas = await page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => {
+      const t = document.createElement('canvas')
+      t.width = c.width
+      t.height = c.height
+      const g = t.getContext('2d')!
+      g.drawImage(c, 0, 0)
+      const punto = (x: number, y: number) => [...g.getImageData(Math.floor((x / 640) * c.width), Math.floor((y / 448) * c.height), 1, 1).data.subarray(0, 3)]
+      return [17, 31, 47, 64, 80, 95, 110].flatMap((y) => Array.from({ length: 128 }, (_, i) => ({ x: i * 2, y, juntas: punto(32 + i * 2, y), sueltas: punto(336 + i * 2, y) })))
+    })
+    const mal = zonas.filter(({ juntas, sueltas }) => juntas.some((v, i) => v !== sueltas[i])).map(({ x, y, juntas, sueltas }) => `(${x}, ${y}): ${juntas} y ${sueltas}`)
+    expect(mal.slice(0, 6)).toEqual([])
+    // Son barras de colores, no una zona lisa
+    expect(new Set(zonas.filter(({ y }) => y === 47).map(({ juntas }) => juntas.join())).size).toBeGreaterThan(20)
+    // y la app las ha juntado: 16 dibujos por imagen
+    await expect.poll(rendimiento, { timeout: 25_000 }).toContain('"tiras":')
+    const detalle = JSON.parse(await rendimiento()).detalle
+    expect(detalle.tiras).toBeGreaterThan(0)
+    expect(detalle.hilos).toBe(dosHilos ? 2 : 1)
+    const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
+    expect(registro).not.toContain('El emulador ha fallado')
+  })
 
 test('PlayStation 2: texturas distintas subidas al mismo sitio, una por dibujo, se ven bien y no se vuelven a subir (v0.114.0)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_WEBGL_HILO)

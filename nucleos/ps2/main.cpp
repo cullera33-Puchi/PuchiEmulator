@@ -198,6 +198,8 @@ extern bool g_puchiBorrarProfundidad;
 extern bool g_puchiVentanas;
 extern bool g_puchiPorBloques;
 extern int g_puchiTrozos;
+extern bool g_puchiCuenta;
+extern std::atomic<uint32> g_puchiCuentas;
 extern std::atomic<uint32> g_puchiLecturasSobran;
 extern bool g_puchiFilasJustas;
 extern bool g_puchiRepaso;
@@ -335,6 +337,9 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 	// marcha
 	if(clave == 45) g_puchiVentanas = valor != 0;
 	// 1, copiar en la tarjeta gráfica las texturas dibujadas que empiezan a mitad de página; 2, los montones (v0.147.0)
+	// La cuenta de las sombras en el alfa de la propia imagen, con la mezcla de la tarjeta gráfica (v0.150.0)
+	if(clave == 104) g_puchiCuenta = valor != 0;
+	if(clave == 105) PuchiGl::g_tiras = valor != 0;	//las tiras que leen la imagen pequeña que acaban de pintar, juntas (v0.150.0)
 	if(clave == 102)
 	{
 		g_puchiTrozos = valor & 1;
@@ -1867,6 +1872,9 @@ extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_dibujado(int cual)
 	case 64: return g_puchiLecturasSobran.load();
 	//Dibujos unidos a uno que no era el anterior (v0.147.0)
 	case 65: return PuchiGl::g_cuenta.montones;
+	//Tramos de triángulos que suman o restan uno al alfa de su imagen: las sombras de Jak and Daxter (v0.150.0)
+	case 66: return g_puchiCuentas.load();
+	case 67: return PuchiGl::g_cuenta.tiras;
 	case 8: return g_puchiAlfaDestinoCopias.load();
 	case 7: return g_puchiProfundidadesCargadas.load();
 	case 6: return g_puchiDescargas.load();

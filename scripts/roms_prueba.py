@@ -2251,6 +2251,61 @@ def _ps2_alfa_fallo() -> list:
     return [(0x47, 0x30000), (0x01, rojo), *centro, (0x47, 0x30FFB), *centro, (0x47, 0x31FFB), (0x01, verde), *centro]
 
 
+# Sombras contadas en el alfa de la imagen (v0.150.0), como Jak and Daxter: el juego deja el alfa a 0x60, dibuja el volumen de
+# cada sombra solo en el alfa, con la propia imagen por textura (las caras de delante multiplican por 0x82, que suma uno, y las
+# de detrás por 0x7F, que lo resta), y al final oscurece lo que no ha quedado en 0x60. Todas las caras van en un solo dibujo, y
+# la app leía una copia de la imagen hecha antes: las de detrás no veían lo sumado por las de delante y dejaban 0x5F, una cuña
+# oscura. Aquí, dos caras de delante sobre todo el cuadro y dos de detrás sobre su parte derecha. Después, leyendo ese alfa:
+# azul donde hay sombra (0x61 o más), rojo donde ha bajado de 0x60 y verde donde se ha quedado en 0x60 (el centro)
+def _ps2_sombras() -> list:
+    q = 0x3F800000 << 32
+    propia = 10 << 14 | 10 << 26 | 9 << 30 | 1 << 34   # TEX0: la pantalla, con su alfa, multiplicando
+    punto = lambda x, y: [(0x03, (y << 4 | 8) << 16 | (x << 4 | 8)), (0x05, y << 4 << 16 | x << 4)]
+    cara = lambda alfa, puntos: [(0x01, 0x00808080 | alfa << 24 | q)] + [r for x, y in puntos for r in punto(x, y)]
+    lista = PS2_GIF[:10] + _ps2_caja(0x60808080, 240, 144, 400, 304)
+    lista += [(0x4C, 10 << 16 | 0x00FFFFFF << 32), (0x14, 0), (0x08, 0), (0x06, propia), (0x00, 3 | 1 << 4 | 1 << 8)]
+    lista += cara(0x82, [(240, 144), (400, 144), (240, 304)]) + cara(0x82, [(400, 144), (400, 304), (240, 304)])
+    lista += cara(0x7F, [(296, 144), (400, 144), (296, 304)]) + cara(0x7F, [(400, 144), (400, 304), (296, 304)])
+    lista += [(0x4C, 10 << 16 | 0xFF000000 << 32)]
+    for prueba, color in ((1 | 5 << 1 | 0x61 << 4, 0x80FF0000), (1 | 2 << 1 | 0x60 << 4, 0x800000FF), (1 | 4 << 1 | 0x60 << 4, 0x8000FF00)):
+        lista += [(0x47, 0x30000 | prueba), (0x00, 6 | 1 << 4 | 1 << 8), (0x01, color | q), *punto(240, 144), *punto(400, 304)]
+    return lista + [PS2_GIF[0], PS2_GIF[4], (0x00, 6)]
+
+
+# Una imagen suavizada por tiras (v0.150.0), como Jak and Daxter: cada tira de 32 puntos se copia con filtro a una imagen
+# pequeña (la ida) y se pinta mezclada encima de la pantalla (la vuelta), y la copia de cada tira lee una columna de la
+# anterior, ya mezclada. La app junta las idas y las vueltas. Dos zonas con las mismas barras de colores: en la de la
+# izquierda, las ocho tiras seguidas; en la de la derecha, con un dibujo cualquiera detrás de cada una, que es hacerlas de una
+# en una. La prueba de navegador compara las dos, punto por punto
+PS2_TIRAS = (32, 336, 16, 96)   # dónde empieza cada zona, la fila y el alto
+
+
+def _ps2_tiras() -> list:
+    q = 0x3F800000 << 32
+    izquierda, derecha, y0, alto = PS2_TIRAS
+    pequena = PS2_PAGINA_DIBUJADO
+    pantalla = 10 << 14 | 10 << 26 | 9 << 30 | 1 << 34            # TEX0: la pantalla, tal cual
+    suya = pequena * 32 | 1 << 14 | 1 << 20 | 5 << 26 | 7 << 30   # TEX0: la pequeña, en 24 bits (el alfa, el del vértice)
+    lista = PS2_GIF[:10]
+    for x0 in (izquierda, derecha):
+        for banda in range(alto // 16):
+            for i in range(-1, 33):
+                color = 0x80 << 24 | (i * 53 + banda * 29) % 200 | (i * 97 + banda * 61) % 200 << 8 | (i * 31 + banda * 83) % 200 << 16
+                lista += _ps2_caja(color, x0 + i * 8, y0 + banda * 16, x0 + i * 8 + 8, y0 + banda * 16 + 16)
+    for x0 in (izquierda, derecha):
+        for k in range(8):
+            x = x0 + 32 * k
+            lista += _ps2_marco(pequena, 1, filas=alto) + [(0x47, 0x30000), (0x14, 0x60), (0x08, 5), (0x06, pantalla), (0x00, 6 | 1 << 4 | 1 << 8),
+                                                         (0x01, 0x80808080 | q), (0x03, y0 << 4 << 16 | x << 4), (0x05, 0),
+                                                         (0x03, (y0 + alto) << 4 << 16 | (x + 32) << 4), (0x05, alto << 4 << 16 | 32 << 4)]
+            lista += [(0x4C, 10 << 16 | 0xFF000000 << 32), PS2_GIF[3], (0x42, 0x44), (0x06, suya), (0x00, 6 | 1 << 4 | 1 << 6 | 1 << 8),
+                      (0x01, 0x40808080 | q), (0x03, 0), (0x05, y0 << 4 << 16 | x << 4),
+                      (0x03, ((alto << 4) - 1) << 16 | ((32 << 4) - 1)), (0x05, (y0 + alto) << 4 << 16 | (x + 32) << 4)]
+            if x0 == derecha:
+                lista += _ps2_caja(0x80800020, 0, 440, 8, 448)
+    return lista + [PS2_GIF[0], PS2_GIF[3], PS2_GIF[4], (0x14, 0), (0x08, 0), (0x00, 6), PS2_GIF[10], PS2_GIF[11], PS2_GIF[12]]
+
+
 def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo: bool | str = False, dibujado: bool = False,
             lote: bool = False, recorte: bool = False, llamadas: bool = False, banderas: bool = False,
             cuelgue: bool = False, profundidad: bool | str = False, alfa_destino: bool = False, en_linea: int = 0,
@@ -2308,6 +2363,8 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
         paquete = _ps2_ad(_ps2_campos(), eop=True)
     if truco in ('capas', 'vanas'):
         paquete = _ps2_ad(_ps2_capas(truco == 'vanas'), eop=True)
+    if truco in ('sombras', 'tiras'):
+        paquete = _ps2_ad(_ps2_sombras() if truco == 'sombras' else _ps2_tiras(), eop=True)
     if truco in ('esperas', 'apartes'):
         paquete = _ps2_ad(_ps2_esperas() if truco == 'esperas' else _ps2_apartes(), eop=True)
     if truco in ('bytes', 'memoria', 'mezclas'):
@@ -2553,7 +2610,9 @@ def main() -> None:
     # Los trucos de memoria y las mezclas de Need for Speed: Most Wanted, Burnout 3 y Gran Turismo 4 (v0.131.0)
     # y los objetos pintados en capas (v0.135.0), los que leen el alfa de la
     # imagen, las imágenes pequeñas dibujadas a la vez que la pantalla y las páginas borradas a medias (v0.138.0)
-    for truco in ('bytes', 'memoria', 'mezclas', 'capas', 'vanas', 'esperas', 'apartes', 'mitades', 'columnas', 'huecos', 'trozos', 'montones', 'copia', 'niveles', 'campos'):
+    # y las sombras contadas en el alfa y la imagen suavizada por tiras de Jak and Daxter (v0.150.0)
+    for truco in ('bytes', 'memoria', 'mezclas', 'capas', 'vanas', 'esperas', 'apartes', 'mitades', 'columnas', 'huecos', 'trozos', 'montones', 'copia', 'niveles', 'campos',
+                  'sombras', 'tiras'):
         (SALIDA / f'prueba-ps2-{truco}.iso').write_bytes(ps2_iso(truco=truco))
     # Dos formatos en la misma zona de profundidad (v0.130.0, Need for Speed: Most Wanted)
     (SALIDA / 'prueba-ps2-formatos-z.iso').write_bytes(ps2_iso(profundidad='formatos'))

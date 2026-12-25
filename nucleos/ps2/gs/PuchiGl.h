@@ -33,6 +33,7 @@ namespace PuchiGl
 		uint32_t capas = 0;		//dibujos que han esperado a los de su capa (v0.135.0)
 		uint32_t montones = 0;	//dibujos que se han unido a uno que no era el anterior (v0.147.0)
 		uint32_t pasadas = 0;	//veces que se corta una pasada de dibujo (v0.138.0): otra imagen, o una copia de la que hay
+		uint32_t tiras = 0;		//dibujos que han ido a una versión de su imagen o la han esperado (v0.150.0, las tiras)
 	};
 	extern Cuenta g_cuenta;
 
@@ -61,6 +62,24 @@ namespace PuchiGl
 	extern bool g_subidaEntera;	//glTexSubImage2D da la textura entera, con su medida (v0.141.0)
 	extern bool g_apartes;	//lo que se dibuja en otras imágenes más pequeñas, junto (v0.138.0, los apartes)
 	void CopiaPrevia(GLint x, GLint y, GLsizei w, GLsizei h);
+	//Las tiras (v0.150.0, en PuchiGl.cpp). El dibujo siguiente es un rectángulo de frente que lee la imagen de otro
+	//framebuffer: qué pinta y cómo lee. SinTira, después del dibujo, por si no ha llegado a hacerse
+	struct PistaTira
+	{
+		bool tapa = false;		//deja lo mismo haya lo que haya debajo
+		bool lineal = false;	//lee con filtro
+		//Por eje (0, a lo ancho): los puntos que pinta, sin el recorte; la coordenada de la textura, en puntos de la suya,
+		//en el centro del primero y lo que avanza por punto; y si el sombreador la recorta, entre qué valores
+		GLint primero[2], ultimo[2];
+		float c0[2], paso[2];
+		bool recorta[2];
+		float menor[2], mayor[2];
+		GLsizei medida[2];		//la imagen en la que pinta
+		GLsizei medidaLee[2];	//la textura que lee
+	};
+	extern bool g_tiras;
+	void Tira(const PistaTira& pista);
+	void SinTira();
 	void FramebufferTexture2D(GLenum destino, GLenum sitio, GLenum tipo, GLuint textura, GLint nivel);
 	//Si la mezcla puesta usa lo que hay debajo
 	bool Mezcla();
