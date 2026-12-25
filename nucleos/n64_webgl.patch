@@ -1,19 +1,195 @@
 diff --git a/GLideN64/src/Combiner.cpp b/GLideN64/src/Combiner.cpp
-index 7cadc5e..1185a55 100644
+index 7cadc5e..11da3c9 100644
 --- a/GLideN64/src/Combiner.cpp
 +++ b/GLideN64/src/Combiner.cpp
-@@ -302,6 +302,11 @@ void CombinerInfo::setCombine(u64 _mux )
+@@ -1,4 +1,6 @@
+ #include <fstream>
++#include <unordered_set>
++#include <emscripten.h>
+ #include <functional>
+ #include <cstring>
+ #include <stdio.h>
+@@ -14,6 +16,10 @@
+ 
+ using namespace graphics;
+ 
++// PuchiEmulator (v0.143.0), los sombreadores de la vez anterior: 0, con lista en total; 1, pedidos; 2, sin terminar al empezar a jugar; 3, ms al abrir; 4, terminados mientras se juega;
++// 5, los que ha necesitado el juego sin estar pedidos; 6, sin la extension (0) o con ella (1)
++static double s_puchiSomb[7];
++
+ static u32 saRGBExpanded[] =
+ {
+ 	G_GCI_COMBINED,			G_GCI_TEXEL0,			G_GCI_TEXEL1,			G_GCI_PRIMITIVE,
+@@ -96,6 +102,10 @@ void CombinerInfo::init()
+ 	m_pCurrent = nullptr;
+ 
+ 	m_shadersLoaded = 0;
++	m_puchiLista.clear();
++	m_puchiPedidos = 0;
++	m_puchiEnVuelo.clear();
++	m_puchiOrden.clear();
+ 	if (config.generalEmulation.enableShadersStorage != 0 && !_loadShadersStorage()) {
+ 		for (auto cur = m_combiners.begin(); cur != m_combiners.end(); ++cur)
+ 			delete cur->second;
+@@ -110,6 +120,7 @@ void CombinerInfo::init()
+ 		setCombine(EncodeCombineMode(0, 0, 0, SHADE, 0, 0, 0, SHADE, 0, 0, 0, SHADE, 0, 0, 0, SHADE));
+ 	}
+ 
++	_puchiPrepara();
+ 	m_shadowmapProgram.reset(gfxContext.createDepthFogShader());
+ 	m_texrectUpscaleCopyProgram.reset(gfxContext.createTexrectUpscaleCopyShader());
+ 	m_texrectColorAndDepthUpscaleCopyProgram.reset(gfxContext.createTexrectColorAndDepthUpscaleCopyShader());
+@@ -129,6 +140,9 @@ void CombinerInfo::destroy()
+ 	if (config.generalEmulation.enableShadersStorage != 0)
+ 		_saveShadersStorage();
+ 	m_shadersLoaded = 0;
++	m_puchiLista.clear();
++	m_puchiPedidos = 0;
++	m_puchiEnVuelo.clear();
+ 	for (auto cur = m_combiners.begin(); cur != m_combiners.end(); ++cur)
+ 		delete cur->second;
+ 	m_combiners.clear();
+@@ -302,7 +316,14 @@ void CombinerInfo::setCombine(u64 _mux )
  		m_pCurrent = Combiner_Compile(key);
  		m_pCurrent->update(true);
  		m_combiners[m_pCurrent->getKey()] = m_pCurrent;
++		s_puchiSomb[5]++;
 +		// PuchiEmulator: la lista de combinadores se escribe en cuanto sale uno nuevo, no solo al
 +		// descargar el juego (en el iPhone la app se cierra sin avisar). La app la guarda por juego y
 +		// la deja antes de cargar, para compilarlos al abrir y no en mitad de la partida
 +		if (config.generalEmulation.enableShadersStorage != 0)
 +			gfxContext.saveShadersStorage(m_combiners);
  	}
++	m_pCurrent->m_puchiUso = m_puchiImagen;
  	m_bChanged = true;
  }
+ 
+@@ -365,6 +386,94 @@ void CombinerInfo::_saveShadersStorage() const
+ 	gfxContext.saveShadersStorage(m_combiners);
+ }
+ 
++// ---- PuchiEmulator (v0.143.0): la lista de la vez anterior, sin parar el juego ----
++extern "C" EMSCRIPTEN_KEEPALIVE double puchi_n64_sombreadores(int que) { return que >= 0 && que < 7 ? s_puchiSomb[que] : 0; }
++EM_JS(int, puchi_n64_paralelo, (), { return GLctx.getExtension('KHR_parallel_shader_compile') ? 1 : 0; });
++
++static const double PUCHI_TOPE_MS = 3000.0;  // lo que se espera, como mucho, antes de la primera imagen
++static const size_t PUCHI_AL_ABRIR = 16;     // pedidos a la vez
++static const size_t PUCHI_AL_JUGAR = 4;
++static const u32 PUCHI_RECIENTE = 3600;      // imagenes: un minuto
++static const u32 PUCHI_CADA = 1800;
++
++void CombinerInfo::puchiLista(std::vector<u64> && _lista)
++{
++	m_puchiLista = std::move(_lista);
++	m_puchiOrden = m_puchiLista;
++	m_puchiPedidos = 0;
++}
++
++void CombinerInfo::_puchiPide()
++{
++	const CombinerKey key(m_puchiLista[m_puchiPedidos++], false);
++	if (m_combiners.find(key) != m_combiners.end())
++		return;
++	const bool luces = GBI.isHWLSupported();
++	GBI.setHWLSupported(key.isHWLSupported());
++	graphics::CombinerProgram * const programa = Combiner_Compile(key);
++	GBI.setHWLSupported(luces);
++	m_combiners[programa->getKey()] = programa;
++	m_puchiEnVuelo.push_back(programa);
++	s_puchiSomb[1]++;
++}
++
++void CombinerInfo::_puchiPrepara()
++{
++	for (double & x : s_puchiSomb)
++		x = 0;
++	s_puchiSomb[0] = static_cast<double>(m_puchiLista.size());
++	s_puchiSomb[6] = puchi_n64_paralelo();
++	const double principio = emscripten_get_now();
++	while (m_puchiPedidos < m_puchiLista.size() || !m_puchiEnVuelo.empty()) {
++		while (m_puchiEnVuelo.size() < PUCHI_AL_ABRIR && m_puchiPedidos < m_puchiLista.size())
++			_puchiPide();
++		if (emscripten_get_now() - principio > PUCHI_TOPE_MS)
++			break;
++		if (!m_puchiEnVuelo.empty()) {
++			m_puchiEnVuelo.front()->puchiTermina();
++			m_puchiEnVuelo.erase(m_puchiEnVuelo.begin());
++		}
++	}
++	s_puchiSomb[2] = static_cast<double>(m_puchiLista.size() - m_puchiPedidos + m_puchiEnVuelo.size());
++	s_puchiSomb[3] = emscripten_get_now() - principio;
++}
++
++void CombinerInfo::puchiImagen()
++{
++	m_puchiImagen++;
++	if (config.generalEmulation.enableShadersStorage != 0 && m_puchiImagen % PUCHI_CADA == 0) {
++		const std::vector<u64> antes = m_puchiOrden;
++		if (puchiOrden() != antes)
++			gfxContext.saveShadersStorage(m_combiners);
++	}
++	// Sin la extension no se puede saber si ya esta sin esperar: los que falten, cuando los use el juego
++	if (s_puchiSomb[6] == 0 || (m_puchiEnVuelo.empty() && m_puchiPedidos >= m_puchiLista.size()))
++		return;
++	if (!m_puchiEnVuelo.empty() && m_puchiEnVuelo.front()->puchiListo()) {
++		m_puchiEnVuelo.front()->puchiTermina();
++		m_puchiEnVuelo.erase(m_puchiEnVuelo.begin());
++		s_puchiSomb[4]++;
++	}
++	if (m_puchiEnVuelo.size() < PUCHI_AL_JUGAR && m_puchiPedidos < m_puchiLista.size())
++		_puchiPide();
++}
++
++// Primero los del ultimo minuto; detras, como estaban
++std::vector<u64> CombinerInfo::puchiOrden() const
++{
++	std::vector<u64> orden, resto;
++	for (auto & x : m_combiners) {
++		const u32 uso = x.second->m_puchiUso;
++		(uso && m_puchiImagen - uso < PUCHI_RECIENTE ? orden : resto).push_back(x.first.getMux());
++	}
++	std::unordered_set<u64> puestos(orden.begin(), orden.end());
++	for (const std::vector<u64> * lista : { static_cast<const std::vector<u64> *>(&m_puchiOrden), static_cast<const std::vector<u64> *>(&resto) })
++		for (u64 mux : *lista)
++			if (puestos.insert(mux).second)
++				orden.push_back(mux);
++	return m_puchiOrden = orden;
++}
++
+ bool CombinerInfo::_loadShadersStorage()
+ {
+ 	if (gfxContext.loadShadersStorage(m_combiners)) {
+diff --git a/GLideN64/src/Combiner.h b/GLideN64/src/Combiner.h
+index a33cf27..c1962dd 100644
+--- a/GLideN64/src/Combiner.h
++++ b/GLideN64/src/Combiner.h
+@@ -143,6 +143,11 @@ public:
+ 	void setPolygonMode(DrawingState _drawingState);
+ 	bool isRectMode() const { return m_rectMode; }
+ 
++	// PuchiEmulator (v0.143.0): los programas de la vez anterior, pedidos sin esperar
++	void puchiLista(std::vector<u64> && _lista);
++	std::vector<u64> puchiOrden() const;
++	void puchiImagen(); // en cada interrupcion del video
++
+ private:
+ 	CombinerInfo()
+ 		: m_bChanged(false)
+@@ -152,6 +157,14 @@ private:
+ 		, m_pCurrent(nullptr) {}
+ 	CombinerInfo(const CombinerInfo &) = delete;
+ 
++	void _puchiPide();
++	void _puchiPrepara();
++	std::vector<u64> m_puchiLista;
++	size_t m_puchiPedidos = 0;
++	std::vector<graphics::CombinerProgram *> m_puchiEnVuelo;
++	mutable std::vector<u64> m_puchiOrden;
++	u32 m_puchiImagen = 0;
++
+ 	void _saveShadersStorage() const;
+ 	bool _loadShadersStorage();
+ 
 diff --git a/GLideN64/src/FrameBuffer.cpp b/GLideN64/src/FrameBuffer.cpp
 index 68cf2bf..5f95af7 100644
 --- a/GLideN64/src/FrameBuffer.cpp
@@ -127,6 +303,23 @@ index 68cf2bf..5f95af7 100644
  	if (m_pCurrent != nullptr) {
  		gfxContext.bindFramebuffer(bufferTarget::DRAW_FRAMEBUFFER, m_pCurrent->m_FBO);
  	}
+diff --git a/GLideN64/src/Graphics/CombinerProgram.h b/GLideN64/src/Graphics/CombinerProgram.h
+index dca25ec..f3d0000 100644
+--- a/GLideN64/src/Graphics/CombinerProgram.h
++++ b/GLideN64/src/Graphics/CombinerProgram.h
+@@ -22,6 +22,12 @@ namespace graphics {
+ 
+ 		virtual bool getBinaryForm(std::vector<char> & _buffer) = 0;
+ 
++		// PuchiEmulator (v0.143.0): se pide compilar y enlazar sin esperar. Si ya esta (KHR_parallel_shader_compile) y lo
++		// que queda por preguntarle, que espera a que este
++		virtual bool puchiListo() const { return true; }
++		virtual void puchiTermina() {}
++		u32 m_puchiUso = 0; // la ultima imagen en la que se ha usado
++
+ 		static u32 getShaderCombinerOptionsBits();
+ 	};
+ 
 diff --git a/GLideN64/src/Graphics/OpenGLContext/GLFunctions.cpp b/GLideN64/src/Graphics/OpenGLContext/GLFunctions.cpp
 index 7102eea..00b73db 100644
 --- a/GLideN64/src/Graphics/OpenGLContext/GLFunctions.cpp
@@ -194,6 +387,162 @@ index 7102eea..00b73db 100644
 +	puchiCambiar();
 +#endif
  }
+diff --git a/GLideN64/src/Graphics/OpenGLContext/GLSL/glsl_CombinerProgramBuilder.cpp b/GLideN64/src/Graphics/OpenGLContext/GLSL/glsl_CombinerProgramBuilder.cpp
+index f0552f9..c5834b0 100644
+--- a/GLideN64/src/Graphics/OpenGLContext/GLSL/glsl_CombinerProgramBuilder.cpp
++++ b/GLideN64/src/Graphics/OpenGLContext/GLSL/glsl_CombinerProgramBuilder.cpp
+@@ -514,10 +514,14 @@ graphics::CombinerProgram * CombinerProgramBuilder::buildCombinerProgram(Combine
+ 	assert(Utils::checkProgramLinkStatus(program));
+ 	glDeleteShader(fragmentShader);
+ 
+-	UniformGroups uniforms;
+-	m_uniformFactory->buildUniforms(program, combinerInputs, _key, uniforms);
+-
+-	return new CombinerProgramImpl(_key, program, m_useProgram, combinerInputs, std::move(uniforms));
++	// PuchiEmulator: preguntar por sus parametros espera a que este compilado; se hace la primera vez que se usa
++	CombinerProgramImpl * const programa = new CombinerProgramImpl(_key, program, m_useProgram, combinerInputs, UniformGroups());
++	const std::shared_ptr<CombinerProgramUniformFactory> fabrica = m_uniformFactory;
++	const CombinerKey clave(_key);
++	programa->m_puchiFalta = [fabrica, program, combinerInputs, clave](UniformGroups & _uniforms) {
++		fabrica->buildUniforms(program, combinerInputs, clave, _uniforms);
++	};
++	return programa;
+ }
+ 
+ CombinerProgramBuilder::CombinerProgramBuilder(const opengl::GLInfo & _glinfo, opengl::CachedUseProgram * _useProgram,
+diff --git a/GLideN64/src/Graphics/OpenGLContext/GLSL/glsl_CombinerProgramBuilder.h b/GLideN64/src/Graphics/OpenGLContext/GLSL/glsl_CombinerProgramBuilder.h
+index a981f68..1b8c756 100644
+--- a/GLideN64/src/Graphics/OpenGLContext/GLSL/glsl_CombinerProgramBuilder.h
++++ b/GLideN64/src/Graphics/OpenGLContext/GLSL/glsl_CombinerProgramBuilder.h
+@@ -128,7 +128,7 @@ private:
+ 	virtual GLuint _getVertexShaderTexturedRect() const = 0;
+ 	virtual GLuint _getVertexShaderTexturedTriangle() const = 0;
+ 
+-	std::unique_ptr<CombinerProgramUniformFactory> m_uniformFactory;
++	std::shared_ptr<CombinerProgramUniformFactory> m_uniformFactory;
+ 	opengl::CachedUseProgram * m_useProgram;
+ 	bool m_useCoverage = false;
+ };
+diff --git a/GLideN64/src/Graphics/OpenGLContext/GLSL/glsl_CombinerProgramImpl.cpp b/GLideN64/src/Graphics/OpenGLContext/GLSL/glsl_CombinerProgramImpl.cpp
+index f23bf86..3d9f89b 100644
+--- a/GLideN64/src/Graphics/OpenGLContext/GLSL/glsl_CombinerProgramImpl.cpp
++++ b/GLideN64/src/Graphics/OpenGLContext/GLSL/glsl_CombinerProgramImpl.cpp
+@@ -35,8 +35,26 @@ void CombinerProgramImpl::activate()
+ 	m_useProgram->useProgram(m_program);
+ }
+ 
++bool CombinerProgramImpl::puchiListo() const
++{
++	if (!m_puchiFalta)
++		return true;
++	GLint listo = 0;
++	glGetProgramiv(GLuint(m_program), 0x91B1, &listo); // GL_COMPLETION_STATUS_KHR: no espera
++	return listo != 0;
++}
++
++void CombinerProgramImpl::puchiTermina()
++{
++	if (!m_puchiFalta)
++		return;
++	m_puchiFalta(m_uniforms);
++	m_puchiFalta = nullptr;
++}
++
+ void CombinerProgramImpl::update(bool _force)
+ {
++	puchiTermina();
+ 	_force |= m_bNeedUpdate;
+ 	m_bNeedUpdate = false;
+ 	m_useProgram->useProgram(m_program);
+diff --git a/GLideN64/src/Graphics/OpenGLContext/GLSL/glsl_CombinerProgramImpl.h b/GLideN64/src/Graphics/OpenGLContext/GLSL/glsl_CombinerProgramImpl.h
+index 219861e..1df3ff2 100644
+--- a/GLideN64/src/Graphics/OpenGLContext/GLSL/glsl_CombinerProgramImpl.h
++++ b/GLideN64/src/Graphics/OpenGLContext/GLSL/glsl_CombinerProgramImpl.h
+@@ -1,4 +1,5 @@
+ #pragma once
++#include <functional>
+ #include <memory>
+ #include <vector>
+ #include <Graphics/CombinerProgram.h>
+@@ -41,6 +42,9 @@ namespace glsl {
+ 		bool usesHwLighting() const override;
+ 
+ 		bool getBinaryForm(std::vector<char> & _buffer) override;
++		bool puchiListo() const override;
++		void puchiTermina() override;
++		std::function<void(UniformGroups &)> m_puchiFalta;
+ 
+ 	private:
+ 		bool m_bNeedUpdate;
+diff --git a/GLideN64/src/Graphics/OpenGLContext/GLSL/glsl_ShaderStorage.cpp b/GLideN64/src/Graphics/OpenGLContext/GLSL/glsl_ShaderStorage.cpp
+index d60050d..6084f22 100644
+--- a/GLideN64/src/Graphics/OpenGLContext/GLSL/glsl_ShaderStorage.cpp
++++ b/GLideN64/src/Graphics/OpenGLContext/GLSL/glsl_ShaderStorage.cpp
+@@ -92,15 +92,8 @@ bool ShaderStorage::_saveCombinerKeys(const graphics::Combiners & _combiners) co
+ 	if (!keysOut)
+ 		return false;
+ 
+-	const size_t szCombiners = _combiners.size();
+-
+-	std::vector<char> allShaderData;
+-	std::vector<u64> keysData;
+-	keysData.reserve(szCombiners);
+-	for (auto cur = _combiners.begin(); cur != _combiners.end(); ++cur)
+-		keysData.push_back(cur->first.getMux());
+-
+-	std::sort(keysData.begin(), keysData.end());
++	// PuchiEmulator: primero los que se han usado hace poco, y tambien los que aun no se han pedido
++	const std::vector<u64> keysData = CombinerInfo::get().puchiOrden();
+ 	keysOut << "0x" << std::hex << std::setfill('0') << std::setw(8) << m_keysFormatVersion << "\n";
+ 	keysOut << "0x" << std::hex << std::setfill('0') << std::setw(8) << keysData.size() << "\n";
+ 	for (u64 key : keysData)
+@@ -257,39 +250,16 @@ bool ShaderStorage::_loadFromCombinerKeys(graphics::Combiners & _combiners)
+ 		GBI.setHWLSupported(hwlSupport != 0);
+ 	}
+ 
+-	displayLoadProgress(L"LOAD COMBINER SHADERS %.1f%%", 0.0f);
+-
+-	u32 szCombiners;
++	// PuchiEmulator (v0.143.0): aqui solo se lee la lista. Antes se compilaban todos, uno detras de otro y esperando a cada
++	// uno, antes de la primera imagen: casi diez segundos en un juego con muchos
++	u32 szCombiners = 0;
+ 	fin >> std::hex >> szCombiners;
+-	const f32 percent = szCombiners / 100.0f;
+-	const f32 step = 100.0f / szCombiners;
+-	f32 progress = 0.0f;
+-	f32 percents = percent;
++	std::vector<u64> lista;
+ 	u64 mux;
+-	for (u32 i = 0; i < szCombiners; ++i) {
+-		fin >> std::hex >> mux;
+-		CombinerKey key(mux, false);
+-		if (!useGlobalHWLSuport)
+-			GBI.setHWLSupported(key.isHWLSupported());
+-		graphics::CombinerProgram * pCombiner = Combiner_Compile(key);
+-		pCombiner->update(true);
+-		_combiners[pCombiner->getKey()] = pCombiner;
+-		progress += step;
+-		if (progress > percents) {
+-			displayLoadProgress(L"LOAD COMBINER SHADERS %.1f%%", f32(i + 1) * 100.f / f32(szCombiners));
+-			percents += percent;
+-		}
+-	}
++	for (u32 i = 0; i < szCombiners && fin >> std::hex >> mux; ++i)
++		lista.push_back(mux);
+ 	fin.close();
+-
+-	if (opengl::Utils::isGLError())
+-		return false;
+-
+-	if (graphics::Context::ShaderProgramBinary)
+-		// Restore shaders storage
+-		return saveShadersStorage(_combiners);
+-
+-	displayLoadProgress(L"");
++	CombinerInfo::get().puchiLista(std::move(lista));
+ 	return true;
+ }
+ 
 diff --git a/GLideN64/src/Graphics/OpenGLContext/opengl_BufferManipulationObjectFactory.cpp b/GLideN64/src/Graphics/OpenGLContext/opengl_BufferManipulationObjectFactory.cpp
 index ffbcde6..59a5e01 100644
 --- a/GLideN64/src/Graphics/OpenGLContext/opengl_BufferManipulationObjectFactory.cpp
@@ -634,6 +983,18 @@ index 466620d..6e26561 100644
  
  	struct BlitOrCopyRectParams : public CopyRectParams
  	{
+diff --git a/GLideN64/src/VI.cpp b/GLideN64/src/VI.cpp
+index cc9f988..0dd9041 100644
+--- a/GLideN64/src/VI.cpp
++++ b/GLideN64/src/VI.cpp
+@@ -253,6 +253,7 @@ void VI_UpdateScreen()
+ 		return;
+ 
+ 	perf.increaseVICount();
++	CombinerInfo::get().puchiImagen();
+ 	DisplayWindow & wnd = dwnd();
+ 	if (wnd.changeWindow())
+ 		return;
 diff --git a/libretro-common/glsm/glsm.c b/libretro-common/glsm/glsm.c
 index b3e8c60..86ce6a0 100644
 --- a/libretro-common/glsm/glsm.c
@@ -898,8 +1259,50 @@ index 4a9f129..9959159 100644
  void retro_cheat_reset(void)
  {
      cheat_delete_all(&g_cheat_ctx);
+diff --git a/mupen64plus-core/src/device/memory/memory.c b/mupen64plus-core/src/device/memory/memory.c
+index 6625d19..4349134 100644
+--- a/mupen64plus-core/src/device/memory/memory.c
++++ b/mupen64plus-core/src/device/memory/memory.c
+@@ -40,6 +40,7 @@
+ #include <assert.h>
+ #include <stddef.h>
+ #include <stdint.h>
++#include <string.h>
+ #include <stdlib.h>
+ 
+ #if defined(_WIN32) || defined(HAVE_LIBNX)
+@@ -223,7 +224,13 @@ enum { MB_RDRAM_DRAM_ALIGNMENT_REQUIREMENT = 64 * 1024 };
+ 
+ enum {
+     MB_RDRAM_DRAM = 0,
++#ifdef __EMSCRIPTEN__
++    /* PuchiEmulator: el RSP y GLideN64 leen y escriben en 24 bits de direccion, mas alla de los 8 MB de la consola. En
++     * el bloque entero caian en memoria que no usa nadie: aqui, tambien */
++    MB_RSP_MEM  = MB_RDRAM_DRAM + 0x1000000,
++#else
+     MB_RSP_MEM  = MB_RDRAM_DRAM + RDRAM_MAX_SIZE,
++#endif
+     MB_DD_ROM   = MB_RSP_MEM    + SP_MEM_SIZE,
+     MB_PIF_MEM  = MB_DD_ROM     + DD_ROM_MAX_SIZE,
+     MB_MAX_SIZE = MB_PIF_MEM    + PIF_ROM_SIZE + PIF_RAM_SIZE,
+@@ -244,6 +251,15 @@ void* init_mem_base(void)
+ {
+     void* mem_base;
+ 
++#ifdef __EMSCRIPTEN__
++    /* PuchiEmulator (v0.143.0): el entero reserva 512 MB para poder sumar la direccion sin mirar nada, algo que solo
++     * aprovechan los recompiladores nativos. El compacto lleva lo mismo en 20 */
++    if (posix_memalign(&mem_base, MB_RDRAM_DRAM_ALIGNMENT_REQUIREMENT, MB_MAX_SIZE) != 0)
++        return NULL;
++    memset(mem_base, 0, MB_MAX_SIZE);
++    SET_MEM_BASE_MODE(mem_base);
++    return mem_base;
++#endif
+     /* First try the full mem base alloc */
+ #ifdef _WIN32
+     mem_base = _aligned_malloc(MB_MAX_SIZE_FULL, MB_RDRAM_DRAM_ALIGNMENT_REQUIREMENT);
 diff --git a/mupen64plus-core/src/device/r4300/cached_interp.c b/mupen64plus-core/src/device/r4300/cached_interp.c
-index b46d99a..0bf593f 100644
+index b46d99a..2777e21 100644
 --- a/mupen64plus-core/src/device/r4300/cached_interp.c
 +++ b/mupen64plus-core/src/device/r4300/cached_interp.c
 @@ -186,6 +186,11 @@ void cached_interp_##name##_IDLE(void) \
@@ -914,7 +1317,29 @@ index b46d99a..0bf593f 100644
  #include "mips_instructions.def"
  
  // -----------------------------------------------------------
-@@ -340,6 +345,10 @@ static void (*const ci_table[R4300_OPCODES_COUNT])(void) =
+@@ -196,6 +201,11 @@ void cached_interp_FIN_BLOCK(void)
+     DECLARE_R4300
+     if (!r4300->delay_slot)
+     {
++#ifdef __EMSCRIPTEN__
++        /* PuchiEmulator: si la pagina siguiente no esta en la TLB, la excepcion se dejaba sin contar lo ejecutado
++         * desde el ultimo salto */
++        cp0_update_count(r4300);
++#endif
+         generic_jump_to(r4300, ((*r4300_pc_struct(r4300))-1)->addr+4);
+ /*
+ #ifdef DBG
+@@ -209,6 +219,9 @@ Used by dynarec only, check should be unnecessary
+     {
+         struct precomp_block *blk = r4300->cached_interp.actual;
+         struct precomp_instr *inst = (*r4300_pc_struct(r4300));
++#ifdef __EMSCRIPTEN__
++        cp0_update_count(r4300);
++#endif
+         generic_jump_to(r4300, ((*r4300_pc_struct(r4300))-1)->addr+4);
+ 
+ /*
+@@ -340,6 +353,10 @@ static void (*const ci_table[R4300_OPCODES_COUNT])(void) =
  };
  #undef X
  
@@ -925,7 +1350,7 @@ index b46d99a..0bf593f 100644
  /* return 0:normal, 1:idle, 2:out */
  static int infer_jump_sub_type(uint32_t target, uint32_t pc, uint32_t next_iw, const struct precomp_block* block)
  {
-@@ -360,7 +369,12 @@ static int infer_jump_sub_type(uint32_t target, uint32_t pc, uint32_t next_iw, c
+@@ -360,7 +377,12 @@ static int infer_jump_sub_type(uint32_t target, uint32_t pc, uint32_t next_iw, c
      return 0;
  }
  
@@ -939,7 +1364,7 @@ index b46d99a..0bf593f 100644
  {
      /* assume instr->addr is already setup */
      uint8_t dummy;
-@@ -695,6 +709,15 @@ enum r4300_opcode r4300_decode(struct precomp_instr* inst, struct r4300_core* r4
+@@ -695,6 +717,17 @@ enum r4300_opcode r4300_decode(struct precomp_instr* inst, struct r4300_core* r4
      return opcode;
  }
  
@@ -948,6 +1373,8 @@ index b46d99a..0bf593f 100644
 +{
 +    const enum r4300_opcode opcode = puchi_descifra(inst, r4300, idec, iw, next_iw, block);
 +    inst->f.puchi.que = puchi_que(opcode, inst->ops);
++    /* De escribir en el coprocesador 0, el estado puede dar una interrupcion y la hora cambia la cola de sucesos */
++    if (opcode == R4300_OP_MTC0) { inst->f.puchi.que = (iw >> 11 & 31) == CP0_STATUS_REG ? PI_MTC0_ESTADO : (iw >> 11 & 31) == CP0_COUNT_REG ? PI_FUERA : PI_LLAMA; }
 +    return opcode;
 +}
 +#endif
@@ -955,7 +1382,7 @@ index b46d99a..0bf593f 100644
  
  static uint32_t update_invalid_addr(struct r4300_core* r4300, uint32_t addr)
  {
-@@ -787,6 +810,9 @@ void cached_interp_init_block(struct r4300_core* r4300, uint32_t address)
+@@ -787,6 +820,9 @@ void cached_interp_init_block(struct r4300_core* r4300, uint32_t address)
      {
          b->block[i].addr = b->start + 4*i;
          b->block[i].ops = cached_interp_NOTCOMPILED;
@@ -965,7 +1392,16 @@ index b46d99a..0bf593f 100644
      }
  
      /* here we're marking the block as a valid code even if it's not compiled
-@@ -881,12 +907,18 @@ void cached_interp_recompile_block(struct r4300_core* r4300, const uint32_t* iw,
+@@ -876,17 +912,27 @@ void cached_interp_recompile_block(struct r4300_core* r4300, const uint32_t* iw,
+         }
+     }
+ 
++#ifdef __EMSCRIPTEN__
++    puchi_descifrado(r4300, block->start, func, i);
++#endif
++
+     if (i >= length)
+     {
          inst = block->block + i;
          inst->addr = block->start + i*4;
          inst->ops = cached_interp_FIN_BLOCK;
@@ -984,14 +1420,40 @@ index b46d99a..0bf593f 100644
              i++;
          }
      }
-@@ -995,6 +1027,10 @@ void run_cached_interpreter(struct r4300_core* r4300)
+@@ -953,6 +999,9 @@ void invalidate_cached_code_hacktarux(struct r4300_core* r4300, uint32_t address
+     {
+         /* invalidate everthing */
+         memset(r4300->cached_interp.invalid_code, 1, 0x100000);
++#ifdef __EMSCRIPTEN__
++        puchi_tr_olvida(r4300->recomp.fast_memory && !r4300->cp0.count_per_op_denom_pot);
++#endif
+     }
+     else
+     {
+@@ -981,6 +1030,9 @@ void invalidate_cached_code_hacktarux(struct r4300_core* r4300, uint32_t address
+                 addr |= 0xffc;
+             }
+         }
++#ifdef __EMSCRIPTEN__
++        puchi_cambiado(r4300, address, size);
++#endif
+     }
+ }
+ 
+@@ -995,6 +1047,16 @@ void run_cached_interpreter(struct r4300_core* r4300)
  #endif
  #ifdef DBG
          if (g_DebuggerActive) update_debugger((*r4300_pc_struct(r4300))->addr);
 +#endif
 +#ifdef __EMSCRIPTEN__
 +        /* PuchiEmulator: las corrientes, seguidas; vuelve con una interrupcion pendiente o con una de las demas */
-+        if (puchi_bucle != NULL && puchi_bucle(r4300)) { gen_interrupt(r4300); continue; }
++        {
++            const int que = puchi_bucle != NULL ? puchi_bucle(r4300) : 0;
++            if (que == 3) { r4300->cp0.interrupt_unsafe_state |= INTR_UNSAFE_R4300; }
++            if (que) { gen_interrupt(r4300); }
++            if (que == 3) { r4300->cp0.interrupt_unsafe_state &= ~INTR_UNSAFE_R4300; }
++            if (que) { continue; }
++        }
  #endif
          (*r4300_pc_struct(r4300))->ops();
      }
@@ -1013,6 +1475,122 @@ index 9c81a18..b40c69c 100644
              return;
          }
  
+diff --git a/mupen64plus-core/src/device/r4300/mips_instructions.def b/mupen64plus-core/src/device/r4300/mips_instructions.def
+index c3a4acf..e5a1929 100644
+--- a/mupen64plus-core/src/device/r4300/mips_instructions.def
++++ b/mupen64plus-core/src/device/r4300/mips_instructions.def
+@@ -1103,6 +1103,14 @@ DECLARE_INSTRUCTION(TLBR)
+     ADD_TO_PC(1);
+ }
+ 
++/* PuchiEmulator: que la pagina sea la misma se sabe por su sitio en la RAM y por si alguien ha escrito en su codigo.
++ * Sumar los 4 KB cada vez era una sexta parte del trabajo de Conker */
++#ifdef __EMSCRIPTEN__
++#include "Traductor.h"
++#define TLB_PAGE_ID(i) (UINT64_C(1) << 63 | (uint64_t) ((r4300->cp0.tlb.LUT_r[i] & 0x1FFFF000) >> 12) << 32 | puchi_tr_version[(r4300->cp0.tlb.LUT_r[i] & 0x7FF000) >> 12])
++#else
++#define TLB_PAGE_ID(i) XXH3_64bits(&r4300->rdram->dram[(r4300->cp0.tlb.LUT_r[i]&0x7FF000)/4], 0x1000)
++#endif
+ static void TLBWrite(struct r4300_core* r4300, unsigned int idx)
+ {
+     uint32_t* cp0_regs = r4300_cp0_regs(&r4300->cp0);
+@@ -1126,7 +1134,7 @@ static void TLBWrite(struct r4300_core* r4300, unsigned int idx)
+                 }
+                 if (!r4300->cached_interp.invalid_code[i])
+                 {
+-                    r4300->cached_interp.blocks[i]->xxhash = XXH3_64bits(&r4300->rdram->dram[(r4300->cp0.tlb.LUT_r[i]&0x7FF000)/4], 0x1000);
++                    r4300->cached_interp.blocks[i]->xxhash = TLB_PAGE_ID(i);
+                     r4300->cached_interp.invalid_code[i] = 1;
+                 }
+                 else if (r4300->cached_interp.blocks[i])
+@@ -1145,7 +1153,7 @@ static void TLBWrite(struct r4300_core* r4300, unsigned int idx)
+                 }
+                 if (!r4300->cached_interp.invalid_code[i])
+                 {
+-                    r4300->cached_interp.blocks[i]->xxhash = XXH3_64bits(&r4300->rdram->dram[(r4300->cp0.tlb.LUT_r[i]&0x7FF000)/4], 0x1000);
++                    r4300->cached_interp.blocks[i]->xxhash = TLB_PAGE_ID(i);
+                     r4300->cached_interp.invalid_code[i] = 1;
+                 }
+                 else if (r4300->cached_interp.blocks[i])
+@@ -1156,6 +1164,14 @@ static void TLBWrite(struct r4300_core* r4300, unsigned int idx)
+         }
+     }
+ 
++#ifdef __EMSCRIPTEN__
++    {
++        const struct tlb_entry* const e = &r4300->cp0.tlb.entries[idx];
++        unsigned int i;
++        if (e->v_even) { for (i=e->start_even>>12; i<=e->end_even>>12; i++) { puchi_tr_quita_pagina(i); } }
++        if (e->v_odd) { for (i=e->start_odd>>12; i<=e->end_odd>>12; i++) { puchi_tr_quita_pagina(i); } }
++    }
++#endif
+     tlb_unmap(&r4300->cp0.tlb, idx);
+ 
+     r4300->cp0.tlb.entries[idx].g = (cp0_regs[CP0_ENTRYLO0_REG] & cp0_regs[CP0_ENTRYLO1_REG] & 1);
+@@ -1184,6 +1200,14 @@ static void TLBWrite(struct r4300_core* r4300, unsigned int idx)
+     r4300->cp0.tlb.entries[idx].phys_odd = r4300->cp0.tlb.entries[idx].pfn_odd << 12;
+ 
+     tlb_map(&r4300->cp0.tlb, idx);
++#ifdef __EMSCRIPTEN__
++    {
++        const struct tlb_entry* const e = &r4300->cp0.tlb.entries[idx];
++        unsigned int i;
++        if (e->v_even) { for (i=e->start_even>>12; i<=e->end_even>>12; i++) { puchi_tr_pon_pagina(i); } }
++        if (e->v_odd) { for (i=e->start_odd>>12; i<=e->end_odd>>12; i++) { puchi_tr_pon_pagina(i); } }
++    }
++#endif
+ 
+     if (r4300->emumode != EMUMODE_PURE_INTERPRETER)
+     {
+@@ -1194,7 +1218,7 @@ static void TLBWrite(struct r4300_core* r4300, unsigned int idx)
+             {
+                 if(r4300->cached_interp.blocks[i] && r4300->cached_interp.blocks[i]->xxhash)
+                 {
+-                    if(r4300->cached_interp.blocks[i]->xxhash == XXH3_64bits(&r4300->rdram->dram[(r4300->cp0.tlb.LUT_r[i]&0x7FF000)/4], 0x1000)) {
++                    if(r4300->cached_interp.blocks[i]->xxhash == TLB_PAGE_ID(i)) {
+                         r4300->cached_interp.invalid_code[i] = 0;
+                     }
+                 }
+@@ -1207,7 +1231,7 @@ static void TLBWrite(struct r4300_core* r4300, unsigned int idx)
+             {
+                 if(r4300->cached_interp.blocks[i] && r4300->cached_interp.blocks[i]->xxhash)
+                 {
+-                    if(r4300->cached_interp.blocks[i]->xxhash == XXH3_64bits(&r4300->rdram->dram[(r4300->cp0.tlb.LUT_r[i]&0x7FF000)/4], 0x1000)) {
++                    if(r4300->cached_interp.blocks[i]->xxhash == TLB_PAGE_ID(i)) {
+                         r4300->cached_interp.invalid_code[i] = 0;
+                     }
+                 }
+diff --git a/mupen64plus-core/src/device/r4300/r4300_core.c b/mupen64plus-core/src/device/r4300/r4300_core.c
+index 76e9f50..aca1fa2 100644
+--- a/mupen64plus-core/src/device/r4300/r4300_core.c
++++ b/mupen64plus-core/src/device/r4300/r4300_core.c
+@@ -124,6 +124,9 @@ void poweron_r4300(struct r4300_core* r4300)
+ }
+ 
+ 
++#ifdef __EMSCRIPTEN__
++void puchi_empieza(struct r4300_core* r4300);
++#endif
+ void run_r4300(struct r4300_core* r4300)
+ {
+ #ifdef OSAL_SSE
+@@ -187,6 +190,9 @@ void run_r4300(struct r4300_core* r4300)
+         r4300->cached_interp.recompile_block = cached_interp_recompile_block;
+ 
+         init_blocks(&r4300->cached_interp);
++#ifdef __EMSCRIPTEN__
++        puchi_empieza(r4300);
++#endif
+         cached_interpreter_jump_to(r4300, r4300->start_address);
+ 
+         /* Prevent segfault on failed cached_interpreter_jump_to */
+@@ -458,4 +464,6 @@ void savestates_load_set_pc(struct r4300_core* r4300, uint32_t pc)
+ {
+     generic_jump_to(r4300, pc);
+     invalidate_r4300_cached_code(r4300, 0, 0);
++    /* PuchiEmulator: otra vez, ya sin lo preparado: con el codigo de antes en esa pagina, se seguia por el */
++    generic_jump_to(r4300, pc);
+ }
 diff --git a/mupen64plus-core/src/device/r4300/recomp_types.h b/mupen64plus-core/src/device/r4300/recomp_types.h
 index 3318782..8a0ebbc 100644
 --- a/mupen64plus-core/src/device/r4300/recomp_types.h

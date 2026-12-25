@@ -113,6 +113,12 @@ export function opcionesDibujoN64(v: DibujoN64 | string | undefined): Record<str
   return v === 'rapido' ? { 'mupen64plus-EnableFBEmulation': 'False' } : {}
 }
 
+/**
+ * Nintendo 64 (v0.143.0): el código del juego, traducido a WebAssembly con el traductor propio (nucleos/n64/Traductor.cpp)
+ * o instrucción a instrucción en el intérprete. También con el juego en marcha
+ */
+export const OPCION_TRADUCTOR_N64 = 'n64-traductor'
+
 /** «x1,25» para la pantalla */
 export const etiquetaFactor = (f: string) => `x${f.replace('.', ',')}`
 

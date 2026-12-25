@@ -12,7 +12,7 @@ import { diferencia, enLetras, esNegra, luz, reducir, VigiaDibujo, type RemedioD
 import { comprimirCaptura } from './capturaDibujo'
 import { PackPsx } from './packPsx'
 import type { SumasPsx } from './texturasPsx'
-import { OPCION_ESCALA_PSX } from '../lib/resolucion'
+import { OPCION_ESCALA_PSX, OPCION_TRADUCTOR_N64 } from '../lib/resolucion'
 import { romsetNeoGeo, type NombreNucleo } from '../lib/sistemas'
 import { TexturasHd, type ModuloConTexturas, type TexturasDelJuego } from './texturasHd'
 
@@ -52,6 +52,10 @@ interface Modulo extends ModuloConTexturas {
   /** Medidas, ajustes y código del juego de los núcleos con traductor propio (Dreamcast, v0.87.0; PSP, v0.88.0) */
   _puchi_medida?(i: number): number
   _puchi_ajuste?(i: number, v: number): void
+  /** Nintendo 64 (v0.143.0): el traductor propio y los sombreadores de la vez anterior */
+  _puchi_tr_ajuste?(i: number, v: number): void
+  _puchi_tr_medida?(i: number): number
+  _puchi_n64_sombreadores?(i: number): number
   _puchi_id?(): number
   _puchi_error?(): number
   /** Nintendo 3DS (v0.89.0): guardar la lista de sombreadores, medidas del dibujo y avisos del emulador */
@@ -725,11 +729,20 @@ export class Nucleo {
     return n
   }
 
+  private traduce = true
   private texto(s: string): number {
     return this.m.stringToNewUTF8(s)
   }
 
   opcion(clave: string, valor: string): void {
+    // Nintendo 64 (v0.143.0): traducir el código del juego, también en marcha. Al abrir se manda dos veces: solo si cambia,
+    // porque el núcleo olvida lo que ya había traducido
+    if (clave === OPCION_TRADUCTOR_N64) {
+      const si = valor !== 'no'
+      if (si !== this.traduce) this.m._puchi_tr_ajuste?.(0, si ? 1 : 0)
+      this.traduce = si
+      return
+    }
     const k = this.texto(clave)
     const v = this.texto(valor)
     this.m._pf_opcion(k, v)
@@ -1104,6 +1117,7 @@ export class Nucleo {
         ...Object.fromEntries((['glDibujos', 'glFundidos', 'glLotes', 'glOrdenes', 'glSubidas', 'glKb'] as const).map((k) => [k, Math.round((d(k) / n) * 10) / 10])),
         msLotes: r(d('msLotes') / n),
         sinPintar: d('sinPintar'),
+        ...this.medidaN64(n),
         memMb: Math.round(this.m.HEAPU8.length / 1048576),
       }
     }
@@ -1126,6 +1140,29 @@ export class Nucleo {
       ...this.texturas?.medida(),
     }
   }
+
+  /**
+   * Nintendo 64 (v0.143.0). El traductor (nucleos/n64/Traductor.cpp): por campo, las entradas en lo traducido y las que lo
+   * dejan a medias para el intérprete; desde la última vez, los ms de traducir y las regiones nuevas y quitadas; y lo que hay.
+   * Los sombreadores de la vez anterior (Combiner.cpp): cuántos, los que faltaban al empezar, los ms de espera y los que el
+   * juego ha pedido sin estar en la lista
+   */
+  private medidaN64(n: number): Record<string, number> {
+    const f = this.m._puchi_tr_medida
+    const s = this.m._puchi_n64_sombreadores
+    const r: Record<string, number> = {}
+    if (f) {
+      const v = Array.from({ length: 12 }, (_, i) => f(i))
+      const antes = this.trAntes
+      this.trAntes = v
+      const d = (i: number) => v[i] - (antes[i] ?? 0)
+      Object.assign(r, { trEntradas: Math.round(d(8) / n), trAMedias: Math.round(d(9) / n), trMs: Math.round(d(0)), trNuevas: d(2), trReusadas: d(3), trQuitadas: d(7), trRegiones: v[6], trKb: v[10], ...(v[11] ? { trFallos: v[11] } : {}) })
+    }
+    if (s?.(0)) Object.assign(r, { sombLista: s(0), sombFaltaban: s(2), msSombAbrir: Math.round(s(3)), sombDespues: s(4), sombSinEsperar: s(6) })
+    if (s) r.sombNuevos = s(5)
+    return r
+  }
+  private trAntes: number[] = []
 
   /** PlayStation con la tarjeta gráfica (v0.103.0), por fotograma: ms de repetir el dibujo, órdenes a WebGL y piezas */
   private medidaDibujo(n: number): Record<string, number | string> {

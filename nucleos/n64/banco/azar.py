@@ -6,7 +6,10 @@ de la RAM, la del procesador de geometría y los registros del vídeo), coma flo
 instrucción detrás, funciones, código que se cambia a sí mismo y el coprocesador apagado, con interrupciones del
 reloj y del vídeo que apuntan dónde han pillado al programa. El estado guardado (registros y RAM) tiene que ser el
 mismo con el intérprete de siempre: node nucleos/n64/banco/estados.mjs. Con TLB=1, el código y los datos van por
-direcciones traducidas (0x10000000 y 0x30000000), como en los juegos que usan la TLB."""
+direcciones traducidas (0x10000000 y 0x30000000), como en los juegos que usan la TLB. Con TLB=2, todo por páginas de
+4 KB que se ponen al fallar (0x50000000 y 0x40000000), con más páginas que entradas: el código entra y sale de la
+memoria virtual sin parar, como en Conker (v0.143.0). Con la TLB, el programa no se cambia a sí mismo: el intérprete de
+siempre no se entera."""
 import os
 import random
 import struct
@@ -14,10 +17,11 @@ import sys
 
 semilla = int(sys.argv[2]) if len(sys.argv) > 2 else 1
 FR = int(sys.argv[3]) if len(sys.argv) > 3 else 1
-CAMBIA = len(sys.argv) < 5  # con un cuarto dato, sin cambiar código ni apagar el coprocesador: para medir
+QUIETO = len(sys.argv) > 4  # con un cuarto dato, sin cambiar código ni apagar el coprocesador: para medir
 A = random.Random(semilla)
-TLB = os.environ.get('TLB') == '1'
-BASE = 0x10010000 if TLB else 0x80010000
+TLB = int(os.environ.get('TLB', '0'))
+BASE = [0x80010000, 0x10010000, 0x50010000][TLB]
+CAMBIA = not QUIETO and not TLB
 c = []
 
 
@@ -68,8 +72,9 @@ def una():
     if k < 0.94:
         return fp(A.choice([0x20, 0x21]), 20, f(), 0, par())
     fmt = A.choice([16, 16, 17])
-    op = A.choice([0, 1, 2, 0, 1, 2, 3, 5, 6, 7, 0x0C, 0x0D, 0x0E, 0x0F, 0x24, 0x20 if fmt == 17 else 0x21, 0x32, 0x3C, 0x3E, 0x30, 0x34, 0x36])
-    if op in (4,): op = 5
+    if k < 0.955:
+        return fp(A.choice([0x20, 0x21]), 21, par(), 0, par())
+    op = A.choice([0, 1, 2, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x24, 0x25, 0x20 if fmt == 17 else 0x21, 0x32, 0x3C, 0x3E, 0x30, 0x34, 0x36, A.randrange(0x30, 0x40)])
     return fp(op, fmt, par(), par() if op < 4 or op >= 0x30 else 0, par() if op < 0x30 else 0)
 
 
@@ -85,7 +90,8 @@ def li(rt, v): return [i(0x0F, 0, rt, v >> 16), i(0x0D, rt, rt, v)]
 
 
 # ---- El principio ----
-c += li(29, 0x10200000 if TLB else 0x80200000) + li(30, (0x30200000 if TLB else 0xA0200000) + 0x4000) + li(28, 0x80208000) + li(24, 0xA4000800) + li(25, 0xA4400000)
+DATOS = 0 if semilla % 3 else TLB  # los datos, casi siempre sin la TLB: con ella, el traductor sale en cada uno
+c += li(29, [0x80200000, 0x10200000, 0x40200000][DATOS]) + li(30, [0xA0200000, 0x30200000, 0x60200000][DATOS] + 0x4000) + li(28, 0x80208000) + li(24, 0xA4000800) + li(25, 0xA4400000)
 for x in LIBRES:
     v = A.getrandbits(32)
     c += li(x, v) + ([r(0x38, 0, x, x, A.randrange(16))] if x % 3 == 0 else [])
@@ -125,14 +131,33 @@ for _ in range(150):
             # Un salto absoluto hacia delante
             n = A.randrange(1, 6)
             c += [j(2, aqui() + 4 * (n + 2)), una()] + [una() for _ in range(n)]
+        elif k < 0.72:
+            # A una función, si se cumple
+            c += [i(1, g(), A.choice([16, 17, 18, 19]), (A.choice(hojas) - aqui()) // 4 - 1), una()]
         elif k < 0.76 and CAMBIA:
             # Cambia una instrucción de otro sitio, por una ventana o por la otra
             cambios.append((len(c), una()))
             c += [0] * 5
-        elif 0.76 <= k < 0.79 and CAMBIA:
+        elif 0.76 <= k < 0.79 and not QUIETO:
             # El coprocesador apagado: la siguiente cuenta con decimales da una excepción que lo enciende
             quietas.update(range(len(c), len(c) + 5))
             c += [cop(0x10, 0, 1, 12), i(0x0F, 0, 2, 0x2000), r(0x27, 2, 0, 2), r(0x24, 1, 2, 1), cop(0x10, 4, 1, 12)]
+        elif 0.79 <= k < 0.85 and not QUIETO:
+            # Lo del sistema: sin interrupciones un rato, y mirar y cambiar la TLB
+            de = len(c)
+            q = A.random()
+            if q < 0.5:
+                c += [cop(0x10, 0, 1, 12), i(0x09, 0, 2, -2), r(0x24, 1, 2, 2), cop(0x10, 4, 2, 12)] + [una() for _ in range(A.randrange(4))] + [cop(0x10, 0, 1, 12), i(0x0D, 1, 1, 1), cop(0x10, 4, 1, 12)]
+            elif q < 0.65:
+                c += li(1, 0x40200000 + A.randrange(16) * 0x1000) + [cop(0x10, 4, 1, 10), 0x42000008, cop(0x10, 0, g(), 0)]
+            elif q < 0.8:
+                c += [i(0x09, 0, 1, A.randrange(32)), cop(0x10, 4, 1, 0), 0x42000001] + [cop(0x10, 0, g(), x) for x in (2, 3, 5, 10)]
+            elif q < 0.9 and TLB < 2:  # por páginas, podría ser la del propio programa
+                x = A.randrange(2, 32)
+                c += [i(0x09, 0, 1, x), cop(0x10, 4, 1, 0), cop(0x10, 4, 0, 2), cop(0x10, 4, 0, 3), cop(0x10, 4, 0, 5)] + li(1, 0x7E000000 + x * 0x2000) + [cop(0x10, 4, 1, 10), A.choice([0x42000002, 0x42000006])]
+            else:
+                c += [cop(0x10, 4, g(), 14), cop(0x10, 0, g(), 14), cop(0x10, 4, g(), 30), cop(0x10, 0, g(), 12)]
+            quietas.update(range(de, len(c)))
         else:
             c += [una() for _ in range(A.randrange(1, 10))]
     c += [r(8, 23), una()]
@@ -166,11 +191,19 @@ b += [i(0x23, 8, 9, 0x10), i(0x0C, 9, 9, 3), i(5, 9, 0, -3), 0]
 b += li(8, 0xA0000180) + li(9, 0xA004F000) + [i(0x09, 0, 10, len(trata) + 1), i(0x23, 9, 11, 0), i(0x2B, 8, 11, 0), i(0x09, 8, 8, 4), i(0x09, 9, 9, 4), i(0x09, 10, 10, -1), i(5, 10, 0, -6), 0]
 b += li(8, 0xA4300000) + li(9, 0x0595) + [i(0x2B, 8, 9, 0xC)]                                     # en el MI, solo la del vídeo
 b += [i(0x09, 0, 9, 9000), cop(0x10, 4, 9, 11)] + li(9, 0x20000000 | FR << 26 | 0x8401) + [cop(0x10, 4, 9, 12)]  # reloj y MI
-if TLB:
+if TLB == 1:
+    b += [i(0x09, 0, 9, 2), cop(0x10, 4, 9, 6)]
     # Dos entradas de 32 MB: 0x10000000 y 0x30000000 a la RAM
     b += li(9, 0x01FFE000) + [cop(0x10, 4, 9, 5)] + li(9, 0x1F) + [cop(0x10, 4, 9, 2)] + li(9, 0x4001F) + [cop(0x10, 4, 9, 3)]
     for n, dir in enumerate((0x10000000, 0x30000000)):
         b += [i(0x09, 0, 9, n), cop(0x10, 4, 9, 0)] + li(9, dir) + [cop(0x10, 4, 9, 10), 0x42000002, 0]
+if TLB == 2:
+    # La página que falta, de 4 KB, con la de al lado: la RAM desde el principio
+    falta = [cop(0x10, 0, K0, 8), i(0x0F, 0, K1, 0x3F), i(0x0D, K1, K1, 0xE000), r(0x24, K0, K1, K0), r(2, 0, K0, K0, 6), i(0x0D, K0, K0, 0x1F), cop(0x10, 4, K0, 2), i(0x09, K0, K0, 0x40), cop(0x10, 4, K0, 3),
+             cop(0x10, 4, 0, 5), 0x42000006, 0x42000018, 0]
+    b += li(8, 0xA0000000)
+    for n, x in enumerate(falta): b += li(9, x) + [i(0x2B, 8, 9, n * 4)]
+    b += [i(0x09, 0, 9, 2), cop(0x10, 4, 9, 6)]
 b += li(8, BASE) + [r(8, 8), 0]
 
 datos = struct.pack('>%dI' % len(c), *c)

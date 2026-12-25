@@ -160,6 +160,11 @@ export interface Ajustes {
    */
   traductorPsx: boolean
   /**
+   * Nintendo 64 (v0.143.0): traducir el código del juego a WebAssembly con el traductor propio (nucleos/n64). Sin él, lo
+   * hace el intérprete, instrucción a instrucción. También con el juego en marcha
+   */
+  traductorN64: boolean
+  /**
    * PlayStation 2 (v0.97.0): traducir los microprogramas de la geometría (la VU1) con el traductor propio
    * (nucleos/ps2/ee/VuTraductor.cpp). Sin él, los traduce Play!. Al volver a abrir el juego
    */
@@ -358,6 +363,7 @@ export const POR_DEFECTO: Ajustes = {
   lotesPs2: true,
   traductorPs2: true,
   traductorPsx: true,
+  traductorN64: true,
   traductorVuPs2: true,
   imagenesPs2: 'auto',
   esperasIopPs2: true,

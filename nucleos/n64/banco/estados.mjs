@@ -50,12 +50,17 @@ async function abrir(carpeta, siempre) {
   m.specialHTMLTargets['!lienzo'] = new OffscreenCanvas(640, 480)
   for (const [k, v] of Object.entries(OPCIONES)) m._pf_opcion(m.stringToNewUTF8(k), m.stringToNewUTF8(v))
   if (siempre) m._puchi_n64_ajuste(1, 0)
+  // El traductor (v0.143.0): CALOR y PACIENCIA, cuándo se traduce; CALOR=0, sin él. TOPE, solo las primeras regiones
+  const { CALOR, PACIENCIA = '300' } = process.env
+  if (CALOR === '0') m._puchi_tr_ajuste?.(0, 0)
+  else if (CALOR) { m._puchi_tr_ajuste(1, +CALOR); m._puchi_tr_ajuste(2, +PACIENCIA); if (process.env.TOPE) m._puchi_tr_ajuste(4, +process.env.TOPE) }
   m._pf_iniciar()
   const r = fs.readFileSync(rom), p = m._malloc(r.length)
   m.HEAPU8.set(r, p)
   m._pf_cargar(p, r.length, m.stringToNewUTF8('z64'))
   if (m._pf_resultado() !== 1) throw new Error('no carga')
   return {
+    m,
     imagenes: 0,
     campo(b) { m._pf_botones(b); m._pf_fotograma(); const r = m._pf_resultado(); if (r === 1) this.imagenes++; return r },
     estado() {
@@ -85,18 +90,49 @@ function limpia(e) {
   return e.fill(0, q + 4, fin)
 }
 const a = await abrir(A, !B), b = await abrir(B ?? A)
+// ESTADO=fichero: los dos siguen desde ese estado tras tres campos
+if (process.env.ESTADO) {
+  const e = fs.readFileSync(process.env.ESTADO)
+  for (let i = 0; i < 3; i++) { a.campo(0); b.campo(0) }
+  a.cargar(e)
+  b.cargar(e)
+}
+const FPU = 0x1bc + 0x800000 + 0x2000 + 64 + 24 + 0x800000 + 4 + 400
+const QUE = ['ms', 'módulos', 'regiones', 'reusadas', 'KB', 'instrucciones', 'vivas', 'quitadas', 'entradas', 'a medias', 'KB vivos', 'fallos']
 let iguales = 0, distintos = 0
 for (let i = 1; i <= +campos; i++) {
   const botones = i % 40 > 30 ? 256 : 0
+  // ALTERNA=1: quita y pone el traductor con el juego en marcha
+  if (process.env.ALTERNA && i % 7 === 0) b.m._puchi_tr_ajuste(0, (i / 7) & 1 ? 0 : 1)
   a.campo(botones)
   b.campo(botones)
   // Con CARGAR=1, a la mitad los dos siguen desde el estado del primero (los programas de azar.py no lo admiten)
   if (process.env.CARGAR && i === +campos >> 1) { const e = a.estado(); a.cargar(e); b.cargar(e) }
   if (i % +cada) continue
   const x = limpia(a.estado()), y = limpia(b.estado())
+  // El signo de un resultado que no es un número depende del orden en que el compilador ponga los dos datos: no cuenta
+  for (let n = 0; n < 32; n++) {
+    const d = FPU + n * 8
+    if (x.readBigUInt64LE(d) !== y.readBigUInt64LE(d) && Number.isNaN(x.readDoubleLE(d)) && Number.isNaN(y.readDoubleLE(d))) y.writeBigUInt64LE(x.readBigUInt64LE(d), d)
+  }
   if (x.equals(y)) { iguales++; continue }
-  if (!distintos++) { let k = 0; while (x[k] === y[k]) k++; console.log('campo', i, 'primera diferencia en', k) }
+  if (!distintos++) {
+    let k = 0
+    while (x[k] === y[k]) k++
+    console.log('campo', i, 'primera diferencia en', k, x.subarray(k & ~7, (k & ~7) + 8).toString('hex'), y.subarray(k & ~7, (k & ~7) + 8).toString('hex'))
+    // Dónde está cada cosa en el estado
+    const R = 0x1bc + 0x800000 + 0x2000 + 64 + 24 + 0x800000 + 4
+    const nombres = [...Array(32).keys()].map((n) => ['r' + n, R + n * 8, 8]).concat([...Array(32).keys()].map((n) => ['cop0.' + n, R + 256 + n * 4, 4]), [['lo', R + 384, 8], ['hi', R + 392, 8]], [...Array(32).keys()].map((n) => ['f' + n, R + 400 + n * 8, 8]), [['fcr0', R + 656, 4], ['fcr31', R + 660, 4], ['pc', R + 664 + 32 * 52, 4]])
+    const lee = (z, [, d, t]) => (t === 8 ? z.readBigUInt64LE(d) : z.readUInt32LE(d)).toString(16)
+    for (const n of nombres) if (lee(x, n) !== lee(y, n)) console.log(' ', n[0], lee(x, n), lee(y, n))
+    let ram = 0
+    for (let d = 0x1bc; d < 0x1bc + 0x800000; d += 4) if (x.readUInt32LE(d) !== y.readUInt32LE(d) && ram++ < 6) console.log('  ram', (d - 0x1bc).toString(16), x.readUInt32LE(d).toString(16), y.readUInt32LE(d).toString(16))
+    console.log('  palabras de la RAM distintas', ram)
+    if (process.env.PARA) break
+  }
 }
+if (process.env.PORQUE) b.m._puchi_tr_diag_di()
+if (b.m._puchi_tr_medida) console.log(QUE.map((n, i) => n + ' ' + Math.round(b.m._puchi_tr_medida(i))).join(', '))
 // Guardar y cargar un estado hacen un campo por dentro, y esa imagen no la ve nadie: la del campo siguiente tiene que salir
 // aunque sea la misma (si no, con el menú abierto o el juego quieto se sigue viendo la de antes)
 let sinImagen = 0

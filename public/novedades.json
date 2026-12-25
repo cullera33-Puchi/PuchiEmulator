@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.143.0",
+    "fecha": "25/12/2026",
+    "cambios": [
+      "Nintendo 64: la app traduce el código de cada juego. El procesador del iPhone trabaja bastante menos, sobre todo en Conker y en Racer.",
+      "Los juegos de Nintendo 64 que tardaban en abrirse esperan ahora 3 segundos como mucho por los gráficos de la vez anterior.",
+      "La Nintendo 64 usa unos 500 MB menos de memoria.",
+      "Si un juego de Nintendo 64 falla, quita «Traducir el código del juego» en Menú, Pantalla. No hace falta volver a abrirlo."
+    ]
+  },
+  {
     "version": "0.142.0",
     "fecha": "25/12/2026",
     "cambios": [

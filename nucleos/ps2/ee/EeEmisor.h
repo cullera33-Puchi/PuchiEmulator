@@ -6,7 +6,20 @@
 #include <initializer_list>
 #include <vector>
 
+#ifdef PUCHI_EMISOR_SUELTO
+// Nintendo 64: sin nada de la PlayStation 2
+#include <cstdint>
+namespace PuchiEe {
+typedef uint8_t u8;
+typedef uint32_t u32;
+typedef uint64_t u64;
+typedef int16_t s16;
+typedef int32_t s32;
+typedef int64_t s64;
+}
+#else
 #include "EeComun.h"
+#endif
 
 namespace PuchiEe {
 

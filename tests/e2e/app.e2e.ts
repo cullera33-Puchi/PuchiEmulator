@@ -29,7 +29,7 @@ async function colorCentral(page: Page): Promise<[number, number, number]> {
   })
 }
 
-const CONSOLA: Record<string, string> = { 'prueba.gba': 'Game Boy Advance', 'prueba.gb': 'Game Boy y Game Boy Color', 'prueba.sfc': 'Super Nintendo', 'prueba.nds': 'Nintendo DS', 'prueba.nes': 'NES', 'prueba.md': 'Mega Drive', 'prueba.sms': 'Master System y Game Gear', 'prueba.gg': 'Master System y Game Gear', 'prueba.z64': 'Nintendo 64', 'prueba-escena.z64': 'Nintendo 64', 'prueba-escena-30.z64': 'Nintendo 64' }
+const CONSOLA: Record<string, string> = { 'prueba.gba': 'Game Boy Advance', 'prueba.gb': 'Game Boy y Game Boy Color', 'prueba.sfc': 'Super Nintendo', 'prueba.nds': 'Nintendo DS', 'prueba.nes': 'NES', 'prueba.md': 'Mega Drive', 'prueba.sms': 'Master System y Game Gear', 'prueba.gg': 'Master System y Game Gear', 'prueba.z64': 'Nintendo 64', 'prueba-escena.z64': 'Nintendo 64', 'prueba-escena-30.z64': 'Nintendo 64', 'prueba-cuentas.z64': 'Nintendo 64' }
 
 /**
  * Lo que el WebKit de Linux de las pruebas no tiene y el Safari del iPhone sí (v0.41.0; lo comprueba la
@@ -4048,9 +4048,42 @@ test('Nintendo 64: la lista de sombreadores se guarda por juego y se prepara al 
   await page.getByRole('button', { name: /^(Jugar|Arrancar el juego desde el principio)$/ }).click()
   await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
   expect(await abierto()).toContain('"sombreadores":true')
+  // Se piden todos sin esperar a cada uno, y la lista no se pierde aunque aún falte alguno (v0.143.0)
+  await expect.poll(() => page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Rendimiento').map((e) => e.x ?? '').pop() ?? ''), { timeout: 40_000 }).toMatch(new RegExp(`"sombLista":${Number(lineas[1])},"sombFaltaban":\\d+,"msSombAbrir":\\d+`))
+  expect((await guardada())[0].texto.trim().split('\n').length).toBeGreaterThanOrEqual(lineas.length)
   await pulsar(page, 'B')
   await expect.poll(() => tono(page), { timeout: 15_000 }).toBe('cian')
   await page.mouse.up()
+})
+
+test('Nintendo 64: el código del juego va traducido, y se puede quitar y poner sin cerrar el juego (v0.143.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  // Las medidas del registro salen a los 10 segundos y después cada 30
+  test.setTimeout(150_000)
+  await page.goto('/')
+  // Programa propio: cuentas, saltos y accesos a memoria al azar (nucleos/n64/banco/azar.py). El de la escena va en la
+  // memoria del procesador de geometría, que no se traduce
+  await anadir(page, 'prueba-cuentas.z64')
+  await page.getByRole('button', { name: /prueba-cuentas, Nintendo 64/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
+  const registro = () => page.evaluate(() => JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[])
+  const medida = async () => (await registro()).filter((e) => e.m === 'Rendimiento').map((e) => e.x ?? '').pop() ?? ''
+  // Cuántas veces por campo se entra en el código traducido
+  const entradas = async () => Number(/"trEntradas":(\d+)/.exec(await medida())?.[1] ?? NaN)
+  await expect.poll(entradas, { timeout: 40_000 }).toBeGreaterThan(0)
+  expect(await medida()).toMatch(/"trRegiones":[1-9]/)
+  expect(await medida()).not.toContain('trFallos')
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: /^Pantalla/ }).click()
+  await page.getByRole('switch', { name: 'Traducir el código del juego' }).click()
+  await page.getByRole('button', { name: 'Volver al menú' }).click()
+  await page.getByRole('button', { name: 'Seguir jugando' }).click()
+  await expect.poll(entradas, { timeout: 75_000 }).toBe(0)
+  expect(await medida()).toContain('"trRegiones":0')
+  // No se ha vuelto a abrir ni ha fallado: es la misma partida
+  const r = await registro()
+  expect(r.filter((e) => e.m === 'Juego abierto')).toHaveLength(1)
+  expect(r.map((e) => e.m)).not.toContain('El emulador ha fallado')
 })
 
 test('PlayStation (en pruebas): disco en BIN y CUE, botones, tarjeta de memoria, estados y CHD (v0.37.0)', async ({ page, browserName }) => {

@@ -1,5 +1,17 @@
 # Cambios
 
+## 0.143.0 (25/12/2026)
+
+Nintendo 64: traductor propio del procesador, apertura más rápida y mucha menos memoria (petición del usuario: «q podemos avanzar mas rendimiento? sino tiramos con n64»), con sus estados de Conker's Bad Fur Day y Star Wars Episode I: Racer. Sin probar en el iPhone.
+
+- El código del juego se traduce a WebAssembly (`nucleos/n64/Traductor.cpp`), como en PlayStation y PlayStation 2, en lugar de ir instrucción a instrucción. Con el motor de Safari en Linux y sin contar la tarjeta gráfica, el trabajo por campo baja a la mitad en Conker (de 2,7 a 1,3 ms) y a algo más de un tercio en Racer (de 2,5 a 0,95). También los juegos que usan memoria virtual, como Conker, que casi todo lo ejecuta ahí.
+- La consola queda igual que con el intérprete, campo a campo (registros y RAM): los siete estados del usuario, cargando estados a mitad, quitando y poniendo el traductor en marcha, y más de 100 programas propios al azar (cuentas, decimales, saltos, excepciones y memoria virtual con páginas que entran y salen).
+- «Traducir el código del juego», por juego, en Pantalla (activado). Se quita y se pone sin volver a abrir el juego.
+- Apertura: los sombreadores de la vez anterior se compilaban de uno en uno, esperando a cada uno, antes de la primera imagen (9,6 segundos en Conker en el iPhone del usuario). Ahora se piden por tandas sin esperar, 3 segundos como mucho, primero los que se usaron hace poco, y el resto mientras se juega sin parar el juego.
+- Memoria: el núcleo reservaba 512 MB al arrancar para un modo que solo aprovechan los recompiladores nativos. Con el modo compacto, Conker pasa de 781 a 257 MB.
+- Dos fallos del núcleo corregidos: al acabar una página de memoria virtual a mitad de un bloque se perdían los ciclos de ese trozo, y tras cargar un estado podía seguir con el código de antes.
+- «Rendimiento» lleva lo del traductor (`trEntradas`, `trAMedias`, `trMs`, `trRegiones`, `trKb`…) y lo de los sombreadores (`sombLista`, `sombFaltaban`, `msSombAbrir`, `sombNuevos`…).
+
 ## 0.142.0 (25/12/2026)
 
 FSR y bordes suaves con menos trabajo en PlayStation 2 y GameCube, tercera publicación del día, por el encargo del usuario para las 12:30 (FSR, resolución y consumo). Sin probar en el iPhone.

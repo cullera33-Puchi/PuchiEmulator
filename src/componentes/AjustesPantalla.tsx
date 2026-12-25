@@ -196,6 +196,11 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
                 alCambiar={(v) => cambiar({ dibujoN64: v })}
               />
             </div>
+            <div className="separador" />
+            <div className="fila justify-between">
+              <span>{juego ? 'Traducir el código del juego' : 'Nintendo 64: traducir el código'}</span>
+              <Interruptor etiqueta={juego ? 'Traducir el código del juego' : 'Nintendo 64: traducir el código'} activo={a.traductorN64 !== false} alCambiar={(v) => cambiar({ traductorN64: v })} />
+            </div>
           </>
         )}
         {verPsx && (
@@ -633,7 +638,7 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
           : 'Para los juegos que no tengan los suyos: dentro de cada juego, en Menú, Pantalla, se cambian solo para ese juego. '}
         Lo más grande posible: sin margen ni marco, de borde a borde en vertical y a toda la altura en horizontal.
         {verColores && ' Colores como en la consola: la GBA y la Game Boy Color tenían pantallas apagadas y los juegos se pintaron con colores muy vivos para compensarlo; así se ven como en la consola.'}
-        {verN64 && ' Resolución de Nintendo 64: x1 es la de la consola (320 x 240) y x1,5, la de por defecto, que en el iPhone va a 60 imágenes por segundo. Más alta se ve más fina, pero la tarjeta gráfica trabaja más: con x2, casi el doble que con x1,5. Si el juego da tirones, bájala. Dibujo: «Rápido» (en pruebas) va mucho más fluido en algunos juegos, pero otros pierden efectos, se quedan en negro o fallan; si pasa, la app vuelve sola a «Con todos los efectos» en ese juego. Dentro de un juego, se aplica al cerrar el menú: el juego se vuelve a abrir solo y sigue en el mismo punto.'}
+        {verN64 && ' Resolución de Nintendo 64: x1 es la de la consola (320 x 240) y x1,5, la de por defecto, que en el iPhone va a 60 imágenes por segundo. Más alta se ve más fina, pero la tarjeta gráfica trabaja más: con x2, casi el doble que con x1,5. Si el juego da tirones, bájala. Dibujo: «Rápido» (en pruebas) va mucho más fluido en algunos juegos, pero otros pierden efectos, se quedan en negro o fallan; si pasa, la app vuelve sola a «Con todos los efectos» en ese juego. Dentro de un juego, las dos se aplican al cerrar el menú: el juego se vuelve a abrir solo y sigue en el mismo punto. «Traducir el código del juego»: la app lo pasa al lenguaje del iPhone en lugar de leerlo instrucción a instrucción, y el procesador trabaja mucho menos; si un juego falla con él, quítalo.'}
         {verPsx && a.dibujoPsx === 'grafica' && ' Dibujo «En alta resolución» de PlayStation: la tarjeta gráfica del iPhone dibuja el juego de x1 a x4. Mejoran los bordes y las figuras en 3D; los fondos ya dibujados y los vídeos se ven igual, salvo con un pack de texturas en HD. Si el juego da tirones, baja un escalón. Dentro de un juego, se aplica al cerrar el menú: el juego se vuelve a abrir solo y sigue en el mismo punto.'}
         {verPsx && a.dibujoPsx !== 'grafica' && ' Resolución de PlayStation: la consola solo sabe dibujar al doble las escenas en 3D (el 2D, los menús y los vídeos no cambian). x2 se ve más fina, pero en el iPhone pierde imágenes: llevar a la pantalla una imagen tan grande cuesta. De x1,25 a x1,75, la consola dibuja a x2 y la imagen se reduce antes, más ligera que x2 y más fina que x1. Si el juego da tirones, baja un escalón. Dentro de un juego, se aplica al cerrar el menú: el juego se vuelve a abrir solo y sigue en el mismo punto.'}
         {verGc && ' Resolución de GameCube: x1 es la de la consola (640 x 480). x2 y x3 se ven más finas, pero la tarjeta gráfica trabaja de cuatro a nueve veces más; si el juego da tirones, vuelve a x1. Dentro de un juego se cambia sin volver a abrirlo, y al seguir jugando la app dice con qué resolución se está dibujando. Con «Ahorrar batería», en los juegos que van a 60 imágenes por segundo (F-Zero GX) la app no dibuja una de cada dos: el juego va a su velocidad y el iPhone se calienta menos, con un movimiento menos suave.'}
