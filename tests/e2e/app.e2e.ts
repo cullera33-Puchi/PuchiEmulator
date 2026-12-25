@@ -7156,6 +7156,8 @@ for (const caso of [
   { disco: 'prueba-ps2-mitades', que: 'una profundidad y una imagen borradas a medias, y la columna de otra', medidas: ['columnas', 'rellenos', 'mitades', 'columnasPasadas'] },
   // Con la v0.138.0, tres de las cuatro franjas salían rojas o negras
   { disco: 'prueba-ps2-columnas', que: 'imágenes que se reparten una columna de páginas, con cada página de la que la dibujó la última', medidas: ['columnasPasadas'] },
+  // Las texturas y las paletas que guarda Burnout 3 al lado del brillo (v0.146.0)
+  { disco: 'prueba-ps2-huecos', que: 'texturas y paletas en el hueco de una imagen, sin leer de la tarjeta gráfica lo que ya está en la memoria', medidas: ['lecturasDeMas'] },
 ]) {
   for (const escala of ['1', '1.25', '1.75']) {
     test(`PlayStation 2: ${caso.que}, a x${escala.replace('.', ',')} (v0.131.0)`, async ({ page, browserName }) => {
@@ -7490,46 +7492,50 @@ test('PlayStation 2: las mezclas de la GS dan lo que dice la cuenta, también al
   expect(mal).toEqual([])
 })
 
-test('PlayStation 2: juntar las capas de muchos objetos deja la misma imagen que hacerlas de una en una (v0.135.0)', async ({ page, browserName }) => {
-  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
-  test.setTimeout(120_000)
-  await page.goto('/')
-  await selector(page).setInputFiles(rom('prueba-ps2-capas.iso'))
-  await entrar(page, 'PlayStation 2')
-  await page.getByRole('button', { name: /^prueba-ps2-capas, PlayStation 2/ }).click()
-  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
-  await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
-  const cuadros = await page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => {
-    const t = document.createElement('canvas')
-    t.width = c.width
-    t.height = c.height
-    const g = t.getContext('2d')!
-    g.drawImage(c, 0, 0)
-    return Array.from({ length: 280 }, (_, n) => [...g.getImageData(Math.floor((((n % 40) * 16 + 8) / 640) * c.width), Math.floor(((Math.floor(n / 40) * 16 + 24) / 448) * c.height), 1, 1).data.subarray(0, 3)])
-  })
-  // Los dibujos de cada fila, de uno en uno (PS2_CAPAS en scripts/roms_prueba.py)
-  const CAPAS = ['b1 s1 z1 b2 s2 z2', 'b2 s2 z2 b1 s1 z1', 'b1 s1 s1 b1 s1 s1', 'b1 s1 h3 s3 b2 s2', 'b1 s1 s1 m2 s2 s2', 'b1 s1 s1 t2 s2 s2', 'b1 s1 s1 s1 s1 s1 b2 s2']
-  const mal: string[] = []
-  cuadros.forEach((sale, n) => {
-    let color = [0, 0, 0]
-    let z = 0
-    CAPAS[Math.floor(n / 40)].split(' ').forEach((dibujo, k) => {
-      const c = [(n * 5 + k * 37) & 127, (n * 11 + k * 53) & 127, (n * 3 + k * 71) & 127]
-      const que = dibujo[0]
-      const lejos = Number(dibujo[1])
-      if (que === 'h' || lejos < z) return
-      if (que === 'b') color = c
-      else if (que === 'm') color = [c[0], color[1], color[2]]
-      else color = c.map((v, i) => Math.min(255, (((que === 't' ? v - color[i] : v) * 0x40) >> 7) + color[i]))
-      if (que !== 's') z = Math.max(z, lejos)
+for (const [disco, titulo] of [
+  ['prueba-ps2-capas', 'juntar las capas de muchos objetos deja la misma imagen que hacerlas de una en una (v0.135.0)'],
+  ['prueba-ps2-vanas', 'las capas se juntan también si la pantalla estuvo puesta como profundidad y con pruebas de alfa que no quitan nada (v0.146.0)'],
+])
+  test(`PlayStation 2: ${titulo}`, async ({ page, browserName }) => {
+    test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+    test.setTimeout(120_000)
+    await page.goto('/')
+    await selector(page).setInputFiles(rom(`${disco}.iso`))
+    await entrar(page, 'PlayStation 2')
+    await page.getByRole('button', { name: new RegExp(`^${disco}, PlayStation 2`) }).click()
+    await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+    await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
+    const cuadros = await page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => {
+      const t = document.createElement('canvas')
+      t.width = c.width
+      t.height = c.height
+      const g = t.getContext('2d')!
+      g.drawImage(c, 0, 0)
+      return Array.from({ length: 280 }, (_, n) => [...g.getImageData(Math.floor((((n % 40) * 16 + 8) / 640) * c.width), Math.floor(((Math.floor(n / 40) * 16 + 24) / 448) * c.height), 1, 1).data.subarray(0, 3)])
     })
-    if (sale.some((v, i) => Math.abs(v - color[i]) > 3)) mal.push(`fila ${Math.floor(n / 40)}, columna ${n % 40}: ${sale}, y toca ${color}`)
+    // Los dibujos de cada fila, de uno en uno (PS2_CAPAS en scripts/roms_prueba.py)
+    const CAPAS = ['b1 s1 z1 b2 s2 z2', 'b2 s2 z2 b1 s1 z1', 'b1 s1 s1 b1 s1 s1', 'b1 s1 h3 s3 b2 s2', 'b1 s1 s1 m2 s2 s2', 'b1 s1 s1 t2 s2 s2', 'b1 s1 s1 s1 s1 s1 b2 s2']
+    const mal: string[] = []
+    cuadros.forEach((sale, n) => {
+      let color = [0, 0, 0]
+      let z = 0
+      CAPAS[Math.floor(n / 40)].split(' ').forEach((dibujo, k) => {
+        const c = [(n * 5 + k * 37) & 127, (n * 11 + k * 53) & 127, (n * 3 + k * 71) & 127]
+        const que = dibujo[0]
+        const lejos = Number(dibujo[1])
+        if (que === 'h' || lejos < z) return
+        if (que === 'b') color = c
+        else if (que === 'm') color = [c[0], color[1], color[2]]
+        else color = c.map((v, i) => Math.min(255, (((que === 't' ? v - color[i] : v) * 0x40) >> 7) + color[i]))
+        if (que !== 's') z = Math.max(z, lejos)
+      })
+      if (sale.some((v, i) => Math.abs(v - color[i]) > 3)) mal.push(`fila ${Math.floor(n / 40)}, columna ${n % 40}: ${sale}, y toca ${color}`)
+    })
+    expect(mal).toEqual([])
+    const rendimiento = () =>
+      page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Rendimiento').pop()?.x ?? '')
+    await expect.poll(rendimiento, { timeout: 25_000 }).toMatch(/"glCapas":[1-9]/)
   })
-  expect(mal).toEqual([])
-  const rendimiento = () =>
-    page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Rendimiento').pop()?.x ?? '')
-  await expect.poll(rendimiento, { timeout: 25_000 }).toMatch(/"glCapas":[1-9]/)
-})
 
 test('PlayStation 2: hacer de una vez las copias de la imagen de muchos dibujos deja la misma imagen (v0.138.0)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_WEBGL_HILO)

@@ -312,6 +312,7 @@ export class NucleoPlay implements NucleoMotor {
   private desplazadasAntes = 0
   private copiasPropiasAntes = 0
   private ventanasAntes = 0
+  private deMasAntes = 0
   private ventanasUsadasAntes = 0
   private repasosAntes = 0
   private crecidasAntes = 0
@@ -814,6 +815,8 @@ export class NucleoPlay implements NucleoMotor {
   private medidaDibujado(f: number): Record<string, number | string> {
     const tex = (this.m._ps2_dibujado?.(0) ?? 0) >>> 0
     const lecturas = (this.m._ps2_dibujado?.(1) ?? 0) >>> 0
+    // Las que la app se ahorra porque lo que se pide ya está en la memoria (v0.146.0)
+    const deMas = (this.m._ps2_dibujado?.(64) ?? 0) >>> 0
     const us = (this.m._ps2_dibujado?.(2) ?? 0) >>> 0
     const mismo = (this.m._ps2_dibujado?.(3) ?? 0) >>> 0
     const otro = (this.m._ps2_dibujado?.(4) ?? 0) >>> 0
@@ -845,6 +848,7 @@ export class NucleoPlay implements NucleoMotor {
     const r = {
       texDibujadas: redondeo(((tex - this.texDibujadasAntes) >>> 0) / f),
       lecturas: (lecturas - this.lecturasAntes) >>> 0,
+      ...(deMas !== this.deMasAntes ? { lecturasDeMas: (deMas - this.deMasAntes) >>> 0 } : {}),
       msLecturas: redondeo(((us - this.usLecturasMedida) >>> 0) / 1000 / f),
       ...(tex !== this.texDibujadasAntes
         ? {
@@ -875,6 +879,7 @@ export class NucleoPlay implements NucleoMotor {
     this.desplazadasAntes = desplazadas
     this.copiasPropiasAntes = copiasPropias
     this.ventanasAntes = ventanas
+    this.deMasAntes = deMas
     this.ventanasUsadasAntes = ventanasUsadas
     this.alfaDestinoAntes = alfaDestino
     this.repasosAntes = repasos

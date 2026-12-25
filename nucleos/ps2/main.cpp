@@ -196,6 +196,8 @@ extern bool g_puchiPantallaDesplazada;
 extern bool g_puchiCopiaPropia;
 extern bool g_puchiBorrarProfundidad;
 extern bool g_puchiVentanas;
+extern bool g_puchiPorBloques;
+extern std::atomic<uint32> g_puchiLecturasSobran;
 extern bool g_puchiFilasJustas;
 extern bool g_puchiRepaso;
 extern bool g_puchiPintar;
@@ -210,7 +212,7 @@ extern bool g_puchiMitades;
 extern bool g_puchiPasarColumnas;
 extern bool g_puchiCurvas;
 extern bool g_puchiPasos;
-extern bool g_puchiSinPruebaVana;
+extern int g_puchiSinPruebaVana;
 extern bool g_puchiConIndices;
 extern bool g_puchiSeguidos;
 extern bool g_puchiBordes;
@@ -251,7 +253,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 	if(clave == 83) g_puchiRegistrosEnvio = static_cast<uint32>(valor);
 	if(clave == 84) g_puchiReloj = static_cast<uint32>(valor);
 	// (v0.138.0) Una prueba de alfa que pasan todos los puntos no es una prueba
-	if(clave == 85) g_puchiSinPruebaVana = valor != 0;
+	if(clave == 85) g_puchiSinPruebaVana = valor;
 	// (v0.138.0) Los triángulos con índices: cada vértice, una vez
 	if(clave == 86) g_puchiConIndices = valor != 0;
 	// (v0.138.0) Las texturas que se recortan a su tamaño, sin sombreador propio
@@ -330,6 +332,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 	// Trozos de lo dibujado usados como textura, copiados en la tarjeta gráfica (v0.119.0, parche en GSH_OpenGL), activado; en
 	// marcha
 	if(clave == 45) g_puchiVentanas = valor != 0;
+	if(clave == 101) g_puchiPorBloques = valor != 0; // lo dibujado, por bloques y no por páginas (v0.146.0)
 	//Las imágenes, con las filas que usa el juego y no siempre 1024 (v0.121.0; antes de arrancar)
 	if(clave == 46) g_puchiFilasJustas = valor != 0;
 	//La prueba de alfa de destino de un dibujo que repite el anterior, sin copiar la imagen (v0.121.0)
@@ -1828,6 +1831,8 @@ extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_dibujado(int cual)
 	// Texturas puestas con sus niveles de detalle e imágenes entrelazadas en su sitio (v0.145.0)
 	case 62: return g_puchiConNiveles.load();
 	case 63: return g_puchiMedias.load();
+	// Páginas dibujadas en las que lo que se pide ya está en la memoria: no se leen de la tarjeta gráfica (v0.146.0)
+	case 64: return g_puchiLecturasSobran.load();
 	case 8: return g_puchiAlfaDestinoCopias.load();
 	case 7: return g_puchiProfundidadesCargadas.load();
 	case 6: return g_puchiDescargas.load();

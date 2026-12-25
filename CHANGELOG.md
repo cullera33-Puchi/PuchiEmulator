@@ -1,5 +1,18 @@
 # Cambios
 
+## 0.146.0 (25/12/2026)
+
+Menos trabajo al dibujar en PlayStation 2, sobre todo en Need for Speed: Most Wanted y Burnout 3. Sin probar en el iPhone.
+
+- Need for Speed: Most Wanted, más de 60 de cada 100 órdenes de dibujo menos: de 10.549 a 3.693 por campo en una carrera guardada y de 7.427 a 2.828 en otra. El juego deja puesta la memoria de una de sus dos pantallas como profundidad, sin probarla ni escribirla, y la app dejaba de usar ahí sus atajos (juntar las capas de los objetos y preparar los triángulos de una vez). Ya solo cuenta como profundidad la que se usa de verdad.
+- El nivel de detalle que pide el juego (la K de TEX1) va en los vértices, en el sitio de la niebla, y no en un parámetro del dibujo. Desde la v0.145.0, los juegos que dan uno distinto a cada objeto (Need for Speed) no podían juntar sus dibujos. El disco de prueba de los niveles lleva ahora también triángulos con sombreado, que van por otro camino: sin ellos, la prueba no veía un fallo que sí se veía en Burnout 3.
+- Las pruebas de transparencia que no pueden quitar ningún punto, porque el alfa más bajo de la textura y de los vértices la pasa, ya no van en el sombreador ni cuentan como agujeros. Vale para todos los juegos. Sin esa prueba, la tarjeta gráfica del iPhone puede descartar lo que queda tapado antes de pintarlo.
+- Burnout 3: Takedown deja de esperar a la tarjeta gráfica cuatro veces por imagen (en un registro del usuario con la v0.132.0, 6,1 ms de los 13,3 que tardaba el dibujo por campo). El juego guarda texturas y paletas en el hueco que queda a la derecha del brillo, y la app creía que estaban dibujadas, porque llevaba la cuenta por páginas de 64 x 32 puntos. Ahora la lleva también por bloques de 8 x 8, y solo lee lo que la memoria no tiene.
+- Si el juego sube algo a ese hueco después de usarlo, lo dibujado al lado se salva antes. Quitando esa parte a propósito, la prueba nueva sale roja.
+- Imagen idéntica a la de la v0.145.0 en las nueve capturas de juegos del usuario (72 zonas) y en ocho guardados de Gran Turismo 4, Los Simpson: Hit & Run y Burnout 3. En cuatro de Need for Speed cambia una de cada seis imágenes, 76 puntos como mucho, en una junta del techo del coche (piezas a la misma distancia, que al juntar las capas se pintan en otro orden; ya pasaba en la otra pantalla del juego).
+- Dos discos de prueba propios, con sus pruebas de navegador. «Rendimiento» lleva `lecturasDeMas`, las lecturas que se ahorra.
+- Medido y descartado: filtro anisótropo en PlayStation 2 y GameCube (apenas se nota y cuesta tarjeta gráfica) y no volver a sumar los trozos de textura que no cambian (Gran Turismo 4 los cambia de verdad en cada imagen).
+
 ## 0.145.0 (25/12/2026)
 
 Mejor imagen en PlayStation 2 y GameCube sin más trabajo para el iPhone, sobre todo con FSR (petición del usuario). Sin probar en el iPhone.
