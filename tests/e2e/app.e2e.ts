@@ -8128,10 +8128,16 @@ test('Ajustes, Acerca de: la prueba de dibujo mide y deja el resultado en el reg
   await page.getByRole('button', { name: /^Acerca de/ }).click()
   await page.getByRole('button', { name: 'Medir el dibujo (WebGL y WebGPU)' }).click()
   await expect(page.getByRole('button', { name: 'Midiendo…' })).toBeVisible()
-  await expect(page.getByText('WebGPU con las órdenes grabadas')).toBeVisible({ timeout: 45_000 })
+  await expect(page.getByText('Con 40 cambios de destino')).toBeVisible({ timeout: 65_000 })
+  await expect(page.getByText('Con 12 capas a toda pantalla')).toBeVisible()
   // Aquí puede no haber WebGPU, o ninguna de las dos: lo que hay que ver es que acaba y lo dice
   const r = (await deRegistro(page, 'Prueba de dibujo')).pop()
-  expect(r.webgl ? r.webgl.imagenes : r.fallo).toBeTruthy()
+  expect(r.webgl ? r.webgl.destinos[2] : r.fallo).toBeTruthy()
+  if (r.webgl) {
+    // Y lo que cuesta «Mejorar imagen», con el código de los núcleos (v0.140.0)
+    await expect(page.getByText('Mejorar imagen, a x1,5')).toBeVisible()
+    expect(r.filtros['x1-fsr'], r.fallo).toBeGreaterThan(0)
+  }
 })
 
 test('prueba de GameCube: se abre desde Acerca de, traduce y ejecuta los programas de prueba propios con el resultado esperado y copia las medidas (v0.80.0)', async ({ page, browserName }) => {
@@ -8567,7 +8573,7 @@ test('GameCube: con «Ahorrar batería» se dibuja una de cada dos imágenes, si
   expect(registro).not.toContain('El emulador ha fallado')
 })
 
-test('GameCube: lo que se borra tarde, las copias de un trozo borrado y los parámetros que no se mandan dejan la misma imagen, a x1 y a x1,5 (v0.138.0)', async ({ page, browserName }) => {
+test('GameCube: lo que se borra tarde, las copias de un trozo borrado y los parámetros que no se mandan dejan la misma imagen, de x1 a x1,75 (v0.138.0)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
   test.setTimeout(150_000)
   await page.goto('/')
@@ -8591,13 +8597,16 @@ test('GameCube: lo que se borra tarde, las copias de un trozo borrado y los par�
       })
     })
   await expect.poll(verdes, { timeout: 60_000 }).toEqual(Array(8).fill('verde'))
-  await page.getByRole('button', { name: 'Menú' }).click()
-  await page.getByRole('button', { name: /^Pantalla/ }).click()
-  await page.getByRole('radiogroup', { name: 'Resolución de GameCube' }).getByRole('radio', { name: 'x1,5', exact: true }).click()
-  await page.getByRole('button', { name: 'Volver al menú' }).click()
-  await page.getByRole('button', { name: 'Seguir jugando' }).click()
-  await expect.poll(medida, { timeout: 30_000 }).toBe('960x720')
-  await expect.poll(verdes, { timeout: 60_000 }).toEqual(Array(8).fill('verde'))
+  // Con decimales, las zonas que se copian tienen que caer en su sitio (x1,25 y x1,75, v0.140.0)
+  for (const [f, lienzo] of [['x1,25', '800x600'], ['x1,5', '960x720'], ['x1,75', '1120x840']] as const) {
+    await page.getByRole('button', { name: 'Menú' }).click()
+    await page.getByRole('button', { name: /^Pantalla/ }).click()
+    await page.getByRole('radiogroup', { name: 'Resolución de GameCube' }).getByRole('radio', { name: f, exact: true }).click()
+    await page.getByRole('button', { name: 'Volver al menú' }).click()
+    await page.getByRole('button', { name: 'Seguir jugando' }).click()
+    await expect.poll(medida, { timeout: 30_000, message: f }).toBe(lienzo)
+    await expect.poll(verdes, { timeout: 60_000, message: f }).toEqual(Array(8).fill('verde'))
+  }
   expect(await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')).not.toContain('El emulador ha fallado')
 })
 

@@ -310,7 +310,7 @@ namespace PuchiGl
 		for(GLint& v : t.viewport) v = -1;
 		t.color = 15;
 		t.unidad = 0;
-		t.texturas[0] = 0;
+		t.texturas[0] = t.texturas[1] = 0;
 	}
 
 	//---- Los dibujos ----

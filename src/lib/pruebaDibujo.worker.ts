@@ -1,18 +1,39 @@
 /**
- * Prueba de dibujo (v0.134.0): la misma escena con WebGL 2 y con WebGPU, en un hilo como el del juego. Dice cuánto trabaja el hilo
- * para mandar cada imagen y cuántas salen por segundo sin esperar a la pantalla. Con esto se decide si compensa llevar el dibujo
- * de las consolas a WebGPU: aquí no hay una tarjeta gráfica como la del iPhone en la que medirlo.
+ * Prueba de dibujo (v0.134.0; rehecha en la v0.140.0): la misma escena con WebGL 2 y con WebGPU, en un hilo como el del juego.
+ * Aquí no hay una tarjeta gráfica como la del iPhone en la que medirlo.
  *
- * La escena se parece a una imagen de un juego de PlayStation 2 o de GameCube: 800 dibujos de 60 triángulos, con los vértices
- * nuevos en cada imagen, una textura cada dos dibujos, un bloque de parámetros por dibujo y cuatro mezclas distintas.
+ * La escena se parece a una imagen de un juego de PlayStation 2 o de GameCube: 800 dibujos de 60 triángulos en una imagen con
+ * profundidad, con los vértices nuevos cada vez, una textura cada dos dibujos, un bloque de parámetros por dibujo y cuatro
+ * mezclas; al final, la imagen pasa al lienzo. Sobre ella se mide lo que añaden, por separado, 40 cambios de destino (lo que
+ * hace un juego al copiar lo dibujado) y 12 capas a toda pantalla: así se sabe qué cuesta de verdad en el iPhone.
+ *
+ * Las dos formas esperan a la tarjeta gráfica cada cuatro imágenes y sin temporizadores: WebGPU avisa y a WebGL se le pregunta
+ * entre mensajes a uno mismo. Hasta la v0.139.0, WebGL esperaba con un temporizador de varios milisegundos y el total no se
+ * podía comparar.
+ *
+ * Después, lo que cuesta «Mejorar imagen» (v0.140.0): la misma imagen llevada al lienzo tal cual, con los bordes suaves y con
+ * FSR, a x1 y a x1,5, con el código de los núcleos (`nucleos/mejora/mejora.js`).
  */
+import { FILTROS } from './filtrosPrueba'
+
 const DIBUJOS = 800
 const TRIANGULOS = 60
+const POR_DIBUJO = TRIANGULOS * 3
 const TEXTURAS = 64
 const ANCHO = 640
-const ALTO = 448
+const ALTO = 480
 const BYTES_VERTICE = 24
 const PASO_PARAMETROS = 256
+const DESTINOS = 40
+const PEQUENOS = 8
+const CAPAS = 12
+const SEGUIDAS = 4
+const MS_CALENTAR = 400
+const MS_MEDIR = 1200
+const MS_FILTRO = 600
+/** La imagen de la consola en el iPhone 17 en vertical, en puntos de la pantalla */
+const SALIDA = [1206, 904] as const
+const MS_ESPERA = 3000
 // Las banderas de WebGPU, por su número: TypeScript trae sus tipos, pero no estos nombres
 const EN_VERTICES = 1
 const EN_COLORES = 2
@@ -21,47 +42,51 @@ const USO_VERTICES = 32
 const USO_PARAMETROS = 64
 const TEXTURA_ESCRIBIR = 2
 const TEXTURA_LEER = 4
-const MS_CALENTAR = 700
-const MS_MEDIR = 2500
+const TEXTURA_DESTINO = 16
 
+export const ESCENAS = ['dibujos', 'destinos', 'capas'] as const
+export type Escena = (typeof ESCENAS)[number]
 export interface MedidaDibujo {
-  /** Trabajo del hilo por imagen, en ms */
-  hilo: number
-  /** Imágenes por segundo, sin esperar a la pantalla */
-  imagenes: number
+  /** Trabajo del hilo por imagen, en ms: dar las órdenes */
+  manda: number
+  /** Y sacar la imagen del lienzo, que puede esperar a la tarjeta gráfica */
+  entrega: number
+  /** Lo que pasa entre una imagen y la siguiente, sin esperar a la pantalla */
+  total: number
 }
+export type MedidasDibujo = Record<Escena, MedidaDibujo>
 export interface ResultadoDibujo {
-  webgl: MedidaDibujo | null
-  webgpu: MedidaDibujo | null
-  /** Con las órdenes de dibujo grabadas una vez (render bundle), que WebGL no tiene */
-  webgpuGrabado: MedidaDibujo | null
+  webgl: MedidasDibujo | null
+  webgpu: MedidasDibujo | null
+  /** ms de una imagen a otra, en el orden de `FILTROS` */
+  filtros: number[] | null
   /** Por qué no se ha podido */
   fallo?: string
 }
 
-const vertices = new Float32Array((DIBUJOS * TRIANGULOS * 3 * BYTES_VERTICE) / 4)
-const colores = new Uint32Array(vertices.buffer)
-const parametros = new Float32Array((DIBUJOS * PASO_PARAMETROS) / 4)
-
-/** Los vértices y parámetros de la imagen `n`: lo que haría la consola, igual en las dos */
-function prepara(n: number): void {
-  let v = 0
+/** Los vértices de dos imágenes, que se turnan: lo que haría la consola, igual en las dos. Detrás, un cuadro a toda pantalla */
+const VERTICES = DIBUJOS * POR_DIBUJO
+const imagenes = [0, 1].map((n) => {
+  const v = new Float32Array(((VERTICES + 6) * BYTES_VERTICE) / 4)
+  const c = new Uint32Array(v.buffer)
+  let i = 0
+  const pon = (x: number, y: number, z: number, s: number, t: number, color: number) => {
+    v.set([x, y, z, s, t], i)
+    c[i + 5] = color
+    i += 6
+  }
   for (let d = 0; d < DIBUJOS; d++) {
     const x = ((d * 37) % 100) / 50 - 1
     const y = ((d * 61) % 100) / 50 - 1
-    for (let t = 0; t < TRIANGULOS * 3; t++) {
+    for (let t = 0; t < POR_DIBUJO; t++) {
       const a = t * 0.7 + n * 0.01
-      vertices[v] = x + (t % 3 === 1 ? 0.05 : 0) + 0.02 * (a % 1)
-      vertices[v + 1] = y + (t % 3 === 2 ? 0.05 : 0)
-      vertices[v + 2] = 0.5
-      vertices[v + 3] = (t % 3) * 0.5
-      vertices[v + 4] = (t % 2) * 0.5
-      colores[v + 5] = 0xff000000 | ((d * 7919) & 0xffffff)
-      v += 6
+      pon(x + (t % 3 === 1 ? 0.05 : 0) + 0.02 * (a % 1), y + (t % 3 === 2 ? 0.05 : 0), 0.5, (t % 3) * 0.5, (t % 2) * 0.5, 0xff000000 | ((d * 7919) & 0xffffff))
     }
-    parametros[(d * PASO_PARAMETROS) / 4] = 1 + (n % 7) * 0.001
   }
-}
+  for (const [x, y] of [[-1, -1], [1, -1], [-1, 1], [-1, 1], [1, -1], [1, 1]]) pon(x, y, 0.4, (x + 1) / 2, (y + 1) / 2, 0x40ffffff)
+  return v
+})
+const parametros = new Float32Array((DIBUJOS * PASO_PARAMETROS) / 4).fill(1)
 
 const imagenTextura = (k: number) => {
   const p = new Uint8Array(64 * 64 * 4)
@@ -69,28 +94,61 @@ const imagenTextura = (k: number) => {
   return p
 }
 
-async function mide(imagen: (n: number) => void, espera: () => Promise<unknown>): Promise<MedidaDibujo> {
+/** Una vuelta por los mensajes del hilo, sin los milisegundos de un temporizador */
+const canal = new MessageChannel()
+let sigue: (() => void) | null = null
+canal.port1.onmessage = () => sigue?.()
+const vuelta = () =>
+  new Promise<void>((x) => {
+    sigue = x
+    canal.port2.postMessage(0)
+  })
+
+/** `imagen` da las órdenes, `entrega` saca la imagen y `acaba` espera a que la tarjeta gráfica termine */
+async function mide(imagen: (n: number) => void, entrega: () => void, acaba: () => Promise<unknown>, ms = MS_MEDIR): Promise<MedidaDibujo> {
   let n = 0
   const tanda = async (ms: number): Promise<MedidaDibujo> => {
-    let trabajo = 0
+    const m = { manda: 0, entrega: 0, total: 0 }
     const n0 = n
     const t0 = performance.now()
     while (performance.now() - t0 < ms) {
-      prepara(n)
-      const t = performance.now()
-      imagen(n++)
-      trabajo += performance.now() - t
-      await espera()
+      for (let k = 0; k < SEGUIDAS; k++) {
+        const a = performance.now()
+        imagen(n++)
+        const b = performance.now()
+        entrega()
+        m.manda += b - a
+        m.entrega += performance.now() - b
+      }
+      await acaba()
     }
-    return { hilo: trabajo / (n - n0), imagenes: ((n - n0) * 1000) / (performance.now() - t0) }
+    m.total = performance.now() - t0
+    for (const k of ['manda', 'entrega', 'total'] as const) m[k] /= n - n0
+    return m
   }
   await tanda(MS_CALENTAR)
-  return tanda(MS_MEDIR)
+  return tanda(ms)
 }
 
-async function conWebgl(): Promise<MedidaDibujo> {
+/** Espera a que la tarjeta gráfica acabe lo pedido hasta ahora */
+async function acabaWebgl(gl: WebGL2RenderingContext) {
+  const s = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)!
+  gl.flush()
+  const limite = performance.now() + MS_ESPERA
+  do await vuelta()
+  while (gl.getSyncParameter(s, gl.SYNC_STATUS) !== gl.SIGNALED && performance.now() < limite)
+  gl.deleteSync(s)
+}
+
+async function lasTres(una: (e: Escena) => Promise<MedidaDibujo>): Promise<MedidasDibujo> {
+  const r = {} as MedidasDibujo
+  for (const e of ESCENAS) r[e] = await una(e)
+  return r
+}
+
+async function conWebgl(): Promise<MedidasDibujo> {
   const lienzo = new OffscreenCanvas(ANCHO, ALTO)
-  const gl = lienzo.getContext('webgl2', { antialias: false, alpha: false })
+  const gl = lienzo.getContext('webgl2', { antialias: false, alpha: false, depth: false })
   if (!gl) throw new Error('sin WebGL 2')
   const sombreador = (tipo: number, texto: string) => {
     const s = gl.createShader(tipo)!
@@ -104,13 +162,28 @@ async function conWebgl(): Promise<MedidaDibujo> {
   gl.linkProgram(programa)
   gl.useProgram(programa)
   gl.uniformBlockBinding(programa, gl.getUniformBlockIndex(programa, 'P'), 0)
-  const texturas = Array.from({ length: TEXTURAS }, (_, k) => {
+  const textura = (ancho: number, alto: number, puntos: Uint8Array | null) => {
     const t = gl.createTexture()
     gl.bindTexture(gl.TEXTURE_2D, t)
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 64, 64, 0, gl.RGBA, gl.UNSIGNED_BYTE, imagenTextura(k))
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, ancho, alto)
+    if (puntos) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, ancho, alto, gl.RGBA, gl.UNSIGNED_BYTE, puntos)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
     return t
-  })
+  }
+  const texturas = Array.from({ length: TEXTURAS }, (_, k) => textura(64, 64, imagenTextura(k)))
+  const destino = (ancho: number, alto: number) => {
+    const t = textura(ancho, alto, null)
+    const f = gl.createFramebuffer()
+    gl.bindFramebuffer(gl.FRAMEBUFFER, f)
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0)
+    const z = gl.createRenderbuffer()
+    gl.bindRenderbuffer(gl.RENDERBUFFER, z)
+    gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT32F, ancho, alto)
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, z)
+    return { t, f }
+  }
+  const grande = destino(ANCHO, ALTO)
+  const pequenos = Array.from({ length: PEQUENOS }, () => destino(64, 64))
   const bv = gl.createBuffer()
   const bp = gl.createBuffer()
   gl.bindBuffer(gl.ARRAY_BUFFER, bv)
@@ -122,50 +195,140 @@ async function conWebgl(): Promise<MedidaDibujo> {
     gl.enableVertexAttribArray(i)
     gl.vertexAttribPointer(i, n, tipo, normal, BYTES_VERTICE, desp)
   }
-  gl.viewport(0, 0, ANCHO, ALTO)
   const mezclas = [
     [gl.ONE, gl.ZERO],
     [gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA],
     [gl.ONE, gl.ONE],
     [gl.DST_COLOR, gl.ZERO],
   ]
-  const r = await mide(
-    () => {
-      gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STREAM_DRAW)
-      gl.bindBuffer(gl.UNIFORM_BUFFER, bp)
-      gl.bufferData(gl.UNIFORM_BUFFER, parametros, gl.STREAM_DRAW)
-      gl.clear(gl.COLOR_BUFFER_BIT)
-      for (let d = 0; d < DIBUJOS; d++) {
-        if (!(d & 1)) gl.bindTexture(gl.TEXTURE_2D, texturas[(d >> 1) % TEXTURAS])
-        if (!(d & 7)) {
-          const m = mezclas[(d >> 3) & 3]
-          if (m[1] === gl.ZERO && m[0] === gl.ONE) gl.disable(gl.BLEND)
-          else {
-            gl.enable(gl.BLEND)
-            gl.blendFunc(m[0], m[1])
+  const mezcla = (k: number) => {
+    const [a, b] = mezclas[k]
+    if (!k) return gl.disable(gl.BLEND)
+    gl.enable(gl.BLEND)
+    gl.blendFunc(a, b)
+  }
+  const dibuja = (d: number) => {
+    gl.bindBufferRange(gl.UNIFORM_BUFFER, 0, bp, d * PASO_PARAMETROS, PASO_PARAMETROS)
+    gl.drawArrays(gl.TRIANGLES, d * POR_DIBUJO, POR_DIBUJO)
+  }
+  const r = await lasTres((escena) =>
+    mide(
+      (n) => {
+        gl.bufferData(gl.ARRAY_BUFFER, imagenes[n & 1], gl.STREAM_DRAW)
+        gl.bindBuffer(gl.UNIFORM_BUFFER, bp)
+        gl.bufferData(gl.UNIFORM_BUFFER, parametros, gl.STREAM_DRAW)
+        gl.bindFramebuffer(gl.FRAMEBUFFER, grande.f)
+        gl.viewport(0, 0, ANCHO, ALTO)
+        gl.enable(gl.DEPTH_TEST)
+        gl.depthFunc(gl.LEQUAL)
+        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
+        for (let d = 0; d < DIBUJOS; d++) {
+          if (escena === 'destinos' && d % (DIBUJOS / DESTINOS) === 0) {
+            gl.bindFramebuffer(gl.FRAMEBUFFER, pequenos[(d / (DIBUJOS / DESTINOS)) % PEQUENOS].f)
+            gl.viewport(0, 0, 64, 64)
+            gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
+            gl.bindTexture(gl.TEXTURE_2D, texturas[0])
+            dibuja(d)
+            gl.bindFramebuffer(gl.FRAMEBUFFER, grande.f)
+            gl.viewport(0, 0, ANCHO, ALTO)
+          }
+          if (!(d & 1)) gl.bindTexture(gl.TEXTURE_2D, texturas[(d >> 1) % TEXTURAS])
+          if (!(d & 7)) mezcla((d >> 3) & 3)
+          dibuja(d)
+        }
+        if (escena === 'capas') {
+          mezcla(1)
+          for (let k = 0; k < CAPAS; k++) {
+            gl.bindTexture(gl.TEXTURE_2D, texturas[k])
+            gl.drawArrays(gl.TRIANGLES, VERTICES, 6)
           }
         }
-        gl.bindBufferRange(gl.UNIFORM_BUFFER, 0, bp, d * PASO_PARAMETROS, PASO_PARAMETROS)
-        gl.drawArrays(gl.TRIANGLES, d * TRIANGULOS * 3, TRIANGULOS * 3)
-      }
-    },
-    // Como la app: la imagen se saca del lienzo y se suelta. Una espera corta, para que salga
-    async () => {
-      const i = lienzo.transferToImageBitmap()
-      const s = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)!
-      gl.flush()
-      const limite = performance.now() + 1000
-      do await new Promise((x) => setTimeout(x, 0))
-      while (gl.getSyncParameter(s, gl.SYNC_STATUS) !== gl.SIGNALED && performance.now() < limite)
-      gl.deleteSync(s)
-      i.close()
-    },
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+        mezcla(0)
+        gl.disable(gl.DEPTH_TEST)
+        gl.bindTexture(gl.TEXTURE_2D, grande.t)
+        gl.drawArrays(gl.TRIANGLES, VERTICES, 6)
+      },
+      // Como la app: la imagen se saca del lienzo y se suelta
+      () => lienzo.transferToImageBitmap().close(),
+      () => acabaWebgl(gl),
+    ),
   )
+  const error = gl.getError()
   gl.getExtension('WEBGL_lose_context')?.loseContext()
+  if (error) throw new Error(`error ${error}`)
   return r
 }
 
-async function conWebgpu(grabado: boolean): Promise<MedidaDibujo> {
+/** Lo que usan de la biblioteca de Emscripten las funciones de `mejora.js`, que las busca como globales */
+interface Mejora {
+  $PuchiMejora: unknown
+  puchi_mejora_antes(modo: number, w: number, h: number, sw: number, sh: number): number
+  puchi_mejora_pasar(fuerza: number): void
+}
+
+async function conFiltros(): Promise<number[]> {
+  const lienzo = new OffscreenCanvas(ANCHO, ALTO)
+  const gl = lienzo.getContext('webgl2', { antialias: false, alpha: false, depth: false })
+  if (!gl) throw new Error('sin WebGL 2')
+  const framebuffers: (WebGLFramebuffer | null)[] = [null]
+  const global = globalThis as unknown as Record<string, unknown>
+  let mejora: Mejora | null = null
+  global.addToLibrary = (b: Mejora) => (mejora = b)
+  global.GLctx = gl
+  global.GL = { framebuffers, getNewId: (t: unknown[]) => t.push(null) - 1 }
+  global.err = (t: string) => {
+    throw new Error(t)
+  }
+  // @ts-expect-error: es una biblioteca de Emscripten, sin tipos
+  await import('../../nucleos/mejora/mejora.js')
+  const m = mejora as Mejora | null
+  if (!m) throw new Error('sin la mejora de la imagen')
+  global.PuchiMejora = m.$PuchiMejora
+  const r: number[] = []
+  for (const [escala, modo] of FILTROS) {
+    const w = ANCHO * escala
+    const h = ALTO * escala
+    // Una imagen con bordes y detalle, como la de un juego: donde no los hay, los filtros casi no trabajan
+    const puntos = new Uint8Array(w * h * 4)
+    for (let i = 0, y = 0; y < h; y++)
+      for (let x = 0; x < w; x++, i += 4) {
+        const cuadro = (((x + (y >> 1)) >> 5) ^ (y >> 5)) & 3
+        const fino = cuadro === 1 ? ((x * 7 + y * 13) & 15) * 6 : 0
+        puntos.set([cuadro * 60 + fino, 40 + (y & 127) + fino, 200 - cuadro * 50, 255], i)
+      }
+    const t = gl.createTexture()
+    const f = gl.createFramebuffer()
+    gl.bindTexture(gl.TEXTURE_2D, t)
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, w, h)
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, puntos)
+    gl.bindTexture(gl.TEXTURE_2D, null)
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, f)
+    gl.framebufferTexture2D(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0)
+    const una = await mide(
+      () => {
+        const destino = m.puchi_mejora_antes(modo, w, h, SALIDA[0], SALIDA[1])
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, f)
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, framebuffers[destino])
+        gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST)
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+        m.puchi_mejora_pasar(0.7)
+      },
+      () => lienzo.transferToImageBitmap().close(),
+      () => acabaWebgl(gl),
+      MS_FILTRO,
+    )
+    r.push(una.total)
+    gl.deleteFramebuffer(f)
+    gl.deleteTexture(t)
+  }
+  const error = gl.getError()
+  gl.getExtension('WEBGL_lose_context')?.loseContext()
+  if (error) throw new Error(`error ${error}`)
+  return r
+}
+
+async function conWebgpu(): Promise<MedidasDibujo> {
   const gpu = (navigator as Navigator & { gpu?: GPU }).gpu
   if (!gpu) throw new Error('sin WebGPU')
   const adaptador = await gpu.requestAdapter()
@@ -195,13 +358,7 @@ async function conWebgpu(grabado: boolean): Promise<MedidaDibujo> {
     ],
   })
   const layout = d.createPipelineLayout({ bindGroupLayouts: [g0, g1] })
-  const mezclas: (GPUBlendState | undefined)[] = [
-    undefined,
-    { color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'zero' } },
-    { color: { srcFactor: 'one', dstFactor: 'one' }, alpha: { srcFactor: 'one', dstFactor: 'one' } },
-    { color: { srcFactor: 'dst', dstFactor: 'zero' }, alpha: { srcFactor: 'one', dstFactor: 'zero' } },
-  ]
-  const tuberias = mezclas.map((blend) =>
+  const tuberia = (format: GPUTextureFormat, blend: GPUBlendState | undefined, depthStencil?: GPUDepthStencilState) =>
     d.createRenderPipeline({
       layout,
       vertex: {
@@ -218,56 +375,93 @@ async function conWebgpu(grabado: boolean): Promise<MedidaDibujo> {
           },
         ],
       },
-      fragment: { module: modulo, entryPoint: 'f', targets: [{ format: formato, blend }] },
+      fragment: { module: modulo, entryPoint: 'f', targets: [{ format, blend }] },
       primitive: { topology: 'triangle-list' },
-    }),
+      depthStencil,
+    })
+  const mezcla = (srcFactor: GPUBlendFactor, dstFactor: GPUBlendFactor): GPUBlendState => ({ color: { srcFactor, dstFactor }, alpha: { srcFactor, dstFactor } })
+  const tuberias = [undefined, mezcla('src-alpha', 'one-minus-src-alpha'), mezcla('one', 'one'), mezcla('dst', 'zero')].map((m) =>
+    tuberia('rgba8unorm', m, { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less-equal' }),
   )
-  const bv = d.createBuffer({ size: vertices.byteLength, usage: USO_VERTICES | USO_ESCRIBIR })
+  const alLienzo = tuberia(formato, undefined)
+  const bv = d.createBuffer({ size: imagenes[0].byteLength, usage: USO_VERTICES | USO_ESCRIBIR })
   const bp = d.createBuffer({ size: parametros.byteLength, usage: USO_PARAMETROS | USO_ESCRIBIR })
   const muestreador = d.createSampler({ magFilter: 'linear', minFilter: 'linear' })
   const grupoP = d.createBindGroup({ layout: g0, entries: [{ binding: 0, resource: { buffer: bp, size: 256 } }] })
-  const grupos = Array.from({ length: TEXTURAS }, (_, k) => {
-    const t = d.createTexture({ size: [64, 64], format: 'rgba8unorm', usage: TEXTURA_LEER | TEXTURA_ESCRIBIR })
-    d.queue.writeTexture({ texture: t }, imagenTextura(k), { bytesPerRow: 256 }, [64, 64])
-    return d.createBindGroup({
+  const grupo = (t: GPUTexture) =>
+    d.createBindGroup({
       layout: g1,
       entries: [
         { binding: 0, resource: t.createView() },
         { binding: 1, resource: muestreador },
       ],
     })
+  const grupos = Array.from({ length: TEXTURAS }, (_, k) => {
+    const t = d.createTexture({ size: [64, 64], format: 'rgba8unorm', usage: TEXTURA_LEER | TEXTURA_ESCRIBIR })
+    d.queue.writeTexture({ texture: t }, imagenTextura(k), { bytesPerRow: 256 }, [64, 64])
+    return grupo(t)
   })
-  const dibuja = (p: GPURenderPassEncoder | GPURenderBundleEncoder) => {
-    p.setVertexBuffer(0, bv)
-    for (let k = 0; k < DIBUJOS; k++) {
-      if (!(k & 7)) p.setPipeline(tuberias[(k >> 3) & 3])
-      if (!(k & 1)) p.setBindGroup(1, grupos[(k >> 1) % TEXTURAS])
-      p.setBindGroup(0, grupoP, [k * PASO_PARAMETROS])
-      p.draw(TRIANGULOS * 3, 1, k * TRIANGULOS * 3)
-    }
+  const destino = (ancho: number, alto: number) => {
+    const t = d.createTexture({ size: [ancho, alto], format: 'rgba8unorm', usage: TEXTURA_LEER | TEXTURA_DESTINO })
+    const z = d.createTexture({ size: [ancho, alto], format: 'depth32float', usage: TEXTURA_DESTINO })
+    return { grupo: grupo(t), color: t.createView(), z: z.createView() }
   }
-  let bundle: GPURenderBundle | null = null
-  if (grabado) {
-    const e = d.createRenderBundleEncoder({ colorFormats: [formato] })
-    dibuja(e)
-    bundle = e.finish()
-  }
-  const r = await mide(
-    () => {
-      d.queue.writeBuffer(bv, 0, vertices)
-      d.queue.writeBuffer(bp, 0, parametros)
-      const e = d.createCommandEncoder()
-      const p = e.beginRenderPass({ colorAttachments: [{ view: contexto.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store' }] })
-      if (bundle) p.executeBundles([bundle])
-      else dibuja(p)
-      p.end()
-      d.queue.submit([e.finish()])
-    },
-    async () => {
-      const i = lienzo.transferToImageBitmap()
-      await d.queue.onSubmittedWorkDone()
-      i.close()
-    },
+  const grande = destino(ANCHO, ALTO)
+  const pequenos = Array.from({ length: PEQUENOS }, () => destino(64, 64))
+  const r = await lasTres((escena) =>
+    mide(
+      (n) => {
+        d.queue.writeBuffer(bv, 0, imagenes[n & 1])
+        d.queue.writeBuffer(bp, 0, parametros)
+        const e = d.createCommandEncoder()
+        const pasada = (a: typeof grande, loadOp: GPULoadOp) => {
+          const p = e.beginRenderPass({
+            colorAttachments: [{ view: a.color, loadOp, storeOp: 'store' }],
+            depthStencilAttachment: { view: a.z, depthLoadOp: loadOp, depthClearValue: 1, depthStoreOp: 'store' },
+          })
+          p.setVertexBuffer(0, bv)
+          return p
+        }
+        const dibuja = (p: GPURenderPassEncoder, k: number) => {
+          p.setBindGroup(0, grupoP, [k * PASO_PARAMETROS])
+          p.draw(POR_DIBUJO, 1, k * POR_DIBUJO)
+        }
+        let p = pasada(grande, 'clear')
+        for (let k = 0; k < DIBUJOS; k++) {
+          if (escena === 'destinos' && k % (DIBUJOS / DESTINOS) === 0) {
+            p.end()
+            p = pasada(pequenos[(k / (DIBUJOS / DESTINOS)) % PEQUENOS], 'clear')
+            p.setPipeline(tuberias[0])
+            p.setBindGroup(1, grupos[0])
+            dibuja(p, k)
+            p.end()
+            p = pasada(grande, 'load')
+            p.setPipeline(tuberias[(k >> 3) & 3])
+          }
+          if (!(k & 7)) p.setPipeline(tuberias[(k >> 3) & 3])
+          if (!(k & 1)) p.setBindGroup(1, grupos[(k >> 1) % TEXTURAS])
+          dibuja(p, k)
+        }
+        if (escena === 'capas') {
+          p.setPipeline(tuberias[1])
+          for (let k = 0; k < CAPAS; k++) {
+            p.setBindGroup(1, grupos[k])
+            p.draw(6, 1, VERTICES)
+          }
+        }
+        p.end()
+        const f = e.beginRenderPass({ colorAttachments: [{ view: contexto.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store' }] })
+        f.setPipeline(alLienzo)
+        f.setVertexBuffer(0, bv)
+        f.setBindGroup(0, grupoP, [0])
+        f.setBindGroup(1, grande.grupo)
+        f.draw(6, 1, VERTICES)
+        f.end()
+        d.queue.submit([e.finish()])
+      },
+      () => lienzo.transferToImageBitmap().close(),
+      () => d.queue.onSubmittedWorkDone(),
+    ),
   )
   d.destroy()
   if (error) throw new Error(error)
@@ -276,7 +470,7 @@ async function conWebgpu(grabado: boolean): Promise<MedidaDibujo> {
 
 self.onmessage = async () => {
   const fallos: string[] = []
-  const prueba = async (nombre: string, f: () => Promise<MedidaDibujo>) => {
+  const prueba = async <T>(nombre: string, f: () => Promise<T>) => {
     try {
       return await f()
     } catch (e) {
@@ -284,8 +478,7 @@ self.onmessage = async () => {
       return null
     }
   }
-  const r: ResultadoDibujo = { webgl: await prueba('WebGL', conWebgl), webgpu: await prueba('WebGPU', () => conWebgpu(false)), webgpuGrabado: null }
-  if (r.webgpu) r.webgpuGrabado = await prueba('WebGPU grabado', () => conWebgpu(true))
+  const r: ResultadoDibujo = { webgl: await prueba('WebGL', conWebgl), webgpu: await prueba('WebGPU', conWebgpu), filtros: await prueba('Filtros', conFiltros) }
   if (fallos.length) r.fallo = fallos.join('; ').slice(0, 300)
   self.postMessage(r)
 }

@@ -5,14 +5,17 @@
  *
  * Es una biblioteca de JavaScript de Emscripten (`--js-library`) para los núcleos `play`, `play2h`, `dolphin` y
  * `dolphin2h`. El núcleo dibuja su imagen terminada en una textura en lugar de en el lienzo (`puchi_mejora_antes`) y
- * después (`puchi_mejora_pasar`) se hacen hasta tres pasadas:
+ * después (`puchi_mejora_pasar`) se hacen las pasadas:
  *
  * 1. Bordes (modos 1 y 2): suaviza los dientes de sierra buscando los bordes por su brillo, como FXAA. El código es
  *    propio, a partir de la descripción del método de Timothy Lottes.
- * 2. Escalado a los puntos de la pantalla (modo 2): EASU, de AMD FidelityFX Super Resolution 1.0.
- * 3. Nitidez (modo 2): RCAS, también de FSR 1.0.
+ * 2. Escalado a los puntos de la pantalla (modo 2): EASU, de AMD FidelityFX Super Resolution 1.0, con la nitidez en la
+ *    misma pasada (v0.140.0). Hasta entonces eran dos a toda la pantalla, con una textura de su medida en medio y los
+ *    doce puntos de EASU leídos en color. Ahora se leen cuatro de una vez, solo el brillo, que se junta antes en una
+ *    pasada de la medida del juego.
+ * 3. Nitidez sin escalado (modo 3, cuando la imagen ya mide más que la pantalla): RCAS, también de FSR 1.0.
  *
- * Las pasadas 2 y 3 están adaptadas a WebGL 2 desde ffx_fsr1.h:
+ * El escalado y la nitidez están adaptados a WebGL 2 desde ffx_fsr1.h:
  *
  *   Copyright (c) 2021 Advanced Micro Devices, Inc. All rights reserved.
  *   Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
@@ -27,8 +30,9 @@
  *   OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  *
  * Al volver, el contexto queda así, para que quien lleva la cuenta del estado (PuchiGl en Play!, PuchiCola en Dolphin)
- * lo sepa: sin programa ni conjunto de vértices, el framebuffer 0 puesto, la unidad 0 activa y sin textura, todos los
- * colores activados y sin mezcla, profundidad, recorte ni descarte de caras. El viewport cambia.
+ * lo sepa: sin programa ni conjunto de vértices, el framebuffer 0 puesto, la unidad 0 activa, la 0 y la 1 sin textura ni
+ * muestreador, todos los colores activados y sin mezcla,
+ * profundidad, recorte ni descarte de caras. El viewport cambia.
  */
 var PuchiMejoraBiblioteca = {
   $PuchiMejora__deps: ['$GL'],
@@ -40,6 +44,7 @@ precision mediump float;
 uniform mediump sampler2D t;
 uniform highp vec2 paso;
 out vec4 color;
+vec4 sale(vec3 c) { return vec4(c, 1.0); }  // o con el brillo en el alfa, para AMPLIAR
 float luz(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
 float en(highp vec2 p) { return luz(textureLod(t, p, 0.0).rgb); }
 void main() {
@@ -51,7 +56,7 @@ void main() {
   float mayor = max(m, max(max(n, s), max(e, o))), menor = min(m, min(min(n, s), min(e, o)));
   float salto = mayor - menor;
   // Sin borde a la vista (lo normal en casi todos los puntos), se deja como está
-  if (salto < max(0.04, mayor * 0.125)) { color = vec4(cM, 1.0); return; }
+  if (salto < max(0.04, mayor * 0.125)) { color = sale(cM); return; }
   float ne = en(uv + paso), so = en(uv - paso);
   float no = en(uv + vec2(-paso.x, paso.y)), se = en(uv + vec2(paso.x, -paso.y));
   // El borde va en horizontal o en vertical, según hacia dónde cambia más el brillo
@@ -82,85 +87,81 @@ void main() {
   float media = (2.0 * (n + s + e + o) + ne + no + se + so) / 12.0;
   float suelto = clamp(abs(media - m) / salto, 0.0, 1.0);
   suelto = suelto * suelto * (3.0 - 2.0 * suelto);
-  color = vec4(textureLod(t, uv + hacia * max(borde, suelto * suelto * 0.6), 0.0).rgb, 1.0);
+  vec3 c = textureLod(t, uv + hacia * max(borde, suelto * suelto * 0.6), 0.0).rgb;
+  color = sale(c);
 }`,
 
-    ESCALAR: `#version 300 es
+    // El brillo de cada cuatro puntos en uno solo, para leer los dieciséis de alrededor con cinco tomas
+    LUCES: `#version 300 es
 precision mediump float;
 uniform mediump sampler2D t;
-uniform highp vec4 con;   // puntos de la imagen por punto de la pantalla y su principio
-uniform highp ivec2 fin;  // último punto de la imagen
+uniform highp ivec2 fin;
 out vec4 color;
-vec3 lee(highp ivec2 p) { return texelFetch(t, clamp(p, ivec2(0), fin), 0).rgb; }
-float luz(vec3 c) { return c.b * 0.5 + (c.r * 0.5 + c.g); }
-void toma(inout vec3 aC, inout float aW, vec2 off, vec2 dir, vec2 len, float lob, float clp, vec3 c) {
-  vec2 v = vec2(off.x * dir.x + off.y * dir.y, off.x * -dir.y + off.y * dir.x) * len;
-  float d2 = min(v.x * v.x + v.y * v.y, clp);
-  float wB = 2.0 / 5.0 * d2 - 1.0;
-  float wA = lob * d2 - 1.0;
-  wB *= wB;
-  wA *= wA;
-  wB = 25.0 / 16.0 * wB - (25.0 / 16.0 - 1.0);
-  float w = wB * wA;
-  aC += c * w;
-  aW += w;
-}
-void rumbo(inout highp vec2 dir, inout highp float len, highp float w, highp float lA, highp float lB, highp float lC, highp float lD, highp float lE) {
-  highp float dc = lD - lC, cb = lC - lB, dirX = lD - lB;
-  highp float lenX = clamp(abs(dirX) / max(max(abs(dc), abs(cb)), 1.0 / 4096.0), 0.0, 1.0);
-  dir.x += dirX * w;
-  len += lenX * lenX * w;
-  highp float ec = lE - lC, ca = lC - lA, dirY = lE - lA;
-  highp float lenY = clamp(abs(dirY) / max(max(abs(ec), abs(ca)), 1.0 / 4096.0), 0.0, 1.0);
-  dir.y += dirY * w;
-  len += lenY * lenY * w;
-}
+float lee(highp ivec2 p) { return texelFetch(t, min(p, fin), 0).a; }
+void main() {
+  highp ivec2 p = ivec2(gl_FragCoord.xy);
+  color = vec4(lee(p), lee(p + ivec2(1, 0)), lee(p + ivec2(0, 1)), lee(p + ivec2(1, 1)));
+}`,
+
+    // Escalado y nitidez de una vez (v0.140.0). Las cuentas de EASU se hacen solo con el brillo, y el color sale de la
+    // imagen con filtro lineal, corregido con la diferencia. En lo que no tiene detalle, se queda la lineal
+    AMPLIAR: `#version 300 es
+precision mediump float;
+uniform mediump sampler2D t;      // la imagen, con filtro lineal
+uniform mediump sampler2D luces;  // el brillo de cada cuatro puntos
+uniform highp vec4 con;
+uniform highp vec4 medida;        // 1 / medida de la imagen y último punto
+uniform float fuerza;
+out vec4 color;
+vec4 lee(highp ivec2 p) { return texelFetch(luces, clamp(p, ivec2(0), ivec2(medida.zw)), 0); }
 void main() {
   highp vec2 pp = floor(gl_FragCoord.xy) * con.xy + con.zw;
   highp vec2 fp = floor(pp);
-  pp -= fp;
+  vec2 q = vec2(pp - fp);
+  vec3 cM = textureLod(t, (pp + 0.5) * medida.xy, 0.0).rgb;
   highp ivec2 f0 = ivec2(fp);
-  //    b c
-  //  e f g h
-  //  i j k l
-  //    n o
-  vec3 b = lee(f0 + ivec2(0, -1)), c = lee(f0 + ivec2(1, -1));
-  vec3 e = lee(f0 + ivec2(-1, 0)), f = lee(f0), g = lee(f0 + ivec2(1, 0)), h = lee(f0 + ivec2(2, 0));
-  vec3 i = lee(f0 + ivec2(-1, 1)), j = lee(f0 + ivec2(0, 1)), k = lee(f0 + ivec2(1, 1)), l = lee(f0 + ivec2(2, 1));
-  vec3 n = lee(f0 + ivec2(0, 2)), o = lee(f0 + ivec2(1, 2));
-  float bL = luz(b), cL = luz(c), eL = luz(e), fL = luz(f), gL = luz(g), hL = luz(h);
-  float iL = luz(i), jL = luz(j), kL = luz(k), lL = luz(l), nL = luz(n), oL = luz(o);
-  highp vec2 dir = vec2(0.0);
-  highp float len = 0.0;
-  rumbo(dir, len, (1.0 - pp.x) * (1.0 - pp.y), bL, eL, fL, gL, jL);
-  rumbo(dir, len, pp.x * (1.0 - pp.y), cL, fL, gL, hL, kL);
-  rumbo(dir, len, (1.0 - pp.x) * pp.y, fL, iL, jL, kL, nL);
-  rumbo(dir, len, pp.x * pp.y, gL, jL, kL, lL, oL);
-  highp float dirR = dot(dir, dir);
-  dir = dirR < 1.0 / 32768.0 ? vec2(1.0, 0.0) : dir * inversesqrt(dirR);
+  vec4 C = lee(f0);                                   // f g j k
+  vec4 A = lee(f0 + ivec2(-1, -1)), B = lee(f0 + ivec2(1, -1)); // a b e f   c d g h
+  vec4 D = lee(f0 + ivec2(-1, 1)), E = lee(f0 + ivec2(1, 1));   // i j m n   k l o p
+  vec4 izq = vec4(A.z, C.x, D.x, C.z), der = vec4(C.y, B.w, C.w, E.y);
+  vec4 arr = vec4(A.y, B.x, C.x, C.y), aba = vec4(C.z, C.w, D.w, E.z);
+  vec2 menor2 = min(C.xy, C.zw), mayor2 = max(C.xy, C.zw);
+  float menor = min(menor2.x, menor2.y), mayor = max(mayor2.x, mayor2.y);
+  vec4 w = vec4((1.0 - q.x) * (1.0 - q.y), q.x * (1.0 - q.y), (1.0 - q.x) * q.y, q.x * q.y);
+  float lM = dot(C, w);
+  if (mayor - menor < 0.012) { color = vec4(cM, 1.0); return; }
+  vec4 dc = abs(der - C), cb = abs(C - izq), dX = der - izq;
+  vec4 lX = clamp(abs(dX) / max(max(dc, cb), vec4(1.0 / 1024.0)), 0.0, 1.0);
+  vec4 ec = abs(aba - C), ca = abs(C - arr), dY = aba - arr;
+  vec4 lY = clamp(abs(dY) / max(max(ec, ca), vec4(1.0 / 1024.0)), 0.0, 1.0);
+  vec2 dir = vec2(dot(dX, w), dot(dY, w));
+  float len = dot(lX * lX + lY * lY, w);
+  float dirR = dot(dir, dir);
+  dir = dirR < 1.0 / 4096.0 ? vec2(1.0, 0.0) : dir * inversesqrt(dirR);
   len *= 0.5;
   len *= len;
   float stretch = 1.0 / max(max(abs(dir.x), abs(dir.y)), 0.5);
   vec2 len2 = vec2(1.0 + (stretch - 1.0) * len, 1.0 - 0.5 * len);
-  float lob = 0.5 + ((1.0 / 4.0 - 0.04) - 0.5) * len;
-  float clp = 1.0 / lob;
-  vec3 menor = min(min(f, g), min(j, k)), mayor = max(max(f, g), max(j, k));
-  vec3 aC = vec3(0.0);
-  float aW = 0.0;
-  vec2 q = pp, d = dir;
-  toma(aC, aW, vec2(0.0, -1.0) - q, d, len2, lob, clp, b);
-  toma(aC, aW, vec2(1.0, -1.0) - q, d, len2, lob, clp, c);
-  toma(aC, aW, vec2(-1.0, 1.0) - q, d, len2, lob, clp, i);
-  toma(aC, aW, vec2(0.0, 1.0) - q, d, len2, lob, clp, j);
-  toma(aC, aW, vec2(0.0, 0.0) - q, d, len2, lob, clp, f);
-  toma(aC, aW, vec2(-1.0, 0.0) - q, d, len2, lob, clp, e);
-  toma(aC, aW, vec2(1.0, 1.0) - q, d, len2, lob, clp, k);
-  toma(aC, aW, vec2(2.0, 1.0) - q, d, len2, lob, clp, l);
-  toma(aC, aW, vec2(2.0, 0.0) - q, d, len2, lob, clp, h);
-  toma(aC, aW, vec2(1.0, 0.0) - q, d, len2, lob, clp, g);
-  toma(aC, aW, vec2(1.0, 2.0) - q, d, len2, lob, clp, o);
-  toma(aC, aW, vec2(0.0, 2.0) - q, d, len2, lob, clp, n);
-  color = vec4(clamp(aC / aW, menor, mayor), 1.0);
+  float lob = 0.5 - 0.29 * len, clp = 1.0 / lob;
+  // Las doce tomas, de cuatro en cuatro
+  vec2 dx = dir * len2.x, dy = vec2(-dir.y, dir.x) * len2.y;
+  vec4 x0 = vec4(0.0, 1.0, 0.0, 1.0) - q.x, y0 = vec4(0.0, 0.0, 1.0, 1.0) - q.y;       // f g j k
+  vec4 x1 = vec4(0.0, 1.0, 0.0, 1.0) - q.x, y1 = vec4(-1.0, -1.0, 2.0, 2.0) - q.y;     // b c n o
+  vec4 x2 = vec4(-1.0, 2.0, -1.0, 2.0) - q.x, y2 = vec4(0.0, 0.0, 1.0, 1.0) - q.y;     // e h i l
+  vec4 v0 = x0 * dx.x + y0 * dx.y, u0 = x0 * dy.x + y0 * dy.y;
+  vec4 v1 = x1 * dx.x + y1 * dx.y, u1 = x1 * dy.x + y1 * dy.y;
+  vec4 v2 = x2 * dx.x + y2 * dx.y, u2 = x2 * dy.x + y2 * dy.y;
+  vec4 d0 = min(v0 * v0 + u0 * u0, clp), d1 = min(v1 * v1 + u1 * u1, clp), d2 = min(v2 * v2 + u2 * u2, clp);
+  vec4 b0 = 0.4 * d0 - 1.0, b1 = 0.4 * d1 - 1.0, b2 = 0.4 * d2 - 1.0;
+  vec4 a0 = lob * d0 - 1.0, a1 = lob * d1 - 1.0, a2 = lob * d2 - 1.0;
+  vec4 w0 = (1.5625 * b0 * b0 - 0.5625) * a0 * a0, w1 = (1.5625 * b1 * b1 - 0.5625) * a1 * a1, w2 = (1.5625 * b2 * b2 - 0.5625) * a2 * a2;
+  float suma = dot(w0, C) + dot(w1, vec4(A.y, B.x, D.w, E.z)) + dot(w2, vec4(A.z, B.w, D.x, E.y));
+  float peso = dot(w0 + w1 + w2, vec4(1.0));
+  float l = clamp(suma / peso, menor, mayor);
+  // La nitidez: lo que el escalado añade a la imagen suavizada, reforzado, sin salirse de lo que hay alrededor
+  float extra = l - lM;
+  float n = clamp(l + extra * fuerza, menor - 0.15 * (mayor - menor), mayor + 0.15 * (mayor - menor));
+  color = vec4(clamp(cM + (n - lM), 0.0, 1.0), 1.0);
 }`,
 
     NITIDEZ: `#version 300 es
@@ -234,10 +235,12 @@ void main() {
       return null;
     },
 
-    // Una pasada: de la textura a ese framebuffer (null, el lienzo)
+    // Una pasada: de la textura a ese framebuffer (null, el lienzo). Lo que hubiera antes no hace falta: al borrarlo, el
+    // iPhone no tiene que leerlo de la memoria para volver a pintar encima
     pasada: function (gl, prog, de, a, w, h) {
       gl.bindFramebuffer(0x8D40, a);
       gl.viewport(0, 0, w, h);
+      gl.clear(0x4000);
       gl.useProgram(prog.p);
       gl.bindTexture(0x0DE1, de);
     },
@@ -258,38 +261,36 @@ void main() {
       if (m && m.entrada) {
         m.entrada = PuchiMejora.soltar(gl, m.entrada);
         m.bordes = PuchiMejora.soltar(gl, m.bordes);
-        m.escalada = PuchiMejora.soltar(gl, m.escalada);
+        m.luces = PuchiMejora.soltar(gl, m.luces);
         GL.framebuffers[m.nombre] = null;
         m.nombre = 0;
       }
       return 0;
     }
-    if (!m) m = gl.puchiMejora = { nombre: 0, entrada: null, bordes: null, escalada: null, vao: gl.createVertexArray() };
+    if (!m) m = gl.puchiMejora = { nombre: 0, entrada: null, bordes: null, luces: null, vao: gl.createVertexArray() };
     m.modo = modo;
     var nuevo = !m.entrada || m.entrada.w != w || m.entrada.h != h;
-    var nuevaEscala = modo == 2 && (!m.escalada || m.escalada.w != sw || m.escalada.h != sh);
-    if (!nuevo && !nuevaEscala && m.pBordes && (modo == 1 || m.pNitidez)) return m.nombre;
-    // Solo al cambiar de medida: el estado se devuelve como estaba
+    if (!nuevo && (modo == 1 ? m.pBordes : modo == 2 ? m.pAmpliar : m.pNitidez)) return m.nombre;
+    // Solo al cambiar de medida o de modo: el estado se devuelve como estaba
     var unidad = gl.getParameter(0x84E0);
     gl.activeTexture(0x84C0);
     var textura = gl.getParameter(0x8069), dibujo = gl.getParameter(0x8CA6), lectura = gl.getParameter(0x8CAA);
-    if (!m.pBordes) m.pBordes = PuchiMejora.programa(gl, PuchiMejora.BORDES, ['t', 'paso']);
-    if (modo >= 2 && !m.pEscalar) {
-      m.pEscalar = PuchiMejora.programa(gl, PuchiMejora.ESCALAR, ['t', 'con', 'fin']);
-      m.pNitidez = PuchiMejora.programa(gl, PuchiMejora.NITIDEZ, ['t', 'fin', 'fuerza']);
+    if (modo == 1 && !m.pBordes) m.pBordes = PuchiMejora.programa(gl, PuchiMejora.BORDES, ['t', 'paso']);
+    if (modo >= 2 && !m.pBrillo) m.pBrillo = PuchiMejora.programa(gl, PuchiMejora.BORDES.replace('vec4(c, 1.0)', 'vec4(c, dot(c, vec3(0.25, 0.5, 0.25)))'), ['t', 'paso']);
+    if (modo == 2 && !m.pAmpliar) {
+      m.pLuces = PuchiMejora.programa(gl, PuchiMejora.LUCES, ['t', 'fin']);
+      m.pAmpliar = PuchiMejora.programa(gl, PuchiMejora.AMPLIAR, ['t', 'luces', 'con', 'medida', 'fuerza']);
     }
-    if (!m.pBordes || (modo >= 2 && (!m.pEscalar || !m.pNitidez))) m.mal = true;
+    if (modo == 3 && !m.pNitidez) m.pNitidez = PuchiMejora.programa(gl, PuchiMejora.NITIDEZ, ['t', 'fin', 'fuerza']);
+    if (modo == 1 ? !m.pBordes : !m.pBrillo || (modo == 2 ? !m.pLuces || !m.pAmpliar : !m.pNitidez)) m.mal = true;
     if (nuevo && !m.mal) {
       m.entrada = PuchiMejora.soltar(gl, m.entrada);
       m.bordes = PuchiMejora.soltar(gl, m.bordes);
+      m.luces = PuchiMejora.soltar(gl, m.luces);
       m.entrada = PuchiMejora.destino(gl, w, h);
       if (!m.nombre) m.nombre = GL.getNewId(GL.framebuffers);
       m.entrada.fb.name = m.nombre;
       GL.framebuffers[m.nombre] = m.entrada.fb;
-    }
-    if (nuevaEscala && !m.mal) {
-      m.escalada = PuchiMejora.soltar(gl, m.escalada);
-      m.escalada = PuchiMejora.destino(gl, sw, sh);
     }
     gl.bindTexture(0x0DE1, textura);
     gl.activeTexture(unidad);
@@ -316,29 +317,47 @@ void main() {
     gl.bindVertexArray(m.vao);
     gl.activeTexture(0x84C0);
     if (gl.bindSampler) gl.bindSampler(0, null);
-    var bordes = null;
+    var bordes = null, p = m.pBordes;
     if (m.modo != 1) {
       if (!m.bordes) m.bordes = PuchiMejora.destino(gl, e.w, e.h);
+      if (m.modo == 2 && !m.luces) m.luces = PuchiMejora.destino(gl, e.w, e.h);
       bordes = m.bordes;
+      p = m.pBrillo;
     }
-    PuchiMejora.pasada(gl, m.pBordes, e.t, bordes && bordes.fb, e.w, e.h);
-    gl.uniform1i(m.pBordes.t, 0);
-    gl.uniform2f(m.pBordes.paso, 1 / e.w, 1 / e.h);
+    PuchiMejora.pasada(gl, p, e.t, bordes && bordes.fb, e.w, e.h);
+    gl.uniform1i(p.t, 0);
+    gl.uniform2f(p.paso, 1 / e.w, 1 / e.h);
     gl.drawArrays(4, 0, 3);
-    if (bordes) {
-      var de = bordes.t;
-      if (m.modo == 2) {
-        PuchiMejora.pasada(gl, m.pEscalar, de, m.escalada.fb, sw, sh);
-        gl.uniform1i(m.pEscalar.t, 0);
-        gl.uniform4f(m.pEscalar.con, e.w / sw, e.h / sh, 0.5 * e.w / sw - 0.5, 0.5 * e.h / sh - 0.5);
-        gl.uniform2i(m.pEscalar.fin, e.w - 1, e.h - 1);
-        gl.drawArrays(4, 0, 3);
-        de = m.escalada.t;
-      }
-      PuchiMejora.pasada(gl, m.pNitidez, de, null, sw, sh);
-      gl.uniform1i(m.pNitidez.t, 0);
-      gl.uniform2i(m.pNitidez.fin, sw - 1, sh - 1);
-      gl.uniform1f(m.pNitidez.fuerza, fuerza);
+    // La 1, sin textura en todos los modos, para que los núcleos lo sepan
+    gl.activeTexture(0x84C1);
+    gl.bindTexture(0x0DE1, null);
+    if (gl.bindSampler) gl.bindSampler(1, null);
+    gl.activeTexture(0x84C0);
+    if (m.modo == 2) {
+      p = m.pLuces;
+      PuchiMejora.pasada(gl, p, bordes.t, m.luces.fb, e.w, e.h);
+      gl.uniform1i(p.t, 0);
+      gl.uniform2i(p.fin, e.w - 1, e.h - 1);
+      gl.drawArrays(4, 0, 3);
+      p = m.pAmpliar;
+      PuchiMejora.pasada(gl, p, bordes.t, null, sw, sh);
+      gl.activeTexture(0x84C1);
+      gl.bindTexture(0x0DE1, m.luces.t);
+      gl.uniform1i(p.t, 0);
+      gl.uniform1i(p.luces, 1);
+      gl.uniform4f(p.con, e.w / sw, e.h / sh, 0.5 * e.w / sw - 0.5, 0.5 * e.h / sh - 0.5);
+      gl.uniform4f(p.medida, 1 / e.w, 1 / e.h, e.w - 1, e.h - 1);
+      // La misma nitidez que las dos pasadas de antes, medida con imágenes de los juegos
+      gl.uniform1f(p.fuerza, fuerza * 1.5);
+      gl.drawArrays(4, 0, 3);
+      gl.bindTexture(0x0DE1, null);
+      gl.activeTexture(0x84C0);
+    } else if (m.modo == 3) {
+      p = m.pNitidez;
+      PuchiMejora.pasada(gl, p, bordes.t, null, sw, sh);
+      gl.uniform1i(p.t, 0);
+      gl.uniform2i(p.fin, sw - 1, sh - 1);
+      gl.uniform1f(p.fuerza, fuerza);
       gl.drawArrays(4, 0, 3);
     }
     gl.bindTexture(0x0DE1, null);

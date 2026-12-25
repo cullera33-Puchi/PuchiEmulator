@@ -1,11 +1,24 @@
 import { useState } from 'react'
-import type { MedidaDibujo, ResultadoDibujo } from '../lib/pruebaDibujo.worker'
+import { FILTROS } from '../lib/filtrosPrueba'
+import type { Escena, MedidasDibujo, ResultadoDibujo } from '../lib/pruebaDibujo.worker'
 import { registrar } from '../lib/registro'
 
-const redondeo = (m: MedidaDibujo | null) => (m ? { hilo: Math.round(m.hilo * 100) / 100, imagenes: Math.round(m.imagenes) } : null)
-const texto = (m: MedidaDibujo | null) => (m ? `${m.hilo.toFixed(2).replace('.', ',')} ms, ${Math.round(m.imagenes)} imágenes por segundo` : 'No se ha podido')
+const FILAS: [Escena, string][] = [
+  ['dibujos', '800 dibujos'],
+  ['destinos', 'Con 40 cambios de destino'],
+  ['capas', 'Con 12 capas a toda pantalla'],
+]
+const MODOS = [
+  ['nada', 'Sin mejorar'],
+  ['bordes', 'Bordes suaves'],
+  ['fsr', 'Bordes y FSR'],
+] as const
+const dos = (n: number) => Math.round(n * 100) / 100
+/** Al registro, por escena: ms en dar las órdenes, en entregar la imagen y de una imagen a otra */
+const corto = (m: MedidasDibujo | null) => (m ? Object.fromEntries(FILAS.map(([e]) => [e, [dos(m[e].manda), dos(m[e].entrega), dos(m[e].total)]])) : null)
+const total = (m: MedidasDibujo | null, e: Escena) => (m ? `${m[e].total.toFixed(1).replace('.', ',')} ms` : 'no se ha podido')
 
-/** La misma escena con WebGL y con WebGPU (v0.134.0): el resultado queda en el registro, para decidir con qué dibujar */
+/** La misma escena con WebGL y con WebGPU (v0.134.0): el resultado queda en el registro, para decidir con qué dibujar y qué quitar */
 export function PruebaDibujo() {
   const [estado, setEstado] = useState<'nada' | 'midiendo' | ResultadoDibujo>('nada')
   const medir = () => {
@@ -14,11 +27,11 @@ export function PruebaDibujo() {
     const acaba = (r: ResultadoDibujo) => {
       clearTimeout(tope)
       w.terminate()
-      registrar('info', 'Prueba de dibujo', { webgl: redondeo(r.webgl), webgpu: redondeo(r.webgpu), grabado: redondeo(r.webgpuGrabado), ...(r.fallo ? { fallo: r.fallo } : {}) })
+      registrar('info', 'Prueba de dibujo', { webgl: corto(r.webgl), webgpu: corto(r.webgpu), filtros: r.filtros && Object.fromEntries(FILTROS.map(([x, modo], i) => [`x${x}-${MODOS[modo][0]}`, dos(r.filtros![i])])), ...(r.fallo ? { fallo: r.fallo } : {}) })
       setEstado(r)
     }
-    const nada = (fallo: string) => acaba({ webgl: null, webgpu: null, webgpuGrabado: null, fallo })
-    const tope = setTimeout(() => nada('no contesta'), 40_000)
+    const nada = (fallo: string) => acaba({ webgl: null, webgpu: null, filtros: null, fallo })
+    const tope = setTimeout(() => nada('no contesta'), 60_000)
     w.onmessage = (e: MessageEvent<ResultadoDibujo>) => acaba(e.data)
     w.onerror = (e) => nada(e.message || 'no arranca')
     w.postMessage(0)
@@ -31,23 +44,32 @@ export function PruebaDibujo() {
           {estado === 'midiendo' ? 'Midiendo…' : 'Medir el dibujo (WebGL y WebGPU)'}
         </button>
         {r &&
-          (
-            [
-              ['WebGL', r.webgl],
-              ['WebGPU', r.webgpu],
-              ['WebGPU con las órdenes grabadas', r.webgpuGrabado],
-            ] as const
-          ).map(([nombre, m]) => (
-            <div key={nombre}>
+          FILAS.map(([escena, nombre]) => (
+            <div key={escena}>
               <div className="separador" />
               <div className="fila justify-between gap-3">
                 <span>{nombre}</span>
-                <span className="text-right text-zinc-500">{texto(m)}</span>
+                <span className="shrink-0 text-right text-zinc-500">
+                  <span className="block">WebGL, {total(r.webgl, escena)}</span>
+                  <span className="block">WebGPU, {total(r.webgpu, escena)}</span>
+                </span>
+              </div>
+            </div>
+          ))}
+        {r?.filtros &&
+          [1, 1.5].map((x) => (
+            <div key={x}>
+              <div className="separador" />
+              <div className="fila justify-between gap-3">
+                <span>Mejorar imagen, a x{String(x).replace('.', ',')}</span>
+                <span className="shrink-0 text-right text-zinc-500">
+                  {FILTROS.map(([f, modo], i) => f === x && <span key={i} className="block">{MODOS[modo][1]}, {r.filtros![i].toFixed(1).replace('.', ',')} ms</span>)}
+                </span>
               </div>
             </div>
           ))}
       </div>
-      <p className="pie-grupo">Dibuja la misma escena de las dos formas para saber cuál da menos trabajo a este iPhone. Tarda unos diez segundos y el resultado queda en el registro.</p>
+      <p className="pie-grupo">Dibuja la misma escena de las dos formas y dice lo que tarda cada imagen, para saber qué da más trabajo a este iPhone, y lo que cuesta «Mejorar imagen». Tarda unos quince segundos y el resultado queda en el registro.</p>
     </>
   )
 }

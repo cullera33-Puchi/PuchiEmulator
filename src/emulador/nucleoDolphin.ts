@@ -181,7 +181,7 @@ const CARPETA_CACHE = '/usuario/Cache'
 const ES_LISTA_SOMBREADORES = /^[\w-]+\.uidcache$/
 
 /** Medida acumulada del núcleo (`gc_medida`) */
-const MEDIDA = { msConsola: 0, msGpu: 1, dibujos: 2, sombreadores: 3, discoKb: 4, presentadas: 5, campos: 6, dspCrc: 7, axListas: 8, aiBloques: 9, aiMax: 10, msGpuHilo: 11, msEsperaGpu: 12, dosHilos: 13, listaSombreadores: 14, msListaSombreadores: 15, kbParametros: 16, kbVertices: 17, glOrdenes: 18, sombModo: 23, sombDiferidos: 24, sombListos: 25, sombSaltados: 26, sombPendientes: 27, msSombPedir: 28, msSombConsulta: 29, msSombTerminar: 30, msSombMax: 31, sombFallidos: 32, paletas: 33, texNuevas: 34, copiasReusadas: 35, orden: 36, avisosDibujo: 37, avisosEsperados: 38, lecturasDibujo: 39, glLotes: 40, glDibujos: 41, glFundidos: 42, glSubidas: 43, listaPendientes: 44, alfaSinPoner: 45, kbSubidos: 46, msLotes: 47, msEntrega: 48, carasUnidas: 49, saltadas: 50, copiasSueltas: 51, rematadas: 52, sinAhorro: 53, escala: 57, estrenos: 58, estrenosAplazados: 59, msEstreno: 60, msEstrenoMax: 61, pasadas: 62, despertares: 70 } as const
+const MEDIDA = { msConsola: 0, msGpu: 1, dibujos: 2, sombreadores: 3, discoKb: 4, presentadas: 5, campos: 6, dspCrc: 7, axListas: 8, aiBloques: 9, aiMax: 10, msGpuHilo: 11, msEsperaGpu: 12, dosHilos: 13, listaSombreadores: 14, msListaSombreadores: 15, kbParametros: 16, kbVertices: 17, glOrdenes: 18, sombModo: 23, sombDiferidos: 24, sombListos: 25, sombSaltados: 26, sombPendientes: 27, msSombPedir: 28, msSombConsulta: 29, msSombTerminar: 30, msSombMax: 31, sombFallidos: 32, paletas: 33, texNuevas: 34, copiasReusadas: 35, orden: 36, avisosDibujo: 37, avisosEsperados: 38, lecturasDibujo: 39, glLotes: 40, glDibujos: 41, glFundidos: 42, glSubidas: 43, listaPendientes: 44, alfaSinPoner: 45, kbSubidos: 46, msLotes: 47, msEntrega: 48, carasUnidas: 49, saltadas: 50, copiasSueltas: 51, rematadas: 52, sinAhorro: 53, escala: 57, estrenos: 58, estrenosAplazados: 59, msEstreno: 60, msEstrenoMax: 61, pasadas: 62, despertares: 70, copiasRotas: 72 } as const
 /**
  * Dos hilos con las órdenes en orden (v0.95.1): lo que tarda la consola en cada orden de dibujo, en dieciseisavos de
  * lo que dice Dolphin (16: lo de siempre). Decide cuándo sabe el juego que el dibujo ha acabado
@@ -194,9 +194,9 @@ function hex8(v: number): string {
   return (v >>> 0).toString(16).padStart(8, '0')
 }
 
-/** Medida de la resolución interna (1 a 3, en medios: x1,5 desde la v0.81.19): el lienzo de 640 x 480 multiplicado */
+/** Medida de la resolución interna (1 a 3, en cuartos: x1,25 y x1,75 desde la v0.140.0): el lienzo de 640 x 480 multiplicado */
 export function medidaLienzoGc(factor: number): { ancho: number; alto: number } {
-  const f = Math.max(1, Math.min(3, Math.round(factor * 2) / 2 || 1))
+  const f = Math.max(1, Math.min(3, Math.round(factor * 4) / 4 || 1))
   return { ancho: Math.round(ANCHO * f), alto: Math.round(ALTO * f) }
 }
 
@@ -422,8 +422,8 @@ export class NucleoDolphin implements NucleoMotor {
     if (m._gc_iniciar(ancho, alto) !== 0) throw new Error(`Dolphin no puede dibujar: ${m.UTF8ToString(m._gc_error())}`)
     // Antes de arrancar el disco
     m._gc_ajuste(1, Math.max(1, Math.min(3, Math.ceil(factor))))
-    // Con decimales (x1,5, v0.81.19), en décimas; la 1 deja la entera de encima para los ajustes de Dolphin
-    m._gc_ajuste(9, Math.round(Math.max(1, Math.min(3, factor)) * 10))
+    // Con decimales, en centésimas; la 1 deja la entera de encima para los ajustes de Dolphin
+    m._gc_ajuste(9, Math.round(Math.max(1, Math.min(3, factor)) * 100))
     m._gc_ajuste(2, opciones['gc-medir'] === 'si' ? 1 : 0)
     // Con dos hilos (v0.81.14): el hilo de dibujo se crea al arrancar la consola, en el primer campo
     if (hilos === 2) m._gc_ajuste(6, 1)
@@ -1148,6 +1148,9 @@ export class NucleoDolphin implements NucleoMotor {
     const alfa = this.m._gc_medida(MEDIDA.alfaSinPoner)
     if (alfa > this.alfaAntes) r.alfaSinPoner = alfa - this.alfaAntes
     this.alfaAntes = alfa
+    // Texturas rotas quitadas al cargar un estado de antes de la v0.138.0 (la sombra de F-Zero GX)
+    const rotas = this.m._gc_medida(MEDIDA.copiasRotas)
+    if (rotas) r.copiasRotas = rotas
     // Copias del EFB leídas como texturas con paleta, por campo (v0.81.19; el mapa de Twilight Princess)
     const paletas = this.m._gc_medida(MEDIDA.paletas)
     if (paletas > this.paletasAntes) r.paletas = redondeo((paletas - this.paletasAntes) / f, 1)
@@ -1346,7 +1349,7 @@ export class NucleoDolphin implements NucleoMotor {
     if (clave === OPCION_RESOLUCION_GC) {
       const factor = Number(factorGc(valor))
       this.base = medidaLienzoGc(factor)
-      return this.m._gc_ajuste(9, Math.round(factor * 10))
+      return this.m._gc_ajuste(9, Math.round(factor * 100))
     }
     if (clave !== OPCION_MEJORA) return
     const { modo, ancho, alto } = leerMejora(valor)

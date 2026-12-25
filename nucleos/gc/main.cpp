@@ -362,7 +362,7 @@ EMSCRIPTEN_KEEPALIVE int gc_iniciar(int ancho, int alto)
 }
 static bool s_registros_directos = true;  // gc_ajuste 39
 
-// Ajustes antes de arrancar. 1: resolución interna (1 a 3); 9, en décimas (15 es x1,5, v0.81.19). 2: medir. 3: registro a la consola. 4: dibujo por
+// Ajustes antes de arrancar. 1: resolución interna (1 a 3); 9, en centésimas (150 es x1,5). 2: medir. 3: registro a la consola. 4: dibujo por
 // software (para el reproductor de capturas). 6: dos hilos (solo en dolphin2h, v0.81.14): el dibujo de Dolphin
 // en su propio hilo, a la vez que el procesador; devuelve si se ha puesto (gc_dos_hilos). 7: sonido directo
 // (v0.81.16), sin la cola de granos del mezclador de Dolphin. 8: sombreadores sin parar el juego (v0.81.17):
@@ -377,19 +377,19 @@ EMSCRIPTEN_KEEPALIVE void gc_ajuste(int clave, int valor)
     Config::SetCurrent(Config::GFX_EFB_SCALE, s_resolucion);
     Puchi::g_escala_efb = 0;
     break;
-  case 9:  // resolución interna en décimas (v0.81.19: 15 es x1,5), después de la 1
+  case 9:  // resolución interna en centésimas (v0.140.0: 125 es x1,25; hasta entonces, en décimas), después de la 1
   {
-    const int d = valor < 10 ? 10 : valor > 30 ? 30 : valor;
+    const int d = valor < 100 ? 100 : valor > 300 ? 300 : valor;
     // Los ajustes de Dolphin, con la entera de encima (no es x1 para lo que cambia con la escala)
-    s_resolucion = (d + 9) / 10;
+    s_resolucion = (d + 99) / 100;
     Config::SetCurrent(Config::GFX_EFB_SCALE, s_resolucion);
-    Puchi::g_escala_efb = d % 10 ? d / 10.0f : 0.0f;
+    Puchi::g_escala_efb = d % 100 ? d / 100.0f : 0.0f;
     // Con el juego en marcha (v0.129.0): Dolphin rehace su framebuffer al acabar la imagen, y el lienzo toma la medida nueva
     // antes de la siguiente
-    if (Puchi::g_lienzo_ancho != 640 * d / 10)
+    if (Puchi::g_lienzo_ancho != 640 * d / 100)
     {
-      Puchi::g_lienzo_ancho = 640 * d / 10;
-      Puchi::g_lienzo_alto = 480 * d / 10;
+      Puchi::g_lienzo_ancho = 640 * d / 100;
+      Puchi::g_lienzo_alto = 480 * d / 100;
       PuchiGL::g_lienzo_nuevo = true;
     }
     break;
@@ -993,6 +993,8 @@ EMSCRIPTEN_KEEPALIVE double gc_medida(int cual)
     return static_cast<double>(Puchi::g_despertares);
   case 71:  // y las que se ha dejado para cuando haya más
     return static_cast<double>(Puchi::g_avisos_guardados);
+  case 72:  // copias de la pantalla rotas que se han quitado al cargar un estado antiguo (v0.140.0)
+    return static_cast<double>(Puchi::g_copias_rotas);
   default:
     return 0;
   }

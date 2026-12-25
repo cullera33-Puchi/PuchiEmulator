@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.140.0",
+    "fecha": "25/12/2026",
+    "cambios": [
+      "PlayStation 2 y GameCube: el FSR de «Mejorar imagen» es más ligero, con la misma imagen.",
+      "GameCube: dos resoluciones más, x1,25 y x1,75, que se cambian sin salir del juego.",
+      "F-Zero GX: la app quita las manchas oscuras de alrededor del coche al cargar un guardado antiguo. La sombra vuelve en la siguiente carrera.",
+      "«Medir el dibujo», en Ajustes, Acerca de, dice también lo que cuestan los bordes suaves y el FSR en este iPhone."
+    ]
+  },
+  {
     "version": "0.139.0",
     "fecha": "25/12/2026",
     "cambios": [

@@ -1,5 +1,15 @@
 # Cambios
 
+## 0.140.0 (25/12/2026)
+
+FSR más ligero en PlayStation 2 y GameCube, dos resoluciones más en GameCube y las manchas de F-Zero GX. Sin probar en el iPhone.
+
+- «Mejorar imagen» con FSR, en PlayStation 2 y GameCube: el escalado y la nitidez van en una sola pasada a toda la pantalla, y no en dos con una textura de su medida en medio. Las cuentas se hacen con el brillo, que se lee de cuatro en cuatro puntos. En el ordenador de pruebas, sin tarjeta gráfica, tarda alrededor de un tercio menos y la imagen es la misma a la vista (de 39 a 40 dB frente a la de antes). La opción de solo bordes da una imagen idéntica.
+- GameCube: resolución a x1,25 (800 x 600) y x1,75 (1120 x 840), además de x1, x1,5, x2 y x3, como en PlayStation 2. Se cambia con el juego en marcha.
+- GameCube, manchas oscuras alrededor del coche en F-Zero GX: hasta la v0.137.0, los guardados rápidos llevaban memoria al azar en lugar de lo que el juego había copiado de la pantalla, y la sombra del coche solo se pinta una vez, al empezar la carrera. La app reconoce esas texturas al cargar el estado y las quita. Con los guardados del usuario, de una a 61 por estado, y ninguna en los que se guardan ahora. Al quitarla, el coche se queda sin sombra hasta la siguiente carrera.
+- «Medir el dibujo», en Ajustes, Acerca de: WebGL y WebGPU esperan igual a la tarjeta gráfica (WebGL llevaba un temporizador que falseaba el total), con tres escenas, y mide lo que cuestan los bordes suaves y el FSR a x1 y a x1,5.
+- Descartado con medidas: las pistas de los saltos para el compilador de Safari, que en PlayStation 2 y GameCube bajaron el trabajo del procesador, no ganan nada en PlayStation, Dreamcast ni 3DS.
+
 ## 0.139.0 (25/12/2026)
 
 PlayStation y Nintendo 64, menos trabajo para el iPhone, y siete combinaciones raras de dibujo de PlayStation 2 que la v0.138.0 había empeorado. Sin probar en el iPhone.

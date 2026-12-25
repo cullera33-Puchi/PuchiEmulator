@@ -5,7 +5,7 @@
 // - dibujo-<n>.png con --por-dibujo: la imagen con solo los dibujos del 0 al n de cada imagen grabada, para
 //   encontrar el que sale mal (cada --paso dibujos; los cambios de estado se hacen todos).
 // Uso: node scripts/reproducir_fotograma_gc.mjs <fotograma.zip o .dff> <carpeta de salida>
-//      [--campos N] (60 por defecto) [--resolucion 1|1.5|2|3] [--dibujos desde,hasta] [--por-dibujo] [--paso N] [--desde N]
+//      [--campos N] (60 por defecto) [--resolucion 1|1.25|1.5|1.75|2|3] [--dibujos desde,hasta] [--por-dibujo] [--paso N] [--desde N]
 //      [--software]: con el dibujo por software de Dolphin, su referencia de la GPU. Si con él sale bien y
 //      con el de siempre (OpenGL sobre WebGL 2) no, el fallo está en el dibujo; si sale igual, en los datos
 //      que manda el juego (el procesador emulado o el código traducido)
@@ -165,7 +165,7 @@ const r = await pagina.evaluate(
     m.specialHTMLTargets['!lienzo'] = lienzo
     if (m._gc_iniciar(lienzo.width, lienzo.height) !== 0) throw new Error('iniciar: ' + m.UTF8ToString(m._gc_error()))
     m._gc_ajuste(1, Math.ceil(resolucion))
-    m._gc_ajuste(9, Math.round(resolucion * 10))
+    m._gc_ajuste(9, Math.round(resolucion * 100))
     if (software) m._gc_ajuste(4, 1)
     if (alfa >= 0) m._gc_ajuste(5, alfa)
     m.FS.writeFile('/captura.dff', Uint8Array.from(atob(dff), (c) => c.charCodeAt(0)))

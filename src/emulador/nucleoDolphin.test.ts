@@ -40,6 +40,8 @@ describe('GameCube con Dolphin', () => {
 
   it('el lienzo, 640 x 480 por la resolución interna, de x1 a x3', () => {
     expect(medidaLienzoGc(1)).toEqual({ ancho: 640, alto: 480 })
+    expect(medidaLienzoGc(1.25)).toEqual({ ancho: 800, alto: 600 })
+    expect(medidaLienzoGc(1.75)).toEqual({ ancho: 1120, alto: 840 })
     expect(medidaLienzoGc(2)).toEqual({ ancho: 1280, alto: 960 })
     expect(medidaLienzoGc(3)).toEqual({ ancho: 1920, alto: 1440 })
     expect(medidaLienzoGc(7)).toEqual({ ancho: 1920, alto: 1440 })

@@ -404,7 +404,7 @@ index f1453bc..a3d5491 100644
  // Private initialization functions
 diff --git a/Source/Core/Common/GL/GLExtensions/PuchiCola.cpp b/Source/Core/Common/GL/GLExtensions/PuchiCola.cpp
 new file mode 100644
-index 0000000..0d3bc43
+index 0000000..d67cb2e
 --- /dev/null
 +++ b/Source/Core/Common/GL/GLExtensions/PuchiCola.cpp
 @@ -0,0 +1,1131 @@
@@ -1378,9 +1378,9 @@ index 0000000..0d3bc43
 +  for (int& v : t.viewport)
 +    v = -1;
 +  t.unidad = 0;
-+  t.texturas[0][1] = 0;
-+  t.muestreadores[0] = 0;
-+  s_unidades |= 1;
++  t.texturas[0][1] = t.texturas[1][1] = 0;
++  t.muestreadores[0] = t.muestreadores[1] = 0;
++  s_unidades |= 3;
 +  // Lo siguiente se dibuja en otro sitio, y ese framebuffer puede no estar ya en la imagen que viene
 +  s_quiere.fb_dibujo = s_quiere.fb_lectura = 0;
 +  s_fb_mejora = 0;
@@ -3086,10 +3086,10 @@ index f6d0935..07edca0 100644
    p.DoArray(m_ppc_state.gpr);
 diff --git a/Source/Core/Core/Puchi.cpp b/Source/Core/Core/Puchi.cpp
 new file mode 100644
-index 0000000..7179666
+index 0000000..3c886cf
 --- /dev/null
 +++ b/Source/Core/Core/Puchi.cpp
-@@ -0,0 +1,763 @@
+@@ -0,0 +1,764 @@
 +// PuchiEmulator: enganches entre Dolphin y la envoltura de la app (ver Puchi.h).
 +#include "Core/Puchi.h"
 +
@@ -3136,6 +3136,7 @@ index 0000000..7179666
 +float g_escala_efb = 0;
 +float g_escala_real = 0;
 +u64 g_paletas = 0;
++u32 g_copias_rotas = 0;
 +u64 g_texturas_nuevas = 0, g_derivadas_reusadas = 0;
 +u64 g_somb_diferidos = 0, g_somb_listos = 0, g_somb_saltados = 0, g_somb_fallidos = 0;
 +u32 g_somb_pendientes = 0;
@@ -3855,10 +3856,10 @@ index 0000000..7179666
 +}  // namespace Puchi
 diff --git a/Source/Core/Core/Puchi.h b/Source/Core/Core/Puchi.h
 new file mode 100644
-index 0000000..b42e97c
+index 0000000..700bde7
 --- /dev/null
 +++ b/Source/Core/Core/Puchi.h
-@@ -0,0 +1,255 @@
+@@ -0,0 +1,257 @@
 +// PuchiEmulator: enganches entre Dolphin y la envoltura de la app (nucleos/gc/main.cpp).
 +// Sin hilos de Emscripten, la consola corre en una fibra: al acabar cada campo de vídeo, la CPU
 +// vuelve al bucle de CPUManager::Run y desde allí cede el control a la app hasta el siguiente.
@@ -3972,6 +3973,8 @@ index 0000000..b42e97c
 +// La que tiene de verdad el framebuffer (v0.129.0): se cambia con el juego en marcha
 +extern float g_escala_real;
 +extern u64 g_paletas;
++// Copias de la pantalla rotas que se han quitado al cargar un estado (v0.140.0)
++extern u32 g_copias_rotas;
 +// Texturas que Dolphin ha tenido que crear (no había una igual libre en su grupo) y entradas sacadas de una
 +// copia del EFB (con paleta o reinterpretadas) que se han reutilizado en lugar de rehacerlas (v0.81.20)
 +extern u64 g_texturas_nuevas, g_derivadas_reusadas;
@@ -8694,7 +8697,7 @@ index c76f7da..e7eea36 100644
    Common::LinearDiskCache<SerializedGXUberPipelineUid, u8> m_gx_uber_pipeline_disk_cache;
  
 diff --git a/Source/Core/VideoCommon/TextureCacheBase.cpp b/Source/Core/VideoCommon/TextureCacheBase.cpp
-index b84fceb..a4d89a8 100644
+index b84fceb..5178c3c 100644
 --- a/Source/Core/VideoCommon/TextureCacheBase.cpp
 +++ b/Source/Core/VideoCommon/TextureCacheBase.cpp
 @@ -4,6 +4,7 @@
@@ -8818,7 +8821,75 @@ index b84fceb..a4d89a8 100644
    return m_readback_texture != nullptr;
  }
  
-@@ -781,6 +846,91 @@ void TextureCacheBase::OnFrameEnd()
+@@ -505,7 +570,8 @@ void TextureCacheBase::SerializeTexture(AbstractTexture* tex, const TextureConfi
+   }
+ }
+ 
+-std::optional<TextureCacheBase::TexPoolEntry> TextureCacheBase::DeserializeTexture(PointerWrap& p)
++std::optional<TextureCacheBase::TexPoolEntry>
++TextureCacheBase::DeserializeTexture(PointerWrap& p, const u8** puchi_datos)
+ {
+   TextureConfig config;
+   p.Do(config);
+@@ -524,6 +590,8 @@ std::optional<TextureCacheBase::TexPoolEntry> TextureCacheBase::DeserializeTextu
+     PanicAlertFmt("Failed to create texture for deserialization");
+     return std::nullopt;
+   }
++  if (puchi_datos)
++    *puchi_datos = texture_data;
+ 
+   size_t start = 0;
+   for (u32 layer = 0; layer < config.layers; layer++)
+@@ -679,6 +747,26 @@ void TextureCacheBase::DoSaveState(PointerWrap& p)
+   m_readback_texture.reset();
+ }
+ 
++// Hasta la v0.138.0, los estados guardaban memoria al azar en lugar de lo copiado de la pantalla. Lo que el juego pinta una
++// sola vez (la sombra del coche en F-Zero GX) seguía roto en toda la partida, y también en los estados que se guardaran
++// después. Una copia en grises tiene los tres colores iguales, y en I4 e I8, también el alfa: si no es así, está rota.
++// Devuelve si lo está; sin ella, el juego lee su memoria, que está vacía (v0.140.0)
++static bool PuchiCopiaRota(const TCacheEntry& entrada, const u8* datos)
++{
++  const TextureConfig& config = entrada.texture->GetConfig();
++  if (!datos || !entrada.is_efb_copy || entrada.is_xfb_copy || config.format != AbstractTextureFormat::RGBA8)
++    return false;
++  const TextureFormat formato = entrada.format.texfmt;
++  const bool con_alfa = formato == TextureFormat::I4 || formato == TextureFormat::I8;
++  if (!con_alfa && formato != TextureFormat::IA4 && formato != TextureFormat::IA8)
++    return false;
++  const u32 puntos = config.width * config.height;
++  u32 mal = 0;
++  for (u32 i = 0; i < puntos; i++, datos += 4)
++    mal += datos[0] != datos[1] || datos[1] != datos[2] || (con_alfa && datos[2] != datos[3]);
++  return mal > puntos / 16;
++}
++
+ void TextureCacheBase::DoLoadState(PointerWrap& p)
+ {
+   // Helper for getting a cache entry from an ID.
+@@ -703,13 +791,19 @@ void TextureCacheBase::DoLoadState(PointerWrap& p)
+   {
+     // Even if the texture isn't valid, we still need to create the cache entry object
+     // to update the point in the state state. We'll just throw it away if it's invalid.
+-    auto tex = DeserializeTexture(p);
++    const u8* puchi_datos = nullptr;
++    auto tex = DeserializeTexture(p, &puchi_datos);
+     auto entry =
+         std::make_shared<TCacheEntry>(std::move(tex->texture), std::move(tex->framebuffer));
+     entry->textures_by_hash_iter = m_textures_by_hash.end();
+     entry->DoState(p);
+     if (entry->texture && commit_state)
+-      id_map.emplace(i, entry);
++    {
++      if (PuchiCopiaRota(*entry, puchi_datos))
++        Puchi::g_copias_rotas++;
++      else
++        id_map.emplace(i, entry);
++    }
+   }
+   p.DoMarker("TextureCacheEntries");
+ 
+@@ -781,6 +875,91 @@ void TextureCacheBase::OnFrameEnd()
    FlushEFBCopies();
  
    Cleanup(g_presenter->FrameCount());
@@ -8910,7 +8981,7 @@ index b84fceb..a4d89a8 100644
  }
  
  void TCacheEntry::DoState(PointerWrap& p)
-@@ -1196,8 +1346,13 @@ void TextureCacheBase::BindTextures(BitSet32 used_textures,
+@@ -1196,8 +1375,13 @@ void TextureCacheBase::BindTextures(BitSet32 used_textures,
      const RcTcacheEntry& tentry = m_bound_textures[i];
      if (used_textures[i] && tentry)
      {
@@ -8925,7 +8996,7 @@ index b84fceb..a4d89a8 100644
  
        auto& state = samplers[i];
        g_gfx->SetSamplerState(i, state);
-@@ -1371,6 +1526,8 @@ RcTcacheEntry TextureCacheBase::Load(u32 stage)
+@@ -1371,6 +1555,8 @@ RcTcacheEntry TextureCacheBase::Load(u32 stage)
  
  RcTcacheEntry TextureCacheBase::LoadImpl(u32 stage, bool force_reload)
  {
@@ -8934,7 +9005,7 @@ index b84fceb..a4d89a8 100644
    // if this stage was not invalidated by changes to texture registers, keep the current texture
    if (!force_reload && TMEM::IsValid(stage) && m_bound_textures[stage])
    {
-@@ -1393,6 +1550,9 @@ RcTcacheEntry TextureCacheBase::LoadImpl(u32 stage, bool force_reload)
+@@ -1393,6 +1579,9 @@ RcTcacheEntry TextureCacheBase::LoadImpl(u32 stage, bool force_reload)
      // FIXME: this doesn't correctly handle textures from tmem.
      if (!entry->invalidated && entry->base_hash == entry->CalculateHash())
      {
@@ -8944,7 +9015,7 @@ index b84fceb..a4d89a8 100644
        return entry;
      }
    }
-@@ -1415,6 +1575,8 @@ RcTcacheEntry TextureCacheBase::LoadImpl(u32 stage, bool force_reload)
+@@ -1415,6 +1604,8 @@ RcTcacheEntry TextureCacheBase::LoadImpl(u32 stage, bool force_reload)
        action->OnTextureLoad(&texture_load);
      }
    }
@@ -8953,7 +9024,7 @@ index b84fceb..a4d89a8 100644
    m_bound_textures[texture_info.GetStage()] = entry;
  
    // We need to keep track of invalided textures until they have actually been replaced or
-@@ -1616,23 +1778,55 @@ RcTcacheEntry TextureCacheBase::GetTexture(const int textureCacheSafetyColorSamp
+@@ -1616,23 +1807,55 @@ RcTcacheEntry TextureCacheBase::GetTexture(const int textureCacheSafetyColorSamp
      ++iter;
    }
  
@@ -9019,7 +9090,7 @@ index b84fceb..a4d89a8 100644
      }
  
      if (decoded_entry)
-@@ -1641,13 +1835,21 @@ RcTcacheEntry TextureCacheBase::GetTexture(const int textureCacheSafetyColorSamp
+@@ -1641,13 +1864,21 @@ RcTcacheEntry TextureCacheBase::GetTexture(const int textureCacheSafetyColorSamp
  
    if (unconverted_copy != m_textures_by_address.end())
    {
@@ -9045,7 +9116,7 @@ index b84fceb..a4d89a8 100644
        return decoded_entry;
      }
    }
-@@ -1952,6 +2154,9 @@ static void GetDisplayRectForXFBEntry(TCacheEntry* entry, u32 width, u32 height,
+@@ -1952,6 +2183,9 @@ static void GetDisplayRectForXFBEntry(TCacheEntry* entry, u32 width, u32 height,
  RcTcacheEntry TextureCacheBase::GetXFBTexture(u32 address, u32 width, u32 height, u32 stride,
                                                MathUtil::Rectangle<int>* display_rect)
  {
@@ -9055,7 +9126,7 @@ index b84fceb..a4d89a8 100644
    // Compute total texture size. XFB textures aren't tiled, so this is simple.
    const u32 total_size = height * stride;
  
-@@ -2261,6 +2466,8 @@ bool TextureCacheBase::CopyFilterCanOverflow(const std::array<u32, 3>& coefficie
+@@ -2261,6 +2495,8 @@ bool TextureCacheBase::CopyFilterCanOverflow(const std::array<u32, 3>& coefficie
  
  void TextureCacheBase::CopyRenderTargetToTexture(FramebufferCopyResolvedData& resolved_data)
  {
@@ -9064,7 +9135,7 @@ index b84fceb..a4d89a8 100644
    // Emulation methods:
    //
    // - EFB to RAM:
-@@ -2593,6 +2800,7 @@ TextureCacheBase::AllocateTexture(const TextureConfig& config)
+@@ -2593,6 +2829,7 @@ TextureCacheBase::AllocateTexture(const TextureConfig& config)
      return std::move(entry);
    }
  
@@ -9072,7 +9143,7 @@ index b84fceb..a4d89a8 100644
    std::unique_ptr<AbstractTexture> texture = g_gfx->CreateTexture(config);
    if (!texture)
    {
-@@ -2747,6 +2955,36 @@ bool TextureCacheBase::CreateUtilityTextures()
+@@ -2747,6 +2984,36 @@ bool TextureCacheBase::CreateUtilityTextures()
    return true;
  }
  
@@ -9109,7 +9180,7 @@ index b84fceb..a4d89a8 100644
  void TextureCacheBase::CopyEFBToCacheEntry(RcTcacheEntry& entry, bool is_depth_copy,
                                             const MathUtil::Rectangle<int>& src_rect,
                                             bool scale_by_half, bool linear_filter,
-@@ -2770,9 +3008,29 @@ void TextureCacheBase::CopyEFBToCacheEntry(RcTcacheEntry& entry, bool is_depth_c
+@@ -2770,9 +3037,29 @@ void TextureCacheBase::CopyEFBToCacheEntry(RcTcacheEntry& entry, bool is_depth_c
    const auto scaled_src_rect = g_framebuffer_manager->ConvertEFBRectangle(src_rect);
    const auto framebuffer_rect = g_gfx->ConvertFramebufferRectangle(
        scaled_src_rect, g_framebuffer_manager->GetEFBFramebuffer());
@@ -9142,7 +9213,7 @@ index b84fceb..a4d89a8 100644
  
    g_gfx->BeginUtilityDrawing();
    src_texture->FinishedRendering();
-@@ -2816,11 +3074,12 @@ void TextureCacheBase::CopyEFBToCacheEntry(RcTcacheEntry& entry, bool is_depth_c
+@@ -2816,11 +3103,12 @@ void TextureCacheBase::CopyEFBToCacheEntry(RcTcacheEntry& entry, bool is_depth_c
    g_gfx->SetViewportAndScissor(entry->framebuffer->GetRect());
    g_gfx->SetPipeline(copy_pipeline);
    g_gfx->SetTexture(0, src_texture);
@@ -9157,7 +9228,7 @@ index b84fceb..a4d89a8 100644
  }
  
  void TextureCacheBase::CopyEFB(AbstractStagingTexture* dst,
-@@ -3031,7 +3290,7 @@ void TextureCacheBase::ApplyMaterialToCacheEntry(const VideoCommon::MaterialReso
+@@ -3031,7 +3319,7 @@ void TextureCacheBase::ApplyMaterialToCacheEntry(const VideoCommon::MaterialReso
    uniforms.source_layer = 0;
    uniforms.time = 0;
    uniforms.graphics_api = static_cast<s32>(g_backend_info.api_type);
@@ -9166,7 +9237,7 @@ index b84fceb..a4d89a8 100644
  
    Common::UniqueBuffer<u8> uniform_buffer(custom_uniforms.size() + sizeof(uniforms));
    std::memcpy(uniform_buffer.data(), &uniforms, sizeof(uniforms));
-@@ -3142,7 +3401,7 @@ int TCacheEntry::HashSampleSize() const
+@@ -3142,7 +3430,7 @@ int TCacheEntry::HashSampleSize() const
    return g_ActiveConfig.iSafeTextureCache_ColorSamples;
  }
  
@@ -9175,7 +9246,7 @@ index b84fceb..a4d89a8 100644
  {
    const u32 bytes_per_row = BytesPerRow();
    const u32 hash_sample_size = HashSampleSize();
-@@ -3153,7 +3412,7 @@ u64 TCacheEntry::CalculateHash() const
+@@ -3153,7 +3441,7 @@ u64 TCacheEntry::CalculateHash() const
    u8* ptr = memory.GetPointerForRange(addr, size_in_bytes);
    if (memory_stride == bytes_per_row)
    {
@@ -9184,7 +9255,7 @@ index b84fceb..a4d89a8 100644
    }
    else
    {
-@@ -3172,7 +3431,7 @@ u64 TCacheEntry::CalculateHash() const
+@@ -3172,7 +3460,7 @@ u64 TCacheEntry::CalculateHash() const
      {
        // Multiply by a prime number to mix the hash up a bit. This prevents identical blocks from
        // canceling each other out
@@ -9194,7 +9265,7 @@ index b84fceb..a4d89a8 100644
      }
      return temp_hash;
 diff --git a/Source/Core/VideoCommon/TextureCacheBase.h b/Source/Core/VideoCommon/TextureCacheBase.h
-index 529ede1..a8c469a 100644
+index 529ede1..fbaa359 100644
 --- a/Source/Core/VideoCommon/TextureCacheBase.h
 +++ b/Source/Core/VideoCommon/TextureCacheBase.h
 @@ -19,6 +19,7 @@
@@ -9264,6 +9335,15 @@ index 529ede1..a8c469a 100644
    // Minimal version of TCacheEntry just for TexPool
    struct TexPoolEntry
    {
+@@ -366,7 +396,7 @@ public:
+ 
+   // Texture Serialization
+   void SerializeTexture(AbstractTexture* tex, const TextureConfig& config, PointerWrap& p);
+-  std::optional<TexPoolEntry> DeserializeTexture(PointerWrap& p);
++  std::optional<TexPoolEntry> DeserializeTexture(PointerWrap& p, const u8** puchi_datos = nullptr);
+ 
+   // Save States
+   void DoState(PointerWrap& p);
 @@ -405,6 +435,8 @@ protected:
                         const MathUtil::Rectangle<int>& src_rect, bool scale_by_half,
                         bool linear_filter, float y_scale, float gamma, bool clamp_top,
