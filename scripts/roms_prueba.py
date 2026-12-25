@@ -1656,6 +1656,62 @@ def _ps2_franjas(trucos: list) -> list:
 PS2_TEX = 1 << 34 | 1 << 35   # TEX0: con alfa y calco
 
 
+# Texturas que empiezan a mitad de una página (v0.147.0), como el mar de Jak and Daxter: el juego dibuja en una página todos los
+# niveles de una textura, cada uno a partir del anterior, y los usa por su bloque. En una página de 64 x 32, el bloque 16 es el
+# cuadro de 32 x 32 de la derecha, el 8, el de 16 x 16 de abajo a la izquierda y el 12, el de su lado. Cuatro franjas, cada una
+# en verde solo si su textura se lee de donde toca, y ninguna necesita leer de la tarjeta gráfica
+def _ps2_trozos() -> bytes:
+    p, verde, rojo = PS2_PAGINA_DIBUJADO, 0x8000FF00, 0x800000FF
+    tex = lambda bloque, ancho, alto: bloque | 1 << 14 | ancho << 26 | alto << 30 | PS2_TEX
+    pinta = lambda pagina, *cajas: _ps2_marco(pagina, 1, filas=32) + _ps2_caja(rojo, 0, 0, 64, 32) + sum([_ps2_caja(verde, *c) for c in cajas], [])
+    copia = lambda bloque, lado, xy: _ps2_con_textura(tex(bloque, lado, lado), (0, 0, 1 << lado, 1 << lado), xy)
+    lista = PS2_GIF[:10] + _ps2_franjas([
+        (pinta(p, (32, 0, 64, 32)), tex(p * 32 + 16, 5, 5), (0, 0, 32, 32)),
+        (pinta(p + 1, (0, 16, 16, 32)), tex((p + 1) * 32 + 8, 4, 4), (0, 0, 16, 16)),
+        (pinta(p + 2, (32, 0, 64, 32)) + copia((p + 2) * 32 + 16, 5, (16, 16, 32, 32)) + copia((p + 2) * 32 + 12, 4, (0, 0, 8, 8)),
+         tex((p + 2) * 32, 3, 3), (0, 0, 8, 8)),
+        (pinta(p + 3) + [_ps2_imagen(struct.pack('<I', verde) * 1024, (p + 3) * 32 + 16, 32, 32, 0, False)], tex((p + 3) * 32 + 16, 5, 5), (0, 0, 32, 32)),
+    ])
+    paquete, seguidos = b'', []
+    for cosa in lista + [None]:
+        if isinstance(cosa, tuple):
+            seguidos.append(cosa)
+            continue
+        paquete += _ps2_ad(seguidos, eop=cosa is None) + (cosa or b'')
+        seguidos = []
+    return paquete
+
+
+# Objetos opacos con sus texturas alternadas (v0.147.0), como Jak and Daxter: la app los pinta por montones, uno por textura.
+# Una fila de cuadros de 16 x 16 por caso, que la prueba de navegador compara con hacer los dibujos de uno en uno. Cada dibujo
+# es (qué, textura, distancia): o, tapa; k, la prueba de alfa quita los puntos sin alfa (la textura 7); f, igual, pero pinta el
+# color sin la profundidad (los que tienen alfa, los dos; sin alfa, Play! no sabe); p, tapa y es plano, a una distancia para toda la pieza; m, tapa solo el rojo; t, transparente
+PS2_MONTONES = ('oa1 ob2 oc3', 'oc3 ob2 oa1', 'oa1 ob1 oa1 oc1', 'oa2 kh3 kb1 kc3', 'oa1 fd3 fb2 oc3', 'pa1 pb1 pa1 pd1', 'oa1 mb2 tc2 od1 oe2')
+PS2_COLORES = (0x80802040, 0x80208060, 0x80604080, 0x80408020, 0x80708010, 0x80107080, 0x80808080, 0x00404040)
+
+
+def _ps2_montones() -> bytes:
+    con_z, sin_z, bloque = (0x4E, 140), (0x4E, 140 | 1 << 32), 7000
+    subidas = [_ps2_imagen(struct.pack('<I', c) * 256, bloque + 8 * i, 16, 16, 0, False) for i, c in enumerate(PS2_COLORES)]
+    lista = PS2_GIF[:10] + [con_z, (0x01, 0x80000000 | 0x3F800000 << 32), (0x05, 16 << 4 << 16), (0x05, (16 + 112) << 4 << 16 | 640 << 4),
+                            (0x3B, 0x80 | 0x80 << 32), (0x08, 0), (0x14, 0)]
+    # Las filas 2, 3 y 5, dibujo a dibujo: los triángulos repetidos no van seguidos (seguidos, son capas)
+    filas = [[(f * 40 + c, d) for d in caso.split() for c in range(40)] if f in (2, 3, 5) else [(f * 40 + c, d) for c in range(40) for d in caso.split()]
+             for f, caso in enumerate(PS2_MONTONES)]
+    for n, (que, textura, lejos) in sum(filas, []):
+        x, y = n % 40 * 16, 16 + n // 40 * 16
+        i = 7 if textura == 'h' else (ord(textura) - 97 + n) % 7
+        z = int(lejos) * 0x1000
+        prueba = {'k': 1 | 6 << 1, 'f': 1 | 6 << 1 | 1 << 12}.get(que, 0)
+        lista += [(0x4C, 10 << 16 | (0xFFFFFF00 << 32 if que == 'm' else 0)), sin_z if que == 't' else con_z, (0x47, 0x50000 | prueba), (0x42, 0x44 | 0x80 << 32),
+                  (0x06, bloque + 8 * i | 1 << 14 | 4 << 26 | 4 << 30 | 1 << 34), (0x00, 3 | 1 << 4 | 1 << 8 | (1 << 6 if que == 't' else 0)),
+                  (0x01, 0x40000000 | (0x40 + n % 3 * 0x20) * 0x10101 | 0x3F800000 << 32)]
+        for a, b in ((0, 0), (1, 0), (0, 1), (1, 0), (0, 1), (1, 1)):
+            lista += [(0x03, b << 8 << 16 | a << 8), (0x05, (y + 16 * b) << 4 << 16 | (x + 16 * a) << 4 | (z + (0 if que == 'p' else 8 * a + 4 * b)) << 32)]
+    lista += [PS2_GIF[0], sin_z, PS2_GIF[4], (0x42, 0x44), (0x00, 6), PS2_GIF[10], PS2_GIF[11], PS2_GIF[12]]
+    return b''.join(subidas) + _ps2_ad(lista, eop=True)
+
+
 # Los bytes de un punto cambiados de sitio con dibujos de 16 bits (v0.131.0), como Need for Speed: Most Wanted y Burnout 3:
 # un punto de 32 bits son dos de 16, así que en tiras de 8 puntos se puede llevar un byte del color, o de la profundidad, al
 # alfa y usarlo de índice de una paleta (la distancia, para el desenfoque y la niebla). Tres franjas: el verde del punto al
@@ -2200,6 +2256,8 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
         paquete = _ps2_columnas()
     if truco == 'huecos':
         paquete = _ps2_huecos()
+    if truco in ('trozos', 'montones'):
+        paquete = _ps2_trozos() if truco == 'trozos' else _ps2_montones()
     if truco == 'niveles':
         paquete = _ps2_niveles()
     if truco == 'campos':
@@ -2451,7 +2509,7 @@ def main() -> None:
     # Los trucos de memoria y las mezclas de Need for Speed: Most Wanted, Burnout 3 y Gran Turismo 4 (v0.131.0)
     # y los objetos pintados en capas (v0.135.0), los que leen el alfa de la
     # imagen, las imágenes pequeñas dibujadas a la vez que la pantalla y las páginas borradas a medias (v0.138.0)
-    for truco in ('bytes', 'memoria', 'mezclas', 'capas', 'vanas', 'esperas', 'apartes', 'mitades', 'columnas', 'huecos', 'niveles', 'campos'):
+    for truco in ('bytes', 'memoria', 'mezclas', 'capas', 'vanas', 'esperas', 'apartes', 'mitades', 'columnas', 'huecos', 'trozos', 'montones', 'niveles', 'campos'):
         (SALIDA / f'prueba-ps2-{truco}.iso').write_bytes(ps2_iso(truco=truco))
     # Dos formatos en la misma zona de profundidad (v0.130.0, Need for Speed: Most Wanted)
     (SALIDA / 'prueba-ps2-formatos-z.iso').write_bytes(ps2_iso(profundidad='formatos'))

@@ -52,6 +52,9 @@ interface ModuloPlay {
   _ps2_reiniciar(): number
   /** Lo aprendido del código del juego (v0.115.0): ponerlo antes de arrancar; 0, dónde está; 1, cuántos bytes */
   _ps2_aprende?(datos: number, bytes: number): void
+  /** Los sombreadores de la vez anterior y los usados (v0.147.0) */
+  _ps2_sombreadores?(datos: number, cuantos: number): number
+  _ps2_sombreadores_usados?(cual: number): number
   _ps2_aprendido?(cual: number): number
   _ps2_mando(mascara: number, lx: number, ly: number, rx: number, ry: number): void
   /** Lo apretados que van ✕ y □ (v0.131.0), de 1 a 255; 0, el botón normal, del todo */
@@ -180,6 +183,25 @@ export function puedeDosHilos(): boolean {
 
 /** Lienzo donde dibuja la GS: 640 x 480, y Play! encaja dentro la imagen de la consola */
 const ANCHO = 640
+/** La lista de sombreadores de cada juego (v0.147.0): cuántos se guardan y cuánto se les espera al abrir */
+const LISTA_SOMBREADORES = 'ps2-sombreadores'
+const MAX_SOMBREADORES = 256
+const MS_SOMBREADORES = 3000
+/** Los usados en esta sesión y, detrás, los de antes que no han salido: 8 bytes cada uno, con la versión delante */
+export function juntarSombreadores(usados: Uint8Array, previos: Uint8Array, version: number): Uint8Array {
+  const vistos = new Set<string>(), sale: Uint8Array[] = []
+  for (const lista of [usados, previos])
+    for (let i = 0; i + 8 <= lista.length && sale.length < MAX_SOMBREADORES; i += 8) {
+      const uno = lista.subarray(i, i + 8), clave = uno.join()
+      if (vistos.has(clave)) continue
+      vistos.add(clave)
+      sale.push(uno)
+    }
+  const datos = new Uint8Array(8 + sale.length * 8)
+  new DataView(datos.buffer).setUint32(0, version, true)
+  sale.forEach((uno, i) => datos.set(uno, 8 + i * 8))
+  return datos
+}
 const ALTO = 480
 /** Valores de sonido (estéreo intercalado) que se recogen como mucho por fotograma */
 const MAX_SONIDO = 96_000
@@ -362,7 +384,7 @@ export class NucleoPlay implements NucleoMotor {
   }
 
   /** Cuentas del dibujo en lotes en la última medida (v0.98.0) */
-  private lotesGlAntes = [0, 0, 0, 0, 0, 0, 0]
+  private lotesGlAntes = [0, 0, 0, 0, 0, 0, 0, 0]
   private avisosAntes = [0, 0]
   /** Texturas que el juego ha vuelto a subir en la última medida (v0.114.0): iguales, vistas y nuevas */
   private texturasAntes = [0, 0, 0]
@@ -525,7 +547,7 @@ export class NucleoPlay implements NucleoMotor {
     this.m._ps2_ciclos(2)
     this.m._ps2_ciclos(3)
     const vu1 = this.m._ps2_ms_vu1()
-    const lotesGl = [19, 20, 21, 22, 23, 46, 47].map((i) => (this.m._ps2_dibujado?.(i) ?? 0) >>> 0)
+    const lotesGl = [19, 20, 21, 22, 23, 46, 47, 65].map((i) => (this.m._ps2_dibujado?.(i) ?? 0) >>> 0)
     const porFotogramaGl = lotesGl.map((v, i) => redondeo(((v - this.lotesGlAntes[i]) >>> 0) / f))
     this.lotesGlAntes = lotesGl
     // Envíos del procesador al hilo del dibujo y veces que ese hilo se ha dormido, por fotograma (v0.137.0)
@@ -607,6 +629,7 @@ export class NucleoPlay implements NucleoMotor {
       ...this.medidaTraductorVu(f),
       // Memoria del núcleo (v0.96.0): sin contar el código traducido, que es del navegador
       memMb: Math.round(this.m.HEAPU8.length / 1048576),
+      ...this.medidaSombreadores(),
       // Lotes (v0.62.0): los hechos en esta medida, los bloques que hay en lotes y lo que han costado
       lotes: nuevosLotes,
       bloquesLotes: this.m._ps2_lotes?.(1) ?? 0,
@@ -626,7 +649,7 @@ export class NucleoPlay implements NucleoMotor {
       discoKb: c.discoKb,
       // El dibujo en lotes (v0.98.0), por fotograma: vaciados de la cola, dibujos que pide el juego, los unidos al
       // anterior, búferes y texturas que se suben y órdenes que llegan a WebGL
-      ...(lotesGl[1] ? { glLotes: porFotogramaGl[0], glDibujos: porFotogramaGl[1], glFundidos: porFotogramaGl[2], glSubidas: porFotogramaGl[3], glOrdenes: porFotogramaGl[4], glCapas: porFotogramaGl[5], glPasadas: porFotogramaGl[6] } : {}),
+      ...(lotesGl[1] ? { glLotes: porFotogramaGl[0], glDibujos: porFotogramaGl[1], glFundidos: porFotogramaGl[2], glSubidas: porFotogramaGl[3], glOrdenes: porFotogramaGl[4], glCapas: porFotogramaGl[5], glPasadas: porFotogramaGl[6], ...(porFotogramaGl[7] ? { glMontones: porFotogramaGl[7] } : {}) } : {}),
       // Texturas que el juego ha vuelto a subir (v0.114.0): iguales a la que había en ese sitio, ya vistas en otro
       // momento y nuevas, que son las únicas que llegan a la tarjeta gráfica; cuántas hay guardadas y lo que ocupan
       ...(texNuevas.some((v) => v > 0) ? { texIguales: texNuevas[0], texVistas: texNuevas[1], texSubidas: texNuevas[2], texGuardadas: this.m._ps2_dibujado?.(27) ?? 0, texKb: this.m._ps2_dibujado?.(28) ?? 0, texPintadas: this.m._ps2_dibujado?.(44) ?? 0 } : {}),
@@ -1214,12 +1237,55 @@ export class NucleoPlay implements NucleoMotor {
     this.m._free(this.sonidoPtr)
   }
 
+  /**
+   * Los sombreadores del juego (v0.147.0): la lista de los que ha usado, 8 bytes cada uno, detrás de la versión de sus bits.
+   * El iPhone se para cada vez que el juego estrena uno; con la lista de la vez anterior se preparan al abrir
+   */
+  escribirSombreadores(lista: FicheroSombreadores[]): void {
+    const datos = lista.find((f) => f.nombre === LISTA_SOMBREADORES)?.datos
+    if (!datos || datos.length < 16 || !this.m._ps2_sombreadores_usados) return
+    const v = new DataView(datos.buffer, datos.byteOffset, datos.length)
+    if (v.getUint32(0, true) !== this.m._ps2_sombreadores_usados(2)) return
+    this.sombPrevios = datos.slice(8, 8 + Math.floor((datos.length - 8) / 8) * 8)
+  }
+  leerSombreadores(): FicheroSombreadores[] {
+    const usados = this.m._ps2_sombreadores_usados
+    const n = usados?.(1) ?? 0
+    if (!usados || !n) return []
+    const desde = usados(0)
+    const datos = juntarSombreadores(this.m.HEAPU8.slice(desde, desde + n * 8), this.sombPrevios, usados(2))
+    return [{ nombre: LISTA_SOMBREADORES, datos }]
+  }
+  /**
+   * De los de la vez anterior: los pedidos, los usados, los usados antes de acabar, lo que se esperó al abrir y los que
+   * faltaban al empezar a jugar. Y todos los que ha usado el juego en esta sesión
+   */
+  private medidaSombreadores(): Record<string, number> {
+    const u = this.m._ps2_sombreadores_usados
+    if (!u) return {}
+    const previos: Record<string, number> = this.sombPrevios.length ? { sombPedidos: u(3), sombPrevios: u(4), sombSinAcabar: u(5), msSombAbrir: this.msSombreadores, sombPendientes: this.sombPendientes } : {}
+    return { sombUsados: u(1), ...previos }
+  }
+  /** Pide los de la vez anterior y espera a que estén, tres segundos como mucho; el resto se prepara mientras se juega */
+  async prepararSombreadores(): Promise<void> {
+    const pedir = this.m._ps2_sombreadores
+    const n = this.sombPrevios.length / 8
+    if (!pedir || !n) return
+    const inicio = performance.now()
+    const p = this.m._malloc(n * 8)
+    this.m.HEAPU8.set(this.sombPrevios, p)
+    let faltan = pedir(p, n)
+    this.m._free(p)
+    while (faltan && performance.now() - inicio < MS_SOMBREADORES) {
+      await new Promise((r) => setTimeout(r, 4))
+      faltan = pedir(0, 0)
+    }
+    this.msSombreadores = Math.round(performance.now() - inicio)
+    this.sombPendientes = faltan
+  }
+
   // Lo que la PlayStation 2 no tiene (o aún no): un solo disco, sin opciones de libretro ni trucos
   escribirSistema(): void {}
-  escribirSombreadores(): void {}
-  leerSombreadores(): FicheroSombreadores[] {
-    return []
-  }
   /** «Mejorar imagen» (v0.126.0) y la resolución (v0.129.0) se cambian con el juego en marcha */
   opcion(clave: string, valor: string): void {
     if (clave === OPCION_RESOLUCION_PS2) return this.m._ps2_ajuste(52, cuartosPs2(valor))
@@ -1236,6 +1302,9 @@ export class NucleoPlay implements NucleoMotor {
     return { escala: (this.m._ps2_dibujado?.(35) ?? 0) / 4, mejora: this.mejora }
   }
   private mejora = 0
+  private sombPrevios = new Uint8Array(0)
+  private msSombreadores = 0
+  private sombPendientes = 0
 
   medidaBase(): { ancho: number; alto: number } {
     return { ancho: this.m._ps2_dibujado?.(33) || this.lienzoGL.width, alto: this.m._ps2_dibujado?.(34) || this.lienzoGL.height }

@@ -1,5 +1,17 @@
 # Cambios
 
+## 0.147.0 (25/12/2026)
+
+Jak and Daxter (PlayStation 2), con los guardados y el registro del usuario: menos de la mitad de órdenes de dibujo, sin esperas a la tarjeta gráfica y con los sombreadores preparados al abrir. Lo que se ha hecho vale para todos los juegos. Sin probar en el iPhone.
+
+- El mar dejaba de esperar a la tarjeta gráfica tres veces por imagen (en el registro del usuario, 6,9 ms de los 13,2 que tardaba el dibujo por campo). El juego dibuja en una sola página de memoria todos los niveles de una textura, y la app solo sabía copiar dentro de la tarjeta gráfica las texturas que empiezan al principio de una página. Ahora, también las que empiezan a la mitad, si caben en ella.
+- Montones: los dibujos opacos con la misma textura y el mismo estado se juntan aunque no vayan seguidos. Entre objetos opacos manda el más cercano, así que el orden da igual, salvo entre los que están a la misma distancia: los planos de frente no esperan, y un dibujo que repite triángulos de otro empieza montón nuevo, detrás. De 9.666 órdenes por campo a 2.527 en un guardado y de 5.935 a 2.199 en el otro. En Gran Turismo 4, Need for Speed, Burnout 3 y Los Simpson casi no cambia: ya se juntaban por otros caminos.
+- Los sombreadores que ha usado cada juego se guardan y se piden todos al abrirlo la vez siguiente, como en Nintendo 64, GameCube y 3DS (tres segundos como mucho; el resto, mientras se juega). En el registro del usuario hubo dos parones, de 1,6 y 3,6 segundos, al estrenar 27 y 54.
+- Las paletas que el juego vuelve a pedir sin que nada haya cambiado no se cargan otra vez: en Jak son dos de cada tres, unas 1.700 por imagen.
+- Imagen idéntica a la de la v0.146.0 en las nueve capturas de juegos del usuario (72 zonas) y en los guardados de Gran Turismo 4, Los Simpson, Burnout 3 y Need for Speed. En Jak and Daxter, hasta 38 puntos distintos por imagen, donde dos piezas están a la misma distancia.
+- Dos discos de prueba propios. El de los montones da la misma imagen que hacer los dibujos de uno en uno, y con un núcleo estropeado a propósito falla; el de las texturas a mitad de página leía cuatro veces de la tarjeta gráfica con la v0.146.0 y ahora ninguna. «Rendimiento» lleva `glMontones`, `sombUsados`, `sombPedidos`, `sombPrevios`, `sombSinAcabar`, `msSombAbrir` y `sombPendientes`.
+- Probado y descartado: ordenar los montones por sombreador (un 4 % menos de órdenes, pero cambiaba puntos en Need for Speed) y juntar cada capa con cualquiera de su nivel (ninguna ganancia).
+
 ## 0.146.0 (25/12/2026)
 
 Menos trabajo al dibujar en PlayStation 2, sobre todo en Need for Speed: Most Wanted y Burnout 3. Sin probar en el iPhone.

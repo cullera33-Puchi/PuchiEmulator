@@ -7158,6 +7158,8 @@ for (const caso of [
   { disco: 'prueba-ps2-columnas', que: 'imágenes que se reparten una columna de páginas, con cada página de la que la dibujó la última', medidas: ['columnasPasadas'] },
   // Las texturas y las paletas que guarda Burnout 3 al lado del brillo (v0.146.0)
   { disco: 'prueba-ps2-huecos', que: 'texturas y paletas en el hueco de una imagen, sin leer de la tarjeta gráfica lo que ya está en la memoria', medidas: ['lecturasDeMas'] },
+  // Los niveles del mar de Jak and Daxter (v0.147.0): con la v0.146.0, cada uno se leía de la tarjeta gráfica
+  { disco: 'prueba-ps2-trozos', que: 'texturas dibujadas que empiezan a mitad de una página, sin leerlas de la tarjeta gráfica', medidas: ['ventanas'], sinLecturas: true },
 ]) {
   for (const escala of ['1', '1.25', '1.75']) {
     test(`PlayStation 2: ${caso.que}, a x${escala.replace('.', ',')} (v0.131.0)`, async ({ page, browserName }) => {
@@ -7195,6 +7197,7 @@ for (const caso of [
       await expect.poll(rendimiento, { timeout: 25_000 }).toContain('"glLotes":')
       const detalle = JSON.parse(await rendimiento()).detalle
       for (const m of caso.medidas) expect(detalle[m], m).toBeGreaterThan(0)
+      if ('sinLecturas' in caso) expect(detalle.lecturas ?? 0).toBe(0)
       expect(await malos()).toBe(0)
       expect(await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')).not.toContain('El emulador ha fallado')
     })
@@ -7536,6 +7539,81 @@ for (const [disco, titulo] of [
       page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Rendimiento').pop()?.x ?? '')
     await expect.poll(rendimiento, { timeout: 25_000 }).toMatch(/"glCapas":[1-9]/)
   })
+
+test('PlayStation 2: los sombreadores que ha usado un juego se preparan al abrirlo la vez siguiente (v0.147.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(120_000)
+  await page.goto('/')
+  await selector(page).setInputFiles(rom('prueba-ps2-montones.iso'))
+  await entrar(page, 'PlayStation 2')
+  const ultima = async () => {
+    const x = await page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Rendimiento').map((e) => e.x ?? ''))
+    return { veces: x.length, detalle: x.length ? JSON.parse(x[x.length - 1]).detalle : {} }
+  }
+  const jugar = async (veces: number) => {
+    await page.getByRole('button', { name: /^prueba-ps2-montones, PlayStation 2/ }).click()
+    await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+    await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
+    await expect.poll(async () => (await ultima()).veces, { timeout: 25_000 }).toBeGreaterThan(veces)
+    const { veces: ahora, detalle } = await ultima()
+    await page.getByRole('button', { name: 'Menú' }).click()
+    await page.getByRole('button', { name: /^Salir/ }).click()
+    await expect(page.getByTestId('pantalla')).toBeHidden({ timeout: 20_000 })
+    return { ahora, detalle }
+  }
+  const antes = await jugar(0)
+  expect(antes.detalle.sombUsados).toBeGreaterThan(3)
+  expect(antes.detalle.sombPedidos).toBeUndefined()
+  const { detalle } = await jugar(antes.ahora)
+  expect(detalle.sombPedidos).toBe(antes.detalle.sombUsados)
+  expect(detalle.sombPrevios).toBe(detalle.sombUsados)
+  expect(detalle.sombPendientes).toBe(0)
+})
+
+test('PlayStation 2: pintar por montones los dibujos opacos de cada textura deja la misma imagen que hacerlos de uno en uno (v0.147.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(120_000)
+  await page.goto('/')
+  await selector(page).setInputFiles(rom('prueba-ps2-montones.iso'))
+  await entrar(page, 'PlayStation 2')
+  await page.getByRole('button', { name: /^prueba-ps2-montones, PlayStation 2/ }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
+  const cuadros = await page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => {
+    const t = document.createElement('canvas')
+    t.width = c.width
+    t.height = c.height
+    const g = t.getContext('2d')!
+    g.drawImage(c, 0, 0)
+    return Array.from({ length: 280 }, (_, n) => [...g.getImageData(Math.floor((((n % 40) * 16 + 8) / 640) * c.width), Math.floor(((Math.floor(n / 40) * 16 + 24) / 448) * c.height), 1, 1).data.subarray(0, 3)])
+  })
+  // Los dibujos de cada fila, de uno en uno (PS2_MONTONES y PS2_COLORES en scripts/roms_prueba.py)
+  const FILAS = ['oa1 ob2 oc3', 'oc3 ob2 oa1', 'oa1 ob1 oa1 oc1', 'oa2 kh3 kb1 kc3', 'oa1 fd3 fb2 oc3', 'pa1 pb1 pa1 pd1', 'oa1 mb2 tc2 od1 oe2']
+  const COLORES = [0x802040, 0x208060, 0x604080, 0x408020, 0x708010, 0x107080, 0x808080, 0x404040]
+  const mal: string[] = []
+  cuadros.forEach((sale, n) => {
+    let color = [0, 0, 0]
+    let z = 0
+    for (const dibujo of FILAS[Math.floor(n / 40)].split(' ')) {
+      const [que, textura] = dibujo
+      const lejos = Number(dibujo[2])
+      const t = COLORES[textura === 'h' ? 7 : (textura.charCodeAt(0) - 97 + n) % 7]
+      const luz = 0x40 + (n % 3) * 0x20
+      const c = [t & 255, (t >> 8) & 255, (t >> 16) & 255].map((v) => (v * luz) >> 7)
+      const sinAlfa = textura === 'h'
+      if (lejos < z || (que === 'k' && sinAlfa)) continue
+      if (que === 't') color = c.map((v, i) => (((v - color[i]) * 0x40) >> 7) + color[i])
+      else if (que === 'm') color = [c[0], color[1], color[2]]
+      else color = c
+      if (que !== 't' && !(que === 'f' && sinAlfa)) z = lejos
+    }
+    if (sale.some((v, i) => Math.abs(v - color[i]) > 3)) mal.push(`fila ${Math.floor(n / 40)}, columna ${n % 40}: ${sale}, y toca ${color}`)
+  })
+  expect(mal).toEqual([])
+  const rendimiento = () =>
+    page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Rendimiento').pop()?.x ?? '')
+  await expect.poll(rendimiento, { timeout: 25_000 }).toMatch(/"glMontones":[1-9]/)
+})
 
 test('PlayStation 2: hacer de una vez las copias de la imagen de muchos dibujos deja la misma imagen (v0.138.0)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_WEBGL_HILO)

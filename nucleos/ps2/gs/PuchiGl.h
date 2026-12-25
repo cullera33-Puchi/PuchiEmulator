@@ -31,6 +31,7 @@ namespace PuchiGl
 		uint32_t ordenes = 0;	//las que llegan a WebGL
 		uint32_t subidas = 0;	//búferes y texturas
 		uint32_t capas = 0;		//dibujos que han esperado a los de su capa (v0.135.0)
+		uint32_t montones = 0;	//dibujos que se han unido a uno que no era el anterior (v0.147.0)
 		uint32_t pasadas = 0;	//veces que se corta una pasada de dibujo (v0.138.0): otra imagen, o una copia de la que hay
 	};
 	extern Cuenta g_cuenta;
@@ -47,8 +48,10 @@ namespace PuchiGl
 		T_LLENO = 2,	//y además no deja ningún punto sin pintar por su textura: puede llevar capas
 		T_CAPA = 4,		//mira la profundidad (mayor o igual): si repite los vértices del anterior, es una capa suya
 		T_DESTINO = 8,	//lee la copia de la imagen (v0.138.0)
+		T_OPACO = 16,	//en cada punto escribe todo o nada: da igual en qué orden vaya con otros (v0.147.0, los montones)
 	};
 	extern bool g_capas;
+	extern bool g_montones;	//(v0.147.0)
 	//Un dibujo que lee una copia de la imagen (la prueba de alfa de destino) espera a los siguientes, y las copias de varios se
 	//hacen de una vez (v0.138.0, en PuchiGl.cpp, las esperas). La copia, para el dibujo siguiente, a la textura enlazada
 	extern bool g_esperas;

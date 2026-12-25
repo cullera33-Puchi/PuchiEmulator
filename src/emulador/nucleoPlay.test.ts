@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { BOTON } from './botones'
 
 const b = (...nombres: (keyof typeof BOTON)[]) => nombres.reduce((m, n) => m | (1 << BOTON[n]), 0)
-import { aPs2, desempaquetarTarjeta, ejePs2, ejeVolante, empaquetarTarjeta, NucleoPlay, presionPs2, seriePs2, topePresion, volantePs2 } from './nucleoPlay'
+import { aPs2, desempaquetarTarjeta, ejePs2, ejeVolante, empaquetarTarjeta, juntarSombreadores, NucleoPlay, presionPs2, seriePs2, topePresion, volantePs2 } from './nucleoPlay'
 import { MS_TARJETA_VACIA } from './tarjetaCarpeta'
 
 describe('PlayStation 2 con Play! (v0.59.0)', () => {
@@ -479,5 +479,41 @@ describe('PlayStation 2 con dos hilos: tarjetas y estados (v0.60.0)', () => {
     estado = 3
     expect(() => n.guardarEstado()).toThrow(/a tiempo/)
     vi.unstubAllGlobals()
+  })
+
+  it('los sombreadores del juego se guardan y se piden al abrirlo la vez siguiente (v0.147.0)', async () => {
+    const uno = (n: number) => [n, 0, 0, 0, 0, 0, 0, 1]
+    const de = (...n: number[]) => new Uint8Array(n.flatMap(uno))
+    // Primero los de esta sesión y detrás los de antes que no han salido, sin repetir y con un tope
+    expect([...juntarSombreadores(de(3, 4), de(1, 3), 7)]).toEqual([7, 0, 0, 0, 0, 0, 0, 0, ...de(3, 4, 1)])
+    expect(juntarSombreadores(new Uint8Array(8 * 400).map((_, i) => (i % 8 < 2 ? (i >> 3) >> (8 * (i % 8)) : 0)), de(1), 7).length).toBe(8 + 256 * 8)
+
+    const HEAPU8 = new Uint8Array(4096)
+    HEAPU8.set(de(3, 4), 1000)
+    const pedidos: number[][] = []
+    let faltan = 2
+    const m = {
+      HEAPU8,
+      _malloc: () => 2000,
+      _free: () => undefined,
+      _ps2_sombreadores_usados: (cual: number) => [1000, 2, 7, 2, 1, 0][cual],
+      _ps2_sombreadores: (p: number, n: number) => {
+        if (n) pedidos.push([...HEAPU8.slice(p, p + n * 8)])
+        return faltan > 0 ? faltan-- : 0
+      },
+    }
+    const nucleo = Object.assign(Object.create(NucleoPlay.prototype), { m, sombPrevios: new Uint8Array(0) }) as NucleoPlay
+    // La primera vez no hay nada que pedir
+    await nucleo.prepararSombreadores()
+    expect(pedidos).toEqual([])
+    // Una lista de otra versión de los sombreadores no vale
+    nucleo.escribirSombreadores([{ nombre: 'ps2-sombreadores', datos: juntarSombreadores(de(1), de(), 6) }])
+    await nucleo.prepararSombreadores()
+    expect(pedidos).toEqual([])
+    nucleo.escribirSombreadores([{ nombre: 'ps2-sombreadores', datos: juntarSombreadores(de(1, 3), de(), 7) }])
+    await nucleo.prepararSombreadores()
+    expect(pedidos).toEqual([[...de(1, 3)]])
+    expect(faltan).toBe(0)
+    expect([...nucleo.leerSombreadores()[0].datos.slice(8)]).toEqual([...de(3, 4, 1)])
   })
 })

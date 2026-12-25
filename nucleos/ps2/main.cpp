@@ -197,6 +197,7 @@ extern bool g_puchiCopiaPropia;
 extern bool g_puchiBorrarProfundidad;
 extern bool g_puchiVentanas;
 extern bool g_puchiPorBloques;
+extern int g_puchiTrozos;
 extern std::atomic<uint32> g_puchiLecturasSobran;
 extern bool g_puchiFilasJustas;
 extern bool g_puchiRepaso;
@@ -332,6 +333,12 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 	// Trozos de lo dibujado usados como textura, copiados en la tarjeta gráfica (v0.119.0, parche en GSH_OpenGL), activado; en
 	// marcha
 	if(clave == 45) g_puchiVentanas = valor != 0;
+	// 1, copiar en la tarjeta gráfica las texturas dibujadas que empiezan a mitad de página; 2, los montones (v0.147.0)
+	if(clave == 102)
+	{
+		g_puchiTrozos = valor & 1;
+		PuchiGl::g_montones = valor & 2;
+	}
 	if(clave == 101) g_puchiPorBloques = valor != 0; // lo dibujado, por bloques y no por páginas (v0.146.0)
 	//Las imágenes, con las filas que usa el juego y no siempre 1024 (v0.121.0; antes de arrancar)
 	if(clave == 46) g_puchiFilasJustas = valor != 0;
@@ -743,6 +750,28 @@ extern "C" EMSCRIPTEN_KEEPALIVE int ps2_estado_pedir(int tipo, const char* ruta)
 	resultadoEstado = hacerEstado(tipo, ruta);
 #endif
 	return 0;
+}
+
+// Los sombreadores de la vez anterior (v0.147.0), después del primer fotograma: `datos` son `cuantos` números de 64 bits.
+// Devuelve cuántos faltan; sin datos, solo lo pregunta (y pide los siguientes)
+extern uint32 g_puchiVersionCaps;
+extern std::vector<uint64> g_puchiCapsUsadas;
+extern uint32 g_puchiPrevios[3];
+extern "C" EMSCRIPTEN_KEEPALIVE int ps2_sombreadores(const uint64* datos, int cuantos)
+{
+	CGSHandler* g = gsAbierta();
+	if(!g) return 0;
+	if(datos) g->PuchiPedirSombreadores(datos, static_cast<uint32>(cuantos));
+	return static_cast<int>(g->PuchiFaltanSombreadores());
+}
+// Los usados en esta sesión: 0, dónde están; 1, cuántos; 2, la versión de sus bits; 3 a 5, de los de antes, los pedidos, los
+// usados y los usados antes de acabar
+extern "C" EMSCRIPTEN_KEEPALIVE int ps2_sombreadores_usados(int cual)
+{
+	if(cual == 0) return static_cast<int>(reinterpret_cast<uintptr_t>(g_puchiCapsUsadas.data()));
+	if(cual == 1) return static_cast<int>(g_puchiCapsUsadas.size());
+	if(cual == 2) return static_cast<int>(g_puchiVersionCaps);
+	return (cual >= 3) && (cual <= 5) ? static_cast<int>(g_puchiPrevios[cual - 3]) : 0;
 }
 
 // Lo aprendido del código del juego: ponerlo antes de arrancar y, tras la petición 4, dónde está y cuántos bytes son
@@ -1833,6 +1862,8 @@ extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_dibujado(int cual)
 	case 63: return g_puchiMedias.load();
 	// Páginas dibujadas en las que lo que se pide ya está en la memoria: no se leen de la tarjeta gráfica (v0.146.0)
 	case 64: return g_puchiLecturasSobran.load();
+	//Dibujos unidos a uno que no era el anterior (v0.147.0)
+	case 65: return PuchiGl::g_cuenta.montones;
 	case 8: return g_puchiAlfaDestinoCopias.load();
 	case 7: return g_puchiProfundidadesCargadas.load();
 	case 6: return g_puchiDescargas.load();

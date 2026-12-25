@@ -4,6 +4,7 @@
 #define PUCHI_GL_ORIGINAL
 #include "PuchiGl.h"
 #include <algorithm>
+#include <wasm_simd128.h>
 #include <cstring>
 #include <emscripten.h>
 #include <type_traits>
@@ -155,6 +156,11 @@ namespace PuchiGl
 		s_pasadaNueva = true;
 	}
 	static void VaciarCola();
+	//Los montones (v0.147.0): dibujos que esperan con sus vértices ya en la zona, y el sitio que necesitan en la cola
+	enum { MAXIMO_MONTONES = 128, SITIO_MONTON = 192 };
+	static u32 s_nMontones = 0;
+	static void SoltarMontones();
+	static void HacerSitio();
 	template <typename... A>
 	static void Apuntar(Orden orden, A... a)
 	{
@@ -213,6 +219,7 @@ namespace PuchiGl
 
 	static void VaciarCola()
 	{
+		SoltarMontones();	//sus vértices están en la zona
 		u32 subidas[9];
 		int n = 0;
 		auto sube = [&](GLuint bufer, const u8* datos, u32 fin) {
@@ -245,6 +252,12 @@ namespace PuchiGl
 		g_cuenta.lotes++;
 		g_cuenta.subidas += n;
 		puchi_gs_lote(subidas, n, s_cola, static_cast<int>(palabras));
+	}
+
+	//Para una orden con todo su estado, contando lo que falta de los montones
+	static void HacerSitio()
+	{
+		if(s_n + SITIO_DIBUJO + s_nMontones * SITIO_MONTON > PALABRAS) VaciarCola();
 	}
 
 	//---- Poner al día el contexto ----
@@ -471,7 +484,7 @@ namespace PuchiGl
 	static u32 s_colorCapas = 0;	//lo que escriben
 	static Estado s_estadoCapas;	//dónde dibujan
 	//El último trozo: sus vértices siguen en la zona mientras no se vacíe
-	static struct { bool vale = false, lleno = false; u32 desde = 0, cuantos = 0, desdeIndices = 0, indices = 0, lote = 0, nivel = 0; } s_trozo;
+	static struct { bool vale = false, lleno = false; u32 desde = 0, cuantos = 0, desdeIndices = 0, indices = 0, lote = 0, nivel = 0, monton = NADA; } s_trozo;
 	//Los triángulos de los trozos que tienen capas esperando
 	enum { SITIOS = 1 << 14 };
 	static uint64_t s_triangulos[SITIOS];
@@ -581,9 +594,199 @@ namespace PuchiGl
 		for(u32 k = UNIDADES; k-- > 0;)
 			if(t.deUnidad[k]) memcpy(t.deUnidad[k]->quiere, antes[k], sizeof(antes[k]));
 	}
-	//Pone lo que espera, capa a capa
+	//---- Los montones (v0.147.0) ----
+	//
+	//Un juego con mucha geometría manda la escena por trozos de la memoria de la VU1, y en cada uno cambia varias veces de
+	//textura: en una imagen de Jak and Daxter, 1.368 dibujos opacos con 77 texturas. Los dibujos que escriben todo o nada en
+	//cada punto (sin mezcla, y la prueba de alfa quita el punto entero) y se quedan con el que está delante dan lo mismo en
+	//cualquier orden, así que aquí van a un montón por textura y estado, y cada montón es un solo dibujo.
+	//
+	//Lo único que depende del orden son dos puntos a la misma profundidad: gana el último. Por eso un dibujo plano y de
+	//frente no espera, y uno que repita un triángulo de los que esperan empieza otro montón, detrás de todos. Mirarlos todos
+	//cuesta más que lo que se ahorra: con el primero y el último de cada dibujo y uno de cada 16 (los mismos siempre, por su
+	//suma) se ve cualquier pieza que se pinte dos veces.
+	bool g_montones = true;
+	struct Monton
+	{
+		uint64_t suma = 0;
+		Estado estado;
+		GLint parametros[UNIDADES][T_CUANTOS];
+		Textura* deUnidad[UNIDADES];
+		u8 bloques[2][256];
+		u32 tam[2];
+		std::vector<uint16_t> indices;	//ya en la zona de los vértices
+		u32 n = 0;	//cuántos valen
+	};
+	static std::vector<Monton> s_montones;	//se reutilizan
+	static u32 s_indicesMontones = 0;
+	//La muestra de los triángulos que esperan
+	enum : u32 { SITIOS_MONTON = 1 << 13, MAXIMO_MUESTRA = 1 << 12 };
+	static u32 s_sitiosMonton[SITIOS_MONTON];
+	static std::vector<u32> s_usadosMonton;
+
+	//True si ya estaba
+	static bool ApuntarMonton(uint64_t t)
+	{
+		const u32 ficha = static_cast<u32>(t >> 16) | 1;
+		u32 i = static_cast<u32>(t >> 51);
+		for(; s_sitiosMonton[i]; i = (i + 1) % SITIOS_MONTON)
+			if(s_sitiosMonton[i] == ficha) return true;
+		s_sitiosMonton[i] = ficha;
+		s_usadosMonton.push_back(i);
+		return false;
+	}
+	static void OlvidarTriangulos()
+	{
+		for(u32 i : s_usadosMonton) s_sitiosMonton[i] = 0;
+		s_usadosMonton.clear();
+	}
+	static uint64_t SumaEstado()
+	{
+		uint64_t h = s_quiere.programa;
+		const auto mete = [&h](uint64_t v) { h = (h ^ v) * 0x9E3779B97F4A7C15ull, h ^= h >> 29; };
+		for(u32 k = 0; k < UNIDAD_SUBIDAS; k++) mete(s_quiere.texturas[k]);
+		for(const auto& b : s_bloques)
+		{
+			uint64_t v;
+			for(u32 i = 0; i + 8 <= b.tam; i += 8) memcpy(&v, b.datos + i, 8), mete(v);
+		}
+		return h;
+	}
+	static bool EsDe(const Monton& m, uint64_t suma)
+	{
+		if(m.suma != suma || !MismoEstado(m.estado, s_quiere)) return false;
+		for(u32 k = 0; k < 2; k++)
+			if(m.tam[k] != s_bloques[k].tam || memcmp(m.bloques[k], s_bloques[k].datos, m.tam[k])) return false;
+		for(u32 k = 0; k < UNIDADES; k++)
+			if(s_deUnidad[k] && memcmp(m.parametros[k], s_deUnidad[k]->quiere, sizeof(m.parametros[k]))) return false;
+		return true;
+	}
+	static void EnlazarIndices()
+	{
+		if(s_vaoIndices != s_tiene.vao)
+		{
+			s_vaoIndices = s_tiene.vao;
+			Apuntar(O_BUFER, GL_ELEMENT_ARRAY_BUFFER, s_buferIndices);
+		}
+	}
+	static void SoltarMontones()
+	{
+		if(!s_nMontones) return;
+		const u32 cuantos = s_nMontones;
+		s_nMontones = 0;	//su sitio en la cola ya se puede usar
+		s_indicesMontones = 0;
+		s_trozo.vale = false;
+		OlvidarTriangulos();
+		const Ahora ahora;
+		for(u32 i = 0; i < cuantos; i++)
+		{
+			auto& m = s_montones[i];
+			s_quiere = m.estado;
+			memcpy(s_deUnidad, m.deUnidad, sizeof(s_deUnidad));
+			GLint antes[UNIDADES][T_CUANTOS];
+			for(u32 k = 0; k < UNIDADES; k++)
+			{
+				if(!m.deUnidad[k]) continue;
+				memcpy(antes[k], m.deUnidad[k]->quiere, sizeof(antes[k]));
+				memcpy(m.deUnidad[k]->quiere, m.parametros[k], sizeof(antes[k]));
+			}
+			for(u32 k = 0; k < 2; k++) Parametros(k, m.bloques[k], m.tam[k]);
+			SincronizarDibujo(true);
+			s_dibujado = true;
+			SincronizarParametros();
+			EnlazarIndices();
+			s_finIndices += s_finIndices & 1;
+			const u32 n = m.n;
+			memcpy(s_indices + s_finIndices, m.indices.data(), n * 2);
+			Apuntar(O_DIBUJO_INDICES, GL_TRIANGLES, s_finIndices, n);
+			s_finIndices += n;
+			s_ultimoDibujo = NADA;
+			s_dibujos++;
+			m.n = 0;
+			for(u32 k = UNIDADES; k-- > 0;)
+				if(m.deUnidad[k]) memcpy(m.deUnidad[k]->quiere, antes[k], sizeof(antes[k]));
+		}
+	}
+	//True si el dibujo espera en un montón
+	static bool Amontonar(const u8* v, u32 cuantos, u32 paso, const u32* indices, u32 n)
+	{
+		static constexpr u32 SITIO_PARAMETROS = 2 * 1024;
+		const u32 bytes = cuantos * paso;
+		if(n < 3 || cuantos > MAXIMO_INDICE / 2 || n > CAPACIDAD_INDICES / 4) return false;
+		u32 z0, z;
+		memcpy(&z0, v + 8, 4);
+		bool plano = true;
+		for(u32 i = 1; plano && i < cuantos; i++) memcpy(&z, v + i * paso + 8, 4), plano = z == z0;
+		if(plano) return false;
+		if(s_nMontones)
+		{
+			const auto& e = s_montones[0].estado;
+			if(!MismoSitio(e, s_quiere) || e.color != s_quiere.color) SoltarMontones();
+		}
+		if(s_nMontones == MAXIMO_MONTONES || s_n + SITIO_DIBUJO + (s_nMontones + 1) * SITIO_MONTON > PALABRAS || s_finVertices + bytes > CAPACIDAD_VERTICES ||
+		   s_finParametros + (s_nMontones + 1) * SITIO_PARAMETROS / (s_alinear > 256 ? 1 : 4) > CAPACIDAD_PARAMETROS || s_finVertices / paso + cuantos > MAXIMO_INDICE ||
+		   s_finIndices + s_indicesMontones + s_nMontones + n + 2 > CAPACIDAD_INDICES || s_usadosMonton.size() + n / 3 / 4 + 2 > MAXIMO_MUESTRA) VaciarCola();
+		const uint64_t suma = SumaEstado();
+		u32 cual = s_nMontones;
+		while(cual > 0 && !EsDe(s_montones[cual - 1], suma)) cual--;
+		cual = cual ? cual - 1 : NADA;
+		bool repetido = false;
+		Sumar(v, cuantos, paso, indices, n);
+		const u32 triangulos = n / 3;
+		for(u32 i = 0; i < triangulos && s_usadosMonton.size() < MAXIMO_MUESTRA; i++)
+			if(!i || i + 1 == triangulos || !((s_sumas[i] >> 8) & 15)) repetido |= ApuntarMonton(s_sumas[i]);
+		if(repetido && cual != NADA && cual + 1 != s_nMontones) cual = NADA;
+		g_cuenta.dibujos++;
+		if(cual == NADA)
+		{
+			cual = s_nMontones++;
+			if(cual == s_montones.size()) s_montones.emplace_back();
+			auto& m = s_montones[cual];
+			m.suma = suma;
+			m.estado = s_quiere;
+			memcpy(m.deUnidad, s_deUnidad, sizeof(m.deUnidad));
+			for(u32 k = 0; k < UNIDADES; k++)
+				if(s_deUnidad[k]) memcpy(m.parametros[k], s_deUnidad[k]->quiere, sizeof(m.parametros[k]));
+			for(u32 k = 0; k < 2; k++)
+			{
+				m.tam[k] = s_bloques[k].tam;
+				memcpy(m.bloques[k], s_bloques[k].datos, m.tam[k]);
+			}
+		}
+		else
+		{
+			g_cuenta.fundidos++;
+			g_cuenta.montones += cual + 1 != s_nMontones;
+		}
+		auto& monton = s_montones[cual];
+		const u32 primero = s_finVertices / paso;
+		s_trozo.desde = s_finVertices;
+		s_trozo.monton = cual;
+		s_trozo.desdeIndices = monton.n;
+		memcpy(s_vertices + s_finVertices, v, bytes);
+		s_finVertices += bytes;
+		if(monton.indices.size() < monton.n + n) monton.indices.resize((monton.n + n) * 2 + 1024);
+		uint16_t* d = monton.indices.data() + monton.n;
+		const v128_t suman = wasm_i32x4_splat(primero);
+		for(u32 i = 0; i < n; i += 8)
+		{
+			if(i + 8 > n)
+			{
+				for(; i < n; i++) d[i] = static_cast<uint16_t>(indices[i] + primero);
+				break;
+			}
+			wasm_v128_store(d + i, wasm_u16x8_narrow_i32x4(wasm_i32x4_add(wasm_v128_load(indices + i), suman), wasm_i32x4_add(wasm_v128_load(indices + i + 4), suman)));
+		}
+		monton.n += n;
+		s_indicesMontones += n;
+		s_ultimoDibujo = NADA;	//sus vértices no van seguidos con los del siguiente
+		return true;
+	}
+
+	//Pone lo que espera, capa a capa. Los montones, antes: las capas van encima
 	static void SoltarCapas()
 	{
+		SoltarMontones();
 		if(!s_esperan) return;
 		s_esperan = 0;
 		s_colorCapas = 0;
@@ -614,7 +817,7 @@ namespace PuchiGl
 		}
 		if(plano) return false;
 		//Los mismos triángulos: casi siempre, también con los vértices repartidos igual
-		const uint16_t* deBase = s_indices + t.desdeIndices;
+		const uint16_t* deBase = (t.monton != NADA ? s_montones[t.monton].indices.data() : s_indices) + t.desdeIndices;
 		const u32 primero = t.desde / paso;
 		bool igual = t.cuantos == cuantos;
 		for(u32 i = 0; igual && i < n; i++) igual = deBase[i] == indices[i] + primero;
@@ -740,7 +943,7 @@ namespace PuchiGl
 			{
 				const auto& e = s_esperas[orden[i]];
 				if(!e.copia) continue;
-				if(s_n + SITIO_DIBUJO > PALABRAS) VaciarCola();
+				HacerSitio();
 				if(Cambia(s_tiene.fbLectura, e.copiaFb)) Apuntar(O_FB, GL_READ_FRAMEBUFFER, e.copiaFb);
 				PonerTextura(UNIDAD_SUBIDAS, e.copiaTextura);
 				EnUnidad(UNIDAD_SUBIDAS);
@@ -871,7 +1074,7 @@ namespace PuchiGl
 	//Una textura que va a cambiar o a borrarse: lo que espera la usa como está
 	static void SoltarSiUsa(GLuint textura)
 	{
-		if(!s_esperan && !s_nEsperas && !s_nApartes) return;
+		if(!s_esperan && !s_nEsperas && !s_nApartes && !s_nMontones) return;
 		if(s_deImagen.count(textura)) return SoltarTodo();
 		const auto usa = [textura](const Tanda& t) {
 			for(GLuint otra : t.estado.texturas)
@@ -882,6 +1085,8 @@ namespace PuchiGl
 		if(s_esperan)
 			for(const auto& capa : s_capas)
 				for(u32 i = 0; i < capa.n && !soltar; i++) soltar = usa(capa.tandas[i]);
+		for(u32 i = 0; i < s_nMontones && !soltar; i++)
+			for(GLuint otra : s_montones[i].estado.texturas) soltar |= otra == textura;
 		for(u32 i = 0; i < s_nEsperas && !soltar; i++) soltar = usa(s_esperas[i].tanda);
 		if(const auto t = s_datosTexturas.find(textura); t != s_datosTexturas.end()) soltar |= t->second.leida == s_turnoAparte;
 		if(soltar) SoltarTodo();
@@ -979,14 +1184,23 @@ namespace PuchiGl
 			return;
 		}
 		if(s_esperan && !((tipo & T_BASE) && Tapa(v, cuantos, paso, indices, n))) SoltarCapas();
-		const bool entero = Poner(modo, vertices, cuantos, paso, indices, n);
-		s_trozo.vale = entero && (tipo & T_BASE) && s_finVertices >= cuantos * paso;
+		if(g_montones && (tipo & T_OPACO) && Amontonar(v, cuantos, paso, indices, n))
+		{
+			s_trozo.vale = tipo & T_BASE;
+		}
+		else
+		{
+			SoltarMontones();
+			const bool entero = Poner(modo, vertices, cuantos, paso, indices, n);
+			s_trozo.vale = entero && (tipo & T_BASE) && s_finVertices >= cuantos * paso;
+			s_trozo.desde = s_finVertices - cuantos * paso;
+			s_trozo.desdeIndices = s_finIndices - n;
+			s_trozo.monton = NADA;
+		}
 		if(s_trozo.vale)
 		{
 			s_trozo.lleno = tipo & T_LLENO;
-			s_trozo.desde = s_finVertices - cuantos * paso;
 			s_trozo.cuantos = cuantos;
-			s_trozo.desdeIndices = s_finIndices - n;
 			s_trozo.indices = n;
 			s_trozo.lote = g_cuenta.lotes;
 			s_trozo.nivel = 0;
@@ -1032,11 +1246,7 @@ namespace PuchiGl
 		s_finVertices += bytes;
 		if(n)
 		{
-			if(s_vaoIndices != s_tiene.vao)
-			{
-				s_vaoIndices = s_tiene.vao;
-				Apuntar(O_BUFER, GL_ELEMENT_ARRAY_BUFFER, s_buferIndices);
-			}
+			EnlazarIndices();
 			u32* p = s_cola + s_ultimoDibujo;
 			const bool une = s_ultimoDibujo != NADA && s_ultimoDibujo + 4 == s_n && p[0] == O_DIBUJO_INDICES && p[1] == modo && p[2] + p[3] == s_finIndices;
 			//Safari mueve los que no empiezan en un múltiplo de cuatro bytes
@@ -1202,7 +1412,7 @@ namespace PuchiGl
 	{
 		if(!g_activo) return ::glTexStorage2D(destino, niveles, formato, w, h);
 		SoltarSiUsa(TexturaActual());
-		if(s_n + SITIO_DIBUJO > PALABRAS) VaciarCola();
+		HacerSitio();
 		PonerTextura(UNIDAD_SUBIDAS, TexturaActual());
 		EnUnidad(UNIDAD_SUBIDAS);
 		Apuntar(O_TEX_CREAR, niveles, formato, w, h);
@@ -1231,7 +1441,7 @@ namespace PuchiGl
 		if(!g_activo) return ::glTexImage2D(destino, nivel, interno, w, h, borde, formato, tipo, datos);
 		SoltarSiUsa(TexturaActual());
 		//Sitio antes de copiar: vaciar la cola entre los datos y su orden los perdería
-		if(s_n + SITIO_DIBUJO > PALABRAS) VaciarCola();
+		HacerSitio();
 		const u32 p = datos ? CopiarPuntos(w, h, formato, tipo, datos) : 0;
 		if(datos && !p) return Directa(::glTexImage2D, destino, nivel, interno, w, h, borde, formato, tipo, datos);
 		PonerTextura(UNIDAD_SUBIDAS, TexturaActual());
@@ -1246,7 +1456,7 @@ namespace PuchiGl
 		if(g_sinSubir) return;
 		if(!g_activo) return ::glTexSubImage2D(destino, nivel, x, y, w, h, formato, tipo, datos);
 		SoltarSiUsa(TexturaActual());
-		if(s_n + SITIO_DIBUJO > PALABRAS) VaciarCola();
+		HacerSitio();
 		const u32 p = CopiarPuntos(w, h, formato, tipo, datos);
 		if(!p) return Directa(::glTexSubImage2D, destino, nivel, x, y, w, h, formato, tipo, datos);
 		PonerTextura(UNIDAD_SUBIDAS, TexturaActual());
@@ -1263,7 +1473,7 @@ namespace PuchiGl
 		SoltarTodo();
 		CortarPasada();
 		Preparar();
-		if(s_n + SITIO_DIBUJO > PALABRAS) VaciarCola();
+		HacerSitio();
 		if(Cambia(s_tiene.fbLectura, s_quiere.fbLectura)) Apuntar(O_FB, GL_READ_FRAMEBUFFER, s_quiere.fbLectura);
 		PonerTextura(UNIDAD_SUBIDAS, TexturaActual());
 		EnUnidad(UNIDAD_SUBIDAS);
@@ -1277,7 +1487,7 @@ namespace PuchiGl
 			const GLuint t = texturas[i];
 			if(!t) continue;
 			SoltarSiUsa(t);
-			if(s_n + SITIO_DIBUJO > PALABRAS) VaciarCola();
+			HacerSitio();
 			//Borrarla la suelta de las unidades
 			for(u32 k = 0; k < UNIDADES; k++)
 			{
@@ -1317,7 +1527,7 @@ namespace PuchiGl
 		marco.profundidad = bufer;
 		if(g_profundidadJusta) return;
 		marco.puesta = bufer;
-		if(s_n + SITIO_DIBUJO > PALABRAS) VaciarCola();
+		HacerSitio();
 		if(Cambia(s_tiene.fbDibujo, s_quiere.fbDibujo)) Apuntar(O_FB, GL_DRAW_FRAMEBUFFER, s_quiere.fbDibujo);
 		Apuntar(O_FB_PROFUNDIDAD, sitio, bufer);
 	}
