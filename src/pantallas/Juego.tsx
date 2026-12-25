@@ -1035,8 +1035,8 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
   useEffect(() => {
     if (cargando || !conMejora(sistema)) return
     // Sin mejora, la medida da igual: que girar el iPhone no mande nada
-    sesion.current?.opcion(OPCION_MEJORA, mejora === 'no' ? valorMejora('no', 0, 0) : valorMejora(mejora, enPantalla.ancho, enPantalla.alto))
-  }, [mejora, enPantalla, cargando, sistema])
+    sesion.current?.opcion(OPCION_MEJORA, mejora === 'no' ? valorMejora('no', 0, 0) : valorMejora(mejora, enPantalla.ancho, enPantalla.alto, ajustes.tele.activo))
+  }, [mejora, enPantalla, cargando, sistema, ajustes.tele.activo])
   // La resolución de PlayStation 2 y de GameCube, también en marcha (v0.129.0): volver a abrir el juego ponía dos consolas a la vez en
   // la memoria del iPhone, que llegó a cerrar la app
   const enMarcha = sistema === 'ps2' ? factorPs2(controles.resolucionPs2) : sistema === 'gc' ? factorGc(controles.resolucionGc) : ''

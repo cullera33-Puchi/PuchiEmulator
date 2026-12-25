@@ -215,7 +215,7 @@ extern bool g_puchiConIndices;
 extern bool g_puchiSeguidos;
 extern bool g_puchiBordes;
 // «Mejorar imagen» (v0.126.0, GSH_OpenGL::FlipImpl)
-extern int g_puchiMejora, g_puchiSalida[2], g_puchiNitidez;
+extern int g_puchiMejora, g_puchiSalida[2], g_puchiNitidez, g_puchiMejoraDirecta;
 extern uint32 g_puchiEscala;
 extern uint32 g_puchiMedidaImagen[2];
 extern uint32 g_puchiEscalaImagen;
@@ -367,6 +367,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 	if(clave == 49) g_puchiSalida[0] = valor;
 	if(clave == 50) g_puchiSalida[1] = valor;
 	if(clave == 51) g_puchiNitidez = valor;
+	if(clave == 98) g_puchiMejoraDirecta = valor;  // la mejora lee la imagen sin copiarla antes (v0.142.0; 0, como antes)
 	// Los atajos de la v0.111.0, para comparar: 1, desempaquetado del VIF; 2, paquetes del GIF; 4, vértices de la GS
 	if(clave == 34)
 	{

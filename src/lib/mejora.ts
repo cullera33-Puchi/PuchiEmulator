@@ -39,12 +39,22 @@ export function textoImagenReal(r: { escala: number; mejora: number }): string {
 /** La imagen más grande que se pide: por encima no se ve y cuesta igual que se vea */
 const TOPE = 2560
 
+/**
+ * Los puntos a los que se escala con FSR (v0.142.0). Cada imagen se escribe y se lee tres veces desde que sale del filtro
+ * hasta que está en la pantalla, así que lo que cuesta va con sus puntos: a toda la pantalla en horizontal, 1608 x 1206,
+ * son 47 MB por imagen. Con 1,1 millones quedan unos 345 puntos por pulgada, más de lo que se distingue a la distancia a la que
+ * se juega; el resto lo estira el iPhone. En vertical, la imagen ya ocupa menos y se queda entera. En la tele, que se ve en
+ * grande, también.
+ */
+const PUNTOS_NITIDA = 1_100_000
+
 const MODOS: readonly MejoraImagen[] = ['no', 'bordes', 'nitida']
 
 /** Lo que se le dice al núcleo: «modo,ancho,alto», con la medida de la imagen en puntos de la pantalla */
-export function valorMejora(m: MejoraImagen | undefined, ancho: number, alto: number): string {
+export function valorMejora(m: MejoraImagen | undefined, ancho: number, alto: number, enLaTele = false): string {
   const modo = Math.max(0, MODOS.indexOf(m ?? 'no'))
-  const f = Math.min(1, TOPE / Math.max(ancho, alto, 1))
+  const puntos = modo === 2 && !enLaTele ? Math.sqrt(PUNTOS_NITIDA / Math.max(ancho * alto, 1)) : 1
+  const f = Math.min(1, puntos, TOPE / Math.max(ancho, alto, 1))
   return [modo, Math.round(ancho * f), Math.round(alto * f)].join(',')
 }
 

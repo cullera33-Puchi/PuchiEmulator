@@ -264,6 +264,7 @@ async function conWebgl(): Promise<MedidasDibujo> {
 interface Mejora {
   $PuchiMejora: unknown
   puchi_mejora_antes(modo: number, w: number, h: number, sw: number, sh: number): number
+  puchi_mejora_directa(textura: number, capas: number, x: number, y: number, ancho: number, alto: number): number
   puchi_mejora_pasar(fuerza: number): void
 }
 
@@ -276,7 +277,8 @@ async function conFiltros(): Promise<number[]> {
   let mejora: Mejora | null = null
   global.addToLibrary = (b: Mejora) => (mejora = b)
   global.GLctx = gl
-  global.GL = { framebuffers, getNewId: (t: unknown[]) => t.push(null) - 1 }
+  const texturas: (WebGLTexture | null)[] = [null, null]
+  global.GL = { framebuffers, textures: texturas, getNewId: (t: unknown[]) => t.push(null) - 1 }
   global.err = (t: string) => {
     throw new Error(t)
   }
@@ -302,17 +304,21 @@ async function conFiltros(): Promise<number[]> {
     gl.bindTexture(gl.TEXTURE_2D, t)
     gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, w, h)
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, puntos)
-    gl.bindTexture(gl.TEXTURE_2D, null)
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, f)
     gl.framebufferTexture2D(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0)
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null)
+    gl.bindTexture(gl.TEXTURE_2D, null)
+    texturas[1] = t
     const una = await mide(
       () => {
-        const destino = m.puchi_mejora_antes(modo, w, h, SALIDA[0], SALIDA[1])
-        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, f)
-        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, framebuffers[destino])
-        gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST)
-        gl.bindFramebuffer(gl.FRAMEBUFFER, null)
-        m.puchi_mejora_pasar(0.7)
+        m.puchi_mejora_antes(modo, w, h, SALIDA[0], SALIDA[1])
+        // Como los núcleos: los filtros leen la imagen del juego de su textura. Sin filtros, se copia al lienzo
+        if (m.puchi_mejora_directa(1, 0, 0, 0, w, h)) m.puchi_mejora_pasar(0.7)
+        else {
+          gl.bindFramebuffer(gl.READ_FRAMEBUFFER, f)
+          gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST)
+          gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null)
+        }
       },
       () => lienzo.transferToImageBitmap().close(),
       () => acabaWebgl(gl),

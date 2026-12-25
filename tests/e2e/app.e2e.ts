@@ -8491,6 +8491,15 @@ for (const [consola, disco, base, exacta] of [
     expect(Number(enPantalla.split('x')[0])).toBeGreaterThan(900)
     await expect.poll(medida, { timeout: 20_000 }).toBe(enPantalla)
     expect(diferencia(await muestra(), antes)).toBeLessThan(6)
+    // En horizontal la imagen es más grande, y se escala a 1,1 millones de puntos como mucho (v0.142.0)
+    const vertical = page.viewportSize()!
+    await page.setViewportSize({ width: vertical.height, height: vertical.width })
+    const puntos = async () => (await medida()).split('x').reduce((a, b) => a * Number(b), 1) / 1e6
+    await expect.poll(puntos, { timeout: 20_000 }).toBeGreaterThan(1.09)
+    expect(await puntos()).toBeLessThan(1.11)
+    expect(diferencia(await muestra(), antes)).toBeLessThan(6)
+    await page.setViewportSize(vertical)
+    await expect.poll(medida, { timeout: 20_000 }).toBe(enPantalla)
     // Y la del juego sigue siendo la suya para lo demás (los filtros de la pantalla van por sus puntos)
     // La miniatura de un guardado, a 640 x 480 aunque la imagen sea más grande
     await page.getByRole('button', { name: 'Guardar rápido' }).click()

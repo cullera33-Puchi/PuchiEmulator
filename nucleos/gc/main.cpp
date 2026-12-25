@@ -507,6 +507,9 @@ EMSCRIPTEN_KEEPALIVE void gc_ajuste(int clave, int valor)
   case 40:  // lo que el juego dibuja en un trozo para copiarlo, en una imagen pequeña (v0.141.0; 0, como antes)
     PuchiGL::g_aparte = valor != 0;
     break;
+  case 42:  // los filtros leen la imagen sin copiarla antes (v0.142.0; 0, como antes)
+    PuchiGL::g_mejora_directa = valor != 0;
+    break;
   case 41:  // lo que la tarjeta gráfica no tiene que leer ni guardar (v0.141.0; 0, como antes)
     PuchiGL::g_justo = valor != 0;
     break;

@@ -1,5 +1,14 @@
 # Cambios
 
+## 0.142.0 (25/12/2026)
+
+FSR y bordes suaves con menos trabajo en PlayStation 2 y GameCube, tercera publicación del día, por el encargo del usuario para las 12:30 (FSR, resolución y consumo). Sin probar en el iPhone.
+
+- «Con FSR», en horizontal, la imagen se escala a 1,1 millones de puntos y no a los 1,94 de toda la pantalla; lo que falta lo estira el iPhone. Entre el filtro y la pantalla cada imagen se escribe y se lee tres veces, así que lo que cuesta va con sus puntos: de 47 a 26 MB por imagen. Con imágenes de los juegos, ampliadas y al lado, no se distinguen. En vertical la imagen ya ocupa menos y se queda igual, y con el modo de la tele se escala entera.
+- «Con FSR» y «Bordes suaves»: los filtros leen la imagen directamente de donde la ha dibujado la consola, sin copiarla antes. Una lectura y una escritura menos de la imagen entera en cada una (2,3 MB a x1, 5,2 a x1,5 y 9,2 a x2). Con los guardados de ocho juegos, la imagen es la misma salvo puntos sueltos de los bordes.
+- «Medir el dibujo» mide los filtros de esta forma.
+- Mirado y descartado: enseñar el lienzo de la consola sin pasar por la página (Safari 27 lo copiaría una vez más que ahora; la versión que lo hace sin copias aún no ha salido), los reflejos de los coches de Gran Turismo 4 sin copiar la imagen (dependen del alfa de una forma que las mezclas de la tarjeta gráfica no pueden hacer igual) y menos órdenes por dibujo en F-Zero GX (ya son unas cinco).
+
 ## 0.141.0 (25/12/2026)
 
 Menos trabajo para la tarjeta gráfica en GameCube y PlayStation 2. Sin probar en el iPhone.

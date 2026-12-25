@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.142.0",
+    "fecha": "25/12/2026",
+    "cambios": [
+      "Con FSR, en horizontal, PlayStation 2 y GameCube mueven casi la mitad de datos por imagen, sin que se note en la pantalla.",
+      "Los filtros (bordes suaves y FSR) hacen una copia menos de cada imagen.",
+      "Con «Jugar en la tele», el FSR sigue a toda la resolución."
+    ]
+  },
+  {
     "version": "0.141.0",
     "fecha": "25/12/2026",
     "cambios": [

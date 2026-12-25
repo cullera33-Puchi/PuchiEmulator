@@ -26,13 +26,21 @@ describe('mejorar imagen', () => {
     expect(conMejora(undefined)).toBe(false)
   })
   it('lleva el modo y la medida en la pantalla, y se lee igual', () => {
-    expect(valorMejora('nitida', 1608, 1206)).toBe('2,1608,1206')
+    expect(valorMejora('nitida', 1206, 905)).toBe('2,1206,905')
     expect(leerMejora('2,1608,1206')).toEqual({ modo: 2, ancho: 1608, alto: 1206 })
     expect(leerMejora(valorMejora('bordes', 1206, 904.5))).toEqual({ modo: 1, ancho: 1206, alto: 905 })
     expect(leerMejora(valorMejora(undefined, 100, 100)).modo).toBe(0)
   })
   it('no pide una imagen enorme, y conserva la proporción', () => {
-    expect(valorMejora('nitida', 5120, 3840)).toBe('2,2560,1920')
+    expect(valorMejora('nitida', 5120, 3840, true)).toBe('2,2560,1920')
+    expect(valorMejora('bordes', 5120, 3840)).toBe('1,2560,1920')
+  })
+  it('con FSR, como mucho 1,1 millones de puntos, salvo en la tele (v0.142.0)', () => {
+    // En horizontal, a toda la altura del iPhone 17; en vertical, a todo el ancho, ya caben
+    expect(valorMejora('nitida', 1608, 1206)).toBe('2,1211,908')
+    expect(valorMejora('nitida', 1206, 905)).toBe('2,1206,905')
+    expect(valorMejora('nitida', 1608, 1206, true)).toBe('2,1608,1206')
+    expect(valorMejora('bordes', 1608, 1206)).toBe('1,1608,1206')
   })
   it('sin la medida, solo los bordes; con algo raro, nada', () => {
     expect(leerMejora(valorMejora('nitida', 0, 0))).toEqual({ modo: 1, ancho: 0, alto: 0 })

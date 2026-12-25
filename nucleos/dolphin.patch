@@ -404,10 +404,10 @@ index f1453bc..a3d5491 100644
  // Private initialization functions
 diff --git a/Source/Core/Common/GL/GLExtensions/PuchiCola.cpp b/Source/Core/Common/GL/GLExtensions/PuchiCola.cpp
 new file mode 100644
-index 0000000..7b29a6a
+index 0000000..b9b9ead
 --- /dev/null
 +++ b/Source/Core/Common/GL/GLExtensions/PuchiCola.cpp
-@@ -0,0 +1,1724 @@
+@@ -0,0 +1,1735 @@
 +// PuchiEmulator (v0.95.3): órdenes de OpenGL en lotes (ver PuchiCola.h).
 +//
 +// Desde la v0.117.0, las funciones de estado solo apuntan lo que quiere Dolphin, y antes de cada dibujo va a la
@@ -431,6 +431,7 @@ index 0000000..7b29a6a
 +
 +// «Mejorar imagen» (nucleos/mejora/mejora.js) y la medida de siempre del lienzo (Core/Puchi.cpp)
 +extern "C" int puchi_mejora_antes(int modo, int w, int h, int sw, int sh);
++extern "C" int puchi_mejora_directa(int textura, int capas, int x, int y, int ancho, int alto);
 +extern "C" void puchi_mejora_pasar(float fuerza);
 +extern "C" int PuchiLienzoAncho();
 +extern "C" int PuchiLienzoAlto();
@@ -447,6 +448,7 @@ index 0000000..7b29a6a
 +std::atomic<bool> g_lienzo_nuevo{false};
 +std::atomic<int> g_mejora_salida[2] = {0, 0};
 +std::atomic<int> g_mejora_fuerza{70};
++bool g_mejora_directa = true;
 +
 +namespace
 +{
@@ -1948,6 +1950,15 @@ index 0000000..7b29a6a
 +  return true;
 +}
 +
++bool MejoraDirecta(unsigned int textura, int x, int y, int w, int h, int ancho, int alto)
++{
++  if (!g_mejora_directa || !s_fb_mejora || w != s_medida[0] || h != s_medida[1])
++    return false;
++  if (x < 0 || y < 0 || x + w > ancho || y + h > alto)
++    return false;
++  return puchi_mejora_directa(static_cast<int>(textura), 1, x, y, ancho, alto) != 0;
++}
++
 +void MejoraPasar()
 +{
 +  if (!s_fb_mejora)
@@ -2134,10 +2145,10 @@ index 0000000..7b29a6a
 +}  // namespace PuchiGL
 diff --git a/Source/Core/Common/GL/GLExtensions/PuchiCola.h b/Source/Core/Common/GL/GLExtensions/PuchiCola.h
 new file mode 100644
-index 0000000..98229ed
+index 0000000..7c59017
 --- /dev/null
 +++ b/Source/Core/Common/GL/GLExtensions/PuchiCola.h
-@@ -0,0 +1,100 @@
+@@ -0,0 +1,103 @@
 +// PuchiEmulator (v0.95.3): órdenes de OpenGL en lotes, para WebGL en Safari.
 +//
 +// Dolphin sube los vértices, los índices y los parámetros de cada dibujo por separado: en la carrera de
@@ -2219,6 +2230,9 @@ index 0000000..98229ed
 +bool LienzoCambiado();
 +// Antes de dibujar la imagen terminada: el framebuffer 0 pasa a ser el de la mejora. True si lo es
 +bool MejoraAntes();
++// La primera pasada de los filtros lee la imagen terminada de su textura, sin copiarla antes (v0.142.0, gc_ajuste 42)
++extern bool g_mejora_directa;
++bool MejoraDirecta(unsigned int textura, int x, int y, int w, int h, int ancho, int alto);
 +// Y después, los filtros hasta el lienzo
 +void MejoraPasar();
 +
@@ -4931,7 +4945,7 @@ index 4e466ec..e6c041b 100644
    // Program binaries are supported on GL4.1+, ARB_get_program_binary, or ES3.
    if (supports_glsl_cache)
 diff --git a/Source/Core/VideoBackends/OGL/OGLGfx.cpp b/Source/Core/VideoBackends/OGL/OGLGfx.cpp
-index ff5402b..1752915 100644
+index ff5402b..4d7b21d 100644
 --- a/Source/Core/VideoBackends/OGL/OGLGfx.cpp
 +++ b/Source/Core/VideoBackends/OGL/OGLGfx.cpp
 @@ -1,10 +1,14 @@
@@ -5044,7 +5058,7 @@ index ff5402b..1752915 100644
    glClear(clear_mask);
  
    // Restore color/depth mask.
-@@ -411,6 +462,11 @@ bool OGLGfx::BindBackbuffer(const ClearColor& clear_color)
+@@ -411,10 +462,30 @@ bool OGLGfx::BindBackbuffer(const ClearColor& clear_color)
  {
    CheckForSurfaceChange();
    CheckForSurfaceResize();
@@ -5056,7 +5070,26 @@ index ff5402b..1752915 100644
    SetAndClearFramebuffer(m_system_framebuffer.get(), clear_color);
    return true;
  }
-@@ -457,6 +513,12 @@ void OGLGfx::WaitForGPUIdle()
+ 
++bool OGLGfx::PuchiDirecta(const AbstractTexture* texture, const MathUtil::Rectangle<int>& rect)
++{
++#ifdef __EMSCRIPTEN__
++  CheckForSurfaceChange();
++  CheckForSurfaceResize();
++  if (!PuchiGL::MejoraAntes())
++    return false;
++  m_current_framebuffer = nullptr;
++  return PuchiGL::MejoraDirecta(static_cast<const OGLTexture*>(texture)->GetGLTextureId(), rect.left, rect.top,
++                                rect.GetWidth(), rect.GetHeight(), texture->GetWidth(), texture->GetHeight());
++#else
++  return false;
++#endif
++}
++
+ void OGLGfx::PresentBackbuffer()
+ {
+   if (g_ogl_config.bSupportsDebug)
+@@ -457,6 +528,12 @@ void OGLGfx::WaitForGPUIdle()
    glFinish();
  }
  
@@ -5069,7 +5102,7 @@ index ff5402b..1752915 100644
  void OGLGfx::CheckForSurfaceChange()
  {
    if (!g_presenter->SurfaceChangedTestAndClear())
-@@ -536,7 +598,14 @@ void OGLGfx::ApplyDepthState(const DepthState state)
+@@ -536,7 +613,14 @@ void OGLGfx::ApplyDepthState(const DepthState state)
    {
      glEnable(GL_DEPTH_TEST);
      glDepthMask(state.update_enable ? GL_TRUE : GL_FALSE);
@@ -5085,7 +5118,7 @@ index ff5402b..1752915 100644
    }
    else
    {
-@@ -628,6 +697,9 @@ void OGLGfx::SetPipeline(const AbstractPipeline* pipeline)
+@@ -628,6 +712,9 @@ void OGLGfx::SetPipeline(const AbstractPipeline* pipeline)
      ApplyBlendingState(static_cast<const OGLPipeline*>(pipeline)->GetBlendingState());
      ProgramShaderCache::BindVertexFormat(
          static_cast<const OGLPipeline*>(pipeline)->GetVertexFormat());
@@ -5096,10 +5129,18 @@ index ff5402b..1752915 100644
    }
    else
 diff --git a/Source/Core/VideoBackends/OGL/OGLGfx.h b/Source/Core/VideoBackends/OGL/OGLGfx.h
-index a76008f..a2cd674 100644
+index a76008f..be37146 100644
 --- a/Source/Core/VideoBackends/OGL/OGLGfx.h
 +++ b/Source/Core/VideoBackends/OGL/OGLGfx.h
-@@ -67,6 +67,7 @@ public:
+@@ -60,6 +60,7 @@ public:
+   void DispatchComputeShader(const AbstractShader* shader, u32 groupsize_x, u32 groupsize_y,
+                              u32 groupsize_z, u32 groups_x, u32 groups_y, u32 groups_z) override;
+   bool BindBackbuffer(const ClearColor& clear_color = {}) override;
++  bool PuchiDirecta(const AbstractTexture* texture, const MathUtil::Rectangle<int>& rect) override;
+   void PresentBackbuffer() override;
+ 
+   void BeginUtilityDrawing() override;
+@@ -67,6 +68,7 @@ public:
  
    void Flush() override;
    void WaitForGPUIdle() override;
@@ -6233,10 +6274,23 @@ index a002e3e..6e1a9f8 100644
      ERROR_LOG_FMT(VIDEO, "OpenGL Version {} detected, but at least 3.1 is required.",
                    GLExtensions::Version());
 diff --git a/Source/Core/VideoCommon/AbstractGfx.h b/Source/Core/VideoCommon/AbstractGfx.h
-index 3a3c72c..006bb8a 100644
+index 3a3c72c..7b52c39 100644
 --- a/Source/Core/VideoCommon/AbstractGfx.h
 +++ b/Source/Core/VideoCommon/AbstractGfx.h
-@@ -161,6 +161,8 @@ public:
+@@ -107,6 +107,12 @@ public:
+   // per-frame resources and prepare for the next frame.
+   virtual bool BindBackbuffer(const ClearColor& clear_color = {}) { return true; }
+ 
++  // PuchiEmulator (v0.142.0): la mejora de la imagen lee ese trozo de la textura sin que haya que dibujarlo antes
++  virtual bool PuchiDirecta(const AbstractTexture* texture, const MathUtil::Rectangle<int>& rect)
++  {
++    return false;
++  }
++
+   // Presents the backbuffer to the window system, or "swaps buffers".
+   virtual void PresentBackbuffer() {}
+ 
+@@ -161,6 +167,8 @@ public:
  
    virtual void Flush() {}
    virtual void WaitForGPUIdle() {}
@@ -8817,7 +8871,7 @@ index d2bdadb..2ab830e 100644
      dirty = true;
  
 diff --git a/Source/Core/VideoCommon/Present.cpp b/Source/Core/VideoCommon/Present.cpp
-index 41d05f3..1219b18 100644
+index 41d05f3..2071c45 100644
 --- a/Source/Core/VideoCommon/Present.cpp
 +++ b/Source/Core/VideoCommon/Present.cpp
 @@ -4,11 +4,15 @@
@@ -8865,7 +8919,7 @@ index 41d05f3..1219b18 100644
  
    // Determine amount of pixels to crop from the source rect.
    const int source_crop_left =
-@@ -931,6 +939,17 @@ void Presenter::Present(PresentInfo* present_info)
+@@ -931,10 +939,26 @@ void Presenter::Present(PresentInfo* present_info)
    // with the loader, and it has not been unmapped yet. Force a pipeline flush to avoid this.
    g_vertex_manager->Flush();
  
@@ -8883,6 +8937,16 @@ index 41d05f3..1219b18 100644
    UpdateDrawRectangle();
  
    g_gfx->BeginUtilityDrawing();
+-  const bool backbuffer_bound = g_gfx->BindBackbuffer({{0.0f, 0.0f, 0.0f, 1.0f}});
++  // PuchiEmulator (v0.142.0): con la mejora y la imagen tal cual, los filtros la leen de su textura
++  const bool puchi_directa = m_xfb_entry && !m_post_processor->IsColorCorrectionActive() &&
++                             m_post_processor->GetConfig()->GetShader().empty() &&
++                             g_gfx->PuchiDirecta(m_xfb_entry->texture.get(), AdjustForCustomCrop(m_xfb_rect));
++  const bool backbuffer_bound =
++      !puchi_directa && g_gfx->BindBackbuffer({{0.0f, 0.0f, 0.0f, 1.0f}});
+ 
+   // Render the XFB to the screen.
+   if (backbuffer_bound && m_xfb_entry)
 diff --git a/Source/Core/VideoCommon/RenderState.cpp b/Source/Core/VideoCommon/RenderState.cpp
 index 47fb5d7..caa36c8 100644
 --- a/Source/Core/VideoCommon/RenderState.cpp

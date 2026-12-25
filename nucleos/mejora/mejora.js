@@ -42,14 +42,16 @@ var PuchiMejoraBiblioteca = {
     BORDES: `#version 300 es
 precision mediump float;
 uniform mediump sampler2D t;
-uniform highp vec2 paso;
+uniform highp vec4 desde;   // dónde empieza la imagen en su textura y lo que se avanza en ella por punto
+uniform highp vec4 limite;  // el centro del primer punto y el del último: lo de fuera no es suyo
 out vec4 color;
 vec4 sale(vec3 c) { return vec4(c, 1.0); }  // o con el brillo en el alfa, para AMPLIAR
 float luz(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
-float en(highp vec2 p) { return luz(textureLod(t, p, 0.0).rgb); }
+vec3 toma(highp vec2 p) { return textureLod(t, clamp(p, limite.xy, limite.zw), 0.0).rgb; }
+float en(highp vec2 p) { return luz(toma(p)); }
 void main() {
-  highp vec2 uv = gl_FragCoord.xy * paso;
-  vec3 cM = textureLod(t, uv, 0.0).rgb;
+  highp vec2 paso = desde.zw, uv = desde.xy + gl_FragCoord.xy * paso;
+  vec3 cM = toma(uv);
   float m = luz(cM);
   float n = en(uv + vec2(0.0, paso.y)), s = en(uv - vec2(0.0, paso.y));
   float e = en(uv + vec2(paso.x, 0.0)), o = en(uv - vec2(paso.x, 0.0));
@@ -87,7 +89,7 @@ void main() {
   float media = (2.0 * (n + s + e + o) + ne + no + se + so) / 12.0;
   float suelto = clamp(abs(media - m) / salto, 0.0, 1.0);
   suelto = suelto * suelto * (3.0 - 2.0 * suelto);
-  vec3 c = textureLod(t, uv + hacia * max(borde, suelto * suelto * 0.6), 0.0).rgb;
+  vec3 c = toma(uv + hacia * max(borde, suelto * suelto * 0.6));
   color = sale(c);
 }`,
 
@@ -235,6 +237,15 @@ void main() {
       return null;
     },
 
+    // El brillo de lo suavizado en el alfa, para lo que viene después
+    brillo: function (codigo) {
+      return codigo.replace('vec4(c, 1.0)', 'vec4(c, dot(c, vec3(0.25, 0.5, 0.25)))');
+    },
+    // La misma pasada con una textura de capas, como son todas las de Dolphin
+    capas: function (codigo) {
+      return codigo.replace('sampler2D t', 'sampler2DArray t').replace('clamp(p, limite.xy, limite.zw)', 'vec3(clamp(p, limite.xy, limite.zw), 0.0)');
+    },
+
     // Una pasada: de la textura a ese framebuffer (null, el lienzo). Lo que hubiera antes no hace falta: al borrarlo, el
     // iPhone no tiene que leerlo de la memoria para volver a pintar encima
     pasada: function (gl, prog, de, a, w, h) {
@@ -275,8 +286,8 @@ void main() {
     var unidad = gl.getParameter(0x84E0);
     gl.activeTexture(0x84C0);
     var textura = gl.getParameter(0x8069), dibujo = gl.getParameter(0x8CA6), lectura = gl.getParameter(0x8CAA);
-    if (modo == 1 && !m.pBordes) m.pBordes = PuchiMejora.programa(gl, PuchiMejora.BORDES, ['t', 'paso']);
-    if (modo >= 2 && !m.pBrillo) m.pBrillo = PuchiMejora.programa(gl, PuchiMejora.BORDES.replace('vec4(c, 1.0)', 'vec4(c, dot(c, vec3(0.25, 0.5, 0.25)))'), ['t', 'paso']);
+    if (modo == 1 && !m.pBordes) m.pBordes = PuchiMejora.programa(gl, PuchiMejora.BORDES, ['t', 'desde', 'limite']);
+    if (modo >= 2 && !m.pBrillo) m.pBrillo = PuchiMejora.programa(gl, PuchiMejora.brillo(PuchiMejora.BORDES), ['t', 'desde', 'limite']);
     if (modo == 2 && !m.pAmpliar) {
       m.pLuces = PuchiMejora.programa(gl, PuchiMejora.LUCES, ['t', 'fin']);
       m.pAmpliar = PuchiMejora.programa(gl, PuchiMejora.AMPLIAR, ['t', 'luces', 'con', 'medida', 'fuerza']);
@@ -303,6 +314,32 @@ void main() {
     return m.nombre;
   },
 
+  /**
+   * La imagen terminada, sin copiarla antes al framebuffer de `puchi_mejora_antes` (v0.142.0): la primera pasada la lee
+   * de la textura del núcleo, en la que empieza en x, y y mide lo que se dijo. Con la fila 0 arriba. Hace falta que no
+   * haya que estirarla ni cambiarle los colores. Es una pasada menos, con su lectura y su escritura en la memoria.
+   */
+  puchi_mejora_directa__deps: ['$PuchiMejora', '$GL'],
+  puchi_mejora_directa: function (textura, capas, x, y, ancho, alto) {
+    var gl = GLctx, m = gl.puchiMejora;
+    if (!m || !m.entrada || m.mal || !GL.textures[textura]) return 0;
+    var cual = (m.modo == 1 ? 'pBordes' : 'pBrillo') + (capas ? 'Capas' : '');
+    if (!m[cual]) {
+      var codigo = PuchiMejora.capas(PuchiMejora.BORDES);
+      m[cual] = PuchiMejora.programa(gl, m.modo == 1 ? codigo : PuchiMejora.brillo(codigo), ['t', 'desde', 'limite']);
+      if (!m[cual]) return 0;
+    }
+    if (!m.liso) {
+      m.liso = gl.createSampler();
+      gl.samplerParameteri(m.liso, 0x2800, 0x2601);
+      gl.samplerParameteri(m.liso, 0x2801, 0x2601);
+      gl.samplerParameteri(m.liso, 0x2802, 0x812F);
+      gl.samplerParameteri(m.liso, 0x2803, 0x812F);
+    }
+    m.directa = { p: m[cual], t: GL.textures[textura], capas: capas, x: x, y: y, w: ancho, h: alto };
+    return 1;
+  },
+
   /** La imagen ya está en el framebuffer que dio `puchi_mejora_antes`: se pasa al lienzo con los filtros */
   puchi_mejora_pasar__deps: ['$PuchiMejora', '$GL'],
   puchi_mejora_pasar: function (fuerza) {
@@ -324,10 +361,26 @@ void main() {
       bordes = m.bordes;
       p = m.pBrillo;
     }
-    PuchiMejora.pasada(gl, p, e.t, bordes && bordes.fb, e.w, e.h);
+    var d = m.directa;
+    m.directa = null;
+    if (d) {
+      p = d.p;
+      PuchiMejora.pasada(gl, p, d.capas ? null : d.t, bordes && bordes.fb, e.w, e.h);
+      if (d.capas) gl.bindTexture(0x8C1A, d.t);
+      gl.bindSampler(0, m.liso);
+      gl.uniform4f(p.desde, d.x / d.w, (d.y + e.h) / d.h, 1 / d.w, -1 / d.h);
+      gl.uniform4f(p.limite, (d.x + 0.5) / d.w, (d.y + 0.5) / d.h, (d.x + e.w - 0.5) / d.w, (d.y + e.h - 0.5) / d.h);
+    } else {
+      PuchiMejora.pasada(gl, p, e.t, bordes && bordes.fb, e.w, e.h);
+      gl.uniform4f(p.desde, 0, 0, 1 / e.w, 1 / e.h);
+      gl.uniform4f(p.limite, 0.5 / e.w, 0.5 / e.h, 1 - 0.5 / e.w, 1 - 0.5 / e.h);
+    }
     gl.uniform1i(p.t, 0);
-    gl.uniform2f(p.paso, 1 / e.w, 1 / e.h);
     gl.drawArrays(4, 0, 3);
+    if (d) {
+      if (d.capas) gl.bindTexture(0x8C1A, null);
+      gl.bindSampler(0, null);
+    }
     // La 1, sin textura en todos los modos, para que los núcleos lo sepan
     gl.activeTexture(0x84C1);
     gl.bindTexture(0x0DE1, null);
