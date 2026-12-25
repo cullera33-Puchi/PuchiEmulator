@@ -535,7 +535,7 @@ static void copias_sueltas(uint32_t fotograma)
 }
 #endif
 
-#if defined(BORRADOS) || defined(APARTE)
+#if defined(BORRADOS) || defined(APARTE) || defined(JUNTAR)
 /* Lo que la app deja para después o ya no manda a la tarjeta gráfica (v0.138.0). Ocho cuadros, todos verdes si va bien:
  * 0, un trozo copiado y borrado en la misma orden: lo copiado es lo de antes de borrar;
  * 1, el mismo trozo copiado otra vez sin dibujar nada (F-Zero GX, con cada coche pequeño): es del color de borrar, también
@@ -724,6 +724,111 @@ static void aparte(uint32_t fotograma, uint32_t fondo)
     bp(BP_TEX_IMAGEN0, 15u | (15u << 10) | (4u << 20));
     bp(BP_ESCALA_T0, 15);
     tev_color();
+}
+#endif
+
+#ifdef JUNTAR
+/* La app une los dibujos pequeños con otro anterior del mismo estado si nada de lo dibujado en medio los toca (v0.144.0). Ocho
+ * cuadros, todos verdes si el orden sigue siendo el del juego. `A` pinta sin mezcla y `B` con ella (uno por uno): el color
+ * es el mismo, pero el estado no, así que cada cambio corta el dibujo. En la fila de arriba van los dibujos que sí se unen.
+ * 0, rojo con A y verde con B encima;
+ * 1, rojo con B y verde con A encima, con otro de A antes;
+ * 2, igual, pero el verde solo tapa una parte del rojo;
+ * 3, un rojo que la tijera no deja ver;
+ * 4, dos sumas de medio verde, con otro dibujo en medio;
+ * 5, dos tiras rojas, una a cada lado de los cuadros, que no se pueden enlazar;
+ * 6, el verde llega a su sitio porque se mueve la ventana;
+ * 7, rojo y verde de dos texturas. */
+static uint16_t tex_junta[2][64] __attribute__((aligned(32)));
+
+static void mezcla(int suma, int activa)
+{
+    bp(BP_MEZCLA, (uint32_t)activa | 3u << 3 | (suma ? 1u << 5 : 0) | 1u << 8);
+}
+static void estado_a(void) { bp(BP_MEZCLA, 3u << 3); }
+static void estado_b(void) { mezcla(0, 1); }
+static void aqui(int i, uint32_t c) { cuadro(X_CUADRO(i), Y_CUADROS, 14, 24, c); }
+static void suelto(int k, uint32_t c) { cuadro(330 + 10 * k, 440, 8, 8, c); }
+static void tira(int x, int y, int an, int al, uint32_t c)
+{
+    GX_U8(0x98); /* tira de triángulos, VAT 0 */
+    GX_U16(4);
+    vertice(x, y, c, 0, 0);
+    vertice(x + an, y, c, 0, 0);
+    vertice(x, y + al, c, 0, 0);
+    vertice(x + an, y + al, c, 0, 0);
+}
+static void ventana(int dx)
+{
+    const float vista[6] = {ANCHO / 2.0f, -ALTO / 2.0f, 16777215.0f,
+                            342.0f + ANCHO / 2.0f + dx, 342.0f + ALTO / 2.0f, 16777215.0f};
+    xf_flotantes(0x101A, 6, vista);
+}
+static void con_textura(int cual)
+{
+    bp(BP_TEX_IMAGEN0, 7u | (7u << 10) | (4u << 20));
+    bp(BP_ESCALA_S0, 7);
+    bp(BP_ESCALA_T0, 7);
+    tev_textura(FISICA(tex_junta[cual]));
+}
+
+static void juntar(void)
+{
+    static int texturas_hechas;
+    const uint32_t azul = RGB(40, 60, 200);
+    if (!texturas_hechas) {
+        texturas_hechas = 1;
+        for (int i = 0; i < 64; i++) {
+            tex_junta[0][i] = 0x07E0;
+            tex_junta[1][i] = 0xF800;
+        }
+        vaciar_cache(tex_junta, sizeof(tex_junta));
+    }
+    tev_color();
+    /* 0 */
+    estado_a(); aqui(0, ROJO); suelto(0, azul);
+    estado_b(); aqui(0, VERDE); suelto(1, azul);
+    /* 1 */
+    estado_a(); suelto(2, azul);
+    estado_b(); aqui(1, ROJO);
+    estado_a(); aqui(1, VERDE);
+    /* 2 */
+    estado_b(); aqui(2, ROJO);
+    estado_a(); cuadro(X_CUADRO(2) + 4, Y_CUADROS, 10, 24, VERDE);
+    /* 3 */
+    estado_b(); aqui(3, VERDE);
+    estado_a();
+    bp(BP_TIJERA_ARRIBA, (uint32_t)(400 + 342) | (uint32_t)(330 + 342) << 12);
+    bp(BP_TIJERA_ABAJO, (uint32_t)(407 + 342) | (uint32_t)(337 + 342) << 12);
+    aqui(3, ROJO);
+    bp(BP_TIJERA_ARRIBA, 342u | (342u << 12));
+    bp(BP_TIJERA_ABAJO, (342u + ALTO - 1) | ((342u + ANCHO - 1) << 12));
+    suelto(3, azul);
+    /* 4 */
+    aqui(4, RGB(0, 0, 0));
+    mezcla(1, 1); aqui(4, RGB(0, 120, 0));
+    estado_a(); suelto(4, azul);
+    mezcla(1, 1); aqui(4, RGB(0, 120, 0));
+    /* 6: la ventana se corre 200 puntos a la derecha */
+    estado_b(); aqui(6, ROJO);
+    estado_a(); ventana(200); cuadro(X_CUADRO(6) - 200, Y_CUADROS, 14, 24, VERDE); ventana(0);
+    suelto(5, azul);
+    /* 7 */
+    con_textura(0); suelto(6, RGB(255, 255, 255));
+    con_textura(1); aqui(7, RGB(255, 255, 255));
+    con_textura(0); aqui(7, RGB(255, 255, 255));
+    con_textura(1); suelto(7, RGB(255, 255, 255));
+    bp(BP_TEX_IMAGEN0, 15u | (15u << 10) | (4u << 20));
+    bp(BP_ESCALA_S0, 15);
+    bp(BP_ESCALA_T0, 15);
+    tev_color();
+    /* 5 */
+    estado_b(); aqui(5, VERDE);
+    estado_a(); tira(480, 446, 8, 32, ROJO);
+    estado_b(); suelto(8, azul);
+    estado_a(); tira(637, 446, 3, 32, ROJO);
+    estado_b(); suelto(9, azul);
+    estado_a();
 }
 #endif
 
@@ -1617,6 +1722,9 @@ void principal(void)
 #endif
 #ifdef APARTE
         aparte(fotograma, fondo);
+#endif
+#ifdef JUNTAR
+        juntar();
 #endif
         if (guardado_visto)
             guardado_visto--;

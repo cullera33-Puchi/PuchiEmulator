@@ -201,6 +201,18 @@ export function porJuego(sesiones: SesionJuego[]): FilaJuego[] {
   return [...m.values()].sort((a, b) => b.ms - a.ms)
 }
 
+/** Los juegos de una columna del gráfico, de más a menos tiempo: de un día («2026-11-14»), de un mes («2026-11») o de una hora del día («21»). */
+export function juegosDeColumna(sesiones: SesionJuego[], clave: string): FilaJuego[] {
+  const hora = /^\d{1,2}$/.test(clave)
+  const partes: SesionJuego[] = []
+  for (const s of sesiones) {
+    let ms = 0
+    for (const [k, v] of hora ? repartir(s, siguienteHora, (t) => String(new Date(t).getHours())) : repartir(s, siguienteDia, claveDia)) if (hora ? k === clave : k.startsWith(clave)) ms += v
+    if (ms > 0) partes.push({ ...s, ms })
+  }
+  return porJuego(partes)
+}
+
 export function porConsola(sesiones: SesionJuego[]): Map<Sistema, number> {
   const r = new Map<Sistema, number>()
   for (const s of sesiones) r.set(s.sistema, (r.get(s.sistema) ?? 0) + s.ms)

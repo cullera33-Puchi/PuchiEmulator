@@ -113,17 +113,20 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
                 valor={a.mejoraImagen}
                 opciones={[
                   ['no', 'No'],
-                  ['bordes', 'Bordes suaves'],
-                  ['nitida', 'Con FSR'],
+                  ['bordes', 'Bordes'],
+                  ['ligera', 'FSR 720'],
+                  ['nitida', 'FSR 900'],
                 ]}
                 alCambiar={(v) => cambiar({ mejoraImagen: v })}
               />
               <span className="texto-13 text-zinc-500">
                 {a.mejoraImagen === 'nitida'
-                  ? 'Sin dientes de sierra y escalada a los puntos de tu pantalla. Es la que mejor se ve y la que más trabajo da a la tarjeta gráfica.'
-                  : a.mejoraImagen === 'bordes'
-                    ? 'Sin dientes de sierra, a la resolución del juego. Cuesta muy poco.'
-                    : 'La imagen tal como la dibuja la consola.'}
+                  ? 'Sin dientes de sierra y escalada casi a los puntos de tu pantalla. Es la que mejor se ve y la que más trabajo da a la tarjeta gráfica.'
+                  : a.mejoraImagen === 'ligera'
+                    ? 'Sin dientes de sierra y escalada a 720 líneas. Va bien con la resolución en x1 o x1,25, y cuesta menos que FSR 900.'
+                    : a.mejoraImagen === 'bordes'
+                      ? 'Sin dientes de sierra, a la resolución del juego. Cuesta muy poco.'
+                      : 'La imagen tal como la dibuja la consola.'}
               </span>
             </div>
           </>

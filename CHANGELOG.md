@@ -1,5 +1,21 @@
 # Cambios
 
+## 0.144.0 (25/12/2026)
+
+GameCube con menos trabajo para el procesador y para preparar los dibujos, FSR a 720 líneas y los juegos de cada barra en Estadísticas (peticiones del usuario). Sin probar en el iPhone.
+
+- GameCube, código traducido: en una carrera de F-Zero GX, un 20 % menos de instrucciones de ARM con el compilador final de Safari (de 25,6 a 20,6 millones por campo) y un 17 % contando todo, con la memoria de la consola idéntica. Vale para todos los juegos. Sale de:
+  - La dirección de la RAM ya no va en el desplazamiento de cada acceso. En la app la RAM quedaba a 51 MB del principio, y a partir de 8 MB Safari comprueba el límite aparte en cada lectura y escritura.
+  - La RAM empieza en un múltiplo de 32 MB: una dirección se mira y se coloca con dos máscaras, sin constantes de por medio.
+  - La dirección del estado de la consola y las constantes de lo que casi nunca pasa salen de variables del módulo: con constantes, Safari repetía la suma en cada acceso.
+  - Dar la vuelta a los bytes de un número cuesta tres instrucciones y no cinco.
+  - Las operaciones por pares (`ps_*`, `psq_*`) hacen las dos mitades de una vez, con SIMD: una multiplicación y suma pasa de unas 24 instrucciones a 7.
+- GameCube, hilo de dibujo: en la misma carrera, un 18 % menos de tiempo en el ordenador de pruebas, con un 20 % menos de dibujos (de 428 a 342 por imagen) y un 11 % menos de órdenes a la tarjeta gráfica. Los dibujos pequeños se unen con uno anterior del mismo estado si nada de lo de en medio los toca (`glJuntados` en «Rendimiento»), y lo que se repite de un dibujo a otro no se vuelve a calcular.
+- La imagen es idéntica a la de la v0.143.0 en nueve guardados de seis juegos, con uno o con dos hilos. 2.700 programas al azar sin diferencias, cargados de operaciones por pares, y un disco de prueba propio para los dibujos unidos.
+- «Mejorar imagen» tiene «FSR 720» (petición del usuario): escala a 960 x 720 en lugar de a 1,1 millones de puntos, un 37 % menos en el filtro y en las copias hasta la pantalla. La de siempre se llama ahora «FSR 900».
+- Estadísticas (petición del usuario): al tocar una barra salen los juegos de ese día, mes u hora, con su carátula, su tiempo y sus partidas. La etiqueta del máximo ya no queda debajo de la primera barra.
+- «Rendimiento» lleva la velocidad del procesador del iPhone (`ghz`), lo que hace por ciclo (`ancho`) y los millones de ciclos por segundo (`mCiclosSeg`): iOS baja la velocidad cuando le sobra, y entonces los milisegundos suben aunque el trabajo sea el mismo.
+
 ## 0.143.0 (25/12/2026)
 
 Nintendo 64: traductor propio del procesador, apertura más rápida y mucha menos memoria (petición del usuario: «q podemos avanzar mas rendimiento? sino tiramos con n64»), con sus estados de Conker's Bad Fur Day y Star Wars Episode I: Racer. Sin probar en el iPhone.

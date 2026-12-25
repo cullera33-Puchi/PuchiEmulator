@@ -404,10 +404,10 @@ index f1453bc..a3d5491 100644
  // Private initialization functions
 diff --git a/Source/Core/Common/GL/GLExtensions/PuchiCola.cpp b/Source/Core/Common/GL/GLExtensions/PuchiCola.cpp
 new file mode 100644
-index 0000000..b9b9ead
+index 0000000..01f883e
 --- /dev/null
 +++ b/Source/Core/Common/GL/GLExtensions/PuchiCola.cpp
-@@ -0,0 +1,1735 @@
+@@ -0,0 +1,2109 @@
 +// PuchiEmulator (v0.95.3): órdenes de OpenGL en lotes (ver PuchiCola.h).
 +//
 +// Desde la v0.117.0, las funciones de estado solo apuntan lo que quiere Dolphin, y antes de cada dibujo va a la
@@ -443,6 +443,8 @@ index 0000000..b9b9ead
 +bool g_borrar_tarde = true;
 +bool g_aparte = true;
 +bool g_justo = true;
++bool g_cajas = true;
++u32 (*g_indices_en_curso)() = nullptr;
 +Cuenta g_cuenta;
 +std::atomic<int> g_mejora{0};
 +std::atomic<bool> g_lienzo_nuevo{false};
@@ -550,10 +552,18 @@ index 0000000..b9b9ead
 +    return static_cast<u32>(v);
 +}
 +
++u32 s_npiezas;  // los dibujos con los que se puede juntar otro (más abajo)
++
 +template <typename... A>
 +void Apuntar(Orden orden, A... a)
 +{
 +  constexpr u32 n = 1 + sizeof...(A);
++  // Nada se junta con un dibujo de antes de un cambio de destino, un borrado u otra clase de dibujo
++  if (orden == O_BIND_FRAMEBUFFER || orden == O_CLEAR || orden == O_DRAW_ARRAYS || orden == O_PEGAR ||
++      orden == O_TEX_BORRAR)
++  {
++    s_npiezas = 0;
++  }
 +  u32* p = s_cola + s_n;
 +  g_cuenta.ordenes++;
 +  *p++ = orden;
@@ -587,6 +597,13 @@ index 0000000..b9b9ead
 +  u32 unidad = 0;
 +  GLuint texturas[UNIDADES][2] = {};
 +  GLuint muestreadores[UNIDADES] = {};
++  struct Rango
++  {
++    GLuint bufer = 0;
++    u32 desde = 0, tam = 0;
++    bool operator==(const Rango&) const = default;
++  };
++  Rango rangos[5];  // de los parámetros, por su punto
 +};
 +Estado s_quiere, s_tiene;
 +GLuint s_fb_mejora = 0;      // el que hace de lienzo con la mejora de la imagen; 0, el lienzo
@@ -634,6 +651,7 @@ index 0000000..b9b9ead
 +{
 +  float valores[NPARAMETROS];
 +  bool conocido = true;
++  GLuint gemelo = 0;  // el primero que dice lo mismo, si ya se ha buscado
 +};
 +const Muestreador NINGUNO = [] {
 +  Muestreador m;
@@ -642,6 +660,33 @@ index 0000000..b9b9ead
 +  return m;
 +}();
 +std::unordered_map<GLuint, Muestreador> s_datos_muestreadores;
++
++// Dolphin hace uno por cada sesgo de nivel, que WebGL no tiene: muchos acaban iguales (v0.144.0)
++GLuint GemeloDe(GLuint muestreador)
++{
++  const auto m = s_datos_muestreadores.find(muestreador);
++  if (m == s_datos_muestreadores.end() || !m->second.conocido)
++    return muestreador;
++  if (m->second.gemelo == 0)
++  {
++    GLuint primero = muestreador;
++    for (const auto& [nombre, otro] : s_datos_muestreadores)
++    {
++      if (nombre < primero && otro.conocido &&
++          !std::memcmp(otro.valores, m->second.valores, sizeof(otro.valores)))
++      {
++        primero = nombre;
++      }
++    }
++    m->second.gemelo = primero;
++  }
++  return m->second.gemelo;
++}
++void OlvidarGemelos()
++{
++  for (auto& [nombre, m] : s_datos_muestreadores)
++    m.gemelo = 0;
++}
 +
 +struct DatosTextura
 +{
@@ -714,7 +759,8 @@ index 0000000..b9b9ead
 +  if (t.dueno == quiere)
 +  {
 +    t.veces++;
-+    return 0;
++    // El que ya está puesto en la unidad, si es ese, dice lo mismo que la textura (v0.144.0)
++    return s_tiene.muestreadores[unidad] == quiere ? quiere : 0;
 +  }
 +  if (t.dueno != 0)
 +  {
@@ -851,6 +897,11 @@ index 0000000..b9b9ead
 +      Apuntar(O_BLEND_EQ, q.mezcla_eq[0], q.mezcla_eq[1]);
 +  }
 +  SincronizarTexturas();
++  for (u32 i = 1; i < std::size(q.rangos); i++)
++  {
++    if (Cambia(t.rangos[i], q.rangos[i]))
++      Apuntar(O_BIND_RANGE, GL_UNIFORM_BUFFER, i, q.rangos[i].bufer, q.rangos[i].desde, q.rangos[i].tam);
++  }
 +}
 +
 +void Soltar(GLuint& quiere, GLuint& tiene, GLuint nombre)
@@ -1402,6 +1453,291 @@ index 0000000..b9b9ead
 +  GLuint m_era = 0, m_es = 0;
 +};
 +
++// ---- Juntar los dibujos pequeños (v0.144.0) ----
++//
++// El marcador de F-Zero GX son unos doscientos rectángulos por imagen, cada uno con su textura y su recorte. Un dibujo pequeño que usa lo
++// mismo que otro anterior se dibuja con él si nada de lo que hay en medio se cruza con su sitio: da igual en qué orden vayan. Sus
++// índices se copian juntos al vaciar la cola
++
++bool s_hay_caja_dibujo;
++float s_caja_dibujo[4];
++u32 s_unidades_dibujo = ~0u;  // ~0, no es un dibujo del juego
++
++constexpr u32 HUELLA = 48;
++constexpr u32 PIEZAS = 64;            // los que se recuerdan
++constexpr u32 INDICES_PIEZA = 1200;   // los de cada dibujo juntado, como mucho
++constexpr u32 TRAMOS = 2048;
++struct Pieza
++{
++  alignas(16) u32 huella[HUELLA];  // todo lo que decide qué pinta, menos el recorte
++  int caja[4];     // lo que ocupa en su destino, en puntos: desde y hasta
++  int recorte[4];  // con el que se dibuja, igual
++  u32 resumen;
++  u32 orden;
++  u32 indices;
++  int arreglo;
++  bool exacta;     // la caja es la de sus vértices y cabe en su recorte
++};
++Pieza s_piezas[PIEZAS];
++// Los dibujos con índices de varios sitios, y esos sitios
++struct Arreglo
++{
++  u32 orden, primero, ultimo;
++};
++struct Tramo
++{
++  u32 desde, cuantos, siguiente;
++};
++Arreglo s_arreglos[TRAMOS / 2];
++Tramo s_tramos[TRAMOS];
++u32 s_narreglos, s_ntramos, s_indices_de_mas;
++
++void RectanguloDe(int* r, const int* xywh)
++{
++  r[0] = xywh[0];
++  r[1] = xywh[1];
++  r[2] = xywh[0] + xywh[2];
++  r[3] = xywh[1] + xywh[3];
++}
++bool CajaDentro(const int* a, const int* de)
++{
++  return a[0] >= de[0] && a[1] >= de[1] && a[2] <= de[2] && a[3] <= de[3];
++}
++bool CajasSeCruzan(const int* a, const int* b)
++{
++  return a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
++}
++constexpr int SIN_RECORTE[4] = {-(1 << 24), -(1 << 24), 1 << 24, 1 << 24};
++
++bool HacerPieza(Pieza& p, GLenum modo, GLenum tipo)
++{
++  const bool con_caja = std::exchange(s_hay_caja_dibujo, false);
++  const u32 unidades = std::exchange(s_unidades_dibujo, ~0u);
++  if (!g_cajas || unidades == ~0u || tipo != GL_UNSIGNED_SHORT ||
++      (modo != GL_TRIANGLES && modo != GL_TRIANGLE_STRIP))
++  {
++    return false;
++  }
++  const Estado& q = s_quiere;
++  u32* v = p.huella;
++  for (u32 u = 0; u < 8; u++, v += 3)
++  {
++    const bool usada = unidades >> u & 1;
++    v[0] = usada ? q.texturas[u][0] : 0;
++    v[1] = usada ? q.texturas[u][1] : 0;
++    v[2] = usada ? q.muestreadores[u] : 0;
++  }
++  *v++ = q.programa;
++  *v++ = q.vao;
++  *v++ = q.fb_dibujo;
++  *v++ = modo;
++  *v++ = q.color | (q.z != 0) << 4 | (q.caps[0] != 0) << 5 | (q.caps[1] != 0) << 6 | (q.caps[2] != 0) << 7;
++  *v++ = q.caps[0] ? q.frente : 0;
++  *v++ = q.caps[1] ? q.z_func : 0;
++  *v++ = unidades;
++  for (u32 i = 0; i < 4; i++)
++    *v++ = q.caps[C_MEZCLA] ? q.mezcla[i] : 0;
++  *v++ = q.caps[C_MEZCLA] ? q.mezcla_eq[0] : 0;
++  *v++ = q.caps[C_MEZCLA] ? q.mezcla_eq[1] : 0;
++  *v++ = std::bit_cast<u32>(q.rango_z[0]);
++  *v++ = std::bit_cast<u32>(q.rango_z[1]);
++  for (u32 i = 0; i < 4; i++)
++    *v++ = q.viewport[i];
++  for (u32 i = 1; i < 5; i++)
++    *v++ = q.rangos[i].desde ^ q.rangos[i].bufer << 24;
++  u32 h = 0;
++  for (u32 i = 0; i < HUELLA; i++)
++    h = (h ^ p.huella[i]) * 0x01000193;
++  p.resumen = h;
++  if (q.caps[3])
++    RectanguloDe(p.recorte, q.scissor);
++  else
++    std::memcpy(p.recorte, SIN_RECORTE, sizeof(p.recorte));
++  p.arreglo = -1;
++  p.exacta = false;
++  // La caja de un dibujo grande es todo lo que puede tocar
++  RectanguloDe(p.caja, q.viewport);
++  if (con_caja && q.viewport[2] > 0 && q.viewport[3] > 0)
++  {
++    int c[4];
++    for (int k = 0; k < 2; k++)
++    {
++      const float medio = q.viewport[k + 2] * 0.5f, centro = q.viewport[k] + medio;
++      c[k] = static_cast<int>(std::floor(centro + s_caja_dibujo[k] * medio)) - 1;
++      c[k + 2] = static_cast<int>(std::ceil(centro + s_caja_dibujo[k + 2] * medio)) + 1;
++    }
++    for (int k = 0; k < 2; k++)
++    {
++      c[k] = std::max(c[k], p.caja[k]);
++      c[k + 2] = std::max(std::min(c[k + 2], p.caja[k + 2]), c[k]);
++    }
++    std::memcpy(p.caja, c, sizeof(c));
++    p.exacta = CajaDentro(p.caja, p.recorte);
++  }
++  if (!p.exacta)
++  {
++    for (int k = 0; k < 2; k++)
++    {
++      p.caja[k] = std::max(p.caja[k], p.recorte[k]);
++      p.caja[k + 2] = std::max(std::min(p.caja[k + 2], p.recorte[k + 2]), p.caja[k]);
++    }
++  }
++  return true;
++}
++
++void Crecer(Pieza& en, const Pieza& p, bool con_pieza, u32 cuantos)
++{
++  en.indices += cuantos;
++  if (!con_pieza)
++  {
++    s_npiezas = 0;
++    return;
++  }
++  for (int k = 0; k < 2; k++)
++  {
++    en.caja[k] = std::min(en.caja[k], p.caja[k]);
++    en.caja[k + 2] = std::max(en.caja[k + 2], p.caja[k + 2]);
++  }
++}
++
++// La que se acaba de apuntar, con el recorte que tiene de verdad
++void PonerPieza(const Pieza& p, u32 cuantos)
++{
++  Pieza& nueva = s_piezas[s_npiezas++ % PIEZAS];
++  nueva = p;
++  nueva.orden = s_ultimo_dibujo;
++  nueva.indices = cuantos;
++  if (s_tiene.caps[3])
++    RectanguloDe(nueva.recorte, s_tiene.scissor);
++}
++
++bool NuevoTramo(Arreglo& a, u32 desde, u32 cuantos, bool acaba)
++{
++  Tramo& ultimo = s_tramos[a.ultimo];
++  if (acaba && ultimo.desde + ultimo.cuantos * 2 == desde)
++  {
++    ultimo.cuantos += cuantos;
++    return true;
++  }
++  if (s_ntramos == TRAMOS)
++    return false;
++  ultimo.siguiente = s_ntramos;
++  a.ultimo = s_ntramos;
++  s_tramos[s_ntramos++] = {desde, cuantos, ~0u};
++  return true;
++}
++
++// Junta el dibujo con uno anterior. False si tiene que ir por su cuenta
++bool Juntar(const Pieza& p, GLenum modo, u32 desde, u32 cuantos)
++{
++  Zona* const z = s_zonas[1];
++  if (!p.exacta || cuantos > INDICES_PIEZA || !z || !z->datos || s_indices_de_mas > 24000)
++    return false;
++  const u32 primera = s_npiezas > PIEZAS ? s_npiezas - PIEZAS : 0;
++  for (u32 i = s_npiezas; i-- > primera;)
++  {
++    Pieza& e = s_piezas[i % PIEZAS];
++    if (e.resumen == p.resumen && e.indices + cuantos <= INDICES_PIEZA && CajaDentro(p.caja, e.recorte) &&
++        !std::memcmp(e.huella, p.huella, sizeof(p.huella)))
++    {
++      u32* const orden = s_cola + e.orden;
++      const auto acaba = [&](u32 fin) {
++        return modo == GL_TRIANGLES || *reinterpret_cast<const u16*>(z->datos + fin - 2) == 0xFFFF;
++      };
++      if (e.arreglo < 0 && orden[4] + orden[2] * 2 == desde && acaba(desde))
++      {
++        orden[2] += cuantos;
++        g_cuenta.fundidos++;
++      }
++      else
++      {
++        if (e.arreglo < 0)
++        {
++          if (s_narreglos == std::size(s_arreglos) || s_ntramos + 2 > TRAMOS)
++            return false;
++          e.arreglo = static_cast<int>(s_narreglos);
++          s_arreglos[s_narreglos++] = {e.orden, s_ntramos, s_ntramos};
++          s_tramos[s_ntramos++] = {orden[4], orden[2], ~0u};
++          s_indices_de_mas += orden[2] + 2;
++          if (s_ultimo_dibujo == e.orden)
++            s_ultimo_dibujo = SIN_DIBUJO;
++        }
++        if (!NuevoTramo(s_arreglos[e.arreglo], desde, cuantos, acaba(desde)))
++          return false;
++        s_indices_de_mas += cuantos + 2;
++        g_cuenta.juntados++;
++      }
++      Crecer(e, p, true, cuantos);
++      return true;
++    }
++    if (CajasSeCruzan(e.caja, p.caja))
++      return false;
++  }
++  return false;
++}
++
++// Los índices de los dibujos juntados, seguidos, detrás de todo lo que haya en su zona
++void EscribirTramos()
++{
++  Zona* const z = s_zonas[1];
++  if (s_narreglos == 0 || !z)
++    return;
++  u32 fin = std::max(z->fin, g_indices_en_curso ? g_indices_en_curso() : 0);
++  fin = (fin + 3) & ~3u;
++  for (u32 i = 0; i < s_narreglos; i++)
++  {
++    const Arreglo& a = s_arreglos[i];
++    u32* const orden = s_cola + a.orden;
++    const bool tira = orden[1] == GL_TRIANGLE_STRIP;
++    u16* const inicio = reinterpret_cast<u16*>(z->datos + fin);
++    u16* p = inicio;
++    for (u32 t = a.primero; t != ~0u; t = s_tramos[t].siguiente)
++    {
++      if (tira && p != inicio && p[-1] != 0xFFFF)
++        *p++ = 0xFFFF;
++      std::memcpy(p, z->datos + s_tramos[t].desde, s_tramos[t].cuantos * 2);
++      p += s_tramos[t].cuantos;
++    }
++    orden[2] = static_cast<u32>(p - inicio);
++    orden[4] = fin;
++    if ((p - inicio) & 1)
++      *p++ = 0xFFFF;
++    fin += static_cast<u32>(p - inicio) * 2;
++  }
++  z->fin = fin;
++  z->sucio = true;
++  s_narreglos = s_ntramos = s_indices_de_mas = 0;
++}
++
++// Mientras se apunta un dibujo que no necesita su recorte: si el que está puesto tampoco lo corta, ese
++class RecorteDeMas
++{
++public:
++  explicit RecorteDeMas(const int* caja)
++  {
++    if (!caja || !s_quiere.caps[3] || !s_tiene.caps[3])
++      return;
++    int r[4];
++    RectanguloDe(r, s_tiene.scissor);
++    if (!CajaDentro(caja, r))
++      return;
++    m_cambiado = true;
++    std::memcpy(m_era, s_quiere.scissor, sizeof(m_era));
++    std::memcpy(s_quiere.scissor, s_tiene.scissor, sizeof(m_era));
++  }
++  ~RecorteDeMas()
++  {
++    if (m_cambiado)
++      std::memcpy(s_quiere.scissor, m_era, sizeof(m_era));
++  }
++  RecorteDeMas(const RecorteDeMas&) = delete;
++  RecorteDeMas& operator=(const RecorteDeMas&) = delete;
++
++private:
++  bool m_cambiado = false;
++  int m_era[4];
++};
++
 +void SincronizarTodo()
 +{
 +  HacerSitio();
@@ -1445,6 +1781,8 @@ index 0000000..b9b9ead
 +
 +void APIENTRY BindSampler(GLuint unidad, GLuint muestreador)
 +{
++  if (g_cajas && muestreador != 0)
++    muestreador = GemeloDe(muestreador);
 +  if (s_quiere.muestreadores[unidad] == muestreador)
 +    return;
 +  s_quiere.muestreadores[unidad] = muestreador;
@@ -1534,6 +1872,11 @@ index 0000000..b9b9ead
 +
 +void APIENTRY BindBufferRange(GLenum destino, GLuint punto, GLuint bufer, GLintptr desde, GLsizeiptr tam)
 +{
++  if (destino == GL_UNIFORM_BUFFER && punto < std::size(s_quiere.rangos))
++  {
++    s_quiere.rangos[punto] = {bufer, static_cast<u32>(desde), static_cast<u32>(tam)};
++    return;
++  }
 +  HacerSitio();
 +  Apuntar(O_BIND_RANGE, destino, punto, bufer, desde, tam);
 +}
@@ -1550,7 +1893,15 @@ index 0000000..b9b9ead
 +  const u32 desde = static_cast<u32>(reinterpret_cast<uintptr_t>(indices));
 +  const Cambiado cambiado(AntesDeDibujar());
 +  HacerSitio();
-+  SincronizarDibujo();
++  Pieza pieza;
++  const bool con_pieza = HacerPieza(pieza, modo, tipo);
++  if (con_pieza && Juntar(pieza, modo, desde, cuantos))
++    return;
++  {
++    // Un recorte que no recorta: el que ya está puesto, si tampoco
++    const RecorteDeMas recorte(con_pieza && pieza.exacta ? pieza.caja : nullptr);
++    SincronizarDibujo();
++  }
 +  // Nada ha cambiado desde el dibujo anterior y sus índices siguen a los suyos: es el mismo dibujo. En una
 +  // tira, solo si la anterior acabó con el índice que la corta
 +  if (s_ultimo_dibujo != SIN_DIBUJO && s_ultimo_dibujo + 5 == s_n && tipo == GL_UNSIGNED_SHORT)
@@ -1564,16 +1915,24 @@ index 0000000..b9b9ead
 +    {
 +      p[2] += cuantos;
 +      g_cuenta.fundidos++;
++      if (s_npiezas != 0)
++        Crecer(s_piezas[(s_npiezas - 1) % PIEZAS], pieza, con_pieza, cuantos);
 +      return;
 +    }
 +  }
 +  Apuntar(O_DRAW_ELEMENTS, modo, cuantos, tipo, desde);
 +  s_ultimo_dibujo = s_n - 5;
++  if (con_pieza)
++    PonerPieza(pieza, cuantos);
++  else
++    s_npiezas = 0;
 +  Dibujo();
 +}
 +
 +void APIENTRY DrawArrays(GLenum modo, GLint primero, GLsizei cuantos)
 +{
++  s_hay_caja_dibujo = false;
++  s_unidades_dibujo = ~0u;
 +  const Cambiado cambiado(AntesDeDibujar());
 +  HacerSitio();
 +  SincronizarDibujo();
@@ -1709,6 +2068,7 @@ index 0000000..b9b9ead
 +    for (u32 u = 0; u < UNIDADES; u++)
 +      Soltar(s_quiere.muestreadores[u], s_tiene.muestreadores[u], muestreadores[i]);
 +    s_datos_muestreadores.erase(muestreadores[i]);
++    OlvidarGemelos();
 +    // Las texturas se quedan con sus parámetros, pero el nombre puede volver a salir con otros
 +    for (auto& [nombre, t] : s_datos_texturas)
 +    {
@@ -1731,6 +2091,7 @@ index 0000000..b9b9ead
 +  Muestreador& m = it->second;
 +  if (nuevo)
 +    m = NINGUNO;
++  OlvidarGemelos();
 +  for (u32 i = 0; i < NPARAMETROS; i++)
 +  {
 +    if (POR_DEFECTO[i].que == que)
@@ -1921,6 +2282,14 @@ index 0000000..b9b9ead
 +  return true;
 +}
 +
++void Caja(const float* desde_hasta, u32 unidades)
++{
++  s_hay_caja_dibujo = desde_hasta != nullptr;
++  if (desde_hasta)
++    std::memcpy(s_caja_dibujo, desde_hasta, sizeof(s_caja_dibujo));
++  s_unidades_dibujo = unidades;
++}
++
 +bool LienzoCambiado()
 +{
 +  if (!g_lienzo_nuevo.exchange(false))
@@ -1983,6 +2352,8 @@ index 0000000..b9b9ead
 +
 +void VaciarCola()
 +{
++  EscribirTramos();
++  s_npiezas = 0;
 +  u32 subidas[9];
 +  int n = 0;
 +  for (Zona* z : s_zonas)
@@ -2015,6 +2386,9 @@ index 0000000..b9b9ead
 +void Olvidar()
 +{
 +  s_n = 0;
++  s_npiezas = s_narreglos = s_ntramos = 0;
++  s_hay_caja_dibujo = false;
++  s_unidades_dibujo = ~0u;
 +  s_hueco_z = SIN_DIBUJO;
 +  s_descartar = s_fb_imagen = s_z_imagen = 0;
 +  s_dibujos = 0;
@@ -2145,10 +2519,10 @@ index 0000000..b9b9ead
 +}  // namespace PuchiGL
 diff --git a/Source/Core/Common/GL/GLExtensions/PuchiCola.h b/Source/Core/Common/GL/GLExtensions/PuchiCola.h
 new file mode 100644
-index 0000000..7c59017
+index 0000000..e383d80
 --- /dev/null
 +++ b/Source/Core/Common/GL/GLExtensions/PuchiCola.h
-@@ -0,0 +1,103 @@
+@@ -0,0 +1,112 @@
 +// PuchiEmulator (v0.95.3): órdenes de OpenGL en lotes, para WebGL en Safari.
 +//
 +// Dolphin sube los vértices, los índices y los parámetros de cada dibujo por separado: en la carrera de
@@ -2217,6 +2591,14 @@ index 0000000..7c59017
 +void Descartar();
 +bool CopiaAparte(const int* con_margen, bool profundidad, bool con_alfa, int* origen, int* medida);
 +
++// Los dibujos pequeños (el marcador, los textos) se juntan con otro anterior que use lo mismo, si nada de lo que hay en medio
++// se cruza con ellos (v0.144.0, gc_ajuste 43). Caja va antes del dibujo: el rectángulo que ocupan sus vértices en
++// coordenadas de la pantalla de OpenGL (de -1 a 1; nullptr, no se sabe) y las unidades de textura que lee
++extern bool g_cajas;
++void Caja(const float* desde_hasta, u32 unidades);
++// Dónde acaba, en la zona de los índices, lo que se está escribiendo y aún no se ha entregado
++extern u32 (*g_indices_en_curso)();
++
 +// «Mejorar imagen» (v0.126.0, gc_ajuste 19 a 21): 0 nada, 1 bordes suaves, 2 además escalada a la pantalla (los
 +// puntos de `g_mejora_salida`). Los filtros están en nucleos/mejora/mejora.js; los pone la app desde otro hilo
 +extern std::atomic<int> g_mejora;
@@ -2243,6 +2625,7 @@ index 0000000..7c59017
 +  u64 lotes = 0;
 +  u64 dibujos = 0;
 +  u64 fundidos = 0;   // dibujos unidos al anterior
++  u64 juntados = 0;   // y a otro de antes (v0.144.0)
 +  u64 subidas = 0;
 +  u64 apartes = 0;    // trozos dibujados aparte (v0.141.0)
 +  u64 pegados = 0;    // y los que ha habido que llevar a la imagen
@@ -2536,10 +2919,10 @@ index 531dcd9..2d05005 100644
  u32 UpdateCRC32(u32 crc, const u8* data, size_t len);
 diff --git a/Source/Core/Common/MemArenaWasm.cpp b/Source/Core/Common/MemArenaWasm.cpp
 new file mode 100644
-index 0000000..52822c6
+index 0000000..2094e25
 --- /dev/null
 +++ b/Source/Core/Common/MemArenaWasm.cpp
-@@ -0,0 +1,105 @@
+@@ -0,0 +1,132 @@
 +// PuchiEmulator: MemArena para Emscripten. WebAssembly no tiene memoria compartida entre
 +// vistas ni protección de páginas: cada vista es un trozo de un único bloque y no hay fastmem.
 +
@@ -2555,12 +2938,37 @@ index 0000000..52822c6
 +MemArena::MemArena() = default;
 +MemArena::~MemArena() = default;
 +
++// La RAM de la consola (el primer trozo, de 32 MB) empieza en un múltiplo de 32 MB, y lo que va detrás, la caché bloqueada, deja
++// un hueco (v0.144.0): el código traducido suma la RAM poniendo un bit y mira una dirección con una máscara, sin que un acceso
++// que empiece al final de la RAM llegue a la caché
++constexpr size_t RAM_JUSTA = 0x2000000, HUECO = 0x20000;
++
 +void MemArena::GrabSHMSegment(size_t size, std::string_view)
 +{
-+  m_reserved_region = std::calloc(1, size);
++  size = (size + HUECO + 0xFFFF) & ~size_t{0xFFFF};
++  // posix_memalign y no aligned_alloc, que en Emscripten pide un tamaño múltiplo de la alineación
++  if (posix_memalign(&m_reserved_region, RAM_JUSTA, size) != 0)
++    m_reserved_region = nullptr;
 +  m_reserved_region_size = size;
 +  if (!m_reserved_region)
++  {
 +    ERROR_LOG_FMT(MEMMAP, "No hay memoria para el segmento de {} bytes", size);
++    return;
++  }
++  // A cero, sin tocar las páginas que ya lo están: las que nadie escribe no ocupan memoria de verdad
++  u8* const datos = static_cast<u8*>(m_reserved_region);
++  for (size_t p = 0; p < size; p += 4096)
++  {
++    u64 algo = 0;
++    for (size_t k = 0; k < 4096; k += 8)
++    {
++      u64 v;
++      std::memcpy(&v, datos + p + k, 8);
++      algo |= v;
++    }
++    if (algo != 0)
++      std::memset(datos + p, 0, 4096);
++  }
 +}
 +
 +void MemArena::ReleaseSHMSegment()
@@ -2572,6 +2980,8 @@ index 0000000..52822c6
 +
 +void* MemArena::CreateView(s64 offset, size_t size)
 +{
++  if (static_cast<size_t>(offset) >= RAM_JUSTA)
++    offset += HUECO;
 +  if (!m_reserved_region || static_cast<size_t>(offset) + size > m_reserved_region_size)
 +    return nullptr;
 +  return static_cast<u8*>(m_reserved_region) + offset;
@@ -3704,10 +4114,10 @@ index f6d0935..07edca0 100644
    p.DoArray(m_ppc_state.gpr);
 diff --git a/Source/Core/Core/Puchi.cpp b/Source/Core/Core/Puchi.cpp
 new file mode 100644
-index 0000000..3c886cf
+index 0000000..0934d52
 --- /dev/null
 +++ b/Source/Core/Core/Puchi.cpp
-@@ -0,0 +1,764 @@
+@@ -0,0 +1,766 @@
 +// PuchiEmulator: enganches entre Dolphin y la envoltura de la app (ver Puchi.h).
 +#include "Core/Puchi.h"
 +
@@ -3764,6 +4174,8 @@ index 0000000..3c886cf
 +u64 g_bytes_parametros = 0;
 +bool g_parametros_enteros = false;
 +bool g_texturas_sueltas = true, g_medida_textura = true, g_pixeles_justos = true;
++u32 g_menos = 31;
++u64 g_xf_iguales = 0, g_buscados = 0, g_buscados_mal = 0;
 +u8 g_medida_suya = 0;
 +bool g_copias_repetidas = true;
 +bool g_unir_caras = true;
@@ -4474,10 +4886,10 @@ index 0000000..3c886cf
 +}  // namespace Puchi
 diff --git a/Source/Core/Core/Puchi.h b/Source/Core/Core/Puchi.h
 new file mode 100644
-index 0000000..700bde7
+index 0000000..b904d3d
 --- /dev/null
 +++ b/Source/Core/Core/Puchi.h
-@@ -0,0 +1,257 @@
+@@ -0,0 +1,273 @@
 +// PuchiEmulator: enganches entre Dolphin y la envoltura de la app (nucleos/gc/main.cpp).
 +// Sin hilos de Emscripten, la consola corre en una fibra: al acabar cada campo de vídeo, la CPU
 +// vuelve al bucle de CPUManager::Run y desde allí cede el control a la app hasta el siguiente.
@@ -4617,6 +5029,22 @@ index 0000000..700bde7
 +// de píxeles solo cuenta lo que lee el sombreador del dibujo. g_medida_suya: las unidades cuya textura mide lo mismo
 +// que en la consola (ni copias de la imagen a más resolución ni texturas en HD)
 +extern bool g_texturas_sueltas, g_medida_textura, g_pixeles_justos;
++// Menos trabajo por dibujo (v0.144.0, gc_ajuste 43), un bit por cosa: MENOS_XF, lo que se carga en la memoria de
++// geometría igual que estaba no parte el dibujo; MENOS_BUSCAR, la combinación de sombreadores solo se calcula y se busca si
++// cambia algo de lo que depende; MENOS_INTERFAZ, sin la interfaz de Dolphin (no enseña nada); MENOS_CUENTAS, sin las
++// cuentas de pantalla ancha ni la pendiente de la profundidad que nadie va a leer; MENOS_CAJAS, los rectángulos pequeños
++// se juntan con otro anterior igual (PuchiCola.cpp)
++enum : u32
++{
++  MENOS_XF = 1,
++  MENOS_BUSCAR = 2,
++  MENOS_INTERFAZ = 4,
++  MENOS_CUENTAS = 8,
++  MENOS_CAJAS = 16,
++  MENOS_COMPROBAR = 256,  // en el banco de pruebas: calcula también lo de siempre y cuenta las diferencias
++};
++extern u32 g_menos;
++extern u64 g_xf_iguales, g_buscados, g_buscados_mal;
 +extern u8 g_medida_suya;
 +// Sin repetir la copia de un trozo borrado en una textura que ya está llena de ese color (v0.138.0, gc_ajuste 34)
 +extern bool g_copias_repetidas;
@@ -5167,7 +5595,7 @@ index 0f061d7..328ee21 100644
                                               const void* cache_data, size_t cache_data_size);
  
 diff --git a/Source/Core/VideoBackends/OGL/OGLStreamBuffer.cpp b/Source/Core/VideoBackends/OGL/OGLStreamBuffer.cpp
-index 2eec584..584245f 100644
+index 2eec584..e32b495 100644
 --- a/Source/Core/VideoBackends/OGL/OGLStreamBuffer.cpp
 +++ b/Source/Core/VideoBackends/OGL/OGLStreamBuffer.cpp
 @@ -3,6 +3,12 @@
@@ -5183,7 +5611,7 @@ index 2eec584..584245f 100644
  #include "Common/Align.h"
  #include "Common/MathUtil.h"
  #include "Common/MemoryUtil.h"
-@@ -343,9 +349,159 @@ public:
+@@ -343,9 +349,160 @@ public:
    u8* m_pointer;
  };
  
@@ -5208,7 +5636,8 @@ index 2eec584..584245f 100644
 +  m_zona.bufer = m_buffer;
 +  m_zona.paso = MEDIDAS[m_cual].paso;
 +  // Lo de un envío cabe siempre detrás de lo que haya, que no pasa del tope por más de lo del último
-+  m_zona.capacidad = m_size + m_limite + m_zona.paso;
++  // Y detrás de los índices, los de los dibujos juntados (PuchiCola.cpp)
++  m_zona.capacidad = m_size + m_limite + m_zona.paso + (m_cual == 1 ? 64 * 1024 : 0);
 +  m_zona.datos = new u8[m_zona.capacidad];
 +  if (m_cual == 2)
 +    m_celdas.assign(m_zona.capacidad / CELDA / 32 + 3, 0);
@@ -5344,7 +5773,7 @@ index 2eec584..584245f 100644
    if (!g_ogl_config.bSupportsGLBaseVertex)
    {
 diff --git a/Source/Core/VideoBackends/OGL/OGLStreamBuffer.h b/Source/Core/VideoBackends/OGL/OGLStreamBuffer.h
-index efbb826..3b3a36d 100644
+index efbb826..cc6c017 100644
 --- a/Source/Core/VideoBackends/OGL/OGLStreamBuffer.h
 +++ b/Source/Core/VideoBackends/OGL/OGLStreamBuffer.h
 @@ -6,9 +6,13 @@
@@ -5361,7 +5790,7 @@ index efbb826..3b3a36d 100644
  
  namespace OGL
  {
-@@ -65,4 +69,43 @@ private:
+@@ -65,4 +69,45 @@ private:
  
    std::array<GLsync, SYNC_POINTS> m_fences{};
  };
@@ -5381,6 +5810,8 @@ index efbb826..3b3a36d 100644
 +  // Dónde queda, desde el principio del búfer, lo que se acaba de escribir (antes de Unmap): si la cola se ha
 +  // vaciado mientras se escribía, pasa al principio
 +  u32 Preparar(u32 used_size);
++  // Dónde empieza lo que se está escribiendo
++  u32 Mapa() const { return m_mapa; }
 +  // Si lo de la zona ya se ha subido, lo siguiente empieza desde el principio
 +  void Renovar();
 +  // Parámetros (v0.114.0): copia de un bloque de `tam` bytes solo las celdas de CELDA bytes de la máscara y
@@ -5561,7 +5992,7 @@ index fd1648b..e0aa30d 100644
  
  class OGLFramebuffer final : public AbstractFramebuffer
 diff --git a/Source/Core/VideoBackends/OGL/OGLVertexManager.cpp b/Source/Core/VideoBackends/OGL/OGLVertexManager.cpp
-index 614d066..8830a3d 100644
+index 614d066..442a61e 100644
 --- a/Source/Core/VideoBackends/OGL/OGLVertexManager.cpp
 +++ b/Source/Core/VideoBackends/OGL/OGLVertexManager.cpp
 @@ -9,6 +9,12 @@
@@ -5596,18 +6027,32 @@ index 614d066..8830a3d 100644
  static void CheckBufferBinding()
  {
    // The index buffer is part of the VAO state, therefore we need to bind it first.
-@@ -35,7 +53,9 @@ VertexManager::VertexManager() = default;
+@@ -35,7 +53,12 @@ VertexManager::VertexManager() = default;
  
  VertexManager::~VertexManager()
  {
 -  if (g_backend_info.bSupportsPaletteConversion)
++#ifdef __EMSCRIPTEN__
++  PuchiGL::g_indices_en_curso = nullptr;
++#endif
 +  if (m_paleta_2d)
 +    glDeleteTextures(1, &m_paleta_2d);
 +  if (g_backend_info.bSupportsPaletteConversion && !Puchi::g_paleta_2d)
    {
      glDeleteTextures(static_cast<GLsizei>(m_texel_buffer_views.size()),
                       m_texel_buffer_views.data());
-@@ -60,7 +80,19 @@ bool VertexManager::Initialize()
+@@ -55,12 +78,30 @@ bool VertexManager::Initialize()
+ 
+   m_vertex_buffer = StreamBuffer::Create(GL_ARRAY_BUFFER, VERTEX_STREAM_BUFFER_SIZE);
+   m_index_buffer = StreamBuffer::Create(GL_ELEMENT_ARRAY_BUFFER, INDEX_STREAM_BUFFER_SIZE);
++#ifdef __EMSCRIPTEN__
++  PuchiGL::g_indices_en_curso = [] {
++    auto& vm = static_cast<VertexManager&>(*g_vertex_manager);
++    return static_cast<BufferPorLotes&>(*vm.m_index_buffer).Mapa() + vm.PuchiIndices() * 2;
++  };
++#endif
+   if (g_ActiveConfig.UseVSForLinePointExpand() || g_backend_info.bSupportsDynamicVertexLoader)
+   {
      glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, m_vertex_buffer->GetGLBufferId());
    }
  
@@ -5628,7 +6073,7 @@ index 614d066..8830a3d 100644
    {
      // The minimum MAX_TEXTURE_BUFFER_SIZE that the spec mandates is 65KB, we are asking for a 1MB
      // buffer here. This buffer is also used as storage for undecoded textures when compute shader
-@@ -99,6 +131,42 @@ void VertexManager::UploadUtilityUniforms(const void* uniforms, u32 uniforms_siz
+@@ -99,6 +140,42 @@ void VertexManager::UploadUtilityUniforms(const void* uniforms, u32 uniforms_siz
  bool VertexManager::UploadTexelBuffer(const void* data, u32 data_size, TexelBufferFormat format,
                                        u32* out_offset)
  {
@@ -5671,7 +6116,7 @@ index 614d066..8830a3d 100644
    if (data_size > m_texel_buffer->GetSize())
      return false;
  
-@@ -120,6 +188,8 @@ bool VertexManager::UploadTexelBuffer(const void* data, u32 data_size, TexelBuff
+@@ -120,6 +197,8 @@ bool VertexManager::UploadTexelBuffer(const void* data, u32 data_size, TexelBuff
                                        u32* out_offset, const void* palette_data, u32 palette_size,
                                        TexelBufferFormat palette_format, u32* out_palette_offset)
  {
@@ -5680,7 +6125,7 @@ index 614d066..8830a3d 100644
    const u32 elem_size = GetTexelBufferElementSize(format);
    const u32 palette_elem_size = GetTexelBufferElementSize(palette_format);
    const u32 reserve_size = data_size + palette_size + palette_elem_size;
-@@ -174,6 +244,39 @@ void VertexManager::CommitBuffer(u32 num_vertices, u32 vertex_stride, u32 num_in
+@@ -174,6 +253,39 @@ void VertexManager::CommitBuffer(u32 num_vertices, u32 vertex_stride, u32 num_in
    u32 vertex_data_size = num_vertices * vertex_stride;
    u32 index_data_size = num_indices * sizeof(u16);
  
@@ -5735,7 +6180,7 @@ index 1411169..389ea30 100644
  };
  }  // namespace OGL
 diff --git a/Source/Core/VideoBackends/OGL/ProgramShaderCache.cpp b/Source/Core/VideoBackends/OGL/ProgramShaderCache.cpp
-index 1dfd026..f801fc9 100644
+index 1dfd026..7d1152f 100644
 --- a/Source/Core/VideoBackends/OGL/ProgramShaderCache.cpp
 +++ b/Source/Core/VideoBackends/OGL/ProgramShaderCache.cpp
 @@ -4,6 +4,11 @@
@@ -5777,7 +6222,7 @@ index 1dfd026..f801fc9 100644
  
  namespace OGL
  {
-@@ -221,12 +234,346 @@ u32 ProgramShaderCache::GetUniformBufferAlignment()
+@@ -221,12 +234,373 @@ u32 ProgramShaderCache::GetUniformBufferAlignment()
    return s_ubo_align;
  }
  
@@ -5854,6 +6299,14 @@ index 1dfd026..f801fc9 100644
 +  bool enlazado = false;  // su punto apunta a su trozo
 +};
 +BloqueParametros s_bloques[3];  // píxeles (punto 1), vértices (2) y geometría (4)
++// Los últimos escritos en la zona (v0.144.0): un juego va y viene entre los mismos materiales
++struct Escrito
++{
++  u32 desde = 0, celdas = 0, numero = ~0u;
++};
++constexpr u32 ESCRITOS = 8;
++Escrito s_escritos[3][ESCRITOS];
++u32 s_turno[3];
 +
 +void SoltarBloques()
 +{
@@ -6062,8 +6515,27 @@ index 1dfd026..f801fc9 100644
 +  }
 +  if (subir)
 +  {
-+    b.desde = zona.Colocar(d, tam, uso.celdas);
-+    b.celdas = uso.celdas;
++    bool esta = false;
++    for (u32 k = 1; k <= ESCRITOS && PuchiGL::g_cajas && !esta; k++)
++    {
++      const Escrito& e = s_escritos[i][(s_turno[i] - k) % ESCRITOS];
++      if (e.numero != zona.Numero() || (uso.celdas & ~e.celdas) != 0)
++        continue;
++      esta = true;
++      for (u32 t = 0; t < uso.n && esta; t++)
++        esta = Iguales(zona.Datos() + e.desde + uso.trozos[t].desde, d + uso.trozos[t].desde,
++                       uso.trozos[t].hasta - uso.trozos[t].desde);
++      if (!esta)
++        continue;
++      b.desde = e.desde;
++      b.celdas = e.celdas;
++    }
++    if (!esta)
++    {
++      b.desde = zona.Colocar(d, tam, uso.celdas);
++      b.celdas = uso.celdas;
++      s_escritos[i][s_turno[i]++ % ESCRITOS] = {b.desde, b.celdas, zona.Numero()};
++    }
 +    b.numero = zona.Numero();
 +    b.enlazado = false;
 +  }
@@ -6124,7 +6596,7 @@ index 1dfd026..f801fc9 100644
    if (pixel_shader_manager.dirty || vertex_shader_manager.dirty || geometry_shader_manager.dirty ||
        pixel_shader_manager.custom_constants_dirty)
    {
-@@ -280,6 +627,9 @@ void ProgramShaderCache::UploadConstants()
+@@ -280,6 +654,9 @@ void ProgramShaderCache::UploadConstants()
  
  void ProgramShaderCache::UploadConstants(const void* data, u32 data_size)
  {
@@ -6134,7 +6606,7 @@ index 1dfd026..f801fc9 100644
    // allocate and copy
    const u32 alloc_size = Common::AlignUp(data_size, s_ubo_align);
    auto buffer = s_buffer->Map(alloc_size, s_ubo_align);
-@@ -343,7 +693,8 @@ GLuint ProgramShaderCache::CompileSingleShader(GLenum type, std::string_view cod
+@@ -343,7 +720,8 @@ GLuint ProgramShaderCache::CompileSingleShader(GLenum type, std::string_view cod
    glShaderSource(result, num_strings, src.data(), src_sizes.data());
    glCompileShader(result);
  
@@ -6144,7 +6616,7 @@ index 1dfd026..f801fc9 100644
    {
      // Don't try to use this shader
      glDeleteShader(result);
-@@ -480,6 +831,10 @@ void ProgramShaderCache::Init()
+@@ -480,6 +858,10 @@ void ProgramShaderCache::Init()
  void ProgramShaderCache::Shutdown()
  {
    s_buffer.reset();
@@ -6155,7 +6627,7 @@ index 1dfd026..f801fc9 100644
  
    glBindVertexArray(0);
    glDeleteBuffers(1, &s_attributeless_VBO);
-@@ -626,7 +981,13 @@ PipelineProgram* ProgramShaderCache::GetPipelineProgram(const GLVertexFormat* ve
+@@ -626,7 +1008,13 @@ PipelineProgram* ProgramShaderCache::GetPipelineProgram(const GLVertexFormat* ve
      if (!s_is_shared_context && vao != s_last_VAO)
        glBindVertexArray(s_last_VAO);
  
@@ -6170,7 +6642,7 @@ index 1dfd026..f801fc9 100644
                                  vertex_shader ? vertex_shader->GetSource() : std::string_view{},
                                  geometry_shader ? geometry_shader->GetSource() : std::string_view{},
                                  pixel_shader ? pixel_shader->GetSource() : std::string_view{}))
-@@ -649,7 +1010,8 @@ PipelineProgram* ProgramShaderCache::GetPipelineProgram(const GLVertexFormat* ve
+@@ -649,7 +1037,8 @@ PipelineProgram* ProgramShaderCache::GetPipelineProgram(const GLVertexFormat* ve
  
    // Set program variables on the shader which will be returned.
    // This is only needed for drivers which don't support binding layout.
@@ -6180,7 +6652,7 @@ index 1dfd026..f801fc9 100644
  
    // If this is a shared context, ensure we sync before we return the program to
    // the main thread. If we don't do this, some driver can lock up (e.g. AMD).
-@@ -660,6 +1022,38 @@ PipelineProgram* ProgramShaderCache::GetPipelineProgram(const GLVertexFormat* ve
+@@ -660,6 +1049,38 @@ PipelineProgram* ProgramShaderCache::GetPipelineProgram(const GLVertexFormat* ve
    return ip.first->second.get();
  }
  
@@ -6219,7 +6691,7 @@ index 1dfd026..f801fc9 100644
  void ProgramShaderCache::ReleasePipelineProgram(PipelineProgram* prog)
  {
    if (--prog->reference_count > 0)
-@@ -897,8 +1291,9 @@ void ProgramShaderCache::CreateHeader()
+@@ -897,8 +1318,9 @@ void ProgramShaderCache::CreateHeader()
            "",
        is_glsles ? "precision highp float;" : "", is_glsles ? "precision highp int;" : "",
        is_glsles ? "precision highp sampler2DArray;" : "",
@@ -8871,7 +9343,7 @@ index d2bdadb..2ab830e 100644
      dirty = true;
  
 diff --git a/Source/Core/VideoCommon/Present.cpp b/Source/Core/VideoCommon/Present.cpp
-index 41d05f3..2071c45 100644
+index 41d05f3..3c9b66e 100644
 --- a/Source/Core/VideoCommon/Present.cpp
 +++ b/Source/Core/VideoCommon/Present.cpp
 @@ -4,11 +4,15 @@
@@ -8947,6 +9419,30 @@ index 41d05f3..2071c45 100644
  
    // Render the XFB to the screen.
    if (backbuffer_bound && m_xfb_entry)
+@@ -947,7 +971,13 @@ void Presenter::Present(PresentInfo* present_info)
+     RenderXFBToScreen(render_target_rc, m_xfb_entry->texture.get(), render_source_rc);
+   }
+ 
+-  if (m_onscreen_ui)
++#ifdef __EMSCRIPTEN__
++  // Puchi (v0.144.0): sin avisos ni contadores de Dolphin, la interfaz se preparaba en cada imagen para no enseñar nada
++  const bool puchi_interfaz = !(Puchi::g_menos & Puchi::MENOS_INTERFAZ);
++#else
++  constexpr bool puchi_interfaz = true;
++#endif
++  if (m_onscreen_ui && puchi_interfaz)
+   {
+     m_onscreen_ui->Finalize();
+     if (backbuffer_bound)
+@@ -980,7 +1010,7 @@ void Presenter::Present(PresentInfo* present_info)
+     SetSuggestedWindowSize(rect.GetWidth(), rect.GetHeight());
+   }
+ 
+-  if (m_onscreen_ui)
++  if (m_onscreen_ui && puchi_interfaz)
+     m_onscreen_ui->BeginImGuiFrame(m_backbuffer_width, m_backbuffer_height);
+ 
+   g_gfx->EndUtilityDrawing();
 diff --git a/Source/Core/VideoCommon/RenderState.cpp b/Source/Core/VideoCommon/RenderState.cpp
 index 47fb5d7..caa36c8 100644
 --- a/Source/Core/VideoCommon/RenderState.cpp
@@ -10783,10 +11279,10 @@ index 0000000..1468065
 +
 +#endif
 diff --git a/Source/Core/VideoCommon/VertexManagerBase.cpp b/Source/Core/VideoCommon/VertexManagerBase.cpp
-index 7c1f916..a768c5e 100644
+index 7c1f916..92e9d5a 100644
 --- a/Source/Core/VideoCommon/VertexManagerBase.cpp
 +++ b/Source/Core/VideoCommon/VertexManagerBase.cpp
-@@ -1,9 +1,11 @@
+@@ -1,14 +1,19 @@
  // Copyright 2010 Dolphin Emulator Project
  // SPDX-License-Identifier: GPL-2.0-or-later
  
@@ -10798,7 +11294,24 @@ index 7c1f916..a768c5e 100644
  #include <cmath>
  #include <memory>
  
-@@ -48,6 +50,9 @@ std::unique_ptr<VertexManagerBase> g_vertex_manager;
+ #include "Common/ChunkFile.h"
+ #include "Common/CommonTypes.h"
++#ifdef __EMSCRIPTEN__
++#include "Common/GL/GLExtensions/PuchiCola.h"
++#endif
+ #include "Common/Contains.h"
+ #include "Common/EnumMap.h"
+ #include "Common/Logging/Log.h"
+@@ -43,11 +48,18 @@
+ #include "VideoCommon/XFMemory.h"
+ #include "VideoCommon/XFStateManager.h"
+ 
++#ifdef __EMSCRIPTEN__
++#include <wasm_simd128.h>
++#endif
++
+ std::unique_ptr<VertexManagerBase> g_vertex_manager;
+ 
  using OpcodeDecoder::Primitive;
  
  // GX primitive -> RenderState primitive, no primitive restart
@@ -10808,7 +11321,68 @@ index 7c1f916..a768c5e 100644
  constexpr Common::EnumMap<PrimitiveType, Primitive::GX_DRAW_POINTS> primitive_from_gx{
      PrimitiveType::Triangles,  // GX_DRAW_QUADS
      PrimitiveType::Triangles,  // GX_DRAW_QUADS_2
-@@ -441,6 +446,9 @@ void VertexManagerBase::Flush()
+@@ -347,6 +359,60 @@ void VertexManagerBase::BindCommittedBuffer(u32)
+ {
+ }
+ 
++#ifdef __EMSCRIPTEN__
++void VertexManagerBase::PuchiCaja(u32 vertices, u32 paso, u32 unidades)
++{
++  constexpr u32 PEQUENO = 64;
++  const PortableVertexDeclaration& decl =
++      VertexLoaderManager::GetCurrentVertexFormat()->GetVertexDeclaration();
++  if (vertices == 0 || vertices > PEQUENO || decl.posmtx.enable || !decl.position.enable ||
++      decl.position.type != ComponentFormat::Float || g_ActiveConfig.UseVertexRounding() ||
++      (m_current_primitive_type != PrimitiveType::Triangles &&
++       m_current_primitive_type != PrimitiveType::TriangleStrip))
++  {
++    PuchiGL::Caja(nullptr, unidades);
++    return;
++  }
++  // Lo mismo que hace el sombreador con la posición (VertexShaderGen.cpp)
++  const VertexShaderConstants& c = Core::System::GetInstance().GetVertexShaderManager().constants;
++  float m[3][4];
++  for (int f = 0; f < 3; f++)
++  {
++    const float4& p = c.projection[f == 2 ? 3 : f];
++    for (int k = 0; k < 4; k++)
++    {
++      m[f][k] = p[0] * c.posnormalmatrix[0][k] + p[1] * c.posnormalmatrix[1][k] +
++                p[2] * c.posnormalmatrix[2][k] + (k == 3 ? p[3] : 0.0f);
++    }
++  }
++  const float signo[2] = {c.pixelcentercorrection[0] < 0 ? -1.0f : 1.0f,
++                          c.pixelcentercorrection[1] < 0 ? 1.0f : -1.0f};
++  float caja[4] = {1e9f, 1e9f, -1e9f, -1e9f};
++  const u8* v = m_base_buffer_pointer + decl.position.offset;
++  const bool con_z = decl.position.components >= 3;
++  for (u32 i = 0; i < vertices; i++, v += paso)
++  {
++    float p[3] = {};
++    std::memcpy(p, v, (con_z ? 3 : 2) * sizeof(float));
++    const float w = m[2][0] * p[0] + m[2][1] * p[1] + m[2][2] * p[2] + m[2][3];
++    if (!(w > 1e-3f))
++    {
++      PuchiGL::Caja(nullptr, unidades);
++      return;
++    }
++    for (int k = 0; k < 2; k++)
++    {
++      const float x = (m[k][0] * p[0] + m[k][1] * p[1] + m[k][2] * p[2] + m[k][3]) * signo[k] / w -
++                      c.pixelcentercorrection[k];
++      caja[k] = std::min(caja[k], x);
++      caja[k + 2] = std::max(caja[k + 2], x);
++    }
++  }
++  const bool vale = caja[0] > -1e4f && caja[1] > -1e4f && caja[2] < 1e4f && caja[3] < 1e4f;
++  PuchiGL::Caja(vale ? caja : nullptr, unidades);
++}
++#endif
++
+ void VertexManagerBase::DrawCurrentBatch(u32 base_index, u32 num_indices, u32 base_vertex)
+ {
+   // If bounding box is enabled, we need to flush any changes first, then invalidate what we have.
+@@ -441,6 +507,9 @@ void VertexManagerBase::Flush()
      return;
  
    m_is_flushed = true;
@@ -10818,7 +11392,17 @@ index 7c1f916..a768c5e 100644
  
    if (m_draw_counter == 0)
    {
-@@ -578,6 +586,19 @@ void VertexManagerBase::Flush()
+@@ -514,7 +583,8 @@ void VertexManagerBase::Flush()
+ 
+   // Track some stats used elsewhere by the anamorphic widescreen heuristic.
+   auto& system = Core::System::GetInstance();
+-  if (!system.IsWii())
++  // Puchi (v0.144.0): solo sirven con la proporción automática, y la app pone siempre la suya
++  if (!system.IsWii() && !(Puchi::g_menos & Puchi::MENOS_CUENTAS))
+   {
+     const bool is_perspective = xfmem.projection.type == ProjectionType::Perspective;
+ 
+@@ -578,6 +648,19 @@ void VertexManagerBase::Flush()
          const float custom_tex_scale = cache_entry->GetWidth() / float(cache_entry->native_width);
          samplers[i] = TextureCacheBase::GetSamplerState(
              i, custom_tex_scale, cache_entry->is_custom_tex, cache_entry->has_arbitrary_mips);
@@ -10838,10 +11422,35 @@ index 7c1f916..a768c5e 100644
  
          sampled_textures.push_back(
              SubmittedSampledTexture{.entry = cache_entry, .sampler = samplers[i], .index = i});
-@@ -643,11 +664,44 @@ void VertexManagerBase::Flush()
+@@ -641,13 +724,69 @@ void VertexManagerBase::Flush()
+ 
+     if (!skip)
      {
++#ifdef __EMSCRIPTEN__
++      if (!PuchiMismos())
++      {
++        UpdatePipelineConfig();
++        UpdatePipelineObject();
++        PuchiAnotar();
++      }
++      else if (Puchi::g_menos & Puchi::MENOS_COMPROBAR)
++      {
++        VideoCommon::GXPipelineUid u;
++        u.vertex_format = VertexLoaderManager::GetCurrentVertexFormat();
++        u.vs_uid = GetVertexShaderUid();
++        u.gs_uid = GetGeometryShaderUid(GetCurrentPrimitiveType());
++        u.ps_uid = GetPixelShaderUid();
++        u.rasterization_state.Generate(bpmem, m_current_primitive_type);
++        u.depth_state.Generate(bpmem);
++        u.blending_state.Generate(bpmem);
++        const auto objeto = g_shader_cache->GetPipelineForUidAsync(u);
++        if (!(u == m_current_pipeline_config) || !objeto || *objeto != m_current_pipeline_object)
++          Puchi::g_buscados_mal++;
++      }
++#else
        UpdatePipelineConfig();
        UpdatePipelineObject();
++#endif
 +#ifdef __EMSCRIPTEN__
 +      // Un estreno (Core/Puchi.h). Solo los que ya se habían saltado mientras se compilaban: nada que antes saliera a la
 +      // primera deja de salir
@@ -10883,7 +11492,162 @@ index 7c1f916..a768c5e 100644
      }
  
      // Even if we skip the draw, emulated state should still be impacted
-@@ -1075,7 +1129,7 @@ void VertexManagerBase::DrawSubmittedDrawData(FramebufferManager* /*framebuffer_
+@@ -782,6 +921,138 @@ void VertexManagerBase::CalculateNormals(NativeVertexFormat* format)
+   }
+ }
+ 
++#ifdef __EMSCRIPTEN__
++namespace
++{
++bool PuchiIguales(const u32* a, const u32* b, u32 n)
++{
++  for (u32 i = 0; i < n; i += 4)
++  {
++    if (wasm_v128_any_true(wasm_v128_xor(wasm_v128_load(a + i), wasm_v128_load(b + i))))
++      return false;
++  }
++  return true;
++}
++}  // namespace
++
++// True si m_current_pipeline_config y m_current_pipeline_object ya son los de este dibujo
++bool VertexManagerBase::PuchiMismos()
++{
++  const auto modo = g_ActiveConfig.iShaderCompilationMode;
++  if (!(Puchi::g_menos & Puchi::MENOS_BUSCAR) ||
++      (modo != ShaderCompilationMode::Synchronous && modo != ShaderCompilationMode::AsynchronousSkipRendering))
++  {
++    m_puchi_clave.n = 0;
++    if (m_puchi_atajado)
++    {
++      m_puchi_atajado = false;
++      m_current_pipeline_config = {};
++      m_rasterization_state_changed = m_depth_state_changed = m_blending_state_changed = true;
++      m_pipeline_config_changed = true;
++    }
++    return false;
++  }
++
++  // Lo que leen GetVertexShaderUid, GetPixelShaderUid, GetGeometryShaderUid y los tres estados (RenderState.cpp)
++  const u32* const bp = reinterpret_cast<const u32*>(&bpmem);
++  const u32* const xf = reinterpret_cast<const u32*>(&xfmem);
++  PuchiClave c;
++  u32 n = 0;
++  c.v[n++] = static_cast<u32>(reinterpret_cast<uintptr_t>(VertexLoaderManager::GetCurrentVertexFormat()));
++  c.v[n++] = VertexLoaderManager::g_current_components;
++  c.v[n++] = static_cast<u32>(m_current_primitive_type) | static_cast<u32>(modo) << 4 |
++             g_ActiveConfig.bFastDepthCalc << 8 | g_ActiveConfig.bForceTrueColor << 9 |
++             g_ActiveConfig.bEnablePixelLighting << 10 | Puchi::g_unir_caras << 11 |
++             static_cast<u32>(g_ActiveConfig.bBBoxEnable && g_bounding_box->IsEnabled()) << 12 |
++             static_cast<u32>(bpmem.dstalpha.enable) << 13 |
++             static_cast<u32>(bpmem.dstalpha.alpha < 4) << 14;
++  c.v[n++] = bp[BPMEM_GENMODE];
++  c.v[n++] = bp[BPMEM_ZMODE];
++  c.v[n++] = bp[BPMEM_BLENDMODE];
++  c.v[n++] = bp[BPMEM_ZCOMPARE];
++  c.v[n++] = bp[BPMEM_ALPHACOMPARE] & ~0xffffu;  // sin las dos referencias, que van en los parámetros
++  c.v[n++] = bp[BPMEM_ZTEX2];
++  // De la niebla, la clase y la proyección, y si va por filas
++  c.v[n++] = bp[BPMEM_FOGPARAM3] & 0xf00000;
++  c.v[n++] = bp[BPMEM_FOGRANGE] & 0x400;
++  c.v[n++] = bp[BPMEM_IREF];
++  c.v[n++] = xf[XFMEM_SETNUMCHAN];
++  c.v[n++] = xf[XFMEM_SETNUMTEXGENS];
++  c.v[n++] = xf[XFMEM_DUALTEX];
++  c.v[n++] = 0;
++  wasm_v128_store(&c.v[n], wasm_v128_load(&bp[BPMEM_TEV_KSEL]));
++  wasm_v128_store(&c.v[n + 4], wasm_v128_load(&bp[BPMEM_TEV_KSEL + 4]));
++  wasm_v128_store(&c.v[n + 8], wasm_v128_load(&xf[XFMEM_SETCHAN0_COLOR]));
++  n += 12;
++  // De las etapas y las coordenadas, las que se usan
++  const u32 etapas = bpmem.genMode.numtevstages + 1;
++  for (u32 i = 0; i < etapas; i++)
++  {
++    c.v[n] = bp[BPMEM_IND_CMD + i];
++    c.v[n + 1] = bp[BPMEM_TEV_COLOR_ENV + 2 * i];
++    c.v[n + 2] = bp[BPMEM_TEV_ALPHA_ENV + 2 * i];
++    c.v[n + 3] = bp[BPMEM_TREF + i / 2];
++    n += 4;
++  }
++  const u32 coordenadas = std::min<u32>(std::max<u32>(bpmem.genMode.numtexgens, xfmem.numTexGen.numTexGens), 8);
++  for (u32 i = 0; i < coordenadas; i++)
++  {
++    c.v[n] = xf[XFMEM_SETTEXMTXINFO + i];
++    c.v[n + 1] = xf[XFMEM_SETPOSTMTXINFO + i];
++    n += 2;
++  }
++  while (n % 4)
++    c.v[n++] = 0;
++  c.n = n;
++
++  const bool mismos = m_puchi_clave.n == n && PuchiIguales(m_puchi_clave.v, c.v, n);
++  if (mismos && m_current_pipeline_object && !m_pipeline_config_changed)
++    return true;
++  if (!mismos)
++  {
++    m_puchi_clave.n = n;
++    std::memcpy(m_puchi_clave.v, c.v, n * sizeof(u32));
++    v128_t h = wasm_i32x4_const(0x243f6a88, 0x05a308d3, 0x13198a2e, 0x03707344);
++    for (u32 i = 0; i < n; i += 4)
++    {
++      h = wasm_i32x4_mul(wasm_v128_xor(h, wasm_v128_load(c.v + i)), wasm_i32x4_splat(0x01000193));
++      h = wasm_v128_xor(h, wasm_u32x4_shr(h, 15));
++    }
++    u32 k = wasm_i32x4_extract_lane(h, 0) * 31 + wasm_i32x4_extract_lane(h, 1);
++    k = (k * 31 + wasm_i32x4_extract_lane(h, 2)) * 31 + wasm_i32x4_extract_lane(h, 3);
++    m_puchi_casilla = (k ^ k >> 13) % PUCHI_CASILLAS;
++  }
++  if (m_puchi_tabla.empty())
++    m_puchi_tabla.resize(PUCHI_CASILLAS);
++  const PuchiCasilla& casilla = m_puchi_tabla[m_puchi_casilla];
++  if (casilla.generacion != m_puchi_generacion || casilla.clave.n != n ||
++      !PuchiIguales(casilla.clave.v, c.v, n))
++  {
++    return false;
++  }
++  m_current_pipeline_config = casilla.config;
++  m_current_pipeline_object = casilla.objeto;
++  m_pipeline_config_changed = false;
++  m_rasterization_state_changed = m_depth_state_changed = m_blending_state_changed = false;
++  m_puchi_atajado = true;
++  return true;
++}
++
++// Lo que se acaba de buscar, para la siguiente vez. Lo que aún se está compilando se vuelve a preguntar en cada dibujo
++void VertexManagerBase::PuchiAnotar()
++{
++  Puchi::g_buscados++;
++  if (m_puchi_clave.n == 0 || !m_current_pipeline_object || m_pipeline_config_changed)
++    return;
++  PuchiCasilla& casilla = m_puchi_tabla[m_puchi_casilla];
++  casilla.clave.n = m_puchi_clave.n;
++  std::memcpy(casilla.clave.v, m_puchi_clave.v, m_puchi_clave.n * sizeof(u32));
++  casilla.generacion = m_puchi_generacion;
++  casilla.objeto = m_current_pipeline_object;
++  casilla.config = m_current_pipeline_config;
++}
++#endif
++
+ void VertexManagerBase::UpdatePipelineConfig()
+ {
+   NativeVertexFormat* vertex_format = VertexLoaderManager::GetCurrentVertexFormat();
+@@ -1044,6 +1315,15 @@ void VertexManagerBase::ProcessEmulatedMesh(
+ 
+   const u32 vertex_stride = VertexLoaderManager::GetCurrentVertexFormat()->GetVertexStride();
+   const u32 index_size = m_index_generator.GetIndexLen();
++#ifdef __EMSCRIPTEN__
++  if (PuchiGL::g_cajas)
++  {
++    u32 unidades = 0;
++    for (const SubmittedSampledTexture& texture : sampled_textures)
++      unidades |= 1u << texture.index;
++    PuchiCaja(m_index_generator.GetNumVerts(), vertex_stride, unidades);
++  }
++#endif
+ 
+   u32 base_vertex, base_index;
+   CommitBuffer(m_index_generator.GetNumVerts(), vertex_stride, index_size, &base_vertex,
+@@ -1075,7 +1355,7 @@ void VertexManagerBase::DrawSubmittedDrawData(FramebufferManager* /*framebuffer_
  
    for (const SubmittedSampledTexture& texture : draw_call_data.textures)
    {
@@ -10893,7 +11657,7 @@ index 7c1f916..a768c5e 100644
    }
  
 diff --git a/Source/Core/VideoCommon/VertexManagerBase.h b/Source/Core/VideoCommon/VertexManagerBase.h
-index 84d0c54..e1ad3f0 100644
+index 84d0c54..84ef9c5 100644
 --- a/Source/Core/VideoCommon/VertexManagerBase.h
 +++ b/Source/Core/VideoCommon/VertexManagerBase.h
 @@ -99,9 +99,17 @@ public:
@@ -10923,6 +11687,63 @@ index 84d0c54..e1ad3f0 100644
    void AddIndices(OpcodeDecoder::Primitive primitive, u32 num_vertices);
    bool AreAllVerticesCulled(VertexLoaderBase* loader, OpcodeDecoder::Primitive primitive,
                              const u8* src, u32 count);
+@@ -122,6 +132,9 @@ public:
+   void FlushData(u32 count, u32 stride);
+ 
+   void Flush();
++#ifdef __EMSCRIPTEN__
++  u32 PuchiIndices() const { return m_index_generator.GetIndexLen(); }
++#endif
+   bool HasSendableVertices() const { return !m_is_flushed && !m_cull_all; }
+ 
+   void DoState(PointerWrap& p);
+@@ -136,6 +149,10 @@ public:
+   {
+     m_current_pipeline_object = nullptr;
+     m_pipeline_config_changed = true;
++#ifdef __EMSCRIPTEN__
++    m_puchi_generacion++;
++    m_puchi_clave.n = 0;
++#endif
+   }
+ 
+   // Utility pipeline drawing (e.g. EFB copies, post-processing, UI).
+@@ -260,6 +277,35 @@ private:
+   void UpdatePipelineConfig();
+   void UpdatePipelineObject();
+ 
++#ifdef __EMSCRIPTEN__
++  // Puchi (v0.144.0): los registros de los que depende la combinación de sombreadores y de estado de un dibujo. Si son
++  // los del anterior, la combinación también; si son los de otro, está en la tabla. Así no hay que calcular en cada
++  // dibujo los identificadores de sus sombreadores ni buscarlos en el mapa de Dolphin
++  struct PuchiClave
++  {
++    static constexpr u32 MAXIMO = 112;
++    u32 n = 0;  // palabras; 0, ninguna
++    alignas(16) u32 v[MAXIMO];
++  };
++  struct PuchiCasilla
++  {
++    PuchiClave clave;
++    u32 generacion = 0;
++    const AbstractPipeline* objeto = nullptr;
++    VideoCommon::GXPipelineUid config;
++  };
++  static constexpr u32 PUCHI_CASILLAS = 512;
++  bool PuchiMismos();
++  // La caja en la pantalla de los dibujos pequeños, para la cola de órdenes (PuchiCola.h)
++  void PuchiCaja(u32 vertices, u32 paso, u32 unidades);
++  void PuchiAnotar();
++  PuchiClave m_puchi_clave;
++  u32 m_puchi_casilla = 0;
++  u32 m_puchi_generacion = 1;
++  bool m_puchi_atajado = false;  // m_current_uber_pipeline_config se ha quedado atrás
++  std::vector<PuchiCasilla> m_puchi_tabla;
++#endif
++
+   bool m_is_flushed = true;
+   FlushStatistics m_flush_statistics = {};
+ 
 diff --git a/Source/Core/VideoCommon/VideoBackendBase.cpp b/Source/Core/VideoCommon/VideoBackendBase.cpp
 index 4f6eec1..00f52b8 100644
 --- a/Source/Core/VideoCommon/VideoBackendBase.cpp
@@ -11039,7 +11860,7 @@ index 4b1892a..38ef4ee 100644
    if (p.IsReadMode())
    {
 diff --git a/Source/Core/VideoCommon/XFStructs.cpp b/Source/Core/VideoCommon/XFStructs.cpp
-index 4ac11c8..2df7481 100644
+index 4ac11c8..0cd28c9 100644
 --- a/Source/Core/VideoCommon/XFStructs.cpp
 +++ b/Source/Core/VideoCommon/XFStructs.cpp
 @@ -11,6 +11,7 @@
@@ -11050,7 +11871,64 @@ index 4ac11c8..2df7481 100644
  #include "Core/System.h"
  
  #include "VideoCommon/CPMemory.h"
-@@ -277,6 +278,9 @@ void LoadIndexedXF(CPArray array, u32 index, u16 address, u8 size)
+@@ -198,6 +199,19 @@ static void XFRegWritten(Core::System& system, XFStateManager& xf_state_manager,
+   }
+ }
+ 
++// Puchi (v0.144.0): lo que se carga es lo que ya había. Escribir un registro igual no cambia nada: lo que marcó la primera
++// vez sigue marcado
++static bool XFIgual(u32 direccion, const u8* datos, u32 cuantas)
++{
++  const u32* const ahora = reinterpret_cast<const u32*>(&xfmem) + direccion;
++  for (u32 i = 0; i < cuantas; i++)
++  {
++    if (ahora[i] != Common::swap32(datos + 4 * i))
++      return false;
++  }
++  return true;
++}
++
+ void LoadXFReg(u16 base_address, u8 transfer_size, const u8* data)
+ {
+   if (base_address > XFMEM_REGISTERS_END)
+@@ -232,17 +246,32 @@ void LoadXFReg(u16 base_address, u8 transfer_size, const u8* data)
+       base_address = XFMEM_REGISTERS_START;
+     }
+ 
+-    XFMemWritten(xf_state_manager, xf_mem_transfer_size, xf_mem_base);
+-    for (u32 i = 0; i < xf_mem_transfer_size; i++)
++    // Puchi (v0.144.0): los juegos cargan a menudo la misma matriz que ya estaba
++    if ((Puchi::g_menos & Puchi::MENOS_XF) && XFIgual(xf_mem_base, data, xf_mem_transfer_size))
+     {
+-      ((u32*)&xfmem)[xf_mem_base + i] = Common::swap32(data);
+-      data += 4;
++      Puchi::g_xf_iguales++;
++      data += 4 * xf_mem_transfer_size;
++    }
++    else
++    {
++      XFMemWritten(xf_state_manager, xf_mem_transfer_size, xf_mem_base);
++      for (u32 i = 0; i < xf_mem_transfer_size; i++)
++      {
++        ((u32*)&xfmem)[xf_mem_base + i] = Common::swap32(data);
++        data += 4;
++      }
+     }
+   }
+ 
+   // write to XF regs
+   if (base_address >= XFMEM_REGISTERS_START)
+   {
++    if ((Puchi::g_menos & Puchi::MENOS_XF) && base_address < end_address &&
++        XFIgual(base_address, data, end_address - base_address))
++    {
++      Puchi::g_xf_iguales++;
++      return;
++    }
+     for (u32 address = base_address; address < end_address; address++)
+     {
+       const u32 value = Common::swap32(data);
+@@ -277,6 +306,9 @@ void LoadIndexedXF(CPArray array, u32 index, u16 address, u8 size)
          buf_size));
    }
  

@@ -181,7 +181,7 @@ const CARPETA_CACHE = '/usuario/Cache'
 const ES_LISTA_SOMBREADORES = /^[\w-]+\.uidcache$/
 
 /** Medida acumulada del núcleo (`gc_medida`) */
-const MEDIDA = { msConsola: 0, msGpu: 1, dibujos: 2, sombreadores: 3, discoKb: 4, presentadas: 5, campos: 6, dspCrc: 7, axListas: 8, aiBloques: 9, aiMax: 10, msGpuHilo: 11, msEsperaGpu: 12, dosHilos: 13, listaSombreadores: 14, msListaSombreadores: 15, kbParametros: 16, kbVertices: 17, glOrdenes: 18, sombModo: 23, sombDiferidos: 24, sombListos: 25, sombSaltados: 26, sombPendientes: 27, msSombPedir: 28, msSombConsulta: 29, msSombTerminar: 30, msSombMax: 31, sombFallidos: 32, paletas: 33, texNuevas: 34, copiasReusadas: 35, orden: 36, avisosDibujo: 37, avisosEsperados: 38, lecturasDibujo: 39, glLotes: 40, glDibujos: 41, glFundidos: 42, glSubidas: 43, listaPendientes: 44, alfaSinPoner: 45, kbSubidos: 46, msLotes: 47, msEntrega: 48, carasUnidas: 49, saltadas: 50, copiasSueltas: 51, rematadas: 52, sinAhorro: 53, escala: 57, estrenos: 58, estrenosAplazados: 59, msEstreno: 60, msEstrenoMax: 61, pasadas: 62, despertares: 70, copiasRotas: 72, apartes: 73, pegados: 74 } as const
+const MEDIDA = { msConsola: 0, msGpu: 1, dibujos: 2, sombreadores: 3, discoKb: 4, presentadas: 5, campos: 6, dspCrc: 7, axListas: 8, aiBloques: 9, aiMax: 10, msGpuHilo: 11, msEsperaGpu: 12, dosHilos: 13, listaSombreadores: 14, msListaSombreadores: 15, kbParametros: 16, kbVertices: 17, glOrdenes: 18, sombModo: 23, sombDiferidos: 24, sombListos: 25, sombSaltados: 26, sombPendientes: 27, msSombPedir: 28, msSombConsulta: 29, msSombTerminar: 30, msSombMax: 31, sombFallidos: 32, paletas: 33, texNuevas: 34, copiasReusadas: 35, orden: 36, avisosDibujo: 37, avisosEsperados: 38, lecturasDibujo: 39, glLotes: 40, glDibujos: 41, glFundidos: 42, glSubidas: 43, listaPendientes: 44, alfaSinPoner: 45, kbSubidos: 46, msLotes: 47, msEntrega: 48, carasUnidas: 49, saltadas: 50, copiasSueltas: 51, rematadas: 52, sinAhorro: 53, escala: 57, estrenos: 58, estrenosAplazados: 59, msEstreno: 60, msEstrenoMax: 61, pasadas: 62, despertares: 70, copiasRotas: 72, apartes: 73, pegados: 74, juntados: 78 } as const
 /**
  * Dos hilos con las órdenes en orden (v0.95.1): lo que tarda la consola en cada orden de dibujo, en dieciseisavos de
  * lo que dice Dolphin (16: lo de siempre). Decide cuándo sabe el juego que el dibujo ha acabado
@@ -1123,12 +1123,14 @@ export class NucleoDolphin implements NucleoMotor {
     // con el anterior y las subidas de vértices, índices y parámetros (antes, tres por dibujo), por campo. Y las veces
     // que solo cambiaba la cara que se descarta, que ya no parten el dibujo (v0.117.0). glPasadas, los cambios de destino
     // (v0.138.0): en el iPhone, cada uno carga y guarda la imagen entera
-    const gl = [MEDIDA.glLotes, MEDIDA.glDibujos, MEDIDA.glFundidos, MEDIDA.glSubidas, MEDIDA.carasUnidas, MEDIDA.pasadas, MEDIDA.apartes, MEDIDA.pegados].map((i) => this.m._gc_medida(i))
-    const [glLotes, glDibujos, glFundidos, glSubidas, glCaras, glPasadas, glApartes, glPegados] = gl.map((v, i) => redondeo((v - (this.glAntes[i] ?? 0)) / f, i === 7 ? 3 : 1))
+    const gl = [MEDIDA.glLotes, MEDIDA.glDibujos, MEDIDA.glFundidos, MEDIDA.glSubidas, MEDIDA.carasUnidas, MEDIDA.pasadas, MEDIDA.apartes, MEDIDA.pegados, MEDIDA.juntados].map((i) => this.m._gc_medida(i))
+    const [glLotes, glDibujos, glFundidos, glSubidas, glCaras, glPasadas, glApartes, glPegados, glJuntados] = gl.map((v, i) => redondeo((v - (this.glAntes[i] ?? 0)) / f, i === 7 ? 3 : 1))
     this.glAntes = gl
     Object.assign(r, { glLotes, glDibujos, glFundidos, glSubidas, glCaras, glPasadas })
     // Trozos dibujados en una imagen pequeña y los que ha habido que llevar a la grande (v0.141.0; en F-Zero GX, los retratos)
     if (glApartes) Object.assign(r, { glApartes, glPegados })
+    // Dibujos que se han unido con otro que no era el anterior, porque nada de lo de en medio los toca (v0.144.0)
+    if (glJuntados) r.glJuntados = glJuntados
     // Ahorrando batería (v0.122.0): imágenes sin dibujar por campo (0,5 en un juego a 60) copias sueltas de esas imágenes y las dibujadas después,
     // porque el juego se ha parado en ellas
     const ahorro = [MEDIDA.saltadas, MEDIDA.copiasSueltas, MEDIDA.rematadas].map((i) => this.m._gc_medida(i))

@@ -844,6 +844,7 @@ describe('ahorro automático por el calor (v0.134.0)', () => {
   function caliente() {
     const cuenta = { ms: 0.5 }
     vi.spyOn(Termometro.prototype, 'medir').mockImplementation(() => cuenta.ms)
+    vi.spyOn(Termometro.prototype, 'medirAncho').mockReturnValue(7)
     const ahorros: boolean[] = []
     let ms = 0
     const motor = {
@@ -899,6 +900,10 @@ describe('ahorro automático por el calor (v0.134.0)', () => {
     expect(m.trabajoSeg).toBeLessThan(1150)
     expect(m.calor).toBe(1.5)
     expect(m.trabajoFrio).toBe(Math.round(m.trabajoSeg! / 1.5))
+    // Y en ciclos, que no dependen de a qué velocidad lo haya puesto el iPhone (v0.144.0): 2,4 millones en 0,75 ms
+    expect(m.ghz).toBeCloseTo(3.2, 1)
+    expect(Math.abs(m.mCiclosSeg! - m.trabajoSeg! * 3.2)).toBeLessThan(40)
+    expect(m.ancho).toBe(7)
     r.parar()
   })
 })

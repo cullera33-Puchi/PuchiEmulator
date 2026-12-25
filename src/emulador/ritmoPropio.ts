@@ -23,7 +23,7 @@ import { VistasHilo } from './imagenesVistas'
 import { ControlRitmo, leerAviso, Remuestreador, type AvisoCola } from './remuestreo'
 import { crearSeguir, type Seguir } from './seguir'
 import { ModoFresco, MS_TOMA } from './fresco'
-import { Termometro } from './termometro'
+import { ghzDe, Termometro } from './termometro'
 
 /** Botones de ahora: lo que la página manda en cuanto cambia */
 export type EntradaRitmo = Omit<PeticionFotogramas, 'n'>
@@ -112,6 +112,10 @@ export interface MedidaRitmo {
   trabajoSeg?: number
   trabajoFrio?: number
   calor?: number
+  /** De media (v0.144.0): la velocidad del procesador en GHz, lo que hace en cada ciclo y los millones de ciclos por segundo */
+  ghz?: number
+  ancho?: number
+  mCiclosSeg?: number
   /**
    * Lo que tarda cada tanda fuera del trabajo del motor, en total (v0.95.1): preparar lo que se le pide y mandar la
    * imagen, el sonido y las medidas
@@ -344,7 +348,7 @@ export class RitmoPropio {
   private proximaMedida = 0
   private toma = { desde: 0, reloj: Infinity, hechos: 0, hilos: [] as number[] }
   /** Para el registro: trabajo de todos los hilos y la cuenta más corta desde la última medida */
-  private trabajos = { hilos: [] as number[], reloj: Infinity }
+  private trabajos = { hilos: [] as number[], reloj: Infinity, relojes: 0, anchos: 0, medidas: 0 }
   private trabajoTotal = 0
   /**
    * Siguiente tanda sin esperar (v0.70.0; sin pasar por la página desde la v0.81.22, `seguir.ts`): con tandas de
@@ -475,6 +479,9 @@ export class RitmoPropio {
     if (reloj > 0) {
       this.toma.reloj = Math.min(this.toma.reloj, reloj)
       this.trabajos.reloj = Math.min(this.trabajos.reloj, reloj)
+      this.trabajos.relojes += reloj
+      this.trabajos.anchos += this.termometro.medirAncho(reloj)
+      this.trabajos.medidas++
     }
     const t = this.toma
     const ms = ahora - t.desde
@@ -496,16 +503,27 @@ export class RitmoPropio {
 
   /**
    * La cifra para comparar versiones (v0.134.0): ms de trabajo del iPhone por cada segundo de juego, sumando los hilos, y los
-   * mismos con el procesador del iPhone en su mejor momento (`trabajoFrio`), que no dependen de lo caliente que esté
+   * mismos con el procesador del iPhone en su mejor momento (`trabajoFrio`), que no dependen de lo caliente que esté. Desde la
+   * v0.144.0, también en ciclos (`mCiclosSeg`): el iPhone baja la velocidad cuando le sobra, y entonces los milisegundos suben
+   * aunque el trabajo sea el mismo
    */
-  private medidaTrabajo(ms: number): Pick<MedidaRitmo, 'trabajoSeg' | 'trabajoFrio' | 'calor'> {
+  private medidaTrabajo(ms: number): Pick<MedidaRitmo, 'trabajoSeg' | 'trabajoFrio' | 'calor' | 'ghz' | 'ancho' | 'mCiclosSeg'> {
     const hilos = this.hilosAhora()
     const antes = this.trabajos
-    this.trabajos = { hilos, reloj: Infinity }
+    this.trabajos = { hilos, reloj: Infinity, relojes: 0, anchos: 0, medidas: 0 }
     if (antes.hilos.length !== hilos.length || ms < 1000) return {}
     const seg = hilos.reduce((s, v, i) => s + Math.max(0, v - antes.hilos[i]), 0) / (ms / 1000)
     const calor = this.fresco.calor(Number.isFinite(antes.reloj) ? antes.reloj : 0)
-    return { trabajoSeg: Math.round(seg), ...(Number.isFinite(antes.reloj) ? { trabajoFrio: Math.round(seg / calor), calor: Math.round(calor * 100) / 100 } : {}) }
+    if (!antes.medidas) return { trabajoSeg: Math.round(seg) }
+    const ghz = ghzDe(antes.relojes / antes.medidas)
+    return {
+      trabajoSeg: Math.round(seg),
+      trabajoFrio: Math.round(seg / calor),
+      calor: Math.round(calor * 100) / 100,
+      ghz: Math.round(ghz * 100) / 100,
+      ancho: Math.round((antes.anchos / antes.medidas) * 10) / 10,
+      mCiclosSeg: Math.round(seg * ghz),
+    }
   }
 
   /**

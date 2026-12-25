@@ -15,6 +15,7 @@ import {
   duracion,
   duracionCorta,
   franjaFavorita,
+  juegosDeColumna,
   porConsola,
   porHora,
   porJuego,
@@ -22,6 +23,7 @@ import {
   records,
   total,
   type Columna,
+  type FilaJuego,
   type Periodo,
   type SesionJuego,
 } from '../lib/estadisticas'
@@ -61,15 +63,42 @@ function Cifra({ icono: Icono, valor, texto }: { icono: typeof Clock; valor: str
   )
 }
 
-/** Columnas de un solo tono con detalle al tocar o pasar por encima de cada una. */
-function GraficoColumnas({ datos, etiquetaCada = 1, resumen, testid }: { datos: Columna[]; etiquetaCada?: number; resumen: string; testid?: string }) {
+/** La carátula de un juego en pequeño o, sin ella, las letras de su consola con su color. */
+function Miniatura({ juego, imagen, numero }: { juego: FilaJuego; imagen?: string; numero?: number }) {
+  const info = SISTEMAS[juego.sistema]
+  return (
+    <span className="relative size-11 shrink-0 overflow-hidden rounded-lg" style={{ background: info.color }}>
+      {imagen ? <img decoding="sync" src={imagen} alt="" className="h-full w-full object-cover" /> : <span className="grid h-full place-items-center texto-10 font-bold text-white">{info.corto}</span>}
+      {numero !== undefined && <span className="absolute top-0.5 left-0.5 grid size-4 place-items-center rounded-full bg-black/55 texto-10 font-bold text-white">{numero}</span>}
+    </span>
+  )
+}
+
+/** Cuántos juegos se ven debajo del gráfico antes de «Ver los N». */
+const JUEGOS_COLUMNA = 5
+
+/**
+ * Columnas de un solo tono. Al tocar una, su tiempo encima y, debajo, los juegos de ese día, mes u hora (v0.144.0, petición del
+ * usuario). Con el ratón, pasar por encima enseña el tiempo y el clic deja fija la columna, con sus juegos.
+ */
+function GraficoColumnas({ datos, etiquetaCada = 1, resumen, juegosDe, caratulas }: { datos: Columna[]; etiquetaCada?: number; resumen: string; juegosDe: (clave: string) => FilaJuego[]; caratulas: Map<string, string> }) {
   const [elegida, setElegida] = useState<number | null>(null)
+  const [fija, setFija] = useState<number | null>(null)
+  const [todos, setTodos] = useState(false)
   const tipoToque = useRef('')
   const max = Math.max(...datos.map((d) => d.ms), 1)
   const detalle = elegida !== null ? datos[elegida] : null
+  const juegos = useMemo(() => (fija !== null && datos[fija] ? juegosDe(datos[fija].clave) : []), [fija, datos, juegosDe])
+  const maxJuego = Math.max(juegos[0]?.ms ?? 1, 1)
+  const tocar = (i: number) => {
+    setTodos(false)
+    // Con el dedo, tocar la elegida la quita; con el ratón sigue debajo del cursor (v0.41.0, visto con WebKit)
+    setElegida(fija === i && tipoToque.current !== 'mouse' ? null : i)
+    setFija(fija === i ? null : i)
+  }
   return (
-    <div data-testid={testid}>
-      <p className="mb-3 min-h-5 texto-15" aria-live="polite">
+    <div>
+      <p className="mb-2 min-h-5 texto-15" aria-live="polite">
         {detalle ? (
           <>
             <span>{detalle.titulo.charAt(0).toUpperCase() + detalle.titulo.slice(1)}</span>: <span className="font-semibold tabular-nums">{detalle.ms ? duracion(detalle.ms) : 'sin jugar'}</span>
@@ -78,12 +107,13 @@ function GraficoColumnas({ datos, etiquetaCada = 1, resumen, testid }: { datos: 
           <span className="text-zinc-500">{resumen}</span>
         )}
       </p>
-      <div className="relative h-36" role="group" aria-label={resumen} onPointerLeave={(e) => e.pointerType === 'mouse' && setElegida(null)}>
+      {/* En su propia línea: encima de la raya, la primera columna la tapaba (v0.144.0) */}
+      <p className="mb-0.5 texto-11 text-zinc-400 tabular-nums" aria-hidden data-testid="maximo">
+        {duracionCorta(max)}
+      </p>
+      <div className="relative h-36" role="group" aria-label={resumen} onPointerLeave={(e) => e.pointerType === 'mouse' && setElegida(fija)}>
         {/* Referencia: el máximo, con una línea fina y recesiva */}
         <span className="absolute top-0 right-0 left-0 border-t border-zinc-200 dark:border-zinc-800" aria-hidden />
-        <span className="absolute -top-2.5 left-0 bg-white pr-1 texto-11 text-zinc-400 tabular-nums dark:bg-zinc-900" aria-hidden>
-          {duracionCorta(max)}
-        </span>
         <div className="absolute inset-0 flex items-end gap-[2px] border-b border-zinc-300 dark:border-zinc-700">
           {datos.map((d, i) => (
             <button
@@ -92,9 +122,8 @@ function GraficoColumnas({ datos, etiquetaCada = 1, resumen, testid }: { datos: 
               aria-label={`${d.titulo}: ${d.ms ? duracion(d.ms) : 'sin jugar'}`}
               onPointerEnter={(e) => e.pointerType === 'mouse' && setElegida(i)}
               onPointerDown={(e) => (tipoToque.current = e.pointerType)}
-              // Con el dedo, tocar la elegida la quita; con el ratón ya se eligió al pasar por encima y el
-              // clic la dejaba sin elegir (v0.41.0, visto con WebKit)
-              onClick={() => setElegida(tipoToque.current === 'mouse' ? i : elegida === i ? null : i)}
+              aria-pressed={fija === i}
+              onClick={() => tocar(i)}
             >
               <span
                 className={`block w-full max-w-6 rounded-t-[4px] transition-opacity ${elegida === null || elegida === i ? 'opacity-100' : 'opacity-40'} bg-acento dark:bg-acento-oscuro`}
@@ -111,6 +140,18 @@ function GraficoColumnas({ datos, etiquetaCada = 1, resumen, testid }: { datos: 
           </span>
         ))}
       </div>
+      {juegos.length > 0 && (
+        <div className="mt-3 border-t border-zinc-200 pt-1 dark:border-zinc-800" data-testid="juegos-columna">
+          {(todos ? juegos : juegos.slice(0, JUEGOS_COLUMNA)).map((j) => (
+            <FilaBarra key={j.juegoId} izquierda={<Miniatura juego={j} imagen={caratulas.get(j.juegoId)} />} titulo={j.nombre} subtitulo={`${SISTEMAS[j.sistema].nombre}, ${plural(j.sesiones, 'partida', 'partidas')}`} valor={duracion(j.ms)} proporcion={j.ms / maxJuego} />
+          ))}
+          {juegos.length > JUEGOS_COLUMNA && (
+            <button className="boton-texto mt-1 texto-15" onClick={() => setTodos(!todos)}>
+              {todos ? 'Ver menos' : `Ver los ${juegos.length}`}
+            </button>
+          )}
+        </div>
+      )}
     </div>
   )
 }
@@ -171,6 +212,8 @@ export function Estadisticas({ alVolver }: { alVolver: () => void }) {
     const dias = cols.length
     return {
       total: t,
+      // Los juegos de cada columna salen de las mismas partidas del periodo
+      juegosDe: (clave: string) => juegosDeColumna(del, clave),
       sesiones: del.length,
       juegos,
       consolas,
@@ -183,7 +226,7 @@ export function Estadisticas({ alVolver }: { alVolver: () => void }) {
     }
   }, [sesiones, periodo, ahora])
 
-  const horasColumnas: Columna[] = (d?.horas ?? []).map((ms, h) => ({ clave: String(h), etiqueta: String(h), titulo: `De ${h}:00 a ${h + 1}:00`, ms }))
+  const horasColumnas: Columna[] = useMemo(() => (d?.horas ?? []).map((ms, h) => ({ clave: String(h), etiqueta: String(h), titulo: `De ${h}:00 a ${h + 1}:00`, ms })), [d])
   const maxJuego = Math.max(...(d?.juegos.map((j) => j.ms) ?? [1]), 1)
   const maxConsola = Math.max(...(d ? [...d.consolas.values()] : [1]), 1)
 
@@ -228,9 +271,12 @@ export function Estadisticas({ alVolver }: { alVolver: () => void }) {
 
             <Tarjeta titulo={periodo === 'semana' || periodo === 'mes' ? 'Tiempo por día' : 'Tiempo por mes'} testid="grafico-tiempo">
               <GraficoColumnas
+                key={periodo}
+                juegosDe={d.juegosDe}
+                caratulas={caratulas}
                 datos={d.cols}
                 etiquetaCada={periodo === 'mes' ? 5 : 1}
-                resumen={d.records.mejorDia ? `Tu mejor día: ${cuandoCorto(new Date(d.records.mejorDia.clave + 'T12:00').getTime(), ahora)}, ${duracion(d.records.mejorDia.ms)}` : 'Toca una barra para ver su tiempo'}
+                resumen={d.records.mejorDia ? `Tu mejor día: ${cuandoCorto(new Date(d.records.mejorDia.clave + 'T12:00').getTime(), ahora)}, ${duracion(d.records.mejorDia.ms)}` : 'Toca una barra para ver a qué jugaste'}
               />
             </Tarjeta>
 
@@ -238,16 +284,10 @@ export function Estadisticas({ alVolver }: { alVolver: () => void }) {
               <Tarjeta titulo="Tus juegos" testid="tus-juegos">
                 {(todos ? d.juegos : d.juegos.slice(0, 6)).map((j, i) => {
                   const info = SISTEMAS[j.sistema]
-                  const imagen = caratulas.get(j.juegoId)
                   return (
                     <FilaBarra
                       key={j.juegoId}
-                      izquierda={
-                        <span className="relative size-11 shrink-0 overflow-hidden rounded-lg" style={{ background: info.color }}>
-                          {imagen ? <img decoding="sync" src={imagen} alt="" className="h-full w-full object-cover" /> : <span className="grid h-full place-items-center texto-10 font-bold text-white">{info.corto}</span>}
-                          <span className="absolute top-0.5 left-0.5 grid size-4 place-items-center rounded-full bg-black/55 texto-10 font-bold text-white">{i + 1}</span>
-                        </span>
-                      }
+                      izquierda={<Miniatura juego={j} imagen={caratulas.get(j.juegoId)} numero={i + 1} />}
                       titulo={j.nombre}
                       subtitulo={`${info.nombre}, ${plural(j.sesiones, 'partida', 'partidas')}, ${cuandoCorto(j.ultima, ahora)}`}
                       valor={duracion(j.ms)}
@@ -276,7 +316,7 @@ export function Estadisticas({ alVolver }: { alVolver: () => void }) {
             )}
 
             <Tarjeta titulo="Cuándo juegas" testid="cuando-juegas">
-              <GraficoColumnas datos={horasColumnas} etiquetaCada={6} resumen={d.franja ? `Juegas sobre todo ${d.franja}` : 'Toca una barra para ver su tiempo'} />
+              <GraficoColumnas key={periodo} juegosDe={d.juegosDe} caratulas={caratulas} datos={horasColumnas} etiquetaCada={6} resumen={d.franja ? `Juegas sobre todo ${d.franja}` : 'Toca una barra para ver a qué jugaste'} />
             </Tarjeta>
 
             <Tarjeta titulo="Récords">

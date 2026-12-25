@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { columnas, delPeriodo, duracion, duracionCorta, franjaFavorita, porConsola, porDia, porHora, porJuego, racha, records, total, type SesionJuego } from './estadisticas'
+import { columnas, delPeriodo, duracion, duracionCorta, franjaFavorita, juegosDeColumna, porConsola, porDia, porHora, porJuego, racha, records, total, type SesionJuego } from './estadisticas'
 
 const t = (d: number, h: number, m = 0) => new Date(2026, 10, d, h, m).getTime()
 const MIN = 60_000
@@ -22,6 +22,17 @@ describe('duración', () => {
 })
 
 describe('reparto por días y horas', () => {
+  it('los juegos de una columna: del día, del mes y de la hora, de más a menos y con su parte de lo que cruza', () => {
+    const ss = [sesion('a', t(14, 23, 30), 60), sesion('b', t(14, 10), 45), sesion('a', t(14, 9), 5), sesion('c', t(15, 10, 50), 20), { ...sesion('d', t(14, 12), 10), ms: 0 }]
+    const de = (clave: string) => juegosDeColumna(ss, clave).map((j) => [j.juegoId, Math.round(j.ms / MIN), j.sesiones])
+    expect(de('2026-11-14')).toEqual([['b', 45, 1], ['a', 35, 2]])
+    expect(de('2026-11-15')).toEqual([['a', 30, 1], ['c', 20, 1]])
+    expect(de('2026-11')).toEqual([['a', 65, 2], ['b', 45, 1], ['c', 20, 1]])
+    expect(de('2026-10')).toEqual([])
+    expect(de('10')).toEqual([['b', 45, 1], ['c', 10, 1]])
+    expect(de('1')).toEqual([])
+  })
+
   it('una sesión que cruza la medianoche se reparte entre los dos días', () => {
     const d = porDia([sesion('a', t(14, 23, 30), 60)])
     expect(d.get('2026-11-14')).toBeCloseTo(30 * MIN)

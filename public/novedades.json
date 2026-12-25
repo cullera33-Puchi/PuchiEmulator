@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.144.0",
+    "fecha": "25/12/2026",
+    "cambios": [
+      "GameCube: el procesador del iPhone trabaja menos en todos los juegos. En F-Zero GX, alrededor de un 17 % menos.",
+      "También cuesta menos preparar los dibujos: en F-Zero GX, un 18 % menos.",
+      "«FSR 720», nuevo en «Mejorar imagen» (PlayStation 2 y GameCube): juega con la resolución en x1 y que el filtro la suba a 720 líneas.",
+      "En Estadísticas, toca una barra y verás a qué jugaste ese día, ese mes o a esa hora."
+    ]
+  },
+  {
     "version": "0.143.0",
     "fecha": "25/12/2026",
     "cambios": [

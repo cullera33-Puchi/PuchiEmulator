@@ -1915,6 +1915,17 @@ test('tiempo jugado: se cuenta al jugar y se ve en la biblioteca, el detalle y l
   // Al tocar la columna de hoy se ve su tiempo
   await page.getByTestId('grafico-tiempo').getByRole('button').last().click()
   await expect(page.getByTestId('grafico-tiempo')).toContainText(/: \d+ s/)
+  // Y los juegos de ese día, debajo (v0.144.0); otro toque los quita. La etiqueta del máximo, por encima de las columnas
+  const deHoy = page.getByTestId('grafico-tiempo').getByTestId('juegos-columna')
+  await expect(deHoy).toContainText('prueba')
+  await expect(deHoy).toContainText('Game Boy Advance, 1 partida')
+  const maximo = (await page.getByTestId('grafico-tiempo').getByTestId('maximo').boundingBox())!
+  const columna = (await page.getByTestId('grafico-tiempo').getByRole('button').last().boundingBox())!
+  expect(maximo.y + maximo.height).toBeLessThanOrEqual(columna.y + 1)
+  await page.getByTestId('grafico-tiempo').getByRole('button').last().click()
+  await expect(deHoy).toBeHidden()
+  await page.getByTestId('cuando-juegas').getByRole('button', { name: /: \d+ s$/ }).first().click()
+  await expect(page.getByTestId('cuando-juegas').getByTestId('juegos-columna')).toContainText('prueba')
   for (const periodo of ['Mes', 'Año', 'Siempre']) {
     await page.getByRole('radio', { name: periodo }).click()
     await expect(page.getByTestId('total')).toContainText(/\d+ s/)
@@ -8519,7 +8530,7 @@ for (const [consola, disco, base, exacta] of [
       )
       .toBeGreaterThanOrEqual(3)
     // Con FSR, los puntos que ocupa en la pantalla
-    await elegir('Con FSR')
+    await elegir('FSR 900')
     const enPantalla = await pantalla.evaluate((c: HTMLCanvasElement) => `${Math.round(parseFloat(c.style.width) * devicePixelRatio)}x${Math.round(parseFloat(c.style.height) * devicePixelRatio)}`)
     expect(Number(enPantalla.split('x')[0])).toBeGreaterThan(900)
     await expect.poll(medida, { timeout: 20_000 }).toBe(enPantalla)
@@ -8532,6 +8543,13 @@ for (const [consola, disco, base, exacta] of [
     expect(await puntos()).toBeLessThan(1.11)
     expect(diferencia(await muestra(), antes)).toBeLessThan(6)
     await page.setViewportSize(vertical)
+    await expect.poll(medida, { timeout: 20_000 }).toBe(enPantalla)
+    // «FSR 720» (v0.144.0): los puntos de 960 x 720
+    await elegir('FSR 720')
+    await expect.poll(puntos, { timeout: 20_000 }).toBeLessThan(0.7)
+    expect(await puntos()).toBeGreaterThan(0.68)
+    expect(diferencia(await muestra(), antes)).toBeLessThan(6)
+    await elegir('FSR 900')
     await expect.poll(medida, { timeout: 20_000 }).toBe(enPantalla)
     // Y la del juego sigue siendo la suya para lo demás (los filtros de la pantalla van por sus puntos)
     // La miniatura de un guardado, a 640 x 480 aunque la imagen sea más grande
@@ -8558,8 +8576,8 @@ for (const [consola, disco, base, exacta] of [
         { timeout: 20_000 },
       )
       .toBe('640x480')
-    // Bordes suaves: a la medida de la imagen del juego
-    await elegir('Bordes suaves')
+    // Bordes: a la medida de la imagen del juego
+    await elegir('Bordes')
     await expect.poll(medida, { timeout: 20_000 }).toContain(exacta)
     expect(diferencia(await muestra(), antes)).toBeLessThan(6)
     // Y quitarla deja la imagen de antes
@@ -8618,6 +8636,7 @@ test('GameCube: con «Ahorrar batería» se dibuja una de cada dos imágenes, si
 for (const { disco, que } of [
   { disco: 'prueba-gc-borrados', que: 'lo que se borra tarde, las copias de un trozo borrado y los parámetros que no se mandan dejan la misma imagen, de x1 a x1,75 (v0.138.0)' },
   { disco: 'prueba-gc-aparte', que: 'lo que se dibuja en un trozo para copiarlo va a una imagen pequeña, y si algo no cabe vuelve a la grande, con la misma imagen, de x1 a x1,75 (v0.141.0)' },
+  { disco: 'prueba-gc-juntar', que: 'los dibujos pequeños que se unen con otro anterior dejan la misma imagen que uno a uno, de x1 a x1,75 (v0.144.0)' },
 ])
   test(`GameCube: ${que}`, async ({ page, browserName }) => {
     test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
@@ -8647,6 +8666,10 @@ for (const { disco, que } of [
       const medidas = async (cual: string) => Math.max(0, ...(await deRegistro(page, 'Rendimiento')).map((r) => Number(r.detalle?.[cual] ?? 0)))
       await expect.poll(() => medidas('glApartes'), { timeout: 60_000 }).toBeGreaterThan(1)
       await expect.poll(() => medidas('glPegados'), { timeout: 60_000 }).toBeGreaterThan(0)
+    }
+    if (disco === 'prueba-gc-juntar') {
+      const juntados = async () => Math.max(0, ...(await deRegistro(page, 'Rendimiento')).map((r) => Number(r.detalle?.glJuntados ?? 0)))
+      await expect.poll(juntados, { timeout: 60_000 }).toBeGreaterThan(3)
     }
     // Con decimales, las zonas que se copian tienen que caer en su sitio (x1,25 y x1,75, v0.140.0)
     for (const [f, lienzo] of [['x1,25', '800x600'], ['x1,5', '960x720'], ['x1,75', '1120x840']] as const) {

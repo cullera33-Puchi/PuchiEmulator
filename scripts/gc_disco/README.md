@@ -31,6 +31,7 @@ El resultado es reproducible: con el mismo compilador sale byte a byte igual.
 | `prueba-gc-ahorro.iso` | 32 KB | El programa compilado con `COPIAS_SUELTAS`: copias de la imagen que no se hacen siempre (v0.122.0) |
 | `prueba-gc-borrados.iso` | 32 KB | El programa compilado con `BORRADOS`: trozos borrados y copiados, y parámetros que el sombreador no lee (v0.138.0) |
 | `prueba-gc-aparte.iso` | 64 KB | El programa compilado con `APARTE`: trozos que se dibujan solo para copiarlos (v0.141.0) |
+| `prueba-gc-juntar.iso` | 32 KB | El programa compilado con `JUNTAR`: dibujos pequeños que se unen con otro anterior (v0.144.0) |
 
 ## El disco
 
@@ -234,3 +235,5 @@ Con «Ahorrar batería», la app no dibuja una de cada dos imágenes en los jueg
 ## El disco con trozos aparte (v0.141.0)
 
 `prueba-gc-aparte.iso` lleva ocho cuadros en el mismo sitio, para lo que el núcleo dibuja en una imagen pequeña porque el juego solo lo quiere para copiarlo. De izquierda a derecha: un trozo que baja más que la pantalla, con la profundidad borrada en la imagen anterior (como en F-Zero GX); una copia a la mitad; un trozo a medio dibujar; tres que una vez de cada 80 hacen algo que no cabe en la imagen pequeña (dibujar fuera, dejar la profundidad y copiar un rectángulo más grande) y guardan lo que salió esa vez; dos copias del mismo trozo con un dibujo en medio; y uno que se queda borrado a la vista. Bien hecho, todos verdes.
+
+`prueba-gc-juntar.iso` lleva otros ocho, para los dibujos pequeños que el núcleo une con uno anterior del mismo estado: verdes si el orden sigue siendo el del juego y rojos si alguno se adelanta. Un verde con mezcla sobre un rojo sin ella; al revés, con otro dibujo del primer estado antes; igual, tapando solo una parte; recortes distintos; dos sumas de color; tiras; la vista movida entre medias, y dos texturas. En la fila de arriba van los dibujos que sí se unen (`glJuntados` en «Rendimiento»). Con la comprobación de lo que se pisa quitada, tres salen rojos.

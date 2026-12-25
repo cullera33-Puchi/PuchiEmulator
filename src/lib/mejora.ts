@@ -6,8 +6,8 @@
 import { clavePsx } from './resolucion'
 import type { Sistema } from './sistemas'
 
-/** «no», la imagen tal cual; «bordes», suavizada; «nitida», además escalada a la pantalla y afilada */
-export type MejoraImagen = 'no' | 'bordes' | 'nitida'
+/** «no», la imagen tal cual; «bordes», suavizada; «nitida», además escalada a la pantalla y afilada; «ligera» (v0.144.0), igual, a 720 líneas */
+export type MejoraImagen = 'no' | 'bordes' | 'ligera' | 'nitida'
 
 /** Consolas cuyo núcleo lleva los filtros */
 const CON_MEJORA: readonly Sistema[] = ['ps2', 'gc']
@@ -48,12 +48,21 @@ const TOPE = 2560
  */
 const PUNTOS_NITIDA = 1_100_000
 
-const MODOS: readonly MejoraImagen[] = ['no', 'bordes', 'nitida']
+/**
+ * Los de «FSR 720» (v0.144.0, petición del usuario: jugar a la resolución de la consola y que lo suba el filtro): 960 x 720 a 4:3,
+ * un 37 % menos en el filtro y en las copias hasta la pantalla. También en la tele: quien la elige quiere que gaste poco. Si el
+ * juego ya dibuja más líneas, el núcleo solo afila.
+ */
+const PUNTOS_LIGERA = 960 * 720
+
+/** Los modos del núcleo (`nucleos/mejora/mejora.js`): los dos de FSR son el mismo, a otra medida */
+const MODOS: Record<MejoraImagen, number> = { no: 0, bordes: 1, ligera: 2, nitida: 2 }
 
 /** Lo que se le dice al núcleo: «modo,ancho,alto», con la medida de la imagen en puntos de la pantalla */
 export function valorMejora(m: MejoraImagen | undefined, ancho: number, alto: number, enLaTele = false): string {
-  const modo = Math.max(0, MODOS.indexOf(m ?? 'no'))
-  const puntos = modo === 2 && !enLaTele ? Math.sqrt(PUNTOS_NITIDA / Math.max(ancho * alto, 1)) : 1
+  const modo = MODOS[m ?? 'no'] ?? 0
+  const tope = m === 'ligera' ? PUNTOS_LIGERA : m === 'nitida' && !enLaTele ? PUNTOS_NITIDA : Infinity
+  const puntos = Math.sqrt(tope / Math.max(ancho * alto, 1))
   const f = Math.min(1, puntos, TOPE / Math.max(ancho, alto, 1))
   return [modo, Math.round(ancho * f), Math.round(alto * f)].join(',')
 }

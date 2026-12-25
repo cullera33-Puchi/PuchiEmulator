@@ -292,12 +292,14 @@ def main():
         dol_ahorro, _ = compilar(obj, suma, 'COPIAS_SUELTAS')
         dol_borrados, _ = compilar(obj, suma, 'BORRADOS')
         dol_aparte, _ = compilar(obj, suma, 'APARTE')
+        dol_juntar, _ = compilar(obj, suma, 'JUNTAR')
         dol, cargador = compilar(obj, suma)
     for nombre, modo, ejecutable in (('prueba-gc.iso', 0, dol), ('prueba-gc-carga.iso', 1, dol),
                                      ('prueba-gc-cambia.iso', 0, dol_cambia),
                                      ('prueba-gc-ahorro.iso', 0, dol_ahorro),
                                      ('prueba-gc-borrados.iso', 0, dol_borrados),
-                                     ('prueba-gc-aparte.iso', 0, dol_aparte)):
+                                     ('prueba-gc-aparte.iso', 0, dol_aparte),
+                                     ('prueba-gc-juntar.iso', 0, dol_juntar)):
         imagen, colocados = disco(ejecutable, cargador, [('config.bin', configuracion(modo)),
                                                          ('textura.bin', tex)])
         (salida / nombre).write_bytes(imagen)

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { ModoFresco, type TomaFresco } from './fresco'
-import { Termometro } from './termometro'
+import { ghzDe, Termometro } from './termometro'
 
 const normal: TomaFresco = { reloj: 0.4, ocupacion: 0.7, velocidad: 1 }
 const pasa = (f: ModoFresco, n: number, t: Partial<TomaFresco> = {}) => Array.from({ length: n }, () => f.toma({ ...normal, ...t }))
@@ -52,5 +52,16 @@ describe('modo fresco (v0.134.0)', () => {
     const ms = Array.from({ length: 20 }, () => t.medir())
     expect(Math.min(...ms)).toBeGreaterThan(0.05)
     expect(Math.min(...ms)).toBeLessThan(20)
+  })
+
+  it('y cuántas operaciones hace el núcleo en cada ciclo (v0.144.0)', () => {
+    const t = new Termometro()
+    for (let k = 0; k < 10; k++) t.medirAncho(t.medir())
+    const anchos = Array.from({ length: 20 }, () => t.medirAncho(t.medir())).sort((a, b) => a - b)
+    // Más de una (las cadenas van a la vez) y menos de las que caben en cualquier procesador de hoy
+    expect(anchos[10]).toBeGreaterThan(1)
+    expect(anchos[10]).toBeLessThan(20)
+    expect(t.medirAncho(0)).toBe(0)
+    expect(ghzDe(0.6)).toBeCloseTo(4)
   })
 })

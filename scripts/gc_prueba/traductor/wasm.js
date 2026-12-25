@@ -39,6 +39,8 @@
     load32_zero: 0x5C, load64_zero: 0x5D, store32_lane: 0x5A, store64_lane: 0x5B, load: 0x00, store: 0x0B, constante: 0x0C, shuffle: 0x0D, swizzle: 0x0E,
     i32x4_splat: 0x11, f32x4_splat: 0x13, f64x2_splat: 0x14, i32x4_extract: 0x1B, i32x4_replace: 0x1C, f32x4_extract: 0x1F, f64x2_extract: 0x21, f64x2_replace: 0x22,
     f32x4_demote: 0x5E, f64x2_promote: 0x5F, and: 0x4E, andnot: 0x4F, or: 0x50, any_true: 0x53, i32x4_eq: 0x37, f64x2_ne: 0x48,
+    bitselect: 0x52, i64x2_extract: 0x1D, f32x4_replace: 0x20, f32x4_eq: 0x41, f32x4_ne: 0x42, f32x4_ge: 0x46, f32x4_abs: 0xE0, f32x4_neg: 0xE1,
+    f32x4_add: 0xE4, f32x4_sub: 0xE5, f32x4_mul: 0xE6, f32x4_div: 0xE7, f32x4_madd: 0x105,
   };
 
   class Bytes {
@@ -79,14 +81,14 @@
 
   // Cuerpo de función: emisión de instrucciones.
   class Codigo extends Bytes {
-    constructor(cap) { super(cap); this.fijas = null; this.pistas = []; }
+    constructor(cap) { super(cap); this.fijas = null; this.base = null; this.pistas = []; }
     empezar() { this.n = 0; this.pistas.length = 0; return this; }
     // Pistas para el motor (v0.132.0): el `if` o el `br_if` que viene ahora no se toma casi nunca, o casi siempre. Safari
     // pone aparte el código de lo que casi nunca pasa y deja los registros para lo demás
     raro() { this.pistas.push(this.n, 0); return this; }
     normal() { this.pistas.push(this.n, 1); return this; }
     op(o) { return this.u8(o); }
-    i32(v) { if (this.fijas !== null && this.fijas.i32.has(v | 0)) return this.get(this.fija('i32', v | 0)); this.u8(O.i32_const); return this.s32(v); }
+    i32(v) { if (this.base !== null && this.base.v === (v | 0)) return this.get(this.deBase()); if (this.fijas !== null && this.fijas.i32.has(v | 0)) return this.get(this.fija('i32', v | 0)); this.u8(O.i32_const); return this.s32(v); }
     i64(v) { if (this.fijas !== null && this.fijas.i64.has(BigInt.asIntN(64, BigInt(v)))) return this.get(this.fija('i64', BigInt.asIntN(64, BigInt(v)))); this.u8(O.i64_const); return this.s64(v); }
     f64c(v) { if (this.fijas !== null) return this.get(this.fija('f64', Object.is(v, -0) ? '-0' : v)); this.u8(O.f64_const); return this.f64(v); }
     get(i) { this.u8(O.local_get); return this.u32(i); }
@@ -101,15 +103,23 @@
     // en lugar de 5 a 18. Al compilador definitivo le da igual, pero Safari no pasa a él las funciones de más de 100.000
     // bytes, y todo lo demás (validar, guardar, compilar) cuesta por byte. conFijas empieza; ponerFijas las pone delante
     conFijas(i32, i64, nuevoLocal) { this.fijas = { i32, i64, nuevoLocal, mapa: new Map() }; }
+    // La dirección que más se usa (la del bloque de estado), en una variable que se pone al empezar con una global del módulo
+    // (v0.144.0). Con una constante, el compilador definitivo de Safari vuelve a sumarla a la memoria en cada acceso: no ve que
+    // dos direcciones constantes son la misma. Con un valor que no conoce, la suma una sola vez por función
+    conBase(v, global, nuevoLocal) { this.base = { v: v | 0, global, nuevoLocal, l: -1 }; }
+    deBase() { const b = this.base; if (b.l < 0) b.l = b.nuevoLocal('i32'); return b.l; }
+    // Una constante que solo hace falta donde casi nunca se pasa, de una global: las constantes que se usan en dos de esos
+    // sitios, Safari las calcula antes de los dos, en lo que siempre se hace
+    global(i) { this.u8(O.global_get); return this.u32(i); }
     fija(tipo, v) {
       const k = tipo + ':' + v; let l = this.fijas.mapa.get(k);
       if (l === undefined) this.fijas.mapa.set(k, l = this.fijas.nuevoLocal(tipo === 'nan' ? 'f64' : tipo));
       return l;
     }
     ponerFijas() {
-      const m = this.fijas.mapa; this.fijas = null;
-      if (!m.size) return;
+      const m = this.fijas !== null ? this.fijas.mapa : [], b = this.base; this.fijas = null; this.base = null;
       const fin = this.n;
+      if (b !== null && b.l >= 0) { this.global(b.global); this.set(b.l); }
       for (const [k, l] of m) {
         const v = k.slice(k.indexOf(':') + 1);
         if (k.startsWith('i32')) this.i32(+v); else if (k.startsWith('i64')) this.i64(BigInt(v)); else if (k.startsWith('f64')) this.f64c(v === '-0' ? -0 : +v);
@@ -117,6 +127,7 @@
         else { this.u8(0xFD); this.u32(V.constante); this.todos(v.split(',').map(Number)); }
         this.set(l);
       }
+      if (this.n === fin) return;
       const z = this.b.slice(fin, this.n);
       this.b.copyWithin(z.length, 0, fin); this.b.set(z, 0);
       for (let i = 0; i < this.pistas.length; i += 2) this.pistas[i] += z.length;
@@ -150,6 +161,7 @@
       this.tabla = null;      // {min}
       this.elementos = [];    // {offset, funcs}
       this.datos = [];        // {offset, bytes}
+      this.globales = [];     // las del módulo, que cambian (así no son constantes para el compilador): {tipo, valor}
       this.palabras = [];     // [offset, valor, ...]: segmentos de 4 bytes (van antes que datos)
     }
     tipo(params, results) {
@@ -169,6 +181,8 @@
     // Global importada (v0.81.14): la casilla de la tabla donde va un módulo reubicable (su segmento de
     // elementos empieza en global.get de ella). Índice de global (las importadas van primero).
     importarGlobal(mod, nombre, tipo) { this.imports.push({ mod, nombre, clase: 3, tipoValor: tipo }); return this.imports.filter((x) => x.clase === 3).length - 1; }
+    // Global propia (i32), después de todas las importadas
+    ponerGlobal(valor) { this.globales.push(valor | 0); return this.imports.filter((x) => x.clase === 3).length + this.globales.length - 1; }
     // Reserva una función (para poder llamarla antes de tener su código); devuelve su índice.
     reservar(params, results) {
       const f = { tipo: this.tipo(params, results), locales: [], codigo: null };
@@ -210,6 +224,7 @@
       });
       seccion(3, (s) => { s.u32(this.funciones.length); for (const f of this.funciones) s.u32(f.tipo); });
       if (this.tabla) seccion(4, (s) => { s.u32(1); s.u8(T.funcref); s.u8(0); s.u32(this.tabla.min); });
+      if (this.globales.length) seccion(6, (s) => { s.u32(this.globales.length); for (const v of this.globales) { s.u8(T.i32); s.u8(1); s.u8(O.i32_const); s.s32(v); s.u8(O.end); } });
       if (this.exports.length) seccion(7, (s) => {
         s.u32(this.exports.length);
         for (const e of this.exports) { s.nombre(e.nombre); s.u8(e.clase); s.u32(e.indice); }

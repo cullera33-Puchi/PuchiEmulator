@@ -42,6 +42,14 @@ describe('mejorar imagen', () => {
     expect(valorMejora('nitida', 1608, 1206, true)).toBe('2,1608,1206')
     expect(valorMejora('bordes', 1608, 1206)).toBe('1,1608,1206')
   })
+  it('con «FSR 720», los puntos de 960 x 720, también en la tele (v0.144.0)', () => {
+    expect(valorMejora('ligera', 1206, 905)).toBe('2,960,720')
+    expect(valorMejora('ligera', 1608, 1206)).toBe('2,960,720')
+    expect(valorMejora('ligera', 1608, 1206, true)).toBe('2,960,720')
+    // Una imagen que ya ocupa menos se queda en lo suyo
+    expect(valorMejora('ligera', 800, 600)).toBe('2,800,600')
+    expect(leerMejora(valorMejora('ligera', 0, 0)).modo).toBe(1)
+  })
   it('sin la medida, solo los bordes; con algo raro, nada', () => {
     expect(leerMejora(valorMejora('nitida', 0, 0))).toEqual({ modo: 1, ancho: 0, alto: 0 })
     expect(leerMejora('')).toEqual({ modo: 0, ancho: 0, alto: 0 })

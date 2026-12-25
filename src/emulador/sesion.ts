@@ -1263,7 +1263,7 @@ export class Sesion {
           // Para comparar versiones (v0.134.0): ms de trabajo por segundo entre todos los hilos, los mismos con el iPhone frío
           // y cuánto más tarda ahora su procesador que en su mejor momento
           ...(h.trabajoSeg !== undefined ? { trabajoSeg: h.trabajoSeg } : {}),
-          ...(h.calor !== undefined ? { trabajoFrio: h.trabajoFrio, calor: h.calor } : {}),
+          ...(h.calor !== undefined ? { trabajoFrio: h.trabajoFrio, calor: h.calor, ghz: h.ghz, ancho: h.ancho, mCiclosSeg: h.mCiclosSeg } : {}),
           cortesSonido: h.cortesSonido + this.tomarCortes(),
           colaMs: h.colaMs,
           ...medidaEstirado(sumarEstirado(h, this.altavoz.tomarEstirado()), seg),
