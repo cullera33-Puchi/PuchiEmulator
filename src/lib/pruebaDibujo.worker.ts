@@ -13,6 +13,10 @@
  *
  * Después, lo que cuesta «Mejorar imagen» (v0.140.0): la misma imagen llevada al lienzo tal cual, con los bordes suaves y con
  * FSR, a x1 y a x1,5, con el código de los núcleos (`nucleos/mejora/mejora.js`).
+ *
+ * Y lo que cuesta cada orden (v0.149.0): los mismos 800 dibujos cambiando solo una cosa entre uno y otro. Los núcleos mandan los
+ * parámetros en bloques, y en Safari cada bloque que cambia monta una tabla nueva y avisa a Metal del recurso, en cada dibujo;
+ * sueltos (`uniform4fv`), se copian y ya está. Cuánto es, solo se puede saber en el iPhone.
  */
 import { FILTROS } from './filtrosPrueba'
 
@@ -31,6 +35,8 @@ const SEGUIDAS = 4
 const MS_CALENTAR = 400
 const MS_MEDIR = 1200
 const MS_FILTRO = 600
+const MS_ORDEN = 450
+const MB_DATOS = 2
 /** La imagen de la consola en el iPhone 17 en vertical, en puntos de la pantalla */
 const SALIDA = [1206, 904] as const
 const MS_ESPERA = 3000
@@ -60,9 +66,16 @@ export interface ResultadoDibujo {
   webgpu: MedidasDibujo | null
   /** ms de una imagen a otra, en el orden de `FILTROS` */
   filtros: number[] | null
+  /** Cada orden, con WebGL: ms de una imagen a otra y, de ellos, los del hilo */
+  ordenes: Record<Orden, MedidaDibujo> | null
   /** Por qué no se ha podido */
   fallo?: string
 }
+
+/** Lo que cambia en cada dibujo: nada; un bloque de 256 bytes; uno para los vértices y otro para los colores; los mismos 256 bytes
+ * sueltos; 768 sueltos; la textura; el programa; la mezcla; y nada, pero con 2 MB más de vértices por imagen, en trozos */
+export const ORDENES = ['nada', 'bloque', 'bloques', 'sueltos', 'sueltos48', 'textura', 'programa', 'mezcla', 'datos'] as const
+export type Orden = (typeof ORDENES)[number]
 
 /** Los vértices de dos imágenes, que se turnan: lo que haría la consola, igual en las dos. Detrás, un cuadro a toda pantalla */
 const VERTICES = DIBUJOS * POR_DIBUJO
@@ -254,6 +267,101 @@ async function conWebgl(): Promise<MedidasDibujo> {
       () => acabaWebgl(gl),
     ),
   )
+  const error = gl.getError()
+  gl.getExtension('WEBGL_lose_context')?.loseContext()
+  if (error) throw new Error(`error ${error}`)
+  return r
+}
+
+async function conOrdenes(): Promise<Record<Orden, MedidaDibujo>> {
+  const lienzo = new OffscreenCanvas(ANCHO, ALTO)
+  const gl = lienzo.getContext('webgl2', { antialias: false, alpha: false, depth: false })
+  if (!gl) throw new Error('sin WebGL 2')
+  /** `v` y `f`, los parámetros que declara cada sombreador; `kv` y `kf`, por lo que multiplican */
+  const programa = (v: string, kv: string, f = '', kf = '1.0') => {
+    const p = gl.createProgram()
+    for (const [tipo, texto] of [
+      [gl.VERTEX_SHADER, `layout(location=0) in vec3 p; layout(location=1) in vec2 u; layout(location=2) in vec4 c; ${v} out vec2 vu; out vec4 vc; void main() { vu = u; vc = c; gl_Position = vec4(p * ${kv}, 1.0); }`],
+      [gl.FRAGMENT_SHADER, `uniform sampler2D t; ${f} in vec2 vu; in vec4 vc; out vec4 s; void main() { s = texture(t, vu) * vc * ${kf}; }`],
+    ] as const) {
+      const s = gl.createShader(tipo)!
+      gl.shaderSource(s, `#version 300 es\nprecision highp float;\n${texto}`)
+      gl.compileShader(s)
+      gl.attachShader(p, s)
+    }
+    gl.linkProgram(p)
+    for (const [i, nombre] of ['P', 'Q'].entries()) {
+      const b = gl.getUniformBlockIndex(p, nombre)
+      if (b !== gl.INVALID_INDEX) gl.uniformBlockBinding(p, b, i)
+    }
+    return p
+  }
+  const pNada = programa('', '1.0')
+  const pOtro = programa('', '1.0', '', '0.99')
+  const pBloque = programa('uniform P { vec4 k[16]; };', 'k[0].x')
+  const pBloques = programa('uniform P { vec4 k[16]; };', 'k[0].x', 'uniform Q { vec4 q[16]; };', 'q[1].x')
+  const pSueltos = programa('uniform vec4 k[16];', '(k[0].x + k[15].x * 0.0)')
+  const pSueltos48 = programa('uniform vec4 k[48];', '(k[0].x + k[47].x * 0.0)')
+  const texturas = Array.from({ length: TEXTURAS }, (_, k) => {
+    const t = gl.createTexture()
+    gl.bindTexture(gl.TEXTURE_2D, t)
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, 64, 64)
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 64, 64, gl.RGBA, gl.UNSIGNED_BYTE, imagenTextura(k))
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+    return t
+  })
+  const bv = gl.createBuffer()
+  const bp = gl.createBuffer()
+  const otro = gl.createBuffer()
+  gl.bindBuffer(gl.ARRAY_BUFFER, bv)
+  gl.bufferData(gl.ARRAY_BUFFER, imagenes[0], gl.STATIC_DRAW)
+  for (const [i, n, tipo, normal, desp] of [
+    [0, 3, gl.FLOAT, false, 0],
+    [1, 2, gl.FLOAT, false, 12],
+    [2, 4, gl.UNSIGNED_BYTE, true, 20],
+  ] as const) {
+    gl.enableVertexAttribArray(i)
+    gl.vertexAttribPointer(i, n, tipo, normal, BYTES_VERTICE, desp)
+  }
+  gl.bindBuffer(gl.UNIFORM_BUFFER, bp)
+  gl.bufferData(gl.UNIFORM_BUFFER, parametros, gl.STATIC_DRAW)
+  const trozo = new Uint8Array((MB_DATOS << 20) / 16)
+  const sueltos = gl.getUniformLocation(pSueltos, 'k')
+  const sueltos48 = gl.getUniformLocation(pSueltos48, 'k')
+  const bloque = (n: number, d: number) => gl.bindBufferRange(gl.UNIFORM_BUFFER, n, bp, d * PASO_PARAMETROS, PASO_PARAMETROS)
+  const cambia: Record<Orden, [WebGLProgram, (d: number) => void]> = {
+    nada: [pNada, () => {}],
+    bloque: [pBloque, (d) => bloque(0, d)],
+    bloques: [pBloques, (d) => (bloque(0, d), bloque(1, DIBUJOS - 1 - d))],
+    sueltos: [pSueltos, (d) => gl.uniform4fv(sueltos, parametros, d * 64, 64)],
+    sueltos48: [pSueltos48, (d) => gl.uniform4fv(sueltos48, parametros, (d % (DIBUJOS - 2)) * 64, 192)],
+    textura: [pNada, (d) => gl.bindTexture(gl.TEXTURE_2D, texturas[d % TEXTURAS])],
+    programa: [pNada, (d) => gl.useProgram(d & 1 ? pOtro : pNada)],
+    mezcla: [pNada, (d) => (d & 1 ? gl.blendFunc(gl.ONE, gl.ONE) : gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA))],
+    datos: [pNada, (d) => {
+      if (d % (DIBUJOS / 16)) return
+      gl.bindBuffer(gl.COPY_WRITE_BUFFER, otro)
+      gl.bufferData(gl.COPY_WRITE_BUFFER, trozo, gl.STREAM_DRAW)
+    }],
+  }
+  const r = {} as Record<Orden, MedidaDibujo>
+  gl.enable(gl.BLEND)
+  for (const o of ORDENES) {
+    const [p, cada] = cambia[o]
+    r[o] = await mide(
+      () => {
+        gl.useProgram(p)
+        gl.clear(gl.COLOR_BUFFER_BIT)
+        for (let d = 0; d < DIBUJOS; d++) {
+          cada(d)
+          gl.drawArrays(gl.TRIANGLES, d * POR_DIBUJO, POR_DIBUJO)
+        }
+      },
+      () => lienzo.transferToImageBitmap().close(),
+      () => acabaWebgl(gl),
+      MS_ORDEN,
+    )
+  }
   const error = gl.getError()
   gl.getExtension('WEBGL_lose_context')?.loseContext()
   if (error) throw new Error(`error ${error}`)
@@ -484,7 +592,7 @@ self.onmessage = async () => {
       return null
     }
   }
-  const r: ResultadoDibujo = { webgl: await prueba('WebGL', conWebgl), webgpu: await prueba('WebGPU', conWebgpu), filtros: await prueba('Filtros', conFiltros) }
+  const r: ResultadoDibujo = { webgl: await prueba('WebGL', conWebgl), webgpu: await prueba('WebGPU', conWebgpu), filtros: await prueba('Filtros', conFiltros), ordenes: await prueba('Órdenes', conOrdenes) }
   if (fallos.length) r.fallo = fallos.join('; ').slice(0, 300)
   self.postMessage(r)
 }

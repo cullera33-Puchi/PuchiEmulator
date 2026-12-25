@@ -1,5 +1,13 @@
 # Cambios
 
+## 0.149.0 (25/12/2026)
+
+«Medir el dibujo» dice qué parte de cada dibujo cuesta en el iPhone. Sin cambios en los núcleos ni en los juegos.
+
+- En Ajustes, Acerca de, la prueba mide además 800 dibujos que cambian una sola cosa entre uno y el siguiente: nada, los parámetros en bloque (uno o dos bloques), los parámetros sueltos (pocos o muchos), la textura, el programa, la mezcla o los datos que se suben. Es para decidir cómo mandar los dibujos de GameCube y PlayStation 2, que en el ordenador de pruebas no se puede medir. Tarda unos veinticinco segundos.
+- «Prueba de dibujo» en el registro lleva `ordenes`, con lo que se tarda en mandar, en entregar y en total de cada una.
+- Probado y dejado fuera: en PlayStation 2, los puntos que no pasan la prueba de alfa y pintan sin escribir la profundidad (los bordes del pelo y de las hojas), en dos pasadas. Es lo que hace la consola y un disco propio lo confirma, pero en cinco capturas de Jak and Daxter, Tales of the Abyss y Burnout 3 la diferencia casi no se ve, y sube las órdenes de dibujo entre un 2 y un 26 %.
+
 ## 0.148.0 (25/12/2026)
 
 Jak and Daxter (PlayStation 2): las letras de los menús, que no se veían, y menos trabajo del procesador. Con la captura del menú que mandó el usuario. Sin probar en el iPhone.

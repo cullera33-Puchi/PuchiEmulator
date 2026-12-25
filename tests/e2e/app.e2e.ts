@@ -8316,6 +8316,9 @@ test('Ajustes, Acerca de: la prueba de dibujo mide y deja el resultado en el reg
     // Y lo que cuesta «Mejorar imagen», con el código de los núcleos (v0.140.0)
     await expect(page.getByText('Mejorar imagen, a x1,5')).toBeVisible()
     expect(r.filtros['x1-fsr'], r.fallo).toBeGreaterThan(0)
+    // Y cada orden por separado, para saber cuál cuesta en el iPhone (v0.149.0)
+    await expect(page.getByText('Lo que cambia en cada dibujo')).toBeVisible()
+    expect(Object.keys(r.ordenes), r.fallo).toHaveLength(9)
   }
 })
 
