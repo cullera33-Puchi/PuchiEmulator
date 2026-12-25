@@ -1489,7 +1489,15 @@ test('iCloud con el mando: elegir juego a juego, llegar al botón de abajo y vol
   const { pulsar } = await mandoSimulado(page, 'Razer Kishi V3 Extended Gamepad')
   await page.setViewportSize({ width: 874, height: 402 })
   await page.goto('/')
-  await page.evaluate(() => void window.dispatchEvent(Object.assign(new Event('gamepadconnected'), { gamepad: navigator.getGamepads()[0] })))
+  // Se repite hasta que la app lo apunta: en WebKit, justo al cargar aún no lo escucha, y sin saber qué mando es, el botón de abajo es volver
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        window.dispatchEvent(Object.assign(new Event('gamepadconnected'), { gamepad: navigator.getGamepads()[0] }))
+        return (localStorage.getItem('puchiemulator-ajustes') ?? '').includes('Razer Kishi')
+      }),
+    )
+    .toBe(true)
   const base = readFileSync(rom('prueba.gba'))
   await selector(page).setInputFiles(
     Array.from({ length: 12 }, (_, i) => {
@@ -8552,8 +8560,9 @@ test('GameCube: con «Ahorrar batería» se dibuja una de cada dos imágenes, si
   await expect.poll(async () => (await deRegistro(page, 'Guardado rápido')).length, { timeout: 30_000 }).toBeGreaterThan(0)
   await page.getByRole('button', { name: 'Cargar rápido' }).click()
   await expect.poll(async () => (await deRegistro(page, 'Estado cargado')).length, { timeout: 30_000 }).toBeGreaterThan(0)
+  // El estado puede ser de una de las paradas cortas del disco: el octavo cuadro vuelve a verde en la última
   await page.waitForTimeout(2000)
-  expect(await verdes()).toEqual(Array(8).fill('verde'))
+  await expect.poll(verdes, { timeout: 30_000 }).toEqual(Array(8).fill('verde'))
   const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
   expect(registro).not.toContain('El emulador ha fallado')
 })
