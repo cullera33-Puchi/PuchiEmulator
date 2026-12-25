@@ -31,11 +31,12 @@
     SPRD: 0,   // con Dolphin: su vector de SPR (ppc_state.spr)
     EXC: 0,    // con Dolphin: sus excepciones pendientes (ppc_state.Exceptions)
     RELOJ: 0,  // con Dolphin: CoreTiming::Globals (el reloj para mftb, v0.81.14); 0, mftb lo hace Dolphin
+    INTERRUP: 0,    // 1 (con Dolphin, v0.138.0): rfi y WPAR, lo que hace cada interrupción, sin salir
     PORCION: 0,     // 1 (con Dolphin, v0.130.0): los finales de porción, las llamadas del sistema y las SPR con efectos, sin salir
     COMPARTIDA: 0,  // 1: la memoria del núcleo es compartida (dolphin2h, v0.81.14): los módulos la importan así
   };
   // Bases para Dolphin: la RAM, el bloque de estado y el mapa viven en la memoria de Dolphin.
-  function ponerBases(b) { if (b.ram !== undefined) M.RAM = b.ram >>> 0; if (b.estado !== undefined) M.ESTADO = b.estado >>> 0; if (b.mapa !== undefined) M.MAPA = b.mapa >>> 0; if (b.spr !== undefined) M.SPRD = b.spr >>> 0; if (b.exc !== undefined) M.EXC = b.exc >>> 0; if (b.l1 !== undefined) M.L1 = b.l1 >>> 0; if (b.l1tam !== undefined) M.L1TAM = b.l1tam >>> 0; if (b.fifoPtr !== undefined) M.FIFO_PTR = b.fifoPtr >>> 0; if (b.fifoBase !== undefined) M.FIFO_BASE = b.fifoBase >>> 0; if (b.reloj !== undefined) M.RELOJ = b.reloj >>> 0; if (b.compartida !== undefined) M.COMPARTIDA = b.compartida ? 1 : 0; if (b.porcion !== undefined) M.PORCION = b.porcion ? 1 : 0; }
+  function ponerBases(b) { if (b.ram !== undefined) M.RAM = b.ram >>> 0; if (b.estado !== undefined) M.ESTADO = b.estado >>> 0; if (b.mapa !== undefined) M.MAPA = b.mapa >>> 0; if (b.spr !== undefined) M.SPRD = b.spr >>> 0; if (b.exc !== undefined) M.EXC = b.exc >>> 0; if (b.l1 !== undefined) M.L1 = b.l1 >>> 0; if (b.l1tam !== undefined) M.L1TAM = b.l1tam >>> 0; if (b.fifoPtr !== undefined) M.FIFO_PTR = b.fifoPtr >>> 0; if (b.fifoBase !== undefined) M.FIFO_BASE = b.fifoBase >>> 0; if (b.reloj !== undefined) M.RELOJ = b.reloj >>> 0; if (b.compartida !== undefined) M.COMPARTIDA = b.compartida ? 1 : 0; if (b.porcion !== undefined) M.PORCION = b.porcion ? 1 : 0; if (b.interrup !== undefined) M.INTERRUP = b.interrup ? 1 : 0; }
   // Con Dolphin, las SPR se leen y escriben en su propio vector (M.SPRD, sin copiarlas en cada
   // entrada). Se leen todas menos las que Dolphin calcula al leerlas (DEC, tiempo, WPAR, UPMC e
   // IABR) y se escriben solo las que no tienen efectos: DSISR, DAR, SRR0 y 1, SPRG0 a 3 y GQR0 a 7.
@@ -206,7 +207,7 @@
       if (this.simple(s)) { this.R(s); c.op(O.f32_demote_f64); return; }
       const tf = this.t('f32');
       this.R(s); c.op(O.f32_demote_f64); c.tee(tf); c.op(O.f64_promote_f32); this.R(s); c.op(O.f64_ne);
-      c.raro().si(); this.R(s); c.op(O.i64_reinterpret_f64); c.i32(0); c.llamar(this.ctx.ayu.cvt); c.op(O.f32_reinterpret_i32); c.set(tf); c.fin();
+      c.raro().si(); this.cortado(s, false); c.op(O.f32_reinterpret_i32); c.set(tf); c.fin();
       c.get(tf);
     }
     // Los dos valores de un FPR como dos simples con los bytes de la consola (psq_st en float): un v128 en la pila
@@ -217,8 +218,7 @@
       if (!(this.simple(a) && this.simple(b))) {
         c.get(vf); c.simd(V.f64x2_promote); c.get(vd); c.simd(V.f64x2_ne); c.simd(V.any_true);
         c.raro().si();
-        this.R(a); c.op(O.i64_reinterpret_f64); c.i32(1); c.llamar(this.ctx.ayu.cvt); c.simd(V.i32x4_splat);
-        this.R(b); c.op(O.i64_reinterpret_f64); c.i32(1); c.llamar(this.ctx.ayu.cvt); c.simdCarril(V.i32x4_replace, 1); c.set(vf);
+        this.cortado(a, true); c.simd(V.i32x4_splat); this.cortado(b, true); c.simdCarril(V.i32x4_replace, 1); c.set(vf);
         c.fin();
       }
       // lo subnormal, a 0 con su signo
@@ -531,7 +531,9 @@
           const trr = this.t('f64');
           c.tee(trr); c.op(O.i64_reinterpret_f64); c.i64(0x1FFFFFFFn); c.op(O.i64_and); c.i64(0x10000000n); c.op(O.i64_ne);
           c.normal().si(0x7C); c.get(trr); c.op(O.f32_demote_f64); c.op(O.f64_promote_f32);
-          c.sino(); c.get(ta); c.get(tc); c.get(tb); c.llamar(this.ctx.imp.fmaS);
+          c.sino();
+          if (this.ctx.enSitio) this.empate(trr, () => { c.get(ta); c.get(tc); c.op(O.f64_mul); }, tb);
+          else { c.get(ta); c.get(tc); c.get(tb); c.llamar(this.ctx.imp.fmaS); }
           c.fin();
         }
       } else {
@@ -567,6 +569,32 @@
         c.tee(t); c.get(t); c.op(O.f64_neg); c.get(t); c.get(t); c.op(O.f64_ne); c.op(O.select);
       }
     }
+    // El simple de p + b (p, exacto) cuando su suma en doble, ts, ha quedado justo a la mitad de dos simples (v0.138.0): lo que
+    // se perdió al redondearla dice hacia cuál. Como `fma_s`, sin llamar: una llamada aquí, aunque casi nunca se haga, le
+    // cuesta a Safari los registros de toda la función
+    empate(ts, p, tb) {
+      const c = this.c, tp = this.t('f64'), bb = this.t('f64'), e = this.t('f64');
+      p(); c.set(tp);
+      c.get(ts); c.get(tp); c.op(O.f64_sub); c.set(bb);
+      c.get(tp); c.get(ts); c.get(bb); c.op(O.f64_sub); c.op(O.f64_sub); c.get(tb); c.get(bb); c.op(O.f64_sub); c.op(O.f64_add); c.set(e);
+      c.get(ts); c.op(O.i64_reinterpret_f64);
+      c.i64(0); c.get(e); c.op(O.i64_reinterpret_f64); c.get(ts); c.op(O.i64_reinterpret_f64); c.op(O.i64_xor); c.i64(63); c.op(O.i64_shr_s); c.i64(1); c.op(O.i64_or);
+      c.get(e); c.f64c(0); c.op(O.f64_eq); c.op(O.select); c.op(O.i64_add); c.op(O.f64_reinterpret_i64);
+      c.op(O.f32_demote_f64); c.op(O.f64_promote_f32);
+    }
+    // Los 32 bits de la ranura s, que no es un simple exacto, como la ayuda `cvt`: stfs trunca; psq_st (ftz) deja a 0 lo subnormal
+    cortado(s, ftz) {
+      const c = this.c;
+      if (!this.ctx.enSitio) { this.R(s); c.op(O.i64_reinterpret_f64); c.i32(ftz ? 1 : 0); c.llamar(this.ctx.ayu.cvt); return; }
+      const b = this.t('i64'), ex = this.t('i32'), hi = this.t('i32');
+      this.R(s); c.op(O.i64_reinterpret_f64); c.tee(b); c.i64(32); c.op(O.i64_shr_u); c.op(O.i32_wrap_i64); c.tee(hi); c.i32(20); c.op(O.i32_shr_u); c.i32(0x7FF); c.op(O.i32_and); c.set(ex);
+      const normal = () => { c.get(hi); c.i32(0xC0000000 | 0); c.op(O.i32_and); c.get(b); c.i64(29); c.op(O.i64_shr_u); c.op(O.i32_wrap_i64); c.i32(0x3FFFFFFF); c.op(O.i32_and); c.op(O.i32_or); };
+      const signo = () => { c.get(hi); c.i32(0x80000000 | 0); c.op(O.i32_and); };
+      if (ftz) { normal(); signo(); c.get(ex); c.i32(896); c.op(O.i32_gt_u); c.op(O.select); return; }
+      c.get(b); c.i64(21); c.op(O.i64_shr_u); c.op(O.i32_wrap_i64); c.i32(0x80000000 | 0); c.op(O.i32_or); c.i32(905); c.get(ex); c.op(O.i32_sub); c.op(O.i32_shr_u); signo(); c.op(O.i32_or);
+      normal();
+      c.get(ex); c.i32(874); c.op(O.i32_sub); c.i32(22); c.op(O.i32_le_u); c.op(O.select);
+    }
     f25(f) { return () => { f(); this.force25(); }; }
     // El operando frC con la mantisa a 25 bits: uno en simple ya la tiene
     C25(s) { return this.simple(s) ? this.F(s) : this.f25(() => this.R(s)); }
@@ -584,7 +612,7 @@
       const tf = this.t('f32');
       this.R(s); c.op(O.f32_demote_f64); c.tee(tf); c.op(O.f64_promote_f32); this.R(s); c.op(O.f64_eq);
       c.normal().si(I32); c.get(tf); c.op(O.i32_reinterpret_f32); ultimo();
-      c.sino(); this.R(s); c.op(O.i64_reinterpret_f64); c.i32(ftz ? 1 : 0); c.llamar(this.ctx.ayu.cvt); c.fin();
+      c.sino(); this.cortado(s, ftz); c.fin();
     }
     F(s) { const f = () => this.R(s); f.s = s; return f; }
     F0(i) { return this.F(S.F0 + i); }
@@ -860,6 +888,8 @@
           else if (n === 8) this.W(rd, () => this.R(S.LR));
           else if (n === 9) this.W(rd, () => this.R(S.CTR));
           else if ((n === 268 || n === 269) && ctx.dolphin && M.RELOJ) return this.tiempoBase(rd, n);
+          // WPAR: Dolphin da siempre la tubería por vacía (bit 0)
+          else if (n === 921 && ctx.dolphin && M.INTERRUP) this.W(rd, () => { const o = baseSpr(c, n); c.mem(O.i32_load, 2, o); c.i32(~1); c.op(O.i32_and); });
           else if (ctx.dolphin && SPR_LEER_NO.has(n)) return false;   // lo calcula Dolphin al leerla
           else this.W(rd, () => { const o = baseSpr(c, n); c.mem(O.i32_load, 2, o); });
           return true;
@@ -875,6 +905,11 @@
           } else if (n === 8) this.W(S.LR, () => this.R(rd));
           else if (n === 9) this.W(S.CTR, () => this.R(rd));
           else if (ctx.dolphin && M.PORCION && ctx.mmio && SPR_EFECTOS.has(n)) { c.i32((SPR_HW | n) | 0); this.R(rd); c.i32(BYTES_SPR); this.hw(this.fE()); }
+          else if (n === 921 && ctx.dolphin && M.INTERRUP) {   // y al escribirla la deja vacía (GPFifo::ResetGatherPipe)
+            if (this.tuboN >= 0) this.cerrarTubo();
+            const o = baseSpr(c, n); this.R(rd); c.mem(O.i32_store, 2, o);
+            c.i32(M.FIFO_PTR | 0); c.i32(M.FIFO_BASE | 0); c.mem(O.i32_store, 2, 0);
+          }
           else if (ctx.dolphin && !SPR_ESCRIBIR.has(n) && !(M.PORCION && n === 922)) return false;   // con efectos: Dolphin (HID, BAT, DMA, DEC...)
           else { const o = baseSpr(c, n); this.R(rd); c.mem(O.i32_store, 2, o); }
           return true;

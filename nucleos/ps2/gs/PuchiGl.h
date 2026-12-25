@@ -31,6 +31,7 @@ namespace PuchiGl
 		uint32_t ordenes = 0;	//las que llegan a WebGL
 		uint32_t subidas = 0;	//búferes y texturas
 		uint32_t capas = 0;		//dibujos que han esperado a los de su capa (v0.135.0)
+		uint32_t pasadas = 0;	//veces que se corta una pasada de dibujo (v0.138.0): otra imagen, o una copia de la que hay
 	};
 	extern Cuenta g_cuenta;
 
@@ -45,12 +46,20 @@ namespace PuchiGl
 		T_BASE = 1,		//tapa lo que hay debajo, color y profundidad, donde pasa la prueba de profundidad
 		T_LLENO = 2,	//y además no deja ningún punto sin pintar por su textura: puede llevar capas
 		T_CAPA = 4,		//mira la profundidad (mayor o igual): si repite los vértices del anterior, es una capa suya
+		T_DESTINO = 8,	//lee la copia de la imagen (v0.138.0)
 	};
 	extern bool g_capas;
+	//Un dibujo que lee una copia de la imagen (la prueba de alfa de destino) espera a los siguientes, y las copias de varios se
+	//hacen de una vez (v0.138.0, en PuchiGl.cpp, las esperas). La copia, para el dibujo siguiente, a la textura enlazada
+	extern bool g_esperas;
+	extern bool g_apartes;	//lo que se dibuja en otras imágenes más pequeñas, junto (v0.138.0, los apartes)
+	void CopiaPrevia(GLint x, GLint y, GLsizei w, GLsizei h);
+	void FramebufferTexture2D(GLenum destino, GLenum sitio, GLenum tipo, GLuint textura, GLint nivel);
 	//Si la mezcla puesta usa lo que hay debajo
 	bool Mezcla();
-	//Un dibujo con los vértices en «bufer», que es el del VAO enlazado
-	void Dibujar(GLenum modo, GLuint bufer, const void* vertices, uint32_t cuantos, uint32_t paso, uint32_t tipo = T_SUELTO);
+	//Un dibujo con los vértices en «bufer», que es el del VAO enlazado. Con índices (v0.138.0), cada triángulo son tres
+	void Dibujar(GLenum modo, GLuint bufer, const void* vertices, uint32_t cuantos, uint32_t paso, uint32_t tipo = T_SUELTO,
+	             const uint32_t* indices = nullptr, uint32_t cuantosIndices = 0);
 
 	void Enable(GLenum);
 	void Disable(GLenum);
@@ -140,7 +149,7 @@ namespace PuchiGl
 #define glBlitFramebuffer(...) PuchiGl::Directa(::glBlitFramebuffer, __VA_ARGS__)
 #define glCopyTexSubImage2D PuchiGl::CopyTexSubImage2D
 #define glCompressedTexSubImage2D(...) PuchiGl::Directa(::glCompressedTexSubImage2D, __VA_ARGS__)
-#define glFramebufferTexture2D(...) PuchiGl::Directa(::glFramebufferTexture2D, __VA_ARGS__)
+#define glFramebufferTexture2D PuchiGl::FramebufferTexture2D
 #define glCheckFramebufferStatus(...) PuchiGl::Directa(::glCheckFramebufferStatus, __VA_ARGS__)
 #define glBindRenderbuffer(...) PuchiGl::Directa(::glBindRenderbuffer, __VA_ARGS__)
 #define glRenderbufferStorage(...) PuchiGl::Directa(::glRenderbufferStorage, __VA_ARGS__)

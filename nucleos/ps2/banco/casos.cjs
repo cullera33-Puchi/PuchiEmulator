@@ -367,6 +367,109 @@ const CASOS = {
     if (c.g(16) !== N || c.g(18) !== suma || c.g(21) !== suma || c.g(19) !== porRegistro || c.g(20) !== N * 3) return `${c.g(16)} vueltas; ${c.g(18)} y ${c.g(21)}, no ${suma}; ${c.g(19)}, no ${porRegistro}; ${c.g(20)}, no ${N * 3}`
     return a.some(([k, v]) => k === 20 && v) && directas < N ? `solo ${directas} llamadas directas` : ''
   },
+  // Una tabla de 40 casos dentro de un bucle, como la música de Gran Turismo 4 (v0.138.0): los casos van apareciendo poco a
+  // poco y la región se rehace con ellos; cada tanto cambia el orden en que salen. Al final, el código de un caso se reescribe
+  async 'tabla de casos'(a) {
+    const c = await consola(a), N = 60000, CASOS = 40, TABLA = 0x300000, D = 0x210000
+    const addu = (d, s, t) => R(0, s, t, d, 0, 0x21), sll = (d, t, n) => R(0, 0, t, d, n, 0)
+    const caso = (i) => D + i * 32, vuelta = B + 0x400
+    for (let i = 0; i < CASOS; i++) c.pon(caso(i), [addiu(19, 19, i * 3 + 1), addiu(20, 20, 1), j(vuelta), addiu(21, 0, i)])
+    c.pon(TABLA, [...Array(CASOS)].map((_, i) => caso(i)))
+    c.pon(vuelta, [NOP])
+    const cod = monta([li(17, N), li(22, TABLA), addiu(16, 0, 0), addiu(19, 0, 0), addiu(20, 0, 0),
+      'otra:', // caso = (vuelta * 7 + vuelta / 512) y, hasta la mitad, solo los que caben en vuelta / 256
+      sll(2, 16, 3), R(0, 2, 16, 2, 0, 0x23), R(0, 0, 16, 3, 9, 2), addu(2, 2, 3), R(0, 0, 16, 4, 8, 2), addiu(4, 4, 2), I(11, 4, 5, CASOS), R(0, 0, 5, 0, 0, 0),
+      bne(5, 0, 'pocos'), NOP, addiu(4, 0, CASOS), 'pocos:', R(0, 2, 4, 0, 0, 27), R(0, 0, 0, 2, 0, 16),
+      sll(2, 2, 2), addu(2, 2, 22), lw(3, 0, 2), jr(3), NOP])
+    const otra = B + 4 * 7
+    c.pon(B, cod)
+    c.pon(vuelta, [addiu(16, 16, 1), R(0, 16, 17, 2, 0, 0x2b), I(4, 2, 0, 3), NOP, j(otra), NOP, 0x1000ffff, NOP])
+    c.M._b_vaciar()
+    c.salta(B)
+    let suma = 0
+    for (let i = 0; i < N; i++) { const t = (i >> 8) + 2; suma += ((i * 7 + (i >> 9)) % (t < CASOS ? t : CASOS)) * 3 + 1 }
+    for (let k = 0; k < 40 && c.g(16) !== N; k++) c.cpu(500)
+    if (c.g(16) !== N || c.g(20) !== N || c.g(19) !== suma) return `${c.g(16)} vueltas, ${c.g(20)} casos, suma ${c.g(19)} y no ${suma}`
+    // Con todos conocidos, ya no se sale por ellos. Y con el código de uno cambiado, vale el nuevo
+    c.salta(B)
+    c.cpu(200)
+    c.pon(caso(7), [addiu(19, 19, 5000)])
+    c.M._b_limpia(caso(7), caso(7) + 4)
+    c.salta(B)
+    c.entradas()
+    for (let k = 0; k < 40 && c.g(16) !== N; k++) c.cpu(500)
+    const entradas = c.entradas()
+    if (c.g(16) !== N || c.g(20) !== N) return `segunda vez: ${c.g(16)} vueltas, ${c.g(20)} casos`
+    let otraSuma = 0
+    for (let i = 0; i < N; i++) { const t = (i >> 8) + 2, x = (i * 7 + (i >> 9)) % (t < CASOS ? t : CASOS); otraSuma += x === 7 ? 5000 : x * 3 + 1 }
+    if (c.g(19) !== otraSuma) return `segunda vez: suma ${c.g(19)} y no ${otraSuma}`
+    if (process.env.VER) console.log(`  ${entradas} entradas`)
+    return a.some(([k, v]) => k === 20 && v) && !a.some(([k, v]) => k === 77 && v === 6) && entradas > N / 2 ? `${entradas} entradas a regiones` : ''
+  },
+  // Un microprograma de la VU0 en el hueco del `jr ra` con el que acaba una función (v0.138.0), uno corto y otro que sigue
+  // en marcha cuando el juego lee su resultado, dentro de un bucle con más llamadas
+  async 'microprograma en el hueco'(a) {
+    const c = await consola(a), F = 0x210000, G = 0x210040, H = 0x210080, N = 5000
+    const SUBE = 512, LARGO = 1024
+    c.micro(0, [[isumau(1, 1, 1), VARRIBA], [VNOP, VFIN], [VNOP, VARRIBA]])
+    c.micro(SUBE, [[isumau(2, 2, 3), VARRIBA], [VNOP, VFIN], [VNOP, VARRIBA]])
+    c.micro(LARGO, [[isumau(3, 0, 200), VARRIBA], [irestau(3, 3, 1), VARRIBA], [VNOP, VARRIBA], [ibne(3, 0, -3), VARRIBA], [VNOP, VARRIBA], [isumau(4, 4, 1), VFIN], [VNOP, VARRIBA]])
+    c.pon(F, [addiu(18, 18, 1), jr(31), vcallms(0)])
+    c.pon(G, [addiu(18, 18, 1), j(H), vcallms(SUBE)])
+    c.pon(H, [addiu(18, 18, 1), jr(31), NOP])
+    const L = 0x2100c0
+    c.pon(L, [jr(31), vcallms(LARGO)])
+    c.pon(B, monta([li(17, N), addiu(16, 0, 0), addiu(18, 0, 0), addiu(19, 0, 0), ctc2(0, 1), ctc2(0, 2), ctc2(0, 4),
+      'otra:', jal(F), NOP, cfc2(2, 1), R(0, 19, 2, 19, 0, 0x21), jal(G), NOP, cfc2(2, 2), R(0, 19, 2, 19, 0, 0x21), andi(3, 16, 63), bne(3, 0, 'sin'), NOP, jal(L), NOP, 'sin:',
+      addiu(16, 16, 1), bne(16, 17, 'otra'), NOP, cfc2(20, 4), 'fin:', beq(0, 0, 'fin'), NOP]))
+    c.M._b_vaciar()
+    c.salta(B)
+    for (let k = 0; k < 60 && c.g(16) !== N; k++) c.cpu(500)
+    c.cpu(50)
+    let suma = 0
+    for (let i = 1; i <= N; i++) suma = (suma + (i & 0xffff) + ((i * 3) & 0xffff)) | 0
+    const largos = Math.ceil(N / 64)
+    if (process.env.VER) console.log(`  ${c.entradas()} entradas`)
+    return c.g(16) === N && c.g(18) === N * 3 && (c.g(19) | 0) === suma && c.g(20) === largos ? '' : `${c.g(16)} vueltas, ${c.g(18)}, suma ${c.g(19)} y no ${suma}, ${c.g(20)} largos y no ${largos}`
+  },
+  // Bucles a los que se entra por dos sitios (v0.138.0): uno con su primera instrucción copiada en el hueco del salto que
+  // vuelve, que es como los deja el compilador; otro al que unas veces se entra por arriba y otras por la mitad, y otro por
+  // el que se salta desde dentro de los otros. Antes, uno de los caminos salía de la región en cada vuelta
+  async 'bucle con dos entradas'(a) {
+    const c = await consola(a), D = 0x300000, N = 3000
+    const sll = (d, t, n) => R(0, 0, t, d, n, 0), addu = (d, s, t) => R(0, s, t, d, 0, 0x21), subu = (d, s, t) => R(0, s, t, d, 0, 0x23), lh = (t, i, s) => I(33, s, t, i)
+    const bltz = (s, e) => (rel) => I(1, s, 0, rel(e)), bgtz = (s, e) => (rel) => I(7, s, 0, rel(e))
+    const dato = (i) => ((i * 7919) % 401) - 200
+    c.pon(D, [...Array(32)].map((_, i) => ((dato(i * 2) & 0xffff) | (dato(i * 2 + 1) << 16)) >>> 0))
+    c.pon(B, monta([li(17, N), li(23, D), addiu(16, 0, 0), addiu(19, 0, 0), addiu(20, 0, 0), addiu(21, 0, 0), addiu(22, 0, 0), addiu(18, 0, 0),
+      'vuelta:', addiu(6, 0, 0), addiu(7, 0, 64), sll(2, 6, 1),
+      'cabeza:', addu(3, 23, 2), lh(5, 0, 3), bltz(5, 'negativo'), addiu(18, 18, 1), addu(19, 19, 5), beq(0, 0, 'sigue'), NOP,
+      'negativo:', subu(20, 20, 5), 'sigue:', addiu(6, 6, 1), bne(6, 7, 'cabeza'), sll(2, 6, 1),
+      andi(5, 16, 1), bne(5, 0, 'medio'), addiu(6, 0, 30),
+      'arriba:', addiu(21, 21, 3), andi(5, 21, 8), beq(5, 0, 'medio'), addiu(22, 22, 1), addiu(22, 22, 5),
+      'medio:', addiu(6, 6, -1), andi(5, 6, 3), bne(5, 0, 'baja'), NOP, addiu(22, 22, 7), 'baja:', bgtz(6, 'arriba'), addiu(22, 22, 2),
+      addiu(16, 16, 1), bne(16, 17, 'vuelta'), NOP, 'fin:', beq(0, 0, 'fin'), NOP]))
+    c.M._b_vaciar()
+    c.salta(B)
+    for (let k = 0; k < 40 && c.g(16) !== N; k++) c.cpu(500)
+    const entradas = c.entradas()
+    let mas = 0, menos = 0, r21 = 0, r22 = 0
+    for (let i = 0; i < 64; i++) if (dato(i) < 0) menos -= dato(i); else mas += dato(i)
+    for (let v = 0; v < N; v++) {
+      let r6 = 30, medio = v & 1
+      do {
+        if (!medio) { r21 += 3; r22++; if (r21 & 8) r22 += 5 }
+        medio = 0
+        r6--
+        if (!(r6 & 3)) r22 += 7
+        r22 += 2
+      } while (r6 > 0)
+    }
+    if (process.env.VER) console.log(`  ${entradas} entradas`)
+    if (c.g(16) !== N || c.g(18) !== N * 64 || c.g(19) !== mas * N || c.g(20) !== menos * N || c.g(21) !== r21 || c.g(22) !== r22)
+      return `${c.g(16)} vueltas, ${c.g(18)}; ${c.g(19)} y ${c.g(20)}, no ${mas * N} y ${menos * N}; ${c.g(21)} y ${c.g(22)}, no ${r21} y ${r22}`
+    return a.some(([k, v]) => k === 20 && v) && !a.some(([k, v]) => k === 78 && !v) && entradas > N * 2 ? `${entradas} entradas a regiones` : ''
+  },
 }
 
 ;(async () => {
@@ -374,6 +477,7 @@ const CASOS = {
   for (const [nombre, caso] of Object.entries(CASOS)) {
     if (solo && solo !== nombre) continue
     for (const [quien, a] of [['Play!', [[20, 0]]], ['traductor', [[20, 1]]]]) {
+      if (process.env.AJ) for (const x of process.env.AJ.split(',')) a.push(x.split('=').map(Number))
       const r = await caso(a).catch((e) => `error: ${String(e).slice(0, 160)}`)
       if (r) mal++
       console.log(r ? 'MAL ' : 'bien', nombre, `(${quien})`, r)

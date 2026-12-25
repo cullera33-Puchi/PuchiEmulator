@@ -125,7 +125,7 @@ export interface AjustePalanca {
  * encima de la zona muerta empieza en 0: antes, al salir de ella el juego recibía de golpe un 15 % y no se podía girar
  * poco. La dirección no cambia
  */
-export function palancaDeMando(mando: Gamepad, lado: 0 | 1 = 0, ajuste: AjustePalanca = { zona: ZONA_PALANCA, curva: 1 }): [number, number] {
+export function palancaDeMando(mando: MandoLeido, lado: 0 | 1 = 0, ajuste: AjustePalanca = { zona: ZONA_PALANCA, curva: 1 }): [number, number] {
   const x = mando.axes[lado * 2] ?? 0
   const y = mando.axes[lado * 2 + 1] ?? 0
   const largo = Math.hypot(x, y)
@@ -153,10 +153,14 @@ export interface LecturaMando {
   ignorar?: number
 }
 
+/** De un mando físico, lo que se lee: vale el `Gamepad` o una copia de sus dos listas (v0.138.0, `Sesion.leerMandos`) */
+export type MandoLeido = Pick<Gamepad, 'axes' | 'buttons'>
+
 /** Botones de la distribución estándar pulsados, como bits (el bit i, el botón i) */
-export function pulsadosMando(mando: Gamepad, tabla?: readonly number[]): number {
+export function pulsadosMando(mando: MandoLeido, tabla?: readonly number[]): number {
+  const { buttons } = mando
   let m = 0
-  for (let i = 0; i <= 16; i++) if (mando.buttons[tabla?.[i] ?? i]?.pressed) m |= 1 << i
+  for (let i = 0; i <= 16; i++) if (buttons[tabla?.[i] ?? i]?.pressed) m |= 1 << i
   return m
 }
 
@@ -167,7 +171,7 @@ export const MANDO = { ABAJO: 1 << 0, DERECHA: 1 << 1, IZQUIERDA: 1 << 2, ARRIBA
  * Mando físico con la distribución estándar (PlayStation, Xbox o MFi). En Nintendo 64 (v0.32.0), la
  * palanca izquierda va aparte (`palancaDeMando`), la derecha da los botones C y el gatillo izquierdo es Z.
  */
-export function botonesDeMando(mando: Gamepad, n64 = false, psx = false, palancas = false, lectura: LecturaMando = {}): number {
+export function botonesDeMando(mando: MandoLeido, n64 = false, psx = false, palancas = false, lectura: LecturaMando = {}): number {
   const { tabla, porEtiqueta, ignorar = 0 } = lectura
   const p = (i: number) => !(ignorar & (1 << i)) && (mando.buttons[tabla?.[i] ?? i]?.pressed ?? false)
   let m = 0
@@ -238,7 +242,7 @@ export const GATILLO_AL_FONDO = 0.9
  * los gatillos son L y R, pulsados del todo solo al fondo (`GATILLO_AL_FONDO`; lo apretado va aparte,
  * `gatillosDeMando`). Las dos palancas, aparte (`palancaDeMando`: la derecha es la palanca C).
  */
-export function botonesDeMandoGc(mando: Gamepad, lectura: LecturaMando = {}): number {
+export function botonesDeMandoGc(mando: MandoLeido, lectura: LecturaMando = {}): number {
   const { tabla, porEtiqueta, ignorar = 0 } = lectura
   const boton = (i: number) => (ignorar & (1 << i) ? undefined : mando.buttons[tabla?.[i] ?? i])
   const p = (i: number) => boton(i)?.pressed ?? false
@@ -267,7 +271,7 @@ export function botonesDeMandoGc(mando: Gamepad, lectura: LecturaMando = {}): nu
 }
 
 /** Lo apretados que están los gatillos de un mando físico (de 0 a 1), con la misma tabla que los botones */
-export function gatillosDeMando(mando: Gamepad, lectura: LecturaMando = {}): [number, number] {
+export function gatillosDeMando(mando: MandoLeido, lectura: LecturaMando = {}): [number, number] {
   const { tabla, ignorar = 0 } = lectura
   const valor = (i: number) => {
     if (ignorar & (1 << i)) return 0

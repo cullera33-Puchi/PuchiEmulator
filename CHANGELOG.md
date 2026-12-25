@@ -1,5 +1,25 @@
 # Cambios
 
+## 0.138.0 (25/12/2026)
+
+La noche del 24 al 25: menos trabajo para el procesador y la tarjeta gráfica en PlayStation 2 y GameCube, los brillos de Burnout 3, Beyond Good & Evil con el dibujo en otro hilo, Mario Golf sin volver a traducir lo mismo en cada partida y un fallo antiguo de los estados de GameCube. Todo repasado por una segunda revisión independiente. Medido en el ordenador; sin probar en el iPhone.
+
+- PlayStation 2, trabajo del procesador frente a la v0.137.0, con el motor de Safari para Linux: un 13 % menos en Gran Turismo 4, un 9 % en Los Simpson: Hit & Run y un 21 % en Need for Speed: Most Wanted. Vale para todos los juegos, no solo para esos.
+- PlayStation 2, el segundo procesador de la consola (IOP) tiene ya su traductor por regiones: de 500 a 700 módulos de código por partida a entre 2 y 4. Cuando no tiene nada que hacer, no gasta.
+- PlayStation 2, procesador principal: los bucles con dos entradas, las tablas de casos y los microprogramas de la VU0 en el hueco de un salto se hacen sin salir del código traducido, que ocupa entre un 24 y un 33 % menos.
+- PlayStation 2, camino de los datos al dibujo: los paquetes de la VIF y del GIF se leen enteros y no palabra a palabra. Las instrucciones para mandar la geometría bajan a la mitad.
+- PlayStation 2, tarjeta gráfica: cada vértice va una vez y no tres, y recibe entre un 24 y un 48 % menos de datos. Las copias de la imagen y lo que se dibuja en imágenes pequeñas esperan y se hacen juntos: la pasada de dibujo se corta la mitad de veces en Burnout 3 y un 60 % menos en Need for Speed.
+- PlayStation 2, geometría (VU1): menos banderas, copias y comprobaciones que nadie necesita.
+- Burnout 3 (capturas del usuario): tres fallos de imagen. En los choques, un destello blanco tapaba la pantalla: el juego quita los decimales de un número con una suma y una resta, la consola corta el resultado y la app lo redondeaba, y el humo salía gigante. En las esquinas de los coches, franjas blancas: el juego borra la profundidad de sus reflejos pintando media página como color y media como profundidad, y la app solo borraba una. Y una banda blanca vertical a la izquierda, porque una tira del brillo se quedaba en otra imagen. Las capturas salen ya como con un dibujo de referencia hecho aparte.
+- GameCube, estados guardados: desde la v0.81.0 no llevaban la imagen ni las texturas que el juego pinta copiando de la pantalla. Al cargar un estado, o al seguir donde se dejó, salían una o dos imágenes de ruido o en negro y, en F-Zero GX, algunas texturas quedaban mal hasta que el juego las volviera a pintar. Los estados guardados con esta versión los llevan, y la partida sigue idéntica a la que no se ha guardado nunca; los de antes se cargan como hasta ahora. Podría ser la causa del defecto de la zona de curación de F-Zero GX, sin confirmar.
+- GameCube, dibujo: entre un 6 y un 14 % menos de órdenes a la tarjeta gráfica, un 85 % menos de texturas puestas otra vez para nada y, en F-Zero GX, entre un 22 y un 31 % menos de cambios de destino. El hilo del procesador despierta al del dibujo por grupos: entre tres y cuatro veces menos en Mario Golf y Mario Power Tennis. La imagen es idéntica en seis juegos.
+- GameCube, código traducido: un 6 % menos de instrucciones de ARM en una carrera de F-Zero GX.
+- Beyond Good & Evil (GameCube) dibuja en otro hilo, como Mario Golf: en el registro del usuario perdía 6,5 ms por imagen esperando a la tarjeta gráfica y se quedaba en 57 imágenes de 60. Y las interrupciones, en todos los juegos, no pasan por el intérprete de Dolphin: este juego recibe unas 370 por imagen.
+- Mario Golf y Mario Power Tennis (GameCube) recuerdan de una partida a otra el código que cargan por su cuenta y lo ponen ya traducido en cuanto aparece, después de comprobar que es el mismo. En la segunda partida, el intérprete hace casi cuatro veces menos trabajo en el arranque de Mario Golf. Guardar un estado pide unos 97 MB menos de memoria.
+- «Ahorrar batería»: en PlayStation 2 y las demás consolas que van con su propio reloj podía enseñar una imagen de cada tres y no la mitad (16 por segundo). Ahora van 30.
+- Todas las consolas: el sonido pasa del hilo del juego al del sonido por una memoria compartida, sin mensajes, y el mando se lee una vez por vuelta. Los mensajes entre los hilos bajan a la tercera parte.
+- Discos de prueba propios `prueba-ps2-mitades.iso`, `prueba-ps2-esperas.iso`, `prueba-ps2-apartes.iso` y `prueba-gc-borrados.iso`.
+
 ## 0.137.0 (24/12/2026)
 
 La biblioteca entera en iCloud, por partes y eligiendo, una copia al día de todas las partidas y menos trabajo entre los dos hilos de la PlayStation 2. Sin probar en el iPhone.

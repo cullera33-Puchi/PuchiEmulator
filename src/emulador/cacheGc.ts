@@ -10,6 +10,9 @@
  * Todo esto es la traducción de un juego del usuario: se queda en su iPhone y nunca sale de él.
  */
 
+declare const __VERSION_TRADUCCION_GC__: string
+const VERSION_TRADUCCION = typeof __VERSION_TRADUCCION_GC__ === 'string' ? __VERSION_TRADUCCION_GC__ : 'pruebas'
+
 const CARPETA = 'traducido'
 const MAGIA = 0x50474354 // «PGCT»
 
@@ -22,6 +25,32 @@ export interface CabeceraCacheGc {
   funciones: number
   /** Los datos del módulo guardados detrás del código: dirección y tamaño de cada trozo */
   datos: { dir: number; tam: number }[]
+  /** Con qué principios se tradujo, si no son todos los del código (las funciones que aparecen al jugar, v0.138.0) */
+  lista?: number[]
+}
+
+/** Un trozo de la memoria y la suma de su código, para reconocerlo */
+export interface MuestraGc {
+  dir: number
+  tam: number
+  suma: number
+}
+
+/** Código que carga el propio juego (v0.113.0), reconocible sin ejecutarlo (v0.138.0) */
+export interface ZonaGc {
+  id: string
+  dir: number
+  tam: number
+  muestra: MuestraGc[]
+}
+
+/**
+ * Lo aprendido de un juego que no es código (v0.138.0): los trozos que carga por su cuenta, para ponerlos en cuanto están en
+ * la memoria, y las funciones del ejecutable que en la memoria ya no están, para no volver a empezar por ellas en cada sesión
+ */
+export interface AprendidoGc {
+  zonas: ZonaGc[]
+  tapados: { dir: number; tam: number }[]
 }
 
 export interface EntradaCacheGc {
@@ -203,6 +232,51 @@ export async function leerPuntosGc(clave: string): Promise<number[]> {
     return Array.from(new Uint32Array(b, 0, b.byteLength >>> 2))
   } catch {
     return []
+  }
+}
+
+const nombreAprendido = (juego: string) => `puntos-juego-${juego}.json`
+
+export async function guardarAprendidoGc(juego: string, a: AprendidoGc): Promise<void> {
+  try {
+    const dir = await carpeta(true)
+    if (!dir) return
+    // Con la versión, por las funciones tapadas
+    const texto = JSON.stringify({ zonas: a.zonas, tapados: a.tapados, version: VERSION_TRADUCCION })
+    await escribir(dir, nombreAprendido(juego), new TextEncoder().encode(texto))
+  } catch {
+    /* sin OPFS: la vez siguiente se aprenderá otra vez */
+  }
+}
+
+/** Lo aprendido de un juego; vacío si no hay nada o no se entiende */
+export async function leerAprendidoGc(juego: string): Promise<AprendidoGc> {
+  const vacio: AprendidoGc = { zonas: [], tapados: [] }
+  try {
+    const dir = await carpeta(false)
+    if (!dir) return vacio
+    return entenderAprendidoGc(await (await (await dir.getFileHandle(nombreAprendido(juego))).getFile()).text())
+  } catch {
+    return vacio
+  }
+}
+
+/**
+ * Solo lo que está entero: un fichero a medias no puede dar direcciones cualquiera. Las funciones tapadas, que se quedan en el
+ * intérprete, valen para la misma versión del traductor: si alguna se tapó por casualidad, no es para siempre
+ */
+export function entenderAprendidoGc(texto: string): AprendidoGc {
+  const vacio: AprendidoGc = { zonas: [], tapados: [] }
+  try {
+    const j = JSON.parse(texto) as Partial<AprendidoGc> & { version?: string }
+    const tramo = (t: { dir: number; tam: number }) => Number.isInteger(t?.dir) && Number.isInteger(t?.tam) && t.dir >= 0x80000000 && t.tam > 0 && t.dir + t.tam <= 0x81800000 && !((t.dir | t.tam) & 3)
+    if (!Array.isArray(j.zonas) || !Array.isArray(j.tapados)) return vacio
+    return {
+      zonas: j.zonas.filter((z) => typeof z?.id === 'string' && tramo(z) && Array.isArray(z.muestra) && z.muestra.length > 0 && z.muestra.every((x) => tramo(x) && Number.isInteger(x.suma) && x.dir >= z.dir && x.dir + x.tam <= z.dir + z.tam)),
+      tapados: j.version === VERSION_TRADUCCION ? j.tapados.filter(tramo) : [],
+    }
+  } catch {
+    return vacio
   }
 }
 

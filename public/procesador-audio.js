@@ -21,7 +21,26 @@
  * vaciado, los pares que han sonado con el sonido alargándose, los añadidos, y el valle: lo menos que
  * habría quedado en la cola sin alargar ni acortar, contado desde la última vez que se vació a propósito
  * (puede ser negativo; null si no ha sonado). De él saca el emulador cuánta cola hace falta (`ControlRitmo`).
+ *
+ * Memoria compartida (v0.138.0, `src/emulador/anilloSonido.ts`, con los mismos números): con la app aislada, el hilo deja
+ * las muestras en un anillo que se recoge en cada bloque, y los avisos vuelven por la misma memoria, sin mensajes. Se lee
+ * desde que llega «anillo» por el puerto: hasta entonces, las muestras vienen por él y van delante.
  */
+const LISTO = 0
+const ESCRITO = 1
+const DESDE = 2
+const VACIADOS = 3
+const OBJETIVO = 4
+const LEIDO = 5
+const SONADO = 6
+const AVISOS = 7
+const PRIMER_AVISO = 8
+const AVISOS_GUARDADOS = 16
+const POR_AVISO = 5
+const SIN_VALLE = -0x80000000
+const PARES_ANILLO = 16384
+const BYTES_CONTROL = 384
+
 const RAMPA = 1 / 64
 /** Fundido de cada salto, lo que se compara además hacia atrás y lo que se salta, en segundos */
 const FUNDIDO = 0.005
@@ -56,6 +75,13 @@ class ProcesadorAudio extends AudioWorkletProcessor {
     this.sonando = false
     this.cortes = 0
     this.externo = null
+    // La memoria compartida con el hilo, si ya se lee, por dónde se va y lo avisado desde el principio (v0.138.0)
+    this.control = null
+    this.anillo = null
+    this.enAnillo = false
+    this.leido = 0
+    this.vaciados = 0
+    this.totales = [0, 0, 0]
     // Alargar y acortar (v0.94.2)
     this.permitirEstirar = true
     this.fundido = Math.round(FUNDIDO * sr)
@@ -104,7 +130,12 @@ class ProcesadorAudio extends AudioWorkletProcessor {
       this.externo = d.puerto
       this.externo.onmessage = (e) => this.mensaje(e.data)
       this.vaciarTodo()
-    } else if (d.tipo === 'soltar' && d.id === this.idExterno) this.soltar()
+    } else if (d.tipo === 'memoria' && d.id === this.idExterno && this.externo) {
+      this.control = new Int32Array(d.memoria, 0, BYTES_CONTROL / 4)
+      this.anillo = new Float32Array(d.memoria, BYTES_CONTROL, PARES_ANILLO * 2)
+      Atomics.store(this.control, LISTO, 1)
+    } else if (d.tipo === 'anillo' && this.control) this.enAnillo = true
+    else if (d.tipo === 'soltar' && d.id === this.idExterno) this.soltar()
   }
 
   vaciarTodo() {
@@ -136,12 +167,72 @@ class ProcesadorAudio extends AudioWorkletProcessor {
     this.externo.onmessage = null
     this.externo.close()
     this.externo = null
+    this.control = this.anillo = null
+    this.enAnillo = false
+    this.leido = this.vaciados = 0
+    this.totales = [0, 0, 0]
   }
 
-  encolar(muestras) {
-    const pares = muestras.length >> 1
+  /** Lo que el hilo ha dejado en la memoria compartida desde el bloque anterior (v0.138.0) */
+  recoger() {
+    const c = this.control
+    const vaciados = Atomics.load(c, VACIADOS)
+    if (vaciados !== this.vaciados) {
+      this.vaciados = vaciados
+      this.leido = Atomics.load(c, DESDE)
+      this.vaciarTodo()
+    }
+    const escrito = Atomics.load(c, ESCRITO)
+    const pares = (escrito - this.leido) | 0
+    // Más de lo que cabe: el hilo acaba de vaciar y se ve en el bloque siguiente
+    if (pares <= 0 || pares > PARES_ANILLO) return
+    const objetivo = Atomics.load(c, OBJETIVO)
+    if (objetivo > 0) this.objetivo = objetivo
+    const inicio = this.leido & (PARES_ANILLO - 1)
+    const hastaElFinal = Math.min(pares, PARES_ANILLO - inicio)
+    this.encolar(this.anillo, inicio, hastaElFinal)
+    if (hastaElFinal < pares) this.encolar(this.anillo, 0, pares - hastaElFinal)
+    this.leido = escrito
+    Atomics.store(c, LEIDO, escrito)
+  }
+
+  /** Cada 50 ms: por la memoria compartida o, sin ella, con un mensaje al hilo o a la página */
+  avisar() {
+    const valle = this.sonando && this.valle < Infinity ? this.valle : null
+    if (!this.enAnillo) {
+      ;(this.externo ?? this.port).postMessage([this.lleno, this.cortes, this.estirado, this.anadido, valle])
+      return
+    }
+    const c = this.control
+    const n = Atomics.load(c, AVISOS)
+    const p = PRIMER_AVISO + (n & (AVISOS_GUARDADOS - 1)) * POR_AVISO
+    const t = this.totales
+    t[0] += this.cortes
+    t[1] += this.estirado
+    t[2] += this.anadido
+    Atomics.store(c, p, this.lleno)
+    for (let k = 0; k < 3; k++) Atomics.store(c, p + 1 + k, t[k] | 0)
+    Atomics.store(c, p + 4, valle === null ? SIN_VALLE : valle)
+    Atomics.store(c, AVISOS, (n + 1) | 0)
+  }
+
+  /** `pares` pares desde el par `desde` de `muestras` */
+  encolar(muestras, desde = 0, pares = muestras.length >> 1) {
     this.sinLlegar = 0
-    for (let i = 0; i < pares; i++) {
+    // Lo normal (v0.138.0): cabe todo, y se copia sin mirar nada en cada muestra
+    if (this.lleno + pares <= this.limite) {
+      const { cola, capacidad } = this
+      let e = this.escritura
+      for (let i = desde * 2; i < (desde + pares) * 2; i += 2) {
+        cola[e * 2] = muestras[i]
+        cola[e * 2 + 1] = muestras[i + 1]
+        if (++e === capacidad) e = 0
+      }
+      this.escritura = e
+      this.lleno += pares
+      return
+    }
+    for (let i = desde; i < desde + pares; i++) {
       // Más de lo que cabe sin pisar lo ya oído: se descarta lo más antiguo (de lo que pasa del máximo se
       // encarga `recortar`, sin que se note)
       if (this.lleno >= this.limite) this.avanzar()
@@ -168,26 +259,31 @@ class ProcesadorAudio extends AudioWorkletProcessor {
    * (y con lo último que ha sonado). Devuelve el punto y su parecido, de -1 a 1
    */
   buscarEncaje(desde, hasta) {
+    const { cola, capacidad, referencia, mono, energia } = this
     const antes = Math.min(this.contexto, this.historia, this.historia + desde)
     const largo = antes + this.fundido
     let eRef = 0
+    let p = this.indice(-antes)
     for (let i = 0; i < largo; i++) {
-      const p = this.indice(i - antes) * 2
-      const v = this.cola[p] + this.cola[p + 1]
-      this.referencia[i] = v
+      const v = cola[p * 2] + cola[p * 2 + 1]
+      if (++p === capacidad) p = 0
+      referencia[i] = v
       eRef += v * v
     }
     const total = hasta - desde + largo
+    p = this.indice(desde - antes)
+    let suma = energia[0]
     for (let k = 0; k < total; k++) {
-      const p = this.indice(desde - antes + k) * 2
-      const v = this.cola[p] + this.cola[p + 1]
-      this.mono[k] = v
-      this.energia[k + 1] = this.energia[k] + v * v
+      const v = cola[p * 2] + cola[p * 2 + 1]
+      if (++p === capacidad) p = 0
+      mono[k] = v
+      suma += v * v
+      energia[k + 1] = suma
     }
     const valor = (k, paso) => {
       let suma = 0
-      for (let i = 0; i < largo; i += paso) suma += this.referencia[i] * this.mono[k + i]
-      return (suma * paso) / Math.sqrt((this.energia[k + largo] - this.energia[k]) * eRef + 1e-9)
+      for (let i = 0; i < largo; i += paso) suma += referencia[i] * mono[k + i]
+      return (suma * paso) / Math.sqrt((energia[k + largo] - energia[k]) * eRef + 1e-9)
     }
     // Entre dos que encajan casi igual, el salto más largo: menos fundidos por segundo
     const n = hasta - desde
@@ -254,30 +350,28 @@ class ProcesadorAudio extends AudioWorkletProcessor {
     this.saltar(this.buscarEncaje(sobra, sobra + this.saltoMinimo))
   }
 
-  process(_entradas, salidas) {
-    const salida = salidas[0]
-    const izquierda = salida[0]
-    const derecha = salida[1] ?? salida[0]
-    const n = izquierda.length
-    const sr = sampleRate
-    if (this.arrancando && this.lleno > 0) {
-      this.esperado += n
-      if (this.lleno >= COLA_ARRANQUE * sr || this.esperado > ESPERA_ARRANQUE * sr) this.arrancando = false
+  /** Un bloque entero tal cual (v0.138.0): sin fundido ni subidas o bajadas de volumen, que es casi siempre */
+  copiar(izquierda, derecha, n) {
+    const { cola, capacidad, ganancia } = this
+    let p = this.lectura
+    let i = 0
+    let ultima = 0
+    for (; i < n; i++) {
+      ultima = p * 2
+      izquierda[i] = cola[ultima] * ganancia
+      derecha[i] = cola[ultima + 1] * ganancia
+      if (++p === capacidad) p = 0
     }
-    if (!this.arrancando) {
-      if (this.lleno < this.valleSobra) this.valleSobra = this.lleno
-      this.cuentaSobra += n
-      const virtual = this.lleno - this.saldo
-      if (virtual < this.valle) this.valle = virtual
-      if (this.quedaFundido === 0 && this.lleno > this.maximo) this.recortar()
-      else if (this.permitirEstirar && this.quedaFundido === 0) {
-        if (this.lleno < n + this.fundido && this.lleno >= this.fundido) this.alargar()
-        else if (this.cuentaSobra >= TRAMO_SOBRA * sr) this.acortar()
-      }
-    }
-    // Sin nada nuevo desde hace un rato, lo repetido se va apagando
-    const apagado = (this.sinLlegar / sr - APAGAR_DESDE) / (APAGAR_HASTA - APAGAR_DESDE)
-    const meta = this.permitirEstirar && apagado > 0 ? Math.max(0, 1 - apagado) : 1
+    this.ultimaI = cola[ultima]
+    this.ultimaD = cola[ultima + 1]
+    this.lectura = p
+    this.lleno -= n
+    this.historia = Math.min(this.saltoMaximo + this.contexto, this.historia + n)
+    this.sonando = true
+  }
+
+  /** Muestra a muestra: con un fundido, sin cola o con el volumen cambiando hasta `meta` */
+  mezclar(izquierda, derecha, n, meta) {
     for (let i = 0; i < n; i++) {
       if (!this.arrancando && this.lleno > 0) {
         let p = this.lectura * 2
@@ -309,6 +403,35 @@ class ProcesadorAudio extends AudioWorkletProcessor {
       izquierda[i] = this.ultimaI * this.ganancia
       derecha[i] = this.ultimaD * this.ganancia
     }
+  }
+
+  process(_entradas, salidas) {
+    const salida = salidas[0]
+    const izquierda = salida[0]
+    const derecha = salida[1] ?? salida[0]
+    const n = izquierda.length
+    const sr = sampleRate
+    if (this.enAnillo) this.recoger()
+    if (this.arrancando && this.lleno > 0) {
+      this.esperado += n
+      if (this.lleno >= COLA_ARRANQUE * sr || this.esperado > ESPERA_ARRANQUE * sr) this.arrancando = false
+    }
+    if (!this.arrancando) {
+      if (this.lleno < this.valleSobra) this.valleSobra = this.lleno
+      this.cuentaSobra += n
+      const virtual = this.lleno - this.saldo
+      if (virtual < this.valle) this.valle = virtual
+      if (this.quedaFundido === 0 && this.lleno > this.maximo) this.recortar()
+      else if (this.permitirEstirar && this.quedaFundido === 0) {
+        if (this.lleno < n + this.fundido && this.lleno >= this.fundido) this.alargar()
+        else if (this.cuentaSobra >= TRAMO_SOBRA * sr) this.acortar()
+      }
+    }
+    // Sin nada nuevo desde hace un rato, lo repetido se va apagando
+    const apagado = (this.sinLlegar / sr - APAGAR_DESDE) / (APAGAR_HASTA - APAGAR_DESDE)
+    const meta = this.permitirEstirar && apagado > 0 ? Math.max(0, 1 - apagado) : 1
+    if (!this.arrancando && this.quedaFundido === 0 && this.ganancia === meta && this.lleno >= n) this.copiar(izquierda, derecha, n)
+    else this.mezclar(izquierda, derecha, n, meta)
     // Suena estirado mientras no pase un cuarto de segundo sin alargar
     if (this.desdeAlargado < sr / 4) {
       this.desdeAlargado += n
@@ -320,12 +443,13 @@ class ProcesadorAudio extends AudioWorkletProcessor {
     this.cuentaAviso += n
     if (this.cuentaAviso >= sr / 20) {
       this.cuentaAviso = 0
-      ;(this.externo ?? this.port).postMessage([this.lleno, this.cortes, this.estirado, this.anadido, this.sonando && this.valle < Infinity ? this.valle : null])
+      this.avisar()
       this.valle = Infinity
       this.cortes = 0
       this.estirado = 0
       this.anadido = 0
     }
+    if (this.enAnillo) Atomics.store(this.control, SONADO, (this.leido - this.lleno) | 0)
     return true
   }
 }

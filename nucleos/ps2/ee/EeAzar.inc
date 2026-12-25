@@ -290,7 +290,7 @@
 			printf("\n");
 		}
 	}
-	extern std::unordered_map<u32, u32> g_quien[4];
+	extern std::unordered_map<u32, u32> g_quien[11];
 	extern std::vector<std::unique_ptr<Region>> g_regiones;
 	//Cuántas veces se ha hecho cada bloque en el intérprete, agrupado: el número que más se repite dice cuántas
 	//imágenes ha preparado el juego en ese tiempo
@@ -349,8 +349,8 @@
 			else if(i.id == I_JALR)
 			{
 				jalr += v;
-				deCuantos[b->cuantosDestinos] += v;
-				if(b->cuantosDestinos == 1) { sola += v; aUna[b->destinos[0]] += v; }
+				deCuantos[std::min<size_t>(b->destinos.size(), 7)] += v;
+				if(b->destinos.size() == 1) { sola += v; aUna[b->destinos[0]] += v; }
 			}
 			else if(i.id == I_JR && RS(i.op) != 31) jr += v;
 		}

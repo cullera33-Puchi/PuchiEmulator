@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { VistasPagina } from './imagenesVistas'
 import type { Motor, PeticionFotogramas, ResultadoFotogramas } from './motor'
 import { horaComun, MAX_DEUDA, MAX_IMAGENES_EN_VUELO, MS_SIN_PULSO, RitmoPropio } from './ritmoPropio'
 import { Termometro } from './termometro'
@@ -42,6 +43,42 @@ describe('ritmo propio del hilo', () => {
     expect(total()).toBeLessThanOrEqual(61)
     expect(r.tomarMedida().pulsos).toBe(0)
     r.cerrar()
+  })
+
+  it.each([50, 59.94, 60])('a %f por segundo, el hilo despierta una vez por fotograma y a su hora (v0.138.0)', (fps) => {
+    // Como en Safari: la espera, en milisegundos enteros y nunca de menos de 4 si viene de otra
+    let ahora = 1000
+    let cola: { cuando: number; f: () => void } | null = null
+    vi.spyOn(performance, 'now').mockImplementation(() => ahora)
+    vi.stubGlobal('setTimeout', (f: () => void, ms: number) => ((cola = { cuando: ahora + Math.max(4, Math.trunc(ms)), f }), 1))
+    vi.stubGlobal('clearTimeout', () => (cola = null))
+    const { motor, total } = motorDePrueba()
+    const horas: number[] = []
+    const hacer = motor.fotogramas.bind(motor)
+    motor.fotogramas = (p) => {
+      horas.push(ahora)
+      ahora += 7.3
+      return hacer(p)
+    }
+    const r = new RitmoPropio(motor, fps, 48000, () => undefined)
+    r.arrancar(entrada, 1, false)
+    let despertares = 0
+    while (ahora < 11_000) {
+      const { cuando, f } = cola!
+      cola = null
+      ahora = Math.max(ahora, cuando)
+      despertares++
+      f()
+    }
+    const m = r.tomarMedida()
+    r.cerrar()
+    vi.unstubAllGlobals()
+    expect(Math.abs(total() - fps * 10)).toBeLessThanOrEqual(2)
+    expect(m.enBalde).toBeLessThanOrEqual(2)
+    expect(despertares).toBeLessThanOrEqual(total() + 2)
+    // Cada fotograma, a medio milisegundo de su hora como mucho; antes, 3,5 ms tarde de media
+    const tarde = horas.map((h, i) => Math.abs(h - 1000 - ((i + 1) * 1000) / fps))
+    expect(Math.max(...tarde)).toBeLessThan(0.51)
   })
 
   /** Consola de campo a campo (GameCube) que tarda `coste` ms, con un hilo que pierde `hueco` ms cada vez que cede */
@@ -130,7 +167,7 @@ describe('ritmo propio del hilo', () => {
     const { motor, peticiones } = motorDePrueba()
     const enviar = vi.fn()
     const r = new RitmoPropio(motor, 60, 48000, () => undefined)
-    r.ponerSonido({ ponerMinimo: vi.fn(), enviar, vaciar: vi.fn(), cerrar: vi.fn() } as unknown as Parameters<RitmoPropio['ponerSonido']>[0])
+    r.ponerSonido({ atender: vi.fn(), ponerMinimo: vi.fn(), enviar, vaciar: vi.fn(), cerrar: vi.fn() } as unknown as Parameters<RitmoPropio['ponerSonido']>[0])
     r.arrancar(entrada, 2, false)
     vi.advanceTimersByTime(500)
     expect(peticiones.length).toBeGreaterThan(0)
@@ -149,7 +186,7 @@ describe('ritmo propio del hilo', () => {
       const { motor, peticiones, total } = motorDePrueba()
       const enviar = vi.fn()
       const r = new RitmoPropio(motor, 60, 48000, () => undefined)
-      r.ponerSonido({ ponerMinimo: vi.fn(), enviar, vaciar: vi.fn(), cerrar: vi.fn(), tomarMedida: vi.fn() } as unknown as Parameters<RitmoPropio['ponerSonido']>[0])
+      r.ponerSonido({ atender: vi.fn(), ponerMinimo: vi.fn(), enviar, vaciar: vi.fn(), cerrar: vi.fn(), tomarMedida: vi.fn() } as unknown as Parameters<RitmoPropio['ponerSonido']>[0])
       r.arrancar(entrada, 1, false)
       // Venía al pulso de la pantalla, a velocidad normal
       for (let i = 0; i < 30; i++) {
@@ -647,6 +684,44 @@ describe('ritmo propio del hilo', () => {
     r.cerrar()
   })
 
+  it('con la memoria compartida, la página confirma sin mensajes; solo avisa si hay una imagen esperando (v0.138.0)', () => {
+    const { motor } = motorDePrueba()
+    const eventos: EventoRitmo[] = []
+    const r = new RitmoPropio(motor, 60, 48000, (e) => eventos.push(e))
+    const pagina = VistasPagina.crear()!
+    r.ponerVistas(pagina.memoria)
+    r.arrancar(entrada, 1, false)
+    const mandadas = () => eventos.filter((e) => e.evento === 'imagen').length
+    let avisos = 0
+    const recibir = () => {
+      if (!pagina.sumar()) return
+      avisos++
+      r.imagenVista()
+    }
+    // Como en la app: cada imagen se recibe antes de la siguiente, o una después
+    for (let i = 0; i < 50; i++) {
+      expect(r.imagenAparte(imagenDePrueba().imagenes)).toBe(true)
+      if (i % 5 !== 3) recibir()
+      if (i % 5 === 4) recibir()
+    }
+    expect(mandadas()).toBe(50)
+    expect(avisos).toBe(0)
+    // Dos sin recibir: la tercera espera, y sale en cuanto la página recibe una
+    for (let i = 0; i < 3; i++) r.imagenAparte(imagenDePrueba().imagenes)
+    expect(mandadas()).toBe(50 + MAX_IMAGENES_EN_VUELO)
+    recibir()
+    expect(avisos).toBe(1)
+    expect(mandadas()).toBe(50 + MAX_IMAGENES_EN_VUELO + 1)
+    // Lo recibido con el juego parado no cuenta al seguir
+    recibir()
+    recibir()
+    r.parar()
+    r.arrancar(entrada, 1, false)
+    for (let i = 0; i < 4; i++) r.imagenAparte(imagenDePrueba().imagenes)
+    expect(mandadas()).toBe(50 + 1 + 2 * MAX_IMAGENES_EN_VUELO)
+    r.cerrar()
+  })
+
   it('ahorrar batería llega al núcleo, y a 30 imágenes por segundo no se pierde ninguna por llegar algo antes (v0.122.0)', () => {
     let reloj = 1000
     vi.spyOn(performance, 'now').mockImplementation(() => reloj)
@@ -689,6 +764,36 @@ describe('ritmo propio del hilo', () => {
     expect(mandadas()).toBe(6 + 10 + 3)
     r.cerrar()
     vi.restoreAllMocks()
+  })
+
+  it.each([
+    [60, 3, 30],
+    [59.94, 11, 30],
+    [59.94, 16, 30],
+    [50, 12, 25],
+  ])('ahorrando batería a %f por segundo y %i ms por fotograma, la mitad de las imágenes y no una de cada tres (v0.138.0)', (fps, coste, esperadas) => {
+    let reloj = 1000
+    vi.spyOn(performance, 'now').mockImplementation(() => reloj)
+    let cola: { cuando: number; f: () => void } | null = null
+    vi.stubGlobal('setTimeout', (f: () => void, ms: number) => ((cola = { cuando: reloj + Math.trunc(ms), f }), 1))
+    vi.stubGlobal('clearTimeout', () => (cola = null))
+    const { motor } = motorDePrueba()
+    motor.fotogramas = (p) => {
+      reloj += coste * p.n
+      return { hechos: p.n, audio: new Int16Array(0), imagenes: p.sinImagen ? null : imagenDePrueba().imagenes, rebobinado: [], msTrabajo: coste, msPintar: 0 }
+    }
+    const r: RitmoPropio = new RitmoPropio(motor, fps, 48000, (e) => e.evento === 'imagen' && r.imagenVista())
+    r.arrancar(entrada, 1, true)
+    while (reloj < 11_000) {
+      const { cuando, f } = cola!
+      cola = null
+      reloj = Math.max(reloj, cuando)
+      f()
+    }
+    const { imagenes } = r.tomarMedida()
+    r.cerrar()
+    vi.unstubAllGlobals()
+    expect(Math.abs(imagenes / 10 - esperadas)).toBeLessThan(0.6)
   })
 
   it('la primera imagen hecha con un cambio de botones lleva la hora del cambio, una sola vez (v0.81.14)', () => {

@@ -13,6 +13,7 @@
  * - Los estados los hace Dolphin en memoria entre campos y los deja en un fichero; la app los guarda sin
  *   las páginas vacías (`comprimirEstado`).
  */
+import { iguales } from './iguales'
 import { leerConLector, type LectorDisco } from './lectorDisco'
 import { comprimirEstado, descomprimirEstado } from './estadoComprimido'
 import { zipSync } from 'fflate'
@@ -28,7 +29,9 @@ import { SaltarSiNoLlega } from './saltarSiNoLlega'
 import { palancaGc, RECORRIDO_C_GC, type CalibradoGc } from '../lib/palancaGc'
 import type { InfoTraductor, ModuloConTraductor, Traductor } from './traductorGc'
 import { activarTraductor, adoptarTextoDeRam, cargarTraductor, compararDol, dolEnRam, dolReconocible, leerCalientes, leerInvalidos, leerMedidasTr, medidaTraductor, revisarModulos, MEDIDA_TR, MUESTREO_HW, TABLA_CALIENTE, textoCalientes, tramosDistintos, type Tramo } from './traductorGc'
-import { TraductorAparte } from './traductorGcAparte'
+import { crearHiloTraductor, TraductorAparte } from './traductorGcAparte'
+import type { AprendidoGc } from './cacheGc'
+import type { MensajeAlTraductor, MensajeDelTraductor } from './traductorGc.worker'
 import { enviarRegistro } from './registroHilo'
 
 interface SistemaFicheros {
@@ -38,7 +41,8 @@ interface SistemaFicheros {
   writeFile(ruta: string, datos: Uint8Array): void
   readFile(ruta: string): Uint8Array
   unlink(ruta: string): void
-  analyzePath(ruta: string): { exists: boolean }
+  /** Con el contenido, tal y como lo guarda el sistema de ficheros en memoria de Emscripten */
+  analyzePath(ruta: string): { exists: boolean; object?: { contents?: unknown; usedBytes?: number } | null }
   readdir(ruta: string): string[]
   filesystems: { WORKERFS?: unknown }
 }
@@ -101,6 +105,13 @@ const MS_PARON = 33
 const MS_PAUSA = 100
 /** El código traducido: se mira si el ejecutable ya está en la memoria cada tantos campos, y hasta cuándo */
 const CAMPOS_ENTRE_INTENTOS_TR = 30
+/** Si ya se sabe que ese ejecutable cambia al arrancar (v0.138.0): cada pocos, durante los primeros campos */
+const CAMPOS_ENTRE_PRIMEROS_TR = 3
+const PRIMEROS_CAMPOS_TR = 240
+/** Funciones del ejecutable que de una vez se dan por datos para las partidas siguientes, como mucho */
+const MAX_TAPADOS_APRENDIDOS = 64
+/** Lo más que se espera a lo aprendido otras veces, en campos */
+const CAMPOS_ESPERA_APRENDIDO = 30
 /**
  * Cada cuántos campos se mira la lista de módulos del juego (v0.81.11): los .rel que carga después del DOL
  * se traducen en cuanto su código lleva una revisión sin cambiar (en F-Zero GX, la carrera)
@@ -170,7 +181,7 @@ const CARPETA_CACHE = '/usuario/Cache'
 const ES_LISTA_SOMBREADORES = /^[\w-]+\.uidcache$/
 
 /** Medida acumulada del núcleo (`gc_medida`) */
-const MEDIDA = { msConsola: 0, msGpu: 1, dibujos: 2, sombreadores: 3, discoKb: 4, presentadas: 5, campos: 6, dspCrc: 7, axListas: 8, aiBloques: 9, aiMax: 10, msGpuHilo: 11, msEsperaGpu: 12, dosHilos: 13, listaSombreadores: 14, msListaSombreadores: 15, kbParametros: 16, kbVertices: 17, glOrdenes: 18, sombModo: 23, sombDiferidos: 24, sombListos: 25, sombSaltados: 26, sombPendientes: 27, msSombPedir: 28, msSombConsulta: 29, msSombTerminar: 30, msSombMax: 31, sombFallidos: 32, paletas: 33, texNuevas: 34, copiasReusadas: 35, orden: 36, avisosDibujo: 37, avisosEsperados: 38, lecturasDibujo: 39, glLotes: 40, glDibujos: 41, glFundidos: 42, glSubidas: 43, listaPendientes: 44, alfaSinPoner: 45, kbSubidos: 46, msLotes: 47, msEntrega: 48, carasUnidas: 49, saltadas: 50, copiasSueltas: 51, rematadas: 52, sinAhorro: 53, escala: 57, estrenos: 58, estrenosAplazados: 59, msEstreno: 60, msEstrenoMax: 61 } as const
+const MEDIDA = { msConsola: 0, msGpu: 1, dibujos: 2, sombreadores: 3, discoKb: 4, presentadas: 5, campos: 6, dspCrc: 7, axListas: 8, aiBloques: 9, aiMax: 10, msGpuHilo: 11, msEsperaGpu: 12, dosHilos: 13, listaSombreadores: 14, msListaSombreadores: 15, kbParametros: 16, kbVertices: 17, glOrdenes: 18, sombModo: 23, sombDiferidos: 24, sombListos: 25, sombSaltados: 26, sombPendientes: 27, msSombPedir: 28, msSombConsulta: 29, msSombTerminar: 30, msSombMax: 31, sombFallidos: 32, paletas: 33, texNuevas: 34, copiasReusadas: 35, orden: 36, avisosDibujo: 37, avisosEsperados: 38, lecturasDibujo: 39, glLotes: 40, glDibujos: 41, glFundidos: 42, glSubidas: 43, listaPendientes: 44, alfaSinPoner: 45, kbSubidos: 46, msLotes: 47, msEntrega: 48, carasUnidas: 49, saltadas: 50, copiasSueltas: 51, rematadas: 52, sinAhorro: 53, escala: 57, estrenos: 58, estrenosAplazados: 59, msEstreno: 60, msEstrenoMax: 61, pasadas: 62, despertares: 70 } as const
 /**
  * Dos hilos con las órdenes en orden (v0.95.1): lo que tarda la consola en cada orden de dibujo, en dieciseisavos de
  * lo que dice Dolphin (16: lo de siempre). Decide cuándo sabe el juego que el dibujo ha acabado
@@ -228,19 +239,6 @@ const BIT_R = 1 << 11
 
 const redondeo = (x: number, decimales = 1) => Math.round(x * 10 ** decimales) / 10 ** decimales
 
-/** Si dos bloques de bytes son iguales (de cuatro en cuatro cuando se puede: la tarjeta ocupa 2 MB) */
-export function iguales(a: Uint8Array, b: Uint8Array): boolean {
-  if (a.length !== b.length) return false
-  const n4 = a.byteOffset % 4 === 0 && b.byteOffset % 4 === 0 ? a.length >> 2 : 0
-  if (n4) {
-    const x = new Uint32Array(a.buffer, a.byteOffset, n4)
-    const y = new Uint32Array(b.buffer, b.byteOffset, n4)
-    for (let i = 0; i < n4; i++) if (x[i] !== y[i]) return false
-  }
-  for (let i = n4 << 2; i < a.length; i++) if (a[i] !== b[i]) return false
-  return true
-}
-
 export class NucleoDolphin implements NucleoMotor {
   readonly nombre: NombreNucleo
   /**
@@ -296,7 +294,7 @@ export class NucleoDolphin implements NucleoMotor {
   private sombAntes = [0, 0, 0, 0, 0, 0, 0]
   /** Medidas para el registro: lecturas anteriores de `gc_medida` y parones */
   private antes: number[] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-  private ordenAntes: number[] = [0, 0, 0]
+  private ordenAntes: number[] = [0, 0, 0, 0]
   private parones = { sombreadores: 0, disco: 0, otros: 0, msMax: 0, mayor: '' }
   private msCampos = 0
   private camposMedidos = 0
@@ -343,6 +341,17 @@ export class NucleoDolphin implements NucleoMotor {
   private desdeAparte = 0
   private hiloRoto = false
   private raiz = ''
+  /**
+   * El hilo del traductor, que va cargando mientras arranca el juego, y lo que se aprendió de ese juego otras veces
+   * (v0.138.0): los trozos de código que carga por su cuenta y las funciones del ejecutable que en la memoria son otra cosa
+   */
+  private hiloListo: Worker | null = null
+  private juegoTr = ''
+  private conocidoTr: AprendidoGc | null = null
+  private tapadosDeDatos: Tramo[] = []
+  private tapadosNuevos = false
+  /** El ejecutable se busca cada pocos campos */
+  private deprisaTr = false
 
   private constructor(m: ModuloDolphin, lienzo: OffscreenCanvas, traductor: Traductor | null, errorTr: string, hilos: 1 | 2) {
     this.m = m
@@ -447,7 +456,37 @@ export class NucleoDolphin implements NucleoMotor {
     // Para las pruebas: un hilo del traductor que falla al arrancar (la vuelta a traducir aquí)
     n.hiloRoto = opciones['gc-tr-aparte'] === 'roto'
     n.raiz = raiz
+    if (traductor && n.trAparte && !n.hiloRoto) n.precargarHilo()
     return n
+  }
+
+  private precargarHilo(): void {
+    try {
+      const h = crearHiloTraductor(this.raiz)
+      h.onmessage = (e: MessageEvent<MensajeDelTraductor>) => {
+        if (e.data.tipo === 'conocido') this.conocidoTr = e.data
+      }
+      // Si falla antes de usarlo, se crea otro como siempre (y sin que el error llegue al hilo del juego)
+      h.onerror = (e) => {
+        e.preventDefault()
+        h.terminate()
+        if (this.hiloListo === h) this.hiloListo = null
+      }
+      this.hiloListo = h
+    } catch {
+      this.hiloListo = null
+    }
+  }
+
+  /** Pide lo aprendido del juego la primera vez; falso mientras no llega */
+  private aprendidoListo(): boolean {
+    if (!this.hiloListo || this.conocidoTr) return true
+    if (!this.juegoTr) {
+      this.juegoTr = this.m.UTF8ToString(this.m._gc_id()).replace(/[^A-Za-z0-9]/g, '')
+      if (!this.juegoTr) return true
+      this.hiloListo.postMessage({ tipo: 'precargar', raiz: this.raiz, juego: this.juegoTr } satisfies MensajeAlTraductor)
+    }
+    return this.camposTotales > CAMPOS_ESPERA_APRENDIDO
   }
 
   /** El dibujo aparte, en orden y sin esperarlo (v0.95.2): para «Rendimiento» */
@@ -546,14 +585,23 @@ export class NucleoDolphin implements NucleoMotor {
   private probarTraductor(): void {
     const traductor = this.traductor
     if (!traductor) return
+    if (!this.aprendidoListo()) return
+    // Las que en otras partidas estaban en una página de datos, fuera desde el principio
+    if (this.conocidoTr?.tapados.length && !this.tapadosDeDatos.length) {
+      this.tapadosDeDatos = this.conocidoTr.tapados
+      this.tapadosDol.push(...this.tapadosDeDatos)
+      this.deprisaTr = true
+    }
     // Comparar el ejecutable (más de 1 MB) en cada campo sería trabajo de más
-    if (this.intentosTr++ % CAMPOS_ENTRE_INTENTOS_TR !== 0) return
+    if (this.intentosTr++ % (this.deprisaTr && this.intentosTr < PRIMEROS_CAMPOS_TR ? CAMPOS_ENTRE_PRIMEROS_TR : CAMPOS_ENTRE_INTENTOS_TR) !== 0) return
     const talCual = dolEnRam(this.m)
     if (talCual && this.tapadosDol.length) this.adoptar()
     if (!talCual && !this.dolCambiadoPorElJuego()) {
       if (this.intentosTr > CAMPOS_ENTRE_INTENTOS_TR * MAX_INTENTOS_TR) {
         this.traductor = null
         this.errorTr = this.m._gc_dol_tam() < 0x100 ? 'el disco no tiene ejecutable que traducir' : `el ejecutable no aparece en la memoria${this.textoDiferencia}`
+        this.hiloListo?.terminate()
+        this.hiloListo = null
       }
       return
     }
@@ -562,6 +610,8 @@ export class NucleoDolphin implements NucleoMotor {
     // directo a la RAM, no vale: ese juego sigue con Dolphin
     if (this.m._gc_cpu?.(CPU.mmu)) {
       this.errorTr = 'el juego necesita la MMU de la consola'
+      this.hiloListo?.terminate()
+      this.hiloListo = null
       this.rastro('sin traducir', { trError: this.errorTr })
       return
     }
@@ -570,13 +620,16 @@ export class NucleoDolphin implements NucleoMotor {
       try {
         // Hasta que llegue lo traducido, el juego sigue con el intérprete de Dolphin
         const roto = this.hiloRoto ? () => new Worker(URL.createObjectURL(new Blob(['throw new Error("hilo roto (prueba)")'], { type: 'text/javascript' }))) : undefined
-        this.aparte = TraductorAparte.iniciar(this.m, traductor, { raiz: this.raiz, sinModulos: this.sinModulos, crearHilo: roto, alAviso: (paso, datos) => this.rastro(paso, datos) })
+        this.aparte = TraductorAparte.iniciar(this.m, traductor, { raiz: this.raiz, sinModulos: this.sinModulos, crearHilo: roto ?? (this.hiloListo ? () => this.hiloListo! : undefined), juego: this.juegoTr, conocido: this.conocidoTr, tapados: this.tapadosNuevos ? this.tapadosDeDatos : undefined, alAviso: (paso, datos) => this.rastro(paso, datos) })
+        this.hiloListo = null
         this.traductorAparte = traductor
         this.desdeAparte = performance.now()
         return
       } catch (e) {
         // Sin hilo para el traductor: como antes, aquí
         this.aparte = null
+        this.hiloListo?.terminate()
+        this.hiloListo = null
         this.rastro('traductor sin hilo', { trError: e instanceof Error ? e.message : String(e) })
       }
     }
@@ -694,6 +747,11 @@ export class NucleoDolphin implements NucleoMotor {
       this.cambiosEn.set(t.dir, veces)
       if (veces > 1 || datos.has(t)) this.tapadosDol.push(t)
     }
+    // Si son muchas, el juego estaba a medias de algo: solo para esta partida
+    if (datos.size && datos.size <= MAX_TAPADOS_APRENDIDOS) {
+      this.tapadosDeDatos = [...this.tapadosDeDatos, ...datos]
+      this.tapadosNuevos = true
+    }
     // Se vuelve a buscar el ejecutable desde la copia del disco: el juego puede haberse reiniciado o venir de un estado
     if (this.dolDelDisco) this.m.HEAPU8.set(this.dolDelDisco, this.m._gc_dol() >>> 0)
     const sigue = this.cambiosDol <= MAX_CAMBIOS_DOL && !!this.traductorGuardado
@@ -705,8 +763,13 @@ export class NucleoDolphin implements NucleoMotor {
       return
     }
     this.traductor = this.traductorGuardado
-    // Unos campos después, por si aún lo está cambiando
+    // Unos campos después, por si aún lo está cambiando (si solo sobraban funciones, en seguida, v0.138.0)
     this.intentosTr = 1
+    this.deprisaTr = datos.size > 0
+    if (this.trAparte && !this.hiloRoto) {
+      this.precargarHilo()
+      if (this.juegoTr) this.hiloListo?.postMessage({ tipo: 'precargar', raiz: this.raiz, juego: this.juegoTr } satisfies MensajeAlTraductor)
+    }
     this.firmaDol = -1
     this.avisoDol = false
   }
@@ -907,22 +970,34 @@ export class NucleoDolphin implements NucleoMotor {
    * una de 2 MB sin haber guardado).
    */
   leerPartida(): { datos: Uint8Array } | null {
-    let datos: Uint8Array | null = null
+    let tarjeta: Uint8Array | null = null
     try {
-      const tam = this.m._gc_tarjeta_volcar()
-      if (tam > 0 && this.m.FS.analyzePath(RUTA_TARJETA).exists) datos = this.m.FS.readFile(RUTA_TARJETA).slice()
+      if (this.m._gc_tarjeta_volcar() > 0) tarjeta = this.verTarjeta()
     } catch {
       /* sin tarjeta todavía */
     }
     // Antes de que Dolphin abra la tarjeta, la que había
-    if (!datos) return this.partidaAlAbrir ? { datos: this.partidaAlAbrir } : null
+    if (!tarjeta) return this.partidaAlAbrir ? { datos: this.partidaAlAbrir } : null
+    // La misma que la vez anterior (v0.138.0): se devuelve aquella, que el motor ya ha visto (`partidaVista`), sin copiarla
+    if (this.tarjetaLeida && iguales(tarjeta, this.tarjetaLeida)) return { datos: this.tarjetaLeida }
     if (!this.partidaAlAbrir) {
-      if (!this.tarjetaNueva) this.tarjetaNueva = datos
-      if (iguales(datos, this.tarjetaNueva)) return null
+      this.tarjetaNueva ??= tarjeta.slice()
+      if (iguales(tarjeta, this.tarjetaNueva)) return null
       // Ya hay algo guardado: desde aquí, la tarjeta es la partida
-      this.partidaAlAbrir = datos
+      this.partidaAlAbrir = tarjeta.slice()
     }
-    return { datos }
+    this.tarjetaLeida = tarjeta.slice()
+    return { datos: this.tarjetaLeida }
+  }
+
+  private tarjetaLeida: Uint8Array | null = null
+
+  /** La tarjeta en el sistema de ficheros del módulo, sin copiarla si se puede: son 2 MB y se mira cada segundo */
+  private verTarjeta(): Uint8Array | null {
+    const { exists, object } = this.m.FS.analyzePath(RUTA_TARJETA)
+    if (!exists) return null
+    if (object?.contents instanceof Uint8Array && object.usedBytes) return object.contents.subarray(0, object.usedBytes)
+    return this.m.FS.readFile(RUTA_TARJETA)
   }
 
   /** La tarjeta recién creada por Dolphin, cuando el juego no tenía partida */
@@ -1046,11 +1121,12 @@ export class NucleoDolphin implements NucleoMotor {
     this.kbAntes = kb
     // Órdenes de dibujo por lotes (v0.95.3): los lotes que se mandan a WebGL, los dibujos que llevan, los que se han juntado
     // con el anterior y las subidas de vértices, índices y parámetros (antes, tres por dibujo), por campo. Y las veces
-    // que solo cambiaba la cara que se descarta, que ya no parten el dibujo (v0.117.0)
-    const gl = [MEDIDA.glLotes, MEDIDA.glDibujos, MEDIDA.glFundidos, MEDIDA.glSubidas, MEDIDA.carasUnidas].map((i) => this.m._gc_medida(i))
-    const [glLotes, glDibujos, glFundidos, glSubidas, glCaras] = gl.map((v, i) => redondeo((v - (this.glAntes[i] ?? 0)) / f, 1))
+    // que solo cambiaba la cara que se descarta, que ya no parten el dibujo (v0.117.0). glPasadas, los cambios de destino
+    // (v0.138.0): en el iPhone, cada uno carga y guarda la imagen entera
+    const gl = [MEDIDA.glLotes, MEDIDA.glDibujos, MEDIDA.glFundidos, MEDIDA.glSubidas, MEDIDA.carasUnidas, MEDIDA.pasadas].map((i) => this.m._gc_medida(i))
+    const [glLotes, glDibujos, glFundidos, glSubidas, glCaras, glPasadas] = gl.map((v, i) => redondeo((v - (this.glAntes[i] ?? 0)) / f, 1))
     this.glAntes = gl
-    Object.assign(r, { glLotes, glDibujos, glFundidos, glSubidas, glCaras })
+    Object.assign(r, { glLotes, glDibujos, glFundidos, glSubidas, glCaras, glPasadas })
     // Ahorrando batería (v0.122.0): imágenes sin dibujar por campo (0,5 en un juego a 60) copias sueltas de esas imágenes y las dibujadas después,
     // porque el juego se ha parado en ellas
     const ahorro = [MEDIDA.saltadas, MEDIDA.copiasSueltas, MEDIDA.rematadas].map((i) => this.m._gc_medida(i))
@@ -1126,12 +1202,12 @@ export class NucleoDolphin implements NucleoMotor {
       r.msEsperaGpu = redondeo(d[MEDIDA.msEsperaGpu] / f)
       r.dosHilosActivo = this.m._gc_medida(MEDIDA.dosHilos)
       // En orden (v0.95.1): los avisos de «dibujado» por campo, los que han esperado al hilo de dibujo y las
-      // veces que el juego ha leído lo dibujado (cada una para al procesador)
+      // veces que el juego ha leído lo dibujado (cada una para al procesador). Y las que se ha despertado al dibujo (v0.138.0)
       if (this.m._gc_medida(MEDIDA.orden)) {
-        const o = [this.m._gc_medida(MEDIDA.avisosDibujo), this.m._gc_medida(MEDIDA.avisosEsperados), this.m._gc_medida(MEDIDA.lecturasDibujo)]
-        const [avisos, esperados, lecturas] = o.map((v, i) => redondeo((v - (this.ordenAntes[i] ?? 0)) / f, 2))
+        const o = [this.m._gc_medida(MEDIDA.avisosDibujo), this.m._gc_medida(MEDIDA.avisosEsperados), this.m._gc_medida(MEDIDA.lecturasDibujo), this.m._gc_medida(MEDIDA.despertares)]
+        const [avisos, esperados, lecturas, despertares] = o.map((v, i) => redondeo((v - (this.ordenAntes[i] ?? 0)) / f, 2))
         this.ordenAntes = o
-        Object.assign(r, { orden: this.libre ? 'libre' : 'espera', avisosDibujo: avisos, avisosEsperados: esperados, lecturasDibujo: lecturas })
+        Object.assign(r, { orden: this.libre ? 'libre' : 'espera', avisosDibujo: avisos, avisosEsperados: esperados, lecturasDibujo: lecturas, despertares })
       }
     }
     // Accesos a direcciones que no existen (v0.81.22)
@@ -1208,6 +1284,8 @@ export class NucleoDolphin implements NucleoMotor {
     this.lienzoGL.removeEventListener('webglcontextlost', this.alPerderContexto)
     this.aparte?.cerrar()
     this.aparte = null
+    this.hiloListo?.terminate()
+    this.hiloListo = null
     // Primero se para la consola (suelta lo suyo con la tarjeta gráfica todavía puesta) y después el lienzo
     try {
       // Con dos hilos no se para por dentro (esperaría al hilo de dibujo): se termina el hilo del motor entero,

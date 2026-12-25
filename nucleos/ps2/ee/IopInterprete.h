@@ -14,4 +14,12 @@ namespace PuchiIop
 	//Si todas las instrucciones del bloque [ini, fin] las hace el intérprete
 	bool Vale(CMIPS&, uint32 ini, uint32 fin);
 	void Ejecuta(CMIPS&, uint32 ini, uint32 fin);
+
+	//Para el traductor por regiones (v0.138.0, IopTraductor.h)
+	enum { MAX_BLOQUE = 0x1000 / 4 };
+	//Si el intérprete hace esta instrucción, y si es un salto con hueco
+	bool Sabe(uint32 op);
+	bool Salta(uint32 op);
+	//El bloque que empieza en el PC, desde su instrucción «desde»
+	void Interpreta(CMIPS&, uint32 desde);
 }

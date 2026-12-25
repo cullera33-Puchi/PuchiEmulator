@@ -5,6 +5,7 @@
  * hilo principal si el hilo no arranca. Lo demás (el ritmo, los botones de la pantalla, el sonido, el
  * guardado y el registro) lo lleva `Sesion` en el hilo principal.
  */
+import { iguales } from './iguales'
 import { Adelanto, AdelantoUnico, palancaEstable, type NucleoConFotos, type Palancas } from './adelanto'
 import type { Disco } from '../lib/discos'
 import { CARPETA_DISCOS, ficheroDelDisco, ficherosDelDisco, listaDeDiscos } from '../lib/discos'
@@ -671,8 +672,7 @@ export class Motor {
   }
 
   private igualQueAntes(datos: Uint8Array): boolean {
-    const antes = this.ultimaPartida
-    return !!antes && antes.length === datos.length && antes.every((b, i) => b === datos[i])
+    return !!this.ultimaPartida && iguales(this.ultimaPartida, datos)
   }
 
   async guardarEstado(): Promise<{ datos: Uint8Array; captura?: ArrayBuffer } | null> {

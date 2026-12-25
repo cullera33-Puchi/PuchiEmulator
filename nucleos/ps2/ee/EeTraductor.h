@@ -48,8 +48,9 @@ namespace PuchiEe
 		u32 dentro = 0;		//en cuántas regiones vivas está, sin ser la entrada
 		std::unique_ptr<Ins[]> ins;
 		//Destinos vistos en un salto por registro (tablas de casos), para la región
-		u32 destinos[6] = {};
-		u8 cuantosDestinos = 0;
+		std::vector<u32> destinos;
+		u32 saltos = 0;		//veces que su región ha salido por un salto a un caso que no conocía (v0.138.0)
+		u8 rehechas = 0;	//y las que se ha traducido otra vez por eso
 
 		u32 Fin() const { return ini + n * 4; }
 		//Hasta dónde depende de lo que hay en la memoria
@@ -72,9 +73,11 @@ namespace PuchiEe
 		u32 sitio = 0;		//en la lista de las vivas
 		u32 cuando = 0;		//al quitarla
 		bool banderas = false;	//calcula las banderas de la unidad vectorial
+		bool casosNuevos = false;	//desde que se tradujo se ha visto algún caso más de una de sus tablas
 		u32* puesta = nullptr;	//1 mientras su función valga: lo miran las que la llaman directamente (v0.136.0)
 	};
 
+	static constexpr u32 CASOS_MAX = 128;	//destinos que se guardan de una tabla de casos, como mucho
 	//Ajustes, para medir y comprobar
 	struct Opciones
 	{
@@ -94,6 +97,10 @@ namespace PuchiEe
 		bool directas = true;	//llamadas directas entre las funciones de un mismo módulo
 		u32 tanda = 128;	//regiones por módulo al adelantar las que ya se conocen
 		bool copias = true;	//los bucles que copian o rellenan memoria, 16 bytes de golpe
+		u32 casos = 64;		//destinos que se aprenden de cada tabla de casos. 6, como antes de la v0.138.0
+		u32 olvida = 1000000;	//porciones jugadas para dejar de preparar las regiones que no se usan (Olvida). 0, nunca
+		u32 parte = 300;	//instrucciones que se pueden repetir en una región para que no haya bucles con dos entradas. 0, como antes de la v0.138.0
+		bool huecos = true;	//un microprograma de la VU0 en el hueco de un salto, sin salir de la región
 		bool porciones = true;	//al acabarse los ciclos, la consola avanza sin salir de la región
 		u32 hondo = 40;	//llamadas una dentro de otra, como mucho
 		bool redondeo = true;
@@ -117,6 +124,7 @@ namespace PuchiEe
 	extern u8 g_pisado[0x10000];
 	inline u32 SitioPisado(u32 ini) { return (ini >> 2 ^ ini >> 18) & 0xFFFF; }
 	inline bool Pisado(const Bloque& b) { return b.usos || b.calor || g_pisado[SitioPisado(b.ini)]; }
+	extern u32 g_saltoDe, g_saltoA, g_saltoRegion;	//el bloque que ha saltado por un registro a un caso desconocido, a dónde y su región (v0.138.0)
 	extern u32 g_fallo;	//la región que ha salido en mitad de un bloque por un acceso (v0.135.0), o 0
 	extern s8 g_ramLibre[0x10000];	//por trozos de 64 KB: -1, RAM sin código, tampoco en los de los lados
 	extern const u8* g_bios;

@@ -45,6 +45,7 @@
 #include "EePuente.h"
 #include "VuTraductor.h"
 #include "IopInterprete.h"
+#include "IopTraductor.h"
 #include "PuchiHd.h"
 #ifdef PUCHI_GS_EXTERNAL
 #include <pthread.h>
@@ -204,8 +205,14 @@ extern bool g_puchiAlfaSiempre;
 extern bool g_puchiRectangulos;
 extern bool g_puchiPuntos;
 extern bool g_puchiEntrelazar;
+extern bool g_puchiMitades;
+extern bool g_puchiPasarColumnas;
 extern bool g_puchiCurvas;
 extern bool g_puchiPasos;
+extern bool g_puchiSinPruebaVana;
+extern bool g_puchiConIndices;
+extern bool g_puchiSeguidos;
+extern bool g_puchiBordes;
 // «Mejorar imagen» (v0.126.0, GSH_OpenGL::FlipImpl)
 extern int g_puchiMejora, g_puchiSalida[2], g_puchiNitidez;
 extern uint32 g_puchiEscala;
@@ -217,10 +224,12 @@ extern std::atomic<uint32> g_puchiImagenes;
 extern std::atomic<uint32> g_puchiRepetidas;
 
 extern bool g_puchiVif, g_puchiGif, g_puchiVertices;
+extern bool g_puchiReposo;
 // Packs de texturas en HD (v0.133.0, nucleos/hd y gs/PuchiHdPs2.inc)
 PUCHI_HD_FUNCIONES
 static CGSHandler* gsAbierta();
-extern uint32 g_puchiLoteGs;
+extern uint32 g_puchiLoteGs, g_puchiRegistrosEnvio, g_puchiReloj;
+extern bool g_puchiVifSeguida, g_puchiGifEntero, g_puchiImagenRapida;
 extern uint32 g_puchiAvisosGs[2];
 extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 {
@@ -233,6 +242,28 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 	if(clave == 58) PuchiGl::g_capas = valor != 0;
 	// Envíos a la GS que se juntan antes de despertar al hilo del dibujo (v0.137.0); antes de arrancar
 	if(clave == 62) g_puchiLoteGs = static_cast<uint32>(valor);
+	// El camino de los datos al dibujo (v0.138.0): las órdenes de la VIF1 en un solo bucle, los paquetes enteros del GIF, las
+	// imágenes sin reservar memoria para la función, los registros de cada envío y cada cuántas veces se mira el reloj (2^n - 1)
+	if(clave == 80) g_puchiVifSeguida = valor != 0;
+	if(clave == 81) g_puchiGifEntero = valor != 0;
+	if(clave == 82) g_puchiImagenRapida = valor != 0;
+	if(clave == 83) g_puchiRegistrosEnvio = static_cast<uint32>(valor);
+	if(clave == 84) g_puchiReloj = static_cast<uint32>(valor);
+	// (v0.138.0) Una prueba de alfa que pasan todos los puntos no es una prueba
+	if(clave == 85) g_puchiSinPruebaVana = valor != 0;
+	// (v0.138.0) Los triángulos con índices: cada vértice, una vez
+	if(clave == 86) g_puchiConIndices = valor != 0;
+	// (v0.138.0) Las texturas que se recortan a su tamaño, sin sombreador propio
+	if(clave == 87) g_puchiBordes = valor != 0;
+	// (v0.138.0) Menos pasadas de dibujo: las copias de la imagen de varios dibujos, de una vez (1), y lo que va a otras
+	// imágenes pequeñas, junto (2)
+	if(clave == 88)
+	{
+		PuchiGl::g_esperas = valor & 1;
+		PuchiGl::g_apartes = valor & 2;
+	}
+	// (v0.138.0) Los vértices que siguen al primer triángulo de una tanda, de una vez
+	if(clave == 89) g_puchiSeguidos = valor != 0;
 	// El dibujo en lotes (v0.98.0): antes de la primera imagen
 	if(clave == 29) PuchiGl::g_activo = valor != 0;
 	if(clave == 30) PuchiGl::g_dibujosPorLote = valor;
@@ -266,12 +297,22 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 	if(clave == 16) g_puchiBorrarProfundidad = valor != 0;
 	// Traductor propio del EE (v0.96.0, nucleos/ps2/ee): 20, activado; del 21 al 27, sus ajustes (EePuente.h).
 	// Antes de arrancar
-	if((clave >= 20 && clave < 28) || (clave >= 35 && clave <= 37) || (clave >= 39 && clave <= 44) || clave == 54 || clave == 55 || (clave >= 59 && clave <= 61)) PuchiEe::Ajusta(clave, valor);
+	if((clave >= 20 && clave < 28) || (clave >= 35 && clave <= 37) || (clave >= 39 && clave <= 44) || clave == 54 || clave == 55 || (clave >= 59 && clave <= 61) || (clave >= 75 && clave <= 79)) PuchiEe::Ajusta(clave, valor);
+	if(clave == 76) g_puchiReposo = valor != 0;
 	// Traductor propio de la VU1 (v0.97.0, VuTraductor.h): los microprogramas de la geometría. Antes de arrancar.
 	// Con el redondeo también en la VU (3), los hace Play!
 	if(clave == 28) PuchiVu::g_activo = valor != 0;
+	if(clave >= 90 && clave <= 95) PuchiVu::Ajusta(clave, valor);
 	// Veces que se interpreta un bloque del IOP antes de compilarlo (v0.102.0); 0, a la primera
 	if(clave == 31) PuchiIop::g_umbral = static_cast<uint32>(valor);
+	// El traductor del IOP por regiones (v0.138.0, IopTraductor.h), activado: 70, con regiones; 71, veces que se usa un
+	// bloque antes de traducirlo; 72, el reposo sin pasar por el procesador; 73, los módulos de las llamadas apuntados;
+	// 74, los contadores solo cuando hacen falta (1) y los atajos del sonido (2). Antes de arrancar
+	if(clave == 70) PuchiIop::g_regiones = valor != 0;
+	if(clave == 71) PuchiIop::g_calor = static_cast<uint32>(valor);
+	if(clave == 72) PuchiIop::g_reposo = valor != 0;
+	if(clave == 73) PuchiIop::g_llamadas = valor != 0;
+	if(clave == 74) { PuchiIop::g_contadores = (static_cast<int>(valor) & 1) != 0; PuchiIop::g_sonido = (static_cast<int>(valor) & 2) != 0; }
 	// Campos que dura cada imagen, por lo menos (v0.110.0): 0, sin tocar; con 256 más, también las de los juegos que
 	// esperan a la pantalla. En marcha
 	if(clave == 33) g_puchiPaso = static_cast<uint32>(valor);
@@ -297,6 +338,13 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 		g_puchiEntrelazar = (valor & 32) != 0;
 		g_puchiCurvas = (valor & 64) != 0;
 		g_puchiPasos = (valor & 128) != 0;
+	}
+	//1, las páginas que un sprite borra a medias como color y a medias como profundidad; 2, lo dibujado en la columna de una
+	//imagen, al pasar de la suelta a la grande y al revés (v0.138.0)
+	if(clave == 96)
+	{
+		g_puchiMitades = (valor & 1) != 0;
+		g_puchiPasarColumnas = (valor & 2) != 0;
 	}
 	// «Mejorar imagen» (v0.126.0): 0 nada, 1 bordes suaves, 2 además escalada a la medida que tiene en la pantalla
 	// (49 y 50, en puntos), y la nitidez en porcentaje. Se cambian en marcha
@@ -369,6 +417,12 @@ extern "C" EMSCRIPTEN_KEEPALIVE double ps2_traductor(int cual)
 	case 29: return m.rehechas;
 	// Bucles que copian o rellenan memoria 16 bytes de golpe, traducidos (v0.136.0)
 	case 30: return m.copias;
+	// El IOP por regiones (v0.138.0): módulos creados, regiones puestas, KB, ms de traducir y bloques interpretados
+	case 70: return PuchiIop::g_medidas.modulos;
+	case 71: return PuchiIop::g_medidas.vivas;
+	case 72: return PuchiIop::g_medidas.kb;
+	case 73: return PuchiIop::g_medidas.ms;
+	case 74: return PuchiIop::g_medidas.interpretados;
 	default: return 0;
 	}
 }
@@ -1354,7 +1408,14 @@ extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_vu1_iop(int cual)
 	case 1: return g_puchiBloquesIop.load(std::memory_order_relaxed);
 	case 2: return g_puchiCiclosVu1.load(std::memory_order_relaxed);
 	case 3: return g_puchiProgramasVu1.load(std::memory_order_relaxed);
-	case 4: return static_cast<uint32>(static_cast<uint64>(g_puchiMsXgKick * 1000.0));
+	case 4:
+	{
+		// (v0.138.0) Una medida sola puede salir negativa (PuchiReloj.h), y la app resta la cuenta de la vez anterior: si
+		// bajara, saldría un número enorme
+		static double mayor = 0;
+		mayor = std::max(mayor, g_puchiMsXgKick);
+		return static_cast<uint32>(static_cast<uint64>(mayor * 1000.0));
+	}
 	case 5: return g_puchiTraducidosVu1.load(std::memory_order_relaxed);
 	case 6: return (maquina && maquina->m_ee->m_VU1.m_puchiSinBanderas) ? 1 : 0;
 	default: return 0;
@@ -1683,6 +1744,8 @@ extern std::atomic<uint32> g_puchiPuntosEscritos;
 extern std::atomic<uint32> g_puchiPaletasLeidas;
 extern std::atomic<uint32> g_puchiEntrelazados;
 extern std::atomic<uint32> g_puchiRellenados;
+extern std::atomic<uint32> g_puchiRellenadosZ;
+extern std::atomic<uint32> g_puchiColumnasPasadas;
 extern std::atomic<uint32> g_puchiCurvasHechas;
 extern std::atomic<uint32> g_puchiPasosHechos;
 extern std::atomic<uint32> g_puchiPintadas;
@@ -1745,6 +1808,11 @@ extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_dibujado(int cual)
 	case 44: return g_puchiPintadas.load();
 	case 45: return g_puchiPintadasPuestas.load();
 	case 46: return PuchiGl::g_cuenta.capas;
+	// Pasadas de dibujo (v0.138.0): cada una guarda la imagen y la profundidad y las vuelve a leer
+	case 47: return PuchiGl::g_cuenta.pasadas;
+	// Páginas de profundidad borradas a medias y columnas pasadas de una imagen a otra (v0.138.0)
+	case 60: return g_puchiRellenadosZ.load();
+	case 61: return g_puchiColumnasPasadas.load();
 	case 8: return g_puchiAlfaDestinoCopias.load();
 	case 7: return g_puchiProfundidadesCargadas.load();
 	case 6: return g_puchiDescargas.load();

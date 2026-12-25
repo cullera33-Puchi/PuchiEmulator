@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.138.0",
+    "fecha": "25/12/2026",
+    "cambios": [
+      "PlayStation 2: el emulador trabaja menos en todos los juegos (entre un 9 y un 21 % menos de procesador en los tres medidos) y manda bastantes menos datos a la tarjeta gráfica. El iPhone debería calentarse menos.",
+      "Burnout 3: fuera el destello blanco de los choques, las franjas blancas en las esquinas de los coches y la banda vertical de la izquierda.",
+      "GameCube: Beyond Good & Evil dibuja en otro hilo para llegar a las 60 imágenes, y Mario Golf y Mario Power Tennis recuerdan su código y arrancan con menos trabajo desde la segunda partida.",
+      "GameCube: los estados guardados ya llevan la imagen entera. Antes, al cargar uno podían salir texturas mal en F-Zero GX. Vale para los que guardes a partir de ahora.",
+      "«Ahorrar batería» en PlayStation 2 enseña 30 imágenes por segundo, como debía; a veces se quedaba en 16."
+    ]
+  },
+  {
     "version": "0.137.0",
     "fecha": "24/12/2026",
     "cambios": [

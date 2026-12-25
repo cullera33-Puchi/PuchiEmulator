@@ -343,7 +343,8 @@
       for (const b of fn.bloques) {
         if (b.inicio < min) min = b.inicio;
         // Una palabra que no es del procesador no es suya (v0.113.0: lo que se vigila por si el juego lo cambia)
-        const fin = b.term.tipo === 'error' && b.term.d.n === '?' ? b.fin - 4 : b.fin;
+        // (rfi sí: se traduce desde la v0.138.0)
+        const fin = b.term.tipo === 'error' && b.term.d.n === '?' && b.term.d.ins !== 0x4C000064 ? b.fin - 4 : b.fin;
         if (fin > max) max = fin;
         for (const d of b.instrs) {
           const cl = claseFlujo(d);

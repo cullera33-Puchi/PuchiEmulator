@@ -18,6 +18,7 @@ Salida (en tests/fixtures):
     prueba-gc.ciso       el disco normal en formato CISO (bloques de 32 KB)
     prueba-gc-cambia.iso el programa que cambia su propio código al arrancar (v0.81.16)
     prueba-gc-ahorro.iso el programa que copia la imagen a una textura una sola vez (v0.122.0)
+    prueba-gc-borrados.iso el programa que borra y copia trozos de la imagen (v0.138.0)
 """
 import argparse
 import math
@@ -288,10 +289,12 @@ def main():
         obj.mkdir(parents=True, exist_ok=True)
         dol_cambia, _ = compilar(obj, suma, 'CAMBIA_CODIGO')
         dol_ahorro, _ = compilar(obj, suma, 'COPIAS_SUELTAS')
+        dol_borrados, _ = compilar(obj, suma, 'BORRADOS')
         dol, cargador = compilar(obj, suma)
     for nombre, modo, ejecutable in (('prueba-gc.iso', 0, dol), ('prueba-gc-carga.iso', 1, dol),
                                      ('prueba-gc-cambia.iso', 0, dol_cambia),
-                                     ('prueba-gc-ahorro.iso', 0, dol_ahorro)):
+                                     ('prueba-gc-ahorro.iso', 0, dol_ahorro),
+                                     ('prueba-gc-borrados.iso', 0, dol_borrados)):
         imagen, colocados = disco(ejecutable, cargador, [('config.bin', configuracion(modo)),
                                                          ('textura.bin', tex)])
         (salida / nombre).write_bytes(imagen)

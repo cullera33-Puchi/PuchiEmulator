@@ -12,6 +12,7 @@
  * siguiente se pone al momento, sin traducir, y el hilo del traductor solo vuelve a analizarlo, sin prisa, para
  * las continuaciones (si el análisis no sale igual, se quita y se traduce otra vez).
  */
+import type { AprendidoGc, ZonaGc } from './cacheGc'
 import type { MensajeAlTraductor, MensajeDelTraductor, PeticionModulo, TrozoRam } from './traductorGc.worker'
 import {
   Casillas,
@@ -25,6 +26,7 @@ import {
   prepararTraductor,
   sumaTexto,
   textoCambiado,
+  sumaCodigo,
   tramosDistintos,
   vigilarCodigo,
   type CambioModulos,
@@ -104,6 +106,12 @@ export interface OpcionesAparte {
   crearHilo?: () => Worker
   /** La carpeta de los núcleos, para que el hilo cargue el traductor */
   raiz: string
+  /** El juego, para lo aprendido otras veces (v0.138.0) */
+  juego?: string
+  /** Lo que ya se ha leído de él (`crearHiloTraductor`) */
+  conocido?: AprendidoGc | null
+  /** Las funciones del ejecutable que van fuera, si son otras que las de la vez anterior */
+  tapados?: Tramo[]
   /** Para el registro: cuando se pone algo (el DOL, un módulo) o falla */
   alAviso?: (paso: string, datos: Record<string, number | string>) => void
 }
@@ -117,6 +125,16 @@ const DATOS_SUELTO = 0x10000
 const MAX_SUELTO_MAL = 8
 /** Líneas en el registro por las funciones nuevas y los trozos sueltos (después, solo las cuentas de «Rendimiento») */
 const MAX_AVISOS_NUEVAS = 8
+
+/**
+ * El hilo del traductor, antes de tener qué traducir (v0.138.0): mientras el juego arranca va cargando el traductor. En el
+ * iPhone, crearlo al encontrar el ejecutable eran casi 50 campos más con el intérprete
+ */
+export function crearHiloTraductor(raiz: string): Worker {
+  const hilo = new Worker(new URL('./traductorGc.worker.ts', import.meta.url), { type: 'module' })
+  hilo.postMessage({ tipo: 'precargar', raiz, juego: '' } satisfies MensajeAlTraductor)
+  return hilo
+}
 
 /** Copia un trozo de la RAM de la consola */
 function copiarRam(m: ModuloAparte, dir: number, tam: number): Uint8Array {
@@ -184,6 +202,8 @@ export class TraductorAparte {
   /** Funciones del ejecutable que en la memoria no están como en su copia: sin poner, hay que volver a empezar sin ellas (v0.113.0) */
   distintas: Tramo[] = []
   private dolDesdeCache = false
+  /** Los trozos sueltos de otras veces y de esta partida, para reconocerlos por su código (v0.138.0) */
+  private zonasConocidas: ZonaGc[] = []
 
   private readonly m: ModuloAparte
   private readonly GC: Traductor
@@ -213,7 +233,9 @@ export class TraductorAparte {
       for (const pc of this.pedidas.keys()) this.imposibles.add(pc)
       this.pedidas.clear()
     }
-    this.enviar({ tipo: 'iniciar', raiz: opciones.raiz, bases: this.prep.bases, version: this.version, descripcion: this.descripcion, sinCache: !!opciones.sinCache })
+    this.enviar({ tipo: 'iniciar', raiz: opciones.raiz, bases: this.prep.bases, version: this.version, descripcion: this.descripcion, sinCache: !!opciones.sinCache, juego: opciones.juego ?? '' })
+    if (opciones.tapados) this.enviar({ tipo: 'tapados', tramos: opciones.tapados })
+    if (opciones.conocido) this.zonasConocidas = opciones.conocido.zonas
   }
 
   /** Empieza: prepara Dolphin, crea el hilo y pide (o saca de la caché) la traducción del ejecutable */
@@ -222,6 +244,8 @@ export class TraductorAparte {
     t.pedirDol()
     // Los módulos que ya están (al seguir una partida): si están en la caché, llegan detrás del ejecutable
     if (!opciones.sinModulos) t.revisar()
+    // Y los trozos sueltos de otras veces (v0.138.0)
+    t.ponerConocidas()
     return t
   }
 
@@ -313,6 +337,7 @@ export class TraductorAparte {
     }
     const pagina = (pc & ~0xfff) >>> 0
     if (!libre(pagina)) return false
+    if (this.ponerConocidas(pc)) return true
     const enTexto = (a: number) => (a >= pagina - MAX_SUELTO && a < pagina + MAX_SUELTO) || this.prep.img.textos.some((t) => a >= t.dir && a < t.dir + t.tam)
     const esCodigo = (a: number) => libre(a) && pareceCodigo(leer, a, a + 4096, enTexto)
     let lo = pagina
@@ -324,8 +349,39 @@ export class TraductorAparte {
     if (libre(hi)) hi += 4096
     // Con su número (v0.115.0): si se quita y se vuelve a copiar, lo que el hilo estaba traduciendo del anterior llega tarde y
     // lleva dentro casillas que ya son de otros
-    const clave = `suelto ${lo.toString(16)}+${(hi - lo).toString(16)}@${++this.numeroSuelto}`
     if ((this.sueltosMal.get(lo) ?? 0) >= MAX_SUELTO_MAL) return false
+    this.ponerSuelto(lo, hi)
+    return true
+  }
+
+  /**
+   * Los trozos sueltos que se conocen y ya están en la memoria (v0.138.0), sin esperar a que el intérprete los ejecute. Con
+   * `pc`, solo el que lo lleve. Cierto si se ha puesto alguno
+   */
+  private ponerConocidas(pc?: number): boolean {
+    if (this.opciones.sinModulos || !this.zonasConocidas.length) return false
+    const m = this.m
+    const chocan = (a: { dir: number; tam: number }, b: { dir: number; tam: number }) => a.dir < b.dir + b.tam && b.dir < a.dir + a.tam
+    let deModulos: { dir: number; tam: number }[] | null = null
+    let alguno = false
+    // Las últimas aprendidas, primero
+    for (let i = this.zonasConocidas.length - 1; i >= 0; i--) {
+      const z = this.zonasConocidas[i]
+      if (pc !== undefined && (pc < z.dir || pc >= z.dir + z.tam)) continue
+      if ((this.sueltosMal.get(z.dir) ?? 0) >= MAX_SUELTO_MAL || this.modulos.some((x) => x.textos.some((t) => chocan(t, z)))) continue
+      const ram = m._gc_tr_ram() >>> 0
+      if (!z.muestra.every((x) => sumaCodigo(m.HEAPU8, ram + (x.dir & 0x01ffffff), x.tam) === x.suma)) continue
+      deModulos ??= [...this.prep.img.textos, ...modulosEnRam(m).flatMap((x) => x.textos)]
+      if (deModulos.some((t) => chocan(t, z))) continue
+      this.ponerSuelto(z.dir, z.dir + z.tam, z.id)
+      alguno = true
+    }
+    return alguno
+  }
+
+  private ponerSuelto(lo: number, hi: number, conocida?: string): void {
+    const m = this.m
+    const clave = `suelto ${lo.toString(16)}+${(hi - lo).toString(16)}@${++this.numeroSuelto}`
     const textos = [{ dir: lo, tam: hi - lo }]
     const bytes = copiarRam(m, lo, hi - lo)
     for (const t of [...this.tapadosSueltos.values()].flat()) {
@@ -337,13 +393,12 @@ export class TraductorAparte {
     const datos: { dir: number; tam: number }[] = []
     for (const [a, b] of [[Math.max(SUELTO_LO, lo - DATOS_SUELTO), lo], [hi, Math.min(SUELTO_HI, hi + DATOS_SUELTO)]]) if (b > a) datos.push({ dir: a, tam: b - a })
     const trozos: TrozoRam[] = [{ dir: lo, bytes }, ...datos.map((d) => ({ dir: d.dir, bytes: copiarRam(m, d.dir, d.tam) }))]
-    this.enviar({ tipo: 'zona', clave, textos, datos, trozos })
+    this.enviar({ tipo: 'zona', clave, textos, datos, trozos, ...(conocida ? { conocida } : {}) })
     m._gc_tr_region(lo, hi - lo, 1)
     this.modulos.push({ clave, id: lo, base: 0, textos, copias: [new Uint32Array(bytes.slice().buffer)], depende: [], tramos: [] })
     this.medidas.sueltos++
     this.generacion++
-    if (this.medidas.sueltos <= MAX_AVISOS_NUEVAS) this.opciones.alAviso?.('código suelto', { trSuelto: lo.toString(16), trSueltoKb: (hi - lo) >> 10 })
-    return true
+    if (this.medidas.sueltos <= MAX_AVISOS_NUEVAS) this.opciones.alAviso?.('código suelto', { trSuelto: lo.toString(16), trSueltoKb: (hi - lo) >> 10, ...(conocida ? { trConocido: 1 } : {}) })
   }
 
   /** Quita del registro de pedidas las direcciones de unos textos: lo que haya después ahí se pide otra vez */
@@ -386,6 +441,15 @@ export class TraductorAparte {
   private async recibir(msg: MensajeDelTraductor): Promise<void> {
     switch (msg.tipo) {
       case 'listo':
+        return
+      case 'conocido':
+        // Si el hilo no se había precargado, llega ahora
+        if (this.opciones.conocido || !msg.zonas.length) return
+        this.zonasConocidas = [...msg.zonas, ...this.zonasConocidas]
+        this.ponerConocidas()
+        return
+      case 'zonaConocida':
+        this.zonasConocidas = [...this.zonasConocidas.filter((z) => z.id !== msg.zona.id), msg.zona]
         return
       case 'cache':
         this.opciones.alAviso?.('caché', { trCacheFicheros: msg.ficheros, trCacheKb: msg.kb })
@@ -705,6 +769,7 @@ export class TraductorAparte {
     }
     if (quitar.size) r.quitados.push(...this.quitarModulos(quitar))
     if (antesDeTraducir) this.antesDeTraducir = antesDeTraducir
+    this.ponerConocidas()
     this.cola = []
     const puestos = new Set(this.modulos.map((t) => t.clave))
     for (const [clave, mod] of claves) {

@@ -14,6 +14,8 @@ import type { PantallasDS, PrincipalDS } from './pantallasDS'
 let motor: Motor | null = null
 /** Ritmo propio (v0.33.0; todas las consolas desde la v0.41.0): el bucle de fotogramas del hilo */
 let ritmo: RitmoPropio | null = null
+/** Donde la página cuenta las imágenes que recibe (v0.138.0) */
+let vistas: SharedArrayBuffer | null = null
 /** Número de la partida abierta (v0.43.0), lo pone la página */
 let partidaActual: number | undefined
 
@@ -24,6 +26,7 @@ const conRitmo = (): RitmoPropio => {
   if (!ritmo) {
     const r = new RitmoPropio(m, m.fps, m.frecuencia, emitir)
     ritmo = r
+    if (vistas) r.ponerVistas(vistas)
     // GameCube con dos hilos (v0.81.14): la imagen llega aparte y la manda el ritmo, si corre
     if (m.imagenAparte) m.alImagenAparte = (i) => r.imagenAparte(i)
   }
@@ -66,6 +69,9 @@ const usar = (): Motor => {
 const metodos: Record<string, (...args: never[]) => unknown> = {
   /** El permiso que tiene el hilo mientras vive (v0.129.0) */
   candado: (nombre: string) => tomarCandado(nombre),
+  vistas: (memoria: SharedArrayBuffer) => {
+    vistas = memoria
+  },
   preparar: async (nombre: NombreNucleo) => {
     await prepararNucleo(nombre)
     return true
@@ -125,7 +131,7 @@ const metodos: Record<string, (...args: never[]) => unknown> = {
   ritmoVelocidad: (v: number) => conRitmo().ponerVelocidad(v),
   ritmoLimite30: (activo: boolean) => conRitmo().ponerLimite30(activo),
   ritmoFresco: (auto: boolean, mejor: number) => conRitmo().ponerFresco(auto, mejor),
-  ritmoSonido: (puerto: MessagePort, frecuenciaSalida: number, objetivo: number) => conRitmo().ponerSonido(new SonidoHilo(puerto, frecuenciaSalida, objetivo)),
+  ritmoSonido: (puerto: MessagePort, frecuenciaSalida: number, objetivo: number, memoria?: SharedArrayBuffer | null) => conRitmo().ponerSonido(new SonidoHilo(puerto, frecuenciaSalida, objetivo, memoria)),
   ritmoVaciarSonido: () => ritmo?.vaciarSonido(),
   ritmoMedida: () => conRitmo().tomarMedida(),
 }

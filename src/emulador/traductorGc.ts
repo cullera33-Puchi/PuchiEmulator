@@ -91,7 +91,7 @@ interface ReanudacionTr {
   entradas: number[]
 }
 export interface Traductor {
-  gen: { M: Record<string, number>; ponerBases(b: { ram: number; estado: number; mapa: number; spr: number; exc: number; l1?: number; l1tam?: number; fifoPtr?: number; fifoBase?: number; reloj?: number; compartida?: boolean; porcion?: boolean }): void }
+  gen: { M: Record<string, number>; ponerBases(b: { ram: number; estado: number; mapa: number; spr: number; exc: number; l1?: number; l1tam?: number; fifoPtr?: number; fifoBase?: number; reloj?: number; compartida?: boolean; porcion?: boolean; interrup?: boolean }): void }
   /** `esCodigo` separa las páginas de datos que haya dentro de las secciones de texto (v0.113.0) */
   entorno: { imagen(dol: Uint8Array, esCodigo?: typeof pareceCodigo): ImagenPpc }
   traductor: {
@@ -133,8 +133,11 @@ export const MEDIDA_TR = {
   pedidas: 20,
   /** v0.130.0: finales de porción atendidos sin salir del código traducido */
   porciones: 21,
+  /** v0.138.0: excepciones que han entrado sin el intérprete */
+  vectores: 22,
 } as const
-const N_MEDIDAS = 22
+// La última de la tabla: con el número a mano, una nueva se quedaba sin leer y salía vacía en el registro (v0.138.0)
+const N_MEDIDAS = 1 + Math.max(...Object.values(MEDIDA_TR))
 
 /**
  * Si el código del ejecutable del disco ya está en la memoria de la consola, tal cual (las 7 secciones de
@@ -187,16 +190,53 @@ export function pareceCodigo(leer: (a: number) => number, dir: number, fin: numb
 /** ¿Acaba ahí una función? (la palabra de antes de un principio): blr, bctr, rfi, un salto sin vuelta o un hueco */
 const acaba = (w: number) => w === 0 || w === 0x4e800020 || w === 0x4e800420 || w === 0x4c000064 || (w >>> 26 === 18 && !(w & 1))
 
-/** El principio de la función donde está `pc`: hacia atrás, el primer prólogo detrás de un final; si no, `pc` */
+/**
+ * ¿Se llega a `pc` sin salir de la función que empieza en `desde`? Siguiendo sus saltos, sin entrar en las que llama
+ * (v0.138.0). Los saltos por registro (un switch) no se siguen: ahí, `pc` queda como un principio aparte
+ */
+function alcanzaFuncion(leer: (a: number) => number | null, desde: number, pc: number): boolean {
+  const vistas = new Set<number>()
+  const pila = [desde]
+  while (pila.length && vistas.size < 8192) {
+    for (let a = pila.pop()!; !vistas.has(a) && vistas.size < 8192; a += 4) {
+      if (a === pc) return true
+      vistas.add(a)
+      const w = (leer(a) ?? 0) >>> 0
+      const op = w >>> 26
+      if (w === 0) break
+      if (op === 18 && !(w & 1)) {
+        pila.push(((w & 2 ? 0 : a) + (((w & 0x03fffffc) << 6) >> 6)) >>> 0)
+        break
+      }
+      if (op === 16 && !(w & 1)) pila.push(((w & 2 ? 0 : a) + (((w & 0xfffc) << 16) >> 16)) >>> 0)
+      const siempre = (w & 0x02800000) === 0x02800000
+      if (op === 16 && !(w & 1) && siempre) break
+      if (op === 19 && !(w & 1)) {
+        const xo = (w >>> 1) & 0x3ff
+        if (xo === 50 || ((xo === 16 || xo === 528) && siempre)) break
+      }
+    }
+  }
+  return false
+}
+
+/**
+ * El principio de la función donde está `pc`: hacia atrás, el primer prólogo detrás de un final; si no, `pc`. Detrás de un
+ * final también empieza un bloque cualquiera de la función de antes (v0.138.0): si se llega a él desde ella, es suyo. Sin
+ * mirarlo, el intérprete, que pide bloque a bloque, dejaba la misma función traducida entera hasta cinco veces
+ */
 export function inicioDeFuncion(leer: (a: number) => number | null, textos: { dir: number; tam: number }[], pc: number): number {
   const enAlguno = (a: number) => textos.some((t) => a >= t.dir && a - t.dir < t.tam)
+  let suelta = false
   for (let k = 0, a = pc; k < 4096; k++, a -= 4) {
     const w = leer(a)
     if (w === null || !enAlguno(a)) break
     // stwu r1 o mflr r0; la propia dirección, si va detrás de un final, también puede ser una función sin prólogo
     const prologo = w >>> 16 === 0x9421 || w === 0x7c0802a6
     if (!prologo && k > 0) continue
-    if (!enAlguno(a - 4) || acaba((leer(a - 4) ?? 0) >>> 0)) return a >>> 0
+    if (enAlguno(a - 4) && !acaba((leer(a - 4) ?? 0) >>> 0)) continue
+    if (prologo) return !suelta || alcanzaFuncion(leer, a >>> 0, pc) ? a >>> 0 : pc >>> 0
+    suelta = true
   }
   return pc >>> 0
 }
@@ -426,7 +466,7 @@ export interface PreparacionTr {
   img: ImagenPpc
   len: number
   bloque: number
-  bases: { ram: number; estado: number; mapa: number; spr: number; exc: number; l1: number; l1tam: number; fifoPtr: number; fifoBase: number; reloj: number; compartida: boolean; porcion: boolean }
+  bases: { ram: number; estado: number; mapa: number; spr: number; exc: number; l1: number; l1tam: number; fifoPtr: number; fifoBase: number; reloj: number; compartida: boolean; porcion: boolean; interrup: boolean }
   /** Funciones de Dolphin en su tabla: los accesos fuera de la RAM y el fin de la porción de tiempo (0, un núcleo de antes) */
   fn: { mmioL: number; mmioE: number; porcion: number }
   hw: { l1: number; l1tam: number; fifoPtr: number; fifoBase: number; fifoFn: number }
@@ -472,13 +512,14 @@ export function prepararTraductor(m: ModuloConTraductor, GC: Traductor, opciones
   const reloj = m._gc_tr_reloj && opciones.reloj !== false ? m._gc_tr_reloj() >>> 0 : 0
   // Con el núcleo de dos hilos (v0.81.14), la memoria es compartida y los módulos traducidos la importan así
   const compartida = typeof SharedArrayBuffer !== 'undefined' && m.wasmMemory.buffer instanceof SharedArrayBuffer
-  const pf = m._malloc(12)
+  const pf = m._malloc(16)
   if (!pf) throw new Error('no hay memoria para el código traducido')
-  m.HEAPU32.fill(0, pf >>> 2, (pf >>> 2) + 3)
+  m.HEAPU32.fill(0, pf >>> 2, (pf >>> 2) + 4)
   m._gc_tr_funciones(pf)
   const fn = { mmioL: m.HEAPU32[pf >>> 2], mmioE: m.HEAPU32[(pf >>> 2) + 1], porcion: m.HEAPU32[(pf >>> 2) + 2] }
+  const interrup = m.HEAPU32[(pf >>> 2) + 3] === 1
   m._free(pf)
-  const bases = { ram, estado: bloque, mapa, spr: m._gc_tr_spr() >>> 0, exc: m._gc_tr_excepciones() >>> 0, l1: hw.l1, l1tam: hw.l1tam, fifoPtr: hw.fifoPtr, fifoBase: hw.fifoBase, reloj, compartida, porcion: fn.porcion !== 0 }
+  const bases = { ram, estado: bloque, mapa, spr: m._gc_tr_spr() >>> 0, exc: m._gc_tr_excepciones() >>> 0, l1: hw.l1, l1tam: hw.l1tam, fifoPtr: hw.fifoPtr, fifoBase: hw.fifoBase, reloj, compartida, porcion: fn.porcion !== 0, interrup }
   GC.gen.ponerBases(bases)
   return { dol, img, len, bloque, bases, fn, hw }
 }
@@ -730,6 +771,13 @@ export function sumaTexto(m: Pick<ModuloConTraductor, 'HEAPU8' | '_gc_tr_ram'>, 
     const p = ram + (t.dir & 0x01ffffff)
     for (let i = 0; i < t.tam; i += 64) a = Math.imul(a ^ (h[p + i] | (h[p + i + 1] << 8) | (h[p + i + 2] << 16) | (h[p + i + 3] << 24)), 0x01000193)
   }
+  return a >>> 0
+}
+
+/** La suma de todo el código de un trozo de memoria (`h`, desde el byte `p`), para reconocerlo (v0.138.0) */
+export function sumaCodigo(h: Uint8Array, p: number, tam: number): number {
+  let a = 0x811c9dc5
+  for (let i = p; i < p + tam; i += 4) a = Math.imul(a ^ (h[i] | (h[i + 1] << 8) | (h[i + 2] << 16) | (h[i + 3] << 24)), 0x01000193)
   return a >>> 0
 }
 
@@ -1046,6 +1094,7 @@ export function medidaTraductor(ahora: number[], antes: number[], campos: number
     trSinTraducir: Math.round(d[MEDIDA_TR.sinTraducir] / f),
     trPausas: Math.round(d[MEDIDA_TR.pausas] / f),
     trPorciones: Math.round(d[MEDIDA_TR.porciones] / f),
+    trVectores: Math.round(d[MEDIDA_TR.vectores] / f),
     trContinuaciones: d[MEDIDA_TR.continuaciones],
     trBloquesDolphin: Math.round(d[MEDIDA_TR.bloquesInt] / f),
     trLecturasHw: Math.round(d[MEDIDA_TR.mmioL] / f),

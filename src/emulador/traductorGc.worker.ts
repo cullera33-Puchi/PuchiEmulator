@@ -7,8 +7,8 @@
  * falta para las continuaciones. Lo traducido se guarda también en el iPhone (OPFS, `cacheGc.ts`): la vez
  * siguiente el motor lo pone sin traducir y este hilo solo vuelve a analizar, sin prisa.
  */
-import { inicioDeFuncion, pareceCodigo, tramosDe, type ImagenPpc, type Traductor, type Tramo } from './traductorGc'
-import { borrarCacheGc, claveCacheGc, guardarCacheGc, guardarPuntosGc, leerCacheGc, leerPuntosGc, limpiarCacheGc, resumenCacheGc, type CabeceraCacheGc } from './cacheGc'
+import { inicioDeFuncion, pareceCodigo, sumaCodigo, tramosDe, type ImagenPpc, type Traductor, type Tramo } from './traductorGc'
+import { borrarCacheGc, claveCacheGc, guardarAprendidoGc, guardarCacheGc, guardarPuntosGc, leerAprendidoGc, leerCacheGc, leerPuntosGc, limpiarCacheGc, resumenCacheGc, type AprendidoGc, type CabeceraCacheGc, type EntradaCacheGc, type ZonaGc } from './cacheGc'
 
 /** Un trozo de la memoria de la consola copiado: su dirección y sus bytes */
 export interface TrozoRam {
@@ -30,12 +30,16 @@ export interface PeticionModulo {
 }
 
 export type MensajeAlTraductor =
-  | { tipo: 'iniciar'; raiz: string; bases: Record<string, number | boolean>; version: string; descripcion: string; sinCache: boolean }
+  /** Antes de tener qué traducir (v0.138.0): carga el traductor y lee lo aprendido del juego, que manda en `conocido` */
+  | { tipo: 'precargar'; raiz: string; juego: string }
+  | { tipo: 'iniciar'; raiz: string; bases: Record<string, number | boolean>; version: string; descripcion: string; sinCache: boolean; juego?: string }
+  /** Las funciones del ejecutable que hay que dejar fuera, para la vez siguiente (v0.138.0) */
+  | { tipo: 'tapados'; tramos: Tramo[] }
   | { tipo: 'dol'; dol: Uint8Array }
   /** Con `soloCache`, si no está en la caché no se traduce (contesta `noEnCache`) */
   | ({ tipo: 'modulo'; soloCache: boolean } & PeticionModulo)
   /** Código que ha cargado el propio juego, sin ejecutable ni módulo que lo diga (v0.113.0): `trozos`, su código y lo de alrededor */
-  | { tipo: 'zona'; clave: string; textos: { dir: number; tam: number }[]; datos: { dir: number; tam: number }[]; trozos: TrozoRam[] }
+  | { tipo: 'zona'; clave: string; textos: { dir: number; tam: number }[]; datos: { dir: number; tam: number }[]; trozos: TrozoRam[]; conocida?: string }
   | { tipo: 'instalado'; clave: string; base: number }
   | { tipo: 'quitar'; claves: string[] }
   /** Funciones del ejecutable que en la memoria no están así (v0.113.0): fuera, y las direcciones pedidas se vuelven a mirar */
@@ -54,11 +58,14 @@ interface Codigo {
 
 export type MensajeDelTraductor =
   | { tipo: 'listo' }
+  /** Lo aprendido del juego (v0.138.0), y cada trozo suelto que se aprende */
+  | ({ tipo: 'conocido' } & AprendidoGc)
+  | { tipo: 'zonaConocida'; zona: ZonaGc; clave: string }
   | { tipo: 'error'; donde: string; mensaje: string; clave?: string; pc?: number }
   /** Lo guardado de esta versión al empezar (v0.81.15) */
   | { tipo: 'cache'; ficheros: number; kb: number }
   /** Una traducción guardada (o por qué no) (v0.81.15) */
-  | { tipo: 'guardado'; que: 'ejecutable' | 'módulo'; kb?: number; error?: string; ms: number }
+  | { tipo: 'guardado'; que: 'ejecutable' | 'módulo' | 'funciones'; kb?: number; error?: string; ms: number }
   | ({
       tipo: 'dol'
       mapa: [number, number][]
@@ -152,6 +159,14 @@ const cubiertas = new Map<string, Set<number>>()
 /** Lo que llega antes de que el traductor esté cargado espera aquí, en orden */
 let cola: MensajeAlTraductor[] | null = []
 
+/** Lo aprendido del juego (v0.138.0): los trozos sueltos que se reconocen por su código y las funciones tapadas */
+let juego = ''
+let aprendido: AprendidoGc = { zonas: [], tapados: [] }
+/** De cada trozo suelto puesto, su número en lo aprendido */
+const idDe = new Map<string, string>()
+/** La clave de lo que se guarda de cada zona: no lleva la lista de sus funciones, que crece al jugar */
+const cacheNuevas = new Map<string, string>()
+
 type PeticionContinuacion = Extract<MensajeAlTraductor, { tipo: 'continuacion' }>
 /**
  * Lo que salió de la caché y aún se está analizando ('dol' o la clave del módulo). Sus continuaciones esperan
@@ -196,7 +211,7 @@ function apuntar(de: string, pc: number): void {
 function guardarPuntos(): void {
   guardarPronto = null
   for (const p of puntosDe.values()) {
-    if (p.puntos.size <= p.guardados) continue
+    if (!p.clave || p.puntos.size <= p.guardados) continue
     p.guardados = p.puntos.size
     void guardarPuntosGc(p.clave, p.puntos)
   }
@@ -236,7 +251,9 @@ async function prepararLote(de: string): Promise<void> {
 async function analizada(de: string): Promise<void> {
   analizando.delete(de)
   await prepararLote(de)
-  await nuevasDeAntes(de)
+  await nuevasDeAntes(zonaDe(de))
+  // Los trozos sueltos que llegaron antes que el análisis del ejecutable (v0.138.0)
+  if (de === 'dol') for (const z of [...idDe.keys()]) await nuevasDeAntes(z)
   const lista = esperando.get(de) ?? []
   esperando.delete(de)
   for (const m of lista) await atender(m)
@@ -283,6 +300,13 @@ function imagenModulo(p: PeticionModulo): ImagenPpc {
   const propios = new Set(p.textos.map((t) => t.dir))
   const otrosTextos = p.trozos.filter((t) => !propios.has(t.dir) && !p.datos.some((d) => d.dir === t.dir)).map((t) => ({ dir: t.dir, tam: t.bytes.length }))
   return { entrada: p.entradas[0] ?? p.textos[0].dir, entradas: p.entradas, textos: p.textos, otrosTextos, datos: p.datos, leer32 }
+}
+
+/** La de un trozo suelto, que lee también el código del ejecutable, al que llama */
+function imagenSuelta(p: Pick<PeticionModulo, 'textos' | 'datos' | 'trozos'>): ImagenPpc {
+  const suya = imagenModulo({ clave: '', id: 0, entradas: [], externas: [], ...p })
+  const delDol = imagenDol
+  return { ...suya, otrosTextos: delDol?.textos ?? [], leer32: (a) => suya.leer32(a) ?? delDol?.leer32(a) ?? null }
 }
 
 /** Las funciones de fuera del módulo que se han traducido con él (como `funcionesDeFuera` del motor) */
@@ -353,6 +377,8 @@ async function atender(msg: MensajeAlTraductor): Promise<void> {
               }
               await analizada('dol')
             }, 'dol')
+            // Sus funciones de la vez anterior, si están en la caché, no necesitan ese análisis (v0.138.0)
+            await nuevasDeAntes('dol', true)
             return
           }
         } catch {
@@ -479,36 +505,58 @@ async function atender(msg: MensajeAlTraductor): Promise<void> {
       // Si ya estaba analizado, su lote (si se está analizando, al acabar)
       if (!analizando.has(msg.clave)) {
         await prepararLote(msg.clave)
-        await nuevasDeAntes(msg.clave)
+        await nuevasDeAntes(zonaDe(msg.clave))
       }
       return
     }
     case 'zona': {
       // El código suelto lee también el del ejecutable, al que llama
-      const suya = imagenModulo({ clave: msg.clave, id: 0, textos: msg.textos, datos: msg.datos, entradas: [], trozos: msg.trozos, externas: [] })
-      const delDol = imagenDol
       textosDe.set(msg.clave, msg.textos)
-      imagenDe.set(msg.clave, { ...suya, otrosTextos: delDol?.textos ?? [], leer32: (a) => suya.leer32(a) ?? delDol?.leer32(a) ?? null })
-      try {
-        const h = await claveCacheGc(msg.trozos.filter((t) => msg.textos.some((x) => x.dir === t.dir)).map((t) => t.bytes), `zona ${sinNumero(msg.clave)}`)
-        cacheDe.set(msg.clave, h)
+      imagenDe.set(msg.clave, imagenSuelta(msg))
+      trozosDe.set(msg.clave, msg.trozos)
+      // Reconocido (v0.138.0): sus funciones de otras veces, sin esperar a que el juego las ejecute
+      if (msg.conocida) {
+        idDe.set(msg.clave, msg.conocida)
+        usarZona(msg.conocida)
+        await nuevasDeAntes(msg.clave, true)
         await nuevasDeAntes(msg.clave)
-      } catch {
-        /* sin lo de la vez anterior */
+      } else {
+        // Sin saber aún cuál es: sus puntos, a la espera de aprenderlo (`juntar`)
+        llevarPuntos(`nuevas ${msg.clave}`, '')
+        llevarPuntos(`reanudar ${msg.clave}`, '')
       }
       return
     }
+    case 'tapados':
+      aprendido = { ...aprendido, tapados: msg.tramos }
+      guardarAprendido()
+      return
     case 'tapar': {
       if (bytesDol) taparEnDol(bytesDol, msg.tramos)
+      conTapados = true
       // Lo ya intentado con ellas puede salir ahora bien, también desde un trozo suelto o un módulo
       nuevasPedidas.clear()
+      // Si lo que no se ha puesto era lo de la caché, lo de la vez anterior se traduce otra vez, ya sin ellas
+      for (const z of rechazadas) despues(() => nuevasDeAntes(z), '')
+      rechazadas.clear()
       return
     }
     case 'quitar':
       for (const c of [...msg.claves, ...msg.claves.flatMap((x) => nuevas.get(x) ?? [])]) {
+        // Un lote que el motor no ha puesto deja de contar como traducido (v0.138.0)
+        if (c.includes('#') && nuevas.has(zonaDe(c))) {
+          nuevas.set(zonaDe(c), nuevas.get(zonaDe(c))!.filter((x) => x !== c))
+          rechazadas.add(zonaDe(c))
+        }
         nuevas.delete(c)
         porDescubrir.delete(c)
         nuevasPedidas.delete(c)
+        porJuntar.delete(c)
+        trozosDe.delete(c)
+        idDe.delete(c)
+        cacheNuevas.delete(c)
+        deCache.delete(c)
+        rechazadas.delete(c)
         imagenDe.delete(c)
         textosDe.delete(c)
         puntosDe.delete(`nuevas ${c}`)
@@ -536,6 +584,13 @@ async function atender(msg: MensajeAlTraductor): Promise<void> {
           else esperando.set(de, [msg])
           return
         }
+      }
+      // De un trozo suelto, con el ejecutable aún sin analizar: también espera (v0.138.0)
+      if (analizando.has('dol') && msg.vigentes.some((c) => dentro(msg.pc >>> 0, textosDe.get(c)))) {
+        const lista = esperando.get('dol')
+        if (lista) lista.push(msg)
+        else esperando.set('dol', [msg])
+        return
       }
       const candidatas: [string, Traduccion][] = []
       if (dol) candidatas.push(['dol', dol])
@@ -596,8 +651,6 @@ let relojNuevas: ReturnType<typeof setTimeout> | null = null
 const deAntesHechas = new Set<string>()
 
 const zonaDe = (clave: string) => clave.split('#')[0]
-/** La de un trozo suelto sin el número de la vez que se ha puesto, que no puede ir a la caché */
-const sinNumero = (clave: string) => clave.replace(/@\d+$/, '')
 
 function apuntarNueva(pc: number, vigentes: string[]): boolean {
   if (!dol) return false
@@ -674,36 +727,6 @@ async function descubrir(zona: string, pcs: number[], deAntes = false): Promise<
   if (puntosDe.has(`reanudar ${zona}`)) puntosDe.set(clave, puntosDe.get(`reanudar ${zona}`)!)
   if (!deAntes) lotes.add(clave)
   for (const a of lista) apuntar(`nuevas ${zona}`, a)
-  // Con las de la vez anterior y solo el ejecutable (y su módulo) puestos, el resultado es siempre el mismo: a la caché
-  let cache = ''
-  if (deAntes && !sinCache && !lotesZona.length) {
-    try {
-      cache = await claveCacheGc([new Uint8Array(Uint32Array.from(lista).buffer)], `nuevas ${sinNumero(zona)} ${claveDol} ${cacheDe.get(zona) ?? ''}@${baseDe.get(zona) ?? ''} ${descripcion}`)
-      const e = await leerCacheGc(version, cache)
-      if (e && e.cab.inicios.length === e.cab.nTabla) {
-        textosDe.set(clave, e.cab.fuera)
-        analizando.add(clave)
-        await enviarCodigo({ tipo: 'nuevas', zona, clave, mapa: e.cab.inicios.map((a, k) => [a, k]), tramos: e.cab.fuera, funciones: e.cab.funciones, pcs: resueltas, ms: Math.round(performance.now() - t0), desdeCache: true }, e.bytes)
-        despues(async () => {
-          try {
-            if (nuevas.get(zona)?.includes(clave)) {
-              const tr = G.traductor.traducir(imagen, { ...opciones, soloAnalisis: true })
-              const igual = mismoOrden(e.cab.inicios, tr.mapa)
-              tr.mapa = []
-              // Si no sale igual, sin análisis: sus continuaciones las hace el intérprete (y fuera de la caché)
-              if (igual) registrar(tr)
-              else void borrarCacheGc(version, cache)
-            }
-          } finally {
-            await analizada(clave)
-          }
-        }, clave)
-        return
-      }
-    } catch {
-      cache = ''
-    }
-  }
   const tr = G.traductor.traducir(imagen, opciones)
   const bytes = tr.bytes
   tr.bytes = null
@@ -713,62 +736,331 @@ async function descubrir(zona: string, pcs: number[], deAntes = false): Promise<
   registrar(tr)
   const tramos = tramosDe(tr)
   await enviarCodigo({ tipo: 'nuevas', zona, clave, mapa, tramos, funciones: tr.estad.funciones, pcs: resueltas, ms: Math.round(performance.now() - t0), desdeCache: false }, bytes)
-  if (cache) await guardarCacheGc(cache, { version, nTabla: tr.nTabla, inicios: mapa.map((x) => x[0]), fuera: tramos, funciones: tr.estad.funciones, datos: [] }, bytes, [])
+  // Con las de la vez anterior y solo el ejecutable (y su módulo) puestos, a la caché tal cual
+  if (deAntes && !lotesZona.length) await guardarNuevas(zona, lista, tr, bytes, mapa, tramos)
+  else juntarDespues(zona)
 }
 
-/** Las funciones nuevas que esta zona tuvo la vez anterior, en cuanto se conoce su código (una vez) */
-async function nuevasDeAntes(zona: string): Promise<void> {
-  if (zona.includes('#') || deAntesHechas.has(zona) || !dol || (zona !== 'dol' && modulos.has(zona) && modulos.get(zona)!.reubicado === undefined)) return
-  deAntesHechas.add(zona)
+const esSuelta = (zona: string) => zona.startsWith('suelto ')
+/** Lo copiado de la memoria para cada trozo suelto */
+const trozosDe = new Map<string, TrozoRam[]>()
+
+const claveSuelta = (id: string) => claveCacheGc([], `funciones ${id} ${claveDol} ${descripcion}`)
+
+/** La clave de la caché de las funciones nuevas de una zona (v0.138.0): sin la lista, que va dentro */
+async function claveNuevas(zona: string): Promise<string> {
+  let k = cacheNuevas.get(zona)
+  if (!k) {
+    const id = idDe.get(zona)
+    if (sinCache || !claveDol || (zona !== 'dol' && !id && !baseDe.has(zona)) || (esSuelta(zona) && !id)) return ''
+    k = id ? await claveSuelta(id) : await claveCacheGc([], `funciones ${zona} ${cacheDe.get(zona) ?? ''}@${baseDe.get(zona) ?? ''} ${claveDol} ${descripcion}`)
+    cacheNuevas.set(zona, k)
+  }
+  return k
+}
+
+/** Lo que hay guardado de cada zona: con cuántos principios se tradujo, las funciones que salieron y si es de esta partida */
+const enCache = new Map<string, { lista: number; inicios: Set<number>; ahora: boolean }>()
+/** Hay funciones del ejecutable fuera desde que se calculó su clave: lo traducido ya no es lo que dice (`tapar`) */
+let conTapados = false
+
+async function guardarNuevas(zona: string, lista: number[], tr: Traduccion, bytes: Uint8Array, mapa: [number, number][], tramos: Tramo[]): Promise<void> {
+  const k = await claveNuevas(zona)
+  if (!k || conTapados) return
+  // Con lo copiado de un trozo suelto: la vez siguiente se compara su código y se analiza con sus mismos datos
+  const datos = esSuelta(zona) ? (trozosDe.get(zona) ?? []) : []
+  const cab: CabeceraCacheGc = { version, nTabla: tr.nTabla, inicios: mapa.map((x) => x[0]), fuera: tramos, funciones: tr.estad.funciones, datos: datos.map((t) => ({ dir: t.dir, tam: t.bytes.length })), lista }
+  const t1 = performance.now()
+  const g = await guardarCacheGc(k, cab, bytes, datos.map((t) => t.bytes))
+  if (!('error' in g)) enCache.set(k, { lista: lista.length, inicios: new Set(cab.inicios), ahora: true })
+  enviar({ tipo: 'guardado', que: 'funciones', ...g, ms: Math.round(performance.now() - t1) })
+}
+
+let escrituras: Promise<void> = Promise.resolve()
+function guardarAprendido(): void {
+  if (!juego || sinCache) return
+  const a = aprendido
+  escrituras = escrituras.then(() => guardarAprendidoGc(juego, a))
+}
+
+/** Lo que se mira para reconocer un trozo suelto: hasta tantas funciones, repartidas */
+const MAX_MUESTRA = 48
+/** Lo mínimo para reconocerlo, en bytes de código (y lo que se pone se compara entero) */
+const MIN_MUESTRA = 64
+/** Trozos sueltos que se recuerdan de cada juego: los últimos que se han usado, que cada uno ocupa unos megas */
+const MAX_ZONAS = 24
+
+/** Uno que se usa pasa al final: si no, el primero que se aprendió, que es el más grande, sería el primero en salir */
+function usarZona(id: string): void {
+  const i = aprendido.zonas.findIndex((z) => z.id === id)
+  // Solo cuando la lista empieza a llenarse: antes no hace falta escribir nada
+  if (i < 0 || i >= aprendido.zonas.length - MAX_ZONAS / 2) return
+  aprendido = { ...aprendido, zonas: [...aprendido.zonas.slice(0, i), ...aprendido.zonas.slice(i + 1), aprendido.zonas[i]] }
+  guardarAprendido()
+}
+
+/**
+ * Un trozo suelto visto por primera vez (v0.138.0): se apunta cómo es su código, y desde entonces se reconoce en cuanto está en
+ * la memoria, también en esta misma partida si el juego lo vuelve a cargar. Falso si no hay bastante para reconocerlo
+ */
+async function aprenderZona(zona: string, tramos: Tramo[]): Promise<boolean> {
+  const [t] = textosDe.get(zona) ?? []
+  const trozo = t && trozosDe.get(zona)?.find((x) => x.dir === t.dir)
+  if (!trozo) return false
+  const suyos = tramos
+    .filter((x) => x.dir >= t.dir && x.dir + x.tam <= t.dir + t.tam && x.tam >= 8)
+    .sort((a, b) => a.dir - b.dir)
+    .map((x) => ({ dir: x.dir, tam: x.tam, suma: sumaCodigo(trozo.bytes, x.dir - t.dir, x.tam) }))
+  if (suyos.reduce((n, x) => n + x.tam, 0) < MIN_MUESTRA) return false
+  const cada = Math.max(1, suyos.length / MAX_MUESTRA)
+  const muestra = []
+  for (let i = 0; i < suyos.length; i += cada) muestra.push(suyos[Math.floor(i)])
+  const id = await claveCacheGc([], JSON.stringify([t.dir, t.tam, suyos]))
+  const nueva: ZonaGc = { id, dir: t.dir, tam: t.tam, muestra }
+  idDe.set(zona, id)
+  const zonas = [...aprendido.zonas.filter((z) => z.id !== id), nueva]
+  // De las que ya no caben, también lo traducido
+  for (const z of zonas.splice(0, Math.max(0, zonas.length - MAX_ZONAS))) void borrarCacheGc(version, await claveSuelta(z.id))
+  aprendido = { ...aprendido, zonas }
+  guardarAprendido()
+  enviar({ tipo: 'zonaConocida', zona: nueva, clave: zona })
+  for (const [de, k] of [['nuevas', 'n'], ['reanudar', 'r']]) {
+    const p = puntosDe.get(`${de} ${zona}`)
+    if (p) p.clave = `${id}${k}`
+  }
+  if (!guardarPronto) guardarPronto = setTimeout(guardarPuntos, 0)
+  return true
+}
+
+/**
+ * Lo aprendido al jugar sale en varios módulos pequeños, que llevan dentro dónde está puesto el anterior. Cuando la zona deja
+ * de crecer se traduce todo junto, sin ponerlo, y se guarda: la vez siguiente, un solo módulo y al momento (v0.138.0)
+ */
+const MS_JUNTAR = 5000
+/** Y lo más que se espera si no deja de crecer */
+const MAX_JUNTAR = 20000
+/**
+ * Lo que tiene que haber de nuevo para rehacer lo guardado (y un 3 %; en la misma partida, un 25 %, que cada vez se traduce
+ * entero); lo que falte se traduce aparte al empezar
+ */
+const MIN_JUNTAR = 8
+/** Zonas por juntar, con la hora del primer lote */
+const porJuntar = new Map<string, number>()
+let relojJuntar: ReturnType<typeof setTimeout> | null = null
+
+function juntarDespues(zona: string): void {
+  if (sinCache || !claveDol) return
+  const ahora = performance.now()
+  if (!porJuntar.has(zona)) porJuntar.set(zona, ahora)
+  if (relojJuntar) clearTimeout(relojJuntar)
+  const limite = Math.min(...porJuntar.values()) + MAX_JUNTAR - ahora
+  relojJuntar = setTimeout(() => {
+    relojJuntar = null
+    const lista = [...porJuntar.keys()]
+    porJuntar.clear()
+    for (const z of lista) despues(() => juntar(z).catch(() => undefined), '')
+  }, Math.max(0, Math.min(MS_JUNTAR, limite)))
+}
+
+async function juntar(zona: string): Promise<void> {
+  const G = GC
+  const img = imagenDe.get(zona)
+  const p = puntosDe.get(`nuevas ${zona}`)
+  if (!G || !dol || !img || !p) return
+  const nueva = esSuelta(zona) && !idDe.has(zona)
+  const k = await claveNuevas(zona)
+  if (!k && !nueva) return
+  const conocidas = [dol, modulos.get(zona)].filter((t): t is Traduccion => !!t && (t === dol || t.reubicado !== undefined))
+  const lista = [...p.puntos].filter((a) => !conocidas.some((t) => !!t.base.an.funciones.get(a))).sort((a, b) => a - b)
+  if (!lista.length) return
+  const antes = enCache.get(k)
+  const faltan = antes ? lista.filter((a) => !antes.inicios.has(a)).length : lista.length
+  if (!faltan || conTapados || (antes && faltan < Math.max(MIN_JUNTAR, antes.lista >> (antes.ahora ? 2 : 5)))) return
+  const tr = G.traductor.traducir({ ...img, entrada: lista[0], entradas: lista }, { dolphin: true, modulo: { reubicable: true, externas: conocidas, mismoCodigo: true } })
+  if (!tr.bytes || !imagenDe.has(zona)) return
+  const tramos = tramosDe(tr)
+  if (nueva && !(await aprenderZona(zona, tramos))) return
+  await guardarNuevas(zona, lista, tr, tr.bytes, tr.mapa, tramos)
+}
+
+/** ¿Es el código de un trozo suelto el que se tradujo? Todas sus funciones, byte a byte */
+function mismoCodigo(e: EntradaCacheGc, zona: string): boolean {
+  const ahora = trozosDe.get(zona)
+  const [t] = textosDe.get(zona) ?? []
+  const a = ahora?.find((x) => x.dir === t?.dir)?.bytes
+  const b = e.datos.find((x) => x.dir === t?.dir)?.bytes
+  if (!a || !b || a.length !== b.length) return false
+  for (const x of e.cab.fuera) {
+    if (x.dir < t.dir || x.dir >= t.dir + t.tam) continue
+    for (let i = x.dir - t.dir, fin = i + x.tam; i < fin; i++) if (a[i] !== b[i]) return false
+  }
+  return true
+}
+
+/** Las zonas cuya caché ya se ha mirado */
+const deCache = new Set<string>()
+/**
+ * Las de un lote que el motor no ha puesto. Solo si es por el ejecutable (`tapar`) merece la pena traducirlo otra vez: si no,
+ * el trozo ya no está o ha cambiado, y el motor lo quita detrás
+ */
+const rechazadas = new Set<string>()
+
+/**
+ * Las funciones nuevas que esta zona tuvo la vez anterior (una vez). Con `soloCache`, solo las que ya están traducidas: no
+ * hace falta haber analizado el ejecutable (v0.138.0). Después, con todo analizado, las que falten
+ */
+async function nuevasDeAntes(zona: string, soloCache = false): Promise<void> {
+  if (zona.includes('#') || deAntesHechas.has(zona) || rechazadas.has(zona) || (!dol && !soloCache) || (zona !== 'dol' && modulos.has(zona) && modulos.get(zona)!.reubicado === undefined)) return
   try {
-    const id = zona === 'dol' ? puntosDe.get('dol')?.clave : (puntosDe.get(zona)?.clave ?? cacheDe.get(zona))
+    const id = esSuelta(zona) ? idDe.get(zona) : zona === 'dol' ? puntosDe.get('dol')?.clave : (puntosDe.get(zona)?.clave ?? cacheDe.get(zona))
     if (!id) return
     llevarPuntos(`nuevas ${zona}`, `${id}n`)
     llevarPuntos(`reanudar ${zona}`, `${id}r`)
+    if (!deCache.has(zona)) {
+      deCache.add(zona)
+      if (!nuevas.get(zona)?.length) await nuevasDeCache(zona)
+    }
+    if (!dol || (soloCache && !nuevas.get(zona)?.length)) return
+    // Lo de la caché, aún sin analizar: se vuelve aquí al acabar
+    if (nuevas.get(zona)?.some((c) => analizando.has(c) || (modulos.has(c) && modulos.get(c)!.reubicado === undefined))) return
+    deAntesHechas.add(zona)
     const p = puntosDe.get(`nuevas ${zona}`)!
-    const antes = await leerPuntosGc(p.clave)
-    if (!antes.length) return
+    const conocidas = [dol, modulos.get(zona), ...(nuevas.get(zona) ?? []).map((c) => modulos.get(c))]
+    const guardados = await leerPuntosGc(p.clave)
+    const antes = guardados.filter((a) => !p.puntos.has(a))
     for (const a of antes) p.puntos.add(a)
-    p.guardados = p.puntos.size
-    await descubrir(zona, antes, true)
+    p.guardados = guardados.length
+    const faltan = antes.filter((a) => !conocidas.some((t) => !!t?.base.an.funciones.get(a)))
+    if (faltan.length) await descubrir(zona, faltan, true)
   } catch (e) {
     enviar({ tipo: 'error', donde: 'nuevas', mensaje: e instanceof Error ? e.message : String(e) })
   }
 }
 
+async function nuevasDeCache(zona: string): Promise<void> {
+  const t0 = performance.now()
+  const k = await claveNuevas(zona)
+  if (!k) return
+  const e = await leerCacheGc(version, k)
+  if (!e || !e.cab.lista || e.cab.inicios.length !== e.cab.nTabla || (esSuelta(zona) && !mismoCodigo(e, zona))) return
+  enCache.set(k, { lista: e.cab.lista.length, inicios: new Set(e.cab.inicios), ahora: false })
+  const clave = `${zona}#${++numeroNuevas}`
+  nuevas.set(zona, [clave])
+  textosDe.set(clave, e.cab.fuera)
+  puntosDe.set(clave, puntosDe.get(`reanudar ${zona}`)!)
+  analizando.add(clave)
+  await enviarCodigo({ tipo: 'nuevas', zona, clave, mapa: e.cab.inicios.map((a, i) => [a, i]), tramos: e.cab.fuera, funciones: e.cab.funciones, pcs: [], ms: Math.round(performance.now() - t0), desdeCache: true }, e.bytes)
+  const { lista } = e.cab
+  const img = imagenDe.get(zona)
+  const suelta = esSuelta(zona) ? imagenSuelta({ textos: textosDe.get(zona) ?? [], datos: e.datos.filter((d) => !(textosDe.get(zona) ?? []).some((t) => t.dir === d.dir)).map((d) => ({ dir: d.dir, tam: d.bytes.length })), trozos: e.datos }) : null
+  despues(async () => {
+    try {
+      const G = GC
+      if (G && dol && img && nuevas.get(zona)?.includes(clave)) {
+        const conocidas = [dol, modulos.get(zona)].filter((t): t is Traduccion => !!t && (t === dol || t.reubicado !== undefined))
+        const tr = G.traductor.traducir({ ...(suelta ?? img), entrada: lista[0], entradas: lista }, { dolphin: true, soloAnalisis: true, modulo: { reubicable: true, externas: conocidas, mismoCodigo: true } })
+        const igual = mismoOrden(e.cab.inicios, tr.mapa)
+        tr.mapa = []
+        // Si no sale igual, sin análisis: sus continuaciones las hace el intérprete (y fuera de la caché)
+        if (igual) {
+          modulos.set(clave, tr)
+          const base = baseDe.get(clave)
+          if (base !== undefined) G.traductor.reubicar?.(tr, base)
+        } else {
+          enCache.delete(k)
+          void borrarCacheGc(version, k)
+        }
+      }
+    } finally {
+      await analizada(clave)
+    }
+  }, clave)
+}
+
 /** Una tras otra: el orden importa (un módulo puesto antes que sus continuaciones) */
 let enCurso: Promise<void> = Promise.resolve()
 
+/** Mensajes del motor sin atender */
+let sinAtender = 0
+
 function poner(msg: MensajeAlTraductor): void {
+  sinAtender++
   enCurso = enCurso.then(() =>
-    atender(msg).catch((e: unknown) => {
-      const mensaje = e instanceof Error ? e.message : String(e)
-      if (msg.tipo === 'continuacion') enviar({ tipo: 'sinContinuacion', pc: msg.pc, ms: 0 })
-      else enviar({ tipo: 'error', donde: msg.tipo, mensaje, ...(msg.tipo === 'modulo' ? { clave: msg.clave } : {}) })
-    }),
+    atender(msg)
+      .catch((e: unknown) => {
+        const mensaje = e instanceof Error ? e.message : String(e)
+        if (msg.tipo === 'continuacion') enviar({ tipo: 'sinContinuacion', pc: msg.pc, ms: 0 })
+        else enviar({ tipo: 'error', donde: msg.tipo, mensaje, ...(msg.tipo === 'modulo' ? { clave: msg.clave } : {}) })
+      })
+      .then(() => {
+        sinAtender--
+        seguirTareas()
+      }),
   )
 }
 
-/** Un análisis que puede esperar: al final de la cola (detrás de lo que ya ha pedido el motor) */
+/**
+ * Lo que puede esperar (los análisis de lo que ha salido de la caché): cuando no queda nada de lo que ha pedido el motor
+ * (v0.138.0). Antes iban al final de la cola, y un trozo de código ya traducido esperaba al análisis del ejecutable
+ */
+const tareas: { desde: number; hacer: () => Promise<void> }[] = []
+let tareaPuesta = false
+/** Lo más que espera una tarea si no dejan de llegar mensajes */
+const MS_TAREA = 1000
+
 function despues(tarea: () => Promise<void>, clave: string): void {
-  enCurso = enCurso.then(async () => {
-    try {
-      await tarea()
-    } catch (e: unknown) {
-      enviar({ tipo: 'analizado', clave, igual: false, ms: 0 })
-      void e
-    }
+  tareas.push({
+    desde: performance.now(),
+    hacer: async () => {
+      try {
+        await tarea()
+      } catch (e: unknown) {
+        enviar({ tipo: 'analizado', clave, igual: false, ms: 0 })
+        void e
+      }
+    },
   })
+  seguirTareas()
+}
+
+function seguirTareas(): void {
+  if (tareaPuesta || !tareas.length) return
+  if (sinAtender && performance.now() - tareas[0].desde < MS_TAREA) return
+  tareaPuesta = true
+  // Con una vuelta de por medio, para que entre lo que ya haya mandado el motor
+  setTimeout(() => {
+    enCurso = enCurso.then(async () => {
+      tareaPuesta = false
+      if (!sinAtender || performance.now() - (tareas[0]?.desde ?? 0) >= MS_TAREA) await tareas.shift()?.hacer()
+      seguirTareas()
+    })
+  }, 0)
+}
+
+/** Lo aprendido del juego, leído una vez */
+let leido: Promise<void> | null = null
+function leerAprendido(cual: string): Promise<void> {
+  juego ||= cual
+  leido ??= leerAprendidoGc(cual).then((a) => {
+    aprendido = a
+    enviar({ tipo: 'conocido', ...a })
+  })
+  return leido
 }
 
 ambito.onmessage = (e) => {
   const msg = e.data
+  if (msg.tipo === 'precargar') {
+    void import(/* @vite-ignore */ `${msg.raiz}traductor-gc.js`).catch(() => undefined)
+    if (msg.juego) void leerAprendido(msg.juego)
+    return
+  }
   if (msg.tipo === 'iniciar') {
     version = msg.version
     descripcion = msg.descripcion
     sinCache = msg.sinCache
-    import(/* @vite-ignore */ `${msg.raiz}traductor-gc.js`)
-      .then((mod: { default: TraductorCompleto }) => {
+    Promise.all([import(/* @vite-ignore */ `${msg.raiz}traductor-gc.js`), msg.juego && !sinCache ? leerAprendido(msg.juego) : null])
+      .then(([mod]: [{ default: TraductorCompleto }, unknown]) => {
         GC = mod.default
         GC.gen.ponerBases(msg.bases as Parameters<Traductor['gen']['ponerBases']>[0])
         enviar({ tipo: 'listo' })

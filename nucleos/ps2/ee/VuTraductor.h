@@ -15,12 +15,17 @@ namespace PuchiVu
 		uint32_t dePlay = 0;		//los que hace Play!
 		uint32_t saltos = 0;		//salidas a destinos sin traducir de saltos por registro
 		uint32_t pares = 0;			//parejas de instrucciones traducidas
+		uint32_t cortes = 0;		//sumas que se redondean hacia cero
 		double kb = 0, ms = 0, msModulos = 0;
 	};
 	extern Medidas g_medidas;
 	extern bool g_activo;
 	extern bool g_exacto;	//para comparar con Play!: máximos y mínimos con su orden de los ceros
 	extern uint32_t g_tope;
+	//Lo que quita trabajo a los microprogramas (v0.138.0), cada cosa con su interruptor, para comparar: 90, las banderas de
+	//recorte y MAC, los máximos y las divisiones; 91, los registros que se escriben a trozos; 92, las direcciones; 93, los
+	//infinitos que no pueden salir; 94, la entrada y la salida
+	void Ajusta(int clave, int valor);
 	//ha cambiado la memoria de microprogramas
 	void Cambia();
 	void Reinicia();

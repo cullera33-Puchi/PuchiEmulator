@@ -55,10 +55,11 @@ export function crearSeguir(alSeguir: () => void): Seguir | null {
         const hasta = performance.now() + ms
         const r = atomico.waitAsync(celda, 0, 0, MS_VIGILANCIA)
         if (!r.async) {
-          setTimeout(llamar, ms, t)
+          setTimeout(llamar, Math.round(ms), t)
           return
         }
-        void r.value.then(() => setTimeout(llamar, Math.max(0, hasta - performance.now()), t))
+        // Redondeado (v0.138.0): setTimeout quita los decimales y se llegaba antes de la hora, a esperar otra vez
+        void r.value.then(() => setTimeout(llamar, Math.max(0, Math.round(hasta - performance.now())), t))
         Atomics.notify(celda, 0, 1)
       },
       cerrar() {
@@ -73,7 +74,7 @@ export function crearSeguir(alSeguir: () => void): Seguir | null {
     via: 'mensaje',
     pedir(ms) {
       const t = ++turno
-      if (ms > 0) setTimeout(llamar, ms, t)
+      if (ms > 0) setTimeout(llamar, Math.round(ms), t)
       else canal.port2.postMessage(t)
     },
     cerrar() {

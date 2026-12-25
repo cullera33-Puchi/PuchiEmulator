@@ -1,6 +1,8 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { casillaDe } from './traductorGc'
 import { TraductorAparte } from './traductorGcAparte'
+
+declare const __VERSION_TRADUCCION_GC__: string
 
 /**
  * El traductor de GameCube con su hilo de verdad (en el mismo proceso) y un Dolphin de mentira: su memoria, el mapa de
@@ -24,15 +26,47 @@ const BLR = 0x4e800020
 const bl = (de: number, a: number) => 0x48000001 | ((a - de) & 0x3fffffc)
 /** Una función que llama a otra */
 const queLlama = (en: number, a: number) => [0x9421fff0, 0x7c0802a6, 0x90010014, bl(en + 12, a), 0x80010014, 0x7c0803a6, 0x38210010, BLR]
-const espera = (ms: number) => new Promise((r) => setTimeout(r, ms))
+const reloj = globalThis.setTimeout
+const relojes: ReturnType<typeof setTimeout>[] = []
+const espera = (ms: number) => new Promise((r) => reloj(r, ms))
 
 interface Mensaje {
   tipo: string
   clave?: string
 }
 
-async function preparar() {
+/** Los ficheros de la app, en la memoria: lo que queda de una partida a la siguiente (v0.138.0) */
+function ficheros() {
+  const datos = new Map<string, Uint8Array<ArrayBuffer>>()
+  const fichero = (n: string) => ({
+    kind: 'file',
+    getFile: async () => new File([datos.get(n)!], n),
+    createSyncAccessHandle: async () => ({ truncate: () => undefined, write: (b: Uint8Array) => (datos.set(n, b.slice()), b.length), flush: () => undefined, close: () => undefined }),
+  })
+  const carpeta = {
+    getFileHandle: async (n: string, o?: { create?: boolean }) => {
+      if (!datos.has(n) && !o?.create) throw new Error('no hay')
+      if (!datos.has(n)) datos.set(n, new Uint8Array(0))
+      return fichero(n)
+    },
+    removeEntry: async (n: string) => void datos.delete(n),
+    async *keys() {
+      yield* [...datos.keys()]
+    },
+    async *values() {
+      yield* [...datos.keys()].map(fichero)
+    },
+  }
+  return { datos, getDirectory: async () => ({ getDirectoryHandle: async () => carpeta }) }
+}
+
+/** Con `guarda`, lo traducido y lo aprendido se guardan; `antes` cambia la memoria antes de empezar */
+async function preparar({ guarda, antes }: { guarda?: ReturnType<typeof ficheros>; antes?: (w32: (a: number, v: number) => void) => void } = {}) {
   vi.resetModules()
+  // El hilo de la partida anterior va en este mismo proceso: lo que le quedara pendiente acaba con él, como al terminarlo
+  relojes.splice(0).forEach((x) => clearTimeout(x))
+  vi.stubGlobal('setTimeout', (f: () => void, ms?: number) => { const x = reloj(f, ms); relojes.push(x); return x })
+  if (guarda) vi.stubGlobal('navigator', { storage: guarda })
   const memoria = new WebAssembly.Memory({ initial: 1400 })
   const H8 = new Uint8Array(memoria.buffer)
   const H32 = new Uint32Array(memoria.buffer)
@@ -60,6 +94,7 @@ async function preparar() {
   pon(H, [0x48000008, 0x12345678, 0x38a50001, BLR])
   for (let k = 0; k < 20; k++) pon(N + k * 16, [0x38c60001, 0x38e70001, BLR, 0])
   pon(K, queLlama(K, X))
+  antes?.(w32)
 
   const cuentas = { paginas: 0, correr: 0 }
   const regiones: [number, number][] = []
@@ -127,7 +162,7 @@ async function preparar() {
   const GC = (await import('../../public/nucleos/traductor-gc.js' as string)).default
   const hilo = { postMessage: (x: unknown) => { const y = structuredClone(x); queueMicrotask(() => alHilo({ data: y })) }, terminate: () => undefined, onmessage: null as null | ((e: { data: unknown }) => void), onerror: null }
   const raiz = new URL('../../public/nucleos/', import.meta.url).href
-  const t = TraductorAparte.iniciar(m as never, GC, { raiz, sinCache: true, crearHilo: () => hilo as never })
+  const t = TraductorAparte.iniciar(m as never, GC, { raiz, sinCache: !guarda, juego: 'PRUEBA', crearHilo: () => hilo as never })
   const entregar = async () => {
     const l = alMotor
     alMotor = []
@@ -158,7 +193,7 @@ async function preparar() {
     await llegue('nuevas')
     await entregar()
   }
-  return { t, m, cuentas, regiones, vigilados, w32, pedir, poner, llegue, entregar, casilla, correr, hilo }
+  return { t, m, cuentas, regiones, vigilados, w32, pedir, poner, llegue, entregar, casilla, correr, hilo, llegados: () => alMotor }
 }
 
 afterEach(() => vi.unstubAllGlobals())
@@ -222,6 +257,122 @@ describe('código suelto de GameCube que cambia mientras se traduce (v0.115.0)',
     hilo.onmessage!({ data: { tipo: 'sinContinuacion', pc: N, ms: 0 } })
     await espera(5)
     expect(pedir(N)).toBe(2)
+  })
+})
+
+describe('lo aprendido de un juego de GameCube se guarda para la vez siguiente (v0.138.0)', () => {
+  // Lo que aún tenga a medias el hilo de la prueba anterior
+  beforeEach(() => {
+    vi.stubGlobal('postMessage', () => undefined)
+    return espera(400)
+  })
+
+  /** Una partida en la que se aprende el trozo suelto entero */
+  const aprender = async (guarda: ReturnType<typeof ficheros>) => {
+    const a = await preparar({ guarda })
+    await a.poner(F1, H, G, K)
+    expect(a.correr(G)).toBe(65)
+    // Cuando deja de crecer, se traduce junto y se guarda
+    await vi.waitFor(() => { if (!a.llegados().some((x) => x.tipo === 'guardado' && (x as unknown as { que: string }).que === 'funciones')) throw new Error('sin guardar') }, { timeout: 12000, interval: 50 })
+    expect(a.llegados().some((x) => x.tipo === 'zonaConocida')).toBe(true)
+    await a.entregar()
+    return a
+  }
+
+  it('el código suelto se reconoce en la memoria y se pone sin que el juego lo ejecute', async () => {
+    const guarda = ficheros()
+    const a = await aprender(guarda)
+    expect([...guarda.datos.keys()].some((n) => n === 'puntos-juego-PRUEBA.json')).toBe(true)
+    // El juego lo vuelve a cargar en la misma partida: se pone otra vez, sin esperar al intérprete
+    a.regiones.length = 0
+    expect(a.t.revisar().quitados).toHaveLength(1)
+    expect(a.casilla(F1)).toBe(0)
+    await a.llegue('nuevas')
+    await a.entregar()
+    expect(a.correr(G)).toBe(65)
+    a.t.cerrar()
+    // Y en la partida siguiente
+    const b = await preparar({ guarda })
+    await b.llegue('nuevas')
+    expect((b.llegados().find((x) => x.tipo === 'nuevas') as unknown as { desdeCache: boolean }).desdeCache).toBe(true)
+    await b.entregar()
+    for (const f of [F1, G, H, K]) expect(b.casilla(f)).toBeGreaterThan(0)
+    expect(b.correr(F1)).toBe(65)
+    expect(b.correr(K)).toBe(6)
+    // Lo que no se conocía se sigue traduciendo al aparecer
+    await b.poner(N)
+    expect(b.casilla(N)).toBeGreaterThan(0)
+    b.t.cerrar()
+  }, 30000)
+
+  it('si en la memoria hay otro código, no se pone el de la vez anterior', async () => {
+    const guarda = ficheros()
+    ;(await aprender(guarda)).t.cerrar()
+    const b = await preparar({ guarda, antes: (w32) => w32(F1 + 8, 0x38630064) })
+    await espera(300)
+    expect(b.llegados().some((x) => x.tipo === 'nuevas')).toBe(false)
+    expect(b.casilla(F1)).toBe(0)
+    await b.poner(F1)
+    expect(b.correr(F1)).toBe(5 + 59 + 100)
+    b.t.cerrar()
+  }, 30000)
+
+  it('si el juego quita o cambia el trozo mientras llega lo de la caché, no se pone', async () => {
+    const guarda = ficheros()
+    ;(await aprender(guarda)).t.cerrar()
+    const b = await preparar({ guarda })
+    await b.llegue('nuevas')
+    // Ha vaciado la caché de instrucciones de esa zona: la región ya no está
+    b.m._gc_tr_region(F1, 4, 0)
+    await b.entregar()
+    expect(b.casilla(F1)).toBe(0)
+    // Y el hilo no se pone a traducir todo lo de un trozo que ya no está
+    await espera(300)
+    expect(b.llegados().filter((x) => x.tipo === 'nuevas')).toHaveLength(0)
+    // Y al ponerlo otra vez, cambia sin avisar entre la comparación del hilo y la llegada
+    b.t.revisar()
+    await b.llegue('nuevas')
+    b.w32(F1 + 8, 0x38630064)
+    await b.entregar()
+    expect(b.casilla(F1)).toBe(0)
+    b.t.revisar()
+    await espera(100)
+    await b.entregar()
+    // Lo que cambia sin avisar cuenta como datos: vuelve al intérprete sin haber hecho nada, y nunca con el código de antes
+    await b.poner(F1)
+    expect(b.correr(F1)).toBe(5)
+    b.t.cerrar()
+  }, 30000)
+
+  it('el trozo que se usa no se olvida porque lleguen otros después', async () => {
+    const guarda = ficheros()
+    ;(await aprender(guarda)).t.cerrar()
+    const leer = () => JSON.parse(new TextDecoder().decode(guarda.datos.get('puntos-juego-PRUEBA.json'))) as { zonas: { id: string; dir: number; tam: number; muestra: unknown[] }[]; tapados: unknown[]; version: string }
+    const a = leer()
+    const { id } = a.zonas[0]
+    // Otros 23, de otro sitio, aprendidos detrás
+    const otros = Array.from({ length: 23 }, (_, k) => ({ id: `otro${k}`, dir: 0x80400000 + k * 0x1000, tam: 4096, muestra: [{ dir: 0x80400000 + k * 0x1000, tam: 64, suma: 1 }] }))
+    guarda.datos.set('puntos-juego-PRUEBA.json', new TextEncoder().encode(JSON.stringify({ ...a, zonas: [...a.zonas, ...otros] })))
+    const b = await preparar({ guarda })
+    await b.llegue('nuevas')
+    await b.entregar()
+    expect(b.correr(G)).toBe(65)
+    expect(leer().zonas).toHaveLength(24)
+    expect(leer().zonas.at(-1)!.id).toBe(id)
+    b.t.cerrar()
+  }, 30000)
+
+  it('un fichero a medias no da direcciones cualquiera', async () => {
+    const { entenderAprendidoGc } = await import('./cacheGc')
+    const vacio = { zonas: [], tapados: [] }
+    expect(entenderAprendidoGc('{"zonas":[{"id":"a"')).toEqual(vacio)
+    expect(entenderAprendidoGc('{"zonas":[]}')).toEqual(vacio)
+    const zona = { id: 'a', dir: Z, tam: 4096, muestra: [{ dir: Z, tam: 64, suma: 1 }] }
+    const mala = { ...zona, muestra: [{ dir: Z + 4096, tam: 64, suma: 1 }] }
+    const lista = { zonas: [zona, mala, { ...zona, dir: 0 }], tapados: [{ dir: 0x80003100, tam: 16 }, { dir: 3, tam: 1 }] }
+    expect(entenderAprendidoGc(JSON.stringify({ ...lista, version: __VERSION_TRADUCCION_GC__ }))).toEqual({ zonas: [zona], tapados: [{ dir: 0x80003100, tam: 16 }] })
+    // Las funciones que se quedan en el intérprete, solo para la misma versión
+    expect(entenderAprendidoGc(JSON.stringify({ ...lista, version: 'otra' }))).toEqual({ zonas: [zona], tapados: [] })
   })
 })
 

@@ -2,6 +2,8 @@
 //   node nucleos/ps2/banco/vu.cjs <build> azar <semilla> <cuántos> [cuántos enseñar]
 //     Microprogramas al azar, con Play! y con el traductor propio: registros, memoria, tuberías y envíos a la GS. El
 //     que no coincide se reduce al mínimo y se escribe con sus palabras (dirección, instrucción de abajo y de arriba)
+//   node nucleos/ps2/banco/vu.cjs <build> cortes
+//     Las sumas que quitan los decimales, que la consola corta y Play! redondea (v0.138.0). Tiene que dar «BIEN»
 //   node nucleos/ps2/banco/vu.cjs <build> <captura> [compara|mide|todo] [vueltas]
 //     Los microprogramas grabados con «Capturar fotograma» (su fichero puchi_vu1), que son del juego del usuario y no
 //     van al repositorio. La grabación no lleva TOP ni ITOP: se buscan la primera vez y se guardan junto a ella
@@ -21,6 +23,7 @@ const abre = async () => {
 }
 ;(async () => {
   let M = await abre()
+  if (que === 'cortes') { M._vu_cortes(); return }
   if (que === 'azar') {
     const malos = [], rotos = []
     callado = true

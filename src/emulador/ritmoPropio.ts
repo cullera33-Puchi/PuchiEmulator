@@ -18,7 +18,9 @@
 import { sinSonidoA, vecesDe } from './velocidad'
 import type { MedidaAdelanto, Motor, PeticionFotogramas, ResultadoFotogramas } from './motor'
 import type { Imagenes } from './pintor'
-import { ControlRitmo, leerAviso, Remuestreador } from './remuestreo'
+import { AnilloSonido } from './anilloSonido'
+import { VistasHilo } from './imagenesVistas'
+import { ControlRitmo, leerAviso, Remuestreador, type AvisoCola } from './remuestreo'
 import { crearSeguir, type Seguir } from './seguir'
 import { ModoFresco, MS_TOMA } from './fresco'
 import { Termometro } from './termometro'
@@ -64,6 +66,8 @@ export interface MensajeCaptura {
 export interface MedidaRitmo {
   ms: number
   tandas: number
+  /** Veces que el hilo ha despertado antes de la hora de la tanda, sin nada que hacer (v0.138.0) */
+  enBalde: number
   fotogramas: number
   imagenes: number
   trabajo: number
@@ -86,6 +90,8 @@ export interface MedidaRitmo {
   /** Veces que la cola del sonido se ha quedado vacía y lo que tenía de media, en ms (v0.49.0) */
   cortesSonido: number
   colaMs: number
+  /** Por dónde va el sonido (v0.138.0): la memoria compartida o mensajes */
+  viaSonido?: 'memoria' | 'mensajes'
   /** Sonido estirado con el tono normal porque el juego va lento, y lo añadido, en ms (v0.73.0) */
   estiradoMs: number
   anadidoMs: number
@@ -162,6 +168,13 @@ export const MAX_DEUDA = 6
 /** Una espera más corta que esta la alargaría setTimeout, que tras varios seguidos no baja de 4 ms (v0.81.22) */
 const MS_ESPERA_CORTA = 5
 
+/**
+ * Las esperas van en milisegundos enteros (setTimeout quita los decimales) y se redondean, así que una tanda cuenta como
+ * llegada hasta medio antes (v0.138.0). Sin esto, el hilo despertaba antes de su hora en casi todos los fotogramas, sin nada
+ * que hacer, y volvía a esperar: en Safari, otros 4 ms
+ */
+const MS_ANTES = 0.5
+
 /** Un pulso con más retraso que esto (frente al menor visto) es viejo y se descarta (v0.43.0) */
 export const MS_SIN_PULSO = 100
 
@@ -193,28 +206,42 @@ const MS_SIN_CONFIRMAR = 1000
 /** Hora común a la página y al hilo (cada uno tiene su propio origen de performance.now()) */
 export const horaComun = (): number => performance.timeOrigin + performance.now()
 
-/** El sonido del hilo, directo al procesador de audio (`public/procesador-audio.js`). */
+/**
+ * El sonido del hilo, directo al procesador de audio (`public/procesador-audio.js`): por una memoria compartida
+ * (`anilloSonido.ts`, v0.138.0) o, sin ella, con mensajes por el puerto
+ */
 export class SonidoHilo {
   private readonly ritmo: ControlRitmo
   private readonly remuestreo = new Remuestreador()
   private readonly puerto: MessagePort
   private readonly frecuenciaSalida: number
+  private readonly anillo: AnilloSonido | null
+  /** Ya va por la memoria compartida */
+  private enAnillo = false
 
-  constructor(puerto: MessagePort, frecuenciaSalida: number, objetivo: number) {
+  constructor(puerto: MessagePort, frecuenciaSalida: number, objetivo: number, memoria?: SharedArrayBuffer | null) {
     this.puerto = puerto
     this.frecuenciaSalida = frecuenciaSalida
     this.ritmo = new ControlRitmo(frecuenciaSalida, objetivo)
+    this.anillo = memoria ? new AnilloSonido(memoria) : null
     // El procesador avisa cada 50 ms de lo que le queda en la cola y de las veces que se ha quedado vacía
-    puerto.onmessage = (e) => {
-      const aviso = leerAviso(e.data)
-      const { lleno, cortes, estirado, anadido } = aviso
-      this.ritmo.aviso(lleno, performance.now(), aviso)
-      this.cortes += cortes
-      this.sumaCola += lleno
-      this.avisos++
-      this.estirado += estirado
-      this.anadido += anadido
-    }
+    puerto.onmessage = (e) => this.anotar(leerAviso(e.data))
+  }
+
+  private readonly anotar = (aviso: AvisoCola): void => {
+    this.ritmo.aviso(aviso.lleno, performance.now(), aviso)
+    this.cortes += aviso.cortes
+    this.sumaCola += aviso.lleno
+    this.avisos++
+    this.estirado += aviso.estirado
+    this.anadido += aviso.anadido
+  }
+
+  /** Los avisos que hayan llegado por la memoria compartida. En cada tanda, también sin sonido */
+  atender(): void {
+    if (!this.anillo || !this.anillo.leerAvisos(this.anotar)) return
+    // Lo que queda, contado ahora: el aviso puede ser de hace casi una tanda
+    this.ritmo.situar(this.anillo.pendientes, performance.now())
   }
 
   private cortes = 0
@@ -224,13 +251,15 @@ export class SonidoHilo {
   private anadido = 0
 
   /** Cortes y cola media desde la última vez (v0.49.0), y lo estirado y añadido en ms (v0.73.0) */
-  tomarMedida(): { cortes: number; colaMs: number; estiradoMs: number; anadidoMs: number } {
+  tomarMedida(): { cortes: number; colaMs: number; estiradoMs: number; anadidoMs: number; via: 'memoria' | 'mensajes' } {
+    this.atender()
     const ms = (pares: number) => Math.round((pares / this.frecuenciaSalida) * 1000)
     const r = {
       cortes: this.cortes,
       colaMs: this.avisos ? Math.round((this.sumaCola / this.avisos / this.frecuenciaSalida) * 1000) : 0,
       estiradoMs: ms(this.estirado),
       anadidoMs: ms(this.anadido),
+      via: this.enAnillo ? ('memoria' as const) : ('mensajes' as const),
     }
     this.cortes = this.sumaCola = this.avisos = this.estirado = this.anadido = 0
     return r
@@ -243,17 +272,26 @@ export class SonidoHilo {
 
   enviar(muestras: Int16Array, frecuencia: number): void {
     if (muestras.length === 0) return
+    // El procesador ya tiene la memoria: por el puerto va un último mensaje, detrás de las muestras de antes
+    if (!this.enAnillo && this.anillo?.listo) {
+      this.puerto.postMessage({ tipo: 'anillo' })
+      this.enAnillo = true
+    }
     const paso = frecuencia / this.frecuenciaSalida / this.ritmo.siguiente(performance.now())
-    const salida = this.remuestreo.procesar(muestras, paso)
+    const salida = this.remuestreo.procesar(muestras, paso, this.enAnillo)
     if (!salida.length) return
     this.ritmo.enviado(salida.length >> 1)
-    this.puerto.postMessage({ tipo: 'muestras', muestras: salida, objetivo: this.ritmo.objetivoActual }, [salida.buffer])
+    if (this.enAnillo) this.anillo!.escribir(salida, this.ritmo.objetivoActual)
+    else this.puerto.postMessage({ tipo: 'muestras', muestras: salida, objetivo: this.ritmo.objetivoActual }, [salida.buffer as ArrayBuffer])
   }
 
   vaciar(): void {
+    // Los avisos que quedaran son de lo de antes: leídos después, contarían para lo que empieza ahora
+    this.atender()
     this.remuestreo.reiniciar()
     this.ritmo.reiniciar()
-    this.puerto.postMessage({ tipo: 'vaciar' })
+    if (this.enAnillo) this.anillo!.vaciar()
+    else this.puerto.postMessage({ tipo: 'vaciar' })
   }
 
   cerrar(): void {
@@ -262,7 +300,7 @@ export class SonidoHilo {
   }
 }
 
-const medidaVacia = (): MedidaRitmo => ({ ms: 0, tandas: 0, fotogramas: 0, imagenes: 0, trabajo: 0, pintar: 0, maximo: 0, largos: 0, parones: 0, perdidos: 0, pulsos: 0, distintas: 0, conSonido: 0, relevos: 0, viejos: 0, cortesSonido: 0, colaMs: 0, estiradoMs: 0, anadidoMs: 0, huecoMax: 0, seguidas: 0, huecoSeguidas: 0, fuera: 0, adelantados: 0, deUno: 0 })
+const medidaVacia = (): MedidaRitmo => ({ ms: 0, tandas: 0, enBalde: 0, fotogramas: 0, imagenes: 0, trabajo: 0, pintar: 0, maximo: 0, largos: 0, parones: 0, perdidos: 0, pulsos: 0, distintas: 0, conSonido: 0, relevos: 0, viejos: 0, cortesSonido: 0, colaMs: 0, estiradoMs: 0, anadidoMs: 0, huecoMax: 0, seguidas: 0, huecoSeguidas: 0, fuera: 0, adelantados: 0, deUno: 0 })
 
 /** Cada cuánto se mide el procesador del iPhone para el modo fresco (v0.134.0): menos de un milisegundo */
 const MS_CUENTA = 2000
@@ -358,6 +396,7 @@ export class RitmoPropio {
     this.sonido?.vaciar()
     if (this.activo) return
     this.turno++
+    this.vistas?.nuevas()
     this.enVuelo = 0
     this.menorRetraso = Infinity
     this.activo = true
@@ -482,10 +521,22 @@ export class RitmoPropio {
     this.sonido = sonido
   }
 
-  /** La página ha recibido una imagen (v0.43.0) */
+  /** La página ha recibido una imagen (v0.43.0). Con la memoria compartida solo avisa si hay otra esperando (v0.138.0) */
   imagenVista(): void {
-    if (this.enVuelo > 0) this.enVuelo--
+    if (this.vistas) this.contarVistas()
+    else if (this.enVuelo > 0) this.enVuelo--
     this.soltarPendiente()
+  }
+
+  /** Memoria en la que la página cuenta las imágenes que recibe (v0.138.0, `imagenesVistas.ts`): una vuelta menos por imagen */
+  ponerVistas(memoria: SharedArrayBuffer): void {
+    this.vistas = new VistasHilo(memoria)
+  }
+
+  private vistas: VistasHilo | null = null
+
+  private contarVistas(): void {
+    if (this.vistas) this.enVuelo = Math.max(0, this.enVuelo - this.vistas.nuevas())
   }
 
   /**
@@ -494,7 +545,9 @@ export class RitmoPropio {
    */
   private soltarPendiente(): void {
     const p = this.pendienteAparte
-    if (!p || !this.activo || this.enVuelo >= MAX_IMAGENES_EN_VUELO) return
+    if (!p || !this.activo) return
+    this.contarVistas()
+    if (this.enVuelo >= MAX_IMAGENES_EN_VUELO) return
     if (this.limite30 && performance.now() - this.ultimaImagen < this.msEntreImagenes) return
     this.pendienteAparte = null
     this.mandar(p)
@@ -508,11 +561,15 @@ export class RitmoPropio {
   imagenAparte(imagenes: Imagenes): boolean {
     if (!this.activo) return false
     const ahora = performance.now()
+    this.contarVistas()
     if (this.enVuelo >= MAX_IMAGENES_EN_VUELO && ahora - this.ultimaEnviada > MS_SIN_CONFIRMAR) this.enVuelo = MAX_IMAGENES_EN_VUELO - 1
     if (this.enVuelo >= MAX_IMAGENES_EN_VUELO || (this.limite30 && ahora - this.ultimaImagen < this.msEntreImagenes)) {
       this.pendienteAparte?.imagen.close()
       this.pendienteAparte = imagenes
       this.cambioPendiente = true
+      // Si la página ha recibido una justo ahora, no va a avisar: se vuelve a mirar
+      this.vistas?.pedirAviso()
+      this.soltarPendiente()
       return true
     }
     // La que estuviera pendiente es más vieja que esta (v0.122.0): salía después, y la imagen iba hacia atrás
@@ -601,6 +658,7 @@ export class RitmoPropio {
       ms,
       cortesSonido: sonido?.cortes ?? 0,
       colaMs: sonido?.colaMs ?? 0,
+      viaSonido: sonido?.via,
       estiradoMs: sonido?.estiradoMs ?? 0,
       anadidoMs: sonido?.anadidoMs ?? 0,
       via: this.seguir?.via ?? 'temporizador',
@@ -640,7 +698,7 @@ export class RitmoPropio {
     // La pantalla marca el ritmo: el reloj solo vigila. Si deja de marcarlo, sigue desde el último pulso
     const espera = this.espera()
     if (ahora - this.ultimoPulso < espera) {
-      this.temporizador = setTimeout(this.tick, this.ultimoPulso + espera - ahora)
+      this.temporizador = setTimeout(this.tick, Math.ceil(this.ultimoPulso + espera - ahora))
       return
     }
     if (this.conPulsos) {
@@ -650,7 +708,7 @@ export class RitmoPropio {
       this.hechosReloj = 0
       this.medida.relevos++
     }
-    let toca = Math.floor(((ahora - this.base) * this.velocidad) / paso) - this.hechos
+    let toca = Math.floor(((ahora + MS_ANTES - this.base) * this.velocidad) / paso) - this.hechos
     // GameCube (v0.81.12): siempre un fotograma por tanda; el retraso se guarda (hasta MAX_DEUDA) y la
     // siguiente tanda va sin esperar hasta recuperarlo. También con avance rápido (v0.81.15): antes hacía
     // tandas de hasta 8 campos con una imagen, y el juego apenas corría más y se veía a saltos; así va tan
@@ -689,11 +747,11 @@ export class RitmoPropio {
         this.emitir({ evento: 'fallo', mensaje: (e as Error)?.message ?? String(e) }, [])
         return
       }
-    }
+    } else this.medida.enBalde++
     this.programar(paso, unoPorTanda)
   }
 
-  /** Deja pedida la tanda siguiente para su hora */
+  /** Deja pedida la tanda siguiente para su hora (redondeada, MS_ANTES) */
   private programar(paso: number, unoPorTanda: boolean): void {
     const siguiente = this.base + ((this.hechos + 1) * paso) / this.velocidad
     const falta = siguiente - performance.now()
@@ -702,7 +760,7 @@ export class RitmoPropio {
     if (unoPorTanda && this.seguir && falta < MS_ESPERA_CORTA) {
       this.tickPendiente = true
       this.seguir.pedir(Math.max(0, falta))
-    } else this.temporizador = setTimeout(this.tick, Math.max(0, falta))
+    } else this.temporizador = setTimeout(this.tick, Math.max(0, Math.round(falta)))
   }
 
   /**
@@ -787,12 +845,14 @@ export class RitmoPropio {
     // página no ha recibido las anteriores (v0.43.0); si en un segundo no confirma ninguna, se prueba otra
     const ahora = performance.now()
     this.inicioTanda = ahora
+    this.contarVistas()
     if (this.enVuelo >= MAX_IMAGENES_EN_VUELO && ahora - this.ultimaEnviada > MS_SIN_CONFIRMAR) this.enVuelo = MAX_IMAGENES_EN_VUELO - 1
     // Al pulso, la página ya junta los fotogramas cada unos 33 ms con el ahorro: aquí no se vuelve a
     // mirar el tiempo, que con unos milisegundos de retraso del mensaje se saltaba una imagen (v0.43.0)
-    // Con tandas de uno seguidas (GameCube con avance rápido, v0.81.15) se cuenta desde el principio de la
-    // tanda de la imagen anterior: desde su final, la tanda siguiente siempre salía sin imagen
-    const desde = this.motor.unoConDeuda === true ? this.inicioTandaImagen : this.ultimaImagen
+    // Se cuenta desde el principio de la tanda de la imagen anterior: desde su final, con avance rápido en GameCube la
+    // siguiente siempre salía sin imagen (v0.81.15) y, ahorrando batería, un juego a 60 cuyo fotograma tarda más de 8 ms
+    // pasaba a enseñar una de cada tres (v0.138.0)
+    const desde = this.inicioTandaImagen
     const quiereImagen = this.enVuelo < MAX_IMAGENES_EN_VUELO && (!this.limite30 || porPulso || ahora - desde >= this.msEntreImagenes)
     // Con avance rápido, sin sonido (v0.46.0): acelerado no ayuda y procesarlo calienta el iPhone
     const sinSonido = sinSonidoA(this.velocidad)
@@ -831,6 +891,7 @@ export class RitmoPropio {
     }
     // Lo que tarda en rehacerse la imagen adelantada, más un fotograma y algo de margen (v0.92.0)
     const parada = this.motor.msCorregir?.() ?? 0
+    this.sonido?.atender()
     this.sonido?.ponerMinimo(parada ? parada + 1000 / this.fps + 20 : 0)
     if (!sinSonido) this.sonido?.enviar(r.audio, this.frecuencia * this.velocidad * (porPulso ? this.ritmoPulso : 1))
     const m = this.medida

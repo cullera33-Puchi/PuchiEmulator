@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { adoptarTextoDeRam, compararDol, dolEnRam, funcionesDeFuera, dolReconocible, inicioDeFuncion, leerCalientes, leerInvalidos, MEDIDA_TR, medidaTraductor, modulosEnRam, pareceCodigo, ponerEnMapa, textoCalientes, tramosDistintos } from './traductorGc'
+import { adoptarTextoDeRam, compararDol, dolEnRam, funcionesDeFuera, dolReconocible, inicioDeFuncion, leerCalientes, leerInvalidos, leerMedidasTr, MEDIDA_TR, medidaTraductor, modulosEnRam, pareceCodigo, ponerEnMapa, textoCalientes, tramosDistintos } from './traductorGc'
 
 /** Un DOL mínimo con una sección de texto de 16 bytes en 0x80003100 */
 function dolDePrueba(): Uint8Array {
@@ -119,6 +119,22 @@ describe('un ejecutable con datos en sus secciones de texto (Mario Power Tennis 
     expect(inicioDeFuncion(leer, [{ dir: 0x80004000, tam: 0x3000 }], 0x8000410c).toString(16)).toBe('80004100')
   })
 
+  it('un bloque detrás de un salto o de una vuelta es de la función que llega a él, y no otra (v0.138.0)', () => {
+    // a: con un «if», una vuelta en medio y un salto que se salta datos; b: sin prólogo; c: llega por registro (no se sigue)
+    const codigo = [
+      0x9421fff0, 0x7c0802a6, 0x2c030000, 0x4182000c, 0x38600001, 0x4e800020, 0x38600002, 0x48000008, 0x12345678, 0x38840001, 0x4e800020,
+      0x38a50001, 0x4e800020,
+      0x9421fff0, 0x7c0802a6, 0x7c6903a6, 0x4e800420, 0x38c60001, 0x4e800020,
+    ]
+    const Z = 0x80004000
+    const leer = (a: number) => codigo[(a - Z) >> 2] ?? null
+    const textos = [{ dir: Z, tam: codigo.length * 4 }]
+    const de = (i: number) => (inicioDeFuncion(leer, textos, Z + i * 4) - Z) / 4
+    expect([0, 4, 6, 9].map(de)).toEqual([0, 0, 0, 0])
+    expect(de(11)).toBe(11)
+    expect(de(17)).toBe(17)
+  })
+
   it('las variables que cambian no cuentan como código cambiado ni pasan a la copia', () => {
     const dol = dolMezclado('ccdc')
     const m = consolaCon(dol, dol)
@@ -180,6 +196,13 @@ describe('medidaTraductor (GameCube, v0.81.0)', () => {
     expect(r.trEsperas).toBe(2)
     expect(r.trBloquesDolphin).toBe(1)
     expect(r.trCambio).toBeUndefined()
+  })
+
+  it('lee del núcleo todos los contadores de la tabla: ninguno sale vacío (v0.138.0)', () => {
+    const m = (k: number) => ({ _gc_tr_medida: (i: number) => k * (i + 1) * 60 }) as unknown as Parameters<typeof leerMedidasTr>[0]
+    const r = medidaTraductor(leerMedidasTr(m(2)), leerMedidasTr(m(1)), 60)
+    expect(r.trVectores).toBe(MEDIDA_TR.vectores + 1)
+    expect(Object.entries(r).filter(([, v]) => typeof v === 'number' && !Number.isFinite(v))).toEqual([])
   })
 
   it('avisa si el juego ha cambiado su código (todo vuelve a Dolphin)', () => {

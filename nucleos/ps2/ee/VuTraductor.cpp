@@ -31,6 +31,7 @@ namespace PuchiVu
 	bool g_activo = false;
 	bool g_exacto = false;
 	uint32_t g_tope = 48;	//saltos por registro a sitios desconocidos antes de traducir otra vez con ellos
+	static bool g_banderas = true, g_carriles = true, g_direcciones = true, g_limites = true, g_entrada = true, g_cortes = true;
 #ifndef PUCHI_EE_COMPARA
 	static constexpr int g_prueba = 0;
 #else
@@ -38,6 +39,7 @@ namespace PuchiVu
 	struct Perfil { u32 veces = 0, ciclos = 0, ops = 0; std::string texto; };
 	std::vector<Perfil*> g_perfil;
 	u32 g_desnormalizados = 0;
+	std::vector<u32>* g_tops = nullptr;	//banco: TOP e ITOP de cada microprograma, para las grabaciones
 	void MuestraPerfil(int n)
 	{
 		if(!n) { for(auto* p : g_perfil) p->veces = 0; return; }
@@ -230,6 +232,7 @@ namespace PuchiVu
 		O_MM,		//máximo o mínimo
 		O_ABS, O_FTOI, O_ITOF, O_MUEVE, O_CERO, O_MR32, O_OPMULA, O_OPMSUB,
 		O_RECORTA,	//d = a sin infinitos
+		O_JUNTA,	//d = los carriles dest de a y los demás de bb (v0.138.0); n, los que hacen falta
 		O_BAND,		//sd = banderas MAC de a, con dest
 		O_CLIP,		//sd = (sa << 6) | recorte de a con b.w
 		O_LQ, O_SQ,	//a o d vector; sa, base; imm
@@ -251,7 +254,12 @@ namespace PuchiVu
 		u32 imm = 0;
 		Clase clase = C_NADA;
 		bool ra = false, rb = false;		//recortar infinitos y no números de cada operando
+		s16 ac = V_ACU;		//dónde está el acumulador que lee
+		bool corta = false;	//suma o resta que se redondea hacia cero, como en la consola (v0.138.0)
 	};
+
+	//Carriles que no pasan del mayor número, y carriles que no bajan del menor
+	struct Limite { u8 mas = 0, menos = 0; };
 
 	//Lo que hay a medias al entrar en un bloque
 	struct Clave
@@ -306,7 +314,9 @@ namespace PuchiVu
 		s32 siMesa = -1, noMesa = -1;	//si va por una mesa, a cuál de sus destinos
 		std::vector<s32> mesa;	//reparte entre las entradas de un bucle que tiene varias
 		bool deMesa = false;
-		Vivo entra;
+		Vivo entra, usa;	//lo que hace falta al entrar; de los vectores, los que están en su variable
+		u64 guarda = 0, sigue = 0;	//vectores que se guardan al final, y los que siguen en su variable
+		u64 guardaS = 0, sigueS = 0;	//y enteros
 		std::vector<u8> vVivos;	//carriles vivos detrás de cada operación que escribe un vector
 		std::vector<bool> muerta;
 		s32 nV = 0, nS = 0;
@@ -320,7 +330,7 @@ namespace PuchiVu
 	struct Unidad
 	{
 		u32 pc = 0;
-		typedef u32 (*Fn)(u32, u32);
+		typedef u32 (*Fn)(u32, u32, u32, u32);	//TOP, ITOP y dónde están la memoria de la VU1 y sus registros
 		Fn fn = nullptr;
 		bool clip = false, mac = false;		//escribe las banderas
 		const char* porQueNo = nullptr;
@@ -409,25 +419,28 @@ namespace PuchiVu
 		g_vaciados++;
 	}
 
-	static Unidad* TraduceUnidad(u32 pc, bool conVistos = true, bool conEnlaces = true)
+	static Unidad* TraduceUnidad(u32 pc, bool conVistos = true, bool conEnlaces = true, bool conEntrada = true)
 	{
 		const double antes = emscripten_get_now();
 		auto u = std::make_unique<Unidad>();
 		u->pc = pc;
 		Traduccion t(pc, conVistos);
 		t.conEnlaces = conEnlaces;
+		t.conEntrada = conEntrada;
 		if(!t.Prepara())
 		{
 			//Puede que un destino de otro momento ya no sea código
-			if(conVistos && !g_vistos.empty()) return TraduceUnidad(pc, false, conEnlaces);
+			if(conVistos && !g_vistos.empty()) return TraduceUnidad(pc, false, conEnlaces, conEntrada);
 			u->porQueNo = t.porQueNo;
 		}
 		else
 		{
 			Codigo m;
 			t.Genera(m);
+			//Guardar en cada salida ocupa: si es mucho, todo al final
+			if(t.entrada && t.guardados * 8 > m.b.size() / 6) return TraduceUnidad(pc, conVistos, conEnlaces, false);
 			//Demasiado grande: sin una copia de cada subrutina por llamada
-			if(conEnlaces && m.b.size() > MAXIMO_BYTES) return TraduceUnidad(pc, conVistos, false);
+			if(conEnlaces && m.b.size() > MAXIMO_BYTES) return TraduceUnidad(pc, conVistos, false, conEntrada);
 			const double antesModulo = emscripten_get_now();
 			int libre = -1;
 			if(!g_libres.empty()) { libre = static_cast<int>(g_libres.back()); g_libres.pop_back(); }
@@ -438,7 +451,10 @@ namespace PuchiVu
 			g_medidas.msModulos += emscripten_get_now() - antesModulo;
 			g_medidas.kb += static_cast<double>(m.b.size()) / 1024;
 #ifdef PUCHI_EE_COMPARA
-			if(g_prueba & 8) printf("    %x: %u bytes, %u bloques, %u parejas (%u distintas), %u constantes\n", pc, (unsigned)m.b.size(), (unsigned)t.B.size(), t.pares, t.Distintas(), t.Constantes());
+			if(g_prueba & 8) printf("    %x: %u bytes, %u bloques, %u parejas (%u distintas), %u constantes, %u guardados%s\n", pc, (unsigned)m.b.size(), (unsigned)t.B.size(), t.pares, t.Distintas(), t.Constantes(), t.guardados, t.entrada ? " (antes)" : "");
+#endif
+#ifdef PUCHI_EE_COMPARA
+			if(g_prueba & 512) t.MuestraBucles();
 #endif
 			g_medidas.unidades++;
 			g_medidas.pares += t.pares;
@@ -459,7 +475,7 @@ namespace PuchiVu
 			g_leeMacEntrada = true;
 			Suelta(*u);
 			Vacia();
-			return TraduceUnidad(pc, conVistos, conEnlaces);
+			return TraduceUnidad(pc, conVistos, conEnlaces, conEntrada);
 		}
 		u->tramos = t.Tramos();
 		for(auto& [a, b] : u->tramos) u->codigo.insert(u->codigo.end(), g_micro + a, g_micro + b);
@@ -515,6 +531,13 @@ namespace PuchiVu
 		Unidad* n = Busca(pc);
 		n->tope = std::min(tope * 4, 1u << 30);
 	}
+	void Ajusta(int clave, int valor)
+	{
+		bool* const que[6] = {&g_banderas, &g_carriles, &g_direcciones, &g_limites, &g_entrada, &g_cortes};
+		if(clave < 90 || clave > 95 || *que[clave - 90] == (valor != 0)) return;
+		*que[clave - 90] = valor != 0;
+		if(g_ctx) Reinicia();
+	}
 	const char* PorQueNo(uint32_t pc)
 	{
 		const Unidad* u = g_porPc[(pc & (PS2::MICROMEM1SIZE - 1)) >> 3];
@@ -555,6 +578,9 @@ namespace PuchiVu
 			memset(g_porPc, 0, sizeof(g_porPc));
 			g_cambiada = false;
 		}
+#ifdef PUCHI_EE_COMPARA
+		if(g_tops) g_tops->push_back((top & 0x3FF) | (itop & 0x3FF) << 10 | 1u << 20);
+#endif
 		auto& s = ctx.m_State;
 		pc &= tamMicro - 8;
 		Cuenta& cuenta = g_cuentas[pc >> 3];
@@ -581,7 +607,7 @@ namespace PuchiVu
 		const u32 vaciados = g_vaciados;
 		for(;;)
 		{
-			const u32 r = u->fn(top, itop);
+			const u32 r = u->fn(top, itop, static_cast<u32>(reinterpret_cast<uintptr_t>(g_ctx->m_vuMem)), static_cast<u32>(reinterpret_cast<uintptr_t>(&g_ctx->m_State)));
 			ciclos += static_cast<u32>(CICLOS_MAXIMO - g_queda) * 2;
 			clip |= u->clip;
 			mac |= u->mac;

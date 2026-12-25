@@ -126,8 +126,9 @@
       cuerpo: (a) => { if (an.funciones.has(a)) return an.cuerpo(a); for (const t of externas) if (t.base.an.funciones.has(a)) return t.base.an.cuerpo(a); return null; } }) : an;
     // enLinea: false para no poner hojas en línea; simples: false para no seguir los valores en precisión simple (pruebas)
     // tramos: false para mirar la dirección en cada acceso a memoria, como antes de la v0.95.3 (pruebas)
+    // enSitio: false para llamar a las ayudas en lo que pasa pocas veces, como antes de la v0.138.0 (pruebas)
     // entre: false para guardar y dar por leídas todas las ranuras en cada llamada y vuelta, como antes de la v0.95.3 (pruebas)
-    const extra = { entre: opciones.entre !== false, enLinea: opciones.enLinea !== false, simplesNo: opciones.simples === false, tramos: opciones.tramos !== false && opciones.mmio !== false && opciones.hw !== false };
+    const extra = { entre: opciones.entre !== false, enLinea: opciones.enLinea !== false, simplesNo: opciones.simples === false, tramos: opciones.tramos !== false && opciones.mmio !== false && opciones.hw !== false, enSitio: opciones.enSitio !== false };
     const ctx = { ...extra, maxBytes: opciones.maxBytes || MAX_BYTES, usos: new Map(), cuerpos: new Map(), dolphin: !!opciones.dolphin, porcion: !!opciones.dolphin && M.PORCION === 1, mmio: opciones.mmio !== false, modo, pausa: opciones.pausa || 'bucles', fmaRapida: opciones.fmaRapida !== false, gqrRapido: opciones.gqrRapido !== false, nanPpc: opciones.nanPpc !== false, imp: impCodigo, ayu, tipoFunc, colas, flujo, textoLo, textoLen, an: anVista, indice,
       // Llamadas de cola por la tabla: solo dentro de la misma instancia (a otra, cierran Safari, v0.81.7)
       colasTabla: colas && !enModulo,
@@ -150,7 +151,10 @@
     if (!enModulo) { ayudas(mod, ayu, impCodigo, ctx.mmio, imp); ayudasEstimacion(mod, ayu); }
     for (const u of unidades) {
       const f = u.pieza ? Object.assign({}, u.fn, { inicio: u.inicio, bloques: u.pieza.bloques, porDir: u.pieza.porDir, conservaLR: false, hojaCorta: false }) : an.materializar(u.fn);
-      const { locales, codigo } = emitirFuncion(ctx, f);
+      let { locales, codigo } = emitirFuncion(ctx, f);
+      if (ctx.buf.n > ctx.maxBytes && ctx.enSitio) {   // si cabe entera con las llamadas, mejor que en trozos
+        ctx.enSitio = false; ({ locales, codigo } = emitirFuncion(ctx, f)); ctx.enSitio = true;
+      }
       if (ctx.buf.n > ctx.maxBytes && enTrozos(ctx, mod, f, indice.get(u.inicio))) { u.pieza = null; continue; }
       mod.definir(indice.get(u.inicio), comprimirLocales(locales), codigo);
       u.pieza = null;
@@ -705,6 +709,8 @@
       em.cargarPendientesDe(u.l);
       const bien = em.instr(d);
       if (em.simples && (u.e.w1 | u.e.w2)) simplesTras(d, em.simples, u.e);
+      // Escribir WPAR cuesta dos ciclos, como en Dolphin
+      if (d.n === 'mtspr' && d.spr === 921 && ctx.dolphin && M.INTERRUP) { em.dcAlDia(); descontar(1); if (em.dcFuera) em.ponDc(); }
       return bien;
     };
     // Un tramo: instrucciones seguidas sin saltos ni salidas (y lo que ponen las hojas en línea: LR y su cuenta de
@@ -799,6 +805,25 @@
       if (!mirar.length) { aLento(); conRam(); return; }
       c.raro().si();
       n = 0;
+      if (ctx.enSitio) {
+        // Lo que hace `arregla`, sin llamar (v0.138.0): la RAM sin caché (0xC0000000) y la caché bloqueada, donde F-Zero GX hace
+        // sus cuentas (unas 90.000 veces por campo). Una llamada aquí, aunque casi nunca se haga, le cuesta a Safari los
+        // registros de toda la función. Si alguna dirección no es de las dos, a la copia lenta, que la calcula otra vez
+        const L1 = (g) => M.L1TAM > 0 && (M.L1 >>> 0) > (M.RAM >>> 0) && g.hi - g.lo <= M.L1TAM;
+        for (const g of mirar) {
+          if (L1(g)) { c.get(g.local); c.i32(0x60000000); c.op(O.i32_sub); c.i32(M.L1TAM - (g.hi - g.lo)); c.op(O.i32_gt_u); }
+          c.get(g.local); c.i32(~0x40000000); c.op(O.i32_and); c.tee(g.local); c.i32(LIMITE_RAM - (g.hi - g.lo)); c.op(O.i32_gt_u);
+          if (L1(g)) c.op(O.i32_and);
+          o();
+        }
+        if (p.gqr) { gqr(); o(); }
+        etiquetas.push(null); aLento(); etiquetas.pop();
+        // La de la caché bloqueada ha quedado en 0x20000000: a donde está, contando desde la RAM
+        for (const g of mirar) if (L1(g)) { c.get(g.local); c.i32((M.L1 - M.RAM - 0x20000000) | 0); c.i32(0); c.get(g.local); c.i32(0x20000000); c.op(O.i32_and); c.op(O.select); c.op(O.i32_add); c.set(g.local); }
+        c.fin();
+        conRam();
+        return;
+      }
       for (const g of mirar) { c.get(g.local); c.i32(g.hi - g.lo); c.llamar(ctx.ayu.arregla); c.tee(g.local); c.i32(-1); c.op(O.i32_eq); o(); }
       if (p.gqr) { gqr(); o(); }
       etiquetas.push(null); aLento(); etiquetas.pop();
@@ -1033,7 +1058,22 @@
           return;
         }
         case 'parar': salirError(t.d.pc, 1); return;
-        case 'error': ctx.estad.noSoportadas++; devolver(1); salirError(t.d.pc, 2); return;
+        case 'error':
+          // La vuelta de una interrupción, sin Dolphin (v0.138.0): MSR sale de SRR1 y la dirección, de SRR0. Sale con ERR 6 y
+          // vuelve con la suya, no con la de destino: con dos hilos del juego en la misma función, quien la llamó podría
+          // tomarla por la vuelta de su llamada y seguir con los registros del otro
+          if (t.d.ins === 0x4C000064 && ctx.dolphin && M.INTERRUP) {
+            descontar(1);   // cuesta dos
+            guardarPropios();
+            const spr = (n) => { c.i32(G.gen.sprDir(n) | 0); c.mem(O.i32_load, 2, 0); };
+            c.i32(M.ESTADO | 0);
+            c.i32(M.ESTADO | 0); c.mem(O.i32_load, 2, M.MSR); c.i32(0x783B0000); c.op(O.i32_and);
+            spr(27); c.i32(0x87C0FFFF | 0); c.op(O.i32_and); c.op(O.i32_or); c.mem(O.i32_store, 2, M.MSR);
+            c.i32(M.ESTADO | 0); spr(26); c.mem(O.i32_store, 2, M.PC);
+            c.i32(M.ESTADO | 0); c.i32(6); c.mem(O.i32_store, 2, M.ERR);
+            c.i32(t.d.pc | 0); c.op(O.return); return;
+          }
+          ctx.estad.noSoportadas++; devolver(1); salirError(t.d.pc, 2); return;
       }
       throw new Error('terminal ' + t.tipo);
     };
@@ -1166,7 +1206,8 @@
             if (!g) {
               // la raíz es lo que había en un registro a la entrada del tramo: se comprueba allí; si no, aquí
               const ini = clave < 32, reg = ini ? clave : r0;
-              g = { reg, reg2: -1, off: ini ? 0 : mas[r0], lo: off, hi: off + tam, local: -1, sinMirar: BASE_RAM.has(reg) };
+              // sin mirar, la pila y los datos pequeños; con un índice constante que se sale de la RAM, se mira (v0.138.0)
+              g = { reg, reg2: -1, off: ini ? 0 : mas[r0], lo: off, hi: off + tam, local: -1, sinMirar: BASE_RAM.has(reg) && off > -0x1800000 && off < 0x1800000 };
               grupos.set(clave, g);
               const p = punto(ini ? 0 : i); p.grupos.push(g); p.bases.add(reg);
             } else { if (off < g.lo) g.lo = off; if (off + tam > g.hi) g.hi = off + tam; }

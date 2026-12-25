@@ -24,6 +24,7 @@
 #include "AudioCommon/AudioCommon.h"
 #include "AudioCommon/Mixer.h"
 #include "AudioCommon/SoundStream.h"
+#include "Common/Buffer.h"
 #include "Common/CommonPaths.h"
 #include "Common/CommonTypes.h"
 #include "Common/Config/Config.h"
@@ -48,6 +49,7 @@
 #include "Core/HW/Memmap.h"
 #include "Core/HW/GCKeyboard.h"
 #include "Core/HW/GCPad.h"
+#include "Core/HW/MMIO.h"
 #include "Core/HW/ProcessorInterface.h"
 #include "Core/HW/SI/SI_Device.h"
 #include "Core/HW/SystemTimers.h"
@@ -358,6 +360,7 @@ EMSCRIPTEN_KEEPALIVE int gc_iniciar(int ancho, int alto)
   s_iniciado = true;
   return 0;
 }
+static bool s_registros_directos = true;  // gc_ajuste 39
 
 // Ajustes antes de arrancar. 1: resolución interna (1 a 3); 9, en décimas (15 es x1,5, v0.81.19). 2: medir. 3: registro a la consola. 4: dibujo por
 // software (para el reproductor de capturas). 6: dos hilos (solo en dolphin2h, v0.81.14): el dibujo de Dolphin
@@ -480,8 +483,32 @@ EMSCRIPTEN_KEEPALIVE void gc_ajuste(int clave, int valor)
   case 22:  // la nitidez, en porcentaje
     PuchiGL::g_mejora_fuerza.store(valor, std::memory_order_relaxed);
     break;
+  case 30:  // cada sombreador declara solo las texturas que usa (v0.138.0); 0, siempre las ocho. Antes de arrancar
+    Puchi::g_texturas_sueltas = valor != 0;
+    break;
+  case 31:  // la medida de cada textura, preguntada a ella y no en los parámetros (v0.138.0). Antes de arrancar
+    Puchi::g_medida_textura = valor != 0;
+    break;
+  case 32:  // de los parámetros de píxeles, solo cuenta lo que lee el sombreador de cada dibujo (v0.138.0)
+    Puchi::g_pixeles_justos = valor != 0;
+    break;
+  case 33:  // borrar un trozo de la imagen, cuando se vuelva a ella (v0.138.0); 0, al momento
+    PuchiGL::g_borrar_tarde = valor != 0;
+    break;
+  case 34:  // la copia de un trozo borrado en una textura ya llena de ese color no se repite (v0.138.0); 0, siempre
+    Puchi::g_copias_repetidas = valor != 0;
+    break;
   case 23:  // finales de porción sin salir del código traducido (v0.130.0); 0, saliendo siempre, como antes
     Puchi::g_tr_porciones = valor != 0;
+    break;
+  case 38:  // lo que hace cada interrupción, sin el intérprete (v0.138.0); 0, como antes. Antes de traducir
+    Puchi::g_tr_interrup = valor != 0;
+    break;
+  case 39:  // los registros del hardware, sin la MMU (v0.138.0); 0, como antes
+    s_registros_directos = valor != 0;
+    break;
+  case 35:  // con la 11, bytes de órdenes que se juntan antes de despertar al hilo de dibujo (v0.138.0; 0, ninguno)
+    Puchi::g_avisos_juntos = valor < 0 ? 0 : valor;
     break;
   default:
     break;
@@ -738,19 +765,19 @@ EMSCRIPTEN_KEEPALIVE int gc_estado_guardar(const char* ruta)
 {
   if (!s_arrancado || s_terminado)
     return 1;
-  std::vector<u8> datos;
-  bool bien;
+  Common::UniqueBuffer<u8> datos;
+  std::size_t n;
   {
     PausaDibujo pausa;
-    bien = State::PuchiGuardarEstado(Core::System::GetInstance(), datos);
+    n = State::PuchiGuardarEstado(Core::System::GetInstance(), datos);
   }
-  if (!bien)
+  if (!n)
   {
     s_error = "No se ha podido guardar el estado.";
     return 2;
   }
   File::IOFile f(ruta, "wb");
-  if (!f || !f.WriteBytes(datos.data(), datos.size()))
+  if (!f || !f.WriteBytes(datos.data(), n))
     return 3;
   return 0;
 }
@@ -960,6 +987,12 @@ EMSCRIPTEN_KEEPALIVE double gc_medida(int cual)
     Puchi::g_estreno_us_max = 0;
     return m / 1000.0;
   }
+  case 62:  // cambios de destino del dibujo (v0.138.0): en el iPhone, cada uno es una pasada
+    return static_cast<double>(PuchiGL::g_cuenta.destinos);
+  case 70:  // veces que se ha despertado al hilo de dibujo (v0.138.0)
+    return static_cast<double>(Puchi::g_despertares);
+  case 71:  // y las que se ha dejado para cuando haya más
+    return static_cast<double>(Puchi::g_avisos_guardados);
   default:
     return 0;
   }
@@ -1097,14 +1130,31 @@ EMSCRIPTEN_KEEPALIVE int gc_tr_activo()
 {
   return Puchi::g_tr_activo ? 1 : 0;
 }
+// Los registros del hardware, sin pasar por la MMU (v0.138.0): la dirección, con la tabla de los BAT como hace ella. false: otra
+// cosa (la imagen, la tubería, otra zona, sin alinear) y va por el camino de siempre
+static inline bool RegistroDirecto(Core::System& system, u32 ea, u32 bytes, u32* dir)
+{
+  if ((ea >> 16) != 0xCC00 || (ea & 0xF000) == 0x8000 || (ea & (bytes - 1)) || bytes > 4 || bytes == 3 ||
+      !s_registros_directos || !system.GetPPCState().msr.DR)
+    return false;
+  const u32 bat = system.GetMMU().GetDBATTable()[ea >> PowerPC::BAT_INDEX_SHIFT];
+  *dir = (bat & PowerPC::BAT_RESULT_MASK) | (ea & (PowerPC::BAT_PAGE_SIZE - 1));
+  return (bat & PowerPC::BAT_MAPPED_BIT) && (*dir >> 16) == 0x0C00;
+}
 // Accesos del código traducido fuera de la RAM (registros del hardware, caché bloqueada...)
 EMSCRIPTEN_KEEPALIVE u32 gc_mmio_leer(u32 ea, u32 bytes)
 {
   const Puchi::EnDolphin en_dolphin;
-  auto& mmu = Core::System::GetInstance().GetMMU();
+  auto& system = Core::System::GetInstance();
+  auto& mmu = system.GetMMU();
   // Una de cada 16 en la tabla de las más repetidas (v0.81.13), con el tamaño en la columna de los ciclos
   if ((++Puchi::g_tr_est.mmioL & 15) == 0)
     Puchi::ContarCaliente(3, ea, static_cast<s32>(bytes));
+  if (u32 dir; RegistroDirecto(system, ea, bytes, &dir))
+  {
+    auto* const io = system.GetMemory().GetMMIOMapping();
+    return bytes == 2 ? io->Read<u16>(system, dir) : bytes == 4 ? io->Read<u32>(system, dir) : io->Read<u8>(system, dir);
+  }
   switch (bytes)
   {
   case 1:
@@ -1118,9 +1168,21 @@ EMSCRIPTEN_KEEPALIVE u32 gc_mmio_leer(u32 ea, u32 bytes)
 EMSCRIPTEN_KEEPALIVE void gc_mmio_escribir(u32 ea, u32 valor, u32 bytes)
 {
   const Puchi::EnDolphin en_dolphin;
-  auto& mmu = Core::System::GetInstance().GetMMU();
+  auto& system = Core::System::GetInstance();
+  auto& mmu = system.GetMMU();
   if ((++Puchi::g_tr_est.mmioE & 15) == 0)
     Puchi::ContarCaliente(4, ea, static_cast<s32>(bytes));
+  if (u32 dir; RegistroDirecto(system, ea, bytes, &dir))
+  {
+    auto* const io = system.GetMemory().GetMMIOMapping();
+    if (bytes == 2)
+      io->Write<u16>(system, dir, static_cast<u16>(valor));
+    else if (bytes == 4)
+      io->Write<u32>(system, dir, valor);
+    else
+      io->Write<u8>(system, dir, static_cast<u8>(valor));
+    return;
+  }
   switch (bytes)
   {
   case 1:
@@ -1135,7 +1197,6 @@ EMSCRIPTEN_KEEPALIVE void gc_mmio_escribir(u32 ea, u32 valor, u32 bytes)
     break;
   case 0x100:  // una SPR con efectos (v0.130.0; generador.js, SPR_EFECTOS): su número, en `ea`
   {
-    auto& system = Core::System::GetInstance();
     auto& p = system.GetPPCState();
     const u32 n = ea & 0x3FF, r0 = p.gpr[0];
     p.gpr[0] = valor;
@@ -1187,19 +1248,22 @@ EMSCRIPTEN_KEEPALIVE void gc_tr_funciones(int* salida)
   salida[0] = static_cast<int>(reinterpret_cast<uintptr_t>(&gc_mmio_leer));
   salida[1] = static_cast<int>(reinterpret_cast<uintptr_t>(&gc_mmio_escribir));
   salida[2] = static_cast<int>(reinterpret_cast<uintptr_t>(&Puchi::Porcion));
+  salida[3] = Puchi::g_tr_interrup;   // rfi y WPAR sin salir (v0.138.0)
 }
 // Contadores del código traducido: 0 entradas, 1 no soportadas, 2 sin traducir, 3 pausas,
 // 4 paradas, 5 continuaciones, 6 sin continuación, 7 ciclos traducidos, 8 ciclos de Dolphin,
 // 9 bloques de Dolphin, 10 lecturas fuera de la RAM, 11 escrituras, 12 invalidaciones en el texto,
 // 13 su primera dirección, 14 cambios del texto, 15 su dirección, 16 activo, 17 esperas, 18 módulos
-// quitados por una invalidación, 19 la dirección de la última, 20 pedidas, 21 porciones sin salir
+// quitados por una invalidación, 19 la dirección de la última, 20 pedidas, 21 porciones sin salir,
+// 22 excepciones que han entrado sin el intérprete
 EMSCRIPTEN_KEEPALIVE double gc_tr_medida(int cual)
 {
   const auto& e = Puchi::g_tr_est;
   const u64 v[] = {e.entradas, e.noSoportadas, e.sinTraducir, e.pausas, e.paradas, e.continuaciones,
                    e.sinContinuacion, e.ciclosTr, e.ciclosInt, e.bloquesInt, e.mmioL, e.mmioE,
                    e.invalidadas, e.invalidadaDir, e.cambios, e.cambioDir, Puchi::g_tr_activo ? 1u : 0u,
-                   e.esperas, e.modulosQuitados, e.moduloQuitadoDir, e.pedidas, e.porciones};
+                   e.esperas, e.modulosQuitados, e.moduloQuitadoDir, e.pedidas, e.porciones,
+                   e.vectores};
   return cual >= 0 && cual < static_cast<int>(std::size(v)) ? static_cast<double>(v[cual]) : 0;
 }
 

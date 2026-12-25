@@ -2,6 +2,7 @@
  * Envoltorio de un núcleo compilado a WebAssembly (public/nucleos/<nombre>.js y .wasm), con las
  * funciones del puente de nucleos/puente.c.
  */
+import { iguales } from './iguales'
 import { leerConLector, type LectorDisco } from './lectorDisco'
 import { comprimirEstado, descomprimirEstado } from './estadoComprimido'
 import { desempaquetarTarjeta, empaquetarTarjeta, entradasDeCarpeta, firmaDeCarpeta, TarjetaVacia } from './tarjetaCarpeta'
@@ -490,7 +491,6 @@ export function aDreamcast(mascara: number): number {
  */
 export const a3ds = (mascara: number): number => mascara & 0x3fff
 
-const iguales = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((v, i) => v === b[i])
 
 /** Lo que dan `puchi_medida` de Flycast (nucleos/flycast.patch, puchi_base.cpp) y la de PPSSPP (nucleos/psp/IRWasm.cpp), en orden */
 const MEDIDAS_DC = ['regiones', 'vivas', 'bloques', 'instrucciones', 'invalidadas', 'modulos', 'kb', 'msTraducir', 'entradas', 'interpretados', 'tramos', 'vaciados', 'escenas', 'msDibujo', 'msSonido', 'msCpu'] as const

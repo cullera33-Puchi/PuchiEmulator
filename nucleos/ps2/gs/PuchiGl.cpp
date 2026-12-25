@@ -8,6 +8,7 @@
 #include <emscripten.h>
 #include <type_traits>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace PuchiGl
@@ -24,7 +25,7 @@ namespace PuchiGl
 	{
 		O_ENABLE = 1, O_DISABLE, O_PROGRAMA, O_VAO, O_FB, O_BUFER, O_VIEWPORT, O_SCISSOR, O_COLOR, O_Z, O_Z_FUNC,
 		O_MEZCLA, O_MEZCLA_EQ, O_MEZCLA_COLOR, O_UNIDAD, O_TEXTURA, O_TEX_PARAM, O_TEX_CREAR, O_TEX_IMAGEN,
-		O_TEX_TROZO, O_TEX_BORRAR, O_PARAMETROS, O_DIBUJO, O_FB_PROFUNDIDAD, O_TEX_COPIAR
+		O_TEX_TROZO, O_TEX_BORRAR, O_PARAMETROS, O_DIBUJO, O_FB_PROFUNDIDAD, O_TEX_COPIAR, O_DIBUJO_INDICES
 	};
 
 	//Los nombres de los objetos son los de las tablas de Emscripten
@@ -66,6 +67,7 @@ namespace PuchiGl
 				case 23: gl.drawArrays(u[p + 1], u[p + 2], u[p + 3]); p += 4; break;
 				case 24: gl.framebufferRenderbuffer(0x8CA9, u[p + 1], 0x8D41, GL.renderbuffers[u[p + 2]]); p += 3; break;
 				case 25: gl.copyTexSubImage2D(0x0DE1, u[p + 1], u[p + 2], u[p + 3], u[p + 4], u[p + 5], u[p + 6], u[p + 7]); p += 8; break;
+				case 26: gl.drawElements(u[p + 1], u[p + 3], 0x1403, u[p + 2] * 2); p += 4; break;
 				default: err('puchi_gs_lote: orden ' + u[p]); return;
 			}
 		}
@@ -77,6 +79,8 @@ namespace PuchiGl
 	static constexpr u32 SITIO_DIBUJO = 512;	//lo más que ocupa un dibujo con todo su estado
 	static constexpr u32 CAPACIDAD_VERTICES = 4 << 20;
 	static constexpr u32 CAPACIDAD_PARAMETROS = 256 << 10;
+	static constexpr u32 CAPACIDAD_INDICES = 512 << 10;	//de 16 bits
+	static constexpr u32 MAXIMO_INDICE = 65535;	//el último no vale: en WebGL 2 corta la tira
 	static constexpr u32 CAPACIDAD_TEXTURAS = 4 << 20;
 	static constexpr u32 MINIMO_SUBIDA = 4 << 10;
 	static constexpr u32 NADA = ~0u;
@@ -87,13 +91,17 @@ namespace PuchiGl
 	static u32 s_ultimoDibujo = NADA;
 	static u8* s_vertices = nullptr;
 	static u8* s_parametros = nullptr;
+	static uint16_t* s_indices = nullptr;
 	static u8* s_texturas = nullptr;
 	static u32 s_finVertices = 0;
 	static u32 s_finParametros = 0;
+	static u32 s_finIndices = 0;
 	static u32 s_finTexturas = 0;
 	static u32 s_pasoVertice = 0;
 	static GLuint s_buferVertices = 0;
 	static GLuint s_buferParametros = 0;
+	static GLuint s_buferIndices = 0;
+	static GLuint s_vaoIndices = 0;	//el que ya lo tiene enlazado
 	static u32 s_alinear = 256;
 
 	template <typename T>
@@ -107,6 +115,13 @@ namespace PuchiGl
 			return r;
 		}
 		else return static_cast<u32>(v);
+	}
+	//Si se ha dibujado algo en la imagen desde la última vez que se cortó la pasada
+	static bool s_dibujado = false;
+	static void CortarPasada()
+	{
+		g_cuenta.pasadas += s_dibujado;
+		s_dibujado = false;
 	}
 	static void VaciarCola();
 	template <typename... A>
@@ -147,6 +162,8 @@ namespace PuchiGl
 	{
 		GLint quiere[T_CUANTOS] = {GL_NEAREST_MIPMAP_LINEAR, GL_LINEAR, GL_REPEAT, GL_REPEAT};
 		GLint tiene[T_CUANTOS] = {GL_NEAREST_MIPMAP_LINEAR, GL_LINEAR, GL_REPEAT, GL_REPEAT};
+		//Lo que espera aparte la lee o dibuja en ella, si es el turno de ahora
+		u32 leida = 0, pintada = 0;
 	};
 	static std::unordered_map<GLuint, Textura> s_datosTexturas;
 	static Textura* s_deUnidad[UNIDADES] = {};	//la que quiere cada unidad
@@ -165,7 +182,7 @@ namespace PuchiGl
 
 	static void VaciarCola()
 	{
-		u32 subidas[6];
+		u32 subidas[9];
 		int n = 0;
 		auto sube = [&](GLuint bufer, const u8* datos, u32 fin) {
 			//Potencias de dos: Safari aprovecha los búferes libres si miden justo lo mismo. Las zonas también lo son
@@ -178,6 +195,7 @@ namespace PuchiGl
 		};
 		if(s_finVertices) sube(s_buferVertices, s_vertices, s_finVertices);
 		if(s_finParametros) sube(s_buferParametros, s_parametros, s_finParametros);
+		if(s_finIndices) sube(s_buferIndices, reinterpret_cast<const u8*>(s_indices), s_finIndices * 2);
 		if(!n && !s_n) return;
 		const u32 palabras = s_n;
 		if(s_finParametros)
@@ -192,7 +210,7 @@ namespace PuchiGl
 		s_n = 0;
 		s_dibujos = 0;
 		s_ultimoDibujo = NADA;
-		s_finVertices = s_finParametros = s_finTexturas = 0;
+		s_finVertices = s_finParametros = s_finTexturas = s_finIndices = 0;
 		g_cuenta.lotes++;
 		g_cuenta.subidas += n;
 		puchi_gs_lote(subidas, n, s_cola, static_cast<int>(palabras));
@@ -247,7 +265,11 @@ namespace PuchiGl
 		auto& t = s_tiene;
 		if(Cambia(t.programa, q.programa)) Apuntar(O_PROGRAMA, q.programa);
 		if(Cambia(t.vao, q.vao)) Apuntar(O_VAO, q.vao);
-		if(Cambia(t.fbDibujo, q.fbDibujo)) Apuntar(O_FB, GL_DRAW_FRAMEBUFFER, q.fbDibujo);
+		if(Cambia(t.fbDibujo, q.fbDibujo))
+		{
+			CortarPasada();
+			Apuntar(O_FB, GL_DRAW_FRAMEBUFFER, q.fbDibujo);
+		}
 		if(Cambia(t.viewport, q.viewport)) Apuntar(O_VIEWPORT, q.viewport[0], q.viewport[1], q.viewport[2], q.viewport[3]);
 		if(Cambia(t.scissor, q.scissor)) Apuntar(O_SCISSOR, q.scissor[0], q.scissor[1], q.scissor[2], q.scissor[3]);
 		for(int i = 0; i < 4; i++)
@@ -263,11 +285,13 @@ namespace PuchiGl
 		}
 		SincronizarTexturas();
 	}
-	static void Poner(GLenum modo, const void* vertices, u32 cuantos, u32 paso);
+	static bool Poner(GLenum modo, const void* vertices, u32 cuantos, u32 paso, const u32* indices, u32 cuantosIndices);
 	static void SoltarCapas();
+	static void SoltarTodo();
+	static void SoltarSiUsa(GLuint textura);
 	void Vaciar()
 	{
-		SoltarCapas();
+		SoltarTodo();
 		SincronizarDibujo();
 		auto& q = s_quiere;
 		auto& t = s_tiene;
@@ -297,9 +321,14 @@ namespace PuchiGl
 		s_vertices = static_cast<u8*>(aligned_alloc(16, CAPACIDAD_VERTICES));
 		s_parametros = static_cast<u8*>(aligned_alloc(16, CAPACIDAD_PARAMETROS));
 		s_texturas = static_cast<u8*>(aligned_alloc(16, CAPACIDAD_TEXTURAS));
+		s_indices = static_cast<uint16_t*>(aligned_alloc(16, CAPACIDAD_INDICES * 2));
+		memset(s_indices, 0, CAPACIDAD_INDICES * 2);
 		memset(s_parametros, 0, CAPACIDAD_PARAMETROS);
 		memset(s_vertices, 0, CAPACIDAD_VERTICES);
 		::glGenBuffers(1, &s_buferParametros);
+		::glGenBuffers(1, &s_buferIndices);
+		//WebGL decide con el primer enlace si un búfer es de índices, y ya no cambia
+		::glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, s_buferIndices);
 		GLint alinear = 0;
 		::glGetIntegerv(GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT, &alinear);
 		s_alinear = std::clamp<u32>(alinear, 16, 1024);
@@ -354,6 +383,7 @@ namespace PuchiGl
 		GLenum modo;
 		u32 vertices;
 		std::vector<u8> datos;
+		std::vector<u32> indices;
 	};
 	struct Capa
 	{
@@ -367,7 +397,7 @@ namespace PuchiGl
 	static u32 s_colorCapas = 0;	//lo que escriben
 	static Estado s_estadoCapas;	//dónde dibujan
 	//El último trozo: sus vértices siguen en la zona mientras no se vacíe
-	static struct { bool vale = false, lleno = false; u32 desde = 0, cuantos = 0, lote = 0, nivel = 0; } s_trozo;
+	static struct { bool vale = false, lleno = false; u32 desde = 0, cuantos = 0, desdeIndices = 0, indices = 0, lote = 0, nivel = 0; } s_trozo;
 	//Los triángulos de los trozos que tienen capas esperando
 	enum { SITIOS = 1 << 14 };
 	static uint64_t s_triangulos[SITIOS];
@@ -388,8 +418,20 @@ namespace PuchiGl
 		h = (h ^ (h >> 32) ^ p[2]) * 0xD6E8FEB86659FD93ull;
 		return h ^ (h >> 32);
 	}
-	//Sin importar por qué vértice empieza
-	static uint64_t Triangulo(const u8* v, u32 paso) { return (Punto(v) + Punto(v + paso) + Punto(v + paso * 2)) | 1; }
+	//Lo de cada triángulo, sin importar por qué vértice empieza
+	static std::vector<uint64_t> s_sumas;
+	static void Sumar(const u8* v, u32 cuantos, u32 paso, const u32* indices, u32 n)
+	{
+		static std::vector<uint64_t> puntos;
+		puntos.resize(cuantos);
+		for(u32 i = 0; i < cuantos; i++) puntos[i] = Punto(v + i * paso);
+		const u32 triangulos = (n ? n : cuantos) / 3;
+		s_sumas.resize(triangulos);
+		if(n)
+			for(u32 i = 0; i < triangulos; i++) s_sumas[i] = (puntos[indices[i * 3]] + puntos[indices[i * 3 + 1]] + puntos[indices[i * 3 + 2]]) | 1;
+		else
+			for(u32 i = 0; i < triangulos; i++) s_sumas[i] = (puntos[i * 3] + puntos[i * 3 + 1] + puntos[i * 3 + 2]) | 1;
+	}
 	static bool EstaTriangulo(uint64_t t)
 	{
 		for(u32 i = static_cast<u32>(t >> 40) % SITIOS; s_triangulos[i]; i = (i + 1) % SITIOS)
@@ -413,6 +455,58 @@ namespace PuchiGl
 		if(a.programa != b.programa || a.color != b.color || a.z != b.z || a.zFunc != b.zFunc || memcmp(a.caps, b.caps, sizeof(a.caps)) || memcmp(a.texturas, b.texturas, sizeof(a.texturas))) return false;
 		return !a.caps[0] || (!memcmp(a.mezcla, b.mezcla, sizeof(a.mezcla)) && !memcmp(a.mezclaEq, b.mezclaEq, sizeof(a.mezclaEq)) && !memcmp(a.mezclaColor, b.mezclaColor, sizeof(a.mezclaColor)));
 	}
+	//Lo que quiere Play! ahora, para volver a ponerlo después de dibujar lo que esperaba
+	struct Ahora
+	{
+		const Estado estado = s_quiere;
+		Textura* deUnidad[UNIDADES];
+		const Bloque bloques[2] = {s_bloques[0], s_bloques[1]};
+		Ahora() { memcpy(deUnidad, s_deUnidad, sizeof(deUnidad)); }
+		~Ahora()
+		{
+			s_quiere = estado;
+			memcpy(s_deUnidad, deUnidad, sizeof(deUnidad));
+			for(u32 k = 0; k < 2; k++) Parametros(k, bloques[k].datos, bloques[k].tam);
+		}
+	};
+	static void Empezar(Tanda& t, GLenum modo)
+	{
+		t.estado = s_quiere;
+		t.modo = modo;
+		t.vertices = 0;
+		t.datos.clear();
+		t.indices.clear();
+		memcpy(t.deUnidad, s_deUnidad, sizeof(t.deUnidad));
+		for(u32 k = 0; k < UNIDADES; k++)
+			if(s_deUnidad[k]) memcpy(t.parametros[k], s_deUnidad[k]->quiere, sizeof(t.parametros[k]));
+		for(u32 k = 0; k < 2; k++)
+		{
+			t.tam[k] = s_bloques[k].tam;
+			memcpy(t.bloques[k], s_bloques[k].datos, s_bloques[k].tam);
+		}
+	}
+	static void Unir(Tanda& t, const u8* vertices, u32 cuantos, u32 paso, const u32* indices, u32 n)
+	{
+		for(u32 i = 0; i < n; i++) t.indices.push_back(indices[i] + t.vertices);
+		t.datos.insert(t.datos.end(), vertices, vertices + cuantos * paso);
+		t.vertices += cuantos;
+	}
+	static void Sacar(Tanda& t)
+	{
+		s_quiere = t.estado;
+		memcpy(s_deUnidad, t.deUnidad, sizeof(s_deUnidad));
+		GLint antes[UNIDADES][T_CUANTOS];
+		for(u32 k = 0; k < UNIDADES; k++)
+		{
+			if(!t.deUnidad[k]) continue;
+			memcpy(antes[k], t.deUnidad[k]->quiere, sizeof(antes[k]));
+			memcpy(t.deUnidad[k]->quiere, t.parametros[k], sizeof(antes[k]));
+		}
+		for(u32 k = 0; k < 2; k++) Parametros(k, t.bloques[k], t.tam[k]);
+		Poner(t.modo, t.datos.data(), t.vertices, static_cast<u32>(t.datos.size() / t.vertices), t.indices.data(), t.indices.size());
+		for(u32 k = UNIDADES; k-- > 0;)
+			if(t.deUnidad[k]) memcpy(t.deUnidad[k]->quiere, antes[k], sizeof(antes[k]));
+	}
 	//Pone lo que espera, capa a capa
 	static void SoltarCapas()
 	{
@@ -421,40 +515,18 @@ namespace PuchiGl
 		s_colorCapas = 0;
 		while(s_cuantosTriangulos) s_triangulos[s_usados[--s_cuantosTriangulos]] = 0;
 		s_trozo.vale = false;
-		const Estado estado = s_quiere;
-		Textura* deUnidad[UNIDADES];
-		memcpy(deUnidad, s_deUnidad, sizeof(deUnidad));
-		Bloque bloques[2] = {s_bloques[0], s_bloques[1]};
+		const Ahora ahora;
 		for(auto& capa : s_capas)
 		{
-			for(u32 i = 0; i < capa.n; i++)
-			{
-				auto& t = capa.tandas[i];
-				s_quiere = t.estado;
-				memcpy(s_deUnidad, t.deUnidad, sizeof(s_deUnidad));
-				GLint antes[UNIDADES][T_CUANTOS];
-				for(u32 k = 0; k < UNIDADES; k++)
-				{
-					if(!t.deUnidad[k]) continue;
-					memcpy(antes[k], t.deUnidad[k]->quiere, sizeof(antes[k]));
-					memcpy(t.deUnidad[k]->quiere, t.parametros[k], sizeof(antes[k]));
-				}
-				for(u32 k = 0; k < 2; k++) Parametros(k, t.bloques[k], t.tam[k]);
-				Poner(t.modo, t.datos.data(), t.vertices, static_cast<u32>(t.datos.size() / t.vertices));
-				for(u32 k = UNIDADES; k-- > 0;)
-					if(t.deUnidad[k]) memcpy(t.deUnidad[k]->quiere, antes[k], sizeof(antes[k]));
-			}
+			for(u32 i = 0; i < capa.n; i++) Sacar(capa.tandas[i]);
 			capa.n = 0;
 		}
-		s_quiere = estado;
-		memcpy(s_deUnidad, deUnidad, sizeof(deUnidad));
-		for(u32 k = 0; k < 2; k++) Parametros(k, bloques[k].datos, bloques[k].tam);
 	}
 	//Una capa del último trozo: espera a las demás. False si hay que hacerla ya
-	static bool Esperar(GLenum modo, const u8* vertices, u32 cuantos, u32 paso)
+	static bool Esperar(GLenum modo, const u8* vertices, u32 cuantos, u32 paso, const u32* indices, u32 n)
 	{
 		auto& t = s_trozo;
-		if(!t.vale || !t.lleno || t.cuantos != cuantos || t.lote != g_cuenta.lotes || t.nivel >= CAPAS) return false;
+		if(!t.vale || !t.lleno || t.indices != n || (!n && t.cuantos != cuantos) || t.lote != g_cuenta.lotes || t.nivel >= CAPAS) return false;
 		if(s_quiere.color & ~s_estadoCapas.color) return false;
 		if(!MismoSitio(s_estadoCapas, s_quiere) || s_estadoCapas.zFunc != s_quiere.zFunc) return false;
 		const u8* base = s_vertices + t.desde;
@@ -463,22 +535,37 @@ namespace PuchiGl
 		memcpy(&z0, vertices + 8, 4);
 		for(u32 i = 0; i < cuantos; i++)
 		{
-			if(memcmp(base + i * paso, vertices + i * paso, PUNTO)) return false;
 			memcpy(&z, vertices + i * paso + 8, 4);
 			plano = plano && z == z0;
 		}
 		if(plano) return false;
+		//Los mismos triángulos: casi siempre, también con los vértices repartidos igual
+		const uint16_t* deBase = s_indices + t.desdeIndices;
+		const u32 primero = t.desde / paso;
+		bool igual = t.cuantos == cuantos;
+		for(u32 i = 0; igual && i < n; i++) igual = deBase[i] == indices[i] + primero;
+		if(igual)
+		{
+			for(u32 i = 0; i < cuantos; i++)
+				if(memcmp(base + i * paso, vertices + i * paso, PUNTO)) return false;
+		}
+		else
+		{
+			for(u32 i = 0; i < n; i++)
+				if(memcmp(s_vertices + deBase[i] * paso, vertices + indices[i] * paso, PUNTO)) return false;
+		}
 		if(t.nivel == 0)
 		{
 			//La primera de este trozo: sus triángulos no se pueden repetir en los que vengan
-			if(s_cuantosTriangulos + cuantos / 3 > SITIOS / 2) return false;
-			for(u32 i = 0; i + 2 < cuantos; i += 3) ApuntarTriangulo(Triangulo(vertices + i * paso, paso));
+			if(s_cuantosTriangulos + (n ? n : cuantos) / 3 > SITIOS / 2) return false;
+			Sumar(vertices, cuantos, paso, indices, n);
+			for(uint64_t t : s_sumas) ApuntarTriangulo(t);
 		}
 		auto& capa = s_capas[t.nivel++];
 		const u32 bytes = cuantos * paso;
 		Tanda* ultima = capa.n ? &capa.tandas[capa.n - 1] : nullptr;
 		const auto iguales = [&]() {
-			if(!ultima || ultima->modo != modo || !MismoEstado(ultima->estado, s_quiere)) return false;
+			if(!ultima || ultima->modo != modo || ultima->indices.empty() != !n || !MismoEstado(ultima->estado, s_quiere)) return false;
 			for(u32 k = 0; k < 2; k++)
 				if(ultima->tam[k] != s_bloques[k].tam || memcmp(ultima->bloques[k], s_bloques[k].datos, s_bloques[k].tam)) return false;
 			for(u32 k = 0; k < UNIDADES; k++)
@@ -489,104 +576,396 @@ namespace PuchiGl
 		{
 			if(capa.n == capa.tandas.size()) capa.tandas.emplace_back();
 			ultima = &capa.tandas[capa.n++];
-			ultima->estado = s_quiere;
-			ultima->modo = modo;
-			ultima->vertices = 0;
-			ultima->datos.clear();
-			memcpy(ultima->deUnidad, s_deUnidad, sizeof(ultima->deUnidad));
-			for(u32 k = 0; k < UNIDADES; k++)
-				if(s_deUnidad[k]) memcpy(ultima->parametros[k], s_deUnidad[k]->quiere, sizeof(ultima->parametros[k]));
-			for(u32 k = 0; k < 2; k++)
-			{
-				ultima->tam[k] = s_bloques[k].tam;
-				memcpy(ultima->bloques[k], s_bloques[k].datos, s_bloques[k].tam);
-			}
+			Empezar(*ultima, modo);
 		}
-		ultima->datos.insert(ultima->datos.end(), vertices, vertices + bytes);
-		ultima->vertices += cuantos;
+		Unir(*ultima, vertices, cuantos, paso, indices, n);
 		s_esperan += bytes;
 		s_colorCapas |= s_quiere.color;
 		g_cuenta.capas++;
 		return true;
 	}
 	//Un trozo nuevo con capas esperando: que no deje a la vista nada que ellas cambien
-	static bool Tapa(const u8* vertices, u32 cuantos, u32 paso)
+	static bool Tapa(const u8* vertices, u32 cuantos, u32 paso, const u32* indices, u32 n)
 	{
 		if((s_colorCapas & ~s_quiere.color) || !MismoSitio(s_estadoCapas, s_quiere) || s_estadoCapas.zFunc != s_quiere.zFunc || s_esperan > MAXIMO_CAPAS) return false;
-		for(u32 i = 0; i + 2 < cuantos; i += 3)
-			if(EstaTriangulo(Triangulo(vertices + i * paso, paso))) return false;
+		Sumar(vertices, cuantos, paso, indices, n);
+		for(uint64_t t : s_sumas)
+			if(EstaTriangulo(t)) return false;
 		return true;
 	}
 
-	void Dibujar(GLenum modo, GLuint bufer, const void* vertices, u32 cuantos, u32 paso, u32 tipo)
+	//---- Las esperas (v0.138.0) ----
+	//
+	//La prueba de alfa de destino lee una copia de la imagen hecha justo antes del dibujo, y cada copia corta la pasada: la
+	//tarjeta gráfica del iPhone guarda la imagen y la profundidad enteras y las vuelve a leer. En una carrera de Gran Turismo 4
+	//son 22 por imagen, dos o tres por pieza de cada coche. Aquí esos dibujos esperan, y también los siguientes que toquen a
+	//alguno que espera; los demás se dibujan ya. Al soltarlos van por niveles: todas las copias de un nivel, que solo dependen
+	//de los anteriores, y después sus dibujos.
+	//
+	//Dos dibujos que no se tocan dan lo mismo en cualquier orden, y los que se tocan conservan el suyo: sale la misma imagen.
+	bool g_esperas = true;
+	struct Espera
+	{
+		Tanda tanda;
+		float x0, y0, x1, y1;
+		u32 nivel;
+		bool copia;
+		GLint copiaX, copiaY, copiaAncho, copiaAlto;
+		GLuint copiaTextura, copiaFb;
+	};
+	enum { MAXIMO_ESPERAS = 256, MAXIMO_BYTES_ESPERAS = 4 << 20 };
+	static std::vector<Espera> s_esperas;	//se reutilizan
+	static u32 s_nEsperas = 0, s_bytesEsperas = 0, s_niveles = 0;
+	static struct { bool vale = false; GLint x, y; GLsizei w, h; GLuint textura, fb; } s_copiaPrevia;
+
+	void CopiaPrevia(GLint x, GLint y, GLsizei w, GLsizei h)
+	{
+		s_copiaPrevia = {true, x, y, w, h, s_quiere.texturas[s_quiere.unidad], s_quiere.fbLectura};
+	}
+	static void SoltarEsperas()
+	{
+		if(!s_nEsperas) return;
+		const u32 n = s_nEsperas;
+		s_nEsperas = s_bytesEsperas = 0;
+		s_trozo.vale = false;
+		const Ahora ahora;
+		//Por niveles, cada uno en su orden
+		static u32 orden[MAXIMO_ESPERAS];
+		static u32 desde[MAXIMO_ESPERAS + 2];
+		memset(desde, 0, (s_niveles + 2) * sizeof(u32));
+		for(u32 i = 0; i < n; i++) desde[s_esperas[i].nivel + 1]++;
+		for(u32 i = 0; i <= s_niveles; i++) desde[i + 1] += desde[i];
+		for(u32 i = 0; i < n; i++) orden[desde[s_esperas[i].nivel]++] = i;
+		for(u32 a = 0, b = 0; a < n; a = b)
+		{
+			const u32 nivel = s_esperas[orden[a]].nivel;
+			while(b < n && s_esperas[orden[b]].nivel == nivel) b++;
+			for(u32 i = a; i < b; i++)
+			{
+				const auto& e = s_esperas[orden[i]];
+				if(!e.copia) continue;
+				if(s_n + SITIO_DIBUJO > PALABRAS) VaciarCola();
+				if(Cambia(s_tiene.fbLectura, e.copiaFb)) Apuntar(O_FB, GL_READ_FRAMEBUFFER, e.copiaFb);
+				PonerTextura(UNIDAD_SUBIDAS, e.copiaTextura);
+				EnUnidad(UNIDAD_SUBIDAS);
+				Apuntar(O_TEX_COPIAR, 0, e.copiaX, e.copiaY, e.copiaX, e.copiaY, e.copiaAncho, e.copiaAlto);
+				CortarPasada();
+			}
+			for(u32 i = a; i < b; i++) Sacar(s_esperas[orden[i]].tanda);
+		}
+		s_niveles = 0;
+	}
+	//Qué se dibuja en cada framebuffer y con qué profundidad: Play! lo repite en cada cambio de recorte
+	struct Marco
+	{
+		GLenum dibuja = GL_COLOR_ATTACHMENT0;
+		GLuint profundidad = 0;
+		GLuint textura = 0;
+	};
+	static std::unordered_map<GLuint, Marco> s_marcos;
+
+	//---- Los apartes (v0.138.0) ----
+	//
+	//Need for Speed: Most Wanted y Burnout 3 dibujan a la vez la carrera y lo que reflejan los coches, tres imágenes de 64 x 64:
+	//un trozo del escenario en la pantalla, el mismo en una de ellas, el siguiente en la pantalla... De 40 a 60 cambios de
+	//imagen por campo, y en cada uno la tarjeta gráfica del iPhone guarda la imagen y la profundidad enteras y las vuelve a
+	//leer. Aquí lo que va a una imagen bastante más pequeña que la principal espera y se dibuja junto.
+	//
+	//Lo que se dibuja en imágenes distintas da lo mismo en cualquier orden mientras ninguno lea lo que dibuja el otro ni
+	//compartan la profundidad: en cuanto pasa, se suelta antes todo lo que espera, en su orden.
+	bool g_apartes = true;
+	struct Aparte
+	{
+		GLuint fb = 0, profundidad = 0;
+		std::vector<Tanda> tandas;	//se reutilizan
+		u32 n = 0;
+	};
+	enum { MAXIMO_APARTES = 8, MAXIMO_TANDAS_APARTE = 512, MAXIMO_BYTES_APARTE = 2 << 20 };
+	static Aparte s_apartes[MAXIMO_APARTES];
+	static u32 s_nApartes = 0, s_tandasAparte = 0, s_bytesAparte = 0, s_turnoAparte = 1;
+	static GLuint s_principal = 0;
+	static uint64_t s_areaPrincipal = 0;
+
+	static void SoltarApartes()
+	{
+		if(!s_nApartes) return;
+		const u32 n = s_nApartes;
+		s_nApartes = s_tandasAparte = s_bytesAparte = 0;
+		s_turnoAparte++;
+		s_trozo.vale = false;
+		const Ahora ahora;
+		for(u32 i = 0; i < n; i++)
+			for(u32 k = 0; k < s_apartes[i].n; k++) Sacar(s_apartes[i].tandas[k]);
+	}
+	static void SoltarTodo()
+	{
+		SoltarCapas();
+		SoltarEsperas();
+		SoltarApartes();
+	}
+	//True si el dibujo espera aparte
+	static bool Apartar(GLenum modo, const u8* v, u32 cuantos, u32 paso, u32 tipo, const u32* indices, u32 n)
+	{
+		const GLuint fb = s_quiere.fbDibujo;
+		const uint64_t area = static_cast<uint64_t>(std::max(s_quiere.viewport[2], 0)) * std::max(s_quiere.viewport[3], 0);
+		if(!s_nApartes && (fb == s_principal || area * 2 >= s_areaPrincipal))
+		{
+			s_areaPrincipal = (fb == s_principal) ? std::max(area, s_areaPrincipal) : area;
+			s_principal = fb;
+			return false;
+		}
+		const Marco marco = s_marcos[fb];
+		const auto suya = s_datosTexturas.find(marco.textura);
+		const bool conProfundidad = s_quiere.caps[1] && marco.profundidad;	//GL_DEPTH_TEST
+		Aparte* aparte = nullptr;
+		if(s_nApartes)
+		{
+			//Lee lo que está por dibujar, dibuja en lo que está por leer o comparte la profundidad con otra
+			bool choca = suya != s_datosTexturas.end() && suya->second.leida == s_turnoAparte;
+			for(u32 k = 0; k < 2; k++) choca |= s_deUnidad[k] && s_deUnidad[k]->pintada == s_turnoAparte;
+			for(u32 i = 0; i < s_nApartes; i++)
+			{
+				if(s_apartes[i].fb == fb) aparte = &s_apartes[i];
+				else choca |= conProfundidad && s_apartes[i].profundidad == marco.profundidad;
+			}
+			if(choca)
+			{
+				SoltarTodo();
+				aparte = nullptr;
+			}
+			else if(s_tandasAparte >= MAXIMO_TANDAS_APARTE || s_bytesAparte > MAXIMO_BYTES_APARTE)
+			{
+				//Demasiado para una imagen pequeña: ahora es la principal
+				SoltarTodo();
+				s_principal = fb;
+				s_areaPrincipal = area;
+				return false;
+			}
+		}
+		const bool principal = fb == s_principal || area * 2 >= s_areaPrincipal;
+		if(principal || !marco.textura || (tipo & T_DESTINO) || s_copiaPrevia.vale || (!aparte && s_nApartes == MAXIMO_APARTES) ||
+		   (conProfundidad && marco.profundidad == s_marcos[s_principal].profundidad))
+		{
+			if(aparte) SoltarTodo();	//lo suyo, antes
+			if(principal)
+			{
+				s_areaPrincipal = (fb == s_principal) ? std::max(area, s_areaPrincipal) : area;
+				s_principal = fb;
+			}
+			return false;
+		}
+		if(!aparte)
+		{
+			aparte = &s_apartes[s_nApartes++];
+			aparte->fb = fb;
+			aparte->profundidad = 0;
+			aparte->n = 0;
+		}
+		if(conProfundidad) aparte->profundidad = marco.profundidad;
+		if(suya != s_datosTexturas.end()) suya->second.pintada = s_turnoAparte;
+		for(u32 k = 0; k < 2; k++)
+			if(s_deUnidad[k]) s_deUnidad[k]->leida = s_turnoAparte;
+		if(aparte->n == aparte->tandas.size()) aparte->tandas.emplace_back();
+		auto& t = aparte->tandas[aparte->n++];
+		Empezar(t, modo);
+		Unir(t, v, cuantos, paso, indices, n);
+		s_tandasAparte++;
+		s_bytesAparte += cuantos * paso;
+		return true;
+	}
+	//Las que son o han sido de una imagen: en ellas se dibuja
+	static std::unordered_set<GLuint> s_deImagen;
+	void FramebufferTexture2D(GLenum destino, GLenum sitio, GLenum tipo, GLuint textura, GLint nivel)
+	{
+		if(textura) s_deImagen.insert(textura);
+		Directa(::glFramebufferTexture2D, destino, sitio, tipo, textura, nivel);
+		if(g_activo && destino != GL_READ_FRAMEBUFFER && sitio == GL_COLOR_ATTACHMENT0) s_marcos[s_quiere.fbDibujo].textura = textura;
+	}
+	//Una textura que va a cambiar o a borrarse: lo que espera la usa como está
+	static void SoltarSiUsa(GLuint textura)
+	{
+		if(!s_esperan && !s_nEsperas && !s_nApartes) return;
+		if(s_deImagen.count(textura)) return SoltarTodo();
+		const auto usa = [textura](const Tanda& t) {
+			for(GLuint otra : t.estado.texturas)
+				if(otra == textura) return true;
+			return false;
+		};
+		bool soltar = false;
+		if(s_esperan)
+			for(const auto& capa : s_capas)
+				for(u32 i = 0; i < capa.n && !soltar; i++) soltar = usa(capa.tandas[i]);
+		for(u32 i = 0; i < s_nEsperas && !soltar; i++) soltar = usa(s_esperas[i].tanda);
+		if(const auto t = s_datosTexturas.find(textura); t != s_datosTexturas.end()) soltar |= t->second.leida == s_turnoAparte;
+		if(soltar) SoltarTodo();
+	}
+	//True si el dibujo espera
+	static bool EsperarCopia(GLenum modo, const u8* v, u32 cuantos, u32 paso, const u32* indices, u32 n)
+	{
+		const bool copia = s_copiaPrevia.vale;
+		if(!copia && !s_nEsperas) return false;
+		//En la misma imagen; el recorte de cada uno, el suyo
+		if(s_nEsperas)
+		{
+			const auto& e = s_esperas[0].tanda.estado;
+			//Y con la misma proyección (lo primero de los parámetros de los vértices), para comparar sus posiciones
+			if(memcmp(s_esperas[0].tanda.bloques[0], s_bloques[0].datos, 64) || e.fbDibujo != s_quiere.fbDibujo || e.vao != s_quiere.vao || memcmp(e.viewport, s_quiere.viewport, sizeof(e.viewport)) || s_nEsperas >= MAXIMO_ESPERAS || s_bytesEsperas > MAXIMO_BYTES_ESPERAS) SoltarTodo();
+			if(!copia && !s_nEsperas) return false;
+		}
+		float x0 = 1e30f, y0 = 1e30f, x1 = -1e30f, y1 = -1e30f, p[2];
+		for(u32 i = 0; i < cuantos; i++)
+		{
+			memcpy(p, v + i * paso, 8);
+			x0 = std::min(x0, p[0]), x1 = std::max(x1, p[0]);
+			y0 = std::min(y0, p[1]), y1 = std::max(y1, p[1]);
+		}
+		//Un punto o una línea ocupan más que sus vértices
+		const float margen = (modo == GL_TRIANGLES) ? 1 : 3;
+		x0 -= margen, y0 -= margen, x1 += margen, y1 += margen;
+		u32 nivel = 0;
+		bool toca = false;
+		for(u32 i = 0; i < s_nEsperas; i++)
+		{
+			const auto& e = s_esperas[i];
+			if(x0 > e.x1 || x1 < e.x0 || y0 > e.y1 || y1 < e.y0) continue;
+			toca = true;
+			nivel = std::max(nivel, e.nivel);
+		}
+		if(!copia && !toca) return false;
+		if(s_nEsperas == s_esperas.size()) s_esperas.emplace_back();
+		auto& e = s_esperas[s_nEsperas++];
+		e.x0 = x0, e.y0 = y0, e.x1 = x1, e.y1 = y1;
+		e.nivel = nivel + (copia && toca ? 1 : 0);
+		e.copia = copia;
+		if(copia)
+		{
+			const auto& c = s_copiaPrevia;
+			e.copiaX = c.x, e.copiaY = c.y, e.copiaAncho = c.w, e.copiaAlto = c.h, e.copiaTextura = c.textura, e.copiaFb = c.fb;
+			s_copiaPrevia.vale = false;
+		}
+		s_niveles = std::max(s_niveles, e.nivel);
+		s_bytesEsperas += cuantos * paso;
+		Empezar(e.tanda, modo);
+		Unir(e.tanda, v, cuantos, paso, indices, n);
+		return true;
+	}
+
+	void Dibujar(GLenum modo, GLuint bufer, const void* vertices, u32 cuantos, u32 paso, u32 tipo, const u32* indices, u32 n)
 	{
 		Preparar();
 		if(bufer != s_buferVertices || paso != s_pasoVertice)
 		{
-			SoltarCapas();
+			SoltarTodo();
 			VaciarCola();
 			s_pasoVertice = paso;
 			s_buferVertices = bufer;
 		}
 		const auto v = static_cast<const u8*>(vertices);
+		if(g_apartes && Apartar(modo, v, cuantos, paso, tipo, indices, n)) return;
+		if(EsperarCopia(modo, v, cuantos, paso, indices, n)) return;
 		if(!g_capas || modo != GL_TRIANGLES) tipo = T_SUELTO;
-		if((tipo & T_CAPA) && Esperar(modo, v, cuantos, paso))
+		if((tipo & T_CAPA) && Esperar(modo, v, cuantos, paso, indices, n))
 		{
 			g_cuenta.dibujos++;
 			return;
 		}
-		if(s_esperan && !((tipo & T_BASE) && Tapa(v, cuantos, paso))) SoltarCapas();
-		Poner(modo, vertices, cuantos, paso);
-		s_trozo.vale = (tipo & T_BASE) && s_finVertices >= cuantos * paso;
+		if(s_esperan && !((tipo & T_BASE) && Tapa(v, cuantos, paso, indices, n))) SoltarCapas();
+		const bool entero = Poner(modo, vertices, cuantos, paso, indices, n);
+		s_trozo.vale = entero && (tipo & T_BASE) && s_finVertices >= cuantos * paso;
 		if(s_trozo.vale)
 		{
 			s_trozo.lleno = tipo & T_LLENO;
 			s_trozo.desde = s_finVertices - cuantos * paso;
 			s_trozo.cuantos = cuantos;
+			s_trozo.desdeIndices = s_finIndices - n;
+			s_trozo.indices = n;
 			s_trozo.lote = g_cuenta.lotes;
 			s_trozo.nivel = 0;
 			if(!s_esperan) s_estadoCapas = s_quiere;
 			else s_estadoCapas.color &= s_quiere.color;
 		}
 	}
-	static void Poner(GLenum modo, const void* vertices, u32 cuantos, u32 paso)
+	//False si no ha cabido entero
+	static bool Poner(GLenum modo, const void* vertices, u32 cuantos, u32 paso, const u32* indices, u32 n)
 	{
+		if(n && (cuantos > MAXIMO_INDICE || n > CAPACIDAD_INDICES))
+		{
+			//Más de lo que cabe en un índice: por trozos, sin ellos
+			static std::vector<u8> sueltos;
+			static constexpr u32 TROZO = 60000;
+			for(u32 i = 0; i < n; i += TROZO)
+			{
+				const u32 de = std::min(TROZO, n - i);
+				sueltos.resize(de * paso);
+				for(u32 k = 0; k < de; k++) memcpy(sueltos.data() + k * paso, static_cast<const u8*>(vertices) + indices[i + k] * paso, paso);
+				Poner(modo, sueltos.data(), de, paso, nullptr, 0);
+			}
+			return false;
+		}
 		const u32 maximo = CAPACIDAD_VERTICES / paso / 6 * 6;
 		if(cuantos > maximo)
 		{
 			//Entero no cabe: por trozos de triángulos y líneas enteros
 			for(u32 i = 0; i < cuantos; i += maximo)
-				Poner(modo, static_cast<const u8*>(vertices) + i * paso, std::min(maximo, cuantos - i), paso);
-			return;
+				Poner(modo, static_cast<const u8*>(vertices) + i * paso, std::min(maximo, cuantos - i), paso, nullptr, 0);
+			return false;
 		}
 		g_cuenta.dibujos++;
+		s_dibujado = true;
 		const u32 bytes = cuantos * paso;
 		//Todo lo del dibujo va en el mismo lote
-		if(s_n + SITIO_DIBUJO > PALABRAS || s_finVertices + bytes > CAPACIDAD_VERTICES || s_finParametros + 4 * std::max<u32>(s_alinear, 256) > CAPACIDAD_PARAMETROS) VaciarCola();
+		if(s_n + SITIO_DIBUJO > PALABRAS || s_finVertices + bytes > CAPACIDAD_VERTICES || s_finParametros + 4 * std::max<u32>(s_alinear, 256) > CAPACIDAD_PARAMETROS ||
+		   (n && (s_finVertices / paso + cuantos > MAXIMO_INDICE || s_finIndices + n + 1 > CAPACIDAD_INDICES))) VaciarCola();
 		SincronizarDibujo();
 		SincronizarParametros();
 		const u32 primero = s_finVertices / paso;
 		memcpy(s_vertices + s_finVertices, vertices, bytes);
 		s_finVertices += bytes;
+		if(n)
+		{
+			if(s_vaoIndices != s_tiene.vao)
+			{
+				s_vaoIndices = s_tiene.vao;
+				Apuntar(O_BUFER, GL_ELEMENT_ARRAY_BUFFER, s_buferIndices);
+			}
+			u32* p = s_cola + s_ultimoDibujo;
+			const bool une = s_ultimoDibujo != NADA && s_ultimoDibujo + 4 == s_n && p[0] == O_DIBUJO_INDICES && p[1] == modo && p[2] + p[3] == s_finIndices;
+			//Safari mueve los que no empiezan en un múltiplo de cuatro bytes
+			if(!une) s_finIndices += s_finIndices & 1;
+			uint16_t* d = s_indices + s_finIndices;
+			for(u32 i = 0; i < n; i++) d[i] = static_cast<uint16_t>(indices[i] + primero);
+			s_finIndices += n;
+			if(une)
+			{
+				p[3] += n;
+				g_cuenta.fundidos++;
+				return true;
+			}
+			Apuntar(O_DIBUJO_INDICES, modo, s_finIndices - n, n);
+			s_ultimoDibujo = s_n - 4;
+			if(++s_dibujos >= g_dibujosPorLote) VaciarCola();
+			return true;
+		}
 		if(s_ultimoDibujo != NADA && s_ultimoDibujo + 4 == s_n)
 		{
 			//Nada ha cambiado desde el anterior y sus vértices siguen a los suyos: es el mismo dibujo
 			u32* p = s_cola + s_ultimoDibujo;
-			if(p[1] == modo && p[2] + p[3] == primero)
+			if(p[0] == O_DIBUJO && p[1] == modo && p[2] + p[3] == primero)
 			{
 				p[3] += cuantos;
 				g_cuenta.fundidos++;
-				return;
+				return true;
 			}
 		}
 		Apuntar(O_DIBUJO, modo, primero, cuantos);
 		s_ultimoDibujo = s_n - 4;
 		if(++s_dibujos >= g_dibujosPorLote) VaciarCola();
+		return true;
 	}
 	void DrawArrays(GLenum modo, GLint primero, GLsizei cuantos)
 	{
 		if(!g_activo) return ::glDrawArrays(modo, primero, cuantos);
-		SoltarCapas();
+		SoltarTodo();
 		SincronizarDibujo();
 		Apuntar(O_DIBUJO, modo, primero, cuantos);
 		s_ultimoDibujo = NADA;	//sus vértices no son los de la zona
@@ -712,7 +1091,8 @@ namespace PuchiGl
 	void TexStorage2D(GLenum destino, GLsizei niveles, GLenum formato, GLsizei w, GLsizei h)
 	{
 		if(!g_activo) return ::glTexStorage2D(destino, niveles, formato, w, h);
-		SoltarCapas();
+		SoltarSiUsa(TexturaActual());
+		if(s_n + SITIO_DIBUJO > PALABRAS) VaciarCola();
 		PonerTextura(UNIDAD_SUBIDAS, TexturaActual());
 		EnUnidad(UNIDAD_SUBIDAS);
 		Apuntar(O_TEX_CREAR, niveles, formato, w, h);
@@ -739,7 +1119,7 @@ namespace PuchiGl
 	void TexImage2D(GLenum destino, GLint nivel, GLint interno, GLsizei w, GLsizei h, GLint borde, GLenum formato, GLenum tipo, const void* datos)
 	{
 		if(!g_activo) return ::glTexImage2D(destino, nivel, interno, w, h, borde, formato, tipo, datos);
-		SoltarCapas();
+		SoltarSiUsa(TexturaActual());
 		//Sitio antes de copiar: vaciar la cola entre los datos y su orden los perdería
 		if(s_n + SITIO_DIBUJO > PALABRAS) VaciarCola();
 		const u32 p = datos ? CopiarPuntos(w, h, formato, tipo, datos) : 0;
@@ -753,7 +1133,7 @@ namespace PuchiGl
 	{
 		if(g_sinSubir) return;
 		if(!g_activo) return ::glTexSubImage2D(destino, nivel, x, y, w, h, formato, tipo, datos);
-		SoltarCapas();
+		SoltarSiUsa(TexturaActual());
 		if(s_n + SITIO_DIBUJO > PALABRAS) VaciarCola();
 		const u32 p = CopiarPuntos(w, h, formato, tipo, datos);
 		if(!p) return Directa(::glTexSubImage2D, destino, nivel, x, y, w, h, formato, tipo, datos);
@@ -768,7 +1148,8 @@ namespace PuchiGl
 	{
 		if(!g_activo || destino != GL_TEXTURE_2D || s_quiere.unidad >= UNIDAD_SUBIDAS)
 			return Directa(::glCopyTexSubImage2D, destino, nivel, aX, aY, x, y, w, h);
-		SoltarCapas();
+		SoltarTodo();
+		CortarPasada();
 		Preparar();
 		if(s_n + SITIO_DIBUJO > PALABRAS) VaciarCola();
 		if(Cambia(s_tiene.fbLectura, s_quiere.fbLectura)) Apuntar(O_FB, GL_READ_FRAMEBUFFER, s_quiere.fbLectura);
@@ -779,11 +1160,12 @@ namespace PuchiGl
 	void DeleteTextures(GLsizei n, const GLuint* texturas)
 	{
 		if(!g_activo) return ::glDeleteTextures(n, texturas);
-		SoltarCapas();
 		for(GLsizei i = 0; i < n; i++)
 		{
 			const GLuint t = texturas[i];
 			if(!t) continue;
+			SoltarSiUsa(t);
+			if(s_n + SITIO_DIBUJO > PALABRAS) VaciarCola();
 			//Borrarla la suelta de las unidades
 			for(u32 k = 0; k < UNIDADES; k++)
 			{
@@ -807,13 +1189,6 @@ namespace PuchiGl
 				if(*p == nombres[i]) *p = 0;
 		f(n, nombres);
 	}
-	//Qué se dibuja en cada framebuffer y con qué profundidad: Play! lo repite en cada cambio de recorte
-	struct Marco
-	{
-		GLenum dibuja = GL_COLOR_ATTACHMENT0;
-		GLuint profundidad = 0;
-	};
-	static std::unordered_map<GLuint, Marco> s_marcos;
 	void DrawBuffers(GLsizei n, const GLenum* cuales)
 	{
 		if(!g_activo) return ::glDrawBuffers(n, cuales);
@@ -825,7 +1200,7 @@ namespace PuchiGl
 		if(!g_activo || destino == GL_READ_FRAMEBUFFER || sitio != GL_DEPTH_ATTACHMENT || !s_quiere.fbDibujo)
 			return Directa(::glFramebufferRenderbuffer, destino, sitio, tipo, bufer);
 		if(!Cambia(s_marcos[s_quiere.fbDibujo].profundidad, bufer)) return;
-		SoltarCapas();
+		SoltarTodo();
 		if(s_n + SITIO_DIBUJO > PALABRAS) VaciarCola();
 		if(Cambia(s_tiene.fbDibujo, s_quiere.fbDibujo)) Apuntar(O_FB, GL_DRAW_FRAMEBUFFER, s_quiere.fbDibujo);
 		Apuntar(O_FB_PROFUNDIDAD, sitio, bufer);
@@ -850,6 +1225,7 @@ namespace PuchiGl
 	}
 	void DeleteVertexArrays(GLsizei n, const GLuint* vaos)
 	{
+		s_vaoIndices = 0;
 		Borrar(::glDeleteVertexArrays, n, vaos, {&s_quiere.vao, &s_tiene.vao});
 	}
 }

@@ -101,6 +101,7 @@ describe('gatillos analógicos y atajos del mando (v0.94.1)', () => {
       botonesReparto: [],
       funciones: [],
       mandoAntes: 0,
+      reposo: [],
       botonesTactil: 0,
       botonesTeclado: 0,
       turbo: 0,
@@ -116,21 +117,25 @@ describe('gatillos analógicos y atajos del mando (v0.94.1)', () => {
     })
     Object.defineProperty(s, 'gc', { value: true })
     Object.defineProperty(s, 'palancasPsx', { value: true })
+    const entrada = () => {
+      s.leerMandos()
+      return s.entrada()
+    }
     botones[indice] = { pressed: true, value: 1 }
-    expect(s.entrada().gatillos).toEqual(indice === 6 ? [1, 0] : [0, 1])
+    expect(entrada().gatillos).toEqual(indice === 6 ? [1, 0] : [0, 1])
     botones[indice] = { pressed: false, value: 0 }
-    s.entrada()
+    entrada()
     botones[8] = { pressed: true, value: 1 }
-    s.entrada()
+    entrada()
     botones[indice] = { pressed: true, value: 1 }
-    expect(s.entrada().gatillos).toEqual([0, 0])
+    expect(entrada().gatillos).toEqual([0, 0])
     expect(atajos).toEqual([atajo])
     // Al soltar los dos y apretar solo el gatillo, vuelve a ser del juego
     botones[8] = { pressed: false, value: 0 }
     botones[indice] = { pressed: false, value: 0 }
-    s.entrada()
+    entrada()
     botones[indice] = { pressed: true, value: 1 }
-    expect(s.entrada().gatillos).toEqual(indice === 6 ? [1, 0] : [0, 1])
+    expect(entrada().gatillos).toEqual(indice === 6 ? [1, 0] : [0, 1])
   })
 })
 
@@ -158,6 +163,7 @@ describe('la palanca derecha como lápiz en la partida (v0.111.0)', () => {
       botonesReparto: [],
       funciones: [],
       mandoAntes: 0,
+      reposo: [],
       palancaTactil: [
         [0, 0],
         [0, 0],
@@ -167,7 +173,8 @@ describe('la palanca derecha como lápiz en la partida (v0.111.0)', () => {
     s.ponerLapiz(true, zonaTactil('n3ds', 'apiladas', 'arriba'))
     const leer = () => {
       ahora += 16
-      return s.botonesMandos() as number
+      s.leerMandos()
+      return s.botonesFisicos as number
     }
     const gatillo = (si: boolean) => (botones[7] = { pressed: si, value: si ? 1 : 0 })
     // Sin cursor, el gatillo es del juego
@@ -199,9 +206,26 @@ describe('la palanca derecha como lápiz en la partida (v0.111.0)', () => {
     leer()
     s.palancasPsx = true
     axes[2] = 1
+    s.leerMandos()
     expect(s.palancaDer()).toEqual([0, 0])
     s.ponerLapiz(true, zonaTactil('n3ds', 'una', 'arriba'))
     expect(s.palancaDer()[0]).toBeGreaterThan(0.9)
     vi.restoreAllMocks()
+  })
+})
+
+describe('con el reloj en el hilo y sin mando (v0.138.0)', () => {
+  it('un toque más corto que la vuelta de la página cuenta como actividad, en la pantalla y en el teclado', () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const s = Object.create(Sesion.prototype) as any
+    Object.assign(s, { propio: true, conPulso: false, corriendo: true, ultimaMascara: 0, toquesSinCambio: 0, botonesTactil: 0, botonesTeclado: 0, botonesFisicos: 0, enviarEntrada: () => undefined })
+    for (const poner of ['ponerBotonesTactil', 'ponerBotonesTeclado']) {
+      s.ultimaActividad = 0
+      s[poner](1)
+      s[poner](0)
+      expect(s.ultimaActividad).toBeGreaterThan(0)
+    }
+    expect(s.toquesSinCambio).toBe(2)
+    expect(s.ultimaMascara).toBe(0)
   })
 })

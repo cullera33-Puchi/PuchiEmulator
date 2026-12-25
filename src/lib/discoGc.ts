@@ -356,9 +356,10 @@ const LIBRES_PROBADOS_GC = new Set(['GFZ'])
 /**
  * Lo mismo, pero esperando al dibujo (v0.123.0): los comprobados que Dolphin sí juega con dos hilos y que van mejor así que
  * con los suyos, porque la imagen sale igual que con uno. Mario Golf y Mario Power Tennis. Sin esperar no valen: cambian
- * sus texturas mientras se dibuja
+ * sus texturas mientras se dibuja. Beyond Good & Evil (v0.138.0): con un hilo, la espera a la tarjeta gráfica al mandar cada
+ * imagen (6,5 ms en el iPhone) se sumaba al procesador y no llegaba a 60
  */
-const EN_ORDEN_PROBADOS_GC = new Set(['GFT', 'GOM'])
+const EN_ORDEN_PROBADOS_GC = new Set(['GFT', 'GOM', 'GGE'])
 
 const juegoDe = (serie?: string | null) => (serie ?? '').slice(0, 3).toUpperCase()
 

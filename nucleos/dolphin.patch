@@ -304,6 +304,20 @@ index 294e05c..cd8cd53 100644
  }
  
  void AnalyticsReporter::Send(AnalyticsReportBuilder&& report)
+diff --git a/Source/Core/Common/BlockingLoop.h b/Source/Core/Common/BlockingLoop.h
+index 472a84b..47b22cd 100644
+--- a/Source/Core/Common/BlockingLoop.h
++++ b/Source/Core/Common/BlockingLoop.h
+@@ -48,6 +48,9 @@ public:
+     m_new_work_event.Set();
+   }
+ 
++  // PuchiEmulator (v0.138.0): dormido del todo: el siguiente Wakeup() tiene que llamar al sistema
++  bool PuchiDormido() const { return m_running_state.load() == STATE_SLEEPING; }
++
+   // Wait for a complete payload run after the last Wakeup() call.
+   // If stopped, this returns immediately.
+   void Wait()
 diff --git a/Source/Core/Common/CMakeLists.txt b/Source/Core/Common/CMakeLists.txt
 index 1526eed..e2ce323 100644
 --- a/Source/Core/Common/CMakeLists.txt
@@ -390,10 +404,10 @@ index f1453bc..a3d5491 100644
  // Private initialization functions
 diff --git a/Source/Core/Common/GL/GLExtensions/PuchiCola.cpp b/Source/Core/Common/GL/GLExtensions/PuchiCola.cpp
 new file mode 100644
-index 0000000..8c250c3
+index 0000000..0d3bc43
 --- /dev/null
 +++ b/Source/Core/Common/GL/GLExtensions/PuchiCola.cpp
-@@ -0,0 +1,1007 @@
+@@ -0,0 +1,1131 @@
 +// PuchiEmulator (v0.95.3): órdenes de OpenGL en lotes (ver PuchiCola.h).
 +//
 +// Desde la v0.117.0, las funciones de estado solo apuntan lo que quiere Dolphin, y antes de cada dibujo va a la
@@ -404,9 +418,11 @@ index 0000000..8c250c3
 +
 +#include <algorithm>
 +#include <bit>
++#include <cmath>
 +#include <cstring>
 +#include <type_traits>
 +#include <unordered_map>
++#include <utility>
 +#include <vector>
 +
 +#include <emscripten/emscripten.h>
@@ -423,6 +439,7 @@ index 0000000..8c250c3
 +{
 +u32 g_dibujos_por_lote = 128;
 +bool g_vestir = true;
++bool g_borrar_tarde = true;
 +Cuenta g_cuenta;
 +std::atomic<int> g_mejora{0};
 +std::atomic<bool> g_lienzo_nuevo{false};
@@ -729,10 +746,17 @@ index 0000000..8c250c3
 +  }
 +}
 +
++void PonerDestino(GLuint fb)
++{
++  if (!Cambia(s_tiene.fb_dibujo, fb))
++    return;
++  Apuntar(O_BIND_FRAMEBUFFER, GL_DRAW_FRAMEBUFFER, fb);
++  g_cuenta.destinos++;
++}
++
 +void SincronizarFb(bool lectura)
 +{
-+  if (Cambia(s_tiene.fb_dibujo, s_quiere.fb_dibujo))
-+    Apuntar(O_BIND_FRAMEBUFFER, GL_DRAW_FRAMEBUFFER, s_quiere.fb_dibujo);
++  PonerDestino(s_quiere.fb_dibujo);
 +  if (lectura && Cambia(s_tiene.fb_lectura, s_quiere.fb_lectura))
 +    Apuntar(O_BIND_FRAMEBUFFER, GL_READ_FRAMEBUFFER, s_quiere.fb_lectura);
 +}
@@ -784,6 +808,66 @@ index 0000000..8c250c3
 +      Apuntar(O_BLEND_EQ, q.mezcla_eq[0], q.mezcla_eq[1]);
 +  }
 +  SincronizarTexturas();
++}
++
++// ---- Borrar tarde (v0.138.0) ----
++
++struct Borrado
++{
++  bool vale = false;
++  GLuint fb = 0, texturas[2] = {};  // la imagen: su color y su profundidad
++  GLbitfield que = 0;
++  int scissor[4] = {}, color = 15;
++  float limpiar[4] = {}, limpiar_z = 1;
++};
++Borrado s_borrado;
++bool s_borrar_tarde;  // el siguiente glClear es el de la imagen
++GLuint s_texturas_imagen[2];
++
++void HacerBorrado()
++{
++  if (!s_borrado.vale)
++    return;
++  s_borrado.vale = false;
++  HacerSitio();
++  const Borrado& b = s_borrado;
++  Estado& t = s_tiene;
++  PonerDestino(b.fb);
++  if (Cambia(t.scissor, b.scissor))
++    Apuntar(O_SCISSOR, b.scissor[0], b.scissor[1], b.scissor[2], b.scissor[3]);
++  if (Cambia(t.caps[3], 1))
++    Apuntar(O_ENABLE, CAPS[3]);
++  if (b.que & GL_COLOR_BUFFER_BIT)
++  {
++    if (Cambia(t.color, b.color))
++      Apuntar(O_COLOR_MASK, b.color);
++    if (Cambia(t.limpiar, b.limpiar))
++      Apuntar(O_CLEAR_COLOR, b.limpiar[0], b.limpiar[1], b.limpiar[2], b.limpiar[3]);
++  }
++  if (b.que & GL_DEPTH_BUFFER_BIT)
++  {
++    if (Cambia(t.z, 1))
++      Apuntar(O_DEPTH_MASK, 1);
++    if (Cambia(t.limpiar_z, b.limpiar_z))
++      Apuntar(O_CLEAR_DEPTH, b.limpiar_z);
++  }
++  Apuntar(O_CLEAR, b.que);
++}
++
++// Antes de un dibujo: si va a la imagen o la lee, lo pendiente de borrar va antes
++void BorradoAntesDeDibujar()
++{
++  if (!s_borrado.vale)
++    return;
++  bool hace_falta = s_quiere.fb_dibujo == s_borrado.fb;
++  for (u32 u = 0; u < UNIDADES && !hace_falta; u++)
++  {
++    const GLuint a = s_quiere.texturas[u][0], b = s_quiere.texturas[u][1];
++    hace_falta = (a && (a == s_borrado.texturas[0] || a == s_borrado.texturas[1])) ||
++                 (b && (b == s_borrado.texturas[0] || b == s_borrado.texturas[1]));
++  }
++  if (hace_falta)
++    HacerBorrado();
 +}
 +
 +void SincronizarTodo()
@@ -932,6 +1016,7 @@ index 0000000..8c250c3
 +void APIENTRY DrawElements(GLenum modo, GLsizei cuantos, GLenum tipo, const void* indices)
 +{
 +  const u32 desde = static_cast<u32>(reinterpret_cast<uintptr_t>(indices));
++  BorradoAntesDeDibujar();
 +  HacerSitio();
 +  SincronizarDibujo();
 +  // Nada ha cambiado desde el dibujo anterior y sus índices siguen a los suyos: es el mismo dibujo. En una
@@ -957,6 +1042,7 @@ index 0000000..8c250c3
 +
 +void APIENTRY DrawArrays(GLenum modo, GLint primero, GLsizei cuantos)
 +{
++  BorradoAntesDeDibujar();
 +  HacerSitio();
 +  SincronizarDibujo();
 +  Apuntar(O_DRAW_ARRAYS, modo, primero, cuantos);
@@ -989,8 +1075,32 @@ index 0000000..8c250c3
 +
 +void APIENTRY Clear(GLbitfield que)
 +{
-+  HacerSitio();
 +  const Estado& q = s_quiere;
++  if (std::exchange(s_borrar_tarde, false) && q.fb_dibujo != 0 && q.caps[3])
++  {
++    Borrado nuevo{true, q.fb_dibujo, {s_texturas_imagen[0], s_texturas_imagen[1]}, que};
++    std::memcpy(nuevo.scissor, q.scissor, sizeof(nuevo.scissor));
++    std::memcpy(nuevo.limpiar, q.limpiar, sizeof(nuevo.limpiar));
++    nuevo.color = que & GL_COLOR_BUFFER_BIT ? q.color : 0;
++    nuevo.limpiar_z = q.limpiar_z;
++    // Otro que ya estaba pendiente sobra si este lo borra todo otra vez; si no, va antes
++    const Borrado& b = s_borrado;
++    if (b.vale)
++    {
++      const int* const n = nuevo.scissor;
++      const int* const v = b.scissor;
++      const bool lo_tapa = b.fb == nuevo.fb && (b.que & ~que) == 0 && (b.color & ~nuevo.color) == 0 &&
++                           n[0] <= v[0] && n[1] <= v[1] && n[0] + n[2] >= v[0] + v[2] &&
++                           n[1] + n[3] >= v[1] + v[3];
++      if (!lo_tapa)
++        HacerBorrado();
++    }
++    s_borrado = nuevo;
++    return;
++  }
++  if (s_borrado.vale && q.fb_dibujo == s_borrado.fb)
++    HacerBorrado();
++  HacerSitio();
 +  SincronizarDestino();
 +  if ((que & GL_COLOR_BUFFER_BIT) && Cambia(s_tiene.limpiar, q.limpiar))
 +    Apuntar(O_CLEAR_COLOR, q.limpiar[0], q.limpiar[1], q.limpiar[2], q.limpiar[3]);
@@ -999,17 +1109,17 @@ index 0000000..8c250c3
 +  Apuntar(O_CLEAR, que);
 +}
 +
-+// El resto: vacían la cola y se llaman al momento
-+template <typename F, F* P>
++// El resto: vacían la cola y se llaman al momento. Con APARTE, las que ni leen ni cambian lo dibujado
++template <typename F, F* P, bool APARTE = false>
 +struct Directa;
 +
-+template <typename R, typename... A, R (**P)(A...)>
-+struct Directa<R (*)(A...), P>
++template <typename R, typename... A, R (**P)(A...), bool APARTE>
++struct Directa<R (*)(A...), P, APARTE>
 +{
 +  static inline R (*original)(A...) = nullptr;
 +  static R Llamar(A... a)
 +  {
-+    Vaciar();
++    Vaciar(APARTE);
 +    return original(a...);
 +  }
 +  static void Envolver()
@@ -1100,6 +1210,8 @@ index 0000000..8c250c3
 +  {
 +    if (texturas[i] == 0)
 +      continue;
++    if (texturas[i] == s_borrado.texturas[0] || texturas[i] == s_borrado.texturas[1])
++      HacerBorrado();
 +    HacerSitio();
 +    for (u32 u = 0; u < UNIDADES; u++)
 +    {
@@ -1166,10 +1278,32 @@ index 0000000..8c250c3
 +    VaciarCola();
 +}
 +
-+void Vaciar()
++void BorrarTarde(u32 color, u32 profundidad)
++{
++  s_borrar_tarde = s_activa && g_borrar_tarde;
++  s_texturas_imagen[0] = color;
++  s_texturas_imagen[1] = profundidad;
++}
++
++bool BorradoEn(int x, int y, int w, int h, u8* rgba)
++{
++  const Borrado& b = s_borrado;
++  if (!b.vale || !(b.que & GL_COLOR_BUFFER_BIT) || b.color != 15 || x < b.scissor[0] || y < b.scissor[1] ||
++      x + w > b.scissor[0] + b.scissor[2] || y + h > b.scissor[1] + b.scissor[3])
++  {
++    return false;
++  }
++  for (int i = 0; i < 4; i++)
++    rgba[i] = static_cast<u8>(std::lround(b.limpiar[i] * 255.0f));
++  return true;
++}
++
++void Vaciar(bool guardando)
 +{
 +  if (!s_activa)
 +    return;
++  if (!guardando)
++    HacerBorrado();
 +  SincronizarTodo();
 +  VaciarCola();
 +}
@@ -1223,7 +1357,7 @@ index 0000000..8c250c3
 +    return false;
 +  int w, h;
 +  MedidaLienzo(&w, &h);
-+  Vaciar();
++  Vaciar(true);
 +  s_fb_mejora = static_cast<GLuint>(puchi_mejora_antes(modo, w, h, g_mejora_salida[0].load(std::memory_order_relaxed),
 +                                                       g_mejora_salida[1].load(std::memory_order_relaxed)));
 +  s_con_mejora = modo != 0;
@@ -1289,6 +1423,8 @@ index 0000000..8c250c3
 +  s_ultimo_dibujo = SIN_DIBUJO;
 +  s_pedido = false;
 +  s_activa = false;
++  s_borrado = {};
++  s_borrar_tarde = false;
 +}
 +
 +void Envolver()
@@ -1350,20 +1486,21 @@ index 0000000..8c250c3
 +  // glAttachShader, glBindAttribLocation, glLinkProgram, glDeleteShader, glGetShader*, glGetProgram*,
 +  // glGetUniform*, glUniformBlockBinding, glGetString, glGetError y glPixelStorei
 +#define DIRECTA(puntero) Directa<decltype(puntero), &puntero>::Envolver();
++#define APARTE(puntero) Directa<decltype(puntero), &puntero, true>::Envolver();
 +  DIRECTA(dolBeginQuery)
-+  DIRECTA(dolBindBuffer)
++  APARTE(dolBindBuffer)
 +  DIRECTA(dolBindBufferBase)
 +  DIRECTA(dolBindImageTexture)
 +  DIRECTA(dolBlitFramebuffer)
-+  DIRECTA(dolBufferData)
++  APARTE(dolBufferData)
 +  DIRECTA(dolBufferStorage)
-+  DIRECTA(dolBufferSubData)
++  APARTE(dolBufferSubData)
 +  DIRECTA(dolCheckFramebufferStatus)
 +  DIRECTA(dolClientWaitSync)
 +  DIRECTA(dolCompressedTexImage2D)
 +  DIRECTA(dolCompressedTexImage3D)
-+  DIRECTA(dolCompressedTexSubImage2D)
-+  DIRECTA(dolCompressedTexSubImage3D)
++  APARTE(dolCompressedTexSubImage2D)
++  APARTE(dolCompressedTexSubImage3D)
 +  DIRECTA(dolCopyImageSubData)
 +  DIRECTA(dolDeleteBuffers)
 +  DIRECTA(dolDeleteQueries)
@@ -1371,7 +1508,7 @@ index 0000000..8c250c3
 +  DIRECTA(dolDispatchCompute)
 +  DIRECTA(dolDrawBuffers)
 +  DIRECTA(dolDrawElementsBaseVertex)
-+  DIRECTA(dolEnableVertexAttribArray)
++  APARTE(dolEnableVertexAttribArray)
 +  DIRECTA(dolEndQuery)
 +  DIRECTA(dolFenceSync)
 +  DIRECTA(dolFinish)
@@ -1389,24 +1526,25 @@ index 0000000..8c250c3
 +  DIRECTA(dolReadPixels)
 +  DIRECTA(dolTexImage2D)
 +  DIRECTA(dolTexImage3D)
-+  DIRECTA(dolTexParameteri)
-+  DIRECTA(dolTexStorage2D)
-+  DIRECTA(dolTexStorage3D)
-+  DIRECTA(dolTexSubImage2D)
-+  DIRECTA(dolTexSubImage3D)
-+  DIRECTA(dolUniform1i)
++  APARTE(dolTexParameteri)
++  APARTE(dolTexStorage2D)
++  APARTE(dolTexStorage3D)
++  APARTE(dolTexSubImage2D)
++  APARTE(dolTexSubImage3D)
++  APARTE(dolUniform1i)
 +  DIRECTA(dolUnmapBuffer)
-+  DIRECTA(dolVertexAttribIPointer)
-+  DIRECTA(dolVertexAttribPointer)
++  APARTE(dolVertexAttribIPointer)
++  APARTE(dolVertexAttribPointer)
 +#undef DIRECTA
++#undef APARTE
 +}
 +}  // namespace PuchiGL
 diff --git a/Source/Core/Common/GL/GLExtensions/PuchiCola.h b/Source/Core/Common/GL/GLExtensions/PuchiCola.h
 new file mode 100644
-index 0000000..6c012fb
+index 0000000..88a97cc
 --- /dev/null
 +++ b/Source/Core/Common/GL/GLExtensions/PuchiCola.h
-@@ -0,0 +1,79 @@
+@@ -0,0 +1,89 @@
 +// PuchiEmulator (v0.95.3): órdenes de OpenGL en lotes, para WebGL en Safari.
 +//
 +// Dolphin sube los vértices, los índices y los parámetros de cada dibujo por separado: en la carrera de
@@ -1437,8 +1575,9 @@ index 0000000..6c012fb
 +};
 +
 +void Poner(int cual, Zona* zona);
-+// Pone el contexto como lo quiere Dolphin, sube lo que falte y da las órdenes apuntadas
-+void Vaciar();
++// Pone el contexto como lo quiere Dolphin, sube lo que falte y da las órdenes apuntadas. Con `guardando`, lo que se vaya
++// a borrar de la imagen sigue pendiente (BorrarTarde)
++void Vaciar(bool guardando = false);
 +// Lo mismo, sin tocar el estado que aún no ha usado ningún dibujo: para seguir apuntando
 +void VaciarCola();
 +// Con dibujos apuntados desde el último vaciado (usan lo que hay en las zonas)
@@ -1456,6 +1595,14 @@ index 0000000..6c012fb
 +extern u32 g_dibujos_por_lote;
 +// Los parámetros de los muestreadores, en las propias texturas (PuchiCola.cpp)
 +extern bool g_vestir;
++
++// Borrar un trozo de la imagen se deja para cuando se vuelva a dibujar en ella o a leerla (v0.138.0, gc_ajuste 33): cada
++// vuelta a la imagen es una pasada, que en el iPhone la carga y la guarda entera, y algunos juegos copian trozos ya
++// borrados. BorrarTarde va antes del glClear de la imagen, con sus dos texturas; BorradoEn dice si ese trozo está
++// pendiente de borrar entero y de qué color
++extern bool g_borrar_tarde;
++void BorrarTarde(u32 color, u32 profundidad);
++bool BorradoEn(int x, int y, int w, int h, u8* rgba);
 +
 +// «Mejorar imagen» (v0.126.0, gc_ajuste 19 a 21): 0 nada, 1 bordes suaves, 2 además escalada a la pantalla (los
 +// puntos de `g_mejora_salida`). Los filtros están en nucleos/mejora/mejora.js; los pone la app desde otro hilo
@@ -1481,6 +1628,7 @@ index 0000000..6c012fb
 +  u64 dibujos = 0;
 +  u64 fundidos = 0;   // dibujos unidos al anterior
 +  u64 subidas = 0;
++  u64 destinos = 0;   // cambios de destino del dibujo: pasadas (v0.138.0)
 +  u64 bytes = 0;      // lo que se sube de verdad, con las medidas redondas (v0.114.0)
 +  double ms = 0;      // en dar las órdenes de los lotes
 +};
@@ -1488,7 +1636,7 @@ index 0000000..6c012fb
 +}  // namespace PuchiGL
 diff --git a/Source/Core/Common/GL/GLInterface/WebGL.cpp b/Source/Core/Common/GL/GLInterface/WebGL.cpp
 new file mode 100644
-index 0000000..bb81189
+index 0000000..dd1d6a7
 --- /dev/null
 +++ b/Source/Core/Common/GL/GLInterface/WebGL.cpp
 @@ -0,0 +1,106 @@
@@ -1583,7 +1731,7 @@ index 0000000..bb81189
 +
 +void GLContextWebGL::Swap()
 +{
-+  PuchiGL::Vaciar();
++  PuchiGL::Vaciar(true);
 +  PuchiGL::MejoraPasar();
 +  PuchiImagenPresentada();
 +  if (!emscripten_is_main_runtime_thread())
@@ -2938,10 +3086,10 @@ index f6d0935..07edca0 100644
    p.DoArray(m_ppc_state.gpr);
 diff --git a/Source/Core/Core/Puchi.cpp b/Source/Core/Core/Puchi.cpp
 new file mode 100644
-index 0000000..5b3b5d7
+index 0000000..7179666
 --- /dev/null
 +++ b/Source/Core/Core/Puchi.cpp
-@@ -0,0 +1,677 @@
+@@ -0,0 +1,763 @@
 +// PuchiEmulator: enganches entre Dolphin y la envoltura de la app (ver Puchi.h).
 +#include "Core/Puchi.h"
 +
@@ -2964,6 +3112,8 @@ index 0000000..5b3b5d7
 +int g_orden = 0;
 +bool g_orden_libre = false;
 +int g_orden_ciclos = 30000;
++u32 g_avisos_juntos = 8192;
++u64 g_despertares = 0, g_avisos_guardados = 0;
 +u64 g_orden_avisos = 0, g_orden_esperas = 0, g_orden_lecturas = 0;
 +u64 g_dibujos = 0;
 +u64 g_sombreadores = 0;
@@ -2994,6 +3144,9 @@ index 0000000..5b3b5d7
 +double g_estreno_us = 0, g_estreno_us_imagen = 0, g_estreno_us_max = 0;
 +u64 g_bytes_parametros = 0;
 +bool g_parametros_enteros = false;
++bool g_texturas_sueltas = true, g_medida_textura = true, g_pixeles_justos = true;
++u8 g_medida_suya = 0;
++bool g_copias_repetidas = true;
 +bool g_unir_caras = true;
 +u64 g_caras_unidas = 0;
 +double g_ms_entrega = 0;
@@ -3043,6 +3196,7 @@ index 0000000..5b3b5d7
 +#include <emscripten.h>
 +
 +#include "Common/Logging/Log.h"
++#include "Common/Swap.h"
 +#include "Core/CoreTiming.h"
 +#include "Core/HW/CPU.h"
 +#include "Core/HW/Memmap.h"
@@ -3072,7 +3226,7 @@ index 0000000..5b3b5d7
 +{
 +constexpr u32 E_GPR = 0, E_PS0 = 128, E_PS1 = 384, E_CR = 640, E_LR = 672, E_CTR = 676, E_SO = 680,
 +              E_OV = 684, E_CA = 688, E_XERB = 692, E_MSR = 696, E_DC = 704, E_ERR = 708,
-+              E_FPSCR = 712;
++              E_FPSCR = 712, E_PC = 700;
 +
 +inline void P32(u32 o, u32 v)
 +{
@@ -3393,6 +3547,83 @@ index 0000000..5b3b5d7
 +  P32(E_DC, static_cast<u32>(m_p.downcount));
 +}
 +
++bool g_tr_interrup = true;
++
++namespace
++{
++// Lo que el sistema de la consola pone en cada vector de excepción (0x500, 0x800, 0x900…), igual en todos los juegos: guarda
++// r3 a r5, CR, LR, CTR, XER, SRR0 y SRR1 en el contexto del hilo (0xC0) y salta al manejador de su tabla (0x3000). Se reconoce
++// por la suma (FNV de 64 bits) de sus 38 palabras, sin las que cambian de uno a otro: el número de la excepción (la 26) y el
++// manejador de las que no se pueden atender (la 30 y la 31)
++constexpr u64 SUMA_VECTOR = 0x70260989ffeef60cULL;
++constexpr s32 CICLOS_VECTOR = 38;  // los de sus 34 instrucciones en Dolphin: mtspr y rfi cuentan dos
++
++// Hace el vector de `pc`. false: no es ese código, o le falta algo, y lo hace el intérprete
++bool Vector(Core::System& system, PowerPC::PowerPCState& p)
++{
++  const u32 pc = p.pc;
++  if (!g_tr_interrup || (pc & 0xFF) || pc < 0x200 || pc > 0x1700 || p.downcount <= CICLOS_VECTOR || (p.msr.Hex & 0x4030))
++    return false;
++  u8* const ram = system.GetMemory().GetRAM();
++  const auto lee = [ram](u32 a) { u32 v; std::memcpy(&v, ram + a, 4); return Common::swap32(v); };
++  const auto pon = [ram](u32 a, u32 v) { v = Common::swap32(v); std::memcpy(ram + a, &v, 4); };
++  const u32 ctx = lee(0xC0), srr1 = p.spr[SPR_SRR1], numero = lee(pc + 26 * 4);
++  if ((ctx & 3) || ctx >= 0x01800000 - 0x2C8 || !(srr1 & 2) || (numero >> 16) != 0x3860 || (numero & 0xFFFF) > 0xFF)
++    return false;
++  u64 suma = 0xcbf29ce484222325ULL;
++  for (u32 i = 0; i < 38; i++)
++    suma = (suma ^ (i == 26 || i == 30 || i == 31 ? 0 : lee(pc + 4 * i))) * 0x100000001b3ULL;
++  if (suma != SUMA_VECTOR)
++    return false;
++  const bool e = s_en_estado;
++  const auto r = [&](u32 n) { return e ? L32(E_GPR + 4 * n) : p.gpr[n]; };
++  const auto ponR = [&](u32 n, u32 v) { if (e) P32(E_GPR + 4 * n, v); else p.gpr[n] = v; };
++  const u32 so = e ? L32(E_SO) & 1 : (p.xer_so_ov >> 1) & 1;
++  u32 cr = 0, xer;
++  if (e)
++  {
++    for (u32 i = 0; i < 8; i++)
++      cr |= (L32(E_CR + 4 * i) & 0xF) << (28 - 4 * i);
++    xer = (so << 31) | ((L32(E_OV) & 1) << 30) | ((L32(E_CA) & 1) << 29) | (L32(E_XERB) & 0xFFFF);
++  }
++  else
++  {
++    cr = p.cr.Get();
++    xer = p.GetXER().Hex;
++  }
++  p.spr[SPR_SPRG0] = r(4);
++  pon(ctx + 0x0C, r(3));
++  pon(ctx + 0x10, r(4));
++  pon(ctx + 0x14, r(5));
++  ram[ctx + 0x1A3] |= 2;
++  pon(ctx + 0x80, cr);
++  pon(ctx + 0x84, e ? L32(E_LR) : p.spr[SPR_LR]);
++  pon(ctx + 0x88, e ? L32(E_CTR) : p.spr[SPR_CTR]);
++  pon(ctx + 0x8C, xer);
++  pon(ctx + 0x198, p.spr[SPR_SRR0]);
++  pon(ctx + 0x19C, srr1);
++  const u32 n = numero & 0xFF, msr = p.msr.Hex | 0x30, destino = lee(0x3000 + ((n << 2) & 0x3FC));
++  ponR(3, n);
++  ponR(4, lee(0xD4));
++  ponR(5, destino);
++  // rlwinm. de SRR1[RI], que está puesto: mayor que cero
++  if (e)
++    P32(E_CR, 4 | so);
++  else
++    p.cr.SetField(0, 4 | so);
++  p.spr[SPR_SRR1] = msr;
++  p.spr[SPR_SRR0] = destino;
++  // rfi
++  p.msr.Hex = (p.msr.Hex & 0x783B0000) | (msr & 0x87C0FFFF);
++  system.GetPowerPC().MSRUpdated();
++  p.pc = p.npc = destino;
++  p.downcount -= CICLOS_VECTOR;
++  g_tr_est.ciclosInt += CICLOS_VECTOR;
++  g_tr_est.vectores++;
++  return true;
++}
++}  // namespace
++
 +bool g_en_porcion = false;
 +bool g_tr_porciones = true;
 +// Se ha salido con la porción siguiente ya empezada: falta mirar las interrupciones, que cambian el PC
@@ -3439,7 +3670,7 @@ index 0000000..5b3b5d7
 +  const u32 pc = p.pc;
 +  const u32 off = pc - MAPA_BASE;
 +  if (off >= MAPA_TAM)
-+    return false;
++    return Vector(system, p);
 +  u32* pg = reinterpret_cast<u32*>(static_cast<uintptr_t>(g_tr_mapa[off >> 12]));
 +  if (!pg)
 +  {
@@ -3508,6 +3739,9 @@ index 0000000..5b3b5d7
 +      s_porcion_hecha = false;
 +      system.GetPowerPC().CheckExternalExceptions();
 +    }
++    return true;
++  case 6:  // rfi (v0.138.0): sigue en SRR0, con MSR ya puesto
++    p.pc = p.npc = L32(E_PC);
 +    return true;
 +  case 5:  // bucle de espera: el resto de la rebanada pasa sin trabajo, como el «idle skip» de Dolphin
 +    g_tr_est.esperas++;
@@ -3621,10 +3855,10 @@ index 0000000..5b3b5d7
 +}  // namespace Puchi
 diff --git a/Source/Core/Core/Puchi.h b/Source/Core/Core/Puchi.h
 new file mode 100644
-index 0000000..1afec29
+index 0000000..b42e97c
 --- /dev/null
 +++ b/Source/Core/Core/Puchi.h
-@@ -0,0 +1,239 @@
+@@ -0,0 +1,255 @@
 +// PuchiEmulator: enganches entre Dolphin y la envoltura de la app (nucleos/gc/main.cpp).
 +// Sin hilos de Emscripten, la consola corre en una fibra: al acabar cada campo de vídeo, la CPU
 +// vuelve al bucle de CPUManager::Run y desde allí cede el control a la app hasta el siguiente.
@@ -3680,6 +3914,10 @@ index 0000000..1afec29
 +// Con las órdenes en su sitio, cada cuántos ciclos de la consola se repasa lo que el juego ha escrito en la tubería
 +// (v0.95.3, gc_ajuste 13; Dolphin, cada 1.000: unas 500 paradas del procesador y del hilo de dibujo por campo)
 +extern int g_orden_ciclos;
++// Y cuántos bytes de órdenes se juntan antes de despertar al hilo de dibujo, si duerme (v0.138.0, gc_ajuste 35; 0, ninguno).
++// Con las veces que se le ha despertado y las que se ha dejado para después
++extern u32 g_avisos_juntos;
++extern u64 g_despertares, g_avisos_guardados;
 +// Ahorrar batería (v0.122.0, gc_ajuste 18): en un juego que hace unas 60 imágenes por segundo, una de cada dos no se dibuja
 +// ni se enseña. g_saltando es del hilo que dibuja: la imagen en marcha es de las que no (ver BPStructs.cpp)
 +extern std::atomic<bool> g_ahorro;
@@ -3753,6 +3991,14 @@ index 0000000..1afec29
 +// Los bloques de parámetros enteros, como antes de la v0.114.0 (gc_ajuste 15), y lo que se tarda en entregar cada
 +// imagen a la app con el dibujo en su hilo
 +extern bool g_parametros_enteros;
++// Menos trabajo por dibujo para la tarjeta gráfica (v0.138.0, gc_ajuste 30 a 32): cada sombreador declara solo las
++// texturas que usa; la medida de cada textura se la pregunta a ella (y no va en sus parámetros), y de los parámetros
++// de píxeles solo cuenta lo que lee el sombreador del dibujo. g_medida_suya: las unidades cuya textura mide lo mismo
++// que en la consola (ni copias de la imagen a más resolución ni texturas en HD)
++extern bool g_texturas_sueltas, g_medida_textura, g_pixeles_justos;
++extern u8 g_medida_suya;
++// Sin repetir la copia de un trozo borrado en una textura que ya está llena de ese color (v0.138.0, gc_ajuste 34)
++extern bool g_copias_repetidas;
 +// Sin dibujo nuevo cuando el juego solo cambia qué cara de los triángulos se descarta (IndexGenerator::AddIndices)
 +extern bool g_unir_caras;
 +extern u64 g_caras_unidas;
@@ -3817,6 +4063,7 @@ index 0000000..1afec29
 +  u64 entradas, noSoportadas, sinTraducir, pausas, paradas, continuaciones, sinContinuacion;
 +  u64 ciclosTr, ciclosInt, bloquesInt, mmioL, mmioE, invalidadas, cambios, esperas, modulosQuitados;
 +  u64 porciones;  // v0.130.0: finales de porción hechos sin salir
++  u64 vectores;   // v0.138.0: excepciones que han entrado sin el intérprete
 +  u64 pedidas;  // v0.81.14: vueltas a Dolphin mientras se traduce su continuación en el otro hilo
 +  u32 invalidadaDir, cambioDir, moduloQuitadoDir;
 +};
@@ -3847,6 +4094,9 @@ index 0000000..1afec29
 +// del campo o código que ha cambiado
 +u32 Porcion(u32 espera);
 +extern bool g_en_porcion;
++// Interrupciones (v0.138.0, gc_ajuste 38): el código que el sistema deja en cada vector de excepción se hace aquí de una vez,
++// y rfi y WPAR, en el código traducido. false, todo con el intérprete, como antes
++extern bool g_tr_interrup;
 +extern bool g_tr_porciones;   // false: se sale siempre, como hasta la v0.129.0 (gc_ajuste 23)
 +// Invalidaciones de la caché de instrucciones (icbi y compañía): si tocan el texto traducido.
 +void TraducidoInvalidar(u32 direccion, u32 tam);
@@ -3865,7 +4115,7 @@ index 0000000..1afec29
 +// Tarjeta de memoria de la ranura A: la escribe ya en su fichero (/tarjeta/A.raw). Devuelve el tamaño.
 +int PuchiTarjetaVolcar();
 diff --git a/Source/Core/Core/State.cpp b/Source/Core/Core/State.cpp
-index 303edf2..0155dc1 100644
+index 303edf2..1829493 100644
 --- a/Source/Core/Core/State.cpp
 +++ b/Source/Core/Core/State.cpp
 @@ -52,6 +52,7 @@
@@ -3887,20 +4137,31 @@ index 303edf2..0155dc1 100644
  
    system.GetPowerPC().DoState(p);
    p.DoMarker("PowerPC");
-@@ -260,6 +265,24 @@ static std::size_t SaveToBuffer(Core::System& system, Common::UniqueBuffer<u8>&
+@@ -252,6 +257,10 @@ static std::size_t SaveToBuffer(Core::System& system, Common::UniqueBuffer<u8>&
+   {
+     DEBUG_LOG_FMT(CORE, "SaveToBuffer: Growing buffer from size {} to measured size {}",
+                   buffer.size(), measured_size);
++#ifdef __EMSCRIPTEN__
++    // La de antes, fuera primero: no caben las dos
++    buffer.reset();
++#endif
+     buffer.reset(measured_size);
+     return SaveToBuffer(system, buffer);
+   }
+@@ -260,6 +269,24 @@ static std::size_t SaveToBuffer(Core::System& system, Common::UniqueBuffer<u8>&
    return 0;
  }
  
 +#ifdef __EMSCRIPTEN__
 +// PuchiEmulator: estados en memoria, entre campos de vídeo (la CPU está parada en la fibra)
-+bool PuchiGuardarEstado(Core::System& system, std::vector<u8>& datos)
++// Sin otra copia (v0.138.0): con ella, guardar un estado pedía casi 200 MB más, que WebAssembly ya no devuelve. Con el
++// tamaño del anterior y algo de sobra, además, se hace en una pasada y no en dos
++std::size_t PuchiGuardarEstado(Core::System& system, Common::UniqueBuffer<u8>& datos)
 +{
-+  Common::UniqueBuffer<u8> buffer;
-+  const std::size_t n = SaveToBuffer(system, buffer);
-+  if (!n)
-+    return false;
-+  datos.assign(buffer.data(), buffer.data() + n);
-+  return true;
++  const std::size_t antes = s_last_state_size;
++  if (antes != 0)
++    datos.reset(antes + antes / 32);
++  return SaveToBuffer(system, datos);
 +}
 +
 +bool PuchiCargarEstado(Core::System& system, std::vector<u8>& datos)
@@ -3913,24 +4174,28 @@ index 303edf2..0155dc1 100644
  {
  struct SlotWithTimestamp
 diff --git a/Source/Core/Core/State.h b/Source/Core/Core/State.h
-index e1bf338..82fdee2 100644
+index e1bf338..3cf2758 100644
 --- a/Source/Core/Core/State.h
 +++ b/Source/Core/Core/State.h
-@@ -9,6 +9,7 @@
+@@ -9,7 +9,11 @@
  #include <functional>
  #include <string>
  #include <type_traits>
 +#include <vector>
  
++#ifdef __EMSCRIPTEN__
++#include "Common/Buffer.h"
++#endif
  #include "Common/CommonTypes.h"
  
-@@ -117,4 +118,10 @@ void UndoLoadState(Core::System& system);
+ namespace Core
+@@ -117,4 +121,10 @@ void UndoLoadState(Core::System& system);
  // for calling back into UI code without introducing a dependency on it in core
  using AfterLoadCallbackFunc = std::function<void()>;
  void SetOnAfterLoadCallback(AfterLoadCallbackFunc callback);
 +#ifdef __EMSCRIPTEN__
 +// PuchiEmulator
-+bool PuchiGuardarEstado(Core::System& system, std::vector<u8>& datos);
++std::size_t PuchiGuardarEstado(Core::System& system, Common::UniqueBuffer<u8>& datos);
 +bool PuchiCargarEstado(Core::System& system, std::vector<u8>& datos);
 +#endif
 +
@@ -4059,7 +4324,7 @@ index 4e466ec..e6c041b 100644
    // Program binaries are supported on GL4.1+, ARB_get_program_binary, or ES3.
    if (supports_glsl_cache)
 diff --git a/Source/Core/VideoBackends/OGL/OGLGfx.cpp b/Source/Core/VideoBackends/OGL/OGLGfx.cpp
-index ff5402b..eb11cee 100644
+index ff5402b..c6298d0 100644
 --- a/Source/Core/VideoBackends/OGL/OGLGfx.cpp
 +++ b/Source/Core/VideoBackends/OGL/OGLGfx.cpp
 @@ -1,10 +1,14 @@
@@ -4077,7 +4342,15 @@ index ff5402b..eb11cee 100644
  #include "Common/GL/GLUtil.h"
  #include "Common/Logging/LogManager.h"
  
-@@ -232,6 +236,9 @@ std::unique_ptr<AbstractShader>
+@@ -17,6 +21,7 @@
+ 
+ #include "VideoCommon/AsyncShaderCompiler.h"
+ #include "VideoCommon/DriverDetails.h"
++#include "VideoCommon/FramebufferManager.h"
+ #include "VideoCommon/Present.h"
+ #include "VideoCommon/VideoConfig.h"
+ 
+@@ -232,6 +237,9 @@ std::unique_ptr<AbstractShader>
  OGLGfx::CreateShaderFromSource(ShaderStage stage, std::string_view source,
                                 VideoCommon::ShaderIncluder* shader_includer, std::string_view name)
  {
@@ -4087,7 +4360,15 @@ index ff5402b..eb11cee 100644
    return OGLShader::CreateFromSource(stage, source, shader_includer, name);
  }
  
-@@ -333,6 +340,27 @@ void OGLGfx::SetFramebuffer(AbstractFramebuffer* framebuffer)
+@@ -328,11 +336,35 @@ void OGLGfx::SelectMainBuffer()
+ 
+ void OGLGfx::SetFramebuffer(AbstractFramebuffer* framebuffer)
+ {
++  // Se va a dibujar en ella: ya no se sabe si es de un solo color (v0.138.0)
++  if (AbstractTexture* const color = framebuffer->GetColorAttachment())
++    color->puchi_lleno = {};
+   if (m_current_framebuffer == framebuffer)
+     return;
  
    glBindFramebuffer(GL_FRAMEBUFFER, static_cast<OGLFramebuffer*>(framebuffer)->GetFBO());
    m_current_framebuffer = framebuffer;
@@ -4115,7 +4396,7 @@ index ff5402b..eb11cee 100644
  }
  
  void OGLGfx::SetAndDiscardFramebuffer(AbstractFramebuffer* framebuffer)
-@@ -387,7 +415,12 @@ void OGLGfx::ClearRegion(const MathUtil::Rectangle<int>& target_rc, bool colorEn
+@@ -387,7 +419,12 @@ void OGLGfx::ClearRegion(const MathUtil::Rectangle<int>& target_rc, bool colorEn
    if (zEnable)
    {
      glDepthMask(zEnable ? GL_TRUE : GL_FALSE);
@@ -4129,7 +4410,24 @@ index ff5402b..eb11cee 100644
      clear_mask |= GL_DEPTH_BUFFER_BIT;
    }
  
-@@ -411,6 +444,11 @@ bool OGLGfx::BindBackbuffer(const ClearColor& clear_color)
+@@ -395,6 +432,16 @@ void OGLGfx::ClearRegion(const MathUtil::Rectangle<int>& target_rc, bool colorEn
+   // glColorMask/glDepthMask/glScissor affect glClear (glViewport does not)
+   g_gfx->SetScissorRect(target_rc);
+ 
++#ifdef __EMSCRIPTEN__
++  if (m_current_framebuffer == g_framebuffer_manager->GetEFBFramebuffer())
++  {
++    const auto nombre = [](const AbstractTexture* t) {
++      return t ? static_cast<const OGLTexture*>(t)->GetGLTextureId() : 0;
++    };
++    PuchiGL::BorrarTarde(nombre(m_current_framebuffer->GetColorAttachment()),
++                         nombre(m_current_framebuffer->GetDepthAttachment()));
++  }
++#endif
+   glClear(clear_mask);
+ 
+   // Restore color/depth mask.
+@@ -411,6 +458,11 @@ bool OGLGfx::BindBackbuffer(const ClearColor& clear_color)
  {
    CheckForSurfaceChange();
    CheckForSurfaceResize();
@@ -4141,7 +4439,7 @@ index ff5402b..eb11cee 100644
    SetAndClearFramebuffer(m_system_framebuffer.get(), clear_color);
    return true;
  }
-@@ -457,6 +495,12 @@ void OGLGfx::WaitForGPUIdle()
+@@ -457,6 +509,12 @@ void OGLGfx::WaitForGPUIdle()
    glFinish();
  }
  
@@ -4154,7 +4452,7 @@ index ff5402b..eb11cee 100644
  void OGLGfx::CheckForSurfaceChange()
  {
    if (!g_presenter->SurfaceChangedTestAndClear())
-@@ -536,7 +580,14 @@ void OGLGfx::ApplyDepthState(const DepthState state)
+@@ -536,7 +594,14 @@ void OGLGfx::ApplyDepthState(const DepthState state)
    {
      glEnable(GL_DEPTH_TEST);
      glDepthMask(state.update_enable ? GL_TRUE : GL_FALSE);
@@ -4170,7 +4468,7 @@ index ff5402b..eb11cee 100644
    }
    else
    {
-@@ -628,6 +679,9 @@ void OGLGfx::SetPipeline(const AbstractPipeline* pipeline)
+@@ -628,6 +693,9 @@ void OGLGfx::SetPipeline(const AbstractPipeline* pipeline)
      ApplyBlendingState(static_cast<const OGLPipeline*>(pipeline)->GetBlendingState());
      ProgramShaderCache::BindVertexFormat(
          static_cast<const OGLPipeline*>(pipeline)->GetVertexFormat());
@@ -4450,7 +4748,7 @@ index efbb826..3b3a36d 100644
 +#endif
  }  // namespace OGL
 diff --git a/Source/Core/VideoBackends/OGL/OGLTexture.cpp b/Source/Core/VideoBackends/OGL/OGLTexture.cpp
-index 003a7ec..9267a57 100644
+index 003a7ec..38964c5 100644
 --- a/Source/Core/VideoBackends/OGL/OGLTexture.cpp
 +++ b/Source/Core/VideoBackends/OGL/OGLTexture.cpp
 @@ -27,6 +27,11 @@ GLenum OGLTexture::GetGLInternalFormatForTextureFormat(AbstractTextureFormat for
@@ -4465,6 +4763,145 @@ index 003a7ec..9267a57 100644
    case AbstractTextureFormat::RGBA8:
      return storage ? GL_RGBA8 : GL_RGBA;
    case AbstractTextureFormat::BGRA8:
+@@ -225,6 +230,7 @@ void OGLTexture::CopyRectangleFromTexture(const AbstractTexture* src,
+                                           u32 src_level, const MathUtil::Rectangle<int>& dst_rect,
+                                           u32 dst_layer, u32 dst_level)
+ {
++  puchi_lleno = {};
+   const OGLTexture* src_gltex = static_cast<const OGLTexture*>(src);
+   ASSERT(src_rect.GetWidth() == dst_rect.GetWidth() &&
+          src_rect.GetHeight() == dst_rect.GetHeight());
+@@ -268,6 +274,7 @@ void OGLTexture::BlitFramebuffer(OGLTexture* srcentry, const MathUtil::Rectangle
+ void OGLTexture::ResolveFromTexture(const AbstractTexture* src,
+                                     const MathUtil::Rectangle<int>& rect, u32 layer, u32 level)
+ {
++  puchi_lleno = {};
+   const OGLTexture* srcentry = static_cast<const OGLTexture*>(src);
+   DEBUG_ASSERT(m_config.samples == 1 && m_config.width == srcentry->m_config.width &&
+                m_config.height == srcentry->m_config.height && srcentry->m_config.samples > 1);
+@@ -279,6 +286,7 @@ void OGLTexture::ResolveFromTexture(const AbstractTexture* src,
+ void OGLTexture::Load(u32 level, u32 width, u32 height, u32 row_length, const u8* buffer,
+                       size_t buffer_size, u32 layer)
+ {
++  puchi_lleno = {};
+   if (level >= m_config.levels)
+     PanicAlertFmt("Texture only has {} levels, can't update level {}", m_config.levels, level);
+ 
+@@ -418,7 +426,7 @@ OGLStagingTexture::~OGLStagingTexture()
+ {
+   if (m_fence != nullptr)
+     glDeleteSync(m_fence);
+-  if (m_map_pointer)
++  if (m_map_pointer && !puchi_directa)
+   {
+     glBindBuffer(GL_PIXEL_PACK_BUFFER, m_buffer_name);
+     glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
+@@ -478,6 +486,57 @@ std::unique_ptr<OGLStagingTexture> OGLStagingTexture::Create(StagingTextureType
+       new OGLStagingTexture(type, config, target, buffer, buffer_size, buffer_ptr, stride));
+ }
+ 
++#ifdef __EMSCRIPTEN__
++// PuchiEmulator (v0.138.0): la textura, a la memoria. WebGL no deja leer un búfer con glMapBufferRange, y sin esto los
++// estados guardaban lo que hubiera en la memoria en lugar de la imagen y de sus copias
++void OGLStagingTexture::PuchiLeer(const OGLTexture* src, const MathUtil::Rectangle<int>& src_rect,
++                                  u32 src_layer, u32 src_level,
++                                  const MathUtil::Rectangle<int>& dst_rect)
++{
++  m_puchi_leido.assign(m_buffer_size, 0);
++  m_map_pointer = m_puchi_leido.data();
++  m_needs_flush = false;
++  // Lo que no se puede leer se queda a cero
++  const bool real = src->GetFormat() == AbstractTextureFormat::R32F;
++  if (!real && src->GetFormat() != AbstractTextureFormat::RGBA8)
++    return;
++
++  GetOGLGfx()->BindSharedReadFramebuffer();
++  glFramebufferTextureLayer(GL_READ_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, 0, 0, 0);
++  glFramebufferTextureLayer(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, src->GetGLTextureId(),
++                            src_level, src_layer);
++  const int ancho = src_rect.GetWidth();
++  const int alto = src_rect.GetHeight();
++  char* const destino =
++      m_map_pointer + dst_rect.top * m_map_stride + dst_rect.left * m_texel_size;
++  if (real)
++  {
++    // De una textura de decimales solo se puede contar con los cuatro canales
++    constexpr int FILAS = 64;
++    std::vector<float> trozo(size_t(ancho) * FILAS * 4);
++    for (int y = 0; y < alto; y += FILAS)
++    {
++      const int filas = std::min(FILAS, alto - y);
++      glReadPixels(src_rect.left, src_rect.top + y, ancho, filas, GL_RGBA, GL_FLOAT, trozo.data());
++      for (int f = 0; f < filas; f++)
++      {
++        float* const fila = reinterpret_cast<float*>(destino + (y + f) * m_map_stride);
++        for (int x = 0; x < ancho; x++)
++          fila[x] = trozo[(size_t(f) * ancho + x) * 4];
++      }
++    }
++  }
++  else
++  {
++    glPixelStorei(GL_PACK_ROW_LENGTH, m_config.width);
++    glReadPixels(src_rect.left, src_rect.top, ancho, alto, GL_RGBA, GL_UNSIGNED_BYTE, destino);
++    glPixelStorei(GL_PACK_ROW_LENGTH, 0);
++  }
++  glFramebufferTextureLayer(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, 0, 0, 0);
++  GetOGLGfx()->RestoreFramebufferBinding();
++}
++#endif
++
+ void OGLStagingTexture::CopyFromTexture(const AbstractTexture* src,
+                                         const MathUtil::Rectangle<int>& src_rect, u32 src_layer,
+                                         u32 src_level, const MathUtil::Rectangle<int>& dst_rect)
+@@ -490,6 +549,14 @@ void OGLStagingTexture::CopyFromTexture(const AbstractTexture* src,
+   ASSERT(dst_rect.left >= 0 && static_cast<u32>(dst_rect.right) <= m_config.width &&
+          dst_rect.top >= 0 && static_cast<u32>(dst_rect.bottom) <= m_config.height);
+ 
++#ifdef __EMSCRIPTEN__
++  if (puchi_directa)
++  {
++    PuchiLeer(static_cast<const OGLTexture*>(src), src_rect, src_layer, src_level, dst_rect);
++    return;
++  }
++#endif
++
+   // Unmap the buffer before writing when not using persistent mappings.
+   if (!UsePersistentStagingBuffers())
+     OGLStagingTexture::Unmap();
+@@ -562,6 +629,7 @@ void OGLStagingTexture::CopyToTexture(const MathUtil::Rectangle<int>& src_rect,
+   ASSERT(dst_rect.left >= 0 && static_cast<u32>(dst_rect.right) <= dst->GetConfig().width &&
+          dst_rect.top >= 0 && static_cast<u32>(dst_rect.bottom) <= dst->GetConfig().height);
+ 
++  dst->puchi_lleno = {};
+   const OGLTexture* gltex = static_cast<const OGLTexture*>(dst);
+   const size_t src_offset = src_rect.top * m_config.GetStride() + src_rect.left * m_texel_size;
+   const size_t copy_size = src_rect.GetHeight() * m_config.GetStride();
+@@ -647,7 +715,7 @@ bool OGLStagingTexture::Map()
+ void OGLStagingTexture::Unmap()
+ {
+   // No-op with persistent mapped buffers.
+-  if (!m_map_pointer || UsePersistentStagingBuffers())
++  if (!m_map_pointer || UsePersistentStagingBuffers() || puchi_directa)
+     return;
+ 
+   glBindBuffer(m_target, m_buffer_name);
+diff --git a/Source/Core/VideoBackends/OGL/OGLTexture.h b/Source/Core/VideoBackends/OGL/OGLTexture.h
+index fd1648b..e0aa30d 100644
+--- a/Source/Core/VideoBackends/OGL/OGLTexture.h
++++ b/Source/Core/VideoBackends/OGL/OGLTexture.h
+@@ -96,6 +96,11 @@ private:
+   GLuint m_buffer_name;
+   size_t m_buffer_size;
+   GLsync m_fence = nullptr;
++#ifdef __EMSCRIPTEN__
++  void PuchiLeer(const OGLTexture* src, const MathUtil::Rectangle<int>& src_rect, u32 src_layer,
++                 u32 src_level, const MathUtil::Rectangle<int>& dst_rect);
++  std::vector<char> m_puchi_leido;
++#endif
+ };
+ 
+ class OGLFramebuffer final : public AbstractFramebuffer
 diff --git a/Source/Core/VideoBackends/OGL/OGLVertexManager.cpp b/Source/Core/VideoBackends/OGL/OGLVertexManager.cpp
 index 614d066..8830a3d 100644
 --- a/Source/Core/VideoBackends/OGL/OGLVertexManager.cpp
@@ -4640,7 +5077,7 @@ index 1411169..389ea30 100644
  };
  }  // namespace OGL
 diff --git a/Source/Core/VideoBackends/OGL/ProgramShaderCache.cpp b/Source/Core/VideoBackends/OGL/ProgramShaderCache.cpp
-index 1dfd026..d6245f9 100644
+index 1dfd026..f801fc9 100644
 --- a/Source/Core/VideoBackends/OGL/ProgramShaderCache.cpp
 +++ b/Source/Core/VideoBackends/OGL/ProgramShaderCache.cpp
 @@ -4,6 +4,11 @@
@@ -4682,7 +5119,7 @@ index 1dfd026..d6245f9 100644
  
  namespace OGL
  {
-@@ -221,12 +234,243 @@ u32 ProgramShaderCache::GetUniformBufferAlignment()
+@@ -221,12 +234,346 @@ u32 ProgramShaderCache::GetUniformBufferAlignment()
    return s_ubo_align;
  }
  
@@ -4787,6 +5224,99 @@ index 1dfd026..d6245f9 100644
 +  }
 +  return u;
 +}
++
++// Lo mismo, pero solo lo que lee el sombreador de este dibujo (v0.138.0): los juegos cambian colores y texturas que el
++// siguiente dibujo no usa. Las celdas son siempre todas, para que un cambio de sombreador no obligue a escribir otra vez
++Uso UsoPixelesDe(const PuchiLeidosPixeles& l)
++{
++  using P = PixelShaderConstants;
++  Uso u;
++  for (u32 i = 0; i < 4; i++)
++  {
++    const size_t desde = offsetof(P, colors) + i * sizeof(int4);
++    if (l.colores[i] & 1)
++      u.Anadir(desde, desde + 12);
++    if (l.colores[i] & 2)
++      u.Anadir(desde + 12, desde + 16);
++  }
++  const auto componentes = [&](size_t desde, u32 cuales) {
++    for (u32 k = 0; k < 4; k++)
++      if (cuales & (1u << k))
++        u.Anadir(desde + k * 4, desde + k * 4 + 4);
++  };
++  for (u32 i = 0; i < 4; i++)
++    componentes(offsetof(P, kcolors) + i * sizeof(int4), l.constantes[i]);
++  componentes(offsetof(P, alpha), l.alfa);
++  for (u32 i = 0; i < 8; i++)
++  {
++    const size_t desde = offsetof(P, texdims) + i * sizeof(int4);
++    if (l.texturas & (1u << i))
++      u.Anadir(desde, desde + 8);
++    if (l.coordenadas & (1u << i))
++      u.Anadir(desde + 8, desde + 16);
++  }
++  u.Anadir(offsetof(P, zbias), offsetof(P, indtexscale));
++  if (l.indirectas)
++    u.Anadir(offsetof(P, indtexscale), offsetof(P, fogcolor));
++  if (l.niebla)
++    u.Anadir(offsetof(P, fogcolor), offsetof(P, zslope));
++  u.Anadir(offsetof(P, zslope), offsetof(P, genmode));
++  for (u32 i = 0; i < 8; i++)
++  {
++    const size_t desde = offsetof(P, pack2) + i * sizeof(uint4);
++    if (l.texturas & (1u << i))
++      u.Anadir(desde + 8, desde + 12);
++  }
++  static const u32 todas = UsoPixeles().celdas;
++  u.celdas = todas;
++  return u;
++}
++
++// Los parámetros de píxeles de este dibujo, con las medidas que ya sabe la propia textura a 0 (PixelShaderGen.cpp)
++struct Pixeles
++{
++  PixelShaderUid uid;
++  bool vale = false;
++  PuchiLeidosPixeles leidos;
++  Uso uso;
++  u8 suya = 0;
++  alignas(16) PixelShaderConstants datos;
++
++  // Devuelve si puede haber cambiado algo de lo que se lee
++  bool Poner(const PixelShaderUid& ahora, const PixelShaderConstants& c, bool cambiado)
++  {
++    if (!vale || !Iguales(uid.GetUidDataRaw(), ahora.GetUidDataRaw(), static_cast<u32>(uid.GetUidDataSize())))
++    {
++      uid = ahora;
++      leidos = PuchiLeidos(*uid.GetUidData());
++      uso = Puchi::g_pixeles_justos ? UsoPixelesDe(leidos) : UsoPixeles();
++      cambiado = true;
++    }
++    if (vale && !cambiado && suya == Puchi::g_medida_suya)
++      return false;
++    vale = true;
++    suya = Puchi::g_medida_suya;
++    std::memcpy(&datos, &c, offsetof(PixelShaderConstants, genmode));
++    std::memcpy(&datos.pack2, &c.pack2, sizeof(c.pack2));
++    // Con el muestreo a mano (FastTextureSampling a False), el sombreador lee todas las medidas
++    if (Puchi::g_medida_textura && g_ActiveConfig.bFastTextureSampling)
++    {
++      for (u32 i = 0; i < 8; i++)
++      {
++        const s32 m = leidos.textura_de[i];
++        if (m >= 0 && (suya & (1u << m)) && c.texdims[i][2] == c.texdims[m][0] &&
++            c.texdims[i][3] == c.texdims[m][1])
++        {
++          datos.texdims[i][2] = datos.texdims[i][3] = 0;
++        }
++        if (suya & (1u << i))
++          datos.texdims[i][0] = datos.texdims[i][1] = 0;
++      }
++    }
++    return true;
++  }
++};
++Pixeles s_pixeles;
 +
 +// Vértices: lo mismo que escriben VertexShaderGen y LightingShaderGen con este estado (xfmem y los componentes del
 +// vértice son los que se han usado para elegir el sombreador)
@@ -4910,8 +5440,18 @@ index 1dfd026..d6245f9 100644
 +    static const Uso todo_pixeles = UsoEntero<PixelShaderConstants>(), pixeles = UsoPixeles();
 +    static const Uso todo_vertices = UsoEntero<VertexShaderConstants>();
 +    static const Uso geometria = UsoEntero<GeometryShaderConstants>();
-+    SubirBloque(zona, 0, &pixel_shader_manager.constants, sizeof(PixelShaderConstants),
-+                enteros ? todo_pixeles : pixeles, pixel_shader_manager.dirty);
++    if (enteros || (!Puchi::g_pixeles_justos && !Puchi::g_medida_textura))
++    {
++      SubirBloque(zona, 0, &pixel_shader_manager.constants, sizeof(PixelShaderConstants),
++                  enteros ? todo_pixeles : pixeles, pixel_shader_manager.dirty);
++      s_pixeles.vale = false;
++    }
++    else
++    {
++      const bool cambiado = s_pixeles.Poner(g_vertex_manager->PuchiPixeles(), pixel_shader_manager.constants,
++                                            pixel_shader_manager.dirty);
++      SubirBloque(zona, 0, &s_pixeles.datos, sizeof(PixelShaderConstants), s_pixeles.uso, cambiado);
++    }
 +    SubirBloque(zona, 1, &vertex_shader_manager.constants, sizeof(VertexShaderConstants),
 +                enteros ? todo_vertices : UsoVertices(), vertex_shader_manager.dirty);
 +    SubirBloque(zona, 2, &geometry_shader_manager.constants, sizeof(GeometryShaderConstants), geometria,
@@ -4926,7 +5466,7 @@ index 1dfd026..d6245f9 100644
    if (pixel_shader_manager.dirty || vertex_shader_manager.dirty || geometry_shader_manager.dirty ||
        pixel_shader_manager.custom_constants_dirty)
    {
-@@ -280,6 +524,9 @@ void ProgramShaderCache::UploadConstants()
+@@ -280,6 +627,9 @@ void ProgramShaderCache::UploadConstants()
  
  void ProgramShaderCache::UploadConstants(const void* data, u32 data_size)
  {
@@ -4936,7 +5476,7 @@ index 1dfd026..d6245f9 100644
    // allocate and copy
    const u32 alloc_size = Common::AlignUp(data_size, s_ubo_align);
    auto buffer = s_buffer->Map(alloc_size, s_ubo_align);
-@@ -343,7 +590,8 @@ GLuint ProgramShaderCache::CompileSingleShader(GLenum type, std::string_view cod
+@@ -343,7 +693,8 @@ GLuint ProgramShaderCache::CompileSingleShader(GLenum type, std::string_view cod
    glShaderSource(result, num_strings, src.data(), src_sizes.data());
    glCompileShader(result);
  
@@ -4946,7 +5486,7 @@ index 1dfd026..d6245f9 100644
    {
      // Don't try to use this shader
      glDeleteShader(result);
-@@ -480,6 +728,10 @@ void ProgramShaderCache::Init()
+@@ -480,6 +831,10 @@ void ProgramShaderCache::Init()
  void ProgramShaderCache::Shutdown()
  {
    s_buffer.reset();
@@ -4957,7 +5497,7 @@ index 1dfd026..d6245f9 100644
  
    glBindVertexArray(0);
    glDeleteBuffers(1, &s_attributeless_VBO);
-@@ -626,7 +878,13 @@ PipelineProgram* ProgramShaderCache::GetPipelineProgram(const GLVertexFormat* ve
+@@ -626,7 +981,13 @@ PipelineProgram* ProgramShaderCache::GetPipelineProgram(const GLVertexFormat* ve
      if (!s_is_shared_context && vao != s_last_VAO)
        glBindVertexArray(s_last_VAO);
  
@@ -4972,7 +5512,7 @@ index 1dfd026..d6245f9 100644
                                  vertex_shader ? vertex_shader->GetSource() : std::string_view{},
                                  geometry_shader ? geometry_shader->GetSource() : std::string_view{},
                                  pixel_shader ? pixel_shader->GetSource() : std::string_view{}))
-@@ -649,7 +907,8 @@ PipelineProgram* ProgramShaderCache::GetPipelineProgram(const GLVertexFormat* ve
+@@ -649,7 +1010,8 @@ PipelineProgram* ProgramShaderCache::GetPipelineProgram(const GLVertexFormat* ve
  
    // Set program variables on the shader which will be returned.
    // This is only needed for drivers which don't support binding layout.
@@ -4982,7 +5522,7 @@ index 1dfd026..d6245f9 100644
  
    // If this is a shared context, ensure we sync before we return the program to
    // the main thread. If we don't do this, some driver can lock up (e.g. AMD).
-@@ -660,6 +919,38 @@ PipelineProgram* ProgramShaderCache::GetPipelineProgram(const GLVertexFormat* ve
+@@ -660,6 +1022,38 @@ PipelineProgram* ProgramShaderCache::GetPipelineProgram(const GLVertexFormat* ve
    return ip.first->second.get();
  }
  
@@ -5021,7 +5561,7 @@ index 1dfd026..d6245f9 100644
  void ProgramShaderCache::ReleasePipelineProgram(PipelineProgram* prog)
  {
    if (--prog->reference_count > 0)
-@@ -897,8 +1188,9 @@ void ProgramShaderCache::CreateHeader()
+@@ -897,8 +1291,9 @@ void ProgramShaderCache::CreateHeader()
            "",
        is_glsles ? "precision highp float;" : "", is_glsles ? "precision highp int;" : "",
        is_glsles ? "precision highp sampler2DArray;" : "",
@@ -5106,6 +5646,20 @@ index 55a3b9f..58a5f6c 100644
 +  // Ya comprobado, pero sin haber dibujado nunca con él: el primer dibujo es el caro (v0.135.0, VertexManagerBase.cpp)
 +  mutable bool puchi_por_estrenar = false;
  };
+diff --git a/Source/Core/VideoCommon/AbstractStagingTexture.h b/Source/Core/VideoCommon/AbstractStagingTexture.h
+index 0baf65c..72e323d 100644
+--- a/Source/Core/VideoCommon/AbstractStagingTexture.h
++++ b/Source/Core/VideoCommon/AbstractStagingTexture.h
+@@ -79,6 +79,9 @@ public:
+   void WriteTexels(const MathUtil::Rectangle<int>& rect, const void* in_ptr, u32 in_stride);
+   void WriteTexel(u32 x, u32 y, const void* in_ptr);
+ 
++  // PuchiEmulator (v0.138.0): se lee al momento, sin el búfer intermedio, que en WebGL no se puede leer
++  bool puchi_directa = false;
++
+ protected:
+   bool PrepareForAccess();
+ 
 diff --git a/Source/Core/VideoCommon/AbstractTexture.cpp b/Source/Core/VideoCommon/AbstractTexture.cpp
 index a557f46..9c47581 100644
 --- a/Source/Core/VideoCommon/AbstractTexture.cpp
@@ -5148,6 +5702,29 @@ index a557f46..9c47581 100644
      return 4;
  
    default:
+diff --git a/Source/Core/VideoCommon/AbstractTexture.h b/Source/Core/VideoCommon/AbstractTexture.h
+index 3abd535..71b426c 100644
+--- a/Source/Core/VideoCommon/AbstractTexture.h
++++ b/Source/Core/VideoCommon/AbstractTexture.h
+@@ -3,6 +3,7 @@
+ 
+ #pragma once
+ 
++#include <array>
+ #include <cstddef>
+ #include <string>
+ 
+@@ -58,6 +59,10 @@ public:
+ 
+   const TextureConfig& GetConfig() const;
+ 
++  // PuchiEmulator (v0.138.0): llena de un solo color por una copia de un trozo borrado (el color y todo lo que decide lo
++  // que escribe esa copia, TextureCacheBase::CopyEFBToCacheEntry). A 0, no se sabe. Lo quita todo lo que escribe en ella
++  std::array<u32, 6> puchi_lleno{};
++
+ protected:
+   const TextureConfig m_config;
+ };
 diff --git a/Source/Core/VideoCommon/Assets/CustomAssetLoader.cpp b/Source/Core/VideoCommon/Assets/CustomAssetLoader.cpp
 index 2ca2275..af1043d 100644
 --- a/Source/Core/VideoCommon/Assets/CustomAssetLoader.cpp
@@ -6196,7 +6773,7 @@ index 2c02d2f..7d41379 100644
      framebuffer_manager->PokeEFBDepth(x, y, depth);
    });
 diff --git a/Source/Core/VideoCommon/Fifo.cpp b/Source/Core/VideoCommon/Fifo.cpp
-index d396d31..123590c 100644
+index d396d31..9457a2e 100644
 --- a/Source/Core/VideoCommon/Fifo.cpp
 +++ b/Source/Core/VideoCommon/Fifo.cpp
 @@ -1,8 +1,11 @@
@@ -6248,21 +6825,33 @@ index d396d31..123590c 100644
    m_video_buffer = nullptr;
    m_video_buffer_write_ptr = nullptr;
    m_video_buffer_pp_read_ptr = nullptr;
-@@ -155,7 +163,13 @@ void FifoManager::SyncGPU(SyncGPUReason reason, bool may_move_read_ptr)
+@@ -146,7 +154,10 @@ void FifoManager::EmulatorState(bool running)
+ {
+   m_emu_running_state.Set(running);
+   if (running)
++  {
++    m_puchi_sin_avisar = 0;
+     m_gpu_mainloop.Wakeup();
++  }
+   else
+     m_gpu_mainloop.AllowSleep();
+ }
+@@ -155,7 +166,14 @@ void FifoManager::SyncGPU(SyncGPUReason reason, bool may_move_read_ptr)
  {
    if (m_use_deterministic_gpu_thread)
    {
++    PuchiAvisaYa();
 +#ifdef __EMSCRIPTEN__
 +    const double puchi_t = Puchi::Ahora();
-     m_gpu_mainloop.Wait();
++    m_gpu_mainloop.Wait();
 +    Puchi::g_us_espera_gpu += Puchi::Ahora() - puchi_t;
 +#else
-+    m_gpu_mainloop.Wait();
+     m_gpu_mainloop.Wait();
 +#endif
      if (!m_gpu_mainloop.IsRunning())
        return;
  
-@@ -191,7 +205,7 @@ void FifoManager::SyncGPU(SyncGPUReason reason, bool may_move_read_ptr)
+@@ -191,7 +209,7 @@ void FifoManager::SyncGPU(SyncGPUReason reason, bool may_move_read_ptr)
  
  void FifoManager::PushFifoAuxBuffer(const void* ptr, size_t size)
  {
@@ -6271,7 +6860,7 @@ index d396d31..123590c 100644
    {
      SyncGPU(SyncGPUReason::AuxSpace, /* may_move_read_ptr */ false);
      if (!m_gpu_mainloop.IsRunning())
-@@ -199,7 +213,7 @@ void FifoManager::PushFifoAuxBuffer(const void* ptr, size_t size)
+@@ -199,7 +217,7 @@ void FifoManager::PushFifoAuxBuffer(const void* ptr, size_t size)
        // GPU is shutting down
        return;
      }
@@ -6280,7 +6869,7 @@ index d396d31..123590c 100644
      {
        // That will sync us up to the last 32 bytes, so this short region
        // of FIFO would have to point to a 2MB display list or something.
-@@ -241,11 +255,139 @@ void FifoManager::ReadDataFromFifo(u32 read_ptr)
+@@ -241,11 +259,166 @@ void FifoManager::ReadDataFromFifo(u32 read_ptr)
    m_video_buffer_write_ptr += GPFifo::GATHER_PIPE_SIZE;
  }
  
@@ -6298,6 +6887,7 @@ index d396d31..123590c 100644
 +{
 +  if (!m_use_deterministic_gpu_thread)
 +    return false;
++  PuchiAvisaYa();
 +  const bool falta = !m_gpu_mainloop.IsDone();
 +  SyncGPU(SyncGPUReason::Other);
 +  return falta;
@@ -6328,6 +6918,7 @@ index d396d31..123590c 100644
 +  };
 +  if (!falta())
 +    return false;
++  PuchiAvisaYa();
 +  const double puchi_t = Puchi::Ahora();
 +  m_puchi_esperando.store(true);
 +  while (falta())
@@ -6339,12 +6930,37 @@ index d396d31..123590c 100644
 +
 +void FifoManager::PuchiRecoger()
 +{
++  PuchiAvisaYa();
 +  if (m_gpu_mainloop.IsDone())
 +    SyncGPU(SyncGPUReason::Other);
 +}
 +
 +void FifoManager::PuchiDespertar()
 +{
++  PuchiAvisar(0, true);
++}
++
++void FifoManager::PuchiAvisaYa()
++{
++  if (m_puchi_sin_avisar)
++    PuchiAvisar(0, true);
++}
++
++void FifoManager::PuchiAvisar(u32 bytes, bool ya)
++{
++  const bool dormido = m_gpu_mainloop.PuchiDormido();
++  m_puchi_sin_avisar += bytes;
++  // Con los búferes a la mitad, sin esperar: PuchiRecoger tiene que encontrar al dibujo sin nada pendiente
++  if (dormido && !ya && m_puchi_sin_avisar < Puchi::g_avisos_juntos && PuchiOrden() &&
++      m_video_buffer_write_ptr.load() - m_video_buffer <= PUCHI_BUFER / 2 &&
++      m_fifo_aux_write_ptr - m_fifo_aux_data <= PUCHI_AUX / 2)
++  {
++    Puchi::g_avisos_guardados++;
++    return;
++  }
++  if (dormido)
++    Puchi::g_despertares++;
++  m_puchi_sin_avisar = 0;
 +  m_gpu_mainloop.Wakeup();
 +}
 +
@@ -6422,7 +7038,7 @@ index d396d31..123590c 100644
    {
      // We can't wrap around while the GPU is working on the data.
      // This should be very rare due to the reset in SyncGPU.
-@@ -253,29 +395,39 @@ void FifoManager::ReadDataFromFifoOnCPU(u32 read_ptr)
+@@ -253,29 +426,40 @@ void FifoManager::ReadDataFromFifoOnCPU(u32 read_ptr)
      if (!m_gpu_mainloop.IsRunning())
      {
        // GPU is shutting down, so the next asserts may fail
@@ -6460,6 +7076,7 @@ index d396d31..123590c 100644
 +  m_video_buffer_write_ptr = write_ptr + size;
 +  if (m_puchi_finales_tramo)
 +  {
++    m_puchi_final_visto = true;
 +    if (Puchi::g_orden_libre)
 +    {
 +      m_puchi_finales += m_puchi_finales_tramo;
@@ -6471,7 +7088,7 @@ index d396d31..123590c 100644
  }
  
  void FifoManager::ResetVideoBuffer()
-@@ -294,6 +446,17 @@ void FifoManager::RunGpuLoop()
+@@ -294,6 +478,17 @@ void FifoManager::RunGpuLoop()
  {
    m_gpu_mainloop.Run(
        [this] {
@@ -6489,7 +7106,7 @@ index d396d31..123590c 100644
          // Run events from the CPU thread.
          AsyncRequests::GetInstance()->PullEvents();
  
-@@ -400,6 +563,11 @@ void FifoManager::FlushGpu()
+@@ -400,6 +595,11 @@ void FifoManager::FlushGpu()
    if (!m_system.IsDualCoreMode() || m_use_deterministic_gpu_thread)
      return;
  
@@ -6501,7 +7118,7 @@ index d396d31..123590c 100644
    m_gpu_mainloop.Wait();
  }
  
-@@ -433,14 +601,31 @@ void FifoManager::RunGpu()
+@@ -433,14 +633,31 @@ void FifoManager::RunGpu()
      if (m_syncing_suspended)
      {
        m_syncing_suspended = false;
@@ -6535,11 +7152,12 @@ index d396d31..123590c 100644
    auto& command_processor = m_system.GetCommandProcessor();
    auto& fifo = command_processor.GetFifo();
    bool reset_simd_state = false;
-@@ -451,8 +636,25 @@ int FifoManager::RunGpuOnCpu(int ticks)
+@@ -451,8 +668,26 @@ int FifoManager::RunGpuOnCpu(int ticks)
    {
      if (m_use_deterministic_gpu_thread)
      {
 -      ReadDataFromFifoOnCPU(fifo.CPReadPointer.load(std::memory_order_relaxed));
+-      m_gpu_mainloop.Wakeup();
 +      // PuchiEmulator (v0.95.1): todo lo que haya, de una vez; lo que tarda la consola en dibujarlo se
 +      // lleva en m_puchi_fin y lo usan los avisos de token y finish (PixelEngine.cpp)
 +      const u32 ptr = fifo.CPReadPointer.load(std::memory_order_relaxed);
@@ -6552,7 +7170,8 @@ index d396d31..123590c 100644
 +      const u32 cycles = ReadDataFromFifoOnCPU(ptr, tam);
 +      if (Puchi::g_orden)
 +        m_puchi_fin = base + static_cast<s64>(cycles) * Puchi::g_orden / 16;
-       m_gpu_mainloop.Wakeup();
++      PuchiAvisar(tam, m_puchi_final_visto);
++      m_puchi_final_visto = false;
 +      if (tam > GPFifo::GATHER_PIPE_SIZE)
 +      {
 +        const u32 ultimo = ptr + tam - GPFifo::GATHER_PIPE_SIZE;
@@ -6562,7 +7181,7 @@ index d396d31..123590c 100644
      }
      else
      {
-@@ -483,6 +685,8 @@ int FifoManager::RunGpuOnCpu(int ticks)
+@@ -483,6 +718,8 @@ int FifoManager::RunGpuOnCpu(int ticks)
      fifo.CPReadWriteDistance.fetch_sub(GPFifo::GATHER_PIPE_SIZE, std::memory_order_relaxed);
    }
  
@@ -6571,7 +7190,7 @@ index d396d31..123590c 100644
    command_processor.SetCPStatusFromGPU();
  
    if (reset_simd_state)
-@@ -585,7 +789,9 @@ void FifoManager::SyncGPUCallback(Core::System& system, u64 ticks, s64 cyclesLat
+@@ -585,7 +822,9 @@ void FifoManager::SyncGPUCallback(Core::System& system, u64 ticks, s64 cyclesLat
  
  void FifoManager::SyncGPUForRegisterAccess()
  {
@@ -6583,7 +7202,7 @@ index d396d31..123590c 100644
    if (!m_system.IsDualCoreMode() || m_use_deterministic_gpu_thread)
      RunGpuOnCpu(GPU_TIME_SLOT_SIZE);
 diff --git a/Source/Core/VideoCommon/Fifo.h b/Source/Core/VideoCommon/Fifo.h
-index 2afa110..9ed29c7 100644
+index 2afa110..7bb3a8d 100644
 --- a/Source/Core/VideoCommon/Fifo.h
 +++ b/Source/Core/VideoCommon/Fifo.h
 @@ -12,6 +12,7 @@
@@ -6618,7 +7237,7 @@ index 2afa110..9ed29c7 100644
    void PushFifoAuxBuffer(const void* ptr, size_t size);
    void* PopFifoAuxBuffer(size_t size);
  
-@@ -79,19 +97,34 @@ public:
+@@ -79,19 +97,38 @@ public:
  private:
    void RefreshConfig();
    void ReadDataFromFifo(u32 read_ptr);
@@ -6629,6 +7248,10 @@ index 2afa110..9ed29c7 100644
 +  u32 PuchiTramo() const;
 +  // Una vuelta del hilo de dibujo, y el dibujo hasta ahí
 +  void PuchiVuelta();
++  // Hay `bytes` de órdenes más para el hilo de dibujo (v0.138.0, Puchi::g_avisos_juntos): si duerme, se le despierta cuando
++  // junta bastantes, o ya si con ellas acaba una imagen. PuchiAvisaYa, antes de mirar si ha acabado o de esperarlo
++  void PuchiAvisar(u32 bytes, bool ya);
++  void PuchiAvisaYa();
 +  void PuchiDibujar(const std::atomic<u8*>* hasta_atomico, u8* hasta);
    int RunGpuOnCpu(int ticks);
    int WaitForGpuThread(int ticks);
@@ -6655,7 +7278,7 @@ index 2afa110..9ed29c7 100644
    u8* m_fifo_aux_write_ptr = nullptr;
    u8* m_fifo_aux_read_ptr = nullptr;
  
-@@ -130,6 +163,23 @@ private:
+@@ -130,6 +167,25 @@ private:
    float m_config_sync_gpu_overclock = 0.0f;
  
    Core::System& m_system;
@@ -6675,12 +7298,14 @@ index 2afa110..9ed29c7 100644
 +  u32 m_puchi_finales = 0;
 +  std::atomic<u32> m_puchi_finales_hechos = 0;
 +  std::atomic<bool> m_puchi_esperando = false;
++  bool m_puchi_final_visto = false;  // lo último repasado acaba una imagen
++  u32 m_puchi_sin_avisar = 0;  // bytes repasados de los que el hilo de dibujo, dormido, no sabe nada
 +  Common::Event m_puchi_final;
  };
  
  bool AtBreakpoint(Core::System& system);
 diff --git a/Source/Core/VideoCommon/FramebufferManager.cpp b/Source/Core/VideoCommon/FramebufferManager.cpp
-index 6277598..04240f2 100644
+index 6277598..dd91dfa 100644
 --- a/Source/Core/VideoCommon/FramebufferManager.cpp
 +++ b/Source/Core/VideoCommon/FramebufferManager.cpp
 @@ -3,6 +3,7 @@
@@ -6748,6 +7373,32 @@ index 6277598..04240f2 100644
  
    return std::make_tuple(new_efb_width, new_efb_height);
  }
+@@ -1120,6 +1127,25 @@ void FramebufferManager::DoSaveState(PointerWrap& p)
+   // a frame. But whatever, MSAA doesn't exactly behave that well anyway.
+   AbstractTexture* color_texture = ResolveEFBColorTexture(m_efb_color_texture->GetRect());
+   AbstractTexture* depth_texture = ResolveEFBDepthTexture(m_efb_depth_texture->GetRect(), true);
++#ifdef __EMSCRIPTEN__
++  // PuchiEmulator (v0.138.0): WebGL no lee una profundidad; se pasa a una textura de decimales
++  if (p.IsWriteMode() && depth_texture == m_efb_depth_texture.get())
++  {
++    g_gfx->BeginUtilityDrawing();
++    depth_texture->FinishedRendering();
++    constexpr std::array<float, 4> uniforms = {{0.0f, 0.0f, 1.0f, 1.0f}};
++    g_vertex_manager->UploadUtilityUniforms(&uniforms, sizeof(uniforms));
++    g_gfx->SetAndDiscardFramebuffer(m_efb_depth_resolve_framebuffer.get());
++    g_gfx->SetViewportAndScissor(m_efb_depth_resolve_framebuffer->GetRect());
++    g_gfx->SetPipeline(m_efb_depth_cache.copy_pipeline.get());
++    g_gfx->SetTexture(0, depth_texture);
++    g_gfx->SetSamplerState(0, RenderState::GetPointSamplerState());
++    g_gfx->Draw(0, 3);
++    m_efb_depth_resolve_texture->FinishedRendering();
++    g_gfx->EndUtilityDrawing();
++    depth_texture = m_efb_depth_resolve_texture.get();
++  }
++#endif
+ 
+   // We don't want to save these as rendertarget textures, just the data itself when deserializing.
+   const TextureConfig color_texture_config(
 diff --git a/Source/Core/VideoCommon/FramebufferManager.h b/Source/Core/VideoCommon/FramebufferManager.h
 index 9f10918..3a4fd35 100644
 --- a/Source/Core/VideoCommon/FramebufferManager.h
@@ -7187,11 +7838,132 @@ index 6dfc855..1070248 100644
    void SetTokenFinish_OnMainThread(u64 userdata, s64 cycles_late);
  
 diff --git a/Source/Core/VideoCommon/PixelShaderGen.cpp b/Source/Core/VideoCommon/PixelShaderGen.cpp
-index 669d80e..a33cd05 100644
+index 669d80e..15311a6 100644
 --- a/Source/Core/VideoCommon/PixelShaderGen.cpp
 +++ b/Source/Core/VideoCommon/PixelShaderGen.cpp
-@@ -344,6 +344,14 @@ void WritePixelShaderCommonHeader(ShaderCode& out, APIType api_type,
-   out.Write("SAMPLER_BINDING(0) uniform sampler2DArray samp[8];\n");
+@@ -7,6 +7,7 @@
+ #include "Common/CommonTypes.h"
+ #include "Common/EnumMap.h"
+ #include "Common/Logging/Log.h"
++#include "Core/Puchi.h"
+ #include "VideoCommon/BPMemory.h"
+ #include "VideoCommon/BoundingBox.h"
+ #include "VideoCommon/DriverDetails.h"
+@@ -319,8 +320,100 @@ void ClearUnusedPixelShaderUidBits(APIType api_type, const ShaderHostConfig& hos
+   uid_data->bounding_box &= host_config.bounding_box && host_config.backend_bbox;
+ }
+ 
++// PuchiEmulator (v0.138.0): el recorrido es el de WriteFragmentBody y WriteStage. Un registro del combinador solo se
++// lee de los parámetros si una etapa lo usa antes de que otra lo escriba
++PuchiLeidosPixeles PuchiLeidos(const pixel_shader_uid_data& uid)
++{
++  PuchiLeidosPixeles l;
++  const u32 etapas = uid.genMode_numtevstages + 1;
++  const u32 coordenadas = uid.genMode_numtexgens;
++  const auto lee = [&](u32 coordenada, u32 textura) {
++    if (coordenada >= coordenadas)
++      coordenada = 0;
++    l.texturas |= 1u << textura;
++    l.coordenadas |= 1u << coordenada;
++    if (l.textura_de[coordenada] < 0)
++      l.textura_de[coordenada] = static_cast<s8>(textura);
++  };
++  if (coordenadas > 0)
++  {
++    for (u32 i = 0; i < uid.genMode_numindstages; i++)
++      if (uid.nIndirectStagesUsed & (1u << i))
++        lee(uid.GetTevindirefCoord(i), uid.GetTevindirefMap(i));
++  }
++  else
++  {
++    // Sin coordenadas, las indirectas también se leen (en la 0)
++    for (u32 i = 0; i < uid.genMode_numindstages; i++)
++      if (uid.nIndirectStagesUsed & (1u << i))
++        l.texturas |= 1u << uid.GetTevindirefMap(i);
++  }
++  l.indirectas = uid.genMode_numindstages != 0;
++
++  std::array<u8, 4> escrito{};
++  bool suma_la_anterior = false;
++  for (u32 n = 0; n < etapas; n++)
++    suma_la_anterior |= TevStageIndirect{.hex = uid.stagehash[n].tevind}.fb_addprev != 0;
++  const auto lee_registro = [&](u32 registro, u8 parte) {
++    l.colores[registro] |= parte & ~escrito[registro];
++  };
++  for (u32 n = 0; n < etapas; n++)
++  {
++    const auto& e = uid.stagehash[n];
++    if (coordenadas > 0)
++    {
++      if (e.tevorders_enable)
++        lee(e.tevorders_texcoord, e.tevorders_texmap);
++      else if (suma_la_anterior)
++        l.coordenadas |= 1u << (e.tevorders_texcoord < coordenadas ? e.tevorders_texcoord : 0);
++    }
++    TevStageCombiner::ColorCombiner cc;
++    TevStageCombiner::AlphaCombiner ac;
++    cc.hex = e.cc;
++    ac.hex = e.ac;
++    bool konst_color = false, konst_alfa = false;
++    for (const TevColorArg a : {cc.a.Value(), cc.b.Value(), cc.c.Value(), cc.d.Value()})
++    {
++      if (a <= TevColorArg::Alpha2)
++        lee_registro(static_cast<u32>(a) / 2, static_cast<u32>(a) & 1 ? 2 : 1);
++      konst_color |= a == TevColorArg::Konst;
++    }
++    for (const TevAlphaArg a : {ac.a.Value(), ac.b.Value(), ac.c.Value(), ac.d.Value()})
++    {
++      if (a <= TevAlphaArg::Alpha2)
++        lee_registro(static_cast<u32>(a), 2);
++      konst_alfa |= a == TevAlphaArg::Konst;
++    }
++    const u32 kc = static_cast<u32>(e.tevksel_kc), ka = static_cast<u32>(e.tevksel_ka);
++    if (konst_color && kc >= 0x10)
++      l.constantes[kc & 3] |= 1u << ((kc - 0x10) >> 2);
++    else if (konst_color && kc >= 0xc)
++      l.constantes[kc & 3] |= 7;
++    if (konst_alfa && ka >= 0x10)
++      l.constantes[ka & 3] |= 1u << ((ka - 0x10) >> 2);
++    escrito[static_cast<u32>(cc.dest.Value())] |= 1;
++    escrito[static_cast<u32>(ac.dest.Value())] |= 2;
++  }
++
++  // Lo que mira WriteAlphaTest, y el alfa fijo de destino
++  const auto con_referencia = [](CompareMode m) {
++    return m != CompareMode::Never && m != CompareMode::Always;
++  };
++  if (uid.Pretest == AlphaTestResult::Undetermined ||
++      (uid.Pretest == AlphaTestResult::Fail && uid.ztest == EmulatedZ::Late))
++  {
++    l.alfa |= (con_referencia(uid.alpha_test_comp0) ? 1 : 0) |
++              (con_referencia(uid.alpha_test_comp1) ? 2 : 0);
++  }
++  if (uid.useDstAlpha)
++    l.alfa |= 8;
++  l.niebla = uid.fog_fsel != FogType::Off;
++  return l;
++}
++
+ void WritePixelShaderCommonHeader(ShaderCode& out, APIType api_type,
+-                                  const ShaderHostConfig& host_config, bool bounding_box)
++                                  const ShaderHostConfig& host_config, bool bounding_box,
++                                  int texturas)
+ {
+   // dot product for integer vectors
+   out.Write("int idot(int3 x, int3 y)\n"
+@@ -341,9 +434,24 @@ void WritePixelShaderCommonHeader(ShaderCode& out, APIType api_type,
+             "int3 iround(float3 x) {{ return int3(round(x)); }}\n"
+             "int4 iround(float4 x) {{ return int4(round(x)); }}\n\n");
+ 
+-  out.Write("SAMPLER_BINDING(0) uniform sampler2DArray samp[8];\n");
++  // Con las ocho en una tabla, WebGL repasa y enlaza las ocho en cada cambio, aunque el sombreador lea una
++  // (v0.138.0)
++  if (texturas < 0)
++    out.Write("SAMPLER_BINDING(0) uniform sampler2DArray samp[8];\n");
++  else
++    for (u32 i = 0; i < 8; i++)
++      if (texturas & (1 << i))
++        out.Write("SAMPLER_BINDING({0}) uniform sampler2DArray samp{0};\n", i);
    out.Write("\n");
  
 +  // PuchiEmulator (v0.95.3): en Metal un bool ocupa un byte y en std140, cuatro. Con un solo bool en el
@@ -7205,7 +7977,7 @@ index 669d80e..a33cd05 100644
    out.Write("UBO_BINDING(std140, 1) uniform PSBlock {{\n");
  
    out.Write("\tint4 " I_COLORS "[4];\n"
-@@ -365,24 +373,35 @@ void WritePixelShaderCommonHeader(ShaderCode& out, APIType api_type,
+@@ -365,24 +473,35 @@ void WritePixelShaderCommonHeader(ShaderCode& out, APIType api_type,
              "\tuint  bpmem_fogRangeBase;\n"
              "\tuint  bpmem_dstalpha;\n"
              "\tuint  bpmem_ztex_op;\n"
@@ -7249,6 +8021,184 @@ index 669d80e..a33cd05 100644
    out.Write("#define bpmem_combiners(i) (bpmem_pack1[(i)].xy)\n"
              "#define bpmem_tevind(i) (bpmem_pack1[(i)].z)\n"
              "#define bpmem_iref(i) (bpmem_pack1[(i)].w)\n"
+@@ -548,9 +667,20 @@ uint WrapCoord(int coord, uint wrap, int size) {{
+ 
+   if (!host_config.manual_texture_sampling)
+   {
+-    out.Write("  float size_s = float(" I_TEXDIMS "[texmap].x * 128);\n"
+-              "  float size_t = float(" I_TEXDIMS "[texmap].y * 128);\n"
+-              "  float3 coords = float3(float(uv.x) / size_s, float(uv.y) / size_t, layer);\n");
++    if (Puchi::g_medida_textura)
++    {
++      // Un 0 es que la textura mide lo mismo que en la consola (v0.138.0): se le pregunta a ella
++      out.Write("  int2 medida = " I_TEXDIMS "[texmap].xy;\n"
++                "  if (medida.x == 0) medida = textureSize(tex, 0).xy;\n"
++                "  float size_s = float(medida.x * 128);\n"
++                "  float size_t = float(medida.y * 128);\n");
++    }
++    else
++    {
++      out.Write("  float size_s = float(" I_TEXDIMS "[texmap].x * 128);\n"
++                "  float size_t = float(" I_TEXDIMS "[texmap].y * 128);\n");
++    }
++    out.Write("  float3 coords = float3(float(uv.x) / size_s, float(uv.y) / size_t, layer);\n");
+     if (!host_config.backend_sampler_lod_bias)
+     {
+       out.Write("  uint texmode0 = samp_texmode0(texmap);\n"
+@@ -764,10 +894,15 @@ ShaderCode GeneratePixelShaderCode(APIType api_type, const ShaderHostConfig& hos
+   // Stuff that is shared between ubershaders and pixelgen.
+   WriteBitfieldExtractHeader(out, api_type, host_config);
+ 
+-  WritePixelShaderCommonHeader(out, api_type, host_config, uid_data->bounding_box);
++  const bool sueltas = Puchi::g_texturas_sueltas;
++  WritePixelShaderCommonHeader(out, api_type, host_config, uid_data->bounding_box,
++                               sueltas ? PuchiLeidos(*uid_data).texturas : -1);
+ 
+-  out.Write("\n#define sampleTextureWrapper(texmap, uv, layer) "
+-            "sampleTexture(texmap, samp[texmap], uv, layer)\n");
++  if (!sueltas)
++  {
++    out.Write("\n#define sampleTextureWrapper(texmap, uv, layer) "
++              "sampleTexture(texmap, samp[texmap], uv, layer)\n");
++  }
+ 
+   if (uid_data->ztest == EmulatedZ::ForcedEarly)
+   {
+@@ -1382,9 +1517,14 @@ static void WriteStage(ShaderCode& out, const pixel_shader_uid_data* uid_data, i
+ 
+   if (stage.tevorders_enable && uid_data->genMode_numtexgens > 0)
+   {
++    const bool sueltas = Puchi::g_texturas_sueltas;
+     // Generate swizzle string to represent the texture color channel swapping
+-    out.Write("\trawtextemp = sampleTextureWrapper({}u, tevcoord.xy, layer);\n",
+-              stage.tevorders_texmap);
++    if (sueltas)
++      out.Write("\trawtextemp = sampleTexture({0}u, samp{0}, tevcoord.xy, layer);\n",
++                stage.tevorders_texmap);
++    else
++      out.Write("\trawtextemp = sampleTextureWrapper({}u, tevcoord.xy, layer);\n",
++                stage.tevorders_texmap);
+     out.Write("\ttextemp = rawtextemp.{}{}{}{};\n", rgba_swizzle[stage.tex_swap_r],
+               rgba_swizzle[stage.tex_swap_g], rgba_swizzle[stage.tex_swap_b],
+               rgba_swizzle[stage.tex_swap_a]);
+@@ -1921,6 +2061,7 @@ void WriteFragmentBody(APIType api_type, const ShaderHostConfig& host_config,
+   const bool per_pixel_lighting = host_config.per_pixel_lighting;
+   const bool stereo = host_config.stereo;
+   const u32 numStages = uid_data->genMode_numtevstages + 1;
++  const bool sueltas = Puchi::g_texturas_sueltas;
+ 
+   out.Write("\tvec4 col0 = frag_input.color_0;\n");
+   out.Write("\tvec4 col1 = frag_input.color_1;\n");
+@@ -1975,13 +2116,28 @@ void WriteFragmentBody(APIType api_type, const ShaderHostConfig& host_config,
+   else
+   {
+     out.SetConstantsUsed(C_TEXDIMS, C_TEXDIMS + uid_data->genMode_numtexgens - 1);
++    // Casi siempre la escala de una coordenada es la medida de la textura que se lee con ella (v0.138.0): entonces
++    // va a 0 en los parámetros y se le pregunta a la textura
++    const PuchiLeidosPixeles leidos = PuchiLeidos(*uid_data);
++    const auto con_medida = [&](u32 i) {
++      return Puchi::g_medida_textura && !host_config.manual_texture_sampling && leidos.textura_de[i] >= 0;
++    };
+     for (u32 i = 0; i < uid_data->genMode_numtexgens; ++i)
+     {
++      if (con_medida(i))
++      {
++        out.Write("\tint2 escala{0} = " I_TEXDIMS "[{0}].zw;\n"
++                  "\tif (escala{0}.x == 0) escala{0} = textureSize({1}, 0).xy;\n",
++                  i, fmt::format(fmt::runtime(sueltas ? "samp{}" : "samp[{}]"), leidos.textura_de[i]));
++      }
+       out.Write("\tint2 fixpoint_uv{} = int2(", i);
+       out.Write("(frag_input.tex{}.z == 0.0 ? frag_input.tex{}.xy : frag_input.tex{}.xy / "
+                 "frag_input.tex{}.z)",
+                 i, i, i, i);
+-      out.Write(" * float2(" I_TEXDIMS "[{}].zw * 128));\n", i);
++      if (con_medida(i))
++        out.Write(" * float2(escala{} * 128));\n", i);
++      else
++        out.Write(" * float2(" I_TEXDIMS "[{}].zw * 128));\n", i);
+       // TODO: S24 overflows here?
+     }
+   }
+@@ -2004,8 +2160,12 @@ void WriteFragmentBody(APIType api_type, const ShaderHostConfig& host_config,
+       out.Write("\ttempcoord = fixpoint_uv{} >> " I_INDTEXSCALE "[{}].{};\n", texcoord, i / 2,
+                 (i & 1) ? "zw" : "xy");
+ 
+-      out.Write("\tint3 iindtex{0} = sampleTextureWrapper({1}u, tempcoord, layer).abg;\n", i,
+-                texmap);
++      if (sueltas)
++        out.Write("\tint3 iindtex{0} = sampleTexture({1}u, samp{1}, tempcoord, layer).abg;\n", i,
++                  texmap);
++      else
++        out.Write("\tint3 iindtex{0} = sampleTextureWrapper({1}u, tempcoord, layer).abg;\n", i,
++                  texmap);
+     }
+   }
+ 
+diff --git a/Source/Core/VideoCommon/PixelShaderGen.h b/Source/Core/VideoCommon/PixelShaderGen.h
+index f8c0fa9..a872dba 100644
+--- a/Source/Core/VideoCommon/PixelShaderGen.h
++++ b/Source/Core/VideoCommon/PixelShaderGen.h
+@@ -158,6 +158,23 @@ struct pixel_shader_uid_data
+ 
+ using PixelShaderUid = ShaderUid<pixel_shader_uid_data>;
+ 
++// Lo que lee de sus parámetros el sombreador de píxeles de este uid (v0.138.0)
++struct PuchiLeidosPixeles
++{
++  // Por registro del combinador (previo, 0, 1 y 2) y por constante: bit 0, el color; bit 1, el alfa. En las
++  // constantes, un bit por componente
++  std::array<u8, 4> colores{};
++  std::array<u8, 4> constantes{};
++  u8 alfa = 0;          // un bit por componente
++  u8 texturas = 0;      // las que lee
++  u8 coordenadas = 0;   // las que usa
++  bool niebla = false;
++  bool indirectas = false;
++  // La primera textura que se lee con cada coordenada, -1 si ninguna
++  std::array<s8, 8> textura_de{-1, -1, -1, -1, -1, -1, -1, -1};
++};
++PuchiLeidosPixeles PuchiLeidos(const pixel_shader_uid_data& uid);
++
+ struct CustomPixelContents
+ {
+   std::string_view shader = "";
+@@ -168,7 +185,8 @@ ShaderCode GeneratePixelShaderCode(APIType api_type, const ShaderHostConfig& hos
+                                    const pixel_shader_uid_data* uid_data,
+                                    CustomPixelContents custom_contents);
+ void WritePixelShaderCommonHeader(ShaderCode& out, APIType api_type,
+-                                  const ShaderHostConfig& host_config, bool bounding_box);
++                                  const ShaderHostConfig& host_config, bool bounding_box,
++                                  int texturas = -1);
+ void WriteFragmentBody(APIType api_type, const ShaderHostConfig& host_config,
+                        const pixel_shader_uid_data* uid_data, ShaderCode& out);
+ void ClearUnusedPixelShaderUidBits(APIType api_type, const ShaderHostConfig& host_config,
+diff --git a/Source/Core/VideoCommon/PixelShaderManager.cpp b/Source/Core/VideoCommon/PixelShaderManager.cpp
+index d2bdadb..2ab830e 100644
+--- a/Source/Core/VideoCommon/PixelShaderManager.cpp
++++ b/Source/Core/VideoCommon/PixelShaderManager.cpp
+@@ -7,6 +7,7 @@
+ 
+ #include "Common/ChunkFile.h"
+ #include "Common/CommonTypes.h"
++#include "Core/Puchi.h"
+ #include "VideoCommon/FramebufferManager.h"
+ #include "VideoCommon/VideoCommon.h"
+ #include "VideoCommon/VideoConfig.h"
+@@ -277,6 +278,14 @@ void PixelShaderManager::SetTexDims(int texmapid, u32 width, u32 height)
+ 
+ void PixelShaderManager::SetSamplerState(int texmapid, u32 tm0, u32 tm1)
+ {
++  // Los sombreadores solo miran de aquí el sesgo de los niveles; lo demás ya lo lleva el muestreador (v0.138.0)
++  if (Puchi::g_pixeles_justos && g_ActiveConfig.bFastTextureSampling)
++  {
++    SamplerState::TM0 sesgo{};
++    sesgo.lod_bias = SamplerState::TM0{.hex = tm0}.lod_bias.Value();
++    tm0 = sesgo.hex;
++    tm1 = 0;
++  }
+   if (constants.pack2[texmapid][2] != tm0 || constants.pack2[texmapid][3] != tm1)
+     dirty = true;
+ 
 diff --git a/Source/Core/VideoCommon/Present.cpp b/Source/Core/VideoCommon/Present.cpp
 index 41d05f3..1219b18 100644
 --- a/Source/Core/VideoCommon/Present.cpp
@@ -7744,10 +8694,28 @@ index c76f7da..e7eea36 100644
    Common::LinearDiskCache<SerializedGXUberPipelineUid, u8> m_gx_uber_pipeline_disk_cache;
  
 diff --git a/Source/Core/VideoCommon/TextureCacheBase.cpp b/Source/Core/VideoCommon/TextureCacheBase.cpp
-index b84fceb..c4ba911 100644
+index b84fceb..a4d89a8 100644
 --- a/Source/Core/VideoCommon/TextureCacheBase.cpp
 +++ b/Source/Core/VideoCommon/TextureCacheBase.cpp
-@@ -30,6 +30,7 @@
+@@ -4,6 +4,7 @@
+ #include "VideoCommon/TextureCacheBase.h"
+ 
+ #include <algorithm>
++#include <bit>
+ #include <chrono>
+ #include <cmath>
+ #include <cstring>
+@@ -14,6 +15,9 @@
+ 
+ #include <fmt/format.h>
+ 
++#ifdef __EMSCRIPTEN__
++#include "Common/GL/GLExtensions/PuchiCola.h"
++#endif
+ #include "Common/Align.h"
+ #include "Common/Assert.h"
+ #include "Common/ChunkFile.h"
+@@ -30,6 +34,7 @@
  #include "Core/FifoPlayer/FifoPlayer.h"
  #include "Core/FifoPlayer/FifoRecorder.h"
  #include "Core/HW/Memmap.h"
@@ -7755,7 +8723,7 @@ index b84fceb..c4ba911 100644
  #include "Core/System.h"
  
  #include "VideoCommon/AbstractFramebuffer.h"
-@@ -45,6 +46,7 @@
+@@ -45,6 +50,7 @@
  #include "VideoCommon/OpcodeDecoding.h"
  #include "VideoCommon/PixelShaderManager.h"
  #include "VideoCommon/Present.h"
@@ -7763,7 +8731,7 @@ index b84fceb..c4ba911 100644
  #include "VideoCommon/Resources/CustomResourceManager.h"
  #include "VideoCommon/ShaderCache.h"
  #include "VideoCommon/Statistics.h"
-@@ -172,8 +174,27 @@ void TextureCacheBase::OnConfigChanged(const VideoConfig& config)
+@@ -172,8 +178,27 @@ void TextureCacheBase::OnConfigChanged(const VideoConfig& config)
    SetBackupConfig(config);
  }
  
@@ -7791,7 +8759,7 @@ index b84fceb..c4ba911 100644
    TexAddrCache::iterator iter = m_textures_by_address.begin();
    TexAddrCache::iterator tcend = m_textures_by_address.end();
    while (iter != tcend)
-@@ -333,11 +354,49 @@ void TextureCacheBase::RenderPaletteEntry(u32 texel_buffer_offset, const RcTcach
+@@ -333,11 +358,49 @@ void TextureCacheBase::RenderPaletteEntry(u32 texel_buffer_offset, const RcTcach
    g_gfx->SetPipeline(pipeline);
    g_gfx->SetTexture(1, texture);
    g_gfx->SetSamplerState(1, RenderState::GetPointSamplerState());
@@ -7841,7 +8809,16 @@ index b84fceb..c4ba911 100644
  RcTcacheEntry TextureCacheBase::CreateReinterpretEntry(const RcTcacheEntry& existing_entry,
                                                         TextureFormat new_format)
  {
-@@ -781,6 +840,91 @@ void TextureCacheBase::OnFrameEnd()
+@@ -438,6 +501,8 @@ bool TextureCacheBase::CheckReadbackTexture(u32 width, u32 height, AbstractTextu
+                                AbstractTextureType::Texture_2DArray);
+   m_readback_texture.reset();
+   m_readback_texture = g_gfx->CreateStagingTexture(StagingTextureType::Readback, staging_config);
++  if (m_readback_texture)
++    m_readback_texture->puchi_directa = true;
+   return m_readback_texture != nullptr;
+ }
+ 
+@@ -781,6 +846,91 @@ void TextureCacheBase::OnFrameEnd()
    FlushEFBCopies();
  
    Cleanup(g_presenter->FrameCount());
@@ -7933,16 +8910,22 @@ index b84fceb..c4ba911 100644
  }
  
  void TCacheEntry::DoState(PointerWrap& p)
-@@ -1196,7 +1340,7 @@ void TextureCacheBase::BindTextures(BitSet32 used_textures,
+@@ -1196,8 +1346,13 @@ void TextureCacheBase::BindTextures(BitSet32 used_textures,
      const RcTcacheEntry& tentry = m_bound_textures[i];
      if (used_textures[i] && tentry)
      {
 -      g_gfx->SetTexture(i, tentry->texture.get());
-+      g_gfx->SetTexture(i, tentry->puchi_textura ? tentry->puchi_textura : tentry->texture.get());
++      const AbstractTexture* const textura =
++          tentry->puchi_textura ? tentry->puchi_textura : tentry->texture.get();
++      g_gfx->SetTexture(i, textura);
        pixel_shader_manager.SetTexDims(i, tentry->native_width, tentry->native_height);
++      const bool suya = textura->GetWidth() == tentry->native_width &&
++                        textura->GetHeight() == tentry->native_height;
++      Puchi::g_medida_suya = static_cast<u8>((Puchi::g_medida_suya & ~(1u << i)) | (u32(suya) << i));
  
        auto& state = samplers[i];
-@@ -1371,6 +1515,8 @@ RcTcacheEntry TextureCacheBase::Load(u32 stage)
+       g_gfx->SetSamplerState(i, state);
+@@ -1371,6 +1526,8 @@ RcTcacheEntry TextureCacheBase::Load(u32 stage)
  
  RcTcacheEntry TextureCacheBase::LoadImpl(u32 stage, bool force_reload)
  {
@@ -7951,7 +8934,7 @@ index b84fceb..c4ba911 100644
    // if this stage was not invalidated by changes to texture registers, keep the current texture
    if (!force_reload && TMEM::IsValid(stage) && m_bound_textures[stage])
    {
-@@ -1393,6 +1539,9 @@ RcTcacheEntry TextureCacheBase::LoadImpl(u32 stage, bool force_reload)
+@@ -1393,6 +1550,9 @@ RcTcacheEntry TextureCacheBase::LoadImpl(u32 stage, bool force_reload)
      // FIXME: this doesn't correctly handle textures from tmem.
      if (!entry->invalidated && entry->base_hash == entry->CalculateHash())
      {
@@ -7961,7 +8944,7 @@ index b84fceb..c4ba911 100644
        return entry;
      }
    }
-@@ -1415,6 +1564,8 @@ RcTcacheEntry TextureCacheBase::LoadImpl(u32 stage, bool force_reload)
+@@ -1415,6 +1575,8 @@ RcTcacheEntry TextureCacheBase::LoadImpl(u32 stage, bool force_reload)
        action->OnTextureLoad(&texture_load);
      }
    }
@@ -7970,7 +8953,7 @@ index b84fceb..c4ba911 100644
    m_bound_textures[texture_info.GetStage()] = entry;
  
    // We need to keep track of invalided textures until they have actually been replaced or
-@@ -1616,23 +1767,55 @@ RcTcacheEntry TextureCacheBase::GetTexture(const int textureCacheSafetyColorSamp
+@@ -1616,23 +1778,55 @@ RcTcacheEntry TextureCacheBase::GetTexture(const int textureCacheSafetyColorSamp
      ++iter;
    }
  
@@ -8036,7 +9019,7 @@ index b84fceb..c4ba911 100644
      }
  
      if (decoded_entry)
-@@ -1641,13 +1824,21 @@ RcTcacheEntry TextureCacheBase::GetTexture(const int textureCacheSafetyColorSamp
+@@ -1641,13 +1835,21 @@ RcTcacheEntry TextureCacheBase::GetTexture(const int textureCacheSafetyColorSamp
  
    if (unconverted_copy != m_textures_by_address.end())
    {
@@ -8062,7 +9045,7 @@ index b84fceb..c4ba911 100644
        return decoded_entry;
      }
    }
-@@ -1952,6 +2143,9 @@ static void GetDisplayRectForXFBEntry(TCacheEntry* entry, u32 width, u32 height,
+@@ -1952,6 +2154,9 @@ static void GetDisplayRectForXFBEntry(TCacheEntry* entry, u32 width, u32 height,
  RcTcacheEntry TextureCacheBase::GetXFBTexture(u32 address, u32 width, u32 height, u32 stride,
                                                MathUtil::Rectangle<int>* display_rect)
  {
@@ -8072,7 +9055,7 @@ index b84fceb..c4ba911 100644
    // Compute total texture size. XFB textures aren't tiled, so this is simple.
    const u32 total_size = height * stride;
  
-@@ -2261,6 +2455,8 @@ bool TextureCacheBase::CopyFilterCanOverflow(const std::array<u32, 3>& coefficie
+@@ -2261,6 +2466,8 @@ bool TextureCacheBase::CopyFilterCanOverflow(const std::array<u32, 3>& coefficie
  
  void TextureCacheBase::CopyRenderTargetToTexture(FramebufferCopyResolvedData& resolved_data)
  {
@@ -8081,7 +9064,7 @@ index b84fceb..c4ba911 100644
    // Emulation methods:
    //
    // - EFB to RAM:
-@@ -2593,6 +2789,7 @@ TextureCacheBase::AllocateTexture(const TextureConfig& config)
+@@ -2593,6 +2800,7 @@ TextureCacheBase::AllocateTexture(const TextureConfig& config)
      return std::move(entry);
    }
  
@@ -8089,7 +9072,92 @@ index b84fceb..c4ba911 100644
    std::unique_ptr<AbstractTexture> texture = g_gfx->CreateTexture(config);
    if (!texture)
    {
-@@ -3031,7 +3228,7 @@ void TextureCacheBase::ApplyMaterialToCacheEntry(const VideoCommon::MaterialReso
+@@ -2747,6 +2955,36 @@ bool TextureCacheBase::CreateUtilityTextures()
+   return true;
+ }
+ 
++// PuchiEmulator (v0.138.0): F-Zero GX copia dos veces el sitio donde dibuja cada coche pequeño, la segunda solo para que se
++// borre. Si el trozo que se copia está pendiente de borrar entero (PuchiGL::BorrarTarde), todos sus puntos son de ese color:
++// se copia de una textura de un punto y la imagen no se toca. El trozo va con margen si la copia puede leer las filas de
++// al lado
++AbstractTexture* TextureCacheBase::PuchiTexturaBorrada(const MathUtil::Rectangle<int>& rect)
++{
++#ifdef __EMSCRIPTEN__
++  std::array<u8, 4> color;
++  if (!PuchiGL::BorradoEn(rect.left, rect.top, rect.GetWidth(), rect.GetHeight(), color.data()))
++    return nullptr;
++  for (auto& t : m_puchi_borradas)
++  {
++    if (t.first == color)
++      return t.second.get();
++  }
++  if (m_puchi_borradas.size() >= 32)
++    return nullptr;
++  auto textura = g_gfx->CreateTexture(
++      TextureConfig(1, 1, 1, 1, 1, AbstractTextureFormat::RGBA8, 0, AbstractTextureType::Texture_2DArray),
++      "Color borrado");
++  if (!textura)
++    return nullptr;
++  textura->Load(0, 1, 1, 1, color.data(), color.size());
++  textura->puchi_lleno[1] = std::bit_cast<u32>(color);
++  return m_puchi_borradas.emplace_back(color, std::move(textura)).second.get();
++#else
++  return nullptr;
++#endif
++}
++
+ void TextureCacheBase::CopyEFBToCacheEntry(RcTcacheEntry& entry, bool is_depth_copy,
+                                            const MathUtil::Rectangle<int>& src_rect,
+                                            bool scale_by_half, bool linear_filter,
+@@ -2770,9 +3008,29 @@ void TextureCacheBase::CopyEFBToCacheEntry(RcTcacheEntry& entry, bool is_depth_c
+   const auto scaled_src_rect = g_framebuffer_manager->ConvertEFBRectangle(src_rect);
+   const auto framebuffer_rect = g_gfx->ConvertFramebufferRectangle(
+       scaled_src_rect, g_framebuffer_manager->GetEFBFramebuffer());
+-  AbstractTexture* src_texture =
+-      is_depth_copy ? g_framebuffer_manager->ResolveEFBDepthTexture(framebuffer_rect) :
+-                      g_framebuffer_manager->ResolveEFBColorTexture(framebuffer_rect);
++  auto con_margen = framebuffer_rect;
++  const int margen = static_cast<int>(std::ceil(g_framebuffer_manager->GetEFBScale())) + 1;
++  con_margen.top -= clamp_top ? 0 : margen;
++  con_margen.bottom += clamp_bottom ? 0 : margen;
++  AbstractTexture* src_texture = is_depth_copy ? nullptr : PuchiTexturaBorrada(con_margen);
++  // De un trozo recién borrado: no hace falta ir a la imagen (v0.138.0)
++  const bool borrada = src_texture != nullptr;
++  std::array<u32, 6> lleno{};
++  if (borrada)
++  {
++    // Esa copia en la misma textura y del mismo color, una y otra vez: la que ya está llena de él se queda como está
++    lleno = {1u | u32(is_intensity) << 1 | u32(scale_by_half) << 2 | static_cast<u32>(dst_format) << 8 |
++                 static_cast<u32>(bpmem.zcontrol.pixel_format.Value()) << 16,
++             src_texture->puchi_lleno[1], std::bit_cast<u32>(gamma), filter_coefficients[0],
++             filter_coefficients[1], filter_coefficients[2]};
++    if (Puchi::g_copias_repetidas && entry->texture->puchi_lleno == lleno)
++      return;
++  }
++  else
++  {
++    src_texture = is_depth_copy ? g_framebuffer_manager->ResolveEFBDepthTexture(framebuffer_rect) :
++                                  g_framebuffer_manager->ResolveEFBColorTexture(framebuffer_rect);
++  }
+ 
+   g_gfx->BeginUtilityDrawing();
+   src_texture->FinishedRendering();
+@@ -2816,11 +3074,12 @@ void TextureCacheBase::CopyEFBToCacheEntry(RcTcacheEntry& entry, bool is_depth_c
+   g_gfx->SetViewportAndScissor(entry->framebuffer->GetRect());
+   g_gfx->SetPipeline(copy_pipeline);
+   g_gfx->SetTexture(0, src_texture);
+-  g_gfx->SetSamplerState(0, linear_filter ? RenderState::GetLinearSamplerState() :
+-                                            RenderState::GetPointSamplerState());
++  g_gfx->SetSamplerState(0, linear_filter && !borrada ? RenderState::GetLinearSamplerState() :
++                                                        RenderState::GetPointSamplerState());
+   g_gfx->Draw(0, 3);
+   g_gfx->EndUtilityDrawing();
+   entry->texture->FinishedRendering();
++  entry->texture->puchi_lleno = lleno;
+ }
+ 
+ void TextureCacheBase::CopyEFB(AbstractStagingTexture* dst,
+@@ -3031,7 +3290,7 @@ void TextureCacheBase::ApplyMaterialToCacheEntry(const VideoCommon::MaterialReso
    uniforms.source_layer = 0;
    uniforms.time = 0;
    uniforms.graphics_api = static_cast<s32>(g_backend_info.api_type);
@@ -8098,7 +9166,7 @@ index b84fceb..c4ba911 100644
  
    Common::UniqueBuffer<u8> uniform_buffer(custom_uniforms.size() + sizeof(uniforms));
    std::memcpy(uniform_buffer.data(), &uniforms, sizeof(uniforms));
-@@ -3142,7 +3339,7 @@ int TCacheEntry::HashSampleSize() const
+@@ -3142,7 +3401,7 @@ int TCacheEntry::HashSampleSize() const
    return g_ActiveConfig.iSafeTextureCache_ColorSamples;
  }
  
@@ -8107,7 +9175,7 @@ index b84fceb..c4ba911 100644
  {
    const u32 bytes_per_row = BytesPerRow();
    const u32 hash_sample_size = HashSampleSize();
-@@ -3153,7 +3350,7 @@ u64 TCacheEntry::CalculateHash() const
+@@ -3153,7 +3412,7 @@ u64 TCacheEntry::CalculateHash() const
    u8* ptr = memory.GetPointerForRange(addr, size_in_bytes);
    if (memory_stride == bytes_per_row)
    {
@@ -8116,7 +9184,7 @@ index b84fceb..c4ba911 100644
    }
    else
    {
-@@ -3172,7 +3369,7 @@ u64 TCacheEntry::CalculateHash() const
+@@ -3172,7 +3431,7 @@ u64 TCacheEntry::CalculateHash() const
      {
        // Multiply by a prime number to mix the hash up a bit. This prevents identical blocks from
        // canceling each other out
@@ -8126,7 +9194,7 @@ index b84fceb..c4ba911 100644
      }
      return temp_hash;
 diff --git a/Source/Core/VideoCommon/TextureCacheBase.h b/Source/Core/VideoCommon/TextureCacheBase.h
-index 529ede1..90e0b15 100644
+index 529ede1..a8c469a 100644
 --- a/Source/Core/VideoCommon/TextureCacheBase.h
 +++ b/Source/Core/VideoCommon/TextureCacheBase.h
 @@ -19,6 +19,7 @@
@@ -8196,7 +9264,16 @@ index 529ede1..90e0b15 100644
    // Minimal version of TCacheEntry just for TexPool
    struct TexPoolEntry
    {
-@@ -520,6 +550,19 @@ private:
+@@ -405,6 +435,8 @@ protected:
+                        const MathUtil::Rectangle<int>& src_rect, bool scale_by_half,
+                        bool linear_filter, float y_scale, float gamma, bool clamp_top,
+                        bool clamp_bottom, const std::array<u32, 3>& filter_coefficients);
++  AbstractTexture* PuchiTexturaBorrada(const MathUtil::Rectangle<int>& rect);
++  std::vector<std::pair<std::array<u8, 4>, std::unique_ptr<AbstractTexture>>> m_puchi_borradas;
+   virtual void CopyEFBToCacheEntry(RcTcacheEntry& entry, bool is_depth_copy,
+                                    const MathUtil::Rectangle<int>& src_rect, bool scale_by_half,
+                                    bool linear_filter, EFBCopyFormat dst_format, bool is_intensity,
+@@ -520,6 +552,19 @@ private:
    TexPool m_texture_pool;
    u64 m_last_entry_id = 0;
  
@@ -8995,7 +10072,7 @@ index 7c1f916..a768c5e 100644
    }
  
 diff --git a/Source/Core/VideoCommon/VertexManagerBase.h b/Source/Core/VideoCommon/VertexManagerBase.h
-index 84d0c54..4323097 100644
+index 84d0c54..e1ad3f0 100644
 --- a/Source/Core/VideoCommon/VertexManagerBase.h
 +++ b/Source/Core/VideoCommon/VertexManagerBase.h
 @@ -99,9 +99,17 @@ public:
@@ -9016,6 +10093,15 @@ index 84d0c54..4323097 100644
    static constexpr u32 TEXEL_STREAM_BUFFER_SIZE = 16 * 1024 * 1024;
  
    VertexManagerBase();
+@@ -110,6 +118,8 @@ public:
+   virtual bool Initialize();
+ 
+   PrimitiveType GetCurrentPrimitiveType() const { return m_current_primitive_type; }
++  // El sombreador de píxeles del dibujo de ahora (v0.138.0): dice qué lee de sus parámetros
++  const PixelShaderUid& PuchiPixeles() const { return m_current_pipeline_config.ps_uid; }
+   void AddIndices(OpcodeDecoder::Primitive primitive, u32 num_vertices);
+   bool AreAllVerticesCulled(VertexLoaderBase* loader, OpcodeDecoder::Primitive primitive,
+                             const u8* src, u32 count);
 diff --git a/Source/Core/VideoCommon/VideoBackendBase.cpp b/Source/Core/VideoCommon/VideoBackendBase.cpp
 index 4f6eec1..00f52b8 100644
 --- a/Source/Core/VideoCommon/VideoBackendBase.cpp

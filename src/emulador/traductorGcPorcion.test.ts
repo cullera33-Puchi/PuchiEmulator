@@ -22,9 +22,9 @@ function dolCon(palabras: number[]): Uint8Array {
 }
 
 /** Traduce y prepara un programa. `porcion(espera)` es lo que hace Dolphin: 0, seguir; 1, salir */
-async function preparar(palabras: number[], porcion: (espera: number, dv: DataView, DC: number) => number, conPorcion = true) {
+async function preparar(palabras: number[], porcion: (espera: number, dv: DataView, DC: number) => number, conPorcion = true, mas: Record<string, number | boolean> = {}) {
   const GC = (await import('../../public/nucleos/traductor-gc.js' as string)).default
-  GC.gen.ponerBases({ ram: RAM, estado: ESTADO, mapa: 0x90000, spr: SPR, exc: 0x60000, porcion: conPorcion })
+  GC.gen.ponerBases({ ram: RAM, estado: ESTADO, mapa: 0x90000, spr: SPR, exc: 0x60000, porcion: conPorcion, interrup: false, fifoPtr: 0, fifoBase: 0, ...mas })
   const M = GC.gen.M
   const memoria = new WebAssembly.Memory({ initial: 96 })
   const dv = new DataView(memoria.buffer)
@@ -42,6 +42,7 @@ async function preparar(palabras: number[], porcion: (espera: number, dv: DataVi
     },
     mmioL: (ea: number) => Math.imul(ea & 0xff, 0x01010101),
     mmioE: (ea: number, valor: number, bytes: number) => escrituras.push([ea >>> 0, valor >>> 0, bytes]),
+    fifo: () => 0,
   }
   const dol = dolCon(palabras)
   const tr = GC.traductor.traducir(GC.entorno.imagen(dol), { dolphin: true })
@@ -156,6 +157,63 @@ describe('la llamada del sistema y las SPR con efectos, sin salir (GameCube, v0.
     p.dv.setUint32(p.LR, 0x80003000, true)
     expect(p.correr(INICIO) >>> 0).toBe(INICIO + 8)
     expect(p.err()).toBe(2)
+  })
+})
+
+describe('la vuelta de una interrupción y WPAR, sin Dolphin (GameCube, v0.138.0)', () => {
+  const nada = () => 0
+  const TUBO = 0x68000
+
+  it('rfi deja MSR y el PC como el procesador, y todos los registros en su sitio', async () => {
+    // addi r3,r3,1; li r30,9; mtspr SRR0,r4; mtspr SRR1,r5; rfi
+    const p = await preparar([0x38630001, 0x3bc00009, 0x7c9a03a6, 0x7cbb03a6, 0x4c000064], nada, true, { interrup: true })
+    p.ponR(3, 7)
+    p.ponR(4, 0x80004321)
+    p.ponR(5, 0xffffffff)
+    p.dv.setUint32(ESTADO + p.M.MSR, 0x0004a032, true)
+    p.dv.setInt32(p.DC, 100, true)
+    p.correr(INICIO)
+    expect(p.err()).toBe(6)
+    expect(p.dv.getUint32(ESTADO + p.M.PC, true)).toBe(0x80004321)
+    expect(p.dv.getUint32(ESTADO + p.M.MSR, true)).toBe((((0x0004a032 & ~0x87c0ffff) | 0x87c0ffff) & 0xfffbffff) >>> 0)
+    expect([p.r(3), p.r(30)]).toEqual([8, 9])
+    expect(p.dv.getInt32(p.DC, true)).toBe(94)
+  })
+
+  it('rfi en una función llamada: no se sigue en quien la llamó, aunque el destino sea su vuelta', async () => {
+    // mflr r31; bl f; li r3,1; mtlr r31; blr; f: mtspr SRR0,r4; mtspr SRR1,r5; rfi
+    const p = await preparar([0x7fe802a6, 0x48000011, 0x38600001, 0x7fe803a6, 0x4e800020, 0x7c9a03a6, 0x7cbb03a6, 0x4c000064], nada, true, { interrup: true })
+    p.ponR(3, 7)
+    p.ponR(4, INICIO + 8)
+    p.ponR(5, 0x9032)
+    p.dv.setUint32(p.LR, 0x80003000, true)
+    p.correr(INICIO)
+    expect(p.err()).toBe(6)
+    expect(p.dv.getUint32(ESTADO + p.M.PC, true)).toBe(INICIO + 8)
+    expect(p.r(3)).toBe(7)
+    expect(p.dv.getUint32(p.LR, true)).toBe(INICIO + 8)
+  })
+
+  it('WPAR se lee con la tubería vacía y al escribirla la vacía', async () => {
+    // mtspr WPAR,r4; mfspr r3,WPAR; blr
+    const p = await preparar([0x7c99e3a6, 0x7c79e2a6, 0x4e800020], nada, true, { interrup: true, fifoPtr: TUBO, fifoBase: TUBO + 64 })
+    p.dv.setUint32(TUBO, TUBO + 64 + 12, true)
+    p.ponR(4, 0x0c008001)
+    p.dv.setUint32(p.LR, 0x80003000, true)
+    expect(p.correr(INICIO) >>> 0).toBe(0x80003000)
+    expect(p.dv.getUint32(SPR + 4 * 921, true)).toBe(0x0c008001)
+    expect(p.r(3)).toBe(0x0c008000)
+    expect(p.dv.getUint32(TUBO, true)).toBe(TUBO + 64)
+    expect(p.dv.getInt32(p.DC, true)).toBe(96)
+  })
+
+  it('con el núcleo sin esto, los hace Dolphin', async () => {
+    const p = await preparar([0x4c000064], nada)
+    expect(p.correr(INICIO) >>> 0).toBe(INICIO)
+    expect(p.err()).toBe(2)
+    const q = await preparar([0x7c79e2a6, 0x4e800020], nada)
+    expect(q.correr(INICIO) >>> 0).toBe(INICIO)
+    expect(q.err()).toBe(2)
   })
 })
 

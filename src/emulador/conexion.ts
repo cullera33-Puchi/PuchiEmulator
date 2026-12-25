@@ -4,6 +4,7 @@
  * arranca o no contesta, el mismo motor en el hilo principal (como hasta la v0.30.0).
  */
 import { registrar } from '../lib/registro'
+import { VistasPagina } from './imagenesVistas'
 import { anotarRastroGc } from '../lib/cierreGc'
 import type { NombreNucleo } from '../lib/sistemas'
 import { Motor, type ConfigMotor, type InfoMotor, type MaterialAdelanto, type PeticionFotogramas, type ResultadoAdelanto, type ResultadoFotogramas } from './motor'
@@ -82,7 +83,7 @@ export interface RitmoConexion {
   /** Modo fresco (v0.134.0) */
   fresco(auto: boolean, mejor: number): void
   /** Canal directo al procesador de audio, con su frecuencia y la cola que se busca */
-  sonido(puerto: MessagePort, frecuenciaSalida: number, objetivo: number): void
+  sonido(puerto: MessagePort, frecuenciaSalida: number, objetivo: number, memoria?: SharedArrayBuffer | null): void
   vaciarSonido(): void
   medida(): Promise<MedidaRitmo>
   /** Imágenes nuevas y fallos que manda el hilo por su cuenta */
@@ -147,6 +148,7 @@ class Hilo {
   /** Lo tienen el hilo y los de su núcleo mientras viven (`candado.ts`) */
   private readonly candado = `puchi-motor-${Date.now()}-${++hilosCreados}`
   private readonly hilo: Worker
+  private readonly vistas = VistasPagina.crear()
   private siguiente = 1
   private readonly pendientes = new Map<number, { resolver: (r: unknown) => void; rechazar: (e: unknown) => void }>()
   caido = false
@@ -177,8 +179,8 @@ class Hilo {
           e.data.imagenes.imagen.close()
           e.data.imagenes.mini?.close()
         }
-        // Recibida (enseñada o soltada): el hilo puede mandar la siguiente (v0.43.0)
-        if (e.data.evento === 'imagen') this.avisar('ritmoImagenVista')
+        // Recibida (enseñada o soltada): el hilo puede mandar la siguiente (v0.43.0). Sin mensaje si no lo espera (v0.138.0)
+        if (e.data.evento === 'imagen' && (this.vistas?.sumar() ?? true)) this.avisar('ritmoImagenVista')
         return
       }
       const p = this.pendientes.get(e.data.id)
@@ -200,6 +202,7 @@ class Hilo {
       this.alEvento?.({ evento: 'fallo', mensaje: `El hilo del motor se ha caído: ${motivo}` })
     }
     this.avisar('candado', [this.candado])
+    if (this.vistas) this.avisar('vistas', [this.vistas.memoria])
     // Un fichero que no se carga llega como un evento sin mensaje, y se leía «[object Event]» (v0.129.1)
     this.hilo.onerror = (e) => caer(!e.message || e.message.includes('[object ') ? 'No se ha podido cargar una parte de la app. Ciérrala del todo y vuelve a abrirla.' : e.message)
     this.hilo.onmessageerror = () => caer('Mensaje del hilo ilegible')
@@ -382,7 +385,7 @@ class ConexionHilo implements ConexionMotor {
     velocidad: (v) => this.h.avisar('ritmoVelocidad', [v]),
     limite30: (activo) => this.h.avisar('ritmoLimite30', [activo]),
     fresco: (auto, mejor) => this.h.avisar('ritmoFresco', [auto, mejor]),
-    sonido: (puerto, frecuenciaSalida, objetivo) => this.h.avisar('ritmoSonido', [puerto, frecuenciaSalida, objetivo], [puerto]),
+    sonido: (puerto, frecuenciaSalida, objetivo, memoria) => this.h.avisar('ritmoSonido', [puerto, frecuenciaSalida, objetivo, memoria], [puerto]),
     vaciarSonido: () => this.h.avisar('ritmoVaciarSonido'),
     medida: () => this.h.llamar<MedidaRitmo>('ritmoMedida'),
     alEvento: (f) => {

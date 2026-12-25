@@ -1126,6 +1126,13 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
             </div>
             <p className="pie-grupo">Déjalo activado: el juego va en su propio hilo y no compite con la app. Desactívalo solo si un juego no se ve o va peor que antes; vuelve a ir como hasta la versión 0.30. Cuenta al abrir el siguiente juego.</p>
             <div className="lista mt-6">
+              <div className="fila justify-between">
+                <span>Imagen sin copiar (en pruebas)</span>
+                <Interruptor etiqueta="Imagen sin copiar (en pruebas)" activo={a.imagenDirecta === true} alCambiar={(v) => cambiar({ imagenDirecta: v })} />
+              </div>
+            </div>
+            <p className="pie-grupo">Ahorra una copia de cada imagen del juego, para que el iPhone trabaje menos. Desactívalo si la imagen se queda parada con el juego en marcha. Cuenta al abrir el siguiente juego.</p>
+            <div className="lista mt-6">
               <a className="fila justify-between" href={`${import.meta.env.BASE_URL}pruebas/gc/`}>
                 <span className="text-acento dark:text-acento-oscuro">Prueba de GameCube</span>
                 <ChevronRight size={18} className="text-zinc-400" />

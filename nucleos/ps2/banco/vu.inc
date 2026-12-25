@@ -1,7 +1,7 @@
 // Banco de la VU1: repite los microprogramas grabados en una captura con Play! y con el traductor propio
 #include "VuTraductor.h"
 #include "ee/Vif1.h"
-namespace PuchiVu { extern int g_prueba; void MuestraPerfil(int); extern uint32_t g_desnormalizados; }
+namespace PuchiVu { extern int g_prueba; void MuestraPerfil(int); extern uint32_t g_desnormalizados; extern std::vector<uint32_t>* g_tops; }
 struct Prog { uint32 dir; const uint8* estado; const uint8* mem; const uint8* micro; uint32 us, ciclos; uint32 top = 0, itop = 0; bool sabe = false; };
 static std::vector<Prog> progs;
 static const uint8* microAhora = nullptr;
@@ -14,8 +14,26 @@ static uint64_t Mezcla(uint64_t h, const void* p, size_t n)
 }
 extern void (*g_puchiPatada)(uint32, const uint8*);
 static bool conHash = true;
+//Qué mandan los microprogramas a la GS: cada etiqueta, por su forma (v0.138.0)
+static std::map<std::pair<uint64_t, uint32>, std::pair<double, double>> etiquetasGif;
+static bool cuentaGif = false;
+static void MiraGif(uint32 a, const uint8* m)
+{
+	for(uint32 q = a & 0x3FF, n = 0; n < 0x400;)
+	{
+		const uint64_t* t = reinterpret_cast<const uint64_t*>(m + (q & 0x3FF) * 16);
+		const uint32 vueltas = t[0] & 0x7FFF, forma = (t[0] >> 58) & 3, nreg = (t[0] >> 60) ? t[0] >> 60 : 16;
+		const uint32 largo = forma == 0 ? vueltas * nreg : forma == 1 ? (vueltas * nreg + 1) / 2 : vueltas;
+		auto& e = etiquetasGif[{nreg == 16 ? t[1] : t[1] & ((1ull << (nreg * 4)) - 1), nreg | forma << 8 | ((t[0] >> 46) & 1) << 12}];
+		e.first++;
+		e.second += largo;
+		q += 1 + largo; n += 1 + largo;
+		if((t[0] >> 15) & 1) break;
+	}
+}
 static void Patada(uint32 a, const uint8* m)
 {
+	if(cuentaGif) MiraGif(a, m);
 	nPatadas++;
 	hPatadas = hPatadas * 31 + (a & 0x3FF);
 	if(conHash) hPatadas = Mezcla(hPatadas, m, 16384);
@@ -182,6 +200,14 @@ EMSCRIPTEN_KEEPALIVE double vu_mide(int modo, int veces)
 	std::sort(v.begin(), v.end());
 	return v[v.size() / 10];	//el décimo más rápido: aquí hay ruido
 }
+//Lo mismo sin empezar de nuevo, para medir con el código ya compilado del todo (v0.138.0). modo 2: solo poner la memoria
+EMSCRIPTEN_KEEPALIVE uint32 vu_repite(int modo, int veces)
+{
+	PuchiVu::g_exacto = false; PuchiVu::g_activo = modo == 1; conHash = false;
+	const uint32 c = ::g_puchiCiclosVu1.load();
+	for(int r = 0; r < veces; r++) for(auto& p : progs) if(p.sabe) { Pon(p); if(modo != 2) V1().ExecuteMicroProgram(p.dir); }
+	return ::g_puchiCiclosVu1.load() - c;
+}
 EMSCRIPTEN_KEEPALIVE void vu_prueba(int v) { PuchiVu::g_prueba = v; }
 // Un programa grabado, y lo que manda a la GS: cada envío, la dirección y la memoria entera de ese momento (v0.133.0)
 static std::vector<uint8> enviado;
@@ -202,6 +228,29 @@ EMSCRIPTEN_KEEPALIVE int vu_envia(int i, int propio)
 	return enviado.size() / 16388;
 }
 EMSCRIPTEN_KEEPALIVE const uint8* vu_enviado() { return enviado.data(); }
+// Graba los microprogramas de los campos que se ejecuten, con su TOP y su ITOP (v0.138.0): 1 empieza y 0 acaba
+extern std::vector<uint8> g_puchiGrabacionVu1; extern std::atomic<bool> g_puchiGrabarVu1;
+static std::vector<uint32_t> topsGrabados;
+EMSCRIPTEN_KEEPALIVE void vu_graba(int si) { if(si) { g_puchiGrabacionVu1.clear(); topsGrabados.clear(); } PuchiVu::g_tops = si ? &topsGrabados : nullptr; g_puchiGrabarVu1 = si != 0; }
+EMSCRIPTEN_KEEPALIVE uint32 vu_grabado(int k) { return k == 0 ? reinterpret_cast<uintptr_t>(g_puchiGrabacionVu1.data()) : k == 1 ? g_puchiGrabacionVu1.size() : k == 2 ? reinterpret_cast<uintptr_t>(topsGrabados.data()) : topsGrabados.size(); }
+//Dónde están la memoria y los registros de la VU1, para ejecutar un módulo suelto en otro sitio
+EMSCRIPTEN_KEEPALIVE uint32 vu_dirs(int k) { return k == 0 ? reinterpret_cast<uintptr_t>(V1().m_vuMem) : k == 1 ? reinterpret_cast<uintptr_t>(&V1().m_ctx->m_State) : sizeof(MIPSSTATE); }
+EMSCRIPTEN_KEEPALIVE void vu_gif(int si)
+{
+	cuentaGif = si != 0;
+	if(si) { etiquetasGif.clear(); return; }
+	std::vector<std::pair<double, std::string>> v;
+	double total = 0, eti = 0;
+	for(auto& [k, e] : etiquetasGif)
+	{
+		char b[120];
+		snprintf(b, sizeof(b), "%llx (%u registros, forma %u%s): %.0f etiquetas, %.0f palabras", (unsigned long long)k.first, k.second & 0xFF, (k.second >> 8) & 3, k.second >> 12 ? ", con PRIM" : "", e.first, e.second);
+		v.push_back({-e.second, b}); total += e.second; eti += e.first;
+	}
+	std::sort(v.begin(), v.end());
+	printf("  %u patadas, %.0f etiquetas, %.0f palabras\n", nPatadas, eti, total);
+	for(size_t i = 0; i < v.size() && i < 14; i++) printf("    %4.1f%% %s\n", -100 * v[i].first / total, v[i].second.c_str());
+}
 EMSCRIPTEN_KEEPALIVE void vu_perfil(int n) { PuchiVu::MuestraPerfil(n); }
 EMSCRIPTEN_KEEPALIVE double vu_cuenta(int k) { double t = 0; for(auto& p : progs) t += k ? p.ciclos : p.us; return t; }
 }
@@ -432,3 +481,61 @@ extern "C" EMSCRIPTEN_KEEPALIVE int vu_azar(int desde, int cuantos, int muestra)
 	return mal;
 }
 extern "C" EMSCRIPTEN_KEEPALIVE uint8* vu_micro() { return V1().m_microMem; }
+// Los decimales que se quitan sumando un número enorme y volviéndolo a restar: la consola corta (v0.138.0). Cuatro maneras,
+// con el resultado de la consola, que Play! no da
+extern "C" EMSCRIPTEN_KEEPALIVE int vu_cortes()
+{
+	static uint8 micro[16384], mem[16384]; static MIPSSTATE est;
+	const float K = 8388608.f, x[4] = {2.75f, 0.6f, 1234.99f, 63.99f}, neg[4] = {-2.75f, -0.6f, 0.f, 7.f};
+	enum { X = 8, Y = 4, Z = 2, W = 1, TODO = 15 };
+	auto A = [](uint32 op, uint32 dest, uint32 fd, uint32 fs, uint32 ft) { return dest << 21 | ft << 16 | fs << 11 | fd << 6 | op; };
+	const uint32 NADA = 0x2FF, NOP = 0x8000033C, I = 0x80000000u;
+	auto LQ = [](uint32 ft, uint32 imm) { return 15u << 21 | ft << 16 | imm; };
+	auto SQ = [](uint32 fs, uint32 imm) { return 1u << 25 | 15u << 21 | fs << 11 | imm; };
+	uint32 k; memcpy(&k, &K, 4);
+	int mal = 0;
+	for(int caso = 0; caso < 6; caso++)
+	{
+		std::vector<std::pair<uint32, uint32>> p;	//abajo y arriba
+		auto pon = [&](uint32 bajo, uint32 alto, int esperas = 0) { p.push_back({bajo, alto}); while(esperas--) p.push_back({NOP, NADA}); };
+		pon(LQ(2, 0), NADA); pon(LQ(3, 1), NADA, 4);
+		switch(caso)
+		{
+		case 0:	//Burnout 3: ADDAy ACC, x, K; MSUBAy ACC, 1, K; MSUBAw ACC, x, 1; MADDx d, 1, 0
+			pon(k, I | NADA); pon(NOP, A(0x1D, Y, 4, 0, 0)); pon(NOP, A(0x13, TODO, 5, 0, 0), 4);
+			pon(NOP, A(0x3D, TODO, 0, 2, 4)); pon(NOP, A(0x3D, TODO, 3, 5, 4)); pon(NOP, A(0x3F, TODO, 3, 2, 0)); pon(NOP, A(0x08, TODO, 6, 5, 0), 4);
+			pon(NOP, A(0x2C, TODO, 6, 0, 6)); pon(NOP, NADA, 4); break;
+		case 1: pon(k, I | NADA); pon(NOP, A(0x22, TODO, 6, 2, 0), 4); pon(NOP, A(0x26, TODO, 6, 6, 0), 4); break;	//con el registro I
+		case 2: pon(NOP, A(0x00, TODO, 6, 2, 3), 4); pon(NOP, A(0x04, TODO, 6, 6, 3), 4); break;	//con K en la memoria
+		case 3: pon(NOP, A(0x28, TODO, 6, 2, 3), 4); pon(NOP, A(0x2C, TODO, 6, 6, 3), 4); break;	//y en los cuatro carriles
+		case 4: pon(LQ(2, 2), NADA, 4); pon(NOP, A(0x00, TODO, 6, 2, 3), 4); pon(NOP, A(0x04, TODO, 6, 6, 3), 4); break;	//negativos
+		case 5: pon(NOP, A(0x04, TODO, 6, 2, 3), 4); pon(NOP, A(0x00, TODO, 6, 6, 3), 4); break;	//al revés
+		}
+		pon(SQ(6, 8), NADA); pon(NOP, 0x400002FF); pon(NOP, NADA);
+		memset(micro, 0, sizeof micro); memset(mem, 0, sizeof mem);
+		for(size_t i = 0; i < p.size(); i++) { memcpy(micro + i * 8, &p[i].first, 4); memcpy(micro + i * 8 + 4, &p[i].second, 4); }
+		float* m = reinterpret_cast<float*>(mem);
+		for(int c = 0; c < 4; c++) { m[c] = x[c]; m[4 + c] = K; m[8 + c] = neg[c]; }
+		memset(&est, 0, sizeof est);
+		est.nCOP2[0].nV[3] = 0x3F800000; est.nDelayedJumpAddr = MIPS_INVALID_PC;
+		Prog g; g.dir = 0; g.estado = reinterpret_cast<const uint8*>(&est); g.mem = mem; g.micro = micro;
+		microAhora = nullptr;
+		PuchiVu::g_exacto = false; PuchiVu::g_activo = true; PuchiVu::Reinicia();
+		const uint32 antes = PuchiVu::g_medidas.programas;
+		Pon(g); Corre(g);
+		const float* r = reinterpret_cast<const float*>(V1().m_vuMem) + 32;
+		for(int c = 0; c < 4; c++)
+		{
+			//Cortar es ir hacia el cero del resultado de la suma, que es enorme: por debajo de 8.388.608 le queda medio
+			const double v = caso == 4 ? neg[c] : caso == 5 ? -double(x[c]) : x[c], s = v + (double)K, paso = s < K ? 0.5 : 1;
+			double bien = std::floor(s / paso) * paso - K;
+			if(caso == 5) bien = -bien;
+			if(caso == 0) bien = x[c] - bien + (c == 3);	//f0.w es 1
+			if(std::fabs(r[c] - bien) > 0.0002) { mal++; printf("  corte %d.%d: %g y tenía que ser %g\n", caso, c, r[c], bien); }
+		}
+		if(PuchiVu::g_medidas.programas == antes) { mal++; printf("  corte %d: no lo ha hecho el traductor\n", caso); }
+	}
+	microAhora = nullptr;
+	printf(mal ? "  cortes: %d mal\n" : "  cortes: BIEN\n", mal);
+	return mal;
+}

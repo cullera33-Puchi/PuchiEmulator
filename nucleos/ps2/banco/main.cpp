@@ -22,6 +22,7 @@
 #include "DefaultAppConfig.h"
 #include "StdStreamUtils.h"
 #include "registro.inc"
+#include "IopTraductor.h"
 
 std::atomic<uint32> g_puchiEjecutados;
 #include <map>
@@ -30,7 +31,7 @@ void PuchiMuestrearBloque(uint32 d){ muestras[d]++; }
 void PuchiMuestrearBloqueIop(uint32){}
 static CPs2VmPuchi* maquina = nullptr;
 int main() { return 0; }
-namespace PuchiEe { extern uint32_t g_espia[8], g_espiadas[8]; void Veces(); void Vuelca(uint32_t); void Llamadas(uint32_t); uint32_t PruebaAzar(uint32_t, uint32_t, uint32_t); extern std::unordered_map<uint32_t, uint32_t> g_quien[4]; extern bool g_cuentaQuien; extern uint32_t g_vigila; extern bool g_cuentaLlamadas; extern uint32_t g_llamadas[2]; }
+namespace PuchiEe { extern uint32_t g_espia[8], g_espiadas[8]; void Veces(); void Vuelca(uint32_t); void Llamadas(uint32_t); uint32_t PruebaAzar(uint32_t, uint32_t, uint32_t); extern std::unordered_map<uint32_t, uint32_t> g_quien[11], g_porque; extern bool g_cuentaQuien; extern const char* const g_nombres[]; extern uint32_t g_vigila; extern bool g_cuentaLlamadas; extern uint32_t g_llamadas[2]; }
 //El mando: los botones en el orden de Play!, los ejes (lx, ly, rx, ry, de 0 a 255) y la presión de equis y cuadrado
 extern uint8 g_puchiPresionEquis, g_puchiPresionCuadrado;
 static uint32 s_botones = 0;
@@ -50,6 +51,15 @@ class CPH_Banco : public CPadHandler
 		}
 	}
 };
+//La GS del banco no dibuja; muda, además, ni mira lo que le llega (envios.inc)
+static bool s_gsMuda = false;
+class CGSH_Banco : public CGSH_Null
+{
+	void SubmitWriteBufferImpl(const RegisterWrite* ini, const RegisterWrite* fin) override
+	{
+		if(!s_gsMuda) CGSH_Null::SubmitWriteBufferImpl(ini, fin);
+	}
+};
 extern "C" {
 EMSCRIPTEN_KEEPALIVE int b_crear()
 {
@@ -57,7 +67,7 @@ EMSCRIPTEN_KEEPALIVE int b_crear()
 	{
 		maquina = new CPs2VmPuchi();
 		maquina->Initialize();
-		maquina->CreateGSHandler(CGSH_Null::GetFactoryFunction());
+		maquina->CreateGSHandler([]() -> CGSHandler* { return new CGSH_Banco(); });
 		maquina->CreatePadHandler([]() -> CPadHandler* { return new CPH_Banco(); });
 		maquina->Reset();
 		return 0;
@@ -121,7 +131,9 @@ EMSCRIPTEN_KEEPALIVE void b_limpia(uint32 ini, uint32 fin) { maquina->m_ee->m_EE
 extern std::atomic<uint32> g_puchiUsPartes[7];
 extern std::atomic<uint32> g_puchiEeRitmo;
 extern std::atomic<uint32> g_puchiPaso, g_puchiImagenes, g_puchiRepetidas;
-extern bool g_puchiVif, g_puchiGif;
+extern uint32 g_puchiReloj;
+extern bool g_puchiVifSeguida, g_puchiGifEntero, g_puchiImagenRapida;
+extern bool g_puchiVif, g_puchiGif, g_puchiReposo;
 extern bool g_puchiRedondeoCero;
 extern bool g_puchiEnLinea;
 extern bool g_puchiEsperasDos;
@@ -150,12 +162,24 @@ EMSCRIPTEN_KEEPALIVE void b_ajuste(int k, int v)
 	if(k == 5) g_puchiLotes = v != 0;
 	if(k == 12) g_puchiEnLinea = v != 0;
 	if(k == 13) g_puchiEsperasDos = v != 0;
-	if((k >= 20 && k < 28) || (k >= 35 && k <= 37) || (k >= 39 && k <= 44) || k == 54 || k == 55 || (k >= 59 && k <= 61)) PuchiEe::Ajusta(k, v);
+	if((k >= 20 && k < 28) || (k >= 35 && k <= 37) || (k >= 39 && k <= 44) || k == 54 || k == 55 || (k >= 59 && k <= 61) || (k >= 75 && k <= 79)) PuchiEe::Ajusta(k, v);
 	if(k == 28) PuchiVu::g_activo = v != 0;
+	if(k >= 90 && k <= 95) PuchiVu::Ajusta(k, v);
 	if(k == 32) g_puchiEeRitmo = static_cast<uint32>(v);
+	if(k == 76) g_puchiReposo = v != 0;
 	if(k == 33) g_puchiPaso = static_cast<uint32>(v);
 	if(k == 34) { g_puchiVif = (static_cast<int>(v) & 1) != 0; g_puchiGif = (static_cast<int>(v) & 2) != 0; }
+	if(k == 80) g_puchiVifSeguida = v != 0;
+	if(k == 81) g_puchiGifEntero = v != 0;
+	if(k == 84) g_puchiReloj = static_cast<uint32>(v);
+	if(k == 82) g_puchiImagenRapida = v != 0;
+	if(k == 83) g_puchiRegistrosEnvio = static_cast<uint32>(v);
 	if(k == 31) PuchiIop::g_umbral = static_cast<uint32>(v);
+	if(k == 70) PuchiIop::g_regiones = v != 0;
+	if(k == 71) PuchiIop::g_calor = static_cast<uint32>(v);
+	if(k == 72) PuchiIop::g_reposo = v != 0;
+	if(k == 73) PuchiIop::g_llamadas = v != 0;
+	if(k == 74) { PuchiIop::g_contadores = (static_cast<int>(v) & 1) != 0; PuchiIop::g_sonido = (static_cast<int>(v) & 2) != 0; }
 }
 EMSCRIPTEN_KEEPALIVE uint32 b_medida(int k)
 {
@@ -174,6 +198,8 @@ EMSCRIPTEN_KEEPALIVE void b_traductor()
 	printf("  traductor: %u bloques (%u de Play!), %u regiones en %u módulos (%u vivas, %u invalidadas, %u fallidas), %u instrucciones, %.0f KB, %.0f ms (%.0f de crear módulos)\n", m.bloques, m.bloquesPlay, m.regiones, m.modulos, m.regionesVivas, m.invalidadas, m.fallidas, m.instrTraducidas, m.kbCodigo, m.msTraducir, m.msModulos);
 	printf("  entradas %.0f (regiones %.0f, Play! %.0f), instrucciones: %.0f interpretadas, %.0f en regiones; porciones sin salir %.0f, llamadas dentro %.0f, copias %.0f\n", (double)m.entradas, (double)m.deRegiones, (double)m.dePlay, (double)m.interpretadas, (double)m.enRegiones, (double)m.porciones, (double)m.dentro, (double)m.copias);
 	printf("  IOP: %u interpretados, %u compilados\n", PuchiIop::g_interpretados, PuchiIop::g_compilados);
+	auto& i = PuchiIop::g_medidas;
+	printf("  IOP por regiones: %u en %u módulos (%u vivas, %u reusadas), %u KB, %u instrucciones, %.1f ms; %u entradas, %u interpretadas\n", i.regiones, i.modulos, i.vivas, i.reusadas, i.kb, i.instrucciones, i.ms, i.entradas, i.interpretados);
 	m.entradas = m.deRegiones = m.dePlay = m.interpretadas = m.enRegiones = m.porciones = m.dentro = 0;
 }
 //Lo aprendido del código de una vez para otra (v0.115.0): ponerlo, adelantar las regiones tras un estado y sacarlo
@@ -217,15 +243,34 @@ EMSCRIPTEN_KEEPALIVE int b_azar(int s, int n, int v) { return PuchiEe::PruebaAza
 EMSCRIPTEN_KEEPALIVE void b_quien(int n, int reps)
 {
 	PuchiEe::g_cuentaQuien = true;
-	static const char* q[4] = {"interpretadas", "entradas a regiones", "de Play!", "sigue en"};
-	for(int k = 0; k < 4; k++)
+	static const char* q[11] = {"interpretadas", "entradas a regiones", "de Play!", "sigue en", "salidas por acceso", "por corte", "por salto", "desde dentro", "de una en una", "llama dentro a", "y vuelve a"};
+	for(int k = 0; k < 11; k++)
 	{
 		std::vector<std::pair<uint32,uint32>> v; uint64_t t = 0;
 		for(auto& m : PuchiEe::g_quien[k]) { v.push_back({m.second, m.first}); t += m.second; }
 		std::sort(v.rbegin(), v.rend());
 		if(n) printf("  %s: %.0f por vuelta en %u sitios:", q[k], (double)t / reps, (unsigned)v.size());
-		for(int i = 0; i < n && i < (int)v.size(); i++) printf(" %08x %.0f", v[i].second, (double)v[i].first / reps);
+		for(int i = 0; i < n && i < (int)v.size(); i++)
+			if(k == 8) printf(" %s %.0f", PuchiEe::g_nombres[v[i].second], (double)v[i].first / reps);
+			else printf(" %08x %.0f", v[i].second, (double)v[i].first / reps);
 		if(n) printf("\n");
+		if(n && k == 6)
+		{
+			std::vector<std::pair<uint32,uint32>> w[8]; double s[8] = {};
+			for(auto& [veces, dir] : v)
+			{
+				auto it = PuchiEe::g_porque.find(dir);
+				const int r = it == PuchiEe::g_porque.end() ? 0 : it->second;
+				w[r].push_back({veces, dir}); s[r] += veces;
+			}
+			for(int r = 0; r < 8; r++)
+				if(s[r])
+				{
+					printf("    porque %d: %.0f en %u:", r, s[r] / reps, (unsigned)w[r].size());
+					for(int i = 0; i < 30 && i < (int)w[r].size(); i++) printf(" %08x %.0f", w[r][i].second, (double)w[r][i].first / reps);
+					printf("\n");
+				}
+		}
 		PuchiEe::g_quien[k].clear();
 	}
 }
@@ -243,3 +288,4 @@ EMSCRIPTEN_KEEPALIVE void b_muestras(int n)
 #include "texeles.inc"
 #include "FrameDump.h"
 #include "paquetes.inc"
+#include "envios.inc"

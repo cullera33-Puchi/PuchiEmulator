@@ -234,6 +234,8 @@ export interface Ajustes {
   intensidadFiltro: 'suave' | 'media' | 'fuerte'
   /** Emulación en un hilo aparte (v0.31.0). Solo para descartar problemas: desactivada, va en el principal */
   emulacionEnHilo: boolean
+  /** Enseñar la imagen del juego sin copiarla (v0.138.0, en pruebas): una copia menos por imagen; sin ponerlo, no */
+  imagenDirecta?: boolean
   /** 30 imágenes por segundo (v0.28.0): el juego va a su velocidad, pero se dibuja la mitad de veces */
   limite30: boolean
   /** «Ahorrar batería» en automático (v0.134.0, PlayStation 2 y GameCube): la mitad de imágenes solo si el iPhone se calienta */

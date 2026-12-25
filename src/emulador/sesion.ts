@@ -26,7 +26,7 @@ import { conMejora } from '../lib/mejora'
 import { fotogramasDeAdelanto } from './adelanto'
 import type { ImagenReal } from './nucleo'
 import { altavoz } from './audio'
-import { AtajosMando, bit, botonesDeMando, botonesDeMandoGc, gatillosDeMando, MANDO, palancaDeMando, pulsadosMando, type AtajoMando, type LecturaMando, type NombreBoton } from './botones'
+import { AtajosMando, bit, botonesDeMando, botonesDeMandoGc, gatillosDeMando, MANDO, palancaDeMando, pulsadosMando, type AtajoMando, type LecturaMando, type MandoLeido, type NombreBoton } from './botones'
 import { ajustePalancas, cuatroHombros, DE_NINTENDO, type FuncionMando, type Reparto } from '../lib/mandoFisico'
 import { horaComun, type EntradaRitmo, type EventoRitmo } from './ritmoPropio'
 import { Historial } from './historial'
@@ -197,12 +197,13 @@ function capturaDelLienzo(lienzo: HTMLCanvasElement, tele: boolean): Promise<Arr
  * Contexto para enseñar las imágenes del motor. En 2D desde la v0.43.3: `bitmaprenderer` las enseñaba
  * sin copiarlas, pero es una vía poco usada en Safari y la principal sospecha de la imagen que se quedaba
  * parada en el iPhone con el juego en marcha. Copiar una imagen de 256 x 224 cuesta muy poco.
- * `puchiemulator-pantalla` = `bitmap` en localStorage vuelve a la de antes (para probar).
+ * `puchiemulator-pantalla` = `bitmap` en localStorage vuelve a la de antes (para probar) y, desde la v0.138.0, «Imagen sin
+ * copiar» en Ajustes, Acerca de: en Safari ahorra una copia de cada imagen. El registro dice cuál va (`pantallaVia`).
  */
 function contextoDe(lienzo: HTMLCanvasElement): ImageBitmapRenderingContext | CanvasRenderingContext2D | null {
-  let antigua = false
+  let antigua = leerAjustes().imagenDirecta === true
   try {
-    antigua = localStorage.getItem('puchiemulator-pantalla') === 'bitmap'
+    antigua ||= localStorage.getItem('puchiemulator-pantalla') === 'bitmap'
   } catch {
     // sin almacenamiento
   }
@@ -236,6 +237,16 @@ function pintorElegido(): PreferenciaPintor {
 
 /** Cada cuánto se guarda el punto donde se dejó mientras se juega: si algo falla, se pierde poco. */
 export const MS_PUNTO_CONTROL = 5 * 60_000
+
+/**
+ * Cada cuánto da una vuelta la página con el reloj en el hilo (v0.138.0): con un mando, medio refresco, que es lo que tarda el
+ * iPhone en ponerlo al día (antes, en cada refresco y a la mitad); sin él, los toques llegan solos y basta con llevar el tiempo
+ */
+const MS_VUELTA_MANDO = 8
+const MS_VUELTA = 100
+const MS_VUELTA_SIN_SONIDO = 16
+/** Refrescos que se miran al empezar para saber a cuántos va la pantalla (lo que pide `Refresco` para dos medidas) */
+const REFRESCOS_MEDIDOS = 46
 
 /**
  * El cierre de la partida anterior (v0.36.0): guardar el estado de una N64 lleva un rato y, si se
@@ -290,12 +301,13 @@ export class Sesion {
   /** Pulso acumulado con «Ahorrar batería»: se manda cada unos 33 ms */
   private pulsoPendiente = 0
   private dtPulso = 0
-  /** Última entrada mandada al hilo, para no repetirla */
-  private entradaEnviada = ''
+  /** Última entrada mandada al hilo, para no repetirla; o hay que mandarla de todas formas, al seguir */
+  private readonly entradaEnviada = new Float64Array(10)
+  private reenviarEntrada = false
   /** Canal del sonido directo del hilo al procesador, si ya lo hay (su número, para soltar solo el suyo) */
   private canalSonido: number | null = null
   /** Última posición de la palanca vista (para contarla como actividad) */
-  private ultimaPalanca = '0,0'
+  private ultimaPalanca = 0
   /** Imágenes que han llegado del hilo (para dar por buena la carga del estado «auto») */
   private imagenesPropias = 0
   // Correr fijo (modo JRPG) y turbo: los aplica el motor en cada fotograma
@@ -355,7 +367,7 @@ export class Sesion {
   /** Lo que sobra al contar los refrescos (v0.52.2, `contarRefrescos`) */
   private arrastreRefrescos = 0
   // Medidas de rendimiento: se acumulan aunque se abra el menú (antes se perdían en cada pausa)
-  private medida = { tiempo: 0, refrescos: 0, envios: 0, imagenes: 0, fotogramas: 0, trabajo: 0, pintar: 0, maximo: 0, largos: 0, modo: '', mostradas: 0, entradas: 0, cambiosTamano: 0, sinPulso: 0 }
+  private medida = { tiempo: 0, refrescos: 0, envios: 0, imagenes: 0, fotogramas: 0, trabajo: 0, pintar: 0, maximo: 0, largos: 0, modo: '', mostradas: 0, entradas: 0, cambiosTamano: 0, sinPulso: 0, pagina: 0 }
   /** Tiempo jugado en esta sesión (sin pausas ni inactividad) */
   private msJugados = 0
   private inicioSesion = 0
@@ -483,7 +495,7 @@ export class Sesion {
     // necesita que la página pida cada tanda (guarda los estados al volver): con él, como antes
     this.propio = !conRebobinado && !!conexion.ritmo
     this.conPulso = this.propio && !info.relojHilo
-    conexion.ritmo?.alEvento(this.propio ? (e) => this.alEventoRitmo(e) : null)
+    conexion.ritmo?.alEvento(this.propio ? this.alEventoRitmo : null)
     let segundos = 0
     this.temporizadorGuardado = window.setInterval(() => {
       void this.guardarPartidaSiCambia(true)
@@ -556,15 +568,28 @@ export class Sesion {
     this.dtPendiente = 0
     this.debidos = 0
     this.porHacer = 0
-    this.peticion = requestAnimationFrame(this.bucle)
     if (this.propio) {
-      this.entradaEnviada = ''
+      this.leerMandos()
+      this.reenviarEntrada = true
       this.motor.ritmo?.arrancar(this.entrada(), this.velocidad, this.limite30)
     }
+    if (this.conReloj) {
+      window.addEventListener('gamepadconnected', this.vuelta)
+      this.medirPantalla()
+      this.vuelta()
+    } else this.peticion = requestAnimationFrame(this.bucle)
   }
 
   /** Imagen nueva o fallo que manda el hilo en el ritmo propio. */
-  private alEventoRitmo(e: EventoRitmo): void {
+  private readonly alEventoRitmo = (e: EventoRitmo): void => {
+    const inicio = performance.now()
+    this.recibirEvento(e)
+    this.medida.pagina += performance.now() - inicio
+    // Safari retrasa los temporizadores en el modo de bajo consumo: el mando se mira también aquí si hace rato que no
+    if (this.conReloj && this.conMando && this.corriendo && inicio - this.ultimo > MS_VUELTA_MANDO) this.vuelta()
+  }
+
+  private recibirEvento(e: EventoRitmo): void {
     if (e.evento === 'fallo') {
       this.fallar(new Error(e.mensaje))
       return
@@ -612,7 +637,7 @@ export class Sesion {
   /** Botones de ahora para el hilo: los de la pantalla, el teclado y los mandos, y la palanca. */
   private entrada(): EntradaRitmo {
     return {
-      mascara: this.botonesTactil | this.botonesTeclado | this.botonesMandos(),
+      mascara: this.botonesTactil | this.botonesTeclado | this.botonesFisicos,
       turbo: this.turbo | this.turboMando,
       correr: this.correr,
       extra: this.extra,
@@ -622,15 +647,35 @@ export class Sesion {
     }
   }
 
-  /** Ritmo propio: manda los botones al hilo si han cambiado (al tocar, y en cada refresco por los mandos). */
-  private enviarEntrada(): void {
+  /**
+   * Ritmo propio: manda los botones al hilo si han cambiado (al tocar, y en cada vuelta por los mandos, que entonces ya
+   * están leídos)
+   */
+  private enviarEntrada(leidos = false): void {
     if (!this.propio || !this.corriendo) return
+    if (!leidos && this.conMando) this.leerMandos()
     const e = this.entrada()
-    const clave = `${e.mascara}|${e.turbo}|${e.correr}|${e.extra}|${e.palanca?.[0] ?? 0}|${e.palanca?.[1] ?? 0}|${e.palancaDer?.[0] ?? 0}|${e.palancaDer?.[1] ?? 0}|${e.gatillos?.[0] ?? 0}|${e.gatillos?.[1] ?? 0}`
-    if (clave === this.entradaEnviada) return
-    this.entradaEnviada = clave
+    let cambia = this.reenviarEntrada
+    this.reenviarEntrada = false
+    const anotar = (i: number, valor: number | undefined) => {
+      const v = valor || 0
+      if (this.entradaEnviada[i] === v) return
+      this.entradaEnviada[i] = v
+      cambia = true
+    }
+    anotar(0, e.mascara)
+    anotar(1, e.turbo)
+    anotar(2, e.correr)
+    anotar(3, e.extra)
+    for (let i = 0; i < 2; i++) {
+      anotar(4 + i, e.palanca?.[i])
+      anotar(6 + i, e.palancaDer?.[i])
+      anotar(8 + i, e.gatillos?.[i])
+    }
+    if (!cambia) return
     this.medida.entradas++
-    this.motor.ritmo?.entrada({ ...e, hora: horaComun() })
+    e.hora = horaComun()
+    this.motor.ritmo?.entrada(e)
   }
 
   /** Retrasos del mando a la imagen desde la última medida, en ms (v0.81.14) */
@@ -673,7 +718,7 @@ export class Sesion {
   pausar(): void {
     if (!this.corriendo) return
     this.corriendo = false
-    cancelAnimationFrame(this.peticion)
+    this.pararBucle()
     if (this.propio) this.motor.ritmo?.parar()
     this.altavoz.pausar()
     // El lápiz del mando se levanta y su cursor se quita (v0.111.0)
@@ -701,15 +746,18 @@ export class Sesion {
     return this.msJugados
   }
 
+  private anotarToques(mascara: number): void {
+    if (mascara === this.ultimaMascara) return
+    // Cada botón que se pulsa con la imagen sin cambiar cuenta para ver si el juego se ha parado (v0.43.3)
+    if (mascara & ~this.ultimaMascara) this.toquesSinCambio++
+    this.ultimaMascara = mascara
+    this.ultimaActividad = Date.now()
+  }
+
   /** Cuenta el tiempo jugado; true si ha pausado el juego por no tocar nada. */
   private contarTiempo(dt: number, mascara: number): boolean {
     const ahora = Date.now()
-    if (mascara !== this.ultimaMascara) {
-      // Cada botón que se pulsa con la imagen sin cambiar cuenta para ver si el juego se ha parado (v0.43.3)
-      if (mascara & ~this.ultimaMascara) this.toquesSinCambio++
-      this.ultimaMascara = mascara
-      this.ultimaActividad = ahora
-    }
+    this.anotarToques(mascara)
     // Con el juego abierto pero sin tocarlo un buen rato (por ejemplo, el iPhone en la mesa), no cuenta
     if (ahora - this.ultimaActividad < INACTIVIDAD_MS) this.msJugados += dt
     // El punto donde se dejó ha cargado y el juego lleva 3 s en marcha (v0.51.4): la marca de «cargando» se
@@ -772,48 +820,78 @@ export class Sesion {
   private bucle = (ahora: number) => {
     if (!this.corriendo || this.cerrada) return
     this.peticion = requestAnimationFrame(this.bucle)
+    const inicio = performance.now()
     try {
       this.avanzar(ahora)
     } catch (e) {
       this.fallar(e)
     }
+    this.medida.pagina += performance.now() - inicio
+  }
+
+  /**
+   * Con el reloj en el hilo (PlayStation, PlayStation 2, GameCube…), la página no marca el ritmo: solo lee el mando y lleva el
+   * tiempo jugado, el punto de control y las medidas. Desde la v0.138.0, con un temporizador y no en cada refresco de la
+   * pantalla: por cada refresco pedido, Safari vuelve a componer la página y se lo manda al sistema aunque no haya cambiado
+   * nada, 60 veces por segundo con un juego que enseña 15 o 30 imágenes
+   */
+  private get conReloj(): boolean {
+    return this.propio && !this.conPulso
+  }
+
+  private relojVuelta: number | undefined
+
+  private readonly vuelta = (): void => {
+    clearTimeout(this.relojVuelta)
+    if (!this.corriendo || this.cerrada || !this.conReloj) return
+    const inicio = performance.now()
+    try {
+      this.avanzar(inicio)
+    } catch (e) {
+      this.fallar(e)
+    }
+    // Hasta que Safari deja sonar, más a menudo: el sonido va al hilo en cuanto se puede
+    const espera = this.conMando ? MS_VUELTA_MANDO : this.canalSonido === null ? MS_VUELTA_SIN_SONIDO : MS_VUELTA
+    if (this.corriendo) this.relojVuelta = window.setTimeout(this.vuelta, espera)
+    this.medida.pagina += performance.now() - inicio
+  }
+
+  private pararBucle(): void {
+    cancelAnimationFrame(this.peticion)
+    clearTimeout(this.relojVuelta)
+    window.removeEventListener('gamepadconnected', this.vuelta)
+  }
+
+  /** Los refrescos por segundo de la pantalla, para el registro: menos de un segundo al empezar (v0.138.0) */
+  private medirPantalla(): void {
+    let quedan = REFRESCOS_MEDIDOS
+    let antes = 0
+    const medir = (ahora: number) => {
+      if (!this.corriendo) return
+      if (antes) this.refresco.medir(ahora - antes)
+      antes = ahora
+      if (--quedan > 0) this.peticion = requestAnimationFrame(medir)
+    }
+    this.peticion = requestAnimationFrame(medir)
   }
 
   private avanzar(ahora: number): void {
     // Tras un parón largo (la app en segundo plano) no se intenta recuperar el tiempo perdido
     const dtPantalla = Math.min(ahora - this.ultimo, 250)
     this.ultimo = ahora
-    this.refresco.medir(dtPantalla)
-    // Ahorro automático (v0.42.0): la pantalla a 32 refrescos o menos (modo de bajo consumo); se quita
-    // al volver a 45 o más. Con margen (v0.42.3): con 40 se encendía y apagaba cada segundo en la DS,
-    // con la pantalla del iPhone entre 40 y 80
-    const hz = this.refresco.ms ? 1000 / this.refresco.ms : 60
-    // Solo cuando la pantalla va de verdad a unos 30 Hz (v0.51.1): con la N64, la página se quedaba a 15
-    // o 22 refrescos por la tarjeta gráfica y el ahorro se encendía y apagaba sin ser el modo de bajo consumo
-    // N64 y PlayStation, nunca (v0.51.7): con ellas la pantalla baja por el trabajo de la tarjeta gráfica
-    // y no por el modo de bajo consumo, y el ahorro dejaba la N64 a 22 imágenes por segundo durante 20
-    // minutos (sin él, 28 a 30)
-    const lenta = SISTEMAS[this.o.juego.sistema].relojHilo ? false : this.pantallaLenta ? hz < 45 : hz >= 27 && hz <= 32
-    // Solo si dura (v0.51.3): al reabrir PlayStation a x2, la medida bajaba a 30 un momento y el ahorro
-    // se encendía y apagaba cada segundo. Tres segundos seguidos para encenderlo y uno para apagarlo
-    if (lenta === this.pantallaLenta) this.cambioLentaDesde = 0
-    else if (!this.cambioLentaDesde) this.cambioLentaDesde = ahora
-    if (lenta !== this.pantallaLenta && ahora - this.cambioLentaDesde >= (lenta ? 3000 : 1000)) {
-      this.cambioLentaDesde = 0
-      this.pantallaLenta = lenta
-      registrar('info', 'Ahorro automático', { activo: lenta, pantallaHz: Math.round(1000 / (this.refresco.ms || 1000 / 60)) })
-      this.aplicarLimite()
-    }
+    this.leerMandos()
+    if (!this.conReloj) this.medirRefresco(ahora, dtPantalla)
     if (this.velocidad > 1) {
       this.msAvance += dtPantalla
       this.msAvanceTotal += dtPantalla
     }
-    const mascara = this.botonesTactil | this.botonesTeclado | this.botonesMandos()
+    const mascara = this.botonesTactil | this.botonesTeclado | this.botonesFisicos
     // La palanca de un mando físico (N64) también cuenta como actividad (v0.36.0)
     if (this.n64 || this.palancasPsx) {
       const [px, py] = this.palanca(0)
       const [qx, qy] = this.palancasPsx ? this.palanca(1) : [0, 0]
-      const firma = `${Math.round(px * 8)},${Math.round(py * 8)},${Math.round(qx * 8)},${Math.round(qy * 8)}`
+      const octavos = (v: number) => Math.round(v * 8) + 8
+      const firma = octavos(px) | (octavos(py) << 5) | (octavos(qx) << 10) | (octavos(qy) << 15)
       if (firma !== this.ultimaPalanca) {
         this.ultimaPalanca = firma
         if (px || py || qx || qy) this.ultimaActividad = Date.now()
@@ -898,26 +976,43 @@ export class Sesion {
     this.enviar(n, mascara, this.frecuencia * this.velocidad * ritmoReal)
   }
 
+  /** Lo que tarda cada refresco de la pantalla y, si va lenta, el ahorro automático */
+  private medirRefresco(ahora: number, dtPantalla: number): void {
+    this.refresco.medir(dtPantalla)
+    // Ahorro automático (v0.42.0): la pantalla a 32 refrescos o menos (modo de bajo consumo); se quita
+    // al volver a 45 o más. Con margen (v0.42.3): con 40 se encendía y apagaba cada segundo en la DS,
+    // con la pantalla del iPhone entre 40 y 80
+    const hz = this.refresco.ms ? 1000 / this.refresco.ms : 60
+    // Solo cuando la pantalla va de verdad a unos 30 Hz (v0.51.1): con la N64, la página se quedaba a 15
+    // o 22 refrescos por la tarjeta gráfica y el ahorro se encendía y apagaba sin ser el modo de bajo consumo
+    // N64 y PlayStation, nunca (v0.51.7): con ellas la pantalla baja por el trabajo de la tarjeta gráfica
+    // y no por el modo de bajo consumo, y el ahorro dejaba la N64 a 22 imágenes por segundo durante 20
+    // minutos (sin él, 28 a 30)
+    const lenta = SISTEMAS[this.o.juego.sistema].relojHilo ? false : this.pantallaLenta ? hz < 45 : hz >= 27 && hz <= 32
+    // Solo si dura (v0.51.3): al reabrir PlayStation a x2, la medida bajaba a 30 un momento y el ahorro
+    // se encendía y apagaba cada segundo. Tres segundos seguidos para encenderlo y uno para apagarlo
+    if (lenta === this.pantallaLenta) this.cambioLentaDesde = 0
+    else if (!this.cambioLentaDesde) this.cambioLentaDesde = ahora
+    if (lenta !== this.pantallaLenta && ahora - this.cambioLentaDesde >= (lenta ? 3000 : 1000)) {
+      this.cambioLentaDesde = 0
+      this.pantallaLenta = lenta
+      registrar('info', 'Ahorro automático', { activo: lenta, pantallaHz: Math.round(1000 / (this.refresco.ms || 1000 / 60)) })
+      this.aplicarLimite()
+    }
+  }
+
   /**
-   * Ritmo propio: el refresco de la pantalla solo lleva lo de alrededor (los mandos físicos, el sonido
+   * Ritmo propio: la página solo lleva lo de alrededor (los mandos físicos, el sonido
    * directo en cuanto Safari lo deja sonar, el punto de control y las medidas); los fotogramas los hace
    * el hilo a su ritmo.
    */
   private avanzarPropio(dt: number): void {
-    this.enviarEntrada()
-    // Con el reloj del hilo, el fotograma empieza en cualquier momento del refresco: el mando se vuelve a mirar a la
-    // mitad, para que lo que lee el juego sea de hace menos (v0.95.3; el iPhone lo actualiza 120 veces por segundo)
-    if (this.conMando && !this.conPulso && !this.relojMando) {
-      this.relojMando = setTimeout(() => {
-        this.relojMando = undefined
-        this.enviarEntrada()
-      }, Math.max(4, (this.refresco.ms || 1000 / 60) / 2)) as unknown as number
-    }
+    this.enviarEntrada(true)
     if (this.conPulso) this.mandarPulso(dt)
     if (this.canalSonido === null && this.altavoz.activo) {
       const canal = this.altavoz.canalParaHilo()
       if (canal) {
-        this.motor.ritmo?.sonido(canal.puerto, canal.frecuencia, canal.objetivo)
+        this.motor.ritmo?.sonido(canal.puerto, canal.frecuencia, canal.objetivo, canal.memoria)
         this.canalSonido = canal.id
       }
     }
@@ -1088,7 +1183,7 @@ export class Sesion {
       cortesSonido: this.tomarCortes(),
       ...medidaEstirado(this.altavoz.tomarEstirado(), m.tiempo / 1000),
     })
-    this.medida = { tiempo: 0, refrescos: 0, envios: 0, imagenes: 0, fotogramas: 0, trabajo: 0, pintar: 0, maximo: 0, largos: 0, modo: '', mostradas: 0, entradas: 0, cambiosTamano: 0, sinPulso: 0 }
+    this.medida = { tiempo: 0, refrescos: 0, envios: 0, imagenes: 0, fotogramas: 0, trabajo: 0, pintar: 0, maximo: 0, largos: 0, modo: '', mostradas: 0, entradas: 0, cambiosTamano: 0, sinPulso: 0, pagina: 0 }
     this.msAvance = 0
   }
 
@@ -1102,7 +1197,7 @@ export class Sesion {
   /** Rendimiento del ritmo propio: lo mide el hilo; aquí, los refrescos de la página. */
   private anotarRendimientoPropio(): Promise<void> {
     const m = this.medida
-    this.medida = { tiempo: 0, refrescos: 0, envios: 0, imagenes: 0, fotogramas: 0, trabajo: 0, pintar: 0, maximo: 0, largos: 0, modo: '', mostradas: 0, entradas: 0, cambiosTamano: 0, sinPulso: 0 }
+    this.medida = { tiempo: 0, refrescos: 0, envios: 0, imagenes: 0, fotogramas: 0, trabajo: 0, pintar: 0, maximo: 0, largos: 0, modo: '', mostradas: 0, entradas: 0, cambiosTamano: 0, sinPulso: 0, pagina: 0 }
     const avance = this.msAvance
     this.msAvance = 0
     const ritmo = this.motor.ritmo
@@ -1135,8 +1230,14 @@ export class Sesion {
           // Tandas al pulso de la pantalla; el resto, con el reloj del hilo (v0.41.0)
           pulsos: h.pulsos,
           tandas: h.tandas,
+          enBalde: h.enBalde,
           refrescos: m.refrescos,
-          refrescosSeg: Math.round((m.refrescos / (m.tiempo / 1000 || 1)) * 10) / 10,
+          // Con el reloj en el hilo (v0.138.0), las vueltas de la página, que ya no van con los refrescos
+          [this.conReloj ? 'vueltasSeg' : 'refrescosSeg']: Math.round((m.refrescos / (m.tiempo / 1000 || 1)) * 10) / 10,
+          // Lo que trabaja la página por segundo, y por dónde llegan la imagen a la pantalla y el sonido al altavoz (v0.138.0)
+          paginaMsSeg: Math.round((m.pagina / (m.tiempo / 1000 || 1)) * 10) / 10,
+          pantallaVia: this.contexto instanceof CanvasRenderingContext2D ? '2d' : 'bitmap',
+          sonidoVia: h.viaSonido,
           imagenesSeg: Math.round((h.imagenes / seg) * 10) / 10,
           juegoSeg: Math.round((h.fotogramas / seg) * 10) / 10,
           // Para ver qué se para si el juego se congela (v0.43.1): tandas con la imagen del núcleo
@@ -1225,16 +1326,12 @@ export class Sesion {
   private palanca(lado: 0 | 1 = 0): [number, number] {
     const t = this.palancaTactil[lado]
     if (t[0] || t[1]) return t
-    try {
+    if (this.mandos.length) {
       const ajuste = ajustePalancas(leerAjustes().mandoFisico)
-      for (const mando of navigator.getGamepads?.() ?? []) {
-        if (!mando) continue
-        if (lado === 0) this.anotarReposo(mando)
+      for (const mando of this.mandos) {
         const p = palancaDeMando(mando, lado, ajuste)
         if (p[0] || p[1]) return p
       }
-    } catch {
-      // sin mandos
     }
     return [0, 0]
   }
@@ -1251,17 +1348,14 @@ export class Sesion {
     const pasos = this.ps2 ? 64 : 32
     let l = 0
     let r = 0
-    try {
+    if (this.mandos.length) {
       const tabla = leerAjustes().mandoFisico?.tabla
-      for (const mando of navigator.getGamepads?.() ?? []) {
-        if (!mando) continue
+      for (const mando of this.mandos) {
         // Mientras se mantiene un atajo (Select con un gatillo), el gatillo tampoco llega apretado (v0.94.1)
         const [a, b] = gatillosDeMando(mando, { tabla, ignorar: this.bloqueados | repartidos | (this.reteniendo ? MANDO.L2 | MANDO.R2 : 0) })
         l = Math.max(l, a)
         r = Math.max(r, b)
       }
-    } catch {
-      // sin mandos
     }
     return [Math.round(l * pasos) / pasos, Math.round(r * pasos) / pasos]
   }
@@ -1274,24 +1368,47 @@ export class Sesion {
     this.enviarEntrada()
   }
 
-  /** Hay un mando físico conectado, y la lectura a mitad de refresco (v0.95.3) */
+  /** Hay un mando físico conectado */
   private conMando = false
-  private relojMando: number | undefined
+
+  /** Los mandos en esta vuelta y sus botones para el juego */
+  private mandos: MandoLeido[] = []
+  private botonesFisicos = 0
+
+  /**
+   * Lee los mandos físicos, una vez por vuelta (v0.138.0). En Safari, cada `buttons` y cada `axes` hace una lista nueva con todos
+   * los botones, y `getGamepads` los pone todos al día: se leían de nuevo en cada uso, unas 6.000 listas por segundo
+   */
+  private leerMandos(): void {
+    const mandos: MandoLeido[] = []
+    try {
+      for (const mando of navigator.getGamepads?.() ?? []) if (mando) mandos.push({ axes: mando.axes, buttons: mando.buttons })
+    } catch {
+      // sin mandos
+    }
+    this.mandos = mandos
+    this.conMando = mandos.length > 0
+    if (mandos.length) this.anotarReposo(mandos[0])
+    this.botonesFisicos = this.botonesMandos()
+  }
 
   /**
    * Dónde se queda la palanca izquierda al soltarla, para el registro (v0.95.3): con eso se sabe cuánta zona muerta
    * necesita ese mando. Solo cuentan las lecturas iguales a la anterior: la palanca quieta y no de paso
    */
   private reposo: number[] = []
-  private reposoAntes = ''
+  private reposoX = NaN
+  private reposoY = NaN
 
-  private anotarReposo(mando: Gamepad): void {
+  private anotarReposo(mando: MandoLeido): void {
     const x = mando.axes[0] ?? 0
     const y = mando.axes[1] ?? 0
-    const clave = `${x}|${y}`
-    const largo = Math.hypot(x, y)
-    if (clave === this.reposoAntes && largo < 0.2 && this.reposo.length < 4000) this.reposo.push(largo)
-    this.reposoAntes = clave
+    if (x === this.reposoX && y === this.reposoY && this.reposo.length < 4000) {
+      const largo = Math.hypot(x, y)
+      if (largo < 0.2) this.reposo.push(largo)
+    }
+    this.reposoX = x
+    this.reposoY = y
   }
 
   private tomarReposo(): Record<string, number> {
@@ -1317,22 +1434,12 @@ export class Sesion {
   private reteniendo = false
 
   private botonesMandos(): number {
-    const mandos: Gamepad[] = []
+    const { mandos } = this
     let pulsados = 0
-    let lectura: LecturaMando = {}
-    try {
-      // Cómo se lee el mando (Ajustes, Mando): botones reasignados y, en las de Nintendo, por su nombre
-      const fisico = leerAjustes().mandoFisico
-      lectura = { tabla: fisico?.tabla, porEtiqueta: !!fisico?.porEtiqueta && DE_NINTENDO.has(this.o.juego.sistema) }
-      for (const mando of navigator.getGamepads?.() ?? []) {
-        if (!mando) continue
-        mandos.push(mando)
-        pulsados |= pulsadosMando(mando, fisico?.tabla)
-      }
-    } catch {
-      // sin mandos
-    }
-    this.conMando = mandos.length > 0
+    // Cómo se lee el mando (Ajustes, Mando): botones reasignados y, en las de Nintendo, por su nombre
+    const fisico = leerAjustes().mandoFisico
+    const lectura: LecturaMando = { tabla: fisico?.tabla, porEtiqueta: !!fisico?.porEtiqueta && DE_NINTENDO.has(this.o.juego.sistema) }
+    for (const mando of mandos) pulsados |= pulsadosMando(mando, fisico?.tabla)
     if (this.bloquearAlLeer) {
       this.bloquearAlLeer = false
       this.bloqueados = pulsados
@@ -1561,12 +1668,19 @@ export class Sesion {
 
   ponerBotonesTactil(mascara: number): void {
     this.botonesTactil = mascara
+    this.anotarYa()
     this.enviarEntrada()
   }
 
   ponerBotonesTeclado(mascara: number): void {
     this.botonesTeclado = mascara
+    this.anotarYa()
     this.enviarEntrada()
+  }
+
+  /** Con el reloj en el hilo y sin mando, la vuelta va cada 100 ms y un toque corto cabe entre dos (v0.138.0) */
+  private anotarYa(): void {
+    if (this.conReloj && this.corriendo) this.anotarToques((this.ultimaMascara & (3 << 29)) | this.botonesTactil | this.botonesTeclado | this.botonesFisicos)
   }
 
   /**
@@ -1853,7 +1967,7 @@ export class Sesion {
     if (this.roto || this.cerrada) return
     this.roto = true
     this.corriendo = false
-    cancelAnimationFrame(this.peticion)
+    this.pararBucle()
     if (this.propio) this.motor?.ritmo?.parar()
     clearInterval(this.temporizadorGuardado)
     this.altavoz.pausar()

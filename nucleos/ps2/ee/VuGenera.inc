@@ -8,7 +8,9 @@
 	class Traduccion
 	{
 	public:
-		bool conEnlaces = true;
+		bool conEnlaces = true, conEntrada = true;
+		bool entrada = false;	//lo que solo hace falta al acabar se guarda antes (Guardados)
+		u32 guardados = 0;	//cuántas veces, en todo el módulo
 		Traduccion(u32 pc, bool conVistos) : pc0(pc), vistos(conVistos) { par.resize(g_tam / 8); }
 
 		const char* porQueNo = nullptr;
@@ -34,11 +36,15 @@
 			Nodo(k);
 			for(size_t i = 0; i < B.size() && !porQueNo; i++) Simula(static_cast<s32>(i));
 			if(porQueNo) return false;
+			if(g_cortes && !g_exacto) Cortes();
 			for(size_t i = 0; i < B.size(); i++) B[i].sig = Siguientes(static_cast<s32>(i));
 			if(!Ordena()) return false;
 			Vida();
 			if(!(g_prueba & 64) && Recortes()) Vida();
+			if(g_carriles)
+				for(auto& x : B) Carriles(x);
 			Resumen();
+			entrada = g_entrada && conEntrada && Guardados();
 			return true;
 		}
 
@@ -927,32 +933,23 @@
 
 		static u8 Carril(u8 n) { return static_cast<u8>(8 >> n); }
 
-		//Atrás: qué necesita cada operación. Devuelve si hace falta; `vivos`, los carriles de su destino que se leen después
-		static bool Mira(const Ir& o, Est& e, u8& vivos)
+		//Los vectores que lee una operación, y qué carriles de cada uno, si de su destino solo hacen falta los de L
+		template <typename I, typename F>
+		static void Lecturas(I& o, u8 L, F&& v)
 		{
-			vivos = o.d >= 0 ? e.v[static_cast<size_t>(o.d)] : 0;
-			const u8 L = o.d >= 0 ? vivos & o.dest : 0;
-			const bool efecto = o.op == O_SQ || o.op == O_ISW || o.op == O_PATEA;
-			if(!efecto && !L && !(o.sd >= 0 && e.s[static_cast<size_t>(o.sd)])) return false;
-			if(o.d >= 0) e.v[static_cast<size_t>(o.d)] &= static_cast<u8>(~o.dest);
-			if(o.sd >= 0) e.s[static_cast<size_t>(o.sd)] = 0;
-			auto v = [&](s16 r, u8 carriles) { if(r > 0) e.v[static_cast<size_t>(r)] |= carriles; };
-			auto s = [&](s16 r) { if(r > 0) e.s[static_cast<size_t>(r)] = 1; };
-			s(o.sa);
-			s(o.sb);
 			switch(o.op)
 			{
 			case O_FMAC: case O_MM:
 				v(o.a, L);
 				if(o.b == B_VEC) v(o.bb, L);
 				else if(o.b < 4) v(o.bb, Carril(o.b));
-				else s(o.b == B_I ? static_cast<s16>(S_I) : static_cast<s16>(S_Q));
-				if(o.clase == C_MSUMA || o.clase == C_MRESTA) v(V_ACU, L);
+				if(o.clase == C_MSUMA || o.clase == C_MRESTA) v(o.ac, L);
 				break;
 			case O_ABS: case O_FTOI: case O_ITOF: case O_MUEVE: case O_RECORTA: v(o.a, L); break;
+			case O_JUNTA: v(o.a, L & o.n); v(o.bb, L & ~o.n & 0xF); break;
 			case O_MR32: v(o.a, static_cast<u8>(((L >> 1) & 7) | ((L & 1) << 3))); break;
 			case O_OPMULA: v(o.a, 0xE); v(o.bb, 0xE); break;
-			case O_OPMSUB: v(o.a, 0xE); v(o.bb, 0xE); v(V_ACU, 0xE); break;
+			case O_OPMSUB: v(o.a, 0xE); v(o.bb, 0xE); v(o.ac, 0xE); break;
 			case O_BAND: v(o.a, o.dest); break;
 			case O_CLIP: v(o.a, 0xE); v(o.bb, 1); break;
 			case O_SQ: v(o.a, o.dest); break;
@@ -962,6 +959,22 @@
 			case O_EFU: v(o.a, 0xF); break;
 			default: break;
 			}
+		}
+
+		//Atrás: qué necesita cada operación. Devuelve si hace falta; `vivos`, los carriles de su destino que se leen después
+		static bool Mira(const Ir& o, Est& e, u8& vivos)
+		{
+			vivos = o.d >= 0 ? e.v[static_cast<size_t>(o.d)] : 0;
+			const u8 L = o.d >= 0 ? vivos & o.dest : 0;
+			const bool efecto = o.op == O_SQ || o.op == O_ISW || o.op == O_PATEA;
+			if(!efecto && !L && !(o.sd >= 0 && e.s[static_cast<size_t>(o.sd)])) return false;
+			if(o.d >= 0) e.v[static_cast<size_t>(o.d)] &= static_cast<u8>(~o.dest);
+			if(o.sd >= 0) e.s[static_cast<size_t>(o.sd)] = 0;
+			auto s = [&](s16 r) { if(r > 0) e.s[static_cast<size_t>(r)] = 1; };
+			s(o.sa);
+			s(o.sb);
+			if((o.op == O_FMAC || o.op == O_MM) && o.b > B_VEC) s(o.b == B_I ? static_cast<s16>(S_I) : static_cast<s16>(S_Q));
+			Lecturas(o, L, [&](s16 r, u8 carriles) { if(r > 0) e.v[static_cast<size_t>(r)] |= carriles; });
 			return true;
 		}
 
@@ -1091,6 +1104,220 @@
 		}
 		u32 recortados = 0;
 
+		//La consola redondea hacia cero y aquí se redondea al más cercano: casi siempre es el último bit, pero los juegos
+		//quitan los decimales de un número sumándole uno enorme (8.388.608) y volviéndolo a restar, y sin esto sale el entero
+		//más cercano y no el de debajo. Un ángulo queda fuera de una vuelta y el seno y el coseno, en cualquier sitio: el humo
+		//de Burnout 3 llenaba la pantalla (v0.138.0). Se marcan esas sumas: a las que se les quita después lo mismo, también
+		//al otro lado de un salto, y las de una constante enorme que está en el propio microprograma
+		struct Sabido { u8 sabe = 0; u32 v[4] = {}; };
+		static void Aprende(const Ir& o, bool sabeI, u32 valorI, std::vector<Sabido>& cte)
+		{
+			Sabido& t = cte[static_cast<size_t>(o.d)];
+			Sabido n = t;
+			n.sabe &= static_cast<u8>(~o.dest);
+			if(sabeI && o.a == 0 && o.b == B_I && (o.op == O_MM || (o.op == O_FMAC && o.clase == C_SUMA)))
+			{
+				//f0 es 0, 0, 0 y 1
+				const bool neg = valorI >> 31;
+				for(int c = 0; c < 3; c++)
+				{
+					if(!(o.dest & (8 >> c))) continue;
+					n.v[c] = o.op == O_FMAC || (o.clase == C_MAX) != neg ? valorI : 0;
+					n.sabe |= static_cast<u8>(8 >> c);
+				}
+			}
+			else if(o.op == O_MUEVE && o.a >= 0)
+			{
+				const Sabido& de = cte[static_cast<size_t>(o.a)];
+				for(int c = 0; c < 4; c++)
+					if(o.dest & de.sabe & (8 >> c)) { n.v[c] = de.v[c]; n.sabe |= static_cast<u8>(8 >> c); }
+			}
+			t = n;
+		}
+		void Cortes()
+		{
+			//Los carriles en los que todo el microprograma escribe siempre la misma constante
+			std::vector<Sabido> fija(V_LIBRE);
+			u8 otra[V_LIBRE] = {};
+			std::vector<Sabido> cte;
+			for(auto& x : B)
+			{
+				cte.assign(static_cast<size_t>(std::max<s32>(x.nV, V_LIBRE)), Sabido());
+				bool sabe = false;
+				u32 valor = 0;
+				for(auto& o : x.ir)
+				{
+					if(o.op == O_CTE && o.sd == S_I) { sabe = true; valor = o.imm; }
+					if(o.d < 0) continue;
+					Aprende(o, sabe, valor, cte);
+					if(o.d >= V_LIBRE) continue;
+					const Sabido& t = cte[static_cast<size_t>(o.d)];
+					Sabido& g = fija[static_cast<size_t>(o.d)];
+					for(int c = 0; c < 4; c++)
+					{
+						const u8 bit = static_cast<u8>(8 >> c);
+						if(!(o.dest & bit)) continue;
+						if(!(t.sabe & bit) || ((g.sabe & bit) && g.v[c] != t.v[c])) otra[o.d] |= bit;
+						g.v[c] = t.v[c];
+						g.sabe |= bit;
+					}
+				}
+			}
+			for(int r = 0; r < V_LIBRE; r++) fija[static_cast<size_t>(r)].sabe &= static_cast<u8>(~otra[r]);
+			auto enorme = [](u32 v) { return (v & 0x7FFFFFFF) >= 0x4A800000 && (v & 0x7FFFFFFF) < 0x4F000000; };
+			for(size_t n = 0; n < B.size(); n++)
+			{
+				Bloque& x = B[n];
+				cte = fija;
+				cte.resize(static_cast<size_t>(std::max<s32>(x.nV, V_LIBRE)));
+				bool sabe = false;
+				u32 valor = 0;
+				for(size_t i = 0; i < x.ir.size(); i++)
+				{
+					Ir& o = x.ir[i];
+					if(o.op == O_FMAC && (o.clase == C_SUMA || o.clase == C_RESTA) && o.b != B_Q && !(o.b <= B_VEC && o.bb <= 0))
+					{
+						if(o.b == B_I) o.corta = sabe && enorme(valor);
+						else
+							for(int c = 0; c < 4; c++)
+							{
+								const int k = o.b == B_VEC ? c : o.b;
+								const Sabido& t = cte[static_cast<size_t>(o.bb)];
+								if((o.dest & (8 >> c)) && (t.sabe & (8 >> k)) && enorme(t.v[k])) o.corta = true;
+							}
+						if(!o.corta)
+						{
+							const s16 donde[4] = {o.d, -1, -1, -1};
+							o.corta = SeDeshace(o, static_cast<s32>(n), i + 1, donde, 40, 0);
+						}
+					}
+					if(o.op == O_CTE && o.sd == S_I) { sabe = true; valor = o.imm; }
+					if(o.d >= 0) Aprende(o, sabe, valor, cte);
+				}
+			}
+		}
+		//Si a lo que da esta suma (que está en «sitios») se le quita después lo mismo que se le ha sumado
+		bool SeDeshace(const Ir& p, s32 bloque, size_t desde, const s16* sitios, int quedan, int prof) const
+		{
+			const Bloque& x = B[static_cast<size_t>(bloque)];
+			s16 donde[4] = {sitios[0], sitios[1], sitios[2], sitios[3]};
+			const u8 k = p.b == B_VEC ? p.dest : p.b < 4 ? Carril(p.b) : 0;
+			auto es = [&](s16 v) { return v >= 0 && (v == donde[0] || v == donde[1] || v == donde[2] || v == donde[3]); };
+			for(size_t j = desde; j < x.ir.size(); j++)
+			{
+				if(!quedan--) return false;
+				const Ir& o = x.ir[j];
+				if(o.op == O_FMAC && o.b == p.b && o.bb == p.bb && (o.dest & p.dest))
+				{
+					if(p.clase == C_SUMA ? (o.clase == C_RESTA && es(o.a)) || (o.clase == C_MRESTA && es(o.ac)) : (o.clase == C_SUMA && es(o.a)) || (o.clase == C_MSUMA && es(o.ac))) return true;
+				}
+				if(p.b == B_I && o.op == O_CTE && o.sd == S_I) return false;
+				if(o.d < 0) continue;
+				if(p.b != B_I && o.d == p.bb && (o.dest & k)) return false;
+				const bool copia = o.op == O_MUEVE && es(o.a);
+				for(s16& s : donde)
+					if(s == o.d && (o.dest & p.dest)) s = -1;
+				if(copia)
+					for(s16& s : donde)
+						if(s < 0) { s = o.d; break; }
+				if(donde[0] < 0 && donde[1] < 0 && donde[2] < 0 && donde[3] < 0) return false;
+			}
+			//Lo que se ha sumado sigue, si acaso, en un registro de los de verdad
+			if(prof == 3 || (p.b <= B_VEC && p.bb >= V_LIBRE)) return false;
+			bool hay = false;
+			for(s16& s : donde) { if(s >= V_LIBRE) s = -1; hay |= s >= 0; }
+			if(!hay) return false;
+			for(const s32 h : {x.si, x.no})
+				if(h >= 0 && SeDeshace(p, h, 0, donde, quedan, prof + 1)) return true;
+			return false;
+		}
+
+		//Un registro que se escribe a trozos (las sumas en horizontal, las cargas de xy) no se junta en cada escritura: cada
+		//trozo se queda donde se calcula, y solo se juntan los que alguien lee a la vez (v0.138.0)
+		void Carriles(Bloque& x)
+		{
+			bool hay = false;
+			for(size_t i = 0; i < x.ir.size() && !hay; i++)
+				hay = !x.muerta[i] && x.ir[i].d > 0 && x.ir[i].d < V_LIBRE && (x.vVivos[i] & ~x.ir[i].dest & 0xF);
+			if(!hay) return;
+			Vivo sale;
+			if(x.acaba || x.destino >= 0) sale = AlSalir();
+			for(s32 h : x.sig) sale.Une(B[static_cast<size_t>(h)].entra);
+			struct Sitio { s16 c[4]; };
+			std::vector<Sitio> donde(V_LIBRE);
+			for(s16 r = 0; r < V_LIBRE; r++) donde[static_cast<size_t>(r)] = {{r, r, r, r}};
+			std::vector<Ir> ir;
+			ir.reserve(x.ir.size() + 16);
+			//Un registro con todos los carriles de L; si están en varios, se juntan
+			auto junto = [&](s16 r, u8 L) -> s16 {
+				auto& s = donde[static_cast<size_t>(r)];
+				s16 t = -1;
+				u8 deT = 0;
+				for(int i = 0; i < 4; i++)
+					if(L & (8 >> i))
+					{
+						if(t < 0) t = s.c[i];
+						if(s.c[i] == t) deT |= static_cast<u8>(8 >> i);
+					}
+				while(deT != L)
+				{
+					s16 u = -1;
+					u8 deU = 0;
+					for(int i = 0; i < 4; i++)
+						if(L & ~deT & (8 >> i))
+						{
+							if(u < 0) u = s.c[i];
+							if(s.c[i] == u) deU |= static_cast<u8>(8 >> i);
+						}
+					Ir o{O_JUNTA};
+					o.d = static_cast<s16>(x.nV++);
+					o.dest = deT | deU;
+					o.a = t;
+					o.n = deT;
+					o.bb = u;
+					ir.push_back(o);
+					deT |= deU;
+					t = o.d;
+					for(int i = 0; i < 4; i++)
+						if(deT & (8 >> i)) s.c[i] = t;
+				}
+				return t;
+			};
+			for(size_t i = 0; i < x.ir.size(); i++)
+			{
+				if(x.muerta[i]) continue;
+				Ir o = x.ir[i];
+				const u8 vivos = o.d >= 0 ? x.vVivos[i] : 0, L = vivos & o.dest;
+				Lecturas(o, L, [&](s16& r, u8 carriles) { if(r > 0 && r < V_LIBRE && (carriles & 0xF)) r = junto(r, carriles & 0xF); });
+				if(o.d > 0 && o.d < V_LIBRE)
+				{
+					auto& s = donde[static_cast<size_t>(o.d)];
+					if(vivos & ~o.dest & 0xF)
+					{
+						const s16 t = static_cast<s16>(x.nV++);
+						for(int c = 0; c < 4; c++)
+							if(o.dest & (8 >> c)) s.c[c] = t;
+						o.d = t;
+					}
+					else s = {{o.d, o.d, o.d, o.d}};
+				}
+				ir.push_back(o);
+			}
+			for(s16 r = 1; r < V_LIBRE; r++)
+			{
+				if(!sale.v[r]) continue;
+				const s16 t = junto(r, sale.v[r]);
+				if(t == r) continue;
+				Ir o{O_MUEVE};
+				o.d = r;
+				o.dest = sale.v[r];
+				o.a = t;
+				ir.push_back(o);
+			}
+			x.ir = std::move(ir);
+			Recorre(x, true);
+		}
+
 		void Vida()
 		{
 			for(auto& x : B) x.entra = Vivo();
@@ -1123,6 +1350,243 @@
 				}
 		}
 		u64 escritosV = 0, escritosS = 0;
+
+		//---- Lo que solo hace falta al acabar ----
+		//Un registro que ya nadie va a leer en el programa, pero que tiene que quedar en la consola, se guarda en cuanto se
+		//sabe y deja de ocupar sitio: si no, cada vuelta de un bucle lo saca y lo mete en la pila (v0.138.0).
+		//`usa` dice qué registros están en su variable al entrar en cada bloque; los demás que se han escrito están ya en
+		//la memoria de la consola. Al acabar el bloque se guardan los de `guarda`, y al ir a otro, los que allí no se usan.
+		//Con los enteros (VI1 a VI15), lo mismo.
+		static constexpr u64 ENTEROS = 0xFFFE;
+		static constexpr int MUCHOS = 20;	//vectores a la vez, contando las constantes de siempre, con los que ya falta sitio
+		s32 Llega(s32 a, s32 cual) const
+		{
+			for(;;)
+			{
+				const auto& x = B[static_cast<size_t>(a)];
+				if(!x.mesa.empty()) { a = x.mesa[static_cast<size_t>(std::max(cual, 0))]; cual = -1; continue; }
+				if(x.deMesa && x.ir.empty() && !x.ciclos && x.no >= 0 && x.noMesa >= 0) { cual = x.noMesa; a = x.no; continue; }
+				return a;
+			}
+		}
+		void Entradas(s32 m, std::vector<s32>& e) const
+		{
+			for(size_t i = 0; i < B[static_cast<size_t>(m)].mesa.size(); i++) e.push_back(Llega(m, static_cast<s32>(i)));
+		}
+		//Los vectores que hacen falta al entrar en x. Con apunta, deja en x.guarda y x.sigue lo de su final
+		void Atras(Bloque& x, u8 (&entra)[V_REC], u64& entraS, bool apunta)
+		{
+			u8 e[V_REC] = {}, fin[V_REC] = {};
+			u64 es = 0, finS = 0, tocaS = 0;
+			for(s32 h : x.sig)
+			{
+				for(int v = 1; v < V_REC; v++)
+				{
+					e[v] |= B[static_cast<size_t>(h)].usa.v[v];
+					fin[v] |= B[static_cast<size_t>(h)].entra.v[v];
+				}
+				es |= B[static_cast<size_t>(h)].usa.s & ENTEROS;
+				finS |= B[static_cast<size_t>(h)].entra.s & ENTEROS;
+			}
+			if(x.acaba || x.destino >= 0)
+			{
+				for(int v = 1; v < V_REC; v++) fin[v] = 0xF;
+				finS = ENTEROS;
+			}
+			u64 toca = 0, guarda = 0, sigue = 0;
+			auto entero = [](s16 q) -> u64 { return q > 0 && q < 16 ? 1ull << q : 0; };
+			const u64 alFinal = entero(x.cond) | entero(x.destino);
+			//Lo que está en su variable al entrar también, aunque aquí no se toque (los de una mesa y los de un bucle)
+			tocaS = alFinal | x.usa.s;
+			for(int v = 1; v < V_REC; v++)
+				if(x.usa.v[v]) toca |= 1ull << v;
+			for(size_t i = 0; i < x.ir.size(); i++)
+			{
+				if(x.muerta[i]) continue;
+				const Ir& o = x.ir[i];
+				if(o.d > 0 && o.d < V_REC) toca |= 1ull << o.d;
+				tocaS |= entero(o.sd) | entero(o.sa) | entero(o.sb);
+				Lecturas(o, o.d >= 0 ? x.vVivos[i] & o.dest : 0, [&](s16 q, u8 l) { if(q > 0 && q < V_REC && (l & 0xF)) toca |= 1ull << q; });
+			}
+			for(int v = 1; v < V_REC; v++)
+			{
+				if(e[v]) { e[v] |= fin[v]; sigue |= 1ull << v; }
+				else if((toca & escritosV) >> v & 1 && fin[v]) { e[v] = fin[v]; guarda |= 1ull << v; }
+			}
+			const u64 guardaS = tocaS & escritosS & finS & ~es;
+			if(apunta) { x.guarda = guarda; x.sigue = sigue; x.guardaS = guardaS; x.sigueS = es; }
+			es |= guardaS | alFinal;
+			for(size_t i = x.ir.size(); i-- > 0;)
+			{
+				if(x.muerta[i]) continue;
+				const Ir& o = x.ir[i];
+				if(o.d > 0 && o.d < V_REC) e[o.d] &= static_cast<u8>(~o.dest);
+				es = (es & ~entero(o.sd)) | entero(o.sa) | entero(o.sb);
+				Lecturas(o, o.d >= 0 ? x.vVivos[i] & o.dest : 0, [&](s16 q, u8 l) { if(q > 0 && q < V_REC) e[q] |= l & 0xF; });
+			}
+			memcpy(entra, e, sizeof(entra));
+			entraS = es;
+		}
+		//Devuelve si merece la pena: que en algún bucle falte sitio y sobre algo de lo que está
+		bool Guardados()
+		{
+			for(auto& x : B) x.usa = Vivo();
+			//En los bucles de dentro que no van justos de sitio, lo que se escribe se queda en su variable hasta salir
+			std::vector<std::vector<s32>> antes(B.size());
+			for(size_t i = 0; i < B.size(); i++)
+				for(s32 h : B[i].sig) antes[static_cast<size_t>(h)].push_back(static_cast<s32>(i));
+			std::vector<u64> queda(B.size()), quedaS(B.size());
+			for(size_t k = 0; k < B.size(); k++)
+			{
+				if(!B[k].cabecera || !B[k].mesa.empty()) continue;
+				std::vector<bool> d(B.size());
+				std::vector<s32> p;
+				d[k] = true;
+				for(s32 a : antes[k])
+					if(B[static_cast<size_t>(a)].orden >= B[k].orden) p.push_back(a);
+				bool dentro = false;
+				u64 escribe = 0, escribeS = 0;
+				while(!p.empty())
+				{
+					const s32 a = p.back();
+					p.pop_back();
+					if(d[static_cast<size_t>(a)]) continue;
+					d[static_cast<size_t>(a)] = true;
+					for(s32 b : antes[static_cast<size_t>(a)]) p.push_back(b);
+				}
+				for(size_t i = 0; i < B.size(); i++)
+				{
+					if(!d[i]) continue;
+					dentro |= i != k && B[i].cabecera;
+					for(size_t j = 0; j < B[i].ir.size(); j++)
+					{
+						if(B[i].muerta[j]) continue;
+						if(B[i].ir[j].d > 0 && B[i].ir[j].d < V_REC) escribe |= 1ull << B[i].ir[j].d;
+						if(B[i].ir[j].sd > 0 && B[i].ir[j].sd < 16) escribeS |= 1ull << B[i].ir[j].sd;
+					}
+				}
+				if(!dentro) { queda[k] = escribe; quedaS[k] = escribeS; }
+			}
+			for(int vez = 0; vez < 2; vez++)
+			{
+				for(bool cambia = true; cambia;)
+				{
+					cambia = false;
+					for(size_t i = B.size(); i-- > 0;)
+					{
+						Bloque& x = B[i];
+						if(!x.mesa.empty())
+						{
+							//Desde una mesa se puede salir sin saber a cuál iba: todas sus entradas, con lo mismo
+							std::vector<s32> e;
+							Entradas(static_cast<s32>(i), e);
+							for(int v = 1; v < V_REC; v++)
+							{
+								u8 u = 0;
+								for(s32 h : e) u |= B[static_cast<size_t>(h)].usa.v[v];
+								if(!u) continue;
+								for(s32 h : e)
+								{
+									const u8 y = B[static_cast<size_t>(h)].usa.v[v] | (B[static_cast<size_t>(h)].entra.v[v] ? B[static_cast<size_t>(h)].entra.v[v] : 0xF);
+									cambia |= y != B[static_cast<size_t>(h)].usa.v[v];
+									B[static_cast<size_t>(h)].usa.v[v] = y;
+								}
+							}
+							u64 u = 0;
+							for(s32 h : e) u |= B[static_cast<size_t>(h)].usa.s;
+							for(s32 h : e)
+							{
+								cambia |= (u & ~B[static_cast<size_t>(h)].usa.s) != 0;
+								B[static_cast<size_t>(h)].usa.s |= u;
+							}
+							continue;
+						}
+						u8 e[V_REC];
+						u64 es;
+						Atras(x, e, es, false);
+						if(vez) es |= quedaS[i] & x.entra.s;
+						cambia |= (es & ~x.usa.s) != 0;
+						x.usa.s |= es;
+						for(int v = 1; v < V_REC; v++)
+						{
+							u8 y = x.usa.v[v] | e[v];
+							if(vez && (queda[i] >> v) & 1) y |= x.entra.v[v];
+							cambia |= y != x.usa.v[v];
+							x.usa.v[v] = y;
+						}
+					}
+				}
+				if(vez) break;
+				bool hay = false, falta = false;
+				for(size_t k = 0; k < B.size(); k++)
+				{
+					int n = 0, sobran = 0;
+					for(int v = 1; v < V_LIBRE; v++)
+					{
+						const bool usado = v < V_REC ? B[k].usa.v[v] != 0 : B[k].entra.v[v] != 0;
+						n += usado;
+						sobran += !usado && v < V_REC && (escritosV >> v & 1) && B[k].entra.v[v];
+					}
+					falta |= B[k].cabecera && B[k].mesa.empty() && sobran && n + sobran > MUCHOS;
+					if(n > MUCHOS) queda[k] = 0;
+					hay |= (queda[k] | quedaS[k]) != 0;
+				}
+				if(!falta) return false;
+				if(!hay) break;
+			}
+			for(auto& x : B)
+			{
+				u8 e[V_REC];
+				u64 es;
+				if(x.mesa.empty()) Atras(x, e, es, true);
+			}
+			return true;
+		}
+		//Los registros de la consola: desde un parámetro con el principio de su estado, una instrucción cada uno; con la
+		//dirección entera, tres
+		u32 Estado(u32 dir)
+		{
+			if(g_direcciones) { c.Lee(L_EST); return dir - static_cast<u32>(reinterpret_cast<uintptr_t>(&g_ctx->m_State)); }
+			c.I(Codigo::Alta(dir));
+			return Codigo::Baja(dir);
+		}
+		void GuardaV(int v) { guardados++; const u32 d = Estado(DirV(static_cast<s16>(v))); c.Lee(LocalV(static_cast<s16>(v))); c.MV(V_store, d); }
+		void GuardaS(s16 r) { guardados++; const u32 d = Estado(DirS(r)); c.Lee(LocalS(r)); c.M(EsF32(r) ? W_EF32 : W_E32, d); }
+		//Los que están en su variable al final de x y en a ya no se usan
+		void GuardaAlIr(const Bloque& x, s32 a, s32 cual)
+		{
+			if(!entrada) return;
+			const Bloque& y = B[static_cast<size_t>(Llega(a, cual))];
+			for(int v = 1; v < V_REC; v++)
+				if((x.sigue & escritosV) >> v & 1 && !y.usa.v[v] && y.entra.v[v]) GuardaV(v);
+			for(s16 r = 1; r < 16; r++)
+				if((x.sigueS & escritosS & ~y.usa.s & y.entra.s) >> r & 1) GuardaS(r);
+		}
+		//Al salir del programa
+		void GuardaAlSalir(u64 estan, u64 enteros)
+		{
+			if(!entrada) return;
+			for(int v = 1; v < V_REC; v++)
+				if((estan & escritosV) >> v & 1) GuardaV(v);
+			for(s16 r = 1; r < 16; r++)
+				if((enteros & escritosS) >> r & 1) GuardaS(r);
+		}
+		//Los que están en su variable en la cabecera de un bucle
+		std::pair<u64, u64> EnCabecera(s32 k) const
+		{
+			const Bloque& x = B[static_cast<size_t>(k)];
+			std::vector<s32> e;
+			if(x.mesa.empty()) e.push_back(k);
+			else Entradas(k, e);
+			u64 m = 0, enteros = 0;
+			for(s32 h : e)
+			{
+				for(int v = 1; v < V_REC; v++)
+					if(B[static_cast<size_t>(h)].usa.v[v]) m |= 1ull << v;
+				enteros |= B[static_cast<size_t>(h)].usa.s;
+			}
+			return {m, enteros};
+		}
 
 		//---- Árbol de dominadores ----
 
@@ -1351,14 +1815,52 @@
 			return true;
 		}
 
+#ifdef PUCHI_EE_COMPARA
+	public:
+		//Banco: qué registros cambian en cada bucle y están vivos en su cabecera
+		void MuestraBucles()
+		{
+			std::vector<std::vector<s32>> antes(B.size());
+			for(size_t i = 0; i < B.size(); i++) for(s32 h : Siguientes(static_cast<s32>(i))) antes[static_cast<size_t>(h)].push_back(static_cast<s32>(i));
+			for(size_t k = 0; k < B.size(); k++)
+			{
+				if(!B[k].cabecera) continue;
+				std::vector<bool> d(B.size());
+				std::vector<s32> p;
+				d[k] = true;
+				for(s32 a : antes[k]) if(B[static_cast<size_t>(a)].orden >= B[k].orden) p.push_back(a);
+				while(!p.empty()) { const s32 x = p.back(); p.pop_back(); if(d[static_cast<size_t>(x)]) continue; d[static_cast<size_t>(x)] = true; for(s32 a : antes[static_cast<size_t>(x)]) p.push_back(a); }
+				std::string t; int fijos = 0, cambian = 0, reales = 0, n = 0;
+				for(size_t i = 0; i < B.size(); i++) n += d[i];
+				for(s16 v = 1; v < V_LIBRE; v++)
+				{
+					if(!B[k].entra.v[v]) continue;
+					int e = 0, l = 0;
+					for(size_t i = 0; i < B.size(); i++)
+						if(d[i])
+							for(size_t j = 0; j < B[i].ir.size(); j++)
+							{
+								if(B[i].muerta[j]) continue;
+								if(B[i].ir[j].d == v) e++;
+								Lecturas(B[i].ir[j], B[i].ir[j].d >= 0 ? B[i].vVivos[j] & B[i].ir[j].dest : 0, [&](s16 r, u8 c) { if(r == v && c) l++; });
+							}
+					if(e) { cambian++; reales += B[k].usa.v[v] != 0; t += (B[k].usa.v[v] ? " " : " -") + (v < 32 ? "vf" + std::to_string(v) : v == 32 ? "acu" : "rec" + std::to_string(v - 32)) + ":" + std::to_string(e) + "e" + std::to_string(l) + "l"; } else fijos++;
+				}
+				printf("    bucle %x (hondo %d, %d bloques): %d vectores que no cambian, %d que sí (%d que se leen):%s\n", B[k].k.pc, B[k].hondo, n, fijos, cambian, reales, t.c_str());
+			}
+		}
+	private:
+#endif
+
 		//---- WebAssembly ----
 
 		Codigo c;
 		std::vector<std::pair<char, s32>> etiquetas;	//'B' bucle, 'M' mezcla, 'S' salida, 'I' condición
-		enum : u32 { L_TOP = 0, L_ITOP = 1, L_SIG = 2, L_CUENTA = 3, L_MESA = 4, L_CTES = 5, MAX_CTES = 100, L_S = L_CTES + MAX_CTES };
+		enum : u32 { L_TOP = 0, L_ITOP = 1, L_MEM = 2, L_EST = 3, L_SIG = 4, L_CUENTA = 5, L_MESA = 6, L_CTES = 7, MAX_CTES = 100, L_S = L_CTES + MAX_CTES };
 		u32 nS = 0, nV = 0;
 		u32 LocalS(s16 s) const { return s >= S_Q && s <= S_PH ? L_S + nS + static_cast<u32>(s - S_Q) : L_S + static_cast<u32>(s); }
 		u32 LocalV(s16 v) const { return L_S + nS + 4 + static_cast<u32>(v); }
+		u32 LocalLargo() const { return L_S + nS + 4 + nV + 3; }
 
 		bool sabeI = false;
 		u32 valorI = 0;
@@ -1413,14 +1915,26 @@
 			x = static_cast<u32>(std::min(static_cast<s32>(x), 0x7F7FFFFF));
 			return std::min(x, 0xFF7FFFFFu);
 		}
-		void Recorte()
+		//Los carriles de L de lo que hay en la pila, sin infinitos. Lo que ya se sabe que no puede salir no se mira (v0.138.0)
+		void Recorte(Limite l = {}, u8 L = 0xF)
 		{
 			if(g_prueba & 1) return;
-			Splat(0x7F7FFFFF);
-			c.V(V_i32x4_min_s);
-			Splat(0xFF7FFFFF);
-			c.V(V_i32x4_min_u);
+			if(~l.mas & L)
+			{
+				Splat(0x7F7FFFFF);
+				c.V(V_i32x4_min_s);
+			}
+			if(~l.menos & L)
+			{
+				Splat(0xFF7FFFFF);
+				c.V(V_i32x4_min_u);
+			}
 		}
+		std::vector<Limite> limites;	//de cada registro, en el bloque que se escribe
+		Limite nuevo;		//de lo que se va a guardar
+		Limite De(s16 v) const { return v == 0 || (g_limites && v >= V_REC && v < V_LIBRE) ? Limite{0xF, 0xF} : v < 0 || !g_limites ? Limite() : limites[static_cast<size_t>(v)]; }
+		//Los de un carril repetido
+		static Limite Repite(Limite l, u8 n) { return {static_cast<u8>(l.mas & Carril(n) ? 0xF : 0), static_cast<u8>(l.menos & Carril(n) ? 0xF : 0)}; }
 		//El segundo operando. Si se sabe cuánto vale, lo devuelve
 		bool Constante(const Ir& o, u32& x) const
 		{
@@ -1428,7 +1942,7 @@
 			if(o.b == B_I && sabeI) { x = valorI; return true; }
 			return false;
 		}
-		void LeeB(const Ir& o, bool recorta)
+		void LeeB(const Ir& o, bool recorta, u8 L = 0xF)
 		{
 			u32 x;
 			if(Constante(o, x)) { Splat(recorta ? Recorta(x) : x); return; }
@@ -1441,8 +1955,9 @@
 			}
 			else if(o.b == B_I) { LeeS(S_I); c.V(V_i32x4_splat); }
 			else { LeeS(S_Q); c.V(V_f32x4_splat); }
-			if(recorta) Recorte();
+			if(recorta) Recorte(LimiteB(o), L);
 		}
+		Limite LimiteB(const Ir& o) const { return o.b < 4 ? Repite(De(o.bb), o.b) : o.b == B_VEC ? De(o.bb) : Limite(); }
 		//Los carriles de dest de lo que hay en la pila, a d
 		void PonV(s16 d, u8 dest, u8 vivos)
 		{
@@ -1452,19 +1967,28 @@
 				auto m = [&](u8 bit) -> u64 { return dest & bit ? 0xFFFFFFFFull : 0; };
 				Constante2(m(8) | (m(4) << 32), m(2) | (m(1) << 32));
 				c.V(V_bitselect);
+				nuevo.mas = static_cast<u8>((nuevo.mas & dest) | (limites[static_cast<size_t>(d)].mas & ~dest));
+				nuevo.menos = static_cast<u8>((nuevo.menos & dest) | (limites[static_cast<size_t>(d)].menos & ~dest));
 			}
 			c.Pon(LocalV(d));
+			limites[static_cast<size_t>(d)] = nuevo;
+			nuevo = {};
 		}
-		void Dir(s16 base, u32 imm)
+		//Deja la dirección en la pila y devuelve lo que falta por sumarle
+		u32 Dir(s16 base, u32 imm)
 		{
+			if(!base && g_direcciones) { c.Lee(L_MEM); return (imm << 4) & (PS2::VUMEM1SIZE - 16); }
 			LeeS(base);
 			if(imm) { c.I(imm); c.O(W_SUMA); }
 			c.I(4);
 			c.O(W_SHL);
 			c.I(PS2::VUMEM1SIZE - 16);
 			c.O(W_Y);
-			c.I(Mem());
+			//Como parámetro ocupa un registro; como constante, el compilador la vuelve a hacer en cada bloque, con dos instrucciones
+			if(g_direcciones) c.Lee(L_MEM);
+			else c.I(Mem());
 			c.O(W_SUMA);
+			return 0;
 		}
 		static u32 Mem() { return static_cast<u32>(reinterpret_cast<uintptr_t>(g_ctx->m_vuMem)); }
 
@@ -1492,6 +2016,23 @@
 			Splat(0x80000000); c.V(V_i32x4_sub);
 		}
 
+		//Los bits de cada carril de lo que hay en la pila, todos juntos en un número
+		void JuntaBits()
+		{
+			const u32 v = LocalV(static_cast<s16>(nV)), x = LocalLargo();
+			c.PonYLee(v);
+			c.VCarril(V_i64x2_extract, 0);
+			c.Lee(v);
+			c.VCarril(V_i64x2_extract, 1);
+			c.O(W_O64);
+			c.PonYLee(x);
+			c.Lee(x);
+			c.L(32);
+			c.O(W_SHR_U64);
+			c.O(W_O64);
+			c.O(W_BAJA);
+		}
+
 		void Hace(const Ir& o, u8 vivos)
 		{
 			auto carrilF = [&](s16 v, u8 n) { LeeV(v); c.VCarril(V_f32x4_extract, n); };
@@ -1503,14 +2044,45 @@
 				const bool acu = o.clase == C_MSUMA || o.clase == C_MRESTA;
 				u32 x;
 				const bool porUno = (acu || o.clase == C_MUL) && Constante(o, x) && x == 0x3F800000;
-				if(acu) LeeV(V_ACU);
+				const u8 L = vivos & o.dest;
+				if(acu) LeeV(o.ac);
 				LeeV(o.a);
-				if(o.ra && o.a) Recorte();
-				if(!porUno) LeeB(o, o.rb);
+				if(o.ra && o.a) Recorte(De(o.a), L);
+				if(!porUno) LeeB(o, o.rb, L);
+				if(g_limites)
+				{
+					//Lo que se sabe del resultado: con los dos operandos sin infinitos, nunca es «no es un número»
+					const Limite a = o.ra ? Limite{0xF, 0xF} : De(o.a);
+					const u8 finito = a.mas & a.menos;
+					if(porUno && !acu) nuevo = a;
+					else if(!acu && Constante(o, x))
+					{
+						//Por algo que no pasa de uno, o más algo que se pierde al redondear al lado del mayor número
+						const u32 abs = x & 0x7FFFFFFF;
+						if(o.clase == C_MUL ? abs <= 0x3F800000 : abs < 0x70000000) nuevo = {finito, finito};
+					}
+					//Un cuadrado no es negativo
+					else if(o.clase == C_MUL && o.b == B_VEC && o.a == o.bb) nuevo.menos = o.rb ? finito : static_cast<u8>(De(o.a).mas & De(o.a).menos);
+				}
 				if(o.clase == C_SUMA) c.V(V_f32x4_add);
 				else if(o.clase == C_RESTA) c.V(V_f32x4_sub);
 				else if(!porUno) c.V(V_f32x4_mul);
 				if(acu) c.V(o.clase == C_MSUMA ? V_f32x4_add : V_f32x4_sub);
+				if(o.corta)
+				{
+					//Lo que ha faltado o sobrado al redondear, exacto; si el resultado se ha pasado, el número anterior
+					const u32 r = LocalV(static_cast<s16>(nV + 1)), t = LocalV(static_cast<s16>(nV + 2));
+					c.PonYLee(r);
+					LeeV(o.a); c.V(V_f32x4_sub); c.Pon(t);
+					LeeV(o.a); c.Lee(r); c.Lee(t); c.V(V_f32x4_sub); c.V(V_f32x4_sub);
+					LeeB(o, false); c.Lee(t); c.V(o.clase == C_SUMA ? V_f32x4_sub : V_f32x4_add);
+					c.V(o.clase == C_SUMA ? V_f32x4_add : V_f32x4_sub);
+					c.Pon(t);
+					//(con algo que no es un número, la comparación da falso y se queda como estaba)
+					Splat(0); c.Lee(t); c.Lee(r); Splat(0x80000000); c.V(V_and); c.V(V_xor); c.V(V_f32x4_gt);
+					c.Lee(r); c.V(V_i32x4_add);
+					g_medidas.cortes++;
+				}
 #ifdef PUCHI_EE_COMPARA
 				if(g_prueba & 128)
 				{
@@ -1545,6 +2117,9 @@
 					LeeV(o.a);
 					Splat(x);
 					c.V(maximo ? V_i32x4_max_s : V_i32x4_min_s);
+					const Limite a = De(o.a);
+					const u8 f = x <= 0x7F7FFFFF ? 0xF : 0;
+					nuevo = maximo ? Limite{static_cast<u8>(a.mas & f), 0xF} : Limite{static_cast<u8>(a.mas | f), a.menos};
 				}
 				else
 				{
@@ -1553,6 +2128,21 @@
 					c.Pon(a);
 					LeeB(o, false);
 					c.Pon(bb);
+					const Limite la = De(o.a), lb = LimiteB(o);
+					if(maximo) nuevo = {static_cast<u8>(la.mas & lb.mas), static_cast<u8>(la.menos | lb.menos)};
+					else nuevo = {static_cast<u8>(la.mas | lb.mas), static_cast<u8>(la.menos & lb.menos)};
+					if(g_banderas && !g_exacto)
+					{
+						//Como enteros, los negativos van al revés: con los dos negativos, la comparación se vuelve (v0.138.0)
+						c.Lee(maximo ? a : bb);
+						c.Lee(maximo ? bb : a);
+						c.Lee(a); c.Lee(bb); c.V(V_i32x4_gt_s);
+						c.Lee(a); c.Lee(bb); c.V(V_and); c.I(31); c.V(V_i32x4_shr_s);
+						c.V(V_xor);
+						c.V(V_bitselect);
+						PonV(o.d, o.dest, vivos);
+						break;
+					}
 					c.Lee(a);
 					c.Lee(bb);
 					c.Lee(maximo ? a : bb);
@@ -1568,6 +2158,7 @@
 			case O_ABS:
 				LeeV(o.a);
 				c.V(V_f32x4_abs);
+				nuevo = {static_cast<u8>(De(o.a).mas & De(o.a).menos), 0xF};
 				PonV(o.d, o.dest, vivos);
 				break;
 			case O_FTOI:
@@ -1581,29 +2172,65 @@
 				c.V(V_f32x4_convert_s);
 				//Dividir por una potencia de dos es lo mismo que multiplicar por su inversa
 				if(o.n) { Splat(o.n == 4 ? 0x3D800000 : o.n == 12 ? 0x39800000 : 0x38000000); c.V(V_f32x4_mul); }
+				nuevo = {0xF, 0xF};
 				PonV(o.d, o.dest, vivos);
 				break;
 			case O_RECORTA:
 				LeeV(o.a);
-				Recorte();
+				Recorte(De(o.a), vivos & o.dest);
+				nuevo = {0xF, 0xF};
 				PonV(o.d, o.dest, vivos);
 				break;
 			case O_MUEVE:
 				LeeV(o.a);
+				nuevo = De(o.a);
 				PonV(o.d, o.dest, vivos);
 				break;
 			case O_CERO:
 				Splat(0);
+				nuevo = {0xF, 0xF};
 				PonV(o.d, o.dest, vivos);
 				break;
+			case O_JUNTA:
+			{
+				const u8 deA = o.n & vivos, deB = o.dest & ~o.n & vivos;
+				const Limite la = De(o.a), lb = De(o.bb);
+				nuevo = {static_cast<u8>((la.mas & deA) | (lb.mas & deB)), static_cast<u8>((la.menos & deA) | (lb.menos & deB))};
+				//Un trozo del principio (x o xy) entra con una instrucción; el resto, con dos
+				auto mete = [&](s16 base, s16 v, u8 bits) {
+					if(bits == 8) { LeeV(base); LeeV(v); c.VCarril(V_f32x4_extract, 0); c.VCarril(V_f32x4_replace, 0); }
+					else { LeeV(base); LeeV(v); c.VCarril(V_f64x2_extract, 0); c.VCarril(V_f64x2_replace, 0); }
+				};
+				if(!deB) LeeV(o.a);
+				else if(!deA) LeeV(o.bb);
+				else if(deA == 8) mete(o.bb, o.a, 8);
+				else if(deB == 8) mete(o.a, o.bb, 8);
+				else if(!(deA & 3) && !(deB & 0xC)) mete(o.bb, o.a, 0xC);
+				else if(!(deB & 3) && !(deA & 0xC)) mete(o.a, o.bb, 0xC);
+				else
+				{
+					LeeV(o.a);
+					LeeV(o.bb);
+					auto m = [&](u8 bit) -> u64 { return deA & bit ? 0xFFFFFFFFull : 0; };
+					Constante2(m(8) | (m(4) << 32), m(2) | (m(1) << 32));
+					c.V(V_bitselect);
+				}
+				PonV(o.d, 0xF, 0xF);
+				break;
+			}
 			case O_MR32:
 				LeeV(o.a);
 				LeeV(o.a);
 				c.Mezcla([](int i) { return (i + 4) & 15; });
+				{
+					const Limite a = De(o.a);
+					auto gira = [](u8 x) { return static_cast<u8>(((x << 1) | (x >> 3)) & 0xF); };
+					nuevo = {gira(a.mas), gira(a.menos)};
+				}
 				PonV(o.d, o.dest, vivos);
 				break;
 			case O_OPMULA: case O_OPMSUB:
-				if(o.op == O_OPMSUB) LeeV(V_ACU);
+				if(o.op == O_OPMSUB) LeeV(o.ac);
 				LeeV(o.a);
 				LeeV(o.a);
 				c.Mezcla([](int i) { return (i < 4 ? 4 : i < 8 ? 8 : i < 12 ? 0 : 12) + (i & 3); });	//y z x
@@ -1616,6 +2243,44 @@
 				break;
 			case O_BAND:
 				if(!o.dest) { c.I(0); c.Pon(LocalS(o.sd)); break; }
+				if(g_banderas && !(o.dest & (o.dest - 1)))
+				{
+					//Un carril solo, en los registros enteros: sin ninguna constante vectorial (v0.138.0)
+					const u32 n = o.dest == 8 ? 0 : o.dest == 4 ? 1 : o.dest == 2 ? 2 : 3;
+					carrilI(o.a, static_cast<u8>(n));
+					c.PonYLee(LocalS(o.sd));
+					c.I(24 + n);
+					c.O(W_SHR_U);
+					c.I(0x80 >> n);
+					c.O(W_Y);
+					c.Lee(LocalS(o.sd));
+					c.I(0x7FFFFFFF);
+					c.O(W_Y);
+					c.O(W_EQZ);
+					if(n < 3) { c.I(3 - n); c.O(W_SHL); }
+					c.O(W_O);
+					c.Pon(LocalS(o.sd));
+					break;
+				}
+				if(g_banderas)
+				{
+					//Cada carril se queda con sus bits, y se juntan ya en los registros enteros (v0.138.0)
+					auto bits = [&](u32 x, u32 y, u32 z, u32 w) { Constante2((o.dest & 8 ? x : 0) | static_cast<u64>(o.dest & 4 ? y : 0) << 32, (o.dest & 2 ? z : 0) | static_cast<u64>(o.dest & 1 ? w : 0) << 32); };
+					LeeV(o.a);
+					c.I(31);
+					c.V(V_i32x4_shr_s);
+					bits(0x80, 0x40, 0x20, 0x10);
+					c.V(V_and);
+					LeeV(o.a);
+					Splat(0);
+					c.V(V_f32x4_eq);
+					bits(8, 4, 2, 1);
+					c.V(V_and);
+					c.V(V_or);
+					JuntaBits();
+					c.Pon(LocalS(o.sd));
+					break;
+				}
 				LeeV(o.a);
 				c.I(31);
 				c.V(V_i32x4_shr_s);
@@ -1644,6 +2309,25 @@
 						c.V(V_f32x4_abs);
 					}
 					c.Pon(w);
+					if(g_banderas)
+					{
+						//Se sale el que en valor absoluto pasa de w, por el lado de su signo (v0.138.0)
+						Constante2(2 | 8ull << 32, 32);
+						Constante2(1 | 4ull << 32, 16);
+						LeeV(o.a);
+						c.I(31);
+						c.V(V_i32x4_shr_s);
+						c.V(V_bitselect);
+						LeeV(o.a);
+						c.V(V_f32x4_abs);
+						c.Lee(w);
+						c.V(V_f32x4_gt);
+						c.V(V_and);
+						JuntaBits();
+						c.O(W_O);
+						c.Pon(LocalS(o.sd));
+						break;
+					}
 					LeeV(o.a);
 					c.Lee(w);
 					c.V(V_f32x4_gt);
@@ -1662,17 +2346,16 @@
 				break;
 			}
 			case O_LQ:
-				Dir(o.sa, o.imm);
-				c.MV(V_load, 0);
+				c.MV(V_load, Dir(o.sa, o.imm));
 				PonV(o.d, o.dest, vivos);
 				break;
 			case O_SQ:
 			{
-				Dir(o.sa, o.imm);
+				const u32 mas = Dir(o.sa, o.imm);
 				if(o.dest == 0xF)
 				{
 					LeeV(o.a);
-					c.MV(V_store, 0);
+					c.MV(V_store, mas);
 					break;
 				}
 				const u32 x = LocalS(static_cast<s16>(S_LIBRE + extraS));
@@ -1680,9 +2363,15 @@
 				auto carril = [&](u32 op, u8 k, u32 desp) {
 					c.Lee(x);
 					LeeV(o.a);
-					c.MVCarril(op, desp, k);
+					c.MVCarril(op, mas + desp, k);
 				};
 				u8 falta = o.dest;
+				if(g_banderas)
+				{
+					//El principio, como un número suelto: sin pasarlo antes a los registros enteros (v0.138.0)
+					if((falta & 0xC) == 0xC) { c.Lee(x); LeeV(o.a); c.VCarril(V_f64x2_extract, 0); c.M(W_EF64, mas); falta &= 3; }
+					else if(falta & 8) { c.Lee(x); LeeV(o.a); c.VCarril(V_f32x4_extract, 0); c.M(W_EF32, mas); falta &= 7; }
+				}
 				if((falta & 0xC) == 0xC) { carril(V_store64_lane, 0, 0); falta &= 3; }
 				if((falta & 3) == 3) { carril(V_store64_lane, 1, 8); falta &= 0xC; }
 				for(u8 k = 0; k < 4; k++)
@@ -1690,14 +2379,16 @@
 				break;
 			}
 			case O_ILW:
-				Dir(o.sa, o.imm);
-				c.M(W_L32, o.n);
+			{
+				const u32 mas = Dir(o.sa, o.imm);
+				c.M(W_L32, mas + o.n);
 				c.Pon(LocalS(o.sd));
 				break;
+			}
 			case O_ISW:
 			{
 				const u32 x = LocalS(static_cast<s16>(S_LIBRE + extraS));
-				Dir(o.sa, o.imm);
+				const u32 mas = Dir(o.sa, o.imm);
 				c.Pon(x);
 				for(u8 k = 0; k < 4; k++)
 				{
@@ -1706,7 +2397,7 @@
 					LeeS(o.sb);
 					c.I(0xFFFF);
 					c.O(W_Y);
-					c.M(W_E32, k * 4);
+					c.M(W_E32, mas + k * 4);
 				}
 				break;
 			}
@@ -1773,6 +2464,28 @@
 					c.O(W_FRAIZ);
 					c.O(W_FDIV);
 					c.O(W_FMUL);
+				}
+				if(g_banderas)
+				{
+					//Dividir por cero, aparte: casi nunca pasa (v0.138.0)
+					c.Pon(LocalS(o.sd));
+					carrilI(o.bb, o.b);
+					c.I(0x7F800000);
+					c.O(W_Y);
+					c.O(W_EQZ);
+					c.CasiNunca();
+					c.O(W_SI, 0x40);
+					carrilI(o.a, o.n);
+					carrilI(o.bb, o.b);
+					c.O(W_OX);
+					c.I(0x80000000);
+					c.O(W_Y);
+					c.I(0x7F7FFFFF);
+					c.O(W_O);
+					c.O(W_F_COMO_I);
+					c.Pon(LocalS(o.sd));
+					c.O(W_FIN);
+					break;
 				}
 				carrilI(o.a, o.n);
 				carrilI(o.bb, o.b);
@@ -1948,7 +2661,7 @@
 #ifdef PUCHI_EE_COMPARA
 		static std::string Texto(const Ir& o, u8 vivos)
 		{
-			static const char* n[] = {"fmac", "mm", "abs", "ftoi", "itof", "mueve", "cero", "mr32", "opmula", "opmsub", "recorta", "band", "clip", "lq", "sq", "ilw", "isw", "ent", "enti", "mtir", "mfir", "mfp", "cte", "copia", "div", "raiz", "rsqrt", "efu", "rsig", "rpon", "rini", "rxor", "fc", "fm", "top", "itop", "patea", "cond", "destino"};
+			static const char* n[] = {"fmac", "mm", "abs", "ftoi", "itof", "mueve", "cero", "mr32", "opmula", "opmsub", "recorta", "junta", "band", "clip", "lq", "sq", "ilw", "isw", "ent", "enti", "mtir", "mfir", "mfp", "cte", "copia", "div", "raiz", "rsqrt", "efu", "rsig", "rpon", "rini", "rxor", "fc", "fm", "top", "itop", "patea", "cond", "destino"};
 			static const char* cl[] = {"", "+", "-", "*", "a+*", "a-*", "max", "min"};
 			auto S = [](s16 s) -> std::string {
 				static const char* e[] = {"I", "R", "M0", "M1", "M2", "M3", "M4", "C0", "C1", "C2", "C3", "C4", "VUELVE", "Q", "QH", "P", "PH"};
@@ -1979,12 +2692,29 @@
 #endif
 		bool Mezcla(s32 k) const { return B[static_cast<size_t>(k)].entradas >= 2 || B[static_cast<size_t>(k)].deMesa; }
 
+		//Los ciclos de un bloque se descuentan al ir a un sitio al que se llega por varios caminos, con los de los bloques
+		//de delante, y no en cada uno (v0.138.0)
+		u32 debe = 0;
+		void Descuenta()
+		{
+			if(!debe) return;
+			c.Lee(L_CUENTA);
+			c.I(debe);
+			c.O(W_RESTA);
+			c.Pon(L_CUENTA);
+			debe = 0;
+		}
 		void Arista(s32 de, s32 a, s32 cual)
 		{
+			const u32 antes = debe;
+			const auto& y = B[static_cast<size_t>(a)];
+			if(y.orden <= B[static_cast<size_t>(de)].orden || Mezcla(a) || y.cabecera || !y.mesa.empty()) Descuenta();
+			GuardaAlIr(B[static_cast<size_t>(de)], a, cual);
 			if(cual >= 0) { c.I(static_cast<u32>(cual)); c.Pon(L_MESA); }
 			if(B[static_cast<size_t>(a)].orden <= B[static_cast<size_t>(de)].orden) Br('B', a);
 			else if(Mezcla(a)) Br('M', a);
 			else Arbol(a);
+			debe = antes;	//para el otro camino
 		}
 
 		void Cuerpo(s32 k)
@@ -2012,17 +2742,15 @@
 			}
 #endif
 			sabeI = false;
-			if(x.ciclos)
-			{
-				c.Lee(L_CUENTA);
-				c.I(x.ciclos);
-				c.O(W_RESTA);
-				c.Pon(L_CUENTA);
-			}
+			debe += x.ciclos;
+			if(!g_direcciones) Descuenta();
+			std::fill(limites.begin(), limites.end(), Limite());
 			for(size_t i = 0; i < x.ir.size(); i++)
 				if(!x.muerta[i]) Hace(x.ir[i], x.vVivos[i]);
+			GuardaAlSalir(x.guarda, x.guardaS);
 			if(x.acaba)
 			{
+				Descuenta();
 				//Sigue por aquí si el siguiente programa se lanza sin dirección
 				if(x.destino >= 0) c.Lee(LocalS(x.destino));
 				else if(x.salta) c.I(x.saltaA);
@@ -2048,6 +2776,8 @@
 					etiquetas.pop_back();
 					c.O(W_FIN);
 				}
+				Descuenta();
+				GuardaAlSalir(x.sigue, x.sigueS);
 				for(auto [d, s] : x.alSalir) { c.Lee(LocalS(s)); c.Pon(LocalS(d)); }
 				c.Lee(LocalS(x.destino));
 				c.I(x.sitio << 14 | 1);
@@ -2089,6 +2819,8 @@
 				c.CasiNunca();
 				c.O(W_SI, 0x40);
 				etiquetas.push_back({'I', k});
+				const auto estan = EnCabecera(k);
+				GuardaAlSalir(estan.first, estan.second);
 				c.I(x.k.pc | 3);
 				c.Pon(L_SIG);
 				Br('S', 0);
@@ -2105,6 +2837,7 @@
 			{
 				etiquetas.pop_back();
 				c.O(W_FIN);
+				debe = 0;
 				Arbol(y);
 			}
 			if(x.cabecera)
@@ -2123,13 +2856,14 @@
 			extraS = static_cast<u32>(maxS - S_LIBRE);
 			nS = static_cast<u32>(maxS) + 1;
 			nV = static_cast<u32>(maxV);
+			limites.assign(nV + 3, {});
 			const Vivo& e = B[0].entra;
 			for(s16 v = 1; v < V_REC; v++)
-				if(e.v[v]) { c.I(0); c.MV(V_load, DirV(v)); c.Pon(LocalV(v)); }
+				if(entrada ? B[0].usa.v[v] : e.v[v]) { const u32 d = Estado(DirV(v)); c.MV(V_load, d); c.Pon(LocalV(v)); }
 			for(s16 v = V_REC; v < V_LIBRE; v++)
-				if(e.v[v]) { c.I(0); c.MV(V_load, DirV(static_cast<s16>(v - V_REC + 1))); Recorte(); c.Pon(LocalV(v)); }
+				if(e.v[v]) { const u32 d = Estado(DirV(static_cast<s16>(v - V_REC + 1))); c.MV(V_load, d); Recorte(); c.Pon(LocalV(v)); }
 			for(s16 s = 1; s < S_LIBRE; s++)
-				if((e.s >> s) & 1 && DirS(s)) { c.I(0); c.M(EsF32(s) ? W_LF32 : W_L32, DirS(s)); c.Pon(LocalS(s)); }
+				if(((entrada && s < 16 ? B[0].usa.s : e.s) >> s) & 1 && DirS(s)) { const u32 d = Estado(DirS(s)); c.M(EsF32(s) ? W_LF32 : W_L32, d); c.Pon(LocalS(s)); }
 			c.I(static_cast<u32>(CICLOS_MAXIMO));
 			c.Pon(L_CUENTA);
 			c.O(W_BLOQUE, 0x40);
@@ -2139,9 +2873,9 @@
 			c.O(W_FIN);
 			const Vivo sale = AlSalir();
 			for(s16 v = 1; v < V_REC; v++)
-				if((escritosV >> v) & 1) { c.I(Codigo::Alta(DirV(v))); c.Lee(LocalV(v)); c.MV(V_store, Codigo::Baja(DirV(v))); }
+				if(!entrada && (escritosV >> v) & 1) GuardaV(v);
 			for(s16 s = 1; s < S_LIBRE; s++)
-				if((escritosS >> s) & 1 && (sale.s >> s) & 1 && DirS(s)) { c.I(Codigo::Alta(DirS(s))); c.Lee(LocalS(s)); c.M(EsF32(s) ? W_EF32 : W_E32, Codigo::Baja(DirS(s))); }
+				if(!(entrada && s < 16) && (escritosS >> s) & 1 && (sale.s >> s) & 1 && DirS(s)) GuardaS(s);
 			const u32 queda = static_cast<u32>(reinterpret_cast<uintptr_t>(&g_queda));
 			c.I(Codigo::Alta(queda));
 			c.Lee(L_CUENTA);
@@ -2154,7 +2888,7 @@
 			Codigo s;
 			s.U(2);
 			s.O(0x60); s.U(1); s.O(I32); s.U(0);				//0: patada
-			s.O(0x60); s.U(2); s.O(I32); s.O(I32); s.U(1); s.O(I32);	//1: programa
+			s.O(0x60); s.U(4); for(int i = 0; i < 4; i++) s.O(I32); s.U(1); s.O(I32);	//1: programa
 			m.Seccion(1, s);
 			s.b.clear();
 			s.U(2);
@@ -2168,12 +2902,13 @@
 			s.U(1); s.Nombre("f"); s.O(0); s.U(1);
 			m.Seccion(7, s);
 			Codigo f;
-			f.U(5);
+			f.U(6);
 			f.U(3); f.O(I32);
 			f.U(MAX_CTES); f.O(V128);
 			f.U(nS); f.O(I32);
 			f.U(4); f.O(F32);
 			f.U(nV + 3); f.O(V128);
+			f.U(1); f.O(I64);
 			Codigo ctes;
 			for(size_t i = 0; i < constantes.size(); i++)
 			{

@@ -290,6 +290,7 @@ describe('los hilos de Dolphin en cada juego (v0.95.1)', () => {
     expect(hilosGc('GFTP01', {})).toBe('orden')
     expect(hilosGc('GOME01', { dosHilosGc: true })).toBe('orden')
     expect(hilosGc('GOME01', { dibujoAparteGc: false, dosHilosGc: true })).toBe('no')
+    expect(hilosGc('GGEE41', {})).toBe('orden')
     expect([conDibujoAparteGc('GFTP01'), conDibujoAparteGc('GZ2E01'), conDibujoAparteGc(undefined)]).toEqual([true, false, false])
     expect(hilosGc('GZ2E01', { dosHilosGc: true })).toBe('si')
     expect(hilosGc('GZ2E01', { dibujoAparteGc: true })).toBe('no')

@@ -3,6 +3,7 @@
  * deja sonar sin un gesto). Con «sonar en silencio», la sesión de audio de iOS pasa a reproducción
  * y suena aunque el interruptor de silencio esté activado.
  */
+import { memoriaSonido } from './anilloSonido'
 import { ControlRitmo, leerAviso, Remuestreador } from './remuestreo'
 
 /** Lo más que se deja acumular en la cola de sonido (v0.52.3; antes, 0,28 s) */
@@ -161,14 +162,22 @@ export class Altavoz {
   /**
    * Canal directo para el ritmo propio (v0.33.0): el hilo del motor manda las muestras al procesador
    * sin pasar por la página. Devuelve la otra punta del canal, la frecuencia del iPhone y la cola que se
-   * busca; null si el sonido aún no está listo (Safari lo activa con un toque).
+   * busca; null si el sonido aún no está listo (Safari lo activa con un toque). Con la app aislada, también la memoria
+   * compartida por la que van las muestras sin mensajes (v0.138.0, `anilloSonido.ts`)
    */
-  canalParaHilo(): { id: number; puerto: MessagePort; frecuencia: number; objetivo: number } | null {
+  canalParaHilo(): { id: number; puerto: MessagePort; frecuencia: number; objetivo: number; memoria: SharedArrayBuffer | null } | null {
     if (!this.nodo || !this.contexto) return null
     const canal = new MessageChannel()
     const id = ++this.ultimoCanal
     this.nodo.port.postMessage({ tipo: 'puerto', puerto: canal.port1, id }, [canal.port1])
-    return { id, puerto: canal.port2, frecuencia: this.contexto.sampleRate, objetivo: this.objetivo }
+    // En un mensaje aparte: si el procesador no pudiera recibirla, el puerto ya lo tiene
+    let memoria = localStorage.getItem('puchiemulator-sonido') === 'mensajes' ? null : memoriaSonido()
+    try {
+      if (memoria) this.nodo.port.postMessage({ tipo: 'memoria', memoria, id })
+    } catch {
+      memoria = null
+    }
+    return { id, puerto: canal.port2, frecuencia: this.contexto.sampleRate, objetivo: this.objetivo, memoria }
   }
 
   /**

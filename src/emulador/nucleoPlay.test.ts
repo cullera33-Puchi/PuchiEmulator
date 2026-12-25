@@ -182,6 +182,7 @@ describe('PlayStation 2: tarjetas de memoria (v0.59.5)', () => {
   /** Un sistema de ficheros mínimo, como el de Emscripten */
   function sistemaFicheros() {
     const ficheros = new Map<string, Uint8Array>()
+    const horas = new Map<string, number>()
     const carpetas = new Set<string>(['/'])
     const padre = (r: string) => r.slice(0, r.lastIndexOf('/')) || '/'
     const fs = {
@@ -191,16 +192,91 @@ describe('PlayStation 2: tarjetas de memoria (v0.59.5)', () => {
       writeFile: (r: string, d: Uint8Array) => {
         if (!carpetas.has(padre(r))) throw new Error(`sin carpeta ${padre(r)}`)
         ficheros.set(r, d.slice())
+        horas.set(r, Date.now())
       },
       readFile: (r: string) => ficheros.get(r)!,
       readdir: (r: string) => ['.', '..', ...[...carpetas, ...ficheros.keys()].filter((x) => x !== r && padre(x) === r).map((x) => x.slice(r.length + 1))],
       unlink: (r: string) => void ficheros.delete(r),
       analyzePath: (r: string) => ({ exists: carpetas.has(r) || ficheros.has(r) }),
-      stat: (r: string) => ({ mode: carpetas.has(r) ? 1 : 0 }),
+      stat: (r: string) => ({ mode: carpetas.has(r) ? 1 : 0, size: ficheros.get(r)?.length ?? 0, mtime: horas.get(r) ?? 0 }),
       isDir: (modo: number) => modo === 1,
     }
     return { fs, ficheros, carpetas }
   }
+
+  it('cada segundo, si nada ha cambiado en las tarjetas ni se leen ni se espera al procesador (v0.138.0)', () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('FileReaderSync', class {})
+    const { fs, carpetas } = sistemaFicheros()
+    const RAIZ = '/home/web_user/vfs'
+    carpetas.add(`${RAIZ}/mc0`).add(`${RAIZ}/mc1`)
+    let esperas = 0
+    let quieto = 1
+    const m = {
+      HEAPU8: new Uint8Array(16),
+      FS: fs,
+      _malloc: () => 8,
+      _free: () => undefined,
+      UTF8ToString: (p: number) => (p === 1 ? RAIZ : ''),
+      _ps2_carpeta_tarjetas: () => 1,
+      _ps2_esperar_quieto: () => (esperas++, quieto),
+      _ps2_esperar_arranque: () => 1,
+      puchiDiscos: () => undefined,
+      ccall: () => 0,
+      _ps2_hz: () => 50,
+      _ps2_frecuencia: () => 48_000,
+      _ps2_bloques: () => 0,
+      _ps2_us_bloques: () => 0,
+      _ps2_ejecutados: () => 0,
+      _ps2_ms_vu1: () => 0,
+      _ps2_descargar: () => undefined,
+    }
+    const lienzo = { addEventListener: () => undefined, removeEventListener: () => undefined, getContext: () => null }
+    const Clase = NucleoPlay as unknown as new (m: unknown, lienzo: unknown, hilos: 1 | 2) => NucleoPlay
+    const n = new Clase(m, lienzo, 2)
+    n.cargarDisco([], 'juego.iso')
+    const rutas = (p: { datos: Uint8Array } | null) => p && desempaquetarTarjeta(p.datos).filter((e) => e.datos).map((e) => `${e.ruta}:${e.datos}`)
+    const cadaSegundo = () => {
+      vi.advanceTimersByTime(1000)
+      return n.leerPartida(true)
+    }
+    // Sin partida: se mira una vez entera y ya no se vuelve a esperar
+    expect(cadaSegundo()).toBeNull()
+    expect(esperas).toBe(1)
+    for (let i = 0; i < 5; i++) expect(cadaSegundo()).toBeNull()
+    expect(esperas).toBe(1)
+    // El juego guarda: se lee entera, y las siguientes son la misma
+    fs.mkdirTree(`${RAIZ}/mc0/BES`)
+    fs.writeFile(`${RAIZ}/mc0/BES/partida`, new Uint8Array([1]))
+    const primera = cadaSegundo()
+    expect(rutas(primera)).toEqual(['mc0/BES/partida:1'])
+    expect(esperas).toBe(2)
+    expect(cadaSegundo()?.datos).toBe(primera!.datos)
+    expect(esperas).toBe(2)
+    // Otra vez, del mismo tamaño, justo después de leer: la siguiente la ve
+    fs.writeFile(`${RAIZ}/mc0/BES/partida`, new Uint8Array([2]))
+    expect(rutas(cadaSegundo())).toEqual(['mc0/BES/partida:2'])
+    // Escrita en el mismo momento de leer: se vuelve a mirar, por si no estaba entera
+    fs.writeFile(`${RAIZ}/mc0/BES/partida`, new Uint8Array([3]))
+    expect(rutas(n.leerPartida(true))).toEqual(['mc0/BES/partida:3'])
+    const antes = esperas
+    expect(rutas(cadaSegundo())).toEqual(['mc0/BES/partida:3'])
+    expect(esperas).toBe(antes + 1)
+    cadaSegundo()
+    expect(esperas).toBe(antes + 1)
+    // Con el procesador a mitad de un fotograma largo no se da por leída
+    fs.writeFile(`${RAIZ}/mc0/BES/partida`, new Uint8Array([4]))
+    quieto = 0
+    expect(cadaSegundo()).toBeNull()
+    quieto = 1
+    expect(rutas(cadaSegundo())).toEqual(['mc0/BES/partida:4'])
+    // Al cerrar o pausar, siempre entera
+    const fin = esperas
+    expect(rutas(n.leerPartida())).toEqual(['mc0/BES/partida:4'])
+    expect(esperas).toBe(fin + 1)
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
 
   it('la partida va a la carpeta que Play! da al arrancar, y lo que el juego guarda vuelve a la app', () => {
     const { fs, ficheros, carpetas } = sistemaFicheros()

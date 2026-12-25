@@ -108,8 +108,15 @@ namespace PuchiEe
 		for(u32 i = 0; i < 8; i++) c = Ay_G8(d + i, static_cast<u32>(v >> (8 * i)) & 0xFF, c, pc);
 		return c;
 	}
+#ifdef PUCHI_EE_COMPARA
+	extern std::unordered_map<u32, u32> g_quien[11];
+	extern bool g_cuentaQuien;
+#endif
 	static s32 Ay_Interpreta(u32 id, u32 op, u32 pc, s32 c)
 	{
+#ifdef PUCHI_EE_COMPARA
+		if(g_cuentaQuien) g_quien[8][id]++;
+#endif
 		Interpreta(*g_ctx, static_cast<Id>(id), op, pc);
 		return Mira(c);
 	}
@@ -122,6 +129,15 @@ namespace PuchiEe
 		e.nPC = pc + 4;
 		EnSuSitio(id == I_SYSCALL);
 		return e.nPC == pc + 4 ? Mira(c) : Corta(c);
+	}
+	//Un VCALLMS en el hueco de un salto: después se sigue en su destino (v0.138.0)
+	static s32 Ay_Hueco(u32 id, u32 op, u32 pc, u32 destino, s32 c)
+	{
+		auto& e = g_ctx->m_State;
+		Interpreta(*g_ctx, static_cast<Id>(id), op, pc);
+		e.nPC = destino;
+		EnSuSitio(false);
+		return e.nPC == destino ? Mira(c) : Corta(c);
 	}
 	static s32 Ay_Corta(s32 c) { return Corta(c); }
 	static s32 Ay_Porcion(s32 c, u32 pc) { return Porcion(c, pc); }
@@ -343,6 +359,7 @@ namespace PuchiEe
 		s32 cae = -1, salta = -1;
 		std::vector<s32> casos;		//destinos conocidos de un JR
 		u32 previsto = 0;		//a dónde ha ido siempre un JALR
+		u32 parte = 0;			//solo estas instrucciones del bloque: lo demás lo hace el nodo de detrás (Parte)
 		std::vector<s32> sig;		//todos los siguientes que están en la región
 		std::vector<s32> ant;
 		s32 orden = -1;			//en postorden inverso
@@ -361,6 +378,17 @@ namespace PuchiEe
 		std::unique_ptr<Estado> entrada;
 	};
 
+	//Un microprograma de la VU0 en el hueco de un salto que siempre salta: `jr ra` con VCALLMS es como acaban las funciones
+	//de matrices de algunos juegos (Gran Turismo 4). Antes, el bloque se quedaba en el intérprete y su excepción deshacía
+	//todas las llamadas en marcha (v0.138.0)
+	static bool MicroEnHueco(const Bloque& b)
+	{
+		if(!g_opciones.huecos || g_opciones.exacto || !(g_opciones.enSitio & 1) || b.salto < 0 || static_cast<u32>(b.salto) + 1 >= b.n) return false;
+		const Ins& salto = b.ins[b.salto];
+		const u32 hueco = b.ins[b.salto + 1].id;
+		return (hueco == I_VCALLMS || hueco == I_VCALLMSR) && (salto.id == I_JR || salto.id == I_J || (salto.id == I_BEQ && RS(salto.op) == RT(salto.op)));
+	}
+
 	static bool Sirve(const Bloque& b)
 	{
 		if(b.tipo != T_NORMAL) return false;
@@ -377,8 +405,11 @@ namespace PuchiEe
 			case I_EI:
 				if(g_opciones.exacto || b.ins[i].hueco) return false;
 				break;
-			case I_SYSCALL: case I_VCALLMS: case I_VCALLMSR:
+			case I_SYSCALL:
 				if(b.ins[i].hueco) return false;
+				break;
+			case I_VCALLMS: case I_VCALLMSR:
+				if(b.ins[i].hueco && !MicroEnHueco(b)) return false;
 				break;
 			}
 		//Un salto sin su hueco (otro salto detrás)
@@ -386,6 +417,9 @@ namespace PuchiEe
 		return true;
 	}
 
+#ifdef PUCHI_EE_COMPARA
+	std::unordered_map<u32, u32> g_porque;	//para el banco: por qué se sale de la región ahí. 3, de Play! o espera; 4, instrucción que no se traduce; 5, región llena; 6, bucle con dos entradas
+#endif
 	struct Traduccion : Instrucciones
 	{
 		std::vector<Nodo> n;
@@ -585,9 +619,13 @@ namespace PuchiEe
 				const s32 marco = n[k].marco;
 				auto nodo = [&](u32 d) { return nodoEn(d, marco); };
 				Bloque* b = (dir & 3) ? nullptr : PreparaBloque(dir);
+				if(b && g_opciones.parte) Comparte(*b);
 				if(!b || b->virt != dir || !Sirve(*b) || (q && total + b->n > g_opciones.maxInstrucciones + enLinea))
 				{
 					n[k].fuera = true;
+#ifdef PUCHI_EE_COMPARA
+					g_porque[dir] = !b ? 1 : b->virt != dir ? 2 : b->tipo != T_NORMAL ? 3 : !Sirve(*b) ? 4 : 5;
+#endif
 					continue;
 				}
 				total += b->n;
@@ -618,7 +656,7 @@ namespace PuchiEe
 				{
 					//Los métodos de los juegos en C++: casi todos los sitios llaman siempre a la misma función (v0.136.0)
 					n[k].fin = F_LLAMA_R;
-					if(g_opciones.directas && b->cuantosDestinos == 1 && RD(i.op) == 31 && ((b->destinos[0] ^ dir) & 0xE0000003) == 0)
+					if(g_opciones.directas && b->destinos.size() == 1 && RD(i.op) == 31 && ((b->destinos[0] ^ dir) & 0xE0000003) == 0)
 					{
 						n[k].previsto = b->destinos[0];
 						if(const s32 m = EnLinea(n[k], n[k].previsto, sigue)) { n[k].fin = F_DENTRO_R; const s32 x = nodoEn(n[k].previsto, m); n[k].salta = x; }
@@ -636,7 +674,7 @@ namespace PuchiEe
 						break;
 					}
 					n[k].fin = F_REGISTRO;
-					for(u32 d = 0; d < b->cuantosDestinos; d++)
+					for(size_t d = 0; d < b->destinos.size(); d++)
 						if(((b->destinos[d] ^ dir) & 0xE0000000) == 0) { const s32 x = nodo(b->destinos[d]); n[k].casos.push_back(x); }
 					break;
 				default:
@@ -649,7 +687,77 @@ namespace PuchiEe
 				}
 				}
 			}
-			return !n[0].fuera;
+			if(n[0].fuera) return false;
+			if(g_opciones.parte) Parte();
+			return true;
+		}
+
+		//---- Bucles con dos entradas (v0.138.0) ----
+		//
+		//Un bloque va desde su dirección hasta el primer salto. Los compiladores de la época copian la primera instrucción del
+		//bucle en el hueco del salto que vuelve, así que se vuelve a la segunda: el bloque de antes del bucle y el del principio
+		//del bucle acaban en el mismo sitio, y al bucle se entraba por los dos. Uno de los caminos salía de la región en cada
+		//vuelta. Ahora el primero acaba donde empieza el segundo
+
+		//Lo que se ha visto de las mismas instrucciones en los bloques que empiezan antes y acaban en el mismo sitio: a qué
+		//memoria van, a dónde saltan y si se ha pasado por ahí. Todos esos caminos van a pasar por este
+		static void Comparte(Bloque& b)
+		{
+			if(b.tipo != T_NORMAL || b.ini < 8 || b.ini >= TAM_RAM) return;
+			for(u32 a = b.ini - 4; a >= 4 && a + 64 * 4 >= b.ini; a -= 4)
+			{
+				const Id id = Decodifica(Palabra(a));
+				if(EsSalto(id) || (g_usos[id] & CORTA)) break;
+				const Bloque* x = BuscaBloque(a);
+				if(!x || x->tipo != T_NORMAL || x->Fin() != b.Fin() || b.virt - x->virt != b.ini - a) continue;
+				const u32 desde = (b.ini - a) / 4;
+				for(u32 i = 0; i < b.n; i++) b.ins[i].visto |= x->ins[desde + i].visto;
+				for(u32 d : x->destinos)
+					if(b.destinos.size() < CASOS_MAX && std::find(b.destinos.begin(), b.destinos.end(), d) == b.destinos.end()) b.destinos.push_back(d);
+				if(!b.calor && Pisado(*x)) b.calor = 1;
+			}
+		}
+		void Parte()
+		{
+			std::vector<std::pair<u64, s32>> v;
+			for(size_t k = 0; k < n.size(); k++)
+				if(!n[k].fuera) v.push_back({(static_cast<u64>(n[k].marco) << 32) | n[k].dir, static_cast<s32>(k)});
+			std::sort(v.begin(), v.end());
+			for(size_t i = 0; i + 1 < v.size(); i++)
+			{
+				Nodo& x = n[v[i].second];
+				const Nodo& y = n[v[i + 1].second];
+				const Bloque& b = *x.b;
+				if(x.marco != y.marco || y.dir - x.dir > (b.salto >= 0 ? static_cast<u32>(b.salto) : b.n - 1) * 4 || y.dir + y.b->n * 4 != x.dir + b.n * 4) continue;
+				x.parte = (y.dir - x.dir) / 4;
+				total -= b.n - x.parte;
+				x.fin = F_CAE;
+				x.salta = -1;
+				x.cae = v[i + 1].second;
+				x.casos.clear();
+				x.previsto = 0;
+			}
+		}
+		//Los demás: otra copia del bloque para ese camino, y así hasta que al bucle se entre por un solo sitio
+		u32 copiadas = 0;
+		s32 Copiado(s32 k)
+		{
+			const u32 cuantas = n[k].parte ? n[k].parte : n[k].b->n;
+			if(!g_opciones.parte || copiadas + cuantas > g_opciones.parte || total + cuantas > g_opciones.maxInstrucciones + enLinea) return Salida(k);
+			copiadas += cuantas;
+			total += cuantas;
+			Nodo x;
+			x.dir = n[k].dir;
+			x.b = n[k].b;
+			x.marco = n[k].marco;
+			x.fin = n[k].fin;
+			x.cae = n[k].cae;
+			x.salta = n[k].salta;
+			x.casos = n[k].casos;
+			x.previsto = n[k].previsto;
+			x.parte = n[k].parte;
+			n.push_back(std::move(x));
+			return static_cast<s32>(n.size() - 1);
 		}
 
 		//---- Orden, dominadores y bucles ----
@@ -676,6 +784,9 @@ namespace PuchiEe
 			n.emplace_back();
 			n.back().dir = n[k].dir;
 			n.back().fuera = true;
+#ifdef PUCHI_EE_COMPARA
+			g_porque[n[k].dir] = 6;
+#endif
 			return static_cast<s32>(n.size() - 1);
 		}
 		void Ordena()
@@ -735,7 +846,7 @@ namespace PuchiEe
 						if(d != x.idom) { x.idom = d; cambia = true; }
 					}
 				}
-				//Caminos hacia atrás a un sitio que no los domina (dos entradas en un bucle): por fuera
+				//Caminos hacia atrás a un sitio que no los domina (dos entradas en un bucle)
 				bool raro = false;
 				for(size_t i = 0; i < rpo.size() && !raro; i++)
 				{
@@ -743,7 +854,7 @@ namespace PuchiEe
 					for(s32 s : n[k].sig)
 						if(n[s].orden <= n[k].orden && !Domina(s, k))
 						{
-							const s32 f = Salida(s);
+							const s32 f = Copiado(s);
 							Nodo& x = n[k];
 							if(x.salta == s) x.salta = f;
 							if(x.cae == s) x.cae = f;
@@ -789,8 +900,8 @@ namespace PuchiEe
 				Nodo& x = n[k];
 				Bloque& b = *x.b;
 				x.usos = Usos();
-				x.llama = x.fin == F_LLAMA || x.fin == F_LLAMA_R || x.fin == F_DENTRO_R || x.fin == F_SISTEMA;
-				for(s32 i = static_cast<s32>(b.n) - 1; i >= 0; i--)
+				x.llama = x.fin == F_LLAMA || x.fin == F_LLAMA_R || x.fin == F_DENTRO_R || x.fin == F_SISTEMA || (!x.parte && MicroEnHueco(b));
+				for(s32 i = static_cast<s32>(x.parte ? x.parte : b.n) - 1; i >= 0; i--)
 				{
 					Usos u;
 					const Id id = static_cast<Id>(b.ins[i].id);
@@ -1136,7 +1247,7 @@ namespace PuchiEe
 			Nodo& x = n[a];
 			if(x.fuera) { SaleA(x.dir); return; }
 			const bool atras = x.orden <= n[de].orden;
-			if(porBloques) MiraCiclos([&]() { SaleA(x.dir); }, [&]() { c->I(x.dir); });
+			if(porBloques && !n[de].parte) MiraCiclos([&]() { SaleA(x.dir); }, [&]() { c->I(x.dir); });
 			if(!atras && !x.encuentro && !x.cabecera) { Arbol(a); return; }
 			RestaCiclos();
 			if(pasada == 1)
@@ -1263,6 +1374,63 @@ namespace PuchiEe
 			pcFallo = dir + h * 4 - 4;
 			cuentaFallo = static_cast<u32>(b.salto) - b.n;
 			Instruccion(b.ins[h], dir + h * 4);
+		}
+		//Con el bloque ya contado
+		template <typename Fn>
+		void HuecoMicro(const Bloque& b, u32 dir, Fn&& destino)
+		{
+			const u32 h = static_cast<u32>(b.salto) + 1;
+			VuelcaTodo();
+			RestaCiclos();
+			c->I(b.ins[h].id);
+			c->I(b.ins[h].op);
+			c->I(dir + h * 4);
+			destino();
+			c->Lee(vCiclos);
+			Llama(A_HUECO);
+			c->PonYLee(vCiclos);
+			OlvidaTodo();
+			saK = -1;
+			c->I(0);
+			c->O(W_LE_S);
+			c->CasiNunca();
+			Si();
+			Copia copia(*this);
+			Sale([&]() { CargaI(W_L32, Ctx(offsetof(MIPSSTATE, nPC))); c->O(W_EXT_U); });
+			copia.Vuelve();
+			Fin();
+		}
+		//Los casos de un salto por registro, ordenados si son muchos: se parte por la mitad hasta quedarse con cuatro
+		void Casos(s32 k, u32 t, const std::vector<s32>& casos, size_t desde, size_t hasta)
+		{
+			if(hasta - desde > 4)
+			{
+				const size_t mitad = (desde + hasta) / 2;
+				c->Lee(t);
+				c->I(n[casos[mitad]].dir);
+				c->O(W_LT_U);
+				Si();
+				{
+					Copia copia(*this);
+					Casos(k, t, casos, desde, mitad);
+					copia.Vuelve();
+				}
+				Fin();
+				desde = mitad;
+				Casos(k, t, casos, desde, hasta);
+				return;
+			}
+			for(size_t i = desde; i < hasta; i++)
+			{
+				c->Lee(t);
+				c->I(n[casos[i]].dir);
+				c->O(W_EQ);
+				Si();
+				Copia copia(*this);
+				Arista(k, casos[i]);
+				copia.Vuelve();
+				Fin();
+			}
 		}
 		//Llama a la función de la casilla que está en la pila y sigue en `vuelta`, si vuelve ahí. Si va en este mismo módulo,
 		//la llamada es directa mientras valga
@@ -1614,7 +1782,7 @@ namespace PuchiEe
 			const Bloque& b = *x.b;
 			iniBloque = x.dir;
 			CopiaEnBloque(k);
-			const u32 hasta = b.salto >= 0 ? static_cast<u32>(b.salto) : b.n;
+			const u32 hasta = x.parte ? x.parte : b.salto >= 0 ? static_cast<u32>(b.salto) : b.n;
 			std::vector<bool> hecha(b.n);
 			for(u32 i = 0; i < hasta; i++)
 			{
@@ -1688,14 +1856,15 @@ namespace PuchiEe
 				Instruccion(b.ins[i], x.dir + i * 4);
 			}
 			bAct = nullptr;
-			pend += b.n;
-			if(b.salto < 0) { Arista(k, x.cae); return; }
+			pend += x.parte ? x.parte : b.n;
+			if(x.parte || b.salto < 0) { Arista(k, x.cae); return; }
 			const Ins& salto = b.ins[b.salto];
 			const u32 pcSalto = x.dir + b.salto * 4;
 			switch(x.fin)
 			{
 			case F_SALTA:
-				Hueco(b, x.dir);
+				if(MicroEnHueco(b)) HuecoMicro(b, x.dir, [&]() { c->I(n[x.salta].dir); });
+				else Hueco(b, x.dir);
 				Arista(k, x.salta);
 				break;
 			case F_DENTRO:
@@ -1792,18 +1961,25 @@ namespace PuchiEe
 				const u32 t = Var(C_JR, 0);
 				LeeW(RS(salto.op));
 				c->Pon(t);
-				Hueco(b, x.dir);
-				for(s32 d : x.casos)
+				if(MicroEnHueco(b)) HuecoMicro(b, x.dir, [&]() { c->Lee(t); });
+				else Hueco(b, x.dir);
+				std::vector<s32> casos;
+				for(s32 d : x.casos) if(!n[d].fuera) casos.push_back(d);
+				if(casos.size() > 4) std::sort(casos.begin(), casos.end(), [&](s32 a, s32 b) { return n[a].dir < n[b].dir; });
+				Casos(k, t, casos, 0, casos.size());
+				if(RS(salto.op) != 31 && g_opciones.casos > 6)
 				{
-					if(n[d].fuera) continue;
+					//Por si es una tabla de casos con uno que no se conoce (CasoNuevo)
+					auto pon = [&](u32* p) { c->I(Codigo::Alta(Puntero(p))); };
+					pon(&g_saltoDe);
+					c->I(x.dir);
+					c->M(W_E32, Codigo::Baja(Puntero(&g_saltoDe)));
+					pon(&g_saltoA);
 					c->Lee(t);
-					c->I(n[d].dir);
-					c->O(W_EQ);
-					Si();
-					Copia copia(*this);
-					Arista(k, d);
-					copia.Vuelve();
-					Fin();
+					c->M(W_E32, Codigo::Baja(Puntero(&g_saltoA)));
+					pon(&g_saltoRegion);
+					c->I(n[0].dir);
+					c->M(W_E32, Codigo::Baja(Puntero(&g_saltoRegion)));
 				}
 				SaleVar(t);
 			}
@@ -1984,7 +2160,7 @@ namespace PuchiEe
 	static const void* const g_ayudas[AYUDAS] = {
 	    (const void*)&Ay_Lee8, (const void*)&Ay_Lee16, (const void*)&Ay_Lee32, (const void*)&Ay_Lee64, (const void*)&Ay_Lee128, (const void*)&Ay_Lee32U, (const void*)&Ay_Lee64U,
 	    (const void*)&Ay_G8, (const void*)&Ay_G16, (const void*)&Ay_G32, (const void*)&Ay_G64, (const void*)&Ay_G128, (const void*)&Ay_G32U, (const void*)&Ay_G64U,
-	    (const void*)&Ay_Interpreta, (const void*)&Ay_Corta, (const void*)&Ay_Banderas, (const void*)&Ay_Mira, (const void*)&Ay_Abre, (const void*)&Ay_Sistema, (const void*)&Ay_Porcion, (const void*)&LlamaDentro};
+	    (const void*)&Ay_Interpreta, (const void*)&Ay_Corta, (const void*)&Ay_Banderas, (const void*)&Ay_Mira, (const void*)&Ay_Abre, (const void*)&Ay_Sistema, (const void*)&Ay_Porcion, (const void*)&LlamaDentro, (const void*)&Ay_Hueco};
 
 	//Un módulo con una función por región
 	static void Modulo(Codigo& m, const std::vector<Traduccion*>& f)
@@ -2000,7 +2176,7 @@ namespace PuchiEe
 			s.U(static_cast<u32>(r.size()));
 			for(u8 x : r) s.O(x);
 		};
-		s.U(10);
+		s.U(11);
 		tipo({I32, I32}, {I64});
 		tipo({I32, I32}, {I32});
 		tipo({I32, I32}, {I64});
@@ -2011,8 +2187,9 @@ namespace PuchiEe
 		tipo({I32, I32, I32, I32}, {I32});
 		tipo({I32}, {I32});
 		tipo({I32, I32}, {});
+		tipo({I32, I32, I32, I32, I32}, {I32});
 		m.Seccion(1, s);
-		static const u8 deAyuda[AYUDAS] = {1, 1, 1, 2, 3, 1, 2, 4, 4, 4, 5, 6, 4, 5, 7, 8, 9, 8, 8, 7, 1, 7};
+		static const u8 deAyuda[AYUDAS] = {1, 1, 1, 2, 3, 1, 2, 4, 4, 4, 5, 6, 4, 5, 7, 8, 9, 8, 8, 7, 1, 7, 10};
 		s.b.clear();
 		s.U(AYUDAS + 2);
 		s.Nombre("e");

@@ -235,4 +235,39 @@ describe('procesador de audio: sonido estirado con el tono normal (v0.73.0)', ()
     // Como mucho, un salto al empezar
     expect(suma(avisos, 3)).toBeLessThan(SR * 0.03)
   })
+
+  it('los bloques copiados enteros suenan igual que muestra a muestra, también con parones y dando la vuelta a la cola (v0.138.0)', () => {
+    type ConCaminos = Procesador & { copiar: (i: Float32Array, d: Float32Array, n: number) => void; mezclar: (i: Float32Array, d: Float32Array, n: number, meta: number) => void; ganancia: number }
+    const { p: rapido, avisos } = crear()
+    const { p: lento, avisos: avisosLento } = crear()
+    const conCaminos = lento as ConCaminos
+    conCaminos.copiar = (i, d, n) => conCaminos.mezclar(i, d, n, conCaminos.ganancia)
+    let copiados = 0
+    const copiar = (rapido as ConCaminos).copiar
+    ;(rapido as ConCaminos).copiar = function (...a) {
+      copiados++
+      copiar.apply(this, a)
+    }
+    let enviado = 0
+    let siguiente = 0
+    let bloques = 0
+    for (let t = 0; t < 12 * SR; t += BLOQUE) {
+      while (t >= siguiente) {
+        const pares = 700 + ((enviado * 7) % 900)
+        for (const p of [rapido, lento]) mandar(p, { tipo: 'muestras', muestras: tono(440, enviado, pares), objetivo: 1200 })
+        enviado += pares
+        // Un 5 % lento y, cada 3 segundos, un parón de 200 ms
+        siguiente += pares / 0.95 + (Math.floor(t / SR / 3) !== Math.floor((t + pares) / SR / 3) ? SR / 5 : 0)
+      }
+      const a = [new Float32Array(BLOQUE), new Float32Array(BLOQUE)]
+      const b = [new Float32Array(BLOQUE), new Float32Array(BLOQUE)]
+      rapido.process([], [a])
+      lento.process([], [b])
+      bloques++
+      if (!a[0].every((v, i) => v === b[0][i] && a[1][i] === b[1][i])) throw new Error(`distinto en ${t}`)
+    }
+    expect(avisos).toEqual(avisosLento)
+    // Y es lo normal, no la excepción
+    expect(copiados / bloques).toBeGreaterThan(0.6)
+  })
 })

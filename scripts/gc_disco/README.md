@@ -29,6 +29,7 @@ El resultado es reproducible: con el mismo compilador sale byte a byte igual.
 | `prueba-gc.ciso` | 64 KB | `prueba-gc.iso` en CISO, con bloques de 32 KB |
 | `prueba-gc-cambia.iso` | 32 KB | El programa compilado con `CAMBIA_CODIGO`: cambia su propio código al arrancar (v0.81.16) |
 | `prueba-gc-ahorro.iso` | 32 KB | El programa compilado con `COPIAS_SUELTAS`: copias de la imagen que no se hacen siempre (v0.122.0) |
+| `prueba-gc-borrados.iso` | 32 KB | El programa compilado con `BORRADOS`: trozos borrados y copiados, y parámetros que el sombreador no lee (v0.138.0) |
 
 ## El disco
 
@@ -224,3 +225,7 @@ Algunos juegos retocan su propio código al arrancar, y el ejecutable que queda 
 ## El disco con copias sueltas (v0.122.0)
 
 Con «Ahorrar batería», la app no dibuja una de cada dos imágenes en los juegos a 60 por segundo. `prueba-gc-ahorro.iso` comprueba que no se pierda lo que un juego copia de la imagen a una textura (el fondo de un menú de pausa, una transición). Lleva ocho cuadros de 14 por 24 en y = 450, desde x = 500 y cada 17. Los seis primeros pintan un cuadrado verde que solo se dibuja y se copia una vez, de la imagen 60 en adelante cada once: unas caen en las imágenes que no se dibujan y otras no. El séptimo, de la imagen 130 a la 149, enseña dos texturas que se turnan, cada una con lo copiado en la imagen anterior. El octavo solo es verde en cuatro imágenes (160, 178, 197 y 215), y en cada una el programa se para: seis campos y, en la última, para siempre. Bien hecho, todos verdes; antes de sus imágenes, grises.
+
+## El disco con trozos borrados (v0.138.0)
+
+`prueba-gc-borrados.iso` lleva otros ocho cuadros en el mismo sitio que el anterior, para lo que el núcleo deja para después o no manda (v0.138.0). De izquierda a derecha: un trozo copiado y borrado a la vez, el mismo copiado otra vez sin dibujar nada, uno borrado y sin dibujar, uno borrado y dibujado, una copia con un trozo borrado y otro no, uno borrado en profundidad, una textura con las coordenadas a otra escala y una constante que cambia mientras dibuja un sombreador que no la lee. Bien hecho, todos verdes.

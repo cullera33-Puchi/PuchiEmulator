@@ -62,12 +62,14 @@ export class Remuestreador {
   private tabla: Float32Array = new Float32Array(0)
   private bufI = new Float32Array(0)
   private bufD = new Float32Array(0)
+  private bloque = new Float32Array(0)
 
   /**
    * @param entrada muestras intercaladas (izquierda, derecha)
    * @param paso pares de entrada por cada par de salida (frecuencia del núcleo / frecuencia de salida)
+   * @param prestado el resultado va en un bloque que se reutiliza en la llamada siguiente (v0.138.0): para quien lo copia
    */
-  procesar(entrada: Int16Array, paso: number): Float32Array {
+  procesar(entrada: Int16Array, paso: number, prestado = false): Float32Array {
     const pares = entrada.length >> 1
     if (pares === 0 || !(paso > 0)) return new Float32Array(0)
     const corte = corteDe(paso)
@@ -93,7 +95,8 @@ export class Remuestreador {
     const ultimo = largo - 1 - MEDIO
     let t = TAPS + this.posicion
     const salidaPares = t > ultimo ? 0 : Math.floor((ultimo - t) / paso) + 1
-    const salida = new Float32Array(salidaPares * 2)
+    if (prestado && this.bloque.length < salidaPares * 2) this.bloque = new Float32Array(salidaPares * 4)
+    const salida = prestado ? this.bloque.subarray(0, salidaPares * 2) : new Float32Array(salidaPares * 2)
     const tabla = this.tabla
     for (let k = 0; k < salidaPares; k++) {
       const i = Math.floor(t)
@@ -226,6 +229,13 @@ export class ControlRitmo {
   /** Aviso del procesador: pares que le quedan en cola, recibido en el momento `t` (ms), y lo demás que dice. */
   aviso(lleno: number, t: number, a?: Pick<AvisoCola, 'valle' | 'anadido'>): void {
     if (this.adaptable && a) this.medirValle(a, t)
+    this.reportado = lleno
+    this.momento = t
+    this.enviados = 0
+  }
+
+  /** Lo que queda en cola de verdad en el momento `t`, contado y no avisado (v0.138.0, `anilloSonido.ts`) */
+  situar(lleno: number, t: number): void {
     this.reportado = lleno
     this.momento = t
     this.enviados = 0

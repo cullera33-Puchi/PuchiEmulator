@@ -21,7 +21,7 @@ import type { FicheroSombreadores, ImagenReal, NucleoMotor } from './nucleo'
 import { prepararNucleo } from './nucleo'
 import { nombreDeHilo } from './candado'
 import { formatosQueLee, TexturasBuzon, type ModuloConBuzon, type PackPorNombre } from './texturasBuzon'
-import { desempaquetarTarjeta, empaquetarTarjeta, entradasDeCarpeta, TarjetaVacia, type EntradaTarjeta } from './tarjetaCarpeta'
+import { desempaquetarTarjeta, empaquetarTarjeta, entradasDeCarpeta, firmaDeCarpeta, TarjetaVacia, type EntradaTarjeta } from './tarjetaCarpeta'
 
 export { desempaquetarTarjeta, empaquetarTarjeta }
 
@@ -32,7 +32,7 @@ interface SistemaFicheros {
   readdir(ruta: string): string[]
   unlink(ruta: string): void
   analyzePath(ruta: string): { exists: boolean }
-  stat(ruta: string): { mode: number }
+  stat(ruta: string): { mode: number; size?: number; mtime?: Date | number }
   isDir(modo: number): boolean
 }
 
@@ -222,7 +222,9 @@ export function ejePs2(v: number): number {
 }
 
 /** Lo que cuentan `ps2_dibujado` 36 a 43, en ese orden */
-const TRUCOS_GS = ['barajas', 'alfaCambios', 'puntosMemoria', 'paletasDibujadas', 'columnas', 'rellenos', 'curvas', 'pasosZ'] as const
+const TRUCOS_GS = ['barajas', 'alfaCambios', 'puntosMemoria', 'paletasDibujadas', 'columnas', 'rellenos', 'curvas', 'pasosZ', 'mitades', 'columnasPasadas'] as const
+/** Los dos últimos (v0.138.0) no van seguidos de los demás en ps2_dibujado */
+const cualTruco = (i: number) => (i < 8 ? 36 + i : 52 + i)
 
 const EQUIS = 1 << 13
 const CUADRADO = 1 << 10
@@ -359,7 +361,7 @@ export class NucleoPlay implements NucleoMotor {
   }
 
   /** Cuentas del dibujo en lotes en la última medida (v0.98.0) */
-  private lotesGlAntes = [0, 0, 0, 0, 0, 0]
+  private lotesGlAntes = [0, 0, 0, 0, 0, 0, 0]
   private avisosAntes = [0, 0]
   /** Texturas que el juego ha vuelto a subir en la última medida (v0.114.0): iguales, vistas y nuevas */
   private texturasAntes = [0, 0, 0]
@@ -448,6 +450,11 @@ export class NucleoPlay implements NucleoMotor {
       vuSaltos: Math.round(d(6) / f),
       // Del IOP (v0.102.0): bloques compilados desde que se abrió el juego; el resto se interpreta
       iopCompilados: l(20),
+      // Y por regiones (v0.138.0): módulos creados desde que se abrió el juego, regiones que valen, KB y ms de traducir
+      iopModulos: l(70),
+      iopRegiones: l(71),
+      iopKb: Math.round(l(72)),
+      iopMs: Math.round(l(73)),
     }
     this.traductorVuAntes = ahora
     return medida
@@ -517,7 +524,7 @@ export class NucleoPlay implements NucleoMotor {
     this.m._ps2_ciclos(2)
     this.m._ps2_ciclos(3)
     const vu1 = this.m._ps2_ms_vu1()
-    const lotesGl = [19, 20, 21, 22, 23, 46].map((i) => (this.m._ps2_dibujado?.(i) ?? 0) >>> 0)
+    const lotesGl = [19, 20, 21, 22, 23, 46, 47].map((i) => (this.m._ps2_dibujado?.(i) ?? 0) >>> 0)
     const porFotogramaGl = lotesGl.map((v, i) => redondeo(((v - this.lotesGlAntes[i]) >>> 0) / f))
     this.lotesGlAntes = lotesGl
     // Envíos del procesador al hilo del dibujo y veces que ese hilo se ha dormido, por fotograma (v0.137.0)
@@ -618,7 +625,7 @@ export class NucleoPlay implements NucleoMotor {
       discoKb: c.discoKb,
       // El dibujo en lotes (v0.98.0), por fotograma: vaciados de la cola, dibujos que pide el juego, los unidos al
       // anterior, búferes y texturas que se suben y órdenes que llegan a WebGL
-      ...(lotesGl[1] ? { glLotes: porFotogramaGl[0], glDibujos: porFotogramaGl[1], glFundidos: porFotogramaGl[2], glSubidas: porFotogramaGl[3], glOrdenes: porFotogramaGl[4], glCapas: porFotogramaGl[5] } : {}),
+      ...(lotesGl[1] ? { glLotes: porFotogramaGl[0], glDibujos: porFotogramaGl[1], glFundidos: porFotogramaGl[2], glSubidas: porFotogramaGl[3], glOrdenes: porFotogramaGl[4], glCapas: porFotogramaGl[5], glPasadas: porFotogramaGl[6] } : {}),
       // Texturas que el juego ha vuelto a subir (v0.114.0): iguales a la que había en ese sitio, ya vistas en otro
       // momento y nuevas, que son las únicas que llegan a la tarjeta gráfica; cuántas hay guardadas y lo que ocupan
       ...(texNuevas.some((v) => v > 0) ? { texIguales: texNuevas[0], texVistas: texNuevas[1], texSubidas: texNuevas[2], texGuardadas: this.m._ps2_dibujado?.(27) ?? 0, texKb: this.m._ps2_dibujado?.(28) ?? 0, texPintadas: this.m._ps2_dibujado?.(44) ?? 0 } : {}),
@@ -828,7 +835,7 @@ export class NucleoPlay implements NucleoMotor {
     const ventanasUsadas = (this.m._ps2_dibujado?.(30) ?? 0) >>> 0
     // Dibujos con prueba de alfa de destino hechos sin copiar la imagen, e imágenes que han tenido que crecer (v0.121.0)
     const crecidas = (this.m._ps2_dibujado?.(31) ?? 0) >>> 0
-    const trucos = TRUCOS_GS.map((_, i) => (this.m._ps2_dibujado?.(36 + i) ?? 0) >>> 0)
+    const trucos = TRUCOS_GS.map((_, i) => (this.m._ps2_dibujado?.(cualTruco(i)) ?? 0) >>> 0)
     const repasos = (this.m._ps2_dibujado?.(32) ?? 0) >>> 0
     const pantalla = [11, 12, 13, 14, 15, 17].map((i) => (this.m._ps2_dibujado?.(i) ?? 0) >>> 0)
     // Borrados de la profundidad pintando un color en ella con mezcla o sombreado (v0.76.0, Beyond Good & Evil)
@@ -1033,12 +1040,21 @@ export class NucleoPlay implements NucleoMotor {
   /** Las tarjetas de memoria en un bloque, o null si el juego aún no ha guardado nada. */
   leerPartida(depaso = false): { datos: Uint8Array } | null {
     if (!this.carpeta) return null
+    // En la comprobación de cada segundo (v0.138.0), si ningún fichero ha cambiado desde la última lectura entera no hay nada
+    // que leer ni a quién esperar: la espera dejaba sin adelanto al procesador una vez por segundo
+    const leida = this.partidaLeida
+    if (depaso && leida) {
+      const firma = this.firmaTarjetas()
+      if (firma && firma.texto === leida.firma && firma.ultimo + 20 < leida.cuando) return leida.datos
+    }
     // Con dos hilos, el procesador puede ir a mitad de un fotograma escribiendo en la tarjeta (sus llamadas
     // al sistema de ficheros pasan por este hilo de una en una): primero se deja que acabe (v0.60.0)
     // En la comprobación de cada segundo (v0.133.0), si va para largo se mira en la siguiente: la espera paraba el dibujo
     // hasta medio segundo
     if (this.hilos === 2 && this.m._ps2_esperar_quieto?.(depaso ? 60 : 500) === 0 && depaso) return null
     const fs = this.m.FS
+    const firma = this.firmaTarjetas()
+    const cuando = Date.now()
     const entradas: EntradaTarjeta[] = []
     try {
       for (const t of TARJETAS) {
@@ -1053,7 +1069,30 @@ export class NucleoPlay implements NucleoMotor {
     if (this.vacia.reciente(entradas, this.conPartida)) return null
     // Sin las carpetas de las tarjetas (Play! las crea al arrancar) no hay nada que leer: no es una tarjeta borrada
     const datos = empaquetarTarjeta(entradas, this.conPartida && entradas.length > 0)
-    return datos ? { datos } : null
+    const partida = datos ? { datos } : null
+    this.partidaLeida = firma ? { firma: firma.texto, cuando, datos: partida } : null
+    return partida
+  }
+
+  /** Lo último leído entero de las tarjetas, y cómo estaban sus ficheros */
+  private partidaLeida: { firma: string; cuando: number; datos: { datos: Uint8Array } | null } | null = null
+
+  /** Los ficheros de las tarjetas con su tamaño y su hora, sin leerlos; null si aún no están las carpetas */
+  private firmaTarjetas(): { texto: string; ultimo: number } | null {
+    const fs = this.m.FS
+    let texto = ''
+    let ultimo = 0
+    try {
+      for (const t of TARJETAS) {
+        if (!fs.analyzePath(`${this.carpeta}/${t}`).exists) return null
+        const f = firmaDeCarpeta(fs, `${this.carpeta}/${t}`)
+        texto += `${t}\n${f.texto}`
+        ultimo = Math.max(ultimo, f.ultimo)
+      }
+    } catch {
+      return null
+    }
+    return { texto, ultimo }
   }
 
   /** Deja las tarjetas de memoria guardadas en la carpeta de Play!. Después de arrancar el disco y antes del primer fotograma. */
