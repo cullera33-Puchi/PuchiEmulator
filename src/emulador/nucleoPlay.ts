@@ -222,8 +222,8 @@ export function ejePs2(v: number): number {
 }
 
 /** Lo que cuentan `ps2_dibujado` 36 a 43, en ese orden */
-const TRUCOS_GS = ['barajas', 'alfaCambios', 'puntosMemoria', 'paletasDibujadas', 'columnas', 'rellenos', 'curvas', 'pasosZ', 'mitades', 'columnasPasadas'] as const
-/** Los dos últimos (v0.138.0) no van seguidos de los demás en ps2_dibujado */
+const TRUCOS_GS = ['barajas', 'alfaCambios', 'puntosMemoria', 'paletasDibujadas', 'columnas', 'rellenos', 'curvas', 'pasosZ', 'mitades', 'columnasPasadas', 'conNiveles', 'mediasLineas'] as const
+/** Los últimos (v0.138.0 y v0.145.0) no van seguidos de los demás en ps2_dibujado */
 const cualTruco = (i: number) => (i < 8 ? 36 + i : 52 + i)
 
 const EQUIS = 1 << 13

@@ -99,6 +99,7 @@ namespace PuchiEe
 		bool copias = true;	//los bucles que copian o rellenan memoria, 16 bytes de golpe
 		u32 casos = 64;		//destinos que se aprenden de cada tabla de casos. 6, como antes de la v0.138.0
 		u32 olvida = 1000000;	//porciones jugadas para dejar de preparar las regiones que no se usan (Olvida). 0, nunca
+		bool base = true;	//la dirección del estado, en una variable (v0.144.0)
 		u32 parte = 300;	//instrucciones que se pueden repetir en una región para que no haya bucles con dos entradas. 0, como antes de la v0.138.0
 		bool huecos = true;	//un microprograma de la VU0 en el hueco de un salto, sin salir de la región
 		bool porciones = true;	//al acabarse los ciclos, la consola avanza sin salir de la región

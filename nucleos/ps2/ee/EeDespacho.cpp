@@ -70,6 +70,7 @@ namespace PuchiEe
 		case 55: g_opciones.salidas = valor != 0; break;
 		case 59: g_opciones.copias = valor != 0; break;
 		case 60: g_opciones.directas = valor != 0; break;
+		case 99: g_opciones.base = valor != 0; break;
 		case 79: g_opciones.olvida = static_cast<u32>(std::max(valor, 0)); break;
 		case 78: g_opciones.parte = std::min(std::max(valor, 0), 2000); break;
 		case 77: g_opciones.casos = std::min(std::max(valor, 6), 128); break;

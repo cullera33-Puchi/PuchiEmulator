@@ -404,10 +404,10 @@ index f1453bc..a3d5491 100644
  // Private initialization functions
 diff --git a/Source/Core/Common/GL/GLExtensions/PuchiCola.cpp b/Source/Core/Common/GL/GLExtensions/PuchiCola.cpp
 new file mode 100644
-index 0000000..01f883e
+index 0000000..21d6563
 --- /dev/null
 +++ b/Source/Core/Common/GL/GLExtensions/PuchiCola.cpp
-@@ -0,0 +1,2109 @@
+@@ -0,0 +1,2116 @@
 +// PuchiEmulator (v0.95.3): órdenes de OpenGL en lotes (ver PuchiCola.h).
 +//
 +// Desde la v0.117.0, las funciones de estado solo apuntan lo que quiere Dolphin, y antes de cada dibujo va a la
@@ -432,7 +432,7 @@ index 0000000..01f883e
 +// «Mejorar imagen» (nucleos/mejora/mejora.js) y la medida de siempre del lienzo (Core/Puchi.cpp)
 +extern "C" int puchi_mejora_antes(int modo, int w, int h, int sw, int sh);
 +extern "C" int puchi_mejora_directa(int textura, int capas, int x, int y, int ancho, int alto);
-+extern "C" void puchi_mejora_pasar(float fuerza);
++extern "C" void puchi_mejora_pasar(float fuerza, float baja);
 +extern "C" int PuchiLienzoAncho();
 +extern "C" int PuchiLienzoAlto();
 +
@@ -451,6 +451,8 @@ index 0000000..01f883e
 +std::atomic<int> g_mejora_salida[2] = {0, 0};
 +std::atomic<int> g_mejora_fuerza{70};
 +bool g_mejora_directa = true;
++bool g_mejora_detalle = true;
++int g_sesgo_lod = 0;
 +
 +namespace
 +{
@@ -2312,6 +2314,11 @@ index 0000000..01f883e
 +    return false;
 +  int w, h;
 +  MedidaLienzo(&w, &h);
++  // Lo que recomienda AMD con FSR 1: el nivel de detalle de las texturas, el de la imagen ya ampliada (v0.145.0)
++  const int ancho = g_mejora_salida[0].load(std::memory_order_relaxed);
++  g_sesgo_lod = (modo == 2 && g_mejora_detalle && w > 0 && ancho > w) ?
++                    -static_cast<int>(256.0f * std::min(1.0f, std::log2(static_cast<float>(ancho) / static_cast<float>(w)))) :
++                    0;
 +  Vaciar(true);
 +  s_fb_mejora = static_cast<GLuint>(puchi_mejora_antes(modo, w, h, g_mejora_salida[0].load(std::memory_order_relaxed),
 +                                                       g_mejora_salida[1].load(std::memory_order_relaxed)));
@@ -2332,7 +2339,7 @@ index 0000000..01f883e
 +{
 +  if (!s_fb_mejora)
 +    return;
-+  puchi_mejora_pasar(g_mejora_fuerza.load(std::memory_order_relaxed) / 100.0f);
++  puchi_mejora_pasar(g_mejora_fuerza.load(std::memory_order_relaxed) / 100.0f, 0.0f);
 +  // Como deja el contexto
 +  auto& t = s_tiene;
 +  for (int& cap : t.caps)
@@ -2519,10 +2526,10 @@ index 0000000..01f883e
 +}  // namespace PuchiGL
 diff --git a/Source/Core/Common/GL/GLExtensions/PuchiCola.h b/Source/Core/Common/GL/GLExtensions/PuchiCola.h
 new file mode 100644
-index 0000000..e383d80
+index 0000000..2e4219c
 --- /dev/null
 +++ b/Source/Core/Common/GL/GLExtensions/PuchiCola.h
-@@ -0,0 +1,112 @@
+@@ -0,0 +1,115 @@
 +// PuchiEmulator (v0.95.3): órdenes de OpenGL en lotes, para WebGL en Safari.
 +//
 +// Dolphin sube los vértices, los índices y los parámetros de cada dibujo por separado: en la carrera de
@@ -2614,6 +2621,9 @@ index 0000000..e383d80
 +bool MejoraAntes();
 +// La primera pasada de los filtros lee la imagen terminada de su textura, sin copiarla antes (v0.142.0, gc_ajuste 42)
 +extern bool g_mejora_directa;
++// Con FSR, texturas más definidas (v0.145.0, gc_ajuste 44) y lo que se suma al nivel de detalle, en 1/256
++extern bool g_mejora_detalle;
++extern int g_sesgo_lod;
 +bool MejoraDirecta(unsigned int textura, int x, int y, int w, int h, int ancho, int alto);
 +// Y después, los filtros hasta el lienzo
 +void MejoraPasar();
@@ -9871,7 +9881,7 @@ index c76f7da..e7eea36 100644
    Common::LinearDiskCache<SerializedGXUberPipelineUid, u8> m_gx_uber_pipeline_disk_cache;
  
 diff --git a/Source/Core/VideoCommon/TextureCacheBase.cpp b/Source/Core/VideoCommon/TextureCacheBase.cpp
-index b84fceb..d657d96 100644
+index b84fceb..3dcd0ad 100644
 --- a/Source/Core/VideoCommon/TextureCacheBase.cpp
 +++ b/Source/Core/VideoCommon/TextureCacheBase.cpp
 @@ -4,6 +4,7 @@
@@ -10155,7 +10165,19 @@ index b84fceb..d657d96 100644
  }
  
  void TCacheEntry::DoState(PointerWrap& p)
-@@ -1196,8 +1375,13 @@ void TextureCacheBase::BindTextures(BitSet32 used_textures,
+@@ -1182,6 +1361,11 @@ SamplerState TextureCacheBase::GetSamplerState(u32 index, float custom_tex_scale
+     // Anisotropic also pushes mips farther away so it cannot be used either
+     state.tm0.anisotropic_filtering = 0;
+   }
++  else if (tm0.mipmap_filter != MipMode::None && PuchiGL::g_sesgo_lod)
++  {
++    // Con FSR, el nivel de detalle de la medida que tendrá la imagen (v0.145.0)
++    state.tm0.lod_bias = std::clamp<s32>(state.tm0.lod_bias + PuchiGL::g_sesgo_lod, -32768, 32767);
++  }
+ 
+   return state;
+ }
+@@ -1196,8 +1380,13 @@ void TextureCacheBase::BindTextures(BitSet32 used_textures,
      const RcTcacheEntry& tentry = m_bound_textures[i];
      if (used_textures[i] && tentry)
      {
@@ -10170,7 +10192,7 @@ index b84fceb..d657d96 100644
  
        auto& state = samplers[i];
        g_gfx->SetSamplerState(i, state);
-@@ -1371,6 +1555,8 @@ RcTcacheEntry TextureCacheBase::Load(u32 stage)
+@@ -1371,6 +1560,8 @@ RcTcacheEntry TextureCacheBase::Load(u32 stage)
  
  RcTcacheEntry TextureCacheBase::LoadImpl(u32 stage, bool force_reload)
  {
@@ -10179,7 +10201,7 @@ index b84fceb..d657d96 100644
    // if this stage was not invalidated by changes to texture registers, keep the current texture
    if (!force_reload && TMEM::IsValid(stage) && m_bound_textures[stage])
    {
-@@ -1393,6 +1579,9 @@ RcTcacheEntry TextureCacheBase::LoadImpl(u32 stage, bool force_reload)
+@@ -1393,6 +1584,9 @@ RcTcacheEntry TextureCacheBase::LoadImpl(u32 stage, bool force_reload)
      // FIXME: this doesn't correctly handle textures from tmem.
      if (!entry->invalidated && entry->base_hash == entry->CalculateHash())
      {
@@ -10189,7 +10211,7 @@ index b84fceb..d657d96 100644
        return entry;
      }
    }
-@@ -1415,6 +1604,8 @@ RcTcacheEntry TextureCacheBase::LoadImpl(u32 stage, bool force_reload)
+@@ -1415,6 +1609,8 @@ RcTcacheEntry TextureCacheBase::LoadImpl(u32 stage, bool force_reload)
        action->OnTextureLoad(&texture_load);
      }
    }
@@ -10198,7 +10220,7 @@ index b84fceb..d657d96 100644
    m_bound_textures[texture_info.GetStage()] = entry;
  
    // We need to keep track of invalided textures until they have actually been replaced or
-@@ -1616,23 +1807,55 @@ RcTcacheEntry TextureCacheBase::GetTexture(const int textureCacheSafetyColorSamp
+@@ -1616,23 +1812,55 @@ RcTcacheEntry TextureCacheBase::GetTexture(const int textureCacheSafetyColorSamp
      ++iter;
    }
  
@@ -10264,7 +10286,7 @@ index b84fceb..d657d96 100644
      }
  
      if (decoded_entry)
-@@ -1641,13 +1864,21 @@ RcTcacheEntry TextureCacheBase::GetTexture(const int textureCacheSafetyColorSamp
+@@ -1641,13 +1869,21 @@ RcTcacheEntry TextureCacheBase::GetTexture(const int textureCacheSafetyColorSamp
  
    if (unconverted_copy != m_textures_by_address.end())
    {
@@ -10290,7 +10312,7 @@ index b84fceb..d657d96 100644
        return decoded_entry;
      }
    }
-@@ -1952,6 +2183,9 @@ static void GetDisplayRectForXFBEntry(TCacheEntry* entry, u32 width, u32 height,
+@@ -1952,6 +2188,9 @@ static void GetDisplayRectForXFBEntry(TCacheEntry* entry, u32 width, u32 height,
  RcTcacheEntry TextureCacheBase::GetXFBTexture(u32 address, u32 width, u32 height, u32 stride,
                                                MathUtil::Rectangle<int>* display_rect)
  {
@@ -10300,7 +10322,7 @@ index b84fceb..d657d96 100644
    // Compute total texture size. XFB textures aren't tiled, so this is simple.
    const u32 total_size = height * stride;
  
-@@ -2261,6 +2495,8 @@ bool TextureCacheBase::CopyFilterCanOverflow(const std::array<u32, 3>& coefficie
+@@ -2261,6 +2500,8 @@ bool TextureCacheBase::CopyFilterCanOverflow(const std::array<u32, 3>& coefficie
  
  void TextureCacheBase::CopyRenderTargetToTexture(FramebufferCopyResolvedData& resolved_data)
  {
@@ -10309,7 +10331,7 @@ index b84fceb..d657d96 100644
    // Emulation methods:
    //
    // - EFB to RAM:
-@@ -2593,6 +2829,7 @@ TextureCacheBase::AllocateTexture(const TextureConfig& config)
+@@ -2593,6 +2834,7 @@ TextureCacheBase::AllocateTexture(const TextureConfig& config)
      return std::move(entry);
    }
  
@@ -10317,7 +10339,7 @@ index b84fceb..d657d96 100644
    std::unique_ptr<AbstractTexture> texture = g_gfx->CreateTexture(config);
    if (!texture)
    {
-@@ -2747,6 +2984,38 @@ bool TextureCacheBase::CreateUtilityTextures()
+@@ -2747,6 +2989,38 @@ bool TextureCacheBase::CreateUtilityTextures()
    return true;
  }
  
@@ -10356,7 +10378,7 @@ index b84fceb..d657d96 100644
  void TextureCacheBase::CopyEFBToCacheEntry(RcTcacheEntry& entry, bool is_depth_copy,
                                             const MathUtil::Rectangle<int>& src_rect,
                                             bool scale_by_half, bool linear_filter,
-@@ -2770,13 +3039,52 @@ void TextureCacheBase::CopyEFBToCacheEntry(RcTcacheEntry& entry, bool is_depth_c
+@@ -2770,13 +3044,52 @@ void TextureCacheBase::CopyEFBToCacheEntry(RcTcacheEntry& entry, bool is_depth_c
    const auto scaled_src_rect = g_framebuffer_manager->ConvertEFBRectangle(src_rect);
    const auto framebuffer_rect = g_gfx->ConvertFramebufferRectangle(
        scaled_src_rect, g_framebuffer_manager->GetEFBFramebuffer());
@@ -10412,7 +10434,7 @@ index b84fceb..d657d96 100644
    // Fill uniform buffer.
    struct Uniforms
    {
-@@ -2789,11 +3097,12 @@ void TextureCacheBase::CopyEFBToCacheEntry(RcTcacheEntry& entry, bool is_depth_c
+@@ -2789,11 +3102,12 @@ void TextureCacheBase::CopyEFBToCacheEntry(RcTcacheEntry& entry, bool is_depth_c
      u32 padding;
    };
    Uniforms uniforms;
@@ -10429,7 +10451,7 @@ index b84fceb..d657d96 100644
    uniforms.src_width = framebuffer_rect.GetWidth() * rcp_efb_width;
    uniforms.src_height = framebuffer_rect.GetHeight() * rcp_efb_height;
    uniforms.filter_coefficients = filter_coefficients;
-@@ -2803,11 +3112,14 @@ void TextureCacheBase::CopyEFBToCacheEntry(RcTcacheEntry& entry, bool is_depth_c
+@@ -2803,11 +3117,14 @@ void TextureCacheBase::CopyEFBToCacheEntry(RcTcacheEntry& entry, bool is_depth_c
    //
    //         In our implementation, the garbage just so happens to be the top or bottom row.
    //         Statistically, that could happen.
@@ -10447,7 +10469,7 @@ index b84fceb..d657d96 100644
    uniforms.padding = 0;
    g_vertex_manager->UploadUtilityUniforms(&uniforms, sizeof(uniforms));
  
-@@ -2816,11 +3128,15 @@ void TextureCacheBase::CopyEFBToCacheEntry(RcTcacheEntry& entry, bool is_depth_c
+@@ -2816,11 +3133,15 @@ void TextureCacheBase::CopyEFBToCacheEntry(RcTcacheEntry& entry, bool is_depth_c
    g_gfx->SetViewportAndScissor(entry->framebuffer->GetRect());
    g_gfx->SetPipeline(copy_pipeline);
    g_gfx->SetTexture(0, src_texture);
@@ -10465,7 +10487,7 @@ index b84fceb..d657d96 100644
  }
  
  void TextureCacheBase::CopyEFB(AbstractStagingTexture* dst,
-@@ -3031,7 +3347,7 @@ void TextureCacheBase::ApplyMaterialToCacheEntry(const VideoCommon::MaterialReso
+@@ -3031,7 +3352,7 @@ void TextureCacheBase::ApplyMaterialToCacheEntry(const VideoCommon::MaterialReso
    uniforms.source_layer = 0;
    uniforms.time = 0;
    uniforms.graphics_api = static_cast<s32>(g_backend_info.api_type);
@@ -10474,7 +10496,7 @@ index b84fceb..d657d96 100644
  
    Common::UniqueBuffer<u8> uniform_buffer(custom_uniforms.size() + sizeof(uniforms));
    std::memcpy(uniform_buffer.data(), &uniforms, sizeof(uniforms));
-@@ -3142,7 +3458,7 @@ int TCacheEntry::HashSampleSize() const
+@@ -3142,7 +3463,7 @@ int TCacheEntry::HashSampleSize() const
    return g_ActiveConfig.iSafeTextureCache_ColorSamples;
  }
  
@@ -10483,7 +10505,7 @@ index b84fceb..d657d96 100644
  {
    const u32 bytes_per_row = BytesPerRow();
    const u32 hash_sample_size = HashSampleSize();
-@@ -3153,7 +3469,7 @@ u64 TCacheEntry::CalculateHash() const
+@@ -3153,7 +3474,7 @@ u64 TCacheEntry::CalculateHash() const
    u8* ptr = memory.GetPointerForRange(addr, size_in_bytes);
    if (memory_stride == bytes_per_row)
    {
@@ -10492,7 +10514,7 @@ index b84fceb..d657d96 100644
    }
    else
    {
-@@ -3172,7 +3488,7 @@ u64 TCacheEntry::CalculateHash() const
+@@ -3172,7 +3493,7 @@ u64 TCacheEntry::CalculateHash() const
      {
        // Multiply by a prime number to mix the hash up a bit. This prevents identical blocks from
        // canceling each other out
@@ -11279,7 +11301,7 @@ index 0000000..1468065
 +
 +#endif
 diff --git a/Source/Core/VideoCommon/VertexManagerBase.cpp b/Source/Core/VideoCommon/VertexManagerBase.cpp
-index 7c1f916..92e9d5a 100644
+index 7c1f916..2715ad7 100644
 --- a/Source/Core/VideoCommon/VertexManagerBase.cpp
 +++ b/Source/Core/VideoCommon/VertexManagerBase.cpp
 @@ -1,14 +1,19 @@
@@ -11402,7 +11424,7 @@ index 7c1f916..92e9d5a 100644
    {
      const bool is_perspective = xfmem.projection.type == ProjectionType::Perspective;
  
-@@ -578,6 +648,19 @@ void VertexManagerBase::Flush()
+@@ -578,6 +648,23 @@ void VertexManagerBase::Flush()
          const float custom_tex_scale = cache_entry->GetWidth() / float(cache_entry->native_width);
          samplers[i] = TextureCacheBase::GetSamplerState(
              i, custom_tex_scale, cache_entry->is_custom_tex, cache_entry->has_arbitrary_mips);
@@ -11416,13 +11438,17 @@ index 7c1f916..92e9d5a 100644
 +          samplers[i].tm0.mipmap_filter = FilterMode::Linear;
 +          samplers[i].tm1.max_lod = 255;
 +          // Lo que sobra a la tarjeta gráfica por ser más grande, cuando cada nivel es un dibujo distinto
-+          if (const int menos = g_texture_cache->PuchiSesgoHd(*cache_entry))
-+            samplers[i].tm0.lod_bias = std::clamp<s32>(samplers[i].tm0.lod_bias + menos, -32768, 32767);
++          // Con FSR, más definidas (v0.145.0; GetSamplerState ya lo ha hecho si la del juego tiene niveles), salvo esas
++          const int menos = g_texture_cache->PuchiSesgoHd(*cache_entry);
++          const bool con_niveles = bpmem.tex.GetUnit(i).texMode0.mipmap_filter != MipMode::None;
++          const int mas = menos ? menos - (con_niveles ? PuchiGL::g_sesgo_lod : 0) : (con_niveles ? 0 : PuchiGL::g_sesgo_lod);
++          if (mas)
++            samplers[i].tm0.lod_bias = std::clamp<s32>(samplers[i].tm0.lod_bias + mas, -32768, 32767);
 +        }
  
          sampled_textures.push_back(
              SubmittedSampledTexture{.entry = cache_entry, .sampler = samplers[i], .index = i});
-@@ -641,13 +724,69 @@ void VertexManagerBase::Flush()
+@@ -641,13 +728,69 @@ void VertexManagerBase::Flush()
  
      if (!skip)
      {
@@ -11492,7 +11518,7 @@ index 7c1f916..92e9d5a 100644
      }
  
      // Even if we skip the draw, emulated state should still be impacted
-@@ -782,6 +921,138 @@ void VertexManagerBase::CalculateNormals(NativeVertexFormat* format)
+@@ -782,6 +925,138 @@ void VertexManagerBase::CalculateNormals(NativeVertexFormat* format)
    }
  }
  
@@ -11631,7 +11657,7 @@ index 7c1f916..92e9d5a 100644
  void VertexManagerBase::UpdatePipelineConfig()
  {
    NativeVertexFormat* vertex_format = VertexLoaderManager::GetCurrentVertexFormat();
-@@ -1044,6 +1315,15 @@ void VertexManagerBase::ProcessEmulatedMesh(
+@@ -1044,6 +1319,15 @@ void VertexManagerBase::ProcessEmulatedMesh(
  
    const u32 vertex_stride = VertexLoaderManager::GetCurrentVertexFormat()->GetVertexStride();
    const u32 index_size = m_index_generator.GetIndexLen();
@@ -11647,7 +11673,7 @@ index 7c1f916..92e9d5a 100644
  
    u32 base_vertex, base_index;
    CommitBuffer(m_index_generator.GetNumVerts(), vertex_stride, index_size, &base_vertex,
-@@ -1075,7 +1355,7 @@ void VertexManagerBase::DrawSubmittedDrawData(FramebufferManager* /*framebuffer_
+@@ -1075,7 +1359,7 @@ void VertexManagerBase::DrawSubmittedDrawData(FramebufferManager* /*framebuffer_
  
    for (const SubmittedSampledTexture& texture : draw_call_data.textures)
    {

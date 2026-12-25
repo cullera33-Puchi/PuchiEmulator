@@ -7199,6 +7199,55 @@ for (const caso of [
   }
 }
 
+// Los niveles de detalle de las texturas y las imágenes entrelazadas en su sitio (v0.145.0), sin mejora y con FSR. Con la
+// v0.144.0, los niveles salían en cuadros de un punto, verdes y rojos, y la imagen entrelazada saltaba media línea en cada una
+for (const mejora of ['no', 'nitida'])
+  for (const disco of ['prueba-ps2-niveles', 'prueba-ps2-campos'])
+    test(`PlayStation 2: ${disco === 'prueba-ps2-niveles' ? 'las texturas con sus niveles de detalle' : 'la imagen entrelazada no vibra'}, ${mejora === 'no' ? 'sin mejora' : 'con FSR'} (v0.145.0)`, async ({ page, browserName }) => {
+      test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+      test.setTimeout(120_000)
+      await page.addInitScript((mejoraImagen) => {
+        const a = JSON.parse(localStorage.getItem('puchiemulator-ajustes') ?? '{}')
+        localStorage.setItem('puchiemulator-ajustes', JSON.stringify({ ...a, mejoraImagen }))
+      }, mejora)
+      await page.goto('/')
+      const rendimiento = () =>
+        page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Rendimiento').map((e) => e.x ?? '').at(-1) ?? '')
+      await selector(page).setInputFiles(rom(`${disco}.iso`))
+      await entrar(page, 'PlayStation 2')
+      await page.getByRole('button', { name: new RegExp(`^${disco}, PlayStation 2`) }).click()
+      await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+      // Lo que se aparta del verde apagado el peor punto de cada franja, o lo que cambia el verde de una rampa entre imágenes
+      const medida = () =>
+        page.getByTestId('pantalla').evaluate(async (c: HTMLCanvasElement, niveles) => {
+          const g = Object.assign(document.createElement('canvas'), { width: c.width, height: c.height }).getContext('2d', { willReadFrequently: true })!
+          const punto = (x: number, y: number) => g.getImageData(Math.floor((c.width * x) / 640), Math.floor((c.height * y) / 448), 1, 1).data
+          g.drawImage(c, 0, 0)
+          if (niveles) {
+            let peor = 0
+            for (let franja = 0; franja < 4; franja++)
+              for (let i = 0; i < 40; i++) {
+                const [r, v, a] = punto(260 + i * 3.1, 150 + franja * 40 + (i % 7) * 4)
+                peor = Math.max(peor, Math.abs(r - 128), Math.abs(v - 128), a)
+              }
+            return peor
+          }
+          let menos = 255
+          let mas = 0
+          for (let i = 0; i < 40; i++) {
+            await new Promise((s) => requestAnimationFrame(s))
+            g.drawImage(c, 0, 0)
+            const v = punto(320, 154 + 60)[1]
+            menos = Math.min(menos, v)
+            mas = Math.max(mas, v)
+          }
+          return mas > 40 ? mas - menos : 255
+        }, disco === 'prueba-ps2-niveles')
+      await expect.poll(medida, { timeout: 25_000 }).toBeLessThan(disco === 'prueba-ps2-niveles' ? 8 : 5)
+      await expect.poll(rendimiento, { timeout: 25_000 }).toContain(disco === 'prueba-ps2-niveles' ? '"conNiveles":' : '"mediasLineas":')
+      expect(await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')).not.toContain('El emulador ha fallado')
+    })
+
 // La geometría de la VU1 lee una raíz justo en el ciclo en que cambia (v0.133.0), como el reflejo de los coches de Burnout 3
 for (const propio of [true, false])
   test(`PlayStation 2: ${propio ? 'el traductor de la app' : 'Play!'} da el resultado de las raíces de la VU1 en su ciclo, y el disco llega leído por adelantado (v0.133.0)`, async ({ page, browserName }) => {

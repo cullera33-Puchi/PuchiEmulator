@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.145.0",
+    "fecha": "25/12/2026",
+    "cambios": [
+      "PlayStation 2: lo que está lejos ya no sale lleno de motas en juegos como Burnout 3 y Need for Speed.",
+      "Gran Turismo 4 deja de vibrar: cada imagen va en su sitio, como en una tele.",
+      "Con FSR, en PlayStation 2 y GameCube, las texturas salen más definidas.",
+      "FSR trabaja menos en las zonas lisas, como el cielo."
+    ]
+  },
+  {
     "version": "0.144.0",
     "fecha": "25/12/2026",
     "cambios": [

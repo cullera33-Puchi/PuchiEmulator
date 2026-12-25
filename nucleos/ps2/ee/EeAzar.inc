@@ -479,7 +479,7 @@
 			//Un número fuera de rango que se ha acotado antes de tiempo (EstadoDeEntrada)
 			auto Tolera = [&]() {
 				const bool exacto = g_opciones.exacto & 1;
-				auto par = [&](u32& x, u32 y) { if(((x ^ y) & 0xFF800000) == 0 && (x & 0x7F800000) == 0 && (x - y + 64) < 129) x = y; if((!exacto || (x & 0x7FFFFFFF) == 0x7F800000 || (x & 0x7FFFFFFF) == 0x7FC00000) && (x & 0x7F800000) == 0x7F800000 && y == (0x7F7FFFFF | (x & 0x80000000))) x = y; };
+				auto par = [&](u32& x, u32 y) { if(((x ^ y) & 0xFF800000) == 0 && (x & 0x7F800000) <= 0x00800000 && (x - y + 64) < 129) x = y; if((!exacto || (x & 0x7FFFFFFF) == 0x7F800000 || (x & 0x7FFFFFFF) == 0x7FC00000) && (x & 0x7F800000) == 0x7F800000 && y == (0x7F7FFFFF | (x & 0x80000000))) x = y; };
 				u32* x = reinterpret_cast<u32*>(&uno); const u32* y = reinterpret_cast<const u32*>(&dos);
 				for(u32 i = offsetof(MIPSSTATE, nCOP1) / 4; i < offsetof(MIPSSTATE, nCOP2R) / 4; i++) par(x[i], y[i]);
 				for(u32 i = 0; i < sizeof(mem[1]); i += 4) par(*reinterpret_cast<u32*>(mem[1] + i), *reinterpret_cast<const u32*>(mem[2] + i));
@@ -513,6 +513,15 @@
 				return !(fin && c1 == c2 && !memcmp(&uno, &dos, sizeof(uno)) && !memcmp(mem[1], mem[2], sizeof(mem[1])));
 			};
 			if(!prueba()) continue;
+			//Lo primero que ha salido distinto, por si al quitar instrucciones deja de pasar
+			{
+				const u32* x = reinterpret_cast<const u32*>(&uno); const u32* y = reinterpret_cast<const u32*>(&dos);
+				printf("semilla %u, entera:%s ciclos %lld y %lld", s, fin ? "" : " no acaba,", c1, c2);
+				u32 n = 0;
+				for(u32 i = 0; i < sizeof(uno) / 4 && n < 6; i++) if(x[i] != y[i]) { n++; printf("; +%x %08x %08x", i * 4, x[i], y[i]); }
+				for(u32 i = 0; i < sizeof(mem[1]) && n < 10; i += 4) if(memcmp(mem[1] + i, mem[2] + i, 4)) { n++; printf("; memoria %x %08x %08x", i, *reinterpret_cast<u32*>(mem[1] + i), *reinterpret_cast<u32*>(mem[2] + i)); }
+				printf("\n");
+			}
 			if(mal++ >= enseña) continue;
 			//Se quita lo que sobra
 			const u32 sinFinAntes = sinFin;

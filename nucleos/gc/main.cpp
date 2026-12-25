@@ -511,6 +511,9 @@ EMSCRIPTEN_KEEPALIVE void gc_ajuste(int clave, int valor)
     Puchi::g_menos = static_cast<u32>(valor);
     PuchiGL::g_cajas = (valor & Puchi::MENOS_CAJAS) != 0;
     break;
+  case 44:  // con FSR, las texturas más definidas (v0.145.0; 0, como antes)
+    PuchiGL::g_mejora_detalle = valor != 0;
+    break;
   case 42:  // los filtros leen la imagen sin copiarla antes (v0.142.0; 0, como antes)
     PuchiGL::g_mejora_directa = valor != 0;
     break;

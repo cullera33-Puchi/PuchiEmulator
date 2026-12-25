@@ -215,7 +215,7 @@ extern bool g_puchiConIndices;
 extern bool g_puchiSeguidos;
 extern bool g_puchiBordes;
 // «Mejorar imagen» (v0.126.0, GSH_OpenGL::FlipImpl)
-extern int g_puchiMejora, g_puchiSalida[2], g_puchiNitidez, g_puchiMejoraDirecta;
+extern int g_puchiMejora, g_puchiSalida[2], g_puchiNitidez, g_puchiMejoraDirecta, g_puchiDetalle;
 extern uint32 g_puchiEscala;
 extern uint32 g_puchiMedidaImagen[2];
 extern uint32 g_puchiEscalaImagen;
@@ -306,7 +306,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 	if(clave == 16) g_puchiBorrarProfundidad = valor != 0;
 	// Traductor propio del EE (v0.96.0, nucleos/ps2/ee): 20, activado; del 21 al 27, sus ajustes (EePuente.h).
 	// Antes de arrancar
-	if((clave >= 20 && clave < 28) || (clave >= 35 && clave <= 37) || (clave >= 39 && clave <= 44) || clave == 54 || clave == 55 || (clave >= 59 && clave <= 61) || (clave >= 75 && clave <= 79)) PuchiEe::Ajusta(clave, valor);
+	if((clave >= 20 && clave < 28) || (clave >= 35 && clave <= 37) || (clave >= 39 && clave <= 44) || clave == 54 || clave == 55 || (clave >= 59 && clave <= 61) || (clave >= 75 && clave <= 79) || clave == 99) PuchiEe::Ajusta(clave, valor);
 	if(clave == 76) g_puchiReposo = valor != 0;
 	// Traductor propio de la VU1 (v0.97.0, VuTraductor.h): los microprogramas de la geometría. Antes de arrancar.
 	// Con el redondeo también en la VU (3), los hace Play!
@@ -367,6 +367,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 	if(clave == 49) g_puchiSalida[0] = valor;
 	if(clave == 50) g_puchiSalida[1] = valor;
 	if(clave == 51) g_puchiNitidez = valor;
+	if(clave == 100) g_puchiDetalle = valor;  // detalle de las texturas y de las imágenes entrelazadas (v0.145.0): un bit por cosa
 	if(clave == 98) g_puchiMejoraDirecta = valor;  // la mejora lee la imagen sin copiarla antes (v0.142.0; 0, como antes)
 	// Los atajos de la v0.111.0, para comparar: 1, desempaquetado del VIF; 2, paquetes del GIF; 4, vértices de la GS
 	if(clave == 34)
@@ -1758,6 +1759,7 @@ extern std::atomic<uint32> g_puchiRellenadosZ;
 extern std::atomic<uint32> g_puchiColumnasPasadas;
 extern std::atomic<uint32> g_puchiCurvasHechas;
 extern std::atomic<uint32> g_puchiPasosHechos;
+extern std::atomic<uint32> g_puchiMedias, g_puchiConNiveles;
 extern std::atomic<uint32> g_puchiPintadas;
 extern std::atomic<uint32> g_puchiPintadasPuestas;
 extern std::atomic<uint32> g_puchiCrecidas;
@@ -1823,6 +1825,9 @@ extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_dibujado(int cual)
 	// Páginas de profundidad borradas a medias y columnas pasadas de una imagen a otra (v0.138.0)
 	case 60: return g_puchiRellenadosZ.load();
 	case 61: return g_puchiColumnasPasadas.load();
+	// Texturas puestas con sus niveles de detalle e imágenes entrelazadas en su sitio (v0.145.0)
+	case 62: return g_puchiConNiveles.load();
+	case 63: return g_puchiMedias.load();
 	case 8: return g_puchiAlfaDestinoCopias.load();
 	case 7: return g_puchiProfundidadesCargadas.load();
 	case 6: return g_puchiDescargas.load();

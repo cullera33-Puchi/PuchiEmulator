@@ -123,15 +123,16 @@ void main() {
   vec3 cM = textureLod(t, (pp + 0.5) * medida.xy, 0.0).rgb;
   highp ivec2 f0 = ivec2(fp);
   vec4 C = lee(f0);                                   // f g j k
+  vec2 menor2 = min(C.xy, C.zw), mayor2 = max(C.xy, C.zw);
+  float menor = min(menor2.x, menor2.y), mayor = max(mayor2.x, mayor2.y);
+  // Lo liso, de un tercio a dos tercios de la imagen, acaba aquí, antes de leer lo de alrededor (v0.145.0)
+  if (mayor - menor < 0.012) { color = vec4(cM, 1.0); return; }
   vec4 A = lee(f0 + ivec2(-1, -1)), B = lee(f0 + ivec2(1, -1)); // a b e f   c d g h
   vec4 D = lee(f0 + ivec2(-1, 1)), E = lee(f0 + ivec2(1, 1));   // i j m n   k l o p
   vec4 izq = vec4(A.z, C.x, D.x, C.z), der = vec4(C.y, B.w, C.w, E.y);
   vec4 arr = vec4(A.y, B.x, C.x, C.y), aba = vec4(C.z, C.w, D.w, E.z);
-  vec2 menor2 = min(C.xy, C.zw), mayor2 = max(C.xy, C.zw);
-  float menor = min(menor2.x, menor2.y), mayor = max(mayor2.x, mayor2.y);
   vec4 w = vec4((1.0 - q.x) * (1.0 - q.y), q.x * (1.0 - q.y), (1.0 - q.x) * q.y, q.x * q.y);
   float lM = dot(C, w);
-  if (mayor - menor < 0.012) { color = vec4(cM, 1.0); return; }
   vec4 dc = abs(der - C), cb = abs(C - izq), dX = der - izq;
   vec4 lX = clamp(abs(dX) / max(max(dc, cb), vec4(1.0 / 1024.0)), 0.0, 1.0);
   vec4 ec = abs(aba - C), ca = abs(C - arr), dY = aba - arr;
@@ -342,7 +343,7 @@ void main() {
 
   /** La imagen ya está en el framebuffer que dio `puchi_mejora_antes`: se pasa al lienzo con los filtros */
   puchi_mejora_pasar__deps: ['$PuchiMejora', '$GL'],
-  puchi_mejora_pasar: function (fuerza) {
+  puchi_mejora_pasar: function (fuerza, baja) {
     var gl = GLctx, m = gl.puchiMejora;
     if (!m || !m.entrada || m.mal) return;
     var e = m.entrada, lienzo = gl.canvas, sw = lienzo.width, sh = lienzo.height;
@@ -398,7 +399,7 @@ void main() {
       gl.bindTexture(0x0DE1, m.luces.t);
       gl.uniform1i(p.t, 0);
       gl.uniform1i(p.luces, 1);
-      gl.uniform4f(p.con, e.w / sw, e.h / sh, 0.5 * e.w / sw - 0.5, 0.5 * e.h / sh - 0.5);
+      gl.uniform4f(p.con, e.w / sw, e.h / sh, 0.5 * e.w / sw - 0.5, 0.5 * e.h / sh - 0.5 + (baja || 0));
       gl.uniform4f(p.medida, 1 / e.w, 1 / e.h, e.w - 1, e.h - 1);
       // La misma nitidez que las dos pasadas de antes, medida con imágenes de los juegos
       gl.uniform1f(p.fuerza, fuerza * 1.5);

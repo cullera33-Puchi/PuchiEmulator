@@ -426,6 +426,7 @@ namespace PuchiEe
 		std::vector<s32> rpo;
 		Codigo cuerpo;
 		std::vector<u8> tipos;	//de las variables, después de los dos parámetros
+		bool usaEstado = false;	//lee la dirección del estado: la saca del global al empezar
 		u32 total = 0;
 		int pasada = 1;
 		bool porBloques = false;	//mira los ciclos al acabar cada bloque, como Play!
@@ -2054,6 +2055,10 @@ namespace PuchiEe
 			cuerpo.b.clear();
 			cuerpo.pistas.clear();
 			tipos.clear();
+			tipos.push_back(I32);	//la dirección del estado
+			Codigo::estado = g_opciones.base ? Ctx(0) : 0;
+			Codigo::localEstado = 2;
+			Codigo::estadoUsado = false;
 			memset(usada, 0, sizeof(usada));
 			c = &cuerpo;
 			pend = 0;
@@ -2107,6 +2112,8 @@ namespace PuchiEe
 			}
 			c->O(W_INALCANZABLE);
 			c->O(W_FIN);
+			usaEstado = Codigo::estadoUsado;
+			Codigo::estado = 0;
 		}
 	};
 
@@ -2218,6 +2225,14 @@ namespace PuchiEe
 		s.U(static_cast<u32>(f.size()));
 		for(size_t i = 0; i < f.size(); i++) s.U(0);
 		m.Seccion(3, s);
+		//Un global que se puede cambiar (aunque nadie lo haga): su valor, el motor no lo da por sabido
+		s.b.clear();
+		s.U(1);
+		s.O(I32);
+		s.O(1);
+		s.I(Registros::Ctx(0));
+		s.O(W_FIN);
+		m.Seccion(6, s);
 		s.b.clear();
 		s.U(static_cast<u32>(f.size()));
 		for(size_t i = 0; i < f.size(); i++)
@@ -2235,7 +2250,7 @@ namespace PuchiEe
 		{
 			Codigo cuantas;
 			cuantas.U(static_cast<u32>(t->tipos.size()));
-			pistas.emplace_back(&t->cuerpo, static_cast<u32>(cuantas.b.size() + t->tipos.size() * 2));
+			pistas.emplace_back(&t->cuerpo, static_cast<u32>(cuantas.b.size() + t->tipos.size() * 2 + (t->usaEstado ? 4 : 0)));
 		}
 		Pistas(m, pistas, AYUDAS);
 		s.b.clear();
@@ -2245,6 +2260,11 @@ namespace PuchiEe
 			Codigo fn;
 			fn.U(static_cast<u32>(t->tipos.size()));
 			for(u8 x : t->tipos) { fn.U(1); fn.O(x); }
+			if(t->usaEstado)
+			{
+				fn.O(W_LEE_GLOBAL, 0);
+				fn.Pon(2);
+			}
 			fn.Mete(t->cuerpo);
 			s.Trozo(fn);
 		}

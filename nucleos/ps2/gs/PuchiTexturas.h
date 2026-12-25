@@ -128,6 +128,7 @@ namespace PuchiTexturas
 		uint32 ancho = 0, alto = 0;
 		uint32 bytes = 0;
 		uint32 usada = 0;	//última imagen en la que se ha dibujado con ella
+		uint32 niveles = 1;	//con las versiones reducidas (v0.145.0)
 		uint32 alfaMinima = 0;	//la menor de sus puntos, si se sabe (PuchiPintadas.inc)
 		Clave clave;
 		std::vector<Hd> hd;
@@ -159,9 +160,10 @@ namespace PuchiTexturas
 			return *i->second;
 		}
 		//Una textura para un contenido nuevo, que hay que subir entera
-		TexturaPtr Nueva(const Clave& clave, GLenum formato, uint32 ancho, uint32 alto)
+		TexturaPtr Nueva(const Clave& clave, GLenum formato, uint32 ancho, uint32 alto, uint32 niveles = 1)
 		{
-			const uint32 bytes = ancho * alto * (formato == GL_RGBA8 ? 4 : formato == GL_R8 ? 1 : 2);
+			uint32 bytes = ancho * alto * (formato == GL_RGBA8 ? 4 : formato == GL_R8 ? 1 : 2);
+			if(niveles > 1) bytes += bytes / 3;
 			TexturaPtr t;
 			//Con bastantes guardadas, se aprovecha la más antigua de las mismas medidas que ya no use nadie
 			if(m_bytes + bytes > MAXIMO / 2 || m_lista.size() >= CUANTAS / 2)
@@ -169,7 +171,7 @@ namespace PuchiTexturas
 				uint32 mirar = 64;
 				for(auto i = m_lista.rbegin(); i != m_lista.rend() && mirar; ++i, mirar--)
 				{
-					if((*i)->formato != formato || (*i)->ancho != ancho || (*i)->alto != alto || !Libre(*i)) continue;
+					if((*i)->formato != formato || (*i)->ancho != ancho || (*i)->alto != alto || (*i)->niveles != niveles || !Libre(*i)) continue;
 					t = *i;
 					m_porClave.erase(t->clave);
 					m_lista.erase(std::next(i).base());
@@ -186,10 +188,11 @@ namespace PuchiTexturas
 				t->formato = formato;
 				t->ancho = ancho;
 				t->alto = alto;
+				t->niveles = niveles;
 				t->bytes = bytes;
 				glGenTextures(1, &t->nombre);
 				glBindTexture(GL_TEXTURE_2D, t->nombre);
-				glTexStorage2D(GL_TEXTURE_2D, 1, formato, ancho, alto);
+				glTexStorage2D(GL_TEXTURE_2D, static_cast<GLsizei>(niveles), formato, ancho, alto);
 				m_bytes += bytes;
 			}
 			t->clave = clave;

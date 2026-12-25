@@ -2000,6 +2000,40 @@ def _ps2_repaso() -> list:
 # el 0 y la roja en el 1, y se dibuja con las dos; después, al revés, y se dibuja con la del 0 y, en el centro, con la del 1.
 # Play! guardaba la textura de cada paleta con el sitio en que la vio primero, y daba la roja. Sin textura que subir: la
 # memoria está a cero y todos los puntos son el color 0
+def _ps2_niveles() -> bytes:
+    """Los niveles de detalle de una textura (v0.145.0), como Burnout 3: una de 64 x 64 con paleta, en cuadros verdes y rojos de
+    un punto, en cuatro franjas que piden el nivel 2 o el 3 de cuatro formas (K fija, K con Q a 1, con Q a un cuarto y con L a 1).
+    Mezclados son un verde apagado (0x80, 0x80); con la textura entera, como la leía Play!, cada punto sale verde o rojo"""
+    paleta = struct.pack('<II', 0x8000FF00, 0x800000FF) * 128
+    indices = bytes((x + y) & 1 for y in range(64) for x in range(64))
+    bloque, clut = PS2_BLOQUE_TEXTURAS, PS2_BLOQUE_TEXTURAS + 32
+    tex0 = bloque | 1 << 14 | 0x13 << 20 | 6 << 26 | 6 << 30 | 1 << 34 | 1 << 35 | clut << 37 | 1 << 61
+    # TEX1: LCM, MXL, MMAG lineal, MMIN lineal con niveles, L y K (en dieciseisavos)
+    tex1 = lambda fija, l, k: fija | 3 << 2 | 1 << 5 | 5 << 6 | l << 19 | (k & 0xFFF) << 32
+    q = lambda x: struct.unpack('<I', struct.pack('<f', x))[0]
+    lista = [(0x06, tex0), (0x08, 0)]
+    for i, (t1, de) in enumerate([(tex1(1, 0, 48), 1.0), (tex1(0, 0, 32), 1.0), (tex1(0, 0, 0), 0.25), (tex1(0, 1, 0), 0.5)]):
+        y0, y1 = 144 + 40 * i, 184 + 40 * i
+        punto = lambda x, y: [(0x01, 0x80808080 | q(de) << 32), (0x02, q(2.5 * de * (x == 400)) | q(0.625 * de * (y == y1)) << 32), (0x05, y << 20 | x << 4)]
+        lista += [(0x14, t1)] + ([(0x00, 6 | 1 << 4)] + punto(240, y0) + punto(400, y1) if t1 & 1 else [(0x00, 3 | 1 << 4)] + punto(240, y0) + punto(400, y0)
+                                 + punto(240, y1) + punto(400, y0) + punto(240, y1) + punto(400, y1))
+    return _ps2_ad(PS2_GIF[:10]) + _ps2_imagen(indices, bloque, 64, 64, 0x13, False) + _ps2_imagen(paleta, clut, 16, 16, 0x00, False) \
+        + _ps2_ad(lista + [(0x14, 0x60), (0x00, 6)], eop=True)
+
+
+def _ps2_campos() -> list:
+    """Media imagen por campo (v0.145.0), como Gran Turismo 4: 224 líneas, con todo media línea más arriba en los impares (lo
+    pone el programa en el XYOFFSET, la tercera orden). La tele bajaba esos media línea; la app los enseñaba en el mismo sitio y
+    la imagen vibraba. En el centro, ocho franjas que pasan de negro a verde en diez líneas: con cada campo en su sitio, el
+    color de un punto no cambia"""
+    lista = [(r, 639 << 16 | (223 << 16) << 32) if r == 0x40 else (r, v) for r, v in PS2_GIF[:9]] + [(0x05, (232 << 4) << 16 | 640 << 4), (0x00, 3 | 1 << 3)]
+    for i in range(8):
+        y0, y1 = 72 + 10 * i, 82 + 10 * i
+        punto = lambda x, y: [(0x01, (0x8000F000 if y == y1 else 0x80000000) | 0x3F800000 << 32), (0x05, y << 20 | x << 4)]
+        lista += punto(240, y0) + punto(400, y0) + punto(240, y1) + punto(400, y0) + punto(240, y1) + punto(400, y1)
+    return lista + [(0x00, 6)]
+
+
 def _ps2_paletas() -> bytes:
     verde, rojo = PS2_BLOQUE_TEXTURAS + 64, PS2_BLOQUE_TEXTURAS + 65
     tex0 = lambda paleta, sitio, carga: (PS2_BLOQUE_TEXTURAS | 2 << 14 | 0x14 << 20 | 7 << 26 | 7 << 30 | 1 << 34 | 1 << 35
@@ -2126,6 +2160,10 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
         paquete = _ps2_mitades()
     if truco == 'columnas':
         paquete = _ps2_columnas()
+    if truco == 'niveles':
+        paquete = _ps2_niveles()
+    if truco == 'campos':
+        paquete = _ps2_ad(_ps2_campos(), eop=True)
     if truco == 'capas':
         paquete = _ps2_ad(_ps2_capas(), eop=True)
     if truco in ('esperas', 'apartes'):
@@ -2141,11 +2179,11 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
     dir_subida = PS2_PAQUETE + len(paquete)
     color = PS2_PAQUETE + 16 * (1 + PS2_FONDO)
     programa = [
-        ('addiu', 'v1', 'zero', 2), ('addiu', 'a0', 'zero', 1), ('addiu', 'a1', 'zero', 2), ('addiu', 'a2', 'zero', 0),
-        ('syscall',), ('nop',),                                      # SetGsCrt(entrelazado, NTSC, campo)
+        ('addiu', 'v1', 'zero', 2), ('addiu', 'a0', 'zero', 1), ('addiu', 'a1', 'zero', 2), ('addiu', 'a2', 'zero', 1 if truco == 'campos' else 0),
+        ('syscall',), ('nop',),                                      # SetGsCrt(entrelazado, NTSC, campo; o la imagen entera en cada uno)
         ('lui', 't0', 0x1200),
         ('ori', 't1', 'zero', 0xFF25), ('sw', 't1', 0x00, 't0'), ('sw', 'zero', 0x04, 't0'),        # PMODE
-        ('addiu', 't1', 'zero', 1), ('sw', 't1', 0x20, 't0'), ('sw', 'zero', 0x24, 't0'),          # SMODE2
+        ('addiu', 't1', 'zero', 3 if truco == 'campos' else 1), ('sw', 't1', 0x20, 't0'), ('sw', 'zero', 0x24, 't0'),          # SMODE2
         # DISPFB1: página 0, 640 de ancho. Con pantalla «dby» (v0.77.0, Beyond Good & Evil), la página 0x1F6 desde
         # la fila 32 (DBY), que Play! no miraba: enseñaba las 32 filas de arriba, sin dibujar, y cortaba las de abajo
         *([('ori', 't1', 'zero', 0x1400 | 0x1F6), ('sw', 't1', 0x70, 't0'), ('lui', 't1', 32 << 11 >> 16),
@@ -2202,6 +2240,8 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
         # (con alfa de destino, el fondo con alfa 0: solo el cuadrado verde lo lleva)
         ('andi', 't1', 's0', 0xFF), ('lui', 't2', 0x0080 if alfa_destino else 0x8080), ('ori', 't2', 't2', 0x2000),
         ('addu', 't1', 't1', 't2'), ('sw', 't1', 0, 's2'),
+        # Los campos impares, media línea más arriba: OFY a 8 dieciseisavos (la palabra es sll t1,t1,3)
+        *([('andi', 't1', 's0', 1), ('.word', 0x000948C0), *_li('t0', PS2_PAQUETE + 16 * 3 + 4), ('sw', 't1', 0, 't0')] if truco == 'campos' else []),
         *_li('t0', 0x1000A000),                                      # DMA de la GIF (canal 2)
         *_li('t1', PS2_PAQUETE), ('sw', 't1', 0x10, 't0'),          # D2_MADR
         ('ori', 't1', 'zero', cuadruples), ('sw', 't1', 0x20, 't0'),    # D2_QWC
@@ -2371,7 +2411,7 @@ def main() -> None:
     # Los trucos de memoria y las mezclas de Need for Speed: Most Wanted, Burnout 3 y Gran Turismo 4 (v0.131.0)
     # y los objetos pintados en capas (v0.135.0), los que leen el alfa de la
     # imagen, las imágenes pequeñas dibujadas a la vez que la pantalla y las páginas borradas a medias (v0.138.0)
-    for truco in ('bytes', 'memoria', 'mezclas', 'capas', 'esperas', 'apartes', 'mitades', 'columnas'):
+    for truco in ('bytes', 'memoria', 'mezclas', 'capas', 'esperas', 'apartes', 'mitades', 'columnas', 'niveles', 'campos'):
         (SALIDA / f'prueba-ps2-{truco}.iso').write_bytes(ps2_iso(truco=truco))
     # Dos formatos en la misma zona de profundidad (v0.130.0, Need for Speed: Most Wanted)
     (SALIDA / 'prueba-ps2-formatos-z.iso').write_bytes(ps2_iso(profundidad='formatos'))

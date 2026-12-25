@@ -1,5 +1,17 @@
 # Cambios
 
+## 0.145.0 (25/12/2026)
+
+Mejor imagen en PlayStation 2 y GameCube sin más trabajo para el iPhone, sobre todo con FSR (petición del usuario). Sin probar en el iPhone.
+
+- PlayStation 2, niveles de detalle: los juegos guardan cada textura en varios tamaños y dicen cuál usar según la distancia. Play! leía siempre la grande, y lo lejano salía hecho de motas que parpadean al moverse. Ahora se usa el nivel que pide el juego. Se nota en Burnout 3 (el ruido de la carretera iluminada desaparece) y en Need for Speed: Most Wanted (los árboles con sus ramas). Gran Turismo 4 y Los Simpson: Hit & Run casi no los usan. Los niveles se calculan al preparar la textura, y en esos juegos hay hasta un 1 % más de órdenes de dibujo.
+- PlayStation 2, juegos que dibujan la mitad de las líneas en cada imagen (Gran Turismo 4): las impares van media línea más abajo, como en la tele. Antes la imagen entera vibraba media línea, 25 veces por segundo. Con cualquier modo de «Mejorar imagen» y sin él.
+- FSR en PlayStation 2 y GameCube: las texturas con niveles se leen un poco más definidas, como recomienda AMD (el nivel de la imagen ya ampliada). También las de los packs en HD. En F-Zero GX y Mario Golf se nota en las rejillas y en la roca.
+- FSR lee menos: las zonas sin detalle, entre un 32 y un 69 % de la imagen según el juego, se resuelven con cuatro lecturas menos por punto. El resultado es idéntico.
+- PlayStation 2, código traducido: la dirección del estado de la consola va en una variable. En Gran Turismo 4, alrededor de un 2 % menos de instrucciones de ARM; el código traducido ocupa un 8 % menos.
+- Sin FSR, la imagen de GameCube es idéntica en F-Zero GX, Mario Golf y Mario Power Tennis, y la de PlayStation 2 en las seis capturas de juegos sin niveles de detalle. La memoria de la consola es idéntica con el traductor y con Play!.
+- Dos discos de prueba propios de PlayStation 2, uno para los niveles y otro para la media línea, con sus pruebas de navegador. «Rendimiento» lleva `conNiveles` y `mediasLineas`.
+
 ## 0.144.0 (25/12/2026)
 
 GameCube con menos trabajo para el procesador y para preparar los dibujos, FSR a 720 líneas y los juegos de cada barra en Estadísticas (peticiones del usuario). Sin probar en el iPhone.

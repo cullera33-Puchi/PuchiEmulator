@@ -19,8 +19,10 @@ namespace
 	constexpr uint32 IMAGENES_OLVIDAR = 120;
 }
 
-//Cambia la textura que se acaba de poner y su paleta por la pintada, si ya está. `filtro`: el dibujo mezcla puntos vecinos
-bool CGSH_OpenGL::PuchiPinta(const TEX0& tex0, const TEXA& texA, uint64 clampReg, bool filtro)
+//Cambia la textura que se acaba de poner y su paleta por la pintada, si ya está. `filtro`: el dibujo mezcla puntos vecinos.
+//`niveles`: las versiones reducidas que usa el juego (v0.145.0). Play! lee siempre la entera, y lo lejano sale con ruido; aquí se
+//hacen a partir de ella, juntando los puntos de cuatro en cuatro
+bool CGSH_OpenGL::PuchiPinta(const TEX0& tex0, const TEXA& texA, uint64 clampReg, bool filtro, uint32 niveles)
 {
 	if(!g_puchiPintar || !m_puchiTexturaPuesta) return false;
 	const auto clamp = make_convertible<CLAMP>(clampReg);
@@ -30,7 +32,7 @@ bool CGSH_OpenGL::PuchiPinta(const TEX0& tex0, const TEXA& texA, uint64 clampReg
 	if(!paleta) return false;
 
 	const auto& textura = *m_puchiTexturaPuesta;
-	const PuchiTexturas::Clave clave{(textura.clave.a ^ paleta) * 0x9E3779B185EBCA87ull, (textura.clave.b + ((paleta << 31) | (paleta >> 33))) ^ 0xC2B2AE3D27D4EB4Full};
+	const PuchiTexturas::Clave clave{(textura.clave.a ^ paleta) * 0x9E3779B185EBCA87ull, (textura.clave.b + ((paleta << 31) | (paleta >> 33))) ^ 0xC2B2AE3D27D4EB4Full ^ (niveles * 0x9FB21C651E98DF25ull)};
 	auto pintada = m_puchiTexturas.Busca(clave);
 	if(!pintada)
 	{
@@ -68,8 +70,28 @@ bool CGSH_OpenGL::PuchiPinta(const TEX0& tex0, const TEXA& texA, uint64 clampReg
 			puntosPintados[i] = color;
 			menor = std::min(menor, color);
 		}
-		pintada = m_puchiTexturas.Nueva(clave, GL_RGBA8, ancho, alto);
+		pintada = m_puchiTexturas.Nueva(clave, GL_RGBA8, ancho, alto, niveles + 1);
 		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, ancho, alto, GL_RGBA, GL_UNSIGNED_BYTE, m_pCvtBuffer);
+		for(uint32 n = 1, w = ancho, h = alto; n <= niveles; n++)
+		{
+			//En el mismo sitio: cada punto sale de otros que van detrás de él
+			const uint32 w2 = std::max(w / 2, 1u), h2 = std::max(h / 2, 1u), dx = (w > 1) ? 1 : 0, dy = (h > 1) ? w : 0;
+			for(uint32 y = 0; y < h2; y++)
+			{
+				const uint32* de = puntosPintados + y * (h > 1 ? 2 : 1) * w;
+				uint32* a = puntosPintados + y * w2;
+				for(uint32 x = 0; x < w2; x++, de += 1 + dx)
+				{
+					const uint32 p = de[0], q = de[dx], r = de[dy], s = de[dx + dy];
+					const uint32 par = ((p & 0x00FF00FF) + (q & 0x00FF00FF) + (r & 0x00FF00FF) + (s & 0x00FF00FF) + 0x00020002) >> 2;
+					const uint32 impar = (((p >> 8) & 0x00FF00FF) + ((q >> 8) & 0x00FF00FF) + ((r >> 8) & 0x00FF00FF) + ((s >> 8) & 0x00FF00FF) + 0x00020002) >> 2;
+					a[x] = (par & 0x00FF00FF) | ((impar & 0x00FF00FF) << 8);
+				}
+			}
+			w = w2;
+			h = h2;
+			glTexSubImage2D(GL_TEXTURE_2D, n, 0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, m_pCvtBuffer);
+		}
 		CHECKGLERROR();
 		pintada->alfaMinima = menor >> 24;
 		g_puchiPintadas++;
@@ -79,7 +101,7 @@ bool CGSH_OpenGL::PuchiPinta(const TEX0& tex0, const TEXA& texA, uint64 clampReg
 	m_renderState.texture0Handle = pintada->nombre;
 	m_renderState.texture1Handle = 0;
 	m_renderState.texture0AlphaAsIndex = false;
-	m_renderState.texture0MinFilter = filtro ? GL_LINEAR : GL_NEAREST;
+	m_renderState.texture0MinFilter = niveles ? GL_LINEAR_MIPMAP_LINEAR : filtro ? GL_LINEAR : GL_NEAREST;
 	m_renderState.texture0MagFilter = filtro ? GL_LINEAR : GL_NEAREST;
 	g_puchiPintadasPuestas++;
 	return true;

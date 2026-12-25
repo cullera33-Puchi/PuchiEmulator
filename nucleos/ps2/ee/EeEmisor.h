@@ -47,6 +47,7 @@ enum OpW : u8 {
     W_TIRA = 0x1A,
     W_ELIGE = 0x1B,
     W_LEE = 0x20,
+    W_LEE_GLOBAL = 0x23,
     W_PON = 0x21,
     W_PON_Y_LEE = 0x22,
     W_L32 = 0x28,
@@ -278,6 +279,11 @@ struct Codigo {
     }
 
     void I(u32 v) {
+        if (v == estado && v != 0) {
+            estadoUsado = true;
+            O(W_LEE, localEstado);
+            return;
+        }
         O(W_I32);
         S(static_cast<s32>(v));
     }
@@ -354,8 +360,13 @@ struct Codigo {
     }
 
     static constexpr u32 PAGINA = 0x1000;
-    static u32 Alta(u32 dir) { return dir & ~(PAGINA - 1); }
-    static u32 Baja(u32 dir) { return dir & (PAGINA - 1); }
+    /// La dirección del estado del procesador, en una variable (v0.144.0). Con una constante, el motor de Safari vuelve a
+    /// sumarla al principio de la memoria en cada acceso; con una variable que no sabe lo que vale (la saca de un global al
+    /// empezar la función), lo hace una vez. Mientras `estado` no es 0, lo que cae en sus 4 KB va desde ahí.
+    static inline u32 estado = 0, localEstado = 0;
+    static inline bool estadoUsado = false;
+    static u32 Alta(u32 dir) { return dir - estado < PAGINA ? estado : dir & ~(PAGINA - 1); }
+    static u32 Baja(u32 dir) { return dir - Alta(dir); }
     u32 Cerca(u32 desp) {
         if (desp < PAGINA)
             return desp;
