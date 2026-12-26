@@ -42,9 +42,10 @@
 		if(f & VRT) escribe(G(rt));
 		if(f & LHL) u.lee.g |= G(G_HI) | G(G_LO);
 		if(f & LH1) u.lee.g |= G(G_HI1) | G(G_LO1);
-		//PMTHL solo cambia parte: por la memoria
-		if(f & EHL) { if(f & RARO) u.toca.g |= G(G_HI) | G(G_LO); else if(id == I_MTHI) escribe(G(G_HI)); else if(id == I_MTLO) escribe(G(G_LO)); else escribe(id == I_PMTHI ? G(G_HI) : id == I_PMTLO ? G(G_LO) : G(G_HI) | G(G_LO)); }
-		if(f & EH1) { if(f & RARO) u.toca.g |= G(G_HI1) | G(G_LO1); else if(id == I_MTHI1) escribe(G(G_HI1)); else if(id == I_MTLO1) escribe(G(G_LO1)); else escribe(id == I_PMTHI ? G(G_HI1) : id == I_PMTLO ? G(G_LO1) : G(G_HI1) | G(G_LO1)); }
+		//PMTHL solo cambia parte: por la memoria. PMULTH y PMADDH los cambian enteros
+		const bool enteros = !(f & RARO) || id == I_PMULTH || id == I_PMADDH;
+		if(f & EHL) { if(!enteros) u.toca.g |= G(G_HI) | G(G_LO); else if(id == I_MTHI) escribe(G(G_HI)); else if(id == I_MTLO) escribe(G(G_LO)); else escribe(id == I_PMTHI ? G(G_HI) : id == I_PMTLO ? G(G_LO) : G(G_HI) | G(G_LO)); }
+		if(f & EH1) { if(!enteros) u.toca.g |= G(G_HI1) | G(G_LO1); else if(id == I_MTHI1) escribe(G(G_HI1)); else if(id == I_MTLO1) escribe(G(G_LO1)); else escribe(id == I_PMTHI ? G(G_HI1) : id == I_PMTLO ? G(G_LO1) : G(G_HI1) | G(G_LO1)); }
 		if(f & LFS) u.lee.f |= G(rd);
 		if(f & LFT) u.lee.f |= G(rt);
 		if(f & LFA) u.lee.f |= G(F_ACC);
@@ -99,6 +100,8 @@
 			case I_VDIV: case I_VRSQRT: u.lee.V(rd, 1u << ((op >> 21) & 3)); [[fallthrough]];
 			case I_VSQRT: u.lee.V(rt, 1u << ((op >> 23) & 3)); escribeF(G(F_Q)); break;
 			case I_VWAITQ: u.lee.f |= G(F_Q); u.toca.f |= G(F_Q); break;
+			case I_VRXOR: case I_VRINIT: u.lee.V(rd, 1u << ((op >> 21) & 3)); break;
+			case I_VRGET: case I_VRNEXT: escribeV(rt, dest); break;
 			case I_VIADD: case I_VISUB: case I_VIADDI: case I_VIAND: case I_VIOR: break;
 			default: //las hace el intérprete
 				TodosVf(u.lee);

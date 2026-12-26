@@ -114,6 +114,32 @@
 			return static_cast<u32>(__builtin_ctzll(~u));
 		}
 
+		//LO y HI (y LO1 y HI1) juntos en un vector, LO en la mitad baja: es como los dejan PMULTH y PMADDH (v0.159.0). Con gV,
+		//la mitad de ese vector vale; gH está siempre, porque no tienen mitad alta propia
+		static bool EsHiLo(u32 r) { return r >= G_HI && r <= G_LO1; }
+		static u32 VarV(u32 r) { return EsHiLo(r) ? r | 1 : r; }
+		static u8 Mitad(u32 r) { return EsHiLo(r) && !(r & 1) ? 1 : 0; }
+		void LeePar(u32 lo)
+		{
+			const u32 hi = lo - 1, v = Var(C_V, lo);
+			if(!(s.g[lo] & s.g[hi] & gV))
+			{
+				LeeL(lo);
+				c->V(V_i64x2_splat);
+				LeeL(hi);
+				c->VCarril(V_i64x2_replace, 1);
+				c->Pon(v);
+				s.g[lo] |= gV;
+				s.g[hi] |= gV;
+			}
+			c->Lee(v);
+		}
+		void EscPar(u32 lo)
+		{
+			c->Pon(Var(C_V, lo));
+			s.g[lo] = s.g[lo - 1] = gV | gH;
+		}
+
 		bool EsW(u32 r) const { return r == 0 || (s.g[r] & gW) || ((s.g[r] & gK) && EsExt(s.k[r])); }
 		bool EsK(u32 r) const { return r == 0 || (s.g[r] & gK); }
 		u64 K(u32 r) const { return r == 0 ? 0 : s.k[r]; }
@@ -126,8 +152,8 @@
 			else if(m & gL) { c->Lee(Var(C_L, r)); c->O(W_BAJA); }
 			else if(m & gV)
 			{
-				c->Lee(Var(C_V, r));
-				c->VCarril(V_i32x4_extract, 0);
+				c->Lee(Var(C_V, VarV(r)));
+				c->VCarril(V_i32x4_extract, Mitad(r) * 2);
 				c->PonYLee(Var(C_W, r));
 				m |= gP;
 			}
@@ -146,7 +172,7 @@
 			else
 			{
 				if(m & gW) { c->Lee(Var(C_W, r)); c->O(W_EXT_S); }
-				else if(m & gV) { c->Lee(Var(C_V, r)); c->VCarril(V_i64x2_extract, 0); }
+				else if(m & gV) { c->Lee(Var(C_V, VarV(r))); c->VCarril(V_i64x2_extract, Mitad(r)); }
 				else CargaI(W_L64, DirG(r));
 				c->PonYLee(Var(C_L, r));
 				m |= gL;
@@ -255,7 +281,7 @@
 				if(m & gK) c->L(s.k[r]);
 				else if(m & gL) c->Lee(Var(C_L, r));
 				else if(m & gW) { c->Lee(Var(C_W, r)); c->O(W_EXT_S); }
-				else { c->Lee(Var(C_V, r)); c->VCarril(V_i64x2_extract, 0); }
+				else { c->Lee(Var(C_V, VarV(r))); c->VCarril(V_i64x2_extract, Mitad(r)); }
 				c->M(W_E64, Codigo::Baja(DirG(r)));
 				m |= gM;
 			}

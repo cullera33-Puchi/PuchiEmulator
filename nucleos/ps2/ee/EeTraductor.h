@@ -102,6 +102,7 @@ namespace PuchiEe
 		bool base = true;	//la dirección del estado, en una variable (v0.144.0)
 		u32 parte = 300;	//instrucciones que se pueden repetir en una región para que no haya bucles con dos entradas. 0, como antes de la v0.138.0
 		bool huecos = true;	//un microprograma de la VU0 en el hueco de un salto, sin salir de la región
+		u32 sueltas = 15;	//lo que antes iba instrucción a instrucción por el intérprete (v0.159.0): 1, PMULTH, PMADDH y PMFHL; 2, LWL y LWR sin su pareja; 4, un microprograma en el hueco de un salto condicional; 8, los números al azar de la VU0
 		bool porciones = true;	//al acabarse los ciclos, la consola avanza sin salir de la región
 		u32 hondo = 40;	//llamadas una dentro de otra, como mucho
 		bool redondeo = true;

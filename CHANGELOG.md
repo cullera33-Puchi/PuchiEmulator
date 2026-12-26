@@ -1,5 +1,15 @@
 # Cambios
 
+## 0.159.0 (26/12/2026)
+
+Jak and Daxter en PlayStation 2: menos trabajo para el procesador, primer punto del orden que aprobó el usuario el 26/12 para esta consola.
+
+- `nucleos/ps2/ee` (`ps2_ajuste` 111): el juego usa mucho unas instrucciones que el traductor propio dejaba al intérprete, una a una y guardando y volviendo a leer los registros en cada una. En sus dos guardados eran entre 54.000 y 59.500 por campo de vídeo; en el del guardado rápido quedan 1.210. Ahora van en el código traducido los productos de 16 bits (PMULTH, PMADDH y PMFHL, con LO y HI en vectores), LWL y LWR cuando no van en pareja, los números al azar de la VU0 y los programas de la VU0 que se lanzan en el hueco de un salto condicional, que además sacaban de la región en cada vuelta.
+- Medido con el guardado rápido del usuario y el compilador de Safari para el iPhone, contando instrucciones en dos campos: un 8 % menos en el código del juego y del emulador, con las mismas vueltas del juego. No es tiempo medido en el iPhone. Los tiempos en la máquina de trabajo varían más que eso y no sirven para verlo.
+- En Gran Turismo 4, Los Simpson: Hit & Run y Need for Speed apenas cambia: usan poco esas instrucciones (de 1.500 a 4.100 por campo en los dos primeros). Lo que más les queda en el intérprete es otra cosa (las banderas de recorte de la VU0).
+- El arranque a 30 de 50 imágenes que se veía en este juego ya no sale en el registro del usuario con la v0.151.0: los diez primeros segundos van a 48,8.
+- Comprobado: la memoria de los dos procesadores es idéntica con y sin el cambio en los dos guardados de Jak and Daxter y en los de Gran Turismo 4, Los Simpson y Need for Speed; 1.950 programas al azar con cero diferencias; y tres casos nuevos en `casos.cjs`, que fallan si se estropea a propósito cada una de las piezas.
+
 ## 0.158.0 (26/12/2026)
 
 Traductor propio del procesador principal de la Nintendo DS (el ARM9) a WebAssembly, segunda de las dos versiones de la DS y último punto del orden que fijó el usuario el 26/12.

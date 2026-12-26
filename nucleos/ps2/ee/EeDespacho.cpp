@@ -76,6 +76,7 @@ namespace PuchiEe
 		case 78: g_opciones.parte = std::min(std::max(valor, 0), 2000); break;
 		case 77: g_opciones.casos = std::min(std::max(valor, 6), 128); break;
 		case 75: g_opciones.huecos = valor != 0; break;
+		case 111: g_opciones.sueltas = static_cast<u32>(valor); break;
 		case 61: g_opciones.tanda = std::max(valor, 1); break;
 		case 54: g_pistas = valor != 0; break;
 		case 43: g_opciones.porciones = valor != 0; break;

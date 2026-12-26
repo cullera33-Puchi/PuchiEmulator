@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.159.0",
+    "fecha": "26/12/2026",
+    "cambios": [
+      "Jak and Daxter (PlayStation 2): el procesador tiene menos trabajo. El juego usaba unas instrucciones que la app hacía de una en una, unas 55.000 por imagen, y ahora van casi todas traducidas.",
+      "Según mis cuentas, un 8 % menos de trabajo del procesador en ese juego. Falta verlo en tu iPhone.",
+      "En Gran Turismo 4 y Los Simpson casi no cambia: usan poco esas instrucciones."
+    ]
+  },
+  {
     "version": "0.158.0",
     "fecha": "26/12/2026",
     "cambios": [

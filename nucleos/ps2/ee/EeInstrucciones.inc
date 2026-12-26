@@ -795,6 +795,114 @@
 			else { ListoW(rt); Escritura(ins, RS(ins.op), IMM(ins.op), W_E32, false, [&]() { LeeW(rt); }, A_G32U, false, 4); }
 		}
 
+		//Ocho productos de 16 bits: los cuatro primeros van a LO y HI, y los otros a LO1 y HI1. Al destino, los pares (v0.159.0)
+		void ProductosH(Id id, u32 op)
+		{
+			const u32 rs = RS(op), rt = RT(op), rd = RD(op);
+			for(u32 i = 0; i < 2; i++)
+			{
+				const u32 lo = i ? G_LO1 : G_LO;
+				if(id == I_PMADDH) LeePar(lo);
+				LeeV(rs);
+				LeeV(rt);
+				c->V(i ? V_i32x4_extmul_high_s : V_i32x4_extmul_low_s);
+				if(id == I_PMADDH) c->V(V_i32x4_add);
+				EscPar(lo);
+			}
+			if(!rd) return;
+			LeePar(G_LO);
+			LeePar(G_LO1);
+			c->Mezcla([](int k) { return (k >> 2) * 8 + (k & 3); });
+			EscV(rd);
+		}
+		//El registro de números al azar de la VU0 (v0.159.0)
+		void AzarVu(Id id, u32 op)
+		{
+			const u32 dir = Ctx(offsetof(MIPSSTATE, nCOP2R)), rd = RD(op), rt = RT(op), x = T32();
+			if(id == I_VRXOR || id == I_VRINIT)
+			{
+				const u32 e = (op >> 21) & 3;
+				c->I(Codigo::Alta(dir));
+				LeeVf(rd, 1u << e);
+				c->VCarril(V_i32x4_extract, e);
+				if(id == I_VRXOR) { CargaI(W_L32, dir); c->O(W_OX); }
+				c->I(0x7FFFFF);
+				c->O(W_Y);
+				c->M(W_E32, Codigo::Baja(dir));
+				return;
+			}
+			CargaI(W_L32, dir);
+			c->Pon(x);
+			if(id == I_VRNEXT)
+			{
+				c->Lee(x);
+				c->I(1);
+				c->O(W_SHL);
+				c->Lee(x);
+				c->I(4);
+				c->O(W_SHR_U);
+				c->Lee(x);
+				c->I(22);
+				c->O(W_SHR_U);
+				c->O(W_OX);
+				c->I(1);
+				c->O(W_Y);
+				c->O(W_OX);
+				c->I(0x7FFFFF);
+				c->O(W_Y);
+				c->Pon(x);
+				c->I(Codigo::Alta(dir));
+				c->Lee(x);
+				c->M(W_E32, Codigo::Baja(dir));
+			}
+			if(!rt) return;
+			c->Lee(x);
+			c->I(0x3F800000);
+			c->O(W_O);
+			c->V(V_i32x4_splat);
+			EscVf(rt, Elementos((op >> 21) & 15));
+		}
+		//LWL o LWR sin su pareja, de la memoria normal (v0.159.0): la palabra entera y lo que quede del registro
+		bool MediaPalabra(const Ins& ins)
+		{
+			if(!(g_opciones.sueltas & 2) || !Directo(ins) || (ins.visto & ~(VISTO_RAM | VISTO_PEGADA))) return false;
+			const u32 rs = RS(ins.op), rt = RT(ins.op), a = T32(), n = T32(), v = T32();
+			const bool izq = ins.id == I_LWL;
+			LeeW(rs);
+			if(const s32 imm = IMM(ins.op)) { c->I(imm); c->O(W_SUMA); }
+			c->PonYLee(a);
+			c->I(TAM_RAM - 64);
+			c->O(W_LT_U);
+			SaleSiNo();
+			c->Lee(a);
+			c->I(~3u);
+			c->O(W_Y);
+			c->M(W_L32, DirRam());
+			c->Pon(v);
+			if(!rt) return true;
+			//Lo que se corre: 8 veces los bytes que faltan hasta el final de la palabra (LWL) o desde el principio (LWR)
+			c->Lee(a);
+			if(izq) { c->I(~0u); c->O(W_OX); }
+			c->I(3);
+			c->O(W_Y);
+			c->I(3);
+			c->O(W_SHL);
+			c->Pon(n);
+			c->Lee(v);
+			c->Lee(n);
+			c->O(izq ? W_SHL : W_SHR_U);
+			LeeW(rt);
+			c->I(~0u);
+			c->Lee(n);
+			c->O(izq ? W_SHL : W_SHR_U);
+			c->I(~0u);
+			c->O(W_OX);
+			c->O(W_Y);
+			c->O(W_O);
+			EscW(rt);
+			return true;
+		}
+
 		void Instruccion(const Ins& ins, u32 pc)
 		{
 			const Id id = static_cast<Id>(ins.id);
@@ -824,7 +932,13 @@
 				EscW(rt);
 				return;
 			}
-			if((usos & RARO) && id != I_PMFHL && id != I_PEXT5 && id != I_PPAC5) { PorInterprete(id, op, pc); return; }
+			if((usos & RARO) && id != I_PMFHL && id != I_PEXT5 && id != I_PPAC5)
+			{
+				if((g_opciones.sueltas & 1) && (id == I_PMULTH || id == I_PMADDH)) ProductosH(id, op);
+				else if((g_opciones.sueltas & 8) && (id == I_VRGET || id == I_VRNEXT || id == I_VRXOR || id == I_VRINIT)) AzarVu(id, op);
+				else PorInterprete(id, op, pc);
+				return;
+			}
 			if((usos & (ERD | VRD)) && rd == 0 && !(usos & (EHL | EH1))) return;
 			if((usos & (ERT | VRT)) && rt == 0 && !(usos & MEM)) return;
 			switch(id)
@@ -1002,7 +1116,8 @@
 			case I_SQ: ListoV(rt); Escritura(ins, rs, imm, V_store, true, [&]() { LeeV(rt); }, A_G128, true); break;
 			case I_SQC2: LeeVf(rt, 15); Descarta(); Escritura(ins, rs, imm, V_store, true, [&]() { LeeVf(rt, 15); }, A_G128, true); break;
 			case I_SWC1: LeeR(rt); Descarta(); Escritura(ins, rs, imm, V_store32_lane, true, [&]() { LeeR(rt); }, A_G32); break;
-			case I_LWL: case I_LWR: case I_LDL: case I_LDR: case I_SWL: case I_SWR: case I_SDL: case I_SDR: PorInterprete(id, op, pc); break;
+			case I_LWL: case I_LWR: if(!MediaPalabra(ins)) PorInterprete(id, op, pc); break;
+			case I_LDL: case I_LDR: case I_SWL: case I_SWR: case I_SDL: case I_SDR: PorInterprete(id, op, pc); break;
 
 			case I_MFC1: LeeR(rd); c->VCarril(V_i32x4_extract, 0); EscW(rt); break;
 			case I_MTC1: LeeW(rt); c->V(V_i32x4_splat); EscR(rd); break;
@@ -1108,7 +1223,17 @@
 			}
 			break;
 			case I_PMFHL:
-				if(sa > 1) { PorInterprete(id, op, pc); break; }
+				if(sa > 4 || sa == 2 || (sa > 1 && !(g_opciones.sueltas & 1))) { PorInterprete(id, op, pc); break; }
+				if(g_opciones.sueltas & 1)
+				{
+					LeePar(G_LO);
+					LeePar(G_LO1);
+					if(sa == 4) c->V(V_i16x8_narrow_s);
+					else if(sa == 3) c->Mezcla([](int k) { return (k >> 1) * 4 + (k & 1); });
+					else c->Mezcla([&](int k) { return (k >> 2) * 8 + (k & 3) + (sa ? 4 : 0); });
+					EscV(rd);
+					break;
+				}
 				//Las palabras 0 (o 1) de LO, HI, LO1 y HI1
 				for(u32 i = 0; i < 2; i++)
 				{

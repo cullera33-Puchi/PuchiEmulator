@@ -386,7 +386,15 @@ namespace PuchiEe
 		if(!g_opciones.huecos || g_opciones.exacto || !(g_opciones.enSitio & 1) || b.salto < 0 || static_cast<u32>(b.salto) + 1 >= b.n) return false;
 		const Ins& salto = b.ins[b.salto];
 		const u32 hueco = b.ins[b.salto + 1].id;
-		return (hueco == I_VCALLMS || hueco == I_VCALLMSR) && (salto.id == I_JR || salto.id == I_J || (salto.id == I_BEQ && RS(salto.op) == RT(salto.op)));
+		if(hueco != I_VCALLMS && hueco != I_VCALLMSR) return false;
+		if(salto.id == I_JR || salto.id == I_J || (salto.id == I_BEQ && RS(salto.op) == RT(salto.op))) return true;
+		//Un salto condicional: así calcula Jak and Daxter las luces de sus personajes, unas 2.000 veces por campo (v0.159.0)
+		if(!(g_opciones.sueltas & 4)) return false;
+		switch(salto.id)
+		{
+		case I_BEQ: case I_BNE: case I_BLEZ: case I_BGTZ: case I_BLTZ: case I_BGEZ: return true;
+		default: return false;
+		}
 	}
 
 	static bool Sirve(const Bloque& b)
@@ -1011,7 +1019,7 @@ namespace PuchiEe
 					if(r == G_CC) a = ((usados.g >> r) & 1) ? gW : gM;
 					else if(p & gW) a = gW | gP;
 					else if(p & gL) a = gL;
-					else if((usados.g >> r) & 1) a = (alguno & gV) && !(alguno & (gL | gW)) ? gV : gL;
+					else if((usados.g >> r) & 1) a = (alguno & gV) && !(alguno & (gL | gW)) && !EsHiLo(r) ? gV : gL;
 					else a = gM;
 					if(h) a |= gH;
 				}
@@ -1086,14 +1094,14 @@ namespace PuchiEe
 						{
 							bool v = false;
 							for(auto* p : b) v |= (p->g[r] & gV) && !(p->g[r] & (gL | gW | gP));
-							m |= r == G_CC ? gW : !final ? 0 : v ? gV : UsoCorto(x, r) ? gP : gL;
+							m |= r == G_CC ? gW : !final ? 0 : v && !EsHiLo(r) ? gV : UsoCorto(x, r) ? gP : gL;
 						}
 						continue;
 					}
 					if(m & gK)
 					{
 						m &= ~gK;
-						if(!(m & (gL | gW | gV))) m |= EsExt(d->k[r]) ? gW | gP : gL;
+						if(!(m & (gL | gW | gV)) || EsHiLo(r)) m |= EsExt(d->k[r]) ? gW | gP : gL;
 					}
 					m &= ~(gM | gP);
 					if(r == G_CC) { m = gW | gH; continue; }
@@ -1104,11 +1112,11 @@ namespace PuchiEe
 						bool fw = true;
 						for(auto* p : e) fw &= (p->g[r] & gW) || ((p->g[r] & gK) && EsExt(p->k[r]));
 						if((a & gW) && fw) m = gW | gP | gH;
-						else if((o & gV) && !(a & (gL | gW | gM))) m = gV;
+						else if((o & gV) && !(a & (gL | gW | gM)) && !EsHiLo(r)) m = gV;
 						else m = gL | gH;
 					}
 					else if(m & gW) m = gW | gP | gH;
-					else if(m & gV) m = gV;
+					else if((m & gV) && !EsHiLo(r)) m = gV;
 					else m = gL | gH;
 				}
 				for(u32 r = 0; r < NF; r++)
@@ -1881,7 +1889,14 @@ namespace PuchiEe
 				if(!probable)
 				{
 					c->Pon(q);
-					Hueco(b, x.dir);
+					if(MicroEnHueco(b))
+						HuecoMicro(b, x.dir, [&]() {
+							c->I(n[x.salta].dir);
+							c->I(n[x.cae].dir);
+							c->Lee(q);
+							c->O(W_ELIGE);
+						});
+					else Hueco(b, x.dir);
 					c->Lee(q);
 				}
 				//Un camino que nadie ha pisado, cuando el otro sí: el motor lo pone aparte (v0.132.0)

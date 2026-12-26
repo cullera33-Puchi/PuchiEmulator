@@ -55,6 +55,8 @@ async function consola(ajustes, nombre) {
     quitadas: () => { salida.length = 0; M._b_traductor(); return +(salida.join(' ').match(/(\d+) bloques/)?.[1] ?? 0) + +(salida.join(' ').match(/(\d+) invalidadas/)?.[1] ?? 0) },
     // Cuántas veces se ha entrado en una región desde la última vez
     entradas: () => { salida.length = 0; M._b_traductor(); return +(salida.join(' ').match(/regiones (\d+), Play/)?.[1] ?? 0) },
+    // Instrucciones hechas en código traducido, y si el caso las necesita
+    traducidas: () => { salida.length = 0; M._b_traductor(); return +(salida.join(' ').match(/interpretadas, (\d+) en regiones/)?.[1] ?? 0) },
     // Un microprograma de la VU0, escrito como lo haría el juego
     micro: (d, parejas) => parejas.flat().forEach((w, i) => M._b_registro_hw(0x11000000 + d + i * 4, w | 0)),
     cpu: (veces) => { for (let i = 0; i < veces; i++) M._b_cpu(4800) },
@@ -431,6 +433,95 @@ const CASOS = {
     const largos = Math.ceil(N / 64)
     if (process.env.VER) console.log(`  ${c.entradas()} entradas`)
     return c.g(16) === N && c.g(18) === N * 3 && (c.g(19) | 0) === suma && c.g(20) === largos ? '' : `${c.g(16)} vueltas, ${c.g(18)}, suma ${c.g(19)} y no ${suma}, ${c.g(20)} largos y no ${largos}`
+  },
+  // El hueco de un salto condicional, con cada clase de salto y por los dos caminos (v0.159.0): Jak and Daxter
+  async 'microprograma en el hueco de un salto condicional'(a) {
+    const c = await consola(a), N = 3000
+    c.micro(0, [[isumau(1, 1, 1), VARRIBA], [VNOP, VFIN], [VNOP, VARRIBA]])
+    const s1 = (f, s) => (e) => (rel) => I(1, s, f, rel(e)), sv = (op, s) => (e) => (rel) => I(op, s, 0, rel(e))
+    const clases = [(e) => beq(5, 0, e), (e) => bne(5, 0, e), sv(6, 6), sv(7, 6), s1(0, 6), s1(1, 6)]
+    const prog = [li(17, N), addiu(16, 0, 0), addiu(19, 0, 0), addiu(20, 0, 0), ctc2(0, 1), 'otra:', andi(5, 16, 3), addiu(6, 5, -1)]
+    clases.forEach((f, i) => prog.push(f(`s${i}`), vcallms(0), addiu(20, 20, 1 << i), `s${i}:`, cfc2(2, 1), R(0, 19, 2, 19, 0, 0x21)))
+    prog.push(addiu(16, 16, 1), bne(16, 17, 'otra'), NOP, 'fin:', beq(0, 0, 'fin'), NOP)
+    c.pon(B, monta(prog))
+    c.M._b_vaciar()
+    c.salta(B)
+    c.entradas()
+    for (let k = 0; k < 80 && c.g(16) !== N; k++) c.cpu(500)
+    const entradas = c.entradas()
+    let suma = 0, veces = 0, noSalta = 0
+    for (let i = 0; i < N; i++) {
+      const x = i & 3, y = x - 1
+      ;[x === 0, x !== 0, y <= 0, y > 0, y < 0, y >= 0].forEach((salta, k) => { suma = (suma + (++veces & 0xffff)) | 0; if (!salta) noSalta += 1 << k })
+    }
+    if (process.env.VER) console.log(`  ${entradas} entradas`)
+    if (c.g(16) !== N || (c.g(19) | 0) !== suma || c.g(20) !== noSalta) return `${c.g(16)} vueltas, suma ${c.g(19)} y no ${suma}, ${c.g(20)} y no ${noSalta}`
+    return a.some(([k, v]) => k === 20 && v) && !a.some(([k, v]) => k === 111 && !(v & 4)) && entradas > N ? `${entradas} entradas a regiones` : ''
+  },
+  // PMULTH, PMADDH y PMFHL con LO y HI en un vector (v0.159.0): seguidas, leyendo una mitad con MFLO y MFHI1, cambiando solo
+  // LO entre medias y por dos caminos que se juntan
+  async 'productos de 16 bits'(a) {
+    const c = await consola([...a, [36, 1]]), D = 0x300000, N = 4000
+    const mmi = (f, d, s, t, sa) => R(28, s, t, d, sa, f), pmulth = (d, s, t) => mmi(9, d, s, t, 28), pmaddh = (d, s, t) => mmi(9, d, s, t, 16), pmfhl = (d, m) => mmi(0x30, d, 0, 0, m)
+    const mflo = (d) => R(0, 0, 0, d, 0, 0x12), mfhi1 = (d) => mmi(0x10, d, 0, 0, 0), mtlo = (s) => R(0, s, 0, 0, 0, 0x13), lq = (t, i, s) => I(30, s, t, i), sq = (t, i, s) => I(31, s, t, i)
+    const dato = (i) => ((i * 48271) % 65521) & 0xffff
+    c.pon(D, [...Array(64)].map((_, i) => (dato(i * 2) | (dato(i * 2 + 1) << 16)) >>> 0))
+    const pasos = [
+      li(17, N), addiu(16, 0, 0), li(23, D), addiu(19, 0, 0), 'otra:', andi(4, 16, 7), R(0, 0, 4, 4, 4, 0), R(0, 23, 4, 4, 0, 0x21), lq(8, 0, 4), lq(9, 128, 4),
+      pmulth(10, 8, 9), pmaddh(11, 9, 9), pmaddh(0, 8, 8), pmfhl(12, 3), pmfhl(13, 4), mflo(14), mfhi1(15),
+      andi(5, 16, 1), beq(5, 0, 'par'), NOP, mtlo(16), pmaddh(2, 8, 9), beq(0, 0, 'junta'), NOP, 'par:', pmulth(2, 9, 8), 'junta:', pmfhl(3, 0), pmfhl(6, 1), pmaddh(7, 2, 3),
+    ]
+    ;[10, 11, 12, 13, 2, 3, 6, 7].forEach((r, i) => pasos.push(sq(r, 0x400 + i * 16, 23)))
+    pasos.push(sw(14, 0x480, 23), sw(15, 0x484, 23))
+    // Una suma de lo escrito en cada vuelta
+    for (let i = 0; i < 34; i++) pasos.push(lw(20, 0x400 + i * 4, 23), R(0, 0, 19, 21, 1, 0), R(0, 0, 19, 19, 31, 2), R(0, 19, 21, 19, 0, 0x25), R(0, 19, 20, 19, 0, 0x21))
+    pasos.push(addiu(16, 16, 1), bne(16, 17, 'otra'), NOP, 'fin:', beq(0, 0, 'fin'), NOP)
+    c.pon(B, monta(pasos))
+    c.M._b_vaciar()
+    c.salta(B)
+    for (let k = 0; k < 2000 && c.g(16) !== N; k++) c.cpu(500)
+    let suma = 0
+    const H = (v) => { const o = []; for (const w of v) o.push((w << 16) >> 16, w >> 16); return o }
+    const de = (h) => [0, 1, 2, 3].map((i) => (h[i * 2] & 0xffff) | (h[i * 2 + 1] << 16))
+    const corta = (x) => Math.min(Math.max(x, -32768), 32767)
+    for (let n = 0; n < N; n++) {
+      const q = (d) => [0, 1, 2, 3].map((i) => { const k = d / 4 + i; return dato(k * 2) | (dato(k * 2 + 1) << 16) })
+      const r8 = q((n & 7) * 16), r9 = q((n & 7) * 16 + 128)
+      let p = [], r = {}
+      const mul = (x, y, mas) => { const u = H(x), v = H(y); p = u.map((s, i) => (Math.imul(s, v[i]) + (mas ? p[i] : 0)) | 0); return [p[0], p[2], p[4], p[6]] }
+      r[10] = mul(r8, r9); r[11] = mul(r9, r9, 1); mul(r8, r8, 1)
+      r[12] = de(p); r[13] = de(p.map(corta))
+      const r14 = p[0], r15 = p[6]
+      // MTLO pone los 64 bits
+      if (n & 1) { p[0] = n; p[1] = 0; r[2] = mul(r8, r9, 1) } else r[2] = mul(r9, r8)
+      r[3] = [p[0], p[2], p[4], p[6]]; r[6] = [p[1], p[3], p[5], p[7]]; r[7] = mul(r[2], r[3], 1)
+      for (const w of [10, 11, 12, 13, 2, 3, 6, 7].flatMap((k) => r[k]).concat(r14, r15)) suma = (((suma << 1) | (suma >>> 31)) + w) | 0
+    }
+    if (a.some(([k, v]) => k === 20 && v) && !c.traducidas()) return 'sin traducir'
+    return c.g(16) === N && (c.g(19) | 0) === suma ? '' : `${c.g(16)} vueltas, ${c.g(19) | 0} y no ${suma}`
+  },
+  // LWL y LWR que no van en pareja (v0.159.0): en registros distintos y con el registro usado entre las dos
+  async 'LWL y LWR sueltas'(a) {
+    const c = await consola([...a, [36, 1]]), D = 0x300000, N = 6000
+    const lwl = (t, i, s) => I(34, s, t, i), lwr = (t, i, s) => I(38, s, t, i), addu = (d, s, t) => R(0, s, t, d, 0, 0x21), xor = (d, s, t) => R(0, s, t, d, 0, 0x26)
+    const byte = (i) => (i * 167 + (i >> 5) * 13) & 0xff
+    c.pon(D, [...Array(64)].map((_, i) => (byte(i * 4) | (byte(i * 4 + 1) << 8) | (byte(i * 4 + 2) << 16) | (byte(i * 4 + 3) << 24)) >>> 0))
+    c.pon(B, monta([li(17, N), addiu(16, 0, 0), li(23, D), addiu(19, 0, 0), addiu(5, 0, 0), addiu(6, 0, 0),
+      'otra:', andi(4, 16, 127), addu(4, 23, 4), lwl(5, 3, 4), addu(19, 19, 5), lwr(5, 0, 4), addu(19, 19, 5), lwr(6, 9, 4), xor(19, 19, 6), lwl(6, 21, 4), xor(19, 19, 6), lwl(4, 40, 4), addu(19, 19, 4),
+      addiu(16, 16, 1), bne(16, 17, 'otra'), NOP, 'fin:', beq(0, 0, 'fin'), NOP]))
+    c.M._b_vaciar()
+    c.salta(B)
+    for (let k = 0; k < 60 && c.g(16) !== N; k++) c.cpu(500)
+    const pal = (d) => byte(d & ~3) | (byte((d & ~3) + 1) << 8) | (byte((d & ~3) + 2) << 16) | (byte((d & ~3) + 3) << 24)
+    const izq = (r, d) => { const s = 24 - 8 * (d & 3); return (pal(d) << s) | (r & ~(-1 << s)) }, der = (r, d) => { const s = 8 * (d & 3); return (pal(d) >>> s) | (r & ~(0xffffffff >>> s)) }
+    let r5 = 0, r6 = 0, s = 0
+    for (let n = 0; n < N; n++) {
+      const x = n & 127
+      r5 = izq(r5, x + 3); s = (s + r5) | 0; r5 = der(r5, x); s = (s + r5) | 0; r6 = der(r6, x + 9); s ^= r6; r6 = izq(r6, x + 21); s ^= r6
+      s = (s + izq(D + x, x + 40)) | 0
+    }
+    if (a.some(([k, v]) => k === 20 && v) && !c.traducidas()) return 'sin traducir'
+    return c.g(16) === N && (c.g(19) | 0) === s ? '' : `${c.g(16)} vueltas, ${c.g(19) | 0} y no ${s}`
   },
   // Bucles a los que se entra por dos sitios (v0.138.0): uno con su primera instrucción copiada en el hueco del salto que
   // vuelve, que es como los deja el compilador; otro al que unas veces se entra por arriba y otras por la mitad, y otro por

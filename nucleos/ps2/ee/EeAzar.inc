@@ -20,6 +20,13 @@
 				u32 op = (p << 26) | (R() & 0x03FFFFFF);
 				if(p == 17) { static const u8 f[] = {0, 2, 4, 6, 16, 16, 16, 16, 16, 16, 20}; op = (op & ~(31u << 21)) | (f[N(sizeof(f))] << 21); }
 				if(p == 18 && !(op & (1u << 25))) { static const u8 f[] = {1, 2, 5, 6}; op = (op & ~(31u << 21)) | (f[N(4)] << 21); op &= ~0x7FFu; }
+				//Las de LO y HI en vectores, los números al azar de la VU0 y LWL y LWR sueltas (v0.159.0), que si no casi no salen
+				if(p == 28 && !N(3))
+				{
+					static const u32 f[] = {0x10 << 6 | 0x09, 0x10 << 6 | 0x09, 0x1C << 6 | 0x09, 0x1C << 6 | 0x09, 3 << 6 | 0x30, 3 << 6 | 0x30, 4 << 6 | 0x30, 0 << 6 | 0x30, 1 << 6 | 0x30, 0x08 << 6 | 0x09, 0x09 << 6 | 0x09, 0x08 << 6 | 0x29, 0x09 << 6 | 0x29, 0x10, 0x12, 0x11, 0x13};
+					op = (op & ~0x7FFu) | f[N(sizeof(f) / 4)];
+				}
+				if(p == 18 && !N(20)) op = (18u << 26) | (1u << 25) | (R() & 0x01FFF800) | ((16 + N(4)) << 6) | (0x3C + N(4));
 				//Pocos registros, para que dependan unos de otros
 				if(p != 18 && N(3)) op = (op & ~((31u << 21) | (31u << 16) | (31u << 11))) | (((p == 17) ? RS(op) : N(8)) << 21) | (N(8) << 16) | (N(8) << 11);
 				if(p == 18 && (op & (1u << 25)) && N(3)) op = (op & ~((31u << 16) | (31u << 11) | (31u << 6))) | (N(6) << 16) | (N(6) << 11) | (((op & 0x3C) == 0x3C) ? (op & (31u << 6)) : (N(6) << 6));
