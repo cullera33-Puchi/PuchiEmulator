@@ -1061,7 +1061,9 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
     const mirar = async (veces: number) => {
       const r = await sesion.current?.imagenReal()
       if (!vale || !r?.escala) return
-      if (r.escala !== Number(enMarcha) && veces > 0) {
+      // En Nintendo 64 la resolución no cambia en marcha (el juego se vuelve a abrir): solo se espera a la mejora
+      const llegado = enMarcha ? r.escala === Number(enMarcha) : r.mejora === (mejora === 'no' ? 0 : mejora === 'bordes' ? 1 : 2)
+      if (!llegado && veces > 0) {
         t = window.setTimeout(() => void mirar(veces - 1), 300)
         return
       }
@@ -1074,7 +1076,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
       vale = false
       clearTimeout(t)
     }
-  }, [imagenElegida, enMarcha, cargando, menu, sistema, avisar])
+  }, [imagenElegida, enMarcha, mejora, cargando, menu, sistema, avisar])
   const mejoraAnotada = useRef('')
   useEffect(() => {
     if (mejoraAnotada.current && mejoraAnotada.current !== mejora) registrar('info', 'Mejorar imagen cambiado', { mejora, medida: `${enPantalla.ancho}x${enPantalla.alto}` })

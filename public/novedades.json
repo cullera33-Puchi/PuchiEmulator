@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.154.0",
+    "fecha": "26/12/2026",
+    "cambios": [
+      "«Mejorar imagen» llega a Nintendo 64: bordes suaves o FSR, como en PlayStation 2 y GameCube.",
+      "Está en el menú del juego, en Pantalla, y viene apagado. Se cambia sin cerrar el juego.",
+      "Con FSR va bien dejar la resolución en x1 o x1,5: la imagen se escala a tu pantalla.",
+      "Si tu iPhone no admite el filtro en Nintendo 64, el juego sigue con la imagen normal y la app te lo dice."
+    ]
+  },
+  {
     "version": "0.153.0",
     "fecha": "26/12/2026",
     "cambios": [

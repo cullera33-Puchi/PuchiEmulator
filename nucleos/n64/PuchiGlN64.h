@@ -62,6 +62,11 @@ void puchi_gl_empezar(void);
 int puchi_gl_repetida(const void* firma, uint32_t bytes, const GLuint* texturas, int n);
 /* La imagen de la última firma ya está dibujada en la pantalla. Lo que se dibuje después en ella la quita */
 void puchi_gl_ensenada(void);
+/* Tras «Mejorar imagen» (v0.154.0, nucleos/mejora/mejora.js): sus pasadas se dan con el contexto de verdad, sin pasar por
+ * aquí, con la cola vacía (puchi_gl_vaciar). Así lo deja puchi_mejora_pasar: sin programa ni conjunto de vértices, el
+ * framebuffer 0 para dibujar y para leer, la unidad 0 activa, la 0 y la 1 sin textura, todos los colores activados, sin
+ * mezcla, profundidad, recorte ni descarte de caras, y con otro viewport. Si mejora.js cambia algo más, va también aquí. */
+void puchi_gl_tras_mejora(void);
 /* La próxima vez se enseña siempre (estado cargado, consola reiniciada) */
 void puchi_gl_olvidar(void);
 /* Una función de las que van al momento puede haber escrito en lo que se dibuja o en la textura elegida */

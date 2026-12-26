@@ -225,8 +225,9 @@ compilar_n64() {
 	# --profiling-funcs: los nombres de las funciones, para saber dónde falla si falla (unos 250 KB)
 	# La lista lleva corchetes y asteriscos: sin expansión de nombres de fichero mientras se enlaza
 	set -f
-	PUENTE_EXTRA="-DPF_GL -DPF_TRUCOS" \
-		ENLACE_EXTRA="-sINITIAL_MEMORY=134217728 -sALLOW_TABLE_GROWTH -sASYNCIFY -sASYNCIFY_ONLY=$solo --profiling-funcs -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sFULL_ES3 -sGL_ENABLE_GET_PROC_ADDRESS" \
+	# «Mejorar imagen» (v0.154.0): los filtros de PlayStation 2 y GameCube (nucleos/mejora/mejora.js), desde el puente
+	PUENTE_EXTRA="-DPF_GL -DPF_TRUCOS -DPF_MEJORA" \
+		ENLACE_EXTRA="-sINITIAL_MEMORY=134217728 -sALLOW_TABLE_GROWTH -sASYNCIFY -sASYNCIFY_ONLY=$solo --profiling-funcs -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sFULL_ES3 -sGL_ENABLE_GET_PROC_ADDRESS --js-library $RAIZ/nucleos/mejora/mejora.js" \
 		enlazar n64 em++ "@$TRABAJO/n64.piezas" "$TRABAJO/libco_emscripten.o" "$TRABAJO/n64_gl.o" "$TRABAJO/n64_tr.o"
 	set +f
 	# El error original de un fallo dentro del núcleo (con las funciones donde ocurre) se pierde al

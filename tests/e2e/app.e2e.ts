@@ -3864,6 +3864,103 @@ test('Nintendo 64: una escena en 3D con el dibujo en lotes: texturas, mezclas, r
   expect(m.subidas).toBeLessThan(m.dibujos * 0.2)
 })
 
+test('Nintendo 64: «Mejorar imagen» suaviza los bordes o escala la imagen a la pantalla, con el juego en marcha (v0.154.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(150_000)
+  await page.goto('/')
+  await anadir(page, 'prueba-escena.z64')
+  await page.getByRole('button', { name: /prueba-escena, Nintendo 64/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
+  const pantalla = page.getByTestId('pantalla')
+  const medida = () => pantalla.evaluate((c: HTMLCanvasElement) => `${c.width}x${c.height}`)
+  const puntos = async () => (await medida()).split('x').reduce((a, b) => a * Number(b), 1) / 1e6
+  // Lo que no se mueve de la escena, en su sitio y con su color a cualquier medida: el tablero, el fondo y las barras
+  const cerca = async (x: number, y: number, color: number[], margen = 30) => {
+    const v = await pantalla.evaluate((c: HTMLCanvasElement, [x, y]) => {
+      const t = document.createElement('canvas')
+      t.width = c.width
+      t.height = c.height
+      const g = t.getContext('2d')!
+      g.drawImage(c, 0, 0)
+      return [...g.getImageData(Math.floor((c.width * x) / 640), Math.floor((c.height * y) / 480), 1, 1).data.slice(0, 3)]
+    }, [x, y])
+    return v.every((n, i) => Math.abs(n - color[i]) <= margen)
+  }
+  const imagen = async () => [await cerca(500, 380, [251, 251, 242]), await cerca(550, 420, [102, 122, 205]), await cerca(320, 20, [84, 99, 151]), await cerca(360, 453, [213, 160, 155]), await cerca(60, 403, [111, 198, 187])]
+  const bien = [true, true, true, true, true]
+  const elegir = async (opcion: string) => {
+    await page.getByRole('button', { name: 'Menú' }).click()
+    await page.getByRole('button', { name: /^Pantalla/ }).click()
+    await page.getByRole('radiogroup', { name: 'Mejorar imagen' }).getByRole('radio', { name: opcion }).click()
+    await page.getByRole('button', { name: 'Volver al menú' }).click()
+    await page.getByRole('button', { name: 'Seguir jugando' }).click()
+  }
+  // Sin mejora, la imagen de la consola a x1,5
+  await expect.poll(medida, { timeout: 20_000 }).toBe('480x360')
+  await expect.poll(imagen, { timeout: 30_000 }).toEqual(bien)
+  // Con FSR, los puntos que ocupa en la pantalla
+  await elegir('FSR 900')
+  const enPantalla = await pantalla.evaluate((c: HTMLCanvasElement) => `${Math.round(parseFloat(c.style.width) * devicePixelRatio)}x${Math.round(parseFloat(c.style.height) * devicePixelRatio)}`)
+  expect(Number(enPantalla.split('x')[0])).toBeGreaterThan(900)
+  await expect.poll(medida, { timeout: 20_000 }).toBe(enPantalla)
+  await expect.poll(imagen, { timeout: 20_000 }).toEqual(bien)
+  await expect(page.getByText('Imagen a x1,5, con FSR')).toBeVisible({ timeout: 15_000 })
+  // Guardar y cargar un estado con la mejora puesta: la miniatura, a 640 x 480, y la imagen sigue en su sitio
+  await page.getByRole('button', { name: 'Guardar rápido' }).click()
+  await expect(page.getByText('Guardado rápido', { exact: true })).toBeVisible({ timeout: 15_000 })
+  await expect
+    .poll(
+      () =>
+        page.evaluate(async () => {
+          const bd = await new Promise<IDBDatabase>((si, no) => {
+            const p = indexedDB.open('puchiemulator')
+            p.onsuccess = () => si(p.result)
+            p.onerror = () => no(p.error)
+          })
+          const e = await new Promise<{ ranura: string; captura?: ArrayBuffer }[]>((si) => {
+            const p = bd.transaction('estados').objectStore('estados').getAll()
+            p.onsuccess = () => si(p.result)
+          })
+          bd.close()
+          const c = e.find((x) => x.ranura === 'rapida')?.captura
+          if (!c) return ''
+          const i = await createImageBitmap(new Blob([c]))
+          return `${i.width}x${i.height}`
+        }),
+      { timeout: 20_000 },
+    )
+    .toBe('640x480')
+  await page.getByRole('button', { name: 'Cargar rápido' }).click()
+  await expect(page.getByText('Guardado rápido cargado')).toBeVisible({ timeout: 15_000 })
+  await expect.poll(medida, { timeout: 20_000 }).toBe(enPantalla)
+  await expect.poll(imagen, { timeout: 20_000 }).toEqual(bien)
+  // En horizontal la imagen es más grande, y se escala a 1,1 millones de puntos como mucho
+  const vertical = page.viewportSize()!
+  await page.setViewportSize({ width: vertical.height, height: vertical.width })
+  await expect.poll(puntos, { timeout: 20_000 }).toBeGreaterThan(1.09)
+  expect(await puntos()).toBeLessThan(1.11)
+  await expect.poll(imagen, { timeout: 20_000 }).toEqual(bien)
+  await page.setViewportSize(vertical)
+  await expect.poll(medida, { timeout: 20_000 }).toBe(enPantalla)
+  // «FSR 720»: los puntos de 960 x 720
+  await elegir('FSR 720')
+  await expect.poll(puntos, { timeout: 20_000 }).toBeLessThan(0.7)
+  expect(await puntos()).toBeGreaterThan(0.68)
+  await expect.poll(imagen, { timeout: 20_000 }).toEqual(bien)
+  // Bordes: a la medida de la imagen del juego
+  await elegir('Bordes')
+  await expect.poll(medida, { timeout: 20_000 }).toBe('480x360')
+  await expect.poll(imagen, { timeout: 20_000 }).toEqual(bien)
+  // Y quitarla deja la imagen de antes
+  await elegir('No')
+  await expect.poll(medida, { timeout: 20_000 }).toBe('480x360')
+  await expect.poll(imagen, { timeout: 20_000 }).toEqual(bien)
+  const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
+  expect(registro).toContain('Mejorar imagen cambiado')
+  expect(registro).toContain('Imagen cambiada en marcha')
+  expect(registro).not.toContain('El emulador ha fallado')
+})
+
 test('Nintendo 64: un juego a 30 enseña cada imagen una vez, y siempre la que toca (v0.139.0)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
   await page.goto('/')

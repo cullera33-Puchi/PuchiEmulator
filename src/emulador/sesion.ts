@@ -170,7 +170,8 @@ function marcarCargaAuto(juegoId: string | null): void {
 /** Contexto para enseñar las imágenes del motor: sin copiarlas si se puede; si no, en 2D. */
 /**
  * La imagen que se ve, en PNG, para la miniatura de un estado guardado. En PlayStation 2 y GameCube (`tele`), a 640 x 480:
- * su lienzo no tiene la proporción con la que se ve y, con «Mejorar imagen», mide lo que la pantalla (v0.126.0)
+ * su lienzo no tiene la proporción con la que se ve y, con «Mejorar imagen», mide lo que la pantalla (v0.126.0). En
+ * Nintendo 64 (v0.154.0), solo si el lienzo es más grande que eso: con la mejora o a x3
  */
 function capturaDelLienzo(lienzo: HTMLCanvasElement, tele: boolean): Promise<ArrayBuffer | undefined> {
   return new Promise((resolver) => {
@@ -1789,7 +1790,7 @@ export class Sesion {
     if (!r || this.roto) return false
     // Nintendo 64: el motor no tiene la imagen (la dibuja el núcleo), se toma la que se ve. No en el
     // estado «auto», que no se enseña: al pasar a segundo plano, iOS da poco tiempo (v0.36.0)
-    const captura = r.captura ?? (ranura === 'auto' ? undefined : await capturaDelLienzo(this.o.lienzo, conMejora(this.o.juego.sistema)))
+    const captura = r.captura ?? (ranura === 'auto' ? undefined : await capturaDelLienzo(this.o.lienzo, this.miniaturaFija()))
     const datos = buferDe(r.datos)
     // PlayStation con varios discos (v0.47.0): el disco puesto va con el estado
     const disco = this.discoPuesto
@@ -1821,7 +1822,7 @@ export class Sesion {
     const r = await this.motor.guardarEstado().catch(() => null)
     if (!r || this.roto) return null
     const disco = this.discoPuesto
-    const captura = r.captura ?? (await capturaDelLienzo(this.o.lienzo, conMejora(this.o.juego.sistema)))
+    const captura = r.captura ?? (await capturaDelLienzo(this.o.lienzo, this.miniaturaFija()))
     return { id: this.o.juego.id, ranura: 'auto', datos: buferDe(r.datos), fecha: Date.now(), captura, ...(disco ? { disco } : {}) }
   }
 
@@ -1948,6 +1949,12 @@ export class Sesion {
   }
 
   /** Cómo se está dibujando la imagen de verdad (v0.129.0), según el núcleo; null si no lo dice */
+  /** La miniatura de un estado, a 640 x 480 y no a lo que mida el lienzo */
+  private miniaturaFija(): boolean {
+    const s = this.o.juego.sistema
+    return conMejora(s) && (s !== 'n64' || this.o.lienzo.width > 640)
+  }
+
   async imagenReal(): Promise<ImagenReal | null> {
     return (await this.motor?.imagenReal().catch(() => null)) ?? null
   }

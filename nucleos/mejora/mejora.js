@@ -3,8 +3,9 @@
  * tarjeta gráfica que la ha dibujado. Fuera del núcleo saldría caro: en Safari, llevar un ImageBitmap a una textura la
  * lee y la vuelve a subir por el procesador.
  *
- * Es una biblioteca de JavaScript de Emscripten (`--js-library`) para los núcleos `play`, `play2h`, `dolphin` y
- * `dolphin2h`. El núcleo dibuja su imagen terminada en una textura en lugar de en el lienzo (`puchi_mejora_antes`) y
+ * Es una biblioteca de JavaScript de Emscripten (`--js-library`) para los núcleos `play`, `play2h`, `dolphin`,
+ * `dolphin2h` y, desde la v0.154.0, `n64`. El núcleo dibuja su imagen terminada en una textura en lugar de en el lienzo
+ * (`puchi_mejora_antes`; el de Nintendo 64 la dibuja en el lienzo y se copia de ahí, `puchi_mejora_del_lienzo`) y
  * después (`puchi_mejora_pasar`) se hacen las pasadas:
  *
  * 1. Bordes (modos 1 y 2): suaviza los dientes de sierra buscando los bordes por su brillo, como FXAA. El código es
@@ -29,8 +30,8 @@
  *   COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
  *   OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  *
- * Al volver, el contexto queda así, para que quien lleva la cuenta del estado (PuchiGl en Play!, PuchiCola en Dolphin)
- * lo sepa: sin programa ni conjunto de vértices, el framebuffer 0 puesto, la unidad 0 activa, la 0 y la 1 sin textura ni
+ * Al volver, el contexto queda así, para que quien lleva la cuenta del estado (PuchiGl en Play!, PuchiCola en Dolphin,
+ * PuchiGlN64 en Nintendo 64) lo sepa: sin programa ni conjunto de vértices, el framebuffer 0 puesto, la unidad 0 activa, la 0 y la 1 sin textura ni
  * muestreador, todos los colores activados y sin mezcla,
  * profundidad, recorte ni descarte de caras. El viewport cambia.
  */
@@ -339,6 +340,51 @@ void main() {
     }
     m.directa = { p: m[cual], t: GL.textures[textura], capas: capas, x: x, y: y, w: ancho, h: alto };
     return 1;
+  },
+
+  /**
+   * Para un núcleo que dibuja su imagen terminada en el lienzo y no sabe dibujarla en otro sitio (v0.154.0, Nintendo 64):
+   * después de dibujarla, la copia al framebuffer que dio `puchi_mejora_antes`. La imagen mide lo que se dijo allí y
+   * empieza en la esquina de abajo a la izquierda del lienzo, que con el escalado es más grande que ella. Con
+   * `blitFramebuffer` y no con `copyTexSubImage2D`: el lienzo no tiene alfa y la textura sí, y esa copia no se admite.
+   * Después va `puchi_mejora_pasar`, que deja el contexto como dice su aviso. Devuelve 1 si ha copiado y 0 si no hay
+   * nada que hacer, sin tocar el contexto. La primera copia a una textura nueva se comprueba: si el navegador no la
+   * admite, no hay más mejora, se dice y devuelve -1, con el contexto como lo deja `puchi_mejora_pasar` y la imagen del
+   * lienzo sin filtrar (quien llama no la enseña).
+   */
+  puchi_mejora_del_lienzo__deps: ['$GL'],
+  puchi_mejora_del_lienzo: function () {
+    var gl = GLctx, m = gl.puchiMejora;
+    if (!m || !m.entrada || m.mal) return 0;
+    var e = m.entrada;
+    // El recorte es lo único del dibujo que afecta a una copia así
+    gl.disable(0x0C11);
+    gl.bindFramebuffer(0x8CA8, null);
+    gl.bindFramebuffer(0x8CA9, e.fb);
+    // Los errores que hubiera de antes no son de esta copia
+    if (!e.probada) for (var i = 0; i < 16 && gl.getError(); i++);
+    gl.blitFramebuffer(0, 0, e.w, e.h, 0, 0, e.w, e.h, 0x4000, 0x2600);
+    if (e.probada) return 1;
+    e.probada = true;
+    var fallo = gl.getError();
+    if (!fallo) return 1;
+    m.mal = true;
+    err('mejora de la imagen: no se puede copiar del lienzo (' + fallo + ')');
+    gl.disable(0x0BE2);
+    gl.disable(0x0B71);
+    gl.disable(0x0B44);
+    gl.colorMask(true, true, true, true);
+    gl.bindVertexArray(null);
+    gl.useProgram(null);
+    GLctx.currentProgram = null;
+    gl.activeTexture(0x84C1);
+    gl.bindTexture(0x0DE1, null);
+    if (gl.bindSampler) gl.bindSampler(1, null);
+    gl.activeTexture(0x84C0);
+    gl.bindTexture(0x0DE1, null);
+    if (gl.bindSampler) gl.bindSampler(0, null);
+    gl.bindFramebuffer(0x8D40, null);
+    return -1;
   },
 
   /** La imagen ya está en el framebuffer que dio `puchi_mejora_antes`: se pasa al lienzo con los filtros */

@@ -429,6 +429,19 @@ void puchi_gl_ensenada(void)
 {
 	s_ensenada = true;
 }
+void puchi_gl_tras_mejora(void)
+{
+	if (!puchi_gl_activo || !s_empezado) return;
+	Estado& t = s_tiene;
+	for (const GLenum cap : {GL_BLEND, GL_CULL_FACE, GL_DEPTH_TEST, GL_SCISSOR_TEST}) t.caps[Cap(cap)] = false;
+	t.programa = t.vao = t.fbDibujo = t.fbLectura = 0;
+	for (GLint& v : t.viewport) v = -1;
+	t.color = 15;
+	t.unidad = 0;
+	t.texturas[0] = t.texturas[1] = 0;
+	// Las texturas solo se comparan en las unidades apuntadas como cambiadas
+	s_unidadesCambiadas |= 3;
+}
 void puchi_gl_olvidar(void)
 {
 	s_ensenada = false;

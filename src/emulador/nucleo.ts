@@ -13,6 +13,7 @@ import { comprimirCaptura } from './capturaDibujo'
 import { PackPsx } from './packPsx'
 import type { SumasPsx } from './texturasPsx'
 import { OPCION_ESCALA_PSX, OPCION_TRADUCTOR_N64 } from '../lib/resolucion'
+import { leerMejora, OPCION_MEJORA } from '../lib/mejora'
 import { romsetNeoGeo, type NombreNucleo } from '../lib/sistemas'
 import { TexturasHd, type ModuloConTexturas, type TexturasDelJuego } from './texturasHd'
 
@@ -54,6 +55,9 @@ interface Modulo extends ModuloConTexturas {
   _puchi_ajuste?(i: number, v: number): void
   /** Nintendo 64 (v0.143.0): el traductor propio y los sombreadores de la vez anterior */
   _puchi_tr_ajuste?(i: number, v: number): void
+  /** «Mejorar imagen» en el puente (v0.154.0, Nintendo 64): el modo y la medida en la pantalla, y cómo se ha hecho la última imagen */
+  _pf_mejora?(modo: number, ancho: number, alto: number): void
+  _pf_mejora_dato?(cual: number): number
   _puchi_tr_medida?(i: number): number
   _puchi_n64_sombreadores?(i: number): number
   _puchi_id?(): number
@@ -286,9 +290,9 @@ export type NucleoMotor = Pick<
    */
   ponerAhorro?(activo: boolean): void
   /** Lo que mide la imagen del juego (v0.126.0): con «Mejorar imagen», el lienzo mide lo que la pantalla */
-  medidaBase?(): { ancho: number; alto: number }
+  medidaBase?(): { ancho: number; alto: number } | undefined
   /** Cómo se está dibujando de verdad (v0.129.0), para decírselo a quien cambia la resolución o la mejora */
-  imagenReal?(): ImagenReal
+  imagenReal?(): ImagenReal | null
 }
 
 /** La última imagen enseñada: a cuántas veces la resolución de la consola, el modo de «Mejorar imagen» y lo que mide */
@@ -745,11 +749,31 @@ export class Nucleo {
       this.traduce = si
       return
     }
+    // «Mejorar imagen» (v0.154.0, Nintendo 64), con el juego en marcha: lo hace el puente con la imagen ya dibujada
+    if (clave === OPCION_MEJORA) {
+      const { modo, ancho, alto } = leerMejora(valor)
+      this.m._pf_mejora?.(modo, ancho, alto)
+      return
+    }
     const k = this.texto(clave)
     const v = this.texto(valor)
     this.m._pf_opcion(k, v)
     this.m._free(k)
     this.m._free(v)
+  }
+
+  /** Con «Mejorar imagen», el lienzo mide lo que la pantalla y la imagen del juego, lo que dice el puente (v0.154.0) */
+  medidaBase(): { ancho: number; alto: number } | undefined {
+    const ancho = this.m._pf_mejora_dato?.(1) ?? 0
+    const alto = this.m._pf_mejora_dato?.(2) ?? 0
+    return ancho > 0 && alto > 0 ? { ancho, alto } : undefined
+  }
+
+  /** Cómo se ha hecho la última imagen: en Nintendo 64, las veces sobre 320 x 240 y el modo de la mejora que se ha usado */
+  imagenReal(): ImagenReal | null {
+    const base = this.medidaBase()
+    if (!base || !this.m._pf_mejora_dato) return null
+    return { escala: base.ancho / 320, mejora: this.m._pf_mejora_dato(0) }
   }
 
   /** Carga el juego. La partida se pasa aquí porque algunos núcleos la leen de un fichero al cargar. */

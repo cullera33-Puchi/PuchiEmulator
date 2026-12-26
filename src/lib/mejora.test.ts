@@ -22,6 +22,7 @@ describe('mejorar imagen', () => {
   it('solo en las consolas cuyo núcleo lleva los filtros', () => {
     expect(conMejora('ps2')).toBe(true)
     expect(conMejora('gc')).toBe(true)
+    expect(conMejora('n64')).toBe(true)
     expect(conMejora('psx')).toBe(false)
     expect(conMejora(undefined)).toBe(false)
   })

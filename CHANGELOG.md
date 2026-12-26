@@ -1,5 +1,17 @@
 # Cambios
 
+## 0.154.0 (26/12/2026)
+
+«Mejorar imagen» en Nintendo 64, elegido por el usuario el 26/12: los bordes suaves y el FSR de PlayStation 2 y GameCube, por juego y apagado por defecto.
+
+- Puente (`nucleos/puente.c`, `-DPF_MEJORA`, solo en el núcleo de Nintendo 64): GLideN64 dibuja su imagen terminada en el lienzo y no sabe dibujarla en otro sitio, así que al acabar se copia a una textura (`puchi_mejora_del_lienzo`, nuevo en `nucleos/mejora/mejora.js`) y los filtros la devuelven al lienzo, que con FSR mide lo que la imagen en la pantalla. `pf_mejora(modo, ancho, alto)` lo pide con el juego en marcha y `pf_mejora_dato` dice cómo se ha hecho la última imagen.
+- Capa de lotes (`nucleos/n64/PuchiGlN64`): `puchi_gl_tras_mejora` apunta cómo dejan el contexto las pasadas, que no pasan por ella. Sin los lotes no hay mejora. Al cambiar de modo, la imagen siguiente se dibuja aunque sea la misma (`puchi_gl_olvidar`).
+- Red de seguridad: la primera copia del lienzo se comprueba. Si el navegador no la admite, esa imagen no se enseña, el juego sigue sin mejora y la app dice cómo se está dibujando de verdad.
+- App: Nintendo 64 entra en `CON_MEJORA` (`src/lib/mejora.ts`). `Nucleo.opcion`, `medidaBase` e `imagenReal` (`src/emulador/nucleo.ts`). El aviso al seguir jugando dice la resolución y la mejora que hay de verdad. La miniatura de un estado de Nintendo 64, a 640 x 480 si el lienzo mide más.
+- Núcleo `n64` recompilado. Sin la mejora, la imagen es idéntica a la de la v0.153.0, punto por punto, con `prueba-escena.z64` y `prueba-escena-30.z64`: a x1, x2 y x3, con el dibujo rápido, con lotes y sin ellos, y al quitar la mejora en marcha. Con ella, la imagen sale bien también tras cargar estados y tras reiniciar.
+
+Pruebas: prueba de navegador nueva («Nintendo 64: «Mejorar imagen»…»: FSR 900, FSR 720, bordes, quitarla, girar el iPhone y guardar y cargar un estado con ella puesta). Sin medir en el iPhone: no se sabe aún lo que cuesta allí ni si Safari admite la copia del lienzo, que es un camino que PlayStation 2 y GameCube no usan.
+
 ## 0.153.0 (26/12/2026)
 
 Estadísticas, pedido por el usuario el 26/12: que la carátula de un juego quitado se quede, un diario de juegos terminados y abandonados con nota de 0 a 10, y una lista de los juegos a los que juega de verdad, que marca él. Sus decisiones: nota de cuarto en cuarto de punto; lo que se abre queda en «Probando» y «Jugando» lo marca él; «Seguir jugando» enseña solo los marcados.

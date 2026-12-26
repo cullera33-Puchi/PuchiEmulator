@@ -90,6 +90,85 @@ static bool crearContextoGL(void) {
 	}
 	return true;
 }
+
+#ifdef PF_MEJORA
+/*
+ * «Mejorar imagen» (v0.154.0, Nintendo 64): los filtros de nucleos/mejora/mejora.js, los mismos de PlayStation 2 y
+ * GameCube. El núcleo dibuja su imagen terminada en el lienzo, como siempre; al acabar se copia a una textura y los
+ * filtros la pasan al lienzo, que con el escalado mide lo que la pantalla (la imagen del núcleo queda en su esquina
+ * de abajo a la izquierda). Quien lleva la cuenta de cómo está el contexto es la capa de lotes del núcleo
+ * (nucleos/n64/PuchiGlN64.h): se vacía antes y se le dice cómo queda después. Sin los lotes nadie lleva esa cuenta
+ * y no hay mejora.
+ */
+extern int puchi_mejora_antes(int modo, int w, int h, int sw, int sh);
+extern int puchi_mejora_del_lienzo(void);
+extern void puchi_mejora_pasar(float fuerza, float baja);
+extern int puchi_gl_activo;
+extern void puchi_gl_vaciar(void);
+extern void puchi_gl_tras_mejora(void);
+extern void puchi_gl_olvidar(void);
+/* La nitidez con FSR, la misma que en PlayStation 2 */
+#define MEJORA_NITIDEZ 0.7f
+/* Lo que pide la app: 0, nada; 1, bordes; 2, además escalada a esa medida */
+static int mejoraModo = 0, mejoraAncho = 0, mejoraAlto = 0;
+/* Lo que mide el lienzo sin la mejora, que es lo que mide la imagen del núcleo */
+static int lienzoAncho = 0, lienzoAlto = 0;
+/* El fotograma en marcha se ha preparado con la mejora */
+static bool mejoraPuesta = false;
+
+EMSCRIPTEN_KEEPALIVE
+void pf_mejora(int modo, int ancho, int alto) {
+	if (modo != mejoraModo || ancho != mejoraAncho || alto != mejoraAlto) {
+		/* La imagen siguiente se dibuja aunque sea la misma: el núcleo se salta las repetidas, y esta va a otra medida */
+		puchi_gl_olvidar();
+	}
+	mejoraModo = modo;
+	mejoraAncho = ancho;
+	mejoraAlto = alto;
+}
+
+/* Cómo se ha hecho la última imagen: 0, el modo; 1 y 2, lo que mide la imagen del núcleo */
+EMSCRIPTEN_KEEPALIVE
+int pf_mejora_dato(int cual) {
+	return cual == 0 ? (mejoraPuesta ? mejoraModo : 0) : cual == 1 ? lienzoAncho : lienzoAlto;
+}
+
+/* Antes de cada fotograma: el lienzo y las texturas de los filtros, a la medida del modo */
+static void mejoraAntes(void) {
+	int modo = (contextoGL > 0 && puchi_gl_activo) ? mejoraModo : 0;
+	if (!modo && !mejoraPuesta) {
+		return;
+	}
+	if (!lienzoAncho) {
+		emscripten_webgl_get_drawing_buffer_size(contextoGL, &lienzoAncho, &lienzoAlto);
+	}
+	if (lienzoAncho <= 0 || lienzoAlto <= 0) {
+		lienzoAncho = lienzoAlto = 0;
+		return;
+	}
+	mejoraPuesta = puchi_mejora_antes(modo, lienzoAncho, lienzoAlto, mejoraAncho, mejoraAlto) != 0;
+}
+
+/* Con la imagen del núcleo ya en el lienzo: de ahí a los filtros y de vuelta al lienzo. Devuelve si la imagen del
+   lienzo se puede enseñar: si la copia falla, se queda sin filtrar en una esquina y la siguiente ya va sin mejora */
+static bool mejoraDespues(void) {
+	if (!mejoraPuesta) {
+		return true;
+	}
+	puchi_gl_vaciar();
+	int copiada = puchi_mejora_del_lienzo();
+	if (!copiada) {
+		return true;
+	}
+	if (copiada > 0) {
+		puchi_mejora_pasar(MEJORA_NITIDEZ, 0);
+	} else {
+		puchi_gl_olvidar();
+	}
+	puchi_gl_tras_mejora();
+	return copiada > 0;
+}
+#endif
 #endif
 
 /*
@@ -343,6 +422,11 @@ static void refrescarVideo(const void *datos, unsigned ancho, unsigned alto, siz
 	}
 	if (datos == RETRO_HW_FRAME_BUFFER_VALID) {
 		/* Pintado con la tarjeta gráfica: la imagen está en el lienzo */
+#ifdef PF_MEJORA
+		if (!mejoraDespues()) {
+			return;
+		}
+#endif
 		videoAncho = ancho;
 		videoAlto = alto;
 		imagenGL = true;
@@ -542,6 +626,11 @@ void pf_descargar(void) {
 		emscripten_webgl_destroy_context(contextoGL);
 		contextoGL = 0;
 	}
+#ifdef PF_MEJORA
+	/* Otro juego en el mismo módulo empieza con su lienzo */
+	lienzoAncho = lienzoAlto = 0;
+	mejoraPuesta = false;
+#endif
 #endif
 }
 
@@ -639,6 +728,9 @@ EMSCRIPTEN_KEEPALIVE
 int pf_fotograma(void) {
 	muestras = 0;
 	videoNuevo = false;
+#ifdef PF_MEJORA
+	mejoraAntes();
+#endif
 	retro_run();
 #ifdef PF_TRUCOS
 	trAplicar();

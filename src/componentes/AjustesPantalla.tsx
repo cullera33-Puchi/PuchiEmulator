@@ -107,7 +107,7 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
           <>
             <div className="separador" />
             <div className="fila flex-col items-stretch gap-2 py-3">
-              <span>{juego ? 'Mejorar imagen' : 'PS2 y GameCube: mejorar imagen'}</span>
+              <span>{juego ? 'Mejorar imagen' : 'PS2, GameCube y Nintendo 64: mejorar imagen'}</span>
               <Segmentado
                 etiqueta="Mejorar imagen"
                 valor={a.mejoraImagen}

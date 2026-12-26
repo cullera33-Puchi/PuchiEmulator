@@ -1,7 +1,7 @@
 /**
  * «Mejorar imagen» (v0.126.0): suavizar los dientes de sierra y escalar la imagen a los puntos de la pantalla con FSR 1,
- * en PlayStation 2 y GameCube. Los filtros van dentro del núcleo, en su tarjeta gráfica (`nucleos/mejora/mejora.js`);
- * aquí, lo que se elige y cómo se le dice al núcleo, que lo cambia con el juego en marcha.
+ * en PlayStation 2, GameCube y, desde la v0.154.0, Nintendo 64. Los filtros van dentro del núcleo, en su tarjeta gráfica
+ * (`nucleos/mejora/mejora.js`); aquí, lo que se elige y cómo se le dice al núcleo, que lo cambia con el juego en marcha.
  */
 import { clavePsx } from './resolucion'
 import type { Sistema } from './sistemas'
@@ -10,7 +10,7 @@ import type { Sistema } from './sistemas'
 export type MejoraImagen = 'no' | 'bordes' | 'ligera' | 'nitida'
 
 /** Consolas cuyo núcleo lleva los filtros */
-const CON_MEJORA: readonly Sistema[] = ['ps2', 'gc']
+const CON_MEJORA: readonly Sistema[] = ['ps2', 'gc', 'n64']
 export const conMejora = (s: Sistema | undefined): boolean => s !== undefined && CON_MEJORA.includes(s)
 
 /**
