@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.157.0",
+    "fecha": "26/12/2026",
+    "cambios": [
+      "Nintendo DS: el dibujo de los fondos y los personajes cuesta alrededor de un 40 % menos en mis pruebas. La imagen es la misma.",
+      "Nintendo DS: con «Ahorrar batería» y con el avance rápido, las imágenes que no se enseñan ya no se dibujan: entre un 20 y un 27 % menos de trabajo en mis pruebas. Falta medirlo en el iPhone.",
+      "El registro dice ahora cuánto usa cada juego de DS el procesador de la consola, para ajustar la siguiente mejora.",
+      "F-Zero GX: con tu prueba de dibujo, el envío de la imagen se queda como está, porque las otras formas no ahorran nada."
+    ]
+  },
+  {
     "version": "0.156.0",
     "fecha": "26/12/2026",
     "cambios": [

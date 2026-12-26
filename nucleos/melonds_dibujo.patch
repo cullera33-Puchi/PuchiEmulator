@@ -1,0 +1,877 @@
+diff --git a/Makefile b/Makefile
+index 6d79be7..d15af2f 100644
+--- a/Makefile
++++ b/Makefile
+@@ -178,6 +178,7 @@ else ifneq (,$(findstring qnx,$(platform)))
+ 	#LIBS +=-lpthread
+ else ifeq ($(platform), emscripten)
+    TARGET := $(TARGET_NAME)_libretro_emscripten.bc
++   CXXFLAGS += -include $(CORE_DIR)/../PuchiMudo.h
+    fpic := -fPIC
+    SHARED := -shared -Wl,--version-script=$(CORE_DIR)/link.T -Wl
+ else ifeq ($(platform), vita)
+diff --git a/src/ARM.cpp b/src/ARM.cpp
+index fc9c266..ea38245 100644
+--- a/src/ARM.cpp
++++ b/src/ARM.cpp
+@@ -19,6 +19,7 @@
+ #include <stdio.h>
+ #include <algorithm>
+ #include "NDS.h"
++#include "GPU.h"
+ #include "DSi.h"
+ #include "ARM.h"
+ #include "ARMInterpreter.h"
+@@ -554,8 +555,12 @@ void ARMv5::Execute()
+         }
+     }
+ 
++    u32 hechas = 0;
++    const u64 empieza = NDS::ARM9Timestamp;
++    u64 parada = empieza;
+     while (NDS::ARM9Timestamp < NDS::ARM9Target)
+     {
++        hechas++;
+         if (CPSR & 0x20) // THUMB
+         {
+             // prefetch
+@@ -594,6 +599,7 @@ void ARMv5::Execute()
+         // TODO optimize this shit!!!
+         if (Halted)
+         {
++            parada = NDS::ARM9Timestamp;
+             if (Halted == 1 && NDS::ARM9Timestamp < NDS::ARM9Target)
+             {
+                 NDS::ARM9Timestamp = NDS::ARM9Target;
+@@ -611,6 +617,8 @@ void ARMv5::Execute()
+         Cycles = 0;
+     }
+ 
++    GPU::Medidas[0] += hechas;
++    GPU::Medidas[7] += (Halted ? parada : NDS::ARM9Timestamp) - empieza;
+     if (Halted == 2)
+         Halted = 0;
+ }
+@@ -704,8 +712,10 @@ void ARMv4::Execute()
+         }
+     }
+ 
++    u32 hechas = 0;
+     while (NDS::ARM7Timestamp < NDS::ARM7Target)
+     {
++        hechas++;
+         if (CPSR & 0x20) // THUMB
+         {
+             // prefetch
+@@ -756,6 +766,7 @@ void ARMv4::Execute()
+         Cycles = 0;
+     }
+ 
++    GPU::Medidas[1] += hechas;
+     if (Halted == 2)
+         Halted = 0;
+ 
+diff --git a/src/GPU.cpp b/src/GPU.cpp
+index de229b3..2631206 100644
+--- a/src/GPU.cpp
++++ b/src/GPU.cpp
+@@ -20,6 +20,7 @@
+ #include <string.h>
+ #include "NDS.h"
+ #include "GPU.h"
++extern "C" double emscripten_get_now(void);
+ 
+ #include "GPU2D_Soft.h"
+ 
+@@ -136,6 +137,60 @@ u8 VRAMFlat_BOBJExtPal[8*1024];
+ u8 VRAMFlat_Texture[512*1024];
+ u8 VRAMFlat_TexPal[128*1024];
+ 
++// Fotogramas que no se van a enseñar (v0.157.0: «Ahorrar batería», avance rápido y los que se recuperan): la app lo dice
++// antes de cada uno. No se dibujan; el juego, sus tiempos y su memoria quedan igual. Solo hay algo que el juego puede leer
++// de lo dibujado, la captura de la pantalla: con una pedida, el fotograma se dibuja entero.
++u32 Saltar = 0;            // 1, este no se enseña; 2, el siguiente tampoco
++bool Saltando = false;     // este fotograma no se está dibujando
++static bool HuboSalto = false, MapaCambiado = false;
++static bool Pendiente3D = false, Perdido3D = false;
++static u32 DesdeCaptura = 1000;
++double Medidas[8];         // para el registro de la app (puchi_medida)
++static u32 HastaMedir = 0;
++static bool Midiendo = false;
++
++static void AntesDeDibujar()
++{
++    if (!HuboSalto || !MapaCambiado) return;
++    // sin dibujar no se ha visto a qué se dedicaba cada banco: se vuelven a leer todos
++    VRAMDirty_ABG.Reset(); VRAMDirty_BBG.Reset(); VRAMDirty_AOBJ.Reset(); VRAMDirty_BOBJ.Reset();
++    VRAMDirty_ABGExtPal.Reset(); VRAMDirty_BBGExtPal.Reset(); VRAMDirty_AOBJExtPal.Reset(); VRAMDirty_BOBJExtPal.Reset();
++    VRAMDirty_Texture.Reset(); VRAMDirty_TexPal.Reset();
++    MapaCambiado = false;
++}
++
++static void Dibuja3D()
++{
++    if (Perdido3D) GPU3D::RenderFrameIdentical = false;
++    Pendiente3D = Perdido3D = false;
++    const double antes = emscripten_get_now();
++    GPU3D::VCount215();
++    Medidas[3] += emscripten_get_now() - antes;
++}
++
++static void EmpiezaDibujo()
++{
++    const bool captura = GPU2D_A.CaptureCnt & (1 << 31);
++    if (captura) DesdeCaptura = 0; else DesdeCaptura++;
++    Medidas[6]++;
++    Saltando = (Saltar & 1) && !captura;
++    if (Saltando)
++    {
++        Medidas[5]++;
++        HuboSalto = true;
++        Midiendo = false;
++        if (Pendiente3D) Perdido3D = true;
++        Pendiente3D = false;
++        return;
++    }
++    AntesDeDibujar();
++    HuboSalto = MapaCambiado = false;
++    if (Pendiente3D) Dibuja3D();
++    Midiendo = HastaMedir == 0;
++    HastaMedir = Midiendo ? 30 : HastaMedir - 1;
++    if (Midiendo) Medidas[4]++;
++}
++
+ u32 OAMDirty;
+ u32 PaletteDirty;
+ 
+@@ -197,6 +252,8 @@ void ResetVRAMCache()
+ 
+ void Reset()
+ {
++    Saltando = HuboSalto = Pendiente3D = Perdido3D = false;
++    DesdeCaptura = 0;
+     VCount = 0;
+     NextVCount = -1;
+     TotalScanlines = 0;
+@@ -300,6 +357,7 @@ void Stop()
+ 
+ void DoSavestate(Savestate* file)
+ {
++    if (!file->Saving) { Pendiente3D = false; Perdido3D = true; DesdeCaptura = 0; }
+     file->Section("GPUG");
+ 
+     file->Var16(&VCount);
+@@ -530,6 +588,7 @@ u8* GetUniqueBankPtr(u32 mask, u32 offset)
+ void MapVRAM_AB(u32 bank, u8 cnt)
+ {
+     u8 oldcnt = VRAMCNT[bank];
++    if (oldcnt != cnt) MapaCambiado = true;
+     VRAMCNT[bank] = cnt;
+ 
+     if (oldcnt == cnt) return;
+@@ -588,6 +647,7 @@ void MapVRAM_AB(u32 bank, u8 cnt)
+ void MapVRAM_CD(u32 bank, u8 cnt)
+ {
+     u8 oldcnt = VRAMCNT[bank];
++    if (oldcnt != cnt) MapaCambiado = true;
+     VRAMCNT[bank] = cnt;
+ 
+     VRAMSTAT &= ~(1 << (bank-2));
+@@ -672,6 +732,7 @@ void MapVRAM_CD(u32 bank, u8 cnt)
+ void MapVRAM_E(u32 bank, u8 cnt)
+ {
+     u8 oldcnt = VRAMCNT[bank];
++    if (oldcnt != cnt) MapaCambiado = true;
+     VRAMCNT[bank] = cnt;
+ 
+     if (oldcnt == cnt) return;
+@@ -734,6 +795,7 @@ void MapVRAM_E(u32 bank, u8 cnt)
+ void MapVRAM_FG(u32 bank, u8 cnt)
+ {
+     u8 oldcnt = VRAMCNT[bank];
++    if (oldcnt != cnt) MapaCambiado = true;
+     VRAMCNT[bank] = cnt;
+ 
+     if (oldcnt == cnt) return;
+@@ -832,6 +894,7 @@ void MapVRAM_FG(u32 bank, u8 cnt)
+ void MapVRAM_H(u32 bank, u8 cnt)
+ {
+     u8 oldcnt = VRAMCNT[bank];
++    if (oldcnt != cnt) MapaCambiado = true;
+     VRAMCNT[bank] = cnt;
+ 
+     if (oldcnt == cnt) return;
+@@ -892,6 +955,7 @@ void MapVRAM_H(u32 bank, u8 cnt)
+ void MapVRAM_I(u32 bank, u8 cnt)
+ {
+     u8 oldcnt = VRAMCNT[bank];
++    if (oldcnt != cnt) MapaCambiado = true;
+     VRAMCNT[bank] = cnt;
+ 
+     if (oldcnt == cnt) return;
+@@ -1021,27 +1085,47 @@ void StartHBlank(u32 line)
+     {
+         // draw
+         // note: this should start 48 cycles after the scanline start
++        if (line == 0) EmpiezaDibujo();
++        if (Saltando && VCount == 0 && (GPU2D_A.CaptureCnt & (1 << 31)))
++        {
++            // el juego ha vuelto a la línea 0 a mitad de fotograma y quiere capturar
++            Saltando = false;
++            AntesDeDibujar();
++        }
++        const double antes = Midiendo ? emscripten_get_now() : 0;
+         if (line < 192)
+         {
+-            GPU2D_Renderer->DrawScanline(line, &GPU2D_A);
+-            GPU2D_Renderer->DrawScanline(line, &GPU2D_B);
++            if (Saltando)
++            {
++                GPU2D_A.SaltaLinea();
++                GPU2D_B.SaltaLinea();
++            }
++            else
++            {
++                GPU2D_Renderer->DrawScanline(line, &GPU2D_A);
++                GPU2D_Renderer->DrawScanline(line, &GPU2D_B);
++            }
+         }
+ 
+         // sprites are pre-rendered one scanline in advance
+-        if (line < 191)
++        if (line < 191 && !Saltando)
+         {
+             GPU2D_Renderer->DrawSprites(line+1, &GPU2D_A);
+             GPU2D_Renderer->DrawSprites(line+1, &GPU2D_B);
+         }
++        if (Midiendo) Medidas[2] += emscripten_get_now() - antes;
+ 
+         NDS::CheckDMAs(0, 0x02);
+     }
+     else if (VCount == 215)
+     {
+-        GPU3D::VCount215();
++        // el de un fotograma que no se va a ver espera a que empiece, por si al final hace falta
++        if ((Saltar & 2) && DesdeCaptura > 60) Pendiente3D = true;
++        else Dibuja3D();
+     }
+     else if (VCount == 262)
+     {
++        AntesDeDibujar();
+         GPU2D_Renderer->DrawSprites(0, &GPU2D_A);
+         GPU2D_Renderer->DrawSprites(0, &GPU2D_B);
+     }
+@@ -1057,8 +1141,11 @@ void StartHBlank(u32 line)
+ 
+ void FinishFrame(u32 lines)
+ {
+-    FrontBuffer = FrontBuffer ? 0 : 1;
+-    AssignFramebuffers();
++    if (!Saltando)
++    {
++        FrontBuffer = FrontBuffer ? 0 : 1;
++        AssignFramebuffers();
++    }
+ 
+     TotalScanlines = lines;
+ 
+diff --git a/src/GPU.h b/src/GPU.h
+index f2d76ca..bb548b8 100644
+--- a/src/GPU.h
++++ b/src/GPU.h
+@@ -155,6 +155,9 @@ bool MakeVRAMFlat_TexPalCoherent(NonStupidBitField<128*1024/VRAMDirtyGranularity
+ void SyncDirtyFlags();
+ 
+ extern u32 OAMDirty;
++extern u32 Saltar;
++extern bool Saltando;
++extern double Medidas[8];
+ extern u32 PaletteDirty;
+ 
+ #ifdef OGLRENDERER_ENABLED
+diff --git a/src/GPU2D.cpp b/src/GPU2D.cpp
+index 2dd606a..827e1d7 100644
+--- a/src/GPU2D.cpp
++++ b/src/GPU2D.cpp
+@@ -647,10 +647,23 @@ void Unit::CheckWindows(u32 line)
+     else if (line == Win1Coords[2]) Win1Active |=  0x1;
+ }
+ 
++// Por tramos y no punto a punto (v0.157.0): la ventana se cierra en x2 y se abre en x1; si coinciden, se cierra
++static void Ventana(u8* mascara, u32 x1, u32 x2, u32& activa, u8 valor)
++{
++    const bool filaDentro = activa & 0x1;
++    const u32 a = x1 < x2 ? x1 : x2, b = x1 < x2 ? x2 : x1;
++    if (filaDentro)
++    {
++        if (activa & 0x2) memset(mascara, valor, a);
++        if (x1 < x2) memset(mascara + a, valor, b - a);
++        else if (x1 > x2) memset(mascara + b, valor, 256 - b);
++    }
++    activa = (activa & ~0x2) | (x1 > x2 ? 0x2 : 0);
++}
++
+ void Unit::CalculateWindowMask(u32 line, u8* windowMask, u8* objWindow)
+ {
+-    for (u32 i = 0; i < 256; i++)
+-        windowMask[i] = WinCnt[2]; // window outside
++    memset(windowMask, WinCnt[2], 256); // window outside
+ 
+     if (DispCnt & (1<<15))
+     {
+@@ -668,13 +681,7 @@ void Unit::CalculateWindowMask(u32 line, u8* windowMask, u8* objWindow)
+         u8 x1 = Win1Coords[0];
+         u8 x2 = Win1Coords[1];
+ 
+-        for (int i = 0; i < 256; i++)
+-        {
+-            if (i == x2)      Win1Active &= ~0x2;
+-            else if (i == x1) Win1Active |=  0x2;
+-
+-            if (Win1Active == 0x3) windowMask[i] = WinCnt[1];
+-        }
++        Ventana(windowMask, x1, x2, Win1Active, WinCnt[1]);
+     }
+ 
+     if (DispCnt & (1<<13))
+@@ -683,16 +690,18 @@ void Unit::CalculateWindowMask(u32 line, u8* windowMask, u8* objWindow)
+         u8 x1 = Win0Coords[0];
+         u8 x2 = Win0Coords[1];
+ 
+-        for (int i = 0; i < 256; i++)
+-        {
+-            if (i == x2)      Win0Active &= ~0x2;
+-            else if (i == x1) Win0Active |=  0x2;
+-
+-            if (Win0Active == 0x3) windowMask[i] = WinCnt[0];
+-        }
++        Ventana(windowMask, x1, x2, Win0Active, WinCnt[0]);
+     }
+ }
+ 
++// Una línea que no se dibuja: solo lo que dura más que el fotograma, si las ventanas quedan abiertas
++void Unit::SaltaLinea()
++{
++    if (GPU::VCount > 192 || (Num && !Enabled) || (DispCnt & (1<<7)) || !(DispCnt & 0xE000)) return;
++    if (DispCnt & (1<<14)) Win1Active = (Win1Active & ~0x2) | (Win1Coords[0] > Win1Coords[1] ? 0x2 : 0);
++    if (DispCnt & (1<<13)) Win0Active = (Win0Active & ~0x2) | (Win0Coords[0] > Win0Coords[1] ? 0x2 : 0);
++}
++
+ void Unit::GetBGVRAM(u8*& data, u32& mask)
+ {
+     if (Num == 0)
+diff --git a/src/GPU2D.h b/src/GPU2D.h
+index 5a387fd..94a740d 100644
+--- a/src/GPU2D.h
++++ b/src/GPU2D.h
+@@ -70,6 +70,7 @@ public:
+     void GetOBJVRAM(u8*& data, u32& mask);
+ 
+     void UpdateMosaicCounters(u32 line);
++    void SaltaLinea();
+     void CalculateWindowMask(u32 line, u8* windowMask, u8* objWindow);
+ 
+     u32 Num;
+diff --git a/src/GPU2D_Soft.cpp b/src/GPU2D_Soft.cpp
+index f7adc53..1f174b8 100644
+--- a/src/GPU2D_Soft.cpp
++++ b/src/GPU2D_Soft.cpp
+@@ -18,10 +18,73 @@
+ 
+ #include "GPU2D_Soft.h"
+ #include "GPU.h"
++#include <wasm_simd128.h>
++
++// PuchiEmulator (v0.157.0): el dibujo de fondos, objetos, mezclas y salida, de cuatro en cuatro u ocho en ocho puntos.
++// Hace lo mismo que el de melonDS, punto por punto; lo comprueba nucleos/nds/banco/dibujo.mjs con registros al azar
+ 
+ namespace GPU2D
+ {
+ 
++namespace
++{
++inline v128_t Expande(v128_t c)
++{
++    return wasm_v128_or(wasm_v128_or(wasm_i32x4_shl(wasm_v128_and(c, wasm_i32x4_const_splat(0x001F)), 1),
++                                     wasm_i32x4_shl(wasm_v128_and(c, wasm_i32x4_const_splat(0x03E0)), 4)),
++                        wasm_i32x4_shl(wasm_v128_and(c, wasm_i32x4_const_splat(0x7C00)), 7));
++}
++
++inline void Pon4(u32* dst, v128_t nuevo, v128_t donde)
++{
++    v128_t d = wasm_v128_load(dst);
++    wasm_v128_store(dst+256, wasm_v128_bitselect(d, wasm_v128_load(dst+256), donde));
++    wasm_v128_store(dst, wasm_v128_bitselect(nuevo, d, donde));
++}
++
++// una línea de fondo ya con sus colores: `hay` dice en qué puntos los tiene
++void PonLinea(u32* dst, const u16* color, const u16* hay, const u8* ventana, u32 bit, u32 marca)
++{
++    const v128_t vb = wasm_i16x8_splat(bit), vf = wasm_i32x4_splat(marca);
++    for (int i = 0; i < 256; i += 8)
++    {
++        v128_t m = wasm_v128_load(hay+i);
++        if (!wasm_v128_any_true(m)) continue;
++        m = wasm_v128_and(m, wasm_i16x8_ne(wasm_v128_and(wasm_u16x8_load8x8(ventana+i), vb), wasm_i16x8_const_splat(0)));
++        if (!wasm_v128_any_true(m)) continue;
++        v128_t c = wasm_v128_load(color+i);
++        Pon4(dst+i, wasm_v128_or(Expande(wasm_u32x4_extend_low_u16x8(c)), vf), wasm_i32x4_extend_low_i16x8(m));
++        Pon4(dst+i+4, wasm_v128_or(Expande(wasm_u32x4_extend_high_u16x8(c)), vf), wasm_i32x4_extend_high_i16x8(m));
++    }
++}
++
++inline v128_t Reves8(v128_t v) { return wasm_i8x16_shuffle(v, v, 7,6,5,4,3,2,1,0, 7,6,5,4,3,2,1,0); }
++// ocho puntos de 4 bits, uno por byte
++inline v128_t Nibles(u32 p)
++{
++    v128_t v = wasm_i32x4_splat(p);
++    return wasm_i8x16_shuffle(wasm_v128_and(v, wasm_i8x16_const_splat(0x0F)), wasm_u8x16_shr(v, 4), 0,16,1,17,2,18,3,19, 0,16,1,17,2,18,3,19);
++}
++// ocho puntos de un objeto: los que tienen color, encima; los transparentes, solo donde no hay nada
++inline void PonObjeto(u32* linea, u8* de, v128_t v, u32 attr, u32 num)
++{
++    const v128_t cero = wasm_i32x4_const_splat(0), va = wasm_i32x4_splat(attr), vt = wasm_i32x4_splat(attr & 0x180000);
++    const v128_t c = wasm_u16x8_extend_low_u8x16(v);
++    v128_t puesto[2];
++    for (int k = 0; k < 2; k++)
++    {
++        const v128_t c4 = k ? wasm_u32x4_extend_high_u16x8(c) : wasm_u32x4_extend_low_u16x8(c);
++        const v128_t antes = wasm_v128_load(linea + k*4);
++        const v128_t color = wasm_i32x4_ne(c4, cero), vacio = wasm_v128_andnot(wasm_i32x4_eq(antes, cero), color);
++        wasm_v128_store(linea + k*4, wasm_v128_bitselect(wasm_v128_or(c4, va), wasm_v128_bitselect(vt, antes, vacio), color));
++        puesto[k] = wasm_v128_or(color, vacio);
++    }
++    const v128_t m = wasm_i16x8_narrow_i32x4(puesto[0], puesto[1]), m8 = wasm_i8x16_narrow_i16x8(m, m);
++    wasm_v128_store64_lane(de, wasm_v128_bitselect(wasm_i8x16_splat(num), wasm_v128_load64_zero(de), m8), 0);
++}
++inline v128_t LeeSi(u32 v, v128_t bits) { return wasm_i32x4_ne(wasm_v128_and(wasm_i32x4_splat(v), bits), wasm_i32x4_const_splat(0)); }
++}
++
+ SoftRenderer::SoftRenderer()
+     : Renderer2D()
+ {
+@@ -168,6 +231,86 @@ u32 SoftRenderer::ColorComposite(int i, u32 val1, u32 val2)
+     return val1;
+ }
+ 
++// ColorComposite de toda la línea, de cuatro en cuatro puntos
++void SoftRenderer::MezclaLinea()
++{
++    const u32 cnt = CurUnit->BlendCnt;
++    const u32 efecto = (cnt >> 6) & 0x3;
++    // sin nada debajo con lo que mezclar ni nada que aclarar u oscurecer, la línea se queda igual
++    if (!(cnt & 0x3F00) && (efecto < 2 || !(cnt & 0x3F))) return;
++
++    const v128_t cero = wasm_i32x4_const_splat(0), x1F = wasm_i32x4_const_splat(0x1F), x3F = wasm_i32x4_const_splat(0x3F);
++    const v128_t x3F00 = wasm_i32x4_const_splat(0x3F00), x3F0000 = wasm_i32x4_const_splat(0x3F0000), lleno = wasm_i32x4_const_splat((int)0xFF000000);
++    const v128_t x3F003F = wasm_i32x4_const_splat(0x3F003F);
++    const v128_t EVA = wasm_i32x4_splat(CurUnit->EVA), EVB = wasm_i32x4_splat(CurUnit->EVB), EVY = wasm_i32x4_splat(CurUnit->EVY);
++
++    for (int i = 0; i < 256; i += 4)
++    {
++        const v128_t v1 = wasm_v128_load(&BGOBJLine[i]), v2 = wasm_v128_load(&BGOBJLine[256+i]);
++        const v128_t f1 = wasm_u32x4_shr(v1, 24), f2 = wasm_u32x4_shr(v2, 24);
++        // bit 7 de la marca, al signo del punto; bit 6, con uno más a la izquierda
++        const v128_t s1 = wasm_i32x4_shr(v1, 31), t1 = wasm_i32x4_shr(wasm_i32x4_shl(v1, 1), 31);
++        const v128_t s2 = wasm_i32x4_shr(v2, 31), t2 = wasm_i32x4_shr(wasm_i32x4_shl(v2, 1), 31);
++        const v128_t capa1 = wasm_v128_bitselect(wasm_i32x4_const_splat(0x10), wasm_v128_bitselect(wasm_i32x4_const_splat(1), f1, t1), s1);
++        const v128_t capa2 = wasm_v128_bitselect(wasm_i32x4_const_splat(0x10), wasm_v128_bitselect(wasm_i32x4_const_splat(1), f2, t2), s2);
++        const v128_t debajo = LeeSi(cnt >> 8, capa2);
++        const v128_t objeto = wasm_v128_and(s1, debajo);
++        const v128_t tresD = wasm_v128_and(wasm_v128_andnot(t1, s1), debajo);
++        v128_t resto = cero;
++        if (efecto)
++        {
++            resto = wasm_v128_andnot(LeeSi(cnt, capa1), wasm_v128_or(objeto, tresD));
++            resto = wasm_v128_and(resto, LeeSi(0x20, wasm_u32x4_extend_low_u16x8(wasm_u16x8_load8x8(&WindowMask[i]))));
++            if (efecto == 1) resto = wasm_v128_and(resto, debajo);
++        }
++        if (!wasm_v128_any_true(wasm_v128_or(wasm_v128_or(objeto, tresD), resto))) continue;
++
++        v128_t sale = v1;
++        const v128_t r1 = wasm_v128_and(v1, x3F), g1 = wasm_v128_and(v1, x3F00), b1 = wasm_v128_and(v1, x3F0000);
++        const v128_t r2 = wasm_v128_and(v2, x3F), g2 = wasm_v128_and(v2, x3F00), b2 = wasm_v128_and(v2, x3F0000);
++        const v128_t mezcla4 = efecto == 1 ? wasm_v128_or(objeto, resto) : objeto;
++        if (wasm_v128_any_true(mezcla4))
++        {
++            const v128_t suyo = wasm_v128_and(objeto, t1), a = wasm_v128_and(f1, x1F);
++            const v128_t eva = wasm_v128_bitselect(a, EVA, suyo), evb = wasm_v128_bitselect(wasm_i32x4_sub(wasm_i32x4_const_splat(16), a), EVB, suyo);
++            v128_t r = wasm_u32x4_shr(wasm_i32x4_add(wasm_i32x4_mul(r1, eva), wasm_i32x4_mul(r2, evb)), 4);
++            v128_t g = wasm_v128_and(wasm_u32x4_shr(wasm_i32x4_add(wasm_i32x4_mul(g1, eva), wasm_i32x4_mul(g2, evb)), 4), wasm_i32x4_const_splat(0x7F00));
++            v128_t b = wasm_v128_and(wasm_u32x4_shr(wasm_i32x4_add(wasm_i32x4_mul(b1, eva), wasm_i32x4_mul(b2, evb)), 4), wasm_i32x4_const_splat(0x7F0000));
++            r = wasm_v128_or(wasm_v128_or(wasm_i32x4_min(r, x3F), wasm_i32x4_min(g, x3F00)), wasm_v128_or(wasm_i32x4_min(b, x3F0000), lleno));
++            sale = wasm_v128_bitselect(r, sale, mezcla4);
++        }
++        if (wasm_v128_any_true(tresD))
++        {
++            const v128_t eva = wasm_i32x4_add(wasm_v128_and(f1, x1F), wasm_i32x4_const_splat(1)), evb = wasm_i32x4_sub(wasm_i32x4_const_splat(32), eva);
++            v128_t r = wasm_u32x4_shr(wasm_i32x4_add(wasm_i32x4_mul(r1, eva), wasm_i32x4_mul(r2, evb)), 5);
++            v128_t g = wasm_v128_and(wasm_u32x4_shr(wasm_i32x4_add(wasm_i32x4_mul(g1, eva), wasm_i32x4_mul(g2, evb)), 5), wasm_i32x4_const_splat(0x7F00));
++            v128_t b = wasm_v128_and(wasm_u32x4_shr(wasm_i32x4_add(wasm_i32x4_mul(b1, eva), wasm_i32x4_mul(b2, evb)), 5), wasm_i32x4_const_splat(0x7F0000));
++            const v128_t mas = wasm_i32x4_le(eva, wasm_i32x4_const_splat(16));
++            r = wasm_i32x4_add(r, wasm_v128_and(mas, wasm_i32x4_const_splat(0x1)));
++            g = wasm_i32x4_add(g, wasm_v128_and(mas, wasm_i32x4_const_splat(0x100)));
++            b = wasm_i32x4_add(b, wasm_v128_and(mas, wasm_i32x4_const_splat(0x10000)));
++            r = wasm_v128_or(wasm_v128_or(wasm_i32x4_min(r, x3F), wasm_i32x4_min(g, x3F00)), wasm_v128_or(wasm_i32x4_min(b, x3F0000), lleno));
++            sale = wasm_v128_bitselect(r, sale, wasm_v128_andnot(tresD, wasm_i32x4_eq(eva, wasm_i32x4_const_splat(32))));
++        }
++        if (efecto >= 2)
++        {
++            v128_t rb = wasm_v128_and(v1, x3F003F), g = g1;
++            if (efecto == 2)
++            {
++                rb = wasm_i32x4_add(rb, wasm_v128_and(wasm_u32x4_shr(wasm_i32x4_mul(wasm_i32x4_sub(x3F003F, rb), EVY), 4), x3F003F));
++                g = wasm_i32x4_add(g, wasm_v128_and(wasm_u32x4_shr(wasm_i32x4_mul(wasm_i32x4_sub(x3F00, g), EVY), 4), x3F00));
++            }
++            else
++            {
++                rb = wasm_i32x4_sub(rb, wasm_v128_and(wasm_u32x4_shr(wasm_i32x4_mul(rb, EVY), 4), x3F003F));
++                g = wasm_i32x4_sub(g, wasm_v128_and(wasm_u32x4_shr(wasm_i32x4_mul(g, EVY), 4), x3F00));
++            }
++            sale = wasm_v128_bitselect(wasm_v128_or(wasm_v128_or(rb, g), lleno), sale, resto);
++        }
++        wasm_v128_store(&BGOBJLine[i], sale);
++    }
++}
++
+ void SoftRenderer::DrawScanline(u32 line, Unit* unit)
+ {
+     CurUnit = unit;
+@@ -354,16 +497,15 @@ void SoftRenderer::DrawScanline(u32 line, Unit* unit)
+     // convert to 32-bit BGRA
+     // note: 32-bit RGBA would be more straightforward, but
+     // BGRA seems to be more compatible (Direct2D soft, cairo...)
+-    for (int i = 0; i < 256; i+=2)
++    for (int i = 0; i < 256; i+=4)
+     {
+-        u64 c = *(u64*)&dst[i];
+-
+-        u64 r = (c << 18) & 0xFC000000FC0000;
+-        u64 g = (c << 2) & 0xFC000000FC00;
+-        u64 b = (c >> 14) & 0xFC000000FC;
+-        c = r | g | b;
+-
+-        *(u64*)&dst[i] = c | ((c & 0x00C0C0C000C0C0C0) >> 6) | 0xFF000000FF000000;
++        v128_t c = wasm_v128_load(&dst[i]);
++        v128_t r = wasm_v128_and(wasm_i32x4_shl(c, 18), wasm_i32x4_const_splat(0xFC0000));
++        v128_t g = wasm_v128_and(wasm_i32x4_shl(c, 2), wasm_i32x4_const_splat(0xFC00));
++        v128_t b = wasm_v128_and(wasm_u32x4_shr(c, 14), wasm_i32x4_const_splat(0xFC));
++        c = wasm_v128_or(wasm_v128_or(r, g), b);
++        c = wasm_v128_or(c, wasm_u32x4_shr(wasm_v128_and(c, wasm_i32x4_const_splat(0xC0C0C0)), 6));
++        wasm_v128_store(&dst[i], wasm_v128_or(c, wasm_i32x4_const_splat((int)0xFF000000)));
+     }
+ }
+ 
+@@ -784,6 +926,7 @@ void SoftRenderer::DrawScanline_BGOBJ(u32 line)
+         memset(WindowMask, 0xFF, 256);
+ 
+     ApplySpriteMosaicX();
++    MiraObjetos();
+     CurBGXMosaicTable = MosaicTable[CurUnit->BGMosaicSize[0]];
+ 
+     switch (CurUnit->DispCnt & 0x7)
+@@ -802,15 +945,7 @@ void SoftRenderer::DrawScanline_BGOBJ(u32 line)
+     // can likely be optimized
+ 
+     if (!GPU3D::CurrentRenderer->Accelerated)
+-    {
+-        for (int i = 0; i < 256; i++)
+-        {
+-            u32 val1 = BGOBJLine[i];
+-            u32 val2 = BGOBJLine[256+i];
+-
+-            BGOBJLine[i] = ColorComposite(i, val1, val2);
+-        }
+-    }
++        MezclaLinea();
+     else
+     {
+         if (CurUnit->Num == 0)
+@@ -960,17 +1095,71 @@ void SoftRenderer::DrawBG_3D()
+     }
+     else
+     {
+-        for (i = 0; i < 256; i++)
++        for (i = 0; i < 256; i += 4)
+         {
+-            u32 c = _3DLine[i];
+-
+-            if ((c >> 24) == 0) continue;
+-            if (!(WindowMask[i] & 0x01)) continue;
++            v128_t c = wasm_v128_load(&_3DLine[i]);
++            v128_t m = wasm_i32x4_ne(wasm_u32x4_shr(c, 24), wasm_i32x4_const_splat(0));
++            m = wasm_v128_and(m, LeeSi(0x01, wasm_u32x4_extend_low_u16x8(wasm_u16x8_load8x8(&WindowMask[i]))));
++            if (wasm_v128_any_true(m)) Pon4(&BGOBJLine[i], wasm_v128_or(c, wasm_i32x4_const_splat(0x40000000)), m);
++        }
++    }
++}
+ 
+-            BGOBJLine[i+256] = BGOBJLine[i];
+-            BGOBJLine[i] = c | 0x40000000;
++// Un fondo de baldosas sin mosaico, baldosa a baldosa: las vacías, que son muchas, no cuestan nada
++void SoftRenderer::LineaTexto(u32 bgnum, u16 xoff, u32 fila, u32 tilesetaddr, u32 tilemapaddr, u32 widexmask, int extpalslot)
++{
++    alignas(16) u16 color[272], hay[272];
++    u8* bgvram;
++    u32 bgvrammask;
++    CurUnit->GetBGVRAM(bgvram, bgvrammask);
++    const u16* pal = (u16*)&GPU::Palette[CurUnit->Num ? 0x400 : 0];
++    const v128_t cero = wasm_i32x4_const_splat(0);
++    const bool de256 = CurUnit->BGCnt[bgnum] & 0x0080;
++    const u32 resto = xoff & 0x7;
++    u32 puesta = ~0;
++    v128_t bajos = cero, altos = cero;
++    bool algo = false;
++
++    // color[8] es el punto 0: la primera baldosa puede empezar hasta siete antes, y la última acabar hasta siete después
++    for (u32 x = 0; x < 256 + resto; x += 8)
++    {
++        const u32 xpos = (xoff & ~0x7) + x, donde = 8 - resto + x;
++        const u16 baldosa = *(u16*)&bgvram[(tilemapaddr + ((xpos & 0xF8) >> 2) + ((xpos & widexmask) << 3)) & bgvrammask];
++        const u32 y = (baldosa & 0x0800) ? 7 - fila : fila;
++        if (de256)
++        {
++            const u8* p = &bgvram[(tilesetaddr + ((baldosa & 0x03FF) << 6) + (y << 3)) & bgvrammask];
++            if (!*(u64*)p) { wasm_v128_store(&hay[donde], cero); continue; }
++            v128_t v = wasm_v128_load64_zero(p);
++            if (baldosa & 0x0400) v = Reves8(v);
++            alignas(8) u8 n[8];
++            wasm_v128_store64_lane(n, v, 0);
++            const u16* cp = extpalslot >= 0 ? CurUnit->GetBGExtPal(extpalslot, baldosa >> 12) : pal;
++            u16* c = &color[donde];
++            for (int k = 0; k < 8; k++) c[k] = cp[n[k]];
++            wasm_v128_store(&hay[donde], wasm_i16x8_ne(wasm_u16x8_extend_low_u8x16(v), cero));
++        }
++        else
++        {
++            const u32 p = *(u32*)&bgvram[(tilesetaddr + ((baldosa & 0x03FF) << 5) + (y << 2)) & bgvrammask];
++            if (!p) { wasm_v128_store(&hay[donde], cero); continue; }
++            v128_t v = Nibles(p);
++            if (baldosa & 0x0400) v = Reves8(v);
++            const u32 paleta = (baldosa & 0xF000) >> 8;
++            if (paleta != puesta)
++            {
++                puesta = paleta;
++                const v128_t a = wasm_v128_load(pal + paleta), b = wasm_v128_load(pal + paleta + 8);
++                bajos = wasm_i8x16_shuffle(a, b, 0,2,4,6,8,10,12,14,16,18,20,22,24,26,28,30);
++                altos = wasm_i8x16_shuffle(a, b, 1,3,5,7,9,11,13,15,17,19,21,23,25,27,29,31);
++            }
++            const v128_t l = wasm_i8x16_swizzle(bajos, v), h = wasm_i8x16_swizzle(altos, v);
++            wasm_v128_store(&color[donde], wasm_i8x16_shuffle(l, h, 0,16,1,17,2,18,3,19,4,20,5,21,6,22,7,23));
++            wasm_v128_store(&hay[donde], wasm_i16x8_ne(wasm_u16x8_extend_low_u8x16(v), cero));
+         }
++        algo = true;
+     }
++    if (algo) PonLinea(BGOBJLine, &color[8], &hay[8], WindowMask, 1 << bgnum, 0x01000000 << bgnum);
+ }
+ 
+ template<bool mosaic, SoftRenderer::DrawPixel drawPixel>
+@@ -1024,6 +1213,12 @@ void SoftRenderer::DrawBG_Text(u32 line, u32 bgnum)
+     else
+         tilemapaddr += ((yoff & 0xF8) << 3);
+ 
++    if constexpr (!mosaic && drawPixel == DrawPixel_Normal)
++    {
++        LineaTexto(bgnum, xoff, yoff & 0x7, tilesetaddr, tilemapaddr, widexmask, extpal ? (int)extpalslot : -1);
++        return;
++    }
++
+     u16 curtile;
+     u16* curpal;
+     u32 pixelsaddr;
+@@ -1589,10 +1784,47 @@ void SoftRenderer::ApplySpriteMosaicX()
+     }
+ }
+ 
++// qué prioridades tienen algún punto de objeto en la línea
++void SoftRenderer::MiraObjetos()
++{
++    HayObjetos = 0;
++    if (!(CurUnit->DispCnt & 0x1000) || !NumSprites[CurUnit->Num]) return;
++    const u32* objLine = OBJLine[CurUnit->Num];
++    v128_t m[4] = {};
++    for (u32 i = 0; i < 256; i += 4)
++    {
++        const v128_t p = wasm_v128_and(wasm_v128_load(&objLine[i]), wasm_i32x4_const_splat(0x70000));
++        for (int k = 0; k < 4; k++) m[k] = wasm_v128_or(m[k], wasm_i32x4_eq(p, wasm_i32x4_splat(0x40000 | (k << 16))));
++    }
++    for (int k = 0; k < 4; k++) if (wasm_v128_any_true(m[k])) HayObjetos |= 1 << k;
++}
++
+ template <SoftRenderer::DrawPixel drawPixel>
+ void SoftRenderer::InterleaveSprites(u32 prio)
+ {
++    if (!(HayObjetos & (1 << ((prio >> 16) & 0x3)))) return;
+     u32* objLine = OBJLine[CurUnit->Num];
++    if constexpr (drawPixel == DrawPixel_Normal)
++    {
++        const u16* pal = (u16*)&GPU::Palette[CurUnit->Num ? 0x600 : 0x200];
++        const u16* extpal = (CurUnit->DispCnt & 0x80000000) ? CurUnit->GetOBJExtPal() : nullptr;
++        for (u32 i = 0; i < 256; i += 4)
++        {
++            const v128_t o = wasm_v128_load(&objLine[i]);
++            v128_t m = wasm_i32x4_eq(wasm_v128_and(o, wasm_i32x4_const_splat(0x70000)), wasm_i32x4_splat(prio));
++            if (!wasm_v128_any_true(m)) continue;
++            m = wasm_v128_and(m, LeeSi(0x10, wasm_u32x4_extend_low_u16x8(wasm_u16x8_load8x8(&WindowMask[i]))));
++            if (!wasm_v128_any_true(m)) continue;
++            alignas(16) u32 c[4];
++            for (int k = 0; k < 4; k++)
++            {
++                const u32 p = objLine[i+k];
++                c[k] = (p & 0x8000) ? (p & 0x7FFF) : (!extpal || (p & 0x1000)) ? pal[p & 0xFF] : extpal[p & 0xFFF];
++            }
++            Pon4(&BGOBJLine[i], wasm_v128_or(Expande(wasm_v128_load(c)), wasm_v128_and(o, wasm_i32x4_const_splat((int)0xFF000000))), m);
++        }
++        return;
++    }
+     u16* pal = (u16*)&GPU::Palette[CurUnit->Num ? 0x600 : 0x200];
+ 
+     if (CurUnit->DispCnt & 0x80000000)
+@@ -1700,15 +1932,28 @@ void SoftRenderer::DrawSprites(u32 line, Unit* unit)
+         64, 32, 64, 8
+     };
+ 
+-    for (int bgnum = 0x0C00; bgnum >= 0x0000; bgnum -= 0x0400)
++    // los que tocan la línea, en una sola pasada (v0.157.0): los descartes son los de abajo, sin las prioridades
++    u8 lista[4][128];
++    u32 cuantos[4] = {};
++    for (int sprnum = 127; sprnum >= 0; sprnum--)
++    {
++        const u16* attrib = &oam[sprnum*4];
++        if ((attrib[0] & 0x0300) == 0x0200) continue;
++        const u32 y = (attrib[0] & 0x1000) && ((attrib[0] >> 10) & 0x3) != 2 ? CurUnit->OBJMosaicY : line;
++        u32 alto = spriteheight[(attrib[0] >> 14) | ((attrib[1] & 0xC000) >> 12)];
++        if ((attrib[0] & 0x0300) == 0x0300) alto <<= 1;
++        if (((y - (attrib[0] & 0xFF)) & 0xFF) >= alto) continue;
++        const u32 prio = (attrib[2] >> 10) & 0x3;
++        lista[prio][cuantos[prio]++] = sprnum;
++    }
++
++    for (int prio = 3; prio >= 0; prio--)
+     {
+-        for (int sprnum = 127; sprnum >= 0; sprnum--)
++        for (u32 k = 0; k < cuantos[prio]; k++)
+         {
++            const int sprnum = lista[prio][k];
+             u16* attrib = &oam[sprnum*4];
+ 
+-            if ((attrib[2] & 0x0C00) != bgnum)
+-                continue;
+-
+             bool iswin = (((attrib[0] >> 10) & 0x3) == 2);
+ 
+             u32 sprline;
+@@ -2143,6 +2388,7 @@ void SoftRenderer::DrawSprite_Normal(u32 num, u32 width, u32 height, s32 xpos, s
+             pixelsaddr <<= 5;
+             pixelsaddr += ((ypos & 0x7) << 3);
+             s32 pixelstride;
++            const u32 filaaddr = pixelsaddr;
+ 
+             if (!window)
+             {
+@@ -2169,6 +2415,16 @@ void SoftRenderer::DrawSprite_Normal(u32 num, u32 width, u32 height, s32 xpos, s
+ 
+             for (; xoff < xend;)
+             {
++                if (!window && !(xoff & 0x7) && xoff + 8 <= xend)
++                {
++                    // una baldosa entera
++                    v128_t v = wasm_v128_load64_zero(&objvram[(filaaddr + (((attrib[1] & 0x1000) ? width - 8 - xoff : xoff) << 3)) & objvrammask]);
++                    if (attrib[1] & 0x1000) v = Reves8(v);
++                    PonObjeto(&objLine[xpos], &objIndex[xpos], v, pixelattr, num);
++                    xoff += 8; xpos += 8; pixelsaddr += 64 * pixelstride;
++                    continue;
++                }
++
+                 color = objvram[pixelsaddr & objvrammask];
+ 
+                 pixelsaddr += pixelstride;
+@@ -2198,6 +2454,7 @@ void SoftRenderer::DrawSprite_Normal(u32 num, u32 width, u32 height, s32 xpos, s
+             pixelsaddr <<= 5;
+             pixelsaddr += ((ypos & 0x7) << 2);
+             s32 pixelstride;
++            const u32 filaaddr = pixelsaddr;
+ 
+             if (!window)
+             {
+@@ -2225,6 +2482,16 @@ void SoftRenderer::DrawSprite_Normal(u32 num, u32 width, u32 height, s32 xpos, s
+ 
+             for (; xoff < xend;)
+             {
++                if (!window && !(xoff & 0x7) && xoff + 8 <= xend)
++                {
++                    const u32 p = *(u32*)&objvram[(filaaddr + (((attrib[1] & 0x1000) ? width - 8 - xoff : xoff) << 2)) & objvrammask];
++                    v128_t v = Nibles(p);
++                    if (attrib[1] & 0x1000) v = Reves8(v);
++                    PonObjeto(&objLine[xpos], &objIndex[xpos], v, pixelattr, num);
++                    xoff += 8; xpos += 8; pixelsaddr += 32 * pixelstride;
++                    continue;
++                }
++
+                 if (attrib[1] & 0x1000)
+                 {
+                     if (xoff & 0x1) { color = objvram[pixelsaddr & objvrammask] & 0x0F; pixelsaddr--; }
+diff --git a/src/GPU2D_Soft.h b/src/GPU2D_Soft.h
+index b7043ee..73ab814 100644
+--- a/src/GPU2D_Soft.h
++++ b/src/GPU2D_Soft.h
+@@ -69,6 +69,11 @@ private:
+     template<bool mosaic, DrawPixel drawPixel> void DrawBG_Extended(u32 line, u32 bgnum);
+     template<bool mosaic, DrawPixel drawPixel> void DrawBG_Large(u32 line);
+ 
++    void MezclaLinea();
++    void LineaTexto(u32 bgnum, u16 xoff, u32 fila, u32 tilesetaddr, u32 tilemapaddr, u32 widexmask, int extpalslot);
++    void MiraObjetos();
++    u32 HayObjetos;
++
+     void ApplySpriteMosaicX();
+     template<DrawPixel drawPixel>
+     void InterleaveSprites(u32 prio);
+diff --git a/src/PuchiMudo.h b/src/PuchiMudo.h
+new file mode 100644
+index 0000000..20715c3
+--- /dev/null
++++ b/src/PuchiMudo.h
+@@ -0,0 +1,6 @@
++// PuchiEmulator (v0.157.0): melonDS avisa con printf de cada acceso raro, y un juego que haga muchos se paraba escribiéndolos
++#pragma once
++#include <cstdio>
++template <typename... T> inline int PuchiMudo(const char*, T&&...) { return 0; }
++namespace std { using ::PuchiMudo; }
++#define printf PuchiMudo
+diff --git a/src/libretro/libretro.cpp b/src/libretro/libretro.cpp
+index 2d90603..8bf8eb9 100644
+--- a/src/libretro/libretro.cpp
++++ b/src/libretro/libretro.cpp
+@@ -14,6 +14,7 @@
+ #include "NDS.h"
+ #include "NDSCart_SRAMManager.h"
+ #include "GPU.h"
++extern "C" double emscripten_get_now(void);
+ #include "SPU.h"
+ #include "version.h"
+ #include "frontend/FrontendUtil.h"
+@@ -669,6 +670,12 @@ static void render_frame(void)
+          }
+ #endif
+    }
++   // el fotograma no se ha dibujado (v0.157.0): se queda la imagen que había
++   if (GPU::Saltando)
++   {
++      video_cb(NULL, screen_layout_data.buffer_width, screen_layout_data.buffer_height, screen_layout_data.buffer_width * sizeof(uint32_t));
++      return;
++   }
+ #ifdef HAVE_OPENGL
+    if(using_opengl)
+    {
+@@ -721,6 +728,10 @@ static void render_frame(void)
+ #endif
+ }
+ 
++// PuchiEmulator (v0.157.0): fotogramas que no se enseñan y medidas para el registro
++extern "C" __attribute__((used, visibility("default"))) void puchi_ds_saltar(int si) { GPU::Saltar = si; }
++extern "C" __attribute__((used, visibility("default"))) double puchi_medida(int i) { return i >= 0 && i < 8 ? GPU::Medidas[i] : 0; }
++
+ void retro_run(void)
+ {
+    update_input(&input_state);

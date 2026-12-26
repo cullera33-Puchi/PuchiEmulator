@@ -2092,6 +2092,36 @@ test('Nintendo DS (en pruebas): arranca sin BIOS, dos pantallas, botones, tácti
   expect(errores).toEqual([])
 })
 
+test('Nintendo DS: con «Ahorrar batería» no se dibujan las imágenes que no se enseñan, y la que se ve responde igual (v0.157.0)', async ({ page }) => {
+  await page.addInitScript(() => {
+    const a = JSON.parse(localStorage.getItem('puchiemulator-ajustes') ?? '{}')
+    localStorage.setItem('puchiemulator-ajustes', JSON.stringify({ ...a, limite30: true }))
+  })
+  await page.goto('/')
+  await anadir(page, 'prueba.nds')
+  await page.getByRole('button', { name: /prueba, Nintendo DS/ }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden()
+  const arriba = () =>
+    page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => {
+      const t = document.createElement('canvas')
+      t.width = c.width
+      t.height = c.height
+      const g = t.getContext('2d')!
+      g.drawImage(c, 0, 0)
+      return [...g.getImageData(128, 96, 1, 1).data.slice(0, 3)]
+    })
+  for (let i = 0; i < 3; i++) {
+    await expect.poll(arriba).toEqual([0, 0, 251])
+    await pulsar(page, 'A')
+    await expect.poll(arriba).toEqual([0, 251, 0])
+    await page.mouse.up()
+  }
+  await expect.poll(arriba).toEqual([0, 0, 251])
+  const detalle = async () => (await deRegistro(page, 'Rendimiento')).map((r) => r.detalle ?? {}).at(-1) ?? {}
+  await expect.poll(async () => Number((await detalle()).sinVer ?? 0), { timeout: 40_000 }).toBeGreaterThan(10)
+  expect(Number((await detalle()).instr9)).toBeGreaterThan(1000)
+})
+
 test('mando para juegos de rol: por juego, A grande, botón de menú elegido y correr fijo', async ({ page }) => {
   await page.goto('/')
   await anadir(page, 'prueba.sfc')

@@ -125,11 +125,16 @@ compilar_snes9x() {
 
 compilar_melonds() {
 	traer "$MELONDS_REPO" "$MELONDS_COMMIT" "$TRABAJO/melonds"
+	# Parche del dibujo (v0.157.0, nucleos/melonds_dibujo.patch): fondos, objetos y mezclas con SIMD, fotogramas que no se
+	# van a ver sin dibujar y medidas para el registro
+	git -C "$TRABAJO/melonds" checkout -q -- .
+	rm -f "$TRABAJO/melonds/src/PuchiMudo.h"
+	git -C "$TRABAJO/melonds" apply "$RAIZ/nucleos/melonds_dibujo.patch"
 	# Sin hilos ni OpenGL: renderizador por software en el hilo del juego. Trae su propia BIOS libre
 	(cd "$TRABAJO/melonds" && emmake make platform=emscripten HAVE_THREADS=0 HAVE_OPENGL=0 clean >/dev/null && emmake make platform=emscripten HAVE_THREADS=0 HAVE_OPENGL=0 -j"$(nproc)" >/dev/null)
 	# Make lo deja como .bc, pero es un objeto WebAssembly ya enlazado
 	cp "$TRABAJO/melonds/melonds_libretro_emscripten.bc" "$TRABAJO/melonds_libretro.o"
-	enlazar melonds em++ "$TRABAJO/melonds_libretro.o"
+	PUENTE_EXTRA="-DPF_SALTAR_DS" enlazar melonds em++ "$TRABAJO/melonds_libretro.o"
 }
 
 compilar_fceumm() {

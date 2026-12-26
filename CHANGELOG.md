@@ -1,5 +1,18 @@
 # Cambios
 
+## 0.157.0 (26/12/2026)
+
+Nintendo DS con menos trabajo de dibujo, primera de las dos versiones de la DS (la segunda, el traductor del procesador principal). Último punto del orden que fijó el usuario el 26/12.
+
+- Medido antes de tocar nada, con programas propios que cargan la consola como un juego y el motor de Safari en Linux: con el procesador principal a un tercio, este es del 27 al 40 % de cada fotograma, y el dibujo en 2D, del 50 al 63 % en una escena con ocho fondos y 256 objetos. No hay medidas de juegos reales.
+- Dibujo en 2D con SIMD (`nucleos/melonds_dibujo.patch`): fondos por baldosas saltando las vacías, objetos por baldosas y buscados en una sola pasada, mezclas de cuatro en cuatro puntos y ventanas por tramos. De 0,8 a 1,1 ms menos por fotograma en los cuatro programas (de 4,16 a 3,08, de 5,08 a 4,05, de 6,86 a 6,05 y de 8,53 a 7,76 ms).
+- Los fotogramas que no se enseñan (ahorro de batería, avance rápido y los que se recuperan) no se dibujan: `saltarDibujo` en el motor y `pf_saltar` en el puente. Con uno de cada dos, entre un 20 y un 27 % menos. Si el juego captura la pantalla, se dibuja.
+- Comprobado: el dibujo nuevo contra el de melonDS, línea a línea, con registros y memoria al azar (92.160 líneas iguales); imagen y sonido de 200 fotogramas, idénticos a los del núcleo publicado en cinco programas; y con fotogramas saltados, la memoria, el estado, el sonido y las imágenes enseñadas, idénticos en ocho, también con capturas de pantalla, 3D y bancos de vídeo que cambian de uso.
+- Sin los avisos de melonDS por cada acceso raro, que con un programa roto llegaban a 450 ms por fotograma.
+- «Rendimiento» lleva en `detalle` de la DS `instr9`, `instr7`, `arm9Pct`, `ms2D`, `ms3D`, `sinVer` y `memMb`.
+- Banco de pruebas propio en `nucleos/nds/banco` y una prueba de navegador.
+- F-Zero GX: registro de «Medir el dibujo» del usuario (v0.156.0). Mandar una imagen de 960 x 720 desde un hilo dentro de otro cuesta 0,17 ms, lo mismo que directa a la página (0,17), y sacarla como VideoFrame, 1,70 en lugar de 0,25. El envío se queda como está; los 2 ms que da el juego no salen de la forma de mandarla y quedan sin explicar.
+
 ## 0.156.0 (26/12/2026)
 
 PlayStation 2 con menos trabajo propio en el hilo de dibujo, pensado para Gran Turismo 4 y Los Simpson: Hit & Run, y «Medir el dibujo» mide lo que cuesta pasar la imagen de un hilo a otro, que es lo que falta por saber de F-Zero GX. Punto 6 del orden que fijó el usuario el 26/12.

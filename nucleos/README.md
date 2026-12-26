@@ -23,6 +23,16 @@ Snes9x es C++ y se enlaza con `em++`. En su modo estático espera que la aplicac
 
 melonDS se compila sin hilos ni OpenGL (`HAVE_THREADS=0 HAVE_OPENGL=0`): renderizador por software en el hilo del juego. Usa su BIOS libre. Guarda la partida en un fichero (`/sistema/juego.sav` en el sistema de ficheros del módulo), que la app gestiona.
 
+Parche propio de melonDS (v0.157.0, `nucleos/melonds_dibujo.patch`):
+
+- Dibujo en 2D con SIMD (`GPU2D_Soft.cpp`): los fondos de baldosas, baldosa a baldosa y saltando las vacías; los objetos, también por baldosas y buscados en la OAM en una sola pasada; las mezclas, de cuatro en cuatro puntos y sin mirarlas si no puede haber ninguna; las ventanas, por tramos. Hace lo mismo que el de melonDS punto por punto: todo cambio se comprueba con `nucleos/nds/banco/dibujo.py` y `dibujo.mjs`, que comparan los dos con registros y memoria al azar y tienen que dar «BIEN».
+- Fotogramas que no se van a ver (`pf_saltar`, `EmpiezaDibujo` en `GPU.cpp`): el puente dice si el que viene no se va a enseñar (1) y si el siguiente tampoco (2). No se dibujan, y el 3D, que la consola prepara en el fotograma anterior, espera a saber si hace falta. Lo único dibujado que el juego puede leer es la captura de la pantalla (DISPCAPCNT): con una pedida, el fotograma se dibuja entero. Si mientras tanto cambia el uso de un banco de vídeo, se vuelven a leer todos. Se comprueba con `salta.mjs`: memoria, estado, sonido e imágenes enseñadas tienen que ser idénticos.
+- `puchi_medida`: instrucciones y ciclos de los procesadores, y lo que tarda el dibujo, para «Rendimiento».
+- `PuchiMudo.h`: sin los avisos con printf de cada acceso raro, que llegaban a parar la consola.
+
+El banco (`nucleos/nds/banco`): `roms/monta.sh` monta programas propios que cargan la consola como un juego (`TRABAJO`, `TRES_D` con `CARAS` y `TAMANO`, `CAPTURA` con `MODO_A`), `banco.mjs` mide en node o en jsc y `ahorro.mjs`, con y sin fotogramas saltados. La ROM de las pruebas (`prueba.nds`) no sirve para medir: corre sin caché y casi todo el tiempo es el ARM7 dando vueltas.
+
+
 FCEUmm, como Snes9x, espera en modo estático las funciones de ficheros de libretro-common; el script compila las de su propia copia. Además lee el juego desde su ruta (`need_fullpath`): el puente deja la ROM como fichero en el sistema de ficheros del módulo antes de cargarla (v0.23.0).
 
 Genesis Plus GX (v0.24.0) lleva las tres consolas de Sega en un solo núcleo, que reconoce cada una por la ROM. Como FCEUmm, el script compila sus piezas de libretro-common (también `file_stream_transforms.c`). Usa el mapeador de Sega solo con ROMs de más de 48 KB: por eso las ROMs de prueba de Master System y Game Gear ocupan 128 KB.

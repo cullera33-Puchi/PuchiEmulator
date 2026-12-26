@@ -291,6 +291,12 @@ static bool saltarImagen = false;
 EMSCRIPTEN_KEEPALIVE void pf_saltar(int si) { saltarImagen = si != 0; }
 #endif
 
+/* Nintendo DS (v0.157.0): 1, el fotograma que viene no se va a enseñar; 2, el siguiente a ese tampoco (melonds_dibujo.patch) */
+#ifdef PF_SALTAR_DS
+extern void puchi_ds_saltar(int si);
+EMSCRIPTEN_KEEPALIVE void pf_saltar(int si) { puchi_ds_saltar(si); }
+#endif
+
 static bool entorno(unsigned cmd, void *datos) {
 	switch (cmd) {
 	case RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY:

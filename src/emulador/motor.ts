@@ -591,6 +591,8 @@ export class Motor {
         continue
       }
       this.nucleo.botones(enviada)
+      // De la tanda solo se enseña el último (v0.157.0); tras una tanda de varios, la siguiente será igual
+      this.nucleo.saltarDibujo?.(i < p.n - 1, i < p.n - 2 || (i === p.n - 1 && p.n > 1))
       let hay = this.fotograma()
       // El sonido del núcleo se lee siempre (si no, se amontona); sin sonido, no se copia
       let a = this.nucleo.audio()

@@ -295,6 +295,11 @@ export type NucleoMotor = Pick<
    * no lo dice. Cuenta desde la vez anterior que se preguntó
    */
   ahorroSirve?(): boolean | undefined
+  /**
+   * Antes de cada fotograma de una tanda (v0.157.0, Nintendo DS): si ese y el siguiente no se van a ver, el núcleo no los
+   * dibuja. El juego queda igual; lo que se enseña después, también
+   */
+  saltarDibujo?(este: boolean, siguiente: boolean): void
   /** Lo que mide la imagen del juego (v0.126.0): con «Mejorar imagen», el lienzo mide lo que la pantalla */
   medidaBase?(): { ancho: number; alto: number } | undefined
   /** Cómo se está dibujando de verdad (v0.129.0), para decírselo a quien cambia la resolución o la mejora */
@@ -515,6 +520,10 @@ const MEDIDAS_PSP = ['regiones', 'vivas', 'bloques', 'instrucciones', 'invalidad
 const MEDIDAS_N64 = ['glDibujos', 'glFundidos', 'glLotes', 'glOrdenes', 'glSubidas', 'glKb', 'msLotes', 'sinPintar'] as const
 /** PlayStation (v0.99.0): las del traductor propio (nucleos/psx/Traductor.cpp) */
 const MEDIDAS_PSX = ['regiones', 'vivas', 'invalidadas', 'fallidas', 'instrucciones', 'kb', 'msTraducir', 'msModulos', 'entradas', 'interpretados'] as const
+/** Nintendo DS (v0.157.0, nucleos/melonds_dibujo.patch): `ciclos9`, los que trabaja el ARM9; los ms, de los fotogramas `medidos` (el 3D, de todos) */
+const MEDIDAS_NDS = ['instr9', 'instr7', 'ms2D', 'ms3D', 'medidos', 'sinVer', 'fotogramas', 'ciclos9'] as const
+/** Ciclos del ARM9 en un fotograma: 263 líneas de 355 puntos, a 12 ciclos por punto */
+const CICLOS_NDS = 263 * 355 * 12
 /** Nintendo 3DS (v0.89.0): las del traductor (nucleos/n3ds/puchi_wasm.cpp) y las del dibujo (`puchi_gl`, puchi_webgl.inc) */
 const MEDIDAS_3DS = ['regiones', 'vivas', 'bloques', 'instrucciones', 'invalidadas', 'modulos', 'kb', 'msTraducir', 'entradas', 'interpretados', 'vaciados'] as const
 const MEDIDAS_GL_3DS = ['dibujos', 'triangulos', 'kbVertices', 'programas', 'lecturas', 'tablas', 'copias', 'sinAcelerar', 'mallas', 'repetidas', 'msDibujo', 'msSombreadores', 'msLecturas', 'saltados', 'fallidos', 'sinEsperar', 'lista', 'msLista', 'pendientes'] as const
@@ -1041,6 +1050,11 @@ export class Nucleo {
     this.m._pf_saltar?.(si ? 1 : 0)
   }
 
+  /** Nintendo DS (v0.157.0): ni este fotograma ni, quizá, el siguiente se van a ver (nucleos/melonds_dibujo.patch) */
+  saltarDibujo(este: boolean, siguiente: boolean): void {
+    if (this.nombre === 'melonds') this.m._pf_saltar?.((este ? 1 : 0) | (siguiente ? 2 : 0))
+  }
+
   /**
    * Tras copiar el estado de otro núcleo igual (v0.92.0), lo que no va en él: la partida de Neo Geo. Si el
    * espejo escribiera en la suya algo que al final no pasó, se quedaría distinta para siempre
@@ -1121,7 +1135,7 @@ export class Nucleo {
     const f = this.m._puchi_medida
     if (!f) return {}
     if (this.nombre === 'azahar') return this.medida3ds(f)
-    const nombres: readonly string[] = this.nombre === 'psx' ? MEDIDAS_PSX : this.nombre === 'ppsspp' ? MEDIDAS_PSP : this.nombre === 'n64' ? MEDIDAS_N64 : MEDIDAS_DC
+    const nombres: readonly string[] = this.nombre === 'psx' ? MEDIDAS_PSX : this.nombre === 'ppsspp' ? MEDIDAS_PSP : this.nombre === 'n64' ? MEDIDAS_N64 : this.nombre === 'melonds' ? MEDIDAS_NDS : MEDIDAS_DC
     const v = nombres.map((_, i) => f(i))
     const antes = this.medidaAntes
     this.medidaAntes = { v, n: this.hechos }
@@ -1140,6 +1154,20 @@ export class Nucleo {
         trRegiones: total('vivas'),
         trKb: Math.round(total('kb')),
         ...this.medidaDibujo(n),
+        memMb: Math.round(this.m.HEAPU8.length / 1048576),
+      }
+    }
+    // Nintendo DS (v0.157.0): por fotograma, las instrucciones de cada procesador y lo que tarda el dibujo; `arm9Pct`, lo
+    // ocupado que tiene el juego el procesador principal
+    if (this.nombre === 'melonds') {
+      const f = Math.max(1, d('fotogramas'))
+      return {
+        instr9: Math.round(d('instr9') / f),
+        instr7: Math.round(d('instr7') / f),
+        arm9Pct: Math.round((100 * d('ciclos9')) / f / CICLOS_NDS),
+        ms2D: r(d('ms2D') / Math.max(1, d('medidos'))),
+        ms3D: r(d('ms3D') / Math.max(1, f - d('sinVer'))),
+        sinVer: d('sinVer'),
         memMb: Math.round(this.m.HEAPU8.length / 1048576),
       }
     }
