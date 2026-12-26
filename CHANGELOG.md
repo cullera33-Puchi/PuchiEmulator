@@ -1,5 +1,20 @@
 # Cambios
 
+## 0.152.1 (26/12/2026)
+
+Revisión independiente, de solo lectura, de los cuatro cambios de PlayStation 2 de la v0.152.0 (tandas seguidas, paleta por su sitio, pista de páginas dibujadas y marcas por página). Ningún fallo seguro. Cinco correcciones de prudencia, ninguna vista en los guardados ni en las capturas del usuario:
+
+- Lo que cambia la memoria de la GS o lo dibujado sin pasar por `DoRenderPass` sube ahora `m_puchiCambios`: los puntos escritos en la memoria (`PuchiPunto`) y las tres operaciones hechas de una vez en la tarjeta gráfica (`PuchiHacerBaraja`, `PuchiHacerCurva` y `PuchiHacerPaso`). Con el búfer de vértices vacío y la misma paleta pedida antes y después en tandas seguidas, la paleta se quedaba sin lo nuevo. El hueco ya existía dentro de una tanda; la v0.152.0 lo ensanchaba a tandas seguidas.
+- `g_puchiLlamadasBuzon` es ahora una cuenta por hilo (`thread_local`): lo que importa es lo que ha pasado en el hilo de la GS, y otro buzón en otro hilo podía, en teoría, pisar la cuenta.
+- Una imagen cuyo espacio pasa del final de la memoria: a quien la coge por los dos lados, `PuchiPaginasDibujadas` le da el tramo entero, con páginas de fuera de la zona pedida. `PuchiQuizaPon` apunta también la última página de esa imagen, que esa zona contiene siempre, para que la pista de páginas no se salte lo que antes se miraba.
+- Puntos escritos en la memoria de una página que ya estaba dibujada: sus texturas se vuelven a leer (`InvalidateRange`). Venía de la v0.146.0.
+
+Sin hacer, anotado en `nucleos/README.md`: `m_puchiMarcas` se compara ahora por orden y daría la vuelta tras unas 70 horas seguidas con el mismo juego abierto.
+
+Las cuentas del ahorro (`tandasJuntas`, `paletasSitio`, `sinMirar`, `sinBuscar`) y las órdenes a WebGL son las mismas que en la v0.152.0 en los guardados de Jak and Daxter y Gran Turismo 4. Imagen idéntica a la v0.152.0 y a la v0.151.0 en las 13 capturas (96 zonas) y en 7 guardados.
+
+Núcleos cambiados: `play` y `play2h`.
+
 ## 0.152.0 (26/12/2026)
 
 Noche del 25 al 26 de diciembre, con los registros del usuario de la v0.151.0 (F-Zero GX y Jak and Daxter): menos trabajo en el hilo de dibujo de PlayStation 2 (paletas y búsquedas entre lo dibujado), y la entrega de la imagen medida en cuatro pasos.

@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.152.1",
+    "fecha": "26/12/2026",
+    "cambios": [
+      "PlayStation 2: repaso independiente de los cambios de la versión anterior, con cinco casos raros cerrados.",
+      "La imagen y la velocidad no cambian: es una versión de seguridad.",
+      "Para seguir hacen falta los registros de F-Zero GX, Jak and Daxter y Gran Turismo 4 con esta versión."
+    ]
+  },
+  {
     "version": "0.152.0",
     "fecha": "26/12/2026",
     "cambios": [
