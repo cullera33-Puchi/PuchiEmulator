@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.161.0",
+    "fecha": "26/12/2026",
+    "cambios": [
+      "Volante con el Kishi puesto: gira el iPhone con el mando enganchado y conduce con los gatillos.",
+      "En PlayStation 2, los gatillos aceleran y frenan según lo que los aprietes en cuanto activas el volante. Se puede quitar en Menú, Mando.",
+      "Select con el gatillo izquierdo centra el volante, sin abrir el menú.",
+      "La palanca solo manda si la mueves de verdad: el volante ya no se suelta por un roce."
+    ]
+  },
+  {
     "version": "0.160.0",
     "fecha": "26/12/2026",
     "cambios": [

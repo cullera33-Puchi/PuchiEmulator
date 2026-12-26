@@ -1,5 +1,15 @@
 # Cambios
 
+## 0.161.0 (26/12/2026)
+
+El iPhone como volante con un mando puesto, pedido por el usuario el 26/12 («me gustaría jugar con giroscopio, pero también con el mando puesto»).
+
+- La palanca del mando solo manda sobre el volante si se mueve de verdad, desde un cuarto de su recorrido. Antes bastaba con que no volviera justo al centro para que el volante se soltara a ratos.
+- En PlayStation 2, con el volante activado, los gatillos hacen de acelerador y freno por lo apretados que van («Gatillos como acelerador y freno»), salvo que se haya elegido otra cosa en ese juego. Como siempre con esa opción, L2 y R2 de la consola pasan a L3 y R3.
+- Select con el gatillo izquierdo centra el volante mientras está activado; sin él, sigue siendo la cámara lenta. La app lo dice la primera vez que se usa con un mando.
+- Si el juego se abre desde el mando, el permiso del iPhone se pide con el primer toque de la pantalla; ahora vale cualquier toque, también encima de los botones.
+- Prueba de navegador con un Kishi simulado: gatillos a medias, palanca mal centrada, palanca movida y centrado. Sin probar en el iPhone.
+
 ## 0.160.0 (26/12/2026)
 
 El iPhone como volante y botones para conducir, pedidos por el usuario el 26/12 para Gran Turismo 4. Opcional, apagado por defecto y por juego, en todas las consolas con palanca analógica.

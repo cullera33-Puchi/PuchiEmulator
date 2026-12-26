@@ -1310,7 +1310,8 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
       else if (e.atajo === 'cargar') {
         if (hayRapido) void cargarRapido()
         else avisar('Aún no hay guardado rápido')
-      } else if (e.atajo === 'lenta') ponerVelocidad(velocidad < 1 ? 1 : 0.5)
+      } else if (e.atajo === 'lenta' && mando.volante) centrarVolante()
+      else if (e.atajo === 'lenta') ponerVelocidad(velocidad < 1 ? 1 : 0.5)
       else ponerVelocidad(siguienteVelocidad(velocidad))
     } else {
       // Algo de la app en un botón suelto (v0.91.0): L3 y R3 de siempre y lo que elija el usuario. Al soltar, siempre:

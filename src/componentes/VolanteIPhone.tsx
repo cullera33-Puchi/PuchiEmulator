@@ -2,7 +2,7 @@
 import { useEffect, useRef, type RefObject } from 'react'
 import { useAjustes } from '../lib/ajustes'
 import { botonesPedal, cambiarMandoJuego, mandoDe } from '../lib/mandoJuego'
-import { nombreEnConsola } from '../lib/mandoFisico'
+import { mandoConectado, nombreEnConsola } from '../lib/mandoFisico'
 import { registrar } from '../lib/registro'
 import type { Sistema } from '../lib/sistemas'
 import type { NombreBoton } from '../emulador/botones'
@@ -11,6 +11,10 @@ import { GRADOS_VOLANTE, pedirMovimiento, volante } from '../emulador/volante'
 import { Interruptor, Segmentado } from './Interfaz'
 
 const MS_MEDIR = 4000
+/** Los toques en los que Safari deja preguntar */
+const TOQUES = ['touchend', 'click'] as const
+/** Cómo se centra con el mando, una vez cada vez que se abre la app (v0.161.0) */
+let explicado = false
 
 /** Con el juego en marcha, lleva el giro del iPhone a la palanca izquierda. El permiso se pide aquí o al primer toque */
 export function useVolante(sesion: RefObject<Sesion | null>, activo: boolean, grados: number, avisar: (texto: string) => void): void {
@@ -27,19 +31,23 @@ export function useVolante(sesion: RefObject<Sesion | null>, activo: boolean, gr
     let dicho = false
     const alGirar = () => sesion.current?.ponerVolante(volante.valor(tope.current))
     const dejarDeEscuchar = volante.escuchar(alGirar)
-    const sinEsperar = () => document.removeEventListener('click', probar, true)
+    const sinEsperar = () => TOQUES.forEach((t) => document.removeEventListener(t, probar, true))
     const probar = async () => {
       const permiso = await pedirMovimiento()
       if (!vivo) return
       if (permiso === 'falta-tocar') {
         if (!dicho) decir.current('Toca la pantalla para usar el iPhone como volante')
         dicho = true
-        document.addEventListener('click', probar, true)
+        TOQUES.forEach((t) => document.addEventListener(t, probar, true))
         return
       }
       sinEsperar()
       if (permiso === 'si') {
         volante.encender()
+        if (!explicado && mandoConectado()) {
+          explicado = true
+          decir.current('Volante puesto. Para centrarlo con el mando: Select y el gatillo izquierdo')
+        }
         medir = window.setTimeout(() => {
           registrar('info', 'Volante con el iPhone', { grados: tope.current, lecturasSeg: Math.round(volante.lecturas / (MS_MEDIR / 1000)), filtrada: volante.filtrada })
           if (!volante.lecturas) decir.current('El iPhone no está dando su movimiento: el volante no funciona')
@@ -56,7 +64,7 @@ export function useVolante(sesion: RefObject<Sesion | null>, activo: boolean, gr
       sinEsperar()
       dejarDeEscuchar()
       volante.apagar()
-      sesion.current?.ponerVolante(0)
+      sesion.current?.ponerVolante(null)
     }
   }, [activo, sesion])
 }
@@ -160,7 +168,7 @@ export function VolanteIPhone({ id, sistema }: { id: string; sistema: Sistema })
         )}
       </div>
       <p className="pie-grupo mb-4">
-        Para los juegos de coches, solo en este juego. Sujeta el iPhone en horizontal, levantado frente a ti, y gíralo a los lados: hace de palanca izquierda. Si mueves la palanca, manda ella. Con menos grados gira antes; con más, es más fino.
+        Para los juegos de coches, solo en este juego. Sujeta el iPhone en horizontal, levantado frente a ti, y gíralo a los lados: hace de palanca izquierda. Si mueves la palanca, manda ella. Con un mando puesto{sistema === 'ps2' && ', los gatillos aceleran y frenan según lo que los aprietes, y'} Select con el gatillo izquierdo lo centra. Con menos grados gira antes; con más, es más fino.
         {m.volante && ' Los botones para conducir salen en horizontal: el freno grande a la izquierda, el acelerador a la derecha y los demás, pequeños. Se mueven y se cambian de tamaño como los de siempre, y se guardan aparte.'} Si la pantalla se te da la vuelta, bloquea la orientación del iPhone y usa «Girar la pantalla» (Menú, Pantalla).
       </p>
     </>

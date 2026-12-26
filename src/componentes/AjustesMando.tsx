@@ -192,7 +192,7 @@ export function AjustesMando({ juego, alEditar }: { juego?: { id: string; sistem
       </div>
       {SISTEMAS[juego.sistema].ps2 && (
         <p className="pie-grupo mb-4">
-          Para los juegos de coches, solo en este juego. El gatillo derecho acelera (✕) y el izquierdo frena (□) según lo que los aprietes, como los botones del mando de la consola. ✕ y □ siguen yendo del todo. L2 y R2 del juego pasan a pulsar las palancas (L3 y R3), y puedes ponerlos en otro botón en «Qué hace cada botón».
+          Para los juegos de coches, solo en este juego. Con el volante se ponen solos. El gatillo derecho acelera (✕) y el izquierdo frena (□) según lo que los aprietes, como los botones del mando de la consola. ✕ y □ siguen yendo del todo. L2 y R2 del juego pasan a pulsar las palancas (L3 y R3), y puedes ponerlos en otro botón en «Qué hace cada botón».
         </p>
       )}
       {conLapiz(juego.sistema) && (

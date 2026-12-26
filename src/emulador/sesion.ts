@@ -123,6 +123,9 @@ export interface TiempoSesion {
 }
 
 /** Lo que el mando físico pide a la pantalla del juego (v0.50.0) */
+/** Con el iPhone como volante, desde cuánto manda la palanca de un mando (v0.161.0) */
+const MANDA_LA_PALANCA = 0.25
+
 export type EventoMando = { tipo: 'atajo'; atajo: AtajoMando } | { tipo: 'funcion'; funcion: FuncionMando; pulsado: boolean } | { tipo: 'uso' }
 
 /**
@@ -1332,11 +1335,13 @@ export class Sesion {
       const ajuste = ajustePalancas(leerAjustes().mandoFisico)
       for (const mando of this.mandos) {
         const p = palancaDeMando(mando, lado, ajuste)
+        // Con el volante hay que moverla de verdad: la palanca que no vuelve justo al centro lo soltaría a ratos (v0.161.0)
+        if (!lado && this.giro !== null && Math.hypot(p[0], p[1]) < MANDA_LA_PALANCA) continue
         if (p[0] || p[1]) return p
       }
     }
     // El iPhone como volante (v0.160.0): con la palanca suelta. Si se mueve, manda ella
-    return lado ? [0, 0] : [this.giro, 0]
+    return lado ? [0, 0] : [this.giro ?? 0, 0]
   }
 
   /**
@@ -1371,10 +1376,10 @@ export class Sesion {
     this.enviarEntrada()
   }
 
-  /** Lo girado que va el iPhone como volante, de -1 a 1 (v0.160.0) */
-  private giro = 0
+  /** Lo girado que va el iPhone como volante, de -1 a 1 (v0.160.0); null, sin volante */
+  private giro: number | null = null
 
-  ponerVolante(giro: number): void {
+  ponerVolante(giro: number | null): void {
     if (giro === this.giro) return
     this.giro = giro
     this.enviarEntrada()

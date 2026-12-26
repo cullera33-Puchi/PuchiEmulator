@@ -244,6 +244,7 @@ export function mandoDe(mandos: Ajustes['mandos'], juegoId: string, sistema: Sis
   const base = mandoPorDefecto(sistema)
   const guardado = mandos[juegoId] ?? {}
   const palancas = (!!SISTEMAS[sistema].psx && !!guardado.palancas) || !!SISTEMAS[sistema].ps2 || !!SISTEMAS[sistema].gc || !!SISTEMAS[sistema].dc || !!SISTEMAS[sistema].psp || !!SISTEMAS[sistema].n3ds || !!SISTEMAS[sistema].vita
+  const volante = conVolante(sistema, palancas) && !!guardado.volante
   return {
     jrpg: admiteJrpg(sistema) && (guardado.jrpg ?? base.jrpg),
     menu: guardado.menu && menusDe(sistema).includes(guardado.menu) ? guardado.menu : base.menu,
@@ -254,8 +255,9 @@ export function mandoDe(mandos: Ajustes['mandos'], juegoId: string, sistema: Sis
     seis: admiteSeis(sistema) && !!guardado.seis,
     arcade: !!SISTEMAS[sistema].neogeo && !!guardado.arcade,
     lapiz: conLapiz(sistema) && guardado.lapiz !== false,
-    gatillos: !!SISTEMAS[sistema].ps2 && !!guardado.gatillos,
-    volante: conVolante(sistema, palancas) && !!guardado.volante,
+    // Con el iPhone como volante, los gatillos ya son el acelerador y el freno si no se ha dicho otra cosa (v0.161.0)
+    gatillos: !!SISTEMAS[sistema].ps2 && (guardado.gatillos ?? volante),
+    volante,
     gradosVolante: GRADOS_VOLANTE.find((g) => g === guardado.gradosVolante) ?? base.gradosVolante,
     conducir: guardado.conducir !== false,
     acelerar: botonesPedal(sistema).find((b) => b === guardado.acelerar) ?? base.acelerar,

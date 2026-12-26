@@ -389,7 +389,7 @@ test.describe('el iPhone como volante (v0.160.0)', () => {
       Worker.prototype.postMessage = function (this: Worker, ...a: unknown[]) {
         const buscar = (x: unknown, n = 0): void => {
           if (!x || typeof x !== 'object' || n > 4 || ArrayBuffer.isView(x)) return
-          if (Array.isArray((x as { palanca?: unknown }).palanca)) w.__mandado = { palanca: (x as { palanca: number[] }).palanca, mascara: (x as { mascara: number }).mascara }
+          if (Array.isArray((x as { palanca?: unknown }).palanca)) w.__mandado = { palanca: (x as { palanca: number[] }).palanca, mascara: (x as { mascara: number }).mascara, gatillos: (x as { gatillos?: number[] }).gatillos }
           else for (const v of Object.values(x)) buscar(v, n + 1)
         }
         buscar(a[0])
@@ -403,7 +403,7 @@ test.describe('el iPhone como volante (v0.160.0)', () => {
       const gravedad = { x: Math.cos(a) * 8, y: Math.sin(a) * 8, z: -5.6 }
       window.dispatchEvent(new DeviceMotionEvent('devicemotion', { accelerationIncludingGravity: gravedad, acceleration: { x: 0, y: 0, z: 0 } }))
     }, grados)
-  const mandado = (page: Page) => page.evaluate(() => (window as unknown as { __mandado?: { palanca: number[]; mascara: number } }).__mandado)
+  const mandado = (page: Page) => page.evaluate(() => (window as unknown as { __mandado?: { palanca: number[]; mascara: number; gatillos?: number[] } }).__mandado)
 
   test('PlayStation 2: girar el iPhone mueve la palanca, se centra, y los pedales aceleran y frenan', async ({ page, browserName }) => {
     test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
@@ -477,6 +477,48 @@ test.describe('el iPhone como volante (v0.160.0)', () => {
     const registro = () => page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
     await expect.poll(registro, { timeout: 15_000 }).toContain('Volante con el iPhone')
     expect(await registro()).not.toContain('El emulador ha fallado')
+  })
+
+  test('con el Kishi puesto: gatillos para acelerar y frenar, la palanca solo manda si se mueve y Select con L2 centra (v0.161.0)', async ({ page, browserName }) => {
+    test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+    test.setTimeout(90_000)
+    const mando = await mandoSimulado(page, 'Razer Kishi V3 Extended Gamepad')
+    await preparar(page)
+    await page.goto('/')
+    await selector(page).setInputFiles(rom('prueba-ps2.iso'))
+    await entrar(page, 'PlayStation 2')
+    await page.getByRole('button', { name: /^prueba-ps2, PlayStation 2/ }).first().click()
+    await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+    await page.getByRole('button', { name: 'Menú', exact: true }).click()
+    await page.getByRole('button', { name: /^Mando/ }).click()
+    await page.getByRole('switch', { name: 'Girar el iPhone como un volante' }).click()
+    await expect(page.getByRole('switch', { name: 'Gatillos como acelerador y freno' })).toHaveAttribute('aria-checked', 'true')
+    await expect(page.getByText('Volante puesto. Para centrarlo')).toBeVisible()
+    await page.getByRole('button', { name: 'Volver al menú' }).click()
+    await page.getByRole('button', { name: 'Seguir jugando' }).click()
+    await mando.apretar(7, 0.5)
+    await expect.poll(async () => (await mandado(page))?.gatillos).toEqual([0, 0.5])
+    await mando.apretar(7, 0)
+    // Con el mando, solo la imagen: ni pedales ni herramientas
+    await expect(page.getByTestId('juego')).toHaveClass(/solo-imagen/)
+    await expect(page.getByTestId('mando').getByRole('button', { name: 'Acelerar' })).toBeHidden()
+    await page.screenshot({ path: test.info().outputPath('volante-kishi.png') })
+    const ejes = (x: number) => page.evaluate((v) => void ((window as unknown as { __ejes: number[] }).__ejes = [v, 0, 0, 0]), x)
+    const palanca = async () => (await mandado(page))?.palanca[0] ?? 0
+    // La palanca mal centrada no quita el volante; movida de verdad, sí
+    await ejes(0.12)
+    await girar(page, -40)
+    await expect.poll(palanca).toBe(-1)
+    await page.waitForTimeout(200)
+    expect(await palanca()).toBe(-1)
+    await ejes(0.9)
+    await expect.poll(palanca).toBeGreaterThan(0.5)
+    await ejes(0)
+    await expect.poll(palanca).toBe(-1)
+    await mando.pulsar(8, 6)
+    await expect(page.getByText('Volante centrado')).toBeVisible()
+    await expect.poll(palanca).toBe(0)
+    expect(await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')).not.toContain('Cámara lenta')
   })
 
   // Las demás consolas: los pedales no pisan nada ni caen bajo la isla, en ninguno de los dos lados
