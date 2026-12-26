@@ -607,7 +607,7 @@ export class Sesion {
       guardarMejorCuenta(e.mejor)
       if (e.activo === this.fresco) return
       this.fresco = e.activo
-      registrar('info', 'Ahorro por el calor del iPhone', { activo: e.activo, calor: Math.round(e.calor * 100) / 100 })
+      registrar('info', 'Ahorro por el calor del iPhone', { activo: e.activo, calor: Math.round(e.calor * 100) / 100, ...(e.sinEfecto ? { sinEfecto: true } : {}) })
       this.o.alCambiarFresco?.(e.activo)
       return
     }

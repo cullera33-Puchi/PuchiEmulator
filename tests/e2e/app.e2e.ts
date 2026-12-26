@@ -7906,6 +7906,11 @@ for (const caso of [
   // Jak and Daxter cuenta las sombras en el alfa de la imagen, leyéndola como textura: las caras de delante suman uno y las
   // de detrás lo restan, todas en un dibujo. Con una copia hecha antes, las de detrás no veían lo sumado: una cuña oscura
   { disco: 'prueba-ps2-sombras', medida: 'cuentasAlfa', que: 'las caras de una sombra que suman y restan en el alfa de la imagen se anulan', version: 'v0.150.0' },
+  // Jak and Daxter solo sube los niveles pequeños de la hierba lejana, y donde iría la textura entera quedan restos de otra: la
+  // app hacía los niveles a partir de la entera y la hierba salía blanca
+  { disco: 'prueba-ps2-niveles-juego', medida: 'nivelesJuego', que: 'los niveles de detalle que sube el juego se usan tal cual si no salen de la textura entera', version: 'v0.155.0' },
+  // y el marco de su menú, casi todo transparente, escribía la profundidad y tapaba el texto que va detrás
+  { disco: 'prueba-ps2-alfa-nula', medida: 'glLotes', que: 'lo transparente de un dibujo que solo pinta el color no tapa lo que viene después por detrás', version: 'v0.155.0' },
 ]) {
   test(`PlayStation 2: ${caso.que}; sin ello, el cuadrado sale rojo (${caso.version})`, async ({ page, browserName }) => {
     test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
@@ -8283,6 +8288,30 @@ test('PlayStation 2: la espera de dos bloques (como Manhunt 2) se salta y el jue
   const r = JSON.parse(await rendimiento())
   expect(r.detalle.esperasDos).toBeGreaterThan(0)
   // Y sale de cada espera: el fondo cambia de color en cada imagen, así que siguen llegando imágenes distintas
+  expect(r.distintasSeg).toBeGreaterThan(20)
+  const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
+  expect(registro).not.toContain('El emulador ha fallado')
+})
+
+test('PlayStation 2: una espera de varios bloques que no cambia nada (como la de Burnout 3) se da por pasada, y el juego sigue con cada retrazado (v0.155.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(120_000)
+  const rendimiento = () =>
+    page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Rendimiento').pop()?.x ?? '')
+  await page.goto('/')
+  await selector(page).setInputFiles(rom('prueba-ps2-espera-pura.iso'))
+  await entrar(page, 'PlayStation 2')
+  await page.getByRole('button', { name: /^prueba-ps2-espera-pura, PlayStation 2/ }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  // Espera la imagen mirando una cuenta que sube la rutina del retrazado, en un bucle de varios bloques con una llamada por
+  // puntero: no mira el hardware, y ni Play! ni la espera de dos bloques lo reconocen
+  await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
+  await expect.poll(rendimiento, { timeout: 25_000 }).toContain('"esperasPuras":')
+  const r = JSON.parse(await rendimiento())
+  expect(r.detalle.esperasPuras).toBeGreaterThan(100)
+  // Sin reconocerla, el procesador de la consola va ocupado todo el tiempo
+  expect(r.detalle.eeOcupado).toBeLessThan(30)
+  // Y sale de cada espera: el fondo cambia de color en cada imagen
   expect(r.distintasSeg).toBeGreaterThan(20)
   const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
   expect(registro).not.toContain('El emulador ha fallado')

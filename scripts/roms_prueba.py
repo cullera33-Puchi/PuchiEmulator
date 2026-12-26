@@ -976,7 +976,7 @@ def neogeo_juego_zip() -> bytes:
 # DISPFB1 y DISPLAY1) y, en cada vblank (CSR, VSINT), manda por DMA a la GIF un paquete que pinta el
 # fondo, cuyo color cambia con cada imagen, y un cuadrado verde en el centro. Sube un contador en
 # 0x00200000. Sin código ni datos de Sony: la BIOS la imita Play!.
-_R = {'zero': 0, 'v0': 2, 'v1': 3, 'a0': 4, 'a1': 5, 'a2': 6, 'a3': 7, 't0': 8, 't1': 9, 't2': 10, 't3': 11, 's0': 16, 's1': 17, 's2': 18,
+_R = {'zero': 0, 'v0': 2, 'v1': 3, 'a0': 4, 'a1': 5, 'a2': 6, 'a3': 7, 't0': 8, 't1': 9, 't2': 10, 't3': 11, 't4': 12, 't5': 13, 't6': 14, 't7': 15, 's0': 16, 's1': 17, 's2': 18,
       's3': 19, 's4': 20, 's5': 21, 's6': 22, 'ra': 31}
 PS2_BASE = 0x00100000
 PS2_PAQUETE = 0x00101000
@@ -2140,10 +2140,13 @@ def _ps2_niveles() -> bytes:
     un punto, en cuatro franjas que piden el nivel 2 o el 3 de cuatro formas (K fija, K con Q a 1, con Q a un cuarto y con L a 1).
     Mezclados son un verde apagado (0x80, 0x80); con la textura entera, como la leía Play!, cada punto sale verde o rojo.
     Dos franjas van con sombreado: la app hace su segundo triángulo por el camino rápido (v0.146.0)"""
-    paleta = struct.pack('<II', 0x8000FF00, 0x800000FF) * 128
+    # (v0.155.0) Con sus niveles subidos, como hace un juego: mezclados, el color 2 de la paleta. La app lee los del juego, ve
+    # que son los mismos que saldrían de la textura entera y usa los suyos (los de _ps2_niveles_juego no lo son)
+    paleta = struct.pack('<III', 0x8000FF00, 0x800000FF, 0x80008080) + struct.pack('<II', 0x8000FF00, 0x800000FF)[4:] + struct.pack('<II', 0x8000FF00, 0x800000FF) * 126
     indices = bytes((x + y) & 1 for y in range(64) for x in range(64))
     bloque, clut = PS2_BLOQUE_TEXTURAS, PS2_BLOQUE_TEXTURAS + 32
     tex0 = bloque | 1 << 14 | 0x13 << 20 | 6 << 26 | 6 << 30 | 1 << 34 | 1 << 35 | clut << 37 | 1 << 61
+    reducidos, miptbp1 = _ps2_reducidos(bloque, 2)
     # TEX1: LCM, MXL, MMAG lineal, MMIN lineal con niveles, L y K (en dieciseisavos)
     tex1 = lambda fija, l, k: fija | 3 << 2 | 1 << 5 | 5 << 6 | l << 19 | (k & 0xFFF) << 32
     q = lambda x: struct.unpack('<I', struct.pack('<f', x))[0]
@@ -2153,8 +2156,49 @@ def _ps2_niveles() -> bytes:
         punto = lambda x, y: [(0x01, 0x80808080 | q(de) << 32), (0x02, q(2.5 * de * (x == 400)) | q(0.625 * de * (y == y1)) << 32), (0x05, y << 20 | x << 4)]
         lista += [(0x14, t1)] + ([(0x00, 6 | 1 << 4)] + punto(240, y0) + punto(400, y1) if t1 & 1 else [(0x00, 3 | 1 << 4 | (i & 1) << 3)] + punto(240, y0) + punto(400, y0)
                                  + punto(240, y1) + punto(400, y0) + punto(240, y1) + punto(400, y1))
-    return _ps2_ad(PS2_GIF[:10]) + _ps2_imagen(indices, bloque, 64, 64, 0x13, False) + _ps2_imagen(paleta, clut, 16, 16, 0x00, False) \
+    return _ps2_ad(PS2_GIF[:10]) + _ps2_imagen(indices, bloque, 64, 64, 0x13, False) + reducidos + _ps2_imagen(paleta, clut, 16, 16, 0x00, False) \
+        + _ps2_ad([(0x34, miptbp1)] + lista + [(0x14, 0x60), (0x00, 6)], eop=True)
+
+
+def _ps2_reducidos(bloque: int, indice: int) -> tuple:
+    """Los tres niveles reducidos de una textura de 64 x 64 con paleta, de un solo color, cada uno en su página (64, 96 y 128
+    bloques más allá), y su registro MIPTBP1"""
+    sitios = [bloque + 64, bloque + 96, bloque + 128]
+    subidas = b''.join(_ps2_imagen(bytes([indice]) * (lado * lado), sitio, lado, lado, 0x13, False) for sitio, lado in zip(sitios, (32, 16, 8)))
+    return subidas, sitios[0] | 1 << 14 | sitios[1] << 20 | 1 << 34 | sitios[2] << 40 | 1 << 54
+
+
+# Los niveles de detalle que sube el juego (v0.155.0), como Jak and Daxter: de la hierba lejana solo sube a la memoria de vídeo
+# los niveles pequeños, y donde iría la textura entera quedan restos de otra. La app hacía los niveles a partir de la entera
+# (v0.145.0) y la hierba salía blanca. Aquí la entera es roja y los tres niveles reducidos, verdes: arriba, dos triángulos que
+# piden el nivel 2 con la Q; abajo, un sprite, que lo pide con la K
+def _ps2_niveles_juego() -> bytes:
+    paleta = struct.pack('<II', 0x8000FF00, 0x800000FF) * 128
+    bloque, clut = PS2_BLOQUE_TEXTURAS, PS2_BLOQUE_TEXTURAS + 32
+    tex0 = bloque | 1 << 14 | 0x13 << 20 | 6 << 26 | 6 << 30 | 1 << 34 | 1 << 35 | clut << 37 | 1 << 61
+    reducidos, miptbp1 = _ps2_reducidos(bloque, 0)
+    tex1 = lambda mmin, k: 3 << 2 | 1 << 5 | mmin << 6 | (k & 0xFFF) << 32
+    q = lambda x: struct.unpack('<I', struct.pack('<f', x))[0]
+    punto = lambda x, y: [(0x01, 0x80808080 | q(0.25) << 32), (0x02, q(0.25 * (x == 400)) | q(0.25 * (y == 224)) << 32), (0x05, y << 20 | x << 4)]
+    lista = [(0x06, tex0), (0x34, miptbp1), (0x08, 0), (0x14, tex1(5, 0)), (0x00, 3 | 1 << 4)]
+    lista += punto(240, 144) + punto(400, 144) + punto(240, 224) + punto(400, 144) + punto(240, 224) + punto(400, 224)
+    lista += [(0x14, tex1(4, 32))] + _ps2_con_textura(tex0, (0, 0, 64, 64), (240, 224, 400, 304))
+    return _ps2_ad(PS2_GIF[:10]) + _ps2_imagen(bytes([1]) * 4096, bloque, 64, 64, 0x13, False) + reducidos + _ps2_imagen(paleta, clut, 16, 16, 0x00, False) \
         + _ps2_ad(lista + [(0x14, 0x60), (0x00, 6)], eop=True)
+
+
+# La prueba de alfa que, si falla, deja pintar el color y no la profundidad (v0.155.0), como el marco del menú de Jak and
+# Daxter: casi todo él es transparente, y WebGL no sabe pintar el color sin la profundidad. Play! pinta las dos, y el texto
+# del menú, que va después y por detrás, se quedaba sin pintar bajo lo transparente. Aquí: el centro en rojo y al fondo; un
+# cuadro transparente por delante, que no pasa la prueba; y otro verde entre los dos, que solo sale si el transparente no ha
+# escrito la profundidad
+def _ps2_alfa_nula() -> list:
+    q = 0x3F800000 << 32
+    caja = lambda z: [(0x05, (144 << 4) << 16 | 240 << 4 | z << 32), (0x05, (304 << 4) << 16 | 400 << 4 | z << 32)]
+    return [(0x4E, 140), (0x47, 0x30000), (0x00, 6), (0x01, 0x800000FF | q), *caja(0),
+            (0x42, 0x44), (0x47, 0x5126B), (0x00, 6 | 1 << 6), (0x01, 0x00FFFFFF | q), *caja(1000),
+            (0x47, 0x50000), (0x00, 6), (0x01, 0x8000FF00 | q), *caja(500),
+            (0x4E, 140 | 1 << 32), (0x47, 0x30000)]
 
 
 def _ps2_campos() -> list:
@@ -2379,6 +2423,10 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
         paquete = _ps2_copia()
     if truco == 'niveles':
         paquete = _ps2_niveles()
+    if truco == 'niveles-juego':
+        paquete = _ps2_niveles_juego()
+    if truco == 'alfa-nula':
+        paquete = _ps2_ad(PS2_GIF[:10] + _ps2_alfa_nula(), eop=True)
     if truco == 'campos':
         paquete = _ps2_ad(_ps2_campos(), eop=True)
     if truco in ('capas', 'vanas'):
@@ -2397,7 +2445,19 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
     subida = _ps2_subida() if texturas else _ps2_filas_subida() if filas else b''
     dir_subida = PS2_PAQUETE + len(paquete)
     color = PS2_PAQUETE + 16 * (1 + PS2_FONDO)
+    # Con espera pura (v0.155.0), delante de todo y en un sitio fijo, la rutina del retrazado, que cuenta en 0x00200020, y la
+    # función a la que llama el bucle de espera por puntero, como la de Burnout 3: apunta el menor valor que le pasan
+    pura = truco == 'espera-pura'
+    PURA_RUTINA, PURA_FUNCION = PS2_BASE + 8, PS2_BASE + 8 + 6 * 4
     programa = [
+        *([('j', 'inicio'), ('nop',),
+           ('lui', 't0', 0x0020), ('lw', 't1', 0x20, 't0'), ('addiu', 't1', 't1', 1), ('sw', 't1', 0x20, 't0'),
+           ('jr', 'ra'), ('addu', 'v0', 'zero', 'zero'),
+           ('lui', 'v1', 0x0020), ('lw', 'v1', 0x34, 'v1'), ('.word', 0x0083182B),          # sltu v1,a0,v1
+           ('bne', 'v1', 'zero', 'pura_guarda'), ('nop',),
+           'pura_fin:', ('jr', 'ra'), ('nop',),
+           'pura_guarda:', ('lui', 'v1', 0x0020), ('beq', 'zero', 'zero', 'pura_fin'), ('sw', 'a0', 0x34, 'v1'),
+           'inicio:'] if pura else []),
         ('addiu', 'v1', 'zero', 2), ('addiu', 'a0', 'zero', 1), ('addiu', 'a1', 'zero', 2), ('addiu', 'a2', 'zero', 1 if truco == 'campos' else 0),
         ('syscall',), ('nop',),                                      # SetGsCrt(entrelazado, NTSC, campo; o la imagen entera en cada uno)
         ('lui', 't0', 0x1200),
@@ -2426,6 +2486,11 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
         # SetupThread, como el arranque de cualquier juego: sin hilo principal, la app no puede pararlo
         *([('addiu', 'v1', 'zero', 0x3C), ('addu', 'a0', 'zero', 'zero'), *_li('a1', 0x00700000), *_li('a2', 0x10000),
            *_li('a3', 0x00720000), ('syscall',), ('nop',)] if sin_esperar else []),
+        # Con espera pura: AddIntcHandler(2, rutina, 0, 0), EnableIntc(2) y el puntero a la función, en 0x00200030
+        *([('addiu', 'v1', 'zero', 0x10), ('addiu', 'a0', 'zero', 2), *_li('a1', PURA_RUTINA), ('addu', 'a2', 'zero', 'zero'),
+           ('addu', 'a3', 'zero', 'zero'), ('syscall',), ('nop',),
+           ('addiu', 'v1', 'zero', 0x14), ('addiu', 'a0', 'zero', 2), ('syscall',), ('nop',),
+           ('lui', 't4', 0x0020), *_li('t5', PURA_FUNCION), ('sw', 't5', 0x30, 't4')] if pura else []),
         ('addu', 's0', 'zero', 'zero'),
         ('lui', 's1', 0x0020),                                       # contador en 0x00200000
         *_li('s2', color),
@@ -2443,6 +2508,15 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
           [('andi', 't1', 's0', 1), ('.word', 0x00094AC0), ('ori', 't2', 'zero', 0x1400), ('sw', 't2', 0x70, 't0'),
            ('sw', 't1', 0x74, 't0'), *_li('t1', 600_000), 'trabajo:', ('addiu', 't1', 't1', -1), ('addu', 't2', 't2', 't1'),
            ('bne', 't1', 'zero', 'trabajo'), ('nop',)] if sin_esperar else
+          # Con espera pura (v0.155.0), como Burnout 3: no mira el hardware, sino una cuenta que sube la rutina del retrazado,
+          # en un bucle de varios bloques con una llamada por puntero. Ni Play! ni la espera de dos bloques lo reconocen
+          [('lui', 't4', 0x0020), ('lw', 't5', 0x24, 't4'),
+           'pura:', ('lw', 't6', 0x20, 't4'), ('addu', 's3', 'zero', 'zero'),
+           ('beql', 't6', 't5', 'pura_igual'), ('addiu', 's3', 'zero', 1),
+           'pura_igual:', ('lw', 'v0', 0x30, 't4'), ('beq', 'v0', 'zero', 'pura_sin'), ('addu', 'a0', 's3', 'zero'),
+           ('.word', 0x0040F809), ('nop',),                                                  # jalr v0
+           'pura_sin:', ('bne', 's3', 'zero', 'pura'), ('nop',),
+           ('sw', 't6', 0x24, 't4')] if pura else
           ['espera:', ('lw', 't1', 0x1000, 't0'), ('andi', 't1', 't1', 8), ('beq', 't1', 'zero', 'espera'), ('nop',)]),
         ('addiu', 't1', 'zero', 8), ('sw', 't1', 0x1000, 't0'),     # borra VSINT
         ('addiu', 's0', 's0', 1), ('sw', 's0', 0, 's1'),
@@ -2631,7 +2705,7 @@ def main() -> None:
     # y los objetos pintados en capas (v0.135.0), los que leen el alfa de la
     # imagen, las imágenes pequeñas dibujadas a la vez que la pantalla y las páginas borradas a medias (v0.138.0)
     # y las sombras contadas en el alfa y la imagen suavizada por tiras de Jak and Daxter (v0.150.0)
-    for truco in ('bytes', 'memoria', 'mezclas', 'capas', 'vanas', 'esperas', 'apartes', 'mitades', 'columnas', 'huecos', 'trozos', 'montones', 'copia', 'niveles', 'campos',
+    for truco in ('bytes', 'memoria', 'mezclas', 'capas', 'vanas', 'esperas', 'apartes', 'mitades', 'columnas', 'huecos', 'trozos', 'montones', 'copia', 'niveles', 'niveles-juego', 'alfa-nula', 'espera-pura', 'campos',
                   'sombras', 'tiras', 'tira-suelta'):
         (SALIDA / f'prueba-ps2-{truco}.iso').write_bytes(ps2_iso(truco=truco))
     # Dos formatos en la misma zona de profundidad (v0.130.0, Need for Speed: Most Wanted)

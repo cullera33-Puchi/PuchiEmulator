@@ -192,6 +192,8 @@ extern bool g_puchiSubidasJuntas;
 extern bool g_puchiSaltarEsperasIop;
 extern bool g_puchiEnLinea;
 extern bool g_puchiEsperasDos;
+extern bool g_puchiEsperasPuras;
+extern std::atomic<uint32> g_puchiEsperasPurasCuenta[3];
 extern bool g_puchiPantallaDesplazada;
 extern bool g_puchiCopiaPropia;
 extern bool g_puchiBorrarProfundidad;
@@ -223,7 +225,7 @@ extern bool g_puchiConIndices;
 extern bool g_puchiSeguidos;
 extern bool g_puchiBordes;
 // «Mejorar imagen» (v0.126.0, GSH_OpenGL::FlipImpl)
-extern int g_puchiMejora, g_puchiSalida[2], g_puchiNitidez, g_puchiMejoraDirecta, g_puchiDetalle;
+extern int g_puchiMejora, g_puchiSalida[2], g_puchiNitidez, g_puchiMejoraDirecta, g_puchiDetalle, g_puchiFalloNulo;
 extern uint32 g_puchiEscala;
 extern uint32 g_puchiMedidaImagen[2];
 extern uint32 g_puchiEscalaImagen;
@@ -394,6 +396,8 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 	if(clave == 49) g_puchiSalida[0] = valor;
 	if(clave == 50) g_puchiSalida[1] = valor;
 	if(clave == 51) g_puchiNitidez = valor;
+	if(clave == 108) g_puchiEsperasPuras = valor != 0;	//esperas que no cambian nada (v0.155.0, EeEspera.h)
+	if(clave == 107) g_puchiFalloNulo = valor;  // los puntos transparentes no escriben la profundidad con la prueba de alfa de solo color (v0.155.0)
 	if(clave == 100) g_puchiDetalle = valor;  // detalle de las texturas y de las imágenes entrelazadas (v0.145.0): un bit por cosa
 	if(clave == 98) g_puchiMejoraDirecta = valor;  // la mejora lee la imagen sin copiarla antes (v0.142.0; 0, como antes)
 	// Los atajos de la v0.111.0, para comparar: 1, desempaquetado del VIF; 2, paquetes del GIF; 4, vértices de la GS
@@ -509,6 +513,10 @@ extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_lotes(int cual)
 	case 7: return g_puchiEntradasLote.load();
 	case 8: return g_puchiLotesPerdidos;
 	case 9: return g_puchiEsperasDosBloques;
+	//Esperas que no cambian nada (v0.155.0): porciones dadas por pasadas, veces que se ha comprobado y dónde estaba el procesador
+	case 12:
+	case 13:
+	case 14: return g_puchiEsperasPurasCuenta[cual - 12].load(std::memory_order_relaxed);
 	case 10: return g_puchiLotesConstruidos;
 	case 11: return g_puchiKbLotes;
 	default: return 0;
@@ -1811,7 +1819,7 @@ extern std::atomic<uint32> g_puchiColumnasPasadas;
 extern std::atomic<uint32> g_puchiCurvasHechas;
 extern std::atomic<uint32> g_puchiPasosHechos;
 extern std::atomic<uint32> g_puchiMedias, g_puchiConNiveles;
-extern std::atomic<uint32> g_puchiPintadas;
+extern std::atomic<uint32> g_puchiPintadas, g_puchiFieles;
 extern std::atomic<uint32> g_puchiPintadasPuestas;
 extern std::atomic<uint32> g_puchiCrecidas;
 extern std::atomic<uint32> g_puchiRepasos;
@@ -1891,6 +1899,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_dibujado(int cual)
 	case 69: return g_puchiPaletasSitio;
 	case 70: return g_puchiQuizaSaltos;
 	case 71: return g_puchiSinBuscar;
+	case 72: return g_puchiFieles.load();
 	case 8: return g_puchiAlfaDestinoCopias.load();
 	case 7: return g_puchiProfundidadesCargadas.load();
 	case 6: return g_puchiDescargas.load();

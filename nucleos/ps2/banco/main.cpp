@@ -137,6 +137,7 @@ extern bool g_puchiVif, g_puchiGif, g_puchiReposo;
 extern bool g_puchiRedondeoCero;
 extern bool g_puchiEnLinea;
 extern bool g_puchiEsperasDos;
+extern bool g_puchiEsperasPuras;
 }
 extern std::atomic<uint32> g_puchiUsPartes[7];
 extern bool g_puchiRedondeoCero;
@@ -162,6 +163,7 @@ EMSCRIPTEN_KEEPALIVE void b_ajuste(int k, int v)
 	if(k == 5) g_puchiLotes = v != 0;
 	if(k == 12) g_puchiEnLinea = v != 0;
 	if(k == 13) g_puchiEsperasDos = v != 0;
+	if(k == 108) g_puchiEsperasPuras = v != 0;
 	if((k >= 20 && k < 28) || (k >= 35 && k <= 37) || (k >= 39 && k <= 44) || k == 54 || k == 55 || (k >= 59 && k <= 61) || (k >= 75 && k <= 79) || k == 99) PuchiEe::Ajusta(k, v);
 	if(k == 28) PuchiVu::g_activo = v != 0;
 	if(k == 103) PuchiVu::g_deVu0 = v != 0;

@@ -32,6 +32,9 @@ const TOMAS_PUESTO = 36
 const TOMAS_PUESTO_MAXIMO = 144
 /** Si vuelve a hacer falta antes de dos minutos, es que seguía caliente */
 const TOMAS_RECAE = 24
+/** Si con él puesto el juego trabaja lo mismo, no se vuelve a probar en diez minutos, y cada vez el doble (v0.155.0) */
+const TOMAS_SIN_EFECTO = 120
+const TOMAS_SIN_EFECTO_MAXIMO = 960
 
 export class ModoFresco {
   activo = false
@@ -41,9 +44,22 @@ export class ModoFresco {
   private puesto = 0
   private esperar = TOMAS_PUESTO
   private desdeQuitar = Infinity
+  private bloqueo = 0
+  private siguienteBloqueo = TOMAS_SIN_EFECTO
 
   constructor(mejor = 0) {
     this.mejor = mejor
+  }
+
+  /**
+   * Con él puesto, el juego trabaja lo mismo (v0.155.0): el núcleo no puede dejar de dibujar ninguna imagen, y hacer dos
+   * campos seguidos cada 33 ms solo lo empeora. Fuera, y no se vuelve a probar en un buen rato
+   */
+  sinEfecto(): void {
+    this.activo = false
+    this.seguidas = 0
+    this.bloqueo = this.siguienteBloqueo
+    this.siguienteBloqueo = Math.min(TOMAS_SIN_EFECTO_MAXIMO, this.siguienteBloqueo * 2)
   }
 
   /** Se quita sin más: el usuario lo ha cambiado */
@@ -68,6 +84,10 @@ export class ModoFresco {
       return this.activo
     }
     this.desdeQuitar++
+    if (this.bloqueo > 0) {
+      this.bloqueo--
+      return false
+    }
     const calor = this.calor(t.reloj)
     const caliente = (calor > CALIENTE && t.ocupacion > OCUPADO) || (calor > CALIENTE_JUSTO && t.ocupacion > MUY_OCUPADO)
     const noLlega = t.velocidad < LENTO && t.velocidad > PARADO && t.ocupacion > MUY_OCUPADO

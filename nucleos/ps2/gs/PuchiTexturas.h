@@ -110,6 +110,30 @@ namespace PuchiTexturas
 		}
 	}
 
+	//Lo último que ha entrado en las páginas que ocupa (v0.155.0): `sellos`, un número por página de 8 KB (512), que sube
+	//con cada cosa que entra en ella (CGsTextureCache::PuchiSellos). La textura puede empezar a mitad de página
+	template <typename Storage>
+	uint32 SelloBloques(const uint32* sellos, uint32 ptr, uint32 ancho64, uint32 w, uint32 h)
+	{
+		const uint32 paginasFila = ancho64 * 64;
+		uint32 sello = 0;
+		for(uint32 y = 0; y < h; y += Storage::PAGEHEIGHT)
+		{
+			for(uint32 x = 0; x < w; x += Storage::PAGEWIDTH)
+			{
+				const uint32 dir = ptr + ((x / Storage::PAGEWIDTH) + (y / Storage::PAGEHEIGHT) * paginasFila / Storage::PAGEWIDTH) * CGsPixelFormats::PAGESIZE;
+				sello = std::max(sello, std::max(sellos[(dir >> 13) & 511], sellos[((dir + CGsPixelFormats::PAGESIZE - 1) >> 13) & 511]));
+			}
+		}
+		return sello;
+	}
+
+	//Dónde está un nivel de detalle de una textura: en bloques de 256 bytes, y el ancho de su búfer en 64 puntos
+	struct Sitio
+	{
+		uint32 bloque = 0, tbw = 0;
+	};
+
 	//Lo que hay en el pack de texturas en HD para una textura, según cómo la use el dibujo (v0.133.0, PuchiHdPs2.inc)
 	struct Hd
 	{
@@ -130,6 +154,11 @@ namespace PuchiTexturas
 		uint32 usada = 0;	//última imagen en la que se ha dibujado con ella
 		uint32 niveles = 1;	//con las versiones reducidas (v0.145.0)
 		uint32 alfaMinima = 0;	//la menor de sus puntos, si se sabe (PuchiPintadas.inc)
+		//(v0.155.0) Lo que suman sus niveles de detalle en la memoria de la consola: dónde estaban y el sello más alto de
+		//sus páginas cuando se sumaron (PuchiPintadas.inc)
+		uint64 nivelesDonde = 0, nivelesSuma = 0;
+		uint32 nivelesSello = 0;
+		bool fiel = false;	//pintada con los niveles que subió el juego, y no con los hechos a partir de la entera
 		Clave clave;
 		std::vector<Hd> hd;
 	};
@@ -197,6 +226,8 @@ namespace PuchiTexturas
 			}
 			t->clave = clave;
 			t->hd.clear();
+			t->nivelesDonde = 0;
+			t->fiel = false;
 			t->usada = g_imagen;
 			m_lista.push_front(t);
 			m_porClave[clave] = m_lista.begin();
@@ -214,6 +245,8 @@ namespace PuchiTexturas
 			m_porClave.erase(i);
 			t->clave = clave;
 			t->hd.clear();
+			t->nivelesDonde = 0;
+			t->fiel = false;
 			m_porClave[clave] = sitio;
 			m_lista.splice(m_lista.begin(), m_lista, sitio);
 		}

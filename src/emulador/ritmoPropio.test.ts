@@ -846,20 +846,53 @@ describe('ahorro automático por el calor (v0.134.0)', () => {
     vi.spyOn(Termometro.prototype, 'medir').mockImplementation(() => cuenta.ms)
     vi.spyOn(Termometro.prototype, 'medirAncho').mockReturnValue(7)
     const ahorros: boolean[] = []
+    const sirve: { valor: boolean | undefined } = { valor: undefined }
     let ms = 0
     const motor = {
       ponerAhorro: (a: boolean) => ahorros.push(a),
+      ahorroSirve: () => sirve.valor,
       trabajos: () => [ms * 0.8, ms * 0.3],
       fotogramas(p: PeticionFotogramas): ResultadoFotogramas {
         ms += (p.n * 1000) / 60
         return { hechos: p.n, audio: new Int16Array(0), imagenes: null, rebobinado: [], msTrabajo: 1, msPintar: 0 }
       },
     } as unknown as Motor
-    const eventos: { activo: boolean; calor: number }[] = []
+    const eventos: { activo: boolean; calor: number; sinEfecto?: boolean }[] = []
     const r = new RitmoPropio(motor, 60, 48000, (e) => e.evento === 'fresco' && eventos.push(e))
     r.arrancar(entrada, 1, false)
-    return { r, cuenta, ahorros, eventos }
+    return { r, cuenta, ahorros, eventos, sirve }
   }
+
+  it('si el núcleo sigue dibujando todas las imágenes con el ahorro puesto, lo quita y no insiste (v0.155.0)', () => {
+    // Beyond Good & Evil no borra la pantalla entre imágenes: Dolphin no puede saltarse ninguna, y dos campos seguidos cada
+    // 33 ms lo dejaban peor que sin ahorro
+    const { r, cuenta, ahorros, eventos, sirve } = caliente()
+    r.ponerFresco(true, 0)
+    vi.advanceTimersByTime(60_000)
+    cuenta.ms = 0.65
+    sirve.valor = false
+    // Cuatro tomas de cinco segundos para ponerlo y dos más para ver que no sirve
+    vi.advanceTimersByTime(40_000)
+    expect(ahorros.filter(Boolean)).toHaveLength(1)
+    expect(ahorros.at(-1)).toBe(false)
+    expect(eventos.at(-1)).toMatchObject({ activo: false, sinEfecto: true })
+    // Sigue caliente: no vuelve a ponerse en un buen rato
+    const antes = ahorros.length
+    vi.advanceTimersByTime(300_000)
+    expect(ahorros.slice(antes).some(Boolean)).toBe(false)
+    r.parar()
+  })
+
+  it('si el núcleo dice que el ahorro le quita trabajo, se queda puesto', () => {
+    const { r, cuenta, ahorros, sirve } = caliente()
+    r.ponerFresco(true, 0)
+    vi.advanceTimersByTime(60_000)
+    cuenta.ms = 0.65
+    sirve.valor = true
+    vi.advanceTimersByTime(90_000)
+    expect(ahorros.at(-1)).toBe(true)
+    r.parar()
+  })
 
   it('baja a la mitad de imágenes con el iPhone caliente y lo dice', () => {
     const { r, cuenta, ahorros, eventos } = caliente()

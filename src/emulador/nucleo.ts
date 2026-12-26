@@ -289,6 +289,12 @@ export type NucleoMotor = Pick<
    * ahorro solo evita llevarlas a la pantalla
    */
   ponerAhorro?(activo: boolean): void
+  /**
+   * Si el ahorro le está quitando trabajo al núcleo (v0.155.0): false, si con él puesto sigue dibujando casi todas las imágenes
+   * (un juego que no borra la pantalla entre una y otra, como Beyond Good & Evil); undefined, si aún no se sabe o el núcleo
+   * no lo dice. Cuenta desde la vez anterior que se preguntó
+   */
+  ahorroSirve?(): boolean | undefined
   /** Lo que mide la imagen del juego (v0.126.0): con «Mejorar imagen», el lienzo mide lo que la pantalla */
   medidaBase?(): { ancho: number; alto: number } | undefined
   /** Cómo se está dibujando de verdad (v0.129.0), para decírselo a quien cambia la resolución o la mejora */

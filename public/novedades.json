@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.155.0",
+    "fecha": "26/12/2026",
+    "cambios": [
+      "Jak and Daxter: las letras del menú de pausa ya no salen cortadas por los lados.",
+      "Jak and Daxter: la hierba lejana ya no se queda en blanco un momento.",
+      "Beyond Good & Evil (GameCube): si el ahorro por calor no le ayuda, se quita solo en lugar de dejar el juego más lento.",
+      "Burnout 3: el procesador de la consola deja de dar vueltas mientras espera. Es un ahorro pequeño."
+    ]
+  },
+  {
     "version": "0.154.0",
     "fecha": "26/12/2026",
     "cambios": [

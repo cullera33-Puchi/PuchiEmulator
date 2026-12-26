@@ -246,8 +246,8 @@ export function ejePs2(v: number): number {
 }
 
 /** Lo que cuentan `ps2_dibujado` 36 a 43, en ese orden */
-const TRUCOS_GS = ['barajas', 'alfaCambios', 'puntosMemoria', 'paletasDibujadas', 'columnas', 'rellenos', 'curvas', 'pasosZ', 'mitades', 'columnasPasadas', 'conNiveles', 'mediasLineas', 'cuentasAlfa', 'tiras', 'tandasJuntas', 'paletasSitio', 'sinMirar', 'sinBuscar'] as const
-/** Los últimos (v0.138.0, v0.145.0, v0.150.0 y v0.152.0: de 66 a 69) no van seguidos de los demás en ps2_dibujado */
+const TRUCOS_GS = ['barajas', 'alfaCambios', 'puntosMemoria', 'paletasDibujadas', 'columnas', 'rellenos', 'curvas', 'pasosZ', 'mitades', 'columnasPasadas', 'conNiveles', 'mediasLineas', 'cuentasAlfa', 'tiras', 'tandasJuntas', 'paletasSitio', 'sinMirar', 'sinBuscar', 'nivelesJuego'] as const
+/** Los últimos (v0.138.0, v0.145.0, v0.150.0, v0.152.0 y v0.155.0: de 66 a 72) no van seguidos de los demás en ps2_dibujado */
 const cualTruco = (i: number) => (i < 8 ? 36 + i : i < 12 ? 52 + i : 54 + i)
 
 const EQUIS = 1 << 13
@@ -655,6 +655,7 @@ export class NucleoPlay implements NucleoMotor {
       perdidosLotes: this.m._ps2_lotes?.(8) ?? 0,
       construidosLotes: this.m._ps2_lotes?.(10) ?? 0,
       esperasDos: this.m._ps2_lotes?.(9) ?? 0,
+      ...this.medidaEsperas(f),
       discoKb: c.discoKb,
       // El dibujo en lotes (v0.98.0), por fotograma: vaciados de la cola, dibujos que pide el juego, los unidos al
       // anterior, búferes y texturas que se suben y órdenes que llegan a WebGL
@@ -746,6 +747,8 @@ export class NucleoPlay implements NucleoMotor {
     m._ps2_ajuste(12, opciones['play-en-linea'] === 'no' ? 0 : 1)
     // Esperas del EE repartidas en dos bloques (v0.73.0)
     m._ps2_ajuste(13, opciones['play-esperas-ee'] === 'no' ? 0 : 1)
+    // Y las que no cambian nada (v0.155.0): bucles de varios bloques que solo esperan a una interrupción, como el de Burnout 3
+    m._ps2_ajuste(108, opciones['play-esperas-ee'] === 'no' ? 0 : 1)
     // Imágenes que no se ven (v0.110.0): la mitad a propósito o, si el juego no espera a la pantalla, ninguna de más
     const imagenes = opciones['play-imagenes'] ?? 'auto'
     m._ps2_ajuste(33, imagenes === 'mitad' ? 256 + 2 : 0)
@@ -1269,6 +1272,20 @@ export class NucleoPlay implements NucleoMotor {
    * De los de la vez anterior: los pedidos, los usados, los usados antes de acabar, lo que se esperó al abrir y los que
    * faltaban al empezar a jugar. Y todos los que ha usado el juego en esta sesión
    */
+  private esperasAntes = 0
+
+  /**
+   * Esperas que no cambian nada (v0.155.0, `nucleos/ps2/ee/EeEspera.h`): porciones del procesador por fotograma que se han
+   * dado por pasadas sin ejecutar el bucle, y dónde estaba la última. Burnout 3 espera así al final de su lista de dibujo
+   */
+  private medidaEsperas(f: number): { esperasPuras?: number; esperaPuraDir?: string } {
+    const ahora = this.m._ps2_lotes?.(12) ?? 0
+    const nuevas = (ahora - this.esperasAntes) >>> 0
+    this.esperasAntes = ahora
+    if (!nuevas) return {}
+    return { esperasPuras: Math.round(nuevas / f), esperaPuraDir: ((this.m._ps2_lotes?.(14) ?? 0) >>> 0).toString(16) }
+  }
+
   private medidaSombreadores(): Record<string, number> {
     const u = this.m._ps2_sombreadores_usados
     if (!u) return {}

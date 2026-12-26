@@ -38,6 +38,20 @@ describe('modo fresco (v0.134.0)', () => {
     expect(pasa(f, 80).filter(Boolean)).toHaveLength(35)
   })
 
+  it('si no le quita trabajo al juego, fuera, y no se vuelve a probar en diez minutos; la vez siguiente, en veinte', () => {
+    const f = new ModoFresco(0.4)
+    pasa(f, 4, { reloj: 0.5 })
+    expect(f.activo).toBe(true)
+    f.sinEfecto()
+    expect(f.activo).toBe(false)
+    // Sigue caliente, pero no se pone
+    expect(pasa(f, 120, { reloj: 0.5 }).some(Boolean)).toBe(false)
+    expect(pasa(f, 4, { reloj: 0.5 }).pop()).toBe(true)
+    f.sinEfecto()
+    expect(pasa(f, 240, { reloj: 0.5 }).some(Boolean)).toBe(false)
+    expect(pasa(f, 4, { reloj: 0.5 }).pop()).toBe(true)
+  })
+
   it('recuerda lo mejor que ha visto', () => {
     const f = new ModoFresco()
     pasa(f, 1, { reloj: 0.5 })

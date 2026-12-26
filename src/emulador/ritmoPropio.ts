@@ -42,7 +42,7 @@ export type EventoRitmo =
   /** Se ha dejado de adelantar la imagen para la tele: los dos núcleos no caben (v0.92.0) */
   | { evento: 'adelantoLento' }
   /** Modo fresco (v0.134.0): se ha puesto o quitado solo; `calor`, cuánto más tarda el procesador del iPhone que en su mejor momento */
-  | { evento: 'fresco'; activo: boolean; calor: number; mejor: number }
+  | { evento: 'fresco'; activo: boolean; calor: number; mejor: number; sinEfecto?: boolean }
   /** PlayStation: la imagen en alta resolución salía negra (v0.107.0) */
   | { evento: 'avisoDibujo'; que: 'sinPack' | 'fallido' }
 
@@ -347,6 +347,8 @@ export class RitmoPropio {
   private termometro: Termometro | null = null
   private readonly fresco = new ModoFresco()
   private frescoAuto = false
+  /** Tomas seguidas con el ahorro por calor puesto sin que el núcleo deje de dibujar ninguna imagen (v0.155.0) */
+  private sinServir = 0
   private proximaMedida = 0
   private toma = { desde: 0, reloj: Infinity, hechos: 0, hilos: [] as number[] }
   /** Para el registro: trabajo de todos los hilos y la cuenta más corta desde la última medida */
@@ -494,10 +496,22 @@ export class RitmoPropio {
       const ocupacion = Math.max(...hilos.map((v, i) => (v - t.hilos[i]) / ms))
       const antes = this.fresco.activo
       const mejor = this.fresco.mejor
-      const activo = this.fresco.toma({ reloj: Number.isFinite(t.reloj) ? t.reloj : 0, ocupacion, velocidad: ((this.totalHechos - t.hechos) / this.fps) * (1000 / ms) })
+      let activo = this.fresco.toma({ reloj: Number.isFinite(t.reloj) ? t.reloj : 0, ocupacion, velocidad: ((this.totalHechos - t.hechos) / this.fps) * (1000 / ms) })
+      // (v0.155.0) Si lleva puesto dos tomas seguidas y el núcleo sigue dibujando todas las imágenes, no sirve: fuera
+      let sinEfecto = false
+      if (activo && antes && this.frescoAuto && !this.pedido30) {
+        const sirve = this.motor.ahorroSirve?.()
+        this.sinServir = sirve === false ? this.sinServir + 1 : 0
+        if (this.sinServir >= 2) {
+          this.fresco.sinEfecto()
+          this.sinServir = 0
+          activo = false
+          sinEfecto = true
+        }
+      } else if (!activo) this.sinServir = 0
       if ((activo !== antes && this.frescoAuto) || this.fresco.mejor !== mejor) {
         this.aplicarLimite30()
-        this.emitir({ evento: 'fresco', activo: activo && this.frescoAuto, calor: this.fresco.calor(t.reloj), mejor: this.fresco.mejor }, [])
+        this.emitir({ evento: 'fresco', activo: activo && this.frescoAuto, calor: this.fresco.calor(t.reloj), mejor: this.fresco.mejor, ...(sinEfecto ? { sinEfecto } : {}) }, [])
       }
     }
     this.toma = { desde: ahora, reloj: Infinity, hechos: this.totalHechos, hilos }

@@ -402,6 +402,11 @@ export class Motor {
     this.nucleo.ponerAhorro?.(activo)
   }
 
+  /** Si con el ahorro puesto el núcleo está dejando de dibujar imágenes (v0.155.0); undefined, si no lo sabe */
+  ahorroSirve(): boolean | undefined {
+    return this.nucleo.ahorroSirve?.()
+  }
+
   /** Siempre un fotograma por tanda, recuperando el retraso sin esperar (v0.81.12, GameCube) */
   get unoConDeuda(): boolean {
     return this.nucleo.unoConDeuda === true

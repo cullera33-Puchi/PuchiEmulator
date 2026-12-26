@@ -249,32 +249,10 @@ PuchiHd::ImagenPtr CGSH_OpenGL::PuchiBuscaHd(uint32 contexto, const TEX0& tex0, 
 	if((clamp.nWMS >= CLAMP_MODE_REGION_CLAMP) || (clamp.nWMT >= CLAMP_MODE_REGION_CLAMP)) h.zona = clampReg;
 	//Con niveles de detalle, los que puede usar el dibujo
 	const uint32 niveles = ((tex1.nMinFilter >= MIN_FILTER_NEAREST_MIP_NEAREST) && (tex1.nMinFilter <= MIN_FILTER_LINEAR_MIP_LINEAR)) ? std::min<uint32>(tex1.nMaxMip, 6) : 0;
-	struct Sitio
-	{
-		uint32 bloque, tbw;
-	} sitios[7] = {{tex0.GetBufPtr() / 256, tex0.nBufWidth}};
+	PuchiTexturas::Sitio sitios[7];
+	PuchiSitiosNiveles(contexto, tex0, tex1, sitios);
 	if(niveles)
 	{
-		const uint64 reg1 = m_nReg[GS_REG_MIPTBP1_1 + contexto], reg2 = m_nReg[GS_REG_MIPTBP2_1 + contexto];
-		for(uint32 i = 0; i < 3; i++)
-		{
-			sitios[1 + i] = {static_cast<uint32>(reg1 >> (i * 20)) & 0x3FFF, static_cast<uint32>(reg1 >> (i * 20 + 14)) & 0x3F};
-			sitios[4 + i] = {static_cast<uint32>(reg2 >> (i * 20)) & 0x3FFF, static_cast<uint32>(reg2 >> (i * 20 + 14)) & 0x3F};
-		}
-		if(tex1.nMipBaseAddr && (tex0.nWidth >= 5))
-		{
-			//La consola coloca los tres primeros niveles detrás de la textura, contando solo con su ancho
-			const uint32 lado = 1u << tex0.nWidth;
-			uint32 bloque = sitios[0].bloque, tbw = std::max(1u, lado >> 6);
-			uint32 tam = (lado * lado * (CGsPixelFormats::GetPsmPixelSize(tex0.nPsm) >> 2)) >> 9;
-			for(uint32 i = 1; i <= 3; i++)
-			{
-				bloque += tam;
-				tbw = std::max(tbw >> 1, 1u);
-				tam = std::max(tam >> 2, 1u);
-				sitios[i] = {bloque & 0x3FFF, tbw};
-			}
-		}
 		h.niveles = niveles;
 		for(uint32 i = 1; i <= niveles; i++) h.niveles = h.niveles * 0x9E3779B185EBCA87ull + sitios[i].bloque + (static_cast<uint64>(sitios[i].tbw) << 20);
 	}

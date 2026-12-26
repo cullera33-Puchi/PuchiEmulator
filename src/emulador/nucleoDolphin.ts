@@ -901,6 +901,21 @@ export class NucleoDolphin implements NucleoMotor {
   }
 
   private ahorroPedido = false
+  private sirveAntes = { saltadas: 0, campos: 0 }
+
+  /**
+   * Si el ahorro está quitando dibujo (v0.155.0): de los campos hechos desde la última pregunta, en cuántos no se ha dibujado
+   * la imagen. Beyond Good & Evil no borra la pantalla entre una imagen y la siguiente y no se puede saltar ninguna: con el
+   * ahorro puesto, el trabajo de dos campos iba seguido cada 33 ms y el juego bajaba de 56 a 54 imágenes por segundo
+   */
+  ahorroSirve(): boolean | undefined {
+    const saltadas = this.m._gc_medida(MEDIDA.saltadas)
+    const campos = this.m._gc_medida(MEDIDA.campos)
+    const d = { saltadas: saltadas - this.sirveAntes.saltadas, campos: campos - this.sirveAntes.campos }
+    this.sirveAntes = { saltadas, campos }
+    if (!this.ahorroPedido || d.campos < 120) return undefined
+    return d.saltadas * 5 >= d.campos
+  }
   /** Lo mismo, si el juego no llega a su velocidad (v0.123.0) */
   private saltarSolo: SaltarSiNoLlega | null = null
   private tandaCampos = { campos: 0, ms: 0, reloj: 0, antes: [0, 0, 0, 0] }
