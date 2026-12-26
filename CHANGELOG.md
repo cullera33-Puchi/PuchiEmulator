@@ -1,5 +1,17 @@
 # Cambios
 
+## 0.160.0 (26/12/2026)
+
+El iPhone como volante y botones para conducir, pedidos por el usuario el 26/12 para Gran Turismo 4. Opcional, apagado por defecto y por juego, en todas las consolas con palanca analógica.
+
+- `src/emulador/volante.ts`: el giro del iPhone en el plano de la pantalla mueve la palanca izquierda a los lados. Sale de la gravedad que da `devicemotion` sin la aceleración de la mano (en Safari, ya filtrada con el giroscopio, comprobado en el código de WebKit), así que el centro no se desvía con el tiempo. Va por diferencias de ángulo: vale con la isla a cualquier lado, con «Girar la pantalla» y con el signo de cualquier navegador. Giro completo a 20, 30 (por defecto) o 45 grados, y 1,5 grados sin efecto en el centro. Casi mirando al techo, el volante se suelta.
+- La palanca de la pantalla o la del mando mandan sobre el volante. En Gran Turismo 4 pasa por la calibración de la v0.133.0.
+- «Centrar»: en Menú, Mando, con un botón en la pantalla y, en un mando Bluetooth, como función de cualquier botón («Centrar el volante»). Al sujetar el iPhone de otra forma durante dos segundos se centra solo.
+- El permiso del iPhone se pide al activarlo y, al abrir la app otra vez, con el primer toque de la pantalla.
+- Botones para conducir (`conducir`): con el volante y en horizontal, freno grande a la izquierda y acelerador a la derecha, con la cruceta y los demás botones pequeños encima y sin palancas en la pantalla. Se elige qué botón de la consola es cada pedal (✕ y □ en las PlayStation, A y B en GameCube, Nintendo 64 y 3DS, R y L en Dreamcast). Se pueden mover y cambiar de tamaño, y se guarda aparte de la colocación de siempre.
+- En el registro, «Volante con el iPhone» con los grados, las lecturas por segundo y si la gravedad llega filtrada.
+- Pruebas: 8 unitarias y 9 de navegador, con el movimiento imitado: la palanca y los pedales llegan al juego, el permiso se pide como en Safari y, en ocho consolas y con la isla a los dos lados, ningún botón pisa a otro. Sin probar en el iPhone.
+
 ## 0.159.0 (26/12/2026)
 
 Jak and Daxter en PlayStation 2: menos trabajo para el procesador, primer punto del orden que aprobó el usuario el 26/12 para esta consola.

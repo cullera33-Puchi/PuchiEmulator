@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.160.0",
+    "fecha": "26/12/2026",
+    "cambios": [
+      "Conduce girando el iPhone como un volante. Actívalo en cada juego, en Menú, Mando, Volante. Vale en todos los juegos con palanca analógica.",
+      "Botones para conducir: freno grande a la izquierda y acelerador a la derecha. Eliges qué botón es cada uno, los puedes mover y también quitarlos.",
+      "Ajusta con cuántos grados gira del todo (20, 30 o 45) y pulsa «Centrar» para que ir recto sea tu postura.",
+      "Si mueves la palanca, manda la palanca. La primera vez, el iPhone te pedirá permiso para usar el movimiento."
+    ]
+  },
+  {
     "version": "0.159.0",
     "fecha": "26/12/2026",
     "cambios": [

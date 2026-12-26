@@ -13,6 +13,7 @@ import {
   aceptarDe,
   admiteJrpg,
   conLapiz,
+  conVolante,
   conSimbolos,
   mandoDe,
   menusDe,
@@ -29,6 +30,7 @@ import type { NombreBoton } from '../emulador/botones'
 import { Interruptor, Segmentado } from './Interfaz'
 import { BotonesMando } from './BotonesMando'
 import { MandoQueTapa, TEXTO_TAPA } from './MandoQueTapa'
+import { VolanteIPhone } from './VolanteIPhone'
 
 export const ESCALAS: [number, string][] = [
   [0.8, 'Pequeños'],
@@ -205,6 +207,7 @@ export function AjustesMando({ juego, alEditar }: { juego?: { id: string; sistem
     <>
       {mandoPrimero && delMando}
       {juego && admiteJrpg(juego.sistema) && <MandoDelJuego id={juego.id} sistema={juego.sistema} />}
+      {juego && conVolante(juego.sistema, mandoDe(ajustes.mandos, juego.id, juego.sistema).palancas) && <VolanteIPhone id={juego.id} sistema={juego.sistema} />}
       {juego && SISTEMAS[juego.sistema].neogeo && <PalancaArcade id={juego.id} sistema={juego.sistema} />}
       {juego && <p className="cabecera-grupo">Botones de este juego</p>}
       {juego && alEditar && (

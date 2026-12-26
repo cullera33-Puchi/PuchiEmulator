@@ -3,7 +3,7 @@
  * según la orientación). El menú pausa el juego; al pasar la app a segundo plano también se pausa y
  * se guarda todo.
  */
-import { BatteryMedium, BedDouble, BookOpen, Check, ChevronRight, Disc, RotateCw, Wind, FastForward, Pencil, FolderOpen, Gamepad2, Menu, Monitor, Moon, NotebookPen, Palette, Play, Rewind, RotateCcw, Save, Upload, Volume1, Volume2, VolumeX, X, ScrollText, Sparkles, Camera, Share, FileCode, Gauge, Turtle, ArrowUpDown, Trash2, Tv } from 'lucide-react'
+import { BatteryMedium, LocateFixed, BedDouble, BookOpen, Check, ChevronRight, Disc, RotateCw, Wind, FastForward, Pencil, FolderOpen, Gamepad2, Menu, Monitor, Moon, NotebookPen, Palette, Play, Rewind, RotateCcw, Save, Upload, Volume1, Volume2, VolumeX, X, ScrollText, Sparkles, Camera, Share, FileCode, Gauge, Turtle, ArrowUpDown, Trash2, Tv } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BorrarEstados, elegibles } from '../componentes/BorrarEstados'
 import { CapturaEstado } from '../componentes/CapturaEstado'
@@ -46,12 +46,14 @@ import { ContadorFps } from '../componentes/ContadorFps'
 import { Trucos } from '../componentes/Trucos'
 import { tieneTrucos } from '../lib/trucos'
 import { AjustesMando, ESCALAS } from '../componentes/AjustesMando'
+import { useVolante } from '../componentes/VolanteIPhone'
+import { volante } from '../emulador/volante'
 import { AjustesPantalla } from '../componentes/AjustesPantalla'
 import { JugarEnLaTele } from '../componentes/JugarEnLaTele'
 import { EditorMando } from '../componentes/EditorMando'
-import { estiloPieza, type DisposicionPiezas, type Orientacion, type Pieza } from '../lib/disposicionMando'
-import { anotarModelo, mandoConectado, modeloDe, repartoDe, soloImagenCon } from '../lib/mandoFisico'
-import { ahorroCalorDe, bitCorrer, cambiarMandoJuego, claveImagen, conLapiz, controlesDe, extrasJrpg, mandoDe, mascaraTurbo, opcionesPs2 } from '../lib/mandoJuego'
+import { estiloPieza, type ClaveDisposicion, type DisposicionPiezas, type Orientacion, type Pieza } from '../lib/disposicionMando'
+import { anotarModelo, mandoConectado, modeloDe, nombreEnConsola, repartoDe, soloImagenCon } from '../lib/mandoFisico'
+import { ahorroCalorDe, bitCorrer, botonesCara, cambiarMandoJuego, claveImagen, conLapiz, controlesDe, extrasJrpg, mandoDe, mascaraTurbo, opcionesPs2 } from '../lib/mandoJuego'
 import { esLibro, opcionesPantallas3ds, zonaTactil, type Pantallas3ds, type PrincipalDS } from '../emulador/pantallasDS'
 import type { PuntoLapiz } from '../emulador/lapizMando'
 import { siguienteVelocidad, textoVelocidad, VELOCIDADES, type Velocidad } from '../emulador/velocidad'
@@ -163,7 +165,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
   // Girada (v0.22.0): con el iPhone en vertical, el juego se coloca como en horizontal
   const girada = ajustes.girarPantalla !== 'no' && orientacionIPhone === 'vertical'
   const orientacion: Orientacion = girada ? 'horizontal' : orientacionIPhone
-  const [borrador, setBorrador] = useState<{ orientacion: Orientacion; piezas: DisposicionPiezas } | null>(null)
+  const [borrador, setBorrador] = useState<{ orientacion: ClaveDisposicion; piezas: DisposicionPiezas } | null>(null)
   const [tapaCerrada, setTapaCerrada] = useState(false)
   const [estados, setEstados] = useState<ResumenEstado[] | null>(null)
   const [verEstados, setVerEstados] = useState(false)
@@ -1157,25 +1159,33 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
   }, [])
 
   editandoRef.current = !!borrador
+  // Los botones para conducir (v0.160.0), con el volante puesto y en horizontal; lo que se mueve en ellos se guarda aparte
+  const conducir = mando.volante && mando.conducir && orientacion === 'horizontal'
+  const deQue: ClaveDisposicion = conducir ? 'conducir' : orientacion
 
   // Si se gira el iPhone mientras se colocan los botones, se guarda lo hecho en la orientación de
   // antes y se sigue con la de ahora (v0.30.0): antes se guardaba en la de partida lo que se veía en la otra
   useEffect(() => {
-    if (!borrador || borrador.orientacion === orientacion) return
+    if (!borrador || borrador.orientacion === deQue) return
     const anterior = leerAjustes().mandos[id]?.disposicion ?? {}
     cambiarMandoJuego(id, { disposicion: { ...anterior, [borrador.orientacion]: borrador.piezas } })
-    setBorrador({ orientacion, piezas: anterior[orientacion] ?? {} })
-  }, [orientacion, borrador, id])
+    setBorrador({ orientacion: deQue, piezas: anterior[deQue] ?? {} })
+  }, [deQue, borrador, id])
 
-  const colocaciones = borrador?.piezas ?? ajustes.mandos[id]?.disposicion?.[orientacion]
+  const colocaciones = borrador?.piezas ?? ajustes.mandos[id]?.disposicion?.[deQue]
   /** Las herramientas también se mueven (v0.35.0): su nombre para el editor y, si se han movido, su sitio */
   const piezaHerramienta = (p: Pieza) => ({ 'data-pieza': p, style: colocaciones?.[p] ? (estiloPieza(colocaciones[p]!, orientacion) as React.CSSProperties) : undefined })
+
+  const centrarVolante = () => {
+    if (mando.volante) avisar(volante.centrar() ? 'Volante centrado' : 'El iPhone no está dando su movimiento')
+    else avisar('El volante se activa en Menú, Mando')
+  }
 
   const editarBotones = () => {
     setVerMando(false)
     setMenu(false)
-    setBorrador({ orientacion, piezas: ajustes.mandos[id]?.disposicion?.[orientacion] ?? {} })
-    registrar('info', 'Editar los botones', { orientacion })
+    setBorrador({ orientacion: deQue, piezas: ajustes.mandos[id]?.disposicion?.[deQue] ?? {} })
+    registrar('info', 'Editar los botones', { orientacion: deQue })
   }
 
   const terminarEdicion = () => {
@@ -1246,6 +1256,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
   const reparto = useMemo(() => repartoDe(ajustes, id, sistema, modelo), [ajustes, id, sistema, modelo])
   useEffect(() => sesion.current?.ponerReparto(reparto), [reparto, cargando])
   useEffect(() => sesion.current?.ponerGatillosPs2(mando.gatillos), [mando.gatillos, cargando])
+  useVolante(sesion, mando.volante && !cargando, mando.gradosVolante, avisar)
   // Código del disco de PlayStation (v0.51.0), para sus trucos
   const [serie, setSerie] = useState<string | undefined>(undefined)
   const avisoMando = useRef(false)
@@ -1327,6 +1338,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
         if (pantallas === 'grande' || pantallas === 'una') cambiarPrincipal()
         else avisar('Cambiar de pantalla es para «Grande y pequeña» y «Solo una» (Menú, Pantalla)')
       }
+      else if (f === 'centrar') centrarVolante()
       else if (mando.jrpg) cambiarCorrer()
     }
   }
@@ -1425,7 +1437,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
   return (
     <div className={`giro ${girada ? `girada ${ajustes.girarPantalla}` : ''}`} data-giro={girada ? (ajustes.girarPantalla === 'derecha' ? 90 : -90) : 0}>
     <div
-      className={`juego ${controles.nitido && !siempreSuave(sistema, controles) ? '' : 'suave'} ${unaMano ? 'una-mano' : ''} ${controles.pantallaGrande ? 'grande' : ''} ${mando.jrpg ? 'jrpg' : ''} ${conMando ? 'con-mando' : ''} ${tapado ? 'tapado' : ''} ${soloImagen ? 'solo-imagen' : ''}`}
+      className={`juego ${controles.nitido && !siempreSuave(sistema, controles) ? '' : 'suave'} ${unaMano && !conducir ? 'una-mano' : ''} ${conducir ? 'conducir' : ''} ${controles.pantallaGrande ? 'grande' : ''} ${mando.jrpg && !conducir ? 'jrpg' : ''} ${conMando ? 'con-mando' : ''} ${tapado ? 'tapado' : ''} ${soloImagen ? 'solo-imagen' : ''}`}
       onPointerDownCapture={(e) => {
         // En la DS y la 3DS, la imagen es la pantalla táctil y se toca para jugar (v0.51.8): solo fuera de ella. Se
         // mira el sitio y no lo tocado (v0.91.0), porque la capa de los botones está encima de la imagen
@@ -1480,7 +1492,18 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
       <Mando
         hombros={hombros}
         cuatro={cuatro}
-        jrpg={mando.jrpg ? { menu: mando.menu, extras: extrasJrpg(sistema, mando.menu, mando.aceptar), grande: mando.aceptar } : undefined}
+        conducir={
+          conducir
+            ? {
+                acelerar: [mando.acelerar, nombreEnConsola(sistema, mando.acelerar)],
+                frenar: [mando.frenar, nombreEnConsola(sistema, mando.frenar)],
+                otros: botonesCara(sistema)
+                  .filter((b) => b !== mando.acelerar && b !== mando.frenar)
+                  .map((b) => [b, nombreEnConsola(sistema, b)]),
+              }
+            : undefined
+        }
+        jrpg={mando.jrpg && !conducir ? { menu: mando.menu, extras: extrasJrpg(sistema, mando.menu, mando.aceptar), grande: mando.aceptar } : undefined}
         cuatroDirecciones={mando.jrpg && mando.direcciones === 4}
         turbo={turbo}
         tres={SISTEMAS[sistema].tresBotones}
@@ -1502,7 +1525,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
         colocaciones={colocaciones}
         orientacion={orientacion}
         editando={!!borrador}
-        correr={mando.jrpg ? { activo: corriendo, boton: mando.correr, alCambiar: cambiarCorrer } : undefined}
+        correr={mando.jrpg && !conducir ? { activo: corriendo, boton: mando.correr, alCambiar: cambiarCorrer } : undefined}
         tactil={esTactil ? { lienzo, alTocar: (x, y) => sesion.current?.ponerPuntero(x, y) } : undefined}
         alCambiar={(m) => sesion.current?.ponerBotonesTactil(m)} alToque={() => {
         // Safari solo deja sonar después de un toque: se reintenta en cada uno hasta que suena
@@ -1523,6 +1546,11 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
         <Menu size={22} />
       </button>
       <div className="herramientas derecha" {...piezaHerramienta('herramientas')}>
+        {conducir && (
+          <button className="herramienta centrar-volante" aria-label="Centrar el volante" onClick={centrarVolante}>
+            <LocateFixed size={20} />
+          </button>
+        )}
         {conRebobinado && (
         <button
           className={`herramienta ${rebobinando ? 'activa' : ''}`}

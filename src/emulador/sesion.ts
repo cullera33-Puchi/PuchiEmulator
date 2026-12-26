@@ -1335,7 +1335,8 @@ export class Sesion {
         if (p[0] || p[1]) return p
       }
     }
-    return [0, 0]
+    // El iPhone como volante (v0.160.0): con la palanca suelta. Si se mueve, manda ella
+    return lado ? [0, 0] : [this.giro, 0]
   }
 
   /**
@@ -1367,6 +1368,15 @@ export class Sesion {
     this.palancaTactil[lado] = [x, y]
     // Soltarla (también al pasar a segundo plano) no cuenta como tocar
     if (x || y) this.ultimaActividad = Date.now()
+    this.enviarEntrada()
+  }
+
+  /** Lo girado que va el iPhone como volante, de -1 a 1 (v0.160.0) */
+  private giro = 0
+
+  ponerVolante(giro: number): void {
+    if (giro === this.giro) return
+    this.giro = giro
     this.enviarEntrada()
   }
 

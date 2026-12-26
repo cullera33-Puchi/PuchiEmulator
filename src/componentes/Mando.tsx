@@ -13,6 +13,9 @@ import { estiloPieza, type DisposicionPiezas, type Orientacion, type Pieza } fro
 import { fraccionEn, giroDe, vectorJuego } from '../lib/giro'
 import { vibrar } from '../lib/vibracion'
 
+/** El botón de la consola que lleva y su nombre */
+type Pedal = [boton: NombreBoton, nombre: string]
+
 interface Props {
   hombros: boolean
   /** X e Y además de A y B, en rombo (Super Nintendo) */
@@ -94,6 +97,11 @@ interface Props {
    * Y a la derecha, como en la consola. Necesita `palancasPsx` para la palanca
    */
   n3ds?: boolean
+  /**
+   * Para conducir girando el iPhone (v0.160.0): acelerador y freno grandes, uno para cada pulgar, y los demás botones,
+   * pequeños. Sin palancas: la izquierda es el propio iPhone. En la Nintendo 64, que no tiene otra cosa para los menús, sigue
+   */
+  conducir?: { acelerar: Pedal; frenar: Pedal; otros: [NombreBoton, string][] }
   /** PS Vita (v0.94.0): como la PlayStation 2, con L y R sencillos */
   vita?: boolean
 }
@@ -203,9 +211,15 @@ const BOTONES_C: [NombreBoton, string, string, typeof ChevronUp][] = [
   ['C_ABAJO', 'c-abajo', 'C abajo', ChevronDown],
 ]
 
-export function Mando({ hombros, cuatro, alCambiar, alToque, tactil, jrpg, cuatroDirecciones, correr, turbo = 0, colocaciones, orientacion = 'vertical', editando, tres, seis, neogeo, arcade, saturn, etiquetas, sinSelect, n64, psx, palancasPsx, ps2, gc, dc, psp, n3ds, vita }: Props) {
+export function Mando({ hombros, cuatro, alCambiar, alToque, tactil, jrpg, cuatroDirecciones, correr, turbo = 0, colocaciones, orientacion = 'vertical', editando, tres, seis, neogeo, arcade, saturn, etiquetas, sinSelect, n64, psx, palancasPsx, ps2, gc, dc, psp, n3ds, vita, conducir }: Props) {
   // Lo que pone en cada botón: el nombre de la consola o, si no, el de libretro
   const nombre = (b: NombreBoton) => (saturn ? ETIQUETAS_SATURN[b] : etiquetas?.[b as 'A']) ?? (b === 'START' ? 'Start' : b)
+  // Los botones para conducir: el símbolo de la PlayStation, la flecha de la Nintendo 64 o la letra
+  const dibujo = (b: NombreBoton, letra: string): ReactNode => {
+    const Flecha = BOTONES_C.find(([c]) => c === b)?.[3]
+    if (Flecha) return <Flecha size={20} />
+    return ((psx || psp || vita) && SIMBOLOS_PSX.find(([c]) => c === b)?.[3]) || letra
+  }
   // Atributos de cada pieza: su nombre (para el editor) y, si se ha movido, su sitio y su tamaño
   const pieza = (p: Pieza) => ({ 'data-pieza': p, style: colocaciones?.[p] ? (estiloPieza(colocaciones[p]!, orientacion) as React.CSSProperties) : undefined })
   const raiz = useRef<HTMLDivElement>(null)
@@ -490,7 +504,7 @@ export function Mando({ hombros, cuatro, alCambiar, alToque, tactil, jrpg, cuatr
       onContextMenu={(e) => e.preventDefault()}
       data-testid="mando"
     >
-      {n64 || arcade || (palancasPsx && !ps2 && !gc && !dc && !psp && !n3ds && !vita) ? (
+      {n64 || arcade || (palancasPsx && !conducir && !ps2 && !gc && !dc && !psp && !n3ds && !vita) ? (
         <div ref={cruceta} className={`control cruceta palanca ${arcade ? 'arcade' : ''}`} aria-label={palancasPsx ? 'Palanca izquierda' : 'Palanca'} data-testid="palanca" {...pieza('cruceta')}>
           <span ref={aros[0]} className="aro">
             <span ref={pomos[0]} className="pomo" />
@@ -505,7 +519,15 @@ export function Mando({ hombros, cuatro, alCambiar, alToque, tactil, jrpg, cuatr
         </div>
       )}
 
-      {n64 ? (
+      {conducir ? (
+        <div className="otros-botones" {...pieza('botones')}>
+          {conducir.otros.map(([b, letra]) => (
+            <span key={b} data-boton={b} className="control" role="button" aria-label={letra}>
+              {dibujo(b, letra)}
+            </span>
+          ))}
+        </div>
+      ) : n64 ? (
         <div className="botones-accion n64" {...pieza('botones')}>
           {BOTONES_C.map(([b, clase, etiqueta, Icono]) => (
             <span key={b} data-boton={b} className={`control c ${clase}`} role="button" aria-label={etiqueta}>
@@ -632,7 +654,7 @@ export function Mando({ hombros, cuatro, alCambiar, alToque, tactil, jrpg, cuatr
       </div>
       )}
 
-      {palancasPsx && (ps2 || gc || dc || psp || n3ds || vita) && (
+      {!conducir && palancasPsx && (ps2 || gc || dc || psp || n3ds || vita) && (
         <div ref={palancaIzq} className="control palanca-izquierda palanca" aria-label={gc || dc || psp || n3ds ? 'Palanca' : 'Palanca izquierda'} data-testid="palanca-izquierda" {...pieza('palancaIzq')}>
           <span ref={aros[0]} className="aro">
             <span ref={pomos[0]} className="pomo" />
@@ -640,7 +662,7 @@ export function Mando({ hombros, cuatro, alCambiar, alToque, tactil, jrpg, cuatr
         </div>
       )}
 
-      {palancasPsx && !dc && !psp && !n3ds && (
+      {!conducir && palancasPsx && !dc && !psp && !n3ds && (
         <div ref={palancaDer} className="control palanca-derecha palanca" aria-label={gc ? 'Palanca C' : 'Palanca derecha'} data-testid="palanca-derecha" {...pieza('palanca')}>
           <span ref={aros[1]} className="aro">
             <span ref={pomos[1]} className="pomo">
@@ -649,6 +671,14 @@ export function Mando({ hombros, cuatro, alCambiar, alToque, tactil, jrpg, cuatr
           </span>
         </div>
       )}
+
+      {conducir &&
+        (['frenar', 'acelerar'] as const).map((p) => (
+          <span key={p} data-boton={conducir[p][0]} className={`control pedal ${p}`} role="button" aria-label={p === 'acelerar' ? 'Acelerar' : 'Frenar'} {...pieza(p)}>
+            <span className="letra">{dibujo(...conducir[p])}</span>
+            <span className="leyenda">{p === 'acelerar' ? 'Acelerar' : 'Frenar'}</span>
+          </span>
+        ))}
 
       {hombros && (
         <>

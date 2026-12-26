@@ -4,7 +4,7 @@
  * pantalla (así sirve en cualquier iPhone) y su escala. Desde la v0.35.0 también las herramientas:
  * guardar y cargar, las de la derecha (rebobinar, soplar y avance rápido) y el menú.
  */
-export const PIEZAS = ['cruceta', 'botones', 'l', 'r', 'select', 'start', 'guardar', 'herramientas', 'menu', 'palanca', 'palancaIzq'] as const
+export const PIEZAS = ['cruceta', 'botones', 'l', 'r', 'select', 'start', 'guardar', 'herramientas', 'menu', 'palanca', 'palancaIzq', 'acelerar', 'frenar'] as const
 export type Pieza = (typeof PIEZAS)[number]
 
 export interface Colocacion {
@@ -22,6 +22,8 @@ export interface Colocacion {
 
 export type DisposicionPiezas = Partial<Record<Pieza, Colocacion>>
 export type Orientacion = 'vertical' | 'horizontal'
+/** Lo movido con los botones para conducir (v0.160.0) va aparte: son otras piezas y otros sitios */
+export type ClaveDisposicion = Orientacion | 'conducir'
 
 export const ESCALA_MIN = 0.6
 export const ESCALA_MAX = 1.8

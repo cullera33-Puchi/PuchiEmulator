@@ -11,8 +11,9 @@ import { admiteSeis, SISTEMAS, type Sistema } from './sistemas'
 import { clavePsx, factorDc, factorN64, factorPs2, factorPsp, OPCION_RESOLUCION_GC, OPCION_RESOLUCION_PS2, opcionesGc } from './resolucion'
 import { bit, type NombreBoton } from '../emulador/botones'
 import type { PrincipalDS } from '../emulador/pantallasDS'
-import type { DisposicionPiezas, Orientacion } from './disposicionMando'
+import type { ClaveDisposicion, DisposicionPiezas } from './disposicionMando'
 import type { Reparto } from './mandoFisico'
+import { GRADOS_VOLANTE, type GradosVolante } from '../emulador/volante'
 
 /** L, en la Saturn: su Z */
 export type BotonMenu = 'X' | 'Y' | 'L' | 'START' | 'SELECT'
@@ -50,6 +51,15 @@ export interface MandoJuego {
    * lo apretados que van, como los botones con presión del DualShock 2. L2 y R2 pasan a L3 y R3
    */
   gatillos: boolean
+  /** El iPhone como volante (v0.160.0): girarlo mueve la palanca izquierda a los lados */
+  volante: boolean
+  /** Grados a cada lado para el giro completo */
+  gradosVolante: GradosVolante
+  /** Con el volante y en horizontal, acelerador y freno grandes, uno para cada pulgar (v0.160.0, petición del usuario) */
+  conducir: boolean
+  /** Qué botón de la consola es cada pedal */
+  acelerar: NombreBoton
+  frenar: NombreBoton
 }
 
 /**
@@ -76,7 +86,7 @@ export type MandoGuardado = Partial<MandoJuego & ControlesMando> & {
   /** Qué hace cada botón del mando Bluetooth o USB, solo en este juego (v0.91.0) */
   reparto?: Reparto
   /** Botones movidos por el usuario, por orientación (v0.20.0) */
-  disposicion?: Partial<Record<Orientacion, DisposicionPiezas>>
+  disposicion?: Partial<Record<ClaveDisposicion, DisposicionPiezas>>
 }
 
 /** Los de carreras: ahí cada imagen cuenta, así que el ahorro automático viene quitado (v0.134.0, petición del usuario) */
@@ -226,26 +236,53 @@ export const otroAceptar = (b: BotonAceptar): 'A' | 'B' => (b === 'A' ? 'B' : 'A
 export function mandoPorDefecto(sistema: Sistema): MandoJuego {
   // PlayStation (v0.74.0): ✕ para aceptar y ○ para correr, como en la mayoría de los juegos europeos
   const aceptar = aceptarDe(sistema)[0]
-  return { jrpg: false, menu: SISTEMAS[sistema].cuatroBotones || SISTEMAS[sistema].saturn ? 'X' : 'START', correr: otroAceptar(aceptar), aceptar, direcciones: 8, palancas: false, seis: false, arcade: false, lapiz: conLapiz(sistema), gatillos: false }
+  return { jrpg: false, menu: SISTEMAS[sistema].cuatroBotones || SISTEMAS[sistema].saturn ? 'X' : 'START', correr: otroAceptar(aceptar), aceptar, direcciones: 8, palancas: false, seis: false, arcade: false, lapiz: conLapiz(sistema), gatillos: false, volante: false, gradosVolante: 30, conducir: true, ...pedalesDe(sistema) }
 }
 
 /** El mando de un juego, con lo que no valga para su consola cambiado por lo de por defecto. */
 export function mandoDe(mandos: Ajustes['mandos'], juegoId: string, sistema: Sistema): MandoJuego {
   const base = mandoPorDefecto(sistema)
   const guardado = mandos[juegoId] ?? {}
+  const palancas = (!!SISTEMAS[sistema].psx && !!guardado.palancas) || !!SISTEMAS[sistema].ps2 || !!SISTEMAS[sistema].gc || !!SISTEMAS[sistema].dc || !!SISTEMAS[sistema].psp || !!SISTEMAS[sistema].n3ds || !!SISTEMAS[sistema].vita
   return {
     jrpg: admiteJrpg(sistema) && (guardado.jrpg ?? base.jrpg),
     menu: guardado.menu && menusDe(sistema).includes(guardado.menu) ? guardado.menu : base.menu,
     correr: correrGuardado(guardado, sistema) ?? base.correr,
     aceptar: guardado.aceptar && aceptarDe(sistema).includes(guardado.aceptar) ? guardado.aceptar : base.aceptar,
     direcciones: guardado.direcciones === 4 ? 4 : 8,
-    palancas: (!!SISTEMAS[sistema].psx && !!guardado.palancas) || !!SISTEMAS[sistema].ps2 || !!SISTEMAS[sistema].gc || !!SISTEMAS[sistema].dc || !!SISTEMAS[sistema].psp || !!SISTEMAS[sistema].n3ds || !!SISTEMAS[sistema].vita,
+    palancas,
     seis: admiteSeis(sistema) && !!guardado.seis,
     arcade: !!SISTEMAS[sistema].neogeo && !!guardado.arcade,
     lapiz: conLapiz(sistema) && guardado.lapiz !== false,
     gatillos: !!SISTEMAS[sistema].ps2 && !!guardado.gatillos,
+    volante: conVolante(sistema, palancas) && !!guardado.volante,
+    gradosVolante: GRADOS_VOLANTE.find((g) => g === guardado.gradosVolante) ?? base.gradosVolante,
+    conducir: guardado.conducir !== false,
+    acelerar: botonesPedal(sistema).find((b) => b === guardado.acelerar) ?? base.acelerar,
+    frenar: botonesPedal(sistema).find((b) => b === guardado.frenar) ?? base.frenar,
   }
 }
+
+/** Con lo que aceleran y frenan casi todos los juegos de coches de cada consola */
+function pedalesDe(sistema: Sistema): { acelerar: NombreBoton; frenar: NombreBoton } {
+  if (SISTEMAS[sistema].dc) return { acelerar: 'R', frenar: 'L' }
+  return conSimbolos(sistema) || SISTEMAS[sistema].vita || SISTEMAS[sistema].ps2 ? { acelerar: 'B', frenar: 'Y' } : { acelerar: 'A', frenar: 'B' }
+}
+
+/** Los botones de la derecha del mando */
+export function botonesCara(sistema: Sistema): NombreBoton[] {
+  return SISTEMAS[sistema].n64 ? ['A', 'B', 'C_ARRIBA', 'C_IZQUIERDA', 'C_DERECHA', 'C_ABAJO'] : ['X', 'A', 'B', 'Y']
+}
+
+/** Los que pueden ir en un pedal: los de la derecha del mando y los que tenga arriba */
+export function botonesPedal(sistema: Sistema): NombreBoton[] {
+  const s = SISTEMAS[sistema]
+  const arriba: NombreBoton[] = s.n64 ? ['Z', 'R'] : s.gc ? ['L', 'R', 'Z'] : s.psx || s.ps2 ? ['L', 'R', 'L2', 'R2'] : ['L', 'R']
+  return [...botonesCara(sistema), ...arriba]
+}
+
+/** Se puede conducir girando el iPhone: en los juegos con palanca analógica (en PlayStation, con las suyas activadas) */
+export const conVolante = (sistema: Sistema, palancas: boolean): boolean => !!SISTEMAS[sistema].n64 || palancas
 
 /**
  * El botón de correr guardado, si vale para la consola. En PlayStation, lo guardado antes de la v0.74.0

@@ -3276,3 +3276,110 @@ body:has(.ayuda-mando) .hoja {
 .boton-texto.foco-mando {
   border-radius: 8px;
 }
+
+/* Botones para conducir girando el iPhone (v0.160.0, petición del usuario): en horizontal, acelerador y freno grandes
+   abajo, donde descansan los pulgares, con la cruceta y los demás botones, pequeños, encima. Lo que se mueve con el
+   editor lleva su sitio en `style` y manda: por eso el `:not`. */
+@container juego (orientation: landscape) {
+  .juego.conducir {
+    --alto-pedal: min(calc(142px * var(--escala)), 40cqh);
+    --base-pedal: max(calc(var(--seguro-abajo) - 8px), 10px);
+    --sobre-pedal: calc(var(--base-pedal) + var(--alto-pedal) + 10px);
+    --tam-menor: min(calc(96px * min(var(--escala), 1.1)), calc(100cqh - var(--sobre-pedal) - 138px));
+  }
+  .juego.conducir .pedal {
+    border-radius: 26px;
+    height: var(--alto-pedal);
+    align-content: center;
+    gap: 6px;
+  }
+  .juego.conducir .pedal .letra {
+    display: grid;
+    place-items: center;
+    height: 44px;
+    font-size: 30px;
+  }
+  .juego.conducir .pedal .letra svg {
+    width: 38px;
+    height: 38px;
+  }
+  .juego.conducir .pedal .leyenda {
+    font-size: 12px;
+    font-weight: 600;
+    opacity: 0.8;
+  }
+  .juego.conducir .pedal.frenar {
+    width: max(96px, calc(var(--margen-imagen) - var(--lado-izq) - 6px));
+  }
+  .juego.conducir .pedal.acelerar {
+    width: max(96px, calc(var(--margen-imagen) - var(--lado-der) - 6px));
+  }
+  .juego.conducir .pedal.frenar:not([style*='translate']) {
+    left: var(--lado-izq);
+    bottom: var(--base-pedal);
+  }
+  .juego.conducir .pedal.acelerar:not([style*='translate']) {
+    right: var(--lado-der);
+    bottom: var(--base-pedal);
+  }
+  .juego.conducir .cruceta {
+    width: var(--tam-menor) !important;
+    height: var(--tam-menor) !important;
+  }
+  .juego.conducir .cruceta:not([style*='translate']) {
+    left: var(--lado-izq) !important;
+    right: auto !important;
+    top: auto !important;
+    bottom: var(--sobre-pedal) !important;
+  }
+  .juego.conducir .otros-botones {
+    position: absolute;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    align-content: center;
+    justify-items: center;
+    gap: 4px;
+    width: var(--tam-menor);
+    height: var(--tam-menor);
+  }
+  .juego.conducir .otros-botones:not([style*='translate']) {
+    right: var(--lado-der);
+    bottom: var(--sobre-pedal);
+  }
+  .juego.conducir .otros-botones .control {
+    position: relative;
+    width: calc(var(--tam-menor) / 2 - 2px);
+    height: calc(var(--tam-menor) / 2 - 2px);
+    font-size: 17px;
+  }
+  /* Select y Start, entre las herramientas y la cruceta, como en la PlayStation 2 */
+  .juego.conducir .pequeno {
+    height: 24px;
+  }
+  .juego.conducir .pequeno:not([style*='translate']) {
+    top: 107px !important;
+    bottom: auto !important;
+  }
+  .juego.conducir .pequeno.select:not([style*='translate']) {
+    left: var(--alto-izq) !important;
+    right: auto !important;
+  }
+  .juego.conducir .pequeno.start:not([style*='translate']) {
+    left: auto !important;
+    right: var(--alto-der) !important;
+  }
+  /* Con la imagen casi a todo lo ancho no caben en las columnas: junto a los pedales, hacia dentro. Ahí se centra en el menú */
+  .juego.conducir:is([data-sistema='psp'], [data-sistema='vita'], [data-sistema='n3ds']) .pequeno:not([style*='translate']) {
+    top: auto !important;
+    bottom: var(--base-pedal) !important;
+  }
+  .juego.conducir:is([data-sistema='psp'], [data-sistema='vita'], [data-sistema='n3ds']) .pequeno.select:not([style*='translate']) {
+    left: calc(var(--lado-izq) + max(96px, var(--margen-imagen) - var(--lado-izq) - 6px) + 8px) !important;
+  }
+  .juego.conducir:is([data-sistema='psp'], [data-sistema='vita'], [data-sistema='n3ds']) .pequeno.start:not([style*='translate']) {
+    right: calc(var(--lado-der) + max(96px, var(--margen-imagen) - var(--lado-der) - 6px) + 8px) !important;
+  }
+  .juego.conducir:is([data-sistema='psp'], [data-sistema='vita'], [data-sistema='n3ds']) .centrar-volante {
+    display: none;
+  }
+}

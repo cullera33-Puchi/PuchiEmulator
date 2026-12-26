@@ -26,7 +26,7 @@ import {
 
 describe('mando para JRPG', () => {
   it('menú por defecto: X en Super Nintendo y DS, Start en GBA y Game Boy', () => {
-    expect(mandoDe({}, 'j', 'snes')).toEqual({ jrpg: false, menu: 'X', correr: 'B', aceptar: 'A', direcciones: 8, palancas: false, seis: false, arcade: false, lapiz: false, gatillos: false })
+    expect(mandoDe({}, 'j', 'snes')).toMatchObject({ jrpg: false, menu: 'X', correr: 'B', aceptar: 'A', direcciones: 8, palancas: false, seis: false, arcade: false, lapiz: false, gatillos: false })
     expect(mandoDe({}, 'j', 'nds').menu).toBe('X')
     expect(mandoDe({}, 'j', 'gba').menu).toBe('START')
     expect(mandoDe({}, 'j', 'gb').menu).toBe('START')
@@ -40,8 +40,8 @@ describe('mando para JRPG', () => {
   })
 
   it('lo guardado manda, salvo lo que no existe en esa consola', () => {
-    expect(mandoDe({ j: { jrpg: true, menu: 'Y', correr: 'Y' } }, 'j', 'snes')).toEqual({ jrpg: true, menu: 'Y', correr: 'Y', aceptar: 'A', direcciones: 8, palancas: false, seis: false, arcade: false, lapiz: false, gatillos: false })
-    expect(mandoDe({ j: { jrpg: true, menu: 'X', correr: 'Y', direcciones: 4 } }, 'j', 'gba')).toEqual({ jrpg: true, menu: 'START', correr: 'B', aceptar: 'A', direcciones: 4, palancas: false, seis: false, arcade: false, lapiz: false, gatillos: false })
+    expect(mandoDe({ j: { jrpg: true, menu: 'Y', correr: 'Y' } }, 'j', 'snes')).toMatchObject({ jrpg: true, menu: 'Y', correr: 'Y', aceptar: 'A', direcciones: 8, palancas: false, seis: false, arcade: false, lapiz: false, gatillos: false })
+    expect(mandoDe({ j: { jrpg: true, menu: 'X', correr: 'Y', direcciones: 4 } }, 'j', 'gba')).toMatchObject({ jrpg: true, menu: 'START', correr: 'B', aceptar: 'A', direcciones: 4, palancas: false, seis: false, arcade: false, lapiz: false, gatillos: false })
     // Aceptar con ○ y correr con ○ solo en PlayStation (v0.74.0)
     expect(mandoDe({ j: { jrpg: true, aceptar: 'B', correr: 'A' } }, 'j', 'snes')).toMatchObject({ aceptar: 'A', correr: 'B' })
     // Palancas analógicas solo en PlayStation (v0.38.0)
@@ -67,7 +67,7 @@ describe('mando para JRPG', () => {
   })
 
   it('PlayStation (v0.74.0): ✕ para aceptar y ○ para correr por defecto, con ○ o □ a elegir', () => {
-    expect(mandoDe({}, 'j', 'psx')).toEqual({ jrpg: false, menu: 'X', correr: 'A', aceptar: 'B', direcciones: 8, palancas: false, seis: false, arcade: false, lapiz: false, gatillos: false })
+    expect(mandoDe({}, 'j', 'psx')).toMatchObject({ jrpg: false, menu: 'X', correr: 'A', aceptar: 'B', direcciones: 8, palancas: false, seis: false, arcade: false, lapiz: false, gatillos: false })
     expect(aceptarDe('psx')).toEqual(['B', 'A'])
     expect(aceptarDe('snes')).toEqual(['A'])
     expect(correrDe('psx')).toEqual(['A', 'B', 'Y'])
@@ -299,5 +299,22 @@ describe('ahorro automático por el calor (v0.134.0)', () => {
     expect(ahorroCalorDe({ ...POR_DEFECTO, mandos: { a: { ahorroCalor: true } } }, juego('F-Zero GX'))).toBe(true)
     expect(ahorroCalorDe({ ...POR_DEFECTO, mandos: { a: { ahorroCalor: false } } }, juego('Zelda'))).toBe(false)
     expect(ahorroCalorDe({ ...POR_DEFECTO, ahorroCalor: false }, juego('Zelda'))).toBe(false)
+  })
+})
+
+describe('el iPhone como volante (v0.160.0)', () => {
+  it('solo en los juegos con palanca, apagado, y con los pedales de cada consola', () => {
+    expect(mandoDe({ j: { volante: true } }, 'j', 'snes').volante).toBe(false)
+    expect(mandoDe({ j: { volante: true } }, 'j', 'psx').volante).toBe(false)
+    expect(mandoDe({ j: { volante: true, palancas: true } }, 'j', 'psx').volante).toBe(true)
+    expect(mandoDe({}, 'j', 'ps2')).toMatchObject({ volante: false, gradosVolante: 30, conducir: true, acelerar: 'B', frenar: 'Y' })
+    expect(mandoDe({}, 'j', 'gc')).toMatchObject({ acelerar: 'A', frenar: 'B' })
+    expect(mandoDe({}, 'j', 'dc')).toMatchObject({ acelerar: 'R', frenar: 'L' })
+  })
+
+  it('lo guardado que no vale para esa consola vuelve a lo de siempre', () => {
+    const j = { volante: true, acelerar: 'R2', frenar: 'START', gradosVolante: 77 } as never
+    expect(mandoDe({ j }, 'j', 'ps2')).toMatchObject({ acelerar: 'R2', frenar: 'Y', gradosVolante: 30 })
+    expect(mandoDe({ j }, 'j', 'gc')).toMatchObject({ acelerar: 'A', frenar: 'B' })
   })
 })

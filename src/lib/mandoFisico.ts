@@ -10,11 +10,11 @@
  */
 import { bit, botonesDeMando, botonesDeMandoGc, ZONA_PALANCA, type AjustePalanca, type NombreBoton } from '../emulador/botones'
 import { cambiarAjustes, leerAjustes, type Ajustes } from './ajustes'
-import { botonesTurbo, ETIQUETAS_SATURN, ETIQUETAS_SEIS, mandoDe } from './mandoJuego'
+import { botonesTurbo, conVolante, ETIQUETAS_SATURN, ETIQUETAS_SEIS, mandoDe } from './mandoJuego'
 import { consolaDe, SISTEMAS, type Consola, type Sistema } from './sistemas'
 
 /** Lo que hace la app con un botón, fuera del juego */
-export type FuncionMando = 'menu' | 'guardar' | 'cargar' | 'avance' | 'avance-mantener' | 'lenta' | 'correr' | 'pantalla' | 'soplar'
+export type FuncionMando = 'menu' | 'guardar' | 'cargar' | 'avance' | 'avance-mantener' | 'lenta' | 'correr' | 'pantalla' | 'soplar' | 'centrar'
 /** Lo que hace un botón del mando: uno de la consola, el mismo con turbo, algo de la app o nada */
 export type Destino = NombreBoton | `turbo:${NombreBoton}` | `app:${FuncionMando}` | 'nada'
 /** Por botón de la distribución estándar (`MANDO`); los que no están hacen lo de siempre */
@@ -86,6 +86,7 @@ export const NOMBRE_FUNCION: Record<FuncionMando, string> = {
   correr: 'Correr',
   pantalla: 'Cambiar la pantalla grande',
   soplar: 'Soplar',
+  centrar: 'Centrar el volante',
 }
 
 /**
@@ -175,6 +176,7 @@ export function destinosDe(sistema: Sistema, c: Contexto): GrupoDestinos[] {
   if (c.jrpg) funciones.push('correr')
   if (SISTEMAS[sistema].tactil && !SISTEMAS[sistema].vita) funciones.push('pantalla')
   if (sistema === 'nds') funciones.push('soplar')
+  if (conVolante(sistema, c.palancas)) funciones.push('centrar')
   return [
     { titulo: 'Botones de la consola', opciones: botonesConsola(sistema, c).map((b) => [b, nombreEnConsola(sistema, b, c.seis)]) },
     { titulo: 'Con turbo', opciones: botonesTurbo(sistema, c.seis).map((b) => [`turbo:${b}`, `${nombreEnConsola(sistema, b, c.seis)} con turbo`]) },

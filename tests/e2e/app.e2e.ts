@@ -367,6 +367,163 @@ test.describe('en horizontal, nada encima de la imagen (v0.91.0; todas las conso
     })
 })
 
+// El iPhone como volante y los botones para conducir (v0.160.0), con el movimiento imitado
+test.describe('el iPhone como volante (v0.160.0)', () => {
+  test.use({ viewport: { width: 874, height: 402 } })
+
+  /** Como en Safari: hay que pedirlo en un toque. Guarda lo último que se manda al hilo del juego */
+  const preparar = (page: Page) =>
+    page.addInitScript(() => {
+      localStorage.setItem('puchiemulator-zona-segura', JSON.stringify({ vertical: { arriba: 62, abajo: 34, izquierda: 0, derecha: 0 }, horizontal: { arriba: 0, abajo: 20, izquierda: 62, derecha: 62 } }))
+      const w = window as unknown as { __grados: number; __pedido: string; __mandado: unknown }
+      w.__grados = 90
+      Object.defineProperty(window, 'orientation', { configurable: true, get: () => w.__grados })
+      w.__pedido = ''
+      Object.assign(DeviceMotionEvent, {
+        requestPermission: async () => {
+          if (w.__pedido !== 'granted' && !navigator.userActivation.isActive) throw new DOMException('sin toque', 'NotAllowedError')
+          return (w.__pedido = 'granted')
+        },
+      })
+      const enviar = Worker.prototype.postMessage as (this: Worker, ...a: unknown[]) => void
+      Worker.prototype.postMessage = function (this: Worker, ...a: unknown[]) {
+        const buscar = (x: unknown, n = 0): void => {
+          if (!x || typeof x !== 'object' || n > 4 || ArrayBuffer.isView(x)) return
+          if (Array.isArray((x as { palanca?: unknown }).palanca)) w.__mandado = { palanca: (x as { palanca: number[] }).palanca, mascara: (x as { mascara: number }).mascara }
+          else for (const v of Object.values(x)) buscar(v, n + 1)
+        }
+        buscar(a[0])
+        return enviar.apply(this, a)
+      } as typeof Worker.prototype.postMessage
+    })
+  /** Gira el iPhone a la derecha tantos grados, con la isla a la izquierda y la pantalla un poco echada hacia atrás */
+  const girar = (page: Page, grados: number) =>
+    page.evaluate((g) => {
+      const a = ((180 + g) * Math.PI) / 180
+      const gravedad = { x: Math.cos(a) * 8, y: Math.sin(a) * 8, z: -5.6 }
+      window.dispatchEvent(new DeviceMotionEvent('devicemotion', { accelerationIncludingGravity: gravedad, acceleration: { x: 0, y: 0, z: 0 } }))
+    }, grados)
+  const mandado = (page: Page) => page.evaluate(() => (window as unknown as { __mandado?: { palanca: number[]; mascara: number } }).__mandado)
+
+  test('PlayStation 2: girar el iPhone mueve la palanca, se centra, y los pedales aceleran y frenan', async ({ page, browserName }) => {
+    test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+    test.setTimeout(90_000)
+    await preparar(page)
+    await page.goto('/')
+    await selector(page).setInputFiles(rom('prueba-ps2.iso'))
+    await entrar(page, 'PlayStation 2')
+    await page.getByRole('button', { name: /^prueba-ps2, PlayStation 2/ }).first().click()
+    await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+    await expect(page.getByTestId('palanca-izquierda')).toBeVisible()
+    // Se activa en Menú, Mando
+    const abrirMando = async () => {
+      await page.getByRole('button', { name: 'Menú', exact: true }).click()
+      await page.getByRole('button', { name: /^Mando/ }).click()
+    }
+    await abrirMando()
+    await page.getByRole('switch', { name: 'Girar el iPhone como un volante' }).click()
+    await expect(page.getByRole('switch', { name: 'Botones para conducir' })).toHaveAttribute('aria-checked', 'true')
+    await girar(page, 12)
+    await expect(page.getByTestId('volante-ahora')).toHaveText('12 grados a la derecha')
+    await page.getByTestId('volante-ahora').scrollIntoViewIfNeeded()
+    await page.screenshot({ path: test.info().outputPath('volante-ajustes.png') })
+    await page.getByRole('button', { name: 'Volver al menú' }).click()
+    await page.getByRole('button', { name: 'Seguir jugando' }).click()
+    // A la derecha a fondo, a la izquierda a medias y recto
+    await expect(async () => {
+      await girar(page, 40)
+      expect((await mandado(page))?.palanca).toEqual([1, 0])
+    }).toPass({ timeout: 10_000 })
+    await girar(page, -15.75)
+    await expect.poll(async () => (await mandado(page))?.palanca[0]).toBeCloseTo(-0.5, 1)
+    await page.getByRole('button', { name: 'Centrar el volante' }).click()
+    await expect.poll(async () => (await mandado(page))?.palanca).toEqual([0, 0])
+    // Los pedales: ✕ y □. Sin palancas en la pantalla, con ○ y △ pequeños
+    await expect(page.getByTestId('palanca-izquierda')).toHaveCount(0)
+    for (const [nombre, bit] of [['Acelerar', 1 << 0], ['Frenar', 1 << 1]] as const) {
+      const c = (await page.getByTestId('mando').getByRole('button', { name: nombre }).boundingBox())!
+      expect(c.width).toBeGreaterThan(90)
+      expect(c.height).toBeGreaterThan(120)
+      await page.mouse.move(c.x + c.width / 2, c.y + c.height / 2)
+      await page.mouse.down()
+      await expect.poll(async () => (await mandado(page))?.mascara).toBe(bit)
+      await page.mouse.up()
+      await expect.poll(async () => (await mandado(page))?.mascara).toBe(0)
+    }
+    await expect(page.locator('.otros-botones .control')).toHaveCount(2)
+    await page.screenshot({ path: test.info().outputPath('volante-ps2.png') })
+    // Se cambia el pedal, y sin los botones para conducir vuelven los de siempre
+    await abrirMando()
+    await page.getByRole('radiogroup', { name: 'Acelerar con' }).getByRole('radio', { name: 'R2' }).click()
+    await page.getByRole('button', { name: 'Volver al menú' }).click()
+    await page.getByRole('button', { name: 'Seguir jugando' }).click()
+    await expect(page.getByTestId('mando').getByRole('button', { name: 'Acelerar' })).toHaveText('R2Acelerar')
+    await expect(page.locator('.otros-botones .control')).toHaveCount(3)
+    await abrirMando()
+    await page.getByRole('switch', { name: 'Botones para conducir' }).click()
+    await page.getByRole('button', { name: 'Volver al menú' }).click()
+    await page.getByRole('button', { name: 'Seguir jugando' }).click()
+    await expect(page.getByTestId('palanca-izquierda')).toBeVisible()
+    // Al abrir la app otra vez hace falta un toque: se pide con el primero
+    await page.reload()
+    await entrar(page, 'PlayStation 2')
+    await page.getByRole('button', { name: /^prueba-ps2, PlayStation 2/ }).first().click()
+    await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+    await expect(async () => {
+      await page.mouse.click(437, 200)
+      await girar(page, 40)
+      expect((await mandado(page))?.palanca).toEqual([1, 0])
+    }).toPass({ timeout: 15_000 })
+    const registro = () => page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
+    await expect.poll(registro, { timeout: 15_000 }).toContain('Volante con el iPhone')
+    expect(await registro()).not.toContain('El emulador ha fallado')
+  })
+
+  // Las demás consolas: los pedales no pisan nada ni caen bajo la isla, en ninguno de los dos lados
+  for (const { ficheros, consola, tapa } of [
+    { ficheros: ['prueba-ps2.iso'], consola: 'PlayStation 2', tapa: 14 },
+    { ficheros: ['prueba-gc.iso'], consola: 'GameCube', tapa: 14 },
+    { ficheros: ['prueba-escena.z64'], consola: 'Nintendo 64', tapa: 14 },
+    { ficheros: ['prueba-dc.gdi', 'prueba-dc-01.bin', 'prueba-dc-02.raw', 'prueba-dc-03.bin'], consola: 'Dreamcast', tapa: 14 },
+    { ficheros: ['prueba-psp.iso'], consola: 'PSP', tapa: 150 },
+    { ficheros: ['prueba-vita.zip'], consola: 'PS Vita', tapa: 150 },
+    { ficheros: ['prueba-3ds.3ds'], consola: 'Nintendo 3DS', tapa: 150 },
+    { ficheros: ['prueba-psx.cue', 'prueba-psx.bin'], consola: 'PlayStation', tapa: 14 },
+  ])
+    test(`${consola}: los botones para conducir, en su sitio`, async ({ page, browserName }) => {
+      test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+      test.setTimeout(90_000)
+      await preparar(page)
+      await page.goto('/')
+      await selector(page).setInputFiles(ficheros.map(rom))
+      await expect(page.getByText(/añadido/i)).toBeVisible({ timeout: 30_000 })
+      await entrar(page, consola)
+      await page.locator('.capa:not(.fondo)').getByRole('button', { name: /^prueba/i }).first().click()
+      await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+      await page.getByRole('button', { name: 'Menú', exact: true }).click()
+      await page.getByRole('button', { name: /^Mando/ }).click()
+      if (consola === 'PlayStation') await page.getByRole('switch', { name: 'Palancas analógicas' }).click()
+      await page.getByRole('switch', { name: 'Girar el iPhone como un volante' }).click()
+      await page.getByRole('button', { name: 'Volver al menú' }).click()
+      await page.getByRole('button', { name: 'Seguir jugando' }).click()
+      for (const isla of ['izquierda', 'derecha'] as const) {
+        await page.evaluate((g) => {
+          ;(window as unknown as { __grados: number }).__grados = g
+          window.dispatchEvent(new Event('orientationchange'))
+          window.dispatchEvent(new Event('resize'))
+        }, isla === 'izquierda' ? 90 : -90)
+        await expect(page.locator('html')).toHaveAttribute('data-isla', isla)
+        await page.waitForTimeout(600)
+        await page.screenshot({ path: test.info().outputPath(`conducir-${isla}.png`) })
+        const { nombres, fuera, encima, pisadas } = await page.evaluate(piezasDelMando, isla)
+        expect(nombres).toEqual(expect.arrayContaining(['acelerar', 'frenar', 'cruceta', 'botones', 'menu', 'herramientas', 'start']))
+        expect(fuera, `fuera de la pantalla, isla a la ${isla}`).toEqual([])
+        expect(pisadas, `piezas que se pisan, isla a la ${isla}`).toEqual([])
+        for (const n of nombres) expect(encima[n], `${n} encima de la imagen, isla a la ${isla}`).toBeLessThanOrEqual(tapa)
+      }
+    })
+})
+
 // Con el mando para juegos de rol, en las dos orientaciones y con una o dos manos (v0.111.0)
 test.describe('mando para juegos de rol en Saturn y Dreamcast (v0.111.0)', () => {
   test.use({ viewport: { width: 402, height: 874 } })

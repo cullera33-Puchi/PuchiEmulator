@@ -28,6 +28,8 @@ const NOMBRE: Record<Pieza, string> = {
   menu: 'Menú',
   palanca: 'Palanca derecha',
   palancaIzq: 'Palanca izquierda',
+  acelerar: 'Acelerador',
+  frenar: 'Freno',
 }
 
 /**
