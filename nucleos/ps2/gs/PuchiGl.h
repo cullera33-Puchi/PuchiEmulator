@@ -57,6 +57,7 @@ namespace PuchiGl
 	//hacen de una vez (v0.138.0, en PuchiGl.cpp, las esperas). La copia, para el dibujo siguiente, a la textura enlazada
 	extern bool g_esperas;
 	extern bool g_porCuadros;	//(v0.141.0)
+	extern bool g_esperaRapida;	//(v0.156.0)
 	extern bool g_profundidadJusta;	//(v0.141.0)
 	void ConProfundidad();
 	extern bool g_subidaEntera;	//glTexSubImage2D da la textura entera, con su medida (v0.141.0)

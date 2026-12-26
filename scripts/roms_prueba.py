@@ -2201,6 +2201,32 @@ def _ps2_alfa_nula() -> list:
             (0x4E, 140 | 1 << 32), (0x47, 0x30000)]
 
 
+# Vértices que no dibujan (v0.156.0), como los objetos que Gran Turismo 4 y Los Simpson descartan por estar fuera de la
+# pantalla: llegan con XYZ3, que mete el vértice en la cola sin pintar el triángulo, y son más de la mitad de los que mandan. La
+# app se salta las tandas largas y rehace solo el final de la cola. Aquí, el cuadrado en rojo y encima seis franjas verdes, cada
+# una detrás de una tanda larga de vértices rojos que no dibujan y con parte de sus propios vértices también sin dibujar: tres en
+# tira (tandas de 10, 11 y 12, con los dos primeros vértices de la franja dentro) y tres con triángulos sueltos (tandas de 9, 13
+# y 17, con ninguno, uno o dos dentro). El verde lo pone el último vértice de la tanda y los que dibujan no lo repiten. Si la
+# cola o el color no quedan como recorriéndolos uno a uno, alguna franja se queda roja
+def _ps2_descartados() -> list:
+    q = 0x3F800000 << 32
+    rojo, verde = 0x800000FF | q, 0x8000FF00 | q
+    xy = lambda x, y: y << 20 | x << 4
+    basura = lambda n: [par for k in range(n) for par in ((0x01, rojo), (0x0D, xy(8 + 6 * k, 8 + (k & 3))))]
+    lista = [(0x00, 6), (0x01, rojo), (0x05, xy(240, 144)), (0x05, xy(400, 304))]
+    for i in range(6):
+        y0, y1 = 144 + 27 * i, min(304, 171 + 27 * i)
+        if i < 3:
+            # Tira: los dos de arriba no dibujan y los dos de abajo cierran un triángulo cada uno
+            lista += [(0x00, 4 | 1 << 3)] + basura(8 + i) + [(0x01, verde), (0x0D, xy(240, y0)), (0x0D, xy(400, y0)), (0x05, xy(240, y1)), (0x05, xy(400, y1))]
+        else:
+            # Sueltos: de los seis vértices de los dos triángulos, los primeros j van sin dibujar
+            j = i - 3
+            puntos = [xy(240, y0), xy(400, y0), xy(240, y1), xy(400, y0), xy(240, y1), xy(400, y1)]
+            lista += [(0x00, 3 | 1 << 3)] + basura(9 + 3 * j) + [(0x01, verde)] + [(0x0D if k < j else 0x05, v) for k, v in enumerate(puntos)]
+    return lista + [(0x00, 6)]
+
+
 def _ps2_campos() -> list:
     """Media imagen por campo (v0.145.0), como Gran Turismo 4: 224 líneas, con todo media línea más arriba en los impares (lo
     pone el programa en el XYOFFSET, la tercera orden). La tele bajaba esos media línea; la app los enseñaba en el mismo sitio y
@@ -2429,6 +2455,8 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
         paquete = _ps2_ad(PS2_GIF[:10] + _ps2_alfa_nula(), eop=True)
     if truco == 'campos':
         paquete = _ps2_ad(_ps2_campos(), eop=True)
+    if truco == 'descartados':
+        paquete = _ps2_ad(PS2_GIF[:10] + _ps2_descartados(), eop=True)
     if truco in ('capas', 'vanas'):
         paquete = _ps2_ad(_ps2_capas(truco == 'vanas'), eop=True)
     if truco in ('sombras', 'tiras', 'tira-suelta'):
@@ -2706,7 +2734,7 @@ def main() -> None:
     # imagen, las imágenes pequeñas dibujadas a la vez que la pantalla y las páginas borradas a medias (v0.138.0)
     # y las sombras contadas en el alfa y la imagen suavizada por tiras de Jak and Daxter (v0.150.0)
     for truco in ('bytes', 'memoria', 'mezclas', 'capas', 'vanas', 'esperas', 'apartes', 'mitades', 'columnas', 'huecos', 'trozos', 'montones', 'copia', 'niveles', 'niveles-juego', 'alfa-nula', 'espera-pura', 'campos',
-                  'sombras', 'tiras', 'tira-suelta'):
+                  'sombras', 'tiras', 'tira-suelta', 'descartados'):
         (SALIDA / f'prueba-ps2-{truco}.iso').write_bytes(ps2_iso(truco=truco))
     # Dos formatos en la misma zona de profundidad (v0.130.0, Need for Speed: Most Wanted)
     (SALIDA / 'prueba-ps2-formatos-z.iso').write_bytes(ps2_iso(profundidad='formatos'))

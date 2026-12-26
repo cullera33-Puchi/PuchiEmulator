@@ -215,6 +215,26 @@ namespace PuchiGl
 		u32 leida = 0, pintada = 0;
 	};
 	static std::unordered_map<GLuint, Textura> s_datosTexturas;
+	//Las últimas, sin pasar por la tabla (v0.156.0): el sitio de sus datos no cambia hasta que se borran
+	enum { RECIENTES = 256 };
+	static GLuint s_recienteNombre[RECIENTES];
+	static Textura* s_recienteDatos[RECIENTES];
+	static Textura* DatosDe(GLuint textura)
+	{
+		const u32 i = textura & (RECIENTES - 1);
+		if(s_recienteNombre[i] != textura || !s_recienteDatos[i])
+		{
+			s_recienteNombre[i] = textura;
+			s_recienteDatos[i] = &s_datosTexturas[textura];
+		}
+		return s_recienteDatos[i];
+	}
+	static void BorrarDatos(GLuint textura)
+	{
+		const u32 i = textura & (RECIENTES - 1);
+		if(s_recienteNombre[i] == textura) s_recienteDatos[i] = nullptr;
+		s_datosTexturas.erase(textura);
+	}
 	static Textura* s_deUnidad[UNIDADES] = {};	//la que quiere cada unidad
 
 	//Los parámetros de los sombreadores: los últimos de cada bloque y los que ya están en la zona
@@ -896,6 +916,7 @@ namespace PuchiGl
 	//Qué cuadros de 16 x 16 puntos toca cada dibujo (v0.141.0). Por el rectángulo que lo rodea, casi todas las piezas de un coche
 	//se tocan, y cada una esperaba a la anterior
 	bool g_porCuadros = true;
+	bool g_esperaRapida = true;
 	struct Cuadros
 	{
 		uint64_t filas[64];
@@ -904,6 +925,12 @@ namespace PuchiGl
 		{
 			const auto cuadro = [](float v) { return static_cast<int>(std::clamp(v, 0.0f, 1023.0f)) >> 4; };
 			const int a = cuadro(x0), b = cuadro(x1), desde = cuadro(y0), hasta = cuadro(y1);
+			const uint64_t fila = (~0ull << a) & (~0ull >> (63 - b));
+			for(int y = desde; y <= hasta; y++) filas[y] |= fila;
+		}
+		//Lo mismo, con los cuadros ya calculados
+		void PonerCuadros(int a, int desde, int b, int hasta)
+		{
 			const uint64_t fila = (~0ull << a) & (~0ull >> (63 - b));
 			for(int y = desde; y <= hasta; y++) filas[y] |= fila;
 		}
@@ -1235,7 +1262,7 @@ namespace PuchiGl
 		if(s_atlas.textura)
 		{
 			s_deImagen.erase(s_atlas.textura);
-			s_datosTexturas.erase(s_atlas.textura);
+			BorrarDatos(s_atlas.textura);
 			::glDeleteTextures(1, &s_atlas.textura);
 		}
 		if(!s_atlas.fb) ::glGenFramebuffers(1, &s_atlas.fb);
@@ -1610,31 +1637,47 @@ namespace PuchiGl
 			if(memcmp(s_esperas[0].tanda.bloques[0], s_bloques[0].datos, 64) || e.fbDibujo != s_quiere.fbDibujo || e.vao != s_quiere.vao || memcmp(e.viewport, s_quiere.viewport, sizeof(e.viewport)) || s_nEsperas >= MAXIMO_ESPERAS || s_bytesEsperas > MAXIMO_BYTES_ESPERAS) SoltarTodo();
 			if(!copia && !s_nEsperas) return false;
 		}
-		float x0 = 1e30f, y0 = 1e30f, x1 = -1e30f, y1 = -1e30f, p[2];
+		//Las cuentas, de dos en dos y de cuatro en cuatro (v0.156.0): pmin y pmax hacen lo mismo que std::min y std::max, también con
+		//un número que no lo es, y los cuadros salen igual que en Cuadros::Poner
+		const v128_t lejos = wasm_f32x4_splat(1e30f), cerca = wasm_f32x4_splat(-1e30f);
+		v128_t menor = lejos, mayor = cerca;
 		for(u32 i = 0; i < cuantos; i++)
 		{
-			memcpy(p, v + i * paso, 8);
-			x0 = std::min(x0, p[0]), x1 = std::max(x1, p[0]);
-			y0 = std::min(y0, p[1]), y1 = std::max(y1, p[1]);
+			const v128_t p = wasm_v128_load64_zero(v + i * paso);
+			menor = wasm_f32x4_pmin(menor, p), mayor = wasm_f32x4_pmax(mayor, p);
 		}
 		//Un punto o una línea ocupan más que sus vértices
 		const float margen = (modo == GL_TRIANGLES) ? 1 : 3;
-		x0 -= margen, y0 -= margen, x1 += margen, y1 += margen;
+		const float x0 = wasm_f32x4_extract_lane(menor, 0) - margen, y0 = wasm_f32x4_extract_lane(menor, 1) - margen;
+		const float x1 = wasm_f32x4_extract_lane(mayor, 0) + margen, y1 = wasm_f32x4_extract_lane(mayor, 1) + margen;
+		//Si su caja no toca la de ninguno de los que esperan, no hace falta mirar triángulo a triángulo
+		if(!copia && g_esperaRapida)
+		{
+			bool alguna = false;
+			for(u32 i = 0; (i < s_nEsperas) && !alguna; i++)
+			{
+				const auto& e = s_esperas[i];
+				alguna = !(x0 > e.x1 || x1 < e.x0 || y0 > e.y1 || y1 < e.y0);
+			}
+			if(!alguna) return false;
+		}
 		static Cuadros cuadros;
 		cuadros.Vaciar();
 		const u32 puntos = n ? n : cuantos;
 		if(g_porCuadros && modo == GL_TRIANGLES)
 		{
+			const v128_t margenes = wasm_f32x4_make(-margen, -margen, margen, margen);
+			const v128_t cero = wasm_f32x4_splat(0), tope = wasm_f32x4_splat(1023.0f);
 			for(u32 i = 0; i + 2 < puntos; i += 3)
 			{
-				float a0 = 1e30f, b0 = 1e30f, a1 = -1e30f, b1 = -1e30f;
-				for(u32 k = 0; k < 3; k++)
-				{
-					memcpy(p, v + (n ? indices[i + k] : i + k) * paso, 8);
-					a0 = std::min(a0, p[0]), a1 = std::max(a1, p[0]);
-					b0 = std::min(b0, p[1]), b1 = std::max(b1, p[1]);
-				}
-				cuadros.Poner(a0 - margen, b0 - margen, a1 + margen, b1 + margen);
+				const v128_t a = wasm_v128_load64_zero(v + (n ? indices[i] : i) * paso);
+				const v128_t b = wasm_v128_load64_zero(v + (n ? indices[i + 1] : i + 1) * paso);
+				const v128_t c = wasm_v128_load64_zero(v + (n ? indices[i + 2] : i + 2) * paso);
+				const v128_t desde = wasm_f32x4_pmin(wasm_f32x4_pmin(wasm_f32x4_pmin(lejos, a), b), c);
+				const v128_t hasta = wasm_f32x4_pmax(wasm_f32x4_pmax(wasm_f32x4_pmax(cerca, a), b), c);
+				const v128_t caja = wasm_f32x4_add(wasm_i32x4_shuffle(desde, hasta, 0, 1, 4, 5), margenes);
+				const v128_t donde = wasm_i32x4_shr(wasm_i32x4_trunc_sat_f32x4(wasm_f32x4_pmin(wasm_f32x4_pmax(caja, cero), tope)), 4);
+				cuadros.PonerCuadros(wasm_i32x4_extract_lane(donde, 0), wasm_i32x4_extract_lane(donde, 1), wasm_i32x4_extract_lane(donde, 2), wasm_i32x4_extract_lane(donde, 3));
 			}
 		}
 		else
@@ -1903,7 +1946,7 @@ namespace PuchiGl
 	{
 		if(!g_activo || destino != GL_TEXTURE_2D || s_quiere.unidad >= UNIDAD_SUBIDAS) return Directa(::glBindTexture, destino, textura);
 		s_quiere.texturas[s_quiere.unidad] = textura;
-		s_deUnidad[s_quiere.unidad] = textura ? &s_datosTexturas[textura] : nullptr;
+		s_deUnidad[s_quiere.unidad] = textura ? DatosDe(textura) : nullptr;
 	}
 	void TexParameteri(GLenum destino, GLenum que, GLint valor)
 	{
@@ -2005,7 +2048,7 @@ namespace PuchiGl
 				if(s_quiere.texturas[k] == t) s_quiere.texturas[k] = 0, s_deUnidad[k] = nullptr;
 				if(s_tiene.texturas[k] == t) s_tiene.texturas[k] = 0;
 			}
-			s_datosTexturas.erase(t);
+			BorrarDatos(t);
 			Apuntar(O_TEX_BORRAR, t);
 		}
 	}

@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.156.0",
+    "fecha": "26/12/2026",
+    "cambios": [
+      "PlayStation 2: menos trabajo al preparar cada imagen. Lo que el juego descarta por quedar fuera de la pantalla ya no se recorre vértice a vértice (Gran Turismo 4, Los Simpson: Hit & Run y, en menor medida, el resto).",
+      "En mis cuentas, el hilo de dibujo trabaja entre un 4 y un 6 % menos en Gran Turismo 4 y entre un 11 y un 14 % menos en Los Simpson. Falta medirlo en el iPhone.",
+      "La imagen no cambia: comprobado con tus 19 capturas y con los guardados de cinco juegos.",
+      "«Medir el dibujo» (Ajustes, Acerca de) mide ahora lo que cuesta pasar la imagen de un hilo a otro, para decidir cómo abaratar el envío de la imagen en F-Zero GX."
+    ]
+  },
+  {
     "version": "0.155.0",
     "fecha": "26/12/2026",
     "cambios": [

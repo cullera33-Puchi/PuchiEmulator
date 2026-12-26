@@ -201,7 +201,7 @@ extern bool g_puchiVentanas;
 extern bool g_puchiPorBloques;
 extern int g_puchiTrozos;
 extern bool g_puchiTandasSeguidas, g_puchiSitiosPaleta, g_puchiQuizaSucias, g_puchiMarcasPorPagina;
-extern uint32_t g_puchiQuizaSaltos, g_puchiSinBuscar;
+extern uint32_t g_puchiQuizaSaltos, g_puchiSinBuscar, g_puchiVerticesSaltados;
 extern uint32 g_puchiTandasJuntas, g_puchiPaletasSitio;
 extern bool g_puchiCuenta;
 extern std::atomic<uint32> g_puchiCuentas;
@@ -223,6 +223,8 @@ extern bool g_puchiPasos;
 extern int g_puchiSinPruebaVana;
 extern bool g_puchiConIndices;
 extern bool g_puchiSeguidos;
+extern bool g_puchiSinDibujo;
+extern bool g_puchiSaltos;
 extern bool g_puchiBordes;
 // «Mejorar imagen» (v0.126.0, GSH_OpenGL::FlipImpl)
 extern int g_puchiMejora, g_puchiSalida[2], g_puchiNitidez, g_puchiMejoraDirecta, g_puchiDetalle, g_puchiFalloNulo;
@@ -396,6 +398,8 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 	if(clave == 49) g_puchiSalida[0] = valor;
 	if(clave == 50) g_puchiSalida[1] = valor;
 	if(clave == 51) g_puchiNitidez = valor;
+	if(clave == 110) PuchiGl::g_esperaRapida = valor != 0;	//descarte por la caja antes de mirar triángulo a triángulo (v0.156.0)
+	if(clave == 109) { g_puchiSinDibujo = valor & 1; g_puchiSaltos = valor & 2; }	//los vértices que no dibujan, por el bucle rápido (v0.156.0)
 	if(clave == 108) g_puchiEsperasPuras = valor != 0;	//esperas que no cambian nada (v0.155.0, EeEspera.h)
 	if(clave == 107) g_puchiFalloNulo = valor;  // los puntos transparentes no escriben la profundidad con la prueba de alfa de solo color (v0.155.0)
 	if(clave == 100) g_puchiDetalle = valor;  // detalle de las texturas y de las imágenes entrelazadas (v0.145.0): un bit por cosa
@@ -1900,6 +1904,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_dibujado(int cual)
 	case 70: return g_puchiQuizaSaltos;
 	case 71: return g_puchiSinBuscar;
 	case 72: return g_puchiFieles.load();
+	case 73: return g_puchiVerticesSaltados;
 	case 8: return g_puchiAlfaDestinoCopias.load();
 	case 7: return g_puchiProfundidadesCargadas.load();
 	case 6: return g_puchiDescargas.load();

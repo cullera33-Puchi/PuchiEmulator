@@ -17,8 +17,12 @@
  * Y lo que cuesta cada orden (v0.149.0): los mismos 800 dibujos cambiando solo una cosa entre uno y otro. Los núcleos mandan los
  * parámetros en bloques, y en Safari cada bloque que cambia monta una tabla nueva y avisa a Metal del recurso, en cada dibujo;
  * sueltos (`uniform4fv`), se copian y ya está. Cuánto es, solo se puede saber en el iPhone.
+ *
+ * Y lo que cuesta pasar la imagen de un hilo a otro (v0.156.0, `pruebaEnvio.worker.ts`): en F-Zero GX, el hilo de dibujo tarda
+ * unos 2 ms en mandar cada imagen al del motor, y aquí no se puede saber por qué.
  */
 import { FILTROS } from './filtrosPrueba'
+import { FORMAS_ENVIO, medirEnvios, type MedidasEnvio } from './pruebaEnvio'
 
 const DIBUJOS = 800
 const TRIANGULOS = 60
@@ -68,6 +72,8 @@ export interface ResultadoDibujo {
   filtros: number[] | null
   /** Cada orden, con WebGL: ms de una imagen a otra y, de ellos, los del hilo */
   ordenes: Record<Orden, MedidaDibujo> | null
+  /** Pasar la imagen de un hilo a otro (v0.156.0): desde un hilo creado dentro de este, como el de dibujo de la GameCube, y, si lo mide la página, desde uno suyo */
+  envios: { dentro: MedidasEnvio | null; fuera?: MedidasEnvio | null } | null
   /** Por qué no se ha podido */
   fallo?: string
 }
@@ -582,7 +588,8 @@ async function conWebgpu(): Promise<MedidasDibujo> {
   return r
 }
 
-self.onmessage = async () => {
+self.onmessage = async (e: MessageEvent<{ puerto?: MessagePort } | 0>) => {
+  const puerto = (e.data || undefined)?.puerto
   const fallos: string[] = []
   const prueba = async <T>(nombre: string, f: () => Promise<T>) => {
     try {
@@ -592,7 +599,13 @@ self.onmessage = async () => {
       return null
     }
   }
-  const r: ResultadoDibujo = { webgl: await prueba('WebGL', conWebgl), webgpu: await prueba('WebGPU', conWebgpu), filtros: await prueba('Filtros', conFiltros), ordenes: await prueba('Órdenes', conOrdenes) }
+  // El envío, lo primero: es lo más corto y lo que hace falta ahora
+  const dentro = await prueba('Envío', async () => {
+    const m = await medirEnvios(() => new Worker(new URL('./pruebaEnvio.worker.ts', import.meta.url), { type: 'module' }), FORMAS_ENVIO, puerto)
+    if (m.fallo) fallos.push(`Envío: ${m.fallo}`)
+    return m.medidas
+  })
+  const r: ResultadoDibujo = { webgl: await prueba('WebGL', conWebgl), webgpu: await prueba('WebGPU', conWebgpu), filtros: await prueba('Filtros', conFiltros), ordenes: await prueba('Órdenes', conOrdenes), envios: { dentro } }
   if (fallos.length) r.fallo = fallos.join('; ').slice(0, 300)
   self.postMessage(r)
 }

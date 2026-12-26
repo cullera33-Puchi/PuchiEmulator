@@ -7934,6 +7934,36 @@ for (const caso of [
   })
 }
 
+test('PlayStation 2: las tandas largas de vértices que no dibujan se saltan y lo que viene detrás sale igual, en tiras y en triángulos sueltos (v0.156.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(120_000)
+  await page.goto('/')
+  const rendimiento = () =>
+    page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Rendimiento').pop()?.x ?? '')
+  // Como los objetos que Gran Turismo 4 y Los Simpson descartan: seis franjas verdes sobre el cuadrado rojo, cada una detrás de
+  // una tanda de vértices que no dibujan y con parte de sus vértices dentro de ella (_ps2_descartados en scripts/roms_prueba.py)
+  await selector(page).setInputFiles(rom('prueba-ps2-descartados.iso'))
+  await entrar(page, 'PlayStation 2')
+  await page.getByRole('button', { name: /^prueba-ps2-descartados, PlayStation 2/ }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
+  const franjas = await page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => {
+    const t = document.createElement('canvas')
+    t.width = c.width
+    t.height = c.height
+    const g = t.getContext('2d')!
+    g.drawImage(c, 0, 0)
+    const punto = (x: number, y: number) => [...g.getImageData(Math.floor((x / 640) * c.width), Math.floor((y / 448) * c.height), 1, 1).data.subarray(0, 3)]
+    return Array.from({ length: 6 }, (_, i) => [250, 320, 390].map((x) => punto(x, 157 + 27 * i)))
+  })
+  for (const [i, franja] of franjas.entries())
+    for (const [r, v, a] of franja) expect(v > 180 && r < 80 && a < 80, `franja ${i}: ${r}, ${v}, ${a}`).toBe(true)
+  // y la app se ha saltado vértices: si no, la prueba no prueba nada
+  await expect.poll(rendimiento, { timeout: 25_000 }).toContain('"verticesSaltados":')
+  expect(JSON.parse(await rendimiento()).detalle.verticesSaltados).toBeGreaterThan(0)
+  expect(await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')).not.toContain('El emulador ha fallado')
+})
+
 for (const dosHilos of [false, true])
   test(`PlayStation 2: una imagen suavizada por tiras sale igual juntando las tiras que haciéndolas de una en una, con ${dosHilos ? 'dos hilos' : 'un hilo'} (v0.150.0)`, async ({ page, browserName }) => {
     test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
@@ -8606,12 +8636,13 @@ test('la app se aísla con su service worker sin perder nada, y la PS2 va con do
 })
 
 test('Ajustes, Acerca de: la prueba de dibujo mide y deja el resultado en el registro (v0.134.0)', async ({ page }) => {
+  test.setTimeout(120_000)
   await page.goto('/')
   await page.getByRole('button', { name: 'Ajustes', exact: true }).click()
   await page.getByRole('button', { name: /^Acerca de/ }).click()
   await page.getByRole('button', { name: 'Medir el dibujo (WebGL y WebGPU)' }).click()
   await expect(page.getByRole('button', { name: 'Midiendo…' })).toBeVisible()
-  await expect(page.getByText('Con 40 cambios de destino')).toBeVisible({ timeout: 65_000 })
+  await expect(page.getByText('Con 40 cambios de destino')).toBeVisible({ timeout: 95_000 })
   await expect(page.getByText('Con 12 capas a toda pantalla')).toBeVisible()
   // Aquí puede no haber WebGPU, o ninguna de las dos: lo que hay que ver es que acaba y lo dice
   const r = (await deRegistro(page, 'Prueba de dibujo')).pop()
@@ -8623,6 +8654,13 @@ test('Ajustes, Acerca de: la prueba de dibujo mide y deja el resultado en el reg
     // Y cada orden por separado, para saber cuál cuesta en el iPhone (v0.149.0)
     await expect(page.getByText('Lo que cambia en cada dibujo')).toBeVisible()
     expect(Object.keys(r.ordenes), r.fallo).toHaveLength(9)
+    // Y pasar la imagen de un hilo a otro (v0.156.0): desde un hilo creado dentro de otro, como el de dibujo de la GameCube, a
+    // su hilo y directa a la página, y desde un hilo de la página, que además la pinta
+    await expect(page.getByText('Pasar la imagen a otro hilo')).toBeVisible()
+    expect(r.envios.dentro['padre-960'], r.fallo).toHaveLength(3)
+    expect(r.envios.dentro['pagina-640'], r.fallo).toHaveLength(3)
+    expect(r.envios.dentro['nada-640'], r.fallo).toHaveLength(3)
+    expect(r.envios.fuera['padre-640'], r.fallo).toHaveLength(4)
   }
 })
 
