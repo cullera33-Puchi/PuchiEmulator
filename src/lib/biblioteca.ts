@@ -618,13 +618,13 @@ export async function descargarJuego(j: Juego, ficheros: File[], alProgreso?: (f
 const MS_DISCO_QUITADO = 30_000
 
 /**
- * Quita un juego de la biblioteca (su ROM y su carátula; la partida y los estados se conservan) y
- * devuelve cómo deshacerlo. El disco de un juego de PlayStation se queda medio minuto, para «Deshacer».
+ * Quita un juego de la biblioteca (su ROM; la partida y los estados se conservan) y devuelve cómo deshacerlo. El disco
+ * de un juego de PlayStation se queda medio minuto, para «Deshacer». La carátula se queda (v0.153.0, petición del
+ * usuario): es la que enseñan las estadísticas y el diario de un juego que ya no está, y pesa unos 40 KB.
  */
 export async function quitarDeLaBiblioteca(j: Juego): Promise<() => Promise<void>> {
   const [rom, caratula] = await Promise.all([leerRomGuardada(j.id), leerCaratula(j.id)])
   await quitarJuego(j.id)
-  await borrarCaratula(j.id)
   devolver(j.id)
   registrar('info', 'Juego quitado de la biblioteca')
   // El disco se borra cuando ya no se puede deshacer (v0.43.2): antes ocupaba sus cientos de megas
@@ -698,12 +698,15 @@ export function ordenarJuegos(juegos: Juego[], orden: OrdenBiblioteca = 'recient
   return lista.sort((a, b) => (b.ultimaVez ?? 0) - (a.ultimaVez ?? 0) || porNombre(a, b))
 }
 
-export const NOMBRE_ESTADO: Record<EstadoJuego, string> = { pendiente: 'Pendiente', jugando: 'Jugando', terminado: 'Terminado', abandonado: 'Abandonado' }
-export const ESTADOS: EstadoJuego[] = ['pendiente', 'jugando', 'terminado', 'abandonado']
+export const NOMBRE_ESTADO: Record<EstadoJuego, string> = { pendiente: 'Pendiente', probando: 'Probando', jugando: 'Jugando', terminado: 'Terminado', abandonado: 'Abandonado' }
+export const ESTADOS: EstadoJuego[] = ['pendiente', 'probando', 'jugando', 'terminado', 'abandonado']
 
-/** Estado de un juego: el que ha elegido el usuario o, si no, «jugando» si ya se ha jugado y «pendiente» si no. */
+/**
+ * Estado de un juego: el que ha elegido el usuario o, si no, «probando» si ya se ha abierto y «pendiente» si no.
+ * «jugando» (v0.153.0) es solo lo que marca el usuario.
+ */
 export function estadoDe(j: Juego): EstadoJuego {
-  return j.estado ?? (j.ultimaVez ? 'jugando' : 'pendiente')
+  return j.estado ?? (j.ultimaVez ? 'probando' : 'pendiente')
 }
 
 /** El juego con su estado nuevo; al terminarlo se anota la fecha, y al cambiar a otro se quita. */
@@ -711,14 +714,14 @@ export function conEstado(j: Juego, estado: EstadoJuego, ahora = Date.now()): Ju
   return { ...j, estado, terminado: estado === 'terminado' ? (j.estado === 'terminado' && j.terminado ? j.terminado : ahora) : undefined }
 }
 
-/** Al abrir un juego pendiente, pasa a «jugando». Lo terminado o abandonado no cambia. */
+/** Al abrir un juego pendiente, pasa a «probando» (v0.153.0; antes, a «jugando»). Lo demás no cambia. */
 export function alAbrir(j: Juego, ahora = Date.now()): Juego {
-  return { ...j, ultimaVez: ahora, estado: j.estado === 'pendiente' ? 'jugando' : j.estado }
+  return { ...j, ultimaVez: ahora, estado: j.estado === 'pendiente' ? 'probando' : j.estado }
 }
 
 /** Cuántos juegos hay en cada estado. */
 export function resumenEstados(juegos: Juego[]): Record<EstadoJuego, number> {
-  const r: Record<EstadoJuego, number> = { pendiente: 0, jugando: 0, terminado: 0, abandonado: 0 }
+  const r: Record<EstadoJuego, number> = { pendiente: 0, probando: 0, jugando: 0, terminado: 0, abandonado: 0 }
   for (const j of juegos) r[estadoDe(j)]++
   return r
 }
@@ -729,14 +732,14 @@ export function terminados(juegos: Juego[]): Juego[] {
 }
 
 /**
- * Para «Seguir jugando» en el inicio (v0.15.0): los últimos jugados, sin los terminados ni los
- * abandonados, del más reciente al más antiguo.
+ * Para «Seguir jugando» en el inicio (v0.15.0), del más reciente al más antiguo. Si el usuario ha marcado alguno como
+ * «jugando», solo esos (v0.153.0, decisión suya: muchos los abre solo para probarlos); si no, los últimos abiertos,
+ * sin los terminados ni los abandonados.
  */
 export function seguirJugando(juegos: Juego[], cuantos = 5): Juego[] {
-  return juegos
-    .filter((j) => j.ultimaVez && estadoDe(j) !== 'terminado' && estadoDe(j) !== 'abandonado')
-    .sort((a, b) => (b.ultimaVez ?? 0) - (a.ultimaVez ?? 0))
-    .slice(0, cuantos)
+  const marcados = juegos.filter((j) => estadoDe(j) === 'jugando')
+  const lista = marcados.length ? marcados : juegos.filter((j) => j.ultimaVez && estadoDe(j) !== 'terminado' && estadoDe(j) !== 'abandonado')
+  return lista.sort((a, b) => (b.ultimaVez ?? 0) - (a.ultimaVez ?? 0) || porNombre(a, b)).slice(0, cuantos)
 }
 
 /**

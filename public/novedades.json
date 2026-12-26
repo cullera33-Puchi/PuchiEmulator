@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.153.0",
+    "fecha": "26/12/2026",
+    "cambios": [
+      "Estadísticas tiene ahora dos vistas: «Tiempo jugado» y «Mis juegos».",
+      "«Jugando ahora»: marca los juegos a los que juegas de verdad. Lo que solo abres queda en «Probando», y «Seguir jugando» enseña solo los marcados.",
+      "Diario de juegos terminados y abandonados, con nota de 0 a 10, de cuarto en cuarto de punto.",
+      "Al quitar un juego, su carátula, su nota y su tiempo jugado siguen en Estadísticas.",
+      "Los juegos que tenías en «Jugando» pasan a «Probando»: marca los tuyos en Estadísticas, «Mis juegos»."
+    ]
+  },
+  {
     "version": "0.152.1",
     "fecha": "26/12/2026",
     "cambios": [

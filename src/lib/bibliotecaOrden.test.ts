@@ -37,9 +37,10 @@ describe('biblioteca: búsqueda, orden y favoritos', () => {
 })
 
 describe('estado de cada juego y seguir jugando', () => {
-  it('sin estado elegido: pendiente si no se ha jugado y jugando si sí', () => {
+  it('sin estado elegido: pendiente si no se ha abierto y probando si sí; jugando, solo si se marca', () => {
     expect(estadoDe(juego('1', 'A'))).toBe('pendiente')
-    expect(estadoDe(juego('1', 'A', { ultimaVez: 5 }))).toBe('jugando')
+    expect(estadoDe(juego('1', 'A', { ultimaVez: 5 }))).toBe('probando')
+    expect(estadoDe(juego('1', 'A', { ultimaVez: 5, estado: 'jugando' }))).toBe('jugando')
     expect(estadoDe(juego('1', 'A', { ultimaVez: 5, estado: 'abandonado' }))).toBe('abandonado')
   })
 
@@ -50,19 +51,32 @@ describe('estado de cada juego y seguir jugando', () => {
     expect(conEstado(t, 'jugando', 300).terminado).toBeUndefined()
   })
 
-  it('abrir un pendiente lo pasa a jugando; lo terminado no cambia', () => {
-    expect(alAbrir(juego('1', 'A', { estado: 'pendiente' }), 9)).toMatchObject({ estado: 'jugando', ultimaVez: 9 })
+  it('abrir un pendiente lo pasa a probando; lo marcado como jugando y lo terminado no cambian', () => {
+    expect(alAbrir(juego('1', 'A', { estado: 'pendiente' }), 9)).toMatchObject({ estado: 'probando', ultimaVez: 9 })
+    expect(alAbrir(juego('1', 'A', { estado: 'jugando' }), 9).estado).toBe('jugando')
     expect(alAbrir(juego('1', 'A', { estado: 'terminado' }), 9).estado).toBe('terminado')
   })
 
   it('filtra la biblioteca por estado y cuenta cuántos hay de cada uno', () => {
     const l = [juego('1', 'A', { ultimaVez: 1 }), juego('2', 'B'), juego('3', 'C', { estado: 'terminado', terminado: 5 }), juego('4', 'D', { estado: 'terminado', terminado: 9 })]
     expect(prepararBiblioteca(l, { estado: 'terminado', orden: 'nombre' }).resto.map((j) => j.id)).toEqual(['3', '4'])
-    expect(resumenEstados(l)).toEqual({ pendiente: 1, jugando: 1, terminado: 2, abandonado: 0 })
+    expect(resumenEstados(l)).toEqual({ pendiente: 1, probando: 1, jugando: 0, terminado: 2, abandonado: 0 })
     expect(terminados(l).map((j) => j.id)).toEqual(['4', '3'])
   })
 
-  it('seguir jugando: los últimos jugados sin terminados ni abandonados, como mucho cinco', () => {
+  it('seguir jugando: con alguno marcado como jugando, solo los marcados, del más reciente al más antiguo', () => {
+    const l = Array.from({ length: 8 }, (_, i) => juego(String(i), `J${i}`, { ultimaVez: i + 1 }))
+    l[2].estado = 'jugando'
+    l[5].estado = 'jugando'
+    // Marcado sin haberlo abierto: sale el último
+    l.push(juego('x', 'Sin abrir', { estado: 'jugando' }))
+    expect(seguirJugando(l).map((j) => j.id)).toEqual(['5', '2', 'x'])
+    // Al desmarcarlos todos, vuelven los últimos abiertos
+    for (const j of l) if (j.estado === 'jugando') j.estado = 'probando'
+    expect(seguirJugando(l, 3).map((j) => j.id)).toEqual(['7', '6', '5'])
+  })
+
+  it('seguir jugando sin ninguno marcado: los últimos abiertos sin terminados ni abandonados, como mucho cinco', () => {
     const l = Array.from({ length: 8 }, (_, i) => juego(String(i), `J${i}`, { ultimaVez: i + 1 }))
     l[7].estado = 'terminado'
     l[6].estado = 'abandonado'

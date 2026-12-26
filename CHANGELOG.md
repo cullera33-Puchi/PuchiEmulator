@@ -1,5 +1,19 @@
 # Cambios
 
+## 0.153.0 (26/12/2026)
+
+Estadísticas, pedido por el usuario el 26/12: que la carátula de un juego quitado se quede, un diario de juegos terminados y abandonados con nota de 0 a 10, y una lista de los juegos a los que juega de verdad, que marca él. Sus decisiones: nota de cuarto en cuarto de punto; lo que se abre queda en «Probando» y «Jugando» lo marca él; «Seguir jugando» enseña solo los marcados.
+
+- Estado nuevo «probando» (`EstadoJuego`): es lo que queda al abrir un juego (`alAbrir`, `estadoDe`). «jugando» es solo lo que marca el usuario (`marcarJugando`). Al actualizar, los juegos que estaban en «jugando» pasan a «probando».
+- Diario (`EntradaDiario`, almacén `diario`, IndexedDB versión 6): una entrada por juego terminado o abandonado, con su nombre, su consola, la fecha y la nota. Se conserva al quitar el juego. El estado y la entrada se cambian en una sola transacción (`modificarConDiario`, `src/lib/diario.ts`). Al pasar a la versión 6, los terminados y abandonados entran en el diario con su fecha (`pasarAlDiario`). Un juego que vuelve a la biblioteca y está en el diario vuelve como terminado o abandonado (`guardarJuego`).
+- Nota de 0 a 10, de 0,25 en 0,25 (`src/lib/notaJuego.ts`), con deslizador y botones de un cuarto de punto (`HojaNota`), desde el diario y desde las opciones del juego.
+- Estadísticas en dos vistas: «Tiempo jugado», la de siempre, y «Mis juegos» (`src/componentes/Diario.tsx`): «Jugando ahora» con un interruptor por juego, el diario y la colección por estado.
+- «Seguir jugando» del inicio (`seguirJugando`): solo los marcados; sin ninguno marcado, los últimos abiertos, como antes.
+- Quitar un juego de la biblioteca ya no borra su carátula (`quitarDeLaBiblioteca`): es la que enseñan las estadísticas y el diario.
+- Copia de partidas, formato 6: lleva el diario. En las copias anteriores, «jugando» se lee como «probando» y lo terminado o abandonado entra en el diario. «Deshacer» al recuperar una copia devuelve también el estado y el diario de antes.
+
+Pruebas: `src/lib/diario.test.ts` (17 casos: la nota, el estado con el diario, el juego quitado, el paso desde la base de datos 5 y las copias) y una prueba de navegador nueva con todo el recorrido. Sin cambios en los núcleos.
+
 ## 0.152.1 (26/12/2026)
 
 Revisión independiente, de solo lectura, de los cuatro cambios de PlayStation 2 de la v0.152.0 (tandas seguidas, paleta por su sitio, pista de páginas dibujadas y marcas por página). Ningún fallo seguro. Cinco correcciones de prudencia, ninguna vista en los guardados ni en las capturas del usuario:

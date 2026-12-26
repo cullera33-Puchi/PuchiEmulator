@@ -2472,7 +2472,7 @@ test('estado de cada juego: se cambia en sus opciones, filtra la biblioteca y sa
   await chips.getByRole('radio', { name: 'Terminado 1' }).click()
   await expect(page.getByTestId('biblioteca').getByRole('button', { name: /Game Boy Advance$/ })).toHaveCount(1)
 
-  // Jugar al otro un momento lo pasa a «jugando» (y hace que haya estadísticas)
+  // Jugar al otro un momento lo pasa a «probando» (v0.153.0; «jugando» lo marca el usuario) y hace que haya estadísticas
   await chips.getByRole('radio', { name: /^Todos/ }).click()
   await page.getByRole('button', { name: 'Otro, Game Boy Advance' }).click()
   await expect(page.getByText('Cargando…')).toBeHidden()
@@ -2480,14 +2480,109 @@ test('estado de cada juego: se cambia en sus opciones, filtra la biblioteca y sa
   await page.mouse.up()
   await page.getByRole('button', { name: 'Menú', exact: true }).click()
   await page.getByRole('button', { name: 'Salir a la biblioteca' }).click()
-  await expect(chips.getByRole('radio', { name: 'Jugando 1' })).toBeVisible()
+  await expect(chips.getByRole('radio', { name: 'Probando 1' })).toBeVisible()
 
   await page.goto('/')
   await page.getByRole('button', { name: /Estadísticas/ }).click()
+  await page.getByRole('radio', { name: 'Mis juegos' }).click()
   const porEstado = page.getByTestId('por-estado')
   await expect(porEstado).toContainText('1Terminado')
-  await expect(porEstado).toContainText('1Jugando')
-  await expect(porEstado).toContainText('Terminados: 1 este año')
+  await expect(porEstado).toContainText('1Probando')
+  await expect(porEstado).toContainText('0Jugando')
+  await expect(page.getByTestId('resumen-diario')).toHaveText('1 terminado (1 este año)')
+})
+
+test('diario y «Jugando ahora» (v0.153.0): nota de cuarto en cuarto, el juego quitado sigue con su carátula y «Seguir jugando» enseña solo los marcados', async ({ page }) => {
+  await page.goto('/')
+  const otra = Buffer.from(readFileSync(rom('prueba.gba')))
+  otra[otra.length - 1] ^= 0xff
+  const tipo = 'application/octet-stream'
+  await selector(page).setInputFiles([
+    { name: 'prueba.gba', mimeType: tipo, buffer: readFileSync(rom('prueba.gba')) },
+    { name: 'Otro.gba', mimeType: tipo, buffer: otra },
+  ])
+  await expect(page.getByText(/añadido/i)).toBeVisible()
+  await entrar(page, 'Game Boy Advance')
+  // Los dos se abren un momento: quedan en «Probando» (y con un rato de juego hay estadísticas)
+  for (const nombre of ['prueba', 'Otro']) {
+    await page.getByRole('button', { name: `${nombre}, Game Boy Advance` }).click()
+    await expect(page.getByText('Cargando…')).toBeHidden()
+    await pulsar(page, 'A', 1500)
+    await page.mouse.up()
+    await page.getByRole('button', { name: 'Menú', exact: true }).click()
+    await page.getByRole('button', { name: 'Salir a la biblioteca' }).click()
+  }
+  // Sin ninguno marcado, «Seguir jugando» enseña los dos, como antes
+  await page.goto('/')
+  await expect(page.getByRole('button', { name: 'Seguir jugando a Otro' })).toBeVisible()
+  await expect(page.getByTestId('otros-recientes').getByRole('button')).toHaveCount(1)
+
+  // En Estadísticas, «Mis juegos»: los dos en «Probando», y se marca uno
+  await page.getByRole('button', { name: /Estadísticas/ }).click()
+  await page.getByRole('radio', { name: 'Mis juegos' }).click()
+  const ahora = page.getByTestId('jugando-ahora')
+  await expect(ahora.getByTestId('fila-probando')).toHaveCount(2)
+  await ahora.getByRole('switch', { name: 'Jugando a prueba' }).click()
+  await expect(ahora.getByTestId('fila-jugando')).toHaveCount(1)
+  await expect(ahora.getByTestId('fila-jugando')).toContainText('prueba')
+  await expect(ahora.getByTestId('fila-probando')).toHaveCount(1)
+  await expect(page.getByTestId('por-estado')).toContainText('1Jugando')
+  await expect(page.getByTestId('diario')).toContainText('Cuando marques un juego como terminado o abandonado')
+
+  // El inicio enseña solo el marcado
+  await page.goto('/')
+  await expect(page.getByRole('button', { name: 'Seguir jugando a prueba' })).toBeVisible()
+  await expect(page.getByTestId('otros-recientes')).toHaveCount(0)
+
+  // «Otro» se termina, con una foto de carátula, y se le pone nota desde sus opciones
+  await entrar(page, 'Game Boy Advance')
+  await page.getByRole('button', { name: 'Opciones de Otro', exact: true }).click()
+  await page.getByRole('button', { name: 'Poner carátula' }).click()
+  await page.getByTestId('selector-foto').setInputFiles(rom('../../public/icono-192.png'))
+  await expect(page.getByText('Carátula puesta')).toBeVisible()
+  await page.getByRole('button', { name: 'Opciones de Otro', exact: true }).click()
+  await page.getByRole('radiogroup', { name: 'Estado del juego' }).getByRole('radio', { name: /Terminado/ }).click()
+  await page.getByTestId('poner-nota').click()
+  const editor = page.getByTestId('editor-nota')
+  await expect(page.getByTestId('nota-elegida')).toHaveText('Sin nota')
+  await editor.getByRole('slider').fill('8.25')
+  await expect(page.getByTestId('nota-elegida')).toHaveText('8,25')
+  await editor.getByRole('button', { name: 'Un cuarto de punto más' }).click()
+  await expect(page.getByTestId('nota-elegida')).toHaveText('8,5')
+  await cerrarHoja(page)
+  await page.getByRole('button', { name: 'Opciones de Otro', exact: true }).click()
+  await expect(page.getByTestId('poner-nota')).toContainText('8,5')
+
+  // Se quita de la biblioteca: en el diario sigue con su nota y su carátula
+  await page.getByRole('button', { name: 'Quitar de la biblioteca' }).click()
+  await expect(page.getByRole('button', { name: 'Otro, Game Boy Advance' })).toHaveCount(0)
+  await page.goto('/')
+  await page.getByRole('button', { name: /Estadísticas/ }).click()
+  await page.getByRole('radio', { name: 'Mis juegos' }).click()
+  const fila = page.getByTestId('fila-diario')
+  await expect(fila).toHaveCount(1)
+  await expect(fila).toContainText('Otro')
+  await expect(fila).toContainText('ya no está en la biblioteca')
+  await expect(fila).toContainText('8,5')
+  await expect(fila.locator('img')).toHaveCount(1)
+  await expect(page.getByTestId('resumen-diario')).toHaveText('1 terminado (1 este año), nota media 8,5')
+
+  // Desde el diario se cambia la nota y se pasa a abandonado, aunque el juego ya no esté
+  await fila.click()
+  await page.getByTestId('editor-nota').getByRole('button', { name: 'Un cuarto de punto menos' }).click()
+  await expect(page.getByTestId('nota-elegida')).toHaveText('8,25')
+  await page.getByRole('radiogroup', { name: 'Cómo lo dejaste' }).getByRole('radio', { name: 'Abandonado' }).click()
+  await cerrarHoja(page)
+  await expect(fila).toContainText('8,25')
+  await expect(page.getByTestId('resumen-diario')).toHaveText('1 abandonado, nota media 8,25')
+
+  // Quitarlo del diario se puede deshacer
+  await fila.click()
+  await page.getByRole('button', { name: 'Quitar del diario' }).click()
+  await expect(fila).toHaveCount(0)
+  await page.getByRole('button', { name: 'Deshacer' }).click()
+  await expect(fila).toHaveCount(1)
+  await expect(fila).toContainText('8,25')
 })
 
 test('seguir jugando: el último juego en grande y los demás recientes a su lado', async ({ page }) => {

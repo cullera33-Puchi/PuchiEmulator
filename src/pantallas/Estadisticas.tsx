@@ -1,14 +1,15 @@
 /**
  * Estadísticas: tiempo jugado por periodo, por día o mes, por juego y por consola, a qué hora se
  * juega y récords. Un solo tono (el acento) para todas las marcas: lo que distingue juegos y consolas
- * es su nombre escrito, nunca el color. Pantalla apilada sobre el inicio.
+ * es su nombre escrito, nunca el color. Pantalla apilada sobre el inicio. Desde la v0.153.0, en dos vistas: el tiempo
+ * jugado y «Mis juegos» (`MisJuegos`: los que se juegan de verdad, el diario de terminados y abandonados, y la colección).
  */
 import { BarChart3, ChevronLeft, Clock, Flame, Gamepad2, Timer, Trophy } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { MisJuegos } from '../componentes/Diario'
 import { useVolverDeslizando } from '../componentes/gestos'
 import { Segmentado } from '../componentes/Interfaz'
-import { listarCaratulas, listarJuegos, listarSesiones, type Juego } from '../lib/almacen'
-import { ESTADOS, NOMBRE_ESTADO, resumenEstados, terminados } from '../lib/biblioteca'
+import { listarCaratulas, listarDiario, listarJuegos, listarSesiones, type EntradaDiario, type Juego } from '../lib/almacen'
 import {
   columnas,
   delPeriodo,
@@ -35,6 +36,12 @@ const PERIODOS: [Periodo, string][] = [
   ['mes', 'Mes'],
   ['ano', 'Año'],
   ['siempre', 'Siempre'],
+]
+
+type Vista = 'tiempo' | 'juegos'
+const VISTAS: [Vista, string][] = [
+  ['tiempo', 'Tiempo jugado'],
+  ['juegos', 'Mis juegos'],
 ]
 
 const TEXTO_PERIODO: Record<Periodo, string> = {
@@ -181,14 +188,17 @@ export function Estadisticas({ alVolver }: { alVolver: () => void }) {
   const [sesiones, setSesiones] = useState<SesionJuego[] | null>(null)
   const [caratulas, setCaratulas] = useState<Map<string, string>>(new Map())
   const [juegos, setJuegos] = useState<Juego[]>([])
+  const [diario, setDiario] = useState<EntradaDiario[]>([])
+  const [vista, setVista] = useState<Vista>('tiempo')
   const [periodo, setPeriodo] = useState<Periodo>('semana')
   const [todos, setTodos] = useState(false)
   const ahora = useMemo(() => Date.now(), [])
 
   const cargar = useCallback(async () => {
-    const [s, c, j] = await Promise.all([listarSesiones(), listarCaratulas(), listarJuegos()])
+    const [s, c, j, dia] = await Promise.all([listarSesiones(), listarCaratulas(), listarJuegos(), listarDiario()])
     setSesiones(s)
     setJuegos(j)
+    setDiario(dia)
     setCaratulas((antes) => {
       antes.forEach((u) => URL.revokeObjectURL(u))
       return new Map(c.map((x) => [x.id, URL.createObjectURL(new Blob([x.datos], { type: 'image/jpeg' }))]))
@@ -198,6 +208,14 @@ export function Estadisticas({ alVolver }: { alVolver: () => void }) {
   useEffect(() => {
     void cargar()
   }, [cargar])
+
+  // Al marcar un juego o ponerle nota solo cambian los juegos y el diario: las carátulas se quedan como están
+  const recargarJuegos = useCallback(async () => {
+    const [j, dia] = await Promise.all([listarJuegos(), listarDiario()])
+    setJuegos(j)
+    setDiario(dia)
+  }, [])
+  const tiempos = useMemo(() => new Map(porJuego(sesiones ?? []).map((f) => [f.juegoId, f.ms])), [sesiones])
 
   const d = useMemo(() => {
     if (!sesiones) return null
@@ -240,11 +258,19 @@ export function Estadisticas({ alVolver }: { alVolver: () => void }) {
           <h1 className="texto-17 font-semibold">Estadísticas</h1>
         </div>
 
-        <div className="mb-5">
-          <Segmentado etiqueta="Periodo" valor={periodo} opciones={PERIODOS} alCambiar={setPeriodo} />
+        <div className="mb-4">
+          <Segmentado etiqueta="Qué se ve" valor={vista} opciones={VISTAS} alCambiar={setVista} />
         </div>
 
-        {d && sesiones && sesiones.length === 0 && (
+        {vista === 'juegos' && <MisJuegos juegos={juegos} diario={diario} caratulas={caratulas} tiempos={tiempos} ahora={ahora} alCambiar={recargarJuegos} />}
+
+        {vista === 'tiempo' && (
+          <div className="mb-5">
+            <Segmentado etiqueta="Periodo" valor={periodo} opciones={PERIODOS} alCambiar={setPeriodo} />
+          </div>
+        )}
+
+        {vista === 'tiempo' && d && sesiones && sesiones.length === 0 && (
           <div className="mt-16 flex flex-col items-center px-6 text-center">
             <BarChart3 size={56} strokeWidth={1.25} className="text-zinc-400" />
             <p className="mt-4 texto-20 font-semibold">Aún no hay partidas</p>
@@ -252,7 +278,7 @@ export function Estadisticas({ alVolver }: { alVolver: () => void }) {
           </div>
         )}
 
-        {d && sesiones && sesiones.length > 0 && (
+        {vista === 'tiempo' && d && sesiones && sesiones.length > 0 && (
           <>
             <section className="mb-5 px-1" data-testid="total">
               <p className="texto-40 leading-none font-bold tracking-tight tabular-nums">{d.total ? duracion(d.total) : '0 min'}</p>
@@ -356,50 +382,7 @@ export function Estadisticas({ alVolver }: { alVolver: () => void }) {
             <p className="pie-grupo">Cuenta el tiempo con el juego en marcha. Si pasas más de 10 minutos sin tocar un botón, el reloj se para hasta que vuelves a jugar.</p>
           </>
         )}
-
-        {juegos.length > 0 && <TusJuegosPorEstado juegos={juegos} caratulas={caratulas} ahora={ahora} />}
       </div>
-    </div>
-  )
-}
-
-/** Tu colección por estado y los juegos terminados, con su fecha (v0.15.0). No depende del periodo. */
-function TusJuegosPorEstado({ juegos, caratulas, ahora }: { juegos: Juego[]; caratulas: Map<string, string>; ahora: number }) {
-  const r = resumenEstados(juegos)
-  const fin = terminados(juegos)
-  const año = new Date(ahora).getFullYear()
-  const esteAño = fin.filter((j) => j.terminado && new Date(j.terminado).getFullYear() === año).length
-  return (
-    <div className="mt-6" data-testid="por-estado">
-      <Tarjeta titulo="Tu colección">
-        <div className="grid grid-cols-4 gap-2 text-center">
-          {ESTADOS.map((e) => (
-            <div key={e}>
-              <p className="texto-22 font-bold tabular-nums">{r[e]}</p>
-              <p className="texto-12 text-zinc-500">{NOMBRE_ESTADO[e]}</p>
-            </div>
-          ))}
-        </div>
-        {fin.length > 0 && (
-          <>
-            <p className="mt-4 mb-2 texto-15 font-semibold">
-              Terminados{esteAño ? `: ${esteAño} este año` : ''}
-            </p>
-            <div className="space-y-2">
-              {fin.slice(0, 10).map((j) => (
-                <div key={j.id} className="flex items-center gap-3">
-                  <span className="size-9 shrink-0 overflow-hidden rounded-md" style={{ background: SISTEMAS[j.sistema].color }}>
-                    {caratulas.get(j.id) && <img decoding="sync" src={caratulas.get(j.id)} alt="" className="h-full w-full object-cover" />}
-                  </span>
-                  <span className="min-w-0 flex-1 truncate">{j.nombre}</span>
-                  <span className="shrink-0 texto-13 text-zinc-500">{j.terminado ? cuandoCorto(j.terminado, ahora) : ''}</span>
-                </div>
-              ))}
-            </div>
-          </>
-        )}
-      </Tarjeta>
-      <p className="pie-grupo">El estado se cambia en las opciones de cada juego, en su biblioteca.</p>
     </div>
   )
 }

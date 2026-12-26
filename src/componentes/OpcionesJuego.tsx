@@ -18,17 +18,20 @@ import {
   importarProgreso,
   leerCaratula,
   leerEstado,
+  leerDiario,
   leerNota,
   leerPartida,
   listarSesiones,
   resumenEstados,
+  type EntradaDiario,
   type EstadoJuego,
   type Juego,
   type Ranura,
   type ResumenEstado,
 } from '../lib/almacen'
-import { conEstado as estadoNuevo, ESTADOS, estadoDe, NOMBRE_ESTADO, quitarDeLaBiblioteca } from '../lib/biblioteca'
+import { ESTADOS, estadoDe, NOMBRE_ESTADO, quitarDeLaBiblioteca } from '../lib/biblioteca'
 import { compartirFichero } from '../lib/copias'
+import { cambiarEstado as ponerEstado } from '../lib/diario'
 import { duracion, porJuego } from '../lib/estadisticas'
 import { cuando, plural, tamano } from '../lib/formato'
 import { avisoTamano, extensionPartida, nombreFicheroPartida, partidaEnCarpeta, problemaPartida } from '../lib/partidaFichero'
@@ -40,6 +43,7 @@ import { CapturaEstado } from './CapturaEstado'
 import { HojaCaratula } from './HojaCaratula'
 import { HojaPasar } from './JuegosEnNube'
 import { Hoja, useInterfaz } from './Interfaz'
+import { EtiquetaNota, HojaNota } from './Diario'
 import { EditorNotas } from './Notas'
 import { useTexturasHd } from './TexturasHd'
 import { admiteParches, consolaDePack, PACKS_DE } from '../lib/packsTexturas'
@@ -51,6 +55,8 @@ interface Detalle {
   estado?: number
   caratula: boolean
   nota?: string
+  /** Su entrada del diario, si está terminado o abandonado (v0.153.0) */
+  diario?: EntradaDiario
   /** Los estados guardados por el usuario, sin sus datos (v0.86.0): el rápido y las ranuras */
   estados: ResumenEstado[]
 }
@@ -70,6 +76,7 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
   // Sin ninguno (se acaban de borrar todos), de vuelta a las opciones del juego
   const enEstados = verEstados && (borrando || !!detalle?.estados.length)
   const [notasDe, setNotasDe] = useState<Juego | null>(null)
+  const [puntuando, setPuntuando] = useState<EntradaDiario | null>(null)
   const [eligiendoCaratula, setEligiendoCaratula] = useState<Juego | null>(null)
 
   const jugar = (j: Juego, reanudar: boolean, cargar?: Ranura) => {
@@ -80,7 +87,7 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
   }
 
   const abrirDetalle = async (juego: Juego) => {
-    const [p, estados, c, n, sesiones] = await Promise.all([leerPartida(juego.id), resumenEstados(juego.id), leerCaratula(juego.id), leerNota(juego.id), listarSesiones()])
+    const [p, estados, c, n, sesiones, diario] = await Promise.all([leerPartida(juego.id), resumenEstados(juego.id), leerCaratula(juego.id), leerNota(juego.id), listarSesiones(), leerDiario(juego.id)])
     const t = porJuego(sesiones.filter((s) => s.juegoId === juego.id))[0]
     setVerEstados(false)
     setBorrando(false)
@@ -91,6 +98,7 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
       caratula: !!c,
       tiempo: t && { ms: t.ms, sesiones: t.sesiones },
       nota: n?.texto,
+      diario,
       // Los que se pueden abrir desde aquí; el de seguir donde se dejó ya es «Seguir donde lo dejé»
       estados: elegibles(estados),
     })
@@ -105,8 +113,9 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
   }
 
   const cambiarEstado = async (j: Juego, estado: EstadoJuego) => {
-    const nuevo = (await modificarJuego(j.id, (x) => estadoNuevo(x, estado))) ?? j
-    setDetalle((d) => (d ? { ...d, juego: nuevo } : d))
+    // El estado y el diario de terminados y abandonados se cambian juntos (v0.153.0)
+    const r = await ponerEstado(j.id, estado)
+    setDetalle((d) => (d ? { ...d, juego: r.juego ?? j, diario: r.entrada } : d))
     registrar('info', 'Estado del juego cambiado', { estado })
     await alCambiar()
   }
@@ -308,6 +317,23 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
                 </div>
               ))}
             </div>
+            {detalle.diario && (
+              <div className="lista mt-3">
+                <button
+                  className="fila"
+                  data-testid="poner-nota"
+                  onClick={() => {
+                    setPuntuando(detalle.diario!)
+                    setDetalle(null)
+                  }}
+                >
+                  <Star size={20} className="text-acento dark:text-acento-oscuro" />
+                  <span className="flex-1 text-acento dark:text-acento-oscuro">Nota</span>
+                  {detalle.diario.nota === undefined ? <span className="texto-15 text-zinc-500">Sin nota</span> : <EtiquetaNota nota={detalle.diario.nota} />}
+                  <ChevronRight size={18} className="text-zinc-400" />
+                </button>
+              </div>
+            )}
 
             <div className="lista mt-5">
               <button
@@ -482,6 +508,8 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
       <Hoja abierta={!!notasDe} alCerrar={() => setNotasDe(null)} titulo={notasDe ? `Notas de ${notasDe.nombre}` : undefined}>
         {notasDe && <EditorNotas juegoId={notasDe.id} />}
       </Hoja>
+
+      <HojaNota entrada={puntuando} enBiblioteca alCerrar={() => setPuntuando(null)} alCambiar={alCambiar} />
 
       {/* Solo con la hoja abierta: las opciones están montadas en el inicio y en la biblioteca a la vez */}
       {detalle && <input ref={selectorPartida} type="file" className="hidden" data-testid="selector-partida" onChange={(e) => void importarPartida(e.target.files?.[0])} />}

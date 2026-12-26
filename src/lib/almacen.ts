@@ -28,7 +28,7 @@ export interface Juego {
   caratulaBuscada?: boolean
   /** Marcado como favorito: sale primero en la biblioteca (v0.14.0) */
   favorito?: boolean
-  /** Estado que elige el usuario (v0.15.0); sin él, «jugando» si ya se ha jugado y si no «pendiente» */
+  /** Estado que elige el usuario (v0.15.0); sin él, «probando» si ya se ha abierto y si no «pendiente» (v0.153.0) */
   estado?: EstadoJuego
   /** Fecha en que se marcó como terminado */
   terminado?: number
@@ -83,7 +83,11 @@ export interface PackGuardado extends PackTexturas {
 /** Los ficheros de un pack en la carpeta del juego: el principal y los que van encima */
 export const ficherosDelPack = (t?: Pick<PackGuardado, 'fichero' | 'parches'>): string[] => (t ? [t.fichero, ...(t.parches ?? []).map((p) => p.fichero)] : [])
 
-export type EstadoJuego = 'pendiente' | 'jugando' | 'terminado' | 'abandonado'
+/**
+ * «probando» (v0.153.0, decisión del usuario): lo que se ha abierto. «jugando» es solo lo que él marca como que juega de
+ * verdad. Hasta entonces, abrir un juego lo dejaba en «jugando».
+ */
+export type EstadoJuego = 'pendiente' | 'probando' | 'jugando' | 'terminado' | 'abandonado'
 
 /** Lo que el usuario dice de un juego y viaja en la copia: favorito, estado y fecha de terminado. */
 export type FichaJuego = Pick<Juego, 'id' | 'favorito' | 'estado' | 'terminado'>
@@ -94,6 +98,30 @@ export interface Nota {
   texto: string
   fecha: number
 }
+
+/**
+ * Un juego terminado o abandonado, con su nota (v0.153.0). Va aparte del juego: se conserva si se quita, con su nombre y su
+ * consola, y viaja en la copia. Mientras el juego está en la biblioteca, hay entrada si y solo si su estado es uno de los dos.
+ */
+export interface EntradaDiario {
+  id: string
+  nombre: string
+  sistema: Sistema
+  estado: 'terminado' | 'abandonado'
+  /** Cuándo se terminó o se dejó */
+  fecha: number
+  /** De 0 a 10, de 0,25 en 0,25; sin ella, sin puntuar */
+  nota?: number
+}
+
+export const entradaDiario = (j: Pick<Juego, 'id' | 'nombre' | 'sistema'>, estado: EntradaDiario['estado'], fecha: number, nota?: number): EntradaDiario => ({
+  id: j.id,
+  nombre: j.nombre,
+  sistema: j.sistema,
+  estado,
+  fecha,
+  ...(nota === undefined ? {} : { nota }),
+})
 
 /** Un truco: su nombre, el código tal cual y si está puesto (v0.48.0) */
 export interface Truco {
@@ -161,8 +189,28 @@ interface Marca {
   completa: boolean
   n: number
 }
-/** 1: juegos, roms, partidas y estados. 2: carátulas. 3: sesiones de juego (tiempo jugado). 4: notas. 5: trucos (v0.48.0). */
-const VERSION = 5
+/**
+ * 1: juegos, roms, partidas y estados. 2: carátulas. 3: sesiones de juego (tiempo jugado). 4: notas. 5: trucos (v0.48.0).
+ * 6: diario de terminados y abandonados, y «jugando» solo si lo marca el usuario (v0.153.0).
+ */
+const VERSION = 6
+
+/**
+ * Al pasar a la versión 6, en la misma transacción que crea el diario: los juegos que estaban en «jugando» (lo estaban con
+ * solo abrirlos) pasan a «probando», y los terminados y abandonados entran en el diario con su fecha.
+ */
+function pasarAlDiario(tx: IDBTransaction): void {
+  const diario = tx.objectStore('diario')
+  const p = tx.objectStore('juegos').openCursor()
+  p.onsuccess = () => {
+    const c = p.result
+    if (!c) return
+    const j = c.value as Juego
+    if (j.estado === 'jugando') c.update({ ...j, estado: 'probando' } satisfies Juego)
+    else if (j.estado === 'terminado' || j.estado === 'abandonado') diario.put(entradaDiario(j, j.estado, j.terminado ?? j.ultimaVez ?? j.anadido))
+    c.continue()
+  }
+}
 
 let abierta: Promise<IDBDatabase> | null = null
 /** «Liberar espacio» en marcha: nadie más toca la base de datos hasta que acaba */
@@ -171,7 +219,7 @@ let liberando: Promise<unknown> | null = null
 function abrirBase(nombre: NombreBase, copia = false): Promise<IDBDatabase> {
   return new Promise((resolver, rechazar) => {
     const peticion = indexedDB.open(nombre, VERSION)
-    peticion.onupgradeneeded = () => {
+    peticion.onupgradeneeded = (e) => {
       const bd = peticion.result
       if (!bd.objectStoreNames.contains('juegos')) bd.createObjectStore('juegos', { keyPath: 'id' })
       if (!bd.objectStoreNames.contains('roms')) bd.createObjectStore('roms')
@@ -187,6 +235,8 @@ function abrirBase(nombre: NombreBase, copia = false): Promise<IDBDatabase> {
       }
       if (!bd.objectStoreNames.contains('notas')) bd.createObjectStore('notas', { keyPath: 'id' })
       if (!bd.objectStoreNames.contains('trucos')) bd.createObjectStore('trucos', { keyPath: 'id' })
+      if (!bd.objectStoreNames.contains('diario')) bd.createObjectStore('diario', { keyPath: 'id' })
+      if (e.oldVersion > 0 && e.oldVersion < 6) pasarAlDiario(peticion.transaction!)
       if (copia) peticion.transaction!.objectStore('roms').put({ completa: false, n: 0 } satisfies Marca, CLAVE_MARCA)
     }
     peticion.onsuccess = () => resolver(peticion.result)
@@ -344,8 +394,15 @@ export function leerJuego(id: string): Promise<Juego | undefined> {
 export async function guardarJuego(juego: Juego, rom?: ArrayBuffer): Promise<void> {
   const r = rom ? await guardarRomFichero(juego.id, rom) : null
   const bd = await abrir()
-  const tx = bd.transaction(['juegos', 'roms'], 'readwrite')
-  tx.objectStore('juegos').put(juego)
+  const tx = bd.transaction(['juegos', 'roms', 'diario'], 'readwrite')
+  // Un juego sin estado que está en el diario (v0.153.0) es uno que se quitó y vuelve: vuelve como terminado o abandonado
+  if (juego.estado === undefined) {
+    const p = tx.objectStore('diario').get(juego.id)
+    p.onsuccess = () => {
+      const e = p.result as EntradaDiario | undefined
+      tx.objectStore('juegos').put(e ? ({ ...juego, estado: e.estado, terminado: e.estado === 'terminado' ? e.fecha : undefined } satisfies Juego) : juego)
+    }
+  } else tx.objectStore('juegos').put(juego)
   if (r && !r.bien) tx.objectStore('roms').put(r.datos, juego.id)
   await terminar(tx)
 }
@@ -880,13 +937,82 @@ export async function importarNotas(notas: Nota[]): Promise<void> {
   await terminar(tx)
 }
 
-/** Recupera favorito y estado de una copia en los juegos que están en la biblioteca. */
+/**
+ * Recupera favorito y estado de una copia en los juegos que están en la biblioteca. El diario va con el estado (v0.153.0):
+ * un juego que queda terminado o abandonado y no está en él entra, y uno que deja de estarlo sale.
+ */
 export async function aplicarFichas(fichas: FichaJuego[]): Promise<number> {
   let n = 0
   for (const f of fichas) {
-    if (await modificarJuego(f.id, (j) => ({ ...j, favorito: f.favorito, estado: f.estado, terminado: f.terminado }))) n++
+    const r = await modificarConDiario(f.id, (j, e) => {
+      if (!j) return {}
+      const juego: Juego = { ...j, favorito: f.favorito, estado: f.estado, terminado: f.terminado }
+      if (f.estado !== 'terminado' && f.estado !== 'abandonado') return { juego, entrada: e ? null : undefined }
+      if (e?.estado === f.estado) return { juego }
+      return { juego, entrada: entradaDiario(j, f.estado, f.terminado ?? e?.fecha ?? j.ultimaVez ?? Date.now(), e?.nota) }
+    })
+    if (r.juego) n++
   }
   return n
+}
+
+/* ---- Diario de juegos terminados y abandonados (v0.153.0) ---- */
+
+export function listarDiario(): Promise<EntradaDiario[]> {
+  return todos<EntradaDiario>('diario')
+}
+
+export function leerDiario(id: string): Promise<EntradaDiario | undefined> {
+  return leer<EntradaDiario>('diario', id)
+}
+
+/** Pone las entradas de una copia (o las de antes, al deshacer): sustituyen a las de esos juegos. */
+export async function importarDiario(entradas: EntradaDiario[]): Promise<void> {
+  if (!entradas.length) return
+  const bd = await abrir()
+  const tx = bd.transaction('diario', 'readwrite')
+  for (const e of entradas) tx.objectStore('diario').put(e)
+  await terminar(tx)
+}
+
+export async function borrarDiario(id: string): Promise<void> {
+  const bd = await abrir()
+  const tx = bd.transaction('diario', 'readwrite')
+  tx.objectStore('diario').delete(id)
+  await terminar(tx)
+}
+
+/**
+ * Cambia la ficha de un juego y su entrada del diario en una sola transacción: el estado del juego y el diario no pueden
+ * quedar cada uno por su lado. `cambio` recibe la ficha (undefined si el juego no está en la biblioteca) y la entrada, y
+ * dice cómo quedan: sin `juego`, la ficha no se toca; `entrada` a null la quita y sin ella se queda como está. Devuelve
+ * cómo ha quedado todo.
+ */
+export async function modificarConDiario(
+  id: string,
+  cambio: (j: Juego | undefined, e: EntradaDiario | undefined) => { juego?: Juego; entrada?: EntradaDiario | null },
+): Promise<{ juego?: Juego; entrada?: EntradaDiario }> {
+  const bd = await abrir()
+  const tx = bd.transaction(['juegos', 'diario'], 'readwrite')
+  const juegos = tx.objectStore('juegos')
+  const diario = tx.objectStore('diario')
+  const final: { juego?: Juego; entrada?: EntradaDiario } = {}
+  const pj = juegos.get(id)
+  pj.onsuccess = () => {
+    const pe = diario.get(id)
+    pe.onsuccess = () => {
+      const j = pj.result as Juego | undefined
+      const e = pe.result as EntradaDiario | undefined
+      const r = cambio(j, e)
+      if (r.juego && j) juegos.put(r.juego)
+      final.juego = j ? (r.juego ?? j) : undefined
+      if (r.entrada === null) diario.delete(id)
+      else if (r.entrada) diario.put(r.entrada)
+      final.entrada = r.entrada === null ? undefined : (r.entrada ?? e)
+    }
+  }
+  await terminar(tx)
+  return final
 }
 
 /** Pide al navegador que no borre los datos si falta espacio. */
@@ -933,7 +1059,7 @@ export function pesoDe(v: unknown): number {
 export async function pesoDelResto(): Promise<number> {
   const bd = await abrir()
   let total = 0
-  for (const almacen of ['juegos', 'roms', 'caratulas', 'sesiones', 'notas', 'trucos']) {
+  for (const almacen of ['juegos', 'roms', 'caratulas', 'sesiones', 'notas', 'trucos', 'diario']) {
     await new Promise<void>((resolver, rechazar) => {
       const p = bd.transaction(almacen).objectStore(almacen).openCursor()
       p.onerror = () => rechazar(p.error)
