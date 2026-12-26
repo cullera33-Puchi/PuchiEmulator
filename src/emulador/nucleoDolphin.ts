@@ -1150,10 +1150,11 @@ export class NucleoDolphin implements NucleoMotor {
     this.repartoAntes = reparto
     Object.assign(r, { kbSubidos, msLotes, ...(msEntrega ? { msEntrega } : {}) })
     // La entrega por partes (v0.151.0), en ms por imagen medida (una de cada 32): hasta que el proceso de la tarjeta
-    // gráfica da las órdenes pendientes, hasta que la tarjeta acaba de dibujar y llevarse la imagen. Con un hilo lo mide el motor
-    const partes = [79, 80, 81, 82, 83].map((i) => this.m._gc_medida(i) || 0)
+    // gráfica da las órdenes pendientes, hasta que la tarjeta acaba de dibujar (leyendo un punto, v0.152.0), llevarse la
+    // imagen y mandarla al motor. Con un hilo lo mide el motor
+    const partes = [79, 80, 81, 82, 83, 84].map((i) => this.m._gc_medida(i) || 0)
     const medidas = partes[3] - (this.partesAntes[3] ?? 0)
-    if (medidas > 0) r.entregaPartes = [0, 1, 2].map((i) => redondeo((partes[i] - (this.partesAntes[i] ?? 0)) / medidas, 2)).join('/')
+    if (medidas > 0) r.entregaPartes = [0, 1, 2, 5].map((i) => redondeo((partes[i] - (this.partesAntes[i] ?? 0)) / medidas, 2)).join('/')
     if (partes[4] > (this.partesAntes[4] ?? 0)) r.erroresGl = partes[4] - (this.partesAntes[4] ?? 0)
     this.partesAntes = partes
     // Cambios de mezcla con un alfa constante que WebGL no puede escribir (v0.113.0): si un juego los usa y se ve mal

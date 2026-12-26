@@ -85,6 +85,8 @@ interface ModuloPlay {
   _ps2_error(): number
   _ps2_carpeta_tarjetas(): number
   _ps2_ms_gs(): number
+  // Lo que tardan las órdenes de WebGL de cada lote, sumado (v0.152.0; lo pone puchi_gs_lote)
+  puchiMsGl?: number
   _ps2_dibujos(): number
   _ps2_ciclos(cual: number): number
   _ps2_ms_vu1(): number
@@ -244,8 +246,8 @@ export function ejePs2(v: number): number {
 }
 
 /** Lo que cuentan `ps2_dibujado` 36 a 43, en ese orden */
-const TRUCOS_GS = ['barajas', 'alfaCambios', 'puntosMemoria', 'paletasDibujadas', 'columnas', 'rellenos', 'curvas', 'pasosZ', 'mitades', 'columnasPasadas', 'conNiveles', 'mediasLineas', 'cuentasAlfa', 'tiras'] as const
-/** Los últimos (v0.138.0, v0.145.0 y v0.150.0: 66 y 67) no van seguidos de los demás en ps2_dibujado */
+const TRUCOS_GS = ['barajas', 'alfaCambios', 'puntosMemoria', 'paletasDibujadas', 'columnas', 'rellenos', 'curvas', 'pasosZ', 'mitades', 'columnasPasadas', 'conNiveles', 'mediasLineas', 'cuentasAlfa', 'tiras', 'tandasJuntas', 'paletasSitio', 'sinMirar', 'sinBuscar'] as const
+/** Los últimos (v0.138.0, v0.145.0, v0.150.0 y v0.152.0: de 66 a 69) no van seguidos de los demás en ps2_dibujado */
 const cualTruco = (i: number) => (i < 8 ? 36 + i : i < 12 ? 52 + i : 54 + i)
 
 const EQUIS = 1 << 13
@@ -562,6 +564,8 @@ export class NucleoPlay implements NucleoMotor {
     const texNuevas = texturas.map((v, i) => (v - this.texturasAntes[i]) >>> 0)
     this.texturasAntes = texturas
     const msVu1 = vu1 - this.vu1Antes
+    const msGl = this.m.puchiMsGl ?? 0
+    this.m.puchiMsGl = 0
     this.vu1Antes = vu1
     const bloques = this.m._ps2_bloques() >>> 0
     const usBloques = this.m._ps2_us_bloques() >>> 0
@@ -600,6 +604,8 @@ export class NucleoPlay implements NucleoMotor {
       msProgramas: Math.round(c.msProgramas),
       // Por fotograma: el dibujo (GS), la geometría (VU1) y cuántos dibujos; el procesador ocupado
       msGs: redondeo(this.m._ps2_ms_gs() / f),
+      // De eso, lo que se va en mandar las órdenes a WebGL (v0.152.0): el resto es preparar los dibujos
+      msGl: redondeo(msGl / f),
       msVu1: redondeo(msVu1 / f),
       dibujos: Math.round(this.m._ps2_dibujos() / f),
       eeOcupado: ee ? Math.round((100 * Math.max(ee - eeLibre, 0)) / ee) : 0,

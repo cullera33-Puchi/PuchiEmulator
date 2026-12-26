@@ -35,7 +35,7 @@ namespace PuchiGl
 
 	//Los nombres de los objetos son los de las tablas de Emscripten
 	EM_JS(void, puchi_gs_lote, (const u32* subidas, int nsubidas, const u32* cola, int n), {
-		var gl = GLctx, u = HEAPU32, p = subidas >>> 2, i, prog;
+		var gl = GLctx, u = HEAPU32, p = subidas >>> 2, i, prog, t0 = performance.now();
 		for (i = 0; i < nsubidas; i++, p += 3) {
 			gl.bindBuffer(0x8F37, GL.buffers[u[p]]);
 			gl.bufferData(0x8F37, HEAPU8, 0x88E0, u[p + 1], u[p + 2]);
@@ -76,6 +76,8 @@ namespace PuchiGl
 				default: err('puchi_gs_lote: orden ' + u[p]); return;
 			}
 		}
+		// Lo que tarda WebGL en recibir el lote (v0.152.0): con msGs, cuánto del hilo de dibujo es del navegador
+		Module.puchiMsGl = (Module.puchiMsGl || 0) + performance.now() - t0;
 	});
 
 	//---- La cola y las zonas de datos ----

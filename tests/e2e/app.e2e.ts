@@ -7656,6 +7656,9 @@ test('PlayStation 2: hacer de una vez las copias de la imagen de muchos dibujos 
   await expect.poll(rendimiento, { timeout: 25_000 }).toMatch(/"glPasadas":\d{1,2}[,.}]/)
   // La entrega por partes (v0.151.0): una imagen de cada 32, lo que tardan las órdenes, la tarjeta gráfica y la imagen
   await expect.poll(rendimiento, { timeout: 50_000 }).toMatch(/"entregaPartes":"[\d.]+\/[\d.]+\/[\d.]+"/)
+  // Y lo que tarda en mandarse cada imagen a la página y en darse las órdenes de WebGL de los lotes (v0.152.0)
+  expect(await rendimiento()).toMatch(/"enviarMs":[\d.]+/)
+  expect(await rendimiento()).toMatch(/"msGl":[\d.]+/)
 })
 
 test('PlayStation 2: juntar lo que se dibuja a la vez en varias imágenes deja lo mismo que hacerlo en su orden (v0.138.0)', async ({ page, browserName }) => {
@@ -9042,7 +9045,8 @@ test('GameCube con el dibujo en otro hilo (F-Zero GX, v0.95.1): activado solo, l
   await expect.poll(async () => (await anotado('Rendimiento')).pop() ?? '', { timeout: 60_000 }).toMatch(/"hilos":2.*"orden":"libre","avisosDibujo":[1-9]/)
   // La entrega por partes (v0.151.0), aquí medida en el hilo de dibujo: órdenes, tarjeta e imagen, en ms por imagen medida
   // (con la máquina cargada, la primera medida puede llegar antes de la imagen 32: entonces sale en la siguiente)
-  await expect.poll(async () => (await anotado('Rendimiento')).join('\n'), { timeout: 50_000 }).toMatch(/"entregaPartes":"[\d.]+\/[\d.]+\/[\d.]+"/)
+  // Desde la v0.152.0, con una cuarta cifra: el envío de la imagen al motor
+  await expect.poll(async () => (await anotado('Rendimiento')).join('\n'), { timeout: 50_000 }).toMatch(/"entregaPartes":"[\d.]+\/[\d.]+\/[\d.]+\/[\d.]+"/)
   // Estados: guardar, cargar, y el juego sigue
   await page.getByRole('button', { name: 'Guardar rápido', exact: true }).click()
   await expect(page.getByText('Guardado rápido', { exact: true })).toBeVisible({ timeout: 30_000 })

@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.152.0",
+    "fecha": "26/12/2026",
+    "cambios": [
+      "PlayStation 2: menos trabajo al dibujar, sobre todo en Gran Turismo 4 y Jak and Daxter, con la misma imagen.",
+      "El registro separa en cuatro pasos lo que tarda en enseñarse cada imagen, para saber qué pesa en F-Zero GX.",
+      "El registro de PlayStation 2 dice cuánto se va en mandar las órdenes a la tarjeta gráfica."
+    ]
+  },
+  {
     "version": "0.151.0",
     "fecha": "26/12/2026",
     "cambios": [

@@ -1222,6 +1222,7 @@ export class Sesion {
           mediaMs: h.tandas ? Math.round((h.trabajo / h.tandas) * 10) / 10 : 0,
           msFotograma: h.fotogramas ? Math.round((h.trabajo / h.fotogramas) * 10) / 10 : 0,
           pintarMs: h.tandas ? Math.round((h.pintar / h.tandas) * 100) / 100 : 0,
+          enviarMs: h.imagenes ? Math.round((h.enviar / h.imagenes) * 100) / 100 : 0,
           maxMs: Math.round(h.maximo * 10) / 10,
           largos: h.largos,
           parones: h.parones,

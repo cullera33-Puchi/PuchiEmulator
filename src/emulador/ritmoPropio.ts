@@ -72,6 +72,8 @@ export interface MedidaRitmo {
   imagenes: number
   trabajo: number
   pintar: number
+  /** ms mandando las imágenes a la página (v0.152.0): con `pintar` y `entregaPartes`, lo que cuesta enseñar cada una */
+  enviar: number
   maximo: number
   largos: number
   /** Tandas de más de 50 ms: parones que se notan (N64 al preparar gráficos nuevos, v0.40.0) */
@@ -304,7 +306,7 @@ export class SonidoHilo {
   }
 }
 
-const medidaVacia = (): MedidaRitmo => ({ ms: 0, tandas: 0, enBalde: 0, fotogramas: 0, imagenes: 0, trabajo: 0, pintar: 0, maximo: 0, largos: 0, parones: 0, perdidos: 0, pulsos: 0, distintas: 0, conSonido: 0, relevos: 0, viejos: 0, cortesSonido: 0, colaMs: 0, estiradoMs: 0, anadidoMs: 0, huecoMax: 0, seguidas: 0, huecoSeguidas: 0, fuera: 0, adelantados: 0, deUno: 0 })
+const medidaVacia = (): MedidaRitmo => ({ ms: 0, tandas: 0, enBalde: 0, fotogramas: 0, imagenes: 0, trabajo: 0, pintar: 0, enviar: 0, maximo: 0, largos: 0, parones: 0, perdidos: 0, pulsos: 0, distintas: 0, conSonido: 0, relevos: 0, viejos: 0, cortesSonido: 0, colaMs: 0, estiradoMs: 0, anadidoMs: 0, huecoMax: 0, seguidas: 0, huecoSeguidas: 0, fuera: 0, adelantados: 0, deUno: 0 })
 
 /** Cada cuánto se mide el procesador del iPhone para el modo fresco (v0.134.0): menos de un milisegundo */
 const MS_CUENTA = 2000
@@ -955,7 +957,9 @@ export class RitmoPropio {
     if (imagenes.mini) transferir.push(imagenes.mini)
     const entradaHora = this.horaSinImagen ? this.horaUsada : undefined
     this.horaSinImagen = false
+    const antes = performance.now()
     this.emitir({ evento: 'imagen', imagenes, cambio: this.cambioPendiente, entradaHora, juego: this.totalHechos }, transferir)
+    this.medida.enviar += performance.now() - antes
     this.cambioPendiente = false
   }
 }

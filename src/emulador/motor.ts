@@ -453,6 +453,22 @@ export class Motor {
    */
   private entrega = { imagenes: 0, medidas: 0, errores: 0, ms: [0, 0, 0] }
   private lienzoVisto: OffscreenCanvas | null = null
+  private punto = new Uint8Array(4)
+
+  /**
+   * Lee un punto de la imagen recién dibujada, que espera a que la tarjeta gráfica la haya terminado (v0.152.0: `finish`
+   * no espera en Safari, vuelve en 0,01 ms). Deja el contexto como estaba, para quien lleva la cuenta de su estado.
+   */
+  private esperarTarjeta(gl: WebGL2RenderingContext): void {
+    const lectura = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING)
+    const paquete = gl.getParameter(gl.PIXEL_PACK_BUFFER_BINDING)
+    if (lectura) gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null)
+    if (paquete) gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null)
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, this.punto)
+    if (paquete) gl.bindBuffer(gl.PIXEL_PACK_BUFFER, paquete)
+    if (lectura) gl.bindFramebuffer(gl.READ_FRAMEBUFFER, lectura)
+  }
+
   private llevarse(lienzo: OffscreenCanvas): ImageBitmap {
     const e = this.entrega
     // Solo en un lienzo del que ya ha salido una imagen: así es seguro que el núcleo ha creado su contexto, y pedirlo aquí
@@ -466,7 +482,7 @@ export class Motor {
     const antes = performance.now()
     if (gl.getError()) e.errores++
     const ordenes = performance.now()
-    gl.finish()
+    this.esperarTarjeta(gl)
     const tarjeta = performance.now()
     const imagen = lienzo.transferToImageBitmap()
     e.ms[0] += ordenes - antes

@@ -142,6 +142,7 @@ describe('PlayStation 2: medidas para el registro (v0.59.3)', () => {
       _ps2_us_bloques: () => usBloques,
       _ps2_ejecutados: () => 0,
       _ps2_ms_gs: () => 25,
+      puchiMsGl: 10,
       _ps2_dibujos: () => 500,
       _ps2_ciclos: (cual: number) => [1000, 250, 0, 0][cual],
       _ps2_ms_vu1: () => 15,
@@ -161,6 +162,9 @@ describe('PlayStation 2: medidas para el registro (v0.59.3)', () => {
     // La primera medida cuenta desde el arranque del núcleo
     expect(d).toMatchObject({ hilos: 1, bloques: 104, msBloques: 13, paronCodigo: 1, paronDisco: 1, paronOtros: 1, paronGraficos: 0, msParonMax: 50, discoKb: 64 })
     expect(d).toMatchObject({ msGs: 5, msVu1: 3, dibujos: 100, eeOcupado: 75 })
+    // Las órdenes de WebGL de los lotes (v0.152.0): 10 ms en 5 fotogramas, y la suma empieza de cero
+    expect(d.msGl).toBe(2)
+    expect(n.medida().msGl).toBe(0)
     expect(d.msProcesador).toBeUndefined()
     // La siguiente empieza de cero
     expect(n.medida()).toMatchObject({ bloques: 0, msBloques: 0, paronCodigo: 0, discoKb: 0 })
