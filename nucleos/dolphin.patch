@@ -404,10 +404,10 @@ index f1453bc..a3d5491 100644
  // Private initialization functions
 diff --git a/Source/Core/Common/GL/GLExtensions/PuchiCola.cpp b/Source/Core/Common/GL/GLExtensions/PuchiCola.cpp
 new file mode 100644
-index 0000000..21d6563
+index 0000000..842d5cf
 --- /dev/null
 +++ b/Source/Core/Common/GL/GLExtensions/PuchiCola.cpp
-@@ -0,0 +1,2116 @@
+@@ -0,0 +1,2128 @@
 +// PuchiEmulator (v0.95.3): órdenes de OpenGL en lotes (ver PuchiCola.h).
 +//
 +// Desde la v0.117.0, las funciones de estado solo apuntan lo que quiere Dolphin, y antes de cada dibujo va a la
@@ -444,6 +444,7 @@ index 0000000..21d6563
 +bool g_aparte = true;
 +bool g_justo = true;
 +bool g_cajas = true;
++bool g_posicion_en_pantalla = false;
 +u32 (*g_indices_en_curso)() = nullptr;
 +Cuenta g_cuenta;
 +std::atomic<int> g_mejora{0};
@@ -1284,14 +1285,22 @@ index 0000000..21d6563
 +  }
 +}
 +
++// Lo que dijo g_posicion_en_pantalla para el dibujo que se está mirando (vale para uno: los que no pasan por el gestor de
++// vértices, como las copias, no la usan)
++bool s_en_pantalla;
++
 +// Si el dibujo cabe en el trozo que va aparte
 +bool Cabe(const Trozo& trozo)
 +{
 +  const Estado& q = s_quiere;
++  // En la imagen pequeña, gl_FragCoord no es la posición en la pantalla: la niebla por columnas y zfreeze la usan
++  if (s_en_pantalla)
++    return false;
 +  if (!q.caps[3] || !Dentro(q.scissor, trozo.r) || (q.caps[1] && !s_trozo_z) || (q.color & ~s_trozo_color))
 +    return false;
 +  const auto lee_alfa = [](GLenum f) { return f == GL_DST_ALPHA || f == GL_ONE_MINUS_DST_ALPHA || f == GL_SRC_ALPHA_SATURATE; };
-+  return s_trozo_color == RGBA || !q.caps[0] || !(lee_alfa(q.mezcla[0]) || lee_alfa(q.mezcla[1]));
++  // (la mezcla, no el descarte de caras: hasta la v0.150.0 miraba caps[0])
++  return s_trozo_color == RGBA || !q.caps[C_MEZCLA] || !(lee_alfa(q.mezcla[0]) || lee_alfa(q.mezcla[1]));
 +}
 +
 +// Un dibujo en la imagen: si está en uno de los trozos aprendidos, el más pequeño, y sigue borrado entero, va aparte
@@ -1362,6 +1371,7 @@ index 0000000..21d6563
 +// Antes de un dibujo: si va a la imagen o la lee, lo pendiente de borrar va antes
 +Donde AntesDeDibujar()
 +{
++  s_en_pantalla = std::exchange(g_posicion_en_pantalla, false);
 +  const bool va = s_quiere.fb_dibujo == s_imagen.fb;
 +  const auto dibuja = [] {
 +    static constexpr int TODA[4] = {0, 0, 1 << 20, 1 << 20};
@@ -2349,7 +2359,9 @@ index 0000000..21d6563
 +  for (int& v : t.viewport)
 +    v = -1;
 +  t.unidad = 0;
-+  t.texturas[0][1] = t.texturas[1][1] = 0;
++  // (la unidad 0, sin nada en ninguno de los dos destinos: por el camino directo, mejora.js pone la del juego como textura de
++  // capas y la quita. Sin apuntarlo aquí, un dibujo con la misma textura que el último no la volvía a poner y leía una vacía)
++  t.texturas[0][0] = t.texturas[0][1] = t.texturas[1][1] = 0;
 +  t.muestreadores[0] = t.muestreadores[1] = 0;
 +  s_unidades |= 3;
 +  // Lo siguiente se dibuja en otro sitio, y ese framebuffer puede no estar ya en la imagen que viene
@@ -2526,10 +2538,10 @@ index 0000000..21d6563
 +}  // namespace PuchiGL
 diff --git a/Source/Core/Common/GL/GLExtensions/PuchiCola.h b/Source/Core/Common/GL/GLExtensions/PuchiCola.h
 new file mode 100644
-index 0000000..2e4219c
+index 0000000..5e17ccf
 --- /dev/null
 +++ b/Source/Core/Common/GL/GLExtensions/PuchiCola.h
-@@ -0,0 +1,115 @@
+@@ -0,0 +1,118 @@
 +// PuchiEmulator (v0.95.3): órdenes de OpenGL en lotes, para WebGL en Safari.
 +//
 +// Dolphin sube los vértices, los índices y los parámetros de cada dibujo por separado: en la carrera de
@@ -2603,6 +2615,9 @@ index 0000000..2e4219c
 +// coordenadas de la pantalla de OpenGL (de -1 a 1; nullptr, no se sabe) y las unidades de textura que lee
 +extern bool g_cajas;
 +void Caja(const float* desde_hasta, u32 unidades);
++// El sombreador del dibujo que viene usa la posición en la pantalla (niebla por columnas o zfreeze): no puede ir a una imagen
++// aparte, donde gl_FragCoord es otra (v0.151.0)
++extern bool g_posicion_en_pantalla;
 +// Dónde acaba, en la zona de los índices, lo que se está escribiendo y aún no se ha entregado
 +extern u32 (*g_indices_en_curso)();
 +
@@ -2647,10 +2662,10 @@ index 0000000..2e4219c
 +}  // namespace PuchiGL
 diff --git a/Source/Core/Common/GL/GLInterface/WebGL.cpp b/Source/Core/Common/GL/GLInterface/WebGL.cpp
 new file mode 100644
-index 0000000..dd1d6a7
+index 0000000..25918d1
 --- /dev/null
 +++ b/Source/Core/Common/GL/GLInterface/WebGL.cpp
-@@ -0,0 +1,106 @@
+@@ -0,0 +1,129 @@
 +// PuchiEmulator: contexto de OpenGL ES 3.0 sobre WebGL 2 (Emscripten).
 +#include "Common/GL/GLInterface/WebGL.h"
 +
@@ -2738,7 +2753,13 @@ index 0000000..dd1d6a7
 +namespace Puchi
 +{
 +extern double g_ms_entrega;  // Core/Puchi.cpp
++extern double g_entrega_partes[3];
++extern unsigned g_entrega_muestras, g_entrega_errores;
 +}
++// La entrega por partes, una imagen de cada 32 (v0.151.0): pedir el error espera a que el proceso de la tarjeta gráfica
++// haya dado todas las órdenes pendientes, y acabar, a que la tarjeta haya dibujado. Lo que queda es llevarse la imagen
++EM_JS(int, puchi_gl_esperar_ordenes, (), { return GLctx ? GLctx.getError() : 0; });
++EM_JS(void, puchi_gl_esperar_tarjeta, (), { if (GLctx) GLctx.finish(); });
 +
 +void GLContextWebGL::Swap()
 +{
@@ -2748,7 +2769,24 @@ index 0000000..dd1d6a7
 +  if (!emscripten_is_main_runtime_thread())
 +  {
 +    const double antes = emscripten_get_now();
-+    puchi_entregar_imagen();
++    static unsigned s_imagenes = 0;
++    if (!(++s_imagenes & 31))
++    {
++      if (puchi_gl_esperar_ordenes())
++        Puchi::g_entrega_errores++;
++      const double ordenes = emscripten_get_now();
++      puchi_gl_esperar_tarjeta();
++      const double tarjeta = emscripten_get_now();
++      puchi_entregar_imagen();
++      Puchi::g_entrega_partes[0] += ordenes - antes;
++      Puchi::g_entrega_partes[1] += tarjeta - ordenes;
++      Puchi::g_entrega_partes[2] += emscripten_get_now() - tarjeta;
++      Puchi::g_entrega_muestras++;
++    }
++    else
++    {
++      puchi_entregar_imagen();
++    }
 +    Puchi::g_ms_entrega += emscripten_get_now() - antes;
 +  }
 +}
@@ -4124,10 +4162,10 @@ index f6d0935..07edca0 100644
    p.DoArray(m_ppc_state.gpr);
 diff --git a/Source/Core/Core/Puchi.cpp b/Source/Core/Core/Puchi.cpp
 new file mode 100644
-index 0000000..0934d52
+index 0000000..9af4448
 --- /dev/null
 +++ b/Source/Core/Core/Puchi.cpp
-@@ -0,0 +1,766 @@
+@@ -0,0 +1,768 @@
 +// PuchiEmulator: enganches entre Dolphin y la envoltura de la app (ver Puchi.h).
 +#include "Core/Puchi.h"
 +
@@ -4191,6 +4229,8 @@ index 0000000..0934d52
 +bool g_unir_caras = true;
 +u64 g_caras_unidas = 0;
 +double g_ms_entrega = 0;
++double g_entrega_partes[3] = {0, 0, 0};
++unsigned g_entrega_muestras = 0, g_entrega_errores = 0;
 +u64 g_bytes_vertices = 0;
 +u64 g_bytes_disco = 0;
 +u32 g_dsp_crc = 0;
@@ -4896,10 +4936,10 @@ index 0000000..0934d52
 +}  // namespace Puchi
 diff --git a/Source/Core/Core/Puchi.h b/Source/Core/Core/Puchi.h
 new file mode 100644
-index 0000000..b904d3d
+index 0000000..54489b5
 --- /dev/null
 +++ b/Source/Core/Core/Puchi.h
-@@ -0,0 +1,273 @@
+@@ -0,0 +1,275 @@
 +// PuchiEmulator: enganches entre Dolphin y la envoltura de la app (nucleos/gc/main.cpp).
 +// Sin hilos de Emscripten, la consola corre en una fibra: al acabar cada campo de vídeo, la CPU
 +// vuelve al bucle de CPUManager::Run y desde allí cede el control a la app hasta el siguiente.
@@ -5062,6 +5102,8 @@ index 0000000..b904d3d
 +extern bool g_unir_caras;
 +extern u64 g_caras_unidas;
 +extern double g_ms_entrega;
++extern double g_entrega_partes[3];
++extern unsigned g_entrega_muestras, g_entrega_errores;
 +extern u64 g_bytes_vertices;
 +extern u64 g_bytes_disco;
 +// Sonido (v0.81.8): microcódigo del DSP elegido (su CRC), listas de órdenes de AX atendidas,
@@ -11301,7 +11343,7 @@ index 0000000..1468065
 +
 +#endif
 diff --git a/Source/Core/VideoCommon/VertexManagerBase.cpp b/Source/Core/VideoCommon/VertexManagerBase.cpp
-index 7c1f916..2715ad7 100644
+index 7c1f916..6b3d927 100644
 --- a/Source/Core/VideoCommon/VertexManagerBase.cpp
 +++ b/Source/Core/VideoCommon/VertexManagerBase.cpp
 @@ -1,14 +1,19 @@
@@ -11657,11 +11699,12 @@ index 7c1f916..2715ad7 100644
  void VertexManagerBase::UpdatePipelineConfig()
  {
    NativeVertexFormat* vertex_format = VertexLoaderManager::GetCurrentVertexFormat();
-@@ -1044,6 +1319,15 @@ void VertexManagerBase::ProcessEmulatedMesh(
+@@ -1044,6 +1319,16 @@ void VertexManagerBase::ProcessEmulatedMesh(
  
    const u32 vertex_stride = VertexLoaderManager::GetCurrentVertexFormat()->GetVertexStride();
    const u32 index_size = m_index_generator.GetIndexLen();
 +#ifdef __EMSCRIPTEN__
++  PuchiGL::g_posicion_en_pantalla = bpmem.fogRange.Base.Enabled || bpmem.genMode.zfreeze;
 +  if (PuchiGL::g_cajas)
 +  {
 +    u32 unidades = 0;
@@ -11673,7 +11716,7 @@ index 7c1f916..2715ad7 100644
  
    u32 base_vertex, base_index;
    CommitBuffer(m_index_generator.GetNumVerts(), vertex_stride, index_size, &base_vertex,
-@@ -1075,7 +1359,7 @@ void VertexManagerBase::DrawSubmittedDrawData(FramebufferManager* /*framebuffer_
+@@ -1075,7 +1360,7 @@ void VertexManagerBase::DrawSubmittedDrawData(FramebufferManager* /*framebuffer_
  
    for (const SubmittedSampledTexture& texture : draw_call_data.textures)
    {
@@ -11886,7 +11929,7 @@ index 4b1892a..38ef4ee 100644
    if (p.IsReadMode())
    {
 diff --git a/Source/Core/VideoCommon/XFStructs.cpp b/Source/Core/VideoCommon/XFStructs.cpp
-index 4ac11c8..0cd28c9 100644
+index 4ac11c8..11b9bd5 100644
 --- a/Source/Core/VideoCommon/XFStructs.cpp
 +++ b/Source/Core/VideoCommon/XFStructs.cpp
 @@ -11,6 +11,7 @@
@@ -11897,7 +11940,7 @@ index 4ac11c8..0cd28c9 100644
  #include "Core/System.h"
  
  #include "VideoCommon/CPMemory.h"
-@@ -198,6 +199,19 @@ static void XFRegWritten(Core::System& system, XFStateManager& xf_state_manager,
+@@ -198,6 +199,26 @@ static void XFRegWritten(Core::System& system, XFStateManager& xf_state_manager,
    }
  }
  
@@ -11908,7 +11951,14 @@ index 4ac11c8..0cd28c9 100644
 +  const u32* const ahora = reinterpret_cast<const u32*>(&xfmem) + direccion;
 +  for (u32 i = 0; i < cuantas; i++)
 +  {
-+    if (ahora[i] != Common::swap32(datos + 4 * i))
++    const u32 valor = Common::swap32(datos + 4 * i);
++    if (ahora[i] != valor)
++      return false;
++    // Los índices de las matrices tienen otra copia, que también cambia el registro CP 0x30 o 0x40: si esa no coincide,
++    // escribirlo sí cambia algo (v0.151.0)
++    const u32 registro = direccion + i;
++    if ((registro == XFMEM_SETMATRIXINDA && g_main_cp_state.matrix_index_a.Hex != valor) ||
++        (registro == XFMEM_SETMATRIXINDB && g_main_cp_state.matrix_index_b.Hex != valor))
 +      return false;
 +  }
 +  return true;
@@ -11917,7 +11967,7 @@ index 4ac11c8..0cd28c9 100644
  void LoadXFReg(u16 base_address, u8 transfer_size, const u8* data)
  {
    if (base_address > XFMEM_REGISTERS_END)
-@@ -232,17 +246,32 @@ void LoadXFReg(u16 base_address, u8 transfer_size, const u8* data)
+@@ -232,17 +253,32 @@ void LoadXFReg(u16 base_address, u8 transfer_size, const u8* data)
        base_address = XFMEM_REGISTERS_START;
      }
  
@@ -11954,7 +12004,7 @@ index 4ac11c8..0cd28c9 100644
      for (u32 address = base_address; address < end_address; address++)
      {
        const u32 value = Common::swap32(data);
-@@ -277,6 +306,9 @@ void LoadIndexedXF(CPArray array, u32 index, u16 address, u8 size)
+@@ -277,6 +313,9 @@ void LoadIndexedXF(CPArray array, u32 index, u16 address, u8 size)
          buf_size));
    }
  

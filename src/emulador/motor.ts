@@ -446,6 +446,36 @@ export class Motor {
     return (this.imagenDelEspejo ? this.adelanto?.espejo : undefined)?.video() ?? this.nucleo.video()
   }
 
+  /**
+   * La entrega por partes, una imagen de cada 32 (v0.151.0): pedir el error espera a que el proceso de la tarjeta gráfica
+   * haya dado todas las órdenes pendientes, y `finish`, a que la tarjeta haya dibujado; lo que queda es llevarse la
+   * imagen. Sin esto solo se ve la suma, y no se sabe si pesa el número de órdenes o lo que se dibuja
+   */
+  private entrega = { imagenes: 0, medidas: 0, errores: 0, ms: [0, 0, 0] }
+  private lienzoVisto: OffscreenCanvas | null = null
+  private llevarse(lienzo: OffscreenCanvas): ImageBitmap {
+    const e = this.entrega
+    // Solo en un lienzo del que ya ha salido una imagen: así es seguro que el núcleo ha creado su contexto, y pedirlo aquí
+    // no lo crea con otras opciones (el primero las fija). No se guarda: el lienzo de un núcleo puede cambiar en plena partida
+    const gl = ++e.imagenes & 31 || this.lienzoVisto !== lienzo ? null : lienzo.getContext('webgl2')
+    if (!gl) {
+      const imagen = lienzo.transferToImageBitmap()
+      this.lienzoVisto = lienzo
+      return imagen
+    }
+    const antes = performance.now()
+    if (gl.getError()) e.errores++
+    const ordenes = performance.now()
+    gl.finish()
+    const tarjeta = performance.now()
+    const imagen = lienzo.transferToImageBitmap()
+    e.ms[0] += ordenes - antes
+    e.ms[1] += tarjeta - ordenes
+    e.ms[2] += performance.now() - tarjeta
+    e.medidas++
+    return imagen
+  }
+
   private pintar(): Imagenes | null {
     if (this.nucleo.imagenAparte) {
       const i = this.aparte
@@ -460,7 +490,7 @@ export class Motor {
       const debajo = this.nucleo.imagenDebajo?.()
       if (debajo) return { imagen: debajo, ancho: debajo.width, alto: debajo.height }
       try {
-        return { imagen: gl.transferToImageBitmap(), ancho: gl.width, alto: gl.height, base: this.nucleo.medidaBase?.() }
+        return { imagen: this.llevarse(gl), ancho: gl.width, alto: gl.height, base: this.nucleo.medidaBase?.() }
       } catch {
         // El iPhone se acaba de llevar la tarjeta gráfica (v0.108.0): el fotograma siguiente sigue con otra o lo dice
         return null
@@ -480,7 +510,11 @@ export class Motor {
   /** Ejecuta `n` fotogramas con los botones de ahora y pinta el último. */
   /** Medidas propias del núcleo para el registro (v0.59.3, PlayStation 2) */
   medidaNucleo(): Record<string, number | string> | undefined {
-    const m = this.nucleo.medida?.()
+    const e = this.entrega
+    const partes = e.medidas ? { entregaPartes: e.ms.map((v) => Math.round((100 * v) / e.medidas) / 100).join('/'), ...(e.errores ? { erroresGl: e.errores } : {}) } : {}
+    this.entrega = { imagenes: e.imagenes, medidas: 0, errores: 0, ms: [0, 0, 0] }
+    const propia = this.nucleo.medida?.()
+    const m = propia || e.medidas ? { ...propia, ...partes } : undefined
     return this.lector ? { ...m, ...this.lector.medida() } : m
   }
 

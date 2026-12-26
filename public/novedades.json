@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.151.0",
+    "fecha": "26/12/2026",
+    "cambios": [
+      "Repaso de lo publicado estos días en PlayStation 2 y GameCube: ocho fallos corregidos antes de que se vieran en ningún juego.",
+      "GameCube con «Mejorar imagen»: arreglado un caso en que un dibujo podía salir en negro justo después de enseñar la imagen.",
+      "El registro dice ahora en qué se va el tiempo al enseñar cada imagen, para saber por dónde seguir bajando el calor."
+    ]
+  },
+  {
     "version": "0.150.0",
     "fecha": "26/12/2026",
     "cambios": [

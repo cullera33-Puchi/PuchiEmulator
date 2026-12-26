@@ -1148,7 +1148,7 @@ namespace PuchiGl
 		s_pista.vale = false;
 	}
 	//Lo que lee de su textura un dibujo al pintar los puntos del a al b de un eje
-	static void LeeTira(const PistaTira& p, u32 eje, GLint a, GLint b, GLint& desde, GLint& hasta)
+	static void LeeTira(const PistaTira& p, u32 eje, GLint a, GLint b, GLint& desde, GLint& hasta, bool* fuera = nullptr)
 	{
 		const float ca = p.c0[eje] + static_cast<float>(a - p.primero[eje]) * p.paso[eje];
 		const float cb = p.c0[eje] + static_cast<float>(b - p.primero[eje]) * p.paso[eje];
@@ -1165,12 +1165,14 @@ namespace PuchiGl
 		desde = static_cast<GLint>(floorf(p.lineal ? (menor - 0.5f + margen) : (menor - margen)));
 		hasta = static_cast<GLint>(floorf(p.lineal ? (mayor - 0.5f - margen) : (mayor + margen))) + (p.lineal ? 1 : 0);
 		if(hasta < desde) hasta = desde;
+		//(en la textura, lo de fuera es su borde; en una celda del atlas sería la de al lado)
+		if(fuera) *fuera = desde < 0 || hasta > p.medidaLee[eje] - 1;
 		desde = std::clamp<GLint>(desde, 0, p.medidaLee[eje] - 1);
 		hasta = std::clamp<GLint>(hasta, 0, p.medidaLee[eje] - 1);
 	}
-	static void LeeCaja(const PistaTira& p, const GLint caja[4], GLint lee[4])
+	static void LeeCaja(const PistaTira& p, const GLint caja[4], GLint lee[4], bool* fueraX = nullptr)
 	{
-		LeeTira(p, 0, caja[0], caja[2], lee[0], lee[2]);
+		LeeTira(p, 0, caja[0], caja[2], lee[0], lee[2], fueraX);
 		LeeTira(p, 1, caja[1], caja[3], lee[1], lee[3]);
 	}
 	static bool Dentro(const GLint a[4], const GLint b[4])
@@ -1351,11 +1353,16 @@ namespace PuchiGl
 		const GLsizei ancho = s_pares[0].pIda.medida[0], alto = s_pares[0].pIda.medida[1];
 		if(enteros < MINIMO_TIRAS || !PrepararAtlas(ancho, alto))
 		{
+			//La copia de la imagen que esté apuntada es del dibujo que llega ahora (prueba de alfa de destino), no de estos:
+			//repetidos con ella puesta, el primero se la quedaba y el suyo leía una copia de antes de las tiras
+			const auto copia = s_copiaPrevia;
+			s_copiaPrevia.vale = false;
 			for(u32 i = 0; i < n; i++)
 			{
 				Repetir(s_pares[i].ida, s_pares[i].tipoIda);
 				if(s_pares[i].conVuelta) Repetir(s_pares[i].vuelta, s_pares[i].tipoVuelta);
 			}
+			s_copiaPrevia = copia;
 			return;
 		}
 		SoltarOtros();	//lo que esperaba de antes, antes
@@ -1473,13 +1480,14 @@ namespace PuchiGl
 			}
 			if(caja[0] > caja[2] || caja[1] > caja[3]) break;
 			GLint lee[4];
-			LeeCaja(p, caja, lee);
+			bool fueraX = false;
+			LeeCaja(p, caja, lee, &fueraX);
 			//Una vuelta: lee la imagen pequeña, dentro de lo que tapó la ida, y pinta en otra lo que no pinta ninguna más
 			if(s_nPares && !s_pares[s_nPares - 1].conVuelta)
 			{
 				auto& par = s_pares[s_nPares - 1];
 				//(a lo ancho recorta el sombreador: en el atlas, el borde de la textura no es el de la celda)
-				bool sirve = q.texturas[0] == s_texIda && fb != s_fbIda && marco->second.textura != s_texIda && p.recorta[0] &&
+				bool sirve = q.texturas[0] == s_texIda && fb != s_fbIda && marco->second.textura != s_texIda && p.recorta[0] && !fueraX &&
 				             Dentro(lee, s_cajaIda) && (s_nPares == 1 || fb == s_fbVuelta);
 				for(u32 j = 0; sirve && j + 1 < s_nPares; j++) sirve = !SeTocan(caja, s_pares[j].cajaVuelta);
 				if(!sirve) break;

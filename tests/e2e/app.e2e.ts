@@ -7654,6 +7654,8 @@ test('PlayStation 2: hacer de una vez las copias de la imagen de muchos dibujos 
     page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Rendimiento').pop()?.x ?? '')
   // Son 640 dibujos con prueba de alfa de destino, y cada copia de la imagen corta la pasada
   await expect.poll(rendimiento, { timeout: 25_000 }).toMatch(/"glPasadas":\d{1,2}[,.}]/)
+  // La entrega por partes (v0.151.0): una imagen de cada 32, lo que tardan las órdenes, la tarjeta gráfica y la imagen
+  await expect.poll(rendimiento, { timeout: 50_000 }).toMatch(/"entregaPartes":"[\d.]+\/[\d.]+\/[\d.]+"/)
 })
 
 test('PlayStation 2: juntar lo que se dibuja a la vez en varias imágenes deja lo mismo que hacerlo en su orden (v0.138.0)', async ({ page, browserName }) => {
@@ -7774,6 +7776,38 @@ for (const dosHilos of [false, true])
     const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
     expect(registro).not.toContain('El emulador ha fallado')
   })
+
+test('PlayStation 2: una tira suelta se repite por donde iba, y el dibujo con prueba de alfa de destino de detrás ve lo que ha pintado (v0.151.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(120_000)
+  await page.goto('/')
+  // El centro empieza rojo y con el alfa a cero. Una sola tira (ida a una imagen pequeña y vuelta) deja su trozo con el alfa
+  // a 0x80, y un cuadrado verde solo se dibuja donde el alfa tiene ese bit: la tira, que pasa por el centro. Con menos de
+  // tres tiras la app no las junta: las repite, y lo de después no puede probar el alfa de antes
+  await selector(page).setInputFiles(rom('prueba-ps2-tira-suelta.iso'))
+  await entrar(page, 'PlayStation 2')
+  await page.getByRole('button', { name: /^prueba-ps2-tira-suelta, PlayStation 2/ }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
+  const puntos = await page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => {
+    const t = document.createElement('canvas')
+    t.width = c.width
+    t.height = c.height
+    const g = t.getContext('2d')!
+    g.drawImage(c, 0, 0)
+    const punto = (x: number, y: number) => [...g.getImageData(Math.floor((x / 640) * c.width), Math.floor((y / 448) * c.height), 1, 1).data.subarray(0, 3)]
+    return { tira: punto(320, 200), fuera: punto(260, 160), otroLado: punto(380, 290) }
+  })
+  // Verde en la tira y rojo en el resto del cuadro, que no tiene el alfa puesto
+  expect(puntos.tira[1]).toBeGreaterThan(200)
+  expect(puntos.tira[0]).toBeLessThan(60)
+  for (const p of [puntos.fuera, puntos.otroLado]) {
+    expect(p[0]).toBeGreaterThan(200)
+    expect(p[1]).toBeLessThan(60)
+  }
+  const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
+  expect(registro).not.toContain('El emulador ha fallado')
+})
 
 test('PlayStation 2: texturas distintas subidas al mismo sitio, una por dibujo, se ven bien y no se vuelven a subir (v0.114.0)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
@@ -9006,6 +9040,9 @@ test('GameCube con el dibujo en otro hilo (F-Zero GX, v0.95.1): activado solo, l
   await boton()
   // Las órdenes en orden, con sus avisos de «dibujado»
   await expect.poll(async () => (await anotado('Rendimiento')).pop() ?? '', { timeout: 60_000 }).toMatch(/"hilos":2.*"orden":"libre","avisosDibujo":[1-9]/)
+  // La entrega por partes (v0.151.0), aquí medida en el hilo de dibujo: órdenes, tarjeta e imagen, en ms por imagen medida
+  // (con la máquina cargada, la primera medida puede llegar antes de la imagen 32: entonces sale en la siguiente)
+  await expect.poll(async () => (await anotado('Rendimiento')).join('\n'), { timeout: 50_000 }).toMatch(/"entregaPartes":"[\d.]+\/[\d.]+\/[\d.]+"/)
   // Estados: guardar, cargar, y el juego sigue
   await page.getByRole('button', { name: 'Guardar rápido', exact: true }).click()
   await expect(page.getByText('Guardado rápido', { exact: true })).toBeVisible({ timeout: 30_000 })
@@ -9145,6 +9182,9 @@ test('GameCube con Dolphin: abre el disco de prueba, mando de GameCube, estados 
   await expect
     .poll(async () => page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Rendimiento').map((e) => e.x ?? '').join('\n')), { timeout: 60_000 })
     .toMatch(/"glCaras":[1-9]/)
+  // La entrega por partes (v0.151.0), aquí medida por el motor al llevarse la imagen: órdenes, tarjeta e imagen
+  // (con la máquina cargada, la primera medida puede llegar antes de la imagen 32: entonces sale en la siguiente)
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? ''), { timeout: 50_000 }).toMatch(/entregaPartes\\":\\"[\d.]+\/[\d.]+\/[\d.]+/)
   // Sonido (v0.81.8): el tono del disco de prueba llega a la app. Con la salida «No Audio Output», el
   // mezclador de Dolphin tenía la frecuencia a 0 y tiraba todo: ningún juego sonaba
   await expect

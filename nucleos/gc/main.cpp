@@ -1021,6 +1021,14 @@ EMSCRIPTEN_KEEPALIVE double gc_medida(int cual)
     return static_cast<double>(Puchi::g_buscados_mal);
   case 78:  // dibujos juntados con otro que no era el anterior
     return static_cast<double>(PuchiGL::g_cuenta.juntados);
+  case 79:  // la entrega por partes, una imagen de cada 32 (v0.151.0): ms esperando las órdenes, la tarjeta y la imagen
+  case 80:
+  case 81:
+    return Puchi::g_entrega_partes[cual - 79];
+  case 82:  // imágenes medidas así
+    return static_cast<double>(Puchi::g_entrega_muestras);
+  case 83:  // y las que tenían un error de WebGL apuntado
+    return static_cast<double>(Puchi::g_entrega_errores);
   case 72:  // copias de la pantalla rotas que se han quitado al cargar un estado antiguo (v0.140.0)
     return static_cast<double>(Puchi::g_copias_rotas);
   default:

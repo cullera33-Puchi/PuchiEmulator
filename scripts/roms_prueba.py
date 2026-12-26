@@ -2306,6 +2306,26 @@ def _ps2_tiras() -> list:
     return lista + [PS2_GIF[0], PS2_GIF[3], PS2_GIF[4], (0x14, 0), (0x08, 0), (0x00, 6), PS2_GIF[10], PS2_GIF[11], PS2_GIF[12]]
 
 
+# Una tira suelta con un dibujo de prueba de alfa de destino detrás (v0.151.0). Con menos de tres tiras, la app las repite por
+# donde iban, y lo que viene después tiene que ver lo que han pintado. Aquí el centro empieza rojo y con el alfa a cero; una
+# tira (ida a la imagen pequeña y vuelta) deja el alfa a 0x80 en su trozo, y un cuadrado verde solo se dibuja donde el alfa
+# tiene el bit 7: la tira, que pasa por el centro. Si el dibujo probara el alfa de antes de la tira, el centro seguiría rojo
+def _ps2_tira_suelta() -> list:
+    q = 0x3F800000 << 32
+    x, y0, alto = 304, 176, 96
+    pequena = PS2_PAGINA_DIBUJADO
+    pantalla = 10 << 14 | 10 << 26 | 9 << 30 | 1 << 34            # TEX0: la pantalla, tal cual
+    suya = pequena * 32 | 1 << 14 | 1 << 20 | 5 << 26 | 7 << 30   # TEX0: la pequeña, en 24 bits (el alfa, el del vértice)
+    lista = PS2_GIF[:10] + _ps2_caja(0x000000FF, 240, 144, 400, 304)
+    lista += _ps2_marco(pequena, 1, filas=alto) + [(0x14, 0x60), (0x08, 5), (0x06, pantalla), (0x00, 6 | 1 << 4 | 1 << 8),
+                                                 (0x01, 0x80808080 | q), (0x03, y0 << 4 << 16 | x << 4), (0x05, 0),
+                                                 (0x03, (y0 + alto) << 4 << 16 | (x + 32) << 4), (0x05, alto << 4 << 16 | 32 << 4)]
+    lista += [PS2_GIF[0], PS2_GIF[3], (0x06, suya), (0x00, 6 | 1 << 4 | 1 << 8),
+              (0x01, 0x80808080 | q), (0x03, 0), (0x05, y0 << 4 << 16 | x << 4),
+              (0x03, ((alto << 4) - 1) << 16 | ((32 << 4) - 1)), (0x05, (y0 + alto) << 4 << 16 | (x + 32) << 4)]
+    return lista + [(0x47, 0x3C000), (0x14, 0), (0x08, 0)] + _ps2_caja(0x8000FF00, 240, 144, 400, 304) + [(0x47, 0x30000)]
+
+
 def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo: bool | str = False, dibujado: bool = False,
             lote: bool = False, recorte: bool = False, llamadas: bool = False, banderas: bool = False,
             cuelgue: bool = False, profundidad: bool | str = False, alfa_destino: bool = False, en_linea: int = 0,
@@ -2363,8 +2383,8 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
         paquete = _ps2_ad(_ps2_campos(), eop=True)
     if truco in ('capas', 'vanas'):
         paquete = _ps2_ad(_ps2_capas(truco == 'vanas'), eop=True)
-    if truco in ('sombras', 'tiras'):
-        paquete = _ps2_ad(_ps2_sombras() if truco == 'sombras' else _ps2_tiras(), eop=True)
+    if truco in ('sombras', 'tiras', 'tira-suelta'):
+        paquete = _ps2_ad({'sombras': _ps2_sombras, 'tiras': _ps2_tiras, 'tira-suelta': _ps2_tira_suelta}[truco](), eop=True)
     if truco in ('esperas', 'apartes'):
         paquete = _ps2_ad(_ps2_esperas() if truco == 'esperas' else _ps2_apartes(), eop=True)
     if truco in ('bytes', 'memoria', 'mezclas'):
@@ -2612,7 +2632,7 @@ def main() -> None:
     # imagen, las imágenes pequeñas dibujadas a la vez que la pantalla y las páginas borradas a medias (v0.138.0)
     # y las sombras contadas en el alfa y la imagen suavizada por tiras de Jak and Daxter (v0.150.0)
     for truco in ('bytes', 'memoria', 'mezclas', 'capas', 'vanas', 'esperas', 'apartes', 'mitades', 'columnas', 'huecos', 'trozos', 'montones', 'copia', 'niveles', 'campos',
-                  'sombras', 'tiras'):
+                  'sombras', 'tiras', 'tira-suelta'):
         (SALIDA / f'prueba-ps2-{truco}.iso').write_bytes(ps2_iso(truco=truco))
     # Dos formatos en la misma zona de profundidad (v0.130.0, Need for Speed: Most Wanted)
     (SALIDA / 'prueba-ps2-formatos-z.iso').write_bytes(ps2_iso(profundidad='formatos'))
