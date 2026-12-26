@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.162.0",
+    "fecha": "26/12/2026",
+    "cambios": [
+      "Jak and Daxter: el mar a lo lejos ya no sale con motas blancas que parpadean, y tiene el tono de la consola.",
+      "El agua cercana no cambia: ya se dibujaba como en la PlayStation 2.",
+      "Los demás juegos de PlayStation 2 se ven igual que antes."
+    ]
+  },
+  {
     "version": "0.161.0",
     "fecha": "26/12/2026",
     "cambios": [

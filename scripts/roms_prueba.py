@@ -2187,6 +2187,29 @@ def _ps2_niveles_juego() -> bytes:
         + _ps2_ad(lista + [(0x14, 0x60), (0x00, 6)], eop=True)
 
 
+# Una textura que dibuja el propio juego, con sus versiones reducidas dibujadas también (v0.162.0), como el mar de Jak and
+# Daxter: en cada imagen dibuja la entera, de 128 x 128, y la reduce, apagando el brillo en las pequeñas. La app leía siempre la
+# entera, y lo lejano salía con motas. Aquí la entera y la primera reducida son rojas, y las otras dos, verdes, las dos en la
+# misma página (la de 16 x 16, en su bloque 16). Antes de dibujar el cuadrado, la segunda se usa en rojo en una esquina y se
+# vuelve a pintar en verde sin tocar la entera: la copia de la app deja de valer. Arriba, dos triángulos que piden el nivel 2 con
+# la Q; debajo, un sprite, que pide el 3 con la K
+def _ps2_niveles_dibujados() -> list:
+    p, verde, rojo = PS2_PAGINA_DIBUJADO, 0x8000FF00, 0x800000FF
+    tex0 = p * 32 | 2 << 14 | 7 << 26 | 7 << 30 | PS2_TEX
+    miptbp1 = (p + 8) * 32 | 1 << 14 | (p + 10) * 32 << 20 | 1 << 34 | ((p + 10) * 32 + 16) << 40 | 1 << 54
+    tex1 = lambda mmin, k: 3 << 2 | 1 << 5 | mmin << 6 | (k & 0xFFF) << 32
+    q = lambda x: struct.unpack('<I', struct.pack('<f', x))[0]
+    segunda = lambda color: _ps2_marco(p + 10, 1, filas=32) + _ps2_caja(color, 0, 0, 32, 32)
+    pantalla = _ps2_marco(0, 10, filas=448)
+    punto = lambda x, y: [(0x01, 0x80808080 | q(0.25) << 32), (0x02, q(0.25 * (x == 400)) | q(0.25 * (y == 224)) << 32), (0x05, y << 20 | x << 4)]
+    return PS2_GIF[:10] + _ps2_marco(p, 2, filas=128) + _ps2_caja(rojo, 0, 0, 128, 128) + _ps2_marco(p + 8, 1) + _ps2_caja(rojo, 0, 0, 64, 64) \
+        + segunda(rojo) + _ps2_caja(verde, 32, 0, 48, 16) + pantalla + [(0x34, miptbp1), (0x08, 0), (0x14, tex1(4, 32))] \
+        + _ps2_con_textura(tex0, (0, 0, 128, 128), (40, 40, 80, 80)) + segunda(verde) + pantalla \
+        + [(0x14, tex1(5, 0)), (0x06, tex0), (0x00, 3 | 1 << 4)] \
+        + punto(240, 144) + punto(400, 144) + punto(240, 224) + punto(400, 144) + punto(240, 224) + punto(400, 224) \
+        + [(0x14, tex1(4, 48))] + _ps2_con_textura(tex0, (0, 0, 128, 128), (240, 224, 400, 304)) + [(0x14, 0x60), (0x00, 6)]
+
+
 # La prueba de alfa que, si falla, deja pintar el color y no la profundidad (v0.155.0), como el marco del menú de Jak and
 # Daxter: casi todo él es transparente, y WebGL no sabe pintar el color sin la profundidad. Play! pinta las dos, y el texto
 # del menú, que va después y por detrás, se quedaba sin pintar bajo lo transparente. Aquí: el centro en rojo y al fondo; un
@@ -2451,6 +2474,8 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
         paquete = _ps2_niveles()
     if truco == 'niveles-juego':
         paquete = _ps2_niveles_juego()
+    if truco == 'niveles-dibujados':
+        paquete = _ps2_ad(_ps2_niveles_dibujados(), eop=True)
     if truco == 'alfa-nula':
         paquete = _ps2_ad(PS2_GIF[:10] + _ps2_alfa_nula(), eop=True)
     if truco == 'campos':
@@ -2733,7 +2758,7 @@ def main() -> None:
     # y los objetos pintados en capas (v0.135.0), los que leen el alfa de la
     # imagen, las imágenes pequeñas dibujadas a la vez que la pantalla y las páginas borradas a medias (v0.138.0)
     # y las sombras contadas en el alfa y la imagen suavizada por tiras de Jak and Daxter (v0.150.0)
-    for truco in ('bytes', 'memoria', 'mezclas', 'capas', 'vanas', 'esperas', 'apartes', 'mitades', 'columnas', 'huecos', 'trozos', 'montones', 'copia', 'niveles', 'niveles-juego', 'alfa-nula', 'espera-pura', 'campos',
+    for truco in ('bytes', 'memoria', 'mezclas', 'capas', 'vanas', 'esperas', 'apartes', 'mitades', 'columnas', 'huecos', 'trozos', 'montones', 'copia', 'niveles', 'niveles-juego', 'niveles-dibujados', 'alfa-nula', 'espera-pura', 'campos',
                   'sombras', 'tiras', 'tira-suelta', 'descartados'):
         (SALIDA / f'prueba-ps2-{truco}.iso').write_bytes(ps2_iso(truco=truco))
     # Dos formatos en la misma zona de profundidad (v0.130.0, Need for Speed: Most Wanted)

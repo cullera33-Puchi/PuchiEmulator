@@ -1,5 +1,16 @@
 # Cambios
 
+## 0.162.0 (26/12/2026)
+
+El mar de Jak and Daxter (PlayStation 2), a partir de una captura del usuario del 26/12 («creo que el agua se ve un poco rara»).
+
+- El mar lejano salía con motas blancas que centelleaban y más claro de la cuenta. El juego dibuja en cada imagen la textura del mar, de 128 x 128, y la reduce seis veces para lo que está lejos, bajando el brillo a la mitad en la primera reducción y a cero en las demás. La app leía siempre la entera cuando una textura es algo dibujado por el propio juego; los niveles de detalle de la v0.145.0 y la v0.155.0 solo valían para las que se suben.
+- Ahora la app junta la textura y las reducciones que ha dibujado el juego en una sola, dentro de la tarjeta gráfica, y usa el nivel que dice la consola (`PuchiNivelesDibujados`, `ps2_ajuste` 100, bit 16). Si falta alguna reducción, todo sigue como estaba.
+- Comparado con un dibujante exacto de la consola: en una captura con el mar abierto, la diferencia media en el mar lejano baja de 31 a 7 (de 0 a 255), y en otra, de 12 a 3. Lo que queda es el redondeo que ya tiene el resto de la imagen.
+- En la captura que mandó el usuario, dentro de una cueva y con agua cercana, la app ya dibujaba lo mismo que la consola, a cualquier resolución: ahí no cambia nada.
+- Las otras 18 capturas, de otros juegos o de partes de Jak and Daxter sin mar a la vista, salen iguales. Son unas ocho pasadas pequeñas más por imagen en este juego y ninguna en los demás.
+- Disco de prueba propio (`prueba-ps2-niveles-dibujados.iso`), en rojo con el núcleo anterior. «Rendimiento» lleva `nivelesDibujados`. Sin probar en el iPhone.
+
 ## 0.161.0 (26/12/2026)
 
 El iPhone como volante con un mando puesto, pedido por el usuario el 26/12 («me gustaría jugar con giroscopio, pero también con el mando puesto»).

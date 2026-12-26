@@ -201,7 +201,7 @@ extern bool g_puchiVentanas;
 extern bool g_puchiPorBloques;
 extern int g_puchiTrozos;
 extern bool g_puchiTandasSeguidas, g_puchiSitiosPaleta, g_puchiQuizaSucias, g_puchiMarcasPorPagina;
-extern uint32_t g_puchiQuizaSaltos, g_puchiSinBuscar, g_puchiVerticesSaltados;
+extern uint32_t g_puchiQuizaSaltos, g_puchiSinBuscar, g_puchiVerticesSaltados, g_puchiNivelesDibujados;
 extern uint32 g_puchiTandasJuntas, g_puchiPaletasSitio;
 extern bool g_puchiCuenta;
 extern std::atomic<uint32> g_puchiCuentas;
@@ -1905,6 +1905,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_dibujado(int cual)
 	case 71: return g_puchiSinBuscar;
 	case 72: return g_puchiFieles.load();
 	case 73: return g_puchiVerticesSaltados;
+	case 74: return g_puchiNivelesDibujados;
 	case 8: return g_puchiAlfaDestinoCopias.load();
 	case 7: return g_puchiProfundidadesCargadas.load();
 	case 6: return g_puchiDescargas.load();

@@ -8200,6 +8200,9 @@ for (const caso of [
   // Jak and Daxter solo sube los niveles pequeños de la hierba lejana, y donde iría la textura entera quedan restos de otra: la
   // app hacía los niveles a partir de la entera y la hierba salía blanca
   { disco: 'prueba-ps2-niveles-juego', medida: 'nivelesJuego', que: 'los niveles de detalle que sube el juego se usan tal cual si no salen de la textura entera', version: 'v0.155.0' },
+  // Su mar es una textura que dibuja en cada imagen, con las versiones reducidas también dibujadas y con menos brillo: se leía
+  // siempre la entera y a lo lejos salían motas blancas
+  { disco: 'prueba-ps2-niveles-dibujados', medida: 'nivelesDibujados', que: 'las versiones reducidas que dibuja el juego de una textura suya se usan, y se vuelven a mirar si cambian', version: 'v0.162.0' },
   // y el marco de su menú, casi todo transparente, escribía la profundidad y tapaba el texto que va detrás
   { disco: 'prueba-ps2-alfa-nula', medida: 'glLotes', que: 'lo transparente de un dibujo que solo pinta el color no tapa lo que viene después por detrás', version: 'v0.155.0' },
 ]) {

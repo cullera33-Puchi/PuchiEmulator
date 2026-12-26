@@ -19,6 +19,8 @@
 //      de la v0.150.0 (sale mal: la silueta entera de cada volumen de sombra)
 //      [--sin-niveles-juego]: los niveles de detalle, siempre hechos a partir de la textura entera, como antes de la v0.155.0
 //      (en Jak and Daxter, la hierba lejana sale blanca)
+//      [--sin-niveles-dibujados]: una textura que dibuja el propio juego, siempre la entera, como antes de la v0.162.0 (en Jak
+//      and Daxter, el mar lejano sale con motas)
 //      [--sin-fallo-nulo]: con la prueba de alfa de solo color, los puntos transparentes escriben la profundidad, como antes de
 //      la v0.155.0 (en Jak and Daxter, el marco del menú tapa el texto)
 //      [--sin-mitades]: sin las páginas que se borran a medias como color y a medias como profundidad (v0.138.0)
@@ -60,6 +62,7 @@ const capas = !resto.includes('--sin-capas')
 const cuenta = !resto.includes('--sin-cuenta')
 const tiras = !resto.includes('--sin-tiras')
 const nivelesJuego = !resto.includes('--sin-niveles-juego')
+const nivelesDibujados = !resto.includes('--sin-niveles-dibujados')
 const falloNulo = !resto.includes('--sin-fallo-nulo')
 const mitades = (resto.includes('--sin-mitades') ? 0 : 1) | (resto.includes('--sin-columnas') ? 0 : 2)
 const baraja = resto.includes('--baraja') ? Number(resto[resto.indexOf('--baraja') + 1]) : 255
@@ -99,7 +102,7 @@ pagina.on('console', (m) => console.log('[página]', m.text()))
 await pagina.goto(`http://localhost:${puerto}/`)
 const volcado = readFileSync(ruta).toString('base64')
 const r = await pagina.evaluate(
-  async ({ volcado, hasta, copiar, recorteExacto, lotes, atajos, porContenido, ventanas, filasJustas, repaso, pintar, capas, cuenta, tiras, nivelesJuego, falloNulo, mitades, baraja, vueltas, escala, texturas, zonasDeMas }) => {
+  async ({ volcado, hasta, copiar, recorteExacto, lotes, atajos, porContenido, ventanas, filasJustas, repaso, pintar, capas, cuenta, tiras, nivelesJuego, nivelesDibujados, falloNulo, mitades, baraja, vueltas, escala, texturas, zonasDeMas }) => {
     const { default: crear } = await import('/nucleos/play.js')
     const m = await crear({ locateFile: (f) => `/nucleos/${f.replace('play2.wasm', 'play.wasm')}`, print: () => {}, printErr: () => {} })
     m.specialHTMLTargets['!lienzo'] = new OffscreenCanvas(640, 480)
@@ -117,7 +120,7 @@ const r = await pagina.evaluate(
     m._ps2_ajuste(58, capas ? 1 : 0)
     m._ps2_ajuste(104, cuenta ? 1 : 0)
   m._ps2_ajuste(105, tiras ? 1 : 0)
-    m._ps2_ajuste(100, nivelesJuego ? 15 : 7)
+    m._ps2_ajuste(100, (nivelesJuego ? 15 : 7) | (nivelesDibujados ? 16 : 0))
     m._ps2_ajuste(107, falloNulo ? 1 : 0)
     m._ps2_ajuste(96, mitades)
     m._ps2_ajuste(53, baraja)
@@ -200,7 +203,7 @@ const r = await pagina.evaluate(
     }
     return { ordenes, traza, imagenes, ms, ordenesGl: m._ps2_dibujado(23) / vueltas, pasadas: m._ps2_dibujado(47) / vueltas, copias: m._ps2_dibujado(10) / vueltas, cuentas: m._ps2_dibujado(66) / vueltas, tiras: m._ps2_dibujado(67) / vueltas, dibujos: ordenes.split('\n').filter((l) => l.startsWith('K')).length }
   },
-  { volcado, hasta, copiar, recorteExacto, lotes, atajos, porContenido, ventanas, filasJustas, repaso, pintar, capas, cuenta, tiras, nivelesJuego, falloNulo, mitades, baraja, vueltas, escala, texturas, zonasDeMas },
+  { volcado, hasta, copiar, recorteExacto, lotes, atajos, porContenido, ventanas, filasJustas, repaso, pintar, capas, cuenta, tiras, nivelesJuego, nivelesDibujados, falloNulo, mitades, baraja, vueltas, escala, texturas, zonasDeMas },
 )
 writeFileSync(join(salida, 'ordenes.txt'), r.ordenes)
 writeFileSync(join(salida, 'traza.txt'), r.traza)
