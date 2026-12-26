@@ -15,7 +15,10 @@ G=arm-none-eabi-gcc
 $G $F "$@" -mcpu=arm946e-s -marm -mthumb-interwork -c arm9.c -o $t/a.o
 $G $F "$@" -mcpu=arm946e-s -mthumb -mthumb-interwork -Os -c pulgar.c -o $t/p.o
 $G -c arm9.S -o $t/s.o
-$G -nostdlib -T $t/9.ld $t/s.o $t/a.o $t/p.o -lgcc -o $t/9.elf
+O="$t/a.o $t/p.o"
+# Con un programa al azar (azar.py), solo el arranque y él
+for x in "$@"; do case $x in -DAZAR=*) $G -Wa,-W -c ${x#-DAZAR=} -o $t/z.o; O=$t/z.o;; esac; done
+$G -nostdlib -T $t/9.ld $t/s.o $O -lgcc -o $t/9.elf
 $G $F "$@" -mcpu=arm7tdmi -mthumb -mthumb-interwork -Os -c arm7.c -o $t/a7.o
 $G -mcpu=arm7tdmi -c arm7.S -o $t/s7.o
 $G -mcpu=arm7tdmi -mthumb -nostdlib -T $t/7.ld $t/s7.o $t/a7.o -lgcc -o $t/7.elf
@@ -33,7 +36,7 @@ def crc(d):
 a, b = (open(f, 'rb').read() for f in sys.argv[1:3])
 a += bytes(-len(a) % 4); b += bytes(-len(b) % 4)
 o9, o7 = 0x200, (0x200 + len(a) + 0x1FF) & ~0x1FF
-rom = bytearray(0x20000)
+rom = bytearray(0x40000)
 assert o7 + len(b) < len(rom)
 rom[0:12] = b'PUCHIPRUEBA '; rom[12:16] = b'PPRU'; rom[16:18] = b'00'
 rom[o9:o9 + len(a)] = a; rom[o7:o7 + len(b)] = b

@@ -1,5 +1,20 @@
 # Cambios
 
+## 0.158.0 (26/12/2026)
+
+Traductor propio del procesador principal de la Nintendo DS (el ARM9) a WebAssembly, segunda de las dos versiones de la DS y último punto del orden que fijó el usuario el 26/12.
+
+- `nucleos/nds/PuchiArm9.cpp`: el código que más se repite se traduce por regiones de hasta 64 bloques, cada una en una función de WebAssembly con los registros en variables; lo demás lo sigue haciendo el intérprete de melonDS. La consola avanza en porciones de 128 ciclos, así que cada región lleva una segunda versión que puede empezar en cualquier instrucción y hace el final y el principio de cada porción. Los ciclos, las banderas y los momentos en los que se atiende una interrupción son los del intérprete.
+- Código que el juego reescribe o carga encima: se sabe cada 16 bytes qué hay traducido y solo se tira lo que cambia. Al cargar un estado se queda lo que sigue igual.
+- Traducir no para el juego: como mucho unos 3 ms por fotograma, y 12 MB de código.
+- Una errata de melonDS, encontrada por las pruebas: la instrucción `EORS` con desplazamiento lógico a la derecha hacía una rotación. Afecta a los dos procesadores y también sin el traductor.
+- Medido con el motor de Safari en Linux y ocho programas propios, por fotograma entero (procesadores, dibujo y sonido), de la v0.157.0 a esta: de 8,30 a 3,42 ms, de 8,89 a 3,63, de 6,04 a 2,94, de 4,15 a 2,52, de 3,17 a 2,34, de 6,21 a 4,66 y de 7,71 a 6,20 (estos dos, con mucho 3D), y de 2,24 a 2,15 en el que casi no usa el procesador. Entre un 20 y un 60 % menos en siete de los ocho, y el peor fotograma no empeora. Sin medir en el iPhone ni con juegos reales.
+- Comprobado fotograma a fotograma, con el estado entero de la consola, la imagen y el sonido: idéntico al intérprete en diez programas propios y en 240 al azar con el núcleo publicado, con cuentas, saltos, cambios entre ARM y Thumb y código que se reescribe (`nucleos/nds/banco/azar.py`, `arm9.mjs`, `azares.sh`). También al cargar estados y al quitarlo y ponerlo en marcha. En las tandas de antes, otros 361, salieron cinco programas distintos: uno de los fallos era del traductor (leer la bandera de Thumb justo después de cambiar a ARM) y el otro, la errata; corregidos los dos. `tramo.mjs` busca la primera instrucción distinta.
+- «En la Nintendo DS, la parte de arriba de la pantalla se ve como difuminada» (captura del usuario del 26/12). Es la franja que iOS 26 difumina bajo la hora en las apps de la pantalla de inicio: en la captura llega unos 30 puntos por debajo de la isla, casi toda en los 20 primeros. Con las pantallas apiladas en vertical, la imagen empezaba justo ahí; ahora, 20 puntos más abajo, como en las demás consolas desde la v0.49.1 (`--aire-pantalla`), también con una mano y con la vista de solo la imagen.
+- Por juego, en Pantalla: «Traducir el código del juego», activado. Se cambia con el juego en marcha.
+- «Rendimiento» lleva en `detalle` de la DS `trPct` (cuánto del procesador va traducido), `trMediasPct`, `trEntradas`, `trLentas`, `trNuevas`, `trMs`, `trInvalidadas`, `trVaciados`, `trRechazados`, `trRegiones` y `trKb`; `instr9` son ahora las instrucciones que sigue haciendo el intérprete.
+- Pruebas: cuatro unitarias (`traductorNds.test.ts`, con los programas propios `prueba-azar.nds` y `prueba-azar-2.nds`) y una de navegador.
+
 ## 0.157.0 (26/12/2026)
 
 Nintendo DS con menos trabajo de dibujo, primera de las dos versiones de la DS (la segunda, el traductor del procesador principal). Último punto del orden que fijó el usuario el 26/12.

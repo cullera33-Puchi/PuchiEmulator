@@ -30,6 +30,16 @@ Parche propio de melonDS (v0.157.0, `nucleos/melonds_dibujo.patch`):
 - `puchi_medida`: instrucciones y ciclos de los procesadores, y lo que tarda el dibujo, para «Rendimiento».
 - `PuchiMudo.h`: sin los avisos con printf de cada acceso raro, que llegaban a parar la consola.
 
+Traductor propio del ARM9 (v0.158.0, `nucleos/nds/PuchiArm9.cpp`, enganchado con el mismo parche):
+
+- Bloques. El intérprete cuenta los saltos a cada sitio (`Marcas`, un byte por media palabra de la RAM principal, la ITCM y la BIOS). A los 60, se juntan los bloques que se alcanzan con saltos fijos y ya se han ejecutado (hasta 64 y 700 instrucciones) en una función de WebAssembly con los registros y las banderas en variables. Las constantes que el código lee de su lado van dentro.
+- Porciones. melonDS da al ARM9 porciones de 128 ciclos y mira las interrupciones entre instrucciones. En cada arista entre bloques se comprueba que el siguiente cabe entero (`cota`, los ciclos que puede gastar como mucho antes de su última instrucción); si no, se sale. El final y el principio de cada porción los hace una segunda función por región, la «lenta», con los registros en la memoria y una entrada por instrucción.
+- Memoria. Dos tablas de páginas de 4 KB (lectura y escritura) con la dirección en la memoria del módulo y, en los dos bits de abajo, los ciclos. Un 0 es el camino lento, que llama a melonDS con el reloj al día y sale si algo ha cambiado (interrupción, parada, código tirado o tiempos distintos). Las páginas con código van siempre por el camino lento al escribir.
+- Código que cambia. `Escrito` y `EscritoItcm`, en cada escritura de la RAM principal y de la ITCM (también las del ARM7 y las DMA), miran si en esos 16 bytes hay código (`Lineas`) y quitan la región que toca. Al cargar un estado, `Repasa` compara la suma de cada región. `Sucio` rehace las tablas cuando cambian los tiempos o el sitio de las TCM.
+- Módulos. melonDS se enlaza en dos pasos, y en el primero se pierden las funciones de JavaScript: van en `PuchiModulo.c`, que se compila aparte. La tabla de funciones crece (`-sALLOW_TABLE_GROWTH=1`). Como mucho 3 ms por fotograma traduciendo (`puchi_ajuste(5, …)`) y 12 MB (`4`).
+- Errata de melonDS corregida en `ARM_InstrTable.h`: `EORS` con `LSR` por una constante iba a la función de `ROR`.
+- Comprobación. `azar.py` escribe un programa al azar; `arm9.mjs` compara cada fotograma (estado, imagen y sonido) con y sin el traductor, también cargando estados (`ESTADOS`) y quitándolo y poniéndolo (`CAMBIA`); `azares.sh` lanza cientos. Si uno da «MAL», `tramo.mjs`, con un núcleo compilado con `-DPUCHI_DIAG`, busca la primera porción distinta y su primer paso.
+
 El banco (`nucleos/nds/banco`): `roms/monta.sh` monta programas propios que cargan la consola como un juego (`TRABAJO`, `TRES_D` con `CARAS` y `TAMANO`, `CAPTURA` con `MODO_A`), `banco.mjs` mide en node o en jsc y `ahorro.mjs`, con y sin fotogramas saltados. La ROM de las pruebas (`prueba.nds`) no sirve para medir: corre sin caché y casi todo el tiempo es el ARM7 dando vueltas.
 
 

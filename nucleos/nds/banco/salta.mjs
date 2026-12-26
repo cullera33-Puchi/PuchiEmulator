@@ -19,6 +19,6 @@ if (!modo) {
     const na = m._pf_audio_muestras(); son.update(Buffer.from(m.HEAPU8.buffer, m._pf_audio(), na * 4))
     if (i === n - 1) im.push([f, sha(Buffer.from(m.HEAPU8.buffer, m._pf_video(), m._pf_video_ancho() * m._pf_video_alto() * 4))])
   }
-  const t = m._pf_estado_tam(), p = m._malloc(t); m._pf_guardar_estado(p, t)
+  const t = m._pf_estado_tam(), p = m._malloc(t); m.HEAPU8.fill(0, p, p + t); m._pf_guardar_estado(p, t)
   console.log(JSON.stringify({ k, im, est: sha(Buffer.from(m.HEAPU8.buffer, p, t)), ram: sha(Buffer.from(m.HEAPU8.buffer, m._pf_memoria(2), 0x400000)), son: son.digest('hex').slice(0, 12), sal: m._puchi_medida(5) }))
 }

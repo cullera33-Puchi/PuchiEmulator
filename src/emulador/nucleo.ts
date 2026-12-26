@@ -12,7 +12,7 @@ import { diferencia, enLetras, esNegra, luz, reducir, VigiaDibujo, type RemedioD
 import { comprimirCaptura } from './capturaDibujo'
 import { PackPsx } from './packPsx'
 import type { SumasPsx } from './texturasPsx'
-import { OPCION_ESCALA_PSX, OPCION_TRADUCTOR_N64 } from '../lib/resolucion'
+import { OPCION_ESCALA_PSX, OPCION_TRADUCTOR_N64, OPCION_TRADUCTOR_NDS } from '../lib/resolucion'
 import { leerMejora, OPCION_MEJORA } from '../lib/mejora'
 import { romsetNeoGeo, type NombreNucleo } from '../lib/sistemas'
 import { TexturasHd, type ModuloConTexturas, type TexturasDelJuego } from './texturasHd'
@@ -521,7 +521,11 @@ const MEDIDAS_N64 = ['glDibujos', 'glFundidos', 'glLotes', 'glOrdenes', 'glSubid
 /** PlayStation (v0.99.0): las del traductor propio (nucleos/psx/Traductor.cpp) */
 const MEDIDAS_PSX = ['regiones', 'vivas', 'invalidadas', 'fallidas', 'instrucciones', 'kb', 'msTraducir', 'msModulos', 'entradas', 'interpretados'] as const
 /** Nintendo DS (v0.157.0, nucleos/melonds_dibujo.patch): `ciclos9`, los que trabaja el ARM9; los ms, de los fotogramas `medidos` (el 3D, de todos) */
-const MEDIDAS_NDS = ['instr9', 'instr7', 'ms2D', 'ms3D', 'medidos', 'sinVer', 'fotogramas', 'ciclos9'] as const
+const MEDIDAS_NDS = [
+  'instr9', 'instr7', 'ms2D', 'ms3D', 'medidos', 'sinVer', 'fotogramas', 'ciclos9',
+  // El traductor del ARM9 (v0.158.0, nucleos/nds/PuchiArm9.cpp)
+  'vivas', 'regiones', 'instrucciones', 'kb', 'msTraducir', 'entradas', 'ciclosTr', 'lentas', 'invalidadas', 'vaciados', 'rechazados', 'pasos', 'aMedias', 'ciclosMedias',
+] as const
 /** Ciclos del ARM9 en un fotograma: 263 líneas de 355 puntos, a 12 ciclos por punto */
 const CICLOS_NDS = 263 * 355 * 12
 /** Nintendo 3DS (v0.89.0): las del traductor (nucleos/n3ds/puchi_wasm.cpp) y las del dibujo (`puchi_gl`, puchi_webgl.inc) */
@@ -756,11 +760,11 @@ export class Nucleo {
   }
 
   opcion(clave: string, valor: string): void {
-    // Nintendo 64 (v0.143.0): traducir el código del juego, también en marcha. Al abrir se manda dos veces: solo si cambia,
+    // Nintendo 64 (v0.143.0) y Nintendo DS (v0.158.0): traducir el código del juego, también en marcha. Al abrir se manda dos veces: solo si cambia,
     // porque el núcleo olvida lo que ya había traducido
-    if (clave === OPCION_TRADUCTOR_N64) {
+    if (clave === OPCION_TRADUCTOR_N64 || clave === OPCION_TRADUCTOR_NDS) {
       const si = valor !== 'no'
-      if (si !== this.traduce) this.m._puchi_tr_ajuste?.(0, si ? 1 : 0)
+      if (si !== this.traduce) (clave === OPCION_TRADUCTOR_N64 ? this.m._puchi_tr_ajuste : this.m._puchi_ajuste)?.(0, si ? 1 : 0)
       this.traduce = si
       return
     }
@@ -1168,6 +1172,18 @@ export class Nucleo {
         ms2D: r(d('ms2D') / Math.max(1, d('medidos'))),
         ms3D: r(d('ms3D') / Math.max(1, f - d('sinVer'))),
         sinVer: d('sinVer'),
+        // El traductor del ARM9 (v0.158.0). instr9 son desde entonces las que sigue haciendo el intérprete
+        trPct: Math.round((1000 * d('ciclosTr')) / Math.max(1, d('ciclos9'))) / 10,
+        trMediasPct: Math.round((1000 * d('ciclosMedias')) / Math.max(1, d('ciclos9'))) / 10,
+        trEntradas: Math.round((d('entradas') + d('aMedias')) / f),
+        trLentas: Math.round(d('lentas') / f),
+        trNuevas: d('regiones'),
+        trMs: Math.round(d('msTraducir')),
+        trInvalidadas: d('invalidadas'),
+        trVaciados: d('vaciados'),
+        trRechazados: d('rechazados'),
+        trRegiones: total('vivas'),
+        trKb: Math.round(total('kb')),
         memMb: Math.round(this.m.HEAPU8.length / 1048576),
       }
     }

@@ -126,15 +126,20 @@ compilar_snes9x() {
 compilar_melonds() {
 	traer "$MELONDS_REPO" "$MELONDS_COMMIT" "$TRABAJO/melonds"
 	# Parche del dibujo (v0.157.0, nucleos/melonds_dibujo.patch): fondos, objetos y mezclas con SIMD, fotogramas que no se
-	# van a ver sin dibujar y medidas para el registro
+	# van a ver sin dibujar y medidas para el registro. Desde la v0.158.0, también los enganches del traductor propio del
+	# procesador principal (nucleos/nds/PuchiArm9.cpp) y una errata de su tabla de instrucciones
 	git -C "$TRABAJO/melonds" checkout -q -- .
 	rm -f "$TRABAJO/melonds/src/PuchiMudo.h"
 	git -C "$TRABAJO/melonds" apply "$RAIZ/nucleos/melonds_dibujo.patch"
+	cp "$RAIZ"/nucleos/nds/PuchiArm9.{cpp,h} "$TRABAJO/melonds/src/"
 	# Sin hilos ni OpenGL: renderizador por software en el hilo del juego. Trae su propia BIOS libre
 	(cd "$TRABAJO/melonds" && emmake make platform=emscripten HAVE_THREADS=0 HAVE_OPENGL=0 clean >/dev/null && emmake make platform=emscripten HAVE_THREADS=0 HAVE_OPENGL=0 -j"$(nproc)" >/dev/null)
 	# Make lo deja como .bc, pero es un objeto WebAssembly ya enlazado
 	cp "$TRABAJO/melonds/melonds_libretro_emscripten.bc" "$TRABAJO/melonds_libretro.o"
-	PUENTE_EXTRA="-DPF_SALTAR_DS" enlazar melonds em++ "$TRABAJO/melonds_libretro.o"
+	# Lo que crea los módulos del traductor va aparte y sin -flto: melonDS se enlaza en dos pasos y las funciones de
+	# JavaScript (EM_JS) se perderían en el primero
+	EMCC_CFLAGS= emcc -O3 -c "$RAIZ/nucleos/nds/PuchiModulo.c" -o "$TRABAJO/puchi_modulo.o"
+	PUENTE_EXTRA="-DPF_SALTAR_DS" ENLACE_EXTRA="-sALLOW_TABLE_GROWTH=1" enlazar melonds em++ "$TRABAJO/puchi_modulo.o" "$TRABAJO/melonds_libretro.o"
 }
 
 compilar_fceumm() {

@@ -206,6 +206,15 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
             </div>
           </>
         )}
+        {verDS && (
+          <>
+            <div className="separador" />
+            <div className="fila justify-between">
+              <span>{juego ? 'Traducir el código del juego' : 'Nintendo DS: traducir el código'}</span>
+              <Interruptor etiqueta={juego ? 'Traducir el código del juego' : 'Nintendo DS: traducir el código'} activo={a.traductorNds !== false} alCambiar={(v) => cambiar({ traductorNds: v })} />
+            </div>
+          </>
+        )}
         {verPsx && (
           <>
             <div className="separador" />
@@ -648,7 +657,7 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
         {verPs2 &&
           ' Resolución de PlayStation 2: x1 es la de la consola. Más alta, los bordes y las figuras en 3D se ven más finos, pero la tarjeta gráfica trabaja más: a x2 pinta cuatro veces más puntos. Si un juego va lento, calienta o le salen rayas finas, bájala; con «Mejorar imagen» en «Con FSR», x1 o x1,25 ya se ven bien. Dentro de un juego se cambia sin volver a abrirlo, y al seguir jugando la app dice con qué resolución se está dibujando.' +
           ' PlayStation 2 (en pruebas): «Redondear como la consola» hace las cuentas con decimales como la PS2; sin él, algunos juegos atraviesan paredes o suelos. «Redondear también la geometría» lo aplica a las figuras en 3D: prueba para sombras y polígonos que salen estirados, y puede frenar algo. «Dos hilos» hace el dibujo a la vez que el resto de la consola, en otro hilo del iPhone: los juegos más cargados van más fluidos; quítalo si un juego va peor o falla. «Traducir el código del juego» y «Traducir la geometría»: los dos programas de cada juego, el general y el de las figuras en 3D, los traduce la app en lugar del emulador, y van varias veces más rápido; si un juego falla o se ve mal, quita primero uno y después el otro. «Saltar dibujos repetidos» junta muchos dibujos en cada envío a la tarjeta gráfica y no repite lo que ya tiene puesto: va más fluido y calienta menos; quítalo si algo se ve mal. «Copiar lo dibujado» pasa a la memoria de la consola lo que el juego dibuja para usarlo después como imagen (sombras, reflejos, efectos): sin él, salen negros o con rayas; si un juego va lento con él, se apaga solo. Con «Ahorrar batería», los juegos que dibujan tan rápido como pueden (Los Simpson: Hit & Run) hacen la mitad de imágenes, a su velocidad y con menos calor. Dentro de un juego, se aplica al cerrar el menú: el juego se vuelve a abrir solo y sigue en el mismo punto.'}
-        {verDS && ' Pantallas de DS: «Libro» es para los juegos que se juegan con la consola de lado (Hotel Dusk, Last Window, Brain Training): gira el iPhone y elige el lado de la táctil como en el juego. En «Grande y pequeña», arrastra la miniatura para moverla y tócala para cambiar cuál va grande. «Lado a lado» se ve mejor con el iPhone en horizontal.'}
+        {verDS && ' Pantallas de DS: «Libro» es para los juegos que se juegan con la consola de lado (Hotel Dusk, Last Window, Brain Training): gira el iPhone y elige el lado de la táctil como en el juego. En «Grande y pequeña», arrastra la miniatura para moverla y tócala para cambiar cuál va grande. «Lado a lado» se ve mejor con el iPhone en horizontal. «Traducir el código del juego»: la app lo pasa al lenguaje del iPhone en lugar de leerlo instrucción a instrucción, y el procesador trabaja mucho menos; si un juego falla con él, quítalo.'}
         {' Filtro «Consola»: la rejilla de la pantalla LCD en las portátiles y las líneas de la tele en las de sobremesa.'}
         {' Ahorrar batería: el juego va a su velocidad, pero la imagen se actualiza 30 veces por segundo en lugar de 60. Se ve algo menos fluido y el iPhone dibuja la mitad de veces; la emulación cuesta lo mismo.'}
       </p>

@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.158.0",
+    "fecha": "26/12/2026",
+    "cambios": [
+      "Nintendo DS: el código de los juegos se traduce ahora al lenguaje del iPhone mientras juegas. En mis programas de prueba, cada imagen cuesta entre un 20 y un 60 % menos cuando el juego usa mucho el procesador. Falta medirlo en tu iPhone.",
+      "Nintendo DS en vertical: la parte de arriba de la imagen ya no se ve difuminada. Las pantallas empiezan un poco más abajo, fuera de la franja que el iPhone difumina bajo la hora.",
+      "Corregido un error de cálculo del emulador de DS que podía afectar a algún juego.",
+      "Se puede quitar por juego en Pantalla, «Traducir el código del juego», también a mitad de la partida. Si un juego falla con él, quítalo y dímelo."
+    ]
+  },
+  {
     "version": "0.157.0",
     "fecha": "26/12/2026",
     "cambios": [

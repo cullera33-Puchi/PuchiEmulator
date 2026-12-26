@@ -164,6 +164,8 @@ export interface Ajustes {
    * hace el intérprete, instrucción a instrucción. También con el juego en marcha
    */
   traductorN64: boolean
+  /** Nintendo DS (v0.158.0): lo mismo con el código del procesador principal (nucleos/nds). También con el juego en marcha */
+  traductorNds: boolean
   /**
    * PlayStation 2 (v0.97.0): traducir los microprogramas de la geometría (la VU1) con el traductor propio
    * (nucleos/ps2/ee/VuTraductor.cpp). Sin él, los traduce Play!. Al volver a abrir el juego
@@ -364,6 +366,7 @@ export const POR_DEFECTO: Ajustes = {
   traductorPs2: true,
   traductorPsx: true,
   traductorN64: true,
+  traductorNds: true,
   traductorVuPs2: true,
   imagenesPs2: 'auto',
   esperasIopPs2: true,

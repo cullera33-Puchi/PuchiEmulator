@@ -32,6 +32,8 @@ playwright-report
 !tests/fixtures/prueba.gb
 !tests/fixtures/prueba.sfc
 !tests/fixtures/prueba.nds
+!tests/fixtures/prueba-azar.nds
+!tests/fixtures/prueba-azar-2.nds
 !tests/fixtures/prueba.z64
 # Programas propios al azar (v0.143.0, nucleos/n64/banco/azar.py)
 !tests/fixtures/prueba-cuentas.z64

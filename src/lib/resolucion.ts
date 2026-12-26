@@ -118,6 +118,8 @@ export function opcionesDibujoN64(v: DibujoN64 | string | undefined): Record<str
  * o instrucción a instrucción en el intérprete. También con el juego en marcha
  */
 export const OPCION_TRADUCTOR_N64 = 'n64-traductor'
+/** Nintendo DS (v0.158.0): lo mismo con el procesador principal, el ARM9 (nucleos/nds/PuchiArm9.cpp). También en marcha */
+export const OPCION_TRADUCTOR_NDS = 'nds-traductor'
 
 /** «x1,25» para la pantalla */
 export const etiquetaFactor = (f: string) => `x${f.replace('.', ',')}`

@@ -10,32 +10,64 @@ index 6d79be7..d15af2f 100644
     fpic := -fPIC
     SHARED := -shared -Wl,--version-script=$(CORE_DIR)/link.T -Wl
  else ifeq ($(platform), vita)
+diff --git a/Makefile.common b/Makefile.common
+index fb49ba8..c569c36 100644
+--- a/Makefile.common
++++ b/Makefile.common
+@@ -38,6 +38,7 @@ SOURCES_CXX := $(MELON_DIR)/NDS.cpp \
+                     $(MELON_DIR)/AREngine.cpp \
+                     $(MELON_DIR)/ARCodeFile.cpp \
+                     $(MELON_DIR)/ARM.cpp \
++                    $(MELON_DIR)/PuchiArm9.cpp \
+                     $(MELON_DIR)/ARMInterpreter.cpp \
+                     $(MELON_DIR)/ARMInterpreter_ALU.cpp \
+                     $(MELON_DIR)/ARMInterpreter_Branch.cpp \
 diff --git a/src/ARM.cpp b/src/ARM.cpp
-index fc9c266..ea38245 100644
+index fc9c266..7f0751a 100644
 --- a/src/ARM.cpp
 +++ b/src/ARM.cpp
-@@ -19,6 +19,7 @@
+@@ -19,8 +19,10 @@
  #include <stdio.h>
  #include <algorithm>
  #include "NDS.h"
 +#include "GPU.h"
  #include "DSi.h"
  #include "ARM.h"
++#include "PuchiArm9.h"
  #include "ARMInterpreter.h"
-@@ -554,8 +555,12 @@ void ARMv5::Execute()
+ #include "Config.h"
+ #include "AREngine.h"
+@@ -554,8 +556,29 @@ void ARMv5::Execute()
          }
      }
  
 +    u32 hechas = 0;
 +    const u64 empieza = NDS::ARM9Timestamp;
 +    u64 parada = empieza;
++    PuchiArm9::Empieza(this);
++    const bool traducido = PuchiArm9::Activo;
      while (NDS::ARM9Timestamp < NDS::ARM9Target)
      {
++#ifdef PUCHI_DIAG
++        PuchiArm9::PasoDe(this);
++#endif
++        if (traducido && PuchiArm9::Entra(this))
++        {
++            if (!Halted) continue;
++            parada = NDS::ARM9Timestamp;
++            if (Halted == 1 && NDS::ARM9Timestamp < NDS::ARM9Target) NDS::ARM9Timestamp = NDS::ARM9Target;
++            break;
++        }
++#ifdef PUCHI_DIAG
++        PuchiArm9::Fria(this);
++        PuchiArm9::PasoDe(this);
++#endif
++        const u32 desde = R[15];
 +        hechas++;
          if (CPSR & 0x20) // THUMB
          {
              // prefetch
-@@ -594,6 +599,7 @@ void ARMv5::Execute()
+@@ -594,23 +617,30 @@ void ARMv5::Execute()
          // TODO optimize this shit!!!
          if (Halted)
          {
@@ -43,16 +75,35 @@ index fc9c266..ea38245 100644
              if (Halted == 1 && NDS::ARM9Timestamp < NDS::ARM9Target)
              {
                  NDS::ARM9Timestamp = NDS::ARM9Target;
-@@ -611,6 +617,8 @@ void ARMv5::Execute()
+             }
+             break;
+         }
+-        /*if (NDS::IF[0] & NDS::IE[0])
+-        {
+-            if (NDS::IME[0] & 0x1)
+-                TriggerIRQ();
+-        }*/
+         if (IRQ) TriggerIRQ();
+ 
+         NDS::ARM9Timestamp += Cycles;
          Cycles = 0;
++        if (traducido)
++        {
++            // Se llega a un bloque con un salto o al no tomar uno condicional
++            const bool t = CPSR & 0x20;
++            if (R[15] != desde + (t ? 2 : 4) || (t ? (CurInstr & 0xF000) == 0xD000 : (CurInstr & 0x0E000000) == 0x0A000000)) PuchiArm9::Cuenta(this);
++        }
      }
  
 +    GPU::Medidas[0] += hechas;
 +    GPU::Medidas[7] += (Halted ? parada : NDS::ARM9Timestamp) - empieza;
++#ifdef PUCHI_DIAG
++    PuchiArm9::Tramo(this);
++#endif
      if (Halted == 2)
          Halted = 0;
  }
-@@ -704,8 +712,10 @@ void ARMv4::Execute()
+@@ -704,8 +734,10 @@ void ARMv4::Execute()
          }
      }
  
@@ -63,7 +114,7 @@ index fc9c266..ea38245 100644
          if (CPSR & 0x20) // THUMB
          {
              // prefetch
-@@ -756,6 +766,7 @@ void ARMv4::Execute()
+@@ -756,6 +788,7 @@ void ARMv4::Execute()
          Cycles = 0;
      }
  
@@ -71,6 +122,87 @@ index fc9c266..ea38245 100644
      if (Halted == 2)
          Halted = 0;
  
+diff --git a/src/ARM_InstrTable.h b/src/ARM_InstrTable.h
+index 5f476f5..c54ebc1 100644
+--- a/src/ARM_InstrTable.h
++++ b/src/ARM_InstrTable.h
+@@ -39,7 +39,7 @@ INSTRFUNC_PROTO(ARMInstrTable[4096]) =
+     // 0000 0011 0000
+     A_EOR_REG_LSL_IMM_S, A_EOR_REG_LSL_REG_S, A_EOR_REG_LSR_IMM_S, A_EOR_REG_LSR_REG_S,
+     A_EOR_REG_ASR_IMM_S, A_EOR_REG_ASR_REG_S, A_EOR_REG_ROR_IMM_S, A_EOR_REG_ROR_REG_S,
+-    A_EOR_REG_LSL_IMM_S, A_MLA, A_EOR_REG_ROR_IMM_S, A_UNK,
++    A_EOR_REG_LSL_IMM_S, A_MLA, A_EOR_REG_LSR_IMM_S, A_UNK,
+     A_EOR_REG_ASR_IMM_S, A_UNK, A_EOR_REG_ROR_IMM_S, A_UNK,
+ 
+     // 0000 0100 0000
+diff --git a/src/CP15.cpp b/src/CP15.cpp
+index f30ed9e..7ab81fc 100644
+--- a/src/CP15.cpp
++++ b/src/CP15.cpp
+@@ -20,6 +20,7 @@
+ #include <string.h>
+ #include "NDS.h"
+ #include "DSi.h"
++#include "PuchiArm9.h"
+ #include "ARM.h"
+ 
+ #ifdef JIT_ENABLED
+@@ -101,6 +102,7 @@ void ARMv5::CP15DoSavestate(Savestate* file)
+ 
+ void ARMv5::UpdateDTCMSetting()
+ {
++    PuchiArm9::Sucio();
+     u32 newDTCMBase;
+     u32 newDTCMSize;
+     if (CP15Control & (1<<16))
+@@ -127,6 +129,7 @@ void ARMv5::UpdateDTCMSetting()
+ 
+ void ARMv5::UpdateITCMSetting()
+ {
++    PuchiArm9::Sucio();
+     if (CP15Control & (1<<18))
+     {
+         ITCMSize = 0x200 << ((ITCMSetting >> 1) & 0x1F);
+@@ -272,6 +275,7 @@ void ARMv5::UpdatePURegions(bool update_all)
+ 
+ void ARMv5::UpdateRegionTimings(u32 addrstart, u32 addrend)
+ {
++    PuchiArm9::Sucio();
+     for (u32 i = addrstart; i < addrend; i++)
+     {
+         u8 pu = PU_Map[i];
+@@ -865,6 +869,7 @@ void ARMv5::DataWrite8(u32 addr, u8 val)
+     if (addr < ITCMSize)
+     {
+         DataCycles = 1;
++        PuchiArm9::EscritoItcm(addr);
+         *(u8*)&ITCM[addr & (ITCMPhysicalSize - 1)] = val;
+ #ifdef JIT_ENABLED
+         ARMJIT::CheckAndInvalidate<0, ARMJIT_Memory::memregion_ITCM>(addr);
+@@ -891,6 +896,7 @@ void ARMv5::DataWrite16(u32 addr, u16 val)
+     if (addr < ITCMSize)
+     {
+         DataCycles = 1;
++        PuchiArm9::EscritoItcm(addr);
+         *(u16*)&ITCM[addr & (ITCMPhysicalSize - 1)] = val;
+ #ifdef JIT_ENABLED
+         ARMJIT::CheckAndInvalidate<0, ARMJIT_Memory::memregion_ITCM>(addr);
+@@ -923,6 +929,7 @@ void ARMv5::DataWrite32(u32 addr, u32 val)
+     if (addr < ITCMSize)
+     {
+         DataCycles = 1;
++        PuchiArm9::EscritoItcm(addr);
+         *(u32*)&ITCM[addr & (ITCMPhysicalSize - 1)] = val;
+ #ifdef JIT_ENABLED
+         ARMJIT::CheckAndInvalidate<0, ARMJIT_Memory::memregion_ITCM>(addr);
+@@ -947,6 +954,7 @@ void ARMv5::DataWrite32S(u32 addr, u32 val)
+     if (addr < ITCMSize)
+     {
+         DataCycles += 1;
++        PuchiArm9::EscritoItcm(addr);
+         *(u32*)&ITCM[addr & (ITCMPhysicalSize - 1)] = val;
+ #ifdef JIT_ENABLED
+         ARMJIT::CheckAndInvalidate<0, ARMJIT_Memory::memregion_ITCM>(addr);
 diff --git a/src/GPU.cpp b/src/GPU.cpp
 index de229b3..2631206 100644
 --- a/src/GPU.cpp
@@ -827,6 +959,108 @@ index b7043ee..73ab814 100644
      void ApplySpriteMosaicX();
      template<DrawPixel drawPixel>
      void InterleaveSprites(u32 prio);
+diff --git a/src/GPU3D.cpp b/src/GPU3D.cpp
+index 9c02b2f..d5f372d 100644
+--- a/src/GPU3D.cpp
++++ b/src/GPU3D.cpp
+@@ -143,6 +143,7 @@ typedef union
+     {
+         u32 Param;
+         u8 Command;
++    u8 Relleno[3] = {}; // para que dos estados iguales lo sean byte a byte
+     };
+ 
+ } CmdFIFOEntry;
+diff --git a/src/NDS.cpp b/src/NDS.cpp
+index 90b53b9..8d5ca75 100644
+--- a/src/NDS.cpp
++++ b/src/NDS.cpp
+@@ -21,6 +21,7 @@
+ #include <inttypes.h>
+ #include "Config.h"
+ #include "NDS.h"
++#include "PuchiArm9.h"
+ #include "ARM.h"
+ #include "NDSCart.h"
+ #include "GBACart.h"
+@@ -452,6 +453,8 @@ void SetupDirectBoot()
+ 
+ void Reset()
+ {
++    PuchiArm9::Vacia();
++    PuchiArm9::Sucio();
+     FILE* f;
+     u32 i;
+ 
+@@ -828,6 +831,8 @@ bool DoSavestate(Savestate* file)
+         GPU::SetPowerCnt(PowerControl9);
+     }
+ 
++    if (!file->Saving) PuchiArm9::Repasa();
++
+ #ifdef JIT_ENABLED
+     if (!file->Saving)
+     {
+@@ -2080,6 +2085,7 @@ void ARM9Write8(u32 addr, u8 val)
+ #ifdef JIT_ENABLED
+         ARMJIT::CheckAndInvalidate<0, ARMJIT_Memory::memregion_MainRAM>(addr);
+ #endif
++        PuchiArm9::Escrito(addr, MainRAMMask);
+         *(u8*)&MainRAM[addr & MainRAMMask] = val;
+         return;
+ 
+@@ -2123,6 +2129,7 @@ void ARM9Write16(u32 addr, u16 val)
+ #ifdef JIT_ENABLED
+         ARMJIT::CheckAndInvalidate<0, ARMJIT_Memory::memregion_MainRAM>(addr);
+ #endif
++        PuchiArm9::Escrito(addr, MainRAMMask);
+         *(u16*)&MainRAM[addr & MainRAMMask] = val;
+         return;
+ 
+@@ -2187,6 +2194,7 @@ void ARM9Write32(u32 addr, u32 val)
+ #ifdef JIT_ENABLED
+         ARMJIT::CheckAndInvalidate<0, ARMJIT_Memory::memregion_MainRAM>(addr);
+ #endif
++        PuchiArm9::Escrito(addr, MainRAMMask);
+         *(u32*)&MainRAM[addr & MainRAMMask] = val;
+         return ;
+ 
+@@ -2481,6 +2489,7 @@ void ARM7Write8(u32 addr, u8 val)
+ #ifdef JIT_ENABLED
+         ARMJIT::CheckAndInvalidate<1, ARMJIT_Memory::memregion_MainRAM>(addr);
+ #endif
++        PuchiArm9::Escrito(addr, MainRAMMask);
+         *(u8*)&MainRAM[addr & MainRAMMask] = val;
+         return;
+ 
+@@ -2547,6 +2556,7 @@ void ARM7Write16(u32 addr, u16 val)
+ #ifdef JIT_ENABLED
+         ARMJIT::CheckAndInvalidate<1, ARMJIT_Memory::memregion_MainRAM>(addr);
+ #endif
++        PuchiArm9::Escrito(addr, MainRAMMask);
+         *(u16*)&MainRAM[addr & MainRAMMask] = val;
+         return;
+ 
+@@ -2623,6 +2633,7 @@ void ARM7Write32(u32 addr, u32 val)
+ #ifdef JIT_ENABLED
+         ARMJIT::CheckAndInvalidate<1, ARMJIT_Memory::memregion_MainRAM>(addr);
+ #endif
++        PuchiArm9::Escrito(addr, MainRAMMask);
+         *(u32*)&MainRAM[addr & MainRAMMask] = val;
+         return;
+ 
+diff --git a/src/NDS.h b/src/NDS.h
+index 33063c1..9c9d2e3 100644
+--- a/src/NDS.h
++++ b/src/NDS.h
+@@ -163,6 +163,7 @@ struct MemRegion
+ };
+ 
+ extern int ConsoleType;
++extern bool RunningGame;
+ extern int CurCPU;
+ 
+ extern u8 ARM9MemTimings[0x40000][8];
 diff --git a/src/PuchiMudo.h b/src/PuchiMudo.h
 new file mode 100644
 index 0000000..20715c3
@@ -840,10 +1074,14 @@ index 0000000..20715c3
 +namespace std { using ::PuchiMudo; }
 +#define printf PuchiMudo
 diff --git a/src/libretro/libretro.cpp b/src/libretro/libretro.cpp
-index 2d90603..8bf8eb9 100644
+index 2d90603..32d8278 100644
 --- a/src/libretro/libretro.cpp
 +++ b/src/libretro/libretro.cpp
-@@ -14,6 +14,7 @@
+@@ -11,9 +11,11 @@
+ 
+ #include "Config.h"
+ #include "Platform.h"
++#include "PuchiArm9.h"
  #include "NDS.h"
  #include "NDSCart_SRAMManager.h"
  #include "GPU.h"
@@ -851,7 +1089,7 @@ index 2d90603..8bf8eb9 100644
  #include "SPU.h"
  #include "version.h"
  #include "frontend/FrontendUtil.h"
-@@ -669,6 +670,12 @@ static void render_frame(void)
+@@ -669,6 +671,12 @@ static void render_frame(void)
           }
  #endif
     }
@@ -864,13 +1102,15 @@ index 2d90603..8bf8eb9 100644
  #ifdef HAVE_OPENGL
     if(using_opengl)
     {
-@@ -721,6 +728,10 @@ static void render_frame(void)
+@@ -721,6 +729,12 @@ static void render_frame(void)
  #endif
  }
  
 +// PuchiEmulator (v0.157.0): fotogramas que no se enseñan y medidas para el registro
 +extern "C" __attribute__((used, visibility("default"))) void puchi_ds_saltar(int si) { GPU::Saltar = si; }
-+extern "C" __attribute__((used, visibility("default"))) double puchi_medida(int i) { return i >= 0 && i < 8 ? GPU::Medidas[i] : 0; }
++extern "C" __attribute__((used, visibility("default"))) double puchi_medida(int i) { return i >= 8 ? PuchiArm9::Medida(i - 8) : i >= 0 ? GPU::Medidas[i] : 0; }
++// v0.158.0: traductor del ARM9
++extern "C" __attribute__((used, visibility("default"))) void puchi_ajuste(int i, int v) { PuchiArm9::Pon(i, v); }
 +
  void retro_run(void)
  {

@@ -9,7 +9,7 @@ import { BorrarEstados, elegibles } from '../componentes/BorrarEstados'
 import { CapturaEstado } from '../componentes/CapturaEstado'
 import { Mando } from '../componentes/Mando'
 import { Hoja, Interruptor, Segmentado, useInterfaz } from '../componentes/Interfaz'
-import { clavePsx, etiquetaFactor, factor3ds, factorDc, factorGc, factorPs2, OPCION_RESOLUCION_GC, OPCION_RESOLUCION_PS2, factorPsp, medidaN64, OPCION_TRADUCTOR_N64, opciones3ds, opcionesDibujoN64, opcionesDc, opcionesGc, opcionesPsp, opcionesPsx, reduccionPsx } from '../lib/resolucion'
+import { clavePsx, etiquetaFactor, factor3ds, factorDc, factorGc, factorPs2, OPCION_RESOLUCION_GC, OPCION_RESOLUCION_PS2, factorPsp, medidaN64, OPCION_TRADUCTOR_N64, OPCION_TRADUCTOR_NDS, opciones3ds, opcionesDibujoN64, opcionesDc, opcionesGc, opcionesPsp, opcionesPsx, reduccionPsx } from '../lib/resolucion'
 import { escalaMaxima } from '../lib/texturasPsp'
 import { bit, TECLAS } from '../emulador/botones'
 import { cargaAutoFallida, MANDO_DUALSHOCK, MANDO_SEIS, olvidarCargaAuto, Sesion, type EventoMando, type TiempoSesion } from '../emulador/sesion'
@@ -432,6 +432,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
               ...(juego.sistema === 'n64'
                 ? { 'mupen64plus-43screensize': medidaN64(c.resolucionN64), ...opcionesDibujoN64(c.dibujoN64), [OPCION_TRADUCTOR_N64]: c.traductorN64 === false ? 'no' : 'si' }
                 : {}),
+              ...(juego.sistema === 'nds' ? { [OPCION_TRADUCTOR_NDS]: c.traductorNds === false ? 'no' : 'si' } : {}),
               // PlayStation (v0.38.0): L1, R1 y Select a la vez hacen de botón ANALOG del DualShock; y la
               // resolución, la de la consola o el doble en 3D (v0.50.0); y el código del juego, traducido o en el
               // intérprete (v0.99.0)
@@ -588,6 +589,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
           ...(creada.juego.sistema === 'n64' || creada.juego.sistema === 'gc' || creada.juego.sistema === 'n3ds' ? { sombreadores: creada.sombreadoresAlAbrir > 0 } : {}),
           // Resolución de N64 y PlayStation (v0.50.0)
           ...(juego.sistema === 'n64' ? { resolucion: medidaN64(c.resolucionN64), dibujo: c.dibujoN64 === 'rapido' ? 'rapido' : 'completo', traductor: c.traductorN64 !== false } : {}),
+          ...(juego.sistema === 'nds' ? { traductor: c.traductorNds !== false } : {}),
           ...(juego.sistema === 'psx' ? { resolucion: clavePsx(c), traductor: c.traductorPsx !== false, ...(juego.texturas ? { texturas: c.dibujoPsx === 'grafica' && c.texturasPsx, imagenesHd: juego.texturas.imagenes } : {}) } : {}),
           // GameCube: la resolución interna y el código del juego de la cabecera del disco
           ...(juego.sistema === 'gc' ? { resolucion: etiquetaFactor(factorGc(c.resolucionGc)), id: juego.serie ?? 'ninguno', hilos: creada.hilosNucleo, aislada: globalThis.crossOriginIsolated === true } : {}),
@@ -1034,6 +1036,11 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
   useEffect(() => {
     if (!cargando && sistema === 'n64') sesion.current?.opcion(OPCION_TRADUCTOR_N64, controles.traductorN64 === false ? 'no' : 'si')
   }, [controles.traductorN64, cargando, sistema])
+
+  // El del ARM9 de la Nintendo DS (v0.158.0)
+  useEffect(() => {
+    if (!cargando && sistema === 'nds') sesion.current?.opcion(OPCION_TRADUCTOR_NDS, controles.traductorNds === false ? 'no' : 'si')
+  }, [controles.traductorNds, cargando, sistema])
 
   // «Mejorar imagen» (v0.126.0), con el juego en marcha: el núcleo escala la imagen a los puntos que ocupa en la pantalla
   const mejora = conMejora(sistema) ? controles.mejoraImagen : 'no'

@@ -29,7 +29,7 @@ async function colorCentral(page: Page): Promise<[number, number, number]> {
   })
 }
 
-const CONSOLA: Record<string, string> = { 'prueba.gba': 'Game Boy Advance', 'prueba.gb': 'Game Boy y Game Boy Color', 'prueba.sfc': 'Super Nintendo', 'prueba.nds': 'Nintendo DS', 'prueba.nes': 'NES', 'prueba.md': 'Mega Drive', 'prueba.sms': 'Master System y Game Gear', 'prueba.gg': 'Master System y Game Gear', 'prueba.z64': 'Nintendo 64', 'prueba-escena.z64': 'Nintendo 64', 'prueba-escena-30.z64': 'Nintendo 64', 'prueba-cuentas.z64': 'Nintendo 64' }
+const CONSOLA: Record<string, string> = { 'prueba.gba': 'Game Boy Advance', 'prueba.gb': 'Game Boy y Game Boy Color', 'prueba.sfc': 'Super Nintendo', 'prueba.nds': 'Nintendo DS', 'prueba-azar.nds': 'Nintendo DS', 'prueba.nes': 'NES', 'prueba.md': 'Mega Drive', 'prueba.sms': 'Master System y Game Gear', 'prueba.gg': 'Master System y Game Gear', 'prueba.z64': 'Nintendo 64', 'prueba-escena.z64': 'Nintendo 64', 'prueba-escena-30.z64': 'Nintendo 64', 'prueba-cuentas.z64': 'Nintendo 64' }
 
 /**
  * Lo que el WebKit de Linux de las pruebas no tiene y el Safari del iPhone sí (v0.41.0; lo comprueba la
@@ -2092,6 +2092,31 @@ test('Nintendo DS (en pruebas): arranca sin BIOS, dos pantallas, botones, tácti
   expect(errores).toEqual([])
 })
 
+test('Nintendo DS: el código del juego va traducido, y se quita y se pone con el juego en marcha (v0.158.0)', async ({ page }) => {
+  test.setTimeout(150_000)
+  await page.goto('/')
+  // Programa propio: cuentas, saltos y accesos a memoria al azar (nucleos/nds/banco/azar.py)
+  await anadir(page, 'prueba-azar.nds')
+  await page.getByRole('button', { name: /prueba-azar, Nintendo DS/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 30_000 })
+  const registro = () => page.evaluate(() => JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[])
+  const medida = async () => (await registro()).filter((e) => e.m === 'Rendimiento').map((e) => e.x ?? '').pop() ?? ''
+  const traducido = async () => Number(/"trPct":([\d.]+)/.exec(await medida())?.[1] ?? NaN)
+  await expect.poll(traducido, { timeout: 40_000 }).toBeGreaterThan(20)
+  expect(await medida()).toMatch(/"trRegiones":[1-9]/)
+  expect(await medida()).toContain('"trRechazados":0')
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: /^Pantalla/ }).click()
+  await page.getByRole('switch', { name: 'Traducir el código del juego' }).click()
+  await page.getByRole('button', { name: 'Volver al menú' }).click()
+  await page.getByRole('button', { name: 'Seguir jugando' }).click()
+  await expect.poll(traducido, { timeout: 75_000 }).toBe(0)
+  // No se ha vuelto a abrir ni ha fallado: es la misma partida
+  const r = await registro()
+  expect(r.filter((e) => e.m === 'Juego abierto')).toHaveLength(1)
+  expect(r.map((e) => e.m)).not.toContain('El emulador ha fallado')
+})
+
 test('Nintendo DS: con «Ahorrar batería» no se dibujan las imágenes que no se enseñan, y la que se ve responde igual (v0.157.0)', async ({ page }) => {
   await page.addInitScript(() => {
     const a = JSON.parse(localStorage.getItem('puchiemulator-ajustes') ?? '{}')
@@ -2119,7 +2144,9 @@ test('Nintendo DS: con «Ahorrar batería» no se dibujan las imágenes que no s
   await expect.poll(arriba).toEqual([0, 0, 251])
   const detalle = async () => (await deRegistro(page, 'Rendimiento')).map((r) => r.detalle ?? {}).at(-1) ?? {}
   await expect.poll(async () => Number((await detalle()).sinVer ?? 0), { timeout: 40_000 }).toBeGreaterThan(10)
-  expect(Number((await detalle()).instr9)).toBeGreaterThan(1000)
+  // Desde la v0.158.0, casi todo va traducido y instr9 es lo poco que sigue haciendo el intérprete
+  expect(Number((await detalle()).trPct)).toBeGreaterThan(50)
+  expect(Number((await detalle()).instr9)).toBeGreaterThan(0)
 })
 
 test('mando para juegos de rol: por juego, A grande, botón de menú elegido y correr fijo', async ({ page }) => {
@@ -2738,6 +2765,41 @@ test.describe('pantallas de Nintendo DS', () => {
     await page.getByRole('button', { name: 'Volver al menú' }).click()
     await page.getByRole('button', { name: 'Seguir jugando' }).click()
   }
+
+  test('en vertical, la imagen empieza por debajo de la franja que iOS difumina bajo la hora (v0.158.0)', async ({ page }, info) => {
+    await page.setViewportSize({ width: 402, height: 874 })
+    await page.addInitScript(() => localStorage.setItem('puchiemulator-zona-segura', JSON.stringify({ vertical: { arriba: 62, abajo: 34, izquierda: 0, derecha: 0 }, horizontal: { arriba: 0, abajo: 20, izquierda: 62, derecha: 62 } })))
+    await page.goto('/')
+    await anadir(page, 'prueba.nds')
+    await page.getByRole('button', { name: /prueba, Nintendo DS/ }).click()
+    await expect(page.getByText('Cargando…')).toBeHidden()
+    const lienzo = page.getByTestId('pantalla')
+    const mirar = async (como: string) => {
+      // La ventana entera y la corta con la que iOS 26 abre a veces la app
+      for (const alto of [874, 812]) {
+        await page.setViewportSize({ width: 402, height: alto })
+        await page.waitForTimeout(500)
+        await page.screenshot({ path: info.outputPath(`${como.replaceAll(' ', '-')}-${alto}.png`) })
+        const c = (await lienzo.boundingBox())!
+        expect(c.y, `${como}, ${alto}`).toBeGreaterThanOrEqual(62 + 20 - 0.5)
+        if (como !== 'apiladas') continue
+        for (const n of ['L', 'R']) expect((await page.getByTestId('mando').getByRole('button', { name: n, exact: true }).boundingBox())!.y, `${n}, ${alto}`).toBeGreaterThanOrEqual(c.y + c.height - 1)
+        expect(c.height, `${alto}`).toBeGreaterThan(420)
+      }
+    }
+    await mirar('apiladas')
+    for (const d of ['Lado a lado', 'Libro', 'Grande y pequeña', 'Solo una']) {
+      await elegir(page, d)
+      await mirar(d)
+    }
+    await elegir(page, 'Apiladas')
+    await page.getByRole('button', { name: 'Menú', exact: true }).click()
+    await page.getByRole('button', { name: /^Mando/ }).click()
+    await page.getByRole('radio', { name: 'Una mano' }).click()
+    await page.getByRole('button', { name: 'Volver al menú' }).click()
+    await page.getByRole('button', { name: 'Seguir jugando' }).click()
+    await mirar('una mano')
+  })
 
   test('libro (Hotel Dusk): pantallas giradas lado a lado, táctil a la derecha o a la izquierda, pocos botones', async ({ page }) => {
     await page.goto('/')
