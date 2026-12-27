@@ -107,6 +107,8 @@ export interface OpcionesSesion {
   alDejarDeAdelantar?: () => void
   /** El juego ha bajado solo a la mitad de imágenes por el calor, o ha vuelto a todas (v0.134.0) */
   alCambiarFresco?: (activo: boolean) => void
+  /** Con «Ahorrar batería» puesto, el juego trabaja lo mismo (v0.166.0) */
+  alNoServirAhorro?: () => void
   /** La imagen en alta resolución de PlayStation salía negra y la del juego no (v0.107.0): sin las texturas del pack ya se ve, o no se ve */
   alAvisarDibujo?: (que: 'sinPack' | 'fallido') => void
   /** Mando físico (v0.50.0): atajos, palancas pulsadas (L3 y R3, donde el juego no las usa) y uso */
@@ -612,6 +614,11 @@ export class Sesion {
       this.fresco = e.activo
       registrar('info', 'Ahorro por el calor del iPhone', { activo: e.activo, calor: Math.round(e.calor * 100) / 100, ...(e.sinEfecto ? { sinEfecto: true } : {}) })
       this.o.alCambiarFresco?.(e.activo)
+      return
+    }
+    if (e.evento === 'ahorroNoSirve') {
+      registrar('info', 'El ahorro de batería no baja el trabajo de este juego')
+      this.o.alNoServirAhorro?.()
       return
     }
     if (e.evento === 'avisoDibujo') {

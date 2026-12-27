@@ -503,6 +503,11 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
               if (activo && !avisadoFresco.current) avisar('El iPhone se está calentando: el juego sigue a su velocidad con la mitad de imágenes. Se cambia en Menú, Ahorrar batería')
               if (activo) avisadoFresco.current = true
             },
+            alNoServirAhorro: () => {
+              if (cancelado) return
+              const que = 'En este juego, «Ahorrar batería» enseña la mitad de imágenes, pero el iPhone trabaja lo mismo.'
+              avisar(abiertoCon.current?.sistema === 'ps2' ? `${que} Prueba «La mitad» en Menú, Pantalla, Imágenes por segundo; si va a cámara lenta, vuelve a «Automático»` : `${que} Mejor quitarlo`)
+            },
             alDejarDeAdelantar: () => avisar('Este juego no llega a su velocidad con la imagen adelantada: sigue sin adelantarla'),
             // La imagen en alta resolución se queda en negro (v0.107.0): el juego sigue por debajo, así que se reabre en el
             // mismo punto con el dibujo de siempre

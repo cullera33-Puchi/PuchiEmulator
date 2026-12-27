@@ -43,6 +43,8 @@ export type EventoRitmo =
   | { evento: 'adelantoLento' }
   /** Modo fresco (v0.134.0): se ha puesto o quitado solo; `calor`, cuánto más tarda el procesador del iPhone que en su mejor momento */
   | { evento: 'fresco'; activo: boolean; calor: number; mejor: number; sinEfecto?: boolean }
+  /** Con «Ahorrar batería» puesto por el usuario, el juego trabaja lo mismo (v0.166.0) */
+  | { evento: 'ahorroNoSirve' }
   /** PlayStation: la imagen en alta resolución salía negra (v0.107.0) */
   | { evento: 'avisoDibujo'; que: 'sinPack' | 'fallido' }
 
@@ -310,6 +312,8 @@ const medidaVacia = (): MedidaRitmo => ({ ms: 0, tandas: 0, enBalde: 0, fotogram
 
 /** Cada cuánto se mide el procesador del iPhone para el modo fresco (v0.134.0): menos de un milisegundo */
 const MS_CUENTA = 2000
+/** Tomas seguidas de cinco segundos con el ahorro puesto a propósito y el juego trabajando igual, antes de decirlo (v0.166.0) */
+const TOMAS_PARA_DECIRLO = 4
 
 export class RitmoPropio {
   private activo = false
@@ -448,6 +452,7 @@ export class RitmoPropio {
 
   /** «Ahorrar batería» pedido por la página; aparte, el que se pone solo por el calor */
   private pedido30 = false
+  private pedidoSinServir = 0
 
   private aplicarLimite30(): void {
     const activo = this.pedido30 || (this.frescoAuto && this.fresco.activo)
@@ -509,6 +514,11 @@ export class RitmoPropio {
           sinEfecto = true
         }
       } else if (!activo) this.sinServir = 0
+      // (v0.166.0) Puesto a propósito no se quita, pero se dice, una vez
+      if (this.pedido30 && this.pedidoSinServir < TOMAS_PARA_DECIRLO) {
+        this.pedidoSinServir = this.motor.ahorroSirve?.() === false ? this.pedidoSinServir + 1 : 0
+        if (this.pedidoSinServir === TOMAS_PARA_DECIRLO) this.emitir({ evento: 'ahorroNoSirve' }, [])
+      }
       if ((activo !== antes && this.frescoAuto) || this.fresco.mejor !== mejor) {
         this.aplicarLimite30()
         this.emitir({ evento: 'fresco', activo: activo && this.frescoAuto, calor: this.fresco.calor(t.reloj), mejor: this.fresco.mejor, ...(sinEfecto ? { sinEfecto } : {}) }, [])

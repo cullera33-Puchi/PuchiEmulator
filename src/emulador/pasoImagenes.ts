@@ -8,7 +8,11 @@
  * pantalla, no la espera: con 1 deja de hacerlas y, si aun así el iPhone no llega, 2 (25 o 30 imágenes por segundo) y,
  * como mucho, 3. A los que sí la esperan no se les toca nunca, aunque no lleguen.
  *
- * Con «Ahorrar batería» (v0.122.0) solo se enseñan 25 o 30 por segundo: las demás tampoco se hacen, 2 como poco
+ * Con «Ahorrar batería» (v0.122.0) solo se enseñan 25 o 30 por segundo: las demás tampoco se hacen, 2 como poco.
+ *
+ * Hay juegos que esperan a la pantalla pero cuentan las que pasan, y no van más despacio con la mitad de imágenes (v0.166.0,
+ * `seAdapta`): con el ahorro también se les frena, y todo su trabajo baja a la mitad, no solo el dibujo. Desde fuera no se
+ * distinguen de los que avanzan un paso fijo en cada imagen, que irían a cámara lenta: solo los comprobados con sus guardados
  */
 export interface TandaImagenes {
   /** Imágenes que ha enseñado el juego, y las que ha hecho de más en la misma pantalla */
@@ -37,10 +41,23 @@ const TANDAS_PRUEBA = 6
 const REPETIDAS = 0.2
 const TANDAS_REPETIDAS = 3
 
+/** Los que cuentan el tiempo que pasa: su código de disco, en cada región */
+const SE_ADAPTAN = new Set([
+  // Jak and Daxter: The Precursor Legacy (Europa y Estados Unidos)
+  'SCES50361',
+  'SCUS97124',
+])
+export const seAdapta = (serie: string): boolean => SE_ADAPTAN.has(serie)
+
+/** Con esto de más, el núcleo frena también las imágenes que llegan justo al empezar la pantalla (PuchiImagen) */
+const TODAS = 256
+
 export class PasoImagenes {
   paso = 0
   /** El juego no espera a la pantalla */
   suelto = false
+  /** La espera, pero cuenta las que pasan (`seAdapta`) */
+  adaptable = false
   private repetidas = 0
   private holgadas = 0
   private llenas = 0
@@ -57,6 +74,7 @@ export class PasoImagenes {
   /** «Ahorrar batería»: una imagen cada dos pantallas como mucho. Devuelve el paso que toca */
   ahorrar(activo: boolean): number {
     this.minimo = activo ? 2 : 1
+    if (this.adaptable && !this.suelto) this.paso = activo ? TODAS + 2 : 0
     // Al quitarlo, las tandas siguientes vuelven a la de antes si el iPhone llega; con «Todas», ya
     if (this.suelto) this.paso = Math.max(this.minimo, activo ? this.paso : Math.min(this.paso, this.maximo))
     return this.paso

@@ -542,6 +542,9 @@ describe('PlayStation 2 con dos hilos: tarjetas y estados (v0.60.0)', () => {
     Object.assign(n, { pasoAuto: paso })
     for (let i = 0; i < 5; i++) paso.tanda({ imagenes: 100, repetidas: 0, carga: 0.7 })
     expect(n.ahorroSirve()).toBe(false)
+    paso.adaptable = true
+    expect(n.ahorroSirve()).toBe(true)
+    paso.adaptable = false
     for (let i = 0; i < 5; i++) paso.tanda({ imagenes: 200, repetidas: 100, carga: 0.7 })
     expect(n.ahorroSirve()).toBe(true)
   })

@@ -1,5 +1,15 @@
 # Cambios
 
+## 0.166.0 (27/12/2026)
+
+«Ahorrar batería» sirve de verdad en Jak and Daxter (PlayStation 2), pedido por el usuario: en su registro del 27/12, con el ahorro puesto el juego enseñaba 25 imágenes y el iPhone trabajaba lo mismo.
+
+- Con el ahorro (el del menú o el automático por el calor), el juego hace una imagen cada dos pantallas y todo su trabajo baja a la mitad, no solo el dibujo. Con el guardado del usuario y los núcleos de la app, los ciclos del procesador principal por campo pasan de 3,25 a 1,64 millones y los de la geometría, de 6,0 a 3,0.
+- Va a su velocidad porque cuenta las pantallas que pasan. Comprobado en imagen: en el vuelo de la cámara de la pantalla del título, a los 100, 140, 185 y 230 campos, la cámara está en el mismo sitio con y sin el ahorro. En partida, con Jak corriendo, todavía no: los guardados que hay son del título y del menú.
+- Solo en los juegos comprobados, por su código de disco (`seAdapta`). Los que avanzan un paso fijo en cada imagen irían a cámara lenta: en Gran Turismo 4, la cuenta atrás de la salida va a la mitad. En Burnout 3 y Need for Speed, el freno no actúa, porque cambian de imagen desde la interrupción de la pantalla.
+- En los juegos donde el ahorro no baja el trabajo, la app lo dice a los veinte segundos de ponerlo, una vez por partida, y en PlayStation 2 propone probar «La mitad» en Pantalla. También en GameCube (Beyond Good & Evil).
+- Sin el ahorro no cambia nada. Los núcleos son los de la v0.165.0. Sin medir en el iPhone.
+
 ## 0.165.0 (27/12/2026)
 
 PlayStation 2, a partir del registro de 24 minutos de Jak and Daxter que mandó el usuario (50 imágenes de 50, sin perder ninguna salvo al guardar).

@@ -13,7 +13,7 @@
  * - Los estados los escribe y lee Play! en su sistema de ficheros.
  */
 import { type LectorDisco } from './lectorDisco'
-import { PasoImagenes } from './pasoImagenes'
+import { PasoImagenes, seAdapta } from './pasoImagenes'
 import type { NombreNucleo } from '../lib/sistemas'
 import { leerMejora, OPCION_MEJORA } from '../lib/mejora'
 import { cuartosPs2, OPCION_RESOLUCION_PS2 } from '../lib/resolucion'
@@ -803,6 +803,7 @@ export class NucleoPlay implements NucleoMotor {
     this.topePresion = topePresion(ejecutable)
     this.volante = volantePs2(ejecutable)
     this.serie = seriePs2(ejecutable)
+    if (this.pasoAuto && seAdapta(this.serie)) this.pasoAuto.adaptable = true
     // El pack de texturas, cuando ya se sabe qué versión del juego es: puede traer una carpeta para cada una
     if (this.pack) this.buzon = new TexturasBuzon(this.m as unknown as ModuloConBuzon, { ...this.pack, serie: this.serie || this.pack.serie }, formatosQueLee(this.lienzoGL.getContext('webgl2') as WebGL2RenderingContext | null), new URL(`${import.meta.env.BASE_URL}nucleos/`, self.location.href).href)
     this.carpeta = this.m.UTF8ToString(this.m._ps2_carpeta_tarjetas())
@@ -998,11 +999,12 @@ export class NucleoPlay implements NucleoMotor {
   }
 
   /**
-   * El ahorro automático por el calor (v0.165.0): un juego que espera a la pantalla dibuja todas las imágenes aunque se
-   * enseñe la mitad, y pierde fluidez sin trabajar menos (Jak and Daxter)
+   * El ahorro automático por el calor (v0.165.0): si el juego espera a la pantalla y no se le puede frenar, dibuja todas las
+   * imágenes aunque se enseñe la mitad, y pierde fluidez sin trabajar menos
    */
   ahorroSirve(): boolean | undefined {
-    return this.pasoAuto?.suelto
+    const p = this.pasoAuto
+    return p ? p.suelto || p.adaptable : undefined
   }
 
   /** Para el registro: imágenes por segundo que hace el juego (las de la consola), las de más y lo que dura cada una */
@@ -1011,7 +1013,7 @@ export class NucleoPlay implements NucleoMotor {
     const ahora = [0, 1].map((k) => this.m._ps2_pasos!(k))
     const [i, r] = ahora.map((v, k) => v - this.imagenesAntes[k])
     this.imagenesAntes = ahora
-    return { imagenesJuego: redondeo((i / f) * this.hz), ...(r ? { imagenesDeMas: r } : {}), ...(this.pasoAuto?.paso ? { pasoImagen: this.pasoAuto.paso } : {}) }
+    return { imagenesJuego: redondeo((i / f) * this.hz), ...(r ? { imagenesDeMas: r } : {}), ...(this.pasoAuto?.paso ? { pasoImagen: this.pasoAuto.paso & 0xff } : {}) }
   }
 
   get fps(): number {

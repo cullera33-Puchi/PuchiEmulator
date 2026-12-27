@@ -883,6 +883,24 @@ describe('ahorro automático por el calor (v0.134.0)', () => {
     r.parar()
   })
 
+  it('puesto por el usuario, no se quita: si no sirve se dice, una sola vez (v0.166.0)', () => {
+    const { r, ahorros, sirve } = caliente()
+    const avisos: string[] = []
+    ;(r as unknown as { emitir: (e: { evento: string }) => void }).emitir = (e) => void (e.evento === 'ahorroNoSirve' && avisos.push(e.evento))
+    r.ponerFresco(false, 0)
+    r.ponerLimite30(true)
+    sirve.valor = true
+    vi.advanceTimersByTime(60_000)
+    expect(avisos).toEqual([])
+    sirve.valor = false
+    vi.advanceTimersByTime(12_000)
+    expect(avisos).toEqual([])
+    vi.advanceTimersByTime(60_000)
+    expect(avisos).toHaveLength(1)
+    expect(ahorros.at(-1)).toBe(true)
+    r.parar()
+  })
+
   it('si el núcleo dice que el ahorro le quita trabajo, se queda puesto', () => {
     const { r, cuenta, ahorros, sirve } = caliente()
     r.ponerFresco(true, 0)

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { PasoImagenes } from './pasoImagenes'
+import { PasoImagenes, seAdapta } from './pasoImagenes'
 
 describe('PlayStation 2: imágenes que no se ven (v0.110.0)', () => {
   const suelto = (carga: number) => ({ imagenes: 100, repetidas: 50, carga })
@@ -65,5 +65,17 @@ describe('PlayStation 2: imágenes que no se ven (v0.110.0)', () => {
     tandas(p, 40, suelto(0.6))
     tandas(p, 2, suelto(0.95))
     expect(tandas(p, 4, suelto(0.41))).toEqual([2, 2, 2, 1])
+  })
+
+  it('un juego que espera a la pantalla pero cuenta el tiempo se frena solo con el ahorro, y sin él no se toca (v0.166.0)', () => {
+    expect([seAdapta('SCES50361'), seAdapta('SCES51719'), seAdapta('')]).toEqual([true, false, false])
+    const p = new PasoImagenes()
+    p.adaptable = true
+    const tanda = () => p.tanda({ imagenes: 100, repetidas: 0, carga: 0.95 })
+    // Aunque no llegue: sin el ahorro, manda el juego
+    expect([tanda(), tanda(), tanda()]).toEqual([0, 0, 0])
+    // Con 256 de más, también las imágenes que llegan justo al empezar la pantalla, que en este son todas
+    expect([p.ahorrar(true), tanda(), tanda()]).toEqual([258, 258, 258])
+    expect([p.ahorrar(false), tanda()]).toEqual([0, 0])
   })
 })
