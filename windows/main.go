@@ -1,0 +1,124 @@
+// PuchiSincro: las partidas de los emuladores de este ordenador y las de PuchiEmulator en el iPhone, siempre al día por
+// iCloud Drive, y una copia de seguridad de todas. Un solo programa que se queda en segundo plano y enseña su pantalla en
+// una ventana de Edge. Ver README.md.
+package main
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"time"
+)
+
+// version la pone la compilación
+var version = "prueba"
+
+func main() {
+	args := os.Args[1:]
+	if slices.Contains(args, "version") {
+		fmt.Println(version)
+		return
+	}
+	enFondo := slices.Contains(args, "fondo")
+	// Desde «Aplicaciones instaladas» de Windows
+	if slices.Contains(args, "quitar") {
+		if otro := servidorEnMarcha(); otro != nil {
+			otro.pedir("cerrar")
+		}
+		if err := desinstalarDeWindows(); err != nil {
+			avisoGrave("PuchiSincro", "No se ha podido quitar: "+err.Error())
+		}
+		return
+	}
+	permiso := turno(enFondo)
+	if permiso == nil {
+		return
+	}
+	defer permiso.Close()
+	if err := servir(!enFondo); err != nil {
+		anotar("No se pudo empezar: %v", err)
+		avisoGrave("PuchiSincro", "No se ha podido abrir: "+err.Error())
+		os.Exit(1)
+	}
+}
+
+// turno espera a ser el único programa que trabaja, o da nil si ya hay otro que se encarga. Dos a la vez se pisarían
+func turno(enFondo bool) io.Closer {
+	for i := 0; i < 600; i++ {
+		if p, err := soloUno(); err == nil {
+			return p
+		}
+		if otro := servidorEnMarcha(); otro != nil {
+			if enFondo {
+				return nil
+			}
+			// Ya hay uno en marcha: que enseñe su ventana. Uno recién bajado, de otra versión, pide paso para instalarse
+			if (instalado() || otro.Version == version) && otro.pedir("ventana") == nil {
+				return nil
+			}
+			otro.pedir("cerrar")
+		}
+		// El que se va puede estar acabando una copia
+		time.Sleep(200 * time.Millisecond)
+	}
+	avisoGrave("PuchiSincro", "El programa que ya estaba abierto no termina. Reinicia el ordenador y vuelve a abrirlo.")
+	return nil
+}
+
+func rutaInstalado() string {
+	return filepath.Join(env("LOCALAPPDATA"), "Programs", "PuchiSincro", "PuchiSincro.exe")
+}
+
+// instalado: si este es el programa instalado y no el que se acaba de bajar
+func instalado() bool {
+	yo, err := os.Executable()
+	if err != nil {
+		return false
+	}
+	a, e1 := os.Stat(yo)
+	b, e2 := os.Stat(rutaInstalado())
+	return e1 == nil && e2 == nil && os.SameFile(a, b)
+}
+
+// instalar copia el programa a su sitio, crea los accesos y lo abre desde allí
+func instalar() error {
+	yo, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	destino := rutaInstalado()
+	if !instalado() {
+		b, err := os.ReadFile(yo)
+		if err != nil {
+			return err
+		}
+		// Windows no deja escribir encima de un programa abierto, pero sí cambiarle el nombre
+		os.Remove(destino + ".viejo")
+		if hay(destino) {
+			if err := os.Rename(destino, destino+".viejo"); err != nil {
+				return err
+			}
+		}
+		if err := escribir(destino, b); err != nil {
+			os.Rename(destino+".viejo", destino)
+			return err
+		}
+		os.Chmod(destino, 0o755)
+	}
+	if err := instalarEnWindows(destino); err != nil {
+		return err
+	}
+	c := leerConfig()
+	if err := ponerAlInicio(!c.SinAutomatico); err != nil {
+		return err
+	}
+	if d := carpetaPartidas(c); d != "" {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			return err
+		}
+	}
+	anotar("Instalada la versión %s", version)
+	return nil
+}

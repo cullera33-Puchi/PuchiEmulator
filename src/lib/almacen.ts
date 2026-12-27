@@ -902,11 +902,13 @@ export async function borrarProgreso(id: string): Promise<void> {
 }
 
 /** Sustituye o añade partidas y estados en una sola transacción (importar una copia). */
-export async function importarProgreso(partidas: Partida[], estados: Estado[]): Promise<void> {
+export async function importarProgreso(partidas: Partida[], estados: Estado[], sinEstados: { id: string; ranura: Ranura }[] = []): Promise<void> {
   const bd = await abrir()
   const tx = bd.transaction(['partidas', 'estados'], 'readwrite')
   for (const p of partidas) tx.objectStore('partidas').put(p)
   for (const e of estados) tx.objectStore('estados').put(e)
+  // Lo que se quita va en la misma operación: o todo o nada (v0.164.0)
+  for (const e of sinEstados) tx.objectStore('estados').delete(claveEstado(e.id, e.ranura))
   await terminar(tx)
 }
 

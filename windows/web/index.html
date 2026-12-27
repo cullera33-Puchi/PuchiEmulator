@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="es">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>PuchiSincro</title>
+<link rel="icon" href="icono.png">
+<style>
+:root{color-scheme:dark;--f:#0f1014;--t:#1b1d24;--l:#2b2e38;--x:#f4f4f6;--s:#a0a3ae;--a:#0a84ff;--v:#30d158;--n:#ff9f0a;--r:#ff453a}
+*{box-sizing:border-box}
+body{margin:0;background:var(--f);color:var(--x);font:17px/1.4 "Segoe UI",system-ui,sans-serif}
+main{max-width:940px;margin:0 auto;padding:24px 20px 60px}
+header{display:flex;align-items:center;gap:14px;margin-bottom:18px}
+header img{width:52px;height:52px;border-radius:12px}
+h1{font-size:25px;margin:0}
+h2{font-size:15px;color:var(--s);font-weight:600;margin:26px 4px 8px}
+.s{color:var(--s);font-size:15px}
+.c{background:var(--t);border-radius:16px;overflow:hidden}
+.f{display:flex;align-items:center;gap:14px;padding:13px 16px;min-height:58px}
+.f+.f{border-top:1px solid var(--l)}
+.f>div:first-child{flex:1;min-width:0}
+.f b{font-weight:600;display:block;overflow:hidden;text-overflow:ellipsis}
+button{font:inherit;color:var(--x);background:var(--l);border:0;border-radius:12px;padding:10px 16px;min-height:44px;cursor:pointer}
+button:disabled{opacity:.45;cursor:default}
+button:focus-visible{outline:3px solid #fff;outline-offset:2px}
+.g{display:block;width:100%;background:var(--a);font-size:23px;font-weight:700;padding:22px;border-radius:18px}
+.e button[aria-pressed=true]{background:var(--a)}
+.e{display:flex;gap:8px;flex-wrap:wrap}
+#avisos p{margin:12px 0 0;padding:13px 16px;border-radius:14px;background:var(--t);border-left:5px solid var(--a);white-space:pre-line}
+#avisos p.mal{border-color:var(--r)}#avisos p.ojo{border-color:var(--n)}#avisos p.bien{border-color:var(--v)}
+.p{color:var(--n)}
+details summary{cursor:pointer;padding:13px 16px;min-height:50px}
+details .f{border-top:1px solid var(--l)}
+[hidden]{display:none!important}
+</style>
+<main>
+  <header><img src="icono.png" alt=""><div><h1>PuchiSincro</h1><div class="s" id="sub">Buscando tus emuladores…</div></div></header>
+  <section id="instalar" hidden>
+    <div class="c"><div class="f"><div><b>Instalar en este ordenador</b><span class="s">Se queda en segundo plano. Al cerrar un emulador guarda y lleva la partida, y cuando llegan las del iPhone, las pone. No pide permisos de administrador.</span></div></div></div>
+    <p><button class="g" id="b-instalar">Instalar</button></p>
+  </section>
+  <section id="todo" hidden>
+    <button class="g" id="b-todo">Sincronizar todo</button>
+    <p class="s">Hace una copia de seguridad de las partidas de todos los emuladores, trae las del iPhone y lleva las de aquí.</p>
+    <div id="avisos" role="status"></div>
+    <div id="choques"></div>
+    <h2>Cómo está todo</h2>
+    <div class="c" id="resumen"></div>
+    <h2>Emuladores</h2>
+    <div class="c" id="emuladores"></div>
+    <div id="juegos"></div>
+    <h2>Copias de seguridad</h2>
+    <div class="c" id="copias"></div>
+    <h2>Ajustes</h2>
+    <div class="c" id="ajustes"></div>
+  </section>
+</main>
+<script>
+const clave=new URLSearchParams(location.search).get('c')||''
+const $=i=>document.getElementById(i)
+const CONSOLAS={gb:'Game Boy',gbc:'Game Boy Color',gba:'Game Boy Advance',nes:'NES',snes:'Super Nintendo',n64:'Nintendo 64',gc:'GameCube',psx:'PlayStation',ps2:'PlayStation 2',psp:'PSP',vita:'PS Vita',nds:'Nintendo DS',n3ds:'Nintendo 3DS',md:'Mega Drive',sms:'Master System',gg:'Game Gear',mcd:'Mega CD',saturn:'Saturn',dc:'Dreamcast',neogeo:'Neo Geo'}
+const plural=(n,a,b)=>`${n} ${n===1?a:b}`
+const lista=l=>l.length<2?l.join(''):l.slice(0,-1).join(', ')+' y '+l[l.length-1]
+const cuando=t=>{if(!t)return'nunca';const d=new Date(t),h=new Date(),dia=x=>new Date(x.getFullYear(),x.getMonth(),x.getDate()).getTime(),n=Math.round((dia(h)-dia(d))/864e5),hora=d.toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-digit'});return n===0?`hoy a las ${hora}`:n===1?`ayer a las ${hora}`:`el ${d.toLocaleDateString('es-ES')} a las ${hora}`}
+// Nada de lo que se enseña se interpreta como código: los nombres de los juegos van siempre como texto
+const el=(t,p={},...h)=>{const e=document.createElement(t);for(const[k,v]of Object.entries(p))if(k in e)e[k]=v;else e.setAttribute(k,v);e.append(...h.filter(x=>x!=null));return e}
+const fila=(titulo,sub,...der)=>el('div',{className:'f'},el('div',{},el('b',{textContent:titulo}),typeof sub==='string'?el('span',{className:'s',textContent:sub}):sub),...der)
+const boton=(t,f,p={})=>el('button',{textContent:t,onclick:f,...p})
+let v=null,elegido={},ocupado=false
+async function pedir(que,d={}){
+  const r=await fetch('/api/'+que,{method:'POST',headers:{'X-Clave':clave},body:JSON.stringify(d)})
+  const j=await r.json().catch(()=>({error:'El programa se ha cerrado. Ábrelo otra vez.'}))
+  if(!r.ok)throw new Error(j.error||'No se ha podido hacer.')
+  return j
+}
+function avisar(t,c=''){$('avisos').append(el('p',{textContent:t,className:c}))}
+async function hacer(que,d,bien,texto){
+  if(ocupado)return
+  ocupado=true;$('avisos').replaceChildren();pintarBoton(texto)
+  try{const r=await pedir(que,d);if(bien)bien(r)}catch(e){avisar(e instanceof TypeError?'El programa se ha cerrado. Ábrelo otra vez.':e.message,'mal')}
+  ocupado=false
+  await cargar();pintarBoton()
+}
+function pintarBoton(t){const b=$('b-todo');b.disabled=ocupado;b.textContent=ocupado?(t||'Un momento')+'…':'Sincronizar todo';for(const x of document.querySelectorAll('button'))x.disabled=ocupado||x.dataset.no==='1'}
+const contarCopia=c=>{if(!c)return;if(!c.ficheros)avisar('No hay partidas de emuladores que copiar.','ojo');else if(c.nueva)avisar(`Copia de seguridad hecha: ${plural(c.ficheros,'fichero','ficheros')} de ${lista(c.emuladores)}.${c.sinCopiar?` No se han podido leer ${c.sinCopiar}: cierra los emuladores y repite.`:''}`,c.sinCopiar?'ojo':'bien');else avisar('La copia de seguridad ya estaba al día.','bien')}
+function sincronizar(){
+  hacer('sincronizar',{elegido},r=>{
+    elegido={}
+    contarCopia(r.copia)
+    const t=r.traido||{}
+    if(t.puestas?.length)avisar(`Del iPhone: ${lista(t.puestas)}.`,'bien')
+    if(r.nuevo)avisar(`${plural(r.llevadas,'partida lista','partidas listas')} para el iPhone. En la app: Ajustes, Partidas con Windows, «Traer mis partidas de Windows», cuando iCloud las haya subido.`,'bien')
+    if(t.abiertos?.length)avisar(`Cierra ${lista(t.abiertos)} y repite: sus partidas no se tocan con el emulador abierto.`,'ojo')
+    if(t.choques?.length)avisar(`Por decidir: ${lista(t.choques)}.`,'ojo')
+    for(const f of t.fallos||[])avisar(f,'mal')
+    for(const a of r.avisos||[])avisar(a,'ojo')
+    if(!t.puestas?.length&&!r.nuevo&&!r.avisos?.length&&!t.choques?.length&&!t.abiertos?.length)avisar('Las partidas del iPhone y las de aquí ya eran iguales.','bien')
+  },'Sincronizando')
+}
+function interruptor(titulo,sub,valor,clave){return fila(titulo,sub,boton(valor?'Activado':'Desactivado',()=>hacer('ajuste',{clave,valor:!valor}),{'aria-pressed':String(valor)}))}
+function pintar(){
+  $('instalar').hidden=v.instalado;$('todo').hidden=!v.instalado
+  const con=v.emuladores.length
+  $('sub').textContent=con?`${plural(con,'emulador encontrado','emuladores encontrados')}, versión ${v.version}`:`No he encontrado emuladores, versión ${v.version}`
+  const filas=v.mirada.filas,de=d=>filas.filter(f=>f.decision===d)
+  const ch=$('choques');ch.replaceChildren()
+  if(de('choque').length){
+    ch.append(el('h2',{textContent:'Has jugado en los dos sitios: elige y pulsa «Sincronizar todo»'}))
+    const c=el('div',{className:'c'})
+    for(const f of de('choque')){
+      const op=(t,k)=>boton(t,()=>{elegido[f.clave]=elegido[f.clave]===k?undefined:k;pintar()},{'aria-pressed':String(elegido[f.clave]===k)})
+      c.append(fila(f.nombre,`${CONSOLAS[f.sistema]}. En el iPhone, ${cuando(f.fechaAlli)}. Aquí, ${cuando(f.fechaAqui)}.`,el('div',{className:'e'},op('iPhone','iphone'),op('Este ordenador','windows'))))
+    }
+    ch.append(c)
+  }
+  const r=$('resumen');r.replaceChildren()
+  if(v.icloud)r.append(fila('iCloud Drive',v.icloud,boton('Abrir',()=>pedir('abrir',{clave:'partidas'}))))
+  else r.append(fila('No encuentro iCloud Drive',el('span',{className:'p',textContent:'Instala «iCloud» desde Microsoft Store, entra con tu cuenta y activa iCloud Drive. Si está en otra carpeta, elígela.'}),boton('Elegir carpeta',()=>hacer('carpeta',{clave:'icloud'}))))
+  if(v.error)r.append(fila('Partidas del iPhone',el('span',{className:'p',textContent:v.error})))
+  else if(v.mirada.fichero){const e=de('entra').length;r.append(fila('Partidas del iPhone',`Las últimas son de ${cuando(v.mirada.creado)}. ${e?plural(e,'juego va por delante allí','juegos van por delante allí')+'.':'No hay nada nuevo.'}`,v.deshacer?boton('Deshacer lo último',()=>{if(confirm('¿Volver a las partidas que había antes de traer las últimas del iPhone? Lo que hayas jugado después no se toca.'))hacer('deshacer',{},x=>{if(x.partidas)avisar(`${plural(x.partidas,'partida ha vuelto','partidas han vuelto')} a como estaba${x.partidas===1?'':'n'}.`,'bien');if(x.jugadas.length)avisar(`No se han tocado, porque has jugado después: ${lista(x.jugadas)}.`,'ojo')},'Deshaciendo')}):null))}
+  else r.append(fila('Partidas del iPhone','Aún no hay. En la app: Ajustes, Partidas con Windows, «Llevar mis partidas a Windows», y guárdalo en iCloud Drive, PuchiEmulator, Partidas.'))
+  r.append(fila('Partidas para el iPhone',v.enviado?`Preparadas ${cuando(v.enviado)}.`:'Aún no se ha llevado ninguna.'))
+  const m=$('emuladores');m.replaceChildren()
+  for(const e of v.emuladores){
+    const para=e.conIPhone?[...new Set(e.sistemas.map(s=>CONSOLAS[s]))]:[]
+    m.append(fila(e.nombre+(e.abierto?' (abierto)':''),e.problema?el('span',{className:'p',textContent:e.problema}):e.conIPhone?`Con el iPhone: ${lista(para)}`:'Solo copia de seguridad: no está en el iPhone',e.arregla?boton('Preparar',()=>hacer('preparar',{clave:e.clave},()=>avisar(`${e.nombre} está listo.`,'bien'),'Preparando')):null))
+  }
+  m.append(fila(con?'¿Falta alguno?':'No he encontrado emuladores','Dime la carpeta donde están.',boton('Añadir carpeta',()=>hacer('carpeta',{clave:'emuladores'}))))
+  const no=filas.filter(f=>f.decision==='no'),j=$('juegos');j.replaceChildren()
+  if(filas.length){
+    const TX={igual:'Igual en los dos',entra:'Más nueva en el iPhone',queda:'Más nueva aquí',choque:'Por decidir'}
+    const d=el('details',{className:'c'},el('summary',{textContent:`Los juegos, uno a uno${no.length?` (${no.length} sin poder pasar)`:''}`}))
+    for(const f of filas)d.append(fila(f.nombre,f.motivo?el('span',{className:'p',textContent:`${CONSOLAS[f.sistema]}: ${f.motivo}`}):`${CONSOLAS[f.sistema]}, ${f.emulador}`,el('span',{className:'s',textContent:TX[f.decision]||''})))
+    j.append(el('h2',{textContent:'Juegos'}),d)
+  }
+  const c=$('copias');c.replaceChildren(fila('Última copia de todo',cuando(v.copia),boton('Copiar ahora',()=>hacer('copiar',{},contarCopia,'Copiando')),boton('Abrir',()=>pedir('abrir',{clave:'copias'}))))
+  if(v.copias.length){
+    const d=el('details',{},el('summary',{textContent:'Recuperar partidas de una copia'}))
+    for(const n of v.copias){
+      const f=fila(n.replace(/^Copia de Windows |\.zip$/g,'').replace(/ (\d\d)\.(\d\d)\.\d\d$/,' $1:$2'),'')
+      f.append(boton('Ver',async()=>{try{const ps=await pedir('partes',{nombre:n});f.lastChild.remove();f.append(el('div',{className:'e'},...ps.map(p=>boton(`${p.nombre} (${p.ficheros})`,()=>{if(confirm(`¿Poner las partidas de ${p.nombre} como estaban en esta copia? Antes se guarda otra copia de lo que hay ahora.`))hacer('recuperar',{nombre:n,clave:p.clave},x=>avisar(`Recuperado: ${plural(x.ficheros,'fichero','ficheros')} de ${p.nombre}.`,'bien'),'Recuperando')},{'data-no':p.esta?'':'1',disabled:!p.esta}))))}catch(e){avisar(e.message,'mal')}}))
+      d.append(f)
+    }
+    c.append(d)
+  }
+  $('ajustes').replaceChildren(
+    interruptor('Automático, en segundo plano','Arranca con Windows, guarda al cerrar un emulador y pone lo que llega del iPhone.',v.automatico,'automatico'),
+    interruptor('Copiar también los guardados rápidos','Solo en la copia de seguridad. Ocupan mucho.',v.conRapidos,'rapidos'),
+    fila('Carpeta con más juegos','Hace falta en RetroArch y melonDS si los juegos no están en Emulacion.',boton('Añadir carpeta',()=>hacer('carpeta',{clave:'juegos'}))),
+    fila('Registro','Por si algo falla: mándamelo.',boton('Abrir carpeta',()=>pedir('abrir',{clave:'registro'}))),
+    fila('Quitar PuchiSincro','Tus partidas y las copias se quedan.',boton('Quitar',()=>{if(confirm('¿Quitar PuchiSincro de este ordenador? Tus partidas y las copias se quedan.'))hacer('desinstalar',{},()=>avisar('Quitado. Ya puedes cerrar la ventana.','bien'))})))
+}
+let cargando=false
+async function cargar(){if(cargando)return;cargando=true;try{v=await pedir('estado');pintar()}catch(e){if(v===null)$('sub').textContent=e instanceof TypeError?'El programa se ha cerrado. Ábrelo otra vez.':e.message}finally{cargando=false}}
+$('b-todo').onclick=sincronizar
+$('b-instalar').onclick=()=>{const b=$('b-instalar');b.disabled=true;b.textContent='Instalando…';pedir('instalar').then(()=>{b.textContent='Instalado';$('sub').textContent='Se abre en otra ventana. Ya puedes cerrar esta.'},e=>{b.disabled=false;b.textContent='Instalar';$('sub').textContent=e.message})}
+cargar()
+// Avisa de que la ventana sigue abierta y se entera de lo que hace el programa por su cuenta
+setInterval(async()=>{try{const p=await pedir('sigo');if(!ocupado){if(p.que)$('sub').textContent=p.que+'…';else if(v&&p.cambios!==v.cambios)await cargar();else if(v)pintarSub()}}catch{$('sub').textContent='El programa se ha cerrado. Ábrelo otra vez.'}},4000)
+function pintarSub(){$('sub').textContent=v.emuladores.length?`${plural(v.emuladores.length,'emulador encontrado','emuladores encontrados')}, versión ${v.version}`:`No he encontrado emuladores, versión ${v.version}`}
+// Los controles de la Ally: cruceta o palanca para moverse, A para pulsar
+let previo={};const dir=(dx,dy)=>{const b=[...document.querySelectorAll('button,summary')].filter(x=>x.offsetParent&&!x.disabled),a=document.activeElement;if(!b.includes(a)){b[0]?.focus();return}const r=a.getBoundingClientRect();let m=null,n=1e9;for(const x of b){if(x===a)continue;const q=x.getBoundingClientRect(),ex=q.left+q.width/2-r.left-r.width/2,ey=q.top+q.height/2-r.top-r.height/2;if(dx*ex+dy*ey<=6)continue;const c=dx?Math.abs(ex)+Math.abs(ey)*4:Math.abs(ey)+Math.abs(ex)*.4;if(c<n){n=c;m=x}}m?.focus();m?.scrollIntoView({block:'center',behavior:'smooth'})}
+setInterval(()=>{if(!document.hasFocus())return;for(const g of navigator.getGamepads?.()??[]){if(!g)continue;const s={a:g.buttons[0]?.pressed,u:g.buttons[12]?.pressed||g.axes[1]<-.6,d:g.buttons[13]?.pressed||g.axes[1]>.6,l:g.buttons[14]?.pressed||g.axes[0]<-.6,r:g.buttons[15]?.pressed||g.axes[0]>.6};for(const k in s)if(s[k]&&!previo[k]){if(k==='a')document.activeElement?.click();else dir(k==='l'?-1:k==='r'?1:0,k==='u'?-1:k==='d'?1:0)}previo=s;break}},60)
+</script>
+</html>

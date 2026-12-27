@@ -1,0 +1,432 @@
+// Traer del iPhone, llevar al iPhone y la copia de seguridad de todo
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+)
+
+const (
+	delIPhone  = "Partidas del iPhone "
+	deWindows  = "Partidas de Windows "
+	maxEnvios  = 10
+	maxPrevio  = 40
+	formaFecha = "2006-01-02 15.04.05"
+)
+
+// Fila es un juego en la pantalla del programa
+type Fila struct {
+	Clave    string `json:"clave"`
+	Nombre   string `json:"nombre"`
+	Sistema  string `json:"sistema"`
+	Emulador string `json:"emulador,omitempty"`
+	Decision string `json:"decision"`
+	// Motivo por el que no se puede, o «»
+	Motivo    string `json:"motivo,omitempty"`
+	FechaAlli int64  `json:"fechaAlli,omitempty"`
+	FechaAqui int64  `json:"fechaAqui,omitempty"`
+	llega     *Partida
+	aqui      []Fichero
+	huella    string
+	e         *Emulador
+}
+
+// Programa junta lo que hace falta para trabajar
+type Programa struct {
+	c  *Config
+	e  *Estado
+	es []*Emulador
+}
+
+func abrirPrograma() *Programa {
+	c := leerConfig()
+	red = ""
+	return &Programa{c: c, e: leerEstado(), es: buscarEmuladores(c)}
+}
+
+// Procesos dice qué programas hay abiertos ahora. Se pregunta justo antes de escribir, no al empezar
+type Procesos func() (map[string]bool, error)
+
+// seguroCerrado: si no se puede saber si el emulador está abierto, no se toca
+func seguroCerrado(e *Emulador, procesos Procesos) (bool, error) {
+	m, err := procesos()
+	if err != nil {
+		return false, fmt.Errorf("No se puede saber si %s está abierto: %v", e.Nombre, err)
+	}
+	return !abierto(e, m), nil
+}
+
+func (p *Programa) guardar() error { return guardarJSON("estado.json", p.e) }
+
+// ultimoDelIPhone: el fichero más nuevo que ha dejado el iPhone. Llevan la fecha en el nombre
+func (p *Programa) ultimoDelIPhone() string {
+	d := carpetaPartidas(p.c)
+	es, _ := os.ReadDir(d)
+	r := ""
+	for _, e := range es {
+		if n := e.Name(); strings.HasPrefix(n, delIPhone) && strings.EqualFold(filepath.Ext(n), ".zip") && n > r {
+			r = n
+		}
+	}
+	return r
+}
+
+func clave(j *Juego) string { return j.Sistema + ":" + j.ID }
+
+// conocer apunta los juegos de la biblioteca del iPhone, sin perder lo que ya se sabía de ellos
+func (p *Programa) conocer(ind *Indice) {
+	// Los que ya no están en el iPhone no se llevan
+	for _, k := range p.e.Juegos {
+		k.Aparte, k.Con, k.Compartida = true, "", false
+	}
+	defer p.repartir(ind)
+	for _, j := range ind.Juegos {
+		k := p.e.Juegos[clave(&j)]
+		if k == nil {
+			k = &Conocido{}
+			p.e.Juegos[clave(&j)] = k
+		}
+		previas := k.Previas
+		serie := k.Serie
+		k.Juego = Juego{ID: j.ID, Nombre: j.Nombre, Sistema: j.Sistema, Serie: j.Serie, Base: j.Base, Previas: previas}
+		if k.Serie == "" {
+			k.Serie = serie
+		}
+	}
+}
+
+// sitioDe: qué partida de Windows le toca. Los dos discos de un juego de GameCube, o dos versiones de uno, pueden ser la misma
+func sitioDe(j *Juego) string {
+	switch {
+	case j.Sistema == "gc" && len(j.Serie) >= 4:
+		return "gc:" + j.Serie[:4]
+	case slices.Contains([]string{"ps2", "psp", "vita", "psx", "n3ds"}, j.Sistema) && len(codigo(j.Serie)) >= 9:
+		return j.Sistema + ":" + codigo(j.Serie)
+	case j.Sistema == "gbc":
+		return "gb:" + strings.ToLower(j.Base)
+	}
+	return j.Sistema + ":" + strings.ToLower(j.Base)
+}
+
+// repartir: de los juegos que comparten partida en Windows, solo va el que se ha jugado el último
+func (p *Programa) repartir(ind *Indice) {
+	va := map[string]*Juego{}
+	con := map[string]int{}
+	for i := range ind.Juegos {
+		j := &ind.Juegos[i]
+		s := sitioDe(j)
+		if j.Huella != "" {
+			con[s]++
+		}
+		if v := va[s]; v == nil || (j.Huella != "" && (v.Huella == "" || j.Fecha > v.Fecha)) {
+			va[s] = j
+		}
+	}
+	for i := range ind.Juegos {
+		j := &ind.Juegos[i]
+		s := sitioDe(j)
+		k := p.e.Juegos[clave(j)]
+		k.Compartida = con[s] > 1
+		if k.Aparte = va[s] != j; k.Aparte {
+			k.Con = va[s].Nombre
+		}
+	}
+}
+
+func abierto(e *Emulador, procesos map[string]bool) bool {
+	return slices.ContainsFunc(e.Procesos, func(x string) bool { return procesos[x] })
+}
+
+// leerAqui: la partida del juego en su emulador
+func (p *Programa) leerAqui(j *Conocido, f *Fila) error {
+	f.e = deSistema(p.es, p.c, j.Sistema)
+	if f.e == nil || f.e.destino == nil {
+		return errors.New("no hay emulador para esta consola")
+	}
+	f.Emulador = f.e.Nombre
+	if m := f.e.destino.Problema(); m != "" {
+		return errors.New(m)
+	}
+	fs, fecha, err := f.e.destino.Leer(j)
+	if err != nil {
+		return err
+	}
+	f.aqui = fs
+	if len(fs) > 0 {
+		f.huella = huella(j.Sistema, fs)
+		f.FechaAqui = fecha.UnixMilli()
+	}
+	return nil
+}
+
+// Mirada es lo que pasaría al traer lo último del iPhone, sin cambiar nada
+type Mirada struct {
+	Fichero string `json:"fichero"`
+	Creado  int64  `json:"creado"`
+	Filas   []Fila `json:"filas"`
+}
+
+func (p *Programa) mirar() (*Mirada, error) {
+	n := p.ultimoDelIPhone()
+	if n == "" {
+		return &Mirada{Filas: []Fila{}}, nil
+	}
+	ruta := filepath.Join(carpetaPartidas(p.c), n)
+	b, err := leerConTope(ruta, 40*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	ind, partidas, err := leerPaquete(b)
+	if err != nil {
+		return nil, err
+	}
+	p.conocer(ind)
+	m := &Mirada{Fichero: n, Creado: ind.Creado, Filas: []Fila{}}
+	for i := range partidas {
+		l := &partidas[i]
+		k := p.e.Juegos[clave(&l.Juego)]
+		// Lo que trae el iPhone dice qué carpetas son del juego
+		for _, x := range elementos(l.Sistema, l.Contenido) {
+			if !slices.Contains(k.Elementos, x) {
+				k.Elementos = append(k.Elementos, x)
+			}
+		}
+		f := Fila{Clave: clave(&l.Juego), Nombre: l.Nombre, Sistema: l.Sistema, FechaAlli: l.Fecha, llega: l}
+		if l.Mal != "" {
+			f.Decision, f.Motivo = "no", l.Mal
+		} else if k.Aparte {
+			f.Decision, f.Motivo = "no", "en Windows usa la misma partida que «"+k.Con+"», que se ha jugado después"
+		} else if err := p.leerAqui(k, &f); err != nil {
+			f.Decision, f.Motivo = "no", err.Error()
+		} else if f.Decision = decidir(l.Huella, l.Previas, f.huella, k.Previas); f.Decision == dEntra && k.Compartida && len(f.aqui) > 0 {
+			// Puede ser la del otro: se pregunta
+			f.Decision = dChoque
+		}
+		m.Filas = append(m.Filas, f)
+	}
+	sort.SliceStable(m.Filas, func(i, j int) bool { return strings.ToLower(m.Filas[i].Nombre) < strings.ToLower(m.Filas[j].Nombre) })
+	return m, nil
+}
+
+// leerConTope: abrir un fichero que iCloud aún no ha bajado lo baja, y sin conexión puede no acabar nunca
+func leerConTope(ruta string, tope time.Duration) ([]byte, error) {
+	type r struct {
+		b   []byte
+		err error
+	}
+	c := make(chan r, 1)
+	go func() {
+		b, err := os.ReadFile(ruta)
+		c <- r{b, err}
+	}()
+	select {
+	case x := <-c:
+		if x.err != nil {
+			return nil, fmt.Errorf("No se puede abrir «%s»: %v", filepath.Base(ruta), x.err)
+		}
+		return x.b, nil
+	case <-time.After(tope):
+		return nil, errors.New("iCloud no ha terminado de bajar las partidas del iPhone. Mira la conexión y vuelve a probar.")
+	}
+}
+
+// Resultado de traer
+type Resultado struct {
+	Puestas  []string `json:"puestas"`
+	Choques  []string `json:"choques"`
+	Fallos   []string `json:"fallos"`
+	Abiertos []string `json:"abiertos"`
+}
+
+// traer pone lo que va por delante en el iPhone. `elegido` dice qué hacer con los juegos que se han jugado en los dos sitios:
+// «iphone» o «windows»; los que no estén se quedan como están
+func (p *Programa) traer(m *Mirada, elegido map[string]string, procesos Procesos) (*Resultado, error) {
+	r := &Resultado{}
+	var guardadas []guardada
+	ahora := time.Now()
+	poner := []*Fila{}
+	for i := range m.Filas {
+		f := &m.Filas[i]
+		k := p.e.Juegos[f.Clave]
+		switch f.Decision {
+		case dIgual:
+			k.Previas = conHuella(f.llega.Previas, append(append([]string{}, k.Previas...), f.huella)...)
+		case dEntra:
+			poner = append(poner, f)
+		case dChoque:
+			switch elegido[f.Clave] {
+			case "iphone":
+				poner = append(poner, f)
+			case "windows":
+				// La del iPhone, la penúltima: con la lista llena se cae la más vieja
+				k.Previas = conHuella(append(append([]string{}, f.llega.Previas...), k.Previas...), f.llega.Huella, f.huella)
+			default:
+				r.Choques = append(r.Choques, f.Nombre)
+			}
+		}
+	}
+	listas := []*Fila{}
+	for _, f := range poner {
+		cerrado, err := seguroCerrado(f.e, procesos)
+		if err != nil {
+			return nil, err
+		}
+		if !cerrado {
+			anadirNombre(&r.Abiertos, f.e.Nombre)
+			continue
+		}
+		guardadas = append(guardadas, guardada{Clave: f.Clave, Nombre: f.Nombre, Sistema: f.Sistema, Emulador: f.e.Clave, Fecha: f.FechaAqui, puesta: f.llega.Huella, ficheros: f.aqui})
+		listas = append(listas, f)
+	}
+	if len(listas) > 0 {
+		// Antes de cambiar nada, lo que había. Si no se puede guardar, no se toca
+		if err := guardarPrevias(guardadas, ahora); err != nil {
+			return nil, fmt.Errorf("No se ha cambiado nada: no se pudo guardar una copia de lo que había (%v)", err)
+		}
+	}
+	for _, f := range listas {
+		k := p.e.Juegos[f.Clave]
+		// Entre medias se ha podido abrir, y guardar algo
+		if cerrado, err := seguroCerrado(f.e, procesos); err != nil || !cerrado {
+			anadirNombre(&r.Abiertos, f.e.Nombre)
+			continue
+		}
+		if q, _, err := f.e.destino.Leer(k); err != nil || (len(q) > 0 && huella(k.Sistema, q) != f.huella) || (len(q) == 0 && f.huella != "") {
+			r.Fallos = append(r.Fallos, f.Nombre+": acaba de cambiar en este ordenador. Vuelve a probar.")
+			continue
+		}
+		if err := f.e.destino.Escribir(k, f.llega.Contenido, time.UnixMilli(f.llega.Fecha)); err != nil {
+			anotar("No se pudo poner «%s»: %v", f.Nombre, err)
+			r.Fallos = append(r.Fallos, fmt.Sprintf("%s: %v", f.Nombre, err))
+			// Lo que había, otra vez en su sitio
+			if len(f.aqui) > 0 {
+				if e := f.e.destino.Escribir(k, f.aqui, time.UnixMilli(f.FechaAqui)); e != nil {
+					anotar("Tampoco se pudo devolver «%s»: %v", f.Nombre, e)
+				}
+			}
+			continue
+		}
+		// Lo que ha quedado tiene que ser lo que llegó: si no, la próxima vez parecería jugado aquí
+		k.Elementos = elementos(k.Sistema, f.llega.Contenido)
+		if q, _, err := f.e.destino.Leer(k); err != nil || huella(k.Sistema, q) != f.llega.Huella {
+			anotar("«%s» no ha quedado igual que en el iPhone (%d ficheros, %v)", f.Nombre, len(q), err)
+			r.Fallos = append(r.Fallos, f.Nombre+": no ha quedado igual que en el iPhone")
+			if len(f.aqui) > 0 {
+				f.e.destino.Escribir(k, f.aqui, time.UnixMilli(f.FechaAqui))
+			}
+			continue
+		}
+		k.Previas = conHuella(append(append([]string{}, k.Previas...), f.llega.Previas...), f.huella, f.llega.Huella)
+		r.Puestas = append(r.Puestas, f.Nombre)
+	}
+	if len(r.Abiertos) == 0 && len(r.Fallos) == 0 {
+		p.e.UltimoIPhone, p.e.CreadoIPhone = m.Fichero, m.Creado
+	}
+	if p.e.Fallido = ""; len(r.Fallos) > 0 {
+		p.e.Fallido = m.Fichero
+	}
+	anotar("Traído del iPhone (%s): %d puestas, %d por decidir, %d fallos, abiertos %v", m.Fichero, len(r.Puestas), len(r.Choques), len(r.Fallos), r.Abiertos)
+	return r, p.guardar()
+}
+
+func anadirNombre(l *[]string, n string) {
+	if !slices.Contains(*l, n) {
+		*l = append(*l, n)
+	}
+}
+
+// ErrAbiertos: no se lleva nada con un emulador abierto. Su partida podría estar a medio escribir, y un fichero sin ella
+// sería el más nuevo del iPhone y le faltaría
+type ErrAbiertos struct{ Nombres []string }
+
+func (e *ErrAbiertos) Error() string {
+	return "Cierra " + strings.Join(e.Nombres, " y ") + " para llevar sus partidas al iPhone."
+}
+
+// llevar deja en iCloud las partidas de los juegos que están en el iPhone. Si no ha cambiado ninguna, no hace otro fichero
+func (p *Programa) llevar(procesos Procesos) (int, bool, error) {
+	d := carpetaPartidas(p.c)
+	if d == "" {
+		return 0, false, errors.New("No encuentro iCloud Drive en este ordenador.")
+	}
+	claves := make([]string, 0, len(p.e.Juegos))
+	for k := range p.e.Juegos {
+		claves = append(claves, k)
+	}
+	sort.Strings(claves)
+	abiertos := &ErrAbiertos{}
+	for _, c := range claves {
+		if k := p.e.Juegos[c]; !k.Aparte {
+			if e := deSistema(p.es, p.c, k.Sistema); e != nil && e.destino != nil {
+				if cerrado, err := seguroCerrado(e, procesos); err != nil {
+					return 0, false, err
+				} else if !cerrado {
+					anadirNombre(&abiertos.Nombres, e.Nombre)
+				}
+			}
+		}
+	}
+	if len(abiertos.Nombres) > 0 {
+		return 0, false, abiertos
+	}
+	var ps []Partida
+	firma := ""
+	for _, c := range claves {
+		k := p.e.Juegos[c]
+		if k.Aparte {
+			continue
+		}
+		f := Fila{}
+		if err := p.leerAqui(k, &f); err != nil || len(f.aqui) == 0 {
+			continue
+		}
+		k.Previas = conHuella(k.Previas, f.huella)
+		k.Elementos = elementos(k.Sistema, f.aqui)
+		j := k.Juego
+		j.Fecha, j.Huella, j.Previas = f.FechaAqui, f.huella, k.Previas[:len(k.Previas)-1]
+		ps = append(ps, Partida{Juego: j, Contenido: f.aqui})
+		firma += c + "=" + f.huella + "/" + fmt.Sprint(len(k.Previas)) + ";"
+	}
+	if len(ps) == 0 || firma == p.e.Enviado {
+		return len(ps), false, p.guardar()
+	}
+	ahora := time.Now()
+	b, err := hacerPaquete(ps, ahora)
+	if err != nil {
+		return 0, false, err
+	}
+	if err := escribir(filepath.Join(d, deWindows+ahora.Format(formaFecha)+".zip"), b); err != nil {
+		return 0, false, fmt.Errorf("No se pudo dejar el fichero en iCloud: %v", err)
+	}
+	p.e.Enviado, p.e.FechaEnviado = firma, ahora.UnixMilli()
+	limpiarViejos(d, deWindows, maxEnvios)
+	limpiarViejos(d, delIPhone, maxEnvios)
+	anotar("Llevado al iPhone: %d partidas, %d KB", len(ps), len(b)/1024)
+	return len(ps), true, p.guardar()
+}
+
+// limpiarViejos deja los últimos ficheros de partidas. Solo los que tienen el nombre que ponen la app y este programa
+func limpiarViejos(d, prefijo string, cuantos int) {
+	es, _ := os.ReadDir(d)
+	var ns []string
+	for _, e := range es {
+		n := e.Name()
+		if e.IsDir() || !strings.HasPrefix(n, prefijo) || !strings.HasSuffix(n, ".zip") {
+			continue
+		}
+		if _, err := time.Parse(formaFecha, strings.TrimSuffix(strings.TrimPrefix(n, prefijo), ".zip")); err == nil {
+			ns = append(ns, n)
+		}
+	}
+	sort.Strings(ns)
+	for len(ns) > cuantos {
+		os.Remove(filepath.Join(d, ns[0]))
+		ns = ns[1:]
+	}
+}

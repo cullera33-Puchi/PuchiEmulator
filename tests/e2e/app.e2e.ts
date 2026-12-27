@@ -8,6 +8,7 @@ import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { inflateRawSync, zstdDecompressSync } from 'node:zlib'
 import { strFromU8, unzipSync, zipSync } from 'fflate'
+import { huella } from '../../src/lib/sincro/formas'
 
 const rom = (n: string) => fileURLToPath(new URL(`../fixtures/${n}`, import.meta.url))
 
@@ -9843,6 +9844,121 @@ test('GameCube con Dolphin: abre el disco de prueba, mando de GameCube, estados 
   expect(reabierto?.x).toContain('"sombreadores":true')
   expect(Number((await leerRastro()).filter((r) => r.listaSombreadores).pop()?.listaSombreadores)).toBeGreaterThan(0)
   await expect.poll(async () => cerca(await punto(80, 80), [220, 41, 40]), { timeout: 60_000 }).toBe(true)
+})
+
+test('partidas con Windows: se llevan en un .zip, vuelven y el juego las lee; si se ha jugado en los dos, se pregunta (v0.164.0)', async ({ page, browserName }, info) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(180_000)
+  await page.goto('/')
+  await selector(page).setInputFiles(rom('prueba-gc.iso'))
+  await expect(page.getByText('Juego añadido a GameCube')).toBeVisible({ timeout: 20_000 })
+  await entrar(page, 'GameCube')
+  // El contador que el disco de prueba guarda en la tarjeta con Start se ve en bits, abajo
+  const contador = () =>
+    page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => {
+      const t = document.createElement('canvas')
+      t.width = c.width
+      t.height = c.height
+      const g = t.getContext('2d', { willReadFrequently: true })!
+      g.drawImage(c, 0, 0)
+      const luz = (x: number, y: number) => g.getImageData(Math.floor((c.width * x) / 640), Math.floor((c.height * y) / 480), 1, 1).data[0]
+      // Sin imagen todavía, el cuadro rojo de arriba no está
+      if (luz(80, 80) < 150) return -1
+      return [0, 1, 2, 3].reduce((n, i) => n + (luz(248 + 20 * (7 - i), 464) > 150 ? 1 << i : 0), 0)
+    })
+  const abrir = async () => {
+    await page.getByRole('button', { name: /^prueba-gc, GameCube/ }).first().click()
+    await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 90_000 })
+  }
+  const salir = async () => {
+    await page.getByRole('button', { name: 'Menú' }).click()
+    await page.getByRole('button', { name: 'Salir a la biblioteca' }).click()
+    await expect(page.getByTestId('biblioteca')).toBeVisible()
+  }
+  const guardar = async (n: number) => {
+    await pulsar(page, 'Start', 200)
+    await page.mouse.up()
+    await expect.poll(contador, { timeout: 30_000 }).toBe(n)
+  }
+  const ajustes = async () => {
+    await page.goto('/')
+    await page.getByRole('button', { name: 'Ajustes', exact: true }).click()
+    await page.getByRole('button', { name: /^Partidas con Windows/ }).click()
+  }
+  const llevar = async (nombre: string) => {
+    const descarga = page.waitForEvent('download')
+    await page.getByRole('button', { name: 'Llevar mis partidas a Windows' }).click()
+    const d = await descarga
+    expect(d.suggestedFilename()).toMatch(/^Partidas del iPhone \d{4}-\d\d-\d\d \d\d\.\d\d\.\d\d\.zip$/)
+    const ruta = info.outputPath(nombre)
+    await d.saveAs(ruta)
+    return unzipSync(new Uint8Array(readFileSync(ruta)))
+  }
+  type Indice = { origen: string; juegos: { huella: string; previas: string[]; carpeta: string; ficheros: string[] }[] }
+  const indice = (z: Record<string, Uint8Array>) => JSON.parse(strFromU8(z['puchiemulator.json'])) as Indice
+  // Lo jugado en Windows: el contador del disco de prueba, con otro valor, y las partidas de las que viene
+  const deWindows = (z: Record<string, Uint8Array>, valor: number, previas: string[]) => {
+    const i = indice(z)
+    const j = i.juegos[0]
+    const ruta = Object.keys(z).find((r) => r.endsWith(j.ficheros[0]))!
+    const gci = z[ruta].slice()
+    expect(strFromU8(gci.subarray(64, 72))).toBe('PUCHIGC1')
+    new DataView(gci.buffer).setUint32(72, valor)
+    new DataView(gci.buffer).setUint32(76, ~valor >>> 0)
+    i.origen = 'windows'
+    j.previas = previas
+    j.huella = huella('gc', [{ ruta: j.ficheros[0], datos: gci }])
+    return { name: 'Partidas de Windows.zip', mimeType: 'application/zip', buffer: Buffer.from(zipSync({ ...z, [ruta]: gci, 'puchiemulator.json': Buffer.from(JSON.stringify(i)) })) }
+  }
+
+  await abrir()
+  await expect.poll(contador, { timeout: 60_000 }).toBe(0)
+  await guardar(1)
+  await salir()
+  await ajustes()
+  const una = await llevar('una.zip')
+  // Lo que entiende Dolphin en Windows: el fichero .gci de la partida
+  expect(indice(una).juegos[0].ficheros).toEqual([expect.stringMatching(/^99-ZPCE-.*\.gci$/)])
+  await page.goto('/')
+  await entrar(page, 'GameCube')
+  await abrir()
+  await guardar(2)
+  await salir()
+  await ajustes()
+  const dos = await llevar('dos.zip')
+  const huellas = [indice(una).juegos[0].huella, indice(dos).juegos[0].huella]
+  expect(huellas[0]).not.toBe(huellas[1])
+
+  // La primera que llevó: el iPhone ha jugado después
+  const hoja = page.getByTestId('partidas-windows')
+  const traer = (f: { name: string; mimeType: string; buffer: Buffer }) => page.getByTestId('selector-partidas-windows').setInputFiles(f)
+  await traer(deWindows(una, 1, []))
+  await expect(hoja.getByText('El iPhone va por delante')).toBeVisible()
+  await hoja.getByRole('button', { name: 'Listo' }).click()
+  // Jugada en los dos desde la primera: hay que elegir, y sin elegir no cambia nada
+  await traer(deWindows(una, 7, [huellas[0]]))
+  await expect(hoja.getByText('Has jugado en los dos sitios: elige')).toBeVisible()
+  await expect(hoja.getByRole('button', { name: 'Listo' })).toBeVisible()
+  await page.screenshot({ path: info.outputPath('elige.png') })
+  await hoja.getByRole('button', { name: 'Listo' }).click()
+  await expect(hoja).toBeHidden()
+  // Jugada en Windows después de la del iPhone: se actualiza
+  await traer(deWindows(una, 5, huellas))
+  await expect(hoja.getByText('Se actualizan en el iPhone')).toBeVisible()
+  await hoja.getByRole('button', { name: 'Actualizar 1 partida' }).click()
+  await expect(page.getByText('1 partida actualizada')).toBeVisible()
+  // Y Dolphin lee la tarjeta que ha hecho la app con ella
+  await page.goto('/')
+  await entrar(page, 'GameCube')
+  await abrir()
+  await expect.poll(contador, { timeout: 60_000 }).toBe(5)
+  await guardar(6)
+  await salir()
+  // Un fichero cualquiera no se abre
+  await ajustes()
+  await page.getByTestId('selector-partidas-windows').setInputFiles({ name: 'nada.zip', mimeType: 'application/zip', buffer: Buffer.from(zipSync({ 'a.txt': Buffer.from('a') })) })
+  await expect(hoja).toHaveCount(0)
+  await expect(page.getByRole('status').or(page.getByRole('alert')).filter({ hasText: /partidas/i }).first()).toBeVisible()
 })
 
 /**

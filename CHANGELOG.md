@@ -1,5 +1,18 @@
 # Cambios
 
+## 0.164.0 (27/12/2026)
+
+Las partidas, entre el iPhone y los emuladores de Windows del usuario (una ROG Ally), por iCloud Drive y para todas las consolas.
+
+- En la app, apartado nuevo en Ajustes: «Partidas con Windows». «Llevar mis partidas a Windows» hace un .zip con la partida de cada juego en el formato que entienden los emuladores oficiales, y «Traer mis partidas de Windows» lee el que hace el ordenador, enseña qué pasa con cada juego y pregunta en los que se ha jugado en los dos sitios. Antes de cambiar nada guarda una copia de todas las partidas, y se puede deshacer.
+- Programa nuevo para Windows, PuchiSincro (`windows/`, en Go; se baja de `windows/` en la página de la app). Con un botón, «Sincronizar todo»: copia de seguridad de las partidas de todos los emuladores, traer las del iPhone y llevar las de allí. En segundo plano lo hace solo: al cerrar un emulador y cuando llega un fichero del iPhone. No pide permisos de administrador ni manda nada a internet.
+- Con el iPhone: PCSX2, Dolphin, PPSSPP, DuckStation, Azahar, Vita3K, melonDS y RetroArch. Solo copia de seguridad: RPCS3, Xenia, Ryubing, Eden, Cemu y Flycast.
+- Quién va por delante no se decide por la fecha: cada partida lleva la huella de las anteriores. Nunca se escribe con el emulador abierto, y lo que había se guarda antes.
+- Una revisión independiente, antes de publicar, encontró unos 25 fallos en el programa de Windows y en la app, corregidos; los que podían perder una partida, cada uno con su prueba. Los más serios: «Deshacer» pisaba lo jugado después, dos juegos con la misma partida en Windows se mezclaban, y un fichero que no se podía leer contaba como que no había partida. Desde entonces, ningún fichero de un emulador se cambia ni se borra sin guardar antes el que había, y uno que no se puede leer no se toca.
+- En RetroArch, Mega CD, Dreamcast y Neo Geo solo se pasan con la memoria por juego, y DuckStation necesita que el juego se haya guardado allí una vez si nombra las tarjetas por el título: el programa lo dice en cada caso.
+- No pasan los guardados rápidos: los estados de un emulador no valen en otro.
+- Comprobado con ficheros propios de las trece consolas, con ocho partidas reales del usuario (conversión de ida y vuelta) y con Dolphin leyendo en la app una tarjeta rehecha con una partida de Windows. El programa se ha probado en Linux con carpetas que imitan un Windows; en un Windows de verdad, todavía no.
+
 ## 0.163.0 (27/12/2026)
 
 La geometría de Gran Turismo 4 (PlayStation 2), a partir del registro de una carrera del usuario del 27/12.

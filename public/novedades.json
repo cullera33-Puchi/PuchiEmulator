@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.164.0",
+    "fecha": "27/12/2026",
+    "cambios": [
+      "Tus partidas, también en la ROG Ally: guarda en el iPhone, sigue en Windows y vuelve. Está en Ajustes, «Partidas con Windows», para todas las consolas.",
+      "Desde ahí puedes mandarte el enlace del programa de Windows, que pone y recoge las partidas de tus emuladores por iCloud.",
+      "En Windows, un solo botón: sincroniza y hace una copia de seguridad de las partidas de todos los emuladores, también PlayStation 3, Xbox 360 y Switch.",
+      "Pasan las partidas guardadas dentro de cada juego, no los guardados rápidos. Si has jugado en los dos sitios, te pregunta cuál quieres."
+    ]
+  },
+  {
     "version": "0.163.0",
     "fecha": "27/12/2026",
     "cambios": [

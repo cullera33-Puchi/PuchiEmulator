@@ -3,7 +3,7 @@
  * seguridad, registro, aspecto y versión. Es una pantalla apilada: «‹ Juegos» o deslizar desde el
  * borde izquierdo para volver.
  */
-import { ArchiveRestore, ChevronLeft, ChevronRight, Disc, FolderOpen, Gamepad2, HardDrive, Joystick, Image as ImageIcon, Info, ListChecks, Monitor, Moon, Palette, ScrollText, SunMoon, Tv, Volume2, type LucideIcon } from 'lucide-react'
+import { ArchiveRestore, ChevronLeft, ChevronRight, Disc, FolderOpen, Gamepad2, HardDrive, Joystick, Image as ImageIcon, Info, Laptop, ListChecks, Monitor, Moon, Palette, ScrollText, SunMoon, Tv, Volume2, type LucideIcon } from 'lucide-react'
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useVolverDeslizando } from '../componentes/gestos'
@@ -32,6 +32,7 @@ import { APP_VERSION, cargarNovedades, type Novedad } from '../lib/version'
 import { Comprobacion, useResumenComprobacion } from '../componentes/Comprobacion'
 import { PruebaDibujo } from '../componentes/PruebaDibujo'
 import { DatosVita } from '../componentes/DatosVita'
+import { PartidasWindows } from '../componentes/PartidasWindows'
 import { aplicarActualizacion, buscarActualizacion, useActualizacionPendiente } from '../lib/actualizacion'
 
 function useRegistro() {
@@ -43,7 +44,7 @@ function useRegistro() {
 const MOTIVOS: Record<MetaCopia['motivo'], string> = { diaria: 'Diaria', manual: 'Manual', previa: 'Antes de recuperar' }
 
 /** Apartados de Ajustes (v0.25.0): una lista corta, como en los Ajustes del iPhone, y una pantalla por apartado. */
-type Apartado = 'sonido' | 'pantalla' | 'mando' | 'tele' | 'cama' | 'temas' | 'caratulas' | 'bios' | 'partidas' | 'copias' | 'almacenamiento' | 'aspecto' | 'vita' | 'comprobacion' | 'registro' | 'acerca'
+type Apartado = 'sonido' | 'pantalla' | 'mando' | 'tele' | 'cama' | 'temas' | 'caratulas' | 'bios' | 'partidas' | 'windows' | 'copias' | 'almacenamiento' | 'aspecto' | 'vita' | 'comprobacion' | 'registro' | 'acerca'
 
 /** Consolas, núcleo, licencia y código fuente. */
 const NUCLEOS: [string, string, string, string][] = [
@@ -621,6 +622,7 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
     caratulas: { titulo: 'Carátulas', icono: ImageIcon, color: '#AF52DE', valor: a.caratulasAuto ? 'Automáticas' : 'A mano' },
     bios: { titulo: 'BIOS', icono: Disc, color: '#8A8A93', valor: valorBios(a) },
     partidas: { titulo: 'Guardar y recuperar partidas', icono: FolderOpen, color: '#007AFF' },
+    windows: { titulo: 'Partidas con Windows', icono: Laptop, color: '#5856D6' },
     copias: { titulo: 'Copias de seguridad', icono: ArchiveRestore, color: '#34C759', valor: copias ? String(copias.length) : undefined },
     almacenamiento: { titulo: 'Almacenamiento', icono: HardDrive, color: '#8E8E93', valor: espacio ? tamano(espacio.usado) : undefined },
     aspecto: { titulo: 'Aspecto', icono: SunMoon, color: '#007AFF', valor: NOMBRE_TEMA[a.tema] },
@@ -632,7 +634,7 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
 
   const GRUPOS: Apartado[][] = [
     ['sonido', 'pantalla', 'mando', 'tele', 'cama', 'temas', 'caratulas', 'bios'],
-    ['partidas', 'copias', 'almacenamiento'],
+    ['partidas', 'windows', 'copias', 'almacenamiento'],
     ['aspecto'],
     ['vita', 'comprobacion', 'registro', 'acerca'],
   ]
@@ -918,6 +920,8 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
             <p className="pie-grupo">Sirve para no perder las partidas si borras la app o para pasarlas a otro iPhone. No lleva los juegos. Recuperar sustituye la partida de los juegos que vienen en el archivo; el resto no cambia.</p>
           </>
         )
+      case 'windows':
+        return <PartidasWindows />
       case 'copias':
         return (
           <>

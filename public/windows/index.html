@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="es">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PuchiSincro para Windows</title>
+<link rel="icon" href="../icono-192.png">
+<style>
+:root{color-scheme:light dark;--f:#f2f2f7;--t:#fff;--x:#111;--s:#666;--a:#0a6fe0}
+@media(prefers-color-scheme:dark){:root{--f:#0f1014;--t:#1b1d24;--x:#f4f4f6;--s:#a0a3ae;--a:#0a84ff}}
+*{box-sizing:border-box}body{margin:0;background:var(--f);color:var(--x);font:18px/1.5 "Segoe UI",system-ui,sans-serif}
+main{max-width:720px;margin:0 auto;padding:36px 20px 60px}
+header{display:flex;gap:16px;align-items:center}header img{width:64px;border-radius:14px}h1{font-size:28px;margin:0}
+a.b{display:block;text-align:center;background:var(--a);color:#fff;text-decoration:none;font-weight:700;font-size:21px;padding:18px;border-radius:16px;margin:26px 0 8px}
+.s{color:var(--s);font-size:15px;overflow-wrap:anywhere}ol{background:var(--t);border-radius:16px;padding:18px 20px 18px 46px}li+li{margin-top:12px}h2{font-size:20px;margin:30px 0 10px}
+</style>
+<main>
+  <header><img src="../icono-192.png" alt=""><div><h1>PuchiSincro</h1><div class="s">Tus partidas, en el iPhone y en los emuladores de Windows</div></div></header>
+  <a class="b" href="PuchiSincro.exe" download>Descargar para Windows</a>
+  <p class="s" id="v">Windows 10 u 11 de 64 bits. No pide permisos de administrador.</p>
+  <h2>Instalarlo</h2>
+  <ol>
+    <li>Instala <b>iCloud</b> desde Microsoft Store, entra con la misma cuenta del iPhone y activa <b>iCloud Drive</b>.</li>
+    <li>Abre el fichero descargado. Windows avisará de que no lo conoce, porque el programa no lleva una firma de pago: pulsa <b>Más información</b> y <b>Ejecutar de todas formas</b>.</li>
+    <li>Pulsa <b>Instalar</b>. Busca solo tus emuladores y se queda en segundo plano.</li>
+    <li>Si PCSX2 o Dolphin salen en naranja, ciérralos y pulsa <b>Preparar</b>: pasa su tarjeta de memoria a una carpeta. La de antes no se toca.</li>
+  </ol>
+  <h2>Del iPhone al ordenador</h2>
+  <ol>
+    <li>Guarda la partida dentro del juego. Los guardados rápidos no pasan de un sitio a otro.</li>
+    <li>En la app: Ajustes, Partidas con Windows, <b>Llevar mis partidas a Windows</b>. Guárdalo en iCloud Drive, PuchiEmulator, Partidas.</li>
+    <li>El programa las pone solo cuando iCloud las baja. Si tienes prisa, pulsa <b>Sincronizar todo</b>.</li>
+  </ol>
+  <h2>Del ordenador al iPhone</h2>
+  <ol>
+    <li>Guarda dentro del juego y cierra el emulador. El programa lleva la partida a iCloud y hace la copia de seguridad.</li>
+    <li>En la app: Ajustes, Partidas con Windows, <b>Traer mis partidas de Windows</b>, y elige el fichero más reciente.</li>
+  </ol>
+  <p class="s">Antes de cambiar una partida siempre se guarda la que había. Si has jugado en los dos sitios, te pregunta cuál quieres.</p>
+</main>
+<script>
+fetch('version.json').then(r=>r.json()).then(v=>{document.getElementById('v').textContent+=` Versión ${v.version}. SHA-256: ${v.sha256}`}).catch(()=>{})
+</script>
+</html>

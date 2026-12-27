@@ -1,0 +1,193 @@
+/**
+ * Llevar las partidas del iPhone a Windows y traerlas de vuelta (v0.164.0), con un fichero en iCloud Drive. Safari no deja
+ * que una app web lea o escriba ahí por su cuenta: el usuario guarda y elige el fichero.
+ */
+import { borrarSoloPartida, importarProgreso, leerEstado, leerPartida, listarJuegos, listarPartidas, type Estado, type Juego, type Partida } from '../almacen'
+import { normalizar } from '../biblioteca'
+import { registrar } from '../registro'
+import { crearCopia } from '../seguridad'
+import { aFicheros, deFicheros, huella, sinPartidaPropia } from './formas'
+import { conHuella, decidir, hacerPaquete, leerPaquete, type Decision, type JuegoSincro, type PartidaSincro } from './paquete'
+
+const CLAVE = 'puchiemulator-sincro'
+
+/** Las huellas que ha tenido la partida de cada juego. Sin ellas solo se pierde saber quién va por delante: se pregunta */
+export function historias(): Record<string, string[]> {
+  try {
+    const h = JSON.parse(localStorage.getItem(CLAVE) ?? '{}') as Record<string, string[]>
+    return h && typeof h === 'object' ? h : {}
+  } catch {
+    return {}
+  }
+}
+
+function guardarHistorias(h: Record<string, string[]>): void {
+  try {
+    localStorage.setItem(CLAVE, JSON.stringify(h))
+  } catch (e) {
+    registrar('aviso', 'Historia de las partidas sin guardar', (e as Error).message)
+  }
+}
+
+export const baseDe = (j: Pick<Juego, 'nombreFichero' | 'nombre'>): string => (j.nombreFichero || j.nombre).split('/').pop()!.replace(/(\.nkit)?\.[a-z0-9]{1,5}$/i, '') || j.nombre
+
+const ficha = (j: Juego): JuegoSincro => ({ id: j.id, nombre: j.nombre, sistema: j.sistema, ...(j.serie ? { serie: j.serie } : {}), base: baseDe(j) })
+
+export interface ParaLlevar {
+  fichero: File
+  partidas: number
+  /** Juegos con una partida que no se ha entendido: no viajan */
+  sinEntender: string[]
+}
+
+const dos = (n: number) => String(n).padStart(2, '0')
+/** Con la fecha y la hora: en iCloud, un fichero con el mismo nombre taparía al anterior */
+export const nombrePaquete = (d = new Date()): string => `Partidas del iPhone ${d.getFullYear()}-${dos(d.getMonth() + 1)}-${dos(d.getDate())} ${dos(d.getHours())}.${dos(d.getMinutes())}.${dos(d.getSeconds())}.zip`
+
+/** El paquete con todas las partidas de los juegos de la biblioteca. Null si no hay ninguna */
+export async function prepararLlevar(ahora = new Date()): Promise<ParaLlevar | null> {
+  const [juegos, partidas] = await Promise.all([listarJuegos(), listarPartidas()])
+  const porId = new Map(partidas.map((p) => [p.id, p]))
+  const h = historias()
+  const sinEntender: string[] = []
+  let n = 0
+  const lista = juegos.map((j): JuegoSincro | PartidaSincro => {
+    const p = porId.get(j.id)
+    if (!p) return ficha(j)
+    const contenido = aFicheros(j.sistema, p, j.serie)
+    if (!contenido) {
+      sinEntender.push(j.nombre)
+      return ficha(j)
+    }
+    n++
+    const actual = huella(j.sistema, contenido)
+    h[j.id] = conHuella(h[j.id] ?? [], actual)
+    return { ...ficha(j), fecha: p.fecha, huella: actual, previas: h[j.id].slice(0, -1), contenido }
+  })
+  if (!n) return null
+  guardarHistorias(h)
+  const datos = hacerPaquete('iphone', lista, ahora.getTime())
+  registrar('info', 'Partidas preparadas para Windows', { partidas: n, sinEntender: sinEntender.length, kb: Math.round(datos.length / 1024) })
+  return { fichero: new File([datos as BlobPart], nombrePaquete(ahora), { type: 'application/zip' }), partidas: n, sinEntender }
+}
+
+export interface Llegada {
+  juego: Juego
+  decision: Decision
+  llega: PartidaSincro
+  /** Cuándo se guardó la de aquí */
+  fechaAqui?: number
+}
+
+export interface PaqueteAbierto {
+  creado: number
+  origen: 'iphone' | 'windows'
+  llegadas: Llegada[]
+  /** Partidas de juegos que no están en la app */
+  sinJuego: string[]
+}
+
+/** De qué juego de la app es una partida: por su identificador, por el código del disco o por el nombre de su fichero */
+export function juegoDe(p: JuegoSincro, juegos: Juego[]): Juego | undefined {
+  const mismos = juegos.filter((j) => j.sistema === p.sistema || (['gb', 'gbc'].includes(j.sistema) && ['gb', 'gbc'].includes(p.sistema)))
+  const uno = (f: (j: Juego) => boolean) => {
+    const r = mismos.filter(f)
+    return r.length === 1 ? r[0] : undefined
+  }
+  const codigo = (t?: string) => (t ?? '').replace(/[^a-z0-9]/gi, '').toUpperCase()
+  return (
+    juegos.find((j) => j.id === p.id && j.sistema === p.sistema) ??
+    (codigo(p.serie) ? uno((j) => codigo(j.serie) === codigo(p.serie)) : undefined) ??
+    (p.base ? uno((j) => normalizar(baseDe(j)) === normalizar(p.base)) : undefined)
+  )
+}
+
+/** Abre el fichero que ha elegido el usuario y mira qué pasaría con cada juego, sin cambiar nada */
+export async function abrirPaquete(b: Uint8Array): Promise<PaqueteAbierto> {
+  const { indice, partidas } = leerPaquete(b)
+  const juegos = await listarJuegos()
+  const h = historias()
+  const llegadas: Llegada[] = []
+  const sinJuego: string[] = []
+  // Una sola por juego: puede venir también con el identificador que tuvo antes de volver a añadirlo
+  const porJuego = new Map<string, { juego: Juego; llega: PartidaSincro }>()
+  for (const llega of partidas) {
+    const juego = juegoDe(llega, juegos)
+    if (!juego) {
+      sinJuego.push(llega.nombre)
+      continue
+    }
+    const otra = porJuego.get(juego.id)?.llega
+    if (!otra || llega.id === juego.id || (otra.id !== juego.id && llega.fecha > otra.fecha)) porJuego.set(juego.id, { juego, llega })
+  }
+  for (const { juego, llega } of porJuego.values()) {
+    const p = await leerPartida(juego.id)
+    const contenido = p && aFicheros(juego.sistema, p, juego.serie)
+    // Una partida de aquí que no se entiende también es algo que se puede perder: se pregunta
+    const aqui = contenido ? { huella: huella(juego.sistema, contenido), previas: h[juego.id] ?? [] } : p && !sinPartidaPropia(juego.sistema, p, juego.serie) ? { huella: 'desconocida', previas: [] } : null
+    llegadas.push({ juego, llega, decision: decidir(llega, aqui), fechaAqui: p?.fecha })
+  }
+  registrar('info', 'Partidas de Windows abiertas', { origen: indice.origen, ...cuentas(llegadas), sinJuego: sinJuego.length })
+  return { creado: indice.creado, origen: indice.origen, llegadas, sinJuego }
+}
+
+export const cuentas = (l: Llegada[]): Record<Decision, number> => {
+  const c: Record<Decision, number> = { igual: 0, entra: 0, queda: 0, choque: 0 }
+  for (const x of l) c[x.decision]++
+  return c
+}
+
+/**
+ * Pone las partidas de `elegidas`. Antes se guarda una copia de todas, y si falla no se cambia nada. El punto donde se dejó
+ * cada juego lleva dentro la partida de antes, así que se aparta. `seQuedan`, las que ya eran iguales y los choques en que el
+ * usuario se queda con la del iPhone: desde ahora la de aquí va por delante. Devuelve cómo deshacerlo
+ */
+export async function traerPartidas(elegidas: Llegada[], seQuedan: Llegada[] = []): Promise<{ puestas: number; fallos: string[]; deshacer: () => Promise<void> }> {
+  const nuevas: Partida[] = []
+  const previas: (Partida | undefined)[] = []
+  const autos: Estado[] = []
+  const entran: Llegada[] = []
+  const fallos: string[] = []
+  for (const l of elegidas) {
+    const { juego, llega } = l
+    const antes = await leerPartida(juego.id)
+    try {
+      nuevas.push({ id: juego.id, fecha: llega.fecha, ...deFicheros(juego.sistema, llega.contenido, antes) })
+    } catch (e) {
+      registrar('aviso', 'Partida de Windows que no se entiende', { sistema: juego.sistema, motivo: (e as Error).message })
+      fallos.push(juego.nombre)
+      continue
+    }
+    entran.push(l)
+    previas.push(antes)
+    const auto = await leerEstado(juego.id, 'auto')
+    if (auto) autos.push(auto)
+  }
+  const h = historias()
+  const hAntes = historias()
+  for (const x of [...entran, ...seQuedan]) {
+    // La que queda por delante lleva las huellas de las dos
+    const va = entran.includes(x)
+    const deAqui = h[x.juego.id] ?? []
+    const p = await leerPartida(x.juego.id)
+    const c = p && aFicheros(x.juego.sistema, p, x.juego.serie)
+    const actual = c ? [huella(x.juego.sistema, c)] : []
+    h[x.juego.id] = va ? conHuella(deAqui, ...x.llega.previas, ...actual, x.llega.huella) : conHuella(x.llega.previas, ...deAqui, x.llega.huella, ...actual)
+  }
+  if (nuevas.length) {
+    await crearCopia('previa')
+    await importarProgreso(nuevas, [], autos.map((a) => ({ id: a.id, ranura: 'auto' as const })))
+  }
+  guardarHistorias(h)
+  registrar('info', 'Partidas traídas de Windows', { puestas: nuevas.length, fallos: fallos.length })
+  return {
+    puestas: nuevas.length,
+    fallos,
+    deshacer: async () => {
+      for (const [i, n] of nuevas.entries()) if (!previas[i]) await borrarSoloPartida(n.id)
+      await importarProgreso(previas.filter((p): p is Partida => !!p), autos)
+      guardarHistorias(hAntes)
+      registrar('info', 'Traer partidas de Windows deshecho')
+    },
+  }
+}

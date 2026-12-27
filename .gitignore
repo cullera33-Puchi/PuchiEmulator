@@ -134,3 +134,6 @@ __pycache__/
 !tests/fixtures/prueba-3ds.cxi
 !tests/fixtures/prueba-3ds.cia
 !tests/fixtures/prueba-3ds-carga.3ds
+# Partidas inventadas para las pruebas de PuchiSincro (v0.164.0), hechas por ellas mismas
+!windows/testdata/del-iphone.zip
+!windows/testdata/de-windows.zip

@@ -1,0 +1,218 @@
+/**
+ * Las partidas entre el iPhone y un ordenador con Windows (v0.164.0): un fichero para llevarlas, otro para traerlas y, antes
+ * de cambiar nada, qué pasa con cada juego. La otra mitad es el programa de Windows (`windows/`).
+ */
+import { useRef, useState } from 'react'
+import { cuando, plural } from '../lib/formato'
+import { guardarEnArchivos } from '../lib/nube'
+import { registrar } from '../lib/registro'
+import { CONSOLAS_APP, consolaDe } from '../lib/sistemas'
+import { ErrorPaquete, TAM_MAXIMO_PAQUETE } from '../lib/sincro/paquete'
+import { abrirPaquete, prepararLlevar, traerPartidas, type Llegada, type PaqueteAbierto, type ParaLlevar } from '../lib/sincro/sincro'
+import { Hoja, Segmentado, useInterfaz } from './Interfaz'
+import { avisarJuegosCambiados } from './JuegosEnNube'
+
+type Eleccion = 'windows' | 'iphone' | 'luego'
+
+const PROGRAMA = 'windows/'
+
+function Lista({ titulo, juegos, detalle }: { titulo: string; juegos: Llegada[]; detalle: (l: Llegada) => string }) {
+  if (!juegos.length) return null
+  return (
+    <>
+      <p className="cabecera-grupo mt-5">{titulo}</p>
+      <div className="lista">
+        {juegos.map((l, i) => (
+          <div key={l.juego.id}>
+            {i > 0 && <div className="separador" />}
+            <div className="fila">
+              <span className="min-w-0 flex-1">
+                <span className="block truncate">{l.juego.nombre}</span>
+                <span className="block texto-13 text-zinc-500">
+                  {CONSOLAS_APP[consolaDe(l.juego.sistema)].nombre}, {detalle(l)}
+                </span>
+              </span>
+            </div>
+          </div>
+        ))}
+      </div>
+    </>
+  )
+}
+
+export function PartidasWindows() {
+  const { avisar } = useInterfaz()
+  const selector = useRef<HTMLInputElement>(null)
+  const [ocupado, setOcupado] = useState<string | null>(null)
+  const [abierto, setAbierto] = useState<PaqueteAbierto | null>(null)
+  const [verAbierto, setVerAbierto] = useState(false)
+  const [elecciones, setElecciones] = useState<Record<string, Eleccion>>({})
+
+  const entregar = async (p: ParaLlevar) => {
+    const r = await guardarEnArchivos(p.fichero)
+    // El iPhone solo deja abrir la hoja justo después de un toque: con otro, ya está preparado
+    if (r === 'sin-permiso') {
+      avisar(`${plural(p.partidas, 'partida preparada', 'partidas preparadas')}`, { texto: 'Guardar', fn: () => void entregar(p) })
+      return
+    }
+    if (r === 'cancelado') return
+    const fuera = p.sinEntender.length ? ` No van ${plural(p.sinEntender.length, 'una que la app no entiende', 'que la app no entiende')}: ${p.sinEntender.join(', ')}.` : ''
+    avisar(`${plural(p.partidas, 'partida guardada', 'partidas guardadas')} para Windows.${fuera}`)
+  }
+
+  const llevar = async () => {
+    setOcupado('Preparando las partidas')
+    try {
+      const p = await prepararLlevar()
+      if (p) await entregar(p)
+      else avisar('Aún no hay ninguna partida guardada dentro de un juego')
+    } catch (e) {
+      registrar('error', 'No se pudieron preparar las partidas para Windows', (e as Error).message)
+      avisar('No se han podido preparar las partidas')
+    } finally {
+      setOcupado(null)
+    }
+  }
+
+  const abrir = async (f: File | undefined) => {
+    if (selector.current) selector.current.value = ''
+    if (!f) return
+    if (f.size > TAM_MAXIMO_PAQUETE) {
+      avisar('Es demasiado grande para ser un fichero de partidas')
+      return
+    }
+    setOcupado('Leyendo el fichero')
+    try {
+      const p = await abrirPaquete(new Uint8Array(await f.arrayBuffer()))
+      setElecciones({})
+      setAbierto(p)
+      setVerAbierto(true)
+    } catch (e) {
+      registrar('aviso', 'Fichero de partidas de Windows sin abrir', (e as Error).message)
+      avisar(e instanceof ErrorPaquete ? e.message : 'No se ha podido leer el fichero. Si iCloud aún lo está bajando, espera un momento.')
+    } finally {
+      setOcupado(null)
+    }
+  }
+
+  const de = (d: Llegada['decision']) => abierto?.llegadas.filter((l) => l.decision === d) ?? []
+  const entran = de('entra')
+  const choques = de('choque')
+  const elegidas = [...entran, ...choques.filter((l) => elecciones[l.juego.id] === 'windows')]
+  const seQuedan = [...de('igual'), ...choques.filter((l) => elecciones[l.juego.id] === 'iphone')]
+
+  const traer = async () => {
+    setOcupado('Guardando las partidas')
+    try {
+      const { puestas, fallos, deshacer } = await traerPartidas(elegidas, seQuedan)
+      setVerAbierto(false)
+      avisarJuegosCambiados()
+      if (puestas)
+        avisar(`${plural(puestas, 'partida actualizada', 'partidas actualizadas')}${fallos.length ? `. No se entiende la de ${fallos.join(', ')}` : ''}`, {
+          texto: 'Deshacer',
+          fn: () => void deshacer().then(avisarJuegosCambiados),
+        })
+      else avisar(fallos.length ? `No ha cambiado ninguna: no se entiende la de ${fallos.join(', ')}` : 'No ha cambiado ninguna partida')
+    } catch (e) {
+      registrar('error', 'No se pudieron traer las partidas de Windows', (e as Error).message)
+      avisar('No se ha cambiado nada: no se han podido guardar las partidas')
+    } finally {
+      setOcupado(null)
+    }
+  }
+
+  const enviarEnlace = async () => {
+    const url = new URL(PROGRAMA, document.baseURI).href
+    try {
+      if (navigator.share) await navigator.share({ title: 'PuchiSincro para Windows', url })
+      else {
+        await navigator.clipboard.writeText(url)
+        avisar('Enlace copiado')
+      }
+    } catch {
+      /* cancelado */
+    }
+  }
+
+  return (
+    <>
+      <div className="lista">
+        <button className="fila text-acento disabled:opacity-40 dark:text-acento-oscuro" disabled={!!ocupado} onClick={() => void llevar()}>
+          Llevar mis partidas a Windows
+        </button>
+        <div className="separador" />
+        <button className="fila text-acento disabled:opacity-40 dark:text-acento-oscuro" disabled={!!ocupado} onClick={() => selector.current?.click()}>
+          Traer mis partidas de Windows
+        </button>
+        {ocupado && !verAbierto && (
+          <>
+            <div className="separador" />
+            <p className="fila text-zinc-500" role="status">
+              {ocupado}…
+            </p>
+          </>
+        )}
+      </div>
+      <input ref={selector} type="file" className="hidden" data-testid="selector-partidas-windows" onChange={(e) => void abrir(e.target.files?.[0])} />
+      <p className="pie-grupo">
+        Van las partidas guardadas dentro de cada juego, no los guardados rápidos: antes de cambiar de aparato, guarda en el propio juego. Al llevarlas, elige la carpeta «Partidas» que crea el programa en iCloud Drive. Al traerlas, elige en esa carpeta el
+        fichero «Partidas de Windows» más reciente.
+      </p>
+      <p className="cabecera-grupo mt-5">En el ordenador</p>
+      <div className="lista">
+        <button className="fila text-acento dark:text-acento-oscuro" onClick={() => void enviarEnlace()}>
+          Enviar el enlace del programa de Windows
+        </button>
+      </div>
+      <p className="pie-grupo">Ábrelo en el ordenador para instalar PuchiSincro, que pone las partidas en PCSX2, Dolphin y el resto de emuladores y las recoge al terminar. En los dos lados tiene que estar el mismo juego y de la misma región.</p>
+
+      <Hoja abierta={verAbierto} alCerrar={() => setVerAbierto(false)} titulo="Partidas de Windows">
+        {abierto && (
+          <div data-testid="partidas-windows">
+            <p className="texto-15 text-zinc-500">
+              {abierto.origen === 'iphone' ? 'Ojo: este fichero lo hizo un iPhone, no Windows. ' : ''}Guardadas {cuando(abierto.creado)}.
+            </p>
+            {!!choques.length && (
+              <>
+                <p className="cabecera-grupo mt-5">Has jugado en los dos sitios: elige</p>
+                <div className="lista">
+                  {choques.map((l, i) => (
+                    <div key={l.juego.id}>
+                      {i > 0 && <div className="separador" />}
+                      <div className="fila flex-col items-stretch gap-2 py-3">
+                        <span className="block truncate">{l.juego.nombre}</span>
+                        <span className="block texto-13 text-zinc-500">
+                          En Windows, {cuando(l.llega.fecha)}. En el iPhone, {l.fechaAqui ? cuando(l.fechaAqui) : 'sin fecha'}.
+                        </span>
+                        <Segmentado<Eleccion>
+                          etiqueta={`Partida de ${l.juego.nombre}`}
+                          valor={elecciones[l.juego.id] ?? 'luego'}
+                          opciones={[
+                            ['windows', 'Windows'],
+                            ['iphone', 'iPhone'],
+                            ['luego', 'Decidir luego'],
+                          ]}
+                          alCambiar={(v) => setElecciones((e) => ({ ...e, [l.juego.id]: v }))}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+            <Lista titulo="Se actualizan en el iPhone" juegos={entran} detalle={(l) => `jugado en Windows ${cuando(l.llega.fecha)}`} />
+            <Lista titulo="El iPhone va por delante" juegos={de('queda')} detalle={() => 'no cambia'} />
+            <Lista titulo="Ya eran iguales" juegos={de('igual')} detalle={() => 'no cambia'} />
+            {!!abierto.sinJuego.length && <p className="pie-grupo">No están en la app: {abierto.sinJuego.join(', ')}.</p>}
+            <div data-pie className="pie-hoja -mx-4 mt-4 border-t border-zinc-300/70 bg-[#F2F2F7] px-4 pt-3 dark:border-zinc-700 dark:bg-zinc-950">
+              {!!elegidas.length && <p className="mb-2 texto-13 text-zinc-500">Antes se guarda una copia de todas las partidas. Los juegos que cambian se abrirán desde esa partida, no donde los dejaste en el iPhone.</p>}
+              <button className="boton-lleno w-full py-3 disabled:opacity-40" disabled={!!ocupado} onClick={() => (elegidas.length || seQuedan.length ? void traer() : setVerAbierto(false))}>
+                {ocupado ? `${ocupado}…` : elegidas.length ? `Actualizar ${plural(elegidas.length, 'partida', 'partidas')}` : 'Listo'}
+              </button>
+            </div>
+          </div>
+        )}
+      </Hoja>
+    </>
+  )
+}
