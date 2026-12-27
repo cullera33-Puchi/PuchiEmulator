@@ -1,5 +1,16 @@
 # Cambios
 
+## 0.165.0 (27/12/2026)
+
+PlayStation 2, a partir del registro de 24 minutos de Jak and Daxter que mandó el usuario (50 imágenes de 50, sin perder ninguna salvo al guardar).
+
+- El guardado rápido y los de las ranuras ya no paran el juego. Cada uno costaba unos 215 ms en el iPhone, siete imágenes y un corte de sonido, porque el procesador de la consola comprimía allí mismo unos 78 MB. Ahora solo copia el momento y se comprime después a ratos de 3 ms, entre fotograma y fotograma. En el ordenador de pruebas, la parada pasa de unos 275 ms a 11.
+- Los guardados que tienen que ser de una vez (el punto donde se dejó, al pasar a segundo plano o al salir, y el de antes de cargar) tardan menos de la mitad: de unos 275 a unos 118 ms aquí. Ocupan un 6 % más. El formato es el mismo y los de antes se siguen cargando.
+- Cargar o salir justo después de guardar esperan a que el guardado esté escrito.
+- Los programas de geometría que no cabían en el nivel rápido de Safari ni recortados se parten en trozos. En Jak and Daxter eran quince, de hasta 135 KB, y ahora ninguno pasa de 95. Con sus guardados y el motor de Chrome pesaban entre un 1 y un 1,7 % del trabajo del procesador; en Safari tenían que pesar más, porque se quedaban en su nivel lento.
+- El ahorro automático por el calor se quita solo en los juegos que esperan a la pantalla, como este: dibujaban todas las imágenes y enseñaban la mitad.
+- Comprobado con las imágenes de seis guardados de Jak and Daxter, Gran Turismo 4, Los Simpson y Burnout 3, idénticas a las de la v0.164.0; con 1.877 programas grabados de Jak and Daxter, iguales que en Play! enteros y partidos, y con unos 1.700 programas al azar, en los que partir no añade ninguna diferencia. Sin medir en el iPhone.
+
 ## 0.164.0 (27/12/2026)
 
 Las partidas, entre el iPhone y los emuladores de Windows del usuario (una ROG Ally), por iCloud Drive y para todas las consolas.

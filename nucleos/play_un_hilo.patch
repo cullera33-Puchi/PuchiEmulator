@@ -1271,7 +1271,7 @@ index a152ce2..18ec744 100644
  	case CMemoryMap::MEMORYMAP_TYPE_FUNCTION:
  		for(unsigned int i = 0; i < 4; i++)
 diff --git a/Source/PS2VM.cpp b/Source/PS2VM.cpp
-index 5c8ded9..ca66868 100644
+index 5c8ded9..57bc2f0 100644
 --- a/Source/PS2VM.cpp
 +++ b/Source/PS2VM.cpp
 @@ -2,6 +2,7 @@
@@ -1307,8 +1307,8 @@ index 5c8ded9..ca66868 100644
  	m_thread = std::thread([&]() { EmuThread(); });
  	Framework::ThreadUtils::SetThreadName(m_thread, THREAD_NAME);
 +#endif
-+}
-+
+ }
+ 
 +#ifdef PLAY_SINGLE_THREAD
 +//PuchiEmulator: EE and IOP ticks (total and idle), added up for the frontend
 +std::atomic<uint32> g_puchiEeTicks{0}, g_puchiEeIdleTicks{0}, g_puchiIopTicks{0}, g_puchiIopIdleTicks{0};
@@ -1354,8 +1354,8 @@ index 5c8ded9..ca66868 100644
 +	}
 +	m_eeExecutionTicks += m_eeTickStep;
 +	m_iopExecutionTicks += m_iopTickStep;
- }
- 
++}
++
 +//Same body as the EmuThread loop, returns after the next vblank start (one frame).
 +void CPS2VM::RunFrame()
 +{
@@ -1380,7 +1380,49 @@ index 5c8ded9..ca66868 100644
  void CPS2VM::Destroy()
  {
  	m_mailBox.SendCall(std::bind(&CPS2VM::DestroyImpl, this));
-@@ -713,15 +794,122 @@ void CPS2VM::DestroySoundHandlerImpl()
+@@ -542,6 +623,12 @@ void CPS2VM::DestroyVM()
+ 	CDROM0_Reset();
+ }
+ 
++#ifdef __EMSCRIPTEN__
++//De dónde se lee y adónde se escribe un estado sin pasar por el sistema de ficheros (nucleos/ps2/main.cpp)
++Framework::CStream* g_puchiEstadoSale = nullptr;
++Framework::CStream* g_puchiEstadoEntra = nullptr;
++#endif
++
+ bool CPS2VM::SaveVMState(const fs::path& statePath)
+ {
+ 	if(m_ee->m_gs == NULL)
+@@ -552,7 +639,14 @@ bool CPS2VM::SaveVMState(const fs::path& statePath)
+ 
+ 	try
+ 	{
++#ifdef __EMSCRIPTEN__
++		//PuchiEmulator (v0.165.0): en memoria. Con dos hilos, cada trozo escrito en un fichero lo hacía el otro
++		std::unique_ptr<Framework::CStream> puchiFichero;
++		if(!g_puchiEstadoSale) puchiFichero = std::make_unique<Framework::CStdStream>(Framework::CreateOutputStdStream(statePath.native()));
++		Framework::CStream& stateStream = g_puchiEstadoSale ? *g_puchiEstadoSale : *puchiFichero;
++#else
+ 		auto stateStream = Framework::CreateOutputStdStream(statePath.native());
++#endif
+ 		Framework::CZipArchiveWriter archive;
+ 
+ 		m_ee->SaveState(archive);
+@@ -580,7 +674,13 @@ bool CPS2VM::LoadVMState(const fs::path& statePath)
+ 
+ 	try
+ 	{
++#ifdef __EMSCRIPTEN__
++		std::unique_ptr<Framework::CStream> puchiFichero;
++		if(!g_puchiEstadoEntra) puchiFichero = std::make_unique<Framework::CStdStream>(Framework::CreateInputStdStream(statePath.native()));
++		Framework::CStream& stateStream = g_puchiEstadoEntra ? *g_puchiEstadoEntra : *puchiFichero;
++#else
+ 		auto stateStream = Framework::CreateInputStdStream(statePath.native());
++#endif
+ 		Framework::CZipArchiveReader archive(stateStream);
+ 
+ 		try
+@@ -713,15 +813,122 @@ void CPS2VM::DestroySoundHandlerImpl()
  	m_soundHandler = nullptr;
  }
  
@@ -1504,7 +1546,7 @@ index 5c8ded9..ca66868 100644
  		if(m_ee->IsCpuIdle())
  		{
  			m_cpuUtilisation.eeIdleTicks += (m_eeExecutionTicks - executed);
-@@ -729,22 +917,137 @@ void CPS2VM::UpdateEe()
+@@ -729,22 +936,137 @@ void CPS2VM::UpdateEe()
  		}
  		m_cpuUtilisation.eeTotalTicks += executed;
  
@@ -1646,7 +1688,7 @@ index 5c8ded9..ca66868 100644
  void CPS2VM::UpdateIop()
  {
  #ifdef PROFILE
-@@ -753,7 +1056,32 @@ void CPS2VM::UpdateIop()
+@@ -753,7 +1075,32 @@ void CPS2VM::UpdateIop()
  
  	while(m_iopExecutionTicks > 0)
  	{
@@ -1679,7 +1721,7 @@ index 5c8ded9..ca66868 100644
  		if(m_iop->IsCpuIdle())
  		{
  			m_cpuUtilisation.iopIdleTicks += (m_iopExecutionTicks - executed);
-@@ -773,6 +1101,7 @@ void CPS2VM::UpdateIop()
+@@ -773,6 +1120,7 @@ void CPS2VM::UpdateIop()
  
  void CPS2VM::UpdateSpu()
  {
@@ -16742,3 +16784,374 @@ index 3195f06..b6e5cec 100644
  		add_definitions(-DHAVE_UNISTD_H) # Needed for zlib to build properly
  	else()
  		message("-- Generating for Unix compatible platform --")
+diff --git a/deps/Framework/src/zip/ZipArchiveWriter.cpp b/deps/Framework/src/zip/ZipArchiveWriter.cpp
+index d9775a5..7890738 100644
+--- a/deps/Framework/src/zip/ZipArchiveWriter.cpp
++++ b/deps/Framework/src/zip/ZipArchiveWriter.cpp
+@@ -1,3 +1,6 @@
++#ifdef __EMSCRIPTEN__
++#define ZSTD_STATIC_LINKING_ONLY //ZSTD_c_stableInBuffer
++#endif
+ #include <string.h>
+ #include "zip/ZipArchiveWriter.h"
+ #include "zip/ZipDeflateStream.h"
+@@ -7,6 +10,350 @@
+ using namespace Framework;
+ using namespace Framework::Zip;
+ 
++#ifdef __EMSCRIPTEN__
++//PuchiEmulator (v0.165.0): guardar un estado paraba el juego unos 215 ms en el iPhone. Casi todo era comprimir a trozos con
++//el nivel 3 de zstd y sumar byte a byte. El fichero es el mismo, un zip con zstd: cada memoria se comprime entera, de una vez
++//y con el nivel 1, y la suma va de 16 en 16 bytes, sin recorrer las páginas a cero (la mitad de la memoria del juego)
++#include <algorithm>
++#include <stdexcept>
++#include <vector>
++#include <zstd.h>
++#ifdef __wasm_simd128__
++#include <wasm_simd128.h>
++#endif
++
++namespace
++{
++	enum : uint32
++	{
++		PUCHI_PAGINA = 0x10000,
++	};
++
++	struct PUCHI_SUMA
++	{
++		uint32 tabla[16][256];
++		uint32 ceros[4][256]; //lo que hace con la suma una página a cero
++		PUCHI_SUMA()
++		{
++			for(uint32 i = 0; i < 256; i++)
++			{
++				uint32 c = i;
++				for(uint32 k = 0; k < 8; k++) c = (c >> 1) ^ ((c & 1) ? 0xEDB88320 : 0);
++				tabla[0][i] = c;
++			}
++			for(uint32 i = 0; i < 256; i++)
++				for(uint32 k = 1; k < 16; k++) tabla[k][i] = (tabla[k - 1][i] >> 8) ^ tabla[0][tabla[k - 1][i] & 0xFF];
++			//Es lineal: basta con cada bit suelto
++			uint32 bits[32];
++			for(uint32 b = 0; b < 32; b++)
++			{
++				uint32 c = 1u << b;
++				for(uint32 i = 0; i < PUCHI_PAGINA; i++) c = (c >> 8) ^ tabla[0][c & 0xFF];
++				bits[b] = c;
++			}
++			for(uint32 k = 0; k < 4; k++)
++				for(uint32 i = 0; i < 256; i++)
++				{
++					uint32 c = 0;
++					for(uint32 b = 0; b < 8; b++)
++						if(i & (1u << b)) c ^= bits[(k * 8) + b];
++					ceros[k][i] = c;
++				}
++		}
++		uint32 Sigue(uint32 c, const uint8* p, size_t n) const
++		{
++			for(; n >= 16; p += 16, n -= 16)
++			{
++				uint32 v[4];
++				memcpy(v, p, 16);
++				v[0] ^= c;
++				c = 0;
++				for(uint32 w = 0; w < 4; w++)
++					for(uint32 b = 0; b < 4; b++) c ^= tabla[15 - ((w * 4) + b)][(v[w] >> (b * 8)) & 0xFF];
++			}
++			for(; n; p++, n--) c = (c >> 8) ^ tabla[0][(c ^ *p) & 0xFF];
++			return c;
++		}
++		static bool Cero(const uint8* p)
++		{
++#ifdef __wasm_simd128__
++			for(uint32 i = 0; i < PUCHI_PAGINA; i += 64)
++			{
++				const v128_t a = wasm_v128_or(wasm_v128_load(p + i), wasm_v128_load(p + i + 16));
++				const v128_t b = wasm_v128_or(wasm_v128_load(p + i + 32), wasm_v128_load(p + i + 48));
++				if(wasm_v128_any_true(wasm_v128_or(a, b))) return false;
++			}
++#else
++			for(uint32 i = 0; i < PUCHI_PAGINA; i++)
++				if(p[i]) return false;
++#endif
++			return true;
++		}
++		uint32 De(uint32 c, const uint8* p, size_t n) const
++		{
++			for(; n >= PUCHI_PAGINA; p += PUCHI_PAGINA, n -= PUCHI_PAGINA)
++			{
++				if(Cero(p)) c = ceros[0][c & 0xFF] ^ ceros[1][(c >> 8) & 0xFF] ^ ceros[2][(c >> 16) & 0xFF] ^ ceros[3][c >> 24];
++				else c = Sigue(c, p, PUCHI_PAGINA);
++			}
++			return Sigue(c, p, n);
++		}
++	};
++
++	const PUCHI_SUMA& Suma()
++	{
++		static const PUCHI_SUMA suma;
++		return suma;
++	}
++
++	//El zip que se va escribiendo: cada fichero, de una vez desde su sitio (memoria que no cambia) o por páginas
++	class CPuchiZip
++	{
++	public:
++		CPuchiZip(CStream& salida, bool deUnaVez)
++		    : m_salida(salida), m_ctx(ZSTD_createCCtx(), &ZSTD_freeCCtx), m_trozo(1 << 20)
++		{
++			if(!m_ctx) throw std::runtime_error("Sin memoria para comprimir.");
++			ZSTD_CCtx_setParameter(m_ctx.get(), ZSTD_c_compressionLevel, 1);
++			//Sin copiar la memoria a trozos antes de comprimirla
++			if(deUnaVez) ZSTD_CCtx_setParameter(m_ctx.get(), ZSTD_c_stableInBuffer, 1);
++		}
++		void Empieza(const std::string& nombre, uint64 tam)
++		{
++			m_donde = m_salida.Tell();
++			m_nombre = nombre;
++			m_cabecera = {};
++			m_cabecera.signature = FILEHEADER_SIG;
++			m_cabecera.versionNeeded = 0x14;
++			m_cabecera.compressionMethod = COMPRESSION_METHOD::ZSTD;
++			m_cabecera.fileNameLength = static_cast<uint16>(nombre.length());
++			m_cabecera.uncompressedSize = static_cast<uint32>(tam);
++			m_salida.Write(&m_cabecera, sizeof(ZIPFILEHEADER));
++			m_salida.Write(nombre.c_str(), nombre.length());
++			m_suma = 0xFFFFFFFF;
++			m_comprimido = 0;
++			ZSTD_CCtx_reset(m_ctx.get(), ZSTD_reset_session_only);
++			ZSTD_CCtx_setPledgedSrcSize(m_ctx.get(), tam);
++		}
++		void Mete(const uint8* p, size_t n, bool ultimo)
++		{
++			m_suma = Suma().De(m_suma, p, n);
++			ZSTD_inBuffer entra = {p, n, 0};
++			size_t falta;
++			do
++			{
++				ZSTD_outBuffer sale = {m_trozo.data(), m_trozo.size(), 0};
++				falta = ZSTD_compressStream2(m_ctx.get(), &sale, &entra, ultimo ? ZSTD_e_end : ZSTD_e_continue);
++				if(ZSTD_isError(falta)) throw std::runtime_error(ZSTD_getErrorName(falta));
++				m_salida.Write(sale.dst, sale.pos);
++				m_comprimido += sale.pos;
++			} while(ultimo ? (falta != 0) : (entra.pos < entra.size));
++		}
++		void Acaba()
++		{
++			m_cabecera.crc = ~m_suma;
++			m_cabecera.compressedSize = static_cast<uint32>(m_comprimido);
++			m_salida.Seek(m_donde, STREAM_SEEK_SET);
++			m_salida.Write(&m_cabecera, sizeof(ZIPFILEHEADER));
++			m_salida.Seek(0, STREAM_SEEK_END);
++			ZIPDIRFILEHEADER d;
++			memset(&d, 0, sizeof(ZIPDIRFILEHEADER));
++			d.signature = DIRFILEHEADER_SIG;
++			d.versionMadeBy = 0x14;
++			d.versionNeeded = 0x14;
++			d.crc = m_cabecera.crc;
++			d.fileStartOffset = static_cast<uint32>(m_donde);
++			d.compressedSize = m_cabecera.compressedSize;
++			d.uncompressedSize = m_cabecera.uncompressedSize;
++			d.fileNameLength = m_cabecera.fileNameLength;
++			d.compressionMethod = m_cabecera.compressionMethod;
++			m_ficheros.emplace_back(m_nombre, d);
++		}
++		void Directorio()
++		{
++			const uint64 empieza = m_salida.Tell();
++			for(const auto& [nombre, d] : m_ficheros)
++			{
++				m_salida.Write(&d, sizeof(ZIPDIRFILEHEADER));
++				m_salida.Write(nombre.c_str(), nombre.length());
++			}
++			ZIPDIRENDHEADER fin;
++			memset(&fin, 0, sizeof(ZIPDIRENDHEADER));
++			fin.signature = DIRENDHEADER_SIG;
++			fin.dirEntryCount = static_cast<uint16>(m_ficheros.size());
++			fin.totalDirEntryCount = static_cast<uint16>(m_ficheros.size());
++			fin.dirSize = static_cast<uint32>(m_salida.Tell() - empieza);
++			fin.dirStartOffset = static_cast<uint32>(empieza);
++			m_salida.Write(&fin, sizeof(ZIPDIRENDHEADER));
++		}
++
++	private:
++		CStream& m_salida;
++		std::unique_ptr<ZSTD_CCtx, size_t (*)(ZSTD_CCtx*)> m_ctx;
++		std::vector<uint8> m_trozo;
++		std::vector<std::pair<std::string, ZIPDIRFILEHEADER>> m_ficheros;
++		ZIPFILEHEADER m_cabecera = {};
++		std::string m_nombre;
++		uint64 m_donde = 0;
++		uint64 m_comprimido = 0;
++		uint32 m_suma = 0;
++	};
++
++	class CPuchiSoloEscribe : public CStream
++	{
++	public:
++		void Seek(int64, STREAM_SEEK_DIRECTION) override
++		{
++			throw std::runtime_error("Unsupported operation.");
++		}
++		uint64 Tell() override
++		{
++			throw std::runtime_error("Unsupported operation.");
++		}
++		uint64 Read(void*, uint64) override
++		{
++			throw std::runtime_error("Unsupported operation.");
++		}
++		bool IsEOF() override
++		{
++			throw std::runtime_error("Unsupported operation.");
++		}
++	};
++
++	//Un fichero del estado, directo al zip. Las memorias llegan en una sola escritura y se comprimen desde su sitio; lo demás
++	//es pequeño y se junta antes
++	class CPuchiDirecto : public CPuchiSoloEscribe
++	{
++	public:
++		CPuchiDirecto(CPuchiZip& zip, const std::string& nombre)
++		    : m_zip(zip), m_nombre(nombre)
++		{
++		}
++		uint64 Write(const void* datos, uint64 n) override
++		{
++			if(m_hecho) throw std::runtime_error("Escritura detras de una memoria.");
++			auto p = reinterpret_cast<const uint8*>(datos);
++			if((n >= PUCHI_PAGINA) && m_junto.empty()) Pasa(p, n);
++			else m_junto.insert(m_junto.end(), p, p + n);
++			return n;
++		}
++		void Acaba()
++		{
++			if(!m_hecho) Pasa(m_junto.data(), m_junto.size());
++		}
++
++	private:
++		void Pasa(const uint8* p, uint64 n)
++		{
++			m_hecho = true;
++			m_zip.Empieza(m_nombre, n);
++			m_zip.Mete(p, static_cast<size_t>(n), true);
++			m_zip.Acaba();
++		}
++		CPuchiZip& m_zip;
++		const std::string m_nombre;
++		std::vector<uint8> m_junto;
++		bool m_hecho = false;
++	};
++
++	//Un fichero del estado, copiado por páginas; las que están a cero, sin sitio
++	class CPuchiCopiado : public CPuchiSoloEscribe
++	{
++	public:
++		explicit CPuchiCopiado(const std::string& nombre)
++		    : m_nombre(nombre)
++		{
++		}
++		uint64 Write(const void* datos, uint64 n) override
++		{
++			auto p = reinterpret_cast<const uint8*>(datos);
++			for(uint64 k = n; k;)
++			{
++				const uint32 en = m_tam % PUCHI_PAGINA;
++				const uint32 cabe = static_cast<uint32>(std::min<uint64>(k, PUCHI_PAGINA - en));
++				if(!en) m_paginas.emplace_back();
++				if((cabe != PUCHI_PAGINA) || !PUCHI_SUMA::Cero(p))
++				{
++					auto& pagina = m_paginas.back();
++					if(!pagina) pagina.reset(new uint8[PUCHI_PAGINA]);
++					memcpy(pagina.get() + en, p, cabe);
++				}
++				p += cabe;
++				k -= cabe;
++				m_tam += cabe;
++			}
++			return n;
++		}
++		const std::string m_nombre;
++		std::vector<std::unique_ptr<uint8[]>> m_paginas;
++		uint64 m_tam = 0;
++	};
++
++	std::list<CPuchiCopiado> g_copiados;
++	std::unique_ptr<CPuchiZip> g_zip;
++	size_t g_pagina = 0;
++}
++
++//Con g_puchiEstadoCopia, Write solo copia los ficheros a otro sitio, que es lo que tiene que esperar el juego, y PuchiSigueEstado
++//los comprime después poco a poco, en el hilo que lo llame
++bool g_puchiEstadoCopia = false;
++void PuchiOlvidaEstado()
++{
++	g_zip.reset();
++	g_copiados.clear();
++	g_pagina = 0;
++}
++//Una página más (64 KB). true cuando el zip está entero
++bool PuchiSigueEstado(CStream& salida)
++{
++	static const uint8 ceros[PUCHI_PAGINA] = {};
++	if(!g_zip) g_zip = std::make_unique<CPuchiZip>(salida, false);
++	if(g_copiados.empty())
++	{
++		g_zip->Directorio();
++		PuchiOlvidaEstado();
++		return true;
++	}
++	auto& f = g_copiados.front();
++	if(!g_pagina) g_zip->Empieza(f.m_nombre, f.m_tam);
++	const uint64 falta = f.m_tam - (static_cast<uint64>(g_pagina) * PUCHI_PAGINA);
++	const bool ultima = falta <= PUCHI_PAGINA;
++	const uint8* p = f.m_paginas.empty() ? nullptr : f.m_paginas[g_pagina].get();
++	g_zip->Mete(p ? p : ceros, static_cast<size_t>(ultima ? falta : PUCHI_PAGINA), ultima);
++	if(!f.m_paginas.empty()) f.m_paginas[g_pagina].reset();
++	g_pagina++;
++	if(ultima)
++	{
++		g_zip->Acaba();
++		g_copiados.pop_front();
++		g_pagina = 0;
++	}
++	return false;
++}
++
++void CZipArchiveWriter::Write(CStream& stream)
++{
++	if(g_puchiEstadoCopia)
++	{
++		PuchiOlvidaEstado();
++		for(const auto& file : m_files)
++		{
++			g_copiados.emplace_back(file->GetName());
++			file->Write(g_copiados.back());
++		}
++		return;
++	}
++	CPuchiZip zip(stream, true);
++	for(const auto& file : m_files)
++	{
++		CPuchiDirecto uno(zip, file->GetName());
++		file->Write(uno);
++		uno.Acaba();
++	}
++	zip.Directorio();
++}
++#else
++
+ void CZipArchiveWriter::Write(CStream& stream)
+ {
+ 	typedef std::pair<std::string, ZIPDIRFILEHEADER> DirectoryEntry;
+@@ -95,6 +442,8 @@ void CZipArchiveWriter::Write(CStream& stream)
+ 	}
+ }
+ 
++#endif
++
+ void CZipArchiveWriter::InsertFile(ZipFilePtr file)
+ {
+ 	m_files.emplace_back(std::move(file));

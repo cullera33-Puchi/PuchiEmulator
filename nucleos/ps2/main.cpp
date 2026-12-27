@@ -38,6 +38,7 @@
 // Ruta base de la configuración de Play! (en la memoria del módulo)
 #include "DefaultAppConfig.h"
 #include "Stream.h"
+#include "PtrStream.h"
 #include "filesystem_def.h"
 #include "FrameDump.h"
 #include "gs/GsPixelFormats.h"
@@ -324,7 +325,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 	// Con el redondeo también en la VU (3), los hace Play!
 	if(clave == 28) PuchiVu::g_activo = valor != 0;
 	if(clave == 103) PuchiVu::g_deVu0 = valor != 0;	//los de la VU0 (v0.148.0)
-	if(clave >= 90 && clave <= 95) PuchiVu::Ajusta(clave, valor);
+	if((clave >= 90 && clave <= 95) || clave == 112) PuchiVu::Ajusta(clave, valor);
 	// Veces que se interpreta un bloque del IOP antes de compilarlo (v0.102.0); 0, a la primera
 	if(clave == 31) PuchiIop::g_umbral = static_cast<uint32>(valor);
 	// El traductor del IOP por regiones (v0.138.0, IopTraductor.h), activado: 70, con regiones; 71, veces que se usa un
@@ -468,6 +469,8 @@ extern "C" EMSCRIPTEN_KEEPALIVE double ps2_traductor(int cual)
 	// De la VU (v0.163.0): los que no caben en el nivel rápido de Safari y los bytes del más grande
 	case 32: return v.grandes;
 	case 33: return v.mayor;
+	// Veces que se ha pasado de un trozo a otro de un programa partido por no caber (v0.165.0)
+	case 34: return v.cortados;
 	// El IOP por regiones (v0.138.0): módulos creados, regiones puestas, KB, ms de traducir y bloques interpretados
 	case 70: return PuchiIop::g_medidas.modulos;
 	case 71: return PuchiIop::g_medidas.vivas;
@@ -737,6 +740,45 @@ static std::atomic<int> peticionEstado{0};
 static std::atomic<int> resultadoEstado{-1};
 static std::string rutaEstado;
 
+// Los estados, en memoria y sin fichero (v0.165.0): se piden con la ruta vacía. Lo que se guarda queda en trozos de 1 MB
+// hasta que la app lo recoge (ps2_estado_memoria), y lo que se carga lo deja ella antes. Con dos hilos, cada trozo de un
+// fichero lo escribía el del motor por encargo del procesador, y el fichero crecía copiándose entero
+class SalidaEstado : public Framework::CStream
+{
+public:
+	enum : uint64 { TROZO = 1 << 20 };
+	void Seek(int64 a, Framework::STREAM_SEEK_DIRECTION desde) override
+	{
+		donde = (desde == Framework::STREAM_SEEK_SET ? 0 : desde == Framework::STREAM_SEEK_CUR ? static_cast<int64>(donde) : static_cast<int64>(tam)) + a;
+	}
+	uint64 Tell() override { return donde; }
+	uint64 Read(void*, uint64) override { throw std::runtime_error("Unsupported operation."); }
+	bool IsEOF() override { return donde >= tam; }
+	uint64 Write(const void* datos, uint64 n) override
+	{
+		auto p = static_cast<const uint8*>(datos);
+		for(uint64 k = n; k;)
+		{
+			const uint64 cual = donde / TROZO, en = donde % TROZO, cabe = std::min(k, TROZO - en);
+			while(trozos.size() <= cual) trozos.emplace_back(new uint8[TROZO]);
+			memcpy(trozos[cual].get() + en, p, cabe);
+			p += cabe; donde += cabe; k -= cabe;
+		}
+		tam = std::max(tam, donde);
+		return n;
+	}
+	void Vacia() { trozos.clear(); tam = donde = 0; }
+	std::vector<std::unique_ptr<uint8[]>> trozos;
+	uint64 tam = 0, donde = 0;
+};
+static SalidaEstado salidaEstado;
+static std::vector<uint8> entradaEstado;
+extern Framework::CStream* g_puchiEstadoSale;
+extern Framework::CStream* g_puchiEstadoEntra;
+extern bool g_puchiEstadoCopia;
+bool PuchiSigueEstado(Framework::CStream&);
+void PuchiOlvidaEstado();
+
 static int hacerEstado(int tipo, const std::string& ruta)
 {
 	try
@@ -758,7 +800,15 @@ static int hacerEstado(int tipo, const std::string& ruta)
 			PuchiEe::SacaAprendido();
 			return 0;
 		}
+		// Solo la copia del momento (v0.165.0), que se comprime después con ps2_estado_memoria(5)
+		g_puchiEstadoCopia = tipo == 5;
+		if(tipo == 5) tipo = 1;
+		Framework::CPtrStream entra(entradaEstado.data(), entradaEstado.size());
+		if(ruta.empty()) (tipo == 1 ? g_puchiEstadoSale : g_puchiEstadoEntra) = (tipo == 1) ? static_cast<Framework::CStream*>(&salidaEstado) : &entra;
+		if(tipo == 1) salidaEstado.Vacia();
 		bool bien = (tipo == 1) ? maquina->SaveState(ruta).get() : maquina->LoadState(ruta).get();
+		g_puchiEstadoSale = g_puchiEstadoEntra = nullptr;
+		g_puchiEstadoCopia = false;
 		if(tipo == 2 && bien) PuchiEe::Adelanta(700);
 		// Un estado que falla a medias deja la consola en pausa (PauseImpl en LoadVMState), y RunFrame no
 		// hace nada en pausa: la app volvería al estado de antes y el juego se quedaría quieto sin avisar
@@ -783,6 +833,42 @@ extern "C" EMSCRIPTEN_KEEPALIVE int ps2_estado_pedir(int tipo, const char* ruta)
 #else
 	resultadoEstado = hacerEstado(tipo, ruta);
 #endif
+	return 0;
+}
+
+// El estado en memoria, con la petición ya acabada: 0, cuántos bytes se han guardado; 1, dónde está el trozo `n`; 2, soltarlo;
+// 3, sitio para `n` bytes antes de cargarlo; 4, soltar ese sitio; 5, tras la petición 5, comprimir la copia durante `n` ms como
+// mucho: 1 si ya está entera, 0 si falta y 2 si no se puede; 6, dejarla
+extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_estado_memoria(int que, uint32 n)
+{
+	switch(que)
+	{
+	case 0: return static_cast<uint32>(salidaEstado.tam);
+	case 1: return n < salidaEstado.trozos.size() ? static_cast<uint32>(reinterpret_cast<uintptr_t>(salidaEstado.trozos[n].get())) : 0;
+	case 2: salidaEstado.Vacia(); return 0;
+	case 3:
+		try { entradaEstado.resize(n); }
+		catch(const std::exception&) { return 0; }
+		return static_cast<uint32>(reinterpret_cast<uintptr_t>(entradaEstado.data()));
+	case 4: std::vector<uint8>().swap(entradaEstado); return 0;
+	case 5:
+		try
+		{
+			const double hasta = emscripten_get_now() + n;
+			do
+			{
+				if(PuchiSigueEstado(salidaEstado)) return 1;
+			} while(emscripten_get_now() < hasta);
+			return 0;
+		}
+		catch(const std::exception& ex)
+		{
+			ultimoError = std::string("estado: ") + ex.what();
+			PuchiOlvidaEstado();
+			return 2;
+		}
+	case 6: PuchiOlvidaEstado(); return 0;
+	}
 	return 0;
 }
 

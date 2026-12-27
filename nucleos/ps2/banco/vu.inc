@@ -506,6 +506,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE int vu_azar(int desde, int cuantos, int muestra,
 	return mal;
 }
 extern "C" EMSCRIPTEN_KEEPALIVE uint32 vu_hechos() { return PuchiVu::g_medidas.programas + PuchiVu::g_medidas.deVu0; }
+extern "C" EMSCRIPTEN_KEEPALIVE uint32 vu_cortados() { return PuchiVu::g_medidas.cortados; }
 extern "C" EMSCRIPTEN_KEEPALIVE uint8* vu_micro() { return V1().m_microMem; }
 // Los decimales que se quitan sumando un número enorme y volviéndolo a restar: la consola corta (v0.138.0). Cuatro maneras,
 // con el resultado de la consola, que Play! no da

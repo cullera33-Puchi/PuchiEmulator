@@ -82,6 +82,7 @@ interface ModuloPlay {
   _ps2_hz(): number
   _ps2_presentadas(): number
   _ps2_estado_resultado(): number
+  _ps2_estado_memoria(que: number, n: number): number
   _ps2_error(): number
   _ps2_carpeta_tarjetas(): number
   _ps2_ms_gs(): number
@@ -207,7 +208,8 @@ export function juntarSombreadores(usados: Uint8Array, previos: Uint8Array, vers
 const ALTO = 480
 /** Valores de sonido (estéreo intercalado) que se recogen como mucho por fotograma */
 const MAX_SONIDO = 96_000
-const RUTA_ESTADO = '/estado.p2s'
+/** Lo que mide cada trozo de un estado en la memoria del núcleo (SalidaEstado en main.cpp) */
+const TROZO_ESTADO = 1 << 20
 /** Las dos tarjetas, dentro de la carpeta de Play! */
 const TARJETAS = ['mc0', 'mc1']
 
@@ -479,6 +481,8 @@ export class NucleoPlay implements NucleoMotor {
       // KB del más grande (v0.163.0): de 98 para arriba, Safari lo deja en su nivel lento. Y cuántos ni recortados caben
       vuMayor: Math.round(l(33) / 1024),
       ...(l(32) ? { vuGrandes: l(32) } : {}),
+      // Pasos por fotograma entre los trozos de un programa partido porque no cabía (v0.165.0)
+      ...(l(34) ? { vuPasos: Math.round(d(34) / f) } : {}),
       // Del IOP (v0.102.0): bloques compilados desde que se abrió el juego; el resto se interpreta
       iopCompilados: l(20),
       // Y por regiones (v0.138.0): módulos creados desde que se abrió el juego, regiones que valen, KB y ms de traducir
@@ -993,6 +997,14 @@ export class NucleoPlay implements NucleoMotor {
     if (p.ahorrar(activo) !== antes) this.m._ps2_ajuste(33, p.paso)
   }
 
+  /**
+   * El ahorro automático por el calor (v0.165.0): un juego que espera a la pantalla dibuja todas las imágenes aunque se
+   * enseñe la mitad, y pierde fluidez sin trabajar menos (Jak and Daxter)
+   */
+  ahorroSirve(): boolean | undefined {
+    return this.pasoAuto?.suelto
+  }
+
   /** Para el registro: imágenes por segundo que hace el juego (las de la consola), las de más y lo que dura cada una */
   private medidaImagenes(f: number): Record<string, number> {
     if (!this.m._ps2_pasos) return {}
@@ -1175,26 +1187,85 @@ export class NucleoPlay implements NucleoMotor {
     return r
   }
 
-  guardarEstado(): Uint8Array | null {
-    if (this.m.ccall('ps2_estado_pedir', 'number', ['number', 'string'], [1, RUTA_ESTADO]) !== 0) return null
+  /**
+   * Los estados van por la memoria del núcleo, sin fichero (v0.165.0): con dos hilos, cada trozo de un fichero lo escribía
+   * este por encargo del procesador. El texto de más pone al día la vista de la memoria, que puede haber crecido en el otro
+   */
+  private memoriaEstado(que: number, n = 0): number {
+    return this.m.ccall('ps2_estado_memoria', 'number', ['number', 'number', 'string'], [que, n, 'x']) >>> 0
+  }
+
+  /**
+   * Un estado sin parar el juego (v0.165.0): el procesador solo copia el momento, y lo comprime después quien llame a
+   * `seguirEstado`. Comprimido de una vez, el juego perdía unas siete imágenes en cada guardado rápido
+   */
+  copiarEstado(): boolean {
+    this.acabarCopia()
+    if (this.m.ccall('ps2_estado_pedir', 'number', ['number', 'string'], [5, '']) !== 0) return false
     if (this.resultadoEstado() !== 0) {
-      this.borrar(RUTA_ESTADO)
-      return null
+      this.memoriaEstado(6)
+      return false
     }
+    this.copia = undefined
+    this.copiando = true
+    return true
+  }
+
+  seguirEstado(ms: number): Uint8Array | null | undefined {
+    if (!this.copiando) {
+      const hecha = this.copia ?? null
+      this.copia = undefined
+      return hecha
+    }
+    const r = this.memoriaEstado(5, ms)
+    if (r === 0) return undefined
+    this.copiando = false
+    const datos = r === 1 ? this.recogerEstado() : null
+    this.memoriaEstado(2)
+    return datos
+  }
+
+  /** Los dos caminos usan la misma memoria del núcleo: antes de otro estado, el que esté a medias se acaba y se guarda aquí */
+  private acabarCopia(): void {
+    if (this.copiando) this.copia = this.seguirEstado(60_000)
+  }
+  private copiando = false
+  private copia: Uint8Array | null | undefined
+
+  guardarEstado(): Uint8Array | null {
+    this.acabarCopia()
+    if (this.m.ccall('ps2_estado_pedir', 'number', ['number', 'string'], [1, '']) !== 0) return null
+    const bien = this.resultadoEstado() === 0
     try {
-      return this.m.FS.readFile(RUTA_ESTADO).slice()
+      return bien ? this.recogerEstado() : null
     } finally {
-      this.borrar(RUTA_ESTADO)
+      this.memoriaEstado(2)
     }
   }
 
+  private recogerEstado(): Uint8Array | null {
+    const total = this.memoriaEstado(0)
+    if (!total) return null
+    const datos = new Uint8Array(total)
+    for (let n = 0, donde = 0; donde < total; n++) {
+      const p = this.memoriaEstado(1, n)
+      if (!p) return null
+      const cuantos = Math.min(TROZO_ESTADO, total - donde)
+      datos.set(this.m.HEAPU8.subarray(p, p + cuantos), donde)
+      donde += cuantos
+    }
+    return datos
+  }
+
   cargarEstado(datos: Uint8Array): boolean {
-    this.m.FS.writeFile(RUTA_ESTADO, datos)
+    const p = this.memoriaEstado(3, datos.length)
+    if (!p) return false
     try {
-      if (this.m.ccall('ps2_estado_pedir', 'number', ['number', 'string'], [2, RUTA_ESTADO]) !== 0) return false
+      this.m.HEAPU8.set(datos, p)
+      if (this.m.ccall('ps2_estado_pedir', 'number', ['number', 'string'], [2, '']) !== 0) return false
       return this.resultadoEstado() === 0
     } finally {
-      this.borrar(RUTA_ESTADO)
+      this.memoriaEstado(4)
     }
   }
 

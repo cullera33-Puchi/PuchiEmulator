@@ -42,7 +42,8 @@ export interface ConexionMotor {
   fotogramas(p: PeticionFotogramas): Promise<ResultadoFotogramas>
   partidaSiCambia(depaso?: boolean): Promise<{ datos: Uint8Array; rtc?: Uint8Array } | null>
   sombreadoresSiCambian(): Promise<FicheroSombreadores[] | null>
-  guardarEstado(): Promise<{ datos: Uint8Array; captura?: ArrayBuffer } | null>
+  /** Con `pocoAPoco`, sin parar el juego donde el núcleo sepa (v0.165.0) */
+  guardarEstado(pocoAPoco?: boolean): Promise<{ datos: Uint8Array; captura?: ArrayBuffer } | null>
   cargarEstado(datos: Uint8Array): Promise<{ ok: boolean; imagenes: Imagenes | null }>
   deshacerCarga(): Promise<{ ok: boolean; imagenes: Imagenes | null }>
   irA(estado: Uint8Array, botones: number): Promise<Imagenes | null>
@@ -109,7 +110,7 @@ class ConexionLocal implements ConexionMotor {
   fotogramas = async (p: PeticionFotogramas) => this.usar().fotogramas(p)
   partidaSiCambia = async (depaso?: boolean) => this.usar().partidaSiCambia(depaso)
   sombreadoresSiCambian = async () => this.usar().sombreadoresSiCambian()
-  guardarEstado = async () => this.usar().guardarEstado()
+  guardarEstado = async (pocoAPoco?: boolean) => this.usar().guardarEstado(pocoAPoco)
   cargarEstado = async (datos: Uint8Array) => this.usar().cargarEstado(datos)
   deshacerCarga = async () => this.usar().deshacerCarga()
   irA = async (estado: Uint8Array, botones: number) => this.usar().irA(estado, botones)
@@ -340,7 +341,7 @@ class ConexionHilo implements ConexionMotor {
   fotogramas = (p: PeticionFotogramas) => this.h.llamar<ResultadoFotogramas>('fotogramas', [p])
   partidaSiCambia = (depaso?: boolean) => this.h.llamar<{ datos: Uint8Array; rtc?: Uint8Array } | null>('partidaSiCambia', [depaso])
   sombreadoresSiCambian = () => this.h.llamar<FicheroSombreadores[] | null>('sombreadoresSiCambian')
-  guardarEstado = () => this.h.llamar<{ datos: Uint8Array; captura?: ArrayBuffer } | null>('guardarEstado')
+  guardarEstado = (pocoAPoco?: boolean) => this.h.llamar<{ datos: Uint8Array; captura?: ArrayBuffer } | null>('guardarEstado', [pocoAPoco])
   cargarEstado = (datos: Uint8Array) => this.h.llamar<{ ok: boolean; imagenes: Imagenes | null }>('cargarEstado', [datos])
   deshacerCarga = () => this.h.llamar<{ ok: boolean; imagenes: Imagenes | null }>('deshacerCarga')
   irA = (estado: Uint8Array, botones: number) => this.h.llamar<Imagenes | null>('irA', [estado, botones], [estado.buffer as ArrayBuffer])

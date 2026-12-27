@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.165.0",
+    "fecha": "27/12/2026",
+    "cambios": [
+      "PlayStation 2: el guardado rápido ya no da un tirón. El juego sigue mientras se guarda.",
+      "Jak and Daxter: algo menos de trabajo para el iPhone en las escenas con más geometría.",
+      "El ahorro de batería automático ya no se pone en los juegos de PlayStation 2 donde quitaba fluidez sin ahorrar nada."
+    ]
+  },
+  {
     "version": "0.164.0",
     "fecha": "27/12/2026",
     "cambios": [

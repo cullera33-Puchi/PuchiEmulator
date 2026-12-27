@@ -234,6 +234,10 @@ export type NucleoMotor = Pick<
   Partial<Pick<Nucleo, 'avisoDibujo' | 'imagenDebajo' | 'videoDebajo' | 'imagenVista' | 'memoriaMb' | 'conFotos' | 'sacarFoto' | 'volverAFoto' | 'soltarFotos' | 'sinVer'>> & {
   /** Una promesa en la PS Vita (v0.94.0) */
   cargarDisco(...datos: Parameters<Nucleo['cargarDisco']>): boolean | Promise<boolean>
+  /** Un estado sin parar el juego (v0.165.0): copia el momento; false si no se puede. Se recoge con `seguirEstado` */
+  copiarEstado?(): boolean
+  /** Lo comprime durante unos `ms`: undefined si falta, null si no se ha podido */
+  seguirEstado?(ms: number): Uint8Array | null | undefined
   /** El disco, leído por adelantado en su propio hilo (v0.133.0). Antes de cargarlo */
   ponerLector?(l: LectorDisco): void
   /** Lo que ha trabajado cada hilo desde que se abrió el juego, en ms (v0.134.0); sin ello, lo que tarda cada tanda */

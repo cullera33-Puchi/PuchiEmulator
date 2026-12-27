@@ -21,6 +21,8 @@ const abre = async () => {
   const M = await crearBanco({ wasmBinary: leer(dir + '/banco.wasm'), print: (t) => { if (!callado && !/Registered|import table/.test(t)) di(t) }, printErr: di })
   M.FS.writeFile('/p.iso', leer('tests/fixtures/prueba-ps2.iso'))
   M._b_crear(); M.ccall('b_disco', 'number', ['string'], ['/p.iso'])
+  // VU_MAXIMO=2500: los programas se parten como si no cupieran en el nivel rápido de Safari (v0.163.0)
+  if (esNode && process.env.VU_MAXIMO) M._vu_maximo(+process.env.VU_MAXIMO)
   return M
 }
 ;(async () => {
@@ -49,8 +51,6 @@ const abre = async () => {
     M._vu_tops()
     if (esNode) require('fs').writeFileSync(fTop, Array.from({ length: n }, (_, i) => M._vu_top(i, -1)).join(' '))
   }
-  // VU_MAXIMO=30000: los programas se recortan como si no cupieran en el nivel rápido de Safari (v0.163.0)
-  if (esNode && process.env.VU_MAXIMO) M._vu_maximo(+process.env.VU_MAXIMO)
   if (a !== 'mide') M._vu_compara(6)
   if (a !== 'compara') {
     const veces = +b || 40, base = M._vu_mide(2, 40), suyo = M._vu_mide(0, veces) - base, propio = M._vu_mide(1, veces) - base

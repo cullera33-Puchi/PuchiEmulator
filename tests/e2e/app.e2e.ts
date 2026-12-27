@@ -1563,6 +1563,59 @@ test('un disco de varios ficheros se guarda en un .zip y se juega desde él, con
   expect(await discosEnLaApp(page)).toBe(1)
 })
 
+test('PlayStation 2: el guardado rápido no para el juego, y ni cargar ni salir enseguida lo pierden (v0.165.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(150_000)
+  const guardado = () =>
+    page.evaluate(async () => {
+      for (const { name } of await indexedDB.databases()) {
+        if (!name?.startsWith('puchiemulator')) continue
+        const bd = await new Promise<IDBDatabase>((r, e) => Object.assign(indexedDB.open(name), { onsuccess: (x: Event) => r((x.target as IDBOpenDBRequest).result), onerror: e }))
+        const todos = await new Promise<{ ranura: string; fecha: number; datos: ArrayBuffer; captura?: ArrayBuffer }[]>((r, e) =>
+          Object.assign(bd.transaction('estados').objectStore('estados').getAll(), { onsuccess: (x: Event) => r((x.target as IDBRequest).result), onerror: e }),
+        )
+        bd.close()
+        const e = todos.find((x) => x.ranura === 'rapida')
+        if (e) return { fecha: e.fecha, bytes: e.datos.byteLength, captura: e.captura?.byteLength ?? 0, cabeza: [...new Uint8Array(e.datos, 0, 4)] }
+      }
+      return null
+    })
+  await page.goto('/')
+  await selector(page).setInputFiles(rom('prueba-ps2.iso'))
+  await entrar(page, 'PlayStation 2')
+  const abrir = async () => {
+    await page.getByRole('button', { name: /^prueba-ps2, PlayStation 2/ }).first().click()
+    await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  }
+  await abrir()
+  const guardar = page.getByRole('button', { name: 'Guardar rápido', exact: true })
+  const cargar = page.getByRole('button', { name: 'Cargar rápido', exact: true })
+  await guardar.click()
+  await expect(page.getByText('Guardado rápido', { exact: true })).toBeVisible({ timeout: 20_000 })
+  const uno = await guardado()
+  expect(uno?.cabeza).toEqual([0x50, 0x4b, 3, 4])
+  expect(uno?.captura).toBeGreaterThan(100)
+  // Cargar sin esperar: el guardado de ahora, no el de antes
+  await guardar.click()
+  await cargar.click()
+  await expect(page.getByText('Guardado rápido cargado')).toBeVisible({ timeout: 20_000 })
+  const dos = await guardado()
+  expect(dos?.fecha).toBeGreaterThan(uno?.fecha ?? 0)
+  // Salir sin esperar: también se queda
+  await page.waitForTimeout(500)
+  await guardar.click()
+  await page.getByRole('button', { name: 'Menú', exact: true }).click()
+  await page.getByRole('button', { name: 'Salir a la biblioteca' }).click()
+  await expect(page.getByTestId('biblioteca')).toBeVisible({ timeout: 20_000 })
+  await expect.poll(async () => (await guardado())?.fecha ?? 0).toBeGreaterThan(dos?.fecha ?? 0)
+  // Y se vuelve a cargar al abrirlo otra vez
+  await abrir()
+  await cargar.click()
+  await expect(page.getByText('Guardado rápido cargado')).toBeVisible({ timeout: 20_000 })
+  const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
+  expect(registro).not.toMatch(/El emulador ha fallado|No se pudo/)
+})
+
 test('PlayStation 2 y GameCube se juegan desde un fichero de Archivos, sin copiarlo (v0.136.0)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', 'El WebKit de Linux no tiene OPFS')
   test.setTimeout(150_000)

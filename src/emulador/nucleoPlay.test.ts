@@ -1,3 +1,4 @@
+import { PasoImagenes } from './pasoImagenes'
 import { describe, expect, it, vi } from 'vitest'
 import { BOTON } from './botones'
 
@@ -483,6 +484,66 @@ describe('PlayStation 2 con dos hilos: tarjetas y estados (v0.60.0)', () => {
     estado = 3
     expect(() => n.guardarEstado()).toThrow(/a tiempo/)
     vi.unstubAllGlobals()
+  })
+
+  it('un estado se copia de una vez y se comprime a ratos; otro que llega en medio no lo estropea (v0.165.0)', () => {
+    const HEAPU8 = new Uint8Array(3 << 20)
+    const pasos: string[] = []
+    let faltan = 0
+    let total = 0
+    const llenar = (tam: number, valor: number) => {
+      total = tam
+      HEAPU8.fill(valor, 1 << 20, 3 << 20)
+    }
+    const m = {
+      HEAPU8,
+      _malloc: () => 8,
+      _ps2_error: () => 0,
+      _ps2_estado_resultado: () => 0,
+      ccall: (nombre: string, _r: string, _t: string[], [a, b]: [number, number]) => {
+        if (nombre === 'ps2_estado_pedir') {
+          pasos.push(`pedir ${a}`)
+          if (a === 5) faltan = 3
+          if (a === 1) llenar(10, 1)
+          return 0
+        }
+        if (a === 0) return total
+        if (a === 1) return b < 2 ? (b + 1) << 20 : 0
+        if (a === 5) {
+          // Sin prisa, un rato cada vez; si otro estado espera, entero
+          faltan = b > 1000 ? 0 : faltan - 1
+          if (faltan > 0) return 0
+          llenar((1 << 20) + 5, 7)
+          return 1
+        }
+        if (a === 2) total = 0
+        return 0
+      },
+    }
+    const Clase = NucleoPlay as unknown as new (m: unknown, lienzo: unknown, hilos: 1 | 2) => NucleoPlay
+    const n = new Clase(m, { addEventListener: () => undefined, getContext: () => null }, 1)
+    expect(n.copiarEstado()).toBe(true)
+    expect([n.seguirEstado(3), n.seguirEstado(3)]).toEqual([undefined, undefined])
+    const uno = n.seguirEstado(3)
+    expect([uno?.length, uno?.[0], uno?.[(1 << 20) + 4]]).toEqual([(1 << 20) + 5, 7, 7])
+    // Otro estado de una vez con la copia a medias: los dos salen enteros
+    expect(n.copiarEstado()).toBe(true)
+    expect(n.seguirEstado(3)).toBeUndefined()
+    expect(n.guardarEstado()).toEqual(new Uint8Array(10).fill(1))
+    expect(n.seguirEstado(3)?.length).toBe((1 << 20) + 5)
+    expect(pasos).toEqual(['pedir 5', 'pedir 5', 'pedir 1'])
+  })
+
+  it('el ahorro por el calor no sirve en un juego que espera a la pantalla (v0.165.0)', () => {
+    const Clase = NucleoPlay as unknown as new (m: unknown, lienzo: unknown, hilos: 1 | 2) => NucleoPlay
+    const n = new Clase({ HEAPU8: new Uint8Array(8), _malloc: () => 8, _ps2_error: () => 0, _ps2_ajuste: () => undefined }, { addEventListener: () => undefined, getContext: () => null }, 1)
+    expect(n.ahorroSirve()).toBeUndefined()
+    const paso = new PasoImagenes()
+    Object.assign(n, { pasoAuto: paso })
+    for (let i = 0; i < 5; i++) paso.tanda({ imagenes: 100, repetidas: 0, carga: 0.7 })
+    expect(n.ahorroSirve()).toBe(false)
+    for (let i = 0; i < 5; i++) paso.tanda({ imagenes: 200, repetidas: 100, carga: 0.7 })
+    expect(n.ahorroSirve()).toBe(true)
   })
 
   it('los sombreadores del juego se guardan y se piden al abrirlo la vez siguiente (v0.147.0)', async () => {

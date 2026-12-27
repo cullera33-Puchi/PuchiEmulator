@@ -1778,7 +1778,16 @@ export class Sesion {
   private msUltimoCambio = 0
   private toquesSinCambio = 0
 
-  async guardarEstado(ranura: Ranura): Promise<boolean> {
+  guardarEstado(ranura: Ranura): Promise<boolean> {
+    const guardado = this.guardarEstadoAhora(ranura)
+    if (ranura !== 'auto') this.guardadoEnCurso = guardado.catch(() => false)
+    return guardado
+  }
+
+  /** El último guardado que ha pedido el usuario: cargar y cerrar esperan a que esté escrito (v0.165.0) */
+  private guardadoEnCurso: Promise<unknown> = Promise.resolve()
+
+  private async guardarEstadoAhora(ranura: Ranura): Promise<boolean> {
     if (this.roto || this.cerrada || !this.motor) return false
     // PS Vita (v0.94.0): no se puede guardar el momento; solo la partida del juego
     if (SISTEMAS[this.o.juego.sistema].sinEstados) return false
@@ -1801,11 +1810,14 @@ export class Sesion {
       await guardarEstado({ id: this.o.juego.id, ranura, datos: tomado, fecha: Date.now(), ...(disco ? { disco } : {}) })
       return true
     }
-    const r = await this.motor.guardarEstado()
+    // PlayStation 2 (v0.165.0): el juego sigue mientras se comprime, así que la imagen se toma antes
+    const pocoAPoco = this.o.juego.sistema === 'ps2' && ranura !== 'auto'
+    const imagen = pocoAPoco ? capturaDelLienzo(this.o.lienzo, this.miniaturaFija()) : undefined
+    const r = await this.motor.guardarEstado(pocoAPoco)
     if (!r || this.roto) return false
     // Nintendo 64: el motor no tiene la imagen (la dibuja el núcleo), se toma la que se ve. No en el
     // estado «auto», que no se enseña: al pasar a segundo plano, iOS da poco tiempo (v0.36.0)
-    const captura = r.captura ?? (ranura === 'auto' ? undefined : await capturaDelLienzo(this.o.lienzo, this.miniaturaFija()))
+    const captura = r.captura ?? (ranura === 'auto' ? undefined : await (imagen ?? capturaDelLienzo(this.o.lienzo, this.miniaturaFija())))
     const datos = buferDe(r.datos)
     // PlayStation con varios discos (v0.47.0): el disco puesto va con el estado
     const disco = this.discoPuesto
@@ -1846,6 +1858,7 @@ export class Sesion {
 
   async cargarEstado(ranura: Ranura): Promise<boolean> {
     if (this.roto || this.cerrada || this.cierre || !this.motor) return false
+    await this.guardadoEnCurso
     const estado = await leerEstado(this.o.juego.id, ranura)
     if (!estado) return false
     // El disco del estado se pone antes de cargarlo (v0.47.0); con «Deshacer», vuelve el de antes
@@ -2104,7 +2117,7 @@ export class Sesion {
   /** Al pasar a segundo plano: partida y estado «auto» al iPhone. */
   async guardarTodo(): Promise<void> {
     if (this.cerrada) return
-    await Promise.all([this.guardarPartidaSiCambia(), this.guardarSombreadoresSiCambian(), this.guardarEstado('auto').catch(() => false), this.guardarTiempo()])
+    await Promise.all([this.guardarPartidaSiCambia(), this.guardarSombreadoresSiCambian(), this.guardarEstado('auto').catch(() => false), this.guardadoEnCurso, this.guardarTiempo()])
   }
 
   cerrar(): Promise<void> {

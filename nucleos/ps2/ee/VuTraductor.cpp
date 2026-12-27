@@ -304,6 +304,7 @@ namespace PuchiVu
 	struct Bloque
 	{
 		Clave k;
+		bool corta = false;	//aquí se sale: sigue otro programa (v0.165.0)
 		u32 fin = 0;	//dirección de detrás
 		u32 ciclos = 0;
 		std::vector<Ir> ir;
@@ -431,6 +432,7 @@ namespace PuchiVu
 
 	//Safari no pasa a su nivel rápido las funciones de más de 100.000 bytes
 	size_t g_maximoBytes = 95000;
+	static bool g_partidos = true;
 	//Tope de lo traducido a la vez: el código que genera el navegador ocupa varias veces más
 	static constexpr size_t MAXIMO_VIVO = 12 * 1024 * 1024;
 
@@ -442,7 +444,7 @@ namespace PuchiVu
 		g_vaciados++;
 	}
 
-	static Unidad* TraduceUnidad(u32 pc, bool conVistos = true, bool conEnlaces = true, bool conEntrada = true, u32 minimo = 0)
+	static Unidad* TraduceUnidad(u32 pc, bool conVistos = true, bool conEnlaces = true, bool conEntrada = true, u32 minimo = 0, size_t maxBloques = 0)
 	{
 		const double antes = emscripten_get_now();
 		auto u = std::make_unique<Unidad>();
@@ -451,10 +453,11 @@ namespace PuchiVu
 		t.conEnlaces = conEnlaces;
 		t.conEntrada = conEntrada;
 		t.minimo = minimo;
+		t.maxBloques = maxBloques;
 		if(!t.Prepara())
 		{
 			//Puede que un destino de otro momento ya no sea código
-			if(conVistos && !g_vistos.empty()) return TraduceUnidad(pc, false, conEnlaces, conEntrada, minimo);
+			if(conVistos && !g_vistos.empty()) return TraduceUnidad(pc, false, conEnlaces, conEntrada, minimo, maxBloques);
 			u->porQueNo = t.porQueNo;
 		}
 		else
@@ -462,13 +465,18 @@ namespace PuchiVu
 			Codigo m;
 			t.Genera(m);
 			//Guardar en cada salida ocupa: si es mucho, todo al final
-			if(t.entrada && t.guardados * 8 > m.b.size() / 6) return TraduceUnidad(pc, conVistos, conEnlaces, false, minimo);
+			if(t.entrada && t.guardados * 8 > m.b.size() / 6) return TraduceUnidad(pc, conVistos, conEnlaces, false, minimo, maxBloques);
 			//Demasiado grande: sin una copia de cada subrutina por llamada; si no basta (v0.163.0), con lo que se guarda en cada
 			//salida todo al final y, después, dejando fuera los destinos que menos salen, que siguen por su propio programa
 			if(m.b.size() > g_maximoBytes)
 			{
 				if(conEnlaces) return TraduceUnidad(pc, conVistos, false, conEntrada, minimo);
-				if(t.entrada) return TraduceUnidad(pc, conVistos, false, false, minimo);
+				if(t.entrada) return TraduceUnidad(pc, conVistos, false, false, minimo, maxBloques);
+				if(g_partidos)
+				{
+					const size_t menos = std::min(t.B.size() - 1, t.B.size() * g_maximoBytes / m.b.size() * 9 / 10);
+					if(menos >= 8 && (!maxBloques || menos < maxBloques)) return TraduceUnidad(pc, conVistos, false, false, minimo, menos);
+				}
 				if(conVistos && !g_vistos.empty())
 				{
 					u32 mas = 0;
@@ -506,13 +514,13 @@ namespace PuchiVu
 			u->clip = t.escribeClip;
 			u->mac = t.escribeMac;
 		}
-		if((t.leeMac || t.porQueNo) && !g_leeMacEntrada)
+		if((t.leeMac || t.porQueNo || t.cortados) && !g_leeMacEntrada)
 		{
 			//Hasta ahora nadie leía las banderas del microprograma anterior: los traducidos no las guardan
 			g_leeMacEntrada = true;
 			Suelta(*u);
 			Vacia();
-			return TraduceUnidad(pc, conVistos, conEnlaces, conEntrada, minimo);
+			return TraduceUnidad(pc, conVistos, conEnlaces, conEntrada, minimo, maxBloques);
 		}
 		u->tramos = t.Tramos();
 		for(auto& [a, b] : u->tramos) u->codigo.insert(u->codigo.end(), g_micro + a, g_micro + b);
@@ -570,8 +578,10 @@ namespace PuchiVu
 	}
 	void Ajusta(int clave, int valor)
 	{
-		bool* const que[6] = {&g_banderas, &g_carriles, &g_direcciones, &g_limites, &g_entrada, &g_cortes};
-		if(clave < 90 || clave > 95 || *que[clave - 90] == (valor != 0)) return;
+		bool* const que[7] = {&g_banderas, &g_carriles, &g_direcciones, &g_limites, &g_entrada, &g_cortes, &g_partidos};
+		if(clave == 112) clave = 96;
+		else if(clave > 95) return;
+		if(clave < 90 || *que[clave - 90] == (valor != 0)) return;
 		*que[clave - 90] = valor != 0;
 		for(auto& una : g_las)
 		{
@@ -692,6 +702,7 @@ namespace PuchiVu
 				g_medidas.saltos++;
 				if(primera) primera->salidas++;
 			}
+			else if(!(r & 2)) g_medidas.cortados++;
 			if((r & 2) || ciclos > static_cast<u32>(CICLOS_MAXIMO) * 2) { *terminado = false; break; }
 			u = Busca(pc);
 			if(vaciados != g_vaciados) primera = nullptr;

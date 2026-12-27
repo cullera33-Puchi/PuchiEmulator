@@ -35,6 +35,8 @@ function firmaSombreadores(lista: Uint8Array[]): string {
 
 /** Cada cuántos fotogramas se guarda un estado para rebobinar (unos 6 por segundo) */
 const FOTOGRAMAS_POR_ESTADO = 10
+/** Lo que se comprime de un estado cada vez, sin que se note en el juego (v0.165.0) */
+const MS_RATO_ESTADO = 3
 
 export interface ConfigMotor {
   nucleo: NombreNucleo
@@ -733,9 +735,11 @@ export class Motor {
     return !!this.ultimaPartida && iguales(this.ultimaPartida, datos)
   }
 
-  async guardarEstado(): Promise<{ datos: Uint8Array; captura?: ArrayBuffer } | null> {
+  async guardarEstado(pocoAPoco = false): Promise<{ datos: Uint8Array; captura?: ArrayBuffer } | null> {
     this.unico?.asentar()
-    const datos = this.nucleo.guardarEstado()
+    const poco = pocoAPoco ? await this.estadoPocoAPoco() : null
+    if (this.descargado) return null
+    const datos = poco ?? this.nucleo.guardarEstado()
     if (!datos) return null
     // Como mucho un segundo: el estado no espera a esto
     await Promise.race([this.guardarLoAprendido(), new Promise((r) => setTimeout(r, 1000))])
@@ -743,6 +747,29 @@ export class Motor {
     const captura = v ? await this.pintor.captura(v.datos, v.ancho, v.alto, this.disposicion) : undefined
     return { datos, captura }
   }
+
+  /**
+   * El estado sin parar el juego (v0.165.0, PlayStation 2): el núcleo copia el momento y aquí se comprime a ratos de unos
+   * milisegundos, entre fotograma y fotograma. Null si no se puede, y entonces se guarda de una vez
+   */
+  private async estadoPocoAPoco(): Promise<Uint8Array | null> {
+    const n = this.nucleo
+    const antes = this.estadoEnCurso
+    let acaba = () => {}
+    this.estadoEnCurso = new Promise((r) => (acaba = r))
+    try {
+      await antes
+      if (this.descargado || !n.copiarEstado?.() || !n.seguirEstado) return null
+      for (;;) {
+        await new Promise((r) => setTimeout(r, 0))
+        const datos = n.seguirEstado(MS_RATO_ESTADO)
+        if (datos !== undefined) return this.descargado ? null : datos
+      }
+    } finally {
+      acaba()
+    }
+  }
+  private estadoEnCurso: Promise<void> = Promise.resolve()
 
   /**
    * PlayStation 2 (v0.115.0): lo que el traductor ha aprendido del código, con cada estado (también el de salir) y

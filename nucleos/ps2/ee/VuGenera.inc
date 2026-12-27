@@ -10,6 +10,8 @@
 	public:
 		bool conEnlaces = true, conEntrada = true;
 		u32 minimo = 0;	//de los destinos vistos, solo los que han salido al menos estas veces (v0.163.0)
+		size_t maxBloques = 0;	//desde aquí, los bloques a los que se llega sin nada a medias van en otro programa (v0.165.0)
+		bool cortados = false;
 		bool entrada = false;	//lo que solo hace falta al acabar se guarda antes (Guardados)
 		u32 guardados = 0;	//cuántas veces, en todo el módulo
 		Traduccion(u32 pc, bool conVistos) : pc0(pc), vistos(conVistos) { par.resize(g_tam / 8); }
@@ -98,7 +100,18 @@
 			indice.emplace(k, n);
 			B.emplace_back();
 			B.back().k = k;
+			//Programa demasiado grande: a partir de aquí sigue por el suyo, pero solo donde no queda nada a medias (v0.165.0)
+			if(maxBloques && B.size() > maxBloques && Limpia(k)) B.back().corta = true;
 			return n;
+		}
+
+		static bool Limpia(const Clave& k)
+		{
+			if(k.q || k.p || k.nM || k.nC || k.entero || k.enlace) return false;
+			for(auto& w : k.fmac)
+				for(u32 x : w)
+					if(x) return false;
+			return true;
 		}
 
 		//Dirección de detrás del bloque
@@ -206,6 +219,13 @@
 			nuevo.k = e;
 			nuevo.nV = V_LIBRE;
 			nuevo.nS = S_LIBRE;
+			if(B[k].corta)
+			{
+				nuevo.corta = nuevo.acaba = true;
+				cortados = true;
+				B[k] = std::move(nuevo);
+				return;
+			}
 			const u32 pc = e.pc, fin = Fin(pc);
 			nuevo.fin = fin;
 			if(fin > g_tam) { porQueNo = "se sale de la memoria"; return; }
@@ -2772,7 +2792,8 @@
 			{
 				Descuenta();
 				//Sigue por aquí si el siguiente programa se lanza sin dirección
-				if(x.destino >= 0) c.Lee(LocalS(x.destino));
+				if(x.corta) c.I(x.k.pc | 1);
+				else if(x.destino >= 0) c.Lee(LocalS(x.destino));
 				else if(x.salta) c.I(x.saltaA);
 				else
 				{

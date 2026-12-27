@@ -93,7 +93,7 @@ const metodos: Record<string, (...args: never[]) => unknown> = {
   fotogramas: (p: PeticionFotogramas) => usar().fotogramas(p),
   partidaSiCambia: (depaso?: boolean) => usar().partidaSiCambia(depaso),
   sombreadoresSiCambian: () => usar().sombreadoresSiCambian(),
-  guardarEstado: () => usar().guardarEstado(),
+  guardarEstado: (pocoAPoco?: boolean) => usar().guardarEstado(pocoAPoco),
   cargarEstado: (datos: Uint8Array) => {
     const m = usar()
     return conImagen(m, m.cargarEstado(datos))
