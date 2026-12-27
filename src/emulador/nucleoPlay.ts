@@ -476,6 +476,9 @@ export class NucleoPlay implements NucleoMotor {
       // De la VU0, la del procesador principal (v0.148.0)
       vu0Propios: Math.round(d(7) / f),
       vuSaltos: Math.round(d(6) / f),
+      // KB del más grande (v0.163.0): de 98 para arriba, Safari lo deja en su nivel lento. Y cuántos ni recortados caben
+      vuMayor: Math.round(l(33) / 1024),
+      ...(l(32) ? { vuGrandes: l(32) } : {}),
       // Del IOP (v0.102.0): bloques compilados desde que se abrió el juego; el resto se interpreta
       iopCompilados: l(20),
       // Y por regiones (v0.138.0): módulos creados desde que se abrió el juego, regiones que valen, KB y ms de traducir

@@ -1,7 +1,7 @@
 // Banco de la VU1: repite los microprogramas grabados en una captura con Play! y con el traductor propio
 #include "VuTraductor.h"
 #include "ee/Vif1.h"
-namespace PuchiVu { extern int g_prueba; void MuestraPerfil(int); extern uint32_t g_desnormalizados; extern std::vector<uint32_t>* g_tops; }
+namespace PuchiVu { extern int g_prueba; extern size_t g_maximoBytes; void MuestraPerfil(int); extern uint32_t g_desnormalizados; extern std::vector<uint32_t>* g_tops; }
 struct Prog { uint32 dir; const uint8* estado; const uint8* mem; const uint8* micro; uint32 us, ciclos; uint32 top = 0, itop = 0; bool sabe = false; };
 static std::vector<Prog> progs;
 static const uint8* microAhora = nullptr;
@@ -213,6 +213,7 @@ EMSCRIPTEN_KEEPALIVE uint32 vu_repite(int modo, int veces)
 	return ::g_puchiCiclosVu1.load() - c;
 }
 EMSCRIPTEN_KEEPALIVE void vu_prueba(int v) { PuchiVu::g_prueba = v; }
+EMSCRIPTEN_KEEPALIVE void vu_maximo(int n) { PuchiVu::g_maximoBytes = static_cast<size_t>(n); }
 // Un programa grabado, y lo que manda a la GS: cada envío, la dirección y la memoria entera de ese momento (v0.133.0)
 static std::vector<uint8> enviado;
 EMSCRIPTEN_KEEPALIVE int vu_envia(int i, int propio)

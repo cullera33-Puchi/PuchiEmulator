@@ -465,6 +465,9 @@ extern "C" EMSCRIPTEN_KEEPALIVE double ps2_traductor(int cual)
 	case 30: return m.copias;
 	// Programas de la VU0, la del procesador principal, hechos con el traductor propio (v0.148.0)
 	case 31: return v.deVu0;
+	// De la VU (v0.163.0): los que no caben en el nivel rápido de Safari y los bytes del más grande
+	case 32: return v.grandes;
+	case 33: return v.mayor;
 	// El IOP por regiones (v0.138.0): módulos creados, regiones puestas, KB, ms de traducir y bloques interpretados
 	case 70: return PuchiIop::g_medidas.modulos;
 	case 71: return PuchiIop::g_medidas.vivas;

@@ -14,6 +14,8 @@ namespace PuchiVu
 		uint32_t unidades = 0;		//microprogramas traducidos
 		uint32_t programas = 0;		//ejecutados aquí
 		uint32_t deVu0 = 0;			//de la VU0, ejecutados aquí (v0.148.0)
+		uint32_t grandes = 0;		//los que ni recortados caben en el nivel rápido de Safari (v0.163.0)
+		uint32_t mayor = 0;			//bytes del más grande
 		uint32_t dePlay = 0;		//los que hace Play!
 		uint32_t saltos = 0;		//salidas a destinos sin traducir de saltos por registro
 		uint32_t pares = 0;			//parejas de instrucciones traducidas

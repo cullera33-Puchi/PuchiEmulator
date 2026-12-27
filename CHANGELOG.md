@@ -1,5 +1,15 @@
 # Cambios
 
+## 0.163.0 (27/12/2026)
+
+La geometría de Gran Turismo 4 (PlayStation 2), a partir del registro de una carrera del usuario del 27/12.
+
+- En esa carrera, cada programa de la VU1 tardaba 2,3 microsegundos; en otra del 26/12 con el mismo trabajo, 0,95. Son unos 2 ms por campo. El traductor de la VU1 no había cambiado: lo que cambia es el tamaño del programa, que crece durante la partida al añadirle los destinos de sus saltos. En esta carrera, los últimos ocupaban 107.000 bytes de media, y Safari deja en su nivel lento las funciones de WebAssembly de más de 100.000.
+- El traductor ya rehacía los de más de 95.000 bytes sin copias de las subrutinas, pero si aun así no cabían los usaba igual. Ahora sigue recortando: lo que se guarda en cada salida pasa al final y, si no basta, quedan fuera los destinos que menos salen, que siguen por su propio programa.
+- Las constantes van detrás de las demás variables y sin reservar cien huecos: el mismo programa ocupa un 6 % menos.
+- Con una captura del juego y el motor de Safari en Linux, la geometría entera tarda un 32 % más si los programas grandes se quedan en el nivel lento; recortados, lo mismo que antes de pasarse. El resultado es idéntico al de Play! en capturas de Gran Turismo 4, Need for Speed, Jak and Daxter y Burnout 3, también con el recorte forzado a 30.000 y a 12.000 bytes, y en 4.500 programas al azar salen las mismas diferencias conocidas que con el núcleo anterior.
+- «Rendimiento» lleva `vuMayor` (KB del más grande) y `vuGrandes` (los que ni recortados caben). La ganancia en el iPhone está calculada con los registros, no medida.
+
 ## 0.162.0 (26/12/2026)
 
 El mar de Jak and Daxter (PlayStation 2), a partir de una captura del usuario del 26/12 («creo que el agua se ve un poco rara»).

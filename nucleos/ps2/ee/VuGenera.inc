@@ -9,6 +9,7 @@
 	{
 	public:
 		bool conEnlaces = true, conEntrada = true;
+		u32 minimo = 0;	//de los destinos vistos, solo los que han salido al menos estas veces (v0.163.0)
 		bool entrada = false;	//lo que solo hace falta al acabar se guarda antes (Guardados)
 		u32 guardados = 0;	//cuántas veces, en todo el módulo
 		Traduccion(u32 pc, bool conVistos) : pc0(pc), vistos(conVistos) { par.resize(g_tam / 8); }
@@ -375,7 +376,7 @@
 			std::vector<u32> aDonde;
 			if(porRegistro && !acaba && vistos)
 				for(auto& v : g_vistos)
-					if(v.sitio == nuevo.sitio && v.codigoSitio == Pareja64(v.sitio) && v.codigoDestino == Pareja64(v.destino) && aDonde.size() < 12) aDonde.push_back(v.destino);
+					if(v.sitio == nuevo.sitio && v.codigoSitio == Pareja64(v.sitio) && v.codigoDestino == Pareja64(v.destino) && v.veces >= minimo && aDonde.size() < 12) aDonde.push_back(v.destino);
 			const bool fuera = acaba || (porRegistro && aDonde.empty());
 			auto alguno = [&](int ciclos, Que que) {
 				if(fuera) return false;
@@ -1858,11 +1859,14 @@
 
 		Codigo c;
 		std::vector<std::pair<char, s32>> etiquetas;	//'B' bucle, 'M' mezcla, 'S' salida, 'I' condición
-		enum : u32 { L_TOP = 0, L_ITOP = 1, L_MEM = 2, L_EST = 3, L_SIG = 4, L_CUENTA = 5, L_MESA = 6, L_CTES = 7, MAX_CTES = 100, L_S = L_CTES + MAX_CTES };
+		enum : u32 { L_TOP = 0, L_ITOP = 1, L_MEM = 2, L_EST = 3, L_SIG = 4, L_CUENTA = 5, L_MESA = 6, L_S = 7, MAX_CTES = 100 };
 		u32 nS = 0, nV = 0;
 		u32 LocalS(s16 s) const { return s >= S_Q && s <= S_PH ? L_S + nS + static_cast<u32>(s - S_Q) : L_S + static_cast<u32>(s); }
 		u32 LocalV(s16 v) const { return L_S + nS + 4 + static_cast<u32>(v); }
 		u32 LocalLargo() const { return L_S + nS + 4 + nV + 3; }
+		//Al final (v0.163.0): delante, con su sitio reservado, casi todas las demás variables pasaban de la 127 y cada uso
+		//ocupaba un byte más, con lo que los programas grandes no cabían en el nivel rápido de Safari
+		u32 LocalCte(size_t i) const { return LocalLargo() + 1 + static_cast<u32>(i); }
 
 		bool sabeI = false;
 		u32 valorI = 0;
@@ -1909,7 +1913,7 @@
 				if(i == MAX_CTES) { c.Vector(lo, hi); return; }
 				constantes.push_back({lo, hi});
 			}
-			c.Lee(L_CTES + static_cast<u32>(i));
+			c.Lee(LocalCte(i));
 		}
 		void Splat(u32 x) { const u64 y = x | (static_cast<u64>(x) << 32); Constante2(y, y); }
 		static u32 Recorta(u32 x)
@@ -2920,16 +2924,16 @@
 			Codigo f;
 			f.U(6);
 			f.U(3); f.O(I32);
-			f.U(MAX_CTES); f.O(V128);
 			f.U(nS); f.O(I32);
 			f.U(4); f.O(F32);
 			f.U(nV + 3); f.O(V128);
 			f.U(1); f.O(I64);
+			f.U(static_cast<u32>(constantes.size())); f.O(V128);
 			Codigo ctes;
 			for(size_t i = 0; i < constantes.size(); i++)
 			{
 				ctes.Vector(constantes[i].first, constantes[i].second);
-				ctes.Pon(L_CTES + static_cast<u32>(i));
+				ctes.Pon(LocalCte(i));
 			}
 			f.Mete(ctes);
 			Pistas(m, {{&c, static_cast<u32>(f.b.size())}}, 1);

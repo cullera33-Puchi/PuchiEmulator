@@ -351,7 +351,7 @@ namespace PuchiVu
 	struct Cuenta { u32 traducciones = 0, usos = 0; };
 
 	//Destinos vistos de cada salto por registro, con el código que había (la memoria de microprogramas cambia)
-	struct Visto { u32 sitio, destino; u64 codigoSitio, codigoDestino; };
+	struct Visto { u32 sitio, destino; u64 codigoSitio, codigoDestino; u32 veces; };
 
 	//Lo de cada una de las dos VU (v0.148.0). La VU0, la del procesador principal, tiene 4 KB de programas y 4 de datos
 	struct Una
@@ -389,9 +389,9 @@ namespace PuchiVu
 	}
 	static void Apunta(u32 sitio, u32 destino)
 	{
-		const Visto v = {sitio, destino, Pareja64(sitio), Pareja64(destino)};
+		const Visto v = {sitio, destino, Pareja64(sitio), Pareja64(destino), 1};
 		for(auto& x : g_vistos)
-			if(x.sitio == v.sitio && x.destino == v.destino && x.codigoSitio == v.codigoSitio && x.codigoDestino == v.codigoDestino) return;
+			if(x.sitio == v.sitio && x.destino == v.destino && x.codigoSitio == v.codigoSitio && x.codigoDestino == v.codigoDestino) { x.veces++; return; }
 		if(g_vistos.size() < 2000) g_vistos.push_back(v);
 	}
 
@@ -430,7 +430,7 @@ namespace PuchiVu
 	}
 
 	//Safari no pasa a su nivel rápido las funciones de más de 100.000 bytes
-	static constexpr size_t MAXIMO_BYTES = 95000;
+	size_t g_maximoBytes = 95000;
 	//Tope de lo traducido a la vez: el código que genera el navegador ocupa varias veces más
 	static constexpr size_t MAXIMO_VIVO = 12 * 1024 * 1024;
 
@@ -442,7 +442,7 @@ namespace PuchiVu
 		g_vaciados++;
 	}
 
-	static Unidad* TraduceUnidad(u32 pc, bool conVistos = true, bool conEnlaces = true, bool conEntrada = true)
+	static Unidad* TraduceUnidad(u32 pc, bool conVistos = true, bool conEnlaces = true, bool conEntrada = true, u32 minimo = 0)
 	{
 		const double antes = emscripten_get_now();
 		auto u = std::make_unique<Unidad>();
@@ -450,10 +450,11 @@ namespace PuchiVu
 		Traduccion t(pc, conVistos);
 		t.conEnlaces = conEnlaces;
 		t.conEntrada = conEntrada;
+		t.minimo = minimo;
 		if(!t.Prepara())
 		{
 			//Puede que un destino de otro momento ya no sea código
-			if(conVistos && !g_vistos.empty()) return TraduceUnidad(pc, false, conEnlaces, conEntrada);
+			if(conVistos && !g_vistos.empty()) return TraduceUnidad(pc, false, conEnlaces, conEntrada, minimo);
 			u->porQueNo = t.porQueNo;
 		}
 		else
@@ -461,9 +462,22 @@ namespace PuchiVu
 			Codigo m;
 			t.Genera(m);
 			//Guardar en cada salida ocupa: si es mucho, todo al final
-			if(t.entrada && t.guardados * 8 > m.b.size() / 6) return TraduceUnidad(pc, conVistos, conEnlaces, false);
-			//Demasiado grande: sin una copia de cada subrutina por llamada
-			if(conEnlaces && m.b.size() > MAXIMO_BYTES) return TraduceUnidad(pc, conVistos, false, conEntrada);
+			if(t.entrada && t.guardados * 8 > m.b.size() / 6) return TraduceUnidad(pc, conVistos, conEnlaces, false, minimo);
+			//Demasiado grande: sin una copia de cada subrutina por llamada; si no basta (v0.163.0), con lo que se guarda en cada
+			//salida todo al final y, después, dejando fuera los destinos que menos salen, que siguen por su propio programa
+			if(m.b.size() > g_maximoBytes)
+			{
+				if(conEnlaces) return TraduceUnidad(pc, conVistos, false, conEntrada, minimo);
+				if(t.entrada) return TraduceUnidad(pc, conVistos, false, false, minimo);
+				if(conVistos && !g_vistos.empty())
+				{
+					u32 mas = 0;
+					for(auto& v : g_vistos) mas = std::max(mas, v.veces);
+					if(minimo <= mas) return TraduceUnidad(pc, true, false, false, minimo ? minimo * 4 : 2);
+				}
+				g_medidas.grandes++;
+			}
+			g_medidas.mayor = std::max(g_medidas.mayor, static_cast<u32>(m.b.size()));
 			const double antesModulo = emscripten_get_now();
 			int libre = -1;
 			if(!g_libres.empty()) { libre = static_cast<int>(g_libres.back()); g_libres.pop_back(); }
@@ -498,7 +512,7 @@ namespace PuchiVu
 			g_leeMacEntrada = true;
 			Suelta(*u);
 			Vacia();
-			return TraduceUnidad(pc, conVistos, conEnlaces, conEntrada);
+			return TraduceUnidad(pc, conVistos, conEnlaces, conEntrada, minimo);
 		}
 		u->tramos = t.Tramos();
 		for(auto& [a, b] : u->tramos) u->codigo.insert(u->codigo.end(), g_micro + a, g_micro + b);
