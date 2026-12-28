@@ -2252,6 +2252,58 @@ def _ps2_niveles() -> bytes:
         + _ps2_ad([(0x34, miptbp1)] + lista + [(0x14, 0x60), (0x00, 6)], eop=True)
 
 
+# Los brillos que miran el alfa que ha dejado el dibujo anterior (v0.170.0), como los jugadores de NBA Street Vol. 2: cada pieza
+# va mezclada, con su textura y escribiendo el alfa aunque no pase la prueba, y otra vez entera con otro color, solo donde el
+# bit 7 de ese alfa está puesto (o no). La app leía una copia de la imagen para cada brillo; ahora lee otra vez la textura de la
+# pieza. Tres franjas: en la de arriba, el brillo verde tapa la mitad roja y no la otra; en la del centro lo mismo con el bit a
+# cero, en tira, con la textura recortada y la Q a la mitad; en la de abajo la pieza es transparente del todo, deja el alfa a
+# cero sobre un fondo verde y el brillo, rojo, no se tiene que ver (antes se veía)
+def _ps2_pareja() -> bytes:
+    paleta = struct.pack('<IIIII', 0x800000FF, 0x7F00FF00, 0x8000FF00, 0x7F0000FF, 0x000000FF).ljust(1024, b'\0')
+    indices = bytes(min(x // 12, 4) for y in range(64) for x in range(64))
+    bloque, clut = PS2_BLOQUE_TEXTURAS, PS2_BLOQUE_TEXTURAS + 32
+    tex0 = bloque | 1 << 14 | 0x13 << 20 | 6 << 26 | 6 << 30 | 1 << 34 | clut << 37 | 1 << 61
+    q = lambda x: struct.unpack('<I', struct.pack('<f', x))[0]
+    verde, rojo = 0x8000FF00, 0x800000FF
+    def pieza(x0: int, y0: int, x1: int, y1: int, color: int, franja: int = -1, de: float = 1.0, tira: bool = False) -> list:
+        esquinas = [(x0, y0), (x1, y0), (x0, y1), (x1, y1)]
+        lista = [(0x00, (4 if tira else 3) | 1 << 3 | (1 << 4 | 1 << 6 if franja >= 0 else 0))]
+        for i in ((0, 1, 2, 3) if tira else (0, 1, 2, 1, 2, 3)):
+            x, y = esquinas[i]
+            s = (12 * franja + (8 if x == x1 else 4)) / 64
+            lista += [(0x01, color | q(de) << 32), (0x02, q(s * de) | q((0.75 if y == y1 else 0.25) * de) << 32), (0x05, y << 20 | x << 4 | 5 << 32)]
+        return lista
+    normal = 0x80808080
+    lista = [(0x4E, 140), (0x47, 0x30000), (0x00, 6), (0x01, 0x80800020 | q(1) << 32), (0x05, 0), (0x05, (448 << 4) << 16 | 640 << 4),
+             (0x06, tex0), (0x14, 0x60), (0x42, 0x44), (0x08, 0),
+             (0x47, 0x5140D), *pieza(240, 144, 320, 196, normal, 0), (0x47, 0x5C000), *pieza(240, 144, 320, 196, verde),
+             (0x47, 0x5140D), *pieza(320, 144, 400, 196, normal, 1), (0x47, 0x5C000), *pieza(320, 144, 400, 196, rojo),
+             (0x08, 5),
+             (0x47, 0x5140D), *pieza(240, 196, 320, 248, normal, 2, 0.5, True), (0x47, 0x54000), *pieza(240, 196, 320, 248, rojo, -1, 0.5, True),
+             (0x47, 0x5140D), *pieza(320, 196, 400, 248, normal, 3, 0.5, True), (0x47, 0x54000), *pieza(320, 196, 400, 248, verde, -1, 0.5, True),
+             (0x08, 0), (0x47, 0x50000), *pieza(240, 248, 400, 304, verde),
+             (0x47, 0x5140D), *pieza(240, 248, 400, 304, normal, 4), (0x47, 0x5C000), *pieza(240, 248, 400, 304, rojo),
+             (0x4E, 140 | 1 << 32), (0x47, 0x30000), (0x00, 6)]
+    return _ps2_ad(PS2_GIF[:10]) + _ps2_imagen(indices, bloque, 64, 64, 0x13, False) + _ps2_imagen(paleta, clut, 16, 16, 0x00, False) + _ps2_ad(lista, eop=True)
+
+
+# Una textura que se sube una y otra vez al sitio de una imagen vieja (v0.170.0), como el vídeo de los menús de Burnout 3
+# después de una carrera: la app la pasaba a la imagen y la leía de ella, y cada trozo cortaba la pasada. Las cuatro franjas
+# leen ese sitio: la primera, lo recién subido (verde; lo dibujado antes era rojo); en las otras tres manda lo dibujado encima
+# de una subida roja: entero, solo la mitad de abajo, y la mitad de arriba subida después en verde
+def _ps2_video() -> bytes:
+    p, verde, rojo = PS2_PAGINA_DIBUJADO, 0x8000FF00, 0x800000FF
+    tex0 = p * 32 | 1 << 14 | 6 << 26 | 6 << 30 | PS2_TEX
+    sube = lambda color, alto=64: _ps2_imagen(struct.pack('<I', color) * (64 * alto), p * 32, 64, alto, 0x00, False)
+    vieja, pantalla = _ps2_marco(p, 1, filas=64), _ps2_marco(0, 10, filas=448)
+    franja = lambda i, uv: _ps2_con_textura(tex0, uv, (240, 144 + 40 * i, 400, 184 + 40 * i))
+    return _ps2_ad(PS2_GIF[:10] + vieja + _ps2_caja(rojo, 0, 0, 64, 64) + pantalla) \
+        + sube(verde) + _ps2_ad(franja(0, (0, 0, 64, 64))) \
+        + sube(rojo) + _ps2_ad(vieja + _ps2_caja(verde, 0, 0, 64, 64) + pantalla + franja(1, (0, 0, 64, 64))) \
+        + sube(rojo) + _ps2_ad(vieja + _ps2_caja(verde, 0, 32, 64, 64) + pantalla + franja(2, (0, 34, 64, 62))) \
+        + sube(verde, 32) + _ps2_ad(franja(3, (0, 0, 64, 64)) + [(0x00, 6)], eop=True)
+
+
 def _ps2_reducidos(bloque: int, indice: int) -> tuple:
     """Los tres niveles reducidos de una textura de 64 x 64 con paleta, de un solo color, cada uno en su página (64, 96 y 128
     bloques más allá), y su registro MIPTBP1"""
@@ -2570,6 +2622,10 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
         paquete = _ps2_niveles_juego()
     if truco == 'niveles-dibujados':
         paquete = _ps2_ad(_ps2_niveles_dibujados(), eop=True)
+    if truco == 'video':
+        paquete = _ps2_video()
+    if truco == 'pareja':
+        paquete = _ps2_pareja()
     if truco == 'alfa-nula':
         paquete = _ps2_ad(PS2_GIF[:10] + _ps2_alfa_nula(), eop=True)
     if truco == 'campos':
@@ -2860,7 +2916,7 @@ def main() -> None:
     # y los objetos pintados en capas (v0.135.0), los que leen el alfa de la
     # imagen, las imágenes pequeñas dibujadas a la vez que la pantalla y las páginas borradas a medias (v0.138.0)
     # y las sombras contadas en el alfa y la imagen suavizada por tiras de Jak and Daxter (v0.150.0)
-    for truco in ('bytes', 'memoria', 'mezclas', 'capas', 'vanas', 'esperas', 'apartes', 'mitades', 'columnas', 'huecos', 'trozos', 'montones', 'copia', 'niveles', 'niveles-juego', 'niveles-dibujados', 'alfa-nula', 'espera-pura', 'campos',
+    for truco in ('bytes', 'memoria', 'mezclas', 'capas', 'vanas', 'esperas', 'apartes', 'mitades', 'columnas', 'huecos', 'trozos', 'montones', 'pareja', 'video', 'copia', 'niveles', 'niveles-juego', 'niveles-dibujados', 'alfa-nula', 'espera-pura', 'campos',
                   'sombras', 'tiras', 'tira-suelta', 'descartados', 'media-z'):
         (SALIDA / f'prueba-ps2-{truco}.iso').write_bytes(ps2_iso(truco=truco))
     # Dos formatos en la misma zona de profundidad (v0.130.0, Need for Speed: Most Wanted)

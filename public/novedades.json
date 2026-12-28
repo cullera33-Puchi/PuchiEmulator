@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.170.0",
+    "fecha": "28/12/2026",
+    "cambios": [
+      "NBA Street Vol. 2 (PlayStation 2): mucho menos trabajo para la tarjeta gráfica al pintar a los jugadores, con la misma imagen. Tendría que ir más suelto y calentar menos.",
+      "PlayStation 2: el sonido va más pegado a la imagen, unos 20 milisegundos menos de retraso, en todos los juegos.",
+      "Burnout 3 (PlayStation 2): los menús con vídeo de después de una carrera ya no hacen trabajar de más a la tarjeta gráfica, que es donde más se calentaba el iPhone.",
+      "Partidas con Windows: antes de llevarlas, la app avisa de los juegos en los que has avanzado sin guardar dentro del propio juego, porque los guardados rápidos no viajan al ordenador."
+    ]
+  },
+  {
     "version": "0.169.0",
     "fecha": "28/12/2026",
     "cambios": [

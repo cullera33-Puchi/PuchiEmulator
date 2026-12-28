@@ -17,6 +17,10 @@
 //      [--sin-cuenta]: las sombras que cuentan en el alfa de la propia imagen (Jak and Daxter), leyendo una copia, como antes
 //      [--sin-tiras]: las tiras que leen la imagen pequeña que acaban de pintar (Jak and Daxter), una a una, como antes
 //      de la v0.150.0 (sale mal: la silueta entera de cada volumen de sombra)
+//      [--antes otro.zip]: dibuja antes ese volcado y deja sus imágenes, como al pasar de una carrera a un menú (v0.170.0)
+//      [--ajuste clave=valor]: cualquier otro ps2_ajuste
+//      [--sin-pareja]: los brillos que miran el alfa que ha dejado el dibujo anterior (NBA Street Vol. 2), con una copia de la
+//      imagen, como antes de la v0.170.0 (tiene que salir igual)
 //      [--sin-niveles-juego]: los niveles de detalle, siempre hechos a partir de la textura entera, como antes de la v0.155.0
 //      (en Jak and Daxter, la hierba lejana sale blanca)
 //      [--sin-niveles-dibujados]: una textura que dibuja el propio juego, siempre la entera, como antes de la v0.162.0 (en Jak
@@ -64,11 +68,14 @@ const cuenta = !resto.includes('--sin-cuenta')
 const tiras = !resto.includes('--sin-tiras')
 const nivelesJuego = !resto.includes('--sin-niveles-juego')
 const nivelesDibujados = !resto.includes('--sin-niveles-dibujados')
+const ajustes = resto.flatMap((a, i) => (a === '--ajuste' ? [resto[i + 1].split('=').map(Number)] : []))
+const pareja = !resto.includes('--sin-pareja')
 const falloNulo = !resto.includes('--sin-fallo-nulo')
 const mitades = (resto.includes('--sin-mitades') ? 0 : 1) | (resto.includes('--sin-columnas') ? 0 : 2) | (resto.includes('--sin-mitad-color') ? 0 : 4)
 const baraja = resto.includes('--baraja') ? Number(resto[resto.indexOf('--baraja') + 1]) : 255
 const vueltas = resto.includes('--vueltas') ? Number(resto[resto.indexOf('--vueltas') + 1]) : 1
 const escala = resto.includes('--escala') ? Number(resto[resto.indexOf('--escala') + 1]) : 4
+const antes = resto.includes('--antes') ? readFileSync(resto[resto.indexOf('--antes') + 1]).toString('base64') : null
 const zonasDeMas = resto.flatMap((a, i) => (a === '--zona' ? [resto[i + 1].split(',').map(Number)] : []))
 const texturas = resto.flatMap((a, i) => (a === '--textura' ? [resto[i + 1].split(',').map(Number)] : []))
 mkdirSync(salida, { recursive: true })
@@ -103,7 +110,7 @@ pagina.on('console', (m) => console.log('[página]', m.text()))
 await pagina.goto(`http://localhost:${puerto}/`)
 const volcado = readFileSync(ruta).toString('base64')
 const r = await pagina.evaluate(
-  async ({ volcado, hasta, copiar, recorteExacto, lotes, atajos, porContenido, ventanas, filasJustas, repaso, pintar, capas, cuenta, tiras, nivelesJuego, nivelesDibujados, falloNulo, mitades, baraja, vueltas, escala, texturas, zonasDeMas }) => {
+  async ({ volcado, hasta, copiar, recorteExacto, lotes, atajos, porContenido, ventanas, filasJustas, repaso, pintar, capas, cuenta, tiras, pareja, nivelesJuego, nivelesDibujados, falloNulo, mitades, baraja, vueltas, escala, texturas, zonasDeMas, antes, ajustes }) => {
     const { default: crear } = await import('/nucleos/play.js')
     const m = await crear({ locateFile: (f) => `/nucleos/${f.replace('play2.wasm', 'play.wasm')}`, print: () => {}, printErr: () => {} })
     m.specialHTMLTargets['!lienzo'] = new OffscreenCanvas(640, 480)
@@ -121,6 +128,8 @@ const r = await pagina.evaluate(
     m._ps2_ajuste(58, capas ? 1 : 0)
     m._ps2_ajuste(104, cuenta ? 1 : 0)
   m._ps2_ajuste(105, tiras ? 1 : 0)
+    m._ps2_ajuste(115, pareja ? 1 : 0)
+    for (const [k, v] of ajustes) m._ps2_ajuste(k, v)
     m._ps2_ajuste(100, (nivelesJuego ? 15 : 7) | (nivelesDibujados ? 16 : 0))
     m._ps2_ajuste(107, falloNulo ? 1 : 0)
     m._ps2_ajuste(96, mitades)
@@ -128,6 +137,10 @@ const r = await pagina.evaluate(
     m._ps2_ajuste(52, escala)
     m._ps2_reproducir_vueltas?.(vueltas)
     m.FS.writeFile('/volcado.zip', Uint8Array.from(atob(volcado), (c) => c.charCodeAt(0)))
+    if (antes) {
+      m.FS.writeFile('/antes.zip', Uint8Array.from(atob(antes), (c) => c.charCodeAt(0)))
+      m.ccall('ps2_reproducir_antes', null, ['string'], ['/antes.zip'])
+    }
     const t0 = performance.now()
     const e = m.ccall('ps2_reproducir', 'number', ['string', 'number', 'string'], ['/volcado.zip', hasta, '/ordenes.txt'])
     if (e !== 0) throw new Error(m.UTF8ToString(m._ps2_error()))
@@ -202,13 +215,13 @@ const r = await pagina.evaluate(
         imagenes[`tex-${tbp.toString(16)}-${cbp.toString(16)}${gris ? '-indice' : ''}`] = btoa(s)
       }
     }
-    return { ordenes, traza, imagenes, ms, ordenesGl: m._ps2_dibujado(23) / vueltas, pasadas: m._ps2_dibujado(47) / vueltas, copias: m._ps2_dibujado(10) / vueltas, cuentas: m._ps2_dibujado(66) / vueltas, tiras: m._ps2_dibujado(67) / vueltas, dibujos: ordenes.split('\n').filter((l) => l.startsWith('K')).length }
+    return { ordenes, traza, imagenes, ms, ordenesGl: m._ps2_dibujado(23) / vueltas, pasadas: m._ps2_dibujado(47) / vueltas, copias: m._ps2_dibujado(10) / vueltas, cuentas: m._ps2_dibujado(66) / vueltas, tiras: m._ps2_dibujado(67) / vueltas, parejas: m._ps2_dibujado(75) / vueltas, copiasDestino: m._ps2_dibujado(8) / vueltas, dibujos: ordenes.split('\n').filter((l) => l.startsWith('K')).length }
   },
-  { volcado, hasta, copiar, recorteExacto, lotes, atajos, porContenido, ventanas, filasJustas, repaso, pintar, capas, cuenta, tiras, nivelesJuego, nivelesDibujados, falloNulo, mitades, baraja, vueltas, escala, texturas, zonasDeMas },
+  { volcado, hasta, copiar, recorteExacto, lotes, atajos, porContenido, ventanas, filasJustas, repaso, pintar, capas, cuenta, tiras, pareja, nivelesJuego, nivelesDibujados, falloNulo, mitades, baraja, vueltas, escala, texturas, zonasDeMas, antes, ajustes },
 )
 writeFileSync(join(salida, 'ordenes.txt'), r.ordenes)
 writeFileSync(join(salida, 'traza.txt'), r.traza)
 for (const [clave, png] of Object.entries(r.imagenes)) writeFileSync(join(salida, `fb-${clave}.png`), Buffer.from(png, 'base64'))
-console.log(`Reproducido en ${Math.round(r.ms)} ms: ${r.dibujos} dibujos, ${Math.round(r.ordenesGl)} órdenes a WebGL por vuelta, ${Math.round(r.pasadas * 10) / 10} pasadas, ${Math.round(r.copias * 10) / 10} copias propias, ${Math.round(r.cuentas * 10) / 10} cuentas, ${Math.round(r.tiras * 10) / 10} tiras, ${Object.keys(r.imagenes).length} zonas (${Object.keys(r.imagenes).join(', ')})`)
+console.log(`Reproducido en ${Math.round(r.ms)} ms: ${r.dibujos} dibujos, ${Math.round(r.ordenesGl)} órdenes a WebGL por vuelta, ${Math.round(r.pasadas * 10) / 10} pasadas, ${Math.round(r.copias * 10) / 10} copias propias, ${Math.round(r.cuentas * 10) / 10} cuentas, ${Math.round(r.tiras * 10) / 10} tiras, ${Math.round(r.parejas * 10) / 10} parejas, ${Math.round(r.copiasDestino * 10) / 10} copias de destino, ${Object.keys(r.imagenes).length} zonas (${Object.keys(r.imagenes).join(', ')})`)
 await navegador.close()
 servidor.close()

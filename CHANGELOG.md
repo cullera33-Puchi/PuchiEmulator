@@ -1,5 +1,17 @@
 # Cambios
 
+## 0.170.0 (28/12/2026)
+
+NBA Street Vol. 2, el sonido de Jak and Daxter y los menús de Burnout 3 (PlayStation 2), con los registros, los guardados y la captura del usuario, y el aviso de las partidas con Windows que quedó pendiente.
+
+- Cada trozo de un jugador se pinta dos veces: con su textura y, encima, con un brillo que solo va donde el alfa de la primera lo dice. WebGL no deja leer la imagen en la que se dibuja, así que la app la copiaba antes de cada brillo: unas 280 copias por fotograma en los guardados y de 650 a 700 en el registro del iPhone, y cada tanda de copias obliga a la tarjeta gráfica a guardar la imagen y la profundidad enteras y volver a leerlas. Ahora el brillo mira la textura de la primera capa, que es de donde sale ese alfa: en el fotograma capturado, de 173 pasadas de dibujo a 5.
+- La imagen es la misma: idéntica en 24 fotogramas de dos guardados, en la captura a x1, x1,25 y x2 y en las otras capturas de PlayStation 2. Es cuenta de pasadas hecha aquí, no tiempo medido en el iPhone. A cambio, un 6 % más de órdenes de dibujo.
+- De paso, un trozo transparente del todo ya no deja que el brillo se pinte encima. Disco de prueba propio `prueba-ps2-pareja`, que con el núcleo anterior sale con una franja roja.
+- Sonido de PlayStation 2 con menos retraso (el usuario lo notó en Jak and Daxter, con el juego a 50 de 50). El núcleo entregaba el sonido en bloques de 20,4 ms y un campo europeo dura 20: siempre quedaba dentro un bloque a medias, unos 10 ms, y cada segundo había un campo sin sonido, que la cola de la app tapaba guardando de más. Ahora sale según se hace, cada milisegundo. En una simulación con la cola de la app, 23 ms menos de retraso en los juegos europeos y 17 en los americanos, sin cortes. Vale para todos los juegos de esa consola.
+- Burnout 3: los menús con vídeo de después de una carrera. El vídeo se pinta a trozos, subidos siempre al mismo sitio de la memoria de vídeo; si la carrera había dejado ahí una imagen, la app pasaba cada trozo a esa imagen y lo leía de ella, y la tarjeta gráfica paraba en cada uno (en el iPhone del usuario, de 52 a 61 pasadas por campo y 20 ms por imagen, con el iPhone más caliente que en carrera). Lo que acaba de llegar del procesador se lee ahora de la memoria. Con su captura detrás de una carrera, de unos 120 cortes por imagen a 3, con la imagen idéntica; sin medir en el iPhone. Disco de prueba propio `prueba-ps2-video`.
+- Partidas con Windows: antes de llevarlas, la app dice en qué juegos se ha jugado después de guardar dentro del juego (en el ordenador se seguirá desde ese guardado anterior, porque los guardados rápidos no viajan) y cuáles no van porque no tienen partida propia. Cuenta desde 2 minutos de juego y los usados en los últimos 14 días.
+- Una tarjeta de GameCube sin ninguna partida del juego ya no sale como si la app no la entendiera.
+
 ## 0.169.0 (28/12/2026)
 
 Ratchet & Clank (PlayStation 2), con el registro y los guardados del usuario («se queda colgado»).

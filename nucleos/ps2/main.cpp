@@ -206,6 +206,10 @@ extern uint32_t g_puchiQuizaSaltos, g_puchiSinBuscar, g_puchiVerticesSaltados, g
 extern uint32 g_puchiTandasJuntas, g_puchiPaletasSitio;
 extern bool g_puchiCuenta;
 extern std::atomic<uint32> g_puchiCuentas;
+extern bool g_puchiPareja;
+extern std::atomic<uint32> g_puchiParejas;
+extern bool g_puchiSubidaDirecta;
+extern std::atomic<uint32> g_puchiSubidasDirectas;
 extern std::atomic<uint32> g_puchiLecturasSobran;
 extern bool g_puchiFilasJustas;
 extern bool g_puchiRepaso;
@@ -401,6 +405,8 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 	if(clave == 49) g_puchiSalida[0] = valor;
 	if(clave == 50) g_puchiSalida[1] = valor;
 	if(clave == 51) g_puchiNitidez = valor;
+	if(clave == 116) g_puchiSubidaDirecta = valor != 0;	//lo recién subido, de la memoria y no de una imagen vieja (v0.170.0)
+	if(clave == 115) g_puchiPareja = valor != 0;	//el alfa de destino, de la textura del dibujo anterior (v0.170.0)
 	if(clave == 110) PuchiGl::g_esperaRapida = valor != 0;	//descarte por la caja antes de mirar triángulo a triángulo (v0.156.0)
 	if(clave == 109) { g_puchiSinDibujo = valor & 1; g_puchiSaltos = valor & 2; }	//los vértices que no dibujan, por el bucle rápido (v0.156.0)
 	if(clave == 108) g_puchiEsperasPuras = valor != 0;	//esperas que no cambian nada (v0.155.0, EeEspera.h)
@@ -645,7 +651,7 @@ public:
 };
 
 static CPs2VmPuchi* maquina = nullptr;
-static constexpr int BLOQUES_SONIDO = 20;
+static constexpr int BLOQUES_SONIDO = 1;
 static EMSCRIPTEN_WEBGL_CONTEXT_HANDLE contexto = 0;
 static CGSHandler::NewFrameEvent::Connection conexionImagen;
 static std::atomic<CGSHandler*> gs{nullptr};
@@ -691,9 +697,9 @@ static bool crearContexto()
 static void crearMaquina(const std::string& ruta)
 {
 	prepararLectorDisco();
-	// Sonido en bloques de 20 x 45 muestras, unos 20 ms (v0.61.0). Play! usa 100, unos 100 ms de golpe:
-	// la cola de la app se vaciaba entre bloque y bloque, con cortes y el ritmo del sonido oscilando
-	// (metálico). Se fija antes de crear la máquina, que lo lee al construirse.
+	// Sonido según se hace, cada 45 muestras (v0.170.0). Play! lo da en bloques de 100 x 45, unos 100 ms de golpe, y hasta
+	// la v0.169.0 iba en 20 x 45, 20,4 ms: algo más que un campo europeo, así que siempre quedaba dentro un bloque a medias
+	// y cada segundo había un campo sin sonido, que la cola de la app tenía que tapar con 20 ms más de retraso
 	CAppConfig::GetInstance().RegisterPreferenceInteger(PREF_AUDIO_SPUBLOCKCOUNT, BLOQUES_SONIDO);
 	CAppConfig::GetInstance().SetPreferenceInteger(PREF_AUDIO_SPUBLOCKCOUNT, BLOQUES_SONIDO);
 	maquina = new CPs2VmPuchi();
@@ -1695,6 +1701,60 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ps2_reproducir_vueltas(int vueltas)
 	gsVueltas = vueltas;
 }
 
+// Un volcado que se dibuja antes, sin quitar después sus imágenes (v0.170.0): lo que queda de una carrera cuando el juego
+// pasa al menú. La memoria del segundo entra como una subida del procesador, igual que en el juego
+static std::string gsAntes;
+extern "C" EMSCRIPTEN_KEEPALIVE void ps2_reproducir_antes(const char* ruta)
+{
+	gsAntes = ruta;
+}
+
+static void ReproducirAntes(CGSHandler* g, CFrameDump& volcado)
+{
+	auto vaciar = [g]() {
+		g->ProcessWriteBuffer(nullptr);
+		g->SubmitWriteBuffer();
+		g->FlushWriteBuffer();
+	};
+	CFrameDump antes;
+	{
+		auto entrada = Framework::CreateInputStdStream(fs::path(gsAntes).native());
+		antes.Read(entrada);
+	}
+	g->InitFromFrameDump(&antes);
+	for(int vuelta = 0; vuelta < 3; vuelta++)
+	{
+		for(const auto& paquete : antes.GetPackets())
+		{
+			if(paquete.registerWrites.empty())
+			{
+				vaciar();
+				g->FeedImageData(paquete.imageData.data(), paquete.imageData.size());
+				continue;
+			}
+			for(const auto& escritura : paquete.registerWrites) g->WriteRegister(escritura);
+			vaciar();
+		}
+		PuchiTexturas::g_imagen++;
+		g->Finish(true);
+	}
+	// 1024 x 1024 puntos de 32 bits: los 4 MB
+	std::vector<uint32> puntos(1024 * 1024);
+	CGsPixelFormats::CPixelIndexorPSMCT32 indice(volcado.GetInitialGsRam(), 0, 16);
+	for(uint32 y = 0; y < 1024; y++)
+		for(uint32 x = 0; x < 1024; x++) puntos[(y * 1024) + x] = indice.GetPixel(x, y);
+	g->WriteRegister({GS_REG_BITBLTBUF, static_cast<uint64>(16) << 48});
+	g->WriteRegister({GS_REG_TRXPOS, 0});
+	g->WriteRegister({GS_REG_TRXREG, 1024 | (static_cast<uint64>(1024) << 32)});
+	g->WriteRegister({GS_REG_TRXDIR, 0});
+	vaciar();
+	g->FeedImageData(puntos.data(), puntos.size() * 4);
+	vaciar();
+	g->Finish(true);
+	memcpy(g->GetRegisters(), volcado.GetInitialGsRegisters(), CGSHandler::REGISTER_MAX * sizeof(uint64));
+	g->SetSMODE2(volcado.GetInitialSMODE2());
+}
+
 extern "C" EMSCRIPTEN_KEEPALIVE int ps2_reproducir(const char* ruta, int hasta, const char* salida)
 {
 	try
@@ -1713,7 +1773,12 @@ extern "C" EMSCRIPTEN_KEEPALIVE int ps2_reproducir(const char* ruta, int hasta, 
 		volcado.IdentifyDrawingKicks();
 		const auto& dibujos = volcado.GetDrawingKicks();
 		g->Reset();
-		g->InitFromFrameDump(&volcado);
+		if(gsAntes.empty())
+		{
+			g->InitFromFrameDump(&volcado);
+		}
+		else
+			ReproducirAntes(g, volcado);
 		FILE* f = fopen(salida, "w");
 		g_puchiTraza = fopen("/traza.txt", "w");
 		int orden = 0;
@@ -2000,6 +2065,9 @@ extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_dibujado(int cual)
 	case 72: return g_puchiFieles.load();
 	case 73: return g_puchiVerticesSaltados;
 	case 74: return g_puchiNivelesDibujados;
+	//Dibujos con la prueba de alfa de destino sacada de la textura del anterior (v0.170.0)
+	case 75: return g_puchiParejas.load();
+	case 76: return g_puchiSubidasDirectas.load();
 	case 8: return g_puchiAlfaDestinoCopias.load();
 	case 7: return g_puchiProfundidadesCargadas.load();
 	case 6: return g_puchiDescargas.load();

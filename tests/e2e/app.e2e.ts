@@ -7692,6 +7692,10 @@ for (const caso of [
   { disco: 'prueba-ps2-memoria', que: 'una paleta dibujada, una imagen dentro de otra, un borrado con la profundidad, una profundidad copiada y la curva de color', medidas: ['puntosMemoria', 'paletasDibujadas', 'columnas', 'rellenos', 'curvas', 'pasosZ'] },
   // Los reflejos y los brillos de Burnout 3 (v0.138.0)
   { disco: 'prueba-ps2-mitades', que: 'una profundidad y una imagen borradas a medias, y la columna de otra', medidas: ['columnas', 'rellenos', 'mitades', 'columnasPasadas'] },
+  // Los jugadores de NBA Street Vol. 2 (v0.170.0): con la v0.169.0, la franja de abajo salía roja
+  { disco: 'prueba-ps2-pareja', que: 'el brillo que mira el alfa del dibujo anterior, sin copiar la imagen', medidas: ['parejas'] },
+  // El vídeo de los menús de Burnout 3 después de una carrera (v0.170.0)
+  { disco: 'prueba-ps2-video', que: 'una textura que se sube una y otra vez al sitio de una imagen vieja', medidas: ['subidasDirectas'] },
   // El suelo de X-Men Origins: Wolverine (v0.167.0): con la v0.166.0, la mitad de abajo de cada franja salía roja
   { disco: 'prueba-ps2-media-z', que: 'la profundidad borrada a la vez como profundidad y como color, cada mitad de una forma', medidas: ['mitades'] },
   // Con la v0.138.0, tres de las cuatro franjas salían rojas o negras

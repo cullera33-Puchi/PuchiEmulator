@@ -104,11 +104,11 @@ namespace PuchiGl
 	static u32 s_finParametros = 0;
 	static u32 s_finIndices = 0;
 	static u32 s_finTexturas = 0;
-	static u32 s_pasoVertice = 0;
 	static GLuint s_buferVertices = 0;
 	static GLuint s_buferParametros = 0;
 	static GLuint s_buferIndices = 0;
-	static GLuint s_vaoIndices = 0;	//el que ya lo tiene enlazado
+	static GLuint s_vaosIndices[4] = {};	//los que ya lo tienen enlazado
+	static u32 s_turnoVaos = 0;
 	static u32 s_alinear = 256;
 
 	template <typename T>
@@ -183,7 +183,8 @@ namespace PuchiGl
 
 	//---- El estado: lo que quiere Play! y lo que tiene el contexto contando lo apuntado ----
 
-	enum { UNIDADES = 8, UNIDAD_SUBIDAS = 7 };
+	//Las de la pareja (v0.170.0) solo las leen unos pocos dibujos: en los demás se quedan como estén
+	enum { UNIDADES = 8, UNIDAD_SUBIDAS = 7, UNIDAD_PAREJA = 3 };
 	static constexpr GLenum CAPS[4] = {GL_BLEND, GL_DEPTH_TEST, GL_SCISSOR_TEST, GL_CULL_FACE};
 	struct Estado
 	{
@@ -244,7 +245,8 @@ namespace PuchiGl
 		u32 tam = 0;
 		bool nuevo = false;
 		u32 desde = NADA;		//donde está enlazado
-		struct { u32 desde = NADA; } antes[8];
+		u32 tamPuesto = 0;		//y cuánto: un bloque más corto que el del sombreador no dibuja nada (v0.170.0)
+		struct { u32 desde = NADA, tam = 0; } antes[8];
 		u32 turno = 0;
 	};
 	static Bloque s_bloques[2];
@@ -326,7 +328,7 @@ namespace PuchiGl
 		for(u32 k = 0; k < UNIDADES; k++)
 		{
 			const u32 i = (primera + k) % UNIDADES;
-			if(i == UNIDAD_SUBIDAS) continue;
+			if(i == UNIDAD_SUBIDAS || (i >= UNIDAD_PAREJA && !s_quiere.texturas[i])) continue;
 			PonerTextura(i, s_quiere.texturas[i]);
 			auto* t = s_deUnidad[i];
 			if(!t || !memcmp(t->tiene, t->quiere, sizeof(t->tiene))) continue;
@@ -469,15 +471,17 @@ namespace PuchiGl
 			b.nuevo = false;
 			u32 desde = NADA;
 			for(auto& a : b.antes)
-				if(a.desde != NADA && !memcmp(s_parametros + a.desde, b.datos, b.tam)) desde = a.desde;
+				if(a.desde != NADA && a.tam == b.tam && !memcmp(s_parametros + a.desde, b.datos, b.tam)) desde = a.desde;
 			if(desde == NADA)
 			{
 				desde = (s_finParametros + s_alinear - 1) / s_alinear * s_alinear;
 				memcpy(s_parametros + desde, b.datos, b.tam);
 				s_finParametros = desde + b.tam;
-				b.antes[b.turno++ & 7].desde = desde;
+				auto& a = b.antes[b.turno++ & 7];
+				a.desde = desde;
+				a.tam = b.tam;
 			}
-			if(Cambia(b.desde, desde)) Apuntar(O_PARAMETROS, i, s_buferParametros, desde, b.tam);
+			if(Cambia(b.desde, desde) | Cambia(b.tamPuesto, b.tam)) Apuntar(O_PARAMETROS, i, s_buferParametros, desde, b.tam);
 		}
 	}
 
@@ -695,9 +699,9 @@ namespace PuchiGl
 	}
 	static void EnlazarIndices()
 	{
-		if(s_vaoIndices != s_tiene.vao)
+		if(std::find(std::begin(s_vaosIndices), std::end(s_vaosIndices), s_tiene.vao) == std::end(s_vaosIndices))
 		{
-			s_vaoIndices = s_tiene.vao;
+			s_vaosIndices[s_turnoVaos++ & 3] = s_tiene.vao;
 			Apuntar(O_BUFER, GL_ELEMENT_ARRAY_BUFFER, s_buferIndices);
 		}
 	}
@@ -1634,7 +1638,7 @@ namespace PuchiGl
 		{
 			const auto& e = s_esperas[0].tanda.estado;
 			//Y con la misma proyección (lo primero de los parámetros de los vértices), para comparar sus posiciones
-			if(memcmp(s_esperas[0].tanda.bloques[0], s_bloques[0].datos, 64) || e.fbDibujo != s_quiere.fbDibujo || e.vao != s_quiere.vao || memcmp(e.viewport, s_quiere.viewport, sizeof(e.viewport)) || s_nEsperas >= MAXIMO_ESPERAS || s_bytesEsperas > MAXIMO_BYTES_ESPERAS) SoltarTodo();
+			if(memcmp(s_esperas[0].tanda.bloques[0], s_bloques[0].datos, 64) || e.fbDibujo != s_quiere.fbDibujo || memcmp(e.viewport, s_quiere.viewport, sizeof(e.viewport)) || s_nEsperas >= MAXIMO_ESPERAS || s_bytesEsperas > MAXIMO_BYTES_ESPERAS) SoltarTodo();
 			if(!copia && !s_nEsperas) return false;
 		}
 		//Las cuentas, de dos en dos y de cuatro en cuatro (v0.156.0): pmin y pmax hacen lo mismo que std::min y std::max, también con
@@ -1716,11 +1720,10 @@ namespace PuchiGl
 	void Dibujar(GLenum modo, GLuint bufer, const void* vertices, u32 cuantos, u32 paso, u32 tipo, const u32* indices, u32 n)
 	{
 		Preparar();
-		if(bufer != s_buferVertices || paso != s_pasoVertice)
+		if(bufer != s_buferVertices)
 		{
 			SoltarTodo();
 			VaciarCola();
-			s_pasoVertice = paso;
 			s_buferVertices = bufer;
 		}
 		const auto v = static_cast<const u8*>(vertices);
@@ -1790,11 +1793,13 @@ namespace PuchiGl
 		g_cuenta.dibujos++;
 		const u32 bytes = cuantos * paso;
 		//Todo lo del dibujo va en el mismo lote
-		if(s_n + SITIO_DIBUJO > PALABRAS || s_finVertices + bytes > CAPACIDAD_VERTICES || s_finParametros + 4 * std::max<u32>(s_alinear, 256) > CAPACIDAD_PARAMETROS ||
-		   (n && (s_finVertices / paso + cuantos > MAXIMO_INDICE || s_finIndices + n + 1 > CAPACIDAD_INDICES))) VaciarCola();
+		if(s_n + SITIO_DIBUJO > PALABRAS || s_finVertices + bytes + paso > CAPACIDAD_VERTICES || s_finParametros + 4 * std::max<u32>(s_alinear, 256) > CAPACIDAD_PARAMETROS ||
+		   (n && ((s_finVertices + paso - 1) / paso + cuantos > MAXIMO_INDICE || s_finIndices + n + 1 > CAPACIDAD_INDICES))) VaciarCola();
 		SincronizarDibujo(true);
 		s_dibujado = true;
 		SincronizarParametros();
+		//Los hay de dos tamaños (v0.170.0): cada uno empieza en un múltiplo del suyo
+		s_finVertices = (s_finVertices + paso - 1) / paso * paso;
 		const u32 primero = s_finVertices / paso;
 		memcpy(s_vertices + s_finVertices, vertices, bytes);
 		s_finVertices += bytes;
@@ -2109,7 +2114,7 @@ namespace PuchiGl
 	}
 	void DeleteVertexArrays(GLsizei n, const GLuint* vaos)
 	{
-		s_vaoIndices = 0;
+		std::fill(std::begin(s_vaosIndices), std::end(s_vaosIndices), 0);
 		Borrar(::glDeleteVertexArrays, n, vaos, {&s_quiere.vao, &s_tiene.vao});
 	}
 }
