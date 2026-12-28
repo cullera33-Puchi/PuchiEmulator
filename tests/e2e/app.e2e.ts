@@ -10020,6 +10020,33 @@ test('partidas con Windows: se llevan en un .zip, vuelven y el juego las lee; si
   await salir()
   await ajustes()
   const dos = await llevar('dos.zip')
+  // Ha seguido jugando después de guardar dentro del juego: lo dice antes de llevarlas
+  await page.evaluate(
+    () =>
+      new Promise<void>((bien, mal) => {
+        const p = indexedDB.open('puchiemulator')
+        p.onerror = () => mal(p.error)
+        p.onsuccess = () => {
+          const tx = p.result.transaction(['juegos', 'sesiones'], 'readwrite')
+          const juegos = tx.objectStore('juegos').getAll()
+          juegos.onsuccess = () => {
+            const j = juegos.result[0]
+            tx.objectStore('sesiones').add({ juegoId: j.id, nombre: j.nombre, sistema: j.sistema, inicio: Date.now(), fin: Date.now() + 30 * 60_000, ms: 20 * 60_000 })
+          }
+          tx.oncomplete = () => (p.result.close(), bien())
+          tx.onerror = () => mal(tx.error)
+        }
+      }),
+  )
+  await page.getByRole('button', { name: 'Llevar mis partidas a Windows' }).click()
+  const atras = page.getByTestId('partidas-atrasadas')
+  await expect(atras.getByText('Llegarán a un punto anterior')).toBeVisible()
+  await expect(atras.getByText(/^GameCube, guardado hoy a las .* y 20 min jugados después$/)).toBeVisible()
+  await page.screenshot({ path: info.outputPath('atrasadas.png') })
+  const asi = page.waitForEvent('download')
+  await atras.getByRole('button', { name: 'Llevarlas así' }).click()
+  await asi
+  await expect(atras).toBeHidden()
   const huellas = [indice(una).juegos[0].huella, indice(dos).juegos[0].huella]
   expect(huellas[0]).not.toBe(huellas[1])
 

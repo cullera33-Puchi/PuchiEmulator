@@ -3,7 +3,9 @@
  * de cambiar nada, qué pasa con cada juego. La otra mitad es el programa de Windows (`windows/`).
  */
 import { useRef, useState } from 'react'
+import { duracion } from '../lib/estadisticas'
 import { cuando, plural } from '../lib/formato'
+import type { Juego } from '../lib/almacen'
 import { guardarEnArchivos } from '../lib/nube'
 import { registrar } from '../lib/registro'
 import { CONSOLAS_APP, consolaDe } from '../lib/sistemas'
@@ -16,7 +18,7 @@ type Eleccion = 'windows' | 'iphone' | 'luego'
 
 const PROGRAMA = 'windows/'
 
-function Lista({ titulo, juegos, detalle }: { titulo: string; juegos: Llegada[]; detalle: (l: Llegada) => string }) {
+function Lista<T extends { juego: Juego }>({ titulo, juegos, detalle }: { titulo: string; juegos: T[]; detalle: (l: T) => string }) {
   if (!juegos.length) return null
   return (
     <>
@@ -46,6 +48,8 @@ export function PartidasWindows() {
   const [ocupado, setOcupado] = useState<string | null>(null)
   const [abierto, setAbierto] = useState<PaqueteAbierto | null>(null)
   const [verAbierto, setVerAbierto] = useState(false)
+  const [preparado, setPreparado] = useState<ParaLlevar | null>(null)
+  const [verPreparado, setVerPreparado] = useState(false)
   const [elecciones, setElecciones] = useState<Record<string, Eleccion>>({})
 
   const entregar = async (p: ParaLlevar) => {
@@ -64,7 +68,10 @@ export function PartidasWindows() {
     setOcupado('Preparando las partidas')
     try {
       const p = await prepararLlevar()
-      if (p) await entregar(p)
+      if (p?.atrasadas.length) {
+        setPreparado(p)
+        setVerPreparado(true)
+      } else if (p) await entregar(p)
       else avisar('Aún no hay ninguna partida guardada dentro de un juego')
     } catch (e) {
       registrar('error', 'No se pudieron preparar las partidas para Windows', (e as Error).message)
@@ -165,6 +172,29 @@ export function PartidasWindows() {
         </button>
       </div>
       <p className="pie-grupo">Ábrelo en el ordenador para instalar PuchiSincro, que pone las partidas en PCSX2, Dolphin y el resto de emuladores y las recoge al terminar. En los dos lados tiene que estar el mismo juego y de la misma región.</p>
+
+      <Hoja abierta={verPreparado} alCerrar={() => setVerPreparado(false)} titulo="Antes de llevarlas">
+        {preparado && (
+          <div data-testid="partidas-atrasadas">
+            <p className="texto-15 text-zinc-500">
+              En estos juegos has seguido jugando después de guardar. Lo de los guardados rápidos no pasa a Windows: para seguir allí donde estás, abre el juego, guarda desde su propio menú y vuelve aquí.
+            </p>
+            <Lista titulo="Llegarán a un punto anterior" juegos={preparado.atrasadas.filter((a) => a.fecha)} detalle={(a) => `guardado ${cuando(a.fecha!)} y ${duracion(a.ms)} jugados después`} />
+            <Lista titulo="No van: sin partida dentro del juego" juegos={preparado.atrasadas.filter((a) => !a.fecha)} detalle={(a) => `${duracion(a.ms)} jugados`} />
+            <div data-pie className="pie-hoja -mx-4 mt-4 border-t border-zinc-300/70 bg-[#F2F2F7] px-4 pt-3 dark:border-zinc-700 dark:bg-zinc-950">
+              <button
+                className="boton-lleno w-full py-3"
+                onClick={() => {
+                  setVerPreparado(false)
+                  void entregar(preparado)
+                }}
+              >
+                Llevarlas así
+              </button>
+            </div>
+          </div>
+        )}
+      </Hoja>
 
       <Hoja abierta={verAbierto} alCerrar={() => setVerAbierto(false)} titulo="Partidas de Windows">
         {abierto && (

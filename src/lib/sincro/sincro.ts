@@ -2,8 +2,9 @@
  * Llevar las partidas del iPhone a Windows y traerlas de vuelta (v0.164.0), con un fichero en iCloud Drive. Safari no deja
  * que una app web lea o escriba ahí por su cuenta: el usuario guarda y elige el fichero.
  */
-import { borrarSoloPartida, importarProgreso, leerEstado, leerPartida, listarJuegos, listarPartidas, type Estado, type Juego, type Partida } from '../almacen'
+import { borrarSoloPartida, importarProgreso, leerEstado, leerPartida, listarJuegos, listarPartidas, listarSesiones, type Estado, type Juego, type Partida } from '../almacen'
 import { normalizar } from '../biblioteca'
+import type { SesionJuego } from '../estadisticas'
 import { registrar } from '../registro'
 import { crearCopia } from '../seguridad'
 import { aFicheros, deFicheros, huella, sinPartidaPropia } from './formas'
@@ -33,9 +34,41 @@ export const baseDe = (j: Pick<Juego, 'nombreFichero' | 'nombre'>): string => (j
 
 const ficha = (j: Juego): JuegoSincro => ({ id: j.id, nombre: j.nombre, sistema: j.sistema, ...(j.serie ? { serie: j.serie } : {}), base: baseDe(j) })
 
+/** Un juego en el que se ha jugado después de guardar dentro de él: lo de después está solo en los guardados rápidos */
+export interface Atrasada {
+  juego: Juego
+  /** Cuándo se guardó dentro del juego. Sin ella, no hay ninguna partida que llevar */
+  fecha?: number
+  /** Lo jugado desde entonces */
+  ms: number
+}
+
+/** Menos que esto es lo que se tarda en guardar y salir */
+const MS_ATRASADA = 2 * 60_000
+/** Lo que hace más que no se juega no se va a seguir en el ordenador, y avisar siempre de todo cansa */
+const DIAS_ATRASADA = 14
+
+/** Los juegos que llegarían al ordenador por detrás de donde está el usuario, los últimos jugados primero */
+export function atrasadas(juegos: Juego[], fechas: Map<string, number>, sesiones: SesionJuego[], ahora: number): Atrasada[] {
+  const porJuego = new Map<string, { ms: number; ultima: number }>()
+  for (const s of sesiones) {
+    // Solo se sabe cuánto se ha jugado en la sesión, no en qué momentos: como mucho, lo que ha pasado desde que se guardó
+    const ms = Math.min(s.ms, s.fin - (fechas.get(s.juegoId) ?? 0))
+    if (ms <= 0) continue
+    const j = porJuego.get(s.juegoId) ?? { ms: 0, ultima: 0 }
+    porJuego.set(s.juegoId, { ms: j.ms + ms, ultima: Math.max(j.ultima, s.fin) })
+  }
+  const de = (j: Juego) => porJuego.get(j.id)
+  return juegos
+    .filter((j) => (de(j)?.ms ?? 0) >= MS_ATRASADA && ahora - de(j)!.ultima < DIAS_ATRASADA * 86_400_000)
+    .sort((a, b) => de(b)!.ultima - de(a)!.ultima)
+    .map((juego) => ({ juego, ms: de(juego)!.ms, ...(fechas.has(juego.id) ? { fecha: fechas.get(juego.id) } : {}) }))
+}
+
 export interface ParaLlevar {
   fichero: File
   partidas: number
+  atrasadas: Atrasada[]
   /** Juegos con una partida que no se ha entendido: no viajan */
   sinEntender: string[]
 }
@@ -46,20 +79,23 @@ export const nombrePaquete = (d = new Date()): string => `Partidas del iPhone ${
 
 /** El paquete con todas las partidas de los juegos de la biblioteca. Null si no hay ninguna */
 export async function prepararLlevar(ahora = new Date()): Promise<ParaLlevar | null> {
-  const [juegos, partidas] = await Promise.all([listarJuegos(), listarPartidas()])
+  const [juegos, partidas, sesiones] = await Promise.all([listarJuegos(), listarPartidas(), listarSesiones()])
   const porId = new Map(partidas.map((p) => [p.id, p]))
   const h = historias()
   const sinEntender: string[] = []
+  const fechas = new Map<string, number>()
   let n = 0
   const lista = juegos.map((j): JuegoSincro | PartidaSincro => {
     const p = porId.get(j.id)
-    if (!p) return ficha(j)
+    if (!p || sinPartidaPropia(j.sistema, p, j.serie)) return ficha(j)
     const contenido = aFicheros(j.sistema, p, j.serie)
     if (!contenido) {
       sinEntender.push(j.nombre)
+      fechas.set(j.id, Infinity)
       return ficha(j)
     }
     n++
+    fechas.set(j.id, p.fecha)
     const actual = huella(j.sistema, contenido)
     h[j.id] = conHuella(h[j.id] ?? [], actual)
     return { ...ficha(j), fecha: p.fecha, huella: actual, previas: h[j.id].slice(0, -1), contenido }
@@ -67,8 +103,9 @@ export async function prepararLlevar(ahora = new Date()): Promise<ParaLlevar | n
   if (!n) return null
   guardarHistorias(h)
   const datos = hacerPaquete('iphone', lista, ahora.getTime())
-  registrar('info', 'Partidas preparadas para Windows', { partidas: n, sinEntender: sinEntender.length, kb: Math.round(datos.length / 1024) })
-  return { fichero: new File([datos as BlobPart], nombrePaquete(ahora), { type: 'application/zip' }), partidas: n, sinEntender }
+  const atras = atrasadas(juegos, fechas, sesiones, ahora.getTime())
+  registrar('info', 'Partidas preparadas para Windows', { partidas: n, sinEntender: sinEntender.length, atrasadas: atras.length, kb: Math.round(datos.length / 1024) })
+  return { fichero: new File([datos as BlobPart], nombrePaquete(ahora), { type: 'application/zip' }), partidas: n, atrasadas: atras, sinEntender }
 }
 
 export interface Llegada {

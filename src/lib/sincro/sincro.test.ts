@@ -3,11 +3,11 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { zlibSync } from 'fflate'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { desempaquetarTarjeta, empaquetarTarjeta } from '../../emulador/tarjetaCarpeta'
-import { _reiniciarConexion, guardarEstado, guardarJuego, guardarPartida, leerEstado, leerPartida, type Juego } from '../almacen'
+import { _reiniciarConexion, guardarEstado, guardarJuego, guardarPartida, guardarSesionJuego, leerEstado, leerPartida, type Juego } from '../almacen'
 import type { Sistema } from '../sistemas'
 import { aFicheros, deFicheros, huella, type FicheroPartida } from './formas'
 import { conHuella, decidir, hacerPaquete, leerPaquete, rutaSegura, type PartidaSincro } from './paquete'
-import { abrirPaquete, baseDe, cuentas, historias, juegoDe, prepararLlevar, traerPartidas } from './sincro'
+import { abrirPaquete, atrasadas, baseDe, cuentas, historias, juegoDe, prepararLlevar, traerPartidas } from './sincro'
 import { esTarjetaGc, partidasDeTarjeta, tarjetaConPartidas } from './tarjetaGc'
 
 const almacen = new Map<string, string>()
@@ -286,4 +286,45 @@ it('lee lo que hace el programa de Windows: todo igual menos lo jugado allí', (
     // Y la app la puede volver a poner
     expect(deFicheros(p.sistema, p.contenido).datos.byteLength).toBeGreaterThan(0)
   }
+})
+
+describe('jugado después de guardar dentro del juego', () => {
+  const MIN = 60_000
+  const ahora = Date.UTC(2026, 11, 28, 15)
+  const jak = juego('jak', 'ps2', 'Jak')
+  const s = (juegoId: string, haceMin: number, dura: number, ms = dura * MIN) => ({ juegoId, nombre: juegoId, sistema: 'ps2' as Sistema, inicio: ahora - haceMin * MIN, fin: ahora - (haceMin - dura) * MIN, ms })
+  const guardo = (haceMin: number) => new Map([['jak', ahora - haceMin * MIN]])
+
+  it('cuenta solo lo jugado desde que se guardó', () => {
+    // Guardó a los 50 minutos de una sesión de 60 y jugó otra de 30
+    expect(atrasadas([jak], guardo(110), [s('jak', 160, 60), s('jak', 40, 30)], ahora)).toEqual([{ juego: jak, fecha: ahora - 110 * MIN, ms: 40 * MIN }])
+    // Con pausas, nunca más de lo jugado en la sesión
+    expect(atrasadas([jak], guardo(150), [s('jak', 160, 60, 5 * MIN)], ahora)[0].ms).toBe(5 * MIN)
+  })
+
+  it('no avisa si guardó y salió, ni de lo que hace tiempo que no se juega', () => {
+    expect(atrasadas([jak], guardo(101), [s('jak', 160, 60)], ahora)).toEqual([])
+    expect(atrasadas([jak], guardo(10), [s('jak', 160, 60)], ahora)).toEqual([])
+    const dias = 15 * 24 * 60
+    expect(atrasadas([jak], guardo(dias + 60), [s('jak', dias, 60)], ahora)).toEqual([])
+  })
+
+  it('sin partida dentro del juego también lo dice, y los últimos jugados van primero', () => {
+    const otro = juego('otro', 'ps2', 'Otro')
+    const r = atrasadas([jak, otro, juego('nunca', 'ps2', 'Nunca')], guardo(500), [s('jak', 400, 60), s('otro', 100, 30)], ahora)
+    expect(r.map((a) => [a.juego.id, 'fecha' in a])).toEqual([['otro', false], ['jak', true]])
+  })
+
+  it('va con lo que se prepara, y una partida que no se entiende no sale dos veces', async () => {
+    const h = Date.now()
+    await guardarJuego(juego('gba-at', 'gba', 'Atrasado'))
+    await guardarPartida({ id: 'gba-at', datos: buf(bytes(1024, 3)), fecha: h - 60 * MIN })
+    await guardarSesionJuego({ juegoId: 'gba-at', nombre: 'Atrasado', sistema: 'gba', inicio: h - 40 * MIN, fin: h - 10 * MIN, ms: 30 * MIN })
+    await guardarJuego(juego('gc-mal', 'gc', 'Rota', { serie: 'GZLE01' }))
+    await guardarPartida({ id: 'gc-mal', datos: buf(bytes(64, 3)), fecha: h - 60 * MIN })
+    await guardarSesionJuego({ juegoId: 'gc-mal', nombre: 'Rota', sistema: 'gc', inicio: h - 40 * MIN, fin: h - 10 * MIN, ms: 30 * MIN })
+    const p = (await prepararLlevar())!
+    expect(p.atrasadas.map((a) => [a.juego.id, a.ms])).toEqual([['gba-at', 30 * MIN]])
+    expect(p.sinEntender).toEqual(['Rota'])
+  })
 })
