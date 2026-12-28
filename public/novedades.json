@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.173.0",
+    "fecha": "28/12/2026",
+    "cambios": [
+      "Berserk (PlayStation 2): los menús ya no vuelven a preparar toda la hoja de letras con cada letra que escriben. Deberían ir a su velocidad.",
+      "En ese mismo juego, arreglados los trozos de color rosa que aparecían en la imagen con los marcadores y el mapa.",
+      "Los vídeos con subtítulos de ese juego deberían ir también más fluidos.",
+      "La mejora sirve para cualquier juego de PlayStation 2 que escriba sus textos de la misma forma."
+    ]
+  },
+  {
     "version": "0.172.0",
     "fecha": "28/12/2026",
     "cambios": [

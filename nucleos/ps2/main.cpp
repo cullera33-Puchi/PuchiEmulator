@@ -227,6 +227,9 @@ extern bool g_puchiPasarColumnas;
 extern bool g_puchiCurvas;
 extern bool g_puchiCurvaSuma;
 extern bool g_puchiVentanaFila;
+extern bool g_puchiZonas;
+extern bool g_puchiSoloAltos;
+extern std::atomic<uint32> g_puchiZonasPuestas;
 extern bool g_puchiPasos;
 extern int g_puchiSinPruebaVana;
 extern bool g_puchiConIndices;
@@ -394,6 +397,10 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 		g_puchiCurvaSuma = (static_cast<int>(valor) & 1) != 0;
 		g_puchiVentanaFila = (static_cast<int>(valor) & 2) != 0;
 	}
+	//Las hojas de letras que el juego cambia con cada dibujo, solo por la zona que usa (v0.173.0)
+	if(clave == 118) g_puchiZonas = valor != 0;
+	//Las imágenes de las que el juego solo escribe los bits altos, en la de 32 bits (v0.173.0)
+	if(clave == 119) g_puchiSoloAltos = valor != 0;
 	//1, las páginas que un sprite borra a medias como color y a medias como profundidad; 2, lo dibujado en la columna de una
 	//imagen, al pasar de la suelta a la grande y al revés (v0.138.0)
 	if(clave == 96)
@@ -2077,6 +2084,8 @@ extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_dibujado(int cual)
 	//Dibujos con la prueba de alfa de destino sacada de la textura del anterior (v0.170.0)
 	case 75: return g_puchiParejas.load();
 	case 76: return g_puchiSubidasDirectas.load();
+	//Dibujos con la zona de una hoja de letras (v0.173.0)
+	case 77: return g_puchiZonasPuestas.load();
 	case 8: return g_puchiAlfaDestinoCopias.load();
 	case 7: return g_puchiProfundidadesCargadas.load();
 	case 6: return g_puchiDescargas.load();

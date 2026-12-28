@@ -2196,6 +2196,68 @@ def _ps2_mismo_sitio() -> bytes:
     return paquete + _ps2_ad([(0x47, 0x30000)], eop=True)
 
 
+# Una hoja de letras (v0.173.0), como los menús de Berserk: el juego escribe cada letra en un hueco de una hoja grande y la
+# dibuja recortando la textura a ese hueco. El cuadrado del centro son 40 letras verdes en 5 filas, con hojas de 4 y de 8 bits,
+# como rectángulos y como triángulos con perspectiva. Los huecos se vuelven a usar: antes de cada letra verde, en el suyo se
+# escribe y se dibuja (fuera del centro) una roja, y el borde de cada hueco es rojo. Si la app usara la letra de antes u otro
+# trozo de la hoja, saldría roja
+def _ps2_letras() -> bytes:
+    hoja4, hoja8 = PS2_BLOQUE_TEXTURAS, PS2_BLOQUE_TEXTURAS + 256
+    clut = PS2_BLOQUE_TEXTURAS + 256 + 64
+    q = lambda x: struct.unpack('<I', struct.pack('<f', x))[0]
+    # 4 bits, 256 x 512; 8 bits, 128 x 128. Con filtro, y TEX1 con los dos en lineal
+    tex0 = lambda de8: (hoja8 | 2 << 14 | 0x13 << 20 | 7 << 26 | 7 << 30 if de8 else hoja4 | 4 << 14 | 0x14 << 20 | 8 << 26 | 9 << 30) | 1 << 34 | 1 << 35 | clut << 37 | 1 << 61
+    colores = [0x800000FF, 0x8000FF00, 0x8008F808, 0x8010F010, 0x8000F008] + [0x800000FF] * 251
+    paquete = _ps2_ad(PS2_GIF[:10]) + _ps2_imagen(struct.pack('<256I', *colores), clut, 16, 16, 0x00, False)
+    def letra(i: int, color: int, x: int, y: int) -> bytes:
+        de8 = (i // 8) in (2, 3)
+        hueco = i % 8
+        hx, hy = (32 * (hueco % 4), 28 * (hueco // 4)) if de8 else (32 * hueco, 28 * (1 + i // 8))
+        ancho, alto = (128, 128) if de8 else (256, 512)
+        dentro = lambda u, v: 3 <= u < 27 and 2 <= v < 25
+        puntos = [color if dentro(u, v) else 0 for v in range(28) for u in range(32)]
+        datos = bytes(puntos) if de8 else bytes(puntos[k] | puntos[k + 1] << 4 for k in range(0, len(puntos), 2))
+        sube = _ps2_ad([(0x50, (hoja8 if de8 else hoja4) << 32 | (2 if de8 else 4) << 48 | (0x13 if de8 else 0x14) << 56), (0x51, hx << 32 | hy << 48),
+                        (0x52, 32 | 28 << 32), (0x53, 0)]) + struct.pack('<QQ', len(datos) // 16 | 2 << 58, 0) + datos
+        recorte = 2 | 2 << 2 | (hx + 3) << 4 | (hx + 26) << 14 | (hy + 2) << 24 | (hy + 24) << 34
+        lista = [(0x3F, 0), (0x06, tex0(de8)), (0x14, 0x60), (0x08, recorte)]
+        # Las coordenadas se salen del hueco: el recorte las deja dentro
+        u0, v0, u1, v1 = hx + 1, hy + 1, hx + 29, hy + 27
+        if (i // 8) % 2 == 0:
+            lista += [(0x00, 6 | 1 << 4 | 1 << 8), (0x01, 0x80808080 | 0x3F800000 << 32),
+                      (0x03, u0 << 4 | v0 << 20), (0x05, y << 20 | x << 4), (0x03, u1 << 4 | v1 << 20), (0x05, (y + 32) << 20 | (x + 20) << 4)]
+        else:
+            lista += [(0x00, 4 | 1 << 4), (0x01, 0x80808080 | q(0.5) << 32)]
+            for px, py, u, v in ((x, y, u0, v0), (x + 20, y, u1, v0), (x, y + 32, u0, v1), (x + 20, y + 32, u1, v1)):
+                lista += [(0x02, q(u / ancho * 0.5) | q(v / alto * 0.5) << 32), (0x05, py << 20 | px << 4)]
+        return sube + _ps2_ad(lista)
+    for i in range(40):
+        paquete += letra(i, 0, 60, 60) + letra(i, 1 + i % 4, 240 + 20 * (i % 8), 144 + 32 * (i // 8))
+    return paquete + _ps2_ad([(0x08, 0), (0x47, 0x30000)], eop=True)
+
+
+# Pintar solo el alfa de la imagen (v0.173.0), como los marcadores y el mapa de Berserk: el juego pone de FRAME la misma memoria
+# con el formato de los 8 bits altos (PSMT8H), que en la GS escribe el alfa y deja el color. Play! lo tomaba por otra imagen y
+# pisaba trozos de la de verdad. Cuatro franjas, verdes si todo va bien: el alfa escrito así en dos piezas y un verde que se
+# mezcla con él encima de un rojo; el color, intacto debajo de lo escrito; lo mismo con los 4 bits más altos (PSMT4HH); y
+# letreros vacíos, de tamaño cero, con la propia imagen puesta de profundidad (daban por borrada su memoria)
+def _ps2_solo_altos() -> list:
+    verde, rojo, p = 0x0000FF00, 0x000000FF, PS2_PAGINA_DIBUJADO
+    altos = lambda psm: (0x4C, 10 << 16 | psm << 24)
+    normal = PS2_GIF[0]
+    mezcla = lambda *caja: [(0x42, 0x54), (0x00, 6 | 1 << 6), *_ps2_caja(verde | 0x80 << 24, *caja)[1:], (0x00, 6)]   # (Cs - Cd) * Ad + Cd
+    return PS2_GIF[:10] + [
+        *_ps2_caja(rojo, 240, 144, 400, 184), altos(0x1B), *_ps2_caja(rojo | 0x80 << 24, 240, 144, 320, 184), *_ps2_caja(0x80 << 24, 320, 144, 400, 184),
+        normal, *mezcla(240, 144, 400, 184),
+        *_ps2_caja(verde, 240, 184, 400, 224), altos(0x1B), *_ps2_caja(rojo | 0x80 << 24, 250, 190, 390, 218),
+        normal, *_ps2_caja(verde, 240, 224, 400, 264), altos(0x2C), *_ps2_caja(rojo | 0x80 << 24, 250, 230, 390, 258),
+        # Dos páginas, una debajo de otra, que se leen con otro ancho: de la memoria, y no de la imagen
+        *_ps2_marco(p, 1), (0x42, 0x44), *_ps2_caja(verde | 0x80 << 24, 0, 0, 64, 64), (0x4E, p | 1 << 24 | 1 << 32), (0x47, 0x33001),
+        *_ps2_caja(verde | 0x80 << 24, 0, 0, 64, 64), (0x47, 0x30000), *_ps2_caja(0, 20, 30, 20, 30), (0x47, 0x33001), *_ps2_caja(0, 30, 30, 40, 30),
+        PS2_GIF[1], PS2_GIF[3], normal, (0x3F, 0), (0x47, 0x30000), (0x08, 0),
+        *_ps2_con_textura(p * 32 | 2 << 14 | 7 << 26 | 5 << 30 | PS2_TEX, (2, 2, 126, 30), (240, 264, 400, 304)), (0x00, 6), PS2_GIF[1]]
+
+
 # Un dibujo repetido con la prueba de alfa de destino (v0.121.0), como los reflejos de los coches de Los Simpson: Hit & Run:
 # cada pieza va opaca y con su alfa como máscara, y después otra vez entera, con otro color, solo donde el bit 7 del alfa está
 # puesto (arriba, DATM 1) o no (abajo, DATM 0). El cuadrado del centro son cuatro cuartos verdes: a la izquierda, la pieza es
@@ -2671,6 +2733,10 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
         paquete = _ps2_ad(_ps2_niveles_dibujados(), eop=True)
     if truco == 'video':
         paquete = _ps2_video()
+    if truco == 'solo-altos':
+        paquete = _ps2_ad(_ps2_solo_altos(), eop=True)
+    if truco == 'letras':
+        paquete = _ps2_letras()
     if truco == 'curva-suma':
         paquete = _ps2_curva_suma()
     if truco == 'pareja':
@@ -2968,7 +3034,7 @@ def main() -> None:
     # y los objetos pintados en capas (v0.135.0), los que leen el alfa de la
     # imagen, las imágenes pequeñas dibujadas a la vez que la pantalla y las páginas borradas a medias (v0.138.0)
     # y las sombras contadas en el alfa y la imagen suavizada por tiras de Jak and Daxter (v0.150.0)
-    for truco in ('bytes', 'memoria', 'mezclas', 'capas', 'vanas', 'esperas', 'apartes', 'mitades', 'columnas', 'huecos', 'trozos', 'montones', 'pareja', 'video', 'curva-suma', 'ipu', 'copia', 'niveles', 'niveles-juego', 'niveles-dibujados', 'alfa-nula', 'espera-pura', 'campos',
+    for truco in ('bytes', 'memoria', 'mezclas', 'capas', 'vanas', 'esperas', 'apartes', 'mitades', 'columnas', 'huecos', 'trozos', 'montones', 'pareja', 'video', 'curva-suma', 'ipu', 'letras', 'solo-altos', 'copia', 'niveles', 'niveles-juego', 'niveles-dibujados', 'alfa-nula', 'espera-pura', 'campos',
                   'sombras', 'tiras', 'tira-suelta', 'descartados', 'media-z'):
         (SALIDA / f'prueba-ps2-{truco}.iso').write_bytes(ps2_iso(truco=truco))
     # Dos formatos en la misma zona de profundidad (v0.130.0, Need for Speed: Most Wanted)

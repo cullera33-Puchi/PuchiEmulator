@@ -7725,6 +7725,10 @@ for (const caso of [
   // La imagen final de Manhunt 2 (v0.172.0): con la v0.171.0, dos lecturas de la tarjeta gráfica por página y la mitad sin pasar
   // por la curva
   { disco: 'prueba-ps2-curva-suma', que: 'la imagen que pasa por una tabla de colores por canal, y una textura de una fila de páginas de una imagen de otro ancho', medidas: ['curvas', 'ventanas'], sinLecturas: true },
+  // Los menús de Berserk (v0.173.0): con la v0.172.0, cada letra subía la hoja entera
+  { disco: 'prueba-ps2-letras', que: 'una hoja de letras que cambia con cada una, sin volver a subirla', medidas: ['zonasLetra'], pocasTexturas: 100 },
+  // Los trozos rosas de Berserk (v0.173.0): con la v0.172.0, la primera franja salía roja
+  { disco: 'prueba-ps2-solo-altos', que: 'el alfa de la imagen escrito aparte y letreros vacíos, sin tocar el color', medidas: [] },
   // El vídeo de los menús de Burnout 3 después de una carrera (v0.170.0)
   { disco: 'prueba-ps2-video', que: 'una textura que se sube una y otra vez al sitio de una imagen vieja', medidas: ['subidasDirectas'] },
   // El suelo de X-Men Origins: Wolverine (v0.167.0): con la v0.166.0, la mitad de abajo de cada franja salía roja
@@ -7775,6 +7779,7 @@ for (const caso of [
       const detalle = JSON.parse(await rendimiento()).detalle
       for (const m of caso.medidas) expect(detalle[m], m).toBeGreaterThan(0)
       if ('sinLecturas' in caso) expect(detalle.lecturas ?? 0).toBe(0)
+      if ('pocasTexturas' in caso) expect(detalle.texSubidas ?? 0).toBeLessThan(caso.pocasTexturas!)
       expect(await malos()).toBe(0)
       expect(await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')).not.toContain('El emulador ha fallado')
     })

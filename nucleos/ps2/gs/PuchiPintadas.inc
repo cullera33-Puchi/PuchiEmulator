@@ -184,7 +184,13 @@ bool CGSH_OpenGL::PuchiPinta(const TEX0& tex0, const TEXA& texA, uint64 clampReg
 		const auto menorDe = [&](const uint32* a, uint32 n) {
 			for(uint32 i = 0; i < n; i++) menor = std::min(menor, a[i]);
 		};
-		leer(tex0.GetBufPtr(), tex0.nBufWidth, ancho, alto, pintura.data());
+		if(m_puchiHueco.ancho)
+		{
+			//(v0.173.0) Solo la zona de una hoja que cambia con cada dibujo (PuchiPreparaHueco)
+			PuchiLeeHueco(tex0.nPsm, tex0.GetBufPtr(), tex0.nBufWidth, m_puchiHueco);
+			for(uint32 i = 0; i < puntos; i++) pintura[i] = colores[m_puchiZonaDatos[i]];
+		}
+		else leer(tex0.GetBufPtr(), tex0.nBufWidth, ancho, alto, pintura.data());
 		menorDe(pintura.data(), puntos);
 		uint32* hechos[7] = {pintura.data()};
 		uint32* suyos[7] = {pintura.data()};

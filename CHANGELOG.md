@@ -1,5 +1,22 @@
 # Cambios
 
+## 0.173.0 (28/12/2026)
+
+Los menús de Berserk (PlayStation 2) dejan de subir una textura entera por cada letra. Captura y registro del usuario: «jugando va bastante bien, pero cuando entro en los menús cae bastante el rendimiento, se pone como el 60 %».
+
+- El juego escribe cada letra en un hueco de una hoja grande (256 x 512 o 512 x 1024 puntos), siempre la misma, y la dibuja a continuación recortando la textura a ese hueco. La app reconoce las texturas por su contenido y miraba la hoja entera, así que cada letra le parecía una textura nueva y la volvía a subir.
+- Cuando una textura cambia tres veces en la misma imagen, ahora se mira solo la zona que usa cada dibujo, que va suelta en una textura de su tamaño (`PuchiPreparaHueco`, `ps2_ajuste` 118). Una letra que ya ha salido no se vuelve a subir.
+- Con la escena del menú reconstruida a partir de la memoria que lleva la captura: de entre 76 y 137 texturas subidas por imagen a 24 en la primera y ninguna en las siguientes, y de 1.216 órdenes de dibujo por imagen a 968. La imagen es la misma a la vista (3 de 255 de diferencia como mucho, en el borde de algunas letras). Es cuenta hecha aquí, no tiempo medido en el iPhone.
+- Los subtítulos de los vídeos de ese juego usan la misma hoja, así que las bajadas que había en ellos deberían quedarse también en menos.
+- Vale para cualquier juego que haga lo mismo. Las otras 19 capturas de juegos de PlayStation 2 dan una imagen idéntica a la de la v0.172.0. Disco de prueba propio (`prueba-ps2-letras.iso`).
+- «Rendimiento» lleva `zonasLetra`, los dibujos hechos así.
+
+Trozos de color rosa en el mismo juego, con otra captura del usuario («aparecen imágenes en color rosa, como si no hubiera cargado bien»).
+
+- Para sus marcadores y su mapa, Berserk escribe solo la transparencia de la imagen: pone como destino la misma memoria de la pantalla con el formato de los 8 bits altos (PSMT8H). La app la tomaba por otra imagen y, al volver a la de verdad, perdía trozos de la escena, que salían con lo que hubiera en la memoria. Ahora ese destino es la misma imagen con el color protegido (`PuchiFrameAltos`, `ps2_ajuste` 119).
+- La captura sale entera, y con menos trabajo: de 18 a 6 cambios de imagen hasta los marcadores. Un dibujo de tamaño cero ya no da por borrada una imagen, y una imagen puesta de profundidad de sí misma sin escribirla no cuenta como profundidad.
+- Las otras 19 capturas, idénticas. Disco de prueba propio (`prueba-ps2-solo-altos.iso`), que con el núcleo anterior sale con una franja roja.
+
 ## 0.172.0 (28/12/2026)
 
 Manhunt 2 (PlayStation 2) con mucho menos trabajo para la tarjeta gráfica y con la luz que le toca, y Super Mario Sunshine (GameCube) deja de cerrar la app al traducir su código.
