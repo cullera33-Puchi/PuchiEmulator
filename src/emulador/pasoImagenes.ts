@@ -46,6 +46,10 @@ const SE_ADAPTAN = new Set([
   // Jak and Daxter: The Precursor Legacy (Europa y Estados Unidos)
   'SCES50361',
   'SCUS97124',
+  // X-Men Origins: Wolverine (Europa y Estados Unidos; v0.168.0)
+  'SLES55494',
+  'SLES55495',
+  'SLUS21880',
 ])
 export const seAdapta = (serie: string): boolean => SE_ADAPTAN.has(serie)
 

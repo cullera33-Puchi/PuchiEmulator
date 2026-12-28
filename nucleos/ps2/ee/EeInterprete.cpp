@@ -250,6 +250,34 @@ namespace PuchiEe
 		if(f < -2147483648.f) return static_cast<s32>(0x80000000);
 		return static_cast<s32>(f);
 	}
+	//---- La FPU con todo el alcance de la consola (v0.168.0, ps2_ajuste 113) ----
+	//
+	//En la PlayStation 2 no hay infinitos ni «no es un número»: con el exponente más alto, los números siguen creciendo hasta
+	//casi el doble. Los demás juegos no lo notan y se acotan al mayor de los de ahora, que es más barato; pero hay unos cuantos
+	//que guardan ahí un valor especial y lo comparan (la valla de X-Men Origins: Wolverine, que solo se veía en una imagen de
+	//cada ocho). Con esto, las cuentas van en doble precisión, donde caben todos, y ningún valor se pierde al ir y volver.
+	//La unidad vectorial sigue como estaba
+	bool g_fpuEntera = false;
+	static inline double Doble(u32 v)
+	{
+		const u64 b = (static_cast<u64>(v & 0x80000000) << 32) | (static_cast<u64>(v & 0x7FFFFFFF) << 29);
+		double d;
+		memcpy(&d, &b, 8);
+		return d * 0x1p896;
+	}
+	static inline u32 DeDoble(double d)
+	{
+		constexpr double mayor = 0x1.fffffep128;
+		d = (d > mayor ? mayor : d < -mayor ? -mayor : d) * 0x1p-896;
+		u64 b;
+		memcpy(&b, &d, 8);
+		return (static_cast<u32>(b >> 32) & 0x80000000) | (static_cast<u32>(b >> 29) & 0x7FFFFFFF);
+	}
+	static inline s32 AEnteroPs2(u32 v)
+	{
+		if((v & 0x7F800000) <= 0x4E800000) return static_cast<s32>(F(v));
+		return (v >> 31) ? static_cast<s32>(0x80000000) : 0x7FFFFFFF;
+	}
 	//VMAX y VMINI comparan los bits, como la consola (en Play!, además, el 0 y el -0 son iguales)
 	static inline s32 Comparable(u32 v) { return static_cast<s32>(v ^ (static_cast<u32>(static_cast<s32>(v) >> 31) >> 1)); }
 
@@ -708,41 +736,65 @@ namespace PuchiEe
 		case I_MTC1: e.nCOP1[rd] = g32(rt); break;
 		case I_CFC1: ponS(rt, rd < 16 ? 0x2E30 : e.nFCSR); break;
 		case I_CTC1: if(rd == 31) e.nFCSR = (g32(rt) & 0x0083C078) | (e.nFCSR & ~0x0083C078); break;
-		case I_ADDS: e.nCOP1[sa] = Suma(fpu(rd), fpu(rt)); break;
+		case I_ADDS:
+			if(g_fpuEntera) { e.nCOP1[sa] = DeDoble(Doble(e.nCOP1[rd]) + Doble(e.nCOP1[rt])); break; }
+			e.nCOP1[sa] = Suma(fpu(rd), fpu(rt)); break;
 		//Las exactas de GameConfig.xml (Kingdom Hearts II), sin acotar, como en Play!
 		case I_ADDSX: e.nCOP1[sa] = FpAddTruncate(e.nCOP1[rd], e.nCOP1[rt]); break;
 		case I_SUBSX: e.nCOP1[sa] = FpAddTruncate(e.nCOP1[rd], e.nCOP1[rt] ^ 0x80000000); break;
-		case I_SUBS: e.nCOP1[sa] = Resta(fpu(rd), fpu(rt)); break;
-		case I_MULS: e.nCOP1[sa] = Mul(fpu(rd), fpu(rt)); break;
+		case I_SUBS:
+			if(g_fpuEntera) { e.nCOP1[sa] = DeDoble(Doble(e.nCOP1[rd]) - Doble(e.nCOP1[rt])); break; }
+			e.nCOP1[sa] = Resta(fpu(rd), fpu(rt)); break;
+		case I_MULS:
+			if(g_fpuEntera) { e.nCOP1[sa] = DeDoble(Doble(e.nCOP1[rd]) * Doble(e.nCOP1[rt])); break; }
+			e.nCOP1[sa] = Mul(fpu(rd), fpu(rt)); break;
 		case I_DIVS:
+			if(g_fpuEntera)
+			{
+				if((e.nCOP1[rt] & 0x7F800000) == 0) e.nCOP1[sa] = 0x7FFFFFFF | ((e.nCOP1[rd] ^ e.nCOP1[rt]) & 0x80000000);
+				else e.nCOP1[sa] = DeDoble(Doble(e.nCOP1[rd]) / Doble(e.nCOP1[rt]));
+				break;
+			}
 			if((e.nCOP1[rt] & 0x7F800000) == 0) e.nCOP1[sa] = 0x7F7FFFFF | ((e.nCOP1[rd] ^ e.nCOP1[rt]) & 0x80000000);
 			else e.nCOP1[sa] = Div(fpu(rd), fpu(rt));
 			break;
-		case I_SQRTS: e.nCOP1[sa] = Raiz(Acota(e.nCOP1[rt] & 0x7FFFFFFF)); break;
+		case I_SQRTS:
+			if(g_fpuEntera) { e.nCOP1[sa] = DeDoble(std::sqrt(Doble(e.nCOP1[rt] & 0x7FFFFFFF))); break; }
+			e.nCOP1[sa] = Raiz(Acota(e.nCOP1[rt] & 0x7FFFFFFF)); break;
 		case I_ABSS: e.nCOP1[sa] = e.nCOP1[rd] & 0x7FFFFFFF; break;
 		case I_MOVS: e.nCOP1[sa] = e.nCOP1[rd]; break;
 		case I_NEGS: e.nCOP1[sa] = e.nCOP1[rd] ^ 0x80000000; break;
 		case I_RSQRTS:
 			//Con un número negativo, la consola usa su valor sin signo; con cero, el mayor número (v0.106.0)
-			if((e.nCOP1[rt] & 0x7F800000) == 0) e.nCOP1[sa] = 0x7F7FFFFF | ((e.nCOP1[rd] ^ e.nCOP1[rt]) & 0x80000000);
+			if((e.nCOP1[rt] & 0x7F800000) == 0) e.nCOP1[sa] = (g_fpuEntera ? 0x7FFFFFFF : 0x7F7FFFFF) | ((e.nCOP1[rd] ^ e.nCOP1[rt]) & 0x80000000);
+			else if(g_fpuEntera) e.nCOP1[sa] = DeDoble(Doble(e.nCOP1[rd]) / std::sqrt(Doble(e.nCOP1[rt] & 0x7FFFFFFF)));
 			else e.nCOP1[sa] = Mul(fpu(rd), B(1.f / std::sqrt(F(fpu(rt) & 0x7FFFFFFF))));
 			break;
-		case I_ADDAS: e.nCOP1A = Suma(fpu(rd), fpu(rt)); break;
-		case I_SUBAS: e.nCOP1A = Resta(fpu(rd), fpu(rt)); break;
-		case I_MULAS: e.nCOP1A = Mul(fpu(rd), fpu(rt)); break;
-		case I_MADDS: e.nCOP1[sa] = Suma(Acota(e.nCOP1A), Mul(fpu(rd), fpu(rt))); break;
-		case I_MSUBS: e.nCOP1[sa] = Resta(Acota(e.nCOP1A), Mul(fpu(rd), fpu(rt))); break;
-		case I_MADDAS: e.nCOP1A = Suma(Acota(e.nCOP1A), Mul(fpu(rd), fpu(rt))); break;
-		case I_MSUBAS: e.nCOP1A = Resta(Acota(e.nCOP1A), Mul(fpu(rd), fpu(rt))); break;
-		case I_CVTWS: e.nCOP1[sa] = static_cast<u32>(AEntero(e.nCOP1[rd])); break;
+		case I_ADDAS: e.nCOP1A = g_fpuEntera ? DeDoble(Doble(e.nCOP1[rd]) + Doble(e.nCOP1[rt])) : Suma(fpu(rd), fpu(rt)); break;
+		case I_SUBAS: e.nCOP1A = g_fpuEntera ? DeDoble(Doble(e.nCOP1[rd]) - Doble(e.nCOP1[rt])) : Resta(fpu(rd), fpu(rt)); break;
+		case I_MULAS: e.nCOP1A = g_fpuEntera ? DeDoble(Doble(e.nCOP1[rd]) * Doble(e.nCOP1[rt])) : Mul(fpu(rd), fpu(rt)); break;
+		case I_MADDS: e.nCOP1[sa] = g_fpuEntera ? DeDoble(Doble(e.nCOP1A) + Doble(DeDoble(Doble(e.nCOP1[rd]) * Doble(e.nCOP1[rt])))) : Suma(Acota(e.nCOP1A), Mul(fpu(rd), fpu(rt))); break;
+		case I_MSUBS: e.nCOP1[sa] = g_fpuEntera ? DeDoble(Doble(e.nCOP1A) - Doble(DeDoble(Doble(e.nCOP1[rd]) * Doble(e.nCOP1[rt])))) : Resta(Acota(e.nCOP1A), Mul(fpu(rd), fpu(rt))); break;
+		case I_MADDAS: e.nCOP1A = g_fpuEntera ? DeDoble(Doble(e.nCOP1A) + Doble(DeDoble(Doble(e.nCOP1[rd]) * Doble(e.nCOP1[rt])))) : Suma(Acota(e.nCOP1A), Mul(fpu(rd), fpu(rt))); break;
+		case I_MSUBAS: e.nCOP1A = g_fpuEntera ? DeDoble(Doble(e.nCOP1A) - Doble(DeDoble(Doble(e.nCOP1[rd]) * Doble(e.nCOP1[rt])))) : Resta(Acota(e.nCOP1A), Mul(fpu(rd), fpu(rt))); break;
+		case I_CVTWS:
+			if(g_fpuEntera) { e.nCOP1[sa] = static_cast<u32>(AEnteroPs2(e.nCOP1[rd])); break; }
+			e.nCOP1[sa] = static_cast<u32>(AEntero(e.nCOP1[rd])); break;
 		case I_CVTSW: e.nCOP1[sa] = B(static_cast<float>(static_cast<s32>(e.nCOP1[rd]))); break;
-		case I_MAXS: e.nCOP1[sa] = B(wasm_f32x4_extract_lane(wasm_f32x4_max(wasm_f32x4_splat(F(fpu(rd))), wasm_f32x4_splat(F(fpu(rt)))), 0)); break;
-		case I_MINS: e.nCOP1[sa] = B(wasm_f32x4_extract_lane(wasm_f32x4_min(wasm_f32x4_splat(F(fpu(rd))), wasm_f32x4_splat(F(fpu(rt)))), 0)); break;
+		case I_MAXS: case I_MINS:
+			if(g_fpuEntera)
+			{
+				const v128_t a = wasm_f64x2_splat(Doble(e.nCOP1[rd])), b = wasm_f64x2_splat(Doble(e.nCOP1[rt]));
+				e.nCOP1[sa] = DeDoble(wasm_f64x2_extract_lane(id == I_MAXS ? wasm_f64x2_max(a, b) : wasm_f64x2_min(a, b), 0));
+				break;
+			}
+			if(id == I_MAXS) { e.nCOP1[sa] = B(wasm_f32x4_extract_lane(wasm_f32x4_max(wasm_f32x4_splat(F(fpu(rd))), wasm_f32x4_splat(F(fpu(rt)))), 0)); break; }
+			e.nCOP1[sa] = B(wasm_f32x4_extract_lane(wasm_f32x4_min(wasm_f32x4_splat(F(fpu(rd))), wasm_f32x4_splat(F(fpu(rt)))), 0)); break;
 		case I_CFS: case I_CEQS: case I_CLTS: case I_CLES:
 		{
 			static const u32 mascaras[8] = {0x00800000, 0x02000000, 0x04000000, 0x08000000, 0x10000000, 0x20000000, 0x40000000, 0x80000000};
 			const u32 m = mascaras[(op >> 8) & 7];
-			const float a = F(fpu(rd)), b = F(fpu(rt));
+			const double a = g_fpuEntera ? Doble(e.nCOP1[rd]) : F(fpu(rd)), b = g_fpuEntera ? Doble(e.nCOP1[rt]) : F(fpu(rt));
 			const bool si = id == I_CEQS ? a == b : id == I_CLTS ? a < b : id == I_CLES ? a <= b : false;
 			e.nFCSR = si ? e.nFCSR | m : e.nFCSR & ~m;
 		}

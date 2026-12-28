@@ -61,6 +61,7 @@
 		Estado s;
 		bool exacto = false;
 		bool redondeo = true;
+		bool entera = false; //g_fpuEntera
 		bool fijas = false;	//con las variables numeradas siempre igual, solo para comparar (v0.135.0)
 
 		//Variables: cada una se crea la primera vez que se usa
@@ -315,6 +316,55 @@
 			c->Vector(0xFF7FFFFFFF7FFFFFULL, 0xFF7FFFFFFF7FFFFFULL);
 			c->V(V_i32x4_min_u);
 		}
+		//Con todo el alcance de la consola (g_fpuEntera): los bits de un registro, en doble precisión y sin perder ninguno. Los
+		//63 bits de arriba, puestos en su sitio de la doble precisión con el exponente tal cual, y el exponente se corrige
+		//multiplicando: así los ceros y los más pequeños también salen exactos
+		bool Entera(u32 r) const { return entera && r != F_I && r != F_Q; }
+		void DobleDeBits()
+		{
+			c->V(V_i64x2_extend_low_s);
+			c->I(29);
+			c->V(V_i64x2_shl);
+			c->Vector(0x8FFFFFFFE0000000ULL, 0x8FFFFFFFE0000000ULL);
+			c->V(V_and);
+			c->Vector(0x77F0000000000000ULL, 0x77F0000000000000ULL); //2^896
+			c->V(V_f64x2_mul);
+		}
+		//Y al revés, desde la variable `x`. Sin variables nuevas: también se usa en las salidas, que se escriben al final
+		void BitsDeDoble(u32 x)
+		{
+			c->Lee(x);
+			c->Lee(x);
+			c->Vector(0x47FFFFFFE0000000ULL, 0x47FFFFFFE0000000ULL); //0x7FFFFFFF, el mayor de la consola
+			c->V(V_f64x2_min);
+			c->Vector(0xC7FFFFFFE0000000ULL, 0xC7FFFFFFE0000000ULL);
+			c->V(V_f64x2_max);
+			c->Vector(0x07F0000000000000ULL, 0x07F0000000000000ULL); //2^-896
+			c->V(V_f64x2_mul);
+			c->I(3);
+			c->V(V_i64x2_shl);
+			c->Vector(0x8000000000000000ULL, 0x8000000000000000ULL);
+			c->V(V_bitselect);
+			c->Vector(0, 0);
+			c->Mezcla([](int i) { return (i & 3) + 4; });
+		}
+		//Lo mismo que Recorta, para la FPU
+		void RecortaF()
+		{
+			if(!entera) { Recorta(); return; }
+			if(redondeo)
+			{
+				c->Vector(0xFFFFFFFFE0000000ULL, 0xFFFFFFFFE0000000ULL);
+				c->V(V_and);
+			}
+			if(exacto || !redondeo)
+			{
+				const u32 x = TV();
+				c->Pon(x);
+				BitsDeDoble(x);
+				DobleDeBits();
+			}
+		}
 		//El resultado de una operación en doble precisión, a los 24 bits de la consola y hacia cero
 		void Recorta()
 		{
@@ -336,9 +386,13 @@
 			if(m & fR) { c->Lee(Var(C_R, r)); return; }
 			if((m & fD) && !(m & fM))	//lo de la memoria manda: en doble precisión puede estar acotado
 			{
-				c->Lee(Var(C_D, r));
-				c->V(V_demote_zero);
-				Acota();
+				if(Entera(r)) BitsDeDoble(Var(C_D, r));
+				else
+				{
+					c->Lee(Var(C_D, r));
+					c->V(V_demote_zero);
+					Acota();
+				}
 			}
 			else CargaV(V_load32_zero, DirF(r));
 			c->PonYLee(Var(C_R, r));
@@ -350,8 +404,12 @@
 			if(m & fD) { c->Lee(Var(C_D, r)); return; }
 			if(m & fR) c->Lee(Var(C_R, r));
 			else CargaV(V_load32_zero, DirF(r));
-			Acota();
-			c->V(V_promote_low);
+			if(Entera(r)) DobleDeBits();
+			else
+			{
+				Acota();
+				c->V(V_promote_low);
+			}
 			c->PonYLee(Var(C_D, r));
 			m |= fD;
 		}

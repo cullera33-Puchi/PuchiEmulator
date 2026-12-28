@@ -1545,6 +1545,31 @@ def _ps2_banderas() -> list:
     return programa
 
 
+# Los números más grandes de la consola (v0.168.0): 0x7FFFFFFF no es «no es un número», sino casi el doble que 0x7F7FFFFF. X-Men
+# Origins: Wolverine guarda ahí un valor especial y lo compara. Sin las cuentas con todo su alcance (ps2_ajuste 113), rojo
+def _ps2_decimales() -> list:
+    # c.lt.s y c.eq.s dejan su resultado en el bit 23 de FCR31
+    comparar = lambda funcion, fs, ft: [_fpu(funcion, 0, fs, ft), ('nop',), ('nop',),
+                                        ('.word', 0x11 << 26 | 2 << 21 | _R['t1'] << 16 | 31 << 11),
+                                        ('srl', 't1', 't1', 23), ('andi', 't1', 't1', 1)]
+    poner = lambda valor, f: [*_li('t1', valor), ('.word', 0x11 << 26 | 4 << 21 | _R['t1'] << 16 | f << 11), ('nop',)]
+    leer = lambda f: [('nop',), ('.word', 0x11 << 26 | _R['t1'] << 16 | f << 11), ('nop',)]
+    debe = lambda valor: [*_li('t2', valor), ('bne', 't1', 't2', 'decimales_mal'), ('nop',)]
+    return [
+        # Muchas veces: primero las hace el intérprete y después el código traducido
+        ('ori', 't3', 'zero', 4000),
+        'decimales:', *poner(0x7FFFFFFF, 1), *poner(0x7F7FFFFF, 2), *poner(0, 3),
+        *comparar(0x34, 2, 1), *debe(1), *comparar(0x32, 1, 2), *debe(0), *comparar(0x32, 1, 1), *debe(1),
+        _fpu(0x01, 4, 1, 2), *comparar(0x34, 3, 4), *debe(1),                    # la diferencia no es cero
+        _fpu(0x00, 5, 1, 3), *leer(5), *debe(0x7FFFFFFF),                        # y sumar cero no lo cambia
+        _fpu(0x24, 6, 1, 0), *leer(6), *debe(0x7FFFFFFF),                        # el entero más grande
+        ('addiu', 't3', 't3', -1), ('bne', 't3', 'zero', 'decimales'), ('nop',),
+        ('j', 'decimales_bien'), ('nop',),
+        'decimales_mal:', *_li('t0', PS2_PAQUETE + 16 * (1 + PS2_VERDE)), *_li('t1', 0x800000FF), ('sw', 't1', 0, 't0'),
+        'decimales_bien:',
+    ]
+
+
 # Las raíces de la VU1 (v0.133.0), como el reflejo de los coches de Burnout 3: su bucle pide una (ESQRT, 12 ciclos) y lee
 # el resultado de la anterior 11 ciclos después, y el suyo en el siguiente. Play! lo daba por hecho un ciclo antes y uno de
 # cada cuatro vértices llevaba el de otra cuenta. También, que pedir otra un ciclo antes de que acabe la primera no la pierde
@@ -2568,6 +2593,7 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
         *(_ps2_lote_preparar() if lote else []),
         *(_ps2_banderas() if banderas else []),
         *(_ps2_efu() if truco == 'efu' else []),
+        *(_ps2_decimales() if truco == 'decimales' else []),
         *(_ps2_en_linea_preparar() if en_linea else []),
         # SetupThread, como el arranque de cualquier juego: sin hilo principal, la app no puede pararlo
         *([('addiu', 'v1', 'zero', 0x3C), ('addu', 'a0', 'zero', 'zero'), *_li('a1', 0x00700000), *_li('a2', 0x10000),
@@ -2653,13 +2679,15 @@ def ps2_iso(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
     elf = ps2_elf(dibujos, texturas, codigo, redondeo, dibujado, lote, recorte, llamadas, banderas, cuelgue,
                   profundidad, alfa_destino, en_linea, espera_dos, pantalla, alfa_indice, sin_esperar, mismo_sitio, ventana, repaso, filas, borrado,
                   paletas, alfa_fallo, alfa_24, truco)
-    cnf = b'BOOT2 = cdrom0:\\SLUS_000.01;1\r\nVER = 1.00\r\nVMODE = NTSC\r\n'
+    # Las cuentas con todo el alcance de la consola van por juego (src/emulador/decimalesPs2.ts): ese disco lleva otro código
+    codigo_disco = b'PUCH_000.01' if truco == 'decimales' else b'SLUS_000.01'
+    cnf = b'BOOT2 = cdrom0:\\' + codigo_disco + b';1\r\nVER = 1.00\r\nVMODE = NTSC\r\n'
     RAIZ, CNF, ELF = 20, 21, 22
     total = ELF + (len(elf) + 2047) // 2048 + 8
     raiz = b''.join([
         _registro(b'\0', RAIZ, 2048, True),
         _registro(b'\1', RAIZ, 2048, True),
-        _registro(b'SLUS_000.01;1', ELF, len(elf), False),
+        _registro(codigo_disco + b';1', ELF, len(elf), False),
         _registro(b'SYSTEM.CNF;1', CNF, len(cnf), False),
     ]).ljust(2048, b'\0')
     tabla = bytes([1, 0]) + RAIZ.to_bytes(4, 'little') + (1).to_bytes(2, 'little') + b'\0\0'
@@ -2770,6 +2798,8 @@ def main() -> None:
     (SALIDA / 'prueba-ps2-banderas.iso').write_bytes(ps2_iso(banderas=True))
     # Las raíces de la VU1, leídas justo en el ciclo en que cambian (v0.133.0)
     (SALIDA / 'prueba-ps2-efu.iso').write_bytes(ps2_iso(truco='efu'))
+    # Los números más grandes de la consola, que no son infinitos (v0.168.0, X-Men Origins: Wolverine)
+    (SALIDA / 'prueba-ps2-decimales.iso').write_bytes(ps2_iso(truco='decimales'))
     (SALIDA / 'prueba-ps2-cuelgue.iso').write_bytes(ps2_iso(cuelgue=True))
     (SALIDA / 'prueba-ps2-profundidad.iso').write_bytes(ps2_iso(profundidad=True))
     (SALIDA / 'prueba-ps2-alfa-destino.iso').write_bytes(ps2_iso(alfa_destino=True))

@@ -13,6 +13,7 @@
  * - Los estados los escribe y lee Play! en su sistema de ficheros.
  */
 import { type LectorDisco } from './lectorDisco'
+import { decimalesEnteros } from './decimalesPs2'
 import { PasoImagenes, seAdapta } from './pasoImagenes'
 import type { NombreNucleo } from '../lib/sistemas'
 import { leerMejora, OPCION_MEJORA } from '../lib/mejora'
@@ -804,6 +805,8 @@ export class NucleoPlay implements NucleoMotor {
     this.volante = volantePs2(ejecutable)
     this.serie = seriePs2(ejecutable)
     if (this.pasoAuto && seAdapta(this.serie)) this.pasoAuto.adaptable = true
+    // Antes del primer fotograma: lo ya traducido no se vuelve a traducir
+    if (decimalesEnteros(this.serie)) this.m._ps2_ajuste(113, 1)
     // El pack de texturas, cuando ya se sabe qué versión del juego es: puede traer una carpeta para cada una
     if (this.pack) this.buzon = new TexturasBuzon(this.m as unknown as ModuloConBuzon, { ...this.pack, serie: this.serie || this.pack.serie }, formatosQueLee(this.lienzoGL.getContext('webgl2') as WebGL2RenderingContext | null), new URL(`${import.meta.env.BASE_URL}nucleos/`, self.location.href).href)
     this.carpeta = this.m.UTF8ToString(this.m._ps2_carpeta_tarjetas())

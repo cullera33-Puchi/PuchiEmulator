@@ -456,7 +456,7 @@
 			LeeD(a);
 			LeeD(b);
 			c->V(op);
-			Recorta();
+			RecortaF();
 			EscD(d);
 		}
 		void SumaProducto(u32 a, u32 b, bool resta, u32 d)
@@ -465,25 +465,33 @@
 			LeeD(a);
 			LeeD(b);
 			c->V(V_f64x2_mul);
-			Recorta();
+			RecortaF();
 			c->V(resta ? V_f64x2_sub : V_f64x2_add);
-			Recorta();
+			RecortaF();
 			EscD(d);
 		}
 		//a / b con los dos en variables (doble precisión). Con b a cero (o casi), el mayor valor con el signo de los dos
-		void Cociente(u32 a, u32 b)
+		void Cociente(u32 a, u32 b, bool fpu)
 		{
 			SinCero(a, b, [&]() {
 				c->Lee(a);
 				c->Lee(b);
 				c->V(V_f64x2_div);
-			});
+			}, fpu);
 		}
 		//a / raíz de b, con b sin su signo, como la consola (v0.106.0)
-		void RaizInversa(u32 a, u32 b)
+		void RaizInversa(u32 a, u32 b, bool fpu)
 		{
 			SinCero(a, b, [&]() {
 				c->Lee(a);
+				if(fpu && entera)
+				{
+					c->Lee(b);
+					c->V(V_f64x2_abs);
+					c->V(V_f64x2_sqrt);
+					c->V(V_f64x2_div);
+					return;
+				}
 				c->Vector(0x3F8000003F800000ULL, 0x3F8000003F800000ULL);
 				c->Lee(b);
 				c->V(V_demote_zero);
@@ -492,10 +500,10 @@
 				c->V(V_f32x4_div);
 				c->V(V_promote_low);
 				c->V(V_f64x2_mul);
-			});
+			}, fpu);
 		}
 		template <typename Fn>
-		void SinCero(u32 a, u32 b, Fn&& cuenta)
+		void SinCero(u32 a, u32 b, Fn&& cuenta, bool fpu)
 		{
 			c->Lee(b);
 			c->V(V_f64x2_abs);
@@ -509,11 +517,12 @@
 			c->V(V_xor);
 			c->Vector(0x8000000000000000ULL, 0x8000000000000000ULL);
 			c->V(V_and);
-			c->Vector(0x47EFFFFFE0000000ULL, 0x47EFFFFFE0000000ULL);
+			const u64 mayor = fpu && entera ? 0x47FFFFFFE0000000ULL : 0x47EFFFFFE0000000ULL;
+			c->Vector(mayor, mayor);
 			c->V(V_or);
 			c->O(W_SINO);
 			cuenta();
-			Recorta();
+			if(fpu) RecortaF(); else Recorta();
 			c->O(W_FIN);
 		}
 
@@ -1155,16 +1164,16 @@
 				Descarta();
 				LeeD(rt);
 				Descarta();
-				Cociente(Var(C_D, rd), Var(C_D, rt));
+				Cociente(Var(C_D, rd), Var(C_D, rt), true);
 				EscD(sa);
 				break;
-			case I_SQRTS: LeeD(rt); c->V(V_f64x2_abs); c->V(V_f64x2_sqrt); Recorta(); EscD(sa); break;
+			case I_SQRTS: LeeD(rt); c->V(V_f64x2_abs); c->V(V_f64x2_sqrt); RecortaF(); EscD(sa); break;
 			case I_RSQRTS:
 				LeeD(rd);
 				Descarta();
 				LeeD(rt);
 				Descarta();
-				RaizInversa(Var(C_D, rd), Var(C_D, rt));
+				RaizInversa(Var(C_D, rd), Var(C_D, rt), true);
 				EscD(sa);
 				break;
 			case I_ABSS:
@@ -1183,7 +1192,7 @@
 			case I_MAXS: LeeD(rd); LeeD(rt); c->V(V_f64x2_max); EscD(sa); break;
 			case I_MINS: LeeD(rd); LeeD(rt); c->V(V_f64x2_min); EscD(sa); break;
 			case I_CVTWS:
-				if((s.f[rd] & fD) && !(s.f[rd] & fR) && !exacto) { LeeD(rd); c->V(V_i32x4_trunc_sat_f64x2_s_zero); }
+				if(entera || ((s.f[rd] & fD) && !(s.f[rd] & fR) && !exacto)) { LeeD(rd); c->V(V_i32x4_trunc_sat_f64x2_s_zero); }
 				else { LeeR(rd); c->V(V_i32x4_trunc_sat_s); }
 				EscR(sa);
 				break;
@@ -1532,8 +1541,8 @@
 				c->D(0x3810000000000000ULL);
 				c->O(W_DLT);
 				c->Pon(z);
-				if(id == I_VDIV) Cociente(a, b);
-				else RaizInversa(a, b);
+				if(id == I_VDIV) Cociente(a, b, false);
+				else RaizInversa(a, b, false);
 				EscD(F_Q);
 				c->I(Codigo::Alta(Ctx(offsetof(MIPSSTATE, nCOP2DF))));
 				c->Lee(z);

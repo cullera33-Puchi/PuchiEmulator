@@ -8624,6 +8624,22 @@ test('PlayStation 2: tras una llamada al sistema el procesador sigue sin volver 
   expect(registro).not.toContain('El emulador ha fallado')
 })
 
+test('PlayStation 2: los números más grandes de la consola no son infinitos, en los juegos que lo necesitan (v0.168.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(90_000)
+  await page.goto('/')
+  await selector(page).setInputFiles(rom('prueba-ps2-decimales.iso'))
+  await entrar(page, 'PlayStation 2')
+  await page.getByRole('button', { name: /^prueba-ps2-decimales, PlayStation 2/ }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  // Las compara, las resta y las pasa a entero 4.000 veces: primero en el intérprete y después traducidas. Sin el arreglo, rojo
+  await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
+  await page.waitForTimeout(1500)
+  expect(await tono(page)).toBe('verde')
+  const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
+  expect(registro).not.toContain('El emulador ha fallado')
+})
+
 for (const propio of [true, false]) test(`PlayStation 2: las funciones minúsculas ${propio ? 'traducidas por la app (v0.96.0)' : 'se traducen en línea (v0.72.0)'}, y si el juego reescribe una se usa la nueva`, async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
   test.setTimeout(120_000)

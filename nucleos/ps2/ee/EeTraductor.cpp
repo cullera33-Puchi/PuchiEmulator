@@ -2325,6 +2325,7 @@ namespace PuchiEe
 			t->exacto = g_opciones.exacto & 1;
 			t->porBloques = g_opciones.exacto & 2;
 			t->redondeo = g_puchiRedondeoCero;
+			t->entera = g_fpuEntera;
 			if(!t->Descubre(e)) continue;
 			for(auto& x : t->n) if(x.b && !x.marco) cubiertos.insert(x.b->ini);
 			largo += t->total;

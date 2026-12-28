@@ -68,7 +68,7 @@ describe('PlayStation 2: imágenes que no se ven (v0.110.0)', () => {
   })
 
   it('un juego que espera a la pantalla pero cuenta el tiempo se frena solo con el ahorro, y sin él no se toca (v0.166.0)', () => {
-    expect([seAdapta('SCES50361'), seAdapta('SCES51719'), seAdapta('')]).toEqual([true, false, false])
+    expect([seAdapta('SCES50361'), seAdapta('SLES55495'), seAdapta('SCES51719'), seAdapta('')]).toEqual([true, true, false, false])
     const p = new PasoImagenes()
     p.adaptable = true
     const tanda = () => p.tanda({ imagenes: 100, repetidas: 0, carga: 0.95 })

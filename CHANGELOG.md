@@ -1,5 +1,14 @@
 # Cambios
 
+## 0.168.0 (28/12/2026)
+
+X-Men Origins: Wolverine (PlayStation 2), con la captura y los guardados del usuario («hay como una valla de madera y está parpadeando muy fuerte»).
+
+- La valla solo se veía en una imagen de cada ocho. El juego compara con un número que en la PlayStation 2 es normal, más grande que el mayor de los procesadores actuales. El núcleo lo acotaba a ese mayor, y la comparación daba otra cosa. Las cuentas con decimales del procesador principal se hacen ahora con todo el alcance de la consola en los juegos que lo necesitan (`ps2_ajuste` 113, `g_fpuEntera`).
+- Solo en esos juegos, por su código de disco (`src/emulador/decimalesPs2.ts`): 33 títulos y 158 ediciones que PCSX2 tiene anotados con el mismo problema, entre ellos Final Fantasy X y X-2, Klonoa 2, Dark Chronicle, Max Payne y Need for Speed: Carbon. Aquí solo se ha comprobado X-Men. Los demás juegos siguen igual, sin trabajo de más.
+- «Ahorrar batería» funciona de verdad en X-Men Origins, como en Jak and Daxter: con la mitad de imágenes el juego mantiene su velocidad y el trabajo del procesador y de la geometría baja a la mitad (de 1,24 a 0,64 millones de ciclos por pantalla). Comprobado corriendo con un guardado del usuario: a las 80 pantallas el personaje está en el mismo sitio con y sin el ahorro.
+- Disco de prueba propio `prueba-ps2-decimales`, rojo sin el arreglo y verde con él. En unos 1.500 programas al azar, el código traducido da lo mismo que el intérprete. Sin probar en el iPhone.
+
 ## 0.167.0 (28/12/2026)
 
 X-Men Origins: Wolverine (PlayStation 2), con la captura de fotograma del usuario («se ve como media pantalla», «me sale en alemán y no sé por qué»).

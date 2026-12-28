@@ -142,6 +142,7 @@ namespace PuchiEe
 
 	//Si se calculan las banderas MAC y las acumuladas de la VU0 en modo macro
 	extern bool g_banderasVu;
+	extern bool g_fpuEntera; //las cuentas con decimales, con todo el alcance de la consola (EeInterprete.cpp)
 
 	Id Decodifica(u32 op);
 
