@@ -24,6 +24,7 @@
 //      [--sin-fallo-nulo]: con la prueba de alfa de solo color, los puntos transparentes escriben la profundidad, como antes de
 //      la v0.155.0 (en Jak and Daxter, el marco del menú tapa el texto)
 //      [--sin-mitades]: sin las páginas que se borran a medias como color y a medias como profundidad (v0.138.0)
+//      [--sin-mitad-color]: sin la mitad de la profundidad que se borra como color (v0.167.0; en X-Men Origins, media pantalla)
 //      [--sin-columnas]: sin pasar lo dibujado entre una imagen y la suelta que es una de sus columnas (v0.138.0)
 //      [--baraja N]: lo de la v0.131.0 por separado (ajuste 53 de main.cpp): 1, bytes entre imágenes; 2 y 4, el alfa entero; 8,
 //      los rectángulos con los puntos de la consola; 16, las paletas dibujadas; 32, las imágenes entrelazadas; 64, la curva de color; 128, la profundidad de un sitio a otro. Por defecto, todo
@@ -64,7 +65,7 @@ const tiras = !resto.includes('--sin-tiras')
 const nivelesJuego = !resto.includes('--sin-niveles-juego')
 const nivelesDibujados = !resto.includes('--sin-niveles-dibujados')
 const falloNulo = !resto.includes('--sin-fallo-nulo')
-const mitades = (resto.includes('--sin-mitades') ? 0 : 1) | (resto.includes('--sin-columnas') ? 0 : 2)
+const mitades = (resto.includes('--sin-mitades') ? 0 : 1) | (resto.includes('--sin-columnas') ? 0 : 2) | (resto.includes('--sin-mitad-color') ? 0 : 4)
 const baraja = resto.includes('--baraja') ? Number(resto[resto.indexOf('--baraja') + 1]) : 255
 const vueltas = resto.includes('--vueltas') ? Number(resto[resto.indexOf('--vueltas') + 1]) : 1
 const escala = resto.includes('--escala') ? Number(resto[resto.indexOf('--escala') + 1]) : 4

@@ -7692,6 +7692,8 @@ for (const caso of [
   { disco: 'prueba-ps2-memoria', que: 'una paleta dibujada, una imagen dentro de otra, un borrado con la profundidad, una profundidad copiada y la curva de color', medidas: ['puntosMemoria', 'paletasDibujadas', 'columnas', 'rellenos', 'curvas', 'pasosZ'] },
   // Los reflejos y los brillos de Burnout 3 (v0.138.0)
   { disco: 'prueba-ps2-mitades', que: 'una profundidad y una imagen borradas a medias, y la columna de otra', medidas: ['columnas', 'rellenos', 'mitades', 'columnasPasadas'] },
+  // El suelo de X-Men Origins: Wolverine (v0.167.0): con la v0.166.0, la mitad de abajo de cada franja salía roja
+  { disco: 'prueba-ps2-media-z', que: 'la profundidad borrada a la vez como profundidad y como color, cada mitad de una forma', medidas: ['mitades'] },
   // Con la v0.138.0, tres de las cuatro franjas salían rojas o negras
   { disco: 'prueba-ps2-columnas', que: 'imágenes que se reparten una columna de páginas, con cada página de la que la dibujó la última', medidas: ['columnasPasadas'] },
   // Las texturas y las paletas que guarda Burnout 3 al lado del brillo (v0.146.0)
@@ -9930,6 +9932,8 @@ test('partidas con Windows: se llevan en un .zip, vuelven y el juego las lee; si
     await expect(page.getByTestId('biblioteca')).toBeVisible()
   }
   const guardar = async (n: number) => {
+    // Hasta que se ve lo que lleva guardado, el disco no lee el mando
+    await expect.poll(contador, { timeout: 30_000 }).toBe(n - 1)
     await pulsar(page, 'Start', 200)
     await page.mouse.up()
     await expect.poll(contador, { timeout: 30_000 }).toBe(n)

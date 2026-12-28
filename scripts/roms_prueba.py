@@ -1004,6 +1004,8 @@ def _mips(programa: list) -> bytes:
             w = 0x0C
         elif op == 'addu':
             w = _R[a[1]] << 21 | _R[a[2]] << 16 | _R[a[0]] << 11 | 0x21
+        elif op == 'srl':
+            w = _R[a[1]] << 16 | _R[a[0]] << 11 | a[2] << 6 | 0x02
         elif op == 'lui':
             w = i_(15, 'zero', a[0], a[1])
         elif op in ('ori', 'andi', 'addiu'):
@@ -1420,6 +1422,11 @@ def _ps2_llamadas() -> list:
         'llamada:',
         ('addiu', 'v1', 'zero', 0x2F), ('syscall',), ('nop',),
         ('addiu', 's6', 's6', -1), ('bne', 's6', 'zero', 'llamada'), ('nop',),
+        # Los ajustes de la consola (GetOsdConfigParam, 0x4B), en español (v0.167.0): con otro idioma, el cuadrado sale rojo
+        *_li('s6', PS2_EN_LINEA_DATOS), ('addu', 'a0', 's6', 'zero'), ('addiu', 'v1', 'zero', 0x4B), ('syscall',), ('nop',),
+        ('lw', 't1', 0, 's6'), ('srl', 't1', 't1', 16), ('andi', 't1', 't1', 0x1F), ('addiu', 't2', 'zero', 3), ('beq', 't1', 't2', 'espanol'), ('nop',),
+        *_li('t1', PS2_PAQUETE + 16 * (1 + PS2_VERDE)), *_li('t2', 0x800000FF), ('sw', 't2', 0, 't1'),
+        'espanol:',
     ]
 
 
@@ -1801,6 +1808,30 @@ def _ps2_mitades() -> bytes:
         (_ps2_marco(p + 8, 2) + _ps2_caja(rojo, 0, 0, 128, 64) + a_medias(p + 8, verde), imagen(p + 8), (0, 0, 128, 64)),
         (grande + lee + _ps2_marco(p + 13, 2) + _ps2_caja(verde, 0, 0, 64, 16) + suelta(verde, 16, 32), imagen(p + 12), (64, 0, 128, 32)),
         (trozo + _ps2_marco(p + 20, 1) + _ps2_con_textura(imagen(p + 24), (64, 0, 128, 32), (0, 0, 64, 32)), imagen(p + 24), (0, 0, 128, 32)),
+    ]), eop=True)
+
+
+# La profundidad borrada con medio rectángulo (v0.167.0), como X-Men Origins: Wolverine: la mitad de arriba la escribe la
+# profundidad y la de abajo, a la vez, el color, que apunta a las páginas de detrás. Dos franjas: borrada a cero, y borrada con lo
+# más cercano en la mitad de abajo, donde después no se puede pintar nada
+def _ps2_media_z() -> bytes:
+    p = PS2_PAGINA_DIBUJADO
+    verde, rojo = 0x8000FF00, 0x800000FF
+    imagen = lambda pagina: pagina * 32 | 2 << 14 | 7 << 26 | 6 << 30 | PS2_TEX
+    sin_z, siempre, mayor = (0x4E, 140 | 1 << 32), (0x47, 0x30000), (0x47, 0x50000)
+
+    def franja(pagina, antes, z_antes, color, encima, filas):
+        z = pagina + 4
+        borra = _ps2_marco(z + 2, 2) + [(0x4E, z | 1 << 24)]
+        for x in range(0, 128, 32):
+            borra += _ps2_caja(color, x, 0, x + 32, 32, 0)
+        return (_ps2_marco(pagina, 2) + [(0x4E, z | 1 << 24)] + _ps2_caja(antes, 0, 0, 128, 64, z_antes) + borra + [sin_z] +
+                _ps2_marco(pagina, 2) + [(0x4E, z | 1 << 24), mayor] + _ps2_caja(encima, 0, filas, 128, 64, 0x8000) + [siempre, sin_z],
+                imagen(pagina), (0, 0, 128, 64))
+
+    return _ps2_ad(PS2_GIF[:10] + _ps2_franjas([
+        franja(p, rojo, 0xF00000, 0, verde, 0),
+        franja(p + 8, verde, 0, 0xFFFFFF, rojo, 32),
     ]), eop=True)
 
 
@@ -2462,6 +2493,8 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
         paquete = _ps2_alfa_24()
     if truco == 'mitades':
         paquete = _ps2_mitades()
+    if truco == 'media-z':
+        paquete = _ps2_media_z()
     if truco == 'columnas':
         paquete = _ps2_columnas()
     if truco == 'huecos':
@@ -2759,7 +2792,7 @@ def main() -> None:
     # imagen, las imágenes pequeñas dibujadas a la vez que la pantalla y las páginas borradas a medias (v0.138.0)
     # y las sombras contadas en el alfa y la imagen suavizada por tiras de Jak and Daxter (v0.150.0)
     for truco in ('bytes', 'memoria', 'mezclas', 'capas', 'vanas', 'esperas', 'apartes', 'mitades', 'columnas', 'huecos', 'trozos', 'montones', 'copia', 'niveles', 'niveles-juego', 'niveles-dibujados', 'alfa-nula', 'espera-pura', 'campos',
-                  'sombras', 'tiras', 'tira-suelta', 'descartados'):
+                  'sombras', 'tiras', 'tira-suelta', 'descartados', 'media-z'):
         (SALIDA / f'prueba-ps2-{truco}.iso').write_bytes(ps2_iso(truco=truco))
     # Dos formatos en la misma zona de profundidad (v0.130.0, Need for Speed: Most Wanted)
     (SALIDA / 'prueba-ps2-formatos-z.iso').write_bytes(ps2_iso(profundidad='formatos'))

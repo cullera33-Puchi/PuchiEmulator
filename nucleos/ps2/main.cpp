@@ -218,6 +218,7 @@ extern bool g_puchiRectangulos;
 extern bool g_puchiPuntos;
 extern bool g_puchiEntrelazar;
 extern bool g_puchiMitades;
+extern bool g_puchiMitadColor;
 extern bool g_puchiPasarColumnas;
 extern bool g_puchiCurvas;
 extern bool g_puchiPasos;
@@ -385,6 +386,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 	if(clave == 96)
 	{
 		g_puchiMitades = (valor & 1) != 0;
+		g_puchiMitadColor = (valor & 4) != 0;
 		g_puchiPasarColumnas = (valor & 2) != 0;
 	}
 	// «Mejorar imagen» (v0.126.0): 0 nada, 1 bordes suaves, 2 además escalada a la medida que tiene en la pantalla
@@ -715,6 +717,9 @@ static void crearMaquina(const std::string& ruta)
 		dibujos += llamadas;
 	});
 	CAppConfig::GetInstance().SetPreferencePath(PREF_PS2_CDROM0_PATH, ruta);
+	// La consola, en español (v0.167.0), como en las demás de la app: Play! decía japonés y los juegos europeos, que no lo
+	// traen, elegían otro (X-Men Origins: Wolverine salía en alemán)
+	CAppConfig::GetInstance().SetPreferenceInteger(PREF_SYSTEM_LANGUAGE, 3);
 	maquina->Reset();
 	maquina->m_ee->m_os->BootFromCDROM();
 	maquina->Resume();

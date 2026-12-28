@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.167.0",
+    "fecha": "28/12/2026",
+    "cambios": [
+      "X-Men Origins: Wolverine (PlayStation 2): ya se ve la pantalla entera. Faltaban el suelo y los personajes en la mitad de abajo.",
+      "Los juegos de PlayStation 2 que traen español salen en español.",
+      "Para que cambie el idioma, abre el juego desde el principio. Si ya tiene una partida guardada en otro idioma, se elige en sus opciones."
+    ]
+  },
+  {
     "version": "0.166.0",
     "fecha": "27/12/2026",
     "cambios": [

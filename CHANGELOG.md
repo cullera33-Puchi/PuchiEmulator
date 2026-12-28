@@ -1,5 +1,14 @@
 # Cambios
 
+## 0.167.0 (28/12/2026)
+
+X-Men Origins: Wolverine (PlayStation 2), con la captura de fotograma del usuario («se ve como media pantalla», «me sale en alemán y no sé por qué»).
+
+- La mitad de abajo de la pantalla salía sin escenario ni personajes. El juego borra la profundidad con medio rectángulo: la profundidad escribe la mitad de arriba y, a la vez, el color pinta la memoria que va detrás, que es la mitad de abajo. La app solo hacía la primera, y ahí nada pasaba la prueba de profundidad. Ahora se reconoce (`PuchiApuntarMitadColor`) y la mitad que faltaba se borra antes del primer dibujo que la usa. Afecta a cualquier juego que borre así.
+- Las páginas que un juego deja borradas de esa manera se borran en un rectángulo y no columna a columna: una orden en lugar de 28 por imagen en esta captura, y hasta siete menos en las de Burnout 3.
+- La PlayStation 2 de la app dice que está en español, como las demás consolas. Decía japonés, y los juegos europeos, que no lo traen, elegían otro idioma. El disco del usuario trae español.
+- Disco de prueba propio `prueba-ps2-media-z`, que con el núcleo anterior sale rojo, y `prueba-ps2-llamadas` comprueba el idioma. Las demás capturas del usuario dan la misma imagen. Sin probar en el iPhone.
+
 ## 0.166.0 (27/12/2026)
 
 «Ahorrar batería» sirve de verdad en Jak and Daxter (PlayStation 2), pedido por el usuario: en su registro del 27/12, con el ahorro puesto el juego enseñaba 25 imágenes y el iPhone trabajaba lo mismo.
