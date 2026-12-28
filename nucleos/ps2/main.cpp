@@ -326,7 +326,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 	// Con el redondeo también en la VU (3), los hace Play!
 	if(clave == 28) PuchiVu::g_activo = valor != 0;
 	if(clave == 103) PuchiVu::g_deVu0 = valor != 0;	//los de la VU0 (v0.148.0)
-	if((clave >= 90 && clave <= 95) || clave == 112) PuchiVu::Ajusta(clave, valor);
+	if((clave >= 90 && clave <= 95) || clave == 112 || clave == 114) PuchiVu::Ajusta(clave, valor);
 	// Veces que se interpreta un bloque del IOP antes de compilarlo (v0.102.0); 0, a la primera
 	if(clave == 31) PuchiIop::g_umbral = static_cast<uint32>(valor);
 	// El traductor del IOP por regiones (v0.138.0, IopTraductor.h), activado: 70, con regiones; 71, veces que se usa un

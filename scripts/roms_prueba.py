@@ -1570,6 +1570,42 @@ def _ps2_decimales() -> list:
     ]
 
 
+# La VU0 a la vez que el procesador (v0.169.0), como Ratchet & Clank: su programa suma un dato y se queda mirando un registro
+# hasta que el juego, con el siguiente ya puesto, lo pone a cero. Play! lo hacía entero con el procesador parado, así que no
+# acababa nunca y el juego se colgaba. 200 veces, con 20 datos cada una: del intérprete al código traducido
+def _ps2_vu0() -> list:
+    nop = PS2_VU_NOP
+    abajo = lambda n: (n, nop[1])
+    ctc2 = lambda t, vi: ('.word', 0x12 << 26 | 6 << 21 | _R[t] << 16 | vi << 11)
+    cfc2 = lambda t, vi: ('.word', 0x12 << 26 | 2 << 21 | _R[t] << 16 | vi << 11)
+    micro = [
+        abajo(8 << 25 | 1 << 16 | 1),                                       # IADDIU vi1, vi0, 1
+        abajo(0x80000000 | 2 << 16 | 4 << 11 | 4 << 6 | 0x30),              # IADD vi4, vi4, vi2: el dato
+        abajo(0x28 << 25 | 1 << 16 | 3), nop,                               # espera: IBEQ vi1, vi0, sigue
+        abajo(0x20 << 25 | (-3 & 0x7FF)), nop,                              # B espera
+        abajo(9 << 25 | 3 << 16 | 3 << 11 | 1), nop,                        # sigue: ISUBIU vi3, vi3, 1
+        abajo(0x29 << 25 | 3 << 16 | (-9 & 0x7FF)), nop,                    # IBNE vi3, vi0, principio
+        (nop[0], nop[1] | 1 << 30), nop,
+    ]
+    programa = [('lui', 't0', 0x1100)]
+    for i, (a, b) in enumerate(micro):
+        programa += [*_li('t1', a), ('sw', 't1', i * 8, 't0'), *_li('t1', b), ('sw', 't1', i * 8 + 4, 't0')]
+    return [
+        *programa, ctc2('zero', 4), ('ori', 't3', 'zero', 200), ('addu', 't4', 'zero', 'zero'), ('addu', 't5', 'zero', 'zero'),
+        'vu0:', ('ori', 't2', 'zero', 20), ctc2('t2', 3), ('addiu', 't4', 't4', 1), ctc2('t4', 2),
+        ('.word', 0x12 << 26 | 1 << 25 | 0x38),                             # VCALLMS 0
+        'vu0_dato:', ('addu', 't5', 't5', 't4'), ('andi', 't5', 't5', 0xFFFF),
+        cfc2('t1', 4), ('bne', 't1', 't5', 'vu0_mal'), ('nop',),            # el dato, ya sumado
+        ('addiu', 't4', 't4', 1), ctc2('t4', 2), ctc2('zero', 1),           # el siguiente, y la señal
+        ('addiu', 't2', 't2', -1), ('bne', 't2', 'zero', 'vu0_dato'), ('nop',),
+        cfc2('t1', 29), ('andi', 't1', 't1', 1), ('bne', 't1', 'zero', 'vu0_mal'), ('nop',),    # ha acabado
+        ('addiu', 't3', 't3', -1), ('bne', 't3', 'zero', 'vu0'), ('nop',),
+        ('j', 'vu0_bien'), ('nop',),
+        'vu0_mal:', *_li('t0', PS2_PAQUETE + 16 * (1 + PS2_VERDE)), *_li('t1', 0x800000FF), ('sw', 't1', 0, 't0'),
+        'vu0_bien:',
+    ]
+
+
 # Las raíces de la VU1 (v0.133.0), como el reflejo de los coches de Burnout 3: su bucle pide una (ESQRT, 12 ciclos) y lee
 # el resultado de la anterior 11 ciclos después, y el suyo en el siguiente. Play! lo daba por hecho un ciclo antes y uno de
 # cada cuatro vértices llevaba el de otra cuenta. También, que pedir otra un ciclo antes de que acabe la primera no la pierde
@@ -2594,6 +2630,7 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
         *(_ps2_banderas() if banderas else []),
         *(_ps2_efu() if truco == 'efu' else []),
         *(_ps2_decimales() if truco == 'decimales' else []),
+        *(_ps2_vu0() if truco == 'vu0' else []),
         *(_ps2_en_linea_preparar() if en_linea else []),
         # SetupThread, como el arranque de cualquier juego: sin hilo principal, la app no puede pararlo
         *([('addiu', 'v1', 'zero', 0x3C), ('addu', 'a0', 'zero', 'zero'), *_li('a1', 0x00700000), *_li('a2', 0x10000),
@@ -2800,6 +2837,8 @@ def main() -> None:
     (SALIDA / 'prueba-ps2-efu.iso').write_bytes(ps2_iso(truco='efu'))
     # Los números más grandes de la consola, que no son infinitos (v0.168.0, X-Men Origins: Wolverine)
     (SALIDA / 'prueba-ps2-decimales.iso').write_bytes(ps2_iso(truco='decimales'))
+    # Un programa de la VU0 que espera señales del procesador (v0.169.0, Ratchet & Clank)
+    (SALIDA / 'prueba-ps2-vu0.iso').write_bytes(ps2_iso(truco='vu0'))
     (SALIDA / 'prueba-ps2-cuelgue.iso').write_bytes(ps2_iso(cuelgue=True))
     (SALIDA / 'prueba-ps2-profundidad.iso').write_bytes(ps2_iso(profundidad=True))
     (SALIDA / 'prueba-ps2-alfa-destino.iso').write_bytes(ps2_iso(alfa_destino=True))

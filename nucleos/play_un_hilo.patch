@@ -3454,7 +3454,7 @@ index 0e8ab92..4fbc1ad 100644
  	BasicBlockPtr BlockFactory(CMIPS&, uint32, uint32) override;
  
 diff --git a/Source/ee/Ee_SubSystem.cpp b/Source/ee/Ee_SubSystem.cpp
-index ba72195..5cdafdc 100644
+index ba72195..485eb82 100644
 --- a/Source/ee/Ee_SubSystem.cpp
 +++ b/Source/ee/Ee_SubSystem.cpp
 @@ -1,4 +1,5 @@
@@ -3499,7 +3499,7 @@ index ba72195..5cdafdc 100644
  	m_dmac.SetChannelTransferFunction(CDMAC::CHANNEL_ID_TO_IPU, std::bind(&CIPU::ReceiveDMA4, &m_ipu, PLACEHOLDER_1, PLACEHOLDER_2, PLACEHOLDER_4, m_ram, m_spr));
  	m_dmac.SetChannelTransferFunction(CDMAC::CHANNEL_ID_SIF0, std::bind(&CSIF::ReceiveDMA5, &m_sif, PLACEHOLDER_1, PLACEHOLDER_2, PLACEHOLDER_3, PLACEHOLDER_4));
  	m_dmac.SetChannelTransferFunction(CDMAC::CHANNEL_ID_SIF1, std::bind(&CSIF::ReceiveDMA6, &m_sif, PLACEHOLDER_1, PLACEHOLDER_2, PLACEHOLDER_3, PLACEHOLDER_4));
-@@ -161,6 +176,16 @@ CSubSystem::CSubSystem(uint8* iopRam, CIopBios& iopBios)
+@@ -161,6 +176,17 @@ CSubSystem::CSubSystem(uint8* iopRam, CIopBios& iopBios)
  	m_ipu.SetDMA3ReceiveHandler(std::bind(&CDMAC::ResumeDMA3, &m_dmac, PLACEHOLDER_1, PLACEHOLDER_2));
  
  	m_os = new CPS2OS(m_EE, m_ram, m_bios, m_spr, m_gs, m_sif, iopBios);
@@ -3512,11 +3512,22 @@ index ba72195..5cdafdc 100644
 +	    },
 +	    this);
 +	PuchiEe::PonEnSuSitio([](void* p, bool sistema) { return static_cast<CSubSystem*>(p)->PuchiEnSuSitio(sistema); });
++	PuchiEe::PonSenal([](void* p) { return static_cast<CSubSystem*>(p)->PuchiSenal(); });
 +#endif
  	m_OnRequestInstructionCacheFlushConnection = m_os->OnRequestInstructionCacheFlush.Connect(std::bind(&CSubSystem::FlushInstructionCache, this));
  
  	SetupEePageTable();
-@@ -235,10 +260,107 @@ void CSubSystem::Reset(uint32 ramSize)
+@@ -221,6 +247,9 @@ void CSubSystem::Reset(uint32 ramSize)
+ 	m_ipu.Reset();
+ 	m_gif.Reset();
+ 	m_vpu0->Reset();
++#ifdef __EMSCRIPTEN__
++	PuchiEe::g_vu0Espera = false;
++#endif
+ 	m_vpu1->Reset();
+ 	m_dmac.Reset();
+ 	m_intc.Reset();
+@@ -235,10 +264,138 @@ void CSubSystem::Reset(uint32 ramSize)
  	m_isIdle = false;
  }
  
@@ -3549,7 +3560,9 @@ index ba72195..5cdafdc 100644
 +		return true;
 +	}
 +	if(m_vpu0->IsVuRunning()) return false;
-+	if(const int directo = m_vpu0->PuchiEnElProcesador(estado, estado.callMsAddr); directo == 2)
++	m_vpu0->m_puchiEspera = 0;	//en la consola, este esperaría a que acabase el otro
++	const int directo = m_vpu0->PuchiEnElProcesador(estado, estado.callMsAddr);
++	if(directo == 2)
 +	{
 +		CopyVuState(m_VU0, m_EE);
 +		m_vpu0->PuchiSigue();
@@ -3557,6 +3570,15 @@ index ba72195..5cdafdc 100644
 +	else if(!directo)
 +	{
 +		m_vpu0->ExecuteMicroProgram(estado.callMsAddr);
++	}
++	PuchiEe::g_vu0Espera = m_vpu0->m_puchiEspera != 0;
++	if(PuchiEe::g_vu0Espera)
++	{
++		//El programa espera una señal del procesador, que sigue con lo suyo, como en la consola (PuchiSenal)
++		estado.callMsAddr = m_vpu0->m_puchiEspera & ~7u;
++		estado.callMsEnabled = 0;
++		estado.nHasException = PuchiEe::AvisaCtc2() ? MIPS_EXCEPTION_STATUS_QUOTADONE : MIPS_EXCEPTION_NONE;
++		return true;
 +	}
 +	if(m_vpu0->IsVuReady())
 +	{
@@ -3574,6 +3596,26 @@ index ba72195..5cdafdc 100644
 +#endif
 +
 +#ifdef __EMSCRIPTEN__
++//PuchiEmulator (v0.169.0): la VU0 a la vez que el procesador. Ratchet & Clank lanza un programa que transforma un vértice y
++//se queda mirando un registro hasta que el juego, que mientras prepara el siguiente, lo pone a cero con CTC2. Play! hace
++//entero el programa con el procesador parado, y ese no acababa nunca. Aquí se para donde espera y sigue con cada CTC2,
++//hasta que vuelve a esperar o acaba
++bool CSubSystem::PuchiSenal()
++{
++	auto& estado = m_EE.m_State;
++	if(!m_vpu0->m_puchiEspera) return PuchiEe::g_vu0Espera = false;
++	const int directo = m_vpu0->PuchiEnElProcesador(estado, m_vpu0->m_puchiEspera & ~7u);
++	if(directo == 0) m_vpu0->ExecuteMicroProgram(m_vpu0->m_puchiEspera & ~7u);
++	if(directo == 2)
++	{
++		CopyVuState(m_VU0, m_EE);
++		m_vpu0->PuchiSigue();
++	}
++	PuchiEe::g_vu0Espera = m_vpu0->m_puchiEspera != 0;
++	estado.callMsAddr = m_vpu0->m_puchiEspera ? m_vpu0->m_puchiEspera & ~7u : m_VU0.m_State.nPC;
++	return true;
++}
++
 +//PuchiEmulator (v0.155.0): esperas que no cambian nada (EeEspera.h). Burnout 3 espera al final del envío de su lista de
 +//dibujo en un bucle de seis bloques con una llamada por puntero, y se le iba ahí casi todo el procesador
 +bool g_puchiEsperasPuras = true;
@@ -3625,7 +3667,7 @@ index ba72195..5cdafdc 100644
  	if(m_EE.m_State.callMsEnabled)
  	{
  		if(m_vpu0->IsVuReady())
-@@ -250,8 +372,32 @@ int CSubSystem::ExecuteCpu(int quota)
+@@ -250,8 +407,32 @@ int CSubSystem::ExecuteCpu(int quota)
  	}
  	else if(!m_EE.m_State.nHasException)
  	{
@@ -3638,7 +3680,7 @@ index ba72195..5cdafdc 100644
 +		}
 +		ejecuta();
 +		if(m_puchiSalta) return 0;
-+	}
+ 	}
 +#ifdef __EMSCRIPTEN__
 +	//PuchiEmulator (v0.64.0): tras una llamada al sistema normal, sigue con lo que queda de la porción (4.800 ciclos
 +	//como mucho) sin volver al bucle de UpdateEe, que en cada vuelta pasa por las unidades vectoriales, las DMA y
@@ -3654,12 +3696,27 @@ index ba72195..5cdafdc 100644
 +		if(m_EE.m_State.nHasException || m_os->IsIdle() || m_EE.m_State.callMsEnabled) return m_puchiHecho;
 +		ejecuta();
 +		if(m_puchiSalta) return 0;
- 	}
++	}
 +#endif
  	if(m_EE.m_State.nHasException)
  	{
  		switch(m_EE.m_State.nHasException)
-@@ -296,7 +442,7 @@ int CSubSystem::ExecuteCpu(int quota)
+@@ -266,6 +447,14 @@ int CSubSystem::ExecuteCpu(int quota)
+ 			assert(m_EE.m_State.callMsEnabled);
+ 			if(m_EE.m_State.callMsEnabled)
+ 			{
++#ifdef __EMSCRIPTEN__
++				//Con el traductor propio, igual que sin salir de lo traducido (v0.169.0)
++				if(PuchiEnSuSitio(false))
++				{
++					m_EE.m_State.nHasException = MIPS_EXCEPTION_NONE;
++					break;
++				}
++#endif
+ 				//We are in callMs mode
+ 				m_vpu0->ExecuteMicroProgram(m_EE.m_State.callMsAddr);
+ 				m_EE.m_State.nHasException = MIPS_EXCEPTION_NONE;
+@@ -296,7 +485,7 @@ int CSubSystem::ExecuteCpu(int quota)
  		}
  		assert(!m_EE.m_State.nHasException);
  	}
@@ -3668,7 +3725,7 @@ index ba72195..5cdafdc 100644
  }
  
  bool CSubSystem::IsCpuIdle() const
-@@ -348,8 +494,66 @@ void CSubSystem::CountTicks(int ticks)
+@@ -348,8 +537,66 @@ void CSubSystem::CountTicks(int ticks)
  	CheckPendingInterrupts();
  }
  
@@ -3735,7 +3792,7 @@ index ba72195..5cdafdc 100644
  	m_timer.NotifyVBlankStart();
  	m_intc.AssertLine(CINTC::INTC_LINE_VBLANK_START);
  	m_os->GetLibMc2().NotifyVBlankStart();
-@@ -395,6 +599,7 @@ void CSubSystem::LoadState(Framework::CZipArchiveReader& archive)
+@@ -395,6 +642,7 @@ void CSubSystem::LoadState(Framework::CZipArchiveReader& archive)
  	m_EE.m_executor->ClearActiveBlocksInRange(0, PS2::EE_RAM_SIZE, false);
  	m_vpu0->GetContext().m_executor->ClearActiveBlocksInRange(0, PS2::MICROMEM0SIZE, false);
  	m_vpu1->GetContext().m_executor->ClearActiveBlocksInRange(0, PS2::MICROMEM1SIZE, false);
@@ -3743,7 +3800,15 @@ index ba72195..5cdafdc 100644
  
  	archive.BeginReadFile(STATE_EE)->Read(&m_EE.m_State, sizeof(MIPSSTATE));
  	archive.BeginReadFile(STATE_VU0)->Read(&m_VU0.m_State, sizeof(MIPSSTATE));
-@@ -415,6 +620,12 @@ void CSubSystem::LoadState(Framework::CZipArchiveReader& archive)
+@@ -410,11 +658,20 @@ void CSubSystem::LoadState(Framework::CZipArchiveReader& archive)
+ 	m_intc.LoadState(archive);
+ 	m_sif.LoadState(archive);
+ 	m_vpu0->LoadState(archive);
++#ifdef __EMSCRIPTEN__
++	if((PuchiEe::g_vu0Espera = m_vpu0->m_puchiEspera != 0)) PuchiEe::AvisaCtc2();
++#endif
+ 	m_vpu1->LoadState(archive);
+ 	m_timer.LoadState(archive);
  	m_gif.LoadState(archive);
  	m_ipu.LoadState(archive);
  	m_os->GetLibMc2().LoadState(archive);
@@ -3756,7 +3821,7 @@ index ba72195..5cdafdc 100644
  }
  
  void CSubSystem::SetupEePageTable()
-@@ -587,6 +798,8 @@ uint32 CSubSystem::IOPortWriteHandler(uint32 nAddress, uint32 nData)
+@@ -587,6 +844,8 @@ uint32 CSubSystem::IOPortWriteHandler(uint32 nAddress, uint32 nData)
  		if(m_gs != NULL)
  		{
  			m_gs->WritePrivRegister(nAddress, nData);
@@ -3766,7 +3831,7 @@ index ba72195..5cdafdc 100644
  	}
  	else
 diff --git a/Source/ee/Ee_SubSystem.h b/Source/ee/Ee_SubSystem.h
-index 8628a45..55b71ea 100644
+index 8628a45..7a9b390 100644
 --- a/Source/ee/Ee_SubSystem.h
 +++ b/Source/ee/Ee_SubSystem.h
 @@ -18,6 +18,7 @@
@@ -3796,16 +3861,17 @@ index 8628a45..55b71ea 100644
  		CIopBios& m_iopBios;
  
  		void* operator new(size_t allocSize)
-@@ -104,6 +117,8 @@ namespace Ee
+@@ -104,6 +117,9 @@ namespace Ee
  		void ExecuteIpu();
  
  		void CheckPendingInterrupts();
 +		void PuchiImagen(uint32);
 +		bool PuchiEnSuSitio(bool);
++		bool PuchiSenal();
  
  		void FlushInstructionCache();
  
-@@ -113,6 +128,18 @@ namespace Ee
+@@ -113,6 +129,18 @@ namespace Ee
  		StatusRegisterCheckerMap m_statusRegisterCheckers;
  		bool m_isIdle = false;
  
@@ -4769,10 +4835,10 @@ index 0968529..83110c3 100644
  	void Cmd_DIRECT(StreamType&, CODE);
  	void Cmd_UNPACK(StreamType&, CODE, uint32) override;
 diff --git a/Source/ee/Vpu.cpp b/Source/ee/Vpu.cpp
-index e21dc8b..38c64ab 100644
+index e21dc8b..3ee8892 100644
 --- a/Source/ee/Vpu.cpp
 +++ b/Source/ee/Vpu.cpp
-@@ -11,6 +11,14 @@
+@@ -11,6 +11,15 @@
  
  #define LOG_NAME ("ee_vpu")
  
@@ -4782,14 +4848,17 @@ index e21dc8b..38c64ab 100644
 +	extern bool g_activo;
 +	void Cambia(int);
 +	bool Ejecuta(int, CMIPS&, const uint8*, uint32, uint32, uint32, uint32, bool*, uint32&, MIPSSTATE* = nullptr);
++	extern uint32 g_enEspera;
 +}
 +
  #define STATE_PATH_REGS_FORMAT ("vpu/vpu_%d.xml")
  
  #define STATE_REGS_VUSTATE ("vuState")
-@@ -124,6 +132,9 @@ uint32 CVpu::GetVuItopMiniState() const
+@@ -123,7 +132,11 @@ uint32 CVpu::GetVuItopMiniState() const
+ 
  void CVpu::Reset()
  {
++	m_puchiEspera = 0;
  	m_vuState = VU_STATE_READY;
 +	m_puchiRevisarBanderas = true;
 +	m_puchiMicroGrabada = false;
@@ -4797,7 +4866,19 @@ index e21dc8b..38c64ab 100644
  	m_ctx->m_executor->Reset();
  	m_vif->Reset();
  }
-@@ -151,6 +162,7 @@ void CVpu::LoadState(Framework::CZipArchiveReader& archive)
+@@ -135,6 +148,7 @@ void CVpu::SaveState(Framework::CZipArchiveWriter& archive)
+ 		auto registerFile = std::make_unique<CRegisterStateFile>(path.c_str());
+ 		registerFile->SetRegister32(STATE_REGS_VUSTATE, m_vuState);
+ 		registerFile->SetRegister32(STATE_REGS_FBRST, m_fbrst);
++		if(m_puchiEspera) registerFile->SetRegister32("puchiEspera", m_puchiEspera);
+ 		archive.InsertFile(std::move(registerFile));
+ 	}
+ 
+@@ -148,9 +162,11 @@ void CVpu::LoadState(Framework::CZipArchiveReader& archive)
+ 		CRegisterStateFile registerFile(*archive.BeginReadFile(path.c_str()));
+ 		m_vuState = static_cast<VU_STATE>(registerFile.GetRegister32(STATE_REGS_VUSTATE));
+ 		m_fbrst = registerFile.GetRegister32(STATE_REGS_FBRST);
++		m_puchiEspera = registerFile.GetRegister32("puchiEspera");
  	}
  
  	m_vif->LoadState(archive);
@@ -4805,7 +4886,7 @@ index e21dc8b..38c64ab 100644
  }
  
  CMIPS& CVpu::GetContext() const
-@@ -189,10 +201,80 @@ void CVpu::SetFbrst(uint32 fbrst)
+@@ -189,10 +205,80 @@ void CVpu::SetFbrst(uint32 fbrst)
  	m_fbrst = (fbrst & (FBRST_DE | FBRST_TE));
  }
  
@@ -4886,7 +4967,7 @@ index e21dc8b..38c64ab 100644
  	m_ctx->m_State.nPC = nAddress;
  	m_ctx->m_State.pipeTime = 0;
  	m_ctx->m_State.pipeFmacWrite[0] = {};
-@@ -208,25 +290,163 @@ void CVpu::ExecuteMicroProgram(uint32 nAddress)
+@@ -208,25 +294,220 @@ void CVpu::ExecuteMicroProgram(uint32 nAddress)
  	assert(m_vuState != VU_STATE_RUNNING);
  	m_vuState = VU_STATE_RUNNING;
  	VuStateChanged(m_vuState);
@@ -4909,6 +4990,11 @@ index e21dc8b..38c64ab 100644
 +#ifdef PLAY_SINGLE_THREAD
 +		puchiCiclos += ciclos;
 +#endif
++	}
++	if(m_number == 0)
++	{
++		PuchiHastaEsperar();
++		puchiTrozo = 100;
 +	}
 +#ifdef PUCHI_EE_COMPARA
 +	extern unsigned int g_puchiTrozosVu;
@@ -4952,7 +5038,59 @@ index e21dc8b..38c64ab 100644
 +	bool terminado = false;
 +	uint32 ciclos = 0;
 +	if(!PuchiVu::Ejecuta(m_number, *m_ctx, m_microMem, m_microMemSize, dir, 0, m_vif->GetITOP(), &terminado, ciclos, &ee)) return 0;
-+	return terminado ? 1 : 2;
++	m_puchiEspera = PuchiVu::g_enEspera;
++	return terminado ? 1 : m_puchiEspera ? 3 : 2;
++}
++
++//Con el traductor de Play!: si el programa de la VU0 está en un bucle que solo mira registros enteros y ninguno va a cambiar
++//(v0.169.0). Desde nPC, da una vuelta sin tocar nada
++bool CVpu::PuchiEnEspera() const
++{
++	const auto& s = m_ctx->m_State;
++	const uint32 inicio = s.nPC & (m_microMemSize - 8);
++	auto pareja = [&](uint32 pc, uint32& abajo) {
++		uint32 arriba;
++		memcpy(&abajo, m_microMem + (pc & (m_microMemSize - 8)), 4);
++		memcpy(&arriba, m_microMem + (pc & (m_microMemSize - 8)) + 4, 4);
++		return arriba == 0x000002FF;
++	};
++	uint32 pc = inicio;
++	for(int i = 0; i < 16; i++)
++	{
++		uint32 op, hueco;
++		if(!pareja(pc, op)) return false;
++		const uint32 que = op >> 25;
++		if(op == 0x8000033C)
++			pc += 8;
++		else if((que == 0x20) || (que == 0x28) || (que == 0x29))
++		{
++			if(!pareja(pc + 8, hueco) || (hueco != 0x8000033C)) return false;
++			const uint32 t = (op >> 16) & 15, r = (op >> 11) & 15;
++			const uint32 a = t ? s.nCOP2VI[t] & 0xFFFF : 0, b = r ? s.nCOP2VI[r] & 0xFFFF : 0;
++			const bool salta = (que == 0x20) || ((a == b) == (que == 0x28));
++			const int32 mueve = static_cast<int32>(op << 21) >> 21;
++			pc += salta ? 8 + mueve * 8 : 16;
++		}
++		else
++			return false;
++		pc &= m_microMemSize - 8;
++		if(pc == inicio) return true;
++	}
++	return false;
++}
++
++//Ratchet & Clank (v0.169.0): se para donde espera al procesador. A trozos cortos, para no dar muchas vueltas en balde
++void CVpu::PuchiHastaEsperar()
++{
++	m_puchiEspera = 0;
++	for(unsigned int i = 0; (i < 2500) && (m_vuState == VU_STATE_RUNNING); i++)
++	{
++		Execute(200);
++		if((m_vuState != VU_STATE_RUNNING) || !PuchiEnEspera()) continue;
++		m_puchiEspera = (m_ctx->m_State.nPC & (m_microMemSize - 8)) | 1;
++		m_vuState = VU_STATE_READY;
++		VuStateChanged(m_vuState);
++	}
 +}
 +
 +void CVpu::PuchiSigue()
@@ -4963,7 +5101,7 @@ index e21dc8b..38c64ab 100644
 +	s.savedNextBlockIntRegIdx = 0;
 +	s.nHasException = 0;
 +	m_vuState = VU_STATE_RUNNING;
-+	for(unsigned int i = 0; (i < 100) && (m_vuState == VU_STATE_RUNNING); i++) Execute(5000);
++	PuchiHastaEsperar();
 +}
 +
 +//PuchiEmulator (v0.65.0): VU1 sin banderas. Si ninguna instrucción de la memoria de microprogramas lee las banderas
@@ -5053,10 +5191,10 @@ index e21dc8b..38c64ab 100644
  	address *= 0x10;
  
 diff --git a/Source/ee/Vpu.h b/Source/ee/Vpu.h
-index 8e46806..90179da 100644
+index 8e46806..94a436b 100644
 --- a/Source/ee/Vpu.h
 +++ b/Source/ee/Vpu.h
-@@ -85,8 +85,18 @@ public:
+@@ -85,8 +85,23 @@ public:
  	void SetFbrst(uint32);
  
  	void ExecuteMicroProgram(uint32);
@@ -5064,6 +5202,11 @@ index 8e46806..90179da 100644
 +	//vuelta. 0, no se puede (no ha tocado nada); 1, hecho; 2, a medias: hay que pasarle los registros y seguir
 +	int PuchiEnElProcesador(MIPSSTATE&, uint32);
 +	void PuchiSigue();
++	//Dónde sigue un programa de la VU0 que se ha parado a esperar una señal del procesador, con el bit 0 puesto; 0, ninguno
++	//(v0.169.0). Mientras, la VU0 cuenta como parada: lo que hace falta lo lleva CSubSystem
++	uint32 m_puchiEspera = 0;
++	bool PuchiEnEspera() const;
++	void PuchiHastaEsperar();
  	void InvalidateMicroProgram();
  	void InvalidateMicroProgram(uint32, uint32);
 +	//PuchiEmulator (v0.65.0): la memoria de microprogramas ha cambiado; se mira otra vez si algo lee las banderas
@@ -5075,7 +5218,7 @@ index 8e46806..90179da 100644
  
  	void ProcessXgKick(uint32);
  
-@@ -114,6 +124,10 @@ protected:
+@@ -114,6 +129,10 @@ protected:
  	typedef std::unique_ptr<CVif> VifPtr;
  
  	unsigned int m_number = 0;

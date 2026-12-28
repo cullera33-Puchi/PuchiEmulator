@@ -26,6 +26,9 @@ namespace PuchiVu
 	extern Medidas g_medidas;
 	extern bool g_activo;
 	extern bool g_deVu0;		//también los de la VU0
+	//Tras Ejecuta: si no es 0, el programa de la VU0 se ha parado a esperar una señal del procesador; dónde sigue, con el bit
+	//0 puesto (v0.169.0)
+	extern uint32_t g_enEspera;
 	extern bool g_exacto;	//para comparar con Play!: máximos y mínimos con su orden de los ceros
 	extern uint32_t g_tope;
 	//Lo que quita trabajo a los microprogramas (v0.138.0), cada cosa con su interruptor, para comparar: 90, las banderas de

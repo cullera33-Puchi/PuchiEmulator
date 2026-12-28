@@ -142,6 +142,9 @@ namespace PuchiEe
 
 	//Si se calculan las banderas MAC y las acumuladas de la VU0 en modo macro
 	extern bool g_banderasVu;
+	//La VU0 espera una señal del procesador, y si un CTC2 puede dársela: entonces lo hace el intérprete (v0.169.0)
+	extern bool g_vu0Espera, g_ctc2Avisa;
+	void Senal();
 	extern bool g_fpuEntera; //las cuentas con decimales, con todo el alcance de la consola (EeInterprete.cpp)
 
 	Id Decodifica(u32 op);

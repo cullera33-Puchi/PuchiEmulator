@@ -112,6 +112,17 @@ namespace PuchiEe
 	void PonEnSuSitio(bool (*hace)(void*, bool)) { g_enSuSitio = hace; }
 	bool EnSuSitio(bool sistema) { return g_enSuSitio && g_enSuSitio(g_consola, sistema); }
 
+	bool g_vu0Espera = false, g_ctc2Avisa = false;
+	static bool g_quitarTodo = false;
+	static bool (*g_senal)(void*) = nullptr;
+	void PonSenal(bool (*hace)(void*)) { g_senal = hace; }
+	void Senal() { if(g_senal) g_senal(g_consola); }
+	bool AvisaCtc2()
+	{
+		if(g_ctc2Avisa) return false;
+		return g_ctc2Avisa = g_quitarTodo = true;
+	}
+
 	//---- Porciones sin salir (v0.116.0) ----
 	//
 	//El procesador trabaja a porciones de 4.800 ciclos y, entre una y otra, avanzan las demás partes de la consola. Al
@@ -1168,6 +1179,12 @@ namespace PuchiEe
 	{
 		auto& e = g_ctx->m_State;
 		e.cycleQuota = ciclos;
+		//Lo traducido antes de saber que un CTC2 puede despertar a la VU0
+		if(g_quitarTodo && !g_dentro)
+		{
+			g_quitarTodo = false;
+			while(!g_regiones.empty()) QuitaRegion(*g_regiones.back(), false);
+		}
 		g_dentro++;
 		while(e.nHasException == 0)
 		{

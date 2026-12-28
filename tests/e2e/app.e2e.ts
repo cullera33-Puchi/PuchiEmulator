@@ -8640,6 +8640,26 @@ test('PlayStation 2: los números más grandes de la consola no son infinitos, e
   expect(registro).not.toContain('El emulador ha fallado')
 })
 
+for (const propio of [true, false]) test(`PlayStation 2: la VU0 trabaja a la vez que el procesador ${propio ? 'con el traductor de la app' : 'con el de Play! para las unidades vectoriales'} (v0.169.0)`, async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(90_000)
+  if (!propio) await page.addInitScript(() => {
+    const a = JSON.parse(localStorage.getItem('puchiemulator-ajustes') ?? '{}')
+    localStorage.setItem('puchiemulator-ajustes', JSON.stringify({ ...a, traductorVuPs2: false }))
+  })
+  await page.goto('/')
+  await selector(page).setInputFiles(rom('prueba-ps2-vu0.iso'))
+  await entrar(page, 'PlayStation 2')
+  await page.getByRole('button', { name: /^prueba-ps2-vu0, PlayStation 2/ }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  // Un programa que espera 4.000 señales del juego. Sin el arreglo, cada uno espera al otro y no llega a verse nada
+  await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
+  await page.waitForTimeout(1500)
+  expect(await tono(page)).toBe('verde')
+  const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
+  expect(registro).not.toContain('El emulador ha fallado')
+})
+
 for (const propio of [true, false]) test(`PlayStation 2: las funciones minúsculas ${propio ? 'traducidas por la app (v0.96.0)' : 'se traducen en línea (v0.72.0)'}, y si el juego reescribe una se usa la nueva`, async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
   test.setTimeout(120_000)

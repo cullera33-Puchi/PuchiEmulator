@@ -75,7 +75,16 @@
 			case I_QMFC2: u.lee.V(rd, 15); break;
 			case I_QMTC2: escribeV(rd, 15); break;
 			case I_CFC2: u.lee.f |= G(F_Q) | G(F_I); break;
-			case I_CTC2: u.toca.f |= G(F_Q) | G(F_I); break;
+			case I_CTC2:
+				u.toca.f |= G(F_Q) | G(F_I);
+				//Puede seguir un programa de la VU0, que lee y cambia cualquiera de sus registros (v0.169.0)
+				if(g_ctc2Avisa && rd < 16)
+				{
+					TodosVf(u.lee);
+					TodosVf(u.toca);
+					u.lee.f |= G(F_Q) | G(F_I);
+				}
+				break;
 			case I_VMAX: case I_VMINI:
 			case I_VSUMA: case I_VRESTA: case I_VMADD: case I_VMSUB: case I_VMUL:
 			case I_VSUMAA: case I_VRESTAA: case I_VMADDA: case I_VMSUBA: case I_VMULA:

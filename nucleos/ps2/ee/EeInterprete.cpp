@@ -1042,6 +1042,7 @@ namespace PuchiEe
 			case 21: ponS(rt, e.nCOP2I); break;
 			case 22: ponS(rt, e.nCOP2Q); break;
 			case 26: ponS(rt, e.callMsAddr >> 3); break;
+			case 29: ponS(rt, g_vu0Espera ? 1 : 0); break;	//VPU-STAT: la VU0, en marcha
 			default: ponS(rt, 0); break;
 			}
 			break;
@@ -1049,7 +1050,12 @@ namespace PuchiEe
 		{
 			const u32 v = g32(rt);
 			if(rd == 0) break;
-			if(rd < 16) { e.nCOP2VI[rd] = v & 0xFFFF; break; }
+			if(rd < 16)
+			{
+				e.nCOP2VI[rd] = v & 0xFFFF;
+				if(g_vu0Espera) Senal();
+				break;
+			}
 			switch(rd)
 			{
 			case 16:

@@ -100,9 +100,32 @@
 			indice.emplace(k, n);
 			B.emplace_back();
 			B.back().k = k;
+			//Espera a una señal del procesador (EsperaVacia): sale, y sigue por su propio programa cuando llegue
+			if(k.vuelta == ESPERA) B.back().corta = true;
 			//Programa demasiado grande: a partir de aquí sigue por el suyo, pero solo donde no queda nada a medias (v0.165.0)
 			if(maxBloques && B.size() > maxBloques && Limpia(k)) B.back().corta = true;
 			return n;
+		}
+
+		//Un bucle que solo mira registros enteros y vuelve a empezar (v0.169.0): en la VU0 espera a que el procesador principal
+		//cambie uno con CTC2. Ratchet & Clank transforma así sus vértices, con la VU0 y el procesador a la vez. `rama` es la
+		//pareja que vuelve atrás y `a`, a donde vuelve
+		static constexpr u16 ESPERA = 1;	//en `vuelta`, que sin `enlace` no se usa
+		static bool SinNada(const Pareja& p)
+		{
+			return p.bajo == A_NADA || (p.bajo == A_MOVE && (!((p.lo >> 16) & 31) || !((p.lo >> 21) & 15)));
+		}
+		bool EsperaVacia(u32 rama, u32 a)
+		{
+			if(g_una != &g_las[0] || !g_esperas || a > rama || rama + 16 > g_tam) return false;
+			for(u32 x = a; x <= rama + 8; x += 8)
+			{
+				const Pareja& p = P(x);
+				if(p.arriba.clase != C_NADA || p.I || p.E || p.DT) return false;
+				if(x == rama || SinNada(p)) continue;
+				if(!EsCondicional(p.bajo)) return false;
+			}
+			return true;
 		}
 
 		static bool Limpia(const Clave& k)
@@ -432,7 +455,7 @@
 				for(u32 j = 0; j < 3; j++)
 					for(u32 x = 4; x < 128; x++)
 						if(wF[x / 4][x & 3] > r + j) g[j][x / 32] |= 1u << (x & 31);
-				auto sigue = [&](u32 a) {
+				auto sigue = [&](u32 a, bool espera = false) {
 					Clave c = s;
 					c.pc = a;
 					//Solo cuentan los registros que se leen en las tres primeras parejas
@@ -463,6 +486,13 @@
 					//La vuelta de una llamada, solo mientras falte por hacerla
 					c.enlace = enlace && conEnlaces && Vuelve(a, enlace) ? enlace : static_cast<u8>(0);
 					c.vuelta = c.enlace ? vuelta : 0;
+					if(espera)
+					{
+						Clave d = c;
+						d.enlace = 0;
+						d.vuelta = ESPERA;
+						if(Limpia(d)) return Nodo(d);
+					}
 					return Nodo(c);
 				};
 				for(u32 a : aDonde) nuevo.destinos.push_back({a, sigue(a), -1});
@@ -473,7 +503,7 @@
 					if(s.nM) nuevo.alSalir.push_back({S_M0, static_cast<s16>(S_M0 + s.nM)});
 					if(s.nC) nuevo.alSalir.push_back({S_C0, static_cast<s16>(S_C0 + s.nC)});
 				}
-				if(salta) nuevo.si = sigue(nuevo.saltaA);
+				if(salta) nuevo.si = sigue(nuevo.saltaA, EsperaVacia(rama, nuevo.saltaA));
 				if(cae) nuevo.no = sigue(fin);
 			}
 			B[k] = std::move(nuevo);
@@ -2792,7 +2822,7 @@
 			{
 				Descuenta();
 				//Sigue por aquí si el siguiente programa se lanza sin dirección
-				if(x.corta) c.I(x.k.pc | 1);
+				if(x.corta) c.I(x.k.pc | (x.k.vuelta == ESPERA ? 7 : 1));
 				else if(x.destino >= 0) c.Lee(LocalS(x.destino));
 				else if(x.salta) c.I(x.saltaA);
 				else

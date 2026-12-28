@@ -458,6 +458,55 @@ const CASOS = {
     if (c.g(16) !== N || (c.g(19) | 0) !== suma || c.g(20) !== noSalta) return `${c.g(16)} vueltas, suma ${c.g(19)} y no ${suma}, ${c.g(20)} y no ${noSalta}`
     return a.some(([k, v]) => k === 20 && v) && !a.some(([k, v]) => k === 111 && !(v & 4)) && entradas > N ? `${entradas} entradas a regiones` : ''
   },
+  // Un programa de la VU0 que se para tras cada dato a esperar a que el juego ponga un registro a cero (v0.169.0), como el de
+  // Ratchet & Clank: el procesador le da el siguiente mientras, y lee lo que lleva. Con una división a medias en la espera
+  async 'la VU0 espera al procesador'(a) {
+    // Play! hace el programa con el procesador parado: no acaba nunca
+    if (!a.some(([k, v]) => k === 20 && v)) return ''
+    const c = await consola([...a, [28, 1]]), N = 60, V = 150
+    const qmfc2 = (t, d) => R(18, 1, t, d, 0, 0), qmtc2 = (t, d) => R(18, 5, t, d, 0, 0), mtc1 = (t, d) => R(17, 4, t, d, 0, 0), mfc1 = (t, d) => R(17, 0, t, d, 0, 0)
+    const suma = ((15 << 21) | (1 << 16) | (2 << 11) | (2 << 6) | 0x28) >>> 0, sumaQ = ((8 << 21) | (3 << 11) | (3 << 6) | 0x20) >>> 0
+    const div = (0x80000000 | (3 << 23) | (1 << 11) | (14 << 6) | 0x3c) >>> 0, waitq = (0x80000000 | (14 << 6) | 0x3f) >>> 0, iadd = (0x80000000 | (2 << 16) | (4 << 11) | (4 << 6) | 0x30) >>> 0
+    const ibeq = (t, s, i) => ((0x28 << 25) | (t << 16) | (s << 11) | (i & 0x7ff)) >>> 0, b = (i) => ((0x20 << 25) | (i & 0x7ff)) >>> 0
+    const P = [[isumau(1, 0, 1), VARRIBA], [iadd, suma], [div, VARRIBA], [ibeq(1, 0, 3), VARRIBA], [VNOP, VARRIBA], [b(-3), VARRIBA], [VNOP, VARRIBA],
+      [waitq, VARRIBA], [irestau(3, 3, 1), sumaQ], [VNOP, VARRIBA], [ibne(3, 0, -11), VARRIBA], [VNOP, VARRIBA], [VNOP, VFIN], [VNOP, VARRIBA]]
+    // Y otro con la espera en un solo salto
+    const D = 512, Q = [[isumau(1, 0, 1), VARRIBA], [iadd, suma], [VNOP, VARRIBA], [ibne(1, 0, -1), VARRIBA], [VNOP, VARRIBA], [irestau(3, 3, 1), VARRIBA], [VNOP, VARRIBA], [ibne(3, 0, -8), VARRIBA], [VNOP, VARRIBA], [VNOP, VFIN], [VNOP, VARRIBA]]
+    c.micro(0, P)
+    c.micro(D, Q)
+    const addu = (d, s, t) => R(0, s, t, d, 0, 0x21)
+    // $8, el dato, también en coma flotante en vf1.x; $19, lo que se ha leído de vi4; $20, de VPU-STAT
+    const dato = [addiu(8, 8, 1), mtc1(8, 4), fpu(0x20, 4, 4, 0) + (4 << 21), mfc1(9, 4), qmtc2(9, 1), ctc2(8, 2)]
+    const vuelta = (d, n) => [addiu(9, 0, V), ctc2(9, 3), ...dato, vcallms(d), addiu(18, 0, V), `v${n}:`, cfc2(2, 4), addu(19, 19, 2), cfc2(2, 29), addu(20, 20, 2), ...dato, ctc2(0, 1), addiu(18, 18, -1), bne(18, 0, `v${n}`), NOP, cfc2(2, 29), addu(21, 21, 2)]
+    c.pon(B, monta([li(17, N), addiu(16, 0, 0), addiu(8, 0, 0), addiu(19, 0, 0), addiu(20, 0, 0), addiu(21, 0, 0), ctc2(0, 4), qmtc2(0, 2), qmtc2(0, 3),
+      'otra:', vuelta(0, 1), vuelta(D, 2), addiu(16, 16, 1), bne(16, 17, 'otra'), NOP, cfc2(22, 4), qmfc2(23, 2), qmfc2(24, 3), 'fin:', beq(0, 0, 'fin'), NOP]))
+    c.M._b_vaciar()
+    c.salta(B)
+    // Y con el estado guardado y vuelto a cargar en medio de una espera
+    for (let k = 0; k < 400 && c.g(16) !== N; k++) {
+      c.cpu(k < 40 ? 7 : 500)
+      if (k < 12) { c.M.ccall('b_guardar', 'number', ['string'], ['/e.sta']); c.M.ccall('b_estado', 'number', ['string'], ['/e.sta']) }
+    }
+    c.cpu(50)
+    let x = 0, vi = 0, s = 0, f2 = 0, f3 = 0
+    const r = Math.fround
+    for (let n = 0; n < N; n++)
+      for (const conQ of [true, false]) {
+        x++
+        for (let k = 0; k < V; k++) {
+          vi = (vi + (x & 0xffff)) & 0xffff; f2 = r(f2 + x)
+          s = (s + vi) | 0
+          if (conQ) f3 = r(f3 + x)
+          x++
+        }
+      }
+    const bits = (v) => new Uint32Array(new Float32Array([v]).buffer)[0]
+    const bien = c.g(16) === N && (c.g(19) | 0) === s && c.g(20) === N * V * 2 && c.g(21) === 0 && c.g(22) === vi
+    if (!bien) return `${c.g(16)} vueltas, suma ${c.g(19) | 0} y no ${s}, en marcha ${c.g(20)} y no ${N * V * 2}, al acabar ${c.g(21)}, vi4 ${c.g(22)} y no ${vi}`
+    // La consola redondea hacia cero: cerca, no igual
+    const real = (w) => new Float32Array(new Uint32Array([w]).buffer)[0]
+    return Math.abs(real(c.g(23)) / f2 - 1) < 1e-3 && Math.abs(real(c.g(24)) / f3 - 1) < 1e-3 ? '' : `vf2 ${real(c.g(23))} y no ${f2}, vf3 ${real(c.g(24))} y no ${f3}, ${bits(f2)}`
+  },
   // PMULTH, PMADDH y PMFHL con LO y HI en un vector (v0.159.0): seguidas, leyendo una mitad con MFLO y MFHI1, cambiando solo
   // LO entre medias y por dos caminos que se juntan
   async 'productos de 16 bits'(a) {

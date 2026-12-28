@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.169.0",
+    "fecha": "28/12/2026",
+    "cambios": [
+      "Ratchet & Clank (PlayStation 2): corregido el bloqueo al acabar el vídeo de entrada, cuando empieza la primera escena en 3D.",
+      "El arreglo sirve también para otros juegos de PlayStation 2 que usan la consola de la misma manera, como el resto de la serie Ratchet.",
+      "Tu punto guardado de Ratchet & Clank sigue valiendo: es de antes del bloqueo."
+    ]
+  },
+  {
     "version": "0.168.0",
     "fecha": "28/12/2026",
     "cambios": [

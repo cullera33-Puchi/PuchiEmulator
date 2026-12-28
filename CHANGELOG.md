@@ -1,5 +1,14 @@
 # Cambios
 
+## 0.169.0 (28/12/2026)
+
+Ratchet & Clank (PlayStation 2), con el registro y los guardados del usuario («se queda colgado»).
+
+- El juego se paraba para siempre al pasar del vídeo de entrada a la primera escena en 3D. Transforma sus vértices con la primera unidad vectorial (VU0) a la vez que el procesador: el programa hace un vértice y espera una señal, y el procesador, mientras, le prepara el siguiente. El núcleo hacía esos programas enteros con el procesador parado, así que cada uno esperaba al otro. Ahora el programa se para donde espera, el juego sigue y, con cada señal (CTC2 a un registro entero), continúa hasta que vuelve a esperar o acaba.
+- Play! tiene anotado que la serie Ratchet no pasa de la introducción por los programas de la VU0. El arreglo no va por juego: actúa en cualquiera que espere así, y los demás siguen igual, sin trabajo de más.
+- Los estados guardados en medio de una de esas esperas la conservan.
+- Con el programa del propio juego y vértices al azar, el traductor de la app da lo mismo que el de Play!. Disco de prueba propio `prueba-ps2-vu0`, que sin el arreglo se cuelga, y caso «la VU0 espera al procesador» en el banco. Los guardados del usuario son del vídeo de entrada y aquí no está el disco: la primera escena en 3D no se ha podido ver, ni aquí ni en el iPhone.
+
 ## 0.168.0 (28/12/2026)
 
 X-Men Origins: Wolverine (PlayStation 2), con la captura y los guardados del usuario («hay como una valla de madera y está parpadeando muy fuerte»).

@@ -18,6 +18,11 @@ namespace PuchiEe
 	//Un microprograma de la VU0 (VCALLMS) o una llamada al sistema en su sitio, sin salir de lo traducido (v0.112.0).
 	//Devuelve falso si no la hace, y entonces la región sale con la excepción puesta
 	void PonEnSuSitio(bool (*hace)(void*, bool sistema));
+	//Un programa de la VU0 se ha parado a esperar una señal (v0.169.0): `hace` lo sigue cuando el juego cambia uno de sus
+	//registros enteros con CTC2. AvisaCtc2 devuelve si es la primera vez: hay que salir de la región, que se tradujo sin aviso
+	void PonSenal(bool (*hace)(void*));
+	bool AvisaCtc2();
+	extern bool g_vu0Espera;
 	//Se han acabado los ciclos de la porción en medio de una región (v0.116.0): `hace` recibe los que quedan (0 o menos),
 	//avanza la consola y devuelve los de la siguiente, o 0 si hay que salir (INT32_MIN, si no ha hecho nada)
 	void PonPorcion(int32_t (*hace)(void*, int32_t), void* de);

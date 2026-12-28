@@ -1419,7 +1419,7 @@
 				break;
 			case I_CTC2:
 				if(rd == 0) break;
-				if(rd < 16)
+				if(rd < 16 && !g_ctc2Avisa)
 				{
 					c->I(Codigo::Alta(Ctx(offsetof(MIPSSTATE, nCOP2VI)) + rd * 4));
 					LeeW(rt);

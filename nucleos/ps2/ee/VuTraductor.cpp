@@ -33,6 +33,7 @@ namespace PuchiVu
 	bool g_exacto = false;
 	uint32_t g_tope = 48;	//saltos por registro a sitios desconocidos antes de traducir otra vez con ellos
 	static bool g_banderas = true, g_carriles = true, g_direcciones = true, g_limites = true, g_entrada = true, g_cortes = true;
+	static bool g_esperas = true;	//las esperas de la VU0 al procesador (v0.169.0)
 #ifndef PUCHI_EE_COMPARA
 	static constexpr int g_prueba = 0;
 #else
@@ -579,6 +580,14 @@ namespace PuchiVu
 	void Ajusta(int clave, int valor)
 	{
 		bool* const que[7] = {&g_banderas, &g_carriles, &g_direcciones, &g_limites, &g_entrada, &g_cortes, &g_partidos};
+		if(clave == 114)
+		{
+			if(g_esperas == (valor != 0)) return;
+			g_esperas = valor != 0;
+			g_una = &g_las[0];
+			if(g_ctx) Reinicia();
+			return;
+		}
 		if(clave == 112) clave = 96;
 		else if(clave > 95) return;
 		if(clave < 90 || *que[clave - 90] == (valor != 0)) return;
@@ -616,6 +625,7 @@ namespace PuchiVu
 	}
 
 	bool g_deVu0 = true;
+	u32 g_enEspera = 0;
 	static bool g_leenEstado = false;
 	void LeenBanderas(bool estado)
 	{
@@ -630,6 +640,7 @@ namespace PuchiVu
 	{
 		//Al acabar un programa de la VU0, el juego puede leer sus banderas (CFC2). Las del último resultado se llevan desde que
 		//aparece un código que las lee; las acumuladas, no: si las lee, los programas de la VU0 los hace Play!
+		g_enEspera = 0;
 		if(!cual && (!g_deVu0 || g_leenEstado || !PuchiEe::g_activo)) return false;
 		if(en && !g_direcciones) return false;
 		g_una = &g_las[cual];
@@ -696,6 +707,13 @@ namespace PuchiVu
 			//Sale a medias: un salto por registro o un bucle sin fin
 			pc = r & (tamMicro - 8);
 			ctx.m_State.nPC = pc;
+			//Espera una señal del procesador (v0.169.0)
+			if(r & 4)
+			{
+				g_enEspera = pc | 1;
+				*terminado = false;
+				break;
+			}
 			if(const u32 sitio = (r >> 14) & (tamMicro - 8))
 			{
 				Apunta(sitio, pc);
