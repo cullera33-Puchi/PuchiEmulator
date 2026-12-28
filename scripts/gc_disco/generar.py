@@ -20,6 +20,7 @@ Salida (en tests/fixtures):
     prueba-gc-ahorro.iso el programa que copia la imagen a una textura una sola vez (v0.122.0)
     prueba-gc-borrados.iso el programa que borra y copia trozos de la imagen (v0.138.0)
     prueba-gc-aparte.iso   el programa que dibuja en un trozo solo para copiarlo (v0.141.0)
+    prueba-gc-cache.iso    el programa que vacía la caché de los 4 GB de direcciones al arrancar (v0.171.0)
 """
 import argparse
 import math
@@ -293,13 +294,15 @@ def main():
         dol_borrados, _ = compilar(obj, suma, 'BORRADOS')
         dol_aparte, _ = compilar(obj, suma, 'APARTE')
         dol_juntar, _ = compilar(obj, suma, 'JUNTAR')
+        dol_cache, _ = compilar(obj, suma, 'VACIA_CACHE')
         dol, cargador = compilar(obj, suma)
     for nombre, modo, ejecutable in (('prueba-gc.iso', 0, dol), ('prueba-gc-carga.iso', 1, dol),
                                      ('prueba-gc-cambia.iso', 0, dol_cambia),
                                      ('prueba-gc-ahorro.iso', 0, dol_ahorro),
                                      ('prueba-gc-borrados.iso', 0, dol_borrados),
                                      ('prueba-gc-aparte.iso', 0, dol_aparte),
-                                     ('prueba-gc-juntar.iso', 0, dol_juntar)):
+                                     ('prueba-gc-juntar.iso', 0, dol_juntar),
+                                     ('prueba-gc-cache.iso', 0, dol_cache)):
         imagen, colocados = disco(ejecutable, cargador, [('config.bin', configuracion(modo)),
                                                          ('textura.bin', tex)])
         (salida / nombre).write_bytes(imagen)

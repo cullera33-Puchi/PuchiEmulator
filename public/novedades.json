@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.171.0",
+    "fecha": "28/12/2026",
+    "cambios": [
+      "Super Mario Sunshine (GameCube): arreglado lo que lo dejaba en negro al arrancar.",
+      "Kirby Air Ride (GameCube): el dibujo va ahora en otro hilo, con más margen para llegar siempre a 60 imágenes por segundo.",
+      "GameCube, todos los juegos: menos parones la primera vez que aparece un escenario o un efecto nuevo. Algo puede tardar un instante en verse, pero el juego no se para."
+    ]
+  },
+  {
     "version": "0.170.0",
     "fecha": "28/12/2026",
     "cambios": [

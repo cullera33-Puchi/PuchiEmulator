@@ -511,6 +511,9 @@ EMSCRIPTEN_KEEPALIVE void gc_ajuste(int clave, int valor)
     Puchi::g_menos = static_cast<u32>(valor);
     PuchiGL::g_cajas = (valor & Puchi::MENOS_CAJAS) != 0;
     break;
+  case 45:  // el primer dibujo con unos sombreadores nuevos, cuando no quede ninguno compilándose (v0.171.0; 0, como antes)
+    Puchi::g_estreno_solo = valor != 0;
+    break;
   case 44:  // con FSR, las texturas más definidas (v0.145.0; 0, como antes)
     PuchiGL::g_mejora_detalle = valor != 0;
     break;
@@ -1029,6 +1032,18 @@ EMSCRIPTEN_KEEPALIVE double gc_medida(int cual)
     return static_cast<double>(Puchi::g_entrega_muestras);
   case 83:  // y las que tenían un error de WebGL apuntado
     return static_cast<double>(Puchi::g_entrega_errores);
+  case 85:  // dibujos que han esperado a que no quedara ningún sombreador compilándose (v0.171.0)
+    return static_cast<double>(Puchi::g_estrenos_esperados);
+  case 86:  // sombreadores propios de Dolphin compilados esperando en mitad de la partida
+    return static_cast<double>(Puchi::g_somb_directos);
+  case 87:  // sus ms
+    return Puchi::g_somb_directos_us / 1000.0;
+  case 88:  // y lo más que ha tardado uno desde la última lectura
+  {
+    const double m = Puchi::g_somb_directos_us_max;
+    Puchi::g_somb_directos_us_max = 0;
+    return m / 1000.0;
+  }
   case 84:  // la cuarta parte de la entrega: ms mandando la imagen al motor (v0.152.0)
     return Puchi::g_entrega_partes[3];
   case 72:  // copias de la pantalla rotas que se han quitado al cargar un estado antiguo (v0.140.0)

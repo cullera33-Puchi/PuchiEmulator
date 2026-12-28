@@ -9569,6 +9569,26 @@ test('GameCube: un juego a 60 que no llega a su velocidad dibuja la mitad de im�
   await expect.poll(detalle, { timeout: 100_000 }).toBeGreaterThan(0)
 })
 
+test('GameCube: un juego que vacía la caché de los 4 GB de direcciones al arrancar no se queda en negro (v0.171.0)', async ({ page, browserName }) => {
+  const nucleo = fileURLToPath(new URL('../../public/nucleos/dolphin.wasm', import.meta.url))
+  const disco = rom('prueba-gc-cache.iso')
+  test.skip(!existsSync(nucleo) || !existsSync(disco), 'Sin el núcleo de Dolphin o el disco de prueba de GameCube')
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(120_000)
+  await page.goto('/')
+  await selector(page).setInputFiles(disco)
+  await expect(page.getByText('Juego añadido a GameCube')).toBeVisible({ timeout: 20_000 })
+  await entrar(page, 'GameCube')
+  await page.getByRole('button', { name: /^prueba-gc-cache, GameCube/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 90_000 })
+  // 130 millones de vueltas (Super Mario Sunshine). El cuadro, en verde si el bucle ha llegado justo al final
+  const punto = (x: number, y: number) =>
+    page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement, [x, y]) => [...((t) => { t.width = c.width; t.height = c.height; const g = t.getContext('2d')!; g.drawImage(c, 0, 0); return g })(document.createElement('canvas')).getImageData(Math.floor(c.width * x), Math.floor(c.height * y), 1, 1).data.slice(0, 3)], [x / 640, y / 480])
+  const cerca = (a: number[], b: number[]) => a.every((v, i) => Math.abs(v - b[i]) <= 30)
+  await expect.poll(async () => cerca(await punto(550, 462), [40, 200, 41]), { timeout: 40_000 }).toBe(true)
+  expect(await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')).not.toContain('El emulador ha fallado')
+})
+
 test('GameCube: un juego que cambia su propio código al arrancar también se traduce, con el código de la memoria (v0.81.16)', async ({ page, browserName }) => {
   const nucleo = fileURLToPath(new URL('../../public/nucleos/dolphin.wasm', import.meta.url))
   const disco = rom('prueba-gc-cambia.iso')

@@ -1,5 +1,23 @@
 # Cambios
 
+## 0.171.0 (28/12/2026)
+
+GameCube: Kirby Air Ride con más margen y sin los parones de los gráficos nuevos, y Super Mario Sunshine deja de quedarse en negro al arrancar.
+
+Kirby Air Ride (estados y registro del usuario: «va bastante bien, pero tiene unos cuantos drops»)
+- Dibuja en otro hilo, como Mario Golf y Beyond Good & Evil. En el iPhone, la consola tardaba 8,4 ms por imagen y entregarla otros 6,2, uno detrás de otro, de los 16,7 que hay. Ahora van a la vez. La imagen es idéntica a la de un hilo en sus tres guardados, los tres en carrera.
+- Se puede quitar en Menú, Pantalla, «Dibujar en otro hilo».
+
+Parones con gráficos nuevos (todos los juegos de GameCube)
+- El primer dibujo con cada combinación nueva de sombreadores esperaba a que acabaran de compilarse todas las demás: en el registro de Kirby, uno solo tardó 975 ms y otro 273, cuando lo normal son unos 15. Ahora se deja para cuando no quede ninguna compilándose, como mucho 90 imágenes; mientras, lo que la necesita no se ve, como ya pasaba mientras se compilaba.
+- Las combinaciones que usan sombreadores ya compilados con otra mezcla u otra profundidad también cuentan para el tope por imagen: antes se dibujaban todas a la vez.
+- Imitando aquí al iPhone, el parón de 595 ms al cargar un guardado de Kirby desaparece.
+- El registro dice de dónde sale cada parón (`estrenos` y `propios` en `paronMax`, `sombEsperados`, `sombDirectos`).
+
+Super Mario Sunshine (registro del usuario: «se cuelga la aplicación al arrancar»)
+- Al arrancar vacía la caché de los 4 GB de direcciones de la consola, 130 millones de vueltas de tres instrucciones, y la app las daba de una en una con la pantalla en negro. Las direcciones sin memoria se saltan ahora de una vez, con los mismos ciclos.
+- Disco de prueba propio que hace lo mismo (`prueba-gc-cache.iso`): con el núcleo anterior, más de un minuto en negro en el ordenador de pruebas; con este, menos de un milisegundo por imagen.
+
 ## 0.170.0 (28/12/2026)
 
 NBA Street Vol. 2, el sonido de Jak and Daxter y los menús de Burnout 3 (PlayStation 2), con los registros, los guardados y la captura del usuario, y el aviso de las partidas con Windows que quedó pendiente.

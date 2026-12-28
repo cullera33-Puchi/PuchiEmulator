@@ -181,7 +181,7 @@ const CARPETA_CACHE = '/usuario/Cache'
 const ES_LISTA_SOMBREADORES = /^[\w-]+\.uidcache$/
 
 /** Medida acumulada del núcleo (`gc_medida`) */
-const MEDIDA = { msConsola: 0, msGpu: 1, dibujos: 2, sombreadores: 3, discoKb: 4, presentadas: 5, campos: 6, dspCrc: 7, axListas: 8, aiBloques: 9, aiMax: 10, msGpuHilo: 11, msEsperaGpu: 12, dosHilos: 13, listaSombreadores: 14, msListaSombreadores: 15, kbParametros: 16, kbVertices: 17, glOrdenes: 18, sombModo: 23, sombDiferidos: 24, sombListos: 25, sombSaltados: 26, sombPendientes: 27, msSombPedir: 28, msSombConsulta: 29, msSombTerminar: 30, msSombMax: 31, sombFallidos: 32, paletas: 33, texNuevas: 34, copiasReusadas: 35, orden: 36, avisosDibujo: 37, avisosEsperados: 38, lecturasDibujo: 39, glLotes: 40, glDibujos: 41, glFundidos: 42, glSubidas: 43, listaPendientes: 44, alfaSinPoner: 45, kbSubidos: 46, msLotes: 47, msEntrega: 48, carasUnidas: 49, saltadas: 50, copiasSueltas: 51, rematadas: 52, sinAhorro: 53, escala: 57, estrenos: 58, estrenosAplazados: 59, msEstreno: 60, msEstrenoMax: 61, pasadas: 62, despertares: 70, copiasRotas: 72, apartes: 73, pegados: 74, juntados: 78 } as const
+const MEDIDA = { msConsola: 0, msGpu: 1, dibujos: 2, sombreadores: 3, discoKb: 4, presentadas: 5, campos: 6, dspCrc: 7, axListas: 8, aiBloques: 9, aiMax: 10, msGpuHilo: 11, msEsperaGpu: 12, dosHilos: 13, listaSombreadores: 14, msListaSombreadores: 15, kbParametros: 16, kbVertices: 17, glOrdenes: 18, sombModo: 23, sombDiferidos: 24, sombListos: 25, sombSaltados: 26, sombPendientes: 27, msSombPedir: 28, msSombConsulta: 29, msSombTerminar: 30, msSombMax: 31, sombFallidos: 32, paletas: 33, texNuevas: 34, copiasReusadas: 35, orden: 36, avisosDibujo: 37, avisosEsperados: 38, lecturasDibujo: 39, glLotes: 40, glDibujos: 41, glFundidos: 42, glSubidas: 43, listaPendientes: 44, alfaSinPoner: 45, kbSubidos: 46, msLotes: 47, msEntrega: 48, carasUnidas: 49, saltadas: 50, copiasSueltas: 51, rematadas: 52, sinAhorro: 53, escala: 57, estrenos: 58, estrenosAplazados: 59, msEstreno: 60, msEstrenoMax: 61, pasadas: 62, despertares: 70, copiasRotas: 72, apartes: 73, pegados: 74, juntados: 78, estrenosEsperados: 85, sombDirectos: 86, msSombDirectos: 87, msSombDirectosMax: 88 } as const
 /**
  * Dos hilos con las órdenes en orden (v0.95.1): lo que tarda la consola en cada orden de dibujo, en dieciseisavos de
  * lo que dice Dolphin (16: lo de siempre). Decide cuándo sabe el juego que el dibujo ha acabado
@@ -565,10 +565,11 @@ export class NucleoDolphin implements NucleoMotor {
       if (ms > this.parones.msMax) {
         this.parones.msMax = ms
         // De dónde sale el más largo (v0.105.0): espera al hilo de dibujo, bloques que ha hecho Dolphin sin traducir, disco y
-        // dónde ha acabado el procesador de la consola
-        const [espera, gpu, bloques] = this.paraElParon().map((v, i) => Math.round(v - antes[i]))
+        // dónde ha acabado el procesador de la consola. Desde la v0.171.0, también los ms de los estrenos y de los sombreadores
+        // propios de Dolphin
+        const [espera, gpu, bloques, estrenos, propios] = this.paraElParon().map((v, i) => Math.round(v - antes[i]))
         const kb = Math.round(this.m._gc_medida(MEDIDA.discoKb) - disco)
-        this.parones.mayor = `campo ${this.camposTotales}, espera ${espera}, dibujo ${gpu}, bloques ${bloques}, disco ${kb}${this.m._gc_cpu ? `, pc ${hex8(this.m._gc_cpu(CPU.pc))}` : ''}`
+        this.parones.mayor = `campo ${this.camposTotales}, espera ${espera}, dibujo ${gpu}, estrenos ${estrenos}, propios ${propios}, bloques ${bloques}, disco ${kb}${this.m._gc_cpu ? `, pc ${hex8(this.m._gc_cpu(CPU.pc))}` : ''}`
       }
     }
     if (this.traductor) this.probarTraductor()
@@ -579,7 +580,7 @@ export class NucleoDolphin implements NucleoMotor {
   }
 
   private paraElParon(): number[] {
-    return [this.m._gc_medida(MEDIDA.msEsperaGpu), this.m._gc_medida(MEDIDA.msGpu), this.infoTr ? this.m._gc_tr_medida(MEDIDA_TR.bloquesInt) : 0]
+    return [this.m._gc_medida(MEDIDA.msEsperaGpu), this.m._gc_medida(MEDIDA.msGpu), this.infoTr ? this.m._gc_tr_medida(MEDIDA_TR.bloquesInt) : 0, this.m._gc_medida(MEDIDA.msEstreno), this.m._gc_medida(MEDIDA.msSombDirectos)]
   }
 
   /** Activa el código traducido cuando el ejecutable del disco ya está en la memoria de la consola */
@@ -1194,7 +1195,7 @@ export class NucleoDolphin implements NucleoMotor {
     // en pedirlos, en preguntar si estaban y en prepararlos, y lo más en una imagen
     const modo = this.m._gc_medida(MEDIDA.sombModo)
     if (modo) {
-      const s = [MEDIDA.sombDiferidos, MEDIDA.sombListos, MEDIDA.sombSaltados, MEDIDA.msSombPedir, MEDIDA.msSombConsulta, MEDIDA.msSombTerminar, MEDIDA.sombFallidos, MEDIDA.estrenos, MEDIDA.estrenosAplazados, MEDIDA.msEstreno].map((i) => this.m._gc_medida(i))
+      const s = [MEDIDA.sombDiferidos, MEDIDA.sombListos, MEDIDA.sombSaltados, MEDIDA.msSombPedir, MEDIDA.msSombConsulta, MEDIDA.msSombTerminar, MEDIDA.sombFallidos, MEDIDA.estrenos, MEDIDA.estrenosAplazados, MEDIDA.msEstreno, MEDIDA.estrenosEsperados, MEDIDA.sombDirectos, MEDIDA.msSombDirectos].map((i) => this.m._gc_medida(i))
       const ds = s.map((v, i) => v - (this.sombAntes[i] ?? 0))
       this.sombAntes = s
       r.sombSinEsperar = modo
@@ -1210,6 +1211,10 @@ export class NucleoDolphin implements NucleoMotor {
       // El primer dibujo con cada combinación nueva (v0.135.0): cuántos, los que esperaron a la imagen siguiente y lo que han costado
       const msEstrenoMax = this.m._gc_medida(MEDIDA.msEstrenoMax)
       if (ds[7]) Object.assign(r, { sombEstrenos: ds[7], sombAplazados: ds[8], msSombEstreno: redondeo(ds[9]), msSombEstrenoMax: redondeo(msEstrenoMax) })
+      // Los que esperaron a que no quedara ninguno compilándose, y los propios de Dolphin, que sí paran el juego (v0.171.0)
+      if (ds[10]) r.sombEsperados = ds[10]
+      const msDirectosMax = this.m._gc_medida(MEDIDA.msSombDirectosMax)
+      if (ds[11]) Object.assign(r, { sombDirectos: ds[11], msSombDirectos: redondeo(ds[12]), msSombDirectosMax: redondeo(msDirectosMax) })
     }
     // De la lista de la vez anterior, las que aún se preparan de fondo (v0.98.1)
     const faltan = this.m._gc_medida(MEDIDA.listaPendientes)

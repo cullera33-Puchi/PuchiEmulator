@@ -93,6 +93,28 @@ static void cambiar_codigo(void)
 #endif
 
 /* ------------------------------------------------------------------------------------------
+ * La caché de los 4 GB de direcciones (prueba-gc-cache.iso, compilado con VACIA_CACHE)
+ *
+ * Hay juegos que al arrancar vacían la caché de todas las direcciones, con memoria o sin ella: 130
+ * millones de vueltas de tres instrucciones. De una en una, la app se quedaba varios segundos en negro
+ * (Super Mario Sunshine, v0.171.0). Al acabar, un cuadro verde si el bucle ha llegado justo al final.
+ * ---------------------------------------------------------------------------------------- */
+#ifdef VACIA_CACHE
+static int vaciado;
+
+static __attribute__((noinline)) uint32_t vaciar(uint32_t dir, uint32_t lineas)
+{
+    __asm__ volatile("mtctr %1\n1:\tdcbf 0,%0\n\taddi %0,%0,32\n\tbdnz 1b\n\tsync" : "+b"(dir) : "r"(lineas) : "ctr", "memory");
+    return dir;
+}
+
+static void vaciar_direcciones(void)
+{
+    vaciado = vaciar(0, 0x80000000u / 32) == 0x80000000u && vaciar(0x83000000u, 0x7D000000u / 32) == 0;
+}
+#endif
+
+/* ------------------------------------------------------------------------------------------
  * Utilidades
  * ---------------------------------------------------------------------------------------- */
 void *memset(void *d, int c, uint32_t n)
@@ -1589,6 +1611,9 @@ void principal(void)
 #ifdef CAMBIA_CODIGO
     cambiar_codigo();
 #endif
+#ifdef VACIA_CACHE
+    vaciar_direcciones();
+#endif
     volatile uint32_t *e = ESTADO;
     for (int i = 0; i < E_ULTIMO; i++)
         e[i] = 0;
@@ -1713,6 +1738,9 @@ void principal(void)
         /* El código cambiado al arrancar: verde si se usa tal como quedó en la memoria */
         e[E_CAMBIO] = valor_cambiable();
         cuadro(500, 450, 100, 24, e[E_CAMBIO] == 0x2222 ? C_VERDE : C_ROJO);
+#endif
+#ifdef VACIA_CACHE
+        cuadro(500, 450, 100, 24, vaciado ? C_VERDE : C_ROJO);
 #endif
 #ifdef COPIAS_SUELTAS
         copias_sueltas(fotograma);
