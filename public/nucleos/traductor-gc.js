@@ -2104,6 +2104,15 @@
       return null;
     }
 
+    // --- cuántos casos tiene ese switch: la comparación que lo guarda (cmplwi rI,N ; bgt fuera), en el mismo bloque o en el que
+    //     salta a él. -1 si no se encuentra (v0.172.0)
+    function casosDelSwitch(fn, b) {
+      const comparado = (x) => { for (let i = x.instrs.length - 1; i >= 0; i--) if (x.instrs[i].n === 'cmpli') return x.instrs[i].uimm + 1; return -1; };
+      for (const p of fn.bloques) if (p !== b && p.term.tipo === 'cond' && p.sucs.includes(b.inicio)) { const n = comparado(p); if (n > 0) return n; }
+      return comparado(b);
+    }
+    const MAX_CASOS = 1024, MAX_LEJOS = 0x10000;
+
     // --- constantes de código que apuntan al texto (lis + addi/ori): punteros a funciones
     function constantesDeCodigo(fn, salida) {
       for (const b of fn.bloques) {
@@ -2156,7 +2165,7 @@
           if (resumen.has(e)) continue;
           const fn = recorrer(e, E, reclamos);
           const ctr = [], tomadas = [];
-          for (const b of fn.bloques) if (b.term.tipo === 'ctr' || b.term.tipo === 'ctrcond') ctr.push(b.term.d.pc, baseTablaEnBloque(b));
+          for (const b of fn.bloques) if (b.term.tipo === 'ctr' || b.term.tipo === 'ctrcond') ctr.push(b.term.d.pc, baseTablaEnBloque(b), casosDelSwitch(fn, b));
           constantesDeCodigo(fn, tomadas);
           resumen.set(e, ctr.length || tomadas.length ? { ctr, tomadas } : SIN_NADA);
           for (const t of fn.llamadas) if (enTexto(t) && !E.has(t) && !(ext && ext(t))) { E.add(t); nuevos.push(t); }
@@ -2166,13 +2175,24 @@
       // tablas de saltos de los bctr
       let cambio = false;
       const reclamados = new Set();
-      for (const r of resumen.values()) for (let i = 0; i < r.ctr.length; i += 2) {
-        const a = r.ctr[i], base = r.ctr[i + 1];
+      for (const r of resumen.values()) for (let i = 0; i < r.ctr.length; i += 3) {
+        const a = r.ctr[i], base = r.ctr[i + 1], casos = r.ctr[i + 2];
         const cand = new Set();
-        if (base !== null && palabraTabla.has(base)) for (const e of palabraTabla.get(base).entradas) cand.add(e);
+        let sabidos = false;
+        // Solo los suyos (v0.172.0): en los datos, detrás de la tabla de un switch puede venir la de otro o la de los métodos de
+        // una clase, y se juntan al escanearlas. Con todas, una función de Super Mario Sunshine se llevaba trozos de medio juego
+        if (base !== null && palabraTabla.has(base)) {
+          const t = palabraTabla.get(base), k = (base - t.dir) >>> 2, seguro = casos > 0 && casos <= MAX_CASOS;
+          for (let j = k; j < t.entradas.length && j - k < (seguro ? casos : MAX_CASOS); j++) {
+            const e = t.entradas[j];
+            if (Math.abs(e - a) > MAX_LEJOS || (!seguro && E.has(e))) break;
+            cand.add(e);
+          }
+          sabidos = seguro && cand.size > 0;
+        }
         // tabla con el caso que sigue al bctr: solo el tramo contiguo de casos posteriores al bctr
         // (las tablas vecinas en los datos se juntan al escanearlas)
-        for (const t of (tablaQueContiene.get(a + 4) || [])) {
+        for (const t of (sabidos ? [] : tablaQueContiene.get(a + 4) || [])) {
           const k = t.entradas.indexOf(a + 4);
           const vale = (e) => e > a && !E.has(e);
           for (let j = k; j < t.entradas.length && vale(t.entradas[j]); j++) cand.add(t.entradas[j]);
@@ -3584,7 +3604,8 @@
           const tdest = em.t('i32');
           em.R(S.CTR); c.i32(~3); c.op(O.i32_and); c.set(tdest);
           const destinos = t.destinos.filter((x) => fn.porDir.has(x));
-          if (destinos.length) {
+          // Muy separados, la tabla no cabría (como mucho 65.520 casos en un br_table): al despachador (v0.172.0)
+          if (destinos.length && destinos[destinos.length - 1] - destinos[0] < 0x30000) {
             // switch: br_table por (ctr - menor) / 4 a un bloque por destino distinto
             const lo = destinos[0], hi = destinos[destinos.length - 1];
             const nEnt = ((hi - lo) >>> 2) + 1;
@@ -4267,6 +4288,7 @@
   }
 
   // ------------------------------------------------------------------ flujo estructurado (Ramsey)
+  const MAX_ANIDADO = 500;
   function estructurado(fn, h) {
     const B = fn.bloques, n = B.length;
     const sucs = B.map((b) => b.sucs.map((s) => fn.porDir.get(s >>> 0)).filter((j) => j !== undefined));
@@ -4311,6 +4333,13 @@
     const esMerge = (y) => fwdIn[y] >= 2 || fuerzaMerge[y];
     const hijos = B.map(() => []);
     for (const x of rpo) if (x !== 0) hijos[idom[x]].push(x);
+    // Lo que se anidan las llamadas de aquí abajo (v0.172.0): con cientos de comparaciones en cadena (los nombres de los objetos
+    // de Super Mario Sunshine), un hilo de Safari, con 512 KB de pila, se quedaba sin ella. Esas, con el bucle y su br_table
+    {
+      const hondo = new Int32Array(n);
+      for (let i = rpo.length - 1; i > 0; i--) { const x = rpo[i], p = idom[x]; hondo[p] = Math.max(hondo[p], hondo[x] + 6 + hijos[p].length); }
+      if (hondo[0] > MAX_ANIDADO) return false;
+    }
     const { c, abrir, cerrar, prof, cuerpoBloque, terminal, irFuera } = h;
     const etLoop = B.map(() => ({})), etBloque = B.map(() => ({}));
 

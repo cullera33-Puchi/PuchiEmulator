@@ -1616,6 +1616,34 @@ test('PlayStation 2: el guardado rápido no para el juego, y ni cargar ni salir 
   expect(registro).not.toMatch(/El emulador ha fallado|No se pudo/)
 })
 
+// Manhunt 2 deja a medias una orden del vídeo, esperando datos: al seguir la partida en un núcleo recién abierto, el emulador fallaba
+test('PlayStation 2: se sigue una partida guardada con una orden de vídeo a medias (v0.172.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(120_000)
+  await page.goto('/')
+  await selector(page).setInputFiles(rom('prueba-ps2-ipu.iso'))
+  await entrar(page, 'PlayStation 2')
+  const abrir = async () => {
+    await page.getByRole('button', { name: /^prueba-ps2-ipu, PlayStation 2/ }).first().click()
+    await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  }
+  await abrir()
+  await page.getByRole('button', { name: 'Guardar rápido', exact: true }).click()
+  await expect(page.getByText('Guardado rápido', { exact: true })).toBeVisible({ timeout: 20_000 })
+  await page.getByRole('button', { name: 'Menú', exact: true }).click()
+  await page.getByRole('button', { name: 'Salir a la biblioteca' }).click()
+  await expect(page.getByTestId('biblioteca')).toBeVisible({ timeout: 20_000 })
+  await page.reload()
+  await entrar(page, 'PlayStation 2')
+  await abrir()
+  await page.getByRole('button', { name: 'Cargar rápido', exact: true }).click()
+  await expect(page.getByText('Guardado rápido cargado')).toBeVisible({ timeout: 20_000 })
+  await page.waitForTimeout(1500)
+  const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
+  expect(registro.replaceAll('\\"', '"')).toContain('"reanudar":true')
+  expect(registro).not.toMatch(/El emulador ha fallado|No se pudo/)
+})
+
 test('PlayStation 2 y GameCube se juegan desde un fichero de Archivos, sin copiarlo (v0.136.0)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', 'El WebKit de Linux no tiene OPFS')
   test.setTimeout(150_000)
@@ -7694,6 +7722,9 @@ for (const caso of [
   { disco: 'prueba-ps2-mitades', que: 'una profundidad y una imagen borradas a medias, y la columna de otra', medidas: ['columnas', 'rellenos', 'mitades', 'columnasPasadas'] },
   // Los jugadores de NBA Street Vol. 2 (v0.170.0): con la v0.169.0, la franja de abajo salía roja
   { disco: 'prueba-ps2-pareja', que: 'el brillo que mira el alfa del dibujo anterior, sin copiar la imagen', medidas: ['parejas'] },
+  // La imagen final de Manhunt 2 (v0.172.0): con la v0.171.0, dos lecturas de la tarjeta gráfica por página y la mitad sin pasar
+  // por la curva
+  { disco: 'prueba-ps2-curva-suma', que: 'la imagen que pasa por una tabla de colores por canal, y una textura de una fila de páginas de una imagen de otro ancho', medidas: ['curvas', 'ventanas'], sinLecturas: true },
   // El vídeo de los menús de Burnout 3 después de una carrera (v0.170.0)
   { disco: 'prueba-ps2-video', que: 'una textura que se sube una y otra vez al sitio de una imagen vieja', medidas: ['subidasDirectas'] },
   // El suelo de X-Men Origins: Wolverine (v0.167.0): con la v0.166.0, la mitad de abajo de cada franja salía roja

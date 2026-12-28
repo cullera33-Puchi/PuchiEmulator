@@ -167,6 +167,7 @@ namespace PuchiGl
 #define glUniform1f(...) PuchiGl::Directa(::glUniform1f, __VA_ARGS__)
 #define glUniform4f(...) PuchiGl::Directa(::glUniform4f, __VA_ARGS__)
 #define glUniform2f(...) PuchiGl::Directa(::glUniform2f, __VA_ARGS__)
+#define glUniform3i(...) PuchiGl::Directa(::glUniform3i, __VA_ARGS__)
 #define glClear(...) (PuchiGl::ConProfundidad(), PuchiGl::Directa(::glClear, __VA_ARGS__))
 #define glClearColor(...) PuchiGl::Directa(::glClearColor, __VA_ARGS__)
 #define glClearDepthf(...) PuchiGl::Directa(::glClearDepthf, __VA_ARGS__)

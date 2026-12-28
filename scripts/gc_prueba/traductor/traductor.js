@@ -1062,7 +1062,8 @@
           const tdest = em.t('i32');
           em.R(S.CTR); c.i32(~3); c.op(O.i32_and); c.set(tdest);
           const destinos = t.destinos.filter((x) => fn.porDir.has(x));
-          if (destinos.length) {
+          // Muy separados, la tabla no cabría (como mucho 65.520 casos en un br_table): al despachador (v0.172.0)
+          if (destinos.length && destinos[destinos.length - 1] - destinos[0] < 0x30000) {
             // switch: br_table por (ctr - menor) / 4 a un bloque por destino distinto
             const lo = destinos[0], hi = destinos[destinos.length - 1];
             const nEnt = ((hi - lo) >>> 2) + 1;
@@ -1745,6 +1746,7 @@
   }
 
   // ------------------------------------------------------------------ flujo estructurado (Ramsey)
+  const MAX_ANIDADO = 500;
   function estructurado(fn, h) {
     const B = fn.bloques, n = B.length;
     const sucs = B.map((b) => b.sucs.map((s) => fn.porDir.get(s >>> 0)).filter((j) => j !== undefined));
@@ -1789,6 +1791,13 @@
     const esMerge = (y) => fwdIn[y] >= 2 || fuerzaMerge[y];
     const hijos = B.map(() => []);
     for (const x of rpo) if (x !== 0) hijos[idom[x]].push(x);
+    // Lo que se anidan las llamadas de aquí abajo (v0.172.0): con cientos de comparaciones en cadena (los nombres de los objetos
+    // de Super Mario Sunshine), un hilo de Safari, con 512 KB de pila, se quedaba sin ella. Esas, con el bucle y su br_table
+    {
+      const hondo = new Int32Array(n);
+      for (let i = rpo.length - 1; i > 0; i--) { const x = rpo[i], p = idom[x]; hondo[p] = Math.max(hondo[p], hondo[x] + 6 + hijos[p].length); }
+      if (hondo[0] > MAX_ANIDADO) return false;
+    }
     const { c, abrir, cerrar, prof, cuerpoBloque, terminal, irFuera } = h;
     const etLoop = B.map(() => ({})), etBloque = B.map(() => ({}));
 

@@ -1,5 +1,20 @@
 # Cambios
 
+## 0.172.0 (28/12/2026)
+
+Manhunt 2 (PlayStation 2) con mucho menos trabajo para la tarjeta gráfica y con la luz que le toca, y Super Mario Sunshine (GameCube) deja de cerrar la app al traducir su código.
+
+Manhunt 2 (estados y registro del usuario: «este es el que va peor de todos, algo tendrá»)
+- El juego pasa su imagen final por una curva de color, trozo a trozo: 160 trozos de 64 x 32 puntos, cada uno con una tabla por color. La app dibujaba cada trozo aparte y lo leía de la tarjeta gráfica: 163 esperas por imagen, 34 de los 55 ms que tardaba el dibujo en el iPhone. Ahora se hace de una vez (`PuchiCurvaSuma`, `ps2_ajuste` 117): en sus capturas, de 333 pasadas de dibujo a 13 y de unas 6.400 órdenes por imagen a unas 1.000. Es cuenta hecha aquí, no tiempo medido en el iPhone.
+- De paso, un fallo de la imagen: la curva solo llegaba a las 30 primeras filas y el resto salía más oscuro de lo que debía. Con el cambio, el juego se ve algo más claro.
+- Una textura de una sola fila de páginas sacada de una imagen de otro ancho se copia también dentro de la tarjeta gráfica.
+- Seguir una partida guardada con una orden del vídeo a medias (Manhunt 2 deja una esperando datos) hacía fallar al emulador al abrirla. Ahora sigue.
+- Las otras 19 capturas de juegos de PlayStation 2 dan la misma imagen que con la v0.171.0. Dos discos de prueba propios (`prueba-ps2-curva-suma.iso` y `prueba-ps2-ipu.iso`).
+
+Super Mario Sunshine (registros y código del juego enviados por el usuario: «sin traducir arranca»)
+- El hilo que traduce el código del juego se quedaba sin pila en Safari. Dos causas: las tablas de saltos que están seguidas en los datos se tomaban por una sola, y una función se llevaba trozos de medio juego; y las funciones con cientos de comparaciones seguidas se traducían unas dentro de otras.
+- Con el motor de Safari en Linux, el código entero del juego se traduce ya con 300 KB de pila (Safari da 512). Los guardados de otros seis juegos dan la misma imagen que antes.
+
 ## 0.171.0 (28/12/2026)
 
 GameCube: Kirby Air Ride con más margen y sin los parones de los gráficos nuevos, y Super Mario Sunshine deja de quedarse en negro al arrancar.

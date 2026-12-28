@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.172.0",
+    "fecha": "28/12/2026",
+    "cambios": [
+      "Manhunt 2 (PlayStation 2): el dibujo hace mucho menos trabajo y debería ir bastante más fluido. También se ve algo más claro, como en la consola: antes la luz solo se corregía en la parte de arriba.",
+      "Super Mario Sunshine (GameCube): arreglado el cierre al arrancar. Si quitaste «Traducir el código del juego», vuelve a activarlo en Menú, Pantalla.",
+      "PlayStation 2: corregido un fallo al seguir algunas partidas guardadas justo después de un vídeo."
+    ]
+  },
+  {
     "version": "0.171.0",
     "fecha": "28/12/2026",
     "cambios": [

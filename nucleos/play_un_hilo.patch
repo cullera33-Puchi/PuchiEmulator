@@ -4131,6 +4131,129 @@ index c19c77c..9440f82 100644
  }
  
  void CINTC::LoadState(Framework::CZipArchiveReader& archive)
+diff --git a/Source/ee/IPU.cpp b/Source/ee/IPU.cpp
+index b8efa0a..ad52f79 100644
+--- a/Source/ee/IPU.cpp
++++ b/Source/ee/IPU.cpp
+@@ -53,6 +53,8 @@
+ #define STATE_REGS_DCPRED0 ("dcPredictor0")
+ #define STATE_REGS_DCPRED1 ("dcPredictor1")
+ #define STATE_REGS_DCPRED2 ("dcPredictor2")
++#define STATE_REGS_PUCHI_ORDEN ("puchiOrden")
++#define STATE_REGS_PUCHI_ESPERA ("puchiEspera")
+ 
+ #define STATE_INFIFO_REGS_SIZE ("size")
+ #define STATE_INFIFO_REGS_BITPOSITION ("bitPosition")
+@@ -251,6 +253,7 @@ void CIPU::SetRegister(uint32 nAddress, uint32 nValue)
+ 			m_IPU_CTRL &= ~IPU_CTRL_SCD;
+ 			unsigned int nCmd = (nValue >> 28);
+ 			m_currentCmdId = m_lastCmdId = nCmd;
++			m_puchiOrden = nValue;
+ 			InitializeCommand(nValue);
+ 			m_isBusy = true;
+ 		}
+@@ -311,6 +314,11 @@ void CIPU::SaveState(Framework::CZipArchiveWriter& archive)
+ 		registerFile->SetRegister32(STATE_REGS_DCPRED0, m_nDcPredictor[0]);
+ 		registerFile->SetRegister32(STATE_REGS_DCPRED1, m_nDcPredictor[1]);
+ 		registerFile->SetRegister32(STATE_REGS_DCPRED2, m_nDcPredictor[2]);
++		//PuchiEmulator (v0.172.0): la orden que se ha quedado a medias, esperando datos (Manhunt 2 deja una tras su ultimo
++		//video), y si ya ha saltado sus bits
++		registerFile->SetRegister32(STATE_REGS_PUCHI_ORDEN, m_puchiOrden);
++		registerFile->SetRegister32(STATE_REGS_PUCHI_ESPERA, (m_currentCmdId == IPU_CMD_VDEC) ? m_VDECCommand.PuchiEspera() : (m_currentCmdId == IPU_CMD_FDEC) ? m_FDECCommand.PuchiEspera()
++		                                                                                                                                                       : 0);
+ 		archive.InsertFile(std::move(registerFile));
+ 	}
+ 
+@@ -319,14 +327,15 @@ void CIPU::SaveState(Framework::CZipArchiveWriter& archive)
+ 	archive.InsertFile(std::make_unique<CMemoryStateFile>(STATE_INTRAIQ, m_nIntraIQ, sizeof(m_nIntraIQ)));
+ 	archive.InsertFile(std::make_unique<CMemoryStateFile>(STATE_NONINTRAIQ, m_nNonIntraIQ, sizeof(m_nNonIntraIQ)));
+ 	archive.InsertFile(std::make_unique<CMemoryStateFile>(STATE_VQCLUT, m_nVQCLUT, sizeof(m_nVQCLUT)));
+-
+-	assert(m_currentCmdId == IPU_INVALID_CMDID);
+ }
+ 
+ void CIPU::LoadState(Framework::CZipArchiveReader& archive)
+ {
++	bool puchiEspera = false;
+ 	{
+ 		auto registerFile = CRegisterStateFile(*archive.BeginReadFile(STATE_REGS_XML));
++		m_puchiOrden = registerFile.GetRegister32(STATE_REGS_PUCHI_ORDEN);
++		puchiEspera = registerFile.GetRegister32(STATE_REGS_PUCHI_ESPERA) != 0;
+ 		m_IPU_CTRL = registerFile.GetRegister32(STATE_REGS_CTRL);
+ 		m_IPU_CMD[0] = registerFile.GetRegister32(STATE_REGS_CMD0);
+ 		m_IPU_CMD[1] = registerFile.GetRegister32(STATE_REGS_CMD1);
+@@ -346,7 +355,26 @@ void CIPU::LoadState(Framework::CZipArchiveReader& archive)
+ 	archive.BeginReadFile(STATE_NONINTRAIQ)->Read(m_nNonIntraIQ, sizeof(m_nNonIntraIQ));
+ 	archive.BeginReadFile(STATE_VQCLUT)->Read(m_nVQCLUT, sizeof(m_nVQCLUT));
+ 
+-	assert(m_currentCmdId == IPU_INVALID_CMDID);
++	//PuchiEmulator (v0.172.0): con una orden a medias, Play! no la preparaba y seguia con lo que hubiera: recien
++	//abierto el juego, nada, y se cerraba. Los estados de antes no dicen cual era: se sabe el tipo, y las que esperan
++	//datos ya habian saltado sus bits
++	if(m_currentCmdId != IPU_INVALID_CMDID)
++	{
++		if((m_currentCmdId > IPU_CMD_SETTH) || !m_commands[m_currentCmdId])
++		{
++			m_currentCmdId = IPU_INVALID_CMDID;
++			m_isBusy = false;
++			return;
++		}
++		if(m_puchiOrden == 0)
++		{
++			m_puchiOrden = m_currentCmdId << 28;
++			puchiEspera = true;
++		}
++		InitializeCommand(m_puchiOrden);
++		if(puchiEspera && (m_currentCmdId == IPU_CMD_VDEC)) m_VDECCommand.PuchiSigueEsperando();
++		if(puchiEspera && (m_currentCmdId == IPU_CMD_FDEC)) m_FDECCommand.PuchiSigueEsperando();
++	}
+ }
+ 
+ void CIPU::CountTicks(uint32 ticks)
+diff --git a/Source/ee/IPU.h b/Source/ee/IPU.h
+index a46cb5c..9c19494 100644
+--- a/Source/ee/IPU.h
++++ b/Source/ee/IPU.h
+@@ -388,6 +388,15 @@ private:
+ 	public:
+ 		void Initialize(CINFIFO*, uint32, uint32, uint32*);
+ 		bool Execute() override;
++		//PuchiEmulator (v0.172.0): si ya ha saltado sus bits y espera a que lleguen mas datos (para los estados)
++		bool PuchiEspera() const
++		{
++			return m_state == STATE_DECODE;
++		}
++		void PuchiSigueEsperando()
++		{
++			m_state = STATE_DECODE;
++		}
+ 
+ 	private:
+ 		enum STATE
+@@ -410,6 +419,14 @@ private:
+ 	public:
+ 		void Initialize(CINFIFO*, uint32, uint32*);
+ 		bool Execute() override;
++		bool PuchiEspera() const
++		{
++			return m_state == STATE_DECODE;
++		}
++		void PuchiSigueEsperando()
++		{
++			m_state = STATE_DECODE;
++		}
+ 
+ 	private:
+ 		enum STATE
+@@ -548,6 +565,8 @@ private:
+ 	CINFIFO m_IN_FIFO;
+ 	uint32 m_currentCmdId;
+ 	uint32 m_lastCmdId;
++	//PuchiEmulator (v0.172.0): la orden en marcha, entera, para poder seguirla al cargar un estado
++	uint32 m_puchiOrden = 0;
+ 	bool m_isBusy;
+ 
+ 	CBCLRCommand m_BCLRCommand;
 diff --git a/Source/ee/MA_EE.cpp b/Source/ee/MA_EE.cpp
 index 9c60d5d..10756e1 100644
 --- a/Source/ee/MA_EE.cpp
@@ -5391,7 +5514,7 @@ index e2b43c9..612cfc3 100644
  	void Reset() override;
  
 diff --git a/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp b/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp
-index 7eb9460..41b65df 100644
+index 7eb9460..8be3146 100644
 --- a/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp
 +++ b/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp
 @@ -7,6 +7,7 @@
@@ -6729,7 +6852,7 @@ index 7eb9460..41b65df 100644
  	// clang-format off
  	PRIM_VERTEX vertices[] =
  	{
-@@ -1703,43 +2555,3266 @@ void CGSH_OpenGL::Prim_Sprite()
+@@ -1703,43 +2555,3509 @@ void CGSH_OpenGL::Prim_Sprite()
  	};
  	// clang-format on
  
@@ -8606,7 +8729,7 @@ index 7eb9460..41b65df 100644
 +
 +bool CGSH_OpenGL::PuchiCurva()
 +{
-+	if(!g_puchiCurvas || m_puchiCurvaNo || m_multisampleEnabled) return false;
++	if(!g_puchiCurvas || m_puchiCurvaNo || m_multisampleEnabled || (m_puchiCurva.suma && m_puchiCurva.canales)) return false;
 +	const auto& modo = m_PrimitiveMode;
 +	if(!modo.nTexture || !modo.nUseUV || modo.nFog || modo.nAntiAliasing) return false;
 +	const uint32 ctx = modo.nContext;
@@ -8697,6 +8820,190 @@ index 7eb9460..41b65df 100644
 +		return true;
 +	}
 +	return false;
++}
++
++//PuchiEmulator (v0.172.0): la curva de color de Manhunt 2. Pasa la imagen final por tres tablas, una por canal, pagina a
++//pagina (160 en una imagen): lee la pagina como una textura de 8 bits, con 96 sprites que cogen solo los bytes de un canal y
++//la tabla de ese canal de paleta, en una pagina de trabajo; los otros dos canales, sumando; y copia el resultado a su sitio.
++//Sin reconocerlo, dos lecturas de la tarjeta grafica por pagina, y 160 imagenes de 640 puntos de ancho guardadas para nada
++bool g_puchiCurvaSuma = true;
++bool g_puchiVentanaFila = true;
++
++//De cada byte de una pagina, visto como textura de 8 bits (128 x 64): el punto de 32 bits (64 x 32) y su canal
++static const uint16* PuchiBytesDePagina()
++{
++	static std::unique_ptr<uint16[]> tabla;
++	if(!tabla)
++	{
++		tabla.reset(new uint16[128 * 64]);
++		const uint32* de8 = CGsPixelFormats::CPixelIndexorPSMT8::GetPageOffsets();
++		const uint32* de32 = CGsPixelFormats::CPixelIndexorPSMCT32::GetPageOffsets();
++		std::vector<uint16> deByte(CGsPixelFormats::PAGESIZE);
++		for(uint32 i = 0; i < (64 * 32); i++)
++			for(uint32 k = 0; k < 4; k++) deByte[de32[i] + k] = static_cast<uint16>((i << 2) | k);
++		for(uint32 i = 0; i < (128 * 64); i++) tabla[i] = deByte[de8[i]];
++	}
++	return tabla.get();
++}
++
++//Si cada punto de ese sprite coge el byte de un mismo canal de ese mismo punto. Lo apunta en el patron
++bool CGSH_OpenGL::PuchiSpriteDeCanal(PUCHIPATRON& p, const std::array<uint32, 4>& s)
++{
++	const int32 x0 = static_cast<int16>(s[0] & 0xFFFF), y0 = static_cast<int16>(s[0] >> 16), x1 = static_cast<int16>(s[1] & 0xFFFF), y1 = static_cast<int16>(s[1] >> 16);
++	const int32 u0 = s[2] & 0x3FFF, v0 = (s[2] >> 16) & 0x3FFF, u1 = s[3] & 0x3FFF, v1 = (s[3] >> 16) & 0x3FFF;
++	if((x0 & 15) || (y0 & 15) || (x1 & 15) || (y1 & 15) || (x0 < 0) || (y0 < 0) || (x1 > (64 * 16)) || (y1 > (32 * 16)) || (x1 <= x0) || (y1 <= y0)) return false;
++	if(((u1 - u0) != (x1 - x0)) || ((v1 - v0) != (y1 - y0))) return false;
++	auto clamp = make_convertible<CLAMP>(p.clamp);
++	const auto donde = [](uint32 modo, uint32 minimo, uint32 maximo, uint32 x) { return (modo == CLAMP_MODE_REGION_REPEAT) ? ((x & minimo) | maximo) : x; };
++	if((clamp.nWMS == CLAMP_MODE_REGION_CLAMP) || (clamp.nWMT == CLAMP_MODE_REGION_CLAMP)) return false;
++	const uint16* tabla = PuchiBytesDePagina();
++	p.cubiertos.resize(64 * 32, 0);
++	for(int32 y = y0 >> 4; y < (y1 >> 4); y++)
++	{
++		const uint32 v = donde(clamp.nWMT, clamp.GetMinV(), clamp.GetMaxV(), (v0 >> 4) + y - (y0 >> 4));
++		for(int32 x = x0 >> 4; x < (x1 >> 4); x++)
++		{
++			const uint32 u = donde(clamp.nWMS, clamp.GetMinU(), clamp.GetMaxU(), (u0 >> 4) + x - (x0 >> 4));
++			if((u >= 128) || (v >= 64)) return false;
++			const uint32 punto = x + (y * 64), de = tabla[u + (v * 128)];
++			if(p.canal == 0xFF) p.canal = de & 3;
++			if((de != ((punto << 2) | p.canal)) || p.cubiertos[punto]) return false;
++			p.cubiertos[punto] = 1;
++			p.cuantos++;
++		}
++	}
++	p.sprites.push_back(s);
++	return true;
++}
++
++bool CGSH_OpenGL::PuchiCurvaSuma()
++{
++	if(!g_puchiCurvaSuma || !g_puchiAlfaEntera || m_puchiCurvaNo || m_multisampleEnabled) return false;
++	auto& c = m_puchiCurva;
++	if(c.pendiente && !c.suma && c.canales) return false;
++	const auto& modo = m_PrimitiveMode;
++	const uint32 ctx = modo.nContext;
++	const uint64 offset = m_nReg[GS_REG_XYOFFSET_1 + ctx];
++	const auto resta = [&](uint64 p) { return ((static_cast<uint32>(p) - static_cast<uint32>(offset)) & 0xFFFF) | ((((static_cast<uint32>(p) >> 16) - static_cast<uint32>(offset >> 32)) & 0xFFFF) << 16); };
++	const std::array<uint32, 4> sprite = {resta(m_VtxBuffer[1].position), resta(m_VtxBuffer[0].position), static_cast<uint32>(m_VtxBuffer[1].uv), static_cast<uint32>(m_VtxBuffer[0].uv)};
++	const uint64 regs[8] = {static_cast<uint64>(modo), m_nReg[GS_REG_TEX0_1 + ctx], m_nReg[GS_REG_FRAME_1 + ctx], m_nReg[GS_REG_CLAMP_1 + ctx], m_nReg[GS_REG_ALPHA_1 + ctx], m_nReg[GS_REG_TEST_1 + ctx], offset, m_nReg[GS_REG_TEX1_1 + ctx]};
++	if(c.suma && c.canales && (c.paso < 3) && (c.n != 0) && !memcmp(regs, c.regs, sizeof(regs)))
++	{
++		//Otro sprite del mismo canal
++		auto& p = m_puchiPatron[c.paso];
++		if(c.n < p.sprites.size())
++		{
++			if(p.sprites[c.n] != sprite) return false;
++		}
++		else if((p.cuantos == (64 * 32)) || !PuchiSpriteDeCanal(p, sprite))
++		{
++			return false;
++		}
++		c.n++;
++		return true;
++	}
++
++	//Lo primero de un canal o la copia: el estado, entero
++	if(!modo.nTexture || !modo.nUseUV || modo.nFog || modo.nAntiAliasing) return false;
++	const auto tex0 = make_convertible<TEX0>(regs[1]);
++	const auto frame = make_convertible<FRAME>(regs[2]);
++	if((frame.nPsm != PSMCT32) || (frame.nMask != 0) || (frame.nWidth == 0)) return false;
++	if((tex0.nFunction != TEX0_FUNCTION_DECAL) || !tex0.nColorComp || (tex0.GetBufPtr() % CGsPixelFormats::PAGESIZE)) return false;
++	const auto test = make_convertible<TEST>(regs[5]);
++	if(test.nAlphaEnabled || test.nDestAlphaEnabled || (test.nDepthEnabled && (test.nDepthMethod != DEPTH_TEST_ALWAYS))) return false;
++	if(!make_convertible<ZBUF>(m_nReg[GS_REG_ZBUF_1 + ctx]).nMask) return false;
++	if((m_nReg[GS_REG_FBA_1 + ctx] & 1) || (m_nReg[GS_REG_PABE] & 1)) return false;
++	const auto tex1 = make_convertible<TEX1>(regs[7]);
++	if((tex1.nMagFilter != MAG_FILTER_NEAREST) || (tex1.nMinFilter != MIN_FILTER_NEAREST)) return false;
++	const auto scissor = make_convertible<SCISSOR>(m_nReg[GS_REG_SCISSOR_1 + ctx]);
++	if((scissor.scax0 != 0) || (scissor.scay0 != 0) || (scissor.scax1 < 63) || (scissor.scay1 < 31)) return false;
++	const auto alpha = make_convertible<ALPHA>(regs[4]);
++	const bool talCual = !modo.nAlpha || ((alpha.nA == alpha.nB) && (alpha.nD == ALPHABLEND_ABD_CS));
++
++	if(tex0.nPsm == PSMT8)
++	{
++		if((tex0.nCSM != 0) || (tex0.nCSA != 0) || (tex0.nCPSM != PSMCT32) || (tex0.GetBufWidth() != 128) || (tex0.GetWidth() < 128) || (tex0.GetHeight() < 64) || (frame.GetWidth() != 64)) return false;
++		uint32 paso = 0;
++		FramebufferPtr fb;
++		uint32 pagina = 0;
++		if(c.suma && c.canales)
++		{
++			//El canal siguiente de la misma pagina: el de antes tiene que haberla cubierto entera
++			paso = c.paso + 1;
++			if((paso > 2) || (m_puchiPatron[c.paso].cuantos != (64 * 32)) || (c.n != m_puchiPatron[c.paso].sprites.size())) return false;
++			if((frame.nPtr != c.trabajo) || ((c.fb->m_basePtr + (c.pagina * CGsPixelFormats::PAGESIZE)) != tex0.GetBufPtr())) return false;
++			if(!modo.nAlpha || (alpha.nA != ALPHABLEND_ABD_CS) || (alpha.nB != ALPHABLEND_ABD_ZERO) || (alpha.nC != ALPHABLEND_C_FIX) || (alpha.nD != ALPHABLEND_ABD_CD) || (alpha.nFix != 0x80)) return false;
++			if(!(m_nReg[GS_REG_COLCLAMP] & 1)) return false;
++			fb = c.fb;
++			pagina = c.pagina;
++		}
++		else
++		{
++			if(!talCual) return false;
++			if(!(c.pendiente && c.suma && m_vertexBuffer.empty() && !m_puchiPaso.pendiente && !m_puchiBaraja.pendiente)) FlushVertexBuffer();
++			for(const auto& candidato : m_framebuffers)
++			{
++				if((candidato->m_psm != PSMCT32) || (candidato->m_basePtr > tex0.GetBufPtr()) || (candidato->m_width < 64)) continue;
++				const uint32 cual = (tex0.GetBufPtr() - candidato->m_basePtr) / CGsPixelFormats::PAGESIZE;
++				if((cual >= CGsCachedArea::MAX_DIRTYPAGES) || (cual >= ((candidato->m_width / 64) * (candidato->m_puchiAlto / 32)))) continue;
++				if(!candidato->m_puchiDibujado.IsPageDirty(cual)) continue;
++				fb = candidato;
++				pagina = cual;
++				break;
++			}
++			if(!fb) return false;
++			if(frame.GetBasePtr() == tex0.GetBufPtr()) return false;
++		}
++		auto& p = m_puchiPatron[paso];
++		if((p.clamp != regs[3]) || (p.cuantos != (64 * 32)) || p.sprites.empty() || (p.sprites[0] != sprite))
++		{
++			p = PUCHIPATRON();
++			p.clamp = regs[3];
++			if(!PuchiSpriteDeCanal(p, sprite))
++			{
++				p = PUCHIPATRON();
++				return false;
++			}
++		}
++		uint32 lut[256];
++		for(uint32 i = 0; i < 256; i++) lut[i] = (m_pCLUT[i] & 0xFFFF) | (static_cast<uint32>(m_pCLUT[i + 256] & 0xFFFF) << 16);
++		if(c.pendiente && ((c.fb != fb) || !c.suma || ((c.vistos & (1 << paso)) && (memcmp(c.lut[paso], lut, sizeof(lut)) || (c.canal[paso] != p.canal))))) PuchiHacerCurva();
++		if(!c.pendiente)
++		{
++			if(paso != 0) return false;
++			FlushVertexBuffer();
++			c = PUCHICURVA();
++			c.pendiente = true;
++			c.suma = true;
++			c.fb = fb;
++			c.paginas.assign((fb->m_width / 64) * (FRAMEBUFFER_HEIGHT / 32), 0);
++			PuchiOlvidarDibujado(frame.GetBasePtr(), CGsPixelFormats::PAGESIZE);
++			PuchiTodaRancia(frame.GetBasePtr() / CGsPixelFormats::PAGESIZE);
++		}
++		memcpy(c.lut[paso], lut, sizeof(lut));
++		memcpy(c.regs, regs, sizeof(regs));
++		c.trabajo = frame.nPtr;
++		c.pagina = pagina;
++		c.canal[paso] = p.canal;
++		c.vistos |= 1 << paso;
++		c.canales |= 1 << paso;
++		c.paso = paso;
++		c.n = 1;
++		return true;
++	}
++
++	//De la pagina de trabajo a su sitio en la imagen
++	if(!c.suma || (c.canales != 7) || (tex0.nPsm != PSMCT32) || !talCual) return false;
++	if((m_puchiPatron[2].cuantos != (64 * 32)) || (c.n != m_puchiPatron[2].sprites.size())) return false;
++	if(((tex0.GetBufPtr() / CGsPixelFormats::PAGESIZE) != c.trabajo) || (tex0.GetBufWidth() != 64) || (tex0.GetWidth() < 64) || (tex0.GetHeight() < 32) || ((regs[3] & 0xF) > 5)) return false;
++	if((frame.GetWidth() != c.fb->m_width) || (frame.GetBasePtr() != (c.fb->m_basePtr + (c.pagina * CGsPixelFormats::PAGESIZE)))) return false;
++	if((sprite[0] != 0) || (sprite[1] != ((64 * 16) | ((32 * 16) << 16))) || ((sprite[2] & 0x3FFF3FFF) > 0x000F000F) || ((sprite[2] & 0x3FF0) != 0)) return false;
++	if((((sprite[3] - sprite[2]) & 0xFFFF) != (64 * 16)) || (((sprite[3] >> 16) - (sprite[2] >> 16)) != (32 * 16))) return false;
++	if(c.pagina < c.paginas.size()) c.paginas[c.pagina] = 1;
++	c.canales = 0;
++	c.paso = 0;
++	c.n = 0;
++	return true;
 +}
 +
 +static std::pair<uint32, uint32> PuchiPaginaProfundidad(uint32 psm);
@@ -8976,8 +9283,52 @@ index 7eb9460..41b65df 100644
 +	filas = std::min(filas, fb->m_puchiAlto / 32);
 +	if(filas == 0) return;
 +	CommitFramebufferDirtyPages(fb, 0, filas * 32);
++	if(c.suma)
++	{
++		//El alfa que sale es el de la tabla del ultimo canal, y va tal cual
++		PuchiAlfaEscrita(*fb);
++		PuchiConvertirAlfa(fb, true);
++		fb->m_puchiAlfaLeida = true;
++	}
++	if(c.suma && !m_puchiSumaPrograma)
++	{
++		Framework::OpenGl::CShader vertice(GL_VERTEX_SHADER);
++		Framework::OpenGl::CShader fragmento(GL_FRAGMENT_SHADER);
++		vertice.SetSource(
++		    "#version 300 es\n"
++		    "void main()\n"
++		    "{\n"
++		    "	vec2 p = vec2((gl_VertexID == 1) ? 3.0 : -1.0, (gl_VertexID == 2) ? 3.0 : -1.0);\n"
++		    "	gl_Position = vec4(p, 0.0, 1.0);\n"
++		    "}\n");
++		vertice.Compile();
++		fragmento.SetSource(
++		    "#version 300 es\n"
++		    "precision highp float;\n"
++		    "precision highp int;\n"
++		    "uniform highp sampler2D g_origen;\n"
++		    "uniform highp sampler2D g_curva;\n"
++		    "uniform ivec3 g_canales;\n"
++		    "out vec4 color;\n"
++		    "void main()\n"
++		    "{\n"
++		    "	ivec4 c = ivec4(texelFetch(g_origen, ivec2(gl_FragCoord.xy), 0) * 255.0 + 0.5);\n"
++		    "	vec4 ultimo = texelFetch(g_curva, ivec2(c[g_canales.z], 2), 0);\n"
++		    "	color = vec4(min(texelFetch(g_curva, ivec2(c[g_canales.x], 0), 0).rgb + texelFetch(g_curva, ivec2(c[g_canales.y], 1), 0).rgb + ultimo.rgb, vec3(1.0)), ultimo.a);\n"
++		    "}\n");
++		fragmento.Compile();
++		m_puchiSumaPrograma = std::make_shared<Framework::OpenGl::CProgram>();
++		m_puchiSumaPrograma->AttachShader(vertice);
++		m_puchiSumaPrograma->AttachShader(fragmento);
++		m_puchiSumaPrograma->Link();
++		m_puchiSumaCanales = glGetUniformLocation(*m_puchiSumaPrograma, "g_canales");
++		glUseProgram(*m_puchiSumaPrograma);
++		glUniform1i(glGetUniformLocation(*m_puchiSumaPrograma, "g_origen"), 0);
++		glUniform1i(glGetUniformLocation(*m_puchiSumaPrograma, "g_curva"), 1);
++		if(!m_puchiZVao) glGenVertexArrays(1, &m_puchiZVao);
++	}
 +
-+	if(!m_puchiCurvaPrograma)
++	if(!c.suma && !m_puchiCurvaPrograma)
 +	{
 +		Framework::OpenGl::CShader vertice(GL_VERTEX_SHADER);
 +		Framework::OpenGl::CShader fragmento(GL_FRAGMENT_SHADER);
@@ -9011,11 +9362,22 @@ index 7eb9460..41b65df 100644
 +		glUniform1i(glGetUniformLocation(*m_puchiCurvaPrograma, "g_curva"), 1);
 +		if(!m_puchiZVao) glGenVertexArrays(1, &m_puchiZVao);
 +	}
-+	const bool nueva = m_puchiCurvaTextura == 0;
-+	if(nueva) glGenTextures(1, &m_puchiCurvaTextura);
++	auto& texturaCurva = c.suma ? m_puchiLutTextura : m_puchiCurvaTextura;
++	const bool nueva = texturaCurva == 0;
++	if(nueva) glGenTextures(1, &texturaCurva);
 +	glActiveTexture(GL_TEXTURE1);
-+	glBindTexture(GL_TEXTURE_2D, m_puchiCurvaTextura);
-+	if(nueva || memcmp(m_puchiCurvaSubida, c.curva, sizeof(m_puchiCurvaSubida)))
++	glBindTexture(GL_TEXTURE_2D, texturaCurva);
++	if(c.suma)
++	{
++		if(nueva || memcmp(m_puchiLutSubida, c.lut, sizeof(m_puchiLutSubida)))
++		{
++			memcpy(m_puchiLutSubida, c.lut, sizeof(m_puchiLutSubida));
++			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 256, 3, 0, GL_RGBA, GL_UNSIGNED_BYTE, m_puchiLutSubida);
++			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
++			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
++		}
++	}
++	else if(nueva || memcmp(m_puchiCurvaSubida, c.curva, sizeof(m_puchiCurvaSubida)))
 +	{
 +		memcpy(m_puchiCurvaSubida, c.curva, sizeof(m_puchiCurvaSubida));
 +		uint8 puntos[256 * 4];
@@ -9047,13 +9409,14 @@ index 7eb9460..41b65df 100644
 +	glBindFramebuffer(GL_FRAMEBUFFER, fb->m_framebuffer);
 +	glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, ancho, std::min<int32>((filas * 32) * m_fbScale, alto));
 +
-+	glUseProgram(*m_puchiCurvaPrograma);
++	glUseProgram(c.suma ? *m_puchiSumaPrograma : *m_puchiCurvaPrograma);
++	if(c.suma) glUniform3i(m_puchiSumaCanales, c.canal[0], c.canal[1], c.canal[2]);
 +	glViewport(0, 0, ancho, alto);
 +	glDisable(GL_BLEND);
 +	glDisable(GL_DEPTH_TEST);
 +	glDepthMask(GL_FALSE);
 +	glEnable(GL_SCISSOR_TEST);
-+	glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE);
++	glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, c.suma ? GL_TRUE : GL_FALSE);
 +	glBindVertexArray(m_puchiZVao);
 +	uint32 dibujos = 0;
 +	for(uint32 y = 0; y < filas;)
@@ -9497,9 +9860,12 @@ index 7eb9460..41b65df 100644
 +	//A más resolución, la copia también: solo si sus medidas salen exactas (falla con menos de 4 puntos)
 +	if(!m_fbScale.Exacta(ancho) || !m_fbScale.Exacta(alto)) return false;
 +	const auto pagina = CGsPixelFormats::GetPsmPageSize(PSMCT32);
++	//Si cabe en una fila de paginas, da igual cuantas tenga cada fila de la imagen (v0.172.0; Manhunt 2 dibuja en una de 640
++	//puntos de ancho y la lee como una de 128)
++	const bool unaFila = g_puchiVentanaFila && (alto <= pagina.second) && (ancho <= tex0.GetBufWidth());
 +	for(const auto& framebuffer : m_framebuffers)
 +	{
-+		if((!aMitad && (framebuffer->m_width != tex0.GetBufWidth())) || (framebuffer->m_width < pagina.first)) continue;
++		if((!aMitad && !unaFila && (framebuffer->m_width != tex0.GetBufWidth())) || (framebuffer->m_width < pagina.first)) continue;
 +		//El byte de arriba de un framebuffer de 24 bits no es de lo dibujado
 +		if((framebuffer->m_psm != PSMCT32) && ((framebuffer->m_psm != PSMCT24) || (tex0.nPsm != PSMCT24))) continue;
 +		const auto& dibujado = framebuffer->m_puchiDibujado;
@@ -10018,7 +10384,7 @@ index 7eb9460..41b65df 100644
  	if((m_validGlState & GLSTATE_PROGRAM) == 0)
  	{
  		glUseProgram(m_renderState.shaderHandle);
-@@ -1755,8 +5830,7 @@ void CGSH_OpenGL::DoRenderPass()
+@@ -1755,8 +6073,7 @@ void CGSH_OpenGL::DoRenderPass()
  	if((m_validGlState & GLSTATE_SCISSOR) == 0)
  	{
  		glEnable(GL_SCISSOR_TEST);
@@ -10028,7 +10394,7 @@ index 7eb9460..41b65df 100644
  		m_validGlState |= GLSTATE_SCISSOR;
  	}
  
-@@ -1786,7 +5860,18 @@ void CGSH_OpenGL::DoRenderPass()
+@@ -1786,7 +6103,18 @@ void CGSH_OpenGL::DoRenderPass()
  		m_validGlState |= GLSTATE_DEPTHMASK;
  	}
  
@@ -10048,7 +10414,7 @@ index 7eb9460..41b65df 100644
  	{
  		glActiveTexture(GL_TEXTURE0);
  		glBindTexture(GL_TEXTURE_2D, m_renderState.texture0Handle);
-@@ -1795,7 +5880,9 @@ void CGSH_OpenGL::DoRenderPass()
+@@ -1795,7 +6123,9 @@ void CGSH_OpenGL::DoRenderPass()
  		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, m_renderState.texture0WrapS);
  		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, m_renderState.texture0WrapT);
  		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_R, m_renderState.texture0AlphaAsIndex ? GL_ALPHA : GL_RED);
@@ -10059,7 +10425,7 @@ index 7eb9460..41b65df 100644
  		glActiveTexture(GL_TEXTURE1);
  		glBindTexture(GL_TEXTURE_2D, m_renderState.texture1Handle);
  		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-@@ -1803,8 +5890,8 @@ void CGSH_OpenGL::DoRenderPass()
+@@ -1803,8 +6133,8 @@ void CGSH_OpenGL::DoRenderPass()
  		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
  		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
  
@@ -10069,7 +10435,7 @@ index 7eb9460..41b65df 100644
  
  	if((m_validGlState & GLSTATE_FRAMEBUFFER) == 0)
  	{
-@@ -1812,14 +5899,65 @@ void CGSH_OpenGL::DoRenderPass()
+@@ -1812,14 +6142,65 @@ void CGSH_OpenGL::DoRenderPass()
  		m_validGlState |= GLSTATE_FRAMEBUFFER;
  	}
  
@@ -10136,7 +10502,7 @@ index 7eb9460..41b65df 100644
  	GLenum primitiveMode = GL_NONE;
  	switch(m_primitiveType)
  	{
-@@ -1841,23 +5979,130 @@ void CGSH_OpenGL::DoRenderPass()
+@@ -1841,23 +6222,130 @@ void CGSH_OpenGL::DoRenderPass()
  		break;
  	}
  
@@ -10271,7 +10637,7 @@ index 7eb9460..41b65df 100644
  	//Invalidate state
  	FlushVertexBuffer();
  	m_renderState.isValid = false;
-@@ -1872,18 +6117,92 @@ void CGSH_OpenGL::DrawToDepth(unsigned int primitiveType, uint64 primReg)
+@@ -1872,18 +6360,92 @@ void CGSH_OpenGL::DrawToDepth(unsigned int primitiveType, uint64 primReg)
  	auto depthbuffer = FindDepthbuffer(zbufWrite, frame);
  	assert(depthbuffer);
  
@@ -10366,7 +10732,7 @@ index 7eb9460..41b65df 100644
  void CGSH_OpenGL::CopyToFb(
      int32 srcX0, int32 srcY0, int32 srcX1, int32 srcY1,
      int32 srcWidth, int32 srcHeight,
-@@ -1891,6 +6210,7 @@ void CGSH_OpenGL::CopyToFb(
+@@ -1891,6 +6453,7 @@ void CGSH_OpenGL::CopyToFb(
  {
  	m_validGlState &= ~(GLSTATE_BLEND | GLSTATE_COLORMASK | GLSTATE_SCISSOR | GLSTATE_PROGRAM);
  	m_validGlState &= ~(GLSTATE_VIEWPORT | GLSTATE_DEPTHTEST | GLSTATE_DEPTHMASK);
@@ -10374,7 +10740,7 @@ index 7eb9460..41b65df 100644
  
  	assert(srcX1 >= srcX0);
  	assert(srcY1 >= srcY0);
-@@ -1930,6 +6250,499 @@ void CGSH_OpenGL::CopyToFb(
+@@ -1930,6 +6493,499 @@ void CGSH_OpenGL::CopyToFb(
  // Other Functions
  /////////////////////////////////////////////////////////////
  
@@ -10874,7 +11240,7 @@ index 7eb9460..41b65df 100644
  void CGSH_OpenGL::WriteRegisterImpl(uint8 nRegister, uint64 nData)
  {
  	CGSHandler::WriteRegisterImpl(nRegister, nData);
-@@ -1987,6 +6800,7 @@ void CGSH_OpenGL::VertexKick(uint8 nRegister, uint64 nValue)
+@@ -1987,6 +7043,7 @@ void CGSH_OpenGL::VertexKick(uint8 nRegister, uint64 nValue)
  	}
  
  	if(m_nVtxCount == 0) return;
@@ -10882,7 +11248,7 @@ index 7eb9460..41b65df 100644
  
  	bool nDrawingKick = (nRegister == GS_REG_XYZ2) || (nRegister == GS_REG_XYZF2);
  	bool nFog = (nRegister == GS_REG_XYZF2) || (nRegister == GS_REG_XYZF3);
-@@ -2023,6 +6837,31 @@ void CGSH_OpenGL::VertexKick(uint8 nRegister, uint64 nValue)
+@@ -2023,6 +7080,31 @@ void CGSH_OpenGL::VertexKick(uint8 nRegister, uint64 nValue)
  			m_PrimitiveMode <<= m_nReg[GS_REG_PRMODE];
  		}
  
@@ -10894,7 +11260,7 @@ index 7eb9460..41b65df 100644
 +		}
 +		if(nDrawingKick && m_puchiBaraja.pendiente) PuchiHacerBaraja();
 +		//PuchiEmulator (v0.131.0): la curva de color, página a página
-+		if(nDrawingKick && (m_primitiveType == PRIM_SPRITE) && PuchiCurva())
++		if(nDrawingKick && (m_primitiveType == PRIM_SPRITE) && (PuchiCurvaSuma() || PuchiCurva()))
 +		{
 +			m_nVtxCount = 2;
 +			return;
@@ -10914,7 +11280,7 @@ index 7eb9460..41b65df 100644
  		if(nDrawingKick)
  		{
  			// Fast skip if nothing relevant changed since last draw
-@@ -2103,8 +6942,134 @@ void CGSH_OpenGL::VertexKick(uint8 nRegister, uint64 nValue)
+@@ -2103,8 +7185,134 @@ void CGSH_OpenGL::VertexKick(uint8 nRegister, uint64 nValue)
  	}
  }
  
@@ -11049,7 +11415,7 @@ index 7eb9460..41b65df 100644
  	if(m_trxCtx.nDirty)
  	{
  		FlushVertexBuffer();
-@@ -2120,16 +7085,636 @@ void CGSH_OpenGL::ProcessHostToLocalTransfer()
+@@ -2120,16 +7328,636 @@ void CGSH_OpenGL::ProcessHostToLocalTransfer()
  		m_textureCache.InvalidateRange(transferAddress, transferSize);
  
  		bool isUpperByteTransfer = (bltBuf.nDstPsm == PSMT8H) || (bltBuf.nDstPsm == PSMT4HL) || (bltBuf.nDstPsm == PSMT4HH);
@@ -11687,7 +12053,7 @@ index 7eb9460..41b65df 100644
  	//This is constrained to work only with ps2autotest, will be unconstrained later
  
  	auto bltBuf = make_convertible<BITBLTBUF>(m_nReg[GS_REG_BITBLTBUF]);
-@@ -2176,8 +7761,161 @@ void CGSH_OpenGL::ProcessLocalToHostTransfer()
+@@ -2176,8 +8004,161 @@ void CGSH_OpenGL::ProcessLocalToHostTransfer()
  	delete[] pixels;
  }
  
@@ -11849,7 +12215,7 @@ index 7eb9460..41b65df 100644
  	auto bltBuf = make_convertible<BITBLTBUF>(m_nReg[GS_REG_BITBLTBUF]);
  	auto srcFramebufferIterator = std::find_if(m_framebuffers.begin(), m_framebuffers.end(),
  	                                           [&](const FramebufferPtr& framebuffer) {
-@@ -2192,6 +7930,21 @@ void CGSH_OpenGL::ProcessLocalToLocalTransfer()
+@@ -2192,6 +8173,21 @@ void CGSH_OpenGL::ProcessLocalToLocalTransfer()
  
  	bool foundSrc = srcFramebufferIterator != std::end(m_framebuffers);
  	bool foundDest = dstFramebufferIterator != std::end(m_framebuffers);
@@ -11871,7 +12237,7 @@ index 7eb9460..41b65df 100644
  
  	if(foundSrc && foundDest)
  	{
-@@ -2200,18 +7953,29 @@ void CGSH_OpenGL::ProcessLocalToLocalTransfer()
+@@ -2200,18 +8196,29 @@ void CGSH_OpenGL::ProcessLocalToLocalTransfer()
  
  		const auto& srcFramebuffer = (*srcFramebufferIterator);
  		const auto& dstFramebuffer = (*dstFramebufferIterator);
@@ -11903,7 +12269,7 @@ index 7eb9460..41b65df 100644
  	}
  	else if(foundSrc && !foundDest)
  	{
-@@ -2220,15 +7984,15 @@ void CGSH_OpenGL::ProcessLocalToLocalTransfer()
+@@ -2220,15 +8227,15 @@ void CGSH_OpenGL::ProcessLocalToLocalTransfer()
  
  		auto trxPos = make_convertible<TRXPOS>(m_nReg[GS_REG_TRXPOS]);
  		auto trxReg = make_convertible<TRXREG>(m_nReg[GS_REG_TRXREG]);
@@ -11924,7 +12290,7 @@ index 7eb9460..41b65df 100644
  		auto [transferAddress, transferSize] = GsTransfer::GetDstRange(bltBuf, trxReg, trxPos);
  		m_textureCache.InvalidateRange(transferAddress, transferSize);
  
-@@ -2239,8 +8003,13 @@ void CGSH_OpenGL::ProcessLocalToLocalTransfer()
+@@ -2239,8 +8246,13 @@ void CGSH_OpenGL::ProcessLocalToLocalTransfer()
  			{
  				for(uint32 x = 0; x < trxReg.nRRW; x++)
  				{
@@ -11939,7 +12305,7 @@ index 7eb9460..41b65df 100644
  				}
  			}
  		}
-@@ -2253,7 +8022,7 @@ void CGSH_OpenGL::ProcessLocalToLocalTransfer()
+@@ -2253,7 +8265,7 @@ void CGSH_OpenGL::ProcessLocalToLocalTransfer()
  
  void CGSH_OpenGL::ProcessClutTransfer(uint32 csa, uint32)
  {
@@ -11948,7 +12314,7 @@ index 7eb9460..41b65df 100644
  	m_renderState.isTextureStateValid = false;
  	PalCache_Invalidate(csa);
  }
-@@ -2310,8 +8079,8 @@ Framework::CBitmap CGSH_OpenGL::GetFramebufferImpl(uint64 frameReg)
+@@ -2310,8 +8322,8 @@ Framework::CBitmap CGSH_OpenGL::GetFramebufferImpl(uint64 frameReg)
  	else
  	{
  		glBindFramebuffer(GL_FRAMEBUFFER, framebuffer->m_framebuffer);
@@ -11959,7 +12325,7 @@ index 7eb9460..41b65df 100644
  		glBindFramebuffer(GL_FRAMEBUFFER, 0);
  		return imgbuffer;
  	}
-@@ -2397,7 +8166,7 @@ Framework::CBitmap CGSH_OpenGL::GetTextureImpl(uint64 tex0Reg, uint32 maxMip, ui
+@@ -2397,7 +8409,7 @@ Framework::CBitmap CGSH_OpenGL::GetTextureImpl(uint64 tex0Reg, uint32 maxMip, ui
  
  int CGSH_OpenGL::GetFramebufferScale()
  {
@@ -11968,7 +12334,7 @@ index 7eb9460..41b65df 100644
  }
  
  const CGSHandler::VERTEX* CGSH_OpenGL::GetInputVertices() const
-@@ -2442,18 +8211,20 @@ void CGSH_OpenGL::SetAlphaTestingEnabled(bool alphaTestingEnabled)
+@@ -2442,18 +8454,20 @@ void CGSH_OpenGL::SetAlphaTestingEnabled(bool alphaTestingEnabled)
  // Framebuffer
  /////////////////////////////////////////////////////////////
  
@@ -11991,7 +12357,7 @@ index 7eb9460..41b65df 100644
  	CHECKGLERROR();
  
  	if(multisampled)
-@@ -2461,7 +8232,7 @@ CGSH_OpenGL::CFramebuffer::CFramebuffer(uint32 basePtr, uint32 width, uint32 hei
+@@ -2461,7 +8475,7 @@ CGSH_OpenGL::CFramebuffer::CFramebuffer(uint32 basePtr, uint32 width, uint32 hei
  		//We also need an attachment for multisampled color
  		m_colorBufferMs = Framework::OpenGl::CRenderbuffer::Create();
  		glBindRenderbuffer(GL_RENDERBUFFER, m_colorBufferMs);
@@ -12000,7 +12366,7 @@ index 7eb9460..41b65df 100644
  		CHECKGLERROR();
  	}
  
-@@ -2491,28 +8262,187 @@ CGSH_OpenGL::CFramebuffer::CFramebuffer(uint32 basePtr, uint32 width, uint32 hei
+@@ -2491,28 +8505,187 @@ CGSH_OpenGL::CFramebuffer::CFramebuffer(uint32 basePtr, uint32 width, uint32 hei
  	glBindFramebuffer(GL_FRAMEBUFFER, 0);
  }
  
@@ -12194,7 +12560,7 @@ index 7eb9460..41b65df 100644
  	framebuffer->m_resolveNeeded = true;
  
  	CHECKGLERROR();
-@@ -2531,7 +8461,7 @@ void CGSH_OpenGL::CommitFramebufferDirtyPages(const FramebufferPtr& framebuffer,
+@@ -2531,7 +8704,7 @@ void CGSH_OpenGL::CommitFramebufferDirtyPages(const FramebufferPtr& framebuffer,
  
  			glActiveTexture(GL_TEXTURE0);
  			glBindTexture(GL_TEXTURE_2D, copyToFbTexture);
@@ -12203,7 +12569,7 @@ index 7eb9460..41b65df 100644
  			             0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
  			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
  			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-@@ -2548,9 +8478,20 @@ void CGSH_OpenGL::CommitFramebufferDirtyPages(const FramebufferPtr& framebuffer,
+@@ -2548,9 +8721,20 @@ void CGSH_OpenGL::CommitFramebufferDirtyPages(const FramebufferPtr& framebuffer,
  	};
  
  	auto& cachedArea = framebuffer->m_cachedArea;
@@ -12224,7 +12590,7 @@ index 7eb9460..41b65df 100644
  	CCopyToFbEnabler copyToFbEnabler;
  	while(cachedArea.HasDirtyPages())
  	{
-@@ -2563,26 +8504,57 @@ void CGSH_OpenGL::CommitFramebufferDirtyPages(const FramebufferPtr& framebuffer,
+@@ -2563,26 +8747,57 @@ void CGSH_OpenGL::CommitFramebufferDirtyPages(const FramebufferPtr& framebuffer,
  		uint32 texWidth = dirtyRect.width * texturePageSize.first;
  		uint32 texHeight = dirtyRect.height * texturePageSize.second;
  
@@ -12286,7 +12652,7 @@ index 7eb9460..41b65df 100644
  		copyToFbEnabler.EnableCopyToFb(framebuffer, m_copyToFbTexture);
  
  		((this)->*(m_textureUpdater[framebuffer->m_psm]))(framebuffer->m_basePtr, framebuffer->m_width / 64,
-@@ -2590,19 +8562,28 @@ void CGSH_OpenGL::CommitFramebufferDirtyPages(const FramebufferPtr& framebuffer,
+@@ -2590,19 +8805,28 @@ void CGSH_OpenGL::CommitFramebufferDirtyPages(const FramebufferPtr& framebuffer,
  
  		CopyToFb(
  		    texX, texY, (texX + texWidth), (texY + texHeight),
@@ -12318,7 +12684,7 @@ index 7eb9460..41b65df 100644
  {
  	if(!framebuffer->m_resolveNeeded) return;
  
-@@ -2624,22 +8605,23 @@ void CGSH_OpenGL::ResolveFramebufferMultisample(const FramebufferPtr& framebuffe
+@@ -2624,22 +8848,23 @@ void CGSH_OpenGL::ResolveFramebufferMultisample(const FramebufferPtr& framebuffe
  // Depthbuffer
  /////////////////////////////////////////////////////////////
  
@@ -12346,7 +12712,7 @@ index 7eb9460..41b65df 100644
  	CHECKGLERROR();
  }
 diff --git a/Source/gs/GSH_OpenGL/GSH_OpenGL.h b/Source/gs/GSH_OpenGL/GSH_OpenGL.h
-index 290deb7..801121c 100644
+index 290deb7..6718abe 100644
 --- a/Source/gs/GSH_OpenGL/GSH_OpenGL.h
 +++ b/Source/gs/GSH_OpenGL/GSH_OpenGL.h
 @@ -1,5 +1,13 @@
@@ -12789,7 +13155,7 @@ index 290deb7..801121c 100644
  	bool m_multisampleEnabled = false;
  	bool m_depthTestingEnabled = true;
  	bool m_alphaBlendingEnabled = true;
-@@ -407,43 +677,440 @@ private:
+@@ -407,43 +677,463 @@ private:
  	uint8* m_pCvtBuffer;
  
  	GLuint PalCache_Search(const TEX0&);
@@ -12974,8 +13340,31 @@ index 290deb7..801121c 100644
 +		uint8 curva[3][256] = {};
 +		std::vector<uint8> paginas; //las ya completas
 +		bool pendiente = false;
++		//La de Manhunt 2 (v0.172.0, PuchiCurvaSuma): cada canal pasa por una tabla de colores enteros y se suman las tres
++		bool suma = false;
++		uint8 paso = 0;      //0 a 2, el canal que se esta pasando; 3, falta devolver la pagina a la imagen
++		uint32 n = 0;        //sprites que lleva ese canal
++		uint64 regs[8] = {}; //con que estado: si no cambia, no se vuelve a mirar
++		uint32 lut[3][256] = {};
++		uint8 canal[3] = {};
 +	};
 +	bool PuchiCurva();
++	//Los sprites de cada canal, ya comprobados con la primera pagina: las demas los repiten
++	struct PUCHIPATRON
++	{
++		std::vector<std::array<uint32, 4>> sprites;
++		std::vector<uint8> cubiertos;
++		uint32 cuantos = 0; //puntos de la pagina que ya tienen su color
++		uint64 clamp = 0;
++		uint8 canal = 0xFF;
++	};
++	PUCHIPATRON m_puchiPatron[3];
++	bool PuchiCurvaSuma();
++	bool PuchiSpriteDeCanal(PUCHIPATRON&, const std::array<uint32, 4>&);
++	uint32 m_puchiLutSubida[3][256] = {};
++	GLuint m_puchiLutTextura = 0;
++	GLint m_puchiSumaCanales = -1;
++	Framework::OpenGl::ProgramPtr m_puchiSumaPrograma;
 +	//PuchiEmulator (v0.131.0): la profundidad, de un sitio a otro (PuchiPasarZ)
 +	struct PUCHIPASO
 +	{
@@ -13233,7 +13622,7 @@ index 290deb7..801121c 100644
  
  	static const GLenum g_nativeClampModes[CGSHandler::CLAMP_MODE_MAX];
  	static const unsigned int g_shaderClampModes[CGSHandler::CLAMP_MODE_MAX];
-@@ -467,6 +1134,16 @@ private:
+@@ -467,6 +1157,16 @@ private:
  	};
  
  	ShaderMap m_shaders;
@@ -13250,7 +13639,7 @@ index 290deb7..801121c 100644
  	RENDERSTATE m_renderState;
  	uint32 m_validGlState = 0;
  	VERTEXPARAMS m_vertexParams;
-@@ -474,6 +1151,11 @@ private:
+@@ -474,6 +1174,11 @@ private:
  	Framework::OpenGl::CBuffer m_vertexParamsBuffer;
  	Framework::OpenGl::CBuffer m_fragmentParamsBuffer;
  	VertexBuffer m_vertexBuffer;

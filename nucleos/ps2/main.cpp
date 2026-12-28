@@ -225,6 +225,8 @@ extern bool g_puchiMitades;
 extern bool g_puchiMitadColor;
 extern bool g_puchiPasarColumnas;
 extern bool g_puchiCurvas;
+extern bool g_puchiCurvaSuma;
+extern bool g_puchiVentanaFila;
 extern bool g_puchiPasos;
 extern int g_puchiSinPruebaVana;
 extern bool g_puchiConIndices;
@@ -384,6 +386,13 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 		g_puchiEntrelazar = (valor & 32) != 0;
 		g_puchiCurvas = (valor & 64) != 0;
 		g_puchiPasos = (valor & 128) != 0;
+	}
+	// 1, la curva de color de Manhunt 2, de una vez; 2, las texturas de una fila de páginas sacadas de una imagen de otro ancho,
+	// en la tarjeta gráfica (v0.172.0)
+	if(clave == 117)
+	{
+		g_puchiCurvaSuma = (static_cast<int>(valor) & 1) != 0;
+		g_puchiVentanaFila = (static_cast<int>(valor) & 2) != 0;
 	}
 	//1, las páginas que un sprite borra a medias como color y a medias como profundidad; 2, lo dibujado en la columna de una
 	//imagen, al pasar de la suelta a la grande y al revés (v0.138.0)

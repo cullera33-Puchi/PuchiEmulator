@@ -2304,6 +2304,53 @@ def _ps2_video() -> bytes:
         + sube(verde, 32) + _ps2_ad(franja(3, (0, 0, 64, 64)) + [(0x00, 6)], eop=True)
 
 
+# La curva de color de Manhunt 2 (v0.172.0): cada canal de la imagen, página a página, pasa por una tabla de colores enteros y
+# las tres se suman en una página de trabajo, que se copia a su sitio. Cada página de la imagen es de un color, y solo si cada
+# canal busca en su tabla sale verde: con cualquier otra entrada, rojo. La franja de abajo es una textura de una sola fila de
+# páginas (128 x 32) sacada de una imagen de otro ancho (640), como la que ese juego lee en cada imagen. Ninguna de las dos
+# necesita leer de la tarjeta gráfica
+def _ps2_curva_suma() -> bytes:
+    foto, trabajo, ancha, verde, rojo = PS2_PAGINA_DIBUJADO, PS2_PAGINA_DIBUJADO + 4, PS2_PAGINA_DIBUJADO + 5, 0x8000FF00, 0x800000FF
+    clut = PS2_BLOQUE_TEXTURAS
+    # Los colores de las cuatro páginas, y lo que pone cada canal: el verde, a trozos, y la última pasándose
+    colores = [(0x10, 0x20, 0x30), (0x41, 0x52, 0x63), (0x74, 0x85, 0x96), (0xA7, 0xB8, 0xC9)]
+    partes = [(0x55, 0x55, 0x55), (0xFF, 0, 0), (0, 0x0F, 0xF0), (0xF0, 0xF1, 0xF2)]
+    subidas = b''
+    for canal in range(3):
+        tabla = [rojo] * 256
+        for c, q in zip(colores, partes):
+            tabla[c[canal]] = 0x80000000 | q[canal] << 8
+        tabla = [tabla[(i & 0xE7) | (i & 8) << 1 | (i & 16) >> 1] for i in range(256)]   # el orden de las paletas de 256 colores
+        subidas += _ps2_imagen(struct.pack('<256I', *tabla), clut + 4 * canal, 16, 16, 0x00, False)
+    sin_z = (0x4E, 140 | 1 << 32)
+    lista = [sin_z, (0x47, 0x30000), (0x14, 0), (0x46, 1), (0x3B, 0x80 << 32)] + _ps2_marco(foto, 2, filas=64)
+    for i, (r, g, b) in enumerate(colores):
+        x, y = i % 2 * 64, i // 2 * 32
+        lista += _ps2_caja(0x80000000 | b << 16 | g << 8 | r, x, y, x + 64, y + 32)
+    for pagina in range(4):
+        # De abajo arriba, como el juego: azul, verde y rojo. Una columna de 8 x 2 puntos de 32 bits son 16 x 4 de 8
+        for paso, canal in enumerate((2, 1, 0)):
+            lista += _ps2_marco(trabajo, 1, filas=512)
+            lista += [(0x42, 0x68 | 0x80 << 32 if paso else 0x2A | 0x80 << 32), (0x08, 3 | 0xF7 << 4 | (8 << 14 if canal == 2 else 0))]
+            tex0 = (foto + pagina) * 32 | 2 << 14 | 0x13 << 20 | 10 << 26 | 10 << 30 | PS2_TEX | (clut + 4 * canal) << 37 | 1 << 61
+            for columna in range(16):
+                v, y = columna * 4 + (2 if canal == 1 else 0), columna * 2
+                for x in range(0, 64, 8):
+                    u = x * 2
+                    if (columna % 2 == 1) != (canal == 1):
+                        lista += _ps2_con_textura(tex0, (u + 4, v, u + 8, v + 2), (x, y, x + 4, y + 2), 1 << 6)
+                        lista += _ps2_con_textura(tex0, (u, v, u + 4, v + 2), (x + 4, y, x + 8, y + 2), 1 << 6)
+                    else:
+                        lista += _ps2_con_textura(tex0, (u, v, u + 8, v + 2), (x, y, x + 8, y + 2), 1 << 6)
+        lista += _ps2_marco(foto + pagina, 2, filas=512) + [(0x42, 0x2A | 0x80 << 32), (0x08, 0)]
+        lista += _ps2_con_textura(trabajo * 32 | 1 << 14 | 10 << 26 | 10 << 30 | PS2_TEX, (0, 0, 64, 32), (0, 0, 64, 32), 1 << 6)
+    una = [sin_z, (0x47, 0x30000)] + _ps2_marco(ancha, 10, filas=32) + _ps2_caja(verde, 0, 0, 128, 32)
+    return _ps2_ad(PS2_GIF[:10]) + subidas + _ps2_ad(_ps2_franjas([
+        (lista, foto * 32 | 2 << 14 | 7 << 26 | 6 << 30 | PS2_TEX, (0, 0, 128, 64)),
+        (una, ancha * 32 | 2 << 14 | 7 << 26 | 5 << 30 | PS2_TEX, (0, 0, 128, 32)),
+    ]), eop=True)
+
+
 def _ps2_reducidos(bloque: int, indice: int) -> tuple:
     """Los tres niveles reducidos de una textura de 64 x 64 con paleta, de un solo color, cada uno en su página (64, 96 y 128
     bloques más allá), y su registro MIPTBP1"""
@@ -2624,6 +2671,8 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
         paquete = _ps2_ad(_ps2_niveles_dibujados(), eop=True)
     if truco == 'video':
         paquete = _ps2_video()
+    if truco == 'curva-suma':
+        paquete = _ps2_curva_suma()
     if truco == 'pareja':
         paquete = _ps2_pareja()
     if truco == 'alfa-nula':
@@ -2687,6 +2736,9 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
         *(_ps2_efu() if truco == 'efu' else []),
         *(_ps2_decimales() if truco == 'decimales' else []),
         *(_ps2_vu0() if truco == 'vu0' else []),
+        # Una orden de vídeo de la IPU que se queda esperando datos que no llegan (v0.172.0), como deja Manhunt 2 tras su último
+        # vídeo: FDEC con la cola vacía. Seguir desde un estado con ella cerraba el juego
+        *([*_li('t0', 0x10002010), ('lui', 't1', 0x4000), ('sw', 't1', 0, 't0'), *_li('t0', 0x10002000), ('sw', 't1', 0, 't0')] if truco == 'ipu' else []),
         *(_ps2_en_linea_preparar() if en_linea else []),
         # SetupThread, como el arranque de cualquier juego: sin hilo principal, la app no puede pararlo
         *([('addiu', 'v1', 'zero', 0x3C), ('addu', 'a0', 'zero', 'zero'), *_li('a1', 0x00700000), *_li('a2', 0x10000),
@@ -2916,7 +2968,7 @@ def main() -> None:
     # y los objetos pintados en capas (v0.135.0), los que leen el alfa de la
     # imagen, las imágenes pequeñas dibujadas a la vez que la pantalla y las páginas borradas a medias (v0.138.0)
     # y las sombras contadas en el alfa y la imagen suavizada por tiras de Jak and Daxter (v0.150.0)
-    for truco in ('bytes', 'memoria', 'mezclas', 'capas', 'vanas', 'esperas', 'apartes', 'mitades', 'columnas', 'huecos', 'trozos', 'montones', 'pareja', 'video', 'copia', 'niveles', 'niveles-juego', 'niveles-dibujados', 'alfa-nula', 'espera-pura', 'campos',
+    for truco in ('bytes', 'memoria', 'mezclas', 'capas', 'vanas', 'esperas', 'apartes', 'mitades', 'columnas', 'huecos', 'trozos', 'montones', 'pareja', 'video', 'curva-suma', 'ipu', 'copia', 'niveles', 'niveles-juego', 'niveles-dibujados', 'alfa-nula', 'espera-pura', 'campos',
                   'sombras', 'tiras', 'tira-suelta', 'descartados', 'media-z'):
         (SALIDA / f'prueba-ps2-{truco}.iso').write_bytes(ps2_iso(truco=truco))
     # Dos formatos en la misma zona de profundidad (v0.130.0, Need for Speed: Most Wanted)
