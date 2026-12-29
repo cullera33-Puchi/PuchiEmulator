@@ -42,6 +42,7 @@
 void pv_mezclar(AudioState &estado, int16_t *salida, int n);
 void puchi_cpu_locals();
 namespace renderer {
+extern double web_ms_translate, web_ms_link, web_ms_texture;
 void puchi_locals();
 }
 
@@ -59,7 +60,10 @@ public:
     std::vector<std::string> font_dirs() const override { return {}; }
     void *get_proc_address(const char *nombre) const override { return pv_gl_funcion(nombre); }
     bool make_current() override { return emscripten_webgl_make_context_current(contexto) == EMSCRIPTEN_RESULT_SUCCESS; }
-    void swap_buffers() override { presentadas++; }
+    void swap_buffers() override {
+        pv_gl_vacia();
+        presentadas++;
+    }
     bool set_vsync(bool) override { return true; }
 };
 
@@ -167,6 +171,8 @@ static int abrir(const std::string &carpeta) {
     if (load_app(principal, *env, peticion) != Success)
         return 0;
     env->renderer->set_app(env->io.title_id.c_str(), env->self_name.c_str());
+    app::prepare_game_launch_overlay(*env); // los sombreadores de la vez anterior, si la app los ha dejado
+    env->renderer->precompile_bg_path.clear();
     if (run_app(*env, principal, peticion) != Success)
         return 0;
     renderer::start_render_thread(*env->renderer, env->display, env->gxm, env->mem, env->cfg);
@@ -242,6 +248,16 @@ EMSCRIPTEN_KEEPALIVE double pv_medida(int cual) {
     case 2: return pv_cuentas.vivos;
     case 3: return static_cast<double>(pv_cuentas.saltos_reloj);
     case 4: return marco.presentadas;
+    case 40: return static_cast<double>(pv_gl.dibujos);
+    case 41: return static_cast<double>(pv_gl.lotes);
+    case 42: return static_cast<double>(pv_gl.ordenes);
+    case 43: return static_cast<double>(pv_gl.unidos);
+    // Lo que se ha ido en sombreadores nuevos (traducir y enlazar) y en texturas
+    case 44: return renderer::web_ms_translate;
+    case 45: return renderer::web_ms_link;
+    case 46: return renderer::web_ms_texture;
+    case 47: return env && env->renderer ? static_cast<double>(env->renderer->shaders_cache_hashs.size()) : 0;
+    case 48: return env && env->renderer ? static_cast<double>(env->renderer->programs_count_pre_compiled) : 0;
     case 5: return env ? static_cast<double>(env->display.vblank_count.load()) : 0;
     // El procesador: lo que hace el intérprete y lo que va en código traducido
     case 10: return static_cast<double>(puchi_medidas_arm.instrInterprete);

@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.184.0",
+    "fecha": "29/12/2026",
+    "cambios": [
+      "PS Vita: la calle comercial de Persona 4 Golden pide mucho menos trabajo a la tarjeta gráfica y debería ir más fluida.",
+      "Las paradas al entrar en una zona se quitan la segunda vez: la app recuerda los gráficos y los prepara al abrir el juego.",
+      "En zonas nuevas, un objeto puede tardar un instante en aparecer en lugar de parar el juego.",
+      "Sonido: el filtro que usa el juego en algunas escenas ya se aplica."
+    ]
+  },
+  {
     "version": "0.183.0",
     "fecha": "29/12/2026",
     "cambios": [

@@ -77,6 +77,33 @@ interface ModuloVita {
 
 const RAIZ = '/r'
 const PARTIDAS = `${RAIZ}/vita/ux0/user/00/savedata`
+/** Lo que Vita3K apunta de los sombreadores: `<juego>/<programa>/hashs.dat` y un `gxp-….dat` por cada uno */
+const SOMBREADORES = `${RAIZ}/cache/shaders`
+const LISTA_SOMBREADORES = 'sombreadores.vita'
+/**
+ * Solo la lista y los sombreadores del propio juego. Los ya traducidos (`.vert` y `.frag`) no se guardan: ocupan diez
+ * veces más y los de una versión anterior de la app podrían no valer
+ */
+const ES_DE_LA_LISTA = /^[\w.-]+\/[\w.-]+\/(hashs|gxp-[0-9a-f]{64})\.dat$/
+
+type FicherosVita = Parameters<typeof entradasDeCarpeta>[0] & Pick<ModuloVita['FS'], 'mkdirTree' | 'writeFile' | 'analyzePath'>
+
+/** La lista de sombreadores del juego en un solo fichero (v0.184.0), o null si aún no hay */
+export function leerListaVita(fs: FicherosVita): Uint8Array | null {
+  if (!fs.analyzePath(SOMBREADORES).exists) return null
+  const entradas = entradasDeCarpeta(fs, SOMBREADORES).filter((e) => e.datos && ES_DE_LA_LISTA.test(e.ruta))
+  return entradas.some((e) => e.ruta.endsWith('/hashs.dat')) ? empaquetarTarjeta(entradas) : null
+}
+
+/** Deja la lista en su sitio antes de abrir el juego, para que los prepare de una vez */
+export function ponerListaVita(fs: FicherosVita, datos: Uint8Array): void {
+  for (const e of desempaquetarTarjeta(datos)) {
+    if (!e.datos || !ES_DE_LA_LISTA.test(e.ruta)) continue
+    const ruta = `${SOMBREADORES}/${e.ruta}`
+    fs.mkdirTree(ruta.slice(0, ruta.lastIndexOf('/')))
+    fs.writeFile(ruta, e.datos)
+  }
+}
 const ANCHO = 960
 const ALTO = 544
 const FPS = 60
@@ -114,6 +141,8 @@ export const hayJspi = () => typeof WebAssembly === 'object' && 'Suspending' in 
 const redondeo = (x: number, d = 1) => Math.round(x * 10 ** d) / 10 ** d
 /** Lo que cuenta el núcleo del procesador: instrucciones del intérprete y traducidas, ms de traducir, regiones, entradas en lo traducido y regiones quitadas */
 const MEDIDAS_CPU = [10, 11, 12, 13, 16, 19]
+/** Dibujos, lotes, órdenes a WebGL y dibujos unidos; ms de sombreadores nuevos (traducir y enlazar) y de texturas */
+const MEDIDAS_DIBUJO = [40, 41, 42, 43, 44, 45, 46]
 const cuentasVacias = () => ({ fotogramas: 0, ms: 0, maximo: 0, parones: 0, programas: 0, msProgramas: 0 })
 
 /** Los avisos del núcleo que van al registro: los errores, sin repetir y sin rutas del iPhone */
@@ -136,6 +165,9 @@ export class NucleoVita implements NucleoMotor {
   private cuentas = cuentasVacias()
   private cambiosAntes = 0
   private cpuAntes: number[] = []
+  private dibujoAntes: number[] = []
+  private programasLeidos = -1
+  private listaLeida: FicheroSombreadores[] = []
   private tarjetaPuesta = false
   private readonly vacia = new TarjetaVacia()
   private partidaLeida: { firma: string; cuando: number; datos: { datos: Uint8Array } | null } | null = null
@@ -321,6 +353,9 @@ export class NucleoVita implements NucleoMotor {
     const cpu = MEDIDAS_CPU.map((n) => this.m._pv_medida(n))
     const [interprete, traducido, msTraducir, regiones, entradas, invalidadas] = cpu.map((v, i) => v - (this.cpuAntes[i] ?? 0))
     this.cpuAntes = cpu
+    const dibujo = MEDIDAS_DIBUJO.map((n) => this.m._pv_medida(n))
+    const [dibujos, lotes, ordenes, unidos, msSombTraducir, msSombEnlazar, msTexturas] = dibujo.map((v, i) => v - (this.dibujoAntes[i] ?? 0))
+    this.dibujoAntes = dibujo
     return {
       msFotogramaVita: redondeo(c.ms / f),
       msMaximo: Math.round(c.maximo),
@@ -335,6 +370,15 @@ export class NucleoVita implements NucleoMotor {
       entradas: Math.round(entradas / f),
       invalidadas,
       fallosTraducir: this.m._pv_medida(20),
+      glDibujos: Math.round(dibujos / f),
+      glLotes: Math.round(lotes / f),
+      glOrdenes: Math.round(ordenes / f),
+      glUnidos: Math.round(unidos / f),
+      msSombTraducir: Math.round(msSombTraducir),
+      msSombEnlazar: Math.round(msSombEnlazar),
+      msTexturas: Math.round(msTexturas),
+      programas: this.m._pv_medida(47),
+      progPreparados: this.m._pv_medida(48),
       hilosJuego: this.m._pv_medida(2),
       imagenes: this.m._pv_medida(4),
       memMb: Math.round(this.m.HEAPU8.length / 1048576),
@@ -343,9 +387,24 @@ export class NucleoVita implements NucleoMotor {
   }
 
   escribirSistema(): void {}
-  escribirSombreadores(): void {}
+  /** Los sombreadores de la vez anterior (v0.184.0): sin ellos, cada zona nueva paraba el juego hasta 1,7 segundos */
+  escribirSombreadores(lista: FicheroSombreadores[]): void {
+    const f = lista.find((x) => x.nombre === LISTA_SOMBREADORES)
+    if (!f) return
+    try {
+      ponerListaVita(this.m.FS, f.datos)
+    } catch {
+      /* una lista estropeada: el juego se abre sin ella */
+    }
+  }
   leerSombreadores(): FicheroSombreadores[] {
-    return []
+    // El número de programas de la lista solo crece: sin nada nuevo no hace falta volver a leerla
+    const programas = this.m._pv_medida(47)
+    if (programas === this.programasLeidos) return this.listaLeida
+    const datos = leerListaVita(this.m.FS)
+    this.programasLeidos = programas
+    this.listaLeida = datos ? [{ nombre: LISTA_SOMBREADORES, datos }] : []
+    return this.listaLeida
   }
   opcion(): void {}
   ponerMando(): void {}

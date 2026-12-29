@@ -1,5 +1,17 @@
 # Cambios
 
+## 0.184.0 (29/12/2026)
+
+Persona 4 Golden (PS Vita), con el registro de 14 minutos del usuario (v0.183.0): el juego va a 30 imágenes por segundo, salvo en la calle comercial, a 25, y con paradas de 0,4 a 1,7 segundos al entrar en zonas nuevas.
+
+**PS Vita**
+
+- Dibujo en lotes: cada objeto subía sus datos a la tarjeta gráfica por su cuenta. Ahora se apuntan y se mandan juntos. En la calle comercial, de unas 4.500 subidas por imagen a menos de 100 y la mitad de cambios de parámetros, con la misma imagen.
+- Sombreadores guardados por juego: la primera vez que se entra en una zona, la consola se quedaba esperando a la tarjeta gráfica con cada uno. Ahora se apuntan los que usa el juego y se preparan al abrirlo, 3 segundos como mucho y el resto de fondo. En la entrada a la calle, de 1,7 a 0,13 segundos la segunda vez, con la imagen idéntica. En una zona nunca vista, los que aparecen en mitad de la partida tampoco paran el juego: el objeto tarda unas imágenes en salir. Lo que se dibuja una sola vez sí espera, para que no quede un hueco.
+- Ecualizador de la biblioteca de sonido de la consola (NGS): el juego quita los graves en algunas escenas y sonaban sin ese filtro.
+- La consola dice que no hay red, y el juego deja de intentar conectarse.
+- El registro dice los dibujos, los lotes y las órdenes por imagen, los sombreadores preparados y lo que se va en los nuevos.
+
 ## 0.183.0 (29/12/2026)
 
 Persona 4 Golden (PS Vita): los personajes, el suelo y las escenas enteras, con la primera prueba del usuario en su iPhone (capturas y registro del 29/12).

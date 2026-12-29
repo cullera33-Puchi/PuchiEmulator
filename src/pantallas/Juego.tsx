@@ -594,7 +594,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
           ...(creada.pintorMs ? { pintorMs: { webgl: Math.round(creada.pintorMs.webgl * 100) / 100, '2d': Math.round(creada.pintorMs['2d'] * 100) / 100 } } : {}),
           ...(creada.motivoLocal ? { motivo: creada.motivoLocal } : {}),
           // Nintendo 64: si había lista de sombreadores de la vez anterior (v0.40.0)
-          ...(creada.juego.sistema === 'n64' || creada.juego.sistema === 'gc' || creada.juego.sistema === 'n3ds' || creada.juego.sistema === 'psp' ? { sombreadores: creada.sombreadoresAlAbrir > 0 } : {}),
+          ...(creada.juego.sistema === 'n64' || creada.juego.sistema === 'gc' || creada.juego.sistema === 'n3ds' || creada.juego.sistema === 'psp' || creada.juego.sistema === 'vita' ? { sombreadores: creada.sombreadoresAlAbrir > 0 } : {}),
           // Resolución de N64 y PlayStation (v0.50.0)
           ...(juego.sistema === 'n64' ? { resolucion: medidaN64(c.resolucionN64), dibujo: c.dibujoN64 === 'rapido' ? 'rapido' : 'completo', traductor: c.traductorN64 !== false } : {}),
           ...(juego.sistema === 'nds' ? { traductor: c.traductorNds !== false } : {}),

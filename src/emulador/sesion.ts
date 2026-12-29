@@ -403,7 +403,7 @@ export class Sesion {
     this.gc = !!SISTEMAS[o.juego.sistema].gc
     this.dc = !!SISTEMAS[o.juego.sistema].dc
     this.ps2 = !!SISTEMAS[o.juego.sistema].ps2
-    this.conLista = this.n64 || this.ps2 || this.gc || !!SISTEMAS[o.juego.sistema].n3ds || !!SISTEMAS[o.juego.sistema].psp
+    this.conLista = this.n64 || this.ps2 || this.gc || !!SISTEMAS[o.juego.sistema].n3ds || !!SISTEMAS[o.juego.sistema].psp || !!SISTEMAS[o.juego.sistema].vita
     if (this.gc) this.msMedidaCorta = 3000
     // PlayStation 2 (v0.59.0): DualShock 2, con las dos palancas siempre. GameCube, también las dos: la
     // principal y la C. Dreamcast y PSP, la suya
@@ -453,7 +453,7 @@ export class Sesion {
     const partida = await leerPartida(juego.id)
     // Nintendo 64: la lista de sombreadores de la vez anterior, para prepararlos al abrir (v0.40.0)
     // y GameCube (v0.81.15): la lista de combinaciones de Dolphin
-    const sombreadores = info.n64 || info.ps2 || juego.sistema === 'gc' || info.n3ds || info.psp ? await leerSombreadores(juego.id).catch(() => undefined) : undefined
+    const sombreadores = info.n64 || info.ps2 || juego.sistema === 'gc' || info.n3ds || info.psp || info.vita ? await leerSombreadores(juego.id).catch(() => undefined) : undefined
     this.sombreadoresAlAbrir = sombreadores?.length ?? 0
     const estadoAuto = this.o.estadoInicial ? { datos: this.o.estadoInicial } : this.o.reanudar ? await leerEstado(juego.id, 'auto') : undefined
     this.o.estadoInicial = undefined
@@ -1819,7 +1819,7 @@ export class Sesion {
   }
 
   /**
-   * Nintendo 64 (v0.40.0), GameCube (v0.81.15), PlayStation 2 (v0.147.0) y PSP (v0.177.0): la lista de sombreadores que ha ido preparando el
+   * Nintendo 64 (v0.40.0), GameCube (v0.81.15), PlayStation 2 (v0.147.0), PSP (v0.177.0) y PS Vita (v0.184.0): la lista de sombreadores que ha ido preparando el
    * núcleo, por juego, para prepararlos todos al abrir la próxima vez en lugar de en mitad de la partida
    * (los parones)
    */

@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -41,7 +42,8 @@ struct Textura {
     int niveles = 1;
     bool inmutable = false;
     GLint canales[4] = { GL_RED, GL_GREEN, GL_BLUE, GL_ALPHA };
-    GLint min = GL_NEAREST_MIPMAP_LINEAR, mag = GL_LINEAR, s = GL_REPEAT, t = GL_REPEAT, max_nivel = 1000, srgb = 0x8A49;
+    GLint min = GL_NEAREST_MIPMAP_LINEAR, mag = GL_LINEAR, s = GL_REPEAT, t = GL_REPEAT, max_nivel = 1000, srgb = 0x8A49, lod_min = -1000;
+    GLfloat aniso = 1;
 };
 struct Mapa {
     void *datos = nullptr;
@@ -57,6 +59,7 @@ struct Muestra {
 };
 struct Programa {
     bool preparado = false;
+    bool numera = false; // usa el número del vértice: no se puede sumar nada a los índices
     std::vector<Muestra> muestras;
 };
 
@@ -674,6 +677,7 @@ static void w_TexParameteri(GLenum d, GLenum n, GLint v) {
     case GL_TEXTURE_MIN_FILTER: sitio = &t.min; break;
     case GL_TEXTURE_MAG_FILTER: sitio = &t.mag; break;
     case GL_TEXTURE_MAX_LEVEL: sitio = &t.max_nivel; break;
+    case GL_TEXTURE_MIN_LOD: sitio = &t.lod_min; break;
     default: break;
     }
     if (sitio) {
@@ -686,8 +690,12 @@ static void w_TexParameteri(GLenum d, GLenum n, GLint v) {
 static void w_TexParameterf(GLenum d, GLenum n, GLfloat v) {
     if (n == TEXTURE_LOD_BIAS)
         return;
-    if (n == GL_TEXTURE_MAX_ANISOTROPY_EXT && v <= 1.f)
-        return;
+    if (n == GL_TEXTURE_MAX_ANISOTROPY_EXT) {
+        GLfloat &a = actual(d).aniso;
+        if (a == v)
+            return;
+        a = v;
+    }
     glTexParameterf(d, n, v);
 }
 static void w_TexParameteriv(GLenum d, GLenum n, const GLint *v) {
@@ -1353,6 +1361,7 @@ static void prepara(GLuint p) {
     std::unordered_map<std::string, int> unidades;
     std::vector<std::string> ordenes;
     for (const GLuint s : pegados[p]) {
+        x.numera |= fuentes[s].find("gl_VertexID") != std::string::npos;
         const std::string &n = notas[s];
         for (size_t i = 0; i < n.size();) {
             const size_t fin = n.find('\n', i);
@@ -1407,53 +1416,8 @@ static void w_UseProgram(GLuint p) {
 }
 
 // ------------------------------------------------------------------ dibujo
-static void ordena() {
-    auto it = programas.find(programa);
-    if (it == programas.end())
-        return;
-    for (Muestra &m : it->second.muestras) {
-        // La textura de su clase (v0.94.1): en la misma unidad puede haber quedado puesta otra de 2D
-        const GLuint t = puestas[m.unidad][m.hueco];
-        static const GLint propio[4] = { GL_RED, GL_GREEN, GL_BLUE, GL_ALPHA };
-        const auto tt = texturas.find(t);
-        const GLint *c = tt == texturas.end() ? propio : tt->second.canales;
-        if (!memcmp(c, m.puesto, sizeof m.puesto))
-            continue;
-        memcpy(m.puesto, c, sizeof m.puesto);
-        GLint v[4];
-        for (int i = 0; i < 4; i++)
-            v[i] = c[i] == GL_ZERO ? 4 : c[i] == GL_ONE ? 5 : c[i] - GL_RED;
-        glUniform4i(m.donde, v[0], v[1], v[2], v[3]);
-    }
-}
-static void w_DrawArrays(GLenum m, GLint p, GLsizei n) {
-    ordena();
-    pv_gl.dibujos++;
-    glDrawArrays(m, p, n);
-}
-static void w_DrawElements(GLenum m, GLsizei n, GLenum t, const void *i) {
-    ordena();
-    pv_gl.dibujos++;
-    glDrawElements(m, n, t, i);
-}
-static void w_DrawElementsBaseVertex(GLenum m, GLsizei n, GLenum t, const void *i, GLint base) {
-    if (base)
-        avisa("vértice de partida", base);
-    w_DrawElements(m, n, t, i);
-}
-static void w_DrawElementsInstancedBaseVertex(GLenum m, GLsizei n, GLenum t, const void *i, GLsizei veces, GLint base) {
-    if (base)
-        avisa("vértice de partida", base);
-    ordena();
-    pv_gl.dibujos++;
-    glDrawElementsInstanced(m, n, t, i, veces);
-}
-static void w_MultiDrawArrays(GLenum m, const GLint *p, const GLsizei *n, GLsizei veces) {
-    ordena();
-    pv_gl.dibujos += veces;
-    for (GLsizei i = 0; i < veces; i++)
-        glDrawArrays(m, p[i], n[i]);
-}
+#include "cola.inc"
+
 static void w_PolygonMode(GLenum, GLenum m) {
     if (m != 0x1B02)
         avisa("líneas o puntos en lugar de triángulos", m);
@@ -1466,19 +1430,38 @@ struct Funcion {
     const char *nombre;
     void *f;
 };
-#define F(n) { "gl" #n, reinterpret_cast<void *>(w_##n) }
+// C, apuntada; S, no toca lo que se dibuja; W, de aquí, con la cola vacía; D, de WebGL, con la cola vacía
+#define C(n) { "gl" #n, reinterpret_cast<void *>(c_##n) }
+#define S(n) { "gl" #n, reinterpret_cast<void *>(w_##n) }
+#define G(n) { "gl" #n, reinterpret_cast<void *>(gl##n) }
+#define W(n) { "gl" #n, reinterpret_cast<void *>(Directa<w_##n>::f) }
+#define D(n) { "gl" #n, reinterpret_cast<void *>(Directa<gl##n>::f) }
 const Funcion FUNCIONES[] = {
-    F(GetString), F(GetStringi), F(GetIntegerv), F(GetBooleanv), F(Enable), F(Disable), F(IsEnabled), F(Viewport), F(Scissor), F(ColorMask), F(DepthMask),
-    F(PixelStorei), F(ActiveTexture), F(BindTexture), F(DeleteTextures), F(BindSampler), F(BindFramebuffer), F(DeleteFramebuffers), F(BindBuffer),
-    F(BindBufferRange), F(BindBufferBase), F(DeleteBuffers), F(BufferData), F(BufferSubData), F(BufferStorage), F(MapBufferRange), F(UnmapBuffer),
-    F(GetBufferSubData), F(BindVertexArray), F(DeleteVertexArrays), F(FenceSync), F(ClientWaitSync), F(DeleteSync), F(GetSynciv), F(Finish), F(BeginQuery),
-    F(EndQuery), F(GetQueryObjectuiv), F(TexParameteri), F(TexParameterf), F(TexParameteriv), F(GetTexParameteriv), F(GetTexLevelParameteriv), F(SamplerParameteri),
-    F(TexImage2D), F(TexSubImage2D), F(TexStorage2D), F(CompressedTexImage2D), F(CompressedTexSubImage2D), F(ReadPixels), F(GetTexImage),
-    F(GetTextureSubImage), F(GetTextureLevelParameteriv), F(CopyImageSubData), F(ClearTexSubImage), F(ClearTexImage), F(FramebufferTexture),
-    F(CreateShader), F(DeleteShader), F(ShaderSource), F(GetShaderiv), F(AttachShader), F(LinkProgram), F(DeleteProgram), F(UseProgram), F(DrawArrays),
-    F(DrawElements), F(DrawElementsBaseVertex), F(DrawElementsInstancedBaseVertex), F(MultiDrawArrays), F(PolygonMode), F(PointSize), F(LineWidth),
+    C(Enable), C(Disable), C(IsEnabled), C(Viewport), C(Scissor), C(ColorMask), C(DepthMask), C(DepthFunc), C(CullFace), C(FrontFace), C(PolygonOffset),
+    C(BlendFuncSeparate), C(BlendFunc), C(BlendEquationSeparate), C(BlendEquation), C(StencilFuncSeparate), C(StencilOpSeparate), C(StencilMaskSeparate),
+    C(StencilMask), C(StencilFunc), C(StencilOp), C(ActiveTexture), C(BindTexture), C(BindSampler), C(UseProgram), C(BindBuffer), C(BindBufferRange),
+    C(BufferData), C(BufferSubData), C(BufferStorage), C(MapBufferRange), C(UnmapBuffer), C(GetBufferSubData), C(DeleteBuffers), C(BindVertexArray),
+    C(DeleteVertexArrays), C(VertexAttribPointer), C(VertexAttribIPointer), C(EnableVertexAttribArray), C(DisableVertexAttribArray), C(VertexAttribDivisor),
+    C(VertexAttrib4fv), C(VertexAttribI4iv), C(VertexAttribI4uiv), C(DrawElements), C(DrawElementsBaseVertex), C(DrawElementsInstancedBaseVertex),
+    C(DrawArrays), C(MultiDrawArrays), C(DeleteTextures), C(DeleteProgram), C(GetIntegerv), C(GetBooleanv),
+    S(GetString), S(GetStringi), S(PixelStorei), S(FenceSync), S(ClientWaitSync), S(DeleteSync), S(GetSynciv), S(PolygonMode), S(PointSize), S(LineWidth),
+    S(CreateShader), S(DeleteShader), S(ShaderSource), S(GetShaderiv), S(AttachShader), S(LinkProgram),
+    G(GenTextures), G(GenBuffers), G(GenFramebuffers), G(GenVertexArrays), G(GenSamplers), G(GenQueries), G(CreateProgram), G(CompileShader), G(DetachShader),
+    G(GetShaderInfoLog), G(GetProgramInfoLog), G(GetProgramiv), G(GetUniformLocation), G(GetAttribLocation), G(GetError),
+    W(BindBufferBase), W(BindFramebuffer), W(DeleteFramebuffers), W(Finish), W(BeginQuery), W(EndQuery), W(GetQueryObjectuiv), C(TexParameteri),
+    C(TexParameterf), C(TexParameteriv), W(GetTexParameteriv), W(GetTexLevelParameteriv), W(SamplerParameteri), W(TexImage2D), W(TexSubImage2D),
+    W(TexStorage2D), W(CompressedTexImage2D), W(CompressedTexSubImage2D), W(ReadPixels), W(GetTexImage), W(GetTextureSubImage),
+    W(GetTextureLevelParameteriv), W(CopyImageSubData), W(ClearTexSubImage), W(ClearTexImage), W(FramebufferTexture),
+    D(Clear), D(ClearColor), D(ClearDepthf), D(ClearStencil), D(ClearBufferfv), D(BlitFramebuffer), D(FramebufferTexture2D), D(CheckFramebufferStatus),
+    D(DrawBuffers), D(ReadBuffer), D(DepthRangef), D(GenerateMipmap), D(TexStorage3D), D(TexSubImage3D), D(DeleteSamplers), D(DeleteQueries),
+    D(GetFloatv), D(Uniform1i), D(Uniform1ui), D(Uniform1f), D(Uniform2f), D(Uniform3f), D(Uniform4f), D(Uniform4fv), D(UniformMatrix4fv), D(Uniform4i),
+    D(SamplerParameterf), D(SamplerParameterfv), D(TexParameterfv), D(Flush), D(InvalidateFramebuffer), D(BlendColor),
 };
-#undef F
+#undef C
+#undef S
+#undef G
+#undef W
+#undef D
 // Lo que Vita3K comprueba antes de usar y aquí no hay
 const char *const SIN[] = { "glTextureView", "glTextureBarrier", "glClipControl", "glBindImageTexture", "glMemoryBarrier", "glVertexAttribFormat", "glVertexAttribIFormat",
     "glVertexAttribBinding", "glVertexBindingDivisor", "glBindVertexBuffer", "glDebugMessageCallback", "glShaderBinary", "glSpecializeShader",
@@ -1497,5 +1480,12 @@ extern "C" void *pv_gl_funcion(const char *nombre) {
     const auto it = tabla.find(nombre);
     if (it != tabla.end())
         return it->second;
-    return reinterpret_cast<void *>(emscripten_webgl_get_proc_address(nombre));
+    // Una que falta en la tabla: iría a WebGL sin vaciar la cola
+    if (void *f = reinterpret_cast<void *>(emscripten_webgl_get_proc_address(nombre))) {
+        static std::unordered_set<std::string> faltan;
+        if (faltan.insert(nombre).second && getenv("PV_FALTAN"))
+            fprintf(stderr, "[gl] fuera de la cola: %s\n", nombre);
+        return f;
+    }
+    return nullptr;
 }

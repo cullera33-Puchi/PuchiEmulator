@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { aVita, leerConTrozos } from './nucleoVita'
+import { aVita, leerConTrozos, leerListaVita, ponerListaVita } from './nucleoVita'
 import { bit } from './botones'
 
 describe('PS Vita', () => {
@@ -43,5 +43,33 @@ describe('PS Vita', () => {
     expect(leer(TAM - 50, 400)).toBe(50)
     expect(leer(TAM, 10)).toBe(0)
     expect(leer(TAM + 10, 10)).toBe(0)
+  })
+
+  it('la lista de sombreadores va y vuelve sin los ya traducidos', () => {
+    const disco = () => {
+      const ficheros = new Map<string, Uint8Array>()
+      const hijos = (d: string) => new Set([...ficheros.keys()].filter((f) => f.startsWith(`${d}/`)).map((f) => f.slice(d.length + 1).split('/')[0]))
+      return {
+        ficheros,
+        mkdirTree: () => undefined,
+        writeFile: (r: string, d: Uint8Array) => void ficheros.set(r, d),
+        analyzePath: (r: string) => ({ exists: ficheros.has(r) || hijos(r).size > 0 }),
+        readdir: (r: string) => ['.', '..', ...hijos(r)],
+        stat: (r: string) => ({ mode: ficheros.has(r) ? 0 : 1 }),
+        isDir: (m: number) => m === 1,
+        readFile: (r: string) => ficheros.get(r)!,
+      }
+    }
+    const a = disco()
+    expect(leerListaVita(a)).toBeNull()
+    const base = '/r/cache/shaders/PCSE00000/eboot.bin'
+    const gxp = `${base}/gxp-${'0a'.repeat(32)}.dat`
+    a.ficheros.set(`${base}/v27ns-${'0a'.repeat(32)}.frag`, new Uint8Array([9]))
+    a.ficheros.set(gxp, new Uint8Array([4, 5]))
+    expect(leerListaVita(a)).toBeNull()
+    a.ficheros.set(`${base}/hashs.dat`, new Uint8Array([1, 2, 3]))
+    const b = disco()
+    ponerListaVita(b, leerListaVita(a)!)
+    expect([...b.ficheros].sort().map(([r, d]) => [r, ...d])).toEqual([[gxp, 4, 5], [`${base}/hashs.dat`, 1, 2, 3]])
   })
 })

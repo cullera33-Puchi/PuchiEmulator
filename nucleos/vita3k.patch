@@ -1959,6 +1959,25 @@ index 720ed29a..e02c3879 100644
 +EXPORT(uint64_t, sceMp4TimeToPTS, uint64_t time) {
 +    return time * 90;
  }
+diff --git a/vita3k/modules/SceNetCtl/SceNetCtl.cpp b/vita3k/modules/SceNetCtl/SceNetCtl.cpp
+index 50575429..cec71da5 100644
+--- a/vita3k/modules/SceNetCtl/SceNetCtl.cpp
++++ b/vita3k/modules/SceNetCtl/SceNetCtl.cpp
+@@ -703,8 +703,14 @@ EXPORT(int, sceNetCtlInetGetState, int *state) {
+         return RET_ERROR(SCE_NET_CTL_ERROR_INVALID_ADDR);
+     }
+ 
++#ifdef __EMSCRIPTEN__
++    // There is no network in a page: a game told otherwise waits for servers that never answer
++    *state = SCE_NET_CTL_STATE_DISCONNECTED;
++    return 0;
++#else
+     *state = SCE_NET_CTL_STATE_IPOBTAINED;
+     return STUBBED("state = SCE_NETCTL_STATE_CONNECTED");
++#endif
+ }
+ 
+ EXPORT(int, sceNetCtlInetRegisterCallback, Ptr<void> func, Ptr<void> arg, int *cid) {
 diff --git a/vita3k/modules/include/modules/library_init_list.inc b/vita3k/modules/include/modules/library_init_list.inc
 index c8be0d4b..a24fe8fe 100644
 --- a/vita3k/modules/include/modules/library_init_list.inc
@@ -2004,6 +2023,361 @@ index c647b324..ba12b908 100644
              record = { 1, -1 };
          } else {
              const SysmoduleModule &module = sysmodule_modules[index];
+diff --git a/vita3k/ngs/CMakeLists.txt b/vita3k/ngs/CMakeLists.txt
+index f0431f11..11e96d0b 100644
+--- a/vita3k/ngs/CMakeLists.txt
++++ b/vita3k/ngs/CMakeLists.txt
+@@ -7,6 +7,7 @@ add_library(
+ 	src/modules/distortion.cpp
+ 	src/modules/envelope.cpp
+ 	src/modules/equalizer.cpp
++	src/modules/biquad.cpp
+ 	src/modules/filter.cpp
+ 	src/modules/generator.cpp
+ 	src/modules/mixer.cpp
+diff --git a/vita3k/ngs/include/ngs/modules/biquad.h b/vita3k/ngs/include/ngs/modules/biquad.h
+new file mode 100644
+index 00000000..3230e8f4
+--- /dev/null
++++ b/vita3k/ngs/include/ngs/modules/biquad.h
+@@ -0,0 +1,41 @@
++// Vita3K emulator project
++// Copyright (C) 2026 Vita3K team
++//
++// This program is free software; you can redistribute it and/or modify
++// it under the terms of the GNU General Public License as published by
++// the Free Software Foundation; either version 2 of the License, or
++// (at your option) any later version.
++//
++// This program is distributed in the hope that it will be useful,
++// but WITHOUT ANY WARRANTY; without even the implied warranty of
++// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++// GNU General Public License for more details.
++//
++// You should have received a copy of the GNU General Public License along
++// with this program; if not, write to the Free Software Foundation, Inc.,
++// 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
++
++#pragma once
++
++#include <ngs/modules/filter.h>
++
++namespace ngs {
++
++// Up to four second order sections in a row over interleaved stereo floats
++struct BiquadState : public ModuleLogicalState {
++    float z[4][2][2] = {};
++    std::vector<float> output;
++};
++
++// Coefficients of a filter given by its mode. Returns false when it changes nothing.
++bool biquad_from_params(const SceNgsParamFilter &params, float sample_rate, SceNgsParamCoEff &out);
++bool biquad_is_identity(const SceNgsParamCoEff &c);
++
++// Filters set by the game in the parameters of the module: a filter or an equalizer, by mode or by coefficients.
++// Returns how many of the four are written (0 when none of them changes anything).
++uint32_t biquad_read(ModuleData &data, const MemState &mem, SceNgsParamCoEff *coeffs);
++
++// Filters products[output] of the voice into a buffer of its own (the input can be read again by other modules)
++void biquad_process(ModuleData &data, const SceNgsParamCoEff *coeffs, uint32_t count, uint32_t output);
++
++} // namespace ngs
+diff --git a/vita3k/ngs/src/modules/biquad.cpp b/vita3k/ngs/src/modules/biquad.cpp
+new file mode 100644
+index 00000000..be1b3add
+--- /dev/null
++++ b/vita3k/ngs/src/modules/biquad.cpp
+@@ -0,0 +1,206 @@
++// Vita3K emulator project
++// Copyright (C) 2026 Vita3K team
++//
++// This program is free software; you can redistribute it and/or modify
++// it under the terms of the GNU General Public License as published by
++// the Free Software Foundation; either version 2 of the License, or
++// (at your option) any later version.
++//
++// This program is distributed in the hope that it will be useful,
++// but WITHOUT ANY WARRANTY; without even the implied warranty of
++// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++// GNU General Public License for more details.
++//
++// You should have received a copy of the GNU General Public License along
++// with this program; if not, write to the Free Software Foundation, Inc.,
++// 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
++
++#include <ngs/modules/biquad.h>
++#include <ngs/modules/equalizer.h>
++#include <util/log.h>
++
++#include <algorithm>
++#include <cmath>
++#include <numbers>
++
++namespace ngs {
++
++bool biquad_is_identity(const SceNgsParamCoEff &c) {
++    const float values[5] = { c.fB0, c.fB1, c.fB2, c.fA1, c.fA2 };
++    if (!std::ranges::all_of(values, [](const float v) { return std::isfinite(v); }))
++        return true;
++
++    // all zero is a filter that was never set
++    if (std::ranges::all_of(values, [](const float v) { return v == 0.0f; }))
++        return true;
++
++    return c.fB0 == 1.0f && c.fB1 == c.fA1 && c.fB2 == c.fA2;
++}
++
++bool biquad_from_params(const SceNgsParamFilter &params, const float sample_rate, SceNgsParamCoEff &out) {
++    out = { 1.0f, 0.0f, 0.0f, 0.0f, 0.0f };
++    if (params.eFilterMode == SCE_NGS_FILTER_MODE_OFF || !std::isfinite(params.fFrequency) || !std::isfinite(params.fResonance) || !std::isfinite(params.fGain) || params.fFrequency <= 0.0f)
++        return false;
++
++    const double w = 2.0 * std::numbers::pi * std::min<double>(params.fFrequency, sample_rate * 0.49) / sample_rate;
++    const double cs = std::cos(w), sn = std::sin(w);
++    const double alpha = sn / (2.0 * std::max<double>(params.fResonance, 0.01));
++    // the gain of the filters that boost or cut a band is linear
++    const double a = std::sqrt(std::max<double>(params.fGain, 1e-4));
++    double b0 = 1, b1 = 0, b2 = 0, a0 = 1, a1 = 0, a2 = 0;
++
++    const auto all_pole = [&]() {
++        a0 = 1 + alpha;
++        a1 = -2 * cs;
++        a2 = 1 - alpha;
++    };
++
++    switch (params.eFilterMode) {
++    case SCE_NGS_FILTER_LOWPASS_RESONANT:
++    case SCE_NGS_FILTER_LOWPASS_RESONANT_NORMALIZED: {
++        // normalized: the peak of the resonance does not go over the original level
++        const double level = params.eFilterMode == SCE_NGS_FILTER_LOWPASS_RESONANT_NORMALIZED ? 1.0 / std::max<double>(params.fResonance, 1.0) : 1.0;
++        b0 = b2 = level * (1 - cs) / 2;
++        b1 = level * (1 - cs);
++        all_pole();
++        break;
++    }
++    case SCE_NGS_FILTER_HIGHPASS_RESONANT:
++        b0 = b2 = (1 + cs) / 2;
++        b1 = -(1 + cs);
++        all_pole();
++        break;
++    case SCE_NGS_FILTER_BANDPASS_PEAK:
++        b0 = sn / 2;
++        b2 = -sn / 2;
++        all_pole();
++        break;
++    case SCE_NGS_FILTER_BANDPASS_ZERO:
++        b0 = alpha;
++        b2 = -alpha;
++        all_pole();
++        break;
++    case SCE_NGS_FILTER_NOTCH:
++        b0 = b2 = 1;
++        b1 = -2 * cs;
++        all_pole();
++        break;
++    case SCE_NGS_FILTER_ALLPASS:
++        b0 = 1 - alpha;
++        b1 = -2 * cs;
++        b2 = 1 + alpha;
++        all_pole();
++        break;
++    case SCE_NGS_FILTER_PEAK:
++        b0 = 1 + alpha * a;
++        b1 = a1 = -2 * cs;
++        b2 = 1 - alpha * a;
++        a0 = 1 + alpha / a;
++        a2 = 1 - alpha / a;
++        break;
++    case SCE_NGS_FILTER_LOWSHELF:
++    case SCE_NGS_FILTER_HIGHSHELF: {
++        const double s = params.eFilterMode == SCE_NGS_FILTER_LOWSHELF ? 1.0 : -1.0;
++        const double r = 2 * std::sqrt(a) * alpha;
++        b0 = a * ((a + 1) - s * (a - 1) * cs + r);
++        b1 = s * 2 * a * ((a - 1) - s * (a + 1) * cs);
++        b2 = a * ((a + 1) - s * (a - 1) * cs - r);
++        a0 = (a + 1) + s * (a - 1) * cs + r;
++        a1 = -s * 2 * ((a - 1) + s * (a + 1) * cs);
++        a2 = (a + 1) + s * (a - 1) * cs - r;
++        break;
++    }
++    case SCE_NGS_FILTER_LOWPASS_ONEPOLE:
++        a1 = -std::exp(-w);
++        b0 = 1 + a1;
++        break;
++    case SCE_NGS_FILTER_HIGHPASS_ONEPOLE:
++        a1 = -std::exp(-w);
++        b0 = (1 - a1) / 2;
++        b1 = -b0;
++        break;
++    default:
++        return false;
++    }
++
++    out = { static_cast<float>(b0 / a0), static_cast<float>(b1 / a0), static_cast<float>(b2 / a0), static_cast<float>(a1 / a0), static_cast<float>(a2 / a0) };
++    return !biquad_is_identity(out);
++}
++
++uint32_t biquad_read(ModuleData &data, const MemState &mem, SceNgsParamCoEff *coeffs) {
++    if (data.is_bypassed)
++        return 0;
++
++    const SceNgsParamsDescriptor *desc = data.get_parameters<SceNgsParamsDescriptor>(mem);
++    const float sample_rate = static_cast<float>(data.parent->rack->system->sample_rate);
++    const SceNgsParamFilter *by_mode = nullptr;
++    const SceNgsParamCoEff *by_coeff = nullptr;
++    uint32_t count = 1;
++    switch (static_cast<uint32_t>(desc->id)) {
++    case SCE_NGS_PARAM_EQ_STRUCT_ID:
++        by_mode = reinterpret_cast<const SceNgsParamEqParams *>(desc)->filter;
++        count = SCE_NGS_MAX_EQ_FILTERS;
++        break;
++    case SCE_NGS_PARAM_EQ_COEFF_STRUCT_ID:
++        by_coeff = reinterpret_cast<const SceNgsParamEqParamsCoEff *>(desc)->filterCoEff;
++        count = SCE_NGS_MAX_EQ_FILTERS;
++        break;
++    case SCE_NGS_FILTER_PARAMS_STRUCT_ID:
++        by_mode = &reinterpret_cast<const SceNgsFilterParams *>(desc)->params;
++        break;
++    case SCE_NGS_FILTER_PARAMS_COEFF_STRUCT_ID:
++        by_coeff = &reinterpret_cast<const SceNgsFilterParamsCoEff *>(desc)->params;
++        break;
++    default:
++        return 0;
++    }
++
++    bool any = false;
++    for (uint32_t i = 0; i < count; i++) {
++        if (by_mode) {
++            any |= biquad_from_params(by_mode[i], sample_rate, coeffs[i]);
++        } else {
++            coeffs[i] = by_coeff[i];
++            any |= !biquad_is_identity(coeffs[i]);
++        }
++    }
++
++    return any ? count : 0;
++}
++
++void biquad_process(ModuleData &data, const SceNgsParamCoEff *coeffs, const uint32_t count, const uint32_t output) {
++    const float *input = reinterpret_cast<const float *>(data.parent->products[output].data);
++    if (!input)
++        return;
++
++    BiquadState *state = data.get_logical_state<BiquadState>();
++    const size_t frames = static_cast<size_t>(data.parent->rack->system->granularity);
++    state->output.resize(frames * 2);
++    float *const samples = state->output.data();
++    std::copy_n(input, frames * 2, samples);
++
++    for (uint32_t i = 0; i < std::min<uint32_t>(count, 4); i++) {
++        const SceNgsParamCoEff c = coeffs[i];
++        if (biquad_is_identity(c))
++            continue;
++
++        for (uint32_t channel = 0; channel < 2; channel++) {
++            float z0 = state->z[i][channel][0], z1 = state->z[i][channel][1];
++            for (size_t k = channel; k < frames * 2; k += 2) {
++                const float x = samples[k], y = c.fB0 * x + z0;
++                z0 = c.fB1 * x - c.fA1 * y + z1;
++                z1 = c.fB2 * x - c.fA2 * y;
++                samples[k] = y;
++            }
++
++            // an unstable filter must not leave the voice in silence for ever, nor denormals slow it down
++            const auto clean = [](const float v) { return std::isfinite(v) && std::abs(v) > 1e-20f && std::abs(v) < 1e6f ? v : 0.0f; };
++            state->z[i][channel][0] = clean(z0);
++            state->z[i][channel][1] = clean(z1);
++        }
++    }
++
++    data.parent->products[output].data = reinterpret_cast<uint8_t *>(samples);
++}
++
++} // namespace ngs
+diff --git a/vita3k/ngs/src/modules/equalizer.cpp b/vita3k/ngs/src/modules/equalizer.cpp
+index 384d67cb..099320cc 100644
+--- a/vita3k/ngs/src/modules/equalizer.cpp
++++ b/vita3k/ngs/src/modules/equalizer.cpp
+@@ -15,23 +15,31 @@
+ // with this program; if not, write to the Free Software Foundation, Inc.,
+ // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
+ 
++#include <ngs/modules/biquad.h>
+ #include <ngs/modules/equalizer.h>
+-#include <util/log.h>
+ 
+ namespace ngs {
+ 
+ bool EqualizerModule::process(KernelState &kern, const MemState &mem, const SceUID thread_id, ModuleData &data, std::unique_lock<std::recursive_mutex> &scheduler_lock, std::unique_lock<std::mutex> &voice_lock) {
+-    if (!data.is_bypassed) {
+-        const SceNgsParamsDescriptor *desc = data.get_parameters<SceNgsParamsDescriptor>(mem);
+-        if (desc->id == SCE_NGS_PARAM_EQ_COEFF_STRUCT_ID || desc->id == SCE_NGS_PARAM_EQ_STRUCT_ID) {
+-            LOG_WARN_ONCE("Game is using unimplemented equalizer audio module");
+-        }
+-    }
++    // In the voices with several equalizers the first one is for the whole voice and the rest, one for each output
++    uint32_t before = 0;
++    for (uint32_t i = 0; i < data.index; i++)
++        before += data.parent->rack->modules[i] && data.parent->rack->modules[i]->module_id() == module_id();
++
++    SceNgsParamCoEff coeffs[SCE_NGS_MAX_EQ_FILTERS];
++    const uint32_t count = biquad_read(data, mem, coeffs);
+ 
+-    // Definitions with equalizers can have up to 4 outputs
+-    data.parent->products[1] = data.parent->products[0];
+-    data.parent->products[2] = data.parent->products[0];
+-    data.parent->products[3] = data.parent->products[0];
++    if (before == 0) {
++        if (count)
++            biquad_process(data, coeffs, count, 0);
++
++        // Definitions with equalizers can have up to 4 outputs
++        data.parent->products[1] = data.parent->products[0];
++        data.parent->products[2] = data.parent->products[0];
++        data.parent->products[3] = data.parent->products[0];
++    } else if (count) {
++        biquad_process(data, coeffs, count, std::min<uint32_t>(before - 1, MAX_VOICE_OUTPUT - 1));
++    }
+ 
+     return false;
+ }
+diff --git a/vita3k/ngs/src/modules/filter.cpp b/vita3k/ngs/src/modules/filter.cpp
+index a0e868c1..2636b598 100644
+--- a/vita3k/ngs/src/modules/filter.cpp
++++ b/vita3k/ngs/src/modules/filter.cpp
+@@ -15,21 +15,23 @@
+ // with this program; if not, write to the Free Software Foundation, Inc.,
+ // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
+ 
++#include <ngs/modules/biquad.h>
+ #include <ngs/modules/filter.h>
+-#include <util/log.h>
+ 
+ namespace ngs {
+ 
+ bool FilterModule::process(KernelState &kern, const MemState &mem, const SceUID thread_id, ModuleData &data, std::unique_lock<std::recursive_mutex> &scheduler_lock, std::unique_lock<std::mutex> &voice_lock) {
+-    if (!data.is_bypassed) {
+-        const SceNgsParamsDescriptor *desc = data.get_parameters<SceNgsParamsDescriptor>(mem);
+-        if (desc->id == SCE_NGS_FILTER_PARAMS_COEFF_STRUCT_ID || desc->id == SCE_NGS_FILTER_PARAMS_STRUCT_ID) {
+-            LOG_WARN_ONCE("Game is using unimplemented filter audio module");
+-        }
+-    }
++    // There are two filters in the voices that have them, one for each output
++    uint32_t before = 0;
++    for (uint32_t i = 0; i < data.index; i++)
++        before += data.parent->rack->modules[i] && data.parent->rack->modules[i]->module_id() == module_id();
+ 
+-    // Definitions with filters have 2 outputs
+-    data.parent->products[1] = data.parent->products[0];
++    if (before == 0)
++        data.parent->products[1] = data.parent->products[0];
++
++    SceNgsParamCoEff coeffs[1];
++    if (const uint32_t count = biquad_read(data, mem, coeffs))
++        biquad_process(data, coeffs, count, std::min<uint32_t>(before, 1));
+ 
+     return false;
+ }
 diff --git a/vita3k/nids/include/nids/nids.inc b/vita3k/nids/include/nids/nids.inc
 index 6d2385a4..edaaca96 100644
 --- a/vita3k/nids/include/nids/nids.inc
@@ -2035,7 +2409,7 @@ index 71772efc..3821ce82 100644
      cmd_img.config.color = fore_color;
      cmd_img.config.external_data_ref = external_ref;
 diff --git a/vita3k/renderer/include/renderer/gl/ring_buffer.h b/vita3k/renderer/include/renderer/gl/ring_buffer.h
-index f009a7f5..208c45ef 100644
+index f009a7f5..fe22ab85 100644
 --- a/vita3k/renderer/include/renderer/gl/ring_buffer.h
 +++ b/vita3k/renderer/include/renderer/gl/ring_buffer.h
 @@ -22,6 +22,7 @@
@@ -2046,32 +2420,28 @@ index f009a7f5..208c45ef 100644
  
  namespace renderer::gl {
  
-@@ -37,6 +38,12 @@ private:
+@@ -37,7 +38,6 @@ private:
      GLenum purpose_;
  
      void create_and_map();
-+#ifdef __EMSCRIPTEN__
-+    // WebGL has no persistent mapping: the data of each draw is gathered here and uploaded with flush()
-+    std::vector<std::uint8_t> gathered_;
-+    bool new_draw_ = true;
-+    bool dirty_ = false;
-+#endif
- 
+-
  public:
      explicit RingBuffer(GLenum purpose, const std::size_t capacity);
-@@ -51,6 +58,10 @@ public:
-     // previously by push
-     void draw_call_done();
- 
+     ~RingBuffer();
+@@ -45,7 +45,11 @@ public:
+     // Allocate new data from ring buffer, return offset of the data resided in the buffer
+     // In case the data is full, it will wait for fence to notify previous draw commands has finished on previous buffer part
+     // and then reset the cursor
 +#ifdef __EMSCRIPTEN__
-+    void flush();
++    std::pair<std::uint8_t *, std::size_t> allocate(const std::size_t data_size, const std::size_t alignment = 256);
++#else
+     std::pair<std::uint8_t *, std::size_t> allocate(const std::size_t data_size);
 +#endif
-+
-     GLint handle() const {
-         return buffer_[0];
-     }
+ 
+     // Notify the buffer that a draw call is done. This inserts a fence depends on the amount of data that has been consumed
+     // previously by push
 diff --git a/vita3k/renderer/include/renderer/gl/state.h b/vita3k/renderer/include/renderer/gl/state.h
-index 149c9687..ca605968 100644
+index 149c9687..e5995ae9 100644
 --- a/vita3k/renderer/include/renderer/gl/state.h
 +++ b/vita3k/renderer/include/renderer/gl/state.h
 @@ -132,6 +132,12 @@ struct GLState : public renderer::State {
@@ -2087,7 +2457,19 @@ index 149c9687..ca605968 100644
  
      // Does the driver expose GL_ARB_parallel_shader_compile (or its KHR variant)?
      bool support_parallel_shader_compile = false;
-@@ -220,6 +226,9 @@ struct GLState : public renderer::State {
+@@ -144,6 +150,11 @@ struct GLState : public renderer::State {
+     // Skip the GL status queries that would block the render thread. Only possible
+     // with GL_ARB_parallel_shader_compile.
+     bool defer_gl_status_checks = false;
++#ifdef __EMSCRIPTEN__
++    uint64_t web_image = 0; ///< images presented
++    bool web_poll = true; ///< ask for the programs in flight, once per image
++    std::map<Address, std::pair<uint64_t, uint64_t>> web_surfaces; ///< last two images that drew on each color surface
++#endif
+ 
+     // Programs whose linking is in flight, polled from the render thread.
+     std::vector<PendingProgram> pending_programs;
+@@ -220,6 +231,9 @@ struct GLState : public renderer::State {
          return !pending_readbacks.empty();
      }
      void complete_readbacks(MemState &mem, bool wait) override;
@@ -2110,11 +2492,259 @@ index 4d510fca..b8185ba1 100644
      // created is set when the copy was (re)made and still has the default sampling parameters
      GLuint retrieve_srgb_copy(GLuint texture, bool *created = nullptr);
      // the sRGB view of a surface texture, or 0
+diff --git a/vita3k/renderer/include/renderer/gl/types.h b/vita3k/renderer/include/renderer/gl/types.h
+index fa05c89f..c2040005 100644
+--- a/vita3k/renderer/include/renderer/gl/types.h
++++ b/vita3k/renderer/include/renderer/gl/types.h
+@@ -82,6 +82,9 @@ struct PendingProgram {
+     SharedGLObject program;
+     SharedGLObject frag_shader;
+     SharedGLObject vert_shader;
++#ifdef __EMSCRIPTEN__
++    uint64_t web_image = ~uint64_t{ 0 }; ///< image that asked for it, or none if it was prepared at boot
++#endif
+ };
+ 
+ struct ShaderTranslation;
+diff --git a/vita3k/renderer/src/batch.cpp b/vita3k/renderer/src/batch.cpp
+index 1bc56b8a..3f8dfebc 100644
+--- a/vita3k/renderer/src/batch.cpp
++++ b/vita3k/renderer/src/batch.cpp
+@@ -280,9 +280,14 @@ static void render_loop(renderer::State &state, DisplayState &display, GxmState
+ 
+     renderer::mark_renderer_thread();
+     if (state.precompile_requested) {
++#ifdef __EMSCRIPTEN__
++        // the app has its own loading screen
++        std::shared_ptr<overlay::shader_precompile_progress> progress_overlay;
++#else
+         auto progress_overlay = state.overlay_manager
+             ? state.overlay_manager->create<overlay::shader_precompile_progress>()
+             : std::shared_ptr<overlay::shader_precompile_progress>();
++#endif
+ 
+         if (progress_overlay && !state.precompile_bg_path.empty()) {
+             auto bg = std::make_unique<overlay::image_info>(state.precompile_bg_path);
+diff --git a/vita3k/renderer/src/gl/compile_program.cpp b/vita3k/renderer/src/gl/compile_program.cpp
+index 2832da0a..be923338 100644
+--- a/vita3k/renderer/src/gl/compile_program.cpp
++++ b/vita3k/renderer/src/gl/compile_program.cpp
+@@ -36,6 +36,13 @@
+ #include <thread>
+ #include <vector>
+ 
++#ifdef __EMSCRIPTEN__
++#include <emscripten.h>
++namespace renderer {
++extern double web_ms_link;
++}
++#endif
++
+ namespace renderer::gl {
+ // AMD reads every sampler of a SPIR-V program from the 2D texture bound to its unit, and draws black
+ // what a SPIR-V program stores through shader interlock (RX 9070 XT): such programs are built from GLSL there
+@@ -224,6 +231,12 @@ static bool finalize_program(const PendingProgram &pending) {
+ 
+ // Link and wait for the result, for the paths where blocking is acceptable.
+ static SharedGLObject link_program_sync(ProgramCache &program_cache, const SharedGLObject &frag_shader, const SharedGLObject &vert_shader, const ProgramHashes &hashes) {
++#ifdef __EMSCRIPTEN__
++    struct Timer {
++        double start = emscripten_get_now();
++        ~Timer() { web_ms_link += emscripten_get_now() - start; }
++    } timer;
++#endif
+     SharedGLObject program = link_program(frag_shader, vert_shader);
+     if (!program) {
+         return SharedGLObject();
+@@ -257,6 +270,20 @@ static SharedGLObject get_or_compile_source(GLState &renderer, ShaderCache &cach
+     return obj;
+ }
+ 
++#ifdef __EMSCRIPTEN__
++// Waits for the link if it is not done yet
++static void finish_pending(GLState &renderer, std::vector<PendingProgram>::iterator it) {
++    const PendingProgram pending = std::move(*it);
++    renderer.pending_programs.erase(it);
++    if (finalize_program(pending))
++        renderer.program_cache[pending.hashes] = { pending.program, ProgramStatus::Ready };
++    else {
++        LOG_CRITICAL("Failed to link program asynchronously");
++        renderer.program_cache[pending.hashes] = { SharedGLObject(), ProgramStatus::Failed };
++    }
++}
++#endif
++
+ void GLState::poll_pending_programs() {
+     if (compile_worker && !worker_programs.empty()) {
+         for (const uint64_t id : compile_worker->take_done()) {
+@@ -280,6 +307,24 @@ void GLState::poll_pending_programs() {
+     if (pending_programs.empty())
+         return;
+ 
++#ifdef __EMSCRIPTEN__
++    // In order, since the browser compiles them in order, and only a few per image: the first draw
++    // of each new program also makes the driver work
++    const double poll_start = emscripten_get_now();
++    for (int count = 0; count < 8 && !pending_programs.empty() && emscripten_get_now() - poll_start < 4; count++) {
++        const PendingProgram &pending = pending_programs.front();
++        const bool at_boot = pending.web_image == ~uint64_t{ 0 };
++        // Without the extension there is no way to ask: a few images of margin
++        GLint completed = !support_parallel_shader_compile && (at_boot ? count == 0 : web_image - pending.web_image > 3);
++        if (support_parallel_shader_compile)
++            glGetProgramiv(pending.program->get(), GL_COMPLETION_STATUS_ARB, &completed);
++        if (completed == GL_FALSE && (at_boot || web_image - pending.web_image < 300))
++            return;
++        finish_pending(*this, pending_programs.begin());
++    }
++    return;
++#endif
++
+     for (auto it = pending_programs.begin(); it != pending_programs.end();) {
+         GLint completed = GL_FALSE;
+         glGetProgramiv(it->program->get(), GL_COMPLETION_STATUS_ARB, &completed);
+@@ -683,12 +728,21 @@ void pre_compile_programs(GLState &renderer, const std::vector<ShadersHash> &has
+         pending_shaders.push_back({ hash, std::move(shader), type });
+     };
+ 
++#ifdef __EMSCRIPTEN__
++    // The game does not wait forever: what is left goes on compiling while it starts
++    const double load_start = emscripten_get_now();
++#endif
++
+     // Loading: read the shaders, or translate them again, and hand them to the driver
+     const int load_total = static_cast<int>(shaders_to_load.size());
+     report(Stage::Loading, 0, load_total);
+     for (int i = 0; i < load_total; i++) {
+         if (renderer.render_abort.load(std::memory_order_relaxed))
+             return;
++#ifdef __EMSCRIPTEN__
++        if (emscripten_get_now() - load_start > 3000)
++            break;
++#endif
+         const ShaderToLoad &shader = shaders_to_load[i];
+         queue_shader(shader.program_hash, shader.depth_replacement, shader.type);
+         report(Stage::Loading, i + 1, load_total);
+@@ -772,9 +826,38 @@ void pre_compile_programs(GLState &renderer, const std::vector<ShadersHash> &has
+         glLinkProgram(program->get());
+         pending_links.push_back({ hash, std::move(program), frag_it->second, vert_it->second });
+         link_finished.push_back(false);
++#ifdef __EMSCRIPTEN__
++        continue;
++#endif
+         poll_links();
+     }
+ 
++#ifdef __EMSCRIPTEN__
++    size_t next_link = 0;
++    for (; next_link < pending_links.size(); next_link++) {
++        const auto &[hash, program, frag, vert] = pending_links[next_link];
++        GLint completed = GL_FALSE;
++        while (completed == GL_FALSE && emscripten_get_now() - load_start < 3000) {
++            glGetProgramiv(program->get(), renderer.support_parallel_shader_compile ? GL_COMPLETION_STATUS_ARB : GL_LINK_STATUS, &completed);
++            if (completed == GL_FALSE)
++                std::this_thread::sleep_for(std::chrono::milliseconds(4));
++        }
++        if (completed == GL_FALSE)
++            break;
++        if (finalize_program({ get_program_hashes(hash), program, frag, vert })) {
++            renderer.program_cache[get_program_hashes(hash)] = { program, ProgramStatus::Ready };
++            renderer.programs_count_pre_compiled++;
++        }
++    }
++    for (; next_link < pending_links.size(); next_link++) {
++        const auto &[hash, program, frag, vert] = pending_links[next_link];
++        renderer.program_cache[get_program_hashes(hash)] = { program, ProgramStatus::Compiling };
++        renderer.pending_programs.push_back({ get_program_hashes(hash), program, frag, vert });
++    }
++    LOG_INFO("Prepared {} programs, {} still compiling", renderer.programs_count_pre_compiled, renderer.pending_programs.size());
++    return;
++#endif
++
+     while (links_finished < pending_links.size()) {
+         if (renderer.render_abort.load(std::memory_order_relaxed))
+             return;
+@@ -849,6 +932,12 @@ static SharedGLObject get_or_compile_shader(const SceGxmProgram *program, const
+ // A program that started compiling for a draw that could be dropped, and is now needed by one that
+ // cannot be. Gives up after a while, the draw is then dropped like the others.
+ static void wait_for_program(GLState &renderer, const ProgramHashes &hashes) {
++#ifdef __EMSCRIPTEN__
++    const auto pending = std::ranges::find(renderer.pending_programs, hashes, &PendingProgram::hashes);
++    if (pending != renderer.pending_programs.end())
++        finish_pending(renderer, pending);
++    return;
++#endif
+     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+     while (std::chrono::steady_clock::now() < deadline) {
+         const auto it = renderer.program_cache.find(hashes);
+@@ -911,7 +1000,17 @@ SharedGLObject compile_program(GLState &renderer, GLContext &context, const GxmR
+ 
+     // Draws with effects that cannot be dropped wait for their program instead of being skipped while
+     // it compiles: mask updates, stores to guest memory and passes that only write depth or stencil
+-    const bool synchronous = maskupdate || may_store_to_memory(state, mem) || (state.skip_color_output && may_write_depth_stencil(state));
++    bool synchronous = maskupdate || may_store_to_memory(state, mem) || (state.skip_color_output && may_write_depth_stencil(state));
++#ifdef __EMSCRIPTEN__
++    // An image that is not drawn over and over (a portrait, a blurred background) would keep the hole
++    auto &[last_image, previous_image] = renderer.web_surfaces[state.color_surface.data.address()];
++    if (last_image != renderer.web_image) {
++        previous_image = last_image;
++        last_image = renderer.web_image;
++    }
++    if (renderer.web_image - previous_image > 3)
++        synchronous = true;
++#endif
+     if (synchronous)
+         wait_for_program(renderer, hashes);
+ 
+@@ -1039,6 +1138,9 @@ SharedGLObject compile_program(GLState &renderer, GLContext &context, const GxmR
+     // The shaders are kept alive by the pending entry until then.
+     renderer.program_cache[hashes] = { program, ProgramStatus::Compiling };
+     renderer.pending_programs.push_back({ hashes, program, fragment_shader, vertex_shader });
++#ifdef __EMSCRIPTEN__
++    renderer.pending_programs.back().web_image = renderer.web_image;
++#endif
+ 
+     if (is_compiling)
+         *is_compiling = true;
 diff --git a/vita3k/renderer/src/gl/draw.cpp b/vita3k/renderer/src/gl/draw.cpp
-index e84695b2..a0f94f86 100644
+index e84695b2..bc41f930 100644
 --- a/vita3k/renderer/src/gl/draw.cpp
 +++ b/vita3k/renderer/src/gl/draw.cpp
-@@ -395,7 +395,17 @@ void draw(GLState &renderer, GLContext &context, const FeatureState &features, S
+@@ -34,6 +34,7 @@
+ #include <spdlog/fmt/bin_to_hex.h>
+ 
+ #include <bit>
++#include <utility>
+ #include <cmath>
+ 
+ namespace renderer::gl {
+@@ -140,8 +141,14 @@ void draw(GLState &renderer, GLContext &context, const FeatureState &features, S
+     renderer.apply_async_compilation();
+ 
+     // Links already in flight are still polled after the setting is turned off
++#ifdef __EMSCRIPTEN__
++    // Each question to the browser is a round trip to another process: once per image is enough
++    if (std::exchange(renderer.web_poll, false) && !renderer.pending_programs.empty())
++        renderer.poll_pending_programs();
++#else
+     if (renderer.defer_gl_status_checks || renderer.compile_worker || !renderer.pending_programs.empty())
+         renderer.poll_pending_programs();
++#endif
+ 
+     const SceGxmVertexProgram &gxm_vertex_program = *context.record.vertex_program.get(mem);
+     const auto &vert_hash = gxm_vertex_program.renderer_data->hash;
+@@ -371,7 +378,11 @@ void draw(GLState &renderer, GLContext &context, const FeatureState &features, S
+         }
+     };
+ 
++#ifdef __EMSCRIPTEN__
++    std::pair<std::uint8_t *, std::size_t> index_gpu_ptr = context.index_stream_ring_buffer.allocate(index_buffer_size, index_size);
++#else
+     std::pair<std::uint8_t *, std::size_t> index_gpu_ptr = context.index_stream_ring_buffer.allocate(index_buffer_size);
++#endif
+     if (!index_gpu_ptr.first) {
+         LOG_ERROR("Failed to allocate index stream ring buffer data from GPU!");
+         restore_state();
+@@ -395,7 +406,17 @@ void draw(GLState &renderer, GLContext &context, const FeatureState &features, S
          mode = GL_TRIANGLES;
          count = upload_count;
      } else {
@@ -2133,7 +2763,7 @@ index e84695b2..a0f94f86 100644
      }
      glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, context.index_stream_ring_buffer.handle());
  
-@@ -426,7 +436,15 @@ void draw(GLState &renderer, GLContext &context, const FeatureState &features, S
+@@ -426,7 +447,15 @@ void draw(GLState &renderer, GLContext &context, const FeatureState &features, S
              color_synced = true;
          }
      }
@@ -2149,17 +2779,11 @@ index e84695b2..a0f94f86 100644
          if (features.support_texture_barrier) {
              glTextureBarrier();
          } else {
-@@ -457,6 +475,16 @@ void draw(GLState &renderer, GLContext &context, const FeatureState &features, S
+@@ -457,6 +486,10 @@ void draw(GLState &renderer, GLContext &context, const FeatureState &features, S
          glBeginQuery(GL_SAMPLES_PASSED, visibility_query);
      }
  
 +#ifdef __EMSCRIPTEN__
-+    context.vertex_stream_ring_buffer.flush();
-+    context.vertex_uniform_stream_ring_buffer.flush();
-+    context.fragment_uniform_stream_ring_buffer.flush();
-+    context.vertex_info_uniform_buffer.flush();
-+    context.fragment_info_uniform_buffer.flush();
-+    context.index_stream_ring_buffer.flush();
 +    base_vertex = 0;
 +#endif
 +
@@ -2167,7 +2791,7 @@ index e84695b2..a0f94f86 100644
      if (order_primitives) {
          const std::size_t per_primitive = mode == GL_POINTS ? 1 : (mode == GL_LINES ? 2 : 3);
 diff --git a/vita3k/renderer/src/gl/renderer.cpp b/vita3k/renderer/src/gl/renderer.cpp
-index 156b473e..4bc62f6a 100644
+index 156b473e..66c885cb 100644
 --- a/vita3k/renderer/src/gl/renderer.cpp
 +++ b/vita3k/renderer/src/gl/renderer.cpp
 @@ -292,6 +292,9 @@ bool create(std::unique_ptr<State> &state, const Config &config) {
@@ -2180,7 +2804,21 @@ index 156b473e..4bc62f6a 100644
      if (gl_state.features.direct_fragcolor) {
          LOG_INFO("Your GPU supports direct access to last fragment color. Your performance with programmable blending games will be optimized.");
      } else if (gl_state.features.support_shader_interlock) {
-@@ -452,6 +455,114 @@ bool create(GLState &state, std::unique_ptr<RenderTarget> &rt, const SceGxmRende
+@@ -306,6 +309,13 @@ bool create(std::unique_ptr<State> &state, const Config &config) {
+         LOG_WARN("Consider updating your graphics drivers or upgrading your GPU.");
+     }
+ 
++#ifdef __EMSCRIPTEN__
++    // WebGL has no call to choose the number of threads. Without translation threads, new shaders are
++    // translated here, but nobody waits for the browser to compile and link them.
++    gl_state.defer_gl_status_checks = true;
++    if (true) {
++    } else
++#endif
+     if (gl_state.support_parallel_shader_compile) {
+         using MaxShaderCompilerThreadsProc = void (*)(GLuint);
+ 
+@@ -452,6 +462,114 @@ bool create(GLState &state, std::unique_ptr<RenderTarget> &rt, const SceGxmRende
      return true;
  }
  
@@ -2295,7 +2933,7 @@ index 156b473e..4bc62f6a 100644
  bool create(std::unique_ptr<FragmentProgram> &fp, GLState &state, const SceGxmProgram &program, const SceGxmBlendInfo *blend) {
      R_PROFILE(__func__);
  
-@@ -472,6 +583,15 @@ bool create(std::unique_ptr<FragmentProgram> &fp, GLState &state, const SceGxmPr
+@@ -472,6 +590,15 @@ bool create(std::unique_ptr<FragmentProgram> &fp, GLState &state, const SceGxmPr
          frag_program_gl->alpha_src = translate_blend_factor(blend->alphaSrc);
          frag_program_gl->alpha_dst = translate_blend_factor(blend->alphaDst);
      }
@@ -2311,7 +2949,7 @@ index 156b473e..4bc62f6a 100644
  
      return true;
  }
-@@ -975,7 +1095,47 @@ GLuint GLState::get_downscale_framebuffer(uint32_t width, uint32_t height, GLenu
+@@ -975,7 +1102,47 @@ GLuint GLState::get_downscale_framebuffer(uint32_t width, uint32_t height, GLenu
      return target.framebuffer;
  }
  
@@ -2359,7 +2997,7 @@ index 156b473e..4bc62f6a 100644
      while (!pending_readbacks.empty()) {
          PendingReadback &readback = pending_readbacks.front();
  
-@@ -991,6 +1151,17 @@ void GLState::complete_readbacks(MemState &mem, bool wait) {
+@@ -991,6 +1158,17 @@ void GLState::complete_readbacks(MemState &mem, bool wait) {
              glDeleteSync(readback.fence);
          }
  
@@ -2377,7 +3015,18 @@ index 156b473e..4bc62f6a 100644
          if (!readback.visibility.empty()) {
              // same results as the Vulkan reduction: samples are summed with INCREMENT, SET only writes 1 when visible
              std::map<Address, uint32_t> results;
-@@ -1543,6 +1714,15 @@ void GLState::cleanup() {
+@@ -1240,6 +1418,10 @@ void GLState::render_frame(DisplayState &display, const GxmState &gxm, MemState
+         save_shaders_cache_hashs(*this, shaders_cache_hashs);
+         shaders_cache_hashs_dirty = false;
+     }
++#ifdef __EMSCRIPTEN__
++    web_image++;
++    web_poll = true;
++#endif
+ 
+     if (last_scene_context)
+         last_scene_context->invalidate_host_bindings();
+@@ -1543,6 +1725,15 @@ void GLState::cleanup() {
          }
      }
      pending_readbacks.clear();
@@ -2394,45 +3043,36 @@ index 156b473e..4bc62f6a 100644
          glDeleteQueries(static_cast<GLsizei>(free_visibility_queries.size()), free_visibility_queries.data());
      free_visibility_queries.clear();
 diff --git a/vita3k/renderer/src/gl/ring_buffer.cpp b/vita3k/renderer/src/gl/ring_buffer.cpp
-index 306044b0..70ddaaf4 100644
+index 306044b0..f5c967e6 100644
 --- a/vita3k/renderer/src/gl/ring_buffer.cpp
 +++ b/vita3k/renderer/src/gl/ring_buffer.cpp
-@@ -32,6 +32,34 @@ RingBuffer::RingBuffer(GLenum purpose, const std::size_t capacity)
+@@ -32,6 +32,25 @@ RingBuffer::RingBuffer(GLenum purpose, const std::size_t capacity)
      buffer_.init(glGenBuffers, glDeleteBuffers);
  }
  
 +#ifdef __EMSCRIPTEN__
 +RingBuffer::~RingBuffer() = default;
 +
-+std::pair<std::uint8_t *, std::size_t> RingBuffer::allocate(const std::size_t data_size) {
-+    if (new_draw_) {
-+        new_draw_ = false;
-+        cursor_ = 0;
-+    }
-+    const std::size_t offset = align(cursor_, 256);
-+    cursor_ = align(offset + data_size, 16);
-+    if (gathered_.size() < cursor_)
-+        gathered_.resize(align(cursor_ + cursor_ / 2, 4096));
-+    dirty_ = true;
-+    return std::make_pair(gathered_.data() + offset, offset);
++// The memory of the buffer lives in the layer over WebGL, which uploads the data of many draws at once
++extern "C" {
++void *pv_gl_reserva(unsigned buffer, unsigned target, std::size_t size, std::size_t alignment, std::size_t *offset);
++void pv_gl_dibujo_hecho();
 +}
 +
-+void RingBuffer::flush() {
-+    if (!dirty_)
-+        return;
-+    dirty_ = false;
-+    glBindBuffer(purpose_, buffer_[0]);
-+    glBufferData(purpose_, static_cast<GLsizeiptr>(cursor_), gathered_.data(), GL_STREAM_DRAW);
++std::pair<std::uint8_t *, std::size_t> RingBuffer::allocate(const std::size_t data_size, const std::size_t alignment) {
++    std::size_t offset = 0;
++    void *data = pv_gl_reserva(buffer_[0], purpose_, data_size, alignment, &offset);
++    return std::make_pair(static_cast<std::uint8_t *>(data), offset);
 +}
 +
 +void RingBuffer::draw_call_done() {
-+    new_draw_ = true;
++    pv_gl_dibujo_hecho();
 +}
 +#else
  RingBuffer::~RingBuffer() {
      if (base_) {
          glBindBuffer(purpose_, buffer_[0]);
-@@ -86,5 +114,6 @@ void RingBuffer::draw_call_done() {
+@@ -86,5 +105,6 @@ void RingBuffer::draw_call_done() {
          safe_segment_consumed_fence_.insert();
      }
  }
@@ -2492,6 +3132,53 @@ index 493f58ff..fbc12b1c 100644
      } else {
          glFramebufferTexture(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, attach_handle, 0);
      }
+diff --git a/vita3k/renderer/src/gl/sync_state.cpp b/vita3k/renderer/src/gl/sync_state.cpp
+index ca176af1..361c7e87 100644
+--- a/vita3k/renderer/src/gl/sync_state.cpp
++++ b/vita3k/renderer/src/gl/sync_state.cpp
+@@ -36,6 +36,14 @@
+ #include <bit>
+ #include <cmath>
+ #include <cstring>
++#include <numeric>
++
++#ifdef __EMSCRIPTEN__
++#include <emscripten.h>
++namespace renderer {
++extern double web_ms_texture;
++}
++#endif
+ 
+ namespace renderer::gl {
+ 
+@@ -680,7 +688,13 @@ void sync_texture(GLState &state, GLContext &context, MemState &mem, std::size_t
+     } else {
+         state.complete_readbacks_overlapping(mem, data_addr, data_addr + renderer::texture::texture_source_size(texture));
+         if (config.texture_cache) {
++#ifdef __EMSCRIPTEN__
++            const double texture_start = emscripten_get_now();
++#endif
+             state.texture_cache.cache_and_bind_texture(texture, mem);
++#ifdef __EMSCRIPTEN__
++            web_ms_texture += emscripten_get_now() - texture_start;
++#endif
+         } else {
+             texture::bind_texture_without_cache(state.texture_cache, texture, mem);
+         }
+@@ -918,7 +932,13 @@ void sync_vertex_streams_and_attributes(const GLState &renderer, GLContext &cont
+     for (std::size_t i = 0; i < SCE_GXM_MAX_VERTEX_STREAMS; i++) {
+         if (state.vertex_streams[i].data) {
+             const std::uint8_t *data = state.vertex_streams[i].data.get(mem);
++#ifdef __EMSCRIPTEN__
++            // starting at a multiple of the stride, the next draw can move its indices instead of its pointers
++            const std::size_t stride = glvert->stream_strides[i];
++            std::pair<std::uint8_t *, std::size_t> result = context.vertex_stream_ring_buffer.allocate(state.vertex_streams[i].size, stride ? std::lcm<std::size_t>(stride, 4) : 4);
++#else
+             std::pair<std::uint8_t *, std::size_t> result = context.vertex_stream_ring_buffer.allocate(state.vertex_streams[i].size);
++#endif
+             if (!result.first) {
+                 LOG_ERROR("Failed to allocate vertex stream data from GPU!");
+             } else {
 diff --git a/vita3k/renderer/src/renderer.cpp b/vita3k/renderer/src/renderer.cpp
 index d0d23f3b..42794fc0 100644
 --- a/vita3k/renderer/src/renderer.cpp
@@ -2513,6 +3200,39 @@ index d0d23f3b..42794fc0 100644
  NoCpuReadSync::NoCpuReadSync() {
      ++cpu_read_sync_suppressed;
  }
+diff --git a/vita3k/renderer/src/shaders.cpp b/vita3k/renderer/src/shaders.cpp
+index 07a3e70e..cf35aa8d 100644
+--- a/vita3k/renderer/src/shaders.cpp
++++ b/vita3k/renderer/src/shaders.cpp
+@@ -15,6 +15,9 @@
+ // with this program; if not, write to the Free Software Foundation, Inc.,
+ // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
+ 
++#ifdef __EMSCRIPTEN__
++#include <emscripten.h>
++#endif
+ #include <renderer/shaders.h>
+ 
+ #include <renderer/vulkan/state.h>
+@@ -397,7 +400,18 @@ static shader::GeneratedShader load_shader_generic(shader::Target target, const
+     return source;
+ }
+ 
++#ifdef __EMSCRIPTEN__
++// milliseconds spent translating shaders and waiting for the driver to link them
++double web_ms_translate = 0, web_ms_link = 0, web_ms_texture = 0;
++#endif
++
+ std::string load_glsl_shader(const SceGxmProgram &program, const FeatureState &features, const shader::Hints &hints, bool maskupdate, const fs::path &shader_cache_path, const fs::path &shader_log_path, const std::string &shader_version, bool shader_cache) {
++#ifdef __EMSCRIPTEN__
++    struct Timer {
++        double start = emscripten_get_now();
++        ~Timer() { web_ms_translate += emscripten_get_now() - start; }
++    } timer;
++#endif
+     SceGxmProgramType program_type = program.get_type();
+ 
+     auto shader_type_to_str = [](SceGxmProgramType type) {
 diff --git a/vita3k/shader/include/shader/spirv_recompiler.h b/vita3k/shader/include/shader/spirv_recompiler.h
 index 6fb7367f..94b89861 100644
 --- a/vita3k/shader/include/shader/spirv_recompiler.h
