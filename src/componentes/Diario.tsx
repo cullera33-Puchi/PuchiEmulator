@@ -9,6 +9,7 @@ import type { EntradaDiario, Juego } from '../lib/almacen'
 import { ESTADOS, NOMBRE_ESTADO, resumenEstados } from '../lib/biblioteca'
 import {
   ajustarNota,
+  cambiarFecha,
   cambiarFinal,
   jugandoAhora,
   marcarJugando,
@@ -23,7 +24,7 @@ import {
   type FiltroDiario,
   type Final,
 } from '../lib/diario'
-import { duracionCorta } from '../lib/estadisticas'
+import { claveDia, duracionCorta } from '../lib/estadisticas'
 import { cuandoCorto, plural } from '../lib/formato'
 import { registrar } from '../lib/registro'
 import { CONSOLAS_APP, consolaDe, SISTEMAS, type Sistema } from '../lib/sistemas'
@@ -51,6 +52,8 @@ function EditorNota({ entrada, enBiblioteca, alCambiar, alCerrar }: { entrada: E
   const { avisar } = useInterfaz()
   const [nota, setNota] = useState<number | undefined>(entrada.nota)
   const [estado, setEstado] = useState<Final>(entrada.estado)
+  const [dia, setDia] = useState(claveDia(entrada.fecha))
+  const hoy = claveDia(Date.now())
   const pendiente = useRef<{ nota: number | undefined } | null>(null)
   const reloj = useRef<number | undefined>(undefined)
   const avisarCambio = useRef(alCambiar)
@@ -84,6 +87,16 @@ function EditorNota({ entrada, enBiblioteca, alCambiar, alCerrar }: { entrada: E
     setEstado(e)
     await cambiarFinal(entrada.id, e)
     registrar('info', 'Estado del juego cambiado', { estado: e, desde: 'diario' })
+    await alCambiar()
+  }
+
+  /** El día elegido, a mediodía: un cambio de hora no lo lleva a otro día. Vacío o a medias, no se guarda */
+  const cambiarDia = async (v: string) => {
+    setDia(v)
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v)
+    if (!m || v > hoy || Number(m[1]) < 1980) return
+    await cambiarFecha(entrada.id, new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12).getTime())
+    registrar('info', 'Fecha del diario cambiada')
     await alCambiar()
   }
 
@@ -132,6 +145,11 @@ function EditorNota({ entrada, enBiblioteca, alCambiar, alCerrar }: { entrada: E
       <p className="mt-2 text-center texto-13 text-zinc-500">De 0 a 10, de cuarto en cuarto de punto.</p>
 
       <div className="lista mt-6">
+        <label className="fila justify-between gap-3">
+          <span>{estado === 'terminado' ? 'Terminado el' : 'Abandonado el'}</span>
+          <input type="date" value={dia} max={hoy} onChange={(e) => void cambiarDia(e.target.value)} aria-label="Fecha" className="min-w-0 bg-transparent text-right text-zinc-500 outline-none" />
+        </label>
+        <div className="separador" />
         <button className="fila text-acento disabled:opacity-40 dark:text-acento-oscuro" disabled={nota === undefined} onClick={() => poner(undefined)}>
           Quitar la nota
         </button>
@@ -164,7 +182,24 @@ function Caratula({ sistema, imagen }: { sistema: Sistema; imagen?: string }) {
   )
 }
 
-const nombreConsola = (s: Sistema) => CONSOLAS_APP[consolaDe(s)].nombre
+export const nombreConsola = (s: Sistema) => CONSOLAS_APP[consolaDe(s)].nombre
+
+/** Lo jugado a un juego para una línea: «32 h», o nada con menos de un minuto */
+export const tiempo = (ms = 0) => (ms >= 60_000 ? duracionCorta(ms) : '')
+
+/** Un juego terminado o abandonado, con su nota o «Poner nota»; al tocarlo se abre su hoja */
+export function FilaAcabado({ entrada: e, imagen, detalle, alTocar }: { entrada: EntradaDiario; imagen?: string; detalle: string[]; alTocar: () => void }) {
+  return (
+    <button className="flex w-full items-center gap-3 py-2 text-left" data-testid="fila-diario" onClick={alTocar}>
+      <Caratula sistema={e.sistema} imagen={imagen} />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate texto-15">{e.nombre || 'Juego sin nombre'}</span>
+        <span className="block truncate texto-12 text-zinc-500">{detalle.filter(Boolean).join(', ')}</span>
+      </span>
+      {e.nota === undefined ? <span className="shrink-0 texto-15 text-acento dark:text-acento-oscuro">Poner nota</span> : <EtiquetaNota nota={e.nota} />}
+    </button>
+  )
+}
 
 /** Cuántos de «Probando» y del diario se ven antes de «Ver los N» */
 const A_LA_VISTA = 6
@@ -195,7 +230,7 @@ function JugandoAhora({ juegos, caratulas, tiempos, ahora, alCambiar }: Omit<Pro
         <Caratula sistema={j.sistema} imagen={caratulas.get(j.id)} />
         <div className="min-w-0 flex-1">
           <p className="truncate texto-15">{j.nombre}</p>
-          <p className="truncate texto-12 text-zinc-500">{[nombreConsola(j.sistema), ms >= 60_000 ? duracionCorta(ms) : '', j.ultimaVez ? cuandoCorto(j.ultimaVez, ahora) : 'sin abrir'].filter(Boolean).join(', ')}</p>
+          <p className="truncate texto-12 text-zinc-500">{[nombreConsola(j.sistema), tiempo(ms), j.ultimaVez ? cuandoCorto(j.ultimaVez, ahora) : 'sin abrir'].filter(Boolean).join(', ')}</p>
         </div>
         <Interruptor activo={marcado} alCambiar={(si) => void marcar(j, si)} etiqueta={`Jugando a ${j.nombre}`} />
       </div>
@@ -231,7 +266,7 @@ const FILTROS: [FiltroDiario, string][] = [
   ['abandonado', 'Abandonados'],
 ]
 
-function DiarioJuegos({ juegos, diario, caratulas, ahora, alCambiar }: Omit<Props, 'tiempos'>) {
+function DiarioJuegos({ juegos, diario, caratulas, tiempos, ahora, alCambiar }: Props) {
   const [filtro, setFiltro] = useState<FiltroDiario>('todos')
   const [todos, setTodos] = useState(false)
   const [abierta, setAbierta] = useState<string | null>(null)
@@ -262,16 +297,13 @@ function DiarioJuegos({ juegos, diario, caratulas, ahora, alCambiar }: Omit<Prop
               </div>
             )}
             {visibles.map((e) => (
-              <button key={e.id} className="flex w-full items-center gap-3 py-2 text-left" data-testid="fila-diario" onClick={() => setAbierta(e.id)}>
-                <Caratula sistema={e.sistema} imagen={caratulas.get(e.id)} />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate texto-15">{e.nombre || 'Juego sin nombre'}</span>
-                  <span className="block truncate texto-12 text-zinc-500">
-                    {[`${NOMBRE_ESTADO[e.estado]} ${cuandoCorto(e.fecha, ahora)}`, nombreConsola(e.sistema), enBiblioteca.has(e.id) ? '' : 'ya no está en la biblioteca'].filter(Boolean).join(', ')}
-                  </span>
-                </span>
-                {e.nota === undefined ? <span className="shrink-0 texto-15 text-acento dark:text-acento-oscuro">Poner nota</span> : <EtiquetaNota nota={e.nota} />}
-              </button>
+              <FilaAcabado
+                key={e.id}
+                entrada={e}
+                imagen={caratulas.get(e.id)}
+                detalle={[`${NOMBRE_ESTADO[e.estado]} ${cuandoCorto(e.fecha, ahora)}`, tiempo(tiempos.get(e.id)), nombreConsola(e.sistema), enBiblioteca.has(e.id) ? '' : 'ya no está en la biblioteca']}
+                alTocar={() => setAbierta(e.id)}
+              />
             ))}
             {lista.length > A_LA_VISTA && (
               <button className="boton-texto mt-1" onClick={() => setTodos(!todos)}>
@@ -311,7 +343,7 @@ export function MisJuegos(p: Props) {
   return (
     <div data-testid="mis-juegos">
       <JugandoAhora juegos={p.juegos} caratulas={p.caratulas} tiempos={p.tiempos} ahora={p.ahora} alCambiar={p.alCambiar} />
-      <DiarioJuegos juegos={p.juegos} diario={p.diario} caratulas={p.caratulas} ahora={p.ahora} alCambiar={p.alCambiar} />
+      <DiarioJuegos juegos={p.juegos} diario={p.diario} caratulas={p.caratulas} tiempos={p.tiempos} ahora={p.ahora} alCambiar={p.alCambiar} />
       {p.juegos.length > 0 && <Coleccion juegos={p.juegos} />}
     </div>
   )

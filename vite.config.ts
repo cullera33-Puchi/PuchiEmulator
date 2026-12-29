@@ -66,8 +66,8 @@ export default defineConfig({
         rollupFormat: 'iife',
         // Toda la app, núcleos incluidos, queda en el iPhone para jugar sin conexión
         globPatterns: ['**/*.{js,css,html,svg,png,webmanifest,wasm}'],
-        // La prueba de GameCube (public/pruebas) y el programa de Windows no se guardan en el iPhone: se abren con conexión
-        globIgnores: ['**/novedades.json', '**/pruebas/**', '**/windows/**'],
+        // El programa de Windows no se guarda en el iPhone: se abre con conexión
+        globIgnores: ['**/novedades.json', '**/windows/**'],
         // El de PSP, con sus fuentes de letra, pesa unos 21 MB (v0.88.0)
         maximumFileSizeToCacheInBytes: 24 * 1024 * 1024,
       },

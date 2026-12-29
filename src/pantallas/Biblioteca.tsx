@@ -1,17 +1,18 @@
 /**
- * Biblioteca de una consola: sus juegos en cuadrícula con las carátulas, con búsqueda, orden
- * (recientes, nombre o más jugados) y los favoritos primero (v0.14.0).
+ * Biblioteca de una consola: sus juegos en cuadrícula o en lista (v0.178.0), con búsqueda, seis órdenes en los dos sentidos
+ * (`ORDENES`) y los favoritos primero (v0.14.0). El orden y la vista valen para todas las consolas.
  * Es una pantalla apilada sobre el inicio («‹ Consolas» o deslizar desde el borde para volver).
  * Tocar un juego lo abre donde se dejó (si hay estado «auto»); mantenerlo pulsado o tocar «…» abre
  * sus opciones (`useOpcionesJuego`, las mismas que en el inicio desde la v0.86.0).
  */
-import { Check, ChevronLeft, ChevronRight, Ellipsis, Gamepad2, Images, Plus, Search, Star, X } from 'lucide-react'
+import { ArrowUpDown, Check, ChevronLeft, ChevronRight, Ellipsis, Gamepad2, Images, LayoutGrid, List, Plus, Search, Star, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useAnadirJuegos } from '../componentes/AnadirJuegos'
+import { EtiquetaNota } from '../componentes/Diario'
 import { useFavoritoConMando } from '../componentes/favoritoMando'
 import { usePulsacionLarga, useVolverDeslizando } from '../componentes/gestos'
-import { Hoja, Segmentado, useInterfaz } from '../componentes/Interfaz'
+import { Hoja, useInterfaz } from '../componentes/Interfaz'
 import { useJuegosCambiados } from '../componentes/JuegosEnNube'
 import { LeyendaNube, NubeJuego } from '../componentes/NubeJuego'
 import { useOpcionesJuego } from '../componentes/OpcionesJuego'
@@ -19,9 +20,9 @@ import { useTexturasHd } from '../componentes/TexturasHd'
 import { admiteParches, consolaDePack } from '../lib/packsTexturas'
 import { altavoz } from '../emulador/audio'
 import { cambiarAjustes, leerAjustes, useAjustes } from '../lib/ajustes'
-import { hayEstado, listarCaratulas, listarJuegos, listarSesiones, type EstadoJuego, type Juego, type Ranura } from '../lib/almacen'
-import { buscarDiscosSueltos, conNumerosGc, ESTADOS, estadoDe, juegosJugados, juntarDiscosSueltos, NOMBRE_ESTADO, ordenarConsolas, prepararBiblioteca, resumenEstados, type DiscosSueltos, type OrdenBiblioteca } from '../lib/biblioteca'
-import { duracion, porJuego } from '../lib/estadisticas'
+import { hayEstado, listarCaratulas, listarDiario, listarJuegos, listarSesiones, type EstadoJuego, type Juego, type Ranura } from '../lib/almacen'
+import { buscarDiscosSueltos, conNumerosGc, ESTADOS, estadoDe, juegosJugados, juntarDiscosSueltos, NOMBRE_ESTADO, ordenarConsolas, ORDENES, prepararBiblioteca, resumenEstados, type DiscosSueltos, type OrdenBiblioteca } from '../lib/biblioteca'
+import { duracion, duracionCorta, porJuego } from '../lib/estadisticas'
 import { cuandoCorto, plural, tamano } from '../lib/formato'
 import { registrar } from '../lib/registro'
 import { CONSOLAS_APP, SISTEMAS, type Consola } from '../lib/sistemas'
@@ -94,6 +95,51 @@ function Ficha({ juego, caratula, tiempo, alJugar, alOpciones, sinBoton }: { jue
   )
 }
 
+/** Un juego en la vista de lista (v0.178.0): el nombre entero, el estado, las horas, la última vez y la nota */
+function FilaJuego({ juego, caratula, tiempo, nota, conTamano, alJugar, alOpciones, sinBoton }: { juego: Juego; caratula?: string; tiempo?: Tiempo; nota?: number; conTamano: boolean; alJugar: () => void; alOpciones: () => void; sinBoton?: boolean }) {
+  const s = SISTEMAS[juego.sistema]
+  const { fueLarga, ...gestos } = usePulsacionLarga(alOpciones)
+  const estado = estadoDe(juego)
+  return (
+    <div className="flex items-center" data-testid="fila-juego">
+      <button
+        {...gestos}
+        className="flex min-w-0 flex-1 touch-manipulation items-center gap-3 py-2 pl-3 text-left active:bg-zinc-100 dark:active:bg-zinc-800"
+        aria-label={`${juego.nombre}, ${s.nombre}${juego.enNube ? ', en iCloud' : ''}`}
+        data-juego={juego.id}
+        data-ayuda={juego.enNube ? 'Descargar' : 'Jugar'}
+        onClick={() => {
+          if (!fueLarga()) alJugar()
+        }}
+      >
+        <span className="relative size-14 shrink-0 overflow-hidden rounded-lg" style={caratula ? undefined : { background: s.color }}>
+          {juego.favorito && (
+            <span className="absolute top-0.5 right-0.5 z-[1] grid size-4 place-items-center rounded-full bg-black/55 text-amber-300" aria-label="Favorito">
+              <Star size={10} fill="currentColor" />
+            </span>
+          )}
+          {caratula ? <img decoding="sync" src={caratula} alt="" className="h-full w-full object-contain" draggable={false} /> : <span className="grid h-full place-items-center texto-11 font-bold text-white">{s.corto}</span>}
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="line-clamp-2 texto-16 leading-tight">{juego.nombre}</span>
+          <span className="mt-0.5 block truncate texto-13 text-zinc-500">
+            {[NOMBRE_ESTADO[estado], tiempo?.ms ? duracionCorta(tiempo.ms) : '', juego.ultimaVez ? cuandoCorto(juego.ultimaVez) : '', conTamano ? tamano(juego.tam) : ''].filter(Boolean).join(', ')}
+          </span>
+        </span>
+        {nota !== undefined && <EtiquetaNota nota={nota} />}
+        <NubeJuego juego={juego} suelta />
+      </button>
+      {sinBoton ? (
+        <span className="w-3 shrink-0" />
+      ) : (
+        <button className="grid size-11 shrink-0 place-items-center text-zinc-500 active:opacity-50" data-opciones aria-label={`Opciones de ${juego.nombre}`} onClick={alOpciones}>
+          <Ellipsis size={18} />
+        </button>
+      )}
+    </div>
+  )
+}
+
 export function Biblioteca({ consola, alJugar, alVolver, alCambiarConsola }: Props) {
   const { avisar, confirmar } = useInterfaz()
   const [juegos, setJuegos] = useState<Juego[] | null>(null)
@@ -105,7 +151,10 @@ export function Biblioteca({ consola, alJugar, alVolver, alCambiarConsola }: Pro
   const [tiempos, setTiempos] = useState<Map<string, Tiempo>>(new Map())
   const [busqueda, setBusqueda] = useState('')
   const [filtro, setFiltro] = useState<EstadoJuego | 'todos'>('todos')
-  const orden = useAjustes().ordenBiblioteca
+  const [notas, setNotas] = useState<Map<string, number>>(new Map())
+  const { ordenBiblioteca: orden, ordenInverso, vistaBiblioteca } = useAjustes()
+  const [ordenando, setOrdenando] = useState(false)
+  const enLista = vistaBiblioteca === 'lista'
   const pantalla = useRef<HTMLDivElement>(null)
   const vistaMando = useVistaMando()
   // Las consolas con juegos, en el orden del inicio, para pasar de una a otra (v0.95.0)
@@ -118,9 +167,10 @@ export function Biblioteca({ consola, alJugar, alVolver, alCambiarConsola }: Pro
     const todos = await listarJuegos()
     const lista = todos.filter((j) => info.sistemas.includes(j.sistema))
     // Sin leer los estados (v0.51.8): cada uno de N64 ocupa 16 MB y se leían todos en cada recarga
-    const [estados, imagenes, sesiones] = await Promise.all([Promise.all(lista.map((j) => hayEstado(j.id, 'auto'))), listarCaratulas(), listarSesiones()])
+    const [estados, imagenes, sesiones, diario] = await Promise.all([Promise.all(lista.map((j) => hayEstado(j.id, 'auto'))), listarCaratulas(), listarSesiones(), listarDiario()])
     setVecinas(ordenarConsolas(todos, sesiones).conJuegos)
     setTiempos(new Map(porJuego(sesiones).map((f) => [f.juegoId, { ms: f.ms, sesiones: f.sesiones }])))
+    setNotas(new Map(diario.flatMap((e) => (e.nota === undefined ? [] : [[e.id, e.nota] as const]))))
     setConEstado(new Set(lista.filter((_, i) => estados[i]).map((j) => j.id)))
     setCaratulas((antes) => {
       antes.forEach((u) => URL.revokeObjectURL(u))
@@ -182,12 +232,29 @@ export function Biblioteca({ consola, alJugar, alVolver, alCambiarConsola }: Pro
   const conPack = juegos?.filter((j) => consolaDePack(j.sistema) && j.disco) ?? []
 
   const recuento = juegos ? resumenEstados(juegos) : null
-  const preparada = juegos ? prepararBiblioteca(juegos, { texto: busqueda, orden, estado: filtro, tiempos: new Map([...tiempos].map(([id, t]) => [id, t.ms])) }) : null
+  const preparada = juegos ? prepararBiblioteca(juegos, { texto: busqueda, orden, inverso: ordenInverso, estado: filtro, notas, tiempos: new Map([...tiempos].map(([id, t]) => [id, t.ms])) }) : null
   // En la vista de consola, los favoritos van los primeros sin apartado propio: en horizontal ocupaba media pantalla (v0.95.0)
   const vista = preparada && vistaMando ? { favoritos: [], resto: [...preparada.favoritos, ...preparada.resto] } : preparada
   const ficha = (j: Juego) => (
     <Ficha key={j.id} juego={j} caratula={caratulas.get(j.id)} tiempo={tiempos.get(j.id)} alJugar={() => jugar(j, conEstado.has(j.id))} alOpciones={() => void opciones.abrir(j)} sinBoton={vistaMando} />
   )
+
+  const grupo = (l: Juego[], conMargen = false) =>
+    enLista ? (
+      <div className={`lista-juegos ${conMargen ? 'mb-5' : ''} ${vistaMando ? '' : 'lista'}`}>
+        {l.map((j, i) => (
+          <div key={j.id}>
+            {i > 0 && !vistaMando && <div className="separador" />}
+            <FilaJuego juego={j} caratula={caratulas.get(j.id)} tiempo={tiempos.get(j.id)} nota={notas.get(j.id)} conTamano={orden === 'tamano'} alJugar={() => jugar(j, conEstado.has(j.id))} alOpciones={() => void opciones.abrir(j)} sinBoton={vistaMando} />
+          </div>
+        ))}
+      </div>
+    ) : (
+      <div className={`${conMargen ? 'mb-5' : ''} rejilla-juegos grid grid-cols-3 gap-x-3 gap-y-4 landscape:grid-cols-5 letra-grande:grid-cols-2 letra-grande:landscape:grid-cols-4`}>{l.map(ficha)}</div>
+    )
+  const elegido = ORDENES.find((o) => o.orden === orden) ?? ORDENES[0]
+  // Tocar el que ya está puesto le da la vuelta, como en Archivos
+  const ordenar = (o: OrdenBiblioteca) => cambiarAjustes(o === orden ? { ordenInverso: !ordenInverso } : { ordenBiblioteca: o, ordenInverso: false })
 
   return (
     <div ref={pantalla} className="min-h-dvh bg-[#F2F2F7] dark:bg-black">
@@ -293,16 +360,15 @@ export function Biblioteca({ consola, alJugar, alVolver, alCambiarConsola }: Pro
             </label>
             )}
             {juegos.length > 1 && (
-              <Segmentado
-                etiqueta="Ordenar los juegos"
-                valor={orden}
-                opciones={[
-                  ['reciente', 'Recientes'],
-                  ['nombre', 'Nombre'],
-                  ['tiempo', 'Más jugados'],
-                ]}
-                alCambiar={(v: OrdenBiblioteca) => cambiarAjustes({ ordenBiblioteca: v })}
-              />
+              <div className="ordenar flex min-w-0 items-center justify-between gap-2">
+                <button className="boton-texto flex min-w-0 items-center gap-1.5 texto-15" aria-label={`Ordenar: ${elegido.nombre}, ${elegido.sentidos[ordenInverso ? 1 : 0].toLowerCase()}`} onClick={() => setOrdenando(true)}>
+                  <ArrowUpDown size={17} className="shrink-0" />
+                  <span className="truncate">{elegido.nombre}</span>
+                </button>
+                <button className="boton-icono" aria-label={enLista ? 'Ver en cuadrícula' : 'Ver en lista'} onClick={() => cambiarAjustes({ vistaBiblioteca: enLista ? 'cuadricula' : 'lista' })}>
+                  {enLista ? <LayoutGrid size={21} /> : <List size={22} />}
+                </button>
+              </div>
             )}
             {recuento && juegos.length > 1 && (
               <div className={vistaMando ? 'sin-barra flex min-w-0 gap-2 overflow-x-auto' : '-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 [scrollbar-width:none]'} role="radiogroup" aria-label="Ver los juegos">
@@ -338,11 +404,11 @@ export function Biblioteca({ consola, alJugar, alVolver, alCambiarConsola }: Pro
             {vista.favoritos.length > 0 && (
               <>
                 <p className="cabecera-grupo">Favoritos</p>
-                <div className="mb-5 rejilla-juegos grid grid-cols-3 gap-x-3 gap-y-4 landscape:grid-cols-5 letra-grande:grid-cols-2 letra-grande:landscape:grid-cols-4">{vista.favoritos.map(ficha)}</div>
+                {grupo(vista.favoritos, true)}
                 {vista.resto.length > 0 && <p className="cabecera-grupo">Todos los juegos</p>}
               </>
             )}
-            <div className="rejilla-juegos grid grid-cols-3 gap-x-3 gap-y-4 landscape:grid-cols-5 letra-grande:grid-cols-2 letra-grande:landscape:grid-cols-4">{vista.resto.map(ficha)}</div>
+            {vista.resto.length > 0 && grupo(vista.resto)}
           </div>
           {!vista.favoritos.length && !vista.resto.length && (
             <p className="mt-10 text-center texto-15 text-zinc-500">
@@ -357,6 +423,24 @@ export function Biblioteca({ consola, alJugar, alVolver, alCambiarConsola }: Pro
           )}
         </>
       )}
+
+      <Hoja abierta={ordenando} alCerrar={() => setOrdenando(false)} titulo="Ordenar los juegos">
+        <div className="lista" role="radiogroup" aria-label="Ordenar los juegos">
+          {ORDENES.map((o, i) => (
+            <div key={o.orden}>
+              {i > 0 && <div className="separador" />}
+              <button className="fila" role="radio" aria-checked={o.orden === orden} aria-label={o.nombre} onClick={() => ordenar(o.orden)}>
+                <span className="min-w-0 flex-1">
+                  <span className="block">{o.nombre}</span>
+                  {o.orden === orden && <span className="block texto-13 text-zinc-500">{o.sentidos[ordenInverso ? 1 : 0]}</span>}
+                </span>
+                {o.orden === orden && <Check size={20} strokeWidth={2.5} className="text-acento dark:text-acento-oscuro" aria-hidden />}
+              </button>
+            </div>
+          ))}
+        </div>
+        <p className="pie-grupo">Toca otra vez el que está puesto para darle la vuelta. Los favoritos van siempre primero, y vale para todas las consolas.</p>
+      </Hoja>
 
       <Hoja abierta={verTexturas} alCerrar={() => setVerTexturas(false)} titulo="Texturas en HD">
         <p className="cabecera-grupo">Elige el juego y después su pack</p>

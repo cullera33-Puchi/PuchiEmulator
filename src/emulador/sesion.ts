@@ -205,17 +205,10 @@ function capturaDelLienzo(lienzo: HTMLCanvasElement, alto: number): Promise<Arra
  * Contexto para enseñar las imágenes del motor. En 2D desde la v0.43.3: `bitmaprenderer` las enseñaba
  * sin copiarlas, pero es una vía poco usada en Safari y la principal sospecha de la imagen que se quedaba
  * parada en el iPhone con el juego en marcha. Copiar una imagen de 256 x 224 cuesta muy poco.
- * `puchiemulator-pantalla` = `bitmap` en localStorage vuelve a la de antes (para probar) y, desde la v0.138.0, «Imagen sin
- * copiar» en Ajustes, Acerca de: en Safari ahorra una copia de cada imagen. El registro dice cuál va (`pantallaVia`).
+ * «Imagen sin copiar» (v0.138.0) volvía a la de antes para medir; se quitó en la v0.178.0, sin uso. Solo si el lienzo no da
+ * un contexto 2D se usa la otra, y el registro dice cuál va (`pantallaVia`).
  */
 function contextoDe(lienzo: HTMLCanvasElement): ImageBitmapRenderingContext | CanvasRenderingContext2D | null {
-  let antigua = leerAjustes().imagenDirecta === true
-  try {
-    antigua ||= localStorage.getItem('puchiemulator-pantalla') === 'bitmap'
-  } catch {
-    // sin almacenamiento
-  }
-  if (antigua) return lienzo.getContext('bitmaprenderer') ?? lienzo.getContext('2d', { alpha: false })
   const c = lienzo.getContext('2d', { alpha: false })
   if (c) c.imageSmoothingEnabled = false
   return c ?? lienzo.getContext('bitmaprenderer')

@@ -6,11 +6,12 @@
 import { Cloud, CloudCheck } from 'lucide-react'
 import type { Juego } from '../lib/almacen'
 
-export function NubeJuego({ juego }: { juego: Juego }) {
+/** `suelta`: en su sitio de la fila y no encima de la carátula (vista de lista, v0.178.0) */
+export function NubeJuego({ juego, suelta }: { juego: Juego; suelta?: boolean }) {
   const fuera = !!juego.enNube
   const Icono = !fuera && juego.copiaNube ? CloudCheck : Cloud
   return (
-    <span className={`absolute top-1.5 left-1.5 z-[1] grid size-6 place-items-center rounded-full text-white ${fuera ? 'bg-acento dark:bg-acento-oscuro' : 'bg-black/55'}`} aria-hidden data-testid={fuera ? 'en-nube' : 'en-iphone'}>
+    <span className={`grid place-items-center ${suelta ? `shrink-0 ${fuera ? 'text-acento dark:text-acento-oscuro' : 'text-zinc-400'}` : `absolute top-1.5 left-1.5 z-[1] size-6 rounded-full text-white ${fuera ? 'bg-acento dark:bg-acento-oscuro' : 'bg-black/55'}`}`} aria-hidden data-testid={fuera ? 'en-nube' : 'en-iphone'}>
       <Icono size={14} strokeWidth={2.25} fill={fuera ? 'currentColor' : 'none'} />
     </span>
   )

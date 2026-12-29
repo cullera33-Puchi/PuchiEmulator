@@ -2761,8 +2761,29 @@ test('biblioteca: buscar, ordenar, favoritos y notas', async ({ page }) => {
   await expect(biblioteca.getByRole('button', { name: /Game Boy Advance$/ })).toHaveCount(2)
 
   // Por nombre
-  await page.getByRole('radiogroup', { name: 'Ordenar los juegos' }).getByRole('radio', { name: 'Nombre' }).click()
+  await page.getByRole('button', { name: 'Ordenar: Últimos jugados, primero el último' }).click()
+  const ordenes = page.getByRole('radiogroup', { name: 'Ordenar los juegos' })
+  await expect(ordenes.getByRole('radio')).toHaveCount(6)
+  await ordenes.getByRole('radio', { name: 'Nombre' }).click()
+  await expect(ordenes).toContainText('De la A a la Z')
+  // El que está puesto, otra vez: al revés (v0.178.0)
+  await ordenes.getByRole('radio', { name: 'Nombre' }).click()
+  await expect(ordenes).toContainText('De la Z a la A')
+  await cerrarHoja(page)
   const nombres = () => biblioteca.getByRole('button', { name: /Game Boy Advance$/ }).evaluateAll((l) => l.map((b) => b.getAttribute('aria-label')))
+  await expect.poll(nombres).toEqual(['prueba, Game Boy Advance', 'Árbol Épico, Game Boy Advance'])
+  await page.getByRole('button', { name: 'Ordenar: Nombre, de la z a la a' }).click()
+  await ordenes.getByRole('radio', { name: 'Nombre' }).click()
+  await cerrarHoja(page)
+  await expect.poll(nombres).toEqual(['Árbol Épico, Game Boy Advance', 'prueba, Game Boy Advance'])
+
+  // En lista (v0.178.0): se recuerda, enseña el estado y tiene las mismas opciones
+  await page.getByRole('button', { name: 'Ver en lista' }).click()
+  await expect(biblioteca.getByTestId('fila-juego')).toHaveCount(2)
+  await expect(biblioteca.getByTestId('fila-juego').first()).toContainText('Pendiente')
+  await page.reload()
+  await entrar(page, 'Game Boy Advance')
+  await expect(biblioteca.getByTestId('fila-juego')).toHaveCount(2)
   await expect.poll(nombres).toEqual(['Árbol Épico, Game Boy Advance', 'prueba, Game Boy Advance'])
 
   // Favorito: pasa arriba, en su grupo
@@ -2921,6 +2942,65 @@ test('diario y «Jugando ahora» (v0.153.0): nota de cuarto en cuarto, el juego 
   await page.getByRole('button', { name: 'Deshacer' }).click()
   await expect(fila).toHaveCount(1)
   await expect(fila).toContainText('8,25')
+})
+
+test('resumen de un mes y de un año (v0.178.0): horas, terminados y abandonados con su nota, y la fecha se puede cambiar', async ({ page }) => {
+  await page.goto('/')
+  await anadir(page, 'prueba.gba')
+  await expect(page.getByTestId('biblioteca')).toBeVisible()
+  // Partidas y diario inventados: 10 h a uno, 2 h a otro y 1 min a un tercero
+  await page.evaluate(async () => {
+    const H = 3_600_000
+    const mes = new Date(new Date().getFullYear(), new Date().getMonth(), 1).getTime()
+    const anterior = new Date(new Date(mes).getFullYear(), new Date(mes).getMonth() - 1, 10, 12).getTime()
+    const bd = await new Promise<IDBDatabase>((si, no) => { const p = indexedDB.open('puchiemulator'); p.onsuccess = () => si(p.result); p.onerror = () => no(p.error) })
+    const tx = bd.transaction(['sesiones', 'diario'], 'readwrite')
+    const s = (juegoId: string, inicio: number, ms: number) => tx.objectStore('sesiones').add({ juegoId, nombre: juegoId, sistema: 'ps2', inicio, fin: inicio + ms, ms })
+    s('Largo', anterior, 9 * H); s('Largo', mes + 60_000, 0.1 * H); s('Corto', anterior, 2 * H); s('Abierto', anterior, 60_000)
+    tx.objectStore('diario').put({ id: 'Largo', nombre: 'Largo', sistema: 'ps2', estado: 'terminado', fecha: anterior + 86_400_000, nota: 9 })
+    tx.objectStore('diario').put({ id: 'Corto', nombre: 'Corto', sistema: 'ps2', estado: 'abandonado', fecha: anterior + 86_400_000 })
+    await new Promise((r) => (tx.oncomplete = r))
+    bd.close()
+  })
+  await page.goto('/')
+  await page.getByRole('button', { name: /Estadísticas/ }).click()
+  await page.getByRole('radio', { name: 'Resumen' }).click()
+  const tramo = page.getByTestId('tramo')
+  const ahora = await tramo.textContent()
+  await expect(page.getByTestId('horas-resumen')).toContainText('6 min')
+  await expect(page.getByTestId('terminados-resumen')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Mes siguiente' })).toBeDisabled()
+
+  // El mes anterior: todo
+  await page.getByRole('button', { name: 'Mes anterior' }).click()
+  await expect(tramo).not.toHaveText(ahora!)
+  await expect(page.getByTestId('horas-resumen')).toContainText('11 h 01 min')
+  await expect(page.getByTestId('cifras-resumen')).toContainText('2juegos jugados')
+  await expect(page.getByTestId('cifras-resumen')).toContainText('9nota media de 1 juego')
+  await expect(page.getByTestId('terminados-resumen')).toContainText('9 h en total')
+  await expect(page.getByTestId('abandonados-resumen')).toContainText('Poner nota')
+  await expect(page.getByTestId('jugados-resumen')).toContainText('Y 1 juego que solo abriste unos minutos')
+  await expect(page.getByRole('button', { name: 'Mes anterior' })).toBeDisabled()
+  if (process.env.CAPTURAS) await page.screenshot({ path: `${process.env.CAPTURAS}/resumen-mes.png`, fullPage: true })
+
+  // Se terminó hoy: pasa a este mes
+  await page.getByTestId('terminados-resumen').getByTestId('fila-diario').click()
+  const hoy = await page.evaluate(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` })
+  if (process.env.CAPTURAS) await page.screenshot({ path: `${process.env.CAPTURAS}/nota.png` })
+  await page.getByLabel('Fecha', { exact: true }).fill(hoy)
+  await cerrarHoja(page)
+  await expect(page.getByTestId('terminados-resumen')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Mes siguiente' }).click()
+  await expect(page.getByTestId('terminados-resumen')).toContainText('Largo')
+
+  // El año, mes a mes, y de vuelta a un mes al tocarlo (en enero, el mes anterior es del año pasado)
+  await page.getByRole('radio', { name: 'Por año' }).click()
+  await expect(tramo).toHaveText(hoy.slice(0, 4))
+  const meses = page.getByTestId('meses-resumen').getByRole('button')
+  await expect(meses).toHaveCount(hoy.slice(5, 7) === '01' ? 1 : 2)
+  if (process.env.CAPTURAS) await page.screenshot({ path: `${process.env.CAPTURAS}/resumen-ano.png`, fullPage: true })
+  await meses.first().click()
+  await expect(tramo).toHaveText(ahora!)
 })
 
 test('seguir jugando: el último juego en grande y los demás recientes a su lado', async ({ page }) => {
@@ -8917,32 +8997,6 @@ test('alrededor del núcleo (v0.138.0): sonido por la memoria compartida, sin pe
   expect(m.pantallaHz).toBeGreaterThan(20)
 })
 
-test('«Imagen sin copiar» (v0.138.0): el juego se ve igual, también tras cambiar de tamaño y en los guardados', async ({ page, browserName }) => {
-  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
-  test.setTimeout(120_000)
-  await page.goto('/')
-  await page.getByRole('button', { name: 'Ajustes' }).click()
-  await page.getByRole('button', { name: /^Acerca de/ }).click()
-  const interruptor = page.getByRole('switch', { name: 'Imagen sin copiar (en pruebas)' })
-  await expect(interruptor).toHaveAttribute('aria-checked', 'false')
-  await interruptor.click()
-  await page.reload()
-  await selector(page).setInputFiles(rom('prueba-ps2.iso'))
-  await entrar(page, 'PlayStation 2')
-  await page.getByRole('button', { name: /^prueba-ps2, PlayStation 2/ }).first().click()
-  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
-  await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
-  expect(await page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => [c.getContext('bitmaprenderer') !== null, c.getContext('2d') !== null])).toEqual([true, false])
-  const fondo = () => page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => { const t = document.createElement('canvas'); t.width = c.width; t.height = c.height; const g = t.getContext('2d')!; g.drawImage(c, 0, 0); return g.getImageData(Math.round(c.width * 0.1), Math.round(c.height * 0.1), 1, 1).data[0] })
-  const f0 = await fondo()
-  await expect.poll(fondo, { timeout: 5_000 }).not.toBe(f0)
-  await page.getByRole('button', { name: 'Guardar rápido', exact: true }).click()
-  await expect(page.getByText('Guardado rápido', { exact: true })).toBeVisible({ timeout: 20_000 })
-  await page.getByRole('button', { name: 'Cargar rápido' }).click()
-  await expect(page.getByText('Guardado rápido cargado')).toBeVisible({ timeout: 20_000 })
-  await expect.poll(() => tono(page), { timeout: 15_000 }).toBe('verde')
-})
-
 test('la app se aísla con su service worker sin perder nada, y la PS2 va con dos hilos; con «Dos hilos» quitado, con uno (v0.60.0)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
   test.setTimeout(300_000)
@@ -9063,135 +9117,6 @@ test('la app se aísla con su service worker sin perder nada, y la PS2 va con do
   await expect(page.getByTestId('mando').getByRole('button', { name: 'L', exact: true })).toBeVisible()
   expect(await registro()).not.toContain('El emulador ha fallado')
   expect(await registro()).not.toContain('El hilo del motor se ha caído')
-})
-
-test('Ajustes, Acerca de: la prueba de dibujo mide y deja el resultado en el registro (v0.134.0)', async ({ page }) => {
-  test.setTimeout(120_000)
-  await page.goto('/')
-  await page.getByRole('button', { name: 'Ajustes', exact: true }).click()
-  await page.getByRole('button', { name: /^Acerca de/ }).click()
-  await page.getByRole('button', { name: 'Medir el dibujo (WebGL y WebGPU)' }).click()
-  await expect(page.getByRole('button', { name: 'Midiendo…' })).toBeVisible()
-  await expect(page.getByText('Con 40 cambios de destino')).toBeVisible({ timeout: 95_000 })
-  await expect(page.getByText('Con 12 capas a toda pantalla')).toBeVisible()
-  // Aquí puede no haber WebGPU, o ninguna de las dos: lo que hay que ver es que acaba y lo dice
-  const r = (await deRegistro(page, 'Prueba de dibujo')).pop()
-  expect(r.webgl ? r.webgl.destinos[2] : r.fallo).toBeTruthy()
-  if (r.webgl) {
-    // Y lo que cuesta «Mejorar imagen», con el código de los núcleos (v0.140.0)
-    await expect(page.getByText('Mejorar imagen, a x1,5')).toBeVisible()
-    expect(r.filtros['x1-fsr'], r.fallo).toBeGreaterThan(0)
-    // Y cada orden por separado, para saber cuál cuesta en el iPhone (v0.149.0)
-    await expect(page.getByText('Lo que cambia en cada dibujo')).toBeVisible()
-    expect(Object.keys(r.ordenes), r.fallo).toHaveLength(9)
-    // Y pasar la imagen de un hilo a otro (v0.156.0): desde un hilo creado dentro de otro, como el de dibujo de la GameCube, a
-    // su hilo y directa a la página, y desde un hilo de la página, que además la pinta
-    await expect(page.getByText('Pasar la imagen a otro hilo')).toBeVisible()
-    expect(r.envios.dentro['padre-960'], r.fallo).toHaveLength(3)
-    expect(r.envios.dentro['pagina-640'], r.fallo).toHaveLength(3)
-    expect(r.envios.dentro['nada-640'], r.fallo).toHaveLength(3)
-    expect(r.envios.fuera['padre-640'], r.fallo).toHaveLength(4)
-  }
-})
-
-test('prueba de GameCube: se abre desde Acerca de, traduce y ejecuta los programas de prueba propios con el resultado esperado y copia las medidas (v0.80.0)', async ({ page, browserName }) => {
-  test.setTimeout(120_000)
-  await page.goto('/')
-  await page.getByRole('button', { name: 'Ajustes', exact: true }).click()
-  await page.getByRole('button', { name: /^Acerca de/ }).click()
-  // El service worker de la app no se queda con la página de prueba (la abre la red)
-  await page.getByRole('link', { name: 'Prueba de GameCube' }).click()
-  await expect(page.getByRole('heading', { name: 'Prueba de GameCube' })).toBeVisible()
-  // Programas cortos: traductor e intérprete dan las sumas esperadas en los siete
-  await page.goto('/pruebas/gc/?corto=1')
-  await page.getByRole('button', { name: /^Medir/ }).click()
-  await expect(page.getByRole('button', { name: 'Medir otra vez' })).toBeVisible({ timeout: 90_000 })
-  await expect(page.locator('#traductor .fila')).toHaveCount(7)
-  await expect(page.locator('#interprete .fila')).toHaveCount(7)
-  await expect(page.locator('#traductor .valor').first()).toHaveText(/^[\d.]+ %$/)
-  await expect(page.locator('#traductor .mal, #interprete .mal')).toHaveCount(0)
-  // El programa grande (10.000 funciones con ?corto) se traduce de una vez y da su resultado
-  await page.getByRole('button', { name: 'Probar el programa grande' }).click()
-  await expect(page.locator('#grande .valor')).toHaveText('Bien', { timeout: 60_000 })
-  // Los resultados se conservan al recargar (por si la página se cierra con el programa grande)
-  await page.reload()
-  await expect(page.locator('#traductor .fila')).toHaveCount(7)
-  await expect(page.locator('#grande .valor')).toHaveText('Bien')
-  // El permiso del portapapeles para leerlo en la prueba solo existe en Chromium
-  if (browserName === 'webkit') return
-  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
-  await page.getByRole('button', { name: 'Copiar resultados' }).click()
-  const texto = await page.evaluate(() => navigator.clipboard.readText())
-  expect(texto).toContain('Prueba de GameCube')
-  expect(texto).toContain('"bloques"')
-})
-
-test('prueba de GameCube: del disco del usuario se extraen main.dol y los .rel en un .zip, también en CISO; RVZ se rechaza con un aviso (v0.80.0)', async ({ page }) => {
-  // Disco de GameCube propio y mínimo: cabecera, un DOL, una FST con una carpeta y dos .rel
-  const disco = Buffer.alloc(0x40000)
-  disco.write('PUCH01', 0, 'latin1')
-  disco.writeUInt32BE(0xc2339f3d, 0x1c)
-  disco.write('PRUEBA PROPIA', 0x20, 'latin1')
-  const POS_DOL = 0x10000, POS_FST = 0x20000
-  disco.writeUInt32BE(POS_DOL, 0x420)
-  disco.writeUInt32BE(POS_FST, 0x424)
-  // DOL: una sección de texto de 0x40 bytes en 0x100
-  disco.writeUInt32BE(0x100, POS_DOL)
-  disco.writeUInt32BE(0x80003100, POS_DOL + 0x48)
-  disco.writeUInt32BE(0x40, POS_DOL + 0x90)
-  disco.writeUInt32BE(0x80003100, POS_DOL + 0xe0)
-  for (let i = 0; i < 0x40; i++) disco[POS_DOL + 0x100 + i] = i
-  const nombres = ['modulos', 'a.rel', 'b.rel', 'datos.bin']
-  const textos: number[] = []
-  let cadenas = ''
-  for (const n of nombres) { textos.push(cadenas.length); cadenas += n + '\0' }
-  const entradas = [
-    [0x01000000, 0, 5], // raíz: 5 entradas
-    [0x01000000 | textos[0], 0, 4], // carpeta «modulos» hasta la entrada 4
-    [textos[1], 0x30000, 0x10],
-    [textos[2], 0x30100, 0x20],
-    [textos[3], 0x30200, 0x30],
-  ]
-  entradas.forEach(([a, b, c], i) => { disco.writeUInt32BE(a, POS_FST + i * 12); disco.writeUInt32BE(b, POS_FST + i * 12 + 4); disco.writeUInt32BE(c, POS_FST + i * 12 + 8) })
-  disco.write(cadenas, POS_FST + entradas.length * 12, 'latin1')
-  disco.writeUInt32BE(entradas.length * 12 + cadenas.length, 0x428)
-  disco.fill(0xaa, 0x30000, 0x30010)
-  disco.fill(0xbb, 0x30100, 0x30120)
-
-  await page.goto('/pruebas/gc/')
-  const extraer = async (nombre: string, datos: Buffer) => {
-    await page.locator('#extraer-fichero').setInputFiles({ name: nombre, mimeType: 'application/octet-stream', buffer: datos })
-    await expect(page.getByRole('button', { name: 'Guardar el .zip' })).toBeVisible()
-    await expect(page.locator('#extraer-estado')).toContainText('main.dol y 2 módulos .rel')
-    const descarga = page.waitForEvent('download')
-    await page.getByRole('button', { name: 'Guardar el .zip' }).click()
-    const d = await descarga
-    expect(d.suggestedFilename()).toBe('codigo-gc-PUCH01.zip')
-    const zip = unzipSync(new Uint8Array(readFileSync(await d.path())))
-    expect(Object.keys(zip).sort()).toEqual(['ficheros.txt', 'main.dol', 'modulos/a.rel', 'modulos/b.rel'])
-    expect(zip['main.dol'].length).toBe(0x140)
-    expect(zip['main.dol'][0x100 + 5]).toBe(5)
-    expect(Buffer.from(zip['modulos/a.rel']).equals(Buffer.alloc(0x10, 0xaa))).toBe(true)
-    expect(Buffer.from(zip['modulos/b.rel']).equals(Buffer.alloc(0x20, 0xbb))).toBe(true)
-    expect(new TextDecoder().decode(zip['ficheros.txt'])).toContain('modulos/a.rel\t16')
-  }
-  await extraer('prueba.iso', disco)
-  // CISO: bloques de 0x8000; los vacíos no están en el fichero
-  const BLOQUE = 0x8000, n = disco.length / BLOQUE
-  const cab = Buffer.alloc(0x8000)
-  cab.write('CISO', 0, 'latin1')
-  cab.writeUInt32LE(BLOQUE, 4)
-  const llenos: Buffer[] = []
-  for (let b = 0; b < n; b++) {
-    const trozo = disco.subarray(b * BLOQUE, (b + 1) * BLOQUE)
-    if (trozo.some((x) => x !== 0)) { cab[8 + b] = 1; llenos.push(trozo) }
-  }
-  expect(llenos.length).toBeLessThan(n)
-  await extraer('prueba.ciso', Buffer.concat([cab, ...llenos]))
-  // RVZ: se pide pasarlo a ISO
-  await page.locator('#extraer-fichero').setInputFiles({ name: 'prueba.rvz', mimeType: 'application/octet-stream', buffer: Buffer.concat([Buffer.from('RVZ\x01', 'latin1'), Buffer.alloc(0x8000)]) })
-  await expect(page.locator('#extraer-estado')).toContainText('Pásalo a ISO')
-  await expect(page.getByRole('button', { name: 'Guardar el .zip' })).toBeHidden()
 })
 
 /** Un disco de GameCube (o de Wii) de mentira: la cabecera con el código y el nombre, y nada más */

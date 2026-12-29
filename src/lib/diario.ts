@@ -48,6 +48,15 @@ export function cambiarFinal(id: string, estado: Final): Promise<{ juego?: Juego
   })
 }
 
+/** Cambia el día en que se terminó o se dejó un juego (v0.178.0): de él depende en qué mes y en qué año sale en el resumen */
+export async function cambiarFecha(id: string, fecha: number): Promise<EntradaDiario | undefined> {
+  const r = await modificarConDiario(id, (j, e) => {
+    if (!e || !Number.isFinite(fecha)) return {}
+    return { juego: j && j.estado === 'terminado' ? { ...j, terminado: fecha } : undefined, entrada: { ...e, fecha } }
+  })
+  return r.entrada
+}
+
 /**
  * Quita un juego del diario. Si sigue en la biblioteca, deja de estar terminado o abandonado. Devuelve cómo deshacerlo.
  */

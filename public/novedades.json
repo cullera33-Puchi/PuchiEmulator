@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.178.0",
+    "fecha": "29/12/2026",
+    "cambios": [
+      "Estadísticas, «Resumen»: cada mes y cada año con tus horas, los juegos terminados y abandonados y sus notas.",
+      "La fecha en que terminaste o dejaste un juego se puede cambiar: toca el juego en el resumen o en el diario.",
+      "La biblioteca se puede ver también en lista, con el botón de la derecha.",
+      "Más formas de ordenar los juegos: horas, nombre, nota, fecha en que se añadieron o tamaño, y al revés.",
+      "Ajustes, Acerca de, sin las pruebas que ya no hacían falta."
+    ]
+  },
+  {
     "version": "0.177.0",
     "fecha": "29/12/2026",
     "cambios": [

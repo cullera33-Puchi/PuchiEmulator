@@ -1,5 +1,16 @@
 # Cambios
 
+## 0.178.0 (29/12/2026)
+
+Resumen de cada mes y de cada año, biblioteca en lista y con más órdenes, y Ajustes sin las pruebas que ya no hacen falta. Todo, pedido por el usuario.
+
+- Estadísticas, «Resumen»: un mes o un año natural con las horas jugadas (y la diferencia con el anterior, a la misma altura si está a medias), los juegos jugados, los terminados y los abandonados con sus horas y su nota, la nota media, el mejor, el tiempo por día o por mes y a qué se ha jugado. En un año, además, mes a mes; al tocar un mes se abre el suyo. Un juego cuenta como jugado a partir de 5 minutos (`src/lib/resumen.ts`).
+- La fecha en que se terminó o se dejó un juego se puede cambiar en su hoja (`cambiarFecha`): decide en qué mes sale.
+- «Diario», en «Mis juegos», dice también las horas de cada juego.
+- Biblioteca en cuadrícula o en lista, con el nombre, el estado, las horas, la última vez y la nota. Con el mando en horizontal, en dos columnas.
+- Seis órdenes: últimos jugados, horas jugadas, nombre, nota, fecha en que se añadieron y tamaño, y los dos sentidos (`ORDENES`). Lo que no tiene el dato va siempre al final. El orden y la vista se recuerdan y valen para todas las consolas.
+- Ajustes, Acerca de: fuera «Prueba de GameCube» (con su página, `public/pruebas`), «Medir el dibujo» e «Imagen sin copiar», que nadie usaba ya. El traductor de GameCube no cambia.
+
 ## 0.177.0 (29/12/2026)
 
 PSP con las mismas opciones de imagen que PlayStation 2 y GameCube, y sin las paradas de los gráficos que ya se han visto una vez.

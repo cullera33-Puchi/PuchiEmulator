@@ -241,8 +241,6 @@ export interface Ajustes {
   intensidadFiltro: 'suave' | 'media' | 'fuerte'
   /** Emulación en un hilo aparte (v0.31.0). Solo para descartar problemas: desactivada, va en el principal */
   emulacionEnHilo: boolean
-  /** Enseñar la imagen del juego sin copiarla (v0.138.0, en pruebas): una copia menos por imagen; sin ponerlo, no */
-  imagenDirecta?: boolean
   /** 30 imágenes por segundo (v0.28.0): el juego va a su velocidad, pero se dibuja la mitad de veces */
   limite30: boolean
   /** «Ahorrar batería» en automático (v0.134.0, PlayStation 2 y GameCube): la mitad de imágenes solo si el iPhone se calienta */
@@ -255,8 +253,10 @@ export interface Ajustes {
   tamanoMiniDS: 'pequena' | 'mediana' | 'grande'
   /** Mando de cada juego (modo JRPG y ajustes propios de pantalla y botones), por identificador del juego */
   mandos: Record<string, MandoGuardado>
-  /** Orden de la biblioteca: último jugado, nombre o tiempo jugado */
+  /** Orden de la biblioteca (`ORDENES`) y, desde la v0.178.0, su sentido y cómo se ven los juegos, en todas las consolas */
   ordenBiblioteca: OrdenBiblioteca
+  ordenInverso: boolean
+  vistaBiblioteca: 'cuadricula' | 'lista'
   /**
    * Rebobinar (v0.37.3): desactivado por decisión del usuario, que no lo usa. El código sigue; sin
    * esto, no sale el botón, no se guardan estados cada 10 fotogramas ni arranca su hilo. No tiene
@@ -383,6 +383,8 @@ export const POR_DEFECTO: Ajustes = {
   tamanoMiniDS: 'mediana',
   mandos: {},
   ordenBiblioteca: 'reciente',
+  ordenInverso: false,
+  vistaBiblioteca: 'cuadricula',
   rebobinado: false,
   tele: { activo: false, imagenMs: 0, sonidoMs: 0 },
 }

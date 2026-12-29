@@ -713,7 +713,17 @@ export async function revisarRoms(seguir: () => boolean): Promise<void> {
   if (borradas) registrar('info', 'ROMs sin juego borradas', { borradas })
 }
 
-export type OrdenBiblioteca = 'reciente' | 'nombre' | 'tiempo'
+export type OrdenBiblioteca = 'reciente' | 'nombre' | 'tiempo' | 'anadido' | 'nota' | 'tamano'
+
+/** Los órdenes de la biblioteca (v0.178.0): su nombre y cómo se dice cada sentido, el de siempre y el contrario */
+export const ORDENES: { orden: OrdenBiblioteca; nombre: string; sentidos: [string, string] }[] = [
+  { orden: 'reciente', nombre: 'Últimos jugados', sentidos: ['Primero el último', 'Primero el más antiguo'] },
+  { orden: 'tiempo', nombre: 'Horas jugadas', sentidos: ['De más a menos', 'De menos a más'] },
+  { orden: 'nombre', nombre: 'Nombre', sentidos: ['De la A a la Z', 'De la Z a la A'] },
+  { orden: 'nota', nombre: 'Nota', sentidos: ['De mejor a peor', 'De peor a mejor'] },
+  { orden: 'anadido', nombre: 'Fecha en que se añadieron', sentidos: ['Primero el último', 'Primero el más antiguo'] },
+  { orden: 'tamano', nombre: 'Tamaño', sentidos: ['De mayor a menor', 'De menor a mayor'] },
+]
 
 const porNombre = (a: Juego, b: Juego) => a.nombre.localeCompare(b.nombre, 'es', { numeric: true, sensitivity: 'base' })
 
@@ -722,11 +732,30 @@ export function normalizar(texto: string): string {
   return texto.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase()
 }
 
-export function ordenarJuegos(juegos: Juego[], orden: OrdenBiblioteca = 'reciente', tiempos: Map<string, number> = new Map()): Juego[] {
+interface Orden {
+  orden?: OrdenBiblioteca
+  /** En el sentido contrario al de siempre (v0.178.0) */
+  inverso?: boolean
+  /** Tiempo jugado y nota de cada juego */
+  tiempos?: Map<string, number>
+  notas?: Map<string, number>
+}
+
+/** En los dos sentidos, los que no tienen el dato (sin jugar, sin nota) van al final, por nombre */
+export function ordenarJuegos(juegos: Juego[], { orden = 'reciente', inverso = false, tiempos = new Map(), notas = new Map() }: Orden = {}): Juego[] {
+  const sentido = inverso ? -1 : 1
   const lista = [...juegos]
-  if (orden === 'nombre') return lista.sort(porNombre)
-  if (orden === 'tiempo') return lista.sort((a, b) => (tiempos.get(b.id) ?? 0) - (tiempos.get(a.id) ?? 0) || porNombre(a, b))
-  return lista.sort((a, b) => (b.ultimaVez ?? 0) - (a.ultimaVez ?? 0) || porNombre(a, b))
+  if (orden === 'nombre') return lista.sort((a, b) => porNombre(a, b) * sentido)
+  const dato = (j: Juego): number | undefined => {
+    if (orden === 'nota') return notas.get(j.id)
+    if (orden === 'tiempo') return tiempos.get(j.id) || undefined
+    return (orden === 'anadido' ? j.anadido : orden === 'tamano' ? j.tam : j.ultimaVez) || undefined
+  }
+  return lista.sort((a, b) => {
+    const [x, y] = [dato(a), dato(b)]
+    if (x === undefined || y === undefined) return x === y ? porNombre(a, b) : x === undefined ? 1 : -1
+    return (y - x) * sentido || porNombre(a, b)
+  })
 }
 
 export const NOMBRE_ESTADO: Record<EstadoJuego, string> = { pendiente: 'Pendiente', probando: 'Probando', jugando: 'Jugando', terminado: 'Terminado', abandonado: 'Abandonado' }
@@ -780,12 +809,7 @@ export function seguirJugando(juegos: Juego[], cuantos = 5): Juego[] {
  */
 export function prepararBiblioteca(
   juegos: Juego[],
-  {
-    texto = '',
-    orden = 'reciente',
-    tiempos = new Map(),
-    estado = 'todos',
-  }: { texto?: string; orden?: OrdenBiblioteca; tiempos?: Map<string, number>; estado?: EstadoJuego | 'todos' } = {},
+  { texto = '', estado = 'todos', ...como }: Orden & { texto?: string; estado?: EstadoJuego | 'todos' } = {},
 ): { favoritos: Juego[]; resto: Juego[] } {
   const palabras = normalizar(texto).split(/\s+/).filter(Boolean)
   const coinciden = juegos.filter((j) => {
@@ -793,7 +817,7 @@ export function prepararBiblioteca(
     const donde = normalizar(`${j.nombre} ${j.titulo}`)
     return palabras.every((p) => donde.includes(p))
   })
-  const ordenados = ordenarJuegos(coinciden, orden, tiempos)
+  const ordenados = ordenarJuegos(coinciden, como)
   return { favoritos: ordenados.filter((j) => j.favorito), resto: ordenados.filter((j) => !j.favorito) }
 }
 

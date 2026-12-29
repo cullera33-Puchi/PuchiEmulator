@@ -3016,11 +3016,18 @@ body.en-juego .aviso {
 .barra-biblioteca > label {
   flex: 1 0 100%;
 }
+/* Los estados, al lado del orden: si no caben, se deslizan (v0.178.0) */
 .barra-biblioteca > [role='radiogroup'] {
+  flex: 1 1 0;
+}
+.barra-biblioteca > .ordenar {
   flex: 0 1 auto;
 }
-.barra-biblioteca > .grid {
-  width: 330px;
+/* La vista de lista con el mando (v0.178.0): en horizontal, dos columnas */
+.vista-mando .lista-juegos {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px 16px;
 }
 .vista-mando .rejilla-juegos {
   grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));

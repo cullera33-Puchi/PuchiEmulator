@@ -34,6 +34,23 @@ describe('biblioteca: búsqueda, orden y favoritos', () => {
     ])
     expect(nombres(prepararBiblioteca(juegos, { orden: 'tiempo', tiempos }).resto)).toEqual(['Final Fantasy IV Advance', 'Pokémon Esmeralda', 'Final Fantasy VI Advance'])
   })
+
+  it('por nota, fecha en que se añadió y tamaño, y al revés; sin el dato, al final en los dos sentidos (v0.178.0)', () => {
+    const l = [juego('a', 'A', { anadido: 1, tam: 30 }), juego('b', 'B', { anadido: 3, tam: 10 }), juego('c', 'C', { anadido: 2, tam: 20 })]
+    const de = (como: Parameters<typeof prepararBiblioteca>[1]) => prepararBiblioteca(l, como).resto.map((j) => j.id).join('')
+    const notas = new Map([
+      ['a', 0],
+      ['c', 8.5],
+    ])
+    expect(de({ orden: 'nota', notas })).toBe('cab')
+    expect(de({ orden: 'nota', notas, inverso: true })).toBe('acb')
+    expect(de({ orden: 'anadido' })).toBe('bca')
+    expect(de({ orden: 'anadido', inverso: true })).toBe('acb')
+    expect(de({ orden: 'tamano' })).toBe('acb')
+    expect(de({ orden: 'nombre', inverso: true })).toBe('cba')
+    // Sin jugar: por nombre, también al revés
+    expect(de({ orden: 'reciente', inverso: true })).toBe('abc')
+  })
 })
 
 describe('estado de cada juego y seguir jugando', () => {
