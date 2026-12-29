@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.176.0",
+    "fecha": "29/12/2026",
+    "cambios": [
+      "Berserk (PlayStation 2): los iconos de las armas y de la vida ya no se quedan en morado.",
+      "Si tu guardado rápido ya los tiene así, abre el juego desde el principio y carga la partida guardada dentro del juego.",
+      "El arreglo vale para cualquier juego de PlayStation 2 que guarde sus iconos de la misma forma."
+    ]
+  },
+  {
     "version": "0.175.0",
     "fecha": "29/12/2026",
     "cambios": [

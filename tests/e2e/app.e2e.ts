@@ -7729,6 +7729,8 @@ for (const caso of [
   { disco: 'prueba-ps2-letras', que: 'una hoja de letras que cambia con cada una, sin volver a subirla', medidas: ['zonasLetra'], pocasTexturas: 100 },
   // Los trozos rosas de Berserk (v0.173.0): con la v0.172.0, la primera franja salía roja
   { disco: 'prueba-ps2-solo-altos', que: 'el alfa de la imagen escrito aparte y letreros vacíos, sin tocar el color', medidas: [] },
+  // El marcador de Berserk (v0.176.0): con la v0.175.0, la primera franja salía roja
+  { disco: 'prueba-ps2-alfa-fila', que: 'iconos guardados en el alfa de una imagen, con el alfa escrito en un trozo', medidas: [] },
   // El vídeo de los menús de Burnout 3 después de una carrera (v0.170.0)
   { disco: 'prueba-ps2-video', que: 'una textura que se sube una y otra vez al sitio de una imagen vieja', medidas: ['subidasDirectas'] },
   // El suelo de X-Men Origins: Wolverine (v0.167.0): con la v0.166.0, la mitad de abajo de cada franja salía roja

@@ -2258,6 +2258,28 @@ def _ps2_solo_altos() -> list:
         *_ps2_con_textura(p * 32 | 2 << 14 | 7 << 26 | 5 << 30 | PS2_TEX, (2, 2, 126, 30), (240, 264, 400, 304)), (0x00, 6), PS2_GIF[1]]
 
 
+# Una hoja de iconos guardada en el alfa de una imagen (v0.176.0), como el marcador de Berserk: índices de 8 bits (PSMT8H) en el
+# byte que el color no toca. Encima se dibuja solo el color y, después, el alfa de un trozo. Cuatro franjas, verdes si todo va
+# bien: una página con el alfa escrito en una sola fila (el resto de sus índices, de más de 0x80, tiene que seguir), otra con
+# el alfa escrito entero, otra sin tocar y otra con dos trozos sueltos de la misma columna
+def _ps2_alfa_fila() -> bytes:
+    p, clut = PS2_PAGINA_DIBUJADO, PS2_BLOQUE_TEXTURAS + 32
+    colores = [0x800000FF] * 256
+    colores[0xE8] = colores[0x40] = 0x8000FF00   # las entradas 0xF0 y 0x40 (los bits 3 y 4 van cambiados)
+    indices = bytes((0x10 if 32 <= y < 64 else 0xF0) for y in range(128) for _ in range(128))
+    alfa = lambda color, *caja: _ps2_caja(color << 24, *caja)
+    tex0 = p * 32 | 2 << 14 | 0x1B << 20 | 7 << 26 | 7 << 30 | PS2_TEX | clut << 37 | 1 << 61
+    lista = [*_ps2_marco(p, 2, mascara=0xFF000000, filas=128), (0x47, 0x30000), *_ps2_caja(0x00402010, 0, 0, 128, 128),
+             *_ps2_marco(p, 2, mascara=0x00FFFFFF, filas=128), *alfa(0x80, 0, 0, 128, 1), *alfa(0x40, 0, 32, 128, 64),
+             *alfa(0x40, 0, 96, 128, 100), *alfa(0x40, 0, 124, 128, 128), PS2_GIF[0], PS2_GIF[1], PS2_GIF[3], (0x3F, 0), (0x47, 0x30000), (0x08, 0), (0x42, 0x44)]
+    for i in range(4):
+        # De la última, solo los puntos de los dos trozos: lo de en medio lo cubre el mismo rectángulo
+        filas = (2, 30) if i < 3 else (1, 3)
+        lista += _ps2_con_textura(tex0, (2, 32 * i + filas[0], 126, 32 * i + filas[1]), (240, 144 + 40 * i, 400, 184 + 40 * i))
+    return _ps2_ad(PS2_GIF[:10]) + _ps2_imagen(indices, p * 32, 128, 128, 0x1B, False) \
+        + _ps2_imagen(struct.pack('<256I', *colores), clut, 16, 16, 0x00, False) + _ps2_ad(lista + [(0x00, 6), PS2_GIF[1]], eop=True)
+
+
 # Un dibujo repetido con la prueba de alfa de destino (v0.121.0), como los reflejos de los coches de Los Simpson: Hit & Run:
 # cada pieza va opaca y con su alfa como máscara, y después otra vez entera, con otro color, solo donde el bit 7 del alfa está
 # puesto (arriba, DATM 1) o no (abajo, DATM 0). El cuadrado del centro son cuatro cuartos verdes: a la izquierda, la pieza es
@@ -2735,6 +2757,8 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
         paquete = _ps2_video()
     if truco == 'solo-altos':
         paquete = _ps2_ad(_ps2_solo_altos(), eop=True)
+    if truco == 'alfa-fila':
+        paquete = _ps2_alfa_fila()
     if truco == 'letras':
         paquete = _ps2_letras()
     if truco == 'curva-suma':
@@ -3034,7 +3058,7 @@ def main() -> None:
     # y los objetos pintados en capas (v0.135.0), los que leen el alfa de la
     # imagen, las imágenes pequeñas dibujadas a la vez que la pantalla y las páginas borradas a medias (v0.138.0)
     # y las sombras contadas en el alfa y la imagen suavizada por tiras de Jak and Daxter (v0.150.0)
-    for truco in ('bytes', 'memoria', 'mezclas', 'capas', 'vanas', 'esperas', 'apartes', 'mitades', 'columnas', 'huecos', 'trozos', 'montones', 'pareja', 'video', 'curva-suma', 'ipu', 'letras', 'solo-altos', 'copia', 'niveles', 'niveles-juego', 'niveles-dibujados', 'alfa-nula', 'espera-pura', 'campos',
+    for truco in ('bytes', 'memoria', 'mezclas', 'capas', 'vanas', 'esperas', 'apartes', 'mitades', 'columnas', 'huecos', 'trozos', 'montones', 'pareja', 'video', 'curva-suma', 'ipu', 'letras', 'solo-altos', 'alfa-fila', 'copia', 'niveles', 'niveles-juego', 'niveles-dibujados', 'alfa-nula', 'espera-pura', 'campos',
                   'sombras', 'tiras', 'tira-suelta', 'descartados', 'media-z'):
         (SALIDA / f'prueba-ps2-{truco}.iso').write_bytes(ps2_iso(truco=truco))
     # Dos formatos en la misma zona de profundidad (v0.130.0, Need for Speed: Most Wanted)

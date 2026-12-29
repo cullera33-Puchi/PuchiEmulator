@@ -229,6 +229,7 @@ extern bool g_puchiCurvaSuma;
 extern bool g_puchiVentanaFila;
 extern bool g_puchiZonas;
 extern bool g_puchiSoloAltos;
+extern bool g_puchiAlfaPorTrozos;
 extern std::atomic<uint32> g_puchiZonasPuestas;
 extern bool g_puchiPasos;
 extern int g_puchiSinPruebaVana;
@@ -401,6 +402,8 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 	if(clave == 118) g_puchiZonas = valor != 0;
 	//Las imágenes de las que el juego solo escribe los bits altos, en la de 32 bits (v0.173.0)
 	if(clave == 119) g_puchiSoloAltos = valor != 0;
+	//El alfa de lo dibujado, a la memoria solo en el trozo en el que se ha escrito (v0.176.0)
+	if(clave == 120) g_puchiAlfaPorTrozos = valor != 0;
 	//1, las páginas que un sprite borra a medias como color y a medias como profundidad; 2, lo dibujado en la columna de una
 	//imagen, al pasar de la suelta a la grande y al revés (v0.138.0)
 	if(clave == 96)

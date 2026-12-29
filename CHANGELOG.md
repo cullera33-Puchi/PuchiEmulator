@@ -1,5 +1,16 @@
 # Cambios
 
+## 0.176.0 (29/12/2026)
+
+Los iconos de las armas y de la vida de Berserk (PlayStation 2) dejan de quedarse en morado.
+
+- Captura del usuario: «se ha quedado con un error gráfico a la parte de arriba». El juego guarda esos iconos en la transparencia de la propia memoria de la pantalla, donde el color no los toca. En la captura, las 32 primeras filas de esa hoja habían perdido todo lo que pasaba de la mitad; en sus guardados de la víspera estaba entera.
+- En la tarjeta gráfica, la transparencia va al doble y no pasa de la mitad del valor que admite la consola. Cuando un dibujo la escribía, aunque fuera en una sola fila, la app devolvía a la memoria la de la página entera, ya recortada. Ahora apunta en qué trozo de cada página se ha escrito de verdad (`PuchiMarcarAlfa`, `ps2_ajuste` 120) y solo devuelve ese.
+- El mismo fallo por otro camino, encontrado con el disco de prueba: una hoja así se leía a veces de la tarjeta gráfica sin pasar por la memoria, también recortada (`PuchiAlfaSuya`).
+- No se ha visto qué dibujo del juego estropeó la hoja: la captura es de después. Con la escena de la captura rehecha y la hoja sana, el marcador sale bien.
+- Las otras 21 capturas de juegos de PlayStation 2 dan una imagen idéntica, con las mismas lecturas de la tarjeta gráfica. Disco de prueba propio (`prueba-ps2-alfa-fila.iso`), que con el núcleo anterior sale con una franja roja.
+- Un guardado rápido hecho con los iconos ya estropeados los lleva así: vuelven a su sitio cuando el juego carga la hoja del disco.
+
 ## 0.175.0 (29/12/2026)
 
 Imágenes acompasadas con la pantalla a 120 refrescos y juegos de GameCube con más de un disco.
