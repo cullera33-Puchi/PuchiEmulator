@@ -759,10 +759,10 @@ index 47a7e63a..d402300c 100644
              currentVaList += sizeof(T);
              return out;
 diff --git a/vita3k/modules/SceLibc/SceLibc.cpp b/vita3k/modules/SceLibc/SceLibc.cpp
-index bc20d7e6..634b0011 100644
+index bc20d7e6..4b1bb6bd 100644
 --- a/vita3k/modules/SceLibc/SceLibc.cpp
 +++ b/vita3k/modules/SceLibc/SceLibc.cpp
-@@ -29,13 +29,190 @@
+@@ -29,13 +29,231 @@
  #include <dlmalloc.h>
  #include <v3kprintf.h>
  
@@ -950,10 +950,51 @@ index bc20d7e6..634b0011 100644
 +    return assigned;
 +}
 +
++// The class of every character, which the macros of ctype.h look up without a call.
++// The variable is a pointer to the entry of character 0, and EOF comes right before it.
++VAR_EXPORT(_Ctype) {
++    enum : uint16_t {
++        HEX = 0x01, // a digit or a letter up to F
++        UPPER = 0x02,
++        SPACE = 0x04,
++        PUNCT = 0x08,
++        LOWER = 0x10,
++        DIGIT = 0x20,
++        BLANK_CONTROL = 0x40,
++        CONTROL = 0x80,
++    };
++    constexpr uint32_t entries = 1 + 256;
++    const Ptr<uint16_t> table(alloc(emuenv.mem, entries * sizeof(uint16_t), "_Ctype table"));
++    uint16_t *const classes = table.get(emuenv.mem) + 1;
++    classes[-1] = 0;
++    for (int c = 0; c < 256; c++) {
++        uint16_t value = 0;
++        if (c >= '0' && c <= '9')
++            value = DIGIT | HEX;
++        else if (c >= 'A' && c <= 'Z')
++            value = UPPER | (c <= 'F' ? HEX : 0);
++        else if (c >= 'a' && c <= 'z')
++            value = LOWER | (c <= 'f' ? HEX : 0);
++        else if (c == ' ')
++            value = SPACE;
++        else if (c >= '\t' && c <= '\r')
++            value = BLANK_CONTROL;
++        else if (c < ' ' || c == 0x7F)
++            value = CONTROL;
++        else if (c < 0x7F)
++            value = PUNCT;
++        classes[c] = value;
++    }
++
++    const Ptr<uint32_t> variable(alloc(emuenv.mem, sizeof(uint32_t), "_Ctype"));
++    *variable.get(emuenv.mem) = table.address() + sizeof(uint16_t);
++    return variable.address();
++}
++
  EXPORT(int, _Assert) {
      TRACY_FUNC(_Assert);
      return UNIMPLEMENTED();
-@@ -131,9 +308,9 @@ EXPORT(int, _Stolx) {
+@@ -131,9 +349,9 @@ EXPORT(int, _Stolx) {
      return UNIMPLEMENTED();
  }
  
@@ -966,7 +1007,7 @@ index bc20d7e6..634b0011 100644
  }
  
  EXPORT(int, _Stoull) {
-@@ -206,9 +383,10 @@ EXPORT(int, __at_quick_exit) {
+@@ -206,9 +424,10 @@ EXPORT(int, __at_quick_exit) {
      return UNIMPLEMENTED();
  }
  
@@ -980,7 +1021,7 @@ index bc20d7e6..634b0011 100644
  }
  
  EXPORT(int, __cxa_finalize) {
-@@ -308,7 +486,9 @@ EXPORT(Ptr<int>, _sceLibcErrnoLoc) {
+@@ -308,7 +527,9 @@ EXPORT(Ptr<int>, _sceLibcErrnoLoc) {
  
  EXPORT(int, abort) {
      TRACY_FUNC(abort);
@@ -991,7 +1032,7 @@ index bc20d7e6..634b0011 100644
  }
  
  EXPORT(int, abort_handler_s) {
-@@ -316,9 +496,9 @@ EXPORT(int, abort_handler_s) {
+@@ -316,9 +537,9 @@ EXPORT(int, abort_handler_s) {
      return UNIMPLEMENTED();
  }
  
@@ -1004,7 +1045,7 @@ index bc20d7e6..634b0011 100644
  }
  
  EXPORT(int, asctime) {
-@@ -416,9 +596,11 @@ EXPORT(int, div) {
+@@ -416,9 +637,11 @@ EXPORT(int, div) {
      return UNIMPLEMENTED();
  }
  
@@ -1019,7 +1060,7 @@ index bc20d7e6..634b0011 100644
  }
  
  EXPORT(void, fclose, SceUID file) {
-@@ -778,9 +960,9 @@ EXPORT(int, isxdigit) {
+@@ -778,9 +1001,9 @@ EXPORT(int, isxdigit) {
      return UNIMPLEMENTED();
  }
  
@@ -1032,7 +1073,7 @@ index bc20d7e6..634b0011 100644
  }
  
  EXPORT(int, ldiv) {
-@@ -873,9 +1055,37 @@ EXPORT(int, mbsrtowcs_s) {
+@@ -873,9 +1096,37 @@ EXPORT(int, mbsrtowcs_s) {
      return UNIMPLEMENTED();
  }
  
@@ -1073,7 +1114,7 @@ index bc20d7e6..634b0011 100644
  }
  
  EXPORT(int, mbstowcs_s) {
-@@ -1062,9 +1272,35 @@ EXPORT(int, putwchar) {
+@@ -1062,9 +1313,35 @@ EXPORT(int, putwchar) {
      return UNIMPLEMENTED();
  }
  
@@ -1112,7 +1153,7 @@ index bc20d7e6..634b0011 100644
  }
  
  EXPORT(int, qsort_s) {
-@@ -1218,9 +1454,12 @@ EXPORT(void, srand, unsigned int seed) {
+@@ -1218,9 +1495,12 @@ EXPORT(void, srand, unsigned int seed) {
      std::srand(seed);
  }
  
@@ -1128,7 +1169,7 @@ index bc20d7e6..634b0011 100644
  }
  
  EXPORT(int, sscanf_s) {
-@@ -1247,14 +1486,15 @@ EXPORT(int, strcat_s) {
+@@ -1247,14 +1527,15 @@ EXPORT(int, strcat_s) {
      return UNIMPLEMENTED();
  }
  
@@ -1150,7 +1191,7 @@ index bc20d7e6..634b0011 100644
  }
  
  EXPORT(int, strcoll) {
-@@ -1273,9 +1513,9 @@ EXPORT(int, strcpy_s) {
+@@ -1273,9 +1554,9 @@ EXPORT(int, strcpy_s) {
      return UNIMPLEMENTED();
  }
  
@@ -1163,7 +1204,7 @@ index bc20d7e6..634b0011 100644
  }
  
  EXPORT(int, strdup) {
-@@ -1316,9 +1556,10 @@ EXPORT(int, strncasecmp) {
+@@ -1316,9 +1597,10 @@ EXPORT(int, strncasecmp) {
  }
  #pragma pop_macro("strncasecmp")
  
@@ -1177,7 +1218,7 @@ index bc20d7e6..634b0011 100644
  }
  
  EXPORT(int, strncat_s) {
-@@ -1347,9 +1588,10 @@ EXPORT(int, strnlen_s) {
+@@ -1347,9 +1629,10 @@ EXPORT(int, strnlen_s) {
      return UNIMPLEMENTED();
  }
  
@@ -1191,7 +1232,7 @@ index bc20d7e6..634b0011 100644
  }
  
  EXPORT(Ptr<char>, strrchr, Ptr<char> str, char ch) {
-@@ -1367,9 +1609,9 @@ EXPORT(Ptr<char>, strrchr, Ptr<char> str, char ch) {
+@@ -1367,9 +1650,9 @@ EXPORT(Ptr<char>, strrchr, Ptr<char> str, char ch) {
      return res;
  }
  
@@ -1204,7 +1245,7 @@ index bc20d7e6..634b0011 100644
  }
  
  EXPORT(Ptr<char>, strstr, Ptr<const char> s1, const char *s2) {
-@@ -1407,9 +1649,9 @@ EXPORT(int, strtok_s) {
+@@ -1407,9 +1690,9 @@ EXPORT(int, strtok_s) {
      return UNIMPLEMENTED();
  }
  
@@ -1217,7 +1258,7 @@ index bc20d7e6..634b0011 100644
  }
  
  EXPORT(int, strtold) {
-@@ -1422,9 +1664,9 @@ EXPORT(int, strtoll) {
+@@ -1422,9 +1705,9 @@ EXPORT(int, strtoll) {
      return UNIMPLEMENTED();
  }
  
@@ -1230,7 +1271,7 @@ index bc20d7e6..634b0011 100644
  }
  
  EXPORT(int, strtoull) {
-@@ -1579,9 +1821,9 @@ EXPORT(int, vsnwprintf_s) {
+@@ -1579,9 +1862,9 @@ EXPORT(int, vsnwprintf_s) {
      return UNIMPLEMENTED();
  }
  
@@ -1963,6 +2004,18 @@ index c647b324..ba12b908 100644
              record = { 1, -1 };
          } else {
              const SysmoduleModule &module = sysmodule_modules[index];
+diff --git a/vita3k/nids/include/nids/nids.inc b/vita3k/nids/include/nids/nids.inc
+index 6d2385a4..edaaca96 100644
+--- a/vita3k/nids/include/nids/nids.inc
++++ b/vita3k/nids/include/nids/nids.inc
+@@ -2502,6 +2502,7 @@ NID(kuKernelRegisterExceptionHandler, 0xF9025D19)
+ NID(kuKernelReleaseExceptionHandler, 0xDF9F3BED)
+ // Module "SceLibc"
+ // Library "SceLibc"
++VAR_NID(_Ctype, 0x3CE6109D)
+ NID(_Assert, 0xE4531F85)
+ NID(_Btowc, 0x1D1DA5AD)
+ NID(_Exit, 0xB53B345B)
 diff --git a/vita3k/overlay/src/controls.cpp b/vita3k/overlay/src/controls.cpp
 index 71772efc..3821ce82 100644
 --- a/vita3k/overlay/src/controls.cpp
@@ -2473,10 +2526,20 @@ index 6fb7367f..94b89861 100644
  static constexpr int COLOR_ATTACHMENT_RAW_TEXTURE_SLOT_IMAGE = 3;
  // texture unit of the mask in OpenGL SPIR-V shaders, after the fragment and vertex textures
 diff --git a/vita3k/shader/include/shader/usse_translator.h b/vita3k/shader/include/shader/usse_translator.h
-index 6af36e2c..7a866b43 100644
+index 6af36e2c..10a792f9 100644
 --- a/vita3k/shader/include/shader/usse_translator.h
 +++ b/vita3k/shader/include/shader/usse_translator.h
-@@ -855,6 +855,7 @@ private:
+@@ -56,6 +56,9 @@ public:
+     spv::Block *surface_filter_init_block = nullptr;
+     void finalize_surface_filters();
+ 
++    // the four texels a gather4 reads, shared by all its components
++    std::array<spv::Id, 4> gather_texels{};
++
+     // Contains repeat increasement offset
+     int repeat_increase[4][17];
+     int repeat_multiplier[4];
+@@ -855,6 +858,7 @@ private:
      USSERecompiler &m_recompiler;
  
      const SceGxmProgram &m_program;
@@ -2660,6 +2723,46 @@ index cc51521f..ff7201a1 100644
      if (cop >= sizeof(operations) / sizeof(Opcode)) {
          LOG_ERROR("Invalid color opcode: {}", static_cast<int>(cop));
          return true;
+diff --git a/vita3k/shader/src/translator/texture.cpp b/vita3k/shader/src/translator/texture.cpp
+index 2cd6fc71..fd73171b 100644
+--- a/vita3k/shader/src/translator/texture.cpp
++++ b/vita3k/shader/src/translator/texture.cpp
+@@ -205,6 +205,35 @@ spv::Id shader::usse::USSETranslatorVisitor::do_fetch_texture(const spv::Id tex,
+     spv::Id image_sample = spv::NoResult;
+     spv::Op op;
+     std::vector<spv::Id> params = { tex, coord_id };
++#ifdef __EMSCRIPTEN__
++    if (gather4_comp != -1) {
++        // GLSL ES 3.00 has no textureGather: read the four texels at their centers
++        if (gather4_comp == 0) {
++            const spv::Id v2f32 = type_f32_v[2];
++            const spv::Id v2i32 = m_b.makeVectorType(m_b.makeIntType(32), 2);
++            const auto pair = [&](float x, float y) { return m_b.makeCompositeConstant(v2f32, { m_b.makeFloatConstant(x), m_b.makeFloatConstant(y) }); };
++            if (m_b.getNumComponents(coord_id) > 2)
++                coord_id = m_b.createOp(spv::OpVectorShuffle, v2f32, { { true, coord_id }, { true, coord_id }, { false, 0 }, { false, 1 } });
++            const spv::Id image_type = m_b.makeImageType(type_f32, spv::Dim2D, false, false, false, 1, spv::ImageFormatUnknown);
++            const spv::Id image = m_b.createUnaryOp(spv::OpImage, image_type, tex);
++            const spv::Id size = m_b.createUnaryOp(spv::OpConvertSToF, v2f32, m_b.createOp(spv::OpImageQuerySizeLod, v2i32, { image, m_b.makeIntConstant(0) }));
++            const spv::Id corner = m_b.createBuiltinCall(v2f32, std_builtins, GLSLstd450Floor, { m_b.createBuiltinCall(v2f32, std_builtins, GLSLstd450Fma, { coord_id, size, pair(-0.5f, -0.5f) }) });
++            // in the order of textureGather
++            constexpr float offsets[4][2] = { { 0.5f, 1.5f }, { 1.5f, 1.5f }, { 1.5f, 0.5f }, { 0.5f, 0.5f } };
++            for (int i = 0; i < 4; i++) {
++                const spv::Id center = m_b.createBinOp(spv::OpFDiv, v2f32, m_b.createBinOp(spv::OpFAdd, v2f32, corner, pair(offsets[i][0], offsets[i][1])), size);
++                gather_texels[i] = m_b.createOp(spv::OpImageSampleExplicitLod, type_f32_v[4], { tex, center, spv::ImageOperandsLodMask, m_b.makeFloatConstant(0.0f) });
++            }
++        }
++        std::vector<spv::Id> comps;
++        for (const spv::Id texel : gather_texels)
++            comps.push_back(m_b.createCompositeExtract(texel, type_f32, gather4_comp));
++        image_sample = m_b.createCompositeConstruct(type_f32_v[4], comps);
++        if (is_integer_data_type(dest_type))
++            image_sample = utils::convert_to_int(m_b, m_util_funcs, image_sample, dest_type, true);
++        return image_sample;
++    }
++#endif
+     if (gather4_comp != -1) {
+         // The gpx support gather with a grad but I don't think this is possible with spirV
+         op = spv::OpImageGather;
 diff --git a/vita3k/util/src/float_to_half.cpp b/vita3k/util/src/float_to_half.cpp
 index 065a79e0..8ba7ae0d 100644
 --- a/vita3k/util/src/float_to_half.cpp

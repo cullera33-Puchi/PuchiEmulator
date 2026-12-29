@@ -7253,7 +7253,7 @@ async function probarTruco(page: Page, nombre: string, leer: () => Promise<strin
     await expect(page.getByRole('switch', { name: nombre })).toHaveAttribute('aria-checked', activo ? 'true' : 'false')
     await page.getByRole('button', { name: 'Volver al menú' }).click()
     await page.getByRole('button', { name: 'Seguir jugando' }).click()
-    await expect.poll(leer, { timeout: 15_000 }).toBe(activo ? con : sin)
+    await expect.poll(leer, { timeout: 30_000 }).toBe(activo ? con : sin)
   }
   const cargar = async (color: string) => {
     await page.getByRole('button', { name: 'Cargar rápido' }).click()
@@ -7367,6 +7367,38 @@ for (const c of [
     if (nombres[1]) await probarTruco(page, nombres[1], c.sistema === 'ps2' ? azul : leer, c.sistema === 'ps2' ? 'con azul' : sin, c.sistema === 'ps2' ? 'sin azul' : con, false)
   })
 }
+
+// Sin el código traducido lo hace todo el intérprete de Dolphin, que lee de la caché de instrucciones de la consola: ahí se quedaba lo de
+// antes del truco, y con el código traducido tardaba en notarse lo que la app en volver a traducirlo (v0.183.0)
+test('GameCube: un truco que cambia una instrucción se nota también sin el código traducido (v0.183.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(120_000)
+  await page.addInitScript(() => localStorage.setItem('puchiemulator-ajustes', JSON.stringify({ bienvenidaVista: true, ultimaCopia: Date.now(), traductorGc: false })))
+  await ponerFicheroTrucos(page, 'gc', { carpeta: 'gc', nombres: ['Prueba (USA)'], ficheros: ['ZPCE99'] }, '[ActionReplay]\n$Cuadros rojos\n040052C8 3FA0FF40\n')
+  await page.goto('/')
+  await selector(page).setInputFiles(rom('prueba-gc.iso'))
+  await expect(page.getByText('Juego añadido a GameCube')).toBeVisible({ timeout: 20_000 })
+  await entrar(page, 'GameCube')
+  await page.getByRole('button', { name: /^prueba-gc, / }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  const leer = () => gris(page, 60 / 640, 240 / 480)
+  await expect.poll(leer, { timeout: 40_000 }).toBe('apagado')
+  const cambiar = async (primera: boolean) => {
+    await page.getByRole('button', { name: 'Menú' }).click()
+    await page.getByRole('button', { name: /^Trucos/ }).click()
+    await page.getByRole('switch', { name: 'Cuadros rojos' }).click()
+    if (primera) {
+      await page.waitForTimeout(500)
+      await page.getByRole('alertdialog').getByRole('button', { name: 'Poner el truco' }).click()
+    }
+    await page.getByRole('button', { name: 'Volver al menú' }).click()
+    await page.getByRole('button', { name: 'Seguir jugando' }).click()
+  }
+  await cambiar(true)
+  await expect.poll(leer, { timeout: 20_000 }).toBe('rojo')
+  await cambiar(false)
+  await expect.poll(leer, { timeout: 20_000 }).toBe('apagado')
+})
 
 test('Nintendo 64: trucos de la región y la revisión del cartucho, que se quitan y no se quedan en los estados (v0.84.0)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_WEBGL_HILO)

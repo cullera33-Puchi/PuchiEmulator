@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.183.0",
+    "fecha": "29/12/2026",
+    "cambios": [
+      "PS Vita: en Persona 4 Golden ya salen los personajes en 3D, también en la habitación de terciopelo.",
+      "El suelo, las paredes y los objetos que se veían lisos o no aparecían ya tienen su textura y sus sombras.",
+      "Menos trabajo para la tarjeta gráfica en las transparencias de PS Vita.",
+      "GameCube: los trucos que cambian el código del juego se notan al momento; antes podían tardar."
+    ]
+  },
+  {
     "version": "0.182.0",
     "fecha": "29/12/2026",
     "cambios": [

@@ -709,7 +709,12 @@ static void puchi_cambia(uint32_t off, uint32_t tam)
 {
   // Como el «icbi» del juego: fuera lo que Dolphin y la app tengan traducido de ahí
   const u32 lo = off & ~31u;
-  Core::System::GetInstance().GetJitInterface().InvalidateICache(0x80000000 | lo, (off + tam - lo + 31) & ~31u, true);
+  auto& sistema = Core::System::GetInstance();
+  sistema.GetJitInterface().InvalidateICache(0x80000000 | lo, (off + tam - lo + 31) & ~31u, true);
+  // Y la caché de instrucciones de la consola, de donde lee el intérprete: sin esto, el truco no se notaba hasta que la app
+  // volvía a traducir esa función (v0.183.0)
+  for (u32 d = lo; d < off + tam; d += 32)
+    sistema.GetPPCState().iCache.Invalidate(sistema.GetMemory(), sistema.GetJitInterface(), 0x80000000 | d);
   const u32 texto = Puchi::g_tr_lo & 0x01FFFFFF;
   if (off + tam > texto && off < texto + Puchi::g_tr_len)
   {

@@ -1,5 +1,19 @@
 # Cambios
 
+## 0.183.0 (29/12/2026)
+
+Persona 4 Golden (PS Vita): los personajes, el suelo y las escenas enteras, con la primera prueba del usuario en su iPhone (capturas y registro del 29/12).
+
+**PS Vita**
+
+- Personajes que faltaban, también en la habitación de terciopelo, y zonas a medio montar: el juego mira si el nombre de un fichero lleva cifras con la tabla de caracteres de la biblioteca de C de la consola (`_Ctype`), que Vita3K no tenía. Sin ella daba la zona por desconocida y no cargaba ni sus personajes ni sus ajustes.
+- Suelo y objetos sin textura: los sombreadores que reciben sombras leen cuatro puntos a la vez (`textureGather`), que WebGL 2 no tiene, y ese dibujo se perdía. Ahora los leen uno a uno.
+- Transparencias: tampoco se copia la imagen en los objetos que descartan puntos ni en los que restan color. En la escena de Igor, de 77 copias por imagen a ninguna.
+
+**Trucos de GameCube**
+
+- Un truco que cambia una instrucción del juego podía tardar en notarse, y sin el código traducido no se notaba nunca: `puchi_cambia` no vaciaba la caché de instrucciones de la consola, de donde lee el intérprete de Dolphin. Lo encontró la prueba de los trucos, que fallaba a veces con el equipo cargado. Prueba nueva sin el código traducido, que fallaba siempre con el núcleo anterior.
+
 ## 0.182.0 (29/12/2026)
 
 Persona 4 Golden (PS Vita), con los trozos de la copia del usuario: arranca, enseña el vídeo de introducción con su sonido y llega al título, a los menús y a una partida nueva. Las escenas en 3D están sin ver.
