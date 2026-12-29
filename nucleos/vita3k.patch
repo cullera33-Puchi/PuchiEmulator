@@ -2114,7 +2114,7 @@ index e84695b2..a0f94f86 100644
      if (order_primitives) {
          const std::size_t per_primitive = mode == GL_POINTS ? 1 : (mode == GL_LINES ? 2 : 3);
 diff --git a/vita3k/renderer/src/gl/renderer.cpp b/vita3k/renderer/src/gl/renderer.cpp
-index 156b473e..9096c309 100644
+index 156b473e..4bc62f6a 100644
 --- a/vita3k/renderer/src/gl/renderer.cpp
 +++ b/vita3k/renderer/src/gl/renderer.cpp
 @@ -292,6 +292,9 @@ bool create(std::unique_ptr<State> &state, const Config &config) {
@@ -2127,7 +2127,7 @@ index 156b473e..9096c309 100644
      if (gl_state.features.direct_fragcolor) {
          LOG_INFO("Your GPU supports direct access to last fragment color. Your performance with programmable blending games will be optimized.");
      } else if (gl_state.features.support_shader_interlock) {
-@@ -452,6 +455,88 @@ bool create(GLState &state, std::unique_ptr<RenderTarget> &rt, const SceGxmRende
+@@ -452,6 +455,114 @@ bool create(GLState &state, std::unique_ptr<RenderTarget> &rt, const SceGxmRende
      return true;
  }
  
@@ -2137,17 +2137,30 @@ index 156b473e..9096c309 100644
 +static bool take_blend(const SceGxmProgram &program, GLFragmentProgram &fp) {
 +    if ((!program.is_frag_color_used() && !program.is_host_blend()) || program.primary_program_instr_count < 2)
 +        return false;
-+    const uint64_t inst = program.primary_program_start()[program.primary_program_instr_count - 1];
++    const uint64_t *const last = program.primary_program_start() + program.primary_program_instr_count - 1;
++    uint64_t inst = *last;
++    // A program that can discard the pixel blends in another register, and moves it to the output (OR with a zero)
++    uint32_t dest_bank = 1, dest_num = 0;
++    constexpr uint64_t MOVE_FLAGS = 0x00E4000000000000, MOVE_SOURCE = 0x00000000C0003F80;
++    if ((inst & ~(MOVE_FLAGS | MOVE_SOURCE)) == (0x50A1000920000000 & ~MOVE_FLAGS)) {
++        dest_bank = inst >> 30 & 3;
++        dest_num = inst >> 7 & 0x7F;
++        if (dest_bank == 1 || program.primary_program_instr_count < 3)
++            return false;
++        inst = last[-1];
++    }
 +    // Counted from the highest bit, as in the tables of the translator
 +    const auto field = [&](const int first, const int count) { return static_cast<uint32_t>(inst >> (64 - first - count)) & ((1u << count) - 1); };
 +    const bool masked = field(0, 5) == 0b10010;
 +    if (!masked && field(0, 5) != 0b10000)
 +        return false;
-+    // Without predicate nor repeat, from and to the first output
-+    if (field(5, 2) || field(12, 1) || field(15, 1) || field(30, 2) != 1 || field(34, 2) != 1 || field(36, 7) || field(57, 7))
++    // Without predicate nor repeat, and with the first output
++    if (field(5, 2) || field(12, 1) || field(15, 1) || field(30, 2) != dest_bank || field(36, 7) != dest_num)
 +        return false;
-+    // And the other source from somewhere else
-+    if (!field(14, 1) && field(32, 2) == 1)
++    // One source is the output, usually the second, and the other comes from somewhere else
++    const bool first_output = !field(14, 1) && field(32, 2) == 1 && field(50, 7) == 0;
++    const bool second_output = field(34, 2) == 1 && field(57, 7) == 0;
++    if (first_output == second_output || (second_output && !field(14, 1) && field(32, 2) == 1) || (first_output && field(34, 2) == 1))
 +        return false;
 +
 +    enum Factor { ZERO,
@@ -2158,7 +2171,7 @@ index 156b473e..9096c309 100644
 +        NONE };
 +    constexpr GLenum FACTORS[2][5] = { { GL_ZERO, GL_SRC_COLOR, GL_DST_COLOR, GL_SRC_ALPHA, GL_DST_ALPHA },
 +        { GL_ONE, GL_ONE_MINUS_SRC_COLOR, GL_ONE_MINUS_DST_COLOR, GL_ONE_MINUS_SRC_ALPHA, GL_ONE_MINUS_DST_ALPHA } };
-+    constexpr GLenum FUNCS[4] = { GL_FUNC_ADD, GL_FUNC_SUBTRACT, GL_MIN, GL_MAX };
++    const GLenum FUNCS[4] = { GL_FUNC_ADD, static_cast<GLenum>(first_output ? GL_FUNC_REVERSE_SUBTRACT : GL_FUNC_SUBTRACT), GL_MIN, GL_MAX };
 +    Factor color[2], alpha[2];
 +    bool color_one_minus[2], alpha_one_minus[2];
 +    uint32_t color_func, alpha_func, mask = 0b1111;
@@ -2199,6 +2212,19 @@ index 156b473e..9096c309 100644
 +            return false;
 +    }
 +
++    if (first_output) {
++        // The output is the first source: for the GPU it is always the destination, the second one
++        constexpr Factor OTHER[5] = { ZERO, DST_COLOR, SRC_COLOR, DST_ALPHA, SRC_ALPHA };
++        std::swap(color[0], color[1]);
++        std::swap(alpha[0], alpha[1]);
++        std::swap(color_one_minus[0], color_one_minus[1]);
++        std::swap(alpha_one_minus[0], alpha_one_minus[1]);
++        for (int i = 0; i < 2; i++) {
++            color[i] = OTHER[color[i]];
++            alpha[i] = OTHER[alpha[i]];
++        }
++    }
++
 +    fp.color_mask_red = (mask & 1) ? GL_TRUE : GL_FALSE;
 +    fp.color_mask_green = (mask & 2) ? GL_TRUE : GL_FALSE;
 +    fp.color_mask_blue = (mask & 4) ? GL_TRUE : GL_FALSE;
@@ -2216,7 +2242,7 @@ index 156b473e..9096c309 100644
  bool create(std::unique_ptr<FragmentProgram> &fp, GLState &state, const SceGxmProgram &program, const SceGxmBlendInfo *blend) {
      R_PROFILE(__func__);
  
-@@ -472,6 +557,15 @@ bool create(std::unique_ptr<FragmentProgram> &fp, GLState &state, const SceGxmPr
+@@ -472,6 +583,15 @@ bool create(std::unique_ptr<FragmentProgram> &fp, GLState &state, const SceGxmPr
          frag_program_gl->alpha_src = translate_blend_factor(blend->alphaSrc);
          frag_program_gl->alpha_dst = translate_blend_factor(blend->alphaDst);
      }
@@ -2232,7 +2258,7 @@ index 156b473e..9096c309 100644
  
      return true;
  }
-@@ -975,7 +1069,47 @@ GLuint GLState::get_downscale_framebuffer(uint32_t width, uint32_t height, GLenu
+@@ -975,7 +1095,47 @@ GLuint GLState::get_downscale_framebuffer(uint32_t width, uint32_t height, GLenu
      return target.framebuffer;
  }
  
@@ -2280,7 +2306,7 @@ index 156b473e..9096c309 100644
      while (!pending_readbacks.empty()) {
          PendingReadback &readback = pending_readbacks.front();
  
-@@ -991,6 +1125,17 @@ void GLState::complete_readbacks(MemState &mem, bool wait) {
+@@ -991,6 +1151,17 @@ void GLState::complete_readbacks(MemState &mem, bool wait) {
              glDeleteSync(readback.fence);
          }
  
@@ -2298,7 +2324,7 @@ index 156b473e..9096c309 100644
          if (!readback.visibility.empty()) {
              // same results as the Vulkan reduction: samples are summed with INCREMENT, SET only writes 1 when visible
              std::map<Address, uint32_t> results;
-@@ -1543,6 +1688,15 @@ void GLState::cleanup() {
+@@ -1543,6 +1714,15 @@ void GLState::cleanup() {
          }
      }
      pending_readbacks.clear();
@@ -2594,7 +2620,7 @@ index 05f9c93c..db097882 100644
  
  // ***********************
 diff --git a/vita3k/shader/src/translator/alu.cpp b/vita3k/shader/src/translator/alu.cpp
-index cc51521f..14b6af12 100644
+index cc51521f..ff7201a1 100644
 --- a/vita3k/shader/src/translator/alu.cpp
 +++ b/vita3k/shader/src/translator/alu.cpp
 @@ -790,6 +790,12 @@ bool USSETranslatorVisitor::vcomp(
@@ -2603,8 +2629,8 @@ index cc51521f..14b6af12 100644
  
 +// The blending the renderer does instead of the last instruction, which leaves only the source color
 +bool USSETranslatorVisitor::is_host_blend(const Instruction &inst) const {
-+    return m_program.is_host_blend() && !m_second_program && inst.opr.dest.bank == RegisterBank::OUTPUT && inst.opr.dest.num == 0
-+        && inst.opr.src2.bank == RegisterBank::OUTPUT && inst.opr.src2.num == 0;
++    return m_program.is_host_blend() && !m_second_program
++        && ((inst.opr.src1.bank == RegisterBank::OUTPUT && inst.opr.src1.num == 0) || (inst.opr.src2.bank == RegisterBank::OUTPUT && inst.opr.src2.num == 0));
 +}
 +
  bool USSETranslatorVisitor::sop2(
@@ -2615,7 +2641,7 @@ index cc51521f..14b6af12 100644
      inst.opr.dest.type = DataType::UINT8;
  
 +    if (is_host_blend(inst)) {
-+        store(inst.opr.dest, load(inst.opr.src1, 0b1111, 0), 0b1111, 0);
++        store(inst.opr.dest, load(inst.opr.src1.bank == RegisterBank::OUTPUT ? inst.opr.src2 : inst.opr.src1, 0b1111, 0), 0b1111, 0);
 +        return true;
 +    }
 +
@@ -2627,7 +2653,7 @@ index cc51521f..14b6af12 100644
      inst.opr.dest.type = DataType::UINT8;
  
 +    if (is_host_blend(inst)) {
-+        store(inst.opr.dest, load(inst.opr.src1, 0b1111, 0), 0b1111, 0);
++        store(inst.opr.dest, load(inst.opr.src1.bank == RegisterBank::OUTPUT ? inst.opr.src2 : inst.opr.src1, 0b1111, 0), 0b1111, 0);
 +        return true;
 +    }
 +
