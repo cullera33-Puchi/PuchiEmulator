@@ -172,7 +172,8 @@ export async function abrirJuegoVita(elegidos: readonly File[], rutas?: readonly
   }
   const ficheros = [...porRuta.values()].sort((a, b) => (a.ruta < b.ruta ? -1 : 1))
   const programas: JuegoVita['programas'] = []
-  for (const f of ficheros.filter((x) => esPrograma(x.ruta))) programas.push({ ruta: f.ruta, tam: f.tam, estado: estadoDePrograma(await cabeza(f, 4096)) })
+  // Los de «sce_sys» (el aviso legal, `about/right.suprx`) van siempre cifrados y no hacen falta para jugar
+  for (const f of ficheros.filter((x) => esPrograma(x.ruta) && !/^sce_sys\//i.test(x.ruta))) programas.push({ ruta: f.ruta, tam: f.tam, estado: estadoDePrograma(await cabeza(f, 4096)) })
   if (!programas.some((p) => p.ruta.toLowerCase() === 'eboot.bin')) throw new ErrorJuegoVita('A esta copia le falta «eboot.bin», el programa del juego.')
 
   // En una copia sacada tal cual de la consola van cifrados también los datos: ni el programa ni los .cpk se reconocen
@@ -248,8 +249,9 @@ export function indicesCpk(b: Uint8Array): Rango[] {
   } catch {
     return []
   }
+  // El tamaño no cuenta los 16 bytes de la cabecera de cada índice, que el juego lee con él
   return ['Toc', 'Itoc', 'Etoc', 'Gtoc']
-    .map((n) => ({ desde: valores[`${n}Offset`] ?? 0, largo: Math.min(valores[`${n}Size`] ?? 0, MAX_INDICE) }))
+    .map((n) => ({ desde: valores[`${n}Offset`] ?? 0, largo: valores[`${n}Size`] ? Math.min(valores[`${n}Size`] + 16, MAX_INDICE) : 0 }))
     .filter((r) => r.desde > 0 && r.largo > 0)
 }
 
@@ -365,7 +367,7 @@ export async function sacarDatosVita(j: JuegoVita, base: string, alAvanzar?: Ava
     if (esPrograma(f.ruta) || /^sce_sys\/param\.sfo$/i.test(f.ruta) || (f.tam <= 65536 && !/^sce_(sys|pfs)\//i.test(f.ruta) && (sueltos += f.tam) < MAX_SUELTOS)) pedidos.push(entero)
     else if (/\.cpk$/i.test(f.ruta)) {
       const principio = await cabeza(f, 65536)
-      pedidos.push({ fichero: f, rangos: [{ desde: 0, largo: principio.length }, ...indicesCpk(principio)] })
+      pedidos.push({ fichero: f, rangos: [{ desde: 0, largo: principio.length }, ...indicesCpk(principio).flatMap((r) => (r.desde < f.tam ? [{ desde: r.desde, largo: Math.min(r.largo, f.tam - r.desde) }] : []))] })
     }
   }
   const lista = new TextEncoder().encode(await listaDeFicheros(j))

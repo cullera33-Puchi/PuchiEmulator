@@ -95,8 +95,8 @@ describe('juego de PS Vita del usuario', () => {
 
   it('encuentra los índices de un .cpk', () => {
     expect(indicesCpk(cpk(0x20000))).toEqual([
-      { desde: 0x800, largo: 0x300 },
-      { desde: 0x1ff00, largo: 0x100 },
+      { desde: 0x800, largo: 0x310 },
+      { desde: 0x1ff00, largo: 0x110 },
     ])
     expect(indicesCpk(new Uint8Array(4096))).toEqual([])
   })
@@ -160,6 +160,8 @@ describe('juego de PS Vita del usuario', () => {
     expect(await esJuegoVita(zip({ 'mslug.rom': letras('nada') }))).toBe(false)
     expect(await esJuegoVita(fichero(letras('esto no es un zip'), 'juego.zip'))).toBe(false)
     expect(motivoNoListo(await abrirJuegoVita([zip(bueno)]))).toBe('')
+    // El aviso legal va cifrado también en una copia buena
+    expect(motivoNoListo(await abrirJuegoVita([zip({ ...bueno, 'PUCH00001/sce_sys/about/right.suprx': programa(true) })]))).toBe('')
     expect(motivoNoListo(await abrirJuegoVita([zip({ ...bueno, 'PUCH00001/eboot.bin': programa(true) })]))).toContain('el programa del juego está cifrado')
   })
 
