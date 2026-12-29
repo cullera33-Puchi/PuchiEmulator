@@ -23,6 +23,7 @@ describe('mejorar imagen', () => {
     expect(conMejora('ps2')).toBe(true)
     expect(conMejora('gc')).toBe(true)
     expect(conMejora('n64')).toBe(true)
+    expect(conMejora('psp')).toBe(true)
     expect(conMejora('psx')).toBe(false)
     expect(conMejora(undefined)).toBe(false)
   })
@@ -35,6 +36,11 @@ describe('mejorar imagen', () => {
   it('no pide una imagen enorme, y conserva la proporción', () => {
     expect(valorMejora('nitida', 5120, 3840, true)).toBe('2,2560,1920')
     expect(valorMejora('bordes', 5120, 3840)).toBe('1,2560,1920')
+  })
+  it('en la PSP, que es más ancha, las mismas líneas (v0.177.0)', () => {
+    expect(valorMejora('ligera', 2134, 1206)).toBe('2,1274,720')
+    expect(valorMejora('nitida', 2134, 1206)).toBe('2,1607,908')
+    expect(valorMejora('nitida', 1206, 683)).toBe('2,1206,683')
   })
   it('con FSR, como mucho 1,1 millones de puntos, salvo en la tele (v0.142.0)', () => {
     // En horizontal, a toda la altura del iPhone 17; en vertical, a todo el ancho, ya caben

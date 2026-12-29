@@ -123,7 +123,8 @@ describe('resolución de Nintendo 3DS (v0.89.0)', () => {
 describe('resolución de PSP (v0.88.0)', () => {
   it('x2 por defecto; múltiplos de la pantalla de la consola', () => {
     expect(factorPsp(undefined)).toBe('2')
-    expect(factorPsp('1.5')).toBe('2')
+    expect(factorPsp('1.3')).toBe('2')
+    expect((['1.25', '1.5', '1.75'] as const).map(medidaPsp)).toEqual(['600x340', '720x408', '840x476'])
     expect(medidaPsp('1')).toBe('480x272')
     expect(opcionesPsp({})).toEqual({ ppsspp_internal_resolution: '960x544' })
     expect(opcionesPsp({ resolucionPsp: '3' })).toEqual({ ppsspp_internal_resolution: '1440x816' })

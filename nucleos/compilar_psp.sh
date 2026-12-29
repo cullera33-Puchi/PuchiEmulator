@@ -67,7 +67,8 @@ done
 
 EXPORTADAS="$(sed -n "s/^EXPORTADAS=//p" "$RAIZ/nucleos/compilar.sh" | tr -d "\"'" )"
 if [ -n "${PRUEBAS:-}" ]; then SALIDA="$TRABAJO/prueba.js"; else SALIDA="$RAIZ/public/nucleos/ppsspp.js"; fi
-emcc -O3 -fwasm-exceptions -DPF_GL -I"$RAIZ/nucleos" -c "$RAIZ/nucleos/puente.c" -o "$CONSTRUCCION/puente.o"
+# «Mejorar imagen» (v0.177.0): el puente le da a PPSSPP el framebuffer de los filtros (nucleos/mejora/mejora.js)
+emcc -O3 -fwasm-exceptions -DPF_GL -DPF_MEJORA -DPF_MEJORA_MARCO -I"$RAIZ/nucleos" -c "$RAIZ/nucleos/puente.c" -o "$CONSTRUCCION/puente.o"
 em++ -O2 -fwasm-exceptions -c "$RAIZ/nucleos/psp/red.cpp" -o "$CONSTRUCCION/red.o"
 # --profiling-funcs: con los nombres de las funciones, un fallo en el iPhone dice dónde ha sido
 # -sALLOW_TABLE_GROWTH: el código traducido se apunta en la tabla de funciones del núcleo
@@ -78,7 +79,7 @@ em++ -O2 -fwasm-exceptions "$CONSTRUCCION/puente.o" "$CONSTRUCCION/red.o" -Wl,--
 	-sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=469762048 -sSTACK_SIZE=2097152 -sFILESYSTEM=1 -sINVOKE_RUN=0 \
 	"-sEXPORTED_FUNCTIONS=$EXPORTADAS" \
 	'-sEXPORTED_RUNTIME_METHODS=["HEAPU8","HEAP16","HEAPU32","stringToNewUTF8","FS","specialHTMLTargets","getExceptionMessage"]' \
-	-sEXPORT_EXCEPTION_HANDLING_HELPERS=1 -sALLOW_TABLE_GROWTH=1 -lworkerfs.js \
+	-sEXPORT_EXCEPTION_HANDLING_HELPERS=1 -sALLOW_TABLE_GROWTH=1 -lworkerfs.js --js-library "$RAIZ/nucleos/mejora/mejora.js" \
 	-sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sFULL_ES3 -sGL_ENABLE_GET_PROC_ADDRESS --profiling-funcs
 ls -la "${SALIDA%.js}.js" "${SALIDA%.js}.wasm"
 

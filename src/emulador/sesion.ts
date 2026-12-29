@@ -177,20 +177,21 @@ function marcarCargaAuto(juegoId: string | null): void {
 /**
  * La imagen que se ve, en PNG, para la miniatura de un estado guardado. En PlayStation 2 y GameCube (`tele`), a 640 x 480:
  * su lienzo no tiene la proporción con la que se ve y, con «Mejorar imagen», mide lo que la pantalla (v0.126.0). En
- * Nintendo 64 (v0.154.0), solo si el lienzo es más grande que eso: con la mejora o a x3
+ * Nintendo 64 (v0.154.0), solo si el lienzo es más grande que eso: con la mejora o a x3. En PSP (v0.177.0), igual, a 640 x 363:
+ * `alto` es el de la miniatura, y 0 deja la imagen a la medida del lienzo
  */
-function capturaDelLienzo(lienzo: HTMLCanvasElement, tele: boolean): Promise<ArrayBuffer | undefined> {
+function capturaDelLienzo(lienzo: HTMLCanvasElement, alto: number): Promise<ArrayBuffer | undefined> {
   return new Promise((resolver) => {
     try {
       let de = lienzo
-      if (tele) {
+      if (alto) {
         de = document.createElement('canvas')
         de.width = 640
-        de.height = 480
+        de.height = alto
         const c = de.getContext('2d', { alpha: false })
         if (c) {
           c.imageSmoothingQuality = 'high'
-          c.drawImage(lienzo, 0, 0, 640, 480)
+          c.drawImage(lienzo, 0, 0, 640, alto)
         } else de = lienzo
       }
       de.toBlob((b) => (b ? b.arrayBuffer().then(resolver, () => resolver(undefined)) : resolver(undefined)), 'image/png')
@@ -300,7 +301,8 @@ export class Sesion {
   /** PlayStation 2 (v0.131.0): los gatillos como acelerador y freno, si se elige en el juego */
   private readonly ps2: boolean
   private gatillosPs2 = false
-  private readonly n3ds: boolean
+  /** Los núcleos que apuntan sus sombreadores para prepararlos al abrir la próxima vez */
+  private readonly conLista: boolean
   /**
    * Ritmo propio (v0.33.0 en Nintendo 64; desde la v0.41.0, todas las consolas con el motor en el hilo
    * y sin rebobinar): el hilo hace los fotogramas y manda las imágenes; aquí solo se le pasan los
@@ -408,7 +410,7 @@ export class Sesion {
     this.gc = !!SISTEMAS[o.juego.sistema].gc
     this.dc = !!SISTEMAS[o.juego.sistema].dc
     this.ps2 = !!SISTEMAS[o.juego.sistema].ps2
-    this.n3ds = !!SISTEMAS[o.juego.sistema].n3ds
+    this.conLista = this.n64 || this.ps2 || this.gc || !!SISTEMAS[o.juego.sistema].n3ds || !!SISTEMAS[o.juego.sistema].psp
     if (this.gc) this.msMedidaCorta = 3000
     // PlayStation 2 (v0.59.0): DualShock 2, con las dos palancas siempre. GameCube, también las dos: la
     // principal y la C. Dreamcast y PSP, la suya
@@ -458,7 +460,7 @@ export class Sesion {
     const partida = await leerPartida(juego.id)
     // Nintendo 64: la lista de sombreadores de la vez anterior, para prepararlos al abrir (v0.40.0)
     // y GameCube (v0.81.15): la lista de combinaciones de Dolphin
-    const sombreadores = info.n64 || info.ps2 || juego.sistema === 'gc' || info.n3ds ? await leerSombreadores(juego.id).catch(() => undefined) : undefined
+    const sombreadores = info.n64 || info.ps2 || juego.sistema === 'gc' || info.n3ds || info.psp ? await leerSombreadores(juego.id).catch(() => undefined) : undefined
     this.sombreadoresAlAbrir = sombreadores?.length ?? 0
     const estadoAuto = this.o.estadoInicial ? { datos: this.o.estadoInicial } : this.o.reanudar ? await leerEstado(juego.id, 'auto') : undefined
     this.o.estadoInicial = undefined
@@ -515,7 +517,7 @@ export class Sesion {
     let segundos = 0
     this.temporizadorGuardado = window.setInterval(() => {
       void this.guardarPartidaSiCambia(true)
-      if ((this.n64 || this.ps2 || this.gc || this.n3ds) && ++segundos % 10 === 0) void this.guardarSombreadoresSiCambian()
+      if (this.conLista && ++segundos % 10 === 0) void this.guardarSombreadoresSiCambian()
     }, 1000)
   }
 
@@ -1824,12 +1826,12 @@ export class Sesion {
   }
 
   /**
-   * Nintendo 64 (v0.40.0), GameCube (v0.81.15) y PlayStation 2 (v0.147.0): la lista de sombreadores que ha ido preparando el
+   * Nintendo 64 (v0.40.0), GameCube (v0.81.15), PlayStation 2 (v0.147.0) y PSP (v0.177.0): la lista de sombreadores que ha ido preparando el
    * núcleo, por juego, para prepararlos todos al abrir la próxima vez en lugar de en mitad de la partida
    * (los parones)
    */
   guardarSombreadoresSiCambian(): Promise<void> {
-    if (!(this.n64 || this.ps2 || this.gc || this.n3ds) || this.cerrada || this.roto || !this.motor) return this.guardando
+    if (!this.conLista || this.cerrada || this.roto || !this.motor) return this.guardando
     const id = this.o.juego.id
     this.guardando = this.guardando
       .then(async () => {
@@ -1899,12 +1901,12 @@ export class Sesion {
     }
     // PlayStation 2 (v0.165.0): el juego sigue mientras se comprime, así que la imagen se toma antes
     const pocoAPoco = this.o.juego.sistema === 'ps2' && ranura !== 'auto'
-    const imagen = pocoAPoco ? capturaDelLienzo(this.o.lienzo, this.miniaturaFija()) : undefined
+    const imagen = pocoAPoco ? capturaDelLienzo(this.o.lienzo, this.altoMiniatura()) : undefined
     const r = await this.motor.guardarEstado(pocoAPoco)
     if (!r || this.roto) return false
     // Nintendo 64: el motor no tiene la imagen (la dibuja el núcleo), se toma la que se ve. No en el
     // estado «auto», que no se enseña: al pasar a segundo plano, iOS da poco tiempo (v0.36.0)
-    const captura = r.captura ?? (ranura === 'auto' ? undefined : await (imagen ?? capturaDelLienzo(this.o.lienzo, this.miniaturaFija())))
+    const captura = r.captura ?? (ranura === 'auto' ? undefined : await (imagen ?? capturaDelLienzo(this.o.lienzo, this.altoMiniatura())))
     const datos = buferDe(r.datos)
     // PlayStation con varios discos (v0.47.0): el disco puesto va con el estado
     await this.mirarDisco()
@@ -1939,7 +1941,7 @@ export class Sesion {
     if (!r || this.roto) return null
     await this.mirarDisco()
     const disco = this.discoPuesto
-    const captura = r.captura ?? (await capturaDelLienzo(this.o.lienzo, this.miniaturaFija()))
+    const captura = r.captura ?? (await capturaDelLienzo(this.o.lienzo, this.altoMiniatura()))
     return { id: this.o.juego.id, ranura: 'auto', datos: buferDe(r.datos), fecha: Date.now(), captura, ...(disco ? { disco } : {}) }
   }
 
@@ -2071,13 +2073,14 @@ export class Sesion {
     void this.motor?.opcion(clave, valor).catch((e) => registrar('aviso', 'No se pudo cambiar una opción del núcleo', (e as Error)?.message))
   }
 
-  /** Cómo se está dibujando la imagen de verdad (v0.129.0), según el núcleo; null si no lo dice */
-  /** La miniatura de un estado, a 640 x 480 y no a lo que mida el lienzo */
-  private miniaturaFija(): boolean {
+  /** El alto de la miniatura de un estado (`capturaDelLienzo`) */
+  private altoMiniatura(): number {
     const s = this.o.juego.sistema
-    return conMejora(s) && (s !== 'n64' || this.o.lienzo.width > 640)
+    if (!conMejora(s) || ((s === 'n64' || s === 'psp') && this.o.lienzo.width <= 640)) return 0
+    return s === 'psp' ? 363 : 480
   }
 
+  /** Cómo se está dibujando la imagen de verdad (v0.129.0), según el núcleo; null si no lo dice */
   async imagenReal(): Promise<ImagenReal | null> {
     return (await this.motor?.imagenReal().catch(() => null)) ?? null
   }

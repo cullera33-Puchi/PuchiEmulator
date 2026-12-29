@@ -65,7 +65,11 @@ static EMSCRIPTEN_WEBGL_CONTEXT_HANDLE contextoGL = 0;
 /* Sin contexto al cargar (v0.36.0): el emulador no llegó a arrancar y retro_deinit lo arrancaría */
 static bool sinContexto = false;
 
+#ifdef PF_MEJORA_MARCO
+static uintptr_t framebufferActual(void);
+#else
 static uintptr_t framebufferActual(void) { return 0; }
+#endif
 static retro_proc_address_t procesoGL(const char *nombre) { return (retro_proc_address_t) emscripten_webgl_get_proc_address(nombre); }
 
 static bool crearContextoGL(void) {
@@ -99,14 +103,19 @@ static bool crearContextoGL(void) {
  * de abajo a la izquierda). Quien lleva la cuenta de cómo está el contexto es la capa de lotes del núcleo
  * (nucleos/n64/PuchiGlN64.h): se vacía antes y se le dice cómo queda después. Sin los lotes nadie lleva esa cuenta
  * y no hay mejora.
+ *
+ * Con PF_MEJORA_MARCO (PSP, v0.177.0), el núcleo sabe dibujar su imagen terminada en otro framebuffer: se le da el de los
+ * filtros cuando lo pide y no hay copia. El contexto lo pone al día él mismo al empezar cada imagen.
  */
 extern int puchi_mejora_antes(int modo, int w, int h, int sw, int sh);
-extern int puchi_mejora_del_lienzo(void);
 extern void puchi_mejora_pasar(float fuerza, float baja);
+#ifndef PF_MEJORA_MARCO
+extern int puchi_mejora_del_lienzo(void);
 extern int puchi_gl_activo;
 extern void puchi_gl_vaciar(void);
 extern void puchi_gl_tras_mejora(void);
 extern void puchi_gl_olvidar(void);
+#endif
 /* La nitidez con FSR, la misma que en PlayStation 2 */
 #define MEJORA_NITIDEZ 0.7f
 /* Lo que pide la app: 0, nada; 1, bordes; 2, además escalada a esa medida */
@@ -118,10 +127,12 @@ static bool mejoraPuesta = false;
 
 EMSCRIPTEN_KEEPALIVE
 void pf_mejora(int modo, int ancho, int alto) {
+#ifndef PF_MEJORA_MARCO
 	if (modo != mejoraModo || ancho != mejoraAncho || alto != mejoraAlto) {
 		/* La imagen siguiente se dibuja aunque sea la misma: el núcleo se salta las repetidas, y esta va a otra medida */
 		puchi_gl_olvidar();
 	}
+#endif
 	mejoraModo = modo;
 	mejoraAncho = ancho;
 	mejoraAlto = alto;
@@ -133,6 +144,28 @@ int pf_mejora_dato(int cual) {
 	return cual == 0 ? (mejoraPuesta ? mejoraModo : 0) : cual == 1 ? lienzoAncho : lienzoAlto;
 }
 
+#ifdef PF_MEJORA_MARCO
+/* Lo pide el núcleo antes de cada imagen: el lienzo, a la medida que toca (la resolución también cambia en marcha) */
+static uintptr_t framebufferActual(void) {
+	if (contextoGL <= 0 || av.geometry.base_width <= 0) {
+		return 0;
+	}
+	lienzoAncho = av.geometry.base_width;
+	lienzoAlto = av.geometry.base_height;
+	int marco = puchi_mejora_antes(mejoraModo, lienzoAncho, lienzoAlto, mejoraAncho, mejoraAlto);
+	mejoraPuesta = marco != 0;
+	return marco;
+}
+
+static void mejoraAntes(void) {}
+
+static bool mejoraDespues(void) {
+	if (mejoraPuesta) {
+		puchi_mejora_pasar(MEJORA_NITIDEZ, 0);
+	}
+	return true;
+}
+#else
 /* Antes de cada fotograma: el lienzo y las texturas de los filtros, a la medida del modo */
 static void mejoraAntes(void) {
 	int modo = (contextoGL > 0 && puchi_gl_activo) ? mejoraModo : 0;
@@ -168,6 +201,7 @@ static bool mejoraDespues(void) {
 	puchi_gl_tras_mejora();
 	return copiada > 0;
 }
+#endif
 #endif
 #endif
 

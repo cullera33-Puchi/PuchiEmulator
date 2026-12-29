@@ -205,10 +205,13 @@ export function opcionesDc(c: { resolucionDc?: ResolucionDc | string }, conBios:
 }
 
 /**
- * PSP (v0.88.0): PPSSPP dibuja a un múltiplo entero de la pantalla de la consola (480 x 272). Por defecto x2: a x1,
- * en la pantalla del iPhone, la imagen queda muy basta
+ * PSP (v0.88.0): PPSSPP dibuja a un múltiplo de la pantalla de la consola (480 x 272). Por defecto x2: a x1,
+ * en la pantalla del iPhone, la imagen queda muy basta. x1,25, x1,5 y x1,75 desde la v0.177.0, como en PlayStation 2
+ * (petición del usuario)
  */
-export const FACTORES_PSP = ['1', '2', '3'] as const
+export const FACTORES_PSP = ['1', '1.25', '1.5', '1.75', '2', '3'] as const
+/** La opción del núcleo, que se puede cambiar con el juego en marcha (v0.177.0) */
+export const OPCION_RESOLUCION_PSP = 'ppsspp_internal_resolution'
 export type ResolucionPsp = (typeof FACTORES_PSP)[number]
 
 export function factorPsp(v: ResolucionPsp | string | undefined): ResolucionPsp {
@@ -222,7 +225,7 @@ export function medidaPsp(v: ResolucionPsp | string | undefined): string {
 }
 
 export const opcionesPsp = (c: { resolucionPsp?: ResolucionPsp | string; texturasPsp?: TexturasPsp }, conPack = false): Record<string, string> => ({
-  ppsspp_internal_resolution: medidaPsp(c.resolucionPsp),
+  [OPCION_RESOLUCION_PSP]: medidaPsp(c.resolucionPsp),
   // El pack de texturas en HD del juego (v0.90.0), si lo tiene
   ...(conPack && c.texturasPsp !== 'no' ? { ppsspp_texture_replacement: 'enabled' } : {}),
 })

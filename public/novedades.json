@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.177.0",
+    "fecha": "29/12/2026",
+    "cambios": [
+      "PSP: resolución a x1,25, x1,5 y x1,75, y se cambia sin salir del juego.",
+      "PSP: «Mejorar imagen» con Bordes, FSR 720 y FSR 900, en Menú, Pantalla.",
+      "PSP: menos paradas. La segunda vez que abras un juego, los gráficos que ya se han visto están preparados desde el principio.",
+      "F-Zero GX y el resto: movimiento más regular, con menos imágenes que llegan un poco tarde a la pantalla."
+    ]
+  },
+  {
     "version": "0.176.0",
     "fecha": "29/12/2026",
     "cambios": [

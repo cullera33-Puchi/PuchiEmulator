@@ -10621,6 +10621,83 @@ test('PSP (en pruebas): ISO, imagen, mando con cruceta y palanca, datos guardado
   await expect.poll(async () => parecido(await puntoPsp(page, 5, 100), [0, 0, 192]), { timeout: 30_000 }).toBe(true)
 })
 
+test('PSP: las resoluciones intermedias y «Mejorar imagen», con el juego en marcha, y los sombreadores de la vez anterior al abrir (v0.177.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(210_000)
+  await page.goto('/')
+  await selector(page).setInputFiles(rom('prueba-psp.iso'))
+  await expect(page.getByText('Juego añadido a PSP')).toBeVisible({ timeout: 20_000 })
+  await entrar(page, 'PSP')
+  await page.getByRole('button', { name: /^prueba-psp, PSP/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  const pantalla = page.getByTestId('pantalla')
+  const medida = () => pantalla.evaluate((c: HTMLCanvasElement) => `${c.width}x${c.height}`)
+  const bien = () => comprobadoPsp(page)
+  await expect.poll(bien, { timeout: 60_000 }).toEqual([true, true, true])
+  expect(await medida()).toBe('960x544')
+  const elegir = async (grupo: string, opcion: string) => {
+    await page.getByRole('button', { name: 'Menú' }).click()
+    await page.getByRole('button', { name: /^Pantalla/ }).click()
+    await page.getByRole('radiogroup', { name: grupo }).getByRole('radio', { name: opcion, exact: true }).click()
+    await page.getByRole('button', { name: 'Volver al menú' }).click()
+    await page.getByRole('button', { name: 'Seguir jugando' }).click()
+  }
+  // El juego no se vuelve a abrir: la imagen cambia de medida y sigue en su sitio, también lo que escribe el procesador
+  for (const [f, m] of [['x1,25', '600x340'], ['x1,5', '720x408'], ['x1,75', '840x476'], ['x3', '1440x816'], ['x1', '480x272']] as const) {
+    await elegir('Resolución de PSP', f)
+    await expect.poll(medida, { timeout: 20_000, message: f }).toBe(m)
+    await expect.poll(bien, { timeout: 20_000, message: f }).toEqual([true, true, true])
+    await expect(page.getByText(`Imagen a ${f}`, { exact: true })).toBeVisible({ timeout: 15_000 })
+  }
+  await elegir('Resolución de PSP', 'x1,5')
+  await expect.poll(medida, { timeout: 20_000 }).toBe('720x408')
+  // Con FSR, los puntos que ocupa en la pantalla
+  await elegir('Mejorar imagen', 'FSR 900')
+  const enPantalla = await pantalla.evaluate((c: HTMLCanvasElement) => `${Math.round(parseFloat(c.style.width) * devicePixelRatio)}x${Math.round(parseFloat(c.style.height) * devicePixelRatio)}`)
+  expect(Number(enPantalla.split('x')[0])).toBeGreaterThan(900)
+  await expect.poll(medida, { timeout: 20_000 }).toBe(enPantalla)
+  await expect.poll(bien, { timeout: 20_000 }).toEqual([true, true, true])
+  await expect(page.getByText('Imagen a x1,5, con FSR')).toBeVisible({ timeout: 15_000 })
+  // En horizontal, 908 líneas como mucho con «FSR 900» y 720 con «FSR 720»
+  const lineas = async () => Number((await medida()).split('x')[1])
+  const vertical = page.viewportSize()!
+  await page.setViewportSize({ width: vertical.height, height: vertical.width })
+  await expect.poll(lineas, { timeout: 20_000 }).toBeGreaterThan(900)
+  expect(await lineas()).toBeLessThan(912)
+  await expect.poll(bien, { timeout: 20_000 }).toEqual([true, true, true])
+  await elegir('Mejorar imagen', 'FSR 720')
+  await expect.poll(lineas, { timeout: 20_000 }).toBe(720)
+  await expect.poll(bien, { timeout: 20_000 }).toEqual([true, true, true])
+  await page.setViewportSize(vertical)
+  // Cambiar la resolución con la mejora puesta, y guardar y cargar
+  await elegir('Resolución de PSP', 'x1,25')
+  await expect(page.getByText('Imagen a x1,25, con FSR')).toBeVisible({ timeout: 15_000 })
+  await page.getByRole('button', { name: 'Guardar rápido' }).click()
+  await expect(page.getByText('Guardado rápido', { exact: true })).toBeVisible({ timeout: 20_000 })
+  await page.getByRole('button', { name: 'Cargar rápido' }).click()
+  await expect(page.getByText('Guardado rápido cargado')).toBeVisible({ timeout: 20_000 })
+  await expect.poll(bien, { timeout: 30_000 }).toEqual([true, true, true])
+  await elegir('Mejorar imagen', 'Bordes')
+  await expect.poll(medida, { timeout: 20_000 }).toBe('600x340')
+  await expect.poll(bien, { timeout: 20_000 }).toEqual([true, true, true])
+  await elegir('Mejorar imagen', 'No')
+  await expect(page.getByText('Imagen a x1,25', { exact: true })).toBeVisible({ timeout: 15_000 })
+  await expect.poll(medida, { timeout: 20_000 }).toBe('600x340')
+  await expect.poll(bien, { timeout: 20_000 }).toEqual([true, true, true])
+  // La lista de sombreadores se guarda al salir, y la vez siguiente están preparados desde el principio
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: 'Salir a la biblioteca' }).click()
+  await page.getByRole('button', { name: /^prueba-psp, PSP/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  await expect.poll(bien, { timeout: 60_000 }).toEqual([true, true, true])
+  const abiertos = await deRegistro(page, 'Juego abierto')
+  expect(abiertos).toHaveLength(2)
+  expect(abiertos.map((a) => a.sombreadores)).toEqual([false, true])
+  await expect.poll(async () => Math.max(0, ...(await deRegistro(page, 'Rendimiento')).map((r) => r.detalle?.listaSombreadores ?? 0)), { timeout: 40_000 }).toBeGreaterThan(3)
+  const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
+  expect(registro).not.toContain('El emulador ha fallado')
+})
+
 /**
  * Hace fotogramas del núcleo de PSP publicado, en un hilo aparte y sin la app (v0.120.0). `dibujo`: bit 0, el dibujo de la app
  * (atributos guardados y dibujos unidos); bit 1, sin pintar las imágenes repetidas. Con 0, todo como lo hace PPSSPP
@@ -10997,7 +11074,7 @@ test('PSP: un disco que no arranca dice por qué y deja abrir otro juego (v0.88.
   await expect.poll(async () => (await deRegistro(page, 'Juego abierto')).length, { timeout: 20_000 }).toBeGreaterThan(0)
 })
 
-test('PSP: CSO y CHD, la resolución reabre el juego en el mismo punto y el mando para juegos de rol acepta con equis (v0.88.0)', async ({ page, browserName }) => {
+test('PSP: CSO y CHD, la resolución cambia en el mismo punto y el mando para juegos de rol acepta con equis (v0.88.0)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
   test.setTimeout(150_000)
   const cuenta = await contarImagenesVacias(page)

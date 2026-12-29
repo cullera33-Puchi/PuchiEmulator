@@ -1,5 +1,17 @@
 # Cambios
 
+## 0.177.0 (29/12/2026)
+
+PSP con las mismas opciones de imagen que PlayStation 2 y GameCube, y sin las paradas de los gráficos que ya se han visto una vez.
+
+- Resolución a x1,25, x1,5 y x1,75, además de x1, x2 y x3 (petición del usuario). PPSSPP solo sabía multiplicar por un número entero; ahora la escala lleva decimales en todo su dibujo.
+- La resolución se cambia con el juego en marcha, sin volver a abrirlo y sin compilar otra vez los sombreadores.
+- «Mejorar imagen» (Bordes, FSR 720 y FSR 900), con los mismos filtros de las otras consolas. PPSSPP dibuja su imagen terminada directamente donde la leen los filtros, sin copiarla. Como la pantalla de la PSP es más ancha, las 720 y las 900 líneas se cuentan en alto y no en puntos.
+- Los sombreadores de un juego se apuntan y, al volver a abrirlo, se piden todos a la vez, con tres segundos de espera como mucho. En el registro del usuario con The Simpsons Game, las dos únicas paradas (1,3 y 2,0 s) eran de compilar 15 y 23 combinaciones de una en una. Los nuevos que llegan juntos en mitad de la partida también se piden a la vez.
+- La miniatura de los estados, a 640 x 363, sea cual sea la resolución.
+- «Rendimiento» lleva la primera vez `listaSombreadores`, `msLista` y `listaPendientes`.
+- Imágenes acompasadas con la pantalla (todas las consolas con el reloj en el hilo): más margen cuando llegan desiguales. En el registro de F-Zero GX con la v0.175.0 a 120 refrescos, a 60 imágenes por segundo y sin perder ninguna en carrera, entre un 4 y un 15 % salía un refresco tarde (8 ms). En una simulación con retrasos como los del iPhone caliente, de un 3,7 a un 0,4 %, con cerca de 1 ms más de espera.
+
 ## 0.176.0 (29/12/2026)
 
 Los iconos de las armas y de la vida de Berserk (PlayStation 2) dejan de quedarse en morado.

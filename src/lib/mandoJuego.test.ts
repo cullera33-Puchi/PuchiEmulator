@@ -226,10 +226,9 @@ describe('claveImagen (v0.51.2)', () => {
     // Dreamcast (v0.87.0): la resolución reabre el juego
     expect(claveImagen(a, 'j', 'dc')).toBe('1')
     expect(claveImagen({ ...a, mandos: { j: { resolucionDc: '1.5' } } }, 'j', 'dc')).toBe('1.5')
-    // PSP (v0.88.0): la resolución, x2 por defecto
-    // PSP: la resolución y, desde la v0.90.0, el pack de texturas en HD
-    expect(claveImagen(a, 'j', 'psp')).toBe('2|ajustadas')
-    expect(claveImagen({ ...a, mandos: { j: { resolucionPsp: '3', texturasPsp: 'no' } } }, 'j', 'psp')).toBe('3|no')
+    // PSP: el pack de texturas en HD (v0.90.0); la resolución se cambia en marcha (v0.177.0)
+    expect(claveImagen(a, 'j', 'psp')).toBe('ajustadas')
+    expect(claveImagen({ ...a, mandos: { j: { resolucionPsp: '3', texturasPsp: 'no' } } }, 'j', 'psp')).toBe('no')
     // PlayStation 2 (v0.133.0): lo mismo con los de PCSX2; la resolución se cambia en marcha
     expect(claveImagen({ ...a, mandos: { j: { texturasHd: 'no' } } }, 'j', 'ps2')).not.toBe(claveImagen(a, 'j', 'ps2'))
     expect(claveImagen({ ...a, mandos: { j: { resolucionPs2: '1.5' } } }, 'j', 'ps2')).toBe(claveImagen(a, 'j', 'ps2'))

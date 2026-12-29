@@ -193,6 +193,9 @@ const MEMORIA_RELOJ = 1
 const CARPETA_SOMBREADORES = '/sistema/Mupen64plus/shaders'
 /** Y la de Azahar (Nintendo 3DS, v0.89.0), que la escribe cuando se le pide (`puchi_guardar_sombreadores`) */
 const CARPETA_SOMBREADORES_3DS = '/sistema/sombreadores'
+/** La de PPSSPP (PSP, v0.177.0), también cuando se le pide */
+const CARPETA_SOMBREADORES_PSP = '/sistema/PSP/SYSTEM/CACHE'
+const CARPETAS_SOMBREADORES: Partial<Record<NombreNucleo, string>> = { azahar: CARPETA_SOMBREADORES_3DS, ppsspp: CARPETA_SOMBREADORES_PSP }
 
 /**
  * Lo que usa el motor de un núcleo (v0.59.0): `Nucleo`, el de los núcleos de libretro, o `NucleoPlay`, el
@@ -519,7 +522,7 @@ export const a3ds = (mascara: number): number => mascara & 0x3fff
 
 /** Lo que dan `puchi_medida` de Flycast (nucleos/flycast.patch, puchi_base.cpp) y la de PPSSPP (nucleos/psp/IRWasm.cpp), en orden */
 const MEDIDAS_DC = ['regiones', 'vivas', 'bloques', 'instrucciones', 'invalidadas', 'modulos', 'kb', 'msTraducir', 'entradas', 'interpretados', 'tramos', 'vaciados', 'escenas', 'msDibujo', 'msSonido', 'msCpu'] as const
-const MEDIDAS_PSP = ['regiones', 'vivas', 'bloques', 'instrucciones', 'invalidadas', 'modulos', 'kb', 'msTraducir', 'entradas', 'interpretados', 'vaciados', 'msListas', 'msWebgl', 'msSombreadores', 'sombreadores', 'glDibujos', 'glFundidos', 'sinPintar'] as const
+const MEDIDAS_PSP = ['regiones', 'vivas', 'bloques', 'instrucciones', 'invalidadas', 'modulos', 'kb', 'msTraducir', 'entradas', 'interpretados', 'vaciados', 'msListas', 'msWebgl', 'msSombreadores', 'sombreadores', 'glDibujos', 'glFundidos', 'sinPintar', 'listaSombreadores', 'msLista', 'listaPendientes'] as const
 /** Nintendo 64 (v0.118.0): el dibujo en lotes (nucleos/n64/PuchiGlN64.cpp) y las imágenes repetidas que no se vuelven a pintar (v0.139.0) */
 const MEDIDAS_N64 = ['glDibujos', 'glFundidos', 'glLotes', 'glOrdenes', 'glSubidas', 'glKb', 'msLotes', 'sinPintar'] as const
 /** PlayStation (v0.99.0): las del traductor propio (nucleos/psx/Traductor.cpp) */
@@ -772,7 +775,7 @@ export class Nucleo {
       this.traduce = si
       return
     }
-    // «Mejorar imagen» (v0.154.0, Nintendo 64), con el juego en marcha: lo hace el puente con la imagen ya dibujada
+    // «Mejorar imagen» (Nintendo 64, v0.154.0, y PSP, v0.177.0), con el juego en marcha: lo hace el puente con la imagen ya dibujada
     if (clave === OPCION_MEJORA) {
       const { modo, ancho, alto } = leerMejora(valor)
       this.m._pf_mejora?.(modo, ancho, alto)
@@ -792,11 +795,11 @@ export class Nucleo {
     return ancho > 0 && alto > 0 ? { ancho, alto } : undefined
   }
 
-  /** Cómo se ha hecho la última imagen: en Nintendo 64, las veces sobre 320 x 240 y el modo de la mejora que se ha usado */
+  /** Cómo se ha hecho la última imagen: las veces sobre la de la consola (Nintendo 64 y PSP) y el modo de la mejora que se ha usado */
   imagenReal(): ImagenReal | null {
     const base = this.medidaBase()
     if (!base || !this.m._pf_mejora_dato) return null
-    return { escala: base.ancho / 320, mejora: this.m._pf_mejora_dato(0) }
+    return { escala: base.ancho / (this.nombre === 'ppsspp' ? 480 : 320), mejora: this.m._pf_mejora_dato(0) }
   }
 
   /** Carga el juego. La partida se pasa aquí porque algunos núcleos la leen de un fichero al cargar. */
@@ -965,11 +968,11 @@ export class Nucleo {
   leerSombreadores(): FicheroSombreadores[] {
     const fs = this.m.FS
     this.m._puchi_guardar_sombreadores?.()
-    const carpeta = this.nombre === 'azahar' ? CARPETA_SOMBREADORES_3DS : CARPETA_SOMBREADORES
+    const carpeta = CARPETAS_SOMBREADORES[this.nombre] ?? CARPETA_SOMBREADORES
     if (!fs?.analyzePath(carpeta).exists) return []
     const lista: FicheroSombreadores[] = []
     for (const nombre of fs.readdir(carpeta)) {
-      if (!nombre.endsWith('.keys') && nombre !== 'lista.bin') continue
+      if (!/\.(keys|glshadercache)$/.test(nombre) && nombre !== 'lista.bin') continue
       try {
         lista.push({ nombre, datos: fs.readFile(`${carpeta}/${nombre}`).slice() })
       } catch {
@@ -982,9 +985,9 @@ export class Nucleo {
   escribirSombreadores(lista: FicheroSombreadores[]): void {
     const fs = this.m.FS
     if (!fs || !lista.length) return
-    const carpeta = this.nombre === 'azahar' ? CARPETA_SOMBREADORES_3DS : CARPETA_SOMBREADORES
+    const carpeta = CARPETAS_SOMBREADORES[this.nombre] ?? CARPETA_SOMBREADORES
     fs.mkdirTree(carpeta)
-    for (const f of lista) if (/^[\w.-]+\.(keys|bin)$/.test(f.nombre)) fs.writeFile(`${carpeta}/${f.nombre}`, f.datos)
+    for (const f of lista) if (/^[\w.-]+\.(keys|bin|glshadercache)$/.test(f.nombre)) fs.writeFile(`${carpeta}/${f.nombre}`, f.datos)
   }
 
   /** Deja un fichero en /sistema, donde el núcleo busca la BIOS (PlayStation, v0.37.0) */
@@ -1205,8 +1208,9 @@ export class Nucleo {
       ...(this.nombre === 'ppsspp'
         ? // PSP: las órdenes de dibujo del juego, lo que va a WebGL y, de ello, los sombreadores nuevos. El resto del
           // fotograma (`msFotograma`) es el procesador de la consola y el sonido. Desde la v0.120.0, los dibujos del
-          // juego, los que se han unido al anterior y las imágenes repetidas que no se han vuelto a pintar
-          { glDibujos: Math.round(d('glDibujos') / n), glFundidos: Math.round(d('glFundidos') / n), sinPintar: d('sinPintar'), msListas: r(d('msListas') / n), msWebgl: r(d('msWebgl') / n), sombreadores: d('sombreadores'), msSombreadores: Math.round(d('msSombreadores')) }
+          // juego, los que se han unido al anterior y las imágenes repetidas que no se han vuelto a pintar. Y la primera vez, los
+          // sombreadores de la vez anterior preparados al abrir, lo que se ha esperado y los que quedaban (v0.177.0)
+          { glDibujos: Math.round(d('glDibujos') / n), glFundidos: Math.round(d('glFundidos') / n), sinPintar: d('sinPintar'), msListas: r(d('msListas') / n), msWebgl: r(d('msWebgl') / n), sombreadores: d('sombreadores'), msSombreadores: Math.round(d('msSombreadores')), ...(antes ? {} : { listaSombreadores: total('listaSombreadores'), msLista: Math.round(total('msLista')), listaPendientes: total('listaPendientes') }) }
         : { msProcesador: r((d('msCpu') - d('msDibujo') - d('msSonido') - d('msTraducir')) / n), msDibujo: r(d('msDibujo') / n), msSonido: r(d('msSonido') / n), escenas: r(d('escenas') / n) }),
       entradas: Math.round(d('entradas') / n),
       interpretados: Math.round(d('interpretados') / n),

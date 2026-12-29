@@ -9,7 +9,7 @@ import { BorrarEstados, elegibles } from '../componentes/BorrarEstados'
 import { CapturaEstado } from '../componentes/CapturaEstado'
 import { Mando } from '../componentes/Mando'
 import { Hoja, Interruptor, Segmentado, useInterfaz } from '../componentes/Interfaz'
-import { clavePsx, etiquetaFactor, factor3ds, factorDc, factorGc, factorPs2, OPCION_RESOLUCION_GC, OPCION_RESOLUCION_PS2, factorPsp, medidaN64, OPCION_TRADUCTOR_N64, OPCION_TRADUCTOR_NDS, opciones3ds, opcionesDibujoN64, opcionesDc, opcionesGc, opcionesPsp, opcionesPsx, reduccionPsx } from '../lib/resolucion'
+import { clavePsx, etiquetaFactor, factor3ds, factorDc, factorGc, factorPs2, OPCION_RESOLUCION_GC, OPCION_RESOLUCION_PS2, OPCION_RESOLUCION_PSP, factorPsp, medidaPsp, medidaN64, OPCION_TRADUCTOR_N64, OPCION_TRADUCTOR_NDS, opciones3ds, opcionesDibujoN64, opcionesDc, opcionesGc, opcionesPsp, opcionesPsx, reduccionPsx } from '../lib/resolucion'
 import { escalaMaxima } from '../lib/texturasPsp'
 import { bit, TECLAS } from '../emulador/botones'
 import { cargaAutoFallida, MANDO_DUALSHOCK, MANDO_SEIS, olvidarCargaAuto, Sesion, type EventoMando, type TiempoSesion } from '../emulador/sesion'
@@ -593,7 +593,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
           ...(creada.pintorMs ? { pintorMs: { webgl: Math.round(creada.pintorMs.webgl * 100) / 100, '2d': Math.round(creada.pintorMs['2d'] * 100) / 100 } } : {}),
           ...(creada.motivoLocal ? { motivo: creada.motivoLocal } : {}),
           // Nintendo 64: si había lista de sombreadores de la vez anterior (v0.40.0)
-          ...(creada.juego.sistema === 'n64' || creada.juego.sistema === 'gc' || creada.juego.sistema === 'n3ds' ? { sombreadores: creada.sombreadoresAlAbrir > 0 } : {}),
+          ...(creada.juego.sistema === 'n64' || creada.juego.sistema === 'gc' || creada.juego.sistema === 'n3ds' || creada.juego.sistema === 'psp' ? { sombreadores: creada.sombreadoresAlAbrir > 0 } : {}),
           // Resolución de N64 y PlayStation (v0.50.0)
           ...(juego.sistema === 'n64' ? { resolucion: medidaN64(c.resolucionN64), dibujo: c.dibujoN64 === 'rapido' ? 'rapido' : 'completo', traductor: c.traductorN64 !== false } : {}),
           ...(juego.sistema === 'nds' ? { traductor: c.traductorNds !== false } : {}),
@@ -1056,11 +1056,13 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
     // Sin mejora, la medida da igual: que girar el iPhone no mande nada
     sesion.current?.opcion(OPCION_MEJORA, mejora === 'no' ? valorMejora('no', 0, 0) : valorMejora(mejora, enPantalla.ancho, enPantalla.alto, ajustes.tele.activo))
   }, [mejora, enPantalla, cargando, sistema, ajustes.tele.activo])
-  // La resolución de PlayStation 2 y de GameCube, también en marcha (v0.129.0): volver a abrir el juego ponía dos consolas a la vez en
+  // La resolución de PlayStation 2, de GameCube y de PSP (v0.177.0), también en marcha (v0.129.0): volver a abrir el juego ponía dos consolas a la vez en
   // la memoria del iPhone, que llegó a cerrar la app
-  const enMarcha = sistema === 'ps2' ? factorPs2(controles.resolucionPs2) : sistema === 'gc' ? factorGc(controles.resolucionGc) : ''
+  const enMarcha = sistema === 'ps2' ? factorPs2(controles.resolucionPs2) : sistema === 'gc' ? factorGc(controles.resolucionGc) : sistema === 'psp' ? factorPsp(controles.resolucionPsp) : ''
   useEffect(() => {
-    if (!cargando && enMarcha) sesion.current?.opcion(sistema === 'gc' ? OPCION_RESOLUCION_GC : OPCION_RESOLUCION_PS2, enMarcha)
+    if (cargando || !enMarcha) return
+    if (sistema === 'psp') sesion.current?.opcion(OPCION_RESOLUCION_PSP, medidaPsp(enMarcha))
+    else sesion.current?.opcion(sistema === 'gc' ? OPCION_RESOLUCION_GC : OPCION_RESOLUCION_PS2, enMarcha)
   }, [enMarcha, cargando, sistema])
   // Y al seguir jugando, cómo se está dibujando de verdad: lo que dice el núcleo, no lo que se ha elegido
   const imagenElegida = conMejora(sistema) ? `${enMarcha}|${mejora}` : ''

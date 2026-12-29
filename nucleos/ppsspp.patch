@@ -79,7 +79,7 @@ index 74ab0bf..756600f 100644
  	// do so. Savings from avoiding memcpy can be significant.
  	uint32_t Push(const void *data, uint32_t numBytes, int alignment, GLRBuffer **buf) {
 diff --git a/Common/GPU/OpenGL/GLQueueRunner.cpp b/Common/GPU/OpenGL/GLQueueRunner.cpp
-index 7273678..045f92d 100644
+index 7273678..9629344 100644
 --- a/Common/GPU/OpenGL/GLQueueRunner.cpp
 +++ b/Common/GPU/OpenGL/GLQueueRunner.cpp
 @@ -15,6 +15,9 @@
@@ -101,28 +101,221 @@ index 7273678..045f92d 100644
  	delete[] readbackBuffer_;
  	readbackBuffer_ = nullptr;
  	readbackBufferSize_ = 0;
-@@ -238,6 +243,10 @@ void GLQueueRunner::RunInitSteps(const FastVec<GLRInitStep> &steps, bool dryRun)
- 				glBindFragDataLocationIndexedEXT(program->program, 0, 0, "fragColor0");
+@@ -122,6 +127,59 @@ static std::string GetInfoLog(GLuint name, Getiv getiv, GetLog getLog) {
+ 	return infoLog;
+ }
+ 
++/*
++ * PuchiEmulator (v0.177.0): compilar y enlazar un sombreador se pide sin preguntar cómo ha ido, y se pregunta la primera vez que
++ * se usa. Preguntar hace esperar a que esté compilado (unos 100 ms cada uno en el iPhone), y así los que llegan juntos se
++ * compilan a la vez. Los de la lista de la vez anterior (ShaderManagerGLES::LoadCache) se piden todos al abrir, con una espera
++ * de tres segundos como mucho; los demás se acaban de compilar mientras se juega.
++ */
++#include <emscripten/em_js.h>
++bool g_puchiLista = false;
++int g_puchiListaTope = 3000;
++double puchiMsLista = 0;
++unsigned puchiProgramasLista = 0, puchiListaPendientes = 0;
++// 1, ya está; 0, todavía no; -1, este navegador no lo dice
++EM_JS(int, PuchiListo, (GLuint p), {
++	if (GLctx.puchiParalelo === undefined) GLctx.puchiParalelo = !!GLctx.getExtension('KHR_parallel_shader_compile');
++	return GLctx.puchiParalelo ? (GLctx.getProgramParameter(GL.programs[p], 0x91B1) ? 1 : 0) : -1;
++});
++
++void GLQueueRunner::PuchiAcabar(GLRProgram *program) {
++	program->puchiPorAcabar = false;
++	PuchiReloj reloj(puchiMsSombreadores);
++	GLint linkStatus = GL_FALSE;
++	glGetProgramiv(program->program, GL_LINK_STATUS, &linkStatus);
++	if (linkStatus != GL_TRUE) {
++		ERROR_LOG(Log::G3D, "Could not link program: %s", GetInfoLog(program->program, glGetProgramiv, glGetProgramInfoLog).c_str());
++		GLuint partes[4];
++		GLsizei n = 0;
++		glGetAttachedShaders(program->program, 4, &n, partes);
++		for (int i = 0; i < n; i++)
++			ERROR_LOG(Log::G3D, "Shader %d: %s", i, GetInfoLog(partes[i], glGetShaderiv, glGetShaderInfoLog).c_str());
++		return;
++	}
++
++	glUseProgram(program->program);
++
++	// Query all the uniforms.
++	for (auto &query : program->queries_) {
++		_dbg_assert_(query.name);
++		int location = glGetUniformLocation(program->program, query.name);
++		if (location < 0 && query.required) {
++			WARN_LOG(Log::G3D, "Required uniform query for '%s' failed", query.name);
++		}
++		*query.dest = location;
++	}
++
++	// Run initializers.
++	for (auto &init : program->initialize_) {
++		GLint uniform = *init.uniform;
++		if (uniform != -1 && init.type == 0)
++			glUniform1i(uniform, init.value);
++	}
++	CHECK_GL_ERROR_IF_DEBUG();
++}
++
+ void GLQueueRunner::RunInitSteps(const FastVec<GLRInitStep> &steps, bool dryRun) {
+ 	if (dryRun) {
+ 		// Steps that will never run (left over at shutdown): only free what they own.
+@@ -173,6 +231,7 @@ void GLQueueRunner::RunInitSteps(const FastVec<GLRInitStep> &steps, bool dryRun)
+ 	glActiveTexture(GL_TEXTURE0);
+ 	GLuint boundTexture = (GLuint)-1;
+ 	bool allocatedTextures = false;
++	std::vector<GLRProgram *> puchiNuevos;
+ 
+ 	for (size_t i = 0; i < steps.size(); i++) {
+ 		const GLRInitStep &step = steps[i];
+@@ -211,10 +270,8 @@ void GLQueueRunner::RunInitSteps(const FastVec<GLRInitStep> &steps, bool dryRun)
+ 			GLRProgram *program = step.create_program.program;
+ 			program->program = glCreateProgram();
+ 			_assert_msg_(step.create_program.num_shaders > 0, "Can't create a program with zero shaders");
+-			bool anyFailed = false;
+ 			for (int j = 0; j < step.create_program.num_shaders; j++) {
+ 				_dbg_assert_msg_(step.create_program.shaders[j]->shader, "Can't create a program with a null shader");
+-				anyFailed = anyFailed || step.create_program.shaders[j]->failed;
+ 				glAttachShader(program->program, step.create_program.shaders[j]->shader);
+ 			}
+ 
+@@ -239,67 +296,14 @@ void GLQueueRunner::RunInitSteps(const FastVec<GLRInitStep> &steps, bool dryRun)
  				glBindFragDataLocationIndexedEXT(program->program, 0, 1, "fragColor1");
  			}
-+#endif
+ #endif
+-			glLinkProgram(program->program);
+-
+-			GLint linkStatus = GL_FALSE;
+-			glGetProgramiv(program->program, GL_LINK_STATUS, &linkStatus);
+-			if (linkStatus != GL_TRUE) {
+-				std::string infoLog = GetInfoLog(program->program, glGetProgramiv, glGetProgramInfoLog);
+-
+-				// TODO: Could be other than vs/fs.  Also, we're assuming order here...
+-				GLRShader *vs = step.create_program.shaders[0];
+-				GLRShader *fs = step.create_program.num_shaders > 1 ? step.create_program.shaders[1] : nullptr;
+-				std::string vsDesc = vs->desc + (vs->failed ? " (failed)" : "");
+-				std::string fsDesc = fs ? (fs->desc + (fs->failed ? " (failed)" : "")) : "(none)";
+-				const char *vsCode = vs->code.c_str();
+-				const char *fsCode = fs ? fs->code.c_str() : "(none)";
+-				if (!anyFailed)
+-					Reporting::ReportMessage("Error in shader program link: info: %s\nfs: %s\n%s\nvs: %s\n%s", infoLog.c_str(), fsDesc.c_str(), fsCode, vsDesc.c_str(), vsCode);
+-
+-				ERROR_LOG(Log::G3D, "Could not link program:\n %s", infoLog.c_str());
+-				ERROR_LOG(Log::G3D, "VS desc:\n%s", vsDesc.c_str());
+-				ERROR_LOG(Log::G3D, "FS desc:\n%s", fsDesc.c_str());
+-				ERROR_LOG(Log::G3D, "VS:\n%s\n", LineNumberString(vsCode).c_str());
+-				ERROR_LOG(Log::G3D, "FS:\n%s\n", LineNumberString(fsCode).c_str());
+-
+-#ifdef _WIN32
+-				OutputDebugStringUTF8(infoLog.c_str());
+-				if (vsCode)
+-					OutputDebugStringUTF8(LineNumberString(vsCode).c_str());
+-				if (fsCode)
+-					OutputDebugStringUTF8(LineNumberString(fsCode).c_str());
 +#ifdef __EMSCRIPTEN__
 +			PuchiReloj reloj(puchiMsSombreadores);
 +			puchiSombreadores++;
  #endif
- 			glLinkProgram(program->program);
+-				CHECK_GL_ERROR_IF_DEBUG();
+-				break;
+-			}
+-
+-			glUseProgram(program->program);
+-
+-			// Query all the uniforms.
+-			for (size_t j = 0; j < program->queries_.size(); j++) {
+-				auto &query = program->queries_[j];
+-				_dbg_assert_(query.name);
+-
+-				int location = glGetUniformLocation(program->program, query.name);
+-
+-				if (location < 0 && query.required) {
+-					WARN_LOG(Log::G3D, "Required uniform query for '%s' failed", query.name);
+-				}
+-				*query.dest = location;
+-			}
++			glLinkProgram(program->program);
  
-@@ -310,6 +319,9 @@ void GLQueueRunner::RunInitSteps(const FastVec<GLRInitStep> &steps, bool dryRun)
+-			// Run initializers.
+-			for (size_t j = 0; j < program->initialize_.size(); j++) {
+-				auto &init = program->initialize_[j];
+-				GLint uniform = *init.uniform;
+-				if (uniform != -1) {
+-					switch (init.type) {
+-					case 0:
+-						glUniform1i(uniform, init.value);
+-						break;
+-					}
+-				}
+-			}
++			program->puchiPorAcabar = true;
++			puchiNuevos.push_back(program);
+ 			CHECK_GL_ERROR_IF_DEBUG();
+ 			break;
+ 		}
+@@ -310,34 +314,10 @@ void GLQueueRunner::RunInitSteps(const FastVec<GLRInitStep> &steps, bool dryRun)
  			step.create_shader.shader->shader = shader;
  			const char *code = step.create_shader.code;
  			glShaderSource(shader, 1, &code, nullptr);
+-			glCompileShader(shader);
+-			GLint success = 0;
+-			glGetShaderiv(shader, GL_COMPILE_STATUS, &success);
+-			if (!success) {
+-				std::string infoLog = GetInfoLog(shader, glGetShaderiv, glGetShaderInfoLog);
+-				std::string errorString = StringFromFormat(
+-					"Error in shader compilation for: %s\n"
+-					"Info log: %s\n"
+-					"Shader source:\n%s\n//END\n\n",
+-					step.create_shader.shader->desc.c_str(),
+-					infoLog.c_str(),
+-					LineNumberString(code).c_str());
+-				std::vector<std::string_view> lines;
+-				SplitString(errorString, '\n', lines);
+-				for (const auto &line : lines) {
+-					ERROR_LOG(Log::G3D, "%.*s", (int)line.size(), line.data());
+-				}
+-				if (errorCallback_) {
+-					std::string desc = StringFromFormat("Shader compilation failed: %s", step.create_shader.stage == GL_VERTEX_SHADER ? "vertex" : "fragment");
+-					errorCallback_(desc.c_str(), errorString.c_str(), errorCallbackUserData_);
+-				}
+-				Reporting::ReportMessage("Error in shader compilation: info: %s\n%s\n%s", infoLog.c_str(), step.create_shader.shader->desc.c_str(), (const char *)code);
+-#ifdef SHADERLOG
+-				OutputDebugStringUTF8(infoLog.c_str());
 +#ifdef __EMSCRIPTEN__
 +			PuchiReloj reloj(puchiMsSombreadores);
-+#endif
- 			glCompileShader(shader);
- 			GLint success = 0;
- 			glGetShaderiv(shader, GL_COMPILE_STATUS, &success);
-@@ -808,6 +820,22 @@ void GLQueueRunner::PerformBlit(const GLRStep &step) {
+ #endif
+-				step.create_shader.shader->failed = true;
+-				step.create_shader.shader->error = infoLog;  // Hm, we never use this.
+-			}
++			glCompileShader(shader);
+ 			// Before we throw away the code, attach it to the shader for debugging.
+ 			step.create_shader.shader->code = code;
+ 			delete[] step.create_shader.code;
+@@ -468,6 +448,22 @@ void GLQueueRunner::RunInitSteps(const FastVec<GLRInitStep> &steps, bool dryRun)
+ 	}
+ 	CHECK_GL_ERROR_IF_DEBUG();
+ 
++	if (g_puchiLista && !puchiNuevos.empty()) {
++		g_puchiLista = false;
++		const double desde = emscripten_get_now();
++		puchiProgramasLista = (unsigned)puchiNuevos.size();
++		size_t i = 0;
++		for (; i < puchiNuevos.size() && emscripten_get_now() - desde < g_puchiListaTope;) {
++			const int listo = PuchiListo(puchiNuevos[i]->program);
++			if (listo) {
++				PuchiAcabar(puchiNuevos[i]);
++				i++;
++			}
++		}
++		puchiListaPendientes = (unsigned)(puchiNuevos.size() - i);
++		puchiMsLista = emscripten_get_now() - desde;
++	}
++
+ 	// TODO: Use GL_KHR_no_error or a debug callback, where supported?
+ 	if (false && allocatedTextures) {
+ 		// Users may use replacements or scaling, with high render resolutions, and run out of VRAM.
+@@ -808,6 +804,22 @@ void GLQueueRunner::PerformBlit(const GLRStep &step) {
  	}
  }
  
@@ -145,7 +338,7 @@ index 7273678..045f92d 100644
  static void EnableDisableVertexArrays(uint32_t prevAttr, uint32_t newAttr) {
  	int enable = (~prevAttr) & newAttr;
  	int disable = prevAttr & (~newAttr);
-@@ -906,6 +934,60 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -906,6 +918,60 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  	const bool stencilTexturing = gl_extensions.ARB_stencil_texturing || (gl_extensions.IsGLES && gl_extensions.VersionGEThan(3, 1));
  
  	CHECK_GL_ERROR_IF_DEBUG();
@@ -206,7 +399,7 @@ index 7273678..045f92d 100644
  	auto &commands = step.commands;
  	for (const auto &c : commands) {
  #ifdef _DEBUG
-@@ -919,46 +1001,46 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -919,46 +985,46 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  		case GLRRenderCommand::DEPTH:
  			if (c.depth.enabled) {
  				if (!depthEnabled) {
@@ -262,7 +455,7 @@ index 7273678..045f92d 100644
  				stencilEnabled = false;
  			}
  			CHECK_GL_ERROR_IF_DEBUG();
-@@ -966,27 +1048,27 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -966,27 +1032,27 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  		case GLRRenderCommand::BLEND:
  			if (c.blend.enabled) {
  				if (!blendEnabled) {
@@ -295,7 +488,7 @@ index 7273678..045f92d 100644
  				colorMask = c.blend.mask;
  			}
  			CHECK_GL_ERROR_IF_DEBUG();
-@@ -995,14 +1077,14 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -995,14 +1061,14 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  #ifndef USING_GLES2
  			if (c.logic.enabled) {
  				if (!logicEnabled) {
@@ -313,7 +506,7 @@ index 7273678..045f92d 100644
  				logicEnabled = false;
  			}
  #endif
-@@ -1012,44 +1094,44 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -1012,44 +1078,44 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  			// Scissor test is on, and should be on after leaving this case. If we disable it,
  			// we re-enable it at the end.
  			if (c.clear.scissorW == 0) {
@@ -370,7 +563,7 @@ index 7273678..045f92d 100644
  			break;
  		case GLRRenderCommand::VIEWPORT:
  		{
-@@ -1059,7 +1141,7 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -1059,7 +1125,7 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  
  			// TODO: Support FP viewports through glViewportArrays
  			if (viewport.x != c.viewport.vp.x || viewport.y != y || viewport.w != c.viewport.vp.w || viewport.h != c.viewport.vp.h) {
@@ -379,7 +572,7 @@ index 7273678..045f92d 100644
  				viewport.x = c.viewport.vp.x;
  				viewport.y = y;
  				viewport.w = c.viewport.vp.w;
-@@ -1071,12 +1153,12 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -1071,12 +1137,12 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  				viewport.maxZ = c.viewport.vp.maxZ;
  #if !defined(USING_GLES2)
  				if (gl_extensions.IsGLES) {
@@ -395,7 +588,7 @@ index 7273678..045f92d 100644
  #endif
  			}
  			CHECK_GL_ERROR_IF_DEBUG();
-@@ -1088,7 +1170,7 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -1088,7 +1154,7 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  			if (!curFB_)
  				y = curFBHeight_ - y - c.scissor.rc.h;
  			if (scissorRc.x != c.scissor.rc.x || scissorRc.y != y || scissorRc.w != c.scissor.rc.w || scissorRc.h != c.scissor.rc.h) {
@@ -404,7 +597,7 @@ index 7273678..045f92d 100644
  				scissorRc.x = c.scissor.rc.x;
  				scissorRc.y = y;
  				scissorRc.w = c.scissor.rc.w;
-@@ -1106,11 +1188,12 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -1106,11 +1172,12 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  			}
  			if (loc >= 0) {
  				_dbg_assert_(c.uniform4.count >=1 && c.uniform4.count <=4);
@@ -421,7 +614,7 @@ index 7273678..045f92d 100644
  				}
  			}
  			CHECK_GL_ERROR_IF_DEBUG();
-@@ -1125,11 +1208,12 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -1125,11 +1192,12 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  			}
  			if (loc >= 0) {
  				_dbg_assert_(c.uniform4.count >=1 && c.uniform4.count <=4);
@@ -438,7 +631,7 @@ index 7273678..045f92d 100644
  				}
  			}
  			CHECK_GL_ERROR_IF_DEBUG();
-@@ -1144,11 +1228,12 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -1144,11 +1212,12 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  			}
  			if (loc >= 0) {
  				_dbg_assert_(c.uniform4.count >=1 && c.uniform4.count <=4);
@@ -455,7 +648,7 @@ index 7273678..045f92d 100644
  				}
  			}
  			CHECK_GL_ERROR_IF_DEBUG();
-@@ -1162,7 +1247,8 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -1162,7 +1231,8 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  				loc = curProgram->GetUniformLoc(c.uniformMatrix4.name);
  			}
  			if (loc >= 0) {
@@ -465,7 +658,7 @@ index 7273678..045f92d 100644
  			}
  			CHECK_GL_ERROR_IF_DEBUG();
  			break;
-@@ -1171,16 +1257,16 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -1171,16 +1241,16 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  		{
  			GLint slot = c.texture.slot;
  			if (slot != activeSlot) {
@@ -485,7 +678,7 @@ index 7273678..045f92d 100644
  				curTex[slot] = nullptr;
  			}
  			CHECK_GL_ERROR_IF_DEBUG();
-@@ -1190,31 +1276,31 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -1190,31 +1260,31 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  		{
  			GLint slot = c.bind_fb_texture.slot;
  			if (slot != activeSlot) {
@@ -523,16 +716,17 @@ index 7273678..045f92d 100644
  				}
  			} else {
  				curTex[slot] = nullptr;
-@@ -1225,7 +1311,7 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -1225,6 +1295,9 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  		case GLRRenderCommand::BINDPROGRAM:
  		{
  			if (curProgram != c.program.program) {
--				glUseProgram(c.program.program->program);
-+				vacia(), glUseProgram(c.program.program->program);
++				vacia();
++				if (c.program.program->puchiPorAcabar)
++					PuchiAcabar(c.program.program);
+ 				glUseProgram(c.program.program->program);
  				curProgram = c.program.program;
  
- 				for (size_t i = 0; i < ARRAY_SIZE(clipDistanceEnabled); ++i) {
-@@ -1233,9 +1319,9 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -1233,9 +1306,9 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  						continue;
  
  					if (c.program.program->use_clip_distance[i])
@@ -544,7 +738,7 @@ index 7273678..045f92d 100644
  					clipDistanceEnabled[i] = c.program.program->use_clip_distance[i];
  				}
  			}
-@@ -1245,6 +1331,34 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -1245,6 +1318,34 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  		case GLRRenderCommand::DRAW:
  		{
  			GLRInputLayout *layout = c.draw.inputLayout;
@@ -579,7 +773,7 @@ index 7273678..045f92d 100644
  			if (attrMask != layout->semanticsMask_) {
  				EnableDisableVertexArrays(attrMask, layout->semanticsMask_);
  				attrMask = layout->semanticsMask_;
-@@ -1298,7 +1412,7 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -1298,7 +1399,7 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  		case GLRRenderCommand::GENMIPS:
  			// TODO: Should we include the texture handle in the command?
  			// Also, should this not be an init command?
@@ -588,7 +782,7 @@ index 7273678..045f92d 100644
  			CHECK_GL_ERROR_IF_DEBUG();
  			break;
  		case GLRRenderCommand::TEXTURESAMPLER:
-@@ -1306,7 +1420,7 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -1306,7 +1407,7 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  			CHECK_GL_ERROR_IF_DEBUG();
  			GLint slot = c.textureSampler.slot;
  			if (slot != activeSlot) {
@@ -597,7 +791,7 @@ index 7273678..045f92d 100644
  				activeSlot = slot;
  			}
  			GLRTexture *tex = curTex[slot];
-@@ -1315,21 +1429,21 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -1315,21 +1416,21 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  			}
  			CHECK_GL_ERROR_IF_DEBUG();
  			if (tex->wrapS != c.textureSampler.wrapS) {
@@ -623,7 +817,7 @@ index 7273678..045f92d 100644
  				tex->minFilter = c.textureSampler.minFilter;
  			}
  			CHECK_GL_ERROR_IF_DEBUG();
-@@ -1338,7 +1452,7 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -1338,7 +1439,7 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  			// to something we never applied.
  			if (tex->anisotropy != c.textureSampler.anisotropy && c.textureSampler.anisotropy != 0.0f && caps_.anisoSupported) {
  				// Values above the device maximum are not allowed, and the minimum is 1.0.
@@ -632,7 +826,7 @@ index 7273678..045f92d 100644
  				tex->anisotropy = c.textureSampler.anisotropy;
  			}
  			CHECK_GL_ERROR_IF_DEBUG();
-@@ -1348,7 +1462,7 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -1348,7 +1449,7 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  		{
  			GLint slot = c.textureLod.slot;
  			if (slot != activeSlot) {
@@ -641,7 +835,7 @@ index 7273678..045f92d 100644
  				activeSlot = slot;
  			}
  			GLRTexture *tex = curTex[slot];
-@@ -1357,16 +1471,16 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -1357,16 +1458,16 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  			}
  #ifndef USING_GLES2
  			if (tex->lodBias != c.textureLod.lodBias && !gl_extensions.IsGLES) {
@@ -661,7 +855,7 @@ index 7273678..045f92d 100644
  				tex->maxLod = c.textureLod.maxLod;
  			}
  			break;
-@@ -1375,7 +1489,7 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -1375,7 +1476,7 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  		{
  			GLint slot = c.texture_subimage.slot;
  			if (slot != activeSlot) {
@@ -670,7 +864,7 @@ index 7273678..045f92d 100644
  				activeSlot = slot;
  			}
  			// TODO: Need bind?
-@@ -1383,11 +1497,11 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -1383,11 +1484,11 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  			if (!c.texture_subimage.data)
  				Crash();
  			_assert_(tex->target == GL_TEXTURE_2D);
@@ -684,7 +878,7 @@ index 7273678..045f92d 100644
  			if (c.texture_subimage.allocType == GLRAllocType::ALIGNED) {
  				FreeAlignedMemory(c.texture_subimage.data);
  			} else if (c.texture_subimage.allocType == GLRAllocType::NEW) {
-@@ -1399,38 +1513,38 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -1399,38 +1500,38 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  		case GLRRenderCommand::RASTER:
  			if (c.raster.cullEnable) {
  				if (!cullEnabled) {
@@ -731,7 +925,7 @@ index 7273678..045f92d 100644
  				depthClampEnabled = false;
  			}
  			CHECK_GL_ERROR_IF_DEBUG();
-@@ -1441,6 +1555,9 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -1441,6 +1542,9 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  		}
  	}
  
@@ -742,10 +936,18 @@ index 7273678..045f92d 100644
  		if (attrMask & (1 << i)) {
  			glDisableVertexAttribArray(i);
 diff --git a/Common/GPU/OpenGL/GLQueueRunner.h b/Common/GPU/OpenGL/GLQueueRunner.h
-index ee98631..98a1aee 100644
+index ee98631..0806ec5 100644
 --- a/Common/GPU/OpenGL/GLQueueRunner.h
 +++ b/Common/GPU/OpenGL/GLQueueRunner.h
-@@ -410,6 +410,12 @@ class GLQueueRunner {
+@@ -368,6 +368,7 @@ class GLQueueRunner {
+ 
+ 	// dryRun: the steps will never run (left over at shutdown), so only free what they own.
+ 	void RunInitSteps(const FastVec<GLRInitStep> &steps, bool dryRun);
++	void PuchiAcabar(GLRProgram *program);
+ 
+ 	void RunSteps(const std::vector<GLRStep *> &steps, GLFrameData &frameData, bool dryRun);
+ 
+@@ -410,6 +411,12 @@ class GLQueueRunner {
  	GLRFramebuffer *curFB_ = nullptr;
  
  	GLuint globalVAO_ = 0;
@@ -826,7 +1028,7 @@ index 100d1ae..d11915e 100644
  	{
  		std::unique_lock<std::mutex> lock(syncMutex_);
 diff --git a/Common/GPU/OpenGL/GLRenderManager.h b/Common/GPU/OpenGL/GLRenderManager.h
-index 2e11c70..2ca94b5 100644
+index 2e11c70..dbc9ad6 100644
 --- a/Common/GPU/OpenGL/GLRenderManager.h
 +++ b/Common/GPU/OpenGL/GLRenderManager.h
 @@ -28,6 +28,8 @@ class DrawContext;
@@ -838,10 +1040,13 @@ index 2e11c70..2ca94b5 100644
  
  class GLRTexture {
  public:
-@@ -160,6 +162,25 @@ class GLRProgram {
+@@ -160,6 +162,28 @@ class GLRProgram {
  	GLRProgramLocData *locData_;
  	bool use_clip_distance[8]{};
  
++	// PuchiEmulator (v0.177.0): enlazado sin preguntar cómo ha ido (GLQueueRunner::PuchiAcabar)
++	bool puchiPorAcabar = false;
++
 +	// PuchiEmulator (v0.120.0): el último valor de cada uniforme. Uno igual no va a WebGL y no parte el dibujo
 +	struct PuchiUniforme {
 +		int n = 0;
@@ -864,7 +1069,7 @@ index 2e11c70..2ca94b5 100644
  	struct UniformInfo {
  		int loc_;
  	};
-@@ -207,6 +228,9 @@ class GLRInputLayout {
+@@ -207,6 +231,9 @@ class GLRInputLayout {
  	int stride;
  	int stride1 = 0;
  	int semanticsMask_ = 0;
@@ -874,7 +1079,7 @@ index 2e11c70..2ca94b5 100644
  };
  
  enum class GLRRunType {
-@@ -918,6 +942,9 @@ class GLRenderManager {
+@@ -918,6 +945,9 @@ class GLRenderManager {
  
  	// Bad for performance but sometimes necessary for synchronous CPU readbacks (screenshots and whatnot).
  	void FlushSync();
@@ -993,6 +1198,20 @@ index 55e2b70..bf94aea 100644
  	MIPS/IR/IRJit.h
  	MIPS/IR/IRNativeCommon.cpp
  	MIPS/IR/IRNativeCommon.h
+diff --git a/Core/CoreParameter.h b/Core/CoreParameter.h
+index db60753..204154a 100644
+--- a/Core/CoreParameter.h
++++ b/Core/CoreParameter.h
+@@ -104,7 +104,8 @@ struct CoreParameter {
+ 	u32 disabledGPUFeatures = 0;
+ 
+ 	// Internal PSP rendering resolution and scale factor.
+-	int renderScaleFactor = 1;
++	// PuchiEmulator (v0.177.0): con decimales (x1,25, x1,5 y x1,75)
++	float renderScaleFactor = 1.0f;
+ 	int renderWidth = 0;
+ 	int renderHeight = 0;
+ 
 diff --git a/Core/Debugger/MemBlockInfo.cpp b/Core/Debugger/MemBlockInfo.cpp
 index ad26af4..de2be7f 100644
 --- a/Core/Debugger/MemBlockInfo.cpp
@@ -1529,6 +1748,19 @@ index 5fd1c2d..92b29f8 100644
  		if (g_loaderFailed) {
  			Core_NotifyLifecycle(CoreLifecycle::START_COMPLETE);
  			g_bootState = BootState::Off;
+diff --git a/Core/Util/PPGeDraw.cpp b/Core/Util/PPGeDraw.cpp
+index d3de037..2836915 100644
+--- a/Core/Util/PPGeDraw.cpp
++++ b/Core/Util/PPGeDraw.cpp
+@@ -1111,7 +1111,7 @@ void PPGeDrawTextWrapped(std::string_view text, float x, float y, float wrapWidt
+ 	}
+ 
+ 	int zoom = (PSP_CoreParameter().pixelHeight + 479) / 480;
+-	zoom = std::min(zoom, PSP_CoreParameter().renderScaleFactor);
++	zoom = std::min(zoom, (int)ceilf(PSP_CoreParameter().renderScaleFactor));
+ 	float maxScaleDown = zoom == 1 ? 1.3f : 2.0f;
+ 
+ 	if (HasTextDrawer()) {
 diff --git a/Core/Util/PSARUnpack.cpp b/Core/Util/PSARUnpack.cpp
 index 4248a90..23e60b3 100644
 --- a/Core/Util/PSARUnpack.cpp
@@ -1558,6 +1790,53 @@ index 499587a..7bc857e 100644
  	static constexpr bool threaded_ = false;
  #else
  	static constexpr bool threaded_ = true;
+diff --git a/GPU/Common/Draw2D.cpp b/GPU/Common/Draw2D.cpp
+index 80f3f2a..2724deb 100644
+--- a/GPU/Common/Draw2D.cpp
++++ b/GPU/Common/Draw2D.cpp
+@@ -321,7 +321,7 @@ Draw2DPipeline *Draw2D::Create2DPipeline(std::function<Draw2DPipelineInfo (Shade
+ 	};
+ }
+ 
+-void Draw2D::Blit(Draw2DPipeline *pipeline, float srcX1, float srcY1, float srcX2, float srcY2, float dstX1, float dstY1, float dstX2, float dstY2, float srcWidth, float srcHeight, float dstWidth, float dstHeight, bool linear, int scaleFactor) {
++void Draw2D::Blit(Draw2DPipeline *pipeline, float srcX1, float srcY1, float srcX2, float srcY2, float dstX1, float dstY1, float dstX2, float dstY2, float srcWidth, float srcHeight, float dstWidth, float dstHeight, bool linear, float scaleFactor) {
+ 	float dX = 1.0f / (float)dstWidth;
+ 	float dY = 1.0f / (float)dstHeight;
+ 	float sX = 1.0f / (float)srcWidth;
+@@ -342,7 +342,7 @@ void Draw2D::Blit(Draw2DPipeline *pipeline, float srcX1, float srcY1, float srcX
+ 	DrawStrip2D(nullptr, vtx, 4, linear, pipeline, srcWidth, srcHeight, scaleFactor);
+ }
+ 
+-void Draw2D::DrawStrip2D(Draw::Texture *tex, const Draw2DVertex *verts, int vertexCount, bool linearFilter, Draw2DPipeline *pipeline, float texW, float texH, int scaleFactor) {
++void Draw2D::DrawStrip2D(Draw::Texture *tex, const Draw2DVertex *verts, int vertexCount, bool linearFilter, Draw2DPipeline *pipeline, float texW, float texH, float scaleFactor) {
+ 	using namespace Draw;
+ 
+ 	_dbg_assert_(pipeline);
+@@ -357,7 +357,7 @@ void Draw2D::DrawStrip2D(Draw::Texture *tex, const Draw2DVertex *verts, int vert
+ 	Draw2DUB ub;
+ 	ub.texSizeX = tex ? tex->Width() : texW;
+ 	ub.texSizeY = tex ? tex->Height() : texH;
+-	ub.scaleFactor = (float)scaleFactor;
++	ub.scaleFactor = scaleFactor;
+ 
+ 	draw_->BindPipeline(pipeline->pipeline);
+ 	draw_->UpdateDynamicUniformBuffer(&ub, sizeof(ub));
+diff --git a/GPU/Common/Draw2D.h b/GPU/Common/Draw2D.h
+index a311cf0..e968443 100644
+--- a/GPU/Common/Draw2D.h
++++ b/GPU/Common/Draw2D.h
+@@ -69,9 +69,9 @@ class Draw2D {
+ 
+ 	Draw2DPipeline *Create2DPipeline(std::function<Draw2DPipelineInfo(ShaderWriter &)> generate);
+ 
+-	void DrawStrip2D(Draw::Texture *tex, const Draw2DVertex *verts, int vertexCount, bool linearFilter, Draw2DPipeline *pipeline, float texW = 0.0f, float texH = 0.0f, int scaleFactor = 0);
++	void DrawStrip2D(Draw::Texture *tex, const Draw2DVertex *verts, int vertexCount, bool linearFilter, Draw2DPipeline *pipeline, float texW = 0.0f, float texH = 0.0f, float scaleFactor = 0);
+ 
+-	void Blit(Draw2DPipeline *pipeline, float srcX1, float srcY1, float srcX2, float srcY2, float dstX1, float dstY1, float dstX2, float dstY2, float srcWidth, float srcHeight, float dstWidth, float dstHeight, bool linear, int scaleFactor);
++	void Blit(Draw2DPipeline *pipeline, float srcX1, float srcY1, float srcX2, float srcY2, float dstX1, float dstY1, float dstX2, float dstY2, float srcWidth, float srcHeight, float dstWidth, float dstHeight, bool linear, float scaleFactor);
+ 	void Ensure2DResources();
+ 
+ private:
 diff --git a/GPU/Common/DrawEngineCommon.cpp b/GPU/Common/DrawEngineCommon.cpp
 index 1298d5b..0504531 100644
 --- a/GPU/Common/DrawEngineCommon.cpp
@@ -1576,7 +1855,7 @@ index 1298d5b..0504531 100644
  	}
  	transformed_ = (TransformedVertex *)AllocateMemoryPages(TRANSFORMED_VERTEX_BUFFER_SIZE, MEM_PROT_READ | MEM_PROT_WRITE);
 diff --git a/GPU/Common/FramebufferManagerCommon.cpp b/GPU/Common/FramebufferManagerCommon.cpp
-index 155e8de..34c330c 100644
+index 155e8de..11ffb6a 100644
 --- a/GPU/Common/FramebufferManagerCommon.cpp
 +++ b/GPU/Common/FramebufferManagerCommon.cpp
 @@ -41,6 +41,8 @@
@@ -1597,6 +1876,41 @@ index 155e8de..34c330c 100644
  			return switched;
  		}
  	}
+@@ -1038,11 +1042,11 @@ void FramebufferManagerCommon::CopyToColorFromOverlappingFramebuffers(VirtualFra
+ 				// stencil tests after one of them. Only where the blit wrote: without stencil export the rebuild
+ 				// is a draw per stencil bit, and Silent Hill: Shattered Memories reinterprets a small shadow map
+ 				// into a corner of a screen-sized buffer every frame.
+-				const int scale = dst->renderScaleFactor;
+-				const int x1 = dstX1 / scale;
+-				const int y1 = dstY1 / scale;
+-				const int x2 = (dstX2 + scale - 1) / scale;
+-				const int y2 = (dstY2 + scale - 1) / scale;
++				const float scale = dst->renderScaleFactor;
++				const int x1 = (int)floorf(dstX1 / scale);
++				const int y1 = (int)floorf(dstY1 / scale);
++				const int x2 = (int)ceilf(dstX2 / scale);
++				const int y2 = (int)ceilf(dstY2 / scale);
+ 				if (dst->stencilFromAlphaPending) {
+ 					dst->stencilPendingX1 = std::min(dst->stencilPendingX1, x1);
+ 					dst->stencilPendingY1 = std::min(dst->stencilPendingY1, y1);
+@@ -1178,7 +1182,7 @@ bool FramebufferManagerCommon::BlitFramebufferDepth(VirtualFramebuffer *src, Vir
+ }
+ 
+ // Copies a rectangle of depth (in render pixels) between two framebuffers, by whichever means the device has.
+-void FramebufferManagerCommon::CopyDepthRect(Draw::Framebuffer *src, int srcX, int srcY, Draw::Framebuffer *dst, int dstX, int dstY, int w, int h, int scaleFactor, const char *tag) {
++void FramebufferManagerCommon::CopyDepthRect(Draw::Framebuffer *src, int srcX, int srcY, Draw::Framebuffer *dst, int dstX, int dstY, int w, int h, float scaleFactor, const char *tag) {
+ 	const Draw::DeviceCaps &caps = draw_->GetDeviceCaps();
+ 	const bool sameSamples = src->MultiSampleLevel() == dst->MultiSampleLevel();
+ 	// Only a copy takes all the samples, and blits of multisampled buffers aren't supported at all.
+@@ -1203,7 +1207,7 @@ void FramebufferManagerCommon::ShiftDepthForOffsetRendering(VirtualFramebuffer *
+ 	if (!vfb->fbo) {
+ 		return;
+ 	}
+-	const int scale = vfb->renderScaleFactor;
++	const float scale = vfb->renderScaleFactor;
+ 	const int w = std::min(xOffset, (int)vfb->bufferWidth - xOffset) * scale;
+ 	const int h = vfb->renderHeight;
+ 	if (w <= 0) {
 @@ -1994,6 +1998,7 @@ void FramebufferManagerCommon::PrepareCopyDisplayToOutput(const DisplayLayoutCon
  	DownloadFramebufferOnSwitch(currentRenderVfb_);
  
@@ -1605,10 +1919,113 @@ index 155e8de..34c330c 100644
  		if (GetUIState() != UISTATE_PAUSEMENU) {
  			if (Core_IsStepping())
  				VERBOSE_LOG(Log::FrameBuf, "Display disabled, displaying only black");
+@@ -2829,7 +2834,7 @@ VirtualFramebuffer *FramebufferManagerCommon::CreateRAMFramebuffer(uint32_t fbAd
+ 	vfb->lastFrameNewSize = gpuStats.totals.numFlips;
+ 	// compat.ini's NativeResolutionFramebuffer, as in ResizeFramebufFBO.
+ 	const u32 nativeResAddress = PSP_CoreParameter().compat.flags().NativeResolutionFramebuffer;
+-	const int scale = nativeResAddress != 0 && vfb->fb_address == nativeResAddress ? 1 : renderScaleFactor_;
++	const float scale = nativeResAddress != 0 && vfb->fb_address == nativeResAddress ? 1.0f : renderScaleFactor_;
+ 	vfb->renderScaleFactor = scale;
+ 	vfb->renderWidth = (u16)(vfb->width * scale);
+ 	vfb->renderHeight = (u16)(vfb->height * scale);
+@@ -3355,7 +3360,8 @@ void FramebufferManagerCommon::NotifyDisplayResized() {
+ void FramebufferManagerCommon::NotifyRenderResized(const DisplayLayoutConfig &config, int msaaLevel) {
+ 	gstate_c.skipDrawReason &= ~SKIPDRAW_NON_DISPLAYED_FB;
+ 
+-	int w, h, scaleFactor;
++	int w, h;
++	float scaleFactor;
+ 	presentation_->CalculateRenderResolution(config, &w, &h, &scaleFactor, &postShaderIsUpscalingFilter_, &postShaderIsSupersampling_);
+ 	PSP_CoreParameter().renderWidth = w;
+ 	PSP_CoreParameter().renderHeight = h;
+@@ -3497,7 +3503,7 @@ Draw::Framebuffer *FramebufferManagerCommon::GetTempFBO(TempFBO reason, u16 w, u
+ 
+ 	bool z_stencil = reason == TempFBO::STENCIL || reason == TempFBO::DEPTH_SHIFT || reason == TempFBO::DEPTH_COPY;
+ 	char name[128];
+-	snprintf(name, sizeof(name), "tempfbo_%s_%dx%d", TempFBOReasonToString(reason), w / renderScaleFactor_, h / renderScaleFactor_);
++	snprintf(name, sizeof(name), "tempfbo_%s_%dx%d", TempFBOReasonToString(reason), (int)(w / renderScaleFactor_), (int)(h / renderScaleFactor_));
+ 
+ 	Draw::Framebuffer *fbo = draw_->CreateFramebuffer({ w, h, 1, GetFramebufferLayers(), msaaLevel, z_stencil, name });
+ 	if (!fbo) {
+@@ -3573,7 +3579,7 @@ bool FramebufferManagerCommon::GetDisplayFramebuffer(GPUDebugBuffer &buffer, int
+ // Reads back a framebuffer, or the w x h at x, y in it (in PSP pixels) if w isn't 0.
+ bool FramebufferManagerCommon::ReadFramebufferForDebug(VirtualFramebuffer *vfb, int x, int y, int cropW, int cropH, GPUDebugBuffer &buffer, int maxScaleFactor) {
+ 	int w = vfb->renderWidth, h = vfb->renderHeight;
+-	int scale = vfb->renderScaleFactor;
++	float scale = vfb->renderScaleFactor;
+ 
+ 	Draw::Framebuffer *bound = nullptr;
+ 
+@@ -3608,10 +3614,10 @@ bool FramebufferManagerCommon::ReadFramebufferForDebug(VirtualFramebuffer *vfb,
+ 	int x0 = 0;
+ 	int y0 = 0;
+ 	if (cropW > 0 && useBufferedRendering_) {
+-		x0 = std::min(x * scale, w);
+-		y0 = std::min(y * scale, h);
+-		w = std::min(cropW * scale, w - x0);
+-		h = std::min(cropH * scale, h - y0);
++		x0 = std::min((int)(x * scale), w);
++		y0 = std::min((int)(y * scale), h);
++		w = std::min((int)(cropW * scale), w - x0);
++		h = std::min((int)(cropH * scale), h - y0);
+ 		if (w <= 0 || h <= 0) {
+ 			return false;
+ 		}
+@@ -3859,13 +3865,14 @@ bool FramebufferManagerCommon::ReadbackStencilToMemory(u32 addr, int size) {
+ 
+ 	FlushBeforeCopy();
+ 
+-	const int scale = vfb->renderScaleFactor;
+-	const int sw = w * scale;
+-	const int sh = h * scale;
++	const float scale = vfb->renderScaleFactor;
++	const int sw = (int)(w * scale);
++	const int sy = (int)(y * scale);
++	const int sh = (int)((y + h) * scale) - sy;
+ 	std::vector<u8> stencil(sw * sh);
+-	bool ok = draw_->CopyFramebufferToMemory(vfb->fbo, Draw::Aspect::STENCIL_BIT, 0, y * scale, sw, sh, Draw::DataFormat::S8, stencil.data(), sw, Draw::ReadbackMode::BLOCK, "ReadbackStencilToMemory");
++	bool ok = draw_->CopyFramebufferToMemory(vfb->fbo, Draw::Aspect::STENCIL_BIT, 0, sy, sw, sh, Draw::DataFormat::S8, stencil.data(), sw, Draw::ReadbackMode::BLOCK, "ReadbackStencilToMemory");
+ 	if (!ok) {
+-		ok = ReadbackStencilbuffer(vfb->fbo, 0, y * scale, sw, sh, stencil.data(), sw, Draw::ReadbackMode::BLOCK);
++		ok = ReadbackStencilbuffer(vfb->fbo, 0, sy, sw, sh, stencil.data(), sw, Draw::ReadbackMode::BLOCK);
+ 	}
+ 	draw_->Invalidate(InvalidationFlags::CACHED_RENDER_STATE);
+ 	textureCache_->ForgetLastTexture();
+@@ -3878,10 +3885,10 @@ bool FramebufferManagerCommon::ReadbackStencilToMemory(u32 addr, int size) {
+ 	// PSP stencil is the alpha byte, so that's all that changes.
+ 	u8 *dest = Memory::GetPointerWriteUnchecked(vfb->fb_address + offset);
+ 	for (int row = 0; row < h; row++) {
+-		const u8 *src = &stencil[row * scale * sw];
++		const u8 *src = &stencil[((int)((y + row) * scale) - sy) * sw];
+ 		u8 *dst = dest + row * byteStride;
+ 		for (int x = 0; x < w; x++) {
+-			dst[x * 4 + 3] = src[x * scale];
++			dst[x * 4 + 3] = src[(int)(x * scale)];
+ 		}
+ 	}
+ 	NotifyMemInfo(MemBlockFlags::WRITE, vfb->fb_address + offset, h * byteStride, "ReadbackStencil");
+@@ -4284,7 +4291,7 @@ void FramebufferManagerCommon::BlitUsingRaster(
+ 	Draw::Framebuffer *src, float srcX1, float srcY1, float srcX2, float srcY2,
+ 	Draw::Framebuffer *dest, float destX1, float destY1, float destX2, float destY2,
+ 	bool linearFilter,
+-	int scaleFactor,
++	float scaleFactor,
+ 	Draw2DPipeline *pipeline, const char *tag) {
+ 
+ 	_dbg_assert_(src);
 diff --git a/GPU/Common/FramebufferManagerCommon.h b/GPU/Common/FramebufferManagerCommon.h
-index 821759a..99d3053 100644
+index 821759a..2f1283f 100644
 --- a/GPU/Common/FramebufferManagerCommon.h
 +++ b/GPU/Common/FramebufferManagerCommon.h
+@@ -110,7 +110,7 @@ struct VirtualFramebuffer {
+ 	u16 safeHeight;
+ 
+ 	// The scale factor at which we are rendering (to achieve higher resolution).
+-	u8 renderScaleFactor;
++	float renderScaleFactor;  // PuchiEmulator (v0.177.0): con decimales
+ 	// Whether it gets MSAA, if it's on.
+ 	bool multisampled;
+ 
 @@ -376,6 +376,9 @@ class FramebufferManagerCommon {
  	std::vector<const VirtualFramebuffer *> GetFramebufferList() const;
  
@@ -1619,6 +2036,73 @@ index 821759a..99d3053 100644
  	void CopyDisplayToOutput(const DisplayLayoutConfig &config);
  
  	bool NotifyFramebufferCopy(u32 src, u32 dest, int size, GPUCopyFlag flags, u32 skipDrawReason);
+@@ -551,7 +554,7 @@ class FramebufferManagerCommon {
+ 		Draw::Framebuffer *src, float srcX1, float srcY1, float srcX2, float srcY2,
+ 		Draw::Framebuffer *dest, float destX1, float destY1, float destX2, float destY2,
+ 		bool linearFilter,
+-		int scaleFactor,  // usually unused, except for swizzle...
++		float scaleFactor,  // usually unused, except for swizzle...
+ 		Draw2DPipeline *pipeline, const char *tag);
+ 
+ 	void ReleasePipelines();
+@@ -648,7 +651,7 @@ class FramebufferManagerCommon {
+ 
+ 	// Returns true if it copied.
+ 	bool BlitFramebufferDepth(VirtualFramebuffer *src, VirtualFramebuffer *dst, bool allowSizeMismatch = false);
+-	void CopyDepthRect(Draw::Framebuffer *src, int srcX, int srcY, Draw::Framebuffer *dst, int dstX, int dstY, int w, int h, int scaleFactor, const char *tag);
++	void CopyDepthRect(Draw::Framebuffer *src, int srcX, int srcY, Draw::Framebuffer *dst, int dstX, int dstY, int w, int h, float scaleFactor, const char *tag);
+ 	void ShiftDepthForOffsetRendering(VirtualFramebuffer *vfb, int xOffset);
+ 	void EnsureStencilWritePipeline(bool useExportShader);
+ 	void DrawStencilWritePasses(GEBufferFormat format, int values, u8 usedBits, bool useExportShader);
+@@ -764,7 +767,7 @@ class FramebufferManagerCommon {
+ 	float renderHeight_ = 0.0f;
+ 
+ 	int msaaLevel_ = 0;
+-	int renderScaleFactor_ = 1;
++	float renderScaleFactor_ = 1.0f;
+ 	int pixelWidth_ = 0;
+ 	int pixelHeight_ = 0;
+ 	int bloomHack_ = 0;
+diff --git a/GPU/Common/PresentationCommon.cpp b/GPU/Common/PresentationCommon.cpp
+index 8ca8420..8a9076d 100644
+--- a/GPU/Common/PresentationCommon.cpp
++++ b/GPU/Common/PresentationCommon.cpp
+@@ -1294,7 +1294,9 @@ void PresentationCommon::CopyToOutput(const DisplayLayoutConfig &config) {
+ 	presentedThisFrame_ = true;
+ }
+ 
+-void PresentationCommon::CalculateRenderResolution(const DisplayLayoutConfig &config, int *width, int *height, int *scaleFactor, bool *upscaling, bool *ssaa) const {
++float g_puchiEscala = 0.0f;
++
++void PresentationCommon::CalculateRenderResolution(const DisplayLayoutConfig &config, int *width, int *height, float *scaleFactor, bool *upscaling, bool *ssaa) const {
+ 	// Check if postprocessing shader is doing upscaling as it requires native resolution
+ 	std::vector<const ShaderInfo *> shaderInfo;
+ 	if (!g_Config.vPostShaderNames.empty()) {
+@@ -1358,4 +1360,11 @@ void PresentationCommon::CalculateRenderResolution(const DisplayLayoutConfig &co
+ 	}
+ 
+ 	*scaleFactor = zoom;
++	// PuchiEmulator (v0.177.0): x1,25, x1,5 y x1,75. iInternalResolution lleva el entero de arriba
++	extern float g_puchiEscala;
++	if (g_puchiEscala > 1.0f && g_puchiEscala < zoom && zoom == 2) {
++		*width = (int)(480 * g_puchiEscala);
++		*height = (int)(272 * g_puchiEscala);
++		*scaleFactor = g_puchiEscala;
++	}
+ }
+diff --git a/GPU/Common/PresentationCommon.h b/GPU/Common/PresentationCommon.h
+index 4898175..e18f689 100644
+--- a/GPU/Common/PresentationCommon.h
++++ b/GPU/Common/PresentationCommon.h
+@@ -180,7 +180,7 @@ class PresentationCommon {
+ 	void RunPostshaderPasses(const DisplayLayoutConfig &config, OutputFlags flags, int uvRotation, float u0, float v0, float u1, float v1);
+ 	void CopyToOutput(const DisplayLayoutConfig &config);
+ 
+-	void CalculateRenderResolution(const DisplayLayoutConfig &config, int *width, int *height, int *scaleFactor, bool *upscaling, bool *ssaa) const;
++	void CalculateRenderResolution(const DisplayLayoutConfig &config, int *width, int *height, float *scaleFactor, bool *upscaling, bool *ssaa) const;
+ 
+ protected:
+ 	void CreateDeviceObjects();
 diff --git a/GPU/Common/ReplacedTexture.cpp b/GPU/Common/ReplacedTexture.cpp
 index 4974c22..da1b917 100644
 --- a/GPU/Common/ReplacedTexture.cpp
@@ -1706,6 +2190,57 @@ index 02bb745..dcf914d 100644
  	enum class LoadLevelResult {
  		LOAD_ERROR = 0,
  		CONTINUE = 1,
+diff --git a/GPU/Common/StencilCommon.cpp b/GPU/Common/StencilCommon.cpp
+index 6853dc5..f2f804b 100644
+--- a/GPU/Common/StencilCommon.cpp
++++ b/GPU/Common/StencilCommon.cpp
+@@ -312,11 +312,11 @@ void FramebufferManagerCommon::WriteStencilFromFramebufferAlpha(VirtualFramebuff
+ 	// Only the part the reinterprets changed: the rest of the stencil still matches its alpha.
+ 	const int w = dst->renderWidth;
+ 	const int h = dst->renderHeight;
+-	const int scale = dst->renderScaleFactor;
+-	const int x1 = std::clamp(dst->stencilPendingX1 * scale, 0, w);
+-	const int y1 = std::clamp(dst->stencilPendingY1 * scale, 0, h);
+-	const int x2 = std::clamp(dst->stencilPendingX2 * scale, 0, w);
+-	const int y2 = std::clamp(dst->stencilPendingY2 * scale, 0, h);
++	const float scale = dst->renderScaleFactor;
++	const int x1 = std::clamp((int)floorf(dst->stencilPendingX1 * scale), 0, w);
++	const int y1 = std::clamp((int)floorf(dst->stencilPendingY1 * scale), 0, h);
++	const int x2 = std::clamp((int)ceilf(dst->stencilPendingX2 * scale), 0, w);
++	const int y2 = std::clamp((int)ceilf(dst->stencilPendingY2 * scale), 0, h);
+ 	if (x1 >= x2 || y1 >= y2) {
+ 		return;
+ 	}
+diff --git a/GPU/Common/TextureCacheCommon.cpp b/GPU/Common/TextureCacheCommon.cpp
+index 02b6b13..46775aa 100644
+--- a/GPU/Common/TextureCacheCommon.cpp
++++ b/GPU/Common/TextureCacheCommon.cpp
+@@ -1546,13 +1546,13 @@ VirtualFramebuffer *TextureCacheCommon::SetTextureFramebuffer(const AttachCandid
+ }
+ 
+ bool TextureCacheCommon::GetFramebufferTextureDebug(const VirtualFramebuffer *vfb, RasterChannel channel, GPUDebugBuffer &buffer) {
+-	u8 sf = vfb->renderScaleFactor;
++	const float sf = vfb->renderScaleFactor;
+ 	int x = gstate_c.curTextureXOffset * sf;
+ 	int y = gstate_c.curTextureYOffset * sf;
+ 	int desiredW = gstate.getTextureWidth(0) * sf;
+ 	int desiredH = gstate.getTextureHeight(0) * sf;
+-	int w = std::min(desiredW, vfb->bufferWidth * sf - x);
+-	int h = std::min(desiredH, vfb->bufferHeight * sf - y);
++	int w = std::min(desiredW, (int)(vfb->bufferWidth * sf) - x);
++	int h = std::min(desiredH, (int)(vfb->bufferHeight * sf) - y);
+ 
+ 	bool retval;
+ 	if (channel == RASTER_DEPTH) {
+@@ -1694,7 +1694,7 @@ void TextureCacheCommon::LoadClut(u32 clutAddr, u32 loadBytes, GPURecord::Record
+ 			const int totalPixelsOffset = clutRenderOffset_ / fb_bpp;
+ 			const int clutYOffset = totalPixelsOffset / chosenFramebuffer->fb_stride;
+ 			const int clutXOffset = totalPixelsOffset % chosenFramebuffer->fb_stride;
+-			const int scale = chosenFramebuffer->renderScaleFactor;
++			const float scale = chosenFramebuffer->renderScaleFactor;
+ 
+ 			// Copy the pixels to our temp clut, scaling down if needed and wrapping.
+ 			framebufferManager_->BlitUsingRaster(
 diff --git a/GPU/Common/TextureReplacer.cpp b/GPU/Common/TextureReplacer.cpp
 index cda03da..3f905d7 100644
 --- a/GPU/Common/TextureReplacer.cpp
@@ -1898,6 +2433,53 @@ index 11514c7..3ae33b4 100644
  			gpuStats.perFrame.numVertsDrawn += result.drawIndexCount;
  		} else if (action == SW_CLEAR) {
  			u32 clearColor = result.color;
+diff --git a/GPU/GLES/GPU_GLES.cpp b/GPU/GLES/GPU_GLES.cpp
+index e8a91df..d0c585a 100644
+--- a/GPU/GLES/GPU_GLES.cpp
++++ b/GPU/GLES/GPU_GLES.cpp
+@@ -103,6 +103,8 @@ GPU_GLES::GPU_GLES(GraphicsContext *gfxCtx, Draw::DrawContext *draw)
+ 					// We're compiling now, clear if they changed.
+ 					gstate_c.useFlagsChanged = false;
+ 
++					extern bool g_puchiLista; // GLQueueRunner.cpp
++					g_puchiLista = true;
+ 					if (shaderManagerGL_->LoadCache(f))
+ 						NOTICE_LOG(Log::G3D, "Precompiling the shader cache from '%s'", shaderCachePath_.c_str());
+ 				}
+@@ -113,6 +115,15 @@ GPU_GLES::GPU_GLES(GraphicsContext *gfxCtx, Draw::DrawContext *draw)
+ 	}
+ }
+ 
++// PuchiEmulator (v0.177.0): la lista de sombreadores del juego, a su fichero si ha crecido. La app la guarda y la deja ahí la vez siguiente
++void GPU_GLES::PuchiGuardarSombreadores() {
++	const int cuantos = shaderManagerGL_->GetNumPrograms();
++	if (!shaderCachePath_.Valid() || !draw_ || cuantos <= puchiGuardados_)
++		return;
++	shaderManagerGL_->SaveCache(shaderCachePath_, &drawEngine_);
++	puchiGuardados_ = cuantos;
++}
++
+ GPU_GLES::~GPU_GLES() {
+ 	// If we're here during app shutdown (exiting the Windows app in-game, for example)
+ 	// everything should already be cleared since DeviceLost has been run.
+diff --git a/GPU/GLES/GPU_GLES.h b/GPU/GLES/GPU_GLES.h
+index d013b01..8c739ee 100644
+--- a/GPU/GLES/GPU_GLES.h
++++ b/GPU/GLES/GPU_GLES.h
+@@ -40,6 +40,7 @@ class GPU_GLES : public GPUCommonHW {
+ 	u32 CheckGPUFeatures() const override;
+ 
+ 	void GetStats(StringWriter &w) override;
++	void PuchiGuardarSombreadores() override;
+ 
+ 	void DeviceLost() override;  // Only happens on Android. Drop all textures and shaders.
+ 	void DeviceRestore(Draw::DrawContext *draw) override;
+@@ -60,4 +61,5 @@ class GPU_GLES : public GPUCommonHW {
+ 	ShaderManagerGLES *shaderManagerGL_;
+ 
+ 	Path shaderCachePath_;
++	int puchiGuardados_ = 0;
+ };
 diff --git a/GPU/GPUCommon.cpp b/GPU/GPUCommon.cpp
 index 2411de9..800265d 100644
 --- a/GPU/GPUCommon.cpp
@@ -1923,10 +2505,18 @@ index 2411de9..800265d 100644
  		startingTicks = CoreTiming::GetTicks(currentMIPS);
  		cyclesExecuted = 0;
 diff --git a/GPU/GPUCommon.h b/GPU/GPUCommon.h
-index 5ea9d76..bc16f62 100644
+index 5ea9d76..3b9455a 100644
 --- a/GPU/GPUCommon.h
 +++ b/GPU/GPUCommon.h
-@@ -158,6 +158,9 @@ class GPUCommon {
+@@ -113,6 +113,7 @@ class GPUCommon {
+ 	virtual void CheckConfigChanged(const DisplayLayoutConfig &config) = 0;
+ 
+ 	virtual void NotifyDisplayResized();
++	virtual void PuchiGuardarSombreadores() {}
+ 	virtual void NotifyRenderResized(const DisplayLayoutConfig &config);
+ 	virtual void NotifyConfigChanged();
+ 
+@@ -158,6 +159,9 @@ class GPUCommon {
  	virtual void SetDisplayFramebuffer(u32 framebuf, u32 stride, GEBufferFormat format) = 0;
  	virtual void SetCurFramebufferDirty(bool dirty) = 0;
  	virtual void PrepareCopyDisplayToOutput(const DisplayLayoutConfig &config) = 0;
@@ -2015,11 +2605,42 @@ index 79ead5f..0b946c8 100644
  #    define inline __inline__  /* circumvent a clang bug */
  #    include <arm_neon.h>
  #    undef inline
+diff --git a/libretro/LibretroGLContext.h b/libretro/LibretroGLContext.h
+index 3fd90a5..48047bb 100644
+--- a/libretro/LibretroGLContext.h
++++ b/libretro/LibretroGLContext.h
+@@ -21,7 +21,11 @@ class LibretroGLContext : public LibretroHWRenderContext {
+ 	bool InitAPI(void *wnd, std::string *deviceName, std::string *error_message) override;
+ 	void CreateDrawContext() override;
+ 	void DestroyDrawContext() override;
+-	void SetRenderTarget() override {}
++	// PuchiEmulator (v0.177.0): donde va la imagen terminada, que con «Mejorar imagen» no es el lienzo. Sin hilos no hay ThreadFrame
++	void SetRenderTarget() override {
++		extern GLuint g_defaultFBO;
++		g_defaultFBO = (GLuint)hw_render_.get_current_framebuffer();
++	}
+ 	bool ThreadFrame() override {
+ 		extern GLuint g_defaultFBO;
+ 		g_defaultFBO = hw_render_.get_current_framebuffer();
 diff --git a/libretro/libretro.cpp b/libretro/libretro.cpp
-index 2bc9921..a81e790 100644
+index 2bc9921..5a99048 100644
 --- a/libretro/libretro.cpp
 +++ b/libretro/libretro.cpp
-@@ -132,6 +132,10 @@ namespace Libretro
+@@ -82,6 +82,13 @@
+ #include "streams/file_stream.h"
+ #endif
+ 
++// PuchiEmulator (v0.177.0): lo que mide la imagen, también a x1,25, x1,5 y x1,75 (PresentationCommon.cpp)
++extern float g_puchiEscala;
++extern "C" __attribute__((used, export_name("puchi_guardar_sombreadores"))) void puchi_guardar_sombreadores() { if (gpu) gpu->PuchiGuardarSombreadores(); }
++static int PuchiMedida(int n) {
++   return g_puchiEscala > 1.0f && g_puchiEscala < 2.0f ? (int)(n * g_puchiEscala) : g_Config.iInternalResolution * n;
++}
++
+ #define SAMPLERATE 44100
+ 
+ /* AUDIO output buffer */
+@@ -132,6 +139,10 @@ namespace Libretro
  
     bool g_pendingBoot = false;
     std::string g_bootErrorString;
@@ -2030,7 +2651,7 @@ index 2bc9921..a81e790 100644
  
     // Rumble: hand PPSSPP's emulated vibration (set by the CwCheat 0xA0/0xA1
     // codes, which plugins can drive by writing to RAM) to the frontend.
-@@ -628,7 +632,11 @@ static void check_variables(CoreParameter &coreParam)
+@@ -628,7 +639,11 @@ static void check_variables(CoreParameter &coreParam)
         g_Config.iCpuCore = (int)CPUCore::IR_INTERPRETER;
     }
  #else
@@ -2043,7 +2664,65 @@ index 2bc9921..a81e790 100644
  #endif
  
     var.key = "ppsspp_fast_memory";
-@@ -1453,11 +1461,20 @@ void Libretro::GetFrameSize(unsigned *width, unsigned *height)
+@@ -746,7 +761,13 @@ static void check_variables(CoreParameter &coreParam)
+    {
+       iInternalResolution_prev = g_Config.iInternalResolution;
+ 
+-      if (!strcmp(var.value, "480x272"))
++      // PuchiEmulator (v0.177.0): también x1,25, x1,5 y x1,75 («600x340», «720x408» y «840x476»)
++      const float puchiAntes = g_puchiEscala;
++      g_puchiEscala = atoi(var.value) / 480.0f;
++      if (puchiAntes != g_puchiEscala) iInternalResolution_prev = 0;
++      if (g_puchiEscala > 1.0f && g_puchiEscala < 2.0f)
++         g_Config.iInternalResolution = 2;
++      else if (!strcmp(var.value, "480x272"))
+          g_Config.iInternalResolution = 1;
+       else if (!strcmp(var.value, "960x544"))
+          g_Config.iInternalResolution = 2;
+@@ -1160,8 +1181,8 @@ static void check_variables(CoreParameter &coreParam)
+ 
+    if (g_Config.iInternalResolution != iInternalResolution_prev && backend != RETRO_HW_CONTEXT_NONE)
+    {
+-      coreParam.pixelWidth  = coreParam.renderWidth  = g_Config.iInternalResolution * NATIVEWIDTH;
+-      coreParam.pixelHeight = coreParam.renderHeight = g_Config.iInternalResolution * NATIVEHEIGHT;
++      coreParam.pixelWidth  = coreParam.renderWidth  = PuchiMedida(NATIVEWIDTH);
++      coreParam.pixelHeight = coreParam.renderHeight = PuchiMedida(NATIVEHEIGHT);
+ 
+       if (gpu)
+       {
+@@ -1169,9 +1190,10 @@ static void check_variables(CoreParameter &coreParam)
+          retro_get_system_av_info(&avInfo);
+          environ_cb(RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO, &avInfo);
+          updateAvInfo = false;
++         // PuchiEmulator (v0.177.0): en marcha y sin rehacer todo lo de la tarjeta gráfica, que vuelve a compilar los sombreadores
++         if (ctx) ctx->GotBackbuffer();
+          gpu->NotifyDisplayResized();
+-         if (ctx && ctx->GetGPUCore() != GPUCORE_VULKAN)
+-            resetHWContext = true;
++         gpu->NotifyRenderResized(g_Config.GetDisplayLayoutConfig(g_display.GetDeviceOrientation()));
+       }
+    }
+ 
+@@ -1394,13 +1416,13 @@ void retro_get_system_av_info(struct retro_system_av_info *info)
+ 
+    _dbg_assert_(g_Config.iInternalResolution != 0);
+ 
+-   info->geometry.base_width   = g_Config.iInternalResolution * NATIVEWIDTH;
+-   info->geometry.base_height  = g_Config.iInternalResolution * NATIVEHEIGHT;
+-   info->geometry.max_width    = g_Config.iInternalResolution * NATIVEWIDTH;
+-   info->geometry.max_height   = g_Config.iInternalResolution * NATIVEHEIGHT;
++   info->geometry.base_width   = PuchiMedida(NATIVEWIDTH);
++   info->geometry.base_height  = PuchiMedida(NATIVEHEIGHT);
++   info->geometry.max_width    = PuchiMedida(NATIVEWIDTH);
++   info->geometry.max_height   = PuchiMedida(NATIVEHEIGHT);
+ 
+    if (g_Config.bDisplayCropTo16x9)
+-      info->geometry.base_height -= g_Config.iInternalResolution * 2;
++      info->geometry.base_height -= PuchiMedida(2);
+ 
+    info->geometry.aspect_ratio = (float)info->geometry.base_width / (float)info->geometry.base_height;
+ 
+@@ -1453,11 +1475,20 @@ void Libretro::GetFrameSize(unsigned *width, unsigned *height)
  
  unsigned retro_api_version(void) { return RETRO_API_VERSION; }
  
@@ -2064,7 +2743,7 @@ index 2bc9921..a81e790 100644
     static void EmuFrame() {
        ctx->SetRenderTarget();
        Draw::DrawContext *draw = ctx->GetDrawContext();
-@@ -1482,20 +1499,26 @@ namespace Libretro {
+@@ -1482,20 +1513,26 @@ namespace Libretro {
           break;
        }
  
@@ -2094,7 +2773,7 @@ index 2bc9921..a81e790 100644
           gpu->CopyDisplayToOutput(displayLayoutConfig);
        }
  
-@@ -1636,7 +1659,11 @@ bool retro_load_game(const struct retro_game_info *game) {
+@@ -1636,7 +1673,11 @@ bool retro_load_game(const struct retro_game_info *game) {
     Core_SetGraphicsContext(ctx);
     SetGPUBackend((GPUBackend)g_Config.iGPUBackend);
  
@@ -2106,7 +2785,7 @@ index 2bc9921..a81e790 100644
  
     // default to interpreter to allow startup in platforms w/o JIT capability
     // TODO: I guess we should auto detect? And also, default to IR Interpreter...
-@@ -1650,6 +1677,10 @@ bool retro_load_game(const struct retro_game_info *game) {
+@@ -1650,6 +1691,10 @@ bool retro_load_game(const struct retro_game_info *game) {
     coreParam.graphicsContext = ctx;
     coreParam.gpuCore         = ctx->GetGPUCore();
     check_variables(coreParam);
@@ -2117,7 +2796,7 @@ index 2bc9921..a81e790 100644
  
     // TODO: OpenGL goes black when inited with software rendering,
     // therefore start without, set back after init, and reset.
-@@ -1722,6 +1753,7 @@ void retro_unload_game(void) {
+@@ -1722,6 +1767,7 @@ void retro_unload_game(void) {
  }
  
  void retro_reset(void) {
@@ -2125,7 +2804,7 @@ index 2bc9921..a81e790 100644
     // EmuFrame() must not run while the core is torn down; retro_run()
     // restarts the thread.
     if (Libretro::useEmuThread)
-@@ -1920,10 +1952,23 @@ void retro_run(void) {
+@@ -1920,10 +1966,23 @@ void retro_run(void) {
        }
     }
     else
@@ -2150,7 +2829,7 @@ index 2bc9921..a81e790 100644
     upload_output_audio_buffer();
  }
  
-@@ -1973,6 +2018,7 @@ bool retro_serialize(void *data, size_t size) {
+@@ -1973,6 +2032,7 @@ bool retro_serialize(void *data, size_t size) {
  }
  
  bool retro_unserialize(const void *data, size_t size) {

@@ -8,7 +8,7 @@
  */
 import { cambiarAjustes, leerAjustes, type Ajustes } from './ajustes'
 import { admiteSeis, SISTEMAS, type Sistema } from './sistemas'
-import { clavePsx, factorDc, factorN64, factorPs2, factorPsp, OPCION_RESOLUCION_GC, OPCION_RESOLUCION_PS2, opcionesGc } from './resolucion'
+import { clavePsx, factorDc, factorN64, factorPs2, OPCION_RESOLUCION_GC, OPCION_RESOLUCION_PS2, opcionesGc } from './resolucion'
 import { bit, type NombreBoton } from '../emulador/botones'
 import type { PrincipalDS } from '../emulador/pantallasDS'
 import type { ClaveDisposicion, DisposicionPiezas } from './disposicionMando'
@@ -122,7 +122,8 @@ export function claveImagen(a: Ajustes, juegoId: string, sistema: Sistema, serie
     return `${Object.values(resto).join('|')}|${c.texturasHd}`
   }
   if (sistema === 'dc') return factorDc(c.resolucionDc)
-  if (sistema === 'psp') return `${factorPsp(c.resolucionPsp)}|${c.texturasPsp}`
+  // La resolución de la PSP, también en marcha (v0.177.0)
+  if (sistema === 'psp') return c.texturasPsp
   // PlayStation 2 (v0.59.4): Play! solo los lee al arrancar el disco
   if (sistema === 'ps2') {
     const { [OPCION_RESOLUCION_PS2]: _r, ...resto } = opcionesPs2(c)

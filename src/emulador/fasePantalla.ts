@@ -105,12 +105,14 @@ export class FasePantalla {
     error.sort((a, b) => a - b)
     this.esperas = []
     const mediana = error[error.length >> 1]
-    // Cuanto más desiguales, más margen: que nueve de cada diez lleguen con lo mínimo de sobra
-    const retraso = mediana - error[Math.floor(error.length * 0.1)]
+    // Cuanto más desiguales, más margen: que 19 de cada 20 lleguen con lo mínimo de sobra (v0.177.0; antes, nueve de cada diez, y
+    // en el iPhone llegaban tarde entre un 4 y un 15 %: cada una sale un refresco después, 8 ms, y se nota como un tirón)
+    const retraso = mediana - error[Math.floor(error.length * 0.05)]
     const quiere = Math.max(OBJETIVO_MINIMO, Math.min(OBJETIVO_MAXIMO, retraso + MS_SOBRA_MINIMA))
     this.ultima = { espera: mediana + this.objetivo, objetivo: this.objetivo }
     const corregido = mediana + this.objetivo
-    this.objetivo += (quiere - this.objetivo) * 0.3
+    // El margen sube deprisa y baja despacio
+    this.objetivo += (quiere - this.objetivo) * (quiere > this.objetivo ? 0.5 : 0.1)
     return { error: corregido - this.objetivo, periodo: this.periodo }
   }
 
