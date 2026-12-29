@@ -10001,6 +10001,8 @@ test('GameCube con Dolphin: abre el disco de prueba, mando de GameCube, estados 
   const reabierto = await page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Juego abierto').pop())
   expect(reabierto?.x).toContain('"sombreadores":true')
   expect(Number((await leerRastro()).filter((r) => r.listaSombreadores).pop()?.listaSombreadores)).toBeGreaterThan(0)
+  // Y las clases de copia de la imagen que usa el juego, que se hacían en mitad de la partida (v0.179.0)
+  expect(Number((await leerRastro()).filter((r) => r.copiasPedidas).pop()?.copiasPedidas)).toBeGreaterThan(0)
   await expect.poll(async () => cerca(await punto(80, 80), [220, 41, 40]), { timeout: 60_000 }).toBe(true)
 })
 

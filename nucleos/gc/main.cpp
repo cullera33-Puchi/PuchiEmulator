@@ -1132,6 +1132,8 @@ EMSCRIPTEN_KEEPALIVE double gc_medida(int cual)
     return static_cast<double>(Puchi::g_estrenos_esperados);
   case 89:  // campos cortados en la copia de la imagen (v0.174.0)
     return static_cast<double>(Puchi::g_cortes);
+  case 90:  // copias de la imagen pedidas al abrir (v0.179.0)
+    return static_cast<double>(Puchi::g_copias_pedidas);
   case 86:  // sombreadores propios de Dolphin compilados esperando en mitad de la partida
     return static_cast<double>(Puchi::g_somb_directos);
   case 87:  // sus ms

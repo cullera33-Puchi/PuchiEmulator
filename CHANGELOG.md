@@ -1,5 +1,14 @@
 # Cambios
 
+## 0.179.0 (29/12/2026)
+
+GameCube sin las paradas de las copias de la imagen, que en el iPhone llegaban a casi un segundo cada una.
+
+- Dolphin prepara el sombreador de cada clase de copia de la imagen la primera vez que el juego la usa, y espera a que esté. En los registros del usuario: F-Zero GX, dos, con 161 ms la más lenta, en plena carrera; Super Mario Sunshine, diez, con 1,7 segundos entre todas.
+- Las clases que usa cada juego se apuntan (`<código>.copias`, cuatro bytes cada una), se guardan con la lista de sombreadores y se piden todas al abrir, sin esperar (`PuchiPedirCopias`). La primera vez que se abre un juego, las paradas siguen.
+- «Arranque de GameCube» lleva `copiasPedidas`; `sombDirectos`, que cuenta las que se hacen en mitad de la partida, tiene que quedarse a cero desde la segunda vez.
+- PSP, probado y descartado: el producto escalar de la consola con SIMD da lo mismo bit a bit, pero no va más rápido (19 nanosegundos frente a 15,7).
+
 ## 0.178.0 (29/12/2026)
 
 Resumen de cada mes y de cada año, biblioteca en lista y con más órdenes, y Ajustes sin las pruebas que ya no hacen falta. Todo, pedido por el usuario.

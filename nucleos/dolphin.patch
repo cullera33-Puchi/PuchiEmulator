@@ -4415,10 +4415,10 @@ index f6d0935..07edca0 100644
    p.DoArray(m_ppc_state.gpr);
 diff --git a/Source/Core/Core/Puchi.cpp b/Source/Core/Core/Puchi.cpp
 new file mode 100644
-index 0000000..d824668
+index 0000000..02132c5
 --- /dev/null
 +++ b/Source/Core/Core/Puchi.cpp
-@@ -0,0 +1,788 @@
+@@ -0,0 +1,789 @@
 +// PuchiEmulator: enganches entre Dolphin y la envoltura de la app (ver Puchi.h).
 +#include "Core/Puchi.h"
 +
@@ -4461,6 +4461,7 @@ index 0000000..d824668
 +u64 g_dibujos = 0;
 +u64 g_sombreadores = 0;
 +u32 g_lista_sombreadores = 0;
++u32 g_copias_pedidas = 0;
 +double g_ms_lista_sombreadores = 0;
 +u32 g_lista_pendientes = 0;
 +u32 g_instr_cargador = 0;
@@ -5209,10 +5210,10 @@ index 0000000..d824668
 +}  // namespace Puchi
 diff --git a/Source/Core/Core/Puchi.h b/Source/Core/Core/Puchi.h
 new file mode 100644
-index 0000000..6c8e598
+index 0000000..590044d
 --- /dev/null
 +++ b/Source/Core/Core/Puchi.h
-@@ -0,0 +1,295 @@
+@@ -0,0 +1,296 @@
 +// PuchiEmulator: enganches entre Dolphin y la envoltura de la app (nucleos/gc/main.cpp).
 +// Sin hilos de Emscripten, la consola corre en una fibra: al acabar cada campo de vídeo, la CPU
 +// vuelve al bucle de CPUManager::Run y desde allí cede el control a la app hasta el siguiente.
@@ -5311,6 +5312,7 @@ index 0000000..6c8e598
 +extern u64 g_sombreadores;
 +// Lista de combinaciones de sombreadores de la vez anterior, preparada al arrancar (v0.81.15)
 +extern u32 g_lista_sombreadores;
++extern u32 g_copias_pedidas;
 +extern double g_ms_lista_sombreadores;
 +// Las de esa lista que aún no están (v0.98.1): al arrancar se preparan durante 3 s como mucho y el resto, de fondo
 +extern u32 g_lista_pendientes;
@@ -9924,19 +9926,21 @@ index 87ce88e..b9b21eb 100644
  #include "Common/VariantUtil.h"
  
 diff --git a/Source/Core/VideoCommon/ShaderCache.cpp b/Source/Core/VideoCommon/ShaderCache.cpp
-index 2627656..7831ef7 100644
+index 2627656..53dbb19 100644
 --- a/Source/Core/VideoCommon/ShaderCache.cpp
 +++ b/Source/Core/VideoCommon/ShaderCache.cpp
-@@ -3,6 +3,8 @@
+@@ -3,6 +3,10 @@
  
  #include "VideoCommon/ShaderCache.h"
  
++#include <algorithm>
++#include <array>
 +#include <chrono>
 +#include <thread>
  #include <utility>
  
  #include <fmt/format.h>
-@@ -11,6 +13,7 @@
+@@ -11,6 +15,7 @@
  #include "Common/FileUtil.h"
  #include "Common/MsgHandler.h"
  #include "Core/ConfigManager.h"
@@ -9944,10 +9948,11 @@ index 2627656..7831ef7 100644
  
  #include "VideoCommon/AbstractGfx.h"
  #include "VideoCommon/ConstantManager.h"
-@@ -71,6 +74,17 @@ void ShaderCache::InitializeShaderCache()
+@@ -71,6 +76,18 @@ void ShaderCache::InitializeShaderCache()
  
    // Compile all known UIDs.
    CompileMissingPipelines();
++  PuchiPedirCopias();
 +  // PuchiEmulator (v0.81.17): sin esperar a la tarjeta gráfica
 +  Puchi::g_somb_diferir =
 +      Puchi::g_somb_sin_esperar &&
@@ -9962,10 +9967,109 @@ index 2627656..7831ef7 100644
    if (g_ActiveConfig.bWaitForShadersBeforeStarting)
      WaitForAsyncCompiler();
  
-@@ -102,13 +116,110 @@ void ShaderCache::Reload()
+@@ -96,19 +113,209 @@ void ShaderCache::Reload()
+   // We don't need to explicitly recompile the individual ubershaders here, as the pipelines
+   // UIDs are still be in the map. Therefore, when these are rebuilt, the shaders will also
+   // be recompiled.
++  PuchiPedirCopias();
+   CompileMissingPipelines();
+   if (g_ActiveConfig.bWaitForShadersBeforeStarting)
+     WaitForAsyncCompiler();
    m_async_shader_compiler->ResizeWorkerThreads(g_ActiveConfig.GetShaderCompilerThreads());
  }
  
++// PuchiEmulator (v0.179.0): Dolphin hace los sombreadores de cada clase de copia de la imagen la primera vez que el juego la
++// pide, y hay que esperarlos: en el iPhone, hasta 0,8 s cada uno en mitad de la partida. Las clases que usa un juego son
++// pocas: se apuntan en <código>.copias, que la app guarda con la lista de sombreadores, y se piden todas al abrir, sin
++// esperar. Cada una, cuatro bytes: de qué es, dos formatos y las opciones.
++namespace
++{
++constexpr std::array<u8, 4> CABECERA_COPIAS = {'P', 'C', 'P', '1'};
++constexpr size_t MAX_COPIAS = 128;
++constexpr u8 COPIA_TEXTURA = 1, COPIA_MEMORIA = 2, COPIA_FORMATO = 3;
++
++std::string FicheroCopias()
++{
++  return File::GetUserPath(D_CACHE_IDX) + SConfig::GetInstance().GetGameID() + ".copias";
++}
++}  // namespace
++
++void ShaderCache::PuchiApuntarCopia(u8 tipo, u8 a, u8 b, u8 bits)
++{
++  if (m_puchi_pidiendo_copias || !g_ActiveConfig.bShaderCache)
++    return;
++  File::IOFile f(FicheroCopias(), "ab");
++  if (!f)
++    return;
++  const u64 tam = f.GetSize();
++  if (tam >= CABECERA_COPIAS.size() + MAX_COPIAS * 4)
++    return;
++  if (tam == 0)
++    f.WriteBytes(CABECERA_COPIAS.data(), CABECERA_COPIAS.size());
++  const std::array<u8, 4> d = {tipo, a, b, bits};
++  f.WriteBytes(d.data(), d.size());
++}
++
++void ShaderCache::PuchiPedirCopias()
++{
++  if (!g_ActiveConfig.bShaderCache || m_api_type == APIType::Nothing)
++    return;
++  std::string datos;
++  if (!File::ReadFileToString(FicheroCopias(), datos) || datos.size() < CABECERA_COPIAS.size() ||
++      !std::equal(CABECERA_COPIAS.begin(), CABECERA_COPIAS.end(), datos.begin(),
++                  [](u8 x, char y) { return x == static_cast<u8>(y); }))
++  {
++    return;
++  }
++  const bool en_cola = Puchi::g_somb_en_cola;
++  Puchi::g_somb_en_cola = Puchi::g_somb_sin_esperar && Puchi::g_somb_kpsc;
++  m_puchi_pidiendo_copias = true;
++  u32 cuantas = 0;
++  for (size_t i = CABECERA_COPIAS.size(); i + 4 <= datos.size() && cuantas < MAX_COPIAS; i += 4)
++  {
++    const u8 a = datos[i + 1], b = datos[i + 2], bits = datos[i + 3];
++    const auto bit = [bits](int n) { return ((bits >> n) & 1) != 0; };
++    const auto es_copia = [](u8 f) { return f <= static_cast<u8>(EFBCopyFormat::GB8) || f == static_cast<u8>(EFBCopyFormat::XFB); };
++    switch (datos[i])
++    {
++    case COPIA_TEXTURA:
++    {
++      if (!es_copia(a))
++        continue;
++      TextureConversionShaderGen::TCShaderUid uid;
++      auto* const u = uid.GetUidData();
++      u->dst_format = static_cast<EFBCopyFormat>(a);
++      u->efb_has_alpha = bit(0);
++      u->is_depth_copy = bit(1);
++      u->is_intensity = bit(2);
++      u->scale_by_half = bit(3);
++      u->all_copy_filter_coefs_needed = bit(4);
++      u->copy_filter_can_overflow = bit(5);
++      u->apply_gamma = bit(6);
++      GetEFBCopyToVRAMPipeline(uid);
++      break;
++    }
++    case COPIA_MEMORIA:
++      if (!es_copia(b) || a > static_cast<u8>(PixelFormat::YUV420))
++        continue;
++      GetEFBCopyToRAMPipeline(EFBCopyParams(static_cast<PixelFormat>(a), static_cast<EFBCopyFormat>(b), bit(0), bit(1), bit(2),
++                                            bit(3), bit(4)));
++      break;
++    case COPIA_FORMATO:
++      if (a > static_cast<u8>(TextureFormat::RGBA8) || b > static_cast<u8>(TextureFormat::RGBA8))
++        continue;
++      GetTextureReinterpretPipeline(static_cast<TextureFormat>(a), static_cast<TextureFormat>(b));
++      break;
++    default:
++      continue;
++    }
++    cuantas++;
++  }
++  m_puchi_pidiendo_copias = false;
++  Puchi::g_somb_en_cola = en_cola;
++  Puchi::g_copias_pedidas = cuantas;
++}
++
 +bool ShaderCache::PuchiPedirSiguiente(bool esperar)
 +{
 +  while (m_puchi_lista_siguiente < m_puchi_lista.size())
@@ -10074,7 +10178,7 @@ index 2627656..7831ef7 100644
    // This may leave shaders uncommitted to the cache, but it's better than blocking shutdown
    // until everything has finished compiling.
    if (m_async_shader_compiler)
-@@ -126,7 +237,9 @@ const AbstractPipeline* ShaderCache::GetPipelineForUid(const GXPipelineUid& uid)
+@@ -126,7 +333,9 @@ const AbstractPipeline* ShaderCache::GetPipelineForUid(const GXPipelineUid& uid)
    if (it != m_gx_pipeline_cache.end() && !it->second.second)
      return it->second.first.get();
  
@@ -10085,7 +10189,7 @@ index 2627656..7831ef7 100644
    std::unique_ptr<AbstractPipeline> pipeline;
    std::optional<AbstractPipelineConfig> pipeline_config = GetGXPipelineConfig(uid);
    if (pipeline_config)
-@@ -148,7 +261,9 @@ std::optional<const AbstractPipeline*> ShaderCache::GetPipelineForUidAsync(const
+@@ -148,7 +357,9 @@ std::optional<const AbstractPipeline*> ShaderCache::GetPipelineForUidAsync(const
        return {};
    }
  
@@ -10096,7 +10200,7 @@ index 2627656..7831ef7 100644
    QueuePipelineCompile(uid, COMPILE_PRIORITY_ONDEMAND_PIPELINE);
    return {};
  }
-@@ -853,21 +968,26 @@ void ShaderCache::LoadPipelineUIDCache()
+@@ -853,21 +1064,26 @@ void ShaderCache::LoadPipelineUIDCache()
        m_gx_pipeline_uid_cache_file.WriteBytes(&CACHE_FILE_MAGIC, sizeof(GX_PIPELINE_UID_VERSION));
        m_gx_pipeline_uid_cache_file.WriteBytes(&GX_PIPELINE_UID_VERSION,
                                                sizeof(GX_PIPELINE_UID_VERSION));
@@ -10124,7 +10228,7 @@ index 2627656..7831ef7 100644
    m_gx_pipeline_uid_cache_file.Close();
  }
  
-@@ -880,9 +1000,10 @@ void ShaderCache::AddSerializedGXPipelineUID(const SerializedGXPipelineUid& uid)
+@@ -880,9 +1096,10 @@ void ShaderCache::AddSerializedGXPipelineUID(const SerializedGXPipelineUid& uid)
    if (iter != m_gx_pipeline_cache.end())
      return;
  
@@ -10138,7 +10242,7 @@ index 2627656..7831ef7 100644
  }
  
  void ShaderCache::AppendGXPipelineUID(const GXPipelineUid& config)
-@@ -892,11 +1013,28 @@ void ShaderCache::AppendGXPipelineUID(const GXPipelineUid& config)
+@@ -892,11 +1109,28 @@ void ShaderCache::AppendGXPipelineUID(const GXPipelineUid& config)
  
    SerializedGXPipelineUid disk_uid;
    SerializePipelineUid(config, disk_uid);
@@ -10168,7 +10272,7 @@ index 2627656..7831ef7 100644
  }
  
  void ShaderCache::QueueVertexShaderCompile(const VertexShaderUid& uid, u32 priority)
-@@ -916,6 +1054,7 @@ void ShaderCache::QueueVertexShaderCompile(const VertexShaderUid& uid, u32 prior
+@@ -916,6 +1150,7 @@ void ShaderCache::QueueVertexShaderCompile(const VertexShaderUid& uid, u32 prior
      }
  
      void Retrieve() override { shader_cache->InsertVertexShader(uid, std::move(shader)); }
@@ -10176,7 +10280,7 @@ index 2627656..7831ef7 100644
  
    private:
      ShaderCache* shader_cache;
-@@ -974,6 +1113,7 @@ void ShaderCache::QueuePixelShaderCompile(const PixelShaderUid& uid, u32 priorit
+@@ -974,6 +1209,7 @@ void ShaderCache::QueuePixelShaderCompile(const PixelShaderUid& uid, u32 priorit
      }
  
      void Retrieve() override { shader_cache->InsertPixelShader(uid, std::move(shader)); }
@@ -10184,7 +10288,7 @@ index 2627656..7831ef7 100644
  
    private:
      ShaderCache* shader_cache;
-@@ -1035,18 +1175,25 @@ void ShaderCache::QueuePipelineCompile(const GXPipelineUid& uid, u32 priority)
+@@ -1035,18 +1271,25 @@ void ShaderCache::QueuePipelineCompile(const GXPipelineUid& uid, u32 priority)
  
        GXPipelineUid actual_uid = ApplyDriverBugs(uid);
  
@@ -10212,7 +10316,7 @@ index 2627656..7831ef7 100644
  
        return stages_ready;
      }
-@@ -1058,6 +1205,33 @@ void ShaderCache::QueuePipelineCompile(const GXPipelineUid& uid, u32 priority)
+@@ -1058,6 +1301,33 @@ void ShaderCache::QueuePipelineCompile(const GXPipelineUid& uid, u32 priority)
        return true;
      }
  
@@ -10246,8 +10350,42 @@ index 2627656..7831ef7 100644
      void Retrieve() override
      {
        if (stages_ready)
+@@ -1266,6 +1536,11 @@ ShaderCache::GetEFBCopyToVRAMPipeline(const TextureConversionShaderGen::TCShader
+   if (iter != m_efb_copy_to_vram_pipelines.end())
+     return iter->second.get();
+ 
++  const auto* const puchi = uid.GetUidData();
++  PuchiApuntarCopia(COPIA_TEXTURA, static_cast<u8>(puchi->dst_format), 0,
++                    static_cast<u8>(puchi->efb_has_alpha | puchi->is_depth_copy << 1 | puchi->is_intensity << 2 |
++                                    puchi->scale_by_half << 3 | puchi->all_copy_filter_coefs_needed << 4 |
++                                    puchi->copy_filter_can_overflow << 5 | puchi->apply_gamma << 6));
+   auto shader_code = TextureConversionShaderGen::GeneratePixelShader(m_api_type, uid.GetUidData());
+   auto shader = g_gfx->CreateShaderFromSource(
+       ShaderStage::Pixel, shader_code.GetBuffer(), nullptr,
+@@ -1297,6 +1572,12 @@ const AbstractPipeline* ShaderCache::GetEFBCopyToRAMPipeline(const EFBCopyParams
+   if (iter != m_efb_copy_to_ram_pipelines.end())
+     return iter->second.get();
+ 
++  if (uid.efb_format <= PixelFormat::YUV420)
++  {
++    PuchiApuntarCopia(COPIA_MEMORIA, static_cast<u8>(uid.efb_format), static_cast<u8>(uid.copy_format),
++                      static_cast<u8>(uid.depth | uid.yuv << 1 | uid.all_copy_filter_coefs_needed << 2 |
++                                      uid.copy_filter_can_overflow << 3 | uid.apply_gamma << 4));
++  }
+   const std::string shader_code =
+       TextureConversionShaderTiled::GenerateEncodingShader(uid, m_api_type);
+   const auto shader =
+@@ -1421,6 +1702,8 @@ const AbstractPipeline* ShaderCache::GetTextureReinterpretPipeline(TextureFormat
+       FramebufferShaderGen::GenerateTextureReinterpretShader(from_format, to_format);
+   if (shader_source.empty())
+     return nullptr;
++  if (from_format <= TextureFormat::RGBA8 && to_format <= TextureFormat::RGBA8)
++    PuchiApuntarCopia(COPIA_FORMATO, static_cast<u8>(from_format), static_cast<u8>(to_format), 0);
+ 
+   std::unique_ptr<AbstractShader> shader = g_gfx->CreateShaderFromSource(
+       ShaderStage::Pixel, shader_source, nullptr,
 diff --git a/Source/Core/VideoCommon/ShaderCache.h b/Source/Core/VideoCommon/ShaderCache.h
-index c76f7da..e7eea36 100644
+index c76f7da..a4ab235 100644
 --- a/Source/Core/VideoCommon/ShaderCache.h
 +++ b/Source/Core/VideoCommon/ShaderCache.h
 @@ -9,6 +9,7 @@
@@ -10258,7 +10396,7 @@ index c76f7da..e7eea36 100644
  #include <string>
  #include <unordered_map>
  #include <utility>
-@@ -114,7 +115,17 @@ public:
+@@ -114,7 +115,21 @@ public:
    const AbstractShader* GetTextureDecodingShader(TextureFormat format,
                                                   std::optional<TLUTFormat> palette_format);
  
@@ -10272,11 +10410,15 @@ index c76f7da..e7eea36 100644
 +  bool PuchiPedirSiguiente(bool esperar);
 +  // En cada imagen: sigue con la lista de fondo
 +  void PuchiSeguirLista();
++  // PuchiEmulator (v0.179.0): los sombreadores de las copias de la imagen que ha usado el juego, para pedirlos al abrir
++  void PuchiApuntarCopia(u8 tipo, u8 a, u8 b, u8 bits);
++  void PuchiPedirCopias();
++  bool m_puchi_pidiendo_copias = false;
 +  void PuchiContarLista();
    static constexpr size_t NUM_PALETTE_CONVERSION_SHADERS = 3;
  
    void WaitForAsyncCompiler();
-@@ -229,6 +240,16 @@ private:
+@@ -229,6 +244,16 @@ private:
    std::map<GXUberPipelineUid, std::pair<std::unique_ptr<AbstractPipeline>, bool>>
        m_gx_uber_pipeline_cache;
    File::IOFile m_gx_pipeline_uid_cache_file;

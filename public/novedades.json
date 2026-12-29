@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.179.0",
+    "fecha": "29/12/2026",
+    "cambios": [
+      "GameCube: menos tirones. Los efectos de imagen que usa cada juego se preparan al abrirlo y no en mitad de la partida.",
+      "La primera vez que abras cada juego los tirones siguen: es cuando la app aprende cuáles usa.",
+      "Se nota en F-Zero GX y, sobre todo, en Super Mario Sunshine."
+    ]
+  },
+  {
     "version": "0.178.0",
     "fecha": "29/12/2026",
     "cambios": [
