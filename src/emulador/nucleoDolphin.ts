@@ -19,6 +19,7 @@ import { comprimirEstado, descomprimirEstado } from './estadoComprimido'
 import { zipSync } from 'fflate'
 import type { NombreNucleo } from '../lib/sistemas'
 import { leerMejora, OPCION_MEJORA } from '../lib/mejora'
+import { OPCION_PANORAMICO_GC } from '../lib/panoramico'
 import { factorGc, OPCION_RESOLUCION_GC } from '../lib/resolucion'
 import type { FicheroSombreadores, ImagenReal, NucleoMotor } from './nucleo'
 import { prepararNucleo } from './nucleo'
@@ -188,7 +189,7 @@ const CARPETA_CACHE = '/usuario/Cache'
 const ES_LISTA_SOMBREADORES = /^[\w-]+\.(uidcache|copias)$/
 
 /** Medida acumulada del núcleo (`gc_medida`) */
-const MEDIDA = { msConsola: 0, msGpu: 1, dibujos: 2, sombreadores: 3, discoKb: 4, presentadas: 5, campos: 6, dspCrc: 7, axListas: 8, aiBloques: 9, aiMax: 10, msGpuHilo: 11, msEsperaGpu: 12, dosHilos: 13, listaSombreadores: 14, msListaSombreadores: 15, kbParametros: 16, kbVertices: 17, glOrdenes: 18, sombModo: 23, sombDiferidos: 24, sombListos: 25, sombSaltados: 26, sombPendientes: 27, msSombPedir: 28, msSombConsulta: 29, msSombTerminar: 30, msSombMax: 31, sombFallidos: 32, paletas: 33, texNuevas: 34, copiasReusadas: 35, orden: 36, avisosDibujo: 37, avisosEsperados: 38, lecturasDibujo: 39, glLotes: 40, glDibujos: 41, glFundidos: 42, glSubidas: 43, listaPendientes: 44, alfaSinPoner: 45, kbSubidos: 46, msLotes: 47, msEntrega: 48, carasUnidas: 49, saltadas: 50, copiasSueltas: 51, rematadas: 52, sinAhorro: 53, escala: 57, estrenos: 58, estrenosAplazados: 59, msEstreno: 60, msEstrenoMax: 61, pasadas: 62, despertares: 70, copiasRotas: 72, apartes: 73, pegados: 74, juntados: 78, estrenosEsperados: 85, sombDirectos: 86, msSombDirectos: 87, msSombDirectosMax: 88, cortes: 89, copiasPedidas: 90 } as const
+const MEDIDA = { msConsola: 0, msGpu: 1, dibujos: 2, sombreadores: 3, discoKb: 4, presentadas: 5, campos: 6, dspCrc: 7, axListas: 8, aiBloques: 9, aiMax: 10, msGpuHilo: 11, msEsperaGpu: 12, dosHilos: 13, listaSombreadores: 14, msListaSombreadores: 15, kbParametros: 16, kbVertices: 17, glOrdenes: 18, sombModo: 23, sombDiferidos: 24, sombListos: 25, sombSaltados: 26, sombPendientes: 27, msSombPedir: 28, msSombConsulta: 29, msSombTerminar: 30, msSombMax: 31, sombFallidos: 32, paletas: 33, texNuevas: 34, copiasReusadas: 35, orden: 36, avisosDibujo: 37, avisosEsperados: 38, lecturasDibujo: 39, glLotes: 40, glDibujos: 41, glFundidos: 42, glSubidas: 43, listaPendientes: 44, alfaSinPoner: 45, kbSubidos: 46, msLotes: 47, msEntrega: 48, carasUnidas: 49, saltadas: 50, copiasSueltas: 51, rematadas: 52, sinAhorro: 53, escala: 57, estrenos: 58, estrenosAplazados: 59, msEstreno: 60, msEstrenoMax: 61, pasadas: 62, despertares: 70, copiasRotas: 72, apartes: 73, pegados: 74, juntados: 78, estrenosEsperados: 85, sombDirectos: 86, msSombDirectos: 87, msSombDirectosMax: 88, cortes: 89, copiasPedidas: 90, panoramico: 91 } as const
 /**
  * Dos hilos con las órdenes en orden (v0.95.1): lo que tarda la consola en cada orden de dibujo, en dieciseisavos de
  * lo que dice Dolphin (16: lo de siempre). Decide cuándo sabe el juego que el dibujo ha acabado
@@ -443,6 +444,8 @@ export class NucleoDolphin implements NucleoMotor {
     if (hilos === 2 && libre) m._gc_ajuste(12, 1)
     // El campo acaba en la copia de la imagen (v0.174.0): menos retraso del mando en F-Zero GX
     if (opciones['gc-corte'] === 'si') m._gc_ajuste(46, 1)
+    // Panorámico forzado (v0.180.0): la escena, con un tercio más de ancho
+    if (opciones[OPCION_PANORAMICO_GC] === 'si') m._gc_ajuste(47, 1)
     // Sombreadores sin parar el juego (v0.81.17)
     m._gc_ajuste(8, opciones['gc-sombreadores'] === 'no' ? 0 : 1)
     let traductor: Traductor | null = null
@@ -1198,6 +1201,8 @@ export class NucleoDolphin implements NucleoMotor {
     const cortes = this.m._gc_medida(MEDIDA.cortes)
     if (cortes > this.cortesAntes) r.cortes = redondeo((cortes - this.cortesAntes) / f, 2)
     this.cortesAntes = cortes
+    // Si el juego dibuja en panorámico (v0.180.0)
+    if (this.m._gc_medida(MEDIDA.panoramico) > 0) r.panoramico = 1
     const paletas = this.m._gc_medida(MEDIDA.paletas)
     if (paletas > this.paletasAntes) r.paletas = redondeo((paletas - this.paletasAntes) / f, 1)
     this.paletasAntes = paletas
@@ -1402,6 +1407,7 @@ export class NucleoDolphin implements NucleoMotor {
       this.base = medidaLienzoGc(factor)
       return this.m._gc_ajuste(9, Math.round(factor * 100))
     }
+    if (clave === OPCION_PANORAMICO_GC) return this.m._gc_ajuste(47, valor === 'si' ? 1 : 0)
     if (clave !== OPCION_MEJORA) return
     const { modo, ancho, alto } = leerMejora(valor)
     this.m._gc_ajuste(20, ancho)

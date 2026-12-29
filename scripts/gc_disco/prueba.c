@@ -557,6 +557,23 @@ static void copias_sueltas(uint32_t fotograma)
 }
 #endif
 
+#ifdef PANORAMICO
+/* Panorámico (v0.180.0): dos cuadros en perspectiva, a la altura de la fila de abajo. A 4:3, el verde va de la columna 560 a la
+ * 640 y el cian cae fuera de la imagen. Con la escena un tercio más ancha, el verde va de la 500 a la 560 y el cian entra por
+ * la derecha. La Y hace que el juego lo dibuje así él mismo, como los que traen el panorámico: el forzado no debe sumarse. */
+static int panoramico_propio;
+static void panoramico(void)
+{
+    const float a = panoramico_propio ? 0.75f : 1.0f;
+    const float proy[6] = {a * 200.0f / ANCHO, a, -200.0f / ALTO, -1.0f, 0.0f, -50.0f};
+    xf_flotantes(0x1020, 6, proy);
+    xf(0x1026, 0); /* en perspectiva: con z = -100, x' = a (2x/640 - 1) */
+    cuadro_z(560, 450, 80, 24, -100, RGB(0, 255, 0));
+    cuadro_z(660, 450, 120, 24, -100, RGB(0, 255, 255));
+    proyeccion(0.0f);
+}
+#endif
+
 #if defined(BORRADOS) || defined(APARTE) || defined(JUNTAR)
 /* Lo que la app deja para después o ya no manda a la tarjeta gráfica (v0.138.0). Ocho cuadros, todos verdes si va bien:
  * 0, un trozo copiado y borrado en la misma orden: lo copiado es lo de antes de borrar;
@@ -1813,6 +1830,11 @@ void principal(void)
 #endif
 #ifdef JUNTAR
         juntar();
+#endif
+#ifdef PANORAMICO
+        if (nuevos & BOTON_Y)
+            panoramico_propio = !panoramico_propio;
+        panoramico();
 #endif
         if (guardado_visto)
             guardado_visto--;

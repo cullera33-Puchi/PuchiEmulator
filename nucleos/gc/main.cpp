@@ -78,6 +78,7 @@
 #include "VideoCommon/PuchiHd.h"
 #include "VideoCommon/ShaderCache.h"
 #include "VideoCommon/VideoConfig.h"
+#include "VideoCommon/Widescreen.h"
 
 // ---- Funciones de la interfaz que Dolphin espera (vacías) ----
 std::vector<std::string> Host_GetPreferredLocales() { return {}; }
@@ -539,6 +540,9 @@ EMSCRIPTEN_KEEPALIVE void gc_ajuste(int clave, int valor)
     Puchi::g_corte = valor != 0;
     Puchi::g_corte_espera = false;
     Puchi::g_corte_hecho = 0;
+    break;
+  case 47:  // panorámico forzado (v0.180.0): la escena, con más ancho
+    Puchi::g_panoramico = valor != 0;
     break;
   case 44:  // con FSR, las texturas más definidas (v0.145.0; 0, como antes)
     PuchiGL::g_mejora_detalle = valor != 0;
@@ -1134,6 +1138,8 @@ EMSCRIPTEN_KEEPALIVE double gc_medida(int cual)
     return static_cast<double>(Puchi::g_cortes);
   case 90:  // copias de la imagen pedidas al abrir (v0.179.0)
     return static_cast<double>(Puchi::g_copias_pedidas);
+  case 91:  // si el juego dibuja en panorámico, por sus proyecciones (v0.180.0)
+    return g_widescreen && g_widescreen->IsGameWidescreen() ? 1 : 0;
   case 86:  // sombreadores propios de Dolphin compilados esperando en mitad de la partida
     return static_cast<double>(Puchi::g_somb_directos);
   case 87:  // sus ms

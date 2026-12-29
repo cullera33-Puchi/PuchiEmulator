@@ -296,6 +296,7 @@ def main():
         dol_borrados, _ = compilar(obj, suma, 'BORRADOS')
         dol_aparte, _ = compilar(obj, suma, 'APARTE')
         dol_juntar, _ = compilar(obj, suma, 'JUNTAR')
+        dol_ancho, _ = compilar(obj, suma, 'PANORAMICO')
         dol_cache, _ = compilar(obj, suma, 'VACIA_CACHE')
         dol_discos, _ = compilar(obj, suma, 'DOS_DISCOS')
         dol, cargador = compilar(obj, suma)
@@ -305,6 +306,7 @@ def main():
                                      ('prueba-gc-borrados.iso', 0, dol_borrados),
                                      ('prueba-gc-aparte.iso', 0, dol_aparte),
                                      ('prueba-gc-juntar.iso', 0, dol_juntar),
+                                     ('prueba-gc-panoramico.iso', 0, dol_ancho),
                                      ('prueba-gc-cache.iso', 0, dol_cache)):
         imagen, colocados = disco(ejecutable, cargador, [('config.bin', configuracion(modo)),
                                                          ('textura.bin', tex)])

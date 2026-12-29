@@ -733,7 +733,7 @@ export class Nucleo {
       // A la medida con la que va a dibujar el núcleo (v0.34.0: se puede elegir 320 x 240). La 3DS lo cambia ella
       // misma según la disposición de las pantallas (v0.89.0)
       const opciones: Record<string, string> = { ...OPCIONES[nombre], ...extra }
-      const medida = /^(\d+)x(\d+)$/.exec(opciones['mupen64plus-43screensize'] ?? opciones.reicast_internal_resolution ?? opciones.ppsspp_internal_resolution ?? '')
+      const medida = /^(\d+)x(\d+)$/.exec(opciones['mupen64plus-169screensize'] ?? opciones['mupen64plus-43screensize'] ?? opciones.reicast_internal_resolution ?? opciones.ppsspp_internal_resolution ?? '')
       lienzoGL = new OffscreenCanvas(medida ? Number(medida[1]) : gl.ancho, medida ? Number(medida[2]) : gl.alto)
       m.specialHTMLTargets['!lienzo'] = lienzoGL
     }

@@ -20,6 +20,7 @@ import { aplicarTema, cambiarAjustes, COLOR_NOCHE, leerAjustes, useAjustes } fro
 import { NOMBRE_BIOS_DC, NOMBRE_BIOS_SATURN, nombreBiosPsx } from '../lib/bios'
 import { ficherosMcd, MCD_NO_CARGA } from '../lib/megacd'
 import { filtroPintado } from '../lib/filtro'
+import { ANCHO_PANORAMICO, OPCION_PANORAMICO_GC, opcionesPanoramicoN64, panoramicoDe } from '../lib/panoramico'
 import { conMejora, OPCION_MEJORA, siempreSuave, textoImagenReal, valorMejora } from '../lib/mejora'
 import { hayEstado, modificarJuego, leerBiosDc, leerBiosPsx, leerBiosSaturn, leerJuego, leerTrucos, RANURAS_USUARIO, renombrarEstado, resumenEstados, type Ranura, type ResumenEstado } from '../lib/almacen'
 import { cuando, plural, tamano } from '../lib/formato'
@@ -432,7 +433,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
               // Nintendo 64 (v0.34.0): resolución con la que dibuja; el lienzo del núcleo se crea a esa medida
               // (desde la v0.50.0, de x1 a x3)
               ...(juego.sistema === 'n64'
-                ? { 'mupen64plus-43screensize': medidaN64(c.resolucionN64), ...opcionesDibujoN64(c.dibujoN64), [OPCION_TRADUCTOR_N64]: c.traductorN64 === false ? 'no' : 'si' }
+                ? { 'mupen64plus-43screensize': medidaN64(c.resolucionN64), ...opcionesDibujoN64(c.dibujoN64), ...opcionesPanoramicoN64(panoramicoDe(c.panoramico, 'n64'), medidaN64(c.resolucionN64)), [OPCION_TRADUCTOR_N64]: c.traductorN64 === false ? 'no' : 'si' }
                 : {}),
               ...(juego.sistema === 'nds' ? { [OPCION_TRADUCTOR_NDS]: c.traductorNds === false ? 'no' : 'si' } : {}),
               // PlayStation (v0.38.0): L1, R1 y Select a la vez hacen de botón ANALOG del DualShock; y la
@@ -613,6 +614,8 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
           ...(admiteParches(juego.sistema) && juego.texturas ? { texturas: c.texturasHd, imagenesHd: juego.texturas.imagenes, ...(juego.texturas.parches ? { parches: juego.texturas.parches.length } : {}) } : {}),
           // PlayStation 2 y GameCube (v0.126.0)
           ...(conMejora(juego.sistema) ? { mejora: c.mejoraImagen } : {}),
+          // Panorámico (v0.180.0)
+          ...(panoramicoDe(c.panoramico, juego.sistema) !== 'no' ? { panoramico: panoramicoDe(c.panoramico, juego.sistema) } : {}),
           // Filtro de imagen elegido (v0.54.2): las líneas y la rejilla cambian cómo se ve la imagen
           filtro: c.filtro,
           intensidadFiltro: c.intensidadFiltro,
@@ -1049,6 +1052,12 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
     if (!cargando && sistema === 'nds') sesion.current?.opcion(OPCION_TRADUCTOR_NDS, controles.traductorNds === false ? 'no' : 'si')
   }, [controles.traductorNds, cargando, sistema])
 
+  // El panorámico forzado de GameCube (v0.180.0); en Nintendo 64 y Dreamcast, el juego se reabre (`claveImagen`)
+  const anchoGc = sistema === 'gc' && panoramicoDe(controles.panoramico, sistema) === 'forzado'
+  useEffect(() => {
+    if (!cargando && sistema === 'gc') sesion.current?.opcion(OPCION_PANORAMICO_GC, anchoGc ? 'si' : 'no')
+  }, [anchoGc, cargando, sistema])
+
   // «Mejorar imagen» (v0.126.0), con el juego en marcha: el núcleo escala la imagen a los puntos que ocupa en la pantalla
   const mejora = conMejora(sistema) ? controles.mejoraImagen : 'no'
   useEffect(() => {
@@ -1411,7 +1420,9 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
   // se elija el píxel exacto. 256 x 224 a 4:3 ocupa en horizontal un 17 % más de ancho. PlayStation,
   // siempre 4:3 (v0.42.3): sus juegos cambian de resolución en marcha (320 x 240, 512 x 240, 368 x 480…)
   // y con la proporción de cada una la imagen se estrechaba o encogía; en la tele, siempre 4:3
-  const aspecto = (sistema === 'snes' && controles.snesAspecto === 'tv') || sistema === 'psx' || sistema === 'ps2' || sistema === 'saturn' || sistema === 'gc' || sistema === 'dc' ? 4 / 3 : nativo.ancho / nativo.alto
+  // Con el panorámico (v0.180.0), a 16:9: el juego la manda estrechada, o el núcleo con más escena a los lados
+  const panoramico = panoramicoDe(controles.panoramico, sistema)
+  const aspecto = panoramico !== 'no' ? ANCHO_PANORAMICO : (sistema === 'snes' && controles.snesAspecto === 'tv') || sistema === 'psx' || sistema === 'ps2' || sistema === 'saturn' || sistema === 'gc' || sistema === 'dc' ? 4 / 3 : nativo.ancho / nativo.alto
   const proporcion = 1 / aspecto
 
   // El lienzo se dimensiona a mano para poder estirar la imagen a otra proporción; ocupa lo máximo que

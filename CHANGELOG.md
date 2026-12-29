@@ -1,5 +1,17 @@
 # Cambios
 
+## 0.180.0 (29/12/2026)
+
+Imagen panorámica, a 16:9, en las consolas de sobremesa con juegos en 3D. Pedida por el usuario, con sus tres valores.
+
+- «Panorámico», en Ajustes, Pantalla, y en cada juego: «No» (4:3, por defecto), «El del juego» y «Forzado» (`panoramico`, `src/lib/panoramico.ts`).
+- «El del juego», en GameCube, PlayStation 2, Nintendo 64, Dreamcast, PlayStation y Saturn: el juego ya manda la imagen estrechada, porque se le ha dicho en su menú, y la app solo la ensancha.
+- «Forzado», en GameCube, Nintendo 64 y Dreamcast: el emulador enseña un tercio más de escena. En las demás consolas, elegido en general, no hace nada: solo deformaría la imagen.
+- GameCube: la proyección en perspectiva, a tres cuartos de su ancho (`gc_ajuste` 47), con el juego en marcha. Si el juego ya dibuja en panorámico no se suma: se reconoce por sus proyecciones, como en Dolphin, y esas cuentas solo se hacen con el forzado puesto. `gc_medida` 91 y `panoramico` en «Rendimiento» lo dicen.
+- Nintendo 64 y Dreamcast: opciones que ya llevaban GLideN64 («16:9 adjusted») y Flycast. Los marcadores no se deforman. Se leen al abrir, así que el juego se reabre en el mismo punto.
+- Con FSR, la imagen panorámica tiene las mismas líneas y un tercio más de puntos.
+- Comprobado con guardados del usuario de F-Zero GX (con uno y con dos hilos), Kirby Air Ride, Mario Golf, Mario Power Tennis y Beyond Good & Evil. Disco propio nuevo, `prueba-gc-panoramico.iso`, que enseñó que el forzado se sumaba al panorámico del propio juego.
+
 ## 0.179.0 (29/12/2026)
 
 GameCube sin las paradas de las copias de la imagen, que en el iPhone llegaban a casi un segundo cada una.

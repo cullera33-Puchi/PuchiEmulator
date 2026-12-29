@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.180.0",
+    "fecha": "29/12/2026",
+    "cambios": [
+      "Panorámico: en el menú del juego, Pantalla, la imagen puede ocupar casi todo el ancho del iPhone.",
+      "«El del juego», para los que lo traen, como F-Zero GX: actívalo también en las opciones del propio juego.",
+      "«Forzado», para los demás en GameCube, Nintendo 64 y Dreamcast: se ve más escena a los lados.",
+      "En GameCube, al forzarlo, los marcadores salen algo más anchos. Se quita y se pone cuando quieras."
+    ]
+  },
+  {
     "version": "0.179.0",
     "fecha": "29/12/2026",
     "cambios": [

@@ -8,6 +8,7 @@
  */
 import { cambiarAjustes, leerAjustes, type Ajustes } from './ajustes'
 import { admiteSeis, SISTEMAS, type Sistema } from './sistemas'
+import { OPCION_PANORAMICO_GC, panoramicoDe } from './panoramico'
 import { clavePsx, factorDc, factorN64, factorPs2, OPCION_RESOLUCION_GC, OPCION_RESOLUCION_PS2, opcionesGc } from './resolucion'
 import { bit, type NombreBoton } from '../emulador/botones'
 import type { PrincipalDS } from '../emulador/pantallasDS'
@@ -67,7 +68,7 @@ export interface MandoJuego {
  * Ajustes son los de por defecto para los juegos que no tienen los suyos.
  */
 /** Apartado «Pantalla» (v0.18.0): imagen, por juego. */
-export const CLAVES_PANTALLA = ['pantallaGrande', 'nitido', 'coloresConsola', 'snesAspecto', 'resolucionN64', 'resolucionPsx', 'dibujoPsx', 'escalaPsx', 'texturasPsx', 'traductorPsx', 'traductorN64', 'traductorNds', 'resolucionGc', 'resolucionPs2', 'mejoraImagen', 'resolucionDc', 'resolucionPsp', 'texturasPsp', 'texturasHd', 'resolucion3ds', 'pantallas3ds', 'traductorGc', 'traductorVita', 'dosHilosGc', 'dibujoAparteGc', 'sombreadoresGc', 'imagenesGc', 'dibujoN64', 'redondeoPs2', 'redondeoVuPs2', 'filtroGlPs2', 'dosHilosPs2', 'dibujadoPs2', 'lotesPs2', 'traductorPs2', 'traductorVuPs2', 'imagenesPs2', 'esperasIopPs2', 'enLineaPs2', 'esperasEePs2', 'pantallasDS', 'tamanoMiniDS', 'filtro', 'intensidadFiltro', 'limite30', 'ahorroCalor'] as const
+export const CLAVES_PANTALLA = ['pantallaGrande', 'nitido', 'coloresConsola', 'panoramico', 'snesAspecto', 'resolucionN64', 'resolucionPsx', 'dibujoPsx', 'escalaPsx', 'texturasPsx', 'traductorPsx', 'traductorN64', 'traductorNds', 'resolucionGc', 'resolucionPs2', 'mejoraImagen', 'resolucionDc', 'resolucionPsp', 'texturasPsp', 'texturasHd', 'resolucion3ds', 'pantallas3ds', 'traductorGc', 'traductorVita', 'dosHilosGc', 'dibujoAparteGc', 'sombreadoresGc', 'imagenesGc', 'dibujoN64', 'redondeoPs2', 'redondeoVuPs2', 'filtroGlPs2', 'dosHilosPs2', 'dibujadoPs2', 'lotesPs2', 'traductorPs2', 'traductorVuPs2', 'imagenesPs2', 'esperasIopPs2', 'enLineaPs2', 'esperasEePs2', 'pantallasDS', 'tamanoMiniDS', 'filtro', 'intensidadFiltro', 'limite30', 'ahorroCalor'] as const
 /** Apartado «Mando»: botones, por juego. */
 export const CLAVES_MANDO = ['escalaMando', 'modoMando', 'mano', 'opacidadMando'] as const
 export const CLAVES_CONTROL = [...CLAVES_PANTALLA, ...CLAVES_MANDO] as const
@@ -112,16 +113,18 @@ export function controlesDe(a: Ajustes, juegoId: string): ControlesMando {
  */
 export function claveImagen(a: Ajustes, juegoId: string, sistema: Sistema, serie?: string | null): string {
   const c = controlesDe(a, juegoId)
+  // El panorámico forzado (v0.180.0): GLideN64 y Flycast lo leen al abrir; Dolphin, también en marcha
+  const ancho = panoramicoDe(c.panoramico, sistema) === 'forzado' ? '|ancho' : ''
   // Por el factor (v0.51.8): con «normal» o «alta» guardados de antes, tocar la opción ya marcada
   // reabría el juego a la misma resolución
-  if (sistema === 'n64') return `${factorN64(c.resolucionN64)}|${c.dibujoN64 === 'rapido' ? 'rapido' : 'completo'}`
+  if (sistema === 'n64') return `${factorN64(c.resolucionN64)}|${c.dibujoN64 === 'rapido' ? 'rapido' : 'completo'}${ancho}`
   if (sistema === 'psx') return `${clavePsx(c)}|${c.traductorPsx === false ? 'interprete' : 'traductor'}${c.dibujoPsx === 'grafica' && c.texturasPsx === false ? '|sin-hd' : ''}`
   // La resolución de GameCube y la de PlayStation 2 se cambian en marcha (v0.129.0)
   if (sistema === 'gc') {
-    const { [OPCION_RESOLUCION_GC]: _r, ...resto } = opcionesGc(c, serie)
+    const { [OPCION_RESOLUCION_GC]: _r, [OPCION_PANORAMICO_GC]: _p, ...resto } = opcionesGc(c, serie)
     return `${Object.values(resto).join('|')}|${c.texturasHd}`
   }
-  if (sistema === 'dc') return factorDc(c.resolucionDc)
+  if (sistema === 'dc') return factorDc(c.resolucionDc) + ancho
   // La resolución de la PSP, también en marcha (v0.177.0)
   if (sistema === 'psp') return c.texturasPsp
   // PlayStation 2 (v0.59.4): Play! solo los lee al arrancar el disco

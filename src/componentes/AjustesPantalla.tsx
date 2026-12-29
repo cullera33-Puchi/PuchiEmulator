@@ -13,6 +13,7 @@ import { Check } from 'lucide-react'
 import { Interruptor, Segmentado } from './Interfaz'
 import { conDibujoAparteGc, dibujoAparteGc } from '../lib/discoGc'
 import { conMejora, siempreSuave } from '../lib/mejora'
+import { conForzado, conPanoramico, panoramicoDe, type Panoramico } from '../lib/panoramico'
 import { admiteParches } from '../lib/packsTexturas'
 
 /** Disposiciones de DS, con una línea que explica cada una. */
@@ -54,6 +55,9 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
   const ver3ds = !s || s === 'n3ds'
   const verVita = !s || s === 'vita'
   const verMejora = !s || conMejora(s)
+  const verPanoramico = !s || conPanoramico(s)
+  // En una consola sin el forzado, el elegido en general se queda en nada
+  const panoramico = s ? panoramicoDe(a.panoramico, s) : a.panoramico
   // La corrección de color es de mGBA: Game Boy Color y GBA
   const verColores = !s || s === 'gb' || s === 'gbc' || s === 'gba'
   // Desde el mismo juego (v0.100.0); antes había que salir a la biblioteca
@@ -103,6 +107,32 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
           <span>Lo más grande posible</span>
           <Interruptor etiqueta="Pantalla lo más grande posible" activo={a.pantallaGrande} alCambiar={(v) => cambiar({ pantallaGrande: v })} />
         </div>
+        {verPanoramico && (
+          <>
+            <div className="separador" />
+            <div className="fila flex-col items-stretch gap-2 py-3">
+              <span>Panorámico</span>
+              <Segmentado
+                etiqueta="Panorámico"
+                valor={panoramico}
+                opciones={[
+                  ['no', 'No'],
+                  ['juego', 'El del juego'],
+                  ...(!s || conForzado(s) ? ([['forzado', 'Forzado']] as [Panoramico, string][]) : []),
+                ]}
+                alCambiar={(v) => cambiar({ panoramico: v })}
+              />
+              <span className="texto-13 text-zinc-500">
+                {panoramico === 'juego'
+                  ? 'Para juegos que lo traen: actívalo también en las opciones del juego (16:9 o panorámico). Si no, la imagen sale estirada.'
+                  : panoramico === 'forzado'
+                    ? `Para juegos que no lo traen: se ve más escena a los lados. En los bordes pueden aparecer objetos de golpe${!s || s === 'gc' ? ' y, en GameCube, los marcadores salen más anchos' : ''}.`
+                    : 'A 4:3, como en la tele de entonces.'}
+                {!s && ' En GameCube, PlayStation 2, Nintendo 64, Dreamcast, PlayStation y Saturn; forzado, solo en GameCube, Nintendo 64 y Dreamcast. Mejor elegirlo en cada juego, desde su menú.'}
+              </span>
+            </div>
+          </>
+        )}
         {verMejora && (
           <>
             <div className="separador" />

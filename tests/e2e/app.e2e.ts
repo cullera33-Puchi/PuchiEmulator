@@ -11323,3 +11323,116 @@ test('PS Vita (en pruebas): juego en .zip, imagen, mando con dos palancas, táct
   await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
   await expect.poll(guardado, { timeout: 30_000 }).toEqual(UNO)
 })
+
+/** Panorámico (v0.180.0): en el menú del juego, Pantalla */
+async function ponerPanoramico(page: Page, opcion: 'No' | 'El del juego' | 'Forzado') {
+  await page.getByRole('button', { name: 'Menú', exact: true }).click()
+  await page.getByRole('button', { name: /^Pantalla/ }).click()
+  await page.getByRole('radiogroup', { name: 'Panorámico' }).getByRole('radio', { name: opcion }).click()
+  await page.getByRole('button', { name: 'Volver al menú' }).click()
+  await page.getByRole('button', { name: 'Seguir jugando' }).click()
+}
+const proporcionImagen = (page: Page) => page.getByTestId('pantalla').evaluate((c) => { const r = c.getBoundingClientRect(); return r.width / r.height })
+
+test('Panorámico: GameCube enseña más escena forzado, no se suma al del juego, y «El del juego» solo ensancha la imagen (v0.180.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_OPFS)
+  test.setTimeout(150_000)
+  await page.goto('/')
+  await selector(page).setInputFiles(rom('prueba-gc-panoramico.iso'))
+  await expect(page.getByText(/añadido/i)).toBeVisible({ timeout: 20_000 })
+  await entrar(page, 'GameCube')
+  await page.getByRole('button', { name: /, GameCube/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  // Tres sitios de la fila de abajo, sobre 640 x 480: dentro del verde estrecho, del verde ancho y del cian
+  const fila = () =>
+    page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => {
+      const t = document.createElement('canvas')
+      t.width = 640
+      t.height = 480
+      const g = t.getContext('2d')!
+      g.drawImage(c, 0, 0, 640, 480)
+      return [530, 570, 620].map((x) => {
+        const [r, v, a] = g.getImageData(x, 462, 1, 1).data
+        return r < 60 && v > 200 ? (a > 200 ? 'cian' : a < 60 ? 'verde' : 'otro') : 'otro'
+      })
+    })
+  const estrecha = ['otro', 'verde', 'verde']
+  const ancha = ['verde', 'otro', 'cian']
+  await expect.poll(fila, { timeout: 30_000 }).toEqual(estrecha)
+  expect(await proporcionImagen(page)).toBeCloseTo(4 / 3, 1)
+  // Forzado, con el juego en marcha
+  await ponerPanoramico(page, 'Forzado')
+  await expect.poll(() => proporcionImagen(page)).toBeCloseTo(16 / 9, 1)
+  await expect.poll(fila, { timeout: 15_000 }).toEqual(ancha)
+  // El juego pasa a dibujarlo él (Y): la imagen es la misma, no el doble de ancha
+  await pulsar(page, 'Y', 400)
+  await page.mouse.up()
+  await page.waitForTimeout(1500)
+  await expect.poll(fila, { timeout: 15_000 }).toEqual(ancha)
+  // Y así, con «El del juego» también
+  await ponerPanoramico(page, 'El del juego')
+  await page.waitForTimeout(1000)
+  await expect.poll(fila, { timeout: 15_000 }).toEqual(ancha)
+  expect(await proporcionImagen(page)).toBeCloseTo(16 / 9, 1)
+  // El juego vuelve a 4:3 y la app no enseña más escena por su cuenta
+  await pulsar(page, 'Y', 400)
+  await page.mouse.up()
+  await expect.poll(fila, { timeout: 15_000 }).toEqual(estrecha)
+  await ponerPanoramico(page, 'No')
+  await expect.poll(() => proporcionImagen(page)).toBeCloseTo(4 / 3, 1)
+  await expect.poll(fila, { timeout: 15_000 }).toEqual(estrecha)
+})
+
+test('Panorámico: Nintendo 64 y Dreamcast se reabren en el mismo punto con la imagen más ancha (v0.180.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(180_000)
+  const medida = () => page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => `${c.width}x${c.height}`)
+  for (const [ficheros, consola, estrecha, ancha] of [
+    [['prueba-escena.z64'], 'Nintendo 64', '480x360', '642x360'],
+    [['prueba-dc.chd'], 'Dreamcast', '640x480', /^85[34]x480$/],
+  ] as const) {
+    await page.goto('/')
+    await selector(page).setInputFiles(ficheros.map(rom))
+    await expect(page.getByText(/añadido/i)).toBeVisible({ timeout: 20_000 })
+    await entrar(page, consola)
+    await page.getByRole('button', { name: new RegExp(`, ${consola}`) }).first().click()
+    await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+    await expect.poll(medida, { timeout: 20_000 }).toBe(estrecha)
+    // «El del juego» no toca el núcleo: la misma imagen, ensanchada
+    await ponerPanoramico(page, 'El del juego')
+    await expect.poll(() => proporcionImagen(page)).toBeCloseTo(16 / 9, 1)
+    expect(await medida()).toBe(estrecha)
+    await ponerPanoramico(page, 'Forzado')
+    await expect.poll(medida, { timeout: 60_000 }).toMatch(ancha)
+    expect(await proporcionImagen(page)).toBeCloseTo(16 / 9, 1)
+    await expect(page.getByText('El emulador ha fallado')).toHaveCount(0)
+    // Y de vuelta
+    await ponerPanoramico(page, 'No')
+    await expect.poll(medida, { timeout: 60_000 }).toBe(estrecha)
+  }
+})
+
+test('Panorámico: en PlayStation 2 solo está el del juego, y el forzado elegido en general no la deforma (v0.180.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_OPFS)
+  test.setTimeout(120_000)
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Ajustes' }).click()
+  await page.getByRole('button', { name: /^Pantalla/ }).click()
+  await page.getByRole('radiogroup', { name: 'Panorámico' }).getByRole('radio', { name: 'Forzado' }).click()
+  await page.goto('/')
+  await selector(page).setInputFiles(rom('prueba-ps2.iso'))
+  await expect(page.getByText(/añadido/i)).toBeVisible({ timeout: 20_000 })
+  await entrar(page, 'PlayStation 2')
+  await page.getByRole('button', { name: /, PlayStation 2/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  await expect.poll(() => proporcionImagen(page)).toBeCloseTo(4 / 3, 1)
+  await page.getByRole('button', { name: 'Menú', exact: true }).click()
+  await page.getByRole('button', { name: /^Pantalla/ }).click()
+  const opciones = page.getByRole('radiogroup', { name: 'Panorámico' }).getByRole('radio')
+  await expect(opciones).toHaveText(['No', 'El del juego'])
+  await expect(opciones.first()).toBeChecked()
+  await opciones.last().click()
+  await page.getByRole('button', { name: 'Volver al menú' }).click()
+  await page.getByRole('button', { name: 'Seguir jugando' }).click()
+  await expect.poll(() => proporcionImagen(page)).toBeCloseTo(16 / 9, 1)
+})

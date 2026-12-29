@@ -6,6 +6,7 @@ import type { RepartosConsola, RespuestaPalanca, SoloImagen, ZonaMuerta } from '
 import type { DibujoDePsx, DibujoN64, EscalaPsx, Resolucion3ds, ResolucionDc, ResolucionGc, ResolucionPs2, ResolucionN64, ResolucionPsp, ResolucionPsx } from './resolucion'
 import type { TexturasPsp } from './texturasPsp'
 import type { MejoraImagen } from './mejora'
+import type { Panoramico } from './panoramico'
 import { useSyncExternalStore } from 'react'
 import type { Sistema } from './sistemas'
 import type { IdTema, PaletaGb } from './temas'
@@ -65,6 +66,8 @@ export interface Ajustes {
   caratulasAuto: boolean
   /** Pantalla del juego lo más grande posible: sin margen ni marco */
   pantallaGrande: boolean
+  /** Panorámico (v0.180.0): la imagen a 16:9 en las consolas de sobremesa en 3D (src/lib/panoramico.ts) */
+  panoramico: Panoramico
   /** Imagen de Super Nintendo: como en la televisión (4:3) o píxel exacto (8:7) */
   snesAspecto: 'tv' | 'pixel'
   /**
@@ -334,6 +337,7 @@ export const POR_DEFECTO: Ajustes = {
   mano: 'derecha',
   caratulasAuto: true,
   pantallaGrande: true,
+  panoramico: 'no',
   snesAspecto: 'tv',
   resolucionN64: '1.5',
   migradoResolucion: true,

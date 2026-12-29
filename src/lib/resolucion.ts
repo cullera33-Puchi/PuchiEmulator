@@ -12,6 +12,7 @@
  */
 import type { TexturasPsp } from './texturasPsp'
 import { corteGc, hilosGc } from './discoGc'
+import { OPCION_PANORAMICO_GC, opcionesPanoramicoDc, panoramicoDe, type Panoramico } from './panoramico'
 import { calibradoGc } from './palancaGc'
 
 export const FACTORES_N64 = ['1', '1.25', '1.5', '1.75', '2', '3'] as const
@@ -170,7 +171,7 @@ export function medidaPs2(v: ResolucionPs2 | string | undefined): string {
  */
 /** La opción del núcleo de GameCube, que también se cambia en marcha (v0.129.0) */
 export const OPCION_RESOLUCION_GC = 'gc-resolucion'
-export function opcionesGc(c: { resolucionGc?: ResolucionGc | string; traductorGc?: boolean; dosHilosGc?: boolean; dibujoAparteGc?: boolean; sombreadoresGc?: boolean; imagenesGc?: boolean }, serie?: string | null): Record<string, string> {
+export function opcionesGc(c: { resolucionGc?: ResolucionGc | string; traductorGc?: boolean; dosHilosGc?: boolean; dibujoAparteGc?: boolean; sombreadoresGc?: boolean; imagenesGc?: boolean; panoramico?: Panoramico | string }, serie?: string | null): Record<string, string> {
   return {
     [OPCION_RESOLUCION_GC]: factorGc(c.resolucionGc),
     'gc-traductor': c.traductorGc === false ? 'no' : 'si',
@@ -179,6 +180,7 @@ export function opcionesGc(c: { resolucionGc?: ResolucionGc | string; traductorG
     'gc-imagenes': c.imagenesGc === false ? 'todas' : 'auto',
     'gc-palanca': calibradoGc(serie),
     'gc-corte': corteGc(serie) ? 'si' : 'no',
+    [OPCION_PANORAMICO_GC]: panoramicoDe(c.panoramico, 'gc') === 'forzado' ? 'si' : 'no',
   }
 }
 
@@ -200,8 +202,8 @@ export function medidaDc(v: ResolucionDc | string | undefined): string {
 }
 
 /** Opciones de Flycast que dependen de los ajustes: la resolución y la BIOS (la del usuario, si la ha añadido) */
-export function opcionesDc(c: { resolucionDc?: ResolucionDc | string }, conBios: boolean): Record<string, string> {
-  return { reicast_internal_resolution: medidaDc(c.resolucionDc), reicast_hle_bios: conBios ? 'disabled' : 'enabled' }
+export function opcionesDc(c: { resolucionDc?: ResolucionDc | string; panoramico?: Panoramico | string }, conBios: boolean): Record<string, string> {
+  return { reicast_internal_resolution: medidaDc(c.resolucionDc), reicast_hle_bios: conBios ? 'disabled' : 'enabled', ...opcionesPanoramicoDc(panoramicoDe(c.panoramico, 'dc')) }
 }
 
 /**
