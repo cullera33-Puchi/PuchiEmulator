@@ -800,7 +800,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
     sesion.current?.pausar()
     void sesion.current?.guardarPartidaSiCambia()
     setMenu(true)
-    if (SISTEMAS[sistema].psx || SISTEMAS[sistema].saturn || SISTEMAS[sistema].mcd || SISTEMAS[sistema].dc) void sesion.current?.discos().then(setDiscos)
+    if (SISTEMAS[sistema].psx || SISTEMAS[sistema].saturn || SISTEMAS[sistema].mcd || SISTEMAS[sistema].dc || sistema === 'gc') void sesion.current?.discos().then(setDiscos)
   }
 
   const cambiarDisco = async (indice: number) => {
@@ -920,7 +920,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
     if (enviandoCodigo || !j?.disco) return
     setEnviandoCodigo(true)
     try {
-      const c = await extraerCodigo(await ficheroDelJuego(j.id, j.disco, j.disco.principal))
+      const c = await extraerCodigo(await ficheroDelJuego(j.id, j.disco, listaDeDiscos(j.disco)[j.disco.actual ?? 0]))
       registrar('info', 'Código del juego preparado', { modulos: c.modulos, kb: Math.round(c.datos.length / 1024) })
       const ofrecer = () =>
         avisar(`Código del juego listo (${plural(c.modulos, 'módulo', 'módulos')}, ${tamano(c.datos.length)})`, {
@@ -1833,7 +1833,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
             ))}
           </div>
         )}
-        <p className="pie-grupo">Cámbialo cuando el juego te pida el siguiente disco. Se recuerda: al seguir donde lo dejaste, se pone ese disco.</p>
+        <p className="pie-grupo">{sistema === 'gc' ? 'Cuando el juego pide el otro disco, se pone solo. Si no lo hace, cámbialo aquí y vuelve al juego.' : 'Cámbialo cuando el juego te pida el siguiente disco. Se recuerda: al seguir donde lo dejaste, se pone ese disco.'}</p>
         <button className="boton-texto mt-4 w-full py-2" onClick={() => setVerDiscos(false)}>
           Volver al menú
         </button>

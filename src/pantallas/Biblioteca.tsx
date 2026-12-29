@@ -20,7 +20,7 @@ import { admiteParches, consolaDePack } from '../lib/packsTexturas'
 import { altavoz } from '../emulador/audio'
 import { cambiarAjustes, leerAjustes, useAjustes } from '../lib/ajustes'
 import { hayEstado, listarCaratulas, listarJuegos, listarSesiones, type EstadoJuego, type Juego, type Ranura } from '../lib/almacen'
-import { buscarDiscosSueltos, ESTADOS, estadoDe, juegosJugados, juntarDiscosSueltos, NOMBRE_ESTADO, ordenarConsolas, prepararBiblioteca, resumenEstados, type DiscosSueltos, type OrdenBiblioteca } from '../lib/biblioteca'
+import { buscarDiscosSueltos, conNumerosGc, ESTADOS, estadoDe, juegosJugados, juntarDiscosSueltos, NOMBRE_ESTADO, ordenarConsolas, prepararBiblioteca, resumenEstados, type DiscosSueltos, type OrdenBiblioteca } from '../lib/biblioteca'
 import { duracion, porJuego } from '../lib/estadisticas'
 import { cuandoCorto, plural, tamano } from '../lib/formato'
 import { registrar } from '../lib/registro'
@@ -127,7 +127,7 @@ export function Biblioteca({ consola, alJugar, alVolver, alCambiarConsola }: Pro
       return new Map(imagenes.map((c) => [c.id, URL.createObjectURL(new Blob([c.datos], { type: 'image/jpeg' }))]))
     })
     setJuegos(lista)
-    if (info.sistemas.includes('psx')) setSueltos(buscarDiscosSueltos(lista, await juegosJugados(lista)))
+    if (info.sistemas.includes('psx') || info.sistemas.includes('gc')) setSueltos(buscarDiscosSueltos(await conNumerosGc(lista), await juegosJugados(lista)))
   }, [info])
 
   const juntarSueltos = async () => {

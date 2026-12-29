@@ -3,6 +3,11 @@
  * 60 refrescos: con el reloj del hilo a su aire, cada imagen llegaba en un momento distinto y esperaba al siguiente refresco
  * entre 0 y 16,7 ms (8 de media), y cada 17 segundos se repetía o se perdía una. Aquí la página mira cuánto espera cada imagen y
  * le dice al hilo cuánto tiene que correrse para que lleguen justo antes. El juego va un 0,1 % más rápido, lo que hay de 59,94 a 60.
+ *
+ * Con la pantalla a 120 (v0.175.0) cada imagen tiene que durar dos refrescos, y solo valen los pares. Con uno suelto cada medio
+ * segundo no se sabe si es par, y la referencia saltaba 8 ms de una vez a otra: unas imágenes duraban un refresco y otras tres, y
+ * se veía peor que a 60 (registro del usuario). Ahora se miran dos seguidos, que dicen a cuánto va la pantalla, y se sigue siempre
+ * con los mismos. Una imagen que llega antes del refresco impar espera al suyo (`imagen` devuelve true).
  */
 
 /** Lo que tiene que sobrar entre la imagen y el refresco: lo justo para que las que se retrasan un poco también lleguen */
@@ -19,25 +24,73 @@ export interface CorreccionFase {
   periodo: number
 }
 
+interface Medida {
+  espera: number
+  objetivo: number
+  hz: number
+  guardadas: number
+  tardes: number
+}
+
 export class FasePantalla {
-  /** GameCube solo corrige frente a pantallas de 60 refrescos (o 120: la imagen sale en uno de cada dos) */
+  /** Solo frente a pantallas de 60 refrescos, o de 120: la imagen sale en uno de cada dos */
   private readonly periodo = 1000 / 60
   private ultimoPulso = -Infinity
+  /** La pantalla va a 120: entre dos refrescos buenos hay uno que no lo es */
+  private doble = false
+  /** Dos refrescos seguidos separados como a 60 pueden ser uno perdido a 120: hacen falta dos medidas */
+  private sencillas = 0
+  /** Para el registro, desde la última vez: imágenes que han esperado a su refresco y las que lo han perdido */
+  private cuentas = { guardadas: 0, tardes: 0 }
+  /** El refresco bueno para el que fue la última imagen, y cuántos había desde la anterior: uno a 60 imágenes, dos a 30 */
+  private ultimoBueno = -Infinity
+  private cada = 1
   private esperas: number[] = []
   private objetivo = 5
   private ultima: { espera: number; objetivo: number } | null = null
 
-
-  /** Un refresco de la pantalla (la hora que da requestAnimationFrame) */
-  pulso(t: number): void {
+  /**
+   * Un refresco de la pantalla (la hora que da requestAnimationFrame) y lo que ha tardado el siguiente. Si la pantalla no va a 60
+   * ni a 120 (o se ha saltado uno), no sirve de referencia
+   */
+  pulso(t: number, intervalo: number): void {
+    const doble = Math.abs(intervalo - this.periodo / 2) < 2
+    if (!doble && Math.abs(intervalo - this.periodo) > 2) return
+    this.sencillas = doble ? 0 : this.sencillas + 1
+    if (this.doble && this.sencillas === 1) return
+    if (doble && this.doble && t - this.ultimoPulso < MS_PULSO_VIEJO * 4) {
+      // Los mismos que hasta ahora: si este cae a mitad, el bueno es el siguiente
+      const desde = (t - this.ultimoPulso) % this.periodo
+      if (desde > this.periodo / 4 && desde < (this.periodo * 3) / 4) t += this.periodo / 2
+    }
+    this.doble = doble
     this.ultimoPulso = t
   }
 
-  /** Una imagen puesta en la pantalla: cuánto falta para el siguiente refresco */
-  imagen(t: number): void {
-    if (t - this.ultimoPulso > MS_PULSO_VIEJO || this.esperas.length >= 240) return
-    const desde = (t - this.ultimoPulso) % this.periodo
-    this.esperas.push(this.periodo - (desde < 0 ? desde + this.periodo : desde))
+  /**
+   * Llega una imagen. True si hay que guardarla hasta pasado el refresco siguiente (`esBueno`): con la pantalla a 120, si ese es el
+   * impar y esta imagen es para el que viene después. Si ya le tocaba en el bueno que acaba de pasar, llega tarde y va cuanto antes
+   */
+  imagen(t: number): boolean {
+    if (t - this.ultimoPulso > MS_PULSO_VIEJO) return false
+    const desde = (((t - this.ultimoPulso) % this.periodo) + this.periodo) % this.periodo
+    const pasado = t - desde
+    if (this.esperas.length < 240) this.esperas.push(this.periodo - desde)
+    const antesDelImpar = this.doble && desde < this.periodo / 2
+    const tarde = antesDelImpar && pasado - this.ultimoBueno > (this.cada - 0.5) * this.periodo
+    const suyo = tarde ? pasado : pasado + this.periodo
+    const hay = Math.round((suyo - this.ultimoBueno) / this.periodo)
+    this.cada = hay >= 1 && hay <= 4 ? hay : 1
+    this.ultimoBueno = suyo
+    if (tarde) this.cuentas.tardes++
+    else if (antesDelImpar) this.cuentas.guardadas++
+    return antesDelImpar && !tarde
+  }
+
+  /** Si ese refresco es de los buenos: lo que se pinta en él sale en la pantalla a su hora */
+  esBueno(t: number): boolean {
+    const desde = (((t - this.ultimoPulso) % this.periodo) + this.periodo) % this.periodo
+    return !this.doble || desde < this.periodo / 4 || desde > (this.periodo * 3) / 4
   }
 
   /** Lo que hay que corregir según las últimas imágenes, y empieza otra cuenta; null si aún no se sabe */
@@ -62,13 +115,17 @@ export class FasePantalla {
   }
 
   /** Para el registro: lo que esperan las imágenes a la pantalla y lo que se busca */
-  medida(): { espera: number; objetivo: number } | null {
-    return this.ultima
+  medida(): Medida | null {
+    if (!this.ultima) return null
+    const m = { ...this.ultima, hz: this.doble ? 120 : 60, ...this.cuentas }
+    this.cuentas = { guardadas: 0, tardes: 0 }
+    return m
   }
 
   olvidar(): void {
     this.esperas = []
     this.ultimoPulso = -Infinity
+    this.ultimoBueno = -Infinity
   }
 }
 
@@ -113,6 +170,6 @@ export function esperaLectura(ahora: number, buena: number, paso: number): numbe
   return falta < 2 ? falta + medio : falta
 }
 
-export function medidaFase(m: { espera: number; objetivo: number } | null): Record<string, number> {
-  return m ? { msEsperaPantalla: Math.round(m.espera * 10) / 10, msEsperaBuscada: Math.round(m.objetivo * 10) / 10 } : {}
+export function medidaFase(m: Medida | null): Record<string, number> {
+  return m ? { msEsperaPantalla: Math.round(m.espera * 10) / 10, msEsperaBuscada: Math.round(m.objetivo * 10) / 10, acompasadaA: m.hz, imagenesGuardadas: m.guardadas, imagenesTarde: m.tardes } : {}
 }

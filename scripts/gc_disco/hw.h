@@ -50,6 +50,7 @@
 #define PI_FIFO_BASE 0xCC00300C
 #define PI_FIFO_FIN 0xCC003010
 #define PI_FIFO_ESCR 0xCC003014
+#define PI_REINICIO 0xCC003024 /* bit 2 a cero: reinicia la unidad de disco */
 
 /* ---- Interfaz de vídeo (VI), 16 bits; la mitad alta va en la dirección menor ---- */
 #define VI_VTR 0xCC002000

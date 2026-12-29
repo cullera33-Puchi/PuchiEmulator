@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.175.0",
+    "fecha": "29/12/2026",
+    "cambios": [
+      "Con la pantalla a 120, F-Zero GX y los demás juegos a 60 imágenes se mueven igual de finos que a 60: cada imagen dura lo mismo. Se adapta sola.",
+      "Los juegos de GameCube con dos discos ya van juntos: elige las dos ISO a la vez y queda un solo juego, con una sola tarjeta de memoria.",
+      "Cuando el juego pide el otro disco, se pone solo. Si no lo hace, cámbialo en el menú del juego, en Disco.",
+      "Cada guardado rápido recuerda qué disco estaba puesto.",
+      "Si ya tenías los dos por separado, en la biblioteca de GameCube aparece «Juntar los discos»."
+    ]
+  },
+  {
     "version": "0.174.0",
     "fecha": "29/12/2026",
     "cambios": [

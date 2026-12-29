@@ -1,5 +1,27 @@
 # Cambios
 
+## 0.175.0 (29/12/2026)
+
+Imágenes acompasadas con la pantalla a 120 refrescos y juegos de GameCube con más de un disco.
+
+La pantalla a 120. Registro del usuario con la v0.174.0 y F-Zero GX: «a pesar de que tenía la pantalla a 120, creo que yendo a 60 incluso lo veía menos fino». Iba a 60 imágenes sin perder ninguna, pero `msEsperaPantalla` saltaba de -0,7 a 12,9 con 5 buscados. Era un fallo de la v0.174.0: para saber cuándo refresca la pantalla se miraba un refresco suelto cada medio segundo, y a 120 unas veces era el par y otras el impar.
+
+- Se miran dos refrescos seguidos, que dicen si la pantalla va a 60 o a 120, y se sigue siempre con los mismos. Si el usuario cambia el ajuste de Safari, la app se adapta sola.
+- A 120, una imagen que llega antes de su refresco espera unos milisegundos (`mostrarASuHora`), para que todas duren dos; una que llega tarde sale cuanto antes. En una simulación con el reloj de la consola, de un 67 a un 83 % de imágenes con su duración justa a un 100 %. A 60 no cambia nada.
+- Vale para todas las consolas con el reloj en el hilo (PlayStation 2, Nintendo 64, PlayStation, Dreamcast, PSP, 3DS…) cuando el juego va a 60, y no solo para GameCube. Los europeos, a 50, no encajan en 60 ni en 120.
+- «Rendimiento» lleva `acompasadaA`, `imagenesGuardadas` e `imagenesTarde`. Sin medir en el iPhone.
+
+Juegos de GameCube con más de un disco, pedidos por el usuario («quiero poder añadir los dos discos en la misma carpeta [...] añadiría las dos ISOs directamente y que me lo ponga junto, como hacemos con las otras consolas»). Hasta ahora, cada disco era un juego aparte, con su propia tarjeta de memoria y sin forma de cambiarlo.
+
+- Los discos de un juego se juntan por el código y el número de disco que lleva su cabecera (`agruparGc`), se llamen como se llamen los ficheros y en cualquier formato (ISO, GCM, CISO, GCZ, RVZ y WIA). Si la cabecera no los distingue, por el número del nombre. Dos versiones del mismo disco siguen siendo dos juegos.
+- Un disco añadido otro día se junta con su juego (`discosDelMismoGc`), y los que ya estaban por separado se juntan con «Juntar los discos» en la biblioteca. Como en PlayStation, uno que ya se ha jugado se queda aparte.
+- Una sola tarjeta de memoria. La consola arranca siempre con el primer disco, y Dolphin pone el otro solo cuando el juego lo pide (`AutoDiscChange`: el juego para el motor y espera la tapa). También se cambia a mano en el menú, Disco (`gc_disco_poner`, que abre y cierra la tapa).
+- Cada estado recuerda su disco, y se pone al momento antes de cargarlo (`PuchiPonerDisco`), también con «Deshacer», al seguir donde se dejó y a mitad de un cambio.
+- Si un juego carga el ejecutable de su segundo disco, el traductor lo busca ahí (`otroDol`, `gc_disco_dol`).
+- En iCloud van los dos juntos en un .zip, como los demás juegos de varios discos.
+- En todas las consolas con varios discos, al seguir donde se dejó manda el disco del estado y no el último puesto.
+- Juego de prueba propio de dos discos (`prueba-gc-disco1.iso` y `prueba-gc-disco2.iso`, `DOS_DISCOS`), que lee el disco puesto y pide el otro. Sin probar con un juego comercial ni en el iPhone.
+
 ## 0.174.0 (29/12/2026)
 
 Menos retraso del mando en F-Zero GX (GameCube) y palanca más fina con el Kishi. Registro del usuario con la v0.172.0 («es mejorar al máximo el input lag y que el control del kishi sea lo más preciso posible»): 60 imágenes por segundo sin perder ninguna y 16 ms del mando a la imagen (24 en una de cada diez).

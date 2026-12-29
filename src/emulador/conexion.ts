@@ -57,7 +57,7 @@ export interface ConexionMotor {
   /** Discos del juego y cambiar de disco (PlayStation, v0.38.0) */
   discos(): Promise<{ total: number; actual: number }>
   idDisco(): Promise<string>
-  cambiarDisco(indice: number): Promise<boolean>
+  cambiarDisco(indice: number, ya?: boolean): Promise<boolean>
   ponerTrucos(codigos: string[]): Promise<number>
   ponerMando(tipo: number): Promise<void>
   /** Adelantar la imagen para jugar en la tele (v0.83.0); la ROM, solo si la pide */
@@ -126,7 +126,7 @@ class ConexionLocal implements ConexionMotor {
   reiniciar = async () => this.usar().reiniciar()
   discos = async () => this.usar().discos()
   idDisco = async () => this.usar().idDisco()
-  cambiarDisco = async (indice: number) => this.usar().cambiarDisco(indice)
+  cambiarDisco = async (indice: number, ya?: boolean) => this.usar().cambiarDisco(indice, ya)
   ponerTrucos = async (codigos: string[]) => this.usar().ponerTrucos(codigos)
   ponerMando = async (tipo: number) => this.usar().ponerMando(tipo)
   ponerAdelanto = async (n: number, material?: MaterialAdelanto, sinLimite?: boolean) => this.usar().ponerAdelanto(n, material, sinLimite)
@@ -361,7 +361,7 @@ class ConexionHilo implements ConexionMotor {
   reiniciar = () => this.h.llamar<void>('reiniciar')
   discos = () => this.h.llamar<{ total: number; actual: number }>('discos')
   idDisco = () => this.h.llamar<string>('idDisco')
-  cambiarDisco = (indice: number) => this.h.llamar<boolean>('cambiarDisco', [indice])
+  cambiarDisco = (indice: number, ya?: boolean) => this.h.llamar<boolean>('cambiarDisco', [indice, ya])
   ponerTrucos = (codigos: string[]) => this.h.llamar<number>('ponerTrucos', [codigos])
   ponerMando = (tipo: number) => this.h.llamar<void>('ponerMando', [tipo])
   // Todo viaja sin copiarse. En las pruebas de Neo Geo, la misma BIOS va dos veces: se transfiere una

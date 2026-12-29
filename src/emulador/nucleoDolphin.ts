@@ -54,6 +54,11 @@ interface ModuloDolphin extends ModuloConTraductor {
   FS: SistemaFicheros
   _gc_iniciar(ancho: number, alto: number): number
   _gc_ajuste(clave: number, valor: number): void
+  /** Varios discos (v0.175.0) */
+  _gc_discos(): number
+  _gc_disco_puesto(): number
+  _gc_disco_poner(indice: number, ya: number): number
+  _gc_disco_dol(indice: number): number
   _gc_fotograma(): number
   _gc_presentadas(): number
   /** Con dos hilos (v0.81.14): lo llama el hilo de dibujo con cada imagen */
@@ -126,6 +131,8 @@ const MAX_INTENTOS_TR = 120
  * vuelve a buscar en una partida si el juego cambia el código ya traducido (v0.113.0)
  */
 const INTENTO_AVISO_DOL = 8
+/** Con dos discos (v0.175.0), cuántas veces se pasa a buscar el ejecutable del otro antes de seguir como con uno */
+const MAX_CAMBIOS_DE_DOL = 6
 const MAX_CAMBIOS_DOL = 12
 const AVISOS_CAMBIO_DOL = 4
 /**
@@ -602,6 +609,7 @@ export class NucleoDolphin implements NucleoMotor {
     const talCual = dolEnRam(this.m)
     if (talCual && this.tapadosDol.length) this.adoptar()
     if (!talCual && !this.dolCambiadoPorElJuego()) {
+      if (this.intentosTr > CAMPOS_ENTRE_INTENTOS_TR * INTENTO_AVISO_DOL && this.otroDol()) return
       if (this.intentosTr > CAMPOS_ENTRE_INTENTOS_TR * MAX_INTENTOS_TR) {
         this.traductor = null
         this.errorTr = this.m._gc_dol_tam() < 0x100 ? 'el disco no tiene ejecutable que traducir' : `el ejecutable no aparece en la memoria${this.textoDiferencia}`
@@ -1413,10 +1421,34 @@ export class NucleoDolphin implements NucleoMotor {
   ponerTrucos(): number {
     return 0
   }
+
+  /** Los discos del juego (v0.175.0). El puesto puede haber cambiado solo: Dolphin pone el otro cuando el juego lo pide */
   discos(): { total: number; actual: number } {
-    return { total: 0, actual: 0 }
+    const total = this.m._gc_discos()
+    return total > 1 ? { total, actual: this.m._gc_disco_puesto() } : { total: 0, actual: 0 }
   }
-  cambiarDisco(): boolean {
-    return false
+
+  /** Pone un disco como en la consola, abriendo la tapa, o al momento (`ya`), antes de cargar un estado de ese disco */
+  cambiarDisco(indice: number, ya = false): boolean {
+    return this.m._gc_disco_poner(indice, ya ? 1 : 0) === 1
+  }
+
+  /** De qué disco es el ejecutable que se busca en la memoria (v0.175.0) y cuántas veces se ha pasado al otro */
+  private discoDelDol = 0
+  private cambiosDeDol = 0
+
+  /** Un juego que carga el ejecutable del otro disco al cambiar (v0.175.0): si el que se busca no aparece, el del otro */
+  private otroDol(): boolean {
+    const { total, actual } = this.discos()
+    const otro = actual === this.discoDelDol ? 0 : actual
+    if (total < 2 || otro === this.discoDelDol || this.cambiosDeDol >= MAX_CAMBIOS_DE_DOL || !this.m._gc_disco_dol(otro)) return false
+    this.cambiosDeDol++
+    this.discoDelDol = otro
+    this.dolDelDisco = null
+    this.firmaDol = -1
+    this.avisoDol = false
+    this.intentosTr = 1
+    this.rastro('ejecutable del otro disco', { disco: otro + 1 })
+    return true
   }
 }

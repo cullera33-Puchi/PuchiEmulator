@@ -462,6 +462,10 @@ export class Sesion {
     this.sombreadoresAlAbrir = sombreadores?.length ?? 0
     const estadoAuto = this.o.estadoInicial ? { datos: this.o.estadoInicial } : this.o.reanudar ? await leerEstado(juego.id, 'auto') : undefined
     this.o.estadoInicial = undefined
+    // El disco del punto donde se dejó, por si después se puso otro sin guardarlo (v0.175.0)
+    const lista = juego.disco ? listaDeDiscos(juego.disco) : []
+    const suyo = estadoAuto && 'disco' in estadoAuto && estadoAuto.disco ? lista.indexOf(estadoAuto.disco) : -1
+    if (juego.disco && suyo >= 0 && suyo !== (juego.disco.actual ?? 0)) this.o.juego = { ...juego, disco: { ...juego.disco, actual: suyo } }
     const sinAprendido = cargaAutoFallida(juego.id)
     if (estadoAuto && this.o.reanudar) marcarCargaAuto(juego.id)
     else if (cargaAutoFallida(juego.id)) marcarCargaAuto(null)
@@ -472,7 +476,7 @@ export class Sesion {
         nucleo: info.nucleo,
         opciones: this.o.opciones ?? {},
         rom,
-        disco: juego.disco,
+        disco: this.o.juego.disco,
         prestados: juego.disco && ficherosPrestados(juego.id),
         texturas: this.o.texturas,
         mando: this.o.mando,
@@ -502,6 +506,7 @@ export class Sesion {
     this.puntoSinAvanzar = m.autoCargado
     this.ponerTiempos(m.fps, m.frecuencia)
     this.mostrar(m.imagenes)
+    await this.mirarDisco()
     // Ritmo propio (v0.33.0 en N64; v0.37.0, PlayStation; v0.41.0, todas): el hilo lleva el ritmo. Rebobinar
     // necesita que la página pida cada tanda (guarda los estados al volver): con él, como antes
     this.propio = !conRebobinado && !!conexion.ritmo
@@ -549,7 +554,38 @@ export class Sesion {
       if (this.mini) ensenar(this.mini, imagenes.mini)
       else imagenes.mini.close()
     }
-    if (this.gc) this.fase.imagen(performance.now())
+  }
+
+  /** La imagen que ha llegado antes de su refresco, con la pantalla a 120 (v0.175.0) */
+  private guardada: Imagenes | null = null
+  private peticionGuardada = 0
+
+  /** La imagen del hilo, para que cada una dure lo mismo en la pantalla (`fasePantalla.ts`) */
+  private mostrarASuHora(imagenes: Imagenes): void {
+    const antes = this.guardada
+    this.guardada = null
+    antes?.imagen.close()
+    antes?.mini?.close()
+    if (!this.acompasada || !this.fase.imagen(performance.now())) {
+      cancelAnimationFrame(this.peticionGuardada)
+      this.mostrar(imagenes)
+      return
+    }
+    this.guardada = imagenes
+    // Lo que se pinta en un refresco sale en él: se espera al bueno, que es el siguiente o el de después
+    const mirar = (t: number) => {
+      if (this.fase.esBueno(t)) this.soltarGuardada()
+      else this.peticionGuardada = requestAnimationFrame(mirar)
+    }
+    cancelAnimationFrame(this.peticionGuardada)
+    this.peticionGuardada = requestAnimationFrame(mirar)
+  }
+
+  private soltarGuardada(): void {
+    cancelAnimationFrame(this.peticionGuardada)
+    const i = this.guardada
+    this.guardada = null
+    this.mostrar(i)
   }
 
   /** Arranca o reanuda. Llamar dentro de un toque para que suene. */
@@ -638,7 +674,7 @@ export class Sesion {
     }
     if (e.cambio) this.imagenCambiada()
     if (e.juego !== undefined) this.cuentaJuego = e.juego
-    this.mostrar(e.imagenes)
+    this.mostrarASuHora(e.imagenes)
     // Retraso del mando a la imagen (v0.81.14): de mandar unos botones nuevos a enseñar la primera imagen
     // hecha con ellos (lo que añade la app; el juego suma el suyo, que no se ve desde fuera)
     if (e.entradaHora) {
@@ -881,21 +917,31 @@ export class Sesion {
 
   private readonly fase = new FasePantalla()
   private msDesdeFase = 0
+
+  /**
+   * Las imágenes acompasadas con la pantalla: con el reloj en el hilo, a velocidad normal y con la consola a 60. GameCube desde la
+   * v0.174.0 y todas desde la v0.175.0. Los juegos europeos, a 50, no encajan en 60 ni en 120
+   */
+  private get acompasada(): boolean {
+    return this.conReloj && this.velocidad === 1 && !this.limite30 && Math.abs(this.paso * 60 - 1000) < 4
+  }
   private peticionFase = 0
 
   /** Cada medio segundo, un refresco de la pantalla para saber cuándo son y la corrección para el hilo (v0.174.0) */
   private mirarFase(dt: number): void {
-    if (!this.gc || !this.conReloj || this.velocidad !== 1 || this.limite30) return
+    if (!this.acompasada) return
     this.msDesdeFase += dt
     if (this.msDesdeFase < MS_FASE) return
     this.msDesdeFase = 0
     const c = this.fase.corregir()
     if (c) this.motor.ritmo?.fase(c)
     cancelAnimationFrame(this.peticionFase)
-    this.peticionFase = requestAnimationFrame((t) => this.fase.pulso(t))
+    // Dos seguidos (v0.175.0): lo que hay entre ellos dice si la pantalla va a 60 o a 120
+    this.peticionFase = requestAnimationFrame((a) => (this.peticionFase = requestAnimationFrame((b) => this.fase.pulso(a, b - a))))
   }
 
   private pararBucle(): void {
+    this.soltarGuardada()
     cancelAnimationFrame(this.peticion)
     cancelAnimationFrame(this.peticionFase)
     this.fase.olvidar()
@@ -1861,6 +1907,7 @@ export class Sesion {
     const captura = r.captura ?? (ranura === 'auto' ? undefined : await (imagen ?? capturaDelLienzo(this.o.lienzo, this.miniaturaFija())))
     const datos = buferDe(r.datos)
     // PlayStation con varios discos (v0.47.0): el disco puesto va con el estado
+    await this.mirarDisco()
     const disco = this.discoPuesto
     await guardarEstado({ id: this.o.juego.id, ranura, datos, fecha: Date.now(), captura, ...(disco ? { disco } : {}) })
     return true
@@ -1874,6 +1921,7 @@ export class Sesion {
     if (this.roto || this.cerrada || this.cierre || !this.motor) return null
     const r = await this.motor.guardarEstado().catch(() => null)
     if (!r || this.roto) return null
+    await this.mirarDisco()
     // El cierre lo guarda como el punto donde se dejó, sin volver a pedirlo al núcleo (v0.51.9: eran dos
     // veces 16 MB en N64, y así es exactamente el mismo punto con que se reabre)
     this.estadoTomado = buferDe(r.datos)
@@ -1889,6 +1937,7 @@ export class Sesion {
     if (this.roto || this.cerrada || this.cierre || !this.motor || SISTEMAS[this.o.juego.sistema].sinEstados) return null
     const r = await this.motor.guardarEstado().catch(() => null)
     if (!r || this.roto) return null
+    await this.mirarDisco()
     const disco = this.discoPuesto
     const captura = r.captura ?? (await capturaDelLienzo(this.o.lienzo, this.miniaturaFija()))
     return { id: this.o.juego.id, ranura: 'auto', datos: buferDe(r.datos), fecha: Date.now(), captura, ...(disco ? { disco } : {}) }
@@ -1903,6 +1952,7 @@ export class Sesion {
     const estado = await leerEstado(this.o.juego.id, ranura)
     if (!estado) return false
     // El disco del estado se pone antes de cargarlo (v0.47.0); con «Deshacer», vuelve el de antes
+    await this.mirarDisco()
     const d = this.o.juego.disco
     const lista = d ? listaDeDiscos(d) : []
     const antes = d?.actual ?? 0
@@ -1911,11 +1961,11 @@ export class Sesion {
     const delEstado = fichero ? lista.indexOf(fichero) : -1
     this.discoAntesDeCargar = undefined
     if (lista.length > 1 && delEstado >= 0 && delEstado !== antes) {
-      if (await this.cambiarDisco(delEstado)) this.discoAntesDeCargar = antes
+      if (await this.cambiarDisco(delEstado, true)) this.discoAntesDeCargar = antes
     }
     const r = await this.motor.cargarEstado(new Uint8Array(estado.datos))
     if (!r.ok && this.discoAntesDeCargar !== undefined) {
-      await this.cambiarDisco(this.discoAntesDeCargar)
+      await this.cambiarDisco(this.discoAntesDeCargar, true)
       this.discoAntesDeCargar = undefined
     }
     // El motor ya ha vuelto a como estaba (v0.43.0)
@@ -1938,8 +1988,12 @@ export class Sesion {
   async deshacerCarga(): Promise<boolean> {
     // El aviso con «Deshacer» puede seguir en pantalla después de salir del juego (v0.43.2)
     if (this.roto || this.cerrada || this.cierre || !this.motor) return false
+    const antes = this.discoAntesDeCargar
+    // En GameCube, el disco va antes que su estado, que trae lo que la unidad tenía a medias (v0.175.0)
+    const primero = this.o.juego.sistema === 'gc'
+    if (primero && antes !== undefined) await this.cambiarDisco(antes, true)
     const r = await this.motor.deshacerCarga()
-    if (r.ok && this.discoAntesDeCargar !== undefined) await this.cambiarDisco(this.discoAntesDeCargar)
+    if (r.ok && !primero && antes !== undefined) await this.cambiarDisco(antes, true)
     this.discoAntesDeCargar = undefined
     this.altavoz.vaciar()
     if (this.propio) this.motor.ritmo?.vaciarSonido()
@@ -2132,18 +2186,38 @@ export class Sesion {
   /** Discos del juego (PlayStation, v0.38.0): cuántos y cuál está puesto */
   async discos(): Promise<{ total: number; actual: number }> {
     if (!this.motor || this.cerrada) return { total: 0, actual: 0 }
+    await this.mirarDisco()
     return this.motor.discos()
+  }
+
+  /**
+   * GameCube (v0.175.0): Dolphin pone el otro disco cuando el juego lo pide, y arranca siempre con el primero. Se apunta el
+   * que está puesto antes de guardar o de cargar un estado
+   */
+  private async mirarDisco(): Promise<void> {
+    const d = this.o.juego.disco
+    if (this.o.juego.sistema !== 'gc' || !d || !this.motor || listaDeDiscos(d).length < 2) return
+    const { total, actual } = await this.motor.discos().catch(() => ({ total: 0, actual: 0 }))
+    if (total < 2 || actual === (d.actual ?? 0)) return
+    await this.apuntarDisco(actual)
+    registrar('info', 'Disco puesto por el juego', { disco: actual + 1 })
   }
 
   /**
    * Cambia de disco, cuando el juego lo pide. Se recuerda en el juego: al volver a abrirlo (también
    * para seguir donde se dejó) se pone ese disco antes de arrancar.
    */
-  async cambiarDisco(indice: number): Promise<boolean> {
+  async cambiarDisco(indice: number, ya = false): Promise<boolean> {
     if (!this.motor || this.cerrada || this.roto) return false
-    const ok = await this.motor.cambiarDisco(indice)
+    const ok = await this.motor.cambiarDisco(indice, ya)
+    if (ok) await this.apuntarDisco(indice)
+    registrar(ok ? 'info' : 'aviso', ok ? 'Disco cambiado' : 'No se pudo cambiar de disco', { disco: indice + 1 })
+    return ok
+  }
+
+  private async apuntarDisco(indice: number): Promise<void> {
     const disco = this.o.juego.disco
-    if (ok && disco) {
+    if (disco) {
       this.o.juego = { ...this.o.juego, disco: { ...disco, actual: indice } }
       // Sobre la ficha de ahora (v0.43.2): la de esta sesión se leyó antes de apuntar «jugado hoy», y
       // guardarla tal cual deshacía la última vez jugado y el paso de «pendiente» a «jugando»
@@ -2151,8 +2225,6 @@ export class Sesion {
       if (ficha?.disco) await actualizarJuego({ ...ficha, disco: { ...ficha.disco, actual: indice } })
       else await anotarDiscoPrestado(this.o.juego.id, indice)
     }
-    registrar(ok ? 'info' : 'aviso', ok ? 'Disco cambiado' : 'No se pudo cambiar de disco', { disco: indice + 1 })
-    return ok
   }
 
   /** Al pasar a segundo plano: partida y estado «auto» al iPhone. */

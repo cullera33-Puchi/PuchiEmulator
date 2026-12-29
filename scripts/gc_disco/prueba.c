@@ -1221,6 +1221,62 @@ static void disco_iniciar(void)
 }
 
 /* ------------------------------------------------------------------------------------------
+ * Dos discos (prueba-gc-disco1.iso y prueba-gc-disco2.iso, compilados con DOS_DISCOS)
+ *
+ * El programa mira la tapa en cada fotograma. Al cerrarse, lee el identificador del disco (el número va en
+ * su byte 6) y un fichero de ese disco. Con Y pide el otro disco como los juegos: para el motor y espera.
+ * El cuadro de abajo: azul con el disco 1, verde con el 2, rojo con la tapa abierta y gris si no se lee.
+ * ---------------------------------------------------------------------------------------- */
+#ifdef DOS_DISCOS
+static uint8_t ident[32] __attribute__((aligned(32)));
+static uint8_t cual[32] __attribute__((aligned(32)));
+static uint32_t disco_puesto = 1; /* 0, sin leer; 1 o 2; 3, tapa abierta */
+
+static int orden_disco(uint32_t orden, void *destino)
+{
+    R32(DI_ESTADO) = DI_EST_DEINT | DI_EST_TCINT | DI_EST_BRKINT;
+    R32(DI_CMD0) = orden;
+    R32(DI_CMD1) = 0;
+    R32(DI_CMD2) = 0x20;
+    if (destino) {
+        vaciar_cache(destino, 0x20);
+        R32(DI_DIR) = FISICA(destino);
+        R32(DI_LONG) = 0x20;
+    }
+    R32(DI_CONTROL) = (destino ? DI_CTRL_DMA : 0) | DI_CTRL_EMPEZAR;
+    const uint32_t inicio = base_tiempo();
+    while (R32(DI_CONTROL) & DI_CTRL_EMPEZAR)
+        if (espera_pasada(inicio, 3000))
+            return 0;
+    return !(R32(DI_ESTADO) & DI_EST_DEINT);
+}
+
+static void mirar_disco(int pedir)
+{
+    if (R32(DI_TAPA) & 1) {
+        disco_puesto = 3;
+        return;
+    }
+    if (disco_puesto == 3) {
+        /* La FST que dejó el cargador es la del disco 1: los dos discos tienen los ficheros en el mismo sitio */
+        uint32_t d, t;
+        disco_puesto = 0;
+        /* Con un disco recién puesto, la unidad no lee nada hasta que se la reinicia */
+        R32(PI_REINICIO) = 1;
+        const uint32_t t0 = base_tiempo();
+        while (!espera_pasada(t0, 1))
+            ;
+        R32(PI_REINICIO) = 5;
+        if (orden_disco(0xA8000040, ident) && buscar_fichero("cual.bin", &d, &t) && leer_disco(d, cual, 32) &&
+            leer32(cual) == ident[6] + 1u)
+            disco_puesto = ident[6] + 1u;
+    }
+    if (pedir)
+        orden_disco(0xE3000000, 0);
+}
+#endif
+
+/* ------------------------------------------------------------------------------------------
  * Tarjeta de memoria en la ranura A (EXI canal 0, dispositivo 0)
  * Guarda un fichero propio en el sistema de ficheros de la tarjeta: directorio y tabla de
  * bloques (dos copias de cada uno, se escribe la inactiva con el contador más alto), así el
@@ -1738,6 +1794,10 @@ void principal(void)
         /* El código cambiado al arrancar: verde si se usa tal como quedó en la memoria */
         e[E_CAMBIO] = valor_cambiable();
         cuadro(500, 450, 100, 24, e[E_CAMBIO] == 0x2222 ? C_VERDE : C_ROJO);
+#endif
+#ifdef DOS_DISCOS
+        mirar_disco((nuevos & BOTON_Y) != 0);
+        cuadro(500, 450, 100, 24, disco_puesto == 3 ? C_ROJO : disco_puesto == 2 ? C_VERDE : disco_puesto == 1 ? C_AZUL : C_GRIS);
 #endif
 #ifdef VACIA_CACHE
         cuadro(500, 450, 100, 24, vaciado ? C_VERDE : C_ROJO);

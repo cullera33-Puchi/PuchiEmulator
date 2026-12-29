@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto'
 import { carpetasDeDiscos, enCarpeta, raiz } from '../../tests/opfs'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { _reiniciarConexion, leerJuego, modificarJuego, type Juego } from './almacen'
-import { abrirZips, anadirDisco, descargarJuego, quitarDescarga, type ComoAnadir } from './biblioteca'
+import { abrirZips, anadirDisco, buscarDiscosSueltos, conNumerosGc, descargarJuego, juegosJugados, juntarDiscosSueltos, quitarDescarga, type ComoAnadir } from './biblioteca'
 import { agruparDiscos, listaDeDiscos } from './discos'
 import { comprobarCopias, ficheroParaNube, jugarSinCopiar } from './nube'
 import { anotarDiscoPrestado, conPrestado, ficherosPrestados } from './prestados'
@@ -158,5 +158,75 @@ describe('juegos de disco en iCloud (v0.136.0)', () => {
     await (await (await raiz.getDirectoryHandle('discos')).getDirectoryHandle(otro.disco!.carpeta)).removeEntry(otro.disco!.principal)
     await expect(quitarDescarga(otro.id)).rejects.toThrow()
     expect((await ficha(otro)).enNube).toBeUndefined()
+  })
+})
+
+describe('GameCube, juegos de dos discos (v0.175.0)', () => {
+  const gc = (numero: number, semilla = 7, codigo = 'GXXP01') => {
+    const b = new Uint8Array(4096).map((_, i) => (i * semilla + numero) & 255)
+    b.set(new TextEncoder().encode(codigo), 0)
+    b[6] = numero - 1
+    b.fill(0, 7, 0x80)
+    new DataView(b.buffer).setUint32(0x1c, 0xc2339f3d)
+    b.set(new TextEncoder().encode('JUEGO DE DOS'), 0x20)
+    return b
+  }
+  const anadirGc = async (ficheros: File[]) => {
+    const r = []
+    for (const g of (await agruparDiscos(ficheros)).discos) r.push(await anadirDisco(g))
+    return r
+  }
+
+  it('juntos, uno solo; otro día, el segundo se junta con el primero; y repetidos no se copian', async () => {
+    const [r] = await anadirGc([F(gc(1), 'uno.iso'), F(gc(2), 'dos.iso')])
+    expect(r).toMatchObject({ tipo: 'nuevo', juego: { nombre: 'uno', serie: 'GXXP01', disco: { principal: 'discos.m3u', discos: 2, numeros: [1, 2], base: 'gc:GXXP01' } } })
+    expect((await anadirGc([F(gc(1), 'uno.iso'), F(gc(2), 'dos.iso')])).map((x) => x.tipo)).toEqual(['repetido'])
+    expect((await anadirGc([F(gc(2), 'dos.iso')])).map((x) => x.tipo)).toEqual(['repetido'])
+    // Otro juego, un disco cada día
+    const [a] = await anadirGc([F(gc(1, 5, 'GYYP01'), 'Otro (Disc 1).iso')])
+    const [b] = await anadirGc([F(gc(2, 5, 'GYYP01'), 'cualquiera.iso')])
+    expect(a.tipo).toBe('nuevo')
+    expect(b).toMatchObject({ tipo: 'juntado', anadidos: [2], juego: { id: (a as { juego: Juego }).juego.id, nombre: 'Otro', disco: { principal: 'discos.m3u', lista: ['disco.iso', 'disco-n2.iso'], actual: 0 } } })
+    // Y al revés: primero el segundo
+    const [c] = await anadirGc([F(gc(2, 3, 'GZZP01'), 'Tercero.iso')])
+    expect(c).toMatchObject({ tipo: 'nuevo', faltan: [1] })
+    const [d] = await anadirGc([F(gc(1, 3, 'GZZP01'), 'x.iso')])
+    expect(d).toMatchObject({ tipo: 'juntado', anadidos: [1], juego: { disco: { lista: ['disco-n1.iso', 'disco.iso'], actual: 1 } } })
+  })
+
+  it('otra versión del mismo disco va aparte', async () => {
+    const r = [...(await anadirGc([F(gc(1), 'Original.iso')])), ...(await anadirGc([F(gc(1, 9), 'Modificado.iso')]))]
+    expect(r.map((x) => x.tipo)).toEqual(['nuevo', 'nuevo'])
+  })
+
+  it('los que ya estaban por separado se juntan desde la biblioteca, sin número en la ficha ni en el nombre', async () => {
+    const suelto = async (n: number, nombre: string) => {
+      // Como los añadía la app hasta la v0.174.0: cada disco, un juego
+      const [g] = (await agruparDiscos([F(gc(n), nombre)])).discos
+      const [x] = [await anadirDisco({ ...g, serie: undefined, numeros: [], base: null, partes: [] })]
+      const j = (x as { juego: Juego }).juego
+      return (await modificarJuego(j.id, (y) => ({ ...y, serie: 'GXXP01' })))!
+    }
+    const uno = await suelto(1, 'Juego.iso')
+    const dos = await suelto(2, 'Juego 2.iso')
+    const lista = await conNumerosGc([uno, dos])
+    const [grupo] = buscarDiscosSueltos(lista, await juegosJugados(lista))
+    expect([grupo.destino.id, grupo.sueltos.map((j) => j.id)]).toEqual([uno.id, [dos.id]])
+    expect(await juntarDiscosSueltos(grupo)).toBe(1)
+    expect(await leerJuego(dos.id)).toBeUndefined()
+    const j = await ficha(uno)
+    expect(j.disco).toMatchObject({ principal: 'discos.m3u', lista: ['disco.iso', 'disco-n2.iso'], numeros: [1, 2] })
+    expect(await textoDe(j, 'discos.m3u')).toBe('disco.iso\ndisco-n2.iso\n')
+  })
+
+  it('a iCloud y de vuelta, con sus dos discos', async () => {
+    const [r] = await anadirGc([F(gc(1), 'Juego (Disc 1).iso'), F(gc(2), 'Juego (Disc 2).iso')])
+    const j = (r as { juego: Juego }).juego
+    const zip = (await ficheroParaNube(j))!
+    const copia = (await abrirZips([zip])).flat()
+    expect(copia.map((f) => f.name)).toEqual(['Juego (Disc 1).iso', 'Juego (Disc 2).iso'])
+    const fuera = await aLaNube(j, [zip])
+    expect(await descargarJuego(fuera, [zip])).toMatchObject({ tipo: 'bien' })
+    expect((await ficha(j)).disco).toMatchObject({ principal: 'discos.m3u', discos: 2 })
   })
 })

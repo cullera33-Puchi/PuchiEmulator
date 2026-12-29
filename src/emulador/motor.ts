@@ -350,6 +350,8 @@ export class Motor {
     paso('juego')
     let autoCargado = false
     if (c.estadoAuto) {
+      // La GameCube arranca siempre con el primer disco: el del estado se pone ahora (v0.175.0)
+      if (inicial && nucleo instanceof NucleoDolphin) nucleo.cambiarDisco(inicial.indice, true)
       // Si el núcleo no lo acepta, puede quedar a medio cargar (melonDS lo carga por partes): mejor no
       // seguir con él. La página abre otra vez con la partida guardada (v0.43.0)
       if (!nucleo.cargarEstado(new Uint8Array(c.estadoAuto))) throw new Error('No se ha podido cargar el punto donde se dejó.')
@@ -835,9 +837,10 @@ export class Motor {
     return this.nucleo.ponerTrucos(codigos)
   }
 
-  cambiarDisco(indice: number): boolean {
+  /** `ya` (GameCube, v0.175.0): sin abrir la tapa, porque detrás se carga un estado de ese disco */
+  cambiarDisco(indice: number, ya = false): boolean {
     this.unico?.asentar()
-    return this.nucleo.cambiarDisco(indice)
+    return this.nucleo.cambiarDisco(indice, ya)
   }
 
   /** Tipo de mando en marcha (PlayStation: DualShock al activar las palancas, v0.38.0) */

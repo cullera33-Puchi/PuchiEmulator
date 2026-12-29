@@ -933,7 +933,7 @@ export class Nucleo {
   }
 
   /** Cambia de disco: lo expulsa, elige el otro y lo mete */
-  cambiarDisco(indice: number): boolean {
+  cambiarDisco(indice: number, _ya?: boolean): boolean {
     return this.m._pf_cambiar_disco?.(indice) === 1
   }
 

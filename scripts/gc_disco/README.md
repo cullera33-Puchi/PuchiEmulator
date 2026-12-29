@@ -33,6 +33,7 @@ El resultado es reproducible: con el mismo compilador sale byte a byte igual.
 | `prueba-gc-aparte.iso` | 64 KB | El programa compilado con `APARTE`: trozos que se dibujan solo para copiarlos (v0.141.0) |
 | `prueba-gc-juntar.iso` | 32 KB | El programa compilado con `JUNTAR`: dibujos pequeños que se unen con otro anterior (v0.144.0) |
 | `prueba-gc-cache.iso` | 32 KB | El programa compilado con `VACIA_CACHE`: al arrancar vacía la caché de los 4 GB de direcciones, como Super Mario Sunshine (v0.171.0) |
+| `prueba-gc-disco1.iso` y `prueba-gc-disco2.iso` | 64 KB cada uno | Un juego de dos discos, compilado con `DOS_DISCOS`: enseña cuál está puesto (azul, el 1; verde, el 2; rojo, la tapa abierta), que lee del propio disco, y con Y pide el otro como los juegos (v0.175.0) |
 
 ## El disco
 

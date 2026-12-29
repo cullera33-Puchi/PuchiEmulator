@@ -132,13 +132,13 @@ function discoWii(): Uint8Array {
 describe('discos de GameCube: reconocerlos por la cabecera', () => {
   it('ISO y GCM, con el código y el nombre del juego', async () => {
     const { disco } = discoGc()
-    expect(await reconocerDiscoGc(fichero('juego.iso', disco))).toEqual({ formato: 'iso', consola: 'gc', id: 'GFZE01', nombre: 'F-ZERO GX' })
+    expect(await reconocerDiscoGc(fichero('juego.iso', disco))).toEqual({ formato: 'iso', consola: 'gc', id: 'GFZE01', nombre: 'F-ZERO GX', numero: 1 })
   })
 
   it('CISO, GCZ, RVZ y WIA', async () => {
     const { disco } = discoGc()
     expect(await reconocerDiscoGc(fichero('j.ciso', enCiso(disco)))).toMatchObject({ formato: 'ciso', consola: 'gc', id: 'GFZE01' })
-    expect(await reconocerDiscoGc(fichero('j.gcz', enGcz(disco)))).toMatchObject({ formato: 'gcz', consola: 'gc', id: 'GFZE01', nombre: 'F-ZERO GX' })
+    expect(await reconocerDiscoGc(fichero('j.gcz', enGcz(disco)))).toMatchObject({ formato: 'gcz', consola: 'gc', id: 'GFZE01', nombre: 'F-ZERO GX', numero: 1 })
     expect(await reconocerDiscoGc(fichero('j.rvz', enRvz(disco, 'RVZ', 1)))).toMatchObject({ formato: 'rvz', consola: 'gc', id: 'GFZE01' })
     expect(await reconocerDiscoGc(fichero('j.wia', enRvz(disco, 'WIA', 1)))).toMatchObject({ formato: 'wia', consola: 'gc' })
   })
@@ -248,13 +248,35 @@ describe('añadir discos de GameCube a la biblioteca', () => {
     expect(r.discos.map((g) => g.sistema)).toEqual(['ps2'])
   })
 
-  it('cada disco va solo, aunque lleve número', async () => {
-    const { disco } = discoGc()
-    const r = await agruparDiscos([fichero('Juego (Disc 1).iso', disco), fichero('Juego (Disc 2).iso', disco)])
-    expect(r.discos.map((g) => [g.sistema, g.principal, g.discos])).toEqual([
-      ['gc', 'disco.iso', 1],
-      ['gc', 'disco.iso', 1],
-    ])
+  describe('juegos de dos discos (v0.175.0)', () => {
+    const numero = (n: number) => {
+      const d = discoGc().disco.slice()
+      d[6] = n - 1
+      return d
+    }
+    const resumen = (r: Awaited<ReturnType<typeof agruparDiscos>>) => r.discos.map((g) => [g.nombre, g.principal, g.nombres, g.numeros])
+
+    it('van juntos por el código y el número de la cabecera, se llamen como se llamen y en cualquier formato', async () => {
+      const juntos = ['discos.m3u', ['disco1.iso', 'disco2.iso'], [1, 2]]
+      expect(resumen(await agruparDiscos([fichero('Aventura (Disc 2).iso', numero(2)), fichero('Aventura (Disc 1).iso', numero(1))]))).toEqual([['Aventura', ...juntos]])
+      expect(resumen(await agruparDiscos([fichero('segundo.iso', numero(2)), fichero('Aventura (Europe).iso', numero(1))]))).toEqual([['Aventura (Europe)', ...juntos]])
+      const r = await agruparDiscos([fichero('a.rvz', enRvz(numero(1), 'RVZ', 1)), fichero('b.gcz', enGcz(numero(2))), fichero('c.ciso', enCiso(numero(2)))])
+      // Dos veces el segundo: uno queda aparte
+      expect(r.discos.map((g) => [g.nombres, g.numeros])).toEqual(expect.arrayContaining([[['disco1.rvz', 'disco2.gcz'], [1, 2]], [['disco.ciso'], [2]]]))
+      expect(r.discos.find((g) => g.discos === 2)!.textos).toEqual([{ nombre: 'discos.m3u', contenido: 'disco1.rvz\ndisco2.gcz\n' }])
+    })
+
+    it('si la cabecera no los distingue, por el número del nombre', async () => {
+      const r = await agruparDiscos([fichero('Aventura (Disc 1).iso', numero(1)), fichero('Aventura (Disc 2).iso', numero(1))])
+      expect(resumen(r)).toEqual([['Aventura', 'discos.m3u', ['disco1.iso', 'disco2.iso'], [1, 2]]])
+    })
+
+    it('un disco solo sigue igual, y si es el segundo se sabe que falta el primero', async () => {
+      const [uno] = (await agruparDiscos([fichero('Demo Disc 5.iso', numero(1))])).discos
+      expect(uno).toMatchObject({ nombre: 'Demo Disc 5', principal: 'disco.iso', numeros: [], base: null })
+      const [dos] = (await agruparDiscos([fichero('Juego.iso', numero(2))])).discos
+      expect(dos).toMatchObject({ principal: 'disco.iso', numeros: [2], base: 'gc:GFZE01' })
+    })
   })
 
   it('el nombre de la cabecera si el del fichero no dice nada del juego', () => {

@@ -3576,6 +3576,99 @@ index 0b3475a..5c08e4b 100644
  
  #include <unistd.h>
  
+diff --git a/Source/Core/Core/HW/DVD/DVDInterface.cpp b/Source/Core/Core/HW/DVD/DVDInterface.cpp
+index ce8cb72..8c40eb3 100644
+--- a/Source/Core/Core/HW/DVD/DVDInterface.cpp
++++ b/Source/Core/Core/HW/DVD/DVDInterface.cpp
+@@ -454,6 +454,12 @@ void DVDInterface::InsertDiscCallback(Core::System& system, u64 userdata, s64 cy
+   if (new_disc)
+   {
+     AchievementManager::GetInstance().ChangeDisc(new_disc.get());
++    // PuchiEmulator (v0.175.0): un estado guardado a mitad del cambio trae el disco que iba a entrar
++    for (size_t i = 0; i < di.m_auto_disc_change_paths.size(); ++i)
++    {
++      if (di.m_auto_disc_change_paths[i] == di.m_disc_path_to_insert)
++        di.m_auto_disc_change_index = i;
++    }
+     di.SetDisc(std::move(new_disc), {});
+   }
+   else
+@@ -518,6 +524,10 @@ void DVDInterface::ChangeDisc(const Core::CPUThreadGuard& guard, const std::stri
+ // Must only be called on the CPU thread
+ bool DVDInterface::AutoChangeDisc(const Core::CPUThreadGuard& guard)
+ {
++  // PuchiEmulator (v0.175.0): si ya se está cambiando a mano, ese es el disco que va a entrar
++  if (!m_disc_path_to_insert.empty())
++    return false;
++
+   if (m_auto_disc_change_paths.empty())
+     return false;
+ 
+@@ -526,6 +536,50 @@ bool DVDInterface::AutoChangeDisc(const Core::CPUThreadGuard& guard)
+   return true;
+ }
+ 
++// PuchiEmulator (v0.175.0): el disco puesto o, si se está cambiando, el que va a entrar. Vacío con un solo disco
++std::string DVDInterface::PuchiDiscoPuesto() const
++{
++  if (!m_disc_path_to_insert.empty())
++    return m_disc_path_to_insert;
++  return m_auto_disc_change_index < m_auto_disc_change_paths.size() ?
++             m_auto_disc_change_paths[m_auto_disc_change_index] :
++             std::string();
++}
++
++// PuchiEmulator (v0.175.0): cambia de disco abriendo la tapa. A mitad de otro cambio, entra este en lugar del otro
++void DVDInterface::PuchiCambiarDisco(const Core::CPUThreadGuard& guard, const std::string& ruta)
++{
++  if (PuchiDiscoPuesto() == ruta && (IsDiscInside() || !m_disc_path_to_insert.empty()))
++    return;
++  if (!m_disc_path_to_insert.empty())
++  {
++    m_disc_path_to_insert = ruta;
++    return;
++  }
++  ChangeDisc(guard, ruta);
++}
++
++// PuchiEmulator (v0.175.0): pone un disco al momento, sin abrir la tapa: antes de cargar un estado, que trae los
++// registros y los sucesos pendientes de la unidad
++bool DVDInterface::PuchiPonerDisco(const std::string& ruta)
++{
++  std::unique_ptr<DiscIO::VolumeDisc> disco = DiscIO::CreateDiscForCore(ruta);
++  if (!disco)
++    return false;
++  m_disc_end_offset = GetDiscEndOffset(*disco);
++  m_system.GetDVDThread().SetDisc(std::move(disco));
++  m_system.GetCoreTiming().RemoveEvent(m_eject_disc);
++  m_system.GetCoreTiming().RemoveEvent(m_insert_disc);
++  m_system.GetCoreTiming().RemoveEvent(m_auto_change_disc);
++  m_disc_path_to_insert.clear();
++  for (size_t i = 0; i < m_auto_disc_change_paths.size(); ++i)
++  {
++    if (m_auto_disc_change_paths[i] == ruta)
++      m_auto_disc_change_index = i;
++  }
++  return true;
++}
++
+ void DVDInterface::SetLidOpen()
+ {
+   const u32 old_value = m_DICVR.CVR;
+diff --git a/Source/Core/Core/HW/DVD/DVDInterface.h b/Source/Core/Core/HW/DVD/DVDInterface.h
+index 2e3c562..9f9c3ce 100644
+--- a/Source/Core/Core/HW/DVD/DVDInterface.h
++++ b/Source/Core/Core/HW/DVD/DVDInterface.h
+@@ -146,6 +146,9 @@ public:
+   void ChangeDisc(const Core::CPUThreadGuard& guard, const std::vector<std::string>& paths);
+   void ChangeDisc(const Core::CPUThreadGuard& guard, const std::string& new_path);
+   bool AutoChangeDisc(const Core::CPUThreadGuard& guard);
++  std::string PuchiDiscoPuesto() const;
++  void PuchiCambiarDisco(const Core::CPUThreadGuard& guard, const std::string& ruta);
++  bool PuchiPonerDisco(const std::string& ruta);
+ 
+   // This function returns true and calls SConfig::SetRunningGameMetadata(Volume&, Partition&)
+   // if both of the following conditions are true:
 diff --git a/Source/Core/Core/HW/DVD/DVDThread.cpp b/Source/Core/Core/HW/DVD/DVDThread.cpp
 index e7b40fa..799cccc 100644
 --- a/Source/Core/Core/HW/DVD/DVDThread.cpp

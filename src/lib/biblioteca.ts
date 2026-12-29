@@ -4,7 +4,8 @@
  * se queda donde estaba.
  */
 import { blobDeRom, borrarCaratula, borrarRom, contarEstados, ficherosDelPack, guardarBiosNeoGeo, guardarCaratula, guardarJuego, hayPartida, leerCaratula, leerJuego, leerRomGuardada, limpiarRomsHuerfanas, listarJuegos, modificarJuego, moverRomsAFicheros, quitarJuego, type EnNube, type EstadoJuego, type Juego } from './almacen'
-import { agruparDiscos, borrarCarpetaDisco, conForma, copiarDisco, copiarJuegoVita, copiarPlanJuntar, discoEnZip, discosQueFaltan, ficherosDelDisco, formaDelDisco, formaDelGrupo, limpiarDiscosHuerfanos, limpiarSobrasDeDiscos, listaDeDiscos, numeroDeDisco, numerosDeDisco, planJuntar, seLeeEntero, sumaDeDisco, type Disco, type GrupoDisco } from './discos'
+import { agruparDiscos, baseGc, borrarCarpetaDisco, conForma, copiarDisco, copiarJuegoVita, copiarPlanJuntar, discoEnZip, discosQueFaltan, ficheroDelDisco, ficherosDelDisco, formaDelDisco, formaDelGrupo, limpiarDiscosHuerfanos, limpiarSobrasDeDiscos, listaDeDiscos, numeroDeDisco, numeroGc, numerosDeDisco, planJuntar, seLeeEntero, sumaDeDisco, type Disco, type GrupoDisco } from './discos'
+import { reconocerDiscoGc } from './discoGc'
 import { abrirJuegoVita, motivoNoListo } from './juegoVita'
 import { idDeVita } from './paqueteVita'
 import { carpetaPrestada, devolver } from './prestados'
@@ -148,7 +149,7 @@ export async function originalesNeoGeo(juegos: Juego[]): Promise<Juego[]> {
 export async function anadirDisco(g: GrupoDisco, alProgreso?: (fraccion: number) => void, alEstarEnOtra?: (juego: Juego) => Promise<boolean>, como: ComoAnadir = {}): Promise<ResultadoAnadir> {
   // Discos con número de un juego que ya está (v0.47.0): se le añaden en lugar de ser otro juego. Si hay
   // varios con ese nombre (discos sueltos sin juntar), al que tiene más discos (v0.51.8; antes, al primero)
-  const candidatos = g.base ? (await listarJuegos()).filter((j) => j.sistema === g.sistema && j.disco && !j.disco.principal.endsWith('.pbp') && numerosDeDisco(j.disco, j.nombreFichero)?.base === g.base) : []
+  const candidatos = g.sistema === 'gc' ? await discosDelMismoGc(g) : g.base ? (await listarJuegos()).filter((j) => j.sistema === g.sistema && j.disco && !j.disco.principal.endsWith('.pbp') && numerosDeDisco(j.disco, j.nombreFichero)?.base === g.base) : []
   const mismoJuego = candidatos.sort((a, b) => listaDeDiscos(b.disco!).length - listaDeDiscos(a.disco!).length)[0]
   if (!como.solo && !como.estos && mismoJuego && !g.datos.some((f) => /\.pbp$/i.test(f.name))) return juntarDiscos(mismoJuego, g, alProgreso)
   if (como.sinDescargar) return anadirDiscoEnNube(g, alProgreso)
@@ -190,6 +191,33 @@ export async function anadirDisco(g: GrupoDisco, alProgreso?: (fraccion: number)
   }
   const faltan = g.base ? discosQueFaltan(g.numeros, g.total) : []
   return faltan.length ? { tipo: 'nuevo', juego, faltan } : { tipo: 'nuevo', juego }
+}
+
+/**
+ * GameCube (v0.175.0): el número de disco de un juego de uno solo, que se guarda al juntarlo con otro. Lo dice la cabecera
+ * de su fichero; los añadidos antes tampoco lo llevan
+ */
+async function conNumeroGc(j: Juego): Promise<Juego> {
+  if (j.sistema !== 'gc' || !j.disco || !j.serie || j.disco.numeros?.length) return j
+  const info = await ficheroDelDisco(j.disco, j.disco.principal).then(reconocerDiscoGc).catch(() => null)
+  return { ...j, disco: { ...j.disco, numeros: [numeroGc(j.nombreFichero, info?.numero)], base: baseGc(j.serie) } }
+}
+
+/** Los juegos de GameCube con su número de disco, solo los que comparten código con otro: los demás no hay que leerlos (v0.175.0) */
+export async function conNumerosGc(juegos: Juego[]): Promise<Juego[]> {
+  const veces = new Map<string, number>()
+  for (const j of juegos) if (j.serie) veces.set(j.serie, (veces.get(j.serie) ?? 0) + 1)
+  return Promise.all(juegos.map((j) => (j.serie && veces.get(j.serie)! > 1 ? conNumeroGc(j) : j)))
+}
+
+/**
+ * Los juegos de GameCube a los que se pueden añadir esos discos (v0.175.0): con el mismo código y sin alguno de ellos. Un
+ * disco igual al único que tiene es otra versión del juego, y va aparte como siempre
+ */
+async function discosDelMismoGc(g: GrupoDisco): Promise<Juego[]> {
+  if (!g.serie) return []
+  const suyos = await Promise.all((await listarJuegos()).filter((j) => j.sistema === 'gc' && j.disco && j.serie === g.serie).map(conNumeroGc))
+  return suyos.filter((j) => g.partes.length > 1 || (j.disco!.discos ?? 1) > 1 || g.partes.some((p) => !j.disco!.numeros?.includes(p.numero)))
 }
 
 /** El juego de la biblioteca que está en iCloud con uno de esos SHA-1 (v0.125.0); con `solo`, únicamente ese */
@@ -315,17 +343,18 @@ export async function idDeAntes(porDisco: string[] | undefined): Promise<string 
 }
 
 /**
- * Añade a un juego de PlayStation los discos que faltaban (v0.47.0). El juego conserva su
+ * Añade a un juego los discos que faltaban (v0.47.0; GameCube, v0.175.0). El juego conserva su
  * identificador (su tarjeta de memoria y sus estados) y su nombre, salvo el que puso la app con el
  * número de disco dentro («Juego (Disc 1)»), que pasa a ser el del juego.
  */
 async function juntarDiscos(j: Juego, g: GrupoDisco, alProgreso?: (fraccion: number) => void): Promise<ResultadoAnadir> {
-  const plan = planJuntar(j.disco!, j.nombreFichero, g)
+  const plan = planJuntar((await conNumeroGc(j)).disco!, j.nombreFichero, g)
   if (!plan) return { tipo: 'repetido', juego: j }
   const { tam } = await copiarPlanJuntar(plan, alProgreso)
+  const sinNumero = j.sistema === 'gc' ? nombreDesdeFichero(`${numeroDeDisco(j.nombreFichero).base}.x`) : g.nombre
   // Sobre la ficha de ahora, por si ha cambiado mientras se copiaba, y en una sola operación (v0.105.0)
   // La copia que hubiera en Archivos no lleva estos discos (v0.136.0)
-  const conDiscos = ({ copiaNube: _c, guardadoNube: _g, ...ficha }: Juego): Juego => ({ ...ficha, nombre: ficha.nombre === nombreDesdeFichero(ficha.nombreFichero) ? g.nombre : ficha.nombre, tam: ficha.tam + tam, disco: plan.disco })
+  const conDiscos = ({ copiaNube: _c, guardadoNube: _g, ...ficha }: Juego): Juego => ({ ...ficha, nombre: ficha.nombre === nombreDesdeFichero(ficha.nombreFichero) ? sinNumero : ficha.nombre, tam: ficha.tam + tam, disco: plan.disco })
   let juego = await modificarJuego(j.id, conDiscos)
   if (!juego) {
     juego = conDiscos(j)
@@ -356,9 +385,10 @@ export function buscarDiscosSueltos(juegos: Juego[], jugados: ReadonlySet<string
   const varios = new Map<string, { j: Juego; numeros: number[] }>()
   for (const j of juegos) {
     // Sin PBP, que no se junta
-    if (j.sistema !== 'psx' || !j.disco || /\.pbp$/i.test(j.disco.principal)) continue
+    if ((j.sistema !== 'psx' && j.sistema !== 'gc') || !j.disco || /\.pbp$/i.test(j.disco.principal)) continue
     const n = numerosDeDisco(j.disco, j.nombreFichero)
-    if (!n) continue
+    // En GameCube, solo por el código del juego (`conNumerosGc`)
+    if (!n || (j.sistema === 'gc' && !n.base.startsWith('gc:'))) continue
     if ((j.disco.discos ?? 1) > 1) {
       const antes = varios.get(n.base)
       if (!antes || n.numeros.length > antes.numeros.length) varios.set(n.base, { j, numeros: n.numeros })
@@ -392,14 +422,14 @@ export function buscarDiscosSueltos(juegos: Juego[], jugados: ReadonlySet<string
 }
 
 /**
- * Los juegos de PlayStation que se dejan aparte al juntar discos: con partida o con estados guardados, sin leerlos
+ * Los juegos de PlayStation y de GameCube que se dejan aparte al juntar discos: con partida o con estados guardados, sin leerlos
  * (v0.51.8: cada estado de PlayStation ocupa unos 4 MB, y se leían todos en cada recarga de la biblioteca), o con un pack
  * de texturas en HD (v0.105.0: va en la carpeta del disco, que se borra al juntarlo)
  */
 export async function juegosJugados(juegos: Juego[]): Promise<Set<string>> {
-  const psx = juegos.filter((j) => j.sistema === 'psx' && j.disco)
-  const marcas = await Promise.all(psx.map(async (j) => !!j.texturas || (await hayPartida(j.id)) || (await contarEstados(j.id)) > 0))
-  return new Set(psx.filter((_, i) => marcas[i]).map((j) => j.id))
+  const posibles = juegos.filter((j) => (j.sistema === 'psx' || j.sistema === 'gc') && j.disco)
+  const marcas = await Promise.all(posibles.map(async (j) => !!j.texturas || (await hayPartida(j.id)) || (await contarEstados(j.id)) > 0))
+  return new Set(posibles.filter((_, i) => marcas[i]).map((j) => j.id))
 }
 
 /**
@@ -413,8 +443,9 @@ export async function juntarDiscosSueltos(grupo: DiscosSueltos, alProgreso?: (fr
     const destino = await leerJuego(grupo.destino.id)
     const suelto = await leerJuego(s.id)
     if (!destino?.disco || !suelto?.disco || suelto.texturas) continue
-    const { base, numero } = numeroDeDisco(suelto.nombreFichero)
-    if (numero === null) continue
+    const { base, numero: delNombre } = numeroDeDisco(suelto.nombreFichero)
+    const numero = suelto.sistema === 'gc' ? (await conNumeroGc(suelto)).disco?.numeros?.[0] : delNombre
+    if (!numero) continue
     // Los ficheros del disco suelto, con el número en el nombre del principal para que se reconozca, y
     // su .sbi con el mismo nombre (v0.51.8; antes se quedaba fuera y se borraba con el suelto)
     const extension = suelto.disco.principal.split('.').pop()
@@ -423,7 +454,7 @@ export async function juntarDiscosSueltos(grupo: DiscosSueltos, alProgreso?: (fr
       f.name === suelto.disco!.principal ? new File([f], `${base} (Disc ${numero}).${extension}`) : f.name === sbi ? new File([f], `${base} (Disc ${numero}).sbi`) : f,
     )
     const { discos } = await agruparDiscos(ficheros)
-    if (discos.length !== 1 || !discos[0].base) continue
+    if (discos.length !== 1 || !discos[0].partes.length) continue
     const r = await juntarDiscos(destino, discos[0], (f) => alProgreso?.((i + f) / grupo.sueltos.length))
     if (r.tipo !== 'juntado') continue
     await quitarJuego(suelto.id)

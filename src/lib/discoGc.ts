@@ -38,6 +38,8 @@ export interface DiscoGcReconocido {
   id: string
   /** El nombre del juego que dice la cabecera, si se puede leer */
   nombre: string
+  /** Qué disco es de los del juego (v0.175.0), desde 1: lo dice su cabecera; 1 en los de un disco */
+  numero: number
 }
 
 async function leerTrozo(f: FicheroLeible, desde: number, n: number): Promise<Uint8Array> {
@@ -51,6 +53,9 @@ function idDeCabecera(cab: Uint8Array): string {
   const id = texto(cab, 0, 6)
   return /^[A-Z0-9]{6}$/.test(id) ? id : ''
 }
+
+/** Número del disco (byte 6 de la cabecera, desde 0): los juegos de dos discos llevan el mismo código en los dos */
+const numeroDeCabecera = (cab: Uint8Array | null): number => (cab && cab[6] < 9 ? cab[6] + 1 : 1)
 
 /**
  * Nombre del juego en la cabecera (byte 0x20, hasta el primer cero): en Shift-JIS en los japoneses
@@ -99,21 +104,21 @@ export async function reconocerDiscoGc(f: FicheroLeible): Promise<DiscoGcReconoc
       const tipo = dv.getUint32(0x48)
       if (tipo !== 1 && tipo !== 2) return null
       const dhead = cab.subarray(0x58, 0x58 + 0x80)
-      return { formato: magia === 'RVZ\x01' ? 'rvz' : 'wia', consola: tipo === 1 ? 'gc' : 'wii', id: idDeCabecera(dhead), nombre: nombreDeCabecera(dhead) }
+      return { formato: magia === 'RVZ\x01' ? 'rvz' : 'wia', consola: tipo === 1 ? 'gc' : 'wii', id: idDeCabecera(dhead), nombre: nombreDeCabecera(dhead), numero: numeroDeCabecera(dhead) }
     }
     if (dv.getUint32(0, true) === MAGIA_GCZ) {
       const subtipo = dv.getUint32(4, true)
       if (subtipo !== 0 && subtipo !== 1) return null
       const disco = await leerDisco(f, 'gcz', 0, 0x80).catch(() => null)
-      return { formato: 'gcz', consola: subtipo === 0 ? 'gc' : 'wii', id: disco ? idDeCabecera(disco) : '', nombre: disco ? nombreDeCabecera(disco) : '' }
+      return { formato: 'gcz', consola: subtipo === 0 ? 'gc' : 'wii', id: disco ? idDeCabecera(disco) : '', nombre: disco ? nombreDeCabecera(disco) : '', numero: numeroDeCabecera(disco) }
     }
     if (magia === 'CISO') {
       const disco = await leerDisco(f, 'ciso', 0, 0x80).catch(() => null)
       const consola = disco && consolaDeCabecera(disco)
-      return consola ? { formato: 'ciso', consola, id: idDeCabecera(disco), nombre: nombreDeCabecera(disco) } : null
+      return consola ? { formato: 'ciso', consola, id: idDeCabecera(disco), nombre: nombreDeCabecera(disco), numero: numeroDeCabecera(disco) } : null
     }
     const consola = consolaDeCabecera(cab)
-    return consola ? { formato: 'iso', consola, id: idDeCabecera(cab), nombre: nombreDeCabecera(cab) } : null
+    return consola ? { formato: 'iso', consola, id: idDeCabecera(cab), nombre: nombreDeCabecera(cab), numero: numeroDeCabecera(cab) } : null
   } catch {
     return null
   }

@@ -234,6 +234,15 @@ export function numeroDeDisco(nombre: string): { base: string; numero: number | 
 /** Nombre del juego sin el número de disco, para compararlo (sin mayúsculas y con las tildes iguales) */
 export const claveBase = (base: string) => base.normalize('NFC').toLowerCase()
 
+/**
+ * En GameCube (v0.175.0) los discos de un juego se reconocen por su código, que es el mismo en todos, y no por el
+ * nombre del fichero, que puede no decir qué disco es
+ */
+export const baseGc = (serie: string) => `gc:${serie}`
+
+/** Qué disco es uno de GameCube: el que dice su cabecera o, si dice el primero, el de su nombre */
+export const numeroGc = (nombreFichero: string, cabecera = 1): number => (cabecera > 1 ? cabecera : (numeroDeDisco(nombreFichero).numero ?? 1))
+
 /** Un disco suelto, antes de juntarlo con los demás de su juego */
 export interface DiscoSuelto {
   nombreFichero: string
@@ -258,6 +267,8 @@ export interface DiscoSuelto {
   sbi?: Uint8Array
   /** Mega CD (v0.75.0): la región del disco */
   region?: RegionMcd
+  /** GameCube (v0.175.0): qué disco es de los del juego, desde 1, según su cabecera */
+  numeroGc?: number
   /** CHD de DVD que puede ser de PlayStation 2 o de PSP (v0.94.1) */
   ps2OPsp?: true
 }
@@ -486,8 +497,9 @@ function montarGrupo(partes: { numero: number | null; suelto: DiscoSuelto }[], d
   const primero = numeroDeDisco(partes[0].suelto.nombreFichero)
   const numerados = partes.every((p) => p.numero !== null)
   const suelto = partes[0].suelto
+  const deGc = suelto.tipo === 'gc'
   return {
-    nombre: suelto.tipo === 'gc' ? nombreDeDiscoGc(suelto) : suelto.tipo === 'psp' ? nombreDeDiscoPsp(suelto) : suelto.tipo === '3ds' ? nombreDeJuego3ds(suelto) : nombreDesdeFichero(varios || numerados ? `${primero.base}.x` : suelto.nombreFichero),
+    nombre: deGc ? nombreDeDiscoGc(numerados ? { ...suelto, nombreFichero: `${primero.base}.x` } : suelto) : suelto.tipo === 'psp' ? nombreDeDiscoPsp(suelto) : suelto.tipo === '3ds' ? nombreDeJuego3ds(suelto) : nombreDesdeFichero(varios || numerados ? `${primero.base}.x` : suelto.nombreFichero),
     nombreFichero: partes[0].suelto.nombreFichero,
     datos,
     nombres,
@@ -496,11 +508,11 @@ function montarGrupo(partes: { numero: number | null; suelto: DiscoSuelto }[], d
     discos: partes.length,
     lista: principales,
     numeros: numerados ? partes.map((p) => p.numero!) : [],
-    base: numerados ? claveBase(primero.base) : null,
+    base: !numerados ? null : deGc && suelto.serie ? baseGc(suelto.serie) : claveBase(primero.base),
     total: Math.max(0, ...partes.map((p) => numeroDeDisco(p.suelto.nombreFichero).de ?? 0)) || null,
     sistema,
     dudosos: partes.filter((p) => p.suelto.sistema !== undefined && p.suelto.sistema !== sistema).map((p) => p.suelto.nombreFichero),
-    partes: numerados ? partes.map((p) => ({ numero: p.numero!, suelto: p.suelto })) : [],
+    partes: numerados ? partes.map((p) => ({ numero: p.numero!, suelto: p.suelto })) : deGc && !varios ? [{ numero: numeroGc(suelto.nombreFichero, suelto.numeroGc), suelto }] : [],
     porDisco,
     // Mega CD (v0.75.0): la del primer disco o, en un CHD, la que diga su nombre
     ...(sistema === 'mcd' ? { region: partes[0].suelto.region ?? regionPorNombre(partes[0].suelto.nombreFichero) } : {}),
@@ -612,7 +624,7 @@ export async function agruparDiscos(
         continue
       }
       if (gc) {
-        sueltos.push({ nombreFichero: f.name, tipo: 'gc', extension: ext === 'gcm' ? 'gcm' : gc.formato, datos: [f], sistema: 'gc', ...(gc.nombre ? { titulo: gc.nombre } : {}), ...(gc.id ? { serie: gc.id } : {}) })
+        sueltos.push({ nombreFichero: f.name, tipo: 'gc', extension: ext === 'gcm' ? 'gcm' : gc.formato, datos: [f], sistema: 'gc', ...(gc.nombre ? { titulo: gc.nombre } : {}), ...(gc.id ? { serie: gc.id } : {}), numeroGc: gc.numero })
         continue
       }
       if (ext !== 'iso') {
@@ -687,13 +699,19 @@ export async function agruparDiscos(
   // Los discos con número y el mismo nombre de juego van juntos, en orden; el resto, cada uno solo
   const juntos = new Map<string, { numero: number; disco: DiscoSuelto }[]>()
   const discos: GrupoDisco[] = []
+  const deGc: DiscoSuelto[] = []
   for (const d of sueltos) {
     const { base, numero } = numeroDeDisco(d.nombreFichero)
     // Play! no cambia de disco: los de PlayStation 2 van cada uno solo (v0.59.0), también los CHD de CD
     // añadidos desde su biblioteca (v0.60.0: juntos, se abría una lista de discos que Play! no sabe arrancar)
     const dePs2 = d.sistema === 'ps2' || d.tipo === 'iso' || (d.tipo === 'chd' && !d.sistema && desde === 'ps2')
-    // GameCube, PSP y 3DS: cada disco solo (los juegos de dos discos van como dos juegos)
-    if (numero === null || dePs2 || d.tipo === 'gc' || d.tipo === 'psp' || d.tipo === '3ds') {
+    // GameCube (v0.175.0): por el código del juego y el número de disco de la cabecera, más abajo
+    if (d.tipo === 'gc') {
+      deGc.push(d)
+      continue
+    }
+    // PSP y 3DS: cada disco solo
+    if (numero === null || dePs2 || d.tipo === 'psp' || d.tipo === '3ds') {
       discos.push(montarGrupo([{ numero: null, suelto: d }], desde))
       continue
     }
@@ -706,7 +724,38 @@ export async function agruparDiscos(
     const unicos = lista.sort((a, b) => a.numero - b.numero).filter((x, k, l) => k === 0 || l[k - 1].numero !== x.numero)
     discos.push(montarGrupo(unicos.map((x) => ({ numero: x.numero, suelto: x.disco })), desde))
   }
+  for (const partes of agruparGc(deGc)) discos.push(montarGrupo(partes, desde))
   return { discos, resto, incompletos, sinHoja, sbis: sbisSueltos, rechazados }
+}
+
+/**
+ * Los discos de GameCube, por juegos (v0.175.0): los que tienen el mismo código y distinto número de disco en la
+ * cabecera van juntos, se llamen como se llamen. Si la cabecera no los distingue, por el número del nombre. Dos copias
+ * del mismo disco (dos versiones, o una modificada) siguen siendo dos juegos, y uno que va solo no lleva número salvo si
+ * su cabecera dice que no es el primero («Demo Disc 5» no es el quinto de nada)
+ */
+function agruparGc(discos: DiscoSuelto[]): { numero: number | null; suelto: DiscoSuelto }[][] {
+  const porJuego = new Map<string, DiscoSuelto[]>()
+  for (const d of discos) {
+    const clave = d.serie ? baseGc(d.serie) : claveBase(numeroDeDisco(d.nombreFichero).base)
+    porJuego.set(clave, [...(porJuego.get(clave) ?? []), d])
+  }
+  const grupos: { numero: number | null; suelto: DiscoSuelto }[][] = []
+  for (const lista of porJuego.values()) {
+    const porCabecera = lista.some((d) => (d.numeroGc ?? 1) > 1)
+    if (!porCabecera && new Set(lista.map((d) => numeroDeDisco(d.nombreFichero).numero).filter((n) => n !== null)).size < 2) {
+      grupos.push(...lista.map((suelto) => [{ numero: null, suelto }]))
+      continue
+    }
+    const juntos = new Map<number, DiscoSuelto>()
+    for (const d of lista) {
+      const numero = porCabecera ? (d.numeroGc ?? 1) : numeroDeDisco(d.nombreFichero).numero
+      if (numero === null || juntos.has(numero)) grupos.push([{ numero, suelto: d }])
+      else juntos.set(numero, d)
+    }
+    if (juntos.size) grupos.push([...juntos].sort((a, b) => a[0] - b[0]).map(([numero, suelto]) => ({ numero, suelto })))
+  }
+  return grupos
 }
 
 /**
@@ -763,7 +812,7 @@ export function numerosDeDisco(d: Disco, nombreFichero: string): { base: string;
   if (d.numeros?.length) {
     // El nombre del juego, del fichero si lleva número (v0.51.8): el guardado pudo salir de un
     // reconocimiento anterior («Juego (Disc 2) 2» guardó «juego 2» y sus otros discos no se juntaban)
-    const b = numero !== null ? claveBase(base) : d.base
+    const b = numero !== null && !d.base?.startsWith('gc:') ? claveBase(base) : d.base
     return b ? { base: b, numeros: d.numeros } : null
   }
   if (numero === null) return null

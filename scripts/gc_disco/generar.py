@@ -21,6 +21,7 @@ Salida (en tests/fixtures):
     prueba-gc-borrados.iso el programa que borra y copia trozos de la imagen (v0.138.0)
     prueba-gc-aparte.iso   el programa que dibuja en un trozo solo para copiarlo (v0.141.0)
     prueba-gc-cache.iso    el programa que vacía la caché de los 4 GB de direcciones al arrancar (v0.171.0)
+    prueba-gc-disco1.iso y prueba-gc-disco2.iso  un juego de dos discos (v0.175.0)
 """
 import argparse
 import math
@@ -224,8 +225,8 @@ def fst(ficheros):
     return entradas + bytes(cadenas)
 
 
-def disco(dol, cargador, ficheros):
-    """ficheros: lista de (nombre, contenido), en orden alfabético."""
+def disco(dol, cargador, ficheros, numero=0):
+    """ficheros: lista de (nombre, contenido), en orden alfabético. `numero`, el de disco, desde 0."""
     desp_cargador = 0x2440
     desp_dol = alinear(desp_cargador + 0x20 + len(cargador), 0x100)
     desp_fst = alinear(desp_dol + len(dol), 0x100)
@@ -244,6 +245,7 @@ def disco(dol, cargador, ficheros):
     # boot.bin
     imagen[0:4] = ID_JUEGO
     imagen[4:6] = EMPRESA
+    imagen[6] = numero
     struct.pack_into('>I', imagen, 0x1C, MAGIA_GC)
     imagen[0x20:0x20 + len(NOMBRE)] = NOMBRE
     struct.pack_into('>IIII', imagen, 0x420, desp_dol, desp_fst, tam_fst, tam_fst)
@@ -295,6 +297,7 @@ def main():
         dol_aparte, _ = compilar(obj, suma, 'APARTE')
         dol_juntar, _ = compilar(obj, suma, 'JUNTAR')
         dol_cache, _ = compilar(obj, suma, 'VACIA_CACHE')
+        dol_discos, _ = compilar(obj, suma, 'DOS_DISCOS')
         dol, cargador = compilar(obj, suma)
     for nombre, modo, ejecutable in (('prueba-gc.iso', 0, dol), ('prueba-gc-carga.iso', 1, dol),
                                      ('prueba-gc-cambia.iso', 0, dol_cambia),
@@ -312,6 +315,11 @@ def main():
             c = ciso(imagen)
             (salida / 'prueba-gc.ciso').write_bytes(c)
             print(f'prueba-gc.ciso: {len(c)} bytes')
+    # Un juego de dos discos: el mismo programa, el número en la cabecera y un fichero distinto en cada uno
+    for n in (0, 1):
+        imagen, _ = disco(dol_discos, cargador, [('config.bin', configuracion(0)), ('cual.bin', struct.pack('>I', n + 1).ljust(32, b'\0')), ('textura.bin', tex)], n)
+        (salida / f'prueba-gc-disco{n + 1}.iso').write_bytes(imagen)
+        print(f'prueba-gc-disco{n + 1}.iso: {len(imagen)} bytes')
     print(f'suma FNV-1a de la textura: 0x{suma:08X}')
 
 

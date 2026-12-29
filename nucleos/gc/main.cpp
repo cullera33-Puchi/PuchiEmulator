@@ -15,6 +15,7 @@
 #include <cstring>
 #include <deque>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -43,6 +44,7 @@
 #include "Core/CoreTiming.h"
 #include "Core/FreeLookManager.h"
 #include "Core/HW/CPU.h"
+#include "Core/HW/DVD/DVDInterface.h"
 #include "Core/HW/EXI/EXI_Device.h"
 #include "Core/HW/GBAPad.h"
 #include "Core/HW/GPFifo.h"
@@ -121,6 +123,8 @@ constexpr size_t MAX_LINEAS = 120;
 std::string s_error;
 std::string s_id;
 std::string s_ruta;
+// Varios discos (v0.175.0): sus rutas, en el orden de la lista; vacío con uno solo
+std::vector<std::string> s_discos;
 std::string s_registro;
 std::deque<std::string> s_lineas;
 int s_resolucion = 1;
@@ -185,6 +189,20 @@ void Ceder()
   emscripten_fiber_swap(&s_fibra_consola, &s_fibra_app);
 }
 
+void LeerDol(const DiscIO::Volume& volumen)
+{
+  Puchi::g_dol.clear();
+  const auto off = DiscIO::GetBootDOLOffset(volumen, DiscIO::PARTITION_NONE);
+  if (!off)
+    return;
+  const auto tam = DiscIO::GetBootDOLSize(volumen, DiscIO::PARTITION_NONE, *off);
+  if (!tam || *tam >= 0x2000000)
+    return;
+  Puchi::g_dol.resize(*tam);
+  if (!volumen.Read(*off, *tam, Puchi::g_dol.data(), DiscIO::PARTITION_NONE))
+    Puchi::g_dol.clear();
+}
+
 // Entrada de la fibra de la consola: arranca el disco y no vuelve hasta que se para la CPU
 void EntradaConsola(void*)
 {
@@ -192,7 +210,9 @@ void EntradaConsola(void*)
   WindowSystemInfo wsi;
   wsi.type = WindowSystemType::Headless;
   wsi.render_surface_scale = 1.0f;
-  auto boot = BootParameters::GenerateFromFile(s_ruta, BootSessionData());
+  // Varios discos (v0.175.0): arranca con el primero, y Dolphin sabe cuáles son los demás
+  auto boot = BootParameters::GenerateFromFile(s_discos.size() > 1 ? s_discos : std::vector<std::string>{s_ruta},
+                                               BootSessionData());
   if (!boot)
     s_error = "No se puede leer el disco.";
   else if (!BootManager::BootCore(system, std::move(boot), wsi))
@@ -570,6 +590,28 @@ EMSCRIPTEN_KEEPALIVE int gc_arrancar(const char* ruta)
     }
     return 0;
   }
+  // Varios discos (v0.175.0): la lista que escribe la app, un fichero por línea
+  s_discos.clear();
+  if (s_ruta.size() > 4 && s_ruta.compare(s_ruta.size() - 4, 4, ".m3u") == 0)
+  {
+    std::string lista;
+    File::ReadFileToString(s_ruta, lista);
+    const std::string carpeta = s_ruta.substr(0, s_ruta.rfind('/') + 1);
+    std::istringstream lineas(lista);
+    for (std::string linea; std::getline(lineas, linea);)
+    {
+      if (!linea.empty())
+        s_discos.push_back(carpeta + linea);
+    }
+    if (s_discos.empty())
+    {
+      s_error = "La lista de discos está vacía.";
+      return 2;
+    }
+    s_ruta = s_discos.front();
+    // Cuando el juego pide el otro disco (para el motor y espera la tapa), se le pone solo
+    Config::SetBase(Config::MAIN_AUTO_DISC_CHANGE, true);
+  }
   std::unique_ptr<DiscIO::Volume> volumen = DiscIO::CreateVolume(s_ruta);
   if (!volumen)
   {
@@ -584,18 +626,53 @@ EMSCRIPTEN_KEEPALIVE int gc_arrancar(const char* ruta)
   s_id = volumen->GetGameID();
   Anotar("[puchi] disco " + s_id);
   // El ejecutable principal, para traducirlo a WebAssembly (lo hace la app en el hilo del motor)
-  const auto off = DiscIO::GetBootDOLOffset(*volumen, DiscIO::PARTITION_NONE);
-  if (off)
+  LeerDol(*volumen);
+  return 0;
+}
+
+// Varios discos (v0.175.0)
+EMSCRIPTEN_KEEPALIVE int gc_discos()
+{
+  return static_cast<int>(s_discos.size());
+}
+
+// El disco puesto o el que está entrando, desde 0
+EMSCRIPTEN_KEEPALIVE int gc_disco_puesto()
+{
+  if (s_discos.size() < 2 || !s_arrancado || s_terminado)
+    return 0;
+  const std::string ruta = Core::System::GetInstance().GetDVDInterface().PuchiDiscoPuesto();
+  for (std::size_t i = 0; i < s_discos.size(); i++)
   {
-    const auto tam = DiscIO::GetBootDOLSize(*volumen, DiscIO::PARTITION_NONE, *off);
-    if (tam && *tam < 0x2000000)
-    {
-      Puchi::g_dol.resize(*tam);
-      if (!volumen->Read(*off, *tam, Puchi::g_dol.data(), DiscIO::PARTITION_NONE))
-        Puchi::g_dol.clear();
-    }
+    if (s_discos[i] == ruta)
+      return static_cast<int>(i);
   }
   return 0;
+}
+
+// Pone un disco: abriendo la tapa, como en la consola, o al momento (`ya`: antes de cargar un estado). 1 si bien
+EMSCRIPTEN_KEEPALIVE int gc_disco_poner(int i, int ya)
+{
+  if (!s_arrancado || s_terminado || i < 0 || i >= static_cast<int>(s_discos.size()))
+    return 0;
+  auto& system = Core::System::GetInstance();
+  auto& di = system.GetDVDInterface();
+  if (ya)
+    return di.PuchiPonerDisco(s_discos[i]) ? 1 : 0;
+  di.PuchiCambiarDisco(Core::CPUThreadGuard{system}, s_discos[i]);
+  return 1;
+}
+
+// El ejecutable de otro disco del juego, para el traductor: hay juegos que lo cargan al cambiar. 1 si bien
+EMSCRIPTEN_KEEPALIVE int gc_disco_dol(int i)
+{
+  if (i < 0 || i >= static_cast<int>(s_discos.size()))
+    return 0;
+  const std::unique_ptr<DiscIO::Volume> volumen = DiscIO::CreateVolume(s_discos[i]);
+  if (!volumen)
+    return 0;
+  LeerDol(*volumen);
+  return Puchi::g_dol.empty() ? 0 : 1;
 }
 
 // Un campo de vídeo; el primero arranca la consola. 0 si bien.
@@ -825,6 +902,13 @@ EMSCRIPTEN_KEEPALIVE int gc_estado_cargar(const char* ruta)
     datos.resize(f.GetSize());
     if (!f.ReadBytes(datos.data(), datos.size()))
       return 2;
+  }
+  // Con la tapa abierta (a mitad de un cambio de disco), el estado se encontraría la unidad vacía (v0.175.0)
+  if (s_discos.size() > 1)
+  {
+    auto& di = Core::System::GetInstance().GetDVDInterface();
+    if (!di.IsDiscInside())
+      di.PuchiPonerDisco(di.PuchiDiscoPuesto());
   }
   bool bien;
   {

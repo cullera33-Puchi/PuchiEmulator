@@ -8894,8 +8894,9 @@ test('alrededor del núcleo (v0.138.0): sonido por la memoria compartida, sin pe
   await page.waitForTimeout(3000)
   const despues = await leer()
   const en3s = (que: string) => (despues[que] ?? 0) - (antes[que] ?? 0)
-  // El juego sigue y la página lo enseña sin pedir refrescos: antes, uno por cada refresco de la pantalla (180)
-  expect(en3s('refrescos')).toBeLessThan(10)
+  // El juego sigue y la página lo enseña sin pedir refrescos: antes, uno por cada refresco de la pantalla (180). Solo dos cada
+  // medio segundo, para saber si la pantalla va a 60 o a 120 (v0.175.0)
+  expect(en3s('refrescos')).toBeLessThan(18)
   // El mando, unas 120 veces por segundo, y de cada lectura sus dos listas una sola vez (antes, más de 40)
   expect(en3s('lecturas')).toBeGreaterThan(150)
   expect(en3s('listas')).toBe(en3s('lecturas') * 2)
@@ -9623,6 +9624,82 @@ test('GameCube: un juego que vacía la caché de los 4 GB de direcciones al arra
   const cerca = (a: number[], b: number[]) => a.every((v, i) => Math.abs(v - b[i]) <= 30)
   await expect.poll(async () => cerca(await punto(550, 462), [40, 200, 41]), { timeout: 40_000 }).toBe(true)
   expect(await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')).not.toContain('El emulador ha fallado')
+})
+
+test('GameCube: los dos discos de un juego van juntos, se cambian y cada guardado recuerda el suyo (v0.175.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(150_000)
+  await page.goto('/')
+  // Los nombres no dicen qué disco es cada uno: lo dice la cabecera
+  await selector(page).setInputFiles([
+    { name: 'segundo.iso', mimeType: 'application/octet-stream', buffer: readFileSync(rom('prueba-gc-disco2.iso')) },
+    { name: 'Pareja.iso', mimeType: 'application/octet-stream', buffer: readFileSync(rom('prueba-gc-disco1.iso')) },
+  ])
+  await expect(page.getByText('Juego añadido a GameCube')).toBeVisible({ timeout: 20_000 })
+  await entrar(page, 'GameCube')
+  await expect(page.getByRole('button', { name: /^Pareja, GameCube/ })).toHaveCount(1)
+  await expect(page.getByRole('button', { name: /^segundo, GameCube/ })).toHaveCount(0)
+  // El cuadro de abajo: azul con el disco 1, verde con el 2, rojo con la tapa abierta. Lo lee del propio disco
+  const cuadro = () =>
+    page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => {
+      const t = document.createElement('canvas')
+      t.width = c.width
+      t.height = c.height
+      const g = t.getContext('2d')!
+      g.drawImage(c, 0, 0)
+      const [r, v, a] = g.getImageData(Math.floor((c.width * 550) / 640), Math.floor((c.height * 462) / 480), 1, 1).data
+      return a > 180 && v < 120 ? 'disco 1' : v > 160 && a < 80 ? 'disco 2' : r > 180 && v < 80 ? 'abierta' : `${r},${v},${a}`
+    })
+  const puesto = (que: string) => expect.poll(cuadro, { timeout: 30_000 }).toBe(que)
+  const abrir = async () => {
+    await page.getByRole('button', { name: /^Pareja, GameCube/ }).first().click()
+    await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 90_000 })
+  }
+  await abrir()
+  await puesto('disco 1')
+  // A mano, desde el menú
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: /^Disco 1 de 2/ }).click()
+  await page.getByRole('radio', { name: 'Disco 2' }).click()
+  await expect(page.getByText('Disco 2 puesto')).toBeVisible()
+  await page.getByRole('button', { name: 'Seguir jugando' }).click()
+  await puesto('disco 2')
+  await page.getByRole('button', { name: 'Guardar rápido', exact: true }).click()
+  await expect(page.getByText('Guardado rápido', { exact: true })).toBeVisible({ timeout: 20_000 })
+  // El juego pide el otro (Y): se pone solo, y el menú lo sabe
+  await page.keyboard.press('KeyA', { delay: 200 })
+  await puesto('disco 1')
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await expect(page.getByRole('button', { name: /^Disco 1 de 2/ })).toBeVisible()
+  await page.getByRole('button', { name: 'Seguir jugando' }).click()
+  // El guardado es del disco 2, y «Deshacer» vuelve al 1. El juego lee cada disco: con otro puesto saldría gris al pedirlo
+  await page.getByRole('button', { name: 'Cargar rápido', exact: true }).click()
+  await expect(page.getByText('Guardado rápido cargado')).toBeVisible({ timeout: 20_000 })
+  await puesto('disco 2')
+  await page.getByRole('button', { name: 'Deshacer' }).click()
+  await puesto('disco 1')
+  await page.getByRole('button', { name: 'Cargar rápido', exact: true }).click()
+  await puesto('disco 2')
+  // Al seguir donde se dejó, el disco 2; desde el principio, el 1
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: 'Salir a la biblioteca' }).click()
+  await expect(page.getByTestId('biblioteca')).toBeVisible({ timeout: 20_000 })
+  await abrir()
+  await puesto('disco 2')
+  await page.keyboard.press('KeyA', { delay: 200 })
+  await puesto('disco 1')
+  await page.keyboard.press('KeyA', { delay: 200 })
+  await puesto('disco 2')
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await expect(page.getByRole('button', { name: /^Disco 2 de 2/ })).toBeVisible()
+  await page.getByRole('button', { name: 'Salir a la biblioteca' }).click()
+  await page.getByRole('button', { name: /Opciones de Pareja/ }).click()
+  await page.getByRole('button', { name: /^(Jugar|Arrancar el juego desde el principio)$/ }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 90_000 })
+  await puesto('disco 1')
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await expect(page.getByRole('button', { name: /^Disco 1 de 2/ })).toBeVisible()
+  expect(await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')).not.toMatch(/El emulador ha fallado|No se pudo/)
 })
 
 test('GameCube: un juego que cambia su propio código al arrancar también se traduce, con el código de la memoria (v0.81.16)', async ({ page, browserName }) => {
