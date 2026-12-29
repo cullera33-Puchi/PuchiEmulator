@@ -4,6 +4,8 @@
 #define GL_GLEXT_PROTOTYPES
 #include "gl_web.h"
 
+#include <tuple>
+#include <set>
 #include <GLES3/gl3.h>
 #include <GLES2/gl2ext.h>
 #include <emscripten.h>
@@ -74,6 +76,7 @@ GLint vista[4] = { 0, 0, 0, 0 }, recorte[4] = { 0, 0, 0, 0 };
 GLboolean mascara[4] = { 1, 1, 1, 1 }, mascara_z = 1;
 GLuint fb_a = 0, fb_b = 0; // para copiar y leer texturas
 bool norma16 = false;
+std::unordered_set<GLuint> rellenos; // las profundidades de las escenas que no llevan ninguna: no hay nada que conservar
 
 int hueco(GLenum destino) {
     switch (destino) {
@@ -425,6 +428,7 @@ static void w_BindTexture(GLenum d, GLuint t) {
 static void w_DeleteTextures(GLsizei n, const GLuint *t) {
     for (GLsizei i = 0; i < n; i++) {
         texturas.erase(t[i]);
+        rellenos.erase(t[i]);
         for (auto &u : puestas)
             for (GLuint &p : u)
                 if (p == t[i])
@@ -438,7 +442,69 @@ static void w_BindSampler(GLuint u, GLuint s) {
         glBindSampler(u, s);
     }
 }
+// WebGL no dibuja en una imagen y una profundidad de tamaños distintos, que en la consola son normales (una imagen
+// pequeña con la profundidad de la pantalla). Ese marco lleva una profundidad propia del tamaño de la imagen: la del juego
+// se copia en ella al empezar a dibujar y vuelve al acabar
+struct Marco {
+    GLuint imagen = 0, fondo = 0, propia = 0;
+    GLsizei ancho = 0, alto = 0;
+    GLenum interno = 0;
+};
+static std::unordered_map<GLuint, Marco> marcos;
+void pv_gl_relleno(GLuint t) { rellenos.insert(t); }
+static void w_CopyImageSubData(GLuint o, GLenum, GLint no, GLint xo, GLint yo, GLint, GLuint s, GLenum, GLint ns, GLint xs, GLint ys, GLint, GLsizei a, GLsizei h, GLsizei);
+
+static void copia_fondo(GLuint de, GLuint a) {
+    const Textura &x = texturas[de], &y = texturas[a];
+    w_CopyImageSubData(de, GL_TEXTURE_2D, 0, 0, 0, 0, a, GL_TEXTURE_2D, 0, 0, 0, 0, std::min(x.ancho, y.ancho), std::min(x.alto, y.alto), 1);
+}
+static void deja_marco(GLuint f) {
+    const auto m = marcos.find(f);
+    if (m != marcos.end() && m->second.propia && !rellenos.contains(m->second.fondo))
+        copia_fondo(m->second.propia, m->second.fondo);
+}
+// Con el marco ya puesto para dibujar
+static void toma_marco(GLuint f) {
+    const auto it = marcos.find(f);
+    if (it == marcos.end() || !it->second.imagen || !it->second.fondo)
+        return;
+    Marco &m = it->second;
+    const Textura ti = texturas[m.imagen], tf = texturas[m.fondo];
+    const bool cuadra = ti.ancho == tf.ancho && ti.alto == tf.alto;
+    if (cuadra && !m.propia)
+        return;
+    if (cuadra || m.ancho != ti.ancho || m.alto != ti.alto || m.interno != tf.interno) {
+        if (m.propia) {
+            texturas.erase(m.propia);
+            glDeleteTextures(1, &m.propia);
+            m.propia = 0;
+        }
+        if (!cuadra) {
+            avisa("imagen y profundidad de tamaños distintos", (ti.ancho << 16) | ti.alto);
+            avisa("  la profundidad", (tf.ancho << 16) | tf.alto);
+            m.ancho = ti.ancho;
+            m.alto = ti.alto;
+            m.interno = tf.interno;
+            glGenTextures(1, &m.propia);
+            glBindTexture(GL_TEXTURE_2D, m.propia);
+            glTexStorage2D(GL_TEXTURE_2D, 1, m.interno, m.ancho, m.alto);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            glBindTexture(GL_TEXTURE_2D, puestas[unidad][0]);
+            Textura &tp = texturas[m.propia];
+            tp.destino = GL_TEXTURE_2D;
+            tp.interno = m.interno;
+            tp.ancho = m.ancho;
+            tp.alto = m.alto;
+        }
+        glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, cuadra ? m.fondo : m.propia, 0);
+    }
+    if (!cuadra && !rellenos.contains(m.fondo))
+        copia_fondo(m.fondo, m.propia);
+}
+
 static void w_BindFramebuffer(GLenum d, GLuint f) {
+    const GLuint antes = fb_dibujo;
     if (d == GL_FRAMEBUFFER) {
         if (fb_dibujo == f && fb_lectura == f)
             return;
@@ -449,7 +515,11 @@ static void w_BindFramebuffer(GLenum d, GLuint f) {
             return;
         p = f;
     }
+    if (antes != fb_dibujo)
+        deja_marco(antes);
     glBindFramebuffer(d, f);
+    if (antes != fb_dibujo)
+        toma_marco(f);
 }
 static void w_DeleteFramebuffers(GLsizei n, const GLuint *f) {
     for (GLsizei i = 0; i < n; i++) {
@@ -457,6 +527,14 @@ static void w_DeleteFramebuffers(GLsizei n, const GLuint *f) {
             fb_dibujo = 0;
         if (fb_lectura == f[i])
             fb_lectura = 0;
+        const auto m = marcos.find(f[i]);
+        if (m != marcos.end()) {
+            if (m->second.propia) {
+                texturas.erase(m->second.propia);
+                glDeleteTextures(1, &m->second.propia);
+            }
+            marcos.erase(m);
+        }
     }
     glDeleteFramebuffers(n, f);
 }
@@ -978,7 +1056,17 @@ static void w_ClearTexImage(GLuint t, GLint nivel, GLenum formato, GLenum tipo, 
     const Textura &x = texturas[t];
     w_ClearTexSubImage(t, nivel, 0, 0, 0, std::max(1, x.ancho >> nivel), std::max(1, x.alto >> nivel), 1, formato, tipo, dato);
 }
-static void w_FramebufferTexture(GLenum d, GLenum pieza, GLuint t, GLint nivel) { glFramebufferTexture2D(d, pieza, GL_TEXTURE_2D, t, nivel); }
+static void w_FramebufferTexture(GLenum d, GLenum pieza, GLuint t, GLint nivel) {
+    glFramebufferTexture2D(d, pieza, GL_TEXTURE_2D, t, nivel);
+    if (d != GL_FRAMEBUFFER || !fb_dibujo)
+        return;
+    Marco &m = marcos[fb_dibujo];
+    if (pieza == GL_DEPTH_STENCIL_ATTACHMENT) {
+        m.fondo = t;
+        toma_marco(fb_dibujo);
+    } else
+        m.imagen = t;
+}
 
 // ------------------------------------------------------------------ sombreadores
 static bool letra(char c) { return isalnum(static_cast<unsigned char>(c)) || c == '_'; }
@@ -1069,6 +1157,92 @@ static std::string a_es(std::string f, bool fragmentos, std::string &nota) {
     return cabeza + orden + f;
 }
 
+// Los sombreadores traducidos llevan todos los registros de la consola (más de cien vectores) aunque usen tres. Cada uno
+// que se usa pasa a ser una variable suelta: menos que compilar y nada que poner a cero en cada punto
+static std::string suelta_registros(std::string f) {
+    if (f.find("// Shader Name:") == std::string::npos)
+        return f;
+    // Los bucles que ponen a cero las salidas o copian un búfer, desenrollados: sin ellos, todos los índices son números
+    for (size_t i = 0; (i = f.find("    int i", i)) != std::string::npos;) {
+        const size_t igual = f.find(" = 0;\n    while (", i);
+        if (igual == std::string::npos || igual - i > 16) {
+            i += 9;
+            continue;
+        }
+        const std::string v = f.substr(i + 8, igual - i - 8), cabeza = "    int " + v + " = 0;\n    while (" + v + " < ", mitad = ")\n    {\n        ", pie = ";\n        " + v + "++;\n    }\n";
+        char *tras = nullptr;
+        const size_t n = f.compare(i, cabeza.size(), cabeza) ? 0 : strtoul(f.c_str() + i + cabeza.size(), &tras, 10);
+        const size_t cuerpo = tras ? tras - f.c_str() : 0, fin = n ? f.find(pie, cuerpo) : std::string::npos;
+        if (!n || n > 64 || fin == std::string::npos || f.compare(cuerpo, mitad.size(), mitad)) {
+            i += 9;
+            continue;
+        }
+        const std::string linea = f.substr(cuerpo + mitad.size(), fin - cuerpo - mitad.size());
+        std::string todas;
+        bool vale = linea.find('\n') == std::string::npos;
+        for (size_t k = 0; vale && k < n; k++) {
+            std::string l = linea;
+            for (size_t j = 0; vale && (j = l.find("[" + v, j)) != std::string::npos; j++) {
+                const size_t d = j + 1 + v.size();
+                size_t mas = 0, c = d;
+                if (!l.compare(d, 3, " + ")) {
+                    char *z = nullptr;
+                    mas = strtoul(l.c_str() + d + 3, &z, 10);
+                    c = z - l.c_str();
+                }
+                vale = c < l.size() && l[c] == ']';
+                if (vale)
+                    l.replace(j + 1, c - j - 1, std::to_string(k + mas));
+            }
+            todas += "    " + l + ";\n";
+        }
+        if (vale) {
+            f.replace(i, fin + pie.size() - i, todas);
+            i += todas.size();
+        } else
+            i += 9;
+    }
+    const auto letra = [](char c) { return isalnum(static_cast<unsigned char>(c)) || c == '_'; };
+    for (const auto &[tipo, nombre, cero] : { std::tuple{ "vec4", "pa", "vec4(0.0)" }, { "vec4", "sa", "vec4(0.0)" }, { "vec4", "r", "vec4(0.0)" }, { "vec4", "outs", "vec4(0.0)" }, { "vec4", "internals", "vec4(0.0)" }, { "bool", "p", "false" }, { "int", "idx", "0" } }) {
+        const std::string n = nombre, declara = std::string("\n") + tipo + " " + n + "[";
+        const size_t d = f.find(declara);
+        if (d == std::string::npos || f.find(declara, d + 1) != std::string::npos)
+            continue;
+        const size_t fin = f.find(";\n", d);
+        std::set<unsigned long> usados;
+        std::string g = f.substr(0, d + 1), resto;
+        bool vale = true;
+        // Lo de antes de la declaración no los usa
+        for (size_t i = fin + 1; i < f.size() && vale;) {
+            const size_t j = f.find(n, i);
+            if (j == std::string::npos) {
+                resto.append(f, i);
+                break;
+            }
+            resto.append(f, i, j - i);
+            i = j + n.size();
+            if (letra(f[j - 1]) || f[j - 1] == '.' || letra(f[i])) {
+                resto += n;
+                continue;
+            }
+            char *z = nullptr;
+            const unsigned long k = f[i] == '[' && isdigit(static_cast<unsigned char>(f[i + 1])) ? strtoul(f.c_str() + i + 1, &z, 10) : 0;
+            vale = z && *z == ']';
+            if (vale) {
+                usados.insert(k);
+                resto += "pv_" + n + "_" + std::to_string(k);
+                i = z - f.c_str() + 1;
+            }
+        }
+        if (!vale)
+            continue;
+        for (const unsigned long k : usados)
+            g += std::string(tipo) + " pv_" + n + "_" + std::to_string(k) + " = " + cero + ";\n";
+        f = g + resto.substr(resto.starts_with("\n") ? 1 : 0);
+    }
+    return f;
+}
+
 static std::unordered_map<GLuint, GLenum> tipos;
 static std::unordered_map<GLuint, std::string> fuentes;
 static GLuint w_CreateShader(GLenum t) {
@@ -1088,7 +1262,7 @@ static void w_ShaderSource(GLuint s, GLsizei n, const GLchar *const *t, const GL
     // «//pv s nombre unidad» y «//pv b nombre bloque», de quien ha generado el sombreador
     for (size_t i = 0; (i = f.find("//pv ", i)) != std::string::npos; i += 5)
         nota += f.substr(i + 5, f.find('\n', i) - i - 5) + "\n";
-    f = a_es(std::move(f), tipos[s] == GL_FRAGMENT_SHADER, nota);
+    f = suelta_registros(a_es(std::move(f), tipos[s] == GL_FRAGMENT_SHADER, nota));
     notas[s] = nota;
     fuentes[s] = f;
     const char *p = f.c_str();

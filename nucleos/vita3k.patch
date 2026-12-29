@@ -11,6 +11,314 @@ index cc476dad..ca39adaa 100644
      fs::path portable_path = "";
      auto APPIMAGE = getenv("APPIMAGE"); // Used in AppImage
      if (APPIMAGE) {
+diff --git a/vita3k/codec/include/codec/mp4.h b/vita3k/codec/include/codec/mp4.h
+new file mode 100644
+index 00000000..b972ffe1
+--- /dev/null
++++ b/vita3k/codec/include/codec/mp4.h
+@@ -0,0 +1,65 @@
++// Vita3K emulator project
++// Copyright (C) 2026 Vita3K team
++//
++// This program is free software; you can redistribute it and/or modify
++// it under the terms of the GNU General Public License as published by
++// the Free Software Foundation; either version 2 of the License, or
++// (at your option) any later version.
++
++#pragma once
++
++#include <cstdint>
++#include <functional>
++#include <memory>
++#include <vector>
++
++struct AVBSFContext;
++struct AVFormatContext;
++struct AVIOContext;
++struct AVPacket;
++
++// Splits an MP4 file into the access units the console's decoders take: H.264 with start codes and its
++// parameter sets, and raw AAC.
++class Mp4Demuxer {
++public:
++    enum class Kind { Video,
++        Audio,
++        Other };
++    struct Stream {
++        Kind kind = Kind::Other;
++        uint32_t width = 0, height = 0, profile = 0, level = 0, ref_frames = 0;
++        uint32_t channels = 0, sample_rate = 0;
++        uint64_t duration_us = 0;
++        char language[4] = {};
++        bool enabled = false;
++    };
++    struct Unit {
++        uint32_t stream = 0;
++        uint64_t pts = 0, dts = 0; // 90 kHz
++        bool key = false;
++        std::vector<uint8_t> data;
++    };
++    // Reads up to size bytes at offset, and returns how many
++    using Read = std::function<int(uint8_t *data, int size, int64_t offset)>;
++
++    Mp4Demuxer(Read read, int64_t size);
++    ~Mp4Demuxer();
++    bool open();
++    // The next unit of the enabled streams in file order, or false at the end
++    bool next(Unit &unit);
++    void seek(uint64_t pts);
++
++    std::vector<Stream> streams;
++    uint64_t duration_us = 0;
++
++private:
++    static int read_callback(void *self, uint8_t *data, int size);
++    static int64_t seek_callback(void *self, int64_t offset, int whence);
++
++    Read read;
++    int64_t size, position = 0;
++    AVIOContext *io = nullptr;
++    AVFormatContext *format = nullptr;
++    AVPacket *packet = nullptr;
++    std::vector<AVBSFContext *> filters;
++};
+diff --git a/vita3k/codec/src/mp4.cpp b/vita3k/codec/src/mp4.cpp
+new file mode 100644
+index 00000000..50116a4b
+--- /dev/null
++++ b/vita3k/codec/src/mp4.cpp
+@@ -0,0 +1,231 @@
++// Vita3K emulator project
++// Copyright (C) 2026 Vita3K team
++//
++// This program is free software; you can redistribute it and/or modify
++// it under the terms of the GNU General Public License as published by
++// the Free Software Foundation; either version 2 of the License, or
++// (at your option) any later version.
++
++#include <codec/mp4.h>
++#include <codec/state.h>
++
++extern "C" {
++#include <libavcodec/avcodec.h>
++#include <libavcodec/bsf.h>
++#include <libavformat/avformat.h>
++}
++
++#include <util/log.h>
++
++#include <algorithm>
++#include <cstring>
++
++namespace {
++
++// The bits of an H.264 parameter set, without its emulation prevention bytes
++class Bits {
++public:
++    Bits(const uint8_t *data, size_t size) {
++        for (size_t i = 0; i < size; i++) {
++            if (i >= 2 && data[i] == 3 && data[i - 1] == 0 && data[i - 2] == 0)
++                continue;
++            bytes.push_back(data[i]);
++        }
++    }
++    uint32_t bit() {
++        const uint32_t value = position / 8 < bytes.size() ? (bytes[position / 8] >> (7 - position % 8)) & 1 : 0;
++        position++;
++        return value;
++    }
++    uint32_t bits(int n) {
++        uint32_t value = 0;
++        while (n--)
++            value = value << 1 | bit();
++        return value;
++    }
++    uint32_t ue() {
++        int zeros = 0;
++        while (zeros < 32 && !bit())
++            zeros++;
++        return zeros >= 32 ? 0 : (1u << zeros) - 1 + bits(zeros);
++    }
++    int32_t se() {
++        const uint32_t value = ue();
++        return value & 1 ? static_cast<int32_t>((value + 1) / 2) : -static_cast<int32_t>(value / 2);
++    }
++
++private:
++    std::vector<uint8_t> bytes;
++    size_t position = 0;
++};
++
++// max_num_ref_frames of the first sequence parameter set in an avcC box
++uint32_t reference_frames(const uint8_t *box, int size) {
++    if (!box || size < 8 || box[0] != 1 || !(box[5] & 31))
++        return 0;
++    const size_t length = box[6] << 8 | box[7];
++    if (length < 4 || length + 8 > static_cast<size_t>(size))
++        return 0;
++    Bits b(box + 9, length - 1);
++    const uint32_t profile = b.bits(8);
++    b.bits(16);
++    b.ue();
++    if (profile >= 100 || profile == 44) {
++        const uint32_t chroma = b.ue();
++        if (chroma == 3)
++            b.bit();
++        b.ue();
++        b.ue();
++        b.bit();
++        if (b.bit()) {
++            for (int i = 0; i < (chroma == 3 ? 12 : 8); i++) {
++                if (!b.bit())
++                    continue;
++                int last = 8, next = 8;
++                for (int j = 0; j < (i < 6 ? 16 : 64); j++) {
++                    if (next)
++                        next = (last + b.se() + 256) % 256;
++                    last = next ? next : last;
++                }
++            }
++        }
++    }
++    b.ue();
++    const uint32_t order = b.ue();
++    if (order == 0) {
++        b.ue();
++    } else if (order == 1) {
++        b.bit();
++        b.se();
++        b.se();
++        for (uint32_t n = std::min(b.ue(), 255u); n; n--)
++            b.se();
++    }
++    return b.ue();
++}
++
++} // namespace
++
++Mp4Demuxer::Mp4Demuxer(Read read, int64_t size)
++    : read(std::move(read))
++    , size(size) {}
++
++Mp4Demuxer::~Mp4Demuxer() {
++    for (AVBSFContext *&filter : filters)
++        av_bsf_free(&filter);
++    av_packet_free(&packet);
++    avformat_close_input(&format);
++    if (io) {
++        av_freep(&io->buffer);
++        avio_context_free(&io);
++    }
++}
++
++int Mp4Demuxer::read_callback(void *self, uint8_t *data, int size) {
++    auto &demuxer = *static_cast<Mp4Demuxer *>(self);
++    const int64_t left = demuxer.size - demuxer.position;
++    const int got = left > 0 ? demuxer.read(data, static_cast<int>(std::min<int64_t>(size, left)), demuxer.position) : 0;
++    if (got <= 0)
++        return AVERROR_EOF;
++    demuxer.position += got;
++    return got;
++}
++
++int64_t Mp4Demuxer::seek_callback(void *self, int64_t offset, int whence) {
++    auto &demuxer = *static_cast<Mp4Demuxer *>(self);
++    if (whence & AVSEEK_SIZE)
++        return demuxer.size;
++    const int64_t base = whence == SEEK_CUR ? demuxer.position : whence == SEEK_END ? demuxer.size : 0;
++    if (base + offset < 0)
++        return AVERROR(EINVAL);
++    return demuxer.position = base + offset;
++}
++
++bool Mp4Demuxer::open() {
++    constexpr int BUFFER = 256 * 1024;
++    auto *const buffer = static_cast<uint8_t *>(av_malloc(BUFFER));
++    io = avio_alloc_context(buffer, BUFFER, 0, this, read_callback, nullptr, seek_callback);
++    format = avformat_alloc_context();
++    format->pb = io;
++    format->flags |= AVFMT_FLAG_CUSTOM_IO;
++    int error = avformat_open_input(&format, nullptr, av_find_input_format("mov"), nullptr);
++    if (error < 0) {
++        LOG_ERROR("The MP4 file can't be opened: {}", codec_error_name(error));
++        return false;
++    }
++    packet = av_packet_alloc();
++    duration_us = format->duration > 0 ? format->duration : 0;
++    for (unsigned i = 0; i < format->nb_streams; i++) {
++        const AVStream *const source = format->streams[i];
++        const AVCodecParameters *const codec = source->codecpar;
++        Stream stream;
++        AVBSFContext *filter = nullptr;
++        if (codec->codec_id == AV_CODEC_ID_H264) {
++            const AVBitStreamFilter *const annexb = av_bsf_get_by_name("h264_mp4toannexb");
++            if (annexb && av_bsf_alloc(annexb, &filter) >= 0) {
++                avcodec_parameters_copy(filter->par_in, codec);
++                filter->time_base_in = source->time_base;
++                if (av_bsf_init(filter) < 0)
++                    av_bsf_free(&filter);
++            }
++            stream.kind = filter ? Kind::Video : Kind::Other;
++            stream.width = codec->width;
++            stream.height = codec->height;
++            // The box says the profile and the level, which the demuxer leaves to the decoder
++            if (codec->extradata_size > 3) {
++                stream.profile = codec->extradata[1];
++                stream.level = codec->extradata[3];
++            }
++            stream.ref_frames = std::max(1u, reference_frames(codec->extradata, codec->extradata_size));
++        } else if (codec->codec_id == AV_CODEC_ID_AAC) {
++            stream.kind = Kind::Audio;
++            stream.channels = codec->ch_layout.nb_channels;
++            stream.sample_rate = codec->sample_rate;
++        }
++        if (source->duration > 0)
++            stream.duration_us = av_rescale_q(source->duration, source->time_base, AVRational{ 1, 1000000 });
++        // The format has its own duration only after avformat_find_stream_info, which would decode the first frames
++        duration_us = std::max(duration_us, stream.duration_us);
++        if (const AVDictionaryEntry *const language = av_dict_get(source->metadata, "language", nullptr, 0))
++            std::strncpy(stream.language, language->value, sizeof(stream.language) - 1);
++        streams.push_back(stream);
++        filters.push_back(filter);
++    }
++    return !streams.empty();
++}
++
++bool Mp4Demuxer::next(Unit &unit) {
++    while (true) {
++        const int error = av_read_frame(format, packet);
++        if (error < 0) {
++            if (error != AVERROR_EOF)
++                LOG_ERROR("The MP4 file can't be read: {}", codec_error_name(error));
++            return false;
++        }
++        const uint32_t index = packet->stream_index;
++        if (index >= streams.size() || !streams[index].enabled || streams[index].kind == Kind::Other) {
++            av_packet_unref(packet);
++            continue;
++        }
++        if (filters[index] && (av_bsf_send_packet(filters[index], packet) < 0 || av_bsf_receive_packet(filters[index], packet) < 0)) {
++            av_packet_unref(packet);
++            continue;
++        }
++        const AVRational clock{ 1, 90000 };
++        const auto scaled = [&](int64_t time) { return static_cast<uint64_t>(std::max<int64_t>(av_rescale_q(time, format->streams[index]->time_base, clock), 0)); };
++        unit.stream = index;
++        unit.dts = packet->dts == AV_NOPTS_VALUE ? 0 : scaled(packet->dts);
++        unit.pts = packet->pts == AV_NOPTS_VALUE ? unit.dts : scaled(packet->pts);
++        unit.key = packet->flags & AV_PKT_FLAG_KEY;
++        unit.data.assign(packet->data, packet->data + packet->size);
++        av_packet_unref(packet);
++        return true;
++    }
++}
++
++void Mp4Demuxer::seek(uint64_t pts) {
++    av_seek_frame(format, -1, static_cast<int64_t>(pts * 100 / 9), AVSEEK_FLAG_BACKWARD);
++    for (AVBSFContext *const filter : filters)
++        if (filter)
++            av_bsf_flush(filter);
++}
 diff --git a/vita3k/codec/src/player.cpp b/vita3k/codec/src/player.cpp
 index 68a0d36e..10d00c92 100644
 --- a/vita3k/codec/src/player.cpp
@@ -228,6 +536,29 @@ index 386eb318..809325bb 100644
      }
  
      bool is_programmable_blending_need_to_bind_color_attachment() const {
+diff --git a/vita3k/gxm/include/gxm/types.h b/vita3k/gxm/include/gxm/types.h
+index 8bc368ed..0747ad21 100644
+--- a/vita3k/gxm/include/gxm/types.h
++++ b/vita3k/gxm/include/gxm/types.h
+@@ -1376,6 +1376,8 @@ enum SceGxmProgramFlags : uint32_t {
+     SCE_GXM_PROGRAM_FLAG_OUTPUT_UNDEFINED = 1 << 16,
+     SCE_GXM_PROGRAM_FLAG_INDEX_USED = 1 << 17,
+     SCE_GXM_PROGRAM_FLAG_INSTANCE_USED = 1 << 18,
++    /// Not from the console: the last instruction only blends with the color of the surface, which the renderer does
++    SCE_GXM_PROGRAM_FLAG_HOST_BLEND = 1 << 30,
+ };
+ 
+ struct SceGxmUniformBufferInfo {
+@@ -1480,6 +1482,9 @@ struct SceGxmProgram {
+     bool is_native_color() const {
+         return (program_flags & SCE_GXM_PROGRAM_FLAG_NATIVECOLOR_USED);
+     }
++    bool is_host_blend() const {
++        return (program_flags & SCE_GXM_PROGRAM_FLAG_HOST_BLEND);
++    }
+     bool is_frag_color_used() const {
+         return (program_flags & SCE_GXM_PROGRAM_FLAG_FRAGCOLOR_USED);
+     }
 diff --git a/vita3k/io/src/io.cpp b/vita3k/io/src/io.cpp
 index e0160d8d..bf4651c2 100644
 --- a/vita3k/io/src/io.cpp
@@ -270,6 +601,46 @@ index 44389fef..34fc6135 100644
  
  enum class PhyMemPart {
      Game,
+diff --git a/vita3k/kernel/src/load_self.cpp b/vita3k/kernel/src/load_self.cpp
+index 8b80ad76..9c1396cf 100644
+--- a/vita3k/kernel/src/load_self.cpp
++++ b/vita3k/kernel/src/load_self.cpp
+@@ -231,8 +231,26 @@ static void link_stub(KernelState &kernel, MemState &mem, uint32_t nid, FuncBind
+ 
+ // Gives each function stub the HLE form until the start links it, and relocates the uses of the
+ // stubs' addresses
++// Some dumps route a few calls to a helper module of theirs: the stub jumps through a pointer that the helper
++// fills, and the import's entry points to another function's stub. Without the helper the call would jump to
++// address 0, so the import gets its own stub back.
++static void restore_redirected_import(const ImportEntry &import, size_t i, MemState &mem) {
++    constexpr uint32_t STUB_SIZE = 4 * sizeof(uint32_t);
++    constexpr uint32_t LDR_IP_IP = 0xE59CC000, BX_IP = 0xE12FFF1C;
++    const Address own = import.func_entries[0].address() + static_cast<uint32_t>(i) * STUB_SIZE;
++    if (i == 0 || import.func_entries[i].address() == own)
++        return;
++    const Ptr<uint32_t> stub(own);
++    if (!stub.valid(mem) || stub.get(mem)[2] != LDR_IP_IP || stub.get(mem)[3] != BX_IP)
++        return;
++    LOG_INFO("Import {} goes back to its own stub at {}", import_name(import.func_nids[i]), log_hex(own));
++    stub.get(mem)[3] = 0; // no table of references
++    const_cast<Ptr<uint32_t> &>(import.func_entries[i]) = stub;
++}
++
+ static bool load_func_imports(const ImportEntry &import, const SegmentInfosForReloc &segments, KernelState &kernel, MemState &mem) {
+     for (size_t i = 0; i < import.func_count; ++i) {
++        restore_redirected_import(import, i, mem);
+         const uint32_t nid = import.func_nids[i];
+         const Ptr<uint32_t> entry = import.func_entries[i];
+ 
+@@ -603,7 +621,7 @@ SceUID load_self(KernelState &kernel, MemState &mem, const void *self, const std
+         }
+ 
+         if (self_path == "app0:sce_module/steroid.suprx") {
+-            LOG_CRITICAL("You're trying to load a vitamin dump. It is not supported.");
++            LOG_WARN("The dump's helper module isn't loaded: its redirected imports are restored instead");
+             return -1;
+         }
+     }
 diff --git a/vita3k/kernel/src/memory.cpp b/vita3k/kernel/src/memory.cpp
 index 8dd69763..d16786f0 100644
 --- a/vita3k/kernel/src/memory.cpp
@@ -347,6 +718,1218 @@ index 82344078..54f90540 100644
  using Address = uint32_t;
  using ProtectCallback = std::function<bool(Address, bool)>;
  // Called after the page was unprotected and without any lock of the memory state held, so it may wait
+diff --git a/vita3k/module/include/module/read_arg.h b/vita3k/module/include/module/read_arg.h
+index 0f749935..99815667 100644
+--- a/vita3k/module/include/module/read_arg.h
++++ b/vita3k/module/include/module/read_arg.h
+@@ -17,6 +17,9 @@
+ 
+ #pragma once
+ 
++#include <bit>
++#include <type_traits>
++
+ #include "args_layout.h"
+ 
+ #include <cpu/state.h>
+@@ -32,7 +35,11 @@ T read(CPUState &cpu, const ArgLayout &arg, const MemState &mem) {
+             static_assert(sizeof(T) == 8);
+             const uint64_t lo = cpu.get_reg(arg.offset);
+             const uint64_t hi = cpu.get_reg(arg.offset + 1);
+-            return static_cast<T>(lo | (hi << 32));
++            // The register pair holds the bits of a double, not its integer value
++            if constexpr (std::is_floating_point_v<T>)
++                return std::bit_cast<T>(lo | (hi << 32));
++            else
++                return static_cast<T>(lo | (hi << 32));
+         }
+     case ArgLocation::stack:
+         return *Ptr<T>(static_cast<Address>(cpu.get_sp() + arg.offset)).get(mem);
+diff --git a/vita3k/module/include/module/vargs.h b/vita3k/module/include/module/vargs.h
+index 47a7e63a..d402300c 100644
+--- a/vita3k/module/include/module/vargs.h
++++ b/vita3k/module/include/module/vargs.h
+@@ -49,6 +49,8 @@ public:
+ 
+             return read<T>(cpu, currentLayout, mem);
+         } else {
++            if constexpr (sizeof(T) == 8)
++                currentVaList = (currentVaList + 7) & ~7u; // AAPCS: 64-bit arguments are 8-byte aligned
+             const auto out = *Ptr<T>(currentVaList).get(mem);
+             currentVaList += sizeof(T);
+             return out;
+diff --git a/vita3k/modules/SceLibc/SceLibc.cpp b/vita3k/modules/SceLibc/SceLibc.cpp
+index bc20d7e6..634b0011 100644
+--- a/vita3k/modules/SceLibc/SceLibc.cpp
++++ b/vita3k/modules/SceLibc/SceLibc.cpp
+@@ -29,13 +29,190 @@
+ #include <dlmalloc.h>
+ #include <v3kprintf.h>
+ 
++#include <algorithm>
+ #include <atomic>
++#include <cctype>
++#include <cstdint>
++#include <cstring>
++#include <string>
+ #include <cstdio>
+ #include <cstdlib>
+ #include <thread>
+ 
+ TRACY_MODULE_NAME(SceLibc);
+ 
++static Address guest_address(const MemState &mem, const char *base, Address guest_base, const char *at) {
++    return at ? guest_base + static_cast<Address>(at - base) : 0;
++}
++
++static void write_end(const MemState &mem, Ptr<uint32_t> end, Address str, const char *host, const char *host_end) {
++    if (end)
++        *end.get(mem) = guest_address(mem, host, str, host_end);
++}
++
++// The host's long is 64 bits on some systems, the guest's is always 32
++static int parse_long(const MemState &mem, Ptr<const char> str, Ptr<uint32_t> end, int base) {
++    const char *host = str.get(mem);
++    char *host_end = nullptr;
++    const long long value = std::strtoll(host, &host_end, base);
++    write_end(mem, end, str.address(), host, host_end);
++    return static_cast<int>(std::clamp<long long>(value, INT32_MIN, INT32_MAX));
++}
++
++static uint32_t parse_ulong(const MemState &mem, Ptr<const char> str, Ptr<uint32_t> end, int base) {
++    const char *host = str.get(mem);
++    char *host_end = nullptr;
++    const long long value = std::strtoll(host, &host_end, base);
++    write_end(mem, end, str.address(), host, host_end);
++    return value > UINT32_MAX || value < -static_cast<long long>(UINT32_MAX) ? UINT32_MAX : static_cast<uint32_t>(value);
++}
++
++// A scan of the format's conversions one by one, since the guest's arguments can't go to the host's sscanf
++static int scan_string(const char *const input, const char *format, CPUState &cpu, MemState &mem, module::vargs args) {
++    const char *in = input;
++    int assigned = 0;
++    const auto skip_spaces = [&] { while (std::isspace(static_cast<unsigned char>(*in))) in++; };
++    for (; *format; format++) {
++        if (std::isspace(static_cast<unsigned char>(*format))) {
++            skip_spaces();
++            continue;
++        }
++        if (*format != '%') {
++            if (*in != *format)
++                return *in || assigned ? assigned : -1;
++            in++;
++            continue;
++        }
++        format++;
++        if (*format == '%') {
++            skip_spaces();
++            if (*in != '%')
++                return *in || assigned ? assigned : -1;
++            in++;
++            continue;
++        }
++        const bool store = *format != '*';
++        if (!store)
++            format++;
++        size_t width = 0;
++        while (std::isdigit(static_cast<unsigned char>(*format)))
++            width = width * 10 + (*format++ - '0');
++        int size = 4; // bytes of an integer
++        bool is_long = false;
++        for (;; format++) {
++            if (*format == 'h')
++                size = size == 2 ? 1 : 2;
++            else if (*format == 'l' && !is_long)
++                is_long = true;
++            else if (*format == 'l' || *format == 'j' || *format == 'q' || *format == 'L')
++                size = 8, is_long = true;
++            else if (*format != 'z' && *format != 't')
++                break;
++        }
++        const char conversion = *format;
++        if (!conversion)
++            return assigned;
++        if (conversion != 'c' && conversion != '[' && conversion != 'n')
++            skip_spaces();
++        if (!*in && conversion != 'n')
++            return assigned ? assigned : -1;
++        const auto store_integer = [&](long long value) {
++            void *to = args.next<Ptr<void>>(cpu, mem).get(mem);
++            std::memcpy(to, &value, size);
++        };
++        const std::string field(in, strnlen(in, width ? width : SIZE_MAX / 2));
++        char *end = nullptr;
++        switch (conversion) {
++        case 'd':
++        case 'i':
++        case 'u':
++        case 'x':
++        case 'X':
++        case 'p':
++        case 'o': {
++            const int base = conversion == 'i' ? 0 : conversion == 'o' ? 8 : (conversion == 'd' || conversion == 'u') ? 10 : 16;
++            const long long value = std::strtoll(field.c_str(), &end, base);
++            if (end == field.c_str())
++                return assigned;
++            if (store)
++                store_integer(value), assigned++;
++            in += end - field.c_str();
++            break;
++        }
++        case 'a':
++        case 'e':
++        case 'E':
++        case 'f':
++        case 'g':
++        case 'G': {
++            const double value = std::strtod(field.c_str(), &end);
++            if (end == field.c_str())
++                return assigned;
++            if (store) {
++                const Ptr<void> to = args.next<Ptr<void>>(cpu, mem);
++                if (is_long)
++                    std::memcpy(to.get(mem), &value, sizeof(double));
++                else
++                    *to.cast<float>().get(mem) = static_cast<float>(value);
++                assigned++;
++            }
++            in += end - field.c_str();
++            break;
++        }
++        case 'n':
++            if (store)
++                store_integer(in - input);
++            break;
++        case 'c':
++        case 's':
++        case '[': {
++            bool set[256] = {};
++            if (conversion == '[') {
++                format++;
++                const bool negated = *format == '^';
++                if (negated)
++                    format++;
++                bool first = true;
++                for (; *format && (*format != ']' || first); format++, first = false) {
++                    if (format[1] == '-' && format[2] && format[2] != ']') {
++                        for (int c = static_cast<unsigned char>(format[0]); c <= static_cast<unsigned char>(format[2]); c++)
++                            set[c] = true;
++                        format += 2;
++                    } else {
++                        set[static_cast<unsigned char>(*format)] = true;
++                    }
++                }
++                if (!*format)
++                    return assigned;
++                for (bool &c : set)
++                    c = c != negated;
++            }
++            size_t length = 0;
++            if (conversion == 'c')
++                length = std::min(field.size(), width ? width : 1);
++            else
++                while (length < field.size() && (conversion == '[' ? set[static_cast<unsigned char>(field[length])] : !std::isspace(static_cast<unsigned char>(field[length]))))
++                    length++;
++            if (length == 0 || (conversion == 'c' && width && length < width))
++                return assigned;
++            if (store) {
++                char *to = args.next<Ptr<char>>(cpu, mem).get(mem);
++                std::memcpy(to, in, length);
++                if (conversion != 'c')
++                    to[length] = 0;
++                assigned++;
++            }
++            in += length;
++            break;
++        }
++        default:
++            LOG_WARN("sscanf: unknown conversion {}", conversion);
++            return assigned;
++        }
++    }
++    return assigned;
++}
++
+ EXPORT(int, _Assert) {
+     TRACY_FUNC(_Assert);
+     return UNIMPLEMENTED();
+@@ -131,9 +308,9 @@ EXPORT(int, _Stolx) {
+     return UNIMPLEMENTED();
+ }
+ 
+-EXPORT(int, _Stoul, char *str) {
+-    TRACY_FUNC(_Stoul, str);
+-    return UNIMPLEMENTED();
++EXPORT(uint32_t, _Stoul, Ptr<const char> str, Ptr<uint32_t> end, int base) {
++    TRACY_FUNC(_Stoul, str, end, base);
++    return parse_ulong(emuenv.mem, str, end, base);
+ }
+ 
+ EXPORT(int, _Stoull) {
+@@ -206,9 +383,10 @@ EXPORT(int, __at_quick_exit) {
+     return UNIMPLEMENTED();
+ }
+ 
+-EXPORT(int, __cxa_atexit) {
+-    TRACY_FUNC(__cxa_atexit);
+-    return UNIMPLEMENTED();
++EXPORT(int, __cxa_atexit, Address destructor, Address object, Address dso) {
++    TRACY_FUNC(__cxa_atexit, destructor, object, dso);
++    // The process ends at once: nothing runs the destructors
++    return 0;
+ }
+ 
+ EXPORT(int, __cxa_finalize) {
+@@ -308,7 +486,9 @@ EXPORT(Ptr<int>, _sceLibcErrnoLoc) {
+ 
+ EXPORT(int, abort) {
+     TRACY_FUNC(abort);
+-    return UNIMPLEMENTED();
++    LOG_CRITICAL("The app called abort()");
++    emuenv.kernel.request_process_exit(-1);
++    return 0;
+ }
+ 
+ EXPORT(int, abort_handler_s) {
+@@ -316,9 +496,9 @@ EXPORT(int, abort_handler_s) {
+     return UNIMPLEMENTED();
+ }
+ 
+-EXPORT(int, abs) {
+-    TRACY_FUNC(abs);
+-    return UNIMPLEMENTED();
++EXPORT(int, abs, int value) {
++    TRACY_FUNC(abs, value);
++    return value < 0 ? -value : value;
+ }
+ 
+ EXPORT(int, asctime) {
+@@ -416,9 +596,11 @@ EXPORT(int, div) {
+     return UNIMPLEMENTED();
+ }
+ 
+-EXPORT(int, exit) {
+-    TRACY_FUNC(exit);
+-    return UNIMPLEMENTED();
++EXPORT(int, exit, int status) {
++    TRACY_FUNC(exit, status);
++    LOG_INFO("The app called exit({})", status);
++    emuenv.kernel.request_process_exit(status);
++    return 0;
+ }
+ 
+ EXPORT(void, fclose, SceUID file) {
+@@ -778,9 +960,9 @@ EXPORT(int, isxdigit) {
+     return UNIMPLEMENTED();
+ }
+ 
+-EXPORT(int, labs) {
+-    TRACY_FUNC(labs);
+-    return UNIMPLEMENTED();
++EXPORT(int, labs, int value) {
++    TRACY_FUNC(labs, value);
++    return value < 0 ? -value : value;
+ }
+ 
+ EXPORT(int, ldiv) {
+@@ -873,9 +1055,37 @@ EXPORT(int, mbsrtowcs_s) {
+     return UNIMPLEMENTED();
+ }
+ 
+-EXPORT(int, mbstowcs) {
+-    TRACY_FUNC(mbstowcs);
+-    return UNIMPLEMENTED();
++EXPORT(SceSize, mbstowcs, Ptr<uint16_t> destination, const char *source, SceSize count) {
++    TRACY_FUNC(mbstowcs, destination, source, count);
++    // UTF-8 to the console's 16-bit wide characters
++    uint16_t *to = destination ? destination.get(emuenv.mem) : nullptr;
++    const auto *from = reinterpret_cast<const uint8_t *>(source);
++    SceSize length = 0;
++    const auto put = [&](uint32_t unit) {
++        if (to && length < count)
++            to[length] = static_cast<uint16_t>(unit);
++        length++;
++    };
++    while (*from && (!to || length < count)) {
++        uint32_t code = *from++;
++        const int more = code >= 0xF0 ? 3 : code >= 0xE0 ? 2 : code >= 0xC0 ? 1 : 0;
++        if (more)
++            code &= 0x3F >> more;
++        for (int i = 0; i < more; i++) {
++            if ((*from & 0xC0) != 0x80)
++                return static_cast<SceSize>(-1);
++            code = (code << 6) | (*from++ & 0x3F);
++        }
++        if (code >= 0x10000) {
++            put(0xD800 + ((code - 0x10000) >> 10));
++            put(0xDC00 + ((code - 0x10000) & 0x3FF));
++        } else {
++            put(code);
++        }
++    }
++    if (to && length < count)
++        to[length] = 0;
++    return std::min(length, to ? count : length);
+ }
+ 
+ EXPORT(int, mbstowcs_s) {
+@@ -1062,9 +1272,35 @@ EXPORT(int, putwchar) {
+     return UNIMPLEMENTED();
+ }
+ 
+-EXPORT(int, qsort) {
+-    TRACY_FUNC(qsort);
+-    return UNIMPLEMENTED();
++EXPORT(void, qsort, Ptr<void> base, SceSize count, SceSize size, Ptr<void> compare) {
++    TRACY_FUNC(qsort, base, count, size, compare);
++    const ThreadStateRef thread = emuenv.kernel.get_thread(thread_id);
++    if (!thread || count < 2 || size == 0)
++        return;
++    // Heap sort in the guest's memory: the comparison is the app's own code, which gets its own elements
++    uint8_t *const data = base.cast<uint8_t>().get(emuenv.mem);
++    bool stopped = false;
++    const auto less = [&](SceSize a, SceSize b) {
++        const std::optional<uint32_t> result = thread->call_guest(compare.address(), { base.address() + a * size, base.address() + b * size });
++        stopped = !result;
++        return result && static_cast<int32_t>(*result) < 0;
++    };
++    const auto swap = [&](SceSize a, SceSize b) { std::swap_ranges(data + a * size, data + (a + 1) * size, data + b * size); };
++    const auto sift = [&](SceSize root, SceSize end) {
++        for (SceSize child = root * 2 + 1; child < end && !stopped; root = child, child = root * 2 + 1) {
++            if (child + 1 < end && less(child, child + 1))
++                child++;
++            if (stopped || !less(root, child))
++                return;
++            swap(root, child);
++        }
++    };
++    for (SceSize i = count / 2; i-- > 0 && !stopped;)
++        sift(i, count);
++    for (SceSize end = count - 1; end > 0 && !stopped; end--) {
++        swap(0, end);
++        sift(0, end);
++    }
+ }
+ 
+ EXPORT(int, qsort_s) {
+@@ -1218,9 +1454,12 @@ EXPORT(void, srand, unsigned int seed) {
+     std::srand(seed);
+ }
+ 
+-EXPORT(int, sscanf) {
+-    TRACY_FUNC(sscanf);
+-    return UNIMPLEMENTED();
++EXPORT(int, sscanf, const char *str, const char *format, module::vargs args) {
++    TRACY_FUNC(sscanf, str, format);
++    const ThreadStateRef thread = emuenv.kernel.get_thread(thread_id);
++    if (!thread)
++        return SCE_KERNEL_ERROR_UNKNOWN_THREAD_ID;
++    return scan_string(str, format, *thread->cpu, emuenv.mem, args);
+ }
+ 
+ EXPORT(int, sscanf_s) {
+@@ -1247,14 +1486,15 @@ EXPORT(int, strcat_s) {
+     return UNIMPLEMENTED();
+ }
+ 
+-EXPORT(int, strchr) {
+-    TRACY_FUNC(strchr);
+-    return UNIMPLEMENTED();
++EXPORT(Address, strchr, Ptr<const char> str, int ch) {
++    TRACY_FUNC(strchr, str, ch);
++    const char *host = str.get(emuenv.mem);
++    return guest_address(emuenv.mem, host, str.address(), strchr(host, ch));
+ }
+ 
+-EXPORT(int, strcmp) {
+-    TRACY_FUNC(strcmp);
+-    return UNIMPLEMENTED();
++EXPORT(int, strcmp, const char *a, const char *b) {
++    TRACY_FUNC(strcmp, a, b);
++    return strcmp(a, b);
+ }
+ 
+ EXPORT(int, strcoll) {
+@@ -1273,9 +1513,9 @@ EXPORT(int, strcpy_s) {
+     return UNIMPLEMENTED();
+ }
+ 
+-EXPORT(int, strcspn) {
+-    TRACY_FUNC(strcspn);
+-    return UNIMPLEMENTED();
++EXPORT(SceSize, strcspn, const char *str, const char *chars) {
++    TRACY_FUNC(strcspn, str, chars);
++    return static_cast<SceSize>(strcspn(str, chars));
+ }
+ 
+ EXPORT(int, strdup) {
+@@ -1316,9 +1556,10 @@ EXPORT(int, strncasecmp) {
+ }
+ #pragma pop_macro("strncasecmp")
+ 
+-EXPORT(int, strncat) {
+-    TRACY_FUNC(strncat);
+-    return UNIMPLEMENTED();
++EXPORT(Ptr<char>, strncat, Ptr<char> destination, const char *source, SceSize count) {
++    TRACY_FUNC(strncat, destination, source, count);
++    strncat(destination.get(emuenv.mem), source, count);
++    return destination;
+ }
+ 
+ EXPORT(int, strncat_s) {
+@@ -1347,9 +1588,10 @@ EXPORT(int, strnlen_s) {
+     return UNIMPLEMENTED();
+ }
+ 
+-EXPORT(int, strpbrk) {
+-    TRACY_FUNC(strpbrk);
+-    return UNIMPLEMENTED();
++EXPORT(Address, strpbrk, Ptr<const char> str, const char *chars) {
++    TRACY_FUNC(strpbrk, str, chars);
++    const char *host = str.get(emuenv.mem);
++    return guest_address(emuenv.mem, host, str.address(), strpbrk(host, chars));
+ }
+ 
+ EXPORT(Ptr<char>, strrchr, Ptr<char> str, char ch) {
+@@ -1367,9 +1609,9 @@ EXPORT(Ptr<char>, strrchr, Ptr<char> str, char ch) {
+     return res;
+ }
+ 
+-EXPORT(int, strspn) {
+-    TRACY_FUNC(strspn);
+-    return UNIMPLEMENTED();
++EXPORT(SceSize, strspn, const char *str, const char *chars) {
++    TRACY_FUNC(strspn, str, chars);
++    return static_cast<SceSize>(strspn(str, chars));
+ }
+ 
+ EXPORT(Ptr<char>, strstr, Ptr<const char> s1, const char *s2) {
+@@ -1407,9 +1649,9 @@ EXPORT(int, strtok_s) {
+     return UNIMPLEMENTED();
+ }
+ 
+-EXPORT(int, strtol) {
+-    TRACY_FUNC(strtol);
+-    return UNIMPLEMENTED();
++EXPORT(int, strtol, Ptr<const char> str, Ptr<uint32_t> end, int base) {
++    TRACY_FUNC(strtol, str, end, base);
++    return parse_long(emuenv.mem, str, end, base);
+ }
+ 
+ EXPORT(int, strtold) {
+@@ -1422,9 +1664,9 @@ EXPORT(int, strtoll) {
+     return UNIMPLEMENTED();
+ }
+ 
+-EXPORT(int, strtoul) {
+-    TRACY_FUNC(strtoul);
+-    return UNIMPLEMENTED();
++EXPORT(uint32_t, strtoul, Ptr<const char> str, Ptr<uint32_t> end, int base) {
++    TRACY_FUNC(strtoul, str, end, base);
++    return parse_ulong(emuenv.mem, str, end, base);
+ }
+ 
+ EXPORT(int, strtoull) {
+@@ -1579,9 +1821,9 @@ EXPORT(int, vsnwprintf_s) {
+     return UNIMPLEMENTED();
+ }
+ 
+-EXPORT(int, vsprintf) {
+-    TRACY_FUNC(vsprintf);
+-    return UNIMPLEMENTED();
++EXPORT(int, vsprintf, char *s, const char *format, Address args) {
++    TRACY_FUNC(vsprintf, s, format, args);
++    return CALL_EXPORT(vsnprintf, s, INT32_MAX, format, args);
+ }
+ 
+ EXPORT(int, vsprintf_s) {
+diff --git a/vita3k/modules/SceLibc/SceLibm.cpp b/vita3k/modules/SceLibc/SceLibm.cpp
+index e822c656..1f7458a4 100644
+--- a/vita3k/modules/SceLibc/SceLibm.cpp
++++ b/vita3k/modules/SceLibc/SceLibm.cpp
+@@ -20,6 +20,37 @@
+ #include <util/tracy.h>
+ TRACY_MODULE_NAME(SceLibm);
+ 
++#include <kernel/state.h>
++
++#include <bit>
++#include <cmath>
++
++// The hard-float ABI passes doubles in d0 and d1, which the argument layout doesn't know
++static double read_double(EmuEnvState &emuenv, SceUID thread_id, int index) {
++    const ThreadStateRef thread = emuenv.kernel.get_thread(thread_id);
++    const uint64_t lo = std::bit_cast<uint32_t>(thread->cpu->get_float_reg(index * 2));
++    const uint64_t hi = std::bit_cast<uint32_t>(thread->cpu->get_float_reg(index * 2 + 1));
++    return std::bit_cast<double>(lo | (hi << 32));
++}
++
++static int return_double(EmuEnvState &emuenv, SceUID thread_id, double value) {
++    const ThreadStateRef thread = emuenv.kernel.get_thread(thread_id);
++    const uint64_t bits = std::bit_cast<uint64_t>(value);
++    thread->cpu->set_float_reg(0, std::bit_cast<float>(static_cast<uint32_t>(bits)));
++    thread->cpu->set_float_reg(1, std::bit_cast<float>(static_cast<uint32_t>(bits >> 32)));
++    return 0;
++}
++
++// The last argument of the library's inner functions picks what they return
++static double sin_quadrant(double x, uint32_t quadrant) {
++    const double value = (quadrant & 1) ? std::cos(x) : std::sin(x);
++    return (quadrant & 2) ? -value : value;
++}
++
++static double log_base(double x, int base) {
++    return base == 0 ? std::log(x) : base > 0 ? std::log10(x) : std::log2(x);
++}
++
+ EXPORT(int, _Cosh) {
+     return UNIMPLEMENTED();
+ }
+@@ -64,12 +95,12 @@ EXPORT(int, _FFpcomp) {
+     return UNIMPLEMENTED();
+ }
+ 
+-EXPORT(int, _FLog) {
+-    return UNIMPLEMENTED();
++EXPORT(float, _FLog, float x, int base) {
++    return static_cast<float>(log_base(x, base));
+ }
+ 
+-EXPORT(int, _FSin) {
+-    return UNIMPLEMENTED();
++EXPORT(float, _FSin, float x, uint32_t quadrant) {
++    return static_cast<float>(sin_quadrant(x, quadrant));
+ }
+ 
+ EXPORT(int, _FSinh) {
+@@ -128,12 +159,12 @@ EXPORT(int, _LSinx) {
+     return UNIMPLEMENTED();
+ }
+ 
+-EXPORT(int, _Log) {
+-    return UNIMPLEMENTED();
++EXPORT(int, _Log, int base) {
++    return return_double(emuenv, thread_id, log_base(read_double(emuenv, thread_id, 0), base));
+ }
+ 
+-EXPORT(int, _Sin) {
+-    return UNIMPLEMENTED();
++EXPORT(int, _Sin, uint32_t quadrant) {
++    return return_double(emuenv, thread_id, sin_quadrant(read_double(emuenv, thread_id, 0), quadrant));
+ }
+ 
+ EXPORT(int, _Sinh) {
+@@ -145,11 +176,11 @@ EXPORT(int, _Sinx) {
+ }
+ 
+ EXPORT(int, acos) {
+-    return UNIMPLEMENTED();
++    return return_double(emuenv, thread_id, std::acos(read_double(emuenv, thread_id, 0)));
+ }
+ 
+-EXPORT(int, acosf) {
+-    return UNIMPLEMENTED();
++EXPORT(float, acosf, float x) {
++    return std::acos(x);
+ }
+ 
+ EXPORT(int, acosh) {
+@@ -169,11 +200,11 @@ EXPORT(int, acosl) {
+ }
+ 
+ EXPORT(int, asin) {
+-    return UNIMPLEMENTED();
++    return return_double(emuenv, thread_id, std::asin(read_double(emuenv, thread_id, 0)));
+ }
+ 
+-EXPORT(int, asinf) {
+-    return UNIMPLEMENTED();
++EXPORT(float, asinf, float x) {
++    return std::asin(x);
+ }
+ 
+ EXPORT(int, asinh) {
+@@ -193,23 +224,23 @@ EXPORT(int, asinl) {
+ }
+ 
+ EXPORT(int, atan) {
+-    return UNIMPLEMENTED();
++    return return_double(emuenv, thread_id, std::atan(read_double(emuenv, thread_id, 0)));
+ }
+ 
+ EXPORT(int, atan2) {
+-    return UNIMPLEMENTED();
++    return return_double(emuenv, thread_id, std::atan2(read_double(emuenv, thread_id, 0), read_double(emuenv, thread_id, 1)));
+ }
+ 
+-EXPORT(int, atan2f) {
+-    return UNIMPLEMENTED();
++EXPORT(float, atan2f, float x, float y) {
++    return std::atan2(x, y);
+ }
+ 
+ EXPORT(int, atan2l) {
+     return UNIMPLEMENTED();
+ }
+ 
+-EXPORT(int, atanf) {
+-    return UNIMPLEMENTED();
++EXPORT(float, atanf, float x) {
++    return std::atan(x);
+ }
+ 
+ EXPORT(int, atanh) {
+@@ -241,11 +272,11 @@ EXPORT(int, cbrtl) {
+ }
+ 
+ EXPORT(int, ceil) {
+-    return UNIMPLEMENTED();
++    return return_double(emuenv, thread_id, std::ceil(read_double(emuenv, thread_id, 0)));
+ }
+ 
+-EXPORT(int, ceilf) {
+-    return UNIMPLEMENTED();
++EXPORT(float, ceilf, float x) {
++    return std::ceil(x);
+ }
+ 
+ EXPORT(int, ceill) {
+@@ -265,19 +296,19 @@ EXPORT(int, copysignl) {
+ }
+ 
+ EXPORT(int, cos) {
+-    return UNIMPLEMENTED();
++    return return_double(emuenv, thread_id, std::cos(read_double(emuenv, thread_id, 0)));
+ }
+ 
+-EXPORT(int, cosf) {
+-    return UNIMPLEMENTED();
++EXPORT(float, cosf, float x) {
++    return std::cos(x);
+ }
+ 
+ EXPORT(int, cosh) {
+-    return UNIMPLEMENTED();
++    return return_double(emuenv, thread_id, std::cosh(read_double(emuenv, thread_id, 0)));
+ }
+ 
+-EXPORT(int, coshf) {
+-    return UNIMPLEMENTED();
++EXPORT(float, coshf, float x) {
++    return std::cosh(x);
+ }
+ 
+ EXPORT(int, coshl) {
+@@ -313,7 +344,7 @@ EXPORT(int, erfl) {
+ }
+ 
+ EXPORT(int, exp) {
+-    return UNIMPLEMENTED();
++    return return_double(emuenv, thread_id, std::exp(read_double(emuenv, thread_id, 0)));
+ }
+ 
+ EXPORT(int, exp2) {
+@@ -328,8 +359,8 @@ EXPORT(int, exp2l) {
+     return UNIMPLEMENTED();
+ }
+ 
+-EXPORT(int, expf) {
+-    return UNIMPLEMENTED();
++EXPORT(float, expf, float x) {
++    return std::exp(x);
+ }
+ 
+ EXPORT(int, expl) {
+@@ -349,11 +380,11 @@ EXPORT(int, expm1l) {
+ }
+ 
+ EXPORT(int, fabs) {
+-    return UNIMPLEMENTED();
++    return return_double(emuenv, thread_id, std::fabs(read_double(emuenv, thread_id, 0)));
+ }
+ 
+-EXPORT(int, fabsf) {
+-    return UNIMPLEMENTED();
++EXPORT(float, fabsf, float x) {
++    return std::fabs(x);
+ }
+ 
+ EXPORT(int, fabsl) {
+@@ -373,11 +404,11 @@ EXPORT(int, fdiml) {
+ }
+ 
+ EXPORT(int, floor) {
+-    return UNIMPLEMENTED();
++    return return_double(emuenv, thread_id, std::floor(read_double(emuenv, thread_id, 0)));
+ }
+ 
+-EXPORT(int, floorf) {
+-    return UNIMPLEMENTED();
++EXPORT(float, floorf, float x) {
++    return std::floor(x);
+ }
+ 
+ EXPORT(int, floorl) {
+@@ -397,11 +428,11 @@ EXPORT(int, fmal) {
+ }
+ 
+ EXPORT(int, fmax) {
+-    return UNIMPLEMENTED();
++    return return_double(emuenv, thread_id, std::fmax(read_double(emuenv, thread_id, 0), read_double(emuenv, thread_id, 1)));
+ }
+ 
+-EXPORT(int, fmaxf) {
+-    return UNIMPLEMENTED();
++EXPORT(float, fmaxf, float x, float y) {
++    return std::fmax(x, y);
+ }
+ 
+ EXPORT(int, fmaxl) {
+@@ -409,11 +440,11 @@ EXPORT(int, fmaxl) {
+ }
+ 
+ EXPORT(int, fmin) {
+-    return UNIMPLEMENTED();
++    return return_double(emuenv, thread_id, std::fmin(read_double(emuenv, thread_id, 0), read_double(emuenv, thread_id, 1)));
+ }
+ 
+-EXPORT(int, fminf) {
+-    return UNIMPLEMENTED();
++EXPORT(float, fminf, float x, float y) {
++    return std::fmin(x, y);
+ }
+ 
+ EXPORT(int, fminl) {
+@@ -421,11 +452,11 @@ EXPORT(int, fminl) {
+ }
+ 
+ EXPORT(int, fmod) {
+-    return UNIMPLEMENTED();
++    return return_double(emuenv, thread_id, std::fmod(read_double(emuenv, thread_id, 0), read_double(emuenv, thread_id, 1)));
+ }
+ 
+-EXPORT(int, fmodf) {
+-    return UNIMPLEMENTED();
++EXPORT(float, fmodf, float x, float y) {
++    return std::fmod(x, y);
+ }
+ 
+ EXPORT(int, fmodl) {
+@@ -517,15 +548,15 @@ EXPORT(int, llroundl) {
+ }
+ 
+ EXPORT(int, log) {
+-    return UNIMPLEMENTED();
++    return return_double(emuenv, thread_id, std::log(read_double(emuenv, thread_id, 0)));
+ }
+ 
+ EXPORT(int, log10) {
+-    return UNIMPLEMENTED();
++    return return_double(emuenv, thread_id, std::log10(read_double(emuenv, thread_id, 0)));
+ }
+ 
+-EXPORT(int, log10f) {
+-    return UNIMPLEMENTED();
++EXPORT(float, log10f, float x) {
++    return std::log10(x);
+ }
+ 
+ EXPORT(int, log10l) {
+@@ -568,8 +599,8 @@ EXPORT(int, logbl) {
+     return UNIMPLEMENTED();
+ }
+ 
+-EXPORT(int, logf) {
+-    return UNIMPLEMENTED();
++EXPORT(float, logf, float x) {
++    return std::log(x);
+ }
+ 
+ EXPORT(int, logl) {
+@@ -661,11 +692,11 @@ EXPORT(int, nexttowardl) {
+ }
+ 
+ EXPORT(int, pow) {
+-    return UNIMPLEMENTED();
++    return return_double(emuenv, thread_id, std::pow(read_double(emuenv, thread_id, 0), read_double(emuenv, thread_id, 1)));
+ }
+ 
+-EXPORT(int, powf) {
+-    return UNIMPLEMENTED();
++EXPORT(float, powf, float x, float y) {
++    return std::pow(x, y);
+ }
+ 
+ EXPORT(int, powl) {
+@@ -709,11 +740,11 @@ EXPORT(int, rintl) {
+ }
+ 
+ EXPORT(int, round) {
+-    return UNIMPLEMENTED();
++    return return_double(emuenv, thread_id, std::round(read_double(emuenv, thread_id, 0)));
+ }
+ 
+-EXPORT(int, roundf) {
+-    return UNIMPLEMENTED();
++EXPORT(float, roundf, float x) {
++    return std::round(x);
+ }
+ 
+ EXPORT(int, roundl) {
+@@ -745,19 +776,19 @@ EXPORT(int, scalbnl) {
+ }
+ 
+ EXPORT(int, sin) {
+-    return UNIMPLEMENTED();
++    return return_double(emuenv, thread_id, std::sin(read_double(emuenv, thread_id, 0)));
+ }
+ 
+-EXPORT(int, sinf) {
+-    return UNIMPLEMENTED();
++EXPORT(float, sinf, float x) {
++    return std::sin(x);
+ }
+ 
+ EXPORT(int, sinh) {
+-    return UNIMPLEMENTED();
++    return return_double(emuenv, thread_id, std::sinh(read_double(emuenv, thread_id, 0)));
+ }
+ 
+-EXPORT(int, sinhf) {
+-    return UNIMPLEMENTED();
++EXPORT(float, sinhf, float x) {
++    return std::sinh(x);
+ }
+ 
+ EXPORT(int, sinhl) {
+@@ -769,11 +800,11 @@ EXPORT(int, sinl) {
+ }
+ 
+ EXPORT(int, sqrt) {
+-    return UNIMPLEMENTED();
++    return return_double(emuenv, thread_id, std::sqrt(read_double(emuenv, thread_id, 0)));
+ }
+ 
+-EXPORT(int, sqrtf) {
+-    return UNIMPLEMENTED();
++EXPORT(float, sqrtf, float x) {
++    return std::sqrt(x);
+ }
+ 
+ EXPORT(int, sqrtl) {
+@@ -781,19 +812,19 @@ EXPORT(int, sqrtl) {
+ }
+ 
+ EXPORT(int, tan) {
+-    return UNIMPLEMENTED();
++    return return_double(emuenv, thread_id, std::tan(read_double(emuenv, thread_id, 0)));
+ }
+ 
+-EXPORT(int, tanf) {
+-    return UNIMPLEMENTED();
++EXPORT(float, tanf, float x) {
++    return std::tan(x);
+ }
+ 
+ EXPORT(int, tanh) {
+-    return UNIMPLEMENTED();
++    return return_double(emuenv, thread_id, std::tanh(read_double(emuenv, thread_id, 0)));
+ }
+ 
+-EXPORT(int, tanhf) {
+-    return UNIMPLEMENTED();
++EXPORT(float, tanhf, float x) {
++    return std::tanh(x);
+ }
+ 
+ EXPORT(int, tanhl) {
+@@ -817,11 +848,11 @@ EXPORT(int, tgammal) {
+ }
+ 
+ EXPORT(int, trunc) {
+-    return UNIMPLEMENTED();
++    return return_double(emuenv, thread_id, std::trunc(read_double(emuenv, thread_id, 0)));
+ }
+ 
+-EXPORT(int, truncf) {
+-    return UNIMPLEMENTED();
++EXPORT(float, truncf, float x) {
++    return std::trunc(x);
+ }
+ 
+ EXPORT(int, truncl) {
+diff --git a/vita3k/modules/SceMp4/SceMp4.cpp b/vita3k/modules/SceMp4/SceMp4.cpp
+index 720ed29a..e02c3879 100644
+--- a/vita3k/modules/SceMp4/SceMp4.cpp
++++ b/vita3k/modules/SceMp4/SceMp4.cpp
+@@ -17,58 +17,227 @@
+ 
+ #include <module/module.h>
+ 
+-EXPORT(int, sceMp4CloseFile) {
+-    return UNIMPLEMENTED();
++#include <codec/mp4.h>
++#include <io/functions.h>
++#include <kernel/state.h>
++#include <util/log.h>
++
++#include <algorithm>
++#include <cstring>
++#include <map>
++#include <mutex>
++
++// The library the console's movie player reads files with. There is no public documentation: the layouts are
++// what the player linked into the games reads and writes.
++
++enum SceMp4StreamType : uint32_t {
++    SCE_MP4_STREAM_VIDEO = 0,
++    SCE_MP4_STREAM_AUDIO = 1,
++    SCE_MP4_STREAM_OTHER = 2,
++};
++
++struct SceMp4StreamInfo {
++    uint32_t type;
++    uint32_t codec; // 1, H.264; 2, AAC
++    uint32_t width;
++    uint32_t height;
++    uint32_t profile;
++    uint32_t level;
++    uint32_t ref_frames;
++    uint32_t unk_1C;
++    uint32_t unk_20;
++    uint32_t unk_24[3];
++    uint64_t aspect_ratio;
++    uint32_t sample_rate;
++    uint32_t unk_3C[4];
++    uint32_t channels;
++    char language[4];
++    uint32_t unk_54[0x41];
++};
++static_assert(sizeof(SceMp4StreamInfo) == 0x158);
++
++struct SceMp4Unit {
++    uint32_t unk_00[2];
++    uint32_t size;
++    uint32_t unk_0C;
++    uint64_t pts; // 90 kHz
++    uint64_t dts;
++    uint32_t unk_20[2];
++    int32_t sync;
++    uint32_t stream;
++    uint8_t unk_30[8];
++};
++static_assert(offsetof(SceMp4Unit, sync) == 0x28 && offsetof(SceMp4Unit, stream) == 0x2C);
++
++constexpr int SCE_MP4_ERROR = static_cast<int>(0x80691001);
++constexpr int SCE_MP4_END_OF_FILE = 1;
++
++struct Mp4File {
++    SceUID fd = -1;
++    std::unique_ptr<Mp4Demuxer> demuxer;
++    Mp4Demuxer::Unit unit;
++};
++
++struct Mp4State {
++    std::mutex mutex;
++    std::map<uint32_t, std::shared_ptr<Mp4File>> files;
++    uint32_t next_handle = 1;
++};
++
++static std::shared_ptr<Mp4File> get_file(EmuEnvState &emuenv, uint32_t handle) {
++    const auto state = emuenv.kernel.obj_store.get<Mp4State>();
++    const std::lock_guard<std::mutex> lock(state->mutex);
++    const auto file = state->files.find(handle);
++    return file == state->files.end() ? nullptr : file->second;
++}
++
++LIBRARY_INIT(SceMp4) {
++    emuenv.kernel.obj_store.create<Mp4State>();
++}
++
++// Of the replacements of the memory and file functions, nothing is needed: the file is read from here
++EXPORT(uint32_t, sceMp4OpenFile, const char *path) {
++    const SceUID fd = open_file(emuenv.io, path, SCE_O_RDONLY, 0, emuenv.vita_fs_path, export_name);
++    if (fd < 0)
++        return 0;
++    const SceOff size = seek_file(fd, 0, SCE_SEEK_END, emuenv.io, export_name);
++    const auto file = std::make_shared<Mp4File>();
++    file->fd = fd;
++    file->demuxer = std::make_unique<Mp4Demuxer>([&emuenv, fd](uint8_t *data, int count, int64_t offset) {
++        return static_cast<int>(pread_file(emuenv.io, fd, data, count, offset, "sceMp4"));
++    },
++        size);
++    if (!file->demuxer->open()) {
++        close_file(emuenv.io, fd, export_name);
++        return 0;
++    }
++    const auto state = emuenv.kernel.obj_store.get<Mp4State>();
++    const std::lock_guard<std::mutex> lock(state->mutex);
++    const uint32_t handle = state->next_handle++;
++    state->files.emplace(handle, file);
++    return handle;
++}
++
++EXPORT(int, sceMp4StartFileStreaming, uint32_t handle, uint32_t *stream_count, uint64_t *duration) {
++    const auto file = get_file(emuenv, handle);
++    if (!file)
++        return RET_ERROR(SCE_MP4_ERROR);
++    *stream_count = static_cast<uint32_t>(file->demuxer->streams.size());
++    *duration = file->demuxer->duration_us / 100; // tenths of a millisecond
++    return 0;
+ }
+ 
+-EXPORT(int, sceMp4EnableStream) {
+-    return UNIMPLEMENTED();
++EXPORT(int, sceMp4GetStreamInfo, uint32_t handle, uint32_t index, SceMp4StreamInfo *info) {
++    const auto file = get_file(emuenv, handle);
++    if (!file || index >= file->demuxer->streams.size())
++        return RET_ERROR(SCE_MP4_ERROR);
++    const Mp4Demuxer::Stream &stream = file->demuxer->streams[index];
++    memset(info, 0, sizeof(*info));
++    switch (stream.kind) {
++    case Mp4Demuxer::Kind::Video:
++        info->type = SCE_MP4_STREAM_VIDEO;
++        info->codec = 1;
++        info->width = stream.width;
++        info->height = stream.height;
++        info->profile = stream.profile;
++        info->level = stream.level;
++        info->ref_frames = stream.ref_frames;
++        info->aspect_ratio = 1;
++        break;
++    case Mp4Demuxer::Kind::Audio:
++        info->type = SCE_MP4_STREAM_AUDIO;
++        info->codec = 2;
++        info->sample_rate = stream.sample_rate;
++        info->channels = stream.channels;
++        break;
++    default:
++        info->type = SCE_MP4_STREAM_OTHER;
++        break;
++    }
++    memcpy(info->language, stream.language, sizeof(info->language));
++    return 0;
+ }
+ 
+-EXPORT(int, sceMp4GetNextUnit) {
+-    return UNIMPLEMENTED();
++EXPORT(int, sceMp4EnableStream, uint32_t handle, uint32_t index, int enable) {
++    const auto file = get_file(emuenv, handle);
++    if (!file || index >= file->demuxer->streams.size())
++        return RET_ERROR(SCE_MP4_ERROR);
++    file->demuxer->streams[index].enabled = enable != 0;
++    return 0;
+ }
+ 
+-EXPORT(int, sceMp4GetNextUnit2Ref) {
+-    return UNIMPLEMENTED();
++static int next_unit(EmuEnvState &emuenv, uint32_t handle, SceMp4Unit *unit, const char *export_name) {
++    const auto file = get_file(emuenv, handle);
++    if (!file)
++        return RET_ERROR(SCE_MP4_ERROR);
++    if (!file->demuxer->next(file->unit))
++        return SCE_MP4_END_OF_FILE;
++    unit->size = static_cast<uint32_t>(file->unit.data.size());
++    unit->pts = file->unit.pts;
++    unit->dts = file->unit.dts;
++    unit->sync = file->unit.key;
++    unit->stream = file->unit.stream;
++    unit->unk_30[0] = 0;
++    return 0;
+ }
+ 
+-EXPORT(int, sceMp4GetNextUnit3Ref) {
+-    return UNIMPLEMENTED();
++EXPORT(int, sceMp4GetNextUnit, uint32_t handle, SceMp4Unit *unit) {
++    return next_unit(emuenv, handle, unit, export_name);
+ }
+ 
+-EXPORT(int, sceMp4GetNextUnitData) {
+-    return UNIMPLEMENTED();
++// The variants for the trick play modes, which skip frames nothing else needs: the decoder takes them all
++EXPORT(int, sceMp4GetNextUnit2Ref, uint32_t handle, SceMp4Unit *unit) {
++    return next_unit(emuenv, handle, unit, export_name);
+ }
+ 
+-EXPORT(int, sceMp4GetStreamInfo) {
+-    return UNIMPLEMENTED();
++EXPORT(int, sceMp4GetNextUnit3Ref, uint32_t handle, SceMp4Unit *unit) {
++    return next_unit(emuenv, handle, unit, export_name);
+ }
+ 
+-EXPORT(int, sceMp4JumpPTS) {
+-    return UNIMPLEMENTED();
++EXPORT(int, sceMp4GetNextUnitData, uint32_t handle, uint8_t *data) {
++    const auto file = get_file(emuenv, handle);
++    if (!file || !data)
++        return RET_ERROR(SCE_MP4_ERROR);
++    memcpy(data, file->unit.data.data(), file->unit.data.size());
++    return 0;
+ }
+ 
+-EXPORT(int, sceMp4OpenFile) {
+-    return UNIMPLEMENTED();
++EXPORT(int, sceMp4JumpPTS, uint32_t handle, uint32_t unk, uint64_t pts) {
++    const auto file = get_file(emuenv, handle);
++    if (!file)
++        return RET_ERROR(SCE_MP4_ERROR);
++    file->demuxer->seek(pts);
++    return 0;
+ }
+ 
+-EXPORT(int, sceMp4PTSToTime) {
+-    return UNIMPLEMENTED();
++EXPORT(int, sceMp4Reset, uint32_t handle) {
++    const auto file = get_file(emuenv, handle);
++    if (!file)
++        return RET_ERROR(SCE_MP4_ERROR);
++    file->demuxer->seek(0);
++    return 0;
+ }
+ 
+-EXPORT(int, sceMp4ReleaseBuffer) {
+-    return UNIMPLEMENTED();
++EXPORT(int, sceMp4CloseFile, uint32_t handle) {
++    const auto state = emuenv.kernel.obj_store.get<Mp4State>();
++    const std::lock_guard<std::mutex> lock(state->mutex);
++    const auto file = state->files.find(handle);
++    if (file == state->files.end())
++        return RET_ERROR(SCE_MP4_ERROR);
++    close_file(emuenv.io, file->second->fd, export_name);
++    state->files.erase(file);
++    return 0;
+ }
+ 
+-EXPORT(int, sceMp4Reset) {
+-    return UNIMPLEMENTED();
++// The data goes to the buffers of the caller, so there is nothing to release. The player calls it after closing.
++EXPORT(int, sceMp4ReleaseBuffer, uint32_t handle, SceMp4Unit *unit) {
++    return 0;
+ }
+ 
+-EXPORT(int, sceMp4StartFileStreaming) {
+-    return UNIMPLEMENTED();
++EXPORT(uint64_t, sceMp4PTSToTime, uint64_t pts) {
++    return pts / 90;
+ }
+ 
+-EXPORT(int, sceMp4TimeToPTS) {
+-    return UNIMPLEMENTED();
++EXPORT(uint64_t, sceMp4TimeToPTS, uint64_t time) {
++    return time * 90;
+ }
+diff --git a/vita3k/modules/include/modules/library_init_list.inc b/vita3k/modules/include/modules/library_init_list.inc
+index c8be0d4b..a24fe8fe 100644
+--- a/vita3k/modules/include/modules/library_init_list.inc
++++ b/vita3k/modules/include/modules/library_init_list.inc
+@@ -17,6 +17,7 @@
+ 
+ LIBRARY(SceAudiodec)
+ LIBRARY(SceFiber)
++LIBRARY(SceMp4)
+ LIBRARY(taihen)
+ LIBRARY(SceSharedFb)
+ LIBRARY(SceSysmem)
 diff --git a/vita3k/modules/module_parent.cpp b/vita3k/modules/module_parent.cpp
 index c647b324..ba12b908 100644
 --- a/vita3k/modules/module_parent.cpp
@@ -531,7 +2114,7 @@ index e84695b2..a0f94f86 100644
      if (order_primitives) {
          const std::size_t per_primitive = mode == GL_POINTS ? 1 : (mode == GL_LINES ? 2 : 3);
 diff --git a/vita3k/renderer/src/gl/renderer.cpp b/vita3k/renderer/src/gl/renderer.cpp
-index 156b473e..35c9f423 100644
+index 156b473e..9096c309 100644
 --- a/vita3k/renderer/src/gl/renderer.cpp
 +++ b/vita3k/renderer/src/gl/renderer.cpp
 @@ -292,6 +292,9 @@ bool create(std::unique_ptr<State> &state, const Config &config) {
@@ -544,7 +2127,112 @@ index 156b473e..35c9f423 100644
      if (gl_state.features.direct_fragcolor) {
          LOG_INFO("Your GPU supports direct access to last fragment color. Your performance with programmable blending games will be optimized.");
      } else if (gl_state.features.support_shader_interlock) {
-@@ -975,7 +978,47 @@ GLuint GLState::get_downscale_framebuffer(uint32_t width, uint32_t height, GLenu
+@@ -452,6 +455,88 @@ bool create(GLState &state, std::unique_ptr<RenderTarget> &rt, const SceGxmRende
+     return true;
+ }
+ 
++// Where the shader reads a copy of the surface, blending in it is very slow: each draw copies the whole surface first.
++// The shader patcher of the console does the blending of the game with one last instruction (SOP2 or SOP2M) that takes the
++// color of the surface as its second source, and those the GPU can do.
++static bool take_blend(const SceGxmProgram &program, GLFragmentProgram &fp) {
++    if ((!program.is_frag_color_used() && !program.is_host_blend()) || program.primary_program_instr_count < 2)
++        return false;
++    const uint64_t inst = program.primary_program_start()[program.primary_program_instr_count - 1];
++    // Counted from the highest bit, as in the tables of the translator
++    const auto field = [&](const int first, const int count) { return static_cast<uint32_t>(inst >> (64 - first - count)) & ((1u << count) - 1); };
++    const bool masked = field(0, 5) == 0b10010;
++    if (!masked && field(0, 5) != 0b10000)
++        return false;
++    // Without predicate nor repeat, from and to the first output
++    if (field(5, 2) || field(12, 1) || field(15, 1) || field(30, 2) != 1 || field(34, 2) != 1 || field(36, 7) || field(57, 7))
++        return false;
++    // And the other source from somewhere else
++    if (!field(14, 1) && field(32, 2) == 1)
++        return false;
++
++    enum Factor { ZERO,
++        SRC_COLOR,
++        DST_COLOR,
++        SRC_ALPHA,
++        DST_ALPHA,
++        NONE };
++    constexpr GLenum FACTORS[2][5] = { { GL_ZERO, GL_SRC_COLOR, GL_DST_COLOR, GL_SRC_ALPHA, GL_DST_ALPHA },
++        { GL_ONE, GL_ONE_MINUS_SRC_COLOR, GL_ONE_MINUS_DST_COLOR, GL_ONE_MINUS_SRC_ALPHA, GL_ONE_MINUS_DST_ALPHA } };
++    constexpr GLenum FUNCS[4] = { GL_FUNC_ADD, GL_FUNC_SUBTRACT, GL_MIN, GL_MAX };
++    Factor color[2], alpha[2];
++    bool color_one_minus[2], alpha_one_minus[2];
++    uint32_t color_func, alpha_func, mask = 0b1111;
++    if (masked) {
++        constexpr Factor SELECTORS[8] = { ZERO, NONE, SRC_COLOR, SRC_ALPHA, NONE, NONE, DST_COLOR, DST_ALPHA };
++        for (int i = 0; i < 2; i++) {
++            color[i] = SELECTORS[field(i ? 26 : 23, 3)];
++            // The alpha of the color of a source is its alpha
++            alpha[i] = color[i] == SRC_COLOR ? SRC_ALPHA : color[i] == DST_COLOR ? DST_ALPHA : color[i];
++            color_one_minus[i] = alpha_one_minus[i] = field(i ? 16 : 7, 1);
++        }
++        color_func = field(10, 2);
++        alpha_func = field(21, 2);
++        const uint32_t written = field(17, 4);
++        mask = written >> 1 | (written & 1) << 3;
++    } else {
++        // Neither repeats nor complements of the values themselves
++        if (field(17, 3) || field(43, 1) || field(48, 2))
++            return false;
++        constexpr Factor COLOR_SELECTORS[8] = { ZERO, SRC_COLOR, DST_COLOR, SRC_ALPHA, DST_ALPHA, NONE, NONE, NONE };
++        constexpr Factor ALPHA_SELECTORS[4] = { ZERO, SRC_ALPHA, DST_ALPHA, NONE };
++        color[0] = COLOR_SELECTORS[field(23, 3)];
++        color[1] = COLOR_SELECTORS[field(26, 3)];
++        alpha[0] = ALPHA_SELECTORS[field(10, 2)];
++        alpha[1] = ALPHA_SELECTORS[field(21, 2)];
++        color_one_minus[0] = field(7, 1);
++        color_one_minus[1] = field(16, 1);
++        alpha_one_minus[0] = field(20, 1);
++        alpha_one_minus[1] = field(29, 1);
++        color_func = field(44, 2);
++        alpha_func = field(46, 2);
++    }
++    for (int i = 0; i < 2; i++) {
++        if (color[i] == NONE || alpha[i] == NONE)
++            return false;
++        // The GPU takes the minimum and the maximum without the factors
++        if ((color_func >= 2 && !(color[i] == ZERO && color_one_minus[i])) || (alpha_func >= 2 && !(alpha[i] == ZERO && alpha_one_minus[i])))
++            return false;
++    }
++
++    fp.color_mask_red = (mask & 1) ? GL_TRUE : GL_FALSE;
++    fp.color_mask_green = (mask & 2) ? GL_TRUE : GL_FALSE;
++    fp.color_mask_blue = (mask & 4) ? GL_TRUE : GL_FALSE;
++    fp.color_mask_alpha = (mask & 8) ? GL_TRUE : GL_FALSE;
++    fp.blend_enabled = true;
++    fp.color_func = FUNCS[color_func];
++    fp.alpha_func = FUNCS[alpha_func];
++    fp.color_src = FACTORS[color_one_minus[0]][color[0]];
++    fp.color_dst = FACTORS[color_one_minus[1]][color[1]];
++    fp.alpha_src = FACTORS[alpha_one_minus[0]][alpha[0]];
++    fp.alpha_dst = FACTORS[alpha_one_minus[1]][alpha[1]];
++    return true;
++}
++
+ bool create(std::unique_ptr<FragmentProgram> &fp, GLState &state, const SceGxmProgram &program, const SceGxmBlendInfo *blend) {
+     R_PROFILE(__func__);
+ 
+@@ -472,6 +557,15 @@ bool create(std::unique_ptr<FragmentProgram> &fp, GLState &state, const SceGxmPr
+         frag_program_gl->alpha_src = translate_blend_factor(blend->alphaSrc);
+         frag_program_gl->alpha_dst = translate_blend_factor(blend->alphaDst);
+     }
++    if (state.features.copy_color_attachment && !frag_program_gl->blend_enabled) {
++        if (take_blend(program, *frag_program_gl)) {
++            // The program is marked in the memory of the game, where everything that uses it reads it
++            uint32_t &flags = const_cast<SceGxmProgram &>(program).program_flags;
++            flags = (flags & ~SCE_GXM_PROGRAM_FLAG_FRAGCOLOR_USED) | SCE_GXM_PROGRAM_FLAG_HOST_BLEND;
++        } else if (program.is_frag_color_used()) {
++            LOG_WARN_ONCE("A shader blends by itself, and each draw with it copies the surface: {:016x}", program.primary_program_start()[program.primary_program_instr_count - 1]);
++        }
++    }
+ 
+     return true;
+ }
+@@ -975,7 +1069,47 @@ GLuint GLState::get_downscale_framebuffer(uint32_t width, uint32_t height, GLenu
      return target.framebuffer;
  }
  
@@ -592,7 +2280,7 @@ index 156b473e..35c9f423 100644
      while (!pending_readbacks.empty()) {
          PendingReadback &readback = pending_readbacks.front();
  
-@@ -991,6 +1034,17 @@ void GLState::complete_readbacks(MemState &mem, bool wait) {
+@@ -991,6 +1125,17 @@ void GLState::complete_readbacks(MemState &mem, bool wait) {
              glDeleteSync(readback.fence);
          }
  
@@ -610,7 +2298,7 @@ index 156b473e..35c9f423 100644
          if (!readback.visibility.empty()) {
              // same results as the Vulkan reduction: samples are summed with INCREMENT, SET only writes 1 when visible
              std::map<Address, uint32_t> results;
-@@ -1543,6 +1597,15 @@ void GLState::cleanup() {
+@@ -1543,6 +1688,15 @@ void GLState::cleanup() {
          }
      }
      pending_readbacks.clear();
@@ -673,7 +2361,7 @@ index 306044b0..70ddaaf4 100644
  
  } // namespace renderer::gl
 diff --git a/vita3k/renderer/src/gl/surface_cache.cpp b/vita3k/renderer/src/gl/surface_cache.cpp
-index 493f58ff..c6074f54 100644
+index 493f58ff..fbc12b1c 100644
 --- a/vita3k/renderer/src/gl/surface_cache.cpp
 +++ b/vita3k/renderer/src/gl/surface_cache.cpp
 @@ -1027,6 +1027,12 @@ void GLSurfaceCache::refresh_gamma_samplings() {
@@ -689,6 +2377,42 @@ index 493f58ff..c6074f54 100644
  GLuint GLSurfaceCache::retrieve_ping_pong_color_surface_texture_handle(Ptr<void> address, float mipmap_res_multiplier) {
      auto ite = color_surface_textures.find(address.address());
      if (ite == color_surface_textures.end()) {
+@@ -1359,6 +1365,12 @@ GLuint GLSurfaceCache::retrieve_depth_stencil_texture_handle(const State &state,
+     return depth_stencil_textures[found_index].gl_texture[0];
+ }
+ 
++#ifdef __EMSCRIPTEN__
++} // namespace renderer::gl
++void pv_gl_relleno(GLuint texture); // gl_web.cpp: the depth of a scene without one, whose content doesn't matter
++namespace renderer::gl {
++#endif
++
+ GLuint GLSurfaceCache::retrieve_framebuffer_handle(const State &state, const MemState &mem, SceGxmColorSurface *color, SceGxmDepthStencilSurface *depth_stencil,
+     GLuint *color_texture_handle, GLuint *ds_texture_handle, std::uint16_t *stored_height) {
+     if (!target) {
+@@ -1389,6 +1401,9 @@ GLuint GLSurfaceCache::retrieve_framebuffer_handle(const State &state, const Mem
+         ds_handle = retrieve_depth_stencil_texture_handle(state, mem, *depth_stencil);
+     } else {
+         ds_handle = target->attachments[1];
++#ifdef __EMSCRIPTEN__
++        pv_gl_relleno(ds_handle);
++#endif
+     }
+ 
+     // gamma corrected draws are encoded by the hardware into the sRGB view, the rest writes the storage as it is
+@@ -1431,6 +1446,12 @@ GLuint GLSurfaceCache::retrieve_framebuffer_handle(const State &state, const Mem
+ 
+         const GLenum buffers[] = { GL_NONE, GL_COLOR_ATTACHMENT1 };
+         glDrawBuffers(2, buffers);
++#ifdef __EMSCRIPTEN__
++    } else if (!color) {
++        // WebGL needs every attachment at one size: a scene without color doesn't get the placeholder
++        const GLenum none = GL_NONE;
++        glDrawBuffers(1, &none);
++#endif
+     } else {
+         glFramebufferTexture(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, attach_handle, 0);
+     }
 diff --git a/vita3k/renderer/src/renderer.cpp b/vita3k/renderer/src/renderer.cpp
 index d0d23f3b..42794fc0 100644
 --- a/vita3k/renderer/src/renderer.cpp
@@ -722,6 +2446,18 @@ index 6fb7367f..94b89861 100644
  static constexpr int MASK_TEXTURE_SLOT_IMAGE = 1;
  static constexpr int COLOR_ATTACHMENT_RAW_TEXTURE_SLOT_IMAGE = 3;
  // texture unit of the mask in OpenGL SPIR-V shaders, after the fragment and vertex textures
+diff --git a/vita3k/shader/include/shader/usse_translator.h b/vita3k/shader/include/shader/usse_translator.h
+index 6af36e2c..7a866b43 100644
+--- a/vita3k/shader/include/shader/usse_translator.h
++++ b/vita3k/shader/include/shader/usse_translator.h
+@@ -855,6 +855,7 @@ private:
+     USSERecompiler &m_recompiler;
+ 
+     const SceGxmProgram &m_program;
++    bool is_host_blend(const Instruction &inst) const;
+ 
+     const FeatureState &m_features;
+ };
 diff --git a/vita3k/shader/src/spirv_recompiler.cpp b/vita3k/shader/src/spirv_recompiler.cpp
 index 05f9c93c..db097882 100644
 --- a/vita3k/shader/src/spirv_recompiler.cpp
@@ -857,6 +2593,47 @@ index 05f9c93c..db097882 100644
  }
  
  // ***********************
+diff --git a/vita3k/shader/src/translator/alu.cpp b/vita3k/shader/src/translator/alu.cpp
+index cc51521f..14b6af12 100644
+--- a/vita3k/shader/src/translator/alu.cpp
++++ b/vita3k/shader/src/translator/alu.cpp
+@@ -790,6 +790,12 @@ bool USSETranslatorVisitor::vcomp(
+     return true;
+ }
+ 
++// The blending the renderer does instead of the last instruction, which leaves only the source color
++bool USSETranslatorVisitor::is_host_blend(const Instruction &inst) const {
++    return m_program.is_host_blend() && !m_second_program && inst.opr.dest.bank == RegisterBank::OUTPUT && inst.opr.dest.num == 0
++        && inst.opr.src2.bank == RegisterBank::OUTPUT && inst.opr.src2.num == 0;
++}
++
+ bool USSETranslatorVisitor::sop2(
+     Imm2 pred,
+     Imm1 cmod1,
+@@ -910,6 +916,11 @@ bool USSETranslatorVisitor::sop2(
+     inst.opr.src2.type = DataType::UINT8;
+     inst.opr.dest.type = DataType::UINT8;
+ 
++    if (is_host_blend(inst)) {
++        store(inst.opr.dest, load(inst.opr.src1, 0b1111, 0), 0b1111, 0);
++        return true;
++    }
++
+     if (cop >= sizeof(operations) / sizeof(Opcode)) {
+         LOG_ERROR("Invalid color opcode: {}", static_cast<int>(cop));
+         return true;
+@@ -1124,6 +1135,11 @@ bool shader::usse::USSETranslatorVisitor::sop2m(Imm2 pred,
+     inst.opr.src2.type = DataType::UINT8;
+     inst.opr.dest.type = DataType::UINT8;
+ 
++    if (is_host_blend(inst)) {
++        store(inst.opr.dest, load(inst.opr.src1, 0b1111, 0), 0b1111, 0);
++        return true;
++    }
++
+     if (cop >= sizeof(operations) / sizeof(Opcode)) {
+         LOG_ERROR("Invalid color opcode: {}", static_cast<int>(cop));
+         return true;
 diff --git a/vita3k/util/src/float_to_half.cpp b/vita3k/util/src/float_to_half.cpp
 index 065a79e0..8ba7ae0d 100644
 --- a/vita3k/util/src/float_to_half.cpp
