@@ -4,6 +4,7 @@
  * arranca o no contesta, el mismo motor en el hilo principal (como hasta la v0.30.0).
  */
 import { registrar } from '../lib/registro'
+import type { CorreccionFase } from './fasePantalla'
 import { VistasPagina } from './imagenesVistas'
 import { anotarRastroGc } from '../lib/cierreGc'
 import type { NombreNucleo } from '../lib/sistemas'
@@ -77,6 +78,10 @@ export interface RitmoConexion {
   arrancar(entrada: EntradaRitmo, velocidad: number, limite30: boolean): void
   parar(): void
   entrada(e: EntradaRitmo): void
+  /** Cuándo empieza la tanda siguiente (`horaComun`, v0.174.0); 0 si no se sabe */
+  proxima(): number
+  /** Cuánto tiene que correrse el reloj del hilo para que las imágenes lleguen a tiempo a la pantalla (v0.174.0) */
+  fase(c: CorreccionFase): void
   /** Pulso de la pantalla (v0.41.0): los fotogramas que tocan en este refresco */
   pulso(n: number, ritmoReal: number): void
   velocidad(v: number): void
@@ -221,6 +226,10 @@ class Hilo {
         rechazar(new ErrorHilo((e as Error)?.message ?? 'No se ha podido hablar con el hilo'))
       }
     })
+  }
+
+  proxima(): number {
+    return this.vistas?.proxima() ?? 0
   }
 
   /** Aviso sin respuesta (id 0). */
@@ -382,6 +391,8 @@ class ConexionHilo implements ConexionMotor {
     arrancar: (entrada, velocidad, limite30) => this.h.avisar('ritmoArrancar', [entrada, velocidad, limite30]),
     parar: () => this.h.avisar('ritmoParar'),
     entrada: (e) => this.h.avisar('ritmoEntrada', [e]),
+    proxima: () => this.h.proxima(),
+    fase: (c) => this.h.avisar('ritmoFase', [c]),
     pulso: (n, ritmoReal) => this.h.avisar('ritmoPulso', [n, ritmoReal, horaComun()]),
     velocidad: (v) => this.h.avisar('ritmoVelocidad', [v]),
     limite30: (activo) => this.h.avisar('ritmoLimite30', [activo]),

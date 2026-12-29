@@ -1,5 +1,17 @@
 # Cambios
 
+## 0.174.0 (29/12/2026)
+
+Menos retraso del mando en F-Zero GX (GameCube) y palanca más fina con el Kishi. Registro del usuario con la v0.172.0 («es mejorar al máximo el input lag y que el control del kishi sea lo más preciso posible»): 60 imágenes por segundo sin perder ninguna y 16 ms del mando a la imagen (24 en una de cada diez).
+
+- La imagen sale un campo antes. La app hace el trabajo de cada campo de golpe, en unos 5 ms, y espera al siguiente; F-Zero GX da por acabada la imagen al principio de cada campo, así que la imagen ya hecha esperaba unos 11 ms. Ahora el campo acaba en esa copia y el siguiente empieza con el mando recién leído (`gc_ajuste` 46, `corteGc`). Con cuatro guardados de carrera, un giro que se veía dos campos después se ve en el siguiente. Las reglas y los tiempos del juego no cambian.
+- Solo en F-Zero GX: el orden en que cada juego copia la imagen y mira el mando es suyo. En Kirby Air Ride no cambia nada.
+- El mando se lee justo antes de que empiece cada fotograma (`esperaLectura`) y no cada 8 ms por su cuenta, en las consolas con el reloj en el hilo. El mismo número de lecturas.
+- Las imágenes de GameCube a 60 llegan justo antes de cada refresco de la pantalla (`fasePantalla.ts`). La consola va a 59,94 y la pantalla a 60: la espera iba de 0 a 16,7 ms y cada 17 segundos se repetía una imagen. El juego va un 0,1 % más rápido.
+- Kishi: la zona muerta automática baja de 0,04 a 0,02, porque suelto da siempre 0 exacto, y los gatillos de GameCube pasan de 32 a 255 pasos.
+- «Rendimiento» lleva `cortes`, `msEsperaPantalla` y `msEsperaBuscada`.
+- Los milisegundos ganados son cálculos: falta medirlo en el iPhone. `msMandoImagen` empieza al leer el mando, así que no recoge toda la mejora.
+
 ## 0.173.0 (28/12/2026)
 
 Los menús de Berserk (PlayStation 2) dejan de subir una textura entera por cada letra. Captura y registro del usuario: «jugando va bastante bien, pero cuando entro en los menús cae bastante el rendimiento, se pone como el 60 %».

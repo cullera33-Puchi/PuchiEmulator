@@ -19,6 +19,7 @@ import { sinSonidoA, vecesDe } from './velocidad'
 import type { MedidaAdelanto, Motor, PeticionFotogramas, ResultadoFotogramas } from './motor'
 import type { Imagenes } from './pintor'
 import { AnilloSonido } from './anilloSonido'
+import { DerivaReloj, type CorreccionFase } from './fasePantalla'
 import { VistasHilo } from './imagenesVistas'
 import { ControlRitmo, leerAviso, Remuestreador, type AvisoCola } from './remuestreo'
 import { crearSeguir, type Seguir } from './seguir'
@@ -405,6 +406,7 @@ export class RitmoPropio {
     this.velocidad = velocidad
     this.ponerLimite30(limite30)
     this.reiniciarReloj()
+    this.deriva.quitar()
     this.sonido?.vaciar()
     if (this.activo) return
     this.turno++
@@ -728,6 +730,13 @@ export class RitmoPropio {
     this.hechos = 0
   }
 
+  /** Lo que se corre el reloj para que las imágenes lleguen justo antes de cada refresco (v0.174.0, `fasePantalla.ts`) */
+  private readonly deriva = new DerivaReloj()
+
+  ponerFase(c: CorreccionFase): void {
+    this.deriva.poner(c)
+  }
+
   /**
    * Tanda en marcha de un núcleo asíncrono (v0.94.0, PS Vita): hasta que acaba no empieza otra. `turno` cambia al
    * parar o arrancar, para que una tanda de antes no siga el bucle de ahora
@@ -800,6 +809,7 @@ export class RitmoPropio {
     const siguiente = this.base + ((this.hechos + 1) * paso) / this.velocidad
     const falta = siguiente - performance.now()
     this.seguida = falta <= 0 && unoPorTanda
+    this.vistas?.ponerProxima(performance.timeOrigin + siguiente)
     // Con tandas de uno, también las esperas cortas: setTimeout las alarga a 4 ms si viene de otro (v0.81.22)
     if (unoPorTanda && this.seguir && falta < MS_ESPERA_CORTA) {
       this.tickPendiente = true
@@ -915,6 +925,7 @@ export class RitmoPropio {
     const sinSonido = sinSonidoA(this.velocidad)
     this.hechos += n
     this.totalHechos += n
+    if (!porPulso && this.velocidad === 1) for (let i = 0; i < n; i++) this.base += this.deriva.campo(paso)
     if (r.hechos > 0 && !sinSonido) {
       const c = r.msTrabajo / r.hechos
       this.coste = this.coste ? this.coste * 0.9 + c * 0.1 : c

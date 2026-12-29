@@ -8,24 +8,34 @@
 const VISTAS = 0
 const AVISAR = 1
 const LISTO = 2
+/** En la misma memoria, a qué hora empieza la tanda siguiente (`horaComun`, v0.174.0): la página lee el mando justo antes */
+const BYTE_PROXIMA = 16
+const BYTES = 24
 
 /** El lado de la página; null sin memoria compartida (sin aislar) */
 export class VistasPagina {
   readonly memoria: SharedArrayBuffer
   private readonly celdas: Int32Array
+  private readonly hora: Float64Array
 
   private constructor(memoria: SharedArrayBuffer) {
     this.memoria = memoria
     this.celdas = new Int32Array(memoria)
+    this.hora = new Float64Array(memoria, BYTE_PROXIMA, 1)
   }
 
   static crear(): VistasPagina | null {
     if (typeof SharedArrayBuffer !== 'function' || typeof Atomics !== 'object') return null
     try {
-      return new VistasPagina(new SharedArrayBuffer(12))
+      return new VistasPagina(new SharedArrayBuffer(BYTES))
     } catch {
       return null
     }
+  }
+
+  /** Cuándo empieza la tanda siguiente del hilo; 0 si no se sabe */
+  proxima(): number {
+    return this.hora[0]
   }
 
   /** Una imagen más; true si el hilo espera un aviso */
@@ -38,12 +48,18 @@ export class VistasPagina {
 /** El lado del hilo */
 export class VistasHilo {
   private readonly celdas: Int32Array
+  private readonly hora: Float64Array
   private contadas: number
 
   constructor(memoria: SharedArrayBuffer) {
     this.celdas = new Int32Array(memoria)
+    this.hora = new Float64Array(memoria, BYTE_PROXIMA, 1)
     this.contadas = Atomics.load(this.celdas, VISTAS)
     Atomics.store(this.celdas, LISTO, 1)
+  }
+
+  ponerProxima(hora: number): void {
+    this.hora[0] = hora
   }
 
   /** Las recibidas desde la última vez que se preguntó */

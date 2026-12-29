@@ -9733,6 +9733,8 @@ test('GameCube con el dibujo en otro hilo (F-Zero GX, v0.95.1): activado solo, l
   await page.getByRole('button', { name: /^orden, GameCube/ }).first().click()
   await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 90_000 })
   expect((await anotado('Juego abierto')).pop()).toContain('"hilos":2')
+  // Menos retraso (v0.174.0): el campo acaba en la copia de la imagen, y las imágenes van acompasadas con la pantalla
+  await expect.poll(async () => (await anotado('Rendimiento')).join(' '), { timeout: 60_000 }).toMatch(/"msEsperaPantalla":[\s\S]*"cortes":(0\.[1-9]|1)/)
 
   const punto = (x: number, y: number) =>
     page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement, [x, y]) => [...((t) => { t.width = c.width; t.height = c.height; const g = t.getContext('2d')!; g.drawImage(c, 0, 0); return g })(document.createElement('canvas')).getImageData(Math.floor(c.width * x), Math.floor(c.height * y), 1, 1).data.slice(0, 3)], [x / 640, y / 480])

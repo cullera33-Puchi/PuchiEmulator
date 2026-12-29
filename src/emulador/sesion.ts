@@ -28,6 +28,7 @@ import type { ImagenReal } from './nucleo'
 import { altavoz } from './audio'
 import { AtajosMando, bit, botonesDeMando, botonesDeMandoGc, gatillosDeMando, MANDO, palancaDeMando, pulsadosMando, type AtajoMando, type LecturaMando, type MandoLeido, type NombreBoton } from './botones'
 import { ajustePalancas, cuatroHombros, DE_NINTENDO, type FuncionMando, type Reparto } from '../lib/mandoFisico'
+import { esperaLectura, FasePantalla, medidaFase } from './fasePantalla'
 import { horaComun, type EntradaRitmo, type EventoRitmo } from './ritmoPropio'
 import { Historial } from './historial'
 import { contarRefrescos, limitarRecuperacion, planRitmo, Refresco } from './ritmo'
@@ -250,6 +251,10 @@ export const MS_PUNTO_CONTROL = 5 * 60_000
  */
 const MS_VUELTA_MANDO = 8
 const MS_VUELTA = 100
+/** Si el hilo dice cuándo empieza su próxima tanda, el mando se lee estos ms antes, y otra vez a la mitad (v0.174.0) */
+const MS_LEER_ANTES = 3
+/** Cada cuánto se corrige el reloj del hilo para que las imágenes lleguen a tiempo a la pantalla (GameCube, v0.174.0) */
+const MS_FASE = 500
 const MS_VUELTA_SIN_SONIDO = 16
 /** Refrescos que se miran al empezar para saber a cuántos va la pantalla (lo que pide `Refresco` para dos medidas) */
 const REFRESCOS_MEDIDOS = 46
@@ -544,6 +549,7 @@ export class Sesion {
       if (this.mini) ensenar(this.mini, imagenes.mini)
       else imagenes.mini.close()
     }
+    if (this.gc) this.fase.imagen(performance.now())
   }
 
   /** Arranca o reanuda. Llamar dentro de un toque para que suene. */
@@ -592,7 +598,7 @@ export class Sesion {
     this.recibirEvento(e)
     this.medida.pagina += performance.now() - inicio
     // Safari retrasa los temporizadores en el modo de bajo consumo: el mando se mira también aquí si hace rato que no
-    if (this.conReloj && this.conMando && this.corriendo && inicio - this.ultimo > MS_VUELTA_MANDO) this.vuelta()
+    if (this.conReloj && this.conMando && this.corriendo && inicio - this.ultimo > MS_VUELTA_MANDO * 1.5) this.vuelta()
   }
 
   private recibirEvento(e: EventoRitmo): void {
@@ -862,13 +868,37 @@ export class Sesion {
       this.fallar(e)
     }
     // Hasta que Safari deja sonar, más a menudo: el sonido va al hilo en cuanto se puede
-    const espera = this.conMando ? MS_VUELTA_MANDO : this.canalSonido === null ? MS_VUELTA_SIN_SONIDO : MS_VUELTA
+    const espera = this.conMando ? this.esperaMando() : this.canalSonido === null ? MS_VUELTA_SIN_SONIDO : MS_VUELTA
     if (this.corriendo) this.relojVuelta = window.setTimeout(this.vuelta, espera)
     this.medida.pagina += performance.now() - inicio
   }
 
+  /** Lo que falta para volver a leer el mando: justo antes de que el hilo empiece un fotograma, o a la mitad (v0.174.0) */
+  private esperaMando(): number {
+    const proxima = this.velocidad === 1 ? (this.motor.ritmo?.proxima() ?? 0) : 0
+    return proxima ? esperaLectura(horaComun(), proxima - MS_LEER_ANTES, this.paso) : MS_VUELTA_MANDO
+  }
+
+  private readonly fase = new FasePantalla()
+  private msDesdeFase = 0
+  private peticionFase = 0
+
+  /** Cada medio segundo, un refresco de la pantalla para saber cuándo son y la corrección para el hilo (v0.174.0) */
+  private mirarFase(dt: number): void {
+    if (!this.gc || !this.conReloj || this.velocidad !== 1 || this.limite30) return
+    this.msDesdeFase += dt
+    if (this.msDesdeFase < MS_FASE) return
+    this.msDesdeFase = 0
+    const c = this.fase.corregir()
+    if (c) this.motor.ritmo?.fase(c)
+    cancelAnimationFrame(this.peticionFase)
+    this.peticionFase = requestAnimationFrame((t) => this.fase.pulso(t))
+  }
+
   private pararBucle(): void {
     cancelAnimationFrame(this.peticion)
+    cancelAnimationFrame(this.peticionFase)
+    this.fase.olvidar()
     clearTimeout(this.relojVuelta)
     window.removeEventListener('gamepadconnected', this.vuelta)
   }
@@ -1019,6 +1049,7 @@ export class Sesion {
    */
   private avanzarPropio(dt: number): void {
     this.enviarEntrada(true)
+    this.mirarFase(dt)
     if (this.conPulso) this.mandarPulso(dt)
     if (this.canalSonido === null && this.altavoz.activo) {
       const canal = this.altavoz.canalParaHilo()
@@ -1282,6 +1313,8 @@ export class Sesion {
           entradas: m.entradas,
           ...this.tomarRetrasosMando(),
           ...this.tomarReposo(),
+          // Lo que espera cada imagen al refresco de la pantalla y lo que se busca, en ms (v0.174.0)
+          ...medidaFase(this.fase.medida()),
           // Imagen adelantada para la tele (v0.83.0)
           ...(h.tele ?? {}),
           cambiosTamano: m.cambiosTamano,
@@ -1360,7 +1393,8 @@ export class Sesion {
     if (this.ps2 && !this.gatillosPs2) return [0, 0]
     // Los gatillos de acelerar y frenar van como «Nada» en el reparto, y aquí sí cuentan
     const repartidos = this.ps2 ? 0 : this.repartidos
-    const pasos = this.ps2 ? 64 : 32
+    // En GameCube, todos los pasos del gatillo de la consola (v0.174.0): F-Zero GX derrapa según lo apretado
+    const pasos = this.gc ? 255 : this.ps2 ? 64 : 32
     let l = 0
     let r = 0
     if (this.mandos.length) {

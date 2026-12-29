@@ -3762,7 +3762,7 @@ index 188882c..7359ea3 100644
  }
  
 diff --git a/Source/Core/Core/HW/VideoInterface.cpp b/Source/Core/Core/HW/VideoInterface.cpp
-index 42e0f35..d7391b8 100644
+index 42e0f35..2e02985 100644
 --- a/Source/Core/Core/HW/VideoInterface.cpp
 +++ b/Source/Core/Core/HW/VideoInterface.cpp
 @@ -2,6 +2,7 @@
@@ -3773,16 +3773,70 @@ index 42e0f35..d7391b8 100644
  
  #include <algorithm>
  #include <array>
-@@ -898,6 +899,9 @@ void VideoInterfaceManager::EndField(FieldType field, u64 ticks)
+@@ -871,6 +872,17 @@ void VideoInterfaceManager::OutputField(FieldType field, u64 ticks)
+ 
+ void VideoInterfaceManager::BeginField(FieldType field, u64 ticks)
+ {
++#ifdef __EMSCRIPTEN__
++  if (Puchi::g_corte)
++  {
++    // La imagen ya ha salido al cortar en la copia (PuchiSacar)
++    if (std::exchange(Puchi::g_corte_hecho, 0) == 2)
++      return;
++    // Sin copia en este campo: se corta aquí
++    if (std::exchange(Puchi::g_corte_espera, false))
++      Puchi::g_fin_campo = true;
++  }
++#endif
+   // Outputting the frame at the beginning of scanout reduces latency. This assumes the game isn't
+   // going to change the VI registers while a frame is scanning out.
+   if (Config::Get(Config::GFX_HACK_EARLY_XFB_OUTPUT))
+@@ -898,6 +910,18 @@ void VideoInterfaceManager::EndField(FieldType field, u64 ticks)
    m_system.GetPerfMetrics().CountVBlank();
    m_system.GetVideoEvents().vi_end_field_event.Trigger();
    Core::OnFrameEnd(m_system);
 +#ifdef __EMSCRIPTEN__
-+  Puchi::g_fin_campo = true;
++  if (!Puchi::g_corte)
++    Puchi::g_fin_campo = true;
 +#endif
++}
++
++// PuchiEmulator (v0.174.0): la imagen del campo que empieza, sin esperar a sus primeras líneas (Puchi::g_corte)
++void VideoInterfaceManager::PuchiSacar()
++{
++  const FieldType campo = m_half_line_count < GetHalfLinesPerOddField() ? FieldType::Odd : FieldType::Even;
++  OutputField(campo, m_system.GetCoreTiming().GetTicks());
++  Puchi::g_corte_hecho = 2;
  }
  
  // Purpose: Send VI interrupt when triggered
+@@ -943,6 +967,13 @@ void VideoInterfaceManager::Update(u64 ticks)
+ 
+   if (is_at_field_boundary)
+     Core::Callback_NewField(m_system);
++#ifdef __EMSCRIPTEN__
++  if (is_at_field_boundary && Puchi::g_corte)
++  {
++    Puchi::g_corte_espera = true;
++    Puchi::g_corte_hecho = 0;
++  }
++#endif
+ 
+   auto& core_timing = m_system.GetCoreTiming();
+ 
+diff --git a/Source/Core/Core/HW/VideoInterface.h b/Source/Core/Core/HW/VideoInterface.h
+index 6bf762a..056eb5b 100644
+--- a/Source/Core/Core/HW/VideoInterface.h
++++ b/Source/Core/Core/HW/VideoInterface.h
+@@ -400,6 +400,8 @@ public:
+   // Create a fake VI mode for a fifolog
+   void FakeVIUpdate(u32 xfb_address, u32 fb_width, u32 fb_stride, u32 fb_height);
+ 
++  void PuchiSacar();
++
+ private:
+   u32 GetHalfLinesPerEvenField() const;
+   u32 GetHalfLinesPerOddField() const;
 diff --git a/Source/Core/Core/IOS/Network/IP/Top.cpp b/Source/Core/Core/IOS/Network/IP/Top.cpp
 index e38fd1d..f68ff86 100644
 --- a/Source/Core/Core/IOS/Network/IP/Top.cpp
@@ -4268,10 +4322,10 @@ index f6d0935..07edca0 100644
    p.DoArray(m_ppc_state.gpr);
 diff --git a/Source/Core/Core/Puchi.cpp b/Source/Core/Core/Puchi.cpp
 new file mode 100644
-index 0000000..69ad064
+index 0000000..d824668
 --- /dev/null
 +++ b/Source/Core/Core/Puchi.cpp
-@@ -0,0 +1,774 @@
+@@ -0,0 +1,788 @@
 +// PuchiEmulator: enganches entre Dolphin y la envoltura de la app (ver Puchi.h).
 +#include "Core/Puchi.h"
 +
@@ -4294,6 +4348,20 @@ index 0000000..69ad064
 +int g_orden = 0;
 +bool g_orden_libre = false;
 +int g_orden_ciclos = 30000;
++bool g_corte = false;
++bool g_corte_espera = false;
++int g_corte_hecho = 0;
++u64 g_cortes = 0;
++
++void CorteCopia()
++{
++  if (!g_corte_espera)
++    return;
++  g_corte_espera = false;
++  g_corte_hecho = 1;
++  g_cortes++;
++  g_fin_campo = true;
++}
 +u32 g_avisos_juntos = 8192;
 +u64 g_despertares = 0, g_avisos_guardados = 0;
 +u64 g_orden_avisos = 0, g_orden_esperas = 0, g_orden_lecturas = 0;
@@ -5048,10 +5116,10 @@ index 0000000..69ad064
 +}  // namespace Puchi
 diff --git a/Source/Core/Core/Puchi.h b/Source/Core/Core/Puchi.h
 new file mode 100644
-index 0000000..c109ca8
+index 0000000..6c8e598
 --- /dev/null
 +++ b/Source/Core/Core/Puchi.h
-@@ -0,0 +1,285 @@
+@@ -0,0 +1,295 @@
 +// PuchiEmulator: enganches entre Dolphin y la envoltura de la app (nucleos/gc/main.cpp).
 +// Sin hilos de Emscripten, la consola corre en una fibra: al acabar cada campo de vídeo, la CPU
 +// vuelve al bucle de CPUManager::Run y desde allí cede el control a la app hasta el siguiente.
@@ -5107,6 +5175,16 @@ index 0000000..c109ca8
 +// Con las órdenes en su sitio, cada cuántos ciclos de la consola se repasa lo que el juego ha escrito en la tubería
 +// (v0.95.3, gc_ajuste 13; Dolphin, cada 1.000: unas 500 paradas del procesador y del hilo de dibujo por campo)
 +extern int g_orden_ciclos;
++// Menos retraso (v0.174.0, gc_ajuste 46): el campo se corta en cuanto el juego copia la imagen acabada, y no antes, y el
++// siguiente empieza con el mando recién leído. Solo para juegos que copian la imagen al empezar el campo y miran el mando
++// justo después (F-Zero GX): la imagen sale al final de un campo y no al principio del otro, que es donde se esperaba
++extern bool g_corte;
++// Ha empezado el campo y aún no se ha visto la copia
++extern bool g_corte_espera;
++// El último corte ha sido en la copia: 1, falta sacar su imagen; 2, ya sacada
++extern int g_corte_hecho;
++extern u64 g_cortes;
++void CorteCopia();
 +// Y cuántos bytes de órdenes se juntan antes de despertar al hilo de dibujo, si duerme (v0.138.0, gc_ajuste 35; 0, ninguno).
 +// Con las veces que se le ha despertado y las que se ha dejado para después
 +extern u32 g_avisos_juntos;
@@ -7386,7 +7464,7 @@ index ffcca0c..37ac69e 100644
  
  }  // namespace VideoCommon
 diff --git a/Source/Core/VideoCommon/BPStructs.cpp b/Source/Core/VideoCommon/BPStructs.cpp
-index 1bcfb84..adb9742 100644
+index 1bcfb84..2c871d7 100644
 --- a/Source/Core/VideoCommon/BPStructs.cpp
 +++ b/Source/Core/VideoCommon/BPStructs.cpp
 @@ -4,13 +4,24 @@
@@ -7865,7 +7943,7 @@ index 1bcfb84..adb9742 100644
        }
        else
        {
-@@ -354,9 +755,12 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, XFStateManager&
+@@ -354,12 +755,17 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, XFStateManager&
          framebuffer_copy_data.half_scale = false;
          framebuffer_copy_data.y_scale = yScale;
          framebuffer_copy_data.copy_height = height;
@@ -7880,7 +7958,12 @@ index 1bcfb84..adb9742 100644
  
          auto& system = Core::System::GetInstance();
  
-@@ -367,7 +771,8 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, XFStateManager&
++        if (!system.IsDualCoreMode())
++          Puchi::CorteCopia();
+         // This is as closest as we have to an "end of the frame"
+         // It works 99% of the time.
+         // But sometimes games want to render an XFB larger than the EFB's 640x528 pixel resolution
+@@ -367,7 +773,8 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, XFStateManager&
          // render multiple sub-frames and arrange the XFB copies in next to each-other in main
          // memory so they form a single completed XFB. See
          // https://dolphin-emu.org/blog/2017/11/19/hybridxfb/ for examples and more detail.
@@ -7890,7 +7973,7 @@ index 1bcfb84..adb9742 100644
  
          // Note: Theoretically, in the future we could track the VI configuration and try to detect
          //       when an XFB is the last XFB copy of a frame. Not only would we get a clean "end of
-@@ -391,23 +796,22 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, XFStateManager&
+@@ -391,23 +798,22 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, XFStateManager&
        }
      }
  
@@ -7928,7 +8011,7 @@ index 1bcfb84..adb9742 100644
  
      return;
    }
-@@ -536,6 +940,8 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, XFStateManager&
+@@ -536,6 +942,8 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, XFStateManager&
    case BPMEM_CLEARBBOX1:
    case BPMEM_CLEARBBOX2:
    {
@@ -7937,7 +8020,7 @@ index 1bcfb84..adb9742 100644
      const u8 offset = bp.address & 2;
      g_bounding_box->Enable(pixel_shader_manager);
  
-@@ -548,7 +954,10 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, XFStateManager&
+@@ -548,7 +956,10 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, XFStateManager&
      return;
  
    case BPMEM_ZCOMPARE:  // Set the Z-Compare and EFB pixel format
@@ -7949,7 +8032,7 @@ index 1bcfb84..adb9742 100644
                          bpmem.zcontrol.zformat);
      if (bp.changes & 7)
        SetBlendMode();  // dual source could be activated by changing to PIXELFMT_RGBA6_Z24
-@@ -600,7 +1009,10 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, XFStateManager&
+@@ -600,7 +1011,10 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, XFStateManager&
      // GXClearPixMetric writes 0xAAA here, Sunshine alternates this register between values 0x000
      // and 0xAAA
      if (PerfQueryBase::ShouldEmulate())
@@ -7960,6 +8043,17 @@ index 1bcfb84..adb9742 100644
      return;
  
    case BPMEM_PRELOAD_ADDR:
+@@ -853,6 +1267,10 @@ void LoadBPRegPreprocess(u8 reg, u32 value, int cycles_into_future)
+   case BPMEM_PE_TOKEN_INT_ID:  // Pixel Engine Interrupt Token ID
+     system.GetPixelEngine().SetToken(newval & 0xffff, true, cycles_into_future);
+     break;
++  case BPMEM_TRIGGER_EFB_COPY:  // PuchiEmulator (v0.174.0)
++    if (UPE_Copy{.Hex = newval}.copy_to_xfb)
++      Puchi::CorteCopia();
++    break;
+   }
+ }
+ 
 diff --git a/Source/Core/VideoCommon/CMakeLists.txt b/Source/Core/VideoCommon/CMakeLists.txt
 index 659dcf6..62a9f97 100644
 --- a/Source/Core/VideoCommon/CMakeLists.txt
@@ -8136,7 +8230,7 @@ index 2c02d2f..7d41379 100644
      framebuffer_manager->PokeEFBDepth(x, y, depth);
    });
 diff --git a/Source/Core/VideoCommon/Fifo.cpp b/Source/Core/VideoCommon/Fifo.cpp
-index d396d31..9457a2e 100644
+index d396d31..141c9a1 100644
 --- a/Source/Core/VideoCommon/Fifo.cpp
 +++ b/Source/Core/VideoCommon/Fifo.cpp
 @@ -1,8 +1,11 @@
@@ -8481,7 +8575,7 @@ index d396d31..9457a2e 100644
    m_gpu_mainloop.Wait();
  }
  
-@@ -433,14 +633,31 @@ void FifoManager::RunGpu()
+@@ -433,14 +633,32 @@ void FifoManager::RunGpu()
      if (m_syncing_suspended)
      {
        m_syncing_suspended = false;
@@ -8490,7 +8584,8 @@ index d396d31..9457a2e 100644
 +      const bool orden = PuchiOrden();
 +      if (orden)
 +        m_puchi_desde = static_cast<s64>(m_system.GetCoreTiming().GetTicks());
-+      const int ciclos = orden ? Puchi::g_orden_ciclos : GPU_TIME_SLOT_SIZE;
++      // Esperando la copia de la imagen para cortar ahí, más a menudo: el juego mira el mando justo después (v0.174.0)
++      const int ciclos = orden && !Puchi::g_corte_espera ? Puchi::g_orden_ciclos : GPU_TIME_SLOT_SIZE;
 +      m_system.GetCoreTiming().ScheduleEvent(ciclos, m_event_sync_gpu, GPU_TIME_SLOT_SIZE);
 +    }
 +    else if (PuchiOrden() &&
@@ -8515,7 +8610,7 @@ index d396d31..9457a2e 100644
    auto& command_processor = m_system.GetCommandProcessor();
    auto& fifo = command_processor.GetFifo();
    bool reset_simd_state = false;
-@@ -451,8 +668,26 @@ int FifoManager::RunGpuOnCpu(int ticks)
+@@ -451,8 +669,26 @@ int FifoManager::RunGpuOnCpu(int ticks)
    {
      if (m_use_deterministic_gpu_thread)
      {
@@ -8544,7 +8639,7 @@ index d396d31..9457a2e 100644
      }
      else
      {
-@@ -483,6 +718,8 @@ int FifoManager::RunGpuOnCpu(int ticks)
+@@ -483,6 +719,8 @@ int FifoManager::RunGpuOnCpu(int ticks)
      fifo.CPReadWriteDistance.fetch_sub(GPFifo::GATHER_PIPE_SIZE, std::memory_order_relaxed);
    }
  
@@ -8553,7 +8648,7 @@ index d396d31..9457a2e 100644
    command_processor.SetCPStatusFromGPU();
  
    if (reset_simd_state)
-@@ -585,7 +822,9 @@ void FifoManager::SyncGPUCallback(Core::System& system, u64 ticks, s64 cyclesLat
+@@ -585,7 +823,9 @@ void FifoManager::SyncGPUCallback(Core::System& system, u64 ticks, s64 cyclesLat
  
  void FifoManager::SyncGPUForRegisterAccess()
  {

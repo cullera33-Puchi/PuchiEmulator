@@ -236,18 +236,18 @@ describe('claveImagen (v0.51.2)', () => {
     // La 3DS cambia la resolución y las pantallas con el juego en marcha: no se reabre
     expect(claveImagen({ ...a, mandos: { j: { resolucion3ds: '3', pantallas3ds: 'una' } } }, 'j', 'n3ds')).toBe('')
     // GameCube: la resolución se cambia en marcha (v0.129.0) y no cuenta
-    expect(claveImagen(a, 'j', 'gc')).toBe('si|no|si|auto|normal|ajustadas')
-    expect(claveImagen({ ...a, mandos: { j: { resolucionGc: '2' } } }, 'j', 'gc')).toBe('si|no|si|auto|normal|ajustadas')
-    expect(claveImagen({ ...a, mandos: { j: { traductorGc: false } } }, 'j', 'gc')).toBe('no|no|si|auto|normal|ajustadas')
+    expect(claveImagen(a, 'j', 'gc')).toBe('si|no|si|auto|normal|no|ajustadas')
+    expect(claveImagen({ ...a, mandos: { j: { resolucionGc: '2' } } }, 'j', 'gc')).toBe('si|no|si|auto|normal|no|ajustadas')
+    expect(claveImagen({ ...a, mandos: { j: { traductorGc: false } } }, 'j', 'gc')).toBe('no|no|si|auto|normal|no|ajustadas')
     // Dos hilos (v0.81.14, en pruebas): apagado por defecto; cambiarlo reabre el juego
-    expect(claveImagen({ ...a, mandos: { j: { dosHilosGc: true } } }, 'j', 'gc')).toBe('si|si|si|auto|normal|ajustadas')
+    expect(claveImagen({ ...a, mandos: { j: { dosHilosGc: true } } }, 'j', 'gc')).toBe('si|si|si|auto|normal|no|ajustadas')
     // F-Zero GX (v0.95.1): el dibujo en otro hilo, activado; quitarlo reabre el juego
-    expect(claveImagen(a, 'j', 'gc', 'GFZE01')).toBe('si|libre|si|auto|fzero|ajustadas')
-    expect(claveImagen({ ...a, mandos: { j: { dibujoAparteGc: false } } }, 'j', 'gc', 'GFZE01')).toBe('si|no|si|auto|fzero|ajustadas')
+    expect(claveImagen(a, 'j', 'gc', 'GFZE01')).toBe('si|libre|si|auto|fzero|si|ajustadas')
+    expect(claveImagen({ ...a, mandos: { j: { dibujoAparteGc: false } } }, 'j', 'gc', 'GFZE01')).toBe('si|no|si|auto|fzero|si|ajustadas')
     // Sombreadores sin parar el juego (v0.81.17): activado por defecto; quitarlo reabre el juego
-    expect(claveImagen({ ...a, mandos: { j: { sombreadoresGc: false } } }, 'j', 'gc')).toBe('si|no|no|auto|normal|ajustadas')
+    expect(claveImagen({ ...a, mandos: { j: { sombreadoresGc: false } } }, 'j', 'gc')).toBe('si|no|no|auto|normal|no|ajustadas')
     // Menos imágenes si el juego no llega (v0.123.0)
-    expect(claveImagen({ ...a, mandos: { j: { imagenesGc: false } } }, 'j', 'gc')).toBe('si|no|si|todas|normal|ajustadas')
+    expect(claveImagen({ ...a, mandos: { j: { imagenesGc: false } } }, 'j', 'gc')).toBe('si|no|si|todas|normal|no|ajustadas')
   })
 })
 

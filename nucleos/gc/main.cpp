@@ -51,6 +51,7 @@
 #include "Core/HW/GCPad.h"
 #include "Core/HW/MMIO.h"
 #include "Core/HW/ProcessorInterface.h"
+#include "Core/HW/SI/SI.h"
 #include "Core/HW/SI/SI_Device.h"
 #include "Core/HW/SystemTimers.h"
 #include "Core/HW/VideoInterface.h"
@@ -514,6 +515,11 @@ EMSCRIPTEN_KEEPALIVE void gc_ajuste(int clave, int valor)
   case 45:  // el primer dibujo con unos sombreadores nuevos, cuando no quede ninguno compilándose (v0.171.0; 0, como antes)
     Puchi::g_estreno_solo = valor != 0;
     break;
+  case 46:  // el campo acaba en la copia de la imagen y empieza con el mando recién leído (v0.174.0; 0, como antes)
+    Puchi::g_corte = valor != 0;
+    Puchi::g_corte_espera = false;
+    Puchi::g_corte_hecho = 0;
+    break;
   case 44:  // con FSR, las texturas más definidas (v0.145.0; 0, como antes)
     PuchiGL::g_mejora_detalle = valor != 0;
     break;
@@ -621,7 +627,13 @@ EMSCRIPTEN_KEEPALIVE int gc_fotograma()
   }
   FrecuenciaMezclador(Core::System::GetInstance());
   const double t = Puchi::Ahora();
+  auto& sistema = Core::System::GetInstance();
+  // Con el corte en la copia de la imagen (v0.174.0), el juego mira el mando justo al seguir: se le da el de ahora
+  if (Puchi::g_corte && Puchi::g_corte_hecho == 2)
+    sistema.GetSerialInterface().UpdateDevices();
   emscripten_fiber_swap(&s_fibra_app, &s_fibra_consola);
+  if (Puchi::g_corte && Puchi::g_corte_hecho == 1 && !s_terminado)
+    sistema.GetVideoInterface().PuchiSacar();
   if (g_shader_cache)
     g_shader_cache->PuchiEscribirUids();
   s_ms_total += (Puchi::Ahora() - t) / 1000.0;
@@ -1034,6 +1046,8 @@ EMSCRIPTEN_KEEPALIVE double gc_medida(int cual)
     return static_cast<double>(Puchi::g_entrega_errores);
   case 85:  // dibujos que han esperado a que no quedara ningún sombreador compilándose (v0.171.0)
     return static_cast<double>(Puchi::g_estrenos_esperados);
+  case 89:  // campos cortados en la copia de la imagen (v0.174.0)
+    return static_cast<double>(Puchi::g_cortes);
   case 86:  // sombreadores propios de Dolphin compilados esperando en mitad de la partida
     return static_cast<double>(Puchi::g_somb_directos);
   case 87:  // sus ms

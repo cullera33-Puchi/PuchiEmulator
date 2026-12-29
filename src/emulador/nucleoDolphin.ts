@@ -181,7 +181,7 @@ const CARPETA_CACHE = '/usuario/Cache'
 const ES_LISTA_SOMBREADORES = /^[\w-]+\.uidcache$/
 
 /** Medida acumulada del núcleo (`gc_medida`) */
-const MEDIDA = { msConsola: 0, msGpu: 1, dibujos: 2, sombreadores: 3, discoKb: 4, presentadas: 5, campos: 6, dspCrc: 7, axListas: 8, aiBloques: 9, aiMax: 10, msGpuHilo: 11, msEsperaGpu: 12, dosHilos: 13, listaSombreadores: 14, msListaSombreadores: 15, kbParametros: 16, kbVertices: 17, glOrdenes: 18, sombModo: 23, sombDiferidos: 24, sombListos: 25, sombSaltados: 26, sombPendientes: 27, msSombPedir: 28, msSombConsulta: 29, msSombTerminar: 30, msSombMax: 31, sombFallidos: 32, paletas: 33, texNuevas: 34, copiasReusadas: 35, orden: 36, avisosDibujo: 37, avisosEsperados: 38, lecturasDibujo: 39, glLotes: 40, glDibujos: 41, glFundidos: 42, glSubidas: 43, listaPendientes: 44, alfaSinPoner: 45, kbSubidos: 46, msLotes: 47, msEntrega: 48, carasUnidas: 49, saltadas: 50, copiasSueltas: 51, rematadas: 52, sinAhorro: 53, escala: 57, estrenos: 58, estrenosAplazados: 59, msEstreno: 60, msEstrenoMax: 61, pasadas: 62, despertares: 70, copiasRotas: 72, apartes: 73, pegados: 74, juntados: 78, estrenosEsperados: 85, sombDirectos: 86, msSombDirectos: 87, msSombDirectosMax: 88 } as const
+const MEDIDA = { msConsola: 0, msGpu: 1, dibujos: 2, sombreadores: 3, discoKb: 4, presentadas: 5, campos: 6, dspCrc: 7, axListas: 8, aiBloques: 9, aiMax: 10, msGpuHilo: 11, msEsperaGpu: 12, dosHilos: 13, listaSombreadores: 14, msListaSombreadores: 15, kbParametros: 16, kbVertices: 17, glOrdenes: 18, sombModo: 23, sombDiferidos: 24, sombListos: 25, sombSaltados: 26, sombPendientes: 27, msSombPedir: 28, msSombConsulta: 29, msSombTerminar: 30, msSombMax: 31, sombFallidos: 32, paletas: 33, texNuevas: 34, copiasReusadas: 35, orden: 36, avisosDibujo: 37, avisosEsperados: 38, lecturasDibujo: 39, glLotes: 40, glDibujos: 41, glFundidos: 42, glSubidas: 43, listaPendientes: 44, alfaSinPoner: 45, kbSubidos: 46, msLotes: 47, msEntrega: 48, carasUnidas: 49, saltadas: 50, copiasSueltas: 51, rematadas: 52, sinAhorro: 53, escala: 57, estrenos: 58, estrenosAplazados: 59, msEstreno: 60, msEstrenoMax: 61, pasadas: 62, despertares: 70, copiasRotas: 72, apartes: 73, pegados: 74, juntados: 78, estrenosEsperados: 85, sombDirectos: 86, msSombDirectos: 87, msSombDirectosMax: 88, cortes: 89 } as const
 /**
  * Dos hilos con las órdenes en orden (v0.95.1): lo que tarda la consola en cada orden de dibujo, en dieciseisavos de
  * lo que dice Dolphin (16: lo de siempre). Decide cuándo sabe el juego que el dibujo ha acabado
@@ -289,6 +289,7 @@ export class NucleoDolphin implements NucleoMotor {
   private repartoAntes: number[] = []
   private partesAntes: number[] = []
   private paletasAntes = 0
+  private cortesAntes = 0
   /** Texturas creadas por Dolphin y copias del EFB reinterpretadas o con paleta reutilizadas, en la medida anterior (v0.81.20) */
   private texAntes = [0, 0]
   /** Sombreadores sin parar el juego (v0.81.17): lecturas anteriores de `gc_medida` 24 a 30 y 32 */
@@ -433,6 +434,8 @@ export class NucleoDolphin implements NucleoMotor {
     if (hilos === 2 && enOrden) m._gc_ajuste(11, RITMO_ORDEN)
     // Y sin esperar al dibujo, que va como mucho una imagen por detrás (v0.95.2)
     if (hilos === 2 && libre) m._gc_ajuste(12, 1)
+    // El campo acaba en la copia de la imagen (v0.174.0): menos retraso del mando en F-Zero GX
+    if (opciones['gc-corte'] === 'si') m._gc_ajuste(46, 1)
     // Sombreadores sin parar el juego (v0.81.17)
     m._gc_ajuste(8, opciones['gc-sombreadores'] === 'no' ? 0 : 1)
     let traductor: Traductor | null = null
@@ -1181,6 +1184,10 @@ export class NucleoDolphin implements NucleoMotor {
     const rotas = this.m._gc_medida(MEDIDA.copiasRotas)
     if (rotas) r.copiasRotas = rotas
     // Copias del EFB leídas como texturas con paleta, por campo (v0.81.19; el mapa de Twilight Princess)
+    // Campos que han acabado en la copia de la imagen (v0.174.0): casi todos, en los juegos que lo llevan
+    const cortes = this.m._gc_medida(MEDIDA.cortes)
+    if (cortes > this.cortesAntes) r.cortes = redondeo((cortes - this.cortesAntes) / f, 2)
+    this.cortesAntes = cortes
     const paletas = this.m._gc_medida(MEDIDA.paletas)
     if (paletas > this.paletasAntes) r.paletas = redondeo((paletas - this.paletasAntes) / f, 1)
     this.paletasAntes = paletas

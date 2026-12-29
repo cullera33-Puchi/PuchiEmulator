@@ -6,6 +6,7 @@ import { Motor, type ConfigMotor, type MaterialAdelanto, type PeticionFotogramas
 import type { Imagenes } from './pintor'
 import { prepararNucleo } from './nucleo'
 import { tomarCandado } from './candado'
+import type { CorreccionFase } from './fasePantalla'
 import { RitmoPropio, SonidoHilo, type EntradaRitmo, type EventoRitmo } from './ritmoPropio'
 import type { Disposicion } from './pintor'
 import type { NombreNucleo } from '../lib/sistemas'
@@ -126,6 +127,7 @@ const metodos: Record<string, (...args: never[]) => unknown> = {
   ritmoArrancar: (entrada: EntradaRitmo, velocidad: number, limite30: boolean) => conRitmo().arrancar(entrada, velocidad, limite30),
   ritmoParar: () => ritmo?.parar(),
   ritmoEntrada: (entrada: EntradaRitmo) => ritmo?.ponerEntrada(entrada),
+  ritmoFase: (c: CorreccionFase) => ritmo?.ponerFase(c),
   ritmoPulso: (n: number, ritmoReal: number, hora?: number) => ritmo?.pulso(n, ritmoReal, hora),
   ritmoImagenVista: () => ritmo?.imagenVista(),
   ritmoVelocidad: (v: number) => conRitmo().ponerVelocidad(v),

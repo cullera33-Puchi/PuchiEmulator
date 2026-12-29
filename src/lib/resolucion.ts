@@ -11,7 +11,7 @@
  *   imagen antes de mandarla a la pantalla (`reduccionPsx`).
  */
 import type { TexturasPsp } from './texturasPsp'
-import { hilosGc } from './discoGc'
+import { corteGc, hilosGc } from './discoGc'
 import { calibradoGc } from './palancaGc'
 
 export const FACTORES_N64 = ['1', '1.25', '1.5', '1.75', '2', '3'] as const
@@ -178,6 +178,7 @@ export function opcionesGc(c: { resolucionGc?: ResolucionGc | string; traductorG
     'gc-sombreadores': c.sombreadoresGc === false ? 'no' : 'si',
     'gc-imagenes': c.imagenesGc === false ? 'todas' : 'auto',
     'gc-palanca': calibradoGc(serie),
+    'gc-corte': corteGc(serie) ? 'si' : 'no',
   }
 }
 

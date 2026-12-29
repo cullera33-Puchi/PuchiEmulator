@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.174.0",
+    "fecha": "29/12/2026",
+    "cambios": [
+      "F-Zero GX responde antes al mando: la imagen sale en cuanto está hecha y ya no espera a la siguiente.",
+      "El mando se lee justo antes de cada imagen, para que tu último movimiento llegue a tiempo.",
+      "Con el Kishi, la palanca reacciona a movimientos más pequeños y los gatillos de GameCube son más graduales.",
+      "En los juegos de GameCube a 60, las imágenes van acompasadas con la pantalla del iPhone."
+    ]
+  },
+  {
     "version": "0.173.0",
     "fecha": "28/12/2026",
     "cambios": [

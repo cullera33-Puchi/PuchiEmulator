@@ -362,6 +362,17 @@ const LIBRES_PROBADOS_GC = new Set(['GFZ'])
  */
 const EN_ORDEN_PROBADOS_GC = new Set(['GFT', 'GOM', 'GGE', 'GKY'])
 
+/**
+ * Los juegos en los que cada campo acaba en cuanto se copia la imagen terminada, y el siguiente empieza con el mando recién leído
+ * (v0.174.0): la imagen sale un campo antes. Solo sirve si el juego copia la imagen al empezar el campo y mira el mando justo
+ * después: comprobado en F-Zero GX con sus guardados. En Kirby Air Ride no cambia nada
+ */
+const CORTE_PROBADOS_GC = new Set(['GFZ'])
+
+export function corteGc(serie?: string | null): boolean {
+  return CORTE_PROBADOS_GC.has(juegoDe(serie))
+}
+
 const juegoDe = (serie?: string | null) => (serie ?? '').slice(0, 3).toUpperCase()
 
 /** Si el juego tiene el ajuste «Dibujar en otro hilo» y no el de los dos hilos de Dolphin */
