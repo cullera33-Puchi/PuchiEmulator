@@ -1,5 +1,22 @@
 # Cambios
 
+## 0.182.0 (29/12/2026)
+
+Persona 4 Golden (PS Vita), con los trozos de la copia del usuario: arranca, enseña el vídeo de introducción con su sonido y llega al título, a los menús y a una partida nueva. Las escenas en 3D están sin ver.
+
+**PS Vita**
+
+- Vídeos: el lector de MP4 de la consola (`SceMp4`), que Vita3K no tenía, hecho con FFmpeg (`codec/mp4.h` y `modules/SceMp4`). El sonido del vídeo sale idéntico al del fichero.
+- Transparencias: los sombreadores del juego mezclan los colores en su última instrucción leyendo la imagen, y eso obligaba a copiarla entera en cada dibujo. Esa instrucción se reconoce y pasa a la mezcla de la tarjeta gráfica.
+- Sombreadores: solo los registros que usan, sueltos, y no las tablas enteras. Con el navegador de pruebas, que dibuja sin tarjeta gráfica, 20 imágenes del título pasan de unos 5.100 a 460 ms.
+- Escenas sin búfer de profundidad, o con uno de otra medida que la imagen.
+- Funciones de la biblioteca de C y de matemáticas que faltaban, y las del juego que el propio cargador desvía.
+
+**Juego de PS Vita en Ajustes**
+
+- El aviso legal de la consola (`sce_sys/about/right.suprx`) va siempre cifrado y no se usa: ya no impide añadir una copia buena.
+- Los índices de los ficheros .cpk se sacan enteros, y una petición que pasa del final de un fichero se recorta.
+
 ## 0.181.0 (29/12/2026)
 
 Trucos en PlayStation 2, GameCube, PSP y Dreamcast, pedidos por el usuario con una condición: que al quitarlos todo quede como estaba. Resident Evil arranca en GameCube. Y revisión de lo publicado desde la v0.153.0.

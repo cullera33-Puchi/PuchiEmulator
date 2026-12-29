@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.182.0",
+    "fecha": "29/12/2026",
+    "cambios": [
+      "PS Vita: Persona 4 Golden arranca, con su vídeo de introducción, el título, los menús y la partida nueva. Lo que viene después está sin probar.",
+      "Las transparencias de PS Vita cuestan mucho menos trabajo a la tarjeta gráfica.",
+      "Al añadir un juego de PS Vita, el aviso legal cifrado de la consola ya no impide usar una copia buena."
+    ]
+  },
+  {
     "version": "0.181.0",
     "fecha": "29/12/2026",
     "cambios": [
